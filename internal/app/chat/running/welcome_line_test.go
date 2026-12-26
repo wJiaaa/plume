@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -94,7 +93,7 @@ func TestWelcomeLinePlaceholderFadeInAndDisable(t *testing.T) {
 	stub.text = "Keep the surface calm."
 	stub.ready = true
 	stub.mu.Unlock()
-	app.Signals.Notify(kit.DomainPlugins)
+	app.PluginsSignals().BumpLightSlots()
 
 	tester.Frame()
 	tester.Frame()
@@ -111,7 +110,7 @@ func TestWelcomeLinePlaceholderFadeInAndDisable(t *testing.T) {
 	stub.text = "   "
 	stub.ready = true
 	stub.mu.Unlock()
-	app.Signals.Notify(kit.DomainPlugins)
+	app.PluginsSignals().BumpLightSlots()
 	tester.Frame()
 	if tester.HasText("想聊点什么？") || tester.HasText("Keep the surface calm.") {
 		t.Fatalf("empty welcome line should stay clean without legacy fallback, texts=%q", tester.Texts())

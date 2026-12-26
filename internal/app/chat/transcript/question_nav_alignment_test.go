@@ -245,7 +245,8 @@ func TestQuestionNavAutoHidesWhenRightDockShrinksGutter(t *testing.T) {
 	// 2. 打开右停靠：主列缩至 708px（左留白 24px < 48px），自动隐藏 QuestionNav 且保持左右 24px 对称。
 	envPrefs.Open = true
 	a.Prefs.SetEnvironmentCard(&envPrefs)
-	a.Signals.Notify(kit.DomainLayout, kit.DomainOverlays)
+	a.SyncStageNav()
+	a.Signals.Notify(kit.DomainOverlays)
 	advanceFrames(tt, 6, 16*time.Millisecond)
 	if !a.MainWindow().EnvCard.DockedActive {
 		t.Fatalf("1000px 下打开环境卡应进入右侧停靠态")
@@ -265,7 +266,8 @@ func TestQuestionNavAutoHidesWhenRightDockShrinksGutter(t *testing.T) {
 	// 3. 关闭右停靠：左留白恢复至 120px >= 48px，QuestionNav 干净恢复。
 	envPrefs.Open = false
 	a.Prefs.SetEnvironmentCard(&envPrefs)
-	a.Signals.Notify(kit.DomainLayout, kit.DomainOverlays)
+	a.SyncStageNav()
+	a.Signals.Notify(kit.DomainOverlays)
 	advanceFrames(tt, 6, 16*time.Millisecond)
 	if navInfo, ok := tt.AccessByRole(ui.RoleGroup, msgs.ChatQuestionNavLabel()); !ok || math.Abs(float64(navInfo.Bounds.X-12)) > 1 {
 		t.Fatalf("关闭右停靠恢复 120px 左留白后 QuestionNav 应重新显示于 X=12：ok=%v bounds=%+v", ok, navInfo.Bounds)

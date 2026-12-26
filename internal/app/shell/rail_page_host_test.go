@@ -179,7 +179,7 @@ func TestRailPageHostOpenEscapeAndShortcutGating(t *testing.T) {
 
 	// 2. 窄窗下展开侧栏不应弹出侧栏抽屉遮挡插件独立页。
 	m := locales.In("zh-Hans")
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.app.Signals.Notify()
 	h.tester.Resize(float32(int(kit.CompactWindowWidth)-60), 760)
 	h.settle()

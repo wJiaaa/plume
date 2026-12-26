@@ -40,14 +40,28 @@ func notifyHub(s *state.App, syncHub func(), domains ...kit.UIDomain) {
 		return
 	}
 	if len(domains) == 0 {
-		s.Signals.Notify(kit.DomainPlugins, kit.DomainOverlays)
+		s.PluginsSignals().BumpExtHub()
+		s.Signals.Notify(kit.DomainOverlays)
 		return
 	}
 	s.Signals.Notify(domains...)
 }
 
+func notifyExtHub(s *state.App, syncHub func(), domains ...kit.UIDomain) {
+	if syncHub != nil {
+		syncHub()
+	}
+	if s == nil {
+		return
+	}
+	s.PluginsSignals().BumpExtHub()
+	if len(domains) > 0 {
+		s.Signals.Notify(domains...)
+	}
+}
+
 func notifyMarketUI(s *state.App, deps Deps) {
-	notifyHub(s, deps.SyncHubState, kit.DomainPlugins, kit.DomainOverlays)
+	notifyExtHub(s, deps.SyncHubState, kit.DomainOverlays)
 }
 
 func postUI(s *state.App, fn func()) {
@@ -146,7 +160,8 @@ func StartPromptInNewChat(s *state.App, deps Deps, promptText string) {
 	s.Composer.PendingDraftSet = true
 	s.Composer.PendingFocus = true
 	s.Composer.PendingFocusEnd = true
-	notifyHub(s, deps.SyncHubState, kit.DomainLayout, kit.DomainSidebar, kit.DomainComposer)
+	s.SyncStageNav()
+	notifyHub(s, deps.SyncHubState, kit.DomainSidebar, kit.DomainComposer)
 }
 
 // ClearIconNegativeCache 清理图标加载失败负缓存，并按需清除本地 file: 图标缓存。
@@ -172,7 +187,7 @@ func ClearIconNegativeCache(s *state.App, clearLocalFiles bool, syncHub func()) 
 			}
 		}
 	}
-	notifyHub(s, syncHub, kit.DomainPlugins)
+	notifyExtHub(s, syncHub)
 }
 
 func refreshAfterMutation(s *state.App, deps Deps, toast string) {
@@ -182,7 +197,7 @@ func refreshAfterMutation(s *state.App, deps Deps, toast string) {
 	if deps.InvalidateAutocompleteCaches != nil {
 		deps.InvalidateAutocompleteCaches()
 	}
-	notifyHub(s, deps.SyncHubState, kit.DomainPlugins, kit.DomainComposer)
+	notifyExtHub(s, deps.SyncHubState, kit.DomainComposer)
 	s.PushToast(ui.Toast{Title: toast, Type: "info"})
 }
 
@@ -203,7 +218,7 @@ func SyncAutoUpdateResult(s *state.App, deps Deps, sum coremarket.UpdateAllSumma
 		refreshAfterMutation(s, deps, locales.ExtMarketUpdatedToast(len(sum.Updated)))
 		return
 	}
-	notifyHub(s, deps.SyncHubState, kit.DomainPlugins, kit.DomainComposer)
+	notifyExtHub(s, deps.SyncHubState, kit.DomainComposer)
 }
 
 // SyncUpdateCheckResult 在主线程同步后台只检更新得到的目录快照，用于点亮可更新角标与全部更新按钮。
@@ -281,7 +296,7 @@ func EnsureCatalogAsync(s *state.App, force bool, syncHub func()) {
 				}
 				snap.Installed = installed
 				s.AgentRuntime.ExtensionsHub.Market.Catalog = snap
-				notifyHub(s, syncHub, kit.DomainPlugins)
+				notifyExtHub(s, syncHub)
 				EnsureMissingIconsAsync(s, snap.Entries, syncHub)
 			})
 		})
@@ -293,7 +308,7 @@ func EnsureCatalogAsync(s *state.App, force bool, syncHub func()) {
 			snap.Installed = mktStore.ListInstalled()
 		}
 		s.AgentRuntime.ExtensionsHub.Market.Catalog = snap
-		notifyHub(s, syncHub, kit.DomainPlugins)
+		notifyExtHub(s, syncHub)
 		EnsureMissingIconsAsync(s, snap.Entries, syncHub)
 		return
 	}
@@ -301,7 +316,7 @@ func EnsureCatalogAsync(s *state.App, force bool, syncHub func()) {
 		ClearIconNegativeCache(s, true, syncHub)
 	}
 	s.AgentRuntime.ExtensionsHub.Market.CatalogLoading = true
-	notifyHub(s, syncHub, kit.DomainPlugins)
+	notifyExtHub(s, syncHub)
 	spawnBG(s, func() {
 		snap, _ := mgr.FetchAll(pctx, force)
 		if mktStore != nil {
@@ -310,7 +325,7 @@ func EnsureCatalogAsync(s *state.App, force bool, syncHub func()) {
 		postUI(s, func() {
 			s.AgentRuntime.ExtensionsHub.Market.CatalogLoading = false
 			s.AgentRuntime.ExtensionsHub.Market.Catalog = snap
-			notifyHub(s, syncHub, kit.DomainPlugins)
+			notifyExtHub(s, syncHub)
 			EnsureMissingIconsAsync(s, snap.Entries, syncHub)
 		})
 	})
@@ -327,7 +342,7 @@ func LoadReadmeAsync(s *state.App, entry coremarket.Entry, syncHub func()) {
 	}
 	s.AgentRuntime.ExtensionsHub.Market.ReadmeLoading = entry.ID
 	s.AgentRuntime.ExtensionsHub.Market.ReadmeError = ""
-	notifyHub(s, syncHub, kit.DomainPlugins)
+	notifyExtHub(s, syncHub)
 	mgr, pctx := s.RT.Ext.MarketManager, lifeCtxOrBg(s)
 	spawnBG(s, func() {
 		text, err := mgr.FetchReadme(pctx, entry)
@@ -337,12 +352,12 @@ func LoadReadmeAsync(s *state.App, entry coremarket.Entry, syncHub func()) {
 			}
 			if err != nil {
 				s.AgentRuntime.ExtensionsHub.Market.ReadmeError = err.Error()
-				notifyHub(s, syncHub, kit.DomainPlugins)
+				notifyExtHub(s, syncHub)
 				return
 			}
 			s.AgentRuntime.ExtensionsHub.Market.EnsureInit()
 			s.AgentRuntime.ExtensionsHub.Market.Readmes[key] = text
-			notifyHub(s, syncHub, kit.DomainPlugins)
+			notifyExtHub(s, syncHub)
 		})
 	})
 }

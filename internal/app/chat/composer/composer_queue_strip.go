@@ -409,7 +409,8 @@ func (a *view) buildQueueRowActions(
 		}
 	}
 	pluginActsMemo := ui.NewMemoFunc(func() []stateplugins.QueueActionItem {
-		a.watchDomains(kit.DomainPlugins)
+		ps := a.app.PluginsSignals()
+		_, _ = ps.WatchCatalog(), ps.WatchLightSlots()
 		if a.host.QueueActions == nil {
 			return nil
 		}

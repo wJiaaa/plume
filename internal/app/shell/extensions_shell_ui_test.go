@@ -448,13 +448,13 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 		}
 	}
 	prevSidebarOpen := h.app.SidebarOpen
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Signals.Notify()
 	h.settle()
 	if slices.Contains(h.tester.Texts(), "旧对话专属标题XYZ") {
 		t.Fatalf("收起侧栏后扩展页不得残留旧对话标题，画面=%q", h.tester.Texts())
 	}
-	h.app.SidebarOpen = prevSidebarOpen
+	h.app.SetSidebarOpen(prevSidebarOpen)
 	h.app.Signals.Notify()
 	h.settle()
 	h.tester.Key(0, ui.KeyEscape)
@@ -593,7 +593,7 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 
 	// 1. UI P1-3：窄窗（< 820px）下在对话页展开侧栏会显示侧栏抽屉；切到扩展页后绝不可再渲染侧栏抽屉遮挡正文。
 	m := locales.In("zh-Hans")
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.app.Signals.Notify()
 	h.tester.Resize(float32(int(kit.CompactWindowWidth)-60), 760)
 	h.settle()
@@ -666,7 +666,7 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 		}
 	}
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.app.Signals.Notify()
 	h.settle()
 	h.tester.Key(ui.Cmd, ui.KeyB)

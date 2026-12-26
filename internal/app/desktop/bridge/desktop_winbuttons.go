@@ -81,12 +81,12 @@ func (a *view) watchBlockingNavModal(allowSettings, allowCmdK bool) bool {
 
 func (a *view) toggleSidebarClean() {
 	a.app.MainWindow().CloseTransientPopovers()
-	a.app.SidebarOpen = !a.app.SidebarOpen
+	a.app.SetSidebarOpen(!a.app.SidebarOpen)
 	if !a.app.SidebarOpen {
 		a.app.SessionList.ProjDrag = state.SidebarProjectDragState{}
 		a.app.SessionList.SessDrag = state.SidebarSessionDragState{}
 	}
-	a.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+	a.app.Signals.Notify(kit.DomainSidebar)
 }
 
 // buildWindowsCaptionButtons 绘制主窗口右上角最小化、最大化/还原、关闭三枚自绘按钮（每枚宽 46px）；

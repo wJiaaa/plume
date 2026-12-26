@@ -11,7 +11,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
@@ -196,7 +195,7 @@ func TestDeliveryRowFallbackPluginOverrideAndToolCardDispatch(t *testing.T) {
 
 	// 2. 开启插件 MatchDeliveryRow 后，整行交由插件自绘覆盖默认样式。
 	plug.matchDelivery = true
-	a.Signals.Notify(kit.DomainPlugins)
+	a.PluginsSignals().BumpCatalog()
 	tester.Frame()
 	if !tester.HasText("插件投递卡:安全检查完成") || tester.HasText("来自关联会话 安全检查完成") {
 		t.Fatalf("命中插件投递行匹配时应由插件自绘投递行，实际=%q", tester.Texts())

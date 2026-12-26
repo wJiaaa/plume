@@ -170,7 +170,14 @@ func (a *view) openMemoryDocumentPreview(sessionID, docID, name string, data []b
 
 	a.loadMemoryDocumentPreview(ref.ID, st, effectiveSID)
 	if active {
-		a.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+		cur := a.app.LayoutSignals().StageNav.Peek()
+		panelSID := cur.PanelSessionID
+		if effectiveSID != "" {
+			panelSID = effectiveSID
+		}
+		a.app.SyncStageNavPanelSummary(panelSID, true, cur.PanelMax)
+		a.app.BumpPanelGeom()
+		a.app.Signals.Notify(kit.DomainPanel)
 	}
 	return nil
 }

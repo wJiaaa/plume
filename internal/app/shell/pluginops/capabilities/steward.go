@@ -94,12 +94,12 @@ func (s *Steward) AttachRuntime(pluginRT *pluginruntime.Runtime) func() {
 			if detached.Load() || app == nil {
 				return
 			}
-			app.AgentRuntime.Steward = state.StewardBannerState{
+			app.SetStewardBanner(state.StewardBannerState{
 				Active:      active,
 				PluginID:    pluginID,
 				DisplayName: displayName,
 				RelayNotice: relayNotice,
-			}
+			})
 			app.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainOverlays)
 		})
 	})
@@ -136,12 +136,12 @@ func (s *Steward) SyncBannerFromRuntime() {
 		return
 	}
 	if st := rt.StewardState(); st.Active {
-		s.app.AgentRuntime.Steward = state.StewardBannerState{
+		s.app.SetStewardBanner(state.StewardBannerState{
 			Active:      st.Active,
 			PluginID:    st.PluginID,
 			DisplayName: st.DisplayName,
 			RelayNotice: st.RelayNotice(),
-		}
+		})
 	}
 }
 
@@ -168,7 +168,7 @@ func (s *Steward) Stop() {
 		return
 	}
 	if s.app != nil {
-		s.app.AgentRuntime.Steward = state.StewardBannerState{}
+		s.app.SetStewardBanner(state.StewardBannerState{})
 	}
 }
 

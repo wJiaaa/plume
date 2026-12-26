@@ -408,8 +408,13 @@ func (a *view) mountExternalComposerSlot(pc paneComposer, hasSlot bool, render f
 	}
 	ui.DynamicOn(func() extComposerSlotKey {
 		_ = a.app.Signals.Watch(kit.DomainChat)
+		ps := a.app.PluginsSignals()
+		pluginVer := ps.WatchLightSlots() + ps.WatchCatalog()
+		if a.app.PluginSurfaces != nil {
+			pluginVer += a.app.PluginSurfaces.Rev()
+		}
 		return extComposerSlotKey{
-			pluginVer:  a.app.Signals.Watch(kit.DomainPlugins),
+			pluginVer:  pluginVer,
 			sid:        pc.sid(),
 			hasPlugins: hasSlot,
 		}
@@ -442,7 +447,12 @@ func (a *view) buildExternalComposerHintFor(pc paneComposer) {
 		return
 	}
 	ui.Show(ui.NewMemo(func() bool {
-		a.watchDomains(kit.DomainPlugins, kit.DomainChat)
+		a.watchDomains(kit.DomainChat)
+		ps := a.app.PluginsSignals()
+		_, _ = ps.WatchLightSlots(), ps.WatchCatalog()
+		if a.app.PluginSurfaces != nil {
+			_ = a.app.PluginSurfaces.Rev()
+		}
 		return a.host.HasComposerHint != nil && a.host.HasComposerHint(pc.sid())
 	}), func() {
 		ui.Column().Key(pc.scoped("composer-ext-hint")).Style(s.Width(s.Fill), s.Padding(0, 16, 6, 16)).Children(func() {

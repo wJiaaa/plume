@@ -298,7 +298,8 @@ func (s *Controller) PublishSessionArchived(sessionID, projectID, cwd string, ar
 		}
 	}
 	s.HandleWorktreeArchive(sid, projectID, cwd, archived)
-	s.App.Signals.Notify(kit.DomainPlugins, kit.DomainOverlays, kit.DomainSidebar)
+	s.App.PluginsSignals().BumpLightSlots()
+	s.App.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 }
 
 // PublishSessionDeleted 发布会话删除事件（携带删前捕获的可信归属与工作目录快照）、
@@ -320,7 +321,8 @@ func (s *Controller) PublishSessionDeleted(sessionID string) {
 	if s.OnSessionDeletedNotify != nil {
 		s.OnSessionDeletedNotify(sid)
 	}
-	s.App.Signals.Notify(kit.DomainPlugins, kit.DomainOverlays, kit.DomainSidebar)
+	s.App.PluginsSignals().BumpLightSlots()
+	s.App.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 }
 
 // PublishPaneFocusChanged 发布双分屏窗格焦点切换生命周期事件（仅携带 paneId，严禁暴露 cwd）。

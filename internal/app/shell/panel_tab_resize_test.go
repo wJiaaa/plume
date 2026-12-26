@@ -42,7 +42,7 @@ func setupGroupWithLongProjectAnd4Tabs(t *testing.T, prof chromeTestProfile, red
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(prof.bar)
 	h.tester.Resize(1240, 760)
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.settle()
 
 	const groupName = "逐帧拖标签测试群"
@@ -70,7 +70,8 @@ func setupGroupWithLongProjectAnd4Tabs(t *testing.T, prof chromeTestProfile, red
 	if sc := h.app.PanelScope(); sc != nil && sc.Dir != "" {
 		h.app.SetGitStatusSnapshot(sc.Dir, gitutil.Status{IsRepo: true, Branch: branch})
 	}
-	h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainComposer)
+	h.syncLayoutSignals()
+	h.app.Signals.Notify(kit.DomainPanel, kit.DomainComposer)
 	h.settle()
 	waitPreviewFileLoaded(t, h, names[len(names)-1])
 	return h, names
@@ -197,7 +198,8 @@ func dragPanelResizerByStep(t *testing.T, h *harness, m locales.Messages, ctx, n
 		t.Fatalf("%s: 缺少 PanelScope", ctx)
 	}
 	h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{sc.Key: {Width: startW}})
-	h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+	h.syncLayoutSignals()
+	h.app.Signals.Notify(kit.DomainPanel)
 	h.settle()
 
 	sp, ok := findVerticalSplitter(h, true)
@@ -401,7 +403,8 @@ func checkActiveTabPinnedWhileResizing(t *testing.T, profiles ...chromeTestProfi
 						h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{sc.Key: {Width: startW}})
 					}
 					h.tester.Resize(1240, 760)
-					h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+					h.syncLayoutSignals()
+					h.app.Signals.Notify(kit.DomainPanel)
 					h.settle()
 					for _, step := range []float32{1, 7} {
 						var st tabResizeFrameStats
@@ -451,7 +454,8 @@ func checkActiveTabPinnedWhileResizing(t *testing.T, profiles ...chromeTestProfi
 						h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{sc.Key: {Width: startW}})
 					}
 					h.tester.Resize(1240, 760)
-					h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+					h.syncLayoutSignals()
+					h.app.Signals.Notify(kit.DomainPanel)
 					h.settle()
 					sp, ok := findVerticalSplitter(h, false)
 					if !ok || sp.X >= 400 {
@@ -532,7 +536,7 @@ func setupMacAudibleInlineTab(t *testing.T, dark bool) (*harness, []string, *int
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(prof.bar)
 	h.tester.Resize(1240, 760)
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.settle()
 
 	const projName = "plume-long-project-workspace"
@@ -600,7 +604,8 @@ func setupMacAudibleInlineTab(t *testing.T, dark bool) (*harness, []string, *int
 	if sc := h.app.PanelScope(); sc != nil && sc.Dir != "" {
 		h.app.SetGitStatusSnapshot(sc.Dir, gitutil.Status{IsRepo: true, Branch: branch})
 	}
-	h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainComposer)
+	h.syncLayoutSignals()
+	h.app.Signals.Notify(kit.DomainPanel, kit.DomainComposer)
 	h.settle()
 	return h, titles, &activeIdx, &audible
 }
@@ -741,7 +746,8 @@ func TestDumpChrome4Fix3Screenshots(t *testing.T) {
 		if sc := h.app.PanelScope(); sc != nil {
 			h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{sc.Key: {Width: startW}})
 		}
-		h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+		h.syncLayoutSignals()
+		h.app.Signals.Notify(kit.DomainPanel)
 		h.settle()
 
 		sp, ok := findVerticalSplitter(h, true)
@@ -854,14 +860,15 @@ func TestTabWidthStableAcrossPanelSlide(t *testing.T) {
 			t.Run(prof.name+"/"+page, func(t *testing.T) {
 				h, chat1, _, groupName := setupChromeHarness(t, prof)
 				h.app.Prefs.SetReduceMotion("off")
-				h.app.SidebarOpen = true
+				h.app.SetSidebarOpen(true)
 				h.tester.Resize(1240, 760)
 				h.notifyAll()
 				h.settle()
 
 				if page == "group" {
 					h.app.actions.OpenRailPage(botsPageSurface)
-					h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+					h.syncLayoutSignals()
+					h.app.Signals.Notify(kit.DomainSidebar)
 					h.applyUntil("群出现在侧栏", func() bool {
 						h.tester.Frame()
 						return h.tester.HasText(groupName)
@@ -1012,7 +1019,7 @@ func checkDragFramesNoLateFrame(t *testing.T, profiles ...chromeTestProfile) {
 				t.Run(name, func(t *testing.T) {
 					h, chat1, _, groupName := setupChromeHarness(t, prof)
 					h.app.Prefs.SetReduceMotion("off")
-					h.app.SidebarOpen = true
+					h.app.SetSidebarOpen(true)
 					h.tester.Resize(1240, 760)
 					h.notifyAll()
 					h.settle()
@@ -1020,7 +1027,8 @@ func checkDragFramesNoLateFrame(t *testing.T, profiles ...chromeTestProfile) {
 					switch page {
 					case "group":
 						h.app.actions.OpenRailPage(botsPageSurface)
-						h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+						h.syncLayoutSignals()
+						h.app.Signals.Notify(kit.DomainSidebar)
 						h.applyUntil("群出现在侧栏", func() bool {
 							h.tester.Frame()
 							return h.tester.HasText(groupName)
@@ -1051,7 +1059,8 @@ func checkDragFramesNoLateFrame(t *testing.T, profiles ...chromeTestProfile) {
 					case "max":
 						h.setPanelOpen(true)
 						panelframe.SetPanelMaximized(&h.app.panels.frame, true)
-						h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+						h.syncLayoutSignals()
+						h.app.Signals.Notify(kit.DomainPanel)
 					default:
 						h.setPanelOpen(true)
 					}
@@ -1163,7 +1172,7 @@ func checkDragFramesNoLateFrame(t *testing.T, profiles ...chromeTestProfile) {
 				h.tester.SetLocale("zh-Hans")
 				h.tester.SetTitleBar(prof.bar)
 				h.tester.Resize(1240, 760)
-				h.app.SidebarOpen = true
+				h.app.SetSidebarOpen(true)
 				h.settle()
 				msgs := make([]llm.Message, 0, 36)
 				now := time.Now().UnixMilli()
@@ -1281,11 +1290,11 @@ func TestWelcomeBannersHeightAndDragFrames(t *testing.T) {
 		{
 			name: "steward-banner",
 			apply: func(h *harness) {
-				h.app.AgentRuntime.Steward = state.StewardBannerState{
+				h.app.SetStewardBanner(state.StewardBannerState{
 					Active: true, PluginID: "com.example.steward", DisplayName: "Steward",
-				}
+				})
 			},
-			clear: func(h *harness) { h.app.AgentRuntime.Steward = state.StewardBannerState{} },
+			clear: func(h *harness) { h.app.SetStewardBanner(state.StewardBannerState{}) },
 			findFn: func(h *harness) (float32, bool) {
 				btn, ok := h.tester.AccessByRole(ui.RoleButton, m.StewardStopButton())
 				if !ok {
@@ -1329,7 +1338,7 @@ func TestWelcomeBannersHeightAndDragFrames(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _, _, _ := setupChromeHarness(t, mainChromeProfiles[0])
 			h.app.Prefs.SetReduceMotion("off")
-			h.app.SidebarOpen = true
+			h.app.SetSidebarOpen(true)
 			h.tester.Resize(1240, 760)
 			h.app.AgentRuntime.LeaveExtensions()
 			h.app.LeavePluginRailPage()
@@ -1409,7 +1418,7 @@ func TestMarketFiltersNoLateFrameWhileResizing(t *testing.T) {
 	m := locales.In("zh-Hans")
 	h, _, _, _ := setupChromeHarness(t, mainChromeProfiles[0])
 	h.app.Prefs.SetReduceMotion("off")
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	hub := &h.app.AgentRuntime.ExtensionsHub
 	hub.EnsureInit()
 	cats := []string{"开发", "效率", "设计", "数据", "协作", "运维"}
@@ -1452,7 +1461,7 @@ func TestMarketFiltersNoLateFrameWhileResizing(t *testing.T) {
 	}
 	h.tester.Resize(1240, 760)
 	// 窗口缩到 720 时 view.go 会自动收起独立页窄抽屉侧栏，测拖侧栏前显式重新展开。
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.notifyAll()
 	h.settle()
 	if sp, ok := findVerticalSplitter(h, false); !ok {

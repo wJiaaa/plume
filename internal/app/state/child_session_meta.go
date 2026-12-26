@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 )
 
 // ChildSessionLiveMeta 描述单个子智能体本地子会话的审批、重连、活跃工具与写入状态投影。
@@ -545,7 +546,7 @@ func (a *App) WatchModalOverlayVersion() uint64 {
 	h = kit.FnvMixBool(h, a.Settings.WatchColorPickerKey() != "")
 	h = kit.FnvMixUint64(h, a.Signals.Watch(kit.DomainSidebar))
 	h = kit.FnvMixUint64(h, a.Signals.Watch(kit.DomainPanel))
-	h = kit.FnvMixUint64(h, a.Signals.Watch(kit.DomainPlugins))
+	h = kit.FnvMixUint64(h, a.PluginsSignals().WatchUIMount())
 	return h
 }
 
@@ -583,4 +584,29 @@ func (a *App) WatchPopoutModalOpen(paneID string) bool {
 	_ = a.Signals.Watch(kit.DomainOverlays)
 	_ = a.Signals.Watch(kit.DomainSidebar)
 	return a.HasPopoutModalOpen(paneID)
+}
+
+// PluginsReactiveSignals 透传 state/workflow 插件域细粒度响应式信号类型。
+type PluginsReactiveSignals = statewf.PluginsReactiveSignals
+
+// PluginsSignals 惰性创建并返回插件域 8+3 细粒度主线程响应式信号集合。
+func (a *App) PluginsSignals() *PluginsReactiveSignals {
+	if a == nil {
+		return nil
+	}
+	if a.AgentRuntime.PluginsReactive == nil {
+		a.AgentRuntime.PluginsReactive = statewf.NewPluginsReactiveSignals()
+	}
+	return a.AgentRuntime.PluginsReactive
+}
+
+// SetStewardBanner 在主线程差量更新插件代管横幅快照，并精准推进 StewardRev 信号。
+func (a *App) SetStewardBanner(next StewardBannerState) {
+	if a == nil || a.AgentRuntime.Steward == next {
+		return
+	}
+	a.AgentRuntime.Steward = next
+	if ps := a.AgentRuntime.PluginsReactive; ps != nil {
+		ps.BumpSteward()
+	}
 }

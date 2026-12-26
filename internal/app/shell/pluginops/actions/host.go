@@ -384,7 +384,8 @@ func (h *Host) dismissOverlaysAfterRailPageOpen() {
 	mainWin.CmdK.Open = false
 	mainWin.NotifyOpen = false
 	mainWin.CloseTransientPopovers()
-	app.Signals.Notify(kit.DomainOverlays, kit.DomainPlugins)
+	app.Signals.Notify(kit.DomainOverlays)
+	app.PluginsSignals().BumpNotifs()
 }
 
 func pluginCatalogEntry(pluginRT *pluginruntime.Runtime, pluginID string) (pluginruntime.PluginEntry, bool) {

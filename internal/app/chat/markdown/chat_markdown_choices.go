@@ -82,7 +82,7 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 
 		snapMemo := ui.NewMemo(func() choiceRenderKey {
 			_ = a.app.Signals.Watch(kit.DomainChat)
-			_ = a.app.Signals.Watch(kit.DomainPlugins)
+			_ = a.app.PluginsSignals().WatchSteward()
 			_ = settleRev.Get()
 			code := b.Code()
 			done := ownerMsg.Done

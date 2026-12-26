@@ -107,7 +107,9 @@ func (c *Controller) openPanel() {
 	}
 	c.setTabVisible(tab, true)
 	c.PersistScope(c.activeScope.SessionID)
-	c.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	c.syncStageNavPanelSummary()
+	c.app.BumpPanelGeom()
+	c.app.Signals.Notify(kit.DomainPanel)
 	if tab.Kind == string(state.PanelTerminal) {
 		c.focusTerminalByID(tab.ID)
 	}

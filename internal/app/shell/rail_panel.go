@@ -87,7 +87,9 @@ func (a *app) declareRailPanelScope(pageID string, scope state.PanelScope) {
 	if !a.AgentRuntime.SidebarNav.IsExtensions() && a.MainWindow().ActivePluginRailPage == pageID {
 		a.applyRailPanelScope(scope.Key)
 	}
-	a.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+	a.SyncStageNav()
+	a.BumpPanelGeom()
+	a.Signals.Notify(kit.DomainPanel)
 }
 
 // sameDeclaredScope 比较两次声明是否相同；选中目录与手动标记是面板自己的状态，不在声明里。
@@ -116,7 +118,8 @@ func (a *app) watchRailPanelScope(layoutMemo *ui.Memo[shellLayoutSnap]) {
 	})
 	c := ui.Current()
 	ui.Watch(func() string {
-		a.watchDomains(kit.DomainLayout)
+		_ = a.WatchStageNav()
+		_ = a.WatchPanelGeomRev()
 		ls := layoutMemo.Get()
 		if ls.inExtensions || ls.railPageID == "" {
 			return ""
@@ -148,7 +151,9 @@ func (a *app) applyRailPanelScope(key string) {
 	a.SetPanelScope(next)
 	a.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: a.PanelSessionID()})
 	a.panelCtrl.SyncOpenPanelsWorkspace(false)
-	a.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+	a.SyncStageNav()
+	a.BumpPanelGeom()
+	a.Signals.Notify(kit.DomainPanel)
 }
 
 // followRailPanelToFile 在插件页借用面板时把面板切到包含 path 的项目（记为手动选择），

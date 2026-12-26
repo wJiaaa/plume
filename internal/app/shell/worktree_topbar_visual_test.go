@@ -81,7 +81,7 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 	_ = attachContractPluginsForCollabE2E(t, h)
 	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
 	h.tester.SetDark(false)
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 
 	proj := project.Project{ID: "proj-wt", Name: "plume", Path: repo}
 	h.app.Projects = []project.Project{proj}

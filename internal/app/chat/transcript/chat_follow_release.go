@@ -369,7 +369,6 @@ func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, readDockW func() 
 	toolsHost := a.host.Tools
 	colWFn := cp.MainColWidthReader(nil)
 	maxWMemo := ui.NewMemo(func() float32 {
-		a.watchDomains(kit.DomainLayout)
 		return a.app.ChatMaxWidth()
 	})
 	isCompactPad := cp.Mode == pane.ModeChild || cp.IsPopout()
@@ -377,18 +376,20 @@ func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, readDockW func() 
 		toolsHost = a.host.Composer.Tools
 	}
 	bottomReader := smoothApprovalBottom(cp, a.reducedReader(theme.Reader()))
+	padAttr := s.Padding(0, 16)
+	if !isCompactPad {
+		stageWSig := cp.EnsureStageW()
+		padAttr = s.Dynamic(func() s.Attr {
+			_ = stageWSig.Get()
+			pl, pr := kit.ChatColumnInsets(colWFn(), maxWMemo.Get())
+			return s.Padding(0, pr, 0, pl)
+		})
+	}
 	ui.Row().Key(paneScopedKey(cp, "approval-float-slot")).Style(
 		s.Position(s.Absolute), s.Left(0), s.ZIndex(35), s.Justify(s.Center),
 		s.Right(func() s.Length { return s.Px(safeDockWidth(readDockW)) }),
 		s.Bottom(func() s.Length { return s.Px(bottomReader.Get()) }),
-		s.Dynamic(func() s.Attr {
-			a.watchDomains(kit.DomainLayout)
-			if isCompactPad {
-				return s.Padding(0, 16)
-			}
-			pl, pr := kit.ChatColumnInsets(colWFn(), maxWMemo.Get())
-			return s.Padding(0, pr, 0, pl)
-		}),
+		padAttr,
 	).PassThrough(true).Children(func() {
 		cardCol := ui.Column().Key(paneScopedKey(cp, "approval-float-col")).Style(
 			s.Grow(1),

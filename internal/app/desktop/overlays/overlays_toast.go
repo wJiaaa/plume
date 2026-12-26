@@ -325,7 +325,8 @@ func (a *view) openToastTroubleshootDraft(t ui.Toast) {
 	if composer.InputHandle.Valid() {
 		composer.InputHandle.Focus()
 	}
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainComposer, kit.DomainLayout)
+	a.app.SyncStageNav()
+	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
 	if a.app.Host.FocusMainWindow != nil {
 		a.app.Host.FocusMainWindow()
 	}

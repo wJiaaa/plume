@@ -100,7 +100,7 @@ func (a *view) buildMermaidBlock(cb *markdown.CodeBlockView, pal ui.Reader[theme
 			cur := pal.Get()
 			mk := mermaidBlockKey{
 				code:      cb.Code(),
-				pluginRev: a.app.Signals.Watch(kit.DomainPlugins),
+				pluginRev: a.app.PluginsSignals().WatchCatalog(),
 				animating: cur.Animating,
 				darkMixQ:  uint8(kit.QuantizedDarkMix(cur.DarkMix)*4 + 0.5),
 			}
@@ -191,7 +191,6 @@ func (a *view) buildNativeUIBlock(
 
 	// 外层仅按「是否启用、语言」重建；流式写作中、闭合、拿到落库序号与存档恢复全程复用同一 RenderLive 与 BlockState。
 	outerMemo := ui.NewMemo(func() nativeUIOuterKey {
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
 		return nativeUIOuterKey{
 			enabled: a.app.NativeUIEnabled() && kind != KindThinking,
 			locale:  readLocale(),
@@ -231,7 +230,7 @@ func (a *view) buildNativeUIBlock(
 			persistKey  string
 			open        bool
 		} {
-			_ = a.app.Signals.Watch(kit.DomainPlugins)
+			_ = a.app.PluginsSignals().WatchSteward()
 			svCur := a.resolveSessionView(sessionID)
 			ownerCur := findOwnerMessage(svCur, msgID)
 			needLoad := svCur != nil && !svCur.NativeUI.Loaded && hasStore

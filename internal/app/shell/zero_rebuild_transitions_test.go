@@ -179,7 +179,7 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 			open: func(t *testing.T, h *harness, sessionID string) {
 				now := h.now()
 				h.app.CurrentID = sessionID
-				h.app.AgentRuntime.Steward = state.StewardBannerState{Active: true, DisplayName: "Keeper"}
+				h.app.SetStewardBanner(state.StewardBannerState{Active: true, DisplayName: "Keeper"})
 				h.app.Views[sessionID] = &state.SessionView{
 					Id: sessionID,
 					Messages: []*state.ChatMessage{
@@ -194,7 +194,7 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 						},
 					},
 				}
-				h.app.Signals.Notify(kit.DomainChat, kit.DomainPlugins)
+				h.app.Signals.Notify(kit.DomainChat)
 				h.settle()
 			},
 			wants: []string{

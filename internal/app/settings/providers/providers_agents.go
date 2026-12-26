@@ -116,7 +116,7 @@ func (a *view) collectExternalEngineModels() (models []state.ComposerModel, pend
 					}()
 					rt.Dispatch(func() {
 						a.rebuildModels()
-						a.app.Signals.Notify(kit.DomainPlugins)
+						a.app.PluginsSignals().BumpEngineModels()
 					})
 				})
 			}
@@ -216,7 +216,7 @@ func OnExternalEnginesChanged(a *state.App, h *Host) {
 		return
 	}
 	RebuildModels(a, h)
-	a.Signals.Notify(kit.DomainPlugins)
+	a.PluginsSignals().BumpEngineModels()
 }
 
 // FinishExternalEngineProbe 在主线程收尾单次外部引擎 Force:true 探测，成功时重建模型目录并提示，失败时绝不吞错直接弹错误 Toast。
@@ -230,7 +230,7 @@ func FinishExternalEngineProbe(a *state.App, h *Host, name string, count int, er
 		RebuildModels(a, h)
 		a.PushToast(ui.Toast{Title: locales.SettingsPluginsEngineProbeSuccess(name, count), Type: "success"})
 	}
-	a.Signals.Notify(kit.DomainPlugins)
+	a.PluginsSignals().BumpEngineModels()
 }
 
 // NewExternalEngineProbeAction 构造主线程安全的外部引擎强刷探测（Force:true）回调：

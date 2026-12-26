@@ -141,7 +141,9 @@ func TestFramePanelResizerSwitchesSessionSlotAndNoPanelRectWrite(t *testing.T) {
 	// 1. 在不重建 BuildPanelResizer 的前提下切换会话到 sess-B 并拖拽分隔条。
 	a.CurrentID = "sess-B"
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-B"})
-	a.Signals.Notify(kit.DomainChat, kit.DomainLayout)
+	a.SyncStageNav()
+	a.BumpPanelGeom()
+	a.Signals.Notify(kit.DomainChat)
 	tt.Frame()
 
 	rb := resizerEl.Bounds()

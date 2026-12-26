@@ -211,6 +211,30 @@ func (p *ChatPane) SetStageW(w float32) {
 	setMeasuredDim(p.EnsureStageW(), w, false)
 }
 
+// EnsureStageH 返回窗格实时总高度的响应式信号，精准驱动消息流高度布局。
+func (p *ChatPane) EnsureStageH() *ui.Signal[float32] {
+	if p == nil {
+		return nil
+	}
+	if p.StageHSig == nil {
+		initH := p.StageH
+		if initH <= 0 {
+			initH = p.PaneRect.H
+		}
+		p.StageHSig = ui.NewSignal(initH)
+	}
+	return p.StageHSig
+}
+
+// SetStageH 同步更新窗格总高度与响应式信号（阈值 0.5px 防抖）。
+func (p *ChatPane) SetStageH(h float32) {
+	if p == nil || h <= 0 {
+		return
+	}
+	p.StageH = h
+	setMeasuredDim(p.EnsureStageH(), h, false)
+}
+
 // EnsureEffDockH 返回当前窗格底部输入区占高平滑结果（effDockH）的响应式观测信号。
 func (p *ChatPane) EnsureEffDockH() *ui.Signal[float32] {
 	if p == nil {

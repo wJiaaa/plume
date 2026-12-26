@@ -401,7 +401,8 @@ func syncExtensionsHub(s *state.App) {
 		return
 	}
 	sidebarext.SyncHubState(&s.AgentRuntime.ExtensionsHub)
-	s.Signals.Notify(kit.DomainPlugins, kit.DomainOverlays)
+	s.PluginsSignals().BumpExtHub()
+	s.Signals.Notify(kit.DomainOverlays)
 }
 
 func cancelSessionElicitation(s *state.App, sessionID string) {

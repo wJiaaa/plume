@@ -218,14 +218,14 @@ func (h *Host) ResolveActiveRailPageID() string {
 	return ""
 }
 
-// OpenRailPage 切换主窗至指定插件活动栏独立页并广播布局与侧栏变更信号（须在 UI 主线程调用）。
+// OpenRailPage 切换主窗至指定插件活动栏独立页并广播舞台导航与侧栏变更信号（须在 UI 主线程调用）。
 func (h *Host) OpenRailPage(pageID string) {
 	clean := strings.TrimSpace(pageID)
 	if h == nil || h.deps.App == nil || clean == "" {
 		return
 	}
 	h.deps.App.OpenPluginRailPage(clean)
-	h.deps.App.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+	h.deps.App.Signals.Notify(kit.DomainSidebar)
 }
 
 // CanOpenPluginEntry 报告目标已启用插件是否存在可一键直达的主交互入口（独立页、模态窗或右侧面板）。
@@ -267,7 +267,8 @@ func (h *Host) OpenPluginEntry(pluginID string) bool {
 		}
 		h.deps.App.AgentRuntime.LeaveExtensions()
 		h.deps.App.LeavePluginRailPage()
-		h.deps.App.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+		h.deps.App.SyncStageNav()
+		h.deps.App.Signals.Notify(kit.DomainSidebar)
 		h.deps.LaunchPanelKind(state.PanelTabKind(target))
 		return true
 	default:

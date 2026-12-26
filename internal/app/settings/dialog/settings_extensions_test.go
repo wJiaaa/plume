@@ -15,7 +15,6 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	toolsext "plume/internal/core/agent/tools/ext"
 	coremarket "plume/internal/core/commands/market"
 	corememory "plume/internal/core/commands/memory"
@@ -700,10 +699,10 @@ func TestGeneralSettingsPluginRowsEmbeddedAndDeferredPrewarm(t *testing.T) {
 	}
 
 	// 插件目录热更新时应再次触发增量刷新以唤醒新启用插件。
-	app.Signals.Notify(kit.DomainPlugins)
+	app.PluginsSignals().BumpCatalog()
 	tester.Frame()
 	if refreshCalls != 2 {
-		t.Fatalf("DomainPlugins 更新后应再次触发 RefreshGeneralSettings，got=%d", refreshCalls)
+		t.Fatalf("插件目录 CatalogRev 更新后应再次触发 RefreshGeneralSettings，got=%d", refreshCalls)
 	}
 	assertCleanDialogInternalSignals(t, tester)
 }

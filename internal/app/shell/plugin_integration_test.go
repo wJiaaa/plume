@@ -114,15 +114,15 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 	stopped := false
 	h.app.chat.transcript.StopSteward = func() {
 		stopped = true
-		h.app.AgentRuntime.Steward = state.StewardBannerState{}
+		h.app.SetStewardBanner(state.StewardBannerState{})
 		h.app.Signals.Notify()
 	}
-	h.app.AgentRuntime.Steward = state.StewardBannerState{
+	h.app.SetStewardBanner(state.StewardBannerState{
 		Active:      true,
 		PluginID:    "com.plume.steward",
 		DisplayName: "Steward Probe",
 		RelayNotice: "由「Steward Probe」代管转话（来源未经本机用户核实；已禁止「以后不再问」）",
-	}
+	})
 	h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
 		AllowFeedback: true,
 		Req: agent.ApprovalRequest{

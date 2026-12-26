@@ -388,7 +388,8 @@ func TestStartSessionStatusObserverZeroScanShortCircuitWithoutReadyObservers(t *
 	app.AgentRuntime.Approvals = []*state.PendingApproval{
 		{Req: agent.ApprovalRequest{ID: "a-short", SessionID: "s-short"}},
 	}
-	app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar, kit.DomainChat, kit.DomainLayout)
+	app.SyncStageNav()
+	app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar, kit.DomainChat)
 	tt.Frame()
 	syncReady()
 

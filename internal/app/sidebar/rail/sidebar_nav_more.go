@@ -415,10 +415,11 @@ func (a *view) finishNavActivation(closeCompactDrawer bool) {
 	sidebarext.SyncRailNavState(&a.app.AgentRuntime.SidebarNav)
 	if closeCompactDrawer {
 		if winW := ui.Current().Size().Peek().Width; winW > 0 && winW < kit.CompactWindowWidth {
-			a.app.SidebarOpen = false
+			a.app.SetSidebarOpen(false)
 		}
 	}
-	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays, kit.DomainLayout)
+	a.app.SyncStageNav()
+	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 }
 
 func (a *view) activateNavItem(id string) {

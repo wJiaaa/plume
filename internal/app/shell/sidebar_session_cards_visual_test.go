@@ -20,7 +20,7 @@ import (
 func TestSidebarSessionStatusCardsVisualAndToggle(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	h.app.Prefs.SetTheme("dark")
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 
 	pluginRT := pluginruntime.NewWithOptions(h.app.DataDir, h.app.RT.Dispatch, func(id string) bool {
 		return h.app.RT.Config().IsPluginEnabled(id, true)

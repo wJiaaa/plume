@@ -55,9 +55,16 @@ func BuildFloatingTodoCardLive(a *state.App, h *Host, view *state.SessionView, c
 	a.AgentRuntime.Workflow.EnsureInit()
 	planSig := a.AgentRuntime.Workflow.Plans.SessionSignal(planSessionKey(view, ""))
 	snapMemo := ui.NewMemo(func() statewf.TodoFloatGeom {
-		watchAppDomains(a, kit.DomainChat, kit.DomainOverlays, kit.DomainLayout)
+		_ = a.WatchStageNav()
+		if renderPane != nil {
+			_, _ = renderPane.EnsureStageW().Get(), renderPane.EnsureStageH().Get()
+		}
+		watchAppDomains(a, kit.DomainChat, kit.DomainOverlays)
 		_ = planSig.Get()
 		envState, cw, ch := a.EnvCardStateFor(renderPane), float32(0), float32(0)
+		if envState != nil {
+			_ = envState.Version()
+		}
 		if colWidthFn != nil {
 			cw = colWidthFn()
 		}
@@ -129,7 +136,7 @@ func BuildInlineTodoCardLive(a *state.App, h *Host, view *state.SessionView, col
 	}
 	renderPane, winSize := a.CurrentWindow().RenderPane, ui.Current().Size()
 	buildTodoSlot(a, h, view, &todoCardMotionState{}, "todo-inline-slot", false, false, false, func() bool {
-		_, _ = a.Signals.Watch(kit.DomainLayout), a.Signals.Watch(kit.DomainOverlays)
+		_, _ = a.WatchStageNav(), a.Signals.Watch(kit.DomainOverlays)
 		envState := a.EnvCardStateFor(renderPane)
 		if envState != nil {
 			_ = envState.Version()
@@ -156,7 +163,7 @@ func BuildDockedComposerPlanLive(a *state.App, h *Host, view *state.SessionView,
 	}
 	renderPane, winSize := a.CurrentWindow().RenderPane, ui.Current().Size()
 	buildTodoSlot(a, h, view, &todoCardMotionState{}, "todo-composer-dock-slot", false, false, true, func() bool {
-		_, _ = a.Signals.Watch(kit.DomainLayout), a.Signals.Watch(kit.DomainOverlays)
+		_, _ = a.WatchStageNav(), a.Signals.Watch(kit.DomainOverlays)
 		if suppressedFn != nil && suppressedFn() {
 			return false
 		}

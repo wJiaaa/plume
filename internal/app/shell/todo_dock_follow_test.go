@@ -28,7 +28,7 @@ func TestDockedTodoLiveProgressAndTranscriptInsertStaysAtEnd(t *testing.T) {
 	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
 	h.tester.SetDark(false)
 	h.tester.Resize(1360, 580)
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.setPanelOpen(false)
 
 	sess, err := h.app.RT.Data.Store.Create(context.Background())

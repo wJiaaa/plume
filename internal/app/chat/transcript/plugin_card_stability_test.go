@@ -121,12 +121,14 @@ func TestPluginToolCardsSurviveContinuousWidthResize(t *testing.T) {
 	// 模拟拖拽窗口/分割线时列宽连续逐像素变动：插件工具卡外壳绝不可卸载重建。
 	for w := float32(718); w >= 320; w -= 10 {
 		widthSig.Set(w)
-		a.Signals.Notify(kit.DomainLayout)
+		cp.SetStageW(w)
+		a.BumpPanelGeom()
 		tt.Frame()
 	}
 	for w := float32(330); w <= 760; w += 15 {
 		widthSig.Set(w)
-		a.Signals.Notify(kit.DomainLayout)
+		cp.SetStageW(w)
+		a.BumpPanelGeom()
 		tt.Frame()
 	}
 	if after := plug.builds.Load(); after != initial {

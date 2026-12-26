@@ -467,7 +467,7 @@ func TestExtensionsHubCachePluginDataSkillsAndMemoryLimit(t *testing.T) {
 		t.Fatalf("写入大记忆文件失败: %v", err)
 	}
 	overlaySig := s.Signals.Signal(kit.DomainOverlays)
-	pluginsSig := s.Signals.Signal(kit.DomainPlugins)
+	extHubSig := s.PluginsSignals().ExtHubRev
 	beforeOverlay := overlaySig.Peek()
 	OpenMemoryFilePreview(s, bigPath, "超大记忆")
 	if !s.AgentRuntime.MemoryPreview.Open || overlaySig.Peek() <= beforeOverlay {
@@ -477,10 +477,10 @@ func TestExtensionsHubCachePluginDataSkillsAndMemoryLimit(t *testing.T) {
 	if mktDeps.SyncHubState == nil {
 		t.Fatal("marketOpsDeps 必须注入 SyncHubState 以驱动 Retained Mode 插件市场刷新")
 	}
-	beforePlugins := pluginsSig.Peek()
+	beforeExtHub := extHubSig.Peek()
 	mktDeps.SyncHubState()
-	if pluginsSig.Peek() <= beforePlugins {
-		t.Fatalf("marketOpsDeps.SyncHubState 应推进 DomainPlugins 修订号: %d->%d", beforePlugins, pluginsSig.Peek())
+	if extHubSig.Peek() <= beforeExtHub {
+		t.Fatalf("marketOpsDeps.SyncHubState 应推进 ExtHubRev 修订号: %d->%d", beforeExtHub, extHubSig.Peek())
 	}
 	if !strings.Contains(s.AgentRuntime.MemoryPreview.Content, "已截断") {
 		t.Fatalf("超过 512KiB 的记忆预览必须包含截断提示")

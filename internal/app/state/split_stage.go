@@ -105,6 +105,7 @@ func (a *App) SetSplitShare(share float32) float32 {
 	}
 	norm := a.EnsureSplitStage().SetShare(share)
 	a.ChatSplit.Share = norm
+	a.SyncStageNav()
 	return norm
 }
 
@@ -247,7 +248,8 @@ func (a *App) HandleSplitSessionRemoval(removedID string, archived bool) (change
 		a.ChatSplit.LastStageW = 0
 		a.SyncSplitPanesFromController(a.CurrentID)
 		a.RestoreSplitDraftsAfterTransition(snap)
-		a.Signals.Notify(kit.DomainLayout, kit.DomainChat)
+		a.SyncStageNav()
+		a.Signals.Notify(kit.DomainChat)
 		return true, true
 	case pane.SplitActionClearFocused:
 		if mgr := a.EnsurePanes(); mgr != nil {
@@ -255,7 +257,8 @@ func (a *App) HandleSplitSessionRemoval(removedID string, archived bool) (change
 				active.SessionID = ""
 			}
 		}
-		a.Signals.Notify(kit.DomainLayout, kit.DomainChat)
+		a.SyncStageNav()
+		a.Signals.Notify(kit.DomainChat)
 		return true, false
 	default:
 		return false, false
@@ -270,7 +273,8 @@ func (a *App) SyncSplitOnPaneFocusChanged(sessionID string) (changed bool, colla
 	st := a.SplitStage.State()
 	if sessionID != st.OtherSessionID {
 		a.SyncSplitPanesFromController(a.CurrentID)
-		a.Signals.Notify(kit.DomainLayout, kit.DomainChat)
+		a.SyncStageNav()
+		a.Signals.Notify(kit.DomainChat)
 		return true, false
 	}
 	// 宿主（如 openSession）直接切到了另一屏会话：从另一窗格读取原焦点会话并原子同步控制器，幂等防重复对调。
@@ -284,7 +288,8 @@ func (a *App) SyncSplitOnPaneFocusChanged(sessionID string) (changed bool, colla
 	}
 	a.SyncSplitPanesFromController(a.CurrentID)
 	a.RestoreSplitDraftsAfterTransition(snap)
-	a.Signals.Notify(kit.DomainLayout, kit.DomainChat)
+	a.SyncStageNav()
+	a.Signals.Notify(kit.DomainChat)
 	return true, collapsed
 }
 
@@ -297,7 +302,8 @@ func (a *App) SyncSplitOnSessionOpened(sessionID string) (changed bool, collapse
 		a.SplitStage.Reset()
 		a.ChatSplit.Share = pane.SplitDefaultShare
 		a.ChatSplit.LastStageW = 0
-		a.Signals.Notify(kit.DomainLayout, kit.DomainChat)
+		a.SyncStageNav()
+		a.Signals.Notify(kit.DomainChat)
 		return true, true
 	}
 	return a.SyncSplitOnPaneFocusChanged(sessionID)

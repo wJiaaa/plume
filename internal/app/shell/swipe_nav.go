@@ -49,7 +49,7 @@ func (a *app) initMainSwipeNav(
 	// 仅在弹窗打开、切入独立页、面板最大化或窗口失焦时主动中止未完成的横滑手势。
 	ui.Watch(func() bool {
 		overlayOpen := a.watchAnyOverlayOpen()
-		_ = a.Signals.Watch(kit.DomainLayout)
+		_ = a.WatchStageNav()
 		ls := vs.layoutMemo.Get()
 		g := vs.geomMemo.Get()
 		active := activeReader.Get()

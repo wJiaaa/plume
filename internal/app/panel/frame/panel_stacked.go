@@ -74,7 +74,8 @@ func (c *Controller) singleStackedPanelHeight(stageH float32) float32 {
 
 func (c *Controller) computeStackedStageSnap(cfg MainStageLayout) stackedStageSnap {
 	_ = c.app.Signals.Watch(kit.DomainPanel)
-	_ = c.app.Signals.Watch(kit.DomainLayout)
+	_ = c.app.WatchStageNav()
+	_ = c.app.WatchPanelGeomRev()
 	var snap stackedStageSnap
 	if cfg.StageH != nil {
 		snap.stageH = cfg.StageH()
@@ -318,7 +319,7 @@ func (c *Controller) buildStackedVertResizer(snapMemo *ui.Memo[stackedStageSnap]
 				st.VertDragDeltaY = 0
 				st.VerticalShare = paneDefaultShare
 				dragLayout = nil
-				c.app.Signals.Notify(kit.DomainLayout)
+				c.app.BumpPanelGeom()
 				return
 			}
 			dragLayout = st
@@ -337,7 +338,7 @@ func (c *Controller) buildStackedVertResizer(snapMemo *ui.Memo[stackedStageSnap]
 				maxH := max(paneStackedPanelMin, stageH-paneStackedChatMin-paneStackedGap)
 				nextH := min(maxH, max(paneStackedPanelMin, st.VertDragStartH-st.VertDragDeltaY))
 				st.VerticalShare = min(paneMaxShare, max(paneMinShare, nextH/stageH))
-				c.app.Signals.Notify(kit.DomainLayout)
+				c.app.BumpPanelGeom()
 			}
 		case ui.PointerRelease, ui.PointerCancel:
 			if dragLayout != nil && dragLayout.VertDragActive {

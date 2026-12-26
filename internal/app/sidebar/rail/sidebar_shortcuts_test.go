@@ -315,13 +315,15 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 
 	// 8. 插件热停用自动隐藏，热重启后自动恢复。
 	fx.setEnabled("plume.image", false)
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainPlugins)
+	a.PluginsSignals().BumpCatalog()
+	a.Signals.Notify(kit.DomainSidebar)
 	tester.Frame()
 	if _, ok := tester.Find("画廊"); ok {
 		t.Fatal("停用插件后快捷项应自动隐藏")
 	}
 	fx.setEnabled("plume.image", true)
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainPlugins)
+	a.PluginsSignals().BumpCatalog()
+	a.Signals.Notify(kit.DomainSidebar)
 	tester.Frame()
 	if _, ok := tester.Find("画廊"); !ok {
 		t.Fatal("重新启用插件后应自动恢复先前固定项")

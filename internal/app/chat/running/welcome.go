@@ -154,7 +154,11 @@ func (a *view) buildWelcomeFor(cp *state.ChatPane, buildComposer func()) {
 	readRed := func() bool { return a.app.ReduceMotion() || palRed() }
 	mountedAt := c.Now()
 	lineMemo := ui.NewMemo(func() welcomeLineState {
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		ps := a.app.PluginsSignals()
+		_, _ = ps.WatchLightSlots(), ps.WatchCatalog()
+		if a.app.PluginSurfaces != nil {
+			_ = a.app.PluginSurfaces.Rev()
+		}
 		return a.resolveWelcomeLine(c.Locale())
 	})
 

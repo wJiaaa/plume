@@ -216,10 +216,11 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 		}
 		shell := ui.Row().Key("panel-shell").Ref(&c.panelHandle).Style(shellAttrs...)
 		shellSize := shell.Size()
-		layoutRev := c.app.Signals.Signal(kit.DomainLayout)
 		ui.Effect(func() {
 			_ = shellSize.Get()
-			_ = layoutRev.Get()
+			_ = c.app.WatchStageNav()
+			_ = c.app.WatchSidebarWidthRev()
+			_ = c.app.WatchPanelGeomRev()
 			m := metricsMemo.Get()
 			dragging := c.resizer.IsDragging() || c.app.SidebarResizer.IsDragging()
 			if shell.Valid() {
@@ -389,15 +390,15 @@ func (c *Controller) startCatalogSignature(sid string) string {
 }
 
 func (c *Controller) buildPanelPane(bodyW, frozenTermW func() float32) {
-	pluginsRev := c.app.Signals.Signal(kit.DomainPlugins)
+	catalogRev := c.app.PluginsSignals().CatalogRev
 	ui.Effect(func() {
-		_ = pluginsRev.Get()
+		_ = catalogRev.Get()
 		// 仅经帧外 UI 队列调度目录对账，严禁在渲染或键函数内同步执行关窗、写信号或落盘副作用。
 		c.scheduleReconcileCatalog()
 	})
 	ui.DynamicOn(func() panelPaneIdentity {
 		_ = c.app.Signals.Watch(kit.DomainPanel)
-		_ = c.app.Signals.Watch(kit.DomainPlugins)
+		_ = c.app.PluginsSignals().WatchCatalog()
 		panelOpen := c.IsPanelOpen()
 		tab, ok := c.displayActiveTab()
 		if !ok {

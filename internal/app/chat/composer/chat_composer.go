@@ -189,20 +189,23 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 			}
 		})
 	}
-	outer.Style(s.Width(s.Fill), s.Justify(s.Center), s.Dynamic(func() s.Attr {
-		a.watchDomains(kit.DomainLayout)
-		switch {
-		case isChild:
-			return s.Padding(0, 16, 19, 16)
-		case isPopout:
-			return s.Padding(0, 16, 14, 16)
-		case centered:
-			return s.Padding(0)
-		default:
+	switch {
+	case isChild:
+		outer.Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(0, 16, 19, 16))
+	case isPopout:
+		outer.Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(0, 16, 14, 16))
+	case centered:
+		outer.Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(0))
+	default:
+		stageWSig := pc.cp.EnsureStageW()
+		outer.Style(s.Width(s.Fill), s.Justify(s.Center), s.Dynamic(func() s.Attr {
+			_ = stageWSig.Get()
+			_ = a.app.WatchStageNav()
+			_ = a.app.WatchPanelGeomRev()
 			pl, pr := kit.ChatColumnInsets(resolveOuterW(), readMaxW())
 			return s.Padding(0, pr, 19, pl)
-		}
-	}))
+		}))
+	}
 	a.applyComposerDockFlight(outer, pc, centered, isChild || isPopout)
 	currentView := func() *state.SessionView { return a.app.ViewForPane(pc.cp) }
 	hasModelFn := func() bool {
@@ -246,7 +249,8 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 			aboveBox.Children(func() {
 				if !isChild && !isPopout {
 					ui.Show(ui.NewMemo(func() bool {
-						a.watchDomains(kit.DomainChat, kit.DomainComposer, kit.DomainLayout, kit.DomainOverlays)
+						_ = a.app.WatchStageNav()
+						a.watchDomains(kit.DomainChat, kit.DomainComposer, kit.DomainOverlays)
 						return a.app.IsActivePane(pc.cp)
 					}), func() {
 						if a.host.BuildSetupStatusBar != nil {
@@ -259,7 +263,12 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 						p, w, s, c, l, sig string
 					}
 					aboveKey := ui.NewMemo(func() aboveKeyT {
-						a.watchDomains(kit.DomainChat, kit.DomainPlugins)
+						a.watchDomains(kit.DomainChat)
+						ps := a.app.PluginsSignals()
+						_, _, _ = ps.WatchCatalog(), ps.WatchUIMount(), ps.WatchLightSlots()
+						if a.app.PluginSurfaces != nil {
+							_ = a.app.PluginSurfaces.Rev()
+						}
 						sig := ""
 						if a.host.ComposerAboveSignature != nil {
 							sig = a.host.ComposerAboveSignature()
@@ -418,7 +427,7 @@ func (a *view) buildComposerRichInput(p composerRichInputParams) {
 			return composerPlaceholderWithApprovalFor(locales.In(c.Locale()), runningFn(), a.waitingApprovalForPane(pc), pc.cp, resolveCardW())
 		},
 		GhostSuggestion: func() string {
-			a.watchDomains(kit.DomainChat, kit.DomainComposer, kit.DomainPlugins)
+			a.watchDomains(kit.DomainChat, kit.DomainComposer)
 			if inputSig.Get() != "" {
 				return ""
 			}
@@ -552,7 +561,8 @@ func (a *view) watchComposerSync(
 		}
 	})
 	sidMemo := ui.NewMemo(func() string {
-		a.watchDomains(kit.DomainChat, kit.DomainComposer, kit.DomainLayout)
+		_ = a.app.WatchStageNav()
+		a.watchDomains(kit.DomainChat, kit.DomainComposer)
 		return pc.sid()
 	})
 	lastSyncedSID := ui.Untrack(sidMemo.Get)

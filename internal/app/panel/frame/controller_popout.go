@@ -369,8 +369,12 @@ func (c *Controller) reconcileCatalog(notify bool) bool {
 			c.PersistScope(sid)
 		}
 	}
-	if changed && notify {
-		c.notifyPanelLayout()
+	if changed {
+		if notify {
+			c.notifyPanelLayout()
+		} else {
+			c.syncStageNavPanelSummary()
+		}
 	}
 	return changed
 }

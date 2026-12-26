@@ -1,5 +1,5 @@
 // browser_signal_narrowing_test.go 验证主壳层会话运行态查询 fail-closed、预览整页截图复制与静帧回退，
-// 以及浏览器标签标题更新与独立弹窗的精确信号域收窄（零 DomainPlugins 扩散）。
+// 以及浏览器标签标题更新与独立弹窗的精确信号域收窄（零插件域信号扩散）。
 package shell
 
 import (
@@ -267,8 +267,16 @@ func attachBrowserPluginForTitleParity(t *testing.T, h *harness) *pluginruntime.
 	return pluginRT
 }
 
+func pluginReactiveSnapshot(ps *state.PluginsReactiveSignals) [11]uint64 {
+	return [11]uint64{
+		ps.CatalogRev.Peek(), ps.UIMountRev.Peek(), ps.RulesRev.Peek(), ps.StewardRev.Peek(),
+		ps.MemoryHintRev.Peek(), ps.EngineModelsRev.Peek(), ps.ExtHubRev.Peek(), ps.NotifsRev.Peek(),
+		ps.SessionMarkRev.Peek(), ps.StartPaneRev.Peek(), ps.LightSlotsRev.Peek(),
+	}
+}
+
 // waitBrowserMountAndTitleSettled 同步等待浏览器原生挂载提交、commitPendingNativeMount 锁外 OnInvalidate 派发落稳及目标标题同步完成。
-func waitBrowserMountAndTitleSettled(h *harness, tabID int, browserKind, wantTitle string, pluginsBeforeMount uint64) {
+func waitBrowserMountAndTitleSettled(h *harness, tabID int, browserKind, wantTitle string, uiMountBeforeMount uint64) {
 	h.t.Helper()
 	h.applyUntil("等待原生挂载、挂载域失效通知和初始面板标题同步完成", func() bool {
 		h.tester.Frame()
@@ -281,7 +289,7 @@ func waitBrowserMountAndTitleSettled(h *harness, tabID int, browserKind, wantTit
 				return false
 			}
 		}
-		if h.app.Signals.Signal(kit.DomainPlugins).Peek() <= pluginsBeforeMount {
+		if h.app.PluginsSignals().UIMountRev.Peek() <= uiMountBeforeMount {
 			return false
 		}
 		meta, ok := h.app.pluginUIMgr.PanelMetaFor(tabID, browserKind, true)
@@ -290,7 +298,7 @@ func waitBrowserMountAndTitleSettled(h *harness, tabID int, browserKind, wantTit
 	drainTestUpdates(h)
 }
 
-// #164: 验证浏览器标题与局部刷新仅通知 kit.DomainPanel，不广播 kit.DomainPlugins，
+// #164: 验证浏览器标题与局部刷新仅通知 kit.DomainPanel，不广播任何插件域细粒度信号，
 // 且空/重复标题零通知、后台标签变更不扰动外层面板域。
 func TestOnPageTitleUpdatedNarrowsSignalsAndDeduplicates(t *testing.T) {
 	h := newSplitE2EHarness(t)
@@ -308,7 +316,8 @@ func TestOnPageTitleUpdatedNarrowsSignalsAndDeduplicates(t *testing.T) {
 	h.app.CommitActiveSession(sid)
 	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid})
 	drainTestUpdates(h)
-	pluginsBeforeMount := h.app.Signals.Signal(kit.DomainPlugins).Peek()
+	ps := h.app.PluginsSignals()
+	uiMountBeforeMount := ps.UIMountRev.Peek()
 	h.app.web.OpenBrowserPanel(sid)
 	h.settle()
 	activeTab, ok := h.activePanelTab()
@@ -337,37 +346,36 @@ func TestOnPageTitleUpdatedNarrowsSignalsAndDeduplicates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenTab tab2: %v", err)
 	}
-	// 首帧挂载完成会通过锁外 OnInvalidate 通知面板和插件域，采样前先确认挂载提交、失效通知与 tab2 标题同步全部落稳。
-	waitBrowserMountAndTitleSettled(h, activeTab.ID, browserKind, tab2.URL, pluginsBeforeMount)
+	// 首帧挂载完成会通过锁外 OnInvalidate 通知面板和 UIMountRev，采样前先确认挂载提交、失效通知与 tab2 标题同步全部落稳。
+	waitBrowserMountAndTitleSettled(h, activeTab.ID, browserKind, tab2.URL, uiMountBeforeMount)
 
 	panelSig := h.app.Signals.Signal(kit.DomainPanel)
-	pluginsSig := h.app.Signals.Signal(kit.DomainPlugins)
 
-	// 1. 活跃标签（tab2）元数据变化仅通知 kit.DomainPanel，严禁广播 kit.DomainPlugins。
+	// 1. 活跃标签（tab2）元数据变化仅通知 kit.DomainPanel，严禁广播任何插件域细粒度信号。
 	basePanel := panelSig.Peek()
-	basePlugins := pluginsSig.Peek()
+	basePlugins := pluginReactiveSnapshot(ps)
 	h.app.web.NotifyBrowserPageMeta(sid, tab2.ID)
 	drainTestUpdates(h)
 	if panelSig.Peek() != basePanel+1 {
 		t.Fatalf("活跃浏览器标签元数据更新应仅推进 1 次 kit.DomainPanel：got %d want %d", panelSig.Peek(), basePanel+1)
 	}
-	if pluginsSig.Peek() != basePlugins {
-		t.Fatalf("浏览器活跃标签标题/元数据更新严禁广播 kit.DomainPlugins：%d -> %d", basePlugins, pluginsSig.Peek())
+	if got := pluginReactiveSnapshot(ps); got != basePlugins {
+		t.Fatalf("浏览器活跃标签标题/元数据更新严禁广播插件域信号：%v -> %v", basePlugins, got)
 	}
 
-	// 2. 后台非活跃标签（tab1）元数据变化不得打扰外层 kit.DomainPanel 或 kit.DomainPlugins。
+	// 2. 后台非活跃标签（tab1）元数据变化不得打扰外层 kit.DomainPanel 或任何插件域信号。
 	bgPanel := panelSig.Peek()
-	bgPlugins := pluginsSig.Peek()
+	bgPlugins := pluginReactiveSnapshot(ps)
 	h.app.web.NotifyBrowserPageMeta(sid, tab1.ID)
 	drainTestUpdates(h)
-	if panelSig.Peek() != bgPanel || pluginsSig.Peek() != bgPlugins {
-		t.Fatalf("后台非活跃标签元数据变化不得通知 DomainPanel/DomainPlugins：panel %d->%d plugins %d->%d",
-			bgPanel, panelSig.Peek(), bgPlugins, pluginsSig.Peek())
+	if panelSig.Peek() != bgPanel || pluginReactiveSnapshot(ps) != bgPlugins {
+		t.Fatalf("后台非活跃标签元数据变化不得通知 DomainPanel 或插件域信号：panel %d->%d plugins %v->%v",
+			bgPanel, panelSig.Peek(), bgPlugins, pluginReactiveSnapshot(ps))
 	}
 
-	// 3. 活跃标签切换仅推进 kit.DomainPanel，严禁广播 kit.DomainPlugins。
+	// 3. 活跃标签切换仅推进 kit.DomainPanel，严禁广播任何插件域细粒度信号。
 	switchPanel := panelSig.Peek()
-	switchPlugins := pluginsSig.Peek()
+	switchPlugins := pluginReactiveSnapshot(ps)
 	if _, err := svc.BrowserManager().SwitchTab(sid, tab1.ID, false); err != nil {
 		t.Fatalf("SwitchTab tab1: %v", err)
 	}
@@ -375,8 +383,8 @@ func TestOnPageTitleUpdatedNarrowsSignalsAndDeduplicates(t *testing.T) {
 	if panelSig.Peek() <= switchPanel {
 		t.Fatalf("活跃浏览器标签切换应通知 kit.DomainPanel：%d -> %d", switchPanel, panelSig.Peek())
 	}
-	if pluginsSig.Peek() != switchPlugins {
-		t.Fatalf("浏览器标签切换严禁广播 kit.DomainPlugins：%d -> %d", switchPlugins, pluginsSig.Peek())
+	if got := pluginReactiveSnapshot(ps); got != switchPlugins {
+		t.Fatalf("浏览器标签切换严禁广播插件域信号：%v -> %v", switchPlugins, got)
 	}
 
 	// 等待步骤 3 SwitchTab 触发的异步插件标题回写（tab1）落稳后再测手动 SetSlotTitle 去重，避免异步回调覆盖测试标题。
@@ -387,46 +395,46 @@ func TestOnPageTitleUpdatedNarrowsSignalsAndDeduplicates(t *testing.T) {
 	})
 	drainTestUpdates(h)
 
-	// 4. 通过宿主面板标题元数据更新（SetSlotTitle）验证：新标题仅刷 DomainPanel 不广播 DomainPlugins，
+	// 4. 通过宿主面板标题元数据更新（SetSlotTitle）验证：新标题仅刷 DomainPanel 不广播插件域信号，
 	// 相同标题（含空白变体）与空标题严格去重、零通知。
 	beforeSetPanel := panelSig.Peek()
-	beforeSetPlugins := pluginsSig.Peek()
+	beforeSetPlugins := pluginReactiveSnapshot(ps)
 	h.app.pluginUIMgr.SetSlotTitle(webbrowser.PluginID, surfID, "Docs Home")
 	drainTestUpdates(h)
 	if panelSig.Peek() <= beforeSetPanel {
 		t.Fatalf("SetSlotTitle 变更标题应通知 kit.DomainPanel：%d -> %d", beforeSetPanel, panelSig.Peek())
 	}
-	if pluginsSig.Peek() != beforeSetPlugins {
-		t.Fatalf("浏览器面板标题更新不得广播 kit.DomainPlugins：%d -> %d", beforeSetPlugins, pluginsSig.Peek())
+	if got := pluginReactiveSnapshot(ps); got != beforeSetPlugins {
+		t.Fatalf("浏览器面板标题更新不得广播插件域信号：%v -> %v", beforeSetPlugins, got)
 	}
 
 	dupPanel := panelSig.Peek()
-	dupPlugins := pluginsSig.Peek()
+	dupPlugins := pluginReactiveSnapshot(ps)
 	for _, dup := range []string{"Docs Home", "  Docs Home  "} {
 		h.app.pluginUIMgr.SetSlotTitle(webbrowser.PluginID, surfID, dup)
 	}
 	drainTestUpdates(h)
-	if panelSig.Peek() != dupPanel || pluginsSig.Peek() != dupPlugins {
-		t.Fatalf("重复标题（含空白变体）必须零通知：panel %d->%d plugins %d->%d",
-			dupPanel, panelSig.Peek(), dupPlugins, pluginsSig.Peek())
+	if panelSig.Peek() != dupPanel || pluginReactiveSnapshot(ps) != dupPlugins {
+		t.Fatalf("重复标题（含空白变体）必须零通知：panel %d->%d plugins %v->%v",
+			dupPanel, panelSig.Peek(), dupPlugins, pluginReactiveSnapshot(ps))
 	}
 
 	// 清除标题后再次传入空/纯空白标题亦必须零通知。
 	h.app.pluginUIMgr.SetSlotTitle(webbrowser.PluginID, surfID, "")
 	drainTestUpdates(h)
 	emptyPanel := panelSig.Peek()
-	emptyPlugins := pluginsSig.Peek()
+	emptyPlugins := pluginReactiveSnapshot(ps)
 	for _, empty := range []string{"", "   "} {
 		h.app.pluginUIMgr.SetSlotTitle(webbrowser.PluginID, surfID, empty)
 	}
 	drainTestUpdates(h)
-	if panelSig.Peek() != emptyPanel || pluginsSig.Peek() != emptyPlugins {
-		t.Fatalf("空/空白标题重复提交必须零通知：panel %d->%d plugins %d->%d",
-			emptyPanel, panelSig.Peek(), emptyPlugins, pluginsSig.Peek())
+	if panelSig.Peek() != emptyPanel || pluginReactiveSnapshot(ps) != emptyPlugins {
+		t.Fatalf("空/空白标题重复提交必须零通知：panel %d->%d plugins %v->%v",
+			emptyPanel, panelSig.Peek(), emptyPlugins, pluginReactiveSnapshot(ps))
 	}
 }
 
-// #165: 验证主面板关闭且无副窗时浏览器变更零域通知，存在独立弹出浏览器窗时仅通知 DomainPanel 不广播 DomainPlugins。
+// #165: 验证主面板关闭且无副窗时浏览器变更零域通知，存在独立弹出浏览器窗时仅通知 DomainPanel 不广播插件域信号。
 func TestOnPageTitleUpdatedRefreshesPopoutWindowWithoutDomainPlugins(t *testing.T) {
 	h := newSplitE2EHarness(t)
 
@@ -468,34 +476,34 @@ func TestOnPageTitleUpdatedRefreshesPopoutWindowWithoutDomainPlugins(t *testing.
 	drainTestUpdates(h)
 
 	panelSig := h.app.Signals.Signal(kit.DomainPanel)
-	pluginsSig := h.app.Signals.Signal(kit.DomainPlugins)
+	ps := h.app.PluginsSignals()
 
-	// 1. 主窗面板关闭且无副窗时：浏览器页面/标签变更不得触发 DomainPanel 或 DomainPlugins。
+	// 1. 主窗面板关闭且无副窗时：浏览器页面/标签变更不得触发 DomainPanel 或任何插件域信号。
 	if h.app.panelCtrl.IsPanelOpen() || len(deskwin.PopoutPanelWindows(&h.app.desktop.windows)) != 0 {
 		t.Fatalf("前置条件应为面板关闭且无弹出窗：open=%v popouts=%d",
 			h.app.panelCtrl.IsPanelOpen(), len(deskwin.PopoutPanelWindows(&h.app.desktop.windows)))
 	}
 	basePanel := panelSig.Peek()
-	basePlugins := pluginsSig.Peek()
+	basePlugins := pluginReactiveSnapshot(ps)
 	if _, err := svc.BrowserManager().SwitchTab(sid, tab1.ID, false); err != nil {
 		t.Fatalf("SwitchTab while closed: %v", err)
 	}
 	drainTestUpdates(h)
-	if panelSig.Peek() != basePanel || pluginsSig.Peek() != basePlugins {
-		t.Fatalf("closed panel without popout should not notify DomainPanel/DomainPlugins: panel %d->%d plugins %d->%d",
-			basePanel, panelSig.Peek(), basePlugins, pluginsSig.Peek())
+	if panelSig.Peek() != basePanel || pluginReactiveSnapshot(ps) != basePlugins {
+		t.Fatalf("closed panel without popout should not notify DomainPanel or plugin signals: panel %d->%d plugins %v->%v",
+			basePanel, panelSig.Peek(), basePlugins, pluginReactiveSnapshot(ps))
 	}
 
-	// 2. 弹出独立浏览器窗后（主面板关闭）：标签变更必须通知 DomainPanel 刷新弹出窗，且不广播 DomainPlugins。
-	pluginsBeforeMount := pluginsSig.Peek()
+	// 2. 弹出独立浏览器窗后（主面板关闭）：标签变更必须通知 DomainPanel 刷新弹出窗，且不广播插件域信号。
+	uiMountBeforeMount := ps.UIMountRev.Peek()
 	h.app.web.OpenBrowserPanel(sid)
 	activeTab, ok := h.activePanelTab()
 	if !ok {
 		t.Fatal("expected active browser panel tab before popout")
 	}
-	// 因为首次打开浏览器面板触发的原生挂载与初始标题同步也会通知 DomainPlugins，
+	// 因为首次打开浏览器面板触发的原生挂载与初始标题同步也会推进 UIMountRev，
 	// 所以先等待主窗首帧挂载、锁外 OnInvalidate 与初始标题全部落稳并排空事件队列，再弹出副窗采样，避免异步挂载迟落污染断言窗口。
-	waitBrowserMountAndTitleSettled(h, activeTab.ID, browserKind, tab1.URL, pluginsBeforeMount)
+	waitBrowserMountAndTitleSettled(h, activeTab.ID, browserKind, tab1.URL, uiMountBeforeMount)
 	deskwin.PopoutPanelTab(&h.app.App, &h.app.desktop.windows, activeTab.ID)
 	drainTestUpdates(h)
 	if len(deskwin.PopoutPanelWindows(&h.app.desktop.windows)) != 1 || h.app.panelCtrl.IsPanelOpen() {
@@ -504,7 +512,7 @@ func TestOnPageTitleUpdatedRefreshesPopoutWindowWithoutDomainPlugins(t *testing.
 	}
 
 	popPanel := panelSig.Peek()
-	popPlugins := pluginsSig.Peek()
+	popPlugins := pluginReactiveSnapshot(ps)
 	if _, err := svc.BrowserManager().SwitchTab(sid, tab1.ID, false); err != nil {
 		t.Fatalf("SwitchTab with popout: %v", err)
 	}
@@ -512,8 +520,8 @@ func TestOnPageTitleUpdatedRefreshesPopoutWindowWithoutDomainPlugins(t *testing.
 	if panelSig.Peek() <= popPanel {
 		t.Fatalf("expected popout active tab change to notify DomainPanel: %d -> %d", popPanel, panelSig.Peek())
 	}
-	if pluginsSig.Peek() != popPlugins {
-		t.Fatalf("popout update must not broadcast DomainPlugins: %d -> %d", popPlugins, pluginsSig.Peek())
+	if got := pluginReactiveSnapshot(ps); got != popPlugins {
+		t.Fatalf("popout update must not broadcast plugin signals: %v -> %v", popPlugins, got)
 	}
 }
 

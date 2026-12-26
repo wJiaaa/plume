@@ -111,7 +111,7 @@ func (a *app) onMainWindowFocused() {
 		a.pluginUIMgr.DispatchHostEventToSlot(pluginapi.UISlotPage, "", "host.window_focused", nil)
 		a.pluginUIMgr.DispatchHostEventToSlot(pluginapi.UISlotPageSidebar, "", "host.window_focused", nil)
 	}
-	a.Signals.Notify(kit.DomainPlugins)
+	a.PluginsSignals().BumpUIMount()
 }
 
 func (a *app) onPanelTabMountSeq(tabID int, kind, windowID string, popout bool, mountSeq uint64) {
@@ -369,7 +369,8 @@ func (a *app) publishTurnFinished(sessionID, outcome string) {
 	})
 	a.sessions.OnWorktreeTurnFinished(sid)
 	a.web.OnTurnFinished(sid)
-	a.Signals.Notify(kit.DomainPlugins, kit.DomainOverlays, kit.DomainSidebar)
+	a.PluginsSignals().BumpLightSlots()
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 }
 
 func canonicalTurnStopReason(outcome string) string {

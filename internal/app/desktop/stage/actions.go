@@ -84,6 +84,7 @@ func (c *Controller) FocusPane(paneID string) bool {
 	curID := c.app.CurrentID
 	if targetSide == st.FocusedSide {
 		c.app.SyncSplitPanesFromController(curID)
+		c.app.SyncStageNav()
 		return false
 	}
 

@@ -104,7 +104,7 @@ func (a *view) openFilePreviewAtLine(filePath string, line int) {
 			}
 		}
 		a.notifyPersistNeeded(ref.ID)
-		a.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+		a.app.Signals.Notify(kit.DomainPanel)
 		return
 	}
 
@@ -118,7 +118,7 @@ func (a *view) openFilePreviewAtLine(filePath string, line int) {
 	a.host.setTabState(ref.ID, st)
 	a.loadFilePreviewForTab(ref.ID, st, previewLoadOpts{})
 	a.notifyPersistNeeded(ref.ID)
-	a.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	a.app.Signals.Notify(kit.DomainPanel)
 }
 
 // focusPreviewPanel 聚焦最近打开的文件预览标签（⌥⌘P）。

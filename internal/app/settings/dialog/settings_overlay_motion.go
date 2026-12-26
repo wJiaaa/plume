@@ -257,7 +257,7 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 		extSig  uint64
 	}
 	ui.DynamicOn(func() navKey {
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		_ = a.app.PluginsSignals().WatchCatalog()
 		loc := c.Locale()
 		extSig := uint64(0)
 		for _, e := range a.externalSettingsNavEntries(locales.In(loc)) {

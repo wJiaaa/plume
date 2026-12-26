@@ -381,7 +381,9 @@ func (a *view) buildMemoryUpdateHintBanner(cp *pane.ChatPane, readMsgs func() lo
 		ok                         bool
 	}
 	hintMemo := ui.NewMemo(func() memHintSnap {
-		a.watchDomains(kit.DomainChat, kit.DomainPlugins)
+		a.watchDomains(kit.DomainChat)
+		_ = a.app.PluginsSignals().WatchMemoryHint()
+		_ = a.app.AgentRuntime.MemoryPreview.WatchHintRev()
 		sid := paneSessionID(cp, a.app.CurrentView())
 		if sid == "" {
 			return memHintSnap{}
@@ -433,7 +435,8 @@ func (a *view) buildMemoryUpdateHintBanner(cp *pane.ChatPane, readMsgs func() lo
 								sn := hintMemo.Peek()
 								if sn.sid != "" {
 									a.app.AgentRuntime.MemoryPreview.DismissSessionHint(sn.sid)
-									a.app.Signals.Notify(kit.DomainChat, kit.DomainPlugins)
+									a.app.PluginsSignals().BumpMemoryHint()
+									a.app.Signals.Notify(kit.DomainChat)
 								}
 							},
 						})
@@ -486,7 +489,8 @@ func (a *view) buildChatPaneBanners(cp *pane.ChatPane, readMsgs func() locales.M
 			})
 		})
 		stewardMemo := ui.NewMemo(func() string {
-			a.watchDomains(kit.DomainChat, kit.DomainPlugins)
+			a.watchDomains(kit.DomainChat)
+			_ = a.app.PluginsSignals().WatchSteward()
 			if st := a.app.AgentRuntime.Steward; st.Active {
 				if st.RelayNotice != "" {
 					return st.RelayNotice

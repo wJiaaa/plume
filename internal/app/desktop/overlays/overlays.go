@@ -118,7 +118,8 @@ func (c *cmdKEntryCollector) add(e CmdKEntry, keywords ...string) {
 func (a *view) leaveStandalonePagesForCmdK() {
 	a.app.AgentRuntime.LeaveExtensions()
 	a.app.LeavePluginRailPage()
-	a.app.Signals.Notify(kit.DomainLayout, kit.DomainOverlays)
+	a.app.SyncStageNav()
+	a.app.Signals.Notify(kit.DomainOverlays)
 }
 
 func (a *view) appendCmdKActionEntries(col *cmdKEntryCollector, m locales.Messages) {
@@ -230,7 +231,8 @@ func (a *view) appendCmdKPlaceAndProjectEntries(col *cmdKEntryCollector, m local
 			a.app.MainWindow().CloseTransientPopovers()
 			// 使用无类型常量字面量 "extensions"，遵守 overlays 不导入 state/extensions 的分层白名单。
 			a.app.AgentRuntime.SidebarNav.SwitchTo("extensions")
-			a.app.Signals.Notify(kit.DomainLayout, kit.DomainOverlays)
+			a.app.SyncStageNav()
+			a.app.Signals.Notify(kit.DomainOverlays)
 		},
 	}, "extensions", "plugins", "skills", "connectors", "mcp", "marketplace", "扩展", "插件市场")
 	if a.host.RailPages != nil {
@@ -261,7 +263,8 @@ func (a *view) appendCmdKPlaceAndProjectEntries(col *cmdKEntryCollector, m local
 				ID: "place-rail-" + pid, Group: placesGroup, Title: title, Subtitle: sub, Icon: ic,
 				Run: func() {
 					a.app.OpenPluginRailPage(pid)
-					a.app.Signals.Notify(kit.DomainLayout, kit.DomainOverlays)
+					a.app.SyncStageNav()
+					a.app.Signals.Notify(kit.DomainOverlays)
 				},
 			}, "page", pid, title, sub)
 		}

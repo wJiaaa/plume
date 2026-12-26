@@ -176,12 +176,13 @@ func newFineGrainedOverlayProbeTester(t *testing.T) (*app, *ui.Tester, *overlayR
 
 func TestBatchedDomainNotificationsShowRetryDialog(t *testing.T) {
 	for _, scenario := range []struct {
-		name  string
-		extra []kit.UIDomain
+		name       string
+		extra      []kit.UIDomain
+		bumpLayout bool
 	}{
-		{"单域通知", nil},
-		{"同帧浮层两次和布局一次", []kit.UIDomain{kit.DomainOverlays, kit.DomainLayout}},
-		{"同帧浮层四次和面板一次", []kit.UIDomain{kit.DomainOverlays, kit.DomainOverlays, kit.DomainOverlays, kit.DomainPanel}},
+		{"单域通知", nil, false},
+		{"同帧浮层两次和布局一次", []kit.UIDomain{kit.DomainOverlays}, true},
+		{"同帧浮层四次和面板一次", []kit.UIDomain{kit.DomainOverlays, kit.DomainOverlays, kit.DomainOverlays, kit.DomainPanel}, false},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			app, tester, probes := newFineGrainedOverlayProbeTester(t)
@@ -196,6 +197,10 @@ func TestBatchedDomainNotificationsShowRetryDialog(t *testing.T) {
 				app.chat.cards.RetryTurnFromTodo(app.ActivePane().ID, app.ActiveSessionID())
 				for _, domain := range scenario.extra {
 					app.Signals.Notify(domain)
+				}
+				if scenario.bumpLayout {
+					app.BumpNavEpoch()
+					app.BumpPanelGeom()
 				}
 			})
 			tester.Frame()

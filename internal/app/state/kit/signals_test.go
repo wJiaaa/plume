@@ -13,7 +13,7 @@ func TestUISignalsBatchOrderDedupNestingAndPanicReset(t *testing.T) {
 	var seen []UIDomain
 
 	tt := ui.NewTester(func() {
-		for _, dom := range []UIDomain{DomainChat, DomainComposer, DomainPanel, DomainLayout} {
+		for _, dom := range []UIDomain{DomainChat, DomainComposer, DomainPanel, DomainOverlays} {
 			d := dom
 			first := true
 			ui.Watch(func() uint64 { return sigs.Watch(d) }, func(_, _ uint64) {
@@ -40,9 +40,9 @@ func TestUISignalsBatchOrderDedupNestingAndPanicReset(t *testing.T) {
 		if len(seen) != 0 {
 			t.Fatalf("外层 Batch 尚未结束不应提前刷出，seen=%v", seen)
 		}
-		sigs.Notify(DomainLayout, DomainPanel)
+		sigs.Notify(DomainOverlays, DomainPanel)
 	})
-	wantOrder := []UIDomain{DomainChat, DomainComposer, DomainPanel, DomainLayout}
+	wantOrder := []UIDomain{DomainChat, DomainComposer, DomainPanel, DomainOverlays}
 	if !slices.Equal(seen, wantOrder) {
 		t.Fatalf("Batch 应去重并按首次入队顺序刷出：want=%v got=%v", wantOrder, seen)
 	}

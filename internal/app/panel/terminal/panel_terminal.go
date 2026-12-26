@@ -94,6 +94,7 @@ func (a *view) runCommandInTerminal(raw string) {
 					a.startTab(ref, cwd)
 					st = a.host.tab(ref.ID)
 				}
+				a.notifyPersist(ref.ID)
 			}
 		}
 		if st == nil || st.Term == nil {
@@ -327,7 +328,6 @@ func (a *view) buildTerminalPane(ref statewf.PanelTabRef, frozenW func() float32
 	}
 	pal := theme.Reader()
 	panelRev := a.app.Signals.Signal(kit.DomainPanel)
-	layoutRev := a.app.Signals.Signal(kit.DomainLayout)
 	a.syncTerminalAppearance(st, pal)
 
 	appearFirst := true
@@ -408,7 +408,9 @@ func (a *view) buildTerminalPane(ref statewf.PanelTabRef, frozenW func() float32
 					Style(
 						s.Height(s.Fill),
 						s.Dynamic(func() s.Attr {
-							_ = layoutRev.Get()
+							_ = a.app.WatchPanelGeomRev()
+							_ = a.app.WatchSidebarWidthRev()
+							_ = a.app.WatchStageNav()
 							_ = panelRev.Get()
 							dragging := (a.host.IsDraggingResizer != nil && a.host.IsDraggingResizer()) ||
 								a.app.SidebarResizer.IsDragging()

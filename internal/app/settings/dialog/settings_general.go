@@ -79,7 +79,8 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 				}
 				a.app.Prefs.SetSplitViewEnabled(on)
 				a.app.SavePreferences()
-				a.app.Signals.Notify(kit.DomainLayout, kit.DomainChat, kit.DomainSidebar)
+				a.app.SyncStageNav()
+				a.app.Signals.Notify(kit.DomainChat, kit.DomainSidebar)
 			},
 		)
 		a.buildBoolSettingRowIcon(icons.Blocks, "set-native-ui", m.RichUiPluginName(), m.RichUiPluginDesc(),
@@ -153,7 +154,7 @@ func (a *view) buildGeneralPluginSettingsRows() {
 			if a.app.Settings.WatchOpen() {
 				openFlag = 1
 			}
-			return [2]uint64{openFlag, a.app.Signals.Watch(kit.DomainPlugins)}
+			return [2]uint64{openFlag, a.app.PluginsSignals().WatchCatalog()}
 		}, func(next, _ [2]uint64) {
 			if next[0] == 1 {
 				p.RefreshGeneralSettings()

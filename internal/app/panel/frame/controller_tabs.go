@@ -166,7 +166,7 @@ func (c *Controller) Open(req OpenRequest) (statewf.PanelTabRef, bool) {
 }
 
 // openAndSelectTab 展开指定停靠标签所属面板并激活该标签；
-// 只要展开态、激活项或标签集合任一变化，即统一单点落盘并发送含 DomainLayout 的布局通知。
+// 只要展开态、激活项或标签集合任一变化，即统一单点落盘并同步舞台面板摘要与布局几何。
 func (c *Controller) openAndSelectTab(tabID int, dropStart bool) bool {
 	if c == nil || tabID <= 0 {
 		return false
@@ -400,21 +400,24 @@ func (c *Controller) syncStageGeometry() {
 	}
 }
 
+func (c *Controller) syncStageNavPanelSummary() {
+	if c != nil && c.app != nil {
+		open := c.IsPanelOpen()
+		c.app.SyncStageNavPanelSummary(c.activeScope.SessionID, open, open && c.header.Maximized)
+	}
+}
+
 func (c *Controller) notifyPanelLayout() {
 	if c != nil {
-		c.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout, kit.DomainOverlays)
+		c.syncStageNavPanelSummary()
+		c.app.BumpPanelGeom()
+		c.app.Signals.Notify(kit.DomainPanel, kit.DomainOverlays)
 	}
 }
 
 func (c *Controller) notifyPanelOverlay() {
 	if c != nil {
 		c.app.Signals.Notify(kit.DomainPanel, kit.DomainOverlays)
-	}
-}
-
-func (c *Controller) notifyPlugins() {
-	if c != nil {
-		c.app.Signals.Notify(kit.DomainPlugins)
 	}
 }
 

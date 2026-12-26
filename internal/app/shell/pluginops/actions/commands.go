@@ -231,7 +231,8 @@ func (c *Commands) listCommands() []extproviders.CommandEntry {
 						if c.closed.Load() {
 							return
 						}
-						app.Signals.Notify(kit.DomainComposer, kit.DomainPlugins)
+						app.PluginsSignals().BumpRules()
+						app.Signals.Notify(kit.DomainComposer)
 					})
 				}
 			})
@@ -588,6 +589,7 @@ func (c *Commands) MentionItems(req stateplugins.MentionQuery, _ locales.Message
 						if c.closed.Load() {
 							return
 						}
+						app.PluginsSignals().BumpRules()
 						app.Signals.Notify(kit.DomainComposer)
 					})
 				}

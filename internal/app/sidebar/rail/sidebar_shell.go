@@ -306,7 +306,7 @@ func (a *view) buildSidebarDrawer(topInset float32) {
 	r := theme.Reader()
 	winSize := c.Size()
 	ui.Show(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainLayout)
+		_ = a.app.WatchSidebarOpen()
 		_ = a.app.Signals.Watch(kit.DomainSidebar)
 		winW := winSize.Get().Width
 		return a.app.SidebarOpen && winW > 0 && winW < kit.CompactWindowWidth
@@ -322,8 +322,8 @@ func (a *view) buildSidebarDrawer(topInset float32) {
 				(a.host.HasModalBackdropOpen != nil && a.host.HasModalBackdropOpen()) {
 				return
 			}
-			a.app.SidebarOpen = false
-			a.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+			a.app.SetSidebarOpen(false)
+			a.app.Signals.Notify(kit.DomainSidebar)
 		}
 
 		ui.Overlay(func() {
@@ -410,6 +410,7 @@ func (a *view) buildSidebarLive(live SidebarLiveLayout) {
 		})
 		body.Children(func() {
 			ui.Column().Key("sidebar-content").Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).IgnoreInput(func() bool {
+				_ = a.app.WatchSidebarOpen()
 				_ = a.app.Signals.Watch(kit.DomainSidebar)
 				return !a.app.SidebarOpen
 			}).Children(func() {

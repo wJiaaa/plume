@@ -100,11 +100,13 @@ func TestInlineRequestCardLayoutSplitMenuAndSteadyBounds(t *testing.T) {
 		t.Fatalf("内联审批卡不应改变 EffDockH：eff=%.1f base=%.1f", eff, baseDockH)
 	}
 
-	// 稳态 20 帧（含中途触发 DomainPlugins / DomainOverlays）卡片位置和尺寸必须 0 抖动。
+	// 稳态 20 帧（含中途触发插件细粒度信号 / DomainOverlays）卡片位置和尺寸必须 0 抖动。
 	steadyApproval := cardInfo.Bounds
 	for f := range 20 {
 		if f == 5 || f == 12 {
-			a.Signals.Notify(kit.DomainPlugins, kit.DomainOverlays)
+			a.PluginsSignals().BumpCatalog()
+			a.PluginsSignals().BumpUIMount()
+			a.Signals.Notify(kit.DomainOverlays)
 		}
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()

@@ -91,7 +91,7 @@ func (s *Controller) tryFocusOtherSplitPane(sessionID string) bool {
 		return false
 	}
 	a.Signals.Batch(func() {
-		s.PrepareSessionSwitch(sessionID)
+		sessionops.PrepareSessionSwitchQuiet(a, sessionID)
 		s.FocusPane(other)
 	})
 	return true
@@ -127,6 +127,7 @@ func (s *Controller) FocusPane(target *pane.ChatPane) {
 		if s.SyncOpenPanels != nil {
 			s.SyncOpenPanels(false)
 		}
+		a.SyncStageNav()
 	})
 	if keepFocus {
 		target.Composer.PendingFocus = true
@@ -139,7 +140,7 @@ func (s *Controller) FocusPane(target *pane.ChatPane) {
 		a.SyncSplitOnPaneFocusChanged(sessionID)
 	}
 	s.publishSessionMetaEvent(string(pluginapi.EventSessionFocusChanged), sessionID, target.ID)
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar, kit.DomainLayout, kit.DomainPanel)
+	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar, kit.DomainPanel)
 }
 
 func (s *Controller) commitSessionSwitch(prevID, sessionID string, keepFocus bool) {
@@ -154,7 +155,7 @@ func (s *Controller) commitSessionSwitch(prevID, sessionID string, keepFocus boo
 	// 因为首次水合目标会话面板叶子或退出扩展页时内部会触发 Notify，须与会话提交同批原子落位，
 	// 避免先以旧会话 CurrentID 闪挂对话舞台再切目标页，同时不改变后续 RestoreDraft 与 DomainChat 的通知顺序。
 	a.Signals.Batch(func() {
-		s.PrepareSessionSwitch(sessionID)
+		sessionops.PrepareSessionSwitchQuiet(a, sessionID)
 		active.SessionID = sessionID
 		active.BumpSessionEpoch()
 		a.CommitActiveSession(sessionID)
@@ -167,6 +168,7 @@ func (s *Controller) commitSessionSwitch(prevID, sessionID string, keepFocus boo
 		if s.SyncStageGeometry != nil {
 			s.SyncStageGeometry()
 		}
+		a.SyncStageNav()
 	})
 	s.RestoreDraft()
 	if keepFocus {
@@ -184,7 +186,7 @@ func (s *Controller) commitSessionSwitch(prevID, sessionID string, keepFocus boo
 			a.SyncSplitOnSessionOpened(sessionID)
 		}
 	}
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar, kit.DomainLayout, kit.DomainPanel)
+	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar, kit.DomainPanel)
 }
 
 // OpenLooseNewChat 清空当前项目选中态并进入无项目新对话，避免顶部「新对话」与 ⌘N 被先前项目或临时模型粘住。
@@ -205,7 +207,7 @@ func (s *Controller) OpenLooseNewChat() {
 	s.PrepareSessionSwitch("")
 	s.ShowSession("")
 	sidebarproj.OnWorkspaceChanged(a, s.SidebarProj)
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar, kit.DomainLayout)
+	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar)
 }
 
 // OpenSession 换到 sessionID 这个会话，"" 是新对话；隐藏子会话自动折回顶层父会话，后退、前进、草稿、双分屏焦点与面板状态跟着走。

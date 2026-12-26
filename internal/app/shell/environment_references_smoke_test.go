@@ -95,7 +95,7 @@ func TestEnvironmentReferencesSendPersistToolImageAndReload(t *testing.T) {
 	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Signals.Notify()
@@ -194,7 +194,7 @@ func TestEnvironmentReferencesPaginationPreviewAndLightbox(t *testing.T) {
 	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Signals.Notify()
@@ -311,7 +311,7 @@ func TestEnvironmentReferencesCollapsePersistsToPrefs(t *testing.T) {
 	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Signals.Notify()
@@ -386,7 +386,7 @@ func TestEnvironmentReferencesFrameBudget(t *testing.T) {
 	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Signals.Notify()
@@ -465,7 +465,7 @@ func TestEnvironmentReferencesColdCacheAsyncThumbRefresh(t *testing.T) {
 	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Signals.Notify()

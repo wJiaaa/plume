@@ -86,6 +86,14 @@ func (h *Host) metersHostFor(a *state.App) *railmeters.Host {
 	return &railmeters.Host{
 		HasModalBackdropOpen: h.HasModalBackdropOpen,
 		WatchOverlayVersion:  a.WatchOverlayVersion,
+		WatchRev: func() uint64 {
+			ps := a.PluginsSignals()
+			rev := ps.WatchLightSlots() + ps.WatchCatalog()
+			if a.PluginSurfaces != nil {
+				rev += a.PluginSurfaces.Rev()
+			}
+			return rev
+		},
 		IsBlocked: func() bool {
 			if a.Host.IsWindowFocused != nil && !a.Host.IsWindowFocused() {
 				return true
@@ -210,7 +218,7 @@ func (a *view) buildSidebarResizer(winW, sidebarW, maxSidebarW, openProgress, to
 	}
 	commit := func() {
 		a.app.SavePreferences()
-		a.app.Signals.Notify(kit.DomainLayout)
+		a.app.BumpSidebarWidth()
 	}
 	return kit.BuildEdgeResizer(&a.app.SidebarResizer, kit.EdgeResizerSpec{
 		Key:           "sidebar-resizer",
@@ -224,7 +232,7 @@ func (a *view) buildSidebarResizer(winW, sidebarW, maxSidebarW, openProgress, to
 		ReadPrefWidth: func() float32 { return a.app.Prefs.SidebarWidth() },
 		Active:        activeSig,
 		DynamicBounds: func() (float32, float32, float32, float32) {
-			_ = a.app.Signals.Watch(kit.DomainLayout)
+			_ = a.app.WatchSidebarWidthRev()
 			w, mw := a.sidebarWidthFor(liveWinW())
 			return w, kit.SidebarMinWidth, mw, kit.SidebarDefaultWidth
 		},
@@ -232,6 +240,7 @@ func (a *view) buildSidebarResizer(winW, sidebarW, maxSidebarW, openProgress, to
 		LeftX: func(w float32) float32 { return w - 2 },
 		OnChange: func(w float32) {
 			a.app.Prefs.SetSidebarWidth(w)
+			a.app.BumpSidebarWidth()
 		},
 		OnReset: func() {
 			// EdgeResizer 先调用 OnReset 再调用 applyWidth，须先落写默认宽度再执行落盘。
@@ -278,7 +287,8 @@ func (a *view) buildTopToolbarControlsForPage(showSidebarToggle bool, pageToolba
 		if a.host.StepHistory != nil {
 			a.host.StepHistory(delta)
 		}
-		a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays, kit.DomainLayout)
+		a.app.SyncStageNav()
+		a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	}
 	if showSidebarToggle {
 		a.buildSidebarToggleButton()
@@ -286,7 +296,7 @@ func (a *view) buildTopToolbarControlsForPage(showSidebarToggle bool, pageToolba
 	canStep := func(delta int) func() bool {
 		return func() bool {
 			_ = a.app.Signals.Watch(kit.DomainSidebar)
-			_ = a.app.Signals.Watch(kit.DomainLayout)
+			_ = a.app.WatchStageNav()
 			return !a.app.CanStepHistory(delta)
 		}
 	}
@@ -343,7 +353,7 @@ func (a *view) isCmdKOpenLive() bool {
 func (a *view) buildSidebarToggleButton() {
 	openFn := func() bool {
 		_ = a.app.Signals.Watch(kit.DomainSidebar)
-		_ = a.app.Signals.Watch(kit.DomainLayout)
+		_ = a.app.WatchSidebarOpen()
 		return a.app.SidebarOpen
 	}
 	labelFn := func() string {

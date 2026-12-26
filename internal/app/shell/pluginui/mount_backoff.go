@@ -188,7 +188,7 @@ func (m *Manager) EnsureNativeSlotMounted(pluginID, generation, slotID, surfaceI
 			m.mu.Lock()
 			if m.st.nativeMounts[surfaceID].mountSeq == mountSeq {
 				delete(m.st.nativeMounts, surfaceID)
-				// 因为生命周期取消不是插件运行失败，所以仅对真实失败登记退避窗口，阻断 DomainPlugins 驱动的即刻重入。
+				// 因为生命周期取消不是插件运行失败，所以仅对真实失败登记退避窗口，阻断 UIMountRev 驱动的即刻重入。
 				if m.lifeCtx.Err() == nil && !errors.Is(err, context.Canceled) {
 					m.recordMountFailureLocked(pluginID, surfaceID, genKey, now, true)
 				}

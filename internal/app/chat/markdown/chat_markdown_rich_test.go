@@ -215,12 +215,13 @@ func TestNativeUIBlockPreservesCapturedEpochAcrossPluginNotifications(t *testing
 	tt.Frame()
 	tt.Frame()
 
-	// 块渲染于 Epoch=0；随后发生隐私撤销/世代递增并触发无关的 DomainPlugins 与偏好更新。
+	// 块渲染于 Epoch=0；随后发生隐私撤销/世代递增并触发无关的插件细粒度信号与偏好更新。
 	if _, err := store.BumpContextEpoch(ctx, sum.ID, false); err != nil {
 		t.Fatalf("BumpContextEpoch: %v", err)
 	}
 	app.Prefs.SetWideChat(!app.Prefs.WideChat())
-	app.Signals.Notify(kit.DomainPlugins)
+	app.PluginsSignals().BumpCatalog()
+	app.PluginsSignals().BumpSteward()
 	tt.Frame()
 
 	btnRect, ok := tt.Find("执行")

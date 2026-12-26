@@ -446,7 +446,7 @@ func (a *view) buildBackToLatestButton(
 	c := ui.Current()
 	boundSID := paneSessionID(cp, nil)
 	modeMemo := ui.NewMemo(func() uint8 {
-		a.watchDomains(kit.DomainOverlays, kit.DomainPlugins, kit.DomainChat)
+		a.watchDomains(kit.DomainOverlays, kit.DomainChat)
 		if paneSessionID(cp, nil) != boundSID {
 			return 0
 		}

@@ -282,7 +282,7 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	h.notifyAll()
 	h.settle()
 	h.tester.Resize(700, 760)
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.notifyAll()
 	h.settle()
 	h.app.OpenSettings("")

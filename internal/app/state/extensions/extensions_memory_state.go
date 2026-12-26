@@ -107,6 +107,25 @@ type MemoryPreviewState struct {
 	LastUsage          pluginapi.EngineTurnUsage
 	LastSummarizeError string
 	SessionHints       map[string]MemoryUpdateHint
+	hintRev            *ui.Signal[uint64]
+}
+
+// WatchHintRev 响应式订阅项目记忆更新轻提示变更修订号。
+func (s *MemoryPreviewState) WatchHintRev() uint64 {
+	if s == nil {
+		return 0
+	}
+	if s.hintRev == nil {
+		s.hintRev = ui.NewSignal(uint64(0))
+	}
+	return s.hintRev.Get()
+}
+
+// BumpHintRev 在主线程递增项目记忆更新轻提示修订号。
+func (s *MemoryPreviewState) BumpHintRev() {
+	if s != nil && s.hintRev != nil {
+		s.hintRev.Set(s.hintRev.Peek() + 1)
+	}
 }
 
 // SetSessionHint 记录某会话对应的最新项目记忆更新轻提示。
@@ -118,6 +137,7 @@ func (s *MemoryPreviewState) SetSessionHint(sessionID string, hint MemoryUpdateH
 		s.SessionHints = map[string]MemoryUpdateHint{}
 	}
 	s.SessionHints[sessionID] = hint
+	s.BumpHintRev()
 }
 
 // SessionHint 读取指定会话待展示的项目记忆更新轻提示。
@@ -134,7 +154,11 @@ func (s *MemoryPreviewState) DismissSessionHint(sessionID string) {
 	if s == nil || sessionID == "" || len(s.SessionHints) == 0 {
 		return
 	}
+	if _, ok := s.SessionHints[sessionID]; !ok {
+		return
+	}
 	delete(s.SessionHints, sessionID)
+	s.BumpHintRev()
 }
 
 // SyncSummarizeCapability 同步最新的 MEMORY.md 三级整理能力快照到预览状态。

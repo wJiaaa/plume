@@ -79,7 +79,29 @@ func (h *harness) now() time.Time {
 	return time.Unix(1_000_000, 0)
 }
 
+func (h *harness) syncLayoutSignals() {
+	if h == nil || h.app == nil {
+		return
+	}
+	h.app.SetSidebarOpen(h.app.SidebarOpen)
+	if h.app.panelCtrl != nil {
+		open := h.app.panelCtrl.IsPanelOpen()
+		h.app.SyncStageNavPanelSummary(h.app.panelCtrl.CurrentScope().SessionID, open, open && h.app.panelCtrl.IsMaximized())
+	}
+	h.app.SyncStageNav()
+	h.app.BumpSidebarWidth()
+	h.app.BumpPanelGeom()
+}
+
+func (h *harness) notifyWithLayout(domains ...kit.UIDomain) {
+	h.syncLayoutSignals()
+	if len(domains) > 0 {
+		h.app.Signals.Notify(domains...)
+	}
+}
+
 func (h *harness) notifyAll() {
+	h.syncLayoutSignals()
 	h.app.Signals.Notify()
 }
 

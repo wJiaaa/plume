@@ -69,7 +69,7 @@ func TestBodyMarkdownFontSizeIsInterfacePlusOneAndWideChatScalesWithWindow(t *te
 	}
 	h.app.MainWindow().LastWinW = 1320
 	wOpen := h.app.ChatMaxWidth()
-	h.app.SidebarOpen = !h.app.SidebarOpen
+	h.app.SetSidebarOpen(!h.app.SidebarOpen)
 	wToggled := h.app.ChatMaxWidth()
 	if wOpen != wToggled {
 		t.Fatalf("切换侧栏开合不应改变对话目标宽档：%v vs %v", wOpen, wToggled)

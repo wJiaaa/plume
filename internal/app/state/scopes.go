@@ -12,6 +12,7 @@ import (
 	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -95,6 +96,7 @@ type WindowScope struct {
 	selQuoteObservers []*selectionQuoteObserver
 
 	// 每窗口独立的细粒度响应式信号集与域桥接上下文
+	Layout            *statewf.WindowLayoutSignals
 	Reactive          *OverlayReactiveSignals
 	domainBridgeOwner *ui.Context
 

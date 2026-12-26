@@ -431,7 +431,7 @@ func (a *view) buildAlwaysAllowDialog(m locales.Messages, dlg *alwaysAllowDialog
 					ui.Column().Key("always-allow-list").Style(s.Width(s.Fill), s.MinHeight(func() s.Length { return s.Px(floor.Get()) })).Children(func() {
 						// 插件目录可能在弹窗打开后才加载完，归属名要跟着从命名空间换成显示名。
 						ui.DynamicOn(func() listKey {
-							return listKey{rev: a.app.Settings.WatchAlwaysAllowRev(), plugins: a.app.Signals.Watch(kit.DomainPlugins), query: query.Get()}
+							return listKey{rev: a.app.Settings.WatchAlwaysAllowRev(), plugins: a.app.PluginsSignals().WatchCatalog(), query: query.Get()}
 						}, func(k listKey) {
 							a.buildAlwaysAllowList(m, k.query, holdHeight)
 						})

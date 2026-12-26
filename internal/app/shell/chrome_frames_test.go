@@ -793,7 +793,8 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 			maxi := func(v bool) func() {
 				return func() {
 					panelframe.SetPanelMaximized(&h.app.panels.frame, v)
-					h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+					h.syncLayoutSignals()
+					h.app.Signals.Notify(kit.DomainPanel)
 					h.tester.Frame()
 				}
 			}
@@ -1002,7 +1003,7 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 			h.settle()
 			r.winW = 740
 			h.tester.Resize(740, 700)
-			h.app.SidebarOpen = false
+			h.app.SetSidebarOpen(false)
 			h.notifyAll()
 			h.settle()
 			r.run("drawer", "窄窗打开抽屉", 28, r.click("侧栏开关"), nil)
@@ -1034,7 +1035,8 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 			maxi := func(v bool) func() {
 				return func() {
 					panelframe.SetPanelMaximized(&th.app.panels.frame, v)
-					th.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+					th.syncLayoutSignals()
+					th.app.Signals.Notify(kit.DomainPanel)
 					th.tester.Frame()
 				}
 			}

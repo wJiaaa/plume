@@ -64,10 +64,12 @@ func TestMarketOpsNotifiesSignalsAndDecodesIcons(t *testing.T) {
 	})
 
 	a := &state.App{RT: rt, DataDir: dir}
-	sigLayout := a.Signals.Signal(kit.DomainLayout)
+	a.AgentRuntime.SidebarNav.SwitchTo("extensions")
+	sigStage := a.LayoutSignals().StageNav
 	sigSidebar := a.Signals.Signal(kit.DomainSidebar)
 	sigComposer := a.Signals.Signal(kit.DomainComposer)
-	sigPlugins := a.Signals.Signal(kit.DomainPlugins)
+	ps := a.PluginsSignals()
+	sigExtHub := ps.ExtHubRev
 	sigOverlays := a.Signals.Signal(kit.DomainOverlays)
 	sigChat := a.Signals.Signal(kit.DomainChat)
 	sigPanel := a.Signals.Signal(kit.DomainPanel)
@@ -77,21 +79,21 @@ func TestMarketOpsNotifiesSignalsAndDecodesIcons(t *testing.T) {
 	}
 
 	// 1. StartPromptInNewChat 与 ClearIconNegativeCache 必须驱动精确目标域信号递增且不向无关域广播。
-	beforeLayout, beforeSidebar, beforeComposer := sigLayout.Peek(), sigSidebar.Peek(), sigComposer.Peek()
+	beforeStage, beforeSidebar, beforeComposer := sigStage.Peek(), sigSidebar.Peek(), sigComposer.Peek()
 	StartPromptInNewChat(a, deps, "hello market")
-	if sigLayout.Peek() <= beforeLayout || sigSidebar.Peek() <= beforeSidebar || sigComposer.Peek() <= beforeComposer ||
+	if !beforeStage.InExtensions || sigStage.Peek().InExtensions || sigSidebar.Peek() <= beforeSidebar || sigComposer.Peek() <= beforeComposer ||
 		syncHits != 1 || !a.Composer.PendingDraftSet || a.Composer.PendingDraft != "hello market" {
-		t.Fatalf("StartPromptInNewChat 信号或草稿异常: layout=%d->%d sidebar=%d->%d composer=%d->%d sync=%d draft=%q",
-			beforeLayout, sigLayout.Peek(), beforeSidebar, sigSidebar.Peek(), beforeComposer, sigComposer.Peek(), syncHits, a.Composer.PendingDraft)
+		t.Fatalf("StartPromptInNewChat 信号或草稿异常: inExt=%v->%v sidebar=%d->%d composer=%d->%d sync=%d draft=%q",
+			beforeStage.InExtensions, sigStage.Peek().InExtensions, beforeSidebar, sigSidebar.Peek(), beforeComposer, sigComposer.Peek(), syncHits, a.Composer.PendingDraft)
 	}
 
-	beforePlugins := sigPlugins.Peek()
+	beforeExtHub := sigExtHub.Peek()
 	beforeSync := syncHits
 	a.AgentRuntime.ExtensionsHub.Market.EnsureInit()
 	a.AgentRuntime.ExtensionsHub.Market.IconsFailed["file:/tmp/x"] = true
 	ClearIconNegativeCache(a, true, deps.SyncHubState)
-	if sigPlugins.Peek() <= beforePlugins || syncHits <= beforeSync || len(a.AgentRuntime.ExtensionsHub.Market.IconsFailed) != 0 {
-		t.Fatalf("ClearIconNegativeCache 应清空负缓存并递增 DomainPlugins 与 SyncHubState")
+	if sigExtHub.Peek() <= beforeExtHub || syncHits <= beforeSync || len(a.AgentRuntime.ExtensionsHub.Market.IconsFailed) != 0 {
+		t.Fatalf("ClearIconNegativeCache 应清空负缓存并递增 ExtHubRev 与 SyncHubState")
 	}
 
 	// 2. InspectLocalDirAsync 后台校验回主线程后应填充预览并触发信号同步。
@@ -103,7 +105,7 @@ func TestMarketOpsNotifiesSignalsAndDecodesIcons(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	beforePlugins, beforeOverlays := sigPlugins.Peek(), sigOverlays.Peek()
+	beforeExtHub, beforeOverlays := sigExtHub.Peek(), sigOverlays.Peek()
 	rt.CallUI(context.Background(), func() {
 		a.AgentRuntime.ExtensionsHub.LocalUpload = stateext.LocalPluginUploadState{
 			Open:    true,
@@ -124,19 +126,19 @@ func TestMarketOpsNotifiesSignalsAndDecodesIcons(t *testing.T) {
 	})
 	rt.WaitTurns()
 	var gotID string
-	var afterPlugins, afterOverlays uint64
+	var afterExtHub, afterOverlays uint64
 	rt.CallUI(context.Background(), func() {
 		gotID = a.AgentRuntime.ExtensionsHub.LocalUpload.Preview.ID
-		afterPlugins = sigPlugins.Peek()
+		afterExtHub = sigExtHub.Peek()
 		afterOverlays = sigOverlays.Peek()
 	})
-	if gotID != "demo.plugin" || afterPlugins <= beforePlugins || afterOverlays <= beforeOverlays {
-		t.Fatalf("InspectLocalDirAsync 应填充预览并触发信号: id=%q plugins=%d->%d overlays=%d->%d",
-			gotID, beforePlugins, afterPlugins, beforeOverlays, afterOverlays)
+	if gotID != "demo.plugin" || afterExtHub <= beforeExtHub || afterOverlays <= beforeOverlays {
+		t.Fatalf("InspectLocalDirAsync 应填充预览并触发信号: id=%q extHub=%d->%d overlays=%d->%d",
+			gotID, beforeExtHub, afterExtHub, beforeOverlays, afterOverlays)
 	}
 
 	// 3. LoadLocalBundleIconsAsync 解码 icon.png 后应写入位图缓存、触发 SyncHubState 并递增信号。
-	beforePlugins = afterPlugins
+	beforeExtHub = afterExtHub
 	beforeSync = syncHits
 	rt.CallUI(context.Background(), func() {
 		LoadLocalBundleIconsAsync(a, skills.SkillLoadResult{}, []coremarket.ResolvedPluginSource{{ID: "demo.plugin", Dir: srcDir}}, deps.SyncHubState)
@@ -145,13 +147,14 @@ func TestMarketOpsNotifiesSignalsAndDecodesIcons(t *testing.T) {
 	var hasBmp bool
 	rt.CallUI(context.Background(), func() {
 		hasBmp = a.AgentRuntime.ExtensionsHub.Market.Icons["file:"+filepath.Clean(srcDir)] != nil
-		afterPlugins = sigPlugins.Peek()
+		afterExtHub = sigExtHub.Peek()
 	})
-	if !hasBmp || afterPlugins <= beforePlugins || syncHits <= beforeSync {
-		t.Fatalf("LoadLocalBundleIconsAsync 应解码位图、触发 SyncHubState 并递增信号: hasBmp=%v rev=%d->%d sync=%d->%d", hasBmp, beforePlugins, afterPlugins, beforeSync, syncHits)
+	if !hasBmp || afterExtHub <= beforeExtHub || syncHits <= beforeSync {
+		t.Fatalf("LoadLocalBundleIconsAsync 应解码位图、触发 SyncHubState 并递增信号: hasBmp=%v rev=%d->%d sync=%d->%d", hasBmp, beforeExtHub, afterExtHub, beforeSync, syncHits)
 	}
-	if sigChat.Peek() != 0 || sigPanel.Peek() != 0 {
-		t.Fatalf("市场操作不应触发无关 DomainChat/DomainPanel 广播，got chat=%d panel=%d", sigChat.Peek(), sigPanel.Peek())
+	if sigChat.Peek() != 0 || sigPanel.Peek() != 0 || ps.CatalogRev.Peek() != 0 || ps.LightSlotsRev.Peek() != 0 {
+		t.Fatalf("市场操作不应触发无关 DomainChat/DomainPanel/CatalogRev/LightSlotsRev 广播，got chat=%d panel=%d catalog=%d light=%d",
+			sigChat.Peek(), sigPanel.Peek(), ps.CatalogRev.Peek(), ps.LightSlotsRev.Peek())
 	}
 
 	// 4. 仅存在 icon.svg 时应解析写入 IconSVGs 并触发 SyncHubState。

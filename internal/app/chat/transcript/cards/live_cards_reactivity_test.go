@@ -50,14 +50,16 @@ func TestTodoCardCapturesRenderPaneSynchronously(t *testing.T) {
 
 	// 模拟渲染帧结束后 RenderPane 被清零或切到主窗格，再触发异步 Memo 重算。
 	mainWin.RenderPane = nil
-	a.Signals.Notify(kit.DomainLayout, kit.DomainOverlays)
+	a.SyncStageNav()
+	a.Signals.Notify(kit.DomainOverlays)
 	tt.Frame()
 	if !tt.HasText("核对多窗格停靠隔离") {
 		t.Fatalf("RenderPane 置空后异步 Memo 重算不应回落误读主窗口 DockedActive，画面=%q", tt.Texts())
 	}
 
 	mainWin.RenderPane = pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
-	a.Signals.Notify(kit.DomainLayout, kit.DomainOverlays)
+	a.SyncStageNav()
+	a.Signals.Notify(kit.DomainOverlays)
 	tt.Frame()
 	if !tt.HasText("核对多窗格停靠隔离") {
 		t.Fatalf("RenderPane 切换至主窗格后不应串读其停靠态，画面=%q", tt.Texts())
@@ -65,7 +67,8 @@ func TestTodoCardCapturesRenderPaneSynchronously(t *testing.T) {
 
 	// 当独立窗自身切换为停靠态时，内联卡应精确收起。
 	swScope.EnvCard.DockedActive = true
-	a.Signals.Notify(kit.DomainLayout, kit.DomainOverlays)
+	swScope.EnvCard.Touch()
+	a.Signals.Notify(kit.DomainOverlays)
 	tt.Frame()
 	if tt.HasText("核对多窗格停靠隔离") {
 		t.Fatalf("独立窗切换为 DockedActive=true 后内联待办卡应隐藏，画面=%q", tt.Texts())

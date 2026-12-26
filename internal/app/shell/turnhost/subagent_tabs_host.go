@@ -331,7 +331,8 @@ func OpenSubagentTask(
 			binder.ClearManualClosed(sid)
 		}
 	}
-	a.Signals.Notify(kit.DomainPanel, kit.DomainPlugins)
+	a.PluginsSignals().BumpUIMount()
+	a.Signals.Notify(kit.DomainPanel)
 	return ref, tid, true
 }
 
@@ -382,7 +383,8 @@ func ToggleSubagentPanel(
 			if toggleShortcut != nil {
 				toggleShortcut(kind)
 			}
-			a.Signals.Notify(kit.DomainPanel, kit.DomainPlugins)
+			a.PluginsSignals().BumpUIMount()
+			a.Signals.Notify(kit.DomainPanel)
 			return
 		}
 	}
@@ -409,7 +411,8 @@ func ToggleSubagentPanel(
 		if binder != nil && tid != "" {
 			binder.BindTab(existing.ID, sid, tid)
 		}
-		a.Signals.Notify(kit.DomainPanel, kit.DomainPlugins)
+		a.PluginsSignals().BumpUIMount()
+		a.Signals.Notify(kit.DomainPanel)
 		return
 	}
 	if sid == "" {

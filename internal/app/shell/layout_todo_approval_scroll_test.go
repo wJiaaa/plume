@@ -78,7 +78,7 @@ func setupRound3TodoSession(t *testing.T, h *harness, sid string, running bool, 
 	h.app.Sessions = []session.Summary{{ID: sid, Title: "第三轮回归会话", CWD: "/tmp"}}
 	h.app.Views[sid] = sv
 	h.app.CurrentID = sid
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.setPanelOpen(false)
 	h.app.EnsurePanes()
 	if p := h.app.Composer.Panes.Primary; p != nil {
@@ -365,7 +365,7 @@ func TestChatFullCanvasScrollZoneAndPanelAddStartTab(t *testing.T) {
 	h := newHarness(t)
 	h.tester.Resize(1280, 820)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 

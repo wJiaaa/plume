@@ -198,7 +198,7 @@ func (a *view) buildPreviewPane(ref statewf.PanelTabRef) {
 		a.buildPreviewHeader(tabID, st)
 		ui.DynamicOn(func() previewBodyKey {
 			_ = a.app.Signals.Watch(kit.DomainPanel)
-			_ = a.app.Signals.Watch(kit.DomainPlugins)
+			_ = a.app.PluginsSignals().WatchCatalog()
 			return previewBodyKey{
 				mode: st.Mode, contentGen: st.ContentGen, showSource: st.ShowSource, wrap: st.Wrap,
 				textTruncated: st.TextTruncated, textSlice: st.TextSlice, hasEd: st.Ed != nil, hasBitmap: st.Bitmap != nil,

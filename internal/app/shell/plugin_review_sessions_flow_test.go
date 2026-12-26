@@ -200,7 +200,9 @@ func TestStartPaneItemFilePreviewSessionAndSlotRouting(t *testing.T) {
 	})
 
 	h.resetPanelToStart()
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout, kit.DomainPlugins)
+	h.syncLayoutSignals()
+	h.app.PluginsSignals().BumpStartPane()
+	h.app.Signals.Notify(kit.DomainPanel)
 	h.settle()
 
 	if !h.tester.HasText("审阅简报") {
@@ -265,7 +267,8 @@ func TestStartPaneItemFilePreviewSessionAndSlotRouting(t *testing.T) {
 		},
 	})
 	h.resetPanelToStart()
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainPlugins)
+	h.app.PluginsSignals().BumpStartPane()
+	h.app.Signals.Notify(kit.DomainPanel)
 	h.settle()
 
 	if err := h.tester.Click("打开插件槽位"); err != nil {

@@ -117,7 +117,8 @@ func TestSidebarRowInterceptClickAndBadges(t *testing.T) {
 
 	// 5. 清空角标后零角标节点渲染（单屏无插件零变化）。
 	badgesBySession = nil
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainPlugins)
+	a.PluginsSignals().BumpLightSlots()
+	a.Signals.Notify(kit.DomainSidebar)
 	tester.Frame()
 	if tester.HasText("R") {
 		t.Fatalf("无角标时不应残留旧角标文本，实际：%q", tester.Texts())

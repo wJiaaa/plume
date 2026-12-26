@@ -219,7 +219,7 @@ func TestSessionRowDecorationPriorityAndNoPillSpec(t *testing.T) {
 func TestSetSurfacesWithChangeDetectsRailMeterAndNoopEmpty(t *testing.T) {
 	st := NewState(nil)
 
-	// 1. 空 -> 空：不得标记任何变更，避免无谓通知 DomainPlugins。
+	// 1. 空 -> 空：不得标记任何变更，避免无谓推进插件轻槽位信号。
 	if ch := st.SetSurfacesWithChange(nil); ch.SessionMarkChanged || ch.StartPaneChanged || ch.AnySurfaceChanged {
 		t.Fatalf("empty -> empty must not report change, got %+v", ch)
 	}

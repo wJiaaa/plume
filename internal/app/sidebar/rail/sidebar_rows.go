@@ -247,7 +247,8 @@ func (a *view) buildSessionRowMainButton(ctx *sessionRowViewCtx) {
 					ui.DynamicOn(func() sidebarTrailKey {
 						_ = a.app.Signals.Watch(kit.DomainSidebar)
 						_ = a.app.Signals.Watch(kit.DomainComposer)
-						_ = a.app.Signals.Watch(kit.DomainPlugins)
+						ps := a.app.PluginsSignals()
+						_, _, _ = ps.WatchSessionMark(), ps.WatchLightSlots(), ps.WatchCatalog()
 						dec := ctx.decMemo.Get()
 						var widgetTick uint64
 						if dec.Active && dec.RefreshAfterMs > 0 {
@@ -491,7 +492,7 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 	decMemo := ui.NewMemo(func() pluginsurface.SessionRowDecoration {
 		_ = refreshTick.Get()
 		_ = a.app.Signals.Watch(kit.DomainSidebar)
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		_ = a.app.PluginsSignals().WatchSessionMark()
 		if a.app.PluginSurfaces == nil {
 			return pluginsurface.SessionRowDecoration{}
 		}

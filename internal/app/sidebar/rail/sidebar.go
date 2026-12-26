@@ -69,9 +69,10 @@ func (a *view) newChatRow() {
 			sidebarext.SyncRailNavState(&a.app.AgentRuntime.SidebarNav)
 			a.openLooseNewChat()
 			if winW := c.Size().Peek().Width; winW > 0 && winW < kit.CompactWindowWidth {
-				a.app.SidebarOpen = false
+				a.app.SetSidebarOpen(false)
 			}
-			a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays, kit.DomainLayout)
+			a.app.SyncStageNav()
+			a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 		},
 		Children: func(_ primitive.InteractiveState) {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {

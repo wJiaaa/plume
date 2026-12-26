@@ -442,7 +442,7 @@ func buildPluginHubOps(s *state.App, th *Host, mktDeps marketops.Deps, notify fu
 			if th != nil && th.StopSteward != nil {
 				th.StopSteward()
 			}
-			s.AgentRuntime.Steward = state.StewardBannerState{}
+			s.SetStewardBanner(state.StewardBannerState{})
 			notify()
 		},
 		OnOpenPluginSettings: func(pluginID string) {

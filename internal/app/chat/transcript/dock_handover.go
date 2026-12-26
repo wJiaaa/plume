@@ -198,7 +198,8 @@ func (a *view) buildTranscriptFloatEnvCard(view *state.SessionView, cp *pane.Cha
 		floatingDockBottom(floatingComposer, dockHSig, 0, 0), s.ZIndex(25),
 	).PassThrough(true).Children(func() {
 		ui.DynamicOn(func() [3]bool {
-			a.watchDomains(kit.DomainLayout, kit.DomainOverlays)
+			_ = a.app.WatchStageNav()
+			a.watchDomains(kit.DomainOverlays)
 			if envState != nil {
 				_ = envState.Version()
 			}

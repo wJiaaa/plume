@@ -339,7 +339,7 @@ func TestMainChatBlockedReasonWrapsUnderTitle(t *testing.T) {
 	wide, _ := h.tester.Find(reason)
 	// 窄到工具行只剩两三百像素宽（如分栏时），收起抽屉式侧栏，只看对话这一栏。
 	h.tester.Resize(320, 760)
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.notifyAll()
 	h.settle()
 	narrow, ok := h.tester.Find(reason)

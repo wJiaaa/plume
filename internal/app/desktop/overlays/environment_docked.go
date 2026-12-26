@@ -102,11 +102,14 @@ func (a *view) buildDockedEnvironmentCardLive(c *ui.Context, cp *state.ChatPane,
 			}
 		},
 		MaxAvailHeight: func() float32 {
-			_ = a.app.Signals.Watch(kit.DomainLayout)
+			_ = a.app.WatchPanelGeomRev()
+			_ = a.app.WatchStageNav()
 			_ = envState.Version()
 			sh := float32(0)
 			if cp != nil {
-				sh = max(cp.StageH, cp.PaneRect.H)
+				sh = max(cp.EnsureStageH().Get(), cp.StageH, cp.PaneRect.H)
+			} else if primary := a.app.PrimaryPane(); primary != nil {
+				sh = max(primary.EnsureStageH().Get(), primary.StageH)
 			}
 			if sh <= 0 {
 				sh = a.app.ChatSplit.StageH
@@ -172,9 +175,9 @@ type envQuickKey struct {
 }
 
 func (a *view) readEnvQuickKey(c *ui.Context, cwd string) envQuickKey {
-	// 暂保留 DomainSidebar（至 W4-11/W4-12）与 DomainPlugins（至 W4-08）订阅，防宽屏切会话与插件区冻结。
+	// 暂保留 DomainSidebar（至 W4-11/W4-12）订阅，防宽屏切会话冻结。
 	_ = a.app.Signals.Watch(kit.DomainSidebar)
-	pluginsDom := a.app.Signals.Watch(kit.DomainPlugins)
+	pluginsDom := a.app.PluginsSignals().WatchCatalog()
 	var plugVer uint64
 	if a.host.PluginSnapshotVersion != nil {
 		plugVer = a.host.PluginSnapshotVersion()
@@ -333,9 +336,10 @@ func (a *view) readEnvBodyKey(
 	envState *envview.State,
 	envRt *envview.RuntimeState,
 ) envBodyKey {
-	// 暂保留 DomainSidebar（至 W4-11/W4-12）与 DomainPlugins（至 W4-08）订阅，防子会话与插件节冻结。
+	// 暂保留 DomainSidebar（至 W4-11/W4-12）订阅，防子会话冻结。
 	_ = a.app.Signals.Watch(kit.DomainSidebar)
-	pluginsDom := a.app.Signals.Watch(kit.DomainPlugins)
+	ps := a.app.PluginsSignals()
+	pluginsDom := kit.FnvMixUint64(ps.WatchCatalog(), ps.WatchLightSlots())
 	var allRefs bool
 	if envState != nil {
 		_ = envState.Version()

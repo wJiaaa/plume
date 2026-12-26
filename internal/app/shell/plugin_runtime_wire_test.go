@@ -862,20 +862,25 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 	h.settle()
 	drainHarnessUpdates(h)
 
+	ps := h.app.PluginsSignals()
 	panelBefore := h.app.Signals.Signal(kit.DomainPanel).Peek()
-	pluginsBefore := h.app.Signals.Signal(kit.DomainPlugins).Peek()
+	startPaneBefore := ps.StartPaneRev.Peek()
+	sessionMarkBefore := ps.SessionMarkRev.Peek()
+	catalogBefore := ps.CatalogRev.Peek()
 	sidebarBefore := h.app.Signals.Signal(kit.DomainSidebar).Peek()
 	fpBefore := h.app.PluginSurfaces.StartPaneFingerprint()
 
 	emitCh <- s1.ID
 
-	h.applyUntil("StartPaneFingerprint 变化通知 DomainPanel 与 DomainPlugins", func() bool {
+	h.applyUntil("StartPaneFingerprint 变化通知 DomainPanel 与 StartPaneRev", func() bool {
 		return h.app.PluginSurfaces.StartPaneFingerprint() != fpBefore &&
 			h.app.Signals.Signal(kit.DomainPanel).Peek() > panelBefore &&
-			h.app.Signals.Signal(kit.DomainPlugins).Peek() > pluginsBefore
+			ps.StartPaneRev.Peek() > startPaneBefore
 	})
-	if h.app.Signals.Signal(kit.DomainSidebar).Peek() != sidebarBefore {
-		t.Fatal("仅 StartPaneItem 变化不应误触发 DomainSidebar 刷新")
+	if h.app.Signals.Signal(kit.DomainSidebar).Peek() != sidebarBefore ||
+		ps.SessionMarkRev.Peek() != sessionMarkBefore ||
+		ps.CatalogRev.Peek() != catalogBefore {
+		t.Fatal("仅 StartPaneItem 变化不应误触发 DomainSidebar / SessionMarkRev / CatalogRev 刷新")
 	}
 }
 
@@ -1549,26 +1554,34 @@ func TestRailMeterPublishNotifiesDomainPluginsAndUpdatesMeters(t *testing.T) {
 		}
 	}
 
-	// 1. 首次发布 82%：应仅推进 DomainPlugins（不扰动 DomainSidebar / DomainPanel）并更新 RailMeters。
-	pluginsBefore := h.app.Signals.Signal(kit.DomainPlugins).Peek()
+	// 1. 首次发布 82%：应仅推进 LightSlotsRev（不扰动 DomainSidebar / DomainPanel / SessionMarkRev / StartPaneRev / CatalogRev）并更新 RailMeters。
+	ps := h.app.PluginsSignals()
+	lightBefore := ps.LightSlotsRev.Peek()
+	markBefore := ps.SessionMarkRev.Peek()
+	startBefore := ps.StartPaneRev.Peek()
+	catalogBefore := ps.CatalogRev.Peek()
 	sidebarBefore := h.app.Signals.Signal(kit.DomainSidebar).Peek()
 	panelBefore := h.app.Signals.Signal(kit.DomainPanel).Peek()
 	publishQuota(1, 82)
-	h.applyUntil("首次发布 rail_meter 应推进 DomainPlugins 并更新快照", func() bool {
+	h.applyUntil("首次发布 rail_meter 应推进 LightSlotsRev 并更新快照", func() bool {
 		items := h.app.extUI.RailMeters()
-		return h.app.Signals.Signal(kit.DomainPlugins).Peek() > pluginsBefore &&
+		return ps.LightSlotsRev.Peek() > lightBefore &&
 			len(items) == 1 && len(items[0].Rings) == 1 && items[0].Rings[0].RemainingPercent == 82
 	})
-	if h.app.Signals.Signal(kit.DomainSidebar).Peek() != sidebarBefore || h.app.Signals.Signal(kit.DomainPanel).Peek() != panelBefore {
-		t.Fatal("仅 rail_meter 更新不得误触发 DomainSidebar 或 DomainPanel")
+	if h.app.Signals.Signal(kit.DomainSidebar).Peek() != sidebarBefore ||
+		h.app.Signals.Signal(kit.DomainPanel).Peek() != panelBefore ||
+		ps.SessionMarkRev.Peek() != markBefore ||
+		ps.StartPaneRev.Peek() != startBefore ||
+		ps.CatalogRev.Peek() != catalogBefore {
+		t.Fatal("仅 rail_meter 更新不得误触发 DomainSidebar / DomainPanel / SessionMarkRev / StartPaneRev / CatalogRev")
 	}
 
-	// 2. 再次更新到 47%：DomainPlugins 必须再次推进，RailMeters 立即反映最新剩余额度。
-	pluginsBefore2 := h.app.Signals.Signal(kit.DomainPlugins).Peek()
+	// 2. 再次更新到 47%：LightSlotsRev 必须再次推进，RailMeters 立即反映最新剩余额度。
+	lightBefore2 := ps.LightSlotsRev.Peek()
 	publishQuota(2, 47)
-	h.applyUntil("更新 rail_meter 应再次推进 DomainPlugins 并刷新剩余额度", func() bool {
+	h.applyUntil("更新 rail_meter 应再次推进 LightSlotsRev 并刷新剩余额度", func() bool {
 		items := h.app.extUI.RailMeters()
-		return h.app.Signals.Signal(kit.DomainPlugins).Peek() > pluginsBefore2 &&
+		return ps.LightSlotsRev.Peek() > lightBefore2 &&
 			len(items) == 1 && len(items[0].Rings) == 1 && items[0].Rings[0].RemainingPercent == 47
 	})
 }

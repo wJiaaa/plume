@@ -297,7 +297,7 @@ func setupChromeHarness(t *testing.T, prof chromeTestProfile) (h *harness, chat1
 	})
 	openPreviewTabs(t, h, "alpha.go")
 	h.setPanelOpen(false)
-	h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+	h.notifyWithLayout(kit.DomainPanel)
 	h.settle()
 	return h, s1.ID, s2.ID, groupName
 }
@@ -354,9 +354,9 @@ func TestMainWindowChromeLayoutMatrix(t *testing.T) {
 				case "group":
 					h.app.AgentRuntime.LeaveExtensions()
 					h.app.actions.OpenRailPage(botsPageSurface)
-					h.app.SidebarOpen = true
+					h.app.SetSidebarOpen(true)
 					h.tester.Resize(1240, 760)
-					h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+					h.notifyWithLayout(kit.DomainSidebar)
 					h.applyUntil("群出现在侧栏", func() bool {
 						h.tester.Frame()
 						return h.tester.HasText(groupName)
@@ -379,7 +379,7 @@ func TestMainWindowChromeLayoutMatrix(t *testing.T) {
 					h.app.stage.SetEnabled(true)
 					h.app.stage.OpenSplit(s2)
 				}
-				h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+				h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 				h.settle()
 
 				for _, sideOpen := range sideStates {
@@ -390,7 +390,7 @@ func TestMainWindowChromeLayoutMatrix(t *testing.T) {
 						for _, upd := range updStates {
 							for _, winW := range widths {
 								ctx := fmt.Sprintf("%s/%s/side=%v/panel=%s/upd=%s/w=%.0f", prof.name, page, sideOpen, panelSt, upd, winW)
-								h.app.SidebarOpen = sideOpen
+								h.app.SetSidebarOpen(sideOpen)
 								h.tester.Resize(winW, 760)
 								applyChromeUpdateState(h, upd)
 								switch panelSt {
@@ -404,7 +404,7 @@ func TestMainWindowChromeLayoutMatrix(t *testing.T) {
 									h.setPanelOpen(true)
 									panelframe.SetPanelMaximized(&h.app.panels.frame, true)
 								}
-								h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+								h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 								h.settle()
 								assertTopChromeInvariants(t, h, prof, winW, ctx)
 								if (page == "chat" || page == "group") && (panelSt == "open" || panelSt == "max") {
@@ -428,7 +428,7 @@ func TestMainWindowChromeLayoutMatrix(t *testing.T) {
 											t.Errorf("%s: 点击打开面板后未展开", ctx)
 										}
 										h.setPanelOpen(false)
-										h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+										h.notifyWithLayout(kit.DomainPanel)
 										h.settle()
 									}
 								}
@@ -520,10 +520,10 @@ func TestPanelMinWidthHeaderControlsVisibleAndClickable(t *testing.T) {
 				for _, winW := range widths {
 					for _, sideOpen := range sideStates {
 						ctx := fmt.Sprintf("%s/%s/w=%.0f/side=%v", prof.name, page, winW, sideOpen)
-						h.app.SidebarOpen = sideOpen
+						h.app.SetSidebarOpen(sideOpen)
 						h.tester.Resize(winW, 760)
 						h.setPanelOpen(true)
-						h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainComposer)
+						h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel, kit.DomainComposer)
 						h.settle()
 
 						inlineOpen := sideOpen && winW >= kit.CompactWindowWidth
@@ -610,7 +610,7 @@ func TestPanelMinWidthHeaderControlsVisibleAndClickable(t *testing.T) {
 							t.Fatalf("%s: 最窄面板点击「%s」后未进入全屏", ctx, m.PanelFullScreenLabel())
 						}
 						panelframe.SetPanelMaximized(&h.app.panels.frame, false)
-						h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+						h.notifyWithLayout(kit.DomainPanel)
 						h.settle()
 					}
 				}
@@ -628,7 +628,7 @@ func TestScopeSwitcherKeepsNaturalWidthWhenTabsOverflow(t *testing.T) {
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(prof.bar)
 	h.tester.Resize(1240, 760)
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.settle()
 
 	const (
@@ -654,7 +654,7 @@ func TestScopeSwitcherKeepsNaturalWidthWhenTabsOverflow(t *testing.T) {
 	h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: 420}})
 
 	measure := func(label string) (switcherW, tabListW float32) {
-		h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainComposer)
+		h.notifyWithLayout(kit.DomainPanel, kit.DomainComposer)
 		h.settle()
 		sw, ok := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
 		if !ok || sw.Bounds.W <= 0.5 {
@@ -736,9 +736,9 @@ func TestScopeSwitcherKeepsNaturalWidthWhenTabsOverflow(t *testing.T) {
 	}
 
 	// 宽度足够同时容纳切换器自然宽与当前标签时（收起侧栏、面板 600 宽），切换器应保持自然宽且当前标签完整。
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: 600}})
-	h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
+	h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel)
 	h.settle()
 	if gotWideW, _, _ := panelframe.PanelWidthFor(&h.app.panels.frame, 1240, 0, prof.rightZone); math.Abs(float64(gotWideW-600)) > 0.5 {
 		t.Fatalf("宽裕态面板宽度应为 600，实际 %.1f", gotWideW)
@@ -785,18 +785,18 @@ func TestDumpWindowChromeScreenshots(t *testing.T) {
 
 		switch prof.name {
 		case "mac-fullscreen":
-			h.app.SidebarOpen = false
+			h.app.SetSidebarOpen(false)
 			h.setPanelOpen(false)
 			h.tester.MoveTo(ui.Point{X: 600, Y: 300})
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+			h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 			h.settle()
 			saveChromeShot(t, h, dir, "mac_fullscreen_chat")
 			continue
 		case "linux-left":
-			h.app.SidebarOpen = true
+			h.app.SetSidebarOpen(true)
 			h.setPanelOpen(false)
 			h.tester.MoveTo(ui.Point{X: 600, Y: 300})
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+			h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 			h.settle()
 			saveChromeShot(t, h, dir, "linux_left_chat")
 			continue
@@ -809,8 +809,8 @@ func TestDumpWindowChromeScreenshots(t *testing.T) {
 				h.app.sessions.OpenSession(s1)
 			} else {
 				h.app.actions.OpenRailPage(botsPageSurface)
-				h.app.SidebarOpen = true
-				h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+				h.app.SetSidebarOpen(true)
+				h.notifyWithLayout(kit.DomainSidebar)
 				h.applyUntil("群出现在侧栏", func() bool {
 					h.tester.Frame()
 					return h.tester.HasText(groupName)
@@ -832,9 +832,9 @@ func TestDumpWindowChromeScreenshots(t *testing.T) {
 				{"side_open_panel_closed", true, false},
 				{"side_closed_panel_open", false, true},
 			} {
-				h.app.SidebarOpen = layout.sideOpen
+				h.app.SetSidebarOpen(layout.sideOpen)
 				h.setPanelOpen(layout.panelOpen)
-				h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+				h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 				h.settle()
 				saveChromeShot(t, h, dir, fmt.Sprintf("%s_%s_%s", prof.name, page, layout.tag))
 			}
@@ -844,11 +844,11 @@ func TestDumpWindowChromeScreenshots(t *testing.T) {
 			h.app.LeavePluginRailPage()
 			h.app.sessions.OpenSession(s1)
 			h.settle()
-			h.app.SidebarOpen = true
+			h.app.SetSidebarOpen(true)
 			h.setPanelOpen(false)
 			h.tester.MoveTo(ui.Point{X: 600, Y: 300})
 			h.tester.SetDark(true)
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+			h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 			h.settle()
 			saveChromeShot(t, h, dir, "windows_chat_dark")
 		}
@@ -941,7 +941,7 @@ func setupChromeTSXRailHarness(t *testing.T, prof chromeTestProfile, reduceMotio
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(prof.bar)
 	h.tester.Resize(1240, 760)
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.settle()
 
 	s1 := seedTestSession(t, h, "插件页对照会话", []llm.Message{
@@ -1022,7 +1022,7 @@ export default function ChromeTSXPage() {
 		Default:  projDir,
 		Projects: []state.PanelScopeProject{{ID: "p1", Name: "常驻插件项目", Dir: projDir}},
 	})
-	h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
+	h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel)
 	h.settle()
 	return h, s1.ID, pageKey, rt
 }
@@ -1094,7 +1094,7 @@ func TestTSXRailKeepAliveChromeLayoutMatrix(t *testing.T) {
 				"gamma-very-long-preview-tab-three.go",
 			)
 			h.setPanelOpen(false)
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+			h.notifyWithLayout(kit.DomainPanel)
 			h.settle()
 
 			checked := 0
@@ -1103,7 +1103,7 @@ func TestTSXRailKeepAliveChromeLayoutMatrix(t *testing.T) {
 					for _, upd := range updStates {
 						for _, winW := range widths {
 							ctx := fmt.Sprintf("%s/tsx-rail/side=%v/panel=%s/upd=%s/w=%.0f", prof.name, sideOpen, panelSt, upd, winW)
-							h.app.SidebarOpen = sideOpen
+							h.app.SetSidebarOpen(sideOpen)
 							h.tester.Resize(winW, 760)
 							applyChromeUpdateState(h, upd)
 							switch panelSt {
@@ -1117,7 +1117,7 @@ func TestTSXRailKeepAliveChromeLayoutMatrix(t *testing.T) {
 								h.setPanelOpen(true)
 								panelframe.SetPanelMaximized(&h.app.panels.frame, true)
 							}
-							h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+							h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 							h.settle()
 
 							assertTopChromeInvariants(t, h, prof, winW, ctx)
@@ -1144,10 +1144,10 @@ func TestTSXRailKeepAliveChromeLayoutMatrix(t *testing.T) {
 
 			// 切走再切回：校验切走后不可见/不可点/读屏不可读，切回首帧不闪不移位且保留状态。
 			panelframe.SetPanelMaximized(&h.app.panels.frame, false)
-			h.app.SidebarOpen = true
+			h.app.SetSidebarOpen(true)
 			h.tester.Resize(1240, 760)
 			h.setPanelOpen(true)
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
+			h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel)
 			h.settle()
 			if err := h.tester.Click(chromeTSXBtnText); err != nil {
 				t.Fatalf("%s: 点击 TSX 按钮失败: %v", prof.name, err)
@@ -1163,7 +1163,7 @@ func TestTSXRailKeepAliveChromeLayoutMatrix(t *testing.T) {
 			}
 
 			h.app.sessions.OpenSession(chatID)
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+			h.notifyWithLayout(kit.DomainPanel)
 			h.settle()
 			assertTSXHiddenUnreachable(t, h, prof.name+"/tsx-left")
 			h.tester.ClickAt(origBtn.Bounds.Center())
@@ -1213,16 +1213,16 @@ func TestDumpChrome4Screenshots(t *testing.T) {
 		h.app.sessions.OpenSession(s1)
 		h.applyUntil("加载会话完成", func() bool { v := h.app.Views[s1]; return v != nil && !v.Loading })
 		openPreviewTabs(t, h, "second-preview-tab.go", "third-very-long-preview-tab.go")
-		h.app.SidebarOpen = true
+		h.app.SetSidebarOpen(true)
 		h.setPanelOpen(true)
 		h.tester.MoveTo(ui.Point{X: 600, Y: 300})
-		h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+		h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 		h.settle()
 		saveChromeShot(t, h, dir, prof.name+"_grouped_panel_3tabs")
 
 		if prof.name == "windows" {
 			h.tester.Resize(760, 760)
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+			h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 			h.settle()
 			saveChromeShot(t, h, dir, "windows_narrow_760")
 		}
@@ -1240,10 +1240,10 @@ func TestDumpChrome4Screenshots(t *testing.T) {
 			"beta-very-long-preview-tab-two.go",
 			"gamma-very-long-preview-tab-three.go",
 		)
-		th.app.SidebarOpen = true
+		th.app.SetSidebarOpen(true)
 		th.setPanelOpen(true)
 		th.tester.MoveTo(ui.Point{X: 600, Y: 300})
-		th.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+		th.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 		th.settle()
 		saveChromeShot(t, th, dir, prof.name+"_tsx_rail_panel_open")
 	}
@@ -1270,7 +1270,7 @@ func setupGroupWithLongProjectAnd3Tabs(t *testing.T, prof chromeTestProfile, red
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(prof.bar)
 	h.tester.Resize(1240, 760)
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.settle()
 
 	const groupName = "窄窗切换器测试群"
@@ -1296,7 +1296,7 @@ func setupGroupWithLongProjectAnd3Tabs(t *testing.T, prof chromeTestProfile, red
 	if sc := h.app.PanelScope(); sc != nil && sc.Dir != "" {
 		h.app.SetGitStatusSnapshot(sc.Dir, gitutil.Status{IsRepo: true, Branch: branch})
 	}
-	h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainComposer)
+	h.notifyWithLayout(kit.DomainPanel, kit.DomainComposer)
 	h.settle()
 	waitPreviewFileLoaded(t, h, "gamma-very-long-preview-tab-three.go")
 	return h, resolvedDir, projName, branch
@@ -1364,8 +1364,8 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 			h.settle()
 
 			// 2. 三端拖分隔条连续校验：收起侧栏后从最窄宽拖宽到 760 再拖回，切换器与页签区宽度须连续单调变化，不突跳、不反转；宽裕态保持切换器自然宽。
-			h.app.SidebarOpen = false
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
+			h.app.SetSidebarOpen(false)
+			h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel)
 			h.settle()
 			sc := h.app.PanelScope()
 			if sc == nil {
@@ -1381,7 +1381,7 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 			steps = append(steps, 760)
 			for _, w := range steps {
 				h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: w}})
-				h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+				h.notifyWithLayout(kit.DomainPanel)
 				h.settle()
 				sCur, okS := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
 				tCur, okT := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel())
@@ -1424,7 +1424,7 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 			var backSW, backTL []float32
 			for i := len(steps) - 1; i >= 0; i-- {
 				h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: steps[i]}})
-				h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+				h.notifyWithLayout(kit.DomainPanel)
 				h.settle()
 				sCur, _ := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
 				tCur, _ := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel())
@@ -1441,14 +1441,14 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 			}
 			// 复位默认宽与侧栏开。
 			h.app.Prefs.SetPanelSessions(nil)
-			h.app.SidebarOpen = true
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
+			h.app.SetSidebarOpen(true)
+			h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel)
 			h.settle()
 
 			// 3. Windows 900 宽（侧栏开）：切换器仍保留图标+箭头且页签区 >= 24，控件零重叠不越界。
 			if prof.name == "windows" {
 				h.tester.Resize(900, 760)
-				h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
+				h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel)
 				h.settle()
 				assertTopChromeInvariants(t, h, prof, 900, "windows/group/w=900")
 				sw900, okS := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
@@ -1463,7 +1463,7 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 			if prof.name == "windows" {
 				h.tester.Resize(1240, 760)
 				h.app.Prefs.SetReduceMotion("off")
-				h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+				h.notifyWithLayout(kit.DomainPanel)
 				h.settle()
 				checkMotion := func(name string, trigger func()) {
 					trigger()
@@ -1552,7 +1552,7 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 			"gamma-very-long-preview-tab-three.go",
 		)
 		h.setPanelOpen(true)
-		h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainComposer)
+		h.notifyWithLayout(kit.DomainPanel, kit.DomainComposer)
 		h.settle()
 		waitPreviewFileLoaded(t, h, "gamma-very-long-preview-tab-three.go")
 		sw, okS := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
@@ -1581,7 +1581,7 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 				hs.tester.SetLocale("zh-Hans")
 				hs.tester.SetTitleBar(prof.bar)
 				hs.tester.Resize(1240, 760)
-				hs.app.SidebarOpen = true
+				hs.app.SetSidebarOpen(true)
 				hs.settle()
 				const shortGroup = "短标签自然宽群"
 				seedChromeGroup(t, hs, shortGroup, filepath.Join(t.TempDir(), "app"))
@@ -1598,7 +1598,7 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 					return ok
 				})
 				openPreviewTabs(t, hs, "a.go")
-				hs.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainComposer)
+				hs.notifyWithLayout(kit.DomainPanel, kit.DomainComposer)
 				hs.settle()
 				waitPreviewFileLoaded(t, hs, "a.go")
 				var okS, okTab, okTL bool
@@ -1685,7 +1685,7 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 			// 关掉两个长名标签，仅保留 1 个短名标签 a.go：证明切换器比 3 标签态明显更宽，未白白被封顶宽 193 压缩。
 			h.app.panelCtrl.Close(tabs[2].ID, false)
 			h.app.panelCtrl.Close(tabs[1].ID, false)
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainComposer)
+			h.notifyWithLayout(kit.DomainPanel, kit.DomainComposer)
 			h.settle()
 			swOnlyShort, okSO := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
 			if !okSO || swOnlyShort.Bounds.W <= swBase.Bounds.W+50 {
@@ -1710,7 +1710,7 @@ func setupGroupWithShortAndLongTabs(t *testing.T, prof chromeTestProfile, reduce
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(prof.bar)
 	h.tester.Resize(1240, 760)
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.settle()
 
 	const groupName = "切换标签稳宽群"
@@ -1736,7 +1736,7 @@ func setupGroupWithShortAndLongTabs(t *testing.T, prof chromeTestProfile, reduce
 	if sc := h.app.PanelScope(); sc != nil && sc.Dir != "" {
 		h.app.SetGitStatusSnapshot(sc.Dir, gitutil.Status{IsRepo: true, Branch: branch})
 	}
-	h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainComposer)
+	h.notifyWithLayout(kit.DomainPanel, kit.DomainComposer)
 	h.settle()
 	waitPreviewFileLoaded(t, h, "beta-very-long-preview-tab-two.go")
 	return h, tabs, resolvedDir, projName, branch
@@ -1759,7 +1759,7 @@ func TestDumpChrome4Fix1Screenshots(t *testing.T) {
 		h.tester.Resize(1240, 760)
 		h.tester.SetDark(false)
 		h.tester.MoveTo(ui.Point{X: 600, Y: 300})
-		h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+		h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 		h.settle()
 		waitPreviewFileLoaded(t, h, "gamma-very-long-preview-tab-three.go")
 		saveChromeShot(t, h, dir, prof.name+"_group_3tabs_1240")
@@ -1778,7 +1778,7 @@ func TestDumpChrome4Fix1Screenshots(t *testing.T) {
 
 			h.tester.SetDark(false)
 			h.tester.Resize(900, 760)
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+			h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 			h.settle()
 			waitPreviewFileLoaded(t, h, "gamma-very-long-preview-tab-three.go")
 			saveChromeShot(t, h, dir, "windows_group_3tabs_900")
@@ -1795,7 +1795,7 @@ func TestDumpChrome4Fix1Screenshots(t *testing.T) {
 	hs.tester.Resize(1240, 760)
 	hs.tester.SetDark(false)
 	hs.tester.MoveTo(ui.Point{X: 600, Y: 300})
-	hs.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+	hs.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 	hs.settle()
 	waitPreviewFileLoaded(t, hs, "a.go")
 	saveChromeShot(t, hs, dir, "mac_group_short_tab_1240")
@@ -1926,9 +1926,9 @@ func TestWindowResizeDividerMonotonicAllPlatforms(t *testing.T) {
 		t.Run(prof.name, func(t *testing.T) {
 			h, _, _, groupName := setupChromeHarness(t, prof)
 			h.app.actions.OpenRailPage(botsPageSurface)
-			h.app.SidebarOpen = true
+			h.app.SetSidebarOpen(true)
 			h.tester.Resize(1240, 760)
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+			h.notifyWithLayout(kit.DomainSidebar)
 			h.applyUntil("群出现在侧栏", func() bool {
 				h.tester.Frame()
 				return h.tester.HasText(groupName)
@@ -1943,7 +1943,7 @@ func TestWindowResizeDividerMonotonicAllPlatforms(t *testing.T) {
 			})
 			h.setPanelOpen(true)
 			h.app.Prefs.SetPanelSessions(nil)
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
+			h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel)
 			h.settle()
 
 			var prevDivX float32
@@ -1998,7 +1998,7 @@ func TestPanelTabClickMinimalScrollAllPlatforms(t *testing.T) {
 			h.tester.SetLocale("zh-Hans")
 			h.tester.SetTitleBar(prof.bar)
 			h.tester.Resize(1240, 760)
-			h.app.SidebarOpen = true
+			h.app.SetSidebarOpen(true)
 			h.settle()
 
 			const groupName = "最小滚动群"
@@ -2021,9 +2021,9 @@ func TestPanelTabClickMinimalScrollAllPlatforms(t *testing.T) {
 				return ok
 			})
 			// 收起侧栏使可用宽大于 700+420，确保三端面板真实达到 700px。
-			h.app.SidebarOpen = false
+			h.app.SetSidebarOpen(false)
 			tabs := openPreviewTabs(t, h, names...)
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainComposer)
+			h.notifyWithLayout(kit.DomainPanel, kit.DomainComposer)
 			h.settle()
 			waitPreviewFileLoaded(t, h, names[3])
 
@@ -2163,14 +2163,14 @@ func TestAdaptiveTabLabelAndNoFadeOverlapAllPlatforms(t *testing.T) {
 			// 先在 760 宽裕态下（侧栏收起）为每个标签采一张无羽化覆盖参考图，并验证宽度上限仍为 144。
 			// SelectPanelTab 会调用 PersistScope 把内存里未拖过的 Width=0 落盘覆写 Prefs.PanelSessions，
 			// 故每次切标签后重新写入目标宽度并刷新结算，确保真正采到指定宽度下的布局。
-			h.app.SidebarOpen = false
+			h.app.SetSidebarOpen(false)
 			refImgs := make([]image.Image, 3)
 			refRects := make([]ui.Rect, 3)
 			refWidths := make([]float32, 3)
 			for i, name := range names {
 				panelframe.SelectPanelTab(&h.app.panels.frame, tabs[i].ID)
 				h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: 760}})
-				h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
+				h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel)
 				h.settle()
 				tab, ok := h.tester.AccessByRole(ui.RoleTab, name)
 				if !ok {
@@ -2188,7 +2188,7 @@ func TestAdaptiveTabLabelAndNoFadeOverlapAllPlatforms(t *testing.T) {
 			}
 
 			// 1. 默认面板宽和最窄面板宽（1240 宽，侧栏开）：first/middle/last 图标、名称开头、关闭按钮均完整且无羽化压灰。
-			h.app.SidebarOpen = true
+			h.app.SetSidebarOpen(true)
 			_, minDragW, _ := panelframe.PanelWidthFor(&h.app.panels.frame, 1240, kit.SidebarDefaultWidth, prof.rightZone)
 			widths := []struct {
 				label string
@@ -2206,7 +2206,7 @@ func TestAdaptiveTabLabelAndNoFadeOverlapAllPlatforms(t *testing.T) {
 					} else {
 						h.app.Prefs.SetPanelSessions(nil)
 					}
-					h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
+					h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel)
 					h.settle()
 					tl, okTL := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel())
 					tab, okTab := h.tester.AccessByRole(ui.RoleTab, name)
@@ -2237,7 +2237,7 @@ func TestAdaptiveTabLabelAndNoFadeOverlapAllPlatforms(t *testing.T) {
 			}
 
 			// 2. 拖分隔条从最宽(760)到最窄(minDragW)再拖回最宽：标签宽度单调连续变化，不来回。
-			h.app.SidebarOpen = false
+			h.app.SetSidebarOpen(false)
 			_, minNoSideW, _ := panelframe.PanelWidthFor(&h.app.panels.frame, 1240, 0, prof.rightZone)
 			panelframe.SelectPanelTab(&h.app.panels.frame, tabs[2].ID)
 			var steps []float32
@@ -2248,7 +2248,7 @@ func TestAdaptiveTabLabelAndNoFadeOverlapAllPlatforms(t *testing.T) {
 			var shrinkWs []float32
 			for _, w := range steps {
 				h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: w}})
-				h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+				h.notifyWithLayout(kit.DomainPanel)
 				h.settle()
 				tab, ok := h.tester.AccessByRole(ui.RoleTab, names[2])
 				if !ok {
@@ -2269,7 +2269,7 @@ func TestAdaptiveTabLabelAndNoFadeOverlapAllPlatforms(t *testing.T) {
 			var growWs []float32
 			for i := len(steps) - 1; i >= 0; i-- {
 				h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: steps[i]}})
-				h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+				h.notifyWithLayout(kit.DomainPanel)
 				h.settle()
 				tab, ok := h.tester.AccessByRole(ui.RoleTab, names[2])
 				if !ok {
@@ -2294,8 +2294,8 @@ func TestAdaptiveTabLabelAndNoFadeOverlapAllPlatforms(t *testing.T) {
 		winProf := mainChromeProfiles[2]
 		h, _, _, _ := setupGroupWithLongProjectAnd3Tabs(t, winProf, "on")
 		h.tester.Resize(900, 760)
-		h.app.SidebarOpen = true
-		h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
+		h.app.SetSidebarOpen(true)
+		h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel)
 		h.settle()
 		tabs := h.panelTabs()
 		if len(tabs) != 3 {
@@ -2304,7 +2304,7 @@ func TestAdaptiveTabLabelAndNoFadeOverlapAllPlatforms(t *testing.T) {
 		roles := []string{"first", "middle", "last"}
 		for i, name := range names {
 			panelframe.SelectPanelTab(&h.app.panels.frame, tabs[i].ID)
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+			h.notifyWithLayout(kit.DomainPanel)
 			h.settle()
 			tl, okTL := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel())
 			tab, okTab := h.tester.AccessByRole(ui.RoleTab, name)
@@ -2355,14 +2355,14 @@ func TestDumpChrome4Fix2Screenshots(t *testing.T) {
 		h.tester.Resize(1240, 760)
 		h.tester.SetDark(false)
 		h.tester.MoveTo(ui.Point{X: 600, Y: 300})
-		h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+		h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 		h.settle()
 		waitPreviewFileLoaded(t, h, "gamma-very-long-preview-tab-three.go")
 		saveChromeShot(t, h, dir, prof.name+"_group_default_1240")
 
 		if prof.name == "windows" {
 			h.tester.Resize(900, 760)
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+			h.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 			h.settle()
 			waitPreviewFileLoaded(t, h, "gamma-very-long-preview-tab-three.go")
 			saveChromeShot(t, h, dir, "windows_group_narrow_900")
@@ -2382,10 +2382,10 @@ func TestDumpChrome4Fix2Screenshots(t *testing.T) {
 		"beta-very-long-preview-tab-two.go",
 		"gamma-very-long-preview-tab-three.go",
 	)
-	th.app.SidebarOpen = true
+	th.app.SetSidebarOpen(true)
 	th.setPanelOpen(true)
 	th.tester.MoveTo(ui.Point{X: 600, Y: 300})
-	th.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+	th.notifyWithLayout(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 	th.settle()
 	waitPreviewFileLoaded(t, th, "gamma-very-long-preview-tab-three.go")
 	saveChromeShot(t, th, dir, "windows_tsx_rail_panel_1240")

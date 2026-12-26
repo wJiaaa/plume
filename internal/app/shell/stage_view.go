@@ -26,6 +26,18 @@ func snapSplitProgress(raw float32, open bool) (float32, bool) {
 	return panelframe.SnapSplitProgress(raw, open)
 }
 
+func (a *app) watchLayoutSignals() {
+	_ = a.WatchStageNav()
+	_ = a.WatchSidebarOpen()
+	_ = a.WatchSidebarWidthRev()
+	_ = a.WatchPanelGeomRev()
+}
+
+func (a *app) commitCollapsedSidebar() {
+	a.SetSidebarOpen(false)
+	a.Signals.Notify(kit.DomainSidebar)
+}
+
 func (a *app) computeStageWidth(winW, curSidebarW, curPanelW, leftInset float32) float32 {
 	if winW <= 0 {
 		return 1
@@ -97,7 +109,10 @@ type topTitleKey struct {
 }
 
 func (a *app) topTitleKey() topTitleKey {
-	a.watchDomains(kit.DomainChat, kit.DomainSidebar, kit.DomainLayout, kit.DomainPlugins)
+	_ = a.WatchStageNav()
+	ps := a.PluginsSignals()
+	_, _ = ps.WatchCatalog(), ps.WatchLightSlots()
+	a.watchDomains(kit.DomainChat, kit.DomainSidebar)
 	hasStage := a.IsSplitStageActive()
 	var plugs uint64
 	if a.extUI != nil {
@@ -170,7 +185,7 @@ func (a *app) buildChatStageContent(palRes ui.Reader[theme.Palette], geomMemo *u
 		chattranscript.BuildChatPane(&a.App, &a.chat.transcript)
 	}
 	stageActiveMemo := ui.NewMemo(func() bool {
-		a.watchDomains(kit.DomainLayout)
+		_ = a.WatchStageNav()
 		return a.stage != nil && a.stage.IsStageActive()
 	})
 	ui.DynamicOn(stageActiveMemo.Get, func(active bool) {
@@ -316,7 +331,7 @@ func (a *app) buildMainTopRow(palRes ui.Reader[theme.Palette], vs *shellViewStat
 			railID                                         string
 		}
 		topMemo := ui.NewMemo(func() topKey {
-			a.watchDomains(kit.DomainLayout)
+			_ = a.WatchStageNav()
 			ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
 			if ls.inStandalonePage {
 				return topKey{standalone: true, railID: ls.railPageID, railPanel: ls.railPanel}

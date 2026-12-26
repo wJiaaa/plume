@@ -238,7 +238,7 @@ func TestDeliveryCardVisualParityWithElectron(t *testing.T) {
 	outDir := strings.TrimSpace(os.Getenv("PLUME_DELIVERY_VISUAL_DIR"))
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
 	h.tester.SetDark(false)
 	cwd := t.TempDir()

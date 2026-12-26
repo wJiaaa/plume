@@ -395,7 +395,7 @@ func TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount(t *testing.T) {
 		h := newHarness(t)
 		applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 		h.app.Prefs.SetReduceMotion("off")
-		h.app.SidebarOpen = true
+		h.app.SetSidebarOpen(true)
 		h.setPanelOpen(false)
 		h.notifyAll()
 		// 940x660 + 侧栏展开：非 compact（全屏按钮可见），右侧可用宽 940-248-8=684 < 720 且高度充足，触发单屏上下排。

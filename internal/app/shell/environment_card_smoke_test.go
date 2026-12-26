@@ -164,7 +164,7 @@ func TestEnvironmentCardRefreshesOpenEditorMenu(t *testing.T) {
 // TestEnvironmentCardRightClickMenuAndPersistence 验证宽屏并排态下右键菜单隐藏/恢复分区与 preferences.json 持久化往返。
 func TestEnvironmentCardRightClickMenuAndPersistence(t *testing.T) {
 	h := newHarness(t)
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
@@ -317,7 +317,7 @@ func TestEnvironmentCardReflowPerfBudget(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
-			h.app.SidebarOpen = false
+			h.app.SetSidebarOpen(false)
 			h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 			h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 			h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: cardOpen})
@@ -395,7 +395,7 @@ func TestEnvironmentCardReflowPerfBudget(t *testing.T) {
 // 4. 重新收起侧栏回到宽屏后，自动恢复右侧并排显示。
 func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 	h := newHarness(t)
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
@@ -459,7 +459,7 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 	}
 
 	// 2. 展开左侧边栏（stageW 跌破 1000px）：自动收起且不覆写 Prefs.Open。
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.app.Signals.Notify()
 	h.settle()
 	if h.tester.HasText(revealLabel) || h.app.MainWindow().EnvCard.DockedActive || h.app.MainWindow().EnvCard.OverlayOpen {
@@ -529,7 +529,7 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 	}
 
 	// 4. 重新收起左侧边栏回到宽屏：自动恢复并排显示。
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Signals.Notify()
 	h.settle()
 	if !h.app.MainWindow().EnvCard.DockedActive || !h.tester.HasText(revealLabel) {

@@ -12,7 +12,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/engines/markdown"
@@ -96,7 +95,7 @@ func (a *view) mountPluginOrPlainCodeBlock(b *markdown.CodeBlockView, msgID int,
 		return false
 	}
 	hasPluginBlock := ui.NewMemo(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		_ = a.app.PluginsSignals().WatchCatalog()
 		if b.Open() {
 			return false
 		}

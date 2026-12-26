@@ -191,8 +191,9 @@ func (a *view) buildReplySegmentWithHandoffFor(
 		flags := kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(0, m.Done), m.RevealGate.FastTail), isReduced())
 		h := kit.FnvMixUint64(kit.FnvMixUint64(flags, uint64(len(m.Text))), uint64(len(m.ToolCalls)))
 		h = kit.FnvMixUint64(kit.FnvMixString(kit.FnvMixString(h, string(cfg.Effect)), string(cfg.ActiveUnit())), uint64(cfg.ActiveSpeed()))
+		h = kit.FnvMixUint64(h, a.app.PluginsSignals().WatchRules())
 		if cp != nil && cp.Child.FilterReplyText != nil {
-			h = kit.FnvMixUint64(h, a.app.Signals.Watch(kit.DomainPlugins))
+			h = kit.FnvMixUint64(h, a.app.PluginsSignals().WatchUIMount()+a.app.PluginsSignals().WatchCatalog())
 		}
 		if ss == nil {
 			return h

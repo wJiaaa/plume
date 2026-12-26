@@ -152,7 +152,7 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 		},
 		SideChatModel: func() string {
 			_ = a.app.Settings.WatchSideChatModel()
-			_ = a.app.Signals.Watch(kit.DomainPlugins)
+			_ = a.app.PluginsSignals().WatchCatalog()
 			id, _ := a.sideChatDefaultModelValue()
 			return id
 		},
@@ -188,7 +188,7 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 		},
 		SideChatEnabled: func() bool {
 			_ = a.app.Settings.WatchSideChatEnabled()
-			_ = a.app.Signals.Watch(kit.DomainPlugins)
+			_ = a.app.PluginsSignals().WatchCatalog()
 			_, enabled := a.sideChatDefaultModelValue()
 			return enabled
 		},

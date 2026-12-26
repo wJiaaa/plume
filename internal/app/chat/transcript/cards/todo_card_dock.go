@@ -55,7 +55,8 @@ func BuildDockedTodoCardForPane(
 		visible bool
 	}
 	stateMemo := ui.NewMemo(func() rightPlanState {
-		watchAppDomains(a, kit.DomainChat, kit.DomainOverlays, kit.DomainLayout)
+		_ = a.WatchStageNav()
+		watchAppDomains(a, kit.DomainChat, kit.DomainOverlays)
 		sv := readView()
 		if sv == nil {
 			return rightPlanState{}

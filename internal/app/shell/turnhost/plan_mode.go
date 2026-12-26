@@ -302,6 +302,7 @@ func startPlanHandoff(a *state.App, h *Host, startTurn sessionops.StartTurnFn, s
 	} else {
 		a.ActivePane().SessionID = created.ID
 		a.CommitActiveSession(created.ID)
+		a.SyncStageNav()
 	}
 	notifyDomains(a, kit.DomainSidebar, kit.DomainChat, kit.DomainComposer)
 	deskwin.NotifyPopoutWindows(a)

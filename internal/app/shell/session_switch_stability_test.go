@@ -353,7 +353,8 @@ func TestSessionSwitchSameSessionAnimationsIntact(t *testing.T) {
 		t.Fatalf("初始右侧面板应展开至 ~400px，实际=%.1f", fullPanelW)
 	}
 	h.setPanelOpen(false)
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	h.syncLayoutSignals()
+	h.app.Signals.Notify(kit.DomainPanel)
 	for range 5 {
 		h.tester.Frame()
 	}

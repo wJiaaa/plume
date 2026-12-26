@@ -55,6 +55,8 @@ func (c *Controller) buildPanelStartPaneScoped(
 	})
 	baseData, host := initSnap.data, initSnap.host
 	baseData.DataForLocale = func(locale string) startpane.ViewData {
+		ps := c.app.PluginsSignals()
+		_, _ = ps.WatchStartPane(), ps.WatchCatalog()
 		d, _ := c.prepareStartPaneView(ref, sid, keyPrefix, onLaunch, locales.In(locale))
 		return d
 	}
@@ -71,6 +73,7 @@ type startOverlayKey struct {
 func (c *Controller) buildStartPaneOverlays() {
 	ui.DynamicOn(func() startOverlayKey {
 		_ = c.app.Signals.Watch(kit.DomainOverlays)
+		_ = c.app.PluginsSignals().WatchCatalog()
 		if !c.startPane.HasOpenMenu() || !c.IsPanelOpen() {
 			return startOverlayKey{}
 		}

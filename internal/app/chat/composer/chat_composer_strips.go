@@ -539,7 +539,8 @@ func (a *view) composerAuxFlags(
 	currentView func() *state.SessionView,
 	suppressTodo func() bool,
 ) (planOrTodo, queue bool) {
-	a.watchDomains(kit.DomainChat, kit.DomainLayout, kit.DomainOverlays)
+	_ = a.app.WatchStageNav()
+	a.watchDomains(kit.DomainChat, kit.DomainOverlays)
 	sv := currentView()
 	if sv == nil {
 		return false, false

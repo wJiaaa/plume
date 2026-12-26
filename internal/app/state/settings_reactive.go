@@ -6,7 +6,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/appearance"
 	"plume/internal/core/llm"
@@ -259,7 +258,7 @@ func (a *App) bindWindowAppearanceInternal(palette ui.Reader[theme.Palette], acc
 	}
 	readAppearanceView := func() appearance.View {
 		_ = a.Appearance.SkinRev()
-		_ = a.Signals.Watch(kit.DomainPlugins)
+		_ = a.PluginsSignals().WatchCatalog()
 		return a.Appearance.View
 	}
 	pointerMemo := ui.NewMemo(func() bool {

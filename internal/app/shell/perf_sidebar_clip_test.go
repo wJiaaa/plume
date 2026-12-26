@@ -49,8 +49,8 @@ func TestSidebarToggleVibrancyNoWhiteClipAndSmoothSlide(t *testing.T) {
 			}
 
 			// 触发收起动画并步进至中段（侧栏尚未完全收起、且已明显左滑）。
-			h.app.SidebarOpen = false
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+			h.app.SetSidebarOpen(false)
+			h.app.Signals.Notify(kit.DomainSidebar)
 			h.tester.Frame()
 
 			checkedMid := false
@@ -81,8 +81,8 @@ func TestSidebarToggleVibrancyNoWhiteClipAndSmoothSlide(t *testing.T) {
 
 			// 收起落位后再重新展开，验证精确回归原位且零水平色差。
 			h.settle()
-			h.app.SidebarOpen = true
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+			h.app.SetSidebarOpen(true)
+			h.app.Signals.Notify(kit.DomainSidebar)
 			h.settle()
 
 			newChatBack, ok := h.tester.Find("新对话")

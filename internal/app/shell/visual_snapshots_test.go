@@ -111,7 +111,7 @@ func renderSnapshotDarkTerminal(t *testing.T) *image.RGBA {
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 	h.tester.SetDark(true)
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.setPanelOpen(true)
 	h.app.Signals.Notify()
 	_, _ = panelframe.NewTerminalTab(&h.app.panels.frame)
@@ -175,7 +175,7 @@ func renderSnapshotCompactDrawer(t *testing.T) *image.RGBA {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.Resize(680, 720)
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	now := time.Now().UnixMilli()
 	h.app.Sessions = []session.Summary{
 		{ID: "snap-narrow-1", Title: "窄屏抽屉会话示例", MessageCount: 2, UpdatedAt: now},

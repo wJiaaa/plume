@@ -21,7 +21,6 @@ import (
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -89,7 +88,7 @@ func TestPluginsAll15HotToggleMatrix(t *testing.T) {
 
 	// 2. 打开设置 › 插件页，验证真实渲染包含内置分组标题与插件条目且零响应式缺陷。
 	h.app.OpenSettings(state.SecPlugins)
-	h.app.Signals.Notify(kit.DomainPlugins)
+	h.app.PluginsSignals().BumpCatalog()
 	h.settle()
 	if !h.tester.HasText(m.SettingsPluginsSectionBuiltin()) {
 		t.Fatalf("设置 › 插件页缺少内置插件分组标题 %q，texts=%q", m.SettingsPluginsSectionBuiltin(), h.tester.Texts())
@@ -368,7 +367,7 @@ func TestPluginsAll15PlusExternal120FPSFrameBudget(t *testing.T) {
 		// 覆盖三段真实交互面：对话流+侧栏+开始页滚动（0..79）、设置 › 插件页（80..119），并同帧压测预编译槽位 O(1) 查询。
 		if i == 80 {
 			h.app.OpenSettings(state.SecPlugins)
-			h.app.Signals.Notify(kit.DomainPlugins)
+			h.app.PluginsSignals().BumpCatalog()
 			h.tester.Frame()
 		}
 		start := time.Now()

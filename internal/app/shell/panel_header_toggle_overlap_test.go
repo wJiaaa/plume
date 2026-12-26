@@ -124,7 +124,8 @@ func TestSidePanelSlideTopToolbarMonotonicNoBounce(t *testing.T) {
 		return v != nil && !v.Loading
 	})
 	h.setPanelOpen(false)
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	h.syncLayoutSignals()
+	h.app.Signals.Notify(kit.DomainPanel)
 	h.settle()
 
 	envLabel := locales.In("zh-Hans").EnvToggleLabel()

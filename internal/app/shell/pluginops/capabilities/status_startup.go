@@ -37,17 +37,21 @@ func StartSessionStatusObserver(a *state.App, pluginRT *pluginruntime.Runtime) (
 	}
 	var disposed atomic.Bool
 	firstSync := true
-	ui.Watch(func() [4]uint64 {
+	type statusObsKey struct {
+		sidebar, overlays, chat uint64
+		stage                   state.StageNavSnapshot
+	}
+	ui.Watch(func() statusObsKey {
 		if disposed.Load() {
-			return [4]uint64{}
+			return statusObsKey{}
 		}
-		return [4]uint64{
-			a.Signals.Watch(kit.DomainSidebar),
-			a.Signals.Watch(kit.DomainOverlays),
-			a.Signals.Watch(kit.DomainChat),
-			a.Signals.Watch(kit.DomainLayout),
+		return statusObsKey{
+			sidebar:  a.Signals.Watch(kit.DomainSidebar),
+			overlays: a.Signals.Watch(kit.DomainOverlays),
+			chat:     a.Signals.Watch(kit.DomainChat),
+			stage:    a.WatchStageNav(),
 		}
-	}, func(_, _ [4]uint64) {
+	}, func(_, _ statusObsKey) {
 		// 因为 ui.Watch 挂载时会同步跑一次 apply，初态已按需同步给 LiveHub，所以跳过首帧避免重复广播。
 		if disposed.Load() || firstSync {
 			firstSync = false

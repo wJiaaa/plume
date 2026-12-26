@@ -251,7 +251,7 @@ func TestPopoverRailSidebarAndPointAnchors(t *testing.T) {
 	assertNear(t, "项目操作菜单贴在触发器右侧 8px", projMenu.X, projMore.X+projMore.W+overlay.PopoverGap)
 
 	// 5. 收起侧栏使锚点元素消失时，项目操作菜单应自动关闭而不是跳去左上角。
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.notifyAll()
 	h.tester.Frame() // 触发收起动画
 	h.settle()       // 推进时钟直至侧栏完全收起

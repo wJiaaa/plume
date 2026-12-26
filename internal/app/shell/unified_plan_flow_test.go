@@ -317,7 +317,8 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 		StartedAt:       nowMs - 12000,
 		UpdatedAt:       nowMs,
 	})
-	h.app.Signals.Notify(kit.DomainPlugins, kit.DomainChat, kit.DomainPanel)
+	h.app.PluginsSignals().BumpCatalog()
+	h.app.Signals.Notify(kit.DomainChat, kit.DomainPanel)
 	h.settle()
 
 	if _, ok := h.tester.AccessByRole(ui.RoleRegion, "子智能体状态"); !ok {

@@ -37,7 +37,7 @@ func TestRegressionSmokeTerminalDarkRenderPixels(t *testing.T) {
 
 	h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 	h.tester.SetDark(true)
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.setPanelOpen(true)
 	h.app.Signals.Notify()
 	tab, ok := panelframe.NewTerminalTab(&h.app.panels.frame)
@@ -187,7 +187,7 @@ func TestRegressionSmokeReducedMotionInstantNo500msSpring(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.SetReduceMotion("on")
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -197,7 +197,7 @@ func TestRegressionSmokeReducedMotionInstantNo500msSpring(t *testing.T) {
 	}
 
 	// 关闭侧栏后仅推 1 帧（16ms）：ReduceMotion=on 必须真正瞬切，不得退化为 500ms 弹簧仍停在展开态。
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Signals.Notify()
 	h.tester.Frame()
 	h.tester.Advance(16 * time.Millisecond)

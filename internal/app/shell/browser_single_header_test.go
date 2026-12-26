@@ -356,7 +356,8 @@ func TestBrowserSingleHeaderIntegratedAndStopButtons(t *testing.T) {
 	h.tester.Release(dragEnd)
 	// 移走光标消除前序点击留下的悬停 Tooltip，避免遮挡窄面板截屏。
 	h.tester.MoveTo(ui.Point{X: 4, Y: 4})
-	h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+	h.syncLayoutSignals()
+	h.app.Signals.Notify(kit.DomainPanel)
 	h.settle()
 	if panelBounds := h.app.panelCtrl.PanelHandle().Bounds(); panelBounds.W <= 0 || panelBounds.W > 326 {
 		t.Fatalf("窄面板实测宽度应收敛至 ≤326px，实际 %+v", panelBounds)

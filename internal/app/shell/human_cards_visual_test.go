@@ -272,7 +272,7 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 	capture("05_light_ask_multi")
 
 	// 窄窗（680×720，侧栏抽屉收起态）核验：重建视图后 askDrafts 保留原已勾选两项，且所有按钮落在卡片边界内无裁切。
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Signals.Notify()
 	h.replaceTester(func() *ui.Tester { return ui.NewTester(h.app.view, 680, 720) })
 	h.settle()

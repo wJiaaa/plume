@@ -414,7 +414,7 @@ func TestOverviewCardAndWideTaskPlanFullInteractionAnd2xVisuals(t *testing.T) {
 			if outDir != "" {
 				h.tester.SetScale(2)
 			}
-			h.app.SidebarOpen = true
+			h.app.SetSidebarOpen(true)
 			h.app.Prefs.SetSidebarWidth(220)
 			h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 			h.app.Prefs.SetReduceMotion("on")

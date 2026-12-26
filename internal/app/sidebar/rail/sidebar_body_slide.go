@@ -303,9 +303,10 @@ func (a *view) buildSidebarBodySlide(m locales.Messages, req sidebarBodySlideReq
 	}
 	firstNavWatch := true
 	ui.Watch(func() navKey {
+		_ = a.app.WatchStageNav()
 		_ = a.app.Signals.Watch(kit.DomainSidebar)
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		_ = a.app.PluginsSignals().WatchCatalog()
 		pageID := a.activePageSidebarID()
 		return navKey{pageID: pageID, activeNavID: a.activeTopNavID()}
 	}, func(_, _ navKey) {

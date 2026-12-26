@@ -251,14 +251,19 @@ func (a *view) buildComposerToolbarFor(pc paneComposer, cardW func() float32, ha
 	hasCtxMemo := ui.NewMemo(func() bool { return ctxUsageMemo.Get().show })
 	// 先按工具栏文案与布尔槽位等值去重，仅当权限/模型/思考标签或外挂宽实际变化时才触发 3–4 次 ShapeText。
 	fitInputsMemo := ui.NewMemo(func() composerFitInputs {
-		a.watchDomains(kit.DomainComposer, kit.DomainChat, kit.DomainPlugins)
+		a.watchDomains(kit.DomainComposer, kit.DomainChat)
+		ps := a.app.PluginsSignals()
+		_, _ = ps.WatchEngineModels(), ps.WatchCatalog()
 		return a.resolveComposerFitInputsFor(readMsgs(), pc, hasCtxMemo.Get(), hasModelFn(), extItemsW.Get())
 	})
 	metricsMemo := ui.NewMemo(func() ComposerFitMetrics {
 		return measureComposerFitMetricsFromInputs(c, fitInputsMemo.Get())
 	})
+	stageWSig := pc.cp.EnsureStageW()
 	fitMemo := ui.NewMemo(func() int {
-		a.watchDomains(kit.DomainLayout)
+		_ = stageWSig.Get()
+		_ = a.app.WatchStageNav()
+		_ = a.app.WatchPanelGeomRev()
 		mt := metricsMemo.Get()
 		mt.InnerW = cardW() - 30 // 内卡片左右各 1px 边框 + 工具栏 Padding(2, 16, 10, 12) 左右共 28px。
 		return ComposerFitSettle(mt)

@@ -65,7 +65,7 @@ func buildHubWorkspaceContext(
 	notify, invalidateHub, invalidateSkills func(),
 ) sidebarext.WorkspaceContextHost {
 	return sidebarext.WorkspaceContextHost{
-		Revision:           s.Signals.Signal(kit.DomainPlugins),
+		Revision:           s.PluginsSignals().ExtHubRev,
 		WorkspaceDir:       workspaceDir,
 		HasTopWindowHeader: true,
 		Reduced:            !theme.IsBound() && s.ReduceMotion(),
@@ -203,7 +203,8 @@ func UninstalledMarketCmdKEntries(s *state.App, th *Host, m locales.Messages) []
 				s.AgentRuntime.ExtensionsHub.Market.OpenDetailFromSource(entry.EffectiveSourceID(), entry.ID)
 				marketops.LoadReadmeAsync(s, entry, func() { syncExtensionsHub(s) })
 				syncExtensionsHub(s)
-				s.Signals.Notify(kit.DomainLayout, kit.DomainOverlays, kit.DomainSidebar)
+				s.SyncStageNav()
+				s.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 			},
 		})
 	}
@@ -373,7 +374,7 @@ func buildHubPluginsOps(
 ) sidebarext.PluginsOpsHost {
 	ops := buildPluginHubOps(s, th, mktDeps, notify)
 	if eager {
-		// 首次挂载拍一次快照，后续变更由 DomainPlugins 修订信号驱动，避免构建体读当前项目偏好触发 UntrackedRead。
+		// 首次挂载拍一次快照，后续变更由 ExtHubRev 修订信号驱动，避免构建体读当前项目偏好触发 UntrackedRead。
 		snap := ui.Untrack(loadSnap)
 		ops.Plugins = snap.plugins
 	}
@@ -405,7 +406,7 @@ func BuildExtensionsTopBar(s *state.App, h *Host) {
 	}
 	sidebarext.BuildHubTopBar(&s.AgentRuntime.ExtensionsHub, sidebarext.HubHost{
 		WorkspaceContextHost: sidebarext.WorkspaceContextHost{
-			Revision: s.Signals.Signal(kit.DomainPlugins),
+			Revision: s.PluginsSignals().ExtHubRev,
 		},
 		SkillsOpsHost: sidebarext.SkillsOpsHost{
 			SkillResult: func() skills.SkillLoadResult { return cachedHubSnapshot(h).skillRes },

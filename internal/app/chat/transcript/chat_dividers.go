@@ -180,7 +180,8 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(
 ) {
 	sid := paneSessionID(cp, view)
 	specialMemo := ui.NewMemo(func() bool {
-		a.watchDomains(kit.DomainChat, kit.DomainPlugins)
+		a.watchDomains(kit.DomainChat)
+		_ = a.app.PluginsSignals().WatchCatalog()
 		hp, ha := a.hasSpecialToolGroupMembers(cp, sid, readMembers())
 		return hp || ha
 	})
@@ -199,7 +200,8 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(
 			return
 		}
 		specialSig := ui.NewMemo(func() uint64 {
-			a.watchDomains(kit.DomainChat, kit.DomainPlugins)
+			a.watchDomains(kit.DomainChat)
+			_ = a.app.PluginsSignals().WatchCatalog()
 			return a.specialToolGroupSig(cp, sid, view, readMembers(), readTailLive != nil && readTailLive())
 		})
 		ui.DynamicOn(specialSig.Get, func(uint64) {

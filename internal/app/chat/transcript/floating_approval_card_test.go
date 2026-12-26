@@ -287,7 +287,7 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 }
 
 // TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount 验证：
-// 稳态展示期间高频触发 kit.DomainPlugins 或排队数 extraCount 变化时，
+// 稳态展示期间高频触发插件细粒度信号或排队数 extraCount 变化时，
 // 提问卡/审批卡/插件询问卡零销毁、零重建、零原地白闪，保留输入焦点并实时刷新排队角标。
 func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	a := newWiringTestApp()
@@ -353,16 +353,20 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 		t.Fatalf("未找到提问卡选项「方案甲」")
 	}
 
-	// 1. 连续触发多次 kit.DomainPlugins 与 extraCount 增减：卡片零重建、零动画闪动、焦点不丢、排队数实时变「还有 1 条」→「还有 2 条」→「还有 1 条」。
+	// 1. 连续触发多次插件细粒度信号与 extraCount 增减：卡片零重建、零动画闪动、焦点不丢、排队数实时变「还有 1 条」→「还有 2 条」→「还有 1 条」。
 	for range 3 {
-		a.Signals.Notify(kit.DomainPlugins)
+		ps := a.PluginsSignals()
+		ps.BumpCatalog()
+		ps.BumpUIMount()
+		ps.BumpLightSlots()
+		ps.BumpSteward()
 		tt.Frame()
 		afterPlugPix := cloneRGBA(tt.Image())
 		if d := countRectPixelDiff(steadyPix, afterPlugPix, steadyImg.Stride, optRect, 12); d > 0 {
-			t.Fatalf("触发 DomainPlugins 不得引发提问卡原地重建白闪：optRect diff=%d", d)
+			t.Fatalf("触发插件细粒度信号不得引发提问卡原地重建白闪：optRect diff=%d", d)
 		}
 		if active, _ := tt.TextInputActive(); !active {
-			t.Fatalf("触发 DomainPlugins 后自定义输入框不应丢失焦点")
+			t.Fatalf("触发插件细粒度信号后自定义输入框不应丢失焦点")
 		}
 	}
 
@@ -394,7 +398,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 		t.Fatalf("提问卡草稿输入不应因排队数变更丢失，got=%q", got)
 	}
 
-	// 2. 切换为带长 DiffView 的普通工具审批卡，验证 DomainPlugins 与 extraCount 变更期间零重建、Diff 像素稳定不归零且实时更新「还有 1 条」。
+	// 2. 切换为带长 DiffView 的普通工具审批卡，验证插件细粒度信号与 extraCount 变更期间零重建、Diff 像素稳定不归零且实时更新「还有 1 条」。
 	var oldLines, newLines strings.Builder
 	for i := 1; i <= 40; i++ {
 		oldLines.WriteString("old line content before edit\n")
@@ -423,9 +427,13 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	diffRegion := ui.Rect{X: diffCardInfo.Bounds.X + 16, Y: diffCardInfo.Bounds.Y + 48, W: diffCardInfo.Bounds.W - 32, H: diffCardInfo.Bounds.H - 96}
 	diffBeforePix := cloneRGBA(tt.Image())
 
-	// 高频触发 DomainPlugins + 新增排队项使 extraCount 0 -> 1：验证「还有 1 条」刷新且 Diff 区域像素 0 跳动（未重建复位滚动位）。
+	// 高频触发插件细粒度信号 + 新增排队项使 extraCount 0 -> 1：验证「还有 1 条」刷新且 Diff 区域像素 0 跳动（未重建复位滚动位）。
 	for range 3 {
-		a.Signals.Notify(kit.DomainPlugins)
+		ps := a.PluginsSignals()
+		ps.BumpCatalog()
+		ps.BumpUIMount()
+		ps.BumpLightSlots()
+		ps.BumpSteward()
 		tt.Frame()
 	}
 	a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
@@ -437,10 +445,10 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 		t.Fatalf("工具审批卡应响应式刷新「还有 1 条」排队角标，texts=%q", tt.Texts())
 	}
 	if d := countRectPixelDiff(diffBeforePix, cloneRGBA(tt.Image()), tt.Image().Stride, diffRegion, 10); d > 0 {
-		t.Fatalf("DomainPlugins 与 extraCount 变化不得重建 Diff 审批卡或重置滚动位：diffPixels=%d", d)
+		t.Fatalf("插件细粒度信号与 extraCount 变化不得重建 Diff 审批卡或重置滚动位：diffPixels=%d", d)
 	}
 
-	// 3. 切换为插件询问卡，验证 DomainPlugins 与 extraCount 变更期间插件卡 BuildRequestCard 仅被调用 1 次（0 重建）。
+	// 3. 切换为插件询问卡，验证插件细粒度信号与 extraCount 变更期间插件卡 BuildRequestCard 仅被调用 1 次（0 重建）。
 	a.AgentRuntime.Approvals = []*state.PendingApproval{{
 		Kind: statewf.RequestKindOffer,
 		Req:  agent.ApprovalRequest{ID: "offer-stable-1", SessionID: sv.Id, Title: "独立新会话"},
@@ -451,7 +459,11 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 		t.Fatalf("插件询问卡首次挂载应构建 1 次，got=%d", stubPlug.buildCalls)
 	}
 	for range 4 {
-		a.Signals.Notify(kit.DomainPlugins)
+		ps := a.PluginsSignals()
+		ps.BumpCatalog()
+		ps.BumpUIMount()
+		ps.BumpLightSlots()
+		ps.BumpSteward()
 		tt.Frame()
 	}
 	a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
@@ -460,7 +472,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 	tt.Frame()
 	if stubPlug.buildCalls != 1 {
-		t.Fatalf("插件询问卡在 DomainPlugins 与 extraCount 变更期间不得重建，buildCalls=%d", stubPlug.buildCalls)
+		t.Fatalf("插件询问卡在插件细粒度信号与 extraCount 变更期间不得重建，buildCalls=%d", stubPlug.buildCalls)
 	}
 	if !tt.HasText("排队+1") {
 		t.Fatalf("插件询问卡应通过 ExtraCount 响应式更新排队角标，texts=%q", tt.Texts())
@@ -540,7 +552,8 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 	a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
 		Req: agent.ApprovalRequest{ID: "apr-plan-q2", SessionID: sv.Id, ToolName: "bash", Title: "计划后审批"},
 	})
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat, kit.DomainPlugins)
+	a.PluginsSignals().BumpCatalog()
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 	tt.Frame()
 	if !queuedMoreShown(tt.Texts(), locales.ApprovalQueuedMore(1)) {
 		t.Fatalf("问答卡应响应式显示「还有 1 条」，texts=%q", tt.Texts())
@@ -772,7 +785,8 @@ func TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner(t *testing.T)
 	// 直接从对话态切到空新对话欢迎页（mode==2 -> mode==1）。
 	a.CurrentID = ""
 	cp.SessionID = ""
-	a.Signals.Notify(kit.DomainChat, kit.DomainLayout)
+	a.SyncStageNav()
+	a.Signals.Notify(kit.DomainChat)
 	advanceFrames(tt, 4, 16*time.Millisecond)
 	if cp.FloatingApprovalHost {
 		t.Fatalf("切回欢迎页（mode==1）后 cp.FloatingApprovalHost 应立即为 false")
@@ -805,7 +819,8 @@ func TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner(t *testing.T)
 	a.CurrentID = sv.Id
 	cp.SessionID = sv.Id
 	a.AgentRuntime.Approvals[0].Req.SessionID = sv.Id
-	a.Signals.Notify(kit.DomainChat, kit.DomainLayout, kit.DomainOverlays)
+	a.SyncStageNav()
+	a.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
 	advanceFrames(tt, 4, 16*time.Millisecond)
 	if !cp.FloatingApprovalHost {
 		t.Fatalf("切回对话态（mode==2）后 cp.FloatingApprovalHost 应恢复 true")
@@ -822,7 +837,8 @@ func TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner(t *testing.T)
 
 	// 对话态切加载态（mode==2 -> mode==0），同样必须即时复位 FloatingApprovalHost 并保留横幅可见。
 	sv.Loading = true
-	a.Signals.Notify(kit.DomainChat, kit.DomainLayout, kit.DomainOverlays)
+	a.SyncStageNav()
+	a.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
 	advanceFrames(tt, 4, 16*time.Millisecond)
 	if cp.FloatingApprovalHost {
 		t.Fatalf("切到加载态（mode==0）后 cp.FloatingApprovalHost 应为 false")

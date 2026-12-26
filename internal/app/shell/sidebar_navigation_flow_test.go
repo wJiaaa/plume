@@ -112,7 +112,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	}
 	h.app.extUI.InvalidateCatalogCache()
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	// 扩展独立页、画廊与拍档均走纯契约运行时，按外部独立页槽位 ID 装配默认导航以验证双导航交互全链路。
 	const (
 		extNotesPageID   = "ext:com.plumeai.test-notes:notes"

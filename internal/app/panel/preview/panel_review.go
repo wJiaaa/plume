@@ -74,7 +74,7 @@ func (a *view) openReviewPanel(sessionID, cwd, turnKey, title, singleFile string
 	}
 	a.host.setReviewState(ref.ID, st)
 	a.notifyPersistNeeded(ref.ID)
-	a.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	a.app.Signals.Notify(kit.DomainPanel)
 }
 
 type reviewStructKey struct {

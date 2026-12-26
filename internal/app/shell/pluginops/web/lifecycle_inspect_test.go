@@ -355,23 +355,31 @@ func TestOnPageTitleUpdatedPanelControllerAndCloseIdempotency(t *testing.T) {
 	}
 
 	panelSig := app.Signals.Signal(kit.DomainPanel)
-	pluginsSig := app.Signals.Signal(kit.DomainPlugins)
+	ps := app.PluginsSignals()
+	pluginRevs := func() [11]uint64 {
+		return [11]uint64{
+			ps.CatalogRev.Peek(), ps.UIMountRev.Peek(), ps.RulesRev.Peek(), ps.StewardRev.Peek(),
+			ps.MemoryHintRev.Peek(), ps.EngineModelsRev.Peek(), ps.ExtHubRev.Peek(), ps.NotifsRev.Peek(),
+			ps.SessionMarkRev.Peek(), ps.StartPaneRev.Peek(), ps.LightSlotsRev.Peek(),
+		}
+	}
 
-	// 1. 活跃标签 tab2 标题变化推进 DomainPanel 且不广播 DomainPlugins。
+	// 1. 活跃标签 tab2 标题变化推进 DomainPanel 且不广播任何插件域细分信号。
 	basePanel := panelSig.Peek()
-	basePlugins := pluginsSig.Peek()
+	basePlugins := pluginRevs()
 	host.NotifyBrowserPageMeta(sess.ID, tab2.ID)
-	if panelSig.Peek() != basePanel+1 || pluginsSig.Peek() != basePlugins {
-		t.Fatalf("active tab meta should only notify DomainPanel: panel %d->%d plugins %d->%d",
-			basePanel, panelSig.Peek(), basePlugins, pluginsSig.Peek())
+	if panelSig.Peek() != basePanel+1 || pluginRevs() != basePlugins {
+		t.Fatalf("active tab meta should only notify DomainPanel: panel %d->%d plugins %v->%v",
+			basePanel, panelSig.Peek(), basePlugins, pluginRevs())
 	}
 
 	// 2. 相同标题重复触发严格去重、零通知；后台非活跃标签 tab1 零通知。
 	dupPanel := panelSig.Peek()
 	host.NotifyBrowserPageMeta(sess.ID, tab2.ID)
 	host.NotifyBrowserPageMeta(sess.ID, tab1.ID)
-	if panelSig.Peek() != dupPanel || pluginsSig.Peek() != basePlugins {
-		t.Fatalf("duplicate or background tab meta must not notify: panel %d->%d", dupPanel, panelSig.Peek())
+	if panelSig.Peek() != dupPanel || pluginRevs() != basePlugins {
+		t.Fatalf("duplicate or background tab meta must not notify: panel %d->%d plugins %v->%v",
+			dupPanel, panelSig.Peek(), basePlugins, pluginRevs())
 	}
 
 	// 3. BrowserPanelTabMeta 展平平级内联标签，并能格式化徽章与关闭末页收起主面板。

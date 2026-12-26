@@ -309,7 +309,8 @@ func (t *Controller) adoptDraft(view *state.SessionView, summary session.Summary
 	} else {
 		a.SyncSplitOnSessionOpened(sid)
 	}
-	a.Signals.Notify(kit.DomainChat, kit.DomainSidebar, kit.DomainLayout)
+	a.SyncStageNav()
+	a.Signals.Notify(kit.DomainChat, kit.DomainSidebar)
 	return true
 }
 

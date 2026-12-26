@@ -111,6 +111,7 @@ func (c *Controller) BuildStageBody(
 	stageSize := stageBox.Size()
 	layMemo := ui.NewMemoFunc(func() pane.SplitLayout {
 		rev.Get()
+		_ = c.app.WatchStageNav()
 		ww := c.reactiveWindowWidth(width)
 		w := stageSize.Get().Width
 		if w <= 0 {

@@ -377,14 +377,16 @@ func (a *view) buildComposerAuxSlot(
 		sid string
 	}
 	viewKeyMemo := ui.NewMemo(func() auxSessKey {
-		a.watchDomains(kit.DomainChat, kit.DomainLayout)
+		_ = a.app.WatchStageNav()
+		a.watchDomains(kit.DomainChat)
 		if sv := currentView(); sv != nil {
 			return auxSessKey{sv: sv, sid: pc.sid()}
 		}
 		return auxSessKey{}
 	})
 	queueViewMemo := ui.NewMemo(func() *state.SessionView {
-		a.watchDomains(kit.DomainChat, kit.DomainLayout)
+		_ = a.app.WatchStageNav()
+		a.watchDomains(kit.DomainChat)
 		return currentView()
 	})
 	suppressTodo := func() bool { return chattools.ApprovalBannerSuppressesInlineCard(a.app, pc.cp) }

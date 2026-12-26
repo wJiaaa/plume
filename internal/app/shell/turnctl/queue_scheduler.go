@@ -544,6 +544,7 @@ func (t *Controller) sendMessageToViewWithDeliveryCore(
 		a.Composer.ComposerArriveAt = time.Now()
 		a.Composer.ComposerFlightPending = true
 		createdDraft = true
+		a.SyncStageNav()
 	}
 	rollbackDraft := func() {
 		if !createdDraft || !a.DetachDraftView(view) {
@@ -551,6 +552,7 @@ func (t *Controller) sendMessageToViewWithDeliveryCore(
 		}
 		a.Composer.ComposerArriveAt = prevArriveAt
 		a.Composer.ComposerFlightPending = prevFlight
+		a.SyncStageNav()
 	}
 	if view.Disposed || view.Loading || view.Truncating || a.SessionList.PendingDeletes[view.Id] {
 		rollbackDraft()

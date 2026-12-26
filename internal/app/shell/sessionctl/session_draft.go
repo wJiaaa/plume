@@ -94,7 +94,11 @@ func (s *Controller) DiscardDraft() bool {
 	if s.App != nil {
 		s.App.AgentRuntime.Workflow.DiscardDraftPerm()
 	}
-	return s.App.DiscardDraftView(s.DisposeSessionView)
+	discarded := s.App.DiscardDraftView(s.DisposeSessionView)
+	if discarded && s.App != nil {
+		s.App.SyncStageNav()
+	}
+	return discarded
 }
 
 // DisposeSessionView 标记会话视图已废弃，清空待续发/排队队列并取消在途请求与自动标题，防止回调在孤儿视图上重启新轮。

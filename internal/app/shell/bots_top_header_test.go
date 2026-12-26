@@ -87,7 +87,7 @@ func TestBotsAndGroupTopHeaderAcrossPlatforms(t *testing.T) {
 
 			chatSID, _, groupAName, _, _, botName := seedBotsTwoGroups(t, h)
 			// 先量主对话标题的左边距与更新按钮前的环境按钮坐标作对照。
-			h.app.SidebarOpen = true
+			h.app.SetSidebarOpen(true)
 			h.app.LeavePluginRailPage()
 			h.app.sessions.OpenSession(chatSID)
 			h.applyUntil("加载主对话完成", func() bool {
@@ -111,8 +111,9 @@ func TestBotsAndGroupTopHeaderAcrossPlatforms(t *testing.T) {
 
 			// 切到拍档页，分别验证群聊与拍档私聊在侧栏开/收两种状态。
 			h.app.actions.OpenRailPage(botsPageSurface)
-			h.app.SidebarOpen = true
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+			h.app.SetSidebarOpen(true)
+			h.syncLayoutSignals()
+			h.app.Signals.Notify(kit.DomainSidebar)
 			h.applyUntil("群和拍档出现在侧栏", func() bool {
 				h.tester.Frame()
 				return h.tester.HasText(groupAName) && h.tester.HasText(botName)
@@ -120,8 +121,9 @@ func TestBotsAndGroupTopHeaderAcrossPlatforms(t *testing.T) {
 
 			for _, sideOpen := range []bool{true, false} {
 				// ── 群聊页 ──
-				h.app.SidebarOpen = true
-				h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+				h.app.SetSidebarOpen(true)
+				h.syncLayoutSignals()
+				h.app.Signals.Notify(kit.DomainSidebar)
 				h.settle()
 				if err := h.tester.Click(groupAName); err != nil {
 					t.Fatalf("进入群聊页失败: %v", err)
@@ -132,9 +134,10 @@ func TestBotsAndGroupTopHeaderAcrossPlatforms(t *testing.T) {
 					_, okToggle := h.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen())
 					return okGear && okToggle
 				})
-				h.app.SidebarOpen = sideOpen
+				h.app.SetSidebarOpen(sideOpen)
 				h.setPanelOpen(false)
-				h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+				h.syncLayoutSignals()
+				h.app.Signals.Notify(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 				h.settle()
 
 				ctx := fmt.Sprintf("%s/group/side=%v", prof.name, sideOpen)
@@ -197,8 +200,9 @@ func TestBotsAndGroupTopHeaderAcrossPlatforms(t *testing.T) {
 				h.settle()
 
 				// ── 拍档私聊页 ──
-				h.app.SidebarOpen = true
-				h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+				h.app.SetSidebarOpen(true)
+				h.syncLayoutSignals()
+				h.app.Signals.Notify(kit.DomainSidebar)
 				h.settle()
 				if err := h.tester.Click(botName); err != nil {
 					t.Fatalf("进入拍档私聊失败: %v", err)
@@ -209,8 +213,9 @@ func TestBotsAndGroupTopHeaderAcrossPlatforms(t *testing.T) {
 					_, okToggle := h.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen())
 					return okGear && !okToggle
 				})
-				h.app.SidebarOpen = sideOpen
-				h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainOverlays)
+				h.app.SetSidebarOpen(sideOpen)
+				h.syncLayoutSignals()
+				h.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 				h.settle()
 
 				bctx := fmt.Sprintf("%s/bot/side=%v", prof.name, sideOpen)
@@ -270,8 +275,9 @@ func TestBotsGroupNarrowHeaderHidesMembersAndKeepsGear(t *testing.T) {
 
 	_, _, groupAName, _, _, _ := seedBotsTwoGroups(t, h)
 	h.app.actions.OpenRailPage(botsPageSurface)
-	h.app.SidebarOpen = true
-	h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+	h.app.SetSidebarOpen(true)
+	h.syncLayoutSignals()
+	h.app.Signals.Notify(kit.DomainSidebar)
 	h.applyUntil("群出现", func() bool {
 		h.tester.Frame()
 		return h.tester.HasText(groupAName)
@@ -287,10 +293,11 @@ func TestBotsGroupNarrowHeaderHidesMembersAndKeepsGear(t *testing.T) {
 	// 缩窄到 760 宽、侧栏打开、面板打开并带更新按钮，使页头行宽低于 190px 触发成员数收起且齿轮仍完整可见。
 	h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
 	h.app.BumpUpd()
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.setPanelOpen(true)
 	h.tester.Resize(760, 760)
-	h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+	h.syncLayoutSignals()
+	h.app.Signals.Notify(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 	h.settle()
 	assertTopChromeInvariants(t, h, mainChromeProfiles[2], 760, "windows/group/narrow-760")
 	if _, hasMembers := findTopRowText(h, m.BotsGroupMembers(2)); hasMembers {
@@ -317,8 +324,9 @@ func TestBotsSwitchFrameByFrameNoBlankOrTitleMismatch(t *testing.T) {
 	chatSID, _, groupAName, _, groupBName, botName := seedBotsTwoGroups(t, h)
 	// 先访问群 A，使视图缓存与宿主声明就绪。
 	h.app.actions.OpenRailPage(botsPageSurface)
-	h.app.SidebarOpen = true
-	h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+	h.app.SetSidebarOpen(true)
+	h.syncLayoutSignals()
+	h.app.Signals.Notify(kit.DomainSidebar)
 	h.applyUntil("群 A 与群 B 出现", func() bool {
 		h.tester.Frame()
 		return h.tester.HasText(groupAName) && h.tester.HasText(groupBName)
@@ -455,18 +463,20 @@ func TestDumpChrome2MainScreenshots(t *testing.T) {
 				v := h.app.Views[chatSID]
 				return v != nil && !v.Loading
 			})
-			h.app.SidebarOpen = true
+			h.app.SetSidebarOpen(true)
 			h.setPanelOpen(false)
 			h.tester.MoveTo(ui.Point{X: 600, Y: 300})
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+			h.syncLayoutSignals()
+			h.app.Signals.Notify(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 			h.settle()
 			saveChromeShot(t, h, dir, "mac_chat_compare")
 		}
 
 		// 切到拍档页，先拍群聊再拍拍档私聊。
 		h.app.actions.OpenRailPage(botsPageSurface)
-		h.app.SidebarOpen = true
-		h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+		h.app.SetSidebarOpen(true)
+		h.syncLayoutSignals()
+		h.app.Signals.Notify(kit.DomainSidebar)
 		h.applyUntil("群与拍档出现在侧栏", func() bool {
 			h.tester.Frame()
 			return h.tester.HasText(groupAName) && h.tester.HasText(botName)
@@ -479,30 +489,34 @@ func TestDumpChrome2MainScreenshots(t *testing.T) {
 			_, ok := h.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen())
 			return ok
 		})
-		h.app.SidebarOpen = true
+		h.app.SetSidebarOpen(true)
 		h.setPanelOpen(false)
 		h.tester.MoveTo(ui.Point{X: 600, Y: 300})
-		h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+		h.syncLayoutSignals()
+		h.app.Signals.Notify(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 		h.settle()
 		saveChromeShot(t, h, dir, prof.name+"_group")
 
 		if prof.name == "mac" {
-			h.app.SidebarOpen = false
+			h.app.SetSidebarOpen(false)
 			h.setPanelOpen(true)
 			h.tester.MoveTo(ui.Point{X: 600, Y: 300})
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+			h.syncLayoutSignals()
+			h.app.Signals.Notify(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 			h.settle()
 			saveChromeShot(t, h, dir, "mac_group_side_closed_panel_open")
-			h.app.SidebarOpen = true
+			h.app.SetSidebarOpen(true)
 			h.setPanelOpen(false)
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+			h.syncLayoutSignals()
+			h.app.Signals.Notify(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 			h.settle()
 		}
 
 		if prof.name == "windows" {
 			h.tester.SetDark(true)
 			h.tester.MoveTo(ui.Point{X: 600, Y: 300})
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+			h.syncLayoutSignals()
+			h.app.Signals.Notify(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 			h.settle()
 			saveChromeShot(t, h, dir, "windows_group_dark")
 			h.tester.SetDark(false)
@@ -518,9 +532,10 @@ func TestDumpChrome2MainScreenshots(t *testing.T) {
 			_, okToggle := h.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen())
 			return okGear && !okToggle
 		})
-		h.app.SidebarOpen = true
+		h.app.SetSidebarOpen(true)
 		h.tester.MoveTo(ui.Point{X: 600, Y: 300})
-		h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+		h.syncLayoutSignals()
+		h.app.Signals.Notify(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 		h.settle()
 		saveChromeShot(t, h, dir, prof.name+"_bot")
 	}

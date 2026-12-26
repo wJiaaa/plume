@@ -93,7 +93,7 @@ func assertCheckerboardAlternates(t *testing.T, img *image.RGBA, x0, y0 int) {
 func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetPanelWidth(640)
 	h.tester.Resize(1200, 760)
 
@@ -309,7 +309,7 @@ func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 func TestPreviewHeaderDropdownFileTreePopoverAndShortWindow(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetPanelWidth(520)
 
 	root := t.TempDir()
@@ -423,7 +423,7 @@ func TestPreviewHeaderDropdownFileTreePopoverAndShortWindow(t *testing.T) {
 func TestPreviewCodeRevealLineHighlightFadeAndReduceMotion(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetPanelWidth(560)
 	h.tester.Resize(1200, 760)
 
@@ -519,7 +519,7 @@ func TestPreviewCodeRevealLineHighlightFadeAndReduceMotion(t *testing.T) {
 func TestPreviewZeroFDAutoRefreshOnDiskChange(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetPanelWidth(560)
 	h.tester.Resize(1200, 760)
 

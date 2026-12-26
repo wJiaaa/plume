@@ -232,7 +232,8 @@ func (a *app) handlePluginStateChanged(pluginID string, enabled bool) {
 			modelID, _ := a.collab.SideChatDefaultModel()
 			a.Settings.SetSideChatSettings(modelID, enabled)
 		}
-		a.Signals.Notify(kit.DomainPlugins, kit.DomainSidebar, kit.DomainPanel)
+		a.PluginsSignals().BumpCatalog()
+		a.Signals.Notify(kit.DomainSidebar, kit.DomainPanel)
 		if !a.pluginPersistReady.Load() {
 			return
 		}
@@ -392,8 +393,8 @@ func (a *app) closeCompactSidebarDrawer() {
 	if winW <= 0 || winW >= kit.CompactWindowWidth {
 		return
 	}
-	a.SidebarOpen = false
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainLayout)
+	a.SetSidebarOpen(false)
+	a.Signals.Notify(kit.DomainSidebar)
 }
 
 func trimTerminalTailLines(text string, maxLines int) string {

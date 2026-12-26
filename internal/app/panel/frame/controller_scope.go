@@ -41,6 +41,7 @@ func (c *Controller) ActivateScope(scope statewf.PanelOwnerKey) {
 		if act, ok := c.activeTabInLayout(live); ok {
 			c.setTabVisible(act, live.Open)
 		}
+		c.syncStageNavPanelSummary()
 		c.syncStageGeometry()
 		return
 	}
@@ -51,6 +52,7 @@ func (c *Controller) ActivateScope(scope statewf.PanelOwnerKey) {
 	if act, ok := c.activeTabInLayout(layout); ok {
 		c.setTabVisible(act, layout.Open)
 	}
+	c.syncStageNavPanelSummary()
 	c.syncStageGeometry()
 }
 
@@ -292,12 +294,14 @@ func (c *Controller) AdoptDraft(newSessionID string) {
 		if c.layouts[newSID] == nil {
 			c.app.Prefs.SetPanelSession(newSID, savedDraft)
 			c.app.SavePreferences()
+			c.syncStageNavPanelSummary()
 			return
 		}
 	}
 	if c.layouts[newSID] != nil || hadDraftPref {
 		c.PersistScope(newSID)
 	}
+	c.syncStageNavPanelSummary()
 }
 
 // DeleteSession 彻底释放指定会话的全部停靠与弹出面板标签、关闭关联独立弹出窗并清理偏好记录。
@@ -491,13 +495,16 @@ func (c *Controller) PreserveSplitOpenState(prevOpen, enteringSplit bool) {
 		if act, ok := c.activeTabInLayout(layout); ok {
 			c.setTabVisible(act, false)
 		}
+		c.syncStageNavPanelSummary()
 		return
 	}
 	if act, ok := c.activeTabInLayout(layout); ok {
 		c.setTabVisible(act, true)
+		c.syncStageNavPanelSummary()
 		return
 	}
 	c.appendStartTab(layout)
+	c.syncStageNavPanelSummary()
 }
 
 // CloseAll 彻底释放全部停靠与弹出面板标签占用的活资源（供应用退出或测试清理调用）。
@@ -521,6 +528,7 @@ func (c *Controller) CloseAll() {
 	c.header.Maximized = false
 	c.pendingTermFocusID = 0
 	c.CloseAddMenu()
+	c.syncStageNavPanelSummary()
 }
 
 // CloseAddMenu 关闭右侧面板顶部的「+」添加菜单、开始页浮层以及预览顶栏下拉文件树浮层。

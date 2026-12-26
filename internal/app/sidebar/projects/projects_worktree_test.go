@@ -193,7 +193,8 @@ func TestWorkspaceBarWorktreeCoordinatorDirectAndDisabledPluginSafeguard(t *test
 
 	// 2. 停用 plume.worktree 后：新对话开关隐藏，但既有工作树会话仍必须隐藏常规 Git 分支签。
 	pluginEnabled = false
-	a.Signals.Notify(kit.DomainPlugins, kit.DomainComposer)
+	a.PluginsSignals().BumpCatalog()
+	a.Signals.Notify(kit.DomainComposer)
 	tester.Frame()
 	if err := tester.Click(locales.In("zh-Hans").WtToggleTipOn()); err == nil {
 		t.Fatal("停用 plume.worktree 后应隐藏新对话工作树开关")

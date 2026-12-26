@@ -94,7 +94,7 @@ func TestRailPageSwitchBotsAndGalleryNoSkeletonFlicker(t *testing.T) {
 	}
 	h.app.extUI.InvalidateCatalogCache()
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.app.Prefs.SetTheme("dark")
 	h.app.Prefs.SetReduceMotion("off")
 

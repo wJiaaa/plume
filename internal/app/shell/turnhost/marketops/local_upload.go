@@ -56,7 +56,7 @@ func PickLocalPluginDirAsync(s *state.App, onPicked func(dir string), syncHub fu
 	dlg := s.Host.OpenDirDialog
 	if dlg == nil {
 		s.AgentRuntime.ExtensionsHub.ActionError = "当前环境不支持目录选择对话框"
-		notifyHub(s, syncHub, kit.DomainPlugins, kit.DomainOverlays)
+		notifyExtHub(s, syncHub, kit.DomainOverlays)
 		return
 	}
 	spawnBG(s, func() {

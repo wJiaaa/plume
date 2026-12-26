@@ -320,11 +320,11 @@ func TestSessionAndGlobalStewardStopIndependently(t *testing.T) {
 	}
 	h.app.sessions.OpenSession(summary.ID)
 	h.applyUntil("dual session loaded", func() bool { return !h.app.CurrentView().Loading })
-	h.app.AgentRuntime.Steward = state.StewardBannerState{Active: true, PluginID: "com.example.global", DisplayName: "Global fixture", RelayNotice: "global stewardship fixture"}
+	h.app.SetStewardBanner(state.StewardBannerState{Active: true, PluginID: "com.example.global", DisplayName: "Global fixture", RelayNotice: "global stewardship fixture"})
 	stoppedGlobal := 0
 	h.app.chat.transcript.StopSteward = func() {
 		stoppedGlobal++
-		h.app.AgentRuntime.Steward = state.StewardBannerState{}
+		h.app.SetStewardBanner(state.StewardBannerState{})
 		h.app.Signals.Notify()
 	}
 	h.app.Signals.Notify()
@@ -340,7 +340,7 @@ func TestSessionAndGlobalStewardStopIndependently(t *testing.T) {
 	if err != nil || saved.Steward != "com.example.session" || stoppedGlobal != 1 {
 		t.Fatalf("全局停止影响单会话 %+v %v global=%d", saved, err, stoppedGlobal)
 	}
-	h.app.AgentRuntime.Steward = state.StewardBannerState{Active: true, PluginID: "com.example.global", DisplayName: "Global fixture", RelayNotice: "global stewardship fixture"}
+	h.app.SetStewardBanner(state.StewardBannerState{Active: true, PluginID: "com.example.global", DisplayName: "Global fixture", RelayNotice: "global stewardship fixture"})
 	h.app.Signals.Notify()
 	h.settle()
 	if err := h.tester.Click("此会话由 com.example.session 代管"); err != nil {
@@ -438,7 +438,7 @@ func (m *systemPromptCaptureModel) StreamWithOptions(_ context.Context, _ []llm.
 func TestStewardHidesChoicesPromptUIAndSend(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.tester.Resize(1080, 760)
 	ctx := context.Background()
 
@@ -494,7 +494,8 @@ func TestStewardHidesChoicesPromptUIAndSend(t *testing.T) {
 	if !foundUI {
 		h.app.Sessions = append(h.app.Sessions, session.Summary{ID: sUI.ID, Steward: "plume.steward-demo"})
 	}
-	h.app.Signals.Notify(kit.DomainPlugins)
+	h.app.PluginsSignals().BumpSteward()
+	h.app.Signals.Notify(kit.DomainChat)
 	h.settle()
 	joined := strings.Join(h.tester.Texts(), "\n")
 	if strings.Contains(joined, "蓝绿发布") || strings.Contains(joined, `"summary":"已准备好两种发布方案"`) {
@@ -503,7 +504,7 @@ func TestStewardHidesChoicesPromptUIAndSend(t *testing.T) {
 
 	// 发送防御：全局/单会话代管期间 SendChoiceCardMessageFor 拒绝发送。
 	sent := false
-	h.app.AgentRuntime.Steward = state.StewardBannerState{Active: true, PluginID: "plume.steward-demo", DisplayName: "Steward"}
+	h.app.SetStewardBanner(state.StewardBannerState{Active: true, PluginID: "plume.steward-demo", DisplayName: "Steward"})
 	turnhost.SendChoiceCardMessageFor(&h.app.App, &turnhost.Host{
 		SendMessageToViewWithDelivery: func(*state.SessionView, bool, string, []state.PendingAttachment, []state.DraftQuote, commands.Delivery, bool) bool {
 			sent = true
@@ -515,13 +516,14 @@ func TestStewardHidesChoicesPromptUIAndSend(t *testing.T) {
 	}
 
 	// 停止全部代管后响应式恢复显示选择卡。
-	h.app.AgentRuntime.Steward = state.StewardBannerState{}
+	h.app.SetStewardBanner(state.StewardBannerState{})
 	for i := range h.app.Sessions {
 		if h.app.Sessions[i].ID == sUI.ID {
 			h.app.Sessions[i].Steward = ""
 		}
 	}
-	h.app.Signals.Notify(kit.DomainPlugins)
+	h.app.PluginsSignals().BumpSteward()
+	h.app.Signals.Notify(kit.DomainChat)
 	h.settle()
 	if !strings.Contains(strings.Join(h.tester.Texts(), "\n"), "蓝绿发布") {
 		t.Fatalf("解除代管后选择卡应自动恢复渲染，texts=%q", h.tester.Texts())
@@ -531,7 +533,7 @@ func TestStewardHidesChoicesPromptUIAndSend(t *testing.T) {
 func TestMemorySummaryHintShowsInLatestSessionAndOpensPreview(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.tester.Resize(1080, 760)
 
 	s1 := seedTestSession(t, h, "最近会话", []llm.Message{
@@ -557,7 +559,8 @@ func TestMemorySummaryHintShowsInLatestSessionAndOpensPreview(t *testing.T) {
 		SummarizedCount: 2,
 		WrittenAt:       time.Now().UnixMilli(),
 	})
-	h.app.Signals.Notify(kit.DomainChat, kit.DomainPlugins)
+	h.app.PluginsSignals().BumpMemoryHint()
+	h.app.Signals.Notify(kit.DomainChat)
 	h.settle()
 	wantText := locales.MemoryUpdatedBanner("MEMORY.md")
 	if strings.Contains(strings.Join(h.tester.Texts(), "\n"), wantText) {

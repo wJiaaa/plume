@@ -71,7 +71,7 @@ func (a *view) buildUnifiedNavCustomizerPopover(anchor ui.Element, fallback ui.P
 	spec.Body = func(_ ui.Element) {
 		ui.DynamicOn(func() string {
 			_ = a.app.Signals.Watch(kit.DomainSidebar)
-			_ = a.app.Signals.Watch(kit.DomainPlugins)
+			_ = a.app.PluginsSignals().WatchCatalog()
 			catalog := a.buildShortcutCatalog(locales.In(c.Locale()))
 			topNavPinned, listPinned := a.resolveDualNavPinned(catalog)
 			var b strings.Builder

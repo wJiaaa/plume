@@ -852,17 +852,18 @@ func TestControllerShortcutReopenExistingActiveTabPersistsAndNotifiesLayout(t *t
 			ctrl.IsPanelOpen(), ctrl.layouts["sess-reopen"].DeferredOpen, a.Prefs.PanelSessions()["sess-reopen"].Open)
 	}
 
-	layoutSig := a.Signals.Signal(kit.DomainLayout)
-	revBefore := ui.Untrack(layoutSig.Get)
+	stageNavSig := a.LayoutSignals().StageNav
+	panelGeomSig := a.LayoutSignals().PanelGeomRev
+	geomBefore := ui.Untrack(panelGeomSig.Get)
 	savesBefore := saveCalls()
 
-	// 1. 快捷键复开当前已激活的终端标签：必须发送 DomainLayout 并落盘 Open=true。
+	// 1. 快捷键复开当前已激活的终端标签：必须同步 StageNav 面板摘要、推进 PanelGeomRev 并落盘 Open=true。
 	ctrl.togglePanelKindShortcut(state.PanelTerminal)
 	if !ctrl.IsPanelOpen() {
 		t.Fatal("快捷键复开已激活终端后 IsPanelOpen 应为 true")
 	}
-	if ui.Untrack(layoutSig.Get) == revBefore {
-		t.Fatal("快捷键复开已激活终端必须发送 kit.DomainLayout 信号")
+	if !ui.Untrack(stageNavSig.Get).PanelOpen || ui.Untrack(panelGeomSig.Get) == geomBefore {
+		t.Fatal("快捷键复开已激活终端必须同步 StageNav.PanelOpen 并推进 PanelGeomRev")
 	}
 	if got := saveCalls(); got != savesBefore+1 || !a.Prefs.PanelSessions()["sess-reopen"].Open {
 		t.Fatalf("快捷键复开已激活终端必须落盘 1 次且 Open=true：saves=%d->%d savedOpen=%v",
@@ -872,25 +873,25 @@ func TestControllerShortcutReopenExistingActiveTabPersistsAndNotifiesLayout(t *t
 		t.Fatal("复开后终端应收到 SetVisible(true)")
 	}
 
-	// 2. 同样验证 focusLatestPreviewTab 与 revealTab 命中原激活标签时均补发 DomainLayout 与落盘。
+	// 2. 同样验证 focusLatestPreviewTab 与 revealTab 命中原激活标签时均同步 StageNav、推进 PanelGeomRev 与落盘。
 	pRef, _ := ctrl.Open(OpenRequest{Kind: state.PanelPreview, Key: "preview:/a.go", OpenPanel: true})
 	ctrl.closePanel()
-	revBefore = ui.Untrack(layoutSig.Get)
+	geomBefore = ui.Untrack(panelGeomSig.Get)
 	savesBefore = saveCalls()
 	if !ctrl.focusLatestPreviewTab() {
 		t.Fatal("focusLatestPreviewTab 应命中已有预览标签")
 	}
-	if got := saveCalls(); !ctrl.IsPanelOpen() || ui.Untrack(layoutSig.Get) == revBefore || got != savesBefore+1 {
-		t.Fatalf("focusLatestPreviewTab 复开原激活预览应发 DomainLayout 并落盘：open=%v saves=%d->%d",
+	if got := saveCalls(); !ctrl.IsPanelOpen() || !ui.Untrack(stageNavSig.Get).PanelOpen || ui.Untrack(panelGeomSig.Get) == geomBefore || got != savesBefore+1 {
+		t.Fatalf("focusLatestPreviewTab 复开原激活预览应同步 StageNav 并落盘：open=%v saves=%d->%d",
 			ctrl.IsPanelOpen(), savesBefore, got)
 	}
 
 	ctrl.closePanel()
-	revBefore = ui.Untrack(layoutSig.Get)
+	geomBefore = ui.Untrack(panelGeomSig.Get)
 	savesBefore = saveCalls()
 	ctrl.revealTab("sess-reopen", pRef.ID)
-	if got := saveCalls(); !ctrl.IsPanelOpen() || ui.Untrack(layoutSig.Get) == revBefore || got != savesBefore+1 {
-		t.Fatalf("revealTab 复开原激活标签应发 DomainLayout 并落盘：open=%v saves=%d->%d",
+	if got := saveCalls(); !ctrl.IsPanelOpen() || !ui.Untrack(stageNavSig.Get).PanelOpen || ui.Untrack(panelGeomSig.Get) == geomBefore || got != savesBefore+1 {
+		t.Fatalf("revealTab 复开原激活标签应同步 StageNav 并落盘：open=%v saves=%d->%d",
 			ctrl.IsPanelOpen(), savesBefore, got)
 	}
 
@@ -956,9 +957,9 @@ func TestControllerRenderPathReconcileHasZeroOwnedWrites(t *testing.T) {
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
 
-	// 热停用插件并发送 DomainPlugins：渲染期仅延后至帧外队列执行 ReconcileCatalog，绝不触发 OwnedWrites。
+	// 热停用插件并递增 CatalogRev：渲染期仅延后至帧外队列执行 ReconcileCatalog，绝不触发 OwnedWrites。
 	enabled = false
-	a.Signals.Notify(kit.DomainPlugins)
+	a.PluginsSignals().BumpCatalog()
 	tt.Frame()
 	tt.Frame()
 	if popClosed != 1 || ctrl.IsPanelOpen() {

@@ -872,7 +872,7 @@ func TestBuiltinViewsPerfT10(t *testing.T) {
 func benchScroll1000Items(t *testing.T, cfg perfBenchConfig) perfScenarioReport {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.tester.Resize(1440, 900)
 	h.tester.SetLocale("zh-Hans")
 
@@ -1268,7 +1268,7 @@ func benchImageCardMultiLightboxZoom(t *testing.T, cfg perfBenchConfig) perfScen
 func benchToolcards1000SingleUpdate(t *testing.T, cfg perfBenchConfig) perfScenarioReport {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.tester.Resize(1440, 900)
 	h.tester.SetLocale("zh-Hans")
 

@@ -130,7 +130,7 @@ func TestCompactingSendPreservesDraftAttachmentsAndQuotes(t *testing.T) {
 func TestReplyForkButtonAndMultiVersionGuard(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.tester.Resize(1080, 760)
 	s := seedTestSession(t, h, "回复分叉与多版本", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "介绍一下 Plume"}}, Timestamp: time.Now().UnixMilli() - 3000},
@@ -365,7 +365,7 @@ func TestSideChatOriginPersistsAndRendersDedicatedBadge(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return compactStubModel{} }
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.tester.Resize(1080, 760)
 	ctx := context.Background()
 	s, err := h.store.Create(ctx)

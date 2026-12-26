@@ -311,7 +311,9 @@ func (h *Host) CloseSubsessionPanelsOnUI(pluginID string) {
 		}
 	}
 	if h.app != nil {
-		h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout, kit.DomainPlugins)
+		h.app.BumpPanelGeom()
+		h.app.PluginsSignals().BumpCatalog()
+		h.app.Signals.Notify(kit.DomainPanel)
 	}
 }
 

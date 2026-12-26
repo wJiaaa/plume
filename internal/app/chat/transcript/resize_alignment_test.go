@@ -72,7 +72,6 @@ func TestFloatingApprovalCardMatchesComposerOnWideChatToggleAndZoom(t *testing.T
 
 	// 切换至宽屏对话宽度并模拟双击放大窗口至 1440×900。
 	a.Prefs.SetWideChat(true)
-	a.Signals.Notify(kit.DomainLayout)
 	tt.Resize(1440, 900)
 	advanceFrames(tt, 6, 16*time.Millisecond)
 
@@ -174,7 +173,6 @@ func TestNarrowResizeAcross520Keeps24pxInsetsContinuous(t *testing.T) {
 		cp.SetStageW(w)
 		a.ChatSplit.StageW = w
 		tt.Resize(w, 720)
-		a.Signals.Notify(kit.DomainLayout)
 		advanceFrames(tt, 4, 16*time.Millisecond)
 
 		compRect := cp.EnsureComposer().ComposerHandle.Bounds()

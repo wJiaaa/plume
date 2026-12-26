@@ -58,7 +58,8 @@ func applyMemoryUpdateNotice(s *state.App, n memory.UpdateNotice) {
 	}
 	s.RT.Dispatch(func() {
 		s.AgentRuntime.MemoryPreview.SetSessionHint(sid, hint)
-		notifyDomains(s, kit.DomainChat, kit.DomainPlugins)
+		s.PluginsSignals().BumpMemoryHint()
+		notifyDomains(s, kit.DomainChat)
 		deskwin.NotifyPopoutWindows(s)
 	})
 }

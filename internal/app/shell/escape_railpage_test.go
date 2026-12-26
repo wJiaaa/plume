@@ -10,7 +10,6 @@ import (
 
 	"plume/internal/app/shell/pluginui"
 	stateext "plume/internal/app/state/extensions"
-	"plume/internal/app/state/kit"
 )
 
 // TestEscapeProtectedByOverlayOnContractRailPage 验证独立页存在主窗浮层时 Escape 被保护不直接退出独立页，
@@ -69,7 +68,7 @@ func TestEscapeAndBackNavigationAcrossRailPageTerminalAndMarket(t *testing.T) {
 	h := newHarness(t)
 	pageKey := "ext:plume.test-ssh:home"
 	mgr := pluginui.NewManager(pluginui.ManagerConfig{
-		OnInvalidate: func() { h.app.Signals.Notify(kit.DomainPlugins) },
+		OnInvalidate: func() { h.app.PluginsSignals().BumpUIMount() },
 	})
 	t.Cleanup(mgr.Close)
 	h.app.extUI = pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{

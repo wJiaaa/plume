@@ -330,7 +330,7 @@ func (a *view) hasPluginRequestCardMatch(cp *state.ChatPane, pa *state.PendingAp
 	if a.host.MatchRequestCard == nil || a.isProtectedRequestCard(pa) {
 		return false
 	}
-	_ = a.app.Signals.Watch(kit.DomainPlugins)
+	_ = a.app.PluginsSignals().WatchCatalog()
 	return a.host.MatchRequestCard(a.baseRequestCardReq(cp, pa))
 }
 

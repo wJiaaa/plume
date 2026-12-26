@@ -50,7 +50,7 @@ func (a *view) motionHost() motionview.Host {
 			return a.app.Appearance.View
 		},
 		WatchSkinRev: func() uint64 {
-			return kit.FnvMixUint64(a.app.Appearance.SkinRev(), a.app.Signals.Watch(kit.DomainPlugins))
+			return kit.FnvMixUint64(a.app.Appearance.SkinRev(), a.app.PluginsSignals().WatchCatalog())
 		},
 		SetDraft:  a.app.Settings.SetMotionDraft,
 		PushToast: a.app.PushToast,

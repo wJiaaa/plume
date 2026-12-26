@@ -37,7 +37,8 @@ func TestWelcomeCleanAndSubagentMultiTabHeaderE2E(t *testing.T) {
 	h.app.CurrentID = ""
 	h.app.ActivePane().SessionID = ""
 	h.app.panelCtrl.CloseAll()
-	h.app.Signals.Notify(kit.DomainChat, kit.DomainPanel, kit.DomainLayout)
+	h.syncLayoutSignals()
+	h.app.Signals.Notify(kit.DomainChat, kit.DomainPanel)
 	h.tester.Frame()
 	h.tester.Frame()
 
@@ -100,7 +101,9 @@ func TestWelcomeCleanAndSubagentMultiTabHeaderE2E(t *testing.T) {
 	h.app.collab.OpenSubagentTask(curSess.ID, "sa-us")
 	h.app.collab.OpenSubagentTask(curSess.ID, "sa-cn")
 	h.app.collab.OpenSubagentTask(curSess.ID, "sa-chip")
-	h.app.Signals.Notify(kit.DomainChat, kit.DomainPanel, kit.DomainPlugins, kit.DomainLayout)
+	h.syncLayoutSignals()
+	h.app.PluginsSignals().BumpCatalog()
+	h.app.Signals.Notify(kit.DomainChat, kit.DomainPanel)
 	h.applyUntil("渲染 3 张子智能体多标签与当前任务正文", func() bool {
 		h.tester.Frame()
 		return h.tester.HasText("核查美国AI实验室动态") &&

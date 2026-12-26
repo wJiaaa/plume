@@ -245,7 +245,8 @@ func TestDualPaneSameFrameIsolationAndShortcutGating(t *testing.T) {
 	}
 	// 切换激活到右屏后再按 1+Enter：此时消费 ask-right。
 	a.Composer.Panes.SetActive(right.ID)
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainLayout)
+	a.SyncStageNav()
+	a.Signals.Notify(kit.DomainOverlays)
 	tester.Frame()
 	tester.Key(0, ui.Key1)
 	tester.Key(0, ui.KeyEnter)

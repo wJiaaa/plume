@@ -269,7 +269,7 @@ func TestChoiceCardHiddenUnderStewardAndRestoresOnStop(t *testing.T) {
 
 	// 单会话代管开启：隐藏选择卡且不回退暴露 JSON。
 	app.Sessions[0].Steward = "plume.steward-demo"
-	app.Signals.Notify(kit.DomainPlugins)
+	app.PluginsSignals().BumpSteward()
 	tester.Frame()
 	if tester.HasText("蓝绿发布") || tester.HasText("采用哪种发布方式？") || tester.HasText("复制代码") {
 		t.Fatalf("单会话代管期间应隐藏选择卡，texts=%q", tester.Texts())
@@ -278,7 +278,7 @@ func TestChoiceCardHiddenUnderStewardAndRestoresOnStop(t *testing.T) {
 	// 解除单会话代管但开启全局代管：继续保持隐藏。
 	app.Sessions[0].Steward = ""
 	app.AgentRuntime.Steward = state.StewardBannerState{Active: true, PluginID: "plume.steward-demo", DisplayName: "Steward"}
-	app.Signals.Notify(kit.DomainPlugins)
+	app.PluginsSignals().BumpSteward()
 	tester.Frame()
 	if tester.HasText("蓝绿发布") || tester.HasText("采用哪种发布方式？") {
 		t.Fatalf("全局代管期间应隐藏选择卡，texts=%q", tester.Texts())
@@ -286,7 +286,7 @@ func TestChoiceCardHiddenUnderStewardAndRestoresOnStop(t *testing.T) {
 
 	// 解除全部代管：响应式恢复渲染。
 	app.AgentRuntime.Steward = state.StewardBannerState{}
-	app.Signals.Notify(kit.DomainPlugins)
+	app.PluginsSignals().BumpSteward()
 	tester.Frame()
 	if !tester.HasText("蓝绿发布") || !tester.HasText("采用哪种发布方式？") {
 		t.Fatalf("解除代管后选择卡应自动恢复渲染，texts=%q", tester.Texts())

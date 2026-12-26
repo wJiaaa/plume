@@ -62,7 +62,7 @@ func (a *view) openGitPanelFor(cwd string) {
 			a.refreshGitPanel(st)
 		}
 		a.notifyPersistNeeded(ref.ID)
-		a.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+		a.app.Signals.Notify(kit.DomainPanel)
 		return
 	}
 	st := &TabState{
@@ -74,7 +74,7 @@ func (a *view) openGitPanelFor(cwd string) {
 	a.host.setTabState(ref.ID, st)
 	a.refreshGitPanel(st)
 	a.notifyPersistNeeded(ref.ID)
-	a.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	a.app.Signals.Notify(kit.DomainPanel)
 }
 
 func (a *view) switchGitPanelCWD(st *TabState, cwd string) {

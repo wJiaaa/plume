@@ -168,7 +168,7 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 
 	t.Run("CollapsedSidebarTrafficLightClearanceDuringExpand", func(t *testing.T) {
 		h, _, normalPanelRight, _, normalFullBtnX := newWideHarness(t, "off")
-		h.app.SidebarOpen = false
+		h.app.SetSidebarOpen(false)
 		h.notifyAll()
 		h.settle()
 
@@ -316,7 +316,7 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 		h.app.Prefs.SetReduceMotion("off")
 		// 无左侧 48px 活动栏时，760px（>= CompactWindowWidth 保留全屏按钮）展开侧栏后主卡片可用宽 504px (< 720px)，触发单屏上下堆叠。
-		h.app.SidebarOpen = true
+		h.app.SetSidebarOpen(true)
 		h.setPanelOpen(false)
 		h.notifyAll()
 		h.tester.Resize(760, 660)
@@ -607,7 +607,7 @@ func TestSidebarToggleKeepsUndraggedRightPanelWidthStable(t *testing.T) {
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.SetReduceMotion("off")
 	h.app.Prefs.SetSidebarWidth(297)
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.notifyAll()
 	h.tester.Resize(1508, 946)
 
@@ -646,7 +646,7 @@ func TestSidebarToggleKeepsUndraggedRightPanelWidthStable(t *testing.T) {
 	}
 
 	// 收起侧栏：动画全程及落位后右侧面板宽度不变，释放的宽度全部分配给中间对话区。
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.notifyAll()
 	assertPanelStable("收起侧栏", 24)
 	if gotChatW := h.app.ActivePane().PaneRect.W; gotChatW < openChatW+250 {
@@ -654,7 +654,7 @@ func TestSidebarToggleKeepsUndraggedRightPanelWidthStable(t *testing.T) {
 	}
 
 	// 再次展开侧栏：动画全程及落位后右侧面板宽度仍不变。
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.notifyAll()
 	assertPanelStable("展开侧栏", 24)
 }

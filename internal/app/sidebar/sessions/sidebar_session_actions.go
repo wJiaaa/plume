@@ -587,7 +587,8 @@ func (a *view) stopSessionSteward(sid string) {
 		if !a.app.PatchSessionSummary(updated.ID, func(target *session.Summary) { target.Steward = updated.Steward }) {
 			return
 		}
-		a.app.Signals.Notify(kit.DomainChat, kit.DomainPlugins, kit.DomainSidebar)
+		a.app.PluginsSignals().BumpSteward()
+		a.app.Signals.Notify(kit.DomainChat, kit.DomainSidebar)
 	}
 	accepted := state.SubmitSessionWrite(a.app.RT, func() (session.Summary, error) {
 		return store.StopSteward(context.Background(), sid)

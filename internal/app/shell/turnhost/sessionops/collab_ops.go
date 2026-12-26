@@ -151,8 +151,9 @@ func ResolveDesktopNotifyTarget(a *state.App, sessionID string) (session.Summary
 	return target, true
 }
 
-// PrepareSessionSwitch 在切换主舞台会话前退出扩展页/插件独立页、收起临时弹层并清理跨会话确认框。
-func PrepareSessionSwitch(a *state.App, sessionID string) {
+// PrepareSessionSwitchQuiet 在切换主舞台会话前退出扩展页/插件独立页、收起临时弹层并清理跨会话确认框，
+// 不主动推送 StageNav，供复合事务在尾部单次提交 StageNavSnapshot，避免半提交态闪旧舞台。
+func PrepareSessionSwitchQuiet(a *state.App, sessionID string) {
 	if a == nil {
 		return
 	}
@@ -171,7 +172,17 @@ func PrepareSessionSwitch(a *state.App, sessionID string) {
 	if uc := a.AgentRuntime.Workflow.UndoConfirm; uc != nil && uc.SessionID != sessionID && mainWin.OwnsSharedConfirm(uc.WindowID) {
 		a.AgentRuntime.Workflow.UndoConfirm = nil
 	}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainLayout, kit.DomainChat, kit.DomainPlugins)
+	a.PluginsSignals().BumpUIMount()
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+}
+
+// PrepareSessionSwitch 在切换主舞台会话前退出扩展页/插件独立页、收起临时弹层、清理跨会话确认框并同步 StageNav。
+func PrepareSessionSwitch(a *state.App, sessionID string) {
+	if a == nil {
+		return
+	}
+	PrepareSessionSwitchQuiet(a, sessionID)
+	a.SyncStageNav()
 }
 
 // PrepareTurnWorkspace 统一协调本轮或恢复阶段的工作目录准备与会话库落盘：

@@ -259,7 +259,7 @@ func buildSearchHeader(
 						curQ := k.Text()
 						st.Query = curQ
 						curLoc := ui.Untrack(c.Locale)
-						curData := resolveData(curLoc)
+						curData := ui.Untrack(func() ViewData { return resolveData(curLoc) })
 						fq := FilterQuickEntries(curData.Quick, curData.PluginItems, curQ)
 						fs := BuildFilteredSections(curData.Sections, host.IsSectionHidden, curQ, LabelsFor(curLoc))
 						return HandleOmniboxSubmit(curQ, fq, fs.Sections, host)

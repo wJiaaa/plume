@@ -244,19 +244,17 @@ func (c *Controller) buildPanelTabChip(
 	msgsFn := func() locales.Messages {
 		return locales.In(uiCtx.Locale())
 	}
+	ps := c.app.PluginsSignals()
 	labelFn := func() string {
-		_ = c.app.Signals.Watch(kit.DomainPanel)
-		_ = c.app.Signals.Watch(kit.DomainPlugins)
+		_, _, _ = c.app.Signals.Watch(kit.DomainPanel), ps.WatchCatalog(), ps.WatchUIMount()
 		return c.TabLabelFor(ref, msgsFn())
 	}
 	tooltipFn := func() string {
-		_ = c.app.Signals.Watch(kit.DomainPanel)
-		_ = c.app.Signals.Watch(kit.DomainPlugins)
+		_, _, _ = c.app.Signals.Watch(kit.DomainPanel), ps.WatchCatalog(), ps.WatchUIMount()
 		return c.TabTooltipFor(ref, msgsFn())
 	}
 	unreadFn := func() bool {
-		_ = c.app.Signals.Watch(kit.DomainPanel)
-		_ = c.app.Signals.Watch(kit.DomainPlugins)
+		_, _, _ = c.app.Signals.Watch(kit.DomainPanel), ps.WatchCatalog(), ps.WatchUIMount()
 		return c.panelTabUnread(ref, msgsFn())
 	}
 	tabID := ref.ID

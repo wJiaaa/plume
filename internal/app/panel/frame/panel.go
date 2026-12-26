@@ -254,6 +254,7 @@ func (c *Controller) buildPanelResizer(
 		return winW
 	}
 	liveSideW := func(ww float32) float32 {
+		_ = c.app.WatchSidebarOpen()
 		if !c.app.SidebarOpen || (ww > 0 && ww < kit.CompactWindowWidth) {
 			return 0
 		}
@@ -275,7 +276,8 @@ func (c *Controller) buildPanelResizer(
 	}
 	onCommit := func() {
 		c.PersistScope(c.activeScope.SessionID)
-		c.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+		c.app.BumpPanelGeom()
+		c.app.Signals.Notify(kit.DomainPanel)
 	}
 	onReset := func() {
 		resetting = true
@@ -285,7 +287,7 @@ func (c *Controller) buildPanelResizer(
 			c.app.Prefs.SetPanelWidth(kit.PanelDefaultWidth)
 		}
 		c.PersistScope(sid)
-		c.app.Signals.Notify(kit.DomainLayout)
+		c.app.BumpPanelGeom()
 	}
 	return kit.BuildEdgeResizer(&c.resizer, kit.EdgeResizerSpec{
 		Key:          "panel-resizer",
@@ -300,7 +302,9 @@ func (c *Controller) buildPanelResizer(
 		Active:       activeSig,
 		InvertDelta:  true,
 		DynamicBounds: func() (float32, float32, float32, float32) {
-			_ = c.app.Signals.Watch(kit.DomainLayout)
+			_ = c.app.WatchStageNav()
+			_ = c.app.WatchSidebarWidthRev()
+			_ = c.app.WatchPanelGeomRev()
 			ww := liveWinW()
 			pw, minW, maxW := c.panelWidthFor(ww, liveSideW(ww), rightChrome)
 			dw := kit.PanelDefaultWidth

@@ -244,6 +244,7 @@ func (h *Host) handleOpenPanelOnUI(
 		if h.deps.App != nil && h.deps.App.Settings.SettingsOpen {
 			h.deps.App.CloseSettings()
 			h.deps.App.AgentRuntime.LeaveExtensions()
+			h.deps.App.SyncStageNav()
 			h.notifySignalsOnUI(kit.DomainOverlays)
 		}
 		h.deps.OpenFilePreview(resolvedPath, line)

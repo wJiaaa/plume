@@ -377,9 +377,9 @@ func TestWorktreeResizeZeroGitTraversalAndZeroDiskIO(t *testing.T) {
 		})
 	}
 	h.app.CurrentID = activeSID
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.setPanelOpen(true)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 在 PATH 最前方注入轻量 git 包装脚本统计缩放期间任意 git 子进程调用，并记录探测快照时间戳基线。
@@ -414,7 +414,8 @@ func TestWorktreeResizeZeroGitTraversalAndZeroDiskIO(t *testing.T) {
 		h.app.Prefs.SetSidebarWidth(state.NormalizeSidebarWidth(float32(220 + (step%5)*28)))
 		h.app.Prefs.SetPanelWidth(state.NormalizePanelWidth(float32(340 + (step%6)*40)))
 		h.tester.Resize(winW, winH)
-		h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
+		h.syncLayoutSignals()
+		h.app.Signals.Notify(kit.DomainSidebar, kit.DomainPanel)
 		drainUpdates()
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()

@@ -43,7 +43,7 @@ func dumpHeaderUpdateShot(t *testing.T, h *harness, name string) {
 
 func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	h := newSplitE2EHarness(t)
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.tester.Resize(1240, 760)
 	h.tester.SetLocale("zh-Hans")
 	h.settle()
@@ -137,7 +137,8 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 		}
 		dumpHeaderUpdateShot(t, h, "h01c_available_split_light")
 		h.app.Composer.Panes.ClosePane(pane.SecondaryID)
-		h.app.Signals.Notify(kit.DomainLayout, kit.DomainChat)
+		h.syncLayoutSignals()
+		h.app.Signals.Notify(kit.DomainChat)
 		h.settle()
 	}
 
@@ -164,7 +165,9 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 		return v != nil && !v.Loading && len(v.Messages) == 1
 	})
 	h.tester.Resize(760, 640)
-	h.app.Signals.Notify(kit.DomainLayout, kit.DomainPlugins, kit.DomainChat)
+	h.syncLayoutSignals()
+	h.app.PluginsSignals().BumpLightSlots()
+	h.app.Signals.Notify(kit.DomainChat)
 	h.settle()
 	crowdPill, okCrowd := h.tester.Find("更新 v0.4.2")
 	if !okCrowd {
@@ -182,7 +185,8 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	h.app.sessions.OpenSession("")
 	h.app.sidebar.rail.RailMeters = origMeters
 	h.tester.Resize(1240, 760)
-	h.app.Signals.Notify(kit.DomainLayout, kit.DomainPlugins)
+	h.syncLayoutSignals()
+	h.app.PluginsSignals().BumpLightSlots()
 	h.settle()
 
 	// 3. 展开右侧面板前先打开 Popover：
@@ -240,7 +244,8 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	h.app.HostRuntime.Upd.Status = state.UpdateAvailable
 	panelframe.SetPanelMaximized(&h.app.panels.frame, true)
 	h.app.BumpUpd()
-	h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainOverlays)
+	h.syncLayoutSignals()
+	h.app.Signals.Notify(kit.DomainPanel, kit.DomainOverlays)
 	h.settle()
 	pillMax, okMax := h.tester.Find("更新 v0.4.2")
 	if !okMax {
@@ -255,12 +260,14 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	}
 	dumpHeaderUpdateShot(t, h, "h02c_panel_maximized_light")
 	panelframe.SetPanelMaximized(&h.app.panels.frame, false)
-	h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+	h.syncLayoutSignals()
+	h.app.Signals.Notify(kit.DomainPanel)
 	h.settle()
 
 	// 4. 切至独立页（插件市场）：点击胶囊展开精简浮层，确认无重复标题与冗长灰条，且 Hover 胶囊不再叠出 Tooltip。
 	h.app.AgentRuntime.SidebarNav.SwitchTo("extensions")
-	h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+	h.syncLayoutSignals()
+	h.app.Signals.Notify(kit.DomainSidebar)
 	h.settle()
 	extPill, okExtPill := h.tester.Find("更新 v0.4.2")
 	if !okExtPill {

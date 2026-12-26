@@ -41,7 +41,7 @@ func countVisiblePlanCards(h *harness, stepMarker string) int {
 func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testing.T) {
 	h := newHarness(t)
 	h.tester.Resize(1360, 860)
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.app.Prefs.SetSidebarWidth(220)
 	h.app.Prefs.SetReduceMotion("off")
 	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
@@ -111,7 +111,8 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 		Title:     "Files",
 		OpenPanel: true,
 	})
-	h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainChat, kit.DomainOverlays)
+	h.syncLayoutSignals()
+	h.app.Signals.Notify(kit.DomainPanel, kit.DomainChat, kit.DomainOverlays)
 	for range 35 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -138,7 +139,8 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 	// 1. 触发关闭右侧面板（520 -> 0，舞台变宽 >= 1000，揭示 EnvCard + 计划卡移交右侧）。
 	startMainW := cp.EnsureMainColWidth().Peek()
 	panelframe.TogglePanel(&h.app.panels.frame)
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	h.syncLayoutSignals()
+	h.app.Signals.Notify(kit.DomainPanel)
 
 	prevMainW := startMainW
 	maxPanelTarget := float32(520)
@@ -196,7 +198,8 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 	// 2. 触发重新打开右侧面板（0 -> 520，停靠栏让位淡出 + 计划卡错峰移回底部）。
 	prevMainW = cp.EnsureMainColWidth().Peek()
 	panelframe.OpenPanel(&h.app.panels.frame)
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	h.syncLayoutSignals()
+	h.app.Signals.Notify(kit.DomainPanel)
 
 	for step := range 45 {
 		h.tester.Advance(16 * time.Millisecond)
@@ -235,7 +238,8 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 
 	// 3. 中途反手打断测试：关面板滑到第 3 帧（~48ms）立即反手重新打开，验证零双栏碰撞、零双计划卡重影。
 	panelframe.TogglePanel(&h.app.panels.frame)
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	h.syncLayoutSignals()
+	h.app.Signals.Notify(kit.DomainPanel)
 	for step := range 3 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -250,7 +254,8 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 		}
 	}
 	panelframe.OpenPanel(&h.app.panels.frame)
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	h.syncLayoutSignals()
+	h.app.Signals.Notify(kit.DomainPanel)
 	for step := range 40 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()

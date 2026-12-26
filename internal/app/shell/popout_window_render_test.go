@@ -161,7 +161,7 @@ func TestLightboxOpenThenToggleReduceMotionSnapsNextActions(t *testing.T) {
 
 	// 2. 灯箱已打开状态下热切减弱动效：下一次缩放、翻页与关闭均必须走瞬切路径。
 	h.app.Prefs.SetReduceMotion("on")
-	h.app.Signals.Notify(kit.DomainLayout)
+	h.syncLayoutSignals()
 	h.tester.Frame()
 
 	// 2a. 缩放瞬切：按 '=' 放大后，当前帧立刻到位且继续推进帧像素不再漂移。
@@ -191,7 +191,7 @@ func TestLightboxOpenThenToggleReduceMotionSnapsNextActions(t *testing.T) {
 
 	// 2c. 再以系统级 ReduceMotion 偏好验证关闭灯箱首帧瞬离，无飞行退场残影。
 	h.app.Prefs.SetReduceMotion("auto")
-	h.app.Signals.Notify(kit.DomainLayout)
+	h.syncLayoutSignals()
 	h.tester.SetReduceMotion(true)
 	h.tester.Frame()
 

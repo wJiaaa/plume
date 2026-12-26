@@ -90,7 +90,10 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 		},
 		SessionIDFn: a.RT.CurrentSessionID,
 		OnInvalidate: func() {
-			a.RT.Dispatch(func() { a.Signals.Notify(kit.DomainPlugins, kit.DomainPanel, kit.DomainChat, kit.DomainOverlays) })
+			a.RT.Dispatch(func() {
+				a.PluginsSignals().BumpUIMount()
+				a.Signals.Notify(kit.DomainPanel, kit.DomainChat, kit.DomainOverlays)
+			})
 		},
 		OnError:      func(pluginID string, err error) { log.Printf("pluginui %s error: %v", pluginID, err) },
 		OnErrorToast: func(msg string) { a.RT.Dispatch(func() { a.PushToast(ui.Toast{Title: msg, Type: "error"}) }) },
@@ -246,7 +249,8 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		pluginRT.SetActionResultCallback(func(owner, generation, surfaceID, sessionID, docID string, revision uint64, success bool) {
 			ack := func() {
 				a.PluginSurfaces.AckActionResult(owner, generation, surfaceID, sessionID, docID, revision, success)
-				a.Signals.Notify(kit.DomainPlugins, kit.DomainSidebar)
+				a.PluginsSignals().BumpLightSlots()
+				a.Signals.Notify(kit.DomainSidebar)
 			}
 			if rt != nil {
 				rt.PostUI(ack)
@@ -256,15 +260,21 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		})
 		pluginRT.Attach(func(surfaces []pluginsurface.Surface) {
 			ch := a.PluginSurfaces.SetSurfacesWithChange(surfaces)
-			switch {
-			case ch.SessionMarkChanged && ch.StartPaneChanged:
-				a.Signals.Notify(kit.DomainSidebar, kit.DomainPanel, kit.DomainPlugins)
-			case ch.SessionMarkChanged:
-				a.Signals.Notify(kit.DomainSidebar, kit.DomainPlugins)
-			case ch.StartPaneChanged:
-				a.Signals.Notify(kit.DomainPanel, kit.DomainPlugins)
-			case ch.AnySurfaceChanged:
-				a.Signals.Notify(kit.DomainPlugins)
+			// 无活跃 UI 调度器（如无头单测 update == nil）时 uibatch 在后台 timer 协程回调，绝不触碰主线程 ui.Signal。
+			if rt != nil && !rt.HasDispatch() {
+				return
+			}
+			ps := a.PluginsSignals()
+			if ch.SessionMarkChanged {
+				ps.BumpSessionMark()
+				a.Signals.Notify(kit.DomainSidebar)
+			}
+			if ch.StartPaneChanged {
+				ps.BumpStartPane()
+				a.Signals.Notify(kit.DomainPanel)
+			}
+			if ch.AnySurfaceChanged {
+				ps.BumpLightSlots()
 			}
 		})
 		addCleanup(func() {
@@ -418,7 +428,8 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 				extUI.ReconcileNativeSlots()
 				appearancehost.ReconcileFromRuntime(&a.App, &a.appearanceHost, pluginRT.CatalogSnapshot())
 				statusEmitter()
-				a.Signals.Notify(kit.DomainPlugins, kit.DomainSidebar, kit.DomainPanel)
+				a.PluginsSignals().BumpCatalog()
+				a.Signals.Notify(kit.DomainSidebar, kit.DomainPanel)
 			})
 		}
 	})
@@ -437,7 +448,8 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		if copied := slices.Clone(rules); rt != nil {
 			rt.PostUI(func() {
 				a.PluginRules.SetToolLineRules(owner, copied)
-				a.Signals.Notify(kit.DomainChat, kit.DomainPlugins)
+				a.PluginsSignals().BumpRules()
+				a.Signals.Notify(kit.DomainChat)
 			})
 		}
 	})
@@ -447,7 +459,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 			rt.PostUI(func() {
 				a.ReconcileSkinMotionOwner(owner)
 				a.Appearance.BumpSkin()
-				a.Signals.Notify(kit.DomainPlugins)
+				a.PluginsSignals().BumpCatalog()
 			})
 		}
 	})
@@ -455,7 +467,8 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		if copied := slices.Clone(rules); rt != nil {
 			rt.PostUI(func() {
 				a.PluginRules.SetReplyTransformRules(owner, copied)
-				a.Signals.Notify(kit.DomainChat, kit.DomainPlugins)
+				a.PluginsSignals().BumpRules()
+				a.Signals.Notify(kit.DomainChat)
 			})
 		}
 	})
@@ -485,11 +498,15 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 	addCleanup(func() { pluginRT.SetOnStartupReady(nil) })
 	if notifs := pluginRT.Notifications(); notifs != nil {
 		notifs.SetChangedCallback(func() {
+			notify := func() {
+				a.PluginsSignals().BumpNotifs()
+				a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+			}
 			if rt != nil {
-				rt.PostUI(func() { a.Signals.Notify(kit.DomainOverlays, kit.DomainPlugins, kit.DomainSidebar) })
+				rt.PostUI(notify)
 				return
 			}
-			a.Signals.Notify(kit.DomainOverlays, kit.DomainPlugins, kit.DomainSidebar)
+			notify()
 		})
 		addCleanup(func() { notifs.SetChangedCallback(nil) })
 	}

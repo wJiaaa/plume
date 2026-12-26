@@ -149,7 +149,7 @@ func TestSidebarRowStyleDecoratorRenderHoverAndHotDisable(t *testing.T) {
 		t.Fatalf("移开悬停后应恢复显示待审批胶囊 01:43，实际文本=%q", tester.Texts())
 	}
 
-	// 3. 清空 PluginSurfaces（模拟停用插件）后无需手动通知 DomainPlugins 即立即回退原生样式，零残留胶囊。
+	// 3. 清空 PluginSurfaces（模拟停用插件）后无需手动推进插件信号即立即回退原生样式，零残留胶囊。
 	surfState.SetSurfaces(nil)
 	tester.Frame()
 	if tester.HasText("01:43") || tester.HasText("02:27") || tester.HasText("SYNC") {

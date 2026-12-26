@@ -19,10 +19,12 @@ import (
 type Host struct {
 	HasModalBackdropOpen func() bool
 	WatchOverlayVersion  func() uint64
-	IsBlocked            func() bool
-	ClosePopovers        func()
-	OpenPluginSettings   func(pluginID string)
-	RailMeters           func() []stateplugins.RailMeterItem
+	// WatchRev 响应式订阅配额环轻槽位与插件目录的修订号（隔离 state 包导入墙）。
+	WatchRev           func() uint64
+	IsBlocked          func() bool
+	ClosePopovers      func()
+	OpenPluginSettings func(pluginID string)
+	RailMeters         func() []stateplugins.RailMeterItem
 }
 
 func (h *Host) orEmpty() *Host {
@@ -191,7 +193,9 @@ func (a *view) topRightMetersReservedWidth(winW float32, withSeparator bool) flo
 func (a *view) buildTopRightMeters(topBarH, right, winW float32, withSeparator bool) {
 	r := theme.Reader()
 	snapMemo := ui.NewMemo(func() string {
-		_ = a.signals.Watch(kit.DomainPlugins)
+		if a.host.WatchRev != nil {
+			_ = a.host.WatchRev()
+		}
 		items := a.visibleRailMeters()
 		vis, ovf := computeTopRightMeterLayout(len(items), winW)
 		return meterItemsSnapshotSig(items, vis, ovf, withSeparator)
@@ -215,7 +219,9 @@ func (a *view) buildTopRightMeters(topBarH, right, winW float32, withSeparator b
 func (a *view) buildTopRightMetersInline(winW float32, withSeparator bool) {
 	r := theme.Reader()
 	snapMemo := ui.NewMemo(func() string {
-		_ = a.signals.Watch(kit.DomainPlugins)
+		if a.host.WatchRev != nil {
+			_ = a.host.WatchRev()
+		}
 		items := a.visibleRailMeters()
 		vis, ovf := computeTopRightMeterLayout(len(items), winW)
 		return meterItemsSnapshotSig(items, vis, ovf, withSeparator)

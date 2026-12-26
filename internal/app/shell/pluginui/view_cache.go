@@ -461,13 +461,14 @@ func (a *ExternalUIAdapter) BindNativeSlotsForApp(
 				appState.CloseSettings()
 			}
 			if win != nil && win.LastWinW > 0 && win.LastWinW < kit.CompactWindowWidth && appState.SidebarOpen {
-				appState.SidebarOpen = false
+				appState.SetSidebarOpen(false)
 			}
-			appState.Signals.Notify(kit.DomainOverlays, kit.DomainLayout)
+			appState.Signals.Notify(kit.DomainOverlays)
 		},
 		ReduceMotion: appState.ReduceMotion,
 		OnStateChanged: func() {
-			appState.Signals.Notify(kit.DomainOverlays, kit.DomainPlugins)
+			appState.Signals.Notify(kit.DomainOverlays)
+			appState.PluginsSignals().BumpUIMount()
 		},
 	})
 }

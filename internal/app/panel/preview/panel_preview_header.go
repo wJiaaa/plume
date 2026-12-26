@@ -100,7 +100,7 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 	pal := theme.Reader()
 	hdrMemo := ui.NewMemo(func() previewHeaderSnap {
 		_ = a.app.Signals.Watch(kit.DomainPanel)
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		_ = a.app.PluginsSignals().WatchCatalog()
 		_, _, roots := a.workspaceForState(st)
 		parentCrumb, baseName := previewHeaderCrumb(st.Path, roots)
 		if baseName == "" {

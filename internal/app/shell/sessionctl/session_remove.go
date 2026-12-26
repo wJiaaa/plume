@@ -141,12 +141,17 @@ func (s *Controller) CleanupDeletedSessions(ids []string, settled map[string]boo
 	sidebarproj.ClearMutationGens(s.SidebarProj, deduped)
 	for id := range removed {
 		app.SaveSessionDraft(id, state.SessionDraft{})
-		app.AgentRuntime.MemoryPreview.DismissSessionHint(id)
+		if _, hadHint := app.AgentRuntime.MemoryPreview.SessionHint(id); hadHint {
+			app.AgentRuntime.MemoryPreview.DismissSessionHint(id)
+			app.PluginsSignals().BumpMemoryHint()
+		}
 	}
 	sidebarsess.RemoveDeletedSessions(app, s.SidebarSess, deduped, removed)
 	if removed[app.CurrentID] {
 		app.PushHistory("")
 		s.ResetActiveSession()
+	} else {
+		app.SyncStageNav()
 	}
 	app.SyncKeepAwake()
 	app.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainOverlays)
@@ -196,6 +201,7 @@ func (s *Controller) ResetActiveSession() {
 		if s.ActivatePanelScope != nil {
 			s.ActivatePanelScope("")
 		}
+		app.SyncStageNav()
 	})
 	app.Composer.WelcomeShown++
 	s.RestoreDraft()

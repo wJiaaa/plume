@@ -81,8 +81,11 @@ func (a *view) buildApprovalCard(
 			return w
 		}
 		avail := winSize.Get().Width
-		if cp != nil && cp.StageW > 0 {
-			avail = cp.StageW
+		if cp != nil {
+			_ = cp.EnsureStageW().Get()
+			if cp.StageW > 0 {
+				avail = cp.StageW
+			}
 		}
 		if a.inlineMode && avail > 0 {
 			pl, pr := kit.ChatColumnInsets(avail, a.app.ChatMaxWidth())
@@ -387,7 +390,7 @@ func (a *view) registerApprovalCardShortcuts(
 	c, blocked := ui.Current(), a.swapBlocked
 	allowAlways := effectiveApprovalAllowAlways(pa)
 	canConsume := ui.NewMemo(func() bool {
-		_, _ = a.app.Signals.Watch(kit.DomainLayout), a.app.WatchOverlayVersion()
+		_, _ = a.app.WatchStageNav(), a.app.WatchOverlayVersion()
 		_, _ = card.FocusWithin(), c.Root().FocusWithin()
 		fbActive := feedbackFocused.Get() || feedbackFocusTarget.Get() == "deny-reason" || (feedbackInput != nil && *feedbackInput != (ui.Element{}) && feedbackInput.Focused())
 		return !pa.Answering && !fbActive && !splitMenuOpen.Get() && (blocked == nil || !blocked.Get()) && a.canConsumeHumanCardShortcutForPane(cp) && !c.FocusTakesText()

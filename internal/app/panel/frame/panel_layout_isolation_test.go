@@ -300,7 +300,9 @@ func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 	stackedSig.Set(true)
 	ctrl.ensureLayout("sess-closing").Open = true
 	progressSig.Set(1)
-	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	a.SyncStageNavPanelSummary("sess-closing", true, false)
+	a.BumpPanelGeom()
+	a.Signals.Notify(kit.DomainPanel)
 	tester.Frame()
 	if !isElementFocused(inputH) {
 		t.Fatal("切换至上下排并打开面板后输入框不应丢失焦点")
@@ -321,7 +323,9 @@ func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 	// 关闭动画中段（Open=false, progress=0.5）：仍在底部渲染且高度约减半，输入框焦点保持。
 	ctrl.ensureLayout("sess-closing").Open = false
 	progressSig.Set(0.5)
-	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	a.SyncStageNavPanelSummary("sess-closing", false, false)
+	a.BumpPanelGeom()
+	a.Signals.Notify(kit.DomainPanel)
 	tester.Frame()
 	tester.Frame()
 	if !isElementFocused(inputH) {
@@ -334,7 +338,8 @@ func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 
 	// 关闭落位（progress=0）：底部面板卸载（句柄失效或高度归零），首帧不重挂载。
 	progressSig.Set(0)
-	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	a.BumpPanelGeom()
+	a.Signals.Notify(kit.DomainPanel)
 	tester.Frame()
 	if ctrl.PanelHandle().Valid() && ctrl.PanelHandle().Bounds().H > 0 {
 		t.Fatalf("关闭落位后底部面板应已卸载或高度归零，实际=%+v", ctrl.PanelHandle().Bounds())

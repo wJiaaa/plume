@@ -165,7 +165,8 @@ func (a *view) buildSelectionQuoteHostCore(
 			_ = quoteTick.Get()
 		}
 		_, scrollY := q.EnsureTick().Get(), readScrollY()
-		a.watchDomains(kit.DomainPlugins)
+		ps := a.app.PluginsSignals()
+		_, _ = ps.WatchCatalog(), ps.WatchLightSlots()
 		if selectHost.Selecting() || q.Pressing {
 			return selQuoteGeom{}
 		}

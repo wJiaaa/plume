@@ -129,6 +129,10 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 	})
 	winSize := c.Size()
 	vpMemo := ui.NewMemo(func() planVP {
+		_ = a.app.WatchStageNav()
+		if cp != nil {
+			_ = cp.EnsureStageW().Get()
+		}
 		compact, maxH, stageW := a.planCardViewportCompactAndHeight(cp, winSize.Get())
 		return planVP{compact, maxH, stageW}
 	})
@@ -194,7 +198,7 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 func (a *view) registerPlanCardShortcuts(st *planCardState, card ui.Element) {
 	c := ui.Current()
 	canConsumeMemo := ui.NewMemo(func() bool {
-		_, _ = a.app.Signals.Watch(kit.DomainLayout), a.app.WatchOverlayVersion()
+		_, _ = a.app.WatchStageNav(), a.app.WatchOverlayVersion()
 		_, _ = card.FocusWithin(), c.Root().FocusWithin()
 		fbFocused := st.fbFocusedSig.Get() || st.fbFocusSig.Get() == "feedback" || (st.rev.FeedbackInputHandle != (ui.Element{}) && st.rev.FeedbackInputHandle.Focused())
 		return !fbFocused && a.canConsumeHumanCardShortcutForPane(st.cp) && !c.FocusTakesText()
@@ -216,7 +220,7 @@ func (a *view) registerPlanCardShortcuts(st *planCardState, card ui.Element) {
 		})
 	})
 	ui.Show(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		_ = a.app.PluginsSignals().WatchSteward()
 		return canConsumeMemo.Get() && !st.revMemo.Get().editing && st.showAutoAccept() && !a.app.IsSessionStewardActive(st.pa.Req.SessionID)
 	}, func() { ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyEnter, func() { a.acceptPlanApproval(st, true, false) }) })
 }
@@ -392,7 +396,7 @@ func (a *view) buildPlanActions(st *planCardState) {
 	c := ui.Current()
 	// 仅订阅离散断点 showKeys，移出连续变化的浮点 actionsW，防止拖窗宽每 1px 重建按钮条与模型菜单锚点。
 	actionsMemo := ui.NewMemo(func() planActionsKey {
-		_, _, _ = st.revTick.Get(), a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainPlugins)
+		_, _, _ = st.revTick.Get(), a.app.Signals.Watch(kit.DomainOverlays), a.app.PluginsSignals().WatchSteward()
 		return planActionsKey{
 			rs:           st.revMemo.Get(),
 			showKeys:     st.metricsMemo.Get().showKeys,

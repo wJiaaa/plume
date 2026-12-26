@@ -97,7 +97,7 @@ func (a *app) view() {
 	a.MountPendingToastConsumer(c, nil, &a.PendingToasts, func() bool { return !mainWin.WatchOnboardingOpen() })
 	firstFlushPanel := true
 	ui.Watch(func() [2]uint64 {
-		return [2]uint64{a.Signals.Watch(kit.DomainPanel), a.Signals.Watch(kit.DomainPlugins)}
+		return [2]uint64{a.Signals.Watch(kit.DomainPanel), a.PluginsSignals().WatchCatalog()}
 	}, func(_, _ [2]uint64) {
 		if firstFlushPanel {
 			firstFlushPanel = false
@@ -107,7 +107,7 @@ func (a *app) view() {
 	})
 	ui.Effect(func() {
 		_ = a.WatchOverlayVersion()
-		_ = a.Signals.Watch(kit.DomainLayout)
+		a.watchLayoutSignals()
 		a.syncPluginUIFrame()
 	})
 	a.registerGlobalShortcuts()
@@ -144,7 +144,9 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 	}
 
 	layoutMemo := ui.NewMemo(func() shellLayoutSnap {
-		a.watchDomains(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainPlugins, kit.DomainOverlays)
+		a.watchLayoutSignals()
+		_ = a.PluginsSignals().WatchCatalog()
+		a.watchDomains(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 		_, _ = sidebarDragW.Get(), panelDragW.Get()
 		sz, bar := winSize.Get(), barSig.Get()
 		winW, winH := sz.Width, sz.Height
@@ -180,7 +182,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		inStandalone, narrow := cur[1] > 0.5, cur[2] > 0.5
 		if inStandalone && narrow && (!prevStandalone || !prevNarrow) && a.SidebarOpen {
 			a.SidebarOpen = false
-			c.Post(func() { a.Signals.Notify(kit.DomainSidebar, kit.DomainLayout) })
+			c.Post(a.commitCollapsedSidebar)
 		}
 		prevStandalone, prevNarrow = inStandalone, narrow
 	})
@@ -330,7 +332,8 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		handoverOn    bool
 	}
 	ui.Watch(func() geomSyncKey {
-		a.watchDomains(kit.DomainLayout, kit.DomainPlugins)
+		_ = a.WatchStageNav()
+		_ = a.PluginsSignals().WatchCatalog()
 		ls, g := layoutMemo.Get(), geomMemo.Get()
 		stageActive := a.IsSplitStageActive()
 		return geomSyncKey{
@@ -384,7 +387,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 					p.SetStageW(cur.stageW)
 					p.SetPanelHandover(ho)
 					if cur.stageH > 0 {
-						p.StageH = cur.stageH
+						p.SetStageH(cur.stageH)
 					}
 				}
 				mainWin.EnvCard.SyncStageWidth(judgeW)
@@ -443,7 +446,7 @@ func (a *app) buildShellBody(palRes ui.Reader[theme.Palette], vs *shellViewState
 	buildResizersAndSidebar := func(topInset float32) {
 		ui.Show(func() bool {
 			ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
-			return !ls.narrowDrawer && a.SidebarOpen && g.openProgress >= 0.99
+			return ls.inlineSidebarOpen && g.openProgress >= 0.99
 		}, func() {
 			ls, g := vs.layoutMemo.Peek(), vs.geomMemo.Peek()
 			sidebarrail.BuildSidebarResizer(&a.App, ls.winW, ls.sidebarW, ls.maxSidebarW, g.openProgress, topInset, vs.sidebarDragW, vs.sidebarEdge)

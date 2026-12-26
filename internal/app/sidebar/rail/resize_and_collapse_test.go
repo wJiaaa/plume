@@ -177,7 +177,7 @@ func TestSidebarLiveCollapseAndReopenKeepsTreeMounted(t *testing.T) {
 		t.Fatalf("展开态应可见会话标题，texts=%q", tester.Texts())
 	}
 
-	a.SidebarOpen = false
+	a.SetSidebarOpen(false)
 	openProg.Set(0)
 	a.Signals.Notify(kit.DomainSidebar)
 	tester.Frame()
@@ -185,7 +185,7 @@ func TestSidebarLiveCollapseAndReopenKeepsTreeMounted(t *testing.T) {
 		t.Fatalf("完全收起态不应向无障碍树/Tester 暴露隐藏侧栏文案，texts=%q", tester.Texts())
 	}
 
-	a.SidebarOpen = true
+	a.SetSidebarOpen(true)
 	openProg.Set(1)
 	a.Signals.Notify(kit.DomainSidebar)
 	tester.Frame()

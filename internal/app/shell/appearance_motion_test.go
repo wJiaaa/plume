@@ -130,7 +130,7 @@ func TestMotionFramesThemeTransitionMonotonic(t *testing.T) {
 	skipVisualRasterTestUnderRace(t, "主题过渡逐帧亮度单调性像素断言")
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
 	h.notifyAll()
 	h.tester.SetDark(false)
@@ -192,7 +192,7 @@ func TestMotionFramesThemeTransitionMonotonic(t *testing.T) {
 func TestMotionFramesSidebarStickyAndToastStability(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 
 	projDir := t.TempDir()
 	proj := project.Project{ID: "p-sticky", Name: "StickyProj", Path: projDir, Folders: []string{projDir}}
@@ -250,7 +250,7 @@ func TestMotionFramesTerminalSyncWithTheme(t *testing.T) {
 	// 2. 在打开设置外观页 + 侧栏 + 右侧面板的完整窗口上推进 60fps 浅→深过渡，采样左/中/右三区亮度同步单调平滑。
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.setPanelOpen(true)
 	h.app.OpenSettings(state.SecAppearance)
 	h.app.Prefs.SetTheme(string(mygo.ThemeLight))

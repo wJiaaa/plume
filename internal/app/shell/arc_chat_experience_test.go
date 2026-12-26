@@ -50,7 +50,7 @@ func TestArcChatBrandThinkingToolPillCodeBlockAndVersions(t *testing.T) {
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	h.app.Prefs.SetShowThinking(true)
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.tester.Resize(1080, 760)
 
 	// 1. 构造含思考过程、多工具连续聚合胶囊（web_search + web_fetch + read SQL）、全宽 SQL 代码块的完整回合。

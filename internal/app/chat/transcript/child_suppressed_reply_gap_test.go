@@ -350,7 +350,7 @@ func TestChildSuppressedStreamTransitionClearsReplyText(t *testing.T) {
 	suppressNow = true
 	suppressSig.Set(true)
 	aStream.Signals.Notify(kit.DomainChat)
-	aStream.Signals.Notify(kit.DomainPlugins)
+	aStream.PluginsSignals().BumpUIMount()
 	tt.Frame()
 	tt.Advance(100 * time.Millisecond)
 	tt.Frame()
@@ -396,7 +396,7 @@ func TestChildSuppressedStreamTransitionClearsReplyText(t *testing.T) {
 	directMsg.Done = true
 	directMsg.SyncStream(false)
 	directSuppress = true
-	aDirect.Signals.Notify(kit.DomainPlugins)
+	aDirect.PluginsSignals().BumpUIMount()
 	ttDirect.Frame()
 	ttDirect.Frame()
 	if ttDirect.HasText("直连流式正文片段") {

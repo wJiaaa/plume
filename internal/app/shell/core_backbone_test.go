@@ -731,7 +731,8 @@ func TestComposerWorkspaceTrayProjectBranchAndChanges(t *testing.T) {
 		t.Fatalf("⇧⌘R 应打开 Git 面板：panelOpen=%v tab=%+v", h.app.panelCtrl.IsPanelOpen(), tab)
 	}
 	h.setPanelOpen(false)
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	h.syncLayoutSignals()
+	h.app.Signals.Notify(kit.DomainPanel)
 	h.settle()
 
 	// 加载分支列表并切换到 dev 分支，验证工作区 Git 状态同步更新。

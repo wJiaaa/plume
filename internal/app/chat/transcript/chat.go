@@ -118,7 +118,8 @@ func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 		}
 	})
 	stageMemo := ui.NewMemo(func() chatPaneStageKey {
-		a.watchDomains(kit.DomainChat, kit.DomainLayout)
+		_ = a.app.WatchStageNav()
+		a.watchDomains(kit.DomainChat)
 		if cp.IsPrimary() && !a.app.Composer.Panes.IsSplit() {
 			a.app.EnsurePanes()
 		}
@@ -221,7 +222,8 @@ func (a *view) buildChatStageWithDock(cp *pane.ChatPane, opts stageBuildOpts, pa
 	stageWSig := cp.EnsureStageW()
 	epochSig := cp.EnsureSessionEpoch()
 	sessionMemo := ui.NewMemo(func() stageSessionKey {
-		a.watchDomains(kit.DomainChat, kit.DomainLayout)
+		_ = a.app.WatchStageNav()
+		a.watchDomains(kit.DomainChat)
 		sv := a.app.ViewForPane(cp)
 		sk := ""
 		if sv != nil {
@@ -247,7 +249,9 @@ func (a *view) buildChatStageWithDock(cp *pane.ChatPane, opts stageBuildOpts, pa
 		}
 	})
 	readRawW := func() float32 {
-		a.watchDomains(kit.DomainLayout, kit.DomainPanel)
+		_ = a.app.WatchStageNav()
+		_ = a.app.WatchPanelGeomRev()
+		a.watchDomains(kit.DomainPanel)
 		_ = stageWSig.Get()
 		if cp.StageW > 0 {
 			return cp.StageW
@@ -272,7 +276,8 @@ func (a *view) buildChatStageWithDock(cp *pane.ChatPane, opts stageBuildOpts, pa
 		return readRawW()
 	}
 	ownsEnvMemo := ui.NewMemo(func() bool {
-		a.watchDomains(kit.DomainLayout, kit.DomainPanel)
+		_ = a.app.WatchStageNav()
+		a.watchDomains(kit.DomainPanel)
 		ap := a.app.ActivePane()
 		return !isChild && envState != nil && (isPopout || !a.app.Composer.Panes.IsSplit() || ap == nil || ap.ID == cp.ID)
 	})
@@ -294,11 +299,13 @@ func (a *view) buildChatStageWithDock(cp *pane.ChatPane, opts stageBuildOpts, pa
 	})
 	a.app.AgentRuntime.Workflow.EnsureInit()
 	envOpenMemo := ui.NewMemo(func() bool {
-		a.watchDomains(kit.DomainOverlays, kit.DomainLayout)
+		_ = a.app.WatchStageNav()
+		a.watchDomains(kit.DomainOverlays)
 		return canDockMemo.Get() && a.app.Prefs.EnvironmentCardPrefs().Open
 	})
 	planDockWantMemo := ui.NewMemo(func() bool {
-		a.watchDomains(kit.DomainChat, kit.DomainOverlays, kit.DomainLayout)
+		_ = a.app.WatchStageNav()
+		a.watchDomains(kit.DomainChat, kit.DomainOverlays)
 		sk := sessionMemo.Get()
 		_ = a.app.AgentRuntime.Workflow.Plans.SessionSignal(sk.sid).Get()
 		return canDockMemo.Get() && sk.sv != nil && cards.HasRightDockedPlan(a.app, sk.sv, "")
@@ -457,7 +464,7 @@ func (a *view) buildChatStageWithDock(cp *pane.ChatPane, opts stageBuildOpts, pa
 						cards.BuildDockedTodoCardForPane(a.app, a.host.Cards, cp, func() *state.SessionView {
 							return sessionMemo.Get().sv
 						}, func() float32 {
-							return max(paneH.Get(), cp.PaneRect.H)
+							return max(cp.EnsureStageH().Get(), paneH.Get(), cp.PaneRect.H)
 						}, envOpenMemo.Get)
 						curWin.RenderPane = pPrev
 					})

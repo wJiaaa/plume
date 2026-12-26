@@ -316,7 +316,10 @@ func (a *view) buildPluginsSettingsPage(m locales.Messages) {
 		st.ResetTransient()
 	}
 	firstSync := true
-	ui.Watch(func() uint64 { return a.app.Signals.Watch(kit.DomainPlugins) }, func(_, _ uint64) {
+	ui.Watch(func() [3]uint64 {
+		ps := a.app.PluginsSignals()
+		return [3]uint64{ps.WatchCatalog(), ps.WatchEngineModels(), ps.WatchLightSlots()}
+	}, func(_, _ [3]uint64) {
 		if firstSync {
 			firstSync = false
 			return

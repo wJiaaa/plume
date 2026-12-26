@@ -65,7 +65,8 @@ func (s *Controller) InitWorktree(dataDir string) *wt.Coordinator {
 			reportWorktreeErr("worktree startup maintain", "", err)
 			if changed {
 				rt.Dispatch(func() {
-					app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays, kit.DomainPlugins)
+					app.PluginsSignals().BumpLightSlots()
+					app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
 				})
 			}
 		})
@@ -198,7 +199,8 @@ func (s *Controller) WorktreeOps(store *session.Store) worktree.WorktreeOps {
 					if sid := strings.TrimSpace(sessionID); sid != "" {
 						s.OnWorktreeCWDChanged(sid, "", app.SessionCWD(sid))
 					}
-					app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays, kit.DomainPlugins)
+					app.PluginsSignals().BumpLightSlots()
+					app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
 				})
 			}
 		},

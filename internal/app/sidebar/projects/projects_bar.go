@@ -53,7 +53,7 @@ func (a *view) buildComposerWorkspaceBarFor(cp *state.ChatPane) {
 		_ = a.app.Signals.Watch(kit.DomainSidebar)
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		_ = a.app.Signals.Watch(kit.DomainComposer)
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		_ = a.app.PluginsSignals().WatchCatalog()
 		pane := cp
 		if pane == nil {
 			pane = a.app.ActivePane()

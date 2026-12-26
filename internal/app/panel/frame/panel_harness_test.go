@@ -156,7 +156,8 @@ func newPanelHarness(t *testing.T) *panelHarness {
 		ui.Show(localeReady, func() {
 			ui.DynamicOn(func() rootKey {
 				_ = a.Signals.Watch(kit.DomainPanel)
-				_ = a.Signals.Watch(kit.DomainLayout)
+				_ = a.WatchStageNav()
+				_ = a.WatchPanelGeomRev()
 				_ = a.Appearance.SkinRev()
 				dark := h.darkSig.Get()
 				if a.Prefs.Theme() == string(mygo.ThemeDark) {

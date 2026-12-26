@@ -190,9 +190,13 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 	scrollSt := kit.EnsureScroll(&c.tabScroll)
 	animatingMemo := ui.NewMemo(func() bool { return maxMoving != nil && maxMoving() })
 	inlineVer := ui.NewSignal(uint64(0))
+	watchPluginTabs := func() uint64 {
+		ps := c.app.PluginsSignals()
+		return ps.WatchCatalog() + ps.WatchUIMount()
+	}
 
 	pluginWatchSigMemo := ui.NewMemo(func() uint64 {
-		_, _ = c.app.Signals.Watch(kit.DomainPanel), c.app.Signals.Watch(kit.DomainPlugins)
+		_, _ = c.app.Signals.Watch(kit.DomainPanel), watchPluginTabs()
 		h := uint64(14695981039346656037)
 		if layout := c.layouts[c.activeScope.SessionID]; layout != nil {
 			for _, ref := range layout.Tabs {
@@ -247,7 +251,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 		locale                         string
 	}
 	slotsMemo := ui.NewMemoFunc(func() []panelHeaderSlot {
-		_, _, _ = c.app.Signals.Watch(kit.DomainPanel), c.app.Signals.Watch(kit.DomainPlugins), inlineVer.Get()
+		_, _, _ = c.app.Signals.Watch(kit.DomainPanel), watchPluginTabs(), inlineVer.Get()
 		if out := c.buildHeaderSlotsSnapshot(locales.In(locales.ActiveLocale())); len(out) > 0 {
 			return out
 		}
@@ -257,7 +261,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 		return nil
 	}, func(x, y []panelHeaderSlot) bool { return slices.Equal(x, y) })
 	activeKeyMemo := ui.NewMemo(func() panelHeaderSlotKey {
-		_, _, _ = c.app.Signals.Watch(kit.DomainPanel), c.app.Signals.Watch(kit.DomainPlugins), inlineVer.Get()
+		_, _, _ = c.app.Signals.Watch(kit.DomainPanel), watchPluginTabs(), inlineVer.Get()
 		act, ok := c.ActiveTab()
 		if !ok {
 			if g := c.activeClosingGhost(); g != nil {
@@ -283,7 +287,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 	ui.Watch(func() revealTrigger {
 		return revealTrigger{
 			panelVer:  c.app.Signals.Watch(kit.DomainPanel),
-			pluginVer: c.app.Signals.Watch(kit.DomainPlugins),
+			pluginVer: watchPluginTabs(),
 			inlineVer: inlineVer.Get(),
 			activeKey: activeKeyMemo.Get(),
 			animating: animatingMemo.Get(),
@@ -311,7 +315,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 		return scopeSwitcherNaturalWidth(sn.current(), uiCtx)
 	})
 	tabsReservedWMemo := ui.NewMemo(func() float32 {
-		_, _, _ = c.app.Signals.Watch(kit.DomainPanel), c.app.Signals.Watch(kit.DomainPlugins), inlineVer.Get()
+		_, _, _ = c.app.Signals.Watch(kit.DomainPanel), watchPluginTabs(), inlineVer.Get()
 		loc := locales.ActiveLocale()
 		return c.panelTabsReservedWidth(slotsMemo.Get(), locales.In(loc), uiCtx)
 	})
@@ -328,7 +332,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 	})
 	showFullScreen := ui.NewMemo(func() bool {
 		_ = c.app.Signals.Watch(kit.DomainPanel)
-		_ = c.app.Signals.Watch(kit.DomainLayout)
+		_ = c.app.WatchStageNav()
 		return (compactFn == nil || !compactFn()) || c.header.Maximized
 	})
 	availFor := func(clipFn func() float32) float32 {
@@ -386,7 +390,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 		if len(slotsMemo.Get()) == 0 {
 			return panelTabGeom{}
 		}
-		_, _, _ = c.app.Signals.Watch(kit.DomainPanel), c.app.Signals.Watch(kit.DomainPlugins), inlineVer.Get()
+		_, _, _ = c.app.Signals.Watch(kit.DomainPanel), watchPluginTabs(), inlineVer.Get()
 		avail := headingAvail()
 		if !showPopout.Get() && !showFullScreen.Get() {
 			avail += 42

@@ -1,7 +1,7 @@
 // agent_status_stability_test.go 验证子智能体状态胶囊落位稳定性与 ComposerAbove 零无故重建：
 // 1. 子智能体状态胶囊落位在对话流上下文尾部独立稳定行 ItemAgentStatus（紧贴流式运行行下方，严禁在 composer-float-host 或 embedded-tail）；
 // 2. 流式输出增行、工具组切换、子智能体状态高频刷新、输入框失焦期间，ItemAgentStatus 0 重建、0 瞬移、绝不跳 (24,26)；
-// 3. chat_composer.go 的 BuildComposerAbove 订阅收敛后，高频 DomainChat/DomainPlugins/失焦 0 次无故重建。
+// 3. chat_composer.go 的 BuildComposerAbove 订阅收敛后，高频 DomainChat/PluginsSignals/失焦 0 次无故重建。
 package transcript
 
 import (
@@ -155,14 +155,18 @@ func TestAgentStatusInlineTailZeroRebuildZeroTeleportAndComposerAboveStability(t
 		t.Fatalf("展开态卡片不应落在窗口左上角：bounds=%+v", cardExpanded.Bounds)
 	}
 
-	// 高频模拟 15 次子智能体工具与调用计数刷新 + DomainPlugins + DomainChat 广播：
+	// 高频模拟 15 次子智能体工具与调用计数刷新 + 插件细粒度信号 + DomainChat 广播：
 	// ItemAgentStatus 与 ComposerAbove 挂载次数必须均保持 0 增长，卡片 X/Y 坐标 0.0px 漂移！
 	for i := 1; i <= 15; i++ {
 		prov.MutateTask(sv.Id, "sa-2", func(item *TaskCapsuleItem) {
 			item.CurrentActivity = fmt.Sprintf("write / %d 次调用", 3+i)
 			item.ToolCallCount = 3 + i
 		})
-		a.Signals.Notify(kit.DomainChat, kit.DomainPlugins)
+		ps := a.PluginsSignals()
+		ps.BumpCatalog()
+		ps.BumpUIMount()
+		ps.BumpLightSlots()
+		a.Signals.Notify(kit.DomainChat)
 		tt.Frame()
 
 		curCard, ok := tt.AccessByRole(ui.RoleRegion, regionTitle)
@@ -186,7 +190,7 @@ func TestAgentStatusInlineTailZeroRebuildZeroTeleportAndComposerAboveStability(t
 		t.Fatalf("流式更新与新增工具组期间 ItemAgentStatus 绝不可销毁重建：before=%d after=%d", statusMountsBefore, got)
 	}
 	if got := spy.composerMounts.Load(); got != composerMountsBefore {
-		t.Fatalf("收敛订阅后 DomainChat/DomainPlugins 高频广播绝不可无故重建 ComposerAbove：before=%d after=%d", composerMountsBefore, got)
+		t.Fatalf("收敛订阅后 DomainChat/PluginsSignals 高频广播绝不可无故重建 ComposerAbove：before=%d after=%d", composerMountsBefore, got)
 	}
 
 	// 3. 回合结束（Cancel=nil, Done=true）但子智能体状态仍存在时，ItemAgentStatus 平稳留在对话流上下文尾部，点击直达右侧边栏。

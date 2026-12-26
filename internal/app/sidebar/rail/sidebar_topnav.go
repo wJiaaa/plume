@@ -77,7 +77,7 @@ func (a *view) buildSidebarTopNavBar(r ui.Reader[theme.Palette], keyPrefix strin
 	st := &a.app.SessionList.Shortcuts
 
 	// 因为顶栏导航标签集合与字体在常规会话切换/插件刷新期间极少变化，
-	// 在 UI 线程局部缓存整形宽度（有界 64 项、零锁）可避免每次 DomainSidebar/DomainPlugins 通知重复触发 CoreText 整形。
+	// 在 UI 线程局部缓存整形宽度（有界 64 项、零锁）可避免每次 DomainSidebar 或插件目录刷新重复触发 CoreText 整形。
 	labelWidthCache := map[topNavWidthKey]float32{}
 	measureLabel := func(title string, font ui.Font) float32 {
 		key := topNavWidthKey{title: title, font: font}
@@ -96,7 +96,7 @@ func (a *view) buildSidebarTopNavBar(r ui.Reader[theme.Palette], keyPrefix strin
 	snapMemo := ui.NewMemo(func() *topNavSnap {
 		_ = a.app.Signals.Watch(kit.DomainSidebar)
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		_ = a.app.PluginsSignals().WatchCatalog()
 		w := float32(0)
 		if availW != nil {
 			w = availW()

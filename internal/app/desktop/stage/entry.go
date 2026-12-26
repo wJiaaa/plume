@@ -147,14 +147,16 @@ func (c *Controller) SetEnabled(enabled bool) {
 		c.app.CollapseSplitToActiveSinglePane()
 		c.app.Prefs.SetSplitViewEnabled(false)
 		c.app.SavePreferences()
-		c.app.Signals.Notify(kit.DomainLayout, kit.DomainChat, kit.DomainSidebar)
+		c.app.SyncStageNav()
+		c.app.Signals.Notify(kit.DomainChat, kit.DomainSidebar)
 		c.bumpUI()
 		return
 	}
 	c.app.Prefs.SetSplitViewEnabled(true)
 	c.app.SavePreferences()
 	c.Mount()
-	c.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+	c.app.SyncStageNav()
+	c.app.Signals.Notify(kit.DomainSidebar)
 	c.bumpUI()
 }
 
@@ -237,7 +239,8 @@ func (c *Controller) bumpUI() {
 		c.uiRev.Set(c.uiRev.Peek() + 1)
 	}
 	if c.app != nil {
-		c.app.Signals.Notify(kit.DomainLayout, kit.DomainChat)
+		c.app.SyncStageNav()
+		c.app.Signals.Notify(kit.DomainChat)
 	}
 }
 

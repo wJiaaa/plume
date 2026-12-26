@@ -81,7 +81,8 @@ func BuildDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 		buildFallbackDeliveryRow(a, host, spec)
 	}
 	if a != nil {
-		ui.DynamicOn(func() uint64 { return a.Signals.Watch(kit.DomainPlugins) }, func(uint64) { render() })
+		ps := a.PluginsSignals()
+		ui.DynamicOn(func() uint64 { return ps.WatchCatalog() + ps.WatchLightSlots() + ps.WatchUIMount() }, func(uint64) { render() })
 		return
 	}
 	render()

@@ -36,6 +36,7 @@ func (c *Controller) BuildStageTopRow(
 	rev := c.ensureRev()
 	layMemo := ui.NewMemoFunc(func() pane.SplitLayout {
 		rev.Get()
+		_ = c.app.WatchStageNav()
 		ww := c.reactiveWindowWidth(width)
 		w := width
 		if ww > 0 && ww < w {

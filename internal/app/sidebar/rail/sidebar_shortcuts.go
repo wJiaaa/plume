@@ -71,7 +71,7 @@ func (a *view) buildSidebarChatTopSubZone(keyPrefix string) {
 	snapMemo := ui.NewMemo(func() *shortcutListSnap {
 		_ = a.app.Signals.Watch(kit.DomainSidebar)
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		_ = a.app.PluginsSignals().WatchCatalog()
 		return a.computeShortcutListSnap(locales.In(c.Locale()))
 	})
 

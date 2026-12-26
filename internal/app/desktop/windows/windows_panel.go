@@ -142,7 +142,9 @@ func (a *view) popoutPanelTab(tabID int) {
 		if !recovered && a.host.ClosePanelTab != nil {
 			a.host.ClosePanelTab(ref.ID, true)
 		}
-		a.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+		a.app.BumpPanelGeom()
+		a.app.SyncStageNav()
+		a.app.Signals.Notify(kit.DomainPanel)
 		return
 	}
 	if a.effectivePopoutOS() == "windows" {
@@ -213,7 +215,9 @@ func (a *view) popoutPanelTab(tabID int) {
 			a.app.Signals.Notify(kit.DomainPanel, kit.DomainOverlays)
 		})
 	})
-	a.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	a.app.BumpPanelGeom()
+	a.app.SyncStageNav()
+	a.app.Signals.Notify(kit.DomainPanel)
 }
 
 func (a *view) removePanelWindow(target *PanelPopoutWindow) {
@@ -289,7 +293,9 @@ func (a *view) dockPanelWindow(pw *PanelPopoutWindow) {
 			SessionID: ownerSID,
 		})
 	}
-	a.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	a.app.BumpPanelGeom()
+	a.app.SyncStageNav()
+	a.app.Signals.Notify(kit.DomainPanel)
 	a.notifyAndFocusMainWindow()
 }
 

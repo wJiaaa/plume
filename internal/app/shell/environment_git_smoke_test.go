@@ -107,7 +107,7 @@ func TestEnvironmentGitInitRepoEndToEnd(t *testing.T) {
 	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	h.app.Signals.Notify()
 
@@ -156,7 +156,7 @@ func TestEnvironmentGitNoModelFallbackCommitDialog(t *testing.T) {
 	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	h.app.Signals.Notify()
 	h.app.Models = nil
@@ -233,7 +233,7 @@ func TestEnvironmentGitFakeModelAutoCommit(t *testing.T) {
 	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	h.app.Signals.Notify()
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
@@ -280,7 +280,7 @@ func TestEnvironmentGitDefaultBranchPushConfirm(t *testing.T) {
 	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	h.app.Signals.Notify()
 
@@ -359,7 +359,7 @@ func TestEnvironmentGitBranchCreateSyncsComposerChip(t *testing.T) {
 	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	h.app.Signals.Notify()
 
@@ -414,7 +414,7 @@ func TestEnvironmentGitSingleFlightAndFrameBudget(t *testing.T) {
 	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	h.app.Signals.Notify()
 
@@ -505,7 +505,7 @@ func TestEnvironmentGitReviewRowShowsRealDiffCountsAndRefreshes(t *testing.T) {
 			h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 			h.app.Prefs.SetReduceMotion("on")
 			h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
-			h.app.SidebarOpen = false
+			h.app.SetSidebarOpen(false)
 			h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 			appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, tc.theme)
 			h.app.Signals.Notify()

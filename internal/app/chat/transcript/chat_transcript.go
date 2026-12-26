@@ -189,7 +189,6 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	initRed := ui.Untrack(readRed)
 
 	maxWMemo := ui.NewMemo(func() float32 {
-		a.watchDomains(kit.DomainLayout)
 		return a.app.ChatMaxWidth()
 	})
 	mdOpts := a.buildTranscriptMarkdownOpts(cp, pal, a.paneCWD(cp, view), initRed)
@@ -243,7 +242,15 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	dockHSig := cp.EnsureComposerDockH()
 	effDockH := a.smoothDockHeightFor(cp, floatingComposer, readRed)
 	snapMemo := ui.NewMemoFunc(func() transcriptSnap {
-		a.watchDomains(kit.DomainChat, kit.DomainOverlays, kit.DomainPlugins)
+		a.watchDomains(kit.DomainChat, kit.DomainOverlays)
+		ps := a.app.PluginsSignals()
+		_, _, _ = ps.WatchRules(), ps.WatchCatalog(), ps.WatchLightSlots()
+		if isChild && cp != nil && cp.Child.FilterReplyText != nil {
+			_ = ps.WatchUIMount()
+		}
+		if a.app.PluginSurfaces != nil {
+			_ = a.app.PluginSurfaces.Rev()
+		}
 		_, _ = vpTick.Get(), planSig.Get()
 		if taskProjVerSig != nil {
 			_ = taskProjVerSig.Get()
@@ -290,7 +297,9 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 		cp.SetEffDockH(v)
 	})
 	colMetrics := ui.NewMemo(func() transcriptColMetrics {
-		a.watchDomains(kit.DomainLayout, kit.DomainPanel)
+		_ = a.app.WatchStageNav()
+		_ = a.app.WatchPanelGeomRev()
+		a.watchDomains(kit.DomainPanel)
 		_ = stageWSig.Get()
 		w := a.paneInitialWidth(cp, 0)
 		if isChild || w <= 0 {

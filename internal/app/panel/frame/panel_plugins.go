@@ -376,10 +376,14 @@ func (c *Controller) interceptPluginPanelClose(ref statewf.PanelTabRef) bool {
 	tabID := ref.ID
 	intercepted := c.host.InterceptClosePanelTab(tabID, ref.Kind, func() {
 		c.Close(tabID, true)
-		c.notifyPlugins()
+		if ps := c.app.PluginsSignals(); ps != nil {
+			ps.BumpUIMount()
+		}
 	})
 	if intercepted {
-		c.notifyPlugins()
+		if ps := c.app.PluginsSignals(); ps != nil {
+			ps.BumpUIMount()
+		}
 	}
 	return intercepted
 }
@@ -389,7 +393,7 @@ func (c *Controller) buildPluginPanelOverlays() {
 		return
 	}
 	ui.DynamicOn(func() uint64 {
-		return c.app.Signals.Watch(kit.DomainPlugins)
+		return c.app.PluginsSignals().WatchUIMount()
 	}, func(uint64) {
 		c.host.BuildPluginPanelOverlays()
 	})
