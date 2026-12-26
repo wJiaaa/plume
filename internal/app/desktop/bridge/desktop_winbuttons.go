@@ -85,8 +85,8 @@ func (a *view) toggleSidebarClean() {
 	if !a.app.SidebarOpen {
 		a.app.SessionList.ProjDrag = state.SidebarProjectDragState{}
 		a.app.SessionList.SessDrag = state.SidebarSessionDragState{}
+		a.app.SidebarSignals().BumpDrag()
 	}
-	a.app.Signals.Notify(kit.DomainSidebar)
 }
 
 // buildWindowsCaptionButtons 绘制主窗口右上角最小化、最大化/还原、关闭三枚自绘按钮（每枚宽 46px）；

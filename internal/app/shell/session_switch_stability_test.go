@@ -122,11 +122,11 @@ func TestSessionSwitchZeroGhostingAndZeroFrameCreep(t *testing.T) {
 	)
 
 	now := time.Now().UnixMilli()
-	h.app.Sessions = []session.Summary{
+	h.app.ReplaceSessionList([]session.Summary{
 		{ID: sidA, Title: "会话A-运行中宽面板", MessageCount: 2, UpdatedAt: now},
 		{ID: sidB, Title: "会话B-无面板幽灵词", MessageCount: 2, UpdatedAt: now - 1000},
 		{ID: sidC, Title: "会话C-窄右侧面板", MessageCount: 2, UpdatedAt: now - 2000},
-	}
+	})
 
 	viewA := make031SessionView(sidA, "帮我重构会话切换管线", "正在执行计划步骤…", true)
 	viewA.Queue = []session.QueueItem{
@@ -331,7 +331,7 @@ func TestSessionSwitchSameSessionAnimationsIntact(t *testing.T) {
 		aprTitle  = "同会话审批退场校验命令"
 	)
 	now := time.Now().UnixMilli()
-	h.app.Sessions = []session.Summary{{ID: sid, Title: "同会话动效校验", MessageCount: 2, UpdatedAt: now}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: sid, Title: "同会话动效校验", MessageCount: 2, UpdatedAt: now}})
 	h.app.Views[sid] = make031SessionView(sid, "请检查同会话动效", "正在处理同会话动效检查。", false)
 	h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{
 		sid: {

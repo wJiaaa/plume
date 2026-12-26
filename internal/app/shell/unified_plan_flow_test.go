@@ -39,7 +39,7 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 		t.Fatalf("create session: %v", err)
 	}
 	sess.Title = "需求 006 全链路回归"
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 
 	view := &state.SessionView{
 		Id: sess.ID,
@@ -339,7 +339,7 @@ func TestAutoModeTodoWriteSkipsDraftAndDefaultsCollapsed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 	view := &state.SessionView{
 		Id:     sess.ID,
 		Cancel: func() {},
@@ -422,7 +422,7 @@ func TestUnifiedPlanDualPaneHostWiring(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID}
 	h.app.CurrentID = sess.ID
 	h.app.AgentRuntime.Workflow.EnsureInit()

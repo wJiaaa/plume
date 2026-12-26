@@ -168,7 +168,7 @@ func TestCollabM2LineageScratchDirsTurnCauseWaitersAndStop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = []session.Summary{parent, child, spawned, unrelated}
+	h.app.ReplaceSessionList([]session.Summary{parent, child, spawned, unrelated})
 
 	probe := &m2ScopeProbeTool{}
 	var seenCause delivery.TurnCause
@@ -344,7 +344,7 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = append(h.app.Sessions, archParent, archChild)
+	h.app.ReplaceSessionList(append(h.app.Sessions, archParent, archChild))
 
 	archTurnKilled := false
 	h.app.Views[archParent.ID] = &state.SessionView{
@@ -402,7 +402,7 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 仅把 parent 与 childA 放入内存 a.Sessions，刻意让 childB 仅存在于 SQLite，验证 Store.ListWithChildren 补齐清理！
-	h.app.Sessions = append(h.app.Sessions, parent, childA)
+	h.app.ReplaceSessionList(append(h.app.Sessions, parent, childA))
 
 	childACanceled := false
 	h.app.Views[childA.ID] = &state.SessionView{
@@ -988,7 +988,7 @@ func TestComposerMentionSkipsCodeBlocksAndGrantsOneHopOnly(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = []session.Summary{sessA, peerB, peerC, peerD, childPriv}
+	h.app.ReplaceSessionList([]session.Summary{sessA, peerB, peerC, peerD, childPriv})
 	h.app.sessions.OpenSession(sessA.ID)
 	h.applyUntil("等待打开 sessA", func() bool {
 		v := h.app.Views[sessA.ID]
@@ -1076,7 +1076,7 @@ func TestComposerMentionSkipsCodeBlocksAndGrantsOneHopOnly(t *testing.T) {
 	extraIDs := make([]string, 0, session.MaxSessionPeerGrants+5)
 	for i := range session.MaxSessionPeerGrants + 5 {
 		sExtra := session.Summary{ID: fmt.Sprintf("peer-cap-%02d", i), Title: fmt.Sprintf("Cap %02d", i)}
-		h.app.Sessions = append(h.app.Sessions, sExtra)
+		h.app.ReplaceSessionList(append(h.app.Sessions, sExtra))
 		extraIDs = append(extraIDs, sExtra.ID)
 	}
 	h.app.turns.GrantPeerSessionsOnUI(sessA.ID, extraIDs)
@@ -1098,7 +1098,7 @@ func TestOpenBotStandaloneSessionRoutesToRailWithoutBreakingHiddenSubsession(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = append(h.app.Sessions, botSum)
+	h.app.ReplaceSessionList(append(h.app.Sessions, botSum))
 
 	if !sessionops.IsHiddenSubsession(botSum) {
 		t.Fatalf("plume.bots 独立会话必须继续满足 IsHiddenSubsession == true: %+v", botSum)

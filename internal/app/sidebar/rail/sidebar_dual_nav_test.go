@@ -203,7 +203,7 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 		t.Fatal("关闭统一浮层后顶栏绝不可残留或闪现任何 × 移除角标")
 	}
 	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts})
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 
 	// 3. 横向拖拽重排顶部导航非 home 项（「主机监控」拖到「拉取请求」左侧）。
@@ -405,7 +405,7 @@ func TestSidebarDualNavPluginPlacementEnforcement(t *testing.T) {
 	// 移出到「未固定功能」后，仅展示其唯一合法的目标槽位添加按钮。
 	a.Prefs.ResetAllSidebarNav()
 	a.SessionList.Shortcuts.TopNavPickerOpen = true
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 	if !tester.HasText("仅顶栏") || !tester.HasText("仅快捷") {
 		t.Fatalf("统一自定义浮层应明确标注唯一入口插件的「仅顶栏」与「仅快捷」，texts=%q", tester.Texts())
@@ -481,7 +481,7 @@ func TestSidebarShortcutAddRemoveAndOverflowSmoothNoBounce(t *testing.T) {
 	// 新增第 5 项「主机监控」：底部平滑展开「更多快捷功能」行推开「项目」约 32px，绝不出现半透明白雾或逆向抽搐。
 	projBeforeAdd, _ := tester.Find("项目")
 	a.Prefs.ToggleSidebarShortcut(testSidebarShortcutHosts)
-	a.Signals.Notify(kit.DomainSidebar)
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 	prevY := projBeforeAdd.Y
 	for _, ms := range []int{45, 45, 70, 200} {
@@ -505,7 +505,7 @@ func TestSidebarShortcutAddRemoveAndOverflowSmoothNoBounce(t *testing.T) {
 
 	// 移回 4 项：「更多快捷功能」原地平滑收拢，下方「项目」单调回到原位。
 	a.Prefs.ToggleSidebarShortcut(testSidebarShortcutHosts)
-	a.Signals.Notify(kit.DomainSidebar)
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 	for _, ms := range []int{45, 45, 70, 220} {
 		tester.Advance(time.Duration(ms) * time.Millisecond)

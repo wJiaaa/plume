@@ -23,6 +23,7 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
 
@@ -86,6 +87,7 @@ func openSplitViaSidebarMenu(t *testing.T, h *harness, m locales.Messages, sessi
 	h.tester.Frame()
 	sidebarsess.OpenSessionMenuAtAnchor(&h.app.App, sessionID, "sess-"+sessionID)
 	h.app.SessionList.Menu.OpenInSubmenu = true
+	h.app.SidebarSignals().BumpMenus()
 	h.app.Signals.Notify()
 	h.settle()
 	if !h.tester.HasText(m.SplitMenuOpenIn()) {
@@ -121,16 +123,9 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "右屏独家对话正文"}}, Timestamp: now - 1000},
 	})
 	// 固定更新时间排序：确保 Cmd+\ 自动挑选最近活跃的另一会话行为可预测。
-	for i := range h.app.Sessions {
-		switch h.app.Sessions[i].ID {
-		case s1.ID:
-			h.app.Sessions[i].UpdatedAt = now - 2000
-		case s2.ID:
-			h.app.Sessions[i].UpdatedAt = now - 1000
-		case s3.ID:
-			h.app.Sessions[i].UpdatedAt = now - 5000
-		}
-	}
+	h.app.PatchSessionSummary(s1.ID, func(s *session.Summary) { s.UpdatedAt = now - 2000 })
+	h.app.PatchSessionSummary(s2.ID, func(s *session.Summary) { s.UpdatedAt = now - 1000 })
+	h.app.PatchSessionSummary(s3.ID, func(s *session.Summary) { s.UpdatedAt = now - 5000 })
 
 	h.app.sessions.OpenSession(s1.ID)
 	waitSessionLoaded(t, h, s1.ID)
@@ -139,6 +134,7 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 	// 1a. 标题栏菜单「打开方式」不显示「分屏」。
 	sidebarsess.OpenSessionMenuBelowAnchor(&h.app.App, s1.ID)
 	h.app.SessionList.Menu.OpenInSubmenu = true
+	h.app.SidebarSignals().BumpMenus()
 	h.app.Signals.Notify()
 	h.settle()
 	if !h.tester.HasText(m.SessionMenuNewWindow()) {
@@ -389,6 +385,7 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 		Point:         ui.Point{X: 140, Y: 160},
 		OpenInSubmenu: true,
 	}
+	h.app.SidebarSignals().BumpMenus()
 	h.app.Signals.Notify()
 	h.settle()
 	if err := h.tester.Click(m.SplitMenuOpenIn()); err != nil {

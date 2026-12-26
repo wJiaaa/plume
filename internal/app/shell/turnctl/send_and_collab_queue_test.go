@@ -77,7 +77,7 @@ func TestSendToSessionValidationDeliveryModesAndDirectAcceptance(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := &state.SessionView{Id: sum.ID, Loading: true}
-	a.Sessions = []session.Summary{sum}
+	a.ReplaceSessionList([]session.Summary{sum})
 	a.Views[sum.ID] = view
 	if _, err := tc.SendToSession(sum.ID, "loading-msg", commands.DeliveryDefault); err == nil {
 		t.Fatal("Loading 状态应拒绝发送")
@@ -214,7 +214,7 @@ func (m oneshotStubModel) Stream(_ context.Context, _ []llm.Message, onDelta fun
 func TestMakeSyncOpenPanelsWithBarrierDetectsBranchMutation(t *testing.T) {
 	tc, _, a, _, _, _ := newEngineTestHarness(t, newMockEngineRunner())
 	cwd := t.TempDir()
-	a.Sessions = []session.Summary{{ID: "s-br", CWD: cwd}}
+	a.ReplaceSessionList([]session.Summary{{ID: "s-br", CWD: cwd}})
 	a.CurrentID = "s-br"
 	e := a.WorkspaceCacheEntryFor(cwd)
 	e.HasBranch = true
@@ -275,7 +275,7 @@ func TestSendCollabQueueItemNowDispatchesAndGuardsErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := &state.SessionView{Id: sum.ID, Queue: []session.QueueItem{q1}}
-	a.Sessions = []session.Summary{sum}
+	a.ReplaceSessionList([]session.Summary{sum})
 	a.Views[sum.ID] = view
 
 	runSync := func(fn func() error) error {
@@ -392,7 +392,7 @@ func TestTransferCollabQueueItemValidationAttachmentsAndCleanupRetry(t *testing.
 	}
 
 	parentView := &state.SessionView{Id: parentSum.ID, Queue: []session.QueueItem{q1, q2}}
-	a.Sessions = []session.Summary{parentSum, childSum, unrelatedSum}
+	a.ReplaceSessionList([]session.Summary{parentSum, childSum, unrelatedSum})
 	a.Views[parentSum.ID] = parentView
 
 	runTransfer := func(pid, cid, iid string) error {
@@ -577,7 +577,7 @@ func TestConcurrentTransferConsumesQueueItemOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.Sessions = []session.Summary{parentSum, childSum}
+	a.ReplaceSessionList([]session.Summary{parentSum, childSum})
 	a.Views[parentSum.ID] = &state.SessionView{Id: parentSum.ID, Queue: []session.QueueItem{q1}}
 	// 两个请求同时排入 UI，待首次转交完成删库后再执行迟到的第二个请求。
 	replies := make(chan error, 2)
@@ -656,7 +656,7 @@ func TestHydrationGuardForPersistedSideChatSendAndTransfer(t *testing.T) {
 	}
 
 	// 1. P1-2: 模拟重启后未挂载视图时直接 SendToSession，必须拒占空壳并触发 ShowSession 水合。
-	a.Sessions = []session.Summary{parentSum, reloadedChild}
+	a.ReplaceSessionList([]session.Summary{parentSum, reloadedChild})
 	delete(a.Views, childSum.ID)
 	if _, err := tc.SendToSession(childSum.ID, "直投消息", commands.DeliveryFollowUp); err == nil {
 		t.Fatal("SendToSession on unhydrated persisted session must not squat empty shell view")

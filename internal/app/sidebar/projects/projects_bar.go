@@ -50,7 +50,9 @@ func (a *view) buildComposerWorkspaceBarFor(cp *state.ChatPane) {
 	c := ui.Current()
 	r := theme.Reader()
 	snapMemo := ui.NewMemo(func() workspaceBarSnap {
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		sb := a.app.SidebarSignals()
+		_ = sb.WatchProjects()
+		_ = sb.WatchSessions()
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		_ = a.app.Signals.Watch(kit.DomainComposer)
 		_ = a.app.PluginsSignals().WatchCatalog()

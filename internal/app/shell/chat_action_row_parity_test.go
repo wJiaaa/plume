@@ -44,7 +44,7 @@ func setupParityMainChat(t *testing.T, dark bool) (*harness, session.Summary, lo
 			{Id: 5, Seq: 4, Mine: false, Text: botsShotReply, Done: true, CreatedAt: base.Add(4 * time.Second)},
 		},
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 	h.app.Views[sess.ID] = v
 	h.app.CommitActiveSession(sess.ID)
 	h.app.Signals.Notify()
@@ -175,7 +175,7 @@ func TestMainChatBottomGapMeasured(t *testing.T) {
 			Id: i + 1, Seq: i, Mine: mine, Text: text, Done: true, CreatedAt: base.Add(time.Duration(i) * time.Second),
 		})
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID, Messages: msgs}
 	h.app.CommitActiveSession(sess.ID)
 	h.app.Signals.Notify()

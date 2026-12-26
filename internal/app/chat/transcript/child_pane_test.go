@@ -21,10 +21,10 @@ import (
 
 func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 	a := newWiringTestApp()
-	a.Sessions = []session.Summary{
+	a.ReplaceSessionList([]session.Summary{
 		{ID: "child-s1", Title: "代码评审子会话", CWD: "/tmp/proj", Owner: "plume.subagents"},
 		{ID: "child-empty", Title: "空白子会话", CWD: "/tmp/proj", Owner: "plume.side-chat"},
-	}
+	})
 	a.Views["child-s1"] = &state.SessionView{
 		Id: "child-s1",
 		Messages: []*state.ChatMessage{
@@ -394,9 +394,9 @@ func TestChildPaneDropRoutingPopoutIsolationAndReadOnly(t *testing.T) {
 func TestChildPaneThemeSwitchZeroRemountAndCleanSignals(t *testing.T) {
 	a := newWiringTestApp()
 	a.Prefs.SetReduceMotion("on")
-	a.Sessions = []session.Summary{
+	a.ReplaceSessionList([]session.Summary{
 		{ID: "child-p8", Title: "P8 子会话", CWD: "/tmp/proj", Owner: "plume.side-chat"},
-	}
+	})
 	a.Views["child-p8"] = &state.SessionView{
 		Id: "child-p8",
 		Messages: []*state.ChatMessage{
@@ -477,7 +477,7 @@ func TestChildPaneScrollbarAvoidsFloatingComposer(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			a := newWiringTestApp()
 			const sid = "dock-child"
-			a.Sessions = []session.Summary{{ID: sid, Title: "子会话滚动回归"}}
+			a.ReplaceSessionList([]session.Summary{{ID: sid, Title: "子会话滚动回归"}})
 			sv := &state.SessionView{Id: sid}
 			for i := range 20 {
 				sv.Messages = append(
@@ -534,7 +534,7 @@ func TestChildPaneSelectionQuotePopoutAndReadOnlyGuards(t *testing.T) {
 		a := newWiringTestApp()
 		a.Prefs.SetReduceMotion("on")
 		const sid = "child-popout-quote"
-		a.Sessions = []session.Summary{{ID: sid, Title: "独立弹出侧聊", Owner: "plume.side-chat"}}
+		a.ReplaceSessionList([]session.Summary{{ID: sid, Title: "独立弹出侧聊", Owner: "plume.side-chat"}})
 		replyLine := "独立弹出侧边聊天窗格的回复正文用于验证划词引用。"
 		sv := &state.SessionView{
 			Id: sid,
@@ -626,7 +626,7 @@ func TestChildPaneSelectionQuotePopoutAndReadOnlyGuards(t *testing.T) {
 			a := newWiringTestApp()
 			a.Prefs.SetReduceMotion("on")
 			const sid = "child-ro-quote"
-			a.Sessions = []session.Summary{{ID: sid, Title: "只读子会话"}}
+			a.ReplaceSessionList([]session.Summary{{ID: sid, Title: "只读子会话"}})
 			replyLine := "只读或禁用输入子窗格的普通正文内容。"
 			a.Views[sid] = &state.SessionView{
 				Id: sid,
@@ -680,12 +680,12 @@ func TestChildPaneTriggersEnsureSessionLoadedWithoutEmptyFlash(t *testing.T) {
 	a := newWiringTestApp()
 	a.Prefs.SetReduceMotion("on")
 	const sid = "child-persisted-1"
-	a.Sessions = []session.Summary{{
+	a.ReplaceSessionList([]session.Summary{{
 		ID:           sid,
 		Title:        "重启恢复子会话",
 		Owner:        "plume.side-chat",
 		MessageCount: 2,
-	}}
+	}})
 
 	var loadedIDs []string
 	var emptyShown int
@@ -746,7 +746,7 @@ func TestChildPaneDynamicWidthSyncsStageWAndUserBubble(t *testing.T) {
 	// 构造与 SSH 运维助手一致的单行长标题 + 围栏代码块，验证动态拖宽时用户气泡同步放宽、无回缩跳变。
 	const longHeader = "SSH prod-gateway (root@203.0.113.10:2222, session_id=ssh-0123456789abcdef):"
 	msgText := longHeader + "\n\n```text\nLinux host 6.12.0-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12 x86_64 GNU/Linux\nroot@host:~# ls -la /var/log/nginx/access.log\n```"
-	a.Sessions = []session.Summary{{ID: sid, Title: "SSH 运维助手", Owner: "com.plumeai.ssh"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sid, Title: "SSH 运维助手", Owner: "com.plumeai.ssh"}})
 	a.Views[sid] = &state.SessionView{
 		Id: sid,
 		Messages: []*state.ChatMessage{

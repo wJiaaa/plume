@@ -296,7 +296,8 @@ func ForkAtMessageFor(a *state.App, sessionID string, msg *state.ChatMessage, op
 					RestoreSessionDraft(a, forked.ID, draft, atts, true)
 				}
 			}
-			a.Signals.Notify(kit.DomainSidebar, kit.DomainChat)
+			a.SidebarSignals().BumpSessions()
+			a.Signals.Notify(kit.DomainChat)
 		})
 	}
 	if rt.HasDispatch() {
@@ -372,7 +373,8 @@ func cleanupForkedOrphan(a *state.App, rt *state.Runtime, id string, reloadSessi
 			if reloadSessions != nil {
 				reloadSessions()
 			}
-			a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+			a.SidebarSignals().BumpSessions()
+			a.Signals.Notify(kit.DomainOverlays)
 		})
 	}
 	if rt.HasDispatch() {

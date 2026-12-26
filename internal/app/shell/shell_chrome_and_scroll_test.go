@@ -139,7 +139,7 @@ func TestSidebarResize(t *testing.T) {
 func TestShellStructureAndTopBar(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetTitleBar(ui.TitleBar{Height: 40, Left: 72})
-	h.app.Sessions = []session.Summary{{ID: "s1", Title: "外壳测试会话", UpdatedAt: time.Now().UnixMilli()}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s1", Title: "外壳测试会话", UpdatedAt: time.Now().UnixMilli()}})
 	h.app.Views["s1"] = &state.SessionView{Id: "s1"}
 	h.app.CurrentID = "s1"
 	h.notifyAll()

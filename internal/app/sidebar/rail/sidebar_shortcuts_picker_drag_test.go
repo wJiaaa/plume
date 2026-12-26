@@ -142,7 +142,7 @@ func TestSidebarCustomizerDragCrossZoneEmptyListPlacementAndKeyboard(t *testing.
 
 	// 6. 空快捷列表拖入：清空快捷列表后将顶栏「主机监控」拖入空快捷列表区，应成功固定进快捷列表。
 	a.Prefs.SetSidebarShortcuts([]string{})
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 	if !tester.HasText("暂无固定快捷项") {
 		t.Fatalf("空快捷列表应展示空提示，texts=%q", tester.Texts())
@@ -198,7 +198,7 @@ func TestSidebarCustomizerCrossZoneDropExpandsRealSidebarRowNonReduced(t *testin
 	fx.setEnabled("com.plumeai.scheduled", true)
 	fx.setEnabled("plume.pr", true)
 	a.PluginsSignals().BumpCatalog()
-	a.Signals.Notify(kit.DomainSidebar)
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 	tester.Advance(400 * time.Millisecond)
 	tester.Frame()
@@ -210,7 +210,7 @@ func TestSidebarCustomizerCrossZoneDropExpandsRealSidebarRowNonReduced(t *testin
 
 	// 打开浮层并将顶栏「主机监控」跨区拖至快捷列表「画廊」上方
 	a.SessionList.Shortcuts.TopNavPickerOpen = true
-	a.Signals.Notify(kit.DomainOverlays)
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 	tester.Frame()
 

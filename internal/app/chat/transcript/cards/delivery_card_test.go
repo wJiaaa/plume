@@ -99,7 +99,7 @@ func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
 	}
 	a.AgentRuntime.Workflow.FileChanges = mgr
 	a.AgentRuntime.Workflow.EnsureInit()
-	a.Sessions = []session.Summary{{ID: "sess-vis", CWD: ws}}
+	a.ReplaceSessionList([]session.Summary{{ID: "sess-vis", CWD: ws}})
 
 	var previewOpenedPath string
 	host := &Host{
@@ -335,7 +335,7 @@ func TestDeliveryCardMoreThanFiveFilesTwoLevelCollapse(t *testing.T) {
 	}
 	a.AgentRuntime.Workflow.FileChanges = mgr
 	a.AgentRuntime.Workflow.EnsureInit()
-	a.Sessions = []session.Summary{{ID: "sess-7files", CWD: ws}}
+	a.ReplaceSessionList([]session.Summary{{ID: "sess-7files", CWD: ws}})
 
 	host := &Host{OpenReviewPanel: func(string, string, string, string, string, filechanges.Summary) {}}
 	tt := ui.NewTester(func() {

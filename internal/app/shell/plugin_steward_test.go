@@ -449,7 +449,7 @@ func TestStewardHidesChoicesPromptUIAndSend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = append(h.app.Sessions, session.Summary{ID: sPrompt.ID, Steward: "plume.steward-demo"})
+	h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{ID: sPrompt.ID, Steward: "plume.steward-demo"}))
 	h.app.sessions.OpenSession(sPrompt.ID)
 	h.applyUntil("加载代管会话", func() bool { return h.app.Views[sPrompt.ID] != nil && !h.app.Views[sPrompt.ID].Loading })
 	h.app.turns.SendMessageToView(h.app.Views[sPrompt.ID], false, "帮我看看状态", nil, nil)
@@ -484,15 +484,11 @@ func TestStewardHidesChoicesPromptUIAndSend(t *testing.T) {
 	}
 
 	// 开启单会话代管：立即隐藏选择卡且不回退暴露 JSON 文本。
-	foundUI := false
-	for i := range h.app.Sessions {
-		if h.app.Sessions[i].ID == sUI.ID {
-			h.app.Sessions[i].Steward = "plume.steward-demo"
-			foundUI = true
-		}
-	}
+	foundUI := h.app.PatchSessionSummary(sUI.ID, func(s *session.Summary) {
+		s.Steward = "plume.steward-demo"
+	})
 	if !foundUI {
-		h.app.Sessions = append(h.app.Sessions, session.Summary{ID: sUI.ID, Steward: "plume.steward-demo"})
+		h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{ID: sUI.ID, Steward: "plume.steward-demo"}))
 	}
 	h.app.PluginsSignals().BumpSteward()
 	h.app.Signals.Notify(kit.DomainChat)
@@ -517,11 +513,9 @@ func TestStewardHidesChoicesPromptUIAndSend(t *testing.T) {
 
 	// 停止全部代管后响应式恢复显示选择卡。
 	h.app.SetStewardBanner(state.StewardBannerState{})
-	for i := range h.app.Sessions {
-		if h.app.Sessions[i].ID == sUI.ID {
-			h.app.Sessions[i].Steward = ""
-		}
-	}
+	h.app.PatchSessionSummary(sUI.ID, func(s *session.Summary) {
+		s.Steward = ""
+	})
 	h.app.PluginsSignals().BumpSteward()
 	h.app.Signals.Notify(kit.DomainChat)
 	h.settle()
@@ -692,7 +686,8 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 			RespCh: otherCh,
 		},
 	}
-	h.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	h.app.SidebarSignals().BumpSessions()
+	h.app.Signals.Notify(kit.DomainOverlays)
 
 	// 1. 确认 Steward 通过 session.live 收到待审批信号。
 	var gotManagedWaiting bool

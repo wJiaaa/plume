@@ -121,6 +121,7 @@ func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
 	// 2. SidebarMenuOpenIn 注入与点击执行。
 	sidebarsess.OpenSessionMenuAtAnchor(&h.app.App, s2.ID, "sess-"+s2.ID)
 	h.app.SessionList.Menu.OpenInSubmenu = true
+	h.app.SidebarSignals().BumpMenus()
 	h.app.Signals.Notify()
 	h.settle()
 	if slots.lastMenuReq.InTitleBar {

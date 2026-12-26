@@ -20,6 +20,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/ui/tokens/theme"
 )
@@ -201,14 +202,14 @@ func TestMotionFramesSidebarStickyAndToastStability(t *testing.T) {
 		s := seedTestSession(t, h, "滚动会话条目", []llm.Message{
 			{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hello"}}},
 		})
-		for idx := range h.app.Sessions {
-			if h.app.Sessions[idx].ID == s.ID {
-				h.app.Sessions[idx].ProjectID = proj.ID
-				if i == 0 {
-					h.app.Sessions[idx].Title = "进行中任务"
-					h.app.Views[s.ID] = &state.SessionView{Id: s.ID, Cancel: func() {}}
-				}
+		h.app.PatchSessionSummary(s.ID, func(sum *session.Summary) {
+			sum.ProjectID = proj.ID
+			if i == 0 {
+				sum.Title = "进行中任务"
 			}
+		})
+		if i == 0 {
+			h.app.Views[s.ID] = &state.SessionView{Id: s.ID, Cancel: func() {}}
 		}
 	}
 	h.notifyAll()

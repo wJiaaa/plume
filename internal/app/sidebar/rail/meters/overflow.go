@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
@@ -23,7 +22,7 @@ func (a *view) buildTopRightMeterOverflowButton(r ui.Reader[theme.Palette], keyP
 	hiddenLen := len(hidden)
 	openSig := ui.NewSignal(rm.ShownID == OverflowID && !a.blocked())
 	isActive := func() bool {
-		_ = a.signals.Watch(kit.DomainOverlays)
+		_ = a.watchMeterRev()
 		return rm.ShownID == OverflowID
 	}
 
@@ -56,7 +55,7 @@ func (a *view) buildTopRightMeterOverflowButton(r ui.Reader[theme.Palette], keyP
 				rm.Suppressed = OverflowID
 				rm.ShownID = ""
 				openSig.Set(false)
-				a.signals.Notify(kit.DomainOverlays)
+				a.bumpMeterRev()
 				return
 			}
 			rm.Suppressed = ""

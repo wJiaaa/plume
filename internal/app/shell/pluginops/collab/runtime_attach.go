@@ -43,13 +43,16 @@ func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Sto
 	}
 
 	parentQ := h.NewParentQueueOps(store, nil)
-	runCascade := func(op, sid string, fn func(context.Context) error, domains ...kit.UIDomain) {
+	runCascade := func(op, sid string, bumpSidebar bool, fn func(context.Context) error, domains ...kit.UIDomain) {
 		// 因为 store 回调可能在主线程或后台触发，所以将含 CallUI 的级联停跑与清队交由受管后台任务执行，避免主线程自锁。
 		h.spawnOp(10*time.Second, func(ctx context.Context, r *state.Runtime) {
 			logCollabErr(op, sid, fn(ctx))
 			r.Dispatch(func() {
 				if h.app != nil {
 					h.app.PanelSignals().BumpFrame()
+					if bumpSidebar {
+						h.app.SidebarSignals().BumpSessions()
+					}
 					h.app.Signals.Notify(domains...)
 				}
 			})
@@ -64,7 +67,7 @@ func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Sto
 				return
 			}
 			copiedIDs := slices.Clone(removedToolCallIDs)
-			runCascade("collab truncate cascade", sid, func(ctx context.Context) error {
+			runCascade("collab truncate cascade", sid, false, func(ctx context.Context) error {
 				sum, sErr := store.Get(ctx, sid)
 				isSide := sErr == nil && sum.IsChild() && strings.EqualFold(strings.TrimSpace(sum.Owner), collabsidechat.PluginID)
 				var err error
@@ -96,10 +99,10 @@ func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Sto
 			if rt.Collab != nil && rt.Collab.SpawnedReports() != nil {
 				rt.Collab.SpawnedReports().ForgetSession(sid)
 			}
-			runCascade("collab delete cascade", sid, func(ctx context.Context) error {
+			runCascade("collab delete cascade", sid, true, func(ctx context.Context) error {
 				_, err := parentQ.CascadeParentDeleted(ctx, sid)
 				return err
-			}, kit.DomainChat, kit.DomainComposer, kit.DomainSidebar)
+			}, kit.DomainChat, kit.DomainComposer)
 		})
 	}
 

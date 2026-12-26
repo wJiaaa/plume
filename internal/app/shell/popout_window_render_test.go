@@ -25,13 +25,13 @@ import (
 
 // TestT1ApplyComposerDraftToPopoutNotifiesComposerWhenMainDiffers 验证当主窗显示会话 A、
 // 独立会话窗显示会话 B（SyncSessionWindowDraftByID 中 updatedMain == false）时，
-// ApplyComposerDraft 仍必须触发 kit.DomainComposer 与 kit.DomainSidebar 通知，确保独立会话窗输入框同步刷新。
+// ApplyComposerDraft 仍必须触发 kit.DomainComposer 与 SidebarSignals().SessionsRev 通知，确保独立会话窗输入框同步刷新。
 func TestApplyComposerDraftToPopoutNotifiesComposerWhenMainDiffers(t *testing.T) {
 	h := newHarness(t)
-	h.app.Sessions = []session.Summary{
+	h.app.ReplaceSessionList([]session.Summary{
 		{ID: "sess-main", Title: "Main Session"},
 		{ID: "sess-popout", Title: "Popout Session"},
-	}
+	})
 	h.app.CurrentID = "sess-main"
 	h.app.Views["sess-main"] = &state.SessionView{Id: "sess-main"}
 	h.app.Views["sess-popout"] = &state.SessionView{Id: "sess-popout"}
@@ -53,7 +53,7 @@ func TestApplyComposerDraftToPopoutNotifiesComposerWhenMainDiffers(t *testing.T)
 			return cp.Composer.Input
 		})
 		ui.Text(func() string {
-			h.app.Signals.Watch(kit.DomainSidebar)
+			h.app.SidebarSignals().WatchSessions()
 			sidebarNotifies++
 			return h.app.SavedSessionDraft("sess-popout").Text
 		})
@@ -83,7 +83,7 @@ func TestApplyComposerDraftToPopoutNotifiesComposerWhenMainDiffers(t *testing.T)
 		t.Fatalf("updatedMain==false 时漏发 kit.DomainComposer 通知：%d -> %d", beforeComposer, composerNotifies)
 	}
 	if sidebarNotifies <= beforeSidebar {
-		t.Fatalf("updatedMain==false 时漏发 kit.DomainSidebar 通知：%d -> %d", beforeSidebar, sidebarNotifies)
+		t.Fatalf("updatedMain==false 时漏发 SidebarSignals().SessionsRev 通知：%d -> %d", beforeSidebar, sidebarNotifies)
 	}
 	if !popTester.HasText("draft for popout") {
 		t.Fatalf("独立会话窗订阅视图未原位刷新草稿文本，texts=%v", popTester.Texts())
@@ -230,7 +230,7 @@ func TestMultiWindowRootScopeAndToastHandoffIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = []session.Summary{sB, sA}
+	h.app.ReplaceSessionList([]session.Summary{sB, sA})
 	h.app.sessions.OpenSession(sA.ID)
 	h.tester.Frame()
 

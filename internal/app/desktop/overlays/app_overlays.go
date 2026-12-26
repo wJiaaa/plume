@@ -115,6 +115,7 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 	// 挂载主窗专属粗→细差量桥接，避免旧路径漏同步。
 	win := a.app.MainWindow()
 	ovSig := win.OverlaySignals()
+	sb := a.app.SidebarSignals()
 	win.BindOverlaysDomainBridge()
 	host := a.host.orEmpty()
 	b := host.Builders
@@ -126,22 +127,29 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 
 	callOverlayAtLive(b.BuildSidebarDrawer, drawerTop, drawerTopFn)
 	if b.BuildSessionMenu != nil {
-		a.showPopoverOverlay(func() { b.BuildSessionMenu(win) }, func() bool {
+		a.showPopoverByCond(func() { b.BuildSessionMenu(win) }, func() bool {
+			_ = sb.WatchMenus()
 			return a.app.SessionList.Menu != nil && winOwnsShared(a.app.SessionList.Menu.WindowID) && !(a.app.SessionList.Menu.BelowAnchor && anchorInPopout())
-		}, kit.DomainOverlays, kit.DomainSidebar)
+		})
 	}
-	a.showPopoverOverlay(b.BuildGroupMenu, func() bool {
+	a.showPopoverByCond(b.BuildGroupMenu, func() bool {
+		_ = sb.WatchMenus()
+		_ = sb.WatchGroups()
 		return a.app.IsSessionGroupsEnabled() && a.app.SessionList.Groups.Menu != nil
-	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.showPopoverOverlay(b.BuildProjectMenu, func() bool {
+	})
+	a.showPopoverByCond(b.BuildProjectMenu, func() bool {
+		_ = sb.WatchMenus()
+		_ = sb.WatchProjects()
 		return a.app.Workspace.ProjectMenu != nil
-	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.showPopoverOverlay(b.BuildProjectSortMenu, func() bool {
+	})
+	a.showPopoverByCond(b.BuildProjectSortMenu, func() bool {
+		_ = sb.WatchMenus()
 		return a.app.SessionList.ProjectSortMenuOpen
-	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.showPopoverOverlay(b.BuildSidebarShortcutsPicker, func() bool {
+	})
+	a.showPopoverByCond(b.BuildSidebarShortcutsPicker, func() bool {
+		_ = sb.WatchShortcuts()
 		return a.app.SessionList.Shortcuts.HasOverlay()
-	}, kit.DomainOverlays, kit.DomainSidebar)
+	})
 	if b.BuildProjectPickerPopover != nil {
 		a.showPopoverOverlay(func() { b.BuildProjectPickerPopover(win) }, func() bool {
 			return !anchorInPopout() && a.app.Workspace.ProjectPickerOpen && winOwnsShared(a.app.Workspace.ProjectPickerWindowID)
@@ -204,30 +212,37 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 		return b.IsHeaderUpdatePopoverOpen != nil && b.IsHeaderUpdatePopoverOpen()
 	})
 	if b.BuildSessionRenameDialog != nil {
-		a.showOverlay(func() { b.BuildSessionRenameDialog(win) }, func() bool {
+		a.showByCond(func() { b.BuildSessionRenameDialog(win) }, func() bool {
+			_ = sb.WatchMenus()
 			return a.app.SessionList.Rename != nil && win.OwnsSharedConfirm(a.app.SessionList.Rename.WindowID)
-		}, kit.DomainOverlays, kit.DomainSidebar)
+		})
 	}
 	if b.BuildSessionDeleteDialog != nil {
-		a.showOverlay(func() { b.BuildSessionDeleteDialog(win) }, func() bool {
+		a.showByCond(func() { b.BuildSessionDeleteDialog(win) }, func() bool {
+			_ = sb.WatchMenus()
 			return a.app.SessionList.ConfirmDelete != nil && win.OwnsSharedConfirm(a.app.SessionList.ConfirmDelete.WindowID)
-		}, kit.DomainOverlays, kit.DomainSidebar)
+		})
 	}
-	a.showOverlay(b.BuildGroupDialog, func() bool {
+	a.showByCond(b.BuildGroupDialog, func() bool {
+		_ = sb.WatchGroups()
 		return a.app.IsSessionGroupsEnabled() && a.app.SessionList.Groups.Dialog != nil
-	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.showOverlay(b.BuildGroupDeleteDialog, func() bool {
+	})
+	a.showByCond(b.BuildGroupDeleteDialog, func() bool {
+		_ = sb.WatchGroups()
 		return a.app.IsSessionGroupsEnabled() && a.app.SessionList.Groups.DeleteConfirm != nil
-	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.showOverlay(b.BuildProjectFoldersDialog, func() bool {
+	})
+	a.showByCond(b.BuildProjectFoldersDialog, func() bool {
+		_ = sb.WatchProjects()
 		return a.app.Workspace.ProjectFoldersModal != ""
-	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.showOverlay(b.BuildProjectRemoveDialog, func() bool {
+	})
+	a.showByCond(b.BuildProjectRemoveDialog, func() bool {
+		_ = sb.WatchProjects()
 		return a.app.Workspace.ProjectRemoveConfirm != nil
-	}, kit.DomainOverlays, kit.DomainSidebar)
-	a.showOverlay(b.BuildProjectCreateDialog, func() bool {
+	})
+	a.showByCond(b.BuildProjectCreateDialog, func() bool {
+		_ = sb.WatchProjects()
 		return a.app.Workspace.ProjectCreate != nil
-	}, kit.DomainOverlays, kit.DomainSidebar)
+	})
 	if b.BuildFullAccessConfirmDialog != nil {
 		a.showByCond(func() { b.BuildFullAccessConfirmDialog(win) }, func() bool {
 			return ovSig.BypassConfirm.Get() != nil
@@ -286,6 +301,7 @@ func (a *view) buildSessionWindowOverlays(win *state.WindowScope, ps *state.Pane
 	}
 	cp := ps.Pane
 	ovSig := win.OverlaySignals()
+	sb := a.app.SidebarSignals()
 	win.BindOverlaysDomainBridge()
 	host := a.host.orEmpty()
 	b := host.Builders
@@ -295,10 +311,11 @@ func (a *view) buildSessionWindowOverlays(win *state.WindowScope, ps *state.Pane
 	isAnchor := func() bool { return win.AnchorPaneID == cp.ID }
 
 	if b.BuildSessionMenu != nil {
-		a.showPopoverOverlay(func() { b.BuildSessionMenu(win) }, func() bool {
+		a.showPopoverByCond(func() { b.BuildSessionMenu(win) }, func() bool {
+			_ = sb.WatchMenus()
 			m := a.app.SessionList.Menu
 			return m != nil && m.BelowAnchor && (m.WindowID == win.WindowID || (m.WindowID == "" && isAnchor()))
-		}, kit.DomainOverlays, kit.DomainSidebar)
+		})
 	}
 	if b.BuildProjectPickerPopover != nil {
 		a.showPopoverOverlay(func() { b.BuildProjectPickerPopover(win) }, func() bool {
@@ -343,14 +360,16 @@ func (a *view) buildSessionWindowOverlays(win *state.WindowScope, ps *state.Pane
 		})
 	}
 	if b.BuildSessionRenameDialog != nil {
-		a.showOverlay(func() { b.BuildSessionRenameDialog(win) }, func() bool {
+		a.showByCond(func() { b.BuildSessionRenameDialog(win) }, func() bool {
+			_ = sb.WatchMenus()
 			return a.app.SessionList.Rename != nil && win.OwnsSharedConfirm(a.app.SessionList.Rename.WindowID)
-		}, kit.DomainOverlays, kit.DomainSidebar)
+		})
 	}
 	if b.BuildSessionDeleteDialog != nil {
-		a.showOverlay(func() { b.BuildSessionDeleteDialog(win) }, func() bool {
+		a.showByCond(func() { b.BuildSessionDeleteDialog(win) }, func() bool {
+			_ = sb.WatchMenus()
 			return a.app.SessionList.ConfirmDelete != nil && win.OwnsSharedConfirm(a.app.SessionList.ConfirmDelete.WindowID)
-		}, kit.DomainOverlays, kit.DomainSidebar)
+		})
 	}
 	a.buildImageLightboxFor(win, func(lb *state.ImageLightboxState) bool {
 		return lb != nil && len(lb.Images) > 0 && lb.PaneID == cp.ID

@@ -351,7 +351,7 @@ func TestQueueDequeueBumpsOpGenPreventsStaleRollbackResurrection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.Sessions = []session.Summary{sum}
+		a.ReplaceSessionList([]session.Summary{sum})
 		qHead, err := st.Enqueue(ctx, sum.ID, session.QueueItem{ID: "q-head-send", Text: "head-must-not-resurrect"})
 		if err != nil {
 			t.Fatal(err)
@@ -421,7 +421,7 @@ func TestQueueDequeueBumpsOpGenPreventsStaleRollbackResurrection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.Sessions = []session.Summary{sum}
+		a.ReplaceSessionList([]session.Summary{sum})
 		qHead, err := st.PushSteered(ctx, sum.ID, session.QueueItem{ID: "q-head-pump", Text: "pump-head-item", Steered: true})
 		if err != nil {
 			t.Fatal(err)

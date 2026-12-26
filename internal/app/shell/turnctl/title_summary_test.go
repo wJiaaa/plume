@@ -42,7 +42,7 @@ func TestLateAutoTitlePreservesNewerSessionFields(t *testing.T) {
 					t.Fatal(err)
 				}
 				a.Models = []state.ComposerModel{{Id: original.Model}, external}
-				a.Sessions = []session.Summary{original}
+				a.ReplaceSessionList([]session.Summary{original})
 				a.CurrentID = original.ID
 				a.EnsurePanes().Primary.SessionID = original.ID
 				view := &state.SessionView{Id: original.ID}
@@ -61,13 +61,17 @@ func TestLateAutoTitlePreservesNewerSessionFields(t *testing.T) {
 				if _, err := store.SetUnread(ctx, original.ID, true); err != nil {
 					t.Fatal(err)
 				}
-				a.Sessions[0].Pinned, a.Sessions[0].Unread = true, true
+				a.PatchSessionSummary(a.Sessions[0].ID, func(s *session.Summary) {
+					s.Pinned, s.Unread = true, true
+				})
 				if manual {
 					renamed, err := store.Rename(ctx, original.ID, "用户后来确定的标题")
 					if err != nil {
 						t.Fatal(err)
 					}
-					a.Sessions[0].Title, a.Sessions[0].TitleEdited = renamed.Title, renamed.TitleEdited
+					a.PatchSessionSummary(a.Sessions[0].ID, func(s *session.Summary) {
+						s.Title, s.TitleEdited = renamed.Title, renamed.TitleEdited
+					})
 				}
 				want, err := store.Get(ctx, original.ID)
 				if err != nil {
@@ -170,7 +174,7 @@ func TestInitialSessionTitleAppearsBeforeTurnCompletes(t *testing.T) {
 		close(releaseTurn)
 		t.Fatal("首条消息推导的初始标题不应置位 TitleEdited")
 	}
-	if a.Signals.Signal(kit.DomainSidebar).Peek() == 0 || a.Signals.Signal(kit.DomainChat).Peek() == 0 {
+	if a.SidebarSignals().PeekSessions() == 0 || a.Signals.Signal(kit.DomainChat).Peek() == 0 {
 		close(releaseTurn)
 		t.Fatal("初始标题同步后应通知侧栏与对话顶栏信号")
 	}
@@ -224,7 +228,7 @@ func TestInitialSessionTitleInExistingEmptySessionAndSmartUpgrade(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.Sessions = []session.Summary{emptySess}
+	a.ReplaceSessionList([]session.Summary{emptySess})
 	a.CurrentID = emptySess.ID
 	a.EnsurePanes().Primary.SessionID = emptySess.ID
 	view := &state.SessionView{Id: emptySess.ID}

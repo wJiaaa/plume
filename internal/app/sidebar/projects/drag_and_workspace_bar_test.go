@@ -26,19 +26,37 @@ func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	now := time.Now()
-	overlayNotifies := 0
+	type dragSignalSnap struct {
+		drag     uint64
+		menus    uint64
+		projects uint64
+		groups   uint64
+		sessions uint64
+		overlay  uint64
+	}
+	sb := a.SidebarSignals()
+	signalNotifies := 0
 
 	tester := ui.NewTester(func() {
-		firstOv := true
-		ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainOverlays) }, func(_, _ uint64) {
-			if firstOv {
-				firstOv = false
+		firstSig := true
+		ui.Watch(func() dragSignalSnap {
+			return dragSignalSnap{
+				drag:     sb.WatchDrag(),
+				menus:    sb.WatchMenus(),
+				projects: sb.WatchProjects(),
+				groups:   sb.WatchGroups(),
+				sessions: sb.WatchSessions(),
+				overlay:  a.WatchOverlayVersion(),
+			}
+		}, func(_, _ dragSignalSnap) {
+			if firstSig {
+				firstSig = false
 				return
 			}
-			overlayNotifies++
+			signalNotifies++
 		})
 		ui.DynamicOn(func() int {
-			_ = a.Signals.Watch(kit.DomainSidebar)
+			_ = sb.WatchProjects()
 			return len(a.Projects)
 		}, func(_ int) {
 			ui.Column().Style(s.Width(240)).Children(func() {
@@ -74,9 +92,12 @@ func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 	if !a.SessionList.ProjDrag.Started || a.SessionList.ProjDrag.DragY == nil {
 		t.Fatalf("项目拖拽越过阈值应启动并初始化 DragY：%+v", a.SessionList.ProjDrag)
 	}
-	notifiesAfterStart := overlayNotifies
+	if signalNotifies == 0 {
+		t.Fatal("启动拖拽必须触发真实侧栏信号通知（禁止永零假绿）")
+	}
+	notifiesAfterStart := signalNotifies
 
-	// 同槽位内多次逐像素移动：DragY 实时更新，但 DomainOverlays 不得每像素广播。
+	// 同槽位内多次逐像素移动：DragY 实时更新，但侧栏/浮层信号不得每像素广播。
 	for _, dy := range []float32{8, 10, 12} {
 		y := startPt.Y + dy
 		tester.MoveTo(ui.Point{X: startPt.X, Y: y})
@@ -85,8 +106,8 @@ func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 			t.Fatalf("ProjDrag.DragY 未跟手更新：want=%.1f got=%.1f", y, got)
 		}
 	}
-	if overlayNotifies != notifiesAfterStart {
-		t.Fatalf("同槽像素移动不得广播 DomainOverlays：before=%d after=%d", notifiesAfterStart, overlayNotifies)
+	if signalNotifies != notifiesAfterStart {
+		t.Fatalf("同槽像素移动不得广播侧栏/浮层信号：before=%d after=%d", notifiesAfterStart, signalNotifies)
 	}
 
 	// 拖过第二项中线并松手，依托 ProjEls.Bounds() 完成项目重排。

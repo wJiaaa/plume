@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/storage/sqlitedb"
@@ -120,7 +119,9 @@ func TestProjectMoveConsecutiveInterleavedRejectionAndFailure(t *testing.T) {
 		}
 
 		syncsBeforeCallbacks := workspaceSyncs
-		sbBeforeFirst := a.Signals.Signal(kit.DomainSidebar).Peek()
+		sb := a.SidebarSignals()
+		sessBeforeFirst := sb.PeekSessions()
+		projBeforeFirst := sb.ProjectsRev.Peek()
 		close(barrier1)
 		<-move1Done
 		// 投递栅栏哨兵确保 gen=1 回包已完成派发与消费（跳过 onWorkspaceChanged 附带的 Git/配置异步刷新）。
@@ -131,9 +132,9 @@ func TestProjectMoveConsecutiveInterleavedRejectionAndFailure(t *testing.T) {
 		if cur, _ := a.FindSession(created.ID); cur.ProjectID != "p3" || cur.CWD != dir3 {
 			t.Fatalf("过期移动回包覆写了最新目标：got=%+v", cur)
 		}
-		if workspaceSyncs != syncsBeforeCallbacks || a.Signals.Signal(kit.DomainSidebar).Peek() != sbBeforeFirst {
-			t.Fatalf("过期移动回包不应触发工作区或侧栏刷新：syncs=%d/%d sb=%d/%d",
-				workspaceSyncs, syncsBeforeCallbacks, a.Signals.Signal(kit.DomainSidebar).Peek(), sbBeforeFirst)
+		if workspaceSyncs != syncsBeforeCallbacks || sb.PeekSessions() != sessBeforeFirst || sb.ProjectsRev.Peek() != projBeforeFirst {
+			t.Fatalf("过期移动回包不应触发工作区或侧栏刷新：syncs=%d/%d sess=%d/%d proj=%d/%d",
+				workspaceSyncs, syncsBeforeCallbacks, sb.PeekSessions(), sessBeforeFirst, sb.ProjectsRev.Peek(), projBeforeFirst)
 		}
 
 		// 放行第二次移动（gen=2）：仅合入 ProjectID/CWD，完整保留并发修改的 Pinned/Title/Model。

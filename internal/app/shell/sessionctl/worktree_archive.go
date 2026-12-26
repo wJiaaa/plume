@@ -34,6 +34,13 @@ func reportWorktreeErr(op, id string, err error) {
 	log.Printf("%s %s warning: %v", op, id, err)
 }
 
+func notifyWorktreeUI(app *state.App) {
+	sb := app.SidebarSignals()
+	sb.BumpSessions()
+	sb.BumpProjects()
+	app.Signals.Notify(kit.DomainComposer)
+}
+
 func (s *Controller) spawnWorktreeOp(timeout time.Duration, fn func(ctx context.Context, rt *state.Runtime)) {
 	if s == nil || s.App == nil || s.App.RT == nil {
 		return
@@ -66,7 +73,7 @@ func (s *Controller) InitWorktree(dataDir string) *wt.Coordinator {
 			if changed {
 				rt.Dispatch(func() {
 					app.PluginsSignals().BumpLightSlots()
-					app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
+					notifyWorktreeUI(app)
 				})
 			}
 		})
@@ -200,7 +207,7 @@ func (s *Controller) WorktreeOps(store *session.Store) worktree.WorktreeOps {
 						s.OnWorktreeCWDChanged(sid, "", app.SessionCWD(sid))
 					}
 					app.PluginsSignals().BumpLightSlots()
-					app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
+					notifyWorktreeUI(app)
 				})
 			}
 		},
@@ -274,7 +281,7 @@ func (s *Controller) ProbeWorktreeAsync(op, sid string) {
 		_, _, err := coord.ProbeAndCache(ctx, sid)
 		reportWorktreeErr(op, sid, err)
 		rt.Dispatch(func() {
-			app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
+			notifyWorktreeUI(app)
 		})
 	})
 }
@@ -351,7 +358,7 @@ func (s *Controller) OnWorktreeSessionDeleted(sid string) {
 				if s.worktreeSessionTail[sid] == done {
 					delete(s.worktreeSessionTail, sid)
 				}
-				app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
+				notifyWorktreeUI(app)
 			})
 			return
 		}
@@ -473,7 +480,7 @@ func (s *Controller) HandleWorktreeArchive(sid, projectID, cwd string, archived 
 				if s.worktreeArchiveGen[sid] != gen {
 					return
 				}
-				app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
+				notifyWorktreeUI(app)
 			})
 		})
 		return
@@ -567,7 +574,7 @@ func (s *Controller) HandleWorktreeArchive(sid, projectID, cwd string, archived 
 			if newCWD != "" {
 				s.OnWorktreeCWDChanged(sid, targetProj, newCWD)
 			}
-			app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
+			notifyWorktreeUI(app)
 		})
 	})
 }

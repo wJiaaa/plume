@@ -74,12 +74,10 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 	_ = seedTestSession(t, h, "普通自由聊天记录", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hello"}}, Timestamp: now - 120_000},
 	})
-	for i := range h.app.Sessions {
-		if h.app.Sessions[i].ID == sessPlume.ID {
-			h.app.Sessions[i].ProjectID = projPlume.ID
-			h.app.Sessions[i].CWD = projPlume.Path
-		}
-	}
+	h.app.PatchSessionSummary(sessPlume.ID, func(s *session.Summary) {
+		s.ProjectID = projPlume.ID
+		s.CWD = projPlume.Path
+	})
 	h.app.sessions.OpenSession("")
 	h.settle()
 
@@ -243,7 +241,7 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 		UpdatedAt:    now,
 	}
 	h.app.Projects = append(h.app.Projects, longProj)
-	h.app.Sessions = append(h.app.Sessions, longSess)
+	h.app.ReplaceSessionList(append(h.app.Sessions, longSess))
 	h.app.Views[longSess.ID] = &state.SessionView{Id: longSess.ID}
 	h.app.sessions.OpenSession(longSess.ID)
 	h.tester.Resize(460, 760)

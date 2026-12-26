@@ -143,7 +143,8 @@ func (h *Host) surfaceAwaitingLetter(rec delivery.LetterReceipt) {
 		h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, pa)
 		h.app.SyncHumanWaitMetrics(toSID, time.Now())
 		h.app.NotifyApprovalDesktop(toSID, entry.approvalID, locales.NotifyDesktopApprovalTitle(), title)
-		h.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat, kit.DomainSidebar)
+		h.app.SidebarSignals().BumpSessions()
+		h.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 	})
 
 	lifeCtx := cmp.Or(rt.LifeCtx, context.Background())
@@ -204,7 +205,8 @@ func (h *Host) dismissResolvedPeerCard(letterID string) {
 			if removedSID != "" {
 				h.app.SyncHumanWaitMetrics(removedSID, time.Now())
 			}
-			h.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat, kit.DomainSidebar)
+			h.app.SidebarSignals().BumpSessions()
+			h.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 		}
 	})
 }

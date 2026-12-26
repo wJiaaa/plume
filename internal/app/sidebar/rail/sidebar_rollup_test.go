@@ -145,7 +145,7 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 
 	// 展开「聊天」分组，推进折叠展开动效并验证嵌套顶层 SpawnedFrom 会话可见且点击父会话正常跳转。
 	a.Prefs.SetCollapsedSections(nil)
-	a.Signals.Notify(kit.DomainSidebar)
+	a.SidebarSignals().BumpSessions()
 	tester.Frame()
 	tester.Advance(400 * time.Millisecond)
 	tester.Frame()
@@ -237,7 +237,7 @@ func TestSidebarExitsBreathingAndShowsDoneWhenTurnFinishesWithLingeringBgJob(t *
 	a.Views["s-visible-done"].Cancel = nil
 	a.Views["s-bg-done"].Cancel = nil
 	sidebarsess.SetSessionActivity(a, "s-bg-done", state.ActivityDone)
-	a.Signals.Notify(kit.DomainSidebar)
+	a.SidebarSignals().BumpSessions()
 	tester.Frame()
 	tester.Frame()
 

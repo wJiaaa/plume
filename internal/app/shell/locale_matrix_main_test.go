@@ -221,11 +221,14 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 		projDir := t.TempDir()
 		proj := project.Project{ID: "proj-t4", Name: "AlphaProj", Path: projDir}
 		h.app.Projects = []project.Project{proj}
-		h.app.Sessions = []session.Summary{{ID: "s-p1", Title: "Project Chat", ProjectID: proj.ID, UpdatedAt: time.Now().UnixMilli()}}
+		h.app.ReplaceSessionList([]session.Summary{{ID: "s-p1", Title: "Project Chat", ProjectID: proj.ID, UpdatedAt: time.Now().UnixMilli()}})
 		h.app.Workspace.ProjectMenu = &state.ProjectMenuState{
 			ProjectID: proj.ID, FromPoint: true, Point: ui.Point{X: 160, Y: 180},
 		}
-		h.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+		sb := h.app.SidebarSignals()
+		sb.BumpProjects()
+		sb.BumpMenus()
+		h.app.Signals.Notify(kit.DomainOverlays)
 		h.settle()
 
 		rootBefore := h.viewRuns
@@ -259,7 +262,7 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 
 	t.Run("会话删除确认含工作树与临时工作区往返与Escape", func(t *testing.T) {
 		h := newT4Harness(t)
-		h.app.Sessions = []session.Summary{{ID: "s-del", Title: "Delete Probe", UpdatedAt: time.Now().UnixMilli()}}
+		h.app.ReplaceSessionList([]session.Summary{{ID: "s-del", Title: "Delete Probe", UpdatedAt: time.Now().UnixMilli()}})
 		h.app.SessionList.ConfirmDelete = &state.SessionDeleteState{
 			SessionID:              "s-del",
 			Title:                  "Delete Probe",
@@ -272,7 +275,8 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 			ChatWorkspaceFileCount: 3,
 			DeleteChatWorkspace:    true,
 		}
-		h.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+		h.app.SidebarSignals().BumpMenus()
+		h.app.Signals.Notify(kit.DomainOverlays)
 		h.settle()
 
 		rootBefore := h.viewRuns

@@ -24,7 +24,9 @@ func (v *view) triggerNewChatAction() bool {
 	mainWin.CloseTransientPopovers()
 	v.app.AgentRuntime.LeaveExtensions()
 	v.app.LeavePluginRailPage()
-	v.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat, kit.DomainSidebar)
+	v.app.SyncStageNav()
+	v.app.SidebarSignals().BumpShortcuts()
+	v.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 	if host.OpenLooseNewChat != nil {
 		host.OpenLooseNewChat()
 	} else if host.OpenSession != nil {
@@ -162,7 +164,9 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 								host.TogglePanelKindShortcut(state.PanelTerminal)
 							}
 							a.PanelSignals().BumpFrame()
-							a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+							a.SyncStageNav()
+							a.SidebarSignals().BumpShortcuts()
+							a.Signals.Notify(kit.DomainOverlays)
 							showMain()
 						})
 					},
@@ -183,7 +187,9 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 								host.TogglePanelKindShortcut(state.PanelFiles)
 							}
 							a.PanelSignals().BumpFrame()
-							a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+							a.SyncStageNav()
+							a.SidebarSignals().BumpShortcuts()
+							a.Signals.Notify(kit.DomainOverlays)
 							showMain()
 						})
 					},
@@ -204,7 +210,9 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 								host.TogglePanelKindShortcut(state.PanelGit)
 							}
 							a.PanelSignals().BumpFrame()
-							a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+							a.SyncStageNav()
+							a.SidebarSignals().BumpShortcuts()
+							a.Signals.Notify(kit.DomainOverlays)
 							showMain()
 						})
 					},

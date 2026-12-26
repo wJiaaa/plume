@@ -29,6 +29,7 @@ func (a *view) buildNotifyMenu(win *state.WindowScope) {
 	r := theme.Reader()
 	overlay.PopoverHost(func() bool {
 		a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchMenus()
 		return win.NotifyOpen
 	}, func() {
 		c := ui.Current()
@@ -39,7 +40,8 @@ func (a *view) buildNotifyMenu(win *state.WindowScope) {
 		}
 		snapMemo := ui.NewMemoFunc(func() notifySnap {
 			a.app.Signals.Watch(kit.DomainOverlays)
-			a.app.Signals.Watch(kit.DomainSidebar)
+			_ = a.app.SidebarSignals().WatchSessions()
+			_ = a.app.WatchStageNav()
 			a.app.Signals.Watch(kit.DomainChat)
 			entries := a.notificationEntries(locales.In(c.Locale()))
 			keys := make([]string, len(entries))
@@ -66,6 +68,7 @@ func (a *view) buildNotifyMenu(win *state.WindowScope) {
 			OnClose: func() {
 				win.NotifyOpen = false
 				win.NotifyClosedAt = c.Now()
+				a.app.SidebarSignals().BumpMenus()
 				a.app.Signals.Notify(kit.DomainOverlays)
 			},
 		}
@@ -111,6 +114,7 @@ func (a *view) buildNotifyMenu(win *state.WindowScope) {
 							snap := snapMemo.Peek()
 							idx, ok := snap.byKey[rowKey]
 							win.NotifyOpen = false
+							a.app.SidebarSignals().BumpMenus()
 							a.app.Signals.Notify(kit.DomainOverlays)
 							if !ok || idx >= len(snap.entries) {
 								return

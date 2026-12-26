@@ -193,7 +193,7 @@ func TestSwitchToExistingSessionDoesNotStealFocusAndAttachmentOpensPreview(t *te
 		Role:    llm.RoleUser,
 		Content: []llm.Content{{Type: "text", Text: "历史会话二"}},
 	})
-	h.app.Sessions = []session.Summary{s1, s2}
+	h.app.ReplaceSessionList([]session.Summary{s1, s2})
 
 	// 焦点不在输入框时切到已有会话，不应设置 pendingFocus（不抢焦点）。
 	h.app.ActivePaneScope().ComposerFocusedLast = false

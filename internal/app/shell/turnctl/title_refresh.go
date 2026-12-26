@@ -270,7 +270,8 @@ func (t *Controller) commitTitleOfferOnUI(
 			}
 			target.TitleRefresh = updated.TitleRefresh.Clone()
 		}) {
-			a.Signals.Notify(kit.DomainSidebar, kit.DomainChat)
+			a.SidebarSignals().BumpSessions()
+			a.Signals.Notify(kit.DomainChat)
 		}
 	})
 	if !accepted {

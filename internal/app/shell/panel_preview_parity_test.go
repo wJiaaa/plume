@@ -108,7 +108,7 @@ func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 	writeCenterBoxTransparentPNG(t, iconPath, 32, 32)
 
 	h.app.Projects = []project.Project{{ID: "p-img", Name: "demo", Path: root}}
-	h.app.Sessions = []session.Summary{{ID: "s-img", ProjectID: "p-img", CWD: root, Title: "img-test"}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s-img", ProjectID: "p-img", CWD: root, Title: "img-test"}})
 	h.app.CurrentID = "s-img"
 
 	// 1. 深色主题打开 1600x900 透明图，验证顶栏面包屑、访达按钮、底栏控制条与真像素棋盘格。
@@ -327,7 +327,7 @@ func TestPreviewHeaderDropdownFileTreePopoverAndShortWindow(t *testing.T) {
 	}
 
 	h.app.Projects = []project.Project{{ID: "p-tree", Name: "demo", Path: root}}
-	h.app.Sessions = []session.Summary{{ID: "s-tree", ProjectID: "p-tree", CWD: root, Title: "tree-test"}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s-tree", ProjectID: "p-tree", CWD: root, Title: "tree-test"}})
 	h.app.CurrentID = "s-tree"
 	h.notifyAll()
 
@@ -439,7 +439,7 @@ func TestPreviewCodeRevealLineHighlightFadeAndReduceMotion(t *testing.T) {
 	}
 
 	h.app.Projects = []project.Project{{ID: "p-rev", Name: "demo", Path: root}}
-	h.app.Sessions = []session.Summary{{ID: "s-rev", ProjectID: "p-rev", CWD: root, Title: "rev-test"}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s-rev", ProjectID: "p-rev", CWD: root, Title: "rev-test"}})
 	h.app.CurrentID = "s-rev"
 	h.notifyAll()
 
@@ -538,7 +538,7 @@ func TestPreviewZeroFDAutoRefreshOnDiskChange(t *testing.T) {
 	missingPath := filepath.Join(root, "later.txt")
 
 	h.app.Projects = []project.Project{{ID: "p-ref", Name: "demo", Path: root}}
-	h.app.Sessions = []session.Summary{{ID: "s-ref", ProjectID: "p-ref", CWD: root, Title: "ref-test"}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s-ref", ProjectID: "p-ref", CWD: root, Title: "ref-test"}})
 	h.app.CurrentID = "s-ref"
 	h.notifyAll()
 

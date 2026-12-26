@@ -261,16 +261,14 @@ func ApplyAutoTitle(a *state.App, updated session.Summary) {
 	if !ok || cur.TitleEdited {
 		return
 	}
-	if a.PatchSessionSummary(updated.ID, func(target *session.Summary) {
+	a.PatchSessionSummary(updated.ID, func(target *session.Summary) {
 		if !target.TitleEdited {
 			target.Title = updated.Title
 			if target.TitleRefresh != nil {
 				target.TitleRefresh.PendingOffer = nil
 			}
 		}
-	}) {
-		a.Signals.Notify(kit.DomainSidebar)
-	}
+	})
 }
 
 // ApplyInitialTitle 仅在会话未被手动改名且当前标题仍为空时应用首条用户消息推导的初始标题，
@@ -295,7 +293,7 @@ func ApplyInitialTitle(a *state.App, sessionID, title string) bool {
 	}) {
 		return false
 	}
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainChat)
+	a.Signals.Notify(kit.DomainChat)
 	return true
 }
 
@@ -485,7 +483,7 @@ func BuildSidebarGroupStickyHeader(a *state.App, h *Host, keyPrefix string, grp 
 	v := newView(a, h)
 	secKey := state.GroupKeyPrefix + grp.ID
 	open := func() bool {
-		_ = v.app.Signals.Watch(kit.DomainSidebar)
+		_ = v.app.SidebarSignals().WatchGroups()
 		return !v.isSectionCollapsed(secKey)
 	}
 	v.buildGroupHeaderShell(keyPrefix+"sticky-grp-"+grp.ID, secKey, -1, grp, sessions, open, false, onToggle)

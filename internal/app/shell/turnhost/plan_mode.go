@@ -281,7 +281,8 @@ func startPlanHandoff(a *state.App, h *Host, startTurn sessionops.StartTurnFn, s
 	// 先校验并受理发轮，确认启动后再切换主窗，避免拒启前提前改写来源窗格、草稿、历史与面板作用域或误发 session.opened。
 	if !startTurn(view, prompt, nil, false, model) {
 		rollbackUI(true)
-		notifyDomains(a, kit.DomainSidebar, kit.DomainChat, kit.DomainComposer)
+		a.SidebarSignals().BumpSessions()
+		notifyDomains(a, kit.DomainChat, kit.DomainComposer)
 		return fmt.Errorf("plan handoff start turn rejected")
 	}
 	if inheritedChoice != "" {
@@ -304,7 +305,8 @@ func startPlanHandoff(a *state.App, h *Host, startTurn sessionops.StartTurnFn, s
 		a.CommitActiveSession(created.ID)
 		a.SyncStageNav()
 	}
-	notifyDomains(a, kit.DomainSidebar, kit.DomainChat, kit.DomainComposer)
+	a.SidebarSignals().BumpSessions()
+	notifyDomains(a, kit.DomainChat, kit.DomainComposer)
 	deskwin.NotifyPopoutWindows(a)
 	return nil
 }

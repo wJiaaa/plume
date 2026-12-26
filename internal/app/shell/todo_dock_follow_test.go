@@ -36,7 +36,7 @@ func TestDockedTodoLiveProgressAndTranscriptInsertStaysAtEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess.Title = "随机生成待办清单测试"
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 
 	t0 := time.Now().Add(-90 * time.Second)
 	d1, _ := json.Marshal(workflow.TodoDetails{Todos: []workflow.TodoItem{

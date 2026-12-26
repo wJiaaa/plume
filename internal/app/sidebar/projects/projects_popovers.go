@@ -106,19 +106,24 @@ func (a *view) buildProjectPickerPopover(win *state.WindowScope) {
 			},
 			Body: func(_ ui.Element) {
 				type pickerBodyKey struct {
-					sidebarVer uint64
-					curID      string
-					needle     string
+					projectsVer uint64
+					sessionsVer uint64
+					curID       string
+					needle      string
 				}
 				ui.DynamicOn(func() pickerBodyKey {
-					sv := a.app.Signals.Watch(kit.DomainSidebar)
+					sb := a.app.SidebarSignals()
+					pv := sb.WatchProjects()
+					sv := sb.WatchSessions()
 					curID := ""
 					if curProj := a.app.ProjectForSession(win.AnchorSessionID()); curProj != nil {
 						curID = curProj.ID
 					}
 					return pickerBodyKey{
-						sidebarVer: sv, curID: curID,
-						needle: strings.ToLower(strings.TrimSpace(querySig.Get())),
+						projectsVer: pv,
+						sessionsVer: sv,
+						curID:       curID,
+						needle:      strings.ToLower(strings.TrimSpace(querySig.Get())),
 					}
 				}, func(k pickerBodyKey) {
 					listed := filterProjects(a.app.Projects, k.needle)
@@ -158,7 +163,9 @@ func (a *view) buildProjectPickerPopover(win *state.WindowScope) {
 						a.addProjectFromDialog()
 					})
 					ui.Show(func() bool {
-						_ = a.app.Signals.Watch(kit.DomainSidebar)
+						sb := a.app.SidebarSignals()
+						_ = sb.WatchProjects()
+						_ = sb.WatchSessions()
 						return a.app.ProjectForSession(win.AnchorSessionID()) != nil
 					}, func() {
 						sidebarsess.SessionMenuItem("ppick-none", icons.Close, locales.WorkspaceNoProject, false, func() {
@@ -179,7 +186,9 @@ func (a *view) buildBranchMenuPopover(win *state.WindowScope) {
 	r := theme.Reader()
 	ui.Show(func() bool {
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		sb := a.app.SidebarSignals()
+		_ = sb.WatchProjects()
+		_ = sb.WatchSessions()
 		if !a.app.Workspace.BranchMenuOpen {
 			return false
 		}
@@ -340,8 +349,7 @@ func (a *view) buildBranchMenuPopover(win *state.WindowScope) {
 // buildProjectMenu 画侧栏项目行的操作菜单。
 func (a *view) buildProjectMenu() {
 	ui.DynamicOn(func() *state.ProjectMenuState {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchMenus()
 		return a.app.Workspace.ProjectMenu
 	}, func(menu *state.ProjectMenuState) {
 		if menu == nil {
@@ -355,7 +363,7 @@ func (a *view) buildProjectMenu() {
 		projCopy := *proj
 		closeMenu := func() {
 			a.app.Workspace.ProjectMenu = nil
-			a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+			a.app.SidebarSignals().BumpMenus()
 		}
 		spec := overlay.PopoverSpec{
 			Key:       "project-menu-" + projCopy.ID,
@@ -398,7 +406,9 @@ func (a *view) buildProjectMenu() {
 				a.app.Workspace.ProjectMenu = nil
 				a.app.Workspace.ProjectFoldersModal = projCopy.ID
 				a.app.Workspace.ProjectEditName = projCopy.Name
-				a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+				sb := a.app.SidebarSignals()
+				sb.BumpMenus()
+				sb.BumpProjects()
 			})
 			sidebarsess.SessionMenuItem("pmenu-reveal", icons.ExternalLink, locales.SettingsRevealInFinder, false, func() {
 				closeMenu()
@@ -422,7 +432,9 @@ func (a *view) buildProjectMenu() {
 			sidebarsess.SessionMenuItem("pmenu-remove", icons.Trash2, locales.ProjectMenuRemove, true, func() {
 				a.app.Workspace.ProjectMenu = nil
 				a.app.Workspace.ProjectRemoveConfirm = &state.ProjectRemoveState{ProjectID: projCopy.ID, Name: projCopy.Name, Path: projCopy.Path}
-				a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+				sb := a.app.SidebarSignals()
+				sb.BumpMenus()
+				sb.BumpProjects()
 			})
 		}
 		overlay.Popover(spec)

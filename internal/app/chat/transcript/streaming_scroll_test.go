@@ -45,7 +45,7 @@ func setupStreamingScrollTranscript(t *testing.T, id string) (*state.App, *state
 	a := newWiringTestApp()
 	a.Prefs.SetReduceMotion("off")
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "流式滚动回归", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "流式滚动回归", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
@@ -357,7 +357,7 @@ func TestStreamingReplySingleMotionAboveFloatingComposer(t *testing.T) {
 	a := newWiringTestApp()
 	a.Prefs.SetReduceMotion("off")
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "悬浮输入区上方流式展开", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "悬浮输入区上方流式展开", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)

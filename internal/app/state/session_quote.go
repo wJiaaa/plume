@@ -470,7 +470,8 @@ func (a *App) SelectDraftProject(projectID string) {
 	active.BumpSessionEpoch()
 	a.RestorePaneDraft(active)
 	a.ResetDraftModelSelection()
-	a.Signals.Notify(kit.DomainComposer, kit.DomainSidebar, kit.DomainChat)
+	a.SidebarSignals().BumpSessions()
+	a.Signals.Notify(kit.DomainComposer, kit.DomainChat)
 }
 
 // DraftTarget 固定草稿所属的会话或项目空白页，异步回调不再依赖当前选择。
@@ -602,7 +603,8 @@ func (a *App) UpdateSessionDraft(sessionID string, draft SessionDraft) {
 		composer.Quotes = slices.Clone(draft.Quotes)
 	}
 	a.SessionWindows[sessionID].SyncDraft(draft)
-	a.Signals.Notify(kit.DomainComposer, kit.DomainSidebar)
+	a.SidebarSignals().BumpSessions()
+	a.Signals.Notify(kit.DomainComposer)
 }
 
 // VisitDraftMediaPaths 在主线程收集所有草稿持有的媒体，避免后台回收仍在编辑的原图。

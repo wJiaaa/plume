@@ -167,7 +167,8 @@ func TestWorktreeLifecyclePermissionDiffCommentsAndPluginDisabled(t *testing.T) 
 
 	// 1. 开启项目工作树勾选并发送首条消息：自动建树 + 重算权限拦截写操作生成审批单。
 	h.app.worktreeCoord.SetPickForProject(proj.ID, true)
-	h.app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
+	h.app.SidebarSignals().BumpProjects()
+	h.app.Signals.Notify(kit.DomainComposer)
 	h.settle()
 
 	h.sendByEnter("首轮工作树权限重算验证")
@@ -255,6 +256,8 @@ func TestWorktreeLifecyclePermissionDiffCommentsAndPluginDisabled(t *testing.T) 
 		t.Fatalf("启用态删会话确认框应包含脏工作树文件告警，实际=%+v", h.app.SessionList.ConfirmDelete)
 	}
 	h.app.SessionList.ConfirmDelete = nil
+	h.app.SidebarSignals().BumpMenus()
+	h.app.Signals.Notify(kit.DomainOverlays)
 
 	// 热停用 plume.worktree：验证删会话告警仍由宿主 Coordinator 兜底触发，且既有工作树会话可继续正常聊天。
 	if err := h.app.actions.SetPluginEnabled(vcsworktree.PluginID, false); err != nil {
@@ -275,6 +278,7 @@ func TestWorktreeLifecyclePermissionDiffCommentsAndPluginDisabled(t *testing.T) 
 		t.Fatalf("删除确认弹窗 UI 应渲染未提交文件名 dirty_plan09.txt，texts=%q", h.tester.Texts())
 	}
 	h.app.SessionList.ConfirmDelete = nil
+	h.app.SidebarSignals().BumpMenus()
 	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 
@@ -365,16 +369,16 @@ func TestWorktreeResizeZeroGitTraversalAndZeroDiskIO(t *testing.T) {
 	if err != nil || !wsRes.Created {
 		t.Fatalf("准备缩放测试工作树失败: res=%+v err=%v", wsRes, err)
 	}
-	h.app.Sessions = []session.Summary{{ID: activeSID, ProjectID: proj.ID, CWD: wsRes.CWD, Title: "缩放测试工作树会话", UpdatedAt: time.Now().UnixMilli()}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: activeSID, ProjectID: proj.ID, CWD: wsRes.CWD, Title: "缩放测试工作树会话", UpdatedAt: time.Now().UnixMilli()}})
 	for i := range 50 {
 		sid := fmt.Sprintf("wt-resize-cached-%02d", i)
 		h.app.worktreeCoord.SetRecordSnapshot(sid, wt.SessionRecord{
 			Project: proj.ID, Root: filepath.Join(wsRes.Record.Root, sid), CWD: filepath.Join(wsRes.Record.Root, sid),
 			Branch: fmt.Sprintf("plume/session-%08d", i), Base: "main",
 		}, &wt.ProbeStatus{Exists: true})
-		h.app.Sessions = append(h.app.Sessions, session.Summary{
+		h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{
 			ID: sid, ProjectID: proj.ID, CWD: filepath.Join(wsRes.Record.Root, sid), Title: fmt.Sprintf("工作树会话 %d", i), UpdatedAt: time.Now().UnixMilli(),
-		})
+		}))
 	}
 	h.app.CurrentID = activeSID
 	h.app.SetSidebarOpen(true)
@@ -415,7 +419,7 @@ func TestWorktreeResizeZeroGitTraversalAndZeroDiskIO(t *testing.T) {
 		h.app.Prefs.SetPanelWidth(state.NormalizePanelWidth(float32(340 + (step%6)*40)))
 		h.tester.Resize(winW, winH)
 		h.syncLayoutSignals()
-		h.app.Signals.Notify(kit.DomainSidebar)
+		h.app.SidebarSignals().BumpSessions()
 		drainUpdates()
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()

@@ -204,7 +204,8 @@ func UninstalledMarketCmdKEntries(s *state.App, th *Host, m locales.Messages) []
 				marketops.LoadReadmeAsync(s, entry, func() { syncExtensionsHub(s) })
 				syncExtensionsHub(s)
 				s.SyncStageNav()
-				s.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+				s.SidebarSignals().BumpShortcuts()
+				s.Signals.Notify(kit.DomainOverlays)
 			},
 		})
 	}

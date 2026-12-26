@@ -44,7 +44,8 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 				// 「后台任务」面板跟着面板框架信号刷新：后台任务起停、晋升常驻都要让它（含群面板的汇总）跟上。
 				s.BumpBgJobsAndWakeupsRev()
 				s.PanelSignals().BumpFrame()
-				notifyDomains(s, kit.DomainChat, kit.DomainSidebar)
+				s.SidebarSignals().BumpSessions()
+				notifyDomains(s, kit.DomainChat)
 			})
 		}
 	}

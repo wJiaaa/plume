@@ -184,7 +184,8 @@ func (s *Controller) finishAsyncImageAttachment(cp *state.ChatPane, target state
 	if res.Err != nil {
 		a.PushToast(ui.Toast{Title: res.Err.Error(), Type: "error"})
 	}
-	a.Signals.Notify(kit.DomainComposer, kit.DomainSidebar)
+	a.SidebarSignals().BumpSessions()
+	a.Signals.Notify(kit.DomainComposer)
 	if notifyWindows {
 		deskwin.NotifyPopoutWindows(a)
 	}

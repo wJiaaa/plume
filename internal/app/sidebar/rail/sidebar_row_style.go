@@ -479,7 +479,10 @@ func (a *view) isSessionHighlighted(sid string) bool {
 }
 
 func (a *view) buildProjectSortAction(keyPrefix string) {
-	sortOpen := func() bool { return a.app.SessionList.ProjectSortMenuOpen }
+	sortOpen := func() bool {
+		_ = a.app.SidebarSignals().WatchMenus()
+		return a.app.SessionList.ProjectSortMenuOpen
+	}
 	sortBtn := action.IconButton(action.IconSpec{
 		Key:         keyPrefix + "sec-projects-sort",
 		Icon:        icons.ListFilter,
@@ -495,13 +498,13 @@ func (a *view) buildProjectSortAction(keyPrefix string) {
 			next := !a.app.SessionList.ProjectSortMenuOpen
 			a.app.MainWindow().CloseTransientPopovers()
 			a.app.SessionList.ProjectSortMenuOpen = next
-			a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+			a.app.SidebarSignals().BumpMenus()
 		},
 	})
 	if prev := a.app.SessionList.ProjectSortBtnHandle; prev != sortBtn {
 		a.app.SessionList.ProjectSortBtnHandle = sortBtn
 		if a.app.SessionList.ProjectSortMenuOpen {
-			ui.Current().Post(func() { a.app.Signals.Notify(kit.DomainOverlays) })
+			ui.Current().Post(a.app.SidebarSignals().BumpMenus)
 		}
 	}
 }

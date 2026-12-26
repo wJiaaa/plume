@@ -380,7 +380,8 @@ func ExecuteRevertWithFiles(
 				}
 				sessionops.RestoreSessionDraft(a, sid, restoredDraft, restoredAtts, true)
 			}
-			notifyDomains(a, kit.DomainOverlays, kit.DomainChat, kit.DomainSidebar)
+			a.SidebarSignals().BumpSessions()
+			notifyDomains(a, kit.DomainOverlays, kit.DomainChat)
 			deskwin.NotifyPopoutWindows(a)
 		}
 		if async {

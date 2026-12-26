@@ -42,7 +42,7 @@ func (a *view) expandGroupSessions(groupID string) {
 		a.app.SessionList.ShownByProject = map[string]int{}
 	}
 	a.app.SessionList.ShownByProject[state.GroupKeyPrefix+groupID] = a.groupShownCount(groupID) + sidebarGroupSessionPage
-	a.app.Signals.Notify(kit.DomainSidebar)
+	a.app.SidebarSignals().BumpGroups()
 }
 
 func (a *view) collapseGroupSessions(groupID string) {
@@ -50,7 +50,7 @@ func (a *view) collapseGroupSessions(groupID string) {
 		return
 	}
 	a.app.SessionList.ShownByProject[state.GroupKeyPrefix+groupID] = sidebarGroupSessionPage
-	a.app.Signals.Notify(kit.DomainSidebar)
+	a.app.SidebarSignals().BumpGroups()
 }
 
 func (a *view) bindGroupRowDrag(
@@ -67,7 +67,7 @@ func (a *view) bindGroupRowDrag(
 			dragY := gd.DragY
 			*gd = state.SidebarGroupDragState{DragY: dragY}
 			if notify {
-				a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+				a.app.SidebarSignals().BumpDrag()
 			}
 		}
 	}
@@ -101,7 +101,7 @@ func (a *view) bindGroupRowDrag(
 				gd.Started = true
 				dragY.Set(ev.Window.Y)
 				a.app.DismissSidebarHoverCard()
-				a.app.Signals.Notify(kit.DomainOverlays)
+				a.app.SidebarSignals().BumpDrag()
 			}
 			if gd.Started {
 				dragY.Set(ev.Window.Y)
@@ -111,7 +111,7 @@ func (a *view) bindGroupRowDrag(
 				}
 				if nextTo := ComputeDropTargetFromEls(ids, a.app.SessionList.Groups.Els, nil, "", gd.From, gd.PointerY); nextTo != gd.To {
 					gd.To = nextTo
-					a.app.Signals.Notify(kit.DomainOverlays)
+					a.app.SidebarSignals().BumpDrag()
 				}
 			}
 		case ui.PointerRelease:
@@ -125,7 +125,7 @@ func (a *view) bindGroupRowDrag(
 				if snap.From != snap.To {
 					a.moveGroup(snap.From, snap.To)
 				}
-				a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+				a.app.SidebarSignals().BumpDrag()
 			}
 		case ui.PointerCancel:
 			suppressClick = false
@@ -153,7 +153,7 @@ func (a *view) buildSidebarGroupBlock(
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 	secKey := state.GroupKeyPrefix + grp.ID
 	open := func() bool {
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchGroups()
 		return !a.isSectionCollapsed(secKey)
 	}
 	rowKey := keyPrefix + "grp-" + grp.ID
@@ -162,7 +162,7 @@ func (a *view) buildSidebarGroupBlock(
 
 	if canDragGrp {
 		ui.Show(func() bool {
-			_ = a.app.Signals.Watch(kit.DomainOverlays)
+			_ = a.app.SidebarSignals().WatchDrag()
 			d := a.app.SessionList.Groups.Drag
 			return d.Started && d.To == grpIdx && d.From > grpIdx
 		}, func() {
@@ -173,7 +173,7 @@ func (a *view) buildSidebarGroupBlock(
 	wrapAttrs := []s.Attr{s.Width(s.Fill), s.Margin(0, 0, 6, 0)}
 	if canDragGrp {
 		wrapAttrs = append(wrapAttrs, s.Opacity(func() float32 {
-			_ = a.app.Signals.Watch(kit.DomainOverlays)
+			_ = a.app.SidebarSignals().WatchDrag()
 			if a.app.SessionList.Groups.Drag.Started && a.app.SessionList.Groups.Drag.GroupID == grp.ID {
 				return 0.4
 			}
@@ -235,7 +235,7 @@ func (a *view) buildSidebarGroupBlock(
 
 	if canDragGrp {
 		ui.Show(func() bool {
-			_ = a.app.Signals.Watch(kit.DomainOverlays)
+			_ = a.app.SidebarSignals().WatchDrag()
 			d := a.app.SessionList.Groups.Drag
 			return d.Started && d.To == grpIdx && d.From < grpIdx
 		}, func() {
@@ -256,11 +256,11 @@ func (a *view) buildGroupHeaderShell(
 		return a.app.SessionList.Groups.Menu != nil && a.app.SessionList.Groups.Menu.GroupID == gid
 	}
 	menuOpen := func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchMenus()
 		return menuOpenRaw()
 	}
 	dropTarget := func() bool {
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchDrag()
 		d := a.app.SessionList.SessDrag
 		return d.Started && d.HoverGroupID == gid
 	}
@@ -391,7 +391,7 @@ func (a *view) buildGroupHeaderShell(
 					func() {
 						if a.app.SessionList.Groups.Menu != nil && a.app.SessionList.Groups.Menu.GroupID == gid && !a.app.SessionList.Groups.Menu.FromPoint {
 							a.app.SessionList.Groups.Menu = nil
-							a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+							a.app.SidebarSignals().BumpMenus()
 							return
 						}
 						a.app.SessionList.Groups.MenuAnchor = moreBtn

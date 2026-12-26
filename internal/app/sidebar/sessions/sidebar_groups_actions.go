@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
@@ -36,7 +35,7 @@ func (a *view) openGroupMenuAtAnchor(groupID string) {
 	}
 	a.app.MainWindow().CloseTransientPopovers()
 	a.app.SessionList.Groups.Menu = &state.SessionGroupMenuState{GroupID: groupID}
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	a.app.SidebarSignals().BumpMenus()
 }
 
 func (a *view) openGroupMenuAtPoint(groupID string, pt ui.Point) {
@@ -45,7 +44,7 @@ func (a *view) openGroupMenuAtPoint(groupID string, pt ui.Point) {
 	}
 	a.app.MainWindow().CloseTransientPopovers()
 	a.app.SessionList.Groups.Menu = &state.SessionGroupMenuState{GroupID: groupID, FromPoint: true, Point: pt}
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	a.app.SidebarSignals().BumpMenus()
 }
 
 func (a *view) openGroupCreateDialog(attachSessionID string) {
@@ -56,7 +55,9 @@ func (a *view) openGroupCreateDialog(attachSessionID string) {
 	a.app.SessionList.Groups.Dialog = &state.SessionGroupDialogState{
 		AttachSessionID: strings.TrimSpace(attachSessionID),
 	}
-	a.app.Signals.Notify(kit.DomainOverlays)
+	sb := a.app.SidebarSignals()
+	sb.BumpGroups()
+	sb.BumpMenus()
 }
 
 func (a *view) openGroupRenameDialog(groupID string) {
@@ -72,7 +73,9 @@ func (a *view) openGroupRenameDialog(groupID string) {
 		GroupID: grp.ID,
 		Draft:   grp.Name,
 	}
-	a.app.Signals.Notify(kit.DomainOverlays)
+	sb := a.app.SidebarSignals()
+	sb.BumpGroups()
+	sb.BumpMenus()
 }
 
 func (a *view) openGroupDeleteConfirm(groupID string) {
@@ -95,7 +98,9 @@ func (a *view) openGroupDeleteConfirm(groupID string) {
 		Name:         grp.Name,
 		SessionCount: count,
 	}
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	sb := a.app.SidebarSignals()
+	sb.BumpGroups()
+	sb.BumpMenus()
 }
 
 func (a *view) submitGroupDialog() {
@@ -109,7 +114,7 @@ func (a *view) submitGroupDialog() {
 	}
 	gid, attachID := st.GroupID, st.AttachSessionID
 	a.app.SessionList.Groups.Dialog = nil
-	a.app.Signals.Notify(kit.DomainOverlays)
+	a.app.SidebarSignals().BumpGroups()
 	if gid != "" {
 		a.renameGroup(gid, trimmed)
 		return
@@ -128,7 +133,7 @@ func (a *view) createGroup(name, attachSessionID string) *session.Group {
 		a.toggleSectionCollapsed(state.SectionKeyGroups)
 	}
 	a.saveGroups()
-	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	a.app.SidebarSignals().BumpGroups()
 	if sid := strings.TrimSpace(attachSessionID); sid != "" {
 		a.moveSessionToGroup(sid, created.ID)
 	} else {
@@ -147,7 +152,7 @@ func (a *view) renameGroup(groupID, newName string) {
 	grp.UpdatedAt = time.Now().UnixMilli()
 	a.saveGroups()
 	a.app.PushToast(ui.Toast{Title: locales.GroupRenamedToast(trimmed), Type: "success"})
-	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	a.app.SidebarSignals().BumpGroups()
 }
 
 func (a *view) moveGroup(from, to int) {
@@ -165,7 +170,7 @@ func (a *view) moveGroup(from, to int) {
 	next = append(next, rest[to:]...)
 	a.app.SessionList.Groups.Items = next
 	a.saveGroups()
-	a.app.Signals.Notify(kit.DomainSidebar)
+	a.app.SidebarSignals().BumpGroups()
 }
 
 func (a *view) reorderGroupSession(groupID string, currentRootIDs []string, from, to int) {
@@ -196,7 +201,7 @@ func (a *view) reorderGroupSession(groupID string, currentRootIDs []string, from
 	a.app.SessionList.Groups.Items[idx].SortMode = "manual"
 	a.app.SessionList.Groups.Items[idx].UpdatedAt = time.Now().UnixMilli()
 	a.saveGroups()
-	a.app.Signals.Notify(kit.DomainSidebar)
+	a.app.SidebarSignals().BumpGroups()
 }
 
 // deleteGroup 安全删除逻辑分组：仅解除该分组名下会话的逻辑归类（退回原项目或「聊天」），绝不删除或归档会话。
@@ -218,8 +223,10 @@ func (a *view) deleteGroup(groupID string) {
 	}
 	items := a.app.SessionList.Groups.Items
 	a.app.SessionList.Groups.Items = append(items[:idx], items[idx+1:]...)
+	closedMenu := false
 	if a.app.SessionList.Groups.Menu != nil && a.app.SessionList.Groups.Menu.GroupID == groupID {
 		a.app.SessionList.Groups.Menu = nil
+		closedMenu = true
 	}
 	secKey := state.GroupKeyPrefix + groupID
 	collapsed := a.app.Prefs.CollapsedSections()
@@ -231,7 +238,11 @@ func (a *view) deleteGroup(groupID string) {
 	a.saveGroups()
 	a.app.DismissSidebarHoverCard()
 	a.app.PushToast(ui.Toast{Title: locales.GroupDeletedToast(name)})
-	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	sb := a.app.SidebarSignals()
+	sb.BumpGroups()
+	if closedMenu {
+		sb.BumpMenus()
+	}
 
 	if a.app.RT == nil || a.app.RT.Data == nil || a.app.RT.Data.Store == nil {
 		return
@@ -241,11 +252,11 @@ func (a *view) deleteGroup(groupID string) {
 		return store.ClearGroup(context.Background(), groupID)
 	}, func(_ []string, err error) {
 		if err != nil {
-			a.reportSessionWriteErr(locales.GroupMoveSessionFailedToast(err.Error()), true, kit.DomainSidebar, kit.DomainOverlays)
+			a.reportSessionWriteErr(locales.GroupMoveSessionFailedToast(err.Error()), true)
 		}
 	})
 	if !accepted {
-		a.reportSessionWriteErr(locales.GroupMoveSessionFailedToast(context.Canceled.Error()), false, kit.DomainOverlays)
+		a.reportSessionWriteErr(locales.GroupMoveSessionFailedToast(context.Canceled.Error()), false)
 	}
 }
 
@@ -308,7 +319,7 @@ func (a *view) moveSessionToGroup(sessionID, groupID string) {
 		doneMsg = locales.GroupMovedToToast(targetName)
 	}
 	if a.app.RT == nil || a.app.RT.Data == nil || a.app.RT.Data.Store == nil {
-		a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+		a.app.SidebarSignals().BumpGroups()
 		a.app.PushToast(ui.Toast{Title: doneMsg, Type: "success"})
 		return
 	}
@@ -318,7 +329,8 @@ func (a *view) moveSessionToGroup(sessionID, groupID string) {
 		if a.host.groupGen[sessionID] == gen {
 			a.app.PatchSessionSummary(sessionID, func(cur *session.Summary) { cur.GroupID = prevGroupID })
 		}
-		a.reportSessionWriteErr(locales.GroupMoveSessionFailedToast(errText), reload, kit.DomainSidebar, kit.DomainOverlays)
+		a.app.SidebarSignals().BumpGroups()
+		a.reportSessionWriteErr(locales.GroupMoveSessionFailedToast(errText), reload)
 	}
 	finish := func(updated session.Summary, err error) {
 		if a.host.groupGen[sessionID] != gen {
@@ -331,7 +343,7 @@ func (a *view) moveSessionToGroup(sessionID, groupID string) {
 		if !a.app.PatchSessionSummary(updated.ID, func(cur *session.Summary) { cur.GroupID = updated.GroupID }) {
 			return
 		}
-		a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+		a.app.SidebarSignals().BumpGroups()
 		a.app.PushToast(ui.Toast{Title: doneMsg, Type: "success"})
 	}
 	accepted := state.SubmitSessionWrite(a.app.RT, func() (session.Summary, error) {
@@ -342,6 +354,6 @@ func (a *view) moveSessionToGroup(sessionID, groupID string) {
 		return
 	}
 	if a.app.RT.HasDispatch() {
-		a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+		a.app.SidebarSignals().BumpGroups()
 	}
 }

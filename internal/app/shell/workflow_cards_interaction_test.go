@@ -34,7 +34,7 @@ func TestChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 
 	userChoiceMD := "```choices\n{\"question\":\"用户气泡不应渲染\",\"options\":[{\"label\":\"不应出现A\",\"send\":\"xa\"},{\"label\":\"不应出现B\",\"send\":\"xb\"}]}\n```"
 	asstChoicesMD := "卡一：\n```choices\n{\"question\":\"问题一\",\"options\":[{\"label\":\"选项甲一\",\"send\":\"甲一\"},{\"label\":\"选项甲二\",\"send\":\"甲二\"}]}\n```\n\n卡二：\n```choices\n{\"question\":\"问题二\",\"options\":[{\"label\":\"选项乙一\",\"send\":\"乙一\"},{\"label\":\"选项乙二\",\"send\":\"乙二\"}]}\n```"
@@ -133,7 +133,7 @@ func TestHumanCardFocusGuardAndCollapsedEscape(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create s2: %v", err)
 	}
-	h.app.Sessions = []session.Summary{s1, s2}
+	h.app.ReplaceSessionList([]session.Summary{s1, s2})
 	h.app.Views[s1.ID] = &state.SessionView{Id: s1.ID}
 	h.app.Views[s2.ID] = &state.SessionView{Id: s2.ID}
 	h.app.CurrentID = s1.ID
@@ -205,7 +205,7 @@ func TestPlanAutoOpenHandoffModelAndCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID}
 	h.app.CurrentID = sess.ID
 	h.app.Signals.Notify()
@@ -353,7 +353,7 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 
 	// 1. 思考过程块中的 ```choices 不得渲染成可交互选择卡。
 	thinkChoiceMD := "```choices\n{\"question\":\"思考草稿\",\"options\":[{\"label\":\"思考选项A\",\"send\":\"a\"},{\"label\":\"思考选项B\",\"send\":\"b\"}]}\n```"
@@ -529,7 +529,7 @@ func TestMergeParityEditQueueItemRestoresInlineChipsAndFileRefs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 	h.app.sessions.OpenSession(sess.ID)
 	h.settle()
 

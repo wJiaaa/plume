@@ -59,7 +59,8 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 					SessionID: sessionID, Title: "locale probe", HasWorktree: true,
 					WorktreeBranch: "feat/x", WorktreeUncommitted: []string{"a.go"},
 				}
-				h.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+				h.app.SidebarSignals().BumpMenus()
+				h.app.Signals.Notify(kit.DomainOverlays)
 				h.settle()
 			},
 			wants: []string{en.SessionDeleteTitle()},
@@ -215,7 +216,7 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 			h.tester.SetLocale("zh-Hans")
 			t.Cleanup(func() { h.tester.SetLocale("") })
 			sum := session.Summary{ID: "s-locale", Title: "locale probe", UpdatedAt: time.Now().UnixMilli()}
-			h.app.Sessions = []session.Summary{sum}
+			h.app.ReplaceSessionList([]session.Summary{sum})
 			h.app.Signals.Notify()
 			h.settle()
 

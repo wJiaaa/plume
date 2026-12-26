@@ -38,7 +38,7 @@ func TestAskUserFiveMinuteTimeoutAndRecommendedFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID, Cancel: func() {}}
 	h.app.CurrentID = sess.ID
 	h.app.Signals.Notify()
@@ -131,7 +131,7 @@ func TestAskUserDockedPlanYieldsAndTopBoundsStayVisible(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create session: %v", err)
 			}
-			h.app.Sessions = []session.Summary{sess}
+			h.app.ReplaceSessionList([]session.Summary{sess})
 			view := &state.SessionView{
 				Id:     sess.ID,
 				Cancel: func() {},
@@ -271,12 +271,14 @@ func TestNonChatPageShowsPendingAskUserBannerAndJumps(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 	sess.Title = "快速修复样式异常问题"
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID, Cancel: func() {}}
 	h.app.CurrentID = sess.ID
 
 	// 切到插件市场（非对话页）。
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabPlugins)
+	h.app.SyncStageNav()
+	h.app.SidebarSignals().BumpShortcuts()
 	h.app.Signals.Notify()
 	h.settle()
 

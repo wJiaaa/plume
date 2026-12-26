@@ -706,7 +706,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			t.Fatalf("创建带工作区会话失败: %v", err)
 		}
 		s2 := seedTestSession(t, env.h, "W11 协作会话 2", nil)
-		env.h.app.Sessions = append([]session.Summary{s1}, env.h.app.Sessions...)
+		env.h.app.ReplaceSessionList(append([]session.Summary{s1}, env.h.app.Sessions...))
 		env.h.app.sessions.OpenSession(s1.ID)
 		env.h.settle()
 

@@ -197,7 +197,7 @@ func TestApplyToolDoneRefreshesWorkspaceForExternalDiffAndChanges(t *testing.T) 
 		// 后台子会话不得弹全局 Toast。
 		subDeps, subApp, _ := newDeps(func(bool) {})
 		subDeps.SessionID = "sub-1"
-		subApp.Sessions = append(subApp.Sessions, session.Summary{ID: "sub-1", ParentSessionID: "s-1", Owner: "subagents"})
+		subApp.ReplaceSessionList(append(subApp.Sessions, session.Summary{ID: "sub-1", ParentSessionID: "s-1", Owner: "subagents"}))
 		BuildTurnCallbacks(subDeps).OnWarning("background warning")
 		if len(subApp.PendingToasts) != 0 {
 			t.Fatalf("后台子会话告警不应弹出全局 Toast，got=%+v", subApp.PendingToasts)

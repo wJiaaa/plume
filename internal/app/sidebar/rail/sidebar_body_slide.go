@@ -11,7 +11,6 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -304,8 +303,7 @@ func (a *view) buildSidebarBodySlide(m locales.Messages, req sidebarBodySlideReq
 	firstNavWatch := true
 	ui.Watch(func() navKey {
 		_ = a.app.WatchStageNav()
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchShortcuts()
 		_ = a.app.PluginsSignals().WatchCatalog()
 		pageID := a.activePageSidebarID()
 		return navKey{pageID: pageID, activeNavID: a.activeTopNavID()}

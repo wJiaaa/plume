@@ -591,7 +591,7 @@ func TestWelcomeComposerFirstFrameNoVerticalJump(t *testing.T) {
 	runCase("session_to_new_chat", "off",
 		func(h *harness) {
 			s := session.Summary{ID: "s-welcome-jump", Title: "已有会话", MessageCount: 2, UpdatedAt: time.Now().UnixMilli()}
-			h.app.Sessions = []session.Summary{s}
+			h.app.ReplaceSessionList([]session.Summary{s})
 			h.app.CurrentID = s.ID
 			h.app.Views[s.ID] = &state.SessionView{
 				Id: s.ID,

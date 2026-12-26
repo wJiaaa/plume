@@ -33,7 +33,7 @@ func TestSidebarMigrationFollowUpsFoldPersistAndCleanup(t *testing.T) {
 		CreatedAt:    now - 3000,
 		UpdatedAt:    now - 2000,
 	}
-	h.app.Sessions = append(h.app.Sessions, child)
+	h.app.ReplaceSessionList(append(h.app.Sessions, child))
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -113,7 +113,7 @@ func TestSidebarMigrationProjectPagination(t *testing.T) {
 			UpdatedAt:    now - int64(i)*1000,
 		})
 	}
-	h.app.Sessions = list
+	h.app.ReplaceSessionList(list)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -176,10 +176,10 @@ func TestSidebarMigrationSectionCountSortMenuAndExpandOnNewChat(t *testing.T) {
 			pid = p2.ID
 			dir = d2
 		}
-		h.app.Sessions = append(h.app.Sessions, session.Summary{
+		h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{
 			ID: fmt.Sprintf("cnt-%d", i), Title: fmt.Sprintf("S%d", i),
 			ProjectID: pid, CWD: dir, MessageCount: 2, CreatedAt: now - int64(i)*1000, UpdatedAt: now - int64(i)*1000,
-		})
+		}))
 	}
 	sidebarsess.ToggleSectionCollapsed(&h.app.App, state.SectionKeyProjects)
 	h.settle()
@@ -191,6 +191,7 @@ func TestSidebarMigrationSectionCountSortMenuAndExpandOnNewChat(t *testing.T) {
 
 	// 排序菜单：含「排序方式」，三项顺序 手动排序 / 最近更新 / 最近创建，且仅有一项「收起全部项目」。
 	h.app.SessionList.ProjectSortMenuOpen = true
+	h.app.SidebarSignals().BumpMenus()
 	h.app.Signals.Notify()
 	h.settle()
 	lbl, okLbl := h.tester.Find("排序方式")
@@ -212,6 +213,7 @@ func TestSidebarMigrationSectionCountSortMenuAndExpandOnNewChat(t *testing.T) {
 		t.Fatalf("项目全部折起时排序菜单应只显示「展开全部项目」，画面上是 %q", h.tester.Texts())
 	}
 	h.app.SessionList.ProjectSortMenuOpen = false
+	h.app.SidebarSignals().BumpMenus()
 	h.app.Signals.Notify()
 
 	// 在折起的项目里新建会话会自动展开该项目。
@@ -231,7 +233,7 @@ func TestSidebarMigrationMenuOrderRunningDisabledToastsAndDeleteDialog(t *testin
 	child := session.Summary{
 		ID: "del-child-1", Title: "嵌套子会话", ForkedFrom: s.ID, MessageCount: 1, CreatedAt: now - 1000, UpdatedAt: now - 1000,
 	}
-	h.app.Sessions = append(h.app.Sessions, child)
+	h.app.ReplaceSessionList(append(h.app.Sessions, child))
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -308,7 +310,7 @@ func TestSidebarMigrationProjectCardDismissAndKeyboardContextMenu(t *testing.T) 
 	_ = h.store.Append(ctx, s.ID, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hello"}}})
 	s, _ = h.store.Rename(ctx, s.ID, "键盘菜单会话")
 	list, _ := h.store.List(ctx)
-	h.app.Sessions = list
+	h.app.ReplaceSessionList(list)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -362,11 +364,11 @@ func TestSidebarMigrationProjectCollapseSmoothFlowAnimation(t *testing.T) {
 	_ = sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "折叠动效项目B", []string{d2})
 	now := time.Now().UnixMilli()
 	for i := 0; i < 4; i++ {
-		h.app.Sessions = append(h.app.Sessions, session.Summary{
+		h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{
 			ID: fmt.Sprintf("anim-a-%d", i), Title: fmt.Sprintf("动效会话%d", i),
 			ProjectID: p1.ID, CWD: d1, MessageCount: 2,
 			CreatedAt: now - int64(i)*1000, UpdatedAt: now - int64(i)*1000,
-		})
+		}))
 	}
 	h.app.Signals.Notify()
 	h.settle()

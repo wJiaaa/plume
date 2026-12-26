@@ -164,7 +164,7 @@ func setupDragSelectionScrollChatPane(t *testing.T, id string) (*pane.ChatPane, 
 	a := newWiringTestApp()
 	a.Prefs.SetReduceMotion("off")
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "划选滚动测试", CWD: "/tmp/drag-select"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "划选滚动测试", CWD: "/tmp/drag-select"}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)

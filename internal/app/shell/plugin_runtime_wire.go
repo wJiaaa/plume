@@ -251,7 +251,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 			ack := func() {
 				a.PluginSurfaces.AckActionResult(owner, generation, surfaceID, sessionID, docID, revision, success)
 				a.PluginsSignals().BumpLightSlots()
-				a.Signals.Notify(kit.DomainSidebar)
+				a.SidebarSignals().BumpSessions()
 			}
 			if rt != nil {
 				rt.PostUI(ack)
@@ -268,7 +268,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 			ps := a.PluginsSignals()
 			if ch.SessionMarkChanged {
 				ps.BumpSessionMark()
-				a.Signals.Notify(kit.DomainSidebar)
+				a.SidebarSignals().BumpSessions()
 			}
 			if ch.StartPaneChanged {
 				ps.BumpStartPane()
@@ -431,7 +431,8 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 				statusEmitter()
 				a.PluginsSignals().BumpCatalog()
 				a.PanelSignals().BumpFrame()
-				a.Signals.Notify(kit.DomainSidebar)
+				a.SidebarSignals().BumpSessions()
+				a.SidebarSignals().BumpShortcuts()
 			})
 		}
 	})
@@ -502,7 +503,8 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		notifs.SetChangedCallback(func() {
 			notify := func() {
 				a.PluginsSignals().BumpNotifs()
-				a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+				a.SidebarSignals().BumpShortcuts()
+				a.Signals.Notify(kit.DomainOverlays)
 			}
 			if rt != nil {
 				rt.PostUI(notify)

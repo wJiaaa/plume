@@ -12,7 +12,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
@@ -75,6 +74,9 @@ func (a *view) setSessionActivity(id string, mark state.SessionActivity) {
 	if id == "" {
 		return
 	}
+	if a.app.SessionList.Activity[id] == mark {
+		return
+	}
 	if a.app.SessionList.Activity == nil {
 		a.app.SessionList.Activity = map[string]state.SessionActivity{}
 	}
@@ -83,7 +85,7 @@ func (a *view) setSessionActivity(id string, mark state.SessionActivity) {
 	} else {
 		a.app.SessionList.Activity[id] = mark
 	}
-	a.app.Signals.Notify(kit.DomainSidebar)
+	a.app.SidebarSignals().BumpSessions()
 }
 
 // markSessionViewed 在用户主动打开某个会话时清除未查看记号与手动未读标记（对齐旧 Plume sessions.ts:select）。
@@ -111,7 +113,15 @@ func (a *view) toggleSectionCollapsed(key string) {
 	}
 	a.app.Prefs.SetCollapsedSections(collapsed)
 	a.app.SavePreferences()
-	a.app.Signals.Notify(kit.DomainSidebar)
+	sb := a.app.SidebarSignals()
+	switch {
+	case key == state.SectionKeyProjects || strings.HasPrefix(key, state.ProjectKeyPrefix):
+		sb.BumpProjects()
+	case key == state.SectionKeyGroups || strings.HasPrefix(key, state.GroupKeyPrefix):
+		sb.BumpGroups()
+	default:
+		sb.BumpSessions()
+	}
 }
 
 // IsHiddenSubsession 判断会话是否为应从主侧栏隐藏的插件归属会话（真子会话或独立插件会话），
@@ -283,6 +293,7 @@ func (a *view) notifySessionArchivedOrDeleted(id string, deleted, wasArchived bo
 	a.setSessionActivity(id, state.ActivityNone)
 	if menu := a.app.SessionList.Menu; menu != nil && menu.SessionID == id {
 		a.app.CloseSessionMenu()
+		a.app.SidebarSignals().BumpMenus()
 	}
 	clearRevert := func(w *state.WindowScope) {
 		if w != nil && w.Confirms.Revert != nil && w.Confirms.Revert.SessionID == id {

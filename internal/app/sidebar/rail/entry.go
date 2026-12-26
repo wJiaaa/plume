@@ -83,6 +83,7 @@ func (h *Host) orEmpty() *Host {
 func (h *Host) metersHostFor(a *state.App) *railmeters.Host {
 	h = h.orEmpty()
 	win := a.MainWindow()
+	sb := a.SidebarSignals()
 	return &railmeters.Host{
 		HasModalBackdropOpen: h.HasModalBackdropOpen,
 		WatchOverlayVersion:  a.WatchOverlayVersion,
@@ -94,6 +95,8 @@ func (h *Host) metersHostFor(a *state.App) *railmeters.Host {
 			}
 			return rev
 		},
+		WatchMeterRev: sb.WatchRailMeter,
+		BumpMeterRev:  sb.BumpRailMeter,
 		IsBlocked: func() bool {
 			if a.Host.IsWindowFocused != nil && !a.Host.IsWindowFocused() {
 				return true
@@ -120,17 +123,17 @@ func newView(a *state.App, h *Host) *view {
 
 // TopRightMetersReservedWidth 返回顶栏右上角用量环组（含可选分隔线）需要额外预留的横向宽度。
 func TopRightMetersReservedWidth(a *state.App, h *Host, winW float32, withSeparator bool) float32 {
-	return railmeters.TopRightReservedWidth(&a.SessionList.RailMeter, &a.Signals, h.metersHostFor(a), winW, withSeparator)
+	return railmeters.TopRightReservedWidth(&a.SessionList.RailMeter, h.metersHostFor(a), winW, withSeparator)
 }
 
 // BuildTopRightMeters 在 macOS 顶栏右上角（右侧面板切换钮左侧）浮动渲染紧凑用量环组与溢出 `···` 按钮。
 func BuildTopRightMeters(a *state.App, h *Host, topBarH, right, winW float32, withSeparator bool) {
-	railmeters.BuildTopRight(&a.SessionList.RailMeter, &a.Signals, h.metersHostFor(a), topBarH, right, winW, withSeparator)
+	railmeters.BuildTopRight(&a.SessionList.RailMeter, h.metersHostFor(a), topBarH, right, winW, withSeparator)
 }
 
 // BuildTopRightMetersInline 在 Windows/Linux 顶带右侧内联渲染紧凑用量环组。
 func BuildTopRightMetersInline(a *state.App, h *Host, winW float32, withSeparator bool) {
-	railmeters.BuildTopRightInline(&a.SessionList.RailMeter, &a.Signals, h.metersHostFor(a), winW, withSeparator)
+	railmeters.BuildTopRightInline(&a.SessionList.RailMeter, h.metersHostFor(a), winW, withSeparator)
 }
 
 // BuildSessionTreeNodes 按已缓存的父子嵌套树渲染一组项目内会话，支持项目内拖拽排序与跨区拖入逻辑分组。
@@ -288,14 +291,16 @@ func (a *view) buildTopToolbarControlsForPage(showSidebarToggle bool, pageToolba
 			a.host.StepHistory(delta)
 		}
 		a.app.SyncStageNav()
-		a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+		sb := a.app.SidebarSignals()
+		sb.BumpSessions()
+		sb.BumpShortcuts()
 	}
 	if showSidebarToggle {
 		a.buildSidebarToggleButton()
 	}
 	canStep := func(delta int) func() bool {
 		return func() bool {
-			_ = a.app.Signals.Watch(kit.DomainSidebar)
+			_ = a.app.SidebarSignals().WatchSessions()
 			_ = a.app.WatchStageNav()
 			return !a.app.CanStepHistory(delta)
 		}
@@ -346,13 +351,12 @@ func (a *view) buildTopToolbarControlsForPage(showSidebarToggle bool, pageToolba
 }
 
 func (a *view) isCmdKOpenLive() bool {
-	_ = a.app.Signals.Watch(kit.DomainOverlays)
+	_ = a.app.MainWindow().OverlaySignals().CmdKOpen.Get()
 	return a.app.MainWindow().CmdK.Open
 }
 
 func (a *view) buildSidebarToggleButton() {
 	openFn := func() bool {
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
 		_ = a.app.WatchSidebarOpen()
 		return a.app.SidebarOpen
 	}

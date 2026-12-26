@@ -89,7 +89,7 @@ func TestComposerAuxSlotOmitsActiveSpawnedChildStrip(t *testing.T) {
 		ActiveToolStep: "正在查看 index.md",
 	}
 	a.CurrentID = parentView.Id
-	a.Sessions = []session.Summary{
+	a.ReplaceSessionList([]session.Summary{
 		{ID: parentView.Id, Title: "主会话"},
 		{
 			ID:              childView.Id,
@@ -97,7 +97,7 @@ func TestComposerAuxSlotOmitsActiveSpawnedChildStrip(t *testing.T) {
 			SpawnedFromMeta: &session.SpawnedFromInfo{SessionID: parentView.Id},
 			CreatedAt:       100,
 		},
-	}
+	})
 	a.Views[parentView.Id] = parentView
 	a.Views[childView.Id] = childView
 

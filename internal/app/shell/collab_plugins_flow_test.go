@@ -131,7 +131,7 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建侧边子会话失败: %v", err)
 	}
-	h.app.Sessions = append(h.app.Sessions, sideChild)
+	h.app.ReplaceSessionList(append(h.app.Sessions, sideChild))
 	filter := h.app.RT.Agent.SessionToolFilter()
 
 	topTools := []string{

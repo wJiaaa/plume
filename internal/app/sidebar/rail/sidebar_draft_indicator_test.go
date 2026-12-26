@@ -93,7 +93,8 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 
 	// 2. 仅空白字符草稿不展示图标，保留相对时间。
 	a.SaveSessionDraft("s-b", state.SessionDraft{Text: "  \t\n "})
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
+	a.SidebarSignals().BumpSessions()
+	a.Signals.Notify(kit.DomainComposer)
 	tester.Frame()
 	if _, ok := tester.Find(draftLabel); ok {
 		t.Fatal("仅空白字符的草稿不应渲染草稿图标")
@@ -112,7 +113,8 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 		{"文本草稿", state.SessionDraft{Text: "未发送文本"}},
 	} {
 		a.SaveSessionDraft("s-b", tc.draft)
-		a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
+		a.SidebarSignals().BumpSessions()
+		a.Signals.Notify(kit.DomainComposer)
 		tester.Frame()
 		assertDraftInRowRight(t, tester, draftLabel, "会话 B")
 		if tester.HasText(ageB) {
@@ -165,7 +167,8 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 
 	// 6. 清空会话 A 草稿后，草稿图标消失并恢复相对时间。
 	a.SaveSessionDraft("s-a", state.SessionDraft{})
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
+	a.SidebarSignals().BumpSessions()
+	a.Signals.Notify(kit.DomainComposer)
 	tester.Frame()
 	if _, ok := tester.Find(draftLabel); ok {
 		t.Fatal("清空草稿后不应再显示草稿图标")

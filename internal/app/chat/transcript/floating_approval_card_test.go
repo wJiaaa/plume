@@ -108,7 +108,7 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 	a := newWiringTestApp()
 	a.Prefs.SetReduceMotion("off")
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "浮动卡回归会话", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "浮动卡回归会话", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
@@ -296,7 +296,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 
 	sv := makeMultiRoundView("sess-stable-003", 6, false)
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "稳态零重建会话", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "稳态零重建会话", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
@@ -488,7 +488,7 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 	a.Prefs.SetReduceMotion("off")
 	sv := &state.SessionView{Id: "sess-empty-plan"}
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "空会话计划卡", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "空会话计划卡", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
@@ -624,7 +624,7 @@ func TestScrollBackToRunningToolGroupNoReenterAnimation(t *testing.T) {
 	a := newWiringTestApp()
 	a.Prefs.SetReduceMotion("off")
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "工具组滚回重挂回归", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "工具组滚回重挂回归", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 	a.AgentRuntime.Approvals = []*state.PendingApproval{{
 		Kind: statewf.RequestKindQuestion,
@@ -754,7 +754,7 @@ func TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner(t *testing.T)
 	a := newWiringTestApp()
 	a.Prefs.SetReduceMotion("on")
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "切欢迎页回归会话", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "切欢迎页回归会话", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)

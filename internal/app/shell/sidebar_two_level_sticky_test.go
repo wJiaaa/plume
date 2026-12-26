@@ -63,7 +63,7 @@ func refreshHarnessSessions(t *testing.T, h *harness) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = list
+	h.app.ReplaceSessionList(list)
 	h.app.Signals.Notify()
 	h.settle()
 }

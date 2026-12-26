@@ -161,7 +161,10 @@ func StartPromptInNewChat(s *state.App, deps Deps, promptText string) {
 	s.Composer.PendingFocus = true
 	s.Composer.PendingFocusEnd = true
 	s.SyncStageNav()
-	notifyHub(s, deps.SyncHubState, kit.DomainSidebar, kit.DomainComposer)
+	sb := s.SidebarSignals()
+	sb.BumpSessions()
+	sb.BumpShortcuts()
+	notifyHub(s, deps.SyncHubState, kit.DomainComposer)
 }
 
 // ClearIconNegativeCache 清理图标加载失败负缓存，并按需清除本地 file: 图标缓存。

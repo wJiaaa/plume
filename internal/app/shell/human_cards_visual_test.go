@@ -34,7 +34,7 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 	h.app.Views[sess.ID] = &state.SessionView{
 		Id:     sess.ID,
 		Cancel: func() {},

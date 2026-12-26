@@ -153,7 +153,7 @@ func TestLatestSettledDeliveryCardAndBackgroundBlockingDeferral(t *testing.T) {
 	}
 
 	// 存在未返回子 Agent 时：最末轮暂缓挂出（整会话为 0 张）。
-	a.Sessions = []session.Summary{{ID: "sub-1", ParentSessionID: "s1", Owner: "plume.subagents"}}
+	a.ReplaceSessionList([]session.Summary{{ID: "sub-1", ParentSessionID: "s1", Owner: "plume.subagents"}})
 	a.Views["sub-1"] = &state.SessionView{Id: "sub-1", Cancel: func() {}}
 	if !cards.HasBlockingBackgroundWork(a, "s1") {
 		t.Fatalf("运行中子 Agent 应判定为阻塞性后台工作")
@@ -162,7 +162,7 @@ func TestLatestSettledDeliveryCardAndBackgroundBlockingDeferral(t *testing.T) {
 		t.Fatalf("存在运行中子 Agent 时最末轮应暂缓交付卡，got=%d", got)
 	}
 	delete(a.Views, "sub-1")
-	a.Sessions = nil
+	a.ReplaceSessionList(nil)
 
 	// 运行中一次性后台命令阻塞末轮，但开发服务器（Standing）与监视器（KindMonitor）不阻塞。
 	mgr := bgjobs.NewManager(nil, nil, nil)
@@ -474,7 +474,7 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 
 	// 存在运行中子 Agent 时隐藏「继续」按钮。
 	sv.LastStop = &session.TurnStop{Reason: session.StopReasonMaxTurns}
-	a.Sessions = []session.Summary{{ID: "sub-2", ParentSessionID: "s1", Owner: "plume.subagents"}}
+	a.ReplaceSessionList([]session.Summary{{ID: "sub-2", ParentSessionID: "s1", Owner: "plume.subagents"}})
 	a.Views["sub-2"] = &state.SessionView{Id: "sub-2", Cancel: func() {}}
 	ttBlocked := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
@@ -486,7 +486,7 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 	}
 	assertCleanReactive(t, ttBlocked)
 	delete(a.Views, "sub-2")
-	a.Sessions = nil
+	a.ReplaceSessionList(nil)
 
 	// 请求被主动放弃（Stopped=true）时不显示「重试」按钮。
 	sv.LastStop = &session.TurnStop{Reason: session.StopReasonAborted}
@@ -628,7 +628,7 @@ func TestDeliveryItemHiddenUntilLastReplyRevealedAndSettleHelpers(t *testing.T) 
 	}
 	app.AgentRuntime.Workflow.FileChanges = mgr
 	app.AgentRuntime.Workflow.EnsureInit()
-	app.Sessions = []session.Summary{{ID: "sess-delivery-gate", CWD: ws}}
+	app.ReplaceSessionList([]session.Summary{{ID: "sess-delivery-gate", CWD: ws}})
 	cp := app.Composer.Panes.Primary
 	cp.SessionID = "sess-delivery-gate"
 	sv := &state.SessionView{
@@ -685,7 +685,7 @@ func TestStaticSessionFollowAnimDoesNotGlideOnLateGrowth(t *testing.T) {
 	a := newWiringTestApp()
 	a.Prefs.SetReduceMotion("off")
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "静态历史会话", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "静态历史会话", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
@@ -804,7 +804,7 @@ func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testi
 	a.AgentRuntime.Workflow.FileChanges = mgr
 	a.AgentRuntime.Workflow.EnsureInit()
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "交付卡向上张开", CWD: ws}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "交付卡向上张开", CWD: ws}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)

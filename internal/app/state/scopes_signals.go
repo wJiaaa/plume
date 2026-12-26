@@ -55,16 +55,20 @@ func (w *WindowScope) CloseTransientPopovers() {
 		return
 	}
 	a := w.app
-	hadOther := w.NotifyOpen || w.FileCandidates != nil || w.EnvCard.HasOpenOverlay() || w.EnvRuntime.HasOpenMenu()
+	hadNotify := w.NotifyOpen
+	hadSidebarMenu := false
+	hadShortcuts := false
+	hadOther := hadNotify || w.FileCandidates != nil || w.EnvCard.HasOpenOverlay() || w.EnvRuntime.HasOpenMenu()
 	if !w.Popout && a != nil {
 		ownsMain := func(winID string) bool { return winID == "" || winID == MainWindowID }
 		menuOwned := a.SessionList.Menu != nil && ownsMain(a.SessionList.Menu.WindowID)
 		pickerOwned := a.Workspace.ProjectPickerOpen && ownsMain(a.Workspace.ProjectPickerWindowID)
 		branchOwned := a.Workspace.BranchMenuOpen && ownsMain(a.Workspace.BranchMenuWindowID)
+		hadSidebarMenu = a.Workspace.ProjectMenu != nil || a.SessionList.ProjectSortMenuOpen || a.SessionList.Groups.Menu != nil
+		hadShortcuts = a.SessionList.Shortcuts.HasOverlay()
 		hadOther = hadOther ||
-			menuOwned || a.Workspace.ProjectMenu != nil || a.SessionList.Groups.Menu != nil ||
-			a.SessionList.ProjectSortMenuOpen || pickerOwned || branchOwned ||
-			a.SessionList.Shortcuts.HasOverlay() || a.HostRuntime.Upd.HeaderPopoverOpen ||
+			menuOwned || hadSidebarMenu || pickerOwned || branchOwned ||
+			hadShortcuts || a.HostRuntime.Upd.HeaderPopoverOpen ||
 			(a.Host.IsPluginFooterPopoverOpen != nil && a.Host.IsPluginFooterPopoverOpen()) ||
 			(a.Host.IsPanelAddMenuOpen != nil && a.Host.IsPanelAddMenuOpen()) || a.Composer.QuotePreviewID != "" || a.Composer.Ac.Open
 		a.DismissSidebarHoverCard()
@@ -154,8 +158,16 @@ func (w *WindowScope) CloseTransientPopovers() {
 	}
 	w.ClearAnchorPane()
 	w.SyncOverlaySignals()
-	if a != nil && (hadOther || w.Reactive == nil) {
-		a.Signals.Notify(kit.DomainOverlays)
+	if a != nil {
+		if hadSidebarMenu || hadNotify {
+			a.SidebarSignals().BumpMenus()
+		}
+		if hadShortcuts {
+			a.SidebarSignals().BumpShortcuts()
+		}
+		if hadOther || w.Reactive == nil {
+			a.Signals.Notify(kit.DomainOverlays)
+		}
 	}
 }
 
@@ -343,10 +355,8 @@ func (w *WindowScope) OverlaySignals() *OverlayReactiveSignals {
 	}
 	ck := &w.CmdK
 	cf := &w.Confirms
-	var hc SidebarHoverCardState
 	var wfRevert, wfUndo bool
 	if w.app != nil {
-		hc = w.app.SessionList.HoverCard
 		if rm := w.app.AgentRuntime.Workflow.RevertModal; rm != nil && w.OwnsSharedConfirm(rm.WindowID) {
 			wfRevert = true
 		}
@@ -365,10 +375,6 @@ func (w *WindowScope) OverlaySignals() *OverlayReactiveSignals {
 		WorkflowRevertOpen: ui.NewSignal(wfRevert),
 		WorkflowRevertKey:  ui.NewSignal(w.workflowRevertModalHash()),
 		WorkflowUndoOpen:   ui.NewSignal(wfUndo),
-		HoverCardKind:      ui.NewSignal(hc.ShownKind),
-		HoverCardID:        ui.NewSignal(hc.ShownID),
-		HoverCardRect:      ui.NewSignal(hc.ShownRect),
-		HoverCardStatsRev:  ui.NewSignal(uint64(0)),
 		AnyPanePopoverOpen: ui.NewSignal(w.HasAnyPanePopoverOpen()),
 	}
 	w.Reactive = s
@@ -391,7 +397,6 @@ func (w *WindowScope) SyncOverlaySignals() {
 	if w.Reactive != nil {
 		w.SyncCmdKSignals()
 		w.SyncConfirmDialogSignals()
-		w.SyncHoverCardSignals()
 		w.SyncAnyPanePopoverSignal()
 	}
 	for _, ps := range w.panes {
@@ -433,29 +438,6 @@ func (w *WindowScope) SyncConfirmDialogSignals() {
 		uc := w.app.AgentRuntime.Workflow.UndoConfirm
 		syncOverlaySignal(s.WorkflowRevertOpen, rm != nil && w.OwnsSharedConfirm(rm.WindowID))
 		syncOverlaySignal(s.WorkflowUndoOpen, uc != nil && w.OwnsSharedConfirm(uc.WindowID))
-	}
-}
-
-// SyncHoverCardSignals 仅差量同步侧栏会话/项目悬停卡片的展示身份与锚点矩形信号（主窗使用）。
-func (w *WindowScope) SyncHoverCardSignals() {
-	if w == nil || w.Reactive == nil || w.app == nil {
-		return
-	}
-	s, hc := w.Reactive, &w.app.SessionList.HoverCard
-	if hc.ShownKind == HoverCardNone {
-		syncOverlaySignal(s.HoverCardKind, HoverCardNone)
-	}
-	syncOverlaySignal(s.HoverCardID, hc.ShownID)
-	syncOverlaySignal(s.HoverCardRect, hc.ShownRect)
-	if hc.ShownKind != HoverCardNone {
-		syncOverlaySignal(s.HoverCardKind, hc.ShownKind)
-	}
-}
-
-// NotifyHoverCardStats 递增本窗口悬停卡统计修订号，仅唤醒已挂载悬停卡内容区。
-func (w *WindowScope) NotifyHoverCardStats() {
-	if w != nil && w.Reactive != nil {
-		bumpOverlayRev(w.Reactive.HoverCardStatsRev)
 	}
 }
 

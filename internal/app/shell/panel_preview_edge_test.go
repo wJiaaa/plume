@@ -47,7 +47,7 @@ func TestPreviewImageResizeConvergesWithoutRepaintLoop(t *testing.T) {
 	writeCenterBoxTransparentPNG(t, bannerPath, 1600, 900)
 
 	h.app.Projects = []project.Project{{ID: "p-rsz", Name: "demo", Path: root}}
-	h.app.Sessions = []session.Summary{{ID: "s-rsz", ProjectID: "p-rsz", CWD: root, Title: "rsz-test"}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s-rsz", ProjectID: "p-rsz", CWD: root, Title: "rsz-test"}})
 	h.app.CurrentID = "s-rsz"
 	h.notifyAll()
 
@@ -128,7 +128,7 @@ func TestPreviewRevealHighlightClearsOnTailSlice(t *testing.T) {
 	}
 
 	h.app.Projects = []project.Project{{ID: "p-big", Name: "demo", Path: root}}
-	h.app.Sessions = []session.Summary{{ID: "s-big", ProjectID: "p-big", CWD: root, Title: "big-test"}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s-big", ProjectID: "p-big", CWD: root, Title: "big-test"}})
 	h.app.CurrentID = "s-big"
 	h.notifyAll()
 
@@ -187,7 +187,7 @@ func TestPreviewHeaderTreeSearchAbortReopenRecovers(t *testing.T) {
 	}
 
 	h.app.Projects = []project.Project{{ID: "p-srch", Name: "demo", Path: root}}
-	h.app.Sessions = []session.Summary{{ID: "s-srch", ProjectID: "p-srch", CWD: root, Title: "srch-test"}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s-srch", ProjectID: "p-srch", CWD: root, Title: "srch-test"}})
 	h.app.CurrentID = "s-srch"
 	h.notifyAll()
 
@@ -268,7 +268,7 @@ func TestPreviewMarkdownAutoRefreshAndNoSpuriousReload(t *testing.T) {
 	}
 
 	h.app.Projects = []project.Project{{ID: "p-md", Name: "demo", Path: root}}
-	h.app.Sessions = []session.Summary{{ID: "s-md", ProjectID: "p-md", CWD: root, Title: "md-test"}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s-md", ProjectID: "p-md", CWD: root, Title: "md-test"}})
 	h.app.CurrentID = "s-md"
 	h.notifyAll()
 

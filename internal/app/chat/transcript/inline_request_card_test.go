@@ -42,7 +42,7 @@ func TestInlineRequestCardLayoutSplitMenuAndSteadyBounds(t *testing.T) {
 	a := newWiringTestApp()
 	a.Prefs.SetReduceMotion("off")
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "内联请求卡稳态校验", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "内联请求卡稳态校验", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
@@ -217,7 +217,7 @@ func TestInlineRequestAwayPillScrollAndComposerUpFocus(t *testing.T) {
 	a := newWiringTestApp()
 	a.Prefs.SetReduceMotion("on")
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "滚离胶囊与键盘聚焦校验", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "滚离胶囊与键盘聚焦校验", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)

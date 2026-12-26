@@ -135,7 +135,7 @@ func renderSnapshotSidebarHover(t *testing.T) *image.RGBA {
 		MessageCount: 4,
 		UpdatedAt:    now,
 	}
-	h.app.Sessions = []session.Summary{s}
+	h.app.ReplaceSessionList([]session.Summary{s})
 	h.app.CurrentID = ""
 	h.app.Signals.Notify()
 	h.settle()
@@ -177,9 +177,9 @@ func renderSnapshotCompactDrawer(t *testing.T) *image.RGBA {
 	h.tester.Resize(680, 720)
 	h.app.SetSidebarOpen(true)
 	now := time.Now().UnixMilli()
-	h.app.Sessions = []session.Summary{
+	h.app.ReplaceSessionList([]session.Summary{
 		{ID: "snap-narrow-1", Title: "窄屏抽屉会话示例", MessageCount: 2, UpdatedAt: now},
-	}
+	})
 	h.app.Signals.Notify()
 	h.settle()
 	return h.tester.Image()
@@ -198,7 +198,7 @@ func renderSnapshotFilesPanel(t *testing.T) *image.RGBA {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = []session.Summary{{ID: s.ID, Title: "文件树示例", ProjectID: proj.ID, CWD: dir, MessageCount: 1, UpdatedAt: time.Now().UnixMilli()}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: s.ID, Title: "文件树示例", ProjectID: proj.ID, CWD: dir, MessageCount: 1, UpdatedAt: time.Now().UnixMilli()}})
 	h.app.sessions.OpenSession(s.ID)
 	panelfiles.OpenFilesPanel(&h.app.App, &h.app.panels.files)
 	h.tester.Frame()
@@ -235,7 +235,7 @@ func renderSnapshotChatMarkdown(t *testing.T) *image.RGBA {
 		},
 	}
 	h.app.Views[s.ID] = view
-	h.app.Sessions = []session.Summary{{ID: s.ID, Title: "Markdown 渲染检查", CWD: dir, MessageCount: 2, UpdatedAt: time.Now().UnixMilli()}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: s.ID, Title: "Markdown 渲染检查", CWD: dir, MessageCount: 2, UpdatedAt: time.Now().UnixMilli()}})
 	h.app.CurrentID = s.ID
 	h.app.Signals.Notify()
 	h.settle()
@@ -251,10 +251,10 @@ func renderSnapshotSettingsArchived(t *testing.T) *image.RGBA {
 	dir := t.TempDir()
 	proj := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "Plume", []string{dir})
 	now := time.Now().UnixMilli()
-	h.app.Sessions = []session.Summary{
+	h.app.ReplaceSessionList([]session.Summary{
 		{ID: "snap-arch-1", Title: "已归档会话一", ProjectID: proj.ID, CWD: dir, MessageCount: 6, Archived: true, UpdatedAt: now - 3600_000},
 		{ID: "snap-arch-2", Title: "已归档会话二", ProjectID: proj.ID, CWD: dir, MessageCount: 3, Archived: true, UpdatedAt: now - 7200_000},
-	}
+	})
 	h.app.OpenSettings(state.SecArchived)
 	h.app.Settings.ArchivedExpandedGroups = map[string]bool{proj.ID: true}
 	h.app.Signals.Notify()

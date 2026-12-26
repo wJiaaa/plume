@@ -17,17 +17,16 @@ import (
 	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
 
 func seedEnvironmentSession(t *testing.T, h *harness, title, cwd string, msgs []llm.Message) string {
 	t.Helper()
 	s := seedTestSession(t, h, title, msgs)
-	for i := range h.app.Sessions {
-		if h.app.Sessions[i].ID == s.ID {
-			h.app.Sessions[i].CWD = cwd
-		}
-	}
+	h.app.PatchSessionSummary(s.ID, func(sum *session.Summary) {
+		sum.CWD = cwd
+	})
 	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载环境卡片测试会话", func() bool {
 		v := h.app.CurrentView()

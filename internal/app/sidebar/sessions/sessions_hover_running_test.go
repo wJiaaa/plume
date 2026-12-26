@@ -130,6 +130,11 @@ func TestSessionHoverCardOmitsPluginGridAndShowsMinimalSummary(t *testing.T) {
 	a.SessionList.HoverCard.ShownKind = state.HoverCardSession
 	a.SessionList.HoverCard.ShownID = parentSum.ID
 	a.SessionList.HoverCard.ShownRect = ui.Rect{X: 10, Y: 40, W: 220, H: 32}
+	a.SidebarSignals().ApplyHoverCard(
+		a.SessionList.HoverCard.ShownKind,
+		a.SessionList.HoverCard.ShownID,
+		a.SessionList.HoverCard.ShownRect,
+	)
 
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true

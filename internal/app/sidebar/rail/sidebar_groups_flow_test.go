@@ -60,18 +60,26 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 		IsSessionHighlightedInSidebar: func(sid string) bool { return sid == a.CurrentID },
 	}
 
-	overlayNotifies := 0
+	sidebarNotifies := 0
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, theme.AccentBlue, 0.5)
 		p.Reduced = true
 		ui.Current().Root().Style(s.Background(p.WindowBg))
-		firstOv := true
-		ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainOverlays) }, func(_, _ uint64) {
-			if firstOv {
-				firstOv = false
+		firstWatch := true
+		sb := a.SidebarSignals()
+		ui.Watch(func() uint64 {
+			h := kit.FnvMixUint64(14695981039346656037, sb.WatchDrag())
+			h = kit.FnvMixUint64(h, sb.WatchMenus())
+			h = kit.FnvMixUint64(h, sb.WatchProjects())
+			h = kit.FnvMixUint64(h, sb.WatchGroups())
+			h = kit.FnvMixUint64(h, sb.WatchSessions())
+			return kit.FnvMixUint64(h, a.WatchOverlayVersion())
+		}, func(_, _ uint64) {
+			if firstWatch {
+				firstWatch = false
 				return
 			}
-			overlayNotifies++
+			sidebarNotifies++
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			BuildSidebar(a, &railHost, 260, 1, 0)
@@ -110,18 +118,21 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 	if !a.SessionList.SessDrag.Started {
 		t.Fatal("越过阈值后项目内单条会话应启动跨区拖拽")
 	}
-	// 悬停在 g2 内部连续微移：确认命中 g2 且同目标微移零 DomainOverlays 风暴。
+	// 悬停在 g2 内部连续微移：确认命中 g2 且同目标微移零侧栏信号风暴。
 	g2Target := g2Rect.Center()
 	tester.MoveTo(g2Target)
 	tester.Frame()
 	if a.SessionList.SessDrag.HoverGroupID != "g2" {
 		t.Fatalf("拖至「调研组」上应高亮 g2，实际 HoverGroupID=%q", a.SessionList.SessDrag.HoverGroupID)
 	}
-	ovAfterHit := overlayNotifies
+	notifiesAfterHit := sidebarNotifies
+	if notifiesAfterHit == 0 {
+		t.Fatal("拖拽启停与目标切换必须触发真实侧栏信号，避免监听失效导致永零假绿")
+	}
 	tester.MoveTo(ui.Point{X: g2Target.X + 2, Y: g2Target.Y + 2})
 	tester.Frame()
-	if overlayNotifies != ovAfterHit {
-		t.Fatalf("同目标内像素微移不得重复广播 DomainOverlays：before=%d after=%d", ovAfterHit, overlayNotifies)
+	if sidebarNotifies != notifiesAfterHit {
+		t.Fatalf("同目标内像素微移不得重复广播侧栏信号：before=%d after=%d", notifiesAfterHit, sidebarNotifies)
 	}
 	tester.Release(g2Target)
 	tester.Frame()
@@ -219,7 +230,7 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 	// 7. 关闭「启用会话分组」配置项：隐藏「分组」区并将已归组会话恢复回原项目/聊天区，重新开启后完整还原。
 	a.DismissSessionGroupUI()
 	a.Prefs.SetSessionGroupsEnabled(false)
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	a.SidebarSignals().BumpGroups()
 	tester.Frame()
 	if _, ok := tester.Find(locales.In("zh-Hans").SidebarSectionGroups()); ok {
 		t.Fatal("关闭分组开关后侧栏不应显示「分组」分区")
@@ -232,7 +243,7 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 	}
 
 	a.Prefs.SetSessionGroupsEnabled(true)
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	a.SidebarSignals().BumpGroups()
 	tester.Frame()
 	if _, ok := tester.Find(locales.In("zh-Hans").SidebarSectionGroups()); !ok {
 		t.Fatal("重新开启分组开关后应恢复显示「分组」分区")

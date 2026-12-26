@@ -36,7 +36,7 @@ func TestPopoutTranscriptFullParityToolsThinkingAndFooter(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	h.app.Sessions = []session.Summary{s}
+	h.app.ReplaceSessionList([]session.Summary{s})
 	h.app.Views[s.ID] = &state.SessionView{
 		Id:            s.ID,
 		GroupExpanded: map[string]bool{},
@@ -125,7 +125,7 @@ func TestPopoutSameSessionDualWindowViewportAndEnvCardIsolation(t *testing.T) {
 			},
 		)
 	}
-	h.app.Sessions = []session.Summary{s}
+	h.app.ReplaceSessionList([]session.Summary{s})
 	view := &state.SessionView{
 		Id:            s.ID,
 		GroupExpanded: map[string]bool{},
@@ -212,7 +212,7 @@ func TestPopoutHeaderMenuLightboxAndConfirmDialogsIsolatedAndCleaned(t *testing.
 		t.Fatal(err)
 	}
 	now := time.Now()
-	h.app.Sessions = []session.Summary{sB, sA}
+	h.app.ReplaceSessionList([]session.Summary{sB, sA})
 	h.app.Views[sA.ID] = &state.SessionView{
 		Id:            sA.ID,
 		GroupExpanded: map[string]bool{},
@@ -315,7 +315,7 @@ func TestPopoutMainPanelActionsFocusMainWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	h.app.Sessions = []session.Summary{s}
+	h.app.ReplaceSessionList([]session.Summary{s})
 	h.app.Views[s.ID] = &state.SessionView{
 		Id:            s.ID,
 		GroupExpanded: map[string]bool{},

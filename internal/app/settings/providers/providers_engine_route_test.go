@@ -439,7 +439,7 @@ func TestNewExternalEngineProbeActionSuccessAndFailure(t *testing.T) {
 	}
 	a, host, _ := newSynthesisTestApp(t, ext)
 	a.CurrentID = "s1"
-	a.Sessions = []session.Summary{{ID: "s1", CWD: "/workspace/demo"}}
+	a.ReplaceSessionList([]session.Summary{{ID: "s1", CWD: "/workspace/demo"}})
 
 	// 1. 失败时绝不吞错：原样透传错误到 onDone 并弹 error Toast。
 	var gotCWD string

@@ -541,7 +541,7 @@ func TestGroupPagePanelMaximizeFrozenBodyAndHeader(t *testing.T) {
 	h.app.actions.OpenRailPage(botsPageSurface)
 	h.app.SetSidebarOpen(true)
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainSidebar)
+	h.app.SidebarSignals().BumpShortcuts()
 	h.applyUntil("群 A 出现", func() bool {
 		h.tester.Frame()
 		return h.tester.HasText(groupAName)

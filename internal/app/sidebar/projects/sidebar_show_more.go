@@ -33,7 +33,7 @@ func (a *view) expandProjectSessions(projectID string) {
 		a.app.SessionList.ShownByProject = map[string]int{}
 	}
 	a.app.SessionList.ShownByProject[projectID] = a.projectShownCount(projectID) + sidebarSessionPage
-	a.app.Signals.Notify(kit.DomainSidebar)
+	a.app.SidebarSignals().BumpProjects()
 }
 
 func (a *view) collapseProjectSessions(projectID string) {
@@ -41,7 +41,7 @@ func (a *view) collapseProjectSessions(projectID string) {
 		return
 	}
 	a.app.SessionList.ShownByProject[projectID] = sidebarSessionPage
-	a.app.Signals.Notify(kit.DomainSidebar)
+	a.app.SidebarSignals().BumpProjects()
 }
 
 // buildProjectShowMore 对齐旧版 ProjectList.tsx 的 ShowMore：
@@ -170,8 +170,7 @@ func (a *view) buildSidebarCarriedPill() {
 	sessDragY := sidebarsess.EnsureDragY(&a.app.SessionList.SessDrag.DragY, 0)
 
 	ui.DynamicOn(func() carriedPillKey {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchDrag()
 		switch {
 		case a.app.SessionList.ProjDrag.Started && a.app.SessionList.ProjDrag.Title != "":
 			return carriedPillKey{active: true, kind: "project", title: a.app.SessionList.ProjDrag.Title}

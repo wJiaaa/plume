@@ -21,6 +21,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -85,12 +86,10 @@ func seedEnvProjectSession(t *testing.T, h *harness, title, cwd string, withProj
 		})
 	}
 	s := seedTestSession(t, h, title, msgs)
-	for i := range h.app.Sessions {
-		if h.app.Sessions[i].ID == s.ID {
-			h.app.Sessions[i].CWD = cwd
-			h.app.Sessions[i].ProjectID = projID
-		}
-	}
+	h.app.PatchSessionSummary(s.ID, func(sum *session.Summary) {
+		sum.CWD = cwd
+		sum.ProjectID = projID
+	})
 	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载环境 Git 测试会话", func() bool {
 		v := h.app.CurrentView()
@@ -204,7 +203,7 @@ func TestEnvironmentGitNoModelFallbackCommitDialog(t *testing.T) {
 
 	const manualMsg = "feat: manual fallback commit"
 	panelgit.EnvCommitState(&h.app.panels.git).CommitMsg = manualMsg
-	h.app.Signals.Notify()
+	h.app.PanelSignals().BumpPanelModal()
 	h.settle()
 
 	// 弹窗右下角按钮顺序为 [取消, 提交]（无远端）；基于唯一的「取消」按钮向右偏移 24px 真实点击弹窗主「提交」按钮。

@@ -10,7 +10,6 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 )
@@ -79,8 +78,10 @@ func TestSidebarNoRebuildOnTimeTickOrUpdatedAt(t *testing.T) {
 	if _, ok := tester.Find("5 分钟"); !ok {
 		t.Fatalf("移开悬停后应显示「5 分钟」，当前文本=%q", tester.Texts())
 	}
-	a.Sessions[0].UpdatedAt = time.Now().Add(-10 * time.Second).UnixMilli()
-	a.Signals.Notify(kit.DomainSidebar)
+	a.PatchSessionSummary(a.Sessions[0].ID, func(s *session.Summary) {
+		s.UpdatedAt = time.Now().Add(-10 * time.Second).UnixMilli()
+	})
+	a.SidebarSignals().BumpSessions()
 	tester.Frame()
 	if a.SessionList.ProjEls["p1"] != projEl || !projEl.Valid() {
 		t.Fatalf("仅更新 UpdatedAt（不改排序）不应销毁重建项目分组节点")
@@ -141,8 +142,10 @@ func TestSidebarNoRebuildOnTitleUpdateAndPlaysReveal(t *testing.T) {
 	}
 
 	// 更新会话标题：整棵侧栏树不重建，并启动 200ms 模糊退场 + 逐字聚焦入场。
-	a.Sessions[0].Title = "智能概括新标题"
-	a.Signals.Notify(kit.DomainSidebar)
+	a.PatchSessionSummary(a.Sessions[0].ID, func(s *session.Summary) {
+		s.Title = "智能概括新标题"
+	})
+	a.SidebarSignals().BumpSessions()
 	tester.Frame()
 
 	if a.SessionList.ProjEls["p1"] != projEl || !projEl.Valid() {

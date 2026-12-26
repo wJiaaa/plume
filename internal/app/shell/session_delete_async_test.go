@@ -44,6 +44,7 @@ func TestOpenSessionDeleteConfirmNonBlockingAndBackfillsRisk(t *testing.T) {
 		t.Fatalf("普通会话删除确认弹窗未渲染会话标题，texts=%q", h.tester.Texts())
 	}
 	h.app.SessionList.ConfirmDelete = nil
+	h.app.SidebarSignals().BumpMenus()
 	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 
@@ -53,7 +54,8 @@ func TestOpenSessionDeleteConfirmNonBlockingAndBackfillsRisk(t *testing.T) {
 	h.app.Prefs.SetSelectedProjectID(proj.ID)
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return &captureReplyModel{} }
 	h.app.worktreeCoord.SetPickForProject(proj.ID, true)
-	h.app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
+	h.app.SidebarSignals().BumpProjects()
+	h.app.Signals.Notify(kit.DomainComposer)
 	h.settle()
 
 	h.sendByEnter("初始化测试工作树会话")
@@ -90,11 +92,13 @@ func TestOpenSessionDeleteConfirmNonBlockingAndBackfillsRisk(t *testing.T) {
 
 	// 3. 刚打开立即关闭：过期后台探测回包不得重新污染已关闭的 ConfirmDelete。
 	h.app.SessionList.ConfirmDelete = nil
+	h.app.SidebarSignals().BumpMenus()
 	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 
 	sidebarsess.OpenSessionDeleteConfirm(&h.app.App, &h.app.sidebar.sessions, wtSum)
 	h.app.SessionList.ConfirmDelete = nil
+	h.app.SidebarSignals().BumpMenus()
 	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 	// 再次打开普通会话，等待后台收敛，确认前一次工作树探测不会串写到当前普通会话弹窗。

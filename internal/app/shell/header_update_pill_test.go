@@ -266,7 +266,7 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	// 4. 切至独立页（插件市场）：点击胶囊展开精简浮层，确认无重复标题与冗长灰条，且 Hover 胶囊不再叠出 Tooltip。
 	h.app.AgentRuntime.SidebarNav.SwitchTo("extensions")
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainSidebar)
+	h.app.SidebarSignals().BumpShortcuts()
 	h.settle()
 	extPill, okExtPill := h.tester.Find("更新 v0.4.2")
 	if !okExtPill {

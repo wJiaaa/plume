@@ -268,7 +268,9 @@ func TestChoiceCardHiddenUnderStewardAndRestoresOnStop(t *testing.T) {
 	}
 
 	// 单会话代管开启：隐藏选择卡且不回退暴露 JSON。
-	app.Sessions[0].Steward = "plume.steward-demo"
+	app.PatchSessionSummary(app.Sessions[0].ID, func(s *session.Summary) {
+		s.Steward = "plume.steward-demo"
+	})
 	app.PluginsSignals().BumpSteward()
 	tester.Frame()
 	if tester.HasText("蓝绿发布") || tester.HasText("采用哪种发布方式？") || tester.HasText("复制代码") {
@@ -276,7 +278,9 @@ func TestChoiceCardHiddenUnderStewardAndRestoresOnStop(t *testing.T) {
 	}
 
 	// 解除单会话代管但开启全局代管：继续保持隐藏。
-	app.Sessions[0].Steward = ""
+	app.PatchSessionSummary(app.Sessions[0].ID, func(s *session.Summary) {
+		s.Steward = ""
+	})
 	app.AgentRuntime.Steward = state.StewardBannerState{Active: true, PluginID: "plume.steward-demo", DisplayName: "Steward"}
 	app.PluginsSignals().BumpSteward()
 	tester.Frame()

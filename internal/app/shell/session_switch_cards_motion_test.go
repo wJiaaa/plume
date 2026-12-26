@@ -74,11 +74,11 @@ func TestSessionSwitchEnvCardPersistentSpringAndSections(t *testing.T) {
 		refFile3 = "internal/core/gamma_018.go"
 	)
 
-	h.app.Sessions = []session.Summary{
+	h.app.ReplaceSessionList([]session.Summary{
 		{ID: sidRich, Title: "会话A-重内容概览卡", ProjectID: "proj-018", CWD: cwd, MessageCount: 2, UpdatedAt: now},
 		{ID: sidLean, Title: "会话B-精简概览卡", ProjectID: "proj-018", CWD: cwd, MessageCount: 2, UpdatedAt: now - 1000},
 		{ID: subID, Title: subTitle, ProjectID: "proj-018", CWD: cwd, Owner: "plume.subagents", ParentSessionID: sidRich, UpdatedAt: now},
-	}
+	})
 	h.app.Views[sidRich] = make018RichSessionView(
 		sidRich, "请分析三个核心文件", "已完成三个核心文件分析。",
 		[]string{refFile1, refFile2, refFile3}, 2,
@@ -210,11 +210,11 @@ func TestSessionSwitchRightPlanTranscriptTitleAndMicroTransitions(t *testing.T) 
 		title3     = "顶栏标题三-018"
 	)
 
-	h.app.Sessions = []session.Summary{
+	h.app.ReplaceSessionList([]session.Summary{
 		{ID: sidP1, Title: title1, ProjectID: "proj-018", CWD: cwd, MessageCount: 2, UpdatedAt: now},
 		{ID: sidP2, Title: title2, ProjectID: "proj-018", CWD: cwd, MessageCount: 2, UpdatedAt: now - 1000},
 		{ID: sidP3, Title: title3, ProjectID: "proj-018", CWD: cwd, MessageCount: 2, UpdatedAt: now - 2000},
-	}
+	})
 	h.app.Views[sidP1] = make018RichSessionView(
 		sidP1, "执行一号计划", body1Text+"\n\n:followup["+ghost1Text+"]",
 		[]string{"a.go", "b.go", "c.go"}, 1,

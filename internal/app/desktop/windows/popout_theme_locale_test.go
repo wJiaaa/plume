@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -217,12 +216,12 @@ func TestSessionPopoutZeroRebuildOnThemeLocaleAndPinStable(t *testing.T) {
 		t.Fatalf("切换英文后停靠回主窗按钮标签应更新为 %q", locales.In("en").WindowOpenInMain())
 	}
 
-	// DomainSidebar 变更应实时更新会话标题且 0 重建。
+	// SessionsRev 变更应实时更新会话标题且 0 重建。
 	sessTitle = "Renamed Session"
-	a.Signals.Notify(kit.DomainSidebar)
+	a.SidebarSignals().BumpSessions()
 	tester.Frame()
 	if paneMounts != 1 || !tester.HasText("Renamed Session") {
-		t.Fatalf("DomainSidebar 变更应实时更新标题且零重建：mounts=%d texts=%q", paneMounts, tester.Texts())
+		t.Fatalf("SessionsRev 变更应实时更新标题且零重建：mounts=%d texts=%q", paneMounts, tester.Texts())
 	}
 	assertReactiveClean(t, tester)
 }

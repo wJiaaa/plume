@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
@@ -182,7 +181,7 @@ func BuildSidebarProjectStickyHeader(a *state.App, h *Host, keyPrefix string, pr
 	v := newView(a, h)
 	secKey := state.ProjectKeyPrefix + proj.ID
 	open := func() bool {
-		_ = v.app.Signals.Watch(kit.DomainSidebar)
+		_ = v.app.SidebarSignals().WatchProjects()
 		return !sidebarsess.IsSectionCollapsed(v.app, secKey)
 	}
 	v.buildProjectHeaderShell(keyPrefix+"sticky-proj-"+proj.ID, secKey, -1, proj, sessions, open, false, onToggle)

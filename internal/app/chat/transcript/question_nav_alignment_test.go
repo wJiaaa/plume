@@ -109,7 +109,7 @@ func TestQuestionNavNarrowWindowHideAndWideLeftAlignment(t *testing.T) {
 			a.Prefs.SetReduceMotion("on")
 			a.Prefs.SetWideChat(tc.wideChat)
 			a.CurrentID = "sess-qnav-align"
-			a.Sessions = []session.Summary{{ID: "sess-qnav-align", Title: "导航对齐", CWD: "/tmp/proj"}}
+			a.ReplaceSessionList([]session.Summary{{ID: "sess-qnav-align", Title: "导航对齐", CWD: "/tmp/proj"}})
 			a.Views["sess-qnav-align"] = &state.SessionView{
 				Id:       "sess-qnav-align",
 				Messages: makeQuestionNavTestMessages(5),
@@ -205,7 +205,7 @@ func TestQuestionNavAutoHidesWhenRightDockShrinksGutter(t *testing.T) {
 	envPrefs.Open = false
 	a.Prefs.SetEnvironmentCard(&envPrefs)
 	a.CurrentID = "sess-qnav-dock"
-	a.Sessions = []session.Summary{{ID: "sess-qnav-dock", Title: "右停靠导航", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: "sess-qnav-dock", Title: "右停靠导航", CWD: "/tmp/proj"}})
 	a.Views["sess-qnav-dock"] = &state.SessionView{
 		Id:       "sess-qnav-dock",
 		Messages: makeQuestionNavTestMessages(5),

@@ -49,15 +49,32 @@ func TestUISignalsBatchOrderDedupNestingAndPanicReset(t *testing.T) {
 
 	// 2. 先具名通知未惰性分配域，再无参全量通知：具名域按序被惰性创建并递增，已订阅域亦仅刷一次。
 	seen = nil
-	sigs.Batch(func() {
-		sigs.Notify(DomainSidebar, DomainOverlays)
-		sigs.Notify()
+	var bus2 UISignals
+	var seen2 []UIDomain
+	tt2 := ui.NewTester(func() {
+		for _, dom := range []UIDomain{DomainChat, DomainOverlays} {
+			d := dom
+			first := true
+			ui.Watch(func() uint64 { return bus2.Watch(d) }, func(_, _ uint64) {
+				if first {
+					first = false
+					return
+				}
+				seen2 = append(seen2, d)
+			})
+		}
+	}, 320, 200)
+	defer tt2.Close()
+	tt2.Frame()
+	bus2.Batch(func() {
+		bus2.Notify(DomainComposer, DomainOverlays)
+		bus2.Notify()
 	})
-	if sigs.sigs[DomainSidebar] == nil || sigs.sigs[DomainSidebar].Peek() != 1 {
-		t.Fatalf("先具名 Notify(DomainSidebar) 后无参 Notify() 应惰性分配并递增该域，got=%v", sigs.sigs[DomainSidebar])
+	if bus2.sigs[DomainComposer] == nil || bus2.sigs[DomainComposer].Peek() != 1 {
+		t.Fatalf("先具名 Notify(DomainComposer) 后无参 Notify() 应惰性分配并递增该域，got=%v", bus2.sigs[DomainComposer])
 	}
-	if len(seen) != 3 || seen[0] != DomainOverlays {
-		t.Fatalf("混合具名与全量 Notify 应保序且每域仅刷一次：seen=%v", seen)
+	if len(seen2) != 2 || seen2[0] != DomainOverlays {
+		t.Fatalf("混合具名与全量 Notify 应保序且每域仅刷一次：seen=%v", seen2)
 	}
 
 	// 3. Batch 内 panic 时 defer 仍安全复位 batchDepth，后续 Notify 正常生效。

@@ -53,7 +53,6 @@ func (a *view) buildSettingsOverlay() {
 		if nextOpen && !prevOpen {
 			if w := winSize.Peek().Width; w > 0 && w < kit.CompactWindowWidth && a.app.SidebarOpen {
 				a.app.SetSidebarOpen(false)
-				a.app.Signals.Notify(kit.DomainSidebar)
 			}
 		}
 	})

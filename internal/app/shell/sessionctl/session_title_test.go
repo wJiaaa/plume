@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -64,8 +63,10 @@ func TestSessionTitleReactiveThemeLocaleAndCleanSignals(t *testing.T) {
 	lightPx := tester.Image().RGBAAt(2, 2)
 
 	// 更新会话标题 + 切暗黑主题 + 切英文语言：零重建全部实时响应。
-	a.Sessions[0].Title = "已重命名标题"
-	a.Signals.Notify(kit.DomainSidebar)
+	a.PatchSessionSummary(a.Sessions[0].ID, func(s *session.Summary) {
+		s.Title = "已重命名标题"
+	})
+	a.SidebarSignals().BumpSessions()
 	darkSig.Set(true)
 	tester.SetDark(true)
 	tester.SetLocale("en")
@@ -221,8 +222,10 @@ func TestSessionTitleRenamePlaysTwoPhaseBlurReveal(t *testing.T) {
 	}
 
 	// 同会话改标题：外层不重建，启动 200ms 退场 + 逐字聚焦显影。
-	a.Sessions[0].Title = "简洁新标题"
-	a.Signals.Notify(kit.DomainSidebar)
+	a.PatchSessionSummary(a.Sessions[0].ID, func(s *session.Summary) {
+		s.Title = "简洁新标题"
+	})
+	a.SidebarSignals().BumpSessions()
 	tt.Frame()
 	if builds != 1 {
 		t.Fatalf("同会话改标题不应重建顶栏，builds=%d", builds)

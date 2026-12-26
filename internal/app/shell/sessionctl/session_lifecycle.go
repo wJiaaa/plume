@@ -14,7 +14,6 @@ import (
 	panelgit "plume/internal/app/panel/git"
 	panelpreview "plume/internal/app/panel/preview"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace"
 )
 
@@ -299,7 +298,7 @@ func (s *Controller) PublishSessionArchived(sessionID, projectID, cwd string, ar
 	}
 	s.HandleWorktreeArchive(sid, projectID, cwd, archived)
 	s.App.PluginsSignals().BumpLightSlots()
-	s.App.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	s.App.SidebarSignals().BumpSessions()
 }
 
 // PublishSessionDeleted 发布会话删除事件（携带删前捕获的可信归属与工作目录快照）、
@@ -322,7 +321,7 @@ func (s *Controller) PublishSessionDeleted(sessionID string) {
 		s.OnSessionDeletedNotify(sid)
 	}
 	s.App.PluginsSignals().BumpLightSlots()
-	s.App.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	s.App.SidebarSignals().BumpSessions()
 }
 
 // PublishPaneFocusChanged 发布双分屏窗格焦点切换生命周期事件（仅携带 paneId，严禁暴露 cwd）。

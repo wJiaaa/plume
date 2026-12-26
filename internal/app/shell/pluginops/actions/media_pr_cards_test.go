@@ -128,7 +128,7 @@ func TestVisibleCardsMultiPaneTrackingAndEviction(t *testing.T) {
 func TestMediaCopySaveRevealAndImageCardDeps(t *testing.T) {
 	dataDir := t.TempDir()
 	app, rt, uiLoop := newTestAppWithSerialUI(t, dataDir)
-	app.Sessions = []session.Summary{{ID: "sess-a"}, {ID: "sess-b"}}
+	app.ReplaceSessionList([]session.Summary{{ID: "sess-a"}, {ID: "sess-b"}})
 	app.Views["sess-a"] = &state.SessionView{Id: "sess-a"}
 
 	store := sessionops.PluginMediaStore{DataDir: dataDir, Store: rt.Data.Store}

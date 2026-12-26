@@ -575,7 +575,7 @@ func TestSessionSummaryCloneIsolatesTitleRefreshAndPeerGrants(t *testing.T) {
 		t.Fatal("篡改 ID 的 PatchSessionSummary 必须被拒绝")
 	}
 	if a.SessionListRevision() != revBeforeReject {
-		t.Fatalf("被拒补丁不得推进 sessionListRevision：got=%d want=%d", a.SessionListRevision(), revBeforeReject)
+		t.Fatalf("被拒补丁不得推进 SessionListRevision：got=%d want=%d", a.SessionListRevision(), revBeforeReject)
 	}
 	afterReject, ok := a.FindSession("s-iso")
 	if !ok || afterReject.TitleRefresh == nil || afterReject.TitleRefresh.CheckCount != 2 || afterReject.TitleRefresh.SuggestionsOff {
@@ -606,7 +606,7 @@ func TestSessionSummaryCloneIsolatesTitleRefreshAndPeerGrants(t *testing.T) {
 		t.Fatal("合法补丁应返回 true")
 	}
 	if a.SessionListRevision() != revBeforeReject+1 {
-		t.Fatalf("有效补丁应递增 sessionListRevision：got=%d want=%d", a.SessionListRevision(), revBeforeReject+1)
+		t.Fatalf("有效补丁应递增 SessionListRevision：got=%d want=%d", a.SessionListRevision(), revBeforeReject+1)
 	}
 
 	leakedRefresh.CheckCount = 500

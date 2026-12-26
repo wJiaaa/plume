@@ -152,7 +152,7 @@ func TestMainChatMidFadeShot(t *testing.T) {
 			&state.ChatMessage{Id: i*2 + 2, Seq: i*2 + 1, Mine: false, Text: fmt.Sprintf("第 %d 轮主对话回复：这里是一段用于对比上下边缘渐隐效果的较长说明文本。\n\n- 顶部内容在顶栏下方淡出\n- 底部内容在输入框上方淡出", i+1), Done: true, CreatedAt: base.Add(time.Duration(i*2+1) * time.Second)},
 		)
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID, Messages: msgs}
 	h.app.CommitActiveSession(sess.ID)
 	h.app.Signals.Notify()

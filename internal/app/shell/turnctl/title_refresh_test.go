@@ -45,7 +45,7 @@ func TestStartTitleRefreshAsyncOffersWhenTopicShifted(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("SetAutoTitle failed: ok=%v err=%v", ok, err)
 	}
-	a.Sessions = []session.Summary{sum}
+	a.ReplaceSessionList([]session.Summary{sum})
 	a.CurrentID = sum.ID
 	view := &state.SessionView{
 		Id:       sum.ID,
@@ -101,7 +101,7 @@ func TestStartTitleRefreshAsyncSkipsSimilarTitleAndSupersededTurn(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.Sessions = []session.Summary{sum}
+		a.ReplaceSessionList([]session.Summary{sum})
 		view := &state.SessionView{
 			Id:       sum.ID,
 			Messages: buildCompletedTurns(3, "继续排查用户登录报错", "已经定位到登录令牌校验异常。"),
@@ -135,7 +135,7 @@ func TestStartTitleRefreshAsyncSkipsSimilarTitleAndSupersededTurn(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.Sessions = []session.Summary{sum}
+		a.ReplaceSessionList([]session.Summary{sum})
 		view := &state.SessionView{
 			Id:       sum.ID,
 			Messages: buildCompletedTurns(3, "重构缓存淘汰策略", "好的，准备重构。"),

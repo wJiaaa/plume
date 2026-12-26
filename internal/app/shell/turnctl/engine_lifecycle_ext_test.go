@@ -53,7 +53,7 @@ func TestPluginEngineExtraRootsWarningAndRevertForkLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.Sessions = []session.Summary{sum}
+	a.ReplaceSessionList([]session.Summary{sum})
 
 	// 1. 验证 ExtraRoots 透传与 warning 事件经 OnWarning 透出且不污染正文。
 	res, err := tc.runPluginEngineTurn(context.Background(), st, nil, agent.TurnRequest{
@@ -162,7 +162,7 @@ func TestPluginEngineExtraRootsWarningAndRevertForkLifecycle(t *testing.T) {
 	if _, err := tc.runPluginEngineTurn(context.Background(), st, nil, agent.TurnRequest{SessionID: sum2.ID, Text: "r2", Scope: workspace.Scope{CWD: ws}}, engModel, agent.TurnCallbacks{}); err != nil {
 		t.Fatal(err)
 	}
-	a.Sessions = append(a.Sessions, sum2)
+	a.ReplaceSessionList(append(a.Sessions, sum2))
 	view2 := &state.SessionView{Id: sum2.ID}
 	a.Views[sum2.ID] = view2
 	tc.TruncateAndRunTurn(view2, 2, "r2-retry", nil, engModel)

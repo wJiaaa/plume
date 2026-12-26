@@ -286,10 +286,10 @@ func TestSideChatPanelOpenReuseRebindAndCloseSubsessionPanels(t *testing.T) {
 func TestResolveTurnModelStrictNoFallbackAndOpenSession(t *testing.T) {
 	store := newCollabTestStore(t)
 	a, rt, _ := newCollabTestState(t, store)
-	a.Sessions = []session.Summary{
+	a.ReplaceSessionList([]session.Summary{
 		{ID: "parent-ext", HarnessID: "missing-harness", Model: "missing/m1"},
 		{ID: "top-spawn", Model: "openai/gpt-5"},
-	}
+	})
 	sessCtl := sessionctl.New(a)
 	var splitOpened string
 	host := New(Deps{
@@ -804,7 +804,7 @@ func TestStartSubsessionTurnHydratesPersistedHistoryBeforeStart(t *testing.T) {
 	}
 
 	// 模拟冷重启：Sessions 中存在摘要，但 Views[childID] 为空（用户尚未打开子面板）。
-	a.Sessions = []session.Summary{parentSum, childSum}
+	a.ReplaceSessionList([]session.Summary{parentSum, childSum})
 	a.Views = map[string]*state.SessionView{}
 	a.Models = []state.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}}
 
@@ -907,7 +907,7 @@ func TestSubsessionTurnIsLaunchNotHuman(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.Sessions = []session.Summary{parentSum, spawnedSum}
+	a.ReplaceSessionList([]session.Summary{parentSum, spawnedSum})
 	a.Models = []state.ComposerModel{{
 		Id:         "openai/gpt-5",
 		ProviderID: "openai",
@@ -1130,7 +1130,7 @@ func TestPeerInboxMustAskHumanApproveRefuseRejudge(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.Prefs.SetPermissionMode(string(agent.PermissionBypass))
-	a.Sessions = []session.Summary{targetSum}
+	a.ReplaceSessionList([]session.Summary{targetSum})
 
 	sessCtl := sessionctl.New(a)
 	turnCtl := turnctl.New(a, sessCtl)
@@ -1311,7 +1311,7 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.Sessions = []session.Summary{parentSum, childSum}
+	a.ReplaceSessionList([]session.Summary{parentSum, childSum})
 	a.Models = []state.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"}}
 
 	sessCtl := sessionctl.New(a)

@@ -110,10 +110,10 @@ func (f *fakeChatSlots) MentionItems(req stateplugins.MentionQuery, _ locales.Me
 // TestDualPaneSameFrameIsolationAndShortcutGating 验证同帧渲染两个独立 ChatPane 无 Key 冲突、审批隔离、快捷键门控与 Markdown 零污染。
 func TestDualPaneSameFrameIsolationAndShortcutGating(t *testing.T) {
 	a := newWiringTestApp()
-	a.Sessions = []session.Summary{
+	a.ReplaceSessionList([]session.Summary{
 		{ID: "sess-left", Title: "左侧会话", CWD: "/tmp/proj-left"},
 		{ID: "sess-right", Title: "右侧会话", CWD: "/tmp/proj-right"},
-	}
+	})
 	a.Views["sess-left"] = &state.SessionView{
 		Id: "sess-left",
 		Messages: []*state.ChatMessage{
@@ -268,7 +268,7 @@ func TestChildPaneModeStripsChromeAndMargins(t *testing.T) {
 			},
 		},
 	}
-	a.Sessions = []session.Summary{{ID: "sess-child", Title: "子会话", CWD: "/tmp/proj-child"}}
+	a.ReplaceSessionList([]session.Summary{{ID: "sess-child", Title: "子会话", CWD: "/tmp/proj-child"}})
 	child := pane.NewChatPane("side-child", pane.ModeChild)
 	child.SessionID = "sess-child"
 	child.StageW = 1280
@@ -366,7 +366,7 @@ func TestChildPaneElectronMarginsNarrowAndWide(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newWiringTestApp()
-			a.Sessions = []session.Summary{{ID: "sess-side", Title: "侧边聊天", CWD: "/tmp/proj"}}
+			a.ReplaceSessionList([]session.Summary{{ID: "sess-side", Title: "侧边聊天", CWD: "/tmp/proj"}})
 			a.Views["sess-side"] = &state.SessionView{
 				Id: "sess-side",
 				Messages: []*state.ChatMessage{
@@ -424,10 +424,10 @@ func TestChildPaneElectronMarginsNarrowAndWide(t *testing.T) {
 // TestPluginSlotsComposerSelectionQueueAndMention 验证 Plugins==nil 零开销及 ComposerAbove/SelectionActions/QueueActions/MentionItems 扩展槽回调。
 func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 	a := newWiringTestApp()
-	a.Sessions = []session.Summary{
+	a.ReplaceSessionList([]session.Summary{
 		{ID: "sess-a", Title: "会话A", CWD: "/tmp/a"},
 		{ID: "sess-b", Title: "会话B", CWD: "/tmp/b"},
-	}
+	})
 	a.Views["sess-a"] = &state.SessionView{
 		Id: "sess-a",
 		Messages: []*state.ChatMessage{

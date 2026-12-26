@@ -31,7 +31,7 @@ func collabChildPaneID(v pluginsurface.View, fallback string) string {
 
 func mountOwnedChildPane(a *state.App, v pluginsurface.View, childID string, allowRebind bool, onOwned func()) {
 	ui.DynamicOn(func() bool {
-		_ = a.Signals.Signal(kit.DomainSidebar).Get()
+		_ = a.SidebarSignals().WatchSessions()
 		return CollabVerifyChildOwnership(a, v, childID, allowRebind)
 	}, func(owned bool) {
 		if owned {

@@ -16,6 +16,7 @@ import (
 	panelpreview "plume/internal/app/panel/preview"
 	"plume/internal/app/state"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 )
 
 func buildLongUniqueMarkdownReply(sections int) string {
@@ -96,11 +97,9 @@ func TestPanelExpandSmoothReflowWithoutFreezing(t *testing.T) {
 				{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: reply}}, StopReason: llm.StopDone, Timestamp: now - 1000},
 			})
 			if realCWD {
-				for i := range h.app.Sessions {
-					if h.app.Sessions[i].ID == s.ID {
-						h.app.Sessions[i].CWD = cwd
-					}
-				}
+				h.app.PatchSessionSummary(s.ID, func(sum *session.Summary) {
+					sum.CWD = cwd
+				})
 			}
 			h.app.sessions.OpenSession(s.ID)
 			h.applyUntil("加载长会话", func() bool {

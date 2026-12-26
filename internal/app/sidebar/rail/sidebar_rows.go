@@ -45,7 +45,7 @@ func (a *view) buildSessionTreeNodes(keyPrefix, sourceKind, containerID string, 
 			n, i := node, idx
 			if canReorder {
 				ui.Show(func() bool {
-					_ = a.app.Signals.Watch(kit.DomainSidebar)
+					_ = a.app.SidebarSignals().WatchDrag()
 					d := a.app.SessionList.SessDrag
 					return d.Started && d.HoverGroupID == "" && d.HoverUngroup == "" &&
 						d.SourceKind == sourceKind && d.ProjectID == containerID && d.To == i && d.From > i
@@ -59,7 +59,7 @@ func (a *view) buildSessionTreeNodes(keyPrefix, sourceKind, containerID string, 
 				})
 				if len(n.Children) > 0 {
 					anim.PlumeCollapseDynamic(keyPrefix+"children-"+n.Summary.ID, func() bool {
-						_ = a.app.Signals.Watch(kit.DomainSidebar)
+						_ = a.app.SidebarSignals().WatchSessions()
 						return !sidebarsess.IsParentSessionCollapsed(a.app, n.Summary.ID)
 					}, reducedFn, func() {
 						ui.Column().Style(s.Width(s.Fill), s.Padding(2, 0, 0, 0), s.Gap(2)).Children(func() {
@@ -73,7 +73,7 @@ func (a *view) buildSessionTreeNodes(keyPrefix, sourceKind, containerID string, 
 
 			if canReorder {
 				ui.Show(func() bool {
-					_ = a.app.Signals.Watch(kit.DomainSidebar)
+					_ = a.app.SidebarSignals().WatchDrag()
 					d := a.app.SessionList.SessDrag
 					return d.Started && d.HoverGroupID == "" && d.HoverUngroup == "" &&
 						d.SourceKind == sourceKind && d.ProjectID == containerID && d.To == i && d.From < i
@@ -217,7 +217,9 @@ func (a *view) buildSessionRowMainButton(ctx *sessionRowViewCtx) {
 					a.host.OpenSession(ctx.sessionID)
 				}
 			}
-			a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+			sb := a.app.SidebarSignals()
+			sb.BumpSessions()
+			sb.BumpShortcuts()
 		},
 		Children: func(_ primitive.InteractiveState) {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
@@ -245,7 +247,8 @@ func (a *view) buildSessionRowMainButton(ctx *sessionRowViewCtx) {
 				})
 				ui.Show(func() bool { return !ctx.revealMemo.Get() }, func() {
 					ui.DynamicOn(func() sidebarTrailKey {
-						_ = a.app.Signals.Watch(kit.DomainSidebar)
+						sb := a.app.SidebarSignals()
+						_, _ = sb.WatchSessions(), sb.WatchProjects()
 						_ = a.app.Signals.Watch(kit.DomainComposer)
 						ps := a.app.PluginsSignals()
 						_, _, _ = ps.WatchSessionMark(), ps.WatchLightSlots(), ps.WatchCatalog()
@@ -357,7 +360,9 @@ func (a *view) buildSessionRowLeadingStatus(ctx *sessionRowViewCtx) {
 		}
 		statusWrap.Children(func() {
 			ui.DynamicOn(func() statusMarkKey {
-				_ = a.app.Signals.Watch(kit.DomainSidebar)
+				sb := a.app.SidebarSignals()
+				_, _ = sb.WatchSessions(), sb.WatchProjects()
+				_ = a.app.WatchStageNav()
 				return a.computeStatusMarkKey(a.latestSessionSummary(ctx.summary), ctx.c.Locale())
 			}, func(sk statusMarkKey) {
 				a.sessionStatusMark(a.latestSessionSummary(ctx.summary), sk, ctx.r)
@@ -406,7 +411,7 @@ func (a *view) buildSessionRowHoverActions(ctx *sessionRowViewCtx) {
 				mn := a.app.SessionList.Menu
 				if mn != nil && mn.SessionID == ctx.sessionID && mn.AnchorKey == ctx.rowKey && !mn.BelowAnchor && !mn.FromPoint {
 					a.app.CloseSessionMenu()
-					a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+					a.app.SidebarSignals().BumpMenus()
 					return
 				}
 				a.app.SessionMenuAnchorHandle = moreBtn
@@ -420,7 +425,7 @@ func (a *view) buildSessionRowHoverActions(ctx *sessionRowViewCtx) {
 		ui.Effect(func() {
 			if ctx.menuOpenFn() && a.app.SessionList.Menu != nil && !a.app.SessionList.Menu.FromPoint && a.app.SessionMenuAnchorHandle != moreBtn {
 				a.app.SessionMenuAnchorHandle = moreBtn
-				ctx.c.Post(func() { a.app.Signals.Notify(kit.DomainOverlays) })
+				ctx.c.Post(a.app.SidebarSignals().BumpMenus)
 			}
 		})
 		ui.OnCleanup(func() {
@@ -441,7 +446,7 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 		title = ui.Untrack(locales.TrayNewSessionFallback)
 	}
 	rawTitleFn := func() string {
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchSessions()
 		return a.latestSessionSummary(summary).Title
 	}
 	titleFn := func() string {
@@ -464,15 +469,16 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 		return mn != nil && mn.SessionID == sessionID && !mn.BelowAnchor && (mn.AnchorKey == "" || mn.AnchorKey == rowKey)
 	}
 	menuOpen := func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchMenus()
 		return menuOpenRaw()
 	}
 	collapsed := func() bool {
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchSessions()
 		return hasChildren && sidebarsess.IsParentSessionCollapsed(a.app, sessionID)
 	}
 	selected := func() bool {
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.WatchStageNav()
+		_ = a.app.SidebarSignals().WatchSessions()
 		return a.isSessionHighlighted(sessionID)
 	}
 	openContextMenuAt := func(pt ui.Point) {
@@ -491,7 +497,7 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 
 	decMemo := ui.NewMemo(func() pluginsurface.SessionRowDecoration {
 		_ = refreshTick.Get()
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchSessions()
 		_ = a.app.PluginsSignals().WatchSessionMark()
 		if a.app.PluginSurfaces == nil {
 			return pluginsurface.SessionRowDecoration{}
@@ -510,7 +516,7 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 	}
 	if opts.canDrag {
 		shellAttrs = append(shellAttrs, s.Opacity(func() float32 {
-			_ = a.app.Signals.Watch(kit.DomainSidebar)
+			_ = a.app.SidebarSignals().WatchDrag()
 			if a.app.SessionList.SessDrag.Started && a.app.SessionList.SessDrag.SessionID == sessionID {
 				return 0.4
 			}

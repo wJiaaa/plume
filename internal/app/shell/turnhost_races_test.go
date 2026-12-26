@@ -91,7 +91,7 @@ func TestConcurrentBackgroundTurnUsesTargetWorkspacePermission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = []session.Summary{sA, sB}
+	h.app.ReplaceSessionList([]session.Summary{sA, sB})
 	h.app.Views[sA.ID] = &state.SessionView{Id: sA.ID}
 	h.app.Views[sB.ID] = &state.SessionView{Id: sB.ID}
 	h.app.CurrentID = sA.ID
@@ -157,7 +157,7 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = []session.Summary{sA, sB, sLocked}
+	h.app.ReplaceSessionList([]session.Summary{sA, sB, sLocked})
 	h.app.Views[sA.ID] = &state.SessionView{Id: sA.ID}
 	h.app.Views[sB.ID] = &state.SessionView{Id: sB.ID}
 	h.app.Views[sLocked.ID] = &state.SessionView{Id: sLocked.ID}
@@ -283,7 +283,7 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 	msgB := &state.ChatMessage{Id: 2, Seq: 0, Mine: true, Text: "B 的原问题", Done: true}
 	replyB := &state.ChatMessage{Id: 3, Seq: 1, Mine: false, Text: "B 的原回答", Done: true}
 
-	h.app.Sessions = []session.Summary{sA, sB}
+	h.app.ReplaceSessionList([]session.Summary{sA, sB})
 	h.app.Views[sA.ID] = &state.SessionView{Id: sA.ID, Messages: []*state.ChatMessage{msgA}}
 	h.app.Views[sB.ID] = &state.SessionView{Id: sB.ID, Messages: []*state.ChatMessage{msgB, replyB}}
 	h.app.CurrentID = sA.ID
@@ -412,7 +412,7 @@ func TestExecuteCompactForNonActiveSessionIgnoresActiveAttachments(t *testing.T)
 			Content: []llm.Content{{Type: "text", Text: strings.Repeat("非激活会话历史上下文 ", 350)}},
 		})
 	}
-	h.app.Sessions = []session.Summary{sA, sB}
+	h.app.ReplaceSessionList([]session.Summary{sA, sB})
 	h.app.Views[sA.ID] = &state.SessionView{Id: sA.ID}
 	h.app.sessions.OpenSession(sB.ID)
 	h.applyUntil("加载 sB 消息", func() bool {

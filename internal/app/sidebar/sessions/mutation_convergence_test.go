@@ -76,34 +76,35 @@ func TestSidebarFieldInterleavingNoOverwriteAndNotifyCounts(t *testing.T) {
 
 	v := newView(a, host)
 
-	// 1. 置顶：乐观阶段只发 1 次 DomainSidebar。
-	sbBefore := a.Signals.Signal(kit.DomainSidebar).Peek()
+	// 1. 置顶：乐观阶段只推进 1 次 SessionsRev。
+	sb := a.SidebarSignals()
+	sbBefore := sb.PeekSessions()
 	v.setSessionPinned(created.ID, true)
-	if got := a.Signals.Signal(kit.DomainSidebar).Peek() - sbBefore; got != 1 {
-		t.Fatalf("置顶乐观阶段应通知 DomainSidebar 1 次，实际 %d", got)
+	if got := sb.PeekSessions() - sbBefore; got != 1 {
+		t.Fatalf("置顶乐观阶段应推进 SessionsRev 1 次，实际 %d", got)
 	}
 
-	// 2. 未读（带成功提示）：乐观阶段只发 1 次 DomainSidebar。
-	sbBefore = a.Signals.Signal(kit.DomainSidebar).Peek()
+	// 2. 未读（带成功提示）：乐观阶段只推进 1 次 SessionsRev。
+	sbBefore = sb.PeekSessions()
 	v.setSessionUnreadWithToast(created.ID, true, true)
-	if got := a.Signals.Signal(kit.DomainSidebar).Peek() - sbBefore; got != 1 {
-		t.Fatalf("未读乐观阶段应通知 DomainSidebar 1 次，实际 %d", got)
+	if got := sb.PeekSessions() - sbBefore; got != 1 {
+		t.Fatalf("未读乐观阶段应推进 SessionsRev 1 次，实际 %d", got)
 	}
 
-	// 3. 重命名提交：等待落盘期间仅置 Saving=true 并通知 Overlays，不提前刷 Sidebar。
+	// 3. 重命名提交：等待落盘期间仅置 Saving=true 并推进 MenusRev，不提前刷 SessionsRev。
 	renameSt := &state.SessionRenameState{SessionID: created.ID, WindowID: state.MainWindowID, Draft: "用户手改标题"}
 	a.SessionList.Rename = renameSt
-	sbBefore = a.Signals.Signal(kit.DomainSidebar).Peek()
-	ovBefore := a.Signals.Signal(kit.DomainOverlays).Peek()
+	sbBefore = sb.PeekSessions()
+	menusBefore := sb.MenusRev.Peek()
 	v.submitSessionRenameFor(a.MainWindow())
 	if !renameSt.Saving {
 		t.Fatal("重命名受理后应置位 Saving")
 	}
-	if got := a.Signals.Signal(kit.DomainSidebar).Peek() - sbBefore; got != 0 {
-		t.Fatalf("重命名落盘前不应通知 DomainSidebar，实际 %d", got)
+	if got := sb.PeekSessions() - sbBefore; got != 0 {
+		t.Fatalf("重命名落盘前不应推进 SessionsRev，实际 %d", got)
 	}
-	if got := a.Signals.Signal(kit.DomainOverlays).Peek() - ovBefore; got != 1 {
-		t.Fatalf("重命名落盘前应通知 DomainOverlays 1 次，实际 %d", got)
+	if got := sb.MenusRev.Peek() - menusBefore; got != 1 {
+		t.Fatalf("重命名落盘前应推进 MenusRev 1 次，实际 %d", got)
 	}
 
 	// 4. 停止代管与归档先后入队。
@@ -118,14 +119,14 @@ func TestSidebarFieldInterleavingNoOverwriteAndNotifyCounts(t *testing.T) {
 		t.Fatal("并发模型局部补丁失败")
 	}
 
-	// 放行 DBWriter，逐条回收 5 个回包并断言互不覆盖且每次确认阶段零重复 DomainSidebar 刷新。
+	// 放行 DBWriter，逐条回收 5 个回包并断言互不覆盖且每次确认阶段零重复 SessionsRev 刷新。
 	close(barrier)
 	expectedSidebarDeltas := []uint64{1, 1, 1, 1, 1}
 	for idx, wantDelta := range expectedSidebarDeltas {
-		sbBefore = a.Signals.Signal(kit.DomainSidebar).Peek()
+		sbBefore = sb.PeekSessions()
 		drainSessionDispatch(t, dispatchCh, 1)
-		if got := a.Signals.Signal(kit.DomainSidebar).Peek() - sbBefore; got != wantDelta {
-			t.Fatalf("第 %d 条确认回包 DomainSidebar 刷新次数异常：got=%d want=%d", idx+1, got, wantDelta)
+		if got := sb.PeekSessions() - sbBefore; got != wantDelta {
+			t.Fatalf("第 %d 条确认回包 SessionsRev 刷新次数异常：got=%d want=%d", idx+1, got, wantDelta)
 		}
 	}
 
@@ -156,14 +157,14 @@ func TestSidebarFieldInterleavingNoOverwriteAndNotifyCounts(t *testing.T) {
 
 	// 6. 晚到的自动标题回包必须尊重 TitleEdited=true，不覆写标题且不推进列表修订号或刷新侧栏。
 	revBefore := a.SessionListRevision()
-	sbBefore = a.Signals.Signal(kit.DomainSidebar).Peek()
+	sbBefore = sb.PeekSessions()
 	ApplyAutoTitle(a, session.Summary{ID: created.ID, Title: "迟到的自动标题"})
 	if cur, _ := a.FindSession(created.ID); cur.Title != "用户手改标题" {
 		t.Fatalf("晚到自动标题覆盖了手动标题：got=%q", cur.Title)
 	}
-	if a.SessionListRevision() != revBefore || a.Signals.Signal(kit.DomainSidebar).Peek() != sbBefore {
+	if a.SessionListRevision() != revBefore || sb.PeekSessions() != sbBefore {
 		t.Fatalf("被拦截的自动标题不应推进修订号或刷新侧栏：rev=%d/%d sb=%d/%d",
-			a.SessionListRevision(), revBefore, a.Signals.Signal(kit.DomainSidebar).Peek(), sbBefore)
+			a.SessionListRevision(), revBefore, sb.PeekSessions(), sbBefore)
 	}
 }
 
@@ -567,7 +568,8 @@ func TestApplyInitialTitlePreservesExistingAndManualTitle(t *testing.T) {
 		History:     []string{""},
 	}
 
-	sbBefore := a.Signals.Signal(kit.DomainSidebar).Peek()
+	sb := a.SidebarSignals()
+	sbBefore := sb.PeekSessions()
 	chatBefore := a.Signals.Signal(kit.DomainChat).Peek()
 	if !ApplyInitialTitle(a, "s-empty", "首条短消息") {
 		t.Fatal("空标题会话应成功应用初始标题")
@@ -576,7 +578,7 @@ func TestApplyInitialTitlePreservesExistingAndManualTitle(t *testing.T) {
 	if cur.Title != "首条短消息" || cur.TitleEdited {
 		t.Fatalf("初始标题写入异常：got=%+v", cur)
 	}
-	if a.Signals.Signal(kit.DomainSidebar).Peek() == sbBefore || a.Signals.Signal(kit.DomainChat).Peek() == chatBefore {
+	if sb.PeekSessions() == sbBefore || a.Signals.Signal(kit.DomainChat).Peek() == chatBefore {
 		t.Fatal("应用初始标题后应同时通知侧栏与对话顶栏")
 	}
 
@@ -588,7 +590,7 @@ func TestApplyInitialTitlePreservesExistingAndManualTitle(t *testing.T) {
 
 	// 乱序场景：迟到的初始标题不得倒覆盖已到账的智能标题，且不推进修订号或刷新信号。
 	revBefore := a.SessionListRevision()
-	sbBefore = a.Signals.Signal(kit.DomainSidebar).Peek()
+	sbBefore = sb.PeekSessions()
 	chatBefore = a.Signals.Signal(kit.DomainChat).Peek()
 	if ApplyInitialTitle(a, "s-smart", "迟到的前四十字") {
 		t.Fatal("已有智能标题时不应再应用迟到的初始标题")
@@ -603,7 +605,7 @@ func TestApplyInitialTitlePreservesExistingAndManualTitle(t *testing.T) {
 		t.Fatalf("迟到初始标题覆盖了手动标题：got=%q", cur.Title)
 	}
 	if a.SessionListRevision() != revBefore ||
-		a.Signals.Signal(kit.DomainSidebar).Peek() != sbBefore ||
+		sb.PeekSessions() != sbBefore ||
 		a.Signals.Signal(kit.DomainChat).Peek() != chatBefore {
 		t.Fatal("被拦截的初始标题不应推进列表修订号或刷新界面信号")
 	}

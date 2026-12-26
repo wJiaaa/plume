@@ -137,7 +137,9 @@ func TestHandleWorktreeArchiveRapidArchiveRestoreDeletePreventsStaleResurrection
 	if err != nil || updated == nil {
 		t.Fatalf("PrepareTurnWorkspace failed: res=%+v sum=%+v err=%v", wsRes, updated, err)
 	}
-	app.Sessions[0] = *updated
+	app.PatchSessionSummary(updated.ID, func(s *session.Summary) {
+		*s = *updated
+	})
 	wtRoot := wsRes.Record.Root
 	// 在工作树内提交 1 个干净改动，使归档进入收回目录并保留分支（Detached=true），便于测试随后原处检出恢复。
 	if err := os.WriteFile(filepath.Join(wsRes.CWD, "feature.txt"), []byte("committed\n"), 0o600); err != nil {
@@ -147,7 +149,9 @@ func TestHandleWorktreeArchiveRapidArchiveRestoreDeletePreventsStaleResurrection
 	runSessionCtlGit(t, wsRes.CWD, "commit", "-m", "worktree commit")
 
 	// 先归档并等待工作树目录被收回（Detached=true），确保随后取消归档需要真正执行检出恢复。
-	app.Sessions[0].Archived = true
+	app.PatchSessionSummary(app.Sessions[0].ID, func(s *session.Summary) {
+		s.Archived = true
+	})
 	if _, err := store.SetArchived(ctx, sum.ID, true); err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +174,9 @@ func TestHandleWorktreeArchiveRapidArchiveRestoreDeletePreventsStaleResurrection
 		return corescripts.WorktreeInitOutcome{}, nil
 	}
 
-	app.Sessions[0].Archived = false
+	app.PatchSessionSummary(app.Sessions[0].ID, func(s *session.Summary) {
+		s.Archived = false
+	})
 	if _, err := store.SetArchived(ctx, sum.ID, false); err != nil {
 		t.Fatal(err)
 	}
@@ -182,8 +188,10 @@ func TestHandleWorktreeArchiveRapidArchiveRestoreDeletePreventsStaleResurrection
 	}
 
 	// 在恢复完成前主线程重新归档并修改摘要目录为新值，随后放行旧恢复协程。
-	app.Sessions[0].Archived = true
-	app.Sessions[0].CWD = repo
+	app.PatchSessionSummary(app.Sessions[0].ID, func(s *session.Summary) {
+		s.Archived = true
+		s.CWD = repo
+	})
 	if _, err := store.SetArchived(ctx, sum.ID, true); err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +221,9 @@ func TestHandleWorktreeArchiveRapidArchiveRestoreDeletePreventsStaleResurrection
 		return corescripts.WorktreeInitOutcome{}, nil
 	}
 
-	app.Sessions[0].Archived = false
+	app.PatchSessionSummary(app.Sessions[0].ID, func(s *session.Summary) {
+		s.Archived = false
+	})
 	if _, err := store.SetArchived(ctx, sum.ID, false); err != nil {
 		t.Fatal(err)
 	}
@@ -384,7 +394,9 @@ func TestOnWorktreeCWDChangedIgnoresInvalidTargetsAndScopesWorkspaceSwitch(t *te
 	}
 
 	// 3. 当前活动会话：先落库更新摘要 CWD，再通知 OnWorktreeCWDChanged 刷新 Git 状态并触发 sidebarproj.OnWorkspaceChanged。
-	app.Sessions[0].CWD = "/tmp/active-wt"
+	app.PatchSessionSummary(app.Sessions[0].ID, func(s *session.Summary) {
+		s.CWD = "/tmp/active-wt"
+	})
 	ctrl.OnWorktreeCWDChanged("active", "p1", "/tmp/active-wt")
 	if e := app.Workspace.WorkspaceCache["/tmp/active-wt"]; e == nil || e.GitStatusGen < 1 || workspaceSwitches != 1 {
 		t.Fatalf("current active target must trigger workspace switch: entry=%+v switches=%d",

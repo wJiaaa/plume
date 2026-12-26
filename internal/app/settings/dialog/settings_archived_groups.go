@@ -54,7 +54,8 @@ func (a *view) archivedGroupStateReaders(
 	var lastCount int
 	readHeaderMeta := func() (string, int) {
 		_ = a.app.Settings.WatchArchivedRev()
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		sb := a.app.SidebarSignals()
+		_, _ = sb.WatchSessions(), sb.WatchProjects()
 		for _, g := range resolveData(false).groups {
 			if g.key == gKey {
 				lastLabel = g.label
@@ -94,7 +95,8 @@ func (a *view) buildArchivedGroupSection(
 
 	sessionsMemo := ui.NewMemoFunc(func() []session.Summary {
 		_ = a.app.Settings.WatchArchivedRev()
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		sb := a.app.SidebarSignals()
+		_, _ = sb.WatchSessions(), sb.WatchProjects()
 		for _, g := range resolveData(false).groups {
 			if g.key == gKey {
 				return g.sessions
@@ -372,6 +374,7 @@ func (a *view) buildArchivedSessionRow(sess session.Summary, ap archivedPalette,
 					if a.host.OpenSessionDeleteConfirm != nil {
 						a.host.OpenSessionDeleteConfirm(sess)
 					}
+					a.app.SidebarSignals().BumpMenus()
 					a.app.Signals.Notify(kit.DomainOverlays)
 				})
 			})

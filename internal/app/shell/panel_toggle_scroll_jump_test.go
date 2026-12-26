@@ -353,7 +353,7 @@ func TestMainChatPanelToggleKeepsBottomSteady(t *testing.T) {
 		})
 		id++
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID, Messages: msgs}
 	h.app.CommitActiveSession(sess.ID)
 	h.app.Signals.Notify()

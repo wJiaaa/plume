@@ -308,7 +308,7 @@ func TestPanelHarnessCloseAddMenuViaAppHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.Projects = []project.Project{{ID: "p-pop", Name: "demo", Path: root}}
-	h.app.Sessions = []session.Summary{{ID: "s-pop", ProjectID: "p-pop", CWD: root, Title: "popover-test"}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s-pop", ProjectID: "p-pop", CWD: root, Title: "popover-test"}})
 	h.app.CurrentID = "s-pop"
 	h.ctrl().ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-pop"})
 

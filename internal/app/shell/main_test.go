@@ -101,8 +101,28 @@ func (h *harness) notifyWithLayout(domains ...kit.UIDomain) {
 	}
 }
 
+func (h *harness) notifySidebarWithLayout(domains ...kit.UIDomain) {
+	h.syncLayoutSignals()
+	if h != nil && h.app != nil {
+		sb := h.app.SidebarSignals()
+		sb.BumpSessions()
+		sb.BumpShortcuts()
+	}
+	if len(domains) > 0 {
+		h.app.Signals.Notify(domains...)
+	}
+}
+
 func (h *harness) notifyAll() {
 	h.syncLayoutSignals()
+	if h != nil && h.app != nil {
+		sb := h.app.SidebarSignals()
+		sb.BumpSessions()
+		sb.BumpProjects()
+		sb.BumpGroups()
+		sb.BumpMenus()
+		sb.BumpShortcuts()
+	}
 	h.app.Signals.Notify()
 }
 

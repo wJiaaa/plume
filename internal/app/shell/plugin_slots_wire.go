@@ -234,7 +234,9 @@ func (a *app) handlePluginStateChanged(pluginID string, enabled bool) {
 		}
 		a.PluginsSignals().BumpCatalog()
 		a.PanelSignals().BumpFrame()
-		a.Signals.Notify(kit.DomainSidebar)
+		sb := a.SidebarSignals()
+		sb.BumpSessions()
+		sb.BumpShortcuts()
 		if !a.pluginPersistReady.Load() {
 			return
 		}
@@ -395,7 +397,6 @@ func (a *app) closeCompactSidebarDrawer() {
 		return
 	}
 	a.SetSidebarOpen(false)
-	a.Signals.Notify(kit.DomainSidebar)
 }
 
 func trimTerminalTailLines(text string, maxLines int) string {

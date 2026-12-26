@@ -348,7 +348,7 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建子智能体会话失败: %v", err)
 	}
-	h.app.Sessions = append(h.app.Sessions, childSess)
+	h.app.ReplaceSessionList(append(h.app.Sessions, childSess))
 	h.app.Views[childSess.ID] = &state.SessionView{
 		Id: childSess.ID,
 		Messages: []*state.ChatMessage{

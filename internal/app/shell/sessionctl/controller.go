@@ -128,5 +128,6 @@ func (s *Controller) HasActiveChatTitle() bool {
 
 func notifySessionNavDomains(a *state.App) {
 	a.PanelSignals().BumpFrame()
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar)
+	a.SidebarSignals().BumpSessions()
+	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
 }

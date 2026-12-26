@@ -10,7 +10,6 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
@@ -118,7 +117,7 @@ func TestSidebarRowInterceptClickAndBadges(t *testing.T) {
 	// 5. 清空角标后零角标节点渲染（单屏无插件零变化）。
 	badgesBySession = nil
 	a.PluginsSignals().BumpLightSlots()
-	a.Signals.Notify(kit.DomainSidebar)
+	a.SidebarSignals().BumpSessions()
 	tester.Frame()
 	if tester.HasText("R") {
 		t.Fatalf("无角标时不应残留旧角标文本，实际：%q", tester.Texts())

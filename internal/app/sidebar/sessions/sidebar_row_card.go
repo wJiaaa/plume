@@ -69,11 +69,11 @@ func (a *view) buildHoverCardShell(
 	winSize := c.Size()
 	reducedFn := func() bool { return a.app.ReduceMotion() || theme.ReducedOf(r)() }
 
-	ovSig := a.app.MainWindow().OverlaySignals()
+	sb := a.app.SidebarSignals()
 	localMeasuredH := ui.NewSignal[float32](0)
 	measuredForID := ""
 	effectiveHeight := func() float32 {
-		curID := ovSig.HoverCardID.Get()
+		curID := sb.WatchHoverID()
 		if h := localMeasuredH.Get(); h > 0 && measuredForID == curID {
 			return h
 		}
@@ -84,14 +84,14 @@ func (a *view) buildHoverCardShell(
 		card := ui.Column().Key(key).Style(
 			s.Position(s.Absolute),
 			s.Left(func() s.Length {
-				rect := ovSig.HoverCardRect.Get()
+				rect := sb.WatchHoverRect()
 				ws := winSize.Get()
 				h := effectiveHeight()
 				x, _ := computeHoverCardPosition(rect, sessionCardWidth, h, ws.Width, ws.Height, topInset)
 				return s.Px(x)
 			}),
 			s.Top(func() s.Length {
-				rect := ovSig.HoverCardRect.Get()
+				rect := sb.WatchHoverRect()
 				ws := winSize.Get()
 				h := effectiveHeight()
 				_, y := computeHoverCardPosition(rect, sessionCardWidth, h, ws.Width, ws.Height, topInset)
@@ -163,9 +163,9 @@ func (a *view) buildRowHoverCard(
 ) {
 	c := ui.Current()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	ovSig := a.app.MainWindow().OverlaySignals()
+	sb := a.app.SidebarSignals()
 	current := func() (string, pluginsurface.ListRowCard) {
-		id := ovSig.HoverCardID.Get()
+		id := sb.WatchHoverID()
 		if fn := a.host.rowCard(id); fn != nil {
 			return id, fn()
 		}

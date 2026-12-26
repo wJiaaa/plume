@@ -257,14 +257,14 @@ func TestUISignalsAndScrollHelpers(t *testing.T) {
 
 	var bus UISignals
 	chatSig := bus.Signal(DomainChat)
-	sideSig := bus.Signal(DomainSidebar)
+	compSig := bus.Signal(DomainComposer)
 	bus.Notify(DomainChat)
-	if chatSig.Peek() != 1 || sideSig.Peek() != 0 {
-		t.Fatalf("分域通知不应误触无关域：chat=%d side=%d", chatSig.Peek(), sideSig.Peek())
+	if chatSig.Peek() != 1 || compSig.Peek() != 0 {
+		t.Fatalf("分域通知不应误触无关域：chat=%d comp=%d", chatSig.Peek(), compSig.Peek())
 	}
 	bus.Notify()
-	if chatSig.Peek() != 2 || sideSig.Peek() != 1 {
-		t.Fatalf("空参全量通知应唤醒所有已订阅域：chat=%d side=%d", chatSig.Peek(), sideSig.Peek())
+	if chatSig.Peek() != 2 || compSig.Peek() != 1 {
+		t.Fatalf("空参全量通知应唤醒所有已订阅域：chat=%d comp=%d", chatSig.Peek(), compSig.Peek())
 	}
 
 }

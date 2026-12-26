@@ -42,7 +42,7 @@ func seedTestSession(t *testing.T, h *harness, title string, messages []llm.Mess
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = list
+	h.app.ReplaceSessionList(list)
 	h.app.Signals.Notify()
 	h.tester.Frame()
 	for _, item := range list {
@@ -763,7 +763,7 @@ func TestSidebarEmptyProjectHidesPlaceholder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = list
+	h.app.ReplaceSessionList(list)
 	h.app.Signals.Notify()
 	h.settle()
 	if !h.tester.HasText("项目内首条会话") {

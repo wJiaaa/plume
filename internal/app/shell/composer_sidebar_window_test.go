@@ -205,7 +205,7 @@ func TestSidebarProjectSessionOrderingAndParentChildNesting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = list
+	h.app.ReplaceSessionList(list)
 	h.notifyAll()
 	h.settle()
 
@@ -252,7 +252,7 @@ func TestSidebarProjectSessionOrderingAndParentChildNesting(t *testing.T) {
 	}
 	// 验证新会话排在手动顺序最前。
 	s3 := createInProj("全新会话三", 1000)
-	h.app.Sessions = append([]session.Summary{s3}, h.app.Sessions...)
+	h.app.ReplaceSessionList(append([]session.Summary{s3}, h.app.Sessions...))
 	_, byProj3, _ := sidebarsess.GroupedSidebarSessions(&h.app.App, &h.app.sidebar.sessions)
 	tree3 := sidebarsess.BuildSessionTree(byProj3[pA.ID])
 	if tree3[0].Summary.ID != s3.ID {
@@ -343,7 +343,7 @@ func TestPerSessionPanelPersistence(t *testing.T) {
 	}
 	app2 := newApp(h.app.DataDir, h.store, reloadedPrefs, func(fn func()) { h.updates <- fn })
 	t.Cleanup(app2.close)
-	app2.Sessions = h.app.Sessions
+	app2.ReplaceSessionList(h.app.Sessions)
 	app2.sessions.OpenSession(sA.ID)
 	snap2 := app2.panelCtrl.LayoutSnapshot(sA.ID)
 	if !app2.panelCtrl.IsPanelOpen() || len(snap2.Tabs) != 1 || snap2.Tabs[0].Kind != string(state.PanelPreview) {
@@ -637,10 +637,10 @@ func TestSettingsGeneralScrollCachesOpenAtLogin(t *testing.T) {
 func TestSidebarGroupsAndTranscriptItemsCache(t *testing.T) {
 	h := newHarness(t)
 	now := time.Now().UnixMilli()
-	h.app.Sessions = []session.Summary{
+	h.app.ReplaceSessionList([]session.Summary{
 		{ID: "s1", Title: "会话一", UpdatedAt: now - 2000, CreatedAt: now - 2000},
 		{ID: "s2", Title: "会话二", Pinned: true, UpdatedAt: now - 1000, CreatedAt: now - 1000},
-	}
+	})
 
 	g1 := sidebarsess.SidebarGroups(&h.app.App, &h.app.sidebar.sessions)
 	g2 := sidebarsess.SidebarGroups(&h.app.App, &h.app.sidebar.sessions)
@@ -648,7 +648,9 @@ func TestSidebarGroupsAndTranscriptItemsCache(t *testing.T) {
 		t.Fatalf("侧栏分组未命中缓存：g1=%p g2=%p", g1, g2)
 	}
 	prevLoosePtr := &g1.Loose[0]
-	h.app.Sessions[0].Title = "会话一（改名）"
+	h.app.PatchSessionSummary(h.app.Sessions[0].ID, func(s *session.Summary) {
+		s.Title = "会话一（改名）"
+	})
 	g3 := sidebarsess.SidebarGroups(&h.app.App, &h.app.sidebar.sessions)
 	if &g3.Loose[0] == prevLoosePtr || g3.Loose[0].Title != "会话一（改名）" {
 		t.Fatalf("修改会话标题后侧栏分组缓存应立即失效并反映新标题：%q", g3.Loose[0].Title)
@@ -779,13 +781,13 @@ func TestVirtualizedSecondaryListsRenderAndInteract(t *testing.T) {
 
 	// 1. 已归档页：80 条归档会话在虚拟列表下正常渲染、搜索与滚动。
 	for i := 0; i < 80; i++ {
-		h.app.Sessions = append(h.app.Sessions, session.Summary{
+		h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{
 			ID:           fmt.Sprintf("arch-%02d", i),
 			Title:        fmt.Sprintf("归档会话 %02d", i),
 			Archived:     true,
 			MessageCount: i + 1,
 			UpdatedAt:    now - int64(i)*1000,
-		})
+		}))
 	}
 	h.app.OpenSettings(state.SecArchived)
 	h.notifyAll()

@@ -63,7 +63,7 @@ func seedMultiRoundPlanSession(t *testing.T, h *harness) (*session.Summary, *sta
 		t.Fatalf("create session: %v", err)
 	}
 	sess.Title = "多回合布局与停靠计划核验"
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 
 	ledger := h.app.RT.Collab.Tasks()
 	if ledger == nil {
@@ -491,11 +491,9 @@ func TestOverviewCardAndWideTaskPlanFullInteractionAnd2xVisuals(t *testing.T) {
 					Timestamp:  now - 10000,
 				},
 			})
-			for i := range h.app.Sessions {
-				if h.app.Sessions[i].ID == seeded.ID {
-					h.app.Sessions[i].CWD = cwd
-				}
-			}
+			h.app.PatchSessionSummary(seeded.ID, func(s *session.Summary) {
+				s.CWD = cwd
+			})
 			h.app.sessions.OpenSession(seeded.ID)
 			h.applyUntil("加载概览与计划综合测试会话", func() bool {
 				v := h.app.CurrentView()
@@ -504,10 +502,10 @@ func TestOverviewCardAndWideTaskPlanFullInteractionAnd2xVisuals(t *testing.T) {
 			h.settle()
 			sid := h.app.CurrentID
 			// 注入真实的侧边提问子会话、子代理子会话与后台任务快照。
-			h.app.Sessions = append(h.app.Sessions,
+			h.app.ReplaceSessionList(append(h.app.Sessions,
 				session.Summary{ID: "side-q-1", Title: "预计完成时间咨询", ParentSessionID: sid, Owner: "plume.side-chat"},
 				session.Summary{ID: "sub-a-1", Title: "校对前五章人物称谓一致性", ParentSessionID: sid, Owner: "plume.subagents"},
-			)
+			))
 			if h.app.RT != nil && h.app.RT.Ext != nil && h.app.RT.Ext.BgJobs != nil {
 				_, _ = h.app.RT.Ext.BgJobs.Launch(bgjobs.LaunchRequest{
 					SessionID:   sid,

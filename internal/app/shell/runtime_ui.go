@@ -130,12 +130,6 @@ func (a *app) hasAnyWindowFocused() bool {
 	return (a.Host.IsWindowFocused != nil && a.Host.IsWindowFocused()) || a.HasFocusedPopoutAtomic()
 }
 
-func (a *app) watchDomains(domains ...kit.UIDomain) {
-	for _, d := range domains {
-		_ = a.Signals.Watch(d)
-	}
-}
-
 func boolToFloat32(b bool) float32 {
 	if b {
 		return 1
@@ -370,7 +364,8 @@ func (a *app) publishTurnFinished(sessionID, outcome string) {
 	a.sessions.OnWorktreeTurnFinished(sid)
 	a.web.OnTurnFinished(sid)
 	a.PluginsSignals().BumpLightSlots()
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	a.SidebarSignals().BumpSessions()
+	a.Signals.Notify(kit.DomainOverlays)
 }
 
 func canonicalTurnStopReason(outcome string) string {

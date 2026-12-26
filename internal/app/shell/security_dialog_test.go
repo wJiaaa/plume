@@ -280,12 +280,14 @@ func TestToastGroupingSidebarAnchorsAndStores(t *testing.T) {
 	// 3. 项目编辑名允许清空不回弹。
 	h.app.Workspace.ProjectFoldersModal = proj.ID
 	h.app.Workspace.ProjectEditName = ""
+	h.app.SidebarSignals().BumpProjects()
 	h.app.Signals.Notify()
 	h.tester.Frame()
 	if h.app.Workspace.ProjectEditName != "" {
 		t.Fatalf("清空项目编辑名输入框后不应在渲染期强制回填旧名，got=%q", h.app.Workspace.ProjectEditName)
 	}
 	h.app.Workspace.ProjectFoldersModal = ""
+	h.app.SidebarSignals().BumpProjects()
 
 	// 4. 独立会话窗口与主窗口草稿双向同步。
 	h.app.CurrentID = s.ID

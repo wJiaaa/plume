@@ -91,7 +91,7 @@ func (a *app) registerGlobalShortcuts() {
 		a.AgentRuntime.LeaveExtensions()
 		a.LeavePluginRailPage()
 		a.SyncStageNav()
-		a.Signals.Notify(kit.DomainSidebar)
+		a.SidebarSignals().BumpShortcuts()
 	}
 	modalOpen := a.hasModalBackdropOpen
 	canLeaveSettingsModal := func() bool {
@@ -193,7 +193,7 @@ func (a *app) registerGlobalShortcuts() {
 		if mainWin.ActivePluginRailPage != "" {
 			if a.extUI == nil || !a.extUI.RailPageConsumesEscape(mainWin.ActivePluginRailPage) {
 				a.LeavePluginRailPage()
-				a.Signals.Notify(kit.DomainSidebar)
+				a.SidebarSignals().BumpShortcuts()
 			}
 			return
 		}
@@ -207,7 +207,7 @@ func (a *app) registerGlobalShortcuts() {
 			}
 			a.AgentRuntime.LeaveExtensions()
 			a.SyncStageNav()
-			a.Signals.Notify(kit.DomainSidebar)
+			a.SidebarSignals().BumpShortcuts()
 		}
 	}
 
@@ -249,7 +249,8 @@ func (a *app) registerGlobalShortcuts() {
 		ps := a.PluginsSignals()
 		_, _ = ps.WatchCatalog(), ps.WatchUIMount()
 		_ = a.PanelSignals().WatchFrame()
-		a.watchDomains(kit.DomainSidebar, kit.DomainChat)
+		_ = a.SidebarSignals().WatchShortcuts()
+		_ = a.Signals.Watch(kit.DomainChat)
 		if overlayOpen {
 			return false
 		}
@@ -267,11 +268,11 @@ func (a *app) registerGlobalShortcuts() {
 			switch {
 			case a.SessionList.Shortcuts.HasAnyEditMode():
 				a.SessionList.Shortcuts.ExitAllEditModes()
-				a.Signals.Notify(kit.DomainSidebar)
+				a.SidebarSignals().BumpShortcuts()
 			case inPlugin:
 				if a.extUI == nil || !a.extUI.RailPageConsumesEscape(mainWin.ActivePluginRailPage) {
 					a.LeavePluginRailPage()
-					a.Signals.Notify(kit.DomainSidebar)
+					a.SidebarSignals().BumpShortcuts()
 				}
 			case inExt:
 				if extSearchFocused() {
@@ -439,7 +440,7 @@ func (a *app) handleRichInputConflictShortcut(mods ui.Modifiers, key ui.Key) boo
 			a.AgentRuntime.LeaveExtensions()
 			a.LeavePluginRailPage()
 			a.SyncStageNav()
-			a.Signals.Notify(kit.DomainSidebar)
+			a.SidebarSignals().BumpShortcuts()
 			panelframe.TogglePanelKindShortcut(&a.panels.frame, kind)
 			return true
 		}

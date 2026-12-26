@@ -63,7 +63,9 @@ func (a *view) buildCmdKOverlayBody(
 	}
 
 	snapMemo := ui.NewMemoFunc(func() cmdKViewSnap {
-		a.app.Signals.Watch(kit.DomainSidebar)
+		sb := a.app.SidebarSignals()
+		_, _, _ = sb.WatchSessions(), sb.WatchProjects(), sb.WatchGroups()
+		_ = a.app.WatchStageNav()
 		_ = a.app.PanelSignals().WatchFrame()
 		_ = a.app.Appearance.SkinRev()
 		ps := a.app.PluginsSignals()

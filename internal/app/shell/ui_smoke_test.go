@@ -87,7 +87,7 @@ func TestRegressionSmokeSidebarNoInProgressAndHoverZeroOverlap(t *testing.T) {
 				MessageCount: 2,
 				UpdatedAt:    now,
 			}
-			h.app.Sessions = []session.Summary{s}
+			h.app.ReplaceSessionList([]session.Summary{s})
 			h.app.CurrentID = ""
 			h.app.Views[s.ID] = &state.SessionView{Id: s.ID, Cancel: func() {}}
 			h.app.Signals.Notify()
@@ -277,7 +277,7 @@ func TestRegressionSmokeClickDoesNotLockListDrag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = list
+	h.app.ReplaceSessionList(list)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -391,7 +391,7 @@ func TestRegressionSmokeSidebarThreadHoverCardAndSticky(t *testing.T) {
 		ID: "smoke-child-1", Title: "子行高亮对齐", ForkedFrom: parent.ID, MessageCount: 2,
 		CreatedAt: now - 4000, UpdatedAt: now - 3000,
 	}
-	h.app.Sessions = append(h.app.Sessions, child)
+	h.app.ReplaceSessionList(append(h.app.Sessions, child))
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -430,7 +430,7 @@ func TestRegressionSmokeSidebarThreadHoverCardAndSticky(t *testing.T) {
 	h.app.SessionList.ShownByProject[pA.ID] = 25
 	h.app.SessionList.ShownByProject[pB.ID] = 25
 	for i := 0; i < 20; i++ {
-		h.app.Sessions = append(h.app.Sessions,
+		h.app.ReplaceSessionList(append(h.app.Sessions,
 			session.Summary{
 				ID: fmt.Sprintf("sticky-a-%d", i), Title: fmt.Sprintf("A会话%d", i),
 				ProjectID: pA.ID, CWD: dA, MessageCount: 2, CreatedAt: now - int64(i)*1000, UpdatedAt: now - int64(i)*1000,
@@ -439,7 +439,7 @@ func TestRegressionSmokeSidebarThreadHoverCardAndSticky(t *testing.T) {
 				ID: fmt.Sprintf("sticky-b-%d", i), Title: fmt.Sprintf("B会话%d", i),
 				ProjectID: pB.ID, CWD: dB, MessageCount: 2, CreatedAt: now - int64(40+i)*1000, UpdatedAt: now - int64(40+i)*1000,
 			},
-		)
+		))
 	}
 	h.app.Signals.Notify()
 	h.settle()

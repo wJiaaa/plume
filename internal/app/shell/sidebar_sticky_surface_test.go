@@ -86,7 +86,7 @@ func TestSidebarStickyHeadersMatchOuterSurfaceWithoutColorDiff(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			h.app.Sessions = list
+			h.app.ReplaceSessionList(list)
 			h.app.Signals.Notify()
 			h.tester.SetDark(tc.dark)
 			h.tester.SetVibrancy(tc.vibrancy)
@@ -203,7 +203,7 @@ func TestSidebarVibrancyLayerSeparatedStickyAndAlphaFadeMask(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			h.app.Sessions = list
+			h.app.ReplaceSessionList(list)
 			h.app.CurrentID = selectedLooseID
 			h.app.Signals.Notify()
 			h.tester.SetDark(tc.dark)
@@ -288,8 +288,8 @@ func TestSidebarVibrancyLayerSeparatedStickyAndAlphaFadeMask(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			h.app.Sessions = listAfter
-			h.app.Signals.Notify(kit.DomainSidebar)
+			h.app.ReplaceSessionList(listAfter)
+			h.app.SidebarSignals().BumpSessions()
 			h.settle()
 			chatRebuilt, ok := h.tester.Find("聊天")
 			if !ok {

@@ -27,7 +27,7 @@ func TestTodoCardSmoothCollapseExpandAndReduceMotion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 
 	todoDet, _ := json.Marshal(workflow.TodoDetails{
 		Todos: []workflow.TodoItem{
@@ -143,7 +143,7 @@ func TestDeliveryCardExpandFooterSmoothCollapseAndInertOnClose(t *testing.T) {
 	}
 	sess.CWD = cwd
 	sess.Title = "多文件交付测试"
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 
 	mgr := h.app.AgentRuntime.Workflow.FileChanges
 	toolCalls := make([]*state.ToolCallEntry, 0, 7)

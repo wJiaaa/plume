@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -73,12 +72,12 @@ func TestSessionMenuPopoverHostInPlaceProjectsSwitchAndSortMenu(t *testing.T) {
 
 	// 2. 关闭会话菜单并验证项目排序菜单通过统一 PopoverHost 正常打开与关闭。
 	a.CloseSessionMenu()
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	a.SidebarSignals().BumpMenus()
 	tt.Advance(160 * time.Millisecond)
 	tt.Frame()
 
 	a.SessionList.ProjectSortMenuOpen = true
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	a.SidebarSignals().BumpMenus()
 	tt.Frame()
 	tt.Advance(180 * time.Millisecond)
 	tt.Frame()
@@ -86,7 +85,7 @@ func TestSessionMenuPopoverHostInPlaceProjectsSwitchAndSortMenu(t *testing.T) {
 		t.Fatalf("打开项目排序菜单后应展示排序项 %q，texts=%v", mZh.ProjectSortManual(), tt.Texts())
 	}
 	a.SessionList.ProjectSortMenuOpen = false
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	a.SidebarSignals().BumpMenus()
 	tt.Advance(160 * time.Millisecond)
 	tt.Frame()
 	if tt.HasText(mZh.ProjectSortManual()) {

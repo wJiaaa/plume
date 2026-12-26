@@ -55,7 +55,8 @@ func TestFirstTurnRespectsWorktreeInitialization(t *testing.T) {
 			}}
 			h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return model }
 			h.app.worktreeCoord.SetPickForProject("project", true)
-			h.app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
+			h.app.SidebarSignals().BumpProjects()
+			h.app.Signals.Notify(kit.DomainComposer)
 			h.settle()
 			h.sendByEnter("检查初始化顺序")
 			h.applyUntil("脚本启动", func() bool { return len(exec.started) > 0 })

@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 )
@@ -30,12 +29,12 @@ func seedArchivedCollapseGroups(h *settingsHarness) {
 		{ID: "proj-plume", Name: "plume"},
 		{ID: "proj-eim", Name: "Eim"},
 	}
-	h.app.Sessions = []session.Summary{
+	h.app.ReplaceSessionList([]session.Summary{
 		{ID: "arch-p1", Title: "归档对话一", ProjectID: "proj-plume", MessageCount: 4, Archived: true, UpdatedAt: now - 1000},
 		{ID: "arch-p2", Title: "归档对话二", ProjectID: "proj-plume", MessageCount: 2, Archived: true, UpdatedAt: now - 2000},
 		{ID: "arch-e1", Title: "Eim 归档一", ProjectID: "proj-eim", MessageCount: 3, Archived: true, UpdatedAt: now - 3000},
 		{ID: "arch-l1", Title: "零散归档一", MessageCount: 1, Archived: true, UpdatedAt: now - 4000},
-	}
+	})
 	h.app.Settings.SetOpen(true)
 	h.app.Settings.SetSection(state.SecArchived)
 	h.app.Settings.ArchivedExpandedGroups = map[string]bool{}
@@ -255,24 +254,26 @@ func TestSettingsArchivedLargeGroupScrollSearchAndRemoveFirstGroup(t *testing.T)
 	h.app.Projects = []project.Project{
 		{ID: "proj-top", Name: "顶部项目"},
 	}
-	h.app.Sessions = append(h.app.Sessions, session.Summary{
+	h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{
 		ID:           "arch-top-1",
 		Title:        "顶部单条归档",
 		ProjectID:    "proj-top",
 		MessageCount: 2,
 		Archived:     true,
 		UpdatedAt:    now,
-	})
+	}))
 	for i := 0; i < 80; i++ {
-		h.app.Sessions = append(h.app.Sessions, session.Summary{
+		h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{
 			ID:           "arch-bulk-" + string(rune('a'+i/26)) + string(rune('a'+i%26)),
 			Title:        "大列表归档 " + time.Duration(i).String(),
 			MessageCount: i + 1,
 			Archived:     true,
 			UpdatedAt:    now - int64(i+1)*1000,
-		})
+		}))
 	}
-	h.app.Sessions[len(h.app.Sessions)-1].Title = "归档会话 79"
+	h.app.PatchSessionSummary(h.app.Sessions[len(h.app.Sessions)-1].ID, func(s *session.Summary) {
+		s.Title = "归档会话 79"
+	})
 	h.app.Settings.SetOpen(true)
 	h.app.Settings.SetSection(state.SecArchived)
 	h.app.Settings.ArchivedExpandedGroups = map[string]bool{}
@@ -315,8 +316,8 @@ func TestSettingsArchivedLargeGroupScrollSearchAndRemoveFirstGroup(t *testing.T)
 	h.settle()
 
 	// 移除首组全部会话后，「未归属项目」自然晋升为首组且无渲染异常。
-	h.app.Sessions = h.app.Sessions[1:]
-	h.app.Signals.Notify(kit.DomainSidebar)
+	h.app.ReplaceSessionList(h.app.Sessions[1:])
+	h.app.SidebarSignals().BumpSessions()
 	h.settle()
 	if h.tester.HasText("顶部项目") || !h.tester.HasText("未归属项目") {
 		t.Fatalf("首组清空后应仅保留「未归属项目」，画面上是 %q", h.tester.Texts())
@@ -332,32 +333,32 @@ func TestSettingsArchivedStickyHeaderScrollPushAndCollapse(t *testing.T) {
 		{ID: "proj-eim", Name: "Eim"},
 	}
 	for i := 0; i < 14; i++ {
-		h.app.Sessions = append(h.app.Sessions, session.Summary{
+		h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{
 			ID:           fmt.Sprintf("sticky-p-%02d", i),
 			Title:        fmt.Sprintf("plume 归档 %02d", i),
 			ProjectID:    "proj-plume",
 			MessageCount: i + 1,
 			Archived:     true,
 			UpdatedAt:    now - int64(i)*1000,
-		})
+		}))
 	}
 	for i := 0; i < 14; i++ {
-		h.app.Sessions = append(h.app.Sessions, session.Summary{
+		h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{
 			ID:           fmt.Sprintf("sticky-e-%02d", i),
 			Title:        fmt.Sprintf("Eim 归档 %02d", i),
 			ProjectID:    "proj-eim",
 			MessageCount: i + 1,
 			Archived:     true,
 			UpdatedAt:    now - int64(20+i)*1000,
-		})
+		}))
 	}
-	h.app.Sessions = append(h.app.Sessions, session.Summary{
+	h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{
 		ID:           "sticky-l-01",
 		Title:        "零散末尾会话",
 		MessageCount: 1,
 		Archived:     true,
 		UpdatedAt:    now - 100000,
-	})
+	}))
 	h.app.Settings.ArchivedExpandedGroups = map[string]bool{
 		"proj-plume": true,
 		"proj-eim":   true,

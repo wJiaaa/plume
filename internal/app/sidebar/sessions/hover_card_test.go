@@ -298,6 +298,11 @@ func TestHoverCardBottomRowInitialHeightNoLargeJump(t *testing.T) {
 	a.SessionList.HoverCard.ShownID = "s-bottom"
 	// 窗口高 480，行位于底部 Y=420：若沿用旧假高度 224 会被强顶到 Y=248 再跳回 ~390（跳动 >140px）。
 	a.SessionList.HoverCard.ShownRect = ui.Rect{X: 12, Y: 420, W: 220, H: 32}
+	a.SidebarSignals().ApplyHoverCard(
+		a.SessionList.HoverCard.ShownKind,
+		a.SessionList.HoverCard.ShownID,
+		a.SessionList.HoverCard.ShownRect,
+	)
 
 	tester := ui.NewTester(func() {
 		BuildSidebarHoverCard(a, h, 40)
@@ -359,6 +364,11 @@ func TestMinimalSessionHoverCardContentAndWorkspaceFilter(t *testing.T) {
 		a.SessionList.HoverCard.ShownKind = state.HoverCardSession
 		a.SessionList.HoverCard.ShownID = sum.ID
 		a.SessionList.HoverCard.ShownRect = ui.Rect{X: 10, Y: 80, W: 220, H: 32}
+		a.SidebarSignals().ApplyHoverCard(
+			a.SessionList.HoverCard.ShownKind,
+			a.SessionList.HoverCard.ShownID,
+			a.SessionList.HoverCard.ShownRect,
+		)
 		a.SessionList.HoverCard.StatsCache = map[string]state.CachedSessionStats{
 			sum.ID: {
 				UpdatedAt: sum.UpdatedAt,

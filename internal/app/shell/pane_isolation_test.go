@@ -81,7 +81,7 @@ func seedTwoTurnStoredSession(t *testing.T, h *harness, title, cwd string) (sess
 		GroupExpanded: map[string]bool{},
 		Messages:      msgs,
 	}
-	h.app.Sessions = append(h.app.Sessions, sum)
+	h.app.ReplaceSessionList(append(h.app.Sessions, sum))
 	h.app.Views[sum.ID] = sv
 	return sum, sv
 }
@@ -344,7 +344,7 @@ func TestSplitPaneEnvCardDoesNotFlashCloseOrResetScroll(t *testing.T) {
 	}
 	_ = h.store.Append(ctx, s1.ID, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "左屏消息"}}})
 	_ = h.store.Append(ctx, s2.ID, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "右屏消息"}}})
-	h.app.Sessions = []session.Summary{s2, s1}
+	h.app.ReplaceSessionList([]session.Summary{s2, s1})
 
 	h.app.sessions.OpenSession(s1.ID)
 	waitSessionLoaded(t, h, s1.ID)

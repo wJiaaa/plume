@@ -84,7 +84,7 @@ func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
 		out.PickFiles = func(done func(paths []string)) { pickFiles(a, open, done) }
 	}
 	out.Projects = func() []pluginsurface.ProjectInfo {
-		_ = a.Signals.Signal(kit.DomainSidebar).Get()
+		_ = a.SidebarSignals().WatchProjects()
 		return projectInfos(a)
 	}
 	if open := a.Host.OpenFileDialog; open != nil {
@@ -163,7 +163,7 @@ func (h *Host) chatRenderer(v pluginsurface.View, owner string) func(pluginsurfa
 	return func(spec pluginsurface.ChatSpec) {
 		sid := strings.TrimSpace(spec.SessionID)
 		ui.DynamicOn(func() bool {
-			_ = a.Signals.Signal(kit.DomainSidebar).Get()
+			_ = a.SidebarSignals().WatchSessions()
 			return ownsSession(a, owner, sid)
 		}, func(owned bool) {
 			if !owned {
@@ -217,8 +217,8 @@ func (h *Host) requestsRenderer(v pluginsurface.View, owner string) func(plugins
 		chattranscript.BuildSessionRequests(a, h.transcript, chattranscript.SessionRequestsSpec{
 			Key: owner + "-requests|" + surface + "|" + spec.Key,
 			SessionIDs: func() []string {
-				// 会话归属看侧栏域：会话新建、归档或删掉时重算。
-				_ = a.Signals.Signal(kit.DomainSidebar).Get()
+				// 会话归属看侧栏会话信号：会话新建、归档或删掉时重算。
+				_ = a.SidebarSignals().WatchSessions()
 				var ids []string
 				for _, id := range spec.SessionIDs() {
 					if id = strings.TrimSpace(id); ownsLoaded(a, owner, id) {
@@ -444,7 +444,7 @@ func sessionInfo(a *state.App, owner, sessionID string) pluginsurface.SessionInf
 	if a == nil || sid == "" || owner == "" {
 		return pluginsurface.SessionInfo{}
 	}
-	_ = a.Signals.Signal(kit.DomainSidebar).Get()
+	_ = a.SidebarSignals().WatchSessions()
 	_ = a.Signals.Signal(kit.DomainChat).Get()
 	sum, ok := ownedSummary(a, owner, sid)
 	if !ok {

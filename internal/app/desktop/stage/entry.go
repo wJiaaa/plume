@@ -148,7 +148,8 @@ func (c *Controller) SetEnabled(enabled bool) {
 		c.app.Prefs.SetSplitViewEnabled(false)
 		c.app.SavePreferences()
 		c.app.SyncStageNav()
-		c.app.Signals.Notify(kit.DomainChat, kit.DomainSidebar)
+		c.app.SidebarSignals().BumpSessions()
+		c.app.Signals.Notify(kit.DomainChat)
 		c.bumpUI()
 		return
 	}
@@ -156,7 +157,7 @@ func (c *Controller) SetEnabled(enabled bool) {
 	c.app.SavePreferences()
 	c.Mount()
 	c.app.SyncStageNav()
-	c.app.Signals.Notify(kit.DomainSidebar)
+	c.app.SidebarSignals().BumpSessions()
 	c.bumpUI()
 }
 

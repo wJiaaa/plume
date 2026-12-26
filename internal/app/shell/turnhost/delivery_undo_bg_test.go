@@ -11,7 +11,6 @@ import (
 
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
@@ -179,7 +178,7 @@ func TestPersistSessionChatWorkspaceOnTouch(t *testing.T) {
 		Prefs:    state.NewPrefsStore(state.Preferences{ChatWorkspaceRoot: chatRoot}),
 		Sessions: []session.Summary{loose},
 	}
-	sidebarBefore := a.Signals.Signal(kit.DomainSidebar).Peek()
+	sidebarBefore := a.SidebarSignals().PeekSessions()
 	frameBefore := a.PanelSignals().FrameRev.Peek()
 
 	persistSessionChatWorkspaceOnTouch(a, loose.ID, chatDir)
@@ -194,8 +193,8 @@ func TestPersistSessionChatWorkspaceOnTouch(t *testing.T) {
 	if !ok || gotSum.CWD != chatDir {
 		t.Fatalf("成功落库后应通过 ApplyPersistedChatWorkspace 更新 CWD: got=%+v want=%q", gotSum, chatDir)
 	}
-	if a.Signals.Signal(kit.DomainSidebar).Peek() == sidebarBefore || a.PanelSignals().FrameRev.Peek() == frameBefore {
-		t.Fatal("成功更新散聊 CWD 后应通知 DomainSidebar 与 PanelSignals().FrameRev")
+	if a.SidebarSignals().PeekSessions() == sidebarBefore || a.PanelSignals().FrameRev.Peek() == frameBefore {
+		t.Fatal("成功更新散聊 CWD 后应通知 SidebarSignals().SessionsRev 与 PanelSignals().FrameRev")
 	}
 	if persisted, err := store.Get(ctx, loose.ID); err != nil || persisted.CWD != chatDir {
 		t.Fatalf("SQLite 应持久化 CWD=%q，got=%+v err=%v", chatDir, persisted, err)
@@ -220,14 +219,14 @@ func TestPersistSessionChatWorkspaceOnTouch(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.InsertSessionSummary(moved, 0)
-	sbBefore2 := a.Signals.Signal(kit.DomainSidebar).Peek()
+	sbBefore2 := a.SidebarSignals().PeekSessions()
 	persistSessionChatWorkspaceOnTouch(a, moved.ID, movedChatDir)
 	rt.WaitTurns()
 	rt.FlushDB()
 	if cur, ok := a.FindSession(moved.ID); !ok || cur.CWD != "" {
 		t.Fatalf("条件更新被拒时不得发布虚假 CWD: %+v", cur)
 	}
-	if a.Signals.Signal(kit.DomainSidebar).Peek() != sbBefore2 {
+	if a.SidebarSignals().PeekSessions() != sbBefore2 {
 		t.Fatal("未发生实际持久化更新时不得误发侧栏刷新")
 	}
 

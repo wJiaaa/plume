@@ -27,7 +27,7 @@ func (a *view) buildProjectFoldersDialog() {
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	ui.DynamicOn(func() string {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchProjects()
 		return a.app.Workspace.ProjectFoldersModal
 	}, func(modalID string) {
 		if modalID == "" {
@@ -43,7 +43,7 @@ func (a *view) buildProjectFoldersDialog() {
 		closeDialog := func() {
 			a.app.Workspace.ProjectFoldersModal = ""
 			a.app.Workspace.ProjectEditName = ""
-			a.app.Signals.Notify(kit.DomainOverlays)
+			a.app.SidebarSignals().BumpProjects()
 		}
 
 		kit.ModalDialog(kit.ModalDialogSpec{
@@ -57,7 +57,7 @@ func (a *view) buildProjectFoldersDialog() {
 			Body: func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(20, 20, 12, 20), s.Gap(8)).Children(func() {
 					ui.Text(func() string {
-						_ = a.app.Signals.Watch(kit.DomainSidebar)
+						_ = a.app.SidebarSignals().WatchProjects()
 						if cur, _ := a.app.FindProject(projID); cur != nil {
 							return locales.ProjectFoldersModalTitle(cur.Name)
 						}
@@ -100,7 +100,7 @@ func (a *view) buildProjectFoldersDialog() {
 						folders []string
 					}
 					ui.DynamicOnFunc(func() projectFoldersKey {
-						_ = a.app.Signals.Watch(kit.DomainSidebar)
+						_ = a.app.SidebarSignals().WatchProjects()
 						cur, _ := a.app.FindProject(projID)
 						if cur == nil {
 							return projectFoldersKey{}
@@ -191,7 +191,7 @@ func (a *view) buildProjectFoldersDialog() {
 // buildProjectRemoveDialog 画移除项目确认框（仅从 Plume 列表移除，不删本地磁盘文件）。
 func (a *view) buildProjectRemoveDialog() {
 	ui.DynamicOn(func() *state.ProjectRemoveState {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchProjects()
 		return a.app.Workspace.ProjectRemoveConfirm
 	}, func(st *state.ProjectRemoveState) {
 		if st == nil {
@@ -200,7 +200,7 @@ func (a *view) buildProjectRemoveDialog() {
 		pid, name := st.ProjectID, st.Name
 		closeDialog := func() {
 			a.app.Workspace.ProjectRemoveConfirm = nil
-			a.app.Signals.Notify(kit.DomainOverlays)
+			a.app.SidebarSignals().BumpProjects()
 		}
 		kit.ConfirmDialog(kit.ConfirmDialogSpec{
 			BackdropKey: "premove-backdrop", DialogKey: "premove-dialog",
@@ -225,7 +225,7 @@ func (a *view) buildProjectCreateDialog() {
 	reducedFn := func() bool { return a.app.ReduceMotion() || r.Get().Reduced }
 
 	ui.DynamicOn(func() *state.ProjectCreateState {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchProjects()
 		return a.app.Workspace.ProjectCreate
 	}, func(st *state.ProjectCreateState) {
 		if st == nil {
@@ -235,7 +235,7 @@ func (a *view) buildProjectCreateDialog() {
 		nameSig := ui.NewSignal(st.Name)
 		closeDialog := func() {
 			a.app.Workspace.ProjectCreate = nil
-			a.app.Signals.Notify(kit.DomainOverlays)
+			a.app.SidebarSignals().BumpProjects()
 		}
 
 		kit.ModalDialog(kit.ModalDialogSpec{
@@ -287,7 +287,7 @@ func (a *view) buildProjectCreateDialog() {
 							folders []string
 						}
 						ui.DynamicOnFunc(func() projectCreateFoldersKey {
-							_ = a.app.Signals.Watch(kit.DomainOverlays)
+							_ = a.app.SidebarSignals().WatchProjects()
 							return projectCreateFoldersKey{
 								folders: slices.Clone(st.Folders),
 							}
@@ -362,7 +362,7 @@ func (a *view) buildProjectCreateDialog() {
 						Tone:  action.TonePrimary,
 						Size:  action.SizeXL,
 						Disabled: func() bool {
-							_ = a.app.Signals.Watch(kit.DomainOverlays)
+							_ = a.app.SidebarSignals().WatchProjects()
 							return len(st.Folders) == 0
 						},
 						OnClick: a.submitProjectCreate,
@@ -408,7 +408,7 @@ func (a *view) buildProjectCreateFolderRow(r ui.Reader[theme.Palette], st *state
 					OnClick: func() {
 						rest := slices.DeleteFunc(slices.Clone(st.Folders), func(entry string) bool { return entry == folder })
 						st.Folders = append([]string{folder}, rest...)
-						a.app.Signals.Notify(kit.DomainOverlays)
+						a.app.SidebarSignals().BumpProjects()
 					},
 				})
 			})
@@ -421,7 +421,7 @@ func (a *view) buildProjectCreateFolderRow(r ui.Reader[theme.Palette], st *state
 			false,
 			func() {
 				st.Folders = slices.DeleteFunc(slices.Clone(st.Folders), func(entry string) bool { return entry == folder })
-				a.app.Signals.Notify(kit.DomainOverlays)
+				a.app.SidebarSignals().BumpProjects()
 			},
 			nil,
 		)

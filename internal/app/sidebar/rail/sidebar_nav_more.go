@@ -22,8 +22,7 @@ import (
 func (a *view) buildTopNavMorePopover() {
 	c := ui.Current()
 	overlay.PopoverHost(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchShortcuts()
 		return a.app.SessionList.Shortcuts.TopMoreOpen
 	}, func() {
 		// 溢出项标题与可见集合在键函数内追踪，body 用键里的语言与宽度并跳过重复偏好追踪。
@@ -60,7 +59,7 @@ func (a *view) buildTopNavMorePopover() {
 				Slot: state.SidebarNavSlotTopBar, Anchor: st.TopMoreHandle, Placement: overlay.PlacementBottom, Items: overflow,
 				OnClose: func() {
 					st.TopMoreOpen, st.TopMoreClosedAt = false, ui.Current().Now()
-					a.app.Signals.Notify(kit.DomainOverlays)
+					a.app.SidebarSignals().BumpShortcuts()
 				},
 			})
 		})
@@ -70,8 +69,7 @@ func (a *view) buildTopNavMorePopover() {
 func (a *view) buildShortcutListMorePopover() {
 	c := ui.Current()
 	overlay.PopoverHost(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchShortcuts()
 		return a.app.SessionList.Shortcuts.ListMoreOpen
 	}, func() {
 		type listMoreKey struct {
@@ -105,7 +103,7 @@ func (a *view) buildShortcutListMorePopover() {
 				Slot: state.SidebarNavSlotShortcutList, Anchor: st.ListMoreHandle, Placement: overlay.PlacementRight, Items: overflow,
 				OnClose: func() {
 					st.ListMoreOpen, st.ListMoreClosedAt = false, ui.Current().Now()
-					a.app.Signals.Notify(kit.DomainOverlays)
+					a.app.SidebarSignals().BumpShortcuts()
 				},
 			})
 		})
@@ -296,8 +294,8 @@ func (a *view) buildShortcutListMoreRow(r ui.Reader[theme.Palette], keyPrefix st
 	hoveredSig, pressedSig := ui.NewSignal(false), ui.NewSignal(false)
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	activeState := func() (activeTitle string, badgeSum, overflowCount int, active bool) {
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.WatchStageNav()
+		_ = a.app.SidebarSignals().WatchShortcuts()
 		ov, cnt := overflowFn()
 		activeTitle, badgeSum = overflowHasActiveAndBadge(ov, a.isShortcutActive)
 		return activeTitle, badgeSum, cnt, activeTitle != "" || st.ListMoreOpen
@@ -419,7 +417,7 @@ func (a *view) finishNavActivation(closeCompactDrawer bool) {
 		}
 	}
 	a.app.SyncStageNav()
-	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	a.app.SidebarSignals().BumpShortcuts()
 }
 
 func (a *view) activateNavItem(id string) {

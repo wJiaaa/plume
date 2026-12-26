@@ -79,10 +79,10 @@ func newFineGrainedOverlayProbeTester(t *testing.T) (*app, *ui.Tester, *overlayR
 	a.ModelIdx = 0
 	mainWin := a.MainWindow()
 	mainWin.LastWinW = 1280
-	a.Sessions = []session.Summary{
+	a.ReplaceSessionList([]session.Summary{
 		{ID: "s-1", Title: "重构架构设计", MessageCount: 6, UpdatedAt: time.Now().UnixMilli()},
 		{ID: "s-2", Title: "性能火焰图排查", MessageCount: 4, UpdatedAt: time.Now().UnixMilli()},
-	}
+	})
 	a.CurrentID = "s-1"
 	a.Views["s-1"] = &state.SessionView{Id: "s-1"}
 	a.Host.IsWindowFocused = func() bool { return true }
@@ -213,7 +213,7 @@ func TestBatchedDomainNotificationsShowRetryDialog(t *testing.T) {
 			if probes.confirmRetry != 1 || !tester.HasText(title) {
 				t.Fatalf("重试确认框应显示一次，实际挂载 %d 次，信号为 %v", probes.confirmRetry, mainWin.OverlaySignals().RetryConfirm.Peek())
 			}
-			app.Signals.Notify(kit.DomainSidebar)
+			app.SidebarSignals().BumpSessions()
 			tester.Frame()
 			if probes.confirmRetry != 1 || !tester.HasText(title) {
 				t.Fatal("刷新侧栏不应重建或关闭确认框")
@@ -357,7 +357,7 @@ func TestOverlaysFineGrainedHoverCardContextAndEnvCardZeroCrossRebuild(t *testin
 	hc.ShownKind = state.HoverCardSession
 	hc.ShownID = "s-1"
 	hc.ShownRect = ui.Rect{X: 16, Y: 120, W: 210, H: 30}
-	mainWin.SyncHoverCardSignals()
+	a.SidebarSignals().ApplyHoverCard(hc.ShownKind, hc.ShownID, hc.ShownRect)
 	tt.Frame()
 	if !tt.HasText("重构架构设计") {
 		t.Fatalf("悬停 s-1 后应展示其标题，texts=%q", tt.Texts())
@@ -366,7 +366,7 @@ func TestOverlaysFineGrainedHoverCardContextAndEnvCardZeroCrossRebuild(t *testin
 	// 同类型切换会话 s-1 -> s-2 -> s-1 并刷新统计缓存。
 	hc.ShownID = "s-2"
 	hc.ShownRect = ui.Rect{X: 16, Y: 160, W: 210, H: 30}
-	mainWin.SyncHoverCardSignals()
+	a.SidebarSignals().ApplyHoverCard(hc.ShownKind, hc.ShownID, hc.ShownRect)
 	tt.Frame()
 	if !tt.HasText("性能火焰图排查") {
 		t.Fatalf("悬停切换至 s-2 后应原地更新标题，texts=%q", tt.Texts())
@@ -374,7 +374,7 @@ func TestOverlaysFineGrainedHoverCardContextAndEnvCardZeroCrossRebuild(t *testin
 	hc.StatsCache = map[string]state.CachedSessionStats{
 		"s-2": {Loaded: true, Stats: session.Stats{Turns: 3, Steps: 7}},
 	}
-	mainWin.NotifyHoverCardStats()
+	a.SidebarSignals().BumpHoverStats()
 	tt.Frame()
 	assertReactiveCleanForOverlays(t, tt, "SidebarHoverCard 悬停切换与统计刷新")
 

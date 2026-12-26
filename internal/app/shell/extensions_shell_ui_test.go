@@ -29,6 +29,7 @@ import (
 	"plume/internal/core/agent/runtime/wakeups"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/project"
 	corescripts "plume/internal/core/workspace/project/scripts"
@@ -150,11 +151,9 @@ func TestProjectScriptsArchiveCascadeAndWorktreeSetup(t *testing.T) {
 	proj := project.Project{ID: "proj-wave4b-scripts", Name: "Wave4B Scripts", Path: cwd}
 	h.app.Projects = append(h.app.Projects, proj)
 	h.app.Prefs.SetSelectedProjectID(proj.ID)
-	for i := range h.app.Sessions {
-		if h.app.Sessions[i].ID == sid {
-			h.app.Sessions[i].ProjectID = proj.ID
-		}
-	}
+	h.app.PatchSessionSummary(sid, func(s *session.Summary) {
+		s.ProjectID = proj.ID
+	})
 	h.app.Signals.Notify()
 	if err := h.app.RT.Ext.Scripts.SetForProject(proj.ID, []corescripts.ProjectScript{
 		{ID: "sc-dev", Name: "Dev NoURL", Command: "echo dev", StopOnArchive: true},
@@ -428,11 +427,9 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 	proj := project.Project{ID: "proj-wave4b-ext", Name: "Wave4B Ext", Path: cwd}
 	h.app.Projects = append(h.app.Projects, proj)
 	h.app.Prefs.SetSelectedProjectID(proj.ID)
-	for i := range h.app.Sessions {
-		if h.app.Sessions[i].ID == sid {
-			h.app.Sessions[i].ProjectID = proj.ID
-		}
-	}
+	h.app.PatchSessionSummary(sid, func(s *session.Summary) {
+		s.ProjectID = proj.ID
+	})
 	turnhost.OnWorkspaceOrSessionChanged(&h.app.App, sid, cwd)
 	h.settle()
 
@@ -440,6 +437,8 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 	stopped := false
 	h.app.Views[sid].Cancel = func() { stopped = true }
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
+	h.app.SyncStageNav()
+	h.app.SidebarSignals().BumpShortcuts()
 	h.app.Signals.Notify()
 	h.settle()
 	for _, info := range h.tester.AccessAll() {
@@ -601,6 +600,8 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 		t.Fatalf("窄窗对话页开启侧栏时应渲染侧栏抽屉")
 	}
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
+	h.app.SyncStageNav()
+	h.app.SidebarSignals().BumpShortcuts()
 	h.app.Signals.Notify()
 	h.settle()
 	if _, ok := h.tester.Find(m.SidebarNavLabel()); ok {
@@ -626,6 +627,8 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 
 	// 2. 切到扩展页后按终端搜索快捷键（macOS ⌘F / 其他 Ctrl+Shift+F）：应留在扩展页且不打开隐藏的终端搜索栏。
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
+	h.app.SyncStageNav()
+	h.app.SidebarSignals().BumpShortcuts()
 	h.app.Signals.Notify()
 	h.settle()
 	if runtime.GOOS == "darwin" {
@@ -667,6 +670,8 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 	}
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
 	h.app.SetSidebarOpen(true)
+	h.app.SyncStageNav()
+	h.app.SidebarSignals().BumpShortcuts()
 	h.app.Signals.Notify()
 	h.settle()
 	h.tester.Key(ui.Cmd, ui.KeyB)

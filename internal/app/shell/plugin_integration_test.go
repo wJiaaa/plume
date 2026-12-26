@@ -384,7 +384,7 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = append(h.app.Sessions, s1)
+	h.app.ReplaceSessionList(append(h.app.Sessions, s1))
 	h.app.sessions.OpenSession(s1.ID)
 	h.app.sessions.OpenSession("")
 	sidebarsess.SetSessionArchived(&h.app.App, &h.app.sidebar.sessions, s1.ID, true)

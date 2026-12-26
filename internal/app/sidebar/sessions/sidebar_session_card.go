@@ -91,7 +91,7 @@ func (a *view) clearShownHoverCardOnly() {
 	hc.ShownID = ""
 	hc.Leaving = false
 	hc.LeaveSince = time.Time{}
-	a.app.MainWindow().SyncHoverCardSignals()
+	a.app.SidebarSignals().ApplyHoverCard(hc.ShownKind, hc.ShownID, hc.ShownRect)
 }
 
 func (a *view) showHoverCardNow(
@@ -109,7 +109,7 @@ func (a *view) showHoverCardNow(
 	hc.Leaving = false
 	hc.LeaveSince = time.Time{}
 	leavingSig.Set(false)
-	a.app.MainWindow().SyncHoverCardSignals()
+	a.app.SidebarSignals().ApplyHoverCard(hc.ShownKind, hc.ShownID, hc.ShownRect)
 }
 
 func (a *view) finishHoverCardLeave(expectedLeaveGen uint64) {
@@ -204,7 +204,7 @@ func (a *view) trackSidebarHoverCard(kind state.SidebarHoverCardKind, id string,
 		hc.HoverID = id
 		hc.HoverRect = rect
 		if prevRect != rect {
-			a.app.MainWindow().SyncHoverCardSignals()
+			a.app.SidebarSignals().ApplyHoverCard(hc.ShownKind, hc.ShownID, hc.ShownRect)
 		}
 		return
 	}
@@ -367,9 +367,7 @@ func (a *view) buildSidebarHoverCard(topInset float32) {
 		}
 	})
 
-	win := a.app.MainWindow()
-	ovSig := win.OverlaySignals()
-	win.WatchOverlaysDomainBridge()
+	sb := a.app.SidebarSignals()
 	winActive := c.WindowActive()
 	blockedMemo := ui.NewMemo(func() bool {
 		_ = a.app.WatchOverlayVersion()
@@ -399,18 +397,19 @@ func (a *view) buildSidebarHoverCard(topInset float32) {
 		if blockedMemo.Get() {
 			return state.HoverCardNone
 		}
-		kind := ovSig.HoverCardKind.Get()
-		shownID := ovSig.HoverCardID.Get()
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		kind := sb.WatchHoverKind()
+		shownID := sb.WatchHoverID()
 		if kind == state.HoverCardNone || shownID == "" {
 			return state.HoverCardNone
 		}
 		switch kind {
 		case state.HoverCardSession:
+			_ = sb.WatchSessions()
 			if summary, ok := a.app.FindSession(shownID); !ok || summary.Archived {
 				return state.HoverCardNone
 			}
 		case state.HoverCardProject:
+			_ = sb.WatchProjects()
 			if proj, _ := a.app.FindProject(shownID); proj == nil {
 				return state.HoverCardNone
 			}
@@ -458,13 +457,14 @@ func (a *view) buildSessionHoverCard(
 ) {
 	c := ui.Current()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	ovSig := a.app.MainWindow().OverlaySignals()
+	sb := a.app.SidebarSignals()
 
 	a.buildHoverCardShell("sidebar-session-card", a.estimateCurrentSessionCardHeight, measuredH, leavingSig, topInset, r, func() {
 		ui.DynamicOn(func() sessionCardContentKey {
-			sid := ovSig.HoverCardID.Get()
-			_ = ovSig.HoverCardStatsRev.Get()
-			_ = a.app.Signals.Watch(kit.DomainSidebar)
+			sid := sb.WatchHoverID()
+			_ = sb.WatchHoverStats()
+			_ = sb.WatchSessions()
+			_ = sb.WatchProjects()
 			summary, ok := a.app.FindSession(sid)
 			if !ok {
 				return sessionCardContentKey{}

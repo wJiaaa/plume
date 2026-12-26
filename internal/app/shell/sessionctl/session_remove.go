@@ -154,7 +154,10 @@ func (s *Controller) CleanupDeletedSessions(ids []string, settled map[string]boo
 		app.SyncStageNav()
 	}
 	app.SyncKeepAwake()
-	app.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainOverlays)
+	sb := app.SidebarSignals()
+	sb.BumpSessions()
+	sb.BumpMenus()
+	app.Signals.Notify(kit.DomainChat)
 }
 
 // ApplyPluginSessionWrite 在主线程结清插件已提交的生命周期操作，再重读以淘汰在途旧列表。

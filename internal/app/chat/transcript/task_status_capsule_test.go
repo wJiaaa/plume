@@ -270,7 +270,7 @@ func TestTaskStatusCapsuleLocalAndProviderNativeAnchoringClickAndStop(t *testing
 	t.Cleanup(cancel)
 	sv.Cancel = cancel
 	a.CurrentID = sid
-	a.Sessions = []session.Summary{{ID: sid, Title: "混合子任务投影验证"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sid, Title: "混合子任务投影验证"}})
 	a.Views[sid] = sv
 	cp := a.ActivePane()
 	cp.SessionID = sid
@@ -471,7 +471,7 @@ func TestTaskStatusCapsule1000HistoricalTasksStreamingOnlyRefreshesTargetRound(t
 	t.Cleanup(cancel)
 	sv.Cancel = cancel
 	a.CurrentID = sid
-	a.Sessions = []session.Summary{{ID: sid, Title: "1000 历史任务局部刷新压测"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sid, Title: "1000 历史任务局部刷新压测"}})
 	a.Views[sid] = sv
 	cp := a.ActivePane()
 	cp.SessionID = sid

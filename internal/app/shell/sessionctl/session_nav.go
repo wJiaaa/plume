@@ -55,7 +55,7 @@ func (s *Controller) ReloadSessions() {
 			}
 			if err != nil {
 				a.ErrorText = err.Error()
-				a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+				a.Signals.Notify(kit.DomainChat)
 				return
 			}
 			if selectionRev != s.selectionRevision || listRev != a.SessionListRevision() || deleteRev != store.DeleteRevision() {
@@ -64,12 +64,11 @@ func (s *Controller) ReloadSessions() {
 				return
 			}
 			a.ReplaceSessionList(list)
-			a.Signals.Notify(kit.DomainSidebar)
 			deskwin.NotifyPopoutWindowsWithHost(a, s.DeskWin)
 		})
 	}) {
 		a.ErrorText = context.Canceled.Error()
-		a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+		a.Signals.Notify(kit.DomainChat)
 	}
 }
 
@@ -207,7 +206,8 @@ func (s *Controller) OpenLooseNewChat() {
 	s.PrepareSessionSwitch("")
 	s.ShowSession("")
 	sidebarproj.OnWorkspaceChanged(a, s.SidebarProj)
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar)
+	a.SidebarSignals().BumpSessions()
+	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
 }
 
 // OpenSession 换到 sessionID 这个会话，"" 是新对话；隐藏子会话自动折回顶层父会话，后退、前进、草稿、双分屏焦点与面板状态跟着走。
@@ -501,7 +501,7 @@ func (s *Controller) applyLoadedSession(
 		view.Disposed = true
 		a.DetachSessionView(sessionID, view)
 		a.ErrorText = err.Error()
-		a.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
+		a.Signals.Notify(kit.DomainChat)
 		return
 	}
 	view.CompactionRuns = ctxRec.Runs

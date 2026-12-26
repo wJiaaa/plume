@@ -65,7 +65,11 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 				}
 				a.app.Prefs.SetSessionGroupsEnabled(on)
 				a.app.SavePreferences()
-				a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+				sb := a.app.SidebarSignals()
+				sb.BumpGroups()
+				sb.BumpMenus()
+				sb.BumpDrag()
+				a.app.Signals.Notify(kit.DomainOverlays)
 			},
 		)
 		a.buildBoolSettingRowIcon(icons.Columns, "set-split-view", m.SplitPluginName(), m.SplitPluginDesc(),
@@ -80,7 +84,8 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 				a.app.Prefs.SetSplitViewEnabled(on)
 				a.app.SavePreferences()
 				a.app.SyncStageNav()
-				a.app.Signals.Notify(kit.DomainChat, kit.DomainSidebar)
+				a.app.SidebarSignals().BumpSessions()
+				a.app.Signals.Notify(kit.DomainChat)
 			},
 		)
 		a.buildBoolSettingRowIcon(icons.Blocks, "set-native-ui", m.RichUiPluginName(), m.RichUiPluginDesc(),

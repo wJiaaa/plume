@@ -328,7 +328,7 @@ func TestAgentStatusRenderedGeometryAboveRunningTailAndIdleFooter(t *testing.T) 
 	t.Cleanup(cancel)
 	sv.Cancel = cancel
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "#026 几何回归"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "#026 几何回归"}})
 	a.Views[sv.Id] = sv
 	cp := a.ActivePane()
 	cp.SessionID = sv.Id

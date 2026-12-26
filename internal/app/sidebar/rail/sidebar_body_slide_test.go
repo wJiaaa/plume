@@ -439,7 +439,8 @@ func TestSidebarBodySlideDrawerIsolation(t *testing.T) {
 
 	// 切换至 PR 页：常驻侧栏先推进至收敛，抽屉按自身独立时钟仍停留在 55ms 双层中段，验证零状态串扰。
 	fx.app.OpenPluginRailPage(testSidebarShortcutPullRequests)
-	fx.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	fx.app.SyncStageNav()
+	fx.app.SidebarSignals().BumpShortcuts()
 	permTester.Frame()
 	drawerTester.Frame()
 
@@ -464,7 +465,8 @@ func TestSidebarBodySlideDrawerIsolation(t *testing.T) {
 
 	// 抽屉切回主页（向左切）：验证独立反向轻推与收敛归位。
 	fx.app.LeavePluginRailPage()
-	fx.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	fx.app.SyncStageNav()
+	fx.app.SidebarSignals().BumpShortcuts()
 	drawerTester.Frame()
 	stepFrame(drawerTester, 55*time.Millisecond)
 	assertNudgedRight(t, "抽屉切回退场 PR 层", mustFind(t, drawerTester, "PR 侧栏操作"), drawerPRDone, 2, sidebarSlideExitDist+0.5)

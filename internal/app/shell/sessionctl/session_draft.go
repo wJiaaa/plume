@@ -16,7 +16,7 @@ import (
 // SaveCurrentDraft 保存当前窗格的草稿并刷新侧栏标记。
 func (s *Controller) SaveCurrentDraft() {
 	s.App.SavePaneDraft(s.App.ActivePane())
-	s.App.Signals.Notify(kit.DomainSidebar)
+	s.App.SidebarSignals().BumpSessions()
 }
 
 // RestoreDraft 将已保存草稿恢复到刚切换的窗格。
@@ -58,7 +58,7 @@ func (s *Controller) ApplyDraftToTarget(target state.DraftTarget, text string, a
 		}
 		if text == "" && (appendMode || len(attachPaths) > 0) {
 			app.SavePaneDraft(editor)
-			app.Signals.Notify(kit.DomainSidebar)
+			app.SidebarSignals().BumpSessions()
 			return
 		}
 		app.UpdateSessionDraft(target.SessionID, state.SessionDraft{Text: merged, Attachments: composer.Attachments, Quotes: composer.Quotes})
@@ -75,7 +75,8 @@ func (s *Controller) ApplyDraftToTarget(target state.DraftTarget, text string, a
 		draft.Attachments = append(draft.Attachments, attachment)
 	}
 	app.SaveDraft(target, draft)
-	app.Signals.Notify(kit.DomainComposer, kit.DomainSidebar)
+	app.SidebarSignals().BumpSessions()
+	app.Signals.Notify(kit.DomainComposer)
 }
 
 // AppendComposerPrompt 将面板操作产生的提示词追加到当前窗格并聚焦输入框。
@@ -130,7 +131,8 @@ func (s *Controller) DisposeSessionView(view *state.SessionView) {
 	if !wasDisposed && view.Id != "" {
 		s.publishSessionMetaEvent("session.closed", view.Id, "")
 	}
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainOverlays)
+	a.SidebarSignals().BumpSessions()
+	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
 }
 
 const maxFileQuoteRunes = 4000

@@ -207,7 +207,7 @@ func TestCollabSpawnSessionApproveWorktreeAndReportBack(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("写入源会话消息失败: %v", err)
 	}
-	h.app.Sessions = []session.Summary{originSum}
+	h.app.ReplaceSessionList([]session.Summary{originSum})
 	h.app.sessions.OpenSession(originSum.ID)
 	waitSessionLoaded(t, h, originSum.ID)
 	h.settle()
@@ -729,7 +729,7 @@ func TestCollabSubagentsLocalAndProviderNativeCapsuleAndDetailJump(t *testing.T)
 		t.Fatal(err)
 	}
 
-	h.app.Sessions = []session.Summary{parentSum, localChild}
+	h.app.ReplaceSessionList([]session.Summary{parentSum, localChild})
 	h.app.Views[localChild.ID] = &state.SessionView{
 		Id: localChild.ID,
 		Messages: []*state.ChatMessage{
@@ -883,7 +883,7 @@ func TestCollabSubagentsLocalAndProviderNativeCapsuleAndDetailJump(t *testing.T)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = append(h.app.Sessions, parentSumB)
+	h.app.ReplaceSessionList(append(h.app.Sessions, parentSumB))
 	sessionBResult := "会话 B 专属结论：跨会话面板切换无残留"
 	sessionBIn, _ := json.Marshal(map[string]any{
 		"provider":    "codex",
@@ -969,7 +969,7 @@ func TestCollabParentTruncateCascadeClearsSubtasksAndQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = append(h.app.Sessions, childA, childB)
+	h.app.ReplaceSessionList(append(h.app.Sessions, childA, childB))
 	h.app.sessions.OpenSession(parentSum.ID)
 	waitSessionLoaded(t, h, parentSum.ID)
 
@@ -1135,7 +1135,7 @@ func TestSubtasksThousandPartialRefresh120FPS(t *testing.T) {
 	}
 
 	view := &state.SessionView{Id: sess.ID, Messages: msgs}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 	h.app.Views[sess.ID] = view
 	h.app.CurrentID = sess.ID
 	h.setPanelOpen(false)

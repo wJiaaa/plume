@@ -59,14 +59,15 @@ func (a *view) buildArchivedPage(m locales.Messages) {
 
 	ui.Show(func() bool {
 		_ = a.app.Settings.WatchArchivedRev()
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchSessions()
 		allCount, _ := a.archivedSessionsCached("", "")
 		return allCount > 0
 	}, func() { a.buildArchivedToolbar(querySig, resolveData, m) })
 
 	ui.Show(func() bool {
 		_ = a.app.Settings.WatchArchivedRev()
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		sb := a.app.SidebarSignals()
+		_, _ = sb.WatchSessions(), sb.WatchProjects()
 		return a.app.Settings.ArchivedSelectMode && len(resolveData(false).archived) > 0
 	}, func() { a.buildArchivedBatchBar(resolveData, ap, m) })
 
@@ -77,7 +78,8 @@ func (a *view) buildArchivedPage(m locales.Messages) {
 
 	groupKeysMemo := ui.NewMemoFunc(func() []string {
 		_ = a.app.Settings.WatchArchivedRev()
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		sb := a.app.SidebarSignals()
+		_, _ = sb.WatchSessions(), sb.WatchProjects()
 		groups := resolveData(false).groups
 		keys := make([]string, len(groups))
 		for i, g := range groups {
@@ -89,7 +91,8 @@ func (a *view) buildArchivedPage(m locales.Messages) {
 	ui.Column().Key("arch-section").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Gap(8)).Children(func() {
 		ui.Text(func() string {
 			_ = a.app.Settings.WatchArchivedRev()
-			_ = a.app.Signals.Watch(kit.DomainSidebar)
+			sb := a.app.SidebarSignals()
+			_, _ = sb.WatchSessions(), sb.WatchProjects()
 			return m.SettingsArchivedSectionTitle(len(resolveData(false).archived))
 		}).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(s.Palette.TextMuted), s.Padding(0, 2), s.NoShrink(true))
 
@@ -107,7 +110,8 @@ func (a *view) buildArchivedPage(m locales.Messages) {
 			c := ui.Current()
 			scrollSt := kit.EnsureScroll(&a.app.Settings.ArchivedScroll)
 			sticky := anim.NewTwoLevelStickyController(scrollSt, func() uint64 {
-				return kit.FnvMixUint64(a.app.Settings.WatchArchivedRev(), a.app.Signals.Watch(kit.DomainSidebar))
+				sb := a.app.SidebarSignals()
+				return kit.FnvMixUint64(kit.FnvMixUint64(a.app.Settings.WatchArchivedRev(), sb.WatchSessions()), sb.WatchProjects())
 			})
 			// 因为每个分组需要用 PlumeCollapseDynamic 做连续高度裁切推进下方兄弟分组，
 			// 且外层卡片需要叠加与滚动容器同裁剪盒的贴顶槽，所以用 Column 卡片包住自适应高度的 NativeScroll。
@@ -184,7 +188,7 @@ func (a *view) buildArchivedToolbar(
 				Height: 32,
 				Value: func() string {
 					_ = a.app.Settings.WatchArchivedRev()
-					_ = a.app.Signals.Watch(kit.DomainSidebar)
+					_ = a.app.SidebarSignals().WatchProjects()
 					if a.app.Settings.ArchivedProjectFilter == archivedLooseGroupKey {
 						return m.SettingsArchivedLooseGroup()
 					}
@@ -216,13 +220,15 @@ func (a *view) buildArchivedToolbar(
 
 		ui.Show(func() bool {
 			_ = a.app.Settings.WatchArchivedRev()
-			_ = a.app.Signals.Watch(kit.DomainSidebar)
+			sb := a.app.SidebarSignals()
+			_, _ = sb.WatchSessions(), sb.WatchProjects()
 			d := resolveData(false)
 			return len(d.groups) > 0 && !d.forceExpanded
 		}, func() {
 			archivedReactiveBtn("arch-toggle-groups", func() string {
 				_ = a.app.Settings.WatchArchivedRev()
-				_ = a.app.Signals.Watch(kit.DomainSidebar)
+				sb := a.app.SidebarSignals()
+				_, _ = sb.WatchSessions(), sb.WatchProjects()
 				if a.anyArchivedGroupCollapsed(resolveData(false).groups) {
 					return m.SettingsArchivedExpandAll()
 				}
@@ -238,7 +244,7 @@ func (a *view) buildArchivedToolbar(
 		})
 		ui.Show(func() bool {
 			_ = a.app.Settings.WatchArchivedRev()
-			_ = a.app.Signals.Watch(kit.DomainSidebar)
+			_ = a.app.SidebarSignals().WatchSessions()
 			n, _ := a.archivedSessionsCached("", "")
 			return n > 1 || a.app.Settings.ArchivedSelectMode
 		}, func() {
@@ -266,7 +272,8 @@ func (a *view) buildArchivedBatchBar(resolveData func(bool) archivedViewData, ap
 	ui.Row().Key("arch-batch-bar").Style(s.Width(s.Fill), s.Wrap(true), s.NoShrink(true), s.Padding(8, 12), s.BorderWidth(1), s.Gap(8), s.Align(s.Center), ap.card).Children(func() {
 		archivedReactiveBtn("arch-sel-all", func() string {
 			_ = a.app.Settings.WatchArchivedRev()
-			_ = a.app.Signals.Watch(kit.DomainSidebar)
+			sb := a.app.SidebarSignals()
+			_, _ = sb.WatchSessions(), sb.WatchProjects()
 			archived := resolveData(false).archived
 			if len(a.archivedSelectedIDs(archived)) == len(archived) {
 				return m.SettingsArchivedDeselectAll()
@@ -285,13 +292,15 @@ func (a *view) buildArchivedBatchBar(resolveData func(bool) archivedViewData, ap
 		})
 		ui.Text(func() string {
 			_ = a.app.Settings.WatchArchivedRev()
-			_ = a.app.Signals.Watch(kit.DomainSidebar)
+			sb := a.app.SidebarSignals()
+			_, _ = sb.WatchSessions(), sb.WatchProjects()
 			return m.SettingsArchivedSelectedCount(len(a.archivedSelectedIDs(resolveData(false).archived)))
 		}).Style(s.FontSize(12.5), s.TextColor(s.Palette.TextMuted))
 		ui.Spacer()
 		ui.Show(func() bool {
 			_ = a.app.Settings.WatchArchivedRev()
-			_ = a.app.Signals.Watch(kit.DomainSidebar)
+			sb := a.app.SidebarSignals()
+			_, _ = sb.WatchSessions(), sb.WatchProjects()
 			return len(a.archivedSelectedIDs(resolveData(false).archived)) > 0
 		}, func() {
 			kit.SettingsButton("arch-batch-restore", m.SettingsArchivedBatchRestore(), func() {

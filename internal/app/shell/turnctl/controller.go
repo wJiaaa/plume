@@ -380,12 +380,18 @@ func (t *Controller) prepareTurnWorkspaceForTurn(
 			if newCWD != "" && snap.onWorktreeCWDChange != nil {
 				snap.onWorktreeCWDChange(sessionID, targetProjID, newCWD)
 			}
-			t.App.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
+			sb := t.App.SidebarSignals()
+			sb.BumpSessions()
+			sb.BumpProjects()
+			t.App.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 		})
 	}
 	if err != nil {
 		snap.UpdateAndNotify(func() {
-			t.App.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
+			sb := t.App.SidebarSignals()
+			sb.BumpSessions()
+			sb.BumpProjects()
+			t.App.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 				t.FinishReply(snap.view, curReply, agent.TurnResult{Reply: llm.Message{StopReason: llm.StopAborted}}, nil)
 				return

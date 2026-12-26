@@ -35,7 +35,6 @@ func (a *app) watchLayoutSignals() {
 
 func (a *app) commitCollapsedSidebar() {
 	a.SetSidebarOpen(false)
-	a.Signals.Notify(kit.DomainSidebar)
 }
 
 func (a *app) computeStageWidth(winW, curSidebarW, curPanelW, leftInset float32) float32 {
@@ -112,7 +111,9 @@ func (a *app) topTitleKey() topTitleKey {
 	_ = a.WatchStageNav()
 	ps := a.PluginsSignals()
 	_, _ = ps.WatchCatalog(), ps.WatchLightSlots()
-	a.watchDomains(kit.DomainChat, kit.DomainSidebar)
+	sb := a.SidebarSignals()
+	_, _ = sb.WatchSessions(), sb.WatchProjects()
+	_ = a.Signals.Watch(kit.DomainChat)
 	hasStage := a.IsSplitStageActive()
 	var plugs uint64
 	if a.extUI != nil {

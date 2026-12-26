@@ -51,7 +51,8 @@ func (a *view) addFolderToProject(projectID, dir string) {
 		a.host.SyncOpenPanelsWorkspace(true)
 	}
 	a.app.PushToast(ui.Toast{Title: locales.ProjectFolderAddedToast(p.Name), Type: "success"})
-	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
+	a.app.SidebarSignals().BumpProjects()
+	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 }
 
 func (a *view) removeFolderFromProject(projectID, dir string) {
@@ -65,7 +66,8 @@ func (a *view) removeFolderFromProject(projectID, dir string) {
 	}
 	a.saveProjects()
 	a.onWorkspaceChanged()
-	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	a.app.SidebarSignals().BumpProjects()
+	a.app.Signals.Notify(kit.DomainOverlays)
 }
 
 func (a *view) setPrimaryFolder(projectID, dir string) {
@@ -80,7 +82,8 @@ func (a *view) setPrimaryFolder(projectID, dir string) {
 	a.saveProjects()
 	a.onWorkspaceChanged()
 	a.app.PushToast(ui.Toast{Title: locales.ProjectPrimaryUpdatedToast(), Type: "success"})
-	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	a.app.SidebarSignals().BumpProjects()
+	a.app.Signals.Notify(kit.DomainOverlays)
 }
 
 func (a *view) renameProject(projectID, newName string) {
@@ -91,7 +94,8 @@ func (a *view) renameProject(projectID, newName string) {
 	}
 	p.Name = trimmed
 	a.saveProjects()
-	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
+	a.app.SidebarSignals().BumpProjects()
+	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 }
 
 func (a *view) removeProject(projectID string) {
@@ -113,7 +117,8 @@ func (a *view) removeProject(projectID string) {
 	a.saveProjects()
 	a.onWorkspaceChanged()
 	a.app.PushToast(ui.Toast{Title: locales.ProjectRemovedToast(name)})
-	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
+	a.app.SidebarSignals().BumpProjects()
+	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 }
 
 func (a *view) newChatInProject(projectID string) {
@@ -153,7 +158,8 @@ func (a *view) selectWorkspaceProject(projectID string) {
 			a.host.SessionActions.DiscardDraft()
 			a.host.SessionActions.OpenSession("")
 		}
-		a.app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
+		a.app.SidebarSignals().BumpProjects()
+		a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 		return
 	}
 	if a.host.SessionActions != nil && a.host.SessionActions.DiscardDraft() {
@@ -164,12 +170,13 @@ func (a *view) selectWorkspaceProject(projectID string) {
 
 func (a *view) notifySessionMoveCommitted(sessionID string) {
 	if a.app.CurrentID == sessionID {
-		// onWorkspaceChanged 已通知 Sidebar/Composer/Overlays，此处仅补通知 Chat 避免同阶段重复刷新。
+		// onWorkspaceChanged 已通知 Projects/Composer/Overlays，此处仅补通知 Chat 避免同阶段重复刷新。
 		a.onWorkspaceChanged()
 		a.app.Signals.Notify(kit.DomainChat)
 		return
 	}
-	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainChat, kit.DomainOverlays)
+	a.app.SidebarSignals().BumpProjects()
+	a.app.Signals.Notify(kit.DomainComposer, kit.DomainChat, kit.DomainOverlays)
 }
 
 func (a *view) moveSessionToProject(sessionID, projectID string) {
@@ -312,7 +319,8 @@ func (a *view) onWorkspaceChanged() {
 	if a.host.SyncOpenPanelsWorkspace != nil {
 		a.host.SyncOpenPanelsWorkspace(false)
 	}
-	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
+	a.app.SidebarSignals().BumpProjects()
+	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 }
 
 func (a *view) refreshGitStatusFor(cwd string, force bool) {

@@ -80,7 +80,8 @@ func (h *Host) BindCapextDeps(deps *capext.Deps, store *session.Store) {
 				fn()
 				if h.app != nil {
 					h.app.PanelSignals().BumpFrame()
-					h.app.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainOverlays)
+					h.app.SidebarSignals().BumpSessions()
+					h.app.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
 				}
 			})
 		}
@@ -111,7 +112,8 @@ func (h *Host) BindCapextDeps(deps *capext.Deps, store *session.Store) {
 			h.onSubsessionCreatedUI(sum)
 			if h.app != nil {
 				h.app.PanelSignals().BumpFrame()
-				h.app.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainOverlays)
+				h.app.SidebarSignals().BumpSessions()
+				h.app.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
 			}
 		}
 		if h.callUISync(ctx, register) != nil {
@@ -299,7 +301,8 @@ func (h *Host) OnSpawnOfferPending(ctx context.Context, req subsessions.Subsessi
 		h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, pa)
 		h.app.SyncHumanWaitMetrics(sid, time.Now())
 		h.app.NotifyApprovalDesktop(sid, offerID, locales.NotifyDesktopApprovalTitle(), cmp.Or(req.Title, req.WaitingText))
-		h.app.Signals.Notify(kit.DomainChat, kit.DomainSidebar, kit.DomainOverlays)
+		h.app.SidebarSignals().BumpSessions()
+		h.app.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
 	})
 }
 
@@ -325,6 +328,7 @@ func (h *Host) OnSpawnOfferResolved(ctx context.Context, req subsessions.Subsess
 		if removedSID != "" {
 			h.app.SyncHumanWaitMetrics(removedSID, time.Now())
 		}
-		h.app.Signals.Notify(kit.DomainChat, kit.DomainSidebar, kit.DomainOverlays)
+		h.app.SidebarSignals().BumpSessions()
+		h.app.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
 	})
 }

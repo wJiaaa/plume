@@ -170,10 +170,11 @@ func (a *view) buildProjectHoverCard(
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	reducedFn := func() bool { return a.app.ReduceMotion() || theme.ReducedOf(r)() }
 
+	sb := a.app.SidebarSignals()
 	localMeasuredH := ui.NewSignal[float32](0)
 	measuredForID := ""
 	effectiveHeight := func() float32 {
-		curID := a.app.SessionList.HoverCard.ShownID
+		curID := sb.WatchHoverID()
 		if h := localMeasuredH.Get(); h > 0 && measuredForID == curID {
 			return h
 		}
@@ -183,21 +184,20 @@ func (a *view) buildProjectHoverCard(
 		return 92
 	}
 
-	ovSig := a.app.MainWindow().OverlaySignals()
 	ui.Overlay(func() {
 		card := ui.Column().Key("sidebar-project-card").Style(
 			s.Position(s.Absolute),
 			s.Left(func() s.Length {
-				rect := ovSig.HoverCardRect.Get()
-				_ = ovSig.HoverCardID.Get()
+				rect := sb.WatchHoverRect()
+				_ = sb.WatchHoverID()
 				ws := winSize.Get()
 				h := effectiveHeight()
 				x, _ := computeHoverCardPosition(rect, projectCardMaxWidth, h, ws.Width, ws.Height, topInset)
 				return s.Px(x)
 			}),
 			s.Top(func() s.Length {
-				rect := ovSig.HoverCardRect.Get()
-				_ = ovSig.HoverCardID.Get()
+				rect := sb.WatchHoverRect()
+				_ = sb.WatchHoverID()
 				ws := winSize.Get()
 				h := effectiveHeight()
 				_, y := computeHoverCardPosition(rect, projectCardMaxWidth, h, ws.Width, ws.Height, topInset)
@@ -259,8 +259,9 @@ func (a *view) buildProjectHoverCard(
 				folders   string
 			}
 			ui.DynamicOn(func() projectCardKey {
-				pid := ovSig.HoverCardID.Get()
-				_ = a.app.Signals.Watch(kit.DomainSidebar)
+				pid := sb.WatchHoverID()
+				_ = sb.WatchProjects()
+				_ = sb.WatchSessions()
 				pr, _ := a.app.FindProject(pid)
 				if pr == nil {
 					return projectCardKey{}

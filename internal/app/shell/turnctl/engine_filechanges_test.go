@@ -114,7 +114,7 @@ func TestPluginEngineFileChangesGitSnapshotAndUndo(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.Sessions = []session.Summary{sum}
+		a.ReplaceSessionList([]session.Summary{sum})
 		view := &state.SessionView{Id: sum.ID}
 		a.Views[sum.ID] = view
 
@@ -191,7 +191,7 @@ func TestPluginEngineFileChangesGitSnapshotAndUndo(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.Sessions = []session.Summary{sum}
+		a.ReplaceSessionList([]session.Summary{sum})
 
 		var cbCalls []llm.Content
 		res, err := tc.runPluginEngineTurn(context.Background(), st, a.RT.Agent, agent.TurnRequest{

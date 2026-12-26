@@ -207,7 +207,7 @@ func TestImageGenerateToolCardLineageAndAttachAuth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create sOther: %v", err)
 	}
-	h.app.Sessions = append(h.app.Sessions, s1, sOther)
+	h.app.ReplaceSessionList(append(h.app.Sessions, s1, sOther))
 	h.app.sessions.OpenSession(s1.ID)
 	waitSessionLoaded(t, h, s1.ID)
 
@@ -426,7 +426,7 @@ func TestTSXMediaBridgeResolveAnnotateLineageAndScreenHostUpsert(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create sOther: %v", err)
 	}
-	h.app.Sessions = append(h.app.Sessions, s1, sOther)
+	h.app.ReplaceSessionList(append(h.app.Sessions, s1, sOther))
 	h.app.sessions.OpenSession(s1.ID)
 	waitSessionLoaded(t, h, s1.ID)
 

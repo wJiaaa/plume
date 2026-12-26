@@ -23,6 +23,7 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 )
 
 func countVisiblePlanCards(h *harness, stepMarker string) int {
@@ -90,11 +91,9 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 			Timestamp:  now - 5000,
 		},
 	})
-	for i := range h.app.Sessions {
-		if h.app.Sessions[i].ID == seeded.ID {
-			h.app.Sessions[i].CWD = cwd
-		}
-	}
+	h.app.PatchSessionSummary(seeded.ID, func(s *session.Summary) {
+		s.CWD = cwd
+	})
 	h.app.sessions.OpenSession(seeded.ID)
 	h.applyUntil("加载交接测试会话", func() bool {
 		v := h.app.CurrentView()

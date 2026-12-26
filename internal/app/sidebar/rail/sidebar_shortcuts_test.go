@@ -228,7 +228,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	// 5. 右键「画廊」弹出上下文菜单，点击「从侧栏移出」；右键「新对话」弹出上下文菜单进入统一浮层。
 	a.Prefs.ResetAllSidebarNav()
 	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutGallery})
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 	if err := tester.RightClick("画廊"); err != nil {
 		t.Fatalf("右键「画廊」失败: %v", err)
@@ -275,7 +275,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	a.Prefs.ResetAllSidebarNav()
 	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutPullRequests})
 	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutGallery, testSidebarShortcutScheduled})
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 
 	// 7. 静息态短按直接切页、再点切回；按住拖动直接重排且不误触发长按或切页。
@@ -316,14 +316,14 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	// 8. 插件热停用自动隐藏，热重启后自动恢复。
 	fx.setEnabled("plume.image", false)
 	a.PluginsSignals().BumpCatalog()
-	a.Signals.Notify(kit.DomainSidebar)
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 	if _, ok := tester.Find("画廊"); ok {
 		t.Fatal("停用插件后快捷项应自动隐藏")
 	}
 	fx.setEnabled("plume.image", true)
 	a.PluginsSignals().BumpCatalog()
-	a.Signals.Notify(kit.DomainSidebar)
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 	if _, ok := tester.Find("画廊"); !ok {
 		t.Fatal("重新启用插件后应自动恢复先前固定项")
@@ -358,7 +358,7 @@ func TestSidebarShortcutsEnterExitCollapseAnimation(t *testing.T) {
 
 	// 新增「拉取请求」：100ms 时下方「项目」应处于平滑过渡中间位，400ms 后稳定落位（+32px）。
 	a.Prefs.ToggleSidebarShortcut(testSidebarShortcutPullRequests)
-	a.Signals.Notify(kit.DomainSidebar)
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 	tester.Advance(90 * time.Millisecond)
 	tester.Frame()
@@ -372,7 +372,7 @@ func TestSidebarShortcutsEnterExitCollapseAnimation(t *testing.T) {
 
 	// 移出「画廊」：90ms 时应处于收拢中段（仍在原地保活 LeavingCollapses），400ms 后彻底收拢消失。
 	a.Prefs.ToggleSidebarShortcut(testSidebarShortcutGallery)
-	a.Signals.Notify(kit.DomainSidebar)
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 	tester.Advance(90 * time.Millisecond)
 	tester.Frame()

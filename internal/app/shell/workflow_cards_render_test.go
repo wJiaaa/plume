@@ -24,7 +24,7 @@ func TestTodoCardChoicesAndAskUserRender(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 
 	todoDet, _ := json.Marshal(workflow.TodoDetails{
 		Todos: []workflow.TodoItem{
@@ -156,7 +156,7 @@ func TestPlanChipApprovalCardAndPanelCommentSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 	planDet, _ := json.Marshal(workflow.PlanDetails{
 		Title:  "历史已批计划",
 		Plan:   "## Goal\n历史目标",
@@ -243,7 +243,7 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 
 	view := &state.SessionView{
 		Id:     sess.ID,
@@ -410,7 +410,7 @@ func TestAskUserCardElectronParity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID}
 	h.app.CurrentID = sess.ID
 

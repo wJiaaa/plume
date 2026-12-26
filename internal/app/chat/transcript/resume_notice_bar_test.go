@@ -79,7 +79,7 @@ func TestResumeNoticeBarActionsAndBgWorkSuppression(t *testing.T) {
 
 		// 2. 存在活跃运行中的子智能体（hasBgWork=true）时：抑制误报 StopReasonStalled，零残留文本。
 		a.CloseRetryConfirmation(a.MainWindow())
-		a.Sessions = []session.Summary{{ID: "child-run", ParentSessionID: "s-q4", Owner: "plume.subagents"}}
+		a.ReplaceSessionList([]session.Summary{{ID: "child-run", ParentSessionID: "s-q4", Owner: "plume.subagents"}})
 		a.Views["child-run"] = &state.SessionView{Id: "child-run", Cancel: func() {}}
 		ttBg := ui.NewTester(func() {
 			theme.Bind(theme.StaticReader(p))
@@ -95,7 +95,7 @@ func TestResumeNoticeBarActionsAndBgWorkSuppression(t *testing.T) {
 
 		// 3. 用户主动停止（StopReasonAborted）：呈现中性停机提示条 + 明确「继续」按钮，零孤立「·」。
 		delete(a.Views, "child-run")
-		a.Sessions = nil
+		a.ReplaceSessionList(nil)
 		sv.LastStop = &session.TurnStop{Reason: session.StopReasonAborted}
 		ttAbort := ui.NewTester(func() {
 			theme.Bind(theme.StaticReader(p))

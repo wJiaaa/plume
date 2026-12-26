@@ -21,7 +21,7 @@ import (
 )
 
 // bindProjectRowDrag 在 MyGo 1.0 OnPointer 事件流上绑定项目行拖拽排序与右键菜单：
-// 依托挂载期登记的 ProjEls 活体元素实时计算落点，移动期仅更新 DragY 信号（零每像素 DomainOverlays 广播）。
+// 依托挂载期登记的 ProjEls 活体元素实时计算落点，移动期仅更新 DragY 信号（零每像素 DragRev 广播）。
 func (a *view) bindProjectRowDrag(
 	btn ui.Element,
 	projIdx int,
@@ -35,7 +35,7 @@ func (a *view) bindProjectRowDrag(
 			dragY := a.app.SessionList.ProjDrag.DragY
 			a.app.SessionList.ProjDrag = state.SidebarProjectDragState{DragY: dragY}
 			if notify {
-				a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+				a.app.SidebarSignals().BumpDrag()
 			}
 		}
 	}
@@ -73,7 +73,7 @@ func (a *view) bindProjectRowDrag(
 				pd.Started = true
 				dragY.Set(ev.Window.Y)
 				a.app.DismissSidebarHoverCard()
-				a.app.Signals.Notify(kit.DomainOverlays)
+				a.app.SidebarSignals().BumpDrag()
 			}
 			if pd.Started {
 				dragY.Set(ev.Window.Y)
@@ -83,7 +83,7 @@ func (a *view) bindProjectRowDrag(
 				}
 				if nextTo := sidebarsess.ComputeDropTargetFromEls(projIDs, a.app.SessionList.ProjEls, a.app.SessionList.ProjRects, "", pd.From, pd.PointerY); nextTo != pd.To {
 					pd.To = nextTo
-					a.app.Signals.Notify(kit.DomainOverlays)
+					a.app.SidebarSignals().BumpDrag()
 				}
 			}
 		case ui.PointerRelease:
@@ -97,7 +97,7 @@ func (a *view) bindProjectRowDrag(
 				if snap.From != snap.To {
 					a.moveProject(snap.From, snap.To)
 				}
-				a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+				a.app.SidebarSignals().BumpDrag()
 			}
 		case ui.PointerCancel:
 			suppressClick = false
@@ -126,7 +126,7 @@ func (a *view) buildSidebarProjectGroup(
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 	secKey := state.ProjectKeyPrefix + proj.ID
 	open := func() bool {
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchProjects()
 		return !sidebarsess.IsSectionCollapsed(a.app, secKey)
 	}
 	rowKey := keyPrefix + "proj-" + proj.ID
@@ -135,7 +135,7 @@ func (a *view) buildSidebarProjectGroup(
 
 	if canDragProj {
 		ui.Show(func() bool {
-			_ = a.app.Signals.Watch(kit.DomainOverlays)
+			_ = a.app.SidebarSignals().WatchDrag()
 			return a.app.SessionList.ProjDrag.Started && a.app.SessionList.ProjDrag.To == projIdx && a.app.SessionList.ProjDrag.From > projIdx
 		}, func() {
 			ui.Box().Key(rowKey+"-drop-before").Style(s.Width(s.Fill), s.Height(2), s.Radius(1), s.Background(accent))
@@ -145,7 +145,7 @@ func (a *view) buildSidebarProjectGroup(
 	wrapAttrs := []s.Attr{s.Width(s.Fill), s.Margin(0, 0, 8, 0)}
 	if canDragProj {
 		wrapAttrs = append(wrapAttrs, s.Opacity(func() float32 {
-			_ = a.app.Signals.Watch(kit.DomainOverlays)
+			_ = a.app.SidebarSignals().WatchDrag()
 			if a.app.SessionList.ProjDrag.Started && a.app.SessionList.ProjDrag.ProjID == proj.ID {
 				return 0.4
 			}
@@ -205,7 +205,7 @@ func (a *view) buildSidebarProjectGroup(
 
 	if canDragProj {
 		ui.Show(func() bool {
-			_ = a.app.Signals.Watch(kit.DomainOverlays)
+			_ = a.app.SidebarSignals().WatchDrag()
 			return a.app.SessionList.ProjDrag.Started && a.app.SessionList.ProjDrag.To == projIdx && a.app.SessionList.ProjDrag.From < projIdx
 		}, func() {
 			ui.Box().Key(rowKey+"-drop-after").Style(s.Width(s.Fill), s.Height(2), s.Radius(1), s.Background(accent))
@@ -225,7 +225,7 @@ func (a *view) buildProjectHeaderShell(
 		return a.app.Workspace.ProjectMenu != nil && a.app.Workspace.ProjectMenu.ProjectID == proj.ID
 	}
 	menuOpen := func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchMenus()
 		return menuOpenRaw()
 	}
 
@@ -363,7 +363,7 @@ func (a *view) buildProjectHeaderShell(
 					func() {
 						if a.app.Workspace.ProjectMenu != nil && a.app.Workspace.ProjectMenu.ProjectID == pid && !a.app.Workspace.ProjectMenu.FromPoint {
 							a.app.Workspace.ProjectMenu = nil
-							a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+							a.app.SidebarSignals().BumpMenus()
 							return
 						}
 						a.app.Workspace.ProjectMenuAnchorHandle = moreBtn

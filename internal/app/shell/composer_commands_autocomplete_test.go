@@ -141,7 +141,7 @@ func TestComposerAutocompleteNoReopenBlurEscapeAndClickFocus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = list
+	h.app.ReplaceSessionList(list)
 	h.app.sessions.OpenSession(s1.ID)
 	h.applyUntil("加载会话", func() bool { return !h.app.CurrentView().Loading })
 	chatcomposer.EnsureLocalExtensionsLoaded(&h.app.App, &h.app.chat.composer)

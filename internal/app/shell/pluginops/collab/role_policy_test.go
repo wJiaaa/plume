@@ -321,7 +321,7 @@ func TestSubsessionLaunchFailureRollbackAndAttachRuntimeDetach(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create parent: %v", err)
 		}
-		a.Sessions = []session.Summary{parent}
+		a.ReplaceSessionList([]session.Summary{parent})
 
 		sessCtl := sessionctl.New(a)
 		turnCtl := turnctl.New(a, sessCtl)

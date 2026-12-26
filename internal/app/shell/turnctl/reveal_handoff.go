@@ -136,7 +136,8 @@ func (t *Controller) completeRevealPump(view *state.SessionView, gen uint64) {
 		}
 		t.ScheduleIdleCompactionForView(view)
 	}
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar)
+	a.SidebarSignals().BumpSessions()
+	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
 	t.refreshPopoutAndTray()
 }
 

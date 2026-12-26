@@ -26,7 +26,7 @@ func TestSidebarZeroMsgFilterAndRunningState(t *testing.T) {
 	now := time.Now().UnixMilli()
 	s1 := session.Summary{ID: "s-run-1", Title: "任务一", MessageCount: 2, UpdatedAt: now}
 	sEmpty := session.Summary{ID: "s-empty", Title: "", MessageCount: 0, UpdatedAt: now - 5000}
-	h.app.Sessions = []session.Summary{s1, sEmpty}
+	h.app.ReplaceSessionList([]session.Summary{s1, sEmpty})
 
 	// 0 消息且无标题的历史会话在侧栏隐藏；有消息或正在运行则保留展示。
 	if sidebarsess.ShouldShowSessionInSidebar(&h.app.App, &h.app.sidebar.sessions, sEmpty) {
@@ -62,7 +62,7 @@ func TestProjectDefaultCreatedSortEditRenameRemoveArchivesFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = h.store.Append(ctx, s.ID, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}})
-	h.app.Sessions = []session.Summary{{ID: s.ID, Title: "hi", ProjectID: proj.ID, CWD: dir, MessageCount: 1}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: s.ID, Title: "hi", ProjectID: proj.ID, CWD: dir, MessageCount: 1}})
 
 	sidebarproj.ArchiveProjectSessions(&h.app.App, &h.app.sidebar.projects, proj.ID)
 	if !sidebarsess.IsSectionCollapsed(&h.app.App, state.ProjectKeyPrefix+proj.ID) {
@@ -71,7 +71,7 @@ func TestProjectDefaultCreatedSortEditRenameRemoveArchivesFirst(t *testing.T) {
 
 	// 另建一条未归档会话，移除项目时必须先自动归档该聊天再移除项目。
 	s2, _ := h.store.CreateInProject(ctx, proj.ID, dir)
-	h.app.Sessions = append(h.app.Sessions, session.Summary{ID: s2.ID, Title: "未归档", ProjectID: proj.ID, CWD: dir, MessageCount: 1})
+	h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{ID: s2.ID, Title: "未归档", ProjectID: proj.ID, CWD: dir, MessageCount: 1}))
 	sidebarproj.RemoveProject(&h.app.App, &h.app.sidebar.projects, proj.ID)
 	if p, _ := h.app.FindProject(proj.ID); p != nil {
 		t.Fatal("移除后项目不应再存在")
@@ -91,7 +91,7 @@ func TestSessionMoveKeepsCWDBlocksRunningArchiveKeepsRunningAndDeleteDescendants
 	sC := session.Summary{ID: "child-c", Title: "C", SpawnedFromMeta: &session.SpawnedFromInfo{SessionID: sB.ID}, MessageCount: 1}
 	sA.Title = "A"
 	sA.MessageCount = 1
-	h.app.Sessions = []session.Summary{sA, sB, sC}
+	h.app.ReplaceSessionList([]session.Summary{sA, sB, sC})
 
 	// 1. 运行中会话拒绝移出项目，且归档不取消正在跑的轮次。
 	cancelled := false
@@ -163,7 +163,7 @@ func TestPerSessionModelAndEffortMemoryRetrySwitchConfirmAndCmdKProject(t *testi
 	proj := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "PlumeRepo", []string{dir})
 	s1 := session.Summary{ID: "sess-1", Title: "会话1", ProjectID: proj.ID, Model: h.app.Models[0].Id, ThinkingEffort: string(llm.ThinkingLow), MessageCount: 3}
 	s2 := session.Summary{ID: "sess-2", Title: "会话2", ProjectID: proj.ID, Model: h.app.Models[1].Id, ThinkingEffort: string(llm.ThinkingHigh), MessageCount: 2}
-	h.app.Sessions = []session.Summary{s1, s2}
+	h.app.ReplaceSessionList([]session.Summary{s1, s2})
 
 	h.app.sessions.OpenSession(s1.ID)
 	if m, _ := h.app.ActiveModel(); m.Id != s1.Model || chatmodelmenu.ActiveThinkingEffort(&h.app.App, &h.app.chat.modelmenu) != llm.ThinkingLow {

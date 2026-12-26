@@ -18,7 +18,6 @@ import (
 	"plume/internal/app/shell/turnhost"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 )
 
@@ -117,7 +116,7 @@ func (a *app) wirePanelHosts() {
 		OpenPluginMarket: func() {
 			s.OpenPluginMarket()
 			s.SyncStageNav()
-			s.Signals.Notify(kit.DomainSidebar)
+			s.SidebarSignals().BumpShortcuts()
 		},
 		OpenRailPage:            a.actions.OpenRailPage,
 		CollectStartPanePlugins: a.actions.CollectStartPanePlugins,

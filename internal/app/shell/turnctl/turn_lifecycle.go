@@ -84,7 +84,8 @@ func (t *Controller) StartAutoTitleAsync(
 			}
 			if err == nil && ok && !view.Disposed && a.Views[sid] == view {
 				sidebarsess.ApplyAutoTitle(a, updated)
-				a.Signals.Notify(kit.DomainSidebar, kit.DomainChat)
+				a.SidebarSignals().BumpSessions()
+				a.Signals.Notify(kit.DomainChat)
 			}
 		})
 	}()
@@ -94,14 +95,15 @@ func (t *Controller) finishOrphanDeletionOnUI(sessionID string, delErr error) {
 	if delErr == nil && t.App != nil {
 		// 写队列可能已关闭，补偿成功后先摘除在途重读已经发布的空会话。
 		t.App.RemoveSessionSummaries(map[string]bool{sessionID: true})
-		t.App.Signals.Notify(kit.DomainSidebar)
+		t.App.SidebarSignals().BumpSessions()
 	}
 	if delErr != nil {
 		log.Printf("plume: delete orphan draft session %q failed: %v", sessionID, delErr)
 		if t.App != nil {
 			t.App.ErrorText = delErr.Error()
 			t.App.PushToast(ui.Toast{Title: locales.AppHistoryUpdateFailedToast(delErr.Error()), Type: "error"})
-			t.App.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+			t.App.SidebarSignals().BumpSessions()
+			t.App.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
 		}
 	}
 	if t.Sessions != nil {
@@ -310,7 +312,8 @@ func (t *Controller) adoptDraft(view *state.SessionView, summary session.Summary
 		a.SyncSplitOnSessionOpened(sid)
 	}
 	a.SyncStageNav()
-	a.Signals.Notify(kit.DomainChat, kit.DomainSidebar)
+	a.SidebarSignals().BumpSessions()
+	a.Signals.Notify(kit.DomainChat)
 	return true
 }
 
@@ -535,7 +538,8 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 			}
 		}
 	}
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar)
+	a.SidebarSignals().BumpSessions()
+	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
 	t.refreshPopoutAndTray()
 }
 
@@ -604,7 +608,8 @@ func (t *Controller) StopSession(sessionID string) {
 	if canceled := turnhost.StopSessionRuntime(a, view.Id); canceled > 0 {
 		turnhost.NotifyStoppedWithWakeups(a, canceled)
 	}
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar)
+	a.SidebarSignals().BumpSessions()
+	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
 	if t.NotifyPopoutWindows != nil {
 		t.NotifyPopoutWindows()
 	} else {

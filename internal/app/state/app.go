@@ -47,7 +47,6 @@ type App struct {
 
 	// 会话摘要、正式视图登记、草稿归属和导航历史由 session_collections.go 在主线程统一变更。
 	Sessions              []session.Summary
-	sessionListRevision   uint64
 	Projects              []project.Project
 	Views                 map[string]*SessionView
 	Draft                 *SessionView

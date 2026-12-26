@@ -36,7 +36,6 @@ func TestPopoverDelegatesToRenderPopoverWithoutHostDuplicateRefresh(t *testing.T
 	}}
 
 	var meter kit.RailMeterPopoverState
-	var signals kit.UISignals
 	h := &Host{RailMeters: func() []stateplugins.RailMeterItem { return items }}
 	p := kit.PlumePalette(false, s.RGB(0, 122, 255), 0.5)
 	p.Reduced = true
@@ -44,7 +43,7 @@ func TestPopoverDelegatesToRenderPopoverWithoutHostDuplicateRefresh(t *testing.T
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
-		BuildTopRight(&meter, &signals, h, 40, 16, 900, false)
+		BuildTopRight(&meter, h, 40, 16, 900, false)
 	}, 900, 560)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -89,7 +88,6 @@ func TestOverflowPopoverUsesGenericStatusLabels(t *testing.T) {
 	}
 
 	var meter kit.RailMeterPopoverState
-	var signals kit.UISignals
 	h := &Host{
 		OpenPluginSettings: func(id string) { opened = id },
 		RailMeters:         func() []stateplugins.RailMeterItem { return items },
@@ -100,7 +98,7 @@ func TestOverflowPopoverUsesGenericStatusLabels(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
-		BuildTopRight(&meter, &signals, h, 40, 16, 640, false)
+		BuildTopRight(&meter, h, 40, 16, 640, false)
 	}, 640, 560)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -142,7 +140,6 @@ func TestOverflowPopoverEnglishLocale(t *testing.T) {
 		{ID: "m3", PluginID: "p3", Title: "Svc 3", Order: 30, OnRefresh: func() {}},
 	}
 	var meter kit.RailMeterPopoverState
-	var signals kit.UISignals
 	h := &Host{RailMeters: func() []stateplugins.RailMeterItem { return items }}
 	p := kit.PlumePalette(false, s.RGB(0, 122, 255), 0.5)
 	p.Reduced = true
@@ -150,7 +147,7 @@ func TestOverflowPopoverEnglishLocale(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
-		BuildTopRight(&meter, &signals, h, 40, 16, 640, false)
+		BuildTopRight(&meter, h, 40, 16, 640, false)
 	}, 640, 560)
 	tester.SetLocale("en")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -186,7 +183,6 @@ func TestPreviewCardHoverLifecycleBlockAndSettingsSuppress(t *testing.T) {
 	}}
 
 	var meter kit.RailMeterPopoverState
-	var signals kit.UISignals
 	h := &Host{
 		IsBlocked:          func() bool { return blocked },
 		ClosePopovers:      func() { closePopoversCalls++ },
@@ -199,7 +195,7 @@ func TestPreviewCardHoverLifecycleBlockAndSettingsSuppress(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
-		BuildTopRight(&meter, &signals, h, 40, 16, 900, false)
+		BuildTopRight(&meter, h, 40, 16, 900, false)
 	}, 900, 560)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })

@@ -9,7 +9,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
@@ -43,8 +42,7 @@ func (a *view) resolveSessionMenuAnchor(menu *state.SessionMenuState, win *state
 // buildProjectSortMenu 通过统一 PopoverHost 托管「项目」标题右侧的列表排序与展开/收起菜单。
 func (a *view) buildProjectSortMenu() {
 	overlay.PopoverHost(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchMenus()
 		return a.app.SessionList.ProjectSortMenuOpen && a.app.SessionList.ProjectSortBtnHandle.Valid()
 	}, func() {
 		anchor := a.app.SessionList.ProjectSortBtnHandle
@@ -53,7 +51,7 @@ func (a *view) buildProjectSortMenu() {
 		}
 		closeMenu := func() {
 			a.app.SessionList.ProjectSortMenuOpen = false
-			a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+			a.app.SidebarSignals().BumpMenus()
 		}
 		overlay.Popover(overlay.PopoverSpec{
 			Key:       "project-sort-menu",
@@ -71,7 +69,7 @@ func (a *view) buildProjectSortMenu() {
 					projCount    int
 				}
 				ui.DynamicOn(func() sortBodyKey {
-					_ = a.app.Signals.Watch(kit.DomainSidebar)
+					_ = a.app.SidebarSignals().WatchProjects()
 					allCollapsed := len(a.app.Projects) > 0
 					for _, proj := range a.app.Projects {
 						if !a.isSectionCollapsed(state.ProjectKeyPrefix + proj.ID) {
@@ -144,7 +142,7 @@ func (a *view) buildSessionMenuGroupsPage(menu *state.SessionMenuState, summary 
 	curGrp, _ := a.app.FindGroup(summary.GroupID)
 	closeMenu := func() {
 		a.app.CloseSessionMenu()
-		a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+		a.app.SidebarSignals().BumpMenus()
 	}
 
 	overlay.MenuItem(overlay.MenuItemSpec{
@@ -154,7 +152,7 @@ func (a *view) buildSessionMenuGroupsPage(menu *state.SessionMenuState, summary 
 		Title:    m.CommonBack,
 		OnClick: func() {
 			menu.Mode = ""
-			a.app.Signals.Notify(kit.DomainOverlays)
+			a.app.SidebarSignals().BumpMenus()
 		},
 	})
 	overlay.MenuSeparator()
@@ -221,7 +219,7 @@ func (a *view) buildSessionMenuProjectsPage(menu *state.SessionMenuState, summar
 	curProj, _ := a.app.FindProject(summary.ProjectID)
 	closeMenu := func() {
 		a.app.CloseSessionMenu()
-		a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+		a.app.SidebarSignals().BumpMenus()
 	}
 
 	overlay.MenuItem(overlay.MenuItemSpec{
@@ -231,7 +229,7 @@ func (a *view) buildSessionMenuProjectsPage(menu *state.SessionMenuState, summar
 		Title:    locales.CommonBack,
 		OnClick: func() {
 			menu.Mode = ""
-			a.app.Signals.Notify(kit.DomainOverlays)
+			a.app.SidebarSignals().BumpMenus()
 		},
 	})
 	overlay.MenuSeparator()
@@ -302,7 +300,7 @@ func (a *view) renderSidebarPluginMenuItems(keyPrefix string, items []stateplugi
 			Danger:       item.Danger,
 			OnClick: func() {
 				a.app.CloseSessionMenu()
-				a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+				a.app.SidebarSignals().BumpMenus()
 				if onClick != nil {
 					onClick()
 				}
@@ -333,7 +331,7 @@ func (a *view) buildSessionOpenInSubmenu(
 		OnClose: func() {
 			menu.OpenInSubmenu = false
 			menu.OpenInLeaveAt = time.Time{}
-			a.app.Signals.Notify(kit.DomainOverlays)
+			a.app.SidebarSignals().BumpMenus()
 		},
 		OnCard: func(card ui.Element) {
 			if onHover != nil {
@@ -348,7 +346,7 @@ func (a *view) buildSessionOpenInSubmenu(
 				Title:    locales.SessionMenuNewWindow,
 				OnClick: func() {
 					a.app.CloseSessionMenu()
-					a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+					a.app.SidebarSignals().BumpMenus()
 					if a.host.OpenSessionWindow != nil {
 						a.host.OpenSessionWindow(summary.ID)
 					}
@@ -363,7 +361,7 @@ func (a *view) buildSessionOpenInSubmenu(
 						Title:    locales.SplitMenuOpenIn,
 						OnClick: func() {
 							a.app.CloseSessionMenu()
-							a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+							a.app.SidebarSignals().BumpMenus()
 							a.host.OpenSplitSession(summary.ID)
 						},
 					})

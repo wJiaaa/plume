@@ -27,7 +27,7 @@ func (a *view) buildSidebarShortcutsPicker() {
 
 	st := &a.app.SessionList.Shortcuts
 	overlay.PopoverHost(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchShortcuts()
 		return st.TopNavPickerOpen || st.PickerOpen
 	}, func() {
 		anchor := st.TopAnchorHandle
@@ -70,7 +70,7 @@ func (a *view) buildUnifiedNavCustomizerPopover(anchor ui.Element, fallback ui.P
 
 	spec.Body = func(_ ui.Element) {
 		ui.DynamicOn(func() string {
-			_ = a.app.Signals.Watch(kit.DomainSidebar)
+			_ = a.app.SidebarSignals().WatchShortcuts()
 			_ = a.app.PluginsSignals().WatchCatalog()
 			catalog := a.buildShortcutCatalog(locales.In(c.Locale()))
 			topNavPinned, listPinned := a.resolveDualNavPinned(catalog)
@@ -134,7 +134,7 @@ func (a *view) buildUnifiedNavCustomizerPopover(anchor ui.Element, fallback ui.P
 							drag.reset()
 							a.app.Prefs.ResetAllSidebarNav()
 							a.app.SavePreferences()
-							a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+							a.app.SidebarSignals().BumpShortcuts()
 						})
 					}
 				})
@@ -293,7 +293,7 @@ func (a *view) buildNavPinnedRow(
 					a.app.Prefs.MoveSidebarShortcut(ids, idx, idx-1)
 				}
 				a.app.SavePreferences()
-				a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+				a.app.SidebarSignals().BumpShortcuts()
 				return true
 			case ui.KeyDown:
 				if idx >= total-1 {
@@ -305,7 +305,7 @@ func (a *view) buildNavPinnedRow(
 					a.app.Prefs.MoveSidebarShortcut(ids, idx, idx+1)
 				}
 				a.app.SavePreferences()
-				a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+				a.app.SidebarSignals().BumpShortcuts()
 				return true
 			case ui.KeyDelete, ui.KeyBackspace:
 				a.removeNavItemFromSlot(it.ID, isTop)
@@ -522,7 +522,7 @@ func (a *view) buildSidebarShortcutContextMenu() {
 	c := ui.Current()
 	var lastMenu *state.SidebarShortcutMenuState
 	overlay.PopoverHostKeyed(func() string {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchShortcuts()
 		menu := a.app.SessionList.Shortcuts.ContextMenu
 		if menu == nil {
 			return ""
@@ -536,7 +536,7 @@ func (a *view) buildSidebarShortcutContextMenu() {
 		}
 		closeMenu := func() {
 			a.app.SessionList.Shortcuts.ContextMenu = nil
-			a.app.Signals.Notify(kit.DomainOverlays)
+			a.app.SidebarSignals().BumpShortcuts()
 		}
 		isTopSlot := menu.Slot == state.SidebarNavSlotTopBar
 		m := locales.In(activeKey[strings.LastIndex(activeKey, "@")+1:])

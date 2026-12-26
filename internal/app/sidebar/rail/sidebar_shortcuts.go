@@ -69,8 +69,7 @@ func (a *view) buildSidebarChatTopSubZone(keyPrefix string) {
 	}
 
 	snapMemo := ui.NewMemo(func() *shortcutListSnap {
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchShortcuts()
 		_ = a.app.PluginsSignals().WatchCatalog()
 		return a.computeShortcutListSnap(locales.In(c.Locale()))
 	})
@@ -190,7 +189,7 @@ func (a *view) buildSidebarShortcutRow(
 	}
 	canDrag := func() bool { return isShortcutDraggable(snapMemo.Get(), itemID) }
 	isDragging := func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchDrag()
 		return st.Drag.Started
 	}
 	showDrop := func(before bool) bool {
@@ -204,8 +203,8 @@ func (a *view) buildSidebarShortcutRow(
 
 	hoveredSig, pressedSig, chargeSig := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal[float32](0)
 	activeFn := func() bool {
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.WatchStageNav()
+		_ = a.app.SidebarSignals().WatchShortcuts()
 		_ = a.app.Settings.WatchOpen()
 		return a.isShortcutActive(itemID)
 	}
@@ -366,7 +365,7 @@ func (a *view) closeAnchoredSidebarMenus() {
 				changed = true
 			}
 			if changed {
-				a.app.Signals.Notify(kit.DomainOverlays)
+				a.app.SidebarSignals().BumpMenus()
 			}
 		})
 	}

@@ -75,7 +75,7 @@ func setupRound3TodoSession(t *testing.T, h *harness, sid string, running bool, 
 	}
 	h.app.AgentRuntime.Workflow.EnsureInit()
 	h.app.AgentRuntime.Workflow.TodoOpen[sv.UiKey()] = true
-	h.app.Sessions = []session.Summary{{ID: sid, Title: "第三轮回归会话", CWD: "/tmp"}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: sid, Title: "第三轮回归会话", CWD: "/tmp"}})
 	h.app.Views[sid] = sv
 	h.app.CurrentID = sid
 	h.app.SetSidebarOpen(false)
@@ -381,7 +381,7 @@ func TestChatFullCanvasScrollZoneAndPanelAddStartTab(t *testing.T) {
 	}
 	sv := &state.SessionView{Id: sid, Messages: msgs}
 	cwd := t.TempDir()
-	h.app.Sessions = []session.Summary{{ID: sid, Title: "全画布滚动与加号回归", CWD: cwd}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: sid, Title: "全画布滚动与加号回归", CWD: cwd}})
 	h.app.Views[sid] = sv
 	h.app.CurrentID = sid
 	h.app.EnsurePanes()

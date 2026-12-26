@@ -34,7 +34,7 @@ func TestFastModelAndThinkingSwitchPersistsFinalSelectionInOrder(t *testing.T) {
 	a.RT = rt
 	a.CurrentID = s1.ID
 	a.Composer.Panes.Primary.SessionID = s1.ID
-	a.Sessions = []session.Summary{s1}
+	a.ReplaceSessionList([]session.Summary{s1})
 
 	// 连续快切 A -> B -> A -> B 与 low -> high，经 DBWriter 串行队列后磁盘最终结果必须严格为 B / high。
 	for i := 0; i < 16; i++ {
@@ -78,7 +78,7 @@ func TestChooseModelSyncsPersistedHarnessID(t *testing.T) {
 	a.RT = rt
 	a.CurrentID = s1.ID
 	a.Composer.Panes.Primary.SessionID = s1.ID
-	a.Sessions = []session.Summary{s1}
+	a.ReplaceSessionList([]session.Summary{s1})
 
 	// 1. 切换到外部引擎模型 -> 同步写入持久化 HarnessID=eng-codex。
 	modelmenu.ChooseModel(a, host, 1)
@@ -132,7 +132,9 @@ func TestFailedSelectionRestoresLastCommitAndKeepsOtherFields(t *testing.T) {
 	// 首次成功的回包尚未应用时再切一次模型，并独立修改思考档位。
 	modelmenu.ChooseModel(a, host, 0)
 	modelmenu.ChooseThinkingEffortForCurrent(a, host, llm.ThinkingHigh)
-	a.Sessions[0].Title = "新标题"
+	a.PatchSessionSummary(a.Sessions[0].ID, func(s *session.Summary) {
+		s.Title = "新标题"
+	})
 	rt.FlushDB()
 	if a.Sessions[0].Model != "p/a" || a.Sessions[0].ThinkingEffort != "high" {
 		t.Fatal("提交后应立即显示最新选择")

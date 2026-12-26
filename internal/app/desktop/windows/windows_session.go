@@ -184,7 +184,10 @@ func (a *view) openSessionWindow(sessionID string) {
 				delete(a.sessionWindows(), sessionID)
 			}
 			a.app.DisposeWindowIf(state.SessionWindowID(sessionID), sw.Scope)
-			a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+			sb := a.app.SidebarSignals()
+			sb.BumpSessions()
+			sb.BumpMenus()
+			a.app.Signals.Notify(kit.DomainOverlays)
 		})
 	})
 }
@@ -267,7 +270,7 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 					s.NoShrink(true),
 				)
 				ui.Text(func() string {
-					a.app.Signals.Watch(kit.DomainSidebar)
+					_ = a.app.SidebarSignals().WatchSessions()
 					_ = c.Locale()
 					if a.host.SessionActions != nil {
 						return a.host.SessionActions.SessionTitleByID(sw.SessionID)

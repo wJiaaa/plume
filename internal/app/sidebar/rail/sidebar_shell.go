@@ -60,7 +60,10 @@ func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string,
 	reducedFn := func() bool { return a.app.ReduceMotion() || r.Get().Reduced }
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	a.buildSidebarChatTopSubZone(keyPrefix)
-	sticky := anim.NewTwoLevelStickyController(scroll, func() uint64 { return a.app.Signals.Watch(kit.DomainSidebar) })
+	sticky := anim.NewTwoLevelStickyController(scroll, func() uint64 {
+		sb := a.app.SidebarSignals()
+		return kit.FnvMixUint64(kit.FnvMixUint64(sb.WatchSessions(), sb.WatchProjects()), sb.WatchGroups())
+	})
 	timeTickSig := a.app.SessionList.TimeTickSig
 	if timeTickSig == nil {
 		timeTickSig = ui.NewSignal[uint64](0)
@@ -91,7 +94,8 @@ func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string,
 		}, func() {
 			// 用结构签名保活子树：拖拽、每 30 秒时钟推进或同位置时间戳刷新均不销毁重建节点，避免闪烁与悬停/指针捕获中断。
 			ui.DynamicOn(func() uint64 {
-				_ = a.app.Signals.Watch(kit.DomainSidebar)
+				sb := a.app.SidebarSignals()
+				_, _, _ = sb.WatchSessions(), sb.WatchProjects(), sb.WatchGroups()
 				_ = a.app.Prefs.IsSessionGroupsEnabled()
 				return kit.FnvMixString(a.sidebarTreeStructuralSig(sidebarsess.SidebarGroups(a.app, a.host.Sessions)), c.Locale())
 			}, func(_ uint64) {
@@ -113,7 +117,8 @@ func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string,
 				}
 				sectionOpen := func(secKey string) func() bool {
 					return func() bool {
-						_ = a.app.Signals.Watch(kit.DomainSidebar)
+						sb := a.app.SidebarSignals()
+						_, _, _ = sb.WatchSessions(), sb.WatchProjects(), sb.WatchGroups()
 						return !sidebarsess.IsSectionCollapsed(a.app, secKey)
 					}
 				}
@@ -225,7 +230,7 @@ func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string,
 							func() { projects.OpenProjectCreateDialog(a.app) },
 							func() { a.buildProjectSortAction(keyPrefix) },
 							func() bool {
-								_ = a.app.Signals.Watch(kit.DomainSidebar)
+								_ = a.app.SidebarSignals().WatchDrag()
 								d := a.app.SessionList.SessDrag
 								return a.app.IsSessionGroupsEnabled() && d.Started && d.HoverUngroup == "projects"
 							},
@@ -270,7 +275,7 @@ func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string,
 								a.openLooseNewChat,
 								nil,
 								func() bool {
-									_ = a.app.Signals.Watch(kit.DomainSidebar)
+									_ = a.app.SidebarSignals().WatchDrag()
 									d := a.app.SessionList.SessDrag
 									return a.app.IsSessionGroupsEnabled() && d.Started && d.HoverUngroup == "loose"
 								},
@@ -307,7 +312,6 @@ func (a *view) buildSidebarDrawer(topInset float32) {
 	winSize := c.Size()
 	ui.Show(func() bool {
 		_ = a.app.WatchSidebarOpen()
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
 		winW := winSize.Get().Width
 		return a.app.SidebarOpen && winW > 0 && winW < kit.CompactWindowWidth
 	}, func() {
@@ -323,7 +327,6 @@ func (a *view) buildSidebarDrawer(topInset float32) {
 				return
 			}
 			a.app.SetSidebarOpen(false)
-			a.app.Signals.Notify(kit.DomainSidebar)
 		}
 
 		ui.Overlay(func() {
@@ -411,7 +414,6 @@ func (a *view) buildSidebarLive(live SidebarLiveLayout) {
 		body.Children(func() {
 			ui.Column().Key("sidebar-content").Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).IgnoreInput(func() bool {
 				_ = a.app.WatchSidebarOpen()
-				_ = a.app.Signals.Watch(kit.DomainSidebar)
 				return !a.app.SidebarOpen
 			}).Children(func() {
 				a.buildSidebarInner("", kit.EnsureScroll(&a.app.SidebarScroll), r.Peek().WindowBg, vibrancy, sidebarWMemo.Get)
@@ -506,8 +508,8 @@ func (a *view) sectionHeader(
 						}
 						summaryRow.Children(func() {
 							ui.DynamicOn(func() summaryKey {
-								_ = a.app.Signals.Watch(kit.DomainSidebar)
-								_ = a.app.Signals.Watch(kit.DomainOverlays)
+								sb := a.app.SidebarSignals()
+								_, _, _ = sb.WatchSessions(), sb.WatchProjects(), sb.WatchGroups()
 								list, cnt := summaryFn()
 								mark, active := sidebarsess.GroupActivityOf(a.app, a.host.Sessions, list)
 								return summaryKey{mark: mark, active: active, count: cnt}
@@ -529,7 +531,7 @@ func (a *view) sectionHeader(
 			}
 			if onAction != nil || extraActions != nil {
 				ui.Show(func() bool {
-					_ = a.app.Signals.Watch(kit.DomainOverlays)
+					_ = a.app.SidebarSignals().WatchMenus()
 					return hoveredSig.Get() || (extraActions != nil && a.app.SessionList.ProjectSortMenuOpen)
 				}, func() {
 					theme.ApplyMotion(

@@ -20,7 +20,10 @@ type Host struct {
 	HasModalBackdropOpen func() bool
 	WatchOverlayVersion  func() uint64
 	// WatchRev 响应式订阅配额环轻槽位与插件目录的修订号（隔离 state 包导入墙）。
-	WatchRev           func() uint64
+	WatchRev func() uint64
+	// WatchMeterRev 与 BumpMeterRev 响应式订阅并推进配额环自身浮层显隐修订号（隔离 state 包导入墙）。
+	WatchMeterRev      func() uint64
+	BumpMeterRev       func()
 	IsBlocked          func() bool
 	ClosePopovers      func()
 	OpenPluginSettings func(pluginID string)
@@ -36,25 +39,26 @@ func (h *Host) orEmpty() *Host {
 
 type view struct {
 	meter         *kit.RailMeterPopoverState
-	signals       *kit.UISignals
 	host          *Host
+	localMeterRev *ui.Signal[uint64]
 	items         func() []stateplugins.RailMeterItem
 	blocked       func() bool
 	closePopovers func()
 }
 
-func newView(meter *kit.RailMeterPopoverState, signals *kit.UISignals, host *Host) *view {
+func newView(meter *kit.RailMeterPopoverState, host *Host) *view {
 	host = host.orEmpty()
 	if meter == nil {
 		meter = &kit.RailMeterPopoverState{}
 	}
-	if signals == nil {
-		signals = &kit.UISignals{}
+	var localRev *ui.Signal[uint64]
+	if host.WatchMeterRev == nil {
+		localRev = ui.NewSignal[uint64](0)
 	}
 	return &view{
-		meter:   meter,
-		signals: signals,
-		host:    host,
+		meter:         meter,
+		host:          host,
+		localMeterRev: localRev,
 		closePopovers: func() {
 			if host.ClosePopovers != nil {
 				host.ClosePopovers()
@@ -75,11 +79,31 @@ func newView(meter *kit.RailMeterPopoverState, signals *kit.UISignals, host *Hos
 	}
 }
 
+func (a *view) watchMeterRev() uint64 {
+	if a.host.WatchMeterRev != nil {
+		return a.host.WatchMeterRev()
+	}
+	if a.localMeterRev != nil {
+		return a.localMeterRev.Get()
+	}
+	return 0
+}
+
+func (a *view) bumpMeterRev() {
+	if a.host.BumpMeterRev != nil {
+		a.host.BumpMeterRev()
+		return
+	}
+	if a.localMeterRev != nil {
+		a.localMeterRev.Set(a.localMeterRev.Peek() + 1)
+	}
+}
+
 func (a *view) openSettings(meterID, pluginID string) {
 	a.closePopovers()
 	a.meter.ShownID = ""
 	a.meter.Suppressed = meterID
-	a.signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	a.bumpMeterRev()
 	if a.host.OpenPluginSettings != nil && pluginID != "" {
 		a.host.OpenPluginSettings(pluginID)
 	}
@@ -97,18 +121,18 @@ const (
 )
 
 // TopRightReservedWidth 返回顶栏右上角用量环组（含可选分隔线）需要额外预留的横向宽度。
-func TopRightReservedWidth(meter *kit.RailMeterPopoverState, signals *kit.UISignals, h *Host, winW float32, withSeparator bool) float32 {
-	return newView(meter, signals, h).topRightMetersReservedWidth(winW, withSeparator)
+func TopRightReservedWidth(meter *kit.RailMeterPopoverState, h *Host, winW float32, withSeparator bool) float32 {
+	return newView(meter, h).topRightMetersReservedWidth(winW, withSeparator)
 }
 
 // BuildTopRight 在 macOS 浮动顶栏右上角（右侧面板切换钮左侧）渲染紧凑用量环组与溢出 `···` 按钮。
-func BuildTopRight(meter *kit.RailMeterPopoverState, signals *kit.UISignals, h *Host, topBarH, right, winW float32, withSeparator bool) {
-	newView(meter, signals, h).buildTopRightMeters(topBarH, right, winW, withSeparator)
+func BuildTopRight(meter *kit.RailMeterPopoverState, h *Host, topBarH, right, winW float32, withSeparator bool) {
+	newView(meter, h).buildTopRightMeters(topBarH, right, winW, withSeparator)
 }
 
 // BuildTopRightInline 在 Windows/Linux 顶带右侧内联渲染紧凑用量环组。
-func BuildTopRightInline(meter *kit.RailMeterPopoverState, signals *kit.UISignals, h *Host, winW float32, withSeparator bool) {
-	newView(meter, signals, h).buildTopRightMetersInline(winW, withSeparator)
+func BuildTopRightInline(meter *kit.RailMeterPopoverState, h *Host, winW float32, withSeparator bool) {
+	newView(meter, h).buildTopRightMetersInline(winW, withSeparator)
 }
 
 func (a *view) resetRailMeterState() {
@@ -298,7 +322,7 @@ func (a *view) buildRailMeterButton(r ui.Reader[theme.Palette], item stateplugin
 		Justify:      s.Center,
 		Align:        s.Center,
 		Active: func() bool {
-			_ = a.signals.Watch(kit.DomainOverlays)
+			_ = a.watchMeterRev()
 			return a.meter.ShownID == item.ID
 		},
 		OnHover: func(in bool) {

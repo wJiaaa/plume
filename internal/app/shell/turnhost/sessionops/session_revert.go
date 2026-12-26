@@ -291,7 +291,8 @@ func truncateHistory(a *state.App, view *state.SessionView, fromSeq int, edit hi
 			if view.Cancel == nil && edit.afterCommit != nil {
 				edit.afterCommit()
 			}
-			a.Signals.Notify(kit.DomainChat, kit.DomainSidebar)
+			a.SidebarSignals().BumpSessions()
+			a.Signals.Notify(kit.DomainChat)
 			deskwin.NotifyPopoutWindows(a)
 		}
 		if async {

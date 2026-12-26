@@ -886,10 +886,11 @@ func benchScroll1000Items(t *testing.T, cfg perfBenchConfig) perfScenarioReport 
 			UpdatedAt:    now - int64(i)*60_000,
 		}
 	}
-	h.app.Sessions = summaries
+	h.app.ReplaceSessionList(summaries)
 	h.app.CurrentID = summaries[0].ID
 	h.app.Views[summaries[0].ID] = &state.SessionView{Id: summaries[0].ID}
-	h.app.Signals.Notify(kit.DomainSidebar, kit.DomainChat)
+	h.app.SidebarSignals().BumpSessions()
+	h.app.Signals.Notify(kit.DomainChat)
 	h.settle()
 
 	wheelPt := ui.Point{X: 130, Y: 420}
@@ -1330,13 +1331,14 @@ func benchToolcards1000SingleUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 	}
 
 	sum := session.Summary{ID: sessID, Title: "1000 工具卡单卡变更", MessageCount: len(msgs), UpdatedAt: now.UnixMilli()}
-	h.app.Sessions = []session.Summary{sum}
+	h.app.ReplaceSessionList([]session.Summary{sum})
 	h.app.CurrentID = sessID
 	h.app.Views[sessID] = &state.SessionView{
 		Id:       sessID,
 		Messages: msgs,
 	}
-	h.app.Signals.Notify(kit.DomainChat, kit.DomainSidebar)
+	h.app.SidebarSignals().BumpSessions()
+	h.app.Signals.Notify(kit.DomainChat)
 	h.settle()
 
 	rpc := &perfRPCCounter{}
@@ -1405,10 +1407,10 @@ func benchSubsessionStreamingUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 		Stream:    state.NewStreamSignals("开始分析代码变更：", "", false),
 		CreatedAt: now,
 	}
-	h.app.Sessions = []session.Summary{
+	h.app.ReplaceSessionList([]session.Summary{
 		{ID: parentID, Title: "主会话", UpdatedAt: now.UnixMilli()},
 		{ID: childID, Title: "侧聊子会话", UpdatedAt: now.UnixMilli()},
-	}
+	})
 	h.app.CurrentID = parentID
 	h.app.Views[parentID] = &state.SessionView{Id: parentID}
 	h.app.Views[childID] = &state.SessionView{

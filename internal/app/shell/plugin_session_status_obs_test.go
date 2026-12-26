@@ -238,7 +238,8 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 	a.AgentRuntime.Approvals = []*state.PendingApproval{
 		{Req: agent.ApprovalRequest{ID: "ap-1", SessionID: "s-wait", ToolName: "bash"}},
 	}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	a.SidebarSignals().BumpSessions()
+	a.Signals.Notify(kit.DomainOverlays)
 
 	f1 := waitForObserverFrame(t, evA, updates, func(f pluginapi.SessionLiveFrame) bool {
 		return f.SessionID == "s-wait" && f.WaitingCount == 1
@@ -257,7 +258,8 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 		FinishedAt:   finishAt,
 	}}
 	a.SessionList.Activity["s-wait"] = state.ActivityDone
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	a.SidebarSignals().BumpSessions()
+	a.Signals.Notify(kit.DomainOverlays)
 
 	f0 := waitForObserverFrame(t, evA, updates, func(f pluginapi.SessionLiveFrame) bool {
 		return f.SessionID == "s-wait" && f.WaitingCount == 0 && f.Done
@@ -320,7 +322,8 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 	a.AgentRuntime.Approvals = []*state.PendingApproval{
 		{Req: agent.ApprovalRequest{ID: "ap-init", SessionID: "s-run-init", ToolName: "bash"}},
 	}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	a.SidebarSignals().BumpSessions()
+	a.Signals.Notify(kit.DomainOverlays)
 	// 先消费掉 alpha 对 s-run-init 的正常增量通知。
 	_ = waitForObserverFrame(t, evA, updates, func(f pluginapi.SessionLiveFrame) bool {
 		return f.SessionID == "s-run-init" && f.WaitingCount == 1
@@ -401,7 +404,7 @@ func TestObsSessionMarkSurfacePublishNotifiesSidebarSignal(t *testing.T) {
 	}
 	t.Cleanup(unwire)
 
-	beforeSidebarRev := a.Signals.Signal(kit.DomainSidebar).Peek()
+	beforeSidebarRev := a.SidebarSignals().PeekSessions()
 	pubCh := make(chan uischema.Document, 1)
 	pubCh <- uischema.Document{
 		SchemaVersion: uischema.SchemaVersion,
@@ -432,7 +435,7 @@ func TestObsSessionMarkSurfacePublishNotifiesSidebarSignal(t *testing.T) {
 	if !ok || dec.Tone != "warning" || dec.PillText != "00:42" || dec.TrailingIcon != "circle-help" {
 		t.Fatalf("expected published session_mark decoration in PluginSurfaces, got ok=%v dec=%+v", ok, dec)
 	}
-	if afterSidebarRev := a.Signals.Signal(kit.DomainSidebar).Peek(); afterSidebarRev <= beforeSidebarRev {
-		t.Fatalf("expected DomainSidebar signal bumped on session_mark surface update: before=%d after=%d", beforeSidebarRev, afterSidebarRev)
+	if afterSidebarRev := a.SidebarSignals().PeekSessions(); afterSidebarRev <= beforeSidebarRev {
+		t.Fatalf("expected SidebarSignals().SessionsRev bumped on session_mark surface update: before=%d after=%d", beforeSidebarRev, afterSidebarRev)
 	}
 }

@@ -546,7 +546,10 @@ func (a *App) WatchModalOverlayVersion() uint64 {
 	h = kit.FnvMixUint64(h, a.Signals.Watch(kit.DomainOverlays))
 	h = kit.FnvMixBool(h, a.Settings.WatchOpen())
 	h = kit.FnvMixBool(h, a.Settings.WatchColorPickerKey() != "")
-	h = kit.FnvMixUint64(h, a.Signals.Watch(kit.DomainSidebar))
+	sb := a.SidebarSignals()
+	h = kit.FnvMixUint64(h, sb.WatchMenus())
+	h = kit.FnvMixUint64(h, sb.WatchProjects())
+	h = kit.FnvMixUint64(h, sb.WatchGroups())
 	h = kit.FnvMixUint64(h, a.PluginsSignals().WatchUIMount())
 	return h
 }
@@ -566,6 +569,10 @@ func (a *App) WatchOverlayVersion() uint64 {
 		h = kit.FnvMixBool(h, s.AnyPanePopoverOpen.Get())
 	}
 	h = kit.FnvMixUint64(h, mainWin.EnvRuntime.Version())
+	sb := a.SidebarSignals()
+	h = kit.FnvMixUint64(h, sb.WatchShortcuts())
+	h = kit.FnvMixUint64(h, sb.WatchRailMeter())
+	h = kit.FnvMixUint64(h, sb.WatchDrag())
 	h = kit.FnvMixUint64(h, a.Signals.Watch(kit.DomainComposer))
 	h = kit.FnvMixUint64(h, a.Signals.Watch(kit.DomainChat))
 	return h
@@ -587,7 +594,7 @@ func (a *App) WatchPopoutModalOpen(paneID string) bool {
 	_ = a.PanelSignals().WatchPanelModal()
 	win.OverlaySignals().WatchModalSignals()
 	_ = a.Signals.Watch(kit.DomainOverlays)
-	_ = a.Signals.Watch(kit.DomainSidebar)
+	_ = a.SidebarSignals().WatchMenus()
 	return a.HasPopoutModalOpen(paneID)
 }
 

@@ -417,8 +417,9 @@ func (h *Host) NotificationItems(_ locales.Messages) []stateplugins.Notification
 						Payload:        payload,
 					})
 				}
-				h.notifySignalsOnUI(kit.DomainOverlays, kit.DomainSidebar)
+				h.notifySignalsOnUI(kit.DomainOverlays)
 				if h.deps.App != nil {
+					h.deps.App.SidebarSignals().BumpShortcuts()
 					h.deps.App.PluginsSignals().BumpNotifs()
 				}
 			},

@@ -66,7 +66,7 @@ func TestMarketOpsNotifiesSignalsAndDecodesIcons(t *testing.T) {
 	a := &state.App{RT: rt, DataDir: dir}
 	a.AgentRuntime.SidebarNav.SwitchTo("extensions")
 	sigStage := a.LayoutSignals().StageNav
-	sigSidebar := a.Signals.Signal(kit.DomainSidebar)
+	sigSidebar := a.SidebarSignals().SessionsRev
 	sigComposer := a.Signals.Signal(kit.DomainComposer)
 	ps := a.PluginsSignals()
 	sigExtHub := ps.ExtHubRev

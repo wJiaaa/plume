@@ -57,9 +57,11 @@ func TestRevertPreservesNewerSessionFields(t *testing.T) {
 			}
 			select {
 			case apply := <-updates:
-				a.Sessions[0].Title = "后改的标题"
-				a.Sessions[0].Model = model.Id
-				a.Sessions[0].HarnessID = model.AgentID
+				a.PatchSessionSummary(a.Sessions[0].ID, func(s *session.Summary) {
+					s.Title = "后改的标题"
+					s.Model = model.Id
+					s.HarnessID = model.AgentID
+				})
 				apply()
 			case <-time.After(5 * time.Second):
 				t.Fatal("等待撤回回包超时")

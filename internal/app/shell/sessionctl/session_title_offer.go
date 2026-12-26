@@ -41,7 +41,7 @@ func (c *Controller) buildChatTitleOfferControl(
 ) {
 	a := c.App
 	ui.DynamicOn(func() titleOfferViewKey {
-		_ = a.Signals.Watch(kit.DomainSidebar)
+		_ = a.SidebarSignals().WatchSessions()
 		_ = a.Signals.Watch(kit.DomainChat)
 		sum, ok := a.FindSession(sessionID)
 		if !ok || sum.Archived || sum.TitleEdited {
@@ -63,7 +63,7 @@ func (c *Controller) buildChatTitleOfferControl(
 		}
 		var anchorHandle ui.Element
 		openFn := func() bool {
-			_ = a.Signals.Watch(kit.DomainOverlays)
+			_ = a.SidebarSignals().WatchMenus()
 			return c.titleOfferOpen != nil && c.titleOfferOpen[keyPrefix]
 		}
 		// 采用中性纸面细边胶囊配 5px 主题圆点，去掉高饱和蓝框与星光图标，避免在静谧顶栏中抢夺主标题层级。
@@ -198,7 +198,7 @@ func (c *Controller) buildTitleOfferPopover(
 							Tone:       primitive.TextFaint,
 							SingleLine: true,
 							Value: func() string {
-								_ = a.Signals.Watch(kit.DomainSidebar)
+								_ = a.SidebarSignals().WatchSessions()
 								curTitle := key.titleAtOffer
 								if sum, ok := a.FindSession(key.sid); ok && strings.TrimSpace(sum.Title) != "" {
 									curTitle = sum.Title
@@ -284,7 +284,7 @@ func (c *Controller) toggleTitleOfferPopover(cp *state.ChatPane, keyPrefix strin
 		}
 		c.titleOfferOpen[keyPrefix] = true
 	}
-	c.App.Signals.Notify(kit.DomainOverlays)
+	c.App.SidebarSignals().BumpMenus()
 }
 
 func (c *Controller) closeTitleOfferPopover(keyPrefix string) {
@@ -292,7 +292,7 @@ func (c *Controller) closeTitleOfferPopover(keyPrefix string) {
 		return
 	}
 	delete(c.titleOfferOpen, keyPrefix)
-	c.App.Signals.Notify(kit.DomainOverlays)
+	c.App.SidebarSignals().BumpMenus()
 }
 
 func (c *Controller) closeAllTitleOfferPopoversQuiet() {
@@ -320,12 +320,12 @@ func (c *Controller) AcceptTitleOffer(sessionID string, ordinal int) {
 	c.closeAllTitleOfferPopoversQuiet()
 	sum, ok := a.FindSession(sessionID)
 	if !ok {
-		a.Signals.Notify(kit.DomainOverlays)
+		a.SidebarSignals().BumpMenus()
 		return
 	}
 	offer := sum.PendingTitleOffer()
 	if offer == nil || offer.Ordinal != ordinal {
-		a.Signals.Notify(kit.DomainOverlays)
+		a.SidebarSignals().BumpMenus()
 		return
 	}
 	completedTurns := countCompletedSessionTurns(a.Views[sessionID])
@@ -336,7 +336,8 @@ func (c *Controller) AcceptTitleOffer(sessionID string, ordinal int) {
 			cur.TitleRefresh = updated.TitleRefresh.Clone()
 		}) {
 			deskwin.NotifyPopoutWindows(a)
-			a.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainOverlays)
+			a.SidebarSignals().BumpMenus()
+			a.Signals.Notify(kit.DomainChat)
 		}
 	}
 
@@ -369,18 +370,18 @@ func (c *Controller) AcceptTitleOffer(sessionID string, ordinal int) {
 		if err != nil {
 			log.Printf("plume: accept title offer failed for session %q: %v", sessionID, err)
 			a.PushToast(ui.Toast{Title: locales.AppHistoryUpdateFailedToast(err.Error()), Type: "error"})
-			a.Signals.Notify(kit.DomainOverlays)
+			a.SidebarSignals().BumpMenus()
 			return
 		}
 		if updated.ID == "" {
-			a.Signals.Notify(kit.DomainOverlays)
+			a.SidebarSignals().BumpMenus()
 			return
 		}
 		applyOnUI(updated)
 	})
 	if !accepted {
 		log.Printf("plume: accept title offer queue closed for session %q", sessionID)
-		a.Signals.Notify(kit.DomainOverlays)
+		a.SidebarSignals().BumpMenus()
 	}
 }
 
@@ -393,7 +394,7 @@ func (c *Controller) DismissTitleOffer(sessionID string, ordinal int, suppress b
 	c.closeAllTitleOfferPopoversQuiet()
 	sum, ok := a.FindSession(sessionID)
 	if !ok {
-		a.Signals.Notify(kit.DomainOverlays)
+		a.SidebarSignals().BumpMenus()
 		return
 	}
 
@@ -402,7 +403,8 @@ func (c *Controller) DismissTitleOffer(sessionID string, ordinal int, suppress b
 			cur.TitleRefresh = updated.TitleRefresh.Clone()
 		}) {
 			deskwin.NotifyPopoutWindows(a)
-			a.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainOverlays)
+			a.SidebarSignals().BumpMenus()
+			a.Signals.Notify(kit.DomainChat)
 		}
 	}
 
@@ -439,18 +441,18 @@ func (c *Controller) DismissTitleOffer(sessionID string, ordinal int, suppress b
 		if err != nil {
 			log.Printf("plume: dismiss title offer failed for session %q: %v", sessionID, err)
 			a.PushToast(ui.Toast{Title: locales.AppHistoryUpdateFailedToast(err.Error()), Type: "error"})
-			a.Signals.Notify(kit.DomainOverlays)
+			a.SidebarSignals().BumpMenus()
 			return
 		}
 		if updated.ID == "" {
-			a.Signals.Notify(kit.DomainOverlays)
+			a.SidebarSignals().BumpMenus()
 			return
 		}
 		applyOnUI(updated)
 	})
 	if !accepted {
 		log.Printf("plume: dismiss title offer queue closed for session %q", sessionID)
-		a.Signals.Notify(kit.DomainOverlays)
+		a.SidebarSignals().BumpMenus()
 	}
 }
 

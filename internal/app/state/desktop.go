@@ -107,11 +107,6 @@ type OverlayReactiveSignals struct {
 	WorkflowRevertKey  *ui.Signal[uint64]
 	WorkflowUndoOpen   *ui.Signal[bool]
 
-	HoverCardKind     *ui.Signal[SidebarHoverCardKind]
-	HoverCardID       *ui.Signal[string]
-	HoverCardRect     *ui.Signal[ui.Rect]
-	HoverCardStatsRev *ui.Signal[uint64]
-
 	// 派生汇总信号：任一下属 PaneScope 打开弹层时通知主窗插件遮挡检查，不持有重复状态。
 	AnyPanePopoverOpen *ui.Signal[bool]
 }

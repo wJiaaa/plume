@@ -40,7 +40,7 @@ func (a *view) toggleParentSessionCollapsed(parentID string) {
 	}
 	a.app.Prefs.SetCollapsedThreads(collapsed)
 	a.app.SavePreferences()
-	a.app.Signals.Notify(kit.DomainSidebar)
+	a.app.SidebarSignals().BumpSessions()
 }
 
 func (a *view) removeCollapsedThread(ids ...string) {
@@ -62,7 +62,7 @@ func (a *view) removeCollapsedThread(ids ...string) {
 	}
 	a.app.Prefs.SetCollapsedThreads(kept)
 	a.app.SavePreferences()
-	a.app.Signals.Notify(kit.DomainSidebar)
+	a.app.SidebarSignals().BumpSessions()
 }
 
 func (a *view) expandParentForSession(sessionID string) {
@@ -139,7 +139,7 @@ func (a *view) buildThreadFoldButton(key, sessionID, title string, collapsed, re
 		return locales.SidebarCollapseFollowUps()
 	}
 	ariaLabel := func() string {
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchSessions()
 		curTitle := title
 		if cur, ok := a.app.FindSession(sessionID); ok && cur.Title != "" {
 			curTitle = cur.Title
@@ -288,7 +288,7 @@ func (a *view) deleteSession(id, approvedDir string) {
 			kept = append(kept, row.CWD)
 		}
 		if err := spec.cleanup(ids, kept); err != nil {
-			a.reportSessionWriteErr(err.Error(), false, kit.DomainOverlays)
+			a.reportSessionWriteErr(err.Error(), false)
 		}
 		return
 	}
@@ -334,12 +334,13 @@ func (a *view) deleteSessionTreeAsync(id string, ids []string, spec deleteWorksp
 	finish := func(deleted []string, deleteErr error) {
 		clearPending()
 		if deleteErr != nil {
-			a.reportSessionWriteErr(deleteErr.Error(), true, kit.DomainSidebar, kit.DomainOverlays)
+			a.app.SidebarSignals().BumpSessions()
+			a.reportSessionWriteErr(deleteErr.Error(), true)
 			return
 		}
 		a.finishDeletedTree(ids, deleted)
 		if cleanupErr != nil {
-			a.reportSessionWriteErr(cleanupErr.Error(), false, kit.DomainOverlays)
+			a.reportSessionWriteErr(cleanupErr.Error(), false)
 		}
 	}
 	accepted := state.SubmitSessionWrite(rt, func() ([]string, error) {
@@ -352,7 +353,7 @@ func (a *view) deleteSessionTreeAsync(id string, ids []string, spec deleteWorksp
 	}, finish)
 	if !accepted {
 		clearPending()
-		a.reportSessionWriteErr(context.Canceled.Error(), false, kit.DomainOverlays)
+		a.reportSessionWriteErr(context.Canceled.Error(), false)
 		return
 	}
 	if !a.app.SessionList.PendingDeletes[id] {
@@ -364,7 +365,8 @@ func (a *view) deleteSessionTreeAsync(id string, ids []string, spec deleteWorksp
 		}
 	}
 	a.app.SessionList.GroupsCache.Valid = false
-	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
+	a.app.SidebarSignals().BumpSessions()
+	a.app.Signals.Notify(kit.DomainComposer)
 }
 
 func (a *view) finishDeletedTree(ids, deleted []string) {
@@ -396,5 +398,6 @@ func (a *view) finishDeletedTree(ids, deleted []string) {
 	if a.host.ReloadSessions != nil {
 		a.host.ReloadSessions()
 	}
-	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
+	a.app.SidebarSignals().BumpSessions()
+	a.app.Signals.Notify(kit.DomainComposer)
 }

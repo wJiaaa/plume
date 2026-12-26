@@ -98,7 +98,9 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 	isPopout := cp != nil && cp.IsPopout()
 	hasSession := sessionID != ""
 	ui.DynamicOn(func() projectCrumbKey {
-		_ = a.Signals.Watch(kit.DomainSidebar)
+		sb := a.SidebarSignals()
+		_ = sb.WatchSessions()
+		_ = sb.WatchProjects()
 		_ = a.Signals.Watch(kit.DomainChat)
 		proj := a.ProjectForSession(sessionID)
 		if proj == nil {
@@ -133,7 +135,7 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 	animateTitle := seenTitle && prevTitleSID != sessionID && !reduced
 
 	displayTitleFn := func() string {
-		_ = a.Signals.Watch(kit.DomainSidebar)
+		_ = a.SidebarSignals().WatchSessions()
 		_ = a.Signals.Watch(kit.DomainChat)
 		m := readMsgs()
 		if !hasSession {
@@ -142,7 +144,7 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 		return c.SessionTitleOrFallback(sessionID, m)
 	}
 	rawTitleFn := func() string {
-		_ = a.Signals.Watch(kit.DomainSidebar)
+		_ = a.SidebarSignals().WatchSessions()
 		_ = a.Signals.Watch(kit.DomainChat)
 		if !hasSession {
 			return ""
@@ -179,7 +181,7 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 
 	type stewardTitleKey struct{ owner, locale string }
 	ui.DynamicOn(func() stewardTitleKey {
-		_ = a.Signals.Watch(kit.DomainSidebar)
+		_ = a.SidebarSignals().WatchSessions()
 		summary, _ := a.FindSession(sessionID)
 		return stewardTitleKey{owner: summary.Steward, locale: ctx.Locale()}
 	}, func(key stewardTitleKey) {
@@ -217,7 +219,7 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 		return (!isPopout || win.AnchorPaneID == cp.ID) && (isPopout || !a.IsPopoutPaneID(win.AnchorPaneID))
 	}
 	menuOpenFn := func() bool {
-		_ = a.Signals.Watch(kit.DomainOverlays)
+		_ = a.SidebarSignals().WatchMenus()
 		return isMenuOpen()
 	}
 	actionsLabelFn := locales.SidebarSessionActions
@@ -239,9 +241,8 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 		Ref:         handle,
 		OnClick: func() {
 			if isMenuOpen() {
-				a.CloseSessionMenu()
 				win.ClearAnchorPane()
-				a.Signals.Notify(kit.DomainOverlays)
+				a.CloseSessionMenu()
 				return
 			}
 			sidebarsess.OpenSessionMenuBelowAnchor(a, sessionID)
@@ -250,7 +251,7 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 			} else {
 				win.ClearAnchorPane()
 			}
-			a.Signals.Notify(kit.DomainOverlays)
+			a.SidebarSignals().BumpMenus()
 		},
 	})
 }
@@ -273,8 +274,7 @@ func (c *Controller) buildChatProjectBreadcrumb(
 		if canPickProj {
 			win := a.WindowForPane(cp)
 			pickerOpenFn := func() bool {
-				_ = a.Signals.Watch(kit.DomainOverlays)
-				_ = a.Signals.Watch(kit.DomainSidebar)
+				_ = a.WatchModalOverlayVersion()
 				if !a.Workspace.ProjectPickerOpen {
 					return false
 				}

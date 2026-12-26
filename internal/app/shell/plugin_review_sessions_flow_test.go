@@ -154,7 +154,7 @@ func TestStartPaneItemFilePreviewSessionAndSlotRouting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session s2: %v", err)
 	}
-	h.app.Sessions = append(h.app.Sessions, s1, s2)
+	h.app.ReplaceSessionList(append(h.app.Sessions, s1, s2))
 	h.app.sessions.OpenSession(s1.ID)
 	waitSessionLoaded(t, h, s1.ID)
 
@@ -319,7 +319,7 @@ func TestSessionsSendMessageReceiptLiveUpdateJumpAndIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create outsider: %v", err)
 	}
-	h.app.Sessions = append(h.app.Sessions, peerA, peerB, outsider)
+	h.app.ReplaceSessionList(append(h.app.Sessions, peerA, peerB, outsider))
 	h.app.sessions.OpenSession(peerA.ID)
 	waitSessionLoaded(t, h, peerA.ID)
 

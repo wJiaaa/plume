@@ -85,7 +85,7 @@ func setupApprovalExitHarness(t *testing.T, dark bool, reduced string, stageW, s
 	a := newWiringTestApp()
 	a.Prefs.SetReduceMotion(reduced)
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "撰写五万字儿童教育论文", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "撰写五万字儿童教育论文", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 	if withTodos {
 		a.AgentRuntime.Workflow.EnsureInit()

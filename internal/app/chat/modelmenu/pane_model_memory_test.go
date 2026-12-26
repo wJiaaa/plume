@@ -25,10 +25,10 @@ func newTestModelApp() *state.App {
 func TestModelForSessionActiveVsInactiveFallback(t *testing.T) {
 	a := newTestModelApp()
 	a.Prefs.SetModel("magpie/company/a")
-	a.Sessions = []session.Summary{
+	a.ReplaceSessionList([]session.Summary{
 		{ID: "s-active", Model: ""},
 		{ID: "s-other", Model: ""},
-	}
+	})
 	a.CurrentID = "s-active"
 	a.Composer.Panes.Primary.SessionID = "s-active"
 	// 模拟单屏或兼容调用方直接设置当前激活会话的 ModelIdx=1。
@@ -54,10 +54,10 @@ func TestModelForSessionActiveVsInactiveFallback(t *testing.T) {
 
 func TestChooseModelAndThinkingForChildPaneDoesNotPolluteActivePane(t *testing.T) {
 	a := newTestModelApp()
-	a.Sessions = []session.Summary{
+	a.ReplaceSessionList([]session.Summary{
 		{ID: "s-main", Model: "magpie/company/a", ThinkingEffort: string(llm.ThinkingLow)},
 		{ID: "s-child", Model: "magpie/company/a", ThinkingEffort: string(llm.ThinkingLow)},
-	}
+	})
 	a.CurrentID = "s-main"
 	a.Composer.Panes.Primary.SessionID = "s-main"
 	a.SyncSessionModelAndEffortOnSwitch()
@@ -87,7 +87,7 @@ func TestChooseModelAndThinkingForChildPaneDoesNotPolluteActivePane(t *testing.T
 
 func TestChooseModelForActiveSessionConnectingTriggersConfirmWhenModelIdxDiffers(t *testing.T) {
 	a := newTestModelApp()
-	a.Sessions = []session.Summary{{ID: "s1", Model: ""}}
+	a.ReplaceSessionList([]session.Summary{{ID: "s1", Model: ""}})
 	a.Views = map[string]*state.SessionView{
 		"s1": {
 			Id:       "s1",
@@ -107,10 +107,10 @@ func TestChooseModelForActiveSessionConnectingTriggersConfirmWhenModelIdxDiffers
 
 func TestConfirmModelSwitchForInactiveSessionPreservesActiveModelIdx(t *testing.T) {
 	a := newTestModelApp()
-	a.Sessions = []session.Summary{
+	a.ReplaceSessionList([]session.Summary{
 		{ID: "s1", Model: "magpie/company/a"},
 		{ID: "s2", Model: "magpie/company/a"},
-	}
+	})
 	a.Views = map[string]*state.SessionView{
 		"s1": {
 			Id:       "s1",

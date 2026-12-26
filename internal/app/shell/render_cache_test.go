@@ -22,6 +22,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/molecules/overlay"
 )
@@ -55,11 +56,9 @@ func TestMarkdownBlockImageClickUsesOwnMsgID(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "![首条图甲](m1a.png)\n\n![首条图乙](m1b.png)"}}, Timestamp: time.Now().UnixMilli() - 2000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "![次条图丙](m2.png)"}}, Timestamp: time.Now().UnixMilli() - 1000},
 	})
-	for i := range h.app.Sessions {
-		if h.app.Sessions[i].ID == s.ID {
-			h.app.Sessions[i].CWD = cwd
-		}
-	}
+	h.app.PatchSessionSummary(s.ID, func(sum *session.Summary) {
+		sum.CWD = cwd
+	})
 	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载图片测试会话", func() bool { return !h.app.CurrentView().Loading })
 
@@ -99,16 +98,9 @@ func TestAutocompleteCacheInvalidatesOnSameLengthAndEmptyWorkspace(t *testing.T)
 	sA := seedTestSession(t, h, "会话A", nil)
 	sB := seedTestSession(t, h, "会话B", nil)
 	sEmpty := seedTestSession(t, h, "无目录会话", nil)
-	for i := range h.app.Sessions {
-		switch h.app.Sessions[i].ID {
-		case sA.ID:
-			h.app.Sessions[i].CWD = dirA
-		case sB.ID:
-			h.app.Sessions[i].CWD = dirB
-		case sEmpty.ID:
-			h.app.Sessions[i].CWD = ""
-		}
-	}
+	h.app.PatchSessionSummary(sA.ID, func(s *session.Summary) { s.CWD = dirA })
+	h.app.PatchSessionSummary(sB.ID, func(s *session.Summary) { s.CWD = dirB })
+	h.app.PatchSessionSummary(sEmpty.ID, func(s *session.Summary) { s.CWD = "" })
 
 	h.app.sessions.OpenSession(sA.ID)
 	chatcomposer.EnsureWorkspaceFilesLoaded(&h.app.App, &h.app.chat.composer)

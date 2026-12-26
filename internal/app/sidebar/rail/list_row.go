@@ -238,7 +238,7 @@ func (d listRowDrag) active() (state.SidebarSessionDragState, bool) {
 	if d.spec == nil {
 		return state.SidebarSessionDragState{}, false
 	}
-	_ = d.app.Signals.Watch(kit.DomainSidebar)
+	_ = d.app.SidebarSignals().WatchDrag()
 	sd := d.app.SessionList.SessDrag
 	return sd, sd.Started && sd.ProjectID == d.group()
 }

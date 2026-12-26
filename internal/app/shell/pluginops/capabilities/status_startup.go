@@ -46,7 +46,7 @@ func StartSessionStatusObserver(a *state.App, pluginRT *pluginruntime.Runtime) (
 			return statusObsKey{}
 		}
 		return statusObsKey{
-			sidebar:  a.Signals.Watch(kit.DomainSidebar),
+			sidebar:  a.SidebarSignals().WatchSessions(),
 			overlays: a.Signals.Watch(kit.DomainOverlays),
 			chat:     a.Signals.Watch(kit.DomainChat),
 			stage:    a.WatchStageNav(),

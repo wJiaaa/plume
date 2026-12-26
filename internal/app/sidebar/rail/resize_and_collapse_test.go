@@ -179,7 +179,6 @@ func TestSidebarLiveCollapseAndReopenKeepsTreeMounted(t *testing.T) {
 
 	a.SetSidebarOpen(false)
 	openProg.Set(0)
-	a.Signals.Notify(kit.DomainSidebar)
 	tester.Frame()
 	if _, ok := tester.Find("侧栏收展保活"); ok {
 		t.Fatalf("完全收起态不应向无障碍树/Tester 暴露隐藏侧栏文案，texts=%q", tester.Texts())
@@ -187,7 +186,6 @@ func TestSidebarLiveCollapseAndReopenKeepsTreeMounted(t *testing.T) {
 
 	a.SetSidebarOpen(true)
 	openProg.Set(1)
-	a.Signals.Notify(kit.DomainSidebar)
 	tester.Frame()
 	if _, ok := tester.Find("侧栏收展保活"); !ok {
 		t.Fatalf("重新展开后应恢复可见会话标题，texts=%q", tester.Texts())

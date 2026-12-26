@@ -77,7 +77,7 @@ func (a *view) buildSidebarTopNavBar(r ui.Reader[theme.Palette], keyPrefix strin
 	st := &a.app.SessionList.Shortcuts
 
 	// 因为顶栏导航标签集合与字体在常规会话切换/插件刷新期间极少变化，
-	// 在 UI 线程局部缓存整形宽度（有界 64 项、零锁）可避免每次 DomainSidebar 或插件目录刷新重复触发 CoreText 整形。
+	// 在 UI 线程局部缓存整形宽度（有界 64 项、零锁）可避免每次快捷导航或插件目录刷新重复触发 CoreText 整形。
 	labelWidthCache := map[topNavWidthKey]float32{}
 	measureLabel := func(title string, font ui.Font) float32 {
 		key := topNavWidthKey{title: title, font: font}
@@ -94,8 +94,9 @@ func (a *view) buildSidebarTopNavBar(r ui.Reader[theme.Palette], keyPrefix strin
 
 	var prevSnap *topNavSnap
 	snapMemo := ui.NewMemo(func() *topNavSnap {
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.WatchStageNav()
+		_ = a.app.SidebarSignals().WatchShortcuts()
+		_ = a.app.Settings.WatchOpen()
 		_ = a.app.PluginsSignals().WatchCatalog()
 		w := float32(0)
 		if availW != nil {
@@ -150,7 +151,7 @@ func (a *view) buildTopNavCapsuleItem(
 	activeFn := func() bool { return snapMemo.Get().displayActiveID == itemID }
 	canDragFn := func() bool { return snapMemo.Get().canDragAny && !initItem.Locked }
 	isDragging := func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchDrag()
 		return st.TopNavDrag.Started
 	}
 
@@ -343,7 +344,8 @@ func (a *view) buildTopNavMoreButton(r ui.Reader[theme.Palette], keyPrefix strin
 	btnKey, radius := keyPrefix+"topnav-more", topNavItemHeight/2
 
 	moreState := func() (activeTitle string, badgeSum int, active bool) {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.WatchStageNav()
+		_ = a.app.SidebarSignals().WatchShortcuts()
 		activeTitle, badgeSum = overflowHasActiveAndBadge(snapMemo.Get().overflow, a.isTopNavItemActive)
 		return activeTitle, badgeSum, activeTitle != "" || st.TopMoreOpen
 	}

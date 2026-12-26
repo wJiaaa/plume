@@ -304,7 +304,7 @@ func (d *pickerDragController) commitDrop(sn pickerDragSnap) {
 	}
 	if changed {
 		a.app.SavePreferences()
-		a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+		a.app.SidebarSignals().BumpShortcuts()
 	}
 }
 

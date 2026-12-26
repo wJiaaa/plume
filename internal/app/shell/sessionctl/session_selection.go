@@ -179,5 +179,6 @@ func (s *Controller) finishSelection(key selectionKey, writes *selectionWrites, 
 			a.SyncSessionModelAndEffortOnSwitch()
 		}
 	}
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
+	a.SidebarSignals().BumpSessions()
+	a.Signals.Notify(kit.DomainComposer)
 }

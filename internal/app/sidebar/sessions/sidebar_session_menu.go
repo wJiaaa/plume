@@ -12,7 +12,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
@@ -28,8 +27,7 @@ func (a *view) buildSessionMenu(win *state.WindowScope) {
 	}
 	c := ui.Current()
 	overlay.PopoverHostKeyed(func() string {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchMenus()
 		menu := a.app.SessionList.Menu
 		if menu == nil {
 			return ""
@@ -53,7 +51,7 @@ func (a *view) buildSessionMenu(win *state.WindowScope) {
 				}
 				if anc, _ := a.resolveSessionMenuAnchor(pendingMenu, win); !anc.Valid() {
 					a.app.CloseSessionMenu()
-					a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+					a.app.SidebarSignals().BumpMenus()
 				}
 			})
 			return
@@ -83,7 +81,7 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 	}
 	closeMenu := func() {
 		a.app.CloseSessionMenu()
-		a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+		a.app.SidebarSignals().BumpMenus()
 	}
 
 	var (
@@ -117,12 +115,12 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 			}
 			menu.OpenInSubmenu = false
 			menu.OpenInLeaveAt = time.Time{}
-			a.app.Signals.Notify(kit.DomainOverlays)
+			a.app.SidebarSignals().BumpMenus()
 		})
 	}
 
 	menuLabelFn := func() string {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchMenus()
 		switch menu.Mode {
 		case "groups":
 			if a.app.IsSessionGroupsEnabled() {
@@ -202,7 +200,7 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 			groupsEnabled bool
 		}
 		ui.DynamicOn(func() menuPageKey {
-			_ = a.app.Signals.Watch(kit.DomainOverlays)
+			_ = a.app.SidebarSignals().WatchMenus()
 			groupsEnabled := a.app.IsSessionGroupsEnabled()
 			mode := menu.Mode
 			if mode == "groups" && !groupsEnabled {
@@ -223,7 +221,7 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 	overlay.Popover(spec)
 
 	overlay.PopoverHost(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchMenus()
 		return a.app.SessionList.Menu == menu && menu.Mode == "" && menu.OpenInSubmenu
 	}, func() {
 		a.buildSessionOpenInSubmenu(menu, summary, openInPluginItems, func(in bool) {
@@ -311,7 +309,7 @@ func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx, groupsEnabled 
 				stopLeaveTimer()
 				menu.Mode = "groups"
 				menu.OpenInSubmenu = false
-				a.app.Signals.Notify(kit.DomainOverlays)
+				a.app.SidebarSignals().BumpMenus()
 			},
 		})
 	}
@@ -325,7 +323,7 @@ func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx, groupsEnabled 
 			stopLeaveTimer()
 			menu.Mode = "projects"
 			menu.OpenInSubmenu = false
-			a.app.Signals.Notify(kit.DomainOverlays)
+			a.app.SidebarSignals().BumpMenus()
 		},
 	})
 	openInBtn := overlay.MenuItem(overlay.MenuItemSpec{
@@ -340,11 +338,11 @@ func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx, groupsEnabled 
 			stopLeaveTimer()
 			menu.OpenInSubmenu = true
 			menu.OpenInLeaveAt = time.Time{}
-			a.app.Signals.Notify(kit.DomainOverlays)
+			a.app.SidebarSignals().BumpMenus()
 		},
 	})
 	openInBtn.Style(theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchMenus()
 		bg := s.Transparent
 		if a.app.SessionList.Menu == menu && menu.OpenInSubmenu {
 			bg = cur.CardHover
@@ -366,7 +364,7 @@ func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx, groupsEnabled 
 			menu.OpenInLeaveAt = time.Time{}
 			if !menu.OpenInSubmenu {
 				menu.OpenInSubmenu = true
-				a.app.Signals.Notify(kit.DomainOverlays)
+				a.app.SidebarSignals().BumpMenus()
 			}
 			return
 		}

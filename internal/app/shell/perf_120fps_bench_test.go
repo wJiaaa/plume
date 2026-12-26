@@ -250,7 +250,7 @@ func seedPerfSession(h *perfHarness, title, cwd string, msgs []llm.Message) stri
 			list[i].CWD = cwd
 		}
 	}
-	h.app.Sessions = list
+	h.app.ReplaceSessionList(list)
 	h.app.Signals.Notify()
 	h.tester.Frame()
 	h.app.sessions.OpenSession(s.ID)

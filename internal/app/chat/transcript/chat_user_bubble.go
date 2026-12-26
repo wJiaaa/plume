@@ -166,7 +166,7 @@ func (a *view) buildUserBubbleFor(
 				key.locale = c.Locale()
 			}
 			if !key.editing && hasSessionMention {
-				a.watchDomains(kit.DomainSidebar)
+				_ = a.app.SidebarSignals().WatchSessions()
 				msgs := locales.In(key.locale)
 				var sig uint64 = 14695981039346656037
 				for _, sid := range kit.ExtractSessionMentionIDs(m.Text) {

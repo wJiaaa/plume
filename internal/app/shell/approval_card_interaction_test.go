@@ -49,7 +49,7 @@ func TestApprovalCardEnterEscKeys(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create session: %v", err)
 			}
-			h.app.Sessions = []session.Summary{sess}
+			h.app.ReplaceSessionList([]session.Summary{sess})
 			h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID}
 			h.app.CurrentID = sess.ID
 			h.app.Signals.Notify()
@@ -130,7 +130,7 @@ func TestApprovalCardCollapsedReleasesGlobalEsc(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID}
 	h.app.CurrentID = sess.ID
 	h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
@@ -180,7 +180,7 @@ func TestApprovalCardQueuedMoreRolls(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create session: %v", err)
 			}
-			h.app.Sessions = []session.Summary{sess}
+			h.app.ReplaceSessionList([]session.Summary{sess})
 			h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID}
 			h.app.CurrentID = sess.ID
 			add := func(id string) {
@@ -315,7 +315,7 @@ func TestEmbeddedChildPaneApprovalAndAskCardNoLayoutPingPong(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create session: %v", err)
 		}
-		h.app.Sessions = append(h.app.Sessions, sess)
+		h.app.ReplaceSessionList(append(h.app.Sessions, sess))
 		h.app.Views[sess.ID] = &state.SessionView{
 			Id: sess.ID,
 			Messages: []*state.ChatMessage{

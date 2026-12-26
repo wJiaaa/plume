@@ -146,7 +146,6 @@ func TestWelcomeAlwaysCenteredHorizontallyAndVerticallyAcrossWindowSizes(t *test
 	// 3. 超大屏收起侧边栏：依然严格水平垂直居中。
 	sidebarWSig.Set(0)
 	app.SetSidebarOpen(false)
-	app.Signals.Notify(kit.DomainSidebar)
 	tester.Resize(1728, 1080)
 	settleAndAssertCentered("zoomed-1728x1080-no-sidebar")
 
@@ -156,7 +155,6 @@ func TestWelcomeAlwaysCenteredHorizontallyAndVerticallyAcrossWindowSizes(t *test
 
 	sidebarWSig.Set(260)
 	app.SetSidebarOpen(true)
-	app.Signals.Notify(kit.DomainSidebar)
 	tester.Resize(1440, 900)
 	compHSig.Set(185)
 	settleAndAssertCentered("zoomed-1440x900-multiline")

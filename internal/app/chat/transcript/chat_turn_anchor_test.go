@@ -40,7 +40,7 @@ func setupTurnAnchorTranscript(
 		a.Prefs.SetReduceMotion("off")
 	}
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "回合上顶测试", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "回合上顶测试", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
@@ -449,7 +449,7 @@ func TestTurnAnchorFirstTurnHistoryWindowAndUnmountCleanup(t *testing.T) {
 		a := newWiringTestApp()
 		a.Prefs.SetReduceMotion("on")
 		a.CurrentID = sv.Id
-		a.Sessions = []session.Summary{{ID: sv.Id, Title: "首轮对话"}}
+		a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "首轮对话"}})
 		a.Views[sv.Id] = sv
 		cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 		cp.SessionID = sv.Id
@@ -483,7 +483,7 @@ func TestTurnAnchorFirstTurnHistoryWindowAndUnmountCleanup(t *testing.T) {
 		a := newWiringTestApp()
 		a.Prefs.SetReduceMotion("on")
 		a.CurrentID = sv.Id
-		a.Sessions = []session.Summary{{ID: sv.Id, Title: "历史分窗发送"}}
+		a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "历史分窗发送"}})
 		a.Views[sv.Id] = sv
 		cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 		cp.SessionID = sv.Id

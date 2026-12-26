@@ -194,7 +194,7 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 
 	// 3. 首轮建树并进入工作树会话：开关自动复位、分支签互斥隐藏、原生工作树芯片展示 ↑1 ↓1，点击芯片展开菜单后合并/同步项真实可达。
 	wtSID := "wt-sess-12345678"
-	h.app.Sessions = []session.Summary{{ID: wtSID, ProjectID: proj.ID, CWD: repo, Title: "Worktree demo"}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: wtSID, ProjectID: proj.ID, CWD: repo, Title: "Worktree demo"}})
 	wsRes, err := h.app.worktreeCoord.PrepareTurnWorkspace(t.Context(), wt.TurnWorkspaceRequest{
 		SessionID:    wtSID,
 		ProjectID:    proj.ID,
@@ -282,7 +282,7 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 
 	// 4. 建树失败态：保留常规分支签 main，同时原生单图标失败芯片点击后展开详情与清错按钮。
 	failSID := "wt-fail-12345678"
-	h.app.Sessions = append(h.app.Sessions, session.Summary{ID: failSID, ProjectID: proj.ID, CWD: repo, Title: "Failed WT"})
+	h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{ID: failSID, ProjectID: proj.ID, CWD: repo, Title: "Failed WT"}))
 	if err := h.app.worktreeCoord.Engine().Store().PutSession(failSID, wt.SessionRecord{
 		Project: proj.ID,
 		CWD:     repo,

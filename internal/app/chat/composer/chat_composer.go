@@ -568,7 +568,7 @@ func (a *view) watchComposerSync(
 	lastSyncedSID := ui.Untrack(sidMemo.Get)
 	firstSyncWatch := true
 	ui.Watch(func() [4]uint64 {
-		return [4]uint64{a.app.Signals.Watch(kit.DomainComposer), a.app.Signals.Watch(kit.DomainSidebar), kit.FnvMixString(1, c.Locale()), kit.FnvMixString(1, sidMemo.Get())}
+		return [4]uint64{a.app.Signals.Watch(kit.DomainComposer), a.app.SidebarSignals().WatchSessions(), kit.FnvMixString(1, c.Locale()), kit.FnvMixString(1, sidMemo.Get())}
 	}, func(_, _ [4]uint64) {
 		curSID := sidMemo.Peek()
 		sidChanged := curSID != lastSyncedSID

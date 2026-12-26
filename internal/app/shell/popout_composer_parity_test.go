@@ -70,7 +70,7 @@ func TestPopoutComposerFullToolbarAndNarrowDegradation(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	h.app.Sessions = []session.Summary{s}
+	h.app.ReplaceSessionList([]session.Summary{s})
 	h.app.Views[s.ID] = &state.SessionView{
 		Id:            s.ID,
 		GroupExpanded: map[string]bool{},
@@ -143,7 +143,7 @@ func TestPopoutComposerPopoversIsolatedFromMainWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = []session.Summary{sB, sA}
+	h.app.ReplaceSessionList([]session.Summary{sB, sA})
 	h.app.sessions.OpenSession(sA.ID)
 	h.applyUntil("加载 sA", func() bool { return h.app.Views[sA.ID] != nil && !h.app.Views[sA.ID].Loading })
 
@@ -247,7 +247,7 @@ func TestPopoutComposerAttachmentsPasteApprovalAndCloseCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = []session.Summary{sB, sA}
+	h.app.ReplaceSessionList([]session.Summary{sB, sA})
 	h.app.sessions.OpenSession(sA.ID)
 	h.applyUntil("加载 sA", func() bool { return h.app.Views[sA.ID] != nil && !h.app.Views[sA.ID].Loading })
 	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, sB.ID)

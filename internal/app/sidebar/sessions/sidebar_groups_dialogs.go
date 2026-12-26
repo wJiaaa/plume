@@ -22,8 +22,7 @@ import (
 // buildGroupMenu 渲染逻辑分组行的右键与「···」弹出操作菜单。
 func (a *view) buildGroupMenu() {
 	ui.DynamicOn(func() *state.SessionGroupMenuState {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchMenus()
 		return a.app.SessionList.Groups.Menu
 	}, func(menu *state.SessionGroupMenuState) {
 		if menu == nil {
@@ -37,7 +36,7 @@ func (a *view) buildGroupMenu() {
 		gid := grp.ID
 		closeMenu := func() {
 			a.app.SessionList.Groups.Menu = nil
-			a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+			a.app.SidebarSignals().BumpMenus()
 		}
 		spec := overlay.PopoverSpec{
 			Key:       "group-menu-" + gid,
@@ -75,7 +74,7 @@ func (a *view) buildGroupDialog() {
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	ui.DynamicOn(func() *state.SessionGroupDialogState {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchGroups()
 		return a.app.SessionList.Groups.Dialog
 	}, func(st *state.SessionGroupDialogState) {
 		if st == nil {
@@ -104,7 +103,7 @@ func (a *view) buildGroupDialog() {
 		}
 		closeDialog := func() {
 			a.app.SessionList.Groups.Dialog = nil
-			a.app.Signals.Notify(kit.DomainOverlays)
+			a.app.SidebarSignals().BumpGroups()
 		}
 
 		kit.ModalDialog(kit.ModalDialogSpec{
@@ -192,7 +191,7 @@ func (a *view) buildGroupDialog() {
 // buildGroupDeleteDialog 渲染安全删除逻辑分组的二次确认弹窗。
 func (a *view) buildGroupDeleteDialog() {
 	ui.DynamicOn(func() *state.SessionGroupDeleteState {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchGroups()
 		return a.app.SessionList.Groups.DeleteConfirm
 	}, func(st *state.SessionGroupDeleteState) {
 		if st == nil {
@@ -205,7 +204,7 @@ func (a *view) buildGroupDeleteDialog() {
 		}
 		closeDialog := func() {
 			a.app.SessionList.Groups.DeleteConfirm = nil
-			a.app.Signals.Notify(kit.DomainOverlays)
+			a.app.SidebarSignals().BumpGroups()
 		}
 		kit.ConfirmDialog(kit.ConfirmDialogSpec{
 			BackdropKey:  "gdelete-backdrop",

@@ -95,7 +95,7 @@ func (a *view) moveProject(from, to int) {
 	next = append(next, rest[to:]...)
 	a.app.Projects = next
 	a.saveProjects()
-	a.app.Signals.Notify(kit.DomainSidebar)
+	a.app.SidebarSignals().BumpProjects()
 }
 
 func (a *view) reorderProjectSession(projectID string, currentRootIDs []string, from, to int) {
@@ -125,7 +125,7 @@ func (a *view) reorderProjectSession(projectID string, currentRootIDs []string, 
 	a.app.Projects[idx].SessionOrder = next
 	a.app.Projects[idx].SortMode = "manual"
 	a.saveProjects()
-	a.app.Signals.Notify(kit.DomainSidebar)
+	a.app.SidebarSignals().BumpProjects()
 }
 
 func (a *view) setGlobalProjectSortMode(mode string) {
@@ -146,7 +146,9 @@ func (a *view) setGlobalProjectSortMode(mode string) {
 	if changedProj {
 		a.saveProjects()
 	}
-	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	sb := a.app.SidebarSignals()
+	sb.BumpProjects()
+	sb.BumpMenus()
 }
 
 func (a *view) setAllProjectsCollapsed(collapsed bool) {
@@ -162,7 +164,7 @@ func (a *view) setAllProjectsCollapsed(collapsed bool) {
 	if !changed {
 		a.app.SavePreferences()
 	}
-	a.app.Signals.Notify(kit.DomainSidebar)
+	a.app.SidebarSignals().BumpProjects()
 }
 
 func (a *view) saveProjects() {
@@ -232,7 +234,8 @@ func (a *view) createProject(name string, folders []string) *project.Project {
 	a.app.SavePreferences()
 	a.onWorkspaceChanged()
 	a.app.PushToast(ui.Toast{Title: locales.ProjectAddedToast(created.Name), Type: "success"})
-	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
+	a.app.SidebarSignals().BumpProjects()
+	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 	return &a.app.Projects[len(a.app.Projects)-1]
 }
 
@@ -240,7 +243,9 @@ func (a *view) createProject(name string, folders []string) *project.Project {
 func (a *view) openProjectCreateDialog() {
 	a.app.MainWindow().CloseTransientPopovers()
 	a.app.Workspace.ProjectCreate = &state.ProjectCreateState{}
-	a.app.Signals.Notify(kit.DomainOverlays)
+	sb := a.app.SidebarSignals()
+	sb.BumpProjects()
+	sb.BumpMenus()
 }
 
 // pickProjectCreateFolder 调系统目录选择框，把选中的目录追加进草稿（已在列表里的不重复加）。
@@ -265,7 +270,7 @@ func (a *view) pickProjectCreateFolder() {
 				return
 			}
 			st.Folders = append(st.Folders, picked)
-			a.app.Signals.Notify(kit.DomainOverlays)
+			a.app.SidebarSignals().BumpProjects()
 		})
 	}()
 }
@@ -277,7 +282,7 @@ func (a *view) submitProjectCreate() {
 	}
 	if created := a.createProject(st.Name, st.Folders); created != nil {
 		a.app.Workspace.ProjectCreate = nil
-		a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+		a.app.SidebarSignals().BumpProjects()
 		// 创建完成后直接基于新项目进入新对话，避免停留在旧会话里只切了草稿项目。
 		a.newChatInProject(created.ID)
 	}
@@ -356,11 +361,11 @@ func (a *view) closeBranchMenuFor(win *state.WindowScope) {
 func (a *view) openProjectMenuAtAnchor(projectID string) {
 	a.app.MainWindow().CloseTransientPopovers()
 	a.app.Workspace.ProjectMenu = &state.ProjectMenuState{ProjectID: projectID}
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	a.app.SidebarSignals().BumpMenus()
 }
 
 func (a *view) openProjectMenuAtPoint(projectID string, pt ui.Point) {
 	a.app.MainWindow().CloseTransientPopovers()
 	a.app.Workspace.ProjectMenu = &state.ProjectMenuState{ProjectID: projectID, FromPoint: true, Point: pt}
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	a.app.SidebarSignals().BumpMenus()
 }

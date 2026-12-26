@@ -496,7 +496,7 @@ func persistSessionChatWorkspaceOnTouch(a *state.App, sessionID, scopeCWD string
 		rt.Dispatch(func() {
 			if sessionops.ApplyPersistedChatWorkspace(a, sid, cwd) {
 				a.PanelSignals().BumpFrame()
-				notifyDomains(a, kit.DomainSidebar)
+				a.SidebarSignals().BumpSessions()
 			}
 		})
 	}

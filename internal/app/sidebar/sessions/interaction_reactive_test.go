@@ -27,6 +27,11 @@ func TestHoverCardSameNodeFadeOutAndPreScrolledMountNoDismiss(t *testing.T) {
 	a.SessionList.HoverCard.ShownKind = state.HoverCardSession
 	a.SessionList.HoverCard.ShownID = "s1"
 	a.SessionList.HoverCard.ShownRect = ui.Rect{X: 10, Y: 40, W: 220, H: 32}
+	a.SidebarSignals().ApplyHoverCard(
+		a.SessionList.HoverCard.ShownKind,
+		a.SessionList.HoverCard.ShownID,
+		a.SessionList.HoverCard.ShownRect,
+	)
 
 	h := &Host{HasAnyOverlayOpen: func() bool { return false }}
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
@@ -73,17 +78,35 @@ func TestSessionDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 	// 故意保持 SessRects 为空，验证落点完全依托挂载期登记的 SessEls.Bounds()。
 	a.SessionList.SessRects = nil
 
+	type dragSignalSnap struct {
+		drag     uint64
+		menus    uint64
+		projects uint64
+		groups   uint64
+		sessions uint64
+		overlay  uint64
+	}
 	var reorders [][2]int
-	overlayNotifies := 0
+	sb := a.SidebarSignals()
+	signalNotifies := 0
 
 	tester := ui.NewTester(func() {
-		firstOv := true
-		ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainOverlays) }, func(_, _ uint64) {
-			if firstOv {
-				firstOv = false
+		firstSig := true
+		ui.Watch(func() dragSignalSnap {
+			return dragSignalSnap{
+				drag:     sb.WatchDrag(),
+				menus:    sb.WatchMenus(),
+				projects: sb.WatchProjects(),
+				groups:   sb.WatchGroups(),
+				sessions: sb.WatchSessions(),
+				overlay:  a.WatchOverlayVersion(),
+			}
+		}, func(_, _ dragSignalSnap) {
+			if firstSig {
+				firstSig = false
 				return
 			}
-			overlayNotifies++
+			signalNotifies++
 		})
 		ui.Column().Style(s.Width(220), s.Gap(4)).Children(func() {
 			for i, item := range []struct{ id, title string }{{"s1", "会话一"}, {"s2", "会话二"}} {
@@ -113,16 +136,19 @@ func TestSessionDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 		t.Fatalf("不得再写入 SessRects 缓存：%+v", a.SessionList.SessRects)
 	}
 
-	// 按下 row1 并跨过拖拽阈值启动拖拽（启动时仅通知 1 次 DomainOverlays）。
+	// 按下 row1 并跨过拖拽阈值启动拖拽（启动时必须触发真实侧栏拖拽信号）。
 	tester.Press(ui.Point{X: 110, Y: 16}, 0)
 	tester.MoveTo(ui.Point{X: 110, Y: 22})
 	tester.Frame()
 	if !a.SessionList.SessDrag.Started || a.SessionList.SessDrag.DragY == nil {
 		t.Fatalf("越过拖拽阈值应启动拖拽并初始化 DragY：%+v", a.SessionList.SessDrag)
 	}
-	notifiesAfterStart := overlayNotifies
+	if signalNotifies == 0 {
+		t.Fatal("启动拖拽必须触发真实侧栏信号通知（禁止永零假绿）")
+	}
+	notifiesAfterStart := signalNotifies
 
-	// 连续逐像素移动：DragY 必须实时跟随，且 DomainOverlays 零新增广播。
+	// 连续逐像素移动：DragY 必须实时跟随，且侧栏/浮层信号零新增广播。
 	for _, y := range []float32{24, 26, 28, 30} {
 		tester.MoveTo(ui.Point{X: 110, Y: y})
 		tester.Frame()
@@ -130,8 +156,8 @@ func TestSessionDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 			t.Fatalf("DragY 未跟手更新：want=%.1f got=%.1f", y, got)
 		}
 	}
-	if overlayNotifies != notifiesAfterStart {
-		t.Fatalf("拖动像素期间不得每像素广播 DomainOverlays：before=%d after=%d", notifiesAfterStart, overlayNotifies)
+	if signalNotifies != notifiesAfterStart {
+		t.Fatalf("拖动像素期间不得每像素广播侧栏/浮层信号：before=%d after=%d", notifiesAfterStart, signalNotifies)
 	}
 
 	// 继续拖过第二行中线并松手，依赖 SessEls.Bounds() 完成重排。
@@ -173,7 +199,7 @@ func TestRenameDialogReactiveSavingAndErrText(t *testing.T) {
 
 	// Saving=true 时输入框与保存按钮必须响应式进入禁用态。
 	st.Saving = true
-	a.Signals.Notify(kit.DomainOverlays)
+	a.SidebarSignals().BumpMenus()
 	tester.Frame()
 	accIn, _ = tester.AccessByRole(ui.RoleTextField, fieldLabel)
 	accSave, okSave := tester.AccessByRole(ui.RoleButton, saveLabel)
@@ -184,7 +210,7 @@ func TestRenameDialogReactiveSavingAndErrText(t *testing.T) {
 	// 恢复可用并写入 ErrText：错误文案即时显示、输入框恢复可编辑。
 	st.Saving = false
 	st.ErrText = "标题不可重复"
-	a.Signals.Notify(kit.DomainOverlays)
+	a.SidebarSignals().BumpMenus()
 	tester.Frame()
 	accIn, _ = tester.AccessByRole(ui.RoleTextField, fieldLabel)
 	if accIn.Disabled || !tester.HasText("标题不可重复") {

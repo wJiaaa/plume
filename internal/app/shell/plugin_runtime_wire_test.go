@@ -27,7 +27,6 @@ import (
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers"
@@ -608,7 +607,7 @@ func TestHostActionOpenPanelFilePreviewAndPathGuard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = append(h.app.Sessions, s1)
+	h.app.ReplaceSessionList(append(h.app.Sessions, s1))
 	h.app.CurrentID = s1.ID
 
 	scratchDir, err := h.app.RT.Data.ScratchMgr.EnsureSessionDir(s1.ID)
@@ -658,7 +657,7 @@ func TestHostActionOpenPanelFilePreviewAndPathGuard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create other session: %v", err)
 	}
-	h.app.Sessions = append(h.app.Sessions, s2)
+	h.app.ReplaceSessionList(append(h.app.Sessions, s2))
 	otherScratchDir, err := h.app.RT.Data.ScratchMgr.EnsureSessionDir(s2.ID)
 	if err != nil {
 		t.Fatalf("ensure other scratch dir: %v", err)
@@ -856,18 +855,21 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = append(h.app.Sessions, s1)
+	h.app.ReplaceSessionList(append(h.app.Sessions, s1))
 	h.app.CurrentID = s1.ID
 	drainHarnessUpdates(h)
 	h.settle()
 	drainHarnessUpdates(h)
 
 	ps := h.app.PluginsSignals()
+	sb := h.app.SidebarSignals()
 	frameBefore := h.app.PanelSignals().FrameRev.Peek()
 	startPaneBefore := ps.StartPaneRev.Peek()
 	sessionMarkBefore := ps.SessionMarkRev.Peek()
 	catalogBefore := ps.CatalogRev.Peek()
-	sidebarBefore := h.app.Signals.Signal(kit.DomainSidebar).Peek()
+	sidebarBefore := sb.PeekSessions()
+	projectsBefore := sb.ProjectsRev.Peek()
+	shortcutsBefore := sb.ShortcutsRev.Peek()
 	fpBefore := h.app.PluginSurfaces.StartPaneFingerprint()
 
 	emitCh <- s1.ID
@@ -877,10 +879,12 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 			h.app.PanelSignals().FrameRev.Peek() > frameBefore &&
 			ps.StartPaneRev.Peek() > startPaneBefore
 	})
-	if h.app.Signals.Signal(kit.DomainSidebar).Peek() != sidebarBefore ||
+	if sb.PeekSessions() != sidebarBefore ||
+		sb.ProjectsRev.Peek() != projectsBefore ||
+		sb.ShortcutsRev.Peek() != shortcutsBefore ||
 		ps.SessionMarkRev.Peek() != sessionMarkBefore ||
 		ps.CatalogRev.Peek() != catalogBefore {
-		t.Fatal("仅 StartPaneItem 变化不应误触发 DomainSidebar / SessionMarkRev / CatalogRev 刷新")
+		t.Fatal("仅 StartPaneItem 变化不应误触发 SidebarSignals / SessionMarkRev / CatalogRev 刷新")
 	}
 }
 
@@ -939,12 +943,12 @@ func TestPublishTurnFinishedNotifiesSidebarDomain(t *testing.T) {
 		return false
 	})
 
-	before := h.app.Signals.Signal(kit.DomainSidebar).Peek()
+	before := h.app.SidebarSignals().PeekSessions()
 	h.app.publishTurnStarted("s-1", "parent-0", "/tmp/unused")
 	h.app.publishTurnFinished("s-1", "completed")
-	after := h.app.Signals.Signal(kit.DomainSidebar).Peek()
+	after := h.app.SidebarSignals().PeekSessions()
 	if after <= before {
-		t.Fatalf("publishTurnFinished 必须同步通知 kit.DomainSidebar：before=%d after=%d", before, after)
+		t.Fatalf("publishTurnFinished 必须同步推进 SidebarSignals().SessionsRev：before=%d after=%d", before, after)
 	}
 	h.applyUntil("收到 turn.started 与 turn.finished 生命周期事件", func() bool {
 		evMu.Lock()
@@ -1554,13 +1558,15 @@ func TestRailMeterPublishNotifiesDomainPluginsAndUpdatesMeters(t *testing.T) {
 		}
 	}
 
-	// 1. 首次发布 82%：应仅推进 LightSlotsRev（不扰动 DomainSidebar / FrameRev / TabMetaRev / SessionMarkRev / StartPaneRev / CatalogRev）并更新 RailMeters。
+	// 1. 首次发布 82%：应仅推进 LightSlotsRev（不扰动 SidebarSignals / FrameRev / TabMetaRev / SessionMarkRev / StartPaneRev / CatalogRev）并更新 RailMeters。
 	ps := h.app.PluginsSignals()
+	sb := h.app.SidebarSignals()
 	lightBefore := ps.LightSlotsRev.Peek()
 	markBefore := ps.SessionMarkRev.Peek()
 	startBefore := ps.StartPaneRev.Peek()
 	catalogBefore := ps.CatalogRev.Peek()
-	sidebarBefore := h.app.Signals.Signal(kit.DomainSidebar).Peek()
+	sidebarBefore := sb.PeekSessions()
+	railMeterBefore := sb.RailMeterRev.Peek()
 	frameBefore := h.app.PanelSignals().FrameRev.Peek()
 	tabMetaBefore := h.app.PanelSignals().TabMetaRev.Peek()
 	publishQuota(1, 82)
@@ -1569,13 +1575,14 @@ func TestRailMeterPublishNotifiesDomainPluginsAndUpdatesMeters(t *testing.T) {
 		return ps.LightSlotsRev.Peek() > lightBefore &&
 			len(items) == 1 && len(items[0].Rings) == 1 && items[0].Rings[0].RemainingPercent == 82
 	})
-	if h.app.Signals.Signal(kit.DomainSidebar).Peek() != sidebarBefore ||
+	if sb.PeekSessions() != sidebarBefore ||
+		sb.RailMeterRev.Peek() != railMeterBefore ||
 		h.app.PanelSignals().FrameRev.Peek() != frameBefore ||
 		h.app.PanelSignals().TabMetaRev.Peek() != tabMetaBefore ||
 		ps.SessionMarkRev.Peek() != markBefore ||
 		ps.StartPaneRev.Peek() != startBefore ||
 		ps.CatalogRev.Peek() != catalogBefore {
-		t.Fatal("仅 rail_meter 更新不得误触发 DomainSidebar / FrameRev / TabMetaRev / SessionMarkRev / StartPaneRev / CatalogRev")
+		t.Fatal("仅 rail_meter 更新不得误触发 SidebarSignals / FrameRev / TabMetaRev / SessionMarkRev / StartPaneRev / CatalogRev")
 	}
 
 	// 2. 再次更新到 47%：LightSlotsRev 必须再次推进，RailMeters 立即反映最新剩余额度。

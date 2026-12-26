@@ -282,7 +282,7 @@ func TestMainUIEnglishRender(t *testing.T) {
 	projDir := t.TempDir()
 	proj := project.Project{ID: "p-en", Name: "Demo", Path: projDir}
 	h.app.Projects = append(h.app.Projects, proj)
-	h.app.Sessions = append(h.app.Sessions, session.Summary{ID: "s-en", Title: "Demo session", ProjectID: proj.ID, CWD: projDir})
+	h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{ID: "s-en", Title: "Demo session", ProjectID: proj.ID, CWD: projDir}))
 	h.app.CurrentID = "s-en"
 	h.app.Composer.Panes.EnsureInit()
 	h.app.Composer.Panes.Primary.SessionID = "s-en"

@@ -215,11 +215,11 @@ func TestAutocompleteAndCmdKFilterHiddenSubsessionsAndShowAgentAvatars(t *testin
 	pluginRT := attachContractPluginsForCollabE2E(t, h)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	now := time.Now().UnixMilli()
-	h.app.Sessions = []session.Summary{
+	h.app.ReplaceSessionList([]session.Summary{
 		{ID: "top-1", Title: "普通顶层会话", UpdatedAt: now},
 		{ID: "child-1", Title: "隐藏侧聊子会话", ParentSessionID: "top-1", Owner: "plume.side-chat", UpdatedAt: now + 10},
 		{ID: "standalone-1", Title: "隐藏独立插件会话", Owner: "plume.subagents", UpdatedAt: now + 20},
-	}
+	})
 
 	// 1. @ 历史会话补全必须排除 child 与 standalone，同时通过纯契约插件 MentionHub 返回子智能体角色补全项。
 	nowTime := time.Now()

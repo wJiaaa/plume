@@ -97,7 +97,7 @@ func TestSendDiffCommentsValidationBlankPageAndDirectSubmitWithoutHostBounce(t *
 		t.Fatal(err)
 	}
 	view := &state.SessionView{Id: sum.ID}
-	a.Sessions = []session.Summary{sum}
+	a.ReplaceSessionList([]session.Summary{sum})
 	a.Views[sum.ID] = view
 	a.CurrentID = sum.ID
 	a.ActivePane().SessionID = sum.ID
@@ -177,7 +177,7 @@ func TestRejectedSubmitNeverFalselyAcceptsAndPreservesDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := &state.SessionView{Id: sum.ID}
-	a.Sessions = []session.Summary{sum}
+	a.ReplaceSessionList([]session.Summary{sum})
 	a.Views[sum.ID] = view
 	a.CurrentID = sum.ID
 	a.ActivePane().SessionID = sum.ID
@@ -334,7 +334,7 @@ func TestTargetSwitchRestoredDraftAppendsOnceAndLoadingNeverCrossDelivers(t *tes
 		HarnessID:       engModel.EngineMeta().HarnessID(),
 	}
 
-	a.Sessions = []session.Summary{sOther, sTarget, sLoading, sHiddenChild}
+	a.ReplaceSessionList([]session.Summary{sOther, sTarget, sLoading, sHiddenChild})
 	a.Views[sOther.ID] = &state.SessionView{Id: sOther.ID}
 	a.Views[sTarget.ID] = &state.SessionView{Id: sTarget.ID}
 	a.Views[sLoading.ID] = &state.SessionView{Id: sLoading.ID, Loading: true}
@@ -432,7 +432,7 @@ func TestAsyncComposerExpandChecksOriginPaneSessionDraftAndEmitsToastOnce(t *tes
 	}
 	v1 := &state.SessionView{Id: s1.ID}
 	v2 := &state.SessionView{Id: s2.ID}
-	a.Sessions = []session.Summary{s1, s2}
+	a.ReplaceSessionList([]session.Summary{s1, s2})
 	a.Views[s1.ID] = v1
 	a.Views[s2.ID] = v2
 	a.CurrentID = s1.ID

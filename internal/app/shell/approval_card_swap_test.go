@@ -75,7 +75,7 @@ func setupSwapSession(t *testing.T, withMessages bool) (*harness, session.Summar
 			{Id: 2, Seq: 1, Mine: false, Text: "好的，我先执行一条检查命令。", Done: true},
 		}
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 	h.app.Views[sess.ID] = v
 	h.app.CurrentID = sess.ID
 	return h, sess, m
@@ -468,7 +468,7 @@ func TestApprovalCardSwapShrinkAndInterrupted(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create s2: %v", err)
 		}
-		h.app.Sessions = append(h.app.Sessions, s2)
+		h.app.ReplaceSessionList(append(h.app.Sessions, s2))
 		h.app.Views[s2.ID] = &state.SessionView{
 			Id: s2.ID,
 			Messages: []*state.ChatMessage{
@@ -497,14 +497,16 @@ func TestApprovalCardSwapShrinkAndInterrupted(t *testing.T) {
 		child.Title = "旧来源"
 		child.ParentSessionID = s2.ID
 		child.Owner = "test-child"
-		h.app.Sessions = append(h.app.Sessions, child)
+		h.app.ReplaceSessionList(append(h.app.Sessions, child))
 		h.app.AgentRuntime.Approvals = []*state.PendingApproval{
 			makeSwapApproval("req-child", child.ID, m.ToolAskBashTitle(), "echo childsrc"),
 		}
 		h.app.Signals.Notify()
 		h.settle()
 		child.Title = "新来源"
-		h.app.Sessions[len(h.app.Sessions)-1] = child
+		h.app.PatchSessionSummary(child.ID, func(s *session.Summary) {
+			*s = child
+		})
 		h.app.Signals.Notify()
 		h.tester.Frame()
 		if !h.tester.HasText("echo childsrc") || !h.tester.HasText(m.ApprovalFromSource("新来源")) {

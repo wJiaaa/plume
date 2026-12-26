@@ -50,7 +50,7 @@ func TestComposerClearInheritsProjectManagePreservesAttachmentsAndAsyncAbort(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = list
+	h.app.ReplaceSessionList(list)
 
 	// 1. Finding #10：/commands 仅清空文本，保留附件与引文，并清理残留设置子弹窗。
 	h.app.sessions.OpenSession(sB.ID)
@@ -286,7 +286,7 @@ func TestComposerSubmitGuardsAcrossWindows(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				h.app.Sessions = []session.Summary{s}
+				h.app.ReplaceSessionList([]session.Summary{s})
 				h.app.sessions.OpenSession(s.ID)
 				h.applyUntil("加载会话", func() bool { return !h.app.CurrentView().Loading })
 				sw := &state.SessionPopoutWindow{SessionID: s.ID}
@@ -365,7 +365,7 @@ func TestPopoutSessionWindowSlashCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = list
+	h.app.ReplaceSessionList(list)
 
 	mainFocused := 0
 	h.app.Host.FocusMainWindow = func() { mainFocused++ }

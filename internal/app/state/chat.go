@@ -276,7 +276,9 @@ func (a *App) OpenPluginRailPage(pageID string) {
 			fn("")
 		}
 		a.SyncStageNav()
-		a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+		a.SidebarSignals().BumpSessions()
+		a.SidebarSignals().BumpShortcuts()
+		a.Signals.Notify(kit.DomainOverlays)
 		return
 	}
 	if fn := mainWin.OnRailPageChange; fn != nil {
@@ -288,7 +290,9 @@ func (a *App) OpenPluginRailPage(pageID string) {
 	mainWin.CloseTransientPopovers()
 	a.AgentRuntime.LeaveExtensions()
 	a.SyncStageNav()
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	a.SidebarSignals().BumpSessions()
+	a.SidebarSignals().BumpShortcuts()
+	a.Signals.Notify(kit.DomainOverlays)
 }
 
 // LeavePluginRailPage 退出主窗口当前插件活动栏独立页并回到聊天视图。
@@ -300,7 +304,9 @@ func (a *App) LeavePluginRailPage() {
 			fn("")
 		}
 		a.SyncStageNav()
-		a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+		a.SidebarSignals().BumpSessions()
+		a.SidebarSignals().BumpShortcuts()
+		a.Signals.Notify(kit.DomainOverlays)
 	}
 }
 

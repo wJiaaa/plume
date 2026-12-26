@@ -610,7 +610,7 @@ func TestPluginEngineSkipsAutoTitleAndIdleCompaction(t *testing.T) {
 		Messages:        msgs,
 		ContextEstimate: &session.ContextEstimate{Messages: 120000},
 	}
-	a.Sessions = []session.Summary{{ID: view.Id, Model: engModel.Id}}
+	a.ReplaceSessionList([]session.Summary{{ID: view.Id, Model: engModel.Id}})
 	tc.ScheduleIdleCompactionForView(view)
 	if view.Compacting || providerModelCalls.Load() != 0 {
 		t.Fatalf("插件引擎会话应跳过空闲压缩: compacting=%v calls=%d", view.Compacting, providerModelCalls.Load())
@@ -707,7 +707,7 @@ func TestPluginEngineToolDoneDiffPreviewAndNonGitSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.Sessions = []session.Summary{sum}
+	a.ReplaceSessionList([]session.Summary{sum})
 	view := &state.SessionView{Id: sum.ID}
 	a.Views[sum.ID] = view
 
@@ -811,7 +811,7 @@ func TestPluginEngineStreamedSessionTitleRespectsTitleEdited(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.Sessions = []session.Summary{sum}
+		a.ReplaceSessionList([]session.Summary{sum})
 		view := &state.SessionView{Id: sum.ID}
 		a.Views[sum.ID] = view
 
@@ -844,7 +844,7 @@ func TestPluginEngineStreamedSessionTitleRespectsTitleEdited(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.Sessions = []session.Summary{renamed}
+		a.ReplaceSessionList([]session.Summary{renamed})
 		view := &state.SessionView{Id: sum.ID}
 		a.Views[sum.ID] = view
 
@@ -967,7 +967,7 @@ func TestPluginEngineInterruptedPrevInjectsNoticeAndScheduleIdleCompactionUsesPr
 		Messages:        msgs,
 		ContextEstimate: &session.ContextEstimate{Messages: 140_000},
 	}
-	a.Sessions = []session.Summary{{ID: s2.ID, Model: tierModel.Id}}
+	a.ReplaceSessionList([]session.Summary{{ID: s2.ID, Model: tierModel.Id}})
 	a.Views[s2.ID] = view
 
 	// 无阶梯定价时 140k < 75% * 1M，不应调度空闲压缩。

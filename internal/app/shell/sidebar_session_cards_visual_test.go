@@ -52,12 +52,12 @@ func TestSidebarSessionStatusCardsVisualAndToggle(t *testing.T) {
 	})
 
 	now := time.Now()
-	h.app.Sessions = []session.Summary{
+	h.app.ReplaceSessionList([]session.Summary{
 		{ID: "sc-wait-1", Title: "审批等待卡片示例任务", MessageCount: 4, UpdatedAt: now.UnixMilli()},
 		{ID: "sc-run-1", Title: "Codex 插件上下文限制问题", MessageCount: 2, UpdatedAt: now.UnixMilli()},
 		{ID: "sc-done-1", Title: "Codeany AGY Integration Analysis", MessageCount: 6, UpdatedAt: now.Add(-2 * time.Minute).UnixMilli()},
 		{ID: "sc-idle-1", Title: "常规历史会话", MessageCount: 3, UpdatedAt: now.Add(-20 * time.Minute).UnixMilli()},
-	}
+	})
 	h.app.CurrentID = "sc-idle-1"
 	waitStart := now.Add(-(time.Minute + 43*time.Second))
 	doneStart := now.Add(-3 * time.Minute)

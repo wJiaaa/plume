@@ -39,7 +39,7 @@ func seedSessionWithFileChange(t *testing.T, h *harness, cwd, relPath, beforeCon
 	}
 	sess.CWD = cwd
 	sess.Title = "交付测试"
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 
 	mgr := h.app.AgentRuntime.Workflow.FileChanges
 	rel, beforePtr, beforeStat, warn, err := mgr.CaptureBeforeToolWrite(absPath, "")
@@ -190,7 +190,7 @@ func TestDeliveryCardHiddenWhenNoNetFilesDespiteWarnings(t *testing.T) {
 	}
 	sess.CWD = cwd
 	sess.Title = "零文件告警回归"
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 
 	// 快照 ID 缺失会产生 Warnings 非空但 Files 为空的 Summary，绝不能渲染「已修改 0 个文件」卡片。
 	missingRef := &llm.FileChangeRef{
@@ -249,7 +249,7 @@ func TestDeliveryCardVisualParityWithElectron(t *testing.T) {
 	}
 	sess.CWD = cwd
 	sess.Title = "交付卡视觉对齐"
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 
 	mgr := h.app.AgentRuntime.Workflow.FileChanges
 	files := []struct {
@@ -482,7 +482,7 @@ func TestColdSessionOpenPrewarmsDeliveryCardWithoutGlide(t *testing.T) {
 	}
 	sess.CWD = cwd
 	sess.Title = "冷切换交付卡首帧回归"
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 
 	// 写入多轮历史记录确保列表明显溢出视口，复现切入底部有修改文件会话的真实滚动场景。
 	for round := 1; round <= 7; round++ {

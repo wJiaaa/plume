@@ -35,7 +35,7 @@ func TestFloatingApprovalCardMatchesComposerOnWideChatToggleAndZoom(t *testing.T
 	a.Prefs.SetReduceMotion("on")
 	a.Prefs.SetWideChat(false)
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "宽屏对齐回归", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "宽屏对齐回归", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	cp := a.PrimaryPane()
@@ -100,7 +100,7 @@ func TestComposerMatchesTranscriptWithRightDockAndStaleStageW(t *testing.T) {
 	envPrefs.Open = true
 	a.Prefs.SetEnvironmentCard(&envPrefs)
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "右停靠对齐回归", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "右停靠对齐回归", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	// 分屏激活窗格（cp.StageW=1120 为整窗格宽）在右侧环境停靠栏（292px）展开后，主列实际宽度为 828px：
@@ -152,7 +152,7 @@ func TestNarrowResizeAcross520Keeps24pxInsetsContinuous(t *testing.T) {
 	a.Prefs.SetReduceMotion("on")
 	a.Prefs.SetWideChat(false)
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "窄屏连续缩放回归", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "窄屏连续缩放回归", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	cp := a.PrimaryPane()

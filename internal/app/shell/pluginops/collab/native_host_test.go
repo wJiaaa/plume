@@ -21,12 +21,12 @@ import (
 func TestNativeHostOnlyServesTheViewsOwnSessions(t *testing.T) {
 	a, _, _ := newCollabTestState(t, newCollabTestStore(t))
 	a.Models = append(a.Models, state.ComposerModel{Id: "anthropic/opus", ProviderID: "anthropic", ModelID: "opus", Name: "Opus"})
-	a.Sessions = []session.Summary{
+	a.ReplaceSessionList([]session.Summary{
 		{ID: "own", Owner: "plume.bots", Model: "openai/gpt-5", UpdatedAt: 7},
 		{ID: "other", Owner: "com.example.ops"},
 		{ID: "child", Owner: "plume.bots", ParentSessionID: "own"},
 		{ID: "gone", Owner: "plume.bots", Archived: true},
-	}
+	})
 	h := New(Deps{App: a})
 	t.Cleanup(h.Close)
 	kit := h.NativeHost(pluginsurface.View{PluginID: "plume.bots"})
@@ -60,7 +60,7 @@ func TestNativeHostOnlyServesTheViewsOwnSessions(t *testing.T) {
 // 命令带说明时直接说说明，不露出 read 这类内部工具名。
 func TestNativeHostLiveActivityUsesToolWording(t *testing.T) {
 	a, _, _ := newCollabTestState(t, newCollabTestStore(t))
-	a.Sessions = []session.Summary{{ID: "own", Owner: "plume.bots"}}
+	a.ReplaceSessionList([]session.Summary{{ID: "own", Owner: "plume.bots"}})
 	call := func(name, input string) *state.ToolCallEntry {
 		return &state.ToolCallEntry{Id: "t-" + name, Name: name, Status: "running", Input: json.RawMessage(input)}
 	}
@@ -92,7 +92,7 @@ func TestPinSessionModelWritesOnlyTheSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.Sessions = []session.Summary{own}
+	a.ReplaceSessionList([]session.Summary{own})
 	h := New(Deps{App: a, Sessions: sessionctl.New(a)})
 	t.Cleanup(h.Close)
 	want := ui.NewSignal("anthropic/opus")
@@ -118,7 +118,7 @@ func TestPinSessionModelWritesOnlyTheSession(t *testing.T) {
 // 一轮的工具卡片：不给时间窗时是最后一轮，给了就是开始时间落在窗内的那一轮，窗内没有用户消息时什么都不列。
 func TestNativeHostRendersMarkdownAndTurnTools(t *testing.T) {
 	a, _, _ := newCollabTestState(t, newCollabTestStore(t))
-	a.Sessions = []session.Summary{{ID: "own", Owner: "plume.bots"}, {ID: "other", Owner: "com.example.ops"}}
+	a.ReplaceSessionList([]session.Summary{{ID: "own", Owner: "plume.bots"}, {ID: "other", Owner: "com.example.ops"}})
 	turn := func(sid string) *state.SessionView {
 		bash := func(id, cmd string) *state.ToolCallEntry {
 			return &state.ToolCallEntry{Id: id, Name: "Bash", Status: "done", Done: true, Input: json.RawMessage(`{"command":"` + cmd + `"}`)}
@@ -169,7 +169,7 @@ func TestNativeHostRendersMarkdownAndTurnTools(t *testing.T) {
 // 正在调用的工具和上下文压缩，且同样只认该插件自己的独立会话。
 func TestNativeHostTraceReadsTodosToolAndCompaction(t *testing.T) {
 	a, _, _ := newCollabTestState(t, newCollabTestStore(t))
-	a.Sessions = []session.Summary{{ID: "own", Owner: "plume.bots"}, {ID: "other", Owner: "com.example.ops"}}
+	a.ReplaceSessionList([]session.Summary{{ID: "own", Owner: "plume.bots"}, {ID: "other", Owner: "com.example.ops"}})
 	a.Views["own"] = &state.SessionView{
 		Id:         "own",
 		Compacting: true,

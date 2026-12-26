@@ -85,8 +85,10 @@ func (a *view) buildDockedEnvironmentCardLive(c *ui.Context, cp *state.ChatPane,
 	}
 	envview.BuildCardLive(envState, envview.CardLiveSpec{
 		Context: func() envview.ContextHost {
-			// 暂保留 DomainSidebar 订阅至 W4-11/W4-12，确保宽屏切会话时 SessionID/CWD 实时更新不冻结。
-			_ = a.app.Signals.Watch(kit.DomainSidebar)
+			// 订阅会话、项目与主舞台导航信号，确保宽屏切会话或目录变更时 SessionID/CWD 实时更新不冻结。
+			sb := a.app.SidebarSignals()
+			_, _ = sb.WatchSessions(), sb.WatchProjects()
+			_ = a.app.WatchStageNav()
 			sid, _ := readSess()
 			return envview.ContextHost{
 				SessionID: sid,
@@ -175,8 +177,9 @@ type envQuickKey struct {
 }
 
 func (a *view) readEnvQuickKey(c *ui.Context, cwd string) envQuickKey {
-	// 暂保留 DomainSidebar（至 W4-11/W4-12）订阅，防宽屏切会话冻结。
-	_ = a.app.Signals.Watch(kit.DomainSidebar)
+	sb := a.app.SidebarSignals()
+	_, _ = sb.WatchSessions(), sb.WatchProjects()
+	_ = a.app.WatchStageNav()
 	pluginsDom := a.app.PluginsSignals().WatchCatalog()
 	var plugVer uint64
 	if a.host.PluginSnapshotVersion != nil {
@@ -211,8 +214,9 @@ type envHeadKey struct {
 }
 
 func (a *view) readEnvHeadKey(c *ui.Context, sid, cwd string, envRt *envview.RuntimeState) envHeadKey {
-	// 暂保留 DomainSidebar 订阅至 W4-11/W4-12，防宽屏切会话或项目归属变更时冻结。
-	_ = a.app.Signals.Watch(kit.DomainSidebar)
+	sb := a.app.SidebarSignals()
+	_, _ = sb.WatchSessions(), sb.WatchProjects()
+	_ = a.app.WatchStageNav()
 	busyScriptID := ""
 	if envRt != nil {
 		_ = envRt.Version()
@@ -268,8 +272,9 @@ type envVCSKey struct {
 // readEnvVCSKey 仅订阅目录、项目归属与 Git 仓库细粒度信号，剔除会话 ID 与消息流噪声，
 // 确保同项目切会话命中 WorkspaceCache 时 VCS 分区零重建、零闪烁。
 func (a *view) readEnvVCSKey(c *ui.Context, sid, cwd string, envState *envview.State) envVCSKey {
-	// 暂保留 DomainSidebar 订阅至 W4-11/W4-12，防宽屏切会话或工作区目录变更时冻结。
-	_ = a.app.Signals.Watch(kit.DomainSidebar)
+	sb := a.app.SidebarSignals()
+	_, _ = sb.WatchSessions(), sb.WatchProjects()
+	_ = a.app.WatchStageNav()
 	var gw envview.GitWorkState
 	if envState != nil {
 		_ = envState.Version()
@@ -336,8 +341,8 @@ func (a *view) readEnvBodyKey(
 	envState *envview.State,
 	envRt *envview.RuntimeState,
 ) envBodyKey {
-	// 暂保留 DomainSidebar（至 W4-11/W4-12）订阅，防子会话冻结。
-	_ = a.app.Signals.Watch(kit.DomainSidebar)
+	_ = a.app.SidebarSignals().WatchSessions()
+	_ = a.app.WatchStageNav()
 	ps := a.app.PluginsSignals()
 	pluginsDom := kit.FnvMixUint64(ps.WatchCatalog(), ps.WatchLightSlots())
 	var allRefs bool
@@ -386,8 +391,8 @@ type envFootKey struct {
 }
 
 func (a *view) readEnvFootKey(c *ui.Context, sv *state.SessionView) envFootKey {
-	// 暂保留 DomainSidebar 订阅至 W4-11/W4-12，防宽屏切会话时冻结。
-	_ = a.app.Signals.Watch(kit.DomainSidebar)
+	_ = a.app.SidebarSignals().WatchSessions()
+	_ = a.app.WatchStageNav()
 	prefs := a.app.EnvPrefs()
 	var compRev uint64
 	var compCount int

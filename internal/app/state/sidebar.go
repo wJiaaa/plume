@@ -11,6 +11,7 @@ import (
 
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
@@ -141,6 +142,7 @@ type SessionListState struct {
 	GroupsCache SidebarGroupsCache
 	// TimeTickSig 由侧栏相对时间定时器每 30s 递增，仅由各会话行尾细粒度 DynamicOn 订阅，避免整棵侧栏树周期性重建闪烁。
 	TimeTickSig *ui.Signal[uint64]
+	Reactive    *statewf.SidebarReactiveSignals
 	sessionIdx  sessionIndexCache
 }
 
@@ -202,14 +204,14 @@ func (s *SidebarShortcutsUIState) ExitAllEditModes() {
 	s.Drag, s.TopNavDrag = SidebarShortcutDragState{}, SidebarShortcutDragState{}
 }
 
-type SidebarHoverCardKind int
+type SidebarHoverCardKind = statewf.SidebarHoverCardKind
 
 const (
-	HoverCardNone SidebarHoverCardKind = iota
-	HoverCardSession
-	HoverCardProject
+	HoverCardNone    = statewf.HoverCardNone
+	HoverCardSession = statewf.HoverCardSession
+	HoverCardProject = statewf.HoverCardProject
 	// HoverCardRow 是插件侧栏行（如拍档、群组）的悬停卡片，ID 是行的 Key。
-	HoverCardRow
+	HoverCardRow = statewf.HoverCardRow
 )
 
 type CachedSessionStats struct {
@@ -269,7 +271,7 @@ func (hc *SidebarHoverCardState) CancelLoad() {
 }
 
 // DismissSidebarHoverCard 安全收起侧栏会话/项目悬停预览卡（用于失焦、滚动、弹窗/菜单打开与拖拽打断等场景）。
-// 仅清空展示与待打开身份并同步通知 DomainOverlays 卸载卡片节点；
+// 仅清空展示与待打开身份并通过 SidebarSignals 卸载卡片节点；
 // 严禁清零 ShownRect、严禁重置 MeasuredHSig 为 0、严禁将 LeavingSig 反转回 false，
 // 避免节点尚未卸载前坐标跳回左上角 (0,0) 或已淡出旧卡复活闪现。
 func (a *App) DismissSidebarHoverCard() {
@@ -294,21 +296,17 @@ func (a *App) DismissSidebarHoverCard() {
 	rm.ShownID = ""
 
 	if hadHover {
-		if mainWin := a.MainWindow(); mainWin != nil && mainWin.Reactive != nil {
-			mainWin.SyncHoverCardSignals()
-		} else {
-			a.Signals.Notify(kit.DomainOverlays)
-		}
+		a.SidebarSignals().ApplyHoverCard(hc.ShownKind, hc.ShownID, hc.ShownRect)
 	}
 	if hadRail {
-		a.Signals.Notify(kit.DomainOverlays)
+		a.SidebarSignals().BumpRailMeter()
 	}
 }
 
 // CloseSessionMenu 关闭侧栏会话右键菜单。
 func (a *App) CloseSessionMenu() {
 	a.SessionList.Menu = nil
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	a.SidebarSignals().BumpMenus()
 }
 
 // HasSessionDialog 判断是否存在打开中的会话重命名或删除确认框。

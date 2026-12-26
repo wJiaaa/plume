@@ -28,7 +28,7 @@ func TestZeroTimestampsSuppressedInTranscriptAndSidebar(t *testing.T) {
 	}
 
 	h := newHarness(t)
-	h.app.Sessions = []session.Summary{{ID: "s-zero", Title: "无时间戳会话", UpdatedAt: 0}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s-zero", Title: "无时间戳会话", UpdatedAt: 0}})
 	h.tester.Frame()
 }
 

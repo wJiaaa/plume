@@ -92,7 +92,7 @@ func TestPreviewReuseSameFileDoesNotFlickerOrResetState(t *testing.T) {
 	missingPath := filepath.Join(root, "pending.go")
 
 	h.app.Projects = []project.Project{{ID: "p-reuse", Name: "demo", Path: root}}
-	h.app.Sessions = []session.Summary{{ID: "s-reuse", ProjectID: "p-reuse", CWD: root, Title: "reuse-test"}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s-reuse", ProjectID: "p-reuse", CWD: root, Title: "reuse-test"}})
 	h.app.CurrentID = "s-reuse"
 	h.ctrl().ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-reuse"})
 
@@ -289,7 +289,7 @@ func TestPreviewSeamlessManualReloadDoesNotFlashLoading(t *testing.T) {
 	}
 
 	h.app.Projects = []project.Project{{ID: "p-man", Name: "demo", Path: root}}
-	h.app.Sessions = []session.Summary{{ID: "s-man", ProjectID: "p-man", CWD: root, Title: "man-test"}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s-man", ProjectID: "p-man", CWD: root, Title: "man-test"}})
 	h.app.CurrentID = "s-man"
 	h.ctrl().ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-man"})
 

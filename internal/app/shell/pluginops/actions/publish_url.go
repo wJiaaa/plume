@@ -15,7 +15,6 @@ import (
 	deskweb "plume/internal/app/desktop/bridge/web"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 )
 
 // Publish 接收带真实实例代际标签的 ui.publish 视图事件：
@@ -225,7 +224,7 @@ func (h *Host) OpenRailPage(pageID string) {
 		return
 	}
 	h.deps.App.OpenPluginRailPage(clean)
-	h.deps.App.Signals.Notify(kit.DomainSidebar)
+	h.deps.App.SidebarSignals().BumpShortcuts()
 }
 
 // CanOpenPluginEntry 报告目标已启用插件是否存在可一键直达的主交互入口（独立页、模态窗或右侧面板）。
@@ -268,7 +267,7 @@ func (h *Host) OpenPluginEntry(pluginID string) bool {
 		h.deps.App.AgentRuntime.LeaveExtensions()
 		h.deps.App.LeavePluginRailPage()
 		h.deps.App.SyncStageNav()
-		h.deps.App.Signals.Notify(kit.DomainSidebar)
+		h.deps.App.SidebarSignals().BumpShortcuts()
 		h.deps.LaunchPanelKind(state.PanelTabKind(target))
 		return true
 	default:

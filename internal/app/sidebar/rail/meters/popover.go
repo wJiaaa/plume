@@ -73,7 +73,7 @@ func (a *view) attachMeterPreviewCard(r ui.Reader[theme.Palette], spec meterPrev
 		openSig = ui.NewSignal(rm.ShownID == spec.id && !a.blocked())
 	}
 
-	// opening 守卫防止本浮层调用 a.closePopovers() 清空 ShownID 时触发下方 DomainOverlays 监听把自身误关。
+	// opening 守卫防止本浮层调用 a.closePopovers() 清空 ShownID 时触发下方浮层监听把自身误关。
 	opening := false
 	// 因为 ui.Watch 挂载期会同步触发首帧，所以用 firstOpen 跳过以免初始化阶段重复写状态或关闭其它弹层。
 	firstOpen := true
@@ -90,23 +90,24 @@ func (a *view) attachMeterPreviewCard(r ui.Reader[theme.Palette], spec meterPrev
 			opening = true
 			a.closePopovers()
 			rm.ShownID = spec.id
-			a.signals.Notify(kit.DomainOverlays)
+			a.bumpMeterRev()
 			opening = false
 			return
 		}
 		if rm.ShownID == spec.id {
 			rm.ShownID = ""
-			a.signals.Notify(kit.DomainOverlays)
+			a.bumpMeterRev()
 		}
 	})
 
 	// 响应外部关闭互斥弹层（如打开 CmdK/设置/灯箱/更新弹窗或切换到其它配额环）同步收起本浮层。
 	firstOverlay := true
 	ui.Watch(func() uint64 {
+		h := a.watchMeterRev()
 		if a.host.WatchOverlayVersion != nil {
-			return a.host.WatchOverlayVersion()
+			h = kit.FnvMixUint64(h, a.host.WatchOverlayVersion())
 		}
-		return a.signals.Watch(kit.DomainOverlays)
+		return h
 	}, func(_, _ uint64) {
 		if firstOverlay {
 			firstOverlay = false

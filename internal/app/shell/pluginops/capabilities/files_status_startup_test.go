@@ -304,7 +304,8 @@ func TestStartSessionStatusObserverAndNormalizeHookOutcome(t *testing.T) {
 	app.AgentRuntime.Approvals = []*state.PendingApproval{
 		{Req: agent.ApprovalRequest{ID: "a1", SessionID: "s-obs"}},
 	}
-	app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	app.SidebarSignals().BumpSessions()
+	app.Signals.Notify(kit.DomainOverlays)
 	tt.Frame()
 
 	select {
@@ -389,7 +390,8 @@ func TestStartSessionStatusObserverZeroScanShortCircuitWithoutReadyObservers(t *
 		{Req: agent.ApprovalRequest{ID: "a-short", SessionID: "s-short"}},
 	}
 	app.SyncStageNav()
-	app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar, kit.DomainChat)
+	app.SidebarSignals().BumpSessions()
+	app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 	tt.Frame()
 	syncReady()
 

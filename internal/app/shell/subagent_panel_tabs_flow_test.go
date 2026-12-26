@@ -83,9 +83,9 @@ func TestWelcomeCleanAndSubagentMultiTabHeaderE2E(t *testing.T) {
 	}
 	for _, tk := range seeded {
 		ledger.Upsert(tk)
-		h.app.Sessions = append(h.app.Sessions, session.Summary{
+		h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{
 			ID: tk.ChildSessionID, ParentSessionID: curSess.ID, Owner: collabsubagents.PluginID,
-		})
+		}))
 		h.app.Views[tk.ChildSessionID] = &state.SessionView{
 			Id: tk.ChildSessionID,
 			Messages: []*state.ChatMessage{

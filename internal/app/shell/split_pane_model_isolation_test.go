@@ -55,7 +55,7 @@ func TestSplitPaneModelAndThinkingIndependentAcrossFocusSwitch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = []session.Summary{s2, s1}
+	h.app.ReplaceSessionList([]session.Summary{s2, s1})
 
 	h.app.sessions.OpenSession(s1.ID)
 	waitSessionLoaded(t, h, s1.ID)
@@ -140,7 +140,7 @@ func TestSplitPaneChildPaneAnchorModelAndThinkingWriteDoesNotPolluteMainSession(
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = []session.Summary{childSess, mainSess}
+	h.app.ReplaceSessionList([]session.Summary{childSess, mainSess})
 
 	h.app.sessions.OpenSession(mainSess.ID)
 	waitSessionLoaded(t, h, mainSess.ID)
@@ -209,7 +209,7 @@ func TestSplitPaneModelForSessionWithoutExplicitModelDoesNotLeakActiveModelIdx(t
 
 	sA := session.Summary{ID: "sess-a", Model: h.app.Models[1].Id}
 	sB := session.Summary{ID: "sess-b", Model: ""}
-	h.app.Sessions = []session.Summary{sA, sB}
+	h.app.ReplaceSessionList([]session.Summary{sA, sB})
 	h.app.CurrentID = sA.ID
 	h.app.SyncSessionModelAndEffortOnSwitch()
 	if h.app.ModelIdx != 1 {
@@ -248,7 +248,7 @@ func TestSplitPaneConfirmModelSwitchResendDoesNotCorruptOtherActivePaneModelIdx(
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = []session.Summary{s2, s1}
+	h.app.ReplaceSessionList([]session.Summary{s2, s1})
 	h.app.Views[s1.ID] = &state.SessionView{
 		Id:       s1.ID,
 		Cancel:   func() {},
@@ -285,14 +285,16 @@ func TestModelWriteDoesNotReplaceConcurrentSessionFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.CurrentID = sum.ID
-	a.Sessions = []session.Summary{sum}
+	a.ReplaceSessionList([]session.Summary{sum})
 	callbacks := make(chan func(), 32)
 	a.RT.BindDispatch(func(fn func()) { callbacks <- fn })
 	chatmodelmenu.ChooseModel(&a.App, &a.chat.modelmenu, 1)
 	a.RT.FlushDB()
-	a.Sessions[0].Title = "新标题"
-	a.Sessions[0].Pinned = true
-	a.Sessions[0].Unread = true
+	a.PatchSessionSummary(a.Sessions[0].ID, func(s *session.Summary) {
+		s.Title = "新标题"
+		s.Pinned = true
+		s.Unread = true
+	})
 	for len(callbacks) > 0 {
 		(<-callbacks)()
 	}

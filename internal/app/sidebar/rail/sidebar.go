@@ -33,7 +33,7 @@ func (a *view) newChatRow() {
 		Key:   "btn-new-chat",
 		Label: locales.MenuNewChat,
 		Tooltip: func() string {
-			_ = a.app.Signals.Watch(kit.DomainOverlays)
+			_ = a.app.SidebarSignals().WatchShortcuts()
 			if a.app.SessionList.Shortcuts.HasOverlay() {
 				return ""
 			}
@@ -72,7 +72,9 @@ func (a *view) newChatRow() {
 				a.app.SetSidebarOpen(false)
 			}
 			a.app.SyncStageNav()
-			a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+			sb := a.app.SidebarSignals()
+			sb.BumpShortcuts()
+			sb.BumpSessions()
 		},
 		Children: func(_ primitive.InteractiveState) {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
@@ -158,7 +160,9 @@ func (a *view) settingsFooterRow(keyPrefix string) {
 		})
 		row.OnClick(func() {
 			a.app.OpenSettings("")
-			a.app.Signals.Notify(kit.DomainSidebar)
+			sb := a.app.SidebarSignals()
+			sb.BumpMenus()
+			sb.BumpShortcuts()
 		})
 
 		a.buildFooterNotifyButton(r, keyPrefix)
@@ -184,7 +188,8 @@ func (a *view) buildFooterIconButton(r ui.Reader[theme.Palette], key string, lab
 
 func (a *view) buildFooterNotifyButton(r ui.Reader[theme.Palette], keyPrefix string) {
 	unreadFn := func() int {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchSessions()
+		_ = a.app.WatchOverlayVersion()
 		if a.host.UnreadNotificationCount != nil {
 			return a.host.UnreadNotificationCount()
 		}
@@ -198,7 +203,8 @@ func (a *view) buildFooterNotifyButton(r ui.Reader[theme.Palette], keyPrefix str
 	}
 	win := a.app.MainWindow()
 	button := a.buildFooterIconButton(r, keyPrefix+"footer-notify", locales.RailNotifications, func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchMenus()
+		_ = a.app.WatchOverlayVersion()
 		return win.NotifyOpen
 	}, &win.NotifyBtnHandle)
 	theme.AttachTooltip(button, tipFn, theme.TooltipTop)
@@ -214,7 +220,7 @@ func (a *view) buildFooterNotifyButton(r ui.Reader[theme.Palette], keyPrefix str
 		})
 	})
 	button.OnClick(func() {
-		a.toggleDebouncedOverlay(&win.NotifyOpen, &win.NotifyClosedAt, nil)
+		a.toggleDebouncedOverlay(&win.NotifyOpen, &win.NotifyClosedAt, nil, a.app.SidebarSignals().BumpMenus)
 	})
 }
 
@@ -275,8 +281,8 @@ func (a *view) buildSidebarStickyOverlay(sticky *anim.TwoLevelStickyController, 
 							}),
 						).Children(func() {
 							ui.DynamicOn(func() l2StickyKey {
-								_ = a.app.Signals.Watch(kit.DomainSidebar)
-								_ = a.app.Signals.Watch(kit.DomainOverlays)
+								sb := a.app.SidebarSignals()
+								_, _, _ = sb.WatchSessions(), sb.WatchProjects(), sb.WatchGroups()
 								pr := sticky.Pair.Get()
 								if pr.L2ID == "" {
 									return l2StickyKey{}
@@ -342,7 +348,8 @@ func (a *view) buildSidebarStickyOverlay(sticky *anim.TwoLevelStickyController, 
 func (a *view) buildStickyL1Header(sticky *anim.TwoLevelStickyController, l1ID string, keyPrefix string) {
 	openFn := func(secKey string) func() bool {
 		return func() bool {
-			_ = a.app.Signals.Watch(kit.DomainSidebar)
+			sb := a.app.SidebarSignals()
+			_, _, _ = sb.WatchSessions(), sb.WatchProjects(), sb.WatchGroups()
 			return !sidebarsess.IsSectionCollapsed(a.app, secKey)
 		}
 	}

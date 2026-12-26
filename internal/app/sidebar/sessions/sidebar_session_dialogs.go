@@ -30,8 +30,7 @@ func (a *view) buildSessionRenameDialog(win *state.WindowScope) {
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	ui.DynamicOn(func() *state.SessionRenameState {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchMenus()
 		return a.app.SessionList.Rename
 	}, func(st *state.SessionRenameState) {
 		if st == nil {
@@ -39,11 +38,11 @@ func (a *view) buildSessionRenameDialog(win *state.WindowScope) {
 		}
 		draftSig := ui.NewSignal(st.Draft)
 		savingFn := func() bool {
-			_ = a.app.Signals.Watch(kit.DomainOverlays)
+			_ = a.app.SidebarSignals().WatchMenus()
 			return st.Saving
 		}
 		errFn := func() string {
-			_ = a.app.Signals.Watch(kit.DomainOverlays)
+			_ = a.app.SidebarSignals().WatchMenus()
 			return st.ErrText
 		}
 		closeDialog := func() {
@@ -52,7 +51,7 @@ func (a *view) buildSessionRenameDialog(win *state.WindowScope) {
 			}
 			a.app.SessionList.Rename = nil
 			a.clearSessionConfirmTarget(win)
-			a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+			a.app.SidebarSignals().BumpMenus()
 		}
 
 		kit.ModalDialog(kit.ModalDialogSpec{
@@ -105,7 +104,7 @@ func (a *view) buildSessionRenameDialog(win *state.WindowScope) {
 									st.Draft = draftSig.Peek()
 									if st.ErrText != "" {
 										st.ErrText = ""
-										a.app.Signals.Notify(kit.DomainOverlays)
+										a.app.SidebarSignals().BumpMenus()
 									}
 								}).
 								OnSubmit(func() { a.submitSessionRenameFor(win) }).
@@ -164,8 +163,7 @@ func (a *view) buildSessionDeleteDialog(win *state.WindowScope) {
 	r := theme.Reader()
 
 	ui.DynamicOn(func() *state.SessionDeleteState {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchMenus()
 		return a.app.SessionList.ConfirmDelete
 	}, func(st *state.SessionDeleteState) {
 		if st == nil {
@@ -176,7 +174,7 @@ func (a *view) buildSessionDeleteDialog(win *state.WindowScope) {
 		closeDialog := func() {
 			a.app.SessionList.ConfirmDelete = nil
 			a.clearSessionConfirmTarget(win)
-			a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+			a.app.SidebarSignals().BumpMenus()
 		}
 		confirm := func(includeDescendants bool) {
 			approvedDir := ""
@@ -233,7 +231,7 @@ func (a *view) buildSessionDeleteDialog(win *state.WindowScope) {
 					}
 					// 仅订阅 RiskRev 原位刷新风险区，避免后台回填或语言切换重建外层 ModalDialog 导致焦点与开关态丢失。
 					ui.DynamicOn(func() uint64 {
-						_ = a.app.Signals.Watch(kit.DomainOverlays)
+						_ = a.app.SidebarSignals().WatchMenus()
 						return st.RiskRev
 					}, func(_ uint64) {
 						if st.HasWorktree {

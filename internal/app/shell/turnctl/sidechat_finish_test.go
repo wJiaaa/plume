@@ -51,7 +51,7 @@ func TestSideChatFinishDoesNotToastOrHijackMainStage(t *testing.T) {
 		t.Fatalf("创建无父 sidechat 失败: %v", err)
 	}
 
-	a.Sessions = append(a.Sessions, parent, other, side, orphanSide)
+	a.ReplaceSessionList(append(a.Sessions, parent, other, side, orphanSide))
 	sc.OpenSession(parent.ID)
 	a.PendingToasts = nil
 

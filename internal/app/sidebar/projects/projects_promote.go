@@ -101,6 +101,9 @@ func (a *view) bindPromotedChatProject(sessionID, targetDir string) (*project.Pr
 	if a.host.SyncOpenPanelsWorkspace != nil {
 		a.host.SyncOpenPanelsWorkspace(true)
 	}
-	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
+	sb := a.app.SidebarSignals()
+	sb.BumpProjects()
+	sb.BumpSessions()
+	a.app.Signals.Notify(kit.DomainComposer)
 	return proj, nil
 }
