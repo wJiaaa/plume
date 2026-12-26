@@ -82,10 +82,15 @@ func buildReadOnlyPreviewDialog(st *State, host Host, ic Icons) {
 	if pv == nil {
 		return
 	}
-	prompted := locales.MemLastPromptedPrefix() + formatTimestamp(pv.LastPromptedAt, locales.MemNeverPrompted())
-	bodyText := strings.TrimSpace(pv.Content)
-	if bodyText == "" {
-		bodyText = locales.MemPreviewEmptyContent()
+	promptedFn := func() string {
+		return locales.MemLastPromptedPrefix() + formatTimestamp(pv.LastPromptedAt, locales.MemNeverPrompted())
+	}
+	rawBody := strings.TrimSpace(pv.Content)
+	bodyFn := func() string {
+		if rawBody == "" {
+			return locales.MemPreviewEmptyContent()
+		}
+		return rawBody
 	}
 
 	r := theme.Reader()
@@ -115,7 +120,7 @@ func buildReadOnlyPreviewDialog(st *State, host Host, ic Icons) {
 							Tone: display.BadgeNeutral,
 						})
 					})
-					ui.Text(prompted).Style(s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(inkFaint))
+					ui.Text(promptedFn).Style(s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(inkFaint))
 					if pv.Path != "" {
 						ui.Text(pv.Path).Style(s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true), s.Ellipsis("…"))
 					}
@@ -135,7 +140,7 @@ func buildReadOnlyPreviewDialog(st *State, host Host, ic Icons) {
 							return s.Of(s.Radius(cur.RBtn), s.Background(cur.Shell), s.BorderColor(cur.LineSoft))
 						}),
 					).Children(func() {
-						ui.Text(bodyText).Style(s.Font("monospace"), s.FontSize(theme.FontSmall), s.LineHeight(1.5), s.TextColor(s.Palette.Text))
+						ui.Text(bodyFn).Style(s.Font("monospace"), s.FontSize(theme.FontSmall), s.LineHeight(1.5), s.TextColor(s.Palette.Text))
 					})
 				})
 

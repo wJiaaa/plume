@@ -222,14 +222,16 @@ func buildKeyDrawer(st *WebSearchState, host WebSearchHost, spec providerMeta, n
 
 				ui.Show(func() bool { return draftSig.Get() != "" }, func() {
 					ui.DynamicOn(showPlainSig.Get, func(plain bool) {
-						eyeIcon, eyeLabel := ic.Eye, locales.SidxShowKeyLabel(name)
+						eyeIcon := ic.Eye
+						eyeLabel := func() string { return locales.SidxShowKeyLabel(name) }
 						if plain {
-							eyeIcon, eyeLabel = ic.EyeOff, locales.SidxHideKeyLabel(name)
+							eyeIcon = ic.EyeOff
+							eyeLabel = func() string { return locales.SidxHideKeyLabel(name) }
 						}
 						action.IconButton(action.IconSpec{
 							Key:      "websearch-eye-" + spec.ID,
 							Icon:     eyeIcon,
-							Label:    func() string { return eyeLabel },
+							Label:    eyeLabel,
 							Size:     22,
 							IconSize: 13,
 							Tone:     action.IconToneActiveAccent,
@@ -249,7 +251,7 @@ func buildKeyDrawer(st *WebSearchState, host WebSearchHost, spec providerMeta, n
 						Size:     action.SizeLG,
 						Disabled: func() bool { return disabled },
 						OnClick:  saveKey,
-					}).Label(locales.SidxSaveKeyNamed(name))
+					}).Label(func() string { return locales.SidxSaveKeyNamed(name) })
 				})
 
 				ui.Show(hasKeyMemo, func() {
@@ -259,7 +261,7 @@ func buildKeyDrawer(st *WebSearchState, host WebSearchHost, spec providerMeta, n
 						Tone:    action.ToneDangerOutline,
 						Size:    action.SizeLG,
 						OnClick: func() { st.setConfirmClear(keyID) },
-					}).Label(locales.SidxClearKeyNamed(name))
+					}).Label(func() string { return locales.SidxClearKeyNamed(name) })
 				})
 			})
 		})

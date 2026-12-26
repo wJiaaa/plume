@@ -97,7 +97,7 @@ func TestElapsedTickNoSettingsShellBroadcastAndRenameKeepsFocus(t *testing.T) {
 			}
 			overlayRevBumps++
 		})
-		BuildModelsPage(a, host, m)
+		BuildModelsPage(a, host)
 		BuildSettingsModelsOverlays(a, host)
 	}, 1024, 860)
 	tester.Frame()

@@ -400,9 +400,9 @@ func TestSettingsFineGrainedDefaultModelsZeroPageRebuild(t *testing.T) {
 		pal := theme.Compute(false, theme.AccentBlue, 0.5)
 		theme.Bind(theme.StaticReader(pal))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(20)).Children(func() {
-			defaultmodels.BuildPage(m, st, host)
+			defaultmodels.BuildPage(st, host)
 		})
-		defaultmodels.BuildOverlays(m, st, host)
+		defaultmodels.BuildOverlays(st, host)
 	}, 800, 800, ui.TesterOptions{Now: time.Now()})
 	tester.SetLocale("zh-Hans")
 	tester.Frame()

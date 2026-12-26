@@ -19,12 +19,12 @@ import (
 )
 
 // buildFetchAddRow 把搜索变成「添加这个模型」：放在最上面，因为它就是对输入的回答，回车也一样。
-func buildFetchAddRow(name string, onAdd func(), m locales.Messages) {
+func buildFetchAddRow(name string, onAdd func()) {
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	action.RowSurface(primitive.ClickableBoxSpec{
 		Key:     "fetch-add-typed",
-		Label:   func() string { return m.FetchModelsAddTyped() + " " + name },
+		Label:   func() string { return locales.FetchModelsAddTyped() + " " + name },
 		Tone:    primitive.ToneGhost,
 		Radius:  primitive.RadiusBtn,
 		Height:  34,
@@ -40,7 +40,7 @@ func buildFetchAddRow(name string, onAdd func(), m locales.Messages) {
 				s.SingleLine(true), s.MinWidth(0),
 			)
 			ui.Spacer()
-			ui.Text(m.FetchModelsAddTyped()).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))
+			ui.Text(locales.FetchModelsAddTyped).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))
 			ui.Box().Style(s.Padding(0, theme.Space4), s.BorderWidth(1), s.NoShrink(true), theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 				return s.Of(s.Radius(cur.RXS), s.BorderColor(cur.LineSoft))
 			})).Children(func() {
@@ -52,12 +52,12 @@ func buildFetchAddRow(name string, onAdd func(), m locales.Messages) {
 
 // buildFetchGroup 渲染带标题的一组行，各组各有全选：两组取消勾选的意思相反（删掉已配置的 / 跳过新列出的），不能共用一颗。
 func buildFetchGroup(
-	groupKey, title string,
+	groupKey string,
+	title func() string,
 	rows []FetchSyncRow,
 	baseURL string,
 	unchecked map[string]bool,
 	setChecked func([]string, bool),
-	m locales.Messages,
 ) {
 	r := theme.Reader()
 	ids := make([]string, 0, len(rows))
@@ -77,13 +77,13 @@ func buildFetchGroup(
 			)
 			ui.Spacer()
 			if len(rows) > 1 {
-				toggleLbl := m.SettingsArchivedSelectAll()
+				toggleLbl := locales.SettingsArchivedSelectAll
 				if allOn {
-					toggleLbl = m.SettingsArchivedDeselectAll()
+					toggleLbl = locales.SettingsArchivedDeselectAll
 				}
 				action.Button(action.ButtonSpec{
 					Key:     "fetch-all-" + groupKey,
-					Label:   func() string { return toggleLbl },
+					Label:   toggleLbl,
 					Tone:    action.ToneGhost,
 					Size:    action.SizeXS,
 					OnClick: func() { setChecked(ids, !allOn) },
@@ -91,7 +91,7 @@ func buildFetchGroup(
 			}
 		})
 		for _, row := range rows {
-			buildFetchModelRow(groupKey, row, baseURL, !unchecked[row.ModelID], setChecked, m)
+			buildFetchModelRow(groupKey, row, baseURL, !unchecked[row.ModelID], setChecked)
 		}
 	})
 }
@@ -103,7 +103,6 @@ func buildFetchModelRow(
 	baseURL string,
 	checked bool,
 	setChecked func([]string, bool),
-	m locales.Messages,
 ) {
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -162,29 +161,29 @@ func buildFetchModelRow(
 			switch {
 			case image:
 				display.Badge(display.BadgeSpec{
-					Text:     func() string { return m.ModelCapImageOutput() },
+					Text:     locales.ModelCapImageOutput,
 					Tone:     display.BadgeInfo,
 					FontSize: theme.FontMicro,
 				})
 			case removing:
 				display.Badge(display.BadgeSpec{
-					Text:     func() string { return m.FetchModelsWillRemove() },
+					Text:     locales.FetchModelsWillRemove,
 					Tone:     display.BadgeDanger,
 					FontSize: theme.FontMicro,
 				})
 			case row.Custom:
 				display.Badge(display.BadgeSpec{
-					Text:     func() string { return m.FetchModelsTyped() },
+					Text:     locales.FetchModelsTyped,
 					Tone:     display.BadgeInfo,
 					FontSize: theme.FontMicro,
 				})
 			case row.Existing != nil && !row.Listed:
 				display.Badge(display.BadgeSpec{
-					Text:     func() string { return m.FetchModelsUnlisted() },
+					Text:     locales.FetchModelsUnlisted,
 					Tone:     display.BadgeNeutral,
 					FontSize: theme.FontMicro,
 				}).
-					Tooltip(m.FetchModelsUnlistedDetail())
+					Tooltip(locales.FetchModelsUnlistedDetail)
 			}
 			ui.Spacer()
 			ui.Text(window).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.NoShrink(true))

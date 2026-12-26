@@ -20,7 +20,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildFetchModelsDialog(m locales.Messages) {
+func (a *view) buildFetchModelsDialog() {
 	ui.DynamicOn(a.app.Settings.SettingsModels.WatchFetchModal, func(d *state.FetchModelsModalState) {
 		if d == nil {
 			return
@@ -29,11 +29,11 @@ func (a *view) buildFetchModelsDialog(m locales.Messages) {
 		if prov == nil {
 			return
 		}
-		a.buildFetchModelsDialogBody(d, prov.BaseURL, m)
+		a.buildFetchModelsDialogBody(d, prov.BaseURL)
 	})
 }
 
-func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseURL string, m locales.Messages) {
+func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseURL string) {
 	closeModal := func() {
 		a.app.Settings.SettingsModels.SetFetchModal(nil)
 	}
@@ -85,16 +85,16 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		DialogKey: "fetch-models-dialog",
-		Label:     func() string { return m.FetchModelsTitle() },
+		Label:     locales.FetchModelsTitle,
 		Width:     540,
 		EstHeight: 520,
 		OnClose:   closeModal,
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space12)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-					ui.Text(m.FetchModelsTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
+					ui.Text(locales.FetchModelsTitle).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 					display.Badge(display.BadgeSpec{
-						Text:     func() string { return m.FetchModelsTotalCount(listedCount) },
+						Text:     func() string { return locales.FetchModelsTotalCount(listedCount) },
 						Tone:     display.BadgeNeutral,
 						FontSize: theme.FontMicro,
 					})
@@ -105,9 +105,9 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 					InputKey:    "fetch-models-search-in",
 					ClearKey:    "fetch-models-search-clear",
 					Value:       searchSig,
-					Label:       func() string { return m.FetchModelsSearch() },
-					Placeholder: func() string { return m.FetchModelsSearch() },
-					ClearLabel:  func() string { return m.ModelMenuClearSearch() },
+					Label:       locales.FetchModelsSearch,
+					Placeholder: locales.FetchModelsSearch,
+					ClearLabel:  locales.ModelMenuClearSearch,
 					PrefixIcon:  icons.Search,
 					Clearable:   true,
 					AutoFocus:   true,
@@ -180,25 +180,25 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 
 							ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space8), s.Gap(theme.Space6)).Children(func() {
 								if canAdd {
-									buildFetchAddRow(trimmedQuery, addTyped, m)
+									buildFetchAddRow(trimmedQuery, addTyped)
 								}
 								if len(shownCfg) > 0 {
-									buildFetchGroup("cfg", m.FetchModelsAddedGroup(), shownCfg, baseURL, d.Unchecked, setChecked, m)
+									buildFetchGroup("cfg", locales.FetchModelsAddedGroup, shownCfg, baseURL, d.Unchecked, setChecked)
 								}
 								if len(shownAvail) > 0 {
-									buildFetchGroup("avail", m.FetchModelsAvailableGroup(), shownAvail, baseURL, d.Unchecked, setChecked, m)
+									buildFetchGroup("avail", locales.FetchModelsAvailableGroup, shownAvail, baseURL, d.Unchecked, setChecked)
 								}
-								emptyText := ""
+								var emptyFn func() string
 								switch {
 								case trimmedQuery == "" && len(rows.Available) == 0 && listedCount == 0:
-									emptyText = m.FetchModelsNoneListed()
+									emptyFn = locales.FetchModelsNoneListed
 								case trimmedQuery == "" && len(rows.Available) == 0:
-									emptyText = m.FetchModelsNothingNew()
+									emptyFn = locales.FetchModelsNothingNew
 								case trimmedQuery != "" && !canAdd && len(shownCfg) == 0 && len(shownAvail) == 0:
-									emptyText = m.FetchModelsNoMatch()
+									emptyFn = locales.FetchModelsNoMatch
 								}
-								if emptyText != "" {
-									ui.Text(emptyText).Style(
+								if emptyFn != nil {
+									ui.Text(emptyFn).Style(
 										s.FontSize(theme.FontCaption), s.LineHeight(1.5), s.TextColor(inkFaint),
 										s.Padding(theme.Space12, theme.Space8),
 									)
@@ -228,11 +228,11 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 					ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 						ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
 							if edits == 0 {
-								ui.Text(m.FetchModelsNoChanges()).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true))
+								ui.Text(locales.FetchModelsNoChanges).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true))
 								return
 							}
 							if fk.toAdd > 0 {
-								ui.Text(m.FetchModelsToAdd(fk.toAdd)).Style(
+								ui.Text(func() string { return locales.FetchModelsToAdd(fk.toAdd) }).Style(
 									s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(accent), s.SingleLine(true),
 								)
 							}
@@ -240,23 +240,23 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 								ui.Text("·").Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 							}
 							if fk.toRemove > 0 {
-								ui.Text(m.FetchModelsToRemove(fk.toRemove)).Style(
+								ui.Text(func() string { return locales.FetchModelsToRemove(fk.toRemove) }).Style(
 									s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(s.Palette.Danger), s.SingleLine(true),
 								)
 							}
 						})
-						overlay.DialogActionButton("fetch-cancel", m.CommonCancel, overlay.DialogToneSecondary, false, closeModal)
-						applyLabel, applyTone := m.FetchModelsApply(), overlay.DialogTonePrimary
+						overlay.DialogActionButton("fetch-cancel", locales.CommonCancel, overlay.DialogToneSecondary, false, closeModal)
+						applyLabel, applyTone := locales.FetchModelsApply, overlay.DialogTonePrimary
 						switch {
 						case edits == 0:
 						case fk.toRemove == 0:
-							applyLabel = m.FetchModelsApplyAdd(fk.toAdd)
+							applyLabel = func() string { return locales.FetchModelsApplyAdd(fk.toAdd) }
 						case fk.toAdd == 0:
-							applyLabel, applyTone = m.FetchModelsApplyRemove(fk.toRemove), overlay.DialogToneDanger
+							applyLabel, applyTone = func() string { return locales.FetchModelsApplyRemove(fk.toRemove) }, overlay.DialogToneDanger
 						default:
-							applyLabel = m.FetchModelsApplyBoth(edits)
+							applyLabel = func() string { return locales.FetchModelsApplyBoth(edits) }
 						}
-						overlay.DialogActionButton("fetch-apply", func() string { return applyLabel }, applyTone, edits == 0, apply)
+						overlay.DialogActionButton("fetch-apply", applyLabel, applyTone, edits == 0, apply)
 					})
 				})
 			})

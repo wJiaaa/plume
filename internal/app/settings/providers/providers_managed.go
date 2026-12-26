@@ -12,6 +12,7 @@ import (
 	"plume/internal/core/providers"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -297,12 +298,11 @@ func (a *view) buildReadOnlyProviderConnectionCard(
 	prov llm.ProviderConfig,
 	testing, hasTestRes bool,
 	testRes llm.ProviderTestResult,
-	m locales.Messages,
 ) {
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
-	kit.SettingsSectionBlock(m.ProviderConnectionSection(), func() {
+	table.SectionBlock(locales.ProviderConnectionSection, nil, func() {
 		kit.BuildProviderFieldRow("Base URL", "", func() {
 			buildLockedFieldBox("readonly-url-box-"+prov.ID, r, func() {
 				ui.Text(prov.BaseURL).Style(
@@ -314,7 +314,7 @@ func (a *view) buildReadOnlyProviderConnectionCard(
 		})
 
 		winSize := ui.Current().Size()
-		kit.BuildProviderFieldRow(m.ProviderApiFormat(), "", func() {
+		buildReadOnlyFieldRow(locales.ProviderApiFormat, func() {
 			ui.DynamicOn(func() bool {
 				_, detailW, _ := kit.SettingsModelsLayoutWidths(winSize.Get().Width)
 				return detailW < 440
@@ -339,12 +339,26 @@ func (a *view) buildReadOnlyProviderConnectionCard(
 				ui.Row().Key("readonly-key-actions-"+prov.ID).Style(
 					s.Wrap(true), s.Gap(theme.Space8), s.Align(s.Center), s.NoShrink(true), s.MaxWidth(s.Percent(100)),
 				).Children(func() {
-					a.buildProviderTestButton(prov.ID, testing, hasTestRes, testRes, m, nil)
+					a.buildProviderTestButton(prov.ID, testing, hasTestRes, testRes, nil)
 				})
 			})
 		})
 
-		a.buildProviderTestFeedback(prov.ID, testing, hasTestRes, testRes, m)
+		a.buildProviderTestFeedback(prov.ID, testing, hasTestRes, testRes)
+	})
+}
+
+func buildReadOnlyFieldRow(labelFn func() string, control func()) {
+	ui.Row().Style(
+		s.Width(s.Fill), s.Wrap(true), s.Padding(theme.Space12, theme.Space16),
+		s.GapX(theme.Space12), s.GapY(theme.Space6), s.Align(s.Start),
+	).Children(func() {
+		ui.Row().Style(s.Width(84), s.MinHeight(theme.HeightForm), s.NoShrink(true), s.Align(s.Center)).Children(func() {
+			ui.Text(labelFn).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
+		})
+		ui.Column().Style(s.Grow(1), s.Basis(320), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Gap(theme.Space6)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.MinHeight(theme.HeightForm), s.MinWidth(0), s.Align(s.Center)).Children(control)
+		})
 	})
 }
 

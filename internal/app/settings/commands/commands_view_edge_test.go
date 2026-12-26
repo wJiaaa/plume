@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	domaincmd "plume/internal/core/commands"
+	"plume/internal/infra/locales"
 )
 
 func TestCreateDialogBusyErrorProjectDirFallbackAndEscape(t *testing.T) {
@@ -315,8 +316,8 @@ func TestScopeSwitchKeepsBodyMountedBeforeAsyncScanCompletes(t *testing.T) {
 			}
 		},
 		Builtins: []BuiltinItem{
-			{Name: "clear", Description: m.CmdClearDesc()},
-			{Name: "commands", Description: m.CmdManageDesc()},
+			{Name: "clear", Description: locales.CmdClearDesc},
+			{Name: "commands", Description: locales.CmdManageDesc},
 		},
 		Reduced: true,
 		OnScopeChanged: func(cwd string) {

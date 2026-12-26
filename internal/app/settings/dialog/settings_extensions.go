@@ -31,9 +31,9 @@ func (a *view) pluginSlots() *PluginSlotsHost {
 	return a.host.Plugins
 }
 
-func (a *view) pluginCatalog(m locales.Messages) []stateplugins.PluginOverview {
+func (a *view) pluginCatalog(locale string) []stateplugins.PluginOverview {
 	if p := a.pluginSlots(); p != nil && p.Catalog != nil {
-		return p.Catalog(m)
+		return p.Catalog(locales.In(locale))
 	}
 	return nil
 }
@@ -175,45 +175,54 @@ func (a *view) memorySettingsHost() memset.Host {
 	return h
 }
 
-func (a *view) buildExtOrPluginSettingsSection(sec state.SettingsSectionID, m locales.Messages) {
+func (a *view) buildExtOrPluginSettingsSection(sec state.SettingsSectionID) {
+	c := ui.Current()
 	switch sec {
 	case state.SecWebSearch:
 		searchset.BuildWebSearchPage(a.webSearchState(), a.webSearchSettingsHost())
 	case state.SecMemory:
 		memset.BuildMemoryPage(a.memorySettingsState(), a.memorySettingsHost())
 	case state.SecPlugins:
-		a.buildPluginsSettingsPage(m)
+		a.buildPluginsSettingsPage()
 	case state.SecAgents:
-		a.buildPluginDrivenSettingsPage(m, "plume.subagents", m.SettingsNavAgents(), m.SettingsAgentsIntro(), m.SettingsAgentsPluginDisabled(), icons.Bot, true)
+		a.buildPluginDrivenSettingsPage("plume.subagents", locales.SettingsNavAgents, locales.SettingsAgentsIntro, locales.SettingsAgentsPluginDisabled, icons.Bot, true)
 	case state.SecWorktree:
-		a.buildPluginDrivenSettingsPage(m, "plume.worktree", m.SettingsNavWorktree(), m.SettingsWorktreeIntro(), m.SettingsPluginDisabledGeneric(), icons.GitFork, true)
+		a.buildPluginDrivenSettingsPage("plume.worktree", locales.SettingsNavWorktree, locales.SettingsWorktreeIntro, locales.SettingsPluginDisabledGeneric, icons.GitFork, true)
 	case state.SecBrowser:
-		a.buildPluginDrivenSettingsPage(m, "plume.browser", m.SettingsNavBrowser(), m.SettingsBrowserIntro(), m.SettingsPluginDisabledGeneric(), icons.Compass, true)
+		a.buildPluginDrivenSettingsPage("plume.browser", locales.SettingsNavBrowser, locales.SettingsBrowserIntro, locales.SettingsPluginDisabledGeneric, icons.Compass, true)
 	case state.SecUsage:
-		a.buildPluginDrivenSettingsPage(m, "plume.usage", m.SettingsNavUsage(), m.SettingsUsageIntro(), m.SettingsPluginDisabledGeneric(), icons.BarChart3, true)
+		a.buildPluginDrivenSettingsPage("plume.usage", locales.SettingsNavUsage, locales.SettingsUsageIntro, locales.SettingsPluginDisabledGeneric, icons.BarChart3, true)
 	default:
 		if pluginID, ok := strings.CutPrefix(string(sec), externalSettingsSectionPrefix); ok && pluginID != "" {
-			title, intro, icon := pluginID, "", icons.Puzzle
-			if entry, found := a.findExternalSettingsNavEntry(m, pluginID); found {
-				title, intro = entry.Title, entry.Subtitle
-				if entry.Icon != nil {
-					icon = entry.Icon
-				}
+			icon := icons.Puzzle
+			if entry, found := a.findExternalSettingsNavEntry("", pluginID); found && entry.Icon != nil {
+				icon = entry.Icon
 			}
-			a.buildPluginDrivenSettingsPage(m, pluginID, title, intro, m.SettingsPluginDisabledGeneric(), icon, false)
+			pid := pluginID
+			title := func() string {
+				if entry, found := a.findExternalSettingsNavEntry(c.Locale(), pid); found && entry.Title != "" {
+					return entry.Title
+				}
+				return pid
+			}
+			intro := func() string {
+				if entry, found := a.findExternalSettingsNavEntry(c.Locale(), pid); found {
+					return entry.Subtitle
+				}
+				return ""
+			}
+			a.buildPluginDrivenSettingsPage(pid, title, intro, locales.SettingsPluginDisabledGeneric, icon, false)
 		}
 	}
 }
 
 func (a *view) buildExtSettingsOverlays() {
-	c := ui.Current()
 	type overlayKey struct {
 		open bool
 		sec  state.SettingsSectionID
-		loc  string
 	}
 	keyMemo := ui.NewMemo(func() overlayKey {
-		return overlayKey{open: a.app.Settings.WatchOpen(), sec: a.app.Settings.WatchSection(), loc: c.Locale()}
+		return overlayKey{open: a.app.Settings.WatchOpen(), sec: a.app.Settings.WatchSection()}
 	})
 	ui.DynamicOn(keyMemo.Get, func(k overlayKey) {
 		if !k.open {
@@ -221,7 +230,7 @@ func (a *view) buildExtSettingsOverlays() {
 		}
 		switch k.sec {
 		case state.SecGeneral:
-			a.buildAlwaysAllowOverlays(locales.In(k.loc))
+			a.buildAlwaysAllowOverlays()
 		case state.SecDefaultModels:
 			a.buildDefaultModelsSettingsOverlays()
 		case state.SecWebSearch:
@@ -240,7 +249,7 @@ func (a *view) openPluginSettings(pluginID string) {
 	kit.EnsureScroll(&a.app.Settings.SettingsScroll).ScrollTo(0, 0)
 	id := strings.TrimSpace(pluginID)
 	if id != "" {
-		if _, found := a.findExternalSettingsNavEntry(locales.In(locales.ActiveLocale()), id); found {
+		if _, found := a.findExternalSettingsNavEntry("", id); found {
 			a.deactivatePluginsSettings()
 			a.app.OpenSettings(state.SettingsSectionID(externalSettingsSectionPrefix + id))
 			return
@@ -309,7 +318,7 @@ func (a *view) pluginsHost() pluginsview.Host {
 	return h
 }
 
-func (a *view) buildPluginsSettingsPage(m locales.Messages) {
+func (a *view) buildPluginsSettingsPage() {
 	st := a.pluginsState()
 	if a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == state.SecPlugins && !a.app.AgentRuntime.SettingsPluginsActive {
 		a.app.AgentRuntime.SettingsPluginsActive = true
@@ -326,12 +335,12 @@ func (a *view) buildPluginsSettingsPage(m locales.Messages) {
 		}
 		st.Notify()
 	})
-	pluginsview.BuildPage(m, st, a.pluginsHost())
+	pluginsview.BuildPage(st, a.pluginsHost())
 }
 
 // isPluginEnabledForSettings 统一判定固定插件设置页的启用态：
-// 优先经 Host.Plugins.IsEnabled 判定；未注入时回退扫描统一目录 Catalog(m)，仅 StatusEnabled 视为真实可渲染启用态。
-func (a *view) isPluginEnabledForSettings(m locales.Messages, pluginID string) bool {
+// 优先经 Host.Plugins.IsEnabled 判定；未注入时回退扫描统一目录 Catalog，仅 StatusEnabled 视为真实可渲染启用态。
+func (a *view) isPluginEnabledForSettings(pluginID string) bool {
 	if a == nil || pluginID == "" {
 		return false
 	}
@@ -342,7 +351,7 @@ func (a *view) isPluginEnabledForSettings(m locales.Messages, pluginID string) b
 	if p.IsEnabled != nil {
 		return p.IsEnabled(pluginID)
 	}
-	for _, item := range a.pluginCatalog(m) {
+	for _, item := range a.pluginCatalog("") {
 		if item.ID == pluginID {
 			// 因为契约目录仅在未停用且无缺失依赖/待授信等阻塞时将 Status 标为 StatusEnabled
 			// （不可用状态下 DesiredEnabled 仍可能为 true），所以这里以 StatusEnabled 作为真实可渲染启用态。
@@ -352,16 +361,16 @@ func (a *view) isPluginEnabledForSettings(m locales.Messages, pluginID string) b
 	return false
 }
 
-func (a *view) buildPluginDrivenSettingsPage(m locales.Messages, pluginID, title, intro, disabledMsg string, icon *ui.SVG, requireEnabled bool) {
+func (a *view) buildPluginDrivenSettingsPage(pluginID string, title, intro, disabledMsg func() string, icon *ui.SVG, requireEnabled bool) {
 	r := theme.Reader()
 	ui.Column().Key("plugin-settings-page-"+pluginID).Style(s.Width(s.Fill), s.Gap(22)).Children(func() {
 		kit.SettingsPageHeader(table.PageHeaderSpec{
 			Key:      "plugin-settings-header-" + pluginID,
 			Icon:     icon,
-			Title:    func() string { return title },
-			Subtitle: func() string { return intro },
+			Title:    title,
+			Subtitle: intro,
 		})
-		if (!requireEnabled || a.isPluginEnabledForSettings(m, pluginID)) && a.buildPluginSettingsBody(pluginID) {
+		if (!requireEnabled || a.isPluginEnabledForSettings(pluginID)) && a.buildPluginSettingsBody(pluginID) {
 			return
 		}
 		ui.Row().Key("plugin-settings-disabled-"+pluginID).Style(
@@ -372,7 +381,7 @@ func (a *view) buildPluginDrivenSettingsPage(m locales.Messages, pluginID, title
 			ui.Text(disabledMsg).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
 			action.Button(action.ButtonSpec{
 				Key:   "plugin-open-plugins-" + pluginID,
-				Label: func() string { return m.SettingsAgentsOpenPlugins() },
+				Label: locales.SettingsAgentsOpenPlugins,
 				Tone:  action.ToneOutline,
 				Size:  action.SizeSM,
 				OnClick: func() {

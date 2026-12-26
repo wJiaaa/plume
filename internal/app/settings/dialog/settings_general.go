@@ -21,7 +21,6 @@ import (
 )
 
 func (a *view) buildGeneralPage() {
-	c := ui.Current()
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
@@ -31,10 +30,7 @@ func (a *view) buildGeneralPage() {
 		Title:    locales.SettingsNavGeneral,
 		Subtitle: locales.SettingsGeneralSubtitle,
 	})
-	// buildProjectLayerCardsSection 仍属 T27B 改造范围，暂用 DynamicOn(c.Locale) 隔离避免本页构建体直读语言。
-	ui.DynamicOn(c.Locale, func(loc string) {
-		a.buildProjectLayerCardsSection(locales.In(loc))
-	})
+	a.buildProjectLayerCardsSection()
 	a.buildLanguageSection()
 
 	table.SectionBlock(locales.SettingsGeneralBehaviorGroup, nil, func() {
@@ -95,19 +91,13 @@ func (a *view) buildGeneralPage() {
 			},
 		)
 		a.buildPreferredEditorRow()
-		// buildChatWorkspaceRootRow 仍属 T27B 改造范围，暂用 DynamicOn(c.Locale) 隔离避免本页构建体直读语言。
-		ui.DynamicOn(c.Locale, func(loc string) {
-			a.buildChatWorkspaceRootRow(locales.In(loc))
-		})
+		a.buildChatWorkspaceRootRow()
 		a.buildGeneralPluginSettingsRows()
 	})
 
 	table.SectionBlock(locales.SettingsGeneralPermissionsGroup, nil, func() {
 		a.buildPermissionModeRow()
-		// buildAlwaysAllowRow 仍属 T27B 改造范围，暂用 DynamicOn(c.Locale) 隔离避免本页构建体直读语言。
-		ui.DynamicOn(c.Locale, func(loc string) {
-			a.buildAlwaysAllowRow(locales.In(loc))
-		})
+		a.buildAlwaysAllowRow()
 	})
 
 	a.buildRetrySettingsSection()

@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/infra/locales"
 )
 
 // State 维护「设置 › 插件」页当前打开的插件二级详情标识、最近一次切换错误提示及内部 1.0 细粒度响应式信号。
@@ -16,22 +15,23 @@ type State struct {
 	SelectedPluginID string
 	Error            string
 
-	// 内部 MyGo 1.0 响应式信号、同修订目录快照缓存与外部引擎探测瞬态（惰性初始化，仅在主 UI 线程读写）。
-	pageRev           *ui.Signal[uint64]
-	errSig            *ui.Signal[string]
-	selectedSig       *ui.Signal[string]
-	probingAgents     map[string]bool
-	probeErrors       map[string]string
-	catalogCacheRev   uint64
-	catalogCacheValid bool
-	catalogCacheItems []stateplugins.PluginOverview
-	catalogCacheByID  map[string]stateplugins.PluginOverview
+	// 内部 MyGo 1.0 响应式信号、同修订同语言目录快照缓存与外部引擎探测瞬态（惰性初始化，仅在主 UI 线程读写）。
+	pageRev            *ui.Signal[uint64]
+	errSig             *ui.Signal[string]
+	selectedSig        *ui.Signal[string]
+	probingAgents      map[string]bool
+	probeErrors        map[string]string
+	catalogCacheRev    uint64
+	catalogCacheLocale string
+	catalogCacheValid  bool
+	catalogCacheItems  []stateplugins.PluginOverview
+	catalogCacheByID   map[string]stateplugins.PluginOverview
 }
 
 // Host 由 settings/dialog 注入的宿主能力契约，使本包保持零 *state.App 依赖并支持纯无头测试。
 type Host struct {
 	Reduced                  bool
-	Catalog                  func(m locales.Messages) []stateplugins.PluginOverview
+	Catalog                  func(locale string) []stateplugins.PluginOverview
 	SetEnabled               func(pluginID string, enabled bool) error
 	CanRenderSettings        func(pluginID string) bool
 	BuildSettingsBody        func(pluginID string) bool
@@ -85,26 +85,28 @@ func (s *State) invalidateCatalogCache() {
 		return
 	}
 	s.catalogCacheValid = false
+	s.catalogCacheLocale = ""
 	s.catalogCacheItems = nil
 	s.catalogCacheByID = nil
 }
 
-func (s *State) catalogSnapshot(host Host, m locales.Messages) ([]stateplugins.PluginOverview, map[string]stateplugins.PluginOverview) {
+func (s *State) catalogSnapshot(host Host, locale string) ([]stateplugins.PluginOverview, map[string]stateplugins.PluginOverview) {
 	if host.Catalog == nil {
 		return nil, nil
 	}
 	if s == nil || s.pageRev == nil {
-		items := host.Catalog(m)
+		items := host.Catalog(locale)
 		return items, indexPluginsByID(items)
 	}
 	// 用 Peek 读取当前 pageRev 以免在非响应式路径产生 untracked 依赖；各响应式闭包已显式订阅 st.pageRev.Get()。
 	rev := s.pageRev.Peek()
-	if s.catalogCacheValid && s.catalogCacheRev == rev {
+	if s.catalogCacheValid && s.catalogCacheRev == rev && s.catalogCacheLocale == locale {
 		return s.catalogCacheItems, s.catalogCacheByID
 	}
-	items := host.Catalog(m)
+	items := host.Catalog(locale)
 	byID := indexPluginsByID(items)
 	s.catalogCacheRev = rev
+	s.catalogCacheLocale = locale
 	s.catalogCacheValid = true
 	s.catalogCacheItems = items
 	s.catalogCacheByID = byID

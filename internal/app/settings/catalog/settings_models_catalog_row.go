@@ -22,7 +22,6 @@ func (a *view) buildProviderModelRow(
 	prov llm.ProviderConfig,
 	mod llm.ProviderModel,
 	topDivider, managed bool,
-	m locales.Messages,
 ) {
 	st := &a.app.Settings.SettingsModels
 	fullID := prov.ID + "/" + mod.ModelID
@@ -62,19 +61,20 @@ func (a *view) buildProviderModelRow(
 				return s.Of(s.Background(bg), s.Hover(s.Background(hoverBg)), theme.HoverAttr(cur.Animating))
 			}),
 		).Children(func() {
-			rowLabel := mod.ModelID
-			if selecting {
-				rowLabel = m.SettingsArchivedSelectItemLabel(mod.ModelID)
-			} else if !managed {
-				rowLabel = m.ProviderModelsEdit() + " " + mod.ModelID
-			} else {
-				rowLabel = m.SettingsModelsSelectRowLabel(mod.ModelID)
+			rowLabel := func() string {
+				if selecting {
+					return locales.SettingsArchivedSelectItemLabel(mod.ModelID)
+				}
+				if !managed {
+					return locales.ProviderModelsEdit() + " " + mod.ModelID
+				}
+				return locales.SettingsModelsSelectRowLabel(mod.ModelID)
 			}
 			disabled := managed && !prov.Enabled
 			modSnap := mod
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
 				Key:      rowKey + "-main",
-				Label:    func() string { return rowLabel },
+				Label:    rowLabel,
 				Tooltip:  func() string { return mod.ModelID },
 				Tone:     primitive.ToneBare,
 				Padding:  s.Padding(theme.Space2, 0),
@@ -145,7 +145,7 @@ func (a *view) buildProviderModelRow(
 					}
 					ui.Show(isDefaultMemo.Get, func() {
 						display.Badge(display.BadgeSpec{
-							Text:     func() string { return m.ProviderModelsDefaultBadge() },
+							Text:     locales.ProviderModelsDefaultBadge,
 							Tone:     display.BadgeInfo,
 							FontSize: theme.FontMicro,
 						})
@@ -156,11 +156,14 @@ func (a *view) buildProviderModelRow(
 			// 右侧对齐列：单模型测速结果 + 能力微图标 + 上下文窗口 + 测速钮 + 更多菜单
 			ui.Row().Style(s.NoShrink(true), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 				if hasRes && !testing {
-					txt := m.ProviderTestPassed()
-					if testRes.OK && testRes.LatencyMs > 0 {
-						txt = fmt.Sprintf("%dms", testRes.LatencyMs)
-					} else if !testRes.OK {
-						txt = m.ProviderTestFailed()
+					txtFn := func() string {
+						if testRes.OK && testRes.LatencyMs > 0 {
+							return fmt.Sprintf("%dms", testRes.LatencyMs)
+						}
+						if !testRes.OK {
+							return locales.ProviderTestFailed()
+						}
+						return locales.ProviderTestPassed()
 					}
 					okRes := testRes.OK
 					txtCol := func() s.Color {
@@ -170,7 +173,7 @@ func (a *view) buildProviderModelRow(
 						return r.Get().Danger
 					}
 					ui.Row().Style(s.NoShrink(true), s.Align(s.Center)).Tooltip(testRes.Message).Children(func() {
-						ui.Text(txt).Style(
+						ui.Text(txtFn).Style(
 							s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontMicro),
 							s.TextColor(txtCol), s.SingleLine(true),
 						)
@@ -189,16 +192,16 @@ func (a *view) buildProviderModelRow(
 					}, s.Width(88)),
 				).Children(func() {
 					if isImage {
-						buildCapabilityPip(icons.Image, m.ModelCapImageOutput(), accent)
+						buildCapabilityPip(icons.Image, locales.ModelCapImageOutput, accent)
 					}
 					if mod.SupportsImages {
-						buildCapabilityPip(icons.Eye, m.ModelCapImages(), accent)
+						buildCapabilityPip(icons.Eye, locales.ModelCapImages, accent)
 					}
 					if mod.SupportsThinking && !isImage {
-						buildCapabilityPip(icons.Brain, m.ModelCapThinking(), violet)
+						buildCapabilityPip(icons.Brain, locales.ModelCapThinking, violet)
 					}
 					if mod.SupportsTools && !isImage {
-						buildCapabilityPip(icons.Wrench, m.ModelCapTools(), accent)
+						buildCapabilityPip(icons.Wrench, locales.ModelCapTools, accent)
 					}
 				})
 
@@ -216,7 +219,7 @@ func (a *view) buildProviderModelRow(
 						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 							return s.Of(s.Radius(cur.RXS), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 						}),
-					).Tooltip(m.SettingsModelsContextSuffix(winText)).Children(func() {
+					).Tooltip(func() string { return locales.SettingsModelsContextSuffix(winText) }).Children(func() {
 						ui.Text(winText).Style(
 							s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontMicro),
 							s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
@@ -225,14 +228,14 @@ func (a *view) buildProviderModelRow(
 				}
 
 				if !selecting {
-					a.buildProviderModelRowActions(prov, modSnap, rowKey, fullID, isImage, testing, managed, m)
+					a.buildProviderModelRowActions(prov, modSnap, rowKey, fullID, isImage, testing, managed)
 				}
 			})
 		})
 
 		if hasRes && !testRes.OK && !testing {
 			ui.Row().Style(s.Width(s.Fill), s.Padding(0, theme.Space12, theme.Space8, 46)).Children(func() {
-				ui.Text(m.ProviderModelsConnectFailed()+testRes.Message).Style(
+				ui.Text(func() string { return locales.ProviderModelsConnectFailed() + testRes.Message }).Style(
 					s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(s.Palette.Danger), s.MinWidth(0),
 				)
 			})
@@ -245,21 +248,20 @@ func (a *view) buildProviderModelRowActions(
 	mod llm.ProviderModel,
 	rowKey, fullID string,
 	isImage, testing, managed bool,
-	m locales.Messages,
 ) {
 	st := &a.app.Settings.SettingsModels
 	if managed {
 		isStarredMemo := ui.NewMemo(func() bool { return a.app.IsModelStarred(fullID) })
 		ui.DynamicOn(isStarredMemo.Get, func(isStarred bool) {
-			starTip, starIc, starTone := m.ModelMenuFavoriteTooltip(), icons.Star, action.IconToneGhost
+			starTipFn, starIc, starTone := locales.ModelMenuFavoriteTooltip, icons.Star, action.IconToneGhost
 			if isStarred {
-				starTip, starIc, starTone = m.ModelMenuUnfavoriteTooltip(), icons.StarFilled, action.IconToneActiveAccent
+				starTipFn, starIc, starTone = locales.ModelMenuUnfavoriteTooltip, icons.StarFilled, action.IconToneActiveAccent
 			}
 			action.IconButton(action.IconSpec{
 				Key:      rowKey + "-star",
 				Icon:     starIc,
-				Label:    func() string { return starTip + " " + mod.ModelID },
-				Tooltip:  func() string { return starTip },
+				Label:    func() string { return starTipFn() + " " + mod.ModelID },
+				Tooltip:  starTipFn,
 				Size:     theme.HeightCompact,
 				IconSize: 13,
 				Tone:     starTone,
@@ -275,7 +277,7 @@ func (a *view) buildProviderModelRowActions(
 		return
 	}
 	ui.Row().Style(s.NoShrink(true), s.Gap(theme.Space2), s.Align(s.Center)).Children(func() {
-		setproviders.BuildModelTestButton(a.app, a.host.Providers, rowKey+"-test", prov.ID, mod.ModelID, isImage, testing, m)
+		setproviders.BuildModelTestButton(a.app, a.host.Providers, rowKey+"-test", prov.ID, mod.ModelID, isImage, testing)
 		menuKey := prov.ID + "/" + mod.ModelID
 		menuOpenFn := func() bool {
 			return st.WatchRowMenuKey() == menuKey
@@ -283,8 +285,8 @@ func (a *view) buildProviderModelRowActions(
 		action.IconButton(action.IconSpec{
 			Key:         rowKey + "-more",
 			Icon:        icons.MoreHorizontal,
-			Label:       func() string { return m.CommonMore() + " " + mod.ModelID },
-			Tooltip:     func() string { return m.CommonMore() },
+			Label:       func() string { return locales.CommonMore() + " " + mod.ModelID },
+			Tooltip:     locales.CommonMore,
 			Size:        theme.HeightCompact,
 			IconSize:    14,
 			Tone:        action.IconToneGhost,
@@ -303,7 +305,7 @@ func (a *view) buildProviderModelRowActions(
 	})
 }
 
-func buildCapabilityPip(ic *ui.SVG, tip string, col func() s.Color) {
+func buildCapabilityPip(ic *ui.SVG, tip func() string, col func() s.Color) {
 	ui.Box().Style(
 		s.Width(20), s.Height(20), s.Radius(4),
 		s.Background(func() s.Color { return col().Alpha(0.12) }),

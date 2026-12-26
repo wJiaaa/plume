@@ -70,7 +70,7 @@ func (a *view) providerModelsSectionSignature(providerID string) uint64 {
 	return h
 }
 
-func (a *view) buildProviderEditor(providerID string, m locales.Messages) {
+func (a *view) buildProviderEditor(providerID string) {
 	st := &a.app.Settings.SettingsModels
 	scrollSt := kit.EnsureScroll(&st.EditorScroll)
 	winSize := ui.Current().Size()
@@ -90,7 +90,7 @@ func (a *view) buildProviderEditor(providerID string, m locales.Messages) {
 				return s.Padding(theme.Space20, padX)
 			}),
 		).Children(func() {
-			a.buildProviderHeading(providerID, m)
+			a.buildProviderHeading(providerID)
 			ui.DynamicOn(func() string {
 				_ = st.WatchPageRev()
 				return st.SaveError
@@ -114,7 +114,7 @@ func (a *view) buildProviderEditor(providerID string, m locales.Messages) {
 					return prov != nil && !prov.Enabled
 				}, s.Opacity(0.62)),
 			).Children(func() {
-				a.buildProviderConnectionCard(providerID, m)
+				a.buildProviderConnectionCard(providerID)
 				ui.DynamicOn(func() uint64 {
 					_ = st.WatchPageRev()
 					_ = a.app.ModelCatalogRev()
@@ -124,14 +124,14 @@ func (a *view) buildProviderEditor(providerID string, m locales.Messages) {
 					if prov == nil {
 						return
 					}
-					setcatalog.BuildProviderModelsSection(a.app, a.host.catalogHost(), *prov, m)
+					setcatalog.BuildProviderModelsSection(a.app, a.host.catalogHost(), *prov)
 				})
 			})
 		})
 	})
 }
 
-func (a *view) buildProviderHeading(providerID string, m locales.Messages) {
+func (a *view) buildProviderHeading(providerID string) {
 	st := &a.app.Settings.SettingsModels
 	initProv := setproviders.FindDisplayProvider(a.app, providerID)
 	if initProv == nil {
@@ -205,13 +205,13 @@ func (a *view) buildProviderHeading(providerID string, m locales.Messages) {
 						s.Width(s.Fill), s.MinWidth(0), s.Padding(theme.Space2, 0),
 						s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text),
 					).
-					Label(m.ProviderRename()).Ref(&st.RenameH).AutoFocus()
+					Label(locales.ProviderRename).Ref(&st.RenameH).AutoFocus()
 			}, func() {
 				ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center)).Children(func() {
 					primitive.ClickableBox(primitive.ClickableBoxSpec{
 						Key:     "provider-name-btn-" + providerID,
-						Label:   func() string { return m.ProviderRename() },
-						Tooltip: func() string { return m.ProviderRename() },
+						Label:   locales.ProviderRename,
+						Tooltip: locales.ProviderRename,
 						Tone:    primitive.ToneGhost,
 						Radius:  primitive.RadiusSM,
 						Padding: s.Padding(2, 6, 2, 0),
@@ -240,7 +240,7 @@ func (a *view) buildProviderHeading(providerID string, m locales.Messages) {
 			})
 		})
 
-		kit.SettingsSwitch("provider-enable-"+providerID, m.ProviderEnable(), enabledSig, func(on bool) {
+		kit.SettingsSwitch("provider-enable-"+providerID, locales.ProviderEnable, enabledSig, func(on bool) {
 			setproviders.UpdateProvider(a.app, a.host.Providers, providerID, func(cfg *llm.ProviderConfig) { cfg.Enabled = on })
 		})
 
@@ -248,7 +248,7 @@ func (a *view) buildProviderHeading(providerID string, m locales.Messages) {
 			action.IconButton(action.IconSpec{
 				Key:      "provider-rename-icon-" + providerID,
 				Icon:     icons.Pencil,
-				Label:    func() string { return m.ProviderRename() },
+				Label:    locales.ProviderRename,
 				Size:     theme.HeightMD,
 				IconSize: 14,
 				Tone:     action.IconToneGhost,
@@ -263,7 +263,7 @@ func (a *view) buildProviderHeading(providerID string, m locales.Messages) {
 			action.IconButton(action.IconSpec{
 				Key:      "provider-delete-icon-" + providerID,
 				Icon:     icons.Trash2,
-				Label:    func() string { return m.ProviderDelete() },
+				Label:    locales.ProviderDelete,
 				Size:     theme.HeightMD,
 				IconSize: 14,
 				Tone:     action.IconToneDangerHover,

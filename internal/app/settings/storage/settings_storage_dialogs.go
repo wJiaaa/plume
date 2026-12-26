@@ -186,7 +186,8 @@ func (a *view) confirmBatchDeleteArchivedSessions(ids []string) {
 	}
 }
 
-func formatPurgeConfirmDetail(m locales.Messages, pc *state.StoragePurgeConfirmState) string {
+func formatPurgeConfirmDetail(locale string, pc *state.StoragePurgeConfirmState) string {
+	m := locales.In(locale)
 	detail := m.SettingsStoragePurgeRangeConfirmDetail(pc.Start, pc.End)
 	if pc.Days > 0 {
 		detail = m.SettingsStoragePurgeDaysConfirmDetail(pc.Days)
@@ -244,7 +245,7 @@ func (a *view) buildStorageAndArchiveConfirmDialogs(win *state.WindowScope) {
 			Width:        420,
 			EstHeight:    196,
 			Title:        locales.SettingsStoragePurgeConfirmTitle,
-			Detail:       func() string { return formatPurgeConfirmDetail(locales.In(c.Locale()), pc) },
+			Detail:       func() string { return formatPurgeConfirmDetail(c.Locale(), pc) },
 			CancelKey:    "storage-purge-cancel",
 			ConfirmKey:   "storage-purge-ok",
 			ConfirmLabel: locales.SettingsStoragePurgeConfirmAction,

@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/assets"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/table"
@@ -34,19 +35,27 @@ func AboutBrandLogoBitmap() *ui.Bitmap {
 	return aboutBrandLogo
 }
 
-func (a *view) buildAboutPage(m locales.Messages, locale string) {
+func aboutUpdateFreqLabel(hours int) string {
+	if hours == 0 {
+		return locales.SettingsAboutUpdateFreqManual()
+	}
+	return locales.SettingsAboutUpdateFreqHours(hours)
+}
+
+func aboutUpdateChannelLabel(ch string) string {
+	if ch == state.UpdateChannelBeta {
+		return locales.UpdaterChannelBeta()
+	}
+	return locales.UpdaterChannelStable()
+}
+
+func (a *view) buildAboutPage() {
 	curVersion := ""
 	if a.host.AppVersionString != nil {
 		curVersion = a.host.AppVersionString()
 	}
 
 	freqHours := []int{0, 1, 4, 6, 8, 12, 24}
-	freqLabels := []string{
-		m.SettingsAboutUpdateFreqManual(), m.SettingsAboutUpdateFreqHours(1),
-		m.SettingsAboutUpdateFreqHours(4), m.SettingsAboutUpdateFreqHours(6),
-		m.SettingsAboutUpdateFreqHours(8), m.SettingsAboutUpdateFreqHours(12),
-		m.SettingsAboutUpdateFreqHours(24),
-	}
 	currentFreqIdx := func() int {
 		curHours := a.app.Prefs.ResolvedUpdateCheckHours()
 		for i, h := range freqHours {
@@ -58,7 +67,6 @@ func (a *view) buildAboutPage(m locales.Messages, locale string) {
 	}
 
 	channelValues := []string{state.UpdateChannelStable, state.UpdateChannelBeta}
-	channelLabels := []string{m.UpdaterChannelStable(), m.UpdaterChannelBeta()}
 	currentChannelIdx := func() int {
 		if a.app.Prefs.ResolvedUpdateChannel() == state.UpdateChannelBeta {
 			return 1
@@ -70,10 +78,10 @@ func (a *view) buildAboutPage(m locales.Messages, locale string) {
 	kit.SettingsPageHeader(table.PageHeaderSpec{
 		Key:      "about-header",
 		Icon:     icons.Info,
-		Title:    func() string { return m.SettingsNavAbout() },
-		Subtitle: func() string { return m.SettingsAboutSubtitle() },
+		Title:    locales.SettingsNavAbout,
+		Subtitle: locales.SettingsAboutSubtitle,
 	})
-	kit.SettingsSectionBlock("Plume", func() {
+	table.SectionBlock(func() string { return "Plume" }, nil, func() {
 		ui.Row().Key("about-brand-row").Style(s.Width(s.Fill), s.Padding(14, 16), s.Gap(12), s.Align(s.Center)).Children(func() {
 			if logo := AboutBrandLogoBitmap(); logo != nil {
 				ui.Image(logo).Fit(ui.Contain).Key("about-brand-logo").Style(
@@ -91,39 +99,38 @@ func (a *view) buildAboutPage(m locales.Messages, locale string) {
 				primitive.Text(primitive.TextSpec{
 					Size:  primitive.SizeCaption,
 					Tone:  primitive.TextFaint,
-					Value: func() string { return m.SettingsAboutBrandTagline() },
+					Value: locales.SettingsAboutBrandTagline,
 				})
 			})
 		})
 
-		a.buildAboutUpdateRows(m, curVersion, locale)
+		a.buildAboutUpdateRows(curVersion)
 
-		kit.SettingsRowIcon(icons.GitBranch, m.UpdaterChannelTitle(), m.UpdaterChannelDetail(), func() {
+		table.SettingRow(icons.GitBranch, locales.UpdaterChannelTitle, locales.UpdaterChannelDetail, func() {
 			form.SelectMenu(form.SelectMenuSpec{
 				Select: form.SelectSpec{
-					Key:   "set-update-channel",
-					Label: m.UpdaterChannelTitle(),
+					Key: "set-update-channel",
 					Value: func() string {
-						return channelLabels[currentChannelIdx()]
+						return aboutUpdateChannelLabel(channelValues[currentChannelIdx()])
 					},
 					Width: 148,
 				},
 				Options: func() []form.SelectOption {
 					idx := ui.Untrack(currentChannelIdx)
-					opts := make([]form.SelectOption, 0, len(channelLabels))
-					for i, lbl := range channelLabels {
-						ch := channelValues[i]
+					opts := make([]form.SelectOption, 0, len(channelValues))
+					for i, ch := range channelValues {
+						channel := ch
 						opts = append(opts, form.SelectOption{
-							Key:      "ch-" + ch,
-							Title:    lbl,
+							Key:      "ch-" + channel,
+							Title:    aboutUpdateChannelLabel(channel),
 							Selected: i == idx,
 							OnClick: func() {
 								if a.host.SetUpdateChannel != nil {
-									a.host.SetUpdateChannel(ch)
+									a.host.SetUpdateChannel(channel)
 									return
 								}
-								a.app.Prefs.SetUpdateChannel(ch)
-								a.app.HostRuntime.Upd.Channel = ch
+								a.app.Prefs.SetUpdateChannel(channel)
+								a.app.HostRuntime.Upd.Channel = channel
 								a.app.SavePreferences()
 								a.app.BumpUpd()
 							},
@@ -131,26 +138,25 @@ func (a *view) buildAboutPage(m locales.Messages, locale string) {
 					}
 					return opts
 				},
-			})
+			}).Label(locales.UpdaterChannelTitle)
 		})
 
-		kit.SettingsRowIcon(icons.Clock, m.SettingsAboutUpdateFreqTitle(), m.SettingsAboutUpdateFreqDetail(), func() {
+		table.SettingRow(icons.Clock, locales.SettingsAboutUpdateFreqTitle, locales.SettingsAboutUpdateFreqDetail, func() {
 			form.SelectMenu(form.SelectMenuSpec{
 				Select: form.SelectSpec{
-					Key:   "set-update-freq",
-					Label: m.SettingsAboutUpdateFreqTitle(),
+					Key: "set-update-freq",
 					Value: func() string {
-						return freqLabels[currentFreqIdx()]
+						return aboutUpdateFreqLabel(freqHours[currentFreqIdx()])
 					},
 					Width: 148,
 				},
 				Options: func() []form.SelectOption {
 					idx := ui.Untrack(currentFreqIdx)
-					opts := make([]form.SelectOption, 0, len(freqLabels))
-					for i, lbl := range freqLabels {
-						hours := freqHours[i]
+					opts := make([]form.SelectOption, 0, len(freqHours))
+					for i, h := range freqHours {
+						hours := h
 						opts = append(opts, form.SelectOption{
-							Title:    lbl,
+							Title:    aboutUpdateFreqLabel(hours),
 							Selected: i == idx,
 							OnClick: func() {
 								a.app.Prefs.SetUpdateCheckHours(state.IntPtr(hours))
@@ -160,21 +166,37 @@ func (a *view) buildAboutPage(m locales.Messages, locale string) {
 					}
 					return opts
 				},
+			}).Label(locales.SettingsAboutUpdateFreqTitle)
+		})
+
+		table.SettingRow(icons.ExternalLink, locales.SettingsAboutReleasesTitle, locales.SettingsAboutReleasesDetail, func() {
+			action.Button(action.ButtonSpec{
+				Key:   "open-releases",
+				Label: locales.SettingsAboutReleasesButton,
+				Tone:  action.ToneOutline,
+				Size:  action.SizeMD,
+				OnClick: func() {
+					if err := mygo.Shell.OpenExternal("https://github.com/wJiaaa/plume/releases"); err != nil {
+						a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+					}
+				},
 			})
 		})
 
-		kit.SettingsRowIcon(icons.ExternalLink, m.SettingsAboutReleasesTitle(), m.SettingsAboutReleasesDetail(), func() {
-			kit.SettingsButton("open-releases", m.SettingsAboutReleasesButton(), func() {
-				if err := mygo.Shell.OpenExternal("https://github.com/wJiaaa/plume/releases"); err != nil {
-					a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-				}
+		var dataDirFn func() string
+		if a.app.DataDir != "" {
+			dataDirFn = func() string { return a.app.DataDir }
+		}
+		table.SettingRow(icons.FolderOpen, locales.SettingsAboutDataDirTitle, dataDirFn, func() {
+			action.Button(action.ButtonSpec{
+				Key:     "show-data-dir",
+				Label:   locales.SettingsRevealInFinder,
+				Tone:    action.ToneOutline,
+				Size:    action.SizeMD,
+				OnClick: func() { mygo.Shell.ShowItemInFolder(a.app.DataDir) },
 			})
-		})
-
-		kit.SettingsRowIcon(icons.FolderOpen, m.SettingsAboutDataDirTitle(), a.app.DataDir, func() {
-			kit.SettingsButton("show-data-dir", m.SettingsRevealInFinder(), func() { mygo.Shell.ShowItemInFolder(a.app.DataDir) })
 		})
 	})
 
-	a.buildCurrentVersionNotesSection(m, curVersion, locale)
+	a.buildCurrentVersionNotesSection(curVersion)
 }

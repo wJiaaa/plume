@@ -175,11 +175,11 @@ func TestPurgeOlderThanCancelsRunningSessionsBeforeDBDeleteAndPreviewsCounts(t *
 	if unreadyReq.Loading || unreadyReq.PreviewReady {
 		t.Fatalf("DispatchFn 为空时应保持未加载且未就绪: %+v", *unreadyReq)
 	}
-	if detail := formatPurgeConfirmDetail(enMsg, unreadyReq); strings.Contains(detail, enMsg.SettingsStoragePurgePreviewEmpty()) {
+	if detail := formatPurgeConfirmDetail("en", unreadyReq); strings.Contains(detail, enMsg.SettingsStoragePurgePreviewEmpty()) {
 		t.Fatalf("未就绪预览不得误展示零命中文案: %s", detail)
 	}
 	readyEmptyReq := &state.StoragePurgeConfirmState{Days: 7, CutoffMs: futureCutoff, PreviewReady: true}
-	if detail := formatPurgeConfirmDetail(enMsg, readyEmptyReq); !strings.Contains(detail, enMsg.SettingsStoragePurgePreviewEmpty()) {
+	if detail := formatPurgeConfirmDetail("en", readyEmptyReq); !strings.Contains(detail, enMsg.SettingsStoragePurgePreviewEmpty()) {
 		t.Fatalf("已就绪且零命中时应展示零命中文案: %s", detail)
 	}
 }

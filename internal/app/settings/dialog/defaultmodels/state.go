@@ -1,4 +1,4 @@
-// state.go 实现「设置 › 默认模型」页宿主响应式读取辅助与窗口语言读取器。
+// state.go 实现「设置 › 默认模型」页宿主响应式读取辅助。
 package defaultmodels
 
 import (
@@ -7,19 +7,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit/modelpicker"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
-
-func reactiveMessages(fallback locales.Messages) func() locales.Messages {
-	c := ui.Current()
-	return func() locales.Messages {
-		if loc := c.Locale(); loc != "" {
-			return locales.In(loc)
-		}
-		return fallback
-	}
-}
 
 func readTrimmed(fn func() string) string {
 	if fn == nil {

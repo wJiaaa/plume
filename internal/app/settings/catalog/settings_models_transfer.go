@@ -22,16 +22,16 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildProviderImportDialog(m locales.Messages) {
+func (a *view) buildProviderImportDialog() {
 	ui.DynamicOn(a.app.Settings.SettingsModels.WatchImportModal, func(d *state.ProviderImportModalState) {
 		if d == nil {
 			return
 		}
-		a.buildProviderImportDialogBody(d, m)
+		a.buildProviderImportDialogBody(d)
 	})
 }
 
-func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, m locales.Messages) {
+func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState) {
 	closeModal := func() {
 		a.app.Settings.SettingsModels.SetImportModal(nil)
 	}
@@ -58,14 +58,14 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, 
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		DialogKey: "provider-import-dialog",
-		Label:     func() string { return m.ProviderTransferImportTitle() },
+		Label:     locales.ProviderTransferImportTitle,
 		Width:     560,
 		EstHeight: 460,
 		OnClose:   closeModal,
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space12)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-					ui.Text(m.ProviderTransferImportTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
+					ui.Text(locales.ProviderTransferImportTitle).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 					display.Badge(display.BadgeSpec{
 						Text:     func() string { return fmt.Sprintf("%d", len(d.Preview.Entries)) },
 						Tone:     display.BadgeNeutral,
@@ -78,14 +78,14 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, 
 					_, _, _, allSelected := computePlan()
 					return allSelected
 				}, func(allSelected bool) {
-					selectLabel, selectIcon := m.SettingsArchivedSelectAll(), icons.Square
+					selectLabel, selectIcon := locales.SettingsArchivedSelectAll, icons.Square
 					if allSelected {
-						selectLabel, selectIcon = m.SettingsArchivedDeselectAll(), icons.CheckSquare
+						selectLabel, selectIcon = locales.SettingsArchivedDeselectAll, icons.CheckSquare
 					}
 					ui.Row().Style(s.Width(s.Fill)).Children(func() {
 						action.Button(action.ButtonSpec{
 							Key:   "pimp-select-all",
-							Label: func() string { return selectLabel },
+							Label: selectLabel,
 							Icon:  selectIcon,
 							Tone:  action.ToneGhost,
 							Size:  action.SizeSM,
@@ -113,12 +113,12 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, 
 				}, func() {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 						for _, entry := range d.Preview.Entries {
-							buildProviderImportRow(entry, d, selRev, bump, m)
+							buildProviderImportRow(entry, d, selRev, bump)
 						}
 					})
 				})
 				if d.Preview.Dropped > 0 {
-					ui.Text(m.ProviderTransferDropped(d.Preview.Dropped)).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
+					ui.Text(func() string { return locales.ProviderTransferDropped(d.Preview.Dropped) }).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 				}
 
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
@@ -126,12 +126,12 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, 
 					ui.Text(func() string {
 						_ = selRev.Get()
 						_, adds, replaces, _ := computePlan()
-						return m.ProviderTransferImportPlan(adds, replaces)
+						return locales.ProviderTransferImportPlan(adds, replaces)
 					}).Style(
 						s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
 						s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 					)
-					overlay.DialogActionButton("pimp-cancel", m.CommonCancel, overlay.DialogToneSecondary, false, closeModal)
+					overlay.DialogActionButton("pimp-cancel", locales.CommonCancel, overlay.DialogToneSecondary, false, closeModal)
 					ui.DynamicOn(func() int {
 						_ = selRev.Get()
 						chosen, _, _, _ := computePlan()
@@ -139,7 +139,7 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, 
 					}, func(chosenCount int) {
 						overlay.DialogActionButton(
 							"pimp-ok",
-							func() string { return m.ProviderTransferImportSelected(chosenCount) },
+							func() string { return locales.ProviderTransferImportSelected(chosenCount) },
 							overlay.DialogTonePrimary,
 							chosenCount == 0,
 							func() {
@@ -154,7 +154,7 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, 
 	})
 }
 
-func buildProviderImportRow(entry transfer.ProviderImportEntry, d *state.ProviderImportModalState, selRev *ui.Signal[uint64], onToggle func(), m locales.Messages) {
+func buildProviderImportRow(entry transfer.ProviderImportEntry, d *state.ProviderImportModalState, selRev *ui.Signal[uint64], onToggle func()) {
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	id := entry.Provider.ID
@@ -202,12 +202,12 @@ func buildProviderImportRow(entry transfer.ProviderImportEntry, d *state.Provide
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 					ui.Text(entry.Provider.Name).Style(s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text), s.SingleLine(true), s.MinWidth(0))
-					badgeTxt, badgeTone := m.ProviderTransferBadgeAdd(), display.BadgeNeutral
+					badgeTxt, badgeTone := locales.ProviderTransferBadgeAdd, display.BadgeNeutral
 					if entry.Action == "replace" {
-						badgeTxt, badgeTone = m.ProviderTransferBadgeReplace(), display.BadgeInfo
+						badgeTxt, badgeTone = locales.ProviderTransferBadgeReplace, display.BadgeInfo
 					}
 					display.Badge(display.BadgeSpec{
-						Text:     func() string { return badgeTxt },
+						Text:     badgeTxt,
 						Tone:     badgeTone,
 						FontSize: theme.FontMicro,
 					})
@@ -216,7 +216,7 @@ func buildProviderImportRow(entry transfer.ProviderImportEntry, d *state.Provide
 				if entry.KeepsLocalKey && entry.HostChanged {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space4), s.Align(s.Center)).Children(func() {
 						ui.Icon(icons.TriangleAlert).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Warning), s.NoShrink(true))
-						ui.Text(m.ProviderTransferKeyKeptHostChanged()).Style(
+						ui.Text(locales.ProviderTransferKeyKeptHostChanged).Style(
 							s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Warning), s.MaxLines(2), s.Grow(1), s.MinWidth(0),
 						)
 					})
@@ -225,22 +225,22 @@ func buildProviderImportRow(entry transfer.ProviderImportEntry, d *state.Provide
 			ui.Box().Style(s.Padding(theme.Space2, theme.Space6), s.NoShrink(true), theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 				return s.Of(s.Radius(cur.RXS), s.Background(cur.Shell))
 			})).Children(func() {
-				ui.Text(m.ProviderTransferModelCount(entry.ModelCount)).Style(
+				ui.Text(func() string { return locales.ProviderTransferModelCount(entry.ModelCount) }).Style(
 					s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true),
 				)
 			})
 			// 三种状态，因为「文件里没有 key」有两种意思：沿用本机的，或导入后要自己填。
-			keyTip := m.ProviderTransferKeyMissing()
+			keyTip := locales.ProviderTransferKeyMissing
 			keyColFn := func(cur theme.Palette) s.Color { return cur.Danger }
 			switch {
 			case entry.HasAPIKey:
-				keyTip = m.ProviderTransferKeyIncluded()
+				keyTip = locales.ProviderTransferKeyIncluded
 				keyColFn = func(cur theme.Palette) s.Color { return cur.Ok }
 			case entry.KeepsLocalKey:
-				keyTip = m.ProviderTransferKeyKept()
+				keyTip = locales.ProviderTransferKeyKept
 				keyColFn = func(cur theme.Palette) s.Color { return cur.InkFaint }
 				if entry.HostChanged {
-					keyTip = m.ProviderTransferKeyKeptHostChanged()
+					keyTip = locales.ProviderTransferKeyKeptHostChanged
 					keyColFn = func(cur theme.Palette) s.Color { return cur.Warning }
 				}
 			}

@@ -41,7 +41,7 @@ func TestImageModelRowReservesUnpaintedContextColumn(t *testing.T) {
 			theme.Bind(theme.StaticReader(p))
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Card)).Children(func() {
 				for _, model := range []llm.ProviderModel{chat, image} {
-					setcatalog.BuildProviderModelRow(a, &setcatalog.Host{}, provider, model, false, false, locales.In(ui.Current().Locale()))
+					setcatalog.BuildProviderModelRow(a, &setcatalog.Host{}, provider, model, false, false)
 				}
 			})
 		}, 640, 120)
@@ -110,12 +110,12 @@ func TestCatalogDialogsAndSectionSignalsClean(t *testing.T) {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
 			ui.Dynamic(func() {
 				_ = a.Settings.SettingsModels.WatchPageRev()
-				setcatalog.BuildProviderModelsSection(a, &setcatalog.Host{}, a.Providers[0], m)
+				setcatalog.BuildProviderModelsSection(a, &setcatalog.Host{}, a.Providers[0])
 			})
-			setcatalog.BuildModelCatalogFill(a, &setcatalog.Host{}, d, func() string { return d.ModelID }, func() { filled = true }, m)
+			setcatalog.BuildModelCatalogFill(a, &setcatalog.Host{}, d, func() string { return d.ModelID }, func() { filled = true })
 		})
-		setcatalog.BuildFetchModelsDialog(a, &setcatalog.Host{}, m)
-		setcatalog.BuildProviderImportDialog(a, &setcatalog.Host{}, m)
+		setcatalog.BuildFetchModelsDialog(a, &setcatalog.Host{})
+		setcatalog.BuildProviderImportDialog(a, &setcatalog.Host{})
 	}, 960, 900)
 	tester.Frame()
 

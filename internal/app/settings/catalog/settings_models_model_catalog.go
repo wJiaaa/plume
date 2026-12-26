@@ -27,7 +27,6 @@ func (a *view) buildModelCatalogFill(
 	d *state.ModelEditorModalState,
 	trimmedID func() string,
 	onFilled func(),
-	m locales.Messages,
 ) {
 	querySig := ui.NewSignal(d.CatalogQuery)
 	scrollSt := kit.EnsureScroll(&d.CatalogScroll)
@@ -49,16 +48,16 @@ func (a *view) buildModelCatalogFill(
 			return s.Of(s.Radius(cur.RBtn), s.BorderColor(cur.Line))
 		}),
 	).Children(func() {
-		ui.Text(m.CatalogFill()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
-		ui.Text(m.CatalogFillDetail()).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(inkFaint))
+		ui.Text(locales.CatalogFill).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
+		ui.Text(locales.CatalogFillDetail).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(inkFaint))
 		form.TextField(form.TextFieldSpec{
 			BoxKey:      "medit-catalog-box",
 			InputKey:    "medit-catalog-in",
 			ClearKey:    "medit-catalog-clear",
 			Value:       querySig,
-			Label:       func() string { return m.CatalogSearch() },
-			Placeholder: func() string { return m.CatalogSearchPlaceholder() },
-			ClearLabel:  func() string { return m.ModelMenuClearSearch() },
+			Label:       locales.CatalogSearch,
+			Placeholder: locales.CatalogSearchPlaceholder,
+			ClearLabel:  locales.ModelMenuClearSearch,
 			PrefixIcon:  icons.Search,
 			Clearable:   true,
 			Height:      theme.HeightForm,
@@ -84,19 +83,21 @@ func (a *view) buildModelCatalogFill(
 			}
 			// 没搜索时，按模型 ID 和 Base URL 自动找到的那条作为建议，一下就能填。
 			if entry, ok := catalog.CatalogModelFor(d.BaseURL, tid); ok {
-				buildCatalogResultRow(d, querySig, entry, m.CatalogSuggested(), onFilled, m)
+				buildCatalogResultRow(d, querySig, entry, locales.CatalogSuggested, onFilled)
 			}
 		})
 		ui.Show(missingResults, func() {
-			ui.Text(m.CatalogMissing()).Style(s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted), s.Padding(theme.Space4, 0))
+			ui.Text(locales.CatalogMissing).Style(s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted), s.Padding(theme.Space4, 0))
 		})
 		ui.Show(hasSearchResults, func() {
 			layout.NativeScroll("medit-catalog-scroll", scrollSt, layout.NativeScrollOptions{
 				MaxHeight:   192,
-				Label:       m.CatalogResults(),
 				GuardNested: true,
 				TopInset:    4,
 				BottomInset: func() float32 { return 4 },
+				OnScrollElement: func(sc ui.Element) {
+					sc.Label(locales.CatalogResults)
+				},
 			}, func() {
 				ui.DynamicOn(func() string {
 					return strings.TrimSpace(querySig.Get())
@@ -104,7 +105,7 @@ func (a *view) buildModelCatalogFill(
 					results := catalog.SearchCatalog(q, catalogSearchLimit)
 					ui.Column().Style(s.Width(s.Fill)).Children(func() {
 						for _, entry := range results {
-							buildCatalogResultRow(d, querySig, entry, "", onFilled, m)
+							buildCatalogResultRow(d, querySig, entry, nil, onFilled)
 						}
 					})
 				})
@@ -117,20 +118,28 @@ func buildCatalogResultRow(
 	d *state.ModelEditorModalState,
 	querySig *ui.Signal[string],
 	entry catalog.CatalogEntry,
-	prefix string,
+	prefixFn func() string,
 	onFilled func(),
-	m locales.Messages,
 ) {
 	r := theme.Reader()
-	price := m.CatalogNoPrice()
-	if entry.Model.InputPrice != nil && entry.Model.OutputPrice != nil {
-		price = m.CatalogPrice(strconv.FormatFloat(*entry.Model.InputPrice, 'f', -1, 64), strconv.FormatFloat(*entry.Model.OutputPrice, 'f', -1, 64))
-	}
-	detail := entry.ProviderID + " · " + kit.FormatWindow(entry.Model.ContextWindow) + " · " + price
+	winStr := kit.FormatWindow(entry.Model.ContextWindow)
 	model := entry.Model
+	titleFn := func() string {
+		if prefixFn != nil {
+			return prefixFn() + model.ID
+		}
+		return model.ID
+	}
+	detailFn := func() string {
+		price := locales.CatalogNoPrice()
+		if model.InputPrice != nil && model.OutputPrice != nil {
+			price = locales.CatalogPrice(strconv.FormatFloat(*model.InputPrice, 'f', -1, 64), strconv.FormatFloat(*model.OutputPrice, 'f', -1, 64))
+		}
+		return entry.ProviderID + " · " + winStr + " · " + price
+	}
 	action.RowSurface(primitive.ClickableBoxSpec{
 		Key:     "medit-catalog-row-" + entry.ProviderID + "/" + entry.Model.ID,
-		Label:   func() string { return prefix + entry.Model.ID + " " + detail },
+		Label:   func() string { return titleFn() + " " + detailFn() },
 		Tone:    primitive.ToneBare,
 		Radius:  primitive.RadiusBtn,
 		Padding: s.Padding(theme.Space8),
@@ -161,8 +170,8 @@ func buildCatalogResultRow(
 		},
 		Children: func(_ primitive.InteractiveState) {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
-				ui.Text(prefix+entry.Model.ID).Style(s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text), s.MinWidth(0))
-				ui.Text(detail).Style(s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted), s.MinWidth(0))
+				ui.Text(titleFn).Style(s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text), s.MinWidth(0))
+				ui.Text(detailFn).Style(s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted), s.MinWidth(0))
 			})
 		},
 	})

@@ -18,7 +18,7 @@ type ProjectChoice struct {
 // BuiltinItem 表示只读「内置」区块中的单条命令。
 type BuiltinItem struct {
 	Name         string
-	Description  string
+	Description  func() string
 	ArgumentHint string
 }
 

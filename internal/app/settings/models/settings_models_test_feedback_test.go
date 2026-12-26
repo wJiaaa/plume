@@ -138,7 +138,7 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildModelsPage(a, host, m)
+		BuildModelsPage(a, host)
 		BuildSettingsModelsOverlays(a, host)
 	}, 1024, 860)
 	tester.Frame()
@@ -281,7 +281,7 @@ func TestRegularProviderFailureFeedbackBannerToastAndModelTestCancel(t *testing.
 	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildModelsPage(a, host, m)
+		BuildModelsPage(a, host)
 		BuildSettingsModelsOverlays(a, host)
 	}, 1024, 860)
 	tester.Frame()
@@ -398,7 +398,7 @@ func TestManagedProviderBrandDoesNotVoteByModels(t *testing.T) {
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(12), s.Background(p.Shell)).Children(func() {
-			BuildModelsPage(a, host, m)
+			BuildModelsPage(a, host)
 		})
 	}, 1024, 680)
 	tester.Frame()

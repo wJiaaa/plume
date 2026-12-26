@@ -9,7 +9,6 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers"
-	"plume/internal/infra/locales"
 )
 
 // Host 定义供应商管理包所需的最小跨大域回调契约，并持有本域运行态连接探测句柄。
@@ -57,25 +56,25 @@ func ApplyFetchedModels(a *state.App, h *Host, providerID string, addIDs, remove
 }
 
 // BuildProviderTestButton 渲染供应商连通性测试按钮，并透传 Host 以便托管供应商状态重建后通知独立窗刷新。
-func BuildProviderTestButton(a *state.App, h *Host, providerID string, testing, hasRes bool, res llm.ProviderTestResult, m locales.Messages, beforeTest func()) {
-	newView(a, h).buildProviderTestButton(providerID, testing, hasRes, res, m, beforeTest)
+func BuildProviderTestButton(a *state.App, h *Host, providerID string, testing, hasRes bool, res llm.ProviderTestResult, beforeTest func()) {
+	newView(a, h).buildProviderTestButton(providerID, testing, hasRes, res, beforeTest)
 }
 
-func BuildProviderTestFeedback(a *state.App, providerID string, testing, hasRes bool, res llm.ProviderTestResult, m locales.Messages) {
-	newView(a, nil).buildProviderTestFeedback(providerID, testing, hasRes, res, m)
+func BuildProviderTestFeedback(a *state.App, providerID string, testing, hasRes bool, res llm.ProviderTestResult) {
+	newView(a, nil).buildProviderTestFeedback(providerID, testing, hasRes, res)
 }
 
-func BuildFetchModelsButton(a *state.App, key string, fetching, disabled bool, m locales.Messages, onClick func()) {
-	newView(a, nil).buildFetchModelsButton(key, fetching, disabled, m, onClick)
+func BuildFetchModelsButton(a *state.App, key string, fetching, disabled bool, onClick func()) {
+	newView(a, nil).buildFetchModelsButton(key, fetching, disabled, onClick)
 }
 
 // BuildModelTestButton 渲染单模型测速按钮，并透传 Host 以便令牌失效重建模型后通知独立窗刷新。
-func BuildModelTestButton(a *state.App, h *Host, key, providerID, modelID string, isImage, testing bool, m locales.Messages) {
-	newView(a, h).buildModelTestButton(key, providerID, modelID, isImage, testing, m)
+func BuildModelTestButton(a *state.App, h *Host, key, providerID, modelID string, isImage, testing bool) {
+	newView(a, h).buildModelTestButton(key, providerID, modelID, isImage, testing)
 }
 
-func BuildReadOnlyProviderConnectionCard(a *state.App, h *Host, prov llm.ProviderConfig, testing, hasTestRes bool, testRes llm.ProviderTestResult, m locales.Messages) {
-	newView(a, h).buildReadOnlyProviderConnectionCard(prov, testing, hasTestRes, testRes, m)
+func BuildReadOnlyProviderConnectionCard(a *state.App, h *Host, prov llm.ProviderConfig, testing, hasTestRes bool, testRes llm.ProviderTestResult) {
+	newView(a, h).buildReadOnlyProviderConnectionCard(prov, testing, hasTestRes, testRes)
 }
 
 // CancelProviderTest 在主线程取消指定供应商或单模型的进行中连接探测，并清理测试态标记。

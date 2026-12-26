@@ -9,9 +9,9 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/markdownstyle"
 	"plume/internal/ui/tokens/theme"
 )
@@ -517,15 +517,20 @@ func (a *view) buildAboutNotesMarkdown(key, body string) {
 	})
 }
 
-func (a *view) buildCurrentVersionNotesSection(m locales.Messages, curVersion, locale string) {
-	notes := CurrentVersionAboutNotes(curVersion, locale)
-	if notes == "" {
-		return
-	}
-	sectionTitle := m.SettingsAboutCurrentNotesSection(strings.TrimPrefix(strings.TrimSpace(curVersion), "v"))
-	kit.SettingsSectionBlock(sectionTitle, func() {
-		ui.Column().Key("about-current-release-notes").Style(s.Width(s.Fill), s.Padding(12, 16), s.Gap(6)).Children(func() {
-			a.buildAboutNotesMarkdown("about-current-release-notes-md", notes)
+func (a *view) buildCurrentVersionNotesSection(curVersion string) {
+	cleanVer := strings.TrimPrefix(strings.TrimSpace(curVersion), "v")
+	c := ui.Current()
+	table.SectionBlock(func() string {
+		return locales.SettingsAboutCurrentNotesSection(cleanVer)
+	}, nil, func() {
+		ui.DynamicOn(c.Locale, func(loc string) {
+			notes := CurrentVersionAboutNotes(curVersion, loc)
+			if notes == "" {
+				return
+			}
+			ui.Column().Key("about-current-release-notes").Style(s.Width(s.Fill), s.Padding(12, 16), s.Gap(6)).Children(func() {
+				a.buildAboutNotesMarkdown("about-current-release-notes-md", notes)
+			})
 		})
 	})
 }

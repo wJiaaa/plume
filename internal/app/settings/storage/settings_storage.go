@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
@@ -229,15 +230,15 @@ type storageStatsKey struct {
 	messageCount  int
 }
 
-func (a *view) buildStoragePage(m locales.Messages) {
+func (a *view) buildStoragePage() {
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	kit.SettingsPageHeader(table.PageHeaderSpec{
 		Key:      "storage-header",
 		Icon:     icons.HardDrive,
-		Title:    func() string { return m.SettingsNavStorage() },
-		Subtitle: func() string { return m.SettingsStorageSubtitle() },
+		Title:    locales.SettingsNavStorage,
+		Subtitle: locales.SettingsStorageSubtitle,
 	})
 
 	ui.DynamicOn(func() storageStatsKey {
@@ -252,24 +253,48 @@ func (a *view) buildStoragePage(m locales.Messages) {
 			messageCount:  st.MessageCount,
 		}
 	}, func(sk storageStatsKey) {
-		summary := m.SettingsStorageLoading()
-		if sk.loaded {
-			summary = m.SettingsStorageSummary(formatBytes(sk.sizeBytes), sk.sessionCount, sk.archivedCount, sk.messageCount)
+		summaryFn := func() string {
+			if sk.loaded {
+				return locales.SettingsStorageSummary(formatBytes(sk.sizeBytes), sk.sessionCount, sk.archivedCount, sk.messageCount)
+			}
+			return locales.SettingsStorageLoading()
 		}
-		kit.SettingsSectionBlock(m.SettingsStorageRecordsGroup(), func() {
-			kit.SettingsRowIcon(icons.Database, m.SettingsStorageDatabaseTitle(), sk.path, func() {
+		var pathFn func() string
+		if sk.path != "" {
+			pathFn = func() string { return sk.path }
+		}
+		table.SectionBlock(locales.SettingsStorageRecordsGroup, nil, func() {
+			table.SettingRow(icons.Database, locales.SettingsStorageDatabaseTitle, pathFn, func() {
 				ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
-					kit.SettingsButton("storage-refresh", m.SettingsStorageRefresh(), a.refreshStorageInfo)
+					action.Button(action.ButtonSpec{
+						Key:     "storage-refresh",
+						Label:   locales.SettingsStorageRefresh,
+						Tone:    action.ToneOutline,
+						Size:    action.SizeMD,
+						OnClick: a.refreshStorageInfo,
+					})
 					if sk.path != "" {
-						kit.SettingsButton("storage-reveal", m.SettingsRevealInFinder(), func() { mygo.Shell.ShowItemInFolder(sk.path) })
+						action.Button(action.ButtonSpec{
+							Key:     "storage-reveal",
+							Label:   locales.SettingsRevealInFinder,
+							Tone:    action.ToneOutline,
+							Size:    action.SizeMD,
+							OnClick: func() { mygo.Shell.ShowItemInFolder(sk.path) },
+						})
 					}
 				})
 			})
-			kit.SettingsRowIcon(icons.HardDrive, m.SettingsStorageUsageTitle(), summary, func() {
-				kit.SettingsButton("storage-export-all", m.SettingsStorageExportAll(), func() {
-					if a.host.ExportAllSQLite != nil {
-						a.host.ExportAllSQLite()
-					}
+			table.SettingRow(icons.HardDrive, locales.SettingsStorageUsageTitle, summaryFn, func() {
+				action.Button(action.ButtonSpec{
+					Key:   "storage-export-all",
+					Label: locales.SettingsStorageExportAll,
+					Tone:  action.ToneOutline,
+					Size:  action.SizeMD,
+					OnClick: func() {
+						if a.host.ExportAllSQLite != nil {
+							a.host.ExportAllSQLite()
+						}
+					},
 				})
 			})
 		})
@@ -326,30 +351,54 @@ func (a *view) buildStoragePage(m locales.Messages) {
 		}
 	})
 
-	kit.SettingsSectionBlock(m.SettingsStoragePurgeGroup(), func() {
-		kit.SettingsRowIcon(icons.Trash2, m.SettingsStoragePurgeTitle(), m.SettingsStoragePurgeDetail(), func() {
+	table.SectionBlock(locales.SettingsStoragePurgeGroup, nil, func() {
+		table.SettingRow(icons.Trash2, locales.SettingsStoragePurgeTitle, locales.SettingsStoragePurgeDetail, func() {
 			ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
-				kit.SettingsDangerButton("purge-90d", m.SettingsStoragePurgeButton(90), func() { a.requestPurgeSessionsOlderThan(90) })
-				kit.SettingsDangerButton("purge-30d", m.SettingsStoragePurgeButton(30), func() { a.requestPurgeSessionsOlderThan(30) })
-				kit.SettingsDangerButton("purge-7d", m.SettingsStoragePurgeButton(7), func() { a.requestPurgeSessionsOlderThan(7) })
+				action.Button(action.ButtonSpec{
+					Key:     "purge-90d",
+					Label:   func() string { return locales.SettingsStoragePurgeButton(90) },
+					Tone:    action.ToneDangerOutline,
+					Size:    action.SizeMD,
+					OnClick: func() { a.requestPurgeSessionsOlderThan(90) },
+				})
+				action.Button(action.ButtonSpec{
+					Key:     "purge-30d",
+					Label:   func() string { return locales.SettingsStoragePurgeButton(30) },
+					Tone:    action.ToneDangerOutline,
+					Size:    action.SizeMD,
+					OnClick: func() { a.requestPurgeSessionsOlderThan(30) },
+				})
+				action.Button(action.ButtonSpec{
+					Key:     "purge-7d",
+					Label:   func() string { return locales.SettingsStoragePurgeButton(7) },
+					Tone:    action.ToneDangerOutline,
+					Size:    action.SizeMD,
+					OnClick: func() { a.requestPurgeSessionsOlderThan(7) },
+				})
 			})
 		})
 		ui.Column().Style(s.Width(s.Fill), s.Padding(14, theme.Space16), s.Gap(theme.Space12)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.GapX(theme.Space16), s.GapY(theme.Space10), s.Align(s.Center)).Children(func() {
 				ui.Column().Style(s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Gap(3)).Children(func() {
-					ui.Text(m.SettingsStorageCustomRangeTitle()).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
-					ui.Text(m.SettingsStorageCustomRangeDetail()).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint)).Selectable()
+					ui.Text(locales.SettingsStorageCustomRangeTitle).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
+					ui.Text(locales.SettingsStorageCustomRangeDetail).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint)).Selectable()
 				})
 				ui.Box().Style(s.NoShrink(true), s.MaxWidth(s.Percent(100))).Children(func() {
-					kit.SettingsDangerButton("purge-range", m.SettingsStorageCustomRangeButton(), a.requestPurgeSessionsInDateRange)
+					action.Button(action.ButtonSpec{
+						Key:     "purge-range",
+						Label:   locales.SettingsStorageCustomRangeButton,
+						Tone:    action.ToneDangerOutline,
+						Size:    action.SizeMD,
+						OnClick: a.requestPurgeSessionsInDateRange,
+					})
 				})
 			})
 			form.DateRangePicker(form.DateRangeSpec{
 				Key:        "storage-date-range",
 				Start:      startSig,
 				End:        endSig,
-				StartLabel: m.SettingsStorageDateStart(),
-				EndLabel:   m.SettingsStorageDateEnd(),
+				StartLabel: locales.SettingsStorageDateStart(),
+				EndLabel:   locales.SettingsStorageDateEnd(),
 				ErrorText: func() string {
 					_ = a.app.Settings.WatchStorageRev()
 					return a.app.Settings.StorageDateErr
@@ -360,9 +409,9 @@ func (a *view) buildStoragePage(m locales.Messages) {
 					a.app.Settings.BumpStorageRev()
 				},
 				Presets: []form.DateRangePreset{
-					{Key: "7d", Label: m.SettingsStorageDatePreset(7), Days: 7},
-					{Key: "30d", Label: m.SettingsStorageDatePreset(30), Days: 30},
-					{Key: "90d", Label: m.SettingsStorageDatePreset(90), Days: 90},
+					{Key: "7d", Label: locales.SettingsStorageDatePreset(7), Days: 7},
+					{Key: "30d", Label: locales.SettingsStorageDatePreset(30), Days: 30},
+					{Key: "90d", Label: locales.SettingsStorageDatePreset(90), Days: 90},
 				},
 			})
 		})

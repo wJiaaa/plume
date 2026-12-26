@@ -31,12 +31,11 @@ type engineEntrySnap struct {
 func findPluginEngine(
 	st *State,
 	host Host,
-	m locales.Messages,
-	pluginID, agentID string,
+	locale, pluginID, agentID string,
 	fallbackItem stateplugins.PluginOverview,
 	fallbackEng stateplugins.PluginEngineOverview,
 ) (stateplugins.PluginOverview, stateplugins.PluginEngineOverview) {
-	if cur, ok := findPluginByID(st, host, m, pluginID); ok {
+	if cur, ok := findPluginByID(st, host, locale, pluginID); ok {
 		for _, e := range cur.Engines {
 			if e.AgentID == agentID {
 				return cur, e
@@ -61,11 +60,12 @@ func pluginEnginesStructKey(engines []stateplugins.PluginEngineOverview) string 
 	return b.String()
 }
 
-func buildPluginEnginesSection(m locales.Messages, st *State, host Host, item stateplugins.PluginOverview, detailMode bool) {
+func buildPluginEnginesSection(st *State, host Host, item stateplugins.PluginOverview, detailMode bool) {
+	c := ui.Current()
 	r := theme.Reader()
 	id := item.ID
 	liveItem := func() stateplugins.PluginOverview {
-		if found, ok := findPluginByID(st, host, m, id); ok {
+		if found, ok := findPluginByID(st, host, untrackLocale(c), id); ok {
 			return found
 		}
 		return item
@@ -86,7 +86,7 @@ func buildPluginEnginesSection(m locales.Messages, st *State, host Host, item st
 			ui.Column().Key("plugin-detail-engines-"+cur.ID).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Padding(0, theme.Space2)).Children(func() {
 					ui.Icon(icons.Terminal).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted))
-					ui.Text(m.SettingsPluginsEngineTitle()).Style(
+					ui.Text(locales.SettingsPluginsEngineTitle).Style(
 						s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.TextMuted),
 					)
 				})
@@ -95,7 +95,7 @@ func buildPluginEnginesSection(m locales.Messages, st *State, host Host, item st
 					table.SectionCardStyle(r),
 				).Children(func() {
 					for idx, eng := range cur.Engines {
-						buildPluginEngineEntry(m, st, host, cur, eng, "plugin-detail-eng-", true, idx > 0)
+						buildPluginEngineEntry(st, host, cur, eng, "plugin-detail-eng-", true, idx > 0)
 					}
 				})
 			})
@@ -109,17 +109,18 @@ func buildPluginEnginesSection(m locales.Messages, st *State, host Host, item st
 			}),
 		).Children(func() {
 			for idx, eng := range cur.Engines {
-				buildPluginEngineEntry(m, st, host, cur, eng, "plugin-row-eng-", false, idx > 0)
+				buildPluginEngineEntry(st, host, cur, eng, "plugin-row-eng-", false, idx > 0)
 			}
 		})
 	})
 }
 
 func buildPluginEngineEntry(
-	m locales.Messages, st *State, host Host,
+	st *State, host Host,
 	item stateplugins.PluginOverview, eng stateplugins.PluginEngineOverview,
 	keyPrefix string, detailMode, topDivider bool,
 ) {
+	c := ui.Current()
 	r := theme.Reader()
 	aid := eng.AgentID
 	pid := item.ID
@@ -136,7 +137,7 @@ func buildPluginEngineEntry(
 	}
 
 	readSnap := func() (engineEntrySnap, stateplugins.PluginEngineOverview) {
-		curItem, curEng := findPluginEngine(st, host, m, pid, aid, item, eng)
+		curItem, curEng := findPluginEngine(st, host, untrackLocale(c), pid, aid, item, eng)
 		errMsg := strings.TrimSpace(st.probeError(aid))
 		if errMsg == "" {
 			errMsg = strings.TrimSpace(curEng.LastError)
@@ -160,7 +161,7 @@ func buildPluginEngineEntry(
 			return snap
 		}, func(snap engineEntrySnap) {
 			_, curEng := readSnap()
-			statusLabel, statusTone := engineStatusBadge(snap.status, snap.errMsg, m)
+			statusLabelFn, statusTone := engineStatusBadge(snap.status, snap.errMsg)
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.GapX(theme.Space8), s.GapY(theme.Space6), s.Wrap(true)).Children(func() {
 				ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
 					if detailMode || engineCount > 1 {
@@ -172,38 +173,38 @@ func buildPluginEngineEntry(
 					}
 					display.Badge(display.BadgeSpec{
 						Key:  keyPrefix + "status-" + aid,
-						Text: func() string { return statusLabel },
+						Text: statusLabelFn,
 						Tone: statusTone,
 						Dot:  true,
 					})
 					display.Badge(display.BadgeSpec{
 						Key:  keyPrefix + "models-" + aid,
-						Text: func() string { return m.SettingsPluginsEngineModelCount(snap.modelCount) },
+						Text: func() string { return locales.SettingsPluginsEngineModelCount(snap.modelCount) },
 						Tone: display.BadgeNeutral,
 					})
 					display.Badge(display.BadgeSpec{
 						Key:  keyPrefix + "cmds-" + aid,
-						Text: func() string { return m.SettingsPluginsEngineCommandCount(snap.commandCount) },
+						Text: func() string { return locales.SettingsPluginsEngineCommandCount(snap.commandCount) },
 						Tone: display.BadgeNeutral,
 					})
 					if snap.fromCache {
 						display.Badge(display.BadgeSpec{
 							Key:      keyPrefix + "cached-" + aid,
-							Text:     func() string { return m.SettingsPluginsEngineCachedBadge() },
+							Text:     locales.SettingsPluginsEngineCachedBadge,
 							Tone:     display.BadgeNeutral,
 							Outlined: true,
 						})
 					}
 				})
 
-				probeLabel := m.SettingsPluginsEngineProbe()
+				probeLabelFn := locales.SettingsPluginsEngineProbe
 				if snap.probing {
-					probeLabel = m.SettingsPluginsEngineProbing()
+					probeLabelFn = locales.SettingsPluginsEngineProbing
 				}
 				refresh := curEng.Refresh
 				action.Button(action.ButtonSpec{
 					Key:      keyPrefix + "probe-" + aid,
-					Label:    func() string { return probeLabel },
+					Label:    probeLabelFn,
 					Icon:     icons.RefreshCw,
 					Tone:     action.ToneOutline,
 					Size:     action.SizeSM,
@@ -240,12 +241,12 @@ func buildPluginEngineEntry(
 	})
 }
 
-func engineStatusBadge(status, errMsg string, m locales.Messages) (string, display.BadgeTone) {
+func engineStatusBadge(status, errMsg string) (func() string, display.BadgeTone) {
 	if errMsg != "" || strings.EqualFold(strings.TrimSpace(status), "error") {
-		return m.SettingsPluginsEngineStatusError(), display.BadgeDanger
+		return locales.SettingsPluginsEngineStatusError, display.BadgeDanger
 	}
 	if strings.EqualFold(strings.TrimSpace(status), "ready") {
-		return m.SettingsPluginsEngineStatusReady(), display.BadgeSuccess
+		return locales.SettingsPluginsEngineStatusReady, display.BadgeSuccess
 	}
-	return m.SettingsPluginsEngineStatusIdle(), display.BadgeNeutral
+	return locales.SettingsPluginsEngineStatusIdle, display.BadgeNeutral
 }

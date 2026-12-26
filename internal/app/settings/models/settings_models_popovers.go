@@ -12,7 +12,7 @@ import (
 	"plume/internal/ui/tokens/icons"
 )
 
-func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
+func (a *view) buildSettingsModelsPopovers() {
 	st := &a.app.Settings.SettingsModels
 
 	overlay.PopoverHost(st.WatchTransferMenuOpen, func() {
@@ -26,13 +26,13 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 			Align:     overlay.AlignEnd,
 			Width:     overlay.PopoverWidthCompact,
 			Role:      ui.RoleMenu,
-			Label:     func() string { return m.CommonMore() },
+			Label:     locales.CommonMore,
 			OnClose:   closeTransfer,
 			Body: func(_ ui.Element) {
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:   "models-import",
 					Icon:  icons.Download,
-					Title: m.ProviderTransferImport,
+					Title: locales.ProviderTransferImport,
 					OnClick: func() {
 						closeTransfer()
 						setproviders.OpenProviderImportPicker(a.app)
@@ -41,7 +41,7 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:      "models-export",
 					Icon:     icons.ArrowUpRight,
-					Title:    m.ProviderTransferExport,
+					Title:    locales.ProviderTransferExport,
 					Disabled: len(a.app.Providers) == 0,
 					OnClick: func() {
 						st.SetTransferMenuOpen(false)
@@ -100,7 +100,7 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:      "pm-menu-default",
 						Icon:     icons.Check,
-						Title:    m.ProviderModelsMakeDefault,
+						Title:    locales.ProviderModelsMakeDefault,
 						Selected: func() bool { return k.isDefault },
 						Disabled: k.isDefault || !prov.Enabled,
 						OnClick: func() {
@@ -112,9 +112,9 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 							}
 						},
 					})
-					starLbl, starIc := m.ModelMenuFavoriteTooltip, icons.Star
+					starLbl, starIc := locales.ModelMenuFavoriteTooltip, icons.Star
 					if k.isStarred {
-						starLbl, starIc = m.ModelMenuUnfavoriteTooltip, icons.StarFilled
+						starLbl, starIc = locales.ModelMenuUnfavoriteTooltip, icons.StarFilled
 					}
 					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:              "pm-menu-star",
@@ -134,7 +134,7 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:   "pm-menu-edit",
 					Icon:  icons.Pencil,
-					Title: m.ProviderModelsEdit,
+					Title: locales.ProviderModelsEdit,
 					OnClick: func() {
 						st.SetRowMenu("", "")
 						st.OpenModelModal(*prov, mod)
@@ -144,7 +144,7 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:    "pm-menu-del",
 					Icon:   icons.Trash2,
-					Title:  m.ProviderModelsDelete,
+					Title:  locales.ProviderModelsDelete,
 					Danger: true,
 					OnClick: func() {
 						st.SetRowMenu("", "")

@@ -40,9 +40,9 @@ func buildScriptEditorDialog(st *statediag.ScriptsSettingsState, sig *stateSigna
 	})
 
 	editing := ed.EditingID != ""
-	title := locales.ScriptsAddScript()
+	titleFn := locales.ScriptsAddScript
 	if editing {
-		title = locales.ScriptsEditScript()
+		titleFn = locales.ScriptsEditScript
 	}
 	r := theme.Reader()
 
@@ -67,7 +67,7 @@ func buildScriptEditorDialog(st *statediag.ScriptsSettingsState, sig *stateSigna
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		BackdropKey: "scripts-editor-backdrop",
 		DialogKey:   "scripts-editor-dialog",
-		Label:       func() string { return title },
+		Label:       titleFn,
 		Width:       statediag.ScriptEditorWidth,
 		BlockClose:  func() bool { return ed.Saving || st.DeleteTarget != nil },
 		OnEscape: func() bool {
@@ -89,7 +89,7 @@ func buildScriptEditorDialog(st *statediag.ScriptsSettingsState, sig *stateSigna
 				// 将 "dialog" 绑定到与输入框平级的标题栏（非祖先节点），确保 Esc 退焦时 FocusBind 将焦点真正移出输入框且仍留在 Modal 内。
 				ui.Row().Key("scripts-editor-head").Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space8)).FocusBind(es.focus, "dialog").Children(func() {
 					ui.Icon(func() *ui.SVG { return ic.ForScript(es.icon.Get()) }).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
-					ui.Text(title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
+					ui.Text(titleFn).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 				})
 
 				layout.NativeScroll("scripts-editor-scroll", nil, layout.NativeScrollOptions{
@@ -151,7 +151,7 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEdito
 			ui.Text(locales.ScriptsNameLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 			buildFocusBindInput(
 				r, fieldBoxAttr, "scripts-ed-name", es.name, &ed.Name, &ed.NameHandle,
-				es.focus, "name", locales.ScriptsNameLabel(), locales.ScriptsNamePlaceholder(), false, ed, clearErr,
+				es.focus, "name", locales.ScriptsNameLabel, locales.ScriptsNamePlaceholder, false, ed, clearErr,
 			)
 		})
 
@@ -244,7 +244,7 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEdito
 			buildFocusBindInput(
 				r, fieldBoxAttr, "scripts-ed-preview", es.preview,
 				&ed.PreviewURL, &ed.PreviewHandle, es.focus, "preview",
-				locales.ScriptsPreviewURLLabel(), locales.ScriptsPreviewURLHolder(), true, ed, func() {
+				locales.ScriptsPreviewURLLabel, locales.ScriptsPreviewURLHolder, true, ed, func() {
 					clearErr()
 					if strings.TrimSpace(es.preview.Peek()) == "" {
 						ed.AutoOpenPreview = false
@@ -263,7 +263,7 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEdito
 				return s.Of(s.Radius(cur.RCard), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 			}),
 		).Children(func() {
-			buildSwitchOptionRow(r, "scripts-sw-preview", locales.ScriptsAutoOpenPreview(), "", es.autoOpen, func() bool { return !hasPreview() }, false, func(on bool) {
+			buildSwitchOptionRow(r, "scripts-sw-preview", locales.ScriptsAutoOpenPreview, nil, es.autoOpen, func() bool { return !hasPreview() }, false, func(on bool) {
 				if strings.TrimSpace(es.preview.Peek()) != "" {
 					ed.AutoOpenPreview = on
 				} else {
@@ -271,7 +271,7 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEdito
 					es.autoOpen.Set(false)
 				}
 			})
-			buildSwitchOptionRow(r, "scripts-sw-worktree", locales.ScriptsRunOnWorktree(), locales.ScriptsRunOnWorktreeDetail(), es.runWT, nil, true, func(on bool) {
+			buildSwitchOptionRow(r, "scripts-sw-worktree", locales.ScriptsRunOnWorktree, locales.ScriptsRunOnWorktreeDetail, es.runWT, nil, true, func(on bool) {
 				ed.RunOnWorktreeCreate = on
 				if !on {
 					ed.WaitForSetup = false
@@ -280,7 +280,7 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEdito
 			})
 			waitDisabled := func() bool { return !es.runWT.Get() }
 			buildSwitchOptionRow(
-				r, "scripts-sw-wait", locales.ScriptsWaitForSetup(), locales.ScriptsWaitForSetupDetail(),
+				r, "scripts-sw-wait", locales.ScriptsWaitForSetup, locales.ScriptsWaitForSetupDetail,
 				es.waitSetup, waitDisabled, true, func(on bool) {
 					if ed.RunOnWorktreeCreate {
 						ed.WaitForSetup = on
@@ -289,7 +289,7 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEdito
 						es.waitSetup.Set(false)
 					}
 				})
-			buildSwitchOptionRow(r, "scripts-sw-stop", locales.ScriptsStopOnArchive(), locales.ScriptsStopOnArchiveDetail(), es.stopArchive, nil, true, func(on bool) {
+			buildSwitchOptionRow(r, "scripts-sw-stop", locales.ScriptsStopOnArchive, locales.ScriptsStopOnArchiveDetail, es.stopArchive, nil, true, func(on bool) {
 				ed.StopOnArchive = on
 			})
 		})
@@ -309,7 +309,7 @@ func buildFocusBindInput(
 	ref *ui.Element,
 	focusSig *ui.Signal[string],
 	focusValue string,
-	label, placeholder string,
+	label, placeholder func() string,
 	mono bool,
 	ed *statediag.ScriptEditorForm,
 	onChange func(),
@@ -351,7 +351,8 @@ func buildFocusBindInput(
 
 func buildSwitchOptionRow(
 	r ui.Reader[theme.Palette],
-	key, title, detail string,
+	key string,
+	title, detail func() string,
 	checked *ui.Signal[bool],
 	disabledFn func() bool,
 	topDivider bool,
@@ -368,7 +369,7 @@ func buildSwitchOptionRow(
 	ui.Row().Key(key + "-row").Style(rowAttrs...).Children(func() {
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 			ui.Text(title).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
-			if detail != "" {
+			if detail != nil {
 				ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(inkFaint))
 			}
 		})

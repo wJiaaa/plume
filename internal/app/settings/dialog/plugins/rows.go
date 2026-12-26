@@ -42,30 +42,38 @@ func pluginRowAttrs() []s.Attr {
 	}
 }
 
-func buildBuiltinPluginRow(m locales.Messages, st *State, host Host, item stateplugins.PluginOverview, topDivider bool) {
+func buildBuiltinPluginRow(st *State, host Host, item stateplugins.PluginOverview, topDivider bool) {
+	c := ui.Current()
 	id := item.ID
-	buildPluginItemShell(m, st, host, item, topDivider, "plugin-", s.Center, func() {
+	buildPluginItemShell(st, host, item, topDivider, "plugin-", s.Center, func() {
 		ui.DynamicOn(func() string {
 			_ = st.pageRev.Get()
-			if cur, ok := findPluginByID(st, host, m, id); ok {
+			if cur, ok := findPluginByID(st, host, untrackLocale(c), id); ok {
 				return strings.TrimSpace(cur.Reason)
 			}
 			return ""
 		}, func(reason string) {
 			if reason != "" {
-				ui.Text(reason).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.Danger))
+				ui.Text(func() string {
+					_ = st.pageRev.Get()
+					if cur, ok := findPluginByID(st, host, c.Locale(), id); ok {
+						return strings.TrimSpace(cur.Reason)
+					}
+					return reason
+				}).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.Danger))
 			}
 		})
 	}, true)
 }
 
-func buildExternalPluginRow(m locales.Messages, st *State, host Host, item stateplugins.PluginOverview, topDivider bool) {
+func buildExternalPluginRow(st *State, host Host, item stateplugins.PluginOverview, topDivider bool) {
+	c := ui.Current()
 	id := item.ID
-	buildPluginItemShell(m, st, host, item, topDivider, "plugin-ext-", s.Start, func() {
+	buildPluginItemShell(st, host, item, topDivider, "plugin-ext-", s.Start, func() {
 		buildCapabilityBadges(item.ID, item.Capabilities, maxCapabilityBadges)
 		ui.DynamicOn(func() pluginDiagKey {
 			_ = st.pageRev.Get()
-			if cur, ok := findPluginByID(st, host, m, id); ok {
+			if cur, ok := findPluginByID(st, host, untrackLocale(c), id); ok {
 				return makePluginDiagKey(cur)
 			}
 			return pluginDiagKey{}
@@ -73,19 +81,20 @@ func buildExternalPluginRow(m locales.Messages, st *State, host Host, item state
 			if !dk.present {
 				return
 			}
-			if cur, ok := findPluginByID(st, host, m, id); ok {
-				buildExternalDiagnosticLine(m, cur)
+			if cur, ok := findPluginByID(st, host, untrackLocale(c), id); ok {
+				buildExternalDiagnosticLine(cur)
 			}
 		})
-		buildPluginEnginesSection(m, st, host, item, false)
+		buildPluginEnginesSection(st, host, item, false)
 	}, false)
 }
 
 func buildPluginItemShell(
-	m locales.Messages, st *State, host Host,
+	st *State, host Host,
 	item stateplugins.PluginOverview, topDivider bool,
 	keyPrefix string, infoAlign s.Alignment, extraDetails func(), showAlwaysOn bool,
 ) {
+	c := ui.Current()
 	canOpenDetail := pluginCanOpenDetail(item, host)
 	id := item.ID
 
@@ -97,19 +106,26 @@ func buildPluginItemShell(
 					ui.DynamicOn(func() pluginTitleKey {
 						_ = st.pageRev.Get()
 						cur := item
-						if found, ok := findPluginByID(st, host, m, id); ok {
+						if found, ok := findPluginByID(st, host, untrackLocale(c), id); ok {
 							cur = found
 						}
 						return makePluginTitleKey(cur)
 					}, func(pluginTitleKey) {
 						cur := item
-						if found, ok := findPluginByID(st, host, m, id); ok {
+						if found, ok := findPluginByID(st, host, untrackLocale(c), id); ok {
 							cur = found
 						}
-						buildPluginTitleLine(m, cur)
+						buildPluginTitleLine(st, host, cur)
 					})
-					if desc := strings.TrimSpace(item.Desc); desc != "" {
-						ui.Text(desc).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted))
+					if strings.TrimSpace(item.Desc) != "" {
+						fallbackDesc := strings.TrimSpace(item.Desc)
+						ui.Text(func() string {
+							_ = st.pageRev.Get()
+							if found, ok := findPluginByID(st, host, c.Locale(), id); ok {
+								return strings.TrimSpace(found.Desc)
+							}
+							return fallbackDesc
+						}).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted))
 					}
 					if extraDetails != nil {
 						extraDetails()
@@ -120,13 +136,13 @@ func buildPluginItemShell(
 			if canOpenDetail || item.CanDisable || showAlwaysOn {
 				ui.Row().Key(keyPrefix+"acts-"+item.ID).Style(s.Align(s.Center), s.Gap(theme.Space8), s.NoShrink(true)).Children(func() {
 					if canOpenDetail {
-						buildPluginConfigButton(m, st, host, item)
+						buildPluginConfigButton(st, host, item)
 					}
 					if item.CanDisable {
-						buildPluginToggleSwitch(m, st, host, item)
+						buildPluginToggleSwitch(st, host, item)
 					} else if showAlwaysOn {
 						display.Badge(display.BadgeSpec{
-							Text: func() string { return m.SettingsPluginsAlwaysOn() },
+							Text: locales.SettingsPluginsAlwaysOn,
 							Tone: display.BadgeNeutral,
 						})
 					}
@@ -136,11 +152,11 @@ func buildPluginItemShell(
 	})
 }
 
-func buildPluginConfigButton(m locales.Messages, st *State, host Host, item stateplugins.PluginOverview) {
+func buildPluginConfigButton(st *State, host Host, item stateplugins.PluginOverview) {
 	id := item.ID
 	action.Button(action.ButtonSpec{
 		Key:          "plugin-cfg-" + id,
-		Label:        func() string { return m.SettingsPluginsConfigure() },
+		Label:        locales.SettingsPluginsConfigure,
 		TrailingIcon: icons.Chevron,
 		Tone:         action.ToneOutline,
 		Size:         action.SizeSM,
@@ -153,7 +169,8 @@ func buildPluginConfigButton(m locales.Messages, st *State, host Host, item stat
 	})
 }
 
-func buildPluginToggleSwitch(m locales.Messages, st *State, host Host, item stateplugins.PluginOverview) {
+func buildPluginToggleSwitch(st *State, host Host, item stateplugins.PluginOverview) {
+	c := ui.Current()
 	id := item.ID
 	checked := ui.NewSignal(item.DesiredEnabled)
 	firstSync := true
@@ -162,14 +179,22 @@ func buildPluginToggleSwitch(m locales.Messages, st *State, host Host, item stat
 			firstSync = false
 			return
 		}
-		if cur, ok := findPluginByID(st, host, m, id); ok {
+		if cur, ok := findPluginByID(st, host, untrackLocale(c), id); ok {
 			on := cur.DesiredEnabled
 			if checked.Peek() != on {
 				checked.Set(on)
 			}
 		}
 	})
-	form.Switch("plugin-toggle-"+id, m.SettingsPluginsToggleLabel(item.Name), checked, func(on bool) {
+	fallbackName := item.Name
+	form.Switch("plugin-toggle-"+id, func() string {
+		_ = st.pageRev.Get()
+		name := fallbackName
+		if cur, ok := findPluginByID(st, host, c.Locale(), id); ok && cur.Name != "" {
+			name = cur.Name
+		}
+		return locales.SettingsPluginsToggleLabel(name)
+	}, checked, func(on bool) {
 		st.setError("")
 		if host.SetEnabled == nil {
 			checked.Set(!on)
@@ -177,7 +202,7 @@ func buildPluginToggleSwitch(m locales.Messages, st *State, host Host, item stat
 		}
 		if err := host.SetEnabled(id, on); err != nil {
 			checked.Set(!on)
-			st.setError(m.SettingsPluginsToggleFailed(err.Error()))
+			st.setError(locales.SettingsPluginsToggleFailed(err.Error()))
 			return
 		}
 		st.notifyPage()
@@ -259,21 +284,30 @@ func makePluginDiagKey(item stateplugins.PluginOverview) pluginDiagKey {
 	}
 }
 
-func buildPluginTitleLine(m locales.Messages, item stateplugins.PluginOverview) {
+func buildPluginTitleLine(st *State, host Host, item stateplugins.PluginOverview) {
+	c := ui.Current()
 	r := theme.Reader()
+	id := item.ID
+	fallbackName := item.Name
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
-		ui.Text(item.Name).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
+		ui.Text(func() string {
+			_ = st.pageRev.Get()
+			if cur, ok := findPluginByID(st, host, c.Locale(), id); ok && cur.Name != "" {
+				return cur.Name
+			}
+			return fallbackName
+		}).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 		if ver := strings.TrimSpace(item.Version); ver != "" {
 			if !strings.HasPrefix(ver, "v") {
 				ver = "v" + ver
 			}
 			ui.Text(ver).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 		}
-		statusLabel, statusTone := pluginPhaseBadge(item, m)
-		display.Badge(display.BadgeSpec{Text: func() string { return statusLabel }, Tone: statusTone, Dot: true})
+		statusLabelFn, statusTone := pluginPhaseBadge(item)
+		display.Badge(display.BadgeSpec{Text: statusLabelFn, Tone: statusTone, Dot: true})
 		if item.Source == stateplugins.SourceBuiltin {
-			if cat := pluginCategoryLabel(item.Category, m); cat != "" {
-				display.Badge(display.BadgeSpec{Text: func() string { return cat }, Tone: display.BadgeNeutral})
+			if catFn := pluginCategoryLabel(item.Category); catFn != nil {
+				display.Badge(display.BadgeSpec{Text: catFn, Tone: display.BadgeNeutral})
 			}
 		} else {
 			if rtLabel := externalRuntimeLabel(item.Runtime); rtLabel != "" {
@@ -293,8 +327,9 @@ func buildPluginTitleLine(m locales.Messages, item stateplugins.PluginOverview) 
 			}
 		}
 		if item.ToolCount > 0 {
+			toolCount := item.ToolCount
 			display.Badge(display.BadgeSpec{
-				Text: func() string { return m.SettingsPluginsToolCount(item.ToolCount) },
+				Text: func() string { return locales.SettingsPluginsToolCount(toolCount) },
 				Tone: display.BadgeNeutral,
 			})
 		}
@@ -338,13 +373,13 @@ func buildCapabilityBadges(pluginID string, caps []string, maxCount int) {
 	})
 }
 
-func buildExternalDiagnosticLine(m locales.Messages, item stateplugins.PluginOverview) {
+func buildExternalDiagnosticLine(item stateplugins.PluginOverview) {
 	reason := strings.TrimSpace(item.Reason)
 	if reason == "" {
 		return
 	}
-	code, explanation := formatExternalReason(reason, m)
-	if code == "" && explanation == "" {
+	code, explanationFn := formatExternalReason(reason)
+	if code == "" && explanationFn == nil {
 		return
 	}
 	ui.Row().Key("plugin-diag-"+item.ID).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
@@ -355,8 +390,8 @@ func buildExternalDiagnosticLine(m locales.Messages, item stateplugins.PluginOve
 				Tone: externalDiagnosticTone(item, code),
 			})
 		}
-		if explanation != "" {
-			ui.Text(explanation).Style(
+		if explanationFn != nil {
+			ui.Text(explanationFn).Style(
 				s.FontSize(theme.FontCaption),
 				s.LineHeight(1.4),
 				s.TextColor(s.Palette.TextMuted),
@@ -397,56 +432,57 @@ func externalOriginLabel(raw string) string {
 	}
 }
 
-func pluginPhaseBadge(item stateplugins.PluginOverview, m locales.Messages) (string, display.BadgeTone) {
+func pluginPhaseBadge(item stateplugins.PluginOverview) (func() string, display.BadgeTone) {
 	switch strings.ToLower(strings.TrimSpace(item.Phase)) {
 	case "ready":
-		return m.SettingsPluginsStatusEnabled(), display.BadgeSuccess
+		return locales.SettingsPluginsStatusEnabled, display.BadgeSuccess
 	case "starting":
-		return m.ExtStateConnecting(), display.BadgeInfo
+		return locales.ExtStateConnecting, display.BadgeInfo
 	case "degraded":
-		return m.SettingsPluginsStatusUnavailable(), display.BadgeWarning
+		return locales.SettingsPluginsStatusUnavailable, display.BadgeWarning
 	case "faulted":
-		return m.ExtMarketStatusLoadFailed(), display.BadgeDanger
+		return locales.ExtMarketStatusLoadFailed, display.BadgeDanger
 	case "stopped":
 		if item.DesiredEnabled {
-			return m.ToolStatusStopped(), display.BadgeNeutral
+			return locales.ToolStatusStopped, display.BadgeNeutral
 		}
-		return m.SettingsPluginsStatusDisabled(), display.BadgeNeutral
+		return locales.SettingsPluginsStatusDisabled, display.BadgeNeutral
 	default:
-		return pluginStatusBadge(item.Status, m)
+		return pluginStatusBadge(item.Status)
 	}
 }
 
-func pluginStatusBadge(status stateplugins.PluginStatus, m locales.Messages) (string, display.BadgeTone) {
+func pluginStatusBadge(status stateplugins.PluginStatus) (func() string, display.BadgeTone) {
 	switch status {
 	case stateplugins.StatusEnabled:
-		return m.SettingsPluginsStatusEnabled(), display.BadgeSuccess
+		return locales.SettingsPluginsStatusEnabled, display.BadgeSuccess
 	case stateplugins.StatusUnavailable:
-		return m.SettingsPluginsStatusUnavailable(), display.BadgeDanger
+		return locales.SettingsPluginsStatusUnavailable, display.BadgeDanger
 	default:
-		return m.SettingsPluginsStatusDisabled(), display.BadgeNeutral
+		return locales.SettingsPluginsStatusDisabled, display.BadgeNeutral
 	}
 }
 
-func pluginCategoryLabel(cat stateplugins.PluginCategory, m locales.Messages) string {
+func pluginCategoryLabel(cat stateplugins.PluginCategory) func() string {
 	switch cat {
 	case stateplugins.CategoryWorkspace:
-		return m.SettingsPluginsCategoryWorkspace()
+		return locales.SettingsPluginsCategoryWorkspace
 	case stateplugins.CategoryCollaboration:
-		return m.SettingsPluginsCategoryCollaboration()
+		return locales.SettingsPluginsCategoryCollaboration
 	case stateplugins.CategoryWorkflow:
-		return m.SettingsPluginsCategoryWorkflow()
+		return locales.SettingsPluginsCategoryWorkflow
 	case stateplugins.CategoryAppearance:
-		return m.SettingsPluginsCategoryAppearance()
+		return locales.SettingsPluginsCategoryAppearance
 	case stateplugins.CategoryExtension:
-		return m.SettingsPluginsCategoryExtension()
+		return locales.SettingsPluginsCategoryExtension
 	default:
-		return ""
+		return nil
 	}
 }
 
-func formatExternalReason(raw string, m locales.Messages) (code, detail string) {
+func formatExternalReason(raw string) (code string, detailFn func() string) {
 	trimmed := strings.TrimSpace(raw)
+	detail := ""
 	if trimmed != "" {
 		head, rest, hasColon := strings.Cut(trimmed, ":")
 		candidate := strings.TrimSpace(head)
@@ -460,22 +496,30 @@ func formatExternalReason(raw string, m locales.Messages) (code, detail string) 
 		}
 	}
 
-	en := m.SettingsPluginsStatusEnabled() == "Enabled"
 	switch code {
 	case "isolation_unavailable":
-		return code, m.SettingsPluginsReasonIsolation()
+		return code, locales.SettingsPluginsReasonIsolation
 	case "untrusted":
-		return code, m.SettingsPluginsReasonUntrusted()
+		return code, locales.SettingsPluginsReasonUntrusted
 	case "dependency_missing":
-		return code, formatKnownReason(en,
-			"Missing required dependency service or plugin. Install and enable it first.",
-			"缺少必需的依赖服务或关联插件，请先安装并启用对应依赖。", detail)
+		return code, func() string {
+			en := locales.SettingsPluginsStatusEnabled() == "Enabled"
+			return formatKnownReason(en,
+				"Missing required dependency service or plugin. Install and enable it first.",
+				"缺少必需的依赖服务或关联插件，请先安装并启用对应依赖。", detail)
+		}
 	case "quota_exceeded":
-		return code, formatKnownReason(en,
-			"Plugin exceeded runtime quota or resident limit. Retry later or disable unused plugins.",
-			"插件超出运行配额或常驻实例上限，请稍后重试或停用空闲插件。", detail)
+		return code, func() string {
+			en := locales.SettingsPluginsStatusEnabled() == "Enabled"
+			return formatKnownReason(en,
+				"Plugin exceeded runtime quota or resident limit. Retry later or disable unused plugins.",
+				"插件超出运行配额或常驻实例上限，请稍后重试或停用空闲插件。", detail)
+		}
 	default:
-		return code, detail
+		if detail == "" {
+			return code, nil
+		}
+		return code, func() string { return detail }
 	}
 }
 

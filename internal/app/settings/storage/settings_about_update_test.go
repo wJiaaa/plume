@@ -14,7 +14,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -54,7 +53,7 @@ func TestAboutPageDisplaysDeltaSavingsSpeedFallbackPreDownloadAndLocaleZeroRebui
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.ScrollView().Key("about-ota-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16)).Children(func() {
-				BuildAboutPage(a, host, locales.In("zh-Hans"))
+				BuildAboutPage(a, host)
 			})
 		})
 	}, 960, 1400)
@@ -210,7 +209,7 @@ func TestAboutPageCheckingStateNoDuplicateTextAndMarkdownNotes(t *testing.T) {
 		}))
 		ui.ScrollView().Key("about-check-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16)).Children(func() {
-				BuildAboutPage(a, host, locales.In("zh-Hans"))
+				BuildAboutPage(a, host)
 			})
 		})
 	}, 960, 1280)

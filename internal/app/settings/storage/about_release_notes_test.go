@@ -47,7 +47,7 @@ func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.ScrollView().Key("about-zh-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16)).Children(func() {
-				BuildAboutPage(a, host, locales.In("zh-Hans"))
+				BuildAboutPage(a, host)
 			})
 		})
 	}, 920, 1400)
@@ -178,7 +178,7 @@ func TestStoragePageAndConfirmDialogSignalsClean(t *testing.T) {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.ScrollView().Key("storage-test-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16)).Children(func() {
-				BuildStoragePage(a, host, m)
+				BuildStoragePage(a, host)
 			})
 		})
 		BuildStorageAndArchiveConfirmDialogs(a, host)

@@ -322,10 +322,11 @@ func CommandsSettingsActiveCWD(a *state.App, h *Host) string {
 
 // RemoveCommandFromSettings 从设置命令页移出并删除指定磁盘命令。
 func RemoveCommandFromSettings(a *state.App, h *Host, cmd commands.DiskCommand, cwd string, m locales.Messages) {
-	newView(a, h).removeCommandFromSettings(cmd, cwd, m)
+	newView(a, h).removeCommandFromSettings(cmd, cwd, m.Locale())
 }
 
-func settingsSectionName(m locales.Messages, id state.SettingsSectionID) string {
+func settingsSectionName(locale string, id state.SettingsSectionID) string {
+	m := locales.In(locale)
 	for _, group := range SettingsNavGroups {
 		for _, item := range group.Items {
 			if item.ID == id {
@@ -336,12 +337,12 @@ func settingsSectionName(m locales.Messages, id state.SettingsSectionID) string 
 	return ""
 }
 
-func (a *view) settingsSectionTitle(m locales.Messages, id state.SettingsSectionID) string {
-	if name := settingsSectionName(m, id); name != "" {
+func (a *view) settingsSectionTitle(locale string, id state.SettingsSectionID) string {
+	if name := settingsSectionName(locale, id); name != "" {
 		return name
 	}
 	if pluginID, ok := strings.CutPrefix(string(id), externalSettingsSectionPrefix); ok && pluginID != "" {
-		if entry, found := a.findExternalSettingsNavEntry(m, pluginID); found && entry.Title != "" {
+		if entry, found := a.findExternalSettingsNavEntry(locale, pluginID); found && entry.Title != "" {
 			return entry.Title
 		}
 		return pluginID
@@ -393,7 +394,7 @@ type archivedViewData struct {
 	forceExpanded bool
 }
 
-func (a *view) resolveArchivedData(rawQuery string, m locales.Messages) archivedViewData {
+func (a *view) resolveArchivedData(rawQuery string) archivedViewData {
 	if a.app.Settings.ArchivedProjectFilter != "" && a.app.Settings.ArchivedProjectFilter != archivedLooseGroupKey {
 		if pr, _ := a.app.FindProject(a.app.Settings.ArchivedProjectFilter); pr == nil {
 			a.app.Settings.ArchivedProjectFilter = ""
@@ -403,7 +404,7 @@ func (a *view) resolveArchivedData(rawQuery string, m locales.Messages) archived
 	allCount, archived := a.archivedSessionsCached(q, a.app.Settings.ArchivedProjectFilter)
 	return archivedViewData{
 		query: q, allCount: allCount, archived: archived,
-		groups:        a.buildArchivedGroups(archived, m),
+		groups:        a.buildArchivedGroups(archived),
 		forceExpanded: q != "" || a.app.Settings.ArchivedProjectFilter != "" || a.app.Settings.ArchivedSelectMode,
 	}
 }
@@ -478,12 +479,16 @@ func isPluginSettingsSection(sec state.SettingsSectionID) bool {
 	return false
 }
 
-func (a *view) activePluginDetailName(m locales.Messages) string {
+func (a *view) hasActivePluginDetail() bool {
+	return a.activePluginDetailName("") != ""
+}
+
+func (a *view) activePluginDetailName(locale string) string {
 	if a.app.Settings.SettingsSection != state.SecPlugins {
 		return ""
 	}
 	if selectedID := a.pluginsState().SelectedID(); selectedID != "" {
-		for _, item := range a.pluginCatalog(m) {
+		for _, item := range a.pluginCatalog(locale) {
 			if item.ID == selectedID && item.HasSettings {
 				return item.Name
 			}

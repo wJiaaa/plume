@@ -127,10 +127,12 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 		ui.Current().Root().Style(s.Background(p.Shell))
 		theme.Bind(theme.StaticReader(p))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(24)).Children(func() {
-			v.buildDefaultModelsSettingsPage(m)
+			v.buildDefaultModelsSettingsPage()
 		})
 		v.buildExtSettingsOverlays()
 	}, 760, 760)
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
 	if v.hasExtSettingsChildOverlay() {
@@ -429,7 +431,7 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 			ui.Current().Root().Style(s.Background(p.Shell))
 			theme.Bind(theme.StaticReader(p))
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space16)).Children(func() {
-				v.buildExtOrPluginSettingsSection(sec, m)
+				v.buildExtOrPluginSettingsSection(sec)
 			})
 		}, 760, 480)
 		tt.SetDark(true)
@@ -449,7 +451,7 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 				},
 			}
 			v, tt := renderSection(t, slots, tc.sec)
-			if !v.isPluginEnabledForSettings(m, tc.pluginID) {
+			if !v.isPluginEnabledForSettings(tc.pluginID) {
 				t.Fatalf("已启用插件 %q 应识别为启用态", tc.pluginID)
 			}
 			if !tt.HasText("contract-settings-body:" + tc.pluginID) {
@@ -470,7 +472,7 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 				},
 			}
 			v, tt := renderSection(t, slots, tc.sec)
-			if v.isPluginEnabledForSettings(m, tc.pluginID) {
+			if v.isPluginEnabledForSettings(tc.pluginID) {
 				t.Fatalf("停用插件 %q 不应识别为启用态", tc.pluginID)
 			}
 			if tt.HasText("contract-settings-body:" + tc.pluginID) {
@@ -502,7 +504,7 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 				},
 			}
 			v, tt := renderSection(t, slots, tc.sec)
-			if !v.isPluginEnabledForSettings(m, tc.pluginID) {
+			if !v.isPluginEnabledForSettings(tc.pluginID) {
 				t.Fatalf("目录回退已启用插件 %q 应识别为启用态", tc.pluginID)
 			}
 			if !tt.HasText("contract-settings-body:" + tc.pluginID) {
@@ -531,7 +533,7 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 				},
 			}
 			v, tt := renderSection(t, slots, tc.sec)
-			if v.isPluginEnabledForSettings(m, tc.pluginID) {
+			if v.isPluginEnabledForSettings(tc.pluginID) {
 				t.Fatalf("目录回退停用插件 %q 不应识别为启用态", tc.pluginID)
 			}
 			if tt.HasText("contract-settings-body:"+tc.pluginID) || !tt.HasText(m.SettingsPluginDisabledGeneric()) {
@@ -560,7 +562,7 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 				},
 			}
 			v, tt := renderSection(t, slots, tc.sec)
-			if v.isPluginEnabledForSettings(m, tc.pluginID) {
+			if v.isPluginEnabledForSettings(tc.pluginID) {
 				t.Fatalf("目录回退不可用插件 %q（StatusUnavailable 且 DesiredEnabled=true）不应识别为启用态", tc.pluginID)
 			}
 			if tt.HasText("contract-settings-body:"+tc.pluginID) || !tt.HasText(m.SettingsPluginDisabledGeneric()) {

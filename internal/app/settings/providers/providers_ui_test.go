@@ -52,13 +52,13 @@ func TestProviderUIWidgetsSignalsClean(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
-			setproviders.BuildReadOnlyProviderConnectionCard(a, host, prov, false, true, llm.ProviderTestResult{OK: true, LatencyMs: 42, Message: "ok"}, m)
-			setproviders.BuildProviderTestButton(a, host, "prov-testing", true, false, llm.ProviderTestResult{}, m, nil)
-			setproviders.BuildProviderTestFeedback(a, "prov-err", false, true, llm.ProviderTestResult{OK: false, Message: "401 unauthorized"}, m)
-			setproviders.BuildFetchModelsButton(a, "fetch-idle", false, false, m, func() {})
-			setproviders.BuildFetchModelsButton(a, "fetch-busy", true, false, m, func() {})
-			setproviders.BuildModelTestButton(a, host, "mtest-idle", "openai", "gpt-5", false, false, m)
-			setproviders.BuildModelTestButton(a, host, "mtest-busy", "openai", "gpt-5", false, true, m)
+			setproviders.BuildReadOnlyProviderConnectionCard(a, host, prov, false, true, llm.ProviderTestResult{OK: true, LatencyMs: 42, Message: "ok"})
+			setproviders.BuildProviderTestButton(a, host, "prov-testing", true, false, llm.ProviderTestResult{}, nil)
+			setproviders.BuildProviderTestFeedback(a, "prov-err", false, true, llm.ProviderTestResult{OK: false, Message: "401 unauthorized"})
+			setproviders.BuildFetchModelsButton(a, "fetch-idle", false, false, func() {})
+			setproviders.BuildFetchModelsButton(a, "fetch-busy", true, false, func() {})
+			setproviders.BuildModelTestButton(a, host, "mtest-idle", "openai", "gpt-5", false, false)
+			setproviders.BuildModelTestButton(a, host, "mtest-busy", "openai", "gpt-5", false, true)
 		})
 	}, 960, 1000)
 	tester.Frame()
@@ -79,15 +79,14 @@ func TestProviderUIWidgetsSignalsClean(t *testing.T) {
 	}
 	assertCleanProviderSignals(t, tester)
 
-	// 验证只读托管卡片标题与字段文案在 zh-Hans -> en -> zh-Hans 切换下正确更新且英文态无中文残留。
+	// 验证只读托管卡片标题与字段文案在 zh-Hans -> en -> zh-Hans 切换下零重建原位更新且英文态无中文残留。
 	en := locales.In("en")
+	rootBuilds := 0
 	testerLocale := ui.NewTester(func() {
+		rootBuilds++
 		ui.Current().Root().Style(s.Background(p.Shell))
-		ui.DynamicOn(ui.Current().Locale, func(loc string) {
-			lm := locales.In(loc)
-			ui.Column().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
-				setproviders.BuildReadOnlyProviderConnectionCard(a, host, prov, false, true, llm.ProviderTestResult{OK: true, LatencyMs: 42, Message: "ok"}, lm)
-			})
+		ui.Column().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
+			setproviders.BuildReadOnlyProviderConnectionCard(a, host, prov, false, true, llm.ProviderTestResult{OK: true, LatencyMs: 42, Message: "ok"})
 		})
 	}, 960, 400)
 	defer testerLocale.SetLocale("")
@@ -98,11 +97,17 @@ func TestProviderUIWidgetsSignalsClean(t *testing.T) {
 	}
 	testerLocale.SetLocale("en")
 	testerLocale.Frame()
+	if rootBuilds != 1 {
+		t.Fatalf("切英文不应重建只读托管卡片根视图，rootBuilds=%d", rootBuilds)
+	}
 	if !testerLocale.HasText(en.ProviderConnectionSection()) || !testerLocale.HasText(en.ProviderApiFormat()) || testerLocale.HasText(m.ProviderConnectionSection()) {
 		t.Fatalf("英文态应切换为 %q / %q 且不残留中文，texts=%v", en.ProviderConnectionSection(), en.ProviderApiFormat(), testerLocale.Texts())
 	}
 	testerLocale.SetLocale("zh-Hans")
 	testerLocale.Frame()
+	if rootBuilds != 1 {
+		t.Fatalf("切回中文不应重建只读托管卡片根视图，rootBuilds=%d", rootBuilds)
+	}
 	if !testerLocale.HasText(m.ProviderConnectionSection()) || !testerLocale.HasText(m.ProviderApiFormat()) {
 		t.Fatalf("切回中文后应恢复连接配置与协议标签，texts=%v", testerLocale.Texts())
 	}

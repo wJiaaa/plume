@@ -23,41 +23,32 @@ import (
 )
 
 func (a *view) buildSettingsModelsOverlays() {
-	c := ui.Current()
-	type overlayKey struct {
-		on  bool
-		loc string
-	}
-	active := ui.NewMemo(func() overlayKey {
-		return overlayKey{
-			on:  a.app.Settings.WatchOpen() && a.app.Settings.WatchSection() == state.SecModels,
-			loc: c.Locale(),
-		}
+	active := ui.NewMemo(func() bool {
+		return a.app.Settings.WatchOpen() && a.app.Settings.WatchSection() == state.SecModels
 	})
-	ui.DynamicOn(active.Get, func(k overlayKey) {
-		if !k.on {
+	ui.DynamicOn(active.Get, func(on bool) {
+		if !on {
 			return
 		}
-		m := locales.In(k.loc)
-		a.buildSettingsModelsPopovers(m)
-		a.buildProviderAddDialog(m)
-		a.buildModelEditorDialog(m)
-		setcatalog.BuildFetchModelsDialog(a.app, a.host.catalogHost(), m)
-		setcatalog.BuildProviderImportDialog(a.app, a.host.catalogHost(), m)
-		a.buildSettingsModelsConfirmDialogs(m)
+		a.buildSettingsModelsPopovers()
+		a.buildProviderAddDialog()
+		a.buildModelEditorDialog()
+		setcatalog.BuildFetchModelsDialog(a.app, a.host.catalogHost())
+		setcatalog.BuildProviderImportDialog(a.app, a.host.catalogHost())
+		a.buildSettingsModelsConfirmDialogs()
 	})
 }
 
-func (a *view) buildProviderAddDialog(m locales.Messages) {
+func (a *view) buildProviderAddDialog() {
 	ui.DynamicOn(a.app.Settings.SettingsModels.WatchAddModal, func(d *state.ProviderAddModalState) {
 		if d == nil {
 			return
 		}
-		a.buildProviderAddDialogBody(d, m)
+		a.buildProviderAddDialogBody(d)
 	})
 }
 
-func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m locales.Messages) {
+func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState) {
 	closeModal := func() {
 		a.app.Settings.SettingsModels.SetAddModal(nil)
 	}
@@ -126,13 +117,13 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 	winSize := ui.Current().Size()
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		DialogKey: "provider-add-dialog",
-		Label:     func() string { return m.ProviderAddTitle() },
+		Label:     locales.ProviderAddTitle,
 		Width:     520,
 		EstHeight: 440,
 		OnClose:   closeModal,
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space16)).Children(func() {
-				ui.Text(m.ProviderAddTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
+				ui.Text(locales.ProviderAddTitle).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 
 				ui.DynamicOn(errSig.Get, func(errMsg string) {
 					if errMsg == "" {
@@ -146,13 +137,13 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 					})
 				})
 
-				form.Field(form.FieldSpec{Key: "padd-name-f", Label: m.ProviderAddName(), Required: true}, func() {
+				form.Field(form.FieldSpec{Key: "padd-name-f", Label: locales.ProviderAddName(), Required: true}, func() {
 					form.TextField(form.TextFieldSpec{
 						BoxKey:      "padd-name-box",
 						InputKey:    "padd-name-in",
 						Value:       nameSig,
-						Label:       func() string { return m.ProviderAddName() },
-						Placeholder: func() string { return m.ProviderAddNamePlaceholder() },
+						Label:       locales.ProviderAddName,
+						Placeholder: locales.ProviderAddNamePlaceholder,
 						Height:      theme.HeightForm,
 						AutoFocus:   true,
 						Ref:         &d.NameH,
@@ -161,7 +152,7 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 					})
 				})
 
-				form.Field(form.FieldSpec{Key: "padd-api-f", Label: m.ProviderApiFormat()}, func() {
+				form.Field(form.FieldSpec{Key: "padd-api-f", Label: locales.ProviderApiFormat()}, func() {
 					ui.DynamicOn(func() bool {
 						w := winSize.Get().Width
 						return w > 0 && w < 460
@@ -180,7 +171,7 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 					Required: true,
 					Error: func() string {
 						if badURLMemo.Get() {
-							return m.ProviderAddUrlInvalid()
+							return locales.ProviderAddUrlInvalid()
 						}
 						return ""
 					},
@@ -205,7 +196,7 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 					in.Style(s.Font("monospace"))
 				})
 
-				form.Field(form.FieldSpec{Key: "padd-key-f", Label: "API Key", Hint: m.ProviderAddKeyHint()}, func() {
+				form.Field(form.FieldSpec{Key: "padd-key-f", Label: "API Key", Hint: locales.ProviderAddKeyHint()}, func() {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
 						ui.Box().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 							buildPasswordTextField(passwordFieldSpec{
@@ -225,9 +216,9 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 							Icon: icons.Eye,
 							Label: func() string {
 								if showKeySig.Get() {
-									return m.ProviderHideKey()
+									return locales.ProviderHideKey()
 								}
-								return m.ProviderShowKey()
+								return locales.ProviderShowKey()
 							},
 							Size:     theme.HeightForm,
 							IconSize: 14,
@@ -244,19 +235,19 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
-						ui.Text(m.ProviderAddAutoFetch()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
-						ui.Text(m.ProviderAddAutoFetchDetail()).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
+						ui.Text(locales.ProviderAddAutoFetch).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
+						ui.Text(locales.ProviderAddAutoFetchDetail).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 					})
-					kit.SettingsSwitch("padd-autofetch", m.ProviderAddAutoFetch(), autoFetchSig, func(on bool) {
+					kit.SettingsSwitch("padd-autofetch", locales.ProviderAddAutoFetch, autoFetchSig, func(on bool) {
 						d.AutoFetch = on
 					})
 				})
 
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 					ui.Spacer()
-					overlay.DialogActionButton("padd-cancel", m.CommonCancel, overlay.DialogToneSecondary, false, closeModal)
+					overlay.DialogActionButton("padd-cancel", locales.CommonCancel, overlay.DialogToneSecondary, false, closeModal)
 					ui.DynamicOn(readyMemo.Get, func(ready bool) {
-						overlay.DialogActionButton("padd-submit", m.ModelSettingsAddProvider, overlay.DialogTonePrimary, !ready, submit)
+						overlay.DialogActionButton("padd-submit", locales.ModelSettingsAddProvider, overlay.DialogTonePrimary, !ready, submit)
 					})
 				})
 			})
@@ -264,7 +255,7 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 	})
 }
 
-func (a *view) buildSettingsModelsConfirmDialogs(m locales.Messages) {
+func (a *view) buildSettingsModelsConfirmDialogs() {
 	st := &a.app.Settings.SettingsModels
 	ui.DynamicOn(st.WatchDeleteProviderConf, func(conf *state.ProviderDeleteConfirmState) {
 		if conf == nil {
@@ -273,12 +264,12 @@ func (a *view) buildSettingsModelsConfirmDialogs(m locales.Messages) {
 		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 			DialogKey:    "provider-delete-confirm",
 			Icon:         icons.TriangleAlert,
-			Title:        func() string { return m.ProviderDeleteConfirm(conf.ProviderName) },
-			Detail:       func() string { return m.ProviderDeleteDetail(conf.ModelCount) },
+			Title:        func() string { return locales.ProviderDeleteConfirm(conf.ProviderName) },
+			Detail:       func() string { return locales.ProviderDeleteDetail(conf.ModelCount) },
 			CancelKey:    "pdel-cancel",
-			CancelLabel:  m.CommonCancel,
+			CancelLabel:  locales.CommonCancel,
 			ConfirmKey:   "pdel-ok",
-			ConfirmLabel: m.CommonDelete,
+			ConfirmLabel: locales.CommonDelete,
 			ConfirmTone:  overlay.DialogToneDanger,
 			OnCancel: func() {
 				st.SetDeleteProviderConf(nil)
@@ -294,10 +285,10 @@ func (a *view) buildSettingsModelsConfirmDialogs(m locales.Messages) {
 		if conf == nil {
 			return
 		}
-		title := func() string { return m.ProviderModelsDeleteManyConfirm(len(conf.ModelIDs)) }
+		title := func() string { return locales.ProviderModelsDeleteManyConfirm(len(conf.ModelIDs)) }
 		if len(conf.ModelIDs) == 1 {
 			modelID := conf.ModelIDs[0]
-			title = func() string { return m.ProviderModelsDeleteConfirm(modelID) }
+			title = func() string { return locales.ProviderModelsDeleteConfirm(modelID) }
 		}
 		// 删掉的若有当前默认模型，先说清楚之后要另选一个。
 		var detail func() string
@@ -312,9 +303,9 @@ func (a *view) buildSettingsModelsConfirmDialogs(m locales.Messages) {
 				if activeID != conf.ProviderID+"/"+id {
 					continue
 				}
-				detail = m.ProviderModelsDeleteManyDefaultDetail
+				detail = locales.ProviderModelsDeleteManyDefaultDetail
 				if len(conf.ModelIDs) == 1 {
-					detail = m.ProviderModelsDeleteDefaultDetail
+					detail = locales.ProviderModelsDeleteDefaultDetail
 				}
 			}
 		}
@@ -324,9 +315,9 @@ func (a *view) buildSettingsModelsConfirmDialogs(m locales.Messages) {
 			Title:        title,
 			Detail:       detail,
 			CancelKey:    "mdel-cancel",
-			CancelLabel:  m.CommonCancel,
+			CancelLabel:  locales.CommonCancel,
 			ConfirmKey:   "mdel-ok",
-			ConfirmLabel: m.CommonDelete,
+			ConfirmLabel: locales.CommonDelete,
 			ConfirmTone:  overlay.DialogToneDanger,
 			OnCancel: func() {
 				st.SetDeleteModelsConf(nil)
@@ -349,12 +340,12 @@ func (a *view) buildSettingsModelsConfirmDialogs(m locales.Messages) {
 			DialogKey:    "providers-export-confirm",
 			Icon:         icons.TriangleAlert,
 			IconColor:    func(cur theme.Palette) s.Color { return cur.Warning },
-			Title:        m.ProviderTransferExportConfirm,
-			Detail:       m.ProviderTransferExportDetail,
+			Title:        locales.ProviderTransferExportConfirm,
+			Detail:       locales.ProviderTransferExportDetail,
 			CancelKey:    "pexp-cancel",
-			CancelLabel:  m.CommonCancel,
+			CancelLabel:  locales.CommonCancel,
 			ConfirmKey:   "pexp-ok",
-			ConfirmLabel: m.ProviderTransferExportAction,
+			ConfirmLabel: locales.ProviderTransferExportAction,
 			ConfirmTone:  overlay.DialogTonePrimary,
 			OnCancel: func() {
 				st.SetExportConfirm(false)

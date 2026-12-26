@@ -16,6 +16,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -145,7 +146,8 @@ type projectLayersKey struct {
 	count  int
 }
 
-func (a *view) buildProjectLayerCardsSection(m locales.Messages) {
+func (a *view) buildProjectLayerCardsSection() {
+	c := ui.Current()
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
@@ -172,43 +174,49 @@ func (a *view) buildProjectLayerCardsSection(m locales.Messages) {
 					s.Width(s.Fill), s.Padding(14, 16), s.Gap(6), s.BorderWidth(1),
 					table.SectionCardStyle(r),
 				).Children(func() {
-					ui.Text(m.SettingsProjectConfigTitle(card.Name)).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(s.Palette.Text))
+					ui.Text(func() string {
+						return locales.In(c.Locale()).SettingsProjectConfigTitle(card.Name)
+					}).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(s.Palette.Text))
 					ui.Text(cfg.Path).Style(s.Font("monospace"), s.FontSize(11.5), s.TextColor(inkFaint)).Selectable()
 
 					if cfg.Error != "" {
 						ui.Text(cfg.Error).Style(s.FontSize(12), s.TextColor(s.Palette.Danger)).Selectable()
 					}
 					if cfg.Error == "" && len(cfg.Overrides) == 0 && len(cfg.Loosened) == 0 && len(cfg.Refused) == 0 {
-						ui.Text(m.SettingsProjectConfigNoOverrides()).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+						ui.Text(locales.SettingsProjectConfigNoOverrides).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 					}
-					for _, ov := range cfg.Overrides {
+					for _, rawOv := range cfg.Overrides {
+						ov := rawOv
 						ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.Padding(2, 0)).Children(func() {
 							ui.Text(ov.Key).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(s.Palette.Text))
 							ui.Row().Style(s.Padding(0, 0, 0, 12), s.Gap(4), s.Wrap(true)).Children(func() {
-								ui.Text(m.SettingsProjectConfigProjectVal()).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+								ui.Text(locales.SettingsProjectConfigProjectVal).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 								ui.Text(ov.ProjectValue).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(s.Palette.Text))
 							})
 							ui.Row().Style(s.Padding(0, 0, 0, 12), s.Gap(4), s.Wrap(true)).Children(func() {
-								ui.Text(m.SettingsProjectConfigGlobalVal()).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+								ui.Text(locales.SettingsProjectConfigGlobalVal).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 								ui.Text(ov.GlobalValue).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-								modeLabel := m.SettingsProjectConfigCovered()
-								if ov.Kind == "array" {
-									modeLabel = m.SettingsProjectConfigReplaced()
-								}
-								ui.Text(m.SettingsProjectConfigOverrodeMode(modeLabel)).Style(s.FontSize(12), s.TextColor(accent))
+								ui.Text(func() string {
+									loc := locales.In(c.Locale())
+									modeLabel := loc.SettingsProjectConfigCovered()
+									if ov.Kind == "array" {
+										modeLabel = loc.SettingsProjectConfigReplaced()
+									}
+									return loc.SettingsProjectConfigOverrodeMode(modeLabel)
+								}).Style(s.FontSize(12), s.TextColor(accent))
 							})
 						})
 					}
 					for _, key := range cfg.Loosened {
 						ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
 							ui.Text(key).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(s.Palette.Text))
-							ui.Text(m.SettingsProjectConfigLoosened()).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+							ui.Text(locales.SettingsProjectConfigLoosened).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 						})
 					}
 					for _, key := range cfg.Refused {
 						ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
 							ui.Text(key).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(s.Palette.Text))
-							ui.Text(m.SettingsProjectConfigRefused()).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+							ui.Text(locales.SettingsProjectConfigRefused).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 						})
 					}
 				})
@@ -217,17 +225,15 @@ func (a *view) buildProjectLayerCardsSection(m locales.Messages) {
 	})
 }
 
+func isEnglishLocale(loc string) bool {
+	return strings.EqualFold(strings.TrimSpace(locales.In(loc).SettingsTitle()), "Settings")
+}
+
 // buildChatWorkspaceRootRow 渲染通用设置页的「聊天临时工作区目录」行，支持原生目录选择、安全校验内联提示与一键恢复默认。
-func (a *view) buildChatWorkspaceRootRow(m locales.Messages) {
+func (a *view) buildChatWorkspaceRootRow() {
+	c := ui.Current()
 	errSig := ui.NewSignal("")
 	r := theme.Reader()
-	isEN := strings.EqualFold(strings.TrimSpace(m.SettingsTitle()), "Settings")
-	rowTitle, detailPrefix, resetLbl, pickLbl, resetToast := "聊天临时工作区",
-		"无项目聊天写脚本或运行命令时使用的默认沙箱目录：", "恢复默认", "更改目录", "已恢复默认聊天临时工作区目录"
-	if isEN {
-		rowTitle, detailPrefix, resetLbl, pickLbl, resetToast = "Scratch Workspace",
-			"Default sandbox folder for standalone chats without a project: ", "Reset default", "Choose folder", "Reset to default scratch workspace"
-	}
 	ui.Row().Key("set-chat-ws-row").Style(
 		s.Width(s.Fill), s.Wrap(true), s.Padding(12, theme.Space16),
 		s.GapX(theme.Space16), s.GapY(theme.Space8), s.Align(s.Center),
@@ -237,54 +243,89 @@ func (a *view) buildChatWorkspaceRootRow(m locales.Messages) {
 				ui.Icon(icons.FolderOpen).Style(s.Width(16), s.Height(16), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted })))
 			})
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
-				ui.Text(rowTitle).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 				ui.Text(func() string {
-					return detailPrefix + a.app.ChatWorkspaceRoot()
+					if isEnglishLocale(c.Locale()) {
+						return "Scratch Workspace"
+					}
+					return "聊天临时工作区"
+				}).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
+				ui.Text(func() string {
+					prefix := "无项目聊天写脚本或运行命令时使用的默认沙箱目录："
+					if isEnglishLocale(c.Locale()) {
+						prefix = "Default sandbox folder for standalone chats without a project: "
+					}
+					return prefix + a.app.ChatWorkspaceRoot()
 				}).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(s.Palette.TextMuted)).Selectable()
 			})
 		})
 		ui.Box().Style(s.NoShrink(true), s.MaxWidth(s.Percent(100))).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-				kit.MiniActionButton("set-chat-ws-reveal", icons.ExternalLink, func() string { return m.SettingsRevealInFinder() }, func() {
+				kit.MiniActionButton("set-chat-ws-reveal", icons.ExternalLink, locales.SettingsRevealInFinder, func() {
 					mygo.Shell.ShowItemInFolder(ui.Untrack(a.app.ChatWorkspaceRoot))
 				})
 				ui.Show(func() bool { return strings.TrimSpace(a.app.Prefs.ChatWorkspaceRoot()) != "" }, func() {
-					kit.SettingsButton("set-chat-ws-reset", resetLbl, func() {
-						a.app.Prefs.SetChatWorkspaceRoot("")
-						errSig.Set("")
-						a.app.SavePreferences()
-						a.app.PushToast(ui.Toast{Title: resetToast, Type: "success"})
+					action.Button(action.ButtonSpec{
+						Key: "set-chat-ws-reset",
+						Label: func() string {
+							if isEnglishLocale(c.Locale()) {
+								return "Reset default"
+							}
+							return "恢复默认"
+						},
+						Tone: action.ToneOutline,
+						Size: action.SizeMD,
+						OnClick: func() {
+							a.app.Prefs.SetChatWorkspaceRoot("")
+							errSig.Set("")
+							a.app.SavePreferences()
+							toastTitle := "已恢复默认聊天临时工作区目录"
+							if isEnglishLocale(ui.Untrack(c.Locale)) {
+								toastTitle = "Reset to default scratch workspace"
+							}
+							a.app.PushToast(ui.Toast{Title: toastTitle, Type: "success"})
+						},
 					})
 				})
-				kit.SettingsButton("set-chat-ws-pick", pickLbl, func() {
-					dlg := a.app.Host.OpenDirDialog
-					if dlg == nil || a.app.RT == nil || !a.app.RT.HasDispatch() {
-						return
-					}
-					update := a.app.RT.Dispatch
-					go func() {
-						paths, err := dlg(mygo.OpenDialogOptions{
-							Title:     "选择聊天临时工作区根目录",
-							Directory: true,
-						})
-						if err != nil || len(paths) == 0 {
+				action.Button(action.ButtonSpec{
+					Key: "set-chat-ws-pick",
+					Label: func() string {
+						if isEnglishLocale(c.Locale()) {
+							return "Choose folder"
+						}
+						return "更改目录"
+					},
+					Tone: action.ToneOutline,
+					Size: action.SizeMD,
+					OnClick: func() {
+						dlg := a.app.Host.OpenDirDialog
+						if dlg == nil || a.app.RT == nil || !a.app.RT.HasDispatch() {
 							return
 						}
-						picked := paths[0]
-						update(func() {
-							valid, vErr := a.app.ValidateChatWorkspaceRoot(picked)
-							if vErr != nil {
-								msg := "该目录不可作为聊天临时工作区（请勿选择系统目录、主目录本身或 Plume 数据目录）"
-								errSig.Set(msg)
-								a.app.PushToast(ui.Toast{Title: msg, Type: "error"})
+						update := a.app.RT.Dispatch
+						go func() {
+							paths, err := dlg(mygo.OpenDialogOptions{
+								Title:     "选择聊天临时工作区根目录",
+								Directory: true,
+							})
+							if err != nil || len(paths) == 0 {
 								return
 							}
-							errSig.Set("")
-							a.app.Prefs.SetChatWorkspaceRoot(valid)
-							a.app.SavePreferences()
-							a.app.PushToast(ui.Toast{Title: "已更新聊天临时工作区目录", Type: "success"})
-						})
-					}()
+							picked := paths[0]
+							update(func() {
+								valid, vErr := a.app.ValidateChatWorkspaceRoot(picked)
+								if vErr != nil {
+									msg := "该目录不可作为聊天临时工作区（请勿选择系统目录、主目录本身或 Plume 数据目录）"
+									errSig.Set(msg)
+									a.app.PushToast(ui.Toast{Title: msg, Type: "error"})
+									return
+								}
+								errSig.Set("")
+								a.app.Prefs.SetChatWorkspaceRoot(valid)
+								a.app.SavePreferences()
+								a.app.PushToast(ui.Toast{Title: "已更新聊天临时工作区目录", Type: "success"})
+							})
+						}()
+					},
 				})
 			})
 		})

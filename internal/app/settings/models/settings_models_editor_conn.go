@@ -14,6 +14,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -50,7 +51,7 @@ type readOnlyConnSnap struct {
 	test      providerTestSnap
 }
 
-func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages) {
+func (a *view) buildProviderConnectionCard(providerID string) {
 	prov := setproviders.FindDisplayProvider(a.app, providerID)
 	if prov == nil {
 		return
@@ -76,7 +77,7 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 			if cur == nil {
 				return
 			}
-			setproviders.BuildReadOnlyProviderConnectionCard(a.app, a.host.Providers, *cur, snap.test.testing, snap.test.hasRes, snap.test.result(), m)
+			setproviders.BuildReadOnlyProviderConnectionCard(a.app, a.host.Providers, *cur, snap.test.testing, snap.test.hasRes, snap.test.result())
 		})
 		return
 	}
@@ -123,7 +124,7 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 		return a.readProviderTestSnap(providerID)
 	})
 
-	kit.SettingsSectionBlock(m.ProviderConnectionSection(), func() {
+	table.SectionBlock(locales.ProviderConnectionSection, nil, func() {
 		kit.BuildProviderFieldRow("Base URL", "", func() {
 			box, in := form.TextField(form.TextFieldSpec{
 				BoxKey:        "provider-url-box-" + providerID,
@@ -160,7 +161,7 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 		})
 
 		winSize := ui.Current().Size()
-		kit.BuildProviderFieldRow(m.ProviderApiFormat(), "", func() {
+		buildModelFieldRow(locales.ProviderApiFormat, func() {
 			ui.DynamicOn(func() bool {
 				_, detailW, _ := kit.SettingsModelsLayoutWidths(winSize.Get().Width)
 				return detailW < 440
@@ -196,7 +197,7 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 							label:    "API Key",
 							placeholder: func() string {
 								if hasSavedKey.Get() {
-									return m.ProviderKeySavedPlaceholder()
+									return locales.ProviderKeySavedPlaceholder()
 								}
 								return "sk-…"
 							},
@@ -223,9 +224,9 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 						Icon: icons.Eye,
 						Label: func() string {
 							if showKeySig.Get() {
-								return m.ProviderHideKey()
+								return locales.ProviderHideKey()
 							}
-							return m.ProviderShowKey()
+							return locales.ProviderShowKey()
 						},
 						Size:     theme.HeightForm,
 						IconSize: 14,
@@ -256,7 +257,7 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 						case 1:
 							action.Button(action.ButtonSpec{
 								Key:     "provider-key-save-" + providerID,
-								Label:   func() string { return m.CommonSave() },
+								Label:   locales.CommonSave,
 								Icon:    icons.Check,
 								Tone:    action.TonePrimary,
 								Size:    action.SizeLG,
@@ -266,8 +267,8 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 							action.IconButton(action.IconSpec{
 								Key:      "provider-key-clear-" + providerID,
 								Icon:     icons.Trash2,
-								Label:    func() string { return m.ProviderClearKey() },
-								Tooltip:  func() string { return m.ProviderClearKey() },
+								Label:    locales.ProviderClearKey,
+								Tooltip:  locales.ProviderClearKey,
 								Size:     theme.HeightForm,
 								IconSize: 14,
 								Tone:     action.IconToneDangerHover,
@@ -276,7 +277,7 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 						}
 					})
 					ui.DynamicOn(testSnap.Get, func(ts providerTestSnap) {
-						setproviders.BuildProviderTestButton(a.app, a.host.Providers, providerID, ts.testing, ts.hasRes, ts.result(), m, func() {
+						setproviders.BuildProviderTestButton(a.app, a.host.Providers, providerID, ts.testing, ts.hasRes, ts.result(), func() {
 							if strings.TrimSpace(keySig.Peek()) != "" {
 								commitKey()
 							}
@@ -287,7 +288,21 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 		})
 
 		ui.DynamicOn(testSnap.Get, func(ts providerTestSnap) {
-			setproviders.BuildProviderTestFeedback(a.app, providerID, ts.testing, ts.hasRes, ts.result(), m)
+			setproviders.BuildProviderTestFeedback(a.app, providerID, ts.testing, ts.hasRes, ts.result())
+		})
+	})
+}
+
+func buildModelFieldRow(labelFn func() string, control func()) {
+	ui.Row().Style(
+		s.Width(s.Fill), s.Wrap(true), s.Padding(theme.Space12, theme.Space16),
+		s.GapX(theme.Space12), s.GapY(theme.Space6), s.Align(s.Start),
+	).Children(func() {
+		ui.Row().Style(s.Width(84), s.MinHeight(theme.HeightForm), s.NoShrink(true), s.Align(s.Center)).Children(func() {
+			ui.Text(labelFn).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
+		})
+		ui.Column().Style(s.Grow(1), s.Basis(320), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Gap(theme.Space6)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.MinHeight(theme.HeightForm), s.MinWidth(0), s.Align(s.Center)).Children(control)
 		})
 	})
 }

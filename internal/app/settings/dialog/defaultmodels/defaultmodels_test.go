@@ -92,9 +92,9 @@ func TestDefaultModelsPageMutuallyExclusivePickersAndErrorBanner(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(20)).Children(func() {
-			BuildPage(m, st, host)
+			BuildPage(st, host)
 		})
-		BuildOverlays(m, st, host)
+		BuildOverlays(st, host)
 	}, 760, 760)
 	tester.Frame()
 
@@ -230,9 +230,10 @@ func TestDefaultModelsEmptyStatesAndEnglishLocale(t *testing.T) {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		theme.Bind(theme.StaticReader(p))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(20)).Children(func() {
-			BuildPage(m, st, host)
+			BuildPage(st, host)
 		})
 	}, 760, 720)
+	defer tester.SetLocale("")
 	tester.SetLocale("en")
 	tester.Frame()
 
@@ -273,17 +274,18 @@ func TestDefaultModelsUnmountRemountAndReactiveHost(t *testing.T) {
 	}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
-	m := locales.In("zh-Hans")
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Show(mounted.Get, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(20)).Children(func() {
-				BuildPage(m, st, curHost)
+				BuildPage(st, curHost)
 			})
-			BuildOverlays(m, st, curHost)
+			BuildOverlays(st, curHost)
 		})
 	}, 760, 760)
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
 	if !tester.HasText("Claude Haiku 4.5") {
@@ -347,15 +349,15 @@ func TestDefaultModelsDynamicOptionsAndLocaleRefresh(t *testing.T) {
 	}
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
-	m := locales.In("zh-Hans")
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(20)).Children(func() {
-			BuildPage(m, st, host)
+			BuildPage(st, host)
 		})
-		BuildOverlays(m, st, host)
+		BuildOverlays(st, host)
 	}, 760, 760)
+	defer tester.SetLocale("")
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
@@ -429,9 +431,9 @@ func TestDefaultChatModelIntegratedEffortFooter(t *testing.T) {
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(p))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(20)).Children(func() {
-			BuildPage(m, st, host)
+			BuildPage(st, host)
 		})
-		BuildOverlays(m, st, host)
+		BuildOverlays(st, host)
 	}, 760, 640)
 	defer tt.Close()
 

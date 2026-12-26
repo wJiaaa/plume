@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
@@ -132,7 +131,7 @@ func probeTargetDisplayName(p llm.ProviderConfig, targetModelID string) string {
 	return "/v1/models"
 }
 
-func formatProviderTestToast(m locales.Messages, providerName, target string, res llm.ProviderTestResult) ui.Toast {
+func formatProviderTestToast(providerName, target string, res llm.ProviderTestResult) ui.Toast {
 	label := strings.TrimSpace(res.Message)
 	if label == "" {
 		label = target
@@ -141,15 +140,15 @@ func formatProviderTestToast(m locales.Messages, providerName, target string, re
 		label = providerName
 	}
 	if res.OK {
-		title := fmt.Sprintf("%s · %s", m.ProviderTestPassed(), label)
+		title := fmt.Sprintf("%s · %s", locales.ProviderTestPassed(), label)
 		if res.LatencyMs > 0 {
-			title = fmt.Sprintf("%s · %s (%dms)", m.ProviderTestPassed(), label, res.LatencyMs)
+			title = fmt.Sprintf("%s · %s (%dms)", locales.ProviderTestPassed(), label, res.LatencyMs)
 		}
 		return ui.Toast{Title: title, Type: "success"}
 	}
-	title := m.ProviderTestFailed()
+	title := locales.ProviderTestFailed()
 	if strings.TrimSpace(providerName) != "" {
-		title = fmt.Sprintf("%s · %s", m.ProviderTestFailed(), providerName)
+		title = fmt.Sprintf("%s · %s", locales.ProviderTestFailed(), providerName)
 	}
 	return ui.Toast{Title: title, Description: res.Message, Type: "error"}
 }
@@ -228,8 +227,7 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 				}
 				a.app.Settings.SettingsModels.ModelTestResults[key] = res
 			}
-			m := locales.In(i18n.Locale())
-			a.app.PushToast(formatProviderTestToast(m, snap.Name, target, res))
+			a.app.PushToast(formatProviderTestToast(snap.Name, target, res))
 			a.app.Settings.SettingsModels.BumpPageRev()
 		}
 		if async {

@@ -85,15 +85,30 @@ func (a *view) commandsSettingsActiveCWD() string {
 	return commands.IsAbsoluteProject(a.commandsState().ActiveCWD(a.commandsSettingsProjects()))
 }
 
-func (a *view) commandsSettingsHost(m locales.Messages) commandsview.Host {
-	entries := kit.BuiltinCommandEntries(m)
-	builtins := make([]commandsview.BuiltinItem, 0, len(entries))
-	for _, entry := range entries {
+func (a *view) commandsSettingsHost() commandsview.Host {
+	c := ui.Current()
+	baseEntries := kit.BuiltinCommandEntries(locales.In(""))
+	builtins := make([]commandsview.BuiltinItem, 0, len(baseEntries))
+	for _, entry := range baseEntries {
+		name := entry.Name
 		builtins = append(builtins, commandsview.BuiltinItem{
-			Name:         entry.Name,
-			Description:  entry.Description,
+			Name: name,
+			Description: func() string {
+				for _, cur := range kit.BuiltinCommandEntries(locales.In(c.Locale())) {
+					if cur.Name == name {
+						return cur.Description
+					}
+				}
+				return ""
+			},
 			ArgumentHint: entry.ArgumentHint,
 		})
+	}
+	activeLocale := func() string {
+		if c != nil {
+			return ui.Untrack(c.Locale)
+		}
+		return locales.ActiveLocale()
 	}
 	return commandsview.Host{
 		Projects:       a.commandsSettingsProjects,
@@ -103,17 +118,19 @@ func (a *view) commandsSettingsHost(m locales.Messages) commandsview.Host {
 		OnRefresh:      func() { a.startCommandsRefresh(commandsRefreshOptions{force: true, notifyInline: true}) },
 		OnScopeChanged: func(_ string) { a.startCommandsRefresh(commandsRefreshOptions{force: true, notifyInline: true}) },
 		OnOpenPath:     func(path string) { a.openCommandFile(path) },
-		OnOpenFolder:   func(scope commands.Scope, cwd string) { a.openCommandFolder(scope, cwd, m) },
-		OnCreate:       func(name string, scope commands.Scope, cwd string) { a.createCommandFromSettings(name, scope, cwd, m) },
-		OnRemove:       func(cmd commands.DiskCommand, cwd string) { a.removeCommandFromSettings(cmd, cwd, m) },
+		OnOpenFolder:   func(scope commands.Scope, cwd string) { a.openCommandFolder(scope, cwd, activeLocale()) },
+		OnCreate: func(name string, scope commands.Scope, cwd string) {
+			a.createCommandFromSettings(name, scope, cwd, activeLocale())
+		},
+		OnRemove: func(cmd commands.DiskCommand, cwd string) { a.removeCommandFromSettings(cmd, cwd, activeLocale()) },
 	}
 }
 
-func (a *view) buildCommandsSettingsPage(m locales.Messages) {
+func (a *view) buildCommandsSettingsPage() {
 	st := a.commandsState()
-	host := a.commandsSettingsHost(m)
+	host := a.commandsSettingsHost()
 	if !a.app.Settings.SettingsOpen {
-		commandsview.BuildPage(m, st, host)
+		commandsview.BuildPage(st, host)
 		return
 	}
 	if a.app.Settings.SettingsSection == state.SecCommands {
@@ -125,27 +142,18 @@ func (a *view) buildCommandsSettingsPage(m locales.Messages) {
 			a.startCommandsRefresh(commandsRefreshOptions{force: true, notifyInline: false})
 		}
 	}
-	commandsview.BuildPage(m, st, host)
+	commandsview.BuildPage(st, host)
 }
 
 func (a *view) buildCommandsSettingsOverlays() {
-	c := ui.Current()
-	type overlayKey struct {
-		on  bool
-		loc string
-	}
-	active := ui.NewMemo(func() overlayKey {
-		return overlayKey{
-			on:  a.app.Settings.WatchOpen() && a.app.Settings.WatchSection() == state.SecCommands,
-			loc: c.Locale(),
-		}
+	active := ui.NewMemo(func() bool {
+		return a.app.Settings.WatchOpen() && a.app.Settings.WatchSection() == state.SecCommands
 	})
-	ui.DynamicOn(active.Get, func(k overlayKey) {
-		if !k.on {
+	ui.DynamicOn(active.Get, func(on bool) {
+		if !on {
 			return
 		}
-		m := locales.In(k.loc)
-		commandsview.BuildOverlays(m, a.commandsState(), a.commandsSettingsHost(m))
+		commandsview.BuildOverlays(a.commandsState(), a.commandsSettingsHost())
 	})
 }
 
@@ -220,12 +228,12 @@ func (a *view) openCommandFile(path string) {
 	}
 }
 
-func (a *view) openCommandFolder(scope commands.Scope, cwd string, m locales.Messages) {
+func (a *view) openCommandFolder(scope commands.Scope, cwd, locale string) {
 	dir, err := commands.EnsureFolder(a.app.DataDir, cwd, scope)
 	if err != nil {
 		msg := err.Error()
 		if errors.Is(err, commands.ErrScopeNeedsProject) {
-			msg = m.CmdScopeNeedsProject()
+			msg = locales.In(locale).CmdScopeNeedsProject()
 		}
 		a.app.PushToast(ui.Toast{Title: msg, Type: "error"})
 		return
@@ -235,7 +243,8 @@ func (a *view) openCommandFolder(scope commands.Scope, cwd string, m locales.Mes
 	}
 }
 
-func commandCreateErrorText(err error, name string, m locales.Messages) string {
+func commandCreateErrorText(err error, name, locale string) string {
+	m := locales.In(locale)
 	switch {
 	case errors.Is(err, commands.ErrInvalidName):
 		return m.CmdNameInvalid()
@@ -248,18 +257,18 @@ func commandCreateErrorText(err error, name string, m locales.Messages) string {
 	}
 }
 
-func (a *view) createCommandFromSettings(name string, scope commands.Scope, cwd string, m locales.Messages) {
+func (a *view) createCommandFromSettings(name string, scope commands.Scope, cwd, locale string) {
 	st := a.commandsState()
 	st.CreateBusy = true
 	st.CreateError = ""
 	st.Notify()
 	dataDir := a.app.DataDir
-	tpl := m.CmdTemplate(name)
+	tpl := locales.In(locale).CmdTemplate(name)
 	update := a.app.RT.DispatchFn()
 
 	finish := func(file string, err error) {
 		if err != nil {
-			st.CreateError = commandCreateErrorText(err, name, m)
+			st.CreateError = commandCreateErrorText(err, name, locale)
 			st.CreateBusy = false
 			st.Notify()
 			return
@@ -289,7 +298,7 @@ func (a *view) createCommandFromSettings(name string, scope commands.Scope, cwd 
 	}()
 }
 
-func (a *view) removeCommandFromSettings(cmd commands.DiskCommand, cwd string, m locales.Messages) {
+func (a *view) removeCommandFromSettings(cmd commands.DiskCommand, cwd, locale string) {
 	st := a.commandsState()
 	st.SetPending(cmd.Path, true)
 	dataDir := a.app.DataDir
@@ -307,6 +316,7 @@ func (a *view) removeCommandFromSettings(cmd commands.DiskCommand, cwd string, m
 		return false, trashFn(cmd.Path)
 	}
 	finish := func(notLoaded bool, err error) {
+		m := locales.In(locale)
 		if notLoaded {
 			a.app.PushToast(ui.Toast{Title: m.CmdDeleteFailed(m.CmdNotALoadedCommand()), Type: "error"})
 		} else if err != nil {

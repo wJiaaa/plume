@@ -50,7 +50,6 @@ func (a *view) buildProviderTestButton(
 	providerID string,
 	testing, hasRes bool,
 	res llm.ProviderTestResult,
-	m locales.Messages,
 	beforeTest func(),
 ) {
 	triggerTest := func() {
@@ -65,15 +64,20 @@ func (a *view) buildProviderTestButton(
 	switch {
 	case testing:
 		run := a.activeTestRun(providerID, "")
-		tip := m.CommonCancel()
-		if run != nil && run.target != "" {
-			tip = fmt.Sprintf("%s · %s", m.CommonCancel(), run.target)
+		target := ""
+		if run != nil {
+			target = run.target
 		}
 		tickSig := a.app.Settings.SettingsModels.EnsureTestElapsedTick()
 		primitive.ClickableBox(primitive.ClickableBoxSpec{
-			Key:     key,
-			Label:   func() string { return m.ProviderTesting() },
-			Tooltip: func() string { return tip },
+			Key:   key,
+			Label: locales.ProviderTesting,
+			Tooltip: func() string {
+				if target != "" {
+					return fmt.Sprintf("%s · %s", locales.CommonCancel(), target)
+				}
+				return locales.CommonCancel()
+			},
 			Tone:    primitive.ToneBare,
 			Radius:  primitive.RadiusBtn,
 			Height:  theme.HeightForm,
@@ -98,9 +102,9 @@ func (a *view) buildProviderTestButton(
 				ui.Text(func() string {
 					_ = tickSig.Get()
 					if elapsed := a.providerTestElapsedSeconds(a.activeTestRun(providerID, "")); elapsed > 0 {
-						return fmt.Sprintf("%s %ds", m.ProviderTesting(), elapsed)
+						return fmt.Sprintf("%s %ds", locales.ProviderTesting(), elapsed)
 					}
-					return m.ProviderTesting()
+					return locales.ProviderTesting()
 				}).Style(
 					s.FontFeatures("tnum"), s.FontSize(theme.FontControl),
 					s.FontWeight(theme.WeightMedium), s.TextColor(accent), s.SingleLine(true),
@@ -110,7 +114,7 @@ func (a *view) buildProviderTestButton(
 	case hasRes && !res.OK:
 		action.Button(action.ButtonSpec{
 			Key:     key,
-			Label:   func() string { return m.ProviderTestFailed() },
+			Label:   locales.ProviderTestFailed,
 			Tooltip: func() string { return res.Message },
 			Icon:    icons.CircleAlert,
 			Tone:    action.ToneDangerOutline,
@@ -118,14 +122,13 @@ func (a *view) buildProviderTestButton(
 			OnClick: triggerTest,
 		})
 	case hasRes && res.OK:
-		lbl, tip := m.ProviderTestPassed(), res.Message
+		tip := res.Message
 		if res.LatencyMs > 0 {
-			lbl = fmt.Sprintf("%dms", res.LatencyMs)
 			tip = fmt.Sprintf("%s · %d ms", res.Message, res.LatencyMs)
 		}
 		primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key:     key,
-			Label:   func() string { return m.ProviderTest() },
+			Label:   locales.ProviderTest,
 			Tooltip: func() string { return tip },
 			Tone:    primitive.ToneBare,
 			Radius:  primitive.RadiusBtn,
@@ -148,7 +151,12 @@ func (a *view) buildProviderTestButton(
 			OnClick: triggerTest,
 			Children: func(_ primitive.InteractiveState) {
 				ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Success), s.NoShrink(true))
-				ui.Text(lbl).Style(
+				ui.Text(func() string {
+					if res.LatencyMs > 0 {
+						return fmt.Sprintf("%dms", res.LatencyMs)
+					}
+					return locales.ProviderTestPassed()
+				}).Style(
 					s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontCaption),
 					s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Success), s.SingleLine(true),
 				)
@@ -157,7 +165,7 @@ func (a *view) buildProviderTestButton(
 	default:
 		action.Button(action.ButtonSpec{
 			Key:     key,
-			Label:   func() string { return m.ProviderTest() },
+			Label:   locales.ProviderTest,
 			Icon:    icons.Zap,
 			Tone:    action.ToneOutline,
 			Size:    action.SizeLG,
@@ -172,7 +180,6 @@ func (a *view) buildProviderTestFeedback(
 	providerID string,
 	testing, hasRes bool,
 	res llm.ProviderTestResult,
-	_ locales.Messages,
 ) {
 	if testing || !hasRes || res.OK {
 		return
@@ -191,13 +198,12 @@ func (a *view) buildProviderTestFeedback(
 func (a *view) buildFetchModelsButton(
 	key string,
 	fetching, disabled bool,
-	m locales.Messages,
 	onClick func(),
 ) {
 	if !fetching {
 		action.Button(action.ButtonSpec{
 			Key:      key,
-			Label:    func() string { return m.ProviderModelsFetch() },
+			Label:    locales.ProviderModelsFetch,
 			Icon:     icons.Download,
 			Tone:     action.ToneGhost,
 			Size:     action.SizeSM,
@@ -214,7 +220,7 @@ func (a *view) buildFetchModelsButton(
 		}),
 	).Children(func() {
 		a.app.DrawActionSpinner(12, r.Peek().Accent)
-		ui.Text(m.ProviderModelsFetching()).Style(
+		ui.Text(locales.ProviderModelsFetching).Style(
 			s.FontSize(theme.FontLabel),
 			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })),
 			s.SingleLine(true),
@@ -226,18 +232,17 @@ func (a *view) buildFetchModelsButton(
 func (a *view) buildModelTestButton(
 	key, providerID, modelID string,
 	isImage, testing bool,
-	m locales.Messages,
 ) {
 	if !testing {
-		tip := m.ProviderModelsTestOne()
+		tipFn := locales.ProviderModelsTestOne
 		if isImage {
-			tip = m.ProviderModelsTestImage()
+			tipFn = locales.ProviderModelsTestImage
 		}
 		action.IconButton(action.IconSpec{
 			Key:      key,
 			Icon:     icons.PlayOutline,
-			Label:    func() string { return m.ProviderModelsTestOne() + " " + modelID },
-			Tooltip:  func() string { return tip },
+			Label:    func() string { return locales.ProviderModelsTestOne() + " " + modelID },
+			Tooltip:  tipFn,
 			Size:     theme.HeightCompact,
 			IconSize: 12,
 			Tone:     action.IconToneGhost,
@@ -248,8 +253,8 @@ func (a *view) buildModelTestButton(
 	r := theme.Reader()
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:     key,
-		Label:   func() string { return m.CommonCancel() + " " + modelID },
-		Tooltip: func() string { return m.CommonCancel() },
+		Label:   func() string { return locales.CommonCancel() + " " + modelID },
+		Tooltip: locales.CommonCancel,
 		Tone:    primitive.ToneBare,
 		Radius:  primitive.RadiusSM,
 		Width:   theme.HeightCompact,

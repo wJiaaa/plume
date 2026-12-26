@@ -19,9 +19,16 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func catalogOf(st *State, host Host, m locales.Messages) []stateplugins.PluginOverview {
-	items, _ := st.catalogSnapshot(host, m)
+func catalogOf(st *State, host Host, locale string) []stateplugins.PluginOverview {
+	items, _ := st.catalogSnapshot(host, locale)
 	return items
+}
+
+func untrackLocale(c *ui.Context) string {
+	if c == nil {
+		return ""
+	}
+	return ui.Untrack(c.Locale)
 }
 
 func splitPluginsBySource(all []stateplugins.PluginOverview) (builtins, externals []stateplugins.PluginOverview) {
@@ -56,7 +63,7 @@ func pluginGroupStructKey(items []stateplugins.PluginOverview, host Host) string
 }
 
 // BuildPage 渲染「设置 › 插件」统一管理页；选中插件时渲染完整宽度的二级配置详情页，否则渲染内置与外部插件分组列表。
-func BuildPage(m locales.Messages, st *State, host Host) {
+func BuildPage(st *State, host Host) {
 	if st == nil {
 		st = &State{}
 	}
@@ -94,7 +101,7 @@ func BuildPage(m locales.Messages, st *State, host Host) {
 				return ""
 			}
 			_ = st.pageRev.Get()
-			if item, ok := findPluginByID(st, host, m, sel); ok && pluginCanOpenDetail(item, host) {
+			if item, ok := findPluginByID(st, host, untrackLocale(c), sel); ok && pluginCanOpenDetail(item, host) {
 				return sel
 			}
 			// 目标插件已卸载或不再支持配置时立即清字段回退列表，并延后同步信号避免视图构建期内写信号。
@@ -107,8 +114,8 @@ func BuildPage(m locales.Messages, st *State, host Host) {
 			return ""
 		}, func(detailID string) {
 			if detailID != "" {
-				if item, ok := findPluginByID(st, host, m, detailID); ok {
-					buildPluginDetailPage(m, st, host, item)
+				if item, ok := findPluginByID(st, host, untrackLocale(c), detailID); ok {
+					buildPluginDetailPage(st, host, item)
 					return
 				}
 			}
@@ -117,8 +124,8 @@ func BuildPage(m locales.Messages, st *State, host Host) {
 				table.PageHeader(table.PageHeaderSpec{
 					Key:      "plugins-header",
 					Icon:     icons.Box,
-					Title:    func() string { return m.SettingsPluginsTitle() },
-					Subtitle: func() string { return m.SettingsPluginsSubtitle() },
+					Title:    locales.SettingsPluginsTitle,
+					Subtitle: locales.SettingsPluginsSubtitle,
 				})
 
 				ui.DynamicOn(st.errSig.Get, func(errMsg string) {
@@ -133,48 +140,48 @@ func BuildPage(m locales.Messages, st *State, host Host) {
 					})
 				})
 
-				buildPluginGroup("builtin", m.SettingsPluginsSectionBuiltin(), func() int {
+				buildPluginGroup("builtin", locales.SettingsPluginsSectionBuiltin, func() int {
 					_ = st.pageRev.Get()
-					b, _ := splitPluginsBySource(catalogOf(st, host, m))
+					b, _ := splitPluginsBySource(catalogOf(st, host, untrackLocale(c)))
 					return len(b)
 				}, func() {
 					ui.DynamicOn(func() string {
 						_ = st.pageRev.Get()
-						b, _ := splitPluginsBySource(catalogOf(st, host, m))
+						b, _ := splitPluginsBySource(catalogOf(st, host, untrackLocale(c)))
 						return pluginGroupStructKey(b, host)
 					}, func(string) {
-						builtins, _ := splitPluginsBySource(catalogOf(st, host, m))
+						builtins, _ := splitPluginsBySource(catalogOf(st, host, untrackLocale(c)))
 						if len(builtins) == 0 {
-							buildEmptyPluginRow("plugins-empty-builtin", icons.Box, m.SettingsPluginsEmptyBuiltin(), false)
+							buildEmptyPluginRow("plugins-empty-builtin", icons.Box, locales.SettingsPluginsEmptyBuiltin, false)
 							return
 						}
 						for idx, item := range builtins {
-							buildBuiltinPluginRow(m, st, host, item, idx > 0)
+							buildBuiltinPluginRow(st, host, item, idx > 0)
 						}
 					})
 				})
 
-				buildPluginGroup("external", m.SettingsPluginsSectionExternal(), func() int {
+				buildPluginGroup("external", locales.SettingsPluginsSectionExternal, func() int {
 					_ = st.pageRev.Get()
-					_, ext := splitPluginsBySource(catalogOf(st, host, m))
+					_, ext := splitPluginsBySource(catalogOf(st, host, untrackLocale(c)))
 					return len(ext)
 				}, func() {
 					hasAutoUpdate := host.OnToggleMarketAutoUpdate != nil
 					if hasAutoUpdate {
-						buildMarketAutoUpdateRow(m, st, host)
+						buildMarketAutoUpdateRow(st, host)
 					}
 					ui.DynamicOn(func() string {
 						_ = st.pageRev.Get()
-						_, ext := splitPluginsBySource(catalogOf(st, host, m))
+						_, ext := splitPluginsBySource(catalogOf(st, host, untrackLocale(c)))
 						return pluginGroupStructKey(ext, host)
 					}, func(string) {
-						_, externals := splitPluginsBySource(catalogOf(st, host, m))
+						_, externals := splitPluginsBySource(catalogOf(st, host, untrackLocale(c)))
 						if len(externals) == 0 {
-							buildEmptyPluginRow("plugins-empty-external", icons.Shield, m.SettingsPluginsEmptyExternal(), hasAutoUpdate)
+							buildEmptyPluginRow("plugins-empty-external", icons.Shield, locales.SettingsPluginsEmptyExternal, hasAutoUpdate)
 							return
 						}
 						for idx, item := range externals {
-							buildExternalPluginRow(m, st, host, item, hasAutoUpdate || idx > 0)
+							buildExternalPluginRow(st, host, item, hasAutoUpdate || idx > 0)
 						}
 					})
 				})
@@ -183,13 +190,13 @@ func BuildPage(m locales.Messages, st *State, host Host) {
 	})
 }
 
-func findPluginByID(st *State, host Host, m locales.Messages, id string) (stateplugins.PluginOverview, bool) {
-	_, byID := st.catalogSnapshot(host, m)
+func findPluginByID(st *State, host Host, locale, id string) (stateplugins.PluginOverview, bool) {
+	_, byID := st.catalogSnapshot(host, locale)
 	item, ok := byID[id]
 	return item, ok
 }
 
-func buildPluginGroup(key, title string, countFn func() int, body func()) {
+func buildPluginGroup(key string, title func() string, countFn func() int, body func()) {
 	r := theme.Reader()
 	ui.Column().Key("plugins-grp-"+key).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(0, theme.Space2), s.Gap(theme.Space8)).Children(func() {
@@ -212,7 +219,7 @@ func buildPluginGroup(key, title string, countFn func() int, body func()) {
 	})
 }
 
-func buildMarketAutoUpdateRow(m locales.Messages, st *State, host Host) {
+func buildMarketAutoUpdateRow(st *State, host Host) {
 	readEnabled := func() bool {
 		if host.MarketAutoUpdateEnabled != nil {
 			return host.MarketAutoUpdateEnabled()
@@ -237,11 +244,11 @@ func buildMarketAutoUpdateRow(m locales.Messages, st *State, host Host) {
 		ui.Row().Style(s.Grow(1), s.Basis(220), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Align(s.Center), s.Gap(theme.Space12)).Children(func() {
 			buildPluginLeadingIcon(stateplugins.PluginOverview{Icon: icons.RefreshCw})
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
-				ui.Text(m.SettingsPluginsAutoUpdateTitle()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
-				ui.Text(m.SettingsPluginsAutoUpdateDetail()).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted))
+				ui.Text(locales.SettingsPluginsAutoUpdateTitle).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
+				ui.Text(locales.SettingsPluginsAutoUpdateDetail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted))
 			})
 		})
-		form.Switch("plugins-market-autoupdate-switch", m.SettingsPluginsAutoUpdateTitle(), checked, func(on bool) {
+		form.Switch("plugins-market-autoupdate-switch", locales.SettingsPluginsAutoUpdateTitle, checked, func(on bool) {
 			if host.OnToggleMarketAutoUpdate != nil {
 				host.OnToggleMarketAutoUpdate(on)
 			}
@@ -250,7 +257,7 @@ func buildMarketAutoUpdateRow(m locales.Messages, st *State, host Host) {
 	})
 }
 
-func buildEmptyPluginRow(key string, icon *ui.SVG, text string, topDivider bool) {
+func buildEmptyPluginRow(key string, icon *ui.SVG, text func() string, topDivider bool) {
 	r := theme.Reader()
 	attrs := []s.Attr{s.Width(s.Fill), s.Padding(theme.Space16, theme.Space16), s.Gap(theme.Space10), s.Align(s.Center)}
 	if topDivider {

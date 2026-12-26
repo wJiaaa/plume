@@ -17,11 +17,12 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildPluginDetailPage(m locales.Messages, st *State, host Host, item stateplugins.PluginOverview) {
+func buildPluginDetailPage(st *State, host Host, item stateplugins.PluginOverview) {
+	c := ui.Current()
 	r := theme.Reader()
 	id := item.ID
 	liveItem := func() stateplugins.PluginOverview {
-		if found, ok := findPluginByID(st, host, m, id); ok {
+		if found, ok := findPluginByID(st, host, untrackLocale(c), id); ok {
 			return found
 		}
 		return item
@@ -32,7 +33,7 @@ func buildPluginDetailPage(m locales.Messages, st *State, host Host, item statep
 		ui.Row().Key("plugin-detail-back-bar").Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
 				Key:     "plugin-detail-back",
-				Label:   func() string { return m.CommonBack() },
+				Label:   locales.CommonBack,
 				Tone:    primitive.ToneSubtle,
 				Radius:  primitive.RadiusSM,
 				Height:  theme.HeightSM,
@@ -48,7 +49,7 @@ func buildPluginDetailPage(m locales.Messages, st *State, host Host, item statep
 				Children: func(st primitive.InteractiveState) {
 					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 						ui.Icon(icons.ArrowLeft).Style(s.Width(13), s.Height(13), s.TextColor(st.Fg))
-						ui.Text(m.CommonBack()).Style(
+						ui.Text(locales.CommonBack).Style(
 							s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
 							s.TextColor(st.Fg), s.SingleLine(true),
 						)
@@ -73,10 +74,17 @@ func buildPluginDetailPage(m locales.Messages, st *State, host Host, item statep
 							_ = st.pageRev.Get()
 							return makePluginTitleKey(liveItem())
 						}, func(pluginTitleKey) {
-							buildPluginDetailTitleLine(m, liveItem())
+							buildPluginDetailTitleLine(st, host, liveItem())
 						})
-						if desc := strings.TrimSpace(item.Desc); desc != "" {
-							ui.Text(desc).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
+						if strings.TrimSpace(item.Desc) != "" {
+							fallbackDesc := strings.TrimSpace(item.Desc)
+							ui.Text(func() string {
+								_ = st.pageRev.Get()
+								if found, ok := findPluginByID(st, host, c.Locale(), id); ok {
+									return strings.TrimSpace(found.Desc)
+								}
+								return fallbackDesc
+							}).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
 						}
 						if item.Source == stateplugins.SourceExternal {
 							buildCapabilityBadges(id+"-detail", item.Capabilities, 0)
@@ -84,7 +92,7 @@ func buildPluginDetailPage(m locales.Messages, st *State, host Host, item statep
 								_ = st.pageRev.Get()
 								return makePluginDiagKey(liveItem())
 							}, func(pluginDiagKey) {
-								buildExternalDiagnosticLine(m, liveItem())
+								buildExternalDiagnosticLine(liveItem())
 							})
 						} else {
 							ui.DynamicOn(func() string {
@@ -92,7 +100,13 @@ func buildPluginDetailPage(m locales.Messages, st *State, host Host, item statep
 								return strings.TrimSpace(liveItem().Reason)
 							}, func(reason string) {
 								if reason != "" {
-									ui.Text(reason).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.Danger))
+									ui.Text(func() string {
+										_ = st.pageRev.Get()
+										if found, ok := findPluginByID(st, host, c.Locale(), id); ok {
+											return strings.TrimSpace(found.Reason)
+										}
+										return reason
+									}).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.Danger))
 								}
 							})
 						}
@@ -101,10 +115,10 @@ func buildPluginDetailPage(m locales.Messages, st *State, host Host, item statep
 
 				ui.Row().Key("plugin-detail-acts-"+id).Style(s.Align(s.Center), s.Gap(theme.Space8), s.NoShrink(true)).Children(func() {
 					if item.CanDisable {
-						buildPluginToggleSwitch(m, st, host, item)
+						buildPluginToggleSwitch(st, host, item)
 					} else if item.Source == stateplugins.SourceBuiltin {
 						display.Badge(display.BadgeSpec{
-							Text: func() string { return m.SettingsPluginsAlwaysOn() },
+							Text: locales.SettingsPluginsAlwaysOn,
 							Tone: display.BadgeNeutral,
 						})
 					}
@@ -124,7 +138,7 @@ func buildPluginDetailPage(m locales.Messages, st *State, host Host, item statep
 			})
 		})
 
-		buildPluginEnginesSection(m, st, host, item, true)
+		buildPluginEnginesSection(st, host, item, true)
 
 		// 3. 插件配置主体（按 hasSettings / builtinDisabled / enabled / canRender 四态切替，不随无关 pageRev 误拆重建；
 		// 外部插件停用、不可用或配置挂载失败时整块隐藏，不再遗留空标题或滞留骨架屏）
@@ -156,10 +170,10 @@ func buildPluginDetailPage(m locales.Messages, st *State, host Host, item statep
 				ui.Column().Key("plugin-settings-"+id).Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Padding(0, theme.Space2)).Children(func() {
 						ui.Icon(icons.Sliders).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted))
-						ui.Text(m.SettingsPluginsConfigTitle()).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.TextMuted))
+						ui.Text(locales.SettingsPluginsConfigTitle).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.TextMuted))
 					})
 					if k.disabledHint {
-						buildPluginDetailDisabledHint(m, liveItem())
+						buildPluginDetailDisabledHint(liveItem())
 						return
 					}
 					host.BuildSettingsBody(id)
@@ -173,21 +187,30 @@ func buildPluginDetailIcon(item stateplugins.PluginOverview) {
 	buildPluginIconBadge(item, 36, 20, 18)
 }
 
-func buildPluginDetailTitleLine(m locales.Messages, item stateplugins.PluginOverview) {
+func buildPluginDetailTitleLine(st *State, host Host, item stateplugins.PluginOverview) {
+	c := ui.Current()
 	r := theme.Reader()
+	id := item.ID
+	fallbackName := item.Name
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
-		ui.Text(item.Name).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
+		ui.Text(func() string {
+			_ = st.pageRev.Get()
+			if cur, ok := findPluginByID(st, host, c.Locale(), id); ok && cur.Name != "" {
+				return cur.Name
+			}
+			return fallbackName
+		}).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 		if ver := strings.TrimSpace(item.Version); ver != "" {
 			if !strings.HasPrefix(ver, "v") {
 				ver = "v" + ver
 			}
 			ui.Text(ver).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 		}
-		statusLabel, statusTone := pluginPhaseBadge(item, m)
-		display.Badge(display.BadgeSpec{Text: func() string { return statusLabel }, Tone: statusTone, Dot: true})
+		statusLabelFn, statusTone := pluginPhaseBadge(item)
+		display.Badge(display.BadgeSpec{Text: statusLabelFn, Tone: statusTone, Dot: true})
 		if item.Source == stateplugins.SourceBuiltin {
-			if cat := pluginCategoryLabel(item.Category, m); cat != "" {
-				display.Badge(display.BadgeSpec{Text: func() string { return cat }, Tone: display.BadgeNeutral})
+			if catFn := pluginCategoryLabel(item.Category); catFn != nil {
+				display.Badge(display.BadgeSpec{Text: catFn, Tone: display.BadgeNeutral})
 			}
 		} else {
 			if rtLabel := externalRuntimeLabel(item.Runtime); rtLabel != "" {
@@ -207,8 +230,9 @@ func buildPluginDetailTitleLine(m locales.Messages, item stateplugins.PluginOver
 			}
 		}
 		if item.ToolCount > 0 {
+			toolCount := item.ToolCount
 			display.Badge(display.BadgeSpec{
-				Text: func() string { return m.SettingsPluginsToolCount(item.ToolCount) },
+				Text: func() string { return locales.SettingsPluginsToolCount(toolCount) },
 				Tone: display.BadgeNeutral,
 			})
 		}
@@ -219,7 +243,7 @@ func pluginCanOpenDetail(item stateplugins.PluginOverview, host Host) bool {
 	return item.HasSettings && host.BuildSettingsBody != nil
 }
 
-func buildPluginDetailDisabledHint(m locales.Messages, item stateplugins.PluginOverview) {
+func buildPluginDetailDisabledHint(item stateplugins.PluginOverview) {
 	icon := item.Icon
 	if icon == nil {
 		icon = icons.Box
@@ -230,7 +254,7 @@ func buildPluginDetailDisabledHint(m locales.Messages, item stateplugins.PluginO
 		table.SectionCardStyle(r),
 	).Children(func() {
 		ui.Icon(icon).Style(s.Width(18), s.Height(18), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))
-		ui.Text(m.SettingsPluginDisabledGeneric()).Style(
+		ui.Text(locales.SettingsPluginDisabledGeneric).Style(
 			s.FontSize(theme.FontCaption), s.LineHeight(1.45),
 			s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0),
 		)

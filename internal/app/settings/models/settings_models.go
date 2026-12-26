@@ -68,7 +68,7 @@ func providerListSignature(providers []llm.ProviderConfig) uint64 {
 	return h
 }
 
-func (a *view) buildModelsPage(m locales.Messages) {
+func (a *view) buildModelsPage() {
 	st := &a.app.Settings.SettingsModels
 	r := theme.Reader()
 	a.resolveSelectedProvider()
@@ -76,12 +76,12 @@ func (a *view) buildModelsPage(m locales.Messages) {
 	// 模型设置是主从分栏工作台，顶部保持单行整合（左侧目录同步状态，右侧导入导出与添加供应商），
 	// 避免额外叠加页头挤占 760px 高度下的编辑器首屏与模型列表，并保持「立即更新」与「添加供应商」同行对齐。
 	ui.Row().Key("models-page-header").Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space10)).Children(func() {
-		a.buildModelCatalogStatus(m)
+		a.buildModelCatalogStatus()
 		transferOpenFn := st.WatchTransferMenuOpen
 		action.IconButton(action.IconSpec{
 			Key:         "models-transfer-more",
 			Icon:        icons.MoreHorizontal,
-			Label:       func() string { return m.CommonMore() },
+			Label:       locales.CommonMore,
 			Size:        theme.HeightForm,
 			IconSize:    16,
 			Tone:        action.IconToneMuted,
@@ -95,7 +95,7 @@ func (a *view) buildModelsPage(m locales.Messages) {
 		})
 		action.Button(action.ButtonSpec{
 			Key:   "models-add-provider",
-			Label: func() string { return m.ModelSettingsAddProvider() },
+			Label: locales.ModelSettingsAddProvider,
 			Icon:  icons.Plus,
 			Tone:  action.TonePrimary,
 			Size:  action.SizeLG,
@@ -121,7 +121,7 @@ func (a *view) buildModelsPage(m locales.Messages) {
 			Key:    "models-vault-unreadable",
 			Tone:   feedback.BannerWarning,
 			Icon:   icons.CircleAlert,
-			Detail: func() string { return m.ProviderVaultUnreadableBanner(errText) },
+			Detail: func() string { return locales.ProviderVaultUnreadableBanner(errText) },
 		})
 	})
 
@@ -148,15 +148,15 @@ func (a *view) buildModelsPage(m locales.Messages) {
 				return len(setproviders.AllDisplayProviders(a.app)) > 0
 			}, func(hasProviders bool) {
 				if hasProviders {
-					a.buildProviderListPane(narrow, m)
+					a.buildProviderListPane(narrow)
 				}
 			})
-			a.buildProviderDetailPane(m)
+			a.buildProviderDetailPane()
 		})
 	})
 }
 
-func (a *view) buildProviderListPane(narrow bool, m locales.Messages) {
+func (a *view) buildProviderListPane(narrow bool) {
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
@@ -234,16 +234,16 @@ func (a *view) buildProviderListPane(narrow bool, m locales.Messages) {
 								)
 								if item.ManagedBy != "" {
 									if !item.Enabled {
-										ui.Text(m.ModelSettingsDisabled()).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.NoShrink(true))
+										ui.Text(locales.ModelSettingsDisabled).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.NoShrink(true))
 									}
 									display.Badge(display.BadgeSpec{
-										Text:     func() string { return m.ModelSettingsPluginTag() },
+										Text:     locales.ModelSettingsPluginTag,
 										Tone:     display.BadgeNeutral,
 										Outlined: true,
 										FontSize: theme.FontMicro,
 									})
 								} else if !item.Enabled {
-									ui.Text(m.ModelSettingsDisabled()).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.NoShrink(true))
+									ui.Text(locales.ModelSettingsDisabled).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.NoShrink(true))
 								}
 							},
 						})
@@ -254,7 +254,7 @@ func (a *view) buildProviderListPane(narrow bool, m locales.Messages) {
 	})
 }
 
-func (a *view) buildProviderDetailPane(m locales.Messages) {
+func (a *view) buildProviderDetailPane() {
 	st := &a.app.Settings.SettingsModels
 	ui.Column().Key("models-detail-pane").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
 		ui.DynamicOn(func() detailPaneKey {
@@ -270,26 +270,26 @@ func (a *view) buildProviderDetailPane(m locales.Messages) {
 			}
 		}, func(k detailPaneKey) {
 			if !k.hasAny {
-				a.buildEmptyProvidersPane(m)
+				a.buildEmptyProvidersPane()
 				return
 			}
-			a.buildProviderEditor(k.id, m)
+			a.buildProviderEditor(k.id)
 		})
 	})
 }
 
-func (a *view) buildEmptyProvidersPane(m locales.Messages) {
+func (a *view) buildEmptyProvidersPane() {
 	feedback.EmptyState(feedback.EmptySpec{
 		Key:      "models-no-providers",
 		Icon:     icons.Layers,
 		IconSize: 28,
-		Title:    func() string { return m.ModelSettingsNoProviders() },
-		Subtitle: func() string { return m.ModelSettingsNoProvidersHint() },
+		Title:    locales.ModelSettingsNoProviders,
+		Subtitle: locales.ModelSettingsNoProvidersHint,
 		Actions: func() {
 			ui.Row().Style(s.Wrap(true), s.Justify(s.Center), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 				action.Button(action.ButtonSpec{
 					Key:   "models-add-first",
-					Label: func() string { return m.ModelSettingsAddFirst() },
+					Label: locales.ModelSettingsAddFirst,
 					Icon:  icons.Plus,
 					Tone:  action.TonePrimary,
 					Size:  action.SizeLG,
@@ -303,7 +303,7 @@ func (a *view) buildEmptyProvidersPane(m locales.Messages) {
 }
 
 // buildModelCatalogStatus 显示模型目录的来源、版本日期与条目数，并给出手动更新入口：上限、能力和价格都从这份目录来。
-func (a *view) buildModelCatalogStatus(m locales.Messages) {
+func (a *view) buildModelCatalogStatus() {
 	st := &a.app.Settings.SettingsModels
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -326,31 +326,35 @@ func (a *view) buildModelCatalogStatus(m locales.Messages) {
 		return k
 	}, func(k catalogStatusKey) {
 		doc := catalog.ActiveCatalog()
+		dateStr := doc.UpdatedTime().Local().Format("2006-01-02")
 		ui.Row().Key("models-catalog-status").Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
-			ui.Text(m.ModelSettingsCatalogStatus(k.source, doc.UpdatedTime().Local().Format("2006-01-02"), k.count)).Style(
+			ui.Text(func() string {
+				return locales.ModelSettingsCatalogStatus(k.source, dateStr, k.count)
+			}).Style(
 				s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(inkFaint), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 			)
-			updateLabel := m.ModelSettingsCatalogUpdate()
+			updateLabel := locales.ModelSettingsCatalogUpdate
 			if k.updating {
-				updateLabel = m.ModelSettingsCatalogUpdating()
+				updateLabel = locales.ModelSettingsCatalogUpdating
 			}
 			action.Button(action.ButtonSpec{
 				Key:      "models-catalog-update",
-				Label:    func() string { return updateLabel },
+				Label:    updateLabel,
 				Tone:     action.ToneGhost,
 				Size:     action.SizeXS,
 				Disabled: func() bool { return k.updating },
 				OnClick:  func() { setproviders.UpdateModelCatalogNow(a.app, a.host.Providers) },
 			})
 			if k.hasRes {
-				text, col := m.ModelSettingsCatalogUnchanged(), inkFaint
+				textFn, col := locales.ModelSettingsCatalogUnchanged, inkFaint
 				switch k.status {
 				case catalog.CatalogFailed:
-					text, col = m.ModelSettingsCatalogFailed(k.errText), danger
+					errText := k.errText
+					textFn, col = func() string { return locales.ModelSettingsCatalogFailed(errText) }, danger
 				case catalog.CatalogUpdated:
-					text = m.ModelSettingsCatalogUpdated()
+					textFn = locales.ModelSettingsCatalogUpdated
 				}
-				ui.Text(text).Style(s.FontSize(theme.FontCaption), s.TextColor(col), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+				ui.Text(textFn).Style(s.FontSize(theme.FontCaption), s.TextColor(col), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 			}
 		})
 	})

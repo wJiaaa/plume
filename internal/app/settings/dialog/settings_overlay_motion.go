@@ -61,14 +61,14 @@ func settingsSectionSwitchDir(prev, next state.SettingsSectionID) int {
 }
 
 // settingsSectionSwitchDirFor 结合当前已加载的外部插件设置页顺序推导上下切换方向，消除多插件页同序号错判。
-func (a *view) settingsSectionSwitchDirFor(prev, next state.SettingsSectionID, m locales.Messages) int {
+func (a *view) settingsSectionSwitchDirFor(prev, next state.SettingsSectionID) int {
 	if prev == next {
 		return 0
 	}
 	orderOf := func(sec state.SettingsSectionID) int {
 		if strings.HasPrefix(string(sec), externalSettingsSectionPrefix) {
 			pid := strings.TrimPrefix(string(sec), externalSettingsSectionPrefix)
-			for i, entry := range a.externalSettingsNavEntries(m) {
+			for i, entry := range a.externalSettingsNavEntries("") {
 				if entry.PluginID == pid {
 					return 1000 + i
 				}
@@ -219,15 +219,15 @@ func (a *view) syncSectionLifecycle(open bool, sec state.SettingsSectionID) {
 	}
 }
 
-func (a *view) externalSettingsNavEntries(m locales.Messages) []stateplugins.SettingsNavEntry {
+func (a *view) externalSettingsNavEntries(locale string) []stateplugins.SettingsNavEntry {
 	if p := a.pluginSlots(); p != nil && p.SettingsNavEntries != nil {
-		return p.SettingsNavEntries(m)
+		return p.SettingsNavEntries(locales.In(locale))
 	}
 	return nil
 }
 
-func (a *view) externalSettingsNavByGroup(m locales.Messages) map[string][]stateplugins.SettingsNavEntry {
-	entries := a.externalSettingsNavEntries(m)
+func (a *view) externalSettingsNavByGroup(locale string) map[string][]stateplugins.SettingsNavEntry {
+	entries := a.externalSettingsNavEntries(locale)
 	if len(entries) == 0 {
 		return nil
 	}
@@ -238,8 +238,8 @@ func (a *view) externalSettingsNavByGroup(m locales.Messages) map[string][]state
 	return grouped
 }
 
-func (a *view) findExternalSettingsNavEntry(m locales.Messages, pluginID string) (stateplugins.SettingsNavEntry, bool) {
-	for _, entry := range a.externalSettingsNavEntries(m) {
+func (a *view) findExternalSettingsNavEntry(locale, pluginID string) (stateplugins.SettingsNavEntry, bool) {
+	for _, entry := range a.externalSettingsNavEntries(locale) {
 		if entry.PluginID == pluginID && pluginID != "" {
 			return entry, true
 		}
@@ -253,31 +253,27 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	type navKey struct {
 		metrics settingsNavMetrics
-		loc     string
 		extSig  uint64
 	}
 	ui.DynamicOn(func() navKey {
 		_ = a.app.PluginsSignals().WatchCatalog()
-		loc := c.Locale()
 		extSig := uint64(0)
-		for _, e := range a.externalSettingsNavEntries(locales.In(loc)) {
-			extSig = kit.FnvMixString(kit.FnvMixString(kit.FnvMixString(extSig, e.GroupID), e.SectionID), e.Title)
+		for _, e := range a.externalSettingsNavEntries("") {
+			extSig = kit.FnvMixString(kit.FnvMixString(kit.FnvMixString(extSig, e.GroupID), e.SectionID), e.PluginID)
 		}
 		return navKey{
 			metrics: computeSettingsNavMetrics(winSize.Get().Width),
-			loc:     loc,
 			extSig:  extSig,
 		}
 	}, func(nk navKey) {
-		m := locales.In(nk.loc)
-		dynByGroup := a.externalSettingsNavByGroup(m)
+		dynByGroup := a.externalSettingsNavByGroup("")
 		navWidth, padX, padTop := float32(240), theme.Space16, theme.Space4
 		if nk.metrics.compact {
 			navWidth, padX, padTop = 56, theme.Space8, theme.Space12
 		} else if nk.metrics.tight {
 			navWidth, padX = 168, theme.Space10
 		}
-		renderNavItem := func(id state.SettingsSectionID, label string, icon *ui.SVG) {
+		renderNavItem := func(id state.SettingsSectionID, label func() string, icon *ui.SVG) {
 			isSel := func() bool {
 				return a.app.Settings.WatchSection() == id
 			}
@@ -291,7 +287,7 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 			}
 			spec := primitive.ClickableBoxSpec{
 				Key:              "snav-" + string(id),
-				Label:            func() string { return label },
+				Label:            label,
 				Tone:             primitive.ToneBare,
 				Radius:           primitive.RadiusBtn,
 				FillWidth:        true,
@@ -362,7 +358,7 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 				spec.Padding = s.Padding(0, theme.Space10)
 			}
 			if nk.metrics.compact || nk.metrics.tight {
-				spec.Tooltip = func() string { return label }
+				spec.Tooltip = label
 			}
 			btn := primitive.ClickableBox(spec)
 			if ui.Untrack(isSel) && a.app.Settings.SettingsOpen {
@@ -380,19 +376,29 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 			}, func() {
 				ui.Column().Style(s.Padding(padTop, padX, theme.Space16, padX), s.Gap(theme.Space8)).Children(func() {
 					for _, group := range SettingsNavGroups {
+						groupTitle := group.Title
 						ui.Column().Key("sgrp-" + group.ID).Style(s.Gap(1)).Children(func() {
 							if !nk.metrics.compact {
-								ui.Text(group.Title(m)).Style(
+								ui.Text(func() string { return groupTitle(locales.In(c.Locale())) }).Style(
 									s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
 									s.LetterSpacing(0.35), s.LineHeight(1.4),
 									s.TextColor(inkFaint), s.Padding(theme.Space12, theme.Space10, theme.Space6, theme.Space10),
 								)
 							}
 							for _, item := range group.Items {
-								renderNavItem(item.ID, item.Label(m), item.Icon)
+								itemLabel := item.Label
+								renderNavItem(item.ID, func() string { return itemLabel(locales.In(c.Locale())) }, item.Icon)
 							}
-							for _, entry := range dynByGroup[group.ID] {
-								renderNavItem(state.SettingsSectionID(entry.SectionID), entry.Title, entry.Icon)
+							for _, rawEntry := range dynByGroup[group.ID] {
+								entry := rawEntry
+								pluginID := entry.PluginID
+								fallbackTitle := entry.Title
+								renderNavItem(state.SettingsSectionID(entry.SectionID), func() string {
+									if cur, found := a.findExternalSettingsNavEntry(c.Locale(), pluginID); found && cur.Title != "" {
+										return cur.Title
+									}
+									return fallbackTitle
+								}, entry.Icon)
 							}
 						})
 					}
@@ -481,7 +487,7 @@ func (a *view) archivedSessionsCached(query, projectFilter string) (int, []sessi
 	return a.app.Settings.ArchivedAllCount, a.app.Settings.ArchivedFiltered
 }
 
-func (a *view) buildArchivedGroups(items []session.Summary, m locales.Messages) []archivedProjectGroup {
+func (a *view) buildArchivedGroups(items []session.Summary) []archivedProjectGroup {
 	byKey := map[string][]session.Summary{}
 	for _, sess := range items {
 		k := a.archivedGroupKeyFor(sess)
@@ -495,7 +501,7 @@ func (a *view) buildArchivedGroups(items []session.Summary, m locales.Messages) 
 		}
 	}
 	if list := byKey[archivedLooseGroupKey]; len(list) > 0 {
-		groups = append(groups, archivedProjectGroup{key: archivedLooseGroupKey, label: m.SettingsArchivedLooseGroup(), sessions: list})
+		groups = append(groups, archivedProjectGroup{key: archivedLooseGroupKey, sessions: list})
 	}
 	return groups
 }

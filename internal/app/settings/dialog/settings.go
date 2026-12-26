@@ -200,7 +200,6 @@ func (a *view) buildSettingsOverlayBody(dialog *overlay.DialogHost, prewarmOnly 
 }
 
 func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings func()) {
-	c := ui.Current()
 	r := theme.Reader()
 	ui.Column().Key("settings-right").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
 		header := ui.Row().Key("settings-header").Style(
@@ -242,7 +241,7 @@ func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings 
 			if next == lastSec {
 				return
 			}
-			dir := a.settingsSectionSwitchDirFor(lastSec, next, locales.In(c.Locale()))
+			dir := a.settingsSectionSwitchDirFor(lastSec, next)
 			lastSec = next
 			if !a.app.Settings.SettingsOpen {
 				contentReveal.Reset()
@@ -255,10 +254,6 @@ func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings 
 			}
 			contentReveal.Trigger(dir, ui.Untrack(reducedFn))
 		})
-		type pageKey struct {
-			sec state.SettingsSectionID
-			loc string
-		}
 		ui.Box().Key("settings-content-clip").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {
 			revealEl := ui.Column().Key("settings-content-reveal").Style(
 				s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
@@ -266,10 +261,7 @@ func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings 
 			)
 			contentReveal.BindBounds(revealEl)
 			revealEl.Children(func() {
-				ui.DynamicOn(func() pageKey {
-					return pageKey{sec: a.app.Settings.WatchSection(), loc: c.Locale()}
-				}, func(pk pageKey) {
-					m := locales.In(pk.loc)
+				ui.DynamicOn(a.app.Settings.WatchSection, func(sec state.SettingsSectionID) {
 					padAttr := func(top, bottom, wideX float32) s.Attr {
 						return s.Dynamic(func() s.Attr {
 							px := wideX
@@ -279,13 +271,13 @@ func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings 
 							return s.Padding(top, px, bottom, px)
 						})
 					}
-					switch pk.sec {
+					switch sec {
 					case state.SecArchived:
 						ui.Row().Key("settings-archived-shell").Style(
 							s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Justify(s.Center), padAttr(22, 24, 32),
 						).Children(func() {
 							ui.Column().Key("settings-page-archived").Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(740), s.Height(s.Fill), s.Gap(20)).Children(func() {
-								a.buildArchivedPage(m)
+								a.buildArchivedPage()
 							})
 						})
 					case state.SecModels:
@@ -293,7 +285,7 @@ func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings 
 							s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Justify(s.Center), padAttr(22, 20, 32),
 						).Children(func() {
 							ui.Column().Key("settings-page-models").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Gap(16)).Children(func() {
-								models.BuildModelsPage(a.app, a.host.Models, m)
+								models.BuildModelsPage(a.app, a.host.Models)
 							})
 						})
 					default:
@@ -303,8 +295,8 @@ func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings 
 							BottomInset: func() float32 { return 6 },
 						}, func() {
 							ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), padAttr(22, 40, 32)).Children(func() {
-								ui.Column().Key("settings-page-"+string(pk.sec)).Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(740), s.Gap(22)).Children(func() {
-									a.buildScrollableSettingsSection(pk.sec, m)
+								ui.Column().Key("settings-page-"+string(sec)).Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(740), s.Gap(22)).Children(func() {
+									a.buildScrollableSettingsSection(sec)
 								})
 							})
 						})
@@ -346,8 +338,8 @@ func (a *view) buildSettingsBreadcrumb() {
 		}
 		dir := 1
 		if next.sec != lastCrumb.sec {
-			dir = a.settingsSectionSwitchDirFor(lastCrumb.sec, next.sec, locales.In(c.Locale()))
-		} else if a.activePluginDetailName(locales.In(c.Locale())) == "" {
+			dir = a.settingsSectionSwitchDirFor(lastCrumb.sec, next.sec)
+		} else if !a.hasActivePluginDetail() {
 			dir = -1
 		}
 		lastCrumb = next
@@ -359,8 +351,8 @@ func (a *view) buildSettingsBreadcrumb() {
 	})
 
 	type crumbKey struct {
-		sec             state.SettingsSectionID
-		detailName, loc string
+		sec       state.SettingsSectionID
+		hasDetail bool
 	}
 	ui.Row().Key("settings-breadcrumb").Style(s.Align(s.Center), s.Gap(10), s.Shrink(1), s.MinWidth(0)).Children(func() {
 		ui.Text(func() string {
@@ -378,18 +370,16 @@ func (a *view) buildSettingsBreadcrumb() {
 		).Children(func() {
 			ui.DynamicOn(func() crumbKey {
 				_ = a.app.Settings.WatchPluginDetailRev()
-				loc := c.Locale()
-				return crumbKey{a.app.Settings.WatchSection(), a.activePluginDetailName(locales.In(loc)), loc}
+				return crumbKey{sec: a.app.Settings.WatchSection(), hasDetail: a.hasActivePluginDetail()}
 			}, func(ck crumbKey) {
-				m := locales.In(ck.loc)
-				secName := a.settingsSectionTitle(m, ck.sec)
-				if ck.detailName == "" {
+				secName := func() string { return a.settingsSectionTitle(c.Locale(), ck.sec) }
+				if !ck.hasDetail {
 					ui.Text(secName).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 					return
 				}
 				primitive.ClickableBox(primitive.ClickableBoxSpec{
 					Key:        "settings-breadcrumb-plugins",
-					Label:      func() string { return secName },
+					Label:      secName,
 					Tone:       primitive.ToneSubtle,
 					Radius:     primitive.RadiusSM,
 					Height:     24,
@@ -407,13 +397,16 @@ func (a *view) buildSettingsBreadcrumb() {
 					},
 				})
 				ui.Text("/").Style(s.FontSize(theme.FontControl), s.TextColor(inkFaint), s.NoShrink(true))
-				ui.Text(ck.detailName).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+				ui.Text(func() string {
+					_ = a.app.Settings.WatchPluginDetailRev()
+					return a.activePluginDetailName(c.Locale())
+				}).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 			})
 		})
 	})
 }
 
-func (a *view) buildScrollableSettingsSection(sec state.SettingsSectionID, m locales.Messages) {
+func (a *view) buildScrollableSettingsSection(sec state.SettingsSectionID) {
 	switch sec {
 	case state.SecAppearance:
 		appearance.BuildAppearancePage(a.app, a.host.Appearance)
@@ -426,18 +419,18 @@ func (a *view) buildScrollableSettingsSection(sec state.SettingsSectionID, m loc
 	case state.SecGeneral:
 		a.buildGeneralPage()
 	case state.SecDefaultModels:
-		a.buildDefaultModelsSettingsPage(m)
+		a.buildDefaultModelsSettingsPage()
 	case state.SecPersonalization:
 		a.buildPersonalizationSettingsPage()
 	case state.SecCommands:
-		a.buildCommandsSettingsPage(m)
+		a.buildCommandsSettingsPage()
 	case state.SecScripts:
 		a.buildScriptsSettingsPage()
 	case state.SecStorage:
-		storage.BuildStoragePage(a.app, a.host.Storage, m)
+		storage.BuildStoragePage(a.app, a.host.Storage)
 	case state.SecAbout:
-		storage.BuildAboutPage(a.app, a.host.Storage, m)
+		storage.BuildAboutPage(a.app, a.host.Storage)
 	default:
-		a.buildExtOrPluginSettingsSection(sec, m)
+		a.buildExtOrPluginSettingsSection(sec)
 	}
 }

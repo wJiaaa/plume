@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -27,7 +26,7 @@ func TestDefaultModelsHostSyncKeepsBatchedDomainVersions(t *testing.T) {
 	tester := ui.NewTester(func() {
 		c = ui.Current()
 		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
-		v.buildDefaultModelsSettingsPage(locales.In("zh-Hans"))
+		v.buildDefaultModelsSettingsPage()
 	}, 800, 800)
 	t.Cleanup(tester.Close)
 	tester.Frame()
