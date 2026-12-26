@@ -315,6 +315,8 @@ func TestExtensionsApproverCronUnlockAndElicitationIsolation(t *testing.T) {
 			},
 		}, func(mcp.ElicitAnswer) error { return nil }),
 	})
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -337,6 +339,8 @@ func TestExtensionsApproverCronUnlockAndElicitationIsolation(t *testing.T) {
 		t.Fatalf("切回源会话后应渲染完整 Elicitation 表单，画面=%q", h.tester.Texts())
 	}
 	h.app.AgentRuntime.Approvals = nil
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -439,6 +443,7 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
 	h.app.SyncStageNav()
 	h.app.SidebarSignals().BumpShortcuts()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	for _, info := range h.tester.AccessAll() {
@@ -448,12 +453,14 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 	}
 	prevSidebarOpen := h.app.SidebarOpen
 	h.app.SetSidebarOpen(false)
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	if slices.Contains(h.tester.Texts(), "旧对话专属标题XYZ") {
 		t.Fatalf("收起侧栏后扩展页不得残留旧对话标题，画面=%q", h.tester.Texts())
 	}
 	h.app.SetSidebarOpen(prevSidebarOpen)
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	h.tester.Key(0, ui.KeyEscape)
@@ -660,6 +667,7 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
+		h.app.SyncStageNav()
 		h.app.Signals.Notify()
 		h.settle()
 		h.tester.Key(tc.mods, tc.key)
@@ -704,6 +712,8 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 			},
 		}, func(mcp.ElicitAnswer) error { return nil }),
 	})
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -726,4 +736,5 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 		t.Fatalf("切回源会话 %q 后应渲染完整 Elicitation 表单卡，画面=%q", s1, h.tester.Texts())
 	}
 	h.app.AgentRuntime.Approvals = nil
+	h.app.BumpApprovals()
 }

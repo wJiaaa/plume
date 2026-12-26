@@ -45,6 +45,7 @@ func TestEnvironmentCardToggleLayoutAndClickThrough(t *testing.T) {
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 

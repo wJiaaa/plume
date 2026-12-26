@@ -194,7 +194,8 @@ func TestUserBubbleFolderAndFilesRenderInlineChipsWithoutPromptLeak(t *testing.T
 	// 6. 模拟重启从 SQLite 重载并切换到英文界面：持久化的 Label 保证【图片 1】与【文件】仍精确渲染为芯片。
 	sid := h.app.CurrentID
 	delete(h.app.Views, sid)
-	h.app.CurrentID = ""
+	h.app.CommitActiveSession("")
+	h.app.SyncStageNav()
 	h.tester.SetLocale("en")
 	h.app.sessions.OpenSession(sid)
 	h.applyUntil("从 SQLite 重载会话", func() bool {
@@ -323,7 +324,7 @@ func TestUserBubbleLargeFileNoFalseFoldLegacyAndPopoutWindow(t *testing.T) {
 	if h.app.MainWindow().Confirms.Revert == nil || strings.Contains(h.app.MainWindow().Confirms.Revert.Preview, "// 附件：") || !strings.Contains(h.app.MainWindow().Confirms.Revert.Preview, "分析一下错误") {
 		t.Fatalf("撤回确认摘要不应泄露附件围栏，got=%+v", h.app.MainWindow().Confirms.Revert)
 	}
-	h.app.MainWindow().Confirms.Revert = nil
+	h.app.MainWindow().Confirms.SetRevert(nil)
 
 	// 3. 打开独立弹出会话窗口，验证弹出窗中用户消息同样渲染为芯片、不泄露附件围栏。
 	sid := h.app.CurrentID

@@ -349,7 +349,7 @@ func TestChildSuppressedStreamTransitionClearsReplyText(t *testing.T) {
 	streamMsg.SyncStream(false)
 	suppressNow = true
 	suppressSig.Set(true)
-	aStream.Signals.Notify(kit.DomainChat)
+	aStream.ViewSignal("child-stream", aStream.Views["child-stream"]).BumpMessages()
 	aStream.PluginsSignals().BumpUIMount()
 	tt.Frame()
 	tt.Advance(100 * time.Millisecond)

@@ -84,7 +84,12 @@ func (a *view) finalizeImageAttachment(name, filename string, raw []byte, mediaT
 					a.app.Composer.MediaBitmaps.PutWithBudget(k, bmp, maxMediaBitmapEntries, maxMediaBitmapBytes)
 				}
 				a.app.Composer.MediaBitmaps.Bump()
-				a.app.Signals.Notify(kit.DomainComposer)
+				a.app.Composer.ComposerSignals().BumpDraft()
+				for _, p := range a.app.DraftPanes() {
+					if p != nil && p.Composer != &a.app.Composer.ComposerUIState {
+						p.EnsureComposer().ComposerSignals().BumpDraft()
+					}
+				}
 			})
 		})
 	} else {

@@ -26,7 +26,7 @@ func (v *view) triggerNewChatAction() bool {
 	v.app.LeavePluginRailPage()
 	v.app.SyncStageNav()
 	v.app.SidebarSignals().BumpShortcuts()
-	v.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	v.app.Signals.Notify(kit.DomainOverlays)
 	if host.OpenLooseNewChat != nil {
 		host.OpenLooseNewChat()
 	} else if host.OpenSession != nil {

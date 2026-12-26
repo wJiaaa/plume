@@ -109,7 +109,8 @@ func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 
 	h.app.Projects = []project.Project{{ID: "p-img", Name: "demo", Path: root}}
 	h.app.ReplaceSessionList([]session.Summary{{ID: "s-img", ProjectID: "p-img", CWD: root, Title: "img-test"}})
-	h.app.CurrentID = "s-img"
+	h.app.CommitActiveSession("s-img")
+	h.app.SyncStageNav()
 
 	// 1. 深色主题打开 1600x900 透明图，验证顶栏面包屑、访达按钮、底栏控制条与真像素棋盘格。
 	h.app.Prefs.SetTheme(string(mygo.ThemeDark))
@@ -328,7 +329,8 @@ func TestPreviewHeaderDropdownFileTreePopoverAndShortWindow(t *testing.T) {
 
 	h.app.Projects = []project.Project{{ID: "p-tree", Name: "demo", Path: root}}
 	h.app.ReplaceSessionList([]session.Summary{{ID: "s-tree", ProjectID: "p-tree", CWD: root, Title: "tree-test"}})
-	h.app.CurrentID = "s-tree"
+	h.app.CommitActiveSession("s-tree")
+	h.app.SyncStageNav()
 	h.notifyAll()
 
 	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, fileA)
@@ -440,7 +442,8 @@ func TestPreviewCodeRevealLineHighlightFadeAndReduceMotion(t *testing.T) {
 
 	h.app.Projects = []project.Project{{ID: "p-rev", Name: "demo", Path: root}}
 	h.app.ReplaceSessionList([]session.Summary{{ID: "s-rev", ProjectID: "p-rev", CWD: root, Title: "rev-test"}})
-	h.app.CurrentID = "s-rev"
+	h.app.CommitActiveSession("s-rev")
+	h.app.SyncStageNav()
 	h.notifyAll()
 
 	// 1. 跳行打开第 6 行：首帧应立即挂上 Accent 行高亮（alpha≈0.18）。
@@ -539,7 +542,8 @@ func TestPreviewZeroFDAutoRefreshOnDiskChange(t *testing.T) {
 
 	h.app.Projects = []project.Project{{ID: "p-ref", Name: "demo", Path: root}}
 	h.app.ReplaceSessionList([]session.Summary{{ID: "s-ref", ProjectID: "p-ref", CWD: root, Title: "ref-test"}})
-	h.app.CurrentID = "s-ref"
+	h.app.CommitActiveSession("s-ref")
+	h.app.SyncStageNav()
 	h.notifyAll()
 
 	// 1. 打开代码文件并设定滚动位，验证磁盘未改动时不触发误刷新。

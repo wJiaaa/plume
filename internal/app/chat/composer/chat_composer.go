@@ -207,19 +207,24 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 		}))
 	}
 	a.applyComposerDockFlight(outer, pc, centered, isChild || isPopout)
+	compSig := pc.cp.EnsureComposer().ComposerSignals()
 	currentView := func() *state.SessionView { return a.app.ViewForPane(pc.cp) }
 	hasModelFn := func() bool {
-		a.watchDomains(kit.DomainComposer)
+		_, _, _ = compSig.WatchDraftRev(), a.app.ModelCatalogRev(), a.app.Workspace.WatchWorkspaceRev()
 		return a.hasModelForPane(pc)
 	}
 	runningFn := func() bool {
-		a.watchDomains(kit.DomainChat)
+		_, _ = a.app.WatchStageNav(), a.app.WatchViewsRev()
 		sv := currentView()
+		_ = a.app.ViewSignal(pc.sid(), sv).WatchRunning()
 		return sv != nil && sv.Cancel != nil
 	}
 	canSendFn := func() bool {
-		a.watchDomains(kit.DomainChat, kit.DomainComposer)
+		_, _, _ = a.app.WatchStageNav(), a.app.WatchViewsRev(), compSig.WatchDraftRev()
 		sv := currentView()
+		if sig := a.app.ViewSignal(pc.sid(), sv); sig != nil {
+			_, _ = sig.WatchMessages(), sig.WatchRunning()
+		}
 		trimmed := strings.TrimSpace(inputSig.Get())
 		if pc.cp.Child.ComposerDisabled || pc.draft.HasLoadingAttachments() {
 			return false
@@ -249,8 +254,7 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 			aboveBox.Children(func() {
 				if !isChild && !isPopout {
 					ui.Show(ui.NewMemo(func() bool {
-						_ = a.app.WatchStageNav()
-						a.watchDomains(kit.DomainChat, kit.DomainComposer, kit.DomainOverlays)
+						_, _ = a.app.WatchStageNav(), a.app.AgentRuntime.SetupBar.WatchRev()
 						return a.app.IsActivePane(pc.cp)
 					}), func() {
 						if a.host.BuildSetupStatusBar != nil {
@@ -263,7 +267,8 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 						p, w, s, c, l, sig string
 					}
 					aboveKey := ui.NewMemo(func() aboveKeyT {
-						a.watchDomains(kit.DomainChat)
+						_, _ = a.app.WatchStageNav(), a.app.WatchChatBannerRev()
+						_ = a.app.Workspace.WatchWorkspaceRev()
 						ps := a.app.PluginsSignals()
 						_, _, _ = ps.WatchCatalog(), ps.WatchUIMount(), ps.WatchLightSlots()
 						if a.app.PluginSurfaces != nil {
@@ -315,12 +320,12 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 			).OnHover(cardHoveredSig.Set)
 			card.Children(func() {
 				ui.Show(func() bool {
-					a.watchDomains(kit.DomainComposer)
+					_ = compSig.WatchDraftRev()
 					return *pc.histCursor >= 0 && len(a.userInputHistoryFor(currentView())) > 0
 				}, func() {
 					ui.Row().Key(pc.scoped("history-banner")).Style(s.Width(s.Fill), s.Padding(10, 18, 0, 18), s.Gap(6), s.Align(s.Center)).Children(func() {
 						ui.Text(func() string {
-							a.watchDomains(kit.DomainComposer)
+							_ = compSig.WatchDraftRev()
 							hist := a.userInputHistoryFor(currentView())
 							if len(hist) == 0 {
 								return ""
@@ -334,7 +339,7 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 					sid  string
 				}
 				ui.DynamicOn(ui.NewMemo(func() attStripKey {
-					a.watchDomains(kit.DomainComposer, kit.DomainChat)
+					_, _ = compSig.WatchDraftRev(), a.app.WatchStageNav()
 					return attStripKey{show: hasImageAttachments(pc.draft.Attachments), sid: pc.sid()}
 				}).Get, func(k attStripKey) {
 					if k.show {
@@ -417,21 +422,26 @@ func (a *view) buildComposerRichInput(p composerRichInputParams) {
 		c.Post(func() { pc.draft.PendingFocus = false })
 	}
 	sid, winSize := pc.sid(), c.Size()
+	compSig := pc.cp.EnsureComposer().ComposerSignals()
 	chipCtxMenu := overlay.NewPointMenuController[string]()
 	hasHumanCard := sid != "" && slices.ContainsFunc(a.app.AgentRuntime.Approvals, func(pa *state.PendingApproval) bool { return pa != nil && pa.Req.SessionID == sid })
 	input := richinput.View(&pc.draft.ComposerField, inputSig, pal, richinput.Options{
 		Key:   pc.scoped("composer-input"),
 		Label: locales.ChatComposerLabel,
 		Placeholder: func() string {
-			a.watchDomains(kit.DomainComposer)
+			_ = compSig.WatchDraftRev()
 			return composerPlaceholderWithApprovalFor(locales.In(c.Locale()), runningFn(), a.waitingApprovalForPane(pc), pc.cp, resolveCardW())
 		},
 		GhostSuggestion: func() string {
-			a.watchDomains(kit.DomainChat, kit.DomainComposer)
+			_, _, _ = a.app.WatchStageNav(), a.app.WatchViewsRev(), compSig.WatchDraftRev()
+			sv := currentView()
+			if sig := a.app.ViewSignal(pc.sid(), sv); sig != nil {
+				_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchMeta()
+			}
 			if inputSig.Get() != "" {
 				return ""
 			}
-			return a.activeFollowupSuggestionFor(currentView(), &pc, runningFn())
+			return a.activeFollowupSuggestionFor(sv, &pc, runningFn())
 		},
 		GhostHint:    locales.FollowupTabHint,
 		FontSize:     fontSize,
@@ -531,6 +541,7 @@ func (a *view) watchComposerSync(
 	peekCardW func() float32,
 	syncChipsRev func(loc, sid string) bool,
 ) {
+	compSig := pc.cp.EnsureComposer().ComposerSignals()
 	ui.Watch(inputSig.Get, func(next, _ string) {
 		if next == pc.draft.Input {
 			return
@@ -552,83 +563,71 @@ func (a *view) watchComposerSync(
 			a.ensureLocalExtensionsLoadedFor(pc)
 		}
 		// 纯文本连续输入时发送按钮、幽灵建议与补全已分别经 inputSig / doc.Version 就地响应；
-		// 仅在空/非空切换、芯片变化或历史浏览态才广播全局 DomainComposer，避免每键唤醒全部侧栏行与工具栏排版。
+		// 仅在空/非空切换、芯片变化或历史浏览态才递增窗格 DraftRev，避免每键唤醒工具栏排版。
 		prevNonEmpty := strings.TrimSpace(prev) != ""
 		nextNonEmpty := strings.TrimSpace(pc.draft.Input) != ""
 		attNotified := attVerBefore != pc.draft.AttachmentChips.Version
 		if !attNotified && (chipsChanged || quoteVerBefore != pc.draft.QuoteChips.Version || prevNonEmpty != nextNonEmpty || *pc.histCursor >= 0) {
-			a.app.Signals.Notify(kit.DomainComposer)
+			compSig.BumpDraft()
 		}
 	})
 	sidMemo := ui.NewMemo(func() string {
-		_ = a.app.WatchStageNav()
-		a.watchDomains(kit.DomainChat, kit.DomainComposer)
+		_, _ = a.app.WatchStageNav(), compSig.WatchDraftRev()
 		return pc.sid()
 	})
-	lastSyncedSID := ui.Untrack(sidMemo.Get)
+	lastSyncedSID, lastSyncCmdSeq := ui.Untrack(sidMemo.Get), ui.Untrack(compSig.PeekDraftSyncCmd).Seq
 	firstSyncWatch := true
-	ui.Watch(func() [4]uint64 {
-		return [4]uint64{a.app.Signals.Watch(kit.DomainComposer), a.app.SidebarSignals().WatchSessions(), kit.FnvMixString(1, c.Locale()), kit.FnvMixString(1, sidMemo.Get())}
-	}, func(_, _ [4]uint64) {
+	ui.Watch(func() [5]uint64 {
+		cmd := compSig.WatchDraftSyncCmd()
+		return [5]uint64{compSig.WatchDraftRev(), cmd.Seq, a.app.SidebarSignals().WatchSessions(), kit.FnvMixString(1, c.Locale()), kit.FnvMixString(1, sidMemo.Get())}
+	}, func(_, _ [5]uint64) {
 		curSID := sidMemo.Peek()
 		sidChanged := curSID != lastSyncedSID
 		lastSyncedSID = curSID
+		cmd := compSig.PeekDraftSyncCmd()
+		hasNewCmd := cmd.Seq != 0 && cmd.Seq != lastSyncCmdSeq
+		if hasNewCmd {
+			lastSyncCmdSeq = cmd.Seq
+		}
 		if firstSyncWatch {
 			firstSyncWatch = false
 			if !sidChanged {
 				return
 			}
 		}
-		cw, loc := peekCardW(), ui.Untrack(c.Locale)
-		a.syncAttachmentLocaleOnChangeFor(loc, pc, cw)
-		availW, fs, lh := a.composerChipMetrics(cw)
-		chips := a.buildComposerInlineChipsFor(pc.draft, pc.ac, locales.In(loc))
-		a.applyPendingDraftAndQuotes(loc, pc, cw, isPopout, false, chips, nil)
-		if sidChanged || pc.draft.Input != pc.draft.ComposerField.LastSyncedMD {
-			// 跨会话复用常驻输入框时即使草稿文本恰好同为空串也强制重置文档，清空旧会话撤销栈、选区与 IME 组合态。
-			pc.draft.ComposerField.SetMarkdownWithChips(pc.draft.Input, &pc.draft.Input, chips, availW, fs, lh)
-			syncInsertedChipSetFor(pc.draft)
-		}
-		if inputSig.Peek() != pc.draft.Input {
-			inputSig.Set(pc.draft.Input)
-		}
-		if strings.HasPrefix(strings.TrimLeft(pc.draft.Input, " \t"), "/") || strings.ContainsRune(pc.draft.Input, '$') {
-			a.ensureLocalExtensionsLoadedFor(pc)
-		}
-		if pc.draft.PendingFocus {
-			c.Post(func() {
-				if pc.draft.PendingFocus && pc.inputEl != nil && pc.inputEl.Valid() {
-					pc.draft.PendingFocus = false
-					pc.inputEl.Focus()
-				}
-			})
-		}
-		syncChipsRev(loc, curSID)
+		a.syncComposerFromState(c, pc, isPopout, inputSig, peekCardW, syncChipsRev, curSID, sidChanged, hasNewCmd, cmd)
 	})
 	if !pc.cp.Child.ComposerDisabled {
 		doc := pc.draft.ComposerField.EnsureDoc()
 		firstAcSync := true
+		notifyAc := func() {
+			compSig.BumpAutocomplete()
+			if ps := a.app.PaneScopeFor(pc.cp); ps != nil {
+				ps.SyncTransientComposerPopovers()
+			}
+		}
 		ui.Watch(func() [5]uint64 {
 			anc, car := doc.Selection()
 			meta := kit.FnvMixString(kit.FnvMixString(0, c.Locale()), pc.draft.ComposerField.WatchPreedit())
-			selKey := uint64(anc)<<32 | uint64(uint32(car))
-			return [5]uint64{
-				doc.Version(),
-				a.app.Signals.Watch(kit.DomainComposer),
-				a.app.Signals.Watch(kit.DomainChat),
-				selKey,
-				kit.FnvMixBool(meta, inputFocusedSig.Get()),
+			meta = kit.FnvMixUint64(meta, compSig.WatchDraftRev())
+			ctxRev := kit.FnvMixUint64(a.app.WatchViewsRev(), a.app.Workspace.WatchWorkspaceRev())
+			ctxRev = kit.FnvMixUint64(kit.FnvMixString(ctxRev, sidMemo.Get()), a.app.SidebarSignals().WatchSessions())
+			ctxRev = kit.FnvMixUint64(ctxRev, a.app.PluginsSignals().WatchCatalog())
+			if sv := a.app.ViewForPane(pc.cp); sv != nil {
+				ctxRev = kit.FnvMixUint64(ctxRev, a.app.ViewSignal(pc.sid(), sv).WatchMessages())
 			}
+			selKey := uint64(anc)<<32 | uint64(uint32(car))
+			return [5]uint64{doc.Version(), compSig.WatchAutocompleteRev(), ctxRev, selKey, kit.FnvMixBool(meta, inputFocusedSig.Get())}
 		}, func(_, _ [5]uint64) {
 			if firstAcSync {
 				firstAcSync = false
 				if a.syncComposerAutocompleteFor(pc) {
-					c.Post(func() { a.app.Signals.Notify(kit.DomainOverlays) })
+					c.Post(notifyAc)
 				}
 				return
 			}
 			if a.syncComposerAutocompleteFor(pc) {
-				a.app.Signals.Notify(kit.DomainOverlays)
+				notifyAc()
 			}
 		})
 	}

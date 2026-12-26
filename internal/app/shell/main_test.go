@@ -122,8 +122,48 @@ func (h *harness) notifyAll() {
 		sb.BumpGroups()
 		sb.BumpMenus()
 		sb.BumpShortcuts()
+		notifyTestChatSignals(&h.app.App)
 	}
 	h.app.Signals.Notify()
+}
+
+func notifyTestChatSignals(a *state.App) {
+	if a == nil {
+		return
+	}
+	a.BumpApprovals()
+	a.BumpViewsRev()
+	a.BumpChatBanner()
+	a.SyncAnyRunning()
+	for sid, v := range a.Views {
+		if sig := a.ViewSignal(sid, v); sig != nil {
+			sig.BumpLifecycle()
+		}
+	}
+	if draft := a.DraftView(); draft != nil {
+		draft.Signals().BumpLifecycle()
+	}
+	a.Composer.ComposerSignals().BumpDraft()
+	for _, cp := range a.DraftPanes() {
+		if cp != nil {
+			cp.EnsureComposer().ComposerSignals().BumpDraft()
+		}
+	}
+}
+
+func attachTestSessionView(a *state.App, sid string, v *state.SessionView) *state.SessionView {
+	if a == nil || sid == "" || v == nil {
+		return v
+	}
+	if prev := a.Views[sid]; prev != nil && prev != v {
+		a.DetachSessionView(sid, prev)
+	}
+	a.AttachSessionView(sid, v)
+	if sig := a.ViewSignal(sid, v); sig != nil {
+		sig.BumpLifecycle()
+	}
+	a.SyncAnyRunning()
+	return v
 }
 
 func (h *harness) panelRect() ui.Rect {
@@ -226,7 +266,10 @@ func applyTestProvider(a *state.App, h *setproviders.Host, prov llm.ProviderConf
 	} else {
 		a.SyncSessionModelAndEffortOnSwitch()
 	}
-	a.Signals.Notify(kit.DomainComposer, kit.DomainChat)
+	a.BumpModelCatalogRev()
+	if cp := a.ActivePane(); cp != nil {
+		cp.EnsureComposer().ComposerSignals().BumpDraft()
+	}
 }
 
 func newHarness(t *testing.T) *harness {

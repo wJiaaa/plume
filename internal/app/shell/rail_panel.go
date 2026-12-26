@@ -112,8 +112,12 @@ func (a *app) watchRailPanelScope(layoutMemo *ui.Memo[shellLayoutSnap]) {
 	mainWin.OnRailPageChange = func(pageID string) {
 		a.applyRailPanelScope(a.railPanelFor(pageID))
 	}
+	mainWin.OnRailPageResetQuiet = func() {
+		a.railPanel.applied = ""
+	}
 	ui.OnCleanup(func() {
 		mainWin.OnRailPageChange = nil
+		mainWin.OnRailPageResetQuiet = nil
 	})
 	c := ui.Current()
 	ui.Watch(func() string {
@@ -148,9 +152,10 @@ func (a *app) applyRailPanelScope(key string) {
 	a.panelCtrl.PersistScope(a.PanelSessionID())
 	a.railPanel.applied = key
 	a.SetPanelScope(next)
-	a.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: a.PanelSessionID()})
-	a.panelCtrl.SyncOpenPanelsWorkspace(false)
+	a.panelCtrl.ActivateScopeQuiet(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: a.PanelSessionID()})
 	a.SyncStageNav()
+	a.syncStageGeometryForCurrentSession()
+	a.panelCtrl.SyncOpenPanelsWorkspace(false)
 	a.BumpPanelGeom()
 	a.PanelSignals().BumpFrame()
 }

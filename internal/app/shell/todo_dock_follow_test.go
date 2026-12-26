@@ -58,8 +58,9 @@ func TestDockedTodoLiveProgressAndTranscriptInsertStaysAtEnd(t *testing.T) {
 			},
 		},
 	}
-	h.app.Views[sess.ID] = view
-	h.app.CurrentID = sess.ID
+	attachTestSessionView(&h.app.App, sess.ID, view)
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 	h.notifyAll()
 	h.settle()
 

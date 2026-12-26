@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	envview "plume/internal/app/state/environment"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
@@ -225,8 +224,9 @@ func (a *App) CollapseSplitToActiveSinglePane() {
 	a.ChatSplit.LastStageW = 0
 }
 
-// HandleSplitSessionRemoval 在会话被删除或归档时同步双会话分屏状态并保护剩余会话草稿，返回是否发生变化与是否收起分屏。
-func (a *App) HandleSplitSessionRemoval(removedID string, archived bool) (changed bool, collapsed bool) {
+// HandleSplitSessionRemovalQuiet 在会话被删除或归档时静默同步双会话分屏状态并保护剩余会话草稿，
+// 不主动推送 StageNav，供归档/删除复合事务与会话重置合并为单次原子提交。
+func (a *App) HandleSplitSessionRemovalQuiet(removedID string, archived bool) (changed bool, collapsed bool) {
 	if a == nil || !a.IsSplitStageActive() || removedID == "" {
 		return false, false
 	}
@@ -248,36 +248,43 @@ func (a *App) HandleSplitSessionRemoval(removedID string, archived bool) (change
 		a.ChatSplit.LastStageW = 0
 		a.SyncSplitPanesFromController(a.CurrentID)
 		a.RestoreSplitDraftsAfterTransition(snap)
-		a.SyncStageNav()
-		a.Signals.Notify(kit.DomainChat)
 		return true, true
 	case pane.SplitActionClearFocused:
 		if mgr := a.EnsurePanes(); mgr != nil {
 			if active := mgr.Active(); active != nil {
+				if active.SessionID == "" {
+					return false, false
+				}
 				active.SessionID = ""
 			}
 		}
-		a.SyncStageNav()
-		a.Signals.Notify(kit.DomainChat)
 		return true, false
 	default:
 		return false, false
 	}
 }
 
-// SyncSplitOnPaneFocusChanged 在宿主外部切焦或打开另一屏会话时原子同步分屏控制器与窗格草稿。
-func (a *App) SyncSplitOnPaneFocusChanged(sessionID string) (changed bool, collapsed bool) {
+// HandleSplitSessionRemoval 在会话被删除或归档时同步双会话分屏状态并保护剩余会话草稿，返回是否发生变化与是否收起分屏。
+func (a *App) HandleSplitSessionRemoval(removedID string, archived bool) (changed bool, collapsed bool) {
+	changed, collapsed = a.HandleSplitSessionRemovalQuiet(removedID, archived)
+	if changed {
+		a.SyncStageNav()
+	}
+	return changed, collapsed
+}
+
+// SyncSplitOnPaneFocusChangedQuiet 在宿主切焦或打开另一屏会话时静默同步分屏控制器与窗格草稿，
+// 不主动推送 StageNav，供 focusPane 阶段 1 在单次原子提交前消除 CurrentID == OtherSessionID 半提交态。
+func (a *App) SyncSplitOnPaneFocusChangedQuiet(sessionID string) (changed bool, collapsed bool) {
 	if a == nil || !a.IsSplitStageActive() || sessionID == "" {
 		return false, false
 	}
 	st := a.SplitStage.State()
 	if sessionID != st.OtherSessionID {
 		a.SyncSplitPanesFromController(a.CurrentID)
-		a.SyncStageNav()
-		a.Signals.Notify(kit.DomainChat)
 		return true, false
 	}
-	// 宿主（如 openSession）直接切到了另一屏会话：从另一窗格读取原焦点会话并原子同步控制器，幂等防重复对调。
+	// 宿主（如 openSession / FocusPane）切到了另一屏会话：从另一窗格读取原焦点会话并原子同步控制器，幂等防重复对调。
 	snap := a.CaptureSplitDraftSnapshot("")
 	prevFocused := a.otherSplitPaneSession(sessionID)
 	res := a.SplitStage.SelectSession(prevFocused, sessionID)
@@ -288,9 +295,16 @@ func (a *App) SyncSplitOnPaneFocusChanged(sessionID string) (changed bool, colla
 	}
 	a.SyncSplitPanesFromController(a.CurrentID)
 	a.RestoreSplitDraftsAfterTransition(snap)
-	a.SyncStageNav()
-	a.Signals.Notify(kit.DomainChat)
 	return true, collapsed
+}
+
+// SyncSplitOnPaneFocusChanged 在宿主外部切焦或打开另一屏会话时原子同步分屏控制器与窗格草稿。
+func (a *App) SyncSplitOnPaneFocusChanged(sessionID string) (changed bool, collapsed bool) {
+	changed, collapsed = a.SyncSplitOnPaneFocusChangedQuiet(sessionID)
+	if changed {
+		a.SyncStageNav()
+	}
+	return changed, collapsed
 }
 
 // SyncSplitOnSessionOpened 在宿主打开新会话或从空白页切离收起分屏后同步 SplitStage 与窗格绑定。
@@ -303,7 +317,6 @@ func (a *App) SyncSplitOnSessionOpened(sessionID string) (changed bool, collapse
 		a.ChatSplit.Share = pane.SplitDefaultShare
 		a.ChatSplit.LastStageW = 0
 		a.SyncStageNav()
-		a.Signals.Notify(kit.DomainChat)
 		return true, true
 	}
 	return a.SyncSplitOnPaneFocusChanged(sessionID)

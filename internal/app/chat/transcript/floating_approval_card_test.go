@@ -15,7 +15,6 @@ import (
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -157,7 +156,7 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 		RespCh:    make(chan agent.ApprovalDecision, 1),
 		ExpiresAt: time.Now().Add(5 * time.Minute),
 	}}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	tt.Frame()
 	earlyImg := tt.Image()
 	earlyPix := cloneRGBA(earlyImg)
@@ -229,7 +228,7 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 
 	// 4. 移除审批卡，验证播放多帧退场过渡（非 1 帧蒸发），结束后彻底卸载并恢复底部位置。
 	a.AgentRuntime.Approvals = nil
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	tt.Frame()
 	tt.Advance(45 * time.Millisecond)
 	tt.Frame()
@@ -269,14 +268,14 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 		RespCh:    make(chan agent.ApprovalDecision, 1),
 		ExpiresAt: time.Now().Add(5 * time.Minute),
 	}}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("减弱动效瞬切校验") {
 		t.Fatalf("ReduceMotion 下审批卡应立即可见")
 	}
 	a.AgentRuntime.Approvals = nil
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	tt.Frame()
 	tt.Frame()
 	if tt.HasText("减弱动效瞬切校验") {
@@ -374,7 +373,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
 		Req: agent.ApprovalRequest{ID: "apr-q-2", SessionID: sv.Id, ToolName: "bash", Title: "排队项2"},
 	})
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	tt.Frame()
 	if !queuedMoreShown(tt.Texts(), locales.ApprovalQueuedMore(1)) {
 		t.Fatalf("追加第 2 条排队审批后提问卡应和批准卡一样实时显示「还有 1 条」，texts=%q", tt.Texts())
@@ -389,7 +388,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
 		Req: agent.ApprovalRequest{ID: "apr-q-3", SessionID: sv.Id, ToolName: "bash", Title: "排队项3"},
 	})
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	tt.Frame()
 	if !queuedMoreShown(tt.Texts(), locales.ApprovalQueuedMore(2)) {
 		t.Fatalf("追加第 3 条排队审批后提问卡应实时显示「还有 2 条」，texts=%q", tt.Texts())
@@ -414,7 +413,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	}, make(chan agent.ApprovalDecision, 1), time.Now().Add(5*time.Minute))
 	// 将 Diff 审批卡置为队首。
 	a.AgentRuntime.Approvals = []*state.PendingApproval{a.AgentRuntime.Approvals[len(a.AgentRuntime.Approvals)-1]}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	advanceFrames(tt, 14, 24*time.Millisecond)
 	diffCardInfo, ok := tt.AccessByRole(ui.RoleDialog, "操作审批：编辑多行文件 Diff 稳定性")
 	if !ok {
@@ -439,7 +438,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
 		Req: agent.ApprovalRequest{ID: "apr-diff-q2", SessionID: sv.Id, ToolName: "bash", Title: "后续审批"},
 	})
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	tt.Frame()
 	if !queuedMoreShown(tt.Texts(), locales.ApprovalQueuedMore(1)) {
 		t.Fatalf("工具审批卡应响应式刷新「还有 1 条」排队角标，texts=%q", tt.Texts())
@@ -453,7 +452,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 		Kind: statewf.RequestKindOffer,
 		Req:  agent.ApprovalRequest{ID: "offer-stable-1", SessionID: sv.Id, Title: "独立新会话"},
 	}}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	advanceFrames(tt, 14, 24*time.Millisecond)
 	if stubPlug.buildCalls != 1 {
 		t.Fatalf("插件询问卡首次挂载应构建 1 次，got=%d", stubPlug.buildCalls)
@@ -469,7 +468,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
 		Req: agent.ApprovalRequest{ID: "apr-after-offer", SessionID: sv.Id, ToolName: "bash", Title: "后续审批"},
 	})
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	tt.Frame()
 	if stubPlug.buildCalls != 1 {
 		t.Fatalf("插件询问卡在插件细粒度信号与 extraCount 变更期间不得重建，buildCalls=%d", stubPlug.buildCalls)
@@ -519,7 +518,7 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(10 * time.Minute),
 	}}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	advanceFrames(tt, 6, 16*time.Millisecond)
 	if tt.HasText("重构方案计划") {
 		t.Fatalf("#006 计划草案严禁浮于输入框上方，texts=%q", tt.Texts())
@@ -538,7 +537,7 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(10 * time.Minute),
 	}}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	tt.Frame()
 	if !tt.Animating() {
 		t.Fatalf("!FloatingApprovalHost 回退挂载点弹出问答卡应触发入场过渡")
@@ -553,7 +552,7 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 		Req: agent.ApprovalRequest{ID: "apr-plan-q2", SessionID: sv.Id, ToolName: "bash", Title: "计划后审批"},
 	})
 	a.PluginsSignals().BumpCatalog()
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	tt.Frame()
 	if !queuedMoreShown(tt.Texts(), locales.ApprovalQueuedMore(1)) {
 		t.Fatalf("问答卡应响应式显示「还有 1 条」，texts=%q", tt.Texts())
@@ -561,7 +560,7 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 
 	// 清空审批：验证问答卡播放多帧退场动画。
 	a.AgentRuntime.Approvals = nil
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	tt.Frame()
 	tt.Advance(45 * time.Millisecond)
 	tt.Frame()
@@ -582,7 +581,7 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 		RespCh:    make(chan agent.ApprovalDecision, 1),
 		ExpiresAt: time.Now().Add(5 * time.Minute),
 	}}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	advanceFrames(tt, 14, 24*time.Millisecond)
 
 	cardInfo, ok := tt.AccessByRole(ui.RoleDialog, "操作审批：深色毛玻璃折叠校验")
@@ -726,7 +725,7 @@ func TestScrollBackToRunningToolGroupNoReenterAnimation(t *testing.T) {
 			Done: false,
 		}},
 	})
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	advanceFrames(tt, 30, 20*time.Millisecond)
 	assertScrollBackStable("newly_streamed_live_group")
 	assertCleanReactive(t, tt)
@@ -783,10 +782,9 @@ func TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner(t *testing.T)
 	}
 
 	// 直接从对话态切到空新对话欢迎页（mode==2 -> mode==1）。
-	a.CurrentID = ""
+	a.CommitActiveSession("")
 	cp.SessionID = ""
 	a.SyncStageNav()
-	a.Signals.Notify(kit.DomainChat)
 	advanceFrames(tt, 4, 16*time.Millisecond)
 	if cp.FloatingApprovalHost {
 		t.Fatalf("切回欢迎页（mode==1）后 cp.FloatingApprovalHost 应立即为 false")
@@ -809,18 +807,18 @@ func TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner(t *testing.T)
 		Req:    agent.ApprovalRequest{ID: "elicit-welcome-1", SessionID: "", Title: "MCP 凭据"},
 		Elicit: form,
 	}}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	advanceFrames(tt, 4, 16*time.Millisecond)
 	if _, ok := tt.Find("请在欢迎页填写连接地址"); !ok {
 		t.Fatalf("切回欢迎页后 Elicitation 表单横幅未挂载渲染；texts=%v", tt.Texts())
 	}
 
 	// 切回对话态（mode==1 -> mode==2），FloatingApprovalHost 应恢复 true 且卡片仅挂载一份（不双影）。
-	a.CurrentID = sv.Id
+	a.CommitActiveSession(sv.Id)
 	cp.SessionID = sv.Id
 	a.AgentRuntime.Approvals[0].Req.SessionID = sv.Id
 	a.SyncStageNav()
-	a.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
+	a.BumpApprovals()
 	advanceFrames(tt, 4, 16*time.Millisecond)
 	if !cp.FloatingApprovalHost {
 		t.Fatalf("切回对话态（mode==2）后 cp.FloatingApprovalHost 应恢复 true")
@@ -838,7 +836,8 @@ func TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner(t *testing.T)
 	// 对话态切加载态（mode==2 -> mode==0），同样必须即时复位 FloatingApprovalHost 并保留横幅可见。
 	sv.Loading = true
 	a.SyncStageNav()
-	a.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
+	a.BumpApprovals()
 	advanceFrames(tt, 4, 16*time.Millisecond)
 	if cp.FloatingApprovalHost {
 		t.Fatalf("切到加载态（mode==0）后 cp.FloatingApprovalHost 应为 false")

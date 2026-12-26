@@ -136,7 +136,8 @@ func renderSnapshotSidebarHover(t *testing.T) *image.RGBA {
 		UpdatedAt:    now,
 	}
 	h.app.ReplaceSessionList([]session.Summary{s})
-	h.app.CurrentID = ""
+	h.app.CommitActiveSession("")
+	h.app.SyncStageNav()
 	h.app.Signals.Notify()
 	h.settle()
 	if r, ok := h.tester.Find(s.Title); ok {
@@ -234,9 +235,11 @@ func renderSnapshotChatMarkdown(t *testing.T) *image.RGBA {
 			{Id: 2, Mine: false, Seq: 1, Done: true, Text: mdReply, CreatedAt: now},
 		},
 	}
-	h.app.Views[s.ID] = view
+	attachTestSessionView(&h.app.App, s.ID, view)
 	h.app.ReplaceSessionList([]session.Summary{{ID: s.ID, Title: "Markdown 渲染检查", CWD: dir, MessageCount: 2, UpdatedAt: time.Now().UnixMilli()}})
-	h.app.CurrentID = s.ID
+	h.app.CommitActiveSession(s.ID)
+	h.app.SyncStageNav()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	return h.tester.Image()
@@ -257,6 +260,7 @@ func renderSnapshotSettingsArchived(t *testing.T) *image.RGBA {
 	})
 	h.app.OpenSettings(state.SecArchived)
 	h.app.Settings.ArchivedExpandedGroups = map[string]bool{proj.ID: true}
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	return h.tester.Image()

@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
 )
@@ -45,7 +44,7 @@ func TestTranscriptReplyRevealGateFastTailWaiterAndUnmountRelease(t *testing.T) 
 	// 模拟高速模型瞬间写入大段文本并结束流，同时交接门控开启快收尾等待播完。
 	reply.Text = longText
 	reply.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Advance(32 * time.Millisecond)
 	tt.Frame()
 
@@ -66,7 +65,8 @@ func TestTranscriptReplyRevealGateFastTailWaiterAndUnmountRelease(t *testing.T) 
 		settledAt = elapsed
 	})
 	sv.Cancel = nil
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpRunning()
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 
 	// 前 160ms 内仍在快收尾扫字，回调不得提前触发。
 	for range 5 {
@@ -171,7 +171,7 @@ func TestTranscriptReplyRevealGateFastTailSettlesWithoutDoneOrTools(t *testing.T
 	tt.Frame()
 	reply.Text = longText
 	reply.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Advance(32 * time.Millisecond)
 	tt.Frame()
 
@@ -183,7 +183,7 @@ func TestTranscriptReplyRevealGateFastTailSettlesWithoutDoneOrTools(t *testing.T
 	reply.AddRevealWaiter(func() {
 		settledAt = elapsed
 	})
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 
 	for range 4 {
 		tt.Advance(32 * time.Millisecond)
@@ -258,7 +258,7 @@ func TestTranscriptReplyRevealGateFirstFrameBeforeMountAndListUnmount(t *testing
 		if wokeAt >= 0 {
 			t.Fatal("等待首帧挂载期间 waiter 不得提前触发")
 		}
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
 
 		// 首帧挂载后应先播放快收尾动画，不得在第 0 帧提前弹出。
 		tt.Advance(16 * time.Millisecond)

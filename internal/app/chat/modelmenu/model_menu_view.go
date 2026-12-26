@@ -90,7 +90,15 @@ func (a *view) buildModelMenuOpenFor(win *state.WindowScope, ps *state.PaneScope
 	}
 	bundleMemo := ui.NewMemoFunc(func() scopeBundle {
 		_ = a.app.ModelCatalogRev()
-		_ = a.app.Signals.Watch(kit.DomainComposer)
+		if targetPane != nil {
+			_ = targetPane.EnsureComposer().ComposerSignals().WatchDraftRev()
+		}
+		_ = a.app.Workspace.WatchWorkspaceRev()
+		_ = a.app.WatchViewsRev()
+		_ = a.app.SidebarSignals().WatchSessions()
+		if sig := a.app.ViewSignal(targetSID, a.app.ViewForPane(targetPane)); sig != nil {
+			_, _ = sig.WatchMessages(), sig.WatchMeta()
+		}
 		cache := a.ensureModelMenuCacheFor(ps)
 		starred := a.effectiveStarredFor(targetSID)
 		lock := a.sessionEngineLockFor(targetSID)

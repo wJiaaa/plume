@@ -101,6 +101,17 @@ func (w *WindowLayoutSignals) CommitStageNav(next StageNavSnapshot) bool {
 	return true
 }
 
+// SetPanelSummaryQuiet 静默更新窗口内记忆的面板归属会话、开合态与最大化摘要，不推送 StageNav 信号；
+// 供复合切换事务在阶段 1 备齐最新面板摘要，待阶段 2 单次 CommitStageNav 原子发布。
+func (w *WindowLayoutSignals) SetPanelSummaryQuiet(sessionID string, open, maximized bool) {
+	if w == nil {
+		return
+	}
+	w.panelSessionID = sessionID
+	w.panelOpen = open
+	w.panelMax = maximized
+}
+
 // SyncPanelSummary 原地更新 StageNav 中的面板归属会话、开合态与最大化摘要，仅当摘要变化时推送信号。
 func (w *WindowLayoutSignals) SyncPanelSummary(sessionID string, open, maximized bool) bool {
 	if w == nil || w.StageNav == nil {

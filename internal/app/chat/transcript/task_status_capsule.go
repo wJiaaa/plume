@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
@@ -137,8 +136,11 @@ func (a *view) buildTaskStatusCapsuleFor(
 	readSelected := func() string { return "" }
 	if a.host.SelectedTaskID != nil {
 		selectedInRoundMemo := ui.NewMemo(func() string {
-			_ = a.app.PanelSignals().WatchFrame()
-			a.watchDomains(kit.DomainOverlays)
+			pSig := a.app.PanelSignals()
+			_, _ = pSig.WatchFrame(), pSig.WatchTabMeta()
+			if sig := a.app.ViewSignal(sid, view); sig != nil {
+				_, _ = sig.WatchMessages(), sig.WatchMeta()
+			}
 			sel := strings.TrimSpace(a.host.SelectedTaskID(sid))
 			if sel == "" {
 				return ""

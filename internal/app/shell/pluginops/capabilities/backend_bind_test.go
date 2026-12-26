@@ -19,7 +19,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/workflow"
@@ -470,11 +469,12 @@ func TestDesktopOverridesAndPromotedBackendOps(t *testing.T) {
 		t.Fatalf("LiveStatuses mismatch: %+v", live)
 	}
 
-	// 3. OnLetterSent 推进 DomainChat 信号。
-	chatBefore := app.Signals.Signal(kit.DomainChat).Peek()
-	desktop.OnLetterSent(delivery.PeerLetter{}, delivery.LetterReceipt{})
-	if app.Signals.Signal(kit.DomainChat).Peek() <= chatBefore {
-		t.Fatal("OnLetterSent must notify kit.DomainChat")
+	// 3. OnLetterSent 推进关联会话的 MessagesRev 与对话横幅信号。
+	s1Before := app.SessionSignal("s1").MessagesRev.Peek()
+	s2Before := app.SessionSignal("s2").MessagesRev.Peek()
+	desktop.OnLetterSent(delivery.PeerLetter{FromSessionID: "s1", ToSessionID: "s2"}, delivery.LetterReceipt{})
+	if app.SessionSignal("s1").MessagesRev.Peek() <= s1Before || app.SessionSignal("s2").MessagesRev.Peek() <= s2Before {
+		t.Fatal("OnLetterSent must bump session MessagesRev for both peer sessions")
 	}
 
 	// 4. LaunchSession + queryOrOpenPlan。

@@ -93,7 +93,9 @@ func TestLocaleMatrixMainChatDraftTranscriptApprovalAndMarkdownHooks(t *testing.
 		RespCh:    make(chan agent.ApprovalDecision, 1),
 		ExpiresAt: now.Add(3 * time.Minute),
 	}}
-	h.app.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
+	h.app.SessionSignal(sid).BumpMessages()
+	h.app.BumpApprovals()
+	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 
 	vp := h.app.TranscriptViewportFor(h.app.ActivePane(), v)
@@ -188,7 +190,8 @@ func TestLocaleMatrixMainChatDraftTranscriptApprovalAndMarkdownHooks(t *testing.
 	liveMsg.EnsureStream().Sync(liveMsg.Text, "", false, false)
 	v.Messages = []*state.ChatMessage{htmlMathMsg, liveMsg}
 	htmlMathMsg.ToolCalls[0].Expanded = true
-	h.app.Signals.Notify(kit.DomainChat)
+	htmlMathMsg.ToolCalls[0].BumpDelta()
+	h.app.SessionSignal(sid).BumpMessages()
 	h.settle()
 	assertT4HasAnyTextOrLabel(t, "矩阵1-历史展开中文", h.tester, zh.MarkdownDetailsDefaultSummary(), "echo ok")
 
@@ -199,7 +202,7 @@ func TestLocaleMatrixMainChatDraftTranscriptApprovalAndMarkdownHooks(t *testing.
 	// 变更流式消息 HTML 与 Math 文本，验证 HTML/Math Hook 随文本变化即时刷新。
 	liveMsg.Text = "<details open>\n<summary>Updated Summary</summary>\nNew body text\n</details>\n\n$$\na^2 + b^2 = c^2\n$$"
 	liveMsg.EnsureStream().Sync(liveMsg.Text, "", false, false)
-	h.app.Signals.Notify(kit.DomainChat)
+	h.app.SessionSignal(sid).BumpMessages()
 	h.settle()
 	assertT4HasAnyTextOrLabel(t, "矩阵1-HTML文本刷新", h.tester, "Updated Summary", "New body text")
 

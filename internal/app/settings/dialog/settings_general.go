@@ -85,7 +85,6 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 				a.app.SavePreferences()
 				a.app.SyncStageNav()
 				a.app.SidebarSignals().BumpSessions()
-				a.app.Signals.Notify(kit.DomainChat)
 			},
 		)
 		a.buildBoolSettingRowIcon(icons.Blocks, "set-native-ui", m.RichUiPluginName(), m.RichUiPluginDesc(),
@@ -95,7 +94,6 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 				}
 				a.app.Prefs.SetNativeUIEnabled(on)
 				a.app.SavePreferences()
-				a.app.Signals.Notify(kit.DomainChat)
 			},
 		)
 		a.buildPreferredEditorRow(m)
@@ -401,7 +399,6 @@ func (a *view) buildPermissionModeRow(permissionLabels []string, m locales.Messa
 				// 保持分段控件停在当前默认档位，待全局「完全访问」确认弹窗确认后再落盘切换。
 				selSig.Set(resolveIdx(string(cur)))
 				a.app.MainWindow().OpenGlobalBypassConfirm()
-				a.app.Signals.Notify(kit.DomainOverlays)
 				return
 			}
 			if a.host.SetDefaultPermission != nil {

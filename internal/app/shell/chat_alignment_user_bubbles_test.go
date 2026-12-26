@@ -179,7 +179,7 @@ func TestChatUserBubbleLayoutFoldInlineEditRevertAndFork(t *testing.T) {
 	if h.app.MainWindow().Confirms.Revert == nil || !h.tester.HasText("撤销这轮对话？") {
 		t.Fatalf("撤回更早一条用户消息应弹出确认框，画面上是 %q", h.tester.Texts())
 	}
-	h.app.MainWindow().Confirms.Revert = nil
+	h.app.MainWindow().Confirms.SetRevert(nil)
 	h.notifyAll()
 	h.settle()
 

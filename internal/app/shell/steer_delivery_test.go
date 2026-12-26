@@ -188,7 +188,7 @@ func TestSteerSingleFooterQueueInvariantAndLastNilResumeRow(t *testing.T) {
 			{ID: "nm-1", Text: "普通 1"},
 		},
 	}
-	h.app.Views[s.ID] = v
+	attachTestSessionView(&h.app.App, s.ID, v)
 	h.app.turns.PrependToQueue(v, session.QueueItem{ID: "nm-0", Text: "普通插首"})
 	if len(v.Queue) != 3 || !v.Queue[0].Steered || v.Queue[0].ID != "st-1" || v.Queue[1].ID != "nm-0" || v.Queue[2].ID != "nm-1" {
 		t.Fatalf("普通项插首必须落在 Steered 区之后，got=%+v", v.Queue)
@@ -227,8 +227,9 @@ func TestSteerSingleFooterQueueInvariantAndLastNilResumeRow(t *testing.T) {
 		},
 		LastStop: &session.TurnStop{Reason: session.StopReasonAborted},
 	}
-	h2.app.Views[sStop.ID] = stopView
-	h2.app.CurrentID = sStop.ID
+	attachTestSessionView(&h2.app.App, sStop.ID, stopView)
+	h2.app.CommitActiveSession(sStop.ID)
+	h2.app.SyncStageNav()
 	h2.notifyAll()
 	h2.tester.Frame()
 	if _, ok := h2.tester.Find(locales.ChatContinue()); !ok {

@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -122,7 +121,7 @@ func (a *view) buildWorkspaceWorktreeControl(
 			},
 			OnClick: func() {
 				a.setWorktreePickForProject(projID, !enabled)
-				a.app.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
+				a.app.Workspace.BumpWorkspace()
 			},
 			Children: func(_ primitive.InteractiveState) {
 				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {

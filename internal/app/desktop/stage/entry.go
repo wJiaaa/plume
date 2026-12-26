@@ -9,7 +9,6 @@ import (
 
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
@@ -86,6 +85,7 @@ type Host struct {
 	SessionActions               statewf.SessionActions
 	SetSessionActivity           func(sessionID string, activity state.SessionActivity)
 	SyncOpenPanelsWorkspace      func(force bool)
+	SyncStageGeometry            func()
 }
 
 func (h *Host) orEmpty() *Host {
@@ -149,7 +149,6 @@ func (c *Controller) SetEnabled(enabled bool) {
 		c.app.SavePreferences()
 		c.app.SyncStageNav()
 		c.app.SidebarSignals().BumpSessions()
-		c.app.Signals.Notify(kit.DomainChat)
 		c.bumpUI()
 		return
 	}
@@ -175,7 +174,7 @@ func (c *Controller) OnSessionDeleted(sessionID string) {
 		return
 	}
 	changed, collapsed := c.app.HandleSplitSessionRemoval(sessionID, false)
-	if collapsed {
+	if collapsed || !c.IsStageActive() {
 		c.drag.reset()
 	}
 	if changed {
@@ -189,7 +188,7 @@ func (c *Controller) OnSessionArchived(sessionID string, archived bool) {
 		return
 	}
 	changed, collapsed := c.app.HandleSplitSessionRemoval(sessionID, true)
-	if collapsed {
+	if collapsed || !c.IsStageActive() {
 		c.drag.reset()
 	}
 	if changed {
@@ -241,7 +240,6 @@ func (c *Controller) bumpUI() {
 	}
 	if c.app != nil {
 		c.app.SyncStageNav()
-		c.app.Signals.Notify(kit.DomainChat)
 	}
 }
 

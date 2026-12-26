@@ -258,7 +258,8 @@ func TestSidebarMigrationMenuOrderRunningDisabledToastsAndDeleteDialog(t *testin
 	h.settle()
 
 	// 2. 运行中会话的「项目」菜单项置灰不可点。
-	h.app.Views[s.ID] = &state.SessionView{Id: s.ID, Cancel: func() {}}
+	attachTestSessionView(&h.app.App, s.ID, &state.SessionView{Id: s.ID, Cancel: func() {}})
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.tester.RightClickAt(ui.Point{X: row.X + 24, Y: row.Y + row.H/2})
 	h.settle()
@@ -268,6 +269,7 @@ func TestSidebarMigrationMenuOrderRunningDisabledToastsAndDeleteDialog(t *testin
 	}
 	h.app.Views[s.ID].Cancel = nil
 	h.app.CloseSessionMenu()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 
 	// 3. 置顶 / 标为未读成功后弹提示条。

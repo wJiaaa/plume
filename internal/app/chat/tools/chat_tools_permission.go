@@ -64,13 +64,13 @@ func (a *view) buildPermissionTriggerFor(iconOnly bool, cp *state.ChatPane) {
 	}
 	win := a.app.WindowForPane(cp)
 	ps := win.EnsurePane(cp)
-	paneSig := ps.PaneSignals()
 	snapMemo := ui.NewMemo(func() permSnap {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_, _ = a.app.Signals.Watch(kit.DomainChat), a.app.Signals.Watch(kit.DomainComposer)
+		_ = a.app.AgentRuntime.Workflow.WatchPermRev()
+		_ = a.app.Workspace.WatchWorkspaceRev()
+		_ = a.app.WatchStageNav()
 		sid := a.paneSessionID(cp)
 		eff, tightened, _ := a.effectivePermissionForSession(sid)
-		menuOpen := paneSig != nil && paneSig.PermOpen.Get()
+		menuOpen := ps != nil && ps.WatchPermOpen()
 		return permSnap{eff: eff, tightened: tightened, menuOpen: menuOpen, saving: a.sessionPermEntry(sid).Saving}
 	})
 	activeHover := ui.NewMemo(func() bool { return snapMemo.Get().menuOpen || hoveredSig.Get() })
@@ -130,13 +130,12 @@ func (a *view) buildPermissionTriggerFor(iconOnly bool, cp *state.ChatPane) {
 			open := !snapMemo.Peek().menuOpen
 			// 因为左右分屏与独立副窗权限菜单按窗格隔离，所以仅关闭本窗格旧弹层，绝不误关兄弟窗格或他窗。
 			ps.CloseTransientPopovers()
-			ps.PermOpen = open
 			if open {
 				win.SetAnchorPane(cp)
 			} else if win != nil && win.AnchorPaneID == ps.PaneID {
 				win.ClearAnchorPane()
 			}
-			ps.SyncPermSignals()
+			ps.SetPermOpen(open)
 		},
 		Children: func(_ primitive.InteractiveState) {
 			ui.Box().Style(s.TextColor(permFg(true, func(cur theme.Palette) s.Color { return cur.Icon })), s.NoShrink(true)).Children(func() {
@@ -188,9 +187,8 @@ func (a *view) buildPermissionMenuFor(win *state.WindowScope, ps *state.PaneScop
 	if win == nil || ps == nil {
 		return
 	}
-	pal, paneSig := theme.Reader(), ps.PaneSignals()
-	win.WatchOverlaysDomainBridge()
-	overlay.PopoverHost(paneSig.PermOpen.Get, func() {
+	pal := theme.Reader()
+	overlay.PopoverHost(ps.WatchPermOpen, func() {
 		c := ui.Current()
 		targetPane := ps.Pane
 		if targetPane == nil {
@@ -198,13 +196,14 @@ func (a *view) buildPermissionMenuFor(win *state.WindowScope, ps *state.PaneScop
 		}
 		sid := a.paneSessionID(targetPane)
 		closeMenu := func() {
-			ps.PermOpen = false
 			if win.AnchorPaneID == ps.PaneID {
 				win.ClearAnchorPane()
 			}
-			ps.SyncPermSignals()
+			ps.SetPermOpen(false)
 		}
 		readPerm := func() (eff, selected agent.PermissionMode, tightened bool, warnings []string) {
+			_ = a.app.AgentRuntime.Workflow.WatchPermRev()
+			_ = a.app.Workspace.WatchWorkspaceRev()
 			eff, tightened, warnings = a.effectivePermissionForSession(sid)
 			selected = a.sessionPermEntry(sid).Choice
 			if selected == "" {
@@ -294,7 +293,6 @@ func (a *view) requestSessionPermissionChangeFor(win *state.WindowScope, paneID,
 			win = a.app.MainWindow()
 		}
 		win.OpenSessionBypassConfirm(paneID, sid)
-		a.app.Signals.Notify(kit.DomainOverlays)
 		return
 	}
 	a.applySessionPermission(sid, mode)
@@ -311,7 +309,6 @@ func (a *view) confirmEnableBypassFor(win *state.WindowScope, expectedGen uint64
 	if !ok || claimed == nil {
 		return
 	}
-	a.app.Signals.Notify(kit.DomainOverlays)
 	if claimed.IsGlobal {
 		a.applyDefaultPermission(agent.PermissionBypass)
 		a.app.PushToast(ui.Toast{Title: locales.PermBypassGlobalEnabledToast()})
@@ -342,7 +339,6 @@ func (a *view) applySessionPermission(sid string, choice agent.PermissionMode) {
 	if cwd := a.app.SessionCWD(sid); cwd != "" && a.host.RefreshProjectConfigFor != nil {
 		a.host.RefreshProjectConfigFor(cwd)
 	}
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
 }
 
 func (a *view) applyDefaultPermission(mode agent.PermissionMode) {
@@ -358,7 +354,7 @@ func (a *view) applyDefaultPermission(mode agent.PermissionMode) {
 			a.host.RefreshProjectConfigFor(cwd)
 		}
 	}
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
+	a.app.Workspace.BumpWorkspace()
 }
 
 func (a *view) sessionPermEntry(sid string) statewf.SessionPermEntry {

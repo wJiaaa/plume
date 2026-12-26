@@ -20,7 +20,6 @@ import (
 	"plume/internal/app/chat/composer"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -238,7 +237,7 @@ func TestToolGroupExpandAtBottomNeverJumpsUpAcrossRepeatedClicks(t *testing.T) {
 		Text: "展开后继续追问的新消息",
 	})
 	a.ResetTranscriptToLatestForSession(sv)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for range 6 {
 		tt.Advance(16 * time.Millisecond)
 	}
@@ -425,12 +424,12 @@ func TestBackToLatestNeverFlickersOnSlackOrTurnAnchor(t *testing.T) {
 	newReply := &state.ChatMessage{Id: 902, Seq: 902, Mine: false, Done: true, CreatedAt: now.Add(time.Second), Text: "收到。"}
 	sv.Messages = append(sv.Messages, newUser)
 	a.AnchorTranscriptToSentMessageForSession(sv, newUser.Id)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for range 25 {
 		tt.Advance(16 * time.Millisecond)
 	}
 	sv.Messages = append(sv.Messages, newReply)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for range 10 {
 		tt.Advance(16 * time.Millisecond)
 	}
@@ -451,7 +450,7 @@ func TestBackToLatestNeverFlickersOnSlackOrTurnAnchor(t *testing.T) {
 
 	// 6. 校验长用户气泡展开后贴底收起：按钮不闪现，且 Slack 仅补偿净缩减高度（不叠加折叠后仍可见的 10 行高度）。
 	vp.ResetToLatest()
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for range 6 {
 		tt.Advance(16 * time.Millisecond)
 	}

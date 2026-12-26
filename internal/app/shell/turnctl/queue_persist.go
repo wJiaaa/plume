@@ -225,7 +225,7 @@ func (t *Controller) applyAuthoritativeQueueSnapshot(view *state.SessionView, si
 			}
 		}
 	}
-	t.NotifyQueueChanged()
+	t.notifyQueueChangedFor(view)
 }
 
 // finishQueueWriteSuccess 在 DBWriter 写胜后按 resyncHint 顺带回读 SQLite 权威快照，

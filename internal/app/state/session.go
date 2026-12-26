@@ -9,6 +9,7 @@ import (
 	"plume/internal/app/state/anim"
 	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/ui/engines/markdown"
@@ -16,30 +17,6 @@ import (
 	"strings"
 	"time"
 )
-
-func (v *SessionView) IsGroupOpen(key string) bool {
-	if v == nil || v.GroupExpanded == nil {
-		return false
-	}
-	return v.GroupExpanded[key]
-}
-
-func (v *SessionView) SetGroupOpen(key string, open bool) {
-	if v == nil {
-		return
-	}
-	if v.GroupExpanded == nil {
-		v.GroupExpanded = map[string]bool{}
-	}
-	v.GroupExpanded[key] = open
-}
-
-func (v *SessionView) RecordUnreadIfAway() {
-	if v == nil {
-		return
-	}
-	v.TranscriptViewport.RecordUnreadIfAway()
-}
 
 // TranscriptViewport 封装单视口列表滚动、回合锚定、问题导航与划词引用态，供主窗与独立窗隔离滚动。
 type TranscriptViewport struct {
@@ -55,6 +32,7 @@ type TranscriptViewport struct {
 	OnHold             func()
 	ContentBelowView   float32
 	UnreadWhileAway    int
+	unreadSig          *ui.Signal[int]
 	QnavHovered        int
 	QnavCenter         int
 	QnavEngaged        bool
@@ -305,7 +283,10 @@ func (a *App) SyncSessionModelAndEffortOnSwitch() {
 	if ps := a.ActivePaneScope(); ps != nil {
 		ps.ThinkingSliderVal = float64(kit.ThinkingOptionIndex(curEffort, options))
 	}
-	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+	if cp := a.ActivePane(); cp != nil {
+		cp.EnsureComposer().ComposerSignals().BumpDraft()
+	}
+	a.Workspace.BumpWorkspace()
 }
 
 // ResetDraftModelSelection 清空空白页临时所选模型、思考档位与速度档位；停留在空白页时立刻按项目/全局默认链重同步。
@@ -317,7 +298,10 @@ func (a *App) ResetDraftModelSelection() {
 	if a.CurrentID == "" {
 		a.SyncSessionModelAndEffortOnSwitch()
 	} else if changed {
-		a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+		if cp := a.ActivePane(); cp != nil {
+			cp.EnsureComposer().ComposerSignals().BumpDraft()
+		}
+		a.Workspace.BumpWorkspace()
 	}
 }
 
@@ -421,6 +405,7 @@ type SessionView struct {
 	NativeUI     SessionNativeUIStates
 	TurnVersions map[int]*TurnVersionHistory
 	EnvProj      envview.SessionEnvProjection
+	signals      *statewf.SessionReactiveSignals
 }
 
 // TurnVersionHistory 保存单回合通过重新生成产生的多版本助手回复快照与当前激活版本下标。
@@ -591,7 +576,7 @@ func (a *App) NotifyApprovalDesktop(sessionID, dedupKey, title, body string) {
 
 // AnyRunning 返回是否存在任意正在执行模型轮次的会话或草稿。
 func (a *App) AnyRunning() bool {
-	if a.Draft != nil && a.Draft.Cancel != nil {
+	if a.draft != nil && a.draft.Cancel != nil {
 		return true
 	}
 	for _, view := range a.Views {

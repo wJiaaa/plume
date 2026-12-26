@@ -12,7 +12,6 @@ import (
 
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -181,9 +180,7 @@ func BeginInlineEditFor(a *state.App, sessionID string, msg *state.ChatMessage) 
 	if msg.InlineEditHandle != (ui.Element{}) {
 		msg.InlineEditHandle.Focus()
 	}
-	if a != nil {
-		a.Signals.Notify(kit.DomainChat)
-	}
+	a.ViewSignal(view.Id, view).BumpMeta()
 }
 
 // CancelInlineEdit 退出指定消息的原地编辑态并清空临时编辑草稿。
@@ -217,7 +214,7 @@ func SubmitInlineEditFor(
 	edited := strings.TrimSpace(msg.InlineEditDraft)
 	msg.InlineEditing = false
 	msg.InlineEditDraft = ""
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(view.Id, view).BumpMeta()
 	if edited == "" && len(msg.Images) == 0 && len(msg.FileRefs) == 0 {
 		return
 	}
@@ -238,7 +235,6 @@ func ForkAtMessageFor(a *state.App, sessionID string, msg *state.ChatMessage, op
 		return
 	}
 	win.Confirms.ForkingSession = true
-	a.Signals.Notify(kit.DomainOverlays)
 	throughSeq := msg.Seq
 	var restoreMsg *state.ChatMessage
 	if msg.Mine {
@@ -258,7 +254,6 @@ func ForkAtMessageFor(a *state.App, sessionID string, msg *state.ChatMessage, op
 		rt.PostUI(func() {
 			defer result.unsubscribe()
 			win.Confirms.ForkingSession = false
-			a.Signals.Notify(kit.DomainOverlays)
 			if err != nil {
 				a.PushToast(ui.Toast{Title: locales.AppForkFailedToast(err.Error()), Type: "error"})
 				if result.summary.ID != "" && reloadSessions != nil {
@@ -297,7 +292,7 @@ func ForkAtMessageFor(a *state.App, sessionID string, msg *state.ChatMessage, op
 				}
 			}
 			a.SidebarSignals().BumpSessions()
-			a.Signals.Notify(kit.DomainChat)
+			a.ViewSignal(forked.ID, a.Views[forked.ID]).BumpMessages()
 		})
 	}
 	if rt.HasDispatch() {
@@ -374,7 +369,6 @@ func cleanupForkedOrphan(a *state.App, rt *state.Runtime, id string, reloadSessi
 				reloadSessions()
 			}
 			a.SidebarSignals().BumpSessions()
-			a.Signals.Notify(kit.DomainOverlays)
 		})
 	}
 	if rt.HasDispatch() {

@@ -290,7 +290,8 @@ func TestToastGroupingSidebarAnchorsAndStores(t *testing.T) {
 	h.app.SidebarSignals().BumpProjects()
 
 	// 4. 独立会话窗口与主窗口草稿双向同步。
-	h.app.CurrentID = s.ID
+	h.app.CommitActiveSession(s.ID)
+	h.app.SyncStageNav()
 	h.app.Composer.Input = "主窗草稿"
 	h.app.sessions.SaveCurrentDraft()
 	if entry := h.app.SavedSessionDraft(s.ID); entry.Text != "主窗草稿" {

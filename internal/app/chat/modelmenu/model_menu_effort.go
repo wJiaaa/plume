@@ -59,7 +59,6 @@ func (a *view) stepThinkingEffortForPane(ps *state.PaneScope, cp *state.ChatPane
 		ps.ThinkingSliderVal = float64(nextIdx)
 	}
 	a.chooseThinkingEffortForPane(cp, options[nextIdx].Value)
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 	return true
 }
 
@@ -72,9 +71,14 @@ func (a *view) buildModelMenuEffortFooter(
 	readMsgs func() locales.Messages,
 ) {
 	modelKeyMemo := ui.NewMemo(func() string {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainComposer)
-		_ = a.app.Signals.Watch(kit.DomainChat)
+		if targetPane != nil {
+			_ = targetPane.EnsureComposer().ComposerSignals().WatchDraftRev()
+		}
+		_ = a.app.ModelCatalogRev()
+		_ = a.app.WatchStageNav()
+		_ = a.app.Workspace.WatchWorkspaceRev()
+		_ = a.app.SidebarSignals().WatchSessions()
+		_ = a.app.ViewSignal(a.paneSessionID(targetPane), a.app.ViewForPane(targetPane)).WatchMeta()
 		if !a.paneHasAdjustableThinking(targetPane) {
 			return ""
 		}
@@ -112,9 +116,14 @@ func (a *view) buildModelMenuEffortFooter(
 			SliderLabel: func() string { return readMsgs().EffortSliderLabel() },
 			Stops:       stops,
 			CurrentIndex: func() int {
-				_ = a.app.Signals.Watch(kit.DomainOverlays)
-				_ = a.app.Signals.Watch(kit.DomainComposer)
-				_ = a.app.Signals.Watch(kit.DomainChat)
+				if targetPane != nil {
+					_ = targetPane.EnsureComposer().ComposerSignals().WatchDraftRev()
+				}
+				_ = a.app.ModelCatalogRev()
+				_ = a.app.WatchStageNav()
+				_ = a.app.Workspace.WatchWorkspaceRev()
+				_ = a.app.SidebarSignals().WatchSessions()
+				_ = a.app.ViewSignal(a.paneSessionID(targetPane), a.app.ViewForPane(targetPane)).WatchMeta()
 				startSessID = a.paneSessionID(targetPane)
 				_, opts, idx := a.thinkingModelAndOptionsForPane(targetPane)
 				if len(opts) == 0 {
@@ -136,7 +145,6 @@ func (a *view) buildModelMenuEffortFooter(
 				if a.thinkingEffortForPane(targetPane) != nextEffort {
 					a.chooseThinkingEffortForPane(targetPane, nextEffort)
 				}
-				a.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 			},
 		})
 	})

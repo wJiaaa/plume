@@ -19,7 +19,6 @@ import (
 	"plume/internal/app/shell/turnhost/marketops"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/mcp"
@@ -59,7 +58,6 @@ func applyMemoryUpdateNotice(s *state.App, n memory.UpdateNotice) {
 	s.RT.Dispatch(func() {
 		s.AgentRuntime.MemoryPreview.SetSessionHint(sid, hint)
 		s.PluginsSignals().BumpMemoryHint()
-		notifyDomains(s, kit.DomainChat)
 		deskwin.NotifyPopoutWindows(s)
 	})
 }
@@ -253,7 +251,8 @@ func handleMCPElicitation(s *state.App, ctx context.Context, req mcp.ElicitConte
 		s.AgentRuntime.Approvals = append(s.AgentRuntime.Approvals, pa)
 		s.SyncHumanWaitMetrics(pa.Req.SessionID, now)
 		s.NotifyApprovalDesktop(pa.Req.SessionID, reqID, locales.NotifyDesktopQuestionTitle(), title)
-		notifyDomains(s, kit.DomainOverlays, kit.DomainChat)
+		s.BumpApprovals()
+		s.ViewSignal(pa.Req.SessionID, s.Views[pa.Req.SessionID]).BumpRunning()
 		deskwin.NotifyPopoutWindows(s)
 	}); err != nil {
 		form.Cancel()
@@ -275,7 +274,8 @@ func handleMCPElicitation(s *state.App, ctx context.Context, req mcp.ElicitConte
 					s.AgentRuntime.Approvals = append(s.AgentRuntime.Approvals[:i], s.AgentRuntime.Approvals[i+1:]...)
 					s.SyncHumanWaitMetrics(pa.Req.SessionID, time.Now())
 					s.ClearCollapsedApprovalID(reqID)
-					notifyDomains(s, kit.DomainOverlays, kit.DomainChat)
+					s.BumpApprovals()
+					s.ViewSignal(pa.Req.SessionID, s.Views[pa.Req.SessionID]).BumpRunning()
 					deskwin.NotifyPopoutWindows(s)
 					return
 				}

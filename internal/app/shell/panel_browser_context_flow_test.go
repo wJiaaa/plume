@@ -509,8 +509,8 @@ func TestPanelBrowserContextSendDraftAdoptAndSwitchedAway(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareOpenTab switched draft: %v", err)
 	}
-	bgDraftView := &state.SessionView{Id: ""}
-	h.app.Draft = bgDraftView
+	h.app.DiscardDraftView(nil)
+	bgDraftView := h.app.CreateDraftView()
 	promotedSess := seedNamedSession(t, h, "后台转正会话")
 	refreshHarnessSessions(t, h)
 	if !h.app.turns.AdoptDraft(bgDraftView, promotedSess) {

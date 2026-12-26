@@ -15,7 +15,6 @@ import (
 
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/mcp"
@@ -466,12 +465,12 @@ func TestExtensionsHubCachePluginDataSkillsAndMemoryLimit(t *testing.T) {
 	if err := os.WriteFile(bigPath, []byte(bigContent), 0o600); err != nil {
 		t.Fatalf("写入大记忆文件失败: %v", err)
 	}
-	overlaySig := s.Signals.Signal(kit.DomainOverlays)
+	memHintSig := s.PluginsSignals().MemoryHintRev
 	extHubSig := s.PluginsSignals().ExtHubRev
-	beforeOverlay := overlaySig.Peek()
+	beforeMemHint := memHintSig.Peek()
 	OpenMemoryFilePreview(s, bigPath, "超大记忆")
-	if !s.AgentRuntime.MemoryPreview.Open || overlaySig.Peek() <= beforeOverlay {
-		t.Fatalf("OpenMemoryFilePreview 应打开弹窗并通知 DomainOverlays: open=%v rev=%d->%d", s.AgentRuntime.MemoryPreview.Open, beforeOverlay, overlaySig.Peek())
+	if !s.AgentRuntime.MemoryPreview.Open || memHintSig.Peek() <= beforeMemHint {
+		t.Fatalf("OpenMemoryFilePreview 应打开弹窗并推进 MemoryHintRev: open=%v rev=%d->%d", s.AgentRuntime.MemoryPreview.Open, beforeMemHint, memHintSig.Peek())
 	}
 	mktDeps := marketOpsDeps(s, nil)
 	if mktDeps.SyncHubState == nil {

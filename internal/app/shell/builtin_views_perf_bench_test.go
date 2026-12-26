@@ -39,7 +39,6 @@ import (
 	viewspreview "plume/internal/app/pluginviews/web/preview"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -887,10 +886,10 @@ func benchScroll1000Items(t *testing.T, cfg perfBenchConfig) perfScenarioReport 
 		}
 	}
 	h.app.ReplaceSessionList(summaries)
-	h.app.CurrentID = summaries[0].ID
-	h.app.Views[summaries[0].ID] = &state.SessionView{Id: summaries[0].ID}
+	h.app.CommitActiveSession(summaries[0].ID)
+	h.app.SyncStageNav()
+	attachTestSessionView(&h.app.App, summaries[0].ID, &state.SessionView{Id: summaries[0].ID})
 	h.app.SidebarSignals().BumpSessions()
-	h.app.Signals.Notify(kit.DomainChat)
 	h.settle()
 
 	wheelPt := ui.Point{X: 130, Y: 420}
@@ -1332,13 +1331,13 @@ func benchToolcards1000SingleUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 
 	sum := session.Summary{ID: sessID, Title: "1000 工具卡单卡变更", MessageCount: len(msgs), UpdatedAt: now.UnixMilli()}
 	h.app.ReplaceSessionList([]session.Summary{sum})
-	h.app.CurrentID = sessID
-	h.app.Views[sessID] = &state.SessionView{
+	h.app.CommitActiveSession(sessID)
+	h.app.SyncStageNav()
+	attachTestSessionView(&h.app.App, sessID, &state.SessionView{
 		Id:       sessID,
 		Messages: msgs,
-	}
+	})
 	h.app.SidebarSignals().BumpSessions()
-	h.app.Signals.Notify(kit.DomainChat)
 	h.settle()
 
 	rpc := &perfRPCCounter{}
@@ -1411,15 +1410,16 @@ func benchSubsessionStreamingUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 		{ID: parentID, Title: "主会话", UpdatedAt: now.UnixMilli()},
 		{ID: childID, Title: "侧聊子会话", UpdatedAt: now.UnixMilli()},
 	})
-	h.app.CurrentID = parentID
-	h.app.Views[parentID] = &state.SessionView{Id: parentID}
-	h.app.Views[childID] = &state.SessionView{
+	h.app.CommitActiveSession(parentID)
+	h.app.SyncStageNav()
+	attachTestSessionView(&h.app.App, parentID, &state.SessionView{Id: parentID})
+	attachTestSessionView(&h.app.App, childID, &state.SessionView{
 		Id: childID,
 		Messages: []*state.ChatMessage{
 			{Id: 1, Seq: 1, Mine: true, Text: "请逐条流式总结 diff 风险", Done: true, CreatedAt: now.Add(-time.Second)},
 			streamMsg,
 		},
-	}
+	})
 
 	rpc := &perfRPCCounter{}
 	var subFn func(string, json.RawMessage)

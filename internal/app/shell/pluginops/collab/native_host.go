@@ -17,7 +17,6 @@ import (
 
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	corewf "plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
@@ -118,9 +117,18 @@ func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
 		if !ownsLoaded(a, owner, sid) {
 			return
 		}
-		// 重启后成员会话还没载入时在后台载入历史，回复完的消息才找得到自己那一轮的工具调用。
+		// 重启后成员会话还没载入时延后到下一拍在后台载入历史，避免在响应式构建体里同步写 ViewsRev 触发 OwnedWrites。
 		if a.Views[sid] == nil && h.sessions != nil {
-			h.sessions.ShowSession(sid)
+			if c := ui.Current(); c != nil {
+				sessions := h.sessions
+				c.Post(func() {
+					if a.Views[sid] == nil {
+						sessions.ShowSession(sid)
+					}
+				})
+			} else {
+				h.sessions.ShowSession(sid)
+			}
 		}
 		chattranscript.BuildSessionTurnTools(a, h.transcript, key, sid, from, to)
 	}
@@ -306,16 +314,21 @@ func ownedSummary(a *state.App, owner, sessionID string) (session.Summary, bool)
 }
 
 // sessionLive 读取会话此刻的回复：是否在跑、是否等审批、当前动作、最新正文（流式时读流）与这一轮的失败原因。
-// 订阅对话与浮层信号，在响应式上下文里调用会随回复推进重算。
+// 先订阅会话目录并校验归属，鉴权通过后再按 sid 建槽订阅消息/运行态与审批修订号。
 func sessionLive(a *state.App, owner, sessionID string) pluginsurface.SessionLive {
 	sid := strings.TrimSpace(sessionID)
 	if a == nil || sid == "" || owner == "" {
 		return pluginsurface.SessionLive{}
 	}
-	_ = a.Signals.Signal(kit.DomainChat).Get()
-	_ = a.Signals.Signal(kit.DomainOverlays).Get()
+	// 因为未归属或未知会话 ID 不应污染 App.sessionSignals，所以先订阅会话目录并完成归属鉴权，再建槽订阅细粒度信号。
+	_ = a.SidebarSignals().WatchSessions()
 	if _, ok := ownedSummary(a, owner, sid); !ok {
 		return pluginsurface.SessionLive{}
+	}
+	_ = a.WatchViewsRev()
+	_ = a.WatchApprovalsRev()
+	if sig := a.SessionSignal(sid); sig != nil {
+		_, _ = sig.WatchMessages(), sig.WatchRunning()
 	}
 	live := pluginsurface.SessionLive{Running: a.IsRunning(sid)}
 	var msgs []*state.ChatMessage
@@ -345,15 +358,20 @@ func sessionLive(a *state.App, owner, sessionID string) pluginsurface.SessionLiv
 }
 
 // sessionTrace 读取会话此刻的执行轨迹：计划里的待办与进行中的那一步、正在调用的工具、上下文压缩。
-// 订阅对话信号与该会话的计划信号，在响应式上下文里调用会随执行推进重算；待办与主对话待办卡同一来源。
+// 先订阅会话目录并校验归属，鉴权通过后再按 sid 建槽订阅会话细粒度信号与计划信号。
 func sessionTrace(a *state.App, owner, sessionID string) pluginsurface.SessionTrace {
 	sid := strings.TrimSpace(sessionID)
 	if a == nil || sid == "" || owner == "" {
 		return pluginsurface.SessionTrace{}
 	}
-	_ = a.Signals.Signal(kit.DomainChat).Get()
+	// 因为未归属或未知会话 ID 不应污染 App.sessionSignals，所以先订阅会话目录并完成归属鉴权，再建槽订阅细粒度信号。
+	_ = a.SidebarSignals().WatchSessions()
 	if _, ok := ownedSummary(a, owner, sid); !ok {
 		return pluginsurface.SessionTrace{}
+	}
+	_ = a.WatchViewsRev()
+	if sig := a.SessionSignal(sid); sig != nil {
+		_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchTodo()
 	}
 	var tr pluginsurface.SessionTrace
 	// 因为计划管理器可能还没建，先补建再订阅，否则拿到的是不会再变的临时信号。
@@ -438,17 +456,21 @@ func ownsSession(a *state.App, owner, sessionID string) bool {
 	return true
 }
 
-// sessionInfo 读取会话的状态快照；订阅侧栏与对话信号，会话状态变化时调用方随之重算。
+// sessionInfo 读取会话的状态快照；先订阅会话目录并校验归属，鉴权通过后再按 sid 建槽订阅细粒度信号。
 func sessionInfo(a *state.App, owner, sessionID string) pluginsurface.SessionInfo {
 	sid := strings.TrimSpace(sessionID)
 	if a == nil || sid == "" || owner == "" {
 		return pluginsurface.SessionInfo{}
 	}
 	_ = a.SidebarSignals().WatchSessions()
-	_ = a.Signals.Signal(kit.DomainChat).Get()
 	sum, ok := ownedSummary(a, owner, sid)
 	if !ok {
 		return pluginsurface.SessionInfo{}
+	}
+	_ = a.WatchViewsRev()
+	_ = a.WatchApprovalsRev()
+	if sig := a.SessionSignal(sid); sig != nil {
+		_, _ = sig.WatchMessages(), sig.WatchRunning()
 	}
 	info := pluginsurface.SessionInfo{
 		Exists:    true,

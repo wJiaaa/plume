@@ -25,10 +25,9 @@ func (a *view) buildRevertWithFilesDialog(win *state.WindowScope) {
 		win = a.app.MainWindow()
 	}
 	r := theme.Reader()
-	ovSig := win.OverlaySignals()
-	ui.DynamicOn(ovSig.WorkflowRevertKey.Get, func(key uint64) {
+	ui.DynamicOn(a.app.AgentRuntime.Workflow.WatchRevertModalRev, func(uint64) {
 		rm := a.app.AgentRuntime.Workflow.RevertModal
-		if key == 0 || rm == nil || !win.OwnsSharedConfirm(rm.WindowID) {
+		if rm == nil || !win.OwnsSharedConfirm(rm.WindowID) {
 			return
 		}
 		a.renderRevertWithFilesDialog(win, r)
@@ -75,8 +74,8 @@ func (a *view) renderRevertWithFilesDialog(win *state.WindowScope, r ui.Reader[t
 		OnCancel: func() {
 			if !st.Submitting {
 				a.app.AgentRuntime.Workflow.RevertModal = nil
+				a.app.AgentRuntime.Workflow.BumpRevertModal()
 				win.ClearConfirmTarget()
-				win.SyncConfirmDialogSignals()
 			}
 		},
 		Body: func() {
@@ -92,7 +91,6 @@ func (a *view) renderRevertWithFilesDialog(win *state.WindowScope, r ui.Reader[t
 		spec.OnAlternate = func() {
 			if !st.Submitting && a.host.ExecuteRevertWithFiles != nil {
 				win.ClearConfirmTarget()
-				win.SyncConfirmDialogSignals()
 				a.host.ExecuteRevertWithFiles(false)
 			}
 		}
@@ -103,7 +101,6 @@ func (a *view) renderRevertWithFilesDialog(win *state.WindowScope, r ui.Reader[t
 		spec.OnConfirm = func() {
 			if !st.Submitting && a.host.ExecuteRevertWithFiles != nil {
 				win.ClearConfirmTarget()
-				win.SyncConfirmDialogSignals()
 				a.host.ExecuteRevertWithFiles(true)
 			}
 		}
@@ -115,7 +112,6 @@ func (a *view) renderRevertWithFilesDialog(win *state.WindowScope, r ui.Reader[t
 		spec.OnConfirm = func() {
 			if !st.Checking && !st.Submitting && a.host.ExecuteRevertWithFiles != nil {
 				win.ClearConfirmTarget()
-				win.SyncConfirmDialogSignals()
 				a.host.ExecuteRevertWithFiles(false)
 			}
 		}
@@ -234,12 +230,11 @@ func (a *view) buildDeliveryUndoConfirmDialog(win *state.WindowScope) {
 		ConfirmTone:  kit.DialogToneDanger,
 		OnCancel: func() {
 			a.app.AgentRuntime.Workflow.UndoConfirm = nil
+			a.app.AgentRuntime.Workflow.BumpUndoConfirm()
 			win.ClearConfirmTarget()
-			win.SyncConfirmDialogSignals()
 		},
 		OnConfirm: func() {
 			win.ClearConfirmTarget()
-			win.SyncConfirmDialogSignals()
 			if a.host.ExecuteDeliveryUndo != nil {
 				a.host.ExecuteDeliveryUndo()
 			}
@@ -259,13 +254,11 @@ func (a *view) buildRevertConfirmDialog(win *state.WindowScope) {
 		Title: locales.RevertConfirmTitle, Detail: locales.RevertConfirmDetail,
 		CancelKey: "revert-cancel", ConfirmKey: "revert-ok", ConfirmLabel: locales.RevertConfirmButton, ConfirmTone: kit.DialogToneDanger,
 		OnCancel: func() {
-			win.Confirms.Revert = nil
+			win.Confirms.SetRevert(nil)
 			win.ClearConfirmTarget()
-			win.SyncConfirmDialogSignals()
 		},
 		OnConfirm: func() {
 			win.ClearConfirmTarget()
-			win.SyncConfirmDialogSignals()
 			if a.host.ConfirmRevertMessage != nil {
 				a.host.ConfirmRevertMessage()
 			}

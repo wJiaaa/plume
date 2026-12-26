@@ -27,7 +27,7 @@ func TestContextPopoverNearLimitHandoffButton(t *testing.T) {
 	win := a.MainWindow()
 	ps := win.EnsurePane(a.ActivePane())
 	ps.Pane.SessionID = "sess-top"
-	ps.ContextOpen = true
+	ps.SetContextOpen(true)
 
 	usage := state.ContextUsageInfo{
 		UsedTokens:  86000,
@@ -94,7 +94,7 @@ func TestContextPopoverHidesHandoffForChildSession(t *testing.T) {
 	win := a.MainWindow()
 	ps := win.EnsurePane(a.ActivePane())
 	ps.Pane.SessionID = "sess-child"
-	ps.ContextOpen = true
+	ps.SetContextOpen(true)
 
 	usage := state.ContextUsageInfo{UsedTokens: 90000, WindowTotal: 100000, Ratio: 0.90, Measured: true}
 	h := &Host{
@@ -136,7 +136,7 @@ func TestContextPopoverHoverDoesNotRebuildBarsOrChevron(t *testing.T) {
 	a.Prefs.SetReduceMotion("on")
 	win := a.MainWindow()
 	ps := win.EnsurePane(a.ActivePane())
-	ps.ContextOpen = true
+	ps.SetContextOpen(true)
 
 	usage := state.ContextUsageInfo{
 		UsedTokens:  42000,
@@ -207,7 +207,7 @@ func TestContextPopoverActualRequestManifestAndLocaleSwitch(t *testing.T) {
 	win := a.MainWindow()
 	ps := win.EnsurePane(a.ActivePane())
 	ps.Pane.SessionID = "sess-manifest"
-	ps.ContextOpen = true
+	ps.SetContextOpen(true)
 
 	usage := state.ContextUsageInfo{
 		UsedTokens:  36000,

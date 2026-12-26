@@ -55,8 +55,8 @@ func TestLogicalGroupsPriorityPinAndSafeDelete(t *testing.T) {
 			sProj.ID: {Id: sProj.ID, Cancel: func() {}},
 		},
 		SessionList: NewSessionListState(),
-		History:     []string{""},
 	}
+	a.PushHistory("")
 	host := &Host{}
 
 	// 1. 新建分组并自动附带正在运行的项目会话 sProj。

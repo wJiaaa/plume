@@ -576,7 +576,10 @@ func TestWelcomeComposerFirstFrameNoVerticalJump(t *testing.T) {
 	// 1. 从插件市场点击顶栏「主页」切回空白对话（含动效开启与减弱动态效果两档）。
 	for _, rm := range []string{"off", "on"} {
 		runCase("extensions_to_home_rm_"+rm, rm,
-			func(h *harness) { h.app.AgentRuntime.SidebarNav.SwitchTo("extensions") },
+			func(h *harness) {
+				h.app.AgentRuntime.SidebarNav.SwitchTo("extensions")
+				h.app.SyncStageNav()
+			},
 			func(h *harness) {
 				btn, ok := h.tester.Find("主页")
 				if !ok {
@@ -592,14 +595,15 @@ func TestWelcomeComposerFirstFrameNoVerticalJump(t *testing.T) {
 		func(h *harness) {
 			s := session.Summary{ID: "s-welcome-jump", Title: "已有会话", MessageCount: 2, UpdatedAt: time.Now().UnixMilli()}
 			h.app.ReplaceSessionList([]session.Summary{s})
-			h.app.CurrentID = s.ID
-			h.app.Views[s.ID] = &state.SessionView{
+			h.app.CommitActiveSession(s.ID)
+			h.app.SyncStageNav()
+			attachTestSessionView(&h.app.App, s.ID, &state.SessionView{
 				Id: s.ID,
 				Messages: []*state.ChatMessage{
 					{Id: 1, Mine: true, Text: "你好", Done: true},
 					{Id: 2, Mine: false, Text: "你好！", Done: true},
 				},
-			}
+			})
 		},
 		func(h *harness) {
 			btn, ok := h.tester.Find("新对话")

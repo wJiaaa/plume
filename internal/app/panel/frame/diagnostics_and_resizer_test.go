@@ -78,9 +78,9 @@ func TestFrameDiagnosticsSessionSwitchAndNoPrefetchWhenClosed(t *testing.T) {
 	// 切换到 sess-B：闭包实时返回 sess-B 与其子任务。
 	a.CurrentID = "sess-B"
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-B"})
+	a.SyncStageNav()
 	a.PanelSignals().BumpFrame()
 	a.PanelSignals().BumpPanelModal()
-	a.Signals.Notify(kit.DomainChat)
 	tt.Frame()
 	if th.SessionID() != "sess-B" {
 		t.Fatalf("切会话后任务宿主闭包应实时指向 sess-B：tasks=%q", th.SessionID())
@@ -145,7 +145,6 @@ func TestFramePanelResizerSwitchesSessionSlotAndNoPanelRectWrite(t *testing.T) {
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-B"})
 	a.SyncStageNav()
 	a.BumpPanelGeom()
-	a.Signals.Notify(kit.DomainChat)
 	tt.Frame()
 
 	rb := resizerEl.Bounds()

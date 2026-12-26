@@ -76,7 +76,7 @@ func (st *planCardState) heading(m locales.Messages) string {
 
 func (st *planCardState) notify(a *view) {
 	st.revTick.Set(st.revTick.Peek() + 1)
-	a.app.Signals.Notify(kit.DomainOverlays)
+	a.app.AgentRuntime.Workflow.BumpPlanModeRev()
 }
 
 // buildPlanApprovalCardFor 画计划确认卡。by 是提计划的拍档名：非空时标题写「X提出了一个计划」，
@@ -111,7 +111,7 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 		st.mp.Toggle()
 	}
 	watchPlanReview := func() [2]any {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.AgentRuntime.Workflow.WatchPlanModeRev()
 		return [2]any{rev.ModelMenuOpen, rev.Feedback}
 	}
 	ui.Watch(watchPlanReview, func(_, _ [2]any) {
@@ -124,7 +124,7 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 	})
 	ui.Watch(st.fbSig.Get, func(next, _ string) { rev.Feedback = next })
 	st.revMemo = ui.NewMemo(func() planRevSnap {
-		_, _ = st.revTick.Get(), a.app.Signals.Watch(kit.DomainOverlays)
+		_, _ = st.revTick.Get(), a.app.AgentRuntime.Workflow.WatchPlanModeRev()
 		return planRevSnap{rev.Revising || len(rev.Comments) > 0 || strings.TrimSpace(st.fbSig.Get()) != "" || strings.TrimSpace(rev.Feedback) != "", rev.CombineNotes() != ""}
 	})
 	winSize := c.Size()
@@ -182,7 +182,7 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 				})
 			})
 			ui.Show(func() bool {
-				_, _ = st.revTick.Get(), a.app.Signals.Watch(kit.DomainOverlays)
+				_, _ = st.revTick.Get(), a.app.AgentRuntime.Workflow.WatchPlanModeRev()
 				return len(rev.Comments) > 0
 			}, func() { a.buildPlanCommentsList(st) })
 			ui.Show(func() bool { return st.revMemo.Get().editing }, func() { a.buildPlanReviseInput(st) })
@@ -303,7 +303,7 @@ func (a *view) buildPlanCommentsList(st *planCardState) {
 	layout.NativeScroll(paneScopedKey(st.cp, "plan-comments-"+st.reqID), nil, scrollOpts, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 			idsMemo := ui.NewMemoFunc(func() []string {
-				_, _ = st.revTick.Get(), a.app.Signals.Watch(kit.DomainOverlays)
+				_, _ = st.revTick.Get(), a.app.AgentRuntime.Workflow.WatchPlanModeRev()
 				ids := make([]string, len(st.rev.Comments))
 				for i, cm := range st.rev.Comments {
 					ids[i] = planCommentKey(i, cm)
@@ -328,7 +328,7 @@ func (a *view) buildPlanCommentsList(st *planCardState) {
 							})
 						}
 						ui.Text(func() string {
-							_, _ = st.revTick.Get(), a.app.Signals.Watch(kit.DomainOverlays)
+							_, _ = st.revTick.Get(), a.app.AgentRuntime.Workflow.WatchPlanModeRev()
 							if _, cm, found := findPlanComment(st.rev.Comments, cmKey); found {
 								return cm.Note
 							}
@@ -359,7 +359,7 @@ func (a *view) buildPlanReviseInput(st *planCardState) {
 	ui.Box().Key(paneScopedKey(st.cp, "plan-fb-wrap-"+st.reqID)).Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(8, 12),
 		theme.StyleOf(st.pal, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card)) })).Children(func() {
 		ta := ui.TextAreaBase(st.fbSig).Lines(2, 6).Placeholder(func() string {
-			_, _ = st.revTick.Get(), a.app.Signals.Watch(kit.DomainOverlays)
+			_, _ = st.revTick.Get(), a.app.AgentRuntime.Workflow.WatchPlanModeRev()
 			if len(st.rev.Comments) > 0 {
 				return st.readMsgs().PlanAddMorePlaceholder()
 			}
@@ -396,7 +396,8 @@ func (a *view) buildPlanActions(st *planCardState) {
 	c := ui.Current()
 	// 仅订阅离散断点 showKeys，移出连续变化的浮点 actionsW，防止拖窗宽每 1px 重建按钮条与模型菜单锚点。
 	actionsMemo := ui.NewMemo(func() planActionsKey {
-		_, _, _ = st.revTick.Get(), a.app.Signals.Watch(kit.DomainOverlays), a.app.PluginsSignals().WatchSteward()
+		_, _, _ = st.revTick.Get(), a.app.AgentRuntime.Workflow.WatchPlanModeRev(), a.app.WatchApprovalsRev()
+		_ = a.app.PluginsSignals().WatchSteward()
 		return planActionsKey{
 			rs:           st.revMemo.Get(),
 			showKeys:     st.metricsMemo.Get().showKeys,

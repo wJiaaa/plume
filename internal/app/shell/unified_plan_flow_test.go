@@ -48,8 +48,9 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 			{Id: 2, Seq: 1, Text: "已完成代码调研，下面给出分步实施草案。", Done: true},
 		},
 	}
-	h.app.Views[sess.ID] = view
-	h.app.CurrentID = sess.ID
+	attachTestSessionView(&h.app.App, sess.ID, view)
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 	h.setPanelOpen(false)
 	h.app.AgentRuntime.Workflow.EnsureInit()
 
@@ -91,6 +92,7 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 		t.Fatalf("submit_plan 草案到达时绝不应自动弹出右侧计划侧边栏：open=%v tab=%+v",
 			h.app.panelCtrl.IsPanelOpen(), tab)
 	}
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -320,7 +322,8 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 	h.app.PluginsSignals().BumpCatalog()
 	h.app.PanelSignals().BumpFrame()
 	h.app.PanelSignals().BumpPlan()
-	h.app.Signals.Notify(kit.DomainChat)
+	h.app.AgentRuntime.Workflow.BumpPlanModeRev()
+	h.app.SessionSignal(sess.ID).BumpMessages()
 	h.settle()
 
 	if _, ok := h.tester.AccessByRole(ui.RoleRegion, "子智能体状态"); !ok {
@@ -348,8 +351,9 @@ func TestAutoModeTodoWriteSkipsDraftAndDefaultsCollapsed(t *testing.T) {
 			{Id: 2, Seq: 1, Text: "开始自动按计划推进。", Done: false},
 		},
 	}
-	h.app.Views[sess.ID] = view
-	h.app.CurrentID = sess.ID
+	attachTestSessionView(&h.app.App, sess.ID, view)
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 	h.app.AgentRuntime.Workflow.EnsureInit()
 
 	// 普通自动模式 todo_write 直接跳过 Draft 进入 PhaseRunning，且默认收起（#018-3）。
@@ -362,6 +366,7 @@ func TestAutoModeTodoWriteSkipsDraftAndDefaultsCollapsed(t *testing.T) {
 		},
 	})
 	h.app.AgentRuntime.Workflow.Plans.SyncFromToolDone(sess.ID, "自动重构数据库连接池", "todo_write", todoRaw, nil)
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -396,6 +401,7 @@ func TestAutoModeTodoWriteSkipsDraftAndDefaultsCollapsed(t *testing.T) {
 		RespCh:    make(chan agent.ApprovalDecision, 1),
 		ExpiresAt: time.Now().Add(5 * time.Minute),
 	}}
+	h.app.BumpApprovals()
 	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 	if !h.tester.HasText("允许执行 go test") || !h.tester.HasText("自动重构数据库连接池") {
@@ -423,8 +429,9 @@ func TestUnifiedPlanDualPaneHostWiring(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 	h.app.ReplaceSessionList([]session.Summary{sess})
-	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID}
-	h.app.CurrentID = sess.ID
+	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{Id: sess.ID})
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 	h.app.AgentRuntime.Workflow.EnsureInit()
 
 	// 1. 核验 panel/plan.Host 全部 6 个联动回调已由 shell 壳层装配非空。
@@ -452,7 +459,8 @@ func TestUnifiedPlanDualPaneHostWiring(t *testing.T) {
 	h.setPanelOpen(false)
 	h.app.PanelSignals().BumpFrame()
 	h.app.PanelSignals().BumpPlan()
-	h.app.Signals.Notify(kit.DomainChat)
+	h.app.AgentRuntime.Workflow.BumpPlanModeRev()
+	h.app.SessionSignal(sess.ID).BumpMessages()
 	h.settle()
 	if err := h.tester.Click("核验执行档案"); err != nil {
 		t.Fatalf("点击计划草案步骤标题失败: %v (texts=%q)", err, h.tester.Texts())
@@ -484,6 +492,7 @@ func TestUnifiedPlanDualPaneHostWiring(t *testing.T) {
 		HumanRespCh: keepCh,
 		ExpiresAt:   time.Now().Add(5 * time.Minute),
 	}}
+	h.app.BumpApprovals()
 	h.app.AgentRuntime.Workflow.Plans.UpdateStepComments(sess.ID, "s1", []string{"请补充边界用例"})
 	ph.OnKeepPlanning()
 	select {
@@ -508,6 +517,7 @@ func TestUnifiedPlanDualPaneHostWiring(t *testing.T) {
 		HumanRespCh: approveCh,
 		ExpiresAt:   time.Now().Add(5 * time.Minute),
 	}}
+	h.app.BumpApprovals()
 	ph.OnApprovePlan()
 	select {
 	case resp := <-approveCh:

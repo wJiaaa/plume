@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
@@ -34,11 +33,11 @@ func TestWelcomeCleanAndSubagentMultiTabHeaderE2E(t *testing.T) {
 	h.settle()
 
 	// 1. 新对话欢迎页：干净无 ASCII 鲨鱼背景、居中输入框正常渲染。
-	h.app.CurrentID = ""
+	h.app.CommitActiveSession("")
+	h.app.SyncStageNav()
 	h.app.ActivePane().SessionID = ""
 	h.app.panelCtrl.CloseAll()
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainChat)
 	h.tester.Frame()
 	h.tester.Frame()
 
@@ -58,13 +57,13 @@ func TestWelcomeCleanAndSubagentMultiTabHeaderE2E(t *testing.T) {
 	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: curSess.ID})
 	h.app.ActivePane().SessionID = curSess.ID
 	now := time.Now()
-	h.app.Views[curSess.ID] = &state.SessionView{
+	attachTestSessionView(&h.app.App, curSess.ID, &state.SessionView{
 		Id: curSess.ID,
 		Messages: []*state.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "开多个子智能体帮我检查下 最近的AI新闻", CreatedAt: now.Add(-1 * time.Minute), Done: true},
 			{Id: 2, Seq: 1, Mine: false, Text: "好，我按主题拆成 4 路子智能体并行去查，各自负责一个板块，查完会自动把结果汇总给我：", CreatedAt: now.Add(-10 * time.Second), Done: false},
 		},
-	}
+	})
 
 	if !h.app.actions.IsPluginEnabled(collabsubagents.PluginID) {
 		t.Fatalf("未找到已激活的 plume.subagents 纯契约内置插件")
@@ -86,13 +85,13 @@ func TestWelcomeCleanAndSubagentMultiTabHeaderE2E(t *testing.T) {
 		h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{
 			ID: tk.ChildSessionID, ParentSessionID: curSess.ID, Owner: collabsubagents.PluginID,
 		}))
-		h.app.Views[tk.ChildSessionID] = &state.SessionView{
+		attachTestSessionView(&h.app.App, tk.ChildSessionID, &state.SessionView{
 			Id: tk.ChildSessionID,
 			Messages: []*state.ChatMessage{
 				{Id: 1, Seq: 0, Mine: true, Origin: "parent", Text: tk.Prompt, Done: true},
 				{Id: 2, Seq: 1, Mine: false, Text: "我来核查" + tk.Description + "，先并行搜索关键来源。", Done: false},
 			},
-		}
+		})
 	}
 
 	h.app.Prefs.SetPanelWidth(480)
@@ -103,7 +102,7 @@ func TestWelcomeCleanAndSubagentMultiTabHeaderE2E(t *testing.T) {
 	h.app.collab.OpenSubagentTask(curSess.ID, "sa-chip")
 	h.syncLayoutSignals()
 	h.app.PluginsSignals().BumpCatalog()
-	h.app.Signals.Notify(kit.DomainChat)
+	h.app.SessionSignal(curSess.ID).BumpMessages()
 	h.applyUntil("渲染 3 张子智能体多标签与当前任务正文", func() bool {
 		h.tester.Frame()
 		return h.tester.HasText("核查美国AI实验室动态") &&

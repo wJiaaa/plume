@@ -47,7 +47,7 @@ func (t *Controller) enqueueSteeredToViewWithOutcome(
 	if a.RT != nil && a.RT.Agent != nil && view.Id != "" {
 		a.RT.Agent.DeliveryBus().PushSteered(view.Id, item)
 	}
-	t.NotifyQueueChanged()
+	t.notifyQueueChangedFor(view)
 	t.dispatchEngineSteerAsync(view, item)
 	return true
 }
@@ -104,7 +104,7 @@ func (t *Controller) enqueueToViewWithDeliveryAndOutcome(
 	if !t.acceptQueueInsert(view, item) {
 		return false
 	}
-	t.NotifyQueueChanged()
+	t.notifyQueueChangedFor(view)
 	return true
 }
 
@@ -127,7 +127,7 @@ func (t *Controller) PrependToQueue(view *state.SessionView, item session.QueueI
 			a.RT.Agent.DeliveryBus().PushSteered(view.Id, item)
 		}
 		t.persistQueueItemWithGen(view, item, 0, opGen)
-		t.NotifyQueueChanged()
+		t.notifyQueueChangedFor(view)
 		return
 	}
 	steeredCount := 0
@@ -142,7 +142,7 @@ func (t *Controller) PrependToQueue(view *state.SessionView, item session.QueueI
 	view.QueueOpGen++
 	opGen := view.QueueOpGen
 	t.persistQueueItemWithGen(view, item, len(view.Queue)-1-steeredCount, opGen)
-	t.NotifyQueueChanged()
+	t.notifyQueueChangedFor(view)
 }
 
 // TakeQueueItem 从队列中弹出指定项并同步删除 DeliveryBus 与数据库记录。
@@ -164,7 +164,7 @@ func (t *Controller) TakeQueueItem(view *state.SessionView, itemID string) (sess
 		if a.RT != nil && a.RT.Agent != nil && view.Id != "" {
 			a.RT.Agent.DeliveryBus().RemoveSteered(view.Id, itemID)
 		}
-		t.NotifyQueueChanged()
+		t.notifyQueueChangedFor(view)
 		return picked, true
 	}
 	return session.QueueItem{}, false
@@ -214,7 +214,7 @@ func (t *Controller) MoveQueueItem(view *state.SessionView, itemID string, delta
 	}) {
 		return
 	}
-	t.NotifyQueueChanged()
+	t.notifyQueueChangedFor(view)
 }
 
 // PromoteQueueItemToSteer 将普通排队项提升为步骤边界插话；子会话或代管来源仅挪到插话段之后、普通项之前（steered=false）。
@@ -249,7 +249,7 @@ func (t *Controller) PromoteQueueItemToSteer(view *state.SessionView, itemID str
 		}
 		promoteHumanSteer(a.RT, view.Id)
 	}
-	t.NotifyQueueChanged()
+	t.notifyQueueChangedFor(view)
 	if allowSteer {
 		t.dispatchEngineSteerAsync(view, promoted)
 	}
@@ -286,7 +286,7 @@ func (t *Controller) UnsteerSessionQueue(view *state.SessionView, moveToTail boo
 		rt.Agent.DeliveryBus().ClearSteered(view.Id)
 	}
 	if len(demoted) > 0 {
-		t.NotifyQueueChanged()
+		t.notifyQueueChangedFor(view)
 	}
 }
 
@@ -326,7 +326,8 @@ func (t *Controller) SendQueueItemNow(view *state.SessionView, itemID string) {
 		cp := picked
 		view.PendingSendNow = &cp
 		view.Cancel()
-		t.NotifyQueueChanged()
+		t.App.ViewSignal(view.Id, view).BumpRunning()
+		t.notifyQueueChangedFor(view)
 		return
 	}
 	t.startQueuedTurn(view, picked, model)
@@ -343,7 +344,7 @@ func (t *Controller) startQueuedTurn(view *state.SessionView, item session.Queue
 	if view.Id != "" {
 		t.App.RT.Agent.DeliveryBus().RemoveSteered(view.Id, item.ID)
 	}
-	t.NotifyQueueChanged()
+	t.notifyQueueChangedFor(view)
 	return true
 }
 
@@ -440,7 +441,7 @@ func (t *Controller) applyAcceptedEngineSteer(parentCtx context.Context, view *s
 				if res.PostFn != nil {
 					res.PostFn()
 				}
-				rt.Dispatch(func() { t.NotifyQueueChanged() })
+				rt.Dispatch(func() { t.notifyQueueChangedFor(view) })
 				return
 			}
 			// 因为外部引擎已受理但本地写消息失败，所以不得删除 queue 备份，改为标记待补存并保留精确插入锚点。
@@ -454,7 +455,10 @@ func (t *Controller) applyAcceptedEngineSteer(parentCtx context.Context, view *s
 			rt.Dispatch(func() {
 				t.markSteeredBubblePersistError(view, item.ID, errMsg)
 				t.App.PushToast(ui.Toast{Title: locales.AppSteerPersistFailedToast(errMsg), Type: "error"})
-				t.NotifyQueueChanged()
+				sig := t.App.ViewSignal(view.Id, view)
+				sig.BumpMessages()
+				sig.BumpMeta()
+				t.notifyQueueChangedFor(view)
 			})
 			return
 		}
@@ -528,7 +532,7 @@ func (t *Controller) dispatchSteeredBubbleWithResult(view *state.SessionView, it
 			if !persistFailed {
 				t.RemoveQueueItemDB(view.Id, item.ID)
 			}
-			t.NotifyQueueChanged()
+			t.notifyQueueChangedFor(view)
 		}
 		if persistFailed {
 			t.App.PushToast(ui.Toast{Title: locales.AppSteerPersistFailedToast(errMsg), Type: "error"})
@@ -559,6 +563,7 @@ func (t *Controller) dispatchSteeredBubbleWithResult(view *state.SessionView, it
 		}
 		view.RecordEnvProjectionMessage(user)
 		t.App.AnchorTranscriptToSentMessageForSession(view, user.Id)
+		t.App.ViewSignal(view.Id, view).BumpMessages()
 	})
 }
 

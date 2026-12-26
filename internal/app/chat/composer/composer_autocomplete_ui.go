@@ -64,7 +64,7 @@ func (a *view) handleAutocompleteKeyFor(pc paneComposer, key ui.Key, mods ui.Mod
 			}
 			ac.Active = (ac.Active + delta) % n
 			scrollAutocompleteActiveIntoViewFor(ac)
-			a.app.Signals.Notify(kit.DomainOverlays)
+			pc.cp.EnsureComposer().ComposerSignals().BumpAutocomplete()
 			return true
 		}
 	case ui.KeyTab, ui.KeyEnter:
@@ -81,6 +81,7 @@ func (a *view) applyAutocompleteInsertRichFor(pc paneComposer, trig state.Compos
 	plain := pc.draft.ComposerField.PlainText()
 	n := utf8.RuneCountInString(plain)
 	start, end := min(max(trig.StartRune, 0), n), min(max(trig.EndRune, min(max(trig.StartRune, 0), n)), n)
+	compSig := pc.cp.EnsureComposer().ComposerSignals()
 	if item.Kind == state.AcKindSession && item.SessionID != "" {
 		runes := []rune(plain)
 		needSpace := end >= len(runes) || !unicode.IsSpace(runes[end])
@@ -88,7 +89,8 @@ func (a *view) applyAutocompleteInsertRichFor(pc paneComposer, trig state.Compos
 		_, fontSize, lineH := a.composerChipMetrics(0)
 		pc.draft.ComposerField.ReplacePlainRangeWithChip(start, end, makeInlineSessionChip(item.SessionID, title), needSpace, 0, fontSize, lineH, &pc.draft.Input)
 		a.syncDraftCrossWindow(pc)
-		a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+		compSig.BumpDraft()
+		compSig.BumpAutocomplete()
 		return
 	}
 	if item.Kind == state.AcKindSkill && item.SkillPath != "" && strings.HasPrefix(item.Insert, "$") {
@@ -98,7 +100,8 @@ func (a *view) applyAutocompleteInsertRichFor(pc paneComposer, trig state.Compos
 		_, fontSize, lineH := a.composerChipMetrics(0)
 		pc.draft.ComposerField.ReplacePlainRangeWithChip(start, end, makeInlineSkillChip(skillName), needSpace, 0, fontSize, lineH, &pc.draft.Input)
 		a.syncDraftCrossWindow(pc)
-		a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+		compSig.BumpDraft()
+		compSig.BumpAutocomplete()
 		return
 	}
 	insert := item.Insert
@@ -114,7 +117,8 @@ func (a *view) applyAutocompleteInsertRichFor(pc paneComposer, trig state.Compos
 	if nextTrig := ParseComposerTrigger(pc.draft.ComposerField.PlainText(), cur); nextTrig.Kind != state.TriggerNone {
 		pc.ac.Dismissed = nextTrig
 	}
-	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+	compSig.BumpDraft()
+	compSig.BumpAutocomplete()
 }
 
 func (a *view) clearTriggerForPickFileFor(pc paneComposer, trig state.ComposerTrigger) {
@@ -123,14 +127,16 @@ func (a *view) clearTriggerForPickFileFor(pc paneComposer, trig state.ComposerTr
 	start := min(max(trig.StartRune, 0), n)
 	pc.draft.ComposerField.ReplacePlainRange(start, min(max(trig.EndRune, start), n), "", start, &pc.draft.Input)
 	a.syncDraftCrossWindow(pc)
-	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+	compSig := pc.cp.EnsureComposer().ComposerSignals()
+	compSig.BumpDraft()
+	compSig.BumpAutocomplete()
 }
 
 func (a *view) applyAutocompleteFromRichKeyFor(pc paneComposer, key ui.Key, item state.AcItem) {
 	ac, trig := pc.ac, pc.ac.Trigger
 	ac.Open, ac.Items, ac.SlashWasActive = false, nil, false
 	a.clearPaneAnchor(pc.cp)
-	a.app.Signals.Notify(kit.DomainOverlays)
+	pc.cp.EnsureComposer().ComposerSignals().BumpAutocomplete()
 	if item.Kind == state.AcKindPickFile {
 		a.clearTriggerForPickFileFor(pc, trig)
 		a.openAttachmentsDialogFor(pc)
@@ -168,7 +174,12 @@ func (a *view) applyAutocompleteFromClickFor(pc paneComposer, item state.AcItem)
 	if pc.inputEl != nil && pc.inputEl.Valid() {
 		pc.inputEl.Focus()
 	}
-	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+	compSig := pc.cp.EnsureComposer().ComposerSignals()
+	compSig.BumpDraft()
+	compSig.BumpAutocomplete()
+	if ps := a.app.PaneScopeFor(pc.cp); ps != nil {
+		ps.SyncTransientComposerPopovers()
+	}
 }
 
 func (a *view) dismissAcFor(win *state.WindowScope, ps *state.PaneScope, ac *state.ComposerAutocompleteState) {
@@ -176,10 +187,19 @@ func (a *view) dismissAcFor(win *state.WindowScope, ps *state.PaneScope, ac *sta
 	if win != nil && (ps == nil || win.AnchorPaneID == ps.PaneID) {
 		win.ClearAnchorPane()
 	}
+	if ps != nil {
+		if ps.Pane != nil {
+			ps.Pane.EnsureComposer().ComposerSignals().BumpAutocomplete()
+		}
+		ps.SyncTransientComposerPopovers()
+		return
+	}
 	if win != nil {
+		if cp := win.AnchorPane(); cp != nil {
+			cp.EnsureComposer().ComposerSignals().BumpAutocomplete()
+		}
 		win.SyncAnyPanePopoverSignal()
 	}
-	a.app.Signals.Notify(kit.DomainOverlays)
 }
 
 func (a *view) resolveAcPopoverPaneFor(win *state.WindowScope, ps *state.PaneScope) paneComposer {
@@ -220,8 +240,9 @@ func (a *view) buildComposerAutocompletePopoverFor(win *state.WindowScope, ps *s
 		return
 	}
 	overlay.PopoverHostKeyed(func() string {
-		a.watchDomains(kit.DomainOverlays, kit.DomainComposer)
+		_ = ps.WatchTransientComposerPopoverOpen()
 		pc := a.resolveAcPopoverPaneFor(win, ps)
+		_ = pc.cp.EnsureComposer().ComposerSignals().WatchAutocompleteRev()
 		if !pc.ac.Open {
 			return ""
 		}
@@ -344,7 +365,13 @@ func (a *view) buildAutocompleteMenuPopoverFor(win *state.WindowScope, ps *state
 
 	firstWatch := true
 	ui.Watch(func() [3]uint64 {
-		return [3]uint64{a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainComposer), kit.FnvMixString(0, c.Locale())}
+		curPC := a.resolveAcPopoverPaneFor(win, ps)
+		compSig := curPC.cp.EnsureComposer().ComposerSignals()
+		return [3]uint64{
+			compSig.WatchAutocompleteRev(),
+			compSig.WatchDraftRev(),
+			kit.FnvMixString(kit.FnvMixBool(0, ps.WatchTransientComposerPopoverOpen()), c.Locale()),
+		}
 	}, func(_, _ [3]uint64) {
 		if firstWatch {
 			firstWatch = false

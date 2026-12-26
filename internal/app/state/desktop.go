@@ -75,6 +75,10 @@ type ConfirmDialogsUIState struct {
 	terminalRenameSig      *ui.Signal[*TerminalRenameState]
 	fileDeleteSig          *ui.Signal[*FileDeleteConfirmState]
 	fileConflictSig        *ui.Signal[*FileConflictConfirmState]
+	modelSwitchSig         *ui.Signal[*ModelSwitchConfirmState]
+	bypassSig              *ui.Signal[*BypassConfirmState]
+	revertSig              *ui.Signal[*RevertConfirmState]
+	retrySig               *ui.Signal[*RetryConfirmState]
 }
 
 // RetryConfirmState 是重试确认请求的不可变目标，nil 请求表示关闭。
@@ -92,20 +96,11 @@ type LightboxUIState struct {
 // EnvCardUIState 封装单个窗口的环境卡片浮层状态，别名复用 envview.State 以零转换承接内部细粒度修订信号（主线程独占）。
 type EnvCardUIState = envview.State
 
-// OverlayReactiveSignals 提供单个 WindowScope 的窗口级热路径细粒度信号（CmdK、确认弹窗、环境卡、悬停卡与窗格弹层汇总），
-// 窗格级信号（ModelMenu / Context / Thinking / Perm）归属各自 PaneScope.Reactive，二者零重叠。
+// OverlayReactiveSignals 提供单个 WindowScope 的窗口级热路径细粒度信号（CmdK 与窗格弹层汇总）。
 type OverlayReactiveSignals struct {
 	CmdKOpen   *ui.Signal[bool]
 	CmdKQuery  *ui.Signal[string]
 	CmdKActive *ui.Signal[int]
-
-	BypassConfirm      *ui.Signal[*BypassConfirmState]
-	RevertConfirm      *ui.Signal[*RevertConfirmState]
-	RetryConfirm       *ui.Signal[*RetryConfirmState]
-	ModelSwitchConfirm *ui.Signal[*ModelSwitchConfirmState]
-	WorkflowRevertOpen *ui.Signal[bool]
-	WorkflowRevertKey  *ui.Signal[uint64]
-	WorkflowUndoOpen   *ui.Signal[bool]
 
 	// 派生汇总信号：任一下属 PaneScope 打开弹层时通知主窗插件遮挡检查，不持有重复状态。
 	AnyPanePopoverOpen *ui.Signal[bool]
@@ -125,18 +120,12 @@ func bumpOverlayRev(sig *ui.Signal[uint64]) {
 	}
 }
 
-// WatchModalSignals 订阅本窗口全部模态浮层（Cmd+K 与各类二次确认弹窗）的细粒度信号，供快捷键门控使用。
+// WatchModalSignals 订阅本窗口 Cmd+K 模态浮层的细粒度信号，供快捷键门控使用。
 func (s *OverlayReactiveSignals) WatchModalSignals() {
 	if s == nil {
 		return
 	}
 	_ = s.CmdKOpen.Get()
-	_ = s.BypassConfirm.Get()
-	_ = s.RevertConfirm.Get()
-	_ = s.RetryConfirm.Get()
-	_ = s.ModelSwitchConfirm.Get()
-	_ = s.WorkflowRevertOpen.Get()
-	_ = s.WorkflowUndoOpen.Get()
 }
 
 // WatchAllOverlaySignals 订阅本窗口全部窗口级浮层与窗格弹层汇总信号，供窗口 WebView 遮挡状态实时同步。
@@ -283,11 +272,7 @@ func (w *WindowScope) OpenSessionBypassConfirm(paneID, sessionID string) *Bypass
 		TargetSessionID: sessionID,
 		Generation:      w.Confirms.bypassConfirmGen,
 	}
-	w.Confirms.Bypass = st
-	w.SyncConfirmDialogSignals()
-	if w.app != nil {
-		w.app.Signals.Notify(kit.DomainOverlays)
-	}
+	w.Confirms.SetBypass(st)
 	return st
 }
 
@@ -302,11 +287,7 @@ func (w *WindowScope) OpenGlobalBypassConfirm() *BypassConfirmState {
 		WindowID:   w.WindowID,
 		Generation: w.Confirms.bypassConfirmGen,
 	}
-	w.Confirms.Bypass = st
-	w.SyncConfirmDialogSignals()
-	if w.app != nil {
-		w.app.Signals.Notify(kit.DomainOverlays)
-	}
+	w.Confirms.SetBypass(st)
 	return st
 }
 
@@ -315,11 +296,7 @@ func (w *WindowScope) CloseBypassConfirm() {
 	if w == nil || w.Confirms.Bypass == nil {
 		return
 	}
-	w.Confirms.Bypass = nil
-	w.SyncConfirmDialogSignals()
-	if w.app != nil {
-		w.app.Signals.Notify(kit.DomainOverlays)
-	}
+	w.Confirms.SetBypass(nil)
 }
 
 // TakeBypassConfirm 按预期代际（0 表示不限）一次性认领并关闭当前窗口的完全访问确认态，防止过期或重复确认串台。
@@ -331,11 +308,7 @@ func (w *WindowScope) TakeBypassConfirm(expectedGen uint64) (*BypassConfirmState
 	if expectedGen != 0 && cur.Generation != expectedGen {
 		return nil, false
 	}
-	w.Confirms.Bypass = nil
-	w.SyncConfirmDialogSignals()
-	if w.app != nil {
-		w.app.Signals.Notify(kit.DomainOverlays)
-	}
+	w.Confirms.SetBypass(nil)
 	return cur, true
 }
 

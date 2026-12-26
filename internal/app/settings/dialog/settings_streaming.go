@@ -3,7 +3,6 @@ package dialog
 
 import (
 	streamview "plume/internal/app/settings/dialog/streaming"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 )
@@ -21,7 +20,6 @@ func (a *view) deactivateStreamingSettings() {
 func (a *view) streamingHost() streamview.Host {
 	notify := func() {
 		a.app.SavePreferences()
-		a.app.Signals.Notify(kit.DomainChat)
 		if a.host != nil && a.host.NotifyPopoutWindows != nil {
 			a.host.NotifyPopoutWindows()
 		}

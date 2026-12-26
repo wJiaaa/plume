@@ -68,13 +68,13 @@ func TestLocaleMatrixRightPanelStartAndSixPanelsWithThemeAndLocale(t *testing.T)
 		proj := project.Project{ID: "proj-start", Name: "StartProj", Path: projDir}
 		h.app.Projects = []project.Project{proj}
 		h.app.ReplaceSessionList([]session.Summary{{ID: "s-start", Title: "Start Chat", ProjectID: proj.ID, CWD: projDir, UpdatedAt: time.Now().UnixMilli()}})
-		h.app.CurrentID = "s-start"
-		h.app.Views["s-start"] = &state.SessionView{Id: "s-start"}
+		h.app.CommitActiveSession("s-start")
+		h.app.SyncStageNav()
+		attachTestSessionView(&h.app.App, "s-start", &state.SessionView{Id: "s-start"})
 		h.app.PanelSignals().BumpFrame()
 		sb := h.app.SidebarSignals()
 		sb.BumpProjects()
 		sb.BumpSessions()
-		h.app.Signals.Notify(kit.DomainChat)
 		h.settle()
 
 		clickOrFatal(t, h, zh.PanelToggleOpen())
@@ -215,8 +215,9 @@ func TestLocaleMatrixRightPanelStartAndSixPanelsWithThemeAndLocale(t *testing.T)
 		h := newT4Harness(t)
 		sid := "s-t4-plan"
 		h.app.ReplaceSessionList([]session.Summary{{ID: sid, Title: "Plan Chat", UpdatedAt: time.Now().UnixMilli()}})
-		h.app.CurrentID = sid
-		h.app.Views[sid] = &state.SessionView{Id: sid}
+		h.app.CommitActiveSession(sid)
+		h.app.SyncStageNav()
+		attachTestSessionView(&h.app.App, sid, &state.SessionView{Id: sid})
 		h.app.AgentRuntime.Workflow.EnsureInit()
 		h.app.AgentRuntime.Workflow.Plans.LoadDraft(sid, "req-t4-plan", &corewf.UnifiedPlan{
 			PlanID: "plan-t4", SessionID: sid, Title: "Locale Matrix Plan", Phase: corewf.PhaseDraft,
@@ -229,7 +230,6 @@ func TestLocaleMatrixRightPanelStartAndSixPanelsWithThemeAndLocale(t *testing.T)
 		turnhost.OpenPlanPanel(&h.app.App, h.app.panelCtrl, &h.app.panels.plan, sid, "req-t4-plan", "Locale Matrix Plan", "", "")
 		h.app.PanelSignals().BumpFrame()
 		h.app.PanelSignals().BumpPlan()
-		h.app.Signals.Notify(kit.DomainChat)
 		h.settle()
 
 		rootBefore := h.viewRuns
@@ -439,15 +439,14 @@ func TestLocaleMatrixBuiltinPagesConnectorEditorAndPopoutWindows(t *testing.T) {
 		// 切回带工作区的对话页并打开内置子智能体面板（空态），校验语言往返更新与零根重建。
 		subDir := t.TempDir()
 		h.app.ReplaceSessionList([]session.Summary{{ID: "s-sub-t4", Title: "Sub Chat", CWD: subDir, UpdatedAt: time.Now().UnixMilli()}})
-		h.app.CurrentID = "s-sub-t4"
-		h.app.Views["s-sub-t4"] = &state.SessionView{Id: "s-sub-t4"}
+		h.app.CommitActiveSession("s-sub-t4")
+		attachTestSessionView(&h.app.App, "s-sub-t4", &state.SessionView{Id: "s-sub-t4"})
 		h.app.AgentRuntime.SidebarNav.SwitchTo(stateext.PageChats)
 		h.app.SyncStageNav()
 		h.app.PanelSignals().BumpFrame()
 		sb := h.app.SidebarSignals()
 		sb.BumpShortcuts()
 		sb.BumpSessions()
-		h.app.Signals.Notify(kit.DomainChat)
 		h.settle()
 		panelframe.LaunchPanelKind(&h.app.panels.frame, state.PanelTabKind(prefs.CanonicalPanelKindSubagents))
 		h.applyUntil("子智能体面板中文文案渲染就绪", func() bool {

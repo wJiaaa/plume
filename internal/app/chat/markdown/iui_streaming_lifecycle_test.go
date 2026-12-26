@@ -210,7 +210,7 @@ func TestNativeUIStreamFromSliderPersistAcrossDoneSeqAndReload(t *testing.T) {
 	msg.Text = full
 	msg.Done = true
 	doneSig.Set(true)
-	app.Signals.Notify(kit.DomainChat)
+	app.ViewSignal(view.Id, view).BumpMessages()
 	tt.Frame()
 	tt.Frame()
 	if len(saveCalls) != 0 {
@@ -219,7 +219,7 @@ func TestNativeUIStreamFromSliderPersistAcrossDoneSeqAndReload(t *testing.T) {
 
 	// 回填落库序号 Seq=7，应迁移键名并补存一次。
 	msg.Seq = 7
-	app.Signals.Notify(kit.DomainChat)
+	app.ViewSignal(view.Id, view).BumpMessages()
 	tt.Frame()
 	tt.Frame()
 	if len(saveCalls) != 1 || saveCalls[0] != "seq:7:idx:3" {
@@ -337,7 +337,7 @@ func TestNativeUIOver2500BytesZeroNodeRebuildAndRectStable(t *testing.T) {
 	builds = 0
 	msg.Done = true
 	doneSig.Set(true)
-	app.Signals.Notify(kit.DomainChat)
+	app.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	tt.Frame()
 
@@ -409,7 +409,7 @@ func TestNativeUIJSONPlaceholderAndClosedDiagnosticsMerged(t *testing.T) {
 	msg.Text = repaired
 	msg.Done = true
 	doneSig.Set(true)
-	app.Signals.Notify(kit.DomainChat)
+	app.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	tt.Frame()
 	if len(diags) != 1 {

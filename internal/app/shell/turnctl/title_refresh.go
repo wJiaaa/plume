@@ -11,7 +11,6 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/workflow"
@@ -271,7 +270,7 @@ func (t *Controller) commitTitleOfferOnUI(
 			target.TitleRefresh = updated.TitleRefresh.Clone()
 		}) {
 			a.SidebarSignals().BumpSessions()
-			a.Signals.Notify(kit.DomainChat)
+			a.ViewSignal(sid, view).BumpMeta()
 		}
 	})
 	if !accepted {

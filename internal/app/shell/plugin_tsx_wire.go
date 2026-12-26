@@ -22,7 +22,6 @@ import (
 
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/shell/pluginui"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -313,10 +312,10 @@ func (a *app) bindTSXChatPane(extUI *pluginui.ExternalUIAdapter, addCleanup func
 							next = strings.TrimRight(p.Composer.Input, "\n") + "\n\n" + text
 						}
 					}
-					p.Composer.Input = next
-					p.Composer.PendingDraft = next
-					p.Composer.PendingDraftSet = true
-					a.Signals.Notify(kit.DomainComposer)
+					p.Composer.Input, p.Composer.PendingDraft, p.Composer.PendingDraftSet = next, next, true
+					cs := p.Composer.ComposerSignals()
+					cs.PushDraftSync(next, false, false, false)
+					cs.BumpDraft()
 					drafted = true
 				}
 			}

@@ -15,7 +15,6 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -83,7 +82,7 @@ func TestInlineRequestCardLayoutSplitMenuAndSteadyBounds(t *testing.T) {
 		DiffNew:     newLines.String(),
 		AllowAlways: true,
 	}, allowAlwaysCh, time.Now().Add(4*time.Minute))
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	advanceFrames(tt, 18, 20*time.Millisecond)
 
 	cardInfo, ok := tt.AccessByRole(ui.RoleDialog, msgs.ApprovalDialogLabel("允许修改配置文件？"))
@@ -100,13 +99,13 @@ func TestInlineRequestCardLayoutSplitMenuAndSteadyBounds(t *testing.T) {
 		t.Fatalf("内联审批卡不应改变 EffDockH：eff=%.1f base=%.1f", eff, baseDockH)
 	}
 
-	// 稳态 20 帧（含中途触发插件细粒度信号 / DomainOverlays）卡片位置和尺寸必须 0 抖动。
+	// 稳态 20 帧（含中途触发插件细粒度信号 / 弹层版本信号）卡片位置和尺寸必须 0 抖动。
 	steadyApproval := cardInfo.Bounds
 	for f := range 20 {
 		if f == 5 || f == 12 {
 			a.PluginsSignals().BumpCatalog()
 			a.PluginsSignals().BumpUIMount()
-			a.Signals.Notify(kit.DomainOverlays)
+			a.SidebarSignals().BumpMenus()
 		}
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
@@ -163,7 +162,7 @@ func TestInlineRequestCardLayoutSplitMenuAndSteadyBounds(t *testing.T) {
 		},
 		RespCh: make(chan agent.ApprovalDecision, 1),
 	}}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	advanceFrames(tt, 14, 20*time.Millisecond)
 	if tt.HasText(msgs.ApprovalMoreOptionsAria()) || tt.HasText(msgs.ApprovalAllowAlways()) {
 		t.Fatalf("红线保护卡不得出现长期授权下拉入口，texts=%q", tt.Texts())
@@ -189,7 +188,7 @@ func TestInlineRequestCardLayoutSplitMenuAndSteadyBounds(t *testing.T) {
 		Req:    agent.ApprovalRequest{ID: "inline-elicit-1", SessionID: sv.Id, Title: msgs.ExtElicitCardTitle()},
 		Elicit: elicitForm,
 	}}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	advanceFrames(tt, 16, 20*time.Millisecond)
 
 	elicitInfo, ok := tt.AccessByRole(ui.RoleDialog, msgs.ExtElicitCardTitle())
@@ -235,7 +234,7 @@ func TestInlineRequestAwayPillScrollAndComposerUpFocus(t *testing.T) {
 					resolved = reply
 					resolvedCount++
 					a.AgentRuntime.Approvals = nil
-					a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+					a.BumpApprovals()
 				},
 			},
 		},

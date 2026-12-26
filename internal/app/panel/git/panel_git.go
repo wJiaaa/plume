@@ -11,7 +11,6 @@ import (
 
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
@@ -172,7 +171,7 @@ func (a *view) refreshGitPanel(st *TabState) {
 			if st.disposed || st.Gen != gen {
 				// 因为本次探测可能覆盖了更早的在途刷新代际，所以提前退出时须按代际释放 GitStatusBusy，防止忙碌态永久滞留。
 				if a.app.AbandonGitStatusProbe(cwd, cacheGen) {
-					a.app.Signals.Notify(kit.DomainComposer)
+					a.app.Workspace.BumpWorkspace()
 					a.app.PanelSignals().BumpPanelModal()
 					a.app.PanelSignals().BumpGit()
 				}
@@ -181,7 +180,7 @@ func (a *view) refreshGitPanel(st *TabState) {
 			st.Loading = false
 			if err != nil {
 				if a.app.AbandonGitStatusProbe(cwd, cacheGen) {
-					a.app.Signals.Notify(kit.DomainComposer)
+					a.app.Workspace.BumpWorkspace()
 					a.app.PanelSignals().BumpPanelModal()
 				}
 				st.ErrText = err.Error()
@@ -214,7 +213,7 @@ func (a *view) refreshGitPanel(st *TabState) {
 			a.app.PanelSignals().BumpGit()
 			a.app.PanelSignals().BumpTabMeta()
 			if committed {
-				a.app.Signals.Notify(kit.DomainComposer)
+				a.app.Workspace.BumpWorkspace()
 				a.app.PanelSignals().BumpPanelModal()
 			}
 			a.notifyPopoutWindows()

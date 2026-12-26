@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
@@ -139,7 +138,8 @@ func (a *view) buildRelaunchConfirmDialog() {
 
 				ui.Show(func() bool {
 					_ = a.app.UpdRev()
-					a.app.Signals.Watch(kit.DomainChat)
+					_ = a.app.WatchAnyRunning()
+					_ = a.app.BgJobsAndWakeupsRev()
 					pSig := a.app.PanelSignals()
 					_, _, _ = pSig.WatchFrame(), pSig.WatchTabMeta(), pSig.WatchTerminal()
 					return a.hasActiveUpdateTasks()

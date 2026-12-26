@@ -438,9 +438,9 @@ func (a *App) CaptureStageNavSnapshot() StageNavSnapshot {
 		SplitEnabled:      splitEnabled,
 		SplitActive:       splitActive,
 		SplitShare:        splitShare,
-		HistoryIdx:        a.HistoryIdx,
-		HistoryLen:        len(a.History),
-		HasDraft:          a.Draft != nil,
+		HistoryIdx:        a.historyIdx,
+		HistoryLen:        len(a.history),
+		HasDraft:          a.draft != nil,
 	}
 	if mainWin.Layout != nil {
 		snap = mainWin.Layout.ApplyCachedMeta(snap)
@@ -482,6 +482,14 @@ func (a *App) CommitStageNavSnap(next StageNavSnapshot) bool {
 		return false
 	}
 	return a.LayoutSignals().CommitStageNav(next)
+}
+
+// SetStageNavPanelSummaryQuiet 静默写入 StageNav 记忆的面板摘要而不触发信号，供三阶段提交在阶段 1 使用。
+func (a *App) SetStageNavPanelSummaryQuiet(sessionID string, open, maximized bool) {
+	if a == nil {
+		return
+	}
+	a.LayoutSignals().SetPanelSummaryQuiet(sessionID, open, maximized)
 }
 
 // SyncStageNavPanelSummary 更新 StageNav 中的面板归属会话、开合态与最大化摘要。
@@ -565,4 +573,69 @@ func (a *App) BumpNavEpoch() {
 	l := a.LayoutSignals()
 	l.NextNavEpoch()
 	l.CommitStageNav(a.CaptureStageNavSnapshot())
+}
+
+// WatchContextOpen 响应式订阅本窗格上下文用量弹层开关状态。
+func (ps *PaneScope) WatchContextOpen() bool {
+	if ps == nil {
+		return false
+	}
+	return watchLazySignal(&ps.contextOpenSig, ps.ContextOpen)
+}
+
+// SetContextOpen 在主线程更新本窗格上下文用量弹层开关并联动所属窗口聚合遮挡信号。
+func (ps *PaneScope) SetContextOpen(open bool) {
+	if ps == nil {
+		return
+	}
+	setLazySignal(&ps.ContextOpen, &ps.contextOpenSig, open)
+	if ps.win != nil {
+		ps.win.SyncAnyPanePopoverSignal()
+	}
+}
+
+// WatchPermOpen 响应式订阅本窗格权限菜单开关状态。
+func (ps *PaneScope) WatchPermOpen() bool {
+	if ps == nil {
+		return false
+	}
+	return watchLazySignal(&ps.permOpenSig, ps.PermOpen)
+}
+
+// SetPermOpen 在主线程更新本窗格权限菜单开关并联动所属窗口聚合遮挡信号。
+func (ps *PaneScope) SetPermOpen(open bool) {
+	if ps == nil {
+		return
+	}
+	setLazySignal(&ps.PermOpen, &ps.permOpenSig, open)
+	if ps.win != nil {
+		ps.win.SyncAnyPanePopoverSignal()
+	}
+}
+
+func (ps *PaneScope) hasTransientComposerPopover() bool {
+	return ps != nil && ps.Pane != nil && ps.Pane.Composer != nil &&
+		(ps.Pane.Composer.Ac.Open || ps.Pane.Composer.QuotePreviewID != "")
+}
+
+// WatchTransientComposerPopoverOpen 响应式订阅本窗格自动补全与引文预览瞬态浮层的开关态。
+func (ps *PaneScope) WatchTransientComposerPopoverOpen() bool {
+	if ps == nil {
+		return false
+	}
+	return watchLazySignal(&ps.transientPopoverSig, ps.hasTransientComposerPopover())
+}
+
+// SyncTransientComposerPopovers 同步本窗格自动补全/引文预览开关信号并联动所属窗口聚合遮挡信号。
+func (ps *PaneScope) SyncTransientComposerPopovers() {
+	if ps == nil {
+		return
+	}
+	open := ps.hasTransientComposerPopover()
+	if ps.transientPopoverSig != nil && ps.transientPopoverSig.Peek() != open {
+		ps.transientPopoverSig.Set(open)
+	}
+	if ps.win != nil {
+		ps.win.SyncAnyPanePopoverSignal()
+	}
 }

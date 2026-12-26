@@ -68,7 +68,7 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 	}
 	settleRev := ui.NewSignal(uint64(0))
 
-	// 先由 DynamicOn(b.Open) 门控流式未闭合态（零读 b.Code、零订 DomainChat），闭合后再按精细快照键渲染，
+	// 先由 DynamicOn(b.Open) 门控流式未闭合态（零读 b.Code、零订会话消息信号），闭合后再按精细快照键渲染，
 	// 确保后续新消息流式吐字不会销毁重建旧消息的决策选择卡。
 	ui.DynamicOn(b.Open, func(open bool) {
 		if open {
@@ -81,7 +81,11 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 		}
 
 		snapMemo := ui.NewMemo(func() choiceRenderKey {
-			_ = a.app.Signals.Watch(kit.DomainChat)
+			if sig := a.app.ViewSignal(targetSessionID, view); sig != nil {
+				_, _ = sig.WatchMessages(), sig.WatchRunning()
+				_, _ = sig.WatchQueue(), sig.WatchMeta()
+			}
+			_ = a.app.SidebarSignals().WatchSessions()
 			_ = a.app.PluginsSignals().WatchSteward()
 			_ = settleRev.Get()
 			code := b.Code()
@@ -135,7 +139,9 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 			rev                      uint64
 		}
 		ui.Watch(func() settleWatchKey {
-			_ = a.app.Signals.Watch(kit.DomainChat)
+			if sig := a.app.ViewSignal(targetSessionID, view); sig != nil {
+				_, _, _ = sig.WatchRunning(), sig.WatchQueue(), sig.WatchMeta()
+			}
 			rev := settleRev.Get()
 			sk := snapMemo.Get()
 			pick, hasPick := a.app.AgentRuntime.Workflow.ChoicePicking[sk.cardKey]
@@ -234,7 +240,7 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 						},
 						OnClick: func() {
 							a.host.DismissChoiceCard(targetSessionID, sk.persistKey)
-							a.app.Signals.Notify(kit.DomainChat)
+							a.app.ViewSignal(targetSessionID, view).BumpMeta()
 						},
 						Children: func(_ primitive.InteractiveState) {
 							kit.AnimatedIconGroup("choice-close-ico-"+renderKey, icons.Close, 16, s.Color{})
@@ -316,7 +322,7 @@ func (a *view) renderChoiceOptionButton(
 			if a.host.SendChoiceCardMessage != nil {
 				a.host.SendChoiceCardMessage(targetSessionID, cardKey, it.Send, reply)
 			}
-			a.app.Signals.Notify(kit.DomainChat)
+			a.app.ViewSignal(targetSessionID, a.resolveSessionView(targetSessionID)).BumpMeta()
 		}
 	}
 	primitive.ClickableBox(spec)
@@ -370,7 +376,7 @@ func (a *view) resolveChoicePicking(c *ui.Context, view *state.SessionView, card
 			if onExpire != nil {
 				onExpire()
 			}
-			a.app.Signals.Notify(kit.DomainChat)
+			a.app.ViewSignal(view.Id, view).BumpMeta()
 		})
 	}
 	return pick.Label

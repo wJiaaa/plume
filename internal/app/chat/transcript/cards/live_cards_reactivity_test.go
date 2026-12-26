@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
@@ -51,7 +50,6 @@ func TestTodoCardCapturesRenderPaneSynchronously(t *testing.T) {
 	// 模拟渲染帧结束后 RenderPane 被清零或切到主窗格，再触发异步 Memo 重算。
 	mainWin.RenderPane = nil
 	a.SyncStageNav()
-	a.Signals.Notify(kit.DomainOverlays)
 	tt.Frame()
 	if !tt.HasText("核对多窗格停靠隔离") {
 		t.Fatalf("RenderPane 置空后异步 Memo 重算不应回落误读主窗口 DockedActive，画面=%q", tt.Texts())
@@ -59,7 +57,6 @@ func TestTodoCardCapturesRenderPaneSynchronously(t *testing.T) {
 
 	mainWin.RenderPane = pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	a.SyncStageNav()
-	a.Signals.Notify(kit.DomainOverlays)
 	tt.Frame()
 	if !tt.HasText("核对多窗格停靠隔离") {
 		t.Fatalf("RenderPane 切换至主窗格后不应串读其停靠态，画面=%q", tt.Texts())
@@ -68,7 +65,6 @@ func TestTodoCardCapturesRenderPaneSynchronously(t *testing.T) {
 	// 当独立窗自身切换为停靠态时，内联卡应精确收起。
 	swScope.EnvCard.DockedActive = true
 	swScope.EnvCard.Touch()
-	a.Signals.Notify(kit.DomainOverlays)
 	tt.Frame()
 	if tt.HasText("核对多窗格停靠隔离") {
 		t.Fatalf("独立窗切换为 DockedActive=true 后内联待办卡应隐藏，画面=%q", tt.Texts())
@@ -100,7 +96,7 @@ func TestBuildRetryRowForLiveUpdatesAndStopsTimer(t *testing.T) {
 			msg.Retries[0].Deadline = deadline
 		}
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(12)).Children(func() {
-			BuildRetryRowForLive(a, func(k string) string { return k }, true, msg, nil)
+			BuildRetryRowForLive(a, nil, func(k string) string { return k }, true, msg, nil)
 		})
 	}, 640, 240)
 	tt.SetLocale("zh-Hans")
@@ -120,13 +116,13 @@ func TestBuildRetryRowForLiveUpdatesAndStopsTimer(t *testing.T) {
 		t.Fatalf("推进 1.5s 后倒计时应更新为 %q，实际=%q", wantWait3, tt.Texts())
 	}
 
-	// 重试成功后通知 DomainChat：UI 立刻切换为已恢复文案并停掉 500ms 定时器。
+	// 重试成功后通知会话消息信号：UI 立刻切换为已恢复文案并停掉 500ms 定时器。
 	msg.Retries[0].Outcome = "recovered"
-	a.Signals.Notify(kit.DomainChat)
+	a.SessionSignal("sess-retry").BumpMessages()
 	tt.Frame()
 	wantRec := msgs.ChatRetryRecovered(1, "429 rate limit")
 	if !tt.HasText(wantRec) {
-		t.Fatalf("DomainChat 变更后应切换为已恢复文案 %q，实际=%q", wantRec, tt.Texts())
+		t.Fatalf("会话消息信号变更后应切换为已恢复文案 %q，实际=%q", wantRec, tt.Texts())
 	}
 
 	// 再推进多个 500ms 周期，若定时器仍在运行将触发无意义帧调度；确认画面保持稳定且零响应式告警。

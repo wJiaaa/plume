@@ -108,6 +108,7 @@ func TestEnvironmentGitInitRepoEndToEnd(t *testing.T) {
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 
 	cwd := t.TempDir()

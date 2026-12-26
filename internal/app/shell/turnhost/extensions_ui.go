@@ -16,7 +16,6 @@ import (
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/store"
@@ -39,7 +38,12 @@ func buildExtensionsHubHost(s *state.App, th *Host, eager bool) sidebarext.HubHo
 		}
 		return ""
 	}
-	loadSnap := func() *extensionsHubSnapshot { return loadExtensionsHubSnapshot(s, th, currentSkillCWD()) }
+	// 扩展中心快照由 ExtHubRev 与缓存世代号驱动刷新，统一在快照读取边界 ui.Untrack 避免构建体内读项目偏好触发 UntrackedRead。
+	loadSnap := func() *extensionsHubSnapshot {
+		return ui.Untrack(func() *extensionsHubSnapshot {
+			return loadExtensionsHubSnapshot(s, th, currentSkillCWD())
+		})
+	}
 	notify := func() { syncExtensionsHub(s) }
 	invalidateHub := func() { InvalidateExtensionsHubCache(s) }
 	invalidateSkills := func() {
@@ -205,7 +209,6 @@ func UninstalledMarketCmdKEntries(s *state.App, th *Host, m locales.Messages) []
 				syncExtensionsHub(s)
 				s.SyncStageNav()
 				s.SidebarSignals().BumpShortcuts()
-				s.Signals.Notify(kit.DomainOverlays)
 			},
 		})
 	}
@@ -375,9 +378,7 @@ func buildHubPluginsOps(
 ) sidebarext.PluginsOpsHost {
 	ops := buildPluginHubOps(s, th, mktDeps, notify)
 	if eager {
-		// 首次挂载拍一次快照，后续变更由 ExtHubRev 修订信号驱动，避免构建体读当前项目偏好触发 UntrackedRead。
-		snap := ui.Untrack(loadSnap)
-		ops.Plugins = snap.plugins
+		ops.Plugins = loadSnap().plugins
 	}
 	if b != nil && b.MCP != nil {
 		ops.OnSavePluginVars = func(serverID string, vars []mcp.VarDraft) error {
@@ -434,12 +435,10 @@ func BuildExtensionsOverlays(s *state.App, h *Host) {
 	if s == nil {
 		return
 	}
-	overlayRev := s.Signals.Signal(kit.DomainOverlays)
 	hubHost := buildExtensionsHubHost(s, h, false)
-	hubHost.Revision = overlayRev
 	sidebarext.BuildHubOverlays(&s.AgentRuntime.ExtensionsHub, hubHost)
 	sidebarext.BuildMemoryFileModal(&s.AgentRuntime.MemoryPreview, sidebarext.MemoryModalHost{
-		Revision:   overlayRev,
+		Revision:   s.PluginsSignals().MemoryHintRev,
 		OnOpenPath: s.Host.OpenLocalPathChecked,
 		OnCopyText: func(text string) { copyTextToClipboard(s, text) },
 	})
@@ -482,7 +481,8 @@ func OpenMemoryFilePreview(s *state.App, path, title string) {
 		s.AgentRuntime.MemoryPreview.Show(ref, title, content)
 	}
 	sidebarext.SyncMemoryPreviewState(&s.AgentRuntime.MemoryPreview)
-	notifyDomains(s, kit.DomainOverlays)
+	s.AgentRuntime.MemoryPreview.BumpHintRev()
+	s.PluginsSignals().BumpMemoryHint()
 }
 
 // HasExtensionsModalOpen 报告 Phase 6 扩展中心或对话区扩展模态弹窗当前是否处于打开态。

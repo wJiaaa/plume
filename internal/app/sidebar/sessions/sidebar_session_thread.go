@@ -13,7 +13,6 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
@@ -230,10 +229,12 @@ func (a *view) cleanupDeletedSessions(ids []string, settled map[string]bool) {
 	removed := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		removed[id] = true
+		a.app.HandleSplitSessionRemovalQuiet(id, false)
 		a.notifySessionArchivedOrDeleted(id, true, false)
 		a.app.SaveSessionDraft(id, state.SessionDraft{})
 	}
 	a.removeDeletedSessions(ids, removed)
+	a.app.SyncStageNav()
 }
 
 func (a *view) removeDeletedSessions(ids []string, removed map[string]bool) {
@@ -366,7 +367,11 @@ func (a *view) deleteSessionTreeAsync(id string, ids []string, spec deleteWorksp
 	}
 	a.app.SessionList.GroupsCache.Valid = false
 	a.app.SidebarSignals().BumpSessions()
-	a.app.Signals.Notify(kit.DomainComposer)
+	for _, cp := range a.app.DraftPanes() {
+		if cp != nil {
+			cp.EnsureComposer().ComposerSignals().BumpDraft()
+		}
+	}
 }
 
 func (a *view) finishDeletedTree(ids, deleted []string) {
@@ -399,5 +404,9 @@ func (a *view) finishDeletedTree(ids, deleted []string) {
 		a.host.ReloadSessions()
 	}
 	a.app.SidebarSignals().BumpSessions()
-	a.app.Signals.Notify(kit.DomainComposer)
+	for _, cp := range a.app.DraftPanes() {
+		if cp != nil {
+			cp.EnsureComposer().ComposerSignals().BumpDraft()
+		}
+	}
 }

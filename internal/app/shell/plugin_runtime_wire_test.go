@@ -608,7 +608,8 @@ func TestHostActionOpenPanelFilePreviewAndPathGuard(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 	h.app.ReplaceSessionList(append(h.app.Sessions, s1))
-	h.app.CurrentID = s1.ID
+	h.app.CommitActiveSession(s1.ID)
+	h.app.SyncStageNav()
 
 	scratchDir, err := h.app.RT.Data.ScratchMgr.EnsureSessionDir(s1.ID)
 	if err != nil {
@@ -709,7 +710,8 @@ func TestHostActionOpenPanelFilePreviewAndPathGuard(t *testing.T) {
 	}
 
 	// 2. 分屏场景：当前激活会话切至 s2 后，携带 payload.sessionId=s1 仍可合法打开 s1 自身 scratch 绝对路径。
-	h.app.CurrentID = s2.ID
+	h.app.CommitActiveSession(s2.ID)
+	h.app.SyncStageNav()
 	if _, err := runHostAction(uischema.HostAction{
 		Kind:         uischema.HostActionOpenPanel,
 		Target:       "file_preview",
@@ -718,7 +720,8 @@ func TestHostActionOpenPanelFilePreviewAndPathGuard(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("explicit sessionId split-pane file_preview failed: %v", err)
 	}
-	h.app.CurrentID = s1.ID
+	h.app.CommitActiveSession(s1.ID)
+	h.app.SyncStageNav()
 
 	// 3. 越权路径（.. 穿越、工作区外绝对路径、跨会话 scratch 绝对路径、文件软链、祖先软链+不存在文件、悬空软链、软链环、空路径）一律拒绝。
 	badPaths := []string{
@@ -748,7 +751,8 @@ func TestHostActionOpenPanelFilePreviewAndPathGuard(t *testing.T) {
 	}
 
 	// 4. 即使当前无活跃会话（scratchDir == ""），任何 scratch 绝对路径也必须被拒绝，不得回退放行 scratchBase。
-	h.app.CurrentID = ""
+	h.app.CommitActiveSession("")
+	h.app.SyncStageNav()
 	if _, err := runHostAction(uischema.HostAction{
 		Kind:         uischema.HostActionOpenPanel,
 		Target:       "file_preview",
@@ -856,7 +860,8 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 	h.app.ReplaceSessionList(append(h.app.Sessions, s1))
-	h.app.CurrentID = s1.ID
+	h.app.CommitActiveSession(s1.ID)
+	h.app.SyncStageNav()
 	drainHarnessUpdates(h)
 	h.settle()
 	drainHarnessUpdates(h)
@@ -972,12 +977,12 @@ func TestPublishTurnFinishedNotifiesSidebarDomain(t *testing.T) {
 
 	// 验证 turn.finished 失败摘要先经 redact.Text 脱敏再按 1024 runes 截断，绝不向插件透出明文凭据。
 	const rawSecret = "sk-proj-1234567890abcdef1234567890"
-	h.app.Views["s-err"] = &state.SessionView{
+	attachTestSessionView(&h.app.App, "s-err", &state.SessionView{
 		Id: "s-err",
 		Messages: []*state.ChatMessage{{
 			Failed: "Authorization: Bearer " + rawSecret + " " + strings.Repeat("x", 1200),
 		}},
-	}
+	})
 	h.app.publishTurnFinished("s-err", "failed")
 	h.applyUntil("收到脱敏后的 turn.finished(failed) 生命周期事件", func() bool {
 		evMu.Lock()

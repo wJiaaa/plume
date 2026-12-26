@@ -446,7 +446,7 @@ func (a *view) buildBackToLatestButton(
 	c := ui.Current()
 	boundSID := paneSessionID(cp, nil)
 	modeMemo := ui.NewMemo(func() uint8 {
-		a.watchDomains(kit.DomainOverlays, kit.DomainChat)
+		_, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav()
 		if paneSessionID(cp, nil) != boundSID {
 			return 0
 		}
@@ -472,7 +472,7 @@ func (a *view) buildBackToLatestButton(
 		if ui.Untrack(readSnap).hasLater {
 			vp.ResetToLatest()
 		} else {
-			vp.UnreadWhileAway = 0
+			vp.SetUnreadWhileAway(0)
 			vp.PendingJumpMsgID = 0
 			vp.PendingAnchorKey = ""
 			vp.Window.Latest()
@@ -523,8 +523,7 @@ func (a *view) buildBackToLatestButton(
 				inlineRequestAwayPill(paneScopedKey(cp, "scroll-away-pill"), pal, labelFn, func() { goToLatest(true) })
 			case 1:
 				hasUnread := func() bool {
-					a.watchDomains(kit.DomainChat)
-					return vp.UnreadWhileAway > 0
+					return vp.WatchUnreadWhileAway() > 0
 				}
 				backToBottomButton(paneScopedKey(cp, "scroll-bottom"), pal, readMsgs, hasUnread, func() { goToLatest(false) })
 			}

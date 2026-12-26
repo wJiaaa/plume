@@ -38,7 +38,7 @@ func TestUserBubbleReusesChipsUntilLocaleChanges(t *testing.T) {
 		t.Fatalf("首次挂载未匹配中文芯片：%q", tester.Texts())
 	}
 	for paragraph := range chips {
-		app.Signals.Notify(kit.DomainChat)
+		app.ViewSignal(session.Id, session).BumpMessages()
 		tester.Frame()
 		if _, reused := chips[paragraph]; !reused {
 			t.Fatal("无关聊天更新重建了气泡段落")

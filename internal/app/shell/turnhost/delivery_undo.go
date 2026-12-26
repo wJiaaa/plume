@@ -20,7 +20,6 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/tools"
@@ -158,7 +157,7 @@ func RequestDeliveryUndo(a *state.App, sessionID, cwd, turnKey, singlePath strin
 		ChangeIDs: append([]string(nil), changeIDs...),
 		Single:    singlePath,
 	}
-	notifyDomains(a, kit.DomainOverlays)
+	a.AgentRuntime.Workflow.BumpUndoConfirm()
 }
 
 // ExecuteDeliveryUndo 执行交付卡或审核面板确认后的单文件/整轮原子撤销，并联动审核面板锁定与结果刷新。
@@ -168,7 +167,7 @@ func ExecuteDeliveryUndo(a *state.App, h *Host) {
 		return
 	}
 	a.AgentRuntime.Workflow.UndoConfirm = nil
-	notifyDomains(a, kit.DomainOverlays)
+	a.AgentRuntime.Workflow.BumpUndoConfirm()
 	mgr := a.AgentRuntime.Workflow.FileChanges
 	if mgr == nil || len(req.ChangeIDs) == 0 {
 		return
@@ -191,7 +190,7 @@ func ExecuteDeliveryUndo(a *state.App, h *Host) {
 		h.SetDeliveryReviewUndoing(req.SessionID, req.TurnKey, true)
 	}
 	a.PanelSignals().BumpPreview()
-	notifyDomains(a, kit.DomainChat)
+	a.ViewSignal(req.SessionID, a.Views[req.SessionID]).BumpMessages()
 	runningCWDs := RunningCWDs(a, req.SessionID)
 	rt := a.RT
 	dataDir := a.DataDir
@@ -213,7 +212,7 @@ func ExecuteDeliveryUndo(a *state.App, h *Host) {
 			}
 			a.AgentRuntime.Workflow.Delivery.Bump()
 			a.PanelSignals().BumpPreview()
-			notifyDomains(a, kit.DomainChat)
+			a.ViewSignal(sid, a.Views[sid]).BumpMessages()
 			if err != nil {
 				a.PushToast(ui.Toast{Title: locales.FileUndoFailedToast(err.Error()), Type: "error"})
 				return

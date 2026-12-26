@@ -78,7 +78,7 @@ func (a *view) buildReplySegmentWithHandoffFor(
 		if m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes && !containsUIFence(m.Text) {
 			if vp := a.app.TranscriptViewportFor(cp, view); vp == nil || transcriptAtEnd(vp) {
 				m.ReplyRevealedOnce = true
-				c.Post(func() { a.app.Signals.Notify(kit.DomainChat) })
+				c.Post(func() { a.app.ViewSignal("", view).BumpMessages() })
 			}
 		}
 		suppressed := cp != nil && cp.Child.FilterReplyText != nil && strings.TrimSpace(cp.Child.FilterReplyText(m.Id, isLastAssistantMsg(view, m.Id), m.Text)) == ""
@@ -186,7 +186,7 @@ func (a *view) buildReplySegmentWithHandoffFor(
 	}
 	scheduleWake(c.Now(), initWake)
 	ui.Watch(func() uint64 {
-		a.watchDomains(kit.DomainChat)
+		_ = a.app.ViewSignal("", view).WatchMessages()
 		cfg := a.app.Prefs.ResolvedStreamText()
 		flags := kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(0, m.Done), m.RevealGate.FastTail), isReduced())
 		h := kit.FnvMixUint64(kit.FnvMixUint64(flags, uint64(len(m.Text))), uint64(len(m.ToolCalls)))
@@ -272,7 +272,7 @@ func (a *view) buildReplySegmentWithHandoffFor(
 					c.Post(func() {
 						if !m.ReplyRevealedOnce && !containsUIFence(m.Text) && ui.Untrack(readPromote).atEnd && (readFollow == nil || ui.Untrack(readFollow)) {
 							m.ReplyRevealedOnce = true
-							a.app.Signals.Notify(kit.DomainChat)
+							a.app.ViewSignal("", view).BumpMessages()
 						}
 					})
 				}
@@ -305,12 +305,12 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 	liveMemo := ui.NewMemo(func() bool { return readLive != nil && readLive() })
 	openSig, nowSig := ui.NewSignal(view.IsGroupOpen(stateKey) || m.ThinkingOpen), ui.NewSignal(c.Now())
 	timerActiveMemo := ui.NewMemo(func() bool {
-		a.watchDomains(kit.DomainChat)
+		_, _, _ = a.app.ViewSignal("", view).WatchMessages(), ss.HasThinking.Get(), ss.Done.Get()
 		return liveMemo.Get() && !m.Done && !m.ThinkingStartedAt.IsZero()
 	})
 	cards.WatchIntervalTicker(c, 250*time.Millisecond, timerActiveMemo.Get, func() bool { return liveMemo.Peek() && !m.Done && !m.ThinkingStartedAt.IsZero() }, nowSig.Set)
 	summaryMemo := ui.NewMemo(func() [2]string {
-		a.watchDomains(kit.DomainChat)
+		_, _, _ = a.app.ViewSignal("", view).WatchMessages(), ss.HasThinking.Get(), ss.Done.Get()
 		msgs := readMsgs()
 		if !liveMemo.Get() {
 			return [2]string{thoughtDurationLabelFor(msgs, m.ThinkingDurationMs), ""}
@@ -422,7 +422,7 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 						shown   string
 						omitted int
 					} {
-						a.watchDomains(kit.DomainChat)
+						_, _ = a.app.ViewSignal("", view).WatchMessages(), ss.Done.Get()
 						raw := m.Thinking
 						totalRunes := -1
 						if ss != nil {
@@ -588,6 +588,7 @@ func runeByteOffset(s string, targetRune int) int {
 func (a *view) buildRetryRowFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage) {
 	cards.BuildRetryRowForLive(
 		a.app,
+		view,
 		func(k string) string { return paneScopedKey(cp, k) },
 		ui.Untrack(a.reducedReader(theme.Reader())),
 		m,
@@ -621,28 +622,4 @@ func containsUIFence(text string) bool {
 		}
 	}
 	return false
-}
-
-// specialToolGroupSig 计算含插件工具卡/AnsweredBy 成员组的无分配结构签名，
-// 排除易变的容器宽度，避免后台广播或拖拽缩放导致插件卡片卸载重建。
-func (a *view) specialToolGroupSig(cp *pane.ChatPane, sid string, view *state.SessionView, members []state.ToolGroupMember, tailLive bool) uint64 {
-	h := kit.FnvMixBool(kit.FnvMixUint64(14695981039346656037, uint64(len(members))), tailLive)
-	for _, mb := range members {
-		if mb.ThinkingMsg != nil {
-			h = kit.FnvMixBool(kit.FnvMixUint64(h, uint64(mb.ThinkingMsg.Id)<<32|uint64(len(mb.ThinkingMsg.Thinking))), mb.ThinkingLive)
-		}
-		tc := mb.Call
-		if tc == nil {
-			continue
-		}
-		for _, sv := range [5]string{tc.Id, tc.Name, tc.Status, tc.Summary, tc.AnsweredBy} {
-			h = kit.FnvMixString(h, sv)
-		}
-		hasPluginCard := a.matchToolCard(a.buildToolCardReqFor(cp, sid, tc, 0))
-		h = kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(h, tc.Pending), tc.Done), tc.IsError), hasPluginCard)
-		h = kit.FnvMixUint64(h, uint64(len(tc.Input))<<32|uint64(len(tc.PartialInput)))
-		h = kit.FnvMixUint64(h, uint64(len(tc.Result))<<32|uint64(len(tc.LiveOutput)))
-		h = kit.FnvMixUint64(h, uint64(len(tc.Details)))
-	}
-	return kit.FnvMixString(h, cards.ToolMediaStripSignature(view, members, nil))
 }

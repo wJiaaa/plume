@@ -425,6 +425,7 @@ func TestPopoutSessionWindowSlashCommands(t *testing.T) {
 	// 2. 独立窗按 sB 工作区自动加载命令缓存，且输入框内不渲染多余灰色参数提示行。
 	swDraft.PendingDraft = "/review "
 	swDraft.PendingDraftSet = true
+	swDraft.ComposerSignals().BumpDraft()
 	swTester.Frame()
 	h.applyUntil("独立窗加载 sB 命令缓存", func() bool {
 		return !swDraft.Ac.ExtCacheLoading && !swDraft.Ac.ExtCacheAt.IsZero()

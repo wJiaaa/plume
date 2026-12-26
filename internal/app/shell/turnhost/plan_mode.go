@@ -17,7 +17,6 @@ import (
 	panelplan "plume/internal/app/panel/plan"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
@@ -68,12 +67,16 @@ func SetSessionPlanMode(a *state.App, sessionID string, on bool) {
 	a.AgentRuntime.Workflow.EnsureInit()
 	if sessionID == "" {
 		a.AgentRuntime.Workflow.PlanDraftMode = on
-		notifyDomains(a, kit.DomainComposer, kit.DomainChat)
+		a.AgentRuntime.Workflow.BumpPlanModeRev()
+		if draft := a.DraftView(); draft != nil {
+			a.ViewSignal("", draft).BumpMeta()
+		}
 		return
 	}
 	a.AgentRuntime.Workflow.PlanModeBySess[sessionID] = on
 	a.AgentRuntime.Workflow.PlanModeRev[sessionID]++
-	notifyDomains(a, kit.DomainComposer, kit.DomainChat)
+	a.AgentRuntime.Workflow.BumpPlanModeRev()
+	a.ViewSignal(sessionID, a.Views[sessionID]).BumpMeta()
 	PersistSessionContextAsync(a.RT, sessionID, func(cur *session.ContextRecord) {
 		cur.PlanMode = on
 	})
@@ -282,7 +285,9 @@ func startPlanHandoff(a *state.App, h *Host, startTurn sessionops.StartTurnFn, s
 	if !startTurn(view, prompt, nil, false, model) {
 		rollbackUI(true)
 		a.SidebarSignals().BumpSessions()
-		notifyDomains(a, kit.DomainChat, kit.DomainComposer)
+		bumpComposerDraftForSession(a, "")
+		a.ViewSignal(created.ID, view).BumpLifecycle()
+		a.SyncAnyRunning()
 		return fmt.Errorf("plan handoff start turn rejected")
 	}
 	if inheritedChoice != "" {
@@ -306,7 +311,11 @@ func startPlanHandoff(a *state.App, h *Host, startTurn sessionops.StartTurnFn, s
 		a.SyncStageNav()
 	}
 	a.SidebarSignals().BumpSessions()
-	notifyDomains(a, kit.DomainChat, kit.DomainComposer)
+	bumpComposerDraftForSession(a, "")
+	sig := a.ViewSignal(created.ID, view)
+	sig.BumpMessages()
+	sig.BumpRunning()
+	a.SyncAnyRunning()
 	deskwin.NotifyPopoutWindows(a)
 	return nil
 }

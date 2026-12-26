@@ -18,7 +18,6 @@ import (
 	"plume/internal/app/chat/composer"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -112,7 +111,7 @@ func setupApprovalExitHarness(t *testing.T, dark bool, reduced string, stageW, s
 	const guardText = "COMPOSER-GUARD-SENTINEL 底部输入框内容严禁被审批卡下坠覆盖"
 	cp.Composer.Input = guardText
 	a.Composer.Input = guardText
-	a.Signals.Notify(kit.DomainComposer)
+	cp.EnsureComposer().ComposerSignals().BumpDraft()
 	advanceFrames(tt, 6, 16*time.Millisecond)
 	return a, sv, cp, host, tt, p
 }
@@ -138,7 +137,7 @@ func TestApprovalExitZeroGhostDropDragAndScrollJumpWithInlineTodos(t *testing.T)
 	// 弹出展开态审批卡（此时内联待办卡片被抑制隐藏）。
 	pa := makeBashApprovalForExitTest(sv.Id, "apr-009-main", title)
 	a.AgentRuntime.Approvals = []*state.PendingApproval{pa}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	advanceFrames(tt, 16, 16*time.Millisecond)
 
 	if tt.HasText("撰写儿童教育论文第 01 章核心论点与实证案例") {
@@ -311,7 +310,7 @@ func TestApprovalExpandFirstFramesNoTranscriptOverlap(t *testing.T) {
 
 	pa := makeBashApprovalForExitTest(sv.Id, "apr-009-expand", title)
 	a.AgentRuntime.Approvals = []*state.PendingApproval{pa}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	advanceFrames(tt, 16, 16*time.Millisecond)
 
 	// 展开「添加备注」输入抽屉，逐帧核验卡片不压盖输入框且 EffDockH 不受卡片高度影响。
@@ -388,7 +387,7 @@ func TestApprovalExitNoDropAcrossAllFloatingCardKindsAndReducedMotion(t *testing
 
 		for _, tc := range cases {
 			a.AgentRuntime.Approvals = []*state.PendingApproval{tc.pa}
-			a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+			a.BumpApprovals()
 			advanceFrames(tt, 16, 16*time.Millisecond)
 
 			steadyImg := tt.Image()
@@ -396,7 +395,7 @@ func TestApprovalExitNoDropAcrossAllFloatingCardKindsAndReducedMotion(t *testing
 
 			// 模拟点击关闭/解决，逐帧核验输入框核心区域绝不被退场卡片砸中覆盖。
 			a.AgentRuntime.Approvals = nil
-			a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+			a.BumpApprovals()
 			for frame := 0; frame < 16; frame++ {
 				tt.Frame()
 				curImg := tt.Image()
@@ -450,7 +449,7 @@ func TestApprovalExitNoDropAcrossAllFloatingCardKindsAndReducedMotion(t *testing
 		a, sv, cp, _, tt, _ := setupApprovalExitHarness(t, false, "off", 860, 720, false)
 		pa := makeBashApprovalForExitTest(sv.Id, "apr-009-freeze", "冻结锚点防反拉校验")
 		a.AgentRuntime.Approvals = []*state.PendingApproval{pa}
-		a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+		a.BumpApprovals()
 		advanceFrames(tt, 16, 16*time.Millisecond)
 
 		baseDockH := cp.EnsureComposerDockH().Peek()
@@ -483,7 +482,7 @@ func TestApprovalExitNoDropAcrossAllFloatingCardKindsAndReducedMotion(t *testing
 		a, sv, cp, _, tt, _ := setupApprovalExitHarness(t, false, "on", 680, 820, true)
 		pa := makeBashApprovalForExitTest(sv.Id, "apr-009-red", "减弱动效审批卡")
 		a.AgentRuntime.Approvals = []*state.PendingApproval{pa}
-		a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+		a.BumpApprovals()
 		advanceFrames(tt, 4, 16*time.Millisecond)
 
 		const lastSentinel = "等待你的确认：准备执行论文大纲校验命令并继续后续章节。"

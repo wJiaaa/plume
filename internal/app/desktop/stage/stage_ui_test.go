@@ -119,7 +119,7 @@ func newStageTestHarness(t *testing.T) *stageTestHarness {
 			},
 			showSession: func(id string) {
 				if id != "" && a.Views[id] == nil {
-					a.Views[id] = &state.SessionView{Id: id}
+					a.AttachSessionView(id, &state.SessionView{Id: id})
 				}
 			},
 		},

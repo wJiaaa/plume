@@ -59,7 +59,7 @@ func inlineDataFingerprint(data string) string {
 }
 
 // ToolMediaStripSignature 为工具组关联媒体与文档生成 O(1) 轻量稳定签名，供外层 ui.DynamicOn 精确去重，
-// 防止任意点击/弹层/滚动事件触发 DomainOverlays 导致正在按下的缩略图按钮被销毁重建。
+// 防止无关浮层或滚动事件导致正在按下的缩略图按钮被销毁重建。
 func ToolMediaStripSignature(view *state.SessionView, members, handled []state.ToolGroupMember) string {
 	msgImages := collectGroupMessageImages(view, members, handled)
 	images, docs := collectToolMediaItems(members, msgImages)

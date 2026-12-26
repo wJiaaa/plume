@@ -263,7 +263,7 @@ func TestTranscriptWindowViewportCacheIsolationAndReset(t *testing.T) {
 
 	// ResetTranscriptToLatestForSession 同步将主窗与独立窗恢复到最新末尾。
 	mainVP.PendingJumpMsgID = 9
-	mainVP.UnreadWhileAway = 3
+	mainVP.SetUnreadWhileAway(3)
 	popVP.PendingAnchorKey = "user-1"
 	a.ResetTranscriptToLatestForSession(sv)
 	if mainVP.PendingJumpMsgID != 0 || mainVP.UnreadWhileAway != 0 || popVP.Window.HasLater(total) || popVP.PendingAnchorKey != "" || popVP.UnreadWhileAway != 0 {
@@ -348,7 +348,7 @@ func TestTranscriptWindowTrimBehind(t *testing.T) {
 	tt.Frame()
 	// 停在底部展开 10 轮：因为从未离底超一屏，不应被当场收回。
 	vp2.Window.Earlier(25)
-	a2.Signals.Notify(kit.DomainChat)
+	a2.ViewSignal(sv2.Id, sv2).BumpMessages()
 	tt.Frame()
 	tt.Frame()
 	if vp2.Window.Size != 20 || vp2.WindowLeftBottom {
@@ -520,7 +520,7 @@ func TestTranscriptStreamingHotPathUsesStreamSignalsWithoutRebuildingHistory(t *
 	tt.Frame()
 	tt.Frame()
 
-	// 流式逐块追加文本：仅触发 liveReply.SyncStream(true)，完全不触碰 DomainChat！
+	// 流式逐块追加文本：仅触发 liveReply.SyncStream(true)，完全不触碰 ViewSignal.BumpMessages()！
 	for _, chunk := range []string{"第一段增量，", "第二段增量，", "最终收尾完成。"} {
 		liveReply.Text += chunk
 		liveReply.SyncStream(true)

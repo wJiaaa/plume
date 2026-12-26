@@ -13,7 +13,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -43,15 +42,6 @@ func newView(a *state.App, h *Host) *view {
 	return &view{app: a, host: h.orEmpty()}
 }
 
-func (a *view) watchDomains(domains ...kit.UIDomain) {
-	if a == nil {
-		return
-	}
-	for _, d := range domains {
-		_ = a.app.Signals.Watch(d)
-	}
-}
-
 func (a *view) paneCWD(cp *pane.ChatPane, sv *state.SessionView) string {
 	return ui.Untrack(func() string {
 		if sid := paneSessionID(cp, sv); sid != "" {
@@ -78,12 +68,12 @@ func (a *view) getErrorText() string {
 	if a == nil {
 		return ""
 	}
-	return a.app.ErrorText
+	return a.app.WatchErrorText()
 }
 
 func (a *view) clearErrorText() {
 	if a != nil {
-		a.app.ErrorText = ""
+		a.app.SetErrorText("")
 	}
 }
 
@@ -116,7 +106,7 @@ func (a *view) addQuoteForPane(cp *pane.ChatPane, rawText, from string) {
 	if comp.InputHandle.Valid() {
 		comp.InputHandle.Focus()
 	}
-	a.app.Signals.Notify(kit.DomainComposer)
+	comp.ComposerSignals().BumpDraft()
 	if cp.IsPopout() && cp.SessionID != "" && a.host.SyncSessionWindowDraft != nil {
 		a.host.SyncSessionWindowDraft(cp.SessionID)
 	}
@@ -381,7 +371,7 @@ func (a *view) buildMemoryUpdateHintBanner(cp *pane.ChatPane, readMsgs func() lo
 		ok                         bool
 	}
 	hintMemo := ui.NewMemo(func() memHintSnap {
-		a.watchDomains(kit.DomainChat)
+		_, _ = a.app.WatchStageNav(), a.app.WatchChatBannerRev()
 		_ = a.app.PluginsSignals().WatchMemoryHint()
 		_ = a.app.AgentRuntime.MemoryPreview.WatchHintRev()
 		sid := paneSessionID(cp, a.app.CurrentView())
@@ -436,7 +426,7 @@ func (a *view) buildMemoryUpdateHintBanner(cp *pane.ChatPane, readMsgs func() lo
 								if sn.sid != "" {
 									a.app.AgentRuntime.MemoryPreview.DismissSessionHint(sn.sid)
 									a.app.PluginsSignals().BumpMemoryHint()
-									a.app.Signals.Notify(kit.DomainChat)
+									a.app.BumpChatBanner()
 								}
 							},
 						})
@@ -464,7 +454,7 @@ func (a *view) buildChatPaneBanners(cp *pane.ChatPane, readMsgs func() locales.M
 	})
 	bannerHost.Children(func() {
 		errMemo := ui.NewMemo(func() string {
-			a.watchDomains(kit.DomainChat, kit.DomainOverlays)
+			_ = a.app.WatchChatBannerRev()
 			return a.getErrorText()
 		})
 		ui.Show(func() bool { return errMemo.Get() != "" }, func() {
@@ -480,7 +470,6 @@ func (a *view) buildChatPaneBanners(cp *pane.ChatPane, readMsgs func() locales.M
 					Label: func() string { return readMsgs().CommonDismissToast() },
 					OnClick: func() {
 						a.clearErrorText()
-						a.app.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
 					},
 					Children: func(_ primitive.InteractiveState) {
 						ui.Icon(icons.Close).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Danger))
@@ -489,7 +478,7 @@ func (a *view) buildChatPaneBanners(cp *pane.ChatPane, readMsgs func() locales.M
 			})
 		})
 		stewardMemo := ui.NewMemo(func() string {
-			a.watchDomains(kit.DomainChat)
+			_, _, _ = a.app.WatchStageNav(), a.app.WatchChatBannerRev(), a.app.SidebarSignals().WatchSessions()
 			_ = a.app.PluginsSignals().WatchSteward()
 			if st := a.app.AgentRuntime.Steward; st.Active {
 				if st.RelayNotice != "" {

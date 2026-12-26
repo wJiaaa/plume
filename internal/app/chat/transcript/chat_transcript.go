@@ -164,7 +164,7 @@ func (a *view) bindTranscriptScrollAndMenu(
 			followReleasedSig.Set(false)
 		}
 		if !sn.hasLater && listEl.AtEnd() {
-			vp.UnreadWhileAway = 0
+			vp.SetUnreadWhileAway(0)
 		}
 		if syncTranscriptWindowTrim(vp, sn.items, sn.startRound, sn.endRound, sn.totalRounds, sn.roundWeights, listEl.Bounds().H, dist, sn.holding) {
 			c.Post(bumpWindow)
@@ -242,7 +242,11 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	dockHSig := cp.EnsureComposerDockH()
 	effDockH := a.smoothDockHeightFor(cp, floatingComposer, readRed)
 	snapMemo := ui.NewMemoFunc(func() transcriptSnap {
-		a.watchDomains(kit.DomainChat, kit.DomainOverlays)
+		if sig := a.app.ViewSignal(sid, view); sig != nil {
+			_, _, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchMeta(), sig.WatchTodo()
+		}
+		_, _, _ = a.app.WatchApprovalsRev(), a.app.AgentRuntime.Workflow.WatchPlanModeRev(), a.app.BgJobsAndWakeupsRev()
+		_ = a.app.ModelCatalogRev()
 		ps := a.app.PluginsSignals()
 		_, _, _ = ps.WatchRules(), ps.WatchCatalog(), ps.WatchLightSlots()
 		if isChild && cp != nil && cp.Child.FilterReplyText != nil {

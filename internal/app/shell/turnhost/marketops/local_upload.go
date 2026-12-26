@@ -13,7 +13,6 @@ import (
 
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
-	"plume/internal/app/state/kit"
 	coremarket "plume/internal/core/commands/market"
 )
 
@@ -56,7 +55,7 @@ func PickLocalPluginDirAsync(s *state.App, onPicked func(dir string), syncHub fu
 	dlg := s.Host.OpenDirDialog
 	if dlg == nil {
 		s.AgentRuntime.ExtensionsHub.ActionError = "当前环境不支持目录选择对话框"
-		notifyExtHub(s, syncHub, kit.DomainOverlays)
+		notifyExtHub(s, syncHub)
 		return
 	}
 	spawnBG(s, func() {

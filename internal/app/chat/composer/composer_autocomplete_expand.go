@@ -426,7 +426,9 @@ func (a *view) applyScannedLocalExtensions(extKey string, cmds []commands.DiskCo
 	ac.Skills = skills
 	ac.CachedItemsValid = false
 	ac.ExtCacheGen++
-	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+	compSig := a.app.Composer.ComposerSignals()
+	compSig.BumpAutocomplete()
+	compSig.BumpDraft()
 }
 
 func (a *view) applySessionProjectForClear(sessionID string) {

@@ -293,7 +293,9 @@ func ApplyInitialTitle(a *state.App, sessionID, title string) bool {
 	}) {
 		return false
 	}
-	a.Signals.Notify(kit.DomainChat)
+	if sig := a.SessionSignal(sid); sig != nil {
+		sig.BumpMeta()
+	}
 	return true
 }
 

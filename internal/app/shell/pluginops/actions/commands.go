@@ -15,7 +15,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 	"plume/internal/plugin/runtime/extproviders"
@@ -232,7 +231,7 @@ func (c *Commands) listCommands() []extproviders.CommandEntry {
 							return
 						}
 						app.PluginsSignals().BumpRules()
-						app.Signals.Notify(kit.DomainComposer)
+						bumpComposerAutocomplete(app)
 					})
 				}
 			})
@@ -590,7 +589,7 @@ func (c *Commands) MentionItems(req stateplugins.MentionQuery, _ locales.Message
 							return
 						}
 						app.PluginsSignals().BumpRules()
-						app.Signals.Notify(kit.DomainComposer)
+						bumpComposerAutocomplete(app)
 					})
 				}
 			}
@@ -600,6 +599,17 @@ func (c *Commands) MentionItems(req stateplugins.MentionQuery, _ locales.Message
 		return snap.items
 	}
 	return nil
+}
+
+func bumpComposerAutocomplete(app *state.App) {
+	if app == nil {
+		return
+	}
+	for _, cp := range app.DraftPanes() {
+		if cp != nil {
+			cp.EnsureComposer().ComposerSignals().BumpAutocomplete()
+		}
+	}
 }
 
 // buildExternalCmdKEntry 把插件命令投影成 Cmd+K 条目；插件清单声明了图标就用它，否则用终端图标。

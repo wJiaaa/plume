@@ -29,13 +29,6 @@ func PanelWindowID(id int) string {
 	return fmt.Sprintf("popout:panel:%d", id)
 }
 
-// PaneReactiveSignals 封装单个持久聊天窗格独占的细粒度响应式信号（上下文与权限弹层），
-// 确保同一窗口左右双分屏及独立会话副窗各自独立响应、零跨屏串扰。
-type PaneReactiveSignals struct {
-	ContextMenuOpen *ui.Signal[bool]
-	PermOpen        *ui.Signal[bool]
-}
-
 // PaneScope 绑定单个持久聊天窗格（Primary / Secondary / Popout / Child）独占的窗格级瞬态交互状态，
 // 生命周期与所在 WindowScope 内的持久 ChatPane 一致，绝不在每帧渲染时重建临时副本。
 type PaneScope struct {
@@ -53,7 +46,9 @@ type PaneScope struct {
 	ComposerFocusedLast bool
 
 	// 窗格专属细粒度响应式信号
-	Reactive *PaneReactiveSignals
+	contextOpenSig      *ui.Signal[bool]
+	permOpenSig         *ui.Signal[bool]
+	transientPopoverSig *ui.Signal[bool]
 
 	win *WindowScope
 }
@@ -76,8 +71,10 @@ type WindowScope struct {
 	NotifyClosedAt       time.Time
 	NotifyBtnHandle      ui.Element
 	FileCandidates       *FileCandidatesMenuState
+	fileCandidatesSig    *ui.Signal[*FileCandidatesMenuState]
 	ActivePluginRailPage string
 	OnRailPageChange     func(pageID string)
+	OnRailPageResetQuiet func()
 	OnboardingOpen       bool
 	onboardingOpenSig    *ui.Signal[bool]
 
@@ -174,9 +171,10 @@ func (a *App) DisposeWindowIf(windowID string, expected *WindowScope) {
 	w.Lightbox.Reset()
 	w.EnvCard.CloseTransient()
 	w.EnvRuntime.CloseMenus()
-	w.FileCandidates = nil
+	w.SetFileCandidates(nil)
 	w.ActivePluginRailPage = ""
 	w.OnRailPageChange = nil
+	w.OnRailPageResetQuiet = nil
 	w.SetOnboardingOpen(false)
 	w.AnchorPaneID = ""
 	w.AnchorPaneRef = nil

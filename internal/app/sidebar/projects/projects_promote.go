@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -104,6 +103,6 @@ func (a *view) bindPromotedChatProject(sessionID, targetDir string) (*project.Pr
 	sb := a.app.SidebarSignals()
 	sb.BumpProjects()
 	sb.BumpSessions()
-	a.app.Signals.Notify(kit.DomainComposer)
+	a.app.Workspace.BumpWorkspace()
 	return proj, nil
 }

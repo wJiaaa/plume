@@ -48,8 +48,8 @@ func TestIsSessionRunningAsync_FailClosedOnTimeoutOrCancel(t *testing.T) {
 
 	// 1. 正常同步 UI 调度：空 sid -> false，空闲会话 -> false，运行中会话 -> true。
 	h.app.RT.BindDispatch(func(fn func()) { fn() })
-	h.app.Views["s-idle"] = &state.SessionView{Id: "s-idle"}
-	h.app.Views["s-run"] = &state.SessionView{Id: "s-run", Cancel: func() {}}
+	attachTestSessionView(&h.app.App, "s-idle", &state.SessionView{Id: "s-idle"})
+	attachTestSessionView(&h.app.App, "s-run", &state.SessionView{Id: "s-run", Cancel: func() {}})
 
 	if resp, err := deps.WorktreeOps.Status(context.Background(), pluginapi.WorktreeStatusRequest{SessionID: ""}); err != nil || resp.Running {
 		t.Fatalf("空 sessionID 应返回 Running=false：resp=%+v err=%v", resp, err)

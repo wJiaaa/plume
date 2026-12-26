@@ -134,6 +134,8 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 			Subject:   "bash:echo",
 		},
 	}}
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -168,6 +170,8 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 			AllowAlways: true,
 		},
 	}}
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	if err := h.tester.Click(moreOptsLabel); err != nil {
@@ -191,6 +195,7 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 		},
 		RespCh: respCh,
 	}}
+	h.app.BumpApprovals()
 	chattools.ResolveApproval(&h.app.App, "req-steward-backend", agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman})
 	if got := <-respCh; got.Verdict != agent.VerdictAllowOnce {
 		t.Fatalf("Steward 激活期审批单次放行应正常送达，got=%+v", got)
@@ -198,7 +203,7 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 
 	// 全局默认权限入口 SetDefaultPermission 在 Steward 激活期同样保持生效（Steward 不再降级或拦截 bypass，仅把 MaxGrant 钳制为 once）。
 	h.app.Prefs.SetPermissionMode(string(agent.PermissionAsk))
-	h.app.MainWindow().Confirms.Bypass = nil
+	h.app.MainWindow().Confirms.SetBypass(nil)
 	h.app.settings.dialog.SetDefaultPermission(agent.PermissionAuto)
 	if got := h.app.Prefs.ResolvedPermissionMode(); got != agent.PermissionAuto {
 		t.Fatalf("SetDefaultPermission(auto) 应更新全局默认档位，got=%v", got)
@@ -615,6 +620,7 @@ func TestStewardRespondApprovalBlocksEscalationAndDataDir(t *testing.T) {
 		},
 		RespCh: escCh,
 	}}
+	h.app.BumpApprovals()
 	assertPermissionDenied("IsEscalation", steward.RespondApproval(ctx, "com.plume.steward", "s1", "req-esc-1", "allow_once"))
 	if len(escCh) != 0 || len(h.app.AgentRuntime.Approvals) != 1 {
 		t.Fatalf("被拦截的提权审批绝不可被结算：respLen=%d pending=%d", len(escCh), len(h.app.AgentRuntime.Approvals))
@@ -632,6 +638,7 @@ func TestStewardRespondApprovalBlocksEscalationAndDataDir(t *testing.T) {
 		},
 		RespCh: dataCh,
 	}}
+	h.app.BumpApprovals()
 	assertPermissionDenied("DataDirWrite", steward.RespondApproval(ctx, "com.plume.steward", "s1", "req-datadir-1", "allow_once"))
 	if len(dataCh) != 0 || len(h.app.AgentRuntime.Approvals) != 1 {
 		t.Fatalf("被拦截的 DataDir 写审批绝不可被结算：respLen=%d pending=%d", len(dataCh), len(h.app.AgentRuntime.Approvals))
@@ -649,6 +656,7 @@ func TestStewardRespondApprovalBlocksEscalationAndDataDir(t *testing.T) {
 		},
 		RespCh: okCh,
 	}}
+	h.app.BumpApprovals()
 	if err := steward.RespondApproval(ctx, "com.plume.steward", "s1", "req-normal-1", "allow_once"); err != nil {
 		t.Fatalf("普通审批 allow_once 不应失败: %v", err)
 	}

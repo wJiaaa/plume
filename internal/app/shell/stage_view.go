@@ -113,7 +113,11 @@ func (a *app) topTitleKey() topTitleKey {
 	_, _ = ps.WatchCatalog(), ps.WatchLightSlots()
 	sb := a.SidebarSignals()
 	_, _ = sb.WatchSessions(), sb.WatchProjects()
-	_ = a.Signals.Watch(kit.DomainChat)
+	_ = a.Workspace.WatchWorkspaceRev()
+	_ = a.WatchViewsRev()
+	if sig := a.ViewSignal(a.CurrentID, a.CurrentView()); sig != nil {
+		_, _ = sig.WatchMessages(), sig.WatchMeta()
+	}
 	hasStage := a.IsSplitStageActive()
 	var plugs uint64
 	if a.extUI != nil {

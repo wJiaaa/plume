@@ -37,7 +37,7 @@ func TestNativeUIBusSaveSerialAndSendRejectToast(t *testing.T) {
 		t.Fatalf("经 SaveNativeUIState 串行写入最终值不符：got=%s", got)
 	}
 
-	h.app.Views[sum.ID] = &state.SessionView{Id: sum.ID, Loading: true}
+	attachTestSessionView(&h.app.App, sum.ID, &state.SessionView{Id: sum.ID, Loading: true})
 	h.app.PendingToasts = nil
 	if ok := h.app.chat.markdown.SendNativeUIMessage(sum.ID, "seq:2:idx:0", "提交", "提交", 0); ok {
 		t.Fatal("加载中发送原生界面消息应返回 false")
@@ -50,7 +50,7 @@ func TestNativeUIBusSaveSerialAndSendRejectToast(t *testing.T) {
 	if _, err := h.store.BumpContextEpoch(ctx, sum.ID, false); err != nil {
 		t.Fatalf("BumpContextEpoch: %v", err)
 	}
-	h.app.Views[sum.ID] = &state.SessionView{Id: sum.ID}
+	attachTestSessionView(&h.app.App, sum.ID, &state.SessionView{Id: sum.ID})
 	h.app.PendingToasts = nil
 	if ok := h.app.chat.markdown.SendNativeUIMessage(sum.ID, "seq:2:idx:0", "旧提案", "旧提案", 0); ok {
 		t.Fatal("过期的 proposalEpoch 必须被点击瞬间二次鉴权拦截")
@@ -137,7 +137,7 @@ func TestNativeUIBuiltinLifecycleDiagnosticsAndDeleteCleanup(t *testing.T) {
 			Loaded: true,
 		},
 	}
-	h.app.Views[topSum.ID] = sv
+	attachTestSessionView(&h.app.App, topSum.ID, sv)
 	if err := h.store.Delete(ctx, topSum.ID); err != nil {
 		t.Fatalf("store.Delete: %v", err)
 	}

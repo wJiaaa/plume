@@ -7,7 +7,6 @@ import (
 
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 )
 
@@ -106,7 +105,10 @@ func (t *Controller) deferRevealPumpIfNeeded(view *state.SessionView, reply *sta
 			timer.Stop()
 		}
 	}
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
+	bumpComposerDraftForSession(a, view.Id)
+	sig := a.ViewSignal(view.Id, view)
+	sig.BumpMessages()
+	sig.BumpRunning()
 	t.refreshPopoutAndTray()
 	return true
 }
@@ -120,7 +122,7 @@ func (t *Controller) completeRevealPump(view *state.SessionView, gen uint64) {
 	if view.Disposed || a.SessionList.PendingDeletes[view.Id] {
 		return
 	}
-	orphaned := (view.Id != "" && a.Views[view.Id] != view) || (view.Id == "" && a.Draft != view)
+	orphaned := (view.Id != "" && a.Views[view.Id] != view) || (view.Id == "" && a.DraftView() != view)
 	if orphaned || view.Cancel != nil || view.PendingResend != nil || view.PendingSendNow != nil {
 		return
 	}
@@ -137,7 +139,11 @@ func (t *Controller) completeRevealPump(view *state.SessionView, gen uint64) {
 		t.ScheduleIdleCompactionForView(view)
 	}
 	a.SidebarSignals().BumpSessions()
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
+	bumpComposerDraftForSession(a, view.Id)
+	sig := a.ViewSignal(view.Id, view)
+	sig.BumpMessages()
+	sig.BumpRunning()
+	a.SyncAnyRunning()
 	t.refreshPopoutAndTray()
 }
 

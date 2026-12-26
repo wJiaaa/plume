@@ -145,7 +145,6 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 	a.app.AgentRuntime.Workflow.EnsureInit()
 	plans := a.app.AgentRuntime.Workflow.Plans
 	panelRev := a.app.PanelSignals().PlanRev
-	chatRev := a.app.Signals.Signal(kit.DomainChat)
 	localRev := ui.NewSignal[uint64](0)
 	bump := func() {
 		localRev.Set(localRev.Peek() + 1)
@@ -161,8 +160,13 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 		return strings.TrimSpace(a.app.PanelActiveSessionID())
 	}
 	msgCountMemo := ui.NewMemo(func() [2]uint64 {
-		_ = chatRev.Get()
+		_ = a.app.WatchStageNav()
+		_ = a.app.WatchViewsRev()
+		_ = a.app.AgentRuntime.Workflow.WatchPlanModeRev()
 		sid := resolveTabSessionID()
+		if sig := a.app.SessionSignal(sid); sig != nil {
+			_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchTodo()
+		}
 		if v := a.app.Views[sid]; v != nil {
 			return [2]uint64{uint64(len(v.Messages)), v.EnvProj.PlansRev()}
 		}

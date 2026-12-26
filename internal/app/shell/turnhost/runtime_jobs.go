@@ -14,7 +14,6 @@ import (
 	panelterminal "plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/runtime/wakeups"
@@ -45,7 +44,9 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 				s.BumpBgJobsAndWakeupsRev()
 				s.PanelSignals().BumpFrame()
 				s.SidebarSignals().BumpSessions()
-				notifyDomains(s, kit.DomainChat)
+				if sid := strings.TrimSpace(sessionID); sid != "" {
+					s.ViewSignal(sid, s.Views[sid]).BumpRunning()
+				}
 			})
 		}
 	}
@@ -344,7 +345,7 @@ func clearRunningScriptForTab(s *state.App, sessionID, tabID string) {
 		s.SyncKeepAwake()
 		s.PanelSignals().BumpFrame()
 		s.PanelSignals().BumpTerminal()
-		notifyDomains(s, kit.DomainComposer, kit.DomainOverlays)
+		s.Workspace.BumpWorkspace()
 	}
 }
 
@@ -418,7 +419,7 @@ func RunProjectScript(s *state.App, h *Host, sessionID, projectID, cwd, scriptID
 	s.SyncKeepAwake()
 	s.PanelSignals().BumpFrame()
 	s.PanelSignals().BumpTerminal()
-	notifyDomains(s, kit.DomainComposer, kit.DomainOverlays)
+	s.Workspace.BumpWorkspace()
 	if target.AutoOpenPreview && strings.TrimSpace(target.PreviewURL) != "" {
 		var openErr error
 		if h != nil && h.OpenURL != nil {
@@ -456,7 +457,7 @@ func StopProjectScript(s *state.App, sessionID, jobID string) {
 	clearRunningScriptForTab(s, sessionID, jobID)
 	s.PanelSignals().BumpFrame()
 	s.PanelSignals().BumpTerminal()
-	notifyDomains(s, kit.DomainComposer, kit.DomainOverlays)
+	s.Workspace.BumpWorkspace()
 }
 
 // RevealProjectScript 在 UI 主线程无死锁切换至指定会话项目脚本所在的托管终端标签。
@@ -484,7 +485,6 @@ func RunWorktreeInitForSession(s *state.App, ctx context.Context, req corescript
 	out, err := s.RT.Ext.WorktreeInit.RunWorktreeInit(ctx, req, func(st corescripts.SetupBarState) {
 		postUI(s, func() {
 			s.AgentRuntime.SetupBar.ApplyFromCore(st, time.Now())
-			notifyDomains(s, kit.DomainChat, kit.DomainComposer)
 		})
 	})
 	if out.NoticeMsg != "" {

@@ -289,7 +289,8 @@ func TestPreviewSafePathDocumentMarkdownAudioAndPersistence(t *testing.T) {
 		t.Fatalf("预览持久化应保存 showSource/wrap/scrollY，saved=%+v blob=%+v", saved.Tabs, savedBlob)
 	}
 	h.app.Prefs.SetPanelSession("s-restore", saved)
-	h.app.CurrentID = "s-restore"
+	h.app.CommitActiveSession("s-restore")
+	h.app.SyncStageNav()
 	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-restore"})
 	h.applyUntil("恢复预览加载完成", func() bool {
 		tab, ok := h.activePanelTab()

@@ -44,7 +44,7 @@ func TestSendMessageScrollsToLatestBottomFromTopAndHistoryWindow(t *testing.T) {
 	// 场景 1：把视口滚到顶部并切入历史窗（远离底部）
 	vp.Window.End = 10
 	vp.Window.Size = 8
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	vp.ListEl.HoldPlace()
 	vp.ListEl.Element.ScrollTo(0, 0)
@@ -63,7 +63,8 @@ func TestSendMessageScrollsToLatestBottomFromTopAndHistoryWindow(t *testing.T) {
 	sv.Messages = append(sv.Messages, newUser)
 	a.ResetTranscriptToLatestForSession(sv)
 	sv.Messages = append(sv.Messages, newReply)
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
+	cp.EnsureComposer().ComposerSignals().BumpDraft()
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 
 	tt.Frame()
 	tt.Frame()
@@ -99,7 +100,8 @@ func TestSendMessageScrollsToLatestBottomFromTopAndHistoryWindow(t *testing.T) {
 	sv.Messages = append(sv.Messages, user2)
 	a.ResetTranscriptToLatestForSession(sv)
 	sv.Messages = append(sv.Messages, reply2)
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
+	cp.EnsureComposer().ComposerSignals().BumpDraft()
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	tt.Frame()
 	tt.Frame()

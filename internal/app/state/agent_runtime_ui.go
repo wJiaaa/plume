@@ -70,6 +70,12 @@ type AgentRuntimeState struct {
 	SettingsPluginsActive bool
 	PluginsReactive       *statewf.PluginsReactiveSignals
 	PanelReactive         *statewf.PanelReactiveSignals
+	sessionSignals        map[string]*statewf.SessionReactiveSignals
+	approvalsRev          *ui.Signal[uint64]
+	errorTextSig          *ui.Signal[string]
+	anyRunningSig         *ui.Signal[bool]
+	chatBannerRev         *ui.Signal[uint64]
+	viewsRev              *ui.Signal[uint64]
 	envPrefs              envview.EnvPrefsSig
 	bgJobsAndWakeupsRev   *ui.Signal[uint64]
 	scriptsRev            *ui.Signal[uint64]

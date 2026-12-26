@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
 )
@@ -67,7 +66,7 @@ func TestTranscriptLiveStreamAppliesAllFiveEffectsAndWaitIndicators(t *testing.T
 			for _, ch := range chunks {
 				reply.Text += ch
 				reply.SyncStream(true)
-				a.Signals.Notify(kit.DomainChat)
+				a.ViewSignal(sv.Id, sv).BumpMessages()
 				for range 6 {
 					tt.Advance(32 * time.Millisecond)
 					tt.Frame()
@@ -76,8 +75,9 @@ func TestTranscriptLiveStreamAppliesAllFiveEffectsAndWaitIndicators(t *testing.T
 			reply.Done = true
 			reply.FinishedAt = now.Add(2 * time.Second)
 			sv.Cancel = nil
+			a.ViewSignal(sv.Id, sv).BumpRunning()
 			reply.SyncStream(false)
-			a.Signals.Notify(kit.DomainChat)
+			a.ViewSignal(sv.Id, sv).BumpMessages()
 			for range 25 {
 				tt.Advance(32 * time.Millisecond)
 				tt.Frame()
@@ -136,14 +136,14 @@ func TestTranscriptNarrationSettlesCleanlyWhenToolStartsWhileMessageNotDone(t *t
 			// 1. 旁白分片流入（此时工具尚未开始）。
 			reply.Text = narration[:len("行，换一篇。这次不写司机了，")]
 			reply.SyncStream(true)
-			a.Signals.Notify(kit.DomainChat)
+			a.ViewSignal(sv.Id, sv).BumpMessages()
 			for range 4 {
 				tt.Advance(32 * time.Millisecond)
 				tt.Frame()
 			}
 			reply.Text = narration
 			reply.SyncStream(true)
-			a.Signals.Notify(kit.DomainChat)
+			a.ViewSignal(sv.Id, sv).BumpMessages()
 			tt.Advance(32 * time.Millisecond)
 			tt.Frame()
 
@@ -157,7 +157,7 @@ func TestTranscriptNarrationSettlesCleanlyWhenToolStartsWhileMessageNotDone(t *t
 				StartedAt: now.Add(300 * time.Millisecond),
 			}}
 			reply.SyncStream(true)
-			a.Signals.Notify(kit.DomainChat)
+			a.ViewSignal(sv.Id, sv).BumpMessages()
 
 			// 推进 600ms，旁白必须已完全清尾落定为高对比纯黑实字。
 			for range 20 {
@@ -263,7 +263,7 @@ func TestTranscriptHighSpeedStreamFollowsBottomAndPreservesVisualEffect(t *testi
 		}
 		reply.Text += string(chunk)
 		reply.SyncStream(true)
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 
@@ -300,8 +300,9 @@ func TestTranscriptHighSpeedStreamFollowsBottomAndPreservesVisualEffect(t *testi
 	reply.Done = true
 	reply.FinishedAt = now.Add(2 * time.Second)
 	sv.Cancel = nil
+	a.ViewSignal(sv.Id, sv).BumpRunning()
 	reply.SyncStream(false)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	dumpedIn100ms := false
 	for step := 1; step <= 180; step++ {
 		tt.Advance(25 * time.Millisecond)

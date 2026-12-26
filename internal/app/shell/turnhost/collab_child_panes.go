@@ -14,7 +14,6 @@ import (
 	viewssidechat "plume/internal/app/pluginviews/collab/sidechat"
 	viewssubagents "plume/internal/app/pluginviews/collab/subagents"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	"plume/internal/ui/engines/pluginsurface"
@@ -186,7 +185,7 @@ func CollabSideChatChildPair(
 			p.Composer.InputHandle.Focus()
 		}
 		a.PanelSignals().BumpFrame()
-		a.Signals.Notify(kit.DomainComposer)
+		p.EnsureComposer().ComposerSignals().BumpDraft()
 		return true
 	}
 	return buildChild, addQuote

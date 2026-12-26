@@ -41,23 +41,21 @@ func TestSplitPanesIndependentModelMenuAndAutocompleteIsolation(t *testing.T) {
 		t.Fatal("EnsurePane 必须复用持久 PaneScope 实例")
 	}
 
-	rightSig := rightScope.PaneSignals()
-
 	// 左屏打开模型菜单并输入过滤词，右屏打开自动补全与模型/权限弹层。
 	leftScope.ModelMenu.SetOpen(true)
 	leftScope.ModelMenu.SetQuery("opus")
 
 	rightPane.EnsureComposer().Ac.Open = true
-	rightScope.PermOpen = true
+	rightScope.SetPermOpen(true)
 	rightScope.ModelMenu.SetOpen(true)
 	rightScope.ModelMenu.SetQuery("gpt")
-	rightScope.SyncSignals()
+	rightScope.SyncTransientComposerPopovers()
 
 	if !leftScope.ModelMenu.IsOpen() || leftScope.ModelMenu.Query() != "opus" {
 		t.Fatalf("左屏模型菜单信号异常: open=%v query=%q", leftScope.ModelMenu.IsOpen(), leftScope.ModelMenu.Query())
 	}
-	if !rightScope.ModelMenu.IsOpen() || rightScope.ModelMenu.Query() != "gpt" || !rightSig.PermOpen.Peek() {
-		t.Fatalf("右屏弹层信号异常: modelOpen=%v query=%q perm=%v", rightScope.ModelMenu.IsOpen(), rightScope.ModelMenu.Query(), rightSig.PermOpen.Peek())
+	if !rightScope.ModelMenu.IsOpen() || rightScope.ModelMenu.Query() != "gpt" || !ui.Untrack(rightScope.WatchPermOpen) {
+		t.Fatalf("右屏弹层信号异常: modelOpen=%v query=%q perm=%v", rightScope.ModelMenu.IsOpen(), rightScope.ModelMenu.Query(), ui.Untrack(rightScope.WatchPermOpen))
 	}
 	if leftPane.EnsureComposer().Ac.Open || !rightPane.EnsureComposer().Ac.Open {
 		t.Fatalf("左右屏自动补全应互不串扰: left=%v right=%v", leftPane.EnsureComposer().Ac.Open, rightPane.EnsureComposer().Ac.Open)
@@ -240,24 +238,29 @@ func TestSharedConfirmWindowOwnershipAndMainWindowRecovery(t *testing.T) {
 	mainWin := a.MainWindow()
 	popID := SessionWindowID("s-pop")
 	popWin := a.EnsureWindow(popID, true)
-	mainSig := mainWin.OverlaySignals()
-	popSig := popWin.OverlaySignals()
+	ownsRevert := func(w *WindowScope) bool {
+		rm := a.AgentRuntime.Workflow.RevertModal
+		return rm != nil && w.OwnsSharedConfirm(rm.WindowID)
+	}
+	ownsUndo := func(w *WindowScope) bool {
+		uc := a.AgentRuntime.Workflow.UndoConfirm
+		return uc != nil && w.OwnsSharedConfirm(uc.WindowID)
+	}
 
 	// 副窗打开 Rename 与 RevertModal：主窗不得认领，且主窗自身 Bypass 确认仍独立可用。
 	popWin.SetConfirmTarget(popID, "s-pop")
 	a.SessionList.Rename = &SessionRenameState{SessionID: "s-pop", WindowID: popID, Draft: "x"}
 	a.AgentRuntime.Workflow.RevertModal = &statewf.RevertWithFilesState{SessionID: "s-pop", WindowID: popID}
+	a.AgentRuntime.Workflow.BumpRevertModal()
 	gotConfirm := mainWin.OpenSessionBypassConfirm("primary", "s-main")
-	mainWin.SyncConfirmDialogSignals()
-	popWin.SyncConfirmDialogSignals()
 
 	if mainWin.HasSessionDialog() || !popWin.HasSessionDialog() {
 		t.Fatalf("Rename 应仅归属副窗：main=%v pop=%v", mainWin.HasSessionDialog(), popWin.HasSessionDialog())
 	}
-	if mainSig.WorkflowRevertOpen.Peek() || !popSig.WorkflowRevertOpen.Peek() {
-		t.Fatalf("RevertModal 信号应仅在副窗为 true：main=%v pop=%v", mainSig.WorkflowRevertOpen.Peek(), popSig.WorkflowRevertOpen.Peek())
+	if ownsRevert(mainWin) || !ownsRevert(popWin) {
+		t.Fatalf("RevertModal 归属应仅在副窗为 true：main=%v pop=%v", ownsRevert(mainWin), ownsRevert(popWin))
 	}
-	if got := mainSig.BypassConfirm.Peek(); got == nil || got != gotConfirm || got.IsGlobal || got.TargetSessionID != "s-main" || got.PaneID != "primary" || got.Generation == 0 {
+	if got := ui.Untrack(mainWin.Confirms.WatchBypass); got == nil || got != gotConfirm || got.IsGlobal || got.TargetSessionID != "s-main" || got.PaneID != "primary" || got.Generation == 0 {
 		t.Fatalf("副窗打开共享确认弹窗时不得压制主窗自身 Bypass 确认，got=%+v", got)
 	}
 	// 验证单调代际与一次性认领（过期代际拒绝、匹配代际一次性消费、全局默认确认区分 IsGlobal）。
@@ -265,7 +268,7 @@ func TestSharedConfirmWindowOwnershipAndMainWindowRecovery(t *testing.T) {
 		t.Fatal("不匹配的代际不得认领 Bypass 确认框")
 	}
 	claimed, ok := mainWin.TakeBypassConfirm(gotConfirm.Generation)
-	if !ok || claimed != gotConfirm || mainWin.Confirms.Bypass != nil || mainSig.BypassConfirm.Peek() != nil {
+	if !ok || claimed != gotConfirm || mainWin.Confirms.Bypass != nil || ui.Untrack(mainWin.Confirms.WatchBypass) != nil {
 		t.Fatalf("匹配代际应一次性消费并清空 Bypass 确认框：ok=%v claimed=%+v cur=%+v", ok, claimed, mainWin.Confirms.Bypass)
 	}
 	if _, ok := mainWin.TakeBypassConfirm(gotConfirm.Generation); ok {
@@ -276,23 +279,25 @@ func TestSharedConfirmWindowOwnershipAndMainWindowRecovery(t *testing.T) {
 		t.Fatalf("全局 Bypass 确认框应标记 IsGlobal=true 且代际单调递增：%+v", globalConfirm)
 	}
 	mainWin.CloseBypassConfirm()
-	if mainWin.Confirms.Bypass != nil || mainSig.BypassConfirm.Peek() != nil {
+	if mainWin.Confirms.Bypass != nil || ui.Untrack(mainWin.Confirms.WatchBypass) != nil {
 		t.Fatal("CloseBypassConfirm 应清空确认状态与信号")
 	}
 
 	// 副窗直接关闭并销毁后，主窗 TargetPaneID 未受污染，后续打开主窗 Rename/RevertModal 一切正常。
 	a.SessionList.Rename = nil
 	a.AgentRuntime.Workflow.RevertModal = nil
+	a.AgentRuntime.Workflow.BumpRevertModal()
 	a.DisposeWindow(popID)
 	if mainWin.Confirms.TargetPaneID != "" {
 		t.Fatalf("副窗打开/关闭确认弹窗不应污染主窗 TargetPaneID，got=%q", mainWin.Confirms.TargetPaneID)
 	}
 	a.SessionList.Rename = &SessionRenameState{SessionID: "s-main", WindowID: MainWindowID, Draft: "ok"}
 	a.AgentRuntime.Workflow.RevertModal = &statewf.RevertWithFilesState{SessionID: "s-main", WindowID: MainWindowID}
-	mainWin.SyncConfirmDialogSignals()
-	if !mainWin.HasSessionDialog() || !mainSig.WorkflowRevertOpen.Peek() {
-		t.Fatalf("副窗关闭后主窗共享确认弹窗必须正常可用：sessDlg=%v revert=%v", mainWin.HasSessionDialog(), mainSig.WorkflowRevertOpen.Peek())
+	a.AgentRuntime.Workflow.BumpRevertModal()
+	if !mainWin.HasSessionDialog() || !ownsRevert(mainWin) {
+		t.Fatalf("副窗关闭后主窗共享确认弹窗必须正常可用：sessDlg=%v revert=%v", mainWin.HasSessionDialog(), ownsRevert(mainWin))
 	}
+	_ = ownsUndo
 }
 
 func TestOverlaySignalsLazyInitAndResolveConfirmWindowIDIsolation(t *testing.T) {
@@ -307,13 +312,16 @@ func TestOverlaySignalsLazyInitAndResolveConfirmWindowIDIsolation(t *testing.T) 
 	pop1.SetConfirmTarget(pop1ID, "s-1")
 	a.AgentRuntime.Workflow.RevertModal = &statewf.RevertWithFilesState{SessionID: "s-1", WindowID: pop1ID}
 	a.AgentRuntime.Workflow.UndoConfirm = &statewf.DeliveryUndoConfirm{SessionID: "s-1", WindowID: pop1ID}
+	a.AgentRuntime.Workflow.BumpRevertModal()
+	a.AgentRuntime.Workflow.BumpUndoConfirm()
 
-	// 在 pop1 打开撤回/撤销弹窗期间新建 pop2，首次惰性调用 pop2.OverlaySignals() 必须初始化为 false/0，绝不误弹 pop1 弹窗。
+	// 在 pop1 打开撤回/撤销弹窗期间新建 pop2，pop2 不得认领 pop1 的共享确认弹窗，且窗口原生确认信号均为 nil。
 	pop2 := a.EnsureWindow(pop2ID, true)
-	pop2Sig := pop2.OverlaySignals()
-	if pop2Sig.WorkflowRevertOpen.Peek() || pop2Sig.WorkflowUndoOpen.Peek() || pop2Sig.WorkflowRevertKey.Peek() != 0 {
-		t.Fatalf("新建副窗惰性初始化 OverlaySignals 不得继承他窗确认弹窗：revert=%v undo=%v key=%d",
-			pop2Sig.WorkflowRevertOpen.Peek(), pop2Sig.WorkflowUndoOpen.Peek(), pop2Sig.WorkflowRevertKey.Peek())
+	if pop2.OwnsSharedConfirm(a.AgentRuntime.Workflow.RevertModal.WindowID) || pop2.OwnsSharedConfirm(a.AgentRuntime.Workflow.UndoConfirm.WindowID) || ui.Untrack(pop2.Confirms.WatchBypass) != nil {
+		t.Fatalf("新建副窗不得继承他窗确认弹窗：revert=%v undo=%v bypass=%v",
+			pop2.OwnsSharedConfirm(a.AgentRuntime.Workflow.RevertModal.WindowID),
+			pop2.OwnsSharedConfirm(a.AgentRuntime.Workflow.UndoConfirm.WindowID),
+			ui.Untrack(pop2.Confirms.WatchBypass))
 	}
 
 	// 有活跃主窗 UI 上下文时，即便同会话副窗残留 TargetPaneID，主窗触发的确认弹窗也必须归属 MainWindowID。

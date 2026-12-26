@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
@@ -297,17 +296,21 @@ func TestClearSessionWindowInputNotifiesComposerAndClearsStalePendingDraft(t *te
 		},
 	}
 
-	// 1. 主窗未打开同会话（main == nil）时，异步发送成功后清空输入必须立即通知 DomainComposer/DomainOverlays，
+	// 1. 主窗未打开同会话（main == nil）时，异步发送成功后清空输入必须立即递增窗格细粒度输入/同步指令信号，
 	// 防止 PendingDraftSet=true 悬空残留并在下次展开刷新时冲掉新输入。
-	beforeComposer := a.Signals.Signal(kit.DomainComposer).Peek()
-	beforeOverlays := a.Signals.Signal(kit.DomainOverlays).Peek()
+	compSig := cp.EnsureComposer().ComposerSignals()
+	beforeDraft := compSig.PeekDraftRev()
+	beforeSyncSeq := compSig.DraftSyncSeq()
 	SubmitSessionWindowComposer(a, h, sw, "/review main.go", false, nil)
 	pendingDone("expanded", "", "")
-	if got := a.Signals.Signal(kit.DomainComposer).Peek(); got <= beforeComposer {
-		t.Fatalf("主窗未打开同会话时，独立窗清空输入必须递增 DomainComposer 信号：before=%d after=%d", beforeComposer, got)
+	if got := compSig.PeekDraftRev(); got <= beforeDraft {
+		t.Fatalf("主窗未打开同会话时，独立窗清空输入必须递增 DraftRev 信号：before=%d after=%d", beforeDraft, got)
 	}
-	if got := a.Signals.Signal(kit.DomainOverlays).Peek(); got <= beforeOverlays {
-		t.Fatalf("独立窗清空输入必须递增 DomainOverlays 信号：before=%d after=%d", beforeOverlays, got)
+	if got := compSig.DraftSyncSeq(); got <= beforeSyncSeq {
+		t.Fatalf("独立窗异步清空输入必须递增 DraftSyncSeq：before=%d after=%d", beforeSyncSeq, got)
+	}
+	if cmd := compSig.PeekDraftSyncCmd(); cmd.Seq != compSig.DraftSyncSeq() || cmd.Text != "" {
+		t.Fatalf("独立窗异步清空应推送空文本同步指令：cmd=%+v seq=%d", cmd, compSig.DraftSyncSeq())
 	}
 
 	// 2. 同步清空传入 setText 时须同时清除遗留的 PendingDraft 标记，避免信号回流把旧文本重新写回。

@@ -154,13 +154,13 @@ func TestWorkspaceBarPreservesAnchorOnComposerNotify(t *testing.T) {
 		t.Fatalf("工作区条应挂载有效项目/分支锚点：proj=%v branch=%v", beforeProj.Valid(), beforeBranch.Valid())
 	}
 
-	// 模拟输入框频繁打字触发 DomainComposer：快照未变时工作区条零重建，锚点句柄保持同一实例。
+	// 模拟输入框频繁打字触发草稿修订号：快照未变时工作区条零重建，锚点句柄保持同一实例。
 	for range 5 {
-		a.Signals.Notify(kit.DomainComposer)
+		a.PrimaryPane().EnsureComposer().ComposerSignals().BumpDraft()
 		tester.Frame()
 	}
 	if a.Workspace.ProjectPickerHandle != beforeProj || a.Workspace.BranchChipHandle != beforeBranch {
-		t.Fatal("无关 DomainComposer 刷新不得重建工作区条或替换锚点句柄")
+		t.Fatal("无关输入框草稿刷新不得重建工作区条或替换锚点句柄")
 	}
 	assertCleanProjectSignals(t, tester)
 }

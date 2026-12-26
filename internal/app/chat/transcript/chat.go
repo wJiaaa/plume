@@ -111,19 +111,21 @@ func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 			if a.host.FocusPane != nil {
 				a.host.FocusPane(cp)
 			}
-			a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+			cp.EnsureComposer().ComposerSignals().BumpDraft()
 		}
 		if a.host.AttachFilePaths != nil {
 			a.host.AttachFilePaths(cp, files)
 		}
 	})
 	stageMemo := ui.NewMemo(func() chatPaneStageKey {
-		_ = a.app.WatchStageNav()
-		a.watchDomains(kit.DomainChat)
+		_, _ = a.app.WatchStageNav(), a.app.WatchViewsRev()
 		if cp.IsPrimary() && !a.app.Composer.Panes.IsSplit() {
 			a.app.EnsurePanes()
 		}
 		sv, key := a.app.ViewForPane(cp), ""
+		if sig := a.app.ViewSignal(paneSessionID(cp, sv), sv); sig != nil {
+			_, _ = sig.WatchMessages(), sig.WatchRunning()
+		}
 		if sv != nil {
 			key = sv.UiKey()
 		}
@@ -222,14 +224,17 @@ func (a *view) buildChatStageWithDock(cp *pane.ChatPane, opts stageBuildOpts, pa
 	stageWSig := cp.EnsureStageW()
 	epochSig := cp.EnsureSessionEpoch()
 	sessionMemo := ui.NewMemo(func() stageSessionKey {
-		_ = a.app.WatchStageNav()
-		a.watchDomains(kit.DomainChat)
+		_, _ = a.app.WatchStageNav(), a.app.WatchViewsRev()
 		sv := a.app.ViewForPane(cp)
+		sid := paneSessionID(cp, sv)
+		if sig := a.app.ViewSignal(sid, sv); sig != nil {
+			_, _ = sig.WatchMessages(), sig.WatchRunning()
+		}
 		sk := ""
 		if sv != nil {
 			sk = sv.UiKey()
 		}
-		return stageSessionKey{sv: sv, sid: paneSessionID(cp, sv), sessionKey: sk}
+		return stageSessionKey{sv: sv, sid: sid, sessionKey: sk}
 	})
 	initSess := ui.Untrack(sessionMemo.Get)
 	lastStageSID := initSess.sid
@@ -300,14 +305,22 @@ func (a *view) buildChatStageWithDock(cp *pane.ChatPane, opts stageBuildOpts, pa
 	a.app.AgentRuntime.Workflow.EnsureInit()
 	envOpenMemo := ui.NewMemo(func() bool {
 		_ = a.app.WatchStageNav()
-		a.watchDomains(kit.DomainOverlays)
 		return canDockMemo.Get() && a.app.Prefs.EnvironmentCardPrefs().Open
 	})
 	planDockWantMemo := ui.NewMemo(func() bool {
-		_ = a.app.WatchStageNav()
-		a.watchDomains(kit.DomainChat, kit.DomainOverlays)
+		_, _, _ = a.app.WatchStageNav(), a.app.WatchApprovalsRev(), a.app.AgentRuntime.Workflow.WatchPlanModeRev()
+		if envState != nil {
+			_ = envState.Version()
+		}
 		sk := sessionMemo.Get()
-		_ = a.app.AgentRuntime.Workflow.Plans.SessionSignal(sk.sid).Get()
+		if sig := a.app.ViewSignal(sk.sid, sk.sv); sig != nil {
+			_, _ = sig.WatchMessages(), sig.WatchTodo()
+		}
+		planKey := sk.sid
+		if planKey == "" {
+			planKey = sk.sessionKey
+		}
+		_ = a.app.AgentRuntime.Workflow.Plans.SessionSignal(planKey).Get()
 		return canDockMemo.Get() && sk.sv != nil && cards.HasRightDockedPlan(a.app, sk.sv, "")
 	})
 	dockWantMemo := ui.NewMemo(func() bool {

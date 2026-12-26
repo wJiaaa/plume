@@ -66,7 +66,17 @@ func (a *view) buildTranscriptTailLiveWithHandoffFor(
 	c, pal, sid := ui.Current(), theme.Reader(), paneSessionID(cp, view)
 	readMsgs := localeMsgsReader(c)
 	modeMemo := ui.NewMemo(func() tailRenderKey {
-		a.watchDomains(kit.DomainChat, kit.DomainOverlays)
+		if sig := a.app.ViewSignal(sid, view); sig != nil {
+			_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchTodo()
+		}
+		_, _ = a.app.AgentRuntime.Workflow.WatchPlanModeRev(), a.app.BgJobsAndWakeupsRev()
+		if pk := sid; pk != "" || view != nil {
+			if pk == "" {
+				pk = view.UiKey()
+			}
+			a.app.AgentRuntime.Workflow.EnsureInit()
+			_ = a.app.AgentRuntime.Workflow.Plans.SessionSignal(pk).Get()
+		}
 		m := readMsgs()
 		last, running, revealed := readLast(), readRunning != nil && readRunning(), readRevealed == nil || readRevealed()
 		hideTodoNote := (cp == nil || !cp.IsChild()) && cards.HasVisiblePlanCard(a.app, view, sid)
@@ -462,7 +472,7 @@ func (a *view) buildUserMessageActionsFor(
 			a.copyMiniButtonFor(view, cp, m, copiedSig)
 			// 新发乐观消息落盘前 Seq 为 -1，回填 UserSeq 后仅响应式挂载操作钮，不重建整颗用户气泡。
 			ui.Show(func() bool {
-				a.watchDomains(kit.DomainChat)
+				_ = a.app.ViewSignal(sid, view).WatchMessages()
 				return m.Seq >= 0
 			}, func() {
 				ui.DynamicOn(func() [2]bool {
@@ -513,7 +523,7 @@ func (a *view) buildUserMessageActionsFor(
 							if a.host.BeginInlineEdit != nil {
 								a.host.BeginInlineEdit(cp, m)
 							}
-							a.app.Signals.Notify(kit.DomainChat)
+							a.app.ViewSignal(sid, view).BumpMeta()
 						},
 					})
 				})

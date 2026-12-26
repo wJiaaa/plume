@@ -493,9 +493,9 @@ func (c *ConfirmDialogsUIState) Reset() {
 	if c == nil {
 		return
 	}
-	c.Revert = nil
-	c.Retry = nil
-	c.Bypass = nil
+	c.SetRevert(nil)
+	c.SetRetry(nil)
+	c.SetBypass(nil)
 	c.bypassConfirmGen = 0
 	c.SetTerminalClose(nil)
 	c.SetTerminalRename(nil)
@@ -503,7 +503,7 @@ func (c *ConfirmDialogsUIState) Reset() {
 	c.SetArchivedBatchDeleteIDs(nil)
 	c.SetFileDelete(nil)
 	c.SetFileConflict(nil)
-	c.ModelSwitch = nil
+	c.SetModelSwitch(nil)
 	c.TargetPaneID = ""
 	c.TargetSessionID = ""
 	c.ForkingSession = false
@@ -527,20 +527,21 @@ func (a *App) WatchModalOverlayVersion() uint64 {
 	h = kit.FnvMixBool(h, mainWin.Confirms.WatchTerminalClose() != nil)
 	h = kit.FnvMixBool(h, mainWin.Confirms.WatchTerminalRename() != nil)
 	h = kit.FnvMixBool(h, mainWin.Confirms.WatchFilesConfirmOpen())
+	h = kit.FnvMixBool(h, mainWin.Confirms.WatchModelSwitch() != nil)
+	h = kit.FnvMixBool(h, mainWin.Confirms.WatchBypass() != nil)
+	h = kit.FnvMixBool(h, mainWin.Confirms.WatchRevert() != nil)
+	h = kit.FnvMixBool(h, mainWin.Confirms.WatchRetry() != nil)
+	h = kit.FnvMixUint64(h, a.AgentRuntime.Workflow.WatchRevertModalRev())
+	h = kit.FnvMixUint64(h, a.AgentRuntime.Workflow.WatchUndoConfirmRev())
 	h = kit.FnvMixUint64(h, a.PanelSignals().WatchPanelModal())
 	h = kit.FnvMixUint64(h, a.AgentRuntime.JobsPanel.WatchModalRev())
 	h = kit.FnvMixBool(h, a.Settings.WatchArchivedClearConfirm())
 	h = kit.FnvMixBool(h, a.Settings.WatchStorageDatePickerOpen())
 	h = kit.FnvMixUint64(h, a.Settings.SettingsModels.WatchOverlayRev())
+	h = kit.FnvMixBool(h, mainWin.WatchFileCandidates() != nil)
 	h = kit.FnvMixUint64(h, a.UpdRev())
 	if s := mainWin.OverlaySignals(); s != nil {
 		h = kit.FnvMixBool(h, s.CmdKOpen.Get())
-		h = kit.FnvMixBool(h, s.BypassConfirm.Get() != nil)
-		h = kit.FnvMixBool(h, s.RevertConfirm.Get() != nil)
-		h = kit.FnvMixBool(h, s.RetryConfirm.Get() != nil)
-		h = kit.FnvMixBool(h, s.ModelSwitchConfirm.Get() != nil)
-		h = kit.FnvMixBool(h, s.WorkflowRevertOpen.Get())
-		h = kit.FnvMixBool(h, s.WorkflowUndoOpen.Get())
 	}
 	h = kit.FnvMixUint64(h, mainWin.EnvCard.Version())
 	h = kit.FnvMixUint64(h, a.Signals.Watch(kit.DomainOverlays))
@@ -550,7 +551,10 @@ func (a *App) WatchModalOverlayVersion() uint64 {
 	h = kit.FnvMixUint64(h, sb.WatchMenus())
 	h = kit.FnvMixUint64(h, sb.WatchProjects())
 	h = kit.FnvMixUint64(h, sb.WatchGroups())
-	h = kit.FnvMixUint64(h, a.PluginsSignals().WatchUIMount())
+	ps := a.PluginsSignals()
+	h = kit.FnvMixUint64(h, ps.WatchUIMount())
+	h = kit.FnvMixUint64(h, ps.WatchExtHub())
+	h = kit.FnvMixUint64(h, ps.WatchMemoryHint())
 	return h
 }
 
@@ -573,8 +577,10 @@ func (a *App) WatchOverlayVersion() uint64 {
 	h = kit.FnvMixUint64(h, sb.WatchShortcuts())
 	h = kit.FnvMixUint64(h, sb.WatchRailMeter())
 	h = kit.FnvMixUint64(h, sb.WatchDrag())
-	h = kit.FnvMixUint64(h, a.Signals.Watch(kit.DomainComposer))
-	h = kit.FnvMixUint64(h, a.Signals.Watch(kit.DomainChat))
+	h = kit.FnvMixUint64(h, a.Workspace.WatchProjectPickerRev())
+	h = kit.FnvMixUint64(h, a.Workspace.WatchBranchMenuRev())
+	h = kit.FnvMixUint64(h, a.AgentRuntime.Workflow.WatchPlanModeRev())
+	h = kit.FnvMixUint64(h, a.WatchApprovalsRev())
 	return h
 }
 
@@ -588,9 +594,16 @@ func (a *App) WatchPopoutModalOpen(paneID string) bool {
 		return false
 	}
 	_ = win.Lightbox.WatchOpen()
+	_ = win.WatchFileCandidates()
 	_ = win.Confirms.WatchTerminalClose()
 	_ = win.Confirms.WatchTerminalRename()
 	_ = win.Confirms.WatchFilesConfirmOpen()
+	_ = win.Confirms.WatchModelSwitch()
+	_ = win.Confirms.WatchBypass()
+	_ = win.Confirms.WatchRevert()
+	_ = win.Confirms.WatchRetry()
+	_ = a.AgentRuntime.Workflow.WatchRevertModalRev()
+	_ = a.AgentRuntime.Workflow.WatchUndoConfirmRev()
 	_ = a.PanelSignals().WatchPanelModal()
 	win.OverlaySignals().WatchModalSignals()
 	_ = a.Signals.Watch(kit.DomainOverlays)

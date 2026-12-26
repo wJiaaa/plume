@@ -330,8 +330,11 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
 					if a.host.BuildBackdropLayer != nil {
 						hasMsgs := ui.NewMemo(func() bool {
-							a.app.Signals.Watch(kit.DomainChat)
+							_ = a.app.WatchViewsRev()
 							sv := a.app.ViewForPane(cp)
+							if sig := a.app.ViewSignal(sw.SessionID, sv); sig != nil {
+								_ = sig.WatchMessages()
+							}
 							return sv != nil && len(sv.Messages) > 0
 						})
 						mountBackdrop := func(scope string) {

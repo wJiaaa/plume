@@ -6,7 +6,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
@@ -180,5 +179,9 @@ func (s *Controller) finishSelection(key selectionKey, writes *selectionWrites, 
 		}
 	}
 	a.SidebarSignals().BumpSessions()
-	a.Signals.Notify(kit.DomainComposer)
+	for _, cp := range a.DraftPanes() {
+		if cp != nil && (key.id == "" || cp.SessionID == key.id) {
+			cp.EnsureComposer().ComposerSignals().BumpDraft()
+		}
+	}
 }

@@ -170,11 +170,13 @@ func TestComposerToolbarMinThreeColumn760pxNoOverflow(t *testing.T) {
 	h.setPanelOpen(true)
 	h.app.Prefs.SetPanelWidth(260)
 	// 使用已建会话并设为 760×450（工作区净高 < 单屏上下排 414px 门限），验证 760px 最小三栏横排下推理强度钮退让为 28×28 纯图标且发送不溢出。
-	h.app.Views["s-narrow-3col"] = &state.SessionView{
+	attachTestSessionView(&h.app.App, "s-narrow-3col", &state.SessionView{
 		Id:       "s-narrow-3col",
 		Messages: []*state.ChatMessage{{Id: 1, Seq: 0, Mine: true, Text: "hi", Done: true}},
-	}
-	h.app.CurrentID = "s-narrow-3col"
+	})
+	h.app.CommitActiveSession("s-narrow-3col")
+	h.app.SyncStageNav()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.tester.Resize(760, 450)
 	h.settle()

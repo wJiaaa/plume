@@ -68,7 +68,8 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 		{
 			name: "当前会话审批卡",
 			open: func(t *testing.T, h *harness, sessionID string) {
-				h.app.CurrentID = sessionID
+				h.app.CommitActiveSession(sessionID)
+				h.app.SyncStageNav()
 				h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
 					AllowFeedback: true,
 					Req: agent.ApprovalRequest{
@@ -78,7 +79,8 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 					RespCh:    make(chan agent.ApprovalDecision, 1),
 					ExpiresAt: h.now().Add(3 * time.Minute),
 				}}
-				h.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+				h.app.BumpApprovals()
+				h.app.Signals.Notify(kit.DomainOverlays)
 				h.settle()
 				// 同步展开分体下拉，一并校验“以后不再问”在语言切换时不关闭且原地翻成英文。
 				clickOrFatal(t, h, locales.In("zh-Hans").ApprovalMoreOptionsAria())
@@ -94,7 +96,8 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 		{
 			name: "他话待审横幅",
 			open: func(t *testing.T, h *harness, sessionID string) {
-				h.app.CurrentID = sessionID
+				h.app.CommitActiveSession(sessionID)
+				h.app.SyncStageNav()
 				h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
 					Req: agent.ApprovalRequest{
 						ID: "ap-locale-other", SessionID: "s-other", ToolName: "bash",
@@ -102,7 +105,8 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 					},
 					RespCh: make(chan agent.ApprovalDecision, 1),
 				}}
-				h.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+				h.app.BumpApprovals()
+				h.app.Signals.Notify(kit.DomainOverlays)
 				h.settle()
 			},
 			wants: []string{en.ApprovalJumpButton()},
@@ -111,8 +115,9 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 			name: "压缩与模型切换分隔行",
 			open: func(t *testing.T, h *harness, sessionID string) {
 				now := h.now()
-				h.app.CurrentID = sessionID
-				h.app.Views[sessionID] = &state.SessionView{
+				h.app.CommitActiveSession(sessionID)
+				h.app.SyncStageNav()
+				attachTestSessionView(&h.app.App, sessionID, &state.SessionView{
 					Messages: []*state.ChatMessage{
 						{Id: 1, Seq: 0, Mine: true, Text: "q1", Done: true, CreatedAt: now},
 						{Id: 2, Seq: 1, Mine: false, ModelID: "m1", Text: "a1", Done: true, CreatedAt: now, FinishedAt: now},
@@ -121,8 +126,7 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 					CompactionRuns: []session.CompactionRun{
 						{ID: "cmp-locale", Status: "done", Via: "fork", BeforeMsgs: 12, AfterMsgs: 4, AfterSeq: 1},
 					},
-				}
-				h.app.Signals.Notify(kit.DomainChat)
+				})
 				h.settle()
 			},
 			wants: []string{en.CompactDoneSummary(12, 4), en.ModelSwitchDivider("m1", "m2")},
@@ -131,13 +135,14 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 			name: "统一计划草案卡与右侧总览",
 			open: func(t *testing.T, h *harness, sessionID string) {
 				now := h.now()
-				h.app.CurrentID = sessionID
-				h.app.Views[sessionID] = &state.SessionView{
+				h.app.CommitActiveSession(sessionID)
+				h.app.SyncStageNav()
+				attachTestSessionView(&h.app.App, sessionID, &state.SessionView{
 					Id: sessionID,
 					Messages: []*state.ChatMessage{
 						{Id: 1, Seq: 0, Mine: true, Text: "make a plan", Done: true, CreatedAt: now},
 					},
-				}
+				})
 				h.app.AgentRuntime.Workflow.EnsureInit()
 				h.app.AgentRuntime.Workflow.Plans.LoadDraft(sessionID, "req-locale-plan", &corewf.UnifiedPlan{
 					PlanID:    "plan-locale",
@@ -161,7 +166,8 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 				turnhost.OpenPlanPanel(&h.app.App, h.app.panelCtrl, &h.app.panels.plan, sessionID, "req-locale-plan", "Locale Switch Plan", "", "")
 				h.app.PanelSignals().BumpFrame()
 				h.app.PanelSignals().BumpPlan()
-				h.app.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
+				h.app.SessionSignal(sessionID).BumpMessages()
+				h.app.Signals.Notify(kit.DomainOverlays)
 				h.settle()
 			},
 			wants: []string{
@@ -181,9 +187,11 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 			name: "关联会话投递行与代管横幅",
 			open: func(t *testing.T, h *harness, sessionID string) {
 				now := h.now()
-				h.app.CurrentID = sessionID
+				h.app.CommitActiveSession(sessionID)
+				h.app.SyncStageNav()
 				h.app.SetStewardBanner(state.StewardBannerState{Active: true, DisplayName: "Keeper"})
-				h.app.Views[sessionID] = &state.SessionView{
+				h.app.BumpChatBanner()
+				attachTestSessionView(&h.app.App, sessionID, &state.SessionView{
 					Id: sessionID,
 					Messages: []*state.ChatMessage{
 						{Id: 1, Seq: 0, Mine: true, Text: "start", Done: true, CreatedAt: now},
@@ -196,8 +204,7 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 							Delivery: &session.RecordDeliveryMeta{Kind: "report", SourceSession: "s-child", Summary: "Audit done", Status: "incomplete"},
 						},
 					},
-				}
-				h.app.Signals.Notify(kit.DomainChat)
+				})
 				h.settle()
 			},
 			wants: []string{
@@ -217,6 +224,7 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 			t.Cleanup(func() { h.tester.SetLocale("") })
 			sum := session.Summary{ID: "s-locale", Title: "locale probe", UpdatedAt: time.Now().UnixMilli()}
 			h.app.ReplaceSessionList([]session.Summary{sum})
+			notifyTestChatSignals(&h.app.App)
 			h.app.Signals.Notify()
 			h.settle()
 

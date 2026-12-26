@@ -12,7 +12,6 @@ import (
 
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/delivery"
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
 )
@@ -147,14 +146,18 @@ func (h *Host) SetSelectedSubagentTaskID(parentID, taskID string) {
 	}
 	if h.projection != nil && h.projection.SetSelectedTaskID(pid, tid) {
 		// 因为 OpenSubagentTask 可在非渲染期回调中触发，所以经 RT.PostUI 切回主线程通知，避免裸调 ui.Current() panic。
-		if h.rt != nil {
-			h.rt.PostUI(func() {
-				if h.app != nil {
-					h.app.Signals.Notify(kit.DomainChat)
+		bump := func() {
+			if h.app != nil {
+				if sig := h.app.SessionSignal(pid); sig != nil {
+					sig.BumpMeta()
 				}
-			})
-		} else if h.app != nil {
-			h.app.Signals.Notify(kit.DomainChat)
+				h.app.PanelSignals().BumpFrame()
+			}
+		}
+		if h.rt != nil {
+			h.rt.PostUI(bump)
+		} else {
+			bump()
 		}
 	}
 }

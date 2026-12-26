@@ -703,6 +703,8 @@ func TestBotsGroupQuestionAndPlanInPlace(t *testing.T) {
 			ExpiresAt:   time.Now().Add(30 * time.Minute),
 		},
 	)
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 

@@ -37,7 +37,7 @@ func TestPopoutTranscriptFullParityToolsThinkingAndFooter(t *testing.T) {
 	}
 	now := time.Now()
 	h.app.ReplaceSessionList([]session.Summary{s})
-	h.app.Views[s.ID] = &state.SessionView{
+	attachTestSessionView(&h.app.App, s.ID, &state.SessionView{
 		Id:            s.ID,
 		GroupExpanded: map[string]bool{},
 		Messages: []*state.ChatMessage{
@@ -67,7 +67,7 @@ func TestPopoutTranscriptFullParityToolsThinkingAndFooter(t *testing.T) {
 				FinishedAt: now,
 			},
 		},
-	}
+	})
 
 	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, s.ID)
 	sw := h.app.SessionWindows[s.ID]
@@ -131,7 +131,7 @@ func TestPopoutSameSessionDualWindowViewportAndEnvCardIsolation(t *testing.T) {
 		GroupExpanded: map[string]bool{},
 		Messages:      msgs,
 	}
-	h.app.Views[s.ID] = view
+	attachTestSessionView(&h.app.App, s.ID, view)
 
 	h.app.sessions.OpenSession(s.ID)
 	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, s.ID)
@@ -213,12 +213,12 @@ func TestPopoutHeaderMenuLightboxAndConfirmDialogsIsolatedAndCleaned(t *testing.
 	}
 	now := time.Now()
 	h.app.ReplaceSessionList([]session.Summary{sB, sA})
-	h.app.Views[sA.ID] = &state.SessionView{
+	attachTestSessionView(&h.app.App, sA.ID, &state.SessionView{
 		Id:            sA.ID,
 		GroupExpanded: map[string]bool{},
 		Messages:      []*state.ChatMessage{{Id: 1, Seq: 0, Mine: true, Text: "主窗消息", Done: true, CreatedAt: now}},
-	}
-	h.app.Views[sB.ID] = &state.SessionView{
+	})
+	attachTestSessionView(&h.app.App, sB.ID, &state.SessionView{
 		Id:            sB.ID,
 		GroupExpanded: map[string]bool{},
 		Messages: []*state.ChatMessage{
@@ -228,7 +228,7 @@ func TestPopoutHeaderMenuLightboxAndConfirmDialogsIsolatedAndCleaned(t *testing.
 			},
 			{Id: 11, Seq: 1, Mine: false, Text: "已查看", Done: true, CreatedAt: now, FinishedAt: now},
 		},
-	}
+	})
 
 	h.app.sessions.OpenSession(sA.ID)
 	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, sB.ID)
@@ -288,7 +288,7 @@ func TestPopoutHeaderMenuLightboxAndConfirmDialogsIsolatedAndCleaned(t *testing.
 
 	// 3. 挂载文件候选菜单与撤回确认后直接关闭独立窗，全部瞬态必须彻底清零。
 	swWin.SetConfirmTarget(sw.Pane.ID, sB.ID)
-	swWin.Confirms.Revert = &state.RevertConfirmState{SessionID: sB.ID}
+	swWin.Confirms.SetRevert(&state.RevertConfirmState{SessionID: sB.ID})
 	swWin.FileCandidates = &state.FileCandidatesMenuState{PaneID: sw.Pane.ID, Candidates: []string{"README.md"}}
 	deskwin.CloseSessionWindow(&h.app.App, sB.ID)
 	if h.app.Window(swWin.WindowID) != nil || swWin.Confirms.Retry != nil || swWin.Confirms.Revert != nil || swWin.Lightbox.Active != nil ||
@@ -316,14 +316,14 @@ func TestPopoutMainPanelActionsFocusMainWindow(t *testing.T) {
 	}
 	now := time.Now()
 	h.app.ReplaceSessionList([]session.Summary{s})
-	h.app.Views[s.ID] = &state.SessionView{
+	attachTestSessionView(&h.app.App, s.ID, &state.SessionView{
 		Id:            s.ID,
 		GroupExpanded: map[string]bool{},
 		Messages: []*state.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "试一下", Done: true, CreatedAt: now},
 			{Id: 2, Seq: 1, Mine: false, Failed: "API key 无效", FailedHint: "check-key", Done: true, CreatedAt: now, FinishedAt: now},
 		},
-	}
+	})
 
 	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, s.ID)
 	sw := h.app.SessionWindows[s.ID]

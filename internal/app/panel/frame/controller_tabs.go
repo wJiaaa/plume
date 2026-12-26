@@ -405,6 +405,13 @@ func (c *Controller) syncStageNavPanelSummary() {
 	}
 }
 
+func (c *Controller) syncStageNavPanelSummaryQuiet() {
+	if c != nil && c.app != nil {
+		open := c.IsPanelOpen()
+		c.app.SetStageNavPanelSummaryQuiet(c.activeScope.SessionID, open, open && c.header.Maximized)
+	}
+}
+
 func (c *Controller) notifyPanelLayout() {
 	if c != nil {
 		c.syncStageNavPanelSummary()

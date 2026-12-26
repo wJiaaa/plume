@@ -347,10 +347,10 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 	h.app.ReplaceSessionList(append(h.app.Sessions, archParent, archChild))
 
 	archTurnKilled := false
-	h.app.Views[archParent.ID] = &state.SessionView{
+	attachTestSessionView(&h.app.App, archParent.ID, &state.SessionView{
 		Id:     archParent.ID,
 		Cancel: func() { archTurnKilled = true },
-	}
+	})
 	lArchP := delivery.PeerLetter{ID: "let-arch-p", FromSessionID: "peer-x", ToSessionID: archParent.ID, Text: "归档前来信 P"}
 	lArchC := delivery.PeerLetter{ID: "let-arch-c", FromSessionID: "peer-x", ToSessionID: archChild.ID, Text: "归档前来信 C"}
 	if _, err := h.app.RT.Collab.Ledger().Record(lArchP, delivery.LetterQueued, ""); err != nil {
@@ -405,10 +405,10 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 	h.app.ReplaceSessionList(append(h.app.Sessions, parent, childA))
 
 	childACanceled := false
-	h.app.Views[childA.ID] = &state.SessionView{
+	attachTestSessionView(&h.app.App, childA.ID, &state.SessionView{
 		Id:     childA.ID,
 		Cancel: func() { childACanceled = true },
-	}
+	})
 	if _, err := h.store.RecordSpend(ctx, session.SpendRecord{SessionID: parent.ID, Provider: "magpie", Model: "m", Input: 100, Output: 50, Cost: 0.12, Priced: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -752,11 +752,12 @@ func TestCollabM2ChatCardSlotsAndCollabRowsHeadless(t *testing.T) {
 			},
 		},
 	}
-	a.Views["sess-main"] = sv
+	attachTestSessionView(a, "sess-main", sv)
 
 	tester := ui.NewTester(func() {
 		ui.Dynamic(func() {
-			a.Signals.Watch(kit.DomainChat)
+			_ = a.SessionSignal("sess-main").WatchMessages()
+			_ = a.PluginsSignals().WatchCatalog()
 			ui.Column().Key("m2-transcript-host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 				chattranscript.BuildTranscriptFor(a, trHost, sv, a.Composer.Panes.Primary)
 			})
@@ -789,7 +790,8 @@ func TestCollabM2ChatCardSlotsAndCollabRowsHeadless(t *testing.T) {
 
 	// 热停用插件后，工具卡片与投递行均优雅回落宿主默认样式，且仍保留 AnsweredBy 注脚。
 	probe.enabled = false
-	a.Signals.Notify()
+	a.PluginsSignals().BumpCatalog()
+	a.SessionSignal("sess-main").BumpMessages()
 	tester.Frame()
 	if tester.HasText("插件自绘工具卡:subagent_spawn") || tester.HasText("插件自绘投递行:子代理汇报") {
 		t.Fatalf("插件停用后应退回宿主默认卡片渲染，实际=%q", tester.Texts())
@@ -894,11 +896,11 @@ func TestPeerLetterSkipsAutoTitleAndRendersRow(t *testing.T) {
 			},
 		},
 	}
-	a.Views["sess-target"] = sv
+	attachTestSessionView(a, "sess-target", sv)
 
 	tester := ui.NewTester(func() {
 		ui.Dynamic(func() {
-			a.Signals.Watch(kit.DomainChat)
+			_ = a.SessionSignal("sess-target").WatchMessages()
 			ui.Column().Key("peer-multi-host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 				chattranscript.BuildTranscriptFor(a, trHost, sv, a.Composer.Panes.Primary)
 			})

@@ -124,9 +124,8 @@ func TestPermissionMenuSubtitlesStaySingleLine(t *testing.T) {
 	}
 
 	ps := a.PaneScopeFor(cp)
-	ps.PermOpen = true
 	a.MainWindow().SetAnchorPane(cp)
-	ps.SyncPermSignals()
+	ps.SetPermOpen(true)
 	tt.Advance(120 * time.Millisecond)
 
 	refRect, ok := tt.Find("ref-single-line")

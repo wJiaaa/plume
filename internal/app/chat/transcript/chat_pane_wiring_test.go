@@ -246,7 +246,6 @@ func TestDualPaneSameFrameIsolationAndShortcutGating(t *testing.T) {
 	// 切换激活到右屏后再按 1+Enter：此时消费 ask-right。
 	a.Composer.Panes.SetActive(right.ID)
 	a.SyncStageNav()
-	a.Signals.Notify(kit.DomainOverlays)
 	tester.Frame()
 	tester.Key(0, ui.Key1)
 	tester.Key(0, ui.KeyEnter)
@@ -300,7 +299,7 @@ func TestChildPaneModeStripsChromeAndMargins(t *testing.T) {
 		{Id: 5, Seq: 4, Mine: true, Text: "第三问", Done: true},
 		{Id: 6, Seq: 5, Mine: false, Text: "第三答", Done: true},
 	}
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal("sess-child", a.Views["sess-child"]).BumpMessages()
 	tester.Frame()
 	tester.Frame()
 	composerCardRect := child.Composer.ComposerHandle.Bounds()
@@ -540,7 +539,7 @@ func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 		host := ui.Box().Key("sel-host").Style(s.Width(s.Fill), s.Height(s.Fill)).Focusable().AutoFocus()
 		listRect := ui.Rect{X: 0, Y: 0, W: 640, H: 480}
 		ui.Dynamic(func() {
-			_ = a.Signals.Watch(kit.DomainOverlays)
+			_ = a.WatchOverlayVersion()
 			newView(a, slotsHost).buildSelectionQuotePopoverFor(sv, left, host, listRect, ui.Rect{X: 20, Y: 80, W: 300, H: 24}, "划选正文", "assistant", c.Now())
 		})
 	}, 640, 480)

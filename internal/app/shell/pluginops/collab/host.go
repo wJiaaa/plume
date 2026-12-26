@@ -22,7 +22,6 @@ import (
 	"plume/internal/app/shell/turnctl"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -244,7 +243,13 @@ func (h *Host) WireCollabHub(bind HubControllerBinder) func() {
 			}
 			rt.Dispatch(func() {
 				if isActive() && h.app != nil {
-					h.app.Signals.Notify(kit.DomainChat)
+					if sig := h.app.SessionSignal(rec.Letter.FromSessionID); sig != nil {
+						sig.BumpMessages()
+					}
+					if sig := h.app.SessionSignal(rec.Letter.ToSessionID); sig != nil {
+						sig.BumpMessages()
+					}
+					h.app.BumpApprovals()
 				}
 			})
 			rt.Spawn(func() {

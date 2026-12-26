@@ -583,3 +583,18 @@ func (c *ConfirmDialogsUIState) WatchFilesConfirmOpen() bool {
 	fc := c.WatchFileConflict()
 	return (dc != nil && len(dc.Paths) > 0) || fc != nil
 }
+
+// WatchModelSwitch 响应式订阅本窗口模型切换确认弹窗状态指针。
+func (c *ConfirmDialogsUIState) WatchModelSwitch() *ModelSwitchConfirmState {
+	if c == nil {
+		return nil
+	}
+	return watchLazySignal(&c.modelSwitchSig, c.ModelSwitch)
+}
+
+// SetModelSwitch 在主线程更新本窗口模型切换确认弹窗状态并同步原生信号。
+func (c *ConfirmDialogsUIState) SetModelSwitch(st *ModelSwitchConfirmState) {
+	if c != nil {
+		setLazySignal(&c.ModelSwitch, &c.modelSwitchSig, st)
+	}
+}

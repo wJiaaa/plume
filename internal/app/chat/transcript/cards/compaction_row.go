@@ -245,8 +245,8 @@ func hasActiveRetryEntries(entries []*state.RetryEntry) bool {
 	return false
 }
 
-// BuildRetryRowForLive 订阅 DomainChat 实时刷新自动重试状态行，并在所有重试完成后立即停掉 500ms 倒计时定时器。
-func BuildRetryRowForLive(a *state.App, scopeKey func(string) string, reduced bool, m *state.ChatMessage, onHold func(time.Time, float32)) {
+// BuildRetryRowForLive 订阅单会话消息与运行态信号实时刷新自动重试状态行，并在所有重试完成后立即停掉 500ms 倒计时定时器。
+func BuildRetryRowForLive(a *state.App, view *state.SessionView, scopeKey func(string) string, reduced bool, m *state.ChatMessage, onHold func(time.Time, float32)) {
 	if m == nil {
 		return
 	}
@@ -263,7 +263,14 @@ func BuildRetryRowForLive(a *state.App, scopeKey func(string) string, reduced bo
 	}
 	stateMemo := ui.NewMemo(func() retryRenderKey {
 		if a != nil {
-			_ = a.Signals.Watch(kit.DomainChat)
+			sv, sid := view, ""
+			if sv == nil {
+				sv = a.CurrentView()
+				sid = a.CurrentID
+			}
+			if sig := a.ViewSignal(sid, sv); sig != nil {
+				_, _ = sig.WatchMessages(), sig.WatchRunning()
+			}
 		}
 		_ = localRevSig.Get()
 		entries := resolveRetryEntries(m, mountNow)

@@ -9,7 +9,6 @@ import (
 
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 )
 
 // RevealHandoffMaxWait 限制前台流式回复播尾交接的兜底上限（覆盖快收尾 420ms 与末字显影 400ms），
@@ -118,7 +117,7 @@ func runReplyRevealHandoff(
 		reply.AddRevealWaiter(func() {
 			closeWait.Do(func() { close(waitCh) })
 		})
-		notifyDomains(a, kit.DomainChat)
+		a.ViewSignal("", view).BumpMessages()
 	})
 
 	select {

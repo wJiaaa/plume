@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -76,7 +75,7 @@ func TestRunningBashLiveOutputCappedHeight(t *testing.T) {
 
 	// 流式追加：运行中新增输出后布局保持稳定、无未跟踪读取。
 	tc.AppendLiveOutput("TAIL2-newest-line\n")
-	a.Signals.Notify(kit.DomainChat)
+	tc.BumpDelta()
 	for range 12 {
 		tester.Advance(24 * time.Millisecond)
 		tester.Frame()

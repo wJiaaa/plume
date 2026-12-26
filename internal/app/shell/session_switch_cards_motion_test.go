@@ -79,13 +79,13 @@ func TestSessionSwitchEnvCardPersistentSpringAndSections(t *testing.T) {
 		{ID: sidLean, Title: "会话B-精简概览卡", ProjectID: "proj-018", CWD: cwd, MessageCount: 2, UpdatedAt: now - 1000},
 		{ID: subID, Title: subTitle, ProjectID: "proj-018", CWD: cwd, Owner: "plume.subagents", ParentSessionID: sidRich, UpdatedAt: now},
 	})
-	h.app.Views[sidRich] = make018RichSessionView(
+	attachTestSessionView(&h.app.App, sidRich, make018RichSessionView(
 		sidRich, "请分析三个核心文件", "已完成三个核心文件分析。",
 		[]string{refFile1, refFile2, refFile3}, 2,
-	)
-	h.app.Views[sidLean] = make018RichSessionView(
+	))
+	attachTestSessionView(&h.app.App, sidLean, make018RichSessionView(
 		sidLean, "简单问候一下", "你好，当前没有额外上下文。", nil, 0,
-	)
+	))
 
 	h.app.sessions.OpenSession(sidRich)
 	h.settle()
@@ -215,14 +215,14 @@ func TestSessionSwitchRightPlanTranscriptTitleAndMicroTransitions(t *testing.T) 
 		{ID: sidP2, Title: title2, ProjectID: "proj-018", CWD: cwd, MessageCount: 2, UpdatedAt: now - 1000},
 		{ID: sidP3, Title: title3, ProjectID: "proj-018", CWD: cwd, MessageCount: 2, UpdatedAt: now - 2000},
 	})
-	h.app.Views[sidP1] = make018RichSessionView(
+	attachTestSessionView(&h.app.App, sidP1, make018RichSessionView(
 		sidP1, "执行一号计划", body1Text+"\n\n:followup["+ghost1Text+"]",
 		[]string{"a.go", "b.go", "c.go"}, 1,
-	)
-	h.app.Views[sidP2] = make018RichSessionView(
+	))
+	attachTestSessionView(&h.app.App, sidP2, make018RichSessionView(
 		sidP2, "执行二号计划", body2Text+"\n\n:followup["+ghost2Text+"]", nil, 0,
-	)
-	h.app.Views[sidP3] = make018RichSessionView(sidP3, "普通问答", body3Text, nil, 0)
+	))
+	attachTestSessionView(&h.app.App, sidP3, make018RichSessionView(sidP3, "普通问答", body3Text, nil, 0))
 
 	h.app.AgentRuntime.Workflow.EnsureInit()
 	h.app.AgentRuntime.Workflow.Plans.SyncTodos(sidP1, plan1Title, []workflow.TodoItem{

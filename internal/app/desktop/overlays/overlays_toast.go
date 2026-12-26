@@ -310,13 +310,14 @@ func (a *view) openToastTroubleshootDraft(t ui.Toast) {
 	mainWin.CmdK.Open = false
 	mainWin.SyncCmdKSignals()
 	mainWin.CloseTransientPopovers()
-	a.app.LeavePluginRailPage()
-	a.app.AgentRuntime.LeaveExtensions()
 	if a.host.OpenSession != nil {
 		a.host.OpenSession("")
 	} else {
+		a.app.LeavePluginRailPage()
+		a.app.AgentRuntime.LeaveExtensions()
 		a.app.ActivePane().SessionID = ""
 		a.app.CommitActiveSession("")
+		a.app.SyncStageNav()
 	}
 	active := a.app.ActivePane()
 	composer := active.EnsureComposer()
@@ -325,8 +326,10 @@ func (a *view) openToastTroubleshootDraft(t ui.Toast) {
 	if composer.InputHandle.Valid() {
 		composer.InputHandle.Focus()
 	}
-	a.app.SyncStageNav()
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
+	compSig := composer.ComposerSignals()
+	compSig.PushDraftSync(draft, false, false, true)
+	compSig.BumpDraft()
+	a.app.Signals.Notify(kit.DomainOverlays)
 	if a.app.Host.FocusMainWindow != nil {
 		a.app.Host.FocusMainWindow()
 	}

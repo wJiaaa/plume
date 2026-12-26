@@ -10,7 +10,6 @@ import (
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
@@ -52,7 +51,7 @@ func (a *view) addFolderToProject(projectID, dir string) {
 	}
 	a.app.PushToast(ui.Toast{Title: locales.ProjectFolderAddedToast(p.Name), Type: "success"})
 	a.app.SidebarSignals().BumpProjects()
-	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+	a.app.Workspace.BumpWorkspace()
 }
 
 func (a *view) removeFolderFromProject(projectID, dir string) {
@@ -67,7 +66,7 @@ func (a *view) removeFolderFromProject(projectID, dir string) {
 	a.saveProjects()
 	a.onWorkspaceChanged()
 	a.app.SidebarSignals().BumpProjects()
-	a.app.Signals.Notify(kit.DomainOverlays)
+	a.app.Workspace.BumpWorkspace()
 }
 
 func (a *view) setPrimaryFolder(projectID, dir string) {
@@ -83,7 +82,7 @@ func (a *view) setPrimaryFolder(projectID, dir string) {
 	a.onWorkspaceChanged()
 	a.app.PushToast(ui.Toast{Title: locales.ProjectPrimaryUpdatedToast(), Type: "success"})
 	a.app.SidebarSignals().BumpProjects()
-	a.app.Signals.Notify(kit.DomainOverlays)
+	a.app.Workspace.BumpWorkspace()
 }
 
 func (a *view) renameProject(projectID, newName string) {
@@ -95,7 +94,7 @@ func (a *view) renameProject(projectID, newName string) {
 	p.Name = trimmed
 	a.saveProjects()
 	a.app.SidebarSignals().BumpProjects()
-	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+	a.app.Workspace.BumpWorkspace()
 }
 
 func (a *view) removeProject(projectID string) {
@@ -118,7 +117,7 @@ func (a *view) removeProject(projectID string) {
 	a.onWorkspaceChanged()
 	a.app.PushToast(ui.Toast{Title: locales.ProjectRemovedToast(name)})
 	a.app.SidebarSignals().BumpProjects()
-	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+	a.app.Workspace.BumpWorkspace()
 }
 
 func (a *view) newChatInProject(projectID string) {
@@ -159,7 +158,7 @@ func (a *view) selectWorkspaceProject(projectID string) {
 			a.host.SessionActions.OpenSession("")
 		}
 		a.app.SidebarSignals().BumpProjects()
-		a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+		a.app.Workspace.BumpWorkspace()
 		return
 	}
 	if a.host.SessionActions != nil && a.host.SessionActions.DiscardDraft() {
@@ -170,13 +169,18 @@ func (a *view) selectWorkspaceProject(projectID string) {
 
 func (a *view) notifySessionMoveCommitted(sessionID string) {
 	if a.app.CurrentID == sessionID {
-		// onWorkspaceChanged 已通知 Projects/Composer/Overlays，此处仅补通知 Chat 避免同阶段重复刷新。
+		// onWorkspaceChanged 已通知 Projects 与 Workspace，此处补推目标会话元状态信号以同步对话区工作区投影。
 		a.onWorkspaceChanged()
-		a.app.Signals.Notify(kit.DomainChat)
+		if sig := a.app.SessionSignal(sessionID); sig != nil {
+			sig.BumpMeta()
+		}
 		return
 	}
 	a.app.SidebarSignals().BumpProjects()
-	a.app.Signals.Notify(kit.DomainComposer, kit.DomainChat, kit.DomainOverlays)
+	a.app.Workspace.BumpWorkspace()
+	if sig := a.app.SessionSignal(sessionID); sig != nil {
+		sig.BumpMeta()
+	}
 }
 
 func (a *view) moveSessionToProject(sessionID, projectID string) {
@@ -258,7 +262,6 @@ func (a *view) moveSessionToProject(sessionID, projectID string) {
 			delete(a.host.moves, sessionID)
 		}
 		a.app.PushToast(ui.Toast{Title: locales.ProjectMoveSessionFailedToast(context.Canceled.Error()), Type: "error"})
-		a.app.Signals.Notify(kit.DomainOverlays)
 		return
 	}
 	if a.host.moves[sessionID] == move {
@@ -298,7 +301,10 @@ func (a *view) onWorkspaceChanged() {
 	cwd := a.app.CurrentSessionCWD()
 	prevCWD := a.app.MainWindow().EnvCard.ActiveCWD
 	if cwd != prevCWD {
-		a.app.Workspace.BranchMenuOpen = false
+		if a.app.Workspace.BranchMenuOpen {
+			a.app.Workspace.BranchMenuOpen = false
+			a.app.Workspace.BumpBranchMenu()
+		}
 		a.app.SetBranchSwitching(false)
 	}
 	a.app.MainWindow().EnvCard.ResetForSession(a.app.CurrentID, cwd)
@@ -312,6 +318,7 @@ func (a *view) onWorkspaceChanged() {
 		cp.Composer.Md.ClearImages()
 		cp.Composer.BubbleMD.ClearImages()
 		cp.Composer.ThinkingMD.ClearImages()
+		cp.EnsureComposer().ComposerSignals().BumpDraft()
 	}
 	// 切入新目录且无在途刷新时在后台静默更新快照（已有缓存仍保留首帧零闪烁展示）；同目录切会话直接复用缓存。
 	a.refreshGitStatusFor(cwd, cwd != prevCWD && !a.app.GitStatusBusyFor(cwd))
@@ -320,7 +327,7 @@ func (a *view) onWorkspaceChanged() {
 		a.host.SyncOpenPanelsWorkspace(false)
 	}
 	a.app.SidebarSignals().BumpProjects()
-	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+	a.app.Workspace.BumpWorkspace()
 }
 
 func (a *view) refreshGitStatusFor(cwd string, force bool) {
@@ -347,13 +354,13 @@ func (a *view) refreshGitStatusFor(cwd string, force bool) {
 				if !a.app.InvalidateGitStatus(cwd, gen) {
 					return
 				}
-				a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+				a.app.Workspace.BumpWorkspace()
 				return
 			}
 			if !a.app.CommitGitStatus(cwd, gen, st) {
 				return
 			}
-			a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+			a.app.Workspace.BumpWorkspace()
 		})
 	}()
 }
@@ -414,7 +421,7 @@ func (a *view) refreshProjectConfig(cwd string, inRender bool) {
 		cfg := project.LoadProjectConfigWithGlobal(cwd, snap)
 		update(func() {
 			applyCfg(cfg, false)
-			a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+			a.app.Workspace.BumpWorkspace()
 		})
 	}()
 }

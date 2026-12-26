@@ -96,14 +96,14 @@ func TestStreamFinishWithPendingPaceNoWhiteFlashAndZeroRowRebuild(t *testing.T) 
 	for _, ch := range chunks {
 		reply.Text += ch
 		reply.SyncStream(true)
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
 		tt.Frame()
 		tt.Advance(240 * time.Millisecond)
 	}
 	// 追加最后一批并立刻收尾：此时 m.Pace != nil 且 shown < len(raw)。
 	reply.Text += "这是收尾前刚到达的最后二十个汉字尾巴缓冲内容。"
 	reply.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 
 	proseRect, ok := findAccessRectContaining(tt, "流式输出期间")
@@ -133,8 +133,9 @@ func TestStreamFinishWithPendingPaceNoWhiteFlashAndZeroRowRebuild(t *testing.T) 
 	reply.FinishedAt = c.Now()
 	reply.OutputTokens = 128
 	sv.Cancel = nil
+	a.ViewSignal(sv.Id, sv).BumpRunning()
 	reply.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 
 	snapAfter := v.computeTranscriptSnap(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, c.Now(), 0)
 	rowAfter, ok := findListItemByKey(snapAfter.listItems, "reply-2")
@@ -207,7 +208,7 @@ func TestStreamProseToToolCallKeepsReplyIdentityThinkingLiveAndSmoothEntrance(t 
 	reply.ThinkingDurationMs = 1800
 	reply.Text = "下面我立即为你写入 2026 年 12 月 09 日的排障分析文档，请稍候。"
 	reply.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	tt.Advance(320 * time.Millisecond)
 
@@ -230,7 +231,7 @@ func TestStreamProseToToolCallKeepsReplyIdentityThinkingLiveAndSmoothEntrance(t 
 	tc.AppendPartialInput(`{"path":"2026\u5e7412\u670809\u65e5.md","content":"第一行\n第二行\n`)
 	reply.ToolCalls = []*state.ToolCallEntry{tc}
 	reply.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 
 	snapWithTool := v.computeTranscriptSnap(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, c.Now(), 0)
 	replyRowAfterTool, ok := findListItemByKey(snapWithTool.listItems, "reply-2")
@@ -260,8 +261,9 @@ func TestStreamProseToToolCallKeepsReplyIdentityThinkingLiveAndSmoothEntrance(t 
 	userRowBeforeNext, _ := findListItemByKey(snapWithTool.listItems, "user-1")
 	sv.Messages = append(sv.Messages, &state.ChatMessage{Id: 3, Seq: 2, Mine: true, Text: "继续下一轮", Done: true, CreatedAt: c.Now()})
 	sv.Cancel = nil
+	a.ViewSignal(sv.Id, sv).BumpRunning()
 	reply.Done = true
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 
 	snapNextRound := v.computeTranscriptSnap(sv, cp, vp, scrollSt, sv.Id, sv.UiKey(), false, c.Now(), 0)

@@ -15,7 +15,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/ui/tokens/theme"
@@ -105,7 +104,7 @@ func TestPlanDoneAutoHidesZeroDockHeightAndNoRightPanelLink(t *testing.T) {
 			},
 		},
 	})
-	a.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
+	a.ViewSignal(view.Id, view).BumpTodo()
 	tt.Frame()
 	tt.Frame()
 
@@ -148,7 +147,7 @@ func TestPlanDoneAutoHidesZeroDockHeightAndNoRightPanelLink(t *testing.T) {
 
 	// 3. 切入 Paused 态：同样无执行态底栏。
 	plans.SetPhase(sid, workflow.PhasePaused)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(view.Id, view).BumpTodo()
 	tt.Frame()
 	for _, banned := range []string{"已暂停于第", "继续"} {
 		if tt.HasText(banned) {
@@ -172,7 +171,7 @@ func TestPlanDoneAutoHidesZeroDockHeightAndNoRightPanelLink(t *testing.T) {
 			{ID: "s2", Title: "取消执行态底栏与右侧联动", State: workflow.TodoCompleted, DurationSec: 18},
 		},
 	})
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(view.Id, view).BumpTodo()
 	tt.Frame()
 	if ShouldEmbedPlanInTranscript(a, view, sid) || HasDockedComposerPlan(a, view, sid) || HasVisiblePlanCard(a, view, sid) {
 		t.Fatal("PhaseDone 后 ShouldEmbedPlanInTranscript / HasDockedComposerPlan / HasVisiblePlanCard 必须全部为 false")
@@ -261,7 +260,8 @@ func TestLegacyTodoWriteAllDoneHidesAndZeroesDockHeight(t *testing.T) {
 		Id: "td-2", Name: "todo_write", Done: true, Details: doneDet,
 	})
 	view.Cancel = nil
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(view.Id, view).BumpMessages()
+	a.ViewSignal(view.Id, view).BumpRunning()
 	tt.Frame()
 	tt.Advance(55 * time.Millisecond)
 	tt.Frame()
@@ -360,7 +360,8 @@ func TestTodoCardDurationRoundingAndPendingFenceAndBareTool(t *testing.T) {
 		{ID: "1", Content: "第一步", Status: workflow.TodoCompleted},
 		{ID: "2", Content: "第二步", Status: workflow.TodoCompleted},
 	})
-	a2.Signals.Notify(kit.DomainChat)
+	a2.ViewSignal(v2.Id, v2).BumpMessages()
+	a2.ViewSignal(v2.Id, v2).BumpTodo()
 	tt.Frame()
 	cached := a2.AgentRuntime.Workflow.TodoCache[v2.UiKey()].Timeline
 	if cached.StepMeta["2"].DurationSec != 3 {

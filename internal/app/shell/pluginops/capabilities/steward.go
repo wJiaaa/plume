@@ -100,7 +100,13 @@ func (s *Steward) AttachRuntime(pluginRT *pluginruntime.Runtime) func() {
 				DisplayName: displayName,
 				RelayNotice: relayNotice,
 			})
-			app.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainOverlays)
+			for _, cp := range app.DraftPanes() {
+				if cp != nil {
+					cp.EnsureComposer().ComposerSignals().BumpDraft()
+				}
+			}
+			app.BumpChatBanner()
+			app.Signals.Notify(kit.DomainOverlays)
 		})
 	})
 

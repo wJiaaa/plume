@@ -201,7 +201,8 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 
 	// 3. 已有无项目会话（Session=true, CWD=""）：展示终端/后台任务/侧边聊天/子 Agent；Git、项目文件与换肤工坊隐藏。
 	a.Prefs.SetSelectedProjectID("")
-	a.CurrentID = "s-noproj"
+	a.CommitActiveSession("s-noproj")
+	a.SyncStageNav()
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-noproj"})
 	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
 	a.PanelSignals().BumpFrame()
@@ -219,7 +220,8 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	}
 
 	// 4. 已有项目会话（Session=true, CWD=projDir）：全部 6 个侧边面板均可用，换肤工坊已改为弹窗不再出现在侧边面板目录。
-	a.CurrentID = "s-proj"
+	a.CommitActiveSession("s-proj")
+	a.SyncStageNav()
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-proj"})
 	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
 	a.PanelSignals().BumpFrame()

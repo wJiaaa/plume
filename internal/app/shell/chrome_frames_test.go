@@ -766,8 +766,6 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 			refreshHarnessSessions(t, h)
 			open := func(id string) func() {
 				return func() {
-					h.app.LeavePluginRailPage()
-					h.app.AgentRuntime.LeaveExtensions()
 					h.app.sessions.OpenSession(id)
 					h.notifyAll()
 					h.tester.Frame()
@@ -1025,8 +1023,6 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 				th.tester.Frame()
 			}
 			toChat := func() {
-				th.app.LeavePluginRailPage()
-				th.app.AgentRuntime.LeaveExtensions()
 				th.app.sessions.OpenSession(chatID)
 				th.notifyAll()
 				th.tester.Frame()

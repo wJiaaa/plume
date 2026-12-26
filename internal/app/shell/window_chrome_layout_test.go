@@ -372,6 +372,7 @@ func TestMainWindowChromeLayoutMatrix(t *testing.T) {
 				case "market":
 					h.app.LeavePluginRailPage()
 					h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
+					h.app.SyncStageNav()
 				case "split":
 					h.app.AgentRuntime.LeaveExtensions()
 					h.app.LeavePluginRailPage()
@@ -523,7 +524,8 @@ func TestPanelMinWidthHeaderControlsVisibleAndClickable(t *testing.T) {
 						h.app.SetSidebarOpen(sideOpen)
 						h.tester.Resize(winW, 760)
 						h.setPanelOpen(true)
-						h.notifySidebarWithLayout(kit.DomainComposer)
+						h.notifySidebarWithLayout()
+						h.app.Workspace.BumpWorkspace()
 						h.settle()
 
 						inlineOpen := sideOpen && winW >= kit.CompactWindowWidth
@@ -654,7 +656,8 @@ func TestScopeSwitcherKeepsNaturalWidthWhenTabsOverflow(t *testing.T) {
 	h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: 420}})
 
 	measure := func(label string) (switcherW, tabListW float32) {
-		h.notifyWithLayout(kit.DomainComposer)
+		h.notifyWithLayout()
+		h.app.Workspace.BumpWorkspace()
 		h.settle()
 		sw, ok := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
 		if !ok || sw.Bounds.W <= 0.5 {
@@ -681,7 +684,7 @@ func TestScopeSwitcherKeepsNaturalWidthWhenTabsOverflow(t *testing.T) {
 	if sc := h.app.PanelScope(); sc != nil && sc.Dir != "" {
 		h.app.SetGitStatusSnapshot(sc.Dir, gitutil.Status{IsRepo: true, Branch: branch})
 		h.app.PanelSignals().BumpFrame()
-		h.app.Signals.Notify(kit.DomainComposer)
+		h.app.Workspace.BumpWorkspace()
 		h.settle()
 	}
 	if !h.tester.HasText(branch) {
@@ -1297,7 +1300,8 @@ func setupGroupWithLongProjectAnd3Tabs(t *testing.T, prof chromeTestProfile, red
 	if sc := h.app.PanelScope(); sc != nil && sc.Dir != "" {
 		h.app.SetGitStatusSnapshot(sc.Dir, gitutil.Status{IsRepo: true, Branch: branch})
 	}
-	h.notifyWithLayout(kit.DomainComposer)
+	h.notifyWithLayout()
+	h.app.Workspace.BumpWorkspace()
 	h.settle()
 	waitPreviewFileLoaded(t, h, "gamma-very-long-preview-tab-three.go")
 	return h, resolvedDir, projName, branch
@@ -1553,7 +1557,8 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 			"gamma-very-long-preview-tab-three.go",
 		)
 		h.setPanelOpen(true)
-		h.notifyWithLayout(kit.DomainComposer)
+		h.notifyWithLayout()
+		h.app.Workspace.BumpWorkspace()
 		h.settle()
 		waitPreviewFileLoaded(t, h, "gamma-very-long-preview-tab-three.go")
 		sw, okS := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
@@ -1599,7 +1604,8 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 					return ok
 				})
 				openPreviewTabs(t, hs, "a.go")
-				hs.notifyWithLayout(kit.DomainComposer)
+				hs.notifyWithLayout()
+				hs.app.Workspace.BumpWorkspace()
 				hs.settle()
 				waitPreviewFileLoaded(t, hs, "a.go")
 				var okS, okTab, okTL bool
@@ -1686,7 +1692,8 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 			// 关掉两个长名标签，仅保留 1 个短名标签 a.go：证明切换器比 3 标签态明显更宽，未白白被封顶宽 193 压缩。
 			h.app.panelCtrl.Close(tabs[2].ID, false)
 			h.app.panelCtrl.Close(tabs[1].ID, false)
-			h.notifyWithLayout(kit.DomainComposer)
+			h.notifyWithLayout()
+			h.app.Workspace.BumpWorkspace()
 			h.settle()
 			swOnlyShort, okSO := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
 			if !okSO || swOnlyShort.Bounds.W <= swBase.Bounds.W+50 {
@@ -1737,7 +1744,8 @@ func setupGroupWithShortAndLongTabs(t *testing.T, prof chromeTestProfile, reduce
 	if sc := h.app.PanelScope(); sc != nil && sc.Dir != "" {
 		h.app.SetGitStatusSnapshot(sc.Dir, gitutil.Status{IsRepo: true, Branch: branch})
 	}
-	h.notifyWithLayout(kit.DomainComposer)
+	h.notifyWithLayout()
+	h.app.Workspace.BumpWorkspace()
 	h.settle()
 	waitPreviewFileLoaded(t, h, "beta-very-long-preview-tab-two.go")
 	return h, tabs, resolvedDir, projName, branch
@@ -2024,7 +2032,8 @@ func TestPanelTabClickMinimalScrollAllPlatforms(t *testing.T) {
 			// 收起侧栏使可用宽大于 700+420，确保三端面板真实达到 700px。
 			h.app.SetSidebarOpen(false)
 			tabs := openPreviewTabs(t, h, names...)
-			h.notifyWithLayout(kit.DomainComposer)
+			h.notifyWithLayout()
+			h.app.Workspace.BumpWorkspace()
 			h.settle()
 			waitPreviewFileLoaded(t, h, names[3])
 

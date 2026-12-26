@@ -62,7 +62,7 @@ func (a *view) buildProjectPickerPopover(win *state.WindowScope) {
 		win = a.app.MainWindow()
 	}
 	ui.Show(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.Workspace.WatchProjectPickerRev()
 		return a.app.Workspace.ProjectPickerOpen
 	}, func() {
 		querySig := ui.NewSignal(a.app.Workspace.ProjectPickerQuery)
@@ -185,7 +185,8 @@ func (a *view) buildBranchMenuPopover(win *state.WindowScope) {
 	}
 	r := theme.Reader()
 	ui.Show(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.Workspace.WatchBranchMenuRev()
+		_ = a.app.Workspace.WatchWorkspaceRev()
 		sb := a.app.SidebarSignals()
 		_ = sb.WatchProjects()
 		_ = sb.WatchSessions()
@@ -193,6 +194,7 @@ func (a *view) buildBranchMenuPopover(win *state.WindowScope) {
 			return false
 		}
 		cwd := a.app.SessionCWD(win.AnchorSessionID())
+		_ = a.app.GitStatusRevFor(cwd)
 		gitSt := a.gitStatusForCWD(cwd)
 		return cwd != "" && gitSt != nil && gitSt.IsRepo
 	}, func() {
@@ -239,7 +241,9 @@ func (a *view) buildBranchMenuPopover(win *state.WindowScope) {
 					remKey   string
 				}
 				ui.DynamicOn(func() branchBodyKey {
-					_ = a.app.Signals.Watch(kit.DomainOverlays)
+					_ = a.app.Workspace.WatchBranchMenuRev()
+					_ = a.app.Workspace.WatchWorkspaceRev()
+					_ = a.app.GitStatusRevFor(cwd)
 					gitSt := a.gitStatusForCWD(cwd)
 					cur, ahead, behind := "", 0, 0
 					if gitSt != nil {

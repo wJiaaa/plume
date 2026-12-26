@@ -13,7 +13,6 @@ import (
 
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/runtime/mcp/store"
 	coremarket "plume/internal/core/commands/market"
 	"plume/internal/infra/locales"
@@ -32,22 +31,7 @@ type Deps struct {
 	SyncHubState                 func()
 }
 
-func notifyHub(s *state.App, syncHub func(), domains ...kit.UIDomain) {
-	if syncHub != nil {
-		syncHub()
-	}
-	if s == nil {
-		return
-	}
-	if len(domains) == 0 {
-		s.PluginsSignals().BumpExtHub()
-		s.Signals.Notify(kit.DomainOverlays)
-		return
-	}
-	s.Signals.Notify(domains...)
-}
-
-func notifyExtHub(s *state.App, syncHub func(), domains ...kit.UIDomain) {
+func notifyExtHub(s *state.App, syncHub func()) {
 	if syncHub != nil {
 		syncHub()
 	}
@@ -55,13 +39,10 @@ func notifyExtHub(s *state.App, syncHub func(), domains ...kit.UIDomain) {
 		return
 	}
 	s.PluginsSignals().BumpExtHub()
-	if len(domains) > 0 {
-		s.Signals.Notify(domains...)
-	}
 }
 
 func notifyMarketUI(s *state.App, deps Deps) {
-	notifyExtHub(s, deps.SyncHubState, kit.DomainOverlays)
+	notifyExtHub(s, deps.SyncHubState)
 }
 
 func postUI(s *state.App, fn func()) {
@@ -160,11 +141,16 @@ func StartPromptInNewChat(s *state.App, deps Deps, promptText string) {
 	s.Composer.PendingDraftSet = true
 	s.Composer.PendingFocus = true
 	s.Composer.PendingFocusEnd = true
+	cs := s.Composer.ComposerSignals()
+	cs.PushDraftSync(promptText, false, false, true)
+	cs.BumpDraft()
 	s.SyncStageNav()
 	sb := s.SidebarSignals()
 	sb.BumpSessions()
 	sb.BumpShortcuts()
-	notifyHub(s, deps.SyncHubState, kit.DomainComposer)
+	if deps.SyncHubState != nil {
+		deps.SyncHubState()
+	}
 }
 
 // ClearIconNegativeCache 清理图标加载失败负缓存，并按需清除本地 file: 图标缓存。
@@ -200,8 +186,20 @@ func refreshAfterMutation(s *state.App, deps Deps, toast string) {
 	if deps.InvalidateAutocompleteCaches != nil {
 		deps.InvalidateAutocompleteCaches()
 	}
-	notifyExtHub(s, deps.SyncHubState, kit.DomainComposer)
+	bumpMarketAutocomplete(s)
+	notifyExtHub(s, deps.SyncHubState)
 	s.PushToast(ui.Toast{Title: toast, Type: "info"})
+}
+
+func bumpMarketAutocomplete(s *state.App) {
+	if s == nil {
+		return
+	}
+	for _, cp := range s.DraftPanes() {
+		if cp != nil {
+			cp.EnsureComposer().ComposerSignals().BumpAutocomplete()
+		}
+	}
 }
 
 // SyncAutoUpdateResult 在主线程同步用户显式触发的批量市场更新结果（包含连接器 MCP 配置同步与缓存失效）。
@@ -221,7 +219,8 @@ func SyncAutoUpdateResult(s *state.App, deps Deps, sum coremarket.UpdateAllSumma
 		refreshAfterMutation(s, deps, locales.ExtMarketUpdatedToast(len(sum.Updated)))
 		return
 	}
-	notifyExtHub(s, deps.SyncHubState, kit.DomainComposer)
+	bumpMarketAutocomplete(s)
+	notifyExtHub(s, deps.SyncHubState)
 }
 
 // SyncUpdateCheckResult 在主线程同步后台只检更新得到的目录快照，用于点亮可更新角标与全部更新按钮。

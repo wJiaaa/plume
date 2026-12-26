@@ -58,24 +58,25 @@ func TestSidebarSessionStatusCardsVisualAndToggle(t *testing.T) {
 		{ID: "sc-done-1", Title: "Codeany AGY Integration Analysis", MessageCount: 6, UpdatedAt: now.Add(-2 * time.Minute).UnixMilli()},
 		{ID: "sc-idle-1", Title: "常规历史会话", MessageCount: 3, UpdatedAt: now.Add(-20 * time.Minute).UnixMilli()},
 	})
-	h.app.CurrentID = "sc-idle-1"
+	h.app.CommitActiveSession("sc-idle-1")
+	h.app.SyncStageNav()
 	waitStart := now.Add(-(time.Minute + 43*time.Second))
 	doneStart := now.Add(-3 * time.Minute)
 	doneEnd := now.Add(-33 * time.Second)
-	h.app.Views["sc-wait-1"] = &state.SessionView{
+	attachTestSessionView(&h.app.App, "sc-wait-1", &state.SessionView{
 		Id:      "sc-wait-1",
 		Cancel:  func() {},
 		TurnRun: state.TurnRunMetrics{StartedAt: waitStart},
-	}
-	h.app.Views["sc-run-1"] = &state.SessionView{Id: "sc-run-1", Cancel: func() {}}
-	h.app.Views["sc-done-1"] = &state.SessionView{
+	})
+	attachTestSessionView(&h.app.App, "sc-run-1", &state.SessionView{Id: "sc-run-1", Cancel: func() {}})
+	attachTestSessionView(&h.app.App, "sc-done-1", &state.SessionView{
 		Id: "sc-done-1",
 		Messages: []*state.ChatMessage{{
 			Done:         true,
 			RunStartedAt: doneStart,
 			FinishedAt:   doneEnd,
 		}},
-	}
+	})
 	h.app.SessionList.Activity["sc-done-1"] = state.ActivityDone
 
 	ctx := context.Background()

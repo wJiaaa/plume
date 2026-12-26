@@ -11,7 +11,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/gitutil/worktree"
@@ -48,19 +47,16 @@ func (a *view) setSessionConfirmTarget(popoutPaneID, sessionID string) *state.Wi
 	if popoutPaneID != "" {
 		popWin := a.app.WindowForPaneID(popoutPaneID)
 		popWin.SetConfirmTarget(popoutPaneID, sessionID)
-		popWin.SyncConfirmDialogSignals()
 		return popWin
 	}
 	mainWin := a.app.MainWindow()
 	mainWin.ClearConfirmTarget()
-	mainWin.SyncConfirmDialogSignals()
 	return mainWin
 }
 
 func (a *view) clearSessionConfirmTarget(win *state.WindowScope) {
 	if win != nil {
 		win.ClearConfirmTarget()
-		win.SyncConfirmDialogSignals()
 	}
 }
 
@@ -274,12 +270,12 @@ func applySessionDeleteProbeResult(delState *state.SessionDeleteState, res sessi
 }
 
 func (a *view) reportSessionWriteErr(errText string, reload bool) {
-	a.app.ErrorText = errText
+	a.app.SetErrorText(errText)
+	a.app.BumpChatBanner()
 	a.app.PushToast(ui.Toast{Title: errText, Type: "error"})
 	if reload && a.host.ReloadSessions != nil {
 		a.host.ReloadSessions()
 	}
-	a.app.Signals.Notify(kit.DomainChat)
 }
 
 func (a *view) setSessionPinned(id string, pinned bool) {
@@ -410,7 +406,7 @@ func (a *view) setSessionArchived(id string, archived bool) {
 		if !a.app.PatchSessionSummary(id, func(cur *session.Summary) { cur.Archived = change.Archived }) {
 			return
 		}
-		a.app.Signals.Batch(func() { a.applyArchiveTransition(change) })
+		a.applyArchiveTransition(change)
 	})
 	if !accepted {
 		revert(context.Canceled, false)
@@ -423,11 +419,21 @@ func (a *view) applyArchiveTransition(change session.ArchiveChange) {
 	archived, wasArchived := change.Archived, change.WasArchived
 	if archived {
 		a.app.DismissSidebarHoverCard()
-		if !wasArchived && a.app.CurrentID == id {
+		resetActive := !wasArchived && a.app.CurrentID == id
+		if resetActive {
 			a.app.SavePaneDraft(a.app.ActivePane())
 		}
 		// 归档不取消正在运行的当前轮（允许后台轮次自然收尾落库），仅对父会话及直接子会话结清未读来信与广播归档事件。
 		ids := append(a.collectDirectTreeIDs(id), change.ChildIDs...)
+		// 阶段 1：先静默完成双分屏收起或焦点槽清空，待下方与 ResetActiveSession 合并为单次 StageNav 提交。
+		splitChanged := false
+		if !wasArchived {
+			for _, cid := range ids {
+				if ch, _ := a.app.HandleSplitSessionRemovalQuiet(cid, true); ch {
+					splitChanged = true
+				}
+			}
+		}
 		a.applyArchivedLocalForIDs(ids, wasArchived)
 		if !wasArchived && projID != "" && a.app.Prefs.CollapseProjectOnArchive() {
 			hasRemaining := false
@@ -444,23 +450,31 @@ func (a *view) applyArchiveTransition(change session.ArchiveChange) {
 				}
 			}
 		}
-		// 刚从未归档变成归档且正停在它上面：切回新对话（对齐旧 Plume sessions.ts）。
-		if !wasArchived && a.app.CurrentID == id {
+		// 刚从未归档变成归档且正停在它上面：切回新对话（对齐旧 Plume sessions.ts），与双分屏变更合并单次提交。
+		if resetActive {
 			a.app.ReplaceCurrentHistory(id, "")
 			if a.host.ResetActiveSession != nil {
 				a.host.ResetActiveSession()
 			} else {
-				a.clearActivePaneIfMatch(id)
+				cleared := a.clearActivePaneQuiet(id)
 				a.app.CommitActiveSession("")
+				a.app.SyncStageNav()
+				if cleared != nil {
+					cleared.BumpSessionEpoch()
+				}
 				a.app.RestorePaneDraft(a.app.ActivePane())
 				a.app.Composer.WelcomeShown++
 			}
+		} else if splitChanged {
+			a.app.SyncStageNav()
 		}
 	} else if wasArchived {
 		a.notifySessionUnarchivedIfUnwired(id)
 	}
 	a.app.Settings.BumpArchivedRev()
-	a.app.Signals.Notify(kit.DomainChat)
+	if sig := a.app.SessionSignal(id); sig != nil {
+		sig.BumpMeta()
+	}
 }
 
 // ApplyCommittedArchive 在主线程复用归档生命周期，不重复写入已由插件提交的会话。
@@ -468,7 +482,7 @@ func ApplyCommittedArchive(app *state.App, host *Host, change session.ArchiveCha
 	a := newView(app, host)
 	a.app.PatchSessionSummary(change.ID, func(row *session.Summary) { row.Archived = change.Archived })
 	if change.Archived != change.WasArchived {
-		a.app.Signals.Batch(func() { a.applyArchiveTransition(change) })
+		a.applyArchiveTransition(change)
 	}
 }
 
@@ -572,7 +586,10 @@ func (a *view) stopSessionSteward(sid string) {
 			return
 		}
 		a.app.PluginsSignals().BumpSteward()
-		a.app.Signals.Notify(kit.DomainChat)
+		a.app.BumpChatBanner()
+		if sig := a.app.SessionSignal(sid); sig != nil {
+			sig.BumpMeta()
+		}
 	}
 	accepted := state.SubmitSessionWrite(a.app.RT, func() (session.Summary, error) {
 		return store.StopSteward(context.Background(), sid)

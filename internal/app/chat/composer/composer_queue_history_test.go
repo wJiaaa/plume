@@ -458,7 +458,9 @@ func TestComposerZeroRebuildAndFocusAcrossToolbarAndQueueMutations(t *testing.T)
 	}
 	a.Composer.Quotes = []state.DraftQuote{{Id: "qt1", Text: "引用片段", PendingInsert: true}}
 	a.Composer.Attachments = []state.PendingAttachment{{Id: "att1", Name: "spec.md", SourcePath: "/tmp/spec.md", Kind: "file"}}
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
+	a.BumpModelCatalogRev()
+	cp.EnsureComposer().ComposerSignals().BumpDraft()
+	a.ViewSignal("s1", a.Views["s1"]).BumpQueue()
 	tt.Frame()
 	tt.Frame()
 

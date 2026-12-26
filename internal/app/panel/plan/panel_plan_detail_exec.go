@@ -136,7 +136,11 @@ func computeSessionStepDurations(sv *state.SessionView) map[string]int {
 
 func (a *view) readExecStepSnap(sid, stepID string, planRev func() uint64) execStepSnap {
 	_ = planRev()
-	_ = a.app.Signals.Watch(kit.DomainChat)
+	_ = a.app.WatchViewsRev()
+	_ = a.app.AgentRuntime.Workflow.WatchPlanModeRev()
+	if sig := a.app.SessionSignal(sid); sig != nil {
+		_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchTodo()
+	}
 	plans := a.app.AgentRuntime.Workflow.Plans
 	if plans == nil {
 		return execStepSnap{}

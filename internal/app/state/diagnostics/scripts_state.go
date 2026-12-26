@@ -247,6 +247,28 @@ type SetupStatusBar struct {
 	TabID          string
 	StartedAt      time.Time
 	OnOpenTerminal func(sessionID, tabID string)
+	rev            *ui.Signal[uint64]
+}
+
+// WatchRev 响应式订阅工作树初始化等待条状态变更修订号。
+func (b *SetupStatusBar) WatchRev() uint64 {
+	if b == nil {
+		return 0
+	}
+	if b.rev == nil {
+		b.rev = ui.NewSignal(uint64(0))
+	}
+	return b.rev.Get()
+}
+
+func (b *SetupStatusBar) bumpRev() {
+	if b == nil {
+		return
+	}
+	if b.rev == nil {
+		b.rev = ui.NewSignal(uint64(0))
+	}
+	b.rev.Set(b.rev.Peek() + 1)
 }
 
 // ApplyFromCore 根据 core/scripts.SetupBarState 同步等待条显示状态与开始时间戳。
@@ -260,6 +282,7 @@ func (b *SetupStatusBar) ApplyFromCore(bar scripts.SetupBarState, now time.Time)
 		b.ScriptName = ""
 		b.TabID = ""
 		b.StartedAt = time.Time{}
+		b.bumpRev()
 		return
 	}
 	if !b.Active || b.SessionID != bar.SessionID || b.TabID != bar.TabID || b.ScriptName != bar.ScriptName {
@@ -272,6 +295,7 @@ func (b *SetupStatusBar) ApplyFromCore(bar scripts.SetupBarState, now time.Time)
 	b.SessionID = bar.SessionID
 	b.ScriptName = bar.ScriptName
 	b.TabID = bar.TabID
+	b.bumpRev()
 }
 
 // ElapsedSeconds 返回等待条已运行的整秒数（下限为 0）。

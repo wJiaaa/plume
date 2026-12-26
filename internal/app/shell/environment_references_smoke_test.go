@@ -167,7 +167,8 @@ func TestEnvironmentReferencesSendPersistToolImageAndReload(t *testing.T) {
 
 	// 模拟重启：清空内存 sessionView 缓存后重新打开会话。
 	delete(h.app.Views, sid)
-	h.app.CurrentID = ""
+	h.app.CommitActiveSession("")
+	h.app.SyncStageNav()
 	h.app.sessions.OpenSession(sid)
 	h.applyUntil("从 SQLite 重载会话并恢复引用", func() bool {
 		v := h.app.CurrentView()
@@ -197,6 +198,7 @@ func TestEnvironmentReferencesPaginationPreviewAndLightbox(t *testing.T) {
 	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 
 	cwd := t.TempDir()

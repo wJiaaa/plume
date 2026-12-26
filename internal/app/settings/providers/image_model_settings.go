@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 )
 
@@ -80,6 +79,6 @@ func (a *view) setImageModelID(id string) {
 	}
 	a.app.Prefs.SetImageModel(id)
 	a.app.SavePreferences()
+	a.app.BumpModelCatalogRev()
 	a.app.Settings.SettingsModels.BumpPageRev()
-	a.app.Signals.Notify(kit.DomainComposer)
 }

@@ -83,6 +83,12 @@ func (a *view) clearPaneAnchor(cp *pane.ChatPane) {
 	if cp == nil || win.AnchorPaneID == cp.ID {
 		win.ClearAnchorPane()
 	}
+	if cp != nil {
+		if ps := win.Pane(cp.ID); ps != nil {
+			ps.SyncTransientComposerPopovers()
+			return
+		}
+	}
 	win.SyncAnyPanePopoverSignal()
 }
 
@@ -110,19 +116,21 @@ func (a *view) toggleQuotePreviewFor(pc paneComposer, quoteID string, rect ui.Re
 	}
 	win := a.app.WindowForPane(pc.cp)
 	ps := win.EnsurePane(pc.cp)
+	compSig := pc.cp.EnsureComposer().ComposerSignals()
 	if pc.draft.QuotePreviewID == quoteID {
 		pc.draft.QuotePreviewID, pc.draft.QuoteChips.AnchorRect = "", ui.Rect{}
 		pc.draft.QuoteChips.Version++
 		a.clearPaneAnchor(pc.cp)
-		a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+		compSig.BumpDraft()
+		ps.SyncTransientComposerPopovers()
 		return
 	}
 	ps.CloseTransientPopovers()
 	pc.draft.QuotePreviewID, pc.draft.QuoteChips.AnchorRect = quoteID, rect
 	pc.draft.QuoteChips.Version++
 	win.SetAnchorPane(pc.cp)
-	win.SyncAnyPanePopoverSignal()
-	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+	compSig.BumpDraft()
+	ps.SyncTransientComposerPopovers()
 }
 
 func (a *view) removeQuoteChipFor(locale string, pc paneComposer, cardW float32, quoteID string) {
@@ -146,7 +154,10 @@ func (a *view) removeQuoteChipFor(locale string, pc paneComposer, cardW float32,
 	draft.SyncInsertedChips()
 	draft.QuoteChips.Version++
 	a.syncDraftCrossWindow(pc)
-	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+	pc.cp.EnsureComposer().ComposerSignals().BumpDraft()
+	if ps := a.app.PaneScopeFor(pc.cp); ps != nil {
+		ps.SyncTransientComposerPopovers()
+	}
 }
 
 func (a *view) renderQuoteChipMenuFor(pc paneComposer, cardW float32, q state.DraftQuote, closeMenu func()) {
@@ -177,9 +188,10 @@ func (a *view) buildAttachmentStripFor(pc paneComposer, cardW func() float32) {
 	c := ui.Current()
 	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
 	stripCtxMenu := overlay.NewPointMenuController[string]()
+	compSig := pc.cp.EnsureComposer().ComposerSignals()
 	// 按 AttachmentChips.Version + ui.For 按 att.Id 挂载，打字与流式吐 token 期间零重建、不重播弹出动画。
 	imgIDsMemo := ui.NewMemoFunc(func() []string {
-		a.watchDomains(kit.DomainComposer)
+		_ = compSig.WatchDraftRev()
 		_ = pc.draft.AttachmentChips.Version
 		var ids []string
 		for _, item := range pc.draft.Attachments {
@@ -207,7 +219,7 @@ func (a *view) buildAttachmentStripFor(pc paneComposer, cardW func() float32) {
 			ui.Row().Key(pc.scoped("composer-attachments")).Style(s.Padding(10, 16, 0, 16), s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.For(imgIDsMemo, func(id string) string { return id }, func(attID string) {
 					attMemo := ui.NewMemo(func() attThumbSnap {
-						a.watchDomains(kit.DomainComposer)
+						_ = compSig.WatchDraftRev()
 						if att, ok := findAttachmentByID(pc.draft.Attachments, attID); ok {
 							return attThumbSnap{att.Name, att.MediaPath, att.Loading}
 						}
@@ -398,6 +410,48 @@ func (a *view) buildConfigureModelsButtonFor(pc paneComposer) {
 		},
 	})
 }
+func (a *view) syncComposerFromState(
+	c *ui.Context,
+	pc paneComposer,
+	isPopout bool,
+	inputSig *ui.Signal[string],
+	peekCardW func() float32,
+	syncChipsRev func(loc, sid string) bool,
+	curSID string,
+	sidChanged, hasNewCmd bool,
+	cmd pane.DraftSyncCommand,
+) {
+	cw, loc := peekCardW(), ui.Untrack(c.Locale)
+	a.syncAttachmentLocaleOnChangeFor(loc, pc, cw)
+	availW, fs, lh := a.composerChipMetrics(cw)
+	chips := a.buildComposerInlineChipsFor(pc.draft, pc.ac, locales.In(loc))
+	hadPending := pc.draft.PendingDraft != "" || pc.draft.PendingDraftSet
+	a.applyPendingDraftAndQuotes(loc, pc, cw, isPopout, false, chips, nil)
+	if sidChanged || (hasNewCmd && !hadPending) || pc.draft.Input != pc.draft.ComposerField.LastSyncedMD {
+		// 跨会话复用常驻输入框或收到草稿同步指令时即使文本同为空串也强制重置文档，清空旧撤销栈、选区与 IME 组合态。
+		pc.draft.ComposerField.SetMarkdownWithChips(pc.draft.Input, &pc.draft.Input, chips, availW, fs, lh)
+		syncInsertedChipSetFor(pc.draft)
+	}
+	if hasNewCmd && cmd.FocusEnd && !hadPending {
+		pc.draft.ComposerField.SetCaretEnd()
+	}
+	if inputSig.Peek() != pc.draft.Input {
+		inputSig.Set(pc.draft.Input)
+	}
+	if strings.HasPrefix(strings.TrimLeft(pc.draft.Input, " \t"), "/") || strings.ContainsRune(pc.draft.Input, '$') {
+		a.ensureLocalExtensionsLoadedFor(pc)
+	}
+	if pc.draft.PendingFocus {
+		c.Post(func() {
+			if pc.draft.PendingFocus && pc.inputEl != nil && pc.inputEl.Valid() {
+				pc.draft.PendingFocus = false
+				pc.inputEl.Focus()
+			}
+		})
+	}
+	syncChipsRev(loc, curSID)
+}
+
 func (a *view) applyPendingDraftAndQuotes(loc string, pc paneComposer, cardW float32, isPopout, userTyped bool, chips []richinput.InlineChip, syncCross func()) {
 	doCrossSync := func() {
 		if syncCross != nil {
@@ -464,8 +518,10 @@ func (a *view) buildSessionQueueSlotFor(sv *state.SessionView, pc paneComposer) 
 	readRed := a.reducedReader(pal)
 	// 按 *state.SessionView 指针判定是否仍在同一会话，兼容空白草稿首条消息发送后 Draft→Views[newID] 原地晋升。
 	sessionSwitched := func() bool { return a.app.ViewForPane(pc.cp) != sv }
+	compSig := pc.cp.EnsureComposer().ComposerSignals()
 	hasQueueMemo := ui.NewMemo(func() bool {
-		a.watchDomains(kit.DomainChat, kit.DomainComposer)
+		_, _ = a.app.WatchStageNav(), a.app.WatchViewsRev()
+		_, _ = a.app.ViewSignal(sv.Id, sv).WatchQueue(), compSig.WatchDraftRev()
 		return !sessionSwitched() && hasHumanQueueItems(sv.Queue)
 	})
 	exitSpec := ui.Animation{Duration: motion.CollapseSpec().Transition.ExitDuration, Ease: motion.EaseIn}
@@ -491,7 +547,7 @@ func (a *view) buildSessionQueueSlotFor(sv *state.SessionView, pc paneComposer) 
 		exitProg.Animate(0, exitSpec)
 	})
 	mountedMemo := ui.NewMemo(func() bool {
-		a.watchDomains(kit.DomainChat)
+		_, _ = a.app.WatchStageNav(), a.app.WatchViewsRev()
 		return !sessionSwitched() && (hasQueueMemo.Get() || exitProg.Get() > 0.005)
 	})
 	ui.Show(mountedMemo, func() {
@@ -539,11 +595,13 @@ func (a *view) composerAuxFlags(
 	currentView func() *state.SessionView,
 	suppressTodo func() bool,
 ) (planOrTodo, queue bool) {
-	_ = a.app.WatchStageNav()
-	a.watchDomains(kit.DomainChat, kit.DomainOverlays)
+	_, _, _ = a.app.WatchStageNav(), a.app.WatchViewsRev(), a.app.AgentRuntime.Workflow.WatchPlanModeRev()
 	sv := currentView()
 	if sv == nil {
 		return false, false
+	}
+	if sig := a.app.ViewSignal(pc.sid(), sv); sig != nil {
+		_, _, _ = sig.WatchQueue(), sig.WatchTodo(), sig.WatchMessages()
 	}
 	queue = hasHumanQueueItems(sv.Queue)
 	if centered {

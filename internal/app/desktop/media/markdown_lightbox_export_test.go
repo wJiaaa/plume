@@ -115,10 +115,8 @@ func TestMarkdownStandaloneImagesOpenLightboxAndExcludeLinkedAndRemote(t *testin
 		t.Fatal(err)
 	}
 	md := "![图一](one.png)\n\n[![链接图](one.png)](https://example.com)\n\n![远程图](https://example.com/pic.png)\n\n![图二](two.png)\n"
-	view := &state.SessionView{
-		Messages: []*state.ChatMessage{{Id: 42, Mine: false, Text: md, Done: true}},
-	}
-	a.Draft = view
+	view := a.CreateDraftView()
+	view.Messages = []*state.ChatMessage{{Id: 42, Mine: false, Text: md, Done: true}}
 	a.CurrentID = ""
 
 	deskmedia.OpenMarkdownImageLightbox(a, a.CurrentID, "", cwd, 42, "two.png", "图二")

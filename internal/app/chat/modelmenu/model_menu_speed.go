@@ -5,7 +5,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
@@ -36,9 +35,14 @@ func (a *view) buildModelMenuSpeedFooter(
 	readMsgs func() locales.Messages,
 ) {
 	supportsMemo := ui.NewMemo(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainComposer)
-		_ = a.app.Signals.Watch(kit.DomainChat)
+		if targetPane != nil {
+			_ = targetPane.EnsureComposer().ComposerSignals().WatchDraftRev()
+		}
+		_ = a.app.ModelCatalogRev()
+		_ = a.app.WatchStageNav()
+		_ = a.app.Workspace.WatchWorkspaceRev()
+		_ = a.app.SidebarSignals().WatchSessions()
+		_ = a.app.ViewSignal(a.paneSessionID(targetPane), a.app.ViewForPane(targetPane)).WatchMeta()
 		return a.paneSupportsFastMode(targetPane)
 	})
 
@@ -51,9 +55,14 @@ func (a *view) buildModelMenuSpeedFooter(
 			FastLabel:     func() string { return readMsgs().SpeedFast() },
 			FastTooltip:   func() string { return readMsgs().SpeedFastTooltip() },
 			IsFast: func() bool {
-				_ = a.app.Signals.Watch(kit.DomainOverlays)
-				_ = a.app.Signals.Watch(kit.DomainComposer)
-				_ = a.app.Signals.Watch(kit.DomainChat)
+				if targetPane != nil {
+					_ = targetPane.EnsureComposer().ComposerSignals().WatchDraftRev()
+				}
+				_ = a.app.ModelCatalogRev()
+				_ = a.app.WatchStageNav()
+				_ = a.app.Workspace.WatchWorkspaceRev()
+				_ = a.app.SidebarSignals().WatchSessions()
+				_ = a.app.ViewSignal(a.paneSessionID(targetPane), a.app.ViewForPane(targetPane)).WatchMeta()
 				startSessID = a.paneSessionID(targetPane)
 				return llm.IsFastServiceTier(a.serviceTierForPane(targetPane))
 			},
@@ -69,7 +78,6 @@ func (a *view) buildModelMenuSpeedFooter(
 				if a.serviceTierForPane(targetPane) != nextTier {
 					a.chooseServiceTierForPane(targetPane, nextTier)
 				}
-				a.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 			},
 		})
 	})

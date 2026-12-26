@@ -97,16 +97,16 @@ func TestUserBubbleActionsAppearAfterSeqBackfill(t *testing.T) {
 	}
 	dumpSeqPNG("13_user_actions_before_seq.png")
 
-	// 模拟 turn_runner 落盘后写回 res.UserSeq 并通知 kit.DomainChat。
+	// 模拟 turn_runner 落盘后写回 res.UserSeq 并通知会话消息信号。
 	msg.Seq = 0
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	tt.Frame()
 	dumpSeqPNG("14_user_actions_after_seq.png")
 
 	for _, lbl := range wantLabels {
 		if !hasLabel(lbl) {
-			t.Fatalf("回填 Seq=0 并通知 DomainChat 后缺少操作按钮 %q", lbl)
+			t.Fatalf("回填 Seq=0 并通知会话消息信号后缺少操作按钮 %q", lbl)
 		}
 	}
 	if outerBuilds != 1 {

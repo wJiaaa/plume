@@ -125,6 +125,7 @@ func TestEscapeAndBackNavigationAcrossRailPageTerminalAndMarket(t *testing.T) {
 	h.app.AgentRuntime.ExtensionsHub.SetTab(stateext.TabPlugins)
 	h.app.AgentRuntime.ExtensionsHub.Market.OpenDetail("com.plumeai.demo")
 	*h.app.AgentRuntime.ExtensionsHub.FocusFieldPtr(stateext.TabPlugins) = stateext.SearchFocusTag(stateext.TabPlugins)
+	h.app.SyncStageNav()
 	h.app.Signals.Notify()
 	h.settle()
 

@@ -11,7 +11,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -331,15 +330,6 @@ func localeMsgsReader(c *ui.Context, fallback locales.Messages) func() locales.M
 			return locales.In(c.Locale())
 		}
 		return fallback
-	}
-}
-
-func watchAppDomains(a *state.App, domains ...kit.UIDomain) {
-	if a == nil {
-		return
-	}
-	for _, d := range domains {
-		_ = a.Signals.Watch(d)
 	}
 }
 

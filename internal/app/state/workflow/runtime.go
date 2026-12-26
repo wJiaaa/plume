@@ -107,8 +107,12 @@ type Runtime struct {
 	planPanelDraftCount map[string]int              // sessionID -> 右侧计划面板当前可见 Draft 操作栏引用计数
 	planPanelDraftSig   map[string]*ui.Signal[bool] // sessionID -> 右侧计划面板是否正在展示同会话 Draft 操作栏
 
-	permBySess map[string]SessionPermEntry // sessionID -> 单对话权限投影（主线程独占，零锁）
-	permDraft  SessionPermEntry            // 未建库草稿的单对话权限投影（DiscardDraft 清零，转正迁入正式 sid）
+	permBySess     map[string]SessionPermEntry // sessionID -> 单对话权限投影（主线程独占，零锁）
+	permDraft      SessionPermEntry            // 未建库草稿的单对话权限投影（DiscardDraft 清零，转正迁入正式 sid）
+	permRev        *ui.Signal[uint64]          // 单对话/草稿权限投影变更修订号
+	planModeSig    *ui.Signal[uint64]          // 计划模式开关与审批卡弹窗修订号
+	revertModalRev *ui.Signal[uint64]          // 连文件撤回确认弹窗修订号
+	undoConfirmRev *ui.Signal[uint64]          // 交付卡撤销确认弹窗修订号
 }
 
 // EnsureInit 幂等初始化内部全部 map 与缓存。
@@ -188,6 +192,49 @@ func (r *Runtime) DraftPerm() SessionPermEntry {
 	return r.permDraft
 }
 
+func (r *Runtime) bumpPermRev() {
+	if r == nil {
+		return
+	}
+	if r.permRev == nil {
+		r.permRev = ui.NewSignal(uint64(0))
+	}
+	r.permRev.Set(r.permRev.Peek() + 1)
+}
+
+// WatchPermRev 响应式订阅单对话与草稿权限投影变更修订号。
+func (r *Runtime) WatchPermRev() uint64 {
+	if r == nil {
+		return 0
+	}
+	if r.permRev == nil {
+		r.permRev = ui.NewSignal(uint64(0))
+	}
+	return r.permRev.Get()
+}
+
+// WatchPlanModeRev 响应式订阅计划模式状态与审批卡弹层变更修订号。
+func (r *Runtime) WatchPlanModeRev() uint64 {
+	if r == nil {
+		return 0
+	}
+	if r.planModeSig == nil {
+		r.planModeSig = ui.NewSignal(uint64(0))
+	}
+	return r.planModeSig.Get()
+}
+
+// BumpPlanModeRev 递增计划模式状态与审批卡弹层修订号。
+func (r *Runtime) BumpPlanModeRev() {
+	if r == nil {
+		return
+	}
+	if r.planModeSig == nil {
+		r.planModeSig = ui.NewSignal(uint64(0))
+	}
+	r.planModeSig.Set(r.planModeSig.Peek() + 1)
+}
+
 // SetDraftPerm 在主线程更新未建库草稿的单对话权限覆盖并推进代际（空串表示恢复跟随默认）。
 func (r *Runtime) SetDraftPerm(choice approval.PermissionMode) SessionPermEntry {
 	if r == nil {
@@ -197,6 +244,7 @@ func (r *Runtime) SetDraftPerm(choice approval.PermissionMode) SessionPermEntry 
 	r.permDraft.Choice = normalizePermChoice(choice)
 	r.permDraft.Hydrated = true
 	r.permDraft.Saving = false
+	r.bumpPermRev()
 	return r.permDraft
 }
 
@@ -205,7 +253,11 @@ func (r *Runtime) DiscardDraftPerm() {
 	if r == nil {
 		return
 	}
+	had := r.permDraft != (SessionPermEntry{})
 	r.permDraft = SessionPermEntry{}
+	if had {
+		r.bumpPermRev()
+	}
 }
 
 // PromoteDraftPerm 将未建库草稿的权限投影迁入新建的正式会话并清零草稿态；
@@ -225,6 +277,7 @@ func (r *Runtime) PromoteDraftPerm(sessionID string) (SessionPermEntry, bool) {
 		Saving:   false,
 	}
 	r.permBySess[sid] = entry
+	r.bumpPermRev()
 	return entry, entry.Choice != ""
 }
 
@@ -247,6 +300,7 @@ func (r *Runtime) HydrateSessionPerm(sessionID string, choice approval.Permissio
 		Saving:   cur.Saving,
 	}
 	r.permBySess[sid] = next
+	r.bumpPermRev()
 	return next, true
 }
 
@@ -265,6 +319,7 @@ func (r *Runtime) BeginSessionPermChange(sessionID string, choice approval.Permi
 		Saving:   saving,
 	}
 	r.permBySess[sid] = next
+	r.bumpPermRev()
 	return next
 }
 
@@ -286,6 +341,7 @@ func (r *Runtime) BeginSessionPermUpgrade(sessionID string, targetChoice approva
 		Saving:        true,
 	}
 	r.permBySess[sid] = next
+	r.bumpPermRev()
 	return next
 }
 
@@ -306,6 +362,7 @@ func (r *Runtime) CompleteSessionPermSave(sessionID string, rev uint64) (Session
 	}
 	cur.Saving = false
 	r.permBySess[sid] = cur
+	r.bumpPermRev()
 	return cur, true
 }
 
@@ -324,6 +381,7 @@ func (r *Runtime) RollbackSessionPermSave(sessionID string, rev uint64, fallback
 	cur.HasPending = false
 	cur.Saving = false
 	r.permBySess[sid] = cur
+	r.bumpPermRev()
 	return cur, true
 }
 
@@ -333,7 +391,10 @@ func (r *Runtime) ClearSessionPerm(sessionID string) {
 	if r == nil || sid == "" || r.permBySess == nil {
 		return
 	}
-	delete(r.permBySess, sid)
+	if _, ok := r.permBySess[sid]; ok {
+		delete(r.permBySess, sid)
+		r.bumpPermRev()
+	}
 }
 
 // IsTranscriptPlanAlive 响应式报告指定会话嵌入对话流的计划卡是否仍处于挂载、完成停留或退场动画中。
@@ -505,7 +566,7 @@ func (r *Runtime) CleanupSession(sessionID, uiKey string) {
 		delete(r.planPanelDraftSig, sessionID)
 		delete(r.PlanModeBySess, sessionID)
 		delete(r.PlanModeRev, sessionID)
-		delete(r.permBySess, sessionID)
+		r.ClearSessionPerm(sessionID)
 		delete(r.ChoiceDismissed, sessionID)
 		delete(r.PendingOutcomeReply, sessionID)
 		prefix := sessionID + ":"
@@ -526,9 +587,11 @@ func (r *Runtime) CleanupSession(sessionID, uiKey string) {
 		}
 		if r.RevertModal != nil && r.RevertModal.SessionID == sessionID {
 			r.RevertModal = nil
+			r.BumpRevertModal()
 		}
 		if r.UndoConfirm != nil && r.UndoConfirm.SessionID == sessionID {
 			r.UndoConfirm = nil
+			r.BumpUndoConfirm()
 		}
 	}
 }
@@ -538,10 +601,15 @@ func (r *Runtime) ClosePopovers() {
 	if r == nil {
 		return
 	}
+	changed := false
 	for _, rev := range r.PlanReviews {
-		if rev != nil {
+		if rev != nil && rev.ModelMenuOpen {
 			rev.ModelMenuOpen = false
+			changed = true
 		}
+	}
+	if changed {
+		r.BumpPlanModeRev()
 	}
 }
 

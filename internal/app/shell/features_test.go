@@ -481,7 +481,7 @@ func TestAttachmentsPerSessionDraftAndInputHistory(t *testing.T) {
 		t.Fatal("应成功粘贴剪贴板图片")
 	}
 	h.app.Composer.Input = "未发草稿"
-	h.app.Signals.Notify(kit.DomainComposer)
+	h.app.Composer.ComposerSignals().BumpDraft()
 	h.settle()
 	if len(h.app.Composer.Attachments) != 2 {
 		t.Fatalf("应挂上 2 个附件，实际 %d", len(h.app.Composer.Attachments))
@@ -509,7 +509,8 @@ func TestAttachmentsPerSessionDraftAndInputHistory(t *testing.T) {
 	h.app.Composer.Input = ""
 	h.app.Composer.Attachments = nil
 	h.app.Composer.PendingFocus = true
-	h.app.Signals.Notify(kit.DomainComposer)
+	h.app.Composer.ComposerSignals().PushDraftSync("", false, false, false)
+	h.app.Composer.ComposerSignals().BumpDraft()
 	h.settle()
 	h.tester.Key(0, ui.KeyUp)
 	h.tester.Frame()

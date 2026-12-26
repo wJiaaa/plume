@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -223,7 +222,7 @@ func TestToolCallDetailLiveOutputUpdatesInPlaceWithoutRebuild(t *testing.T) {
 		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 		theme.Bind(theme.StaticReader(p))
 		ui.Column().Style(s.Width(s.Fill)).Children(func() {
-			newView(a, &Host{}).buildToolCallDetail("s-live-p4", "item-live-p4", tc, "")
+			newView(a, &Host{}).buildToolCallDetail(nil, "s-live-p4", "item-live-p4", tc, "")
 		})
 	}, 640, 360)
 	defer tt.Close()
@@ -233,9 +232,9 @@ func TestToolCallDetailLiveOutputUpdatesInPlaceWithoutRebuild(t *testing.T) {
 	}
 	firstStats := tt.Stats()
 
-	// 连续追加实时输出并通知 DomainChat：正文应原地更新且不重建整卡。
+	// 连续追加实时输出并推送工具增量信号：正文应原地更新且不重建整卡。
 	tc.LiveOutput = "line-1\nline-2\nline-3\n"
-	a.Signals.Notify(kit.DomainChat)
+	tc.BumpDelta()
 	tt.Frame()
 
 	if !tt.HasText("line-3") {

@@ -124,16 +124,16 @@ func TestSendToSessionValidationDeliveryModesAndDirectAcceptance(t *testing.T) {
 	// 4. 空白页创建草稿发送（sessionID == "" && CurrentID == ""）。
 	a.CurrentID = ""
 	a.ActivePane().SessionID = ""
-	a.Draft = nil
+	a.DiscardDraftView(nil)
 	draftTurnID, err := tc.SendToSession("", "空白页首句", commands.DeliveryDefault)
-	if err != nil || !strings.HasPrefix(draftTurnID, "turn-") || a.Draft == nil {
-		t.Fatalf("空白页 SendToSession 应创建草稿并返回 turn ID：turnID=%q draft=%v err=%v", draftTurnID, a.Draft, err)
+	if err != nil || !strings.HasPrefix(draftTurnID, "turn-") || a.DraftView() == nil {
+		t.Fatalf("空白页 SendToSession 应创建草稿并返回 turn ID：turnID=%q draft=%v err=%v", draftTurnID, a.DraftView(), err)
 	}
 	waitCond(t, updates, "等待空白页草稿首轮完成", func() bool {
 		mu.Lock()
 		n := len(executed)
 		mu.Unlock()
-		return n == 3 && a.Draft == nil
+		return n == 3 && a.DraftView() == nil
 	})
 }
 

@@ -11,7 +11,6 @@ import (
 
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -58,7 +57,7 @@ func TestRunningIndicatorExcludesHumanWaitDuration(t *testing.T) {
 	m1.StartedAt = c.Now()
 	m1.RunStartedAt = c.Now()
 	sv.TurnRun = state.TurnRunMetrics{}
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpRunning()
 	tt.Frame()
 
 	// 1. 正常运行 12 秒。
@@ -80,7 +79,8 @@ func TestRunningIndicatorExcludesHumanWaitDuration(t *testing.T) {
 			}},
 		},
 	}}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	if !tt.HasText("等待你的回答") {
 		t.Fatalf("等待 ask_user 时运行行应切到「等待你的回答」，实际 texts=%q", tt.Texts())
@@ -96,7 +96,8 @@ func TestRunningIndicatorExcludesHumanWaitDuration(t *testing.T) {
 		Input:     []byte(`{"command":"make check-fast","description":"执行快速校验"}`),
 		StartedAt: c.Now(),
 	}}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	tt.Advance(8 * time.Second)
 	tt.Frame()

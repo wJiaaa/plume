@@ -89,7 +89,6 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 	c := ui.Current()
 	resolveChatModel := func() (state.ComposerModel, bool) {
 		_ = a.app.ModelCatalogRev()
-		_ = a.app.Signals.Watch(kit.DomainComposer)
 		id := strings.TrimSpace(a.app.Prefs.Model())
 		if idx := a.app.ModelIndexByID(id); idx >= 0 {
 			return a.app.Models[idx], true
@@ -128,7 +127,6 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 	return defaultmodels.Host{
 		DefaultChatModel: func() string {
 			_ = a.app.ModelCatalogRev()
-			_ = a.app.Signals.Watch(kit.DomainComposer)
 			id := strings.TrimSpace(a.app.Prefs.Model())
 			if id == "" || a.app.ModelIndexByID(id) < 0 {
 				if active, ok := a.app.ActiveModel(); ok {
@@ -158,17 +156,14 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 		},
 		ChatModels: func() []modelpicker.Option {
 			_ = a.app.ModelCatalogRev()
-			_ = a.app.Signals.Watch(kit.DomainComposer)
 			return composerModelPickerOptions(a.app.Models)
 		},
 		ImageModels: func() []modelpicker.Option {
 			_ = a.app.ModelCatalogRev()
-			_ = a.app.Signals.Watch(kit.DomainComposer)
 			return composerModelPickerOptions(setproviders.ImageModels(a.app))
 		},
 		EffectiveImageHint: func() string {
 			_ = a.app.ModelCatalogRev()
-			_ = a.app.Signals.Watch(kit.DomainComposer)
 			imgs := setproviders.ImageModels(a.app)
 			if len(imgs) > 0 {
 				return strings.TrimSpace(imgs[0].Name)

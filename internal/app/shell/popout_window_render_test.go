@@ -18,23 +18,23 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
 
 // TestT1ApplyComposerDraftToPopoutNotifiesComposerWhenMainDiffers 验证当主窗显示会话 A、
 // 独立会话窗显示会话 B（SyncSessionWindowDraftByID 中 updatedMain == false）时，
-// ApplyComposerDraft 仍必须触发 kit.DomainComposer 与 SidebarSignals().SessionsRev 通知，确保独立会话窗输入框同步刷新。
+// ApplyComposerDraft 仍必须触发目标窗格 ComposerSignals().WatchDraftRev 与 SidebarSignals().SessionsRev 通知，确保独立会话窗输入框同步刷新。
 func TestApplyComposerDraftToPopoutNotifiesComposerWhenMainDiffers(t *testing.T) {
 	h := newHarness(t)
 	h.app.ReplaceSessionList([]session.Summary{
 		{ID: "sess-main", Title: "Main Session"},
 		{ID: "sess-popout", Title: "Popout Session"},
 	})
-	h.app.CurrentID = "sess-main"
-	h.app.Views["sess-main"] = &state.SessionView{Id: "sess-main"}
-	h.app.Views["sess-popout"] = &state.SessionView{Id: "sess-popout"}
+	h.app.CommitActiveSession("sess-main")
+	h.app.SyncStageNav()
+	attachTestSessionView(&h.app.App, "sess-main", &state.SessionView{Id: "sess-main"})
+	attachTestSessionView(&h.app.App, "sess-popout", &state.SessionView{Id: "sess-popout"})
 
 	sw := &state.SessionPopoutWindow{
 		SessionID: "sess-popout",
@@ -42,13 +42,14 @@ func TestApplyComposerDraftToPopoutNotifiesComposerWhenMainDiffers(t *testing.T)
 	}
 	cp := sw.EnsurePane()
 	h.app.SessionWindows = map[string]*state.SessionPopoutWindow{"sess-popout": sw}
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 
 	var composerNotifies, sidebarNotifies int
 	popTester := ui.NewTester(func() {
 		ui.Text(func() string {
-			h.app.Signals.Watch(kit.DomainComposer)
+			_ = cp.EnsureComposer().ComposerSignals().WatchDraftRev()
 			composerNotifies++
 			return cp.Composer.Input
 		})
@@ -65,7 +66,7 @@ func TestApplyComposerDraftToPopoutNotifiesComposerWhenMainDiffers(t *testing.T)
 	beforeSidebar := sidebarNotifies
 
 	h.app.sessions.ApplyComposerDraft("sess-popout", "draft for popout", false, nil)
-	h.applyUntil("等待 ApplyComposerDraft 派发 DomainComposer 通知", func() bool {
+	h.applyUntil("等待 ApplyComposerDraft 派发窗格草稿修订通知", func() bool {
 		popTester.Frame()
 		return composerNotifies > beforeComposer && sidebarNotifies > beforeSidebar
 	})
@@ -80,7 +81,7 @@ func TestApplyComposerDraftToPopoutNotifiesComposerWhenMainDiffers(t *testing.T)
 		t.Fatalf("共享草稿池未同步：got=%q", h.app.SavedSessionDraft("sess-popout").Text)
 	}
 	if composerNotifies <= beforeComposer {
-		t.Fatalf("updatedMain==false 时漏发 kit.DomainComposer 通知：%d -> %d", beforeComposer, composerNotifies)
+		t.Fatalf("updatedMain==false 时漏发窗格草稿修订通知：%d -> %d", beforeComposer, composerNotifies)
 	}
 	if sidebarNotifies <= beforeSidebar {
 		t.Fatalf("updatedMain==false 时漏发 SidebarSignals().SessionsRev 通知：%d -> %d", beforeSidebar, sidebarNotifies)
@@ -269,7 +270,8 @@ func TestRetryConfirmationKeepsRequestedSessionAfterNavigation(t *testing.T) {
 	if !tester.HasText(locales.In("zh-Hans").RetryConfirmTitle()) {
 		t.Fatal("壳层重试动作应挂载确认框")
 	}
-	a.CurrentID = "s-2"
+	a.CommitActiveSession("s-2")
+	a.SyncStageNav()
 	a.ActivePane().SessionID = "s-2"
 	if err := tester.Click(locales.In("zh-Hans").RetryConfirmButton()); err != nil {
 		t.Fatal(err)

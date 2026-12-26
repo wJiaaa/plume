@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -588,13 +587,13 @@ func TestChildPaneSelectionQuotePopoutAndReadOnlyGuards(t *testing.T) {
 
 		// 本弹出窗自身打开模态层时应隐藏浮条，关闭后恢复，随后 CloseTransientPopovers 应立刻收起。
 		popWin.CmdK.Open = true
-		a.Signals.Notify(kit.DomainOverlays)
+		popWin.SyncCmdKSignals()
 		tt.Frame()
 		if tt.HasText("引用到输入框") {
 			t.Fatal("独立弹出窗自身存在模态层时应隐藏划词浮条")
 		}
 		popWin.CmdK.Open = false
-		a.Signals.Notify(kit.DomainOverlays)
+		popWin.SyncCmdKSignals()
 		tt.Frame()
 		if !tt.HasText("引用到输入框") {
 			t.Fatal("本弹出窗模态层关闭后选区仍在，划词浮条应恢复展示")
@@ -699,7 +698,8 @@ func TestChildPaneTriggersEnsureSessionLoadedWithoutEmptyFlash(t *testing.T) {
 					{Id: 2, Seq: 1, Mine: false, Text: "重启前的侧聊回答", Done: true},
 				},
 			}
-			a.Signals.Notify(kit.DomainChat)
+			a.BumpViewsRev()
+			a.ViewSignal(id, a.Views[id]).BumpMessages()
 		},
 	}
 	child := NewChildPane(h)

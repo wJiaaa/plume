@@ -17,7 +17,6 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -85,7 +84,7 @@ func (t *Controller) StartAutoTitleAsync(
 			if err == nil && ok && !view.Disposed && a.Views[sid] == view {
 				sidebarsess.ApplyAutoTitle(a, updated)
 				a.SidebarSignals().BumpSessions()
-				a.Signals.Notify(kit.DomainChat)
+				a.ViewSignal(sid, view).BumpMeta()
 			}
 		})
 	}()
@@ -100,10 +99,10 @@ func (t *Controller) finishOrphanDeletionOnUI(sessionID string, delErr error) {
 	if delErr != nil {
 		log.Printf("plume: delete orphan draft session %q failed: %v", sessionID, delErr)
 		if t.App != nil {
-			t.App.ErrorText = delErr.Error()
+			t.App.SetErrorText(delErr.Error())
+			t.App.BumpChatBanner()
 			t.App.PushToast(ui.Toast{Title: locales.AppHistoryUpdateFailedToast(delErr.Error()), Type: "error"})
 			t.App.SidebarSignals().BumpSessions()
-			t.App.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
 		}
 	}
 	if t.Sessions != nil {
@@ -292,6 +291,7 @@ func (t *Controller) adoptDraft(view *state.SessionView, summary session.Summary
 	a.Composer.DraftServiceTier = ""
 	if planMode {
 		a.AgentRuntime.Workflow.PlanDraftMode = false
+		a.AgentRuntime.Workflow.BumpPlanModeRev()
 	}
 	// 因为当前草稿面板与浏览器草稿池归属正在转正的 view，即便建库期间主窗已切去其他会话也须同步过继，
 	// 且下层 panelCtrl.AdoptDraft 与 MigrateDraftBrowserSession 不会抢夺非空主窗焦点。
@@ -313,7 +313,8 @@ func (t *Controller) adoptDraft(view *state.SessionView, summary session.Summary
 	}
 	a.SyncStageNav()
 	a.SidebarSignals().BumpSessions()
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sid, view).BumpLifecycle()
+	a.SyncAnyRunning()
 	return true
 }
 
@@ -338,6 +339,7 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 		reply.InteractionCard = &cp
 	}
 	reply.Done = true
+	reply.FinishStreamBuffers()
 	reply.SyncStream(true)
 	reply.Retry = nil
 	if stored.FinishedAt > 0 {
@@ -396,6 +398,10 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 	view.LastToolName = ""
 	view.LastToolSummary = ""
 	a.SyncKeepAwake()
+	a.SyncAnyRunning()
+	viewSig := a.ViewSignal(view.Id, view)
+	viewSig.BumpRunning()
+	viewSig.BumpMessages()
 	if view.Id != "" {
 		outcome := "completed"
 		switch {
@@ -423,13 +429,14 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 	}
 	orphaned := view.Disposed ||
 		(view.Id != "" && a.Views[view.Id] != view) ||
-		(view.Id == "" && a.Draft != view)
+		(view.Id == "" && a.DraftView() != view)
 	if orphaned {
 		t.cancelRevealPump(view)
 		view.PendingResend = nil
 		view.PendingSendNow = nil
 		view.Queue = nil
 		view.QueueOpGen++
+		viewSig.BumpQueue()
 		t.refreshPopoutAndTray()
 		return
 	}
@@ -539,7 +546,8 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 		}
 	}
 	a.SidebarSignals().BumpSessions()
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
+	bumpComposerDraftForSession(a, view.Id)
+	viewSig.BumpMeta()
 	t.refreshPopoutAndTray()
 }
 
@@ -609,7 +617,12 @@ func (t *Controller) StopSession(sessionID string) {
 		turnhost.NotifyStoppedWithWakeups(a, canceled)
 	}
 	a.SidebarSignals().BumpSessions()
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
+	bumpComposerDraftForSession(a, view.Id)
+	sig := a.ViewSignal(view.Id, view)
+	sig.BumpRunning()
+	sig.BumpMessages()
+	sig.BumpQueue()
+	a.SyncAnyRunning()
 	if t.NotifyPopoutWindows != nil {
 		t.NotifyPopoutWindows()
 	} else {

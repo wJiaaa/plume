@@ -209,11 +209,30 @@ func (a *view) buildRunningIndicatorReactive(
 	}
 
 	snapMemo := ui.NewMemoFunc(func() runningViewSnap {
-		_ = a.app.Signals.Watch(kit.DomainChat)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		if sig := a.app.ViewSignal(sid, sv); sig != nil {
+			_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchMeta()
+		}
+		_, _ = a.app.WatchApprovalsRev(), a.app.ModelCatalogRev()
 		_ = clockTick.Get()
-		if m := readMsg(); m != nil {
-			_ = m.EnsureStream().Progress.Get()
+		m := readMsg()
+		if m != nil {
+			ss := m.EnsureStream()
+			_, _ = ss.Progress.Get(), ss.Done.Get()
+			for _, tc := range m.ToolCalls {
+				if tc != nil && !tc.Done {
+					_ = tc.WatchDeltaRev()
+				}
+			}
+		}
+		for _, tm := range readTurnMsgs() {
+			if tm == nil || tm == m {
+				continue
+			}
+			for _, tc := range tm.ToolCalls {
+				if tc != nil && !tc.Done {
+					_ = tc.WatchDeltaRev()
+				}
+			}
 		}
 		return computeSnap(c.Now())
 	}, runningViewSnapEqual)

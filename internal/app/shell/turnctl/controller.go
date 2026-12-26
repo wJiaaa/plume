@@ -23,7 +23,6 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/workflow"
@@ -286,7 +285,7 @@ func (t *Controller) captureWorktreeLaunchOnUI(sessionID, newProjectID, newCWD s
 			sel := t.Worktree.ConsumePickForProject(projID)
 			selected = &sel
 			if sel {
-				a.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
+				a.Workspace.BumpWorkspace()
 			}
 		}
 		return projID, projRoot, selected
@@ -383,7 +382,8 @@ func (t *Controller) prepareTurnWorkspaceForTurn(
 			sb := t.App.SidebarSignals()
 			sb.BumpSessions()
 			sb.BumpProjects()
-			t.App.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+			t.App.Workspace.BumpWorkspace()
+			bumpComposerDraftForSession(t.App, sessionID)
 		})
 	}
 	if err != nil {
@@ -391,7 +391,8 @@ func (t *Controller) prepareTurnWorkspaceForTurn(
 			sb := t.App.SidebarSignals()
 			sb.BumpSessions()
 			sb.BumpProjects()
-			t.App.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+			t.App.Workspace.BumpWorkspace()
+			bumpComposerDraftForSession(t.App, sessionID)
 			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 				t.FinishReply(snap.view, curReply, agent.TurnResult{Reply: llm.Message{StopReason: llm.StopAborted}}, nil)
 				return
@@ -404,4 +405,15 @@ func (t *Controller) prepareTurnWorkspaceForTurn(
 		snap.scopeSnap.CWD = newCWD
 	}
 	return true
+}
+
+func bumpComposerDraftForSession(a *state.App, sid string) {
+	if a == nil {
+		return
+	}
+	for _, cp := range a.DraftPanes() {
+		if cp != nil && (sid == "" || cp.SessionID == sid) {
+			cp.EnsureComposer().ComposerSignals().BumpDraft()
+		}
+	}
 }

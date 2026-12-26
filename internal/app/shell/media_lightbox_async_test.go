@@ -15,7 +15,6 @@ import (
 
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 )
@@ -151,7 +150,6 @@ func TestTranscriptInlineVideoFrameClickOpensLightboxAndBubbleThumbRefreshes(t *
 	if greenPixels < 200 {
 		t.Fatalf("用户消息气泡应渲染出真实绿色图片缩略图而非灰框占位，greenPixels=%d", greenPixels)
 	}
-	_ = kit.DomainChat
 }
 
 func makeLargeNoisyPNG(t *testing.T, w, h int) []byte {

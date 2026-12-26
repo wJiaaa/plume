@@ -44,8 +44,8 @@ func newTurnCtlHarness(t *testing.T) (*state.App, *session.Store, *sessionctl.Co
 		NewProviderModel: func(state.ComposerModel) agent.Model { return noopModel{} },
 		Prefs:            state.NewPrefsStore(state.DefaultPreferences()),
 		Views:            map[string]*state.SessionView{},
-		History:          []string{""},
 	}
+	a.PushHistory("")
 	sc := sessionctl.New(a)
 	tc := turnctl.New(a, sc)
 	tc.SidebarSess = &sidebarsess.Host{

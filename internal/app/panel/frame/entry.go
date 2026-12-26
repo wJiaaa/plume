@@ -376,7 +376,7 @@ func (c *Controller) buildDiagnosticsOverlays() {
 		_ = c.app.AgentRuntime.JobsPanel.WatchModalRev()
 		pSig := c.app.PanelSignals()
 		_, _ = pSig.WatchPanelModal(), pSig.WatchFrame()
-		_ = c.app.Signals.Watch(kit.DomainChat)
+		_ = c.app.WatchStageNav()
 		if !c.hasDiagnosticsModalOpen() {
 			return diagOverlayKey{}
 		}

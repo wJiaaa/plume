@@ -215,7 +215,9 @@ func (a *app) wireChatHosts() {
 			// 提交前退出原地编辑态，避免异步读取磁盘技能或引用会话期间重复触发提交。
 			msg.InlineEditing = false
 			msg.InlineEditDraft = ""
-			s.Signals.Notify(kit.DomainChat)
+			if sig := s.ViewSignal(sid, s.ViewForPane(cp)); sig != nil {
+				sig.BumpMeta()
+			}
 			syncText, _, syncErr, async := chatcomposer.ExpandComposerForSessionAsync(s, sid, rawEdited, func(text string, _ commands.Delivery, errMsg string) {
 				if errMsg != "" {
 					s.PushToast(ui.Toast{Title: errMsg, Type: "error"})
@@ -338,7 +340,8 @@ func (a *app) setDefaultPermission(mode agent.PermissionMode) {
 	}
 	a.turns.ApplyDefaultPermissionChange()
 	a.collab.RejudgeAllAwaitingOnUI()
-	s.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
+	s.Workspace.BumpWorkspace()
+	s.Signals.Notify(kit.DomainOverlays)
 }
 
 func (a *app) onActiveSessionChanged(sessionID string) {

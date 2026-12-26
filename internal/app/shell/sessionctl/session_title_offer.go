@@ -11,7 +11,6 @@ import (
 
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -42,7 +41,9 @@ func (c *Controller) buildChatTitleOfferControl(
 	a := c.App
 	ui.DynamicOn(func() titleOfferViewKey {
 		_ = a.SidebarSignals().WatchSessions()
-		_ = a.Signals.Watch(kit.DomainChat)
+		if sessionID != "" {
+			_ = a.SessionSignal(sessionID).WatchMeta()
+		}
 		sum, ok := a.FindSession(sessionID)
 		if !ok || sum.Archived || sum.TitleEdited {
 			return titleOfferViewKey{}
@@ -336,8 +337,9 @@ func (c *Controller) AcceptTitleOffer(sessionID string, ordinal int) {
 			cur.TitleRefresh = updated.TitleRefresh.Clone()
 		}) {
 			deskwin.NotifyPopoutWindows(a)
+			a.SidebarSignals().BumpSessions()
 			a.SidebarSignals().BumpMenus()
-			a.Signals.Notify(kit.DomainChat)
+			a.ViewSignal(sessionID, a.Views[sessionID]).BumpMeta()
 		}
 	}
 
@@ -403,8 +405,9 @@ func (c *Controller) DismissTitleOffer(sessionID string, ordinal int, suppress b
 			cur.TitleRefresh = updated.TitleRefresh.Clone()
 		}) {
 			deskwin.NotifyPopoutWindows(a)
+			a.SidebarSignals().BumpSessions()
 			a.SidebarSignals().BumpMenus()
-			a.Signals.Notify(kit.DomainChat)
+			a.ViewSignal(sessionID, a.Views[sessionID]).BumpMeta()
 		}
 	}
 

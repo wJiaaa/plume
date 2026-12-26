@@ -11,7 +11,6 @@ import (
 
 	"plume/internal/app/chat/modelmenu"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -174,9 +173,9 @@ func TestInitialSessionTitleAppearsBeforeTurnCompletes(t *testing.T) {
 		close(releaseTurn)
 		t.Fatal("首条消息推导的初始标题不应置位 TitleEdited")
 	}
-	if a.SidebarSignals().PeekSessions() == 0 || a.Signals.Signal(kit.DomainChat).Peek() == 0 {
+	if a.SidebarSignals().PeekSessions() == 0 || a.ViewSignal(sid, draft).MetaRev.Peek() == 0 {
 		close(releaseTurn)
-		t.Fatal("初始标题同步后应通知侧栏与对话顶栏信号")
+		t.Fatal("初始标题同步后应通知侧栏与对话顶栏元状态信号")
 	}
 	if popoutRefreshes == 0 {
 		close(releaseTurn)

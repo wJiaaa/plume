@@ -146,7 +146,6 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 	layoutMemo := ui.NewMemo(func() shellLayoutSnap {
 		a.watchLayoutSignals()
 		_, _ = a.PluginsSignals().WatchCatalog(), a.PanelSignals().WatchFrame()
-		_ = a.Signals.Watch(kit.DomainOverlays)
 		_, _ = sidebarDragW.Get(), panelDragW.Get()
 		sz, bar := winSize.Get(), barSig.Get()
 		winW, winH := sz.Width, sz.Height

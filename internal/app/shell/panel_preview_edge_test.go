@@ -48,7 +48,8 @@ func TestPreviewImageResizeConvergesWithoutRepaintLoop(t *testing.T) {
 
 	h.app.Projects = []project.Project{{ID: "p-rsz", Name: "demo", Path: root}}
 	h.app.ReplaceSessionList([]session.Summary{{ID: "s-rsz", ProjectID: "p-rsz", CWD: root, Title: "rsz-test"}})
-	h.app.CurrentID = "s-rsz"
+	h.app.CommitActiveSession("s-rsz")
+	h.app.SyncStageNav()
 	h.notifyAll()
 
 	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, bannerPath)
@@ -129,7 +130,8 @@ func TestPreviewRevealHighlightClearsOnTailSlice(t *testing.T) {
 
 	h.app.Projects = []project.Project{{ID: "p-big", Name: "demo", Path: root}}
 	h.app.ReplaceSessionList([]session.Summary{{ID: "s-big", ProjectID: "p-big", CWD: root, Title: "big-test"}})
-	h.app.CurrentID = "s-big"
+	h.app.CommitActiveSession("s-big")
+	h.app.SyncStageNav()
 	h.notifyAll()
 
 	// 跳行打开 >4 MiB 大文件（进入 SliceHead），先确认第 12 行被高亮。
@@ -188,7 +190,8 @@ func TestPreviewHeaderTreeSearchAbortReopenRecovers(t *testing.T) {
 
 	h.app.Projects = []project.Project{{ID: "p-srch", Name: "demo", Path: root}}
 	h.app.ReplaceSessionList([]session.Summary{{ID: "s-srch", ProjectID: "p-srch", CWD: root, Title: "srch-test"}})
-	h.app.CurrentID = "s-srch"
+	h.app.CommitActiveSession("s-srch")
+	h.app.SyncStageNav()
 	h.notifyAll()
 
 	m := locales.In("zh-Hans")
@@ -269,7 +272,8 @@ func TestPreviewMarkdownAutoRefreshAndNoSpuriousReload(t *testing.T) {
 
 	h.app.Projects = []project.Project{{ID: "p-md", Name: "demo", Path: root}}
 	h.app.ReplaceSessionList([]session.Summary{{ID: "s-md", ProjectID: "p-md", CWD: root, Title: "md-test"}})
-	h.app.CurrentID = "s-md"
+	h.app.CommitActiveSession("s-md")
+	h.app.SyncStageNav()
 	h.notifyAll()
 
 	// 同时打开未改动对照文件与 Markdown 渲染态文件。

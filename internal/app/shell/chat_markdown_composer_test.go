@@ -155,14 +155,15 @@ func TestFileChipAbsolutePathGitFuzzyCandidatesAndStreamingQuietWindow(t *testin
 
 	// 3. 流式 300ms 停等判断
 	now := time.Now()
-	h.app.Draft = &state.SessionView{
-		Messages: []*state.ChatMessage{
-			{Id: 10, Done: false, ProgressAt: now.Add(-100 * time.Millisecond)},
-			{Id: 11, Done: false, ProgressAt: now.Add(-450 * time.Millisecond)},
-			{Id: 12, Done: true, ProgressAt: now},
-		},
+	h.app.DiscardDraftView(nil)
+	draft := h.app.CreateDraftView()
+	draft.Messages = []*state.ChatMessage{
+		{Id: 10, Done: false, ProgressAt: now.Add(-100 * time.Millisecond)},
+		{Id: 11, Done: false, ProgressAt: now.Add(-450 * time.Millisecond)},
+		{Id: 12, Done: true, ProgressAt: now},
 	}
-	h.app.CurrentID = ""
+	h.app.CommitActiveSession("")
+	h.app.SyncStageNav()
 	if chatfilelink.IsMessageQuietForFuzzyFileRef(&h.app.App, 10, now) {
 		t.Fatal("流式更新后不足 300ms 时不应放行模糊查找")
 	}

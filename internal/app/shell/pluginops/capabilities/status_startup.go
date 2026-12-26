@@ -17,7 +17,7 @@ import (
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
-// StartSessionStatusObserver 须在 UI 主线程调用：基于 state.App.Signals 变化（零轮询、零锁）
+// StartSessionStatusObserver 须在 UI 主线程调用：基于 state.App 细粒度原生信号变化（零轮询、零锁）
 // 追踪全部活跃/待审批/已完成/运行中会话状态摘要并推送至 SessionLiveHub；
 // 当无任何已就绪 live 观察者时在扫描 state.App 前 O(1) 短路，实现零遍历开销。
 // 返回 syncReady（目录变更后向新就绪 observe="all"/"owned" 插件定向补发初态）与幂等 stop 函数。
@@ -38,18 +38,28 @@ func StartSessionStatusObserver(a *state.App, pluginRT *pluginruntime.Runtime) (
 	var disposed atomic.Bool
 	firstSync := true
 	type statusObsKey struct {
-		sidebar, overlays, chat uint64
-		stage                   state.StageNavSnapshot
+		sidebar, overlays, approvals, views, runningSum uint64
+		anyRunning                                      bool
+		stage                                           state.StageNavSnapshot
 	}
 	ui.Watch(func() statusObsKey {
 		if disposed.Load() {
 			return statusObsKey{}
 		}
+		var runningSum uint64
+		for sid, v := range a.Views {
+			if sid != "" && v != nil {
+				runningSum += a.ViewSignal(sid, v).WatchRunning()
+			}
+		}
 		return statusObsKey{
-			sidebar:  a.SidebarSignals().WatchSessions(),
-			overlays: a.Signals.Watch(kit.DomainOverlays),
-			chat:     a.Signals.Watch(kit.DomainChat),
-			stage:    a.WatchStageNav(),
+			sidebar:    a.SidebarSignals().WatchSessions(),
+			overlays:   a.Signals.Watch(kit.DomainOverlays),
+			approvals:  a.WatchApprovalsRev(),
+			views:      a.WatchViewsRev(),
+			runningSum: runningSum,
+			anyRunning: a.WatchAnyRunning(),
+			stage:      a.WatchStageNav(),
 		}
 	}, func(_, _ statusObsKey) {
 		// 因为 ui.Watch 挂载时会同步跑一次 apply，初态已按需同步给 LiveHub，所以跳过首帧避免重复广播。

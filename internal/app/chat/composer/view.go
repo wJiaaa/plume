@@ -5,7 +5,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -16,15 +15,6 @@ type view struct {
 
 func newView(a *state.App, h *Host) *view {
 	return &view{app: a, host: h.orEmpty()}
-}
-
-func (a *view) watchDomains(ds ...kit.UIDomain) {
-	if a == nil {
-		return
-	}
-	for _, d := range ds {
-		_ = a.app.Signals.Watch(d)
-	}
 }
 
 func (a *view) reducedReader(r ui.Reader[theme.Palette]) func() bool {

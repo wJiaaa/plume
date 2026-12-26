@@ -221,8 +221,9 @@ func TestModelSwitchSessionChangeUpdatesInstantlyWithoutMotion(t *testing.T) {
 	}
 
 	// 1. 切换到使用不同模型的另一会话：当帧必须直接落到目标模型与目标宽度，不播放退旧翻落与宽度弹簧。
-	a.CurrentID = "s-long"
+	a.CommitActiveSession("s-long")
 	a.Composer.Panes.Primary.SessionID = "s-long"
+	a.SyncStageNav()
 	a.SyncSessionModelAndEffortOnSwitch()
 	tester.Frame()
 

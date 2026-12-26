@@ -93,7 +93,8 @@ func TestPreviewReuseSameFileDoesNotFlickerOrResetState(t *testing.T) {
 
 	h.app.Projects = []project.Project{{ID: "p-reuse", Name: "demo", Path: root}}
 	h.app.ReplaceSessionList([]session.Summary{{ID: "s-reuse", ProjectID: "p-reuse", CWD: root, Title: "reuse-test"}})
-	h.app.CurrentID = "s-reuse"
+	h.app.CommitActiveSession("s-reuse")
+	h.app.SyncStageNav()
 	h.ctrl().ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-reuse"})
 
 	m := locales.In("zh-Hans")
@@ -290,7 +291,8 @@ func TestPreviewSeamlessManualReloadDoesNotFlashLoading(t *testing.T) {
 
 	h.app.Projects = []project.Project{{ID: "p-man", Name: "demo", Path: root}}
 	h.app.ReplaceSessionList([]session.Summary{{ID: "s-man", ProjectID: "p-man", CWD: root, Title: "man-test"}})
-	h.app.CurrentID = "s-man"
+	h.app.CommitActiveSession("s-man")
+	h.app.SyncStageNav()
 	h.ctrl().ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-man"})
 
 	m := locales.In("zh-Hans")

@@ -101,8 +101,10 @@ func seedSessionWithFileChange(t *testing.T, h *harness, cwd, relPath, beforeCon
 			{Id: 3, Seq: 3, Text: "全部就绪。", Done: true},
 		},
 	}
-	h.app.Views[sess.ID] = view
-	h.app.CurrentID = sess.ID
+	attachTestSessionView(&h.app.App, sess.ID, view)
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	return sess.ID, view, absPath, 0
 }
@@ -197,7 +199,7 @@ func TestDeliveryCardHiddenWhenNoNetFilesDespiteWarnings(t *testing.T) {
 		IDs:     []string{"00000000-0000-4000-8000-000000000001"},
 		Warning: "命令执行前已有超过 200 个未提交改动文件，本次命令变更未完整记录",
 	}
-	h.app.Views[sess.ID] = &state.SessionView{
+	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{
 		Id: sess.ID,
 		Messages: []*state.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "跑测试", Done: true},
@@ -209,8 +211,10 @@ func TestDeliveryCardHiddenWhenNoNetFilesDespiteWarnings(t *testing.T) {
 			},
 			{Id: 3, Seq: 2, Text: "测试已完成，无源码改动。", Done: true},
 		},
-	}
-	h.app.CurrentID = sess.ID
+	})
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	h.applyUntil("等待异步交付摘要收敛", func() bool {
@@ -289,15 +293,17 @@ func TestDeliveryCardVisualParityWithElectron(t *testing.T) {
 			Id: fmt.Sprintf("call-%d", i), Name: "write", Done: true, Changes: ref,
 		})
 	}
-	h.app.Views[sess.ID] = &state.SessionView{
+	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{
 		Id: sess.ID,
 		Messages: []*state.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "请更新这四个文件", Done: true},
 			{Id: 2, Seq: 1, Done: true, ToolCalls: toolCalls},
 			{Id: 3, Seq: 2, Text: "已完成全部 4 处修改，并对齐了旧版样式。", Done: true},
 		},
-	}
-	h.app.CurrentID = sess.ID
+	})
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	h.applyUntil("等待 4 文件交付卡异步摘要加载", func() bool {

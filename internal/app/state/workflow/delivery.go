@@ -76,6 +76,7 @@ type DeliveryCache struct {
 	Entries   map[string]*DeliveryEntry
 	Prewarmed map[string]*PrewarmedDelivery
 	Revision  int
+	revSig    *ui.Signal[uint64]
 }
 
 // NewDeliveryCache 创建交付卡缓存。
@@ -157,10 +158,25 @@ func (c *DeliveryCache) CleanupSession(sessionID, uiKey string) {
 	}
 }
 
-// Bump 推进缓存版本号，促使所有交付卡重新核查磁盘撤销资格。
+// WatchRev 响应式订阅交付卡缓存版本号信号，供所有交付卡即时感知磁盘状态变化与撤销资格更新。
+func (c *DeliveryCache) WatchRev() uint64 {
+	if c == nil {
+		return 0
+	}
+	if c.revSig == nil {
+		c.revSig = ui.NewSignal(uint64(c.Revision))
+	}
+	return c.revSig.Get()
+}
+
+// Bump 推进缓存版本号并唤醒原生信号，促使所有交付卡重新核查磁盘撤销资格。
 func (c *DeliveryCache) Bump() {
-	if c != nil {
-		c.Revision++
+	if c == nil {
+		return
+	}
+	c.Revision++
+	if c.revSig != nil {
+		c.revSig.Set(uint64(c.Revision))
 	}
 }
 

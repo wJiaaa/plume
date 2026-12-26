@@ -204,7 +204,8 @@ func TestRunningIndicatorAndEffortMenuReactiveLifecycle(t *testing.T) {
 
 	// 消息结束后应切换为透明占位槽且不残留运行读数。
 	msg.Done = true
-	a.Signals.Notify(kit.DomainChat)
+	msg.SyncStream(false)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	if tt.HasText("tokens") {
 		t.Fatalf("消息完成后运行指示行应隐藏为透明槽，实际 texts=%q", tt.Texts())

@@ -309,7 +309,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 	const panelHeaderControlsReserve = float32(72)
 	switcherNaturalWMemo := ui.NewMemo(func() float32 {
 		_, _ = pSig.WatchFrame(), pSig.WatchGit()
-		_, _ = c.app.Signals.Watch(kit.DomainComposer), locales.ActiveLocale()
+		_, _ = c.app.Workspace.WatchWorkspaceRev(), locales.ActiveLocale()
 		sn := c.scopeSwitcherSnapshot()
 		if len(sn.items) == 0 {
 			return 0

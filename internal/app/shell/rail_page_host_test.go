@@ -294,6 +294,9 @@ func TestRailPageHostOpenSessionAndHotDisableFallback(t *testing.T) {
 	}
 	plug.enabled = false
 	plug.adapter.InvalidateCatalogCache()
+	h.app.actions.ReconcileActiveRailPage()
+	h.app.PluginsSignals().BumpCatalog()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	if h.app.MainWindow().ActivePluginRailPage != "" {
@@ -312,6 +315,7 @@ func TestRailPageHostOpenSessionAndHotDisableFallback(t *testing.T) {
 	// 4. 热重启插件后经命令面板重新进入，并切暗黑主题渲染独立页无崩溃。
 	plug.enabled = true
 	plug.adapter.InvalidateCatalogCache()
+	h.app.PluginsSignals().BumpCatalog()
 	h.app.Signals.Notify()
 	h.settle()
 	if err := h.tester.Click("搜索"); err != nil {

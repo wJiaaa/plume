@@ -111,7 +111,7 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 		OpenPanel: true,
 	})
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
+	h.app.Signals.Notify(kit.DomainOverlays)
 	for range 35 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()

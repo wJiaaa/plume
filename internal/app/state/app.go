@@ -46,14 +46,15 @@ type App struct {
 	ModelIdx                   int
 
 	// 会话摘要、正式视图登记、草稿归属和导航历史由 session_collections.go 在主线程统一变更。
-	Sessions              []session.Summary
-	Projects              []project.Project
-	Views                 map[string]*SessionView
-	Draft                 *SessionView
-	drafts                map[DraftTarget]SessionDraft
-	CurrentID             string
-	History               []string
-	HistoryIdx, NextMsgID int
+	Sessions   []session.Summary
+	Projects   []project.Project
+	Views      map[string]*SessionView
+	draft      *SessionView
+	drafts     map[DraftTarget]SessionDraft
+	CurrentID  string
+	history    []string
+	historyIdx int
+	NextMsgID  int
 
 	// panelScope 是插件独立页借给右侧面板的作用域：非 nil 时面板跟随它而不是 CurrentID，见 PanelSessionID。
 	panelScope *PanelScope
@@ -201,6 +202,9 @@ type WorkspaceUIState struct {
 	BranchChipHandle, BranchSearchHandle         ui.Element
 	BranchMenuQuery                              string
 	WorkspaceCache                               map[string]*WorkspaceCacheEntry
+	projectPickerRev                             *ui.Signal[uint64]
+	branchMenuRev                                *ui.Signal[uint64]
+	workspaceRev                                 *ui.Signal[uint64]
 }
 
 // CommitActiveSession 在主线程发布当前会话，通知宿主前先同步后台读取的快照。

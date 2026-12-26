@@ -310,7 +310,8 @@ func TestDeleteRechecksWorkspaceOwnership(t *testing.T) {
 				}
 			}
 			// 侧栏尚未看到分叉，是否共享必须查库。
-			a := &state.App{Prefs: state.NewPrefsStore(state.Preferences{ChatWorkspaceRoot: root}), RT: rt, DataDir: dataDir, History: []string{""}, Sessions: []session.Summary{sum}, SessionList: NewSessionListState()}
+			a := &state.App{Prefs: state.NewPrefsStore(state.Preferences{ChatWorkspaceRoot: root}), RT: rt, DataDir: dataDir, Sessions: []session.Summary{sum}, SessionList: NewSessionListState()}
+			a.PushHistory("")
 			newView(a, &Host{}).deleteSession(sum.ID, confirmed)
 			if _, err := os.Stat(filepath.Join(sum.CWD, "demo")); err != nil {
 				t.Fatal(err)

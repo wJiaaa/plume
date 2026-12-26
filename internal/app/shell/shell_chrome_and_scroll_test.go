@@ -140,8 +140,9 @@ func TestShellStructureAndTopBar(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetTitleBar(ui.TitleBar{Height: 40, Left: 72})
 	h.app.ReplaceSessionList([]session.Summary{{ID: "s1", Title: "外壳测试会话", UpdatedAt: time.Now().UnixMilli()}})
-	h.app.Views["s1"] = &state.SessionView{Id: "s1"}
-	h.app.CurrentID = "s1"
+	attachTestSessionView(&h.app.App, "s1", &state.SessionView{Id: "s1"})
+	h.app.CommitActiveSession("s1")
+	h.app.SyncStageNav()
 	h.notifyAll()
 	h.settle()
 
@@ -300,8 +301,9 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 			CreatedAt: base.Add(time.Duration(i) * time.Minute),
 		})
 	}
-	h.app.Views[view.Id] = view
-	h.app.CurrentID = view.Id
+	attachTestSessionView(&h.app.App, view.Id, view)
+	h.app.CommitActiveSession(view.Id)
+	h.app.SyncStageNav()
 	h.notifyAll()
 	h.settle()
 
@@ -424,7 +426,7 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 	for range 12 {
 		lastMsg.Text += "\n流式新增的一行回复内容，用来在回底滑行途中撑高消息流底部。"
 	}
-	h.app.Signals.Notify(kit.DomainChat)
+	h.app.ViewSignal(view.Id, view).BumpMessages()
 	h.tester.Frame()
 	h.tester.Advance(400 * time.Millisecond)
 	if view.ListEl == nil || !view.ListEl.AtEnd() || view.Returning {
@@ -432,7 +434,7 @@ func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 			view.ListEl != nil && view.ListEl.AtEnd(), view.Returning, kit.ScrollY(view.ScrollState), kit.ScrollMaxY(view.ScrollState))
 	}
 	lastMsg.Done = true
-	h.app.Signals.Notify(kit.DomainChat)
+	h.app.ViewSignal(view.Id, view).BumpMessages()
 	h.tester.Frame()
 
 	// 窗口调宽重排（清除旧行高缓存）后再从高处点击回到底部，滑行途中测量变高行也不应卡在半路。

@@ -222,7 +222,7 @@ func (a *App) ViewForPane(cp *ChatPane) *SessionView {
 	if cp.SessionID != "" {
 		return a.Views[cp.SessionID]
 	}
-	return a.Draft
+	return a.draft
 }
 
 // CurrentComposerModel 按越界安全下标返回候选模型条目。
@@ -269,18 +269,12 @@ func (a *App) OpenPluginRailPage(pageID string) {
 	if a == nil {
 		return
 	}
-	mainWin := a.MainWindow()
-	mainWin.ActivePluginRailPage = pageID
 	if pageID == "" {
-		if fn := mainWin.OnRailPageChange; fn != nil {
-			fn("")
-		}
-		a.SyncStageNav()
-		a.SidebarSignals().BumpSessions()
-		a.SidebarSignals().BumpShortcuts()
-		a.Signals.Notify(kit.DomainOverlays)
+		a.LeavePluginRailPage()
 		return
 	}
+	mainWin := a.MainWindow()
+	mainWin.ActivePluginRailPage = pageID
 	if fn := mainWin.OnRailPageChange; fn != nil {
 		fn(pageID)
 	}
@@ -293,6 +287,19 @@ func (a *App) OpenPluginRailPage(pageID string) {
 	a.SidebarSignals().BumpSessions()
 	a.SidebarSignals().BumpShortcuts()
 	a.Signals.Notify(kit.DomainOverlays)
+}
+
+// LeavePluginRailPageQuiet 静默退出主窗口插件独立页并复位面板作用域，供复合事务阶段 1 清态，严禁触发信号通知或面板重算。
+func (a *App) LeavePluginRailPageQuiet() {
+	if a == nil {
+		return
+	}
+	mainWin := a.MainWindow()
+	mainWin.ActivePluginRailPage = ""
+	a.SetPanelScope(nil)
+	if fn := mainWin.OnRailPageResetQuiet; fn != nil {
+		fn()
+	}
 }
 
 // LeavePluginRailPage 退出主窗口当前插件活动栏独立页并回到聊天视图。
@@ -334,29 +341,30 @@ func (draft SessionDraft) SyncToPane(target *ChatPane) bool {
 	composer := target.EnsureComposer()
 	changed := composer.Input != draft.Text
 	if changed {
-		composer.Input = draft.Text
-		composer.PendingDraft = draft.Text
-		composer.PendingDraftSet = true
-		composer.PendingDraftFromMain = target.IsPopout()
-		composer.PendingDraftFromPopout = !target.IsPopout()
+		composer.Input, composer.PendingDraft, composer.PendingDraftSet = draft.Text, draft.Text, true
+		composer.PendingDraftFromMain, composer.PendingDraftFromPopout = target.IsPopout(), !target.IsPopout()
+		composer.ComposerSignals().PushDraftSync(draft.Text, target.IsPopout(), !target.IsPopout(), false)
 	}
-	if slices.Equal(composer.Attachments, draft.Attachments) && DraftQuotesEqual(composer.Quotes, draft.Quotes) {
-		return changed
+	mediaChanged := !slices.Equal(composer.Attachments, draft.Attachments) || !DraftQuotesEqual(composer.Quotes, draft.Quotes)
+	if mediaChanged {
+		composer.Attachments = slices.Clone(draft.Attachments)
+		composer.Quotes = slices.Clone(draft.Quotes)
+		if len(composer.Attachments) == 0 {
+			composer.AttachmentChips.Reset()
+		} else {
+			composer.AttachmentChips.Version++
+		}
+		if len(composer.Quotes) == 0 {
+			composer.QuotePreviewID = ""
+			composer.QuoteChips.Reset()
+		} else {
+			composer.QuoteChips.Version++
+		}
 	}
-	composer.Attachments = slices.Clone(draft.Attachments)
-	composer.Quotes = slices.Clone(draft.Quotes)
-	if len(composer.Attachments) == 0 {
-		composer.AttachmentChips.Reset()
-	} else {
-		composer.AttachmentChips.Version++
+	if changed || mediaChanged {
+		composer.ComposerSignals().BumpDraft()
 	}
-	if len(composer.Quotes) == 0 {
-		composer.QuotePreviewID = ""
-		composer.QuoteChips.Reset()
-	} else {
-		composer.QuoteChips.Version++
-	}
-	return true
+	return changed || mediaChanged
 }
 
 // SyncDraft 只唤醒有变化的独立窗，输入域通知由本次写入的发起方合发。
@@ -455,9 +463,7 @@ func (a *App) RequestRetryConfirmation(paneID, sessionID string) {
 		sessionID = a.ActiveSessionID()
 	}
 	win := a.WindowForPaneID(paneID)
-	win.Confirms.Retry = &RetryConfirmState{PaneID: paneID, SessionID: sessionID}
-	win.SyncConfirmDialogSignals()
-	a.Signals.Notify(kit.DomainOverlays)
+	win.Confirms.SetRetry(&RetryConfirmState{PaneID: paneID, SessionID: sessionID})
 }
 
 // CloseRetryConfirmation 关闭指定窗口的重试确认请求（win 为 nil 时回退主窗）并同步该窗口细粒度信号。
@@ -468,9 +474,7 @@ func (a *App) CloseRetryConfirmation(win *WindowScope) {
 	if win == nil {
 		win = a.MainWindow()
 	}
-	win.Confirms.Retry = nil
-	win.SyncConfirmDialogSignals()
-	a.Signals.Notify(kit.DomainOverlays)
+	win.Confirms.SetRetry(nil)
 }
 
 // RetryConfirmationInWindow 统一主窗和独立会话窗对重试请求的归属判断。

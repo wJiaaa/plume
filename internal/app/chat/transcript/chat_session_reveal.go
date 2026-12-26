@@ -238,7 +238,7 @@ func (t *transcriptContentBottomTracker) bind(
 		if vp != nil {
 			vp.ContentBelowView = v
 			if !isFirst && !ui.Untrack(snapMemo.Get).hasLater && (ui.Untrack(listEl.AtEnd) || v <= 8) {
-				vp.UnreadWhileAway = 0
+				vp.SetUnreadWhileAway(0)
 			}
 		}
 	})

@@ -76,12 +76,13 @@ func TestBackdropLayerPrecedesForegroundAndSplitsPerPane(t *testing.T) {
 		scopes = append(scopes, scope)
 		appearancehost.BuildBackdropLayer(&h.app.App, &h.app.appearanceHost, scope)
 	}
-	h.app.CurrentID = "empty-sess"
-	h.app.Views["empty-sess"] = &state.SessionView{Id: "empty-sess"}
-	h.app.Views["busy-sess"] = &state.SessionView{
+	h.app.CommitActiveSession("empty-sess")
+	h.app.SyncStageNav()
+	attachTestSessionView(&h.app.App, "empty-sess", &state.SessionView{Id: "empty-sess"})
+	attachTestSessionView(&h.app.App, "busy-sess", &state.SessionView{
 		Id:       "busy-sess",
 		Messages: []*state.ChatMessage{{Id: 1, Mine: true, Text: "hello", Done: true}},
-	}
+	})
 	if !h.app.stage.OpenSplit("busy-sess") {
 		t.Fatal("未能打开内建双分屏")
 	}
@@ -209,7 +210,7 @@ func TestMotionFramesSidebarStickyAndToastStability(t *testing.T) {
 			}
 		})
 		if i == 0 {
-			h.app.Views[s.ID] = &state.SessionView{Id: s.ID, Cancel: func() {}}
+			attachTestSessionView(&h.app.App, s.ID, &state.SessionView{Id: s.ID, Cancel: func() {}})
 		}
 	}
 	h.notifyAll()

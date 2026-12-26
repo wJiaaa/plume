@@ -14,7 +14,6 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarext "plume/internal/app/sidebar/extensions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/tools"
 	"plume/internal/core/llm"
@@ -157,7 +156,7 @@ func RequestRevertWithFilesFor(
 		Checking:    true,
 	}
 	a.AgentRuntime.Workflow.RevertModal = st
-	notifyDomains(a, kit.DomainOverlays)
+	a.AgentRuntime.Workflow.BumpRevertModal()
 	computeRevertPlanAsync(a, mgr, st, refs)
 }
 
@@ -203,7 +202,7 @@ func RequestEditResendWithFilesFor(
 		Checking:       true,
 	}
 	a.AgentRuntime.Workflow.RevertModal = st
-	notifyDomains(a, kit.DomainOverlays)
+	a.AgentRuntime.Workflow.BumpRevertModal()
 	computeRevertPlanAsync(a, mgr, st, refs)
 }
 
@@ -211,7 +210,7 @@ func computeRevertPlanAsync(a *state.App, mgr *filechanges.Manager, st *statewf.
 	if !a.RT.HasDispatch() {
 		st.Plan = mgr.ComputeRevertPlan(st.SessionID, st.CWD, refs)
 		st.Checking = false
-		notifyDomains(a, kit.DomainOverlays)
+		a.AgentRuntime.Workflow.BumpRevertModal()
 		return
 	}
 	update := a.RT.Dispatch
@@ -227,7 +226,7 @@ func computeRevertPlanAsync(a *state.App, mgr *filechanges.Manager, st *statewf.
 			}
 			st.Plan = plan
 			st.Checking = false
-			notifyDomains(a, kit.DomainOverlays)
+			a.AgentRuntime.Workflow.BumpRevertModal()
 		})
 	}()
 }
@@ -246,12 +245,13 @@ func ExecuteRevertWithFiles(
 	view := a.Views[st.SessionID]
 	if view == nil || view.Disposed || view.Cancel != nil || view.Truncating || view.Compacting || a.RT.Data.Store == nil {
 		a.AgentRuntime.Workflow.RevertModal = nil
-		notifyDomains(a, kit.DomainOverlays)
+		a.AgentRuntime.Workflow.BumpRevertModal()
 		return
 	}
 	st.Submitting = true
 	view.Truncating = true
-	notifyDomains(a, kit.DomainOverlays, kit.DomainChat)
+	a.AgentRuntime.Workflow.BumpRevertModal()
+	a.ViewSignal(st.SessionID, view).BumpRunning()
 
 	if a.RT.Agent != nil && st.SessionID != "" {
 		a.RT.Agent.DeliveryBus().CancelIdle(st.SessionID)
@@ -324,7 +324,8 @@ func ExecuteRevertWithFiles(
 				if a.AgentRuntime.Workflow.RevertModal == st {
 					a.AgentRuntime.Workflow.RevertModal = nil
 				}
-				notifyDomains(a, kit.DomainOverlays, kit.DomainChat)
+				a.AgentRuntime.Workflow.BumpRevertModal()
+				a.ViewSignal(sid, view).BumpRunning()
 				return
 			}
 			if undoErr != nil {
@@ -336,12 +337,14 @@ func ExecuteRevertWithFiles(
 					st.Checking = true
 					computeRevertPlanAsync(a, mgr, st, refs)
 				}
-				notifyDomains(a, kit.DomainOverlays, kit.DomainChat)
+				a.AgentRuntime.Workflow.BumpRevertModal()
+				a.ViewSignal(sid, view).BumpRunning()
 				return
 			}
 			if truncErr != nil {
 				a.PushToast(ui.Toast{Title: locales.AppRevertFailedToast(truncErr.Error()), Type: "error"})
-				notifyDomains(a, kit.DomainOverlays, kit.DomainChat)
+				a.AgentRuntime.Workflow.BumpRevertModal()
+				a.ViewSignal(sid, view).BumpRunning()
 				return
 			}
 			if a.AgentRuntime.Workflow.RevertModal == st {
@@ -381,7 +384,11 @@ func ExecuteRevertWithFiles(
 				sessionops.RestoreSessionDraft(a, sid, restoredDraft, restoredAtts, true)
 			}
 			a.SidebarSignals().BumpSessions()
-			notifyDomains(a, kit.DomainOverlays, kit.DomainChat)
+			a.AgentRuntime.Workflow.BumpRevertModal()
+			sig := a.ViewSignal(sid, view)
+			sig.BumpRunning()
+			sig.BumpMessages()
+			sig.BumpMeta()
 			deskwin.NotifyPopoutWindows(a)
 		}
 		if async {
@@ -403,7 +410,6 @@ func syncExtensionsHub(s *state.App) {
 	}
 	sidebarext.SyncHubState(&s.AgentRuntime.ExtensionsHub)
 	s.PluginsSignals().BumpExtHub()
-	s.Signals.Notify(kit.DomainOverlays)
 }
 
 func cancelSessionElicitation(s *state.App, sessionID string) {
@@ -432,7 +438,8 @@ func cancelSessionElicitation(s *state.App, sessionID string) {
 	}
 	s.AgentRuntime.Approvals = kept
 	s.SyncHumanWaitMetrics(sid, time.Now())
-	s.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	s.BumpApprovals()
+	s.ViewSignal(sid, s.Views[sid]).BumpRunning()
 }
 
 func latestSubmitPlanCallID(ctx context.Context, store *session.Store, sessionID string) string {

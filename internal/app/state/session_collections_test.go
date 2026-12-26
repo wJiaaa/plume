@@ -217,7 +217,7 @@ func TestSessionViewOwnershipAndDraftIsolation(t *testing.T) {
 		t.Fatal("nil App DetachSessionView 应返回 false")
 	}
 
-	a := &App{Draft: &SessionView{}} // 刻意保持 a.Views == nil 验证无头按需建 map
+	a := &App{draft: &SessionView{}} // 刻意保持 a.Views == nil 验证无头按需建 map
 	if a.DetachSessionView("s1", &SessionView{Id: "s1"}) {
 		t.Fatal("nil Views map 上 DetachSessionView 应返回 false")
 	}
@@ -229,18 +229,18 @@ func TestSessionViewOwnershipAndDraftIsolation(t *testing.T) {
 		if v, created := a.EnsureSessionView(blank); v != nil || created {
 			t.Fatalf("EnsureSessionView(%q) 必须返回 (nil, false)，got=(%v, %v)", blank, v, created)
 		}
-		if a.AttachSessionView(blank, a.Draft) {
-			t.Fatalf("AttachSessionView(%q, a.Draft) 必须拒绝", blank)
+		if a.AttachSessionView(blank, a.draft) {
+			t.Fatalf("AttachSessionView(%q, a.draft) 必须拒绝", blank)
 		}
-		if a.DetachSessionView(blank, a.Draft) {
-			t.Fatalf("DetachSessionView(%q, a.Draft) 必须拒绝", blank)
+		if a.DetachSessionView(blank, a.draft) {
+			t.Fatalf("DetachSessionView(%q, a.draft) 必须拒绝", blank)
 		}
 	}
 	if a.Views != nil {
 		t.Fatalf("空白 ID 拒绝路径不应提前分配 Views map：got=%v", a.Views)
 	}
-	if a.CurrentView() != a.Draft || a.Draft.Id != "" || a.SavedSessionDraft("").Text != "项目 A 空白草稿" {
-		t.Fatalf("空白 ID 操作不得污染 Draft 或项目草稿：cur=%v draftId=%q saved=%+v", a.CurrentView(), a.Draft.Id, a.SavedSessionDraft(""))
+	if a.CurrentView() != a.draft || a.draft.Id != "" || a.SavedSessionDraft("").Text != "项目 A 空白草稿" {
+		t.Fatalf("空白 ID 操作不得污染 Draft 或项目草稿：cur=%v draftId=%q saved=%+v", a.CurrentView(), a.draft.Id, a.SavedSessionDraft(""))
 	}
 
 	// 3. EnsureSessionView 新建默认值与存活复用（保留运行态与局部字段）。
@@ -369,22 +369,22 @@ func TestSessionViewOwnershipAndDraftIsolation(t *testing.T) {
 func TestDraftViewOwnership(t *testing.T) {
 	a := &App{}
 	first := a.CreateDraftView()
-	if first == nil || first.GroupExpanded == nil || first.QnavHovered != -1 || a.CreateDraftView() != nil || a.Draft != first {
+	if first == nil || first.GroupExpanded == nil || first.QnavHovered != -1 || a.CreateDraftView() != nil || a.DraftView() != first {
 		t.Fatal("新草稿覆盖了已有视图或缺失默认状态")
 	}
 	var replacement *SessionView
 	if !a.DiscardDraftView(func(old *SessionView) {
-		if old != first || a.Draft != nil {
+		if old != first || a.DraftView() != nil {
 			t.Fatal("必须先摘除再执行释放回调")
 		}
 		replacement = a.CreateDraftView()
 	}) {
 		t.Fatal("草稿未释放")
 	}
-	if replacement == nil || a.DetachDraftView(first) || a.Draft != replacement {
+	if replacement == nil || a.DetachDraftView(first) || a.DraftView() != replacement {
 		t.Fatal("过期回调清掉了新草稿")
 	}
-	if !a.DetachDraftView(replacement) || a.Draft != nil || a.DetachDraftView(replacement) {
+	if !a.DetachDraftView(replacement) || a.DraftView() != nil || a.DetachDraftView(replacement) {
 		t.Fatal("同一草稿只能摘除一次")
 	}
 }
@@ -397,10 +397,10 @@ func TestSessionHistoryTransitions(t *testing.T) {
 	a.PushHistory("closing")
 	a.PushHistory("last")
 	a.SessionList.PendingDeletes = map[string]bool{"closing": true}
-	if a.CanStepHistory(0) || a.CanStepHistory(1) || !a.CanStepHistory(-1) || a.HistoryIdx != 4 {
+	if _, idx := a.HistorySnapshot(); a.CanStepHistory(0) || a.CanStepHistory(1) || !a.CanStepHistory(-1) || idx != 4 {
 		t.Fatal("导航可用性检查移动了游标或边界错误")
 	}
-	if target, ok := a.StepHistory(-1); !ok || target != "first" || a.HistoryIdx != 1 {
+	if target, ok := a.StepHistory(-1); !ok || target != "first" || a.historyIdx != 1 {
 		t.Fatal("后退应跳过缺失及正在删除的会话")
 	}
 	if target, ok := a.StepHistory(1); !ok || target != "last" {
@@ -409,20 +409,20 @@ func TestSessionHistoryTransitions(t *testing.T) {
 	a.StepHistory(-1)
 	a.PushHistory("")
 	a.ReplaceCurrentHistory("first", "wrong")
-	if !slices.Equal(a.History, []string{"", "first", ""}) || a.HistoryIdx != 2 {
-		t.Fatalf("另开分支或过期替换结果错误：%v", a.History)
+	if hist, idx := a.HistorySnapshot(); !slices.Equal(hist, []string{"", "first", ""}) || idx != 2 {
+		t.Fatalf("另开分支或过期替换结果错误：%v", hist)
 	}
 	a.ReplaceCurrentHistory("", "last")
 	a.PushHistory("first")
 	a.RemoveHistorySessions(map[string]bool{"last": true})
-	if !slices.Equal(a.History, []string{"", "first"}) || a.HistoryIdx != 1 {
-		t.Fatalf("删除后未合并相邻项：%v", a.History)
+	if hist, idx := a.HistorySnapshot(); !slices.Equal(hist, []string{"", "first"}) || idx != 1 {
+		t.Fatalf("删除后未合并相邻项：%v", hist)
 	}
 	if id, ok := a.StepHistory(-1); !ok || id != "" {
 		t.Fatal("空白页应可导航")
 	}
 	a.RemoveHistorySessions(map[string]bool{"first": true})
-	if len(a.History) != 1 || a.HistoryIdx != 0 || a.CanStepHistory(-1) {
+	if hist, idx := a.HistorySnapshot(); len(hist) != 1 || idx != 0 || a.CanStepHistory(-1) {
 		t.Fatal("空白页游标异常")
 	}
 }

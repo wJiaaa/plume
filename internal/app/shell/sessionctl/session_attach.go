@@ -161,6 +161,7 @@ func (s *Controller) finishAsyncImageAttachment(cp *state.ChatPane, target state
 		if next, found := updateSlice(composer.Attachments); found {
 			composer.Attachments = next
 			composer.AttachmentChips.Version++
+			composer.ComposerSignals().BumpDraft()
 			changed = true
 			notifyWindows = notifyWindows || editor.IsChild() || editor.IsPopout()
 		}
@@ -185,7 +186,6 @@ func (s *Controller) finishAsyncImageAttachment(cp *state.ChatPane, target state
 		a.PushToast(ui.Toast{Title: res.Err.Error(), Type: "error"})
 	}
 	a.SidebarSignals().BumpSessions()
-	a.Signals.Notify(kit.DomainComposer)
 	if notifyWindows {
 		deskwin.NotifyPopoutWindows(a)
 	}

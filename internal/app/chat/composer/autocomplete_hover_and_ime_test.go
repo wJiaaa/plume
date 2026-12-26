@@ -144,7 +144,7 @@ func runAutocompleteHoverScenario(t *testing.T, kind state.ComposerTriggerKind, 
 	if a.Composer.Ac.Active != 2 {
 		t.Fatalf("按 ↓ 后 Ac.Active 应为 2，got=%d", a.Composer.Ac.Active)
 	}
-	a.Signals.Notify(kit.DomainOverlays)
+	cp.EnsureComposer().ComposerSignals().BumpAutocomplete()
 	tt.Frame()
 	tt.MoveTo(ui.Point{X: pt1.X + 1, Y: pt1.Y})
 	tt.Frame()

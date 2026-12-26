@@ -71,7 +71,7 @@ func setupGroupWithLongProjectAnd4Tabs(t *testing.T, prof chromeTestProfile, red
 		h.app.SetGitStatusSnapshot(sc.Dir, gitutil.Status{IsRepo: true, Branch: branch})
 	}
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainComposer)
+	h.app.Workspace.BumpWorkspace()
 	h.settle()
 	waitPreviewFileLoaded(t, h, names[len(names)-1])
 	return h, names
@@ -602,7 +602,7 @@ func setupMacAudibleInlineTab(t *testing.T, dark bool) (*harness, []string, *int
 		h.app.SetGitStatusSnapshot(sc.Dir, gitutil.Status{IsRepo: true, Branch: branch})
 	}
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainComposer)
+	h.app.Workspace.BumpWorkspace()
 	h.settle()
 	return h, titles, &activeIdx, &audible
 }
@@ -1038,8 +1038,6 @@ func checkDragFramesNoLateFrame(t *testing.T, profiles ...chromeTestProfile) {
 							return ok
 						})
 					case "new-chat":
-						h.app.AgentRuntime.LeaveExtensions()
-						h.app.LeavePluginRailPage()
 						h.app.sessions.OpenSession("")
 						h.settle()
 					default:
@@ -1268,9 +1266,12 @@ func TestWelcomeBannersHeightAndDragFrames(t *testing.T) {
 		findFn func(h *harness) (bannerBotY float32, ok bool)
 	}{
 		{
-			name:  "error-banner",
-			apply: func(h *harness) { h.app.ErrorText = "内置组件初始化失败测试报错" },
-			clear: func(h *harness) { h.app.ErrorText = "" },
+			name: "error-banner",
+			apply: func(h *harness) {
+				h.app.SetErrorText("内置组件初始化失败测试报错")
+				h.app.BumpChatBanner()
+			},
+			clear: func(h *harness) { h.app.SetErrorText(""); h.app.BumpChatBanner() },
 			findFn: func(h *harness) (float32, bool) {
 				if !h.tester.HasText("内置组件初始化失败测试报错") {
 					return 0, false
@@ -1335,8 +1336,6 @@ func TestWelcomeBannersHeightAndDragFrames(t *testing.T) {
 			h.app.Prefs.SetReduceMotion("off")
 			h.app.SetSidebarOpen(true)
 			h.tester.Resize(1240, 760)
-			h.app.AgentRuntime.LeaveExtensions()
-			h.app.LeavePluginRailPage()
 			h.app.sessions.OpenSession("")
 			h.setPanelOpen(true)
 			tc.apply(h)

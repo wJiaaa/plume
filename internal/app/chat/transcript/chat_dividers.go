@@ -180,16 +180,22 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(
 ) {
 	sid := paneSessionID(cp, view)
 	specialMemo := ui.NewMemo(func() bool {
-		a.watchDomains(kit.DomainChat)
+		_ = a.app.ViewSignal(sid, view).WatchMessages()
 		_ = a.app.PluginsSignals().WatchCatalog()
-		hp, ha := a.hasSpecialToolGroupMembers(cp, sid, readMembers())
+		members := readMembers()
+		for _, mb := range members {
+			if mb.Call != nil && !mb.Call.Done {
+				_ = mb.Call.WatchDeltaRev()
+			}
+		}
+		hp, ha := a.hasSpecialToolGroupMembers(cp, sid, members)
 		return hp || ha
 	})
 	ui.DynamicOn(specialMemo.Get, func(isSpecial bool) {
 		if !isSpecial {
 			chattools.BuildToolGroupForLive(a.app, a.host.Tools, view, cp, groupKey, readMembers, readTailLive)
 			mediaSig := ui.NewMemo(func() string {
-				a.watchDomains(kit.DomainChat)
+				_ = a.app.ViewSignal(sid, view).WatchMessages()
 				return cards.ToolMediaStripSignature(view, readMembers(), nil)
 			})
 			ui.DynamicOn(mediaSig.Get, func(sig string) {
@@ -200,7 +206,9 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(
 			return
 		}
 		specialSig := ui.NewMemo(func() uint64 {
-			a.watchDomains(kit.DomainChat)
+			if sig := a.app.ViewSignal(sid, view); sig != nil {
+				_, _ = sig.WatchMessages(), sig.WatchRunning()
+			}
 			_ = a.app.PluginsSignals().WatchCatalog()
 			return a.specialToolGroupSig(cp, sid, view, readMembers(), readTailLive != nil && readTailLive())
 		})
@@ -480,17 +488,19 @@ func (a *view) buildTranscriptAgentStatusFor(view *state.SessionView, cp *pane.C
 
 func watchStreamBootstrap(a *view, sv *state.SessionView, bump func()) {
 	ui.Watch(func() [2]uint64 {
-		a.watchDomains(kit.DomainChat)
+		if a != nil && a.app != nil {
+			_ = a.app.ViewSignal(sv.Id, sv).WatchMessages()
+		}
 		var h, n uint64
 		for _, msg := range sv.Messages {
 			if msg == nil || msg.Done {
 				continue
 			}
 			ss, bits := msg.EnsureStream(), uint64(0)
-			if strings.TrimSpace(ss.Text.Get()) != "" {
+			if ss.HasText.Get() {
 				bits |= 1
 			}
-			if ss.Thinking.Get() != "" {
+			if ss.HasThinking.Get() {
 				bits |= 2
 			}
 			if ss.Done.Get() {
@@ -500,4 +510,31 @@ func watchStreamBootstrap(a *view, sv *state.SessionView, bump func()) {
 		}
 		return [2]uint64{h, n}
 	}, func(_, _ [2]uint64) { bump() })
+}
+
+// specialToolGroupSig 计算含插件工具卡/AnsweredBy 成员组的无分配结构签名，
+// 排除易变的容器宽度，避免后台广播或拖拽缩放导致插件卡片卸载重建；并对运行中工具订阅 DeltaRev。
+func (a *view) specialToolGroupSig(cp *pane.ChatPane, sid string, view *state.SessionView, members []state.ToolGroupMember, tailLive bool) uint64 {
+	h := kit.FnvMixBool(kit.FnvMixUint64(14695981039346656037, uint64(len(members))), tailLive)
+	for _, mb := range members {
+		if mb.ThinkingMsg != nil {
+			h = kit.FnvMixBool(kit.FnvMixUint64(h, uint64(mb.ThinkingMsg.Id)<<32|uint64(len(mb.ThinkingMsg.Thinking))), mb.ThinkingLive)
+		}
+		tc := mb.Call
+		if tc == nil {
+			continue
+		}
+		if !tc.Done {
+			_ = tc.WatchDeltaRev()
+		}
+		for _, sv := range [5]string{tc.Id, tc.Name, tc.Status, tc.Summary, tc.AnsweredBy} {
+			h = kit.FnvMixString(h, sv)
+		}
+		hasPluginCard := a.matchToolCard(a.buildToolCardReqFor(cp, sid, tc, 0))
+		h = kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(h, tc.Pending), tc.Done), tc.IsError), hasPluginCard)
+		h = kit.FnvMixUint64(h, uint64(len(tc.Input))<<32|uint64(len(tc.PartialInput)))
+		h = kit.FnvMixUint64(h, uint64(len(tc.Result))<<32|uint64(len(tc.LiveOutput)))
+		h = kit.FnvMixUint64(h, uint64(len(tc.Details)))
+	}
+	return kit.FnvMixString(h, cards.ToolMediaStripSignature(view, members, nil))
 }

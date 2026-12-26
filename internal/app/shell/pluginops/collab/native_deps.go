@@ -474,8 +474,11 @@ func (h *Host) SubagentChildLiveMeta(childSessionID string) viewssubagents.Child
 	if h == nil || h.app == nil || cid == "" {
 		return viewssubagents.ChildLiveMeta{}
 	}
-	_ = h.app.Signals.Watch(kit.DomainChat)
-	_ = h.app.Signals.Watch(kit.DomainOverlays)
+	_ = h.app.WatchViewsRev()
+	_ = h.app.WatchApprovalsRev()
+	if sig := h.app.SessionSignal(cid); sig != nil {
+		_, _ = sig.WatchMessages(), sig.WatchRunning()
+	}
 	var msgs []*state.ChatMessage
 	if v := h.app.Views[cid]; v != nil {
 		msgs = v.Messages

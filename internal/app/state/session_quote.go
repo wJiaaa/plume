@@ -36,7 +36,7 @@ func (vp *TranscriptViewport) RecordUnreadIfAway() {
 	}
 	atEnd := vp.ListEl != nil && vp.ListEl.AtEnd()
 	if vp.Window.HasLater(vp.WindowTotalTurns) || (!atEnd && vp.ContentBelowView > 8) {
-		vp.UnreadWhileAway++
+		vp.SetUnreadWhileAway(vp.UnreadWhileAway + 1)
 	}
 }
 
@@ -52,7 +52,8 @@ func (vp *TranscriptViewport) ResetToLatest() {
 	}
 	vp.PendingJumpMsgID, vp.PendingAnchorKey, vp.PendingScrollToEnd = 0, "", true
 	vp.JumpFlashMsgID = 0
-	vp.Returning, vp.UnreadWhileAway, vp.Slack, vp.ContentBelowView = false, 0, 0, 0
+	vp.Returning, vp.Slack, vp.ContentBelowView = false, 0, 0
+	vp.SetUnreadWhileAway(0)
 	vp.HoldUntil, vp.SlackHoldUntil = time.Time{}, time.Time{}
 	vp.ClearTurnAnchor()
 	if vp.ListEl != nil {
@@ -100,7 +101,7 @@ func (m *ChatMessage) EnsureStream() *StreamSignals {
 // SyncStream 将消息当前文本、思考与完成态推送到已挂载的流式信号（无挂载时零分配无开销）。
 func (m *ChatMessage) SyncStream(bumpProgress bool) {
 	if m != nil && m.Stream != nil {
-		m.Stream.Sync(m.Text, m.Thinking, m.Done, bumpProgress)
+		m.Stream.syncWithNonSpace(m.Text, m.HasNonSpaceText(), m.Thinking, m.Done, bumpProgress)
 	}
 }
 
@@ -406,39 +407,12 @@ func (a *App) IsChatWorkspacePath(path string) bool {
 // StreamSignals 承载单条流式助手消息的高频热路径细粒度信号，
 // 使模型逐 token 输出仅重绘当前 Markdown/Thinking 视图，不影响侧栏、面板与历史消息。
 type StreamSignals struct {
-	Text     *ui.Signal[string]
-	Thinking *ui.Signal[string]
-	Done     *ui.Signal[bool]
-	Progress *ui.Signal[uint64]
-}
-
-// NewStreamSignals 按当前快照初始化单条消息的流式响应式信号组。
-func NewStreamSignals(text, thinking string, done bool) *StreamSignals {
-	return &StreamSignals{
-		Text:     ui.NewSignal(text),
-		Thinking: ui.NewSignal(thinking),
-		Done:     ui.NewSignal(done),
-		Progress: ui.NewSignal[uint64](0),
-	}
-}
-
-// Sync 将文本、思考与完成态增量同步到信号，并按需递增局部进度修订号。
-func (st *StreamSignals) Sync(text, thinking string, done bool, bumpProgress bool) {
-	if st == nil {
-		return
-	}
-	if st.Text != nil && st.Text.Peek() != text {
-		st.Text.Set(text)
-	}
-	if st.Thinking != nil && st.Thinking.Peek() != thinking {
-		st.Thinking.Set(thinking)
-	}
-	if st.Done != nil && st.Done.Peek() != done {
-		st.Done.Set(done)
-	}
-	if bumpProgress && st.Progress != nil {
-		st.Progress.Set(st.Progress.Peek() + 1)
-	}
+	Text        *ui.Signal[string]
+	Thinking    *ui.Signal[string]
+	HasText     *ui.Signal[bool]
+	HasThinking *ui.Signal[bool]
+	Done        *ui.Signal[bool]
+	Progress    *ui.Signal[uint64]
 }
 
 // SessionDraft 保存某个会话输入框里未发出的草稿状态，切换会话不丢。
@@ -470,8 +444,11 @@ func (a *App) SelectDraftProject(projectID string) {
 	active.BumpSessionEpoch()
 	a.RestorePaneDraft(active)
 	a.ResetDraftModelSelection()
+	active.EnsureComposer().ComposerSignals().BumpDraft()
+	a.Workspace.BumpWorkspace()
 	a.SidebarSignals().BumpSessions()
-	a.Signals.Notify(kit.DomainComposer, kit.DomainChat)
+	a.ViewSignal("", a.draft).BumpMeta()
+	a.BumpViewsRev()
 }
 
 // DraftTarget 固定草稿所属的会话或项目空白页，异步回调不再依赖当前选择。
@@ -594,17 +571,14 @@ func (a *App) UpdateSessionDraft(sessionID string, draft SessionDraft) {
 	a.SaveSessionDraft(sessionID, draft)
 	if target := a.MainDraftPane(sessionID); target != nil {
 		composer := target.EnsureComposer()
-		composer.Input = draft.Text
-		composer.PendingDraft = draft.Text
-		composer.PendingDraftSet = true
-		composer.PendingDraftFromPopout = false
-		composer.PendingFocusEnd = true
-		composer.Attachments = slices.Clone(draft.Attachments)
-		composer.Quotes = slices.Clone(draft.Quotes)
+		composer.Input, composer.PendingDraft, composer.PendingDraftSet = draft.Text, draft.Text, true
+		composer.PendingDraftFromPopout, composer.PendingFocusEnd = false, true
+		composer.Attachments, composer.Quotes = slices.Clone(draft.Attachments), slices.Clone(draft.Quotes)
+		composer.ComposerSignals().PushDraftSync(draft.Text, false, false, true)
+		composer.ComposerSignals().BumpDraft()
 	}
 	a.SessionWindows[sessionID].SyncDraft(draft)
 	a.SidebarSignals().BumpSessions()
-	a.Signals.Notify(kit.DomainComposer)
 }
 
 // VisitDraftMediaPaths 在主线程收集所有草稿持有的媒体，避免后台回收仍在编辑的原图。

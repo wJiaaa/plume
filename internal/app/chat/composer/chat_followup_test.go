@@ -83,7 +83,7 @@ func TestComposerFollowupGhostAndTabAccept(t *testing.T) {
 	// 3. 关闭偏好开关后清空输入框也不再展示幽灵建议。
 	a.Composer.Input = ""
 	a.Prefs.SetNativeUIEnabled(false)
-	a.Signals.Notify(kit.DomainComposer)
+	cp.EnsureComposer().ComposerSignals().BumpDraft()
 	pcAfter := v.composerBinding(cp)
 	if got := v.activeFollowupSuggestionFor(sv, &pcAfter, false); got != "" {
 		t.Fatalf("原生界面开关关闭后不应展示 :followup，got=%q", got)

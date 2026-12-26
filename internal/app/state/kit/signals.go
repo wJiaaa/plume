@@ -7,9 +7,7 @@ import "github.com/egoist/mygo/ui"
 type UIDomain uint8
 
 const (
-	DomainChat UIDomain = iota
-	DomainComposer
-	DomainOverlays
+	DomainOverlays UIDomain = iota
 	domainCount
 )
 

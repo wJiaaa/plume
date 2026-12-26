@@ -56,7 +56,7 @@ func TestTranscriptSummaryGlidesBetweenCalls(t *testing.T) {
 		t.Error("等待模型的末尾工具汇总失去了流光")
 	}
 	v.Messages = append(v.Messages, &state.ChatMessage{Id: 2, Text: "正文开始了", Done: true})
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(v.Id, v).BumpMessages()
 	tt.Frame()
 	tt.Advance(time.Second)
 	if moving() {
@@ -64,7 +64,8 @@ func TestTranscriptSummaryGlidesBetweenCalls(t *testing.T) {
 	}
 	v.Messages = v.Messages[:1]
 	v.Cancel = nil
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(v.Id, v).BumpMessages()
+	a.ViewSignal(v.Id, v).BumpRunning()
 	tt.Frame()
 	tt.Advance(time.Second)
 	if moving() {

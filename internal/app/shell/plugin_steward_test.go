@@ -156,6 +156,7 @@ func TestSessionStewardGateAndTrustedPersistence(t *testing.T) {
 	decisions := make(chan agent.ApprovalDecision, 1)
 	answerer := ""
 	h.app.AgentRuntime.Approvals = []*state.PendingApproval{{Kind: statewf.RequestKindApproval, Req: agent.ApprovalRequest{ID: "approval-1", SessionID: summary.ID, ToolName: "bash", RecordAnswerer: func(pid string) { answerer = pid }}, RespCh: decisions}}
+	h.app.BumpApprovals()
 	request := capgate.Request{Caller: caller, Capability: pluginapi.CapSessionManage, Action: "respond", SessionID: summary.ID, Payload: json.RawMessage(`{"approvalId":"approval-1","decision":"allow_once"}`)}
 	if _, err := invoke(request); err != nil {
 		t.Fatal(err)
@@ -373,6 +374,7 @@ func TestProtectedApprovalAndStewardBlockMustAskHuman(t *testing.T) {
 		RespCh: mustAskCh,
 	}
 	h.app.AgentRuntime.Approvals = []*state.PendingApproval{mustAskPA}
+	h.app.BumpApprovals()
 
 	err := steward.RespondApproval(ctx, "com.plume.steward", "s1", "req-must-ask-1", "allow_once")
 	if !errors.Is(err, os.ErrPermission) {
@@ -491,7 +493,8 @@ func TestStewardHidesChoicesPromptUIAndSend(t *testing.T) {
 		h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{ID: sUI.ID, Steward: "plume.steward-demo"}))
 	}
 	h.app.PluginsSignals().BumpSteward()
-	h.app.Signals.Notify(kit.DomainChat)
+	h.app.BumpChatBanner()
+	h.app.SessionSignal(sUI.ID).BumpMeta()
 	h.settle()
 	joined := strings.Join(h.tester.Texts(), "\n")
 	if strings.Contains(joined, "蓝绿发布") || strings.Contains(joined, `"summary":"已准备好两种发布方案"`) {
@@ -517,7 +520,8 @@ func TestStewardHidesChoicesPromptUIAndSend(t *testing.T) {
 		s.Steward = ""
 	})
 	h.app.PluginsSignals().BumpSteward()
-	h.app.Signals.Notify(kit.DomainChat)
+	h.app.BumpChatBanner()
+	h.app.SessionSignal(sUI.ID).BumpMeta()
 	h.settle()
 	if !strings.Contains(strings.Join(h.tester.Texts(), "\n"), "蓝绿发布") {
 		t.Fatalf("解除代管后选择卡应自动恢复渲染，texts=%q", h.tester.Texts())
@@ -554,7 +558,7 @@ func TestMemorySummaryHintShowsInLatestSessionAndOpensPreview(t *testing.T) {
 		WrittenAt:       time.Now().UnixMilli(),
 	})
 	h.app.PluginsSignals().BumpMemoryHint()
-	h.app.Signals.Notify(kit.DomainChat)
+	h.app.BumpChatBanner()
 	h.settle()
 	wantText := locales.MemoryUpdatedBanner("MEMORY.md")
 	if strings.Contains(strings.Join(h.tester.Texts(), "\n"), wantText) {
@@ -663,7 +667,7 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 	mustAskCh := make(chan agent.ApprovalDecision, 1)
 	escCh := make(chan agent.ApprovalDecision, 1)
 	otherCh := make(chan agent.ApprovalDecision, 1)
-	h.app.Views[managed.ID] = &state.SessionView{Id: managed.ID, Cancel: func() {}}
+	attachTestSessionView(&h.app.App, managed.ID, &state.SessionView{Id: managed.ID, Cancel: func() {}})
 	h.app.AgentRuntime.Approvals = []*state.PendingApproval{
 		{
 			Kind:   statewf.RequestKindApproval,
@@ -686,6 +690,7 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 			RespCh: otherCh,
 		},
 	}
+	h.app.BumpApprovals()
 	h.app.SidebarSignals().BumpSessions()
 	h.app.Signals.Notify(kit.DomainOverlays)
 

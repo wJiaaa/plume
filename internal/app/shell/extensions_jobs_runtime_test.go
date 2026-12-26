@@ -101,6 +101,7 @@ func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 
 	// 3. 切换活动栏至「扩展」中心页，验证三类独立搜索互不串扰与真渲染。
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
+	h.app.SyncStageNav()
 	h.app.AgentRuntime.ExtensionsHub.SetQuery(stateext.TabSkills, "demo")
 	h.settle()
 
@@ -120,6 +121,7 @@ func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 
 	// 4. 切回「对话」页，验证 Elicitation 三出口表单卡经统一浮卡队列结算与记忆文件预览弹窗真渲染。
 	h.app.AgentRuntime.SidebarNav.SwitchTo(stateext.PageChats)
+	h.app.SyncStageNav()
 
 	var resolved mcp.ElicitAnswer
 	elicitForm := stateext.NewElicitationForm(mcp.ElicitContext{
@@ -141,6 +143,8 @@ func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 		Req:    agent.ApprovalRequest{ID: "elicit-demo-1", SessionID: sid, Title: "Demo MCP", ToolName: "mcp_elicitation"},
 		Elicit: elicitForm,
 	})
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	elicitForm.SetTextDraft("env", "staging")
@@ -339,7 +343,7 @@ func TestMarketPluginDetailToggleWiring(t *testing.T) {
 			demoID: {ID: demoID, Kind: coremarket.KindPlugin, Version: "1.0.0"},
 		},
 	}
-	h.app.AgentRuntime.SidebarNav.OpenExtensions(hub, stateext.TabPlugins)
+	h.app.OpenPluginMarket()
 	hub.Market.OpenDetail(demoID)
 	turnhost.InvalidateExtensionsHubCache(&h.app.App)
 	h.app.Signals.Notify()

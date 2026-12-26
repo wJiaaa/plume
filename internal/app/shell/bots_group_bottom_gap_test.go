@@ -243,6 +243,8 @@ func TestBotsGroupBottomGapMatchesMainChat(t *testing.T) {
 		},
 		RespCh: make(chan agent.ApprovalDecision, 1),
 	}}
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	for range 20 {
 		h.tester.Advance(16 * time.Millisecond)
@@ -258,6 +260,8 @@ func TestBotsGroupBottomGapMatchesMainChat(t *testing.T) {
 	}
 	// 请求卡退场后恢复 34px。
 	h.app.AgentRuntime.Approvals = nil
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	for range 25 {
 		h.tester.Advance(16 * time.Millisecond)

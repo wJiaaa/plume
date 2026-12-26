@@ -49,8 +49,8 @@ func setupRevealHandoffEnv(t *testing.T, model agent.Model) (*Controller, *state
 		}},
 		ModelIdx: 0,
 		Views:    map[string]*state.SessionView{},
-		History:  []string{""},
 	}
+	a.PushHistory("")
 	sc := sessionctl.New(a)
 	tc := New(a, sc)
 	tc.TurnHost = &turnhost.Host{

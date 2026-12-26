@@ -17,6 +17,16 @@ import (
 // ActivateScope 切换主窗口当前激活面板作用域：先暂停旧作用域激活标签并重置瞬态交互，
 // 再直接复用已水合内存态或从 preferences.json 单轨恢复目标作用域的标签与延迟插件队列。
 func (c *Controller) ActivateScope(scope statewf.PanelOwnerKey) {
+	c.activateScope(scope, false)
+}
+
+// ActivateScopeQuiet 在三阶段舞台切换的阶段 1 静默切换并水合目标面板作用域，
+// 仅刷新记忆的面板摘要而不触发 StageNav、几何重算或 PanelFrame 通知，交由阶段 2 单次原子发布。
+func (c *Controller) ActivateScopeQuiet(scope statewf.PanelOwnerKey) {
+	c.activateScope(scope, true)
+}
+
+func (c *Controller) activateScope(scope statewf.PanelOwnerKey, quiet bool) {
 	if c == nil {
 		return
 	}
@@ -41,19 +51,17 @@ func (c *Controller) ActivateScope(scope statewf.PanelOwnerKey) {
 		if act, ok := c.activeTabInLayout(live); ok {
 			c.setTabVisible(act, live.Open)
 		}
-		c.syncStageNavPanelSummary()
-		c.syncStageGeometry()
-		if c.app != nil {
-			c.app.PanelSignals().BumpFrame()
+	} else {
+		c.header.Maximized = false
+		layout := c.ensureHydratedLayout(target)
+		layout.Maximized = false
+		if act, ok := c.activeTabInLayout(layout); ok {
+			c.setTabVisible(act, layout.Open)
 		}
-		return
 	}
-
-	c.header.Maximized = false
-	layout := c.ensureHydratedLayout(target)
-	layout.Maximized = false
-	if act, ok := c.activeTabInLayout(layout); ok {
-		c.setTabVisible(act, layout.Open)
+	if quiet {
+		c.syncStageNavPanelSummaryQuiet()
+		return
 	}
 	c.syncStageNavPanelSummary()
 	c.syncStageGeometry()
@@ -486,6 +494,15 @@ func (c *Controller) PersistScope(sessionID string) {
 // 进入分屏时只要原会话或新分屏会话任一打开面板就保持展开；分屏内切焦延续切换前的开合态，
 // 保持展开且目标会话无标签时补齐独立「开始」页。
 func (c *Controller) PreserveSplitOpenState(prevOpen, enteringSplit bool) {
+	c.preserveSplitOpenState(prevOpen, enteringSplit, false)
+}
+
+// PreserveSplitOpenStateQuiet 在三阶段舞台切换的阶段 1 静默稳定分屏面板展开态并刷新记忆摘要，不触发信号通知。
+func (c *Controller) PreserveSplitOpenStateQuiet(prevOpen, enteringSplit bool) {
+	c.preserveSplitOpenState(prevOpen, enteringSplit, true)
+}
+
+func (c *Controller) preserveSplitOpenState(prevOpen, enteringSplit, quiet bool) {
 	if c == nil {
 		return
 	}
@@ -501,21 +518,15 @@ func (c *Controller) PreserveSplitOpenState(prevOpen, enteringSplit bool) {
 		if act, ok := c.activeTabInLayout(layout); ok {
 			c.setTabVisible(act, false)
 		}
-		c.syncStageNavPanelSummary()
-		if c.app != nil {
-			c.app.PanelSignals().BumpFrame()
-		}
-		return
-	}
-	if act, ok := c.activeTabInLayout(layout); ok {
+	} else if act, ok := c.activeTabInLayout(layout); ok {
 		c.setTabVisible(act, true)
-		c.syncStageNavPanelSummary()
-		if c.app != nil {
-			c.app.PanelSignals().BumpFrame()
-		}
+	} else {
+		c.appendStartTab(layout)
+	}
+	if quiet {
+		c.syncStageNavPanelSummaryQuiet()
 		return
 	}
-	c.appendStartTab(layout)
 	c.syncStageNavPanelSummary()
 	if c.app != nil {
 		c.app.PanelSignals().BumpFrame()

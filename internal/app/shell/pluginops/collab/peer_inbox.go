@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
@@ -144,7 +143,10 @@ func (h *Host) surfaceAwaitingLetter(rec delivery.LetterReceipt) {
 		h.app.SyncHumanWaitMetrics(toSID, time.Now())
 		h.app.NotifyApprovalDesktop(toSID, entry.approvalID, locales.NotifyDesktopApprovalTitle(), title)
 		h.app.SidebarSignals().BumpSessions()
-		h.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+		h.app.BumpApprovals()
+		if sig := h.app.SessionSignal(toSID); sig != nil {
+			sig.BumpMeta()
+		}
 	})
 
 	lifeCtx := cmp.Or(rt.LifeCtx, context.Background())
@@ -204,9 +206,12 @@ func (h *Host) dismissResolvedPeerCard(letterID string) {
 		if len(h.app.AgentRuntime.Approvals) != before {
 			if removedSID != "" {
 				h.app.SyncHumanWaitMetrics(removedSID, time.Now())
+				if sig := h.app.SessionSignal(removedSID); sig != nil {
+					sig.BumpMeta()
+				}
 			}
 			h.app.SidebarSignals().BumpSessions()
-			h.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+			h.app.BumpApprovals()
 		}
 	})
 }

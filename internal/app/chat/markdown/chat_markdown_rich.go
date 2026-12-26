@@ -231,11 +231,18 @@ func (a *view) buildNativeUIBlock(
 			open        bool
 		} {
 			_ = a.app.PluginsSignals().WatchSteward()
+			_ = a.app.SidebarSignals().WatchSessions()
 			svCur := a.resolveSessionView(sessionID)
 			ownerCur := findOwnerMessage(svCur, msgID)
 			needLoad := svCur != nil && !svCur.NativeUI.Loaded && hasStore
 			if ownerCur == nil || !ownerCur.Done || (ownerCur.Seq < 0 && msgID > 0) || needLoad {
-				_ = a.app.Signals.Watch(kit.DomainChat)
+				_ = a.app.WatchViewsRev()
+				if sig := a.app.ViewSignal(resolvedSID, svCur); sig != nil {
+					_, _ = sig.WatchMessages(), sig.WatchMeta()
+				}
+				if ownerCur != nil && !ownerCur.Done {
+					_ = ownerCur.EnsureStream().Done.Get()
+				}
 				svCur = a.resolveSessionView(sessionID)
 				ownerCur = findOwnerMessage(svCur, msgID)
 			}
@@ -497,7 +504,7 @@ func (a *view) ensureSessionNativeUIStatesLoaded(view *state.SessionView, sessio
 			}
 		}
 		if notify {
-			a.app.Signals.Notify(kit.DomainChat)
+			a.app.ViewSignal(sessionID, view).BumpMeta()
 		}
 	}
 	if update == nil {

@@ -33,7 +33,7 @@ func (a *view) enqueueApproval(req agent.ApprovalRequest, respCh chan agent.Appr
 	}
 	a.app.AgentRuntime.Approvals = append(a.app.AgentRuntime.Approvals, pa)
 	a.app.SyncHumanWaitMetrics(req.SessionID, time.Now())
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.app.BumpApprovals()
 	a.app.NotifyApprovalDesktop(
 		req.SessionID,
 		cmp.Or(strings.TrimSpace(req.CallID), strings.TrimSpace(req.ID)),
@@ -53,7 +53,7 @@ func (a *view) removeApprovalAt(i int, id string) {
 	if a.host != nil && a.host.CleanupRequestCard != nil {
 		a.host.CleanupRequestCard(id)
 	}
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.app.BumpApprovals()
 }
 
 func (a *view) cancelApproval(id string) {
@@ -134,7 +134,7 @@ func HasInlineRequestOrExitingFor(a *state.App, cp *state.ChatPane) bool {
 	if a == nil || cp == nil || !cp.InlineRequestHost {
 		return false
 	}
-	_, _ = a.Signals.Watch(kit.DomainOverlays), a.Signals.Watch(kit.DomainChat)
+	_, _ = a.WatchApprovalsRev(), a.WatchStageNav()
 	if cp.EnsureApprovalExiting().Get() {
 		return true
 	}
@@ -157,7 +157,7 @@ func HasVisibleFloatingBannerFor(a *state.App, cp *state.ChatPane) bool {
 // 供输入框占位提示与旧内联待办卡片统一订阅。
 func ApprovalBannerSuppressesInlineCard(a *state.App, cp *state.ChatPane) bool {
 	if a != nil {
-		_, _ = a.Signals.Watch(kit.DomainOverlays), a.Signals.Watch(kit.DomainChat)
+		_, _ = a.WatchApprovalsRev(), a.WatchStageNav()
 	}
 	exiting := cp != nil && cp.EnsureApprovalExiting().Get()
 	return exiting || HasVisibleApprovalBannerFor(a, cp)
@@ -185,7 +185,7 @@ func (a *view) computeApprovalBannerKey(cp *state.ChatPane, checkPlugin bool) ap
 func (a *view) buildInlineRequestFor(cp *state.ChatPane) {
 	pal := theme.Reader()
 	targetMemo := ui.NewMemo(func() approvalBannerKey {
-		_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+		_, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav()
 		key := a.computeApprovalBannerKey(cp, true)
 		if key.mode != 2 {
 			return approvalBannerKey{}
@@ -195,7 +195,7 @@ func (a *view) buildInlineRequestFor(cp *state.ChatPane) {
 	})
 	extraFor := func(reqID string) func() int {
 		return func() int {
-			_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+			_, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav()
 			return a.paneApprovalExtraCount(cp, reqID)
 		}
 	}
@@ -223,7 +223,7 @@ func (a *view) buildInlineRequestFor(cp *state.ChatPane) {
 		sid := a.paneSessionID(cp)
 		reqSID := pa.Req.SessionID
 		readSrc := func() string {
-			_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+			_, _, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav(), a.app.SidebarSignals().WatchSessions()
 			return a.approvalSourceLabel(sid, reqSID)
 		}
 		prevInline := a.inlineMode
@@ -248,7 +248,7 @@ func (a *view) buildInlineRequestFor(cp *state.ChatPane) {
 func (a *view) buildApprovalBannerFor(cp *state.ChatPane) {
 	pal := theme.Reader()
 	targetMemo := ui.NewMemo(func() approvalBannerKey {
-		_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+		_, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav()
 		key := a.computeApprovalBannerKey(cp, true)
 		if cp != nil && cp.InlineRequestHost && key.mode == 2 {
 			return approvalBannerKey{}
@@ -257,7 +257,7 @@ func (a *view) buildApprovalBannerFor(cp *state.ChatPane) {
 	})
 	extraFor := func(reqID string) func() int {
 		return func() int {
-			_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+			_, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav()
 			return a.paneApprovalExtraCount(cp, reqID)
 		}
 	}
@@ -282,7 +282,7 @@ func (a *view) buildApprovalBannerFor(cp *state.ChatPane) {
 			pa := current[0]
 			reqSID := pa.Req.SessionID
 			readSrc := func() string {
-				_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+				_, _, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav(), a.app.SidebarSignals().WatchSessions()
 				return a.approvalSourceLabel(sid, reqSID)
 			}
 			a.renderApprovalHeadCard(cp, pa, readSrc, extraFor(pa.Req.ID), sid, pal)
@@ -443,7 +443,7 @@ func (a *view) buildNonChatApprovalBanner() {
 		framed bool
 	}
 	targetMemo := ui.NewMemo(func() bannerKey {
-		_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+		_, _, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav(), a.app.SidebarSignals().WatchSessions()
 		if pa := pickPending(); pa != nil {
 			return bannerKey{reqID: pa.Req.ID, kind: pa.Kind, framed: a.unclaimedUsesComposerFrame(pa)}
 		}
@@ -553,14 +553,13 @@ func (a *view) buildFullAccessConfirmDialogFor(win *state.WindowScope) {
 	if win == nil {
 		return
 	}
-	pal, ovSig := theme.Reader(), win.OverlaySignals()
-	win.WatchOverlaysDomainBridge()
+	pal := theme.Reader()
 	type bypassDialogKey struct {
 		open, isGlobal bool
 		gen            uint64
 	}
 	ui.DynamicOn(func() bypassDialogKey {
-		st := ovSig.BypassConfirm.Get()
+		st := win.Confirms.WatchBypass()
 		if st == nil {
 			return bypassDialogKey{}
 		}
@@ -586,11 +585,8 @@ func (a *view) buildFullAccessConfirmDialogFor(win *state.WindowScope) {
 			ConfirmKey:   "fullaccess-ok",
 			ConfirmLabel: confirmLabel,
 			ConfirmTone:  kit.DialogToneDanger,
-			OnCancel: func() {
-				win.CloseBypassConfirm()
-				a.app.Signals.Notify(kit.DomainOverlays)
-			},
-			OnConfirm: func() { a.confirmEnableBypassFor(win, k.gen) },
+			OnCancel:     func() { win.CloseBypassConfirm() },
+			OnConfirm:    func() { a.confirmEnableBypassFor(win, k.gen) },
 		})
 	})
 }

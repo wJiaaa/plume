@@ -48,7 +48,6 @@ import (
 	sidebarrail "plume/internal/app/sidebar/rail"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/tools"
@@ -154,8 +153,8 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 			message := locales.ErrorPrefsSaveFailed(err.Error())
 			if a != nil && a.RT != nil {
 				a.RT.Dispatch(func() {
-					a.ErrorText = message
-					a.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
+					a.SetErrorText(message)
+					a.BumpChatBanner()
 				})
 			}
 		},
@@ -309,8 +308,8 @@ func (a *app) close() {
 				view.Cancel()
 			}
 		}
-		if a.Draft != nil && a.Draft.Cancel != nil {
-			a.Draft.Cancel()
+		if draft := a.DraftView(); draft != nil && draft.Cancel != nil {
+			draft.Cancel()
 		}
 		deskupdater.ShutdownAndFlush(&a.App, deskupdater.DefaultShutdownFlushTimeout)
 		a.AgentRuntime.ExtensionsHub.CancelAllOAuth()

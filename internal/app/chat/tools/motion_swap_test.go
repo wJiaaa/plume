@@ -173,7 +173,7 @@ func TestToolRowSwapsWhenDoneAndSpinsOnlyWhenStarted(t *testing.T) {
 
 	// 跑完（失败）：换句当帧新旧两句同在，淡完只剩跑完的说法，「失败」和标签同一段字。
 	started.Done, started.IsError = true, true
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal("", sv).BumpMessages()
 	tt.Frame()
 	if !hasTextContaining(tt, "失败") {
 		t.Fatalf("跑完失败的行句尾应有「失败」，画面上是 %q", tt.Texts())
@@ -259,7 +259,7 @@ func TestToolGroupStreamWriteLinesNoShellDarkBoxOrWidthJitter(t *testing.T) {
 
 	// 1. 跨位增宽（99 -> 100）：宽度合理增大，但过渡帧内胶囊里绝不能出现外层 Shell 暗块。
 	tc.PartialInput = makePartial(100)
-	a.Signals.Notify(kit.DomainChat)
+	tc.BumpDelta()
 	tt.Frame()
 	for _, step := range []time.Duration{16 * time.Millisecond, 32 * time.Millisecond, 64 * time.Millisecond} {
 		assertNoShellDarkBoxInsidePill("99->100 增宽过渡")
@@ -271,7 +271,7 @@ func TestToolGroupStreamWriteLinesNoShellDarkBoxOrWidthJitter(t *testing.T) {
 	baseW := findPillBounds().W
 	for lines := 101; lines <= 125; lines++ {
 		tc.PartialInput = makePartial(lines)
-		a.Signals.Notify(kit.DomainChat)
+		tc.BumpDelta()
 		tt.Frame()
 		assertNoShellDarkBoxInsidePill("同位数递增首帧")
 		tt.Advance(16 * time.Millisecond)
@@ -376,7 +376,7 @@ func TestToolCapsuleDoneSwapNoDoubleTextOverlap(t *testing.T) {
 
 	tc.Done = true
 	tc.FinishedAt = time.Now()
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal("", sv).BumpMessages()
 	tt.Frame() // T=0ms
 
 	minMidInk := inkRunning

@@ -18,8 +18,7 @@ import (
 
 func TestNewSessionPersistsEngineWithFirstModel(t *testing.T) {
 	tc, _, a, store, updates, model := newEngineTestHarness(t, newMockEngineRunner())
-	view := &state.SessionView{}
-	a.Draft = view
+	view := a.CreateDraftView()
 	tc.StartTurn(view, "首次使用外部引擎", nil, false, model)
 	waitCond(t, updates, "创建会话并完成首轮", func() bool { return view.Id != "" && view.Cancel == nil })
 	stored, err := store.Get(context.Background(), view.Id)

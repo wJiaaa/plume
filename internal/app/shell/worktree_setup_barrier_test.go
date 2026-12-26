@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/workspace/project"
@@ -56,7 +55,7 @@ func TestFirstTurnRespectsWorktreeInitialization(t *testing.T) {
 			h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return model }
 			h.app.worktreeCoord.SetPickForProject("project", true)
 			h.app.SidebarSignals().BumpProjects()
-			h.app.Signals.Notify(kit.DomainComposer)
+			h.app.Workspace.BumpWorkspace()
 			h.settle()
 			h.sendByEnter("检查初始化顺序")
 			h.applyUntil("脚本启动", func() bool { return len(exec.started) > 0 })

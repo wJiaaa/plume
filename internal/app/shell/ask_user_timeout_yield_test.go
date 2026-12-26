@@ -39,8 +39,10 @@ func TestAskUserFiveMinuteTimeoutAndRecommendedFallback(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 	h.app.ReplaceSessionList([]session.Summary{sess})
-	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID, Cancel: func() {}}
-	h.app.CurrentID = sess.ID
+	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{Id: sess.ID, Cancel: func() {}})
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -140,8 +142,9 @@ func TestAskUserDockedPlanYieldsAndTopBoundsStayVisible(t *testing.T) {
 					{Id: 2, Seq: 1, Text: "先确认具体位置再动手修改。", Done: false},
 				},
 			}
-			h.app.Views[sess.ID] = view
-			h.app.CurrentID = sess.ID
+			attachTestSessionView(&h.app.App, sess.ID, view)
+			h.app.CommitActiveSession(sess.ID)
+			h.app.SyncStageNav()
 			h.app.AgentRuntime.Workflow.EnsureInit()
 			h.app.AgentRuntime.Workflow.Plans.SyncExecutionPlan(sess.ID, &workflow.UnifiedPlan{
 				PlanID: "plan-yield-test",
@@ -157,6 +160,7 @@ func TestAskUserDockedPlanYieldsAndTopBoundsStayVisible(t *testing.T) {
 				},
 			})
 			h.app.AgentRuntime.Workflow.TodoOpen[view.UiKey()] = true
+			notifyTestChatSignals(&h.app.App)
 			h.app.Signals.Notify()
 			h.settle()
 
@@ -272,13 +276,15 @@ func TestNonChatPageShowsPendingAskUserBannerAndJumps(t *testing.T) {
 	}
 	sess.Title = "快速修复样式异常问题"
 	h.app.ReplaceSessionList([]session.Summary{sess})
-	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID, Cancel: func() {}}
-	h.app.CurrentID = sess.ID
+	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{Id: sess.ID, Cancel: func() {}})
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 
 	// 切到插件市场（非对话页）。
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabPlugins)
 	h.app.SyncStageNav()
 	h.app.SidebarSignals().BumpShortcuts()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -302,6 +308,8 @@ func TestNonChatPageShowsPendingAskUserBannerAndJumps(t *testing.T) {
 		},
 		ExpiresAt: h.now().Add(4*time.Minute + 50*time.Second),
 	}}
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 

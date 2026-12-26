@@ -35,7 +35,7 @@ func TestTodoCardSmoothCollapseExpandAndReduceMotion(t *testing.T) {
 			{ID: "2", Content: "实现核心逻辑", Status: workflow.TodoInProgress},
 		},
 	})
-	h.app.Views[sess.ID] = &state.SessionView{
+	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{
 		Id: sess.ID,
 		Messages: []*state.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "帮我规划任务", Done: true},
@@ -46,8 +46,9 @@ func TestTodoCardSmoothCollapseExpandAndReduceMotion(t *testing.T) {
 				},
 			},
 		},
-	}
-	h.app.CurrentID = sess.ID
+	})
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 	h.notifyAll()
 	h.settle()
 
@@ -180,8 +181,9 @@ func TestDeliveryCardExpandFooterSmoothCollapseAndInertOnClose(t *testing.T) {
 			{Id: 3, Seq: 2, Text: "已修改 7 个文件。", Done: true},
 		},
 	}
-	h.app.Views[sess.ID] = view
-	h.app.CurrentID = sess.ID
+	attachTestSessionView(&h.app.App, sess.ID, view)
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 	h.notifyAll()
 	h.settle()
 	h.applyUntil("等待 7 文件交付卡异步摘要加载", func() bool {
@@ -409,15 +411,16 @@ func TestContextPopoverHoverSpotlightCrossHighlight(t *testing.T) {
 			SystemPrompt: 3600,
 		},
 	}
-	h.app.Views[s.ID] = view
-	h.app.CurrentID = s.ID
+	attachTestSessionView(&h.app.App, s.ID, view)
+	h.app.CommitActiveSession(s.ID)
+	h.app.SyncStageNav()
 	h.app.Models = []state.ComposerModel{
 		{Id: "magpie/big", ProviderID: "magpie", ModelID: "big", Name: "Big", ContextTokens: 512_000},
 	}
 	h.app.ModelIdx = 0
 	h.notifyAll()
 	h.settle()
-	h.app.ActivePaneScope().ContextOpen = true
+	h.app.ActivePaneScope().SetContextOpen(true)
 	h.notifyAll()
 	for range 25 {
 		h.tester.Advance(20 * time.Millisecond)
@@ -521,8 +524,9 @@ func TestContextPopoverMemoryFilesLongPathNoOverlap(t *testing.T) {
 			},
 		},
 	}
-	h.app.Views[s.ID] = view
-	h.app.CurrentID = s.ID
+	attachTestSessionView(&h.app.App, s.ID, view)
+	h.app.CommitActiveSession(s.ID)
+	h.app.SyncStageNav()
 	h.app.Models = []state.ComposerModel{
 		{Id: "magpie/big", ProviderID: "magpie", ModelID: "big", Name: "Big", ContextTokens: 512_000},
 	}
@@ -530,7 +534,7 @@ func TestContextPopoverMemoryFilesLongPathNoOverlap(t *testing.T) {
 	h.notifyAll()
 	h.settle()
 
-	h.app.ActivePaneScope().ContextOpen = true
+	h.app.ActivePaneScope().SetContextOpen(true)
 	h.notifyAll()
 	for range 25 {
 		h.tester.Advance(20 * time.Millisecond)

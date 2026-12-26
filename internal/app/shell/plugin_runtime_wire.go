@@ -93,7 +93,7 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 			a.RT.Dispatch(func() {
 				a.PluginsSignals().BumpUIMount()
 				a.PanelSignals().BumpFrame()
-				a.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
+				a.Signals.Notify(kit.DomainOverlays)
 			})
 		},
 		OnError:      func(pluginID string, err error) { log.Printf("pluginui %s error: %v", pluginID, err) },
@@ -108,13 +108,9 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 	}
 	a.pluginUIMgr.BindProtocol()
 	if a.PluginSurfaces != nil {
-		a.PluginSurfaces.SetGestureIssuer(func(owner, generation, surfaceID, actionID, targetID string) (string, error) {
-			return a.pluginUIMgr.IssueDeclarativeGesture(owner, generation, surfaceID, actionID, targetID)
-		})
+		a.PluginSurfaces.SetGestureIssuer(a.pluginUIMgr.IssueDeclarativeGesture)
 	}
-	pluginRT.SetHostActionGestureVerifier(func(pluginID, generation, surfaceID, actionID, targetID, token string) bool {
-		return a.pluginUIMgr.VerifyHostActionGesture(pluginID, generation, surfaceID, actionID, targetID, token)
-	})
+	pluginRT.SetHostActionGestureVerifier(a.pluginUIMgr.VerifyHostActionGesture)
 	pluginRT.SetUIHTMLPublishCallback(a.actions.Publish)
 	pluginRT.SetHTMLStateSyncCallback(func(pluginID, topic string, payload any) {
 		if a.pluginUIMgr != nil {
@@ -141,6 +137,7 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 			if pluginRT.PluginStateEpoch(ev.PluginID) == ev.StateEpoch && !pluginRT.IsPluginEnabled(ev.PluginID) {
 				a.collab.CloseSubsessionPanelsOnUI(ev.PluginID)
 			}
+			a.actions.ReconcileActiveRailPage()
 		})
 	})
 	pluginRT.SetOnInstanceStoppedCallback(func(id string, instanceGen uint64) {
@@ -312,9 +309,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		ResolveImageEndpoint: func(want string) (string, string, string) {
 			return setproviders.ResolveImageModelEndpoint(&a.App, &a.settings.providers, want)
 		},
-		GetDefaultModel: func() string {
-			return a.Prefs.Model()
-		},
+		GetDefaultModel: a.Prefs.Model,
 		SetDefaultModel: func(fullID string) error {
 			return setproviders.SetDefaultModelChecked(&a.App, &a.settings.providers, fullID)
 		},
@@ -427,6 +422,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 				turnhost.InvalidateExtensionsHubCache(&a.App)
 				a.panelCtrl.ReconcileCatalog()
 				extUI.ReconcileNativeSlots()
+				a.actions.ReconcileActiveRailPage()
 				appearancehost.ReconcileFromRuntime(&a.App, &a.appearanceHost, pluginRT.CatalogSnapshot())
 				statusEmitter()
 				a.PluginsSignals().BumpCatalog()
@@ -452,7 +448,6 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 			rt.PostUI(func() {
 				a.PluginRules.SetToolLineRules(owner, copied)
 				a.PluginsSignals().BumpRules()
-				a.Signals.Notify(kit.DomainChat)
 			})
 		}
 	})
@@ -471,7 +466,6 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 			rt.PostUI(func() {
 				a.PluginRules.SetReplyTransformRules(owner, copied)
 				a.PluginsSignals().BumpRules()
-				a.Signals.Notify(kit.DomainChat)
 			})
 		}
 	})

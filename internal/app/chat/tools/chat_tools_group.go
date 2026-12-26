@@ -12,7 +12,6 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
@@ -71,8 +70,17 @@ func (a *view) buildToolGroupReactive(sv *state.SessionView, cp *state.ChatPane,
 	}
 	cwd := ui.Untrack(func() string { return a.app.SessionCWD(sid) })
 	snapMemo := ui.NewMemoFunc(func() toolGroupSnap {
-		_, _ = a.app.Signals.Watch(kit.DomainChat), a.app.Signals.Watch(kit.DomainOverlays)
-		return a.computeToolGroupSnap(sv, sid, groupKey, readMembers(), readTailLive != nil && readTailLive())
+		if sig := a.app.ViewSignal(sid, sv); sig != nil {
+			_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchMeta()
+		}
+		_, _ = a.app.WatchApprovalsRev(), a.app.BgJobsAndWakeupsRev()
+		members := readMembers()
+		for _, mb := range members {
+			if mb.Call != nil && !mb.Call.Done {
+				_ = mb.Call.WatchDeltaRev()
+			}
+		}
+		return a.computeToolGroupSnap(sv, sid, groupKey, members, readTailLive != nil && readTailLive())
 	}, nil)
 	ui.DynamicOn(func() *state.ChatMessage {
 		if sn := snapMemo.Get(); len(sn.calls) == 0 && a.host.BuildThinkingBlock != nil {
@@ -220,7 +228,7 @@ func (a *view) renderToolGroupWrap(
 						if sn.single && len(sn.calls) > 0 {
 							sn.calls[0].Expanded = next
 						}
-						a.app.Signals.Notify(kit.DomainChat)
+						a.app.ViewSignal(sid, sv).BumpMeta()
 					}
 				},
 				Children: func(_ primitive.InteractiveState) {
@@ -317,7 +325,7 @@ func (a *view) renderToolGroupWrap(
 					if sn := ui.Untrack(snapMemo.Get); len(sn.calls) > 0 && sk != "" {
 						prevSingleID = sn.calls[0].StableKey()
 						ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 8, 0)).Children(func() {
-							a.buildToolCallDetail(sid, paneScopedKey(cp, groupKey+"-single"), sn.calls[0], cwd)
+							a.buildToolCallDetail(sv, sid, paneScopedKey(cp, groupKey+"-single"), sn.calls[0], cwd)
 						})
 					} else if len(sn.calls) > 0 {
 						fromH, prevSingleKey := float32(0), ""
@@ -462,7 +470,13 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 	}
 	itemKey, rowHovered := paneScopedKey(cp, fmt.Sprintf("tcall-%s-%d-%s", groupKey, idx, tc.StableKey())), ui.NewSignal(false)
 	rMemo := ui.NewMemo(func() toolRowSnap {
-		_, _ = a.app.Signals.Watch(kit.DomainChat), a.app.Signals.Watch(kit.DomainOverlays)
+		if sig := a.app.ViewSignal(sid, sv); sig != nil {
+			_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchMeta()
+		}
+		_, _ = a.app.WatchApprovalsRev(), a.app.BgJobsAndWakeupsRev()
+		if tc != nil && !tc.Done {
+			_ = tc.WatchDeltaRev()
+		}
 		live, bgID := !tc.Done, ""
 		if snap, ok := a.activeBgJobForCall(sid, tc); ok {
 			live, bgID = true, snap.ID
@@ -562,7 +576,7 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 				}
 				a.app.HoldTranscriptFor(cp, sv, c.Now(), shrinking)
 				tc.Expanded = !tc.Expanded
-				a.app.Signals.Notify(kit.DomainChat)
+				a.app.ViewSignal(sid, sv).BumpMeta()
 			},
 			Children: func(_ primitive.InteractiveState) {
 				ui.Row().Style(s.MaxWidth(s.Percent(100)), s.Gap(6), s.Align(s.Center)).Children(func() {
@@ -611,7 +625,7 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 		}
 		detailShown = anim.PlumeCollapseDynamic(itemKey+"-body", detailOpen, readRed, func() {
 			detailBodyEl = ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 10, 0))
-			detailBodyEl.Children(func() { a.buildToolCallDetail(sid, itemKey, tc, cwd) })
+			detailBodyEl.Children(func() { a.buildToolCallDetail(sv, sid, itemKey, tc, cwd) })
 		})
 	})
 }

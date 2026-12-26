@@ -249,7 +249,10 @@ func (a *view) buildSessionRowMainButton(ctx *sessionRowViewCtx) {
 					ui.DynamicOn(func() sidebarTrailKey {
 						sb := a.app.SidebarSignals()
 						_, _ = sb.WatchSessions(), sb.WatchProjects()
-						_ = a.app.Signals.Watch(kit.DomainComposer)
+						_ = a.app.Composer.ComposerSignals().WatchDraftRev()
+						if sec := a.app.Composer.Panes.Secondary; sec != nil {
+							_ = sec.EnsureComposer().ComposerSignals().WatchDraftRev()
+						}
 						ps := a.app.PluginsSignals()
 						_, _, _ = ps.WatchSessionMark(), ps.WatchLightSlots(), ps.WatchCatalog()
 						dec := ctx.decMemo.Get()

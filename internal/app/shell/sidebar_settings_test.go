@@ -35,7 +35,7 @@ func TestSidebarZeroMsgFilterAndRunningState(t *testing.T) {
 	if !sidebarsess.ShouldShowSessionInSidebar(&h.app.App, &h.app.sidebar.sessions, s1) {
 		t.Fatal("有消息会话应在侧栏展示")
 	}
-	h.app.Views[sEmpty.ID] = &state.SessionView{Id: sEmpty.ID, Cancel: func() {}}
+	attachTestSessionView(&h.app.App, sEmpty.ID, &state.SessionView{Id: sEmpty.ID, Cancel: func() {}})
 	if !sidebarsess.ShouldShowSessionInSidebar(&h.app.App, &h.app.sidebar.sessions, sEmpty) {
 		t.Fatal("正在运行的空会话应在侧栏展示")
 	}
@@ -95,10 +95,10 @@ func TestSessionMoveKeepsCWDBlocksRunningArchiveKeepsRunningAndDeleteDescendants
 
 	// 1. 运行中会话拒绝移出项目，且归档不取消正在跑的轮次。
 	cancelled := false
-	h.app.Views[sA.ID] = &state.SessionView{
+	attachTestSessionView(&h.app.App, sA.ID, &state.SessionView{
 		Id:     sA.ID,
 		Cancel: func() { cancelled = true },
-	}
+	})
 	sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, sA.ID, "")
 	if got, _ := h.app.FindSession(sA.ID); got.ProjectID != proj.ID {
 		t.Fatalf("运行中会话应拒绝移出项目，got ProjectID=%q", got.ProjectID)
@@ -151,7 +151,8 @@ func TestPerSessionModelAndEffortMemoryRetrySwitchConfirmAndCmdKProject(t *testi
 	origGlobalEffort := h.app.Prefs.ThinkingEffort()
 
 	// 空白页临时选模型与思考档位不改写全局默认。
-	h.app.CurrentID = ""
+	h.app.CommitActiveSession("")
+	h.app.SyncStageNav()
 	chatmodelmenu.ChooseModel(&h.app.App, &h.app.chat.modelmenu, 0)
 	chatmodelmenu.ChooseThinkingEffortForCurrent(&h.app.App, &h.app.chat.modelmenu, llm.ThinkingHigh)
 	if h.app.Prefs.Model() != origGlobalModel || h.app.Prefs.ThinkingEffort() != origGlobalEffort {
@@ -175,11 +176,11 @@ func TestPerSessionModelAndEffortMemoryRetrySwitchConfirmAndCmdKProject(t *testi
 	}
 
 	// 会话正在连接/等重试时切模型弹确认框。
-	h.app.Views[s2.ID] = &state.SessionView{
+	attachTestSessionView(&h.app.App, s2.ID, &state.SessionView{
 		Id:       s2.ID,
 		Cancel:   func() {},
 		Messages: []*state.ChatMessage{{Id: 1, Mine: true, Text: "问"}, {Id: 2, Mine: false, Done: false, Retry: &llm.RetryNotice{Attempt: 1}}},
-	}
+	})
 	chatmodelmenu.ChooseModel(&h.app.App, &h.app.chat.modelmenu, 0)
 	if h.app.MainWindow().Confirms.ModelSwitch == nil || h.app.MainWindow().Confirms.ModelSwitch.SessionID != s2.ID {
 		t.Fatalf("等待重试时切模型应弹出确认框，got=%+v", h.app.MainWindow().Confirms.ModelSwitch)

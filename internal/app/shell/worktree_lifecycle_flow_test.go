@@ -168,7 +168,7 @@ func TestWorktreeLifecyclePermissionDiffCommentsAndPluginDisabled(t *testing.T) 
 	// 1. 开启项目工作树勾选并发送首条消息：自动建树 + 重算权限拦截写操作生成审批单。
 	h.app.worktreeCoord.SetPickForProject(proj.ID, true)
 	h.app.SidebarSignals().BumpProjects()
-	h.app.Signals.Notify(kit.DomainComposer)
+	h.app.Workspace.BumpWorkspace()
 	h.settle()
 
 	h.sendByEnter("首轮工作树权限重算验证")
@@ -380,7 +380,8 @@ func TestWorktreeResizeZeroGitTraversalAndZeroDiskIO(t *testing.T) {
 			ID: sid, ProjectID: proj.ID, CWD: filepath.Join(wsRes.Record.Root, sid), Title: fmt.Sprintf("工作树会话 %d", i), UpdatedAt: time.Now().UnixMilli(),
 		}))
 	}
-	h.app.CurrentID = activeSID
+	h.app.CommitActiveSession(activeSID)
+	h.app.SyncStageNav()
 	h.app.SetSidebarOpen(true)
 	h.setPanelOpen(true)
 	h.notifyAll()

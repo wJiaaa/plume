@@ -20,7 +20,6 @@ import (
 	"plume/internal/app/chat/composer"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
@@ -175,7 +174,7 @@ func setupPostStreamLongChatPane(t *testing.T, id string) (*state.App, *state.Se
 	for _, ch := range chunks {
 		reply.Text += ch
 		reply.SyncStream(true)
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
 		for range 4 {
 			tt.Advance(16 * time.Millisecond)
 		}
@@ -192,14 +191,15 @@ func finishPostStreamLongChat(a *state.App, sv *state.SessionView, reply *state.
 	reply.Done = true
 	reply.FinishedAt = time.Now()
 	reply.SyncStream(false)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for range 6 {
 		tt.Advance(16 * time.Millisecond)
 	}
 	// 约 390ms 后 turn end: done（对齐 0823db74 的 14:46:06.446 -> 14:46:06.838）。
 	sv.Cancel = nil
+	a.ViewSignal(sv.Id, sv).BumpRunning()
 	sv.LastStop = &session.TurnStop{Reason: session.StopReasonDone}
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	steps := max(1, int(postEndDelay/(16*time.Millisecond)))
 	for range steps {
 		tt.Advance(16 * time.Millisecond)
@@ -375,7 +375,7 @@ func TestPostStreamRacesOnDockGrowthAndPendingScrollToEnd(t *testing.T) {
 
 		// 模拟 PendingScrollToEnd 刚触发（挂出 c.Post 第二次 ScrollToEnd），紧接着用户在同帧立刻向上滚。
 		vp.PendingScrollToEnd = true
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
 		tt.Wheel(midPt, 0, -180, true, 0)
 		tt.Advance(16 * time.Millisecond)
 		tt.Advance(16 * time.Millisecond)
@@ -431,7 +431,7 @@ func TestPostStreamRacesOnDockGrowthAndPendingScrollToEnd(t *testing.T) {
 
 		// 模拟底端收起高块产生 103 DIP（Retina 206px）末尾垫底 Slack，并让 ItemSlack 真实挂载测量，随后等待 900ms HoldUntil 过期。
 		vp.HoldTranscript(readNow(), 103)
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
 		tt.Frame()
 		// 向下轻滑让末尾 ItemSlack 进入视口被测量（复刻贴底收起场景中末尾出现 103 DIP 垫片空白）。
 		tt.Wheel(midPt, 0, 120, true, 0)

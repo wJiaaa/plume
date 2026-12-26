@@ -16,7 +16,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/compaction"
 	"plume/internal/core/llm"
@@ -214,7 +213,7 @@ func TestStreamCallbacksSyncStreamAndChatSignals(t *testing.T) {
 		CurrentID: "s-stream",
 		Views:     map[string]*state.SessionView{"s-stream": view},
 	}
-	chatSig := app.Signals.Signal(kit.DomainChat)
+	msgSig := app.ViewSignal("s-stream", view).MessagesRev
 	cb := BuildTurnCallbacks(CallbackDeps{
 		App:             app,
 		View:            view,
@@ -231,44 +230,68 @@ func TestStreamCallbacksSyncStreamAndChatSignals(t *testing.T) {
 	})
 
 	cb.OnThinking("step-1")
-	if stream.Thinking.Peek() != "step-1" || stream.Progress.Peek() == 0 {
-		t.Fatalf("OnThinking 应同步流式思考信号: thinking=%q progress=%d", stream.Thinking.Peek(), stream.Progress.Peek())
+	if stream.Thinking.Peek() != "step-1" || !stream.HasThinking.Peek() || stream.Progress.Peek() == 0 {
+		t.Fatalf("OnThinking 应同步流式思考信号: thinking=%q hasThinking=%v progress=%d", stream.Thinking.Peek(), stream.HasThinking.Peek(), stream.Progress.Peek())
 	}
-	afterFirstThink := chatSig.Peek()
+	afterFirstThink := msgSig.Peek()
 	cb.OnThinking(" more")
-	if stream.Thinking.Peek() != "step-1 more" || chatSig.Peek() != afterFirstThink {
-		t.Fatalf("连续思考增量应走 StreamSignals 热路径，不触发无关全聊域重绘: rev=%d->%d", afterFirstThink, chatSig.Peek())
+	if stream.Thinking.Peek() != "step-1 more" || msgSig.Peek() != afterFirstThink {
+		t.Fatalf("连续思考增量应走 StreamSignals 热路径，不触发无关会话消息修订: rev=%d->%d", afterFirstThink, msgSig.Peek())
 	}
 
 	cb.OnText("hello")
-	afterFirstWord := chatSig.Peek()
-	if stream.Text.Peek() != "hello" || afterFirstWord <= afterFirstThink {
-		t.Fatalf("首字应同步 StreamSignals 并通知 DomainChat: text=%q rev=%d->%d", stream.Text.Peek(), afterFirstThink, afterFirstWord)
+	afterFirstWord := msgSig.Peek()
+	if stream.Text.Peek() != "hello" || !stream.HasText.Peek() || afterFirstWord <= afterFirstThink {
+		t.Fatalf("首字应同步 StreamSignals 并推进会话 MessagesRev: text=%q hasText=%v rev=%d->%d", stream.Text.Peek(), stream.HasText.Peek(), afterFirstThink, afterFirstWord)
 	}
 	cb.OnText(" world")
-	if stream.Text.Peek() != "hello world" || chatSig.Peek() != afterFirstWord {
-		t.Fatalf("中间文本增量应仅推 StreamSignals: text=%q rev=%d->%d", stream.Text.Peek(), afterFirstWord, chatSig.Peek())
+	if stream.Text.Peek() != "hello world" || msgSig.Peek() != afterFirstWord {
+		t.Fatalf("中间文本增量应仅推 StreamSignals: text=%q rev=%d->%d", stream.Text.Peek(), afterFirstWord, msgSig.Peek())
+	}
+
+	// 验证工具参数与实时输出增量仅推 tc.DeltaRev，不推 MessagesRev；write 首次解析到 path 时才补推一次 MessagesRev。
+	cb.OnToolUseStart("tc-stream", "write")
+	afterToolStart := msgSig.Peek()
+	tc := curReply.ToolCalls[0]
+	deltaSig := tc.EnsureDeltaRev()
+	cb.OnToolUseDelta("tc-stream", `{"content":"a",`)
+	if deltaSig.Peek() == 0 || msgSig.Peek() != afterToolStart {
+		t.Fatalf("普通工具参数增量应仅推进 DeltaRev 而不推进 MessagesRev: delta=%d msgRev=%d->%d", deltaSig.Peek(), afterToolStart, msgSig.Peek())
+	}
+	beforePathDelta := deltaSig.Peek()
+	cb.OnToolUseDelta("tc-stream", `"path":"main.go"}`)
+	if deltaSig.Peek() <= beforePathDelta || msgSig.Peek() <= afterToolStart {
+		t.Fatalf("首次提取到工具路径时应推进 DeltaRev 并补推一次 MessagesRev: delta=%d->%d msgRev=%d->%d", beforePathDelta, deltaSig.Peek(), afterToolStart, msgSig.Peek())
+	}
+	afterPath := msgSig.Peek()
+	tc.LastDeltaNotifyAt = time.Time{}
+	beforeOutDelta := deltaSig.Peek()
+	cb.OnToolOutputDelta("tc-stream", "stdout line\n")
+	if deltaSig.Peek() <= beforeOutDelta || msgSig.Peek() != afterPath {
+		t.Fatalf("工具实时输出增量应仅推进 DeltaRev 而不推进 MessagesRev: delta=%d->%d msgRev=%d->%d", beforeOutDelta, deltaSig.Peek(), afterPath, msgSig.Peek())
 	}
 
 	cb.OnStepStart(1, 2)
-	if !stream.Done.Peek() || chatSig.Peek() <= afterFirstWord || curReply == reply {
-		t.Fatalf("OnStepStart 应将旧步流式信号置 Done 并切换新步通知 DomainChat: done=%v rev=%d->%d", stream.Done.Peek(), afterFirstWord, chatSig.Peek())
+	if !stream.Done.Peek() || msgSig.Peek() <= afterPath || curReply == reply {
+		t.Fatalf("OnStepStart 应将旧步流式信号置 Done 并切换新步推进 MessagesRev: done=%v rev=%d->%d", stream.Done.Peek(), afterPath, msgSig.Peek())
 	}
 }
 
-func TestBackgroundSubagentStreamDeltasDoNotSpamDomainChat(t *testing.T) {
+func TestBackgroundSubagentStreamDeltasDoNotSpamMessagesSignal(t *testing.T) {
 	parentView := &state.SessionView{Id: "parent-sess"}
 	app := &state.App{
 		CurrentID: "parent-sess",
 		Views:     map[string]*state.SessionView{"parent-sess": parentView},
 	}
-	chatSig := app.Signals.Signal(kit.DomainChat)
-	baseRev := chatSig.Peek()
+	parentSig := app.ViewSignal("parent-sess", parentView)
+	baseParentMsg := parentSig.MessagesRev.Peek()
+	baseParentRun := parentSig.RunningRev.Peek()
 
 	type subFixture struct {
-		view  *state.SessionView
-		reply *state.ChatMessage
-		cb    agent.TurnCallbacks
+		view    *state.SessionView
+		reply   *state.ChatMessage
+		cb      agent.TurnCallbacks
+		baseRev uint64
 	}
 	subs := make([]subFixture, 4)
 	for i := range subs {
@@ -277,6 +300,7 @@ func TestBackgroundSubagentStreamDeltasDoNotSpamDomainChat(t *testing.T) {
 		r := &state.ChatMessage{Id: 100 + i}
 		cur := r
 		app.Views[sid] = v
+		baseRev := app.ViewSignal(sid, v).MessagesRev.Peek()
 		cb := BuildTurnCallbacks(CallbackDeps{
 			App:             app,
 			View:            v,
@@ -291,7 +315,7 @@ func TestBackgroundSubagentStreamDeltasDoNotSpamDomainChat(t *testing.T) {
 			RecordRetryWaiting: func(*state.ChatMessage, llm.RetryNotice, time.Time) {},
 			RecordTouchedFile:  func(*state.SessionView, string, string, json.RawMessage, string) {},
 		})
-		subs[i] = subFixture{view: v, reply: r, cb: cb}
+		subs[i] = subFixture{view: v, reply: r, cb: cb, baseRev: baseRev}
 	}
 
 	// 4 个后台不可见子代理（cur.Stream == nil）并发各推 500 思考 + 500 正文 + 200 工具参数 + 200 工具输出（共 5600 次 delta）。
@@ -310,10 +334,17 @@ func TestBackgroundSubagentStreamDeltasDoNotSpamDomainChat(t *testing.T) {
 		}
 	}
 
-	notifies := chatSig.Peek() - baseRev
-	// 每个子代理仅 OnToolUseStart(1) + firstThink(1) + firstWord(1) = 3 次，4 个共 12 次；旧代码会狂轰 5600+ 次。
+	if parentSig.MessagesRev.Peek() != baseParentMsg || parentSig.RunningRev.Peek() != baseParentRun {
+		t.Fatalf("后台不可见子代理流式 delta 绝不可扰动父会话信号：msg=%d->%d run=%d->%d",
+			baseParentMsg, parentSig.MessagesRev.Peek(), baseParentRun, parentSig.RunningRev.Peek())
+	}
+	var notifies uint64
+	for _, s := range subs {
+		notifies += app.ViewSignal(s.view.Id, s.view).MessagesRev.Peek() - s.baseRev
+	}
+	// 每个子代理仅 OnToolUseStart(1) + firstThink(1) + firstWord(1) = 3 次，4 个共 12 次；绝不可随 5600 次 delta 线性放大。
 	if notifies > 16 {
-		t.Fatalf("后台不可见子代理 5600 次流式 delta 绝不可轰炸全局 DomainChat：实际通知 %d 次", notifies)
+		t.Fatalf("后台不可见子代理 5600 次流式 delta 绝不可轰炸会话 MessagesRev：实际通知 %d 次", notifies)
 	}
 	for idx, s := range subs {
 		if len([]rune(s.reply.Thinking)) != 500 || len([]rune(s.reply.Text)) != 500 {

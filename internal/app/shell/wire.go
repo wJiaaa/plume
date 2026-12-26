@@ -178,9 +178,9 @@ func (a *app) wireControllerDeps() {
 		IsPanelOpen:       func() bool { return a.panelCtrl.IsPanelOpen() },
 		PersistPanelScope: func(sid string) { a.panelCtrl.PersistScope(sid) },
 		ActivatePanelScope: func(sid string) {
-			a.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid})
+			a.panelCtrl.ActivateScopeQuiet(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid})
 		},
-		PreserveSplitPanelOpenState: func(p, e bool) { a.panelCtrl.PreserveSplitOpenState(p, e) },
+		PreserveSplitPanelOpenState: func(p, e bool) { a.panelCtrl.PreserveSplitOpenStateQuiet(p, e) },
 		SyncOpenPanels:              func(force bool) { a.panelCtrl.SyncOpenPanelsWorkspace(force) },
 		SyncStageGeometry:           a.syncStageGeometryForCurrentSession,
 		OnSplitPaneFocusChanged:     a.stage.OnPaneFocusChanged,
@@ -413,14 +413,15 @@ func (a *app) wireDesktopHosts() {
 		IsPanelOpen:                 func() bool { return a.panelCtrl.IsPanelOpen() },
 		OnPaneFocusChanged:          a.sessions.PublishPaneFocusChanged,
 		OnWorkspaceChanged:          func() { sidebarproj.OnWorkspaceChanged(s, &a.sidebar.projects) },
-		PreserveSplitPanelOpenState: func(prevOpen, enteredSplit bool) { a.panelCtrl.PreserveSplitOpenState(prevOpen, enteredSplit) },
+		PreserveSplitPanelOpenState: func(prevOpen, enteredSplit bool) { a.panelCtrl.PreserveSplitOpenStateQuiet(prevOpen, enteredSplit) },
 		RestoreSessionPanelState: func(sid string) {
-			a.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid})
+			a.panelCtrl.ActivateScopeQuiet(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid})
 		},
 		SaveCurrentSessionPanelState: func() { a.panelCtrl.PersistScope(s.CurrentID) },
 		SessionActions:               a.sessions,
 		SetSessionActivity:           bind2(s, sidebarsess.SetSessionActivity),
 		SyncOpenPanelsWorkspace:      a.sidebar.projects.SyncOpenPanelsWorkspace,
+		SyncStageGeometry:            a.syncStageGeometryForCurrentSession,
 	}
 	a.stage = deskstage.New(s, &a.desktop.stage)
 	a.stage.Mount()
@@ -434,7 +435,8 @@ func (a *app) handleRootFileDrop(files []string) {
 	if target != nil && !target.IsChild() && !target.IsPopout() {
 		a.MainWindow().SetConfirmTarget(target.ID, target.SessionID)
 		a.sessions.FocusPane(target)
-		a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+		target.EnsureComposer().ComposerSignals().BumpDraft()
+		a.Signals.Notify(kit.DomainOverlays)
 	}
 	a.sessions.AttachFilePathsFor(target, files)
 }

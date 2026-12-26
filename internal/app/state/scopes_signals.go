@@ -2,12 +2,15 @@
 package state
 
 import (
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	statewf "plume/internal/app/state/workflow"
 )
 
 // CloseAllModelMenus 关闭本窗口全部窗格的模型选择菜单并同步窗口聚合遮挡信号。
@@ -79,9 +82,11 @@ func (w *WindowScope) CloseTransientPopovers() {
 		a.SessionList.Groups.Menu = nil
 		if pickerOwned {
 			a.Workspace.ProjectPickerOpen, a.Workspace.ProjectPickerWindowID = false, ""
+			a.Workspace.BumpProjectPicker()
 		}
 		if branchOwned {
 			a.Workspace.BranchMenuOpen, a.Workspace.BranchMenuWindowID = false, ""
+			a.Workspace.BumpBranchMenu()
 		}
 		a.SessionList.Shortcuts.CloseTransient()
 		if a.HostRuntime.Upd.HeaderPopoverOpen {
@@ -122,12 +127,14 @@ func (w *WindowScope) CloseTransientPopovers() {
 			(a.Workspace.ProjectPickerWindowID == "" && w.ownsPaneID(w.AnchorPaneID))) {
 			a.Workspace.ProjectPickerOpen = false
 			a.Workspace.ProjectPickerWindowID = ""
+			a.Workspace.BumpProjectPicker()
 			hadOther = true
 		}
 		if a.Workspace.BranchMenuOpen && (a.Workspace.BranchMenuWindowID == w.WindowID ||
 			(a.Workspace.BranchMenuWindowID == "" && w.ownsPaneID(w.AnchorPaneID))) {
 			a.Workspace.BranchMenuOpen = false
 			a.Workspace.BranchMenuWindowID = ""
+			a.Workspace.BumpBranchMenu()
 			hadOther = true
 		}
 		if sw := a.PopoutWindowForPane(w.WindowID); sw != nil {
@@ -144,7 +151,7 @@ func (w *WindowScope) CloseTransientPopovers() {
 
 	w.dismissSelectionQuoteObservers()
 	w.NotifyOpen = false
-	w.FileCandidates = nil
+	w.SetFileCandidates(nil)
 	w.EnvCard.CloseTransient()
 	w.EnvRuntime.CloseMenus()
 	for _, ps := range w.panes {
@@ -253,11 +260,19 @@ func (ps *PaneScope) CloseTransientPopovers() {
 		return
 	}
 	ps.ModelMenu.SetOpen(false)
-	ps.PermOpen = false
-	ps.ContextOpen = false
+	ps.SetPermOpen(false)
+	ps.SetContextOpen(false)
 	if ps.Pane != nil && ps.Pane.Composer != nil {
+		hadAc := ps.Pane.Composer.Ac.Open
+		hadQuote := ps.Pane.Composer.QuotePreviewID != ""
 		ps.Pane.Composer.Ac.Open = false
 		ps.Pane.Composer.QuotePreviewID = ""
+		if hadAc {
+			ps.Pane.Composer.ComposerSignals().BumpAutocomplete()
+		}
+		if hadQuote {
+			ps.Pane.Composer.ComposerSignals().BumpDraft()
+		}
 	}
 	if ps.win != nil && ps.win.app != nil && ps.Pane != nil {
 		if ps.Pane.IsPopout() {
@@ -271,78 +286,22 @@ func (ps *PaneScope) CloseTransientPopovers() {
 	if ps.win != nil && ps.win.AnchorPaneID == ps.PaneID {
 		ps.win.ClearAnchorPane()
 	}
-	ps.SyncSignals()
+	ps.SyncTransientComposerPopovers()
 }
 
-// PaneSignals 惰性创建并返回本窗格专属的细粒度响应式信号集合（构建期纯新建，零 Set 写入）。
-func (ps *PaneScope) PaneSignals() *PaneReactiveSignals {
-	if ps == nil {
+// WatchFileCandidates 响应式订阅本窗口同名模糊文件签的候选路径菜单状态指针。
+func (w *WindowScope) WatchFileCandidates() *FileCandidatesMenuState {
+	if w == nil {
 		return nil
 	}
-	if ps.Reactive != nil {
-		return ps.Reactive
-	}
-	s := &PaneReactiveSignals{
-		ContextMenuOpen: ui.NewSignal(ps.ContextOpen),
-		PermOpen:        ui.NewSignal(ps.PermOpen),
-	}
-	ps.Reactive = s
-	return s
+	return watchLazySignal(&w.fileCandidatesSig, w.FileCandidates)
 }
 
-// SyncSignals 差量同步本窗格的全部细粒度信号并同步所属窗口的聚合遮挡信号。
-func (ps *PaneScope) SyncSignals() {
-	if ps == nil {
-		return
+// SetFileCandidates 在主线程更新本窗口同名模糊文件签的候选路径菜单状态并同步原生信号。
+func (w *WindowScope) SetFileCandidates(st *FileCandidatesMenuState) {
+	if w != nil {
+		setLazySignal(&w.FileCandidates, &w.fileCandidatesSig, st)
 	}
-	ps.SyncContextPopoverSignals()
-	ps.SyncPermSignals()
-}
-
-// SyncContextPopoverSignals 仅差量同步本窗格的上下文用量弹层开关信号。
-func (ps *PaneScope) SyncContextPopoverSignals() {
-	if ps == nil {
-		return
-	}
-	if s := ps.Reactive; s != nil {
-		syncOverlaySignal(s.ContextMenuOpen, ps.ContextOpen)
-	}
-	if ps.win != nil {
-		ps.win.SyncAnyPanePopoverSignal()
-	}
-}
-
-// SyncPermSignals 仅差量同步本窗格的权限菜单开关信号。
-func (ps *PaneScope) SyncPermSignals() {
-	if ps == nil {
-		return
-	}
-	if s := ps.Reactive; s != nil {
-		syncOverlaySignal(s.PermOpen, ps.PermOpen)
-	}
-	if ps.win != nil {
-		ps.win.SyncAnyPanePopoverSignal()
-	}
-}
-
-func (w *WindowScope) workflowRevertModalHash() uint64 {
-	if w == nil || w.app == nil {
-		return 0
-	}
-	st := w.app.AgentRuntime.Workflow.RevertModal
-	if st == nil || !w.OwnsSharedConfirm(st.WindowID) {
-		return 0
-	}
-	allSafe := !st.Checking && len(st.Plan.Files) > 0 && st.Plan.AllSafe()
-	h := uint64(14695981039346656037)
-	h = kit.FnvMixBool(h, st.Checking)
-	h = kit.FnvMixBool(h, st.Submitting)
-	h = kit.FnvMixBool(h, st.IsEditResend)
-	h = kit.FnvMixBool(h, allSafe)
-	h = kit.FnvMixBool(h, st.Plan.Unrecorded)
-	h = kit.FnvMixUint64(h, uint64(len(st.Plan.Files)))
-	h = kit.FnvMixUint64(h, uint64(len(st.Plan.Warnings)))
-	return h
 }
 
 // OverlaySignals 惰性创建并返回本窗口专属的窗口级细粒度响应式信号集合（构建期零 Set 写入）。
@@ -354,27 +313,10 @@ func (w *WindowScope) OverlaySignals() *OverlayReactiveSignals {
 		return w.Reactive
 	}
 	ck := &w.CmdK
-	cf := &w.Confirms
-	var wfRevert, wfUndo bool
-	if w.app != nil {
-		if rm := w.app.AgentRuntime.Workflow.RevertModal; rm != nil && w.OwnsSharedConfirm(rm.WindowID) {
-			wfRevert = true
-		}
-		if uc := w.app.AgentRuntime.Workflow.UndoConfirm; uc != nil && w.OwnsSharedConfirm(uc.WindowID) {
-			wfUndo = true
-		}
-	}
 	s := &OverlayReactiveSignals{
 		CmdKOpen:           ui.NewSignal(ck.Open),
 		CmdKQuery:          ui.NewSignal(ck.Query),
 		CmdKActive:         ui.NewSignal(ck.Active),
-		BypassConfirm:      ui.NewSignal(cf.Bypass),
-		RevertConfirm:      ui.NewSignal(cf.Revert),
-		RetryConfirm:       ui.NewSignal(cf.Retry),
-		ModelSwitchConfirm: ui.NewSignal(cf.ModelSwitch),
-		WorkflowRevertOpen: ui.NewSignal(wfRevert),
-		WorkflowRevertKey:  ui.NewSignal(w.workflowRevertModalHash()),
-		WorkflowUndoOpen:   ui.NewSignal(wfUndo),
 		AnyPanePopoverOpen: ui.NewSignal(w.HasAnyPanePopoverOpen()),
 	}
 	w.Reactive = s
@@ -396,12 +338,11 @@ func (w *WindowScope) SyncOverlaySignals() {
 	}
 	if w.Reactive != nil {
 		w.SyncCmdKSignals()
-		w.SyncConfirmDialogSignals()
 		w.SyncAnyPanePopoverSignal()
 	}
 	for _, ps := range w.panes {
 		if ps != nil {
-			ps.SyncSignals()
+			ps.SyncTransientComposerPopovers()
 		}
 	}
 }
@@ -419,25 +360,6 @@ func (w *WindowScope) SyncCmdKSignals() {
 	syncOverlaySignal(s.CmdKActive, ck.Active)
 	if ck.Open {
 		syncOverlaySignal(s.CmdKOpen, true)
-	}
-}
-
-// SyncConfirmDialogSignals 仅差量同步本窗口的各类二次确认弹窗信号。
-func (w *WindowScope) SyncConfirmDialogSignals() {
-	if w == nil || w.Reactive == nil {
-		return
-	}
-	s, cf := w.Reactive, &w.Confirms
-	syncOverlaySignal(s.BypassConfirm, cf.Bypass)
-	syncOverlaySignal(s.RevertConfirm, cf.Revert)
-	syncOverlaySignal(s.RetryConfirm, cf.Retry)
-	syncOverlaySignal(s.ModelSwitchConfirm, cf.ModelSwitch)
-	syncOverlaySignal(s.WorkflowRevertKey, w.workflowRevertModalHash())
-	if w.app != nil {
-		rm := w.app.AgentRuntime.Workflow.RevertModal
-		uc := w.app.AgentRuntime.Workflow.UndoConfirm
-		syncOverlaySignal(s.WorkflowRevertOpen, rm != nil && w.OwnsSharedConfirm(rm.WindowID))
-		syncOverlaySignal(s.WorkflowUndoOpen, uc != nil && w.OwnsSharedConfirm(uc.WindowID))
 	}
 }
 
@@ -484,4 +406,219 @@ func (w *WindowScope) watchOverlaysDomainBridge() {
 		}
 		w.SyncOverlaySignals()
 	})
+}
+
+// SessionReactiveSignals 透传 state/workflow 单会话细粒度响应式信号类型。
+type SessionReactiveSignals = statewf.SessionReactiveSignals
+
+// Signals 惰性创建并返回本 SessionView 专属的细粒度响应式信号集合（主线程独占）。
+func (v *SessionView) Signals() *SessionReactiveSignals {
+	if v == nil {
+		return nil
+	}
+	if v.signals == nil {
+		v.signals = statewf.NewSessionReactiveSignals()
+	}
+	return v.signals
+}
+
+// SessionSignal 返回指定正式会话 ID 专属的细粒度响应式信号集合（主线程独占）。
+// 空串或纯空白 ID 直接返回 nil 且绝不向 sessionSignals 表写入空键；若视图已存在则合流同一指针。
+func (a *App) SessionSignal(sid string) *SessionReactiveSignals {
+	sid = strings.TrimSpace(sid)
+	if a == nil || sid == "" {
+		return nil
+	}
+	if a.AgentRuntime.sessionSignals == nil {
+		a.AgentRuntime.sessionSignals = map[string]*statewf.SessionReactiveSignals{}
+	}
+	if sig := a.AgentRuntime.sessionSignals[sid]; sig != nil {
+		if v := a.Views[sid]; v != nil && v.signals == nil {
+			v.signals = sig
+		}
+		return sig
+	}
+	var sig *statewf.SessionReactiveSignals
+	if v := a.Views[sid]; v != nil {
+		sig = v.Signals()
+	} else {
+		sig = statewf.NewSessionReactiveSignals()
+	}
+	a.AgentRuntime.sessionSignals[sid] = sig
+	return sig
+}
+
+// ViewSignal 按目标会话 ID 与视图返回合流后的细粒度响应式信号：优先按非空 sid 绑定 App 槽位，草稿回退 view.Signals()。
+func (a *App) ViewSignal(sid string, view *SessionView) *SessionReactiveSignals {
+	if sid == "" && view != nil {
+		sid = view.Id
+	}
+	if a != nil && strings.TrimSpace(sid) != "" {
+		sig := a.SessionSignal(sid)
+		if view != nil && view.signals == nil {
+			view.signals = sig
+		}
+		return sig
+	}
+	if view != nil {
+		return view.Signals()
+	}
+	return nil
+}
+
+// ForgetSessionSignal 在会话删除清理前先唤醒所有仍在订阅该槽位的组件，再从 sessionSignals 表内删除防泄漏。
+func (a *App) ForgetSessionSignal(sid string) {
+	sid = strings.TrimSpace(sid)
+	if a == nil || sid == "" || a.AgentRuntime.sessionSignals == nil {
+		return
+	}
+	if sig, ok := a.AgentRuntime.sessionSignals[sid]; ok {
+		if sig != nil {
+			sig.BumpLifecycle()
+		}
+		delete(a.AgentRuntime.sessionSignals, sid)
+	}
+}
+
+// WatchApprovalsRev 响应式订阅待审批/提问/计划/表单请求队列变更修订号。
+func (a *App) WatchApprovalsRev() uint64 {
+	if a == nil {
+		return 0
+	}
+	return ensureRevSignal(&a.AgentRuntime.approvalsRev).Get()
+}
+
+// BumpApprovals 递增待审批/提问/计划/表单请求队列变更修订号。
+func (a *App) BumpApprovals() {
+	if a != nil {
+		bumpRevSignal(&a.AgentRuntime.approvalsRev)
+	}
+}
+
+// WatchErrorText 响应式订阅应用顶部错误横幅文本。
+func (a *App) WatchErrorText() string {
+	if a == nil {
+		return ""
+	}
+	return watchLazySignal(&a.AgentRuntime.errorTextSig, a.ErrorText)
+}
+
+// SetErrorText 在主线程更新应用顶部错误横幅文本并同步原生信号。
+func (a *App) SetErrorText(text string) {
+	if a != nil {
+		setLazySignal(&a.ErrorText, &a.AgentRuntime.errorTextSig, text)
+	}
+}
+
+// WatchAnyRunning 响应式订阅全应用是否存在任意运行中的对话轮次。
+func (a *App) WatchAnyRunning() bool {
+	if a == nil {
+		return false
+	}
+	if a.AgentRuntime.anyRunningSig == nil {
+		a.AgentRuntime.anyRunningSig = ui.NewSignal(a.AnyRunning())
+	}
+	return a.AgentRuntime.anyRunningSig.Get()
+}
+
+// SyncAnyRunning 在主线程同步全应用运行态布尔信号（仅 false<->true 翻转时通知订阅者）。
+func (a *App) SyncAnyRunning() {
+	if a == nil || a.AgentRuntime.anyRunningSig == nil {
+		return
+	}
+	next := a.AnyRunning()
+	if a.AgentRuntime.anyRunningSig.Peek() != next {
+		a.AgentRuntime.anyRunningSig.Set(next)
+	}
+}
+
+// WatchChatBannerRev 响应式订阅对话页顶部横幅（错误提示/插件提醒等）修订号。
+func (a *App) WatchChatBannerRev() uint64 {
+	if a == nil {
+		return 0
+	}
+	return ensureRevSignal(&a.AgentRuntime.chatBannerRev).Get()
+}
+
+// BumpChatBanner 递增对话页顶部横幅修订号。
+func (a *App) BumpChatBanner() {
+	if a != nil {
+		bumpRevSignal(&a.AgentRuntime.chatBannerRev)
+	}
+}
+
+// WatchViewsRev 响应式订阅正式与草稿会话视图集合的增删登记修订号。
+func (a *App) WatchViewsRev() uint64 {
+	if a == nil {
+		return 0
+	}
+	return ensureRevSignal(&a.AgentRuntime.viewsRev).Get()
+}
+
+// BumpViewsRev 递增会话视图集合登记修订号。
+func (a *App) BumpViewsRev() {
+	if a != nil {
+		bumpRevSignal(&a.AgentRuntime.viewsRev)
+	}
+}
+
+// WatchBypass 响应式订阅本窗口「开启完全访问？」二次确认弹窗状态指针。
+func (c *ConfirmDialogsUIState) WatchBypass() *BypassConfirmState {
+	if c == nil {
+		return nil
+	}
+	return watchLazySignal(&c.bypassSig, c.Bypass)
+}
+
+// SetBypass 在主线程更新本窗口「开启完全访问？」确认弹窗状态并同步原生信号。
+func (c *ConfirmDialogsUIState) SetBypass(st *BypassConfirmState) {
+	if c != nil {
+		setLazySignal(&c.Bypass, &c.bypassSig, st)
+	}
+}
+
+// WatchRevert 响应式订阅本窗口消息撤回二次确认弹窗状态指针。
+func (c *ConfirmDialogsUIState) WatchRevert() *RevertConfirmState {
+	if c == nil {
+		return nil
+	}
+	return watchLazySignal(&c.revertSig, c.Revert)
+}
+
+// SetRevert 在主线程更新本窗口消息撤回确认弹窗状态并同步原生信号。
+func (c *ConfirmDialogsUIState) SetRevert(st *RevertConfirmState) {
+	if c != nil {
+		setLazySignal(&c.Revert, &c.revertSig, st)
+	}
+}
+
+// WatchRetry 响应式订阅本窗口重试回复二次确认弹窗状态指针。
+func (c *ConfirmDialogsUIState) WatchRetry() *RetryConfirmState {
+	if c == nil {
+		return nil
+	}
+	return watchLazySignal(&c.retrySig, c.Retry)
+}
+
+// SetRetry 在主线程更新本窗口重试回复确认弹窗状态并同步原生信号。
+func (c *ConfirmDialogsUIState) SetRetry(st *RetryConfirmState) {
+	if c != nil {
+		setLazySignal(&c.Retry, &c.retrySig, st)
+	}
+}
+
+// DraftView 返回当前尚未落库的首轮草稿会话视图（只读访问器，变更统一走 CreateDraftView/DetachDraftView/DiscardDraftView）。
+func (a *App) DraftView() *SessionView {
+	if a == nil {
+		return nil
+	}
+	return a.draft
+}
+
+// HistorySnapshot 返回当前导航历史栈的深拷贝快照与游标下标（只读访问器，变更统一走 PushHistory/StepHistory/ReplaceCurrentHistory/RemoveHistorySessions）。
+func (a *App) HistorySnapshot() ([]string, int) {
+	if a == nil {
+		return nil, 0
+	}
+	return slices.Clone(a.history), a.historyIdx
 }

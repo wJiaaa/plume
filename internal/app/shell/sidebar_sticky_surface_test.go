@@ -204,7 +204,8 @@ func TestSidebarVibrancyLayerSeparatedStickyAndAlphaFadeMask(t *testing.T) {
 				t.Fatal(err)
 			}
 			h.app.ReplaceSessionList(list)
-			h.app.CurrentID = selectedLooseID
+			h.app.CommitActiveSession(selectedLooseID)
+			h.app.SyncStageNav()
 			h.app.Signals.Notify()
 			h.tester.SetDark(tc.dark)
 			h.tester.SetVibrancy(tc.vibrancy)

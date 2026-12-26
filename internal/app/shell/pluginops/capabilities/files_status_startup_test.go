@@ -296,16 +296,17 @@ func TestStartSessionStatusObserverAndNormalizeHookOutcome(t *testing.T) {
 	t.Cleanup(stopObs)
 
 	startAt := time.UnixMilli(1700005000000)
-	app.Views["s-obs"] = &state.SessionView{
-		Id:      "s-obs",
-		Cancel:  func() {},
-		TurnRun: state.TurnRunMetrics{StartedAt: startAt},
-	}
 	app.AgentRuntime.Approvals = []*state.PendingApproval{
 		{Req: agent.ApprovalRequest{ID: "a1", SessionID: "s-obs"}},
 	}
+	app.AttachSessionView("s-obs", &state.SessionView{
+		Id:      "s-obs",
+		Cancel:  func() {},
+		TurnRun: state.TurnRunMetrics{StartedAt: startAt},
+	})
+	app.SyncAnyRunning()
+	app.BumpApprovals()
 	app.SidebarSignals().BumpSessions()
-	app.Signals.Notify(kit.DomainOverlays)
 	tt.Frame()
 
 	select {
@@ -321,7 +322,7 @@ func TestStartSessionStatusObserverAndNormalizeHookOutcome(t *testing.T) {
 
 	stopObs()
 	app.AgentRuntime.Approvals = nil
-	app.Signals.Notify(kit.DomainOverlays)
+	app.BumpApprovals()
 	tt.Frame()
 	select {
 	case extra := <-frameCh:
@@ -381,17 +382,19 @@ func TestStartSessionStatusObserverZeroScanShortCircuitWithoutReadyObservers(t *
 	}
 	t.Cleanup(stopObs)
 
-	app.Views["s-short"] = &state.SessionView{
-		Id:      "s-short",
-		Cancel:  func() {},
-		TurnRun: state.TurnRunMetrics{StartedAt: time.UnixMilli(1700006000000)},
-	}
 	app.AgentRuntime.Approvals = []*state.PendingApproval{
 		{Req: agent.ApprovalRequest{ID: "a-short", SessionID: "s-short"}},
 	}
+	app.AttachSessionView("s-short", &state.SessionView{
+		Id:      "s-short",
+		Cancel:  func() {},
+		TurnRun: state.TurnRunMetrics{StartedAt: time.UnixMilli(1700006000000)},
+	})
+	app.SyncAnyRunning()
+	app.BumpApprovals()
 	app.SyncStageNav()
 	app.SidebarSignals().BumpSessions()
-	app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	app.Signals.Notify(kit.DomainOverlays)
 	tt.Frame()
 	syncReady()
 

@@ -95,7 +95,7 @@ func TestRunningRowRemountNoDimFlashAndStableGeometry(t *testing.T) {
 	for range 5 {
 		m2.Thinking += "持续分析代码与运行行状态，确保速率读数稳定显示。"
 		m2.SyncStream(true)
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
 		tt.Frame()
 		tt.Advance(350 * time.Millisecond)
 	}
@@ -113,7 +113,7 @@ func TestRunningRowRemountNoDimFlashAndStableGeometry(t *testing.T) {
 	m2.ToolCalls = []*state.ToolCallEntry{{Id: "tc-todo-1", Name: "todo_write", Input: todoIn, StartedAt: c.Now()}}
 	m2.SyncStream(true)
 	hostSlot.Set(1)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 
 	// 3. 逐帧（F0_0ms..F5_80ms）核验：运行行亮度零骤暗且坐标严格位于新胶囊下方无压盖。
 	for step := 0; step <= 5; step++ {
@@ -208,7 +208,7 @@ func TestRunningRowZeroBlankPhraseFramesOnRetryAndPhaseSwap(t *testing.T) {
 	// 1. 切到 retrying 态：星标后仍必须保持非空可读文案（旧实现返回空 phraseSnap{} 导致彻底空白）。
 	msg.Thinking = ""
 	msg.Retry = &llm.RetryNotice{Attempt: 2, MaxAttempts: 5}
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for i := range 22 {
 		tt.Advance(16 * time.Millisecond)
 		assertPhraseVisible("retrying_frame_" + string(rune('a'+i%26)))
@@ -217,7 +217,7 @@ func TestRunningRowZeroBlankPhraseFramesOnRetryAndPhaseSwap(t *testing.T) {
 	// 2. 从 retrying 切到工具执行中，再到流式输出正文：逐 16ms 核验交接帧绝不跌穿为 0 墨水空白死区。
 	msg.Retry = nil
 	msg.ToolCalls = []*state.ToolCallEntry{{Id: "tc-r1", Name: "read", Pending: true}}
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for i := range 22 {
 		tt.Advance(16 * time.Millisecond)
 		assertPhraseVisible("tool_swap_frame_" + string(rune('a'+i%26)))
@@ -226,7 +226,7 @@ func TestRunningRowZeroBlankPhraseFramesOnRetryAndPhaseSwap(t *testing.T) {
 	msg.ToolCalls[0].Pending = false
 	msg.ToolCalls[0].Done = true
 	msg.Text = "正在生成最终总结"
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for i := range 22 {
 		tt.Advance(16 * time.Millisecond)
 		assertPhraseVisible("streaming_swap_frame_" + string(rune('a'+i%26)))

@@ -315,7 +315,7 @@ func TestDockedEnvBandsRefreshFineGrained(t *testing.T) {
 		t.Fatalf("初始 5 Band 渲染内容缺失，texts=%v", tt.Texts())
 	}
 
-	// 1. 不触发任何 DomainOverlays/DomainChat：仅推送 GitRev 刷新 Quick 与 VCS。
+	// 1. 不触发任何 DomainOverlays 或会话消息信号：仅推送 GitRev 刷新 Quick 与 VCS。
 	app.SetGitStatusSnapshot(cwd, gitutil.Status{
 		IsRepo:  true,
 		Root:    cwd,

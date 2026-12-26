@@ -616,7 +616,8 @@ func TestGitPanelDiffCommentsRouteMainWindowAndPopoutWithoutWorktreeCoupling(t *
 	}
 
 	// 2. 主窗多会话标签归属路由（Owner.SessionID 优先于 CurrentID，fromPopout=false）。
-	a.CurrentID = "sess-other"
+	a.CommitActiveSession("sess-other")
+	a.SyncStageNav()
 	UpdateTabOwner(h, 22, statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-tab-owner"})
 	addScopedComment(false, "归属会话主窗意见")
 	if err := tester.Click("发给 Agent"); err != nil {

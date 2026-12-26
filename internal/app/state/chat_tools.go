@@ -3,6 +3,7 @@ package state
 
 import (
 	"encoding/json"
+	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"plume/internal/app/state/anim"
 	stateext "plume/internal/app/state/extensions"
@@ -61,6 +62,7 @@ type ToolCallEntry struct {
 	AnsweredBy string
 	// stableID 记录首次渲染入槽时的原始调用 ID，使 OnToolCallIDReconcile 对齐业务 Id 时 UI 锚定键不变。
 	stableID string
+	deltaRev *ui.Signal[uint64]
 }
 
 // toolGroupMember 是聚合工具组内的单个成员：一次工具调用或穿插在其中的思考块。
@@ -377,7 +379,11 @@ func (a *App) DismissApprovalsForSession(sessionID string) {
 		}
 		a.ClearCollapsedApprovalID(pa.Req.ID)
 	}
+	before := len(a.AgentRuntime.Approvals)
 	a.AgentRuntime.Approvals = kept
+	if len(kept) != before {
+		a.BumpApprovals()
+	}
 	a.SyncHumanWaitMetrics(sessionID, time.Now())
 }
 
@@ -487,8 +493,8 @@ func (a *App) SyncHumanWaitMetrics(sessionID string, now time.Time) {
 		return
 	}
 	sv := a.Views[sessionID]
-	if sv == nil && a.Draft != nil && a.Draft.Id == sessionID {
-		sv = a.Draft
+	if sv == nil && a.draft != nil && a.draft.Id == sessionID {
+		sv = a.draft
 	}
 	if sv == nil {
 		return

@@ -15,7 +15,6 @@ import (
 
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
@@ -423,7 +422,7 @@ func TestGitPanelRefreshGenerationFenceAndAbandonBusy(t *testing.T) {
 			t.Fatal("panel_git 尚未结束前 GitStatusBusy 应仍为 true")
 		}
 
-		composerBefore := a.Signals.Signal(kit.DomainComposer).Peek()
+		workspaceBefore := ui.Untrack(a.Workspace.WatchWorkspaceRev)
 		panelModalBefore := a.PanelSignals().PanelModalRev.Peek()
 		gitBefore := a.PanelSignals().GitRev.Peek()
 		leaf.Dispose(2)
@@ -432,10 +431,10 @@ func TestGitPanelRefreshGenerationFenceAndAbandonBusy(t *testing.T) {
 		if a.GitStatusBusyFor(repo) {
 			t.Fatal("被 Dispose 的覆盖 panel_git 探测必须释放 GitStatusBusy，避免永久卡死")
 		}
-		if a.Signals.Signal(kit.DomainComposer).Peek() == composerBefore ||
+		if ui.Untrack(a.Workspace.WatchWorkspaceRev) == workspaceBefore ||
 			a.PanelSignals().PanelModalRev.Peek() == panelModalBefore ||
 			a.PanelSignals().GitRev.Peek() == gitBefore {
-			t.Fatal("释放滞留 GitStatusBusy 后应通知 DomainComposer、PanelModalRev 与 GitRev")
+			t.Fatal("释放滞留 GitStatusBusy 后应通知 WorkspaceRev、PanelModalRev 与 GitRev")
 		}
 	})
 
@@ -467,7 +466,7 @@ func TestGitPanelRefreshGenerationFenceAndAbandonBusy(t *testing.T) {
 			t.Fatal("被 panel_git 覆盖的旧侧栏代际不应提交成功")
 		}
 
-		composerBefore := a.Signals.Signal(kit.DomainComposer).Peek()
+		workspaceBefore := ui.Untrack(a.Workspace.WatchWorkspaceRev)
 		panelModalBefore := a.PanelSignals().PanelModalRev.Peek()
 		gitBefore := a.PanelSignals().GitRev.Peek()
 		cbErr()
@@ -478,10 +477,10 @@ func TestGitPanelRefreshGenerationFenceAndAbandonBusy(t *testing.T) {
 		if a.GitStatusBusyFor(repo) {
 			t.Fatal("报错的覆盖 panel_git 探测必须释放 GitStatusBusy")
 		}
-		if a.Signals.Signal(kit.DomainComposer).Peek() == composerBefore ||
+		if ui.Untrack(a.Workspace.WatchWorkspaceRev) == workspaceBefore ||
 			a.PanelSignals().PanelModalRev.Peek() == panelModalBefore ||
 			a.PanelSignals().GitRev.Peek() == gitBefore {
-			t.Fatal("报错分支释放 GitStatusBusy 后应通知 DomainComposer、PanelModalRev 与 GitRev")
+			t.Fatal("报错分支释放 GitStatusBusy 后应通知 WorkspaceRev、PanelModalRev 与 GitRev")
 		}
 	})
 

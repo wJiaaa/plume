@@ -130,7 +130,7 @@ func TestUserBubbleTokensSkillChipInlineEditAndMarkdownCoexistence(t *testing.T)
 		!strings.Contains(h.app.MainWindow().Confirms.Revert.Preview, refTitle) {
 		t.Fatalf("撤回确认预览应解码 @session: 标题，got=%+v", h.app.MainWindow().Confirms.Revert)
 	}
-	h.app.MainWindow().Confirms.Revert = nil
+	h.app.MainWindow().Confirms.SetRevert(nil)
 
 	// 4. 点开气泡原地编辑应挂载富文本芯片（不露出裸 UUID），编辑并提交后应重新展开 $demo-skill。
 	sessionops.BeginInlineEditFor(&h.app.App, v.Id, userMsg)

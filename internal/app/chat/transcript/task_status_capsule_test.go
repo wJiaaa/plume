@@ -537,7 +537,8 @@ func TestTaskStatusCapsule1000HistoricalTasksStreamingOnlyRefreshesTargetRound(t
 
 	// 1. 滚动/无关域重绘 10 帧：分组缓存必须命中，ListTasks 0 新增调用，全部回合 0 快照重建。
 	for range 10 {
-		a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+		a.SidebarSignals().BumpMenus()
+		a.ViewSignal(sid, a.Views[sid]).BumpMessages()
 		tt.Frame()
 	}
 	if got := prov.listCalls.Load(); got != listCallsAfterInit {

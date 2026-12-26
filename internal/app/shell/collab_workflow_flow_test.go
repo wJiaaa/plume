@@ -26,7 +26,6 @@ import (
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -298,7 +297,7 @@ func TestCollabSpawnSessionApproveWorktreeAndReportBack(t *testing.T) {
 			Status:  "done",
 		}},
 	})
-	h.app.Signals.Notify(kit.DomainChat)
+	h.app.SessionSignal(originView.Id).BumpMessages()
 	pumpPlan10Until(t, h, "真实对话流 BuildToolCard 渲染提案卡与开始按钮", func() bool {
 		return h.tester.HasText("工作树隔离重构") && h.tester.HasText("开始")
 	})
@@ -547,6 +546,7 @@ func TestCollabSideChatQuotePanelAndDispatchToParentQueue(t *testing.T) {
 	waitSessionLoaded(t, h, parentSum.ID)
 	// 保持父会话处于运行态，确保派单稳定停留在父会话队列条供验证。
 	h.app.Views[parentSum.ID].Cancel = func() {}
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -659,7 +659,8 @@ func TestCollabSideChatQuotePanelAndDispatchToParentQueue(t *testing.T) {
 		sv.Cancel = func() {}
 	}
 	h.app.PanelSignals().BumpFrame()
-	h.app.Signals.Notify(kit.DomainChat)
+	h.app.SessionSignal(sideSum.ID).BumpRunning()
+	h.app.SyncAnyRunning()
 	h.settle()
 
 	queueActions := h.app.extUI.QueueActions(stateplugins.QueueActionReq{
@@ -730,13 +731,13 @@ func TestCollabSubagentsLocalAndProviderNativeCapsuleAndDetailJump(t *testing.T)
 	}
 
 	h.app.ReplaceSessionList([]session.Summary{parentSum, localChild})
-	h.app.Views[localChild.ID] = &state.SessionView{
+	attachTestSessionView(&h.app.App, localChild.ID, &state.SessionView{
 		Id: localChild.ID,
 		Messages: []*state.ChatMessage{
 			{Id: 1, Seq: 0, Text: localChildReply, Done: true},
 		},
-	}
-	h.app.Views[parentSum.ID] = &state.SessionView{
+	})
+	attachTestSessionView(&h.app.App, parentSum.ID, &state.SessionView{
 		Id: parentSum.ID,
 		Messages: []*state.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Done: true, CreatedAt: now.Add(-120 * time.Second), Text: "第 1 轮：请派发本地探索子智能体"},
@@ -746,8 +747,9 @@ func TestCollabSubagentsLocalAndProviderNativeCapsuleAndDetailJump(t *testing.T)
 			{Id: 3, Seq: 2, Mine: true, Done: true, CreatedAt: now.Add(-50 * time.Second), Text: "第 2 轮：请通过外部执行引擎派发原生子智能体"},
 			{Id: 4, Seq: 3, Done: true, CreatedAt: now.Add(-40 * time.Second), Text: "外部引擎原生子智能体审计已完成。"},
 		},
-	}
-	h.app.CurrentID = parentSum.ID
+	})
+	h.app.CommitActiveSession(parentSum.ID)
+	h.app.SyncStageNav()
 	h.setPanelOpen(false)
 
 	// 1. 写入本地子智能体任务（带 ChildSessionID）与外部引擎原生子智能体任务（ChildSessionID == ""，经 engine.TaskEventSink 接口上报）。
@@ -974,8 +976,8 @@ func TestCollabParentTruncateCascadeClearsSubtasksAndQueue(t *testing.T) {
 	waitSessionLoaded(t, h, parentSum.ID)
 
 	var stoppedCount atomic.Int32
-	h.app.Views[childA.ID] = &state.SessionView{Id: childA.ID, Cancel: func() { stoppedCount.Add(1) }}
-	h.app.Views[childB.ID] = &state.SessionView{Id: childB.ID, Cancel: func() { stoppedCount.Add(1) }}
+	attachTestSessionView(&h.app.App, childA.ID, &state.SessionView{Id: childA.ID, Cancel: func() { stoppedCount.Add(1) }})
+	attachTestSessionView(&h.app.App, childB.ID, &state.SessionView{Id: childB.ID, Cancel: func() { stoppedCount.Add(1) }})
 
 	ledger := h.app.RT.Collab.Tasks()
 	for idx, ch := range []session.Summary{childA, childB} {
@@ -1016,6 +1018,7 @@ func TestCollabParentTruncateCascadeClearsSubtasksAndQueue(t *testing.T) {
 	}
 	pv := h.app.Views[parentSum.ID]
 	pv.Queue = []session.QueueItem{qCollab1, qCollab2, qUser}
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -1136,9 +1139,11 @@ func TestSubtasksThousandPartialRefresh120FPS(t *testing.T) {
 
 	view := &state.SessionView{Id: sess.ID, Messages: msgs}
 	h.app.ReplaceSessionList([]session.Summary{sess})
-	h.app.Views[sess.ID] = view
-	h.app.CurrentID = sess.ID
+	attachTestSessionView(&h.app.App, sess.ID, view)
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 	h.setPanelOpen(false)
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 

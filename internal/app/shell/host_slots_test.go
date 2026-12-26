@@ -212,6 +212,7 @@ func TestHostSlotsStageLayoutTakeoverAndFallback(t *testing.T) {
 	}
 	splitSigHalf := h.app.ChatSplit.ColumnSig
 	h.app.SetSplitShare(0.62)
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	if h.app.ChatSplit.ColumnSig == splitSigHalf {

@@ -160,7 +160,9 @@ func (a *view) buildUserBubbleFor(
 	hasSessionMention := strings.Contains(m.Text, "@session:")
 	row.Children(func() {
 		ui.DynamicOn(func() bubbleKey {
-			a.watchDomains(kit.DomainChat)
+			if sig := a.app.ViewSignal(paneSessionID(cp, view), view); sig != nil {
+				_, _ = sig.WatchMessages(), sig.WatchMeta()
+			}
 			key := bubbleKey{editing: m.InlineEditing, persistErr: m.PersistError != "", fromPlugin: m.FromPlugin}
 			if !key.editing && (len(m.Images) > 0 || len(m.FileRefs) > 0 || hasSessionMention) {
 				key.locale = c.Locale()
@@ -500,13 +502,13 @@ func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.Cha
 		if a.host.SubmitInlineEdit != nil {
 			a.host.SubmitInlineEdit(cp, m)
 		}
-		a.app.Signals.Notify(kit.DomainChat)
+		a.app.ViewSignal(sid, view).BumpMeta()
 	}
 	cancelEdit := func() {
 		if a.host.CancelInlineEdit != nil {
 			a.host.CancelInlineEdit(m)
 		}
-		a.app.Signals.Notify(kit.DomainChat)
+		a.app.ViewSignal(sid, view).BumpMeta()
 	}
 
 	hovered := ui.NewSignal(false)

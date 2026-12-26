@@ -133,7 +133,7 @@ func Run() {
 	if builtinInitErr != nil {
 		// 插件装配失败时撤销该实例，桌面主窗仍可显示错误并处理普通会话。
 		log.Printf("builtin plugins init error: %v", builtinInitErr)
-		a.ErrorText = cmp.Or(a.ErrorText, builtinInitErr.Error())
+		a.SetErrorText(cmp.Or(a.ErrorText, builtinInitErr.Error()))
 		a.pluginRT.Store(nil)
 		a.PluginSurfaces.SetActionCallback(nil)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -147,21 +147,21 @@ func Run() {
 	}
 	linkBundledPluginCLI(dataDir)
 	if projects, projErr := project.Load(dataDir); projErr != nil {
-		a.ErrorText = projErr.Error()
+		a.SetErrorText(projErr.Error())
 	} else {
 		a.Projects = projects
 	}
 	if groups, grpErr := session.LoadGroups(dataDir); grpErr != nil && a.ErrorText == "" {
-		a.ErrorText = grpErr.Error()
+		a.SetErrorText(grpErr.Error())
 	} else if grpErr == nil {
 		a.SessionList.Groups.Items = groups
 	}
 	if provErr := setproviders.LoadProviders(&a.App, &a.settings.providers); provErr != nil && a.ErrorText == "" {
-		a.ErrorText = provErr.Error()
+		a.SetErrorText(provErr.Error())
 	}
 	a.wirePluginProviders(pluginRT)
 	if prefsErr != nil {
-		a.ErrorText = prefsErr.Error()
+		a.SetErrorText(prefsErr.Error())
 	}
 	if err := store.SettleStaleCompactionRuns(context.Background()); err != nil {
 		log.Printf("settle stale compaction runs warning: %v", err)
@@ -171,7 +171,7 @@ func Run() {
 	}
 	sessions, err := store.List(context.Background())
 	if err != nil {
-		a.ErrorText = err.Error()
+		a.SetErrorText(err.Error())
 	} else {
 		a.ReplaceSessionList(sessions)
 		turnhost.PruneStartupPresetsAsync(a.RT, sessions)

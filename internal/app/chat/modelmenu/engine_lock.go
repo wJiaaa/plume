@@ -66,7 +66,7 @@ func (l sessionEngineLock) Allows(m state.ComposerModel) bool {
 // sessionHasStarted 判断目标会话（或空白页草稿）是否已产生消息，未发过消息的新会话不施加引擎锁定。
 func (a *view) sessionHasStarted(sessionID string) bool {
 	if sessionID == "" {
-		v := a.app.Draft
+		v := a.app.DraftView()
 		return v != nil && len(v.Messages) > 0
 	}
 	if s, ok := a.app.FindSession(sessionID); ok && s.MessageCount > 0 {

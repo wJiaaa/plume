@@ -96,7 +96,7 @@ func seedMultiRoundPlanSession(t *testing.T, h *harness) (*session.Summary, *sta
 			CreatedAt: now.Add(-4 * time.Minute).UnixMilli(), StartedAt: now.Add(-4 * time.Minute).UnixMilli(),
 			FinishedAt: now.Add(-3*time.Minute + time.Duration(i)*time.Second).UnixMilli(),
 		})
-		h.app.Views[childSess] = &state.SessionView{Id: childSess}
+		attachTestSessionView(&h.app.App, childSess, &state.SessionView{Id: childSess})
 	}
 
 	// 第 2 回合 2 只子智能体（用于检验第 2 轮胶囊位于第 2 轮正文之下、第 2 轮操作栏之上）。
@@ -113,8 +113,8 @@ func seedMultiRoundPlanSession(t *testing.T, h *harness) (*session.Summary, *sta
 		Agent: "general", Description: "复核底部停靠计划卡默认收起与零压盖留白", State: delivery.TaskDone,
 		CreatedAt: now.Add(-28 * time.Second).UnixMilli(), StartedAt: now.Add(-28 * time.Second).UnixMilli(), FinishedAt: now.Add(-10 * time.Second).UnixMilli(),
 	})
-	h.app.Views["child-r2-sa-1"] = &state.SessionView{Id: "child-r2-sa-1"}
-	h.app.Views["child-r2-sa-2"] = &state.SessionView{Id: "child-r2-sa-2"}
+	attachTestSessionView(&h.app.App, "child-r2-sa-1", &state.SessionView{Id: "child-r2-sa-1"})
+	attachTestSessionView(&h.app.App, "child-r2-sa-2", &state.SessionView{Id: "child-r2-sa-2"})
 
 	// 第 1 轮旧计划（跨回合前），随后在第 2 轮创建完全不同的新计划（检验 Goal 重置与 0 误标「由 Agent 新增」）。
 	r1TodoRaw, _ := json.Marshal(workflow.TodoDetails{
@@ -162,13 +162,15 @@ func seedMultiRoundPlanSession(t *testing.T, h *harness) (*session.Summary, *sta
 			},
 		},
 	}
-	h.app.Views[sess.ID] = view
-	h.app.CurrentID = sess.ID
+	attachTestSessionView(&h.app.App, sess.ID, view)
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 	h.setPanelOpen(false)
 	h.app.AgentRuntime.Workflow.EnsureInit()
 	// 模拟真实多轮过程：第 1 轮先同步了旧计划，第 2 轮再同步新计划（旧实现会残留旧 Goal 并把新步骤全标 AddedByAgent）。
 	h.app.AgentRuntime.Workflow.Plans.SyncFromToolDone(sess.ID, "第一轮旧计划：初始化工程脚手架", "todo_write", r1TodoRaw, nil)
 	h.app.AgentRuntime.Workflow.Plans.SyncFromToolDone(sess.ID, "第二轮：极简排版收紧与性能压测", "todo_write", r2TodoRaw, nil)
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	return &sess, view, ledger
@@ -293,6 +295,7 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 	})
 	view.Cancel = func() {}
 	view.Messages[len(view.Messages)-1].Done = false
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.applyUntil("活跃子智能体由 0 → 1 时自动展开右侧子 Agent 面板", func() bool {
 		_, ok := h.findPanelTab(state.PanelTabKind(prefs.CanonicalPanelKindSubagents))
@@ -363,6 +366,7 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 	h.setPanelOpen(false)
 	h.app.Prefs.SetTheme("light")
 	h.app.Prefs.SetWideChat(true)
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	wideCompRect := h.app.ActivePane().Composer.ComposerHandle.Bounds()

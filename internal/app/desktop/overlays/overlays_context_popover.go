@@ -99,9 +99,13 @@ func (a *view) buildContextPopoverFor(win *state.WindowScope, ps *state.PaneScop
 	})
 	if !hasUsage {
 		ps.ContextOpen = false
-		ps.SyncContextPopoverSignals()
 		if win.AnchorPaneID == ps.PaneID {
 			win.ClearAnchorPane()
+		}
+		if cur := ui.Current(); cur != nil {
+			cur.Post(func() { ps.SetContextOpen(false) })
+		} else {
+			ps.SetContextOpen(false)
 		}
 		return
 	}
@@ -125,19 +129,26 @@ func (a *view) buildContextPopoverFor(win *state.WindowScope, ps *state.PaneScop
 		Role:      ui.RoleDialog,
 		Label:     func() string { return ui.Untrack(locales.ContextMenuLabel) },
 		OnClose: func() {
-			ps.ContextOpen = false
 			if win.AnchorPaneID == ps.PaneID {
 				win.ClearAnchorPane()
 			}
-			ps.SyncContextPopoverSignals()
+			ps.SetContextOpen(false)
 		},
 		Body: func(_ ui.Element) {
-			paneSig := ps.PaneSignals()
+			var compSig *state.PaneComposerSignals
+			if ps.Pane != nil {
+				compSig = ps.Pane.EnsureComposer().ComposerSignals()
+			}
 			var lastSnap ctxUsageSnap
 			usageMemo := ui.NewMemoFunc(func() ctxUsageSnap {
-				_ = a.app.Signals.Watch(kit.DomainChat)
-				_ = a.app.Signals.Watch(kit.DomainComposer)
-				_ = paneSig.ContextMenuOpen.Get()
+				_ = a.app.WatchStageNav()
+				_ = a.app.WatchViewsRev()
+				sid := resolveSessionID()
+				if sig := a.app.ViewSignal(sid, a.app.ViewForPane(ps.Pane)); sig != nil {
+					_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchMeta()
+				}
+				_, _, _ = compSig.WatchDraftRev(), a.app.ModelCatalogRev(), a.app.Workspace.WatchWorkspaceRev()
+				_ = ps.WatchContextOpen()
 				info, ok := resolveUsage()
 				if !ok {
 					if lastSnap.ok && !ps.ContextOpen {
@@ -155,10 +166,14 @@ func (a *view) buildContextPopoverFor(win *state.WindowScope, ps *state.PaneScop
 				return snap
 			}, nil)
 			manifestMemo := ui.NewMemoFunc(func() ctxManifestSnap {
-				_ = a.app.Signals.Watch(kit.DomainChat)
-				_ = a.app.Signals.Watch(kit.DomainComposer)
-				_ = paneSig.ContextMenuOpen.Get()
+				_ = a.app.WatchStageNav()
+				_ = a.app.WatchViewsRev()
+				_ = compSig.WatchDraftRev()
+				_ = ps.WatchContextOpen()
 				sid := resolveSessionID()
+				if sig := a.app.ViewSignal(sid, a.app.ViewForPane(ps.Pane)); sig != nil {
+					_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchMeta()
+				}
 				if sid == "" || a.host.ContextManifestForSession == nil {
 					return ctxManifestSnap{}
 				}
@@ -169,11 +184,10 @@ func (a *view) buildContextPopoverFor(win *state.WindowScope, ps *state.PaneScop
 				return ctxManifestSnap{info: info, ok: true}
 			}, nil)
 			closePopover := func() {
-				ps.ContextOpen = false
 				if win.AnchorPaneID == ps.PaneID {
 					win.ClearAnchorPane()
 				}
-				ps.SyncContextPopoverSignals()
+				ps.SetContextOpen(false)
 			}
 			v := &ctxPopoverView{
 				c: c, r: r, reducedFn: reducedFn, usage: usageMemo, manifest: manifestMemo,

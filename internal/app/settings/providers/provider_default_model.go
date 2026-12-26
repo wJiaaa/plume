@@ -9,7 +9,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -31,8 +30,8 @@ func (a *view) setDefaultModelIDChecked(fullID string) error {
 	a.app.Prefs.SetModel(a.app.Models[idx].Id)
 	a.app.SavePreferences()
 	a.app.SyncSessionModelAndEffortOnSwitch()
+	a.app.BumpModelCatalogRev()
 	a.app.Settings.SettingsModels.BumpPageRev()
-	a.app.Signals.Notify(kit.DomainComposer)
 	return nil
 }
 

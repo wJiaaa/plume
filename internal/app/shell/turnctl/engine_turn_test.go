@@ -168,8 +168,9 @@ func newEngineTestHarness(t *testing.T, runner turnengine.Runner) (*Controller, 
 	a := &state.App{
 		RT: rt, DataDir: dir, NewProviderModel: func(state.ComposerModel) agent.Model { return stubTitleModel{} },
 		Prefs: state.NewPrefsStore(state.DefaultPreferences()), Models: []state.ComposerModel{engModel},
-		Views: map[string]*state.SessionView{}, History: []string{""},
+		Views: map[string]*state.SessionView{},
 	}
+	a.PushHistory("")
 	sc := sessionctl.New(a)
 	tc := New(a, sc)
 	tc.EngineRunner = runner

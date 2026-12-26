@@ -1190,7 +1190,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		vCard := env.h.app.Views[sCard.ID]
 		if vCard == nil {
 			vCard = &state.SessionView{Id: sCard.ID}
-			env.h.app.Views[sCard.ID] = vCard
+			attachTestSessionView(&env.h.app.App, sCard.ID, vCard)
 		}
 		vCard.Cancel = func() {}
 		vCard.TurnRun.StartedAt = waitStart

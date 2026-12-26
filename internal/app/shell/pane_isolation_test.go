@@ -82,7 +82,7 @@ func seedTwoTurnStoredSession(t *testing.T, h *harness, title, cwd string) (sess
 		Messages:      msgs,
 	}
 	h.app.ReplaceSessionList(append(h.app.Sessions, sum))
-	h.app.Views[sum.ID] = sv
+	attachTestSessionView(&h.app.App, sum.ID, sv)
 	return sum, sv
 }
 
@@ -150,7 +150,8 @@ func TestThreePaneConcurrentPastePlanApprovalAndRevertIsolation(t *testing.T) {
 	sumC, viewC := seedTwoTurnStoredSession(t, h, "弹出窗会话C", dirC)
 
 	// 组装三窗格拓扑：PanePrimary(A) + PaneSplit(B) + PanePopout(C)。
-	h.app.CurrentID = sumA.ID
+	h.app.CommitActiveSession(sumA.ID)
+	h.app.SyncStageNav()
 	mgr := h.app.EnsurePanes()
 	mgr.Primary.SessionID = sumA.ID
 	splitPane, ok := mgr.OpenSecondary(sumB.ID)
@@ -241,6 +242,7 @@ func TestThreePaneConcurrentPastePlanApprovalAndRevertIsolation(t *testing.T) {
 		{Req: agent.ApprovalRequest{ID: "appr-B", SessionID: sumB.ID, ToolName: "bash", Title: "分屏命令B"}, RespCh: respB},
 		{Req: agent.ApprovalRequest{ID: "appr-C", SessionID: sumC.ID, ToolName: "bash", Title: "弹出窗命令C"}, RespCh: respC},
 	}
+	h.app.BumpApprovals()
 
 	// 在右分屏挂载审批横幅并点击仅属于 B 的批准动作，断言仅 respB 收到决策、A/C 保持待审批与各自折叠态隔离。
 	splitPane.CollapsedApprovalID = "appr-B"
@@ -375,6 +377,7 @@ func TestSplitPaneEnvCardDoesNotFlashCloseOrResetScroll(t *testing.T) {
 	mainWin := h.app.MainWindow()
 	mainWin.EnvCard.OverlayOpen = true
 	mainWin.EnvCard.Touch()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	mainWin.EnvCard.EnsureBodyScroll().ScrollTo(0, 42)

@@ -84,7 +84,7 @@ func newFineGrainedOverlayProbeTester(t *testing.T) (*app, *ui.Tester, *overlayR
 		{ID: "s-2", Title: "性能火焰图排查", MessageCount: 4, UpdatedAt: time.Now().UnixMilli()},
 	})
 	a.CurrentID = "s-1"
-	a.Views["s-1"] = &state.SessionView{Id: "s-1"}
+	a.AttachSessionView("s-1", &state.SessionView{Id: "s-1"})
 	a.Host.IsWindowFocused = func() bool { return true }
 
 	probes := &overlayRebuildProbes{}
@@ -135,7 +135,6 @@ func newFineGrainedOverlayProbeTester(t *testing.T) (*app, *ui.Tester, *overlayR
 		mainWin := a.MainWindow()
 		primaryPS := mainWin.EnsurePane(a.PrimaryPane())
 		ovSig := mainWin.OverlaySignals()
-		paneSig := primaryPS.PaneSignals()
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			// 锚点占位盒，供模型菜单与上下文弹层就地定位。
 			ui.Box().Key("anchor-model-btn").Ref(&primaryPS.Pane.ModelBtnHandle).Style(s.Position(s.Absolute), s.Left(240), s.Top(620), s.Width(120), s.Height(28))
@@ -148,13 +147,13 @@ func newFineGrainedOverlayProbeTester(t *testing.T) (*app, *ui.Tester, *overlayR
 			ui.Show(ovSig.CmdKOpen.Get, func() {
 				probes.cmdKOuterRebuilds++
 			})
-			ui.Show(paneSig.ContextMenuOpen.Get, func() {
+			ui.Show(primaryPS.WatchContextOpen, func() {
 				probes.contextShellBuilds++
 			})
-			ui.Show(func() bool { return ovSig.RevertConfirm.Get() != nil }, func() {
+			ui.Show(func() bool { return mainWin.Confirms.WatchRevert() != nil }, func() {
 				probes.confirmRevert++
 			})
-			ui.Show(func() bool { return ovSig.RetryConfirm.Get() != nil }, func() {
+			ui.Show(func() bool { return mainWin.Confirms.WatchRetry() != nil }, func() {
 				probes.confirmRetry++
 			})
 			ui.Show(func() bool {
@@ -211,7 +210,7 @@ func TestBatchedDomainNotificationsShowRetryDialog(t *testing.T) {
 			tester.Frame()
 			mainWin := app.MainWindow()
 			if probes.confirmRetry != 1 || !tester.HasText(title) {
-				t.Fatalf("重试确认框应显示一次，实际挂载 %d 次，信号为 %v", probes.confirmRetry, mainWin.OverlaySignals().RetryConfirm.Peek())
+				t.Fatalf("重试确认框应显示一次，实际挂载 %d 次，信号为 %v", probes.confirmRetry, mainWin.Confirms.Retry)
 			}
 			app.SidebarSignals().BumpSessions()
 			tester.Frame()
@@ -220,7 +219,7 @@ func TestBatchedDomainNotificationsShowRetryDialog(t *testing.T) {
 			}
 			tester.Key(0, ui.KeyEscape)
 			tester.Advance(time.Second)
-			if mainWin.Confirms.Retry != nil || mainWin.OverlaySignals().RetryConfirm.Peek() != nil || tester.HasText(title) {
+			if mainWin.Confirms.Retry != nil || tester.HasText(title) {
 				t.Fatal("Escape 后重试确认框应关闭")
 			}
 			assertReactiveCleanForOverlays(t, tester, "重试确认框关闭")
@@ -392,14 +391,12 @@ func TestOverlaysFineGrainedHoverCardContextAndEnvCardZeroCrossRebuild(t *testin
 	tt.Frame()
 
 	// === 场景 2：开关 ContextPopover ===
-	primaryPS.ContextOpen = true
-	primaryPS.SyncContextPopoverSignals()
+	primaryPS.SetContextOpen(true)
 	tt.Frame()
 	if probes.contextShellBuilds != baseCtx+1 {
 		t.Fatalf("打开 ContextPopover 应仅挂载自身 1 次：got=%d want=%d", probes.contextShellBuilds, baseCtx+1)
 	}
-	primaryPS.ContextOpen = false
-	primaryPS.SyncContextPopoverSignals()
+	primaryPS.SetContextOpen(false)
 	tt.Frame()
 	assertReactiveCleanForOverlays(t, tt, "开关 ContextPopover")
 
@@ -435,12 +432,11 @@ func TestOverlaysFineGrainedHoverCardContextAndEnvCardZeroCrossRebuild(t *testin
 			probes.contextShellBuilds-ctxAfter, probes.sidebarHoverBuilds-baseHoverOuter)
 	}
 
-	// === 场景 4：旧式直接写字段 + Notify(DomainOverlays) 桥接差量同步零串扰 ===
+	// === 场景 4：原生确认弹窗信号开关零串扰 ===
 	envAfter := probes.envCardShellBuilds
-	mainWin.Confirms.Bypass = &state.BypassConfirmState{IsGlobal: true, Generation: 1}
-	a.Signals.Notify(kit.DomainOverlays)
+	mainWin.Confirms.SetBypass(&state.BypassConfirmState{IsGlobal: true, Generation: 1})
 	tt.Frame()
-	assertReactiveCleanForOverlays(t, tt, "DomainOverlays 桥接差量打开 FullAccessConfirm")
+	assertReactiveCleanForOverlays(t, tt, "原生信号打开 FullAccessConfirm")
 
 	if probes.confirmFullAccess != 1 {
 		t.Fatalf("桥接差量同步应精确挂载 FullAccessConfirm 1 次：got=%d", probes.confirmFullAccess)

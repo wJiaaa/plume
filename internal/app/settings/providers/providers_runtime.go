@@ -7,7 +7,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/ops"
@@ -83,8 +82,12 @@ func (a *view) rebuildModels() {
 	}
 	a.app.BumpModelCatalogRev()
 	a.app.Settings.SettingsModels.BumpPageRev()
+	for _, cp := range a.app.DraftPanes() {
+		if cp != nil {
+			cp.EnsureComposer().ComposerSignals().BumpDraft()
+		}
+	}
 	a.notifyPopoutWindows()
-	a.app.Signals.Notify(kit.DomainComposer)
 }
 
 // createTurnModel 根据当前模型所属供应商与协议构造对应的直连真 API agent.Model 客户端。

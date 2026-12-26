@@ -56,7 +56,9 @@ func TestComposerQueueStripKeepsWaitingStatusDuringRevealPump(t *testing.T) {
 	}
 
 	sv.RevealPump.Pending = false
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
+	cp.EnsureComposer().ComposerSignals().BumpDraft()
+	a.ViewSignal(sv.Id, sv).BumpQueue()
+	a.ViewSignal(sv.Id, sv).BumpRunning()
 	tt.Frame()
 	if !tt.HasText(m.ChatQueuePausedStatus()) {
 		t.Fatalf("取消播尾等待且空闲后应切回已停止文案：texts=%q", tt.Texts())

@@ -44,7 +44,7 @@ const (
 // 用户上滚立即脱离跟随、滚回底部恢复；正文经 reactive Spans 原位刷新，流式期间零销毁重建、零抖动。
 func (a *view) buildLiveOutputBox(key string, tc *state.ToolCallEntry, codeFont string, codeSize float32, pal ui.Reader[theme.Palette]) {
 	liveLenMemo := ui.NewMemo(func() int {
-		_ = a.app.Signals.Watch(kit.DomainChat)
+		_ = tc.WatchDeltaRev()
 		return len(tc.LiveOutput)
 	})
 	ui.Show(func() bool { return liveLenMemo.Get() > 0 }, func() {
@@ -94,7 +94,7 @@ func (a *view) buildLiveOutputScroll(key string, tc *state.ToolCallEntry, codeFo
 		OnUserDrag: func() { followOn.Set(false) },
 	}, func() {
 		liveLenMemo := ui.NewMemo(func() int {
-			_ = a.app.Signals.Watch(kit.DomainChat)
+			_ = tc.WatchDeltaRev()
 			return len(tc.LiveOutput)
 		})
 		// ui.Watch 挂载期会以 (initVal, zero) 同步触发一次，Post 延帧后执行对空内容无害。
@@ -111,7 +111,7 @@ func (a *view) buildLiveOutputScroll(key string, tc *state.ToolCallEntry, codeFo
 		cacheAnimating := false
 		haveCache := false
 		ui.Spans(func() []ui.Span {
-			_ = a.app.Signals.Watch(kit.DomainChat)
+			_ = tc.WatchDeltaRev()
 			cur := pal.Get()
 			raw := tc.LiveOutput
 			tail := raw
@@ -139,7 +139,7 @@ func (a *view) buildLiveOutputScroll(key string, tc *state.ToolCallEntry, codeFo
 	})
 }
 
-func (a *view) buildToolCallDetail(sessionID, itemKey string, tc *state.ToolCallEntry, cwd string) {
+func (a *view) buildToolCallDetail(sv *state.SessionView, sessionID, itemKey string, tc *state.ToolCallEntry, cwd string) {
 	c, pal := ui.Current(), theme.Reader()
 	codeFont, codeSize := ui.Untrack(a.app.ResolvedCodeFont), max(float32(11.5), ui.Untrack(a.app.Prefs.CodeFontSizeValue)-1)
 	reduced := a.app.ReduceMotion() || ui.Untrack(theme.ReducedOf(pal))
@@ -148,7 +148,14 @@ func (a *view) buildToolCallDetail(sessionID, itemKey string, tc *state.ToolCall
 	// 移出 liveLen 避免流式每块实时输出销毁重建整个卡片；正文通过 ui.Text(func() string) 原地更新。
 	// 将 c.Locale() 纳入 snapMemo，确保展开态详情与标签随语言往返原位刷新且不在挂载体读语言。
 	snapMemo := ui.NewMemo(func() toolDetailSnap {
-		_, bgSt := a.app.Signals.Watch(kit.DomainChat), ""
+		if sig := a.app.ViewSignal(sessionID, sv); sig != nil {
+			_, _ = sig.WatchMessages(), sig.WatchRunning()
+		}
+		_ = a.app.BgJobsAndWakeupsRev()
+		if !tc.Done {
+			_ = tc.WatchDeltaRev()
+		}
+		bgSt := ""
 		if bg, ok := a.bgJobSnapshotForCall(sessionID, tc); ok {
 			bgSt = string(bg.Status)
 		}

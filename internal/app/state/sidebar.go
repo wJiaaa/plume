@@ -318,7 +318,7 @@ func (a *App) HasProjectDialog() bool {
 }
 func (a *App) CurrentView() *SessionView {
 	if a.CurrentID == "" {
-		return a.Draft
+		return a.draft
 	}
 	return a.Views[a.CurrentID]
 }
@@ -429,6 +429,7 @@ func (a *App) CurrentSessionCWD() string { return a.SessionCWD(a.CurrentID) }
 func (a *App) OpenPluginMarket() {
 	if a != nil {
 		a.AgentRuntime.SidebarNav.OpenExtensions(&a.AgentRuntime.ExtensionsHub, stateext.TabPlugins)
+		a.SyncStageNav()
 	}
 }
 

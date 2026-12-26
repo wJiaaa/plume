@@ -192,12 +192,12 @@ func TestArchiveAndDeleteFallbackPublishEventsWithoutDoubleEmit(t *testing.T) {
 
 func TestArchiveClearsCurrentSessionWithoutStoppingTurn(t *testing.T) {
 	app := &state.App{
-		RT:         &state.Runtime{},
-		CurrentID:  "active",
-		Sessions:   []session.Summary{{ID: "active"}},
-		History:    []string{"previous", "active"},
-		HistoryIdx: 1,
+		RT:        &state.Runtime{},
+		CurrentID: "active",
+		Sessions:  []session.Summary{{ID: "active"}},
 	}
+	app.PushHistory("previous")
+	app.PushHistory("active")
 	app.CommitActiveSession(app.CurrentID)
 	active := app.ActivePane()
 	active.Composer.Input = "归档前的输入"
@@ -206,7 +206,8 @@ func TestArchiveClearsCurrentSessionWithoutStoppingTurn(t *testing.T) {
 		"active": {Id: "active", Cancel: func() { t.Error("归档不应取消活跃轮次") }},
 	}
 	SetSessionArchived(app, nil, "active", true)
-	if app.CurrentID != "" || active.SessionID != "" || app.RT.CurrentSessionID() != "" || app.History[app.HistoryIdx] != "" {
+	hist, histIdx := app.HistorySnapshot()
+	if app.CurrentID != "" || active.SessionID != "" || app.RT.CurrentSessionID() != "" || hist[histIdx] != "" {
 		t.Fatal("归档当前会话后，主窗口、窗格、运行时与历史应同时切回新对话")
 	}
 	if app.Views["active"] == nil || app.Views["active"].Disposed {

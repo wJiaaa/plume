@@ -152,7 +152,7 @@ func (a *view) attachPendingAttachmentsFor(cp *pane.ChatPane, added []state.Pend
 	draft.AttachmentChips.LastLocale = locale
 	draft.AttachmentChips.Version++
 	a.syncDraftCrossWindow(pc)
-	a.app.Signals.Notify(kit.DomainComposer)
+	pc.cp.EnsureComposer().ComposerSignals().BumpDraft()
 }
 
 // insertClipboardMessageFor 将从剪贴板解码出的 Plume 图文消息插入目标窗格当前光标/选区：
@@ -202,7 +202,7 @@ func (a *view) insertClipboardMessageFor(cp *pane.ChatPane, text string, added [
 	// 若本次粘贴覆盖了选区内原有芯片，立即对账卸载被覆盖附件并原地顺延编号。
 	a.reconcileAttachmentsFromEditorFor(locale, pc, 0)
 	a.syncDraftCrossWindow(pc)
-	a.app.Signals.Notify(kit.DomainComposer)
+	pc.cp.EnsureComposer().ComposerSignals().BumpDraft()
 }
 
 func rewritePastedChipPlaceholders(text string, oldLabels []string, newChips []richinput.InlineChip) string {
@@ -358,7 +358,7 @@ func (a *view) reconcileAttachmentsFromEditorFor(locale string, pc paneComposer,
 	chips := a.buildComposerInlineChipsFor(draft, pc.ac, m)
 	draft.ComposerField.SyncChipsInDoc(chips, false, availW, fontSize, lineH, &draft.Input)
 	a.syncDraftCrossWindow(pc)
-	a.app.Signals.Notify(kit.DomainComposer)
+	pc.cp.EnsureComposer().ComposerSignals().BumpDraft()
 }
 
 func stashDetachedAttachmentFor(draft *pane.ComposerDraftState, att state.PendingAttachment) {
@@ -397,7 +397,7 @@ func (a *view) detachAttachmentFor(locale string, pc paneComposer, cardW float32
 	draft.ComposerField.SyncChipsInDoc(chips, true, availW, fontSize, lineH, &draft.Input)
 	syncInsertedChipSetFor(draft)
 	a.syncDraftCrossWindow(pc)
-	a.app.Signals.Notify(kit.DomainComposer)
+	pc.cp.EnsureComposer().ComposerSignals().BumpDraft()
 }
 
 // syncAttachmentLocaleOnChangeFor 在界面语言切换时重算自动编号占位名并原地改写正文芯片。
@@ -477,7 +477,8 @@ func (a *view) waitingApprovalForPane(pc paneComposer) bool {
 	if a == nil || a.app == nil {
 		return false
 	}
-	a.watchDomains(kit.DomainOverlays, kit.DomainChat)
+	_, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav()
+	_ = a.app.AgentRuntime.Workflow.WatchPlanModeRev()
 	if chattools.ApprovalBannerSuppressesInlineCard(a.app, pc.cp) {
 		return true
 	}

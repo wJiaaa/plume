@@ -17,7 +17,6 @@ import (
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
@@ -166,7 +165,7 @@ func TestReplyForkButtonAndMultiVersionGuard(t *testing.T) {
 		view.Messages[0],
 		{Id: 888, Seq: 1, Mine: false, Done: true, Text: "第二版回答内容", FinishedAt: time.Now()},
 	}
-	h.app.Signals.Notify(kit.DomainChat)
+	h.app.SessionSignal(s.ID).BumpMessages()
 	h.settle()
 	if got := countFork(); got < 2 {
 		t.Fatalf("停留在最新第 2 版时应显示助手分叉按钮，实际 %d", got)
@@ -174,7 +173,7 @@ func TestReplyForkButtonAndMultiVersionGuard(t *testing.T) {
 	if !view.SwitchTurnVersion(userSeq, -1) {
 		t.Fatal("切换到第 1 版失败")
 	}
-	h.app.Signals.Notify(kit.DomainChat)
+	h.app.SessionSignal(s.ID).BumpMessages()
 	h.settle()
 	if got := countFork(); got != 1 {
 		t.Fatalf("切回旧内存版本 1/2 时应隐藏助手分叉按钮（仅剩用户气泡 1 处），实际 %d", got)
@@ -184,7 +183,7 @@ func TestReplyForkButtonAndMultiVersionGuard(t *testing.T) {
 	if !view.SwitchTurnVersion(userSeq, +1) {
 		t.Fatal("切回第 2 版失败")
 	}
-	h.app.Signals.Notify(kit.DomainChat)
+	h.app.SessionSignal(s.ID).BumpMessages()
 	h.settle()
 	var forkRects []ui.Rect
 	for _, acc := range h.tester.AccessAll() {

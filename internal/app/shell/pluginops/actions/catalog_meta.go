@@ -196,9 +196,10 @@ func (h *Host) OnPluginUninstalled(pluginID string) {
 	cleanup := func() {
 		if extUI := h.extUI(); extUI != nil {
 			extUI.CleanupPlugin(pluginID, cutoffSeq)
-			return
+		} else {
+			mgr.UnmountPlugin(pluginID, cutoffSeq)
 		}
-		mgr.UnmountPlugin(pluginID, cutoffSeq)
+		h.ReconcileActiveRailPage()
 	}
 	// 因为 PostUI 在异步启动期入队、关闭后丢弃且无头测试直接内联，所以无需手工按 HasDispatch 回退后台直写 UI。
 	if rt := h.rt; rt != nil {

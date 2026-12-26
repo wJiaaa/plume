@@ -242,7 +242,7 @@ func (t *Controller) clearTransferredItemOnUI(parentID string, accepted session.
 	if agent := t.App.RT.Agent; agent != nil {
 		agent.DeliveryBus().RemoveSteered(parentID, item.ID)
 	}
-	t.NotifyQueueChanged()
+	t.notifyQueueChangedFor(v)
 }
 
 func (t *Controller) deliverCollabQueueItem(pid, cid string, storeChild session.Summary, picked *session.QueueItem) error {
@@ -306,11 +306,13 @@ func (t *Controller) deliverCollabQueueItem(pid, cid string, storeChild session.
 
 	if srcView := a.Views[pid]; srcView != nil {
 		sessionops.RemoveQueueItemMemory(srcView, picked.ID)
+		t.notifyQueueChangedFor(srcView)
 	}
 	a.RT.Agent.DeliveryBus().RemoveSteered(pid, picked.ID)
-	t.NotifyQueueChanged()
 	a.PanelSignals().BumpFrame()
-	a.Signals.Notify(kit.DomainChat)
+	sig := a.ViewSignal(cid, tv)
+	sig.BumpMessages()
+	sig.BumpRunning()
 	return nil
 }
 

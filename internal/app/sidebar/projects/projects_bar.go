@@ -45,7 +45,7 @@ type workspaceBarSnap struct {
 }
 
 // buildComposerWorkspaceBarFor 画在指定窗格输入框外层托盘顶部的工作区状态条：
-// 仅订阅 Sidebar/Overlays/Plugins 与细粒度偏好信号并以精准快照 Memo 保活芯片与锚点，输入打字（DomainComposer）零重建。
+// 仅订阅 Sidebar/Workspace/Git/Plugins/StageNav 与细粒度偏好信号并以精准快照 Memo 保活芯片与锚点，输入打字零重建。
 func (a *view) buildComposerWorkspaceBarFor(cp *state.ChatPane) {
 	c := ui.Current()
 	r := theme.Reader()
@@ -53,8 +53,8 @@ func (a *view) buildComposerWorkspaceBarFor(cp *state.ChatPane) {
 		sb := a.app.SidebarSignals()
 		_ = sb.WatchProjects()
 		_ = sb.WatchSessions()
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainComposer)
+		_ = a.app.Workspace.WatchWorkspaceRev()
+		_ = a.app.WatchStageNav()
 		_ = a.app.PluginsSignals().WatchCatalog()
 		pane := cp
 		if pane == nil {
@@ -69,13 +69,14 @@ func (a *view) buildComposerWorkspaceBarFor(cp *state.ChatPane) {
 		}
 		curProj := a.app.ProjectForSession(sid)
 		cwd := a.app.SessionCWD(sid)
+		_ = a.app.GitStatusRevFor(cwd)
 		gitSt := a.gitStatusForCWD(cwd)
 		snap := workspaceBarSnap{
 			paneID:          paneID,
 			windowID:        winID,
 			sid:             sid,
 			cwd:             cwd,
-			branchSwitching: a.app.Workspace.BranchSwitching,
+			branchSwitching: a.app.WatchBranchSwitching(),
 			wtPluginOn:      a.isWorktreePluginEnabled(),
 			fontSize:        a.app.Prefs.FontSizeValue(),
 			locale:          c.Locale(),
@@ -112,12 +113,12 @@ func (a *view) buildComposerWorkspaceBarFor(cp *state.ChatPane) {
 		uiSize := max(float32(12), snap.fontSize-1)
 		win := a.app.WindowForPane(pane)
 		pickerOpenHere := func() bool {
-			_ = a.app.Signals.Watch(kit.DomainOverlays)
+			_ = a.app.Workspace.WatchProjectPickerRev()
 			return a.app.Workspace.ProjectPickerOpen && win != nil &&
 				((win.AnchorPaneID == "" && !win.Popout) || pane == nil || win.AnchorPaneID == pane.ID)
 		}
 		branchOpenHere := func() bool {
-			_ = a.app.Signals.Watch(kit.DomainOverlays)
+			_ = a.app.Workspace.WatchBranchMenuRev()
 			return a.app.Workspace.BranchMenuOpen && win != nil &&
 				((win.AnchorPaneID == "" && !win.Popout) || pane == nil || win.AnchorPaneID == pane.ID)
 		}

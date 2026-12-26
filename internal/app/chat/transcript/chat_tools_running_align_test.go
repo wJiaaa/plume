@@ -140,7 +140,7 @@ func TestRunningRowContinuityAcrossStepsAndToolHold(t *testing.T) {
 	for range 4 {
 		m1.Thinking += "分析代码结构与状态机迁移条件，准备读取目标文件。"
 		m1.SyncStream(true)
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(v.Id, v).BumpMessages()
 		tt.Frame()
 		tt.Advance(450 * time.Millisecond)
 	}
@@ -163,7 +163,7 @@ func TestRunningRowContinuityAcrossStepsAndToolHold(t *testing.T) {
 	}
 	m1.ToolCalls = []*state.ToolCallEntry{tc}
 	m1.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(v.Id, v).BumpMessages()
 	tt.Frame()
 
 	const runningLabel = "正在查看 agent.go (250–319)"
@@ -190,7 +190,7 @@ func TestRunningRowContinuityAcrossStepsAndToolHold(t *testing.T) {
 	m1.SyncStream(true)
 	m2 := &state.ChatMessage{Id: 11, Done: false}
 	v.Messages = append(v.Messages, m2)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(v.Id, v).BumpMessages()
 	tt.Frame()
 	tt.Advance(200 * time.Millisecond)
 
@@ -338,7 +338,7 @@ func TestRunningIndicatorStaysBelowSkillToolAndPreservesTailSplice(t *testing.T)
 	for range 5 {
 		step2.Thinking += "继续分析渲染链路和状态机。"
 		step2.SyncStream(true)
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(v.Id, v).BumpMessages()
 		tt.Frame()
 		tt.Advance(400 * time.Millisecond)
 	}
@@ -472,7 +472,7 @@ func TestToolGroupIdentityStableWhenLeadingPendingBashClassifies(t *testing.T) {
 			beforeItem.Key, beforeItem.GroupKey, afterItem.Key, afterItem.GroupKey)
 	}
 
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(v.Id, v).BumpMessages()
 	tt.Frame()
 	for step := range 15 {
 		pillNow, hasPill := findToolPill()
@@ -496,7 +496,7 @@ func TestToolGroupIdentityStableWhenLeadingPendingBashClassifies(t *testing.T) {
 		t.Fatalf("ReconcileID 后 ItemToolGroup 键发生变化：before=(%q,%q) after=(%q,%q)",
 			beforeItem.Key, beforeItem.GroupKey, reconciledItem.Key, reconciledItem.GroupKey)
 	}
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(v.Id, v).BumpMessages()
 	tt.Frame()
 	for step := range 8 {
 		pillNow, hasPill := findToolPill()

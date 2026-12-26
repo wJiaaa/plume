@@ -45,8 +45,9 @@ func setupParityMainChat(t *testing.T, dark bool) (*harness, session.Summary, lo
 		},
 	}
 	h.app.ReplaceSessionList([]session.Summary{sess})
-	h.app.Views[sess.ID] = v
+	attachTestSessionView(&h.app.App, sess.ID, v)
 	h.app.CommitActiveSession(sess.ID)
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	for range 12 {
 		h.tester.Advance(16 * time.Millisecond)
@@ -176,8 +177,9 @@ func TestMainChatBottomGapMeasured(t *testing.T) {
 		})
 	}
 	h.app.ReplaceSessionList([]session.Summary{sess})
-	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID, Messages: msgs}
+	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{Id: sess.ID, Messages: msgs})
 	h.app.CommitActiveSession(sess.ID)
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	for range 20 {
 		h.tester.Advance(16 * time.Millisecond)
@@ -224,6 +226,7 @@ func TestMainChatBottomGapMeasured(t *testing.T) {
 	// 输入框换行变高
 	h.tester.Resize(1280, 760)
 	h.app.ActivePane().EnsureComposer().Input = "第一行\n第二行\n第三行\n第四行"
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	for range 15 {
 		h.tester.Advance(16 * time.Millisecond)

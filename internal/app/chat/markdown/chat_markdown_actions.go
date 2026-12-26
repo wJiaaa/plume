@@ -154,12 +154,12 @@ func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, 
 			if fromPopout {
 				curWin := a.app.CurrentWindow()
 				if curWin.FileCandidates != nil {
-					curWin.FileCandidates.PaneID = popoutPaneID
+					fc := curWin.FileCandidates
+					fc.PaneID = popoutPaneID
 					if targetWin := resolveWin(); targetWin != nil && targetWin != curWin {
-						targetWin.FileCandidates = curWin.FileCandidates
-						curWin.FileCandidates = nil
+						targetWin.SetFileCandidates(fc)
+						curWin.SetFileCandidates(nil)
 					}
-					a.app.Signals.Notify(kit.DomainOverlays)
 				}
 			}
 			return
@@ -178,13 +178,12 @@ func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, 
 				if safe := filelink.FilterSafeCandidatePaths(a.app, cands); len(safe) > 0 {
 					win := resolveWin()
 					win.CloseTransientPopovers()
-					win.FileCandidates = &state.FileCandidatesMenuState{
+					win.SetFileCandidates(&state.FileCandidatesMenuState{
 						PaneID:     popoutPaneID,
 						Raw:        ref.Written,
 						Line:       ref.Line,
 						Candidates: safe,
-					}
-					a.app.Signals.Notify(kit.DomainOverlays)
+					})
 					return
 				}
 				msgs := ui.Untrack(readMsgs)

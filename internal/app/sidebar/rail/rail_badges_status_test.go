@@ -154,10 +154,10 @@ func TestStandaloneTopToolbarKeepsNavAndPageToolbarSlot(t *testing.T) {
 	var stepped []int
 	a := &state.App{
 		SidebarOpen: true,
-		History:     []string{"", "s1"},
-		HistoryIdx:  1,
 		Sessions:    []session.Summary{{ID: "s1", Title: "会话一", MessageCount: 1}},
 	}
+	a.PushHistory("")
+	a.PushHistory("s1")
 	a.MainWindow().ActivePluginRailPage = "scheduled"
 	h := &Host{
 		StepHistory:        func(delta int) { stepped = append(stepped, delta) },

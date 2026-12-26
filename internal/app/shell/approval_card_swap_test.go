@@ -76,8 +76,9 @@ func setupSwapSession(t *testing.T, withMessages bool) (*harness, session.Summar
 		}
 	}
 	h.app.ReplaceSessionList([]session.Summary{sess})
-	h.app.Views[sess.ID] = v
-	h.app.CurrentID = sess.ID
+	attachTestSessionView(&h.app.App, sess.ID, v)
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 	return h, sess, m
 }
 
@@ -99,6 +100,8 @@ func TestApprovalCardSwapToQueuedQuestion(t *testing.T) {
 				makeSwapApproval("swap-approve", sess.ID, m.ToolAskBashTitle(), "echo swap"),
 				makeSwapQuestion("swap-ask", sess.ID, swapQuestion),
 			}
+			h.app.BumpApprovals()
+			notifyTestChatSignals(&h.app.App)
 			h.app.Signals.Notify()
 			h.settle()
 			dlg, ok := h.tester.AccessByRole(ui.RoleDialog, m.ApprovalDialogLabel(m.ToolAskBashTitle()))
@@ -129,6 +132,8 @@ func TestApprovalCardSwapToQueuedQuestion(t *testing.T) {
 
 			// 批准卡处理掉，排着的提问卡接上。
 			h.app.AgentRuntime.Approvals = h.app.AgentRuntime.Approvals[1:]
+			h.app.BumpApprovals()
+			notifyTestChatSignals(&h.app.App)
 			h.app.Signals.Notify()
 			type frameRec struct {
 				img      *image.RGBA
@@ -287,6 +292,8 @@ func TestApprovalCardSwapShrinkAndInterrupted(t *testing.T) {
 			makeSwapQuestion("q-1", sess.ID, swapQuestion),
 			makeSwapApproval("a-2", sess.ID, m.ToolAskBashTitle(), "echo smaller"),
 		}
+		h.app.BumpApprovals()
+		notifyTestChatSignals(&h.app.App)
 		h.app.Signals.Notify()
 		h.settle()
 		dlg, ok := h.tester.AccessByRole(ui.RoleDialog, locales.AskUserCardTitle())
@@ -299,6 +306,8 @@ func TestApprovalCardSwapShrinkAndInterrupted(t *testing.T) {
 		oldH := oldBottom - oldTop
 
 		h.app.AgentRuntime.Approvals = h.app.AgentRuntime.Approvals[1:]
+		h.app.BumpApprovals()
+		notifyTestChatSignals(&h.app.App)
 		h.app.Signals.Notify()
 		seen := map[int]bool{}
 		prevH := oldH
@@ -329,9 +338,13 @@ func TestApprovalCardSwapShrinkAndInterrupted(t *testing.T) {
 			makeSwapApproval("a-1", sess.ID, m.ToolAskBashTitle(), "echo first"),
 			makeSwapApproval("a-2", sess.ID, m.ToolAskBashTitle(), "echo second"),
 		}
+		h.app.BumpApprovals()
+		notifyTestChatSignals(&h.app.App)
 		h.app.Signals.Notify()
 		h.settle()
 		h.app.AgentRuntime.Approvals = h.app.AgentRuntime.Approvals[1:]
+		h.app.BumpApprovals()
+		notifyTestChatSignals(&h.app.App)
 		h.app.Signals.Notify()
 		for range 30 {
 			h.tester.Frame()
@@ -348,15 +361,21 @@ func TestApprovalCardSwapShrinkAndInterrupted(t *testing.T) {
 			makeSwapQuestion("q-2", sess.ID, "中间问题 B"),
 			makeSwapApproval("a-3", sess.ID, m.ToolAskBashTitle(), "echo ccc"),
 		}
+		h.app.BumpApprovals()
+		notifyTestChatSignals(&h.app.App)
 		h.app.Signals.Notify()
 		h.settle()
 		// A→B 淡出 3 帧（48ms）时中断切 C。
 		h.app.AgentRuntime.Approvals = h.app.AgentRuntime.Approvals[1:]
+		h.app.BumpApprovals()
+		notifyTestChatSignals(&h.app.App)
 		h.app.Signals.Notify()
 		for range 3 {
 			h.tester.Frame()
 		}
 		h.app.AgentRuntime.Approvals = h.app.AgentRuntime.Approvals[1:]
+		h.app.BumpApprovals()
+		notifyTestChatSignals(&h.app.App)
 		h.app.Signals.Notify()
 		for range 35 {
 			h.tester.Frame()
@@ -370,14 +389,20 @@ func TestApprovalCardSwapShrinkAndInterrupted(t *testing.T) {
 			makeSwapQuestion("q-5", sess.ID, "中间问题 E"),
 			makeSwapApproval("a-6", sess.ID, m.ToolAskBashTitle(), "echo fff"),
 		}
+		h.app.BumpApprovals()
+		notifyTestChatSignals(&h.app.App)
 		h.app.Signals.Notify()
 		h.settle()
 		h.app.AgentRuntime.Approvals = h.app.AgentRuntime.Approvals[1:]
+		h.app.BumpApprovals()
+		notifyTestChatSignals(&h.app.App)
 		h.app.Signals.Notify()
 		for range 9 {
 			h.tester.Frame()
 		}
 		h.app.AgentRuntime.Approvals = h.app.AgentRuntime.Approvals[1:]
+		h.app.BumpApprovals()
+		notifyTestChatSignals(&h.app.App)
 		h.app.Signals.Notify()
 		for range 40 {
 			h.tester.Frame()
@@ -393,15 +418,20 @@ func TestApprovalCardSwapShrinkAndInterrupted(t *testing.T) {
 			makeSwapApproval("a-1", sess.ID, m.ToolAskBashTitle(), "echo before"),
 			makeSwapQuestion("q-2", sess.ID, swapQuestion),
 		}
+		h.app.BumpApprovals()
+		notifyTestChatSignals(&h.app.App)
 		h.app.Signals.Notify()
 		h.settle()
 		h.app.AgentRuntime.Approvals = h.app.AgentRuntime.Approvals[1:]
+		h.app.BumpApprovals()
+		notifyTestChatSignals(&h.app.App)
 		h.app.Signals.Notify()
 		for range 3 {
 			h.tester.Frame()
 		}
 		// 动画中途开启减少动效，应立刻取消计时器并在当帧完成换树与终态显示。
 		h.app.Prefs.SetReduceMotion("on")
+		notifyTestChatSignals(&h.app.App)
 		h.app.Signals.Notify()
 		h.tester.Frame()
 		if !h.tester.HasText(swapQuestion) || h.tester.HasText("echo before") {
@@ -421,6 +451,8 @@ func TestApprovalCardSwapShrinkAndInterrupted(t *testing.T) {
 		a1 := makeSwapApproval("a-1", sess.ID, m.ToolAskBashTitle(), "echo guard1")
 		a2 := makeSwapApproval("a-2", sess.ID, m.ToolAskBashTitle(), "echo guard2")
 		h.app.AgentRuntime.Approvals = []*state.PendingApproval{a1, a2}
+		h.app.BumpApprovals()
+		notifyTestChatSignals(&h.app.App)
 		h.app.Signals.Notify()
 		h.settle()
 		// 第一次 Enter（内部含 1 帧 16ms）处理掉 a1。
@@ -469,21 +501,24 @@ func TestApprovalCardSwapShrinkAndInterrupted(t *testing.T) {
 			t.Fatalf("create s2: %v", err)
 		}
 		h.app.ReplaceSessionList(append(h.app.Sessions, s2))
-		h.app.Views[s2.ID] = &state.SessionView{
+		attachTestSessionView(&h.app.App, s2.ID, &state.SessionView{
 			Id: s2.ID,
 			Messages: []*state.ChatMessage{
 				{Id: 11, Seq: 0, Mine: true, Text: "第二个会话", Done: true},
 				{Id: 12, Seq: 1, Mine: false, Text: "切会话后应立即切换请求卡", Done: true},
 			},
-		}
+		})
 		h.app.AgentRuntime.Approvals = []*state.PendingApproval{
 			makeSwapApproval("req-s1", s1.ID, m.ToolAskBashTitle(), "echo session1"),
 			makeSwapApproval("req-s2", s2.ID, m.ToolAskBashTitle(), "echo session2"),
 		}
+		h.app.BumpApprovals()
+		notifyTestChatSignals(&h.app.App)
 		h.app.Signals.Notify()
 		h.settle()
 		// 切会话应立即撤下旧请求、展示新会话请求，不播放 100ms 旧卡淡出。
 		h.app.CommitActiveSession(s2.ID)
+		notifyTestChatSignals(&h.app.App)
 		h.app.Signals.Notify()
 		h.tester.Frame()
 		if h.tester.HasText("echo session1") || !h.tester.HasText("echo session2") {
@@ -501,12 +536,15 @@ func TestApprovalCardSwapShrinkAndInterrupted(t *testing.T) {
 		h.app.AgentRuntime.Approvals = []*state.PendingApproval{
 			makeSwapApproval("req-child", child.ID, m.ToolAskBashTitle(), "echo childsrc"),
 		}
+		h.app.BumpApprovals()
+		notifyTestChatSignals(&h.app.App)
 		h.app.Signals.Notify()
 		h.settle()
 		child.Title = "新来源"
 		h.app.PatchSessionSummary(child.ID, func(s *session.Summary) {
 			*s = child
 		})
+		notifyTestChatSignals(&h.app.App)
 		h.app.Signals.Notify()
 		h.tester.Frame()
 		if !h.tester.HasText("echo childsrc") || !h.tester.HasText(m.ApprovalFromSource("新来源")) {

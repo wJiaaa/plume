@@ -46,8 +46,10 @@ func TestChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 			{Id: 2, Seq: 1, Mine: false, Text: asstChoicesMD, Done: true},
 		},
 	}
-	h.app.Views[sess.ID] = view
-	h.app.CurrentID = sess.ID
+	attachTestSessionView(&h.app.App, sess.ID, view)
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -134,9 +136,10 @@ func TestHumanCardFocusGuardAndCollapsedEscape(t *testing.T) {
 		t.Fatalf("create s2: %v", err)
 	}
 	h.app.ReplaceSessionList([]session.Summary{s1, s2})
-	h.app.Views[s1.ID] = &state.SessionView{Id: s1.ID}
-	h.app.Views[s2.ID] = &state.SessionView{Id: s2.ID}
-	h.app.CurrentID = s1.ID
+	attachTestSessionView(&h.app.App, s1.ID, &state.SessionView{Id: s1.ID})
+	attachTestSessionView(&h.app.App, s2.ID, &state.SessionView{Id: s2.ID})
+	h.app.CommitActiveSession(s1.ID)
+	h.app.SyncStageNav()
 
 	respCh := make(chan workflow.HumanResponse, 1)
 	h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
@@ -161,6 +164,8 @@ func TestHumanCardFocusGuardAndCollapsedEscape(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -206,8 +211,10 @@ func TestPlanAutoOpenHandoffModelAndCleanup(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 	h.app.ReplaceSessionList([]session.Summary{sess})
-	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID}
-	h.app.CurrentID = sess.ID
+	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{Id: sess.ID})
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -365,8 +372,10 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 		},
 	}
 	h.app.Prefs.SetShowThinking(true)
-	h.app.Views[sess.ID] = view
-	h.app.CurrentID = sess.ID
+	attachTestSessionView(&h.app.App, sess.ID, view)
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	if slices.Contains(h.tester.Texts(), "思考选项A") {
@@ -416,6 +425,8 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	if err := h.tester.Click("继续规划"); err != nil {
@@ -449,7 +460,9 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
+	h.app.BumpApprovals()
 	h.app.ActivePaneScope().ModelMenu.SetOpen(true)
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	h.tester.Key(0, ui.Key1)
@@ -461,6 +474,7 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 	default:
 	}
 	h.app.ActivePaneScope().ModelMenu.SetOpen(false)
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 
 	// 4b. ask_user 自定义输入框聚焦后按第一次 Esc 必须真正失焦退出编辑，第二次 Esc 才跳过问答卡（验证 FocusBind 失焦不死锁）。

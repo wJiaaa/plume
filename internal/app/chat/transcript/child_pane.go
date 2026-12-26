@@ -143,14 +143,16 @@ func BuildSessionTurnTools(a *state.App, h *Host, key, sessionID string, from, t
 		toolsHost = h.Tools
 	}
 	ui.DynamicOn(func() *state.SessionView {
-		_ = a.Signals.Watch(kit.DomainChat)
+		_ = a.WatchViewsRev()
 		return a.Views[sessionID]
 	}, func(view *state.SessionView) {
 		if view == nil {
 			return
 		}
 		snap := ui.NewMemoFunc(func() turnToolSnap {
-			_ = a.Signals.Watch(kit.DomainChat)
+			if sig := a.ViewSignal(sessionID, view); sig != nil {
+				_, _ = sig.WatchMessages(), sig.WatchRunning()
+			}
 			return turnToolGroups(view, a.IsRunning(sessionID), from, to)
 		}, nil)
 		keys := ui.NewMemoFunc(func() []string { return snap.Get().keys }, slices.Equal)
@@ -195,6 +197,7 @@ func SessionToolActivity(a *state.App, sessionID string) string {
 		}
 		for j := len(m.ToolCalls) - 1; j >= 0; j-- {
 			if tc := m.ToolCalls[j]; tc != nil && !tc.Done {
+				_ = tc.WatchDeltaRev()
 				return chattools.FormatToolCallLabel(tc, true, a.SessionCWD(sessionID)).Text()
 			}
 		}
@@ -422,7 +425,7 @@ func (cp *ChildPane) syncClaim(a *state.App, entry *childPaneEntry, paneID strin
 	}
 	// 非对话页底部的全局审批条按认领挑选要显示的审批，认领变了要让它重挑，免得同一条审批在窗格里和底部各出现一次。
 	if c := ui.Current(); c != nil {
-		c.Post(func() { a.Signals.Notify(kit.DomainOverlays) })
+		c.Post(func() { a.BumpApprovals() })
 	}
 }
 
@@ -573,8 +576,11 @@ func (cp *ChildPane) buildCustomChildPaneBody(
 	}
 
 	bodyMode := ui.NewMemo(func() int {
-		_ = a.Signals.Watch(kit.DomainChat)
+		_, _ = a.WatchViewsRev(), a.SidebarSignals().WatchSessions()
 		sv := a.ViewForPane(chatPane)
+		if sig := a.ViewSignal(chatPane.SessionID, sv); sig != nil {
+			_, _ = sig.WatchMessages(), sig.WatchRunning()
+		}
 		if sv != nil && !sv.Loading && len(sv.Messages) > 0 {
 			return 2
 		}

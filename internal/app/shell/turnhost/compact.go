@@ -12,7 +12,6 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
@@ -186,7 +185,10 @@ func RunManualCompaction(d ManualCompactDeps) bool {
 	})
 	d.View.SyncEnvCompactionCount()
 	deskwin.NotifyPopoutWindows(d.App)
-	notifyDomains(d.App, kit.DomainChat, kit.DomainComposer)
+	bumpComposerDraftForSession(d.App, sid)
+	sig := d.App.ViewSignal(sid, d.View)
+	sig.BumpRunning()
+	sig.BumpMessages()
 	var parentCtx context.Context
 	if d.App.RT != nil {
 		parentCtx = d.App.RT.LifeCtx
@@ -248,7 +250,11 @@ func finishManualCompaction(d ManualCompactDeps, sid, runID string, compacted bo
 	}
 	d.View.SyncEnvCompactionCount()
 	deskwin.NotifyPopoutWindows(d.App)
-	notifyDomains(d.App, kit.DomainChat, kit.DomainComposer)
+	bumpComposerDraftForSession(d.App, sid)
+	sig := d.App.ViewSignal(sid, d.View)
+	sig.BumpRunning()
+	sig.BumpMessages()
+	sig.BumpMeta()
 }
 
 // ShouldScheduleIdleCompaction 判断指定窗口、定价分档与已用 token 是否达到空闲热缓存预压水位（≥75% 分档有效输入）。
@@ -303,7 +309,10 @@ func ScheduleIdleCompaction(d IdleCompactDeps) bool {
 				d.View.ContextEstimate = &cp
 			}
 			deskwin.NotifyPopoutWindows(d.App)
-			notifyDomains(d.App, kit.DomainChat, kit.DomainComposer)
+			bumpComposerDraftForSession(d.App, sid)
+			sig := d.App.ViewSignal(sid, d.View)
+			sig.BumpMessages()
+			sig.BumpMeta()
 		}
 		idleReq := CompactExecRequest{
 			SessionID:    sid,
@@ -340,9 +349,14 @@ func ScheduleIdleCompaction(d IdleCompactDeps) bool {
 	return true
 }
 
-func notifyDomains(a *state.App, domains ...kit.UIDomain) {
-	if a != nil {
-		a.Signals.Notify(domains...)
+func bumpComposerDraftForSession(a *state.App, sid string) {
+	if a == nil {
+		return
+	}
+	for _, cp := range a.DraftPanes() {
+		if cp != nil && (sid == "" || cp.SessionID == sid) {
+			cp.EnsureComposer().ComposerSignals().BumpDraft()
+		}
 	}
 }
 
@@ -365,7 +379,7 @@ func isTurnSessionVisible(a *state.App, sid string) bool {
 	return a.SessionWindows != nil && a.SessionWindows[sid] != nil
 }
 
-func notifyStreamDelta(a *state.App, sid string, cur *state.ChatMessage, force bool, now time.Time, lastNotify *time.Time) {
+func notifyStreamDelta(a *state.App, sid string, view *state.SessionView, cur *state.ChatMessage, force bool, now time.Time, lastNotify *time.Time) {
 	should := force
 	if !should && cur != nil && cur.Stream == nil && isTurnSessionVisible(a, sid) {
 		should = lastNotify.IsZero() || now.Sub(*lastNotify) >= streamFallbackNotifyInterval
@@ -374,18 +388,24 @@ func notifyStreamDelta(a *state.App, sid string, cur *state.ChatMessage, force b
 		return
 	}
 	*lastNotify = now
-	notifyDomains(a, kit.DomainChat)
+	a.ViewSignal(sid, view).BumpMessages()
 	if a != nil && sid != "" && a.SessionWindows != nil && a.SessionWindows[sid] != nil {
 		deskwin.NotifyPopoutWindows(a)
 	}
 }
 
-func notifyToolDelta(a *state.App, sid string, force bool, now time.Time, lastNotify *time.Time) {
-	if !force && (!isTurnSessionVisible(a, sid) || (!lastNotify.IsZero() && now.Sub(*lastNotify) < toolDeltaNotifyInterval)) {
+func notifyToolDelta(a *state.App, sid string, view *state.SessionView, tc *state.ToolCallEntry, pathJustFound bool, now time.Time, lastNotify *time.Time) {
+	if tc == nil || !isTurnSessionVisible(a, sid) {
+		return
+	}
+	if !pathJustFound && !lastNotify.IsZero() && now.Sub(*lastNotify) < toolDeltaNotifyInterval {
 		return
 	}
 	*lastNotify = now
-	notifyDomains(a, kit.DomainChat)
+	tc.BumpDelta()
+	if pathJustFound {
+		a.ViewSignal(sid, view).BumpMessages()
+	}
 	if a != nil && sid != "" && a.SessionWindows != nil && a.SessionWindows[sid] != nil {
 		deskwin.NotifyPopoutWindows(a)
 	}

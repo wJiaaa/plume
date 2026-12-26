@@ -274,7 +274,8 @@ func TestFileTreeAndFilePreviewPanels(t *testing.T) {
 		projID = h.app.Projects[len(h.app.Projects)-1].ID
 	}
 	h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{ID: "s-files-preview", Title: "文件树会话", ProjectID: projID, CWD: projDir}))
-	h.app.CurrentID = "s-files-preview"
+	h.app.CommitActiveSession("s-files-preview")
+	h.app.SyncStageNav()
 	h.app.Composer.Panes.EnsureInit()
 	h.app.Composer.Panes.Primary.SessionID = "s-files-preview"
 	h.app.Signals.Notify()
@@ -604,6 +605,7 @@ func TestApprovalDenyAndCancelCleanup(t *testing.T) {
 	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
 	h.app.Prefs.SetPermissionMode(string(agent.PermissionAsk))
 	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 

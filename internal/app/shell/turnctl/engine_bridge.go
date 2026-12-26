@@ -407,6 +407,7 @@ func (t *Controller) ApplyEngineSessionTitle(
 					return
 				}
 				sidebarsess.ApplyAutoTitle(a, updated)
+				a.ViewSignal(sid, a.Views[sid]).BumpMeta()
 			})
 		}
 	}
@@ -437,6 +438,7 @@ func (t *Controller) BindSessionSync() {
 				// 因为 AppendRecords 在后台协程落盘，所以经 PostUI 回切主线程单向填充空标题，避免后台越界读写 state.App。
 				rt.PostUI(func() {
 					if sidebarsess.ApplyInitialTitle(s, sid, title) {
+						s.ViewSignal(sid, s.Views[sid]).BumpMeta()
 						t.refreshPopoutAndTray()
 					}
 				})

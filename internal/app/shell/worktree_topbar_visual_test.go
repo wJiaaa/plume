@@ -86,7 +86,8 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 	proj := project.Project{ID: "proj-wt", Name: "plume", Path: repo}
 	h.app.Projects = []project.Project{proj}
 	h.app.Prefs.SetSelectedProjectID(proj.ID)
-	h.app.CurrentID = ""
+	h.app.CommitActiveSession("")
+	h.app.SyncStageNav()
 	entry := h.app.WorkspaceCacheEntryFor(repo)
 	entry.HasGit = true
 	entry.GitStatus = gitutil.Status{IsRepo: true, Root: repo, Branch: "main"}
@@ -229,7 +230,8 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 	runGit(repo, "add", "main.txt")
 	runGit(repo, "commit", "-m", "main commit")
 
-	h.app.CurrentID = wtSID
+	h.app.CommitActiveSession(wtSID)
+	h.app.SyncStageNav()
 	wtBranch := wt.BranchPrefix + wt.ShortSessionID(wtSID)
 	wtEntry := h.app.WorkspaceCacheEntryFor(wtCWD)
 	wtEntry.HasGit = true
@@ -294,7 +296,8 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	barTester.MoveTo(ui.Point{X: 10, Y: 10})
-	h.app.CurrentID = failSID
+	h.app.CommitActiveSession(failSID)
+	h.app.SyncStageNav()
 	appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, mygo.ThemeLight)
 	h.app.Signals.Notify()
 	barTester.SetDark(false)

@@ -8,8 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 )
 
@@ -62,8 +63,8 @@ func TestSidebarFieldInterleavingNoOverwriteAndNotifyCounts(t *testing.T) {
 		RT:          rt,
 		Sessions:    []session.Summary{created},
 		SessionList: NewSessionListState(),
-		History:     []string{""},
 	}
+	a.PushHistory("")
 	host := &Host{
 		OnSessionArchivedOrDeleted: func(string, bool, bool) {},
 	}
@@ -197,10 +198,10 @@ func TestSidebarDBWriterRejectionFailureRecoveryAndStaleGens(t *testing.T) {
 			CurrentID:   created.ID,
 			Sessions:    []session.Summary{created},
 			SessionList: NewSessionListState(),
-			History:     []string{created.ID},
-			HistoryIdx:  0,
 		}
+		a.PushHistory(created.ID)
 		a.CommitActiveSession(created.ID)
+		a.SyncStageNav()
 		host := &Host{
 			CleanupDeletedSessions:     func([]string, map[string]bool) { cleanupCalls++ },
 			OnSessionArchivedOrDeleted: func(string, bool, bool) { archiveEvents++ },
@@ -279,8 +280,8 @@ func TestSidebarDBWriterRejectionFailureRecoveryAndStaleGens(t *testing.T) {
 			RT:          rt,
 			Sessions:    []session.Summary{created},
 			SessionList: NewSessionListState(),
-			History:     []string{""},
 		}
+		a.PushHistory("")
 		host := &Host{
 			ReloadSessions:             func() { reloads++ },
 			OnSessionArchivedOrDeleted: func(string, bool, bool) { archiveEvents++ },
@@ -359,8 +360,8 @@ func TestSidebarDBWriterRejectionFailureRecoveryAndStaleGens(t *testing.T) {
 			RT:          rt,
 			Sessions:    []session.Summary{sToggle, sSteward, sDel},
 			SessionList: NewSessionListState(),
-			History:     []string{""},
 		}
+		a.PushHistory("")
 		host := &Host{}
 		v := newView(a, host)
 
@@ -440,8 +441,8 @@ func TestSidebarDeleteTreeFIFODiskChildrenAndHeadlessSerialization(t *testing.T)
 			RT:          rt,
 			Sessions:    []session.Summary{root}, // 故意不包含 diskChild，验证删库后结清磁盘子会话。
 			SessionList: NewSessionListState(),
-			History:     []string{""},
 		}
+		a.PushHistory("")
 		host := &Host{
 			CleanupDeletedSessions: func(ids []string, settled map[string]bool) {
 				cleanedBatches = append(cleanedBatches, append([]string(nil), ids...))
@@ -540,8 +541,8 @@ func TestSidebarDeleteTreeFIFODiskChildrenAndHeadlessSerialization(t *testing.T)
 			RT:          rt,
 			Sessions:    []session.Summary{created},
 			SessionList: NewSessionListState(),
-			History:     []string{""},
 		}
+		a.PushHistory("")
 		host := &Host{ReloadSessions: func() { reloads++ }}
 
 		DeleteSession(a, host, created.ID)
@@ -565,12 +566,12 @@ func TestApplyInitialTitlePreservesExistingAndManualTitle(t *testing.T) {
 			{ID: "s-manual", Title: "手动命名", TitleEdited: true},
 		},
 		SessionList: NewSessionListState(),
-		History:     []string{""},
 	}
+	a.PushHistory("")
 
 	sb := a.SidebarSignals()
 	sbBefore := sb.PeekSessions()
-	chatBefore := a.Signals.Signal(kit.DomainChat).Peek()
+	metaBefore := a.SessionSignal("s-empty").MetaRev.Peek()
 	if !ApplyInitialTitle(a, "s-empty", "首条短消息") {
 		t.Fatal("空标题会话应成功应用初始标题")
 	}
@@ -578,8 +579,8 @@ func TestApplyInitialTitlePreservesExistingAndManualTitle(t *testing.T) {
 	if cur.Title != "首条短消息" || cur.TitleEdited {
 		t.Fatalf("初始标题写入异常：got=%+v", cur)
 	}
-	if sb.PeekSessions() == sbBefore || a.Signals.Signal(kit.DomainChat).Peek() == chatBefore {
-		t.Fatal("应用初始标题后应同时通知侧栏与对话顶栏")
+	if sb.PeekSessions() == sbBefore || a.SessionSignal("s-empty").MetaRev.Peek() == metaBefore {
+		t.Fatal("应用初始标题后应同时通知侧栏与目标会话元状态信号")
 	}
 
 	// 智能标题随后到达应可覆盖未手工改名的初始标题。
@@ -591,7 +592,8 @@ func TestApplyInitialTitlePreservesExistingAndManualTitle(t *testing.T) {
 	// 乱序场景：迟到的初始标题不得倒覆盖已到账的智能标题，且不推进修订号或刷新信号。
 	revBefore := a.SessionListRevision()
 	sbBefore = sb.PeekSessions()
-	chatBefore = a.Signals.Signal(kit.DomainChat).Peek()
+	smartMetaBefore := a.SessionSignal("s-smart").MetaRev.Peek()
+	manualMetaBefore := a.SessionSignal("s-manual").MetaRev.Peek()
 	if ApplyInitialTitle(a, "s-smart", "迟到的前四十字") {
 		t.Fatal("已有智能标题时不应再应用迟到的初始标题")
 	}
@@ -606,7 +608,68 @@ func TestApplyInitialTitlePreservesExistingAndManualTitle(t *testing.T) {
 	}
 	if a.SessionListRevision() != revBefore ||
 		sb.PeekSessions() != sbBefore ||
-		a.Signals.Signal(kit.DomainChat).Peek() != chatBefore {
+		a.SessionSignal("s-smart").MetaRev.Peek() != smartMetaBefore ||
+		a.SessionSignal("s-manual").MetaRev.Peek() != manualMetaBefore {
 		t.Fatal("被拦截的初始标题不应推进列表修订号或刷新界面信号")
 	}
+}
+
+func TestArchiveInSplitCommitsSingleStageNav(t *testing.T) {
+	runCase := func(t *testing.T, archiveFocused bool) {
+		t.Helper()
+		a := &state.App{
+			Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+			Sessions: []session.Summary{
+				{ID: "s-left", Title: "左会话"},
+				{ID: "s-right", Title: "右会话"},
+			},
+			SessionList: NewSessionListState(),
+		}
+		a.PushHistory("s-left")
+		a.CommitActiveSession("s-left")
+		res := a.EnsureSplitStage().OpenSplit("s-left", "s-right", 1400)
+		a.CommitActiveSession(res.NextCurrentID)
+		a.SyncSplitPanesFromController(res.NextCurrentID)
+		a.SyncStageNav()
+
+		var snaps []state.StageNavSnapshot
+		tt := ui.NewTester(func() {
+			first := true
+			ui.Watch(a.WatchStageNav, func(cur, _ state.StageNavSnapshot) {
+				if first {
+					first = false
+					return
+				}
+				snaps = append(snaps, cur)
+			})
+		}, 1000, 600)
+		t.Cleanup(tt.Close)
+
+		targetID := "s-left"
+		if archiveFocused {
+			targetID = "s-right"
+		}
+		ApplyCommittedArchive(a, &Host{}, session.ArchiveChange{
+			ID:          targetID,
+			Archived:    true,
+			WasArchived: false,
+		})
+		tt.Frame()
+
+		if len(snaps) != 1 {
+			t.Fatalf("归档分屏会话（archiveFocused=%v）应合并为单次 StageNav 提交，实际=%d: %+v", archiveFocused, len(snaps), snaps)
+		}
+		if archiveFocused {
+			if snaps[0].CurrentID != "" || snaps[0].SecondarySID != "" || !snaps[0].SplitActive || snaps[0].PrimarySID != "s-left" {
+				t.Fatalf("归档焦点分屏会话后最终 StageNav 异常: %+v", snaps[0])
+			}
+		} else {
+			if snaps[0].SplitActive || snaps[0].CurrentID != "s-right" || snaps[0].SecondarySID != "" {
+				t.Fatalf("归档非焦点分屏会话后应单次收拢回单屏 s-right: %+v", snaps[0])
+			}
+		}
+	}
+
+	t.Run("archive_focused_pane_merges_with_reset", func(t *testing.T) { runCase(t, true) })
+	t.Run("archive_other_pane_collapses_once", func(t *testing.T) { runCase(t, false) })
 }

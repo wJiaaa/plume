@@ -15,7 +15,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 )
@@ -75,7 +74,7 @@ func (a *view) ensureWorkspaceFilesLoadedFor(pc paneComposer) {
 			ac.Files = entries
 			ac.CachedItemsValid = false
 			ac.FileCacheGen++
-			a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+			pc.cp.EnsureComposer().ComposerSignals().BumpAutocomplete()
 			if len(a.app.SessionWindows) > 0 && notify != nil {
 				notify()
 			}
@@ -177,7 +176,9 @@ func (a *view) refreshLocalExtensionsFor(pc paneComposer, force bool) {
 			ac.Skills = skills
 			ac.CachedItemsValid = false
 			ac.ExtCacheGen++
-			a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+			compSig := pc.cp.EnsureComposer().ComposerSignals()
+			compSig.BumpAutocomplete()
+			compSig.BumpDraft()
 			if len(a.app.SessionWindows) > 0 && notify != nil {
 				notify()
 			}
@@ -411,7 +412,7 @@ type acFileItemsKey struct {
 }
 
 // acFileScoreCache 挂载在单个窗格闭包中，分离缓存静态工作区文件的小写索引与前 28 条评分结果，
-// 避免存在动态插件或流式 DomainChat 刷新时重复扫描并排序 2500 个工作区文件。
+// 避免存在动态插件或流式对话刷新时重复扫描并排序 2500 个工作区文件。
 type acFileScoreCache struct {
 	lowerValid bool
 	lowerKey   acLowerFilesKey

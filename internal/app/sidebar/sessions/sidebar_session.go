@@ -297,8 +297,7 @@ func (a *view) notifySessionArchivedOrDeleted(id string, deleted, wasArchived bo
 	}
 	clearRevert := func(w *state.WindowScope) {
 		if w != nil && w.Confirms.Revert != nil && w.Confirms.Revert.SessionID == id {
-			w.Confirms.Revert = nil
-			w.SyncConfirmDialogSignals()
+			w.Confirms.SetRevert(nil)
 		}
 	}
 	clearRevert(a.app.MainWindow())
@@ -321,11 +320,12 @@ func (a *view) notifySessionUnarchivedIfUnwired(id string) {
 	a.publishSessionLifecycleEvent(sessionLifecycleArchived, id, false, false)
 }
 
-func (a *view) clearActivePaneIfMatch(id string) {
-	if ap := a.app.Composer.Panes.Active(); ap != nil && ap.SessionID == id {
+func (a *view) clearActivePaneQuiet(id string) *state.ChatPane {
+	if ap := a.app.Composer.Panes.Active(); ap != nil && (ap.SessionID == id || (id != "" && ap.SessionID == "")) {
 		ap.SessionID = ""
-		ap.BumpSessionEpoch()
+		return ap
 	}
+	return nil
 }
 
 // BuildSidebarBadges 在侧栏会话行右侧渲染插件贡献的紧凑语义角标；无角标时零额外节点。

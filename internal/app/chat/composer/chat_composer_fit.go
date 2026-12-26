@@ -231,9 +231,15 @@ func (a *view) buildComposerToolbarFor(pc paneComposer, cardW func() float32, ha
 		disabled: disabled,
 	}
 	extItemsW := ui.NewSignal(float32(0))
+	compSig := pc.cp.EnsureComposer().ComposerSignals()
 	// 上下文用量在每轮流式与会话切换时仅计算一次，由工具栏退让与右侧圆环共享，避免重复扫描整段消息列表。
 	ctxUsageMemo := ui.NewMemo(func() ctxRingSnap {
-		a.watchDomains(kit.DomainChat, kit.DomainComposer)
+		_, _ = a.app.WatchStageNav(), a.app.WatchViewsRev()
+		_, _, _ = compSig.WatchDraftRev(), a.app.ModelCatalogRev(), a.app.Workspace.WatchWorkspaceRev()
+		_ = a.app.SidebarSignals().WatchSessions()
+		if sig := a.app.ViewSignal(pc.sid(), a.app.ViewForPane(pc.cp)); sig != nil {
+			_, _, _ = sig.WatchMeta(), sig.WatchRunning(), sig.WatchMessages()
+		}
 		info, hasCtx := a.contextUsageForPane(pc)
 		if !hasCtx {
 			return ctxRingSnap{}
@@ -251,9 +257,12 @@ func (a *view) buildComposerToolbarFor(pc paneComposer, cardW func() float32, ha
 	hasCtxMemo := ui.NewMemo(func() bool { return ctxUsageMemo.Get().show })
 	// 先按工具栏文案与布尔槽位等值去重，仅当权限/模型/思考标签或外挂宽实际变化时才触发 3–4 次 ShapeText。
 	fitInputsMemo := ui.NewMemo(func() composerFitInputs {
-		a.watchDomains(kit.DomainComposer, kit.DomainChat)
-		ps := a.app.PluginsSignals()
-		_, _ = ps.WatchEngineModels(), ps.WatchCatalog()
+		_, _ = a.app.WatchStageNav(), a.app.SidebarSignals().WatchSessions()
+		_, _, _ = compSig.WatchDraftRev(), a.app.ModelCatalogRev(), a.app.Workspace.WatchWorkspaceRev()
+		_, _ = a.app.AgentRuntime.Workflow.WatchPermRev(), a.app.AgentRuntime.Workflow.WatchPlanModeRev()
+		_ = a.app.ViewSignal(pc.sid(), a.app.ViewForPane(pc.cp)).WatchMeta()
+		plugSig := a.app.PluginsSignals()
+		_, _ = plugSig.WatchEngineModels(), plugSig.WatchCatalog()
 		return a.resolveComposerFitInputsFor(readMsgs(), pc, hasCtxMemo.Get(), hasModelFn(), extItemsW.Get())
 	})
 	metricsMemo := ui.NewMemo(func() ComposerFitMetrics {
@@ -271,8 +280,7 @@ func (a *view) buildComposerToolbarFor(pc paneComposer, cardW func() float32, ha
 	ps := a.app.PaneScopeFor(pc.cp)
 	ui.Watch(fitMemo.Get, func(level, _ int) {
 		if level >= ComposerFitNoMeter && ps != nil && ps.ContextOpen {
-			ps.ContextOpen = false
-			ps.SyncContextPopoverSignals()
+			ps.SetContextOpen(false)
 		}
 	})
 	ui.Row().Key(pc.scoped("composer-bar")).Style(
@@ -315,7 +323,7 @@ func (a *view) buildComposerToolbarFor(pc paneComposer, cardW func() float32, ha
 				})
 			}
 			ctxRingMemo := ui.NewMemo(func() ctxRingSnap {
-				a.watchDomains(kit.DomainChat, kit.DomainComposer)
+				_, _ = a.app.WatchStageNav(), compSig.WatchDraftRev()
 				snap := ctxUsageMemo.Get()
 				if !snap.show || disabled || !(fitMemo.Get() < ComposerFitNoMeter || (steer && pc.sid() != "")) {
 					return ctxRingSnap{}

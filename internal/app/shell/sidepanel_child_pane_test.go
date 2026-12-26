@@ -13,7 +13,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/commands"
@@ -66,7 +65,7 @@ func TestSideChatSelectionQuotePopoverAndIsolation(t *testing.T) {
 		{Id: 2, Seq: 1, Mine: false, Text: sideReplyLine, Done: true, CreatedAt: time.Now().Add(-time.Second)},
 	}
 	h.app.PanelSignals().BumpFrame()
-	h.app.Signals.Notify(kit.DomainChat)
+	h.app.SessionSignal(sideSID).BumpLifecycle()
 	h.settle()
 
 	// 1. 拖选侧边聊天助手回复文字：松手后必须弹出「引用到输入框」，且不得出现套娃按钮「在侧边聊天中提问」。
@@ -349,12 +348,12 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 		t.Fatalf("创建子智能体会话失败: %v", err)
 	}
 	h.app.ReplaceSessionList(append(h.app.Sessions, childSess))
-	h.app.Views[childSess.ID] = &state.SessionView{
+	attachTestSessionView(&h.app.App, childSess.ID, &state.SessionView{
 		Id: childSess.ID,
 		Messages: []*state.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "请分析附件", Done: true},
 		},
-	}
+	})
 
 	task := delivery.TaskRecord{
 		ID:              "sa-attach-1",
@@ -381,6 +380,7 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 	// 活跃子任务 0→1 自动展板后，先收起再验证全局快捷键 ⌥⌘U 打开右侧纯契约「子智能体」面板。
 	if h.app.panelCtrl.IsPanelOpen() {
 		h.setPanelOpen(false)
+		notifyTestChatSignals(&h.app.App)
 		h.app.Signals.Notify()
 		h.settle()
 	}

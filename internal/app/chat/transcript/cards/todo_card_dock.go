@@ -10,7 +10,6 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/agentplan"
@@ -55,11 +54,14 @@ func BuildDockedTodoCardForPane(
 		visible bool
 	}
 	stateMemo := ui.NewMemo(func() rightPlanState {
-		_ = a.WatchStageNav()
-		watchAppDomains(a, kit.DomainChat, kit.DomainOverlays)
+		_, _ = a.WatchStageNav(), a.WatchViewsRev()
+		_, _ = a.WatchApprovalsRev(), a.AgentRuntime.Workflow.WatchPlanModeRev()
 		sv := readView()
 		if sv == nil {
 			return rightPlanState{}
+		}
+		if sig := a.ViewSignal("", sv); sig != nil {
+			_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchTodo()
 		}
 		sid := sv.UiKey()
 		pk := planSessionKey(sv, "")
@@ -283,11 +285,15 @@ func BuildDockedTodoCardForPane(
 						return lastActiveSnap
 					}
 					// stateMemo 仅返回 4 个标量字段且会被 ui.NewMemo 等值去重，同会话推进期间 visible 恒为 true，
-					// 必须显式订阅对话/浮层与计划信号，避免右侧待办卡冻结在初始进度直到全完成才瞬跳。
-					watchAppDomains(a, kit.DomainChat, kit.DomainOverlays)
+					// 必须显式订阅会话消息/运行/待办与计划/活跃工具增量信号，避免右侧待办卡冻结在初始进度直到全完成才瞬跳。
+					if sig := a.ViewSignal("", st.sv); sig != nil {
+						_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchTodo()
+					}
+					_, _ = a.WatchApprovalsRev(), a.AgentRuntime.Workflow.WatchPlanModeRev()
 					if st.planKey != "" {
 						_ = plans.SessionSignal(st.planKey).Get()
 					}
+					watchActiveToolDeltas(st.sv)
 					sn := buildAgentPlanSnapshot(a, st.sv, ExtractSessionTodoTimelineCached(a, st.sv), resolveTodoStepState(st.sv), listMaxH(), true, readMsgs())
 					lastActiveSnap = sn
 					hasLastActiveSnap = true

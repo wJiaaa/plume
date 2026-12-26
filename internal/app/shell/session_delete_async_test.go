@@ -55,7 +55,7 @@ func TestOpenSessionDeleteConfirmNonBlockingAndBackfillsRisk(t *testing.T) {
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return &captureReplyModel{} }
 	h.app.worktreeCoord.SetPickForProject(proj.ID, true)
 	h.app.SidebarSignals().BumpProjects()
-	h.app.Signals.Notify(kit.DomainComposer)
+	h.app.Workspace.BumpWorkspace()
 	h.settle()
 
 	h.sendByEnter("初始化测试工作树会话")

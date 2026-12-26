@@ -17,7 +17,6 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	corescripts "plume/internal/core/workspace/project/scripts"
@@ -38,7 +37,7 @@ func notifyWorktreeUI(app *state.App) {
 	sb := app.SidebarSignals()
 	sb.BumpSessions()
 	sb.BumpProjects()
-	app.Signals.Notify(kit.DomainComposer)
+	app.Workspace.BumpWorkspace()
 }
 
 func (s *Controller) spawnWorktreeOp(timeout time.Duration, fn func(ctx context.Context, rt *state.Runtime)) {

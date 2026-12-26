@@ -126,15 +126,11 @@ func (a *view) syncDraftCrossWindow(pc paneComposer) {
 	if pc.cp.IsPopout() {
 		if a.host.SyncSessionWindowDraft != nil {
 			a.host.SyncSessionWindowDraft(sid)
-			a.app.Signals.Notify(kit.DomainComposer)
 		}
 		return
 	}
 	if a.host.PushDraftToSessionWindow != nil {
 		a.host.PushDraftToSessionWindow(sid, pc.draft.Input)
-		if sw := a.app.SessionWindows[sid]; sw != nil && !sw.Closing {
-			a.app.Signals.Notify(kit.DomainComposer)
-		}
 	}
 }
 func (a *view) openAttachmentsDialogFor(pc paneComposer) {
@@ -188,7 +184,9 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 	clearDraft := func() {
 		pc.draft.ClearMedia()
 		pc.cp.EnsureComposer().ClearText(func(s string) { pc.draft.ComposerField.SetMarkdown(s, &pc.draft.Input) })
-		a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+		if ps := a.app.PaneScopeFor(pc.cp); ps != nil {
+			ps.SyncTransientComposerPopovers()
+		}
 	}
 	if inv, ok := commands.ParseInvocation(strings.TrimSpace(raw)); ok {
 		if inv.Trigger == '/' && a.host.ExecuteSlashCommand != nil {
@@ -377,16 +375,14 @@ func (a *view) buildComposerAuxSlot(
 		sid string
 	}
 	viewKeyMemo := ui.NewMemo(func() auxSessKey {
-		_ = a.app.WatchStageNav()
-		a.watchDomains(kit.DomainChat)
+		_, _ = a.app.WatchStageNav(), a.app.WatchViewsRev()
 		if sv := currentView(); sv != nil {
 			return auxSessKey{sv: sv, sid: pc.sid()}
 		}
 		return auxSessKey{}
 	})
 	queueViewMemo := ui.NewMemo(func() *state.SessionView {
-		_ = a.app.WatchStageNav()
-		a.watchDomains(kit.DomainChat)
+		_, _ = a.app.WatchStageNav(), a.app.WatchViewsRev()
 		return currentView()
 	})
 	suppressTodo := func() bool { return chattools.ApprovalBannerSuppressesInlineCard(a.app, pc.cp) }

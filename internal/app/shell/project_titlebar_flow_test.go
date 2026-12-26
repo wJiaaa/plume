@@ -242,7 +242,7 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 	}
 	h.app.Projects = append(h.app.Projects, longProj)
 	h.app.ReplaceSessionList(append(h.app.Sessions, longSess))
-	h.app.Views[longSess.ID] = &state.SessionView{Id: longSess.ID}
+	attachTestSessionView(&h.app.App, longSess.ID, &state.SessionView{Id: longSess.ID})
 	h.app.sessions.OpenSession(longSess.ID)
 	h.tester.Resize(460, 760)
 	h.settle()

@@ -90,21 +90,29 @@ func (a *view) buildPaneOverlays(win *state.WindowScope, ps *state.PaneScope, b 
 	if win == nil || ps == nil {
 		return
 	}
-	paneSig := ps.PaneSignals()
 	if b.BuildPermissionMenu != nil {
-		a.showPopoverOverlay(func() { b.BuildPermissionMenu(win, ps) }, func() bool {
-			_ = paneSig.PermOpen.Get()
-			return ps.PermOpen
-		}, kit.DomainOverlays)
+		a.showPopoverByCond(func() { b.BuildPermissionMenu(win, ps) }, ps.WatchPermOpen)
 	}
-	a.showPopoverByCond(func() { a.buildContextPopoverFor(win, ps) }, paneSig.ContextMenuOpen.Get)
-	a.showPopoverOverlay(func() { a.buildQuotePreviewPopoverFor(win, ps) }, func() bool {
-		return ps.Pane != nil && ps.Pane.EnsureComposer().QuotePreviewID != ""
-	}, kit.DomainOverlays, kit.DomainComposer)
+	a.showPopoverByCond(func() { a.buildContextPopoverFor(win, ps) }, ps.WatchContextOpen)
+	a.showPopoverByCond(func() { a.buildQuotePreviewPopoverFor(win, ps) }, func() bool {
+		_ = ps.WatchTransientComposerPopoverOpen()
+		if ps.Pane == nil {
+			return false
+		}
+		comp := ps.Pane.EnsureComposer()
+		_ = comp.ComposerSignals().WatchDraftRev()
+		return comp.QuotePreviewID != ""
+	})
 	if b.BuildComposerAutocompletePopover != nil {
-		a.showPopoverOverlay(func() { b.BuildComposerAutocompletePopover(win, ps) }, func() bool {
-			return ps.Pane != nil && ps.Pane.EnsureComposer().Ac.Open
-		}, kit.DomainOverlays, kit.DomainComposer)
+		a.showPopoverByCond(func() { b.BuildComposerAutocompletePopover(win, ps) }, func() bool {
+			_ = ps.WatchTransientComposerPopoverOpen()
+			if ps.Pane == nil {
+				return false
+			}
+			comp := ps.Pane.EnsureComposer()
+			_ = comp.ComposerSignals().WatchAutocompleteRev()
+			return comp.Ac.Open
+		})
 	}
 	if b.BuildModelMenu != nil {
 		a.showPopoverByCond(func() { b.BuildModelMenu(win, ps) }, ps.ModelMenu.WatchOpen)
@@ -114,7 +122,6 @@ func (a *view) buildPaneOverlays(win *state.WindowScope, ps *state.PaneScope, b 
 func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() float32) {
 	// 挂载主窗专属粗→细差量桥接，避免旧路径漏同步。
 	win := a.app.MainWindow()
-	ovSig := win.OverlaySignals()
 	sb := a.app.SidebarSignals()
 	win.BindOverlaysDomainBridge()
 	host := a.host.orEmpty()
@@ -151,22 +158,24 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 		return a.app.SessionList.Shortcuts.HasOverlay()
 	})
 	if b.BuildProjectPickerPopover != nil {
-		a.showPopoverOverlay(func() { b.BuildProjectPickerPopover(win) }, func() bool {
+		a.showPopoverByCond(func() { b.BuildProjectPickerPopover(win) }, func() bool {
+			_ = a.app.Workspace.WatchProjectPickerRev()
 			return !anchorInPopout() && a.app.Workspace.ProjectPickerOpen && winOwnsShared(a.app.Workspace.ProjectPickerWindowID)
-		}, kit.DomainOverlays, kit.DomainComposer)
+		})
 	}
 	if b.BuildBranchMenuPopover != nil {
-		a.showPopoverOverlay(func() { b.BuildBranchMenuPopover(win) }, func() bool {
+		a.showPopoverByCond(func() { b.BuildBranchMenuPopover(win) }, func() bool {
+			_ = a.app.Workspace.WatchBranchMenuRev()
 			return !anchorInPopout() && a.app.Workspace.BranchMenuOpen && winOwnsShared(a.app.Workspace.BranchMenuWindowID)
-		}, kit.DomainOverlays, kit.DomainComposer)
+		})
 	}
 	a.buildNotifyMenu(win)
 
 	// 按持久 PaneScope 分别挂载主/副分屏与可见子窗格的独立弹层宿主，彻底隔离左右分屏菜单与补全锚点。
 	panesMemo := ui.NewMemoFunc(func() []string {
 		_ = a.app.WatchStageNav()
+		_ = a.app.WatchViewsRev()
 		a.app.Signals.Watch(kit.DomainOverlays)
-		a.app.Signals.Watch(kit.DomainChat)
 		return win.ActiveOverlayPaneIDs()
 	}, slices.Equal)
 	ui.For(panesMemo, func(id string) string { return id }, func(paneID string) {
@@ -245,16 +254,24 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 	})
 	if b.BuildFullAccessConfirmDialog != nil {
 		a.showByCond(func() { b.BuildFullAccessConfirmDialog(win) }, func() bool {
-			return ovSig.BypassConfirm.Get() != nil
+			return win.Confirms.WatchBypass() != nil
 		})
 	}
 	a.showByCond(func() { a.buildRevertConfirmDialog(win) }, func() bool {
-		return ovSig.RevertConfirm.Get() != nil
+		return win.Confirms.WatchRevert() != nil
 	})
-	a.showByCond(func() { a.buildRevertWithFilesDialog(win) }, ovSig.WorkflowRevertOpen.Get)
-	a.showByCond(func() { a.buildDeliveryUndoConfirmDialog(win) }, ovSig.WorkflowUndoOpen.Get)
+	a.showByCond(func() { a.buildRevertWithFilesDialog(win) }, func() bool {
+		_ = a.app.AgentRuntime.Workflow.WatchRevertModalRev()
+		rm := a.app.AgentRuntime.Workflow.RevertModal
+		return rm != nil && win.OwnsSharedConfirm(rm.WindowID)
+	})
+	a.showByCond(func() { a.buildDeliveryUndoConfirmDialog(win) }, func() bool {
+		_ = a.app.AgentRuntime.Workflow.WatchUndoConfirmRev()
+		uc := a.app.AgentRuntime.Workflow.UndoConfirm
+		return uc != nil && win.OwnsSharedConfirm(uc.WindowID)
+	})
 	a.showByCond(func() { a.buildRetryConfirmDialog(win) }, func() bool {
-		return a.app.RetryConfirmationInWindow(ovSig.RetryConfirm.Get(), "")
+		return a.app.RetryConfirmationInWindow(win.Confirms.WatchRetry(), "")
 	})
 	a.showByCond(a.buildArchivedClearDialog, a.app.Settings.WatchArchivedClearConfirm)
 	if b.BuildStorageAndArchiveConfirmDialogs != nil {
@@ -274,13 +291,14 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 		a.showByCond(func() { b.BuildFilesConfirmDialogs(win) }, win.Confirms.WatchFilesConfirmOpen)
 	}
 	if b.BuildFileCandidatesPopover != nil {
-		a.showOverlay(func() { b.BuildFileCandidatesPopover(win) }, func() bool {
-			return win.FileCandidates != nil && len(win.FileCandidates.Candidates) > 0 && !a.app.IsPopoutPaneID(win.FileCandidates.PaneID)
-		}, kit.DomainOverlays)
+		a.showByCond(func() { b.BuildFileCandidatesPopover(win) }, func() bool {
+			fc := win.WatchFileCandidates()
+			return fc != nil && len(fc.Candidates) > 0 && !a.app.IsPopoutPaneID(fc.PaneID)
+		})
 	}
 	if b.BuildModelSwitchConfirmDialog != nil {
 		a.showByCond(func() { b.BuildModelSwitchConfirmDialog(win) }, func() bool {
-			return ovSig.ModelSwitchConfirm.Get() != nil
+			return win.Confirms.WatchModelSwitch() != nil
 		})
 	}
 	a.buildImageLightboxFor(win, func(lb *state.ImageLightboxState) bool {
@@ -300,7 +318,6 @@ func (a *view) buildSessionWindowOverlays(win *state.WindowScope, ps *state.Pane
 		return
 	}
 	cp := ps.Pane
-	ovSig := win.OverlaySignals()
 	sb := a.app.SidebarSignals()
 	win.BindOverlaysDomainBridge()
 	host := a.host.orEmpty()
@@ -318,14 +335,16 @@ func (a *view) buildSessionWindowOverlays(win *state.WindowScope, ps *state.Pane
 		})
 	}
 	if b.BuildProjectPickerPopover != nil {
-		a.showPopoverOverlay(func() { b.BuildProjectPickerPopover(win) }, func() bool {
+		a.showPopoverByCond(func() { b.BuildProjectPickerPopover(win) }, func() bool {
+			_ = a.app.Workspace.WatchProjectPickerRev()
 			return a.app.Workspace.ProjectPickerOpen && (a.app.Workspace.ProjectPickerWindowID == win.WindowID || (a.app.Workspace.ProjectPickerWindowID == "" && isAnchor()))
-		}, kit.DomainOverlays, kit.DomainComposer)
+		})
 	}
 	if b.BuildBranchMenuPopover != nil {
-		a.showPopoverOverlay(func() { b.BuildBranchMenuPopover(win) }, func() bool {
+		a.showPopoverByCond(func() { b.BuildBranchMenuPopover(win) }, func() bool {
+			_ = a.app.Workspace.WatchBranchMenuRev()
 			return a.app.Workspace.BranchMenuOpen && (a.app.Workspace.BranchMenuWindowID == win.WindowID || (a.app.Workspace.BranchMenuWindowID == "" && isAnchor()))
-		}, kit.DomainOverlays, kit.DomainComposer)
+		})
 	}
 	a.buildPaneOverlays(win, ps, b)
 	overlay.PopoverHost(func() bool {
@@ -336,27 +355,36 @@ func (a *view) buildSessionWindowOverlays(win *state.WindowScope, ps *state.Pane
 		a.buildEnvironmentOverlaysFor(cp)
 	})
 	if b.BuildFileCandidatesPopover != nil {
-		a.showPopoverOverlay(func() { b.BuildFileCandidatesPopover(win) }, func() bool {
-			return win.FileCandidates != nil && len(win.FileCandidates.Candidates) > 0 && win.FileCandidates.PaneID == cp.ID
-		}, kit.DomainOverlays)
+		a.showPopoverByCond(func() { b.BuildFileCandidatesPopover(win) }, func() bool {
+			fc := win.WatchFileCandidates()
+			return fc != nil && len(fc.Candidates) > 0 && fc.PaneID == cp.ID
+		})
 	}
 	a.buildCmdKOverlay(win)
 	if b.BuildFullAccessConfirmDialog != nil {
 		a.showByCond(func() { b.BuildFullAccessConfirmDialog(win) }, func() bool {
-			return ovSig.BypassConfirm.Get() != nil
+			return win.Confirms.WatchBypass() != nil
 		})
 	}
 	a.showByCond(func() { a.buildRevertConfirmDialog(win) }, func() bool {
-		return ovSig.RevertConfirm.Get() != nil
+		return win.Confirms.WatchRevert() != nil
 	})
-	a.showByCond(func() { a.buildRevertWithFilesDialog(win) }, ovSig.WorkflowRevertOpen.Get)
-	a.showByCond(func() { a.buildDeliveryUndoConfirmDialog(win) }, ovSig.WorkflowUndoOpen.Get)
+	a.showByCond(func() { a.buildRevertWithFilesDialog(win) }, func() bool {
+		_ = a.app.AgentRuntime.Workflow.WatchRevertModalRev()
+		rm := a.app.AgentRuntime.Workflow.RevertModal
+		return rm != nil && win.OwnsSharedConfirm(rm.WindowID)
+	})
+	a.showByCond(func() { a.buildDeliveryUndoConfirmDialog(win) }, func() bool {
+		_ = a.app.AgentRuntime.Workflow.WatchUndoConfirmRev()
+		uc := a.app.AgentRuntime.Workflow.UndoConfirm
+		return uc != nil && win.OwnsSharedConfirm(uc.WindowID)
+	})
 	a.showByCond(func() { a.buildRetryConfirmDialog(win) }, func() bool {
-		return a.app.RetryConfirmationInWindow(ovSig.RetryConfirm.Get(), cp.ID)
+		return a.app.RetryConfirmationInWindow(win.Confirms.WatchRetry(), cp.ID)
 	})
 	if b.BuildModelSwitchConfirmDialog != nil {
 		a.showByCond(func() { b.BuildModelSwitchConfirmDialog(win) }, func() bool {
-			return ovSig.ModelSwitchConfirm.Get() != nil
+			return win.Confirms.WatchModelSwitch() != nil
 		})
 	}
 	if b.BuildSessionRenameDialog != nil {

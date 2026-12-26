@@ -153,7 +153,6 @@ func TestNativeUIBlockInteractiveSendDiagnosticAndHotToggle(t *testing.T) {
 
 	// 关闭偏好开关后，同一 ```ui 块应退回源码显示。
 	app.Prefs.SetNativeUIEnabled(false)
-	app.Signals.Notify(kit.DomainChat)
 	tt.Frame()
 	if !tt.HasText(`<Card title="部署确认">`) {
 		t.Fatalf("关闭开关后 ```ui 应退回源码块，texts=%q", tt.Texts())
@@ -501,7 +500,7 @@ func TestInlineMathColoringCacheAndDiagDedupOnSeqBackfill(t *testing.T) {
 	}, 720, 320)
 	tt.Frame()
 	msg.Seq = 9
-	app.Signals.Notify(kit.DomainChat)
+	app.SessionSignal("s-diag").BumpMessages()
 	tt.Frame()
 
 	if len(seenKeys) != 1 || seenKeys["msg:77:idx:1"] == 0 {

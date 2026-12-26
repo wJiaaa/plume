@@ -328,7 +328,7 @@ func (a *App) CanAttachSessionView(id string, view *SessionView) bool {
 	return existing == nil || existing == view
 }
 
-// AttachSessionView 在主线程登记唯一存活视图，同一实例重复登记保持幂等。
+// AttachSessionView 在主线程登记唯一存活视图，同一实例重复登记保持幂等，并合流 SessionSignal 槽位指针。
 func (a *App) AttachSessionView(id string, view *SessionView) bool {
 	if !a.CanAttachSessionView(id, view) {
 		return false
@@ -336,8 +336,32 @@ func (a *App) AttachSessionView(id string, view *SessionView) bool {
 	if a.Views == nil {
 		a.Views = make(map[string]*SessionView)
 	}
+	already := a.Views[id] == view
 	view.Id = id
 	a.Views[id] = view
+	// 因为订阅者可能在视图创建前已调用 SessionSignal(id)，或草稿视图已持有独立 signals，
+	// 所以登记时合流共享同一槽位指针并唤醒双方已有订阅者。
+	if slot := a.AgentRuntime.sessionSignals[id]; slot != nil {
+		if view.signals != nil && view.signals != slot {
+			prev := view.signals
+			view.signals = slot
+			prev.BumpLifecycle()
+		} else {
+			view.signals = slot
+		}
+		slot.BumpLifecycle()
+	} else if view.signals != nil {
+		if a.AgentRuntime.sessionSignals == nil {
+			a.AgentRuntime.sessionSignals = map[string]*statewf.SessionReactiveSignals{}
+		}
+		a.AgentRuntime.sessionSignals[id] = view.signals
+		if !already {
+			view.signals.BumpLifecycle()
+		}
+	}
+	if !already {
+		a.BumpViewsRev()
+	}
 	return true
 }
 
@@ -369,6 +393,10 @@ func (a *App) DetachSessionView(id string, expected *SessionView) bool {
 		return false
 	}
 	delete(a.Views, id)
+	if expected.signals != nil {
+		expected.signals.BumpLifecycle()
+	}
+	a.BumpViewsRev()
 	return true
 }
 
@@ -391,25 +419,30 @@ func newSessionView() *SessionView {
 
 // CreateDraftView 仅在空槽创建首轮草稿，拒绝覆盖尚未转正的视图。
 func (a *App) CreateDraftView() *SessionView {
-	if a.Draft != nil {
+	if a.draft != nil {
 		return nil
 	}
-	a.Draft = newSessionView()
-	return a.Draft
+	a.draft = newSessionView()
+	a.BumpViewsRev()
+	return a.draft
 }
 
 // DetachDraftView 按实例摘除，转正和拒启回滚均不得清掉后来创建的草稿。
 func (a *App) DetachDraftView(expected *SessionView) bool {
-	if expected == nil || a.Draft != expected {
+	if expected == nil || a.draft != expected {
 		return false
 	}
-	a.Draft = nil
+	a.draft = nil
+	if expected.signals != nil {
+		expected.signals.BumpLifecycle()
+	}
+	a.BumpViewsRev()
 	return true
 }
 
 // DiscardDraftView 先摘除再释放，释放回调中新建的草稿仍归新会话所有。
 func (a *App) DiscardDraftView(dispose func(*SessionView)) bool {
-	view := a.Draft
+	view := a.draft
 	if !a.DetachDraftView(view) {
 		return false
 	}
@@ -423,18 +456,18 @@ func (a *App) DiscardDraftView(dispose func(*SessionView)) bool {
 
 // PushHistory 从当前游标另开分支时丢弃前进记录。空 ID 对应新对话。
 func (a *App) PushHistory(id string) {
-	end := min(max(a.HistoryIdx+1, 0), len(a.History))
-	if end > 0 && a.History[end-1] == id {
+	end := min(max(a.historyIdx+1, 0), len(a.history))
+	if end > 0 && a.history[end-1] == id {
 		return
 	}
-	a.History = append(a.History[:end], id)
-	a.HistoryIdx = end
+	a.history = append(a.history[:end], id)
+	a.historyIdx = end
 }
 
 // ReplaceCurrentHistory 仅在当前槽仍属于预期会话时替换，供草稿转正和归档使用。
 func (a *App) ReplaceCurrentHistory(expected, id string) {
-	if a.HistoryIdx >= 0 && a.HistoryIdx < len(a.History) && a.History[a.HistoryIdx] == expected {
-		a.History[a.HistoryIdx] = id
+	if a.historyIdx >= 0 && a.historyIdx < len(a.history) && a.history[a.historyIdx] == expected {
+		a.history[a.historyIdx] = id
 	}
 }
 
@@ -446,8 +479,8 @@ func (a *App) historyStepTarget(delta int) (int, bool) {
 	if delta < 0 {
 		step = -1
 	}
-	for i := a.HistoryIdx + step; i >= 0 && i < len(a.History); i += step {
-		id := a.History[i]
+	for i := a.historyIdx + step; i >= 0 && i < len(a.history); i += step {
+		id := a.history[i]
 		if id == "" {
 			return i, true
 		}
@@ -470,30 +503,30 @@ func (a *App) StepHistory(delta int) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	a.HistoryIdx = next
-	return a.History[next], true
+	a.historyIdx = next
+	return a.history[next], true
 }
 
 // RemoveHistorySessions 删除失效记录、合并相邻重复项，并将游标映射到仍存活的最近位置。
 func (a *App) RemoveHistorySessions(removed map[string]bool) {
-	cleaned := make([]string, 0, len(a.History))
+	cleaned := make([]string, 0, len(a.history))
 	index := 0
-	for i, id := range a.History {
+	for i, id := range a.history {
 		if removed[id] {
 			continue
 		}
 		if len(cleaned) == 0 || cleaned[len(cleaned)-1] != id {
 			cleaned = append(cleaned, id)
 		}
-		if i <= a.HistoryIdx {
+		if i <= a.historyIdx {
 			index = len(cleaned) - 1
 		}
 	}
 	if len(cleaned) == 0 {
 		cleaned = []string{""}
 	}
-	a.History = cleaned
-	a.HistoryIdx = index
+	a.history = cleaned
+	a.historyIdx = index
 }
 
 // SessionTreeNode 描述侧栏分组内一个顶层会话及其同组分叉/派生子会话列表。

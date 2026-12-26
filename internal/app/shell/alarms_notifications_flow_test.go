@@ -258,12 +258,12 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 	}
 
 	// 2. 模拟该 owned 会话轮次失败 -> publishTurnFinished 提取错误摘要并唤醒归属插件发布顶栏失败通知。
-	h.app.Views[createdSID] = &state.SessionView{
+	attachTestSessionView(&h.app.App, createdSID, &state.SessionView{
 		Id: createdSID,
 		Messages: []*state.ChatMessage{
 			{Failed: "provider 503 unavailable"},
 		},
-	}
+	})
 	h.app.publishTurnFinished(createdSID, "failed")
 
 	var gotErrSummary string

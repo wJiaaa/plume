@@ -99,13 +99,12 @@ func (a *view) handleMarkdownLinkClickFor(dest, cwd, sessionID string) {
 		win := a.app.CurrentWindow()
 		win.CloseTransientPopovers()
 		paneID := a.app.WindowPopoutPaneID()
-		win.FileCandidates = &state.FileCandidatesMenuState{
+		win.SetFileCandidates(&state.FileCandidatesMenuState{
 			PaneID:     paneID,
 			Raw:        raw,
 			Line:       line,
 			Candidates: safe,
-		}
-		a.app.Signals.Notify(kit.DomainOverlays)
+		})
 		return
 	}
 	if ref := a.parseWorkspaceFileRefForSession(cwd, sessionID, dest, true); ref.Ok {
@@ -274,8 +273,7 @@ func (a *view) buildFileCandidatesPopoverFor(win *state.WindowScope) {
 		return
 	}
 	menuMemo := ui.NewMemoFunc(func() *state.FileCandidatesMenuState {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		st := win.FileCandidates
+		st := win.WatchFileCandidates()
 		if st == nil || len(st.Candidates) == 0 {
 			return nil
 		}
@@ -298,8 +296,7 @@ func (a *view) renderFileCandidatesPopoverFor(win *state.WindowScope, st *state.
 	winSize := c.Size()
 	titleFn := locales.MdFileCandidatesTitle
 	closeMenu := func() {
-		win.FileCandidates = nil
-		a.app.Signals.Notify(kit.DomainOverlays)
+		win.SetFileCandidates(nil)
 	}
 
 	kit.ModalDialog(kit.ModalDialogSpec{

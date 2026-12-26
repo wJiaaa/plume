@@ -250,7 +250,11 @@ func (a *app) registerGlobalShortcuts() {
 		_, _ = ps.WatchCatalog(), ps.WatchUIMount()
 		_ = a.PanelSignals().WatchFrame()
 		_ = a.SidebarSignals().WatchShortcuts()
-		_ = a.Signals.Watch(kit.DomainChat)
+		_ = a.WatchApprovalsRev()
+		_ = a.Composer.ComposerSignals().WatchDraftRev()
+		if cp := a.ActivePane(); cp != nil {
+			_ = cp.EnsureComposer().ComposerSignals().WatchDraftRev()
+		}
 		if overlayOpen {
 			return false
 		}

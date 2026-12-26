@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -87,7 +86,7 @@ func TestWaitingIndicatorToReplyAlignedAndSmoothHandoff(t *testing.T) {
 	for range 6 {
 		reply.Thinking += "正在分析两个智能体的回复要点与事实交叉印证，准备组织最终回答。"
 		reply.SyncStream(true)
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
 		tt.Frame()
 		tt.Advance(500 * time.Millisecond)
 	}
@@ -115,7 +114,7 @@ func TestWaitingIndicatorToReplyAlignedAndSmoothHandoff(t *testing.T) {
 	// 收到模型正文首段，触发 ItemTail -> ItemReply 切换。
 	reply.Text = "哈哈，两个智能体确实把活儿干出来了，而且凑巧互相拆穿了对方："
 	reply.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 
 	// 帧 0（0ms）：交接浮层在原位满亮承接，绝不出现空屏闪断，同时通过 AccessHidden 立即退出无障碍树。
@@ -202,7 +201,7 @@ func TestWaitingHandoffHoldsThroughDeferredStreamPrefix(t *testing.T) {
 	// 到达裸标题前缀 "###"：CompleteStreamTail 暂缓显示为空，此时交接浮层在视觉上应继续托住不空屏。
 	reply.Text = "###"
 	reply.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	tt.Advance(240 * time.Millisecond)
 	if inkHold := countVisiblePixelsDark(tt, bandRect); inkHold < inkWaiting*7/10 {
@@ -212,7 +211,7 @@ func TestWaitingHandoffHoldsThroughDeferredStreamPrefix(t *testing.T) {
 	// 补齐可见标题文字，220ms 后浮层完成淡出并卸载，正文正常显示。
 	reply.Text = "### 结论说明"
 	reply.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	tt.Advance(220 * time.Millisecond)
 	if tt.HasText("Thinking…") {
@@ -270,7 +269,7 @@ func TestWaitingHandoffReduceMotionAndSplicedTailTopGap(t *testing.T) {
 
 	r2.Text = "收到，立刻处理。"
 	r2.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	if tt.HasText("Thinking…") {
 		t.Fatalf("ReduceMotion=on 切正文应瞬切不残留交接浮层，实际 texts=%q", tt.Texts())
@@ -311,7 +310,7 @@ func TestReplyEntranceSpringAfterThinkingWithoutHandoff(t *testing.T) {
 	// 思考结束后吐出首段正文（因前置存在 ItemThinking，tailHandoff 已清空，走无等待行弹簧入场分支）。
 	reply.Text = "结论很清晰，直接按分层边界接入即可。"
 	reply.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	for range 30 {
 		tt.Advance(45 * time.Millisecond)

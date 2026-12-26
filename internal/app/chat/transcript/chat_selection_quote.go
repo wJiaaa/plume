@@ -461,7 +461,7 @@ func (a *view) buildArcReplyCoreControlsFor(
 				Disabled: func() bool { return disabled },
 				OnClick: func() {
 					if view.SwitchTurnVersion(userSeq, delta) {
-						a.app.Signals.Notify(kit.DomainChat)
+						a.app.ViewSignal(sid, view).BumpMessages()
 					}
 				},
 			})

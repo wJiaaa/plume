@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -77,7 +76,7 @@ func (a *view) loadBranchesFor(cwd string) {
 				return
 			}
 			cur.Branches, cur.HasBranch = list, true
-			a.app.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
+			a.app.Workspace.BumpBranchMenu()
 			if len(a.app.SessionWindows) > 0 && a.host.NotifyPopoutWindows != nil {
 				a.host.NotifyPopoutWindows()
 			}
@@ -93,7 +92,7 @@ func (a *view) runBranchSwitch(cwd, target string, create bool) {
 		return
 	}
 	a.app.SetBranchSwitching(true)
-	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+	a.app.Workspace.BumpWorkspace()
 	update := a.app.RT.Dispatch
 	go func() {
 		var err error
@@ -106,7 +105,7 @@ func (a *view) runBranchSwitch(cwd, target string, create bool) {
 			a.app.SetBranchSwitching(false)
 			if err != nil {
 				a.app.PushToast(ui.Toast{Title: locales.GitSwitchBranchFailedToast(err.Error()), Type: "error"})
-				a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+				a.app.Workspace.BumpWorkspace()
 				return
 			}
 			if a.host.OnWorkspaceMutated != nil {
@@ -117,7 +116,8 @@ func (a *view) runBranchSwitch(cwd, target string, create bool) {
 			if a.host.SyncOpenPanelsWorkspace != nil {
 				a.host.SyncOpenPanelsWorkspace(true)
 			}
-			a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+			a.app.Workspace.BumpWorkspace()
+			a.app.Workspace.BumpBranchMenu()
 			if len(a.app.SessionWindows) > 0 && a.host.NotifyPopoutWindows != nil {
 				a.host.NotifyPopoutWindows()
 			}

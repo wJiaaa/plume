@@ -64,7 +64,7 @@ func TestRunningTailStallAndResumeInPlaceSwap(t *testing.T) {
 			for range 6 {
 				msg.Thinking += "持续输出思考内容以便建立稳定的实时输出速率和心电图脉冲记录。"
 				msg.SyncStream(true)
-				a.Signals.Notify(kit.DomainChat)
+				a.ViewSignal(sv.Id, sv).BumpMessages()
 				tt.Frame()
 				tt.Advance(350 * time.Millisecond)
 			}
@@ -153,7 +153,7 @@ func TestRunningTailStallAndResumeInPlaceSwap(t *testing.T) {
 			rightOvershootX := finalStage.X + finalStage.W + 50
 			msg.Thinking += "恢复流式输出，确认「静候下文」原地淡出且不向右推飞。"
 			msg.SyncStream(true)
-			a.Signals.Notify(kit.DomainChat)
+			a.ViewSignal(sv.Id, sv).BumpMessages()
 
 			sawRateReturn := false
 			sawResumeDip := false
@@ -247,7 +247,7 @@ func TestRunningTailFirstTokenSyncAndReducedMotion(t *testing.T) {
 
 	msg.Thinking = "首段流式思考内容到达，同时打开 tokens 与心电图轨迹。"
 	msg.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for range 16 {
 		tt.Frame()
 	}
@@ -288,7 +288,7 @@ func TestRunningTailFirstTokenSyncAndReducedMotion(t *testing.T) {
 	for range 5 {
 		msgRed.Thinking += "持续流式思考建立速率样本。"
 		msgRed.SyncStream(true)
-		aRed.Signals.Notify(kit.DomainChat)
+		aRed.ViewSignal(svRed.Id, svRed).BumpMessages()
 		ttRed.Frame()
 		ttRed.Advance(350 * time.Millisecond)
 	}
@@ -302,7 +302,7 @@ func TestRunningTailFirstTokenSyncAndReducedMotion(t *testing.T) {
 	}
 	msgRed.Thinking += "恢复输出。"
 	msgRed.SyncStream(true)
-	aRed.Signals.Notify(kit.DomainChat)
+	aRed.ViewSignal(svRed.Id, svRed).BumpMessages()
 	ttRed.Frame()
 	if rRect, ok := findRunningTextRect(ttRed, func(tx string) bool { return strings.Contains(tx, "tok/s") }); !ok {
 		t.Fatalf("ReduceMotion 下恢复流式首帧应立即显示 tok/s，实际 texts=%q", ttRed.Texts())

@@ -210,7 +210,8 @@ func TestSplitPaneModelForSessionWithoutExplicitModelDoesNotLeakActiveModelIdx(t
 	sA := session.Summary{ID: "sess-a", Model: h.app.Models[1].Id}
 	sB := session.Summary{ID: "sess-b", Model: ""}
 	h.app.ReplaceSessionList([]session.Summary{sA, sB})
-	h.app.CurrentID = sA.ID
+	h.app.CommitActiveSession(sA.ID)
+	h.app.SyncStageNav()
 	h.app.SyncSessionModelAndEffortOnSwitch()
 	if h.app.ModelIdx != 1 {
 		t.Fatalf("激活 sA 后 ModelIdx 应为 1，实际=%d", h.app.ModelIdx)
@@ -249,14 +250,15 @@ func TestSplitPaneConfirmModelSwitchResendDoesNotCorruptOtherActivePaneModelIdx(
 		t.Fatal(err)
 	}
 	h.app.ReplaceSessionList([]session.Summary{s2, s1})
-	h.app.Views[s1.ID] = &state.SessionView{
+	attachTestSessionView(&h.app.App, s1.ID, &state.SessionView{
 		Id:       s1.ID,
 		Cancel:   func() {},
 		Messages: []*state.ChatMessage{{Id: 1, Mine: true, Seq: 0, Text: "提问"}},
-	}
+	})
 
 	// s1 挂起切到 modelB 的确认弹窗后，用户将激活焦点切到 s2（使用 modelA，ModelIdx=0）。
-	h.app.CurrentID = s2.ID
+	h.app.CommitActiveSession(s2.ID)
+	h.app.SyncStageNav()
 	h.app.SyncSessionModelAndEffortOnSwitch()
 	if h.app.ModelIdx != 0 {
 		t.Fatalf("s2 激活时 ModelIdx 应为 0，实际=%d", h.app.ModelIdx)
@@ -284,7 +286,8 @@ func TestModelWriteDoesNotReplaceConcurrentSessionFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.CurrentID = sum.ID
+	a.CommitActiveSession(sum.ID)
+	a.SyncStageNav()
 	a.ReplaceSessionList([]session.Summary{sum})
 	callbacks := make(chan func(), 32)
 	a.RT.BindDispatch(func(fn func()) { callbacks <- fn })

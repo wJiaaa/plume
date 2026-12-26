@@ -13,7 +13,6 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/mcp"
@@ -99,8 +98,10 @@ func BuildHumanRequester(a *state.App, h *Host, sessionID string) workflow.Human
 					mName, pID = mdl.Name, mdl.ProviderID
 				}
 				a.AgentRuntime.Workflow.Plans.LoadDraftFromPayload(reqCopy.SessionID, reqCopy.ID, mName, pID, planPayload)
+				a.AgentRuntime.Workflow.BumpPlanModeRev()
 			}
-			notifyDomains(a, kit.DomainOverlays, kit.DomainChat)
+			a.BumpApprovals()
+			a.ViewSignal(reqCopy.SessionID, a.Views[reqCopy.SessionID]).BumpRunning()
 			title := locales.NotifyDesktopQuestionTitle()
 			if kind == statewf.RequestKindPlan {
 				title = locales.NotifyDesktopPlanTitle()
@@ -174,7 +175,11 @@ func removePendingHumanRequest(a *state.App, h *Host, id string) {
 		if reqSID != "" {
 			a.AgentRuntime.Workflow.Plans.ClearRequestID(reqSID, id)
 		}
-		notifyDomains(a, kit.DomainOverlays, kit.DomainChat)
+		a.BumpApprovals()
+		a.AgentRuntime.Workflow.BumpPlanModeRev()
+		if reqSID != "" {
+			a.ViewSignal(reqSID, a.Views[reqSID]).BumpRunning()
+		}
 		deskwin.NotifyPopoutWindows(a)
 	})
 }
@@ -241,7 +246,8 @@ func ResolveElicitation(a *state.App, h *Host, id string, ans mcp.ElicitAnswer) 
 		if pa.Elicit != nil {
 			err = pa.Elicit.Resolve(ans)
 		}
-		notifyDomains(a, kit.DomainOverlays, kit.DomainChat)
+		a.BumpApprovals()
+		a.ViewSignal(pa.Req.SessionID, a.Views[pa.Req.SessionID]).BumpRunning()
 		deskwin.NotifyPopoutWindows(a)
 		return err
 	}
@@ -351,7 +357,11 @@ func settleHumanRequest(a *state.App, h *Host, id string, resp workflow.HumanRes
 			default:
 			}
 		}
-		notifyDomains(a, kit.DomainOverlays, kit.DomainChat)
+		a.BumpApprovals()
+		if pa.Kind == statewf.RequestKindPlan {
+			a.AgentRuntime.Workflow.BumpPlanModeRev()
+		}
+		a.ViewSignal(pa.Req.SessionID, a.Views[pa.Req.SessionID]).BumpRunning()
 		deskwin.NotifyPopoutWindows(a)
 		return true
 	}
@@ -374,7 +384,7 @@ func SendChoiceCardMessageFor(a *state.App, h *Host, sessionID, cardKey, text st
 	if view == nil || view.Disposed || a.RT.Agent == nil || view.Loading || view.Truncating || view.Compacting || h == nil || h.SendMessageToViewWithDelivery == nil {
 		delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
 		a.AgentRuntime.Workflow.ChoiceError[cardKey] = locales.ChoiceCardSendFailed()
-		notifyDomains(a, kit.DomainChat)
+		a.ViewSignal(sessionID, view).BumpMeta()
 		return
 	}
 	targetSID := strings.TrimSpace(sessionID)
@@ -383,13 +393,13 @@ func SendChoiceCardMessageFor(a *state.App, h *Host, sessionID, cardKey, text st
 	}
 	if a.IsSessionStewardActive(targetSID) {
 		delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
-		notifyDomains(a, kit.DomainChat)
+		a.ViewSignal(targetSID, view).BumpMeta()
 		return
 	}
 	if _, ok := a.ModelForSession(targetSID); !ok {
 		delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
 		a.AgentRuntime.Workflow.ChoiceError[cardKey] = locales.ChoiceCardNoModel()
-		notifyDomains(a, kit.DomainChat)
+		a.ViewSignal(targetSID, view).BumpMeta()
 		return
 	}
 	delete(a.AgentRuntime.Workflow.ChoiceError, cardKey)
@@ -402,10 +412,10 @@ func SendChoiceCardMessageFor(a *state.App, h *Host, sessionID, cardKey, text st
 	pick.SeenRun = view.Cancel != nil
 	pick.SettleAt = 0
 	a.AgentRuntime.Workflow.ChoicePicking[cardKey] = pick
-	notifyDomains(a, kit.DomainChat)
+	a.ViewSignal(targetSID, view).BumpMeta()
 	if !h.SendMessageToViewWithDelivery(view, false, text, nil, nil, commands.DeliveryDefault, false) {
 		delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
-		notifyDomains(a, kit.DomainChat)
+		a.ViewSignal(targetSID, view).BumpMeta()
 	}
 }
 
@@ -417,7 +427,7 @@ func DismissChoiceCard(a *state.App, sessionID, cardKey string) {
 	a.AgentRuntime.Workflow.EnsureInit()
 	merged := appendDismissedChoiceKey(a.AgentRuntime.Workflow.ChoiceDismissed[sessionID], cardKey)
 	a.AgentRuntime.Workflow.ChoiceDismissed[sessionID] = merged
-	notifyDomains(a, kit.DomainChat)
+	a.ViewSignal(sessionID, a.Views[sessionID]).BumpMeta()
 	PersistSessionContextAsync(a.RT, sessionID, func(cur *session.ContextRecord) {
 		cur.DismissedChoiceCard = appendDismissedChoiceKey(cur.DismissedChoiceCard, cardKey)
 	})

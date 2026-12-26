@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -38,11 +37,11 @@ func TestDefaultModelsHostSyncKeepsBatchedDomainVersions(t *testing.T) {
 	c.Post(func() {
 		app.Prefs.SetModel("test/second")
 		app.Prefs.SetModel("test/final")
-		app.Signals.Notify(kit.DomainComposer)
+		app.BumpModelCatalogRev()
 	})
 	tester.Frame()
 	if !tester.HasText("Final model") || tester.HasText("First model") {
-		t.Fatalf("两次模型更新与一次输入域通知合批后应展示最终模型，texts=%v", tester.Texts())
+		t.Fatalf("两次模型更新与模型目录修订通知合批后应展示最终模型，texts=%v", tester.Texts())
 	}
 	if got := tester.Untracked(); len(got) != 0 {
 		t.Fatalf("存在未跟踪信号读取：%v", got)

@@ -174,9 +174,8 @@ func (a *view) buildContextRingTriggerFor(pc paneComposer, snapMemo *ui.Memo[ctx
 	disabled, hovered := pc.cp.Child.ComposerDisabled, ui.NewSignal(false)
 	win := a.app.WindowForPane(pc.cp)
 	ps := win.EnsurePane(pc.cp)
-	paneSig := ps.PaneSignals()
 	menuOpenHere := func() bool {
-		return paneSig != nil && paneSig.ContextMenuOpen.Get()
+		return ps.WatchContextOpen()
 	}
 	var extra []s.Attr
 	if disabled {
@@ -214,13 +213,12 @@ func (a *view) buildContextRingTriggerFor(pc paneComposer, snapMemo *ui.Memo[ctx
 			open := !ui.Untrack(menuOpenHere)
 			// 因为左右分屏与独立副窗上下文用量弹层互不干扰，所以仅关闭本窗格旧弹层，绝不误关兄弟窗格或他窗。
 			ps.CloseTransientPopovers()
-			ps.ContextOpen = open
 			if open {
 				win.SetAnchorPane(pc.cp)
 			} else if win != nil && win.AnchorPaneID == ps.PaneID {
 				win.ClearAnchorPane()
 			}
-			ps.SyncContextPopoverSignals()
+			ps.SetContextOpen(open)
 		}
 	}
 	btn := primitive.ClickableBox(spec)
@@ -336,6 +334,7 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 		}
 	}
 	applyHistory := func(entry composerHistoryEntry) {
+		hadQuotePreview := pc.draft.QuotePreviewID != ""
 		pc.draft.AttachmentChips.Reset()
 		pc.draft.QuoteChips.Reset()
 		pc.draft.Quotes, pc.draft.QuotePreviewID, pc.draft.Attachments = nil, "", nil
@@ -350,7 +349,12 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 		}
 		pc.draft.ComposerField.SetMarkdown(entry.Text, &pc.draft.Input)
 		a.syncDraftCrossWindow(pc)
-		a.app.Signals.Notify(kit.DomainComposer)
+		pc.cp.EnsureComposer().ComposerSignals().BumpDraft()
+		if hadQuotePreview {
+			if ps := a.app.PaneScopeFor(pc.cp); ps != nil {
+				ps.SyncTransientComposerPopovers()
+			}
+		}
 	}
 	if key == ui.KeyUp && mods == 0 && (*pc.histCursor >= 0 || (len(pc.draft.Attachments) == 0 && len(pc.draft.Quotes) == 0 && strings.TrimSpace(curText) == "")) {
 		// 若当前窗格存在消息流底部内联请求卡且尚未进入历史浏览，空框按 ↑ 优先将焦点切入该卡片并滚回底部。
@@ -407,7 +411,7 @@ func (a *view) mountExternalComposerSlot(pc paneComposer, hasSlot bool, render f
 		hasPlugins bool
 	}
 	ui.DynamicOn(func() extComposerSlotKey {
-		_ = a.app.Signals.Watch(kit.DomainChat)
+		_, _ = a.app.WatchStageNav(), a.app.WatchChatBannerRev()
 		ps := a.app.PluginsSignals()
 		pluginVer := ps.WatchLightSlots() + ps.WatchCatalog()
 		if a.app.PluginSurfaces != nil {
@@ -447,7 +451,7 @@ func (a *view) buildExternalComposerHintFor(pc paneComposer) {
 		return
 	}
 	ui.Show(ui.NewMemo(func() bool {
-		a.watchDomains(kit.DomainChat)
+		_, _ = a.app.WatchStageNav(), a.app.WatchChatBannerRev()
 		ps := a.app.PluginsSignals()
 		_, _ = ps.WatchLightSlots(), ps.WatchCatalog()
 		if a.app.PluginSurfaces != nil {

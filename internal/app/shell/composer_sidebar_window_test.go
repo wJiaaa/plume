@@ -887,7 +887,7 @@ func TestVirtualizedSecondaryListsRenderAndInteract(t *testing.T) {
 			CreatedAt: time.Now(),
 		})
 	}
-	h.app.Views["pop-1"] = view
+	attachTestSessionView(&h.app.App, "pop-1", view)
 	sw := &state.SessionPopoutWindow{SessionID: "pop-1"}
 	popTester := ui.NewTester(func() {
 		deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, sw)

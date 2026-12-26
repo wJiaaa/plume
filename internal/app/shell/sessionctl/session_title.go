@@ -101,7 +101,7 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 		sb := a.SidebarSignals()
 		_ = sb.WatchSessions()
 		_ = sb.WatchProjects()
-		_ = a.Signals.Watch(kit.DomainChat)
+		_ = a.Workspace.WatchWorkspaceRev()
 		proj := a.ProjectForSession(sessionID)
 		if proj == nil {
 			return projectCrumbKey{}
@@ -136,7 +136,9 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 
 	displayTitleFn := func() string {
 		_ = a.SidebarSignals().WatchSessions()
-		_ = a.Signals.Watch(kit.DomainChat)
+		if hasSession {
+			_ = a.SessionSignal(sessionID).WatchMeta()
+		}
 		m := readMsgs()
 		if !hasSession {
 			return m.MenuNewChat()
@@ -145,10 +147,10 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 	}
 	rawTitleFn := func() string {
 		_ = a.SidebarSignals().WatchSessions()
-		_ = a.Signals.Watch(kit.DomainChat)
 		if !hasSession {
 			return ""
 		}
+		_ = a.SessionSignal(sessionID).WatchMeta()
 		if sum, ok := a.FindSession(sessionID); ok {
 			return sum.Title
 		}

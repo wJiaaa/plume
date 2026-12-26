@@ -309,7 +309,8 @@ func TestPanelHarnessCloseAddMenuViaAppHost(t *testing.T) {
 	}
 	h.app.Projects = []project.Project{{ID: "p-pop", Name: "demo", Path: root}}
 	h.app.ReplaceSessionList([]session.Summary{{ID: "s-pop", ProjectID: "p-pop", CWD: root, Title: "popover-test"}})
-	h.app.CurrentID = "s-pop"
+	h.app.CommitActiveSession("s-pop")
+	h.app.SyncStageNav()
 	h.ctrl().ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-pop"})
 
 	panelpreview.OpenFilePreview(&h.app.App, &h.app.previewHost, samplePath)

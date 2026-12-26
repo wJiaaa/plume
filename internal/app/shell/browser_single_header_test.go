@@ -170,7 +170,8 @@ func TestBrowserSingleHeaderIntegratedAndStopButtons(t *testing.T) {
 	seedNamedSession(t, h, "Satin 巨菜单交互验收")
 	curSess := seedNamedSession(t, h, "内置浏览器单行一体化顶栏重构")
 	refreshHarnessSessions(t, h)
-	h.app.CurrentID = curSess.ID
+	h.app.CommitActiveSession(curSess.ID)
+	h.app.SyncStageNav()
 	now := time.Now()
 	sv := &state.SessionView{
 		Messages: []*state.ChatMessage{
@@ -179,7 +180,7 @@ func TestBrowserSingleHeaderIntegratedAndStopButtons(t *testing.T) {
 		},
 		Cancel: func() {},
 	}
-	h.app.Views[curSess.ID] = sv
+	attachTestSessionView(&h.app.App, curSess.ID, sv)
 	h.app.ActivePane().SessionID = curSess.ID
 
 	mZH := locales.In("zh-Hans")
@@ -410,15 +411,17 @@ func TestComposerRunningModeSwitchesToSendOnInputAndBackToStop(t *testing.T) {
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	curSess := seedNamedSession(t, h, "运行态输入切发送按钮验证")
 	refreshHarnessSessions(t, h)
-	h.app.CurrentID = curSess.ID
-	h.app.Views[curSess.ID] = &state.SessionView{
+	h.app.CommitActiveSession(curSess.ID)
+	h.app.SyncStageNav()
+	attachTestSessionView(&h.app.App, curSess.ID, &state.SessionView{
 		Messages: []*state.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "请开始执行", Done: true},
 			{Id: 2, Seq: 1, Mine: false, Text: "正在执行中…", Done: false},
 		},
 		Cancel: func() {},
-	}
+	})
 	h.app.ActivePane().SessionID = curSess.ID
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 

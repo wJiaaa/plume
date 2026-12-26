@@ -11,7 +11,6 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
@@ -59,8 +58,10 @@ func BuildFloatingTodoCardLive(a *state.App, h *Host, view *state.SessionView, c
 		if renderPane != nil {
 			_, _ = renderPane.EnsureStageW().Get(), renderPane.EnsureStageH().Get()
 		}
-		watchAppDomains(a, kit.DomainChat, kit.DomainOverlays)
-		_ = planSig.Get()
+		if sig := a.ViewSignal("", view); sig != nil {
+			_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchTodo()
+		}
+		_, _, _ = a.WatchApprovalsRev(), a.AgentRuntime.Workflow.WatchPlanModeRev(), planSig.Get()
 		envState, cw, ch := a.EnvCardStateFor(renderPane), float32(0), float32(0)
 		if envState != nil {
 			_ = envState.Version()
@@ -136,7 +137,7 @@ func BuildInlineTodoCardLive(a *state.App, h *Host, view *state.SessionView, col
 	}
 	renderPane, winSize := a.CurrentWindow().RenderPane, ui.Current().Size()
 	buildTodoSlot(a, h, view, &todoCardMotionState{}, "todo-inline-slot", false, false, false, func() bool {
-		_, _ = a.WatchStageNav(), a.Signals.Watch(kit.DomainOverlays)
+		_, _, _ = a.WatchStageNav(), a.WatchApprovalsRev(), a.AgentRuntime.Workflow.WatchPlanModeRev()
 		envState := a.EnvCardStateFor(renderPane)
 		if envState != nil {
 			_ = envState.Version()
@@ -163,7 +164,7 @@ func BuildDockedComposerPlanLive(a *state.App, h *Host, view *state.SessionView,
 	}
 	renderPane, winSize := a.CurrentWindow().RenderPane, ui.Current().Size()
 	buildTodoSlot(a, h, view, &todoCardMotionState{}, "todo-composer-dock-slot", false, false, true, func() bool {
-		_, _ = a.WatchStageNav(), a.Signals.Watch(kit.DomainOverlays)
+		_, _, _ = a.WatchStageNav(), a.WatchApprovalsRev(), a.AgentRuntime.Workflow.WatchPlanModeRev()
 		if suppressedFn != nil && suppressedFn() {
 			return false
 		}
@@ -227,10 +228,13 @@ func buildTodoSlot(
 	a.AgentRuntime.Workflow.EnsureInit()
 	plans := a.AgentRuntime.Workflow.Plans
 	visibleMemo := ui.NewMemo(func() bool {
-		watchAppDomains(a, kit.DomainChat)
+		_, _ = a.WatchStageNav(), a.WatchViewsRev()
+		if sig := a.ViewSignal("", view); sig != nil {
+			_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchTodo()
+		}
 		_ = plans.SessionSignal(planSessionKey(view, "")).Get()
 		if unified {
-			_ = a.Signals.Watch(kit.DomainOverlays)
+			_, _ = a.WatchApprovalsRev(), a.AgentRuntime.Workflow.WatchPlanModeRev()
 		}
 		if sessionSwitched() {
 			return false
@@ -312,7 +316,7 @@ func buildTodoSlot(
 		})
 	})
 	mountedMemo := ui.NewMemo(func() bool {
-		watchAppDomains(a, kit.DomainChat)
+		_, _ = a.WatchStageNav(), a.WatchViewsRev()
 		return !sessionSwitched() && (visibleMemo.Get() || hold.holding.Get() || exitProg.Get() > 0.005)
 	})
 	watchMount := func(set func(bool)) {
@@ -412,7 +416,7 @@ func buildTodoCardShell(
 	firstDraftWatch := true
 	ui.Watch(func() bool {
 		pk := planSessionKey(view, "")
-		_, _ = a.Signals.Watch(kit.DomainOverlays), plans.SessionSignal(pk).Get()
+		_, _, _ = a.WatchApprovalsRev(), a.AgentRuntime.Workflow.WatchPlanModeRev(), plans.SessionSignal(pk).Get()
 		return shouldDefaultOpenPlan(a, view, pk)
 	}, func(nowOpen, wasOpen bool) {
 		if firstDraftWatch {
@@ -446,8 +450,12 @@ func buildTodoCardShell(
 			return a.AgentRuntime.Workflow.IsPlanPanelDraftOpen(planSessionKey(view, ""))
 		},
 		Snapshot: func() agentplan.Snapshot {
-			watchAppDomains(a, kit.DomainChat, kit.DomainOverlays)
+			if sig := a.ViewSignal("", view); sig != nil {
+				_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchTodo()
+			}
+			_, _ = a.WatchApprovalsRev(), a.AgentRuntime.Workflow.WatchPlanModeRev()
 			_ = plans.SessionSignal(planSessionKey(view, "")).Get()
+			watchActiveToolDeltas(view)
 			if hold != nil {
 				_ = hold.rev.Get()
 			}
@@ -473,4 +481,21 @@ func buildTodoCardShell(
 		}),
 	})
 	attachTodoEnterEffect(card, mst, ui.Untrack(readRed))
+}
+
+// watchActiveToolDeltas 订阅会话中尚未完成的工具增量修订号，供待办时间线在流式参数阶段实时刷新子步骤。
+func watchActiveToolDeltas(view *state.SessionView) {
+	if view == nil {
+		return
+	}
+	for _, m := range view.Messages {
+		if m == nil || m.Mine {
+			continue
+		}
+		for _, tc := range m.ToolCalls {
+			if tc != nil && !tc.Done {
+				_ = tc.WatchDeltaRev()
+			}
+		}
+	}
 }

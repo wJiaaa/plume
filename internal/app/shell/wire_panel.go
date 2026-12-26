@@ -115,7 +115,6 @@ func (a *app) wirePanelHosts() {
 		OpenImagesLightbox: func(imgs []llm.Content, idx int) { deskoverlays.OpenContentImagesLightbox(s, imgs, idx) },
 		OpenPluginMarket: func() {
 			s.OpenPluginMarket()
-			s.SyncStageNav()
 			s.SidebarSignals().BumpShortcuts()
 		},
 		OpenRailPage:            a.actions.OpenRailPage,

@@ -49,11 +49,13 @@ func TestTodoCardChoicesAndAskUserRender(t *testing.T) {
 			},
 		},
 	}
-	h.app.Views[sess.ID] = view
-	h.app.CurrentID = sess.ID
+	attachTestSessionView(&h.app.App, sess.ID, view)
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 	h.app.AgentRuntime.Workflow.EnsureInit()
 	h.app.AgentRuntime.Workflow.TodoOpen[view.UiKey()] = true
 
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -73,6 +75,7 @@ func TestTodoCardChoicesAndAskUserRender(t *testing.T) {
 
 	// 切换「待办清单位置 = 会话末尾」后，卡片应嵌进消息流末尾（位于回复下方，随对话流向上滚动区定位）。
 	h.app.Prefs.SetTodoPosition("transcript")
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	embHead, ok := h.tester.Find("1/2")
@@ -110,6 +113,8 @@ func TestTodoCardChoicesAndAskUserRender(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	if !h.tester.HasText("先做哪一步？") || !h.tester.HasText("立刻实现") {
@@ -128,6 +133,7 @@ func TestTodoCardChoicesAndAskUserRender(t *testing.T) {
 		OutcomeReply: &session.RecordOutcomeReply{CardID: workflow.BuildChoiceCardID(sess.ID, 1), OptionID: "opt-0"},
 		Done:         true,
 	})
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	if !h.tester.HasText("先做哪一步？") || !h.tester.HasText("立刻实现") || h.tester.HasText("先写单测") || h.tester.Click("关闭") == nil {
@@ -142,6 +148,7 @@ func TestTodoCardChoicesAndAskUserRender(t *testing.T) {
 		},
 	})
 	view.Messages[1].ToolCalls[0].Details = doneDet
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	if h.tester.HasText("2/2") || h.tester.HasText("完成设计文档") {
@@ -175,9 +182,11 @@ func TestPlanChipApprovalCardAndPanelCommentSync(t *testing.T) {
 			},
 		},
 	}
-	h.app.Views[sess.ID] = view
-	h.app.CurrentID = sess.ID
+	attachTestSessionView(&h.app.App, sess.ID, view)
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 	h.app.AgentRuntime.Workflow.EnsureInit()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 
 	// 极简输入框底栏已移除「计划」按钮，通过 /plan 命令或 TogglePlanModeFor 切换计划模式依然生效。
@@ -216,6 +225,8 @@ func TestPlanChipApprovalCardAndPanelCommentSync(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -258,8 +269,9 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 			},
 		},
 	}
-	h.app.Views[sess.ID] = view
-	h.app.CurrentID = sess.ID
+	attachTestSessionView(&h.app.App, sess.ID, view)
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 	h.setPanelOpen(false)
 	h.app.AgentRuntime.Workflow.EnsureInit()
 
@@ -283,6 +295,8 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -380,6 +394,8 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 		PlanPayload: p2,
 		ExpiresAt:   time.Now().Add(30 * time.Minute),
 	})
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	if err := h.tester.Click("继续规划"); err != nil {
@@ -411,8 +427,9 @@ func TestAskUserCardElectronParity(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 	h.app.ReplaceSessionList([]session.Summary{sess})
-	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID}
-	h.app.CurrentID = sess.ID
+	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{Id: sess.ID})
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 
 	defIdx := 0
 	longQ := "这张截图是我上一条架构梳理回复的末尾片段（左右都被裁切，只剩每行中段）。可见部分的加粗、行内代码、分段都正常，你想让我基于这张图做什么？"
@@ -441,6 +458,8 @@ func TestAskUserCardElectronParity(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -520,6 +539,8 @@ func TestAskUserCardElectronParity(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	h.tester.Key(0, ui.KeyEnter)

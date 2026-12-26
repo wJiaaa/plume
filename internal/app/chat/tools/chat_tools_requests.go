@@ -67,7 +67,7 @@ func (a *view) buildSessionRequests(spec SessionRequestsSpec) {
 		return strings.TrimSpace(spec.Source(sid))
 	}
 	pending := ui.NewMemoFunc(func() []*state.PendingApproval {
-		_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+		_, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav()
 		prefer := ""
 		if spec.Prefer != nil {
 			prefer = strings.TrimSpace(spec.Prefer())
@@ -81,8 +81,8 @@ func (a *view) buildSessionRequests(spec SessionRequestsSpec) {
 		list := pending.Get()
 		if len(list) == 0 {
 			if spec.Others {
-				// 别处的请求不在 pending 里，它到达、被认领或处理掉都只发这两路通知，这里也要订上，不然一直不刷新。
-				_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+				// 别处的请求不在 pending 里，它到达、被认领或处理掉都推 ApprovalsRev，这里也要订上，不然一直不刷新。
+				_, _, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav(), a.app.SidebarSignals().WatchSessions()
 				if pa := a.unclaimedApproval(); pa != nil {
 					return sessionRequestsKey{reqID: pa.Req.ID, kind: pa.Kind, other: true, framed: a.unclaimedUsesComposerFrame(pa)}
 				}
@@ -119,7 +119,7 @@ func (a *view) buildSessionRequests(spec SessionRequestsSpec) {
 			}
 			reqSID := pa.Req.SessionID
 			readSrc := func() string {
-				_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+				_, _, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav(), a.app.SidebarSignals().WatchSessions()
 				return source(reqSID)
 			}
 			if k.other {
@@ -346,7 +346,7 @@ func (a *view) holdOtherRequestSlot() {
 	c := ui.Current()
 	notify := func() {
 		if c != nil {
-			c.Post(func() { a.app.Signals.Notify(kit.DomainOverlays) })
+			c.Post(func() { a.app.BumpApprovals() })
 		}
 	}
 	a.host.otherRequestSlots++
@@ -368,7 +368,7 @@ func (a *view) claimSessionRequests(spec SessionRequestsSpec) {
 	held := map[string]func(){}
 	notify := func() {
 		if c != nil {
-			c.Post(func() { a.app.Signals.Notify(kit.DomainOverlays) })
+			c.Post(func() { a.app.BumpApprovals() })
 		}
 	}
 	ui.WatchFunc(func() []string {

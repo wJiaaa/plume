@@ -73,7 +73,7 @@ func TestResumeNoticeBarActionsAndBgWorkSuppression(t *testing.T) {
 			t.Fatalf("[dark=%v] 点击「重试」文字按钮失败: %v", dark, err)
 		}
 		if a.MainWindow().Confirms.Retry == nil {
-			t.Fatalf("[dark=%v] 点击「重试」应打开 RetryConfirm", dark)
+			t.Fatalf("[dark=%v] 点击「重试」应打开重试确认弹窗", dark)
 		}
 		assertCleanReactive(t, tt)
 

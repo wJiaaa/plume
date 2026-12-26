@@ -60,7 +60,8 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 		Sessions: sessHost,
 		OpenSession: func(sid string) {
 			opened = append(opened, sid)
-			a.CurrentID = sid
+			a.CommitActiveSession(sid)
+			a.SyncStageNav()
 			sidebarsess.MarkSessionViewed(a, sessHost, sid)
 		},
 		IsSessionHighlightedInSidebar: func(sid string) bool { return sid == a.CurrentID },

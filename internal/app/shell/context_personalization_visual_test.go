@@ -58,12 +58,13 @@ func TestContextPopoverNoFileExpansion(t *testing.T) {
 			MemoryFiles:  []session.MemoryFileToken{{Path: memPath, Kind: "conventions", Chars: 1600, Tokens: 450}},
 		},
 	}
-	h.app.Views[s.ID] = view
-	h.app.CurrentID = s.ID
+	attachTestSessionView(&h.app.App, s.ID, view)
+	h.app.CommitActiveSession(s.ID)
+	h.app.SyncStageNav()
 	h.app.ModelIdx = 0 // 选中带 ContextTokens=400_000 的模型 A
 	h.notifyAll()
 	h.tester.Frame()
-	h.app.ActivePaneScope().ContextOpen = true
+	h.app.ActivePaneScope().SetContextOpen(true)
 	h.notifyAll()
 	h.tester.Frame()
 
@@ -117,12 +118,13 @@ func TestContextPopoverRendersRecordedKernelManifest(t *testing.T) {
 			},
 		},
 	}
-	h.app.Views[s.ID] = view
-	h.app.CurrentID = s.ID
+	attachTestSessionView(&h.app.App, s.ID, view)
+	h.app.CommitActiveSession(s.ID)
+	h.app.SyncStageNav()
 	h.app.ModelIdx = 0
 	h.notifyAll()
 	h.tester.Frame()
-	h.app.ActivePaneScope().ContextOpen = true
+	h.app.ActivePaneScope().SetContextOpen(true)
 	h.notifyAll()
 	h.tester.Frame()
 
@@ -314,8 +316,9 @@ func TestTranscriptDividersRecallAndQueue(t *testing.T) {
 		t.Fatalf("压缩行(seq=2)与模型切换行应精准位于第二条助手回复之前：cmp=%d msw=%d reply2=%d", cmpIdx, mswIdx, reply2Idx)
 	}
 
-	h.app.Views[s.ID] = view
-	h.app.CurrentID = s.ID
+	attachTestSessionView(&h.app.App, s.ID, view)
+	h.app.CommitActiveSession(s.ID)
+	h.app.SyncStageNav()
 	h.app.EnsurePanes().Primary.SessionID = s.ID
 	h.notifyAll()
 	h.tester.Frame()
@@ -360,7 +363,7 @@ func TestPopoutWindowContextAndDividersParity(t *testing.T) {
 			{ID: "sw-q1", Text: "独立窗插话", Steered: true},
 		},
 	}
-	h.app.Views[s.ID] = view
+	attachTestSessionView(&h.app.App, s.ID, view)
 	h.app.Models = []state.ComposerModel{
 		{Id: "magpie/m1", ProviderID: "magpie", ModelID: "m1", Name: "M1", ContextTokens: 32_000},
 	}
@@ -474,7 +477,7 @@ func TestPopoutResumeNoCrossTurnAndAtCompactCaseInsensitive(t *testing.T) {
 			{Id: 3, Seq: 2, Mine: true, Text: "第二轮普通新问题", Done: true, CreatedAt: now},
 		},
 	}
-	h.app.Views[s.ID] = view
+	attachTestSessionView(&h.app.App, s.ID, view)
 	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, s.ID)
 	sw := h.app.SessionWindows[s.ID]
 	swTester := ui.NewTester(func() { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, sw) }, 780, 640)
@@ -497,7 +500,8 @@ func TestPopoutResumeNoCrossTurnAndAtCompactCaseInsensitive(t *testing.T) {
 	}
 
 	// 3. 主窗与独立窗对 `@Compact　保留重点`（大写 + 全角空格）离线状态一致触发本地压缩校验，绝不静默失效。
-	h.app.CurrentID = s.ID
+	h.app.CommitActiveSession(s.ID)
+	h.app.SyncStageNav()
 	h.app.Models = nil
 	h.app.PendingToasts = nil
 	h.app.turns.SubmitComposer("@Compact\u3000保留重点", false, nil)
@@ -551,8 +555,9 @@ func TestContextPopoverDetailedMetricsAndCacheReuse(t *testing.T) {
 			MCPTools:     722,
 		},
 	}
-	h.app.Views[s.ID] = view
-	h.app.CurrentID = s.ID
+	attachTestSessionView(&h.app.App, s.ID, view)
+	h.app.CommitActiveSession(s.ID)
+	h.app.SyncStageNav()
 	h.app.Models = []state.ComposerModel{
 		{Id: "magpie/big", ProviderID: "magpie", ModelID: "big", Name: "Big", ContextTokens: 512_000},
 	}
@@ -561,7 +566,7 @@ func TestContextPopoverDetailedMetricsAndCacheReuse(t *testing.T) {
 	h.tester.SetDark(true)
 	h.notifyAll()
 	h.tester.Frame()
-	h.app.ActivePaneScope().ContextOpen = true
+	h.app.ActivePaneScope().SetContextOpen(true)
 	h.notifyAll()
 	h.tester.Frame()
 

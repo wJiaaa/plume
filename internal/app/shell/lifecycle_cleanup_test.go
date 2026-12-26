@@ -79,7 +79,8 @@ func TestCleanupSessionPanelsClosesAllPopoutWindows(t *testing.T) {
 		return w
 	}
 	popForSession := func(sid string) {
-		h.app.CurrentID = sid
+		h.app.CommitActiveSession(sid)
+		h.app.SyncStageNav()
 		h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid})
 		ref, ok := panelframe.NewTerminalTab(&h.app.panels.frame)
 		if !ok {
@@ -119,11 +120,12 @@ func TestDeleteAllArchivedCleansPopoutPanelsAndCancelsRunning(t *testing.T) {
 	})
 
 	var canceled atomic.Bool
-	h.app.CurrentID = s.ID
-	h.app.Views[s.ID] = &state.SessionView{
+	h.app.CommitActiveSession(s.ID)
+	h.app.SyncStageNav()
+	attachTestSessionView(&h.app.App, s.ID, &state.SessionView{
 		Id:     s.ID,
 		Cancel: func() { canceled.Store(true) },
-	}
+	})
 	sw := &fakePopoutWindow{}
 	pw1, pw2 := &fakePopoutWindow{}, &fakePopoutWindow{}
 	pwQueue := []*fakePopoutWindow{pw1, pw2}
@@ -162,7 +164,7 @@ func TestAppCloseDrainsWritersAndCancelsViews(t *testing.T) {
 	a := newApp(dataDir, nil, state.DefaultPreferences(), func(fn func()) { fn() })
 
 	var viewCanceled, updCanceled atomic.Bool
-	a.Views["running"] = &state.SessionView{Id: "running", Cancel: func() { viewCanceled.Store(true) }}
+	attachTestSessionView(&a.App, "running", &state.SessionView{Id: "running", Cancel: func() { viewCanceled.Store(true) }})
 	a.HostRuntime.Upd.Cancel = func() { updCanceled.Store(true) }
 
 	a.Prefs.SetWideChat(true)
@@ -222,7 +224,8 @@ func TestAttachmentSizeGuardWorkspaceLinkAndMultiStepQueueReorder(t *testing.T) 
 
 	// 3. selectWorkspaceProject 丢弃运行中草稿前必须先调用 cancel()。
 	var draftCanceled atomic.Bool
-	h.app.Draft = &state.SessionView{Cancel: func() { draftCanceled.Store(true) }}
+	h.app.DiscardDraftView(nil)
+	h.app.CreateDraftView().Cancel = func() { draftCanceled.Store(true) }
 	sidebarproj.SelectWorkspaceProject(&h.app.App, &h.app.sidebar.projects, "")
 	if !draftCanceled.Load() {
 		t.Fatal("selectWorkspaceProject 丢弃运行中草稿前应调用 cancel()")
@@ -233,7 +236,7 @@ func TestAttachmentSizeGuardWorkspaceLinkAndMultiStepQueueReorder(t *testing.T) 
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}},
 	})
 	view := &state.SessionView{Id: s.ID}
-	h.app.Views[s.ID] = view
+	attachTestSessionView(&h.app.App, s.ID, view)
 	h.app.turns.EnqueueToView(view, "A", nil)
 	h.app.turns.EnqueueToView(view, "B", nil)
 	h.app.turns.EnqueueToView(view, "C", nil)

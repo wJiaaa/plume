@@ -35,7 +35,7 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 		t.Fatalf("create session: %v", err)
 	}
 	h.app.ReplaceSessionList([]session.Summary{sess})
-	h.app.Views[sess.ID] = &state.SessionView{
+	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{
 		Id:     sess.ID,
 		Cancel: func() {},
 		Messages: []*state.ChatMessage{
@@ -47,8 +47,9 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 				},
 			},
 		},
-	}
-	h.app.CurrentID = sess.ID
+	})
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 
 	snapDir := os.Getenv("PLUME_HUMAN_CARDS_SNAPSHOT_DIR")
 	var tiles []struct {
@@ -94,6 +95,8 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 			ExpiresAt: h.now().Add(4*time.Minute + 57*time.Second),
 		},
 	}
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -183,6 +186,8 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 			},
 		},
 	}
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	wantMore := locales.In("zh-Hans").ApprovalQueuedMore(1)
@@ -257,6 +262,8 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 			ExpiresAt: h.now().Add(29*time.Minute + 45*time.Second),
 		},
 	}
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	// 用点击勾选第 1 项，用快捷键 2 勾选第 2 项，检验双路径勾选与底栏「已选 2 项」。
@@ -323,6 +330,8 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 			},
 		},
 	}
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	if err := h.tester.Click("取消"); err != nil {

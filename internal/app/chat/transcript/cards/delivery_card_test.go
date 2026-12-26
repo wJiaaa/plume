@@ -251,7 +251,7 @@ func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.AgentRuntime.Workflow.Delivery.Bump()
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(view.Id, view).BumpMessages()
 	tt.Frame()
 	saveDeliveryTestPNG(t, outDir, "06_dark_no_undo", tt)
 	if tt.HasText(m.DeliveryUndoButton()) {

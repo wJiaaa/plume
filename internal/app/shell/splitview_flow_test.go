@@ -88,6 +88,7 @@ func openSplitViaSidebarMenu(t *testing.T, h *harness, m locales.Messages, sessi
 	sidebarsess.OpenSessionMenuAtAnchor(&h.app.App, sessionID, "sess-"+sessionID)
 	h.app.SessionList.Menu.OpenInSubmenu = true
 	h.app.SidebarSignals().BumpMenus()
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	if !h.tester.HasText(m.SplitMenuOpenIn()) {
@@ -221,7 +222,7 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 	}
 	// 对不可见后台会话 s3 触发完成收尾：应正常记入未读并弹完成 Toast。
 	s3View := &state.SessionView{Id: s3.ID}
-	h.app.Views[s3.ID] = s3View
+	attachTestSessionView(&h.app.App, s3.ID, s3View)
 	s3Reply := &state.ChatMessage{Id: 9002, Mine: false, Text: "后台答完"}
 	s3View.Messages = append(s3View.Messages, s3Reply)
 	h.app.turns.FinishReply(s3View, s3Reply, agent.TurnResult{Reply: llm.Message{StopReason: llm.StopDone}}, nil)
@@ -241,10 +242,12 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 	unfocusedLeftPx := h.tester.Image().RGBAAt(int(leftBubbleRect.X+4), int(leftBubbleRect.Y+leftBubbleRect.H/2))
 
 	// --- 3. 切焦联动：独立作用域面板（含终端与文件树标签）跟随 + 侧栏原地对调不双开 ---
-	h.app.CurrentID = s1.ID
+	h.app.CommitActiveSession(s1.ID)
+	h.app.SyncStageNav()
 	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: s1.ID})
 	tabS1Term := openNamedTerminalTab(t, h, "左屏常驻终端")
-	h.app.CurrentID = s2.ID
+	h.app.CommitActiveSession(s2.ID)
+	h.app.SyncStageNav()
 	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: s2.ID})
 	panelfiles.OpenFilesPanelFor(&h.app.App, &h.app.panels.files, h.app.DataDir, nil)
 	tabS2Files, okFiles := h.activePanelTab()

@@ -15,7 +15,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
@@ -358,7 +357,7 @@ func TestTodoTimelineAutoDerivationCachingAndZeroRebuild(t *testing.T) {
 	view.Messages[2].ToolCalls = append(view.Messages[2].ToolCalls, &state.ToolCallEntry{
 		Id: "td-3", Name: "todo_write", Done: true, Details: todo3, FinishedAt: t0.Add(50 * time.Second),
 	})
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(view.Id, view).BumpMessages()
 	tt.Frame()
 	if !tt.HasText("4 步") || !tt.HasText("2/4") || !tt.HasText("收尾文档") {
 		t.Fatalf("刷新 todo_write 后顶栏步数、进度与新步骤应增量更新至 4 步 2/4，画面=%q", tt.Texts())
@@ -409,7 +408,7 @@ func TestTodoCardFloatingPopupAndEnvSlideAnimation(t *testing.T) {
 		},
 	})
 	view.Messages[1].ToolCalls = []*state.ToolCallEntry{{Id: "tc-1", Name: "todo_write", Done: true, Details: det}}
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(view.Id, view).BumpMessages()
 	tt.Frame()
 	tt.Advance(220 * time.Millisecond)
 	tt.Frame()
@@ -521,7 +520,7 @@ func TestTodoCardIntegratedHooksChevronAndSwapStatus(t *testing.T) {
 	view.Messages[1].ToolCalls = append(view.Messages[1].ToolCalls, &state.ToolCallEntry{
 		Id: "tc-todo-2", Name: "todo_write", Done: true, Details: step2Det,
 	})
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(view.Id, view).BumpMessages()
 	tt.Frame()
 	if !tt.HasText("1/2") || !tt.HasText("12s") || tt.HasText("正在执行第 2 步") {
 		t.Fatalf("步骤 2 推进后应实时刷新 1/2 与 12s 且零执行底栏，画面=%q", tt.Texts())

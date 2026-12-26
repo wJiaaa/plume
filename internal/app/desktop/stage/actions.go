@@ -131,6 +131,7 @@ func (c *Controller) CloseScreen(sessionID string) bool {
 		return true
 	}
 
+	// 阶段 1：静默收拢非焦点分屏并更新单屏窗格绑定与比例。
 	snap := c.app.CaptureSplitDraftSnapshot("")
 	mgr := c.app.EnsurePanes()
 	if mgr != nil && mgr.IsSplit() {
@@ -142,6 +143,12 @@ func (c *Controller) CloseScreen(sessionID string) bool {
 	}
 	c.app.ChatSplit.Share = ctrl.Share()
 	c.app.ChatSplit.LastStageW = 0
+	// 阶段 2：单次原子提交 StageNavSnapshot。
+	c.app.SyncStageNav()
+	// 阶段 3：后置几何重算、草稿迁移与输入框焦点恢复。
+	if c.host.SyncStageGeometry != nil {
+		c.host.SyncStageGeometry()
+	}
 	c.app.RestoreSplitDraftsAfterTransition(snap)
 	// 关闭非焦点屏回到单屏后自动把光标交回输入框，减少额外点击。
 	c.app.Composer.ComposerDraftState.PendingFocus = true
@@ -160,6 +167,7 @@ func (c *Controller) switchFocusedSession(nextSessionID string, focusedSide pane
 		c.host.SaveCurrentSessionPanelState()
 	}
 
+	// 阶段 1：静默更新分屏拓扑、当前会话与目标面板作用域，避免中途半提交态触发重算。
 	if collapse {
 		c.app.ChatSplit.Share = c.app.EnsureSplitStage().Share()
 		c.app.ChatSplit.LastStageW = 0
@@ -175,7 +183,25 @@ func (c *Controller) switchFocusedSession(nextSessionID string, focusedSide pane
 		c.app.SyncSplitPanesFromController(nextSessionID)
 	}
 	c.app.CommitActiveSession(nextSessionID)
+	if c.host.RestoreSessionPanelState != nil {
+		c.host.RestoreSessionPanelState(nextSessionID)
+	}
+	if !collapse && c.host.PreserveSplitPanelOpenState != nil {
+		c.host.PreserveSplitPanelOpenState(prevPanelOpen, !snap.WasSplit)
+	}
 
+	// 阶段 2：单次原子提交 StageNavSnapshot。
+	c.app.SyncStageNav()
+
+	// 阶段 3：后置轮次递增、几何同步、会话加载、面板与工作区刷新及焦点事件。
+	if collapse {
+		if primary := c.app.PrimaryPane(); primary != nil && primary.SessionID != snap.PrevPrimaryID {
+			primary.BumpSessionEpoch()
+		}
+	}
+	if c.host.SyncStageGeometry != nil {
+		c.host.SyncStageGeometry()
+	}
 	if c.host.SessionActions != nil {
 		c.host.SessionActions.ShowSession(nextSessionID)
 	}
@@ -183,18 +209,10 @@ func (c *Controller) switchFocusedSession(nextSessionID string, focusedSide pane
 	if collapse {
 		c.app.Composer.ComposerDraftState.PendingFocus = true
 	}
-	if c.host.RestoreSessionPanelState != nil {
-		c.host.RestoreSessionPanelState(nextSessionID)
-	}
-	if !collapse && c.host.PreserveSplitPanelOpenState != nil {
-		c.host.PreserveSplitPanelOpenState(prevPanelOpen, !snap.WasSplit)
-	}
 	if nextSessionID != "" && c.host.SetSessionActivity != nil {
 		c.host.SetSessionActivity(nextSessionID, state.ActivityNone)
 	}
-	if c.app != nil {
-		c.app.SyncSessionModelAndEffortOnSwitch()
-	}
+	c.app.SyncSessionModelAndEffortOnSwitch()
 	if c.host.OnWorkspaceChanged != nil {
 		c.host.OnWorkspaceChanged()
 	}
@@ -207,5 +225,6 @@ func (c *Controller) switchFocusedSession(nextSessionID string, focusedSide pane
 		activePaneID = sideToPaneID(focusedSide)
 	}
 	c.emitPaneFocusChanged(nextSessionID, activePaneID)
+	c.app.PanelSignals().BumpFrame()
 	c.bumpUI()
 }

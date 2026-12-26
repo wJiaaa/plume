@@ -88,8 +88,10 @@ func TestRegressionSmokeSidebarNoInProgressAndHoverZeroOverlap(t *testing.T) {
 				UpdatedAt:    now,
 			}
 			h.app.ReplaceSessionList([]session.Summary{s})
-			h.app.CurrentID = ""
-			h.app.Views[s.ID] = &state.SessionView{Id: s.ID, Cancel: func() {}}
+			h.app.CommitActiveSession("")
+			h.app.SyncStageNav()
+			attachTestSessionView(&h.app.App, s.ID, &state.SessionView{Id: s.ID, Cancel: func() {}})
+			notifyTestChatSignals(&h.app.App)
 			h.app.Signals.Notify()
 			h.settle()
 
@@ -121,6 +123,7 @@ func TestRegressionSmokeToastTextActionDismissAndWarning(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.OpenSettings("")
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -328,10 +331,11 @@ func TestRegressionSmokeModelResendTruncatesAfterSeqBackfill(t *testing.T) {
 	}
 	seq := initialRecs[0].Seq
 	view := &state.SessionView{Id: s.ID, ViewKey: s.ID}
-	h.app.Views[s.ID] = view
+	attachTestSessionView(&h.app.App, s.ID, view)
 	userMsg := &state.ChatMessage{Id: 101, Mine: true, Seq: -1, Text: "重试前的提问"}
 	view.Messages = []*state.ChatMessage{userMsg}
-	h.app.CurrentID = s.ID
+	h.app.CommitActiveSession(s.ID)
+	h.app.SyncStageNav()
 
 	// 模拟连接期间用户确认切模型：此时 user.seq 尚未回填（为 -1），仅挂起 resend。
 	canceled := false

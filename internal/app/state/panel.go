@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/appearance"
 	"plume/internal/core/llm"
@@ -580,6 +581,60 @@ func (a *App) PanelProject() *project.Project { return a.ProjectForSession(a.Pan
 
 // PanelReactiveSignals 透传 state/workflow 面板域 8 信号细粒度响应式信号类型。
 type PanelReactiveSignals = statewf.PanelReactiveSignals
+
+// DraftSyncCommand 与 PaneComposerSignals 透传 state/kit/pane 窗格输入框细粒度响应式信号类型。
+type (
+	DraftSyncCommand    = pane.DraftSyncCommand
+	PaneComposerSignals = pane.PaneComposerSignals
+)
+
+// WatchProjectPickerRev 响应式订阅项目选择器弹层的开关与过滤修订号。
+func (w *WorkspaceUIState) WatchProjectPickerRev() uint64 {
+	if w == nil {
+		return 0
+	}
+	return ensureRevSignal(&w.projectPickerRev).Get()
+}
+
+// BumpProjectPicker 递增项目选择器弹层修订号。
+func (w *WorkspaceUIState) BumpProjectPicker() {
+	if w == nil {
+		return
+	}
+	bumpRevSignal(&w.projectPickerRev)
+}
+
+// WatchBranchMenuRev 响应式订阅分支切换菜单弹层的开关、搜索与列表修订号。
+func (w *WorkspaceUIState) WatchBranchMenuRev() uint64 {
+	if w == nil {
+		return 0
+	}
+	return ensureRevSignal(&w.branchMenuRev).Get()
+}
+
+// BumpBranchMenu 递增分支切换菜单弹层修订号。
+func (w *WorkspaceUIState) BumpBranchMenu() {
+	if w == nil {
+		return
+	}
+	bumpRevSignal(&w.branchMenuRev)
+}
+
+// WatchWorkspaceRev 响应式订阅工作区栏、Git 忙碌态、工作树勾选与默认模型相关修订号。
+func (w *WorkspaceUIState) WatchWorkspaceRev() uint64 {
+	if w == nil {
+		return 0
+	}
+	return ensureRevSignal(&w.workspaceRev).Get()
+}
+
+// BumpWorkspace 递增工作区栏与工作树状态修订号。
+func (w *WorkspaceUIState) BumpWorkspace() {
+	if w == nil {
+		return
+	}
+	bumpRevSignal(&w.workspaceRev)
+}
 
 // PanelSignals 惰性创建并返回右侧面板域 8 个细粒度主线程响应式信号集合。
 func (a *App) PanelSignals() *PanelReactiveSignals {

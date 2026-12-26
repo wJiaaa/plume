@@ -140,13 +140,11 @@ func TestQueueWriteFailureRollbacksToAuthoritativeSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	draftView := &state.SessionView{
-		Queue: []session.QueueItem{
-			{ID: "q-draft-steer", Text: "draft-steer", Steered: true},
-			{ID: "q-draft-normal", Text: "draft-normal"},
-		},
+	draftView := a.CreateDraftView()
+	draftView.Queue = []session.QueueItem{
+		{ID: "q-draft-steer", Text: "draft-steer", Steered: true},
+		{ID: "q-draft-normal", Text: "draft-normal"},
 	}
-	a.Draft = draftView
 	prevToasts = len(a.PendingToasts)
 	if !tc.AdoptDraft(draftView, sumDraft) {
 		t.Fatal("AdoptDraft 应接纳活跃草稿视图")

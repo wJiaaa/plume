@@ -299,9 +299,8 @@ func TestPlanApprovalCardAndPermissionMenuReactiveLifecycle(t *testing.T) {
 
 	// 打开权限菜单并尝试切换完全访问，验证弹出确认框。
 	ps := a.PaneScopeFor(cp)
-	ps.PermOpen = true
 	a.MainWindow().SetAnchorPane(cp)
-	ps.SyncPermSignals()
+	ps.SetPermOpen(true)
 	tt.Advance(120 * time.Millisecond)
 	RequestPermissionModeChange(a, h, agent.PermissionBypass)
 	tt.Advance(120 * time.Millisecond)

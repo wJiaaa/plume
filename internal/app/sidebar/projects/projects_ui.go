@@ -235,7 +235,7 @@ func (a *view) createProject(name string, folders []string) *project.Project {
 	a.onWorkspaceChanged()
 	a.app.PushToast(ui.Toast{Title: locales.ProjectAddedToast(created.Name), Type: "success"})
 	a.app.SidebarSignals().BumpProjects()
-	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+	a.app.Workspace.BumpWorkspace()
 	return &a.app.Projects[len(a.app.Projects)-1]
 }
 
@@ -313,7 +313,7 @@ func (a *view) openProjectPickerFor(cp *state.ChatPane) {
 	a.app.Workspace.ProjectPickerQuery = ""
 	kit.EnsureScroll(&a.app.Workspace.ProjectPickerScroll).ScrollTo(0, 0)
 	win.SetAnchorPane(cp)
-	a.app.Signals.Notify(kit.DomainOverlays)
+	a.app.Workspace.BumpProjectPicker()
 }
 
 func (a *view) closeProjectPickerFor(win *state.WindowScope) {
@@ -328,7 +328,7 @@ func (a *view) closeProjectPickerFor(win *state.WindowScope) {
 		win = a.app.CurrentWindow()
 	}
 	win.ClearAnchorPane()
-	a.app.Signals.Notify(kit.DomainOverlays)
+	a.app.Workspace.BumpProjectPicker()
 }
 
 func (a *view) openBranchMenuFor(cp *state.ChatPane, cwd string) {
@@ -340,7 +340,7 @@ func (a *view) openBranchMenuFor(cp *state.ChatPane, cwd string) {
 	kit.EnsureScroll(&a.app.Workspace.BranchMenuScroll).ScrollTo(0, 0)
 	win.SetAnchorPane(cp)
 	a.loadBranchesFor(cwd)
-	a.app.Signals.Notify(kit.DomainOverlays)
+	a.app.Workspace.BumpBranchMenu()
 }
 
 func (a *view) closeBranchMenuFor(win *state.WindowScope) {
@@ -355,7 +355,7 @@ func (a *view) closeBranchMenuFor(win *state.WindowScope) {
 		win = a.app.CurrentWindow()
 	}
 	win.ClearAnchorPane()
-	a.app.Signals.Notify(kit.DomainOverlays)
+	a.app.Workspace.BumpBranchMenu()
 }
 
 func (a *view) openProjectMenuAtAnchor(projectID string) {

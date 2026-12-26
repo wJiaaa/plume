@@ -247,10 +247,12 @@ func TestSessionWindowLoadingNoSwallowBidirectionalDraftToastAndDock(t *testing.
 		t.Fatalf("会话仍在 loading 时按回车不应清空吞字：got=%q", swDraft.Input)
 	}
 
-	// 2. 主窗推送草稿变更到独立会话窗（双向同步）。
+	// 2. 主窗推送草稿变更到独立会话窗（双向同步：已挂载独立窗可经 DraftSyncCmd 同步直写入编辑器）。
+	beforeSyncSeq := swDraft.ComposerSignals().DraftSyncSeq()
 	deskwin.PushDraftToSessionWindow(&h.app.App, s1.ID, "主窗编辑的新草稿")
-	if swDraft.Input != "主窗编辑的新草稿" || !swDraft.PendingDraftSet {
-		t.Fatalf("主窗草稿应同步写入独立窗：input=%q pendingSet=%v", swDraft.Input, swDraft.PendingDraftSet)
+	if swDraft.Input != "主窗编辑的新草稿" || swDraft.ComposerSignals().DraftSyncSeq() <= beforeSyncSeq || swDraft.ComposerField.LastSyncedMD != "主窗编辑的新草稿" {
+		t.Fatalf("主窗草稿应同步写入独立窗：input=%q synced=%q seq=%d->%d",
+			swDraft.Input, swDraft.ComposerField.LastSyncedMD, beforeSyncSeq, swDraft.ComposerSignals().DraftSyncSeq())
 	}
 
 	// 3. 独立会话窗聚焦时 pushToast 路由到它；关闭独立窗时未消费 Toast 迁回主窗。
@@ -295,6 +297,7 @@ func TestSettingsGlobalShortcutsAllowCmdKAndCmdNWithoutChildModal(t *testing.T) 
 	s1 := seedTestSession(t, h, "旧会话", nil)
 	h.app.sessions.OpenSession(s1.ID)
 	h.app.OpenSettings("")
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -367,7 +370,7 @@ func TestSessionSpendPreferredAndTruncateRollbackOnStoreError(t *testing.T) {
 	m0 := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "首条"}
 	m1 := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Text: "回复"}
 	view := &state.SessionView{Id: sum.ID, Messages: []*state.ChatMessage{m0, m1}}
-	h.app.Views[sum.ID] = view
+	attachTestSessionView(&h.app.App, sum.ID, view)
 
 	h.app.turns.TruncateAndRunTurn(view, 1, "新消息", nil, state.ComposerModel{Id: "m", ModelID: "m"})
 	h.applyUntil("写库失败回滚完成", func() bool { return !view.Truncating })

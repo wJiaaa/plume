@@ -71,14 +71,14 @@ func TestPopoutComposerFullToolbarAndNarrowDegradation(t *testing.T) {
 	}
 	now := time.Now()
 	h.app.ReplaceSessionList([]session.Summary{s})
-	h.app.Views[s.ID] = &state.SessionView{
+	attachTestSessionView(&h.app.App, s.ID, &state.SessionView{
 		Id:            s.ID,
 		GroupExpanded: map[string]bool{},
 		Messages: []*state.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "你好", Done: true, CreatedAt: now},
 			{Id: 2, Seq: 1, Mine: false, Text: "收到", Done: true, ModelID: "magpie/m1", Usage: &llm.Usage{Input: 4000, Output: 1000, Total: 5000}, CreatedAt: now, FinishedAt: now},
 		},
-	}
+	})
 	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, s.ID)
 	sw := h.app.SessionWindows[s.ID]
 	if sw == nil {

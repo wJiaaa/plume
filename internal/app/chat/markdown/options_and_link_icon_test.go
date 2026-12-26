@@ -25,7 +25,7 @@ import (
 // 同窗格内挂载多条消息后，各条消息拥有独立不可变 *markdown.Options：
 // 1. 点击旧消息图片必须命中旧消息的 msgID，而非被最后一条消息覆写；
 // 2. 同字节偏移的多条消息表格各自持有独立横向滚动状态，互不劫持；
-// 3. 后续新消息流式输出触发 DomainChat 时，旧消息中的 ```ui 交互块输入框保持焦点不被销毁重建。
+// 3. 后续新消息流式输出触发会话消息信号时，旧消息中的 ```ui 交互块输入框保持焦点不被销毁重建。
 func TestSamePaneMultiMessageOptionsAndTableScrollIsolated(t *testing.T) {
 	uiMD := "```ui\n<Card title=\"旧消息表单\"><Input name=\"note\" placeholder=\"备注输入框\" value=\"init\" /></Card>\n```"
 	tblMD := "| ColA | ColB | ColC | ColD | ColE |\n|---|---|---|---|---|\n| 111111111111 | 222222222222 | 333333333333 | 444444444444 | 555555555555 |"
@@ -90,18 +90,18 @@ func TestSamePaneMultiMessageOptionsAndTableScrollIsolated(t *testing.T) {
 		t.Fatalf("滚动消息 20 表格不应串改消息 30 表格横滚位置，got=%v", rt30.scroll.X())
 	}
 
-	// 3. 聚焦旧消息 ```ui 表单内的输入框，随后模拟新消息流式输出频繁通知 DomainChat，焦点与输入不得丢失。
+	// 3. 聚焦旧消息 ```ui 表单内的输入框，随后模拟新消息流式输出频繁通知会话消息信号，焦点与输入不得丢失。
 	if err := tt.Focus("备注输入框"); err != nil {
 		t.Fatalf("聚焦旧消息 ui 块输入框失败：%v", err)
 	}
 	sv.Messages = append(sv.Messages, &state.ChatMessage{Id: 40, Seq: -1, Mine: false, Text: "流式", Done: false})
 	for range 5 {
 		sv.Messages[len(sv.Messages)-1].Text += " token"
-		app.Signals.Notify(kit.DomainChat)
+		app.ViewSignal(sv.Id, sv).BumpMessages()
 		tt.Frame()
 	}
 	if !tt.Focused("备注输入框") {
-		t.Fatal("新消息流式广播 DomainChat 不应销毁重建旧消息的 ui 交互块并踢掉焦点")
+		t.Fatal("新消息流式广播消息信号不应销毁重建旧消息的 ui 交互块并踢掉焦点")
 	}
 	tt.Type("-ok")
 	if got := sv.NativeUI.Live["seq:1:idx:1"].Values["note"]; got != "init-ok" {

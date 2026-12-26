@@ -197,22 +197,44 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 	palRed := theme.ReducedOf(pal)
 	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
 
+	draftPane := cp
+	if draftPane == nil {
+		draftPane = a.app.ActivePane()
+	}
+	watchPaneDraft := func() uint64 {
+		if draftPane == nil {
+			return 0
+		}
+		return draftPane.EnsureComposer().ComposerSignals().WatchDraftRev()
+	}
+
+	watchPaneMeta := func() {
+		_ = a.app.SidebarSignals().WatchSessions()
+		_ = a.app.ViewSignal(a.paneSessionID(cp), a.app.ViewForPane(cp)).WatchMeta()
+	}
+
 	scopeMemo := ui.NewMemo(func() string {
-		_ = a.app.Signals.Watch(kit.DomainComposer)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainChat)
+		_ = watchPaneDraft()
+		_ = a.app.WatchStageNav()
+		_ = a.app.Workspace.WatchWorkspaceRev()
+		_ = a.app.SidebarSignals().WatchSessions()
 		return a.sessionMotionScopeFor(cp)
 	})
 	modelSnapMemo := ui.NewMemo(func() triggerModelSnap {
-		_ = a.app.Signals.Watch(kit.DomainComposer)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = watchPaneDraft()
+		_ = a.app.ModelCatalogRev()
+		_ = a.app.WatchStageNav()
+		_ = a.app.Workspace.WatchWorkspaceRev()
+		watchPaneMeta()
 		model, label := a.composerModelTriggerLabelFor(cp)
 		return triggerModelSnap{id: model.Id, label: label, brand: kit.BrandOfModel(model.ModelID, model.Name)}
 	})
 	effortSnapMemo := ui.NewMemo(func() triggerEffortSnap {
-		_ = a.app.Signals.Watch(kit.DomainComposer)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainChat)
+		_ = watchPaneDraft()
+		_ = a.app.ModelCatalogRev()
+		_ = a.app.WatchStageNav()
+		_ = a.app.Workspace.WatchWorkspaceRev()
+		watchPaneMeta()
 		if !a.paneHasAdjustableThinking(cp) {
 			return triggerEffortSnap{}
 		}
@@ -230,14 +252,15 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 		}
 	})
 	fastOnMemo := ui.NewMemo(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainComposer)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainChat)
+		_ = watchPaneDraft()
+		_ = a.app.ModelCatalogRev()
+		_ = a.app.WatchStageNav()
+		_ = a.app.Workspace.WatchWorkspaceRev()
+		watchPaneMeta()
 		return a.paneFastModeActive(cp)
 	})
 	tipMemo := ui.NewMemo(func() string {
-		_ = a.app.Signals.Watch(kit.DomainComposer)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = modelSnapMemo.Get()
 		model, _ := a.composerModelTriggerLabelFor(cp)
 		m := readMsgs()
 		base := modelTriggerTooltip(m, model)
@@ -255,9 +278,7 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 		return ps != nil && ps.ModelMenu.WatchOpen()
 	})
 	isReduced := func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainComposer)
-		return a.app.ReduceMotion() || palRed()
+		return a.app.WatchReduceMotion() || palRed()
 	}
 
 	padEdges := s.Edges{Left: 7, Right: 6}
@@ -450,8 +471,14 @@ func (a *view) buildReadOnlyModelBadgeFor(cp *state.ChatPane, tip string) {
 	inkMutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	badgeMemo := ui.NewMemo(func() readOnlyBadgeSnap {
-		_ = a.app.Signals.Watch(kit.DomainComposer)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		if cp != nil {
+			_ = cp.EnsureComposer().ComposerSignals().WatchDraftRev()
+		}
+		_ = a.app.ModelCatalogRev()
+		_ = a.app.WatchStageNav()
+		_ = a.app.Workspace.WatchWorkspaceRev()
+		_ = a.app.SidebarSignals().WatchSessions()
+		_ = a.app.ViewSignal(a.paneSessionID(cp), a.app.ViewForPane(cp)).WatchMeta()
 		m := readMsgs()
 		model, label := a.composerModelTriggerLabelFor(cp)
 		if strings.TrimSpace(label) == "" {

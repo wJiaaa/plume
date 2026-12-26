@@ -1326,7 +1326,8 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 		GroupExpanded: map[string]bool{},
 		Cancel:        func() { canceled.Store(true) },
 	}
-	a.Views[childSum.ID] = childView
+	a.AttachSessionView(childSum.ID, childView)
+	a.SyncAnyRunning()
 	endTurn := rt.Agent.DeliveryBus().BeginTurn(childSum.ID)
 	rt.Collab.Causes().Begin(childSum.ID, "turn-launch-1", delivery.TurnCause{
 		By:       delivery.CauseLaunch,
@@ -1383,6 +1384,7 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 		a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
 			Req: agent.ApprovalRequest{ID: "ap-child-1", SessionID: childSum.ID, ToolName: "bash"},
 		})
+		a.BumpApprovals()
 		close(addApprovalDone)
 	})
 	<-addApprovalDone
@@ -1406,6 +1408,7 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 	clearApprovalDone := make(chan struct{})
 	rt.Dispatch(func() {
 		a.AgentRuntime.Approvals = nil
+		a.BumpApprovals()
 		close(clearApprovalDone)
 	})
 	<-clearApprovalDone

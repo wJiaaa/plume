@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/core/workspace/scratch"
@@ -151,29 +150,32 @@ func ResolveDesktopNotifyTarget(a *state.App, sessionID string) (session.Summary
 	return target, true
 }
 
-// PrepareSessionSwitchQuiet 在切换主舞台会话前退出扩展页/插件独立页、收起临时弹层并清理跨会话确认框，
-// 不主动推送 StageNav，供复合事务在尾部单次提交 StageNavSnapshot，避免半提交态闪旧舞台。
+func clearSessionSwitchOverlays(a *state.App, sessionID string) {
+	mainWin := a.MainWindow()
+	mainWin.CloseTransientPopovers()
+	// 切会话时关闭绑定原会话的撤回确认弹窗，避免确认后将旧会话草稿覆写到新会话。
+	if mainWin.Confirms.Revert != nil && mainWin.Confirms.Revert.SessionID != sessionID {
+		mainWin.Confirms.SetRevert(nil)
+	}
+	if rm := a.AgentRuntime.Workflow.RevertModal; rm != nil && rm.SessionID != sessionID && mainWin.OwnsSharedConfirm(rm.WindowID) {
+		a.AgentRuntime.Workflow.RevertModal = nil
+		a.AgentRuntime.Workflow.BumpRevertModal()
+	}
+	if uc := a.AgentRuntime.Workflow.UndoConfirm; uc != nil && uc.SessionID != sessionID && mainWin.OwnsSharedConfirm(uc.WindowID) {
+		a.AgentRuntime.Workflow.UndoConfirm = nil
+		a.AgentRuntime.Workflow.BumpUndoConfirm()
+	}
+}
+
+// PrepareSessionSwitchQuiet 在复合切会话事务的阶段 1 静默退出扩展页与插件独立页、收起临时弹层并清理跨会话确认框；
+// 严禁触发 OnRailPageChange、StageNav 或会话消息信号通知，避免半提交态闪旧舞台。
 func PrepareSessionSwitchQuiet(a *state.App, sessionID string) {
 	if a == nil {
 		return
 	}
 	a.AgentRuntime.LeaveExtensions()
-	a.LeavePluginRailPage()
-	mainWin := a.MainWindow()
-	mainWin.CloseTransientPopovers()
-	// 切会话时关闭绑定原会话的撤回确认弹窗，避免确认后将旧会话草稿覆写到新会话。
-	if mainWin.Confirms.Revert != nil && mainWin.Confirms.Revert.SessionID != sessionID {
-		mainWin.Confirms.Revert = nil
-		mainWin.SyncConfirmDialogSignals()
-	}
-	if rm := a.AgentRuntime.Workflow.RevertModal; rm != nil && rm.SessionID != sessionID && mainWin.OwnsSharedConfirm(rm.WindowID) {
-		a.AgentRuntime.Workflow.RevertModal = nil
-	}
-	if uc := a.AgentRuntime.Workflow.UndoConfirm; uc != nil && uc.SessionID != sessionID && mainWin.OwnsSharedConfirm(uc.WindowID) {
-		a.AgentRuntime.Workflow.UndoConfirm = nil
-	}
-	a.PluginsSignals().BumpUIMount()
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.LeavePluginRailPageQuiet()
+	clearSessionSwitchOverlays(a, sessionID)
 }
 
 // PrepareSessionSwitch 在切换主舞台会话前退出扩展页/插件独立页、收起临时弹层、清理跨会话确认框并同步 StageNav。
@@ -181,8 +183,11 @@ func PrepareSessionSwitch(a *state.App, sessionID string) {
 	if a == nil {
 		return
 	}
-	PrepareSessionSwitchQuiet(a, sessionID)
+	a.AgentRuntime.LeaveExtensions()
+	a.LeavePluginRailPage()
+	clearSessionSwitchOverlays(a, sessionID)
 	a.SyncStageNav()
+	a.PluginsSignals().BumpUIMount()
 }
 
 // PrepareTurnWorkspace 统一协调本轮或恢复阶段的工作目录准备与会话库落盘：

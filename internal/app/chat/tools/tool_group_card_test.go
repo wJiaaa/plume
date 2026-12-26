@@ -18,7 +18,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -171,7 +170,7 @@ func TestToolGroupRowHotzoneUnifiedExecCardAndCollapse(t *testing.T) {
 	// 3. 同步展开目录列表与失败卡片，保存浅色完整展开态截图。
 	tcLS.Expanded = true
 	tcFail.Expanded = true
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMeta()
 	for range 15 {
 		tester.Advance(24 * time.Millisecond)
 		tester.Frame()
@@ -196,7 +195,7 @@ func TestToolGroupRowHotzoneUnifiedExecCardAndCollapse(t *testing.T) {
 
 	// 5. 切深色主题重新展开验证深色质感。
 	tcBash.Expanded = true
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMeta()
 	darkSig.Set(true)
 	tester.SetDark(true)
 	for range 15 {
@@ -303,13 +302,13 @@ func TestLongToolGroupMaxHeightEdgeFadeScrollAndNoBlankReopen(t *testing.T) {
 
 	// 3. 收起再重新展开：核验 80ms 中间帧（原 Bug 黑屏空洞期）首屏即有充足非背景文字像素，绝无空白空洞。
 	sv.SetGroupOpen("grp-long", false)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMeta()
 	for range 14 {
 		tester.Advance(24 * time.Millisecond)
 		tester.Frame()
 	}
 	sv.SetGroupOpen("grp-long", true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMeta()
 	tester.Frame()
 	tester.Advance(80 * time.Millisecond)
 	tester.Frame()
@@ -340,7 +339,7 @@ func TestLongToolGroupMaxHeightEdgeFadeScrollAndNoBlankReopen(t *testing.T) {
 		tester.Frame()
 	}
 	members[2].Call.Expanded = true
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMeta()
 	for range 16 {
 		tester.Advance(24 * time.Millisecond)
 		tester.Frame()

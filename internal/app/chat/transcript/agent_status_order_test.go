@@ -423,7 +423,7 @@ func TestAgentStatusRenderedGeometryAboveRunningTailAndIdleFooter(t *testing.T) 
 		StartedAt:  time.Now(),
 		FinishedAt: time.Now(),
 	})
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	tt.Frame()
 

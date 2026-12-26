@@ -31,17 +31,19 @@ func (t *Controller) ExecuteModelResend(view *state.SessionView, req *state.Pend
 	if view == nil || req == nil || view.Disposed || view.Cancel != nil || view.Compacting || view.Truncating {
 		return
 	}
-	if view.Id != "" && a.Views[view.Id] != view || view.Id == "" && a.Draft != view {
+	if view.Id != "" && a.Views[view.Id] != view || view.Id == "" && a.DraftView() != view {
 		return
 	}
 	// 旧轮可以早于模型写入结束。确认写入成功后，再次检查视图、消息和引擎的当前归属。
 	if t.Sessions.AwaitModelWrite(view.Id, func(saved bool) {
 		view.Truncating = false
+		a.ViewSignal(view.Id, view).BumpRunning()
 		if saved {
 			t.ExecuteModelResend(view, req)
 		}
 	}) {
 		view.Truncating = true
+		a.ViewSignal(view.Id, view).BumpRunning()
 		return
 	}
 	model, ok := t.resendModel(view.Id, req.ModelID)
@@ -64,6 +66,7 @@ func (t *Controller) ExecuteModelResend(view *state.SessionView, req *state.Pend
 			}
 			view.Messages = view.Messages[:i]
 			view.RebuildEnvProjection()
+			a.ViewSignal(view.Id, view).BumpMessages()
 			// 截断已经提交。等待期间若引擎被卸载、目标改变或发轮被拒，原消息连同附件回到待发队首。
 			if current, available := t.resendModel(view.Id, model.Id); available {
 				t.StartTurn(view, req.Text, req.Images, false, current, refs...)

@@ -716,7 +716,7 @@ func TestStaticSessionFollowAnimDoesNotGlideOnLateGrowth(t *testing.T) {
 		Id: 901, Seq: 901, Mine: false, Done: true,
 		Text: "静态迟到补齐段落一。\n\n静态迟到补齐段落二。\n\n静态迟到补齐段落三。",
 	})
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	afterStaticMaxY := kit.ScrollMaxY(vp.ScrollState)
 	if afterStaticMaxY <= beforeMaxY+20 {
@@ -736,13 +736,14 @@ func TestStaticSessionFollowAnimDoesNotGlideOnLateGrowth(t *testing.T) {
 	sv.Messages = append(sv.Messages, liveReply)
 	sv.Cancel = func() {}
 	liveReply.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
+	a.ViewSignal(sv.Id, sv).BumpRunning()
 	tt.Frame()
 	writesBeforeLive := posWrites
 	for step := 1; step <= 24; step++ {
 		liveReply.Text += "\n- 流式新增条目：持续拉高正文验证单一运动源平滑增高且零滚动滞后。"
 		liveReply.SyncStream(true)
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 		if lag := kit.ScrollMaxY(vp.ScrollState) - kit.ScrollY(vp.ScrollState); lag > 1.0 {
@@ -845,7 +846,7 @@ func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testi
 	for range 20 {
 		liveReply.Text += "\n- 流式补齐段落：持续增长触发 GrowingReply 平滑追高。"
 		liveReply.SyncStream(true)
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
 		tt.Advance(16 * time.Millisecond)
 		if lag := kit.ScrollMaxY(vp.ScrollState) - kit.ScrollY(vp.ScrollState); lag > 1.0 {
 			t.Fatalf("前置：流式期间列表不应产生滚动滞后，Y=%.1f MaxY=%.1f lag=%.2f",
@@ -860,7 +861,8 @@ func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testi
 	liveReply.FinishedAt = now.Add(2 * time.Second)
 	sv.Cancel = nil
 	liveReply.SyncStream(false)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
+	a.ViewSignal(sv.Id, sv).BumpRunning()
 	for range 30 {
 		tt.Advance(16 * time.Millisecond)
 	}
@@ -1023,13 +1025,14 @@ func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testi
 	)
 	sv.Cancel = func() {}
 	nextReply.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
+	a.ViewSignal(sv.Id, sv).BumpRunning()
 	tt.Frame()
 	writesBeforeNext := posWrites
 	for range 24 {
 		nextReply.Text += "\n- 新一轮流式增高条目：验证单一运动源在下轮继续平滑追高。"
 		nextReply.SyncStream(true)
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
 		tt.Advance(16 * time.Millisecond)
 		if lag := kit.ScrollMaxY(vp.ScrollState) - kit.ScrollY(vp.ScrollState); lag > 1.0 {
 			t.Fatalf("下一轮流式输出不应产生滚动下压滞后：Y=%.1f MaxY=%.1f lag=%.2f",

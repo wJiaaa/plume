@@ -13,7 +13,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -27,7 +26,7 @@ func newComposerTestApp() *state.App {
 	return &state.App{Views: map[string]*state.SessionView{}}
 }
 
-func TestQueueStripStreamDomainChatDoesNotBreakDragOrRebuild(t *testing.T) {
+func TestQueueStripStreamMessagesSignalDoesNotBreakDragOrRebuild(t *testing.T) {
 	a := newComposerTestApp()
 	a.Prefs.SetReduceMotion("on")
 	sv := &state.SessionView{
@@ -64,12 +63,12 @@ func TestQueueStripStreamDomainChatDoesNotBreakDragOrRebuild(t *testing.T) {
 	before := tt.Stats()
 	for i := range 6 {
 		sv.Messages = append(sv.Messages, &state.ChatMessage{Id: i + 1, Text: "流式输出中"})
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
 		tt.Frame()
 	}
 	after := tt.Stats()
 	if !sv.QueueDragging || sv.QueueDragID != "q1" {
-		t.Fatalf("流式期间 DomainChat 变更不应触发 OnCleanup 断开拖拽：dragging=%v id=%q", sv.QueueDragging, sv.QueueDragID)
+		t.Fatalf("流式期间消息信号变更不应触发 OnCleanup 断开拖拽：dragging=%v id=%q", sv.QueueDragging, sv.QueueDragID)
 	}
 	if after.Made != before.Made {
 		t.Fatalf("流式期间排队列表 ID 未变时应零节点重建：before=%d after=%d", before.Made, after.Made)
@@ -104,8 +103,8 @@ func TestAttachmentStripTypingAndStreamZeroRebuild(t *testing.T) {
 	before := tt.Stats()
 	for _, ch := range []string{"h", "he", "hel", "hell", "hello"} {
 		pc.draft.Input = ch
-		a.Signals.Notify(kit.DomainComposer)
-		a.Signals.Notify(kit.DomainChat)
+		pc.cp.EnsureComposer().ComposerSignals().BumpDraft()
+		a.SessionSignal("sess-att-stream").BumpMessages()
 		tt.Frame()
 	}
 	after := tt.Stats()

@@ -54,9 +54,12 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 		},
 	}
 	railHost = Host{
-		Projects:                      projHost,
-		Sessions:                      sessHost,
-		OpenSession:                   func(sid string) { a.CurrentID = sid },
+		Projects: projHost,
+		Sessions: sessHost,
+		OpenSession: func(sid string) {
+			a.CommitActiveSession(sid)
+			a.SyncStageNav()
+		},
 		IsSessionHighlightedInSidebar: func(sid string) bool { return sid == a.CurrentID },
 	}
 

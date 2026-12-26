@@ -73,7 +73,8 @@ func TestComposerQueueStripHidesBackgroundNoticesAndPreservesHumanQueueOps(t *te
 		session.QueueItem{ID: "u-1", Text: "第一条人类排队消息"},
 		session.QueueItem{ID: "u-2", Text: "第二条人类排队消息"},
 	)
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
+	cp.EnsureComposer().ComposerSignals().BumpDraft()
+	a.ViewSignal(sv.Id, sv).BumpQueue()
 	tt.Frame()
 	tt.Advance(500 * time.Millisecond)
 	tt.Frame()

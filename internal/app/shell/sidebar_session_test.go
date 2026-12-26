@@ -363,8 +363,8 @@ func TestSidebarMenuRenameUnreadCopyArchiveDelete(t *testing.T) {
 	if h.tester.HasText("已改名会话") {
 		t.Fatalf("删除后侧栏不应再显示该会话，画面上是 %q", h.tester.Texts())
 	}
-	if slices.Contains(h.app.History, s1.ID) {
-		t.Fatalf("导航历史应清理已删会话 ID：%v", h.app.History)
+	if hist, _ := h.app.HistorySnapshot(); slices.Contains(hist, s1.ID) {
+		t.Fatalf("导航历史应清理已删会话 ID：%v", hist)
 	}
 }
 

@@ -62,6 +62,15 @@ type ComposerUIState struct {
 	InputHistoryCursor  int
 	Ac                  ComposerAutocompleteState
 	PlaceholderOverride string
+	signals             PaneComposerSignals
+}
+
+// ComposerSignals 返回本窗格持久稳定的输入框细粒度响应式信号集合（非拷贝字段，指针终身不变）。
+func (s *ComposerUIState) ComposerSignals() *PaneComposerSignals {
+	if s == nil {
+		return nil
+	}
+	return &s.signals
 }
 
 // InitDefaults 原地初始化窗格级输入框状态的默认历史与补全游标，避免拷贝内嵌 PaneMarkdownState 中的图片缓存同步原语。
@@ -97,6 +106,11 @@ func (s *ComposerUIState) ClearText(setText func(string)) {
 	s.Input = ""
 	s.Ac.Open, s.Ac.Items, s.Ac.SlashWasActive = false, nil, false
 	s.InputHistoryCursor, s.InputHistoryBackup = -1, ""
+	if s.PendingDraftSet {
+		s.signals.PushDraftSync("", false, false, false)
+	}
+	s.signals.BumpDraft()
+	s.signals.BumpAutocomplete()
 }
 
 // ClearMedia 同时移除附件、引文及其编辑器芯片。
@@ -114,7 +128,7 @@ func NewComposerUIState() *ComposerUIState {
 }
 
 // CopyInteractiveStateFrom 将另一窗格的交互草稿、历史游标、补全态与占位符复制到当前窗格，
-// 刻意跳过含图片缓存同步原语的 PaneMarkdownState 以避免复制锁状态。
+// 刻意跳过含图片缓存同步原语的 PaneMarkdownState 与非拷贝的 PaneComposerSignals，结尾原位递增信号唤醒订阅方。
 func (s *ComposerUIState) CopyInteractiveStateFrom(src *ComposerUIState) {
 	if s == nil || src == nil || s == src {
 		return
@@ -123,9 +137,14 @@ func (s *ComposerUIState) CopyInteractiveStateFrom(src *ComposerUIState) {
 	s.InputHistoryCursor = src.InputHistoryCursor
 	s.Ac = src.Ac
 	s.PlaceholderOverride = src.PlaceholderOverride
+	if s.PendingDraftSet {
+		s.signals.PushDraftSync(s.PendingDraft, s.PendingDraftFromMain, s.PendingDraftFromPopout, s.PendingFocusEnd)
+	}
+	s.signals.BumpDraft()
+	s.signals.BumpAutocomplete()
 }
 
-// SwapInteractiveState 原地互换两个窗格的交互草稿、历史游标、补全态与占位符，不触碰含图片缓存锁的 PaneMarkdownState。
+// SwapInteractiveState 原地互换两个窗格的交互草稿、历史游标、补全态与占位符，不触碰含图片缓存锁的 PaneMarkdownState 或信号指针。
 func SwapInteractiveState(a, b *ComposerUIState) {
 	if a == nil || b == nil || a == b {
 		return
@@ -134,6 +153,16 @@ func SwapInteractiveState(a, b *ComposerUIState) {
 	a.InputHistoryCursor, b.InputHistoryCursor = b.InputHistoryCursor, a.InputHistoryCursor
 	a.Ac, b.Ac = b.Ac, a.Ac
 	a.PlaceholderOverride, b.PlaceholderOverride = b.PlaceholderOverride, a.PlaceholderOverride
+	if a.PendingDraftSet {
+		a.signals.PushDraftSync(a.PendingDraft, a.PendingDraftFromMain, a.PendingDraftFromPopout, a.PendingFocusEnd)
+	}
+	if b.PendingDraftSet {
+		b.signals.PushDraftSync(b.PendingDraft, b.PendingDraftFromMain, b.PendingDraftFromPopout, b.PendingFocusEnd)
+	}
+	a.signals.BumpDraft()
+	a.signals.BumpAutocomplete()
+	b.signals.BumpDraft()
+	b.signals.BumpAutocomplete()
 }
 
 // SharedComposerCaches 汇总同一窗口内各聊天窗格共享的媒体位图缓存、Markdown 主题缓存、

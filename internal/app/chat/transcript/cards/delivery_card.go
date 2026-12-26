@@ -12,7 +12,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/filechanges"
@@ -48,7 +47,12 @@ func BuildDeliveryCard(a *state.App, h *Host, view *state.SessionView, turnKey s
 	cacheKey := view.UiKey() + ":" + turnKey
 
 	resolveKey := func() deliveryRenderKey {
-		_ = a.Signals.Watch(kit.DomainChat)
+		if sig := a.ViewSignal(view.Id, view); sig != nil {
+			_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchMeta()
+		}
+		_ = a.AgentRuntime.Workflow.Delivery.WatchRev()
+		_ = a.AgentRuntime.Workflow.WatchUndoConfirmRev()
+		_ = a.AgentRuntime.Workflow.WatchRevertModalRev()
 		refs := CollectTurnChangeRefs(turnMsgs)
 		if len(refs) == 0 {
 			return deliveryRenderKey{}
@@ -93,7 +97,7 @@ func BuildDeliveryCard(a *state.App, h *Host, view *state.SessionView, turnKey s
 						entry.SessionID, entry.CWD, entry.PreviewDiff = sid, cwd, nil
 						a.AgentRuntime.Workflow.Delivery.StorePrewarmed(sid, contentKey, sig, collected)
 						hydrateRestoredReviewPanels(a, h, cacheKey, entry)
-						a.Signals.Notify(kit.DomainChat)
+						a.ViewSignal(sid, view).BumpMessages()
 					})
 				})
 			}

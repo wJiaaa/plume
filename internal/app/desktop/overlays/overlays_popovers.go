@@ -42,7 +42,18 @@ func (a *view) buildNotifyMenu(win *state.WindowScope) {
 			a.app.Signals.Watch(kit.DomainOverlays)
 			_ = a.app.SidebarSignals().WatchSessions()
 			_ = a.app.WatchStageNav()
-			a.app.Signals.Watch(kit.DomainChat)
+			_ = a.app.WatchApprovalsRev()
+			_ = a.app.WatchAnyRunning()
+			_ = a.app.WatchViewsRev()
+			_ = a.app.PluginsSignals().WatchNotifs()
+			for _, sess := range a.app.Sessions {
+				if sess.Archived {
+					continue
+				}
+				if v := a.app.Views[sess.ID]; v != nil {
+					_ = a.app.ViewSignal(sess.ID, v).WatchRunning()
+				}
+			}
 			entries := a.notificationEntries(locales.In(c.Locale()))
 			keys := make([]string, len(entries))
 			byKey := make(map[string]int, len(entries))
@@ -163,16 +174,28 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 
 	r := theme.Reader()
 	overlay.PopoverHostKeyed(func() string {
-		a.app.Signals.Watch(kit.DomainOverlays)
-		a.app.Signals.Watch(kit.DomainComposer)
+		_ = ps.WatchTransientComposerPopoverOpen()
 		if ps != nil && ps.Pane != nil {
-			return ps.Pane.EnsureComposer().QuotePreviewID
+			comp := ps.Pane.EnsureComposer()
+			_ = comp.ComposerSignals().WatchDraftRev()
+			return comp.QuotePreviewID
 		}
+		_ = a.app.Composer.ComposerSignals().WatchDraftRev()
 		return a.app.Composer.QuotePreviewID
 	}, func(quoteID string) {
-		draft := &a.app.Composer.ComposerDraftState
+		comp := &a.app.Composer.ComposerUIState
 		if ps != nil && ps.Pane != nil {
-			draft = &ps.Pane.EnsureComposer().ComposerDraftState
+			comp = ps.Pane.EnsureComposer()
+		}
+		draft := &comp.ComposerDraftState
+		notifyQuoteChanged := func() {
+			if ps != nil && win.AnchorPaneID == ps.PaneID {
+				win.ClearAnchorPane()
+			}
+			comp.ComposerSignals().BumpDraft()
+			if ps != nil {
+				ps.SyncTransientComposerPopovers()
+			}
 		}
 		current, ok := draft.FindQuoteByID(quoteID)
 		if !ok {
@@ -200,10 +223,7 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 				draft.QuotePreviewID = ""
 				draft.QuoteChips.AnchorRect = ui.Rect{}
 				draft.QuoteChips.Version++
-				if ps != nil && win.AnchorPaneID == ps.PaneID {
-					win.ClearAnchorPane()
-				}
-				a.app.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
+				notifyQuoteChanged()
 			},
 			Body: func(_ ui.Element) {
 				rmTip := locales.ChatRemoveQuote
@@ -230,10 +250,7 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 						},
 						OnClick: func() {
 							draft.RemoveQuoteByID(current.Id)
-							if ps != nil && win.AnchorPaneID == ps.PaneID {
-								win.ClearAnchorPane()
-							}
-							a.app.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
+							notifyQuoteChanged()
 						},
 						Children: func(_ primitive.InteractiveState) {
 							kit.AnimatedIconGroup("quote-preview-rm-ic", icons.Close, 12, s.Color{})
@@ -263,10 +280,7 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 					draft.QuotePreviewID = ""
 					draft.QuoteChips.AnchorRect = ui.Rect{}
 					draft.QuoteChips.Version++
-					if ps != nil && win.AnchorPaneID == ps.PaneID {
-						win.ClearAnchorPane()
-					}
-					a.app.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
+					notifyQuoteChanged()
 				}
 				ui.Column().Style(s.Width(s.Fill), s.Padding(8, 8, 8, 12), s.Gap(6)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {

@@ -138,7 +138,6 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 		dumpHeaderUpdateShot(t, h, "h01c_available_split_light")
 		h.app.Composer.Panes.ClosePane(pane.SecondaryID)
 		h.syncLayoutSignals()
-		h.app.Signals.Notify(kit.DomainChat)
 		h.settle()
 	}
 
@@ -167,7 +166,6 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	h.tester.Resize(760, 640)
 	h.syncLayoutSignals()
 	h.app.PluginsSignals().BumpLightSlots()
-	h.app.Signals.Notify(kit.DomainChat)
 	h.settle()
 	crowdPill, okCrowd := h.tester.Find("更新 v0.4.2")
 	if !okCrowd {

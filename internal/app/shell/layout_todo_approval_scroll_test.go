@@ -76,14 +76,16 @@ func setupRound3TodoSession(t *testing.T, h *harness, sid string, running bool, 
 	h.app.AgentRuntime.Workflow.EnsureInit()
 	h.app.AgentRuntime.Workflow.TodoOpen[sv.UiKey()] = true
 	h.app.ReplaceSessionList([]session.Summary{{ID: sid, Title: "第三轮回归会话", CWD: "/tmp"}})
-	h.app.Views[sid] = sv
-	h.app.CurrentID = sid
+	attachTestSessionView(&h.app.App, sid, sv)
+	h.app.CommitActiveSession(sid)
+	h.app.SyncStageNav()
 	h.app.SetSidebarOpen(false)
 	h.setPanelOpen(false)
 	h.app.EnsurePanes()
 	if p := h.app.Composer.Panes.Primary; p != nil {
 		p.SessionID = sid
 	}
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 	return sv
@@ -189,7 +191,8 @@ func TestApprovalOverlayFloatsAboveComposerWithoutCompressingTranscript(t *testi
 		RespCh:    respCh,
 		ExpiresAt: h.now().Add(5 * time.Minute),
 	}}
-	h.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	h.app.BumpApprovals()
+	h.app.Signals.Notify(kit.DomainOverlays)
 	for range 20 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -382,12 +385,14 @@ func TestChatFullCanvasScrollZoneAndPanelAddStartTab(t *testing.T) {
 	sv := &state.SessionView{Id: sid, Messages: msgs}
 	cwd := t.TempDir()
 	h.app.ReplaceSessionList([]session.Summary{{ID: sid, Title: "全画布滚动与加号回归", CWD: cwd}})
-	h.app.Views[sid] = sv
-	h.app.CurrentID = sid
+	attachTestSessionView(&h.app.App, sid, sv)
+	h.app.CommitActiveSession(sid)
+	h.app.SyncStageNav()
 	h.app.EnsurePanes()
 	if p := h.app.Composer.Panes.Primary; p != nil {
 		p.SessionID = sid
 	}
+	notifyTestChatSignals(&h.app.App)
 	h.app.Signals.Notify()
 	h.settle()
 

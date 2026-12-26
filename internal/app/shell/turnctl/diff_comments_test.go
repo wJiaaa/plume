@@ -130,7 +130,7 @@ func TestSendDiffCommentsValidationBlankPageAndDirectSubmitWithoutHostBounce(t *
 	// 4. 欢迎页空框直投（sessionID == "" && CurrentID == ""）：直接创建草稿发轮并只弹 1 次成功提示。
 	a.CurrentID = ""
 	a.ActivePane().SessionID = ""
-	a.Draft = nil
+	a.DiscardDraftView(nil)
 	a.Composer.Input = ""
 	a.Composer.Attachments = nil
 	a.Composer.Quotes = nil
@@ -143,7 +143,7 @@ func TestSendDiffCommentsValidationBlankPageAndDirectSubmitWithoutHostBounce(t *
 		mu.Lock()
 		n := len(executed)
 		mu.Unlock()
-		return n == 2 && a.Draft == nil
+		return n == 2 && a.DraftView() == nil
 	})
 	if got := hasToastWithTitle(a, locales.GitP8CommentsSentToast(1), "success"); got != 1 {
 		t.Fatalf("欢迎页空框直投应精确推送 1 次成功提示，got=%d toasts=%+v", got, a.PendingToasts)
