@@ -283,8 +283,8 @@ func TestStreamReplyRemountWithPendingPaceNeverFlashesZero(t *testing.T) {
 		Text: prefix + "收尾新字。", CreatedAt: now, StartedAt: now, FinishedAt: now.Add(time.Second),
 	}
 	// 先模拟 Pace 已放出 prefix 但仍滞后于全文的真实状态。
-	anim.AdvanceReplyPrefix(&reply.Pace, prefix, false, now, false)
-	anim.AdvanceReplyPrefix(&reply.Pace, prefix, false, now.Add(time.Second), false)
+	anim.AdvanceReplyPrefixFor(&reply.Pace, prefix, false, now, false, "word", 0)
+	anim.AdvanceReplyPrefixFor(&reply.Pace, prefix, false, now.Add(time.Second), false, "word", 0)
 	reply.RevealedPrefix = len(prefix)
 	sv := &state.SessionView{Id: "sess-remount", Messages: []*state.ChatMessage{reply}}
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)

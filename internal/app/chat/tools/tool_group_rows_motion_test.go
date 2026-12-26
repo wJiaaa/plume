@@ -18,7 +18,6 @@ import (
 
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -72,7 +71,7 @@ func b3MakeCalls(n int) []state.ToolGroupMember {
 func b3NewGroupTester(t *testing.T, groupKey string, initMembers []state.ToolGroupMember, live, reduced bool) (*ui.Tester, *ui.Signal[[]state.ToolGroupMember]) {
 	t.Helper()
 	dark := b3DumpTheme() == "dark"
-	p := kit.PlumePalette(dark, s.Hex("#339cff"), 0)
+	p := theme.Compute(dark, s.Hex("#339cff"), 0)
 	if reduced {
 		p.Reduced = true
 	}

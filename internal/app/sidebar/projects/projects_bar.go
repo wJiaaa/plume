@@ -184,13 +184,13 @@ func (a *view) buildWorkspaceProjectChip(
 						}
 						return cur.Icon
 					})).Children(func() {
-						kit.AnimatedIcon(paneScopedKey(cp, "ws-proj-ico"), projIcon, 14, s.Color{}, projHover)
+						action.AnimatedIcon(paneScopedKey(cp, "ws-proj-ico"), projIcon, 14, s.Color{}, projHover)
 					})
 					ui.Text(projLabel).Style(
 						s.FontSize(uiSize), s.FontWeight(theme.WeightRegular), s.MaxWidth(200), s.SingleLine(true), s.MinWidth(0),
 					)
 					ui.Show(func() bool { return !showClear() }, func() {
-						kit.DropdownChevron(paneScopedKey(cp, "ws-proj-chev"), pickerOpenHere, 12, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted }))
+						action.DropdownChevron(paneScopedKey(cp, "ws-proj-chev"), pickerOpenHere, 12, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted }))
 					})
 					ui.Show(showClear, func() {
 						ui.Box().Style(s.Width(12), s.Height(12), s.NoShrink(true))
@@ -296,7 +296,7 @@ func (a *view) buildWorkspaceGitChip(
 						}
 						return cur.Icon
 					})).Children(func() {
-						kit.AnimatedIcon(paneScopedKey(cp, "ws-git-ico"), icons.GitBranch, 14, s.Color{}, gHover)
+						action.AnimatedIcon(paneScopedKey(cp, "ws-git-ico"), icons.GitBranch, 14, s.Color{}, gHover)
 					})
 					ui.Text(branch).Style(
 						s.FontSize(uiSize), s.FontWeight(theme.WeightRegular), s.MaxWidth(180), s.SingleLine(true), s.MinWidth(0),
@@ -312,7 +312,7 @@ func (a *view) buildWorkspaceGitChip(
 							}
 						})
 					}
-					kit.DropdownChevron(paneScopedKey(cp, "ws-git-chev"), branchOpenHere, 12, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted }))
+					action.DropdownChevron(paneScopedKey(cp, "ws-git-chev"), branchOpenHere, 12, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted }))
 				})
 			},
 		})

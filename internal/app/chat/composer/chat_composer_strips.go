@@ -609,7 +609,9 @@ func (a *view) composerAuxFlags(
 	}
 	rightBusy, planKey := false, cmp.Or(strings.TrimSpace(sv.Id), sv.UiKey())
 	if !isChild {
-		if envSt := a.app.EnvCardStateFor(pc.cp); envSt != nil {
+		if panePlan := a.app.PlanCardStateFor(pc.cp); panePlan != nil {
+			rightBusy = panePlan.IsRightPlanDocked() || panePlan.IsRightPlanAlive()
+		} else if envSt := a.app.EnvCardStateFor(pc.cp); envSt != nil {
 			_ = envSt.Version()
 			rightBusy = envSt.IsRightPlanDocked() || envSt.IsRightPlanAlive()
 		}

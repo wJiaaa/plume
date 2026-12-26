@@ -88,13 +88,13 @@ func TestSettingsGeneralPermissionDirectSetAndGlobalBypassConfirm(t *testing.T) 
 	if len(applied) != 1 || applied[0] != agent.PermissionAsk {
 		t.Fatalf("点击请求批准应直连 SetDefaultPermission(ask)，got=%v", applied)
 	}
-	if h.app.MainWindow().Confirms.Bypass != nil {
-		t.Fatalf("切到请求批准不应打开 Bypass 确认框：%#v", h.app.MainWindow().Confirms.Bypass)
+	if h.app.MainWindow().Confirms.PeekBypass() != nil {
+		t.Fatalf("切到请求批准不应打开 Bypass 确认框：%#v", h.app.MainWindow().Confirms.PeekBypass())
 	}
 
 	// 2. 切到「完全访问」必须打开全局 Bypass 确认框且不得提前调用 SetDefaultPermission(bypass)。
 	clickInSettingsPage(t, h, "完全访问")
-	cf := h.app.MainWindow().Confirms.Bypass
+	cf := h.app.MainWindow().Confirms.PeekBypass()
 	if cf == nil || !cf.IsGlobal {
 		t.Fatalf("点击完全访问应打开全局 Bypass 确认框 (IsGlobal=true)，got=%#v", cf)
 	}

@@ -149,7 +149,7 @@ func TestExternalPanelShortcutGlobalAndRichInputWiring(t *testing.T) {
 	// 2. 尝试抢占核心键 Mod+K 必须被拦截，Cmd+K 仍打开命令面板而非 hijack 面板。
 	h.tester.Key(ui.Cmd, ui.KeyK)
 	h.settle()
-	if !h.app.MainWindow().CmdK.Open {
+	if !h.app.MainWindow().CmdK.IsOpen() {
 		t.Fatal("核心快捷键 Cmd+K 仍应打开命令面板，不得被外部插件抢占")
 	}
 	if h.app.panelCtrl.IsPanelOpen() {

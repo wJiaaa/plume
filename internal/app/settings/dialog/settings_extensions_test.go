@@ -252,8 +252,8 @@ func renderDialogCodexSettingsCard() {
 
 func TestPluginsDetailDrillDownBreadcrumbAndVisualSnapshots(t *testing.T) {
 	app := newNarrowSettingsApp(t)
-	app.Settings.SettingsOpen = true
-	app.Settings.SettingsSection = state.SecPlugins
+	app.Settings.SetOpen(true)
+	app.Settings.SetSection(state.SecPlugins)
 
 	m := locales.In("zh-Hans")
 	dark := ui.NewSignal(true)
@@ -422,8 +422,8 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 	renderSection := func(t *testing.T, slots *PluginSlotsHost, sec state.SettingsSectionID) (*view, *ui.Tester) {
 		t.Helper()
 		app := newNarrowSettingsApp(t)
-		app.Settings.SettingsOpen = true
-		app.Settings.SettingsSection = sec
+		app.Settings.SetOpen(true)
+		app.Settings.SetSection(sec)
 		host := newNarrowSettingsHost()
 		host.Plugins = slots
 		v := newView(app, host)
@@ -574,8 +574,8 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 
 func TestPluginSlotsNavEntriesToggleAndSideChatFallback(t *testing.T) {
 	app := newNarrowSettingsApp(t)
-	app.Settings.SettingsOpen = true
-	app.Settings.SettingsSection = state.SettingsSectionID(externalSettingsSectionPrefix + "vendor.custom")
+	app.Settings.SetOpen(true)
+	app.Settings.SetSection(state.SettingsSectionID(externalSettingsSectionPrefix + "vendor.custom"))
 
 	var toggledID string
 	var toggledEnabled bool
@@ -654,8 +654,8 @@ func TestPluginSlotsNavEntriesToggleAndSideChatFallback(t *testing.T) {
 
 func TestGeneralSettingsPluginRowsEmbeddedAndDeferredPrewarm(t *testing.T) {
 	app := newNarrowSettingsApp(t)
-	app.Settings.SettingsOpen = false
-	app.Settings.SettingsSection = state.SecGeneral
+	app.Settings.SetOpen(false)
+	app.Settings.SetSection(state.SecGeneral)
 
 	refreshCalls := 0
 	host := newNarrowSettingsHost()
@@ -725,8 +725,8 @@ func TestPluginNativeSettingsChildOverlayGuardBlocksSettingsClose(t *testing.T) 
 		activeOverlay := true
 		var gotPID string
 		app := newNarrowSettingsApp(t)
-		app.Settings.SettingsOpen = true
-		app.Settings.SettingsSection = tc.sec
+		app.Settings.SetOpen(true)
+		app.Settings.SetSection(tc.sec)
 		host := newNarrowSettingsHost()
 		host.Plugins = &PluginSlotsHost{
 			HasChildOverlay: func(pluginID string) bool {

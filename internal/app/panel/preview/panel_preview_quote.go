@@ -242,17 +242,9 @@ func (a *view) watchPreviewSelectionOverlayBlocked(st *TabState, winScope *state
 		} else if st != nil {
 			winID = st.Owner.WindowID
 		}
-		modalOpen := a.app.WatchPopoutModalOpen(winID)
-		popoverOpen := false
-		if winScope != nil {
-			_ = winScope.WatchWindowOverlayVersion()
-			popoverOpen = winScope.AnchorPaneID != "" || winScope.HasAnyPanePopoverOpen()
-		}
-		return treeOpen || modalOpen || popoverOpen
+		return treeOpen || a.app.WatchPopoutModalOpen(winID) || winScope.WatchHasPanePopoverOrAnchor()
 	}
-	_ = a.app.WatchOverlayVersion()
-	anyOpen := a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen()
-	return treeOpen || anyOpen
+	return treeOpen || (a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen())
 }
 
 func (a *view) mountPreviewSelectionQuoteHost(st *TabState, q *state.SelectionQuoteState, src previewSelQuoteSource) {

@@ -19,7 +19,8 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildToolbar(st *usageViewState, c *ui.Context) {
+func buildToolbar(st *usageViewState) {
+	c := ui.Current()
 	r := theme.Reader()
 
 	rangeOpts := []form.SegmentedOption{
@@ -132,7 +133,7 @@ func buildToolbar(st *usageViewState, c *ui.Context) {
 				},
 			})
 
-			bindProviderMenu(st, c, provBtn)
+			bindProviderMenu(st, provBtn)
 
 			searchPlaceholderFn := func() string { return liveMsgs(c).UsageSearchPlaceholder() }
 			searchBox := form.SearchBox(form.SearchBoxSpec{
@@ -189,7 +190,8 @@ type providerOption struct {
 	title func() string
 }
 
-func bindProviderMenu(st *usageViewState, c *ui.Context, anchor ui.Element) {
+func bindProviderMenu(st *usageViewState, anchor ui.Element) {
+	c := ui.Current()
 	m := anchor.MenuBase(st.providerMenuOpenSig)
 	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
 	anchor.Role(ui.RoleButton).HasPopup(ui.PopupMenu)

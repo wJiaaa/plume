@@ -8,10 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wJiaaa/plume/pkg/pluginapi"
-
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -20,6 +19,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
@@ -176,7 +176,7 @@ func (a *view) buildGitHistoryView(tabID int, st *TabState) {
 				return
 			}
 			if hk.count == 0 {
-				kit.PanelPlaceholder(kit.PlaceholderSpec{
+				feedback.EmptyState(feedback.EmptySpec{
 					Key:       fmt.Sprintf("git-hist-empty-%d", tabID),
 					Icon:      icons.GitCommit,
 					IconSize:  30,

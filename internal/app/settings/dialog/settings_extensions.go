@@ -75,17 +75,27 @@ func (a *view) deactivateExtSettings() {
 }
 
 func (a *view) hasExtSettingsChildOverlay() bool {
-	switch a.app.Settings.SettingsSection {
+	return a.hasExtSettingsChildOverlayFor(a.app.Settings.WatchSection(), false)
+}
+
+func (a *view) hasExtSettingsChildOverlayFor(sec state.SettingsSectionID, blockingOnly bool) bool {
+	switch sec {
 	case state.SecDefaultModels:
-		return a.host != nil && a.host.defaultModels != nil && a.host.defaultModels.HasChildOverlay()
+		return a.defaultModelsState().HasChildOverlay()
 	case state.SecWebSearch:
-		return a.host != nil && a.host.webSearch != nil && a.host.webSearch.HasChildOverlay()
+		return a.webSearchState().HasChildOverlay()
 	case state.SecMemory:
-		return a.host != nil && a.host.memory != nil && a.host.memory.HasChildOverlay()
+		return a.memorySettingsState().HasChildOverlay()
 	default:
-		if pid, ok := pluginIDForSettingsSection(a.app.Settings.SettingsSection); ok {
-			if p := a.pluginSlots(); p != nil && p.HasChildOverlay != nil && p.HasChildOverlay(pid) {
-				return true
+		if pid, ok := pluginIDForSettingsSection(sec); ok {
+			if p := a.pluginSlots(); p != nil {
+				_ = a.app.PluginsSignals().WatchUIMount()
+				if blockingOnly && p.HasModalOverlay != nil {
+					return p.HasModalOverlay(pid)
+				}
+				if p.HasChildOverlay != nil {
+					return p.HasChildOverlay(pid)
+				}
 			}
 		}
 		return false
@@ -364,7 +374,7 @@ func (a *view) isPluginEnabledForSettings(pluginID string) bool {
 func (a *view) buildPluginDrivenSettingsPage(pluginID string, title, intro, disabledMsg func() string, icon *ui.SVG, requireEnabled bool) {
 	r := theme.Reader()
 	ui.Column().Key("plugin-settings-page-"+pluginID).Style(s.Width(s.Fill), s.Gap(22)).Children(func() {
-		kit.SettingsPageHeader(table.PageHeaderSpec{
+		table.PageHeader(table.PageHeaderSpec{
 			Key:      "plugin-settings-header-" + pluginID,
 			Icon:     icon,
 			Title:    title,

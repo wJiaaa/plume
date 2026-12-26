@@ -71,6 +71,8 @@ type Host struct {
 	ToggleCmdK                    func()
 	ToggleSidebarClean            func()
 	UnreadNotificationCount       func() int
+
+	sidebarResizer layout.EdgeResizerState
 }
 
 func (h *Host) orEmpty() *Host {
@@ -86,7 +88,6 @@ func (h *Host) metersHostFor(a *state.App) *railmeters.Host {
 	sb := a.SidebarSignals()
 	return &railmeters.Host{
 		HasModalBackdropOpen: h.HasModalBackdropOpen,
-		WatchOverlayVersion:  a.WatchOverlayVersion,
 		WatchRev: func() uint64 {
 			ps := a.PluginsSignals()
 			rev := ps.WatchLightSlots() + ps.WatchCatalog()
@@ -101,10 +102,17 @@ func (h *Host) metersHostFor(a *state.App) *railmeters.Host {
 			if a.Host.IsWindowFocused != nil && !a.Host.IsWindowFocused() {
 				return true
 			}
-			return a.Settings.SettingsOpen || win.CmdK.Open ||
-				win.Lightbox.Active != nil || win.NotifyOpen || a.SessionList.Menu != nil ||
-				a.Workspace.ProjectMenu != nil || a.SessionList.Groups.Menu != nil || a.SessionList.ProjectSortMenuOpen ||
-				win.HasAnyPanePopoverOpen() || (a.Host.IsPanelAddMenuOpen != nil && a.Host.IsPanelAddMenuOpen())
+			if a.Settings.WatchOpen() || win.CmdK.WatchOpen() || win.Lightbox.WatchOpen() || win.WatchNotifyOpen() || win.WatchAnyPanePopoverOpen() {
+				return true
+			}
+			if _ = sb.WatchMenus(); a.SessionList.Menu != nil || a.Workspace.ProjectMenu != nil || a.SessionList.Groups.Menu != nil || a.SessionList.ProjectSortMenuOpen {
+				return true
+			}
+			if a.Host.IsPanelAddMenuOpen != nil {
+				_ = a.PanelSignals().WatchPanelModal()
+				return a.Host.IsPanelAddMenuOpen()
+			}
+			return false
 		},
 		ClosePopovers:      win.CloseTransientPopovers,
 		OpenPluginSettings: h.OpenPluginSettings,
@@ -134,16 +142,6 @@ func BuildTopRightMeters(a *state.App, h *Host, topBarH, right, winW float32, wi
 // BuildTopRightMetersInline 在 Windows/Linux 顶带右侧内联渲染紧凑用量环组。
 func BuildTopRightMetersInline(a *state.App, h *Host, winW float32, withSeparator bool) {
 	railmeters.BuildTopRightInline(&a.SessionList.RailMeter, h.metersHostFor(a), winW, withSeparator)
-}
-
-// BuildSessionTreeNodes 按已缓存的父子嵌套树渲染一组项目内会话，支持项目内拖拽排序与跨区拖入逻辑分组。
-func BuildSessionTreeNodes(a *state.App, h *Host, keyPrefix string, projectID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time) {
-	newView(a, h).buildSessionTreeNodes(keyPrefix, "project", projectID, nodes, rootIDs, draggable, now)
-}
-
-// BuildSessionTreeNodesFor 按指定来源分区（"group"/"project"/"loose"）渲染父子会话树并绑定组内排序与跨区拖拽。
-func BuildSessionTreeNodesFor(a *state.App, h *Host, keyPrefix, sourceKind, containerID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time) {
-	newView(a, h).buildSessionTreeNodes(keyPrefix, sourceKind, containerID, nodes, rootIDs, draggable, now)
 }
 
 // SidebarLiveLayout 描述左侧常驻侧栏的响应式几何源，拖拽调宽与开合滑行期间零重建更新样式。
@@ -178,8 +176,8 @@ func BuildSidebarShortcutsPicker(a *state.App, h *Host) {
 }
 
 // BuildSidebarResizer 渲染侧栏右缘拖拽调宽热区，通过可选信号回写当前宽度与拖动状态。
-func BuildSidebarResizer(a *state.App, winW, sidebarW, maxSidebarW, openProgress, topInset float32, widthSig *ui.Signal[float32], activeSig *ui.Signal[bool]) ui.Element {
-	return newView(a, nil).buildSidebarResizer(winW, sidebarW, maxSidebarW, openProgress, topInset, widthSig, activeSig)
+func BuildSidebarResizer(a *state.App, h *Host, winW, sidebarW, maxSidebarW, openProgress, topInset float32, widthSig *ui.Signal[float32], activeSig *ui.Signal[bool]) ui.Element {
+	return newView(a, h).buildSidebarResizer(winW, sidebarW, maxSidebarW, openProgress, topInset, widthSig, activeSig)
 }
 
 // BuildTopToolbarForPage 渲染支持隐藏侧栏开关与挂接 PageToolbar 扩展槽的浮动顶栏导航控制区。
@@ -219,11 +217,12 @@ func (a *view) buildSidebarResizer(winW, sidebarW, maxSidebarW, openProgress, to
 		}
 		return winW
 	}
+	resetting := false
 	commit := func() {
 		a.app.SavePreferences()
 		a.app.BumpSidebarWidth()
 	}
-	return kit.BuildEdgeResizer(&a.app.SidebarResizer, kit.EdgeResizerSpec{
+	return layout.EdgeResizer(&a.host.sidebarResizer, layout.EdgeResizerSpec{
 		Key:           "sidebar-resizer",
 		Enabled:       a.app.SidebarOpen && openProgress >= 0.99,
 		TopInset:      topInset,
@@ -242,15 +241,22 @@ func (a *view) buildSidebarResizer(winW, sidebarW, maxSidebarW, openProgress, to
 		// 左缘仅探入侧栏 2px，完整避让侧栏右侧 2px 内缩的 4–6px 滚动条滑块。
 		LeftX: func(w float32) float32 { return w - 2 },
 		OnChange: func(w float32) {
+			if resetting {
+				resetting = false
+				return
+			}
 			a.app.Prefs.SetSidebarWidth(w)
 			a.app.BumpSidebarWidth()
 		},
 		OnReset: func() {
-			// EdgeResizer 先调用 OnReset 再调用 applyWidth，须先落写默认宽度再执行落盘。
+			// EdgeResizer 双击复位会先调 OnReset 再调 applyWidth -> OnChange；
+			// 标记 resetting 拦截紧随其后的 OnChange，保证只写一次默认宽度、落盘一次且仅递增一次 SidebarWidthRev。
+			resetting = true
 			a.app.Prefs.SetSidebarWidth(kit.SidebarDefaultWidth)
 			commit()
 		},
-		OnCommit: commit,
+		OnCommit:    commit,
+		OnDragState: a.app.SetSidebarResizerDragging,
 	}).Label(locales.SidebarResizeLabel)
 }
 
@@ -310,7 +316,7 @@ func (a *view) buildTopToolbarControlsForPage(showSidebarToggle bool, pageToolba
 		Icon:             icons.ArrowLeft,
 		Label:            locales.ToolbarBack,
 		Tooltip:          locales.ToolbarBack,
-		TooltipPlacement: kit.TooltipBottom,
+		TooltipPlacement: theme.TooltipBottom,
 		Size:             28,
 		IconSize:         15,
 		Radius:           r.Peek().RBtn,
@@ -322,7 +328,7 @@ func (a *view) buildTopToolbarControlsForPage(showSidebarToggle bool, pageToolba
 		Icon:             icons.ArrowRight,
 		Label:            locales.ToolbarForward,
 		Tooltip:          locales.ToolbarForward,
-		TooltipPlacement: kit.TooltipBottom,
+		TooltipPlacement: theme.TooltipBottom,
 		Size:             28,
 		IconSize:         15,
 		Radius:           r.Peek().RBtn,
@@ -334,7 +340,7 @@ func (a *view) buildTopToolbarControlsForPage(showSidebarToggle bool, pageToolba
 		Icon:             icons.Search,
 		Label:            locales.RailSearch,
 		Tooltip:          func() string { return locales.RailCommandPaletteTooltip(kit.ShortcutLabel("K")) },
-		TooltipPlacement: kit.TooltipBottom,
+		TooltipPlacement: theme.TooltipBottom,
 		Size:             28,
 		IconSize:         15,
 		Radius:           r.Peek().RBtn,

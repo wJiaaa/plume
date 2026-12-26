@@ -31,7 +31,7 @@ func TestPanelMaximizeKeepsShellAndHeader(t *testing.T) {
 	ctrl := NewController(a, h)
 	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
 
-	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	sig := ui.NewSignal(pal)
 	maxP := ui.NewSignal(float32(0))
 	width := ui.NewSignal(float32(460))
@@ -108,7 +108,7 @@ func TestPanelMaximizeSmoothlyReflowsMarkdownWithoutRebuild(t *testing.T) {
 	ctrl := NewController(a, h)
 	preview.OpenFilePreview(a, h.Preview, mdPath)
 
-	sig := ui.NewSignal(kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5))
+	sig := ui.NewSignal(theme.Compute(false, state.AccentPresets[0].Color, 0.5))
 	maxP := ui.NewSignal(float32(0))
 	width := ui.NewMemo(func() float32 { return 460 + 800*maxP.Get() })
 	tester := ui.NewTester(func() {
@@ -207,7 +207,7 @@ func TestPanelMaximizeReflowsLargeSoftWrapCodeEditorLive(t *testing.T) {
 	ctrl := NewController(a, h)
 	preview.OpenFilePreview(a, h.Preview, codePath)
 
-	sig := ui.NewSignal(kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5))
+	sig := ui.NewSignal(theme.Compute(false, state.AccentPresets[0].Color, 0.5))
 	maxP := ui.NewSignal(float32(0))
 	width := ui.NewMemo(func() float32 { return 500 + 760*maxP.Get() })
 	tester := ui.NewTester(func() {
@@ -322,7 +322,7 @@ func TestPanelMaximizeAndRestoreKeepsStartPaneCentered(t *testing.T) {
 	ctrl := NewController(a, h)
 	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
 
-	sig := ui.NewSignal(kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5))
+	sig := ui.NewSignal(theme.Compute(false, state.AccentPresets[0].Color, 0.5))
 	maxP := ui.NewSignal(float32(0))
 	const (
 		winW    float32 = 1200
@@ -421,7 +421,7 @@ func TestTopRowMaximizeKeepsActionButtonsPinned(t *testing.T) {
 	ctrl := NewController(a, h)
 	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
 
-	sig := ui.NewSignal(kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5))
+	sig := ui.NewSignal(theme.Compute(false, state.AccentPresets[0].Color, 0.5))
 	maxP := ui.NewSignal(float32(0))
 	const (
 		frameOuterW float32 = 988

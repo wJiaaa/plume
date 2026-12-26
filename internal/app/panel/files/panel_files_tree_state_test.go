@@ -284,3 +284,45 @@ func TestFileTreeUnloadedDirWithNilRuntimeDoesNotSpin(t *testing.T) {
 	}
 	assertNoReactiveIssues(t, tt)
 }
+
+func TestFileTreeRenameDirectoryMigratesDescendantSelectionCursorAnchorAndExpanded(t *testing.T) {
+	root := t.TempDir()
+	srcDir := filepath.Join(root, "src")
+	srcSub := filepath.Join(srcDir, "sub")
+	srcFileA := filepath.Join(srcDir, "a.go")
+	srcFileB := filepath.Join(srcSub, "b.go")
+	siblingDir := filepath.Join(root, "src2")
+	siblingFile := filepath.Join(siblingDir, "keep.go")
+	libDir := filepath.Join(root, "lib")
+	libSub := filepath.Join(libDir, "sub")
+	libFileA := filepath.Join(libDir, "a.go")
+	libFileB := filepath.Join(libSub, "b.go")
+
+	st := &TabState{RootPath: root}
+	st.setDirExpanded(srcDir, true)
+	st.setDirExpanded(srcSub, true)
+	st.setDirExpanded(siblingDir, true)
+	st.SetSelectedPath(srcFileA)
+	st.selectedSet().Add(treeNodeKey(srcFileB))
+	st.selectedSet().Add(treeNodeKey(siblingFile))
+
+	st.renameNodePath(srcDir, libDir)
+
+	if st.selectedPath() != libFileA {
+		t.Fatalf("重命名目录 src -> lib 后游标应迁移至 %q，got=%q", libFileA, st.selectedPath())
+	}
+	if st.anchorPath != libFileA {
+		t.Fatalf("重命名目录 src -> lib 后范围选择锚点应迁移至 %q，got=%q", libFileA, st.anchorPath)
+	}
+	wantSelected := []string{libFileA, libFileB, siblingFile}
+	slices.Sort(wantSelected)
+	if got := st.selectedPaths(); !slices.Equal(got, wantSelected) {
+		t.Fatalf("重命名目录 src -> lib 后多选集合应迁移子孙且保留无关前缀兄弟：got=%v want=%v", got, wantSelected)
+	}
+	if !st.isDirExpanded(libDir) || !st.isDirExpanded(libSub) || !st.isDirExpanded(siblingDir) {
+		t.Fatalf("重命名目录后展开态应迁移至 lib 与 lib/sub 并保留 src2：expanded=%v", st.expandedPathMap())
+	}
+	if st.isDirExpanded(srcDir) || st.isDirExpanded(srcSub) {
+		t.Fatalf("重命名目录后旧展开键 src/src/sub 应移除：expanded=%v", st.expandedPathMap())
+	}
+}

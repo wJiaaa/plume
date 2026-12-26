@@ -9,8 +9,8 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
@@ -146,7 +146,7 @@ func (a *view) buildAnimatedShortcutRowSlot(
 	st := &a.app.SessionList.Shortcuts
 	isPinnedFn := func() bool { return isShortcutPinned(snapMemo.Get(), item.ID) }
 	reducedFn := func() bool { return a.app.ReduceMotion() || r.Get().Reduced }
-	rowP := anim.AnimateToOrJump(func() float32 {
+	rowP := theme.AnimateToOrJump(func() float32 {
 		if isPinnedFn() {
 			return 1
 		}
@@ -246,7 +246,7 @@ func (a *view) buildSidebarShortcutRow(
 	})
 	theme.RepaintOn(shell, r)
 
-	pillP := anim.AnimateToOrJump(func() float32 {
+	pillP := theme.AnimateToOrJump(func() float32 {
 		if activeFn() {
 			return 1
 		}
@@ -280,7 +280,7 @@ func (a *view) buildSidebarShortcutRow(
 						}
 						return cur.Icon
 					})).Children(func() {
-						kit.AnimatedIcon(rowKey+"-icon", initItem.Icon, 15, s.Color{}, func() bool {
+						action.AnimatedIcon(rowKey+"-icon", initItem.Icon, 15, s.Color{}, func() bool {
 							return !closingFn() && hoveredSig.Get() && !isDragging()
 						})
 					})

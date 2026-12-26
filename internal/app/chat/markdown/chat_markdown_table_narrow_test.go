@@ -3,16 +3,17 @@ package markdown
 
 import (
 	"fmt"
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
-	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
-	"plume/internal/core/session"
-	uimd "plume/internal/ui/engines/markdown"
-	"plume/internal/ui/tokens/theme"
 	"strings"
 	"testing"
 	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	"plume/internal/core/session"
+	uimd "plume/internal/ui/engines/markdown"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestMarkdownTableWrappedNineColumnsScrollsRealOverflow(t *testing.T) {
@@ -30,7 +31,7 @@ func TestMarkdownTableWrappedNineColumnsScrollsRealOverflow(t *testing.T) {
 			cp.SessionID = sid
 			key := formatTableKey(cp.ID, sid, 401, 0)
 			app.Composer.MdTableWrap = map[string]bool{key: true}
-			pal := kit.PlumePalette(true, s.RGB(51, 156, 255), 0.5)
+			pal := theme.Compute(true, s.RGB(51, 156, 255), 0.5)
 			var opts *uimd.Options
 			var host ui.Element
 			tt := ui.NewTester(func() {

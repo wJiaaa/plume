@@ -135,17 +135,17 @@ func computeRunningRowBudget(d runningRowDemand) runningRowBudget {
 		}
 	}
 	if d.hasPhrase {
-		// 扣除实际展示读数后把全部剩余宽度让给短语（同时扣 2px 留给 PlumeSwapTextContinuousMax 尾部裕量）。
+		// 扣除实际展示读数后把全部剩余宽度让给短语（同时预留 2px 尾部裕量）。
 		b.phraseMaxW = max(float32(24), avail-baseUsed-usedReadouts-2)
 	}
 	return b
 }
 
-func measureRunningLabelW(c *ui.Context, text string) float32 {
-	if text == "" || c == nil {
+func measureRunningLabelW(text string) float32 {
+	if text == "" {
 		return 0
 	}
-	return c.ShapeText(text, s.Of(s.FontSize(13), s.FontFeatures("tnum")), 0).Width
+	return ui.Current().ShapeText(text, s.Of(s.FontSize(13), s.FontFeatures("tnum")), 0).Width
 }
 
 // HandoffSnapshot 记录运行指示行在交接给流式正文前的最后视觉内容（纯值快照，零 UI 句柄）。
@@ -372,10 +372,10 @@ func BuildHandoffOverlay(
 		row.AccessHidden(true)
 		rowSize := row.Size()
 		hasPhrase := strings.TrimSpace(snap.Phrase) != ""
-		elapsedW := measureRunningLabelW(c, snap.ElapsedText)
-		tokensW := measureRunningLabelW(c, snap.TokensText)
-		rateW := measureRunningLabelW(c, snap.RateText)
-		stageW := measureRunningLabelW(c, snap.StatusText)
+		elapsedW := measureRunningLabelW(snap.ElapsedText)
+		tokensW := measureRunningLabelW(snap.TokensText)
+		rateW := measureRunningLabelW(snap.RateText)
+		stageW := measureRunningLabelW(snap.StatusText)
 		budgetMemo := ui.NewMemo(func() runningRowBudget {
 			return computeRunningRowBudget(runningRowDemand{
 				rowW:       rowSize.Get().Width,
@@ -418,7 +418,7 @@ func BuildHandoffOverlay(
 				}
 				if hasPhrase {
 					ui.Box().Style(s.Width(runningBrandPhraseGap), s.NoShrink(true))
-					// 补齐 2pt 右边距对齐 PlumeSwapTextContinuousMax 的 targetW = textW + 2，并在窄宽下应用相同 phraseMaxW 单行截断，确保交接首帧零横跳、零换行重叠。
+					// 补齐 2pt 右边距对齐短语宽度测量的 2px 尾部裕量，并在窄宽下应用相同 phraseMaxW 单行截断，确保交接首帧零横跳、零换行重叠。
 					ui.Box().Style(
 						s.Padding(0, 2, 0, 0),
 						s.NoShrink(true),

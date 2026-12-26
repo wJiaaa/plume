@@ -13,9 +13,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -133,7 +133,7 @@ func TestTurnAnchorChoreographedGlideAndStaggeredReveal(t *testing.T) {
 	if turnAnchorWaitingForGlide(fakeVP, baseT.Add(40*time.Millisecond), baseT) {
 		t.Fatalf("用户中断或提前退出滑行后应立刻放行气泡，绝不卡死隐藏")
 	}
-	if y, sc, done := anim.UserBubbleArriveTransform(260 * time.Millisecond); sc <= 1.0 || y >= 0 || done {
+	if y, sc, done := motion.UserBubbleArriveTransform(260 * time.Millisecond); sc <= 1.0 || y >= 0 || done {
 		t.Fatalf("落位后应复用 Plume 原生过冲微弹曲线：y=%.2f sc=%.4f done=%v", y, sc, done)
 	}
 	if a, _, done := turnAnchorTailReveal(40 * time.Millisecond); a != 0 || done {

@@ -14,9 +14,9 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
 )
 
 type testRailPageEntry struct {
@@ -128,7 +128,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 		PluginSlotsHost: fx.pluginSlotsHost(),
 		OpenSession:     func(string) { openNewCount++ },
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -342,7 +342,7 @@ func TestSidebarShortcutsEnterExitCollapseAnimation(t *testing.T) {
 		PluginSlotsHost: fx.pluginSlotsHost(),
 	}
 	// 非减弱动效：验证新增项自 0 平滑展开、移出项原地平滑收拢，而非硬闪现/硬蒸发。
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 
 	tester := ui.NewTester(func() {
@@ -402,7 +402,7 @@ func TestSidebarShortcutsNarrowWindowAutoClosesDrawer(t *testing.T) {
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -438,7 +438,7 @@ func TestSidebarFooterToolsNotifyPluginSlotAndNoDuplicateUpdate(t *testing.T) {
 		},
 		UnreadNotificationCount: func() int { return 2 },
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -466,14 +466,14 @@ func TestSidebarFooterToolsNotifyPluginSlotAndNoDuplicateUpdate(t *testing.T) {
 		t.Fatalf("点击左下角通知按钮失败: %v", err)
 	}
 	tester.Frame()
-	if !a.MainWindow().NotifyOpen {
+	if !a.MainWindow().IsNotifyOpen() {
 		t.Fatal("点击左下角通知按钮应打开通知中心浮层")
 	}
 	if err := tester.Click(m.RailNotifications()); err != nil {
 		t.Fatalf("再次点击左下角通知按钮失败: %v", err)
 	}
 	tester.Frame()
-	if a.MainWindow().NotifyOpen {
+	if a.MainWindow().IsNotifyOpen() {
 		t.Fatal("再次点击通知按钮应关闭通知中心浮层")
 	}
 
@@ -495,7 +495,7 @@ func TestSidebarShortcutsPickerMinimalSingleLineStyle(t *testing.T) {
 	}
 
 	for _, dark := range []bool{false, true} {
-		p := kit.PlumePalette(dark, state.AccentPresets[0].Color, 0.5)
+		p := theme.Compute(dark, state.AccentPresets[0].Color, 0.5)
 		p.Reduced = true
 
 		tester := ui.NewTester(func() {

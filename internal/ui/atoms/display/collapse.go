@@ -1,4 +1,4 @@
-// collapse.go 提供平滑高度折叠容器（CollapsibleBlock / Collapse）与双级临界阻尼弹簧行露出（RevealRows）。
+// collapse.go 提供平滑高度折叠容器（Collapse / CollapseDynamic / CollapseSpring）与双级临界阻尼弹簧行露出（RevealRows）。
 package display
 
 import (
@@ -15,13 +15,9 @@ import (
 
 const (
 	collapseDuration = 240 * time.Millisecond
-	revealRowsTauMs  = 70.0
+	// RevealRowsTauMs 是双级串联临界阻尼弹簧的时间常数（毫秒），供行露出与工具组展开动效共用。
+	RevealRowsTauMs = 70.0
 )
-
-// CollapsibleBlock 使用参与布局流的平滑高度裁切与透明度缓动展开/收起分组与说明块。
-func CollapsibleBlock[V ui.BoolValue](key string, open V, reduced bool, body func()) {
-	Collapse(key, open, reduced, body)
-}
 
 // Collapse 以同步的 240ms 高度裁切与联动透明度缓动展开/收起内容：
 // 消除收起中段透明度提前清零导致的空白残影空洞，并在裁切底边叠加柔化渐隐防止文字横向硬腰斩；
@@ -33,11 +29,6 @@ func Collapse[V ui.BoolValue](key string, open V, reduced bool, fn func()) ui.Re
 
 // CollapseDynamic 与 Collapse 行为一致，但通过 reducedFn 实时感知「减弱动态效果」热切换而不重建子树。
 func CollapseDynamic[V ui.BoolValue](key string, open V, reducedFn func() bool, fn func()) ui.Reader[float32] {
-	return CollapseDynamicWithFadeBg(key, open, reducedFn, s.Color{}, fn)
-}
-
-// CollapseDynamicWithFadeBg 保留表面参数的调用契约，裁切底缘统一通过真 Alpha 渐隐透出实际背景。
-func CollapseDynamicWithFadeBg[V ui.BoolValue](key string, open V, reducedFn func() bool, _ s.Color, fn func()) ui.Reader[float32] {
 	return collapseWith(key, open, reducedFn, ui.Animation{Duration: collapseDuration, Ease: theme.EasePlumeOut}, fn)
 }
 
@@ -267,7 +258,7 @@ func RevealRows[N motion.IntValue](key string, rowCount N, live, reduced bool, f
 		}
 		dtMs := min(50.0, float64(f.Delta)/float64(time.Millisecond))
 		if pendingRows == 0 && dtMs > 0 {
-			omega := 1.0 / revealRowsTauMs
+			omega := 1.0 / RevealRowsTauMs
 			AdvanceSpring(&ramp, 0, omega, dtMs)
 			AdvanceSpring(&shown, ramp.At, 2*omega, dtMs)
 			if shown.At < 0.5 && ramp.At < 0.5 {
@@ -360,7 +351,7 @@ func RevealEntrance(key string, live, reduced bool, fn func()) {
 			targetH, ramp.At, shown.At = innerH, min(ramp.At, innerH), min(shown.At, innerH)
 		}
 		if dtMs := min(50.0, float64(f.Delta)/float64(time.Millisecond)); dtMs > 0 {
-			omega := 1.0 / revealRowsTauMs
+			omega := 1.0 / RevealRowsTauMs
 			AdvanceSpring(&ramp, 0, omega, dtMs)
 			AdvanceSpring(&shown, ramp.At, 2*omega, dtMs)
 			if shown.At < 0.5 && ramp.At < 0.5 {

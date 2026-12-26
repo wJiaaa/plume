@@ -117,7 +117,6 @@ func BuildEffortFooter(spec EffortFooterSpec) {
 	if len(spec.Stops) <= 1 {
 		return
 	}
-	c := ui.Current()
 	pal := theme.Reader()
 	readRed := spec.Reduced
 	if readRed == nil {
@@ -158,7 +157,7 @@ func BuildEffortFooter(spec EffortFooterSpec) {
 		}
 		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(4)).Children(func() {
 			buildSteppedEffortDotSlider(keyPrefix, spec.Stops, curIdxMemo, hoverIdxSig, maxIdx, spec.SliderLabel, readRed, pal, commitIdx)
-			buildEffortStopLabels(c, keyPrefix, spec.Stops, curIdxMemo, hoverIdxSig, pal, func(idx int) {
+			buildEffortStopLabels(keyPrefix, spec.Stops, curIdxMemo, hoverIdxSig, pal, func(idx int) {
 				hoverIdxSig.Set(-1)
 				commitIdx(idx)
 			})
@@ -378,7 +377,6 @@ func buildSteppedEffortDotSlider(
 }
 
 func buildEffortStopLabels(
-	c *ui.Context,
 	keyPrefix string,
 	stops []EffortStop,
 	curIdxMemo *ui.Memo[int],
@@ -386,6 +384,7 @@ func buildEffortStopLabels(
 	pal ui.Reader[theme.Palette],
 	onPick func(int),
 ) {
+	c := ui.Current()
 	maxIdx := len(stops) - 1
 	labelFns := make([]func() string, len(stops))
 	for i, opt := range stops {

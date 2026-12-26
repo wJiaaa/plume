@@ -185,7 +185,7 @@ func RunManualCompaction(d ManualCompactDeps) bool {
 	})
 	d.View.SyncEnvCompactionCount()
 	deskwin.NotifyPopoutWindows(d.App)
-	bumpComposerDraftForSession(d.App, sid)
+	BumpComposerDraftForSession(d.App, sid)
 	sig := d.App.ViewSignal(sid, d.View)
 	sig.BumpRunning()
 	sig.BumpMessages()
@@ -250,7 +250,7 @@ func finishManualCompaction(d ManualCompactDeps, sid, runID string, compacted bo
 	}
 	d.View.SyncEnvCompactionCount()
 	deskwin.NotifyPopoutWindows(d.App)
-	bumpComposerDraftForSession(d.App, sid)
+	BumpComposerDraftForSession(d.App, sid)
 	sig := d.App.ViewSignal(sid, d.View)
 	sig.BumpRunning()
 	sig.BumpMessages()
@@ -309,7 +309,7 @@ func ScheduleIdleCompaction(d IdleCompactDeps) bool {
 				d.View.ContextEstimate = &cp
 			}
 			deskwin.NotifyPopoutWindows(d.App)
-			bumpComposerDraftForSession(d.App, sid)
+			BumpComposerDraftForSession(d.App, sid)
 			sig := d.App.ViewSignal(sid, d.View)
 			sig.BumpMessages()
 			sig.BumpMeta()
@@ -349,7 +349,8 @@ func ScheduleIdleCompaction(d IdleCompactDeps) bool {
 	return true
 }
 
-func bumpComposerDraftForSession(a *state.App, sid string) {
+// BumpComposerDraftForSession 递增命中会话（空串表示全部窗格）的输入框草稿修订信号。
+func BumpComposerDraftForSession(a *state.App, sid string) {
 	if a == nil {
 		return
 	}

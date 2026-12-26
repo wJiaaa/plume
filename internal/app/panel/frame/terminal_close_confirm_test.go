@@ -145,8 +145,8 @@ func TestTerminalProcessTitleLinksAndCloseConfirm(t *testing.T) {
 	}
 
 	panelframe.ClosePanelTab(frameHost, realRef.ID)
-	if a.MainWindow().Confirms.TerminalClose == nil || a.MainWindow().Confirms.TerminalClose.TabID != realRef.ID {
-		t.Fatalf("运行中终端关闭应弹出确认框，got=%+v", a.MainWindow().Confirms.TerminalClose)
+	if a.MainWindow().Confirms.PeekTerminalClose() == nil || a.MainWindow().Confirms.PeekTerminalClose().TabID != realRef.ID {
+		t.Fatalf("运行中终端关闭应弹出确认框，got=%+v", a.MainWindow().Confirms.PeekTerminalClose())
 	}
 	if snap := ctrl.LayoutSnapshot(""); len(snap.Tabs) != 1 {
 		t.Fatalf("确认前不应直接移除终端标签，got=%d", len(snap.Tabs))

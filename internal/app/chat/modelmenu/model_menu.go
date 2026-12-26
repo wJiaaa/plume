@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
@@ -344,7 +345,7 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 				curLabel := ui.Untrack(modelSnapMemo.Get).label
 				fadeCross := slotMounted && scope != lastScope && curLabel != lastModelLabel && !ui.Untrack(isReduced)
 				slotMounted, lastScope, lastModelLabel = true, scope, curLabel
-				animW := anim.AnimateToOrJump(targetSlotWMemo.Get, ui.Animation{
+				animW := theme.AnimateToOrJump(targetSlotWMemo.Get, ui.Animation{
 					Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0},
 				}, isReduced)
 				slot := ui.Box().Key(paneScopedKey(cp, "composer-model-slot:"+scope)).Style(
@@ -444,7 +445,7 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 			ui.Show(fastOnMemo.Get, func() {
 				overlay.InlineFastBolt(pal, 11.5)
 			})
-			kit.DropdownChevron(chevKey, openHereMemo, 12, iconMutedCol)
+			action.DropdownChevron(chevKey, openHereMemo, 12, iconMutedCol)
 		},
 	})
 	if cp != nil {

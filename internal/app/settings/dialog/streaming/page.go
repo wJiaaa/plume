@@ -5,7 +5,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
@@ -31,7 +30,7 @@ func BuildPage(st *State, host Host) {
 
 	ui.Column().Key("settings-streaming-page").Style(s.Width(s.Fill), s.Gap(22)).Children(func() {
 		// 1. 全站统一设置页头（图标徽章 + 标题/说明 + 右侧「恢复默认」轻按钮）。
-		kit.SettingsPageHeader(table.PageHeaderSpec{
+		table.PageHeader(table.PageHeaderSpec{
 			Key:      "streaming-header",
 			Icon:     icons.Activity,
 			Title:    locales.SettingsStreamingTitle,
@@ -59,6 +58,6 @@ func BuildPage(st *State, host Host) {
 		})
 
 		// 3. 真实对话联动分组：5 款实时可视化流式等待指示器卡片选择器。
-		buildWaitIndicatorSection(c, st, host)
+		buildWaitIndicatorSection(st, host)
 	})
 }

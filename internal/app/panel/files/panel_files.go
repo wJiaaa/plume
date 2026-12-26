@@ -275,8 +275,14 @@ func (a *view) loadFileTreeDir(st *TabState, node *FileTreeNode, openPaths map[s
 		return false
 	}
 	gen := st.TreeGen
+	// 同一 TreeGen 内节点已有在途加载时直接拒收重复请求，避免并发重拉同一目录并交叉覆盖状态。
+	if node.Loading && node.loadingGen == gen {
+		return false
+	}
 	node.Loading = true
 	node.loadingGen = gen
+	node.loadSeq++
+	loadSeq := node.loadSeq
 	node.LoadErr = ""
 	dirPath := node.Path
 	go func() {
@@ -309,8 +315,12 @@ func (a *view) loadFileTreeDir(st *TabState, node *FileTreeNode, openPaths map[s
 			})
 		}
 		update(func() {
+			if node.loadSeq != loadSeq {
+				// 已被同节点更新一次加载接管时直接丢弃过期响应，绝不误清 Loading 或覆盖较新的 Children。
+				return
+			}
 			if st.TreeGen != gen {
-				// 因为旧代次早退不会再写回目录内容，所以仅当节点当前 Loading 仍归属本代次时清除，
+				// 因为旧代次早退不会再写回目录内容，所以仅当节点当前 Loading 仍归属本次加载时清除，
 				// 既防止折叠节点永久卡死，也不误清已接管的新代次在途加载。
 				if node.Loading && node.loadingGen == gen {
 					node.Loading = false
@@ -318,10 +328,8 @@ func (a *view) loadFileTreeDir(st *TabState, node *FileTreeNode, openPaths map[s
 				}
 				return
 			}
-			if node.loadingGen == gen {
-				node.Loading = false
-				node.loadingGen = 0
-			}
+			node.Loading = false
+			node.loadingGen = 0
 			node.Loaded = true
 			if err != nil {
 				node.LoadErr = err.Error()

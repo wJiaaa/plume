@@ -9,9 +9,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/ui/atoms/display"
 )
 
 var _ statewf.LeafPanel = (*Leaf)(nil)
@@ -171,7 +171,7 @@ func RefreshTab(a *state.App, h *Host, tabID int, cwd string, force bool) {
 // TabTooltip 返回指定 Git 标签页在面板顶栏的悬停提示文本。
 func TabTooltip(h *Host, tabID int) string {
 	if st := h.tabState(tabID); st != nil && st.Cwd != "" {
-		return kit.ShortenHomePath(st.Cwd)
+		return display.ShortPath(st.Cwd, 0)
 	}
 	return "Git"
 }

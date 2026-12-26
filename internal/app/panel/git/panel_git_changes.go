@@ -20,6 +20,7 @@ import (
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/diffstream"
 	"plume/internal/ui/tokens/icons"
@@ -150,7 +151,7 @@ func (a *view) buildGitChangesView(tabID int, st *TabState) {
 	host.Children(func() {
 		ui.DynamicOn(isCleanMemo.Get, func(clean bool) {
 			if clean {
-				kit.PanelPlaceholder(kit.PlaceholderSpec{
+				feedback.EmptyState(feedback.EmptySpec{
 					Key:       fmt.Sprintf("git-clean-%d", tabID),
 					Icon:      icons.Check,
 					IconSize:  30,

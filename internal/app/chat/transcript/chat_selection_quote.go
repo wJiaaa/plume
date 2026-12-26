@@ -189,15 +189,8 @@ func (a *view) buildSelectionQuoteHostCore(
 			} else if cp != nil {
 				winID = cp.ID
 			}
-			modalOpen := a.app.WatchPopoutModalOpen(winID)
-			popoverOpen := false
-			if popWin != nil {
-				_ = popWin.WatchWindowOverlayVersion()
-				popoverOpen = popWin.AnchorPaneID != "" || popWin.HasAnyPanePopoverOpen()
-			}
-			overlayBlocked = modalOpen || popoverOpen
+			overlayBlocked = a.app.WatchPopoutModalOpen(winID) || popWin.WatchHasPanePopoverOrAnchor()
 		} else {
-			_ = a.app.WatchOverlayVersion()
 			overlayBlocked = a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen()
 		}
 		if paneOverlayOpen || overlayBlocked {
@@ -442,8 +435,8 @@ func (a *view) buildArcReplyCoreControlsFor(
 	isLastRound, sessionRunning bool,
 	copiedSig *ui.Signal[bool],
 ) {
-	c, pal := ui.Current(), theme.Reader()
-	readMsgs := localeMsgsReader(c)
+	pal := theme.Reader()
+	readMsgs := localeMsgsReader()
 	curP := pal.Peek()
 	verActive, verTotal := view.TurnVersionInfo(userSeq)
 	if verTotal >= 2 {

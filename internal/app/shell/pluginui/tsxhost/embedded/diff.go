@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	tsx "github.com/egoist/mygo-tsx"
@@ -188,25 +189,24 @@ func buildPatchDiffState(filePath, patch string) (*editor.DiffState, error) {
 	if strings.TrimSpace(patch) == "" {
 		return nil, nil
 	}
+	// 因为 MyGo editor.ParsePatch 仅解析 "@@ " 开头的合法块头并静默跳过无空格等畸形 "@@" 行，
+	// 所以须在解析与选文件之前先校验全部第 0 列 "@@" 行（正文行均以 ' '/'+'/'-'/'\\' 开头，不会命中）。
+	if hasMalformedHunkHeader(patch) {
+		return nil, errMalformedUnifiedPatch
+	}
 	files, err := editor.ParsePatch(patch)
 	if err != nil {
 		return nil, fmt.Errorf("invalid unified patch: %w", err)
 	}
 	if len(files) == 0 {
-		if hasMalformedHunkMarker(patch) {
-			return nil, errMalformedUnifiedPatch
-		}
 		return nil, errEmptyUnifiedPatch
 	}
-	fp, ok := selectPatchFile(files, filePath)
-	if !ok {
-		if hasMalformedHunkMarker(patch) {
-			return nil, errMalformedUnifiedPatch
-		}
-		if allMetadataOnlyPatches(files) {
-			return nil, nil
-		}
-		return nil, errEmptyUnifiedPatch
+	fp, hasDiff, err := selectPatchFile(files, filePath)
+	if err != nil {
+		return nil, err
+	}
+	if !hasDiff {
+		return nil, nil
 	}
 	if fp.NewName == "" && fp.OldName == "" && filePath != "" {
 		fp.NewName = filePath
@@ -234,24 +234,37 @@ func buildPatchDiffState(filePath, patch string) (*editor.DiffState, error) {
 	return ds, nil
 }
 
-func selectPatchFile(files []editor.FilePatch, filePath string) (editor.FilePatch, bool) {
+func selectPatchFile(files []editor.FilePatch, filePath string) (editor.FilePatch, bool, error) {
 	want := filepath.ToSlash(strings.TrimSpace(filePath))
 	if want != "" {
 		for _, f := range files {
-			if f.Binary || len(f.Hunks) == 0 {
+			if filepath.ToSlash(f.NewName) != want && filepath.ToSlash(f.OldName) != want {
 				continue
 			}
-			if filepath.ToSlash(f.NewName) == want || filepath.ToSlash(f.OldName) == want {
-				return f, true
+			// 命中目标文件但为二进制或纯重命名/权限元数据变更时直接返回空展示，绝不串染回退至其他文件。
+			if f.Binary || len(f.Hunks) == 0 {
+				return editor.FilePatch{}, false, nil
 			}
+			return f, true, nil
 		}
+		// 仅允许无文件头（OldName/NewName 均为空）的单文件裸 hunk 补丁配合外部传入的 path 渲染。
+		if len(files) == 1 && files[0].OldName == "" && files[0].NewName == "" {
+			if files[0].Binary || len(files[0].Hunks) == 0 {
+				return editor.FilePatch{}, false, errEmptyUnifiedPatch
+			}
+			return files[0], true, nil
+		}
+		return editor.FilePatch{}, false, fmt.Errorf("invalid unified patch: file %q not found in patch", want)
 	}
 	for _, f := range files {
 		if !f.Binary && len(f.Hunks) > 0 {
-			return f, true
+			return f, true, nil
 		}
 	}
-	return editor.FilePatch{}, false
+	if allMetadataOnlyPatches(files) {
+		return editor.FilePatch{}, false, nil
+	}
+	return editor.FilePatch{}, false, errEmptyUnifiedPatch
 }
 
 func allMetadataOnlyPatches(files []editor.FilePatch) bool {
@@ -263,14 +276,46 @@ func allMetadataOnlyPatches(files []editor.FilePatch) bool {
 	return true
 }
 
-func hasMalformedHunkMarker(patch string) bool {
+func hasMalformedHunkHeader(patch string) bool {
 	for _, raw := range strings.Split(patch, "\n") {
 		line := strings.TrimSuffix(raw, "\r")
-		if strings.HasPrefix(line, "@@") {
+		if strings.HasPrefix(line, "@@") && !isValidUnifiedHunkHeader(line) {
 			return true
 		}
 	}
 	return false
+}
+
+// isValidUnifiedHunkHeader 对齐 MyGo ui/editor/patch.go 中 parseHunkHeader 的严格格式约束：
+// 必须满足 "@@ -oldStart[,oldLines] +newStart[,newLines] @@[ section]" 且行号/行数非负。
+func isValidUnifiedHunkHeader(line string) bool {
+	if !strings.HasPrefix(line, "@@ ") {
+		return false
+	}
+	end := strings.Index(line[3:], " @@")
+	if end < 0 {
+		return false
+	}
+	ranges := strings.Fields(line[3 : 3+end])
+	if len(ranges) != 2 || !strings.HasPrefix(ranges[0], "-") || !strings.HasPrefix(ranges[1], "+") {
+		return false
+	}
+	return isValidHunkRange(ranges[0][1:]) && isValidHunkRange(ranges[1][1:])
+}
+
+func isValidHunkRange(raw string) bool {
+	start, count, found := strings.Cut(raw, ",")
+	nStart, err := strconv.Atoi(start)
+	if err != nil || nStart < 0 {
+		return false
+	}
+	if found {
+		nCount, cErr := strconv.Atoi(count)
+		if cErr != nil || nCount < 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func resolvePlumeDiffTheme(custom func(theme.Palette) *editor.Theme, cur theme.Palette) *editor.Theme {

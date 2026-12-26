@@ -9,16 +9,6 @@ import (
 	"plume/internal/app/state"
 )
 
-// VerticalDragSnapshot 表示单次侧栏垂直列表行拖拽的当前快照，用于项目与逻辑分组两类状态结构的无锁双向同步。
-type VerticalDragSnapshot struct {
-	Active, Started                bool
-	ItemID, Title                  string
-	From, To                       int
-	StartX, StartY, DeltaX, DeltaY float32
-	PointerX, PointerY             float32
-	DragY                          *ui.Signal[float32]
-}
-
 // VerticalRowDragSpec 描述可拖拽项目行或逻辑分组行绑定共享原生指针垂直拖拽所需的动态回调契约。
 type VerticalRowDragSpec struct {
 	ItemID        string
@@ -28,8 +18,6 @@ type VerticalRowDragSpec struct {
 	IDs           func() []string
 	Els           func() map[string]ui.Element
 	FallbackRects func() map[string]ui.Rect
-	Read          func() VerticalDragSnapshot
-	Write         func(VerticalDragSnapshot)
 	OnLeftPress   func(ui.Point)
 	OnRightClick  func(ui.Point)
 	OnMove        func(from, to int)
@@ -38,19 +26,18 @@ type VerticalRowDragSpec struct {
 // BindVerticalRowDrag 在 MyGo 1.0 OnPointer 事件流上绑定侧栏项目或逻辑分组的垂直拖拽重排手势。
 // 每次按下实时读取 CanDrag/Index/Title 以兼容常驻 ui.For 复用，移动期仅更新 DragY 避免每像素广播，
 // 并在 PointerCancel 与组件卸载时立即清态防卡死。
-func BindVerticalRowDrag(a *state.App, btn ui.Element, spec VerticalRowDragSpec) (consumeSuppressed func() bool) {
-	if a == nil || btn == (ui.Element{}) || spec.Read == nil || spec.Write == nil {
+func BindVerticalRowDrag(a *state.App, btn ui.Element, drag *state.SidebarVerticalDragState, spec VerticalRowDragSpec) (consumeSuppressed func() bool) {
+	if a == nil || btn == (ui.Element{}) || drag == nil {
 		return func() bool { return false }
 	}
 	c := ui.Current()
 	suppressClick := false
 	clearDrag := func(notify, deferNotify bool) {
-		sn := spec.Read()
-		if !sn.Active || sn.ItemID != spec.ItemID {
+		if !drag.Active || drag.ItemID != spec.ItemID {
 			return
 		}
-		wasStarted := sn.Started
-		spec.Write(VerticalDragSnapshot{DragY: sn.DragY})
+		wasStarted := drag.Started
+		*drag = state.SidebarVerticalDragState{DragY: drag.DragY}
 		if !notify || !wasStarted {
 			return
 		}
@@ -64,6 +51,33 @@ func BindVerticalRowDrag(a *state.App, btn ui.Element, spec VerticalRowDragSpec)
 
 	canDragNow := func() bool {
 		return spec.CanDrag == nil || spec.CanDrag()
+	}
+
+	resolveDragRange := func(pointerY float32) (from, to int, ok bool) {
+		if spec.Index == nil {
+			return -1, -1, false
+		}
+		from = spec.Index()
+		var ids []string
+		if spec.IDs != nil {
+			ids = spec.IDs()
+		}
+		if from < 0 || len(ids) == 0 || from >= len(ids) || ids[from] != spec.ItemID {
+			return -1, -1, false
+		}
+		var els map[string]ui.Element
+		if spec.Els != nil {
+			els = spec.Els()
+		}
+		var fallback map[string]ui.Rect
+		if spec.FallbackRects != nil {
+			fallback = spec.FallbackRects()
+		}
+		to = ComputeDropTargetFromEls(ids, els, fallback, "", from, pointerY)
+		if to < 0 || to >= len(ids) {
+			return -1, -1, false
+		}
+		return from, to, true
 	}
 
 	btn.OnPointer(func(ev ui.PointerEvent) {
@@ -96,9 +110,8 @@ func BindVerticalRowDrag(a *state.App, btn ui.Element, spec VerticalRowDragSpec)
 				title = spec.Title()
 			}
 			suppressClick = false
-			cur := spec.Read()
-			dragY := EnsureDragY(&cur.DragY, ev.Window.Y)
-			spec.Write(VerticalDragSnapshot{
+			dragY := EnsureDragY(&drag.DragY, ev.Window.Y)
+			*drag = state.SidebarVerticalDragState{
 				Active:   true,
 				ItemID:   spec.ItemID,
 				Title:    title,
@@ -109,68 +122,63 @@ func BindVerticalRowDrag(a *state.App, btn ui.Element, spec VerticalRowDragSpec)
 				PointerX: ev.Window.X,
 				PointerY: ev.Window.Y,
 				DragY:    dragY,
-			})
+			}
 
 		case ui.PointerMove:
-			sn := spec.Read()
-			if !sn.Active || sn.ItemID != spec.ItemID {
+			if !drag.Active || drag.ItemID != spec.ItemID {
 				return
 			}
 			if !canDragNow() {
 				clearDrag(true, false)
 				return
 			}
-			sn.DeltaX = ev.Window.X - sn.StartX
-			sn.DeltaY = ev.Window.Y - sn.StartY
-			sn.PointerX = ev.Window.X
-			sn.PointerY = ev.Window.Y
-			dragY := EnsureDragY(&sn.DragY, ev.Window.Y)
+			drag.DeltaX = ev.Window.X - drag.StartX
+			drag.DeltaY = ev.Window.Y - drag.StartY
+			drag.PointerX = ev.Window.X
+			drag.PointerY = ev.Window.Y
+			dragY := EnsureDragY(&drag.DragY, ev.Window.Y)
 			startedNow := false
-			if !sn.Started && float32(math.Abs(float64(sn.DeltaY))) >= state.SidebarDragThreshold {
-				sn.Started = true
+			if !drag.Started && float32(math.Abs(float64(drag.DeltaY))) >= state.SidebarDragThreshold {
+				drag.Started = true
 				startedNow = true
 			}
-			if !sn.Started {
-				spec.Write(sn)
+			if !drag.Started {
 				return
 			}
 			dragY.Set(ev.Window.Y)
-			var ids []string
-			if spec.IDs != nil {
-				ids = spec.IDs()
+			nextFrom, nextTo, ok := resolveDragRange(drag.PointerY)
+			if !ok {
+				clearDrag(true, false)
+				return
 			}
-			var els map[string]ui.Element
-			if spec.Els != nil {
-				els = spec.Els()
-			}
-			var fallback map[string]ui.Rect
-			if spec.FallbackRects != nil {
-				fallback = spec.FallbackRects()
-			}
-			nextTo := ComputeDropTargetFromEls(ids, els, fallback, "", sn.From, sn.PointerY)
-			toChanged := nextTo != sn.To
-			sn.To = nextTo
-			spec.Write(sn)
+			changed := nextFrom != drag.From || nextTo != drag.To
+			drag.From = nextFrom
+			drag.To = nextTo
 			if startedNow {
 				a.DismissSidebarHoverCard()
 				a.SidebarSignals().BumpDrag()
-			} else if toChanged {
+			} else if changed {
 				a.SidebarSignals().BumpDrag()
 			}
 
 		case ui.PointerRelease:
-			sn := spec.Read()
-			if !sn.Active || sn.ItemID != spec.ItemID {
+			if !drag.Active || drag.ItemID != spec.ItemID {
 				return
 			}
-			spec.Write(VerticalDragSnapshot{DragY: sn.DragY})
-			if sn.Started {
-				suppressClick = true
-				if sn.From != sn.To && spec.OnMove != nil {
-					spec.OnMove(sn.From, sn.To)
-				}
-				a.SidebarSignals().BumpDrag()
+			wasStarted := drag.Started
+			if !wasStarted {
+				*drag = state.SidebarVerticalDragState{DragY: drag.DragY}
+				return
 			}
+			// 因为拖拽途中列表可能发生外部增删，松手前必须实时重算当前源索引与目标索引，
+			// 避免信任按下期旧 From 导致误移动相邻项或越界。
+			from, to, ok := resolveDragRange(ev.Window.Y)
+			*drag = state.SidebarVerticalDragState{DragY: drag.DragY}
+			suppressClick = true
+			if ok && canDragNow() && from != to && spec.OnMove != nil {
+				spec.OnMove(from, to)
+			}
+			a.SidebarSignals().BumpDrag()
 
 		case ui.PointerCancel:
 			suppressClick = false

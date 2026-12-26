@@ -115,45 +115,65 @@ func (st *TabState) SetSelectedPath(path string) {
 	st.cursorSig().Set(key)
 }
 
-func (st *TabState) renameNodePath(oldPath, newPath string) {
-	if st == nil || oldPath == "" || newPath == "" || oldPath == newPath {
-		return
+// rewriteRenamedPath 在路径命中 oldPath 本身或其目录子孙时改写为 newPath 对应路径。
+func rewriteRenamedPath(path, oldPath, newPath string) (string, bool) {
+	if path == "" || oldPath == "" || newPath == "" {
+		return path, false
 	}
-	oldKey, newKey := treeNodeKey(oldPath), treeNodeKey(newPath)
-	if st.cursorKey != nil && st.cursorKey.Peek() == oldKey {
-		st.cursorKey.Set(newKey)
-	}
-	if st.selectedKeys != nil && st.selectedKeys.PeekHas(oldKey) {
-		st.selectedKeys.Delete(oldKey)
-		st.selectedKeys.Add(newKey)
-	}
-	if st.anchorPath == oldPath {
-		st.anchorPath = newPath
-	}
-	if st.expandedKeys == nil {
-		return
+	if path == oldPath {
+		return newPath, true
 	}
 	prefix := oldPath + string(filepath.Separator)
-	keys := st.expandedKeys.PeekKeys()
+	if strings.HasPrefix(path, prefix) {
+		return newPath + path[len(oldPath):], true
+	}
+	return path, false
+}
+
+func rewriteRenamedTreeSet(set *ui.Set[string], oldPath, newPath string) {
+	if set == nil {
+		return
+	}
+	keys := set.PeekKeys()
 	changed := false
 	next := make([]string, 0, len(keys))
 	for _, k := range keys {
 		p, ok := treePathFromKey(k)
 		if !ok {
+			next = append(next, k)
 			continue
 		}
-		switch {
-		case p == oldPath:
-			next = append(next, newKey)
+		if updated, hit := rewriteRenamedPath(p, oldPath, newPath); hit {
+			next = append(next, treeNodeKey(updated))
 			changed = true
-		case strings.HasPrefix(p, prefix):
-			next = append(next, treeNodeKey(newPath+p[len(oldPath):]))
-			changed = true
-		default:
+		} else {
 			next = append(next, k)
 		}
 	}
 	if changed {
-		st.expandedKeys.Replace(next...)
+		set.Replace(next...)
 	}
+}
+
+func (st *TabState) renameNodePath(oldPath, newPath string) {
+	if st == nil || oldPath == "" || newPath == "" {
+		return
+	}
+	oldPath = filepath.Clean(oldPath)
+	newPath = filepath.Clean(newPath)
+	if oldPath == newPath {
+		return
+	}
+	if st.cursorKey != nil {
+		if p, ok := treePathFromKey(st.cursorKey.Peek()); ok {
+			if updated, hit := rewriteRenamedPath(p, oldPath, newPath); hit {
+				st.cursorKey.Set(treeNodeKey(updated))
+			}
+		}
+	}
+	if updated, hit := rewriteRenamedPath(st.anchorPath, oldPath, newPath); hit {
+		st.anchorPath = updated
+	}
+	rewriteRenamedTreeSet(st.selectedKeys, oldPath, newPath)
+	rewriteRenamedTreeSet(st.expandedKeys, oldPath, newPath)
 }

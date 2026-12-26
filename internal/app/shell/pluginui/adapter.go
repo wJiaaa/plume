@@ -59,6 +59,7 @@ type ExternalUIAdapter struct {
 	invalidationSeq   atomic.Uint64
 	closePrompt       atomic.Pointer[panelClosePrompt]
 	promptNotif       uiNotifier
+	modalRev          *ui.Signal[uint64]
 	// 仅在 UI 主线程（含 PostUI 回调）读写，用于去重同标签在途关页探测并丢弃已关页的过期结果。
 	closeCheckSeq     uint64
 	pendingCloseCheck map[closeCheckKey]uint64
@@ -73,7 +74,10 @@ type ExternalUIAdapter struct {
 
 // NewExternalUIAdapter 构造插件双层 UI 预编译槽位适配器。
 func NewExternalUIAdapter(cfg ExternalUIAdapterConfig) *ExternalUIAdapter {
-	a := &ExternalUIAdapter{cfg: cfg}
+	a := &ExternalUIAdapter{
+		cfg:      cfg,
+		modalRev: ui.NewSignal(uint64(0)),
+	}
 	a.tsxKeepAlive = tsxhost.NewPageKeepAlive(func(surfaceID string, visible bool) {
 		if a.tsxHost != nil {
 			a.tsxHost.SetSurfaceVisible(surfaceID, visible)
@@ -219,7 +223,7 @@ func (a *ExternalUIAdapter) BuildRailPage(pageID string, width, height float32) 
 		if a.mountNativeView(e, nvCtx) {
 			return
 		}
-		if a.mountTSXSlot(e, pageID, uischema.SlotPage, a.cfg.Manager.CurrentSessionID(), json.RawMessage(`{"shown":true}`), true) {
+		if a.mountTSXSlot(e, pageID, uischema.SlotPage, a.cfg.Manager.CurrentSessionID(), winID, false, json.RawMessage(`{"shown":true}`), true) {
 			return
 		}
 		if strings.TrimSpace(e.Origin) == "builtin" {
@@ -298,7 +302,7 @@ func (a *ExternalUIAdapter) CleanupPlugin(pluginID string, maxMountSeq uint64) b
 		seqExpired := cur.mountSeq > 0 && cur.mountSeq <= maxMountSeq
 		if clearedAll || surfaceRemoved || seqExpired {
 			if a.closePrompt.CompareAndSwap(cur, nil) {
-				a.promptNotif.Notify()
+				a.notifyClosePromptChanged()
 			}
 		}
 	}
@@ -308,6 +312,7 @@ func (a *ExternalUIAdapter) CleanupPlugin(pluginID string, maxMountSeq uint64) b
 	if clearedAll {
 		a.onNativePluginDisabled(pluginID)
 	}
+	a.bumpModalRev()
 	a.InvalidateCatalogCache()
 	return clearedAll
 }
@@ -343,7 +348,7 @@ func (a *ExternalUIAdapter) BuildPanelBody(req stateplugins.PanelBodyReq) {
 		if a.mountNativeView(e, nvCtx) {
 			return
 		}
-		if a.mountTSXSlot(e, sid, uischema.SlotPanel, sessID, initCtx, true) {
+		if a.mountTSXSlot(e, sid, uischema.SlotPanel, sessID, winID, req.Popout, initCtx, true) {
 			return
 		}
 		if strings.TrimSpace(e.Origin) == "builtin" {
@@ -482,7 +487,12 @@ func (a *ExternalUIAdapter) surfaceSnapshot() *slotSurfaceCache {
 		// 因为表面缓存读取可能位于非响应式路径，所以必须使用 RevPeek 避免产生 untracked signal 读。
 		surfRev = a.cfg.Surfaces.RevPeek()
 	}
-	accent := theme.Reader().Peek().Accent
+	accent := theme.AccentBlue
+	// surfaceSnapshot 同时服务无头单测缓存查询（如 HasPluginSettings/SessionBadges）与活跃窗口绘制，
+	// 仅在活跃窗口上下文内读取当前主题 Accent，窗外回退默认主题蓝。
+	if theme.TryCurrentUI() != nil {
+		accent = theme.Peek().Accent
+	}
 	accentRGBA := colorRGBAKey(accent)
 
 	cur := a.surfaceCache.Load()

@@ -3,7 +3,6 @@ package sessions
 
 import (
 	"strings"
-	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -22,7 +21,6 @@ type Host struct {
 	Worktree *wt.Coordinator
 
 	AllDisplayProviders          func() []llm.ProviderConfig
-	BuildSessionTreeNodes        func(keyPrefix, sourceKind, containerID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time)
 	CleanupDeletedSessions       func(ids []string, settled map[string]bool)
 	ExportSessionDiagnostic      func(sessionID string)
 	ExportSessionMarkdown        func(sessionID string)

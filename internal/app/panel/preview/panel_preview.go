@@ -8,15 +8,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
-	"plume/internal/ui/tokens/theme"
 )
 
 const maxPreviewPDFBytes = 32 * 1024 * 1024 // PDF 首屏光栅化上限 32 MiB
@@ -90,9 +87,6 @@ func (a *view) openFilePreviewAtLine(filePath string, line int) {
 			}
 		default:
 			if line > 0 && st.Buf != nil && st.TextSlice != SliceTail {
-				if cur := theme.TryCurrentUI(); cur != nil {
-					st.RevealAt = cur.Now()
-				}
 				a.refreshPreviewIfChangedAt(ref.ID, st, line)
 			} else if line > 0 && st.TextSlice == SliceTail {
 				a.loadFilePreviewForTab(ref.ID, st, previewLoadOpts{})
@@ -143,10 +137,8 @@ func capturePreviewScroll(st *TabState) {
 	if st == nil || st.TargetLine > 0 {
 		return
 	}
-	if ed := st.activeEditor(); ed != nil && (st.Mode == ModeCode || ((st.Mode == ModeMarkdown || st.Mode == ModeHTML) && st.ShowSource)) {
-		st.PendingScrollY = float32(ui.Untrack(ed.ScrollY))
-	} else if st.Mode == ModeMarkdown {
-		st.PendingScrollY = kit.ScrollY(st.ScrollState)
+	if st.usesEditorMode() || st.Mode == ModeMarkdown {
+		st.PendingScrollY = currentScrollY(st)
 	}
 }
 
@@ -236,7 +228,11 @@ func (a *view) loadFilePreviewForTab(tabID int, st *TabState, opts previewLoadOp
 				return
 			}
 			st.Loading = false
-			if opts.keepContent && st.TargetLine == 0 && st.PendingScrollY == 0 {
+			if opts.keepContent && st.TargetLine == 0 {
+				// 因为保留旧内容重载期间用户仍可能继续滚动（含滚回顶部 0），所以提交前清掉磁盘读取前捕获的旧值并重采实时位置。
+				if st.activeEditor() != nil || (!st.usesEditorMode() && st.ScrollState != nil) {
+					st.PendingScrollY = 0
+				}
 				capturePreviewScroll(st)
 			}
 			a.clearPreviewPayload(st)
@@ -393,12 +389,18 @@ func (a *view) loadFilePreviewForTab(tabID int, st *TabState, opts previewLoadOp
 			}
 			st.MdPrepared = preparedMD
 			st.Buf = buf
+			usesEditor := (!isHTML && !isMD) || st.ShowSource
 			if st.TargetLine > 0 {
 				st.JumpLine = st.TargetLine
 				st.JumpGen++
 				st.PendingScrollY = 0
 			} else if st.PendingScrollY > 0 {
 				kit.EnsureScroll(&st.ScrollState).ScrollTo(0, st.PendingScrollY)
+				if !usesEditor {
+					// 因为非源码 Markdown/HTML 视图不挂载代码编辑器，不会消费并清零 PendingScrollY，
+					// 所以恢复 ScrollState 后立即归零，防止后续 keepContent 热刷新跳过捕获并回弹旧位。
+					st.PendingScrollY = 0
+				}
 			}
 			switch {
 			case isHTML:

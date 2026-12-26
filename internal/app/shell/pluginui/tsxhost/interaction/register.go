@@ -18,6 +18,8 @@ type Hooks struct {
 	MarkTrustedInput func()
 	EnterOverlay     func()
 	LeaveOverlay     func()
+	EnterModal       func()
+	LeaveModal       func()
 	Locale           func() string
 }
 
@@ -40,6 +42,18 @@ func (h Hooks) enterOverlay() {
 func (h Hooks) leaveOverlay() {
 	if h.LeaveOverlay != nil {
 		h.LeaveOverlay()
+	}
+}
+
+func (h Hooks) enterModal() {
+	if h.EnterModal != nil {
+		h.EnterModal()
+	}
+}
+
+func (h Hooks) leaveModal() {
+	if h.LeaveModal != nil {
+		h.LeaveModal()
 	}
 }
 

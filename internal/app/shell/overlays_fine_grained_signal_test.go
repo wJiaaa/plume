@@ -19,7 +19,6 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -128,7 +127,7 @@ func newFineGrainedOverlayProbeTester(t *testing.T) (*app, *ui.Tester, *overlayR
 		return a.desktop.overlays.CurrentContextUsage()
 	}
 
-	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	tt := ui.NewTester(func() {
 		probes.ctx = ui.Current()
 		theme.Bind(theme.StaticReader(pal))
@@ -210,7 +209,7 @@ func TestBatchedDomainNotificationsShowRetryDialog(t *testing.T) {
 			tester.Frame()
 			mainWin := app.MainWindow()
 			if probes.confirmRetry != 1 || !tester.HasText(title) {
-				t.Fatalf("重试确认框应显示一次，实际挂载 %d 次，信号为 %v", probes.confirmRetry, mainWin.Confirms.Retry)
+				t.Fatalf("重试确认框应显示一次，实际挂载 %d 次，信号为 %v", probes.confirmRetry, mainWin.Confirms.PeekRetry())
 			}
 			app.SidebarSignals().BumpSessions()
 			tester.Frame()
@@ -219,7 +218,7 @@ func TestBatchedDomainNotificationsShowRetryDialog(t *testing.T) {
 			}
 			tester.Key(0, ui.KeyEscape)
 			tester.Advance(time.Second)
-			if mainWin.Confirms.Retry != nil || tester.HasText(title) {
+			if mainWin.Confirms.PeekRetry() != nil || tester.HasText(title) {
 				t.Fatal("Escape 后重试确认框应关闭")
 			}
 			assertReactiveCleanForOverlays(t, tester, "重试确认框关闭")

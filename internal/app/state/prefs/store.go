@@ -14,8 +14,6 @@ import (
 	"plume/internal/ui/engines/markdown/syntax"
 )
 
-type dto = Preferences
-
 // optVal 用纯值包装可空偏好指针，既保留 nil 与显式默认值的区别，又避免按指针地址判等引发虚假重绘。
 type optVal[T any] struct {
 	set bool
@@ -23,17 +21,24 @@ type optVal[T any] struct {
 }
 
 type retryRuleVal struct {
-	retries                   optVal[int]
-	strategy                  llm.RetryStrategy
-	intervalMs, maxIntervalMs int
+	retries       optVal[int]
+	strategy      llm.RetryStrategy
+	intervalMs    int
+	maxIntervalMs int
 }
 
-type retryPolicyVal struct{ network, upstream retryRuleVal }
+type retryPolicyVal struct {
+	network  retryRuleVal
+	upstream retryRuleVal
+}
 
-type chatBgVal struct {
-	file, fit, effect string
-	strength          float64
-	onNewChat, inChat optVal[bool]
+type chatBackgroundVal struct {
+	file      string
+	fit       string
+	effect    string
+	strength  float64
+	onNewChat optVal[bool]
+	inChat    optVal[bool]
 }
 
 // cell、fnCell 与特化值槽封装零值惰性初始化的 *ui.Signal，确保零值 Store 可直接订阅与写入。
@@ -106,101 +111,148 @@ func (c *optCell[T]) or(def T) T {
 	return def
 }
 
-type f32Cell struct{ fnCell[float32] }
+type float32Cell struct{ fnCell[float32] }
 
-func (c *f32Cell) get() float32  { return c.fnCell.get(f32Eq) }
-func (c *f32Cell) set(v float32) { c.fnCell.set(v, f32Eq) }
+func (c *float32Cell) get() float32  { return c.fnCell.get(float32Equal) }
+func (c *float32Cell) set(v float32) { c.fnCell.set(v, float32Equal) }
 
-type optF64Cell struct{ fnCell[optVal[float64]] }
+type optFloat64Cell struct{ fnCell[optVal[float64]] }
 
-func (c *optF64Cell) ptr() *float64     { return optPtr(c.get(optF64Eq)) }
-func (c *optF64Cell) peekPtr() *float64 { return optPtr(c.peek()) }
-func (c *optF64Cell) setPtr(p *float64) { c.set(optFromPtr(p), optF64Eq) }
+func (c *optFloat64Cell) ptr() *float64     { return optPtr(c.get(optFloat64Equal)) }
+func (c *optFloat64Cell) peekPtr() *float64 { return optPtr(c.peek()) }
+func (c *optFloat64Cell) setPtr(p *float64) { c.set(optFromPtr(p), optFloat64Equal) }
 
-type strSliceCell struct{ fnCell[[]string] }
+type stringSliceCell struct{ fnCell[[]string] }
 
-func (c *strSliceCell) get() []string       { return slices.Clone(c.fnCell.get(strsEq)) }
-func (c *strSliceCell) peekClone() []string { return slices.Clone(c.peek()) }
-func (c *strSliceCell) set(v []string)      { c.fnCell.set(slices.Clone(v), strsEq) }
+func (c *stringSliceCell) get() []string       { return slices.Clone(c.fnCell.get(stringsEqual)) }
+func (c *stringSliceCell) peekClone() []string { return slices.Clone(c.peek()) }
+func (c *stringSliceCell) set(v []string)      { c.fnCell.set(slices.Clone(v), stringsEqual) }
 
-type optStrsCell struct{ fnCell[optVal[[]string]] }
+type optStringsCell struct{ fnCell[optVal[[]string]] }
 
-func (c *optStrsCell) ptr() *[]string     { return optMapOut(c.get(optStrsEq), cloneStrs) }
-func (c *optStrsCell) peekPtr() *[]string { return optMapOut(c.peek(), cloneStrs) }
-func (c *optStrsCell) setPtr(p *[]string) { c.set(optMapIn(p, cloneStrs), optStrsEq) }
+func (c *optStringsCell) ptr() *[]string     { return optMapOut(c.get(optStringsEqual), cloneStrings) }
+func (c *optStringsCell) peekPtr() *[]string { return optMapOut(c.peek(), cloneStrings) }
+func (c *optStringsCell) setPtr(p *[]string) { c.set(optMapIn(p, cloneStrings), optStringsEqual) }
 
 type envCell struct{ fnCell[optVal[envview.Prefs]] }
 
-func (c *envCell) ptr() *envview.Prefs     { return optMapOut(c.get(envEq), cloneEnvPrefs) }
+func (c *envCell) ptr() *envview.Prefs     { return optMapOut(c.get(envEqual), cloneEnvPrefs) }
 func (c *envCell) peekPtr() *envview.Prefs { return optMapOut(c.peek(), cloneEnvPrefs) }
-func (c *envCell) setPtr(p *envview.Prefs) { c.set(optMapIn(p, cloneEnvPrefs), envEq) }
-func (c *envCell) norm() envview.Prefs     { return c.get(envEq).val.Normalized() }
+func (c *envCell) setPtr(p *envview.Prefs) { c.set(optMapIn(p, cloneEnvPrefs), envEqual) }
+func (c *envCell) norm() envview.Prefs     { return c.get(envEqual).val.Normalized() }
 
 type startCell struct{ fnCell[optVal[StartPanePrefs]] }
 
-func (c *startCell) ptr() *StartPanePrefs     { return optMapOut(c.get(startEq), cloneStartPane) }
-func (c *startCell) peekPtr() *StartPanePrefs { return optMapOut(c.peek(), cloneStartPane) }
-func (c *startCell) setPtr(p *StartPanePrefs) { c.set(optMapIn(p, cloneStartPane), startEq) }
+func (c *startCell) ptr() *StartPanePrefs {
+	return optMapOut(c.get(startPaneEqual), cloneStartPane)
+}
+func (c *startCell) peekPtr() *StartPanePrefs {
+	return optMapOut(c.peek(), cloneStartPane)
+}
+func (c *startCell) setPtr(p *StartPanePrefs) {
+	c.set(optMapIn(p, cloneStartPane), startPaneEqual)
+}
 
 type panelCell struct {
 	fnCell[map[string]SavedPanelState]
 }
 
 func (c *panelCell) get() map[string]SavedPanelState {
-	return cloneMap(c.fnCell.get(panelEq), clonePanel)
+	return cloneMap(c.fnCell.get(panelEqual), clonePanel)
 }
-func (c *panelCell) peekClone() map[string]SavedPanelState { return cloneMap(c.peek(), clonePanel) }
-func (c *panelCell) set(v map[string]SavedPanelState)      { c.fnCell.set(cloneMap(v, clonePanel), panelEq) }
+func (c *panelCell) peekClone() map[string]SavedPanelState {
+	return cloneMap(c.peek(), clonePanel)
+}
+func (c *panelCell) set(v map[string]SavedPanelState) {
+	c.fnCell.set(cloneMap(v, clonePanel), panelEqual)
+}
 
-type wtCell struct{ fnCell[map[string]bool] }
+type worktreeCell struct{ fnCell[map[string]bool] }
 
-func (c *wtCell) get() map[string]bool       { return maps.Clone(c.fnCell.get(wtEq)) }
-func (c *wtCell) peekClone() map[string]bool { return maps.Clone(c.peek()) }
-func (c *wtCell) set(v map[string]bool)      { c.fnCell.set(maps.Clone(v), wtEq) }
+func (c *worktreeCell) get() map[string]bool       { return maps.Clone(c.fnCell.get(worktreeEqual)) }
+func (c *worktreeCell) peekClone() map[string]bool { return maps.Clone(c.peek()) }
+func (c *worktreeCell) set(v map[string]bool)      { c.fnCell.set(maps.Clone(v), worktreeEqual) }
 
 // Store 以全量细粒度 MyGo 1.0 信号单源持有全部 74 项用户偏好（主线程独占，零互斥锁）。
 // 全部方法严格采用指针接收者 (*Store)，确保 &state.App{} 零值即可直接订阅与写入而不 panic 或悬空。
 type Store struct {
 	// 外观、字体、配色与动效信号（35 字段，方法定义于 store_appearance.go）。
-	theme, accL, accD                cell[string]
-	lightBg, lightFg, darkBg, darkFg cell[string]
-	uiL, uiD, codeFont               cell[string]
-	lightContrast, darkContrast      optF64Cell
-	ptrCursor, vibrancy, fontSmooth  optCell[bool]
-	fontSize, codeSize               cell[int]
-	wideChat                         cell[bool]
-	todoPos, diffM                   cell[string]
-	codeL, codeD                     cell[string]
-	codeLH, codeLS                   f32Cell
-	icLBg, icLFg, icDBg, icDFg       cell[string]
-	runInd, rm, grain                cell[string]
-	motion                           cell[optVal[MotionSnapshot]]
-	mdStyle                          cell[optVal[MarkdownStyleSnapshot]]
-	stream                           fnCell[optVal[syntax.StreamTextConfig]]
-	chatBg                           fnCell[optVal[chatBgVal]]
+	theme             cell[string]
+	lightAccentColor  cell[string]
+	darkAccentColor   cell[string]
+	lightBackground   cell[string]
+	lightForeground   cell[string]
+	darkBackground    cell[string]
+	darkForeground    cell[string]
+	lightUIFont       cell[string]
+	darkUIFont        cell[string]
+	codeFont          cell[string]
+	lightContrast     optFloat64Cell
+	darkContrast      optFloat64Cell
+	usePointerCursor  optCell[bool]
+	vibrancy          optCell[bool]
+	fontSmoothing     optCell[bool]
+	fontSize          cell[int]
+	codeFontSize      cell[int]
+	wideChat          cell[bool]
+	todoPosition      cell[string]
+	diffMarkers       cell[string]
+	codeLightTheme    cell[string]
+	codeDarkTheme     cell[string]
+	codeLineHeight    float32Cell
+	codeLetterSpacing float32Cell
+	inlineCodeLightBg cell[string]
+	inlineCodeLightFg cell[string]
+	inlineCodeDarkBg  cell[string]
+	inlineCodeDarkFg  cell[string]
+	runningIndicator  cell[string]
+	reduceMotion      cell[string]
+	grain             cell[string]
+	interactionMotion cell[optVal[MotionSnapshot]]
+	markdownStyle     cell[optVal[MarkdownStyleSnapshot]]
+	streamText        fnCell[optVal[syntax.StreamTextConfig]]
+	chatBackground    fnCell[optVal[chatBackgroundVal]]
 
-	// 通用、模型、侧栏、面板与插件信号（39 字段 + 插件修订号，方法定义于 store_general.go）。
-	model, imageModel, titleModel     cell[string]
-	thinkEff, awakePol, permMode      cell[string]
-	selProjID, chatWSRoot             cell[string]
-	projSort, updChan, prefEditor     cell[string]
-	showThinking, diffSplit, diffTree cell[bool]
-	collapseArch, onboardingDone      cell[bool]
-	autoTitle, sysNotifs, diffWrap    optCell[bool]
-	sessGroups, marketAuto            optCell[bool]
-	splitView, nativeUI               optCell[bool]
-	updHrs                            optCell[int]
-	personalization                   optCell[PersonalizationPrefs]
-	retry                             cell[optVal[retryPolicyVal]]
-	sidebarW, panelW, splitR          f32Cell
-	top, sh                           optStrsCell
-	starred, collSec, collThr         strSliceCell
-	panelSessions                     panelCell
-	envCard                           envCell
-	startPane                         startCell
-	plugs                             fnCell[map[string]PluginPref]
-	pluginsRev                        *ui.Signal[uint64]
-	worktree                          wtCell
+	// 通用、模型、侧栏、面板与插件信号（39 字段，方法定义于 store_general.go）。
+	model                    cell[string]
+	imageModel               cell[string]
+	titleModel               cell[string]
+	thinkingEffort           cell[string]
+	keepAwakePolicy          cell[string]
+	permissionMode           cell[string]
+	selectedProjectID        cell[string]
+	chatWorkspaceRoot        cell[string]
+	projectSortMode          cell[string]
+	updateChannel            cell[string]
+	preferredEditor          cell[string]
+	showThinking             cell[bool]
+	diffSplit                cell[bool]
+	diffTreeView             cell[bool]
+	collapseProjectOnArchive cell[bool]
+	onboardingCompleted      cell[bool]
+	autoTitle                optCell[bool]
+	systemNotifications      optCell[bool]
+	diffWrap                 optCell[bool]
+	sessionGroupsEnabled     optCell[bool]
+	marketAutoUpdate         optCell[bool]
+	splitViewEnabled         optCell[bool]
+	nativeUIEnabled          optCell[bool]
+	updateCheckHours         optCell[int]
+	personalization          optCell[PersonalizationPrefs]
+	retryPolicy              cell[optVal[retryPolicyVal]]
+	sidebarWidth             float32Cell
+	panelWidth               float32Cell
+	chatSplitRatio           float32Cell
+	sidebarTopNav            optStringsCell
+	sidebarShortcuts         optStringsCell
+	starredModels            stringSliceCell
+	collapsedSections        stringSliceCell
+	collapsedThreads         stringSliceCell
+	panelSessions            panelCell
+	environmentCard          envCell
+	startPane                startCell
+	plugins                  fnCell[map[string]PluginPref]
+	worktreeByProject        worktreeCell
 }
 
 // NewStore 用给定的持久化偏好 DTO 初始化并返回新的响应式 Store 值。
@@ -270,26 +322,34 @@ func cloneMap[K comparable, V any](src map[K]V, fn func(V) V) map[K]V {
 	}
 	return out
 }
-func cloneStrs(src []string) []string      { return slices.Clone(src) }
-func f32Eq(a, b float32) bool              { return a == b || (math.IsNaN(float64(a)) && math.IsNaN(float64(b))) }
-func f64Eq(a, b float64) bool              { return a == b || (math.IsNaN(a) && math.IsNaN(b)) }
-func optF64Eq(a, b optVal[float64]) bool   { return optEq(a, b, f64Eq) }
-func strsEq(a, b []string) bool            { return (a == nil) == (b == nil) && slices.Equal(a, b) }
-func optStrsEq(a, b optVal[[]string]) bool { return optEq(a, b, strsEq) }
-func wtEq(a, b map[string]bool) bool       { return (a == nil) == (b == nil) && maps.Equal(a, b) }
-func cloneEnvPrefs(p envview.Prefs) envview.Prefs {
-	return envview.Prefs{Open: p.Open, Hidden: slices.Clone(p.Hidden), Collapsed: slices.Clone(p.Collapsed)}
+func cloneStrings(src []string) []string { return slices.Clone(src) }
+func float32Equal(a, b float32) bool {
+	return a == b || (math.IsNaN(float64(a)) && math.IsNaN(float64(b)))
 }
-func envEq(a, b optVal[envview.Prefs]) bool {
+func float64Equal(a, b float64) bool             { return a == b || (math.IsNaN(a) && math.IsNaN(b)) }
+func optFloat64Equal(a, b optVal[float64]) bool  { return optEq(a, b, float64Equal) }
+func stringsEqual(a, b []string) bool            { return (a == nil) == (b == nil) && slices.Equal(a, b) }
+func optStringsEqual(a, b optVal[[]string]) bool { return optEq(a, b, stringsEqual) }
+func worktreeEqual(a, b map[string]bool) bool    { return (a == nil) == (b == nil) && maps.Equal(a, b) }
+func cloneEnvPrefs(p envview.Prefs) envview.Prefs {
+	return envview.Prefs{
+		Open:      p.Open,
+		Hidden:    slices.Clone(p.Hidden),
+		Collapsed: slices.Clone(p.Collapsed),
+	}
+}
+func envEqual(a, b optVal[envview.Prefs]) bool {
 	return optEq(a, b, func(x, y envview.Prefs) bool {
-		return x.Open == y.Open && strsEq(x.Hidden, y.Hidden) && strsEq(x.Collapsed, y.Collapsed)
+		return x.Open == y.Open && stringsEqual(x.Hidden, y.Hidden) && stringsEqual(x.Collapsed, y.Collapsed)
 	})
 }
 func cloneStartPane(p StartPanePrefs) StartPanePrefs {
 	return StartPanePrefs{HiddenSections: slices.Clone(p.HiddenSections)}
 }
-func startEq(a, b optVal[StartPanePrefs]) bool {
-	return optEq(a, b, func(x, y StartPanePrefs) bool { return strsEq(x.HiddenSections, y.HiddenSections) })
+func startPaneEqual(a, b optVal[StartPanePrefs]) bool {
+	return optEq(a, b, func(x, y StartPanePrefs) bool {
+		return stringsEqual(x.HiddenSections, y.HiddenSections)
+	})
 }
 func clonePanel(in SavedPanelState) SavedPanelState {
 	out := SavedPanelState{Open: in.Open, Width: in.Width, ActiveKey: in.ActiveKey}
@@ -302,36 +362,62 @@ func clonePanel(in SavedPanelState) SavedPanelState {
 	}
 	return out
 }
-func panelTabEq(a, b SavedPanelTab) bool {
+func panelTabEqual(a, b SavedPanelTab) bool {
 	return a.Key == b.Key && a.Kind == b.Kind && a.Owner == b.Owner && a.Title == b.Title &&
 		a.RestoreVersion == b.RestoreVersion && (a.RestoreBlob == nil) == (b.RestoreBlob == nil) &&
 		bytes.Equal(a.RestoreBlob, b.RestoreBlob)
 }
-func panelEq(a, b map[string]SavedPanelState) bool {
+func panelEqual(a, b map[string]SavedPanelState) bool {
 	return (a == nil) == (b == nil) && maps.EqualFunc(a, b, func(x, y SavedPanelState) bool {
-		return x.Open == y.Open && f32Eq(x.Width, y.Width) && x.ActiveKey == y.ActiveKey &&
-			(x.Tabs == nil) == (y.Tabs == nil) && slices.EqualFunc(x.Tabs, y.Tabs, panelTabEq)
+		return x.Open == y.Open && float32Equal(x.Width, y.Width) && x.ActiveKey == y.ActiveKey &&
+			(x.Tabs == nil) == (y.Tabs == nil) && slices.EqualFunc(x.Tabs, y.Tabs, panelTabEqual)
 	})
 }
-func clonePlug(v PluginPref) PluginPref {
-	return PluginPref{Enabled: optPtr(optFromPtr(v.Enabled)), ExternalMCPGranted: optPtr(optFromPtr(v.ExternalMCPGranted))}
+func clonePluginPref(v PluginPref) PluginPref {
+	return PluginPref{
+		Enabled:            optPtr(optFromPtr(v.Enabled)),
+		ExternalMCPGranted: optPtr(optFromPtr(v.ExternalMCPGranted)),
+	}
 }
-func pluginsEq(a, b map[string]PluginPref) bool {
+func pluginsEqual(a, b map[string]PluginPref) bool {
 	return (a == nil) == (b == nil) && maps.EqualFunc(a, b, func(x, y PluginPref) bool {
-		return optFromPtr(x.Enabled) == optFromPtr(y.Enabled) && optFromPtr(x.ExternalMCPGranted) == optFromPtr(y.ExternalMCPGranted)
+		return optFromPtr(x.Enabled) == optFromPtr(y.Enabled) &&
+			optFromPtr(x.ExternalMCPGranted) == optFromPtr(y.ExternalMCPGranted)
 	})
 }
 func retryToVal(p llm.RetryPolicy) retryPolicyVal {
-	n, u := p.Network, p.Upstream
+	net := p.Network
+	up := p.Upstream
 	return retryPolicyVal{
-		retryRuleVal{optFromPtr(n.Retries), n.Strategy, n.IntervalMs, n.MaxIntervalMs},
-		retryRuleVal{optFromPtr(u.Retries), u.Strategy, u.IntervalMs, u.MaxIntervalMs},
+		network: retryRuleVal{
+			retries:       optFromPtr(net.Retries),
+			strategy:      net.Strategy,
+			intervalMs:    net.IntervalMs,
+			maxIntervalMs: net.MaxIntervalMs,
+		},
+		upstream: retryRuleVal{
+			retries:       optFromPtr(up.Retries),
+			strategy:      up.Strategy,
+			intervalMs:    up.IntervalMs,
+			maxIntervalMs: up.MaxIntervalMs,
+		},
 	}
 }
 func retryFromVal(v retryPolicyVal) llm.RetryPolicy {
-	n, u := v.network, v.upstream
+	net := v.network
+	up := v.upstream
 	return llm.RetryPolicy{
-		Network:  llm.RetryRule{Retries: optPtr(n.retries), Strategy: n.strategy, IntervalMs: n.intervalMs, MaxIntervalMs: n.maxIntervalMs},
-		Upstream: llm.RetryRule{Retries: optPtr(u.retries), Strategy: u.strategy, IntervalMs: u.intervalMs, MaxIntervalMs: u.maxIntervalMs},
+		Network: llm.RetryRule{
+			Retries:       optPtr(net.retries),
+			Strategy:      net.strategy,
+			IntervalMs:    net.intervalMs,
+			MaxIntervalMs: net.maxIntervalMs,
+		},
+		Upstream: llm.RetryRule{
+			Retries:       optPtr(up.retries),
+			Strategy:      up.strategy,
+			IntervalMs:    up.intervalMs,
+			MaxIntervalMs: up.maxIntervalMs,
+		},
 	}
 }

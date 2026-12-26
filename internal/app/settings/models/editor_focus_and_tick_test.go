@@ -196,3 +196,94 @@ func TestElapsedTickNoSettingsShellBroadcastAndRenameKeepsFocus(t *testing.T) {
 
 	assertCleanModelsSignals(t, tester)
 }
+
+func TestProviderSelectionFallbackKeepsSignalInSync(t *testing.T) {
+	provA := llm.ProviderConfig{
+		ID:      "prov-a",
+		Name:    "Provider Alpha",
+		API:     llm.APIOpenAIChat,
+		BaseURL: "https://alpha.example.com/v1",
+		Enabled: true,
+	}
+	provB := llm.ProviderConfig{
+		ID:      "prov-b",
+		Name:    "Provider Beta",
+		API:     llm.APIOpenAIChat,
+		BaseURL: "https://beta.example.com/v1",
+		Enabled: true,
+	}
+	a := &state.App{
+		DataDir:   t.TempDir(),
+		RT:        &state.Runtime{},
+		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
+		Providers: []llm.ProviderConfig{provA, provB},
+	}
+	a.Settings.SetOpen(true)
+	a.Settings.SetSection(state.SecModels)
+	// 初始 SelectedID 留空，验证首次挂载默认落位到首项且 WatchSelectedID() 同步。
+	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+
+	var watchedID string
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.DynamicOn(a.Settings.SettingsModels.WatchSelectedID, func(id string) {
+			watchedID = id
+		})
+		BuildModelsPage(a, host)
+	}, 1024, 720)
+	defer tester.Close()
+	tester.Frame()
+	tester.Frame()
+
+	st := &a.Settings.SettingsModels
+	if st.SelectedID != "prov-a" || watchedID != "prov-a" || ui.Untrack(st.WatchSelectedID) != "prov-a" {
+		t.Fatalf("首帧默认选中首项后字段与信号必须一致：SelectedID=%q watchedID=%q sig=%q",
+			st.SelectedID, watchedID, ui.Untrack(st.WatchSelectedID))
+	}
+	if st.DraftForID != "prov-a" || st.DraftName != "Provider Alpha" {
+		t.Fatalf("首帧编辑器草稿应已同步至 prov-a：forID=%q name=%q", st.DraftForID, st.DraftName)
+	}
+
+	// 1. 切换到 prov-b，随后从供应商列表移除 prov-b 并仅递增 PageRev，验证自动回落到 prov-a 且信号同步不失步。
+	setproviders.SelectSettingsProvider(a, "prov-b")
+	tester.Frame()
+	if st.SelectedID != "prov-b" || watchedID != "prov-b" {
+		t.Fatalf("切到 prov-b 后应同步更新：SelectedID=%q watchedID=%q", st.SelectedID, watchedID)
+	}
+
+	a.Providers = []llm.ProviderConfig{provA}
+	st.BumpPageRev()
+	tester.Frame()
+	tester.Frame()
+	if st.SelectedID != "prov-a" || watchedID != "prov-a" || ui.Untrack(st.WatchSelectedID) != "prov-a" {
+		t.Fatalf("移除当前选中供应商后字段与 WatchSelectedID() 不得失步：SelectedID=%q watchedID=%q sig=%q",
+			st.SelectedID, watchedID, ui.Untrack(st.WatchSelectedID))
+	}
+	if st.DraftForID != "prov-a" || st.DraftName != "Provider Alpha" {
+		t.Fatalf("回落到 prov-a 后草稿应同步：forID=%q name=%q", st.DraftForID, st.DraftName)
+	}
+
+	// 2. 重新加入 prov-b 并再次选中，验证信号未停留在陈旧的 "prov-b" 而漏发通知。
+	a.Providers = []llm.ProviderConfig{provA, provB}
+	st.BumpPageRev()
+	tester.Frame()
+	setproviders.SelectSettingsProvider(a, "prov-b")
+	tester.Frame()
+	if st.SelectedID != "prov-b" || watchedID != "prov-b" || ui.Untrack(st.WatchSelectedID) != "prov-b" {
+		t.Fatalf("重新加入并选中 prov-b 后 WatchSelectedID() 应正常触发：SelectedID=%q watchedID=%q sig=%q",
+			st.SelectedID, watchedID, ui.Untrack(st.WatchSelectedID))
+	}
+
+	// 3. 清空全部供应商后字段与信号应同步归零。
+	a.Providers = nil
+	st.BumpPageRev()
+	tester.Frame()
+	tester.Frame()
+	if st.SelectedID != "" || watchedID != "" || ui.Untrack(st.WatchSelectedID) != "" {
+		t.Fatalf("清空供应商后字段与 WatchSelectedID() 应归零：SelectedID=%q watchedID=%q sig=%q",
+			st.SelectedID, watchedID, ui.Untrack(st.WatchSelectedID))
+	}
+
+	assertCleanModelsSignals(t, tester)
+}

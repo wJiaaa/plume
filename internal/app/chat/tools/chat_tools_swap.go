@@ -113,19 +113,20 @@ func toolMarkSpans(m locales.Messages, p theme.Palette, marks toolMarks, fontSiz
 	return spans
 }
 
-func toolMarkSignLift(c *ui.Context, fontSize float32, isMinus bool) float32 {
+func toolMarkSignLift(fontSize float32, isMinus bool) float32 {
 	if fontSize <= 0 {
 		return 0
 	}
 	// 显式中文主字体（如 PingFang SC）的 Unicode 减号（U+2212）已自带数字中线对齐；
 	// 系统/西文主字体下行框顶部留白偏高，加号与减号默认对齐小写 x-height，须单独微抬至数字中线。
-	if isMinus && anim.OpticalSingleLineShiftY(c, fontSize) <= fontSize*0.03 {
+	if isMinus && anim.OpticalSingleLineShiftY(fontSize) <= fontSize*0.03 {
 		return 0
 	}
 	return fontSize * 0.075
 }
 
-func renderToolMarkRuns(c *ui.Context, pal ui.Reader[theme.Palette], read func() toolMarks, fontSize float32) {
+func renderToolMarkRuns(pal ui.Reader[theme.Palette], read func() toolMarks, fontSize float32) {
+	c := ui.Current()
 	ui.Show(func() bool { return read().status != "" }, func() {
 		ui.Text(func() string {
 			return toolMarkText(locales.In(c.Locale()), read())
@@ -146,7 +147,7 @@ func renderToolMarkRuns(c *ui.Context, pal ui.Reader[theme.Palette], read func()
 			s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(s.Palette.Success), s.Padding(0, 0, 0, 6),
 			s.Dynamic(func() s.Attr {
 				_ = c.Theme()
-				if lift := toolMarkSignLift(c, fontSize, false); lift > 0 {
+				if lift := toolMarkSignLift(fontSize, false); lift > 0 {
 					return s.Y(-lift)
 				}
 				return s.Attr{}
@@ -166,7 +167,7 @@ func renderToolMarkRuns(c *ui.Context, pal ui.Reader[theme.Palette], read func()
 					gap = 4
 				}
 				pad := s.Padding(0, 0, 0, gap)
-				if lift := toolMarkSignLift(c, fontSize, true); lift > 0 {
+				if lift := toolMarkSignLift(fontSize, true); lift > 0 {
 					return s.Of(pad, s.Y(-lift))
 				}
 				return pad
@@ -203,7 +204,7 @@ func toolWordsSwap(key string, read func() toolWordsState, fontSize float32, red
 	c := ui.Current()
 	pal := theme.Reader()
 	baseStyle := s.Of(s.FontSize(fontSize), s.FontFeatures("tnum"))
-	opticalMargin := anim.OpticalSingleLineMarginAttr(c, fontSize)
+	opticalMargin := anim.OpticalSingleLineMarginAttr(fontSize)
 	swapKeyMemo := ui.NewMemo(func() string { return read().swapKey })
 	widthMemo := ui.NewMemo(func() float32 {
 		st := read()
@@ -222,7 +223,7 @@ func toolWordsSwap(key string, read func() toolWordsState, fontSize float32, red
 		return c.ShapeRichText(all, baseStyle, 0).Width
 	})
 	initSt := ui.Untrack(read)
-	initH := anim.OpticalSingleLineBoxHeight(c, fontSize, initSt.plain)
+	initH := anim.OpticalSingleLineBoxHeight(fontSize, initSt.plain)
 	anim.PlumeSwapContentOnBg(key, swapKeyMemo, widthMemo, initH, anim.SwapStyleSwap, reduced, fadeBg, func(moving ui.Reader[bool]) {
 		snap := ui.Untrack(read)
 		same := func() toolWordsState {
@@ -251,7 +252,7 @@ func toolWordsSwap(key string, read func() toolWordsState, fontSize float32, red
 				})
 				ui.Show(hasMarks, func() {
 					ui.RichText(func() {
-						renderToolMarkRuns(c, pal, readMarks, fontSize)
+						renderToolMarkRuns(pal, readMarks, fontSize)
 					}).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), s.NoWrap(true), s.NoShrink(true), opticalMargin)
 				})
 				return
@@ -279,7 +280,7 @@ func toolWordsSwap(key string, read func() toolWordsState, fontSize float32, red
 			}).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), opticalMargin, fit(1000, wordsMin.Get))
 			ui.Show(hasMarks, func() {
 				ui.RichText(func() {
-					renderToolMarkRuns(c, pal, readMarks, fontSize)
+					renderToolMarkRuns(pal, readMarks, fontSize)
 				}).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), opticalMargin, fit(0, func() float32 { return 0 }))
 			})
 		})

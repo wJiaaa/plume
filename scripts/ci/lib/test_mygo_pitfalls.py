@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""独立正反例夹具自测矩阵：验证 scripts/ci/check-mygo-pitfalls.sh（Go AST 门禁 P1–P22）。"""
+"""独立正反例夹具自测矩阵：验证 scripts/ci/check-mygo-pitfalls.sh（Go AST 门禁 P1–P27）。"""
 
 from __future__ import annotations
 
@@ -50,8 +50,8 @@ def _run_gate(files: dict[str, str]) -> tuple[int, list[str], str]:
 
 
 class TestMygoPitfallsASTGate(unittest.TestCase):
-    def test_clean_fixture_and_deleted_zombie_rules_4_and_7(self):
-        """合规写法与已删僵尸规则 4/7、合法 Transition 负时长短路、带参多语闭包与 kit 内 DiffView 全放行。"""
+    def test_clean_fixture_and_retired_oneoff_blacklists_allowed(self):
+        """合规写法、已删僵尸规则 4/7 与已清退的泛用词黑名单/启发式命名均放行。"""
         rc, fails, out = _run_gate(
             {
                 "internal/app/chat/clean.go": """package chat
@@ -67,6 +67,16 @@ type gestureLike interface {
 	Dragged() bool
 	DragEnded() bool
 }
+
+// 验证已清退的一次性旧符号黑名单（如泛用词）不再误伤业务模块。
+type DialogSpec struct {
+	ClosePolicy  int
+	EnterOffset  float32
+	ExitOffset   float32
+	CustomMotion bool
+}
+
+func RegisterModal(spec DialogSpec) { _ = spec }
 
 func RenderClean(g gestureLike, winCtx *ui.Context, dx, dy float32) ui.Element {
 	if g.Dragged() {
@@ -104,18 +114,30 @@ func DiffView(st *editor.DiffState) ui.Element {
 	return editor.DiffView(st)
 }
 """,
-                "internal/ui/tokens/motion/value_readers.go": """package motion
+                "internal/app/panel/files/clean_state.go": """package files
 
-import "github.com/egoist/mygo/ui"
-
-func BoolValueReader[V ui.BoolValue](v V) func() bool {
-	switch x := any(v).(type) {
-	case *ui.Signal[bool]:
-		return x.Get
-	default:
-		return nil
-	}
+func okLocalHeuristicsRemoved() {
+	syncingExpanded := true
+	syncingSel := false
+	_, _ = syncingExpanded, syncingSel
 }
+""",
+                "internal/app/panel/git/clean_state.go": """package git
+
+func okStatusRevAllowed() {
+	statusRev := uint64(1)
+	_ = statusRev
+}
+""",
+                "internal/app/settings/appearance/clean_helper.go": """package appearance
+
+import "plume/internal/infra/locales"
+
+func BuildHelperTitle(m locales.Messages) string { return m.SettingsTitle() }
+""",
+                "internal/app/sidebar/extensions/market/market_signals.go": """package market
+
+func SyncSignalOnRev(rev uint64) uint64 { return rev + 1 }
 """,
             }
         )
@@ -153,8 +175,8 @@ func BadCalls(a *ui.Animated, st *ui.ScrollState) {
         self.assertIn("Smooth", joined)
         self.assertIn("P18", joined)
 
-    def test_p5_p6_p8_p9_p13_p14_p15_p16_p17_core_rules(self):
-        """验证核心 MyGo 契约规则（含 P14 精确豁免嵌套 Post 回调）。"""
+    def test_p1_p3_p5_p6_p8_p9_p10_p12_p13_p14_p15_p16_p17_core_rules(self):
+        """验证核心 MyGo 运行时/布局契约规则（含 P14 精确豁免嵌套 Post 回调）。"""
         rc, fails, _ = _run_gate(
             {
                 "internal/app/desktop/bad_rules.go": """package desktop
@@ -165,6 +187,7 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"plume/internal/ui/tokens/theme"
 )
 
 type fakeApp struct {
@@ -172,7 +195,8 @@ type fakeApp struct {
 	w       interface{ Invalidate() }
 }
 
-func BadRules(a *fakeApp, c *ui.Context, m *mygo.Menu, p struct{ Reduced bool }) {
+func BadRules(a *fakeApp, c *ui.Context, m *mygo.Menu, p struct{ Reduced bool }, palRes *ui.Signal[int], term interface{ UseTheme(int) }) {
+	term.UseTheme(1)
 	tr := mygo.NewTray(mygo.TrayOptions{Menu: m})
 	tr.OnClick(func() {})
 
@@ -186,6 +210,8 @@ func BadRules(a *fakeApp, c *ui.Context, m *mygo.Menu, p struct{ Reduced bool })
 	_ = s.InsetStart(s.Px(-4))
 	_ = s.Bottom(s.Offset(-6))
 	c.SetTheme(nil)
+	_ = theme.DynamicPalette
+	ui.DynamicOn(palRes.Get, func(int) {})
 	ui.Box().OnShortcut(0, ui.KeyEscape, func() {})
 
 	hdr := http.Header{}
@@ -204,14 +230,21 @@ func BadRules(a *fakeApp, c *ui.Context, m *mygo.Menu, p struct{ Reduced bool })
 	a.w.Invalidate()
 	_ = p.Reduced
 }
-"""
+""",
+                "internal/ui/atoms/feedback/toast_card.go": """package feedback
+
+import "github.com/egoist/mygo/ui"
+
+func badToast(el ui.Element) {
+	el.Tooltip("nested")
+}
+""",
             }
         )
         self.assertNotEqual(rc, 0)
         joined = "\n".join(fails)
-        for tag in ("P5", "P6", "P8", "P9", "P10", "P13", "P14", "P15", "P16", "P17"):
+        for tag in ("P1", "P3", "P5", "P6", "P8", "P9", "P10", "P12", "P13", "P14", "P15", "P16", "P17"):
             self.assertIn(tag, joined, f"期望命中 {tag}，实际: {fails}")
-        # P14 应仅命中同步体信号写 1 次，c.Post 嵌套闭包与 http.Header.Set 均不误报
         p14_hits = [f for f in fails if "P14" in f]
         self.assertEqual(len(p14_hits), 1, f"P14 应放行 c.Post 内异步写与 http.Header.Set，实际: {p14_hits}")
 
@@ -278,329 +311,6 @@ func (b *badHolder) Bad(c ui.Element, outer *ui.Context) {
         )
         self.assertNotEqual(rc_bad, 0)
         self.assertEqual(len(fails_bad), 5, f"P11 应拦截全部 5 处非 *ui.Context，实际: {fails_bad}")
-        self.assertNotIn("重复分配测量信号", "\n".join(fails_bad))
-
-    def test_p19_p20_p21_p22_wave1_ratchet_rules(self):
-        """验证 Wave 1 新增防回流规则：P19 空 Overlay、P20 跨包 editor.DiffView、P21 无参多语闭包、P22 旧符号与手写 BoolValue switch。"""
-        rc, fails, _ = _run_gate(
-            {
-                "internal/app/chat/bad_wave1.go": """package chat
-
-import (
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
-	"plume/internal/infra/locales"
-)
-
-func BadWave1(ds *editor.DiffState, v any) {
-	ui.Overlay(func() {})
-	_ = editor.DiffView(ds)
-	_ = func() string { return locales.CommonCopy() }
-	_ = SetSignalIfChanged
-	switch x := v.(type) {
-	case *ui.Signal[bool]:
-		_ = x
-	}
-}
-""",
-                "internal/ui/molecules/agentplan/bad_draft.go": """package agentplan
-
-type BadOpts struct {
-	DraftMode bool
-}
-""",
-                "internal/app/shell/pluginui/bad_adapter.go": """package pluginui
-
-type ExternalUIAdapter struct{}
-
-func (a *ExternalUIAdapter) BuildSettingsBody() {}
-""",
-            }
-        )
-        self.assertNotEqual(rc, 0)
-        joined = "\n".join(fails)
-        self.assertIn("P19", joined, f"期望命中 P19 空 Overlay，实际: {fails}")
-        self.assertIn("P20", joined, f"期望命中 P20 直调 editor.DiffView，实际: {fails}")
-        self.assertIn("P21", joined, f"期望命中 P21 零参多语冗余闭包，实际: {fails}")
-        self.assertIn("locales.CommonCopy", joined)
-        p22_hits = [f for f in fails if "P22" in f]
-        self.assertEqual(len(p22_hits), 4, f"P22 应命中旧符号 + 手写 switch + DraftMode + ExternalUIAdapter.BuildSettingsBody 共 4 处，实际: {p22_hits}")
-
-    def test_p23_p24_wave2a_ratchet_rules(self):
-        """验证 Wave 2A 新增防回流规则：P23 tokens 全局上下文表与旧主题符号、P24 DisableAutoDimming:true 与 AnimationFrameRate<=0。"""
-        rc, fails, _ = _run_gate(
-            {
-                "internal/ui/tokens/motion/bad_registry.go": """package motion
-
-import "github.com/egoist/mygo/ui"
-
-var badCtxMap = map[*ui.Context]int{}
-""",
-                "internal/app/chat/bad_wave2a.go": """package chat
-
-import (
-	"github.com/egoist/mygo/ui"
-	"plume/internal/ui/tokens/theme"
-)
-
-func BadWave2A(p *ui.Painter, th *ui.Theme) {
-	_ = ui.Theme{DisableAutoDimming: true}
-	th.DisableAutoDimming = true
-	p.AnimationFrameRate(0)
-	p.AnimationFrameRate(-15)
-	theme.With(theme.Palette{}, func() {})
-	_ = ApplyFocusRing
-}
-""",
-            }
-        )
-        self.assertNotEqual(rc, 0)
-        p23_hits = [f for f in fails if "P23" in f]
-        p24_hits = [f for f in fails if "P24" in f]
-        self.assertEqual(len(p23_hits), 3, f"P23 应命中 tokens map[*ui.Context] + theme.With + ApplyFocusRing 共 3 处，实际: {p23_hits}")
-        self.assertEqual(len(p24_hits), 4, f"P24 应命中 2 处 DisableAutoDimming=true + 2 处 AnimationFrameRate<=0 共 4 处，实际: {p24_hits}")
-
-    def test_p25_single_writer_and_core_window_bind_guard(self):
-        """验证 P25 单写口锁定（SetThemes 仅限 theme/context.go，SetMotion 仅限 state/settings_reactive.go）及核心分散 Bind 拦截。"""
-        rc_ok, fails_ok, out_ok = _run_gate(
-            {
-                "internal/ui/tokens/theme/context.go": """package theme
-
-import "github.com/egoist/mygo/ui"
-
-func bindOk(c *ui.Context, lt, dt *ui.Theme) {
-	c.SetThemes(lt, dt)
-}
-""",
-                "internal/app/state/settings_reactive.go": """package state
-
-import "github.com/egoist/mygo/ui"
-
-func bindMotionOk(c *ui.Context) {
-	c.SetMotion(ui.MotionSystem)
-}
-""",
-            }
-        )
-        self.assertEqual(rc_ok, 0, f"P25 唯一写口白名单应通过，实际: {out_ok}")
-        self.assertEqual(fails_ok, [])
-
-        rc_bad, fails_bad, _ = _run_gate(
-            {
-                "internal/ui/tokens/motion/bad_bind.go": """package motion
-
-import "github.com/egoist/mygo/ui"
-
-func Bind(c *ui.Context, lt, dt *ui.Theme) {
-	c.SetThemes(lt, dt)
-}
-""",
-                "internal/app/shell/bad_motion_writer.go": """package shell
-
-import "github.com/egoist/mygo/ui"
-
-func badWriter(c *ui.Context) {
-	c.SetMotion(ui.MotionReduced)
-	_ = AttachWindowTheme
-	_ = BindPointerCursor
-}
-""",
-            }
-        )
-        self.assertNotEqual(rc_bad, 0)
-        p23_hits = [f for f in fails_bad if "P23" in f]
-        p25_hits = [f for f in fails_bad if "P25" in f]
-        self.assertEqual(len(p23_hits), 3, f"P23 应命中 motion.Bind、AttachWindowTheme 与 BindPointerCursor 共 3 处，实际: {p23_hits}")
-        self.assertEqual(len(p25_hits), 2, f"P25 应命中跨文件 SetThemes 与 SetMotion 共 2 处，实际: {p25_hits}")
-
-    def test_p26_wave2b_ratchet_rules(self):
-        """验证 Wave 2B 防回流规则 P26：放行新入口，精确拦截已删旧符号、liquidglass 导入、overlay OnHover(nil) 与旧结构体字段。"""
-        rc_ok, fails_ok, out_ok = _run_gate(
-            {
-                "internal/ui/engines/nativeui/ok_copy.go": """package nativeui
-
-func RenderMarkdownForCopyAtLine(md string) string { return md }
-""",
-                "internal/ui/engines/pluginsurface/ok_draft.go": """package pluginsurface
-
-func setFieldErrorKey(k string) { _ = k }
-""",
-                "internal/ui/engines/annotate/ok_canvas.go": """package annotate
-
-func BuildCanvasWithOptions() {}
-""",
-                "internal/ui/molecules/form/ok_color.go": """package form
-
-type ColorFieldSpec struct {
-	OnChange func(string)
-}
-""",
-                "internal/ui/molecules/overlay/ok_menu.go": """package overlay
-
-import "github.com/egoist/mygo/ui"
-
-func bindOk(el ui.Element) {
-	el.OnHover(func(bool) {})
-}
-""",
-            }
-        )
-        self.assertEqual(rc_ok, 0, f"P26 合法新入口应放行，实际: {out_ok}")
-        self.assertEqual(fails_ok, [])
-
-        rc_bad, fails_bad, _ = _run_gate(
-            {
-                "internal/ui/molecules/overlay/bad_overlay.go": """package overlay
-
-import "github.com/egoist/mygo/ui"
-
-func badOverlay(el ui.Element) {
-	motionWrap := ui.Box()
-	_ = motionWrap
-	_ = activePopoverHost
-	el.OnHover(nil)
-}
-""",
-                "internal/ui/molecules/form/bad_slider.go": """package form
-
-type SliderSpec struct {
-	OnChange func(float64)
-}
-""",
-                "internal/ui/molecules/table/bad_header.go": """package table
-
-type PageHeaderSpec struct {
-	NoBorder bool
-}
-""",
-                "internal/app/desktop/onboarding/bad_glass.go": """package onboarding
-
-import _ "plume/internal/ui/engines/backdrop/liquidglass"
-""",
-                "internal/ui/engines/annotate/bad_canvas.go": """package annotate
-
-func BuildCanvas() {}
-""",
-                "internal/ui/engines/pluginsurface/bad_surface.go": """package pluginsurface
-
-func badSurface() {
-	_ = keyedNodesEqual
-	_ = setFieldError
-	_ = textSignal
-}
-""",
-                "internal/ui/engines/nativeui/bad_nativeui.go": """package nativeui
-
-func badNativeUI() {
-	_ = inactiveDefaults
-	_ = RenderMarkdownForCopy
-}
-""",
-            }
-        )
-        self.assertNotEqual(rc_bad, 0)
-        p26_hits = [f for f in fails_bad if "P26" in f]
-        self.assertEqual(len(p26_hits), 13, f"P26 应精确命中全部 13 处 Wave 2B 回流违规，实际: {p26_hits}")
-
-    def test_p27_wave3_ratchet_rules(self):
-        """验证 Wave 3 防回流规则 P27：放行 macOS VibrancyHUD/副窗 Frameless/带 AccessHidden 的 0.004 槽位，拦截 T15/T16 违规。"""
-        rc_ok, fails_ok, out_ok = _run_gate(
-            {
-                "internal/app/desktop/bridge/vibrancy.go": """package bridge
-
-import "github.com/egoist/mygo"
-
-func material(goos string) mygo.Vibrancy {
-	switch goos {
-	case "darwin":
-		return mygo.VibrancyHUD
-	case "windows":
-		return mygo.VibrancyTabbed
-	default:
-		return mygo.VibrancyNone
-	}
-}
-""",
-                "internal/app/shell/screenhost/pin_window.go": """package screenhost
-
-import "github.com/egoist/mygo"
-
-func pinOpts() mygo.WindowOptions {
-	return mygo.WindowOptions{Frameless: true}
-}
-""",
-                "internal/app/shell/pluginops/web/viewport_stack.go": """package web
-
-import (
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
-)
-
-func buildStack(inactive func() bool) {
-	ui.Column().Style(s.Opacity(0.004)).IgnoreInput(inactive).AccessHidden(inactive)
-}
-""",
-            }
-        )
-        self.assertEqual(rc_ok, 0, f"P27 合法跨平台材质/副窗/无障碍配对正例应通过，实际: {out_ok}")
-        self.assertEqual(fails_ok, [])
-
-        rc_bad, fails_bad, _ = _run_gate(
-            {
-                "internal/app/shell/pluginui/bad_wv.go": """package pluginui
-
-import "github.com/egoist/mygo/ui"
-
-func renderHTMLSurfaceBranch() {
-	ui.Box().Key("ext-wv-occ-demo")
-	_ = SetModalOccluded
-}
-""",
-                "internal/app/shell/run.go": """package shell
-
-import "github.com/egoist/mygo"
-
-func badMainWin(w *mygo.Window) {
-	opts := mygo.WindowOptions{Frameless: true}
-	opts.Frameless = true
-	w.SetVibrancyTint(0)
-}
-""",
-                "internal/app/desktop/bridge/vibrancy.go": """package bridge
-
-import "github.com/egoist/mygo"
-
-func badWinMaterial(goos string) mygo.Vibrancy {
-	switch goos {
-	case "windows":
-		return mygo.VibrancyHUD
-	default:
-		return mygo.VibrancyNone
-	}
-}
-""",
-                "internal/app/settings/appearance/settings_appearance_theme.go": """package appearance
-
-import "runtime"
-
-func badGate() bool { return runtime.GOOS == "darwin" }
-""",
-                "internal/app/shell/pluginops/web/viewport_stack.go": """package web
-
-import (
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
-)
-
-func badStack(inactive func() bool) {
-	ui.Column().Style(s.Opacity(0.004)).IgnoreInput(inactive)
-}
-""",
-            }
-        )
-        self.assertNotEqual(rc_bad, 0)
-        p27_hits = [f for f in fails_bad if "P27" in f]
-        self.assertEqual(len(p27_hits), 9, f"P27 应精确命中全部 9 处 Wave 3 违规，实际: {p27_hits}")
 
     def test_p14_reactive_signal_effect_writes_positive_and_negative(self):
         """P14 剥离泛型 IndexExpr 精准识别 *ui.Signal/Store/Set/Animated 同步写，放行 http.Header.Set 与 c.Post 嵌套回调。"""
@@ -658,6 +368,12 @@ func BadEffect(b *boxState, anim *ui.Animated) {
 		b.set.Set("a")
 		localSig.Set(2)
 		anim.Set(1.0)
+		func() {
+			b.sig.Set(3)
+		}()
+		(func(s *ui.Signal[int]) {
+			s.Set(4)
+		})(localSig)
 	})
 }
 """,
@@ -665,44 +381,338 @@ func BadEffect(b *boxState, anim *ui.Animated) {
         )
         self.assertNotEqual(rc_bad, 0)
         p14_hits = [f for f in fails_bad if "P14" in f]
-        self.assertEqual(len(p14_hits), 6, f"P14 应精确命中全部 6 处同步信号写，实际: {p14_hits}")
+        self.assertEqual(len(p14_hits), 8, f"P14 应精确命中全部 8 处同步信号写（含 IIFE 与括号包裹 IIFE），实际: {p14_hits}")
 
-    def test_p28_wave4_exact_banned_symbols_and_no_sync_wildcard_false_positive(self):
-        """P28 精确封杀 Wave 4 旧符号回流，同时放行 market_signals.go 的 SyncSignalOnRev。"""
-        rc_ok, fails_ok, out_ok = _run_gate(
+    def test_p19_p20_p21_runtime_structural_rules(self):
+        """验证 P19 空 Overlay、P20 跨包 editor.DiffView 与 P21 无参多语冗余闭包。"""
+        rc, fails, _ = _run_gate(
             {
-                "internal/app/sidebar/extensions/market/market_signals.go": """package market
+                "internal/app/chat/bad_runtime.go": """package chat
 
-func SyncSignalOnRev(rev uint64) uint64 { return rev + 1 }
+import (
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+	"plume/internal/infra/locales"
+)
+
+func BadRuntime(ds *editor.DiffState) {
+	ui.Overlay(func() {})
+	_ = editor.DiffView(ds)
+	_ = func() string { return locales.CommonCopy() }
+}
 """,
             }
         )
-        self.assertEqual(rc_ok, 0, f"P28 严禁通配误伤 SyncSignalOnRev，实际: {out_ok}")
+        self.assertNotEqual(rc, 0)
+        joined = "\n".join(fails)
+        self.assertEqual(len(fails), 3, f"期望 P19/P20/P21 共 3 处违规，实际: {fails}")
+        self.assertIn("P19", joined)
+        self.assertIn("P20", joined)
+        self.assertIn("P21", joined)
+        self.assertIn("locales.CommonCopy", joined)
+
+    def test_p22_p23_p24_tokens_map_dimming_fps_and_single_writers(self):
+        """验证 P22 tokens 全局上下文锁表、P23 DisableAutoDimming/AnimationFrameRate<=0 与 P24 SetThemes/SetMotion 单写口。"""
+        rc_ok, fails_ok, out_ok = _run_gate(
+            {
+                "internal/ui/tokens/theme/context.go": """package theme
+
+import "github.com/egoist/mygo/ui"
+
+func bindOk(c *ui.Context, lt, dt *ui.Theme) {
+	c.SetThemes(lt, dt)
+	localCtxMap := map[*ui.Context]bool{c: true}
+	var localThemeMap map[*ui.Theme]int
+	_, _ = localCtxMap, localThemeMap
+}
+""",
+                "internal/app/state/settings_reactive.go": """package state
+
+import "github.com/egoist/mygo/ui"
+
+func bindMotionOk(c *ui.Context) {
+	c.SetMotion(ui.MotionSystem)
+}
+""",
+                "internal/app/chat/filelink/ok_waiters.go": """package filelink
+
+import "github.com/egoist/mygo/ui"
+
+type okStore struct {
+	waiters map[*ui.Context]struct{}
+}
+
+func okFrameRate(p *ui.Painter) {
+	p.AnimationFrameRate(30)
+	_ = ui.Theme{DisableAutoDimming: false}
+}
+""",
+            }
+        )
+        self.assertEqual(rc_ok, 0, f"P22–P24 合法正例应通过，实际: {out_ok}")
         self.assertEqual(fails_ok, [])
 
         rc_bad, fails_bad, _ = _run_gate(
             {
-                "internal/app/desktop/bad_wave4.go": """package desktop
+                "internal/ui/tokens/motion/bad_registry.go": """package motion
 
-type badRef struct {
-	s  UISignals
-	d  UIDomain
-	ov OverlayReactiveSignals
+import "github.com/egoist/mygo/ui"
+
+var badCtxMap = map[*ui.Context]int{}
+var badThemeMap = map[*ui.Theme]int{}
+""",
+                "internal/app/chat/bad_p23.go": """package chat
+
+import "github.com/egoist/mygo/ui"
+
+func BadP23(p *ui.Painter, th *ui.Theme) {
+	_ = ui.Theme{DisableAutoDimming: true}
+	th.DisableAutoDimming = true
+	p.AnimationFrameRate(0)
+	p.AnimationFrameRate(-15)
 }
+""",
+                "internal/app/shell/bad_writers.go": """package shell
 
-func badCalls() {
-	_ = DomainOverlays
-	_ = BindOverlaysDomainBridge
-	_ = SyncCmdKSignals
-	_ = SyncAnyPanePopoverSignal
-	_ = SyncSettingsSignals
+import "github.com/egoist/mygo/ui"
+
+func BadWriters(c *ui.Context, lt, dt *ui.Theme) {
+	c.SetThemes(lt, dt)
+	c.SetMotion(ui.MotionReduced)
 }
 """,
             }
         )
         self.assertNotEqual(rc_bad, 0)
-        p28_hits = [f for f in fails_bad if "P28" in f]
-        self.assertEqual(len(p28_hits), 8, f"P28 应精确命中全部 8 处 Wave 4 旧符号回流，实际: {p28_hits}")
+        p22_hits = [f for f in fails_bad if "P22" in f]
+        p23_hits = [f for f in fails_bad if "P23" in f]
+        p24_hits = [f for f in fails_bad if "P24" in f]
+        self.assertEqual(len(p22_hits), 2, f"P22 应命中 map[*ui.Context] 与 map[*ui.Theme] 共 2 处，实际: {p22_hits}")
+        self.assertEqual(len(p23_hits), 4, f"P23 应命中 2 处 DisableAutoDimming=true + 2 处 AnimationFrameRate<=0 共 4 处，实际: {p23_hits}")
+        self.assertEqual(len(p24_hits), 2, f"P24 应命中跨文件 SetThemes 与 SetMotion 共 2 处，实际: {p24_hits}")
+
+    def test_p25_core_arch_anti_backflow_rules(self):
+        """验证 P25 仅封杀 3 条核心架构防回流禁忌（UISignals/UIDomain、activePopoverHost、liquidglass 导入）。"""
+        rc_bad, fails_bad, _ = _run_gate(
+            {
+                "internal/app/desktop/bad_bus.go": """package desktop
+
+type badRef struct {
+	s UISignals
+	d UIDomain
+}
+
+func badHost() {
+	_ = activePopoverHost
+}
+""",
+                "internal/app/desktop/onboarding/bad_glass.go": """package onboarding
+
+import (
+	_ "plume/internal/ui/engines/backdrop/liquidglass"
+	_ "plume/internal/app/desktop/onboarding/liquidglass"
+)
+""",
+            }
+        )
+        self.assertNotEqual(rc_bad, 0)
+        p25_hits = [f for f in fails_bad if "P25" in f]
+        self.assertEqual(len(p25_hits), 5, f"P25 应精确命中全部 5 处核心架构回流违规，实际: {p25_hits}")
+
+    def test_p26_platform_win11_and_webview_rules(self):
+        """验证 P26 跨平台/Win11/WebView 长期红线正反例。"""
+        rc_ok, fails_ok, out_ok = _run_gate(
+            {
+                "internal/app/desktop/bridge/vibrancy.go": """package bridge
+
+import "github.com/egoist/mygo"
+
+func material(goos string) mygo.Vibrancy {
+	switch goos {
+	case "darwin":
+		return mygo.VibrancyHUD
+	case "windows":
+		return mygo.VibrancyTabbed
+	default:
+		return mygo.VibrancyNone
+	}
+}
+""",
+                "internal/app/shell/screenhost/pin_window.go": """package screenhost
+
+import "github.com/egoist/mygo"
+
+func pinOpts() mygo.WindowOptions {
+	return mygo.WindowOptions{Frameless: true}
+}
+""",
+                "internal/app/shell/pluginops/web/viewport_stack.go": """package web
+
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+func buildStack(inactive func() bool) {
+	ui.Column().Style(s.Opacity(0.004)).IgnoreInput(inactive).AccessHidden(inactive)
+}
+""",
+            }
+        )
+        self.assertEqual(rc_ok, 0, f"P26 合法跨平台材质/副窗/无障碍配对正例应通过，实际: {out_ok}")
+        self.assertEqual(fails_ok, [])
+
+        rc_bad, fails_bad, _ = _run_gate(
+            {
+                "internal/app/shell/run.go": """package shell
+
+import "github.com/egoist/mygo"
+
+func badMainWin(w *mygo.Window) {
+	opts := mygo.WindowOptions{Frameless: true}
+	opts.Frameless = true
+	w.SetVibrancyTint(0)
+}
+""",
+                "internal/app/desktop/bridge/vibrancy.go": """package bridge
+
+import "github.com/egoist/mygo"
+
+func badWinMaterial(goos string) mygo.Vibrancy {
+	switch goos {
+	case "windows":
+		return mygo.VibrancyHUD
+	default:
+		return mygo.VibrancyNone
+	}
+}
+""",
+                "internal/app/desktop/bridge/vibrancy_windows.go": """package bridge
+
+import "github.com/egoist/mygo"
+
+func badWinFile() mygo.Vibrancy { return mygo.VibrancyHUD }
+""",
+                "internal/app/settings/appearance/settings_appearance_theme.go": """package appearance
+
+import "runtime"
+
+func badGate() bool { return runtime.GOOS == "darwin" }
+""",
+                "internal/app/shell/pluginops/web/viewport_stack.go": """package web
+
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+func badStack(inactive func() bool) {
+	// 其他无关元素的 AccessHidden 不得为后台微透明度槽位兜底。
+	ui.Box().AccessHidden(true)
+	ui.Column().Style(s.Opacity(0.004)).IgnoreInput(inactive).Children(func() {
+		ui.Box().AccessHidden(true)
+	})
+	ui.Column().Style(s.Opacity(0.004)).AccessHidden(false)
+	ui.Column().Style(s.Opacity(0.004)).AccessHidden((false))
+}
+""",
+            }
+        )
+        self.assertNotEqual(rc_bad, 0)
+        p26_hits = [f for f in fails_bad if "P26" in f]
+        self.assertEqual(len(p26_hits), 9, f"P26 应精确命中全部 9 处 Win11/WebView 违规（含非同链 AccessHidden 与字面量 false），实际: {p26_hits}")
+
+    def test_p27_chat_reparent_and_settings_locale_dynamic_on(self):
+        """验证 P27：chat/** 禁 ReparentTo；settings/** 禁 Locale 驱动 ui.DynamicOn（精确豁免关于页两处只读发布说明）。"""
+        rc_ok, fails_ok, out_ok = _run_gate(
+            {
+                "internal/app/settings/dialog/settings.go": """package dialog
+
+import "github.com/egoist/mygo/ui"
+
+func buildRightPane(watchSec func() int) {
+	ui.DynamicOn(watchSec, func(sec int) {})
+}
+""",
+                "internal/app/settings/storage/about_release_notes.go": """package storage
+
+import "github.com/egoist/mygo/ui"
+
+func buildCurrentNotes() {
+	c := ui.Current()
+	ui.DynamicOn(c.Locale, func(loc string) {})
+}
+""",
+                "internal/app/settings/storage/settings_about_update.go": """package storage
+
+import "github.com/egoist/mygo/ui"
+
+func buildPendingNotes() {
+	c := ui.Current()
+	ui.DynamicOn(func() string { return c.Locale() }, func(loc string) {})
+}
+""",
+                "internal/app/desktop/ok_reparent.go": """package desktop
+
+func okOutsideChat(el interface{ ReparentTo(any) }) {
+	el.ReparentTo(nil)
+}
+""",
+            }
+        )
+        self.assertEqual(rc_ok, 0, f"P27 合法正例与两处只读发布说明豁免应通过，实际: {out_ok}")
+        self.assertEqual(fails_ok, [])
+
+        rc_bad, fails_bad, _ = _run_gate(
+            {
+                "internal/app/chat/transcript/bad_chat.go": """package transcript
+
+func badChat(el interface{ ReparentTo(any) }) {
+	el.ReparentTo(nil)
+}
+""",
+                "internal/app/settings/dialog/settings.go": """package dialog
+
+import "github.com/egoist/mygo/ui"
+
+func badDialogLocale() {
+	c := ui.Current()
+	ui.DynamicOn(func() string { return c.Locale() }, func(loc string) {})
+}
+""",
+                "internal/app/settings/appearance/bad_locale.go": """package appearance
+
+import "github.com/egoist/mygo/ui"
+
+func badAppearanceLocale() {
+	c := ui.Current()
+	ui.DynamicOn(c.Locale, func(loc string) {})
+}
+""",
+                "internal/app/settings/models/bad_locale.go": """package models
+
+import (
+	"github.com/egoist/mygo/ui"
+	"plume/internal/infra/locales"
+)
+
+func badModelsLocale() {
+	ui.DynamicOn(locales.ActiveLocale, func(loc string) {})
+}
+""",
+                "internal/app/settings/storage/other_storage.go": """package storage
+
+import "github.com/egoist/mygo/ui"
+
+func badOtherStorageLocale(WatchLocale func() string) {
+	ui.DynamicOn(WatchLocale, func(loc string) {})
+}
+""",
+            }
+        )
+        self.assertNotEqual(rc_bad, 0)
+        p27_hits = [f for f in fails_bad if "P27" in f]
+        self.assertEqual(len(p27_hits), 5, f"P27 应精确命中 chat ReparentTo + 4 处 settings Locale DynamicOn 共 5 处，实际: {p27_hits}")
 
 
 def main() -> int:

@@ -13,7 +13,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/markdown"
@@ -110,7 +109,7 @@ func plumeMarkdownTheme(
 	d := p.DarkMix
 	fallbackCodeBg := p.CodeBg
 	if fallbackCodeBg.A == 0 {
-		fallbackCodeBg = p.Shell.Mix(s.RGB(0, 0, 0), kit.LerpFloat32(0.04, 0.18, d))
+		fallbackCodeBg = p.Shell.Mix(s.RGB(0, 0, 0), theme.Lerp(0.04, 0.18, d))
 	}
 	lightSpec := codetheme.FindLight(lightThemeID)
 	darkSpec := codetheme.FindDark(darkThemeID)
@@ -133,7 +132,7 @@ func plumeMarkdownTheme(
 		codeInk = p.Ink
 	}
 	codeSurf := markdownstyle.ResolveCodeSurface(p, prof, sunkCodeBg, codeInk)
-	markBg := p.Warning.Alpha(kit.LerpFloat32(0.26, 0.32, d))
+	markBg := p.Warning.Alpha(theme.Lerp(0.26, 0.32, d))
 
 	var tableStripe s.Color
 	if prof.Params.TableZebra {
@@ -210,16 +209,16 @@ func (a *view) quantizedAnimPalette(p theme.Palette) theme.Palette {
 	if !p.Animating || p.HasSkin {
 		return p
 	}
-	q := kit.QuantizedDarkMix(p.DarkMix)
+	q := theme.QuantizedDarkMix(p.DarkMix)
 	lightC := a.app.Prefs.ContrastValueFor(false)
 	darkC := a.app.Prefs.ContrastValueFor(true)
 	contrast := lightC + (darkC-lightC)*float64(q)
 	base := a.app.Prefs.CustomBaseColors()
 	animKey := state.MdAnimPaletteKey{Q: q, Accent: p.Accent, Contrast: contrast, Base: base}
 	if !a.app.Composer.MdAnimPalValid || a.app.Composer.MdAnimPalKey != animKey {
-		a.app.Composer.MdAnimPal = kit.MixPalette(
-			kit.PlumePaletteWithColors(false, p.Accent, lightC, base),
-			kit.PlumePaletteWithColors(true, p.Accent, darkC, base),
+		a.app.Composer.MdAnimPal = theme.Mix(
+			theme.ComputeWithColors(false, p.Accent, lightC, base),
+			theme.ComputeWithColors(true, p.Accent, darkC, base),
 			q,
 		)
 		a.app.Composer.MdAnimPalKey = animKey

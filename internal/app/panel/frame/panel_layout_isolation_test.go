@@ -167,7 +167,7 @@ func TestSingleScreenNarrowWindowStacksPanelBelowChat(t *testing.T) {
 	}
 
 	// 2. 真渲染上下排：对话在上、面板在下、带 4px 间距、面板带标签行与纵向拖拽分隔热区。
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	var chatBox ui.Element
 	localeReady := ui.NewSignal(false)
@@ -231,7 +231,7 @@ func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 	// 验证 BuildMainStageLayout 在横排/上下排切换与面板开合期间：
 	// 1. 对话子树不被重挂载（AnimateFrom 不重播、聚焦输入框不丢焦）；
 	// 2. 面板在底部以中间高度平滑收起，落位后清空 PanelLastBodyW。
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	stackedSig := ui.NewSignal(false)
 	progressSig := ui.NewSignal[float32](0)
 	ctrl.ensureLayout("sess-closing").Open = false
@@ -416,7 +416,7 @@ func TestPanelStartPaneMinimalFlatListAndUnifiedShortcuts(t *testing.T) {
 		ctrl := NewController(a, h)
 		_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
 
-		p := kit.PlumePalette(dark, state.AccentPresets[0].Color, 0.5)
+		p := theme.Compute(dark, state.AccentPresets[0].Color, 0.5)
 		p.Reduced = true
 
 		localeReady := ui.NewSignal(false)

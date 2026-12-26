@@ -10,6 +10,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
 )
 
 func (a *view) confirmModelSwitchAndResendFor(win *state.WindowScope) {
@@ -19,7 +20,7 @@ func (a *view) confirmModelSwitchAndResendFor(win *state.WindowScope) {
 	if win == nil {
 		return
 	}
-	st := win.Confirms.ModelSwitch
+	st := win.Confirms.PeekModelSwitch()
 	if st == nil {
 		return
 	}
@@ -101,7 +102,7 @@ func (a *view) buildModelSwitchConfirmDialogFor(win *state.WindowScope) {
 			CancelKey:    "mswitch-cancel",
 			ConfirmKey:   "mswitch-confirm",
 			ConfirmLabel: locales.ModelSwitchResendConfirm,
-			ConfirmTone:  kit.DialogTonePrimary,
+			ConfirmTone:  overlay.DialogTonePrimary,
 			OnCancel: func() {
 				win.ClearConfirmTarget()
 				win.Confirms.SetModelSwitch(nil)

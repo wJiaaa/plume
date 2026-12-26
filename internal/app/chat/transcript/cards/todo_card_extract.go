@@ -587,7 +587,7 @@ func HasVisiblePlanCard(a *state.App, view *state.SessionView, sid string) bool 
 	if !HasActiveUnifiedPlan(a, view, sid) && workflow.HasOpenTodos(ExtractSessionTodosCached(a, view)) {
 		return true
 	}
-	if envState := a.EnvCardStateFor(a.CurrentWindow().RenderPane); envState != nil && envState.IsRightPlanDocked() && HasRightDockedPlan(a, view, sid) {
+	if isPaneRightPlanDocked(a, a.CurrentWindow().RenderPane) && HasRightDockedPlan(a, view, sid) {
 		return true
 	}
 	return false

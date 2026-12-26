@@ -145,18 +145,22 @@ func (a *view) popoutPinButton(key string, pinnedSig *ui.Signal[bool], palReader
 		OnClick: onClick,
 		Children: func(_ primitive.InteractiveState) {
 			ui.Show(pinnedSig.Get, func() {
-				kit.AnimatedIconGroup(key+"-unpin", icons.PinOff, 13.5, s.Color{})
+				action.AnimatedIconGroup(key+"-unpin", icons.PinOff, 13.5, s.Color{})
 			}, func() {
-				kit.AnimatedIconGroup(key+"-pin", icons.Pin, 13.5, s.Color{})
+				action.AnimatedIconGroup(key+"-pin", icons.Pin, 13.5, s.Color{})
 			})
 		},
 	})
 }
 
-// buildPanelWindowExtras 为独立面板弹出窗挂载插件面板关闭确认浮层。
+// buildPanelWindowExtras 为独立面板弹出窗挂载插件面板关闭确认浮层；
+// 调用前确保当前 ui.Context 已绑定至该弹出窗 WindowScope，供宿主按窗口 ID 隔离关闭确认框。
 func (a *view) buildPanelWindowExtras(pw *PanelPopoutWindow) {
 	if a == nil || pw == nil || a.host.BuildPluginPanelOverlays == nil {
 		return
+	}
+	if c := ui.Current(); c != nil {
+		pw.EnsureScope(a.app).BindContext(c)
 	}
 	a.host.BuildPluginPanelOverlays()
 }

@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
 )
@@ -59,7 +58,7 @@ func TestReplyWithUIFenceDoesNotSetReplyRevealedOnce(t *testing.T) {
 	}
 	cp := app.ActivePane()
 	cp.SessionID = sv.Id
-	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 	v := newView(app, &Host{})
 

@@ -19,7 +19,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -87,14 +86,14 @@ func TestPanelHeaderTabsUseTrueAlphaFadeWithoutWhitePatch(t *testing.T) {
 			name:      "light_opaque_gpu_edge_fade",
 			dark:      false,
 			vibrancy:  false,
-			backdrop:  kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5).WindowBg,
+			backdrop:  theme.Compute(false, state.AccentPresets[0].Color, 0.5).WindowBg,
 			tolerance: 10,
 		},
 		{
 			name:      "dark_opaque_gpu_edge_fade",
 			dark:      true,
 			vibrancy:  false,
-			backdrop:  kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5).WindowBg,
+			backdrop:  theme.Compute(true, state.AccentPresets[0].Color, 0.5).WindowBg,
 			tolerance: 10,
 		},
 	}
@@ -126,7 +125,7 @@ func TestPanelHeaderTabsUseTrueAlphaFadeWithoutWhitePatch(t *testing.T) {
 			_, _ = ctrl.Open(OpenRequest{Kind: state.PanelGit, OpenPanel: true})
 			ctrl.Select(ref3.ID)
 
-			p := kit.PlumePalette(tc.dark, state.AccentPresets[0].Color, 0.5)
+			p := theme.Compute(tc.dark, state.AccentPresets[0].Color, 0.5)
 			p.Reduced = true
 			want := tc.wantRGB
 			if !tc.vibrancy {
@@ -306,7 +305,7 @@ func TestPanelHeaderTabsKeepStableWidthOnSelection(t *testing.T) {
 	}
 	ctrl.Select(inlineRef.ID)
 
-	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 	palSig := ui.NewSignal(pal)
 

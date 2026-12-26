@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/markdown/diagram"
@@ -102,7 +101,7 @@ func (a *view) buildMermaidBlock(cb *markdown.CodeBlockView, pal ui.Reader[theme
 				code:      cb.Code(),
 				pluginRev: a.app.PluginsSignals().WatchCatalog(),
 				animating: cur.Animating,
-				darkMixQ:  uint8(kit.QuantizedDarkMix(cur.DarkMix)*4 + 0.5),
+				darkMixQ:  uint8(theme.QuantizedDarkMix(cur.DarkMix)*4 + 0.5),
 			}
 			// 主题明暗渐变期省略逐帧插值色，仅按 4 阶 darkMixQ 重建；落定后恢复精确色板，避免 60fps 重复渲染 SVG。
 			if !cur.Animating {
@@ -155,8 +154,8 @@ func (a *view) buildNativeUIBlock(
 	srcLine := cb.SourceLine()
 	c := ui.Current()
 	readLocale := func() string {
-		if cur := activeUICtx(c); cur != nil {
-			return cur.Locale()
+		if c != nil {
+			return c.Locale()
 		}
 		return ""
 	}

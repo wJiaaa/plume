@@ -15,10 +15,10 @@ import (
 func TestStreamPaceMonotonicAndArrivalWindow(t *testing.T) {
 	t0 := time.Now()
 	var pace *StreamPace
-	n1, _ := AdvanceReplyPrefix(&pace, "hello world", false, t0, false)
-	n2, _ := AdvanceReplyPrefix(&pace, "hello world!", false, t0.Add(50*time.Millisecond), false)
+	n1, _ := AdvanceReplyPrefixFor(&pace, "hello world", false, t0, false, "word", 0)
+	n2, _ := AdvanceReplyPrefixFor(&pace, "hello world!", false, t0.Add(50*time.Millisecond), false, "word", 0)
 	if n2 < n1 {
-		t.Fatalf("AdvanceReplyPrefix 不可倒退：%d -> %d", n1, n2)
+		t.Fatalf("AdvanceReplyPrefixFor 不可倒退：%d -> %d", n1, n2)
 	}
 	arr := AppendTextArrival(nil, t0, 10)
 	arr = AppendTextArrival(arr, t0.Add(10*time.Second), 20)
@@ -34,11 +34,11 @@ func TestAnimRetainedComponentsCleanSignals(t *testing.T) {
 	textSig := ui.NewSignal("Streaming phrase for glide and swap")
 	arrSig := ui.NewSignalFunc([]TextArrival{{at: time.Unix(1_000_000, 0), chars: 12}}, nil)
 	var held ui.Reader[string]
-	var fresh *FreshMountTracker
+	var fresh *freshMountTracker
 	var wasFreshOnMount bool
 
 	tt := ui.NewTester(func() {
-		fresh = NewFreshMountTracker()
+		fresh = newFreshMountTracker()
 		wasFreshOnMount = fresh.IsFresh()
 		arrive := NewUserBubbleArriveTracker()
 		held = PlumeHeldKey(keySig, 650*time.Millisecond, false)

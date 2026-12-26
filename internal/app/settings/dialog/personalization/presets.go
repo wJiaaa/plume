@@ -37,10 +37,11 @@ func buildPresetsSection(st *State, host Host) {
 				})
 			}
 			if st.PresetsError != "" {
+				errReason := st.PresetsError
 				feedback.Banner(feedback.BannerSpec{
 					Key:    "pers-preset-err",
 					Tone:   feedback.BannerDanger,
-					Detail: func() string { return st.PresetsError },
+					Detail: func() string { return locales.PromptPresetActionFailed(errReason) },
 				})
 			}
 
@@ -110,7 +111,7 @@ func buildPresetRow(r ui.Reader[theme.Palette], st *State, host Host, item promp
 				}
 				st.PresetsError = ""
 				if err := host.SelectPreset(item.ID); err != nil {
-					st.PresetsError = locales.PromptPresetActionFailed(err.Error())
+					st.PresetsError = err.Error()
 					st.notifyPresets()
 					return
 				}

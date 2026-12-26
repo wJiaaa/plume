@@ -147,7 +147,7 @@ func TestNativeUIStreamFromSliderPersistAcrossDoneSeqAndReload(t *testing.T) {
 		Views:     map[string]*state.SessionView{sid: view},
 	}
 	host := &Host{SaveNativeUIState: saveFn}
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 	pal.Reduced = true
 
 	srcSig := ui.NewSignal(prefix)
@@ -300,7 +300,7 @@ func TestNativeUIOver2500BytesZeroNodeRebuildAndRectStable(t *testing.T) {
 			return true
 		},
 	}
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 	pal.Reduced = true
 	srcSig := ui.NewSignal(full)
 	doneSig := ui.NewSignal(false)
@@ -383,7 +383,7 @@ func TestNativeUIJSONPlaceholderAndClosedDiagnosticsMerged(t *testing.T) {
 	host := &Host{
 		RecordNativeUIDiagnostic: func(_, _, m string) { diags = append(diags, m) },
 	}
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 	pal.Reduced = true
 	srcSig := ui.NewSignal(jsonOpen)
 	doneSig := ui.NewSignal(false)
@@ -444,7 +444,7 @@ func TestNativeUIStickToBottomScrollNoBacktrackAnd3KBPause(t *testing.T) {
 		Sessions:  []session.Summary{{ID: sv.Id}},
 		Views:     map[string]*state.SessionView{sv.Id: sv},
 	}
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 	pal.Reduced = true
 	srcSig := ui.NewSignal(prefix)
 	doneSig := ui.NewSignal(false)
@@ -515,7 +515,7 @@ func TestNativeUIStickToBottomScrollNoBacktrackAnd3KBPause(t *testing.T) {
 
 func TestNativeUIBranchRegenerateStopAndLegacyBlock(t *testing.T) {
 	uiMD := "```ui\n<Card title=\"交互卡\"><Slider name=\"n\" label=\"数量\" min=\"0\" max=\"10\" step=\"1\" default=\"2\" /><Button send=\"数量={n}\">发送</Button></Card>\n```"
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 	pal.Reduced = true
 
 	t.Run("branch_isolation", func(t *testing.T) {

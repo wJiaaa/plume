@@ -20,9 +20,9 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
+	"plume/internal/ui/tokens/motion"
 )
 
 func makeDemoPNG(t *testing.T, w, h int, top, bottom color.RGBA) []byte {
@@ -176,7 +176,7 @@ func TestChatUserBubbleLayoutFoldInlineEditRevertAndFork(t *testing.T) {
 		sessionops.RequestRevertMessageSimpleFor(&h.app.App, sid, msg, last, func() { sessionops.ConfirmRevertMessage(&h.app.App) })
 	})
 	h.settle()
-	if h.app.MainWindow().Confirms.Revert == nil || !h.tester.HasText("撤销这轮对话？") {
+	if h.app.MainWindow().Confirms.PeekRevert() == nil || !h.tester.HasText("撤销这轮对话？") {
 		t.Fatalf("撤回更早一条用户消息应弹出确认框，画面上是 %q", h.tester.Texts())
 	}
 	h.app.MainWindow().Confirms.SetRevert(nil)
@@ -192,7 +192,7 @@ func TestChatUserBubbleLayoutFoldInlineEditRevertAndFork(t *testing.T) {
 		return cv != nil && len(cv.Messages) == 2
 	})
 	h.settle()
-	if h.app.MainWindow().Confirms.Revert != nil {
+	if h.app.MainWindow().Confirms.PeekRevert() != nil {
 		t.Fatal("撤回最后一条用户消息不应弹出确认框")
 	}
 	if h.app.Composer.Input != longText {
@@ -262,21 +262,21 @@ func TestChatQuestionNavLeftHoverPreviewAndJump(t *testing.T) {
 func TestChatUserBubbleArriveAnimationAlignment(t *testing.T) {
 	// 1. 曲线数学采样：对齐旧版 theme.css --plume-t-arrive (450ms) 与 --plume-e-overshoot (0.34, 1.3, 0.64, 1)。
 	t.Run("overshoot_curve_samples", func(t *testing.T) {
-		y0, s0, done0 := anim.UserBubbleArriveTransform(0)
+		y0, s0, done0 := motion.UserBubbleArriveTransform(0)
 		if done0 || math.Abs(float64(y0-6)) > 1e-4 || math.Abs(float64(s0-0.92)) > 1e-4 {
 			t.Fatalf("t=0 采样异常：y=%v scale=%v done=%v", y0, s0, done0)
 		}
 		// 5% (22.5ms) 即应高速起步（ease≈0.1808，y≈4.915，scale≈0.9345）。
-		yEarly, sEarly, doneEarly := anim.UserBubbleArriveTransform(22500 * time.Microsecond)
+		yEarly, sEarly, doneEarly := motion.UserBubbleArriveTransform(22500 * time.Microsecond)
 		if doneEarly || yEarly > 5.0 || sEarly < 0.933 {
 			t.Fatalf("起步斜率偏缓：t=22.5ms y=%.3f scale=%.5f", yEarly, sEarly)
 		}
 		// 65% (292.5ms) 应超过目标产生微弹（ease≈1.0294，y≈-0.176，scale≈1.00235）。
-		yPeak, sPeak, donePeak := anim.UserBubbleArriveTransform(292500 * time.Microsecond)
+		yPeak, sPeak, donePeak := motion.UserBubbleArriveTransform(292500 * time.Microsecond)
 		if donePeak || yPeak >= -0.15 || sPeak <= 1.002 {
 			t.Fatalf("过冲峰值缺失：t=292.5ms y=%.4f scale=%.5f", yPeak, sPeak)
 		}
-		yEnd, sEnd, doneEnd := anim.UserBubbleArriveTransform(anim.PlumeDurationArrive)
+		yEnd, sEnd, doneEnd := motion.UserBubbleArriveTransform(motion.UserBubbleArriveDuration)
 		if !doneEnd || yEnd != 0 || sEnd != 1 {
 			t.Fatalf("终点未落定：y=%v scale=%v done=%v", yEnd, sEnd, doneEnd)
 		}

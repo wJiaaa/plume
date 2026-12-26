@@ -148,16 +148,25 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 	}
 	c := ui.Current()
 	sid := host.currentSessionID()
-	st.ResetForSession(sid)
+	st.ResetForSessionDeferred(sid, c.Post)
 	ic := host.Icons.Resolve()
 
 	initNow := resolveInitTime(host.Now)
 	initJobs := host.currentJobs()
+	bridge, created := acquireTasksBridge(st, initNow)
+	watchExternalRevision(host.Revision, bridge.syncFromState)
+
 	discoveredNow := false
 	if host.Shown && host.OnDiscoverEndpoints != nil && (!st.EndpointsLoaded || st.EndpointsSessionID != sid) {
 		st.EndpointsLoaded = true
 		st.EndpointsSessionID = sid
-		host.OnDiscoverEndpoints(sid, initJobs)
+		discoverFn := host.OnDiscoverEndpoints
+		jobsCopy := append([]bgjobs.JobSnapshot(nil), initJobs...)
+		// 因为构建体内严禁同步写信号，所以将首帧端口发现推迟至帧外 Post 队列并在完成后同步 bridge 修订号。
+		c.Post(func() {
+			discoverFn(sid, jobsCopy)
+			bridge.syncFromState()
+		})
 		discoveredNow = true
 	}
 
@@ -168,8 +177,6 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 		}
 	}
 
-	bridge, created := acquireTasksBridge(st, initNow)
-	watchExternalRevision(host.Revision, bridge.syncFromState)
 	if !created && (discoveredNow || locatedID != "") && c != nil {
 		c.Post(bridge.syncFromState)
 	}

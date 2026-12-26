@@ -212,8 +212,8 @@ func TestProjectConfigTighteningAndPermissionModes(t *testing.T) {
 	// 尝试切全局默认到「完全访问」必须弹确认对话框。
 	h.app.MainWindow().OpenGlobalBypassConfirm()
 	h.settle()
-	if h.app.MainWindow().Confirms.Bypass == nil || !h.tester.HasText(locales.In("zh-Hans").PermBypassGlobalConfirmTitle()) {
-		t.Fatalf("切到完全访问前应弹确认框，bypassConfirm=%+v texts=%q", h.app.MainWindow().Confirms.Bypass, h.tester.Texts())
+	if h.app.MainWindow().Confirms.PeekBypass() == nil || !h.tester.HasText(locales.In("zh-Hans").PermBypassGlobalConfirmTitle()) {
+		t.Fatalf("切到完全访问前应弹确认框，bypassConfirm=%+v texts=%q", h.app.MainWindow().Confirms.PeekBypass(), h.tester.Texts())
 	}
 	if err := h.tester.Click(locales.In("zh-Hans").PermBypassGlobalConfirmButton()); err != nil {
 		t.Fatal(err)

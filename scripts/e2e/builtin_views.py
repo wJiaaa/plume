@@ -627,6 +627,10 @@ class IsolatedTestServices:
                             {
                                 "initiation": "offer",
                                 "title": "E2E Offer Verification",
+                                "background": (
+                                    "Goal: verify the isolated spawn-session offer request card lifecycle in Plume E2E. "
+                                    "Decisions and constraints: run strictly inside the isolated temp workspace with mock LLM only."
+                                ),
                                 "prompt": "Run isolated E2E offer card verification.",
                             },
                         )
@@ -833,6 +837,7 @@ def seed_isolated_environment(
     empty_sid = "e2e-views-empty-005"
     preview_snap_id = "e2e-preview-001"
     now_ms = int(time.time() * 1000)
+    iso_now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
     # 2. 写基础偏好、项目列表与本地无密钥 Mock LLM Provider。
     # 刻意不覆写 sidebarTopNav / sidebarShortcuts，直接验收全新出厂默认侧栏。
@@ -930,8 +935,8 @@ def seed_isolated_environment(
     if not db_path.is_file():
         raise FileNotFoundError(f"expected Plume to initialize SQLite v6 at {db_path}")
 
-    # 5. 生成渐变 PNG 媒体文件（供 V18 生图工具卡使用）。
-    media_dir = home_dir / "session-media" / main_sid
+    # 5. 生成渐变 PNG 媒体文件（遵循 PluginMediaStore CAS 约定：<DataDir>/media/blobs/<object_id>）。
+    media_dir = home_dir / "media" / "blobs"
     img1_name = "e2e-gen-root.png"
     img2_name = "e2e-gen-child.png"
     make_gradient_png(media_dir / img1_name, 320, 240, (42, 118, 240), (242, 132, 64))
@@ -1111,8 +1116,8 @@ def seed_isolated_environment(
     con = sqlite3.connect(str(db_path))
     try:
         user_ver = con.execute("PRAGMA user_version").fetchone()[0]
-        if int(user_ver) != 6:
-            raise AssertionError(f"expected sessions.db schema v6, got v{user_ver}")
+        if int(user_ver) < 6:
+            raise AssertionError(f"expected sessions.db schema >= v6, got v{user_ver}")
         con.execute("PRAGMA foreign_keys = ON")
 
         def insert_session(
@@ -1459,14 +1464,14 @@ def seed_isolated_environment(
                 (sid, json.dumps({"role": "assistant", "content": [{"type": "text", "text": "已确认。"}], "stopReason": "done", "timestamp": now_ms - 25_000}, ensure_ascii=False)),
             )
 
-        # 登记 media_refs，保证宿主媒体授权服务识别合成 PNG。
+        # 登记 media_refs（object_id 为单段文件名，对应 <DataDir>/media/blobs/<object_id>），保证宿主媒体授权服务识别合成 PNG。
         con.execute(
-            "INSERT OR REPLACE INTO media_refs (session_id, media_path) VALUES (?, ?)",
-            (main_sid, media_ref_1),
+            "INSERT OR REPLACE INTO media_refs (scope, object_id, mime, created_at) VALUES (?, ?, 'image/png', ?)",
+            (main_sid, img1_name, now_ms),
         )
         con.execute(
-            "INSERT OR REPLACE INTO media_refs (session_id, media_path) VALUES (?, ?)",
-            (main_sid, media_ref_2),
+            "INSERT OR REPLACE INTO media_refs (scope, object_id, mime, created_at) VALUES (?, ?, 'image/png', ?)",
+            (main_sid, img2_name, now_ms),
         )
 
         # 写入 spend 费用账本（含 1 条归属已删除会话 ID 的记录，验证 V25 删会话后仍统计费用）。
@@ -2494,11 +2499,13 @@ def run_views_suite(
     # --- V18: ops/image tool_card ---
     def v18_pos() -> dict[str, Any]:
         ui_h.go_home_and_select_session("E2E 27视图总控主会话")
+        # 遵循 ops/image/card.go:389（c046ae004 改版后单图完成态不渲染文字标题，挂载 imggen-open-* 可点击大图框）
         card = ui_h.find_in_chat(
-            "V18 image tool card",
-            contains=("E2E synthetic sunrise geometric study", "E2E Image Model"),
+            "V18 image tool card (imggen-open-*)",
+            key_prefixes=("imggen-open-",),
+            contains=("查看大图", "View full size", "E2E synthetic sunrise geometric study", "E2E Image Model"),
         )
-        return {"image_card_visible": card is not None}
+        return {"image_card_visible": card is not None, "image_card_key": card.get("key")}
 
     def v18_neg() -> dict[str, Any]:
         # 遵循 views/ops/image/card_painter.go:227-229：hint="check-key" 走 ImgGenNotAllowed / ImgGenNotAllowedHint 本地化文案，
@@ -3240,15 +3247,30 @@ def run_browser_suite(
             raise AssertionError("T08 /api/writeback was hit before real window.open click test")
 
         ui_h.send_chat_prompt("E2E_TRIGGER_POPUP_A")
-        allow_a = ui_h.wait_for(
-            "T08 Origin A approval allow-once for popup flow",
-            10.0,
-            lambda: ui_h.find(key_contains=("-apr-allow-",))
-            or ui_h.find(key_contains=("-once-",))
-            or ui_h.find(labels=("允许一次", "Allow once")),
-        )
-        ui_h.click(allow_a)
-        ui_h.wait_for("T08 real window.open loaded /popup-login", 12.0, lambda: services.audit.count("origin_a", "/popup-login") >= 1)
+
+        def _find_allow_btn() -> Optional[dict[str, Any]]:
+            return (
+                ui_h.find(key_contains=("-apr-allow-",))
+                or ui_h.find(key_contains=("approve-once-",))
+                or ui_h.find(key_contains=("-once-",))
+                or ui_h.find(labels=("允许一次", "Allow once"))
+            )
+
+        # browser_open 与随后的 browser_act(click) 均受宿主风险审批约束，依次放行直至 #open-popup 打开 /popup-login。
+        allow_1 = ui_h.wait_for("T08 Origin A approval allow-once #1 (browser_open)", 10.0, _find_allow_btn)
+        ui_h.click(allow_1)
+        ui_h.tick_animation(0.30)
+
+        def _popup_loaded_or_approve_next() -> bool:
+            if services.audit.count("origin_a", "/popup-login") >= 1:
+                return True
+            nxt = _find_allow_btn()
+            if nxt is not None:
+                ui_h.click(nxt)
+                ui_h.tick_animation(0.25)
+            return services.audit.count("origin_a", "/popup-login") >= 1
+
+        ui_h.wait_for("T08 real window.open loaded /popup-login", 15.0, _popup_loaded_or_approve_next)
         ui_h.wait_for("T08 popup executed /api/popup-done", 10.0, lambda: services.audit.count("origin_a", "/api/popup-done") >= 1)
         ui_h.wait_for("T08 popup wrote back to opener via /api/writeback", 10.0, lambda: services.audit.count("origin_a", "/api/writeback") >= 1)
         ui_h.wait_agent_idle()
@@ -3455,7 +3477,7 @@ def _record_body_matches_user_marker(body: str, marker: str) -> bool:
         doc = json.loads(body)
     except Exception:
         return False
-    if not isinstance(doc, dict) or doc.get("role") != "user":
+    if not isinstance(doc, dict) or doc.get("role") != "user" or doc.get("synthetic") is True:
         return False
     display_text = doc.get("displayText")
     if isinstance(display_text, str) and marker in display_text:

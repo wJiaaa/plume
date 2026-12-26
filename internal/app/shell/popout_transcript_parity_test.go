@@ -279,24 +279,24 @@ func TestPopoutHeaderMenuLightboxAndConfirmDialogsIsolatedAndCleaned(t *testing.
 		t.Fatalf("独立窗重试确认框不得串弹到主窗，main texts=%v", h.tester.Texts())
 	}
 	swWin := sw.EnsureScope(&h.app.App)
-	if swWin.Lightbox.Active == nil || swWin.Lightbox.Active.PaneID != sw.Pane.ID {
-		t.Fatalf("灯箱应归属独立窗格 %q，got=%+v", sw.Pane.ID, swWin.Lightbox.Active)
+	if swWin.Lightbox.PeekActive() == nil || swWin.Lightbox.PeekActive().PaneID != sw.Pane.ID {
+		t.Fatalf("灯箱应归属独立窗格 %q，got=%+v", sw.Pane.ID, swWin.Lightbox.PeekActive())
 	}
-	if h.app.MainWindow().Lightbox.Active != nil {
-		t.Fatalf("独立窗灯箱不得串写主窗：got=%+v", h.app.MainWindow().Lightbox.Active)
+	if h.app.MainWindow().Lightbox.PeekActive() != nil {
+		t.Fatalf("独立窗灯箱不得串写主窗：got=%+v", h.app.MainWindow().Lightbox.PeekActive())
 	}
 
 	// 3. 挂载文件候选菜单与撤回确认后直接关闭独立窗，全部瞬态必须彻底清零。
 	swWin.SetConfirmTarget(sw.Pane.ID, sB.ID)
 	swWin.Confirms.SetRevert(&state.RevertConfirmState{SessionID: sB.ID})
-	swWin.FileCandidates = &state.FileCandidatesMenuState{PaneID: sw.Pane.ID, Candidates: []string{"README.md"}}
+	swWin.SetFileCandidates(&state.FileCandidatesMenuState{PaneID: sw.Pane.ID, Candidates: []string{"README.md"}})
 	deskwin.CloseSessionWindow(&h.app.App, sB.ID)
-	if h.app.Window(swWin.WindowID) != nil || swWin.Confirms.Retry != nil || swWin.Confirms.Revert != nil || swWin.Lightbox.Active != nil ||
-		swWin.FileCandidates != nil || h.app.SessionList.Menu != nil ||
+	if h.app.Window(swWin.WindowID) != nil || swWin.Confirms.PeekRetry() != nil || swWin.Confirms.PeekRevert() != nil || swWin.Lightbox.PeekActive() != nil ||
+		swWin.PeekFileCandidates() != nil || h.app.SessionList.Menu != nil ||
 		swWin.AnchorPaneID != "" || swWin.Confirms.TargetPaneID != "" {
 		t.Fatalf("关闭独立窗后必须清空所有归属浮层与确认框态：winAlive=%v retry=%v revert=%v lb=%v fc=%v menu=%v anchor=%q target=%q",
-			h.app.Window(swWin.WindowID) != nil, swWin.Confirms.Retry != nil, swWin.Confirms.Revert != nil, swWin.Lightbox.Active != nil,
-			swWin.FileCandidates != nil, h.app.SessionList.Menu != nil, swWin.AnchorPaneID, swWin.Confirms.TargetPaneID)
+			h.app.Window(swWin.WindowID) != nil, swWin.Confirms.PeekRetry() != nil, swWin.Confirms.PeekRevert() != nil, swWin.Lightbox.PeekActive() != nil,
+			swWin.PeekFileCandidates() != nil, h.app.SessionList.Menu != nil, swWin.AnchorPaneID, swWin.Confirms.TargetPaneID)
 	}
 }
 

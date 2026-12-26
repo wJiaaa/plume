@@ -9,8 +9,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-
-	"plume/internal/ui/tokens/theme"
 )
 
 // groupConv 是一个群在本窗口里的会话状态。
@@ -395,23 +393,10 @@ func (ws *botsWorkspace) projectName(gid, dir string) string {
 	return projectTitle(groupProject{Dir: dir}, known)
 }
 
-func (a *groupTurnAnchor) isLiveInsert(seq int64) bool {
-	return a.liveInserts != nil && a.liveInserts[seq] != 0
-}
-
-// consumeLiveInsertReveal 仅在并发插话首次挂载时返回 true，防止虚拟列表滚出视口再滚回时重播入场展开动画。
-func (a *groupTurnAnchor) consumeLiveInsertReveal(seq int64) bool {
-	if a.liveInserts == nil || a.liveInserts[seq] != liveInsertPending {
-		return false
-	}
-	a.liveInserts[seq] = liveInsertShown
-	return true
-}
-
 // notifyNewUserMsgs 对新到达的用户消息触发锚定滑行（空闲）或从零高度平滑长出（有人正在回复）。
 func (ws *botsWorkspace) notifyNewUserMsgs(c *groupConv, added []groupMessage) {
 	anc := c.ensureAnchor()
-	reduced := theme.Peek().Reduced
+	reduced := ws.isReduced()
 	for _, m := range added {
 		if m.Author != authorUser || m.Seq <= 0 || m.Seq == anc.lastTriggeredSeq {
 			continue
@@ -606,35 +591,4 @@ func (ws *botsWorkspace) groupUnread(g groupRecord) bool {
 	_ = ws.seenRev.Get()
 	at, ok := ws.seen[g.ID]
 	return ok && !g.Muted && g.LastAt > at
-}
-
-// sortedGroupIDs 按左栏排序（见 compareSidebar）返回没归档的群组 ID；query 非空时只保留名称包含它的项（不区分大小写）。
-func sortedGroupIDs(groups []groupRecord, query string) []string {
-	return groupIDs(groups, query, false)
-}
-
-// archivedGroupIDs 返回已归档的群组 ID，按最近消息倒序。
-func archivedGroupIDs(groups []groupRecord, query string) []string {
-	return groupIDs(groups, query, true)
-}
-
-func groupIDs(groups []groupRecord, query string, archived bool) []string {
-	q := strings.ToLower(strings.TrimSpace(query))
-	list := make([]sidebarKey, 0, len(groups))
-	for _, g := range groups {
-		if g.Archived != archived || (q != "" && !strings.Contains(strings.ToLower(g.Name), q)) {
-			continue
-		}
-		k := sidebarKey{id: g.ID, at: max(g.LastAt, g.CreatedAt)}
-		if !archived {
-			k.pinned, k.order = g.Pinned, g.Order
-		}
-		list = append(list, k)
-	}
-	slices.SortStableFunc(list, compareSidebar)
-	ids := make([]string, len(list))
-	for i, k := range list {
-		ids[i] = k.id
-	}
-	return ids
 }

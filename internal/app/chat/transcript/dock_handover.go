@@ -11,7 +11,6 @@ import (
 
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
@@ -143,7 +142,7 @@ func bindDockHandoverController(
 		}
 		handoverModeSig.Set(dockHandoverIdle)
 		instant := switched || reduced || !owns || (envState != nil && !ui.Untrack(canDockMemo.Get) && envState.OverlayOpen)
-		anim.JumpOrAnimate(dockProgress, boolFloat(cur.want), dockAnim, instant)
+		theme.JumpOrAnimate(dockProgress, boolFloat(cur.want), dockAnim, instant)
 	})
 	firstHandoverSettle := true
 	ui.Watch(func() pane.PanelHandoverState {
@@ -211,7 +210,6 @@ type chatPaneDockCtx struct {
 	dockRevealMemo       *ui.Memo[float32]
 	envDockedShownMemo   *ui.Memo[bool]
 	dockWantMemo         *ui.Memo[bool]
-	syncEnvForBuild      func()
 }
 
 // bindChatPaneDock 在窗格主容器层绑定会话停靠栏交接与主对话列宽派生，
@@ -265,6 +263,7 @@ func (a *view) bindChatPaneDock(
 		_ = a.app.WatchPanelGeomRev()
 		_ = a.app.PanelSignals().WatchFrame()
 		_ = stageWSig.Get()
+		pw := paneW.Get()
 		if cp.StageW > 0 {
 			return cp.StageW
 		}
@@ -272,12 +271,13 @@ func (a *view) bindChatPaneDock(
 		if useSplitStageW && a.app.ChatSplit.StageW > 0 {
 			return a.app.ChatSplit.StageW
 		}
-		if w := paneW.Get(); w > 0 {
-			return w
+		if pw > 0 {
+			return pw
 		}
 		return a.paneInitialWidth(cp, 0)
 	}
 	envState := a.app.EnvCardStateFor(cp)
+	panePlan := a.app.PlanCardStateFor(cp)
 	panelHandoverSig := cp.EnsurePanelHandover()
 	readDockJudgeW := func() float32 {
 		if !isChild && !isPopout && !a.app.Composer.Panes.IsSplit() && panelHandoverSig != nil {
@@ -287,14 +287,14 @@ func (a *view) bindChatPaneDock(
 		}
 		return readRawW()
 	}
-	ownsEnvMemo := ui.NewMemo(func() bool {
-		if !inChatMemo.Get() {
-			return false
-		}
+	paneOwnsEnvMemo := ui.NewMemo(func() bool {
 		_ = a.app.WatchStageNav()
 		_ = a.app.PanelSignals().WatchFrame()
 		ap := a.app.ActivePane()
 		return !isChild && envState != nil && (isPopout || !a.app.Composer.Panes.IsSplit() || ap == nil || ap.ID == cp.ID)
+	})
+	ownsEnvMemo := ui.NewMemo(func() bool {
+		return inChatMemo.Get() && paneOwnsEnvMemo.Get()
 	})
 	canDockMemo := ui.NewMemo(func() bool { return ownsEnvMemo.Get() && envState.CanDockWidth(readDockJudgeW()) })
 	type widthSyncKey struct {
@@ -360,6 +360,13 @@ func (a *view) bindChatPaneDock(
 	})
 	planDockedShownMemo := ui.NewMemo(func() bool { return ownsEnvMemo.Get() && planDockWantMemo.Get() })
 
+	var panePlanDockGen uint64
+	if panePlan != nil {
+		// 按窗格独占绑定本窗格 planDockedShownMemo，确保双分屏一侧右停靠计划卡绝不屏蔽另一侧底部计划卡。
+		panePlan.InitRightPlanDocked(ui.Untrack(planDockedShownMemo.Get))
+		panePlanDockGen = panePlan.BindRightPlanDocked(planDockedShownMemo.Get)
+	}
+
 	canReleaseWindowEnv := func() bool {
 		if isPopout || !a.app.Composer.Panes.IsSplit() {
 			return true
@@ -367,26 +374,24 @@ func (a *view) bindChatPaneDock(
 		ap := a.app.ActivePane()
 		return ap == nil || ap.ID == cp.ID
 	}
-	boundRightPlan := false
+	boundEnvDock := false
 	// 因为外层 ui.Watch 在同轮响应式刷新中晚于内层 ui.DynamicOn/ui.Show 执行，
-	// 挂载对话舞台或环境停靠槽前须先无信号写入地同步会话状态与 DockedActive/RightPlanDocked，
-	// 防止 BuildEnvironmentCard 在挂载首帧读到陈旧 DockedActive=false 落入浮层分支。
-	syncEnvForBuild := func() {
-		if envState == nil || !ui.Untrack(ownsEnvMemo.Get) {
-			return
-		}
-		sk := ui.Untrack(sessionMemo.Get)
-		if sk.sid != "" {
-			envState.ResetForSession(sk.sid, a.paneCWD(cp, sk.sv))
+	// 窗格获得窗口环境归属时直接将 envDockedShownMemo / planDockedShownMemo 绑定为实时真源，
+	// 使 BuildEnvironmentCard 在欢迎页切入对话或重开环境卡的首帧即零延迟读到最新停靠态。
+	if envState != nil && ui.Untrack(paneOwnsEnvMemo.Get) {
+		if ui.Untrack(ownsEnvMemo.Get) && initSess.sid != "" {
+			envState.ResetForSession(initSess.sid, a.paneCWD(cp, initSess.sv))
 		}
 		envState.DockedActive = ui.Untrack(envDockedShownMemo.Get)
+		envState.BindDockedActive(envDockedShownMemo.Get)
 		envState.InitRightPlanDocked(ui.Untrack(planDockedShownMemo.Get))
 		envState.BindRightPlanDocked(planDockedShownMemo.Get)
-		boundRightPlan = true
+		boundEnvDock = true
 	}
-	syncEnvForBuild()
 	firstOwnsWatch := true
-	ui.Watch(ownsEnvMemo.Get, func(owns, prevOwns bool) {
+	ui.Watch(func() [2]bool {
+		return [2]bool{paneOwnsEnvMemo.Get(), ownsEnvMemo.Get()}
+	}, func(cur, prev [2]bool) {
 		if firstOwnsWatch {
 			firstOwnsWatch = false
 			return
@@ -394,28 +399,49 @@ func (a *view) bindChatPaneDock(
 		if envState == nil {
 			return
 		}
-		if owns && !prevOwns {
+		paneOwns, owns := cur[0], cur[1]
+		prevPaneOwns, prevOwns := prev[0], prev[1]
+		if paneOwns && !prevPaneOwns {
+			envState.BindDockedActive(envDockedShownMemo.Get)
+			envState.BindRightPlanDocked(planDockedShownMemo.Get)
+			if panePlan != nil {
+				envState.SetComposerPlanAlive(panePlan.PeekComposerPlanAlive())
+				envState.SetRightPlanAlive(panePlan.PeekRightPlanAlive())
+			}
+			boundEnvDock = true
+		}
+		if owns && (!prevOwns || !prevPaneOwns) {
 			sk := sessionMemo.Peek()
 			if sk.sid != "" {
 				envState.ResetForSession(sk.sid, a.paneCWD(cp, sk.sv))
 			}
 			envState.DockedActive = ui.Untrack(envDockedShownMemo.Get)
-			envState.BindRightPlanDocked(planDockedShownMemo.Get)
 			envState.SetRightPlanDocked(ui.Untrack(planDockedShownMemo.Get))
-			boundRightPlan = true
 			return
 		}
-		if !owns && prevOwns && boundRightPlan {
-			boundRightPlan = false
+		if !paneOwns && prevPaneOwns && boundEnvDock {
+			boundEnvDock = false
 			if canReleaseWindowEnv() {
 				envState.DockedActive = false
+				envState.BindDockedActive(nil)
 				envState.BindRightPlanDocked(nil)
 				envState.SetRightPlanDocked(false)
+				envState.SetComposerPlanAlive(false)
+				envState.SetRightPlanAlive(false)
 			}
+			return
+		}
+		if paneOwns && !owns && prevOwns {
+			envState.DockedActive = false
+			envState.SetRightPlanDocked(false)
 		}
 	})
 	ui.OnCleanup(func() {
-		if envState != nil && boundRightPlan && canReleaseWindowEnv() {
+		if panePlan != nil {
+			panePlan.UnbindRightPlanDocked(panePlanDockGen)
+		}
+		if envState != nil && boundEnvDock && canReleaseWindowEnv() {
+			envState.BindDockedActive(nil)
 			envState.BindRightPlanDocked(nil)
 		}
 	})
@@ -424,9 +450,15 @@ func (a *view) bindChatPaneDock(
 		sid   string
 		shown bool
 	}
+	// 挂载期已对齐初值，跳过 ui.Watch 首帧同步回调避免重复写入。
+	firstDockedWatch := true
 	ui.Watch(func() dockFlagKey {
 		return dockFlagKey{sid: sessionMemo.Get().sid, shown: envDockedShownMemo.Get()}
 	}, func(cur, _ dockFlagKey) {
+		if firstDockedWatch {
+			firstDockedWatch = false
+			return
+		}
 		if envState != nil && ui.Untrack(ownsEnvMemo.Get) {
 			if cur.sid != "" {
 				envState.ResetForSession(cur.sid, a.paneCWD(cp, sessionMemo.Peek().sv))
@@ -440,10 +472,10 @@ func (a *view) bindChatPaneDock(
 	}, func(cur, _ dockFlagKey) {
 		if firstRightPlanWatch {
 			firstRightPlanWatch = false
-			if envState != nil && ui.Untrack(ownsEnvMemo.Get) {
-				envState.RightPlanDocked = cur.shown
-			}
 			return
+		}
+		if panePlan != nil {
+			panePlan.SetRightPlanDocked(cur.shown)
 		}
 		if envState != nil && ui.Untrack(ownsEnvMemo.Get) {
 			if cur.sid != "" {
@@ -499,7 +531,6 @@ func (a *view) bindChatPaneDock(
 		dockRevealMemo:       dockRevealMemo,
 		envDockedShownMemo:   envDockedShownMemo,
 		dockWantMemo:         dockWantMemo,
-		syncEnvForBuild:      syncEnvForBuild,
 	}
 }
 
@@ -516,7 +547,7 @@ func (a *view) buildTranscriptFloatEnvCard(view *state.SessionView, cp *pane.Cha
 			}
 			ap := a.app.ActivePane()
 			owns := envState != nil && (cp.IsPopout() || !a.app.Composer.Panes.IsSplit() || ap == nil || ap.ID == cp.ID)
-			return [3]bool{owns, owns && envState.DockedActive, owns && envState.OverlayOpen}
+			return [3]bool{owns, owns && envState.IsDockedActive(), owns && envState.OverlayOpen}
 		}, func(st [3]bool) {
 			if st[1] {
 				return

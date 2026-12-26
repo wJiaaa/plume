@@ -556,7 +556,6 @@ func TestMemorySummaryHintShowsInLatestSessionAndOpensPreview(t *testing.T) {
 		SummarizedCount: 2,
 		WrittenAt:       time.Now().UnixMilli(),
 	})
-	h.app.PluginsSignals().BumpMemoryHint()
 	h.app.BumpChatBanner()
 	h.settle()
 	wantText := locales.MemoryUpdatedBanner("MEMORY.md")

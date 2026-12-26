@@ -167,8 +167,19 @@ func renderCommandMenu(spec CommandMenuSpec) {
 	})
 }
 
+// commandMenuRowKey 以结构体对 (base, occ) 作为 ForStore 键，避免 "x"+"x"+"x#1" 等键名拼接碰撞。
+type commandMenuRowKey struct {
+	base string
+	occ  int
+}
+
+// elementKey 使用长度前缀无歧义编码为 Element.Key，确保任意含 '#' 或 ':' 的基键永不冲突。
+func (k commandMenuRowKey) elementKey() string {
+	return strconv.Itoa(len(k.base)) + ":" + k.base + "#" + strconv.Itoa(k.occ)
+}
+
 type commandMenuRow struct {
-	rowKey string
+	rowKey commandMenuRowKey
 	idx    int
 	item   CommandMenuItem
 }
@@ -229,13 +240,10 @@ func renderCommandMenuBodyHost(r ui.Reader[theme.Palette], spec CommandMenuSpec,
 		seen := make(map[string]int, len(items))
 		for i, it := range items {
 			baseKey := cmp.Or(it.Key, spec.Key+"-item-"+strconv.Itoa(i))
-			rowKey := baseKey
-			if n := seen[baseKey]; n > 0 {
-				rowKey = baseKey + "#" + strconv.Itoa(n)
-			}
-			seen[baseKey]++
+			occ := seen[baseKey]
+			seen[baseKey] = occ + 1
 			out[i] = commandMenuRow{
-				rowKey: rowKey,
+				rowKey: commandMenuRowKey{base: baseKey, occ: occ},
 				idx:    i,
 				item:   it,
 			}
@@ -261,7 +269,7 @@ func renderCommandMenuBodyHost(r ui.Reader[theme.Palette], spec CommandMenuSpec,
 		ui.Show(emptyMemo.Get, func() {
 			MenuEmpty(readEmpty)
 		})
-		ui.ForStore(rowsMemo, func(row commandMenuRow) string { return row.rowKey }, func(rowStore *ui.Store[commandMenuRow]) {
+		ui.ForStore(rowsMemo, func(row commandMenuRow) commandMenuRowKey { return row.rowKey }, func(rowStore *ui.Store[commandMenuRow]) {
 			renderCommandMenuRow(r, spec, rowStore, readQuery, gate, overflowing, notifyHover)
 		})
 	})
@@ -281,7 +289,7 @@ func renderCommandMenuRow(
 	overflowing *ui.Memo[bool],
 	notifyHover func(int),
 ) {
-	rowKey := ui.Untrack(rowStore.Get).rowKey
+	rowKey := ui.Untrack(rowStore.Get).rowKey.elementKey()
 	labelFn := func() string {
 		it := rowStore.Get().item
 		return cmp.Or(it.Title, it.Prefix+it.Name)

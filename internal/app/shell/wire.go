@@ -363,7 +363,7 @@ func (a *app) wireDesktopHosts() {
 		},
 		PushToast: s.PushToast,
 		CloseLightbox: func() bool {
-			if s.MainWindow().Lightbox.Active == nil {
+			if !s.MainWindow().Lightbox.IsOpen() {
 				return false
 			}
 			s.CloseImageLightbox()
@@ -443,6 +443,7 @@ func (a *app) buildDesktopBridgeHost() deskbridge.Host {
 	s := &a.App
 	return deskbridge.Host{
 		CloseAllSessionTerminals: func() { deskwin.CloseAllSessionTerminals(s, &a.desktop.windows) },
+		HasAnnotateModalOpen:     func() bool { return deskannotate.WatchActive(&a.desktop.annotate) != nil },
 		HasDiagnosticsModalOpen:  bind0R(s, panelframe.HasDiagnosticsModalOpen),
 		HasExtensionsModalOpen:   bind0R(s, turnhost.HasExtensionsModalOpen),
 		HasFocusedPopoutWindow:   s.HasFocusedPopoutAtomic,
@@ -451,6 +452,7 @@ func (a *app) buildDesktopBridgeHost() deskbridge.Host {
 		},
 		HasPluginModalOpen:           func() bool { return a.extUI != nil && a.extUI.HasNativeModalOpen() },
 		HasSettingsChildOverlay:      func() bool { return setdialog.HasSettingsChildOverlay(s, &a.settings.dialog) },
+		HasSettingsModalOverlay:      func() bool { return setdialog.HasSettingsModalOverlay(s, &a.settings.dialog) },
 		IsOpenAtLogin:                bind0R(s, deskupdater.IsOpenAtLogin),
 		NotifyPopoutWindows:          a.notifyPopoutWindows,
 		OnMainWindowFocused:          a.onMainWindowFocused,

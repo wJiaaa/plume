@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
@@ -165,7 +166,7 @@ func (a *view) buildModeColorSection(darkMemo *ui.Memo[bool], skinMemo *ui.Memo[
 		a.buildUIFontRow(darkMemo)
 
 		table.SettingRow(icons.Sliders, locales.SettingsContrastTitle, locales.SettingsContrastDetail, func() {
-			contrastSig := watchDerivedSignal(func() float64 {
+			contrastSig := kit.WatchDerivedSignal(func() float64 {
 				ck := contrastSyncMemo.Get()
 				if ck.dark {
 					return ck.prefs.DarkContrast
@@ -214,7 +215,7 @@ func (a *view) buildModeColorSection(darkMemo *ui.Memo[bool], skinMemo *ui.Memo[
 
 		ui.Show(a.app.WatchWindowVibrancySupported, func() {
 			table.SettingRow(icons.Eye, locales.SettingsVibrancyTitle, locales.SettingsVibrancyDetail, func() {
-				vibrancySig := watchDerivedSignal(a.app.Prefs.VibrancyEnabled)
+				vibrancySig := kit.WatchDerivedSignal(a.app.Prefs.VibrancyEnabled)
 				form.Switch("set-vibrancy", locales.SettingsVibrancyTitle, vibrancySig, func(on bool) {
 					if a.host.SetWindowVibrancy != nil {
 						a.host.SetWindowVibrancy(on)
@@ -265,7 +266,7 @@ func buildColorFieldWithPicker[S comparable](
 	onChange func(string),
 ) {
 	anchor := a.colorPickerAnchorFor(key)
-	hexSig := watchDerivedSignal(func() string {
+	hexSig := kit.WatchDerivedSignal(func() string {
 		_ = watchSrc.Get()
 		return readHex()
 	})
@@ -276,7 +277,7 @@ func buildColorFieldWithPicker[S comparable](
 		ReadOnly: readOnly,
 		OnChange: onChange,
 		OnPickClick: func() {
-			if a.app.Settings.ColorPickerKey == key {
+			if a.app.Settings.PeekColorPickerKey() == key {
 				a.app.Settings.SetColorPickerKey("")
 			} else {
 				a.app.Settings.SetColorPickerKey(key)
@@ -317,7 +318,7 @@ func (a *view) renderColorPickerPopover(anchor ui.Element, key string, labelFn f
 		Role:      ui.RoleDialog,
 		Label:     labelFn,
 		OnClose: func() {
-			if a.app.Settings.ColorPickerKey == key {
+			if a.app.Settings.PeekColorPickerKey() == key {
 				a.app.Settings.SetColorPickerKey("")
 			}
 		},

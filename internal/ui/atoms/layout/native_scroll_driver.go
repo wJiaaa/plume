@@ -108,11 +108,13 @@ func mountScrollPhysics(key string, sc ui.Element, st *ui.ScrollState, horizonta
 }
 
 func (d *scrollPhysicsDriver) isReduced() bool {
+	// 因为局部静态 ThemedBox 会捕获固定 pal.Reduced=false，所以窗口级 ReduceMotion 必须直读 Preferences 保持单一事实源；
+	// 可选 reducedFn 仅允许进一步收紧为减弱动效，绝不可放宽窗口 ReduceMotion=true。
+	if d.c != nil && ui.Untrack(d.c.Preferences).ReduceMotion {
+		return true
+	}
 	if d.reducedFn != nil {
 		return d.reducedFn()
-	}
-	if d.c != nil {
-		return ui.Untrack(d.c.Preferences).ReduceMotion
 	}
 	return false
 }

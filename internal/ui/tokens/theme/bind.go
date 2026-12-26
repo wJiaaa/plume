@@ -48,9 +48,14 @@ type fontReaderProvider interface {
 	Font() ui.Reader[string]
 }
 
-// TryCurrentUI 返回当前活跃窗口绑定的 *ui.Context；若当前不在窗口构建或事件回调内（如无头纯逻辑单测）则返回 nil。
-// 因为 MyGo 当前未提供窗外只读查询接口（ui.Current() 在窗外会 panic），所以此处作为全仓唯一双上下文探针收口，
-// 仅限确有「无头单测 + 活跃窗口」双上下文需求的路径调用；活跃窗口渲染体与 UI 事件回调内须直接调用 ui.Current()。
+// TryCurrentUI 仅限主线程调用，用于探测当前主线程处于活跃窗口上下文（窗口构建/事件回调）还是无头窗外环境（如无头纯逻辑单测）；
+// 窗外时返回 nil。因为 MyGo 的上下文栈是进程全局状态而非 goroutine-local，后台协程严禁调用本函数探测线程归属或访问 *ui.Context。
+// 因为 MyGo v1.0.0-beta.16（ui/engine.go:1504）未提供窗外只读探针、ui.Current() 在窗外直接 panic，
+// 此处仅保留给经实证必须在主线程兼顾「活跃窗口 + 无头窗外」双上下文的极少数基础设施入口使用
+// （state.App.{reduceMotion,WindowPopout,ResolveConfirmWindowID,CurrentWindow}、appearancehost.ResolvedDarkTarget、
+// markdownstyle.IsBound、pluginui.{ExternalUIAdapter.surfaceSnapshot,BuildPaletteCSS}、
+// pluginops/actions.Host.NotificationItems、shell/plugin_tsx_wire.{deliverChatPane,buildTSXTerminalTheme}）；
+// 所有活跃 UI 视图构建与事件回调必须直调 ui.Current()。
 func TryCurrentUI() (c *ui.Context) {
 	defer func() {
 		if recover() != nil {
@@ -169,10 +174,7 @@ func ThemedBox(p Palette, fn func(), decorate ...func(*ui.Theme) *ui.Theme) ui.E
 
 // BoundReader 返回当前局部 ThemedBox 作用域或窗口绑定的 Palette 读取器；未绑定时返回 (nil, false)。
 func BoundReader() (ui.Reader[Palette], bool) {
-	c := TryCurrentUI()
-	if c == nil {
-		return nil, false
-	}
+	c := ui.Current()
 	r, ok := paletteKey.Lookup(ui.Untrack(c.Theme))
 	if !ok || r == nil {
 		return nil, false
@@ -182,10 +184,11 @@ func BoundReader() (ui.Reader[Palette], bool) {
 
 // Reader 捕获当前窗口或局部 ThemedBox 作用域的响应式 Palette 读取器；未显式 Bind 时回退至当前窗口的 ui.Theme。
 func Reader() ui.Reader[Palette] {
-	if r, ok := BoundReader(); ok {
+	c := ui.Current()
+	if r, ok := paletteKey.Lookup(ui.Untrack(c.Theme)); ok && r != nil {
 		return r
 	}
-	return fallbackContextReader{c: TryCurrentUI()}
+	return fallbackContextReader{c: c}
 }
 
 // Peek 零追踪读取当前作用域的最新 Palette，适用于 Draw / DrawOver 与事件处理函数。
@@ -468,10 +471,7 @@ func AttachPointerCursor(enabled ui.Reader[bool]) func(*ui.Theme) *ui.Theme {
 
 // ControlCursor 返回当前窗口或局部作用域普通交互控件的响应式光标，未接入宿主偏好的独立组件沿用默认手型。
 func ControlCursor() func() s.CursorShape {
-	var pointer ui.Reader[bool]
-	if c := TryCurrentUI(); c != nil {
-		pointer, _ = pointerKey.Lookup(ui.Untrack(c.Theme))
-	}
+	pointer, _ := pointerKey.Lookup(ui.Untrack(ui.Current().Theme))
 	return func() s.CursorShape {
 		if pointer != nil && !pointer.Get() {
 			return s.CursorDefault

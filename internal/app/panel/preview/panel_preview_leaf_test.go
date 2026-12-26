@@ -535,6 +535,202 @@ func TestPreviewHostExportedHelpers(t *testing.T) {
 	}
 }
 
+func TestPreviewMarkdownScrollRestoreAndKeepContentReload(t *testing.T) {
+	ws := t.TempDir()
+	mdPath := filepath.Join(ws, "GUIDE.md")
+	baseBody := "# Guide\n\n" + strings.Repeat("Paragraph line for scroll verification.\n\n", 45)
+	if err := os.WriteFile(mdPath, []byte(baseBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	uiQueue := make(chan func(), 16)
+	a := &state.App{
+		RT:       &state.Runtime{},
+		Sessions: []session.Summary{{ID: "s-md", CWD: ws}},
+	}
+	a.RT.BindDispatch(func(fn func()) { uiQueue <- fn })
+	h := &Host{}
+	leaf := NewLeaf(a, h)
+
+	ref := statewf.PanelTabRef{
+		ID:    55,
+		Kind:  string(state.PanelPreview),
+		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-md"},
+	}
+	const restoredY float32 = 120
+	blob, _ := json.Marshal(previewRestoreBlobV1{
+		FilePath:   mdPath,
+		ScrollY:    restoredY,
+		ShowSource: false,
+	})
+	if err := leaf.Restore(ref, statewf.PanelRestoreVersionV1, blob); err != nil {
+		t.Fatalf("Restore Markdown 预览失败：%v", err)
+	}
+	st := h.tabState(55)
+	if st == nil {
+		t.Fatal("Restore 后缺少 TabState")
+	}
+	drainPreviewQueueUntil(t, uiQueue, func() bool { return !st.Loading })
+	if st.Mode != ModeMarkdown || st.ShowSource {
+		t.Fatalf("应进入非源码 Markdown 预览模式：mode=%v showSource=%v", st.Mode, st.ShowSource)
+	}
+	if st.PendingScrollY != 0 {
+		t.Fatalf("非源码 Markdown 恢复滚动后应立即清零 PendingScrollY，got=%v", st.PendingScrollY)
+	}
+
+	tester := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPreviewPane(a, h, ref)
+		})
+	}, 480, 200)
+	defer tester.Close()
+	tester.Frame()
+
+	gotInitY := ui.Untrack(st.ScrollState.Y)
+	if gotInitY < restoredY-2 || gotInitY > restoredY+2 {
+		t.Fatalf("非源码 Markdown 首帧应恢复至约 %v，got=%v", restoredY, gotInitY)
+	}
+
+	// 用户继续滚到新位置后触发 keepContent 热刷新，不得回弹至旧恢复位 restoredY。
+	maxY := ui.Untrack(st.ScrollState.MaxY)
+	movedTarget := min(maxY, restoredY+180)
+	if movedTarget <= restoredY+40 {
+		t.Fatalf("Markdown 内容可滚动余量不足，maxY=%v", maxY)
+	}
+	st.ScrollState.ScrollTo(0, movedTarget)
+	tester.Frame()
+	movedY := ui.Untrack(st.ScrollState.Y)
+
+	if err := os.WriteFile(mdPath, []byte(baseBody+"\nUpdated tail line.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v := &view{app: a, host: h}
+	v.loadFilePreviewForTab(55, st, previewLoadOpts{keepContent: true})
+	drainPreviewQueueUntil(t, uiQueue, func() bool { return !st.Loading })
+	tester.Frame()
+
+	if st.PendingScrollY != 0 {
+		t.Fatalf("keepContent 热刷新完成后 PendingScrollY 必须保持归零，got=%v", st.PendingScrollY)
+	}
+	afterReloadY := ui.Untrack(st.ScrollState.Y)
+	if afterReloadY < movedY-2 || afterReloadY > movedY+2 {
+		t.Fatalf("keepContent 热刷新不应回弹至旧恢复位：want≈%v got=%v restored=%v", movedY, afterReloadY, restoredY)
+	}
+
+	// 用户滚回顶部 0 后再次 keepContent 热刷新，同样不得回弹至历史偏移。
+	st.ScrollState.ScrollTo(0, 0)
+	tester.Frame()
+	v.loadFilePreviewForTab(55, st, previewLoadOpts{keepContent: true})
+	drainPreviewQueueUntil(t, uiQueue, func() bool { return !st.Loading })
+	tester.Frame()
+	if gotTopY := ui.Untrack(st.ScrollState.Y); gotTopY != 0 || st.PendingScrollY != 0 {
+		t.Fatalf("滚回顶部后 keepContent 热刷新应保持在顶部：y=%v pending=%v", gotTopY, st.PendingScrollY)
+	}
+}
+
+func TestPreviewMarkdownUnmountedSnapshotPreservesScrollTargetAndLiveReload(t *testing.T) {
+	ws := t.TempDir()
+	mdPath := filepath.Join(ws, "UNMOUNTED.md")
+	baseBody := "# Unmounted\n\n" + strings.Repeat("Paragraph line for unmounted snapshot target.\n\n", 45)
+	if err := os.WriteFile(mdPath, []byte(baseBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	uiQueue := make(chan func(), 16)
+	a := &state.App{
+		RT:       &state.Runtime{},
+		Sessions: []session.Summary{{ID: "s-md-unmounted", CWD: ws}},
+	}
+	a.RT.BindDispatch(func(fn func()) { uiQueue <- fn })
+	h := &Host{}
+	leaf := NewLeaf(a, h)
+
+	ref := statewf.PanelTabRef{
+		ID:    56,
+		Kind:  string(state.PanelPreview),
+		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-md-unmounted"},
+	}
+	const restoredY float32 = 120
+	blob, _ := json.Marshal(previewRestoreBlobV1{
+		FilePath:   mdPath,
+		ScrollY:    restoredY,
+		ShowSource: false,
+	})
+	if err := leaf.Restore(ref, statewf.PanelRestoreVersionV1, blob); err != nil {
+		t.Fatalf("Restore Markdown 预览失败：%v", err)
+	}
+	st := h.tabState(56)
+	if st == nil {
+		t.Fatal("Restore 后缺少 TabState")
+	}
+	drainPreviewQueueUntil(t, uiQueue, func() bool { return !st.Loading })
+	if st.PendingScrollY != 0 {
+		t.Fatalf("非源码 Markdown 加载完成后 PendingScrollY 应归零，got=%v", st.PendingScrollY)
+	}
+
+	// 未挂载任何 Tester 视图前直接快照与诊断，必须通过 ScrollState.Target() 保留 120。
+	snap, ok := leaf.Snapshot(56)
+	if !ok {
+		t.Fatal("未挂载 Markdown 标签 Snapshot 应返回 true")
+	}
+	var decoded previewRestoreBlobV1
+	if err := json.Unmarshal(snap.RestoreBlob, &decoded); err != nil {
+		t.Fatalf("解码 Snapshot 失败：%v", err)
+	}
+	if decoded.ScrollY != restoredY {
+		t.Fatalf("未挂载 Markdown Snapshot 应保留恢复滚动位 %v，got=%v", restoredY, decoded.ScrollY)
+	}
+	inspected, ok := InspectTab(h, 56)
+	if !ok || inspected.ScrollY != restoredY {
+		t.Fatalf("未挂载 Markdown InspectTab 应保留恢复滚动位 %v，ok=%v got=%v", restoredY, ok, inspected.ScrollY)
+	}
+
+	// 挂载后在 keepContent 重载读盘在途继续滚动（含滚回顶部 0），提交后必须保留实时位置而非读盘前旧值。
+	tester := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPreviewPane(a, h, ref)
+		})
+	}, 480, 200)
+	defer tester.Close()
+	tester.Frame()
+
+	maxY := ui.Untrack(st.ScrollState.MaxY)
+	initialY := min(maxY, float32(140))
+	st.ScrollState.ScrollTo(0, initialY)
+	tester.Frame()
+
+	// 模拟 refreshPreviewIfChangedAt 发起重载前捕获旧滚动位，随后用户趁后台读盘期间滚动到新位置。
+	capturePreviewScroll(st)
+	v := &view{app: a, host: h}
+	if err := os.WriteFile(mdPath, []byte(baseBody+"\nIn-flight reload update 1.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v.loadFilePreviewForTab(56, st, previewLoadOpts{keepContent: true})
+	inFlightY := min(maxY, initialY+150)
+	st.ScrollState.ScrollTo(0, inFlightY)
+	tester.Frame()
+	liveY := ui.Untrack(st.ScrollState.Y)
+	drainPreviewQueueUntil(t, uiQueue, func() bool { return !st.Loading })
+	tester.Frame()
+	if got := ui.Untrack(st.ScrollState.Y); got < liveY-2 || got > liveY+2 {
+		t.Fatalf("keepContent 在途下滚后应保留实时位置 %.1f，got=%.1f（旧值=%.1f）", liveY, got, initialY)
+	}
+
+	// 再次在途滚回顶部 0，提交后不得回弹至读盘前捕获的非零旧位。
+	capturePreviewScroll(st)
+	if err := os.WriteFile(mdPath, []byte(baseBody+"\nIn-flight reload update 2.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	v.loadFilePreviewForTab(56, st, previewLoadOpts{keepContent: true})
+	st.ScrollState.ScrollTo(0, 0)
+	tester.Frame()
+	drainPreviewQueueUntil(t, uiQueue, func() bool { return !st.Loading })
+	tester.Frame()
+	if got := ui.Untrack(st.ScrollState.Y); got != 0 || st.PendingScrollY != 0 {
+		t.Fatalf("keepContent 在途滚回顶部后应停在 0：y=%v pending=%v", got, st.PendingScrollY)
+	}
+}
+
 func drainPreviewQueueUntil(t *testing.T, ch <-chan func(), done func() bool) {
 	t.Helper()
 	deadline := time.After(5 * time.Second)

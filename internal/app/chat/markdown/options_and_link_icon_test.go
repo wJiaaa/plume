@@ -13,7 +13,6 @@ import (
 
 	"plume/internal/app/chat/filelink"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	uimd "plume/internal/ui/engines/markdown"
@@ -51,7 +50,7 @@ func TestSamePaneMultiMessageOptionsAndTableScrollIsolated(t *testing.T) {
 	}
 	cp := app.EnsurePanes().Primary
 	cp.SessionID = "sess-iso"
-	pal := kit.PlumePalette(false, s.RGB(37, 99, 235), 0.5)
+	pal := theme.Compute(false, s.RGB(37, 99, 235), 0.5)
 
 	var opts10, opts20, opts30 *uimd.Options
 	tt := ui.NewTester(func() {
@@ -127,7 +126,7 @@ func TestMarkdownLinkIconVerticalAlignment2x(t *testing.T) {
 	}
 	cp := app.EnsurePanes().Primary
 	cp.SessionID = "sess-link-align"
-	pal := kit.PlumePalette(false, s.RGB(37, 99, 235), 0.5)
+	pal := theme.Compute(false, s.RGB(37, 99, 235), 0.5)
 
 	// 因为文件签图标依赖后台工作区索引（首帧只发起查询并返回未就绪），CI 等慢机上首两帧内常未建完索引，
 	// 所以首两帧期间占满扫描槽确定性复现「索引晚于首帧」，随后释放并有界等待索引就绪再重绘，不赌后台协程赶在两帧内完成。
@@ -285,7 +284,7 @@ func TestMarkdownLinkIconUsesFileLookDistinctVisuals(t *testing.T) {
 	}
 	cp := app.EnsurePanes().Primary
 	cp.SessionID = "sess-link-icons"
-	pal := kit.PlumePalette(true, s.RGB(37, 99, 235), 0.5)
+	pal := theme.Compute(true, s.RGB(37, 99, 235), 0.5)
 
 	renderIconSample := func(name string) []byte {
 		var opts *uimd.Options

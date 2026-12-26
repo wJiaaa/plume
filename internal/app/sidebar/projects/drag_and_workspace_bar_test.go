@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -23,7 +22,7 @@ func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 			{ID: "p2", Name: "项目二", Path: "/tmp/p2"},
 		},
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	type dragSignalSnap struct {
 		drag     uint64
@@ -31,7 +30,6 @@ func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 		projects uint64
 		groups   uint64
 		sessions uint64
-		overlay  uint64
 	}
 	sb := a.SidebarSignals()
 	signalNotifies := 0
@@ -45,7 +43,6 @@ func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 				projects: sb.WatchProjects(),
 				groups:   sb.WatchGroups(),
 				sessions: sb.WatchSessions(),
-				overlay:  a.WatchOverlayVersion(),
 			}
 		}, func(_, _ dragSignalSnap) {
 			if firstSig {

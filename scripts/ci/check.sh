@@ -22,10 +22,10 @@ fi
 export GOWORK=off
 if [ -n "${PLUME_FAST_BASE:-}" ]; then
 	BASE_REF="$PLUME_FAST_BASE"
+elif git rev-parse --verify --quiet "origin/dev" >/dev/null 2>&1; then
+	BASE_REF="origin/dev"
 elif git rev-parse --verify --quiet "origin/main" >/dev/null 2>&1; then
 	BASE_REF="origin/main"
-elif git rev-parse --verify --quiet "origin/mygo" >/dev/null 2>&1; then
-	BASE_REF="origin/mygo"
 else
 	BASE_REF="origin/HEAD"
 fi

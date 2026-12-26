@@ -1,4 +1,4 @@
-// settings_kit.go 提供设置页共享分段/行/开关/按钮组件与跨业务域纯数值、哈希及时间格式化工具。
+// settings_kit.go 提供设置页枚举候选值、派生偏好信号、模型设置布局几何、供应商表单行及跨业务域纯数值、哈希与时间格式化工具。
 package kit
 
 import (
@@ -11,9 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/molecules/form"
-	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -23,59 +20,20 @@ var (
 	ReduceMotionValues = []string{"system", "on", "off"}
 )
 
-// SettingsPageHeader 渲染全站统一的设置子页页头（圆角图标徽章 + 标题/说明 + 右侧操作槽 + 细腻底线）。
-func SettingsPageHeader(spec table.PageHeaderSpec) {
-	table.PageHeader(spec)
-}
-
-// SettingsSectionBlock 渲染设置页分组标题与内容卡片容器。
-func SettingsSectionBlock(title string, rows func()) {
-	var titleFn func() string
-	if title != "" {
-		titleFn = func() string { return title }
-	}
-	table.SectionBlock(titleFn, nil, rows)
-}
-
-// SettingsRow 渲染设置页标准「标题/说明 + 右侧控件」行。
-func SettingsRow(title, detail string, control func()) {
-	SettingsRowIcon(nil, title, detail, control)
-}
-
-// SettingsRowIcon 渲染带行首纯净 Lucide 图标的设置标准行。
-func SettingsRowIcon(icon *ui.SVG, title, detail string, control func()) {
-	var detailFn func() string
-	if detail != "" {
-		detailFn = func() string { return detail }
-	}
-	table.SettingRow(icon, func() string { return title }, detailFn, control)
-}
-
-// SettingsSwitch 渲染设置页开关控件，label 支持静态字符串与响应式读取器。
-func SettingsSwitch[L ui.StringValue](key string, label L, checked *ui.Signal[bool], onChange func(bool)) ui.Element {
-	return form.Switch(key, label, checked, onChange)
-}
-
-// SettingsButton 渲染设置页常规轮廓按钮。
-func SettingsButton(key, label string, onClick func()) {
-	action.Button(action.ButtonSpec{
-		Key:     key,
-		Label:   func() string { return label },
-		Tone:    action.ToneOutline,
-		Size:    action.SizeMD,
-		OnClick: onClick,
+// WatchDerivedSignal 仅订阅 read 实际访问的细粒度偏好信号，值变化时才差量同步派生控件信号，避免跨控件串扰。
+func WatchDerivedSignal[T comparable](read func() T) *ui.Signal[T] {
+	sig := ui.NewSignal(ui.Untrack(read))
+	firstSync := true
+	ui.Watch(read, func(next, _ T) {
+		if firstSync {
+			firstSync = false
+			return
+		}
+		if sig.Peek() != next {
+			sig.Set(next)
+		}
 	})
-}
-
-// SettingsDangerButton 渲染设置页危险操作轮廓按钮。
-func SettingsDangerButton(key, label string, onClick func()) {
-	action.Button(action.ButtonSpec{
-		Key:     key,
-		Label:   func() string { return label },
-		Tone:    action.ToneDangerOutline,
-		Size:    action.SizeMD,
-		OnClick: onClick,
-	})
+	return sig
 }
 
 // SettingsModelsLayoutWidths 根据窗口宽度计算模型设置页卡片净宽、右侧编辑器净宽及是否应切为上下主从布局。

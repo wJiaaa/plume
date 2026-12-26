@@ -25,26 +25,19 @@ type detailPaneKey struct {
 	hasAny bool
 }
 
-func (a *view) resolveSelectedProvider() ([]llm.ProviderConfig, *llm.ProviderConfig) {
+func (a *view) resolveSelectedProvider(curID string) ([]llm.ProviderConfig, *llm.ProviderConfig) {
 	providers := setproviders.AllDisplayProviders(a.app)
-	st := &a.app.Settings.SettingsModels
-	var selected *llm.ProviderConfig
 	for i := range providers {
-		if providers[i].ID == st.SelectedID {
+		if providers[i].ID == curID {
 			cand := providers[i]
-			selected = &cand
-			break
+			return providers, &cand
 		}
 	}
-	if selected == nil && len(providers) > 0 {
+	if len(providers) > 0 {
 		cand := providers[0]
-		selected = &cand
-		st.SelectedID = cand.ID
+		return providers, &cand
 	}
-	if selected != nil && st.DraftForID != selected.ID {
-		st.SyncEditorDraft(selected)
-	}
-	return providers, selected
+	return providers, nil
 }
 
 type catalogStatusKey struct {
@@ -70,8 +63,54 @@ func providerListSignature(providers []llm.ProviderConfig) uint64 {
 
 func (a *view) buildModelsPage() {
 	st := &a.app.Settings.SettingsModels
-	r := theme.Reader()
-	a.resolveSelectedProvider()
+	c, r := ui.Current(), theme.Reader()
+	effectiveSelectedID := ui.NewMemo(func() string {
+		_ = st.WatchPageRev()
+		curID := st.WatchSelectedID()
+		_, selected := a.resolveSelectedProvider(curID)
+		if selected == nil {
+			return ""
+		}
+		return selected.ID
+	})
+	syncDraftFor := func(id string) {
+		if id == "" || st.DraftForID == id {
+			return
+		}
+		if prov := setproviders.FindDisplayProvider(a.app, id); prov != nil {
+			st.SyncEditorDraft(prov)
+		}
+	}
+	initID := ui.Untrack(effectiveSelectedID.Get)
+	syncDraftFor(initID)
+	alive := true
+	ui.OnCleanup(func() { alive = false })
+	// 因为构建体内严禁直接写信号触发 OwnedWrites，所以挂载期发现默认回落或失效选中项时，
+	// 经 c.Post 延后调用 SetSelectedID，确保 SelectedID 与 WatchSelectedID() 永不失步。
+	if initID != st.SelectedID || ui.Untrack(st.WatchSelectedID) != initID {
+		if c != nil {
+			c.Post(func() {
+				if !alive {
+					return
+				}
+				next := ui.Untrack(effectiveSelectedID.Get)
+				if next != st.SelectedID || ui.Untrack(st.WatchSelectedID) != next {
+					st.SetSelectedID(next)
+				}
+			})
+		}
+	}
+	firstSelWatch := true
+	ui.Watch(effectiveSelectedID.Get, func(next, _ string) {
+		if firstSelWatch {
+			firstSelWatch = false
+			return
+		}
+		syncDraftFor(next)
+		if next != st.SelectedID || ui.Untrack(st.WatchSelectedID) != next {
+			st.SetSelectedID(next)
+		}
+	})
 
 	// 模型设置是主从分栏工作台，顶部保持单行整合（左侧目录同步状态，右侧导入导出与添加供应商），
 	// 避免额外叠加页头挤占 760px 高度下的编辑器首屏与模型列表，并保持「立即更新」与「添加供应商」同行对齐。
@@ -148,15 +187,15 @@ func (a *view) buildModelsPage() {
 				return len(setproviders.AllDisplayProviders(a.app)) > 0
 			}, func(hasProviders bool) {
 				if hasProviders {
-					a.buildProviderListPane(narrow)
+					a.buildProviderListPane(narrow, effectiveSelectedID)
 				}
 			})
-			a.buildProviderDetailPane()
+			a.buildProviderDetailPane(effectiveSelectedID, syncDraftFor)
 		})
 	})
 }
 
-func (a *view) buildProviderListPane(narrow bool) {
+func (a *view) buildProviderListPane(narrow bool, effectiveSelectedID *ui.Memo[string]) {
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
@@ -180,18 +219,15 @@ func (a *view) buildProviderListPane(narrow bool) {
 			st := &a.app.Settings.SettingsModels
 			ui.DynamicOn(func() uint64 {
 				_ = st.WatchPageRev()
-				providers, _ := a.resolveSelectedProvider()
-				return providerListSignature(providers)
+				return providerListSignature(setproviders.AllDisplayProviders(a.app))
 			}, func(uint64) {
-				providers, _ := a.resolveSelectedProvider()
+				providers := setproviders.AllDisplayProviders(a.app)
 				ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space10), s.Gap(theme.Space2)).Children(func() {
 					for _, prov := range providers {
 						item := prov
 						id := item.ID
 						isSelected := func() bool {
-							_ = st.WatchSelectedID()
-							_ = st.WatchPageRev()
-							return st.SelectedID == id
+							return effectiveSelectedID.Get() == id
 						}
 						action.RowSurface(primitive.ClickableBoxSpec{
 							Key:      "provider-item-" + id,
@@ -254,18 +290,15 @@ func (a *view) buildProviderListPane(narrow bool) {
 	})
 }
 
-func (a *view) buildProviderDetailPane() {
-	st := &a.app.Settings.SettingsModels
+func (a *view) buildProviderDetailPane(effectiveSelectedID *ui.Memo[string], syncDraftFor func(string)) {
 	ui.Column().Key("models-detail-pane").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
 		ui.DynamicOn(func() detailPaneKey {
-			_ = st.WatchSelectedID()
-			_ = st.WatchPageRev()
-			_, selected := a.resolveSelectedProvider()
-			if selected == nil {
+			id := effectiveSelectedID.Get()
+			if id == "" {
 				return detailPaneKey{}
 			}
 			return detailPaneKey{
-				id:     selected.ID,
+				id:     id,
 				hasAny: true,
 			}
 		}, func(k detailPaneKey) {
@@ -273,6 +306,7 @@ func (a *view) buildProviderDetailPane() {
 				a.buildEmptyProvidersPane()
 				return
 			}
+			syncDraftFor(k.id)
 			a.buildProviderEditor(k.id)
 		})
 	})

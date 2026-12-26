@@ -217,7 +217,7 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 			if d.OnSteeredRemoveItem != nil && copied.ID != "" {
 				d.OnSteeredRemoveItem(copied.ID)
 			}
-			bumpComposerDraftForSession(d.App, d.SessionID)
+			BumpComposerDraftForSession(d.App, d.SessionID)
 			sig := d.App.ViewSignal(d.SessionID, d.View)
 			sig.BumpMessages()
 			sig.BumpQueue()
@@ -561,7 +561,7 @@ func attachStatusCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 		r := run
 		d.UpdateAndNotify(func() {
 			upsertCompactionRun(d.View, r)
-			bumpComposerDraftForSession(d.App, d.SessionID)
+			BumpComposerDraftForSession(d.App, d.SessionID)
 			d.App.ViewSignal(d.SessionID, d.View).BumpMessages()
 		})
 	}
@@ -572,7 +572,7 @@ func attachStatusCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 			if d.Host != nil && d.Host.ApplyCompactionProgress != nil {
 				d.Host.ApplyCompactionProgress(d.View, string(e.Stage), e.Manual, e.Via, e.Reason, e.Attempt, e.Error, e.BeforeMsgs, e.AfterMsgs, e.Run)
 			}
-			bumpComposerDraftForSession(d.App, d.SessionID)
+			BumpComposerDraftForSession(d.App, d.SessionID)
 			sig := d.App.ViewSignal(d.SessionID, d.View)
 			sig.BumpRunning()
 			sig.BumpMessages()
@@ -582,7 +582,7 @@ func attachStatusCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 		cp := est
 		d.UpdateAndNotify(func() {
 			d.View.ContextEstimate = &cp
-			bumpComposerDraftForSession(d.App, d.SessionID)
+			BumpComposerDraftForSession(d.App, d.SessionID)
 			d.App.ViewSignal(d.SessionID, d.View).BumpMeta()
 		})
 	}

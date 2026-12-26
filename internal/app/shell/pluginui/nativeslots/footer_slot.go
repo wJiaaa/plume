@@ -23,9 +23,6 @@ func (c *Controller) BuildFooterButtons(keyPrefix string) {
 		if c.host.CatalogVersion != nil {
 			_ = c.host.CatalogVersion()
 		}
-		if c.host.WatchOverlayVersion != nil {
-			_ = c.host.WatchOverlayVersion()
-		}
 		_ = c.rev.Get()
 		raw := c.host.FooterSlots()
 		if len(raw) > MaxFooterItems {
@@ -390,13 +387,16 @@ func (c *Controller) BuildFooterPopover() {
 
 	// 监听表面快照与遮挡状态变化：满足等待首帧条件时自动弹出，出现遮挡或失焦时立刻关闭。
 	firstSurfWatch := true
-	ui.Watch(func() [2]uint64 {
-		ov := uint64(0)
-		if c.host.WatchOverlayVersion != nil {
-			ov = c.host.WatchOverlayVersion()
+	type surfWatchKey struct {
+		surfRev uint64
+		blocked bool
+	}
+	ui.Watch(func() surfWatchKey {
+		return surfWatchKey{
+			surfRev: c.host.Surfaces.Rev(),
+			blocked: c.watchPopoverBlocked(),
 		}
-		return [2]uint64{c.host.Surfaces.Rev(), ov}
-	}, func(_, _ [2]uint64) {
+	}, func(_, _ surfWatchKey) {
 		if firstSurfWatch {
 			firstSurfWatch = false
 			return
@@ -420,7 +420,7 @@ func (c *Controller) BuildFooterPopover() {
 	openFn := func() bool {
 		_ = c.rev.Get()
 		_ = c.host.Surfaces.Rev()
-		if c.popoverOpenKey == "" || c.isPopoverBlocked() {
+		if c.popoverOpenKey == "" || c.watchPopoverBlocked() {
 			return false
 		}
 		_, ok := c.host.Surfaces.FooterSurface(c.popoverOpenItem.PluginID, c.popoverOpenItem.SlotID)

@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -50,18 +49,18 @@ func TestPermissionSessionScopedOverrideAndBypassConfirm(t *testing.T) {
 	// 2. 单对话切入 bypass 先打开单对话作用域确认窗（IsGlobal=false），确认后按 Generation 精准生效。
 	v.requestSessionPermissionChangeFor(nil, "primary", "s1", agent.PermissionBypass)
 	win := a.MainWindow()
-	if win.Confirms.Bypass == nil || win.Confirms.Bypass.IsGlobal || win.Confirms.Bypass.TargetSessionID != "s1" {
-		t.Fatalf("单对话切 bypass 应打开单对话确认窗，got=%+v", win.Confirms.Bypass)
+	if win.Confirms.PeekBypass() == nil || win.Confirms.PeekBypass().IsGlobal || win.Confirms.PeekBypass().TargetSessionID != "s1" {
+		t.Fatalf("单对话切 bypass 应打开单对话确认窗，got=%+v", win.Confirms.PeekBypass())
 	}
-	gen := win.Confirms.Bypass.Generation
+	gen := win.Confirms.PeekBypass().Generation
 	// 错误代际不得误确认。
 	v.confirmEnableBypassFor(win, gen+99)
-	if win.Confirms.Bypass == nil || len(sessionCalls) != 1 {
+	if win.Confirms.PeekBypass() == nil || len(sessionCalls) != 1 {
 		t.Fatalf("过期代际不应触发单对话 bypass 确认")
 	}
 	v.confirmEnableBypassFor(win, gen)
-	if win.Confirms.Bypass != nil || len(sessionCalls) != 2 || sessionCalls[1].choice != agent.PermissionBypass {
-		t.Fatalf("单对话 bypass 确认后应生效，confirm=%+v calls=%+v", win.Confirms.Bypass, sessionCalls)
+	if win.Confirms.PeekBypass() != nil || len(sessionCalls) != 2 || sessionCalls[1].choice != agent.PermissionBypass {
+		t.Fatalf("单对话 bypass 确认后应生效，confirm=%+v calls=%+v", win.Confirms.PeekBypass(), sessionCalls)
 	}
 	if a.Prefs.PermissionMode() != string(agent.PermissionAsk) {
 		t.Fatalf("单对话开启 bypass 不得污染全局默认，prefs=%q", a.Prefs.PermissionMode())
@@ -69,10 +68,10 @@ func TestPermissionSessionScopedOverrideAndBypassConfirm(t *testing.T) {
 
 	// 3. 设置页发起全局完全访问确认窗（IsGlobal=true），确认后走 SetDefaultPermission。
 	win.OpenGlobalBypassConfirm()
-	if win.Confirms.Bypass == nil || !win.Confirms.Bypass.IsGlobal {
-		t.Fatalf("全局 bypass 应打开全局确认窗，got=%+v", win.Confirms.Bypass)
+	if win.Confirms.PeekBypass() == nil || !win.Confirms.PeekBypass().IsGlobal {
+		t.Fatalf("全局 bypass 应打开全局确认窗，got=%+v", win.Confirms.PeekBypass())
 	}
-	v.confirmEnableBypassFor(win, win.Confirms.Bypass.Generation)
+	v.confirmEnableBypassFor(win, win.Confirms.PeekBypass().Generation)
 	if len(defaultCalls) != 1 || defaultCalls[0] != agent.PermissionBypass || a.Prefs.PermissionMode() != string(agent.PermissionBypass) {
 		t.Fatalf("确认全局 bypass 后应更新默认档位，defaultCalls=%+v prefs=%q", defaultCalls, a.Prefs.PermissionMode())
 	}
@@ -92,7 +91,7 @@ func TestPermissionMenuSubtitlesStaySingleLine(t *testing.T) {
 	a.Prefs.SetPermissionMode(string(agent.PermissionBypass))
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-perm-width"
-	p := kit.PlumePalette(true, s.Hex("#339cff"), 0)
+	p := theme.Compute(true, s.Hex("#339cff"), 0)
 	p.Reduced = true
 	h := &Host{}
 	msgs := locales.In("zh-Hans")

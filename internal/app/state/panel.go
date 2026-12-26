@@ -1,4 +1,4 @@
-// panel.go 定义右侧面板类型常量、纯字段确认弹窗状态、换肤工坊宿主状态、交付审核恢复纯函数，以及插件独立页借用面板的作用域。
+// panel.go 定义右侧面板类型常量、换肤工坊宿主状态、交付审核恢复纯函数，以及插件独立页借用面板的作用域。
 package state
 
 import (
@@ -9,7 +9,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/appearance"
 	"plume/internal/core/llm"
@@ -193,33 +192,6 @@ func collectRefsFromLLMMessages(msgs []llm.Message, wantTurn int) []*llm.FileCha
 	return latest
 }
 
-// FileDeleteConfirmState 保存文件永久删除二次确认弹窗的纯值路径集合。
-type FileDeleteConfirmState struct {
-	Paths []string
-}
-
-// FileConflictConfirmState 保存文件移动/复制同名冲突替换确认弹窗的纯值目标信息。
-type FileConflictConfirmState struct {
-	Srcs   []string
-	DstDir string
-	Cut    bool
-	Name   string
-}
-
-// TerminalCloseConfirmState 保存运行中终端关闭二次确认弹窗的纯身份目标。
-type TerminalCloseConfirmState struct {
-	TabID int
-	Title string
-}
-
-// TerminalRenameState 保存终端标签重命名弹窗的草稿与焦点状态。
-type TerminalRenameState struct {
-	TabID        int
-	Draft        string
-	InputHandle  ui.Element
-	FocusPending bool
-}
-
 // AppearanceState 保存宿主本体的薄外观服务句柄、不可变视图快照、主线程色板覆写缓存与细粒度外观修订信号（主线程独占，零互斥锁）。
 type AppearanceState struct {
 	Service            *appearance.Service
@@ -234,18 +206,6 @@ type AppearanceState struct {
 	skinRev            *ui.Signal[uint64]
 	backdropRev        *ui.Signal[uint64]
 	contrastPreviewRev *ui.Signal[uint64]
-}
-
-func ensureRevSignal(slot **ui.Signal[uint64]) *ui.Signal[uint64] {
-	if *slot == nil {
-		*slot = ui.NewSignal(uint64(0))
-	}
-	return *slot
-}
-
-func bumpRevSignal(slot **ui.Signal[uint64]) {
-	sig := ensureRevSignal(slot)
-	sig.Set(sig.Peek() + 1)
 }
 
 // SkinRev 返回当前激活皮肤与静态皮肤注册表的单调修订号并建立响应式订阅。
@@ -578,71 +538,3 @@ func (a *App) PanelSessionCWD() string { return a.SessionCWD(a.PanelSessionID())
 
 // PanelProject 返回右侧面板跟随的会话所属的项目；借用作用域时是选中项目对应的 Plume 项目。
 func (a *App) PanelProject() *project.Project { return a.ProjectForSession(a.PanelSessionID()) }
-
-// PanelReactiveSignals 透传 state/workflow 面板域 8 信号细粒度响应式信号类型。
-type PanelReactiveSignals = statewf.PanelReactiveSignals
-
-// DraftSyncCommand 与 PaneComposerSignals 透传 state/kit/pane 窗格输入框细粒度响应式信号类型。
-type (
-	DraftSyncCommand    = pane.DraftSyncCommand
-	PaneComposerSignals = pane.PaneComposerSignals
-)
-
-// WatchProjectPickerRev 响应式订阅项目选择器弹层的开关与过滤修订号。
-func (w *WorkspaceUIState) WatchProjectPickerRev() uint64 {
-	if w == nil {
-		return 0
-	}
-	return ensureRevSignal(&w.projectPickerRev).Get()
-}
-
-// BumpProjectPicker 递增项目选择器弹层修订号。
-func (w *WorkspaceUIState) BumpProjectPicker() {
-	if w == nil {
-		return
-	}
-	bumpRevSignal(&w.projectPickerRev)
-}
-
-// WatchBranchMenuRev 响应式订阅分支切换菜单弹层的开关、搜索与列表修订号。
-func (w *WorkspaceUIState) WatchBranchMenuRev() uint64 {
-	if w == nil {
-		return 0
-	}
-	return ensureRevSignal(&w.branchMenuRev).Get()
-}
-
-// BumpBranchMenu 递增分支切换菜单弹层修订号。
-func (w *WorkspaceUIState) BumpBranchMenu() {
-	if w == nil {
-		return
-	}
-	bumpRevSignal(&w.branchMenuRev)
-}
-
-// WatchWorkspaceRev 响应式订阅工作区栏、Git 忙碌态、工作树勾选与默认模型相关修订号。
-func (w *WorkspaceUIState) WatchWorkspaceRev() uint64 {
-	if w == nil {
-		return 0
-	}
-	return ensureRevSignal(&w.workspaceRev).Get()
-}
-
-// BumpWorkspace 递增工作区栏与工作树状态修订号。
-func (w *WorkspaceUIState) BumpWorkspace() {
-	if w == nil {
-		return
-	}
-	bumpRevSignal(&w.workspaceRev)
-}
-
-// PanelSignals 惰性创建并返回右侧面板域 8 个细粒度主线程响应式信号集合。
-func (a *App) PanelSignals() *PanelReactiveSignals {
-	if a == nil {
-		return nil
-	}
-	if a.AgentRuntime.PanelReactive == nil {
-		a.AgentRuntime.PanelReactive = statewf.NewPanelReactiveSignals()
-	}
-	return a.AgentRuntime.PanelReactive
-}

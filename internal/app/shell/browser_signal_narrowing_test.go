@@ -266,10 +266,10 @@ func attachBrowserPluginForTitleParity(t *testing.T, h *harness) *pluginruntime.
 	return pluginRT
 }
 
-func pluginReactiveSnapshot(ps *state.PluginsReactiveSignals) [11]uint64 {
-	return [11]uint64{
+func pluginReactiveSnapshot(ps *state.PluginsReactiveSignals) [10]uint64 {
+	return [10]uint64{
 		ps.CatalogRev.Peek(), ps.UIMountRev.Peek(), ps.RulesRev.Peek(), ps.StewardRev.Peek(),
-		ps.MemoryHintRev.Peek(), ps.EngineModelsRev.Peek(), ps.ExtHubRev.Peek(), ps.NotifsRev.Peek(),
+		ps.EngineModelsRev.Peek(), ps.ExtHubRev.Peek(), ps.NotifsRev.Peek(),
 		ps.SessionMarkRev.Peek(), ps.StartPaneRev.Peek(), ps.LightSlotsRev.Peek(),
 	}
 }

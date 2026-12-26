@@ -293,10 +293,10 @@ export default function AuxView() {
 		)
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Show(showAux.Get, func() {
-				adapter.mountTSXSlot(auxEntry, auxSID, uischema.SlotPage, "sess-1", nil, false)
+				adapter.mountTSXSlot(auxEntry, auxSID, uischema.SlotPage, "sess-1", "", false, nil, false)
 			})
 			ui.Show(showGallery.Get, func() {
-				adapter.mountTSXSlot(galleryEntry, gallerySID, uischema.SlotPage, "sess-1", nil, true)
+				adapter.mountTSXSlot(galleryEntry, gallerySID, uischema.SlotPage, "sess-1", "", false, nil, true)
 			})
 		})
 	}, 640, 420)

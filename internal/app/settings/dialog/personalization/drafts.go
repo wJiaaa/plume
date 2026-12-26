@@ -76,8 +76,10 @@ func (s *State) StashEditorDraft() {
 func (s *State) openEditor(ed *EditorSession) {
 	s.restoreDraftInto(ed)
 	s.Editor = ed
-	if s.editorOpenSig != nil {
+	if s.editorRev != nil {
 		s.editorRev.Set(s.editorRev.Peek() + 1)
+	}
+	if s.editorOpenSig != nil {
 		s.editorOpenSig.Set(true)
 	}
 }

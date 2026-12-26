@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -57,7 +58,7 @@ func (a *view) bindGroupRowDrag(
 	draggable bool,
 	onRightClick func(ui.Point),
 ) (consumeSuppressed func() bool) {
-	return BindVerticalRowDrag(a.app, btn, VerticalRowDragSpec{
+	return BindVerticalRowDrag(a.app, btn, &a.app.SessionList.Groups.Drag, VerticalRowDragSpec{
 		ItemID: groupID,
 		Title: func() string {
 			if grp, _ := a.app.FindGroup(groupID); grp != nil {
@@ -81,41 +82,6 @@ func (a *view) bindGroupRowDrag(
 		},
 		Els: func() map[string]ui.Element {
 			return a.app.SessionList.Groups.Els
-		},
-		Read: func() VerticalDragSnapshot {
-			gd := a.app.SessionList.Groups.Drag
-			return VerticalDragSnapshot{
-				Active:   gd.Active,
-				Started:  gd.Started,
-				ItemID:   gd.GroupID,
-				Title:    gd.Title,
-				From:     gd.From,
-				To:       gd.To,
-				StartX:   gd.StartX,
-				StartY:   gd.StartY,
-				DeltaX:   gd.DeltaX,
-				DeltaY:   gd.DeltaY,
-				PointerX: gd.PointerX,
-				PointerY: gd.PointerY,
-				DragY:    gd.DragY,
-			}
-		},
-		Write: func(sn VerticalDragSnapshot) {
-			a.app.SessionList.Groups.Drag = state.SidebarGroupDragState{
-				Active:   sn.Active,
-				Started:  sn.Started,
-				GroupID:  sn.ItemID,
-				Title:    sn.Title,
-				From:     sn.From,
-				To:       sn.To,
-				StartX:   sn.StartX,
-				StartY:   sn.StartY,
-				DeltaX:   sn.DeltaX,
-				DeltaY:   sn.DeltaY,
-				PointerX: sn.PointerX,
-				PointerY: sn.PointerY,
-				DragY:    sn.DragY,
-			}
 		},
 		OnRightClick: onRightClick,
 		OnMove:       a.moveGroup,
@@ -164,7 +130,7 @@ func (a *view) buildSidebarGroupBlock(
 		s.Opacity(func() float32 {
 			_ = a.app.SidebarSignals().WatchDrag()
 			d := a.app.SessionList.Groups.Drag
-			if d.Started && d.GroupID == groupID {
+			if d.Started && d.ItemID == groupID {
 				return 0.4
 			}
 			return 1
@@ -220,7 +186,7 @@ func (a *view) buildSidebarGroupBlock(
 		})
 
 		ui.Show(hasSessions, func() {
-			anim.PlumeCollapseDynamic(rowKey+"-children", open, reducedFn, func() {
+			display.CollapseDynamic(rowKey+"-children", open, reducedFn, func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(4, 0, 0, 0), s.Gap(2)).Children(func() {
 					if renderTree != nil {
 						renderTree(keyPrefix+"gsess-", func() int { return a.groupShownCount(groupID) })

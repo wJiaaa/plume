@@ -19,6 +19,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
 )
@@ -56,7 +57,7 @@ func (a *view) buildTranscriptMarkdownOpts(cp *pane.ChatPane, pal ui.Reader[them
 func (a *view) bindTranscriptScrollAndMenu(
 	c *ui.Context, view *state.SessionView, cp *pane.ChatPane, vp *state.TranscriptViewport,
 	wrap, selectHost ui.Element, listEl *ui.ListElement[state.TranscriptItem, string], scrollSt *ui.ScrollState,
-	snapMemo *ui.Memo[transcriptSnap], resizeAnchor *anim.ResizeScrollAnchor,
+	snapMemo *ui.Memo[transcriptSnap], resizeAnchor *layout.ResizeScrollAnchor,
 	userDragging, followReleasedSig *ui.Signal[bool], focusedFrom *ui.Signal[string], quoteTick *ui.Signal[uint64],
 	chips *transcriptChipRegistry, readRed func() bool, readMsgs func() locales.Messages,
 	bumpWindow func(), stopHoldTimer func(), setHoldTimer func(time.Duration),
@@ -183,7 +184,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	isChild := cp.Mode == pane.ModeChild
 
 	readRed := a.reducedReader(pal)
-	readMsgs := localeMsgsReader(c)
+	readMsgs := localeMsgsReader()
 	sid := paneSessionID(cp, view)
 	sessionKey := view.UiKey()
 	initRed := ui.Untrack(readRed)
@@ -335,7 +336,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 		sessionHost.Children(func() {
 			var listEl *ui.ListElement[state.TranscriptItem, string]
 			followReleasedSig := ui.NewSignal(false)
-			resizeAnchor := anim.NewResizeScrollAnchor()
+			resizeAnchor := layout.NewResizeScrollAnchor()
 			userDragging := ui.NewSignal(false)
 			overflowMemo := ui.NewMemo(func() bool { return scrollSt.MaxY() > 1 })
 			followMemo := ui.NewMemo(func() bool {

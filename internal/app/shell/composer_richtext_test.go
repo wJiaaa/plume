@@ -26,6 +26,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/richinput"
+	"plume/internal/ui/tokens/theme"
 )
 
 func typeComposerRunes(tt *ui.Tester, s string) {
@@ -369,7 +370,7 @@ func TestComposerRichTextNoEscapeAndTokenHighlightPixels(t *testing.T) {
 		if !ok {
 			t.Fatalf("dark=%v 未找到主输入框", dark)
 		}
-		pal := kit.PlumePalette(dark, accent, h.app.Prefs.ContrastValueFor(dark))
+		pal := theme.Compute(dark, accent, h.app.Prefs.ContrastValueFor(dark))
 		plainAccent := countAccentTintedPixels(h.tester.Image(), inputRect, pal.Accent, pal.Float)
 
 		h.app.Composer.PendingDraft = "/review @alpha.go https://example.com"

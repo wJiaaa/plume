@@ -17,6 +17,7 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 func countNonBackgroundPixels(img *image.RGBA, rect ui.Rect, bg s.Color) int {
@@ -173,7 +174,7 @@ func TestComposerInlineAttachmentChipsSyncUndoAndStrip(t *testing.T) {
 	}
 	h.tester.ClickAt(ui.Point{X: img1Rect.X + img1Rect.W/2, Y: img1Rect.Y + img1Rect.H/2})
 	h.settle()
-	if h.app.MainWindow().Lightbox.Active == nil {
+	if h.app.MainWindow().Lightbox.PeekActive() == nil {
 		t.Fatal("左键单击图片芯片应打开全屏看图器")
 	}
 	h.app.CloseImageLightbox()
@@ -264,7 +265,7 @@ func TestComposerInlineAttachmentChipsSyncUndoAndStrip(t *testing.T) {
 		if !ok {
 			t.Fatalf("dark=%v 未找到主输入框", dark)
 		}
-		pal := kit.PlumePalette(dark, accent, h.app.Prefs.ContrastValueFor(dark))
+		pal := theme.Compute(dark, accent, h.app.Prefs.ContrastValueFor(dark))
 		snap := h.tester.Image()
 		if px := countNonBackgroundPixels(snap, inputRect, pal.Float); px < 120 {
 			t.Fatalf("dark=%v 含芯片输入框渲染像素过少：px=%d", dark, px)

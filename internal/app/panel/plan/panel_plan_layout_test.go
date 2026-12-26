@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
@@ -59,7 +60,7 @@ func TestPlanPanelExternalAppDropdownAndCentered896Layout(t *testing.T) {
 	if err := leaf.Restore(ref, statewf.PanelRestoreVersionV1, blob); err != nil {
 		t.Fatalf("恢复计划标签失败: %v", err)
 	}
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 
 	tt := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))

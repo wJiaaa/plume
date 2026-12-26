@@ -11,8 +11,8 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -159,7 +159,7 @@ func (a *view) buildTopNavCapsuleItem(
 		return canDragFn() && isDragging() && st.TopNavDrag.To == idx && st.TopNavDrag.From > idx
 	}, func() { drawTopNavVerticalDropLine(keyPrefix+"tn-drop-before-"+itemID, r) })
 
-	expand := anim.AnimateToOrJump(func() float32 {
+	expand := theme.AnimateToOrJump(func() float32 {
 		if activeFn() {
 			return 1
 		}
@@ -255,7 +255,7 @@ func (a *view) buildTopNavCapsuleItem(
 						s.Width(16), s.Height(16), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center),
 						s.TextColor(iconFgAnim.Get),
 					).Children(func() {
-						kit.AnimatedIcon(itemKey+"-ic", initItem.Icon, 15.5, s.Color{}, func() bool {
+						action.AnimatedIcon(itemKey+"-ic", initItem.Icon, 15.5, s.Color{}, func() bool {
 							return hoveredSig.Get() && !isDragging()
 						})
 					})
@@ -384,7 +384,7 @@ func (a *view) buildTopNavMoreButton(r ui.Reader[theme.Palette], keyPrefix strin
 				}),
 			},
 		})
-		btn.Children(func() { kit.AnimatedIconGroup(btnKey+"-ic", icons.MoreHorizontal, 15.5, s.Color{}) })
+		btn.Children(func() { action.AnimatedIconGroup(btnKey+"-ic", icons.MoreHorizontal, 15.5, s.Color{}) })
 		btn.OnPointer(func(ev ui.PointerEvent) {
 			if ev.Kind == ui.PointerPress && ev.Button == 1 {
 				a.openTopNavContextMenu(shell, "", "")

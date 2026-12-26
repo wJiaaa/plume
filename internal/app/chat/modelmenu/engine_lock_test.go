@@ -74,11 +74,11 @@ func TestStartedPluginEngineSessionLocksToSameEngineOnly(t *testing.T) {
 	}
 
 	// 3. ConfirmModelSwitchAndResend 也必须拦截跨引擎切换。
-	a.MainWindow().Confirms.ModelSwitch = &state.ModelSwitchConfirmState{
+	a.MainWindow().Confirms.SetModelSwitch(&state.ModelSwitchConfirmState{
 		SessionID: "s-agy",
 		ModelID:   a.Models[4].Id,
 		ModelIdx:  4,
-	}
+	})
 	ConfirmModelSwitchAndResend(a, nil)
 	if got, _ := a.ModelForSession("s-agy"); got.Id != a.Models[3].Id {
 		t.Fatalf("确认重发路径也必须拦截跨引擎切换，got=%q", got.Id)

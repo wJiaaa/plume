@@ -4,32 +4,79 @@ package pluginui
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
-	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
-	"github.com/wJiaaa/plume/pkg/uischema"
+
+	"plume/internal/app/state"
+	"plume/internal/ui/tokens/theme"
 )
 
-const (
-	hostOverlayStateMethod          = "host.overlay_state"
-	maxRevokedInstanceGensPerPlugin = 256
-)
-
-type panelMountIdentity struct {
-	pluginID    string
-	instanceGen string
-	mountSeq    uint64
-}
+const hostOverlayStateMethod = "host.overlay_state"
 
 type surfaceOverlayState struct {
 	pluginID string
 	slot     pluginapi.UISlotKind
 	open     bool
+}
+
+type surfaceModalState struct {
+	pluginID string
+	slot     pluginapi.UISlotKind
+	windowID string
+	popout   bool
+	open     bool
+}
+
+// normalizeModalWindowID 归一化模态与关闭确认弹窗的归属窗口标识：主窗口统一为空串 ""，弹出窗保留其窗口 ID。
+func normalizeModalWindowID(windowID string) string {
+	id := strings.TrimSpace(windowID)
+	if id == "" || id == state.MainWindowID {
+		return ""
+	}
+	return id
+}
+
+func (m *Manager) activeTSXSurfaceWindowOwnership(surfaceID string) (windowID string, popout, ok bool) {
+	if m == nil {
+		return "", false, false
+	}
+	h := m.tsxHooks.Load()
+	if h == nil || h.windowOwner == nil {
+		return "", false, false
+	}
+	return h.windowOwner(surfaceID)
+}
+
+// ActiveSurfaceWindowOwnership 查询活跃表面（HTML / 内置原生 / TSX）的窗口归属与弹出窗标记。
+func (m *Manager) ActiveSurfaceWindowOwnership(surfaceID string) (windowID string, popout, ok bool) {
+	sid := strings.TrimSpace(surfaceID)
+	if m == nil || m.st == nil || sid == "" {
+		return "", false, false
+	}
+	m.mu.RLock()
+	if !m.st.closed {
+		if inst := m.st.instances[sid]; inst != nil && inst.handle != nil {
+			h := inst.handle
+			winID, isPopout := inst.desc.WindowID, inst.desc.Popout
+			m.mu.RUnlock()
+			if h.IsDestroyed() {
+				return "", false, false
+			}
+			return winID, isPopout, true
+		}
+		if inst := m.st.nativeInstances[sid]; inst != nil {
+			winID := inst.windowID
+			m.mu.RUnlock()
+			norm := normalizeModalWindowID(winID)
+			return winID, norm != "", true
+		}
+	}
+	m.mu.RUnlock()
+	return m.activeTSXSurfaceWindowOwnership(sid)
 }
 
 // CurrentSessionID 返回宿主当前活跃主会话 ID（未注入或为空时返回空串）。
@@ -114,6 +161,129 @@ func (m *Manager) setSurfaceOverlayState(pluginID string, slot pluginapi.UISlotK
 	}
 }
 
+// SetSurfaceModalOpen 记录指定表面当前是否存在阻塞型模态弹窗（如 TSX PlumeDialog / PlumeConfirmDialog / PlumeLightbox），
+// 与非模态浮层 SetSurfaceOverlayOpen 正交追踪并绑定归属窗口，确保弹出窗模态绝不遮挡主窗口 WebView。
+func (m *Manager) SetSurfaceModalOpen(surfaceID string, open bool) {
+	surfaceID = strings.TrimSpace(surfaceID)
+	if m == nil || m.st == nil || surfaceID == "" {
+		return
+	}
+	pluginID, windowID := "", ""
+	var slot pluginapi.UISlotKind
+	popout := false
+	if open {
+		if pid, _, _, sk, ok := m.activeTSXSurfaceIdentity(surfaceID); ok {
+			pluginID = pid
+			slot = sk
+		}
+		if winID, isPopout, ok := m.activeTSXSurfaceWindowOwnership(surfaceID); ok {
+			windowID = winID
+			popout = isPopout
+		}
+	}
+	changed := false
+	m.mu.Lock()
+	if !m.st.closed {
+		if m.st.surfaceModals == nil {
+			m.st.surfaceModals = map[string]surfaceModalState{}
+		}
+		if open {
+			if pluginID == "" || slot == "" || (windowID == "" && !popout) {
+				if inst := m.st.nativeInstances[surfaceID]; inst != nil {
+					if pluginID == "" {
+						pluginID = inst.pluginID
+					}
+					if slot == "" {
+						slot = inst.slot
+					}
+					if windowID == "" {
+						windowID = inst.windowID
+					}
+				} else if inst := m.st.instances[surfaceID]; inst != nil {
+					if pluginID == "" {
+						pluginID = inst.desc.PluginID
+					}
+					if slot == "" {
+						slot = pluginapi.UISlotKind(inst.desc.Slot)
+					}
+					if windowID == "" {
+						windowID = inst.desc.WindowID
+					}
+					popout = popout || inst.desc.Popout
+				} else if pluginID == "" {
+					pluginID = pluginIDFromExternalSurface(surfaceID)
+				}
+			}
+			normWin := normalizeModalWindowID(windowID)
+			next := surfaceModalState{
+				pluginID: pluginID,
+				slot:     slot,
+				windowID: normWin,
+				popout:   popout || normWin != "",
+				open:     true,
+			}
+			prev, exists := m.st.surfaceModals[surfaceID]
+			if !exists || prev != next {
+				m.st.surfaceModals[surfaceID] = next
+				changed = true
+			}
+		} else if _, exists := m.st.surfaceModals[surfaceID]; exists {
+			delete(m.st.surfaceModals, surfaceID)
+			changed = true
+		}
+	}
+	m.mu.Unlock()
+	if changed {
+		m.invalidate()
+	}
+}
+
+// HasSlotKindModal 报告指定槽位类型（及可选 pluginID，空串匹配全部插件）下是否存在任意活跃阻塞型模态弹窗。
+func (m *Manager) HasSlotKindModal(slot pluginapi.UISlotKind, pluginID string) bool {
+	if m == nil || m.st == nil {
+		return false
+	}
+	pid := strings.TrimSpace(pluginID)
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.st.closed {
+		return false
+	}
+	for sid, st := range m.st.surfaceModals {
+		if !st.open {
+			continue
+		}
+		effPID, effSlot := m.resolveOverlayOwnerLocked(sid, st.pluginID, st.slot)
+		if matchOverlayFilter(effPID, effSlot, pid, slot) {
+			return true
+		}
+	}
+	return false
+}
+
+// HasMainWindowNonSettingsModal 报告主窗口非设置槽位（独立页/侧栏/主窗面板等）是否存在活跃阻塞型 TSX 模态弹窗。
+func (m *Manager) HasMainWindowNonSettingsModal() bool {
+	if m == nil || m.st == nil {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.st.closed {
+		return false
+	}
+	for sid, st := range m.st.surfaceModals {
+		if !st.open || st.popout || st.windowID != "" {
+			continue
+		}
+		_, effSlot := m.resolveOverlayOwnerLocked(sid, st.pluginID, st.slot)
+		if effSlot == pluginapi.UISlotSettings || effSlot == pluginapi.UISlotNativeSettings {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
 // HasSurfaceOverlay 报告指定表面当前是否存在活跃子弹层。
 func (m *Manager) HasSurfaceOverlay(surfaceID string) bool {
 	surfaceID = strings.TrimSpace(surfaceID)
@@ -194,6 +364,10 @@ func clearSurfaceOverlaysLocked(st *managerState, surfaceID string) bool {
 		delete(st.surfaceOverlays, surfaceID)
 		changed = true
 	}
+	if _, ok := st.surfaceModals[surfaceID]; ok {
+		delete(st.surfaceModals, surfaceID)
+		changed = true
+	}
 	if _, ok := st.focusedTermSurfaces[surfaceID]; ok {
 		delete(st.focusedTermSurfaces, surfaceID)
 		changed = true
@@ -207,6 +381,12 @@ func clearPluginOverlaysLocked(st *managerState, pluginID string) bool {
 	for sid, ov := range st.surfaceOverlays {
 		if ov.pluginID == pluginID || strings.HasPrefix(sid, prefix) {
 			delete(st.surfaceOverlays, sid)
+			changed = true
+		}
+	}
+	for sid, md := range st.surfaceModals {
+		if md.pluginID == pluginID || strings.HasPrefix(sid, prefix) {
+			delete(st.surfaceModals, sid)
 			changed = true
 		}
 	}
@@ -281,7 +461,7 @@ func (m *Manager) DispatchHostEventToSlot(slot pluginapi.UISlotKind, pluginID, e
 	return sent
 }
 
-// HasSettingsChildOverlay 报告指定插件（空串匹配全部插件）的设置页原生/HTML 视图当前是否存在活跃子弹层。
+// HasSettingsChildOverlay 报告指定插件（空串匹配全部插件）的设置页原生/HTML/TSX 视图当前是否存在活跃子弹层（含下拉/右键菜单，供 Esc 与外侧点击守卫）。
 func (a *ExternalUIAdapter) HasSettingsChildOverlay(pluginID string) bool {
 	if a == nil || a.cfg.Manager == nil {
 		return false
@@ -289,6 +469,103 @@ func (a *ExternalUIAdapter) HasSettingsChildOverlay(pluginID string) bool {
 	pid := strings.TrimSpace(pluginID)
 	return a.cfg.Manager.HasSlotKindOverlay(pluginapi.UISlotNativeSettings, pid) ||
 		a.cfg.Manager.HasSlotKindOverlay(pluginapi.UISlotSettings, pid)
+}
+
+// HasSettingsModalOpen 报告指定插件（空串匹配全部插件）的设置槽位当前是否存在阻塞型二级模态弹窗（不含非模态浮层），并订阅适配器模态修订号。
+func (a *ExternalUIAdapter) HasSettingsModalOpen(pluginID string) bool {
+	if a == nil {
+		return false
+	}
+	if a.modalRev != nil {
+		_ = a.modalRev.Get()
+	}
+	if a.cfg.Manager == nil {
+		return false
+	}
+	pid := strings.TrimSpace(pluginID)
+	return a.cfg.Manager.HasSlotKindModal(pluginapi.UISlotNativeSettings, pid) ||
+		a.cfg.Manager.HasSlotKindModal(pluginapi.UISlotSettings, pid)
+}
+
+// HasNativeModalOpen 报告主窗口当前是否存在声明式/TSX 原生模态窗、主窗面板关闭确认框或主窗非设置槽位 TSX 阻塞模态，并订阅适配器模态修订号。
+func (a *ExternalUIAdapter) HasNativeModalOpen() bool {
+	if a == nil {
+		return false
+	}
+	if a.modalRev != nil {
+		_ = a.modalRev.Get()
+	}
+	if a.nativeSlots != nil && a.nativeSlots.HasModalOpen() {
+		return true
+	}
+	if cur := a.closePrompt.Load(); cur != nil && normalizeModalWindowID(cur.windowID) == "" {
+		return true
+	}
+	return a.cfg.Manager != nil && a.cfg.Manager.HasMainWindowNonSettingsModal()
+}
+
+func (a *ExternalUIAdapter) currentOverlayWindowID() string {
+	if a != nil && a.cfg.WindowIDFn != nil {
+		return normalizeModalWindowID(a.cfg.WindowIDFn())
+	}
+	return ""
+}
+
+// BuildPanelTabOverlay 在当前窗口上下文挂载归属本窗口的外部插件面板关闭确认对话框。
+func (a *ExternalUIAdapter) BuildPanelTabOverlay() {
+	if a == nil {
+		return
+	}
+	a.BuildPanelTabOverlayForWindow(a.currentOverlayWindowID())
+}
+
+// BuildPanelTabOverlayForWindow 仅当挂起的面板关闭确认框归属 windowID 对应窗口时挂载原生确认对话框，防止主窗与弹出窗互串。
+func (a *ExternalUIAdapter) BuildPanelTabOverlayForWindow(windowID string) {
+	if a == nil {
+		return
+	}
+	wantWinID := normalizeModalWindowID(windowID)
+	ver := ui.NewSignal(a.promptNotif.Version())
+	ui.OnCleanup(a.promptNotif.Watch(ui.Current(), func() { ver.Set(a.promptNotif.Version()) }))
+	ui.DynamicOn(func() *panelClosePrompt {
+		_ = ver.Get()
+		prompt := a.closePrompt.Load()
+		if prompt == nil || normalizeModalWindowID(prompt.windowID) != wantWinID {
+			return nil
+		}
+		return prompt
+	}, func(prompt *panelClosePrompt) {
+		if prompt != nil {
+			a.renderPanelCloseOverlayModal(prompt)
+		}
+	})
+}
+
+// bumpModalRev 递增模态修订号信号；在活跃 UI 构建/回调期内通过 ctx.Post 切出构建作用域，避免触发 MyGo OwnedWrites。
+func (a *ExternalUIAdapter) bumpModalRev() {
+	if a == nil || a.modalRev == nil {
+		return
+	}
+	if c := theme.TryCurrentUI(); c != nil {
+		c.Post(func() {
+			if a.modalRev != nil {
+				a.modalRev.Set(a.modalRev.Peek() + 1)
+			}
+		})
+		return
+	}
+	a.modalRev.Set(a.modalRev.Peek() + 1)
+}
+
+func (a *ExternalUIAdapter) notifyClosePromptChanged() {
+	if a == nil {
+		return
+	}
+	a.promptNotif.Notify()
+	a.bumpModalRev()
+	if a.cfg.Manager != nil {
+		a.cfg.Manager.invalidate()
+	}
 }
 
 // HasRailPageOverlay 报告指定独立页（含配套左侧栏槽位）当前是否存在活跃内部浮层（如详情层/搜索框/确认弹窗）。
@@ -333,300 +610,4 @@ func (a *ExternalUIAdapter) hasPanelEscapeOverlay(tabID int, kind string) bool {
 		return a.cfg.Manager.HasSurfaceOverlay(kind) || a.cfg.Manager.HasFocusedTerminal(kind)
 	}
 	return false
-}
-
-func markInstanceGenRevokedLocked(st *managerState, pluginID, instGen string) {
-	pid := strings.TrimSpace(pluginID)
-	tag := strings.TrimSpace(instGen)
-	if st == nil || pid == "" || tag == "" {
-		return
-	}
-	if st.revokedInstanceGens == nil {
-		st.revokedInstanceGens = map[string]map[string]uint64{}
-	}
-	gens := st.revokedInstanceGens[pid]
-	if gens == nil {
-		gens = map[string]uint64{}
-		st.revokedInstanceGens[pid] = gens
-	}
-	if _, exists := gens[tag]; exists {
-		return
-	}
-	if len(gens) >= maxRevokedInstanceGensPerPlugin {
-		type revItem struct {
-			tag string
-			seq uint64
-		}
-		items := make([]revItem, 0, len(gens))
-		for k, seq := range gens {
-			items = append(items, revItem{tag: k, seq: seq})
-		}
-		slices.SortFunc(items, func(a, b revItem) int {
-			if a.seq < b.seq {
-				return -1
-			}
-			if a.seq > b.seq {
-				return 1
-			}
-			return strings.Compare(a.tag, b.tag)
-		})
-		for _, old := range items[:len(items)/2] {
-			delete(gens, old.tag)
-		}
-	}
-	st.revokedGenSeq++
-	gens[tag] = st.revokedGenSeq
-}
-
-func isInstanceGenRevokedLocked(st *managerState, pluginID, instGen string) bool {
-	if st == nil {
-		return false
-	}
-	tag := strings.TrimSpace(instGen)
-	if tag == "" {
-		return false
-	}
-	gens := st.revokedInstanceGens[strings.TrimSpace(pluginID)]
-	if len(gens) == 0 {
-		return false
-	}
-	_, revoked := gens[tag]
-	return revoked
-}
-
-func recordLastPanelMountLocked(st *managerState, surfaceID, pluginID, instGen string, mountSeq uint64) {
-	sid := strings.TrimSpace(surfaceID)
-	pid := strings.TrimSpace(pluginID)
-	gen := strings.TrimSpace(instGen)
-	if st == nil || sid == "" || pid == "" || gen == "" || mountSeq == 0 {
-		return
-	}
-	if st.lastPanelMounts == nil {
-		st.lastPanelMounts = map[string]panelMountIdentity{}
-	}
-	st.lastPanelMounts[sid] = panelMountIdentity{pluginID: pid, instanceGen: gen, mountSeq: mountSeq}
-}
-
-func clearPluginLastPanelMountsLocked(st *managerState, pluginID, stoppedTag string, maxMountSeq uint64) {
-	if st == nil || len(st.lastPanelMounts) == 0 {
-		return
-	}
-	pid := strings.TrimSpace(pluginID)
-	for sid, rec := range st.lastPanelMounts {
-		if rec.pluginID != pid {
-			continue
-		}
-		if stoppedTag != "" && rec.instanceGen != stoppedTag {
-			continue
-		}
-		if rec.mountSeq > maxMountSeq {
-			continue
-		}
-		delete(st.lastPanelMounts, sid)
-	}
-}
-
-func (m *Manager) takeLastPanelMount(surfaceID string) (panelMountIdentity, bool) {
-	sid := strings.TrimSpace(surfaceID)
-	if m == nil || m.st == nil || sid == "" {
-		return panelMountIdentity{}, false
-	}
-	m.mu.Lock()
-	rec, ok := m.st.lastPanelMounts[sid]
-	if ok {
-		delete(m.st.lastPanelMounts, sid)
-	}
-	m.mu.Unlock()
-	return rec, ok
-}
-
-func (m *Manager) clearLastPanelMount(surfaceID string) {
-	sid := strings.TrimSpace(surfaceID)
-	if m == nil || m.st == nil || sid == "" {
-		return
-	}
-	m.mu.Lock()
-	delete(m.st.lastPanelMounts, sid)
-	m.mu.Unlock()
-}
-
-func (m *Manager) commitPendingHTMLMount(surfaceID string, inst *surfaceInstance, mountSeq uint64, cleanGen string) {
-	if m == nil || m.st == nil || inst == nil {
-		return
-	}
-	var stale *surfaceInstance
-	teardownReason := "instance_stopped"
-	m.mu.Lock()
-	if !m.st.closed && m.st.instances[surfaceID] == inst && inst.mountSeq == mountSeq {
-		switch {
-		case cleanGen == "":
-			inst.mountErr = pluginapi.NewError(pluginapi.CodeProcessExited, "empty plugin instance generation")
-			stale = detachSurfaceLocked(m.st, surfaceID)
-			clearSurfaceGesturesLocked(m.st, surfaceID)
-			clearSurfaceOverlaysLocked(m.st, surfaceID)
-			teardownReason = "mount_failed"
-		case isInstanceGenRevokedLocked(m.st, inst.desc.PluginID, cleanGen):
-			// 该 HTML 挂载在途期间其宿主实例已停止，严禁将已停代际提交为活跃视图，立即摘除并通知重绘。
-			inst.mountErr = context.Canceled
-			stale = detachSurfaceLocked(m.st, surfaceID)
-			clearSurfaceGesturesLocked(m.st, surfaceID)
-			clearSurfaceOverlaysLocked(m.st, surfaceID)
-		default:
-			inst.instanceGeneration = cleanGen
-			if inst.desc.Slot == uischema.SlotPanel {
-				recordLastPanelMountLocked(m.st, surfaceID, inst.desc.PluginID, cleanGen, mountSeq)
-			}
-		}
-	} else {
-		inst.mountErr = context.Canceled
-	}
-	m.mu.Unlock()
-	if stale != nil {
-		m.teardownInstance(stale, teardownReason)
-		m.invalidate()
-	}
-}
-
-// DispatchHTMLPublishEvent 在向隔离 HTML WebView 派发 ui.publish 前核对实例代际与 MountSeq，
-// 并在同一把锁内锁定目标句柄后直接派发，消除校验与二次查找之间的跨挂载 TOCTOU。
-func (m *Manager) DispatchHTMLPublishEvent(pluginID, instanceGeneration string, body pluginapi.UIPublishBody) bool {
-	pid := strings.TrimSpace(pluginID)
-	sid := strings.TrimSpace(body.SurfaceID)
-	topic := strings.TrimSpace(body.Event)
-	instGen := strings.TrimSpace(instanceGeneration)
-	if m == nil || m.st == nil || pid == "" || sid == "" || topic == "" || body.MountSeq == 0 {
-		return false
-	}
-	requireGen := m.cfg.Runtime != nil
-	if requireGen && instGen == "" {
-		return false
-	}
-	var target WebViewHandle
-	m.mu.RLock()
-	inst := m.st.instances[sid]
-	allowed := !m.st.closed && inst != nil && inst.desc.PluginID == pid && inst.handle != nil && inst.mountSeq == body.MountSeq
-	if allowed && (requireGen || inst.instanceGeneration != "") {
-		allowed = inst.instanceGeneration != "" && inst.instanceGeneration == instGen
-	}
-	if allowed {
-		target = inst.handle
-	}
-	m.mu.RUnlock()
-	if !allowed || target == nil || target.IsDestroyed() {
-		return false
-	}
-	var payload any
-	if raw := bytes.TrimSpace(body.Payload); len(raw) > 0 {
-		if err := json.Unmarshal(raw, &payload); err != nil {
-			return false
-		}
-	}
-	js, err := BuildEventDispatchJS(topic, payload)
-	if err != nil {
-		m.reportError(pid, err)
-		return false
-	}
-	if evalErr := target.Eval(js); evalErr != nil {
-		m.reportError(pid, evalErr)
-		return false
-	}
-	return true
-}
-
-// IssueTSXGesture 为活跃外部 TSX 表面签发绑定 mountSeq 与单表面限频（20次/10s）的一次性宿主手势令牌。
-func (m *Manager) IssueTSXGesture(pluginID, instanceGeneration, surfaceID string, mountSeq uint64, actionID, targetID string) (string, error) {
-	pluginID = strings.TrimSpace(pluginID)
-	instanceGeneration = strings.TrimSpace(instanceGeneration)
-	surfaceID = strings.TrimSpace(surfaceID)
-	actionID = strings.TrimSpace(actionID)
-	targetID = strings.TrimSpace(targetID)
-	if m == nil || m.st == nil {
-		return "", pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin ui manager closed")
-	}
-	if pluginID == "" || surfaceID == "" || actionID == "" {
-		return "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "pluginId, surfaceId and actionId are required for tsx gesture")
-	}
-	token, err := generateHostGestureToken()
-	if err != nil {
-		return "", err
-	}
-	now := m.now()
-	m.mu.Lock()
-	if m.st.closed {
-		m.mu.Unlock()
-		return "", pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin ui manager closed")
-	}
-	pruneExpiredGesturesLocked(m.st, now)
-	recent := filterRecentTimes(m.st.gestureRates[surfaceID], now.Add(-gestureRateWindow))
-	if len(recent) >= maxGesturesPerWindow {
-		m.mu.Unlock()
-		return "", pluginapi.NewRetryableError(pluginapi.CodeQuotaExceeded, "gesture token rate limit exceeded", int(gestureRateWindow/time.Millisecond))
-	}
-	m.st.gestureRates[surfaceID] = append(recent, now)
-	evictExcessGesturesLocked(m.st, pluginID, surfaceID, maxLiveGesturesPerSurface-1)
-	m.st.gestures[token] = gestureRecord{
-		pluginID: pluginID, instanceGeneration: instanceGeneration, surfaceID: surfaceID,
-		mountSeq: mountSeq, actionID: actionID, targetID: targetID,
-		declarative: true, tsxSurface: true, issuedAt: now, expiresAt: now.Add(gestureTokenTTL),
-	}
-	m.mu.Unlock()
-	return token, nil
-}
-
-// ClearSurfaceGestures 在外部 TSX 表面卸载或替换时立即吊销其尚未使用的一次性手势令牌与限频记录。
-func (m *Manager) ClearSurfaceGestures(surfaceID string) {
-	sid := strings.TrimSpace(surfaceID)
-	if m == nil || m.st == nil || sid == "" {
-		return
-	}
-	m.mu.Lock()
-	if !m.st.closed {
-		clearSurfaceGesturesLocked(m.st, sid)
-	}
-	m.mu.Unlock()
-}
-
-// ResolveTSXRequest 强校验活跃 TSX request_card 归属、实例代际与绑定 requestId 后，将审批/提问裁决路由至 ResolveRequestFn。
-func (m *Manager) ResolveTSXRequest(
-	ctx context.Context,
-	pluginID, instanceGen, surfaceID string,
-	mountSeq uint64,
-	boundReqID, reqID, decision string,
-	payload json.RawMessage,
-) (json.RawMessage, error) {
-	pid := strings.TrimSpace(pluginID)
-	sid := strings.TrimSpace(surfaceID)
-	rid := strings.TrimSpace(reqID)
-	dec := strings.TrimSpace(decision)
-	activePID, activeGen, activeSeq, slotKind, ok := m.activeTSXSurfaceIdentity(sid)
-	if !ok || activePID != pid || slotKind != pluginapi.UISlotRequestCard || (mountSeq > 0 && activeSeq != mountSeq) {
-		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "unauthorized tsx request decision surface")
-	}
-	if rid == "" || (strings.TrimSpace(boundReqID) != "" && strings.TrimSpace(boundReqID) != rid) {
-		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "requestId does not match bound surface request")
-	}
-	if dec != "answer" && dec != "decline" && dec != "allowAuto" {
-		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unsupported request decision")
-	}
-	gen := firstNonEmptyStr(activeGen, instanceGen)
-	if gen != "" {
-		if curGen := strings.TrimSpace(m.activePluginGeneration(pid)); curGen != "" && curGen != gen {
-			return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "stale plugin instance generation cannot resolve request")
-		}
-	}
-	if val := bytes.TrimSpace(payload); len(val) > 0 && !json.Valid(val) {
-		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "request decision value must be valid JSON")
-	}
-	if m.cfg.ResolveRequestFn == nil {
-		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "human request resolver unavailable")
-	}
-	res, err := m.cfg.ResolveRequestFn(ctx, pid, sid, rid, dec, payload)
-	if err != nil {
-		m.reportError(pid, err)
-		return nil, err
-	}
-	if len(bytes.TrimSpace(res)) == 0 {
-		return json.RawMessage(`{"ok":true}`), nil
-	}
-	return res, nil
 }

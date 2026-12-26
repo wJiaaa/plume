@@ -71,14 +71,22 @@ func (a *view) isHoverMotionReduced() bool {
 	return a.app.ReduceMotion() || theme.Peek().Reduced
 }
 
-func (a *view) hasHoverCardBlocker(c *ui.Context) bool {
+func (a *view) watchHoverCardBlocker(c *ui.Context) bool {
 	if c != nil && c.PopoverMenuOpen() {
 		return true
 	}
 	if a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen() {
 		return true
 	}
-	return a.app.HasProjectDialog() || a.app.HasGroupDialog() || a.isSidebarDragging()
+	if a.app.WatchProjectDialog() || a.app.WatchGroupDialog() {
+		return true
+	}
+	_ = a.app.SidebarSignals().WatchDrag()
+	return a.isSidebarDragging()
+}
+
+func (a *view) hasHoverCardBlocker(c *ui.Context) bool {
+	return ui.Untrack(func() bool { return a.watchHoverCardBlocker(c) })
 }
 
 // clearShownHoverCardOnly 仅卸载当前展示中的旧卡片，严禁触碰 Hover* 意图层或清零 ShownRect/MeasuredHSig/反转 LeavingSig。
@@ -370,12 +378,11 @@ func (a *view) buildSidebarHoverCard(topInset float32) {
 	sb := a.app.SidebarSignals()
 	winActive := c.WindowActive()
 	blockedMemo := ui.NewMemo(func() bool {
-		_ = a.app.WatchOverlayVersion()
 		active := winActive.Get()
 		if !a.isWindowFocused() {
 			active = false
 		}
-		return !active || a.hasHoverCardBlocker(c)
+		return !active || a.watchHoverCardBlocker(c)
 	})
 	firstGuard := true
 	ui.Watch(blockedMemo.Get, func(blocked, _ bool) {

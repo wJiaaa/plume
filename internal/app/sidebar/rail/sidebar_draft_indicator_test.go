@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 func assertDraftInRowRight(t *testing.T, tester *ui.Tester, draftLabel, rowTitle string) {
@@ -67,13 +68,12 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 		{Summary: a.Sessions[0]},
 		{Summary: a.Sessions[1]},
 	}
-	rootIDs := []string{"s-a", "s-b"}
-	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(280), s.Height(220), s.Padding(8)).Children(func() {
-			BuildSessionTreeNodes(a, h, "sess-", "", nodes, rootIDs, false, now)
+			buildStaticSessionTreeNodes(a, h, "sess-", "", nodes, false, now)
 		})
 	}, 320, 260)
 	tester.SetLocale("zh-Hans")

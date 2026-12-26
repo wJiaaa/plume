@@ -15,6 +15,7 @@ import (
 	"plume/internal/core/workspace/sandbox"
 	"plume/internal/core/workspace/scratch"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 func assertCleanRailSignals(t *testing.T, tester *ui.Tester) {
@@ -102,7 +103,7 @@ func TestSidebarStatusExcludesRunningMonitorsAndDistinguishesBackground(t *testi
 	}
 
 	// 4. 验证侧栏状态点悬停：仅有后台命令不弹出运行中提示，主动推理会话弹出「正在执行」。
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(260), s.Height(320)).Children(func() {
@@ -164,7 +165,7 @@ func TestStandaloneTopToolbarKeepsNavAndPageToolbarSlot(t *testing.T) {
 		ToggleSidebarClean: func() {},
 	}
 
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(420), s.Height(60)).Children(func() {

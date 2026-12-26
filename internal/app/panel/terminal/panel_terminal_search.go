@@ -128,7 +128,7 @@ func (a *view) openTerminalSearch(st *TabState) {
 	st.SearchFocusPending = true
 	a.notifyPanel()
 	a.notifyPopoutWindows()
-	a.focusElementDeferred(&st.SearchHandle)
+	a.focusElementDeferred(st, &st.SearchHandle)
 }
 
 func (a *view) closeTerminalSearch(st *TabState) {
@@ -142,7 +142,7 @@ func (a *view) closeTerminalSearch(st *TabState) {
 	}
 	a.notifyPanel()
 	if st.Term != nil {
-		a.focusElementDeferred(&st.Handle)
+		a.focusElementDeferred(st, &st.Handle)
 	}
 }
 
@@ -161,7 +161,7 @@ func (a *view) handleTerminalOnKey(st *TabState, mods ui.Modifiers, key ui.Key) 
 	// 若不在此拦截会被编码送入 PTY 并消费按键，导致窗口级 ⌃` 快捷键永远收不到。
 	if mods == ui.Ctrl && key == ui.KeyBackquote && a.host.ToggleTerminalPanel != nil && !isPopoutOwner(st.Owner) {
 		win := a.app.MainWindow()
-		if (win != nil && win.CmdK.Open) || (a.host.HasBlockingNavModal != nil && a.host.HasBlockingNavModal(false, false)) {
+		if (win != nil && win.CmdK.IsOpen()) || (a.host.HasBlockingNavModal != nil && a.host.HasBlockingNavModal(false, false)) {
 			return false
 		}
 		if win != nil {

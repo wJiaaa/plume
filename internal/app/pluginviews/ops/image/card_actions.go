@@ -60,13 +60,17 @@ func newCardController(
 	initState cardState,
 ) *cardController {
 	st := initState
+	reducedOf := func() bool { return false }
+	if r != nil {
+		reducedOf = theme.ReducedOf(r)
+	}
 	return &cardController{
 		c:                c,
 		r:                r,
 		v:                v,
 		deps:             deps,
 		cardKey:          buildCardRootKey(v, st),
-		reducedOf:        theme.ReducedOf(r),
+		reducedOf:        reducedOf,
 		stateSig:         ui.NewSignal(&st),
 		actionErrSig:     ui.NewSignal(""),
 		lbOpenSig:        ui.NewSignal(false),

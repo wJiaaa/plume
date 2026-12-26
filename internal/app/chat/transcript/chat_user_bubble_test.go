@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/ui/tokens/theme"
 )
@@ -63,7 +62,7 @@ func TestUserBubbleHoverHitExcludesLeftBlankArea(t *testing.T) {
 	}
 	sv := &state.SessionView{Id: cp.SessionID, Messages: []*state.ChatMessage{msg}}
 	app.Views[sv.Id] = sv
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(p))

@@ -15,7 +15,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -23,7 +22,7 @@ import (
 
 func TestResumeNoticeBarActionsAndBgWorkSuppression(t *testing.T) {
 	for _, dark := range []bool{false, true} {
-		p := kit.PlumePalette(dark, s.Hex("#3b82f6"), 0.5)
+		p := theme.Compute(dark, s.Hex("#3b82f6"), 0.5)
 		stalledMsg := &state.ChatMessage{Id: 10, Seq: 1, Mine: false, Done: true, Text: "已整理初步结果。"}
 		sv := &state.SessionView{
 			Id:       "s-q4",
@@ -72,7 +71,7 @@ func TestResumeNoticeBarActionsAndBgWorkSuppression(t *testing.T) {
 		if err := tt.Click(m.RetryConfirmButton()); err != nil {
 			t.Fatalf("[dark=%v] 点击「重试」文字按钮失败: %v", dark, err)
 		}
-		if a.MainWindow().Confirms.Retry == nil {
+		if a.MainWindow().Confirms.PeekRetry() == nil {
 			t.Fatalf("[dark=%v] 点击「重试」应打开重试确认弹窗", dark)
 		}
 		assertCleanReactive(t, tt)
@@ -125,7 +124,7 @@ func TestResumeNoticeBarActionsAndBgWorkSuppression(t *testing.T) {
 
 func TestDiagnosticExportActionOnErrorAndFailureCard(t *testing.T) {
 	for _, dark := range []bool{false, true} {
-		p := kit.PlumePalette(dark, s.Hex("#3b82f6"), 0.5)
+		p := theme.Compute(dark, s.Hex("#3b82f6"), 0.5)
 		m := locales.In("")
 
 		// 1. 停滞/错误停机 NoticeBar 展示「导出诊断包」按钮并正确回调会话 ID。
@@ -184,7 +183,7 @@ func TestDiagnosticExportActionOnErrorAndFailureCard(t *testing.T) {
 
 func TestResumeRowFramelessPausedLayoutAndNarrowWrap(t *testing.T) {
 	for _, dark := range []bool{false, true} {
-		p := kit.PlumePalette(dark, s.Hex("#3b82f6"), 0.5)
+		p := theme.Compute(dark, s.Hex("#3b82f6"), 0.5)
 		pausedMsg := &state.ChatMessage{Id: 31, Seq: 1, Mine: false, Done: true, Stopped: true, Text: "已排查到一部分结果。"}
 		sv := &state.SessionView{
 			Id:       "s-pause",
@@ -250,8 +249,8 @@ func TestResumeRowFramelessPausedLayoutAndNarrowWrap(t *testing.T) {
 		if err := tt.Click(zh.ChatContinue()); err != nil || continuedSID != "s-pause" {
 			t.Fatalf("[dark=%v] 点击「继续」失败: err=%v sid=%q", dark, err, continuedSID)
 		}
-		if err := tt.Click(zh.RetryConfirmButton()); err != nil || a.MainWindow().Confirms.Retry == nil {
-			t.Fatalf("[dark=%v] 点击「重新生成」失败: err=%v retry=%v", dark, err, a.MainWindow().Confirms.Retry)
+		if err := tt.Click(zh.RetryConfirmButton()); err != nil || a.MainWindow().Confirms.PeekRetry() == nil {
+			t.Fatalf("[dark=%v] 点击「重新生成」失败: err=%v retry=%v", dark, err, a.MainWindow().Confirms.PeekRetry())
 		}
 
 		// 中英文热切换校验：切至英文后文案与纯字按钮原地更新且不触发未追踪告警。

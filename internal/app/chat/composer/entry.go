@@ -237,22 +237,12 @@ func BuildAutocompleteItems(a *state.App, h *Host, m locales.Messages, trig stat
 
 // PersistentOptions 配置每窗格唯一常驻输入框的响应式布局模式。
 type PersistentOptions struct {
-	StaticCentered bool
-	Centered       func() bool
-}
-
-func BuildComposer(a *state.App, h *Host, centered bool) {
-	newView(a, h).buildComposerFor(PersistentOptions{StaticCentered: centered}, a.ActivePane())
+	Centered func() bool
 }
 
 // BuildComposerFor 为指定 ChatPane 渲染会话与键隔离的底部输入框卡片（含插件扩展槽与子窗格精简）。
 func BuildComposerFor(a *state.App, h *Host, cp *pane.ChatPane) {
 	newView(a, h).buildComposerFor(PersistentOptions{}, cp)
-}
-
-// BuildComposerCenteredFor 为指定 ChatPane 渲染居中欢迎页或底部停靠形态的输入框卡片。
-func BuildComposerCenteredFor(a *state.App, h *Host, centered bool, cp *pane.ChatPane) {
-	newView(a, h).buildComposerFor(PersistentOptions{StaticCentered: centered}, cp)
 }
 
 // BuildComposerPersistentFor 为指定 ChatPane 挂载唯一常驻输入框，居中/停靠与审批宿主均随派生状态实时切换。
@@ -371,7 +361,6 @@ const (
 func (a *view) buildComposerAuxSlot(
 	pc paneComposer,
 	pal ui.Reader[theme.Palette],
-	staticCentered bool,
 	reactiveCentered func() bool,
 	isChild bool,
 	currentView func() *state.SessionView,
@@ -398,10 +387,7 @@ func (a *view) buildComposerAuxSlot(
 	suppressTodo := func() bool { return chattools.ApprovalBannerSuppressesInlineCard(a.app, pc.cp) }
 	type auxFlags struct{ planOrTodo, queue bool }
 	auxFlagsMemo := ui.NewMemo(func() auxFlags {
-		centered := staticCentered
-		if reactiveCentered != nil {
-			centered = reactiveCentered()
-		}
+		centered := reactiveCentered != nil && reactiveCentered()
 		pt, q := a.composerAuxFlags(pc, centered, isChild, currentView, suppressTodo)
 		return auxFlags{pt, q}
 	})
@@ -533,7 +519,7 @@ func (a *view) buildComposerAuxSlot(
 				ui.Show(func() bool { return !reactiveCentered() }, func() {
 					a.buildComposerAuxCards(pc, viewKeyMemo, isChild, suppressTodo, colWFn, readRed)
 				})
-			} else if !staticCentered {
+			} else {
 				a.buildComposerAuxCards(pc, viewKeyMemo, isChild, suppressTodo, colWFn, readRed)
 			}
 			ui.Box().Key(pc.scoped("queue-slot-wrap")).Style(s.Width(s.Fill), s.Shrink(0), s.Dynamic(func() s.Attr {

@@ -19,6 +19,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/richinput"
@@ -127,7 +128,7 @@ func (a *view) buildUserBubbleFor(
 	chipMediaMap map[ui.Element]map[int]llm.Content,
 ) {
 	c, pal := ui.Current(), theme.Reader()
-	readMsgs := localeMsgsReader(c)
+	readMsgs := localeMsgsReader()
 	readRed := a.reducedReader(pal)
 	cwd, reduced := a.paneCWD(cp, view), ui.Untrack(readRed)
 
@@ -413,7 +414,7 @@ func (a *view) buildUserBubbleBodyFor(
 				).IgnoreInput(true)
 				fadeBox.Draw(func(painter *ui.Painter, r ui.Rect) {
 					cur := pal.Peek()
-					painter.FillGradient(r, anim.PlumeEdgeFadeGradient(cur.BubbleUserBg.Over(cur.Shell), 0), 0)
+					painter.FillGradient(r, layout.EdgeFadeGradient(cur.BubbleUserBg.Over(cur.Shell), 0), 0)
 				})
 				theme.RepaintOn(fadeBox, pal)
 			})

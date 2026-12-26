@@ -89,7 +89,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						window.Update(func() {
 							mainWin := a.MainWindow()
-							if mainWin.CmdK.Open {
+							if mainWin.CmdK.IsOpen() {
 								mainWin.CmdK.Close()
 								showMain()
 								return

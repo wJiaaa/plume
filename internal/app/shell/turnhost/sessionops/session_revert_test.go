@@ -91,9 +91,9 @@ func TestRollbackRevertedDraftProtectsModifiedAttachmentsAndQuotes(t *testing.T)
 	beforeMsg, beforeRun := sessSig.MessagesRev.Peek(), sessSig.RunningRev.Peek()
 	a4.MainWindow().Confirms.SetRevert(&state.RevertConfirmState{SessionID: s2.ID, Seq: 0, Restore: "msg-to-revert"})
 	ConfirmRevertMessage(a4)
-	if sessSig.MessagesRev.Peek() <= beforeMsg || sessSig.RunningRev.Peek() <= beforeRun || a4.MainWindow().Confirms.Revert != nil {
+	if sessSig.MessagesRev.Peek() <= beforeMsg || sessSig.RunningRev.Peek() <= beforeRun || a4.MainWindow().Confirms.PeekRevert() != nil {
 		t.Fatalf("ConfirmRevertMessage 应清零撤回确认框并推进会话信号: msg=%d->%d run=%d->%d revert=%+v",
-			beforeMsg, sessSig.MessagesRev.Peek(), beforeRun, sessSig.RunningRev.Peek(), a4.MainWindow().Confirms.Revert)
+			beforeMsg, sessSig.MessagesRev.Peek(), beforeRun, sessSig.RunningRev.Peek(), a4.MainWindow().Confirms.PeekRevert())
 	}
 
 	// 在异步写库失败回流前，用户修改了 s2 的草稿引用（正文仍为 msg-to-revert）。

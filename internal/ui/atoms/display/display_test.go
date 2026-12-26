@@ -158,7 +158,7 @@ func TestCollapsibleBlockSmoothHeightInterruptAndInertOnClose(t *testing.T) {
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
 			ui.Text("标题行").Style(s.FontSize(13), s.TextColor(p.Ink), s.Height(28))
-			CollapsibleBlock("blk", open, false, func() {
+			Collapse("blk", open, false, func() {
 				btn := ui.ButtonBase().Key("blk-btn").Style(s.Width(s.Fill), s.Height(80)).Label("内部按钮")
 				btn.OnClick(func() { clicks++ })
 			})

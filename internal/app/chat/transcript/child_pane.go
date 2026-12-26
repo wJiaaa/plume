@@ -87,8 +87,8 @@ func BuildChildMarkdown(a *state.App, key, text string) {
 // 其它文件是带类型图标的芯片，点开与主对话的已发附件相同（工作区文件、视频进预览）。供插件页的用户消息使用。
 func BuildSentAttachments(a *state.App, h *Host, key, sessionID string, paths []string) {
 	v := newView(a, h)
-	c, pal := ui.Current(), theme.Reader()
-	readMsgs := localeMsgsReader(c)
+	pal := theme.Reader()
+	readMsgs := localeMsgsReader()
 	m := &state.ChatMessage{}
 	var refs []llm.FileAttachment
 	for _, path := range paths {

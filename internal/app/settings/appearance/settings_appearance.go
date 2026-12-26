@@ -39,7 +39,7 @@ func appearanceOutlineButton(key string, label func() string, onClick func()) {
 }
 
 func (a *view) buildAppearancePage() {
-	kit.SettingsPageHeader(table.PageHeaderSpec{
+	table.PageHeader(table.PageHeaderSpec{
 		Key:      "appearance-header",
 		Icon:     icons.Palette,
 		Title:    locales.SettingsNavAppearance,
@@ -142,7 +142,7 @@ func (a *view) buildStaticSkinsSection() {
 func (a *view) buildTypographySection() {
 	table.SectionBlock(locales.SettingsAppearanceTypographyGroup, nil, func() {
 		table.SettingRow(icons.Type, locales.SettingsFontSizeTitle, locales.SettingsFontSizeDetail, func() {
-			fontSizeSig := watchDerivedSignal(func() float64 { return float64(a.app.Prefs.FontSizeValue()) })
+			fontSizeSig := kit.WatchDerivedSignal(func() float64 { return float64(a.app.Prefs.FontSizeValue()) })
 			form.NumberField(form.NumberFieldSpec{
 				Key:   "set-fontsize",
 				Label: locales.SettingsFontSizeTitle,
@@ -159,8 +159,8 @@ func (a *view) buildTypographySection() {
 		})
 		if runtime.GOOS == "darwin" {
 			table.SettingRow(icons.Eye, locales.SettingsFontSmoothingTitle, locales.SettingsFontSmoothingDetail, func() {
-				fontSmoothingSig := watchDerivedSignal(a.app.Prefs.FontSmoothingEnabled)
-				kit.SettingsSwitch("set-fontsmoothing", locales.SettingsFontSmoothingTitle, fontSmoothingSig, func(on bool) {
+				fontSmoothingSig := kit.WatchDerivedSignal(a.app.Prefs.FontSmoothingEnabled)
+				form.Switch("set-fontsmoothing", locales.SettingsFontSmoothingTitle, fontSmoothingSig, func(on bool) {
 					if a.host.SetFontSmoothingPreference != nil {
 						a.host.SetFontSmoothingPreference(on, locales.SettingsFontSmoothingRestartToast())
 					}
@@ -168,7 +168,7 @@ func (a *view) buildTypographySection() {
 			})
 		}
 		table.SettingRow(icons.GitCompare, locales.SettingsDiffMarkersTitle, locales.SettingsDiffMarkersDetail, func() {
-			diffSig := watchDerivedSignal(func() int {
+			diffSig := kit.WatchDerivedSignal(func() int {
 				if a.app.Prefs.DiffMarkersMode() == "symbols" {
 					return 1
 				}
@@ -187,7 +187,7 @@ func (a *view) buildTypographySection() {
 			})
 		})
 		table.SettingRow(icons.Columns, locales.SettingsChatWidthTitle, locales.SettingsChatWidthDetail, func() {
-			widthSig := watchDerivedSignal(func() int {
+			widthSig := kit.WatchDerivedSignal(func() int {
 				if a.app.Prefs.WideChat() {
 					return 1
 				}
@@ -202,7 +202,7 @@ func (a *view) buildTypographySection() {
 			})
 		})
 		table.SettingRow(icons.ListTodo, locales.SettingsTodoPositionTitle, locales.SettingsTodoPositionDetail, func() {
-			todoSig := watchDerivedSignal(func() int {
+			todoSig := kit.WatchDerivedSignal(func() int {
 				if a.app.Prefs.TodoInTranscript() {
 					return 1
 				}
@@ -226,7 +226,7 @@ func (a *view) buildTypographySection() {
 func (a *view) buildMotionSection() {
 	table.SectionBlock(locales.SettingsAppearanceMotionGroup, nil, func() {
 		table.SettingRow(icons.Activity, locales.SettingsRunningIndicatorTitle, locales.SettingsRunningIndicatorDetail, func() {
-			runSig := watchDerivedSignal(func() int {
+			runSig := kit.WatchDerivedSignal(func() int {
 				if a.app.Prefs.RunningIndicatorStyle() == "spinner" {
 					return 1
 				}
@@ -272,8 +272,8 @@ func (a *view) buildMotionSection() {
 			})
 		})
 		table.SettingRow(icons.Hand, locales.SettingsPointerCursorTitle, locales.SettingsPointerCursorDetail, func() {
-			ptrSig := watchDerivedSignal(a.app.Prefs.UsePointerCursorEnabled)
-			kit.SettingsSwitch("set-pointer-cursor", locales.SettingsPointerCursorTitle, ptrSig, func(on bool) {
+			ptrSig := kit.WatchDerivedSignal(a.app.Prefs.UsePointerCursorEnabled)
+			form.Switch("set-pointer-cursor", locales.SettingsPointerCursorTitle, ptrSig, func(on bool) {
 				a.app.Prefs.SetUsePointerCursor(state.BoolPtr(on))
 				a.savePreferences()
 			})

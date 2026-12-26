@@ -30,16 +30,17 @@ type donutSliceSpec struct {
 	colorFn      func(theme.Palette) s.Color
 }
 
-func buildDonutChartsRow(st *usageViewState, c *ui.Context) {
+func buildDonutChartsRow(st *usageViewState) {
 	ui.Row().Key("usage-donuts-row").Style(
 		s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space12), s.Align(s.Stretch),
 	).Children(func() {
-		buildTokenPartsDonut(st, c)
-		buildTimingDonut(st, c)
+		buildTokenPartsDonut(st)
+		buildTimingDonut(st)
 	})
 }
 
-func buildTokenPartsDonut(st *usageViewState, c *ui.Context) {
+func buildTokenPartsDonut(st *usageViewState) {
+	c := ui.Current()
 	r := theme.Reader()
 	ui.Column().Key("usage-token-donut-card").Style(
 		s.Grow(1), s.Basis(280), s.MinWidth(280),
@@ -94,7 +95,7 @@ func buildTokenPartsDonut(st *usageViewState, c *ui.Context) {
 				s.Width(s.Fill), s.Gap(14), s.Align(s.Center),
 			).Children(func() {
 				drawInteractiveDonut(
-					r, c, "usage-token-ring", active,
+					r, "usage-token-ring", active,
 					formatCompactFloat(visibleTotal),
 					st.hoveredTokenKeySig,
 					st.lastRevealInstant,
@@ -137,7 +138,8 @@ func buildTokenPartsDonut(st *usageViewState, c *ui.Context) {
 	})
 }
 
-func buildTimingDonut(st *usageViewState, c *ui.Context) {
+func buildTimingDonut(st *usageViewState) {
+	c := ui.Current()
 	r := theme.Reader()
 
 	ui.Column().Key("usage-timing-donut-card").Style(
@@ -174,7 +176,7 @@ func buildTimingDonut(st *usageViewState, c *ui.Context) {
 				s.Width(s.Fill), s.Gap(14), s.Align(s.Center),
 			).Children(func() {
 				drawInteractiveDonut(
-					r, c, "usage-timing-ring", active,
+					r, "usage-timing-ring", active,
 					formatDurationMS(int64(math.Round(visibleTotal))),
 					st.hoveredTimingKeySig,
 					st.lastRevealInstant,
@@ -238,13 +240,13 @@ func buildTimingDonut(st *usageViewState, c *ui.Context) {
 
 func drawInteractiveDonut(
 	r ui.Reader[theme.Palette],
-	c *ui.Context,
 	key string,
 	specs []donutSliceSpec,
 	defaultVal string,
 	hoveredKeySig *ui.Signal[string],
 	instant bool,
 ) {
+	c := ui.Current()
 	values := make([]float64, len(specs))
 	specByKey := make(map[string]donutSliceSpec, len(specs))
 	total := 0.0

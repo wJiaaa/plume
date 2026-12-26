@@ -10,14 +10,11 @@ import (
 	"strings"
 	"time"
 
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/plugin/builtin/documents"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/molecules/docgrid"
 	"plume/internal/ui/tokens/icons"
 )
@@ -284,7 +281,7 @@ func (a *view) loadMemoryDocumentPreview(tabID int, st *TabState, sessionID stri
 func (a *view) buildDocumentPreviewPane(tabID int, st *TabState) {
 	rt := st.Doc
 	if rt == nil || rt.Preview == nil {
-		kit.PanelPlaceholder(kit.PlaceholderSpec{
+		feedback.EmptyState(feedback.EmptySpec{
 			Key:      fmt.Sprintf("prev-doc-empty-%d", tabID),
 			Icon:     icons.FileText,
 			IconSize: 24,
@@ -321,8 +318,7 @@ func (a *view) buildDocumentPreviewPane(tabID int, st *TabState) {
 	// Word / PPT 静态安全 HTML 渲染：单只读 Untrusted WebView，严格 CSP 与导航拦截。
 	a.ensureDocWebView(st, rt)
 	if st.DocWebView != nil && !st.DocWebView.IsDestroyed() {
-		ui.WebView(st.DocWebView).Key(fmt.Sprintf("prev-doc-wv-%d-%d", tabID, st.ContentGen)).
-			Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+		a.buildPreviewWebViewSlot(st, st.DocWebView, fmt.Sprintf("prev-doc-wv-%d-%d", tabID, st.ContentGen))
 		return
 	}
 
@@ -334,7 +330,7 @@ func (a *view) buildDocumentPreviewPane(tabID int, st *TabState) {
 	if st.Path != "" {
 		title = filepath.Base(st.Path)
 	}
-	kit.PanelPlaceholder(kit.PlaceholderSpec{
+	feedback.EmptyState(feedback.EmptySpec{
 		Key:      fmt.Sprintf("prev-doc-fb-%d", tabID),
 		Icon:     icons.FileText,
 		Title:    func() string { return title },

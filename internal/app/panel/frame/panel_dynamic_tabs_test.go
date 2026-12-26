@@ -11,7 +11,6 @@ import (
 	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -111,7 +110,7 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 		t.Fatal("打开初始开始页失败")
 	}
 
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	popoutTabSig := ui.NewSignal(statewf.PanelTabRef{})
 	localeReady := ui.NewSignal(false)
 
@@ -277,7 +276,7 @@ func TestPluginPanelBodyDoesNotRebuildOnLocaleSwitch(t *testing.T) {
 	if !ok {
 		t.Fatal("打开插件面板标签失败")
 	}
-	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(pal))

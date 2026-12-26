@@ -5,7 +5,59 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"strings"
+
+	"plume/internal/core/agent/workflow"
 )
+
+// TodoSubstepState 表示单条子活动留痕的实时执行状态。
+type TodoSubstepState uint8
+
+const (
+	TodoSubstepDone    TodoSubstepState = iota // 已完成
+	TodoSubstepRunning                         // 进行中
+	TodoSubstepFailed                          // 执行失败
+)
+
+// TodoSubstepMeta 记录由消息流推导或工具显式提供的单条子活动留痕。
+type TodoSubstepMeta struct {
+	ID          string           // 稳定标识（工具调用 ID 或位置键），供 UI 零重建更新与平滑滑入
+	Kind        string           // "read" | "create" | "edit" | "search" | "run" | "test" | "agent" | "web" | "other"
+	Target      string           // 工具操作目标（文件名、搜索词、命令摘要或 @agent · desc），配合 Kind 动态本地化
+	FilePath    string           // 可选原始文件路径（供右侧计划详情点击直接预览文件）
+	Literal     string           // 显式文本（非空时原样展示）
+	State       TodoSubstepState // running / done / failed
+	DurationSec int              // 可选耗时（秒）
+}
+
+// TodoStepMeta 保存单条待办项从会话消息流自动推导出的增强元数据。
+type TodoStepMeta struct {
+	DurationSec  int
+	AddedByAgent bool
+	Note         string
+	Error        string
+	Summary      string   // 从该步骤执行区间提取的 AI 交付摘要
+	Files        []string // 从该步骤执行区间提取的新建/修改文件去重路径
+	Substeps     []TodoSubstepMeta
+}
+
+// TodoTimelineSnap 汇总会话待办清单及其从消息流自动推导的时间线元数据（带签名缓存避免热路径重复扫描）。
+type TodoTimelineSnap struct {
+	Signature    string
+	Items        []workflow.TodoItem
+	StepMeta     map[string]TodoStepMeta
+	PlanTitle    string
+	FullGoal     string // 未截断的完整计划总目标（供右侧详情面板完整展示）
+	ModelID      string
+	ModelName    string
+	TotalDoneSec int
+}
+
+// TodoCacheEntry 缓存会话待办清单与时间线元数据的提取结果，避免每帧重复 json.Unmarshal 与全量扫描。
+type TodoCacheEntry struct {
+	Signature string
+	Items     []workflow.TodoItem
+	Timeline  TodoTimelineSnap
+}
 
 const (
 	// TodoMaxSubstepTargetRunes 为单条子活动目标摘要的最大字符数，兼顾完整语义与单行紧凑呈现。

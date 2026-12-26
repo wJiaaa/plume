@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	setproviders "plume/internal/app/settings/providers"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -167,7 +166,7 @@ func (a *view) buildProviderConnectionCard(providerID string) {
 				return detailW < 440
 			}, func(compactSeg bool) {
 				ui.Row().Style(s.Align(s.Center)).Children(func() {
-					anim.PlumeSegmented("provider-api-"+providerID, apiSig, providerAPIFormatLabels, compactSeg, func(idx int) {
+					form.Segmented("provider-api-"+providerID, apiSig, providerAPIFormatLabels, compactSeg, func(idx int) {
 						nextAPI := providerAPIFormats[idx]
 						setproviders.UpdateProvider(a.app, a.host.Providers, providerID, func(cfg *llm.ProviderConfig) { cfg.API = nextAPI })
 					})

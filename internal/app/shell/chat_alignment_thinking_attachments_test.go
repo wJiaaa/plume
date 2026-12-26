@@ -278,7 +278,7 @@ func TestChatQuotesQueueAttachmentsLightboxAndResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.app.MainWindow().Lightbox.Active == nil || h.app.MainWindow().Lightbox.Active.Index != 0 || !h.tester.HasText("1 / 2") {
+	if h.app.MainWindow().Lightbox.PeekActive() == nil || h.app.MainWindow().Lightbox.PeekActive().Index != 0 || !h.tester.HasText("1 / 2") {
 		t.Fatalf("点击缩略图应打开全屏看图器并显示页码，画面上是 %q", h.tester.Texts())
 	}
 	if slices.Contains(h.tester.Texts(), "shot-1.png") {
@@ -287,18 +287,18 @@ func TestChatQuotesQueueAttachmentsLightboxAndResume(t *testing.T) {
 	// 新交互规范：1× 预览态单击图片本体放大到 2×（不关闭），放大态再单击回正 1×。
 	h.tester.ClickAt(ui.Point{X: 620, Y: 380})
 	h.settle()
-	if h.app.MainWindow().Lightbox.Active == nil || h.app.MainWindow().Lightbox.Active.Scale <= 1.05 {
+	if h.app.MainWindow().Lightbox.PeekActive() == nil || h.app.MainWindow().Lightbox.PeekActive().Scale <= 1.05 {
 		t.Fatal("1× 预览态单击图片本体应放大且不关闭看图器")
 	}
 	h.tester.ClickAt(ui.Point{X: 620, Y: 380})
 	h.settle()
-	if h.app.MainWindow().Lightbox.Active == nil || h.app.MainWindow().Lightbox.Active.Scale > 1.05 {
+	if h.app.MainWindow().Lightbox.PeekActive() == nil || h.app.MainWindow().Lightbox.PeekActive().Scale > 1.05 {
 		t.Fatal("放大态再单击图片本体应回正 1× 且不关闭看图器")
 	}
 	// 新交互下单击不再关闭，改按 Esc 关闭后重新打开验证多图翻页。
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.app.MainWindow().Lightbox.Active != nil {
+	if h.app.MainWindow().Lightbox.PeekActive() != nil {
 		t.Fatal("按 Esc 应关闭看图器")
 	}
 	// 重新打开并点下一张切到 2 / 2，随后 Esc 关闭看图器。
@@ -310,7 +310,7 @@ func TestChatQuotesQueueAttachmentsLightboxAndResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if h.app.MainWindow().Lightbox.Active == nil || h.app.MainWindow().Lightbox.Active.Index != 1 || !h.tester.HasText("2 / 2") {
+	if h.app.MainWindow().Lightbox.PeekActive() == nil || h.app.MainWindow().Lightbox.PeekActive().Index != 1 || !h.tester.HasText("2 / 2") {
 		t.Fatalf("点击下一张应切到第 2 张，画面上是 %q", h.tester.Texts())
 	}
 	if slices.Contains(h.tester.Texts(), "shot-2.png") {
@@ -321,12 +321,12 @@ func TestChatQuotesQueueAttachmentsLightboxAndResume(t *testing.T) {
 	h.settle()
 	h.tester.ClickAt(ui.Point{X: 620, Y: 380})
 	h.settle()
-	if h.app.MainWindow().Lightbox.Active == nil {
+	if h.app.MainWindow().Lightbox.PeekActive() == nil {
 		t.Fatal("放大态单击图片本体不应误关看图器")
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.app.MainWindow().Lightbox.Active != nil {
+	if h.app.MainWindow().Lightbox.PeekActive() != nil {
 		t.Fatal("按 Esc 应关闭看图器")
 	}
 }

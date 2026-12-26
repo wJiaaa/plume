@@ -411,22 +411,52 @@ type TabInspectSnapshot struct {
 	HasLinkIcon        bool
 }
 
+func (st *TabState) usesEditorMode() bool {
+	if st == nil {
+		return false
+	}
+	return st.Mode == ModeCode || ((st.Mode == ModeMarkdown || st.Mode == ModeHTML) && st.ShowSource)
+}
+
+// currentScrollY 统一读取预览标签当前有效纵向滚动偏移，供 Snapshot、InspectTab 与重载捕获共用。
+// 源码编辑器模式优先读活体编辑器，否则在 Untrack 下优先读 ScrollState 待落位 Target，再回读 Y 与 PendingScrollY。
+func currentScrollY(st *TabState) float32 {
+	if st == nil {
+		return 0
+	}
+	if st.usesEditorMode() {
+		if ed := st.activeEditor(); ed != nil {
+			return float32(ui.Untrack(ed.ScrollY))
+		}
+		return st.PendingScrollY
+	}
+	if st.ScrollState != nil {
+		type scrollSample struct {
+			y       float32
+			pending bool
+		}
+		got := ui.Untrack(func() scrollSample {
+			_, ty, ok := st.ScrollState.Target()
+			if ok {
+				return scrollSample{y: ty, pending: true}
+			}
+			return scrollSample{y: st.ScrollState.Y()}
+		})
+		if got.pending || got.y > 0 || st.PendingScrollY <= 0 {
+			return got.y
+		}
+	}
+	return st.PendingScrollY
+}
+
 // InspectTab 返回指定预览标签页的纯值只读运行态快照；标签不存在时返回 false。
 func InspectTab(h *Host, tabID int) (TabInspectSnapshot, bool) {
 	st := h.tabState(tabID)
 	if st == nil {
 		return TabInspectSnapshot{}, false
 	}
-	scrollY := st.PendingScrollY
-	if st.ScrollState != nil {
-		if y := ui.Untrack(st.ScrollState.Y); y > 0 || scrollY == 0 {
-			scrollY = y
-		}
-	}
+	scrollY := currentScrollY(st)
 	activeEd := st.activeEditor()
-	if activeEd != nil && (st.Mode == ModeCode || ((st.Mode == ModeMarkdown || st.Mode == ModeHTML) && st.ShowSource)) {
-		scrollY = float32(ui.Untrack(activeEd.ScrollY))
-	}
 	var highlights []LineHighlightSnapshot
 	if activeEd != nil && len(activeEd.LineBackgrounds) > 0 {
 		highlights = make([]LineHighlightSnapshot, len(activeEd.LineBackgrounds))

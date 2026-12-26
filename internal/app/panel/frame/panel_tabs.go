@@ -312,7 +312,7 @@ func (c *Controller) openNewStartTab() {
 	c.header.RevealActiveTab = true
 	c.PersistScope(c.activeScope.SessionID)
 	c.notifyPanelLayout()
-	focusElementDeferred(&c.startPane.QueryHandle)
+	c.focusElementDeferred(&c.startPane.QueryHandle)
 }
 
 // buildPanelAddMenu 画添加面板弹出菜单（保留兼容入口供快捷键/显式打开场景使用）。

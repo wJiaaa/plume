@@ -12,10 +12,10 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
@@ -38,15 +38,19 @@ type alwaysAllowDialog struct {
 }
 
 func (h *Host) alwaysAllowDialog() *alwaysAllowDialog {
+	if h == nil {
+		return nil
+	}
 	if h.alwaysAllow == nil {
 		h.alwaysAllow = &alwaysAllowDialog{open: ui.NewSignal(false), confirm: ui.NewSignal(false)}
 	}
 	return h.alwaysAllow
 }
 
-// alwaysAllowOpen 报告管理弹窗是否打开，供设置弹窗判断 Escape 与外侧点击该交给谁。
+// alwaysAllowOpen 响应式报告管理弹窗是否打开，供设置弹窗 Esc/外侧点击与主窗模态聚合共享。
 func (h *Host) alwaysAllowOpen() bool {
-	return h.alwaysAllow != nil && h.alwaysAllow.open.Peek()
+	dlg := h.alwaysAllowDialog()
+	return dlg != nil && dlg.open.Get()
 }
 
 // closeAlwaysAllow 关掉管理弹窗与确认框；离开常规页或关闭设置时调用，避免回来时弹窗自己冒出来。
@@ -109,7 +113,7 @@ func describeGrant(locale string, g agent.AlwaysAllowGrant, owner string) grantV
 		if cwd, cmd, scoped := splitScopedBashSubject(rest); scoped {
 			normCmd := strings.Join(strings.Fields(cmd), " ")
 			v.title = normCmd
-			v.detail = middleEllipsis(kit.ShortenHomePath(cwd), alwaysAllowPathRunes)
+			v.detail = middleEllipsis(display.ShortPath(cwd, 0), alwaysAllowPathRunes)
 			v.full = m.SettingsAlwaysAllowBashScoped(cwd, normCmd)
 		} else {
 			v.title = strings.Join(strings.Fields(rest), " ")
@@ -175,7 +179,7 @@ func (v *grantView) setPath(verb func(string) string, path string, icon *ui.SVG)
 		name = path
 	}
 	v.kind, v.icon, v.title = grantFile, icon, verb(name)
-	v.detail, v.full = middleEllipsis(kit.ShortenHomePath(path), alwaysAllowPathRunes), path
+	v.detail, v.full = middleEllipsis(display.ShortPath(path, 0), alwaysAllowPathRunes), path
 }
 
 // splitScopedBashSubject 拆解收敛后的 bash:<canonical-cwd>:<normalized-exact-command> 授权键；

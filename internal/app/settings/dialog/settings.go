@@ -49,10 +49,16 @@ func (a *view) buildSettingsOverlay() {
 	})
 	winSize := ui.Current().Size()
 
+	firstOpen := true
 	ui.Watch(openReader, func(nextOpen, prevOpen bool) {
+		inBuild := firstOpen
+		firstOpen = false
 		if nextOpen && !prevOpen {
 			if w := winSize.Peek().Width; w > 0 && w < kit.CompactWindowWidth && a.app.SidebarOpen {
 				a.app.SetSidebarOpen(false)
+			}
+			if a.app.Settings.SettingsSection == state.SecGeneral {
+				a.activateGeneralSection(inBuild)
 			}
 		}
 	})
@@ -90,8 +96,9 @@ func (a *view) buildSettingsOverlayBody(dialog *overlay.DialogHost, prewarmOnly 
 		firstSec := true
 		ui.Watch(readSection, func(next, prev sectionState) {
 			if firstSec || next.open != prev.open || next.sec != prev.sec {
+				inBuild := firstSec
 				firstSec = false
-				a.syncSectionLifecycle(next.open, next.sec)
+				a.syncSectionLifecycle(next.open, next.sec, inBuild)
 			}
 		})
 	}
@@ -119,8 +126,8 @@ func (a *view) buildSettingsOverlayBody(dialog *overlay.DialogHost, prewarmOnly 
 		},
 		DrawBackdrop: func(painter *ui.Painter, rect ui.Rect, cur float32) {
 			curP := r.Peek()
-			tint := curP.Shell.Alpha(kit.LerpFloat32(0.60, 0.64, curP.DarkMix))
-			kit.DrawFrostedSurfaceOpacity(painter, rect, 4, tint, tint, 0, cur) // 恒定模糊半径 4 + 连续 Opacity(cur)，零 Metal 整数阶跃
+			tint := curP.Shell.Alpha(theme.Lerp(0.60, 0.64, curP.DarkMix))
+			theme.DrawFrostedSurfaceOpacity(painter, rect, 4, tint, tint, 0, cur) // 恒定模糊半径 4 + 连续 Opacity(cur)，零 Metal 整数阶跃
 		},
 	}, func() {
 		// 名称显式订阅所属窗口语言，避免仅依赖全局 i18n 通知的去重状态。

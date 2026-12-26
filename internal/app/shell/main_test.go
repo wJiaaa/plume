@@ -99,10 +99,8 @@ func (h *harness) notifyWithLayout() {
 		return
 	}
 	if win := h.app.MainWindow(); win != nil {
-		win.CmdK.SetOpen(win.CmdK.Open)
 		win.CmdK.SetQuery(win.CmdK.Query)
 		win.CmdK.SetActive(win.CmdK.Active)
-		win.SetNotifyOpen(win.NotifyOpen)
 		win.SetMaximized(win.Maximized)
 		win.RefreshPanePopoverState()
 	}

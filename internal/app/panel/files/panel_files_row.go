@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
@@ -385,7 +386,7 @@ func (a *view) buildFileTreeNodeRow(
 
 				if multiRoot && it.IsRoot {
 					ui.Show(func() bool { return !hoveredSig.Get() }, func() {
-						ui.Text(kit.ShortenHomePath(nodePath)).Style(
+						ui.Text(display.ShortPath(nodePath, 0)).Style(
 							s.FontSize(10.5), s.SingleLine(true), s.Shrink(1),
 							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 						)

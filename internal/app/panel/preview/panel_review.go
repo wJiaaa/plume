@@ -16,6 +16,7 @@ import (
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/diffstream"
 	"plume/internal/ui/molecules/overlay"
@@ -118,7 +119,7 @@ func (a *view) buildReviewPane(ref statewf.PanelTabRef) {
 		ui.DynamicOn(structKeyMemo.Get, func(sk reviewStructKey) {
 			st := sk.st
 			if st == nil || sk.fileCount == 0 {
-				kit.PanelPlaceholder(kit.PlaceholderSpec{
+				feedback.EmptyState(feedback.EmptySpec{
 					Key:       fmt.Sprintf("review-empty-%d", tabID),
 					Icon:      icons.Check,
 					IconSize:  28,

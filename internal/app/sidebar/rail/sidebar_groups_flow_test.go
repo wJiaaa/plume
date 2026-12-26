@@ -43,15 +43,9 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 	sessHost := &sidebarsess.Host{
 		HasPendingApprovalForSession: func(string) bool { return false },
 		HasAnyOverlayOpen:            func() bool { return false },
-		BuildSessionTreeNodes: func(kp, sourceKind, cid string, nodes []state.SessionTreeNode, roots []string, drag bool, ts time.Time) {
-			BuildSessionTreeNodesFor(a, &railHost, kp, sourceKind, cid, nodes, roots, drag, ts)
-		},
 	}
 	projHost := &sidebarproj.Host{
 		Sessions: sessHost,
-		BuildSessionTreeNodes: func(kp, pid string, nodes []state.SessionTreeNode, roots []string, drag bool, ts time.Time) {
-			BuildSessionTreeNodes(a, &railHost, kp, pid, nodes, roots, drag, ts)
-		},
 	}
 	railHost = Host{
 		Projects: projHost,
@@ -75,8 +69,7 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 			h = kit.FnvMixUint64(h, sb.WatchMenus())
 			h = kit.FnvMixUint64(h, sb.WatchProjects())
 			h = kit.FnvMixUint64(h, sb.WatchGroups())
-			h = kit.FnvMixUint64(h, sb.WatchSessions())
-			return kit.FnvMixUint64(h, a.WatchOverlayVersion())
+			return kit.FnvMixUint64(h, sb.WatchSessions())
 		}, func(_, _ uint64) {
 			if firstWatch {
 				firstWatch = false

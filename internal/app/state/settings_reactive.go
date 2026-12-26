@@ -6,7 +6,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/appearance"
 	"plume/internal/core/llm"
@@ -43,18 +42,26 @@ func (s *SettingsUIState) SetSection(sec SettingsSectionID) {
 	}
 }
 
+// PeekColorPickerKey 非追踪读取当前打开的取色器锚点键（空串表示关闭）。
+func (s *SettingsUIState) PeekColorPickerKey() string {
+	if s == nil {
+		return ""
+	}
+	return s.colorPickerKey
+}
+
 // WatchColorPickerKey 响应式订阅当前打开的取色器锚点键（空串表示关闭）。
 func (s *SettingsUIState) WatchColorPickerKey() string {
 	if s == nil {
 		return ""
 	}
-	return watchLazySignal(&s.colorPickerKeySig, s.ColorPickerKey)
+	return watchLazySignal(&s.colorPickerKeySig, s.colorPickerKey)
 }
 
 // SetColorPickerKey 在主线程更新取色器锚点键并同步原生信号。
 func (s *SettingsUIState) SetColorPickerKey(key string) {
 	if s != nil {
-		setLazySignal(&s.ColorPickerKey, &s.colorPickerKeySig, key)
+		setLazySignal(&s.colorPickerKey, &s.colorPickerKeySig, key)
 	}
 }
 
@@ -500,130 +507,4 @@ func (s *SettingsModelsState) WatchExportConfirm() bool {
 // SetExportConfirm 在主线程切换导出供应商确认弹窗打开态并同步原生信号。
 func (s *SettingsModelsState) SetExportConfirm(open bool) {
 	s.setOverlayBool(&s.ExportConfirm, &s.exportConfirmSig, open)
-}
-
-// WatchTerminalClose 响应式订阅本窗口运行中终端关闭二次确认弹窗状态指针。
-func (c *ConfirmDialogsUIState) WatchTerminalClose() *TerminalCloseConfirmState {
-	if c == nil {
-		return nil
-	}
-	return watchLazySignal(&c.terminalCloseSig, c.TerminalClose)
-}
-
-// SetTerminalClose 在主线程更新本窗口运行中终端关闭二次确认弹窗状态并同步原生信号。
-func (c *ConfirmDialogsUIState) SetTerminalClose(st *TerminalCloseConfirmState) {
-	if c != nil {
-		setLazySignal(&c.TerminalClose, &c.terminalCloseSig, st)
-	}
-}
-
-// PeekTerminalRename 非追踪读取本窗口终端标签重命名弹窗状态指针（零信号订阅）。
-func (c *ConfirmDialogsUIState) PeekTerminalRename() *TerminalRenameState {
-	if c == nil {
-		return nil
-	}
-	return c.terminalRename
-}
-
-// WatchTerminalRename 响应式订阅本窗口终端标签重命名弹窗状态指针。
-func (c *ConfirmDialogsUIState) WatchTerminalRename() *TerminalRenameState {
-	if c == nil {
-		return nil
-	}
-	return watchLazySignal(&c.terminalRenameSig, c.terminalRename)
-}
-
-// SetTerminalRename 在主线程更新本窗口终端标签重命名弹窗状态并同步原生信号。
-func (c *ConfirmDialogsUIState) SetTerminalRename(st *TerminalRenameState) {
-	if c != nil {
-		setLazySignal(&c.terminalRename, &c.terminalRenameSig, st)
-	}
-}
-
-// WatchFileDelete 响应式订阅本窗口文件永久删除确认弹窗状态指针。
-func (c *ConfirmDialogsUIState) WatchFileDelete() *FileDeleteConfirmState {
-	if c == nil {
-		return nil
-	}
-	return watchLazySignal(&c.fileDeleteSig, c.FileDelete)
-}
-
-// SetFileDelete 在主线程更新本窗口文件永久删除确认弹窗状态并同步原生信号。
-func (c *ConfirmDialogsUIState) SetFileDelete(st *FileDeleteConfirmState) {
-	if c != nil {
-		setLazySignal(&c.FileDelete, &c.fileDeleteSig, st)
-	}
-}
-
-// WatchFileConflict 响应式订阅本窗口文件同名冲突替换确认弹窗状态指针。
-func (c *ConfirmDialogsUIState) WatchFileConflict() *FileConflictConfirmState {
-	if c == nil {
-		return nil
-	}
-	return watchLazySignal(&c.fileConflictSig, c.FileConflict)
-}
-
-// SetFileConflict 在主线程更新本窗口文件同名冲突替换确认弹窗状态并同步原生信号。
-func (c *ConfirmDialogsUIState) SetFileConflict(st *FileConflictConfirmState) {
-	if c != nil {
-		setLazySignal(&c.FileConflict, &c.fileConflictSig, st)
-	}
-}
-
-// HasFilesConfirmOpen 非追踪报告本窗口是否存在文件永久删除或同名冲突替换确认弹窗（零信号订阅）。
-func (c *ConfirmDialogsUIState) HasFilesConfirmOpen() bool {
-	return c != nil && ((c.FileDelete != nil && len(c.FileDelete.Paths) > 0) || c.FileConflict != nil)
-}
-
-// WatchFilesConfirmOpen 无短路订阅文件永久删除与同名冲突替换原生信号并报告是否打开。
-func (c *ConfirmDialogsUIState) WatchFilesConfirmOpen() bool {
-	if c == nil {
-		return false
-	}
-	dc := c.WatchFileDelete()
-	fc := c.WatchFileConflict()
-	return (dc != nil && len(dc.Paths) > 0) || fc != nil
-}
-
-// WatchModelSwitch 响应式订阅本窗口模型切换确认弹窗状态指针。
-func (c *ConfirmDialogsUIState) WatchModelSwitch() *ModelSwitchConfirmState {
-	if c == nil {
-		return nil
-	}
-	return watchLazySignal(&c.modelSwitchSig, c.ModelSwitch)
-}
-
-// SetModelSwitch 在主线程更新本窗口模型切换确认弹窗状态并同步原生信号。
-func (c *ConfirmDialogsUIState) SetModelSwitch(st *ModelSwitchConfirmState) {
-	if c != nil {
-		setLazySignal(&c.ModelSwitch, &c.modelSwitchSig, st)
-	}
-}
-
-// WatchWindowOverlayVersion 无短路订阅本窗口全部模态、确认弹窗与瞬态浮层信号，供划词浮条与副窗遮挡检查使用。
-func (w *WindowScope) WatchWindowOverlayVersion() uint64 {
-	if w == nil {
-		return 0
-	}
-	h := uint64(14695981039346656037)
-	h = kit.FnvMixBool(h, w.CmdK.WatchOpen())
-	h = kit.FnvMixBool(h, w.Lightbox.WatchOpen())
-	h = kit.FnvMixBool(h, w.WatchNotifyOpen())
-	h = kit.FnvMixBool(h, w.WatchFileCandidates() != nil)
-	h = kit.FnvMixBool(h, w.WatchAnyPanePopoverOpen())
-	h = kit.FnvMixBool(h, w.Confirms.WatchBypass() != nil)
-	h = kit.FnvMixBool(h, w.Confirms.WatchRevert() != nil)
-	h = kit.FnvMixBool(h, w.Confirms.WatchRetry() != nil)
-	h = kit.FnvMixBool(h, w.Confirms.WatchTerminalClose() != nil)
-	h = kit.FnvMixBool(h, w.Confirms.WatchTerminalRename() != nil)
-	h = kit.FnvMixBool(h, w.Confirms.WatchFilesConfirmOpen())
-	h = kit.FnvMixBool(h, w.Confirms.WatchModelSwitch() != nil)
-	h = kit.FnvMixUint64(h, w.EnvCard.Version())
-	h = kit.FnvMixUint64(h, w.EnvRuntime.Version())
-	if w.app != nil {
-		h = kit.FnvMixUint64(h, w.app.AgentRuntime.Workflow.WatchRevertModalRev())
-		h = kit.FnvMixUint64(h, w.app.AgentRuntime.Workflow.WatchUndoConfirmRev())
-		h = kit.FnvMixUint64(h, w.app.SidebarSignals().WatchMenus())
-	}
-	return h
 }

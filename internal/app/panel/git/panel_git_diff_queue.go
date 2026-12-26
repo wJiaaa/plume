@@ -66,6 +66,12 @@ func (a *view) loadGitDiffCacheEntry(
 	root := st.Status.Root
 	entry := st.DiffCache[key]
 	if entry != nil && entry.Loading && entry.LoadingRoot == root {
+		if st.StatusRev > entry.LoadingStatusRev {
+			// 在途加载期间仓库状态推进时标记合并重读并保存最新 loader，待本轮结束后补发单次最新读取。
+			entry.NeedsReload = true
+			entry.reloadDisplay = displayPath
+			entry.reloadLoader = loader
+		}
 		st.touchDiffEntry(entry)
 		return
 	}
@@ -81,11 +87,19 @@ func (a *view) loadGitDiffCacheEntry(
 	if update == nil {
 		entry.Loading = false
 		entry.LoadingRoot = ""
+		entry.LoadingStatusRev = 0
+		entry.NeedsReload = false
+		entry.reloadDisplay = ""
+		entry.reloadLoader = nil
 		return
 	}
 	tabCtx := a.tabLifeCtx(st)
 	entry.Loading = true
 	entry.LoadingRoot = root
+	entry.LoadingStatusRev = st.StatusRev
+	entry.NeedsReload = false
+	entry.reloadDisplay = ""
+	entry.reloadLoader = nil
 	st.evictDiffCache(key)
 	clearLoading := func() {
 		update(func() {
@@ -94,6 +108,10 @@ func (a *view) loadGitDiffCacheEntry(
 			}
 			entry.Loading = false
 			entry.LoadingRoot = ""
+			entry.LoadingStatusRev = 0
+			entry.NeedsReload = false
+			entry.reloadDisplay = ""
+			entry.reloadLoader = nil
 		})
 	}
 	go func() {
@@ -131,9 +149,24 @@ func (a *view) loadGitDiffCacheEntry(
 			}
 			entry.Loading = false
 			entry.LoadingRoot = ""
+			entry.LoadingStatusRev = 0
+			scheduleCoalescedReload := func() {
+				if !entry.NeedsReload {
+					return
+				}
+				nextDisplay := entry.reloadDisplay
+				nextLoader := entry.reloadLoader
+				entry.NeedsReload = false
+				entry.reloadDisplay = ""
+				entry.reloadLoader = nil
+				if nextLoader != nil && st.DiffCache[key] == entry && st.Status.Root == root {
+					a.loadGitDiffCacheEntry(st, key, nextDisplay, nextLoader)
+				}
+			}
 			if err != nil {
 				entry.ErrText = err.Error()
 				entry.DiffDoc = nil
+				scheduleCoalescedReload()
 				a.app.PanelSignals().BumpGit()
 				return
 			}
@@ -165,6 +198,7 @@ func (a *view) loadGitDiffCacheEntry(
 					gitDiffComments.ReconcileFile(root, displayPath, oldLines, newLines)
 				}
 			}
+			scheduleCoalescedReload()
 			a.app.PanelSignals().BumpGit()
 			a.notifyPopoutWindows()
 		})

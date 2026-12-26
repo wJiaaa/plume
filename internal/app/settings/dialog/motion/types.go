@@ -99,8 +99,21 @@ func (st *State) readReduceMode() string {
 	return "system"
 }
 
+func (st *State) ensureOverlaySignals() {
+	if st == nil {
+		return
+	}
+	if st.previewMenuOpenSig == nil {
+		st.previewMenuOpenSig = ui.NewSignal(false)
+	}
+	if st.previewConfirmOpenSig == nil {
+		st.previewConfirmOpenSig = ui.NewSignal(false)
+	}
+}
+
 func (st *State) mount(host Host) uint64 {
 	st.host = host
+	st.ensureOverlaySignals()
 	pref := ui.Untrack(st.readPref)
 	snap := pref.Snapshot()
 	red := ui.Untrack(st.readEffectiveReduced)
@@ -119,8 +132,6 @@ func (st *State) mount(host Host) uint64 {
 		st.previewItemSig = ui.NewSignal(previewAppearance)
 		st.previewTabSig = ui.NewSignal("overview")
 		st.previewToggleSig = ui.NewSignal(true)
-		st.previewMenuOpenSig = ui.NewSignal(false)
-		st.previewConfirmOpenSig = ui.NewSignal(false)
 		st.previewPinnedSig = ui.NewSignal(false)
 
 		st.lastSavedSnap = snap
@@ -207,8 +218,7 @@ func (st *State) mount(host Host) uint64 {
 			st.previewItemSig = nil
 			st.previewTabSig = nil
 			st.previewToggleSig = nil
-			st.previewMenuOpenSig = nil
-			st.previewConfirmOpenSig = nil
+			// 因为外层模态聚合会在页面卸载重挂间持续订阅预览浮层信号，这里仅由 Deactivate 置 false，不置 nil 防脱钩。
 			st.previewPinnedSig = nil
 		} else if st.mountGen == gen {
 			st.Deactivate()
@@ -252,13 +262,14 @@ func (st *State) Deactivate() {
 	st.mountGen++
 }
 
-// HasInternalOverlay 报告微型工作台当前是否打开了内部局部菜单或确认卡（供外层设置窗 Esc 让位判定）。
+// HasInternalOverlay 响应式报告微型工作台当前是否打开了内部局部菜单或确认卡（供外层设置窗 Esc 与模态聚合判定）。
 func (st *State) HasInternalOverlay() bool {
 	if st == nil {
 		return false
 	}
-	menuOpen := st.previewMenuOpenSig != nil && st.previewMenuOpenSig.Peek()
-	confirmOpen := st.previewConfirmOpenSig != nil && st.previewConfirmOpenSig.Peek()
+	st.ensureOverlaySignals()
+	menuOpen := st.previewMenuOpenSig.Get()
+	confirmOpen := st.previewConfirmOpenSig.Get()
 	return menuOpen || confirmOpen
 }
 
@@ -474,7 +485,7 @@ func (st *State) commitPreference(pref prefs.InteractionMotionPref, demo bool) {
 
 // triggerDemoSwitch 在微型工作台没有弹出模拟浮层时做一次柔和的页面切换示范，帮助用户直觉感受方案变化。
 func (st *State) triggerDemoSwitch() {
-	if st.previewItemSig == nil || st.HasInternalOverlay() {
+	if st.previewItemSig == nil || ui.Untrack(st.HasInternalOverlay) {
 		return
 	}
 	switch st.previewItemSig.Peek() {

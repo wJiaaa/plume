@@ -438,14 +438,15 @@ func BuildExtensionsOverlays(s *state.App, h *Host) {
 	hubHost := buildExtensionsHubHost(s, h, false)
 	sidebarext.BuildHubOverlays(&s.AgentRuntime.ExtensionsHub, hubHost)
 	sidebarext.BuildMemoryFileModal(&s.AgentRuntime.MemoryPreview, sidebarext.MemoryModalHost{
-		Revision:   s.PluginsSignals().MemoryHintRev,
+		Revision:   s.AgentRuntime.MemoryPreview.HintRevSignal(),
 		OnOpenPath: s.Host.OpenLocalPathChecked,
 		OnCopyText: func(text string) { copyTextToClipboard(s, text) },
 	})
 }
 
 func copyTextToClipboard(s *state.App, text string) {
-	if cur := theme.TryCurrentUI(); cur != nil {
+	// 仅由扩展中心页与记忆文件只读弹窗的 OnCopyText 按钮点击触发，始终处于活跃 UI 事件回调内。
+	if cur := ui.Current(); cur != nil {
 		cur.WriteClipboard(text)
 		return
 	}
@@ -480,9 +481,6 @@ func OpenMemoryFilePreview(s *state.App, path, title string) {
 	} else {
 		s.AgentRuntime.MemoryPreview.Show(ref, title, content)
 	}
-	sidebarext.SyncMemoryPreviewState(&s.AgentRuntime.MemoryPreview)
-	s.AgentRuntime.MemoryPreview.BumpHintRev()
-	s.PluginsSignals().BumpMemoryHint()
 }
 
 // HasExtensionsModalOpen 报告 Phase 6 扩展中心或对话区扩展模态弹窗当前是否处于打开态。

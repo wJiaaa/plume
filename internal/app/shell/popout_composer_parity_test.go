@@ -331,8 +331,8 @@ func TestPopoutComposerAttachmentsPasteApprovalAndCloseCleanup(t *testing.T) {
 		t.Fatalf("独立窗触发的完全访问确认框不得同时渲染在主窗，main texts=%v", h.tester.Texts())
 	}
 	deskwin.CloseSessionWindow(&h.app.App, sB.ID)
-	if h.app.Window(swWin.WindowID) != nil || swPS.ModelMenu.IsOpen() || swWin.AnchorPaneID != "" || swWin.Confirms.Bypass != nil || swWin.Confirms.TargetPaneID != "" {
+	if h.app.Window(swWin.WindowID) != nil || swPS.ModelMenu.IsOpen() || swWin.AnchorPaneID != "" || swWin.Confirms.PeekBypass() != nil || swWin.Confirms.TargetPaneID != "" {
 		t.Fatalf("关闭独立窗应清空归属该窗的弹层与确认框态：winAlive=%v model=%v anchor=%q bypass=%+v target=%q",
-			h.app.Window(swWin.WindowID) != nil, swPS.ModelMenu.IsOpen(), swWin.AnchorPaneID, swWin.Confirms.Bypass, swWin.Confirms.TargetPaneID)
+			h.app.Window(swWin.WindowID) != nil, swPS.ModelMenu.IsOpen(), swWin.AnchorPaneID, swWin.Confirms.PeekBypass(), swWin.Confirms.TargetPaneID)
 	}
 }

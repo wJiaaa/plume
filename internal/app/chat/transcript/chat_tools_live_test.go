@@ -9,10 +9,11 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/tokens/theme"
 )
 
 // 工具已返回但模型还没接着写时，仍在跑的末尾汇总应继续扫光；出现正文或回合结束时才停。
@@ -23,7 +24,7 @@ func TestTranscriptSummaryGlidesBetweenCalls(t *testing.T) {
 		msg.ToolCalls = append(msg.ToolCalls, &state.ToolCallEntry{Id: fmt.Sprint(i), Name: name, Done: true})
 	}
 	v := &state.SessionView{Messages: []*state.ChatMessage{msg}, Cancel: func() {}}
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 	var c *ui.Context
 	tt := ui.NewTester(func() {
 		c = ui.Current()

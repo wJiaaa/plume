@@ -327,7 +327,7 @@ func (a *view) confirmPermanentDeleteFilesFor(win *state.WindowScope) {
 	if win == nil {
 		return
 	}
-	dc := win.Confirms.FileDelete
+	dc := win.Confirms.PeekFileDelete()
 	st := a.host.takeConfirmDeleteTab(windowScopeID(win))
 	if dc == nil {
 		return

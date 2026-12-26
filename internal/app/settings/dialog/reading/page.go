@@ -5,7 +5,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
@@ -21,7 +20,7 @@ func BuildPage(st *State, host Host) {
 	st.mount(host)
 
 	ui.Column().Key("settings-reading-page").Style(s.Width(s.Fill), s.Gap(22)).Children(func() {
-		kit.SettingsPageHeader(table.PageHeaderSpec{
+		table.PageHeader(table.PageHeaderSpec{
 			Key:      "reading-header",
 			Icon:     icons.BookOpen,
 			Title:    locales.SettingsReadingTitle,

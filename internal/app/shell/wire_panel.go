@@ -38,7 +38,8 @@ func (a *app) wirePanelHosts() {
 	a.panels.preview = panelpreview.Host{
 		AddFileQuote:                     a.sessions.AddFileQuote,
 		ConfigureDocumentMarkdownOptions: docMdOpts,
-		HasAnyOverlayOpen:                a.hasAnyOverlayOpen,
+		HasAnyOverlayOpen:                a.watchAnyOverlayOpen,
+		HasModalBackdropOpen:             a.watchModalBackdropOpen,
 		OpenURL:                          a.actions.OpenURL,
 		PlumeEditorTheme:                 editorTheme,
 		ReplyMarkdownTheme:               replyMdTheme,

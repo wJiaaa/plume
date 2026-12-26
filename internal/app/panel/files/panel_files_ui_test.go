@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -84,7 +83,7 @@ func TestFilesPaneTreeCreateRenameConfirmAndPreviewTree(t *testing.T) {
 		tabs:            map[int]*TabState{1: st},
 		previewTrees:    map[string]*TabState{"prev-1": st},
 	}
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0.5)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0.5)
 	p.Reduced = true
 
 	tt := ui.NewTester(func() {
@@ -152,7 +151,7 @@ func TestFilesPaneTreeCreateRenameConfirmAndPreviewTree(t *testing.T) {
 
 	// 4. 弹出永久删除确认框（不依赖 FileDeleteConfirmState.St）并点击确认删除刚创建的 hello.txt。
 	RequestPermanentDeleteFiles(a, h, st, []string{createdFile})
-	if dc := a.MainWindow().Confirms.FileDelete; dc == nil || len(dc.Paths) != 1 {
+	if dc := a.MainWindow().Confirms.PeekFileDelete(); dc == nil || len(dc.Paths) != 1 {
 		t.Fatalf("FileDelete 确认框状态异常：%+v", dc)
 	}
 	if h.confirmDeleteTabs[state.MainWindowID] != 1 {
@@ -217,7 +216,7 @@ func TestFilesTreeBaseKeyboardNavigationAndA11y(t *testing.T) {
 		OpenFilePreview: func(fp string) { openedPath = fp },
 		tabs:            map[int]*TabState{9: st},
 	}
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0.5)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0.5)
 	p.Reduced = true
 
 	tt := ui.NewTester(func() {
@@ -458,19 +457,19 @@ func TestFilesDragHoverCancelPreventsStaleExpand(t *testing.T) {
 				// 悬停在未展开的 folder 上，挂起 600ms 展开定时器。
 				st.DragActivePath = fileA
 				st.DragSourcePaths = []string{fileA}
-				v.finalizeFileTreeDrag(st, rows, rects, FileTreeDragSample{
+				v.finalizeFileTreeDrag(ui.Current(), st, rows, rects, FileTreeDragSample{
 					ActiveRendered: true, Held: true, PtrX: 40, PtrY: 50,
 				})
 			case 2:
 				// 拖离全部行，应立刻取消 600ms 定时器。
-				v.finalizeFileTreeDrag(st, rows, rects, FileTreeDragSample{
+				v.finalizeFileTreeDrag(ui.Current(), st, rows, rects, FileTreeDragSample{
 					ActiveRendered: true, Held: true, PtrX: 40, PtrY: 300,
 				})
 			case 3:
 				// 再次悬停后调用 ResetFilesDragState，同样取消定时器。
 				st.DragActivePath = fileA
 				st.DragSourcePaths = []string{fileA}
-				v.finalizeFileTreeDrag(st, rows, rects, FileTreeDragSample{
+				v.finalizeFileTreeDrag(ui.Current(), st, rows, rects, FileTreeDragSample{
 					ActiveRendered: true, Held: true, PtrX: 40, PtrY: 50,
 				})
 				ResetFilesDragState(st)

@@ -16,6 +16,7 @@ import (
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/agentplan"
 )
 
@@ -128,7 +129,7 @@ func buildAgentPlanHooks(sid string, readModel func() (string, string), readRedu
 			}
 		},
 		Chevron: func(open *ui.Signal[bool], size float32, col func() s.Color) {
-			kit.DropdownChevron("todo-chevron-"+sid, open, size, col)
+			action.DropdownChevron("todo-chevron-"+sid, open, size, col)
 		},
 	}
 }

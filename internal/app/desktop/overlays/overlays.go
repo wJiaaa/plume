@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/icons"
 )
 
@@ -19,7 +20,7 @@ func (a *view) toggleCmdK(win *state.WindowScope) {
 	if win == nil {
 		win = a.app.MainWindow()
 	}
-	if win.CmdK.Open {
+	if win.CmdK.IsOpen() {
 		win.CmdK.Close()
 		return
 	}
@@ -310,7 +311,7 @@ func (a *view) appendCmdKPlaceAndProjectEntries(col *cmdKEntryCollector, m local
 	for _, proj := range a.app.Projects {
 		prj := proj
 		col.add(CmdKEntry{
-			ID: "proj-" + prj.ID, Group: m.CmdKGroupProject(), Title: m.SidebarProjectNewSessionLabel(prj.Name), Subtitle: kit.ShortenHomePath(prj.Path), Icon: icons.FolderOpen,
+			ID: "proj-" + prj.ID, Group: m.CmdKGroupProject(), Title: m.SidebarProjectNewSessionLabel(prj.Name), Subtitle: display.ShortPath(prj.Path, 0), Icon: icons.FolderOpen,
 			Run: func() {
 				if a.host.NewChatInProject != nil {
 					a.host.NewChatInProject(prj.ID)

@@ -9,7 +9,6 @@ import (
 	"plume/internal/app/state/anim"
 	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
-	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/ui/engines/markdown"
@@ -405,7 +404,7 @@ type SessionView struct {
 	NativeUI     SessionNativeUIStates
 	TurnVersions map[int]*TurnVersionHistory
 	EnvProj      envview.SessionEnvProjection
-	signals      *statewf.SessionReactiveSignals
+	signals      *SessionReactiveSignals
 }
 
 // TurnVersionHistory 保存单回合通过重新生成产生的多版本助手回复快照与当前激活版本下标。

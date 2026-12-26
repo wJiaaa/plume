@@ -16,7 +16,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	corewf "plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
@@ -49,7 +48,7 @@ func TestPlanPanelSixDotPulseZeroSpinnerAndMinimalDetail(t *testing.T) {
 		{name: "dark", dark: true},
 	} {
 		t.Run("pulse_"+tc.name, func(t *testing.T) {
-			p := kit.PlumePalette(tc.dark, s.Hex("#339cff"), 0.5)
+			p := theme.Compute(tc.dark, s.Hex("#339cff"), 0.5)
 			reducedSig := ui.NewSignal(false)
 			const canvas = 40
 
@@ -182,7 +181,7 @@ func TestPlanPanelSixDotPulseZeroSpinnerAndMinimalDetail(t *testing.T) {
 			})
 			a.AgentRuntime.Workflow.Plans.SelectStep(sid, "s2")
 			ref := statewf.PanelTabRef{ID: 80, Kind: "plan", Owner: statewf.PanelOwnerKey{SessionID: sid}}
-			p := kit.PlumePalette(tc.dark, s.Hex("#339cff"), 0.5)
+			p := theme.Compute(tc.dark, s.Hex("#339cff"), 0.5)
 
 			tt := ui.NewTester(func() {
 				ui.Current().Root().Style(s.Background(p.Shell))

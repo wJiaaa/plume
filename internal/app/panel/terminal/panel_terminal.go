@@ -17,11 +17,12 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) focusElementDeferred(ref *ui.Element) {
+func (a *view) focusElementDeferred(st *TabState, ref *ui.Element) {
 	if ref == nil {
 		return
 	}
@@ -30,8 +31,16 @@ func (a *view) focusElementDeferred(ref *ui.Element) {
 			ref.Focus()
 		}
 	}
-	if c := theme.TryCurrentUI(); c != nil {
-		c.Post(focus)
+	var uiCtx *ui.Context
+	if st != nil && st.uiCtx != nil {
+		uiCtx = st.uiCtx
+	} else if a.app != nil {
+		if mw := a.app.MainWindow(); mw != nil {
+			uiCtx = mw.UICtx
+		}
+	}
+	if uiCtx != nil {
+		uiCtx.Post(focus)
 		return
 	}
 	if a.app.RT != nil && a.app.RT.HasDispatch() {
@@ -49,7 +58,7 @@ func (a *view) restartTerminalTab(st *TabState) {
 	a.startTerminal(st)
 	a.notifyTerminalMetaAndFrame()
 	if st.Term != nil {
-		a.focusElementDeferred(&st.Handle)
+		a.focusElementDeferred(st, &st.Handle)
 	}
 }
 
@@ -105,7 +114,7 @@ func (a *view) runCommandInTerminal(raw string) {
 		st.Term.Paste(cmd)
 		st.Term.Send([]byte("\r"))
 		a.notifyPanel()
-		a.focusElementDeferred(&st.Handle)
+		a.focusElementDeferred(st, &st.Handle)
 	}
 	if a.host.RunInTerminal != nil {
 		if a.host.RunInTerminal(
@@ -329,6 +338,13 @@ func (a *view) buildTerminalPane(ref statewf.PanelTabRef, frozenW func() float32
 	if st == nil {
 		return
 	}
+	uiCtx := ui.Current()
+	st.uiCtx = uiCtx
+	ui.OnCleanup(func() {
+		if st.uiCtx == uiCtx {
+			st.uiCtx = nil
+		}
+	})
 	pal := theme.Reader()
 	panelRev := a.app.PanelSignals().TerminalRev
 	a.syncTerminalAppearance(st, pal)
@@ -342,7 +358,7 @@ func (a *view) buildTerminalPane(ref statewf.PanelTabRef, frozenW func() float32
 		key := termAppearKey{
 			fontFamily: a.app.ResolvedCodeFont(),
 			fontSize:   a.app.Prefs.CodeFontSizeValue(),
-			darkMix:    kit.QuantizedDarkMix(cur.DarkMix),
+			darkMix:    theme.QuantizedDarkMix(cur.DarkMix),
 			animating:  cur.Animating,
 		}
 		// 主题过渡动画期间仅按量化 DarkMix 步进比较，避免每帧触发终端 SetTheme 重绘；动画结束后恢复精确比对。
@@ -370,7 +386,7 @@ func (a *view) buildTerminalPane(ref statewf.PanelTabRef, frozenW func() float32
 
 	ui.DynamicOn(modeKey, func(mode termPaneMode) {
 		if mode.initErr != "" {
-			kit.PanelPlaceholder(kit.PlaceholderSpec{
+			feedback.EmptyState(feedback.EmptySpec{
 				Key:       fmt.Sprintf("panel-err-%d", st.ID),
 				Icon:      icons.SquareTerminal,
 				Title:     locales.PanelTerminalStartFailed,
@@ -416,7 +432,7 @@ func (a *view) buildTerminalPane(ref statewf.PanelTabRef, frozenW func() float32
 							_ = a.app.WatchStageNav()
 							_ = panelRev.Get()
 							dragging := (a.host.IsDraggingResizer != nil && a.host.IsDraggingResizer()) ||
-								a.app.SidebarResizer.IsDragging()
+								a.app.IsSidebarResizerDragging()
 							w := frozenW()
 							if w <= 0 && dragging && a.host.LastPanelBodyWidth != nil {
 								w = a.host.LastPanelBodyWidth()

@@ -28,9 +28,6 @@ func ThemeOptionLabels(m locales.Messages) []string {
 	return []string{m.SettingsThemeSystem(), m.SettingsThemeLight(), m.SettingsThemeDark()}
 }
 
-// ShortenHomePath 将用户主目录前缀折叠为 ~，便于在侧栏、工具栏与弹窗中简洁展示路径（写法统一在 display.ShortPath）。
-func ShortenHomePath(p string) string { return display.ShortPath(p, 0) }
-
 // ShiftShortcutLabel 按平台生成带 Shift 修饰键的快捷键文案（macOS 为 ⇧⌘K，其余为 Ctrl+Shift+K）。
 func ShiftShortcutLabel(key string) string {
 	if ShortcutLabel("A") == "⌘A" {
@@ -139,21 +136,14 @@ func PanelHeaderIconButton(key string, label, tip func() string, icon *ui.SVG, o
 
 // MiniActionButton 渲染消息栏与工具条使用的 26px 紧凑图标按钮（提示由响应式读取器提供）。
 func MiniActionButton(key string, icon *ui.SVG, tip func() string, onClick func()) {
-	MiniActionButtonDisabled(key, icon, tip, tip, false, false, onClick)
-}
-
-// MiniActionButtonDisabled 渲染支持禁用态与 90° 旋转的 26px 紧凑图标按钮。
-func MiniActionButtonDisabled(key string, icon *ui.SVG, label, tip func() string, disabled, rotate90 bool, onClick func()) {
 	action.IconButton(action.IconSpec{
 		Key:      key,
 		Icon:     icon,
-		Label:    label,
+		Label:    tip,
 		Tooltip:  tip,
 		Size:     26,
 		IconSize: 12.5,
 		Radius:   theme.Peek().RBtn,
-		Disabled: func() bool { return disabled },
-		Rotate90: rotate90,
 		OnClick:  onClick,
 	})
 }
@@ -263,7 +253,7 @@ func RelativeDisplayPath(cwd, rawPath string) string {
 			return rel
 		}
 	}
-	return ShortenHomePath(rawPath)
+	return display.ShortPath(rawPath, 0)
 }
 
 // ChatColumnInsets 给出对话列宽 width 下消息流与输入框共用的左右对称留白（24–48px 连续单调触底），确保两者始终对齐且居中。

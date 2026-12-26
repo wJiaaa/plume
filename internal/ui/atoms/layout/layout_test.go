@@ -29,6 +29,7 @@ func TestLayoutComponentsRenderAndInteract(t *testing.T) {
 	prefW := float32(260)
 	widthSig := ui.NewSignal(prefW)
 	activeSig := ui.NewSignal(false)
+	var dragEvents []bool
 	var st EdgeResizerState
 	scrollSt := ui.NewScrollState()
 
@@ -50,6 +51,9 @@ func TestLayoutComponentsRenderAndInteract(t *testing.T) {
 				DefaultWidth: 248,
 				PrefWidth:    &prefW,
 				LeftX:        func(w float32) float32 { return w },
+				OnDragState: func(dragging bool) {
+					dragEvents = append(dragEvents, dragging)
+				},
 			})
 			ui.ScrollView().Key("dummy-sc").TrackScroll(scrollSt).Style(s.Width(100), s.Height(200)).Children(func() {
 				ui.Box().Style(s.Width(s.Fill), s.Height(600))
@@ -91,6 +95,9 @@ func TestLayoutComponentsRenderAndInteract(t *testing.T) {
 	}
 	if widthSig.Peek() != 300 || prefW != 300 {
 		t.Fatalf("拖拽 +40px 后宽度应更新为 300：sig=%.1f prefW=%.1f", widthSig.Peek(), prefW)
+	}
+	if len(dragEvents) != 2 || !dragEvents[0] || dragEvents[1] {
+		t.Fatalf("OnDragState 应按 [true, false] 触发拖拽状态变更，实际 %v", dragEvents)
 	}
 
 	if sb := ScrollbarStyle(p); sb.ThumbWidth != 4 || sb.TrackWidth != 8 {

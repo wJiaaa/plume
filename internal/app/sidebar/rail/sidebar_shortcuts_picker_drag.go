@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -353,7 +352,7 @@ func (d *pickerDragController) buildGhostOverlay(r ui.Reader[theme.Palette]) {
 				}),
 			// 因为 Overlay 幽灵浮卡在拖拽帧频更新，使用 HitTest 返回 false 彻底透传输入且避免 IgnoreInput 同步触发 rehover。
 			).HitTest(func(_, _ float32, _ ui.Rect) bool { return false })
-			kit.ApplyPopoverShadow(pill)
+			pill.Style(theme.LivePopoverShadow())
 			pill.Children(func() {
 				sn := d.active.Peek()
 				ui.Icon(icons.GripVertical).Style(

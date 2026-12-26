@@ -81,7 +81,7 @@ func buildListRowBody(
 	app *state.App, sessions *sidebarsess.Host, spec pluginsurface.ListRowSpec,
 	shell *ui.Element, hovered, pressed *ui.Signal[bool], drag listRowDrag,
 ) {
-	c, r := ui.Current(), theme.Reader()
+	r := theme.Reader()
 	hasCard := spec.Card != nil
 	title := func() string { return cmpTitle(spec.Title) }
 	canPin := spec.Pinned != nil && spec.OnPin != nil
@@ -142,7 +142,7 @@ func buildListRowBody(
 					)
 				})
 				ui.Show(func() bool { return !hovered.Get() && spec.UpdatedAt != nil && spec.UpdatedAt() > 0 }, func() {
-					listRowAge(app, c, spec.UpdatedAt, r)
+					listRowAge(app, spec.UpdatedAt, r)
 				})
 			})
 		},
@@ -336,7 +336,8 @@ func listRowStatus(app *state.App, st pluginsurface.RowStatus, r ui.Reader[theme
 }
 
 // listRowAge 画右侧相对时间，跟随侧栏的分钟刷新，样式与会话行一致。
-func listRowAge(app *state.App, c *ui.Context, updatedAt func() int64, _ ui.Reader[theme.Palette]) {
+func listRowAge(app *state.App, updatedAt func() int64, _ ui.Reader[theme.Palette]) {
+	c := ui.Current()
 	at := func() time.Time { return time.UnixMilli(updatedAt()) }
 	ui.Text(func() string {
 		if sig := app.SessionList.TimeTickSig; sig != nil {

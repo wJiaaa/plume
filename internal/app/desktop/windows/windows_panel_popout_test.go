@@ -258,14 +258,14 @@ func TestPanelPopoutWindowOwnsMarkdownImageLightboxAndCleansUpOnClose(t *testing
 	tester.Frame()
 	assertReactiveClean(t, tester)
 	pwWin := pw.EnsureScope(a)
-	if pwWin.Lightbox.Active == nil {
+	if pwWin.Lightbox.PeekActive() == nil {
 		t.Fatal("独立面板窗点击图片应打开灯箱")
 	}
-	if pwWin.Lightbox.Active.PaneID != "popout:panel:7" {
-		t.Fatalf("独立面板窗灯箱 PaneID 归属错误：got=%q want=%q", pwWin.Lightbox.Active.PaneID, "popout:panel:7")
+	if pwWin.Lightbox.PeekActive().PaneID != "popout:panel:7" {
+		t.Fatalf("独立面板窗灯箱 PaneID 归属错误：got=%q want=%q", pwWin.Lightbox.PeekActive().PaneID, "popout:panel:7")
 	}
-	if !a.IsPopoutPaneID(pwWin.Lightbox.Active.PaneID) {
-		t.Fatalf("面板独立窗灯箱 PaneID 应被主窗识别为独立窗以防错渲染到主窗：%q", pwWin.Lightbox.Active.PaneID)
+	if !a.IsPopoutPaneID(pwWin.Lightbox.PeekActive().PaneID) {
+		t.Fatalf("面板独立窗灯箱 PaneID 应被主窗识别为独立窗以防错渲染到主窗：%q", pwWin.Lightbox.PeekActive().PaneID)
 	}
 	if _, ok := tester.Find(locales.In("zh-Hans").LightboxCloseLabel()); !ok {
 		t.Fatalf("独立面板窗内应实际挂载灯箱关闭按钮，all=%+v", tester.AccessAll())
@@ -273,8 +273,8 @@ func TestPanelPopoutWindowOwnsMarkdownImageLightboxAndCleansUpOnClose(t *testing
 
 	// 2. 关闭独立面板窗时应顺带清理归属该窗的灯箱与 WindowScope。
 	ClosePanelWindow(a, h, pw, true)
-	if pwWin.Lightbox.Active != nil || a.Window(state.PanelWindowID(pw.ID)) != nil {
-		t.Fatalf("关闭独立面板窗后不应残留归属该窗的灯箱或作用域：got=%+v win=%v", pwWin.Lightbox.Active, a.Window(state.PanelWindowID(pw.ID)))
+	if pwWin.Lightbox.PeekActive() != nil || a.Window(state.PanelWindowID(pw.ID)) != nil {
+		t.Fatalf("关闭独立面板窗后不应残留归属该窗的灯箱或作用域：got=%+v win=%v", pwWin.Lightbox.PeekActive(), a.Window(state.PanelWindowID(pw.ID)))
 	}
 }
 
@@ -385,8 +385,8 @@ func TestSessionPopoutReopenLateOnClosedDoesNotKillNewWindowScope(t *testing.T) 
 	if got := a.Window(winID); got != sw2.Scope {
 		t.Fatalf("旧窗晚到 OnClosed 不得销毁重开的新 WindowScope：got=%p want=%p", got, sw2.Scope)
 	}
-	if !sw2.Scope.CmdK.Open || sw2.Scope.Lightbox.Active == nil {
-		t.Fatalf("旧窗晚到 OnClosed 不得误关新窗浮层或灯箱：cmdk=%v lb=%v", sw2.Scope.CmdK.Open, sw2.Scope.Lightbox.Active)
+	if !sw2.Scope.CmdK.IsOpen() || sw2.Scope.Lightbox.PeekActive() == nil {
+		t.Fatalf("旧窗晚到 OnClosed 不得误关新窗浮层或灯箱：cmdk=%v lb=%v", sw2.Scope.CmdK.IsOpen(), sw2.Scope.Lightbox.PeekActive())
 	}
 	if a.SessionWindows[sid] != sw2 {
 		t.Fatal("旧窗晚到 OnClosed 不得删除新窗表项")

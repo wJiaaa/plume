@@ -181,7 +181,7 @@ func TestLayeredModalPolicyMatchesWebViewOcclusionAndShortcuts(t *testing.T) {
 		t.Fatal("设置页叠加子弹窗时 SlotSettings 与 SlotPanel 均须被遮挡")
 	}
 	h.app.triggerCmdKShortcut()
-	if h.app.MainWindow().CmdK.Open || !h.app.Settings.SettingsOpen {
+	if h.app.MainWindow().CmdK.IsOpen() || !h.app.Settings.SettingsOpen {
 		t.Fatal("设置页有二级子弹窗时 Cmd+K 不得顶掉设置页")
 	}
 	h.app.Settings.SettingsModels.SetFetchModal(nil)
@@ -198,7 +198,7 @@ func TestLayeredModalPolicyMatchesWebViewOcclusionAndShortcuts(t *testing.T) {
 		t.Fatal("更新重启确认框打开时必须遮挡 SlotSettings")
 	}
 	h.app.triggerCmdKShortcut()
-	if h.app.MainWindow().CmdK.Open || !h.app.Settings.SettingsOpen {
+	if h.app.MainWindow().CmdK.IsOpen() || !h.app.Settings.SettingsOpen {
 		t.Fatal("更新重启确认框打开时 Cmd+K 不得顶掉设置页")
 	}
 	h.app.HostRuntime.Upd.RelaunchConfirmOpen = false
@@ -208,8 +208,8 @@ func TestLayeredModalPolicyMatchesWebViewOcclusionAndShortcuts(t *testing.T) {
 	// 4. 清除子模态后，Cmd+K 可干净切出设置页并打开 Cmd+K，此时 SlotSettings/SlotPanel 仍受 Cmd+K 遮挡。
 	h.app.triggerCmdKShortcut()
 	h.settle()
-	if h.app.Settings.SettingsOpen || !h.app.MainWindow().CmdK.Open {
-		t.Fatalf("无阻塞子模态时 Cmd+K 应切出设置页并打开命令面板：settings=%v cmdk=%v", h.app.Settings.SettingsOpen, h.app.MainWindow().CmdK.Open)
+	if h.app.Settings.SettingsOpen || !h.app.MainWindow().CmdK.IsOpen() {
+		t.Fatalf("无阻塞子模态时 Cmd+K 应切出设置页并打开命令面板：settings=%v cmdk=%v", h.app.Settings.SettingsOpen, h.app.MainWindow().CmdK.IsOpen())
 	}
 	if !h.app.pluginUIMgr.IsOccludedFor(uischema.SlotPanel) || !h.app.pluginUIMgr.IsOccludedFor(uischema.SlotSettings) {
 		t.Fatal("Cmd+K 打开时应遮挡主窗与设置槽位 WebView")
@@ -221,4 +221,29 @@ func TestLayeredModalPolicyMatchesWebViewOcclusionAndShortcuts(t *testing.T) {
 	if h.app.mainModalState().HasBackdrop() || h.app.pluginUIMgr.IsOccludedFor(uischema.SlotPanel) || h.app.pluginUIMgr.IsOccludedFor(uischema.SlotSettings) {
 		t.Fatal("关闭全部模态后模态事实与插件遮挡均应归零")
 	}
+
+	// 6. 仅打开侧栏下拉菜单或输入框自动补全等非暗幕浮层时，外部插件 WebView 不得退出 placement 闪白。
+	h.app.SessionList.ProjectSortMenuOpen = true
+	h.app.SidebarSignals().BumpMenus()
+	h.settle()
+	if !h.app.hasAnyOverlayOpen() {
+		t.Fatal("侧栏排序下拉菜单打开时 hasAnyOverlayOpen 应为 true")
+	}
+	if h.app.pluginUIMgr.IsOccludedFor(uischema.SlotPanel) || h.app.pluginUIMgr.IsOccludedFor(uischema.SlotSettings) {
+		t.Fatal("侧栏下拉菜单属于非暗幕浮层，不得令插件 WebView 退出 placement")
+	}
+	h.app.SessionList.ProjectSortMenuOpen = false
+	h.app.SidebarSignals().BumpMenus()
+	h.app.Composer.Ac.Open = true
+	h.app.Composer.ComposerSignals().BumpAutocomplete()
+	h.settle()
+	if !h.app.hasAnyOverlayOpen() {
+		t.Fatal("输入框自动补全打开时 hasAnyOverlayOpen 应为 true")
+	}
+	if h.app.pluginUIMgr.IsOccludedFor(uischema.SlotPanel) || h.app.pluginUIMgr.IsOccludedFor(uischema.SlotSettings) {
+		t.Fatal("自动补全属于非暗幕浮层，不得令插件 WebView 退出 placement")
+	}
+	h.app.Composer.Ac.Open = false
+	h.app.Composer.ComposerSignals().BumpAutocomplete()
+	h.settle()
 }

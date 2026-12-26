@@ -11,10 +11,10 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	corewf "plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -373,7 +373,7 @@ func (a *view) buildDraftNodeDetail(tabID int, sid, stepID string, planRev func(
 
 	initSnap := ui.Untrack(readSnap)
 	if !initSnap.found {
-		kit.PanelPlaceholder(kit.PlaceholderSpec{
+		feedback.EmptyState(feedback.EmptySpec{
 			Key: fmt.Sprintf("plan-draft-empty-%d", tabID), Icon: icons.ListTodo, IconSize: 26,
 			Title: locales.PlanDetailNoStepSelected, PadBottom: 20,
 		})

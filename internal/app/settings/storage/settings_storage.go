@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
@@ -234,7 +233,7 @@ func (a *view) buildStoragePage() {
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
-	kit.SettingsPageHeader(table.PageHeaderSpec{
+	table.PageHeader(table.PageHeaderSpec{
 		Key:      "storage-header",
 		Icon:     icons.HardDrive,
 		Title:    locales.SettingsNavStorage,
@@ -302,7 +301,7 @@ func (a *view) buildStoragePage() {
 
 	lastStart := a.app.Settings.StorageDateStart
 	lastEnd := a.app.Settings.StorageDateEnd
-	lastOpen := a.app.Settings.StorageDatePickerOpen
+	lastOpen := a.app.Settings.IsStorageDatePickerOpen()
 	startSig := ui.NewSignal(lastStart)
 	endSig := ui.NewSignal(lastEnd)
 	openSig := ui.NewSignal(lastOpen)
@@ -319,7 +318,6 @@ func (a *view) buildStoragePage() {
 		lastOpen = v
 		if firstOpenWrite {
 			firstOpenWrite = false
-			a.app.Settings.StorageDatePickerOpen = v
 			return
 		}
 		a.app.Settings.SetStorageDatePickerOpen(v)

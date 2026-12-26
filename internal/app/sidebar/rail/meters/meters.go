@@ -18,7 +18,6 @@ import (
 // Host 定义环形配额指示器与悬停浮层所需的最小跨大域回调。
 type Host struct {
 	HasModalBackdropOpen func() bool
-	WatchOverlayVersion  func() uint64
 	// WatchRev 响应式订阅配额环轻槽位与插件目录的修订号（隔离 state 包导入墙）。
 	WatchRev func() uint64
 	// WatchMeterRev 与 BumpMeterRev 响应式订阅并推进配额环自身浮层显隐修订号（隔离 state 包导入墙）。
@@ -42,6 +41,7 @@ type view struct {
 	host          *Host
 	localMeterRev *ui.Signal[uint64]
 	items         func() []stateplugins.RailMeterItem
+	watchBlocked  func() bool
 	blocked       func() bool
 	closePopovers func()
 }
@@ -54,6 +54,12 @@ func newView(meter *kit.RailMeterPopoverState, host *Host) *view {
 	var localRev *ui.Signal[uint64]
 	if host.WatchMeterRev == nil {
 		localRev = ui.NewSignal[uint64](0)
+	}
+	watchBlocked := func() bool {
+		if host.HasModalBackdropOpen != nil && host.HasModalBackdropOpen() {
+			return true
+		}
+		return host.IsBlocked != nil && host.IsBlocked()
 	}
 	return &view{
 		meter:         meter,
@@ -70,11 +76,9 @@ func newView(meter *kit.RailMeterPopoverState, host *Host) *view {
 			}
 			return host.RailMeters()
 		},
+		watchBlocked: watchBlocked,
 		blocked: func() bool {
-			if host.HasModalBackdropOpen != nil && host.HasModalBackdropOpen() {
-				return true
-			}
-			return host.IsBlocked != nil && host.IsBlocked()
+			return ui.Untrack(watchBlocked)
 		},
 	}
 }

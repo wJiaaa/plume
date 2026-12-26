@@ -12,7 +12,6 @@ import (
 	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
-	statewf "plume/internal/app/state/workflow"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -67,16 +66,16 @@ type WindowScope struct {
 	Lightbox             LightboxUIState
 	EnvCard              EnvCardUIState
 	EnvRuntime           envview.RuntimeState
-	NotifyOpen           bool
+	notifyOpen           bool
 	notifyOpenSig        *ui.Signal[bool]
 	NotifyClosedAt       time.Time
 	NotifyBtnHandle      ui.Element
-	FileCandidates       *FileCandidatesMenuState
+	fileCandidates       *FileCandidatesMenuState
 	fileCandidatesSig    *ui.Signal[*FileCandidatesMenuState]
 	ActivePluginRailPage string
 	OnRailPageChange     func(pageID string)
 	OnRailPageResetQuiet func()
-	OnboardingOpen       bool
+	onboardingOpen       bool
 	onboardingOpenSig    *ui.Signal[bool]
 
 	// 窗口级几何尺寸、修饰键与当前锚定/渲染窗格引用
@@ -97,7 +96,7 @@ type WindowScope struct {
 	selQuoteObservers []*selectionQuoteObserver
 
 	// 每窗口独立的细粒度布局响应式信号集
-	Layout *statewf.WindowLayoutSignals
+	Layout *WindowLayoutSignals
 
 	app *App
 }
@@ -188,6 +187,10 @@ func (a *App) DisposeWindowIf(windowID string, expected *WindowScope) {
 	w.UICtx = nil
 	w.RefreshPanePopoverState()
 	w.selQuoteObservers = nil
+	for pid := range w.panes {
+		a.ForgetPlanCardState(pid)
+	}
+	a.ForgetPlanCardState(windowID)
 	clear(w.panes)
 	delete(a.windows, windowID)
 }
@@ -460,7 +463,7 @@ func (w *WindowScope) SetAnchorPane(cp *ChatPane) {
 	w.AnchorPaneRef = cp
 	w.EnsurePane(cp)
 	if changed {
-		bumpOverlayRev(w.activePanesRev)
+		bumpExistingRev(w.activePanesRev)
 	}
 }
 
@@ -473,7 +476,7 @@ func (w *WindowScope) ClearAnchorPane() {
 	w.AnchorPaneID = ""
 	w.AnchorPaneRef = nil
 	if changed {
-		bumpOverlayRev(w.activePanesRev)
+		bumpExistingRev(w.activePanesRev)
 	}
 }
 

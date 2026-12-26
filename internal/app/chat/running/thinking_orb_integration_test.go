@@ -6,10 +6,10 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -31,7 +31,7 @@ func assertCleanReactiveExt(t *testing.T, tt *ui.Tester) {
 func TestThinkingOrbMonochromeRenderAndMotion(t *testing.T) {
 	moods := []string{"breathing", "working", "searching", "solving", "listening", "connecting", "weaving", "composing", "shaping"}
 	for _, dark := range []bool{true, false} {
-		_ = kit.PlumePalette(dark, s.Hex("#339cff"), 0)
+		_ = theme.Compute(dark, s.Hex("#339cff"), 0)
 		bg := s.Hex("#191919")
 		if !dark {
 			bg = s.Hex("#ffffff")
@@ -91,7 +91,7 @@ func TestThinkingOrbMonochromeRenderAndMotion(t *testing.T) {
 	}
 
 	// ReduceMotion 下应冻结在 0.6s 代表帧，推进时间像素不变。
-	_ = kit.PlumePalette(true, s.Hex("#339cff"), 0)
+	_ = theme.Compute(true, s.Hex("#339cff"), 0)
 	tt := ui.NewTester(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Hex("#191919")), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			anim.DrawThinkingOrbForMood(20, "working", true)
@@ -186,7 +186,7 @@ func TestRunningIndicatorAndEffortMenuReactiveLifecycle(t *testing.T) {
 	sv := &state.SessionView{Id: "s-run-smoke"}
 	msg := &state.ChatMessage{Id: 101, Thinking: "analyzing problem"}
 	turnSig := ui.NewSignalFunc([]*state.ChatMessage{msg}, nil)
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))

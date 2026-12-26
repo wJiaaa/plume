@@ -184,7 +184,7 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 		})
 		// MyGo 1.0 ui.Shortcut 命中即消费按键截断 IME：必须通过响应式门控在任意输入框获焦或弹层开启时整组卸载。
 		canConsumeMemo := ui.NewMemo(func() bool {
-			_, _ = a.app.WatchStageNav(), a.app.WatchOverlayVersion()
+			_ = a.app.WatchStageNav()
 			_, _ = card.FocusWithin(), c.Root().FocusWithin()
 			inputFocused := st.customFocused.Get() || st.focusTarget.Get() != "" || (st.customInput != (ui.Element{}) && st.customInput.Focused())
 			return !inputFocused && (blocked == nil || !blocked.Get()) && a.canConsumeHumanCardShortcutForPane(cp) && !c.FocusTakesText()
@@ -316,7 +316,6 @@ func (a *view) buildAskNumberKindBody(
 	pal ui.Reader[theme.Palette],
 	primaryAction func(),
 ) {
-	c := ui.Current()
 	q := stepSt.question
 	minV, maxV, stepV := askNumberBounds(q)
 	initVal := defaultAskNumber(q)
@@ -340,7 +339,7 @@ func (a *view) buildAskNumberKindBody(
 					st.setNumber(stepIdx, next)
 				},
 			})
-			if hintFn := askNumberRangeHintFn(c, q); hintFn != nil {
+			if hintFn := askNumberRangeHintFn(q); hintFn != nil {
 				ui.Text(hintFn).Style(s.FontSize(theme.FontLabel), s.TextColor(palFaint(pal)))
 			}
 		})

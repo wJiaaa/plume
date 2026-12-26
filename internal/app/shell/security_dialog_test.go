@@ -88,7 +88,7 @@ func TestStorageAndArchivedBatchConfirmDialogs(t *testing.T) {
 
 	// 1. 按天数清理与按日期区间清理必须先弹确认框，不直接删库。
 	setstorage.RequestPurgeSessionsOlderThan(&h.app.App, &h.app.settings.storage, 30)
-	if h.app.MainWindow().Confirms.StoragePurge == nil || !deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
+	if h.app.MainWindow().Confirms.PeekStoragePurge() == nil || !deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
 		t.Fatal("按天数清理必须先弹出确认弹窗并触发模态拦截")
 	}
 	h.app.MainWindow().Confirms.SetStoragePurge(nil)
@@ -97,8 +97,8 @@ func TestStorageAndArchivedBatchConfirmDialogs(t *testing.T) {
 	h.app.Settings.StorageDateStart = now.AddDate(0, 0, -6).Format("2006-01-02")
 	h.app.Settings.StorageDateEnd = now.Format("2006-01-02")
 	setstorage.RequestPurgeSessionsInDateRange(&h.app.App, &h.app.settings.storage)
-	if h.app.MainWindow().Confirms.StoragePurge == nil || h.app.MainWindow().Confirms.StoragePurge.Start != h.app.Settings.StorageDateStart {
-		t.Fatalf("按日期区间清理必须先弹出确认弹窗，got=%+v", h.app.MainWindow().Confirms.StoragePurge)
+	if h.app.MainWindow().Confirms.PeekStoragePurge() == nil || h.app.MainWindow().Confirms.PeekStoragePurge().Start != h.app.Settings.StorageDateStart {
+		t.Fatalf("按日期区间清理必须先弹出确认弹窗，got=%+v", h.app.MainWindow().Confirms.PeekStoragePurge())
 	}
 	h.app.MainWindow().Confirms.SetStoragePurge(nil)
 
@@ -142,7 +142,7 @@ func TestModelSwitchResendPreservesImageAndNoDuplicate(t *testing.T) {
 
 	h.app.ModelIdx = 0
 	chatmodelmenu.ChooseModel(&h.app.App, &h.app.chat.modelmenu, 1)
-	if h.app.MainWindow().Confirms.ModelSwitch == nil {
+	if h.app.MainWindow().Confirms.PeekModelSwitch() == nil {
 		t.Fatal("连接中切换模型应弹出确认框")
 	}
 	chatmodelmenu.ConfirmModelSwitchAndResend(&h.app.App, &h.app.chat.modelmenu)

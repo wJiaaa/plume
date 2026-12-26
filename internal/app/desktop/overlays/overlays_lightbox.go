@@ -21,11 +21,15 @@ var (
 	lbGlassBg     = s.RGBA(20, 20, 22, 0.72)
 	lbGlassBorder = s.RGBA(255, 255, 255, 0.14)
 	lbWhite       = s.RGB(255, 255, 255)
-	lbIconBtnAttr = s.Of(
+)
+
+// lbIconBtnAttr 必须在窗口视图构建期内动态求值，以便绑定当前窗口的普通控件光标偏好。
+func lbIconBtnAttr() s.Attr {
+	return s.Of(
 		s.Width(30), s.Height(30), s.Radius(15), s.Align(s.Center), s.Justify(s.Center),
 		s.Cursor(theme.ControlCursor()), s.Hover(s.Background(s.RGBA(255, 255, 255, 0.16))),
 	)
-)
+}
 
 func cancelTimer(fn *func()) {
 	if *fn != nil {

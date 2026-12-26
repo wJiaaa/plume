@@ -121,7 +121,7 @@ func TestSessionViewEnvProjectionSwitchVersionAndGitSignals(t *testing.T) {
 		ui.DynamicOn(view.EnvProj.CompactionRev, func(v uint64) { compRev = v })
 		ui.DynamicOn(func() uint64 { return a.GitStatusRevFor(cwd) }, func(v uint64) { gitRev = v })
 		ui.DynamicOn(a.WatchBranchSwitching, func(v bool) { branchSwitching = v })
-		ui.Dynamic(func() { envPrefs = a.EnvPrefs() })
+		ui.Dynamic(func() { envPrefs = a.Prefs.EnvironmentCardPrefs() })
 		ui.DynamicOn(a.BgJobsAndWakeupsRev, func(v uint64) { bgRev = v })
 		ui.DynamicOn(a.ScriptsRev, func(v uint64) { scriptsRev = v })
 		ui.DynamicOn(a.RunningScriptsRev, func(v uint64) { runScriptsRev = v })

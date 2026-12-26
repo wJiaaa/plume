@@ -63,8 +63,8 @@ func (a *view) buildTranscriptTailLiveWithHandoffFor(
 	readRunning, readRevealed func() bool,
 	handoff *chatrun.HandoffState,
 ) {
-	c, pal, sid := ui.Current(), theme.Reader(), paneSessionID(cp, view)
-	readMsgs := localeMsgsReader(c)
+	pal, sid := theme.Reader(), paneSessionID(cp, view)
+	readMsgs := localeMsgsReader()
 	modeMemo := ui.NewMemo(func() tailRenderKey {
 		if sig := a.app.ViewSignal(sid, view); sig != nil {
 			_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchTodo()
@@ -447,7 +447,7 @@ func (a *view) buildUserMessageActionsFor(
 	targetHovered, readLastUser, readRunning func() bool,
 ) {
 	c, pal := ui.Current(), theme.Reader()
-	readMsgs := localeMsgsReader(c)
+	readMsgs := localeMsgsReader()
 	readRed := a.reducedReader(pal)
 	sid := paneSessionID(cp, view)
 	copiedSig := ui.NewSignal(false)
@@ -563,8 +563,8 @@ func (a *view) buildReplyActionsFor(
 	stats *state.TurnFooterStats,
 	sessionRunning bool,
 ) {
-	c, pal := ui.Current(), theme.Reader()
-	readMsgs := localeMsgsReader(c)
+	pal := theme.Reader()
+	readMsgs := localeMsgsReader()
 	readRed := a.reducedReader(pal)
 	sid := paneSessionID(cp, view)
 	_, verTotal := view.TurnVersionInfo(userSeq)
@@ -603,7 +603,7 @@ func (a *view) buildReplyActionsFor(
 }
 
 func (a *view) copyMiniButtonFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, copiedSig *ui.Signal[bool]) {
-	readMsgs := localeMsgsReader(ui.Current())
+	readMsgs := localeMsgsReader()
 	spec := kit.CopyButtonSpec{
 		Key:      paneScopedKey(cp, fmt.Sprintf("copy-%d", m.Id)),
 		Label:    locales.CommonCopy,

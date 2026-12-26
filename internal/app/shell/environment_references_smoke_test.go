@@ -299,11 +299,11 @@ func TestEnvironmentReferencesPaginationPreviewAndLightbox(t *testing.T) {
 		t.Fatalf("点击第 3 张缩略图失败: %v", err)
 	}
 	h.settle()
-	if h.app.MainWindow().Lightbox.Active == nil {
+	if h.app.MainWindow().Lightbox.PeekActive() == nil {
 		t.Fatalf("点击缩略图后应打开全屏图片灯箱")
 	}
-	if len(h.app.MainWindow().Lightbox.Active.Images) != 10 || h.app.MainWindow().Lightbox.Active.Index != 2 {
-		t.Fatalf("灯箱图片总数或索引异常: len=%d index=%d", len(h.app.MainWindow().Lightbox.Active.Images), h.app.MainWindow().Lightbox.Active.Index)
+	if len(h.app.MainWindow().Lightbox.PeekActive().Images) != 10 || h.app.MainWindow().Lightbox.PeekActive().Index != 2 {
+		t.Fatalf("灯箱图片总数或索引异常: len=%d index=%d", len(h.app.MainWindow().Lightbox.PeekActive().Images), h.app.MainWindow().Lightbox.PeekActive().Index)
 	}
 }
 

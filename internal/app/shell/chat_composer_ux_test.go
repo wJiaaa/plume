@@ -573,7 +573,7 @@ func TestRichInputDoesNotIndentOnBracketAndPopoutDoesNotStepMainHistory(t *testi
 	popDraft.PendingFocus = true
 	popTT := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
-		chatcomposer.BuildComposerCenteredFor(&h.app.App, &h.app.chat.composer, false, popPane)
+		chatcomposer.BuildComposerFor(&h.app.App, &h.app.chat.composer, popPane)
 	}, 640, 220)
 	defer popTT.Close()
 	popTT.Frame()

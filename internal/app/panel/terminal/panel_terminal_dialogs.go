@@ -13,6 +13,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -36,7 +37,7 @@ func (a *view) buildTerminalSearchBar(st *TabState, panelRev *ui.Signal[uint64])
 		}
 		if st.SearchFocusPending {
 			st.SearchFocusPending = false
-			a.focusElementDeferred(&st.SearchHandle)
+			a.focusElementDeferred(st, &st.SearchHandle)
 		}
 	})
 
@@ -149,7 +150,7 @@ func (a *view) buildTerminalCloseConfirmDialog(win *state.WindowScope) {
 	ui.Show(func() bool {
 		return win.Confirms.WatchTerminalClose() != nil
 	}, func() {
-		st := win.Confirms.TerminalClose
+		st := win.Confirms.PeekTerminalClose()
 		if st == nil {
 			return
 		}
@@ -164,12 +165,12 @@ func (a *view) buildTerminalCloseConfirmDialog(win *state.WindowScope) {
 			CancelKey:    "term-close-cancel",
 			ConfirmKey:   "term-close-ok",
 			ConfirmLabel: locales.PanelTerminalCloseConfirmButton,
-			ConfirmTone:  kit.DialogToneDanger,
+			ConfirmTone:  overlay.DialogToneDanger,
 			OnCancel: func() {
 				win.Confirms.SetTerminalClose(nil)
 			},
 			OnConfirm: func() {
-				target := win.Confirms.TerminalClose
+				target := win.Confirms.PeekTerminalClose()
 				win.Confirms.SetTerminalClose(nil)
 				if target != nil && target.TabID != 0 && a.host.ForceClosePanelTab != nil {
 					a.host.ForceClosePanelTab(target.TabID)
@@ -244,7 +245,7 @@ func (a *view) buildTerminalRenameDialog(win *state.WindowScope) {
 			win.Confirms.SetTerminalRename(nil)
 		}
 
-		kit.ModalDialog(kit.ModalDialogSpec{
+		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: "term-ren-backdrop",
 			DialogKey:   "term-ren-dialog",
 			Label:       locales.TerminalRenameTitle,
@@ -283,8 +284,8 @@ func (a *view) buildTerminalRenameDialog(win *state.WindowScope) {
 					})
 					box.Style(s.Width(s.Fill))
 					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End)).Children(func() {
-						kit.DialogActionButton("term-ren-cancel", locales.CommonCancel, kit.DialogToneSecondary, false, closeDialog)
-						kit.DialogActionButton("term-ren-save", locales.ProjectEditSave, kit.DialogTonePrimary, false, func() { a.commitTerminalRenameFor(win) })
+						overlay.DialogActionButton("term-ren-cancel", locales.CommonCancel, overlay.DialogToneSecondary, false, closeDialog)
+						overlay.DialogActionButton("term-ren-save", locales.ProjectEditSave, overlay.DialogTonePrimary, false, func() { a.commitTerminalRenameFor(win) })
 					})
 				})
 			},

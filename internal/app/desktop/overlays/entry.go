@@ -227,7 +227,7 @@ func CmdKEntries(a *state.App, h *Host, m locales.Messages, query string) []CmdK
 
 // NotificationEntries 汇总当前会话、子会话归并与插件贡献的活动栏通知条目。
 func NotificationEntries(a *state.App, h *Host, m locales.Messages) []NotificationEntry {
-	return newView(a, h).notificationEntries(m)
+	return newView(a, h).notificationEntries(m, theme.Compute(false, theme.AccentBlue, 0.5))
 }
 
 // OpenSingleMarkdownImageLightbox 打开单张工作区/文档图片灯箱，自动识别当前窗口的独立窗格归属。

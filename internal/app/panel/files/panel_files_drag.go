@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/workspace"
-	"plume/internal/ui/tokens/theme"
 )
 
 func cancelDragHoverTimer(st *TabState) {
@@ -92,7 +91,7 @@ func (a *view) bindFileTreeRowDrag(
 				st.DragSourcePaths = a.filesEffectiveSelection(st, nodePath)
 			}
 			if len(st.DragSourcePaths) > 0 {
-				a.finalizeFileTreeDrag(st, rowsFn(), collectRects(), FileTreeDragSample{
+				a.finalizeFileTreeDrag(ui.Current(), st, rowsFn(), collectRects(), FileTreeDragSample{
 					ActiveRendered: true,
 					Held:           true,
 					PtrX:           ev.Window.X,
@@ -108,7 +107,7 @@ func (a *view) bindFileTreeRowDrag(
 			if ended {
 				*dragSuppressed = true
 			}
-			a.finalizeFileTreeDrag(st, rowsFn(), collectRects(), FileTreeDragSample{
+			a.finalizeFileTreeDrag(ui.Current(), st, rowsFn(), collectRects(), FileTreeDragSample{
 				ActiveRendered: true,
 				Held:           false,
 				Ended:          ended,
@@ -116,7 +115,7 @@ func (a *view) bindFileTreeRowDrag(
 			})
 		case ui.PointerCancel:
 			if st.DragActivePath == nodePath {
-				a.finalizeFileTreeDrag(st, rowsFn(), nil, FileTreeDragSample{
+				a.finalizeFileTreeDrag(ui.Current(), st, rowsFn(), nil, FileTreeDragSample{
 					ActiveRendered: true,
 					Canceled:       true,
 				})
@@ -126,7 +125,8 @@ func (a *view) bindFileTreeRowDrag(
 }
 
 // finalizeFileTreeDrag 根据全量行包围盒统一判定上下任意方向落点目录、悬停展开与松手移动/复制。
-func (a *view) finalizeFileTreeDrag(st *TabState, rows []FlatFileRow, frameRects map[string]ui.Rect, sample FileTreeDragSample) {
+// 活跃 UI 指针事件显式传入 ui.Current()；窗口外纯逻辑单测传入 nil（使用 wall clock 且不挂 UI 定时器）。
+func (a *view) finalizeFileTreeDrag(c *ui.Context, st *TabState, rows []FlatFileRow, frameRects map[string]ui.Rect, sample FileTreeDragSample) {
 	if st == nil {
 		return
 	}
@@ -142,8 +142,6 @@ func (a *view) finalizeFileTreeDrag(st *TabState, rows []FlatFileRow, frameRects
 		}
 		return
 	}
-	// 因为导出的 FinalizeFileTreeDrag 会被无头单测在窗口外直接调用，所以经唯一双上下文探针读取 ui.Context。
-	c := theme.TryCurrentUI()
 	now := time.Now()
 	if c != nil {
 		now = c.Now()

@@ -7,7 +7,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/anim"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -34,8 +34,8 @@ type toolWindowAnimator struct {
 	prevShown   []indexedToolMember
 	prevShowAll bool
 	active      bool
-	ramp        anim.Spring
-	shown       anim.Spring
+	ramp        display.Spring
+	shown       display.Spring
 	loop        *ui.FrameLoop
 	isReduced   func() bool
 	isLive      func() bool
@@ -76,9 +76,9 @@ func newToolWindowAnimator(
 		}
 		dtMs := min(50.0, float64(f.Delta)/float64(time.Millisecond))
 		if dtMs > 0 {
-			omega := 1.0 / anim.RevealRowsTauMs
-			anim.AdvanceSpring(&w.ramp, 0, omega, dtMs)
-			anim.AdvanceSpring(&w.shown, w.ramp.At, 2*omega, dtMs)
+			omega := 1.0 / display.RevealRowsTauMs
+			display.AdvanceSpring(&w.ramp, 0, omega, dtMs)
+			display.AdvanceSpring(&w.shown, w.ramp.At, 2*omega, dtMs)
 		}
 		if w.shown.At < 0.012 && w.ramp.At < 0.012 {
 			w.snap(w.latestShown())
@@ -116,7 +116,7 @@ func (w *toolWindowAnimator) currentVisibleH(key string, role toolRowRole, p flo
 
 func (w *toolWindowAnimator) snap(next []indexedToolMember) {
 	w.active = false
-	w.ramp, w.shown = anim.Spring{}, anim.Spring{}
+	w.ramp, w.shown = display.Spring{}, display.Spring{}
 	if w.loop != nil {
 		w.loop.Stop()
 	}
@@ -202,8 +202,8 @@ func (w *toolWindowAnimator) update(next []indexedToolMember, showAll bool, maxR
 	}
 	w.prevShown = append([]indexedToolMember(nil), next...)
 	w.active = true
-	w.ramp = anim.Spring{At: 1}
-	w.shown = anim.Spring{At: 1}
+	w.ramp = display.Spring{At: 1}
+	w.shown = display.Spring{At: 1}
 	w.progressSig.Set(0)
 	w.rolesSig.Set(nextRoles)
 	w.itemsSig.Set(nextDisplay)
@@ -272,7 +272,7 @@ func mountToolBranchMorph(key string, fromH float32, isReduced func() bool, fn f
 	measured, emptyFrames := false, 0
 	curH := float64(fromH)
 	targetH := float64(fromH)
-	var ramp, shown anim.Spring
+	var ramp, shown display.Spring
 	loop := ui.OnFrame(func(f ui.Frame) bool {
 		if isReduced() || r.Peek().Reduced {
 			stSig.Set(morphState{})
@@ -296,9 +296,9 @@ func mountToolBranchMorph(key string, fromH float32, isReduced func() bool, fn f
 			targetH = ih
 		}
 		if dtMs := min(50.0, float64(f.Delta)/float64(time.Millisecond)); dtMs > 0 {
-			omega := 1.0 / anim.RevealRowsTauMs
-			anim.AdvanceSpring(&ramp, 0, omega, dtMs)
-			anim.AdvanceSpring(&shown, ramp.At, 2*omega, dtMs)
+			omega := 1.0 / display.RevealRowsTauMs
+			display.AdvanceSpring(&ramp, 0, omega, dtMs)
+			display.AdvanceSpring(&shown, ramp.At, 2*omega, dtMs)
 			curH = targetH - shown.At
 			if absFloat64(shown.At) < 0.5 && absFloat64(ramp.At) < 0.5 {
 				stSig.Set(morphState{})

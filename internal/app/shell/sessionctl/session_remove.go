@@ -144,7 +144,6 @@ func (s *Controller) CleanupDeletedSessions(ids []string, settled map[string]boo
 		app.SaveSessionDraft(id, state.SessionDraft{})
 		if _, hadHint := app.AgentRuntime.MemoryPreview.SessionHint(id); hadHint {
 			app.AgentRuntime.MemoryPreview.DismissSessionHint(id)
-			app.PluginsSignals().BumpMemoryHint()
 		}
 	}
 	sidebarsess.RemoveDeletedSessions(app, s.SidebarSess, deduped, removed)

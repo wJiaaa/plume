@@ -10,12 +10,13 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	chatrun "plume/internal/app/chat/running"
 	chattools "plume/internal/app/chat/tools"
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/tokens/theme"
 )
 
 // TestReadPendingNoDimAndNoDuplicateInRunningRow 对齐旧版 Electron：
@@ -57,7 +58,7 @@ func TestReadPendingNoDimAndNoDuplicateInRunningRow(t *testing.T) {
 	}
 	msg := &state.ChatMessage{Id: 1, Done: false, ToolCalls: []*state.ToolCallEntry{pendingRead}}
 	v := &state.SessionView{Messages: []*state.ChatMessage{msg}, Cancel: func() {}}
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 
 	var c *ui.Context
 	tt := ui.NewTester(func() {
@@ -126,7 +127,7 @@ func TestRunningRowContinuityAcrossStepsAndToolHold(t *testing.T) {
 	a := &state.App{}
 	m1 := &state.ChatMessage{Id: 10, Done: false}
 	v := &state.SessionView{Messages: []*state.ChatMessage{m1}, Cancel: func() {}}
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 
 	var c *ui.Context
 	tt := ui.NewTester(func() {
@@ -328,7 +329,7 @@ func TestRunningIndicatorStaysBelowSkillToolAndPreservesTailSplice(t *testing.T)
 	}
 	// 默认关闭 ShowThinking：本轮无顶层 ItemThinking 与 ItemReply，运行行仍必须排在工具胶囊下方。
 	a := &state.App{CurrentID: v.Id, Views: map[string]*state.SessionView{v.Id: v}}
-	p := kit.PlumePalette(true, s.Hex("#339cff"), 0)
+	p := theme.Compute(true, s.Hex("#339cff"), 0)
 	tt := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 			chattranscript.BuildTranscript(a, &chattranscript.Host{}, v)
@@ -405,7 +406,7 @@ func TestToolGroupIdentityStableWhenLeadingPendingBashClassifies(t *testing.T) {
 	}
 	v.AnchorSentMessage(userMsg.Id)
 	a := &state.App{CurrentID: v.Id, Views: map[string]*state.SessionView{v.Id: v}}
-	p := kit.PlumePalette(true, s.Hex("#339cff"), 0)
+	p := theme.Compute(true, s.Hex("#339cff"), 0)
 
 	findGroupItem := func(msgs []*state.ChatMessage) (state.TranscriptItem, bool) {
 		for _, it := range chattranscript.BuildTranscriptItems(msgs, true, false) {

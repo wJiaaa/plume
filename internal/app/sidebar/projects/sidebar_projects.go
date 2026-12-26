@@ -10,6 +10,7 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -23,7 +24,7 @@ func (a *view) bindProjectRowDrag(
 	draggable bool,
 	onRightClick func(ui.Point),
 ) (consumeSuppressed func() bool) {
-	return sidebarsess.BindVerticalRowDrag(a.app, btn, sidebarsess.VerticalRowDragSpec{
+	return sidebarsess.BindVerticalRowDrag(a.app, btn, &a.app.SessionList.ProjDrag, sidebarsess.VerticalRowDragSpec{
 		ItemID: projID,
 		Title: func() string {
 			if proj, _ := a.app.FindProject(projID); proj != nil {
@@ -50,41 +51,6 @@ func (a *view) bindProjectRowDrag(
 		},
 		FallbackRects: func() map[string]ui.Rect {
 			return a.app.SessionList.ProjRects
-		},
-		Read: func() sidebarsess.VerticalDragSnapshot {
-			pd := a.app.SessionList.ProjDrag
-			return sidebarsess.VerticalDragSnapshot{
-				Active:   pd.Active,
-				Started:  pd.Started,
-				ItemID:   pd.ProjID,
-				Title:    pd.Title,
-				From:     pd.From,
-				To:       pd.To,
-				StartX:   pd.StartX,
-				StartY:   pd.StartY,
-				DeltaX:   pd.DeltaX,
-				DeltaY:   pd.DeltaY,
-				PointerX: pd.PointerX,
-				PointerY: pd.PointerY,
-				DragY:    pd.DragY,
-			}
-		},
-		Write: func(sn sidebarsess.VerticalDragSnapshot) {
-			a.app.SessionList.ProjDrag = state.SidebarProjectDragState{
-				Active:   sn.Active,
-				Started:  sn.Started,
-				ProjID:   sn.ItemID,
-				Title:    sn.Title,
-				From:     sn.From,
-				To:       sn.To,
-				StartX:   sn.StartX,
-				StartY:   sn.StartY,
-				DeltaX:   sn.DeltaX,
-				DeltaY:   sn.DeltaY,
-				PointerX: sn.PointerX,
-				PointerY: sn.PointerY,
-				DragY:    sn.DragY,
-			}
 		},
 		OnLeftPress: func(pt ui.Point) {
 			sidebarsess.PressSidebarHoverCard(a.app, a.host.Sessions, state.HoverCardProject, projID, true, pt)
@@ -137,7 +103,7 @@ func (a *view) buildSidebarProjectGroup(
 		s.Opacity(func() float32 {
 			_ = a.app.SidebarSignals().WatchDrag()
 			d := a.app.SessionList.ProjDrag
-			if d.Started && d.ProjID == projID {
+			if d.Started && d.ItemID == projID {
 				return 0.4
 			}
 			return 1
@@ -194,7 +160,7 @@ func (a *view) buildSidebarProjectGroup(
 
 		// 没有会话时不挂子节点：不显示空状态文案，也避免上内边距让空项目展开时多出高度（对齐旧 Plume ProjectList.tsx）。
 		ui.Show(hasSessions, func() {
-			anim.PlumeCollapseDynamic(rowKey+"-children", open, reducedFn, func() {
+			display.CollapseDynamic(rowKey+"-children", open, reducedFn, func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(4, 0, 0, 0), s.Gap(2)).Children(func() {
 					if renderTree != nil {
 						renderTree(keyPrefix+"psess-", func() int { return a.projectShownCount(projID) })

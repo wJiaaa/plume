@@ -635,3 +635,232 @@ export default function SessView() {
 	waitForTestText(t, tt, "page:info=sess-live-42|sig=sess-live-42")
 	waitForTestText(t, tt, "modal:info=sess-live-42|sig=sess-live-42")
 }
+
+func TestTSXBlockingModalsSeparatedFromPopoversAcrossSlotsAndWindows(t *testing.T) {
+	mgr, rt, _ := newTestHarness(t)
+	const pluginID = "com.acme.tsx-modal-sep"
+
+	settingsSrc := `
+import { Column, Text, createSignal } from "mygo/ui"
+import { PlumeButton, PlumeDialog, PlumePopover } from "mygo/go"
+export default function SettingsSep() {
+  const [popOpen, setPopOpen] = createSignal(false)
+  const [dlgOpen, setDlgOpen] = createSignal(false)
+  const items = JSON.stringify([{ id: "one", title: "SetPopItem" }])
+  return (
+    <Column style={{ width: "fill", gap: 4 }}>
+      <PlumePopover open={popOpen()} items={items} onClose={() => setPopOpen(false)} onSelect={() => setPopOpen(false)}>
+        <PlumeButton text="OpenSetPop" onClick={() => setPopOpen(true)} />
+      </PlumePopover>
+      <PlumeButton text="CloseSetPop" onClick={() => setPopOpen(false)} />
+      <PlumeButton text="OpenSetModal" onClick={() => setDlgOpen(true)} />
+      <PlumeDialog open={dlgOpen()} title="SetBlockingDlg" cancelLabel="CloseSetModal" onClose={() => setDlgOpen(false)}>
+        <Text>SettingsBlockingBody</Text>
+      </PlumeDialog>
+    </Column>
+  )
+}
+`
+	pageSrc := `
+import { Column, createSignal } from "mygo/ui"
+import { PlumeButton, PlumeConfirmDialog, PlumePopover } from "mygo/go"
+export default function PageSep() {
+  const [popOpen, setPopOpen] = createSignal(false)
+  const [cfmOpen, setCfmOpen] = createSignal(false)
+  const items = JSON.stringify([{ id: "one", title: "PagePopItem" }])
+  return (
+    <Column style={{ width: "fill", gap: 4 }}>
+      <PlumePopover open={popOpen()} items={items} onClose={() => setPopOpen(false)} onSelect={() => setPopOpen(false)}>
+        <PlumeButton text="OpenPagePop" onClick={() => setPopOpen(true)} />
+      </PlumePopover>
+      <PlumeButton text="ClosePagePop" onClick={() => setPopOpen(false)} />
+      <PlumeButton text="OpenPageModal" onClick={() => setCfmOpen(true)} />
+      <PlumeConfirmDialog open={cfmOpen()} title="PageConfirmModal" cancelLabel="ClosePageModal" confirmLabel="OK" onCancel={() => setCfmOpen(false)} onConfirm={() => setCfmOpen(false)} />
+    </Column>
+  )
+}
+`
+	panelSrc := `
+import { Column, createSignal } from "mygo/ui"
+import { PlumeButton, PlumeConfirmDialog } from "mygo/go"
+export default function PopoutPanelSep() {
+  const [cfmOpen, setCfmOpen] = createSignal(false)
+  return (
+    <Column style={{ width: "fill", gap: 4 }}>
+      <PlumeButton text="OpenPopoutModal" onClick={() => setCfmOpen(true)} />
+      <PlumeConfirmDialog open={cfmOpen()} title="PopoutConfirmModal" cancelLabel="ClosePopoutModal" confirmLabel="OK" onCancel={() => setCfmOpen(false)} onConfirm={() => setCfmOpen(false)} />
+    </Column>
+  )
+}
+`
+	uiDir := filepath.Join(t.TempDir(), "ui")
+	if err := os.MkdirAll(uiDir, 0o755); err != nil {
+		t.Fatalf("mkdir ui: %v", err)
+	}
+	files := map[string]string{
+		"Settings.tsx": settingsSrc,
+		"Page.tsx":     pageSrc,
+		"Panel.tsx":    panelSrc,
+	}
+	var assets []pluginapi.AssetDigest
+	for name, content := range files {
+		raw := []byte(content)
+		if err := os.WriteFile(filepath.Join(uiDir, name), raw, 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		sum := sha256.Sum256(raw)
+		assets = append(assets, pluginapi.AssetDigest{Path: "ui/" + name, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(raw))})
+	}
+	rt.mu.Lock()
+	rt.staged[pluginID] = stagedFixture{dir: uiDir, gen: "gen-1", assets: assets}
+	rt.mu.Unlock()
+
+	pageID := externalSlotKey(pluginID, "main-page")
+	panelKey := externalSlotKey(pluginID, "pop-panel")
+	catalog := []ExternalSlotEntry{
+		{
+			PluginID: pluginID, DisplayName: "Sep", Generation: "gen-1", Origin: "local",
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotSettings, ID: "cfg", Title: "Cfg", Presentation: pluginapi.PresentationTSX, Entry: "ui/Settings.tsx"},
+		},
+		{
+			PluginID: pluginID, DisplayName: "Sep", Generation: "gen-1", Origin: "local",
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "main-page", Title: "Page", Presentation: pluginapi.PresentationTSX, Entry: "ui/Page.tsx"},
+		},
+		{
+			PluginID: pluginID, DisplayName: "Sep", Generation: "gen-1", Origin: "local",
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "pop-panel", Title: "Panel", Presentation: pluginapi.PresentationTSX, Entry: "ui/Panel.tsx", MultiInstance: true},
+		},
+	}
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
+		Manager: mgr, Surfaces: pluginsurface.NewState(nil), CatalogFn: func() []ExternalSlotEntry { return catalog },
+	})
+	defer adapter.CloseTSXHost()
+
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		nativeModalMemo := ui.NewMemo(adapter.HasNativeModalOpen)
+		settingsModalMemo := ui.NewMemo(func() bool { return adapter.HasSettingsModalOpen(pluginID) })
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Text(func() string {
+				if nativeModalMemo.Get() {
+					return "native-modal:true"
+				}
+				return "native-modal:false"
+			})
+			ui.Text(func() string {
+				if settingsModalMemo.Get() {
+					return "settings-modal:true"
+				}
+				return "settings-modal:false"
+			})
+			adapter.BuildPluginSettingsBody(pluginID)
+			adapter.BuildRailPage(pageID, 400, 140)
+			adapter.BuildPanelBody(stateplugins.PanelBodyReq{
+				Kind:     panelKey,
+				TabID:    9,
+				WindowID: "popout:panel:9",
+				Popout:   true,
+				Shown:    true,
+			})
+		})
+	}, 720, 620)
+	defer tt.Close()
+	tt.Frame()
+
+	// 1. Page TSX Popover：不置位 HasNativeModalOpen，但保留 HasRailPageOverlay Esc 守卫。
+	if err := tt.Click("OpenPagePop"); err != nil {
+		t.Fatalf("click OpenPagePop: %v", err)
+	}
+	tt.Frame()
+	if !adapter.HasRailPageOverlay(pageID) {
+		t.Fatal("TSX Popover in page must keep HasRailPageOverlay true")
+	}
+	if adapter.HasNativeModalOpen() || !tt.HasText("native-modal:false") {
+		t.Fatalf("TSX Popover in page must NOT activate HasNativeModalOpen, texts=%q", tt.Texts())
+	}
+	if err := tt.Click("PagePopItem"); err != nil {
+		t.Fatalf("click PagePopItem to close popover: %v", err)
+	}
+	tt.Frame()
+
+	// 2. Page TSX PlumeConfirmDialog：响应式置位 HasNativeModalOpen，关闭后复位为 false。
+	if err := tt.Click("OpenPageModal"); err != nil {
+		t.Fatalf("click OpenPageModal: %v", err)
+	}
+	tt.Frame()
+	if !adapter.HasNativeModalOpen() || !tt.HasText("native-modal:true") {
+		t.Fatalf("TSX PlumeConfirmDialog in page must reactively activate HasNativeModalOpen, texts=%q", tt.Texts())
+	}
+	if err := tt.Click("ClosePageModal"); err != nil {
+		t.Fatalf("click ClosePageModal: %v", err)
+	}
+	tt.Frame()
+	if adapter.HasNativeModalOpen() || !tt.HasText("native-modal:false") {
+		t.Fatalf("closing page PlumeConfirmDialog must reactively reset HasNativeModalOpen to false, texts=%q", tt.Texts())
+	}
+
+	// 3. Settings TSX Popover：HasSettingsChildOverlay=true，但 HasSettingsModalOpen=false 且 HasNativeModalOpen=false。
+	if err := tt.Click("OpenSetPop"); err != nil {
+		t.Fatalf("click OpenSetPop: %v", err)
+	}
+	tt.Frame()
+	if !adapter.HasSettingsChildOverlay(pluginID) {
+		t.Fatal("TSX Popover in SlotSettings must keep HasSettingsChildOverlay true")
+	}
+	if adapter.HasSettingsModalOpen(pluginID) || !tt.HasText("settings-modal:false") {
+		t.Fatalf("TSX Popover in SlotSettings must NOT activate HasSettingsModalOpen, texts=%q", tt.Texts())
+	}
+	if adapter.HasNativeModalOpen() {
+		t.Fatal("TSX Popover in SlotSettings must NOT activate HasNativeModalOpen")
+	}
+	if err := tt.Click("SetPopItem"); err != nil {
+		t.Fatalf("click SetPopItem to close settings popover: %v", err)
+	}
+	tt.Frame()
+
+	// 4. Settings TSX PlumeDialog：同时置位 HasSettingsChildOverlay 与 HasSettingsModalOpen（响应式），且不误置主窗非设置 HasNativeModalOpen。
+	if err := tt.Click("OpenSetModal"); err != nil {
+		t.Fatalf("click OpenSetModal: %v", err)
+	}
+	tt.Frame()
+	if !adapter.HasSettingsChildOverlay(pluginID) || !adapter.HasSettingsModalOpen(pluginID) || !adapter.HasSettingsModalOpen("") {
+		t.Fatal("TSX PlumeDialog in SlotSettings must activate both HasSettingsChildOverlay and HasSettingsModalOpen")
+	}
+	if !tt.HasText("settings-modal:true") {
+		t.Fatalf("HasSettingsModalOpen memo must reactively flip to true, texts=%q", tt.Texts())
+	}
+	if adapter.HasNativeModalOpen() {
+		t.Fatal("SlotSettings blocking modal belongs to HasSettingsModalOpen, not main-window non-settings HasNativeModalOpen")
+	}
+	if err := tt.Click("CloseSetModal"); err != nil {
+		t.Fatalf("click CloseSetModal: %v", err)
+	}
+	tt.Frame()
+	if adapter.HasSettingsChildOverlay(pluginID) || adapter.HasSettingsModalOpen(pluginID) || !tt.HasText("settings-modal:false") {
+		t.Fatalf("closing SlotSettings PlumeDialog must reset both flags reactively, texts=%q", tt.Texts())
+	}
+
+	// 5. 弹出窗面板 TSX PlumeConfirmDialog：不得置位主窗口 HasNativeModalOpen。
+	if err := tt.Click("OpenPopoutModal"); err != nil {
+		t.Fatalf("click OpenPopoutModal: %v", err)
+	}
+	tt.Frame()
+	if adapter.HasNativeModalOpen() || !tt.HasText("native-modal:false") {
+		t.Fatalf("popout TSX PlumeConfirmDialog must NOT activate main-window HasNativeModalOpen, texts=%q", tt.Texts())
+	}
+	if err := tt.Click("ClosePopoutModal"); err != nil {
+		t.Fatalf("click ClosePopoutModal: %v", err)
+	}
+	tt.Frame()
+
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("unexpected untracked signal reads: %v", u)
+	}
+	if ow := tt.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("unexpected owned writes: %v", ow)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("unexpected static effects: %v", se)
+	}
+}

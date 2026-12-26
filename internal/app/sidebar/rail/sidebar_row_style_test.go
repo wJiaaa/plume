@@ -10,7 +10,6 @@ import (
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
@@ -114,11 +113,11 @@ func TestSidebarRowStyleDecoratorRenderHoverAndHotDisable(t *testing.T) {
 		{Summary: a.Sessions[2]},
 		{Summary: a.Sessions[3]},
 	}
-	pal := kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(true, state.AccentPresets[0].Color, 0.5)
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(pal))
 		ui.Box().Style(s.Width(280), s.Height(360), s.Padding(8)).Children(func() {
-			BuildSessionTreeNodes(a, h, "sess-", "", nodes, []string{"s-wait", "s-done", "s-ext", "s-idle"}, false, now)
+			buildStaticSessionTreeNodes(a, h, "sess-", "", nodes, false, now)
 		})
 	}, 320, 400)
 	tester.SetLocale("zh-Hans")

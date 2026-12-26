@@ -14,7 +14,6 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
@@ -151,7 +150,7 @@ func BuildCompactionRow(key string, run *session.CompactionRun, reduced bool) {
 }
 
 func buildCompactionStatusOrDivider(pal ui.Reader[theme.Palette], key string, run *session.CompactionRun, reduced bool) {
-	readMsgs := localeMsgsReader(ui.Current(), locales.Messages{})
+	readMsgs := localeMsgsReader()
 	status := strings.ToLower(strings.TrimSpace(run.Status))
 	detail := strings.TrimSpace(run.Note)
 	if run.Manual {
@@ -252,7 +251,7 @@ func BuildRetryRowForLive(a *state.App, view *state.SessionView, scopeKey func(s
 	}
 	c, pal := ui.Current(), theme.Reader()
 	readRed := reducedReader(a, pal, reduced)
-	readMsgs := localeMsgsReader(c, locales.Messages{})
+	readMsgs := localeMsgsReader()
 	nowSig, localRevSig := ui.NewSignal(c.Now()), ui.NewSignal(0)
 	mountNow := c.Now()
 
@@ -406,7 +405,7 @@ func BuildRetryRowForLive(a *state.App, view *state.SessionView, scopeKey func(s
 						})
 					},
 				})
-				detailShown = anim.PlumeCollapseDynamic(scopeKey(rowKey+"-detail-collapse"), expSig, readRed, func() {
+				detailShown = display.CollapseDynamic(scopeKey(rowKey+"-detail-collapse"), expSig, readRed, func() {
 					ui.Box().Key(scopeKey(rowKey+"-detail")).Style(
 						s.Width(s.Fill), s.Padding(8, 10), s.BorderWidth(1),
 						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {

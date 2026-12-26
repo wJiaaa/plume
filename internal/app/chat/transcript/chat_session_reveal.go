@@ -339,7 +339,7 @@ func applyTurnAnchorBubbleArrive(
 	}
 	tracker.arrivedBubbles[msgID] = true
 	mountAt := ui.Current().Now()
-	y0, s0, _ := anim.UserBubbleArriveTransform(0)
+	y0, s0, _ := motion.UserBubbleArriveTransform(0)
 	alphaSig := ui.NewSignal(float32(0))
 	poseSig := ui.NewSignal(s.Transform{Y: y0, Scale: s0, OriginX: s.Frac(1), OriginY: s.Frac(0.5)})
 	row.Style(ui.LiveOpacity(alphaSig), ui.LivePose(poseSig))
@@ -358,7 +358,7 @@ func applyTurnAnchorBubbleArrive(
 			popped, popStartAt = true, f.Now
 			alphaSig.Set(1)
 		}
-		y, sc, done := anim.UserBubbleArriveTransform(f.Now.Sub(popStartAt))
+		y, sc, done := motion.UserBubbleArriveTransform(f.Now.Sub(popStartAt))
 		if done {
 			poseSig.Set(s.Transform{})
 			return false

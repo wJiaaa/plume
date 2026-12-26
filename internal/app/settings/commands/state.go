@@ -242,11 +242,16 @@ func (s *State) ActiveScope(choices []ProjectChoice) commands.Scope {
 	return commands.ScopeUser
 }
 
-// HasChildOverlay 报告当前是否有范围浮层、新建弹窗或删除确认弹窗处于打开态。
+// HasChildOverlay 响应式报告当前是否有范围浮层、新建弹窗或删除确认弹窗处于打开态。
 func (s *State) HasChildOverlay() bool {
 	if s == nil {
 		return false
 	}
+	// 因为外层模态聚合可能在命令页挂载前就查询子浮层态，这里先惰性建好信号并全部订阅，确保后续打开能立即唤醒。
+	s.ensureSignals()
+	_ = s.scopeMenuSig.Get()
+	_ = s.creatingSig.Get()
+	_ = s.deleteOpenSig.Get()
 	return s.ScopeMenuOpen || s.Creating || s.DeleteTarget != nil
 }
 

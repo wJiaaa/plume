@@ -55,6 +55,14 @@ class TestPackageLayoutGate(unittest.TestCase):
         self.assertNotIn("internal/app", cpl.EXACT_RELAXED_FANOUT_DIRS)
         self.assertIn("internal/app/state/extensions/views", cpl.RETIRED_FORBIDDEN_DIRS)
         self.assertIn("internal/app/shell/builtin", cpl.RETIRED_FORBIDDEN_DIRS)
+        self.assertEqual(cpl.MAX_PKG_PROD_FILES, 20)
+        self.assertEqual(
+            cpl.EXACT_RELAXED_PKG_FILES,
+            {
+                "internal/app/state": 30,
+                "internal/app/pluginviews/collab/bots": 30,
+            },
+        )
 
     def test_valid_eight_app_domains_pass(self):
         with tempfile.TemporaryDirectory(prefix="plume-layout-ok-") as root:
@@ -134,6 +142,38 @@ class TestPackageLayoutGate(unittest.TestCase):
                     errors, _ = cpl.check_layout(root)
                     self.assertTrue(errors, f"期望拒绝已退役旧文件回添: {rel_path}")
                     self.assertIn(rel_path, "\n".join(errors))
+
+    def test_exact_relaxed_pkg_files_and_default_20_cap(self):
+        """特批 2 包放宽至 30 且不递归，越界与其余任意包超 20 仍严格拦截。"""
+        with tempfile.TemporaryDirectory(prefix="plume-layout-relaxed-ok-") as root:
+            _build_minimal_valid_repo(root)
+            for idx in range(30):
+                _write_file(root, f"internal/app/state/f{idx}.go", "package state\n")
+                _write_file(root, f"internal/app/pluginviews/collab/bots/f{idx}.go", "package bots\n")
+            for idx in range(20):
+                _write_file(root, f"internal/app/chat/demo/f{idx}.go", "package demo\n")
+            errors, stats = cpl.check_layout(root)
+            self.assertEqual(errors, [], f"期望特批 2 包 30 文件与普通包 20 文件通过，但报错: {errors}")
+            self.assertEqual(stats["max_default_pkg_files"], 20)
+            self.assertEqual(stats["max_pkg_files"], 30)
+
+        cases = (
+            ("internal/app/state", "state", 31, "30"),
+            ("internal/app/pluginviews/collab/bots", "bots", 31, "30"),
+            ("internal/app/state/sub", "sub", 21, "20"),
+            ("internal/app/chat/demo", "demo", 21, "20"),
+        )
+        for rel_dir, pkg_name, count, limit_str in cases:
+            with self.subTest(rel_dir=rel_dir, count=count):
+                with tempfile.TemporaryDirectory(prefix="plume-layout-cap-fail-") as root:
+                    _build_minimal_valid_repo(root)
+                    for idx in range(count):
+                        _write_file(root, f"{rel_dir}/f{idx}.go", f"package {pkg_name}\n")
+                    errors, _ = cpl.check_layout(root)
+                    self.assertTrue(errors, f"期望 {rel_dir} 含 {count} 个生产文件时报错")
+                    joined = "\n".join(errors)
+                    self.assertIn(rel_dir, joined)
+                    self.assertIn(f"硬上限 {limit_str}", joined)
 
 
 def run_cli() -> int:

@@ -82,6 +82,76 @@ func TestGitDiffQueueThrottleAndInflightDedup(t *testing.T) {
 	}
 }
 
+func TestGitDiffQueueCoalescesReloadWhenStatusRevBumpsMidLoad(t *testing.T) {
+	uiQueue := make(chan func(), 64)
+	a := &state.App{RT: &state.Runtime{}}
+	a.RT.BindDispatch(func(fn func()) { uiQueue <- fn })
+	h := &Host{}
+	v := newView(a, h)
+
+	st := &TabState{
+		Cwd:       "/repo-coalesce",
+		StatusRev: 1,
+		Status:    gitutil.Status{IsRepo: true, Root: "/repo-coalesce"},
+	}
+	st.EnsureMaps()
+	st.OpenUnstaged["main.go"] = true
+
+	key := GitChangeDiffKey("main.go", false)
+	started1 := make(chan struct{})
+	release1 := make(chan struct{})
+	var calls atomic.Int32
+
+	v.loadGitDiffCacheEntry(st, key, "main.go", func(ctx context.Context, _ string) (gitutil.FileDiffDetail, error) {
+		calls.Add(1)
+		close(started1)
+		<-release1
+		return gitutil.FileDiffDetail{OldText: "old\n", NewText: "v1\n"}, nil
+	})
+	<-started1
+
+	// 同 StatusRev=1 重复请求仍应去重，不置 NeedsReload。
+	v.loadGitDiffCacheEntry(st, key, "main.go", func(context.Context, string) (gitutil.FileDiffDetail, error) {
+		calls.Add(1)
+		return gitutil.FileDiffDetail{OldText: "old\n", NewText: "dup\n"}, nil
+	})
+	if st.DiffCache[key].NeedsReload {
+		t.Fatal("同 StatusRev 重复请求不应触发 NeedsReload")
+	}
+
+	// 在途加载期间连续两次 StatusRev 推进：必须合并为单次最新重读（跳过中间 v2，最终落定 v3）。
+	st.StatusRev = 2
+	v.loadGitDiffCacheEntry(st, key, "main.go", func(context.Context, string) (gitutil.FileDiffDetail, error) {
+		calls.Add(1)
+		return gitutil.FileDiffDetail{OldText: "old\n", NewText: "v2\n"}, nil
+	})
+	st.StatusRev = 3
+	v.loadGitDiffCacheEntry(st, key, "main.go", func(context.Context, string) (gitutil.FileDiffDetail, error) {
+		calls.Add(1)
+		return gitutil.FileDiffDetail{OldText: "old\n", NewText: "v3\n"}, nil
+	})
+	if !st.DiffCache[key].NeedsReload {
+		t.Fatal("在途状态推进后应置位 NeedsReload 并在首轮完成后合并重读")
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("首轮尚未完成前不应并发启动重读：calls=%d", got)
+	}
+
+	close(release1)
+	drainUntil(t, uiQueue, func() bool {
+		e := st.DiffCache[key]
+		return e != nil && !e.Loading && !e.NeedsReload && e.NewText == "v3\n"
+	})
+
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("连续两次在途状态变更应合并为 1 次重读（总计 2 次调用），实际 calls=%d", got)
+	}
+	entry := st.DiffCache[key]
+	if entry.DiffDoc == nil || entry.NewText != "v3\n" {
+		t.Fatalf("合并重读后展开 Diff 应反映最新内容 v3：newText=%q hasDoc=%v", entry.NewText, entry.DiffDoc != nil)
+	}
+}
+
 func TestGitDiffLoaderCanceledOnDisposeAndSwitchCWD(t *testing.T) {
 	uiQueue := make(chan func(), 64)
 	a := &state.App{RT: &state.Runtime{}}

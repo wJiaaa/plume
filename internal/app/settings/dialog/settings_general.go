@@ -24,7 +24,7 @@ func (a *view) buildGeneralPage() {
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
-	kit.SettingsPageHeader(table.PageHeaderSpec{
+	table.PageHeader(table.PageHeaderSpec{
 		Key:      "general-header",
 		Icon:     icons.Settings2,
 		Title:    locales.SettingsNavGeneral,
@@ -166,9 +166,9 @@ func (a *view) buildGeneralPluginSettingsRows() {
 }
 
 func (a *view) buildBoolSettingRowIcon(icon *ui.SVG, key string, title, detail func() string, read func() bool, onChange func(bool)) {
-	sig := watchDerivedSignal(read)
+	sig := kit.WatchDerivedSignal(read)
 	table.SettingRow(icon, title, detail, func() {
-		kit.SettingsSwitch(key, title, sig, onChange)
+		form.Switch(key, title, sig, onChange)
 	})
 }
 
@@ -210,17 +210,17 @@ func (a *view) buildOpenAtLoginRow() {
 	}
 	sig := ui.NewSignal(readOpenAtLogin())
 	firstSync := true
-	ui.Watch(a.app.Settings.WatchOpenAtLogin, func(_, _ bool) {
+	ui.Watch(a.app.Settings.WatchOpenAtLogin, func(next, _ bool) {
 		if firstSync {
 			firstSync = false
 			return
 		}
-		if next := readOpenAtLogin(); sig.Peek() != next {
+		if sig.Peek() != next {
 			sig.Set(next)
 		}
 	})
 	table.SettingRow(icons.PlayOutline, locales.SettingsLaunchAtLoginTitle, locales.SettingsLaunchAtLoginDetail, func() {
-		kit.SettingsSwitch("set-open-at-login", locales.SettingsLaunchAtLoginTitle, sig, func(on bool) {
+		form.Switch("set-open-at-login", locales.SettingsLaunchAtLoginTitle, sig, func(on bool) {
 			if a.host.ToggleOpenAtLogin != nil {
 				a.host.ToggleOpenAtLogin(on)
 			}
@@ -382,7 +382,7 @@ func (a *view) buildPermissionModeRow() {
 		}
 		return 1
 	}
-	selSig := watchDerivedSignal(func() int {
+	selSig := kit.WatchDerivedSignal(func() int {
 		return resolveIdx(string(a.app.Prefs.ResolvedPermissionMode()))
 	})
 	table.SettingRow(icons.ShieldCheck, locales.SettingsPermissionModeTitle, locales.SettingsPermissionModeDetail, func() {

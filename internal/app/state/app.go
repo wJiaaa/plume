@@ -60,7 +60,6 @@ type App struct {
 
 	// 侧栏与主内容列宽布局
 	SidebarOpen                                  bool
-	SidebarResizer                               kit.EdgeResizerState
 	SidebarScroll, SidebarDrawerScroll           *ui.ScrollState
 	SessionList                                  SessionListState
 	SessionMenuAnchorHandle, ChatTitleMenuHandle ui.Element
@@ -284,10 +283,9 @@ func (a *App) SyncRuntimeConfig() {
 // SavePreferences 在主线程上同步只读配置快照并拍下当前偏好 JSON，交由后台顺序写入器落盘。
 func (a *App) SavePreferences() {
 	a.SyncRuntimeConfig()
-	a.SyncEnvPrefs()
 	body, err := json.MarshalIndent(a.Prefs.Snapshot(), "", "  ")
 	if err != nil {
-		a.ErrorText = err.Error()
+		a.SetErrorText(err.Error())
 		return
 	}
 	if a.RT != nil && a.RT.Data != nil && a.RT.Data.PrefsWriter != nil {

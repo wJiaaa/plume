@@ -3,13 +3,11 @@ package state
 
 import (
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit/pane"
-	statewf "plume/internal/app/state/workflow"
 )
 
 // CloseAllModelMenus 关闭本窗口全部窗格的模型选择菜单并同步窗口聚合遮挡信号。
@@ -57,7 +55,7 @@ func (w *WindowScope) CloseTransientPopovers() {
 		return
 	}
 	a := w.app
-	hadNotify := w.NotifyOpen
+	hadNotify := w.notifyOpen
 	hadSidebarMenu := false
 	hadShortcuts := false
 	if !w.Popout && a != nil {
@@ -288,93 +286,6 @@ func (ps *PaneScope) CloseTransientPopovers() {
 	ps.SyncTransientComposerPopovers()
 }
 
-// WatchFileCandidates 响应式订阅本窗口同名模糊文件签的候选路径菜单状态指针。
-func (w *WindowScope) WatchFileCandidates() *FileCandidatesMenuState {
-	if w == nil {
-		return nil
-	}
-	return watchLazySignal(&w.fileCandidatesSig, w.FileCandidates)
-}
-
-// SetFileCandidates 在主线程更新本窗口同名模糊文件签的候选路径菜单状态并同步原生信号。
-func (w *WindowScope) SetFileCandidates(st *FileCandidatesMenuState) {
-	if w != nil {
-		setLazySignal(&w.FileCandidates, &w.fileCandidatesSig, st)
-	}
-}
-
-// SessionReactiveSignals 透传 state/workflow 单会话细粒度响应式信号类型。
-type SessionReactiveSignals = statewf.SessionReactiveSignals
-
-// Signals 惰性创建并返回本 SessionView 专属的细粒度响应式信号集合（主线程独占）。
-func (v *SessionView) Signals() *SessionReactiveSignals {
-	if v == nil {
-		return nil
-	}
-	if v.signals == nil {
-		v.signals = statewf.NewSessionReactiveSignals()
-	}
-	return v.signals
-}
-
-// SessionSignal 返回指定正式会话 ID 专属的细粒度响应式信号集合（主线程独占）。
-// 空串或纯空白 ID 直接返回 nil 且绝不向 sessionSignals 表写入空键；若视图已存在则合流同一指针。
-func (a *App) SessionSignal(sid string) *SessionReactiveSignals {
-	sid = strings.TrimSpace(sid)
-	if a == nil || sid == "" {
-		return nil
-	}
-	if a.AgentRuntime.sessionSignals == nil {
-		a.AgentRuntime.sessionSignals = map[string]*statewf.SessionReactiveSignals{}
-	}
-	if sig := a.AgentRuntime.sessionSignals[sid]; sig != nil {
-		if v := a.Views[sid]; v != nil && v.signals == nil {
-			v.signals = sig
-		}
-		return sig
-	}
-	var sig *statewf.SessionReactiveSignals
-	if v := a.Views[sid]; v != nil {
-		sig = v.Signals()
-	} else {
-		sig = statewf.NewSessionReactiveSignals()
-	}
-	a.AgentRuntime.sessionSignals[sid] = sig
-	return sig
-}
-
-// ViewSignal 按目标会话 ID 与视图返回合流后的细粒度响应式信号：优先按非空 sid 绑定 App 槽位，草稿回退 view.Signals()。
-func (a *App) ViewSignal(sid string, view *SessionView) *SessionReactiveSignals {
-	if sid == "" && view != nil {
-		sid = view.Id
-	}
-	if a != nil && strings.TrimSpace(sid) != "" {
-		sig := a.SessionSignal(sid)
-		if view != nil && view.signals == nil {
-			view.signals = sig
-		}
-		return sig
-	}
-	if view != nil {
-		return view.Signals()
-	}
-	return nil
-}
-
-// ForgetSessionSignal 在会话删除清理前先唤醒所有仍在订阅该槽位的组件，再从 sessionSignals 表内删除防泄漏。
-func (a *App) ForgetSessionSignal(sid string) {
-	sid = strings.TrimSpace(sid)
-	if a == nil || sid == "" || a.AgentRuntime.sessionSignals == nil {
-		return
-	}
-	if sig, ok := a.AgentRuntime.sessionSignals[sid]; ok {
-		if sig != nil {
-			sig.BumpLifecycle()
-		}
-		delete(a.AgentRuntime.sessionSignals, sid)
-	}
-}
-
 // WatchApprovalsRev 响应式订阅待审批/提问/计划/表单请求队列变更修订号。
 func (a *App) WatchApprovalsRev() uint64 {
 	if a == nil {
@@ -457,51 +368,6 @@ func (a *App) BumpViewsRev() {
 	}
 }
 
-// WatchBypass 响应式订阅本窗口「开启完全访问？」二次确认弹窗状态指针。
-func (c *ConfirmDialogsUIState) WatchBypass() *BypassConfirmState {
-	if c == nil {
-		return nil
-	}
-	return watchLazySignal(&c.bypassSig, c.Bypass)
-}
-
-// SetBypass 在主线程更新本窗口「开启完全访问？」确认弹窗状态并同步原生信号。
-func (c *ConfirmDialogsUIState) SetBypass(st *BypassConfirmState) {
-	if c != nil {
-		setLazySignal(&c.Bypass, &c.bypassSig, st)
-	}
-}
-
-// WatchRevert 响应式订阅本窗口消息撤回二次确认弹窗状态指针。
-func (c *ConfirmDialogsUIState) WatchRevert() *RevertConfirmState {
-	if c == nil {
-		return nil
-	}
-	return watchLazySignal(&c.revertSig, c.Revert)
-}
-
-// SetRevert 在主线程更新本窗口消息撤回确认弹窗状态并同步原生信号。
-func (c *ConfirmDialogsUIState) SetRevert(st *RevertConfirmState) {
-	if c != nil {
-		setLazySignal(&c.Revert, &c.revertSig, st)
-	}
-}
-
-// WatchRetry 响应式订阅本窗口重试回复二次确认弹窗状态指针。
-func (c *ConfirmDialogsUIState) WatchRetry() *RetryConfirmState {
-	if c == nil {
-		return nil
-	}
-	return watchLazySignal(&c.retrySig, c.Retry)
-}
-
-// SetRetry 在主线程更新本窗口重试回复确认弹窗状态并同步原生信号。
-func (c *ConfirmDialogsUIState) SetRetry(st *RetryConfirmState) {
-	if c != nil {
-		setLazySignal(&c.Retry, &c.retrySig, st)
-	}
-}
-
 // DraftView 返回当前尚未落库的首轮草稿会话视图（只读访问器，变更统一走 CreateDraftView/DetachDraftView/DiscardDraftView）。
 func (a *App) DraftView() *SessionView {
 	if a == nil {
@@ -516,4 +382,19 @@ func (a *App) HistorySnapshot() ([]string, int) {
 		return nil, 0
 	}
 	return slices.Clone(a.history), a.historyIdx
+}
+
+// IsSidebarResizerDragging 响应式返回侧栏边缘分隔条是否正处于拖拽调宽态。
+func (a *App) IsSidebarResizerDragging() bool {
+	if l := a.LayoutSignals(); l != nil {
+		return l.IsSidebarResizerDragging()
+	}
+	return false
+}
+
+// SetSidebarResizerDragging 更新侧栏边缘分隔条拖拽态信号（仅由侧栏所有者调用）。
+func (a *App) SetSidebarResizerDragging(dragging bool) {
+	if l := a.LayoutSignals(); l != nil {
+		l.SetSidebarResizerDragging(dragging)
+	}
 }

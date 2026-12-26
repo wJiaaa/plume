@@ -50,7 +50,7 @@ var waitIndicatorChoices = []waitIndicatorChoice{
 	},
 }
 
-func buildWaitIndicatorSection(c *ui.Context, st *State, host Host) {
+func buildWaitIndicatorSection(st *State, host Host) {
 	table.SectionBlock(locales.SettingsStreamingChatGroup, nil, func() {
 		ui.Column().Key("stream-wait-section-body").Style(
 			s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space12),
@@ -68,14 +68,15 @@ func buildWaitIndicatorSection(c *ui.Context, st *State, host Host) {
 				s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space10), s.Align(s.Stretch),
 			).Children(func() {
 				for _, ch := range waitIndicatorChoices {
-					buildWaitIndicatorCard(c, st, host, ch)
+					buildWaitIndicatorCard(st, host, ch)
 				}
 			})
 		})
 	})
 }
 
-func buildWaitIndicatorCard(c *ui.Context, st *State, host Host, ch waitIndicatorChoice) {
+func buildWaitIndicatorCard(st *State, host Host, ch waitIndicatorChoice) {
+	c := ui.Current()
 	r := theme.Reader()
 	isSelected := func() bool {
 		return markdown.NormalizeWaitIndicator(st.cfgSig.Get().WaitIndicator) == ch.kind
@@ -125,7 +126,7 @@ func buildWaitIndicatorCard(c *ui.Context, st *State, host Host, ch waitIndicato
 			ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 				// 极简无多余方框的 32px 居中动效展示区 + 右上角精巧选中角标。
 				ui.Box().Style(s.Width(s.Fill), s.Height(30), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					buildWaitCardPreviewGlyph(c, ch.kind, host, hovered, reducedFn)
+					buildWaitCardPreviewGlyph(ch.kind, host, hovered, reducedFn)
 
 					ui.Show(isSelected, func() {
 						ui.Box().Key("stream-wait-check-"+ch.kind).Style(
@@ -162,7 +163,7 @@ func buildWaitIndicatorCard(c *ui.Context, st *State, host Host, ch waitIndicato
 	})
 }
 
-func buildWaitCardPreviewGlyph(c *ui.Context, kind string, host Host, hovered *ui.Signal[bool], reducedFn func() bool) {
+func buildWaitCardPreviewGlyph(kind string, host Host, hovered *ui.Signal[bool], reducedFn func() bool) {
 	if kind == markdown.StreamWaitBrand {
 		ui.DynamicOn(func() [2]string {
 			id, name := host.activeModel()
@@ -173,7 +174,7 @@ func buildWaitCardPreviewGlyph(c *ui.Context, kind string, host Host, hovered *u
 		return
 	}
 	r := theme.Reader()
-	origin := c.Now()
+	origin := ui.Current().Now()
 	scratch := &thinking.WaitGlyphScratch{}
 	box := ui.Box().Key("stream-wait-glyph-"+kind).Style(s.Width(22), s.Height(22), s.NoShrink(true))
 	box.AccessHidden(true)

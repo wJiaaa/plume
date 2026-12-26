@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -32,7 +31,7 @@ func TestComposerQueueStripKeepsWaitingStatusDuringRevealPump(t *testing.T) {
 	v := newView(a, &Host{})
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-reveal-pump-strip"
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	p.Reduced = true
 
 	tt := ui.NewTester(func() {

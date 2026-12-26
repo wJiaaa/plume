@@ -40,7 +40,7 @@ func TestChildPaneHidesForkButton(t *testing.T) {
 			},
 		},
 	}
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	childPane := pane.NewChatPane("side-pane", pane.ModeChild)
 	childPane.SessionID = "child-1"
 
@@ -337,7 +337,7 @@ func TestCompactionProgressRowsAndManualCompactBubble(t *testing.T) {
 		Id:       "s1",
 		Messages: []*state.ChatMessage{{Id: 1, Seq: 1, Mine: true, Text: "hi", Done: true}},
 	}
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	m := locales.In("")
 
 	stages := []struct {
@@ -437,7 +437,7 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 	a := &state.App{CurrentID: "s1", DataDir: tmp, Views: map[string]*state.SessionView{"s1": sv}}
 	a.AgentRuntime.Workflow.EnsureInit()
 	a.AgentRuntime.Workflow.TodoOpen[sv.UiKey()] = true
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
 
@@ -537,7 +537,7 @@ func TestDeliveryExcludedFromQuestionNavAndChildHooks(t *testing.T) {
 		},
 	}
 	a := &state.App{CurrentID: "child-2", Views: map[string]*state.SessionView{"child-2": childSV}}
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	childPane := pane.NewChatPane("sub-pane", pane.ModeChild)
 	childPane.SessionID = "child-2"
 	briefByID := map[int]string{}
@@ -648,7 +648,7 @@ func TestDeliveryItemHiddenUntilLastReplyRevealedAndSettleHelpers(t *testing.T) 
 	it := state.TranscriptItem{Kind: state.ItemDelivery, Key: "delivery-t1-2", TurnMessages: sv.Messages[1:]}
 	wantTitle := locales.In("").DeliveryCardTitle(1)
 	tt := ui.NewTester(func() {
-		theme.Bind(ui.NewSignal(kit.PlumePalette(false, s.Hex("#3b82f6"), 0)))
+		theme.Bind(ui.NewSignal(theme.Compute(false, s.Hex("#3b82f6"), 0)))
 		v.renderTranscriptRow(rc, it, 8, false)
 	}, 640, 200)
 	defer tt.Close()

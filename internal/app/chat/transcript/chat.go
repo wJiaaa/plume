@@ -53,8 +53,8 @@ func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 			cp = pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 		}
 	}
-	c, pal := ui.Current(), theme.Reader()
-	readMsgs := localeMsgsReader(c)
+	pal := theme.Reader()
+	readMsgs := localeMsgsReader()
 	isChild := cp.Mode == pane.ModeChild
 	isPopout := cp.IsPopout()
 	isModalOpen := func() bool {
@@ -82,8 +82,12 @@ func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 		}
 		r := paneEl.Bounds()
 		cp.PaneRect = r
-		if r.W > 0 && cp.StageW <= 0 && math.Abs(float64(r.W-paneW.Peek())) > 0.5 {
+		if r.W > 0 && math.Abs(float64(r.W-paneW.Peek())) > 0.5 {
 			paneW.Set(r.W)
+			// 因为外层容器缩窄或分屏拖拽可能仅改变实际排版宽，移除 cp.StageW<=0 倒置守卫并同步回写，避免旧值屏蔽布局反馈。
+			if math.Abs(float64(r.W-cp.StageW)) > 0.5 {
+				cp.SetStageW(r.W)
+			}
 		}
 		if r.H > 0 && math.Abs(float64(r.H-paneH.Peek())) > 0.5 {
 			paneH.Set(r.H)
@@ -252,9 +256,6 @@ func (a *view) buildChatStageContent(
 	paneH *ui.Signal[float32],
 	pal ui.Reader[theme.Palette],
 ) {
-	if dock.syncEnvForBuild != nil {
-		dock.syncEnvForBuild()
-	}
 	readRed := a.reducedReader(pal)
 	reveal := setupTranscriptReveal(cp, enterOnMount, func() (string, *state.SessionView) {
 		sk := dock.sessionMemo.Get()
@@ -299,9 +300,6 @@ func (a *view) buildChatStageContent(
 					}),
 				).PassThrough(true).IgnoreInput(func() bool { return !dock.dockWantMemo.Get() }).Children(func() {
 					ui.Show(dock.envDockedShownMemo.Get, func() {
-						if dock.syncEnvForBuild != nil {
-							dock.syncEnvForBuild()
-						}
 						if a.host.BuildEnvironmentCard != nil {
 							curWin := a.app.CurrentWindow()
 							pPrev := curWin.RenderPane
@@ -340,7 +338,7 @@ func (a *view) returnToBottom(vp *state.TranscriptViewport, now time.Time, reduc
 		return
 	}
 	vp.Returning, vp.ReturnEndAt, vp.ReturnGoal = true, now.Add(anim.ReturnGlideDuration), scrollSt.MaxY()
-	scrollSt.ScrollTo(0, math.MaxFloat32, ui.Animation{Duration: anim.ReturnGlideDuration, Ease: anim.EaseOutCubic})
+	scrollSt.ScrollTo(0, math.MaxFloat32, ui.Animation{Duration: anim.ReturnGlideDuration, Ease: ui.EaseOut})
 }
 func (a *view) syncReturnToBottom(vp *state.TranscriptViewport, now time.Time) {
 	if vp == nil || !vp.Returning {
@@ -357,7 +355,7 @@ func (a *view) syncReturnToBottom(vp *state.TranscriptViewport, now time.Time) {
 	if maxY := scrollSt.MaxY(); math.Abs(float64(maxY-vp.ReturnGoal)) > 1 {
 		if rem := vp.ReturnEndAt.Sub(now); rem > 16*time.Millisecond {
 			vp.ReturnGoal = maxY
-			scrollSt.ScrollTo(0, math.MaxFloat32, ui.Animation{Duration: rem, Ease: anim.EaseOutCubic})
+			scrollSt.ScrollTo(0, math.MaxFloat32, ui.Animation{Duration: rem, Ease: ui.EaseOut})
 		}
 	}
 }

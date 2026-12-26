@@ -168,6 +168,72 @@ func TestSettingsBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 	}
 }
 
+func TestSettingsPrewarmAndExitBackdropDoNotBlockUnderlyingWebView(t *testing.T) {
+	app := newSettingsApp(t, t.TempDir(), state.DefaultPreferences(), func(fn func()) { fn() })
+	app.Prefs.SetReduceMotion("off")
+	app.Prefs.SetTheme("light")
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	page := &ui.TestWebView{}
+
+	tester := ui.NewTesterWith(func() {
+		app.winCtx = ui.Current()
+		app.BindWindowMotion(app.winCtx)
+		theme.Bind(theme.StaticReader(p))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			ui.WebView(page).Key("settings-under-wv").Style(s.Width(s.Fill), s.Height(s.Fill))
+			setdialog.BuildSettingsOverlay(&app.App, &app.dialogHost)
+		})
+	}, 1240, 760, ui.TesterOptions{Now: time.Unix(1000, 0)})
+	defer tester.Close()
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	outerPt := ui.Point{X: 12, Y: 12}
+
+	// 1. 触发真实的 3s 空闲 Prewarm 帧：全屏设置遮罩已 Hidden，外围底层 WebView 不得被 covers() 拦截。
+	tester.Advance(3050 * time.Millisecond)
+	tester.Frame()
+	if got := tester.WebViewAt(outerPt); got != page {
+		t.Fatalf("设置弹窗 Prewarm 预热期全屏遮罩不得吃掉底层 WebView 点击，got=%v", got)
+	}
+	tester.Frame()
+
+	// 2. 正式打开设置弹窗：暗幕与模态门控应遮挡底层 WebView。
+	app.Settings.SetOpen(true)
+	tester.Frame()
+	tester.Advance(260 * time.Millisecond)
+	tester.Frame()
+	if got := tester.WebViewAt(outerPt); got != nil {
+		t.Fatalf("设置弹窗打开期暗幕应遮挡底层 WebView，got=%v", got)
+	}
+
+	// 3. 关闭进入退场渐变期：磨砂遮罩仍在淡出，但外围底层 WebView 必须立即可点。
+	app.Settings.SetOpen(false)
+	tester.Frame()
+	tester.Frame()
+	if got := tester.WebViewAt(outerPt); got != page {
+		t.Fatalf("设置弹窗退场期全屏遮罩不得挡住底层 WebView 点击，got=%v", got)
+	}
+
+	// 4. 半途反向重开后再次点击暗幕外围可正常关闭。
+	app.Settings.SetOpen(true)
+	tester.Frame()
+	tester.Advance(260 * time.Millisecond)
+	tester.Frame()
+	if got := tester.WebViewAt(outerPt); got != nil {
+		t.Fatalf("设置弹窗半途重开后应重新遮挡底层 WebView，got=%v", got)
+	}
+	tester.Press(outerPt, 0)
+	tester.Release(outerPt)
+	tester.Frame()
+	if app.Settings.SettingsOpen {
+		t.Fatal("半途重开后点击暗幕外围应关闭设置弹窗")
+	}
+	tester.Advance(300 * time.Millisecond)
+	tester.Frame()
+	assertCleanDialogTestSignals(t, tester)
+}
+
 func formatRatios(xs []float64) string {
 	out := ""
 	for i, v := range xs {

@@ -31,9 +31,6 @@ func TestSidebarNoRebuildOnTimeTickOrUpdatedAt(t *testing.T) {
 	var h *Host
 	projHost := &sidebarproj.Host{
 		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
-		BuildSessionTreeNodes: func(kp, pid string, nodes []state.SessionTreeNode, roots []string, drag bool, ts time.Time) {
-			BuildSessionTreeNodes(a, h, kp, pid, nodes, roots, drag, ts)
-		},
 	}
 	h = &Host{
 		Projects: projHost,
@@ -120,9 +117,6 @@ func TestSidebarNoRebuildOnTitleUpdateAndPlaysReveal(t *testing.T) {
 	var h *Host
 	projHost := &sidebarproj.Host{
 		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
-		BuildSessionTreeNodes: func(kp, pid string, nodes []state.SessionTreeNode, roots []string, drag bool, ts time.Time) {
-			BuildSessionTreeNodes(a, h, kp, pid, nodes, roots, drag, ts)
-		},
 	}
 	h = &Host{
 		Projects: projHost,

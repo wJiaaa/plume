@@ -5,13 +5,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"plume/internal/app/state/kit"
 	"slices"
 	"strings"
 	"time"
 
 	"plume/internal/app/state"
 	"plume/internal/core/workspace/gitutil"
+	"plume/internal/ui/atoms/display"
 )
 
 const fileRefStreamingQuietWindow = 300 * time.Millisecond
@@ -179,7 +179,7 @@ func expandCleanAbsolutePath(rawPath string) (string, bool) {
 }
 
 func buildExternalFileRef(abs string, kind state.WorkspacePathKind, line, endLine int) state.WorkspaceFileRef {
-	disp := kit.ShortenHomePath(abs)
+	disp := display.ShortPath(abs, 0)
 	if kind == state.WorkspacePathDir {
 		disp += string(filepath.Separator)
 	}

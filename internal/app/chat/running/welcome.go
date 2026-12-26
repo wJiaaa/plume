@@ -155,7 +155,8 @@ func (a *view) welcomeDraftFor(cp *state.ChatPane) *pane.ComposerDraftState {
 	return &a.app.Composer.ComposerDraftState
 }
 
-func (a *view) newWelcomeLineMemo(c *ui.Context) *ui.Memo[welcomeLineState] {
+func (a *view) newWelcomeLineMemo() *ui.Memo[welcomeLineState] {
+	c := ui.Current()
 	return ui.NewMemo(func() welcomeLineState {
 		ps := a.app.PluginsSignals()
 		_, _ = ps.WatchLightSlots(), ps.WatchCatalog()
@@ -172,12 +173,13 @@ func (a *view) newWelcomeLayoutMemo(
 	lineMemo *ui.Memo[welcomeLineState],
 ) *ui.Memo[welcomeLayout] {
 	return ui.NewMemo(func() welcomeLayout {
+		_ = a.app.WatchStageNav()
 		st := lineMemo.Get()
 		hasWelcomeLine := st.loading || st.text != ""
 		winW := winSize.Get().Width
 		compact := winW > 0 && winW < kit.CompactWindowWidth
 		if a.app.Composer.Panes.IsSplit() && cp != nil {
-			paneW := cp.StageW
+			paneW := cp.WatchStageW()
 			if paneW <= 0 && paneSize != nil {
 				paneW = paneSize.Get().Width
 			}
@@ -202,7 +204,6 @@ func (a *view) newWelcomeLayoutMemo(
 }
 
 func (a *view) buildWelcomeHero(
-	c *ui.Context,
 	pal ui.Reader[theme.Palette],
 	cp *state.ChatPane,
 	draft *pane.ComposerDraftState,
@@ -211,6 +212,7 @@ func (a *view) buildWelcomeHero(
 	layoutMemo *ui.Memo[welcomeLayout],
 	readRed func() bool,
 ) {
+	c := ui.Current()
 	welcomeShown := draft.WelcomeShown
 	hero := ui.Column().Key(paneScopedKey(cp, "welcome-hero")).Style(
 		s.Width(s.Fill), s.MaxWidth(kit.WelcomeMaxWidth), s.NoShrink(true), s.Align(s.Center),
@@ -263,8 +265,7 @@ func (a *view) buildPersistentComposerStage(cp *state.ChatPane, opts PersistentS
 	pal := theme.Reader()
 	palRed := theme.ReducedOf(pal)
 	readRed := func() bool { return a.app.ReduceMotion() || palRed() }
-	mountedAt := c.Now()
-	lineMemo := a.newWelcomeLineMemo(c)
+	lineMemo := a.newWelcomeLineMemo()
 
 	winSize := c.Size()
 	var paneSize ui.Reader[ui.Size]
@@ -390,9 +391,11 @@ func (a *view) buildPersistentComposerStage(cp *state.ChatPane, opts PersistentS
 				}))
 			body.Children(func() {
 				ui.Show(opts.Centered.Get, func() {
+					// 因为常驻宿主只在启动时挂载一次，所以须在每次真正进入欢迎页时采集当前时间以匹配当下时段问候。
+					enteredAt := c.Now()
 					// 上 9 / 下 11 光学居中，让品牌标志、问候语与极简输入框整体稳落画布视觉中心。
 					ui.Box().Style(s.Width(s.Fill), s.MinHeight(24), s.Grow(9))
-					a.buildWelcomeHero(c, pal, cp, draft, mountedAt, lineMemo, layoutMemo, readRed)
+					a.buildWelcomeHero(pal, cp, draft, enteredAt, lineMemo, layoutMemo, readRed)
 					ui.Box().Style(s.Height(func() s.Length { return s.Px(layoutMemo.Get().composerGap) }), s.NoShrink(true))
 				})
 				ui.Box().Key(paneScopedKey(cp, "welcome-composer-wrap")).Style(

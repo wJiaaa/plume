@@ -146,23 +146,22 @@ func buildStaticVariant(
 	markdownSug *MarkdownSuggestion,
 ) (StaticSkin, error) {
 	colors := map[string]string{
-		"root":        def.root,
-		"window-tint": def.root,
-		"shell":       def.shell,
-		"sidebar":     def.sidebar,
-		"card":        def.card,
-		"input":       def.input,
-		"float":       def.float,
-		"card-hover":  def.cardHover,
-		"elevated":    def.elevated,
-		"ink":         def.ink,
-		"code-fg":     def.ink,
-		"ink-muted":   def.inkMuted,
-		"ink-faint":   def.inkFaint,
-		"accent":      def.accent,
-		"accent-dim":  def.accentDim,
-		"line":        def.line,
-		"line-soft":   def.line,
+		"root":       def.root,
+		"shell":      def.shell,
+		"sidebar":    def.sidebar,
+		"card":       def.card,
+		"input":      def.input,
+		"float":      def.float,
+		"card-hover": def.cardHover,
+		"elevated":   def.elevated,
+		"ink":        def.ink,
+		"code-fg":    def.ink,
+		"ink-muted":  def.inkMuted,
+		"ink-faint":  def.inkFaint,
+		"accent":     def.accent,
+		"accent-dim": def.accentDim,
+		"line":       def.line,
+		"line-soft":  def.line,
 	}
 
 	explicit := make(map[string]bool, len(rawTokens))
@@ -171,8 +170,7 @@ func buildStaticVariant(
 		if !ok {
 			return StaticSkin{}, newCodeError(ErrInvalidColors, fmt.Errorf("invalid hex color %q for %q", raw, k))
 		}
-		hex6 := FormatHex(RGBA{R: rgba.R, G: rgba.G, B: rgba.B, A: 255})
-		applyManifestColorRole(colors, explicit, k, hex6)
+		applyManifestColorRole(colors, explicit, k, rgba)
 	}
 
 	// 未显式指定交互悬停/激活/弱边框色时，按默认前景色 alpha 派生柔和半透明交互层；
@@ -237,14 +235,16 @@ func buildStaticVariant(
 	}, nil
 }
 
-func applyManifestColorRole(colors map[string]string, explicit map[string]bool, key, hex6 string) {
+func applyManifestColorRole(colors map[string]string, explicit map[string]bool, key string, rgba RGBA) {
+	hex6 := FormatHex(RGBA{R: rgba.R, G: rgba.G, B: rgba.B, A: 255})
 	switch key {
 	case "bgRoot", "root":
 		colors["root"] = hex6
-		if !explicit["window-tint"] {
-			colors["window-tint"] = hex6
-		}
 		explicit["root"] = true
+	case "windowTint", "window-tint":
+		// 因为外圈材质叠色允许半透明 #RRGGBBAA，所以 window-tint 保留显式 Alpha 而不强制补齐为 255。
+		colors["window-tint"] = FormatHex(rgba)
+		explicit["window-tint"] = true
 	case "bgMain", "bg", "shell":
 		colors["shell"] = hex6
 		explicit["shell"] = true

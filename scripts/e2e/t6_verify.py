@@ -296,7 +296,7 @@ def seed_session_with_images(home_dir: Path, ws_dir: Path) -> tuple[str, str]:
     return sid, title
 
 
-def run_all_scenarios() -> dict[str, Any]:
+def run_all_scenarios(binary: Optional[Path] = None) -> dict[str, Any]:
     repo_root = Path(__file__).resolve().parents[2]
     root_tmp = Path(tempfile.mkdtemp(prefix="plume-e2e-t6-", dir="/tmp"))
     bin_dir = root_tmp / "bin"
@@ -318,8 +318,12 @@ def run_all_scenarios() -> dict[str, Any]:
         return st
 
     try:
-        print(f"[setup] building temp -tags=e2e binary into {bin_dir}", flush=True)
-        exe = build_temp_e2e_binary(repo_root, bin_dir)
+        if binary is not None and binary.is_file():
+            exe = binary.resolve()
+            print(f"[setup] reusing -tags=e2e binary: {exe}", flush=True)
+        else:
+            print(f"[setup] building temp -tags=e2e binary into {bin_dir}", flush=True)
+            exe = build_temp_e2e_binary(repo_root, bin_dir)
 
         # 写初始隔离偏好（跳过欢迎引导，显式浅色）
         (home_dir / "preferences.json").write_text(
@@ -737,6 +741,12 @@ def _pid_alive(pid: int) -> bool:
 
 
 if __name__ == "__main__":
-    rep = run_all_scenarios()
+    import argparse
+
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--binary", default="", help="可选：复用已构建的 -tags=e2e 二进制")
+    cli_args = ap.parse_args()
+    bin_path = Path(cli_args.binary).resolve() if cli_args.binary else None
+    rep = run_all_scenarios(binary=bin_path)
     print("\n=== T6 BACKGROUND E2E REPORT ===")
     print(json.dumps(rep, ensure_ascii=False, indent=2))

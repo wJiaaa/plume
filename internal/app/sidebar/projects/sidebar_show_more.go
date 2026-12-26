@@ -9,7 +9,6 @@ import (
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
@@ -240,7 +239,7 @@ func (a *view) buildSidebarCarriedPill() {
 					return s.Of(s.Radius(cur.RBtn), s.Background(cur.Float), s.BorderColor(cur.LineSoft))
 				}),
 			).IgnoreInput(true)
-			kit.ApplyPopoverShadow(pill)
+			pill.Style(theme.LivePopoverShadow())
 			pill.Children(func() {
 				ui.Icon(ic).Style(s.Width(14), s.Height(14), s.TextColor(accent), s.NoShrink(true))
 				ui.Text(k.title).Style(s.FontSize(13), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))

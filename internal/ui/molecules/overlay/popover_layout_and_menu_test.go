@@ -367,3 +367,214 @@ func TestCommandMenuForStoreInPlaceRowUpdate(t *testing.T) {
 	}
 	assertNoReactiveIssues(t, tt)
 }
+
+func TestPopoverColumnClampMatchesWebViewCovers(t *testing.T) {
+	t.Run("ltr_negative_shift", func(t *testing.T) {
+		p := theme.Compute(false, theme.AccentBlue, 0.5)
+		p.Reduced = true
+		open := ui.NewSignal(false)
+		page := &ui.TestWebView{}
+		var colEl, anchorEl, cardEl ui.Element
+
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			theme.Bind(theme.StaticReader(p))
+			c.Root().Style(s.Background(p.Shell))
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.WebView(page).Key("clamp-wv-ltr").Style(
+					s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+				)
+				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					ui.Box().Style(s.Width(500), s.Height(s.Fill))
+					colEl = ui.Box().Key("clamp-wv-col").Style(s.Width(470), s.Height(s.Fill)).Children(func() {
+						ui.Box().Style(s.Position(s.Absolute), s.Left(420), s.Top(60), s.Width(40), s.Height(28)).Ref(&anchorEl)
+					})
+				})
+			})
+			Popover(PopoverSpec{
+				Key:          "clamp-wv-pop-ltr",
+				Open:         open.Get,
+				Anchor:       anchorEl,
+				Column:       colEl,
+				Placement:    PlacementBottom,
+				Align:        AlignStart,
+				Width:        200,
+				MotionPreset: MotionInstant,
+				Label:        func() string { return "列约束 LTR 遮挡" },
+				OnCard:       func(card ui.Element) { cardEl = card },
+				Body: func(ui.Element) {
+					MenuItem(MenuItemSpec{Key: "wv-ce-1", Title: func() string { return "示例项" }})
+				},
+			})
+		}, 1000, 480)
+		defer tt.Close()
+
+		tt.Frame()
+		open.Set(true)
+		tt.Frame()
+		tt.Frame()
+
+		got := cardEl.Bounds()
+		if math.Abs(float64(got.X-766)) > 1.0 || math.Abs(float64(got.X+got.W-966)) > 1.0 {
+			t.Fatalf("LTR 视觉边界应为 [766, 966]，got=%+v", got)
+		}
+		midY := got.Y + got.H/2
+		// X=775 位于视觉卡片 [766, 966] 内但位于布局 [788, 988] 外，必须被浮层遮挡。
+		if wv := tt.WebViewAt(ui.Point{X: 775, Y: midY}); wv == page {
+			t.Fatalf("LTR 视觉区内 X=775 (y=%.1f) 应被浮层遮挡，但穿透到了 WebView", midY)
+		}
+		// X=980 位于陈旧布局 [788, 988] 内但位于视觉卡片 [766, 966] 外，必须透传给底层 WebView。
+		if wv := tt.WebViewAt(ui.Point{X: 980, Y: midY}); wv != page {
+			t.Fatalf("LTR 视觉区外 X=980 (y=%.1f) 应透传给底层 WebView，got=%v", midY, wv)
+		}
+		assertNoReactiveIssues(t, tt)
+	})
+
+	t.Run("rtl_positive_shift", func(t *testing.T) {
+		p := theme.Compute(false, theme.AccentBlue, 0.5)
+		p.Reduced = true
+		open := ui.NewSignal(false)
+		page := &ui.TestWebView{}
+		var colEl, anchorEl, cardEl ui.Element
+
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			theme.Bind(theme.StaticReader(p))
+			c.Root().Style(s.Background(p.Shell))
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.WebView(page).Key("clamp-wv-rtl").Style(
+					s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+				)
+				colEl = ui.Box().Key("clamp-wv-rtl-col").Style(
+					s.Position(s.Absolute), s.Left(50), s.Top(0), s.Width(470), s.Height(s.Fill),
+				).Children(func() {
+					ui.Box().Style(s.Position(s.Absolute), s.Left(40), s.Top(60), s.Width(40), s.Height(28)).Ref(&anchorEl)
+				})
+			})
+			Popover(PopoverSpec{
+				Key:          "clamp-wv-pop-rtl",
+				Open:         open.Get,
+				Anchor:       anchorEl,
+				Column:       colEl,
+				Placement:    PlacementBottom,
+				Align:        AlignStart,
+				Width:        200,
+				MotionPreset: MotionInstant,
+				Label:        func() string { return "列约束 RTL 遮挡" },
+				OnCard:       func(card ui.Element) { cardEl = card },
+				Body: func(ui.Element) {
+					MenuItem(MenuItemSpec{Key: "wv-rtl-1", Title: func() string { return "RTL 示例项" }})
+				},
+			})
+		}, 1000, 480)
+		defer tt.Close()
+
+		tt.SetDirection(ui.RightToLeft)
+		tt.Frame()
+		open.Set(true)
+		tt.Frame()
+		tt.Frame()
+
+		got := cardEl.Bounds()
+		if math.Abs(float64(got.X-54)) > 1.0 || math.Abs(float64(got.X+got.W-254)) > 1.0 {
+			t.Fatalf("RTL 视觉边界应为 [54, 254]，got=%+v", got)
+		}
+		midY := got.Y + got.H/2
+		// X=240 位于视觉卡片 [54, 254] 内但位于布局 [12, 212] 外，必须被浮层遮挡。
+		if wv := tt.WebViewAt(ui.Point{X: 240, Y: midY}); wv == page {
+			t.Fatalf("RTL 视觉区内 X=240 (y=%.1f) 应被浮层遮挡，但穿透到了 WebView", midY)
+		}
+		// X=30 位于陈旧布局 [12, 212] 内但位于视觉卡片 [54, 254] 外，必须透传给底层 WebView。
+		if wv := tt.WebViewAt(ui.Point{X: 30, Y: midY}); wv != page {
+			t.Fatalf("RTL 视觉区外 X=30 (y=%.1f) 应透传给底层 WebView，got=%v", midY, wv)
+		}
+		assertNoReactiveIssues(t, tt)
+	})
+}
+
+func TestCommandMenuForStoreCollisionFreeKeysAndReorderClick(t *testing.T) {
+	cases := []struct {
+		name      string
+		thirdKey  string
+		thirdName string
+	}{
+		{name: "hash1_collision", thirdKey: "x#1", thirdName: "literal-hash-1"},
+		{name: "hash2_collision", thirdKey: "x#2", thirdName: "literal-hash-2"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := theme.Compute(false, theme.AccentBlue, 0.5)
+			p.Reduced = true
+			itemsSig := ui.NewSignalFunc([]CommandMenuItem{
+				{Key: "x", Prefix: "/", Name: "first-x", Title: "/first-x", Description: "第一项"},
+				{Key: "x", Prefix: "/", Name: "second-x", Title: "/second-x", Description: "第二项"},
+				{Key: tc.thirdKey, Prefix: "/", Name: tc.thirdName, Title: "/" + tc.thirdName, Description: "带井号项"},
+			}, nil)
+			activeSig := ui.NewSignal(0)
+			var anchor ui.Element
+			picked := -1
+
+			tt := ui.NewTester(func() {
+				theme.Bind(theme.StaticReader(p))
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20)).Children(func() {
+					ui.Spacer()
+					ui.ButtonBase().Key("cm-col-anchor").Style(s.Width(320), s.Height(36)).Label("输入框").Ref(&anchor)
+				})
+				CommandMenu(CommandMenuSpec{
+					Key:       "cm-col-" + tc.name,
+					Anchor:    anchor,
+					WidthMode: WidthMatchAnchor,
+					Label:     func() string { return "无碰撞命令菜单" },
+					Items:     itemsSig.Get,
+					Active:    activeSig.Get,
+					OnSelect:  func(idx int) { picked = idx },
+				})
+			}, 480, 320)
+			defer tt.Close()
+			tt.Frame()
+
+			for _, want := range []string{"第一项", "第二项", "带井号项"} {
+				if !tt.HasText(want) {
+					t.Fatalf("三行项均应完整可见，缺少 %q，texts=%q", want, tt.Texts())
+				}
+			}
+
+			// 验证初始顺序下点击三行分别命中精准索引 0, 1, 2。
+			for wantIdx, lbl := range []string{"/first-x", "/second-x", "/" + tc.thirdName} {
+				picked = -1
+				if err := tt.Click(lbl); err != nil {
+					t.Fatalf("点击 %q 失败：%v", lbl, err)
+				}
+				tt.Frame()
+				if picked != wantIdx {
+					t.Fatalf("初始顺序点击 %q 应返回 idx=%d，got=%d", lbl, wantIdx, picked)
+				}
+			}
+
+			// 重排顺序：将带井号项移至首位并调换两个 x 项，验证仍全部渲染且点击回调指向新索引。
+			itemsSig.Set([]CommandMenuItem{
+				{Key: tc.thirdKey, Prefix: "/", Name: tc.thirdName, Title: "/" + tc.thirdName, Description: "带井号项"},
+				{Key: "x", Prefix: "/", Name: "second-x", Title: "/second-x", Description: "第二项"},
+				{Key: "x", Prefix: "/", Name: "first-x", Title: "/first-x", Description: "第一项"},
+			})
+			tt.Frame()
+			for _, want := range []string{"第一项", "第二项", "带井号项"} {
+				if !tt.HasText(want) {
+					t.Fatalf("重排后三行项均应完整可见，缺少 %q，texts=%q", want, tt.Texts())
+				}
+			}
+			for wantIdx, lbl := range []string{"/" + tc.thirdName, "/second-x", "/first-x"} {
+				picked = -1
+				if err := tt.Click(lbl); err != nil {
+					t.Fatalf("重排后点击 %q 失败：%v", lbl, err)
+				}
+				tt.Frame()
+				if picked != wantIdx {
+					t.Fatalf("重排后点击 %q 应返回 idx=%d，got=%d", lbl, wantIdx, picked)
+				}
+			}
+			assertNoReactiveIssues(t, tt)
+		})
+	}
+}

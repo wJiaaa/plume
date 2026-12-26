@@ -285,7 +285,7 @@ func startPlanHandoff(a *state.App, h *Host, startTurn sessionops.StartTurnFn, s
 	if !startTurn(view, prompt, nil, false, model) {
 		rollbackUI(true)
 		a.SidebarSignals().BumpSessions()
-		bumpComposerDraftForSession(a, "")
+		BumpComposerDraftForSession(a, "")
 		a.ViewSignal(created.ID, view).BumpLifecycle()
 		a.SyncAnyRunning()
 		return fmt.Errorf("plan handoff start turn rejected")
@@ -311,7 +311,7 @@ func startPlanHandoff(a *state.App, h *Host, startTurn sessionops.StartTurnFn, s
 		a.SyncStageNav()
 	}
 	a.SidebarSignals().BumpSessions()
-	bumpComposerDraftForSession(a, "")
+	BumpComposerDraftForSession(a, "")
 	sig := a.ViewSignal(created.ID, view)
 	sig.BumpMessages()
 	sig.BumpRunning()

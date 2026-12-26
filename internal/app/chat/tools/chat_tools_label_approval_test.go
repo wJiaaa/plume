@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
@@ -152,7 +151,7 @@ func TestToolCategoryGroupingAndSpecialChineseLabels(t *testing.T) {
 
 func TestAskUserSwapAndStoppedStatusAndBgTerminalNotice(t *testing.T) {
 	m := locales.In("")
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 
 	// 1. ask_user 区分「已取消」(denied) 与「没人回答」(unanswered)，均非错误。
 	deniedSpans := toolMarkSpans(m, p, toolMarks{status: "denied"}, 12)
@@ -253,7 +252,7 @@ func TestApprovalCardUsesSyntaxHighlightedJSONForNonBashTools(t *testing.T) {
 		},
 	}
 	v := newView(a, &Host{})
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
 
@@ -423,7 +422,7 @@ func TestApprovalCardRendersSummaryWhenDistinctFromTitleAndReason(t *testing.T) 
 			},
 		}
 		v := newView(a, &Host{})
-		p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+		p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 		cp := a.EnsurePanes().Primary
 		cp.SessionID = "s1"
 		tt := ui.NewTester(func() {
@@ -596,7 +595,7 @@ func TestApprovalCardNarrowSidebarNoTitleWrapOrButtonClip(t *testing.T) {
 				},
 			}
 			v := newView(a, &Host{})
-			p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+			p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 			cp := a.EnsurePanes().Primary
 			cp.SessionID = "s1"
 

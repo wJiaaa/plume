@@ -186,7 +186,7 @@ func TestSentAttachmentsLikeMainBubble(t *testing.T) {
 		t.Fatalf("图片附件应是主对话那样能点开的缩略图：%v，texts=%q", err, tt.Texts())
 	}
 	tt.Frame()
-	box := env.app.MainWindow().Lightbox.Active
+	box := env.app.MainWindow().Lightbox.PeekActive()
 	if box == nil || len(box.Images) != 1 || box.Images[0].Path != shot {
 		t.Fatalf("点缩略图应打开这张图的大图：%+v", box)
 	}

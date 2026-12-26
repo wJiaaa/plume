@@ -262,7 +262,7 @@ func (c *Controller) reconcileCatalog(notify bool) bool {
 	c.reconcileScheduled = false
 	changed := false
 	dirtyScopes := map[string]bool{}
-	m := locales.In(currentLocale())
+	m := locales.In(locales.ActiveLocale())
 
 	// 1. 热停用清理：跨全部作用域清理已停用插件的停靠标签。
 	for _, sid := range c.sortedLayoutSessionIDs() {

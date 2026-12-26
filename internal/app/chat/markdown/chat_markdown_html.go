@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/app/state/anim"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
@@ -82,8 +83,8 @@ func (a *view) buildMarkdownDetails(d *parser.Document, blockIdx int, opts *mark
 				if msgID > 0 {
 					if view := a.resolveSessionView(sessionID); view != nil {
 						now := time.Now()
-						if cur := activeUICtx(c); cur != nil {
-							now = cur.Now()
+						if c != nil {
+							now = c.Now()
 						}
 						a.app.HoldTranscriptFor(a.app.WindowPopoutPane(), view, now, shrinking)
 					}
@@ -104,7 +105,7 @@ func (a *view) buildMarkdownDetails(d *parser.Document, blockIdx int, opts *mark
 				})
 			},
 		})
-		bodyShown := anim.PlumeCollapseDynamic("mddetails-body-"+detailsKey, open, readRed, func() {
+		bodyShown := display.CollapseDynamic("mddetails-body-"+detailsKey, open, readRed, func() {
 			if body == "" {
 				return
 			}

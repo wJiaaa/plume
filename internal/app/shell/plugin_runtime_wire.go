@@ -236,7 +236,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 			a.extUI = nil
 		}
 	})
-	extUI.BindNativeSlotsForApp(&a.App, pluginRT, a.hasModalBackdropOpen)
+	extUI.BindNativeSlotsForApp(&a.App, pluginRT, a.watchModalBackdropOpen)
 	a.bindTSXMedia(extUI, store, addCleanup)
 	a.bindTSXInteraction(extUI, addCleanup)
 	a.bindTSXChatPane(extUI, addCleanup)

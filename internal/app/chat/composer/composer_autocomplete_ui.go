@@ -289,11 +289,11 @@ func acMenuMeta(m locales.Messages, ac *state.ComposerAutocompleteState, kind st
 	return m.AcHeaderRefs(), m.AcEmptyRefs()
 }
 
-func projectAutocompleteMenuItems(r ui.Reader[theme.Palette], pc paneComposer, ac *state.ComposerAutocompleteState, kind state.ComposerTriggerKind) []kit.CommandMenuItem {
+func projectAutocompleteMenuItems(r ui.Reader[theme.Palette], pc paneComposer, ac *state.ComposerAutocompleteState, kind state.ComposerTriggerKind) []overlay.CommandMenuItem {
 	if kind == state.TriggerSlash {
 		return ac.SlashCommandMenuItems(func(id string) string { return pc.scoped("ac-item-" + id) })
 	}
-	out := make([]kit.CommandMenuItem, len(ac.Items))
+	out := make([]overlay.CommandMenuItem, len(ac.Items))
 	for i, it := range ac.Items {
 		prefix, name := "", it.Title
 		if kind == state.TriggerDollar && strings.HasPrefix(it.Title, "$") {
@@ -313,7 +313,7 @@ func projectAutocompleteMenuItems(r ui.Reader[theme.Palette], pc paneComposer, a
 				iconColFn = theme.ColorOf(r, func(cur theme.Palette) s.Color { return theme.FileExtColor(extCopy, cur) })
 			}
 		}
-		out[i] = kit.CommandMenuItem{
+		out[i] = overlay.CommandMenuItem{
 			Key:          pc.scoped("ac-item-" + it.Id),
 			Prefix:       prefix,
 			Name:         name,
@@ -329,7 +329,7 @@ func projectAutocompleteMenuItems(r ui.Reader[theme.Palette], pc paneComposer, a
 	return out
 }
 
-func commandMenuItemsEqual(a, b []kit.CommandMenuItem) bool {
+func commandMenuItemsEqual(a, b []overlay.CommandMenuItem) bool {
 	if len(a) != len(b) {
 		return false
 	}
@@ -361,7 +361,7 @@ func (a *view) buildAutocompleteMenuPopoverFor(win *state.WindowScope, ps *state
 	_, initEmpty := acMenuMeta(locales.In(ui.Untrack(c.Locale)), ac, kind)
 	itemsSig := ui.NewSignalFunc(projectAutocompleteMenuItems(r, pc, ac, kind), commandMenuItemsEqual)
 	querySig, activeSig, emptySig := ui.NewSignal(ac.Trigger.Query), ui.NewSignal(ac.Active), ui.NewSignal(initEmpty)
-	ac.MenuViewH = kit.CommandMenuMaxHeight - kit.CommandMenuPadY*2
+	ac.MenuViewH = overlay.CommandMenuMaxHeight - overlay.CommandMenuPadY*2
 
 	firstWatch := true
 	ui.Watch(func() [3]uint64 {
@@ -395,7 +395,7 @@ func (a *view) buildAutocompleteMenuPopoverFor(win *state.WindowScope, ps *state
 		Anchor:    a.resolveAcAnchorEl(pc),
 		Column:    ps.PaneHandle(),
 		WidthMode: overlay.WidthMatchAnchor,
-		MaxHeight: kit.CommandMenuMaxHeight,
+		MaxHeight: overlay.CommandMenuMaxHeight,
 		Label: func() string {
 			lbl, _ := acMenuMeta(locales.In(c.Locale()), a.resolveAcPopoverPaneFor(win, ps).ac, kind)
 			return lbl

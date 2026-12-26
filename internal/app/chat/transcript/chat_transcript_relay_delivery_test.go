@@ -8,7 +8,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -79,7 +78,7 @@ func TestTranscriptRoutesSubagentDeliveryVsRelayUserBubbles(t *testing.T) {
 	}
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	cp.SessionID = sv.Id
-	p := kit.PlumePalette(false, theme.AccentBlue, 0)
+	p := theme.Compute(false, theme.AccentBlue, 0)
 	p.Reduced = true
 
 	tt := ui.NewTester(func() {

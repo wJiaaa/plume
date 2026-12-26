@@ -156,15 +156,15 @@ func (v *view) buildRoot() {
 			}
 		},
 	}, func() {
-		v.buildCanvas(c, palReader, lpMemo, reducedMemo, heroSize, maxSlideW, anim)
+		v.buildCanvas(palReader, lpMemo, reducedMemo, heroSize, maxSlideW, anim)
 	})
 }
 
 func (v *view) buildCanvas(
-	c *ui.Context, palReader ui.Reader[theme.Palette], lpMemo ui.Reader[glassPalette],
+	palReader ui.Reader[theme.Palette], lpMemo ui.Reader[glassPalette],
 	reducedMemo ui.Reader[bool], heroSize, maxSlideW ui.Reader[float32], anim *onboardingAnim,
 ) {
-	bar := c.TitleBar()
+	bar := ui.Current().TitleBar()
 	auraVals := auraShader.NewValues()
 
 	root := ui.Column().Key("ob-root").Style(
@@ -196,12 +196,12 @@ func (v *view) buildCanvas(
 				}
 			})
 
-		v.buildLaunchHero(c, palReader, lpMemo, reducedMemo, heroSize, maxSlideW, anim)
+		v.buildLaunchHero(palReader, lpMemo, reducedMemo, heroSize, maxSlideW, anim)
 	})
 }
 
 func (v *view) buildLaunchHero(
-	c *ui.Context, palReader ui.Reader[theme.Palette], lpMemo ui.Reader[glassPalette],
+	palReader ui.Reader[theme.Palette], lpMemo ui.Reader[glassPalette],
 	reducedMemo ui.Reader[bool], heroSize, maxSlideW ui.Reader[float32], anim *onboardingAnim,
 ) {
 	slideLabelMemo := ui.NewMemo(locales.OnboardingSlideLabel)
@@ -254,7 +254,7 @@ func (v *view) buildLaunchHero(
 							maxWidth:     maxSlideW.Get,
 							reduced:      reducedMemo.Get,
 							onSweepStart: func(origin ui.Point) {
-								v.startWaveAndComplete(c, origin)
+								v.startWaveAndComplete(origin)
 							},
 						})
 					})
@@ -326,10 +326,11 @@ func (v *view) buildBrandBadge(palReader ui.Reader[theme.Palette], size float32,
 }
 
 // startWaveAndComplete 持久化首次完成标记并从 origin 启动全屏液态玻璃波面横扫，揭开底层主界面并恢复全局快捷键。
-func (v *view) startWaveAndComplete(c *ui.Context, origin ui.Point) {
+func (v *view) startWaveAndComplete(origin ui.Point) {
 	if v.st.Wave.Active {
 		return
 	}
+	c := ui.Current()
 	v.complete()
 	sz := c.Size().Peek()
 	if origin.X <= 0 && origin.Y <= 0 {

@@ -556,6 +556,8 @@ func (t *timeline) buildReplySeg(segID uint64) {
 		})
 		return row
 	}
+	// 因为静态段首后续仍可能在同一段内追加同作者流式续条，所以离屏清理必须在静态早退前注册。
+	t.bindSegOffscreenCleanup(itemIDs)
 	if !head.liveAtMount || (head.hasMsg && head.doneInDisplay()) {
 		c.demoteDoneLiveSeg(segID)
 		renderBody()
@@ -614,19 +616,6 @@ func (t *timeline) buildReplySeg(segID uint64) {
 	}
 	if ctx := ui.Current(); ctx != nil {
 		ctx.Post(func() { syncHeightSettled(ui.Untrack(readHeightSettled)) })
-		ui.OnCleanup(func() {
-			// 用户上翻离开底部导致虚拟列表卸载本段时，流式节拍器会停表；异步放行 settled/heightSettled，
-			// 避免已卸载旧段永久占住 activeSpeakerID 阻塞后续成员。
-			if t.follow.Peek() || t.p.disposed {
-				return
-			}
-			items := slices.Clone(itemIDs.Peek())
-			ctx.Post(func() {
-				if !t.p.disposed && !t.follow.Peek() {
-					c.releaseUnmountedItems(items)
-				}
-			})
-		})
 	}
 	ui.Watch(readHeightSettled, func(ok, _ bool) { syncHeightSettled(ok) })
 }

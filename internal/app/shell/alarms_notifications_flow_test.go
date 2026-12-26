@@ -310,7 +310,7 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 	if h.app.MainWindow().ActivePluginRailPage != "ext:plume.bots:bots" {
 		t.Fatalf("AutoReadOnPage 通知应优先跳转到对应独立页，got=%q", h.app.MainWindow().ActivePluginRailPage)
 	}
-	if h.app.MainWindow().NotifyOpen {
+	if h.app.MainWindow().IsNotifyOpen() {
 		t.Fatal("点击通知后应关闭通知浮层")
 	}
 	itemsOnPage := h.app.actions.NotificationItems(locales.In("zh-Hans"))

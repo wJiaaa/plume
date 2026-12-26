@@ -456,3 +456,99 @@ func TestGroupTimelineSwitchAwayMidStreamDemotesCompletedSegOnReturn(t *testing.
 	}
 	e.assertClean()
 }
+
+// TestGroupTimelineStaticHeadFollowupOffscreenReleasesNextSpeaker 验证静态已完成段首后追加同作者流式续条时，
+// 上翻离屏卸载仍会释放续条的 settled/heightSettled（不会死锁 activeSpeakerID），且仍在挂载态的项不会被误放行。
+func TestGroupTimelineStaticHeadFollowupOffscreenReleasesNextSpeaker(t *testing.T) {
+	const (
+		gid  = "g000000000025"
+		botA = "b000000000001"
+		botB = "b000000000002"
+	)
+	// rounds=50 为偶数，末尾静态已完成消息作者为 botB。
+	bridge, host, lastSeq := seedAlternatingLongGroup(gid, 50)
+	e, rec, _ := mountVirtualTimelineEnv(t, bridge, host, ui.NewSignal(false))
+	e.click("长历史虚拟列表群")
+	e.settle()
+
+	c := e.workspace().conv(gid)
+	st := rec.back[len(rec.back)-1].Scroll
+	headID := c.ensureRows().msgID[lastSeq]
+	headEntry, ok := c.rowEntryByID(headID)
+	if !ok || headEntry.liveAtMount || headEntry.author != botB {
+		t.Fatalf("前置失败：末尾段首应为 botB 静态已完成消息：ok=%v entry=%+v", ok, headEntry)
+	}
+
+	// 同作者 botB 向该静态段追加一条流式续条，随后排队 botA 接力。
+	turnAt := testNow.UnixMilli()
+	bridge.groups.rounds[gid] = append(bridge.groups.rounds[gid], replyRound{
+		Seq: lastSeq - 1, Goal: "静态段首续条离屏测试", At: turnAt,
+		Jobs: []replyJob{
+			{ID: 401, Round: lastSeq - 1, BotID: botB, SessionID: "gs-static-head-b", By: authorUser, State: jobRunning, StartedAt: turnAt + 50},
+			{ID: 402, Round: lastSeq - 1, BotID: botA, SessionID: "gs-static-head-a", By: botB, State: jobQueued, StartedAt: turnAt + 60},
+		},
+	})
+	bridge.groups.active[gid] = true
+	host.setLive("gs-static-head-b", memberLive{Running: true, Text: "小猫续条正在流式输出"})
+	bridge.emitActivity(gid)
+	e.settle()
+
+	followB := c.ensureRows().lookupJob(bridge.groups.rounds[gid][0].Jobs[0])
+	if followB == nil || followB.settled == nil {
+		t.Fatal("前置失败：未找到同作者流式续条记录")
+	}
+	sg, _, exists := c.segByID(headID)
+	if !exists || len(sg.items) < 2 || sg.items[len(sg.items)-1] != followB.id {
+		t.Fatalf("续条应合并进静态段首所在同一段：exists=%v seg=%+v followB=%d", exists, sg, followB.id)
+	}
+	if followB.mountCount <= 0 {
+		t.Fatalf("续条可见挂载后 mountCount 应大于 0，got=%d", followB.mountCount)
+	}
+
+	// 模拟流式 Markdown 正在放字积压（settled=false）；仍在挂载态时直接调用 releaseUnmountedItems 不得误放行。
+	followB.settled.Set(false)
+	e.tt.Frame()
+	c.releaseUnmountedItems([]uint64{followB.id})
+	if followB.settled.Peek() {
+		t.Fatal("仍处于挂载态（mountCount>0）的流式续条不应被 releaseUnmountedItems 提前放行")
+	}
+
+	// 用户上翻离开底部使静态段首及其流式续条一同滚出虚拟视口，清理回调应放行续条的 settled/heightSettled。
+	e.tt.Scroll(ui.Point{X: 600, Y: 360}, 0, -240)
+	e.settle()
+	st.ScrollTo(0, 0)
+	e.settle()
+	if followB.mountCount != 0 {
+		t.Fatalf("滚出视口后续条 mountCount 应归零，got=%d", followB.mountCount)
+	}
+	if !followB.settled.Peek() || (followB.heightSettled != nil && !followB.heightSettled.Peek()) {
+		t.Fatalf("静态段首上的同作者流式续条离屏后应放行 settled/heightSettled：settled=%v heightSettled=%v",
+			followB.settled.Peek(), followB.heightSettled != nil && followB.heightSettled.Peek())
+	}
+
+	// 续条后台落库且下一位成员 botA 开始回复，activeSpeakerID 不得被续条死锁。
+	replyBSeq := lastSeq + 1
+	bridge.groups.msgs[gid] = append(bridge.groups.msgs[gid], groupMessage{
+		Seq: replyBSeq, Author: botB, Text: "小猫续条已完成", At: turnAt + 1000,
+		Round: lastSeq - 1, ReplyTo: lastSeq - 1, By: authorUser, StartedAt: turnAt + 50,
+	})
+	bridge.groups.rounds[gid][0].Jobs[0].State = jobDone
+	bridge.groups.rounds[gid][0].Jobs[0].ReplySeq = replyBSeq
+	bridge.groups.rounds[gid][0].Jobs[1].State = jobRunning
+	host.setLive("gs-static-head-b", memberLive{})
+	host.setLive("gs-static-head-a", memberLive{Running: true, Text: "小狐顺利接力开始回复"})
+	bridge.emitActivity(gid)
+	e.settle()
+
+	if active := c.activeSpeakerID(e.workspace().deps); active == followB.id {
+		t.Fatalf("续条落库并已离屏放行后不应继续占住 activeSpeakerID=%d", active)
+	}
+	nextA := c.ensureRows().lookupJob(bridge.groups.rounds[gid][0].Jobs[1])
+	if nextA == nil {
+		t.Fatal("未找到下一位接力成员 botA 的行记录")
+	}
+	if ui.Untrack(func() bool { return c.isDisplayWaiting(nextA.id, e.workspace().deps) }) {
+		t.Fatal("续条已离屏放行并落库后，下一位成员 botA 不应被死锁在「等着接话」")
+	}
+	e.assertClean()
+}

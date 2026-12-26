@@ -3,7 +3,6 @@ package rail
 
 import (
 	"image/color"
-	"plume/internal/ui/tokens/theme"
 	"testing"
 	"time"
 
@@ -14,11 +13,11 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestRailMetersHiddenWhenEmpty(t *testing.T) {
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	countButtons := func(readMeters func() []stateplugins.RailMeterItem) int {
@@ -90,7 +89,7 @@ func TestRailMetersDualRingHoverRefreshAndClickSettings(t *testing.T) {
 		},
 	}
 
-	p := kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(true, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -172,7 +171,7 @@ func TestRailMetersCapAtFour(t *testing.T) {
 		ToggleCmdK:              func() {},
 		UnreadNotificationCount: func() int { return 0 },
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -201,7 +200,7 @@ func TestRailMetersCapAtFour(t *testing.T) {
 }
 
 func TestTopRightMetersPlacementOverflowAndPopoverDownward(t *testing.T) {
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	// 场景 1：1000px 宽窗下 2 个插件应渲染在顶部右上角，且左侧栏底栏「设置」行保持纯净（不出现用量环）。
@@ -355,7 +354,7 @@ func TestRailMeterPopoverDelegatesToRenderPopover(t *testing.T) {
 		PluginSlotsHost:         PluginSlotsHost{RailMeters: func() []stateplugins.RailMeterItem { return items }},
 		UnreadNotificationCount: func() int { return 0 },
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {

@@ -118,7 +118,7 @@ func TestLightboxOpensAndClosesWithAnimation(t *testing.T) {
 	settledFadeCorner := tester.Image().RGBAAt(5, 5)
 	a.CloseImageLightbox()
 	tester.Frame()
-	if a.MainWindow().Lightbox.Active != nil {
+	if a.MainWindow().Lightbox.PeekActive() != nil {
 		t.Fatal("expected Lightbox logical state cleared immediately")
 	}
 	tester.Advance(32 * time.Millisecond)
@@ -319,8 +319,8 @@ func TestLightboxSlideTransitionAndModalTabFocus(t *testing.T) {
 	tester.Frame()
 	tester.Frame()
 	tester.Advance(54 * time.Millisecond)
-	if a.MainWindow().Lightbox.Active.Index != 2 {
-		t.Fatalf("expected index 2 after clicking next, got %d", a.MainWindow().Lightbox.Active.Index)
+	if a.MainWindow().Lightbox.PeekActive().Index != 2 {
+		t.Fatalf("expected index 2 after clicking next, got %d", a.MainWindow().Lightbox.PeekActive().Index)
 	}
 	clickMidImg := tester.Image()
 	if _, gMid := lightboxColorBounds(clickMidImg, isGreenTint); gMid == 0 {
@@ -339,8 +339,8 @@ func TestLightboxSlideTransitionAndModalTabFocus(t *testing.T) {
 	a.Prefs.SetReduceMotion("on")
 	tester.Key(0, ui.KeyRight)
 	tester.Frame()
-	if a.MainWindow().Lightbox.Active.Index != 0 {
-		t.Fatalf("expected wrap to index 0 under ReduceMotion, got %d", a.MainWindow().Lightbox.Active.Index)
+	if a.MainWindow().Lightbox.PeekActive().Index != 0 {
+		t.Fatalf("expected wrap to index 0 under ReduceMotion, got %d", a.MainWindow().Lightbox.PeekActive().Index)
 	}
 	if _, blueLeft := lightboxColorBounds(tester.Image(), isBlueTint); blueLeft != 0 {
 		t.Fatalf("expected no departing slide under ReduceMotion, leftover blue=%d", blueLeft)
@@ -354,15 +354,15 @@ func TestLightboxSlideTransitionAndModalTabFocus(t *testing.T) {
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
-	if a.MainWindow().Lightbox.Active == nil || a.MainWindow().Lightbox.Active.Index != 2 {
-		t.Fatalf("expected Shift+Tab + Enter from next button to activate prev button (index 0->2), got lb=%+v", a.MainWindow().Lightbox.Active)
+	if a.MainWindow().Lightbox.PeekActive() == nil || a.MainWindow().Lightbox.PeekActive().Index != 2 {
+		t.Fatalf("expected Shift+Tab + Enter from next button to activate prev button (index 0->2), got lb=%+v", a.MainWindow().Lightbox.PeekActive())
 	}
 	tester.Key(0, ui.KeyTab)
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
-	if a.MainWindow().Lightbox.Active == nil || a.MainWindow().Lightbox.Active.Index != 0 {
-		t.Fatalf("expected Tab + Enter from prev button to activate next button (index 2->0), got lb=%+v", a.MainWindow().Lightbox.Active)
+	if a.MainWindow().Lightbox.PeekActive() == nil || a.MainWindow().Lightbox.PeekActive().Index != 0 {
+		t.Fatalf("expected Tab + Enter from prev button to activate next button (index 2->0), got lb=%+v", a.MainWindow().Lightbox.PeekActive())
 	}
 	for i := 0; i < 12; i++ {
 		tester.Key(0, ui.KeyTab)
@@ -375,29 +375,29 @@ func TestLightboxSlideTransitionAndModalTabFocus(t *testing.T) {
 	// 7. 单击图片本体切换缩放不关闭：1× 态单击放大到 2×，放大态单击回正 1×；点击暗幕空白处才关闭。
 	tester.ClickAt(ui.Point{X: 500, Y: 350})
 	tester.Frame()
-	if a.MainWindow().Lightbox.Active == nil || a.MainWindow().Lightbox.Active.Scale <= 1.05 {
-		t.Fatalf("1× 态单击图片本体应放大到 2× 且绝不关闭灯箱，got=%+v", a.MainWindow().Lightbox.Active)
+	if a.MainWindow().Lightbox.PeekActive() == nil || a.MainWindow().Lightbox.PeekActive().Scale <= 1.05 {
+		t.Fatalf("1× 态单击图片本体应放大到 2× 且绝不关闭灯箱，got=%+v", a.MainWindow().Lightbox.PeekActive())
 	}
 	tester.ClickAt(ui.Point{X: 500, Y: 350})
 	tester.Frame()
-	if a.MainWindow().Lightbox.Active == nil || a.MainWindow().Lightbox.Active.Scale > 1.05 {
-		t.Fatalf("放大态单击图片本体应回正 1× 且绝不关闭灯箱，got=%+v", a.MainWindow().Lightbox.Active)
+	if a.MainWindow().Lightbox.PeekActive() == nil || a.MainWindow().Lightbox.PeekActive().Scale > 1.05 {
+		t.Fatalf("放大态单击图片本体应回正 1× 且绝不关闭灯箱，got=%+v", a.MainWindow().Lightbox.PeekActive())
 	}
 
 	// + 快捷键进入放大态后单击图片本体同样只回正不误关；最后点击暗幕空白处关闭。
 	tester.Key(0, ui.KeyEqual)
 	tester.Frame()
-	if a.MainWindow().Lightbox.Active == nil || a.MainWindow().Lightbox.Active.Scale <= 1.05 {
-		t.Fatalf("按 + 键后应进入放大态，got=%+v", a.MainWindow().Lightbox.Active)
+	if a.MainWindow().Lightbox.PeekActive() == nil || a.MainWindow().Lightbox.PeekActive().Scale <= 1.05 {
+		t.Fatalf("按 + 键后应进入放大态，got=%+v", a.MainWindow().Lightbox.PeekActive())
 	}
 	tester.ClickAt(ui.Point{X: 500, Y: 350})
 	tester.Frame()
-	if a.MainWindow().Lightbox.Active == nil {
+	if a.MainWindow().Lightbox.PeekActive() == nil {
 		t.Fatal("放大态单击图片本体不应误关灯箱")
 	}
 	tester.ClickAt(ui.Point{X: 10, Y: 10})
 	tester.Frame()
-	if a.MainWindow().Lightbox.Active != nil {
+	if a.MainWindow().Lightbox.PeekActive() != nil {
 		t.Fatal("点击暗幕空白区域应关闭灯箱")
 	}
 }
@@ -443,7 +443,7 @@ func TestDocumentMarkdownMultiImageLightboxInPopoutPanelWindow(t *testing.T) {
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
-	lb := panelWin.Lightbox.Active
+	lb := panelWin.Lightbox.PeekActive()
 	if lb == nil || lb.PaneID != "popout:panel:9" || len(lb.Images) != 2 || lb.Index != 1 {
 		t.Fatalf("独立面板窗文档多图灯箱状态异常：got=%+v", lb)
 	}
@@ -454,8 +454,8 @@ func TestDocumentMarkdownMultiImageLightboxInPopoutPanelWindow(t *testing.T) {
 		t.Fatalf("独立面板窗点击上一张失败：%v", err)
 	}
 	tester.Frame()
-	if panelWin.Lightbox.Active.Index != 0 || !tester.HasText("1 / 2") {
-		t.Fatalf("独立面板窗点击上一张后应切到 1 / 2，idx=%d texts=%q", panelWin.Lightbox.Active.Index, tester.Texts())
+	if panelWin.Lightbox.PeekActive().Index != 0 || !tester.HasText("1 / 2") {
+		t.Fatalf("独立面板窗点击上一张后应切到 1 / 2，idx=%d texts=%q", panelWin.Lightbox.PeekActive().Index, tester.Texts())
 	}
 }
 

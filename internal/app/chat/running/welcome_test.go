@@ -2,6 +2,7 @@ package running
 
 import (
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,7 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -93,7 +94,7 @@ func TestWelcomeAlwaysCenteredHorizontallyAndVerticallyAcrossWindowSizes(t *test
 	var paneBox, compEl ui.Element
 	host := &Host{}
 
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
 		centeredMemo := ui.NewMemo(centeredSig.Get)
@@ -161,4 +162,133 @@ func TestWelcomeAlwaysCenteredHorizontallyAndVerticallyAcrossWindowSizes(t *test
 	tester.Resize(1440, 900)
 	compHSig.Set(185)
 	settleAndAssertCentered("zoomed-1440x900-multiline")
+}
+
+func TestWelcomeHeroUpdatesGreetingOnReentryAcrossTimeOfDay(t *testing.T) {
+	app := &state.App{
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+	}
+	app.Prefs.SetReduceMotion("on")
+	app.EnsurePanes()
+
+	centeredSig := ui.NewSignal(true)
+	composerMounts := 0
+	host := &Host{}
+	p := theme.Compute(false, s.RGB(59, 130, 246), 0)
+
+	morning := time.Date(2026, 12, 7, 8, 0, 0, 0, time.Local)
+	tester := ui.NewTesterWith(func() {
+		theme.Bind(theme.StaticReader(p))
+		centeredMemo := ui.NewMemo(centeredSig.Get)
+		BuildPersistentComposerStage(app, host, app.PrimaryPane(), PersistentStageOptions{
+			Centered: centeredMemo,
+		}, func() {
+			composerMounts++
+			ui.Box().Key("mock-welcome-composer").Style(s.Width(s.Fill), s.Height(80))
+		})
+	}, 1100, 760, ui.TesterOptions{Now: morning, ReduceMotion: true})
+	defer tester.Close()
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	tester.Frame()
+
+	hasPrefix := func(sub string) bool {
+		for _, txt := range tester.Texts() {
+			if strings.Contains(txt, sub) {
+				return true
+			}
+		}
+		return false
+	}
+
+	m := locales.In("zh-Hans")
+	if !hasPrefix(m.WelcomeGreetingEarlyMorning()) {
+		t.Fatalf("早间首次进入欢迎页应显示早间问候 %q，实际 texts=%q", m.WelcomeGreetingEarlyMorning(), tester.Texts())
+	}
+
+	// 进入对话态（关闭欢迎页），推进测试时钟 13 小时至晚间 21:00，再新建对话重入欢迎页。
+	centeredSig.Set(false)
+	tester.Frame()
+	tester.Advance(13 * time.Hour)
+	centeredSig.Set(true)
+	tester.Frame()
+	tester.Frame()
+
+	if !hasPrefix(m.WelcomeGreetingEvening()) {
+		t.Fatalf("晚间重入欢迎页应刷新为晚间问候 %q，实际 texts=%q", m.WelcomeGreetingEvening(), tester.Texts())
+	}
+	if hasPrefix(m.WelcomeGreetingEarlyMorning()) {
+		t.Fatalf("晚间重入欢迎页不应残留启动时的早间问候，实际 texts=%q", tester.Texts())
+	}
+	if composerMounts != 1 {
+		t.Fatalf("欢迎页重入不应重建常驻输入框，mounts=%d", composerMounts)
+	}
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if st := tester.StaticEffects(); len(st) > 0 {
+		t.Fatalf("static effects: %v", st)
+	}
+	if ow := tester.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("owned writes: %v", ow)
+	}
+}
+
+func TestWelcomeLayoutReactsToSplitPaneStageW(t *testing.T) {
+	app := &state.App{
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+	}
+	app.Prefs.SetReduceMotion("on")
+	left := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
+	left.StageW = 1100
+	right := pane.NewChatPane(pane.SecondaryID, pane.ModeFull)
+	right.StageW = 700
+	app.Composer.Panes.Primary = left
+	app.Composer.Panes.Secondary = right
+	app.Composer.Panes.ActiveID = left.ID
+
+	centeredSig := ui.NewSignal(true)
+	host := &Host{}
+	p := theme.Compute(false, s.RGB(59, 130, 246), 0)
+
+	tester := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
+		centeredMemo := ui.NewMemo(centeredSig.Get)
+		BuildPersistentComposerStage(app, host, left, PersistentStageOptions{
+			Centered: centeredMemo,
+		}, func() {
+			ui.Box().Key("split-welcome-composer").Style(s.Width(s.Fill), s.Height(80))
+		})
+	}, 1800, 760)
+	defer tester.Close()
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	tester.Frame()
+
+	logoWide, ok := tester.Find("Plume Logo")
+	if !ok || math.Abs(float64(logoWide.W-70)) > 1.5 {
+		t.Fatalf("1100px 分屏欢迎页 Logo 应为标准 70px，ok=%v rect=%+v", ok, logoWide)
+	}
+
+	left.SetStageW(600)
+	tester.Frame()
+	tester.Frame()
+	logoCompact, ok := tester.Find("Plume Logo")
+	if !ok || math.Abs(float64(logoCompact.W-56)) > 1.5 {
+		t.Fatalf("600px 分屏欢迎页 Logo 应响应式切换为紧凑 56px，ok=%v rect=%+v", ok, logoCompact)
+	}
+
+	left.SetStageW(1100)
+	tester.Frame()
+	tester.Frame()
+	logoRestored, ok := tester.Find("Plume Logo")
+	if !ok || math.Abs(float64(logoRestored.W-70)) > 1.5 {
+		t.Fatalf("恢复 1100px 分屏后 Logo 应回到标准 70px，ok=%v rect=%+v", ok, logoRestored)
+	}
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if ow := tester.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("owned writes: %v", ow)
+	}
 }

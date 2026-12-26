@@ -1,21 +1,16 @@
 // format.go 提供「拍档」视图的纯函数：左栏排序与过滤、状态档位、头像轮换、权限档位换算、
-// 群主接任与项目显示名，以及群消息时间线分段聚合、整段复制正文与间距判断。
+// 群主接任与项目显示名，以及群消息格式化、间距判断与任务队列展示辅助。
 package bots
 
 import (
 	"cmp"
-	"math"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/pluginsurface"
-	"plume/internal/ui/tokens/theme"
 )
 
 // nowFunc 供测试固定当前时间。
@@ -126,6 +121,37 @@ func sortedBotIDs(bots []botRecord, meta func(string) sessionMeta, query string)
 		out[i] = it.id
 	}
 	return out
+}
+
+// sortedGroupIDs 按左栏排序（见 compareSidebar）返回没归档的群组 ID；query 非空时只保留名称包含它的项（不区分大小写）。
+func sortedGroupIDs(groups []groupRecord, query string) []string {
+	return groupIDs(groups, query, false)
+}
+
+// archivedGroupIDs 返回已归档的群组 ID，按最近消息倒序。
+func archivedGroupIDs(groups []groupRecord, query string) []string {
+	return groupIDs(groups, query, true)
+}
+
+func groupIDs(groups []groupRecord, query string, archived bool) []string {
+	q := strings.ToLower(strings.TrimSpace(query))
+	list := make([]sidebarKey, 0, len(groups))
+	for _, g := range groups {
+		if g.Archived != archived || (q != "" && !strings.Contains(strings.ToLower(g.Name), q)) {
+			continue
+		}
+		k := sidebarKey{id: g.ID, at: max(g.LastAt, g.CreatedAt)}
+		if !archived {
+			k.pinned, k.order = g.Pinned, g.Order
+		}
+		list = append(list, k)
+	}
+	slices.SortStableFunc(list, compareSidebar)
+	ids := make([]string, len(list))
+	for i, k := range list {
+		ids[i] = k.id
+	}
+	return ids
 }
 
 // nextAvatar 给新拍档分一只还没被用过的小动物；全部用过后按数量轮换。
@@ -398,215 +424,4 @@ func (c *groupConv) mergeQueuedNames(ws *botsWorkspace) string {
 		}
 	}
 	return strings.Join(names, locales.BotsNameSeparator())
-}
-
-const (
-	// timelineRowAnchorBit 标记群聊虚拟列表末尾的活跃回合聚合行（避免与正整数段 ID 冲突）。
-	timelineRowAnchorBit uint64 = 1 << 63
-	timelineRowEmpty     uint64 = ^uint64(0)
-	timelineRowQueued    uint64 = ^uint64(0) - 1
-
-	liveInsertPending uint8 = 1
-	liveInsertShown   uint8 = 2
-)
-
-// groupTurnAnchor 管理群聊发送与编辑重发后的活跃回合最小高锚定、220ms 滑到位、中断冻结及并发插话从零长出。
-type groupTurnAnchor struct {
-	minHeight        *ui.Signal[float32]
-	seqSig           *ui.Signal[int64]
-	seq              int64
-	lastTriggeredSeq int64
-	arrivedSeq       int64
-	gliding          bool
-	pending          bool
-	frozen           bool
-	fromEdit         bool
-	skipDelay        bool
-	glideEndAt       time.Time
-	glideGoal        float32
-	liveInserts      map[int64]uint8
-
-	turnSegID    uint64
-	turnRowH     float32
-	turnContentH float32
-	isTurnLive   func() bool
-
-	listEl *ui.ListElement[uint64, uint64]
-	scroll *ui.ScrollState
-	follow *ui.Signal[bool]
-	ctx    *ui.Context
-}
-
-func (c *groupConv) ensureAnchor() *groupTurnAnchor {
-	if c.anchor == nil {
-		c.anchor = &groupTurnAnchor{
-			minHeight: ui.NewSignal(float32(0)),
-			seqSig:    ui.NewSignal(int64(0)),
-			glideGoal: -1,
-		}
-	}
-	return c.anchor
-}
-
-func (a *groupTurnAnchor) bind(
-	ctx *ui.Context,
-	listEl *ui.ListElement[uint64, uint64],
-	scroll *ui.ScrollState,
-	follow *ui.Signal[bool],
-	isTurnLive func() bool,
-) {
-	a.ctx = ctx
-	a.listEl = listEl
-	a.scroll = scroll
-	a.follow = follow
-	a.isTurnLive = isTurnLive
-}
-
-func (a *groupTurnAnchor) unbind(listEl *ui.ListElement[uint64, uint64]) {
-	if a.listEl != listEl {
-		return
-	}
-	a.ctx = nil
-	a.listEl = nil
-	a.scroll = nil
-	a.follow = nil
-	a.isTurnLive = nil
-	// 离开群聊即收掉旧锚定留白（含回复中途切走）；clear 会保留 lastTriggeredSeq 与 arrivedSeq，避免切回重滑或重放弹出。
-	a.clear()
-}
-
-func (a *groupTurnAnchor) setSeq(seq int64) {
-	a.seq = seq
-	if a.seqSig != nil && a.seqSig.Peek() != seq {
-		a.seqSig.Set(seq)
-	}
-}
-
-func (a *groupTurnAnchor) isGlidingOrPending() bool { return a.gliding || a.pending }
-
-func (a *groupTurnAnchor) markLiveInsert(seq int64) {
-	if seq <= 0 || seq == a.lastTriggeredSeq {
-		return
-	}
-	a.lastTriggeredSeq = seq
-	// 滑行期插入第 2 条时立刻放行第 1 条气泡显形，避免下方第 2 条先亮、上方第 1 条仍隐身。
-	a.skipDelay = true
-	if a.liveInserts == nil {
-		a.liveInserts = map[int64]uint8{}
-	}
-	if a.liveInserts[seq] == 0 {
-		a.liveInserts[seq] = liveInsertPending
-	}
-}
-
-func (a *groupTurnAnchor) clear() {
-	a.setSeq(0)
-	a.pending, a.gliding = false, false
-	a.frozen, a.fromEdit = false, false
-	a.skipDelay, a.glideGoal = false, -1
-	a.turnSegID, a.turnRowH, a.turnContentH = 0, 0, 0
-	if a.minHeight.Peek() != 0 {
-		a.minHeight.Set(0)
-	}
-}
-
-func (a *groupTurnAnchor) freezeByUser() {
-	if a.listEl != nil && a.listEl.Valid() {
-		a.listEl.HoldPlace()
-	}
-	if a.follow != nil && a.follow.Peek() {
-		a.follow.Set(false)
-	}
-	if a.pending || a.gliding || (a.seq > 0 && !a.frozen) {
-		a.pending, a.gliding, a.frozen = false, false, true
-	}
-}
-
-func (a *groupTurnAnchor) onUserScroll(dy float32) {
-	if a.gliding || a.pending || dy < 0 {
-		a.freezeByUser()
-	}
-}
-
-// startForMessage 在发新消息或编辑重发时为活跃回合设置最小高并启动 220ms EasePlumeOut 滑行；
-// 上方无历史或视口尚未溢出时不撑出假滚动条，离底超 1.5 屏或减少动效时直达终点。
-func (a *groupTurnAnchor) startForMessage(seq int64, hasPrevVisible, fromEdit, reduced bool) {
-	if seq <= 0 || seq == a.lastTriggeredSeq {
-		return
-	}
-	a.lastTriggeredSeq = seq
-	if !hasPrevVisible || a.listEl == nil || !a.listEl.Valid() || a.scroll == nil {
-		a.clear()
-		if a.follow != nil {
-			a.follow.Set(true)
-		}
-		return
-	}
-	viewH := a.viewH()
-	targetSpace := layout.ComputeTurnAnchorTargetSpace(viewH, composerGap)
-	if targetSpace <= 0.5 {
-		a.clear()
-		if a.follow != nil {
-			a.follow.Set(true)
-		}
-		return
-	}
-	oldMaxY := ui.Untrack(a.scroll.MaxY)
-	// 发送前整段对话尚未填满视口时不再追加最小高，避免短群第 2 句撑出假溢出把首句顶跑。
-	if oldMaxY <= 0.5 {
-		a.clear()
-		if a.follow != nil {
-			a.follow.Set(true)
-		}
-		return
-	}
-	oldY := ui.Untrack(a.scroll.Y)
-	oldDist := max(0, oldMaxY-oldY)
-	farAway := viewH > 0 && oldDist > viewH*layout.TurnAnchorFarAwayMultiplier
-	instant := reduced || farAway
-
-	a.setSeq(seq)
-	a.fromEdit = fromEdit
-	a.frozen = false
-	if fromEdit && seq > a.arrivedSeq {
-		a.arrivedSeq = seq
-	}
-	a.skipDelay = fromEdit || instant
-	a.glideGoal = -1
-	a.turnSegID, a.turnRowH, a.turnContentH = 0, 0, 0
-	a.minHeight.Set(targetSpace)
-	if a.follow != nil {
-		a.follow.Set(true)
-	}
-	a.listEl.HoldPlace()
-	if instant {
-		a.pending, a.gliding = false, false
-		a.listEl.ScrollToEnd()
-		return
-	}
-	a.pending = false
-	a.gliding = true
-	now := time.Now()
-	if a.ctx != nil {
-		now = a.ctx.Now()
-	}
-	a.glideEndAt = now.Add(layout.TurnAnchorGlideDuration)
-	a.scroll.ScrollTo(0, math.MaxFloat32, ui.Animation{
-		Duration: layout.TurnAnchorGlideDuration,
-		Ease:     theme.EasePlumeOut,
-	})
-}
-
-// GroupTimelineScroll 须在 MyGo UI 主线程调用：返回指定群组当前已挂载虚拟时间线的滚动状态（未挂载返回 nil）。
-func GroupTimelineScroll(gid string) *ui.ScrollState {
-	id := strings.TrimSpace(gid)
-	if id == "" {
-		return nil
-	}
-	for _, ws := range botsWorkspaces {
-		if c := ws.convs[id]; c != nil && c.anchor != nil && c.anchor.scroll != nil {
-			return c.anchor.scroll
-		}
-	}
-	return nil
 }

@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"plume/internal/app/shell/appearancehost"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/shell/appearancehost"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -73,7 +73,7 @@ func TestShellFontSyncAccentAndZeroRebuildAcrossTransitions(t *testing.T) {
 	h.tester.Advance(240 * time.Millisecond)
 	h.tester.Frame()
 	darkPx := h.tester.Image().RGBAAt(chatX, chatY)
-	darkPal := kit.PlumePalette(true, h.app.Prefs.ResolvedAccentColorFor(true), h.app.Prefs.ContrastValueFor(true))
+	darkPal := theme.Compute(true, h.app.Prefs.ResolvedAccentColorFor(true), h.app.Prefs.ContrastValueFor(true))
 	if darkPx.R != darkPal.Shell.R || darkPx.G != darkPal.Shell.G || darkPx.B != darkPal.Shell.B {
 		t.Fatalf("落定深色底色异常：got=%v want=%+v", darkPx, darkPal.Shell)
 	}

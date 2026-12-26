@@ -346,7 +346,11 @@ func (h *Host) NotificationItems(_ locales.Messages) []stateplugins.Notification
 	if len(entries) == 0 {
 		return nil
 	}
-	pal := theme.Peek()
+	pal := theme.Compute(false, theme.AccentBlue, 0.5)
+	// NotificationItems 同时被活跃窗口通知浮层与无头集成单测调用，仅在窗口上下文内读取实时色板。
+	if theme.TryCurrentUI() != nil {
+		pal = theme.Peek()
+	}
 	activePage := ""
 	if h.deps.App != nil {
 		activePage = strings.TrimSpace(h.deps.App.MainWindow().ActivePluginRailPage)

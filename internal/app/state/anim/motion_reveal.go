@@ -1,4 +1,4 @@
-// motion_reveal.go 是应用层对分段选择器、折叠/行露出组件、旋转指示箭头与响应式值读取器的统一适配层。
+// motion_reveal.go 提供浮动交互卡过渡规格、旋转指示箭头与响应式前景色值读取器。
 package anim
 
 import (
@@ -7,8 +7,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -46,11 +44,6 @@ func reducedReader(staticReduced bool) func() bool {
 	return func() bool { return staticReduced || redFn() }
 }
 
-// PlumeSegmented 透传 form.Segmented 渲染分段选择器。
-func PlumeSegmented(key string, selected *ui.Signal[int], labels []string, compact bool, onChange ...func(int)) ui.Element {
-	return form.Segmented(key, selected, labels, compact, onChange...)
-}
-
 // FloatCardTransition 返回输入框上方浮动交互卡（审批/提问/插件询问/计划卡）专属的底部轻浮上入与轻落退场过渡规格；
 // reduced 为 true 时以负时长跳过出入场动画实现瞬切，避免 MyGo 零时长退化为 500ms 默认弹簧。
 func FloatCardTransition(reduced bool) motion.Spec {
@@ -77,42 +70,6 @@ func FloatCardTransition(reduced bool) motion.Spec {
 		HasEnter: true,
 		HasExit:  true,
 	}
-}
-
-// PlumeCollapsibleBlockOnSurface 在指定底色表面（如毛玻璃浮卡 p.Float）上平滑折叠/展开内容，避免裁切渐隐边出现色差。
-func PlumeCollapsibleBlockOnSurface[V ui.BoolValue](key string, open V, reduced bool, surfaceBg s.Color, body func()) {
-	display.CollapseDynamicWithFadeBg(key, open, reducedReader(reduced), surfaceBg, body)
-}
-
-// PlumeCollapse 透传 display.Collapse，返回响应式当前露出高度 Reader。
-func PlumeCollapse[V ui.BoolValue](key string, open V, reduced bool, fn func()) ui.Reader[float32] {
-	return display.Collapse(key, open, reduced, fn)
-}
-
-// PlumeCollapseDynamic 透传 display.CollapseDynamic，支持热感知「减弱动态效果」切换。
-func PlumeCollapseDynamic[V ui.BoolValue](key string, open V, reducedFn func() bool, fn func()) ui.Reader[float32] {
-	return display.CollapseDynamic(key, open, reducedFn, fn)
-}
-
-// PlumeRevealRows 透传 display.RevealRows。
-func PlumeRevealRows[N motion.IntValue](key string, rowCount N, live, reduced bool, fn func()) {
-	display.RevealRows(key, rowCount, live, reduced, fn)
-}
-
-// PlumeRevealEntrance 透传 display.RevealEntrance，为实时新挂载块提供首帧 0 高起步弹簧高度缓释。
-func PlumeRevealEntrance(key string, live, reduced bool, fn func()) {
-	display.RevealEntrance(key, live, reduced, fn)
-}
-
-// RevealRowsTauMs 与 display.RevealRows 保持同一临界阻尼弹簧时间常数（毫秒）。
-const RevealRowsTauMs = 70.0
-
-// Spring 透传 display.Spring，供业务包复用临界阻尼弹簧推进。
-type Spring = display.Spring
-
-// AdvanceSpring 透传 display.AdvanceSpring。
-func AdvanceSpring(sp *Spring, target, omega, dtMs float64) {
-	display.AdvanceSpring(sp, target, omega, dtMs)
 }
 
 // ChevronHoverColor 以 200ms --plume-e-out 平滑过渡折叠箭头在静息与悬停/激活态之间的前景色，

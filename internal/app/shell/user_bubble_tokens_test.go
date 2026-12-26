@@ -125,10 +125,10 @@ func TestUserBubbleTokensSkillChipInlineEditAndMarkdownCoexistence(t *testing.T)
 
 	// 3. 排队预览与撤回确认摘要均应解码 @session: 为可读标题且不泄出注入块。
 	sessionops.OpenRevertConfirmFor(&h.app.App, v.Id, userMsg)
-	if h.app.MainWindow().Confirms.Revert == nil ||
-		strings.Contains(h.app.MainWindow().Confirms.Revert.Preview, refSess.ID) ||
-		!strings.Contains(h.app.MainWindow().Confirms.Revert.Preview, refTitle) {
-		t.Fatalf("撤回确认预览应解码 @session: 标题，got=%+v", h.app.MainWindow().Confirms.Revert)
+	if h.app.MainWindow().Confirms.PeekRevert() == nil ||
+		strings.Contains(h.app.MainWindow().Confirms.PeekRevert().Preview, refSess.ID) ||
+		!strings.Contains(h.app.MainWindow().Confirms.PeekRevert().Preview, refTitle) {
+		t.Fatalf("撤回确认预览应解码 @session: 标题，got=%+v", h.app.MainWindow().Confirms.PeekRevert())
 	}
 	h.app.MainWindow().Confirms.SetRevert(nil)
 

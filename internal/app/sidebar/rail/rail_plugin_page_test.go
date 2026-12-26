@@ -24,7 +24,7 @@ func TestTopToolbarOrderAndSearchClick(t *testing.T) {
 		ToggleCmdK:         func() { cmdKHits++ },
 		ToggleSidebarClean: func() { toggledSidebar++ },
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -67,7 +67,7 @@ func TestSidebarBottomLeftSettingsOpensModal(t *testing.T) {
 	h := &Host{
 		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -135,7 +135,7 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 			},
 		},
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {

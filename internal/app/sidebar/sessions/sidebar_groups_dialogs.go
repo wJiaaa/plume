@@ -106,7 +106,7 @@ func (a *view) buildGroupDialog() {
 			a.app.SidebarSignals().BumpGroups()
 		}
 
-		kit.ModalDialog(kit.ModalDialogSpec{
+		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: "group-dialog-backdrop",
 			DialogKey:   "group-dialog",
 			Label:       titleFn,
@@ -217,7 +217,7 @@ func (a *view) buildGroupDeleteDialog() {
 			CancelKey:    "gdelete-cancel",
 			ConfirmKey:   "gdelete-confirm",
 			ConfirmLabel: locales.GroupMenuDelete,
-			ConfirmTone:  kit.DialogToneDanger,
+			ConfirmTone:  overlay.DialogToneDanger,
 			OnCancel:     closeDialog,
 			OnConfirm: func() {
 				closeDialog()

@@ -18,7 +18,6 @@ import (
 	"plume/internal/app/chat/composer"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
@@ -85,7 +84,7 @@ func TestAgentStatusInlineTailZeroRebuildZeroTeleportAndComposerAboveStability(t
 	cp.SessionID = sv.Id
 
 	var selectedSID, selectedAgentID string
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	h := &Host{
 		Composer: &composer.Host{

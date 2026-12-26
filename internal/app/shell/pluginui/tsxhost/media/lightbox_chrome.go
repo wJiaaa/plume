@@ -22,33 +22,14 @@ var (
 	plumeLBGlassBg     = s.RGBA(20, 20, 22, 0.72)
 	plumeLBGlassBorder = s.RGBA(255, 255, 255, 0.14)
 	plumeLBWhite       = s.RGB(255, 255, 255)
-	plumeLBIconBtnAttr = s.Of(
+)
+
+// plumeLBIconBtnAttr 必须在窗口视图构建期内动态求值，以便绑定当前窗口的普通控件光标偏好。
+func plumeLBIconBtnAttr() s.Attr {
+	return s.Of(
 		s.Width(30), s.Height(30), s.Radius(15), s.Align(s.Center), s.Justify(s.Center),
 		s.Cursor(theme.ControlCursor()), s.Hover(s.Background(s.RGBA(255, 255, 255, 0.16))),
 	)
-)
-
-func plumeLightboxChromeMotion(reduced bool) motion.Spec {
-	if reduced {
-		return motion.Spec{
-			Transition: ui.Transition{
-				Animation:    ui.Animation{Duration: -1},
-				Opacity:      true,
-				Pose:         true,
-				ExitDuration: -1,
-			},
-		}
-	}
-	return motion.Spec{
-		Transition: ui.Transition{
-			Animation:    ui.Animation{Duration: motion.DurationLightboxBackdrop, Ease: motion.EaseOut},
-			Opacity:      true,
-			Pose:         true,
-			ExitDuration: motion.DurationLightboxBackdrop,
-			ExitEase:     motion.SatinBack,
-		},
-		Enter: s.Opacity(0), Exit: s.Opacity(0), HasEnter: true, HasExit: true,
-	}
 }
 
 func (ctrl *plumeLightboxCtrl) buildChromeBars(zoomIn, zoomOut func()) {
@@ -58,7 +39,7 @@ func (ctrl *plumeLightboxCtrl) buildChromeBars(zoomIn, zoomOut func()) {
 		return func() string { return fn(ctrl.h.messages()) }
 	}
 	chromeMotionAttr := s.Dynamic(func() s.Attr {
-		return theme.MotionAttr(plumeLightboxChromeMotion(ctrl.watchReduced()))
+		return theme.MotionAttr(motion.LightboxChromeTransition(ctrl.watchReduced()))
 	})
 	hoverAttr := theme.HoverOf(r)
 	glassBtn := func(btnKey string, ic *ui.SVG, label, tip func(locales.Messages) string, tipSide theme.TooltipPlacement, onClick func()) {
@@ -72,7 +53,7 @@ func (ctrl *plumeLightboxCtrl) buildChromeBars(zoomIn, zoomOut func()) {
 			Height:           30,
 			CustomRadius:     15,
 			Justify:          s.Center,
-			ExtraStyle:       []s.Attr{plumeLBIconBtnAttr, hoverAttr},
+			ExtraStyle:       []s.Attr{plumeLBIconBtnAttr(), hoverAttr},
 			OnClick:          onClick,
 			Children: func(_ primitive.InteractiveState) {
 				action.AnimatedIconGroup(btnKey+"-ic", ic, 15, plumeLBWhite)
@@ -112,7 +93,7 @@ func (ctrl *plumeLightboxCtrl) buildChromeBars(zoomIn, zoomOut func()) {
 					Height:           30,
 					CustomRadius:     15,
 					Justify:          s.Center,
-					ExtraStyle:       []s.Attr{plumeLBIconBtnAttr, hoverAttr},
+					ExtraStyle:       []s.Attr{plumeLBIconBtnAttr(), hoverAttr},
 					OnClick: func() {
 						ctrl.h.markTrustedInput()
 						if !ctrl.h.isClosed() {

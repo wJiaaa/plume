@@ -6,11 +6,11 @@
 //
 // 5 条精确规则（T1–T5）：
 //
-//	T1 禁止裸调旧 Transition(...) 以及不安全的 ui.Animate(...)（排除 internal/ui/tokens/motion/** 与独立 markdown/view_inline.go）：
+//	T1 禁止裸调旧 Transition(...) 以及不安全的 ui.Animate(...)（排除 internal/ui/tokens/motion/**，且 markdown/view_inline.go 仅精准豁免 st.o.LinkTransition 表达式）：
 //	   - 放行 ui.Animate(nil) 与静态显式非颜色/非阴影字面量 &ui.Transition{..., Pose/Opacity/Radius/Position/Size/Width/Height/ClipInset: true}；
 //	   - 拦截全零属性 ui.Transition{}（MyGo 会默认开启含 Colors/Shadow 的全量绘制过渡）、Colors: true、Shadow: true 与非常量变量传入 ui.Animate(v)。
 //	T2 禁止裸调 Element.Cache()（明暗渐变期逐帧重建离屏纹理）。
-//	T3 禁止裸调 ui.AnimateColorTo(...)（零白名单）及非 Palette 接收者的 Element.AnimateColor(...)，统一经 theme.AnimateColorTo / theme.ColorOf / s.Palette.*。
+//	T3 禁止裸调 ui.AnimateColorTo(...)、ui.NewAnimatedColor(...) 及任意 AnimateColor(...)（零白名单），统一经 theme.AnimateColorTo / theme.ColorOf / s.Palette.*。
 //	T4 禁止使用 p/b.P/pal/palette.Dark（或 .dark）布尔硬切颜色/透明度，请改用连续 DarkMix 与 theme.Lerp。
 //	T5 禁止已废弃按压旁路 LivePressMotion/LivePressMotionState/ApplyPressMotion，以及除 clickable_box.go 外的裸 s.Pressed/GroupPressed(...s.Scale(...))。
 package main
@@ -49,10 +49,6 @@ var skipDirs = map[string]bool{
 	".agents":      true,
 	".claude":      true,
 	"testdata":     true,
-}
-
-var allowedAnimateVarFiles = map[string]bool{
-	"internal/ui/engines/markdown/view_inline.go": true,
 }
 
 var allowedPressedScaleFiles = map[string]bool{
@@ -141,9 +137,10 @@ func collectImportCtx(f *ast.File) importCtx {
 }
 
 func isUIIdent(expr ast.Expr, name string, imp importCtx) bool {
+	expr = ast.Unparen(expr)
 	switch x := expr.(type) {
 	case *ast.SelectorExpr:
-		id, ok := x.X.(*ast.Ident)
+		id, ok := ast.Unparen(x.X).(*ast.Ident)
 		return ok && imp.uiAliases[id.Name] && x.Sel.Name == name
 	case *ast.Ident:
 		return imp.dotUI && x.Name == name
@@ -152,11 +149,11 @@ func isUIIdent(expr ast.Expr, name string, imp importCtx) bool {
 }
 
 func isStyleSelector(expr ast.Expr, name string, imp importCtx) bool {
-	sel, ok := expr.(*ast.SelectorExpr)
+	sel, ok := ast.Unparen(expr).(*ast.SelectorExpr)
 	if !ok || sel.Sel.Name != name {
 		return false
 	}
-	id, ok := sel.X.(*ast.Ident)
+	id, ok := ast.Unparen(sel.X).(*ast.Ident)
 	return ok && (imp.styleAliases[id.Name] || id.Name == "s" || id.Name == "style")
 }
 
@@ -205,6 +202,26 @@ func containsStyleScale(node ast.Node, imp importCtx) bool {
 		return true
 	})
 	return found
+}
+
+func isMarkdownLinkTransitionExpr(arg ast.Expr) bool {
+	for {
+		p, ok := arg.(*ast.ParenExpr)
+		if !ok {
+			break
+		}
+		arg = p.X
+	}
+	sel, ok := arg.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "LinkTransition" {
+		return false
+	}
+	optSel, ok := sel.X.(*ast.SelectorExpr)
+	if !ok || optSel.Sel.Name != "o" {
+		return false
+	}
+	rootIdent, ok := optSel.X.(*ast.Ident)
+	return ok && rootIdent.Name == "st"
 }
 
 func validateUIAnimateArg(arg ast.Expr, imp importCtx) string {
@@ -274,7 +291,7 @@ func checkFile(root, full string) (skippedGen bool, out []violation, err error) 
 	rel := filepath.ToSlash(relRaw)
 	imp := collectImportCtx(f)
 	inMotionPkg := rel == "internal/ui/tokens/motion" || strings.HasPrefix(rel, "internal/ui/tokens/motion/")
-	allowAnimateVar := inMotionPkg || allowedAnimateVarFiles[rel]
+	isMarkdownInlineView := rel == "internal/ui/engines/markdown/view_inline.go"
 	allowPressedScale := allowedPressedScaleFiles[rel]
 
 	add := func(pos token.Pos, msg string) {
@@ -294,8 +311,9 @@ func checkFile(root, full string) (skippedGen bool, out []violation, err error) 
 			}
 
 		case *ast.CallExpr:
+			fun := ast.Unparen(x.Fun)
 			// T1a: 禁止旧版 .Transition(...) / s.Transition(...) / 裸 Transition(...)
-			switch fn := x.Fun.(type) {
+			switch fn := fun.(type) {
 			case *ast.SelectorExpr:
 				switch fn.Sel.Name {
 				case "Transition":
@@ -305,9 +323,7 @@ func checkFile(root, full string) (skippedGen bool, out []violation, err error) 
 						add(x.Pos(), "T2 禁止裸调 Element.Cache()（明暗渐变期逐帧重建离屏纹理），请由主题安全封装或直接 GPU 绘制替代")
 					}
 				case "AnimateColor":
-					if !isAllowedPaletteReceiver(fn.X) {
-						add(x.Pos(), "T3 禁止裸调 Element.AnimateColor(...)，请改用 theme.AnimateColorTo 或响应式 theme.ColorOf / s.Palette.*")
-					}
+					add(x.Pos(), "T3 禁止裸调 AnimateColor(...)，请改用 theme.AnimateColorTo 或响应式 theme.ColorOf / s.Palette.*")
 				default:
 					if legacyPressMotionNames[fn.Sel.Name] {
 						add(x.Pos(), "T5 禁止使用已废弃按压旁路 LivePressMotion/ApplyPressMotion，请统一经 primitive.ClickableBoxSpec.PressScale 受控单轨配置")
@@ -331,19 +347,21 @@ func checkFile(root, full string) (skippedGen bool, out []violation, err error) 
 			}
 
 			// T1b: 检查 MyGo beta.16 ui.Animate(...)
-			if !allowAnimateVar && isUIIdent(x.Fun, "Animate", imp) && len(x.Args) == 1 {
-				if msg := validateUIAnimateArg(x.Args[0], imp); msg != "" {
+			if !inMotionPkg && isUIIdent(fun, "Animate", imp) && len(x.Args) == 1 {
+				if isMarkdownInlineView && isMarkdownLinkTransitionExpr(x.Args[0]) {
+					// view_inline.go 在未绑定 theme 的独立渲染分支仅允许透传调用方提供的 st.o.LinkTransition。
+				} else if msg := validateUIAnimateArg(x.Args[0], imp); msg != "" {
 					add(x.Pos(), msg)
 				}
 			}
 
-			// T3b: 检查 MyGo beta.16 裸 ui.AnimateColorTo(...)
-			if isUIIdent(x.Fun, "AnimateColorTo", imp) {
-				add(x.Pos(), "T3 禁止裸调 ui.AnimateColorTo(...)（换肤渐变期易产生颜色滞后），请统一改用 theme.AnimateColorTo(pal, ...) 或响应式 theme.ColorOf / s.Palette.*")
+			// T3b: 检查 MyGo beta.16 裸 ui.AnimateColorTo(...) 与同源 ui.NewAnimatedColor(...)
+			if isUIIdent(fun, "AnimateColorTo", imp) || isUIIdent(fun, "NewAnimatedColor", imp) {
+				add(x.Pos(), "T3 禁止裸调 ui.AnimateColorTo / ui.NewAnimatedColor(...)（换肤渐变期易产生颜色滞后），请统一改用 theme.AnimateColorTo(pal, ...) 或响应式 theme.ColorOf / s.Palette.*")
 			}
 
 			// T5b: 禁止在 ClickableBox 之外裸写 s.Pressed/GroupPressed(...s.Scale(...))
-			if !allowPressedScale && (isStyleSelector(x.Fun, "Pressed", imp) || isStyleSelector(x.Fun, "GroupPressed", imp)) {
+			if !allowPressedScale && (isStyleSelector(fun, "Pressed", imp) || isStyleSelector(fun, "GroupPressed", imp)) {
 				for _, arg := range x.Args {
 					if containsStyleScale(arg, imp) {
 						add(x.Pos(), "T5 禁止在 ClickableBox 外裸写 s.Pressed/GroupPressed(...s.Scale(...))，请统一经 primitive.ClickableBoxSpec.PressScale 受控单轨配置")
@@ -491,5 +509,5 @@ func main() {
 		os.Exit(1)
 	}
 
-	fmt.Printf("OK  check-theme-transitions: 已用 Go AST 检查 %d 个 UI 生产文件（跳过 %d 个生成文件），零非法 ui.Animate/AnimateColorTo/Cache/Pressed(Scale) 与零 p.Dark 硬切。\n", checked, skipped)
+	fmt.Printf("OK  check-theme-transitions: 已用 Go AST 检查 %d 个 UI 生产文件（跳过 %d 个生成文件），零非法 ui.Animate/AnimateColorTo/NewAnimatedColor/Cache/Pressed(Scale) 与零 p.Dark 硬切。\n", checked, skipped)
 }

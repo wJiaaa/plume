@@ -14,6 +14,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -126,8 +127,8 @@ func resolveDeliveryTitle(a *state.App, spec DeliveryRowSpec) string {
 }
 
 func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
-	c, pal := ui.Current(), theme.Reader()
-	readMsgs := localeMsgsReader(c, locales.Messages{})
+	pal := theme.Reader()
+	readMsgs := localeMsgsReader()
 	readRed := reducedReader(a, pal, spec.Reduced)
 	title := resolveDeliveryTitle(a, spec)
 	fromPrefixFn := func() string { return readMsgs().DeliveryFromLinkedSession() }
@@ -167,7 +168,7 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 
 	openSig, hotSig := ui.NewSignal(spec.DefaultOpen), ui.NewSignal(false)
 	fgAnim := faintToMutedHoverColor(pal, hotSig)
-	chevDeg := anim.AnimateToOrJump(func() float32 {
+	chevDeg := theme.AnimateToOrJump(func() float32 {
 		if openSig.Get() {
 			return 90
 		}
@@ -267,7 +268,7 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 		})
 
 		if hasBody {
-			anim.PlumeCollapseDynamic(rowKey+"-body", openSig, readRed, func() {
+			display.CollapseDynamic(rowKey+"-body", openSig, readRed, func() {
 				ui.Box().Key(rowKey+"-body-inner").Style(
 					s.Width(s.Fill), s.Margin(6, 0, 0, 0),
 					s.BorderWidth(0, 0, 0, 2), s.BorderColor(s.Palette.Border), s.Padding(0, 0, 0, 12),
@@ -324,12 +325,10 @@ func reducedReader(a *state.App, r ui.Reader[theme.Palette], extra bool) func() 
 	return func() bool { return extra || (a != nil && a.ReduceMotion()) || pr() }
 }
 
-func localeMsgsReader(c *ui.Context, fallback locales.Messages) func() locales.Messages {
+func localeMsgsReader() func() locales.Messages {
+	c := ui.Current()
 	return func() locales.Messages {
-		if c != nil {
-			return locales.In(c.Locale())
-		}
-		return fallback
+		return locales.In(c.Locale())
 	}
 }
 

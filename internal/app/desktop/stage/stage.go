@@ -2,6 +2,7 @@
 package stage
 
 import (
+	"math"
 	"slices"
 
 	s "github.com/egoist/mygo/style"
@@ -138,7 +139,7 @@ func (c *Controller) BuildStageBody(
 			s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch),
 		).Children(func() {
 			ui.Show(showLeft, func() {
-				c.buildSplitPane(r, readMsgs, pane.SplitSideLeft, layMemo, height, reducedFn, renderPane)
+				c.buildSplitPane(r, readMsgs, pane.SplitSideLeft, layMemo, stageSize, height, reducedFn, renderPane)
 			})
 			ui.Show(showSplit, func() {
 				ui.Box().Key("split-divider-line").Style(
@@ -146,7 +147,7 @@ func (c *Controller) BuildStageBody(
 				)
 			})
 			ui.Show(showRight, func() {
-				c.buildSplitPane(r, readMsgs, pane.SplitSideRight, layMemo, height, reducedFn, renderPane)
+				c.buildSplitPane(r, readMsgs, pane.SplitSideRight, layMemo, stageSize, height, reducedFn, renderPane)
 			})
 		})
 		ui.Show(showSplit, func() {
@@ -166,6 +167,7 @@ func (c *Controller) buildSplitPane(
 	readMsgs func() locales.Messages,
 	side pane.SplitSide,
 	layMemo *ui.Memo[pane.SplitLayout],
+	stageSize ui.Reader[ui.Size],
 	totalH float32,
 	reducedFn func() bool,
 	renderPane func(req PaneRenderReq),
@@ -181,6 +183,55 @@ func (c *Controller) buildSplitPane(
 		slotID = side.PaneID()
 	}
 	paneID := sideToPaneID(side)
+
+	// 拖拽分割线或窗口缩放时把槽位真实宽/高响应式同步回 ChatPane，驱动右侧停靠栏与正文列宽实时联动。
+	curCtx := ui.Current()
+	firstSlotSync := true
+	ui.Watch(func() [2]float32 {
+		w := slotMemo.Get().Width
+		h := stageSize.Get().Height
+		if h <= 0 {
+			h = totalH
+		}
+		return [2]float32{w, h}
+	}, func(cur, _ [2]float32) {
+		cp := c.app.Pane(paneID)
+		if cp == nil {
+			firstSlotSync = false
+			return
+		}
+		if firstSlotSync {
+			firstSlotSync = false
+			// 因为 ui.Watch 首帧同步处于构建体内，同步写既有信号会触发 OwnedWrites，所以初值先落字段、差异延至 Post 对齐。
+			if cur[0] > 0 {
+				cp.StageW = cur[0]
+				if cp.StageWSig != nil && math.Abs(float64(cp.StageWSig.Peek()-cur[0])) > 0.5 && curCtx != nil {
+					curCtx.Post(func() {
+						if nextW := ui.Untrack(slotMemo.Get).Width; nextW > 0 {
+							cp.SetStageW(nextW)
+						}
+					})
+				}
+			}
+			if cur[1] > 0 {
+				cp.StageH = cur[1]
+				if cp.StageHSig != nil && math.Abs(float64(cp.StageHSig.Peek()-cur[1])) > 0.5 && curCtx != nil {
+					curCtx.Post(func() {
+						if nextH := ui.Untrack(stageSize.Get).Height; nextH > 0 {
+							cp.SetStageH(nextH)
+						}
+					})
+				}
+			}
+			return
+		}
+		if cur[0] > 0 {
+			cp.SetStageW(cur[0])
+		}
+		if cur[1] > 0 {
+			cp.SetStageH(cur[1])
+		}
+	})
 
 	var paneAttrs []s.Attr
 	paneAttrs = append(paneAttrs,

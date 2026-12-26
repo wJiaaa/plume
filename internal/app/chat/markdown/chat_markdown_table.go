@@ -268,10 +268,11 @@ func buildMarkdownTableCell(ctx mdTableGridCtx, rd tableRowData, colIdx, cols in
 }
 
 func (a *view) buildMarkdownTableWrapOverlay(
-	c *ui.Context, pal ui.Reader[theme.Palette], tableKey string, defaultH float32,
+	pal ui.Reader[theme.Palette], tableKey string, defaultH float32,
 	headRowSize *ui.Reader[ui.Size], hscroll *ui.ScrollState,
 	wrappedSig, hoveredSig, actionsHoveredSig *ui.Signal[bool], readRed func() bool,
 ) {
+	c := ui.Current()
 	actions := ui.Row().Key("mdtbl-act-"+tableKey).Style(
 		s.Position(s.Absolute), s.Top(0), s.Right(0), s.Width(44),
 		s.Height(func() s.Length {
@@ -302,11 +303,7 @@ func (a *view) buildMarkdownTableWrapOverlay(
 		ui.DynamicOn(wrappedSig.Get, func(wrapped bool) {
 			ic := icons.WrapText
 			tipFn := func() string {
-				loc := ""
-				if cur := activeUICtx(c); cur != nil {
-					loc = cur.Locale()
-				}
-				m := locales.In(loc)
+				m := locales.In(c.Locale())
 				if wrapped {
 					return m.MdTableScrollX()
 				}
@@ -351,7 +348,6 @@ func (a *view) buildMarkdownTable(
 	if cols == 0 {
 		return
 	}
-	c := ui.Current()
 	// 自定义块延迟构建时可能已退出 theme.With，沿用装配正文时捕获的色板读取器；初始化快照显式 Untrack 防裸读取。
 	th := ui.Untrack(func() *markdown.Theme {
 		if isReplyBody {
@@ -436,7 +432,7 @@ func (a *view) buildMarkdownTable(
 		table.HorizontalScrollThumb("mdtbl-hthumb-"+tableKey, hscroll, availWMemo, thumbContentW, hoveredSig, reduced)
 		ui.Show(showActionsMemo, func() {
 			defaultH := th.FontSize*th.LineHeight + 2*padY
-			a.buildMarkdownTableWrapOverlay(c, pal, tableKey, defaultH, &headRowSize, hscroll, wrappedSig, hoveredSig, actionsHoveredSig, readRed)
+			a.buildMarkdownTableWrapOverlay(pal, tableKey, defaultH, &headRowSize, hscroll, wrappedSig, hoveredSig, actionsHoveredSig, readRed)
 		})
 	})
 }

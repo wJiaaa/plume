@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -41,7 +40,7 @@ func TestUserBubbleActionsAppearAfterSeqBackfill(t *testing.T) {
 	var outerBuilds int
 	v := newView(a, &Host{})
 	tt := ui.NewTester(func() {
-		p := kit.PlumePalette(false, theme.AccentBlue, 0.5)
+		p := theme.Compute(false, theme.AccentBlue, 0.5)
 		p.Reduced = true
 		theme.Bind(theme.StaticReader(p))
 		outerBuilds++

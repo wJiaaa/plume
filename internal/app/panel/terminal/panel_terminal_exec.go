@@ -15,7 +15,6 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 
 	"plume/internal/app/state"
-	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/runtime/bgjobs"
 )
 
@@ -56,7 +55,7 @@ type ExecutorOptions struct {
 type Executor struct {
 	boundUI       bool
 	rt            *state.Runtime
-	panelSignals  *statewf.PanelReactiveSignals
+	panelSignals  *state.PanelReactiveSignals
 	currentID     func() string
 	startTermTab  func(st *TabState, extraEnv map[string]string, onExit func(code int))
 	host          *Host

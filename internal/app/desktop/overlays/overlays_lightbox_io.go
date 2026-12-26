@@ -17,9 +17,9 @@ import (
 	deskannotate "plume/internal/app/desktop/annotate"
 	"plume/internal/app/desktop/media"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/molecules/overlay"
@@ -254,10 +254,10 @@ func (a *view) buildLightboxBars(ctrl *lightboxModalCtrl, zoomIn, zoomOut func()
 			Height:           30,
 			CustomRadius:     15,
 			Justify:          s.Center,
-			ExtraStyle:       []s.Attr{lbIconBtnAttr, hoverAttr},
+			ExtraStyle:       []s.Attr{lbIconBtnAttr(), hoverAttr},
 			OnClick:          onClick,
 			Children: func(_ primitive.InteractiveState) {
-				kit.AnimatedIconGroup(key+"-ic", ic, 15, lbWhite)
+				action.AnimatedIconGroup(key+"-ic", ic, 15, lbWhite)
 			},
 		})
 	}
@@ -294,7 +294,7 @@ func (a *view) buildLightboxBars(ctrl *lightboxModalCtrl, zoomIn, zoomOut func()
 				Height:           30,
 				CustomRadius:     15,
 				Justify:          s.Center,
-				ExtraStyle:       []s.Attr{lbIconBtnAttr, hoverAttr},
+				ExtraStyle:       []s.Attr{lbIconBtnAttr(), hoverAttr},
 				OnClick: func() {
 					if a.copyLightboxImage(ctrl.imageAt(ctrl.idxSig.Peek()), curMsg()) {
 						ctrl.markCopied()
@@ -304,7 +304,7 @@ func (a *view) buildLightboxBars(ctrl *lightboxModalCtrl, zoomIn, zoomOut func()
 					ui.Show(ctrl.copiedSig.Get, func() {
 						ui.Icon(icons.Check).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.Success))
 					}, func() {
-						kit.AnimatedIconGroup("lightbox-copy-ic", icons.Copy, 15, lbWhite)
+						action.AnimatedIconGroup("lightbox-copy-ic", icons.Copy, 15, lbWhite)
 					})
 				},
 			})
@@ -323,12 +323,12 @@ func (a *view) buildLightboxBars(ctrl *lightboxModalCtrl, zoomIn, zoomOut func()
 					Height:           30,
 					CustomRadius:     15,
 					Justify:          s.Center,
-					ExtraStyle:       []s.Attr{lbIconBtnAttr, hoverAttr},
+					ExtraStyle:       []s.Attr{lbIconBtnAttr(), hoverAttr},
 					OnClick: func() {
 						a.shareLightboxImage(ctrl.imageAt(ctrl.idxSig.Peek()), shareBtn, curMsg())
 					},
 					Children: func(_ primitive.InteractiveState) {
-						kit.AnimatedIconGroup("lightbox-share-ic", icons.Share, 15, lbWhite)
+						action.AnimatedIconGroup("lightbox-share-ic", icons.Share, 15, lbWhite)
 					},
 				})
 			}
@@ -417,7 +417,7 @@ func (a *view) buildLightboxPager(ctrl *lightboxModalCtrl, chromeMotionAttr s.At
 			},
 			OnClick: func() { ctrl.stepIndex(delta) },
 			Children: func(_ primitive.InteractiveState) {
-				kit.AnimatedIconGroup(key+"-ic", ic, 18, lbWhite)
+				action.AnimatedIconGroup(key+"-ic", ic, 18, lbWhite)
 			},
 		})
 	}

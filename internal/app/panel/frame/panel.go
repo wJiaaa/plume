@@ -20,6 +20,7 @@ import (
 	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 )
 
@@ -289,7 +290,7 @@ func (c *Controller) buildPanelResizer(
 		c.PersistScope(sid)
 		c.app.BumpPanelGeom()
 	}
-	return kit.BuildEdgeResizer(&c.resizer, kit.EdgeResizerSpec{
+	return layout.EdgeResizer(&c.resizer, layout.EdgeResizerSpec{
 		Key:          "panel-resizer",
 		Label:        locales.PanelResizeLabel(),
 		Enabled:      c.IsPanelOpen() && !c.header.Maximized && panelProgress >= 0.99 && maxProgress <= 0.01 && panelW >= 1 && maxPanelW > minPanelW,

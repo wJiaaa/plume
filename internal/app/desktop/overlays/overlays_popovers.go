@@ -50,7 +50,7 @@ func (a *view) buildNotifyMenu(win *state.WindowScope) {
 					_ = a.app.ViewSignal(sess.ID, v).WatchRunning()
 				}
 			}
-			entries := a.notificationEntries(locales.In(c.Locale()))
+			entries := a.notificationEntries(locales.In(c.Locale()), r.Get())
 			keys := make([]string, len(entries))
 			byKey := make(map[string]int, len(entries))
 			for i, item := range entries {
@@ -247,7 +247,7 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 							notifyQuoteChanged()
 						},
 						Children: func(_ primitive.InteractiveState) {
-							kit.AnimatedIconGroup("quote-preview-rm-ic", icons.Close, 12, s.Color{})
+							action.AnimatedIconGroup("quote-preview-rm-ic", icons.Close, 12, s.Color{})
 						},
 					})
 				}
@@ -338,12 +338,12 @@ func buildMainBarSegments(info state.ContextUsageInfo, cur theme.Palette) []disp
 	if len(info.Segments) > 0 {
 		segs := make([]display.BarSegment, 0, len(info.Segments))
 		for _, seg := range info.Segments {
-			segs = append(segs, display.BarSegment{Key: seg.Key, Value: float32(seg.Tokens), Color: kit.ContextSegmentColor(seg.Key, cur)})
+			segs = append(segs, display.BarSegment{Key: seg.Key, Value: float32(seg.Tokens), Color: theme.ContextSegmentColor(seg.Key, cur)})
 		}
 		return segs
 	}
 	if info.UsedTokens > 0 {
-		return []display.BarSegment{{Key: "used", Value: float32(info.UsedTokens), Color: kit.ContextSegmentColor("messages", cur)}}
+		return []display.BarSegment{{Key: "used", Value: float32(info.UsedTokens), Color: theme.ContextSegmentColor("messages", cur)}}
 	}
 	return nil
 }
@@ -354,10 +354,10 @@ func buildCacheBarSegments(snap ctxUsageSnap, cur theme.Palette) []display.BarSe
 	}
 	var segs []display.BarSegment
 	if snap.cacheReused > 0 {
-		segs = append(segs, display.BarSegment{Key: "cacheReuse", Value: float32(snap.cacheReused), Color: kit.ContextSegmentColor("cacheReuse", cur)})
+		segs = append(segs, display.BarSegment{Key: "cacheReuse", Value: float32(snap.cacheReused), Color: theme.ContextSegmentColor("cacheReuse", cur)})
 	}
 	if snap.newInput > 0 {
-		segs = append(segs, display.BarSegment{Key: "newInput", Value: float32(snap.newInput), Color: kit.ContextSegmentColor("newInput", cur)})
+		segs = append(segs, display.BarSegment{Key: "newInput", Value: float32(snap.newInput), Color: theme.ContextSegmentColor("newInput", cur)})
 	}
 	return segs
 }

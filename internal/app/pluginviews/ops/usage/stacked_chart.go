@@ -28,7 +28,8 @@ const (
 	stackedMaxPopoverRows  = 6
 )
 
-func buildStackedChartCard(st *usageViewState, c *ui.Context) {
+func buildStackedChartCard(st *usageViewState) {
+	c := ui.Current()
 	r := theme.Reader()
 	metricOpts := []form.SegmentedOption{
 		{Label: func() string { return liveMsgs(c).UsageMetricTokens() }},
@@ -77,7 +78,7 @@ func buildStackedChartCard(st *usageViewState, c *ui.Context) {
 		})
 
 		ui.DynamicOn(st.stackedLegendRevSig.Get, func(uint64) {
-			buildStackedChartBody(st, c, st.report.Stacked)
+			buildStackedChartBody(st, st.report.Stacked)
 		})
 	})
 }
@@ -93,7 +94,8 @@ type stackedSegEntry struct {
 	value    float64
 }
 
-func buildStackedChartBody(st *usageViewState, c *ui.Context, sc stackedChart) {
+func buildStackedChartBody(st *usageViewState, sc stackedChart) {
+	c := ui.Current()
 	r := theme.Reader()
 	if len(sc.Buckets) == 0 || len(sc.Series) == 0 {
 		ui.Text(func() string { return liveMsgs(c).UsageEmpty() }).Style(
@@ -325,7 +327,7 @@ func buildStackedChartBody(st *usageViewState, c *ui.Context, sc stackedChart) {
 			if idx < 0 || idx >= len(sc.Buckets) {
 				return
 			}
-			buildStackedPopover(r, c, sc, visibleSeries, visibleTotals, maxY, idx, plotEl, areaEl)
+			buildStackedPopover(r, sc, visibleSeries, visibleTotals, maxY, idx, plotEl, areaEl)
 		})
 	})
 
@@ -375,7 +377,6 @@ func buildStackedChartBody(st *usageViewState, c *ui.Context, sc stackedChart) {
 
 func buildStackedPopover(
 	r ui.Reader[theme.Palette],
-	c *ui.Context,
 	sc stackedChart,
 	visibleSeries []stackedSeriesItem,
 	visibleTotals []float64,
@@ -383,6 +384,7 @@ func buildStackedPopover(
 	idx int,
 	plotEl, areaEl ui.Element,
 ) {
+	c := ui.Current()
 	b := sc.Buckets[idx]
 	breakdown := make([]stackedSegEntry, 0, len(visibleSeries))
 	for _, item := range visibleSeries {

@@ -1,24 +1,11 @@
-// layout.go 定义桌面窗口壳层几何常量、平台快捷键文案、色板快捷入口与会话消息流回合窗口状态机。
+// layout.go 定义桌面窗口壳层几何常量、平台快捷键文案与会话消息流回合窗口状态机。
 package kit
 
 import (
 	"runtime"
 
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/ui/tokens/theme"
 )
-
-// DrawFrostedSurface 委托给 internal/ui/tokens/theme 的统一毛玻璃着色器实现。
-func DrawFrostedSurface(painter *ui.Painter, r ui.Rect, blur float32, tint, fallback s.Color, radius float32) {
-	theme.DrawFrostedSurface(painter, r, blur, tint, fallback, radius)
-}
-
-// DrawFrostedSurfaceOpacity 以固定模糊半径配合整层不透明度绘制毛玻璃遮罩。
-func DrawFrostedSurfaceOpacity(painter *ui.Painter, r ui.Rect, blur float32, tint, fallback s.Color, radius, opacity float32) {
-	theme.DrawFrostedSurfaceOpacity(painter, r, blur, tint, fallback, radius, opacity)
-}
 
 // ShortcutLabel 按平台生成快捷键文案：macOS 用 ⌘，Windows/Linux 用 Ctrl+。
 func ShortcutLabel(key string) string {
@@ -83,20 +70,6 @@ const (
 	ContentMaxWidth     float32 = 760
 	ContentWideMaxWidth float32 = 960
 	WelcomeMaxWidth     float32 = 720
-)
-
-const ThemeTransitionSnapEpsilon = theme.SnapEpsilon
-
-// ThemeTarget 透传 theme 的 1.0 响应式主题解析器目标类型。
-type ThemeTarget = theme.Target
-
-var (
-	PlumePalette           = theme.Compute
-	PlumePaletteWithColors = theme.ComputeWithColors
-	LerpFloat32            = theme.Lerp
-	QuantizedDarkMix       = theme.QuantizedDarkMix
-	MixPalette             = theme.Mix
-	NewThemeResolver       = theme.NewResolver
 )
 
 const (

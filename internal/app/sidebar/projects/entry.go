@@ -2,8 +2,6 @@
 package projects
 
 import (
-	"time"
-
 	"github.com/egoist/mygo/ui"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
@@ -21,7 +19,6 @@ type Host struct {
 	SessionActions statewf.SessionActions
 	Worktree       *wt.Coordinator
 
-	BuildSessionTreeNodes        func(keyPrefix, projectID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time)
 	BuildWorktreeComposerBar     func(sessionID, paneID, windowID string)
 	SessionHasWorktree           func(sessionID string) bool
 	WorktreePickForProject       func(projectID string) bool

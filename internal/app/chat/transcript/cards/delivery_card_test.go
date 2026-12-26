@@ -14,7 +14,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -112,7 +111,7 @@ func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		palMemo := ui.NewMemo(func() theme.Palette {
-			return kit.PlumePalette(darkSig.Get(), theme.AccentBlue, 0)
+			return theme.Compute(darkSig.Get(), theme.AccentBlue, 0)
 		})
 		theme.Bind(palMemo)
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background), s.Padding(240, 28, 24, 28)).Children(func() {
@@ -275,7 +274,7 @@ func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
 		},
 	}
 	ttWarn := ui.NewTester(func() {
-		p := kit.PlumePalette(false, theme.AccentBlue, 0)
+		p := theme.Compute(false, theme.AccentBlue, 0)
 		theme.Bind(theme.StaticReader(p))
 		BuildDeliveryCard(a, host, view, "delivery-warn-only", warnMsgs)
 	}, 640, 200)
@@ -339,7 +338,7 @@ func TestDeliveryCardMoreThanFiveFilesTwoLevelCollapse(t *testing.T) {
 
 	host := &Host{OpenReviewPanel: func(string, string, string, string, string, filechanges.Summary) {}}
 	tt := ui.NewTester(func() {
-		p := kit.PlumePalette(true, theme.AccentBlue, 0)
+		p := theme.Compute(true, theme.AccentBlue, 0)
 		theme.ThemedBox(p, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(40, 28, 24, 28)).Children(func() {
 				BuildDeliveryCard(a, host, view, "delivery-7", view.Messages[1:])
@@ -500,7 +499,7 @@ func TestHydrateRestoredReviewPanelsForwardsDeliverySummaryToHost(t *testing.T) 
 }
 
 func TestDeliveryCardCountsOmitZero(t *testing.T) {
-	p := kit.PlumePalette(false, theme.AccentBlue, 0)
+	p := theme.Compute(false, theme.AccentBlue, 0)
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
 		buildDeliveryCounts(1, 0, 12)

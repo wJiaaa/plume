@@ -2,6 +2,7 @@
 package personalization
 
 import (
+	"errors"
 	"testing"
 
 	s "github.com/egoist/mygo/style"
@@ -116,6 +117,80 @@ func TestPersonalizationLocaleRoundTrip(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Fatalf("切回中文后未恢复词条 %q", want)
 		}
+	}
+
+	assertNoReactiveIssues(t, tt)
+}
+
+func TestPersonalizationPresetsErrorBannerUpdatesOnLocaleSwitch(t *testing.T) {
+	store := prompt.NewPresetStore(t.TempDir(), nil)
+	st := NewState()
+	const rawErr = "disk full"
+
+	host := Host{
+		ReadTone:    func() prompt.Tone { return prompt.ToneFriendly },
+		Reduced:     true,
+		LoadPresets: func() prompt.PresetsView { return store.View() },
+		SelectPreset: func(string) error {
+			return errors.New(rawErr)
+		},
+	}
+	zh := locales.In("zh-Hans")
+	en := locales.In("en")
+
+	rootBuilds := 0
+	tt := ui.NewTester(func() {
+		rootBuilds++
+		pal := theme.Compute(false, s.Hex("#3B82F6"), 0)
+		pal.Reduced = true
+		theme.Bind(theme.StaticReader(pal))
+		BuildPage(st, host)
+		BuildOverlays(st, host)
+	}, 860, 820)
+	defer tt.Close()
+	defer tt.SetLocale("")
+
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	// 点击未选中的另一套预设触发 SelectPreset 失败：状态仅存原始原因，渲染期按当前语言格式化前缀。
+	var other prompt.PresetItem
+	for _, item := range st.PresetsView.Presets {
+		if item.ID != st.PresetsView.Selected {
+			other = item
+			break
+		}
+	}
+	if other.ID == "" {
+		t.Fatal("预期至少存在一套未选中的内置预设")
+	}
+	if err := tt.Click(presetDisplayName(other)); err != nil {
+		t.Fatalf("点击未选中预设失败：%v", err)
+	}
+	tt.Frame()
+
+	if st.PresetsError != rawErr {
+		t.Fatalf("PresetsError 应仅存储原始错误原因 %q，实际=%q", rawErr, st.PresetsError)
+	}
+	wantZH := zh.PromptPresetActionFailed(rawErr)
+	wantEN := en.PromptPresetActionFailed(rawErr)
+	if !tt.HasText(wantZH) {
+		t.Fatalf("中文态应渲染本地化错误横幅 %q，实际 texts=%v", wantZH, tt.Texts())
+	}
+
+	tt.SetLocale("en")
+	tt.Frame()
+	if rootBuilds != 1 {
+		t.Fatalf("切语言不应重建页面：rootBuilds=%d", rootBuilds)
+	}
+	if !tt.HasText(wantEN) || tt.HasText(wantZH) {
+		t.Fatalf("切英文后错误横幅前缀应原位更新为 %q，实际 texts=%v", wantEN, tt.Texts())
+	}
+
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	if !tt.HasText(wantZH) {
+		t.Fatalf("切回中文后错误横幅前缀应恢复为 %q，实际 texts=%v", wantZH, tt.Texts())
 	}
 
 	assertNoReactiveIssues(t, tt)

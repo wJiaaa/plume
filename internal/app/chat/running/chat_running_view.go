@@ -341,7 +341,6 @@ func (a *view) renderRunningActiveRow(
 	handoff *HandoffState,
 ) {
 	reduced := ui.Untrack(readRed)
-	c := ui.Current()
 	curPal := pal.Peek()
 	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -500,14 +499,14 @@ func (a *view) renderRunningActiveRow(
 			rowW:       rowSize.Get().Width,
 			hasPhrase:  hasPhrase(),
 			hasElapsed: true,
-			elapsedW:   widthCache.elapsed.measure(c, elapsedStr),
+			elapsedW:   widthCache.elapsed.measure(elapsedStr),
 			hasTokens:  sn.tokens > 0,
-			tokensW:    widthCache.tokens.measure(c, tokensStr),
+			tokensW:    widthCache.tokens.measure(tokensStr),
 			hasRate:    sn.showRate,
-			rateW:      widthCache.rate.measure(c, rateStr),
+			rateW:      widthCache.rate.measure(rateStr),
 			hasTrace:   sn.showTrace,
 			hasStage:   sn.statusText != "",
-			stageW:     widthCache.stage.measure(c, stageStr),
+			stageW:     widthCache.stage.measure(stageStr),
 		})
 	})
 	stageBaseCol := func() s.Color {

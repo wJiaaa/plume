@@ -10,7 +10,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -240,7 +239,7 @@ func (a *view) buildGitCommitTargetBranchRow(tabID int, st *TabState, newBrSig *
 							s.TextColor(s.Palette.Text),
 							s.SingleLine(true), s.MaxWidth(260),
 						)
-						kit.DropdownChevron(
+						action.DropdownChevron(
 							fmt.Sprintf("git-cm-br-chev-%d", tabID), menuOpen, 12,
 							s.Palette.TextMuted,
 						)

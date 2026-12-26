@@ -17,6 +17,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -584,7 +585,7 @@ func (a *view) buildFullAccessConfirmDialogFor(win *state.WindowScope) {
 			CancelKey:    "fullaccess-cancel",
 			ConfirmKey:   "fullaccess-ok",
 			ConfirmLabel: confirmLabel,
-			ConfirmTone:  kit.DialogToneDanger,
+			ConfirmTone:  overlay.DialogToneDanger,
 			OnCancel:     func() { win.CloseBypassConfirm() },
 			OnConfirm:    func() { a.confirmEnableBypassFor(win, k.gen) },
 		})

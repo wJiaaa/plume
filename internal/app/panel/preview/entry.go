@@ -21,6 +21,7 @@ import (
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -39,6 +40,7 @@ type Host struct {
 	EnsureReviewTab                  func() (statewf.PanelTabRef, bool)
 	FocusLatestPreviewTab            func() bool
 	HasAnyOverlayOpen                func() bool
+	HasModalBackdropOpen             func() bool
 	MatchDocumentViewer              func(req stateplugins.DocumentViewerReq) bool
 	NotifyPopoutWindows              func()
 	OnPersistNeeded                  func(tabID int)
@@ -535,5 +537,5 @@ func previewRelPathInRoots(clean string, roots []string) string {
 			return filepath.ToSlash(r)
 		}
 	}
-	return kit.ShortenHomePath(clean)
+	return display.ShortPath(clean, 0)
 }

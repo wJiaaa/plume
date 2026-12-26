@@ -542,12 +542,14 @@ func TestWelcomeToChatDockSyncsEnvironmentCardOnFirstMount(t *testing.T) {
 		Composer: &composer.Host{ChromeHost: composer.ChromeHost{Tools: &chattools.Host{}}},
 		BuildEnvironmentCard: func(sv *state.SessionView, _ float32) {
 			env := a.EnvCardStateFor(cp)
-			if env == nil || !env.DockedActive {
+			if env == nil || !ui.Untrack(env.IsDockedActive) || !env.DockedActive {
 				seenDocked = append(seenDocked, false)
 				return
 			}
 			seenDocked = append(seenDocked, true)
-			seenSID = append(seenSID, env.ActiveSessionID)
+			if sv != nil {
+				seenSID = append(seenSID, sv.Id)
+			}
 			ui.Text("docked-env-ready")
 		},
 	}
@@ -580,8 +582,8 @@ func TestWelcomeToChatDockSyncsEnvironmentCardOnFirstMount(t *testing.T) {
 	if len(seenDocked) == 0 || !seenDocked[0] || !tt.HasText("docked-env-ready") {
 		t.Fatalf("欢迎页切入对话首帧应以 DockedActive=true 挂载停靠环境卡：seenDocked=%v texts=%q", seenDocked, tt.Texts())
 	}
-	if len(seenSID) == 0 || seenSID[0] != sid {
-		t.Fatalf("停靠环境卡挂载首帧应已同步会话 ID=%q，got=%v", sid, seenSID)
+	if len(seenSID) == 0 || seenSID[0] != sid || a.MainWindow().EnvCard.ActiveSessionID != sid {
+		t.Fatalf("停靠环境卡挂载首帧应已同步会话 ID=%q，seenSID=%v activeSID=%q", sid, seenSID, a.MainWindow().EnvCard.ActiveSessionID)
 	}
 
 	// 关闭环境卡后在对话态内再次打开，验证 ui.Show 先于外层 ui.Watch 时仍见 DockedActive=true。

@@ -15,6 +15,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/richinput"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -540,14 +541,14 @@ type ComposerAutocompleteState struct {
 }
 
 // SlashCommandMenuItems 将当前自动补全候选投影为 CommandMenu 所需的纯展示条目。
-func (ac *ComposerAutocompleteState) SlashCommandMenuItems(keyFn func(id string) string) []kit.CommandMenuItem {
-	out := make([]kit.CommandMenuItem, len(ac.Items))
+func (ac *ComposerAutocompleteState) SlashCommandMenuItems(keyFn func(id string) string) []overlay.CommandMenuItem {
+	out := make([]overlay.CommandMenuItem, len(ac.Items))
 	for i, it := range ac.Items {
 		var key string
 		if keyFn != nil {
 			key = keyFn(it.Id)
 		}
-		out[i] = kit.CommandMenuItem{
+		out[i] = overlay.CommandMenuItem{
 			Key: key, Prefix: "/",
 			Name: strings.TrimPrefix(it.Title, "/"), Title: it.Title,
 			Description: it.Subtitle, Source: it.Badge, Icon: it.Icon,

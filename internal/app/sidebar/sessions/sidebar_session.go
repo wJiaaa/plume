@@ -296,7 +296,7 @@ func (a *view) notifySessionArchivedOrDeleted(id string, deleted, wasArchived bo
 		a.app.SidebarSignals().BumpMenus()
 	}
 	clearRevert := func(w *state.WindowScope) {
-		if w != nil && w.Confirms.Revert != nil && w.Confirms.Revert.SessionID == id {
+		if w != nil && w.Confirms.PeekRevert() != nil && w.Confirms.PeekRevert().SessionID == id {
 			w.Confirms.SetRevert(nil)
 		}
 	}

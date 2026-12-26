@@ -1,4 +1,4 @@
-// overlay.go 提供应用层搜索文案、命令菜单、确认弹窗与编辑器/Diff 本地化视图封装。
+// overlay.go 提供应用层搜索文案、确认弹窗与编辑器/Diff 本地化视图封装。
 package kit
 
 import (
@@ -9,44 +9,18 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
-const (
-	CommandMenuMaxHeight  = overlay.CommandMenuMaxHeight
-	CommandMenuSingleRowH = overlay.CommandMenuSingleRowH
-	CommandMenuPadY       = overlay.CommandMenuPadY
-
-	DialogOverlayEpsilon float32 = 0.001
-)
+const DialogOverlayEpsilon float32 = 0.001
 
 type (
 	PopoverSearchBarSpec = form.PopoverSearchSpec
-	CommandMenuItem      = overlay.CommandMenuItem
-	CommandMenuSpec      = overlay.CommandMenuSpec
-	DialogActionTone     = overlay.DialogActionTone
-	ModalDialogSpec      = overlay.ModalDialogSpec
 	ConfirmDialogSpec    = overlay.ConfirmDialogSpec
 )
-
-const (
-	DialogToneSecondary = overlay.DialogToneSecondary
-	DialogTonePrimary   = overlay.DialogTonePrimary
-	DialogToneDanger    = overlay.DialogToneDanger
-)
-
-func ApplyPopoverShadow(el ui.Element) { el.Style(theme.LivePopoverShadow()) }
-func ApplyDialogShadow(el ui.Element)  { el.Style(theme.LiveDialogShadow()) }
-
-// DropdownChevron 渲染全站统一的 0°↔180° 对称平滑旋转下拉箭头（透传 action.DropdownChevron）。
-func DropdownChevron[V ui.BoolValue, C s.ColorValue](key string, open V, size float32, fg C) ui.Element {
-	return action.DropdownChevron(key, open, size, fg)
-}
 
 // BuildPopoverSearchBar 渲染带自动聚焦与 Escape 关闭的弹层内置搜索栏（placeholder 由响应式读取器提供）。
 func BuildPopoverSearchBar(key string, query *ui.Signal[string], ref *ui.Element, placeholder func() string, onEscape func()) {
@@ -71,22 +45,12 @@ func BuildPopoverSearchBarEx(spec PopoverSearchBarSpec) {
 	form.PopoverSearchBar(spec)
 }
 
-// ModalDialog 渲染标准全屏暗幕模态弹窗。
-func ModalDialog(spec ModalDialogSpec) {
-	overlay.ModalDialog(spec)
-}
-
 // ConfirmDialog 渲染带默认本地化取消文案的二次确认弹窗。
 func ConfirmDialog(spec ConfirmDialogSpec) {
 	if spec.CancelLabel == nil {
 		spec.CancelLabel = locales.CommonCancel
 	}
 	overlay.ConfirmDialog(spec)
-}
-
-// DialogActionButton 渲染弹窗底栏标准操作按钮，label 接收响应式文案读取器。
-func DialogActionButton(key string, label func() string, tone DialogActionTone, disabled bool, onClick func()) {
-	overlay.DialogActionButton(key, label, tone, disabled, onClick)
 }
 
 type readOnlyEditorMenuState struct {
@@ -99,12 +63,7 @@ type readOnlyEditorMenuState struct {
 
 // EditorView 让挂载时缓存的菜单词条跟随语言，同时复用编辑器的缓冲区与选区。
 func EditorView(st *editor.State) ui.Element {
-	return EditorViewWithRef(st, nil)
-}
-
-// EditorViewWithRef 将面板句柄绑定到真正接收键盘输入的元素。
-func EditorViewWithRef(st *editor.State, ref *ui.Element) ui.Element {
-	return EditorViewWithMenu(st, ref, nil)
+	return EditorViewWithMenu(st, nil, nil)
 }
 
 // EditorViewWithMenu 挂载代码编辑器并绑定可选句柄；当编辑器为只读且未自定义原生 ContextMenu 时，

@@ -51,8 +51,7 @@ func (a *view) isSessionVisibleOnScreen(sid string) bool {
 	return !a.app.IsCompactWindow() && a.app.Composer.Panes.HasSession(sid)
 }
 
-func (a *view) notificationEntries(m locales.Messages) []NotificationEntry {
-	p := theme.Reader().Get()
+func (a *view) notificationEntries(m locales.Messages, p theme.Palette) []NotificationEntry {
 	var out []NotificationEntry
 	bySession := map[string]int{}
 	for _, sess := range a.app.Sessions {

@@ -22,7 +22,7 @@ func BuildPage(st *State, host Host) {
 
 	ui.Column().Key("settings-motion-page").Style(s.Width(s.Fill), s.Gap(22)).Children(func() {
 		// 1. 全站统一设置页头（Zap 图标徽章 + 标题/说明 + 右侧唯一「恢复默认」按钮）。
-		kit.SettingsPageHeader(table.PageHeaderSpec{
+		table.PageHeader(table.PageHeaderSpec{
 			Key:      "motion-header",
 			Icon:     icons.Zap,
 			Title:    locales.SettingsMotionTitle,

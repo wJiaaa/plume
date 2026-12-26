@@ -407,8 +407,8 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 	}
 	app.MainWindow().SetNotifyOpen(true)
 	notifs[0].OnClick()
-	if app.MainWindow().NotifyOpen || app.MainWindow().ActivePluginRailPage != opsPageID {
-		t.Fatalf("点击审批通知应关闭弹窗并打开目标页: notify=%v page=%q", app.MainWindow().NotifyOpen, app.MainWindow().ActivePluginRailPage)
+	if app.MainWindow().IsNotifyOpen() || app.MainWindow().ActivePluginRailPage != opsPageID {
+		t.Fatalf("点击审批通知应关闭弹窗并打开目标页: notify=%v page=%q", app.MainWindow().IsNotifyOpen(), app.MainWindow().ActivePluginRailPage)
 	}
 	if onPageNotifs := h.NotificationItems(locales.Messages{}); len(onPageNotifs) != 2 || onPageNotifs[0].Unread {
 		t.Fatalf("位于目标独立页时通知应判为已读: %+v", onPageNotifs)

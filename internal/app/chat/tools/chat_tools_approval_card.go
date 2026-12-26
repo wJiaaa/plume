@@ -268,8 +268,14 @@ func (a *view) buildApprovalCardDetailContent(cp *state.ChatPane, pa *state.Pend
 			return struct{}{}
 		})
 		if theme.IsBound() {
-			// 因为 StaticReader / ThemedBox 作用域内色板静态不可变，所以通过 theme.WatchOn 跳过无效 Watch 避免 StaticEffects。
+			// 因为 StaticReader / ThemedBox 作用域内色板静态不可变，所以通过 theme.WatchOn 跳过无效 Watch 避免 StaticEffects；
+			// 挂载期已用 curP 初始化 ds.Theme，跳过首帧同步回调避免双算 PlumeEditorTheme 与双覆写。
+			firstSync := true
 			theme.WatchOn(pal, func(cur, _ theme.Palette) {
+				if firstSync {
+					firstSync = false
+					return
+				}
 				ds.Theme = ui.Untrack(func() *editor.Theme { return chatmd.PlumeEditorTheme(a.app, cur, cur.Shell) })
 				ds.Refresh()
 			})
@@ -389,7 +395,7 @@ func (a *view) registerApprovalCardShortcuts(
 	c, blocked := ui.Current(), a.swapBlocked
 	allowAlways := effectiveApprovalAllowAlways(pa)
 	canConsume := ui.NewMemo(func() bool {
-		_, _ = a.app.WatchStageNav(), a.app.WatchOverlayVersion()
+		_ = a.app.WatchStageNav()
 		_, _ = card.FocusWithin(), c.Root().FocusWithin()
 		fbActive := feedbackFocused.Get() || feedbackFocusTarget.Get() == "deny-reason" || (feedbackInput != nil && *feedbackInput != (ui.Element{}) && feedbackInput.Focused())
 		return !pa.Answering && !fbActive && !splitMenuOpen.Get() && (blocked == nil || !blocked.Get()) && a.canConsumeHumanCardShortcutForPane(cp) && !c.FocusTakesText()

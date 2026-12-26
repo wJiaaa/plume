@@ -186,3 +186,65 @@ func TestJobsPanelStateEndpointsRev(t *testing.T) {
 		t.Fatalf("切换会话清空 Endpoints 后 EndpointsRev 应递增至 2，got=%d", rev)
 	}
 }
+
+func TestJobsPanelStateResetForSessionDeferred(t *testing.T) {
+	var st JobsPanelState
+	var epRev, modalRev uint64
+	tt := ui.NewTester(func() {
+		ui.DynamicOn(st.EndpointsRev, func(v uint64) { epRev = v })
+		ui.DynamicOn(st.WatchModalRev, func(v uint64) { modalRev = v })
+	}, 200, 120)
+	defer tt.Close()
+	tt.Frame()
+
+	st.ResetForSession("s-1")
+	st.SetEndpoints("s-1", map[string][]bgjobs.ServiceEndpoint{
+		"job-1": {{Host: "127.0.0.1", Port: 8080, URL: "http://127.0.0.1:8080", IsHTTP: true}},
+	}, "", time.Now())
+	st.OpenFullLog(bgjobs.JobSnapshot{ID: "job-1", Command: "pnpm dev"})
+	tt.Frame()
+	if epRev != 1 || modalRev != 1 {
+		t.Fatalf("预设端口与完整日志抽屉后修订号应均为 1: ep=%d modal=%d", epRev, modalRev)
+	}
+
+	var queued []func()
+	st.ResetForSessionDeferred("s-2", func(fn func()) {
+		queued = append(queued, fn)
+	})
+	tt.Frame()
+	if len(queued) != 2 || epRev != 1 || modalRev != 1 {
+		t.Fatalf("post 回调执行前不得同步写信号: queued=%d ep=%d modal=%d", len(queued), epRev, modalRev)
+	}
+	if st.SessionID != "s-2" || len(st.Endpoints) != 0 || st.FullLogDrawerOpen {
+		t.Fatalf("ResetForSessionDeferred 应立即清理本地状态: sid=%q eps=%d open=%v",
+			st.SessionID, len(st.Endpoints), st.FullLogDrawerOpen)
+	}
+
+	for _, fn := range queued {
+		fn()
+	}
+	tt.Frame()
+	if epRev != 2 || modalRev != 2 {
+		t.Fatalf("post 回调执行后 EndpointsRev 与 WatchModalRev 应均递增至 2: ep=%d modal=%d", epRev, modalRev)
+	}
+
+	// 无端口且无模态打开时再次切换会话，不应调度多余的延迟信号写入。
+	queued = nil
+	st.ResetForSessionDeferred("s-3", func(fn func()) {
+		queued = append(queued, fn)
+	})
+	tt.Frame()
+	if len(queued) != 0 || epRev != 2 || modalRev != 2 {
+		t.Fatalf("无端口与模态态时切换会话不应调度回调或推进修订号: queued=%d ep=%d modal=%d", len(queued), epRev, modalRev)
+	}
+
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Fatalf("未追踪信号读取：%v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("构建期信号写入：%v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Fatalf("死监听：%v", got)
+	}
+}

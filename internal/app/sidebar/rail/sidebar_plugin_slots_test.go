@@ -66,7 +66,7 @@ func TestSidebarRowInterceptClickAndBadges(t *testing.T) {
 	}
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(260), s.Height(320), s.Padding(8)).Children(func() {
-			BuildSessionTreeNodes(a, h, "sess-", "", nodes, []string{"s1", "s2"}, false, time.Now())
+			buildStaticSessionTreeNodes(a, h, "sess-", "", nodes, false, time.Now())
 		})
 	}, 320, 360)
 	tester.SetLocale("zh-Hans")

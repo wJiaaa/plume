@@ -89,16 +89,12 @@ func (a *view) buildComposerFor(opts PersistentOptions, cp *pane.ChatPane) {
 	c, pc := ui.Current(), a.composerBinding(cp)
 	pc.fileCache = &acFileScoreCache{}
 	isChild, isPopout := pc.cp.Mode == pane.ModeChild, pc.cp.IsPopout()
-	staticCentered := !isChild && !isPopout && opts.StaticCentered
 	var reactiveCentered func() bool
 	if !isChild && !isPopout && opts.Centered != nil {
 		reactiveCentered = opts.Centered
 	}
 	centeredFn := func() bool {
-		if reactiveCentered != nil {
-			return reactiveCentered()
-		}
-		return staticCentered
+		return reactiveCentered != nil && reactiveCentered()
 	}
 	initLoc := ui.Untrack(c.Locale)
 	readMaxW := func() float32 {
@@ -192,8 +188,6 @@ func (a *view) buildComposerFor(opts PersistentOptions, cp *pane.ChatPane) {
 		outer.Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(0, 16, 19, 16))
 	case isPopout:
 		outer.Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(0, 16, 14, 16))
-	case reactiveCentered == nil && staticCentered:
-		outer.Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(0))
 	default:
 		stageWSig := pc.cp.EnsureStageW()
 		outer.Style(s.Width(s.Fill), s.Justify(s.Center), s.Dynamic(func() s.Attr {
@@ -268,6 +262,7 @@ func (a *view) buildComposerFor(opts PersistentOptions, cp *pane.ChatPane) {
 				if a.host.BuildComposerAbove != nil {
 					type aboveKeyT struct {
 						p, w, s, c, l, sig string
+						focused            bool
 					}
 					aboveKey := ui.NewMemo(func() aboveKeyT {
 						_, _ = a.app.WatchStageNav(), a.app.WatchChatBannerRev()
@@ -285,7 +280,7 @@ func (a *view) buildComposerFor(opts PersistentOptions, cp *pane.ChatPane) {
 						if win := a.app.WindowForPane(pc.cp); win != nil {
 							winID = win.WindowID
 						}
-						return aboveKeyT{pc.cp.ID, winID, pc.sid(), pc.cwd(), c.Locale(), sig}
+						return aboveKeyT{pc.cp.ID, winID, pc.sid(), pc.cwd(), c.Locale(), sig, a.app.IsActivePane(pc.cp)}
 					})
 					ui.DynamicOn(aboveKey.Get, func(ak aboveKeyT) {
 						req := stateplugins.ComposerAboveReq{
@@ -294,7 +289,7 @@ func (a *view) buildComposerFor(opts PersistentOptions, cp *pane.ChatPane) {
 							SessionID: ak.s,
 							CWD:       ak.c,
 							Width:     peekCardW(),
-							Focused:   a.app.IsActivePane(pc.cp),
+							Focused:   ak.focused,
 							IsChild:   isChild,
 						}
 						a.host.BuildComposerAbove(locales.In(ak.l), req)
@@ -306,7 +301,7 @@ func (a *view) buildComposerFor(opts PersistentOptions, cp *pane.ChatPane) {
 					chattools.BuildApprovalBannerFor(a.app, a.host.Tools, pc.cp)
 				})
 			})
-			a.buildComposerAuxSlot(pc, pal, staticCentered, reactiveCentered, isChild, currentView, resolveOuterW)
+			a.buildComposerAuxSlot(pc, pal, reactiveCentered, isChild, currentView, resolveOuterW)
 			card = ui.Column().Key(pc.scoped("composer-card")).Ref(pc.compEl)
 			cardSize = card.Size()
 			pc.cp.EnsureComposerCardH()

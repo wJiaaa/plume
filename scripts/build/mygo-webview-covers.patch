@@ -1,0 +1,73 @@
+--- a/ui/webview.go
++++ b/ui/webview.go
+@@ -412,11 +412,10 @@
+ 			sx, sy := sb.W/lb.W, sb.H/lb.H
+ 			posed = func(r Rect) Rect { return Rect{sb.X + (r.X-lb.X)*sx, sb.Y + (r.Y-lb.Y)*sy, r.W * sx, r.H * sy} }
+ 		}
++		// 因为 covers() 内改用 shownBox/shownClip（已处于 posed 窗口坐标系），
++		// 所以先对 b/clip 做 posed 变换再计算 covers，既避免 posed WebView 重复变换，也修复未变换 WebView 上方的 posed 浮层坐标。
++		b, clip = posed(b), posed(clip)
+ 		covers := e.covers(we.id, clip)
+-		for i, c := range covers {
+-			covers[i] = rectF(posed(Rect{float32(c.X), float32(c.Y), float32(c.W), float32(c.H)}))
+-		}
+-		b, clip = posed(b), posed(clip)
+ 		// On whole pixels, as the hole is.
+ 		s := e.scale
+ 		px := func(r Rect) Rect {
+@@ -452,11 +451,13 @@
+ // inside a box already found add nothing.
+ func (e *engine) covers(id nodeID, clip Rect) []platform.RectF {
+ 	var out []platform.RectF
+-	e.over(id, clip, func(c nodeID, cc Rect) {
+-		if !e.takesPointer(c) {
++	e.over(id, clip, func(c nodeID, _ Rect) {
++		// 因为 IgnoreInput 子树不接收指针事件且 shownBox/shownClip 已包含变换与裁剪，
++		// 所以跳过 inert 节点并按实际显示框求交，消除预热/退场幽灵遮挡与 posed 浮层偏移。
++		if e.inert(c) || !e.takesPointer(c) {
+ 			return
+ 		}
+-		r := e.absRect(c).Intersect(cc).Intersect(clip)
++		r := e.shownBox(c).Intersect(e.shownClip(c)).Intersect(clip)
+ 		if r.Empty() {
+ 			return
+ 		}
+@@ -478,8 +479,8 @@
+ 			continue
+ 		case l.flags&layerModal != 0:
+ 			r = clip
+-		case l.panel != 0 && e.shown(l.panel):
+-			r = e.absRect(l.panel).Intersect(clip)
++		case l.panel != 0 && e.shown(l.panel) && !e.inert(l.panel):
++			r = e.shownBox(l.panel).Intersect(e.shownClip(l.panel)).Intersect(clip)
+ 		}
+ 		if !r.Empty() {
+ 			out = append(out, rectF(r))
+--- a/ui/layer.go
++++ b/ui/layer.go
+@@ -626,7 +626,8 @@
+ 
+ // inPanel reports whether p is in l's panel.
+ func (e *engine) inPanel(l *layer, p Point) bool {
+-	return l.panel != 0 && e.shown(l.panel) && e.absRect(l.panel).Contains(p)
++	// 与 covers() 保持同一坐标与 inert 口径，避免 IgnoreInput 面板或经过偏移/裁剪的浮层误判命中。
++	return l.panel != 0 && e.shown(l.panel) && !e.inert(l.panel) && e.shownBox(l.panel).Intersect(e.shownClip(l.panel)).Contains(p)
+ }
+ 
+ // hitLayers returns the node at p in the layers, and whether the layers
+--- a/ui/accessprops.go
++++ b/ui/accessprops.go
+@@ -59,6 +59,13 @@
+ 				// it laid out: mounting it is no hit test of its own
+ 				// (#3302); the frame rehovers once for them all.
+ 				e.moved++
++			}
++			if e.web != nil {
++				// 因为 IgnoreInput 切换会直接改变底层 WebView 的 covers 遮挡区域，
++				// 而已排版节点仅触发 rehover() 不会推进 e.moved 或申请新帧，
++				// 所以存在 WebView 时须递增 e.moved 并标脏重绘以立刻刷新 covers。
++				e.moved++
++				e.mark(id, dirtyPaint)
+ 			}
+ 		})
+ 	}

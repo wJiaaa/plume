@@ -198,7 +198,7 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 func (a *view) registerPlanCardShortcuts(st *planCardState, card ui.Element) {
 	c := ui.Current()
 	canConsumeMemo := ui.NewMemo(func() bool {
-		_, _ = a.app.WatchStageNav(), a.app.WatchOverlayVersion()
+		_ = a.app.WatchStageNav()
 		_, _ = card.FocusWithin(), c.Root().FocusWithin()
 		fbFocused := st.fbFocusedSig.Get() || st.fbFocusSig.Get() == "feedback" || (st.rev.FeedbackInputHandle != (ui.Element{}) && st.rev.FeedbackInputHandle.Focused())
 		return !fbFocused && a.canConsumeHumanCardShortcutForPane(st.cp) && !c.FocusTakesText()

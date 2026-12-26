@@ -11,7 +11,6 @@ import (
 
 // Host 定义欢迎页与运行指示行所需的最小跨大域回调契约。
 type Host struct {
-	BuildComposer      func(centered bool)
 	HasWelcomeLine     func() bool
 	CurrentWelcomeLine func(locale string) (string, bool)
 	RefreshWelcomeLine func(ctx context.Context, locale string)

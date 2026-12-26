@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -152,7 +153,7 @@ func (a *view) buildCodeAppearanceSection(darkMemo *ui.Memo[bool]) {
 		a.buildCodeFontRows()
 
 		table.SettingRow(nil, locales.SettingsCodeFontSizeTitle, locales.SettingsCodeFontSizeDetail, func() {
-			codeSizeSig := watchDerivedSignal(func() float64 { return float64(a.app.Prefs.CodeFontSizeValue()) })
+			codeSizeSig := kit.WatchDerivedSignal(func() float64 { return float64(a.app.Prefs.CodeFontSizeValue()) })
 			form.NumberField(form.NumberFieldSpec{
 				Key:   "set-codefontsize",
 				Label: locales.SettingsCodeFontSizeTitle,
@@ -169,7 +170,7 @@ func (a *view) buildCodeAppearanceSection(darkMemo *ui.Memo[bool]) {
 		})
 
 		table.SettingRow(nil, locales.SettingsCodeLineHeightTitle, locales.SettingsCodeLineHeightDetail, func() {
-			lhPresetSig := watchDerivedSignal(func() int {
+			lhPresetSig := kit.WatchDerivedSignal(func() int {
 				curLH := a.app.Prefs.CodeLineHeightValue()
 				for i, v := range codeLineHeightPresetVals {
 					if math.Abs(float64(curLH-v)) < 0.005 {
@@ -178,7 +179,7 @@ func (a *view) buildCodeAppearanceSection(darkMemo *ui.Memo[bool]) {
 				}
 				return -1
 			})
-			lhNumSig := watchDerivedSignal(func() float64 { return float64(a.app.Prefs.CodeLineHeightValue()) })
+			lhNumSig := kit.WatchDerivedSignal(func() float64 { return float64(a.app.Prefs.CodeLineHeightValue()) })
 			ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(8)).Children(func() {
 				form.SegmentedOptions("set-code-lh-preset", lhPresetSig, []form.SegmentedOption{
 					{Label: locales.SettingsCodeLineHeightCompact},
@@ -208,7 +209,7 @@ func (a *view) buildCodeAppearanceSection(darkMemo *ui.Memo[bool]) {
 		})
 
 		table.SettingRow(nil, locales.SettingsCodeLetterSpacingTitle, locales.SettingsCodeLetterSpacingDetail, func() {
-			lsSig := watchDerivedSignal(func() float64 { return float64(a.app.Prefs.CodeLetterSpacingValue()) })
+			lsSig := kit.WatchDerivedSignal(func() float64 { return float64(a.app.Prefs.CodeLetterSpacingValue()) })
 			form.NumberField(form.NumberFieldSpec{
 				Key:   "set-code-letter-spacing",
 				Label: locales.SettingsCodeLetterSpacingTitle,

@@ -9,7 +9,6 @@ import (
 
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/mcp"
@@ -69,7 +68,7 @@ func TestElicitationSharesSingleApprovalFloatSlotAndProbe(t *testing.T) {
 		t.Fatal("内置 Elicitation 表单卡必须禁止外部 request_card 插件接管")
 	}
 
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 	msgs := locales.In("zh-Hans")
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
@@ -146,7 +145,7 @@ func TestElicitationDeclineAndCancelSettleOnce(t *testing.T) {
 				Req:    agent.ApprovalRequest{ID: "el-" + tc.name, SessionID: cp.SessionID},
 				Elicit: f,
 			}}
-			p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+			p := theme.Compute(false, s.Hex("#339cff"), 0)
 			v := newView(a, &Host{})
 			msgs := locales.In("zh-Hans")
 

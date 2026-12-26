@@ -41,13 +41,12 @@ func (a *view) configureDocumentMarkdownOptions(opts *markdown.Options, p theme.
 				if err := a.host.OpenURL(dest, a.app.ActiveSessionID(), shiftHeld); err != nil {
 					a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 				}
-			} else if ctx := activeUICtx(c); ctx != nil {
-				ctx.OpenURL(dest)
+			} else if c != nil {
+				c.OpenURL(dest)
 			}
 		}
 	}
 	opts.LinkMenu = func(m *ui.Menu, dest string) {
-		ctx := activeUICtx(c)
 		// 右键菜单打开时才取语言，避免在构建体内读取语言触发整窗重建。
 		locale := ""
 		if c != nil {
@@ -56,18 +55,18 @@ func (a *view) configureDocumentMarkdownOptions(opts *markdown.Options, p theme.
 		msgs := locales.In(locale)
 		if strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "mailto:") {
 			browserLabel := msgs.MdContextOpenBrowser()
-			if name := filelink.MarkdownDefaultAppName(dest, ctx); name != "" {
+			if name := filelink.MarkdownDefaultAppName(dest, c); name != "" {
 				browserLabel = msgs.MdContextOpenInBrowserName(name)
 			} else if bn := kit.DetectDefaultBrowserName(); bn != "" && !strings.HasPrefix(dest, "mailto:") {
 				browserLabel = msgs.MdContextOpenInBrowserName(bn)
 			}
 			m.Item(browserLabel).OnClick(func() {
-				if ctx != nil {
-					ctx.OpenURL(dest)
+				if c != nil {
+					c.OpenURL(dest)
 				}
 			})
 			m.Item(msgs.MdContextCopyLink()).OnClick(func() {
-				a.copyMarkdownText(ctx, dest, msgs)
+				a.copyMarkdownText(c, dest, msgs)
 			})
 			m.Separator()
 		}
@@ -82,8 +81,8 @@ func (a *view) configureDocumentMarkdownOptions(opts *markdown.Options, p theme.
 	opts.LoadImage = a.documentImageLoader(docDir)
 	openDocImg := func(rawURL, title string) {
 		if isHTTPSURL(rawURL) {
-			if ctx := activeUICtx(c); ctx != nil {
-				ctx.OpenURL(rawURL)
+			if c != nil {
+				c.OpenURL(rawURL)
 			}
 			return
 		}

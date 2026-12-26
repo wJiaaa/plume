@@ -13,8 +13,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -300,8 +300,8 @@ func TestComposerAutocompleteScrollStableAndMatchWidth(t *testing.T) {
 				if !ok {
 					t.Fatalf("%s 滚动后找不到项 %q", tc.name, items[idx].Title)
 				}
-				if math.Abs(float64(info.Bounds.H-kit.CommandMenuSingleRowH)) > 1.5 {
-					t.Fatalf("%s 补全菜单项高度应统一为 %.0f，got=%.1f", tc.name, kit.CommandMenuSingleRowH, info.Bounds.H)
+				if math.Abs(float64(info.Bounds.H-overlay.CommandMenuSingleRowH)) > 1.5 {
+					t.Fatalf("%s 补全菜单项高度应统一为 %.0f，got=%.1f", tc.name, overlay.CommandMenuSingleRowH, info.Bounds.H)
 				}
 				rects[idx] = info.Bounds
 			}

@@ -147,7 +147,7 @@ func TestWindowsCaptionButtonsMyGo1InteractionAndReactivity(t *testing.T) {
 func TestNewChatBridgeActionUsesOpenLooseNewChatOverOpenSession(t *testing.T) {
 	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
 	a.MainWindow().CmdK.SetOpen(true)
-	a.Settings.SettingsOpen = true
+	a.Settings.SetOpen(true)
 	looseCalls := 0
 	openSessionCalls := 0
 	v := newView(a, &Host{
@@ -160,7 +160,7 @@ func TestNewChatBridgeActionUsesOpenLooseNewChatOverOpenSession(t *testing.T) {
 	if looseCalls != 1 || openSessionCalls != 0 {
 		t.Fatalf("原生菜单/托盘新对话应优先调用 OpenLooseNewChat：loose=%d openSession=%d", looseCalls, openSessionCalls)
 	}
-	if a.MainWindow().CmdK.Open || a.Settings.SettingsOpen {
-		t.Fatalf("触发新对话后应关闭设置与 Cmd+K：cmdk=%v settings=%v", a.MainWindow().CmdK.Open, a.Settings.SettingsOpen)
+	if a.MainWindow().CmdK.IsOpen() || a.Settings.SettingsOpen {
+		t.Fatalf("触发新对话后应关闭设置与 Cmd+K：cmdk=%v settings=%v", a.MainWindow().CmdK.IsOpen(), a.Settings.SettingsOpen)
 	}
 }

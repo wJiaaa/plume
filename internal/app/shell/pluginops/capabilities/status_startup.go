@@ -37,9 +37,9 @@ func StartSessionStatusObserver(a *state.App, pluginRT *pluginruntime.Runtime) (
 	var disposed atomic.Bool
 	firstSync := true
 	type statusObsKey struct {
-		sidebar, overlays, approvals, views, runningSum uint64
-		anyRunning                                      bool
-		stage                                           state.StageNavSnapshot
+		sidebar, approvals, views, runningSum uint64
+		anyRunning                            bool
+		stage                                 state.StageNavSnapshot
 	}
 	ui.Watch(func() statusObsKey {
 		if disposed.Load() {
@@ -53,7 +53,6 @@ func StartSessionStatusObserver(a *state.App, pluginRT *pluginruntime.Runtime) (
 		}
 		return statusObsKey{
 			sidebar:    a.SidebarSignals().WatchSessions(),
-			overlays:   a.WatchOverlayVersion(),
 			approvals:  a.WatchApprovalsRev(),
 			views:      a.WatchViewsRev(),
 			runningSum: runningSum,

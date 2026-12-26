@@ -173,7 +173,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 				showMain()
 				b.window.Update(func() {
 					mainWin := b.mainWindow()
-					if mainWin.CmdK.Open {
+					if mainWin.CmdK.IsOpen() {
 						mainWin.CmdK.Close()
 						return
 					}

@@ -149,10 +149,11 @@ func buildAskActionURLRow(cp *state.ChatPane, a *view, pa *state.PendingApproval
 	})
 }
 
-func askNumberRangeHintFn(c *ui.Context, q workflow.AskQuestion) func() string {
+func askNumberRangeHintFn(q workflow.AskQuestion) func() string {
 	if q.Min == nil && q.Max == nil {
 		return nil
 	}
+	c := ui.Current()
 	fmtF := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 	return func() string {
 		m := locales.In(c.Locale())

@@ -14,7 +14,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	corewf "plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
@@ -95,7 +94,7 @@ func TestUnifiedPlanDraftBidirectionalEditAndActions(t *testing.T) {
 		OnKeepPlanning: func() { keepCnt++ },
 		OnApprovePlan:  func() { approveCnt++ },
 	}
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0.5)
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	m := locales.In("")
 
 	tt := ui.NewTester(func() {
@@ -219,7 +218,7 @@ func TestUnifiedPlanDraftBidirectionalEditAndActions(t *testing.T) {
 func TestUnifiedPlanNodeSwitchSmoothTransitionAndReduceMotion(t *testing.T) {
 	a, ref := newTestUnifiedDraftApp("sess-nav")
 	plans := a.AgentRuntime.Workflow.Plans
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0.5)
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	m := locales.In("")
 
 	tt := ui.NewTester(func() {
@@ -310,7 +309,7 @@ func TestUnifiedPlanExecArchiveTraceSubagentsAndRetrySkip(t *testing.T) {
 		OnSkipStep:  func(id string) { skippedID = id },
 	}
 	ref := statewf.PanelTabRef{ID: 11, Kind: "plan", Owner: statewf.PanelOwnerKey{SessionID: sid}}
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0.5)
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	m := locales.In("")
 
 	tt := ui.NewTester(func() {
@@ -388,7 +387,7 @@ func TestUnifiedPlanReportViewRemovedFallsBackToNodeDetail(t *testing.T) {
 	var openedFile string
 	host := &Host{OnOpenFile: func(fp string) { openedFile = fp }}
 	ref := statewf.PanelTabRef{ID: 12, Kind: "plan", Owner: statewf.PanelOwnerKey{SessionID: sid}}
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0.5)
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 
 	tt := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
@@ -424,8 +423,8 @@ func TestUnifiedPlanReportViewRemovedFallsBackToNodeDetail(t *testing.T) {
 
 func TestUnifiedPlanReactiveThemeSwitchZeroRebuild(t *testing.T) {
 	a, ref := newTestUnifiedDraftApp("sess-theme")
-	light := kit.PlumePalette(false, s.Hex("#339cff"), 0.5)
-	dark := kit.PlumePalette(true, s.Hex("#339cff"), 0.5)
+	light := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	dark := theme.Compute(true, s.Hex("#339cff"), 0.5)
 	palSig := ui.NewSignal(light)
 	m := locales.In("")
 
@@ -465,7 +464,7 @@ func TestUnifiedPlanVisual2xPNG(t *testing.T) {
 		{name: "light", dark: false},
 		{name: "dark", dark: true},
 	} {
-		p := kit.PlumePalette(tc.dark, s.Hex("#339cff"), 0.5)
+		p := theme.Compute(tc.dark, s.Hex("#339cff"), 0.5)
 		m := locales.In("")
 
 		// 1. Draft 节点双向编辑态 + 切换中帧
@@ -572,7 +571,7 @@ func TestPlanDetailEnrichedOverviewActivitySummaryFilesAndOutlineSwitch(t *testi
 	}
 	a.AgentRuntime.Workflow.Plans.SelectStep(sid, "s3")
 	ref := statewf.PanelTabRef{ID: 91, Kind: "plan", Owner: statewf.PanelOwnerKey{SessionID: sid}}
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0.5)
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 
 	var openedFile string
 	tt := ui.NewTester(func() {
@@ -644,7 +643,7 @@ func TestPlanExecActivitySubstepOpensTaskAndFallsBackToSubagent(t *testing.T) {
 		return a, ref
 	}
 
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0.5)
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	m := locales.In("")
 
 	// 1. 优先触发 Host.OnOpenTask(sid, target)，不触发旧 OnOpenSubagent。
@@ -784,7 +783,7 @@ func TestPlanExecFallbackLastStepDurationAndDedupSubsteps(t *testing.T) {
 		t.Fatalf("应从消息流回填最后一步 4s 并计入总耗时 6s，got step=%d total=%d", sn.step.DurationSec, sn.totalDoneSec)
 	}
 	ref := statewf.PanelTabRef{ID: 95, Kind: "plan", Owner: statewf.PanelOwnerKey{SessionID: sid}}
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0.5)
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
 		BuildPlanPane(a, &Host{}, ref)

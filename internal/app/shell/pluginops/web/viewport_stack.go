@@ -38,6 +38,28 @@ type browserWebViewPage interface {
 	SyncScrollChrome(r ui.Reader[theme.Palette])
 }
 
+// watchMainModalBackdrop 订阅主窗全屏键盘阻塞模态态（HasBackdrop，仅主窗非 popout），
+// 用于驱动主窗内嵌 WebView 在模态打开期退出 placement 回收 OS 焦点，独立弹出窗不受主窗模态影响。
+func (h *Host) watchMainModalBackdrop(popout bool) ui.Reader[bool] {
+	if popout || h == nil {
+		return nil
+	}
+	mgr := h.pluginUIMgrRef()
+	if mgr == nil {
+		return nil
+	}
+	ver := ui.NewSignal(mgr.UIVersion())
+	if c := ui.Current(); c != nil {
+		ui.OnCleanup(mgr.WatchUI(c, func() {
+			ver.Set(mgr.UIVersion())
+		}))
+	}
+	return ui.NewMemo(func() bool {
+		_ = ver.Get()
+		return mgr.HasModalBackdrop()
+	})
+}
+
 // BuildWebViewport 为交互网页预览原生视图按当前有效 MountSeq 渲染受控原生 WebView 视口（须在 UI 主线程调用）。
 func (h *Host) BuildWebViewport(mode string, v pluginsurface.View, resourceID string) {
 	svc := h.Service()
@@ -49,9 +71,27 @@ func (h *Host) BuildWebViewport(mode string, v pluginsurface.View, resourceID st
 		return
 	}
 	if live := svc.PreviewHost().LiveHandle(resID); live != nil && !live.IsDestroyed() {
-		if wv := live.WebView(); wv != nil && !wv.IsDestroyed() {
-			ui.WebView(wv).Key("web-vp-preview-"+v.SurfaceID+"-"+resID).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
+		var wv ui.NativeWebView
+		if realWV := live.WebView(); realWV != nil && !realWV.IsDestroyed() {
+			wv = realWV
+		} else if nv, ok := live.(interface{ NativeWebView() ui.NativeWebView }); ok {
+			wv = nv.NativeWebView()
 		}
+		if wv == nil {
+			return
+		}
+		key := "web-vp-preview-" + v.SurfaceID + "-" + resID
+		modalOccluded := h.watchMainModalBackdrop(v.Popout)
+		if modalOccluded == nil {
+			ui.WebView(wv).Key(key).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
+			return
+		}
+		// 主窗键盘阻塞模态打开时仅让 ui.WebView 退出 placement 回收 OS 焦点，底层实例保持保活不销毁、不叠灰盒占位。
+		ui.Column().Key(key+"-stage").Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip)).Children(func() {
+			ui.Show(func() bool { return !modalOccluded.Get() }, func() {
+				ui.WebView(wv).Key(key).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
+			})
+		})
 	}
 }
 

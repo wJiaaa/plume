@@ -40,6 +40,7 @@ type PluginSlotsHost struct {
 	HasSettings            func(pluginID string) bool
 	IsHTMLSettings         func(pluginID string) bool
 	HasChildOverlay        func(pluginID string) bool
+	HasModalOverlay        func(pluginID string) bool
 	BuildSettings          func(pluginID string)
 	BuildGeneralSettings   func()
 	RefreshGeneralSettings func()
@@ -194,30 +195,22 @@ func newView(a *state.App, h *Host) *view {
 	return &view{app: a, host: h.orEmpty()}
 }
 
-// watchDerivedSignal 仅订阅 read 实际访问的细粒度偏好信号，值变化时才差量写回派生控件信号。
-func watchDerivedSignal[T comparable](read func() T) *ui.Signal[T] {
-	sig := ui.NewSignal(ui.Untrack(read))
-	firstSync := true
-	ui.Watch(read, func(next, _ T) {
-		if firstSync {
-			firstSync = false
-			return
-		}
-		if sig.Peek() != next {
-			sig.Set(next)
-		}
-	})
-	return sig
-}
-
 // BuildSettingsOverlay 渲染主设置模态浮层壳与当前分组页。
 func BuildSettingsOverlay(a *state.App, h *Host) {
 	newView(a, h).buildSettingsOverlay()
 }
 
-// HasSettingsChildOverlay 报告设置弹窗上方是否存在未关闭的子浮层或弹窗。
+// HasSettingsChildOverlay 响应式报告设置弹窗上方是否存在未关闭的子浮层或弹窗（含混排设置页非模态 Popover），
+// 供 Escape、外侧点击与主窗导航守卫共享。
 func HasSettingsChildOverlay(a *state.App, h *Host) bool {
-	return newView(a, h).hasSettingsChildOverlay()
+	return newView(a, h).hasSettingsChildOverlayMode(false)
+}
+
+// HasSettingsModalOverlay 响应式报告设置弹窗上方是否存在阻塞键盘焦点的二级模态层；
+// 扩展插件槽位优先查询 PluginSlotsHost.HasModalOverlay（未注入时回退 HasChildOverlay），
+// 避免混排设置页中的非模态 TSX Popover 误遮挡同页 HTML 设置 WebView。
+func HasSettingsModalOverlay(a *state.App, h *Host) bool {
+	return newView(a, h).hasSettingsChildOverlayMode(true)
 }
 
 // OpenCommandsSettings 打开设置弹窗并定位到自定义斜杠命令管理页。

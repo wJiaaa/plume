@@ -383,7 +383,7 @@ func (t *Controller) prepareTurnWorkspaceForTurn(
 			sb.BumpSessions()
 			sb.BumpProjects()
 			t.App.Workspace.BumpWorkspace()
-			bumpComposerDraftForSession(t.App, sessionID)
+			turnhost.BumpComposerDraftForSession(t.App, sessionID)
 		})
 	}
 	if err != nil {
@@ -392,7 +392,7 @@ func (t *Controller) prepareTurnWorkspaceForTurn(
 			sb.BumpSessions()
 			sb.BumpProjects()
 			t.App.Workspace.BumpWorkspace()
-			bumpComposerDraftForSession(t.App, sessionID)
+			turnhost.BumpComposerDraftForSession(t.App, sessionID)
 			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 				t.FinishReply(snap.view, curReply, agent.TurnResult{Reply: llm.Message{StopReason: llm.StopAborted}}, nil)
 				return
@@ -405,15 +405,4 @@ func (t *Controller) prepareTurnWorkspaceForTurn(
 		snap.scopeSnap.CWD = newCWD
 	}
 	return true
-}
-
-func bumpComposerDraftForSession(a *state.App, sid string) {
-	if a == nil {
-		return
-	}
-	for _, cp := range a.DraftPanes() {
-		if cp != nil && (sid == "" || cp.SessionID == sid) {
-			cp.EnsureComposer().ComposerSignals().BumpDraft()
-		}
-	}
 }

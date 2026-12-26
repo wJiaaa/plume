@@ -75,19 +75,19 @@ func TestBotsGroupReplyImagesPageInLightbox(t *testing.T) {
 	img, _ := h.tester.AccessByRole(ui.RoleImage, "第一张")
 	h.tester.ClickAt(img.Bounds.Center())
 	h.tester.Frame()
-	lb := h.app.MainWindow().Lightbox.Active
+	lb := h.app.MainWindow().Lightbox.PeekActive()
 	if lb == nil || len(lb.Images) != 2 || lb.Index != 0 || !samePath(lb.Images[1].Path, second) || !h.tester.HasText("1 / 2") {
 		t.Fatalf("点开第一张，大图里应列着这条回复的两张图、停在第一张：%+v，界面文字=%q", lb, h.tester.Texts())
 	}
 
 	h.tester.Key(0, ui.KeyRight)
 	h.tester.Frame()
-	if lb = h.app.MainWindow().Lightbox.Active; lb == nil || lb.Index != 1 || !h.tester.HasText("2 / 2") {
+	if lb = h.app.MainWindow().Lightbox.PeekActive(); lb == nil || lb.Index != 1 || !h.tester.HasText("2 / 2") {
 		t.Fatalf("按右键应翻到第二张：%+v，界面文字=%q", lb, h.tester.Texts())
 	}
 	h.tester.Key(0, ui.KeyLeft)
 	h.tester.Frame()
-	if lb = h.app.MainWindow().Lightbox.Active; lb == nil || lb.Index != 0 || !h.tester.HasText("1 / 2") {
+	if lb = h.app.MainWindow().Lightbox.PeekActive(); lb == nil || lb.Index != 0 || !h.tester.HasText("1 / 2") {
 		t.Fatalf("按左键应翻回第一张：%+v，界面文字=%q", lb, h.tester.Texts())
 	}
 	if dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS")); dir != "" {

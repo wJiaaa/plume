@@ -11,11 +11,11 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
@@ -62,7 +62,7 @@ func formatProjectBreadcrumbTooltip(proj *project.Project) string {
 	if proj == nil {
 		return ""
 	}
-	path := strings.TrimSpace(kit.ShortenHomePath(proj.Path))
+	path := strings.TrimSpace(display.ShortPath(proj.Path, 0))
 	if path == "" || path == proj.Name {
 		return proj.Name
 	}
@@ -276,7 +276,7 @@ func (c *Controller) buildChatProjectBreadcrumb(
 		if canPickProj {
 			win := a.WindowForPane(cp)
 			pickerOpenFn := func() bool {
-				_ = a.WatchModalOverlayVersion()
+				_ = a.Workspace.WatchProjectPickerRev()
 				if !a.Workspace.ProjectPickerOpen {
 					return false
 				}

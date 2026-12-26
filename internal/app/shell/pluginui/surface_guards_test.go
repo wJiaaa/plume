@@ -533,3 +533,123 @@ func findTextCenterY(tt *ui.Tester, text string) (float32, bool) {
 	}
 	return 0, false
 }
+
+func TestPanelClosePromptWindowOwnershipAndReactiveModalState(t *testing.T) {
+	mgr, rt, _ := newTestHarness(t)
+	rt.rpcFn = func(_ string, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+		var args map[string]any
+		_ = json.Unmarshal(req.Args, &args)
+		if args["phase"] == "check" {
+			return pluginapi.UIRPCResponse{
+				Result: json.RawMessage(`{"preventClose":true,"title":"ConfirmCloseTitle","message":"Unsaved changes","confirmLabel":"CloseNow"}`),
+			}, nil
+		}
+		return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"ok":true}`)}, nil
+	}
+
+	panelKind := stateprefs.CanonicalPanelKindSideChat
+	mainTabSID := panelSurfaceID(panelKind, 11, true)
+	popTabSID := panelSurfaceID(panelKind, 22, true)
+	const popWinID = "popout:panel:22"
+
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
+		Manager: mgr,
+		CatalogFn: func() []ExternalSlotEntry {
+			return []ExternalSlotEntry{{
+				PluginID: "plume.side-chat", Origin: "builtin", DisplayName: "Side Chat", Generation: "g1",
+				Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "side-chat", Title: "侧边聊天", MultiInstance: true},
+			}}
+		},
+	})
+
+	if _, ok := mgr.EnsureNativeViewMounted(NativeViewContext{
+		PluginID: "plume.side-chat", Generation: "g1", SlotID: "side-chat", SurfaceID: mainTabSID, Slot: pluginapi.UISlotPanel, WindowID: "main",
+	}); !ok {
+		t.Fatal("mount main-window native panel failed")
+	}
+	if _, ok := mgr.EnsureNativeViewMounted(NativeViewContext{
+		PluginID: "plume.side-chat", Generation: "g1", SlotID: "side-chat", SurfaceID: popTabSID, Slot: pluginapi.UISlotPanel, WindowID: popWinID,
+	}); !ok {
+		t.Fatal("mount popout-window native panel failed")
+	}
+
+	var modalMemo *ui.Memo[bool]
+	mainTT := ui.NewTester(func() {
+		res := theme.NewResolver(func() theme.Target {
+			return theme.Target{Dark: false, Accent: s.Hex("#339cff"), Contrast: 0.5, Reduced: true}
+		})
+		theme.Bind(res)
+		modalMemo = ui.NewMemo(adapter.HasNativeModalOpen)
+		ui.Text(func() string {
+			if modalMemo.Get() {
+				return "main-modal:open"
+			}
+			return "main-modal:closed"
+		})
+		adapter.BuildPanelTabOverlayForWindow("main")
+	}, 640, 480)
+	defer mainTT.Close()
+
+	popTT := ui.NewTester(func() {
+		res := theme.NewResolver(func() theme.Target {
+			return theme.Target{Dark: false, Accent: s.Hex("#339cff"), Contrast: 0.5, Reduced: true}
+		})
+		theme.Bind(res)
+		adapter.BuildPanelTabOverlayForWindow(popWinID)
+	}, 640, 480)
+	defer popTT.Close()
+
+	mainTT.Frame()
+	popTT.Frame()
+	if !mainTT.HasText("main-modal:closed") || mainTT.HasText("ConfirmCloseTitle") || popTT.HasText("ConfirmCloseTitle") {
+		t.Fatalf("初始无关闭确认框时双窗均不应显示弹层：main=%q pop=%q", mainTT.Texts(), popTT.Texts())
+	}
+
+	// 1. 主窗面板触发关闭确认：仅主窗挂载确认框，且主窗 HasNativeModalOpen 响应式变为 true。
+	if !adapter.InterceptClosePanelTab(11, panelKind, func() {}) {
+		t.Fatal("main-window InterceptClosePanelTab should block close")
+	}
+	mainTT.Frame()
+	popTT.Frame()
+	if !mainTT.HasText("ConfirmCloseTitle") || !mainTT.HasText("main-modal:open") {
+		t.Fatalf("主窗面板关闭确认应仅渲染在主窗并响应式置位 HasNativeModalOpen：main=%q", mainTT.Texts())
+	}
+	if popTT.HasText("ConfirmCloseTitle") {
+		t.Fatalf("主窗面板关闭确认绝不能串渲染到弹出窗：pop=%q", popTT.Texts())
+	}
+
+	// 取消关闭确认后，主窗 HasNativeModalOpen 响应式归零。
+	if err := mainTT.Click(locales.In("").CommonCancel()); err != nil {
+		t.Fatalf("cancel main close modal: %v", err)
+	}
+	mainTT.Frame()
+	if mainTT.HasText("ConfirmCloseTitle") || !mainTT.HasText("main-modal:closed") {
+		t.Fatalf("取消主窗关闭确认后 HasNativeModalOpen 应响应式复位为 false：main=%q", mainTT.Texts())
+	}
+
+	// 2. 弹出窗面板触发关闭确认：仅弹出窗挂载确认框，主窗不渲染且主窗 HasNativeModalOpen 保持 false。
+	if !adapter.InterceptClosePanelTab(22, panelKind, func() {}) {
+		t.Fatal("popout-window InterceptClosePanelTab should block close")
+	}
+	mainTT.Frame()
+	popTT.Frame()
+	if !popTT.HasText("ConfirmCloseTitle") {
+		t.Fatalf("弹出窗面板关闭确认应渲染在归属弹出窗：pop=%q", popTT.Texts())
+	}
+	if mainTT.HasText("ConfirmCloseTitle") || !mainTT.HasText("main-modal:closed") {
+		t.Fatalf("弹出窗面板关闭确认不得渲染到主窗或置位主窗 HasNativeModalOpen：main=%q", mainTT.Texts())
+	}
+
+	// 关闭弹出窗标签后应清理关闭确认框。
+	adapter.CleanupPanelTab(22, panelKind)
+	popTT.Frame()
+	if popTT.HasText("ConfirmCloseTitle") {
+		t.Fatalf("CleanupPanelTab 后弹出窗确认框应被清理：pop=%q", popTT.Texts())
+	}
+	if u := mainTT.Untracked(); len(u) > 0 {
+		t.Fatalf("main window untracked reads: %v", u)
+	}
+	if ow := mainTT.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("main window owned writes: %v", ow)
+	}
+}

@@ -29,15 +29,6 @@ func assertNoSettingsRemakes(t *testing.T, phase string, remakes []ui.Remake) {
 	}
 }
 
-func assertNoDialogShellRemakes(t *testing.T, phase string, remakes []ui.Remake) {
-	t.Helper()
-	for _, r := range remakes {
-		if r.Remade() && !strings.Contains(r.At, "/personalization/presets.go:") {
-			t.Fatalf("%s 触发设置壳层/子页意外重建：%s made=%d retired=%d exiting=%d cause=%v", phase, r.At, r.Made, r.Retired, r.Exiting, r.Cause)
-		}
-	}
-}
-
 func TestSettingsOverlayLocaleSwitchPreservesDraftScrollAndHandles(t *testing.T) {
 	zh := locales.In("zh-Hans")
 	en := locales.In("en")
@@ -205,7 +196,7 @@ func TestSettingsOverlayLocaleSwitchPreservesDraftScrollAndHandles(t *testing.T)
 		h.tester.SetLocale("en")
 		h.tester.Frame()
 
-		assertNoDialogShellRemakes(t, "personalization zh-Hans->en", h.tester.Remakes()[remakesBeforeEN:])
+		assertNoSettingsRemakes(t, "personalization zh-Hans->en", h.tester.Remakes()[remakesBeforeEN:])
 		if pst.InstructionsHandle != inputBefore || pst.InstructionsHandle.ID() != inputBefore.ID() || !inputBefore.Valid() {
 			t.Fatalf("切英文后输入框句柄被重建：before=%d valid=%v after=%d", inputBefore.ID(), inputBefore.Valid(), pst.InstructionsHandle.ID())
 		}
@@ -228,7 +219,7 @@ func TestSettingsOverlayLocaleSwitchPreservesDraftScrollAndHandles(t *testing.T)
 		h.tester.SetLocale("zh-Hans")
 		h.tester.Frame()
 
-		assertNoDialogShellRemakes(t, "personalization en->zh-Hans", h.tester.Remakes()[remakesBeforeZH:])
+		assertNoSettingsRemakes(t, "personalization en->zh-Hans", h.tester.Remakes()[remakesBeforeZH:])
 		if pst.InstructionsHandle != inputBefore || pst.InstructionsHandle.ID() != inputBefore.ID() || !inputBefore.Valid() {
 			t.Fatalf("切回中文后输入框句柄被重建：before=%d valid=%v after=%d", inputBefore.ID(), inputBefore.Valid(), pst.InstructionsHandle.ID())
 		}

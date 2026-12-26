@@ -17,6 +17,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/edgefade"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
@@ -57,7 +58,7 @@ func (a *view) buildSidebarDefaultChatBody(keyPrefix string, scroll *ui.ScrollSt
 	reducedFn := func() bool { return a.app.ReduceMotion() || r.Get().Reduced }
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	a.buildSidebarChatTopSubZone(keyPrefix)
-	sticky := anim.NewTwoLevelStickyController(scroll, func() uint64 {
+	sticky := layout.NewTwoLevelStickyController(scroll, func() uint64 {
 		sb := a.app.SidebarSignals()
 		h := kit.FnvMixUint64(kit.FnvMixUint64(sb.WatchSessions(), sb.WatchProjects()), sb.WatchGroups())
 		return kit.FnvMixBool(h, a.app.IsSessionGroupsEnabled())
@@ -191,7 +192,7 @@ func (a *view) buildSidebarDefaultChatBody(keyPrefix string, scroll *ui.ScrollSt
 							nil,
 						)
 						registerL1(state.SectionKeyPinned, pinnedHead, pinnedWrap)
-						anim.PlumeCollapseDynamic(keyPrefix+"col-pinned", open, reducedFn, func() {
+						display.CollapseDynamic(keyPrefix+"col-pinned", open, reducedFn, func() {
 							a.buildLiveSessionTree(keyPrefix+"pin-", "pinned", "", func() []state.SessionTreeNode {
 								return a.watchSidebarGroups().PinnedTree
 							}, false, now)
@@ -228,7 +229,7 @@ func (a *view) buildSidebarDefaultChatBody(keyPrefix string, scroll *ui.ScrollSt
 							nil,
 						)
 						registerL1(state.SectionKeyGroups, groupsHead, groupsWrap)
-						anim.PlumeCollapseDynamic(keyPrefix+"col-groups", open, reducedFn, func() {
+						display.CollapseDynamic(keyPrefix+"col-groups", open, reducedFn, func() {
 							ui.Column().Style(s.Width(s.Fill)).Children(func() {
 								ui.For(groupIDsMemo, func(id string) string { return id }, func(groupID string) {
 									sidebarsess.BuildSidebarGroupBlock(
@@ -288,7 +289,7 @@ func (a *view) buildSidebarDefaultChatBody(keyPrefix string, scroll *ui.ScrollSt
 						},
 					)
 					registerL1(state.SectionKeyProjects, projHead, projWrap)
-					anim.PlumeCollapseDynamic(keyPrefix+"col-projects", open, reducedFn, func() {
+					display.CollapseDynamic(keyPrefix+"col-projects", open, reducedFn, func() {
 						ui.Column().Style(s.Width(s.Fill)).Children(func() {
 							ui.For(projectIDsMemo, func(id string) string { return id }, func(projID string) {
 								projects.BuildSidebarProjectGroup(
@@ -340,7 +341,7 @@ func (a *view) buildSidebarDefaultChatBody(keyPrefix string, scroll *ui.ScrollSt
 							},
 						)
 						registerL1(state.SectionKeyRecent, recentHead, recentWrap)
-						anim.PlumeCollapseDynamic(keyPrefix+"col-recent", open, reducedFn, func() {
+						display.CollapseDynamic(keyPrefix+"col-recent", open, reducedFn, func() {
 							a.buildLiveSessionTree(keyPrefix+"sess-", "loose", "", func() []state.SessionTreeNode {
 								return a.watchSidebarGroups().LooseTree
 							}, true, now)
@@ -382,7 +383,7 @@ func (a *view) buildSidebarDrawer(topInset float32) {
 				win.HasSessionDialog() || a.app.Workspace.ProjectMenu != nil || a.app.SessionList.Groups.Menu != nil ||
 				a.app.SessionList.ProjectSortMenuOpen ||
 				a.app.SessionList.Shortcuts.HasOverlay() || a.app.HasProjectDialog() || a.app.HasGroupDialog() ||
-				(a.host.HasModalBackdropOpen != nil && a.host.HasModalBackdropOpen()) {
+				(a.host.HasModalBackdropOpen != nil && ui.Untrack(a.host.HasModalBackdropOpen)) {
 				return
 			}
 			a.app.SetSidebarOpen(false)
@@ -393,7 +394,7 @@ func (a *view) buildSidebarDrawer(topInset float32) {
 				ui.Box().Key("sidebar-drawer-backdrop").Style(
 					s.Position(s.Absolute), s.Left(0), s.Top(topInset), s.Right(0), s.Bottom(0),
 					s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color {
-						return s.RGBA(0, 0, 0, kit.LerpFloat32(0.24, 0.40, cur.DarkMix))
+						return s.RGBA(0, 0, 0, theme.Lerp(0.24, 0.40, cur.DarkMix))
 					})),
 				),
 				motion.BackdropFadeSpec(),
@@ -413,7 +414,7 @@ func (a *view) buildSidebarDrawer(topInset float32) {
 				}),
 			).Role(ui.RoleNavigation).Label(locales.SidebarNavLabel)
 			theme.ApplyMotion(drawer, motion.DrawerSpec(false))
-			kit.ApplyDialogShadow(drawer)
+			drawer.Style(theme.LiveDialogShadow())
 			drawer.OverlayShortcut(0, ui.KeyEscape, closeDrawer)
 			drawer.Children(func() {
 				a.buildSidebarInner("drawer-", kit.EnsureScroll(&a.app.SidebarDrawerScroll), r.Peek().SidebarSurface, nil, func() float32 { return drawerW })
@@ -553,12 +554,12 @@ func (a *view) sectionHeader(
 							s.Height(s.Fill), s.MinWidth(20), s.Justify(s.End), s.Align(s.Center),
 						)
 						if onAction != nil || extraActions != nil {
-							alpha := anim.AnimateToOrJump(func() float32 {
+							alpha := theme.AnimateToOrJump(func() float32 {
 								if hoveredSig.Get() {
 									return 0
 								}
 								return 1
-							}, anim.HoverFadeAnimation(), reducedFn)
+							}, theme.HoverFadeAnimation(), reducedFn)
 							summaryRow.Style(ui.LiveOpacity(alpha))
 						}
 						type summaryKey struct {

@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -32,7 +31,7 @@ func TestComposerFollowupGhostAndTabAccept(t *testing.T) {
 		},
 	}
 	v := newView(a, nil)
-	p := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	p := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-top"
 

@@ -6,7 +6,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/approval"
@@ -21,56 +20,6 @@ type SessionPermEntry struct {
 	Rev           uint64
 	Hydrated      bool
 	Saving        bool
-}
-
-// TodoSubstepState 表示单条子活动留痕的实时执行状态。
-type TodoSubstepState uint8
-
-const (
-	TodoSubstepDone    TodoSubstepState = iota // 已完成
-	TodoSubstepRunning                         // 进行中
-	TodoSubstepFailed                          // 执行失败
-)
-
-// TodoSubstepMeta 记录由消息流推导或工具显式提供的单条子活动留痕。
-type TodoSubstepMeta struct {
-	ID          string           // 稳定标识（工具调用 ID 或位置键），供 UI 零重建更新与平滑滑入
-	Kind        string           // "read" | "create" | "edit" | "search" | "run" | "test" | "agent" | "web" | "other"
-	Target      string           // 工具操作目标（文件名、搜索词、命令摘要或 @agent · desc），配合 Kind 动态本地化
-	FilePath    string           // 可选原始文件路径（供右侧计划详情点击直接预览文件）
-	Literal     string           // 显式文本（非空时原样展示）
-	State       TodoSubstepState // running / done / failed
-	DurationSec int              // 可选耗时（秒）
-}
-
-// TodoStepMeta 保存单条待办项从会话消息流自动推导出的增强元数据。
-type TodoStepMeta struct {
-	DurationSec  int
-	AddedByAgent bool
-	Note         string
-	Error        string
-	Summary      string   // 从该步骤执行区间提取的 AI 交付摘要
-	Files        []string // 从该步骤执行区间提取的新建/修改文件去重路径
-	Substeps     []TodoSubstepMeta
-}
-
-// TodoTimelineSnap 汇总会话待办清单及其从消息流自动推导的时间线元数据（带签名缓存避免热路径重复扫描）。
-type TodoTimelineSnap struct {
-	Signature    string
-	Items        []workflow.TodoItem
-	StepMeta     map[string]TodoStepMeta
-	PlanTitle    string
-	FullGoal     string // 未截断的完整计划总目标（供右侧详情面板完整展示）
-	ModelID      string
-	ModelName    string
-	TotalDoneSec int
-}
-
-// TodoCacheEntry 缓存会话待办清单与时间线元数据的提取结果，避免每帧重复 json.Unmarshal 与全量扫描。
-type TodoCacheEntry struct {
-	Signature string
-	Items     []workflow.TodoItem
-	Timeline  TodoTimelineSnap
 }
 
 // ChoicePickState 记录选择卡点击后的瞬时已选过渡态，对齐 Electron ChoiceCard 的 picking + SETTLE_MS(1000ms) 逻辑。
@@ -192,14 +141,26 @@ func (r *Runtime) DraftPerm() SessionPermEntry {
 	return r.permDraft
 }
 
+func ensureWfRev(slot **ui.Signal[uint64]) *ui.Signal[uint64] {
+	if *slot == nil {
+		*slot = ui.NewSignal(uint64(0))
+	}
+	return *slot
+}
+
+func watchWfRev(slot **ui.Signal[uint64]) uint64 {
+	return ensureWfRev(slot).Get()
+}
+
+func bumpWfRev(slot **ui.Signal[uint64]) {
+	sig := ensureWfRev(slot)
+	sig.Set(sig.Peek() + 1)
+}
+
 func (r *Runtime) bumpPermRev() {
-	if r == nil {
-		return
+	if r != nil {
+		bumpWfRev(&r.permRev)
 	}
-	if r.permRev == nil {
-		r.permRev = ui.NewSignal(uint64(0))
-	}
-	r.permRev.Set(r.permRev.Peek() + 1)
 }
 
 // WatchPermRev 响应式订阅单对话与草稿权限投影变更修订号。
@@ -207,10 +168,7 @@ func (r *Runtime) WatchPermRev() uint64 {
 	if r == nil {
 		return 0
 	}
-	if r.permRev == nil {
-		r.permRev = ui.NewSignal(uint64(0))
-	}
-	return r.permRev.Get()
+	return watchWfRev(&r.permRev)
 }
 
 // WatchPlanModeRev 响应式订阅计划模式状态与审批卡弹层变更修订号。
@@ -218,21 +176,44 @@ func (r *Runtime) WatchPlanModeRev() uint64 {
 	if r == nil {
 		return 0
 	}
-	if r.planModeSig == nil {
-		r.planModeSig = ui.NewSignal(uint64(0))
-	}
-	return r.planModeSig.Get()
+	return watchWfRev(&r.planModeSig)
 }
 
 // BumpPlanModeRev 递增计划模式状态与审批卡弹层修订号。
 func (r *Runtime) BumpPlanModeRev() {
+	if r != nil {
+		bumpWfRev(&r.planModeSig)
+	}
+}
+
+// WatchRevertModalRev 响应式订阅连文件撤回确认弹窗的显隐与状态变化修订号。
+func (r *Runtime) WatchRevertModalRev() uint64 {
 	if r == nil {
-		return
+		return 0
 	}
-	if r.planModeSig == nil {
-		r.planModeSig = ui.NewSignal(uint64(0))
+	return watchWfRev(&r.revertModalRev)
+}
+
+// BumpRevertModal 在连文件撤回确认弹窗打开、进度刷新或关闭时递增修订号。
+func (r *Runtime) BumpRevertModal() {
+	if r != nil {
+		bumpWfRev(&r.revertModalRev)
 	}
-	r.planModeSig.Set(r.planModeSig.Peek() + 1)
+}
+
+// WatchUndoConfirmRev 响应式订阅交付卡文件撤销二次确认弹窗的显隐与状态变化修订号。
+func (r *Runtime) WatchUndoConfirmRev() uint64 {
+	if r == nil {
+		return 0
+	}
+	return watchWfRev(&r.undoConfirmRev)
+}
+
+// BumpUndoConfirm 在交付卡文件撤销二次确认弹窗打开或关闭时递增修订号。
+func (r *Runtime) BumpUndoConfirm() {
+	if r != nil {
+		bumpWfRev(&r.undoConfirmRev)
+	}
 }
 
 // SetDraftPerm 在主线程更新未建库草稿的单对话权限覆盖并推进代际（空串表示恢复跟随默认）。

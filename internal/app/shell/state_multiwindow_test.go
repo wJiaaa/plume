@@ -304,8 +304,8 @@ func TestSettingsGlobalShortcutsAllowCmdKAndCmdNWithoutChildModal(t *testing.T) 
 	// 无子模态时按 Cmd+K 应关设置页并开命令面板。
 	h.tester.Key(ui.Cmd, ui.KeyK)
 	h.tester.Frame()
-	if h.app.Settings.SettingsOpen || !h.app.MainWindow().CmdK.Open {
-		t.Fatalf("设置页无子模态时按 Cmd+K 应切出到命令面板：settings=%v cmdK=%v", h.app.Settings.SettingsOpen, h.app.MainWindow().CmdK.Open)
+	if h.app.Settings.SettingsOpen || !h.app.MainWindow().CmdK.IsOpen() {
+		t.Fatalf("设置页无子模态时按 Cmd+K 应切出到命令面板：settings=%v cmdK=%v", h.app.Settings.SettingsOpen, h.app.MainWindow().CmdK.IsOpen())
 	}
 
 	// 重新打开设置页且无子模态时按 Cmd+N 应关设置页并开新对话。
@@ -326,8 +326,8 @@ func TestSettingsGlobalShortcutsAllowCmdKAndCmdNWithoutChildModal(t *testing.T) 
 	h.settle()
 	h.tester.Key(ui.Cmd, ui.KeyK)
 	h.tester.Frame()
-	if !h.app.Settings.SettingsOpen || h.app.MainWindow().CmdK.Open {
-		t.Fatalf("设置页有子模态时 Cmd+K 必须拦截：settings=%v cmdK=%v", h.app.Settings.SettingsOpen, h.app.MainWindow().CmdK.Open)
+	if !h.app.Settings.SettingsOpen || h.app.MainWindow().CmdK.IsOpen() {
+		t.Fatalf("设置页有子模态时 Cmd+K 必须拦截：settings=%v cmdK=%v", h.app.Settings.SettingsOpen, h.app.MainWindow().CmdK.IsOpen())
 	}
 }
 

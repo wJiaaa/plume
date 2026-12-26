@@ -308,9 +308,15 @@ func (a *app) desktopWindowsPluginSlots() deskwin.PluginSlotsHost {
 		PluginPanelSpecs:           func(m locales.Messages) []stateplugins.PluginPanelSpec { return a.extUI.PanelSpecs(m) },
 		HasPluginPanelKind:         func(kind string) bool { return a.extUI.HasPanelKind(kind) },
 		HandlePluginGlobalShortcut: a.collab.HandlePanelShortcuts,
-		BuildPluginPanelOverlays:   func() { a.extUI.BuildPanelTabOverlay() },
-		BuildSessionToolbar:        func(sessionID string) bool { return a.extUI.BuildSessionToolbar(sessionID) },
-		ExecutePluginSlashCommand:  a.actions.Commands().ExecuteSlashCommand,
+		BuildPluginPanelOverlays: func() {
+			winID := ""
+			if w := a.CurrentWindow(); w != nil {
+				winID = w.WindowID
+			}
+			a.extUI.BuildPanelTabOverlayForWindow(winID)
+		},
+		BuildSessionToolbar:       func(sessionID string) bool { return a.extUI.BuildSessionToolbar(sessionID) },
+		ExecutePluginSlashCommand: a.actions.Commands().ExecuteSlashCommand,
 	}
 }
 
@@ -336,9 +342,13 @@ func (a *app) panelFramePluginSlots() panelframe.PluginSlotsHost {
 		BuildPluginPanelBody: func(req stateplugins.PanelBodyReq) { a.extUI.BuildPanelBody(req) },
 		PanelTabMeta:         a.panelTabMeta,
 		InterceptClosePanelTab: func(tabID int, kind string, confirmClose func()) bool {
-			return a.extUI.InterceptClosePanelTab(tabID, kind, confirmClose)
+			winID := ""
+			if ref, ok := a.panelCtrl.TabByID(tabID); ok {
+				winID = ref.Owner.WindowID
+			}
+			return a.extUI.InterceptClosePanelTabInWindow(tabID, kind, winID, confirmClose)
 		},
-		BuildPluginPanelOverlays: func() { a.extUI.BuildPanelTabOverlay() },
+		BuildPluginPanelOverlays: func() { a.extUI.BuildPanelTabOverlayForWindow(state.MainWindowID) },
 		PanelConsumesEscape:      func(tabID int, kind string) bool { return a.extUI.PanelConsumesEscape(tabID, kind) },
 		CleanupPanelTab: func(tabID int, kind string) {
 			if kind == prefs.CanonicalPanelKindSubagents {
@@ -367,6 +377,7 @@ func (a *app) settingsDialogPluginSlots() *setdialog.PluginSlotsHost {
 		HasSettings:            func(pluginID string) bool { return a.extUI != nil && a.extUI.HasPluginSettings(pluginID) },
 		IsHTMLSettings:         func(pluginID string) bool { return a.extUI != nil && a.extUI.HasHTMLSettingsSlot(pluginID) },
 		HasChildOverlay:        func(pluginID string) bool { return a.extUI.HasSettingsChildOverlay(pluginID) },
+		HasModalOverlay:        func(pluginID string) bool { return a.extUI.HasSettingsModalOpen(pluginID) },
 		BuildSettings:          func(pluginID string) { a.extUI.BuildPluginSettingsBody(pluginID) },
 		BuildGeneralSettings:   func() { a.extUI.BuildGeneralSettingsRows() },
 		RefreshGeneralSettings: func() { a.extUI.RefreshGeneralSettings() },

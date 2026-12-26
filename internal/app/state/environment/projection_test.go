@@ -1,10 +1,9 @@
-// projection_test.go 验证 SessionEnvProjection 增量投影与重建、EnvPrefsSig 切片判等去重，
+// projection_test.go 验证 SessionEnvProjection 增量投影与重建，
 // 以及 State/RuntimeState.CopyStateFrom 原地拷贝保持信号指针不断链。
 package environment
 
 import (
 	"encoding/json"
-	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -20,52 +19,6 @@ func mustPlanDetailsJSON(t *testing.T, det corewf.PlanDetails) []byte {
 		t.Fatal(err)
 	}
 	return raw
-}
-
-func TestEnvPrefsSigEqualityAndClone(t *testing.T) {
-	var sig EnvPrefsSig
-	initPrefs := Prefs{Open: true, Hidden: []string{" openIn ", "openIn"}, Collapsed: []string{"references"}}
-
-	renders := 0
-	var seen Prefs
-	tt := ui.NewTester(func() {
-		ui.Dynamic(func() {
-			renders++
-			seen = sig.Get(initPrefs)
-		})
-	}, 200, 120)
-	defer tt.Close()
-	tt.Frame()
-
-	if renders != 1 || !seen.Open || !slices.Equal(seen.Hidden, []string{"openIn"}) || !slices.Equal(seen.Collapsed, []string{"references"}) {
-		t.Fatalf("首次读取应归一化初始偏好，renders=%d seen=%+v", renders, seen)
-	}
-
-	// 写入等价偏好（含空白与重复项）时，PrefsEqual + slices.Equal 必须抑制多余重建。
-	sig.Set(Prefs{Open: true, Hidden: []string{"openIn", " openIn "}, Collapsed: []string{"references"}})
-	tt.Frame()
-	if renders != 1 {
-		t.Fatalf("等价 Prefs 写入不应触发重绘，renders=%d", renders)
-	}
-
-	// 修改调用方切片不得污染信号内部快照。
-	srcHidden := []string{"openIn", "gitBranch"}
-	sig.Set(Prefs{Open: true, Hidden: srcHidden, Collapsed: []string{"references"}})
-	srcHidden[0] = "mutated"
-	tt.Frame()
-	if renders != 2 || !slices.Equal(seen.Hidden, []string{"openIn", "gitBranch"}) {
-		t.Fatalf("新增隐藏项后应刷新且隔离外部切片，renders=%d seen=%+v", renders, seen)
-	}
-
-	// 切换 Open 触发刷新。
-	sig.Set(Prefs{Open: false, Hidden: []string{"openIn", "gitBranch"}, Collapsed: []string{"references"}})
-	tt.Frame()
-	if renders != 3 || seen.Open {
-		t.Fatalf("切换 Open 后应刷新，renders=%d seen=%+v", renders, seen)
-	}
-	if len(tt.Untracked()) != 0 || len(tt.StaticEffects()) != 0 || len(tt.OwnedWrites()) != 0 {
-		t.Fatalf("EnvPrefsSig 响应式检查异常：untracked=%v static=%v writes=%v", tt.Untracked(), tt.StaticEffects(), tt.OwnedWrites())
-	}
 }
 
 func TestSessionEnvProjectionIncrementalAndRebuild(t *testing.T) {
@@ -287,5 +240,44 @@ func TestRuntimeStateCopyStateFromPreservesSignals(t *testing.T) {
 	tt.Frame()
 	if !gotPluginsOpen {
 		t.Fatal("修改 src.PluginsMenuSignal 不得穿透影响 dst")
+	}
+}
+
+func TestStateBindDockedActiveSyncsMirrorAndCopyStateFrom(t *testing.T) {
+	var src, dst State
+	liveSig := ui.NewSignal(false)
+	src.BindDockedActive(liveSig.Get)
+
+	var seenSrc, seenDst bool
+	tt := ui.NewTester(func() {
+		ui.DynamicOn(src.IsDockedActive, func(v bool) { seenSrc = v })
+		ui.DynamicOn(dst.IsDockedActive, func(v bool) { seenDst = v })
+	}, 200, 120)
+	defer tt.Close()
+	tt.Frame()
+
+	if seenSrc || src.DockedActive {
+		t.Fatalf("初始未停靠态应为 false：seenSrc=%v mirror=%v", seenSrc, src.DockedActive)
+	}
+
+	liveSig.Set(true)
+	tt.Frame()
+	if !seenSrc || !src.DockedActive {
+		t.Fatalf("绑定真源切为 true 后 IsDockedActive 与 DockedActive 镜像均应同步为 true：seenSrc=%v mirror=%v", seenSrc, src.DockedActive)
+	}
+
+	dst.CopyStateFrom(&src)
+	tt.Frame()
+	if !seenDst || !dst.DockedActive {
+		t.Fatalf("CopyStateFrom 应继承 dockedActiveFn 与镜像字段：seenDst=%v mirror=%v", seenDst, dst.DockedActive)
+	}
+
+	liveSig.Set(false)
+	tt.Frame()
+	if seenSrc || src.DockedActive || seenDst || dst.DockedActive {
+		t.Fatalf("真源切回 false 后源与副本均应同步回落：src=(%v,%v) dst=(%v,%v)", seenSrc, src.DockedActive, seenDst, dst.DockedActive)
+	}
+	if len(tt.Untracked()) != 0 || len(tt.OwnedWrites()) != 0 || len(tt.StaticEffects()) != 0 {
+		t.Fatalf("BindDockedActive 响应式检查异常：untracked=%v writes=%v static=%v", tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects())
 	}
 }

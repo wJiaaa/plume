@@ -161,7 +161,7 @@ func (t *Controller) appendTurnMessagesOnUI(
 	reply.ProviderID, reply.ModelID, reply.ThinkingOpen = model.ProviderID, model.ModelID, false
 	view.LastStop = nil
 	view.Messages = append(view.Messages, reply)
-	bumpComposerDraftForSession(a, view.Id)
+	turnhost.BumpComposerDraftForSession(a, view.Id)
 	sig := a.ViewSignal(view.Id, view)
 	sig.BumpMessages()
 	sig.BumpRunning()
@@ -365,7 +365,7 @@ func (t *Controller) notifyQueueChangedFor(view *state.SessionView) {
 	if view != nil {
 		sid = view.Id
 	}
-	bumpComposerDraftForSession(t.App, sid)
+	turnhost.BumpComposerDraftForSession(t.App, sid)
 	t.App.ViewSignal(sid, view).BumpQueue()
 	// 排队条仅归属会话输入框，不涉及独立面板弹出窗，因此直接调用无 Host 的会话窗通知即可。
 	deskwin.NotifyPopoutWindows(t.App)
@@ -379,7 +379,7 @@ func (t *Controller) NotifyQueueChanged() {
 	if t == nil || t.App == nil {
 		return
 	}
-	bumpComposerDraftForSession(t.App, "")
+	turnhost.BumpComposerDraftForSession(t.App, "")
 	for sid, v := range t.App.Views {
 		if v != nil {
 			t.App.ViewSignal(sid, v).BumpQueue()

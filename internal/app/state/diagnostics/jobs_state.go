@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/agent/runtime/bgjobs"
-	"plume/internal/ui/tokens/theme"
 )
 
 // JobFilter 控制后台任务面板的任务筛选范围。
@@ -145,6 +144,11 @@ func (s *JobsPanelState) EnsureInit() {
 
 // ResetForSession 在切换会话时幂等清理失效的展开态、端口发现缓存、完整日志抽屉与强停确认框。
 func (s *JobsPanelState) ResetForSession(sessionID string) {
+	s.ResetForSessionDeferred(sessionID, nil)
+}
+
+// ResetForSessionDeferred 与 ResetForSession 语义相同；当在视图构建体内调用时由调用方显式传入 c.Post 延迟写信号防 OwnedWrites。
+func (s *JobsPanelState) ResetForSessionDeferred(sessionID string, post func(func())) {
 	if s == nil {
 		return
 	}
@@ -165,14 +169,22 @@ func (s *JobsPanelState) ResetForSession(sessionID string) {
 	s.EndpointsSessionID = ""
 	s.EndpointsLoaded = false
 	if hadEndpoints {
-		s.bumpEndpointsRev()
+		if post != nil {
+			post(s.bumpEndpointsRev)
+		} else {
+			s.bumpEndpointsRev()
+		}
 	}
 	s.DiscoveryError = ""
 	s.LastDiscoveredAt = time.Time{}
 	s.BusyJobID = ""
 	s.ConfirmForceKill = nil
 	if hadModal {
-		s.bumpModalRevDeferred()
+		if post != nil {
+			post(s.bumpModalRev)
+		} else {
+			s.bumpModalRev()
+		}
 	}
 	s.ActionError = ""
 	s.LocateJobID = ""
@@ -403,18 +415,6 @@ func (s *JobsPanelState) bumpModalRev() {
 	s.modalRev.Set(s.modalRev.Peek() + 1)
 }
 
-func (s *JobsPanelState) bumpModalRevDeferred() {
-	if s == nil {
-		return
-	}
-	// ResetForSession 可在视图构建体内触发，处于构建上下文时改经 Post 延后写信号防 OwnedWrites。
-	if c := theme.TryCurrentUI(); c != nil {
-		c.Post(s.bumpModalRev)
-		return
-	}
-	s.bumpModalRev()
-}
-
 // EndpointsRev 响应式读取并订阅已发现端口快照的修订号。
 func (s *JobsPanelState) EndpointsRev() uint64 {
 	if s == nil {
@@ -430,18 +430,10 @@ func (s *JobsPanelState) bumpEndpointsRev() {
 	if s == nil {
 		return
 	}
-	bump := func() {
-		if s.endpointsRev == nil {
-			s.endpointsRev = ui.NewSignal(uint64(0))
-		}
-		s.endpointsRev.Set(s.endpointsRev.Peek() + 1)
+	if s.endpointsRev == nil {
+		s.endpointsRev = ui.NewSignal(uint64(0))
 	}
-	// 因为 ResetForSession 等路径可能在视图构建体内触发，所以处于构建上下文时改经 Post 延后写信号防 OwnedWrites。
-	if c := theme.TryCurrentUI(); c != nil {
-		c.Post(bump)
-		return
-	}
-	bump()
+	s.endpointsRev.Set(s.endpointsRev.Peek() + 1)
 }
 
 func endpointsMapEqual(a, b map[string][]bgjobs.ServiceEndpoint) bool {

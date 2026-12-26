@@ -13,12 +13,13 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestFilesLeafLifecycleRestoreSnapshotSetVisibleDisposeAndOwnerUpdate(t *testing.T) {
@@ -102,7 +103,7 @@ func TestFilesLeafLifecycleRestoreSnapshotSetVisibleDisposeAndOwnerUpdate(t *tes
 	if _, ok := leaf.Snapshot(999); ok {
 		t.Fatal("未知 tabID 的 Snapshot 应返回 false")
 	}
-	if got := TabTooltip(h, 5, locales.In("")); got != kit.ShortenHomePath(st.RootPath) {
+	if got := TabTooltip(h, 5, locales.In("")); got != display.ShortPath(st.RootPath, 0) {
 		t.Fatalf("TabTooltip 应返回缩短后的根目录：got=%q", got)
 	}
 
@@ -236,12 +237,12 @@ func TestFilesConflictConfirmWithoutStFieldAndPreviewTreeLifecycle(t *testing.T)
 	if !MoveOrCopyFilePaths(a, h, st, []string{srcFile}, dstDir, true, false) {
 		t.Fatal("存在同名文件时应触发冲突确认弹窗并返回 true")
 	}
-	fc := a.MainWindow().Confirms.FileConflict
+	fc := a.MainWindow().Confirms.PeekFileConflict()
 	if fc == nil || fc.Name != "dup.txt" || h.confirmConflictTabs[state.MainWindowID] != 12 {
 		t.Fatalf("冲突确认态未按 windowID->tabID 登记：fc=%+v map=%v", fc, h.confirmConflictTabs)
 	}
 
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0.5)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0.5)
 	p.Reduced = true
 	tt := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))

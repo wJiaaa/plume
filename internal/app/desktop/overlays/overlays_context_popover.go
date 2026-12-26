@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -376,7 +375,7 @@ func (v *ctxPopoverView) renderLegendList() {
 				colorKey = "messages"
 			}
 			v.renderMetricRow("ctx-seg-"+segKey, ctxSwatchSquare,
-				func(cur theme.Palette) s.Color { return kit.ContextSegmentColor(colorKey, cur) },
+				func(cur theme.Palette) s.Color { return theme.ContextSegmentColor(colorKey, cur) },
 				func(m locales.Messages) string {
 					if segKey == "used" {
 						return m.ContextUsedLabel()
@@ -427,11 +426,11 @@ func (v *ctxPopoverView) renderCacheSection() {
 		})
 		ui.Column().Style(s.Width(s.Fill), s.Gap(1)).Children(func() {
 			v.renderMetricRow("ctx-cache-reuse", ctxSwatchCircle,
-				func(cur theme.Palette) s.Color { return kit.ContextSegmentColor("cacheReuse", cur) },
+				func(cur theme.Palette) s.Color { return theme.ContextSegmentColor("cacheReuse", cur) },
 				locales.Messages.ContextCacheReuse,
 				func() int { return v.usage.Get().cacheReused }, stepTotalFn, v.activeCache, "cacheReuse")
 			v.renderMetricRow("ctx-cache-new", ctxSwatchCircle,
-				func(cur theme.Palette) s.Color { return kit.ContextSegmentColor("newInput", cur) },
+				func(cur theme.Palette) s.Color { return theme.ContextSegmentColor("newInput", cur) },
 				locales.Messages.ContextNewInput,
 				func() int { return v.usage.Get().newInput }, stepTotalFn, v.activeCache, "newInput")
 		})
@@ -453,13 +452,13 @@ func (v *ctxPopoverView) renderMetricRowEl(
 ) ui.Element {
 	controlCursor := theme.ControlCursor()
 
-	opAnim := anim.AnimateToOrJump(func() float32 {
+	opAnim := theme.AnimateToOrJump(func() float32 {
 		act := activeSig.Get()
 		if act != "" && act != selfKey {
 			return ctxDimRowOpacity
 		}
 		return 1
-	}, anim.HoverFadeAnimation(), v.reducedFn)
+	}, theme.HoverFadeAnimation(), v.reducedFn)
 
 	inkFaintCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
@@ -526,7 +525,7 @@ func (v *ctxPopoverView) renderMemoryFilesSegment(tokensFn, totalFn func() int) 
 
 	hasFiles := func() bool { return len(v.usage.Get().info.MemoryFiles) > 0 }
 	row := v.renderMetricRowEl("ctx-seg-memoryFiles", ctxSwatchSquare,
-		func(cur theme.Palette) s.Color { return kit.ContextSegmentColor("memoryFiles", cur) },
+		func(cur theme.Palette) s.Color { return theme.ContextSegmentColor("memoryFiles", cur) },
 		func(m locales.Messages) string { return popoverSegmentLabel(m, "memoryFiles") },
 		tokensFn, totalFn, v.activeMain, "memoryFiles", hasFiles)
 	row.OnClick(func() {
@@ -559,7 +558,7 @@ func (v *ctxPopoverView) renderMemoryFilesSegment(tokensFn, totalFn func() int) 
 					}
 				})
 				fRow.Children(func() {
-					ui.Text(kit.ShortenHomePath(filePath)).Style(
+					ui.Text(display.ShortPath(filePath, 0)).Style(
 						s.FontSize(theme.FontMicro), s.TextColor(s.Palette.TextMuted),
 						s.Grow(1), s.MinWidth(0), s.SingleLine(true),
 					).TruncateStart()

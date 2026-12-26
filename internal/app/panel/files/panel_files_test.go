@@ -199,3 +199,92 @@ func TestFileTreeLoadingGenerationProtectsActiveLoadAndClearsStaleSubtree(t *tes
 		t.Fatalf("无续接任务时旧代次早退应仅清零 Loading 且不写回内容：loading=%v loaded=%v children=%d", otherNode.Loading, otherNode.Loaded, len(otherNode.Children))
 	}
 }
+
+func TestFileTreeSameGenDuplicateLoadGuardAndSupersededCallback(t *testing.T) {
+	rootDir := t.TempDir()
+	targetDir := filepath.Join(rootDir, "pkg")
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	firstFile := filepath.Join(targetDir, "first.go")
+	if err := os.WriteFile(firstFile, []byte("package pkg\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	uiQueue := make(chan func(), 32)
+	a := &state.App{
+		RT: state.NewRuntime(state.RuntimeOptions{Dispatch: func(fn func()) {
+			uiQueue <- fn
+		}}),
+	}
+	t.Cleanup(func() { a.RT.Close(time.Second, nil, nil) })
+
+	v := newView(a, &Host{})
+	node := &FileTreeNode{Name: "pkg", Path: targetDir, IsDir: true}
+	st := &TabState{
+		RootPath: rootDir,
+		Roots:    []*FileTreeNode{node},
+		TreeGen:  1,
+	}
+
+	// 1. 同一 TreeGen 下节点已在 Loading 时，重复请求必须被拒收且不得派发多余后台读盘。
+	if !v.loadFileTreeDir(st, node, nil) {
+		t.Fatal("首次目录加载应返回 true")
+	}
+	if v.loadFileTreeDir(st, node, nil) {
+		t.Fatal("同 TreeGen 在途重复目录加载必须返回 false 并被拒收")
+	}
+	firstCB := waitDispatchCallback(t, uiQueue, "same-gen first load")
+	select {
+	case <-uiQueue:
+		t.Fatal("被拒收的同代重复请求不应再向主线程投递回调")
+	case <-time.After(40 * time.Millisecond):
+	}
+
+	// 2. 同 TreeGen 下若后续有新加载接管（loadSeq 递增），旧加载回调无论是先到还是晚到，
+	// 都不得误清活跃 Loading 或以旧快照覆盖较新的 Children。
+	secondFile := filepath.Join(targetDir, "second.go")
+	if err := os.WriteFile(secondFile, []byte("package pkg\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	node.Loading = false
+	if !v.loadFileTreeDir(st, node, nil) {
+		t.Fatal("同代新一次接管加载应返回 true")
+	}
+	secondCB := waitDispatchCallback(t, uiQueue, "same-gen superseding load")
+
+	// 旧回调先到：被 loadSeq 拦截，Loading 保持 true 且不写入旧快照。
+	firstCB()
+	if !node.Loading || len(node.Children) != 0 {
+		t.Fatalf("被接管的同代旧回调不应清零 Loading 或写入旧子节点：loading=%v children=%d", node.Loading, len(node.Children))
+	}
+
+	// 新回调落定：包含 second.go 并清零 Loading。
+	secondCB()
+	if node.Loading || !node.Loaded || findFileTreeNode(st.Roots, secondFile) == nil {
+		t.Fatalf("接管加载完成后应包含 second.go 并清零 Loading：loading=%v loaded=%v children=%d", node.Loading, node.Loaded, len(node.Children))
+	}
+
+	// 3. 再次验证新回调先完成、旧回调晚到时，旧回调不得覆盖较新 Children。
+	thirdFile := filepath.Join(targetDir, "third.go")
+	if !v.loadFileTreeDir(st, node, nil) {
+		t.Fatal("第三轮基线加载应返回 true")
+	}
+	olderCB := waitDispatchCallback(t, uiQueue, "older same-gen load")
+	if err := os.WriteFile(thirdFile, []byte("package pkg\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	node.Loading = false
+	if !v.loadFileTreeDir(st, node, nil) {
+		t.Fatal("较新同代加载应返回 true")
+	}
+	newerCB := waitDispatchCallback(t, uiQueue, "newer same-gen load")
+	newerCB()
+	if findFileTreeNode(st.Roots, thirdFile) == nil {
+		t.Fatal("较新加载完成后应包含 third.go")
+	}
+	olderCB()
+	if findFileTreeNode(st.Roots, thirdFile) == nil {
+		t.Fatal("晚到的旧加载回调不得覆盖较新加载写入的 third.go")
+	}
+}

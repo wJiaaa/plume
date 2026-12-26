@@ -48,6 +48,7 @@ type TabState struct {
 	TermFontFamily     string
 	TermFontSize       float32
 	Handle             ui.Element
+	uiCtx              *ui.Context
 	Visible            bool
 }
 
@@ -328,7 +329,7 @@ func (a *view) openInDir(dir string) {
 		sendTerminalCD(existing, cdCmd)
 		a.notifyPersist(existing.ID)
 		a.notifyTerminalMetaAndFrame()
-		a.focusElementDeferred(&existing.Handle)
+		a.focusElementDeferred(existing, &existing.Handle)
 		return
 	}
 
@@ -354,7 +355,7 @@ func (a *view) openInDir(dir string) {
 	a.notifyPersist(ref.ID)
 	a.notifyTerminalMetaAndFrame()
 	if st != nil && st.Term != nil {
-		a.focusElementDeferred(&st.Handle)
+		a.focusElementDeferred(st, &st.Handle)
 	}
 }
 

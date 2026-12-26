@@ -21,6 +21,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -36,12 +37,12 @@ type closeCheckKey struct {
 }
 
 type panelClosePrompt struct {
-	pluginID, surfaceID, kind, instanceGen, title, message string
-	confirmLabel, dontAskLabel                             string
-	showDontAsk, isNative, hadActiveSurface                bool
-	tabID                                                  int
-	mountSeq                                               uint64
-	confirmClose                                           func()
+	pluginID, surfaceID, kind, windowID, instanceGen, title, message string
+	confirmLabel, dontAskLabel                                       string
+	showDontAsk, isNative, hadActiveSurface                          bool
+	tabID                                                            int
+	mountSeq                                                         uint64
+	confirmClose                                                     func()
 }
 
 func (m *Manager) notifyUnmountedPanelClosed(pluginID, surfaceID string) {
@@ -80,7 +81,7 @@ func (a *ExternalUIAdapter) cleanupPanelTab(tabID int, kind string) {
 	}
 	a.clearCloseCheck(closeCheckKey{tabID: tabID, kind: kind})
 	if cur := a.closePrompt.Load(); cur != nil && cur.tabID == tabID && cur.kind == kind && a.closePrompt.CompareAndSwap(cur, nil) {
-		a.promptNotif.Notify()
+		a.notifyClosePromptChanged()
 	}
 	mgr := a.cfg.Manager
 	if mgr == nil {
@@ -134,7 +135,7 @@ func (a *ExternalUIAdapter) cleanupPanelTab(tabID int, kind string) {
 func (a *ExternalUIAdapter) renderPanelCloseOverlayModal(prompt *panelClosePrompt) {
 	dismiss := func() {
 		if a.closePrompt.CompareAndSwap(prompt, nil) {
-			a.promptNotif.Notify()
+			a.notifyClosePromptChanged()
 		}
 	}
 	dontAskSig := ui.NewSignal(false)
@@ -185,7 +186,7 @@ func (a *ExternalUIAdapter) renderPanelCloseOverlayModal(prompt *panelClosePromp
 		CancelLabel:  locales.CommonCancel,
 		ConfirmKey:   "ext-panel-close-confirm",
 		ConfirmLabel: confirmLabelFn,
-		ConfirmTone:  kit.DialogToneDanger,
+		ConfirmTone:  overlay.DialogToneDanger,
 		OnCancel:     dismiss,
 		OnConfirm: func() {
 			dontAsk := dontAskSig.Peek()
@@ -282,7 +283,7 @@ func (a *ExternalUIAdapter) clearCloseCheck(key closeCheckKey) {
 	delete(a.pendingCloseCheck, key)
 }
 
-func (a *ExternalUIAdapter) runPanelBeforeCloseCheck(e ExternalSlotEntry, tabID int, kind, sid string, useActiveSurface bool) (*panelClosePrompt, bool) {
+func (a *ExternalUIAdapter) runPanelBeforeCloseCheck(e ExternalSlotEntry, tabID int, kind, sid, windowID string, useActiveSurface bool) (*panelClosePrompt, bool) {
 	var instGen string
 	var mountSeq uint64
 	isNative := strings.TrimSpace(e.Origin) == "builtin"
@@ -329,6 +330,7 @@ func (a *ExternalUIAdapter) runPanelBeforeCloseCheck(e ExternalSlotEntry, tabID 
 	}
 	return &panelClosePrompt{
 		pluginID: e.PluginID, surfaceID: sid, tabID: tabID, kind: kind,
+		windowID:         normalizeModalWindowID(windowID),
 		instanceGen:      instGen,
 		hadActiveSurface: useActiveSurface,
 		mountSeq:         promptSeq,
@@ -343,7 +345,7 @@ func (a *ExternalUIAdapter) runPanelBeforeCloseCheck(e ExternalSlotEntry, tabID 
 
 func (a *ExternalUIAdapter) activatePanelClosePrompt(prompt *panelClosePrompt) {
 	a.closePrompt.Store(prompt)
-	a.promptNotif.Notify()
+	a.notifyClosePromptChanged()
 	if !prompt.isNative {
 		a.cfg.Manager.DispatchHTMLEvent(prompt.pluginID, prompt.surfaceID, "beforeClose", map[string]any{"tabId": prompt.tabID, "surfaceId": prompt.surfaceID})
 	}
@@ -585,11 +587,12 @@ func (a *ExternalUIAdapter) mountNativeView(e ExternalSlotEntry, nvCtx NativeVie
 }
 
 func (a *ExternalUIAdapter) mountNativeViewOnce(e ExternalSlotEntry, nvCtx NativeViewContext, renderer NativeViewRenderer) bool {
+	uiCtx := ui.Current()
+	nvCtx.UICtx = uiCtx
 	mountSeq, mounted := a.cfg.Manager.EnsureNativeViewMounted(nvCtx)
 	if !mounted {
 		return false
 	}
-	uiCtx := ui.Current()
 	var measuredSize ui.Reader[ui.Size]
 	wrapRender := func(render func()) { render() }
 	if uiCtx != nil {

@@ -17,6 +17,7 @@ import (
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -179,7 +180,7 @@ func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView,
 		captionSize:      max(float32(10.5), uiSize-2),
 		pal:              pal,
 		readRed:          reducedReader(a, pal, false),
-		readMsgs:         localeMsgsReader(c, locales.Messages{}),
+		readMsgs:         localeMsgsReader(),
 		resolvedCodeFont: a.ResolvedCodeFont,
 		windowPopoutPane: a.WindowPopoutPane,
 		currentWindow:    a.CurrentWindow,
@@ -231,7 +232,7 @@ func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView,
 		Children: func() {
 			buildDeliveryHeader(ctx, sum, allCanUndo, undoableIDs, expandedSig, onToggle)
 
-			bodyShown = anim.PlumeCollapseDynamic("delivery-body-"+cacheKey, expandedSig, ctx.readRed, func() {
+			bodyShown = display.CollapseDynamic("delivery-body-"+cacheKey, expandedSig, ctx.readRed, func() {
 				// 分割线放在折叠列表顶缘，确保默认收起态呈现干净的单行摘要卡片且展开时随内容平滑露出。
 				ui.Column().Key("delivery-list-"+cacheKey).Style(
 					s.Width(s.Fill), s.Padding(theme.CardInset), s.BorderWidth(1, 0, 0, 0),
@@ -242,7 +243,7 @@ func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView,
 						buildDeliveryFileRow(ctx, idx, item)
 					}
 					if len(sum.Files) > deliveryDefaultRows {
-						extraShown := anim.PlumeCollapseDynamic("delivery-extra-"+cacheKey, showAllSig, ctx.readRed, func() {
+						extraShown := display.CollapseDynamic("delivery-extra-"+cacheKey, showAllSig, ctx.readRed, func() {
 							for idx, item := range sum.Files[deliveryDefaultRows:] {
 								buildDeliveryFileRow(ctx, deliveryDefaultRows+idx, item)
 							}

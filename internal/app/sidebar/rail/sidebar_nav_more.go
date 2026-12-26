@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -164,7 +165,7 @@ func (a *view) buildNavOverflowMenu(cfg navOverflowSpec) {
 								}
 								return s.Of(s.TextColor(iconFg), s.GroupHover(s.TextColor(cur.Ink)), s.GroupPressed(s.TextColor(cur.Ink)))
 							}),
-						).Children(func() { kit.AnimatedIconGroup(rowKey+"-ic", it.Icon, 15, s.Color{}) })
+						).Children(func() { action.AnimatedIconGroup(rowKey+"-ic", it.Icon, 15, s.Color{}) })
 						ui.Text(it.Title).Style(
 							s.FontSize(theme.FontControl), s.FontWeight(weight),
 							s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
@@ -265,7 +266,7 @@ func buildAnimatedShortcutRigidSlot(
 func (a *view) buildAnimatedShortcutMoreSlot(keyPrefix string, snapMemo *ui.Memo[*shortcutListSnap]) {
 	r := theme.Reader()
 	wantMoreFn := func() bool { return snapMemo.Get().wantMore }
-	moreP := anim.AnimateToOrJump(func() float32 {
+	moreP := theme.AnimateToOrJump(func() float32 {
 		if wantMoreFn() {
 			return 1
 		}
@@ -317,7 +318,7 @@ func (a *view) buildShortcutListMoreRow(r ui.Reader[theme.Palette], keyPrefix st
 	).Ref(&st.ListMoreHandle)
 	shell.OnHover(func(in bool) { hoveredSig.Set(in) })
 
-	pillP := anim.AnimateToOrJump(func() float32 {
+	pillP := theme.AnimateToOrJump(func() float32 {
 		if activeTitle, _, _, _ := activeState(); activeTitle != "" {
 			return 1
 		}
@@ -348,7 +349,7 @@ func (a *view) buildShortcutListMoreRow(r ui.Reader[theme.Palette], keyPrefix st
 					}
 					return cur.Icon
 				})).Children(func() {
-					kit.AnimatedIcon(rowKey+"-icon", icons.MoreHorizontal, 15, s.Color{}, func() bool { return interactiveFn() && hoveredSig.Get() })
+					action.AnimatedIcon(rowKey+"-icon", icons.MoreHorizontal, 15, s.Color{}, func() bool { return interactiveFn() && hoveredSig.Get() })
 				})
 				ui.Text(func() string {
 					if activeTitle, _, _, _ := activeState(); activeTitle != "" {

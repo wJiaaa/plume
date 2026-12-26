@@ -195,7 +195,7 @@ func TestStoragePageAndConfirmDialogSignalsClean(t *testing.T) {
 		t.Fatalf("点击确认弹窗取消失败：%v", err)
 	}
 	tester.Frame()
-	if a.MainWindow().Confirms.StoragePurge != nil {
+	if a.MainWindow().Confirms.PeekStoragePurge() != nil {
 		t.Fatalf("取消后应清空 StoragePurgeConfirm")
 	}
 	assertCleanSignals(t, tester)

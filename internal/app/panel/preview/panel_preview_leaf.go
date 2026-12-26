@@ -14,11 +14,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/icons"
 )
 
@@ -147,15 +147,7 @@ func (l *Leaf) Snapshot(tabID int) (statewf.PanelLeafSnapshot, bool) {
 		if strings.TrimSpace(st.Path) == "" {
 			return statewf.PanelLeafSnapshot{}, false
 		}
-		scrollY := st.PendingScrollY
-		if st.ScrollState != nil {
-			if y := ui.Untrack(st.ScrollState.Y); y > 0 || scrollY == 0 {
-				scrollY = y
-			}
-		}
-		if ed := st.activeEditor(); ed != nil && (st.Mode == ModeCode || ((st.Mode == ModeMarkdown || st.Mode == ModeHTML) && st.ShowSource)) {
-			scrollY = float32(ui.Untrack(ed.ScrollY))
-		}
+		scrollY := currentScrollY(st)
 		data, err := json.Marshal(previewRestoreBlobV1{
 			FilePath:   st.Path,
 			ScrollY:    scrollY,
@@ -345,7 +337,7 @@ func TabTooltip(h *Host, ref statewf.PanelTabRef, m locales.Messages) string {
 	}
 	if st := h.tabState(ref.ID); st != nil {
 		if st.Path != "" {
-			return kit.ShortenHomePath(st.Path)
+			return display.ShortPath(st.Path, 0)
 		}
 		if strings.TrimSpace(st.DocMemoryName) != "" {
 			return st.DocMemoryName

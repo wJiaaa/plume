@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
@@ -44,7 +43,7 @@ func TestContextPopoverNearLimitHandoffButton(t *testing.T) {
 			HandoffToNewSession: func(sid string) { handedOffID = sid },
 		},
 	}
-	palSig := ui.NewSignal(kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5))
+	palSig := ui.NewSignal(theme.Compute(false, state.AccentPresets[0].Color, 0.5))
 
 	tester := ui.NewTester(func() {
 		theme.Bind(palSig)
@@ -105,7 +104,7 @@ func TestContextPopoverHidesHandoffForChildSession(t *testing.T) {
 			HandoffToNewSession: func(string) {},
 		},
 	}
-	palSig := ui.NewSignal(kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5))
+	palSig := ui.NewSignal(theme.Compute(false, state.AccentPresets[0].Color, 0.5))
 
 	tester := ui.NewTester(func() {
 		theme.Bind(palSig)
@@ -159,7 +158,7 @@ func TestContextPopoverHoverDoesNotRebuildBarsOrChevron(t *testing.T) {
 			CurrentContextUsage: func() (state.ContextUsageInfo, bool) { return usage, true },
 		},
 	}
-	palSig := ui.NewSignal(kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5))
+	palSig := ui.NewSignal(theme.Compute(false, state.AccentPresets[0].Color, 0.5))
 
 	tester := ui.NewTester(func() {
 		theme.Bind(palSig)
@@ -187,7 +186,7 @@ func TestContextPopoverHoverDoesNotRebuildBarsOrChevron(t *testing.T) {
 		t.Fatalf("点击记忆文件行后应展开文件明细，texts=%q", tester.Texts())
 	}
 
-	palSig.Set(kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5))
+	palSig.Set(theme.Compute(true, state.AccentPresets[0].Color, 0.5))
 	tester.SetLocale("en")
 	tester.Frame()
 	if !tester.HasText(locales.In("en").ContextWindowTitle()) {
@@ -248,7 +247,7 @@ func TestContextPopoverActualRequestManifestAndLocaleSwitch(t *testing.T) {
 			ContextManifestForSession: func(string) (state.ContextManifestInfo, bool) { return manifest, true },
 		},
 	}
-	palSig := ui.NewSignal(kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5))
+	palSig := ui.NewSignal(theme.Compute(false, state.AccentPresets[0].Color, 0.5))
 
 	tester := ui.NewTester(func() {
 		theme.Bind(palSig)
@@ -293,7 +292,7 @@ func TestContextPopoverActualRequestManifestAndLocaleSwitch(t *testing.T) {
 	}
 
 	// 切换至英文 + 深色主题，断言全部清单文案与原因零重建实时切换。
-	palSig.Set(kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5))
+	palSig.Set(theme.Compute(true, state.AccentPresets[0].Color, 0.5))
 	tester.SetLocale("en")
 	tester.Frame()
 

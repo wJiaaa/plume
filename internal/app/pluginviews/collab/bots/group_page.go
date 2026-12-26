@@ -210,6 +210,50 @@ func pileSlots(n int, size float32) []pileSlot {
 	return []pileSlot{{(size - d) / 2, 0, d, 1.5}, {0, size - d, d, 1.5}, {size - d, size - d, d, 1.5}}
 }
 
+type unmountedItemRef struct {
+	id       uint64
+	mountGen uint64
+}
+
+// bindSegOffscreenCleanup 为回复段注册离屏清理回调（涵盖静态段首后追加的同作者流式续条）。
+// 卸载时仅记录流式项及其挂载代际，延迟回调中跳过已重新挂载的项，防止快速滚离再滚回误放行正在可见输出的流式项。
+func (t *timeline) bindSegOffscreenCleanup(itemIDs *ui.Memo[[]uint64]) {
+	ctx := ui.Current()
+	if ctx == nil {
+		return
+	}
+	c := t.c
+	ui.OnCleanup(func() {
+		if t.p.disposed {
+			return
+		}
+		var refs []unmountedItemRef
+		for _, id := range itemIDs.Peek() {
+			if e, ok := c.rowEntryByID(id); ok && e.liveAtMount {
+				refs = append(refs, unmountedItemRef{id: id, mountGen: e.mountGen})
+			}
+		}
+		if len(refs) == 0 {
+			return
+		}
+		ctx.Post(func() {
+			if t.p.disposed || t.follow.Peek() {
+				return
+			}
+			var stale []uint64
+			for _, ref := range refs {
+				e, ok := c.rowEntryByID(ref.id)
+				if ok && e.liveAtMount && e.mountCount == 0 && e.mountGen == ref.mountGen {
+					stale = append(stale, ref.id)
+				}
+			}
+			if len(stale) > 0 {
+				c.releaseUnmountedItems(stale)
+			}
+		})
+	})
+}
+
 // buildUnifiedItem 渲染段内单条回复项（工具卡、单一 Markdown 正文节点与失败/停止说明）。
 // 从等待、回复中、进度先到直到正式消息均沿用同一 key 与 MarkdownSpec，切换帧不销毁重建。
 func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
@@ -218,6 +262,14 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 	if !ok {
 		return
 	}
+	// 追踪每条回复项的实时挂载计数与代际，供离屏延迟清理确认该项未在帧间重挂。
+	entry.mountCount++
+	entry.mountGen++
+	ui.OnCleanup(func() {
+		if entry.mountCount > 0 {
+			entry.mountCount--
+		}
+	})
 	key := entry.key
 	liveAtMount := entry.liveAtMount
 	reduced := theme.ReducedOf(theme.Reader())

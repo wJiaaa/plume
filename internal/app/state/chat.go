@@ -21,6 +21,7 @@ type ComposerUIState struct {
 	LastChosenServiceTier string
 	Panes                 pane.Manager
 	VisibleChildPanes     []*ChatPane
+	panePlans             map[string]*pane.PlanCardState
 }
 
 // 透明转导出 state/kit/pane 类型，保持全仓既有调用零破坏兼容。
@@ -411,43 +412,40 @@ func (a *App) EnvCardStateFor(cp *ChatPane) *envview.State {
 	return &a.WindowForPane(cp).EnvCard
 }
 
+// PlanCardStateFor 返回目标窗格独占的计划卡停靠与挂载互斥状态，避免双分屏共用 WindowScope.EnvCard 互相抑制。
+func (a *App) PlanCardStateFor(cp *ChatPane) *pane.PlanCardState {
+	if a == nil || cp == nil {
+		return nil
+	}
+	id := cp.ID
+	if id == "" {
+		id = pane.PrimaryID
+	}
+	if a.Composer.panePlans == nil {
+		a.Composer.panePlans = map[string]*pane.PlanCardState{}
+	}
+	st := a.Composer.panePlans[id]
+	if st == nil {
+		st = &pane.PlanCardState{}
+		a.Composer.panePlans[id] = st
+	}
+	return st
+}
+
+// ForgetPlanCardState 在独立副窗关闭或双分屏收拢时回收已销毁窗格的计划卡互斥状态，避免表项残留。
+func (a *App) ForgetPlanCardState(paneID string) {
+	if a == nil || paneID == "" || a.Composer.panePlans == nil {
+		return
+	}
+	delete(a.Composer.panePlans, paneID)
+}
+
 // EnvRuntimeStateFor 返回目标窗格所属窗口的环境卡片分节瞬态（脚本菜单开关与锚点句柄），确保多窗口互不串扰。
 func (a *App) EnvRuntimeStateFor(cp *ChatPane) *envview.RuntimeState {
 	if a == nil {
 		return nil
 	}
 	return &a.WindowForPane(cp).EnvRuntime
-}
-
-// HasPopoutModalOpen 判断指定独立会话窗格所属窗口当前是否存在模态确认框、Cmd+K 或图片灯箱。
-func (a *App) HasPopoutModalOpen(paneID string) bool {
-	if a == nil || paneID == "" {
-		return false
-	}
-	win := a.Window(paneID)
-	if win == nil {
-		return false
-	}
-	if win.Lightbox.Active != nil || win.CmdK.Open {
-		return true
-	}
-	if a.RetryConfirmationInWindow(win.Confirms.Retry, paneID) {
-		return true
-	}
-	cf := &win.Confirms
-	if cf.Bypass != nil || cf.Revert != nil || cf.ModelSwitch != nil {
-		return true
-	}
-	if win.HasSessionDialog() {
-		return true
-	}
-	if rm := a.AgentRuntime.Workflow.RevertModal; rm != nil && win.OwnsSharedConfirm(rm.WindowID) {
-		return true
-	}
-	if uc := a.AgentRuntime.Workflow.UndoConfirm; uc != nil && win.OwnsSharedConfirm(uc.WindowID) {
-		return true
-	}
-	return false
 }
 
 // RequestRetryConfirmation 一次提交目标窗格与会话到对应 WindowScope，后续导航不改变确认请求的目标。

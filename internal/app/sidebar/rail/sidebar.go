@@ -11,11 +11,12 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/edgefade"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -78,7 +79,7 @@ func (a *view) newChatRow() {
 		},
 		Children: func(_ primitive.InteractiveState) {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-				kit.AnimatedIconGroup("btn-new-chat-plus", icons.Plus, 15, s.Color{})
+				action.AnimatedIconGroup("btn-new-chat-plus", icons.Plus, 15, s.Color{})
 				ui.Text(locales.MenuNewChat).Style(
 					s.FontSize(13.5), s.LineHeight(1.2), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.SingleLine(true),
 				)
@@ -152,7 +153,7 @@ func (a *view) settingsFooterRow(keyPrefix string) {
 						}
 						return s.Of(s.TextColor(fg), s.GroupHover(s.TextColor(cur.Ink)), s.GroupPressed(s.TextColor(cur.Ink)))
 					}),
-				).Children(func() { kit.AnimatedIconGroup(keyPrefix+"btn-settings-cog", icons.Settings, 15.5, s.Color{}) })
+				).Children(func() { action.AnimatedIconGroup(keyPrefix+"btn-settings-cog", icons.Settings, 15.5, s.Color{}) })
 				ui.Text(locales.SettingsTitle).Style(
 					s.FontSize(13.5), s.LineHeight(1.2), s.FontWeight(theme.WeightRegular), s.SingleLine(true),
 				)
@@ -193,7 +194,6 @@ func (a *view) buildFooterNotifyButton(r ui.Reader[theme.Palette], keyPrefix str
 		_ = a.app.PluginsSignals().WatchUIMount()
 		_ = a.app.PluginsSignals().WatchNotifs()
 		_ = a.app.WatchStageNav()
-		_ = a.app.WatchOverlayVersion()
 		if a.host.UnreadNotificationCount != nil {
 			return a.host.UnreadNotificationCount()
 		}
@@ -210,7 +210,7 @@ func (a *view) buildFooterNotifyButton(r ui.Reader[theme.Palette], keyPrefix str
 	theme.AttachTooltip(button, tipFn, theme.TooltipTop)
 	// 通知按钮作为弹出浮层锚点禁用按压缩放，避免松手回弹拖抖浮层。
 	button.Children(func() {
-		kit.AnimatedIconGroup(keyPrefix+"footer-notify-icon", icons.Bell, 15.5, s.Color{})
+		action.AnimatedIconGroup(keyPrefix+"footer-notify-icon", icons.Bell, 15.5, s.Color{})
 		ui.Show(func() bool { return unreadFn() > 0 }, func() {
 			ui.Box().Style(
 				s.Position(s.Absolute), s.Right(4), s.Top(4),
@@ -220,8 +220,9 @@ func (a *view) buildFooterNotifyButton(r ui.Reader[theme.Palette], keyPrefix str
 		})
 	})
 	button.OnClick(func() {
-		a.toggleDebouncedOverlay(&win.NotifyOpen, &win.NotifyClosedAt, nil, func() {
-			win.SetNotifyOpen(win.NotifyOpen)
+		open := win.IsNotifyOpen()
+		a.toggleDebouncedOverlay(&open, &win.NotifyClosedAt, nil, func() {
+			win.SetNotifyOpen(open)
 			a.app.SidebarSignals().BumpMenus()
 		})
 	})
@@ -230,7 +231,7 @@ func (a *view) buildFooterNotifyButton(r ui.Reader[theme.Palette], keyPrefix str
 // buildSidebarStickyOverlay 在 ScrollView 硬件 ClipInset 裁剪区之外渲染全透明两级独立吸顶槽：
 // L1（置顶/分组/项目/聊天）居顶，L2（具体展开逻辑分组或项目目录）紧贴 L1 下沿；零 Element.Mask，
 // 吸顶推挤顶缘通过纯 GPU 真 Alpha EdgeFade 着色器柔和消融，毛玻璃与实底双模式下均零色差、零白块。
-func (a *view) buildSidebarStickyOverlay(sticky *anim.TwoLevelStickyController, keyPrefix string) {
+func (a *view) buildSidebarStickyOverlay(sticky *layout.TwoLevelStickyController, keyPrefix string) {
 	type l2StickyKey struct {
 		l1ID   string
 		itemID string
@@ -325,7 +326,7 @@ func (a *view) buildSidebarStickyOverlay(sticky *anim.TwoLevelStickyController, 
 	})
 }
 
-func (a *view) buildStickyL1Header(sticky *anim.TwoLevelStickyController, l1ID string, keyPrefix string) {
+func (a *view) buildStickyL1Header(sticky *layout.TwoLevelStickyController, l1ID string, keyPrefix string) {
 	openFn := func(secKey string) func() bool {
 		return func() bool {
 			sb := a.app.SidebarSignals()

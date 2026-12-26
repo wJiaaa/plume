@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	uimd "plume/internal/ui/engines/markdown"
@@ -89,7 +88,7 @@ func TestMarkdownTableHorizontalScrollThumbWrapModeAndDrag(t *testing.T) {
 	}
 	cp := app.EnsurePanes().Primary
 	cp.SessionID = "sess-tbl-thumb"
-	pal := kit.PlumePalette(true, s.RGB(51, 156, 255), 0.5)
+	pal := theme.Compute(true, s.RGB(51, 156, 255), 0.5)
 
 	var opts *uimd.Options
 	var hostEl ui.Element
@@ -242,7 +241,7 @@ func TestMarkdownTableInitialWrapModeHasNoPhantomScrollbar(t *testing.T) {
 			cp.SessionID = sessionID
 			tableKey := formatTableKey(cp.ID, sessionID, tc.msgID, 0)
 			app.Composer.MdTableWrap = map[string]bool{tableKey: true}
-			pal := kit.PlumePalette(true, s.RGB(51, 156, 255), 0.5)
+			pal := theme.Compute(true, s.RGB(51, 156, 255), 0.5)
 
 			var opts *uimd.Options
 			var hostEl ui.Element

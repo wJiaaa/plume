@@ -517,3 +517,94 @@ func (m *Manager) consumePluginGesture(pluginID, instanceGeneration, token strin
 	delete(m.st.gestures, token)
 	return true
 }
+
+// DispatchHTMLPublishEvent 在向隔离 HTML WebView 派发 ui.publish 前核对实例代际与 MountSeq，
+// 并在同一把锁内锁定目标句柄后直接派发，消除校验与二次查找之间的跨挂载 TOCTOU。
+func (m *Manager) DispatchHTMLPublishEvent(pluginID, instanceGeneration string, body pluginapi.UIPublishBody) bool {
+	pid := strings.TrimSpace(pluginID)
+	sid := strings.TrimSpace(body.SurfaceID)
+	topic := strings.TrimSpace(body.Event)
+	instGen := strings.TrimSpace(instanceGeneration)
+	if m == nil || m.st == nil || pid == "" || sid == "" || topic == "" || body.MountSeq == 0 {
+		return false
+	}
+	requireGen := m.cfg.Runtime != nil
+	if requireGen && instGen == "" {
+		return false
+	}
+	var target WebViewHandle
+	m.mu.RLock()
+	inst := m.st.instances[sid]
+	allowed := !m.st.closed && inst != nil && inst.desc.PluginID == pid && inst.handle != nil && inst.mountSeq == body.MountSeq
+	if allowed && (requireGen || inst.instanceGeneration != "") {
+		allowed = inst.instanceGeneration != "" && inst.instanceGeneration == instGen
+	}
+	if allowed {
+		target = inst.handle
+	}
+	m.mu.RUnlock()
+	if !allowed || target == nil || target.IsDestroyed() {
+		return false
+	}
+	var payload any
+	if raw := bytes.TrimSpace(body.Payload); len(raw) > 0 {
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			return false
+		}
+	}
+	js, err := BuildEventDispatchJS(topic, payload)
+	if err != nil {
+		m.reportError(pid, err)
+		return false
+	}
+	if evalErr := target.Eval(js); evalErr != nil {
+		m.reportError(pid, evalErr)
+		return false
+	}
+	return true
+}
+
+// ResolveTSXRequest 强校验活跃 TSX request_card 归属、实例代际与绑定 requestId 后，将审批/提问裁决路由至 ResolveRequestFn。
+func (m *Manager) ResolveTSXRequest(
+	ctx context.Context,
+	pluginID, instanceGen, surfaceID string,
+	mountSeq uint64,
+	boundReqID, reqID, decision string,
+	payload json.RawMessage,
+) (json.RawMessage, error) {
+	pid := strings.TrimSpace(pluginID)
+	sid := strings.TrimSpace(surfaceID)
+	rid := strings.TrimSpace(reqID)
+	dec := strings.TrimSpace(decision)
+	activePID, activeGen, activeSeq, slotKind, ok := m.activeTSXSurfaceIdentity(sid)
+	if !ok || activePID != pid || slotKind != pluginapi.UISlotRequestCard || (mountSeq > 0 && activeSeq != mountSeq) {
+		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "unauthorized tsx request decision surface")
+	}
+	if rid == "" || (strings.TrimSpace(boundReqID) != "" && strings.TrimSpace(boundReqID) != rid) {
+		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "requestId does not match bound surface request")
+	}
+	if dec != "answer" && dec != "decline" && dec != "allowAuto" {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unsupported request decision")
+	}
+	gen := firstNonEmptyStr(activeGen, instanceGen)
+	if gen != "" {
+		if curGen := strings.TrimSpace(m.activePluginGeneration(pid)); curGen != "" && curGen != gen {
+			return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "stale plugin instance generation cannot resolve request")
+		}
+	}
+	if val := bytes.TrimSpace(payload); len(val) > 0 && !json.Valid(val) {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "request decision value must be valid JSON")
+	}
+	if m.cfg.ResolveRequestFn == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "human request resolver unavailable")
+	}
+	res, err := m.cfg.ResolveRequestFn(ctx, pid, sid, rid, dec, payload)
+	if err != nil {
+		m.reportError(pid, err)
+		return nil, err
+	}
+	if len(bytes.TrimSpace(res)) == 0 {
+		return json.RawMessage(`{"ok":true}`), nil
+	}
+	return res, nil
+}

@@ -133,7 +133,7 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 		t.Fatal("打开草稿开始页失败")
 	}
 
-	p := kit.PlumePalette(true, state.AccentPresets[0].Color, 1.0)
+	p := theme.Compute(true, state.AccentPresets[0].Color, 1.0)
 	localeReady := ui.NewSignal(false)
 	tester := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(p))

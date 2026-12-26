@@ -42,11 +42,6 @@ var (
 		afterExits: true,
 		shrinkable: true,
 	}
-	// SwapStyleContinuous 无缝交叉滑切：旧句上滑淡出与新句下滑淡入并行交错，任意中间帧清晰可读、零 0% 空白死区帧。
-	SwapStyleContinuous = SwapStyle{
-		slot: "swap-w", widthDur: 260 * time.Millisecond, enterDur: 130 * time.Millisecond, enterEase: ui.CubicBezier(0.22, 1, 0.36, 1),
-		enterY: 4, exitDur: 60 * time.Millisecond, exitEase: ui.CubicBezier(0.4, 0, 1, 1), exitY: -4, afterExits: false, shrinkable: true,
-	}
 	// SwapStyleRoll 对齐 RollWords：旧词 70ms 向下 5px 淡尽后，新词再由上方 5px 160ms 轻落，宽度弹簧平滑自适应。
 	SwapStyleRoll = SwapStyle{
 		slot:       "roll-w",
@@ -193,11 +188,11 @@ func plumeSwapContentCore[K ui.StringValue, W motion.Float32Value](
 
 // OpticalSingleLineShiftY 按当前窗口字体的真实 Ascent/Descent 度量计算单行文本的视觉上移补偿量，
 // 用于抵消 macOS 系统字体等顶部留白偏大导致的文字相对同行图标/容器偏下问题。
-func OpticalSingleLineShiftY(c *ui.Context, fontSize float32) float32 {
-	if c == nil || fontSize <= 0 {
+func OpticalSingleLineShiftY(fontSize float32) float32 {
+	if fontSize <= 0 {
 		return 0
 	}
-	l := c.ShapeText("另外1A", s.Of(s.FontSize(fontSize), s.FontFeatures("tnum")), 0)
+	l := ui.Current().ShapeText("另外1A", s.Of(s.FontSize(fontSize), s.FontFeatures("tnum")), 0)
 	if l == nil || len(l.Lines) == 0 {
 		return 0
 	}
@@ -212,10 +207,10 @@ func OpticalSingleLineShiftY(c *ui.Context, fontSize float32) float32 {
 }
 
 // OpticalSingleLineBoxHeight 返回规整到整数逻辑像素的单行换句容器高度，消除亚像素高度尾巴引起的上下取整错位。
-func OpticalSingleLineBoxHeight(c *ui.Context, fontSize float32, sample string) float32 {
+func OpticalSingleLineBoxHeight(fontSize float32, sample string) float32 {
 	boxH := float32(math.Round(float64(fontSize * 1.44)))
-	if c != nil && sample != "" && fontSize > 0 {
-		l := c.ShapeText(sample, s.Of(s.FontSize(fontSize), s.FontFeatures("tnum")), 0)
+	if sample != "" && fontSize > 0 {
+		l := ui.Current().ShapeText(sample, s.Of(s.FontSize(fontSize), s.FontFeatures("tnum")), 0)
 		if l != nil && l.Height > 0 {
 			boxH = max(boxH, float32(math.Ceil(float64(l.Height))))
 		}
@@ -224,14 +219,15 @@ func OpticalSingleLineBoxHeight(c *ui.Context, fontSize float32, sample string) 
 }
 
 // OpticalSingleLineMarginAttr 返回响应主题字体变更的底部补偿边距，使单行文本墨水中线与同行图标/容器精准对齐。
-func OpticalSingleLineMarginAttr(c *ui.Context, fontSize float32) s.Attr {
-	if c == nil || fontSize <= 0 {
+func OpticalSingleLineMarginAttr(fontSize float32) s.Attr {
+	if fontSize <= 0 {
 		return s.Attr{}
 	}
+	c := ui.Current()
 	return s.Dynamic(func() s.Attr {
 		// 订阅窗口主题字体变更，确保用户切换 UI 字体栈后零重建重算光学偏移。
 		_ = c.Theme()
-		shift := OpticalSingleLineShiftY(c, fontSize)
+		shift := OpticalSingleLineShiftY(fontSize)
 		if shift <= 0 {
 			return s.Attr{}
 		}
@@ -258,8 +254,8 @@ func plumeAnimatedText[K, T ui.StringValue, BC, LC ColorValue](
 	c := ui.Current()
 	fontStyle := s.Of(s.FontSize(fontSize), s.FontFeatures("tnum"))
 	initStr := ui.Untrack(readText)
-	boxH := OpticalSingleLineBoxHeight(c, fontSize, initStr)
-	opticalMargin := OpticalSingleLineMarginAttr(c, fontSize)
+	boxH := OpticalSingleLineBoxHeight(fontSize, initStr)
+	opticalMargin := OpticalSingleLineMarginAttr(fontSize)
 
 	lastText := ui.Untrack(readText)
 	readSafeText := func() string {
@@ -350,15 +346,6 @@ func plumeAnimatedText[K, T ui.StringValue, BC, LC ColorValue](
 // PlumeRollText 对齐旧 Plume RollWords：rollKey 换了才错峰滚动切换，同一 rollKey 里字变了只缓宽度。
 func PlumeRollText[K, T ui.StringValue, BC, LC ColorValue](key string, rollKey K, text T, fontSize float32, baseCol BC, litCol LC, glide, reduced bool) {
 	plumeAnimatedText(key, rollKey, text, fontSize, baseCol, litCol, glide, SwapStyleRoll, reduced, nil)
-}
-
-// PlumeSwapTextContinuousMax 采用并行微错位交叉切句（零 0% 空白死区帧）渲染流式运行状态词，并受动态 maxW 上限钳制（<=0 表示不限宽），
-// 用于严格单行容器中防止长短语撑爆右侧读数并保持流畅单行截断。
-func PlumeSwapTextContinuousMax[K, T ui.StringValue, BC, LC ColorValue](
-	key string, swapKey K, text T, fontSize float32,
-	baseCol BC, litCol LC, glide, reduced bool, maxW func() float32,
-) {
-	plumeAnimatedText(key, swapKey, text, fontSize, baseCol, litCol, glide, SwapStyleContinuous, reduced, maxW)
 }
 
 // PlumeSwapText 渲染可平滑换句的单行文字：swapKey 变更时旧句冻结快照 70ms 净滚出后新句 150ms 净滚入（零原地叠字），

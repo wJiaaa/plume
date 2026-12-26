@@ -76,11 +76,11 @@ func TestSharedBufferDualPaneConcurrentEditIndependentScrollAndSelection(t *test
 		ui.Text(locales.SettingsTitle)
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Box().Key("pane-a").Style(s.Width(320), s.Height(s.Fill)).Children(func() {
-				EditorViewWithRef(paneA, &refA).Key("ed-a").Style(s.Width(s.Fill), s.Height(s.Fill))
+				EditorViewWithMenu(paneA, &refA, nil).Key("ed-a").Style(s.Width(s.Fill), s.Height(s.Fill))
 			})
 			ui.Show(showB, func() {
 				ui.Box().Key("pane-b").Style(s.Width(320), s.Height(s.Fill)).Children(func() {
-					EditorViewWithRef(paneB, &refB).Key("ed-b").Style(s.Width(s.Fill), s.Height(s.Fill))
+					EditorViewWithMenu(paneB, &refB, nil).Key("ed-b").Style(s.Width(s.Fill), s.Height(s.Fill))
 				})
 			})
 		})

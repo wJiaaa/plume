@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -62,7 +63,7 @@ func (a *view) buildPlanToolbar(
 			showSource:  st.ShowSource,
 			label:       label,
 			filePath:    st.FilePath,
-			shortPath:   kit.ShortenHomePath(st.FilePath),
+			shortPath:   display.ShortPath(st.FilePath, 0),
 		}
 	})
 	labelFn := func() string { return snapMemo.Get().label }

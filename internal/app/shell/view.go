@@ -26,6 +26,7 @@ import (
 	"plume/internal/infra/locales"
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
@@ -59,7 +60,7 @@ type shellViewState struct {
 	sidebarEdgeAlpha, panelEdgeAlpha ui.Reader[float32]
 	pillWidthAnim, pillPresenceAnim  *ui.Animated
 	navStartXAnim                    *ui.Animated
-	swipeNav                         *anim.SwipeNavController
+	swipeNav                         *layout.SwipeNavController
 }
 
 func (vs *shellViewState) stageFrozen() bool {
@@ -89,7 +90,7 @@ func (a *app) view() {
 	c := ui.Current()
 	mainWin := a.MainWindow()
 	mainWin.BindContext(c)
-	anim.BindWindowScrollClaim(c)
+	layout.BindWindowScrollClaim(c)
 	a.BindWindowMotion(c)
 	palRes := appearancehost.NewThemeResolver(&a.App, &a.appearanceHost)
 	a.BindWindowAppearance(palRes)
@@ -105,10 +106,11 @@ func (a *app) view() {
 		}
 		panelframe.FlushPendingPanelHeaderActions(&a.panels.frame)
 	})
+	modalsMemo := ui.NewMemo(a.watchMainModalState)
 	ui.Effect(func() {
-		_ = a.WatchOverlayVersion()
+		modals := modalsMemo.Get()
 		a.watchLayoutSignals()
-		a.syncPluginUIFrame()
+		a.syncPluginUIFrame(modals)
 	})
 	a.registerGlobalShortcuts()
 
@@ -117,11 +119,13 @@ func (a *app) view() {
 		mainWin.ObserveRootInput(ev, c.Now())
 	}).OnFileDrop(a.handleRootFileDrop)
 	rootEl.Draw(func(painter *ui.Painter, r ui.Rect) {
-		if p := palRes.Peek(); p.BackdropAlpha > kit.ThemeTransitionSnapEpsilon {
-			p.DrawWindowBackdrop(painter, r)
+		if p := palRes.Peek(); p.BackdropAlpha > theme.SnapEpsilon {
+			p.DrawWindowBackdrop(painter, r, vibrancy.Peek())
 		}
 	})
-	ui.Watch(func() float32 { return palRes.Get().BackdropAlpha }, func(_, _ float32) { rootEl.Repaint() })
+	ui.Watch(func() [2]float32 {
+		return [2]float32{palRes.Get().BackdropAlpha, boolToFloat32(vibrancy.Get())}
+	}, func(_, _ [2]float32) { rootEl.Repaint() })
 
 	vs := a.initShellViewState(c, palRes, vibrancy)
 	vs.swipeNav = a.initMainSwipeNav(c, palRes, vs)
@@ -208,7 +212,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		}
 		switched := cur.sid != lastPanelOpenSID
 		lastPanelOpenSID = cur.sid
-		anim.JumpOrAnimate(panelOpenAnim, boolToFloat32(cur.open), slideAnim, switched || ui.Untrack(reducedFn))
+		theme.JumpOrAnimate(panelOpenAnim, boolToFloat32(cur.open), slideAnim, switched || ui.Untrack(reducedFn))
 	})
 	baseStackedAt := func(ls shellLayoutSnap, openP float32) bool {
 		if ls.inStandalonePage || ls.winW <= 0 {
@@ -252,7 +256,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 			wasMax, target = false, 0
 		}
 		instant := ui.Untrack(reducedFn) || (!cur.panelOpen && (stacked || panelOpenAnim.Peek() <= panelframe.SplitProgressSnapEps))
-		anim.JumpOrAnimate(panelMaxAnim, target, slideAnim, instant)
+		theme.JumpOrAnimate(panelMaxAnim, target, slideAnim, instant)
 	})
 
 	geomMemo := ui.NewMemo(func() shellFrameGeom {
@@ -424,18 +428,18 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 			return
 		}
 		instant := ui.Untrack(reducedFn)
-		anim.JumpOrAnimate(pillWidthAnim, cur.targetW, pillAnim, instant)
-		anim.JumpOrAnimate(pillPresenceAnim, boolToFloat32(cur.has), pillAnim, instant)
+		theme.JumpOrAnimate(pillWidthAnim, cur.targetW, pillAnim, instant)
+		theme.JumpOrAnimate(pillPresenceAnim, boolToFloat32(cur.has), pillAnim, instant)
 	})
 
 	return &shellViewState{
 		vibrancy: vibrancy, layoutMemo: layoutMemo, geomMemo: geomMemo,
 		sidebarDragW: sidebarDragW, sidebarEdge: sidebarEdge, panelDragW: panelDragW, panelEdge: panelEdge,
-		sidebarEdgeAlpha: theme.AnimateToOrJump(func() float32 { return boolToFloat32(sidebarEdge.Get()) }, anim.HoverFadeAnimation(), reducedFn),
+		sidebarEdgeAlpha: theme.AnimateToOrJump(func() float32 { return boolToFloat32(sidebarEdge.Get()) }, theme.HoverFadeAnimation(), reducedFn),
 		panelEdgeAlpha: theme.AnimateToOrJump(func() float32 {
 			g := geomMemo.Get()
 			return boolToFloat32(panelEdge.Get() && !g.slide.WantMax && g.slide.MaxProgress <= 0.01 && !g.slide.SingleStacked)
-		}, anim.HoverFadeAnimation(), reducedFn),
+		}, theme.HoverFadeAnimation(), reducedFn),
 		pillWidthAnim: pillWidthAnim, pillPresenceAnim: pillPresenceAnim,
 		navStartXAnim: navStartXAnim,
 	}
@@ -448,7 +452,7 @@ func (a *app) buildShellBody(palRes ui.Reader[theme.Palette], vs *shellViewState
 			return ls.inlineSidebarOpen && g.openProgress >= 0.99
 		}, func() {
 			ls, g := vs.layoutMemo.Peek(), vs.geomMemo.Peek()
-			sidebarrail.BuildSidebarResizer(&a.App, ls.winW, ls.sidebarW, ls.maxSidebarW, g.openProgress, topInset, vs.sidebarDragW, vs.sidebarEdge)
+			sidebarrail.BuildSidebarResizer(&a.App, &a.sidebar.rail, ls.winW, ls.sidebarW, ls.maxSidebarW, g.openProgress, topInset, vs.sidebarDragW, vs.sidebarEdge)
 		})
 		ui.Show(func() bool {
 			ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
@@ -534,7 +538,7 @@ func (a *app) buildMainFrame(palRes ui.Reader[theme.Palette], vs *shellViewState
 			return
 		}
 		cur := palRes.Peek()
-		maxAlpha := kit.LerpFloat32(0.14, 0.16, cur.DarkMix)
+		maxAlpha := theme.Lerp(0.14, 0.16, cur.DarkMix)
 		painter.Clip(r, cur.RCard, func() {
 			if showSide {
 				painter.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: 2, H: r.H - 2}, cur.Ink.Alpha(maxAlpha*sAlpha), 0)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 基于 Go AST 检查 Plume MyGo API 契约陷阱与 Wave 1 防回归红线（P1–P22）：
+# 基于 Go AST 检查 Plume MyGo API 契约陷阱与长期结构性架构红线（P1–P27）：
 # 由 scripts/ci/lib/run_ast_checker.sh 编译缓存执行 scripts/ci/lib/mygo_pitfalls_ast.go.tmpl。
 #
 # 环境变量：

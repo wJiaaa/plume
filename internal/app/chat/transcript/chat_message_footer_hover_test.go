@@ -16,7 +16,6 @@ import (
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/filechanges"
@@ -83,7 +82,7 @@ func TestReplyActionsHoverLastRoundAndMultiVersion(t *testing.T) {
 				RequestDeliveryUndo: func(string, string, string, string, []string) {},
 			},
 		}
-		p := kit.PlumePalette(false, theme.AccentBlue, 0.5)
+		p := theme.Compute(false, theme.AccentBlue, 0.5)
 		reduced := ui.NewSignal(false)
 		tt := ui.NewTester(func() {
 			theme.Bind(theme.NewResolver(func() theme.Target {
@@ -266,7 +265,7 @@ func TestReplyFooterInlineMetaAndCleanCopyTooltip(t *testing.T) {
 	host := &chattranscript.Host{
 		RetryLastTurnFor: func(string) {},
 	}
-	p := kit.PlumePalette(false, theme.AccentBlue, 0.5)
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	reduced := ui.NewSignal(false)
 	tt := ui.NewTester(func() {
 		if len(view.Messages) == 0 {

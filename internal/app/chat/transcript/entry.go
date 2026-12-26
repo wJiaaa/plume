@@ -149,7 +149,8 @@ func palFaint(r ui.Reader[theme.Palette]) func() s.Color {
 func palAccent(r ui.Reader[theme.Palette]) func() s.Color {
 	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Accent })
 }
-func localeMsgsReader(c *ui.Context) func() locales.Messages {
+func localeMsgsReader() func() locales.Messages {
+	c := ui.Current()
 	return func() locales.Messages { return locales.In(c.Locale()) }
 }
 func absFillStyles(extra ...s.Attr) []s.Attr {

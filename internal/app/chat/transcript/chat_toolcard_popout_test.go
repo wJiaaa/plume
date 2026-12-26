@@ -11,7 +11,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/tokens/theme"
 )
@@ -69,7 +68,7 @@ func TestToolCardReqForwardsPopoutWindowIDAndNewWebView(t *testing.T) {
 		},
 	}
 
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 	sv := &state.SessionView{Id: "sess-1"}
 	cp := pane.NewChatPane("primary", pane.ModeFull)
 	cp.SessionID = "sess-1"

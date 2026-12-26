@@ -75,7 +75,6 @@ type Host struct {
 	UnmountSlot            func(pluginID, surfaceID, reason string)
 	IsGenerationAlive      func(pluginID, generation string) bool
 	IsPopoverBlocked       func() bool
-	WatchOverlayVersion    func() uint64
 	CloseTransientPopovers func()
 	PrepareOpenModal       func()
 	ReduceMotion           func() bool
@@ -425,7 +424,7 @@ func (c *Controller) isGenerationAlive(pluginID, generation string) bool {
 	return c.host.IsGenerationAlive(pluginID, generation)
 }
 
-func (c *Controller) isPopoverBlocked() bool {
+func (c *Controller) watchPopoverBlocked() bool {
 	if c == nil {
 		return true
 	}
@@ -433,6 +432,10 @@ func (c *Controller) isPopoverBlocked() bool {
 		return true
 	}
 	return c.host.IsPopoverBlocked != nil && c.host.IsPopoverBlocked()
+}
+
+func (c *Controller) isPopoverBlocked() bool {
+	return ui.Untrack(c.watchPopoverBlocked)
 }
 
 func firstNonEmpty(vals ...string) string {

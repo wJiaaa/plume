@@ -1,61 +1,14 @@
-// motion_scroll.go 透传滚动锚点与两级吸顶原语，并提供换句防闪保持。
+// motion_scroll.go 提供换句防闪保持原语 PlumeHeldKey。
 package anim
 
 import (
 	"time"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
-
-// ResizeScrollAnchor 透传 L2 原子层虚拟列表宽度拖拽重排阅读锚点锁定器。
-type ResizeScrollAnchor = layout.ResizeScrollAnchor
-
-// NewResizeScrollAnchor 创建用于虚拟列表宽度拖拽重排的阅读锚点锁定器。
-func NewResizeScrollAnchor() *ResizeScrollAnchor { return layout.NewResizeScrollAnchor() }
-
-// BindWindowScrollClaim 在窗口根作用域登记并托管当前窗口的滚动认领条目，窗口卸载时自动释放。
-func BindWindowScrollClaim(c *ui.Context) {
-	layout.BindWindowScrollClaim(c)
-}
-
-// SwipeNavOptions 与 SwipeNavController 透传 L2 触控板双指水平导航手势控制器与边缘浮层原语。
-type (
-	SwipeNavOptions    = layout.SwipeNavOptions
-	SwipeNavController = layout.SwipeNavController
-)
-
-// NewSwipeNavController 透传 layout.NewSwipeNavController 创建触控板双指水平历史导航控制器。
-func NewSwipeNavController(opts SwipeNavOptions) *SwipeNavController {
-	return layout.NewSwipeNavController(opts)
-}
-
-// PlumeEdgeFadeGradient 透传 layout.EdgeFadeGradient。
-func PlumeEdgeFadeGradient(base s.Color, angle float32) ui.LinearGradient {
-	return layout.EdgeFadeGradient(base, angle)
-}
-
-// StickyBand、StickyLayout、StickyPair 与 TwoLevelStickyController 透传 L2 两级透明吸顶与硬件裁剪原语。
-type (
-	StickyBand               = layout.StickyBand
-	StickyLayout             = layout.StickyLayout
-	StickyPair               = layout.StickyPair
-	TwoLevelStickyController = layout.TwoLevelStickyController
-)
-
-// NewTwoLevelStickyController 透传 layout.NewTwoLevelStickyController 创建两级透明吸顶控制器。
-func NewTwoLevelStickyController(scroll *ui.ScrollState, revFn func() uint64) *TwoLevelStickyController {
-	return layout.NewTwoLevelStickyController(scroll, revFn)
-}
-
-// ComputeTwoLevelSticky 透传 layout.ComputeTwoLevelSticky 计算两级透明吸顶布局与裁剪参数。
-func ComputeTwoLevelSticky(topY, scrollY, maxY float32, l1s, l2s []StickyBand) StickyLayout {
-	return layout.ComputeTwoLevelSticky(topY, scrollY, maxY, l1s, l2s)
-}
 
 // PlumeHeldKey 对齐旧 Plume useHeldKey：短语变化后至少保持 hold（650ms）再切，避免连续快工具引起运行行/组标题频闪。
 // 返回响应式 Reader[string]，在组件卸载时自动取消挂起定时器。

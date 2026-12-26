@@ -372,7 +372,6 @@ func (a *view) buildMemoryUpdateHintBanner(cp *pane.ChatPane, readMsgs func() lo
 	}
 	hintMemo := ui.NewMemo(func() memHintSnap {
 		_, _ = a.app.WatchStageNav(), a.app.WatchChatBannerRev()
-		_ = a.app.PluginsSignals().WatchMemoryHint()
 		_ = a.app.AgentRuntime.MemoryPreview.WatchHintRev()
 		sid := paneSessionID(cp, a.app.CurrentView())
 		if sid == "" {
@@ -425,8 +424,6 @@ func (a *view) buildMemoryUpdateHintBanner(cp *pane.ChatPane, readMsgs func() lo
 								sn := hintMemo.Peek()
 								if sn.sid != "" {
 									a.app.AgentRuntime.MemoryPreview.DismissSessionHint(sn.sid)
-									a.app.PluginsSignals().BumpMemoryHint()
-									a.app.BumpChatBanner()
 								}
 							},
 						})

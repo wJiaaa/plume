@@ -113,9 +113,18 @@ func (a *view) isOpenAtLogin() bool {
 		return false
 	}
 	if !a.app.Settings.OpenAtLoginLoaded {
-		// 首次渲染惰性探测系统开机自启状态仅填充初始缓存字段，避免视图构建期写入响应式信号触发 OwnedWrites。
-		a.app.Settings.OpenAtLoginState = a.app.Host.OpenAtLogin()
+		val := a.app.Host.OpenAtLogin()
 		a.app.Settings.OpenAtLoginLoaded = true
+		if c := ui.Current(); c != nil {
+			// 因为 isOpenAtLogin 可能在常规页或预热的构建期被惰性调用，直接写信号会触发 OwnedWrites；
+			// 先同步明文缓存供当帧使用，再经 c.Post 对齐 openAtLoginSig，消除缓存与信号脱节。
+			a.app.Settings.OpenAtLoginState = val
+			c.Post(func() {
+				a.app.Settings.SetOpenAtLogin(a.app.Settings.OpenAtLoginState)
+			})
+		} else {
+			a.app.Settings.SetOpenAtLogin(val)
+		}
 	}
 	return a.app.Settings.OpenAtLoginState
 }
@@ -128,6 +137,11 @@ func (a *view) toggleOpenAtLogin(enabled bool) {
 		a.refreshOpenAtLogin()
 		a.app.PushToast(ui.Toast{Title: locales.UpdaterLaunchAtLoginFailedToast(err.Error()), Type: "error"})
 		return
+	}
+	// 因为构建期惰性查询的 c.Post 可能尚未落位，若明文缓存与目标值不同，先对齐旧信号再切新值，
+	// 避免 openAtLoginSig 仍停留在 enabled 导致本次 SetOpenAtLogin 被等值去重吞掉。
+	if a.app.Settings.OpenAtLoginState != enabled {
+		a.app.Settings.SetOpenAtLogin(a.app.Settings.OpenAtLoginState)
 	}
 	a.app.Settings.SetOpenAtLogin(enabled)
 	a.app.Settings.OpenAtLoginLoaded = true

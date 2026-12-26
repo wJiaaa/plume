@@ -518,12 +518,12 @@ func (a *view) buildEnvironmentCard(sv *state.SessionView, width float32) {
 	win := a.app.WindowForPane(renderPane)
 	envState := &win.EnvCard
 	envRt := &win.EnvRuntime
-	dockSlot, hasPaneHost := envState.DockedActive, renderPane != nil
+	dockSlot, hasPaneHost := ui.Untrack(envState.IsDockedActive), renderPane != nil
 	if _, changed := envState.SyncStageWidthQuiet(width); changed {
 		c.Post(envState.Touch)
 	}
 	if dockSlot {
-		a.buildDockedEnvironmentCardLive(c, renderPane, envState, envRt)
+		a.buildDockedEnvironmentCardLive(renderPane, envState, envRt)
 		return
 	}
 	sid := a.app.CurrentID
@@ -537,10 +537,10 @@ func (a *view) buildEnvironmentCard(sv *state.SessionView, width float32) {
 	}
 
 	ui.DynamicOn(func() envOverlayCardKey {
-		return a.readEnvOverlayCardKey(c, sid, sv, envState, envRt, dockSlot, hasPaneHost)
+		return a.readEnvOverlayCardKey(sid, sv, envState, envRt, dockSlot, hasPaneHost)
 	}, func(k envOverlayCardKey) {
 		if !k.visible {
-			if !dockSlot && !envState.DockedActive {
+			if !dockSlot && !ui.Untrack(envState.IsDockedActive) {
 				envState.ResetForSession(sid, ui.Untrack(func() string { return a.app.SessionCWD(sid) }))
 				envState.LastCardHeight = 0
 				envState.OverlayVisible = false

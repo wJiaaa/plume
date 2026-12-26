@@ -211,9 +211,10 @@ func TestNativeScrollAndOverlayScrollbarEndToEndFrames(t *testing.T) {
 
 	// 减弱动态效果：关闭平滑与回弹，1 帧即直达目标。
 	stRed := ui.NewScrollState()
-	pRed := testLayoutPalette(true)
+	pRed := testLayoutPalette(false)
 	testerRed := ui.NewTester(func() {
 		c := ui.Current()
+		c.SetMotion(ui.MotionReduced)
 		theme.Bind(theme.StaticReader(pRed))
 		c.Root().Style(s.Background(pRed.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {

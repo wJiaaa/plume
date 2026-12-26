@@ -18,11 +18,11 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 type staticEchoModel struct {
@@ -132,8 +132,8 @@ func TestUserBubbleFolderAndFilesRenderInlineChipsWithoutPromptLeak(t *testing.T
 		t.Fatalf("左键点击气泡内图片芯片失败: %v", err)
 	}
 	h.settle()
-	if h.app.MainWindow().Lightbox.Active == nil || h.app.MainWindow().Lightbox.Active.Index != 0 {
-		t.Fatalf("左键点击已发气泡内图片芯片应打开灯箱第 0 张，got=%+v", h.app.MainWindow().Lightbox.Active)
+	if h.app.MainWindow().Lightbox.PeekActive() == nil || h.app.MainWindow().Lightbox.PeekActive().Index != 0 {
+		t.Fatalf("左键点击已发气泡内图片芯片应打开灯箱第 0 张，got=%+v", h.app.MainWindow().Lightbox.PeekActive())
 	}
 	h.app.CloseImageLightbox()
 	h.notifyAll()
@@ -258,7 +258,7 @@ func TestUserBubbleFolderAndFilesRenderInlineChipsWithoutPromptLeak(t *testing.T
 		if !ok {
 			t.Fatalf("dark=%v 未找到文件芯片", dark)
 		}
-		pal := kit.PlumePalette(dark, accent, h.app.Prefs.ContrastValueFor(dark))
+		pal := theme.Compute(dark, accent, h.app.Prefs.ContrastValueFor(dark))
 		snap := h.tester.Image()
 		if px := countNonBackgroundPixels(snap, rect, pal.BubbleUserBg); px < 40 {
 			t.Fatalf("dark=%v 气泡芯片渲染像素过少: px=%d rect=%+v", dark, px, rect)
@@ -321,8 +321,8 @@ func TestUserBubbleLargeFileNoFalseFoldLegacyAndPopoutWindow(t *testing.T) {
 	firstUser := h.app.CurrentView().Messages[0]
 	sessionops.OpenRevertConfirmFor(&h.app.App, "", firstUser)
 	h.settle()
-	if h.app.MainWindow().Confirms.Revert == nil || strings.Contains(h.app.MainWindow().Confirms.Revert.Preview, "// 附件：") || !strings.Contains(h.app.MainWindow().Confirms.Revert.Preview, "分析一下错误") {
-		t.Fatalf("撤回确认摘要不应泄露附件围栏，got=%+v", h.app.MainWindow().Confirms.Revert)
+	if h.app.MainWindow().Confirms.PeekRevert() == nil || strings.Contains(h.app.MainWindow().Confirms.PeekRevert().Preview, "// 附件：") || !strings.Contains(h.app.MainWindow().Confirms.PeekRevert().Preview, "分析一下错误") {
+		t.Fatalf("撤回确认摘要不应泄露附件围栏，got=%+v", h.app.MainWindow().Confirms.PeekRevert())
 	}
 	h.app.MainWindow().Confirms.SetRevert(nil)
 

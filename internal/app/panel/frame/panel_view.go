@@ -97,7 +97,7 @@ func (c *Controller) scheduleFlushClosingGhost() {
 	if c == nil || c.closingGhost == nil {
 		return
 	}
-	if uiCtx := theme.TryCurrentUI(); uiCtx != nil {
+	if uiCtx := c.activePanelUICtx(); uiCtx != nil {
 		uiCtx.Post(c.flushClosingGhost)
 		return
 	}
@@ -138,6 +138,13 @@ func (c *Controller) isFluidMediaTab(ref statewf.PanelTabRef) bool {
 // buildPanelLive 按响应式几何源渲染右侧并排面板：展开、折叠与拖拽改宽期间壳层与正文子树零重建，
 // 正文容器实时跟随面板宽度排布，仅对终端等重排敏感视图按需冻结至过渡结束。
 func (c *Controller) buildPanelLive(live PanelLiveLayout) {
+	uiCtx := ui.Current()
+	c.panelUICtx = uiCtx
+	ui.OnCleanup(func() {
+		if c.panelUICtx == uiCtx {
+			c.panelUICtx = nil
+		}
+	})
 	pal := theme.Reader()
 	readF := func(fn func() float32) float32 {
 		if fn != nil {
@@ -222,7 +229,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 			_ = c.app.WatchSidebarWidthRev()
 			_ = c.app.WatchPanelGeomRev()
 			m := metricsMemo.Get()
-			dragging := c.resizer.IsDragging() || c.app.SidebarResizer.IsDragging()
+			dragging := c.resizer.IsDragging() || c.app.IsSidebarResizerDragging()
 			if shell.Valid() {
 				if boundsW := shell.Bounds().W; boundsW > 0 && !dragging && !m.maxMoving {
 					c.panelLastBodyW = max(float32(0), boundsW-m.borderLeft)
@@ -235,7 +242,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 					tab.Kind == string(state.PanelTerminal) && terminal.HasLiveTerminal(c.host.Terminal, tab.ID) {
 					c.pendingTermFocusID = 0
 					if th := terminal.TabHandle(c.host.Terminal, tab.ID); th != nil {
-						focusElementDeferred(th)
+						c.focusElementDeferred(th)
 					}
 				}
 			}
@@ -379,7 +386,7 @@ func (c *Controller) sessionPanelPreferredWidth(sid string, windowWidth float32,
 }
 
 func (c *Controller) startCatalogSignature(sid string) string {
-	entries := c.availablePanelCatalog(sid, locales.In(currentLocale()))
+	entries := c.availablePanelCatalog(sid, locales.In(locales.ActiveLocale()))
 	var sb strings.Builder
 	for i, e := range entries {
 		if i > 0 {

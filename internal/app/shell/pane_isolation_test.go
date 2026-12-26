@@ -304,8 +304,8 @@ func TestThreePaneConcurrentPastePlanApprovalAndRevertIsolation(t *testing.T) {
 
 	// 4b. 撤回弹出窗 C 更早的一条用户消息（打开确认框）：TargetSessionID 精准指向 C，确认后仅清空 C。
 	h.app.chat.transcript.RequestRevertMessage(popoutPane, viewC.Messages[0], false)
-	if h.app.MainWindow().Confirms.Revert == nil || h.app.MainWindow().Confirms.Revert.SessionID != sumC.ID || h.app.MainWindow().Confirms.Revert.Seq != 0 {
-		t.Fatalf("弹出窗更早消息撤回确认框目标异常：got=%+v wantSID=%q", h.app.MainWindow().Confirms.Revert, sumC.ID)
+	if h.app.MainWindow().Confirms.PeekRevert() == nil || h.app.MainWindow().Confirms.PeekRevert().SessionID != sumC.ID || h.app.MainWindow().Confirms.PeekRevert().Seq != 0 {
+		t.Fatalf("弹出窗更早消息撤回确认框目标异常：got=%+v wantSID=%q", h.app.MainWindow().Confirms.PeekRevert(), sumC.ID)
 	}
 	h.app.desktop.overlays.ConfirmRevertMessage()
 	h.applyUntil("等待弹出窗会话 C 撤回落盘完成", func() bool { return !viewC.Truncating })

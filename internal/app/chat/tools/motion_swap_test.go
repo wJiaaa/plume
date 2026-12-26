@@ -9,10 +9,10 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -84,7 +84,7 @@ func TestSwapSameKeyOnlyEasesWidth(t *testing.T) {
 // TestRunningReadoutOpensAndClosesSmoothly 对齐旧 Readout：读数开合时宽度和透明度一起走 300ms，
 // 后面的读数被推过去而不是跳过去，收完卸掉。
 func TestRunningReadoutOpensAndClosesSmoothly(t *testing.T) {
-	_ = kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	_ = theme.Compute(false, s.Hex("#339cff"), 0)
 	openSig := ui.NewSignal(true)
 	tt := ui.NewTester(func() {
 		sep := anim.PlumeReadoutSeparator()
@@ -123,7 +123,7 @@ func TestRunningReadoutOpensAndClosesSmoothly(t *testing.T) {
 // 1. 一行从跑着变成跑完时原地交叉淡入淡出，句尾「失败」与标签连成一句；
 // 2. 参数还在写、排着、等批准（没开跑）的行画工具图标不转圈，开跑了才转圈。
 func TestToolRowSwapsWhenDoneAndSpinsOnlyWhenStarted(t *testing.T) {
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 	input, _ := json.Marshal(map[string]any{"path": "motion.go"})
 	waiting := &state.ToolCallEntry{Id: "w1", Name: "read", Input: input}
 	started := &state.ToolCallEntry{Id: "s1", Name: "read", Input: input, StartedAt: time.Now()}
@@ -200,7 +200,7 @@ func TestToolGroupStreamWriteLinesNoShellDarkBoxOrWidthJitter(t *testing.T) {
 	makePartial := func(lines int) string {
 		return `{"content":"` + strings.Repeat(`a\n`, lines-1) + `a`
 	}
-	p := kit.PlumePalette(true, s.Hex("#339cff"), 0)
+	p := theme.Compute(true, s.Hex("#339cff"), 0)
 	p.Shell = s.RGB(5, 5, 5)
 	pillBg := p.Ink.Alpha(0.06).Over(p.Shell)
 
@@ -290,7 +290,7 @@ func TestSwapShrinkDoesNotMaskVisibleTail(t *testing.T) {
 	pillBg := s.RGB(40, 40, 40)
 	textSig := ui.NewSignal("正在新建文件 非常长的临时路径名称.html")
 	tt := ui.NewTester(func() {
-		p := kit.PlumePalette(true, s.Hex("#339cff"), 0)
+		p := theme.Compute(true, s.Hex("#339cff"), 0)
 		p.Shell = shell
 		theme.Bind(theme.StaticReader(p))
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pillBg), s.Padding(8)).Children(func() {
@@ -321,7 +321,7 @@ func TestSwapShrinkDoesNotMaskVisibleTail(t *testing.T) {
 // 工具胶囊从运行中扫光（「正在更新待办」）切换为完成静息（「更新待办」）时，
 // 走错峰净滚出/滚入过渡（ExitDuration=70ms + AfterExits），过渡期间旧句先淡尽再滑入新句，绝不同帧原地双字重影。
 func TestToolCapsuleDoneSwapNoDoubleTextOverlap(t *testing.T) {
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 	todoIn, _ := json.Marshal(map[string]any{"todos": []map[string]any{{"id": "1", "content": "核对", "status": "in_progress"}}})
 	tc := &state.ToolCallEntry{Id: "todo-1", Name: "todo_write", Input: todoIn, StartedAt: time.Now()}
 	a := &state.App{}

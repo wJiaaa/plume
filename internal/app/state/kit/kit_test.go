@@ -164,8 +164,6 @@ func TestKitRetainedWidgetsAndOverlaysCleanSignals(t *testing.T) {
 	hoverSig := ui.NewSignal(false)
 	openDlgSig := ui.NewSignal(false)
 	querySig := ui.NewSignal("")
-	widthSig := ui.NewSignal(float32(280))
-	var resizerState EdgeResizerState
 	var dlgMounted, dlgAnimating ui.Reader[bool]
 	var copiedSig *ui.Signal[bool]
 
@@ -195,16 +193,6 @@ func TestKitRetainedWidgetsAndOverlaysCleanSignals(t *testing.T) {
 			BuildPopoverSearchBar("pop-search", querySig, nil, func() string { return "Search..." }, nil)
 			BuildProviderFieldRow("Model", "Hint", func() {
 				ui.Text("gpt-5.4")
-			})
-			BuildEdgeResizer(&resizerState, EdgeResizerSpec{
-				Key:          "kit-resizer",
-				Label:        "Resize",
-				Enabled:      true,
-				Width:        widthSig,
-				MinWidth:     200,
-				MaxWidth:     400,
-				DefaultWidth: 280,
-				LeftX:        func(w float32) float32 { return w },
 			})
 			MiniActionButton("kit-mini", icons.Plus, func() string { return "Add" }, nil)
 		})

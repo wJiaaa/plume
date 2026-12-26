@@ -64,7 +64,7 @@ func TestEditorMenuAndCollapsedDiffFollowLocale(t *testing.T) {
 		builds := 0
 		tt := ui.NewTester(func() {
 			builds++
-			EditorViewWithRef(ed, &ref).Style(s.Width(s.Fill), s.Height(120))
+			EditorViewWithMenu(ed, &ref, nil).Style(s.Width(s.Fill), s.Height(120))
 			DiffView(diff).Style(s.Width(s.Fill))
 		}, 900, 640)
 		defer tt.Close()

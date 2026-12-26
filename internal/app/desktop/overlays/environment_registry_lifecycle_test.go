@@ -376,14 +376,14 @@ func TestDockedEnvBandsRefreshFineGrained(t *testing.T) {
 		t.Fatalf("增量推进 CompactionRev 应刷新 Foot 压缩区，texts=%v", tt.Texts())
 	}
 
-	// 6. 仅经 EnvPrefsSig 隐藏 Foot 分区，其余分区不受影响。
+	// 6. 仅经 Prefs.EnvironmentCard 隐藏 Foot 分区，其余分区不受影响。
 	app.SetEnvironmentCardPrefs(envview.Prefs{
 		Open:   true,
 		Hidden: []string{string(envreg.SectionCompactions)},
 	})
 	tt.Frame()
 	if tt.HasText(compText) {
-		t.Fatalf("经 EnvPrefsSig 隐藏压缩区后不应继续展示 %q，texts=%v", compText, tt.Texts())
+		t.Fatalf("隐藏压缩区后不应继续展示 %q，texts=%v", compText, tt.Texts())
 	}
 	if !tt.HasText("spec.md") || !tt.HasText("细粒度信号计划") {
 		t.Fatalf("隐藏压缩区不应影响 Body 既有内容，texts=%v", tt.Texts())

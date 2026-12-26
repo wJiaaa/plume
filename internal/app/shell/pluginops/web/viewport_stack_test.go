@@ -14,11 +14,15 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/browserdata"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/plugin/runtime/capext/webhost"
+	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -238,5 +242,199 @@ func TestSelectPersistentBrowserWebViewsKeepsSiblingDockedWarmAndIsolatesPopout(
 	popout3 := selectPersistentBrowserTabIDs(mgr, ctrl, sid, surfPop3, true, tab3.ID, allReady)
 	if !slices.Equal(popout3, []string{tab3.ID}) {
 		t.Fatalf("独立弹出窗 3 必须严格只挂载自身 tab3，实际=%v", popout3)
+	}
+}
+
+type testNativePreviewPage struct {
+	*fakePreviewPage
+	testWV *ui.TestWebView
+}
+
+func (p *testNativePreviewPage) NativeWebView() ui.NativeWebView { return p.testWV }
+
+type modalStackTestDriver struct {
+	*stackTestWebDriver
+	previewPages map[string]*testNativePreviewPage
+}
+
+func (d *modalStackTestDriver) NewPreviewPage(ctx context.Context, req deskweb.PageCreateRequest) (deskweb.PageHandle, error) {
+	raw, err := d.fakeWebDriver.NewPreviewPage(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	tp := &testNativePreviewPage{
+		fakePreviewPage: raw.(*fakePreviewPage),
+		testWV:          &ui.TestWebView{},
+	}
+	if !req.IsCheck {
+		d.previewPages[req.Binding.ResourceID] = tp
+	}
+	return tp, nil
+}
+
+func TestMainModalBackdropGatesBrowserStackAndPreviewWebViewWithoutDestroying(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	drv := &modalStackTestDriver{
+		stackTestWebDriver: &stackTestWebDriver{
+			fakeWebDriver: newFakeWebDriver(t),
+			pages:         map[string]*fakeStackBrowserPage{},
+		},
+		previewPages: map[string]*testNativePreviewPage{},
+	}
+	ctrl := newFakePanelController()
+	uiMgr := pluginui.NewManager(pluginui.ManagerConfig{})
+	h := New(Deps{
+		App:         &state.App{},
+		PluginUIMgr: uiMgr,
+		PanelCtrl:   ctrl,
+		DataDir:     dataDir,
+		Driver:      drv,
+	})
+	defer h.Close()
+
+	svc := h.Service()
+	const (
+		sid         = "sess-modal-gate"
+		mainSurf    = "ext:plume.browser:browser-panel:1"
+		popSurf     = "ext:plume.browser:browser-panel:2"
+		previewMain = "ext:plume.preview:preview-panel:3"
+		previewPop  = "ext:plume.preview:preview-panel:4"
+	)
+	browserLease := h.WebLease("plume.browser")
+	previewLease := h.WebLease("plume.preview")
+	svc.RegisterLease(browserLease)
+	svc.RegisterLease(previewLease)
+
+	uMain, _ := deskweb.ResolveTarget("https://main.example.com", deskweb.PolicyOptions{DataDir: dataDir})
+	uPop, _ := deskweb.ResolveTarget("https://pop.example.com", deskweb.PolicyOptions{DataDir: dataDir})
+	mainTab, _, err := svc.BrowserManager().OpenTabWithLease(ctx, browserLease, sid, mainSurf, uMain, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	popTab, _, err := svc.BrowserManager().OpenTabWithLease(ctx, browserLease, sid, popSurf, uPop, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrl.addTab(statewf.PanelTabRef{ID: 1, Kind: "ext:plume.browser:browser-panel", Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid}}, false)
+	ctrl.addTab(statewf.PanelTabRef{ID: 2, Kind: "ext:plume.browser:browser-panel", Owner: statewf.PanelOwnerKey{WindowID: "panel-pop-2", SessionID: sid}}, true)
+
+	snapID := "snap-modal-gate"
+	whPreviewLease := webhost.WebLease{PluginID: "plume.preview", InstanceGen: 1}
+	if _, err := h.PreviewCreate(ctx, whPreviewLease, pluginapi.WebPreviewCreateRequest{
+		SnapshotID: snapID, SessionID: sid, Title: "Demo", HTML: "<h1>hi</h1>",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.PreviewControl(ctx, whPreviewLease, pluginapi.WebPreviewControlRequest{
+		SnapshotID: snapID, SurfaceID: previewMain, Op: "activate",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mainPage := drv.pages[mainTab.ID]
+	popPage := drv.pages[popTab.ID]
+	prevPage := drv.previewPages[snapID]
+	if mainPage == nil || popPage == nil || prevPage == nil {
+		t.Fatalf("expected live pages: main=%v pop=%v prev=%v", mainPage, popPage, prevPage)
+	}
+
+	mainView := pluginsurface.View{PluginID: "plume.browser", SurfaceID: mainSurf, SessionID: sid, TabID: 1, Popout: false}
+	popView := pluginsurface.View{PluginID: "plume.browser", SurfaceID: popSurf, SessionID: sid, TabID: 2, Popout: true}
+	prevMainView := pluginsurface.View{PluginID: "plume.preview", SurfaceID: previewMain, SessionID: sid, TabID: 3, Popout: false}
+	prevPopView := pluginsurface.View{PluginID: "plume.preview", SurfaceID: previewPop, SessionID: sid, TabID: 4, Popout: true}
+
+	mainDeps := h.browserPanelDeps(mainView)
+	popDeps := h.browserPanelDeps(popView)
+
+	pal := theme.Compute(false, s.Hex("#3B82F6"), 0.5)
+	pal.Reduced = true
+	mainActive := ui.NewSignal(mainTab.ID)
+	popActive := ui.NewSignal(popTab.ID)
+	suppressed := ui.NewSignal(false)
+
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(400), s.Height(400)).Children(func() {
+			ui.Row().Style(s.Width(400), s.Height(200)).Children(func() {
+				bMain := ui.Box().Style(s.Width(200), s.Height(200), s.Position(s.Relative), s.Overflow(s.Clip))
+				bMainSz := bMain.Size()
+				bMain.Children(func() { mainDeps.BuildViewportStack(bMainSz, mainActive, suppressed) })
+
+				bPop := ui.Box().Style(s.Width(200), s.Height(200), s.Position(s.Relative), s.Overflow(s.Clip))
+				bPopSz := bPop.Size()
+				bPop.Children(func() { popDeps.BuildViewportStack(bPopSz, popActive, suppressed) })
+			})
+			ui.Row().Style(s.Width(400), s.Height(200)).Children(func() {
+				ui.Column().Style(s.Width(200), s.Height(200), s.Overflow(s.Clip)).Children(func() {
+					h.BuildWebViewport("preview", prevMainView, snapID)
+				})
+				ui.Column().Style(s.Width(200), s.Height(200), s.Overflow(s.Clip)).Children(func() {
+					h.BuildWebViewport("preview", prevPopView, snapID)
+				})
+			})
+		})
+	}, 400, 400)
+	defer tt.Close()
+	tt.Frame()
+
+	ptBrowserMain := ui.Point{X: 100, Y: 100}
+	ptBrowserPop := ui.Point{X: 300, Y: 100}
+	ptPreviewMain := ui.Point{X: 100, Y: 300}
+	ptPreviewPop := ui.Point{X: 300, Y: 300}
+
+	// 1. 初始无模态：主窗与弹出窗的浏览器栈及网页预览均正常进入 placement。
+	if tt.WebViewAt(ptBrowserMain) != mainPage.testWV || tt.WebViewAt(ptBrowserPop) != popPage.testWV ||
+		tt.WebViewAt(ptPreviewMain) != prevPage.testWV || tt.WebViewAt(ptPreviewPop) != prevPage.testWV {
+		t.Fatalf("初始无模态时 4 处 WebView 均应进入 placement：bm=%v bp=%v pm=%v pp=%v",
+			tt.WebViewAt(ptBrowserMain), tt.WebViewAt(ptBrowserPop), tt.WebViewAt(ptPreviewMain), tt.WebViewAt(ptPreviewPop))
+	}
+
+	// 2. 仅轻量非模态浮层打开（mainModalOpen=true, settings=false, secondary=false）：不属于 HasBackdrop，主窗 WebView 不应误退。
+	uiMgr.SetOcclusionState(true, false, false)
+	tt.Frame()
+	if tt.WebViewAt(ptBrowserMain) != mainPage.testWV || tt.WebViewAt(ptPreviewMain) != prevPage.testWV {
+		t.Fatal("非模态轻量浮层不得导致主窗浏览器或网页预览 WebView 退出 placement")
+	}
+
+	// 3. 主窗打开设置弹窗或 Cmd+K 键盘阻塞模态：仅主窗两处退出 placement 回收焦点，底层实例保持保活，弹出窗不受影响。
+	for _, tc := range []struct {
+		name      string
+		settings  bool
+		secondary bool
+	}{
+		{"settings_modal", true, false},
+		{"cmdk_or_confirm_modal", false, true},
+	} {
+		uiMgr.SetOcclusionState(false, tc.settings, tc.secondary)
+		tt.Frame()
+		if tt.WebViewAt(ptBrowserMain) != nil || tt.WebViewAt(ptPreviewMain) != nil {
+			t.Fatalf("[%s] 主窗模态打开时主窗浏览器与网页预览 WebView 必须退出 placement：bm=%v pm=%v",
+				tc.name, tt.WebViewAt(ptBrowserMain), tt.WebViewAt(ptPreviewMain))
+		}
+		if tt.WebViewAt(ptBrowserPop) != popPage.testWV || tt.WebViewAt(ptPreviewPop) != prevPage.testWV {
+			t.Fatalf("[%s] 主窗模态不得影响 popout 独立窗 WebView placement：bp=%v pp=%v",
+				tc.name, tt.WebViewAt(ptBrowserPop), tt.WebViewAt(ptPreviewPop))
+		}
+		if mainPage.IsClosed() || prevPage.IsDestroyed() {
+			t.Fatalf("[%s] 退 placement 期间底层 WebView 实例必须保活不销毁", tc.name)
+		}
+	}
+
+	// 4. 关闭主窗模态：主窗两处原实例零重建原地恢复 placement。
+	uiMgr.SetOcclusionState(false, false, false)
+	tt.Frame()
+	if tt.WebViewAt(ptBrowserMain) != mainPage.testWV || tt.WebViewAt(ptPreviewMain) != prevPage.testWV {
+		t.Fatalf("主窗模态关闭后主窗 WebView 必须原地恢复 placement：bm=%v pm=%v",
+			tt.WebViewAt(ptBrowserMain), tt.WebViewAt(ptPreviewMain))
+	}
+
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("unexpected Untracked reads: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("unexpected OwnedWrites: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("unexpected StaticEffects: %v", se)
 	}
 }

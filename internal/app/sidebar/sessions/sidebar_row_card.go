@@ -126,7 +126,7 @@ func (a *view) buildHoverCardShell(
 				return s.Of(s.Radius(cur.RCard), s.Background(cur.Float), s.BorderColor(cur.LineFloat))
 			}),
 		).IgnoreInput(true)
-		kit.ApplyPopoverShadow(card)
+		card.Style(theme.LivePopoverShadow())
 
 		cardSz := card.Size()
 		ui.Watch(cardSz.Get, func(sz, _ ui.Size) {

@@ -73,8 +73,8 @@ func TestCmdKMergesPluginEntriesAndExecutesOnClickAndEnter(t *testing.T) {
 		t.Fatalf("点击插件 Cmd+K 条目失败: %v", err)
 	}
 	tester.Frame()
-	if stub.ran != 1 || win.CmdK.Open {
-		t.Fatalf("点击插件 Cmd+K 条目应执行并关闭面板：ran=%d open=%v", stub.ran, win.CmdK.Open)
+	if stub.ran != 1 || win.CmdK.IsOpen() {
+		t.Fatalf("点击插件 Cmd+K 条目应执行并关闭面板：ran=%d open=%v", stub.ran, win.CmdK.IsOpen())
 	}
 
 	// 2. 再次打开 Cmd+K，通过回车执行聚焦条目。
@@ -86,8 +86,8 @@ func TestCmdKMergesPluginEntriesAndExecutesOnClickAndEnter(t *testing.T) {
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
-	if stub.ran != 2 || win.CmdK.Open {
-		t.Fatalf("回车应执行插件 Cmd+K 条目并关闭面板：ran=%d open=%v", stub.ran, win.CmdK.Open)
+	if stub.ran != 2 || win.CmdK.IsOpen() {
+		t.Fatalf("回车应执行插件 Cmd+K 条目并关闭面板：ran=%d open=%v", stub.ran, win.CmdK.IsOpen())
 	}
 	assertReactiveClean(t, tester)
 }

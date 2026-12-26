@@ -1,4 +1,4 @@
-// projection.go 定义会话环境卡片增量投影 SessionEnvProjection 与偏好响应式信号 EnvPrefsSig，
+// projection.go 定义会话环境卡片增量投影 SessionEnvProjection 与偏好归一化辅助函数，
 // 仅依赖标准库、core/llm、core/agent/workflow 与 mygo/ui，严守 Tier B 同域 DAG 零兄弟包导入边界。
 package environment
 
@@ -14,14 +14,7 @@ import (
 	"plume/internal/core/llm"
 )
 
-// PrefsEqual 按值比较两份环境卡片偏好快照，供 ui.NewSignalFunc 跳过等价写入避免无效重绘。
-func PrefsEqual(a, b Prefs) bool {
-	return a.Open == b.Open &&
-		slices.Equal(a.Hidden, b.Hidden) &&
-		slices.Equal(a.Collapsed, b.Collapsed)
-}
-
-// ClonePrefs 返回归一化且切片独立的环境卡片偏好副本，避免调用方与信号共享底层数组。
+// ClonePrefs 返回归一化且切片独立的环境卡片偏好副本，避免调用方共享底层数组。
 func ClonePrefs(p Prefs) Prefs {
 	norm := p.Normalized()
 	return Prefs{
@@ -29,66 +22,6 @@ func ClonePrefs(p Prefs) Prefs {
 		Hidden:    slices.Clone(norm.Hidden),
 		Collapsed: slices.Clone(norm.Collapsed),
 	}
-}
-
-// EnvPrefsSig 封装环境卡片偏好的细粒度响应式信号（基于 ui.NewSignalFunc + slices.Equal），零值惰性可用。
-type EnvPrefsSig struct {
-	sig *ui.Signal[Prefs]
-}
-
-// NewEnvPrefsSig 创建带初始值的环境卡片偏好响应式信号封装。
-func NewEnvPrefsSig(initial Prefs) *EnvPrefsSig {
-	return &EnvPrefsSig{
-		sig: ui.NewSignalFunc(ClonePrefs(initial), PrefsEqual),
-	}
-}
-
-// Signal 返回底层偏好信号（首次读取时按 fallback 归一化惰性构造，零构建期 Set 写入）。
-func (s *EnvPrefsSig) Signal(fallback Prefs) *ui.Signal[Prefs] {
-	if s == nil {
-		return ui.NewSignalFunc(ClonePrefs(fallback), PrefsEqual)
-	}
-	if s.sig == nil {
-		s.sig = ui.NewSignalFunc(ClonePrefs(fallback), PrefsEqual)
-	}
-	return s.sig
-}
-
-// Get 响应式读取当前环境卡片偏好快照（首次访问时以 fallback 初始化）。
-func (s *EnvPrefsSig) Get(fallback Prefs) Prefs {
-	if s == nil {
-		return ClonePrefs(fallback)
-	}
-	return s.Signal(fallback).Get()
-}
-
-// Peek 非追踪读取当前环境卡片偏好快照（未初始化时直接返回归一化 fallback，不分配信号）。
-func (s *EnvPrefsSig) Peek(fallback Prefs) Prefs {
-	if s == nil || s.sig == nil {
-		return ClonePrefs(fallback)
-	}
-	return s.sig.Peek()
-}
-
-// Set 在主线程推送最新环境卡片偏好快照；等价切片与开关由 PrefsEqual 自动抑制多余通知。
-func (s *EnvPrefsSig) Set(next Prefs) {
-	if s == nil {
-		return
-	}
-	cloned := ClonePrefs(next)
-	if s.sig == nil {
-		s.sig = ui.NewSignalFunc(cloned, PrefsEqual)
-		return
-	}
-	s.sig.Set(cloned)
-}
-
-// Sync 仅在信号已由订阅者惰性初始化后同步最新偏好快照，避免挂载前预写入提前固化初值。
-func (s *EnvPrefsSig) Sync(next Prefs) {
-	if s == nil || s.sig == nil {
-		return
-	}
-	s.sig.Set(ClonePrefs(next))
 }
 
 // ProjectionToolCall 描述供环境投影提取已批准计划的最小只读工具调用输入，避免反向依赖 state 包。

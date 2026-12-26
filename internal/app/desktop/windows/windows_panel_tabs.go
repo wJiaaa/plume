@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -54,7 +53,8 @@ func (a *view) watchPopoutPluginTabMeta() {
 
 // buildPopoutHeaderTitleOrInlineTabs 在插件提供 InlineTabs 时直接把子标签铺入独立弹出窗顶栏，
 // 否则回落为常规图标 + 标题，彻底消除独立浏览器弹出窗的双重导航栏。
-func (a *view) buildPopoutHeaderTitleOrInlineTabs(pw *PanelPopoutWindow, pal ui.Reader[theme.Palette], c *ui.Context) {
+func (a *view) buildPopoutHeaderTitleOrInlineTabs(pw *PanelPopoutWindow, pal ui.Reader[theme.Palette]) {
+	c := ui.Current()
 	inlineVer := ui.NewSignal(uint64(0))
 	// 挂载期严禁追踪 Locale 信号，避免切换语言导致整个弹出窗 body 重建。
 	if meta, ok := a.popoutPluginTabMeta(pw.TabRef, locales.In(ui.Untrack(locales.ActiveLocale))); ok && meta.Watch != nil && c != nil {
@@ -118,7 +118,7 @@ func (a *view) buildPopoutNewWindowButton(pw *PanelPopoutWindow, pal ui.Reader[t
 		Icon:             icons.ExternalLink,
 		Label:            locales.BrowserNewWindow,
 		Tooltip:          locales.BrowserNewWindow,
-		TooltipPlacement: kit.TooltipBottom,
+		TooltipPlacement: theme.TooltipBottom,
 		Size:             22,
 		IconSize:         12.5,
 		ShrinkZero:       true,
@@ -251,7 +251,7 @@ func (a *view) buildPopoutInlineTabStrip(pw *PanelPopoutWindow, pal ui.Reader[th
 			Icon:             icons.Plus,
 			Label:            locales.BrowserNewTab,
 			Tooltip:          locales.BrowserNewTab,
-			TooltipPlacement: kit.TooltipBottom,
+			TooltipPlacement: theme.TooltipBottom,
 			Size:             22,
 			IconSize:         13,
 			ShrinkZero:       true,
@@ -473,7 +473,7 @@ func (a *view) buildPopoutInlineTabChip(
 				},
 			})
 			closeBtn.Children(func() {
-				kit.AnimatedIcon("pw-inline-tab-close-ico-"+keySuffix, icons.Close, 11, s.Color{}, closeHoverSig)
+				action.AnimatedIcon("pw-inline-tab-close-ico-"+keySuffix, icons.Close, 11, s.Color{}, closeHoverSig)
 			})
 		})
 	})

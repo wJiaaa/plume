@@ -93,6 +93,7 @@ type Host struct {
 	IssueTSXGesture       func(pluginID, instanceGeneration, surfaceID string, mountSeq uint64, actionID, targetID string) (string, error)
 	ClearSurfaceGestures  func(surfaceID string)
 	SetSurfaceOverlayOpen func(surfaceID string, open bool)
+	SetSurfaceModalOpen   func(surfaceID string, open bool)
 	ResolveRequest        ResolveRequestFunc
 	OpenURL               OpenURLFunc
 	CloseModal            func(pluginID, slotID string)
@@ -134,6 +135,8 @@ type MountSpec struct {
 	Title          string
 	Icon           string
 	SessionID      string
+	WindowID       string
+	Popout         bool
 	InitialContext json.RawMessage
 }
 

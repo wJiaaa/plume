@@ -79,7 +79,7 @@ Tier 3 · engines (12)  : thinking (0) | backdrop (0)
 2. **颜色只表达状态**：`p.Ok` / `p.Warning` / `p.Danger` / `p.Accent` 只用于明确状态和主焦点，不做大面积彩色装饰块或渐变堆砌。
 3. **主题过渡零撕裂与零重建（CI 强制）**：除 `internal/ui/tokens/theme/` 外，严禁裸写 `.Transition(...)`、`.Cache()`、`el.AnimateColor(...)`、`p.Dark` 布尔硬切或 `theme.DynamicPalette`；统一经 `theme.Bind` / `theme.Reader()` / `theme.ColorOf` / `theme.StyleOf` / `s.Palette.*`、`theme.HoverAttr` / `theme.HoverOf` / `theme.LiveHover`、`theme.MotionAttr` / `theme.ApplyMotion`、`theme.AnimateColorTo` 与连续 `cur.DarkMix` 驱动。
 4. **全站统一原生滚动**：除 `atoms/layout/native_scroll*.go` 底层实现外，生产代码严禁裸写 `ui.Scroll(...)`；竖向容器统一走 `layout.NativeScroll` / `anim.NativeScroll`，虚拟列表统一挂 `layout.AttachNativeListPhysics` / `anim.AttachNativeListPhysics`，横向容器统一挂 `layout.AttachNativeHorizontalPhysics` / `anim.AttachNativeHorizontalPhysics`（仅真实触控板手势触发边界回弹，鼠标滚轮含平滑滚轮一律零回弹），内嵌编辑器与多行输入由应用层 `kit.GuardNestedEditorScroll` 防止外层抢跑与滚透。
-5. **扁平克制与层级分明**：卡片只靠明度微阶差 + 1px 细边界定（无浮层阴影、悬停不上浮）；阴影仅用于浮层（`theme.LivePopoverShadow` / `kit.ApplyPopoverShadow`）与模态弹窗（`theme.LiveDialogShadow` / `kit.ApplyDialogShadow`）。
+5. **扁平克制与层级分明**：卡片只靠明度微阶差 + 1px 细边界定（无浮层阴影、悬停不上浮）；阴影仅用于浮层（`theme.LivePopoverShadow`）与模态弹窗（`theme.LiveDialogShadow`）。
 6. **键盘与无障碍内建**：所有动画控件必须接受 `reduced bool` 并走 `theme.AnimateToOrJump` / `theme.AnimatePoseOrInstant`（严禁传零时长 `ui.Animation{}`）；所有纯图标按钮提供清晰 `Label`；表单与浮层支持 Escape 退出。
 7. **新增组件准入清单**：放对四级目录、单文件 ≤ 650 行、单包 ≤ 20 文件、附独立无头单测，跑通 `make check && make race` 后合入。
 

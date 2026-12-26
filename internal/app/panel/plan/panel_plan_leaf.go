@@ -17,6 +17,7 @@ import (
 	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/display"
 )
 
 // TabState 保存单个右侧「计划面板」标签页的私有运行态（主线程独占，零锁）。
@@ -314,7 +315,7 @@ func TabLabel(h *Host, tabID int, m locales.Messages) string {
 func TabTooltip(h *Host, tabID int, m locales.Messages) string {
 	if st := h.tabState(tabID); st != nil {
 		if strings.TrimSpace(st.FilePath) != "" {
-			return kit.ShortenHomePath(st.FilePath)
+			return display.ShortPath(st.FilePath, 0)
 		}
 		if title := liveTabTitle(h, st); title != "" {
 			return title

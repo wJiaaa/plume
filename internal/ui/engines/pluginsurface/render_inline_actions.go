@@ -1,4 +1,4 @@
-// render_inline_actions.go 实现纯图标 composer_item / reply_action 按钮、native_settings 左右分栏动作行及节点辅助工具。
+// render_inline_actions.go 实现按钮节点（常规与纯图标响应式图标切换）、composer_item / reply_action 纯图标按钮与 native_settings 左右分栏动作行。
 package pluginsurface
 
 import (
@@ -12,6 +12,198 @@ import (
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+func renderReactiveControlIcon(iconMemo *ui.Memo[string], size float32, extra ...s.Attr) {
+	attrs := make([]s.Attr, 0, 2+len(extra))
+	attrs = append(attrs, s.Width(size), s.Height(size))
+	attrs = append(attrs, extra...)
+	ui.Show(func() bool { return iconMemo.Get() != "" }, func() {
+		ui.Icon(func() *ui.SVG {
+			if name := iconMemo.Get(); name != "" {
+				return icons.ByName(name)
+			}
+			return nil
+		}).Style(attrs...)
+	})
+}
+
+func mapActionBoxTone(st uischema.ActionStyle) primitive.BoxTone {
+	switch st {
+	case uischema.StylePrimary:
+		return primitive.ToneAccent
+	case uischema.StyleGhost:
+		return primitive.ToneSubtle
+	case uischema.StyleDanger:
+		return primitive.ToneDanger
+	default:
+		return primitive.ToneSecondary
+	}
+}
+
+func (st *State) renderButtonNodeReactive(key string, ms *mountedSurface, initNode uischema.Node, nodeFn func() uischema.Node, compact bool) {
+	if initNode.Presentation == "icon" && strings.TrimSpace(initNode.Icon) != "" {
+		st.renderIconButtonNodeReactive(key, ms, initNode, nodeFn, compact)
+		return
+	}
+	height := theme.HeightMD
+	padX := theme.Space10
+	fontSize := theme.FontSmall
+	gap := theme.Space6
+	iconSize := float32(13.5)
+	radius := primitive.RadiusBtn
+	if compact {
+		height = theme.HeightSM
+		padX = theme.Space8
+		fontSize = theme.FontLabel
+		gap = theme.Space4
+		iconSize = 12
+		radius = primitive.RadiusSM
+	}
+	styleMemo := ui.NewMemo(func() uischema.ActionStyle { return nodeFn().EffectiveStyle() })
+	iconMemo := ui.NewMemo(func() string { return strings.TrimSpace(nodeFn().Icon) })
+	labelFn := func() string { return nodeFn().Label }
+	tipFn := func() string {
+		n := nodeFn()
+		if n.Tooltip != "" {
+			return n.Tooltip
+		}
+		return n.Href
+	}
+	disabledFn := func() bool { return ms.surf().Document.Disabled || nodeFn().Disabled }
+
+	ui.DynamicOn(styleMemo.Get, func(actStyle uischema.ActionStyle) {
+		guard := newActionPressGuard()
+		actionIDFn := func() string { return initNode.ID }
+		// 保持外层按钮常驻不重建，通过 ui.Show + ui.Icon(func) 响应式切换图标，避免破坏按压修订守卫。
+		btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key:        key + "-btn-" + initNode.ID,
+			Label:      labelFn,
+			Tooltip:    tipFn,
+			Tone:       mapActionBoxTone(actStyle),
+			Radius:     radius,
+			Height:     height,
+			Padding:    s.Padding(0, padX),
+			Justify:    s.Center,
+			PressScale: theme.PressScaleDown,
+			Disabled:   disabledFn,
+			ExtraStyle: []s.Attr{s.Disabled(s.Opacity(0.42))},
+			OnClick:    func() { guard.submitClick(ms, actionIDFn) },
+			Children: func(_ primitive.InteractiveState) {
+				ui.Row().Style(s.Align(s.Center), s.Gap(gap)).Children(func() {
+					renderReactiveControlIcon(iconMemo, iconSize, s.NoShrink(true))
+					ui.Text(labelFn).Style(
+						s.FontSize(fontSize),
+						s.FontWeight(theme.WeightRegular),
+						s.TextBoxTrim(s.TrimBoth),
+						s.TextBoxEdge(s.EdgeIdeographic),
+						s.SingleLine(true),
+					)
+				})
+			},
+		})
+		guard.attachPress(btn, ms, actionIDFn)
+	})
+}
+
+func (st *State) renderIconButtonNodeReactive(key string, ms *mountedSurface, initNode uischema.Node, nodeFn func() uischema.Node, compact bool) {
+	r := theme.Reader()
+	styleMemo := ui.NewMemo(func() uischema.ActionStyle { return nodeFn().EffectiveStyle() })
+	iconMemo := ui.NewMemo(func() string { return strings.TrimSpace(nodeFn().Icon) })
+	labelFn := func() string { return nodeFn().Label }
+	tipFn := func() string {
+		n := nodeFn()
+		if n.Tooltip != "" {
+			return n.Tooltip
+		}
+		return n.Label
+	}
+	disabledFn := func() bool { return ms.surf().Document.Disabled || nodeFn().Disabled }
+
+	ui.DynamicOn(styleMemo.Get, func(actStyle uischema.ActionStyle) {
+		guard := newActionPressGuard()
+		actionIDFn := func() string { return initNode.ID }
+		if actStyle == uischema.StyleSecondary {
+			btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
+				Key:        key + "-ibtn-" + initNode.ID,
+				Label:      labelFn,
+				Tooltip:    tipFn,
+				Tone:       primitive.ToneBare,
+				Radius:     primitive.RadiusBtn,
+				Width:      theme.HeightCompact,
+				Height:     theme.HeightCompact,
+				Align:      s.Center,
+				Justify:    s.Center,
+				ShrinkZero: true,
+				Disabled:   disabledFn,
+				ExtraStyle: []s.Attr{
+					s.Background(s.Transparent), s.BorderWidth(1),
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						return s.Of(
+							s.BorderColor(cur.Line),
+							s.TextColor(cur.Ink),
+							s.Hover(s.Background(cur.CardHover), s.BorderColor(cur.InkFaint)),
+							s.Pressed(s.Background(cur.Elevated), s.BorderColor(cur.InkFaint)),
+						)
+					}),
+				},
+				OnClick: func() { guard.submitClick(ms, actionIDFn) },
+				Children: func(_ primitive.InteractiveState) {
+					renderReactiveControlIcon(iconMemo, 13)
+				},
+			})
+			guard.attachPress(btn, ms, actionIDFn)
+			return
+		}
+		size, iconSize := theme.HeightXS, float32(13)
+		if compact {
+			size, iconSize = 20, 12
+		}
+		boxTone := primitive.ToneSubtle
+		var surfaceExtra []s.Attr
+		switch actStyle {
+		case uischema.StyleDanger:
+			boxTone = primitive.ToneDangerGhost
+			surfaceExtra = append(surfaceExtra, s.Dynamic(func() s.Attr {
+				if disabledFn() {
+					return s.Attr{}
+				}
+				return s.TextColor(r.Get().Icon)
+			}))
+		case uischema.StylePrimary:
+			boxTone = primitive.ToneActiveAccent
+			surfaceExtra = append(surfaceExtra, s.Dynamic(func() s.Attr {
+				cur := r.Get()
+				if disabledFn() {
+					return s.TextColor(cur.Accent.Alpha(theme.IconDisabledAlpha))
+				}
+				return s.Of(
+					s.TextColor(cur.Accent),
+					s.Hover(s.Background(cur.AccentDim), s.TextColor(cur.Accent)),
+					s.Pressed(s.Background(cur.AccentDim), s.TextColor(cur.Accent)),
+				)
+			}))
+		}
+		btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key:          key + "-ibtn-" + initNode.ID,
+			Label:        labelFn,
+			Tooltip:      tipFn,
+			Tone:         boxTone,
+			Radius:       primitive.RadiusBtn,
+			Width:        size,
+			Height:       size,
+			Justify:      s.Center,
+			ShrinkZero:   true,
+			PressScale:   theme.PressScaleDown,
+			Disabled:     disabledFn,
+			SurfaceStyle: surfaceExtra,
+			OnClick:      func() { guard.submitClick(ms, actionIDFn) },
+			Children: func(_ primitive.InteractiveState) {
+				renderReactiveControlIcon(iconMemo, iconSize)
+			},
+		})
+		guard.attachPress(btn, ms, actionIDFn)
+	})
+}
 
 func hasToneNodes(nodes []uischema.Node, tone uischema.Tone) bool {
 	for _, n := range nodes {

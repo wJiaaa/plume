@@ -7,8 +7,6 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"plume/internal/ui/tokens/theme"
 )
 
 // NativeScrollOptions 配置原生滚动容器与虚拟列表物理包装的可选参数。
@@ -61,17 +59,14 @@ type NativeScrollOptions struct {
 // attachVerticalScrollChrome 为竖向滚动容器与虚拟列表统一挂载物理驱动、右缘悬停探测、滚轮入口与 Overlay 滚动条。
 func attachVerticalScrollChrome(
 	key string, wrap, scrollEl ui.Element, st *ui.ScrollState, opts NativeScrollOptions, liveMetrics func() (float32, float32),
-) (*scrollPhysicsDriver, func() float32, func() bool) {
+) (*scrollPhysicsDriver, func() float32) {
 	claim := sharedScrollClaim(ui.Current())
-	palReader := theme.Reader()
-	reducedFn := theme.ReducedOf(palReader)
 	effOpts := opts
 	if effOpts.GuardNested {
 		effOpts.DisableBounce = true
 	}
 
 	drv := mountScrollPhysics(key, scrollEl, st, false)
-	drv.reducedFn = func() bool { return ui.Untrack(reducedFn) }
 	if effOpts.Sticky != nil && liveMetrics != nil {
 		effOpts.syncScroll = true
 		drv.syncScroll = true
@@ -229,7 +224,7 @@ func attachVerticalScrollChrome(
 			},
 		}, clearEdgeHot)
 	}
-	return drv, viewHeightFn, reducedFn
+	return drv, viewHeightFn
 }
 
 // NativeScroll 构建带 macOS 原生滚动物理（中段直通原生引擎 + 边界橡皮筋回弹）与独立统一 Overlay 滚动条的竖向滚动容器。
@@ -263,7 +258,7 @@ func NativeScroll(key string, st *ui.ScrollState, opts NativeScrollOptions, chil
 				return ui.Untrack(st.Y), ui.Untrack(st.MaxY)
 			}
 		}
-		drv, viewHeightFn, _ := attachVerticalScrollChrome(key, wrap, sc, st, opts, liveMetrics)
+		drv, viewHeightFn := attachVerticalScrollChrome(key, wrap, sc, st, opts, liveMetrics)
 
 		sc.Children(func() {
 			content = ui.Column().Key(key+"-native-body").Style(
@@ -353,7 +348,7 @@ func AttachNativeListPhysics(
 		return ui.NewSignal(float32(0))
 	}
 	opts.listWheelGlide = true
-	drv, _, _ := attachVerticalScrollChrome(key, wrap, listEl, st, opts, nil)
+	drv, _ := attachVerticalScrollChrome(key, wrap, listEl, st, opts, nil)
 	listEl.Style(ui.LivePose(func() s.Transform {
 		ry := float32(math.Round(float64(-drv.overSig.Get())))
 		if ry == 0 {

@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -332,5 +333,276 @@ func TestDialogHostPrewarmReopenAndDynamicStylePreserveShield(t *testing.T) {
 			t.Fatalf("第 %d 轮点击暗幕应正常关闭：open=%v backdropCloses=%d", round, openSig.Peek(), backdropCloses)
 		}
 	}
+	assertNoReactiveIssues(t, tester)
+}
+
+func TestDialogHostPrewarmAndExitDoNotCoverUnderlyingWebView(t *testing.T) {
+	openSig := ui.NewSignal(false)
+	prewarmSig := ui.NewSignal(true)
+	page := &ui.TestWebView{}
+	backdropPresses := 0
+	var hostRef *DialogHost
+
+	tester := ui.NewTesterWith(func() {
+		pal := theme.Compute(false, s.Hex("#339cff"), 0.5)
+		theme.Bind(theme.StaticReader(pal))
+		r := theme.Reader()
+		ui.Current().Root().Style(s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })))
+
+		// 底层铺满全窗的原生 WebView，用于检验 MyGo covers() 是否被预热或退场暗幕误挡。
+		ui.WebView(page).Key("under-wv").Style(s.Width(s.Fill), s.Height(s.Fill))
+
+		dialog := BindDialogHost(nil, openSig.Get, func() bool { return false })
+		hostRef = dialog
+		renderBody := func(prewarm bool) {
+			dialog.Build(DialogHostSpec{
+				BackdropKey: "wv-cover-backdrop",
+				HostKey:     "wv-cover-host",
+				Prewarm:     prewarm,
+				OnBackdropPress: func(down bool) {
+					if down && openSig.Peek() {
+						backdropPresses++
+						openSig.Set(false)
+					}
+				},
+			}, func() {
+				card := ui.Column().Key("wv-cover-card").Style(
+					s.Width(300), s.Height(180), s.Padding(16),
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						return s.Of(s.Radius(cur.RDialog), s.Background(cur.Float))
+					}),
+				).Role(ui.RoleDialog).Label("底层网页验证弹窗")
+				dialog.BindCard(card)
+				card.Children(func() {
+					ui.Text("卡片正文")
+				})
+			})
+		}
+		realMounted := func() bool { return openSig.Get() || dialog.Mounted.Get() }
+		ui.Show(realMounted, func() { renderBody(false) })
+		ui.Show(func() bool { return !realMounted() && prewarmSig.Get() }, func() { renderBody(true) })
+	}, 640, 480, ui.TesterOptions{Now: time.Unix(1000, 0)})
+	defer tester.Close()
+
+	outerPt := ui.Point{X: 20, Y: 20}
+	cardCenterPt := ui.Point{X: 320, Y: 240}
+
+	// 1. 空闲预热期（Prewarm=true）：全屏 backdrop 已 Hidden 且 BindCard 不挂 BlockBackdropPointerAttr，
+	// 底层 WebView 在暗幕外围与卡片位置均不得命中 covers() 遮挡。
+	tester.Frame()
+	if got := tester.WebViewAt(outerPt); got != page {
+		t.Fatalf("Prewarm 预热期全屏 backdrop 不得挡住底层 WebView 点击，got=%v", got)
+	}
+	if got := tester.WebViewAt(cardCenterPt); got != page {
+		t.Fatalf("Prewarm 预热期 BindCard 不得挂 BlockBackdropPointerAttr 挡住底层 WebView，got=%v", got)
+	}
+	prewarmSig.Set(false)
+	tester.Frame()
+
+	// 2. 正常打开期：模态层与可点暗幕应拦截底层 WebView 点击；卡片内部点击不误关。
+	openSig.Set(true)
+	tester.Frame()
+	tester.Advance(260 * time.Millisecond)
+	tester.Frame()
+	if got := tester.WebViewAt(outerPt); got != nil {
+		t.Fatalf("弹窗打开期暗幕应遮挡底层 WebView，got=%v", got)
+	}
+	if got := tester.WebViewAt(cardCenterPt); got != nil {
+		t.Fatalf("弹窗打开期卡片应遮挡底层 WebView，got=%v", got)
+	}
+	tester.ClickAt(cardCenterPt)
+	tester.Frame()
+	if !openSig.Peek() || backdropPresses != 0 {
+		t.Fatalf("打开期点击卡片内部空白不应穿透到暗幕关闭：open=%v presses=%d", openSig.Peek(), backdropPresses)
+	}
+
+	// 3. 退场动画期间（open=false 但 Mounted=true）：backdrop 仍绘制渐变淡出，但可点层已 Hidden，
+	// 底层 WebView 在全屏暗幕区域必须立即可点、不再命中 covers()。
+	openSig.Set(false)
+	tester.Frame()
+	tester.Frame()
+	if !hostRef.Mounted.Peek() {
+		t.Fatal("退场第 2 帧宿主应仍处于淡出挂载期")
+	}
+	if got := tester.WebViewAt(outerPt); got != page {
+		t.Fatalf("退场动画期间全屏 backdrop 不得继续留在 covers() 吃掉底层 WebView 点击，got=%v", got)
+	}
+
+	// 4. 退场半途反向重开（模拟 Cmd+K / 设置半途折返）：宿主常驻不丢生命周期，护盾与暗幕关闭均正常恢复。
+	openSig.Set(true)
+	tester.Frame()
+	tester.Advance(260 * time.Millisecond)
+	tester.Frame()
+	if got := tester.WebViewAt(outerPt); got != nil {
+		t.Fatalf("半途反向重开后暗幕应重新接管指针遮挡，got=%v", got)
+	}
+	tester.ClickAt(cardCenterPt)
+	tester.Frame()
+	if !openSig.Peek() || backdropPresses != 0 {
+		t.Fatalf("半途重开后卡片防穿透护盾不应失效：open=%v presses=%d", openSig.Peek(), backdropPresses)
+	}
+	tester.Press(outerPt, 0)
+	tester.Release(outerPt)
+	tester.Frame()
+	if openSig.Peek() || backdropPresses != 1 {
+		t.Fatalf("半途重开后点击暗幕外围应正常关闭：open=%v presses=%d", openSig.Peek(), backdropPresses)
+	}
+	tester.Advance(300 * time.Millisecond)
+	tester.Frame()
+	assertNoReactiveIssues(t, tester)
+}
+
+func TestDialogHostPrewarmAndLeavingNeverCoversWebView(t *testing.T) {
+	openSig := ui.NewSignal(false)
+	prewarmSig := ui.NewSignal(true)
+	inputSig := ui.NewSignal("")
+	page := &ui.TestWebView{}
+	var (
+		hostRef    *DialogHost
+		titlebarEl ui.Element
+		inputEl    ui.Element
+		btnEl      ui.Element
+		cardEl     ui.Element
+	)
+
+	tester := ui.NewTesterWith(func() {
+		pal := theme.Compute(false, s.Hex("#339cff"), 0.5)
+		theme.Bind(theme.StaticReader(pal))
+		r := theme.Reader()
+		ui.Current().Root().Style(s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })))
+
+		ui.WebView(page).Key("wv-interactive-under").Style(s.Width(s.Fill), s.Height(s.Fill))
+
+		dialog := BindDialogHost(nil, openSig.Get, func() bool { return false })
+		hostRef = dialog
+		renderBody := func(prewarm bool) {
+			dialog.Build(DialogHostSpec{
+				BackdropKey: "wv-int-backdrop",
+				HostKey:     "wv-int-host",
+				Prewarm:     prewarm,
+				OnBackdropPress: func(down bool) {
+					if down && openSig.Peek() {
+						openSig.Set(false)
+					}
+				},
+			}, func() {
+				card := ui.Column().Key("wv-int-card").Style(
+					s.Width(320), s.Height(220), s.Overflow(s.Clip),
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						return s.Of(s.Radius(cur.RDialog), s.Background(cur.Float))
+					}),
+				).Role(ui.RoleDialog).Label("交互控件遮挡回归窗").Ref(&cardEl)
+				dialog.BindCard(card)
+				if !prewarm {
+					card.OverlayShortcut(0, ui.KeyEscape, func() {
+						openSig.Set(false)
+					})
+				}
+				card.Children(func() {
+					ui.Row().Key("wv-int-titlebar").Style(
+						s.Width(s.Fill), s.Height(36), s.Padding(0, 14), s.Align(s.Center),
+					).DragWindow().Ref(&titlebarEl).Children(func() {
+						ui.Text("可拖动标题栏")
+					})
+					ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Padding(14), s.Gap(12)).Children(func() {
+						ui.TextInputBase(inputSig).Key("wv-int-input").Label("输入测试").Style(
+							s.Width(s.Fill), s.Height(34),
+						).Ref(&inputEl)
+						btnEl = action.Button(action.ButtonSpec{
+							Key:   "wv-int-btn",
+							Label: func() string { return "确认操作" },
+							Tone:  action.TonePrimary,
+							Size:  action.SizeMD,
+						})
+					})
+				})
+			})
+		}
+		realMounted := func() bool { return openSig.Get() || dialog.Mounted.Get() }
+		ui.Show(realMounted, func() { renderBody(false) })
+		ui.Show(func() bool { return !realMounted() && prewarmSig.Get() }, func() { renderBody(true) })
+	}, 640, 480, ui.TesterOptions{Now: time.Unix(2000, 0)})
+	defer tester.Close()
+
+	outerPt := ui.Point{X: 20, Y: 20}
+	requireCenter := func(name string, el ui.Element) ui.Point {
+		t.Helper()
+		b := el.Bounds()
+		if b.W <= 0 || b.H <= 0 {
+			t.Fatalf("%s 边界为空：%v", name, b)
+		}
+		return b.Center()
+	}
+	assertPoints := func(stage string, wantCovered bool, pts map[string]ui.Point) {
+		t.Helper()
+		for name, pt := range pts {
+			got := tester.WebViewAt(pt)
+			if wantCovered && got == page {
+				t.Fatalf("%s：%s(%v) 应被弹窗模态遮挡，但穿透到了底层 WebView", stage, name, pt)
+			}
+			if !wantCovered && got != page {
+				t.Fatalf("%s：%s(%v) 不得遮挡底层 WebView，got=%v", stage, name, pt, got)
+			}
+		}
+	}
+
+	// (a) 预热期（Prewarm=true）：即便卡片内包含真实 Button / TextInput / DragWindow，所有命中点必须直达底层 WebView。
+	tester.Frame()
+	prewarmPts := map[string]ui.Point{
+		"outer":    outerPt,
+		"card":     requireCenter("prewarm card", cardEl),
+		"titlebar": requireCenter("prewarm titlebar", titlebarEl),
+		"input":    requireCenter("prewarm input", inputEl),
+		"button":   requireCenter("prewarm button", btnEl),
+	}
+	assertPoints("预热期", false, prewarmPts)
+	prewarmSig.Set(false)
+	tester.Frame()
+
+	// (b) 正常打开期：弹窗完全拦截底层 WebView（暗幕、卡片中心、标题栏、输入框、按钮均不可穿透）。
+	openSig.Set(true)
+	tester.Frame()
+	tester.Advance(260 * time.Millisecond)
+	tester.Frame()
+	livePts := map[string]ui.Point{
+		"outer":    outerPt,
+		"card":     requireCenter("open card", cardEl),
+		"titlebar": requireCenter("open titlebar", titlebarEl),
+		"input":    requireCenter("open input", inputEl),
+		"button":   requireCenter("open button", btnEl),
+	}
+	assertPoints("打开稳态", true, livePts)
+
+	// (c) 退场第 2 帧（open=false 且 Mounted=true）：卡片与全部交互子控件立即退出 covers()，底层 WebView 可点。
+	openSig.Set(false)
+	tester.Frame()
+	tester.Frame()
+	if !hostRef.Mounted.Peek() {
+		t.Fatal("退场第 2 帧宿主应仍处于淡出挂载期（Mounted==true）")
+	}
+	assertPoints("退场第 2 帧", false, livePts)
+
+	// (d) 退场半途重开：模态拦截立即在所有点位恢复。
+	openSig.Set(true)
+	tester.Frame()
+	tester.Advance(260 * time.Millisecond)
+	tester.Frame()
+	assertPoints("半途重开", true, livePts)
+
+	// (e) 按 Esc 关闭：退场挂载期即刻释放底层 WebView，彻底卸载后仍保持透传。
+	tester.Key(0, ui.KeyEscape)
+	tester.Frame()
+	tester.Frame()
+	if openSig.Peek() || !hostRef.Mounted.Peek() {
+		t.Fatalf("按 Esc 后第 2 帧应进入退场挂载期：open=%v mounted=%v", openSig.Peek(), hostRef.Mounted.Peek())
+	}
+	assertPoints("Esc 退场第 2 帧", false, livePts)
+
+	tester.Advance(300 * time.Millisecond)
+	tester.Frame()
+	if hostRef.Mounted.Peek() {
+		t.Fatal("退场结束后宿主应彻底卸载")
+	}
+	assertPoints("Esc 退场完成", false, livePts)
 	assertNoReactiveIssues(t, tester)
 }

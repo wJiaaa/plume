@@ -197,7 +197,7 @@ func (a *view) applyTurnAnchorSnapEffects(
 	scrollSt *ui.ScrollState,
 	sn transcriptSnap,
 	followReleasedSig *ui.Signal[bool],
-	resizeAnchor *anim.ResizeScrollAnchor,
+	resizeAnchor *layout.ResizeScrollAnchor,
 	readRed func() bool,
 	readReleaseGen func() uint64,
 	tracker *turnAnchorTracker,

@@ -147,8 +147,8 @@ func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
 		t.Fatalf("Cmd+K 未命中插件命令条目：%v", err)
 	}
 	h.settle()
-	if slots.cmdKHits != 1 || h.app.MainWindow().CmdK.Open {
-		t.Fatalf("点击插件 Cmd+K 条目应执行并关闭面板：hits=%d open=%v", slots.cmdKHits, h.app.MainWindow().CmdK.Open)
+	if slots.cmdKHits != 1 || h.app.MainWindow().CmdK.IsOpen() {
+		t.Fatalf("点击插件 Cmd+K 条目应执行并关闭面板：hits=%d open=%v", slots.cmdKHits, h.app.MainWindow().CmdK.IsOpen())
 	}
 
 	// 4. HandlePluginGlobalShortcut 派发及模态弹窗门控。

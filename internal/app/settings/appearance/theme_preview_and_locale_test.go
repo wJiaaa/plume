@@ -131,13 +131,13 @@ func TestAppearanceThemedBoxColorPickerNoRebuildAndReadingEntry(t *testing.T) {
 	// 2. 打开强调色 ColorPicker 弹层，连续更新强调色模拟拖拽，弹层与色块预设不得重建关闭。
 	a.Settings.SetColorPickerKey("set-color-accent")
 	tester.Frame()
-	if a.Settings.ColorPickerKey != "set-color-accent" {
+	if a.Settings.PeekColorPickerKey() != "set-color-accent" {
 		t.Fatal("ColorPicker 应处于打开态")
 	}
 	for _, hex := range []string{"#FF3366", "#22AA88", "#6644EE"} {
 		a.Prefs.SetLightAccentColor(hex)
 		tester.Frame()
-		if a.Settings.ColorPickerKey != "set-color-accent" {
+		if a.Settings.PeekColorPickerKey() != "set-color-accent" {
 			t.Fatalf("调色 %s 期间 ColorPicker 弹层被异常关闭", hex)
 		}
 	}

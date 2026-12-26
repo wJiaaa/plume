@@ -317,7 +317,7 @@ func TestPanelPopoutOnCloseConfirmSetsTabIDWithoutPopoutPointer(t *testing.T) {
 	if !ev.DefaultPrevented() {
 		t.Fatal("运行中终端关闭需要确认时 OnClose 必须调用 PreventDefault 拦截关闭")
 	}
-	confirm := a.MainWindow().Confirms.TerminalClose
+	confirm := a.MainWindow().Confirms.PeekTerminalClose()
 	if confirm == nil {
 		t.Fatal("拦截关闭后应在主窗写入 TerminalCloseConfirmState")
 	}
@@ -657,7 +657,7 @@ func TestPanelPopoutNilFactoryRecoversOrDisposesAndOnClosePostUIGuardsStaleState
 	for _, fn := range queued {
 		fn()
 	}
-	if a2.MainWindow().Confirms.TerminalClose != nil {
-		t.Fatalf("窗口关闭后迟到的 OnClose PostUI 不得写入过期确认框：got=%+v", a2.MainWindow().Confirms.TerminalClose)
+	if a2.MainWindow().Confirms.PeekTerminalClose() != nil {
+		t.Fatalf("窗口关闭后迟到的 OnClose PostUI 不得写入过期确认框：got=%+v", a2.MainWindow().Confirms.PeekTerminalClose())
 	}
 }

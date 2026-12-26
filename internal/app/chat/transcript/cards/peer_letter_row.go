@@ -13,11 +13,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -102,7 +102,7 @@ func BuildPeerLetterRow(spec PeerLetterSpec) {
 		}
 		return cur.InkFaint
 	}, ui.Animation{Duration: collabChevronAnimDur, Ease: theme.EasePlumeOut, NonMotion: true})
-	chevDeg := anim.AnimateToOrJump(func() float32 {
+	chevDeg := theme.AnimateToOrJump(func() float32 {
 		if openSig.Get() {
 			return 90
 		}
@@ -197,7 +197,7 @@ func BuildPeerLetterRow(spec PeerLetterSpec) {
 		})
 
 		if hasBody {
-			anim.PlumeCollapseDynamic(rowKey+"-body", openSig, readRed, func() {
+			display.CollapseDynamic(rowKey+"-body", openSig, readRed, func() {
 				ui.Column().Key(rowKey+"-body-inner").Style(
 					s.Width(s.Fill), s.Padding(8, 12, 10, 26),
 					s.BorderWidth(1, 0, 0, 0), s.BorderColor(palLineSoft(pal)),

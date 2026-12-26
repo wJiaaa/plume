@@ -17,6 +17,7 @@ import (
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -240,7 +241,7 @@ func (a *view) buildProviderHeading(providerID string) {
 			})
 		})
 
-		kit.SettingsSwitch("provider-enable-"+providerID, locales.ProviderEnable, enabledSig, func(on bool) {
+		form.Switch("provider-enable-"+providerID, locales.ProviderEnable, enabledSig, func(on bool) {
 			setproviders.UpdateProvider(a.app, a.host.Providers, providerID, func(cfg *llm.ProviderConfig) { cfg.Enabled = on })
 		})
 

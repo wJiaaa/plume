@@ -57,6 +57,8 @@ type surfaceRecord struct {
 	lifeCtx              context.Context
 	lifeCancel           context.CancelFunc
 	sessionIDAtomic      atomic.Pointer[string]
+	windowIDAtomic       atomic.Pointer[string]
+	popoutAtomic         atomic.Bool
 	contextRaw           atomic.Pointer[[]byte]
 	initialStateRaw      atomic.Pointer[[]byte]
 	identity             atomic.Pointer[mountedIdentity]
@@ -65,6 +67,7 @@ type surfaceRecord struct {
 	lastTrustedInputNano atomic.Int64
 	renderToken          atomic.Uint64
 	openOverlays         atomic.Int32
+	openModals           atomic.Int32
 	closed               atomic.Bool
 }
 
@@ -528,6 +531,7 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 	}
 	rec.latestMountSeq.Store(createdSeq)
 	rec.storeSessionID(cleanSID)
+	rec.storeWindowOwnership(spec.WindowID, spec.Popout)
 	rec.storeContextRaw(spec.InitialContext)
 	if cachedInit := c.loadViewCache(key.pluginID, key.generation, initStateCachePrefix+key.surfaceID); len(cachedInit) > 0 {
 		rec.initialStateRaw.Store(&cachedInit)
@@ -559,6 +563,7 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 }
 
 func (c *Controller) syncReusedSurfaceContext(cur *surfaceRecord, spec MountSpec) {
+	cur.storeWindowOwnership(spec.WindowID, spec.Popout)
 	nextSID := strings.TrimSpace(spec.SessionID)
 	if cur.currentSessionID() != nextSID {
 		cur.storeSessionID(nextSID)
@@ -586,6 +591,9 @@ func (c *Controller) closeRecord(rec *surfaceRecord, reason string) {
 	}
 	if rec.lifeCancel != nil {
 		rec.lifeCancel()
+	}
+	if rec.openModals.Swap(0) > 0 && c.host.SetSurfaceModalOpen != nil {
+		c.host.SetSurfaceModalOpen(rec.spec.SurfaceID, false)
 	}
 	if rec.openOverlays.Swap(0) > 0 && c.host.SetSurfaceOverlayOpen != nil {
 		c.host.SetSurfaceOverlayOpen(rec.spec.SurfaceID, false)

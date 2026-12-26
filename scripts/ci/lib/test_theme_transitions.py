@@ -65,7 +65,6 @@ import (
 )
 
 func Clean(r ui.Reader[theme.Palette], p theme.Palette) s.Attr {
-	_ = p.AnimateColor(s.RGB(1, 2, 3), s.RGB(4, 5, 6))
 	_ = theme.AnimateColorTo(r, func() s.Color { return p.Ink }, ui.Animation{Duration: 120 * time.Millisecond})
 	return s.Of(
 		ui.Animate(nil),
@@ -73,6 +72,20 @@ func Clean(r ui.Reader[theme.Palette], p theme.Palette) s.Attr {
 		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond}, Opacity: true, Pose: true}),
 		s.Pressed(s.Opacity(0.8)),
 	)
+}
+""",
+                "internal/ui/engines/markdown/view_inline.go": """package markdown
+
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+type inlineOpts struct{ LinkTransition *ui.Transition }
+type inlineState struct{ o *inlineOpts }
+
+func (st *inlineState) okLinkTransition() s.Attr {
+	return ui.Animate(st.o.LinkTransition)
 }
 """,
                 "internal/ui/atoms/primitive/clickable_box.go": """package primitive
@@ -94,6 +107,7 @@ func Internal(p Palette) {
 	_ = p.Dark
 	_ = ui.Animate(&ui.Transition{Colors: true})
 	_ = ui.AnimateColorTo(func() s.Color { return p.Ink }, ui.Animation{})
+	_ = ui.NewAnimatedColor(p.Ink, ui.Animation{})
 }
 """,
                 "internal/ui/tokens/motion/spec.go": """package motion
@@ -141,8 +155,47 @@ func BadT1(tr *ui.Transition) {
         for line in fails:
             self.assertIn("T1", line)
 
+    def test_t1_narrows_markdown_view_inline_exemption_to_link_transition(self):
+        """view_inline.go 仅精准放行 st.o.LinkTransition，同文件其他变量/非法字面量与他文件同名表达式一律拦截。"""
+        rc, fails, _ = _run_gate(
+            {
+                "internal/ui/engines/markdown/view_inline.go": """package markdown
+
+import "github.com/egoist/mygo/ui"
+
+type inlineOpts struct {
+	LinkTransition  *ui.Transition
+	OtherTransition *ui.Transition
+}
+type inlineState struct{ o *inlineOpts }
+
+func (st *inlineState) badInline(tr *ui.Transition) {
+	_ = ui.Animate(st.o.LinkTransition)
+	_ = ui.Animate(st.o.OtherTransition)
+	_ = ui.Animate(tr)
+	_ = ui.Animate(&ui.Transition{Colors: true})
+}
+""",
+                "internal/app/chat/bad_other_file_link_tr.go": """package chat
+
+import "github.com/egoist/mygo/ui"
+
+type opts struct{ LinkTransition *ui.Transition }
+type holder struct{ o *opts }
+
+func badOutside(st *holder) {
+	_ = ui.Animate(st.o.LinkTransition)
+}
+""",
+            }
+        )
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(len(fails), 4, f"期望仅放行 view_inline.go 的 st.o.LinkTransition 并拦截其余 4 处，实际: {fails}")
+        for line in fails:
+            self.assertIn("T1", line)
+
     def test_t2_t3_t4_t5_violations(self):
-        """验证 T2 Cache、T3 ui.AnimateColorTo/Element.AnimateColor、T4 p.Dark 与 T5 按压旁路/裸 Pressed(Scale)。"""
+        """验证 T2 Cache、T3 ui.AnimateColorTo/ui.NewAnimatedColor/任意 AnimateColor（含已删 Palette 白名单）、T4 p.Dark 与 T5。"""
         rc, fails, _ = _run_gate(
             {
                 "internal/app/settings/bad_rest.go": """package settings
@@ -158,7 +211,9 @@ import (
 func BadRest(p theme.Palette, el interface{ Cache(); AnimateColor(int) }) {
 	el.Cache()
 	el.AnimateColor(1)
+	_ = p.AnimateColor(s.RGB(1, 2, 3), s.RGB(4, 5, 6))
 	_ = ui.AnimateColorTo(func() s.Color { return p.Ink }, ui.Animation{Duration: 120 * time.Millisecond})
+	_ = ui.NewAnimatedColor(p.Ink, ui.Animation{Duration: 120 * time.Millisecond})
 	if p.Dark {
 		_ = s.Pressed(s.Scale(0.97))
 	}
@@ -172,7 +227,38 @@ func BadRest(p theme.Palette, el interface{ Cache(); AnimateColor(int) }) {
         joined = "\n".join(fails)
         for tag in ("T2", "T3", "T4", "T5"):
             self.assertIn(tag, joined, f"期望命中 {tag}，实际: {fails}")
-        self.assertEqual(len(fails), 7, f"期望共命中 7 处 T2–T5 违规，实际: {fails}")
+        self.assertEqual(len(fails), 9, f"期望共命中 9 处 T2–T5 违规，实际: {fails}")
+
+    def test_parenthesized_calls_cannot_bypass_t1_t3_t5(self):
+        """括号包裹被调函数表达式（如 (ui.Animate)(...)、(ui.NewAnimatedColor)(...)）不得绕过 T1/T3/T5。"""
+        rc, fails, _ = _run_gate(
+            {
+                "internal/app/chat/bad_paren.go": """package chat
+
+import (
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"plume/internal/ui/tokens/theme"
+)
+
+func BadParen(p theme.Palette, tr *ui.Transition) {
+	_ = (ui.Animate)(&ui.Transition{Colors: true})
+	_ = ((ui.Animate))(tr)
+	_ = (ui.NewAnimatedColor)(p.Ink, ui.Animation{Duration: 120 * time.Millisecond})
+	_ = (ui.AnimateColorTo)(func() s.Color { return p.Ink }, ui.Animation{Duration: 120 * time.Millisecond})
+	_ = (s.Transition)(120 * time.Millisecond)
+	_ = (s.Pressed)((s.Scale)(0.95))
+}
+"""
+            }
+        )
+        self.assertNotEqual(rc, 0)
+        joined = "\n".join(fails)
+        for tag in ("T1", "T3", "T5"):
+            self.assertIn(tag, joined, f"期望括号包裹写法命中 {tag}，实际: {fails}")
+        self.assertEqual(len(fails), 6, f"期望拦截全部 6 处括号绕过调用，实际: {fails}")
 
 
 def main() -> int:

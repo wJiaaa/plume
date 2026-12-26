@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestHoverCardSameNodeFadeOutAndPreScrolledMountNoDismiss(t *testing.T) {
@@ -34,7 +35,7 @@ func TestHoverCardSameNodeFadeOutAndPreScrolledMountNoDismiss(t *testing.T) {
 	)
 
 	h := &Host{HasAnyOverlayOpen: func() bool { return false }}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 
 	tester := ui.NewTester(func() {
@@ -84,7 +85,6 @@ func TestSessionDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 		projects uint64
 		groups   uint64
 		sessions uint64
-		overlay  uint64
 	}
 	var reorders [][2]int
 	sb := a.SidebarSignals()
@@ -99,7 +99,6 @@ func TestSessionDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 				projects: sb.WatchProjects(),
 				groups:   sb.WatchGroups(),
 				sessions: sb.WatchSessions(),
-				overlay:  a.WatchOverlayVersion(),
 			}
 		}, func(_, _ dragSignalSnap) {
 			if firstSig {
@@ -180,7 +179,7 @@ func TestRenameDialogReactiveSavingAndErrText(t *testing.T) {
 		SessionList: NewSessionListState(),
 	}
 	a.SessionList.Rename = st
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {

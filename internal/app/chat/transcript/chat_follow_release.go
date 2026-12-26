@@ -279,7 +279,7 @@ func smoothDockHeight(cp *pane.ChatPane, floating bool, reduced func() bool, has
 			if !snapping && target > 0 {
 				measured = true
 			}
-			anim.JumpOrAnimate(smooth, target, shrink, instant)
+			theme.JumpOrAnimate(smooth, target, shrink, instant)
 		})
 	}
 	var inlineActive func() bool
@@ -357,7 +357,7 @@ func smoothApprovalBottom(cp *pane.ChatPane, reduced func() bool) ui.Reader[floa
 		if target > 0 && !snapping {
 			measured = true
 		}
-		anim.JumpOrAnimate(smooth, target, move, instant)
+		theme.JumpOrAnimate(smooth, target, move, instant)
 	})
 	return ui.NewMemo(func() float32 { return max(0, smooth.Get()) + approvalDockGap })
 }

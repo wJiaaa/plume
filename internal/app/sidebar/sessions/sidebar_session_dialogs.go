@@ -16,6 +16,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -54,7 +55,7 @@ func (a *view) buildSessionRenameDialog(win *state.WindowScope) {
 			a.app.SidebarSignals().BumpMenus()
 		}
 
-		kit.ModalDialog(kit.ModalDialogSpec{
+		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: "rename-backdrop",
 			DialogKey:   "rename-dialog",
 			Label:       locales.SessionRenameTitle,
@@ -208,7 +209,7 @@ func (a *view) buildSessionDeleteDialog(win *state.WindowScope) {
 				estH = 290
 			}
 		}
-		kit.ModalDialog(kit.ModalDialogSpec{
+		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: "delete-backdrop",
 			DialogKey:   "delete-dialog",
 			Label:       locales.SessionDeleteTitle,
@@ -252,18 +253,18 @@ func (a *view) buildSessionDeleteDialog(win *state.WindowScope) {
 						OnClick: closeDialog,
 					}).AutoFocus()
 					if len(descendants) == 0 {
-						kit.DialogActionButton("delete-confirm", locales.CommonDelete, kit.DialogToneDanger, false, func() {
+						overlay.DialogActionButton("delete-confirm", locales.CommonDelete, overlay.DialogToneDanger, false, func() {
 							confirm(false)
 						})
 						return
 					}
-					kit.DialogActionButton("delete-confirm", locales.SessionDeleteOnlyThis, kit.DialogToneSecondary, false, func() {
+					overlay.DialogActionButton("delete-confirm", locales.SessionDeleteOnlyThis, overlay.DialogToneSecondary, false, func() {
 						confirm(false)
 					})
-					kit.DialogActionButton(
+					overlay.DialogActionButton(
 						"delete-with-children",
 						func() string { return locales.In(c.Locale()).SessionDeleteWithNested(len(descendants) + 1) },
-						kit.DialogToneDanger,
+						overlay.DialogToneDanger,
 						false,
 						func() {
 							confirm(true)
@@ -320,7 +321,7 @@ func (a *view) buildDeleteChatWorkspaceBox(st *state.SessionDeleteState, r ui.Re
 		ui.Text(wsPath).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(inkFaint), s.SingleLine(true))
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Text(wsToggleText).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
-			kit.SettingsSwitch("delete-chat-ws-toggle", wsToggleLabel, removeSig, func(on bool) {
+			form.Switch("delete-chat-ws-toggle", wsToggleLabel, removeSig, func(on bool) {
 				st.DeleteChatWorkspace = on
 			})
 		})

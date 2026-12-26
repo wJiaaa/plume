@@ -19,6 +19,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestToolOutputCopyButtonClearsScrollbarAndReadWraps(t *testing.T) {
@@ -285,7 +286,7 @@ func TestToolCallDetailHasNoBackgroundFill(t *testing.T) {
 			saveTesterPNG(t, outDir, "tool-detail-nobg-"+themeMode+".png", h.tester)
 		}
 
-		p := kit.PlumePalette(dark, style.Color{}, h.app.Prefs.ContrastValueFor(dark))
+		p := theme.Compute(dark, style.Color{}, h.app.Prefs.ContrastValueFor(dark))
 		want := color.RGBA{R: p.Shell.R, G: p.Shell.G, B: p.Shell.B, A: 255}
 		img := h.tester.Image()
 		scaleX := float32(img.Bounds().Dx()) / 1240

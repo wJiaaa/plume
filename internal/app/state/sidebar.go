@@ -11,7 +11,6 @@ import (
 
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/app/state/kit"
-	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
@@ -95,9 +94,10 @@ type SessionDeleteState struct {
 	RiskRev uint64
 }
 
-type SidebarProjectDragState struct {
+// SidebarVerticalDragState 追踪侧栏项目行与逻辑分组头共用的垂直拖拽排序态。
+type SidebarVerticalDragState struct {
 	Active, Started                bool
-	ProjID, Title                  string
+	ItemID, Title                  string
 	From, To                       int
 	StartX, StartY, DeltaX, DeltaY float32
 	PointerX, PointerY             float32
@@ -128,7 +128,7 @@ type SessionListState struct {
 	ProjectSortBtnHandle ui.Element
 	ShownByProject       map[string]int
 
-	ProjDrag         SidebarProjectDragState
+	ProjDrag         SidebarVerticalDragState
 	SessDrag         SidebarSessionDragState
 	ProjRects        map[string]ui.Rect
 	SessRects        map[string]ui.Rect
@@ -141,7 +141,7 @@ type SessionListState struct {
 	GroupsCache SidebarGroupsCache
 	// TimeTickSig 由侧栏相对时间定时器每 30s 递增，仅由各会话行尾细粒度 DynamicOn 订阅，避免整棵侧栏树周期性重建闪烁。
 	TimeTickSig *ui.Signal[uint64]
-	Reactive    *statewf.SidebarReactiveSignals
+	Reactive    *SidebarReactiveSignals
 	sessionIdx  sessionIndexCache
 }
 
@@ -202,16 +202,6 @@ func (s *SidebarShortcutsUIState) ExitAllEditModes() {
 	s.EditMode, s.TopNavEditMode = false, false
 	s.Drag, s.TopNavDrag = SidebarShortcutDragState{}, SidebarShortcutDragState{}
 }
-
-type SidebarHoverCardKind = statewf.SidebarHoverCardKind
-
-const (
-	HoverCardNone    = statewf.HoverCardNone
-	HoverCardSession = statewf.HoverCardSession
-	HoverCardProject = statewf.HoverCardProject
-	// HoverCardRow 是插件侧栏行（如拍档、群组）的悬停卡片，ID 是行的 Key。
-	HoverCardRow = statewf.HoverCardRow
-)
 
 type CachedSessionStats struct {
 	UpdatedAt int64
@@ -428,6 +418,7 @@ func (a *App) CurrentSessionCWD() string { return a.SessionCWD(a.CurrentID) }
 func (a *App) OpenPluginMarket() {
 	if a != nil {
 		a.AgentRuntime.SidebarNav.OpenExtensions(&a.AgentRuntime.ExtensionsHub, stateext.TabPlugins)
+		a.PluginsSignals().BumpExtHub()
 		a.SyncStageNav()
 	}
 }

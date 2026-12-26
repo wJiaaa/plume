@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -145,7 +146,7 @@ func (a *view) buildFilesPane(ref statewf.PanelTabRef) {
 			_ = panelRev.Get()
 			return allProjects()
 		}, func() {
-			kit.PanelPlaceholder(kit.PlaceholderSpec{Key: fmt.Sprintf("files-pick-project-%d", tabID), Subtitle: locales.PanelScopePickProjectFiles})
+			feedback.EmptyState(feedback.EmptySpec{Key: fmt.Sprintf("files-pick-project-%d", tabID), Subtitle: locales.PanelScopePickProjectFiles})
 		})
 	})
 }

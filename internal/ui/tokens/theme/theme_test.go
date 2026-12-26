@@ -421,7 +421,7 @@ func TestResolveWithSkinSmoothTransitionAndBackdrop(t *testing.T) {
 		})
 		root := c.Root().Style(s.Background(func() s.Color { return pal.Get().WindowOuterColor(false) })).
 			Draw(func(painter *ui.Painter, r ui.Rect) {
-				pal.Peek().DrawWindowBackdrop(painter, r)
+				pal.Peek().DrawWindowBackdrop(painter, r, false)
 			})
 		ui.Watch(func() float32 { return pal.Get().BackdropAlpha }, func(_, _ float32) {
 			root.Repaint()

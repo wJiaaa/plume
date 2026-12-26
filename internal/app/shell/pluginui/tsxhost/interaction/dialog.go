@@ -101,7 +101,9 @@ func mountPlumeDialog(p tsx.Props, h Hooks) {
 
 	ui.Show(openFn, func() {
 		h.enterOverlay()
+		h.enterModal()
 		ui.OnCleanup(func() {
+			h.leaveModal()
 			h.leaveOverlay()
 		})
 		overlay.ModalDialog(overlay.ModalDialogSpec{
@@ -214,7 +216,9 @@ func mountPlumeConfirmDialog(p tsx.Props, h Hooks) {
 
 	ui.Show(openFn, func() {
 		h.enterOverlay()
+		h.enterModal()
 		ui.OnCleanup(func() {
+			h.leaveModal()
 			h.leaveOverlay()
 		})
 		overlay.ModalDialog(overlay.ModalDialogSpec{

@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -60,7 +59,7 @@ func TestTerminalPaneDialogsSearchAndThemeMix(t *testing.T) {
 	}
 	defer StopTab(a, h, 1)
 
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0.5)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0.5)
 	p.Reduced = true
 
 	tt := ui.NewTester(func() {
@@ -112,8 +111,8 @@ func TestTerminalPaneDialogsSearchAndThemeMix(t *testing.T) {
 		t.Fatalf("点击确认关闭终端失败: %v", err)
 	}
 	tt.Frame()
-	if closedID != 1 || a.MainWindow().Confirms.TerminalClose != nil {
-		t.Fatalf("确认关闭应回调 ForceClosePanelTab(1) 并清空确认框：got id=%d state=%v", closedID, a.MainWindow().Confirms.TerminalClose)
+	if closedID != 1 || a.MainWindow().Confirms.PeekTerminalClose() != nil {
+		t.Fatalf("确认关闭应回调 ForceClosePanelTab(1) 并清空确认框：got id=%d state=%v", closedID, a.MainWindow().Confirms.PeekTerminalClose())
 	}
 
 	assertNoReactiveIssues(t, tt)

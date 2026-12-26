@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	scriptssettings "plume/internal/app/settings/dialog/scripts"
 	"plume/internal/app/settings/storage"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -16,6 +17,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/motion"
@@ -175,14 +177,24 @@ func (a *view) deactivateAllSettingsSections() {
 	a.app.Settings.SetStorageDatePickerOpen(false)
 }
 
-func (a *view) syncSectionLifecycle(open bool, sec state.SettingsSectionID) {
+func (a *view) activateGeneralSection(inBuild bool) {
+	if a.app.Settings.SettingsGeneralActive {
+		return
+	}
+	// 仅在刚切入常规页（或重开设置页）时失效缓存，避免滚动/悬停每帧触发系统 XPC 或项目配置盘扫描。
+	a.app.Settings.SettingsGeneralActive = true
+	a.app.Settings.OpenAtLoginLoaded = false
+	a.app.Settings.ProjectLayers.Loaded = false
+	// 非构建期激活（切换分组或重新打开设置）时立即刷新并经 SetOpenAtLogin 对齐信号，
+	// 防止离开常规页后外部修改系统登录项导致 openAtLoginSig 滞留旧值。
+	if !inBuild && a.app.Host.SetOpenAtLogin != nil && a.host.IsOpenAtLogin != nil {
+		a.app.Settings.SetOpenAtLogin(a.host.IsOpenAtLogin())
+	}
+}
+
+func (a *view) syncSectionLifecycle(open bool, sec state.SettingsSectionID, inBuild bool) {
 	if open && sec == state.SecGeneral {
-		if !a.app.Settings.SettingsGeneralActive {
-			// 仅在刚切入常规页（或重开设置页）时失效缓存，避免滚动/悬停每帧触发系统 XPC 或项目配置盘扫描。
-			a.app.Settings.SettingsGeneralActive = true
-			a.app.Settings.OpenAtLoginLoaded = false
-			a.app.Settings.ProjectLayers.Loaded = false
-		}
+		a.activateGeneralSection(inBuild)
 	} else {
 		a.app.Settings.SettingsGeneralActive = false
 		a.host.closeAlwaysAllow()
@@ -328,13 +340,13 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 				Children: func(_ primitive.InteractiveState) {
 					if nk.metrics.compact {
 						ui.Box().Style(s.TextColor(iconColor), s.NoShrink(true)).Children(func() {
-							kit.AnimatedIcon("snav-ic-"+string(id), icon, 16, s.Color{}, hovered)
+							action.AnimatedIcon("snav-ic-"+string(id), icon, 16, s.Color{}, hovered)
 						})
 						return
 					}
 					ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 						ui.Box().Style(s.TextColor(iconColor), s.NoShrink(true)).Children(func() {
-							kit.AnimatedIcon("snav-ic-"+string(id), icon, 16, s.Color{}, hovered)
+							action.AnimatedIcon("snav-ic-"+string(id), icon, 16, s.Color{}, hovered)
 						})
 						ui.Text(label).Style(
 							s.FontSize(a.app.Prefs.FontSizeValue),
@@ -410,22 +422,70 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 
 // hasSettingsChildOverlay 返回当前是否有叠加在设置弹窗之上的子弹窗或浮层，避免外侧点击/Escape 误关设置。
 func (a *view) hasSettingsChildOverlay() bool {
+	return a.hasSettingsChildOverlayMode(false)
+}
+
+func (a *view) hasSettingsChildOverlayMode(blockingOnly bool) bool {
+	if a == nil || a.app == nil {
+		return false
+	}
 	win := a.app.MainWindow()
 	cf := &win.Confirms
-	return win.HasAnyPaneModelMenuOpen() ||
-		(a.app.Settings.SettingsSection == state.SecGeneral && a.host.alwaysAllowOpen()) ||
-		(a.app.Settings.SettingsSection == state.SecModels && a.app.HasSettingsModelsOverlay()) ||
-		(a.app.Settings.SettingsSection == state.SecCommands && a.commandsState().HasChildOverlay()) ||
-		(a.app.Settings.SettingsSection == state.SecPersonalization && a.personalizationState().HasChildOverlay()) ||
-		(a.app.Settings.SettingsSection == state.SecMotion && a.motionState().HasInternalOverlay()) ||
-		(a.app.Settings.SettingsSection == state.SecScripts && a.app.AgentRuntime.ScriptsSettings.HasChildOverlay()) ||
-		a.hasExtSettingsChildOverlay() ||
-		win.HasSessionDialog() || a.app.HasProjectDialog() ||
-		(a.host.HasPluginModalOpen != nil && a.host.HasPluginModalOpen()) ||
-		a.app.Settings.ArchivedClearConfirm || cf.HasStorageConfirmOpen() ||
-		cf.TerminalClose != nil || cf.PeekTerminalRename() != nil || cf.FileDelete != nil || cf.FileConflict != nil ||
-		cf.ModelSwitch != nil || cf.Bypass != nil || cf.Revert != nil || a.app.RetryConfirmationInWindow(cf.Retry, "") || win.Lightbox.Active != nil ||
-		a.app.Settings.ColorPickerKey != "" || a.app.Settings.StorageDatePickerOpen
+	sec := a.app.Settings.WatchSection()
+	if _ = win.WatchAnyPanePopoverOpen(); win.HasAnyPaneModelMenuOpen() {
+		return true
+	}
+	switch sec {
+	case state.SecGeneral:
+		if a.host.alwaysAllowOpen() {
+			return true
+		}
+	case state.SecModels:
+		_ = a.app.Settings.SettingsModels.WatchOverlayRev()
+		if a.app.HasSettingsModelsOverlay() {
+			return true
+		}
+	case state.SecCommands:
+		if a.commandsState().HasChildOverlay() {
+			return true
+		}
+	case state.SecPersonalization:
+		if a.personalizationState().HasChildOverlay() {
+			return true
+		}
+	case state.SecMotion:
+		if a.motionState().HasInternalOverlay() {
+			return true
+		}
+	case state.SecScripts:
+		if scriptssettings.WatchHasChildOverlay(&a.app.AgentRuntime.ScriptsSettings) {
+			return true
+		}
+	default:
+		if a.hasExtSettingsChildOverlayFor(sec, blockingOnly) {
+			return true
+		}
+	}
+	if a.host.HasPluginModalOpen != nil {
+		_ = a.app.PluginsSignals().WatchUIMount()
+		if a.host.HasPluginModalOpen() {
+			return true
+		}
+	}
+	return win.WatchSessionDialog() ||
+		a.app.WatchProjectDialog() ||
+		a.app.Settings.WatchArchivedClearConfirm() ||
+		cf.WatchStorageConfirmOpen() ||
+		cf.WatchTerminalClose() != nil ||
+		cf.WatchTerminalRename() != nil ||
+		cf.WatchFilesConfirmOpen() ||
+		cf.WatchModelSwitch() != nil ||
+		cf.WatchBypass() != nil ||
+		cf.WatchRevert() != nil ||
+		a.app.RetryConfirmationInWindow(cf.WatchRetry(), "") ||
+		win.Lightbox.WatchOpen() ||
+		a.app.Settings.WatchColorPickerKey() != "" ||
+		a.app.Settings.WatchStorageDatePickerOpen()
 }
 
 func archivedSessionsSignature(sessions []session.Summary, projects []project.Project, query, projectFilter string) uint64 {

@@ -22,11 +22,12 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/ui/tokens/markdownstyle"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestBodyMarkdownFontSizeIsInterfacePlusOneAndWideChatScalesWithWindow(t *testing.T) {
 	h := newHarness(t)
-	p := kit.PlumePalette(false, setdialog.AccentPresets[0].Color, 0.6)
+	p := theme.Compute(false, setdialog.AccentPresets[0].Color, 0.6)
 
 	// 默认界面字号 14 -> 正文阅读字号 14，行高与间距遵循默认「通透」阅读排版预设。
 	defProf := markdownstyle.DefaultProfile()
@@ -149,8 +150,8 @@ func TestFileChipAbsolutePathGitFuzzyCandidatesAndStreamingQuietWindow(t *testin
 		t.Fatalf("候选链接编解码不符：ok=%v raw=%q line=%d cands=%v", ok, raw, line, cands)
 	}
 	chatfilelink.HandleMarkdownLinkClick(&h.app.App, &h.app.chat.filelink, dest, repo)
-	if h.app.MainWindow().FileCandidates == nil || len(h.app.MainWindow().FileCandidates.Candidates) != 2 {
-		t.Fatalf("点击同名候选签应打开候选选单，got=%+v", h.app.MainWindow().FileCandidates)
+	if h.app.MainWindow().PeekFileCandidates() == nil || len(h.app.MainWindow().PeekFileCandidates().Candidates) != 2 {
+		t.Fatalf("点击同名候选签应打开候选选单，got=%+v", h.app.MainWindow().PeekFileCandidates())
 	}
 
 	// 3. 流式 300ms 停等判断

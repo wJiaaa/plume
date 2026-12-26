@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/assets"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -75,7 +74,7 @@ func (a *view) buildAboutPage() {
 	}
 
 	r := theme.Reader()
-	kit.SettingsPageHeader(table.PageHeaderSpec{
+	table.PageHeader(table.PageHeaderSpec{
 		Key:      "about-header",
 		Icon:     icons.Info,
 		Title:    locales.SettingsNavAbout,

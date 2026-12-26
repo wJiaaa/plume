@@ -416,7 +416,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 				Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.MinWidth(0), s.Align(s.Center))
 			overX := layout.AttachNativeHorizontalPhysics(scroll, scrollSt, layout.NativeScrollHorizontalOptions{
 				OnScroll: func(ev ui.ScrollEvent) bool {
-					return c.handlePanelTabScrollInput(ev, ui.Untrack(isReduced))
+					return c.handlePanelTabScrollInput(ev, ui.Untrack(isReduced), ui.Current().Now())
 				},
 			})
 			tabCtxMenu := overlay.NewPointMenuController[int]()
@@ -503,7 +503,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 			Icon:             icons.Plus,
 			Label:            addLabelFn,
 			Tooltip:          addLabelFn,
-			TooltipPlacement: kit.TooltipBottom,
+			TooltipPlacement: theme.TooltipBottom,
 			Size:             22,
 			IconSize:         13,
 			RadiusToken:      primitive.RadiusBtn,
@@ -529,7 +529,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 					Icon:             icons.ExternalLink,
 					Label:            popLabelFn,
 					Tooltip:          popLabelFn,
-					TooltipPlacement: kit.TooltipBottom,
+					TooltipPlacement: theme.TooltipBottom,
 					Size:             20,
 					IconSize:         12,
 					ShrinkZero:       true,
@@ -566,9 +566,9 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 				})
 				btn.Children(func() {
 					ui.Show(maximizedMemo, func() {
-						kit.AnimatedIcon("panel-max-ico-min", icons.Minimize2, 12, s.Color{}, hoverSig)
+						action.AnimatedIcon("panel-max-ico-min", icons.Minimize2, 12, s.Color{}, hoverSig)
 					}, func() {
-						kit.AnimatedIcon("panel-max-ico-max", icons.Maximize2, 12, s.Color{}, hoverSig)
+						action.AnimatedIcon("panel-max-ico-max", icons.Maximize2, 12, s.Color{}, hoverSig)
 					})
 				})
 			})

@@ -99,8 +99,8 @@ func TestTranscriptInlineVideoFrameClickOpensLightboxAndBubbleThumbRefreshes(t *
 	h.tester.Advance(220 * time.Millisecond)
 	h.tester.Frame()
 
-	if h.app.MainWindow().Lightbox.Active == nil || len(h.app.MainWindow().Lightbox.Active.Images) != 4 {
-		t.Fatalf("真实点击纯内联视频抽帧必须打开 4 图灯箱，got=%+v", h.app.MainWindow().Lightbox.Active)
+	if h.app.MainWindow().Lightbox.PeekActive() == nil || len(h.app.MainWindow().Lightbox.PeekActive().Images) != 4 {
+		t.Fatalf("真实点击纯内联视频抽帧必须打开 4 图灯箱，got=%+v", h.app.MainWindow().Lightbox.PeekActive())
 	}
 	if !h.tester.HasText("1 / 4") {
 		t.Fatalf("打开视频抽帧灯箱后应显示多图页码 1 / 4，texts=%q", h.tester.Texts())
@@ -109,14 +109,14 @@ func TestTranscriptInlineVideoFrameClickOpensLightboxAndBubbleThumbRefreshes(t *
 	// 4. 按右箭头切到第 2 帧，再按 Esc 平滑关闭灯箱。
 	h.tester.Key(0, ui.KeyRight)
 	h.tester.Frame()
-	if h.app.MainWindow().Lightbox.Active == nil || h.app.MainWindow().Lightbox.Active.Index != 1 {
-		t.Fatalf("按右箭头应切换到第 2 帧，got=%+v", h.app.MainWindow().Lightbox.Active)
+	if h.app.MainWindow().Lightbox.PeekActive() == nil || h.app.MainWindow().Lightbox.PeekActive().Index != 1 {
+		t.Fatalf("按右箭头应切换到第 2 帧，got=%+v", h.app.MainWindow().Lightbox.PeekActive())
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.tester.Frame()
 	h.tester.Advance(300 * time.Millisecond)
 	h.tester.Frame()
-	if h.app.MainWindow().Lightbox.Active != nil {
+	if h.app.MainWindow().Lightbox.PeekActive() != nil {
 		t.Fatal("按 Esc 后灯箱状态应关闭")
 	}
 
@@ -361,8 +361,8 @@ func TestTranscriptThumbnailsRemainVisibleBehindLightboxBackdrop(t *testing.T) {
 	h.tester.Frame()
 	h.tester.Advance(200 * time.Millisecond)
 	h.tester.Frame()
-	if h.app.MainWindow().Lightbox.Active == nil || h.app.MainWindow().Lightbox.Active.Scale < 1.8 {
-		t.Fatalf("单击灯箱图片应进入 2× 放大态，got=%+v", h.app.MainWindow().Lightbox.Active)
+	if h.app.MainWindow().Lightbox.PeekActive() == nil || h.app.MainWindow().Lightbox.PeekActive().Scale < 1.8 {
+		t.Fatalf("单击灯箱图片应进入 2× 放大态，got=%+v", h.app.MainWindow().Lightbox.PeekActive())
 	}
 	if zoomed := countTintedPixelsInRect(h.tester.Image(), toolRect, isDimmedOrBrightGreen); zoomed < 1500 {
 		t.Fatalf("灯箱 2× 放大查看时底层原位置缩略图仍须保留在暗幕后，zoomedGreenPixels=%d", zoomed)
@@ -373,7 +373,7 @@ func TestTranscriptThumbnailsRemainVisibleBehindLightboxBackdrop(t *testing.T) {
 	h.tester.Frame()
 	h.tester.Advance(300 * time.Millisecond)
 	h.tester.Frame()
-	if h.app.MainWindow().Lightbox.Active != nil {
+	if h.app.MainWindow().Lightbox.PeekActive() != nil {
 		t.Fatal("点击暗幕后灯箱应关闭")
 	}
 
@@ -392,7 +392,7 @@ func TestTranscriptThumbnailsRemainVisibleBehindLightboxBackdrop(t *testing.T) {
 	h.tester.Frame()
 	h.tester.Advance(360 * time.Millisecond)
 	h.tester.Frame()
-	if h.app.MainWindow().Lightbox.Active == nil {
+	if h.app.MainWindow().Lightbox.PeekActive() == nil {
 		t.Fatal("点击用户气泡图片后应打开灯箱")
 	}
 	if settledBlue := countTintedPixelsInRect(h.tester.Image(), userRect, isDimmedOrBrightBlue); settledBlue < 1500 {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"plume/internal/app/state"
 	"slices"
 	"testing"
 	"time"
@@ -15,10 +14,12 @@ import (
 	setdialog "plume/internal/app/settings/dialog"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/ui/tokens/theme"
 )
 
 func seedTestSession(t *testing.T, h *harness, title string, messages []llm.Message) session.Summary {
@@ -527,7 +528,7 @@ func TestSidebarSurfaceColorsMatchReference(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p := kit.PlumePalette(tc.dark, setdialog.AccentPresets[0].Color, 0.6)
+			p := theme.Compute(tc.dark, setdialog.AccentPresets[0].Color, 0.6)
 			if p.WindowBg != tc.wantWindow {
 				t.Fatalf("windowBg = %+v, want %+v", p.WindowBg, tc.wantWindow)
 			}
@@ -595,7 +596,7 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 		{name: "dark", dark: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := kit.PlumePalette(tc.dark, setdialog.AccentPresets[0].Color, 0.6)
+			p := theme.Compute(tc.dark, setdialog.AccentPresets[0].Color, 0.6)
 			wantTint := p.Shell.Alpha(0.80)
 			if tc.dark {
 				wantTint = p.WindowBg.Alpha(0.76)

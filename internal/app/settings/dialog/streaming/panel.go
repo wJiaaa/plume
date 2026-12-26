@@ -17,12 +17,11 @@ import (
 )
 
 func buildTuningPanel(st *State) {
-	c := ui.Current()
 	ui.Column().Key("stream-tuning-panel").Style(
 		s.Width(s.Fill), s.Padding(6, 18, 18, 18), s.Gap(16),
 	).Children(func() {
-		buildEffectTabsBar(c, st)
-		buildEffectControlsArea(c, st)
+		buildEffectTabsBar(st)
+		buildEffectControlsArea(st)
 	})
 }
 
@@ -41,7 +40,8 @@ func effectMeta(eff markdown.StreamEffectKind) (title, desc func() string, icon 
 	}
 }
 
-func buildEffectTabsBar(c *ui.Context, st *State) {
+func buildEffectTabsBar(st *State) {
+	c := ui.Current()
 	opts := make([]form.SegmentedOption, len(markdown.AllStreamEffects))
 	for i, eff := range markdown.AllStreamEffects {
 		kind := eff
@@ -87,7 +87,8 @@ func buildEffectTabsBar(c *ui.Context, st *State) {
 	})
 }
 
-func buildEffectControlsArea(c *ui.Context, st *State) {
+func buildEffectControlsArea(st *State) {
+	c := ui.Current()
 	activeEffect := func() markdown.StreamEffectKind { return st.cfgSig.Get().Effect }
 
 	ui.Row().Key("stream-controls-body").Style(
@@ -123,9 +124,9 @@ func buildEffectControlsArea(c *ui.Context, st *State) {
 			s.Grow(2), s.Basis(320), s.MinWidth(240), s.Gap(8),
 		).Children(func() {
 			ui.DynamicOn(activeEffect, func(eff markdown.StreamEffectKind) {
-				buildEffectSpecificSliders(c, st, eff)
+				buildEffectSpecificSliders(st, eff)
 			})
-			buildCommonControls(c, st)
+			buildCommonControls(st)
 		})
 	})
 }
@@ -162,7 +163,8 @@ func buildTuningActionButton(key string, text func() string, icon *ui.SVG, ariaL
 	})
 }
 
-func buildEffectSpecificSliders(c *ui.Context, st *State, eff markdown.StreamEffectKind) {
+func buildEffectSpecificSliders(st *State, eff markdown.StreamEffectKind) {
+	c := ui.Current()
 	fmtChars := func(v float64) string {
 		return fmt.Sprintf("%d %s", int(math.Round(v)), locales.SettingsStreamingUnitChars())
 	}
@@ -268,7 +270,8 @@ func buildEffectSpecificSliders(c *ui.Context, st *State, eff markdown.StreamEff
 	})
 }
 
-func buildCommonControls(c *ui.Context, st *State) {
+func buildCommonControls(st *State) {
+	c := ui.Current()
 	unitItems := []form.TuningSegmentItem{
 		{Key: "letter", Label: locales.SettingsStreamingUnitLetter},
 		{Key: "word", Label: locales.SettingsStreamingUnitWord},

@@ -169,10 +169,10 @@ func (a *view) buildQuestionNavFor(
 	scrollSt *ui.ScrollState,
 	bumpWindow func(), bottomInset func() float32,
 ) {
-	c, pal := ui.Current(), theme.Reader()
+	pal := theme.Reader()
 	vp := a.app.TranscriptViewportFor(cp, view)
 	readRed := a.reducedReader(pal)
-	readMsgs := localeMsgsReader(c)
+	readMsgs := localeMsgsReader()
 	questionsMemo := ui.NewMemoFunc(func() []navQuestion {
 		sn := readSnap()
 		userCount := 0
@@ -255,11 +255,11 @@ func (a *view) buildQuestionNavFor(
 		nav.Children(func() {
 			var rail ui.Element
 			railVis := func() bool { return railHovered.Get() || (qnavKeyboard.Get() && rail.Valid() && rail.FocusWithin()) }
-			railAlpha := anim.AnimateToOrJump(func() float32 {
+			railAlpha := theme.AnimateToOrJump(func() float32 {
 				hov := railHovered.Get()
 				kb := qnavKeyboard.Get() && rail.Valid() && rail.FocusWithin()
 				return anim.FadeRevealOpacity(hov || kb)
-			}, anim.HoverFadeAnimation(), readRed)
+			}, theme.HoverFadeAnimation(), readRed)
 			rail = ui.Column().Key(paneScopedKey(cp, "qnav-rail")).Style(
 				s.Width(s.Fill), s.Align(s.Start), ui.LiveOpacity(railAlpha),
 			).OnHover(func(in bool) {
@@ -320,7 +320,7 @@ func (a *view) buildQuestionNavFor(
 					for slot := 0; slot < rk.end-rk.start && rk.start+slot < len(qs); slot++ {
 						at := rk.start + slot
 						q := qs[at]
-						barW := anim.AnimateToOrJump(func() float32 {
+						barW := theme.AnimateToOrJump(func() float32 {
 							hov := qnavHovered.Get()
 							if hov >= 0 {
 								if d := max(at-hov, hov-at); d < 4 {
@@ -593,7 +593,7 @@ func BuildBackToBottom(a *state.App, key string, scroll *ui.ScrollState, unread 
 		if a != nil && a.ReduceMotion() {
 			scroll.ScrollTo(0, math.MaxFloat32)
 		} else {
-			scroll.ScrollTo(0, math.MaxFloat32, ui.Animation{Duration: anim.ReturnGlideDuration, Ease: anim.EaseOutCubic})
+			scroll.ScrollTo(0, math.MaxFloat32, ui.Animation{Duration: anim.ReturnGlideDuration, Ease: ui.EaseOut})
 		}
 		if onReturn != nil {
 			onReturn()

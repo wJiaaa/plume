@@ -169,33 +169,6 @@ func (rec *surfaceRecord) authorizeDroppedFiles(host *Host, paths []string, deli
 	})
 }
 
-func (rec *surfaceRecord) enterOverlay(host *Host) {
-	if rec == nil || rec.closed.Load() {
-		return
-	}
-	if rec.openOverlays.Add(1) == 1 && host != nil && host.SetSurfaceOverlayOpen != nil {
-		host.SetSurfaceOverlayOpen(rec.spec.SurfaceID, true)
-	}
-}
-
-func (rec *surfaceRecord) leaveOverlay(host *Host) {
-	if rec == nil {
-		return
-	}
-	for {
-		cur := rec.openOverlays.Load()
-		if cur <= 0 {
-			return
-		}
-		if rec.openOverlays.CompareAndSwap(cur, cur-1) {
-			if cur == 1 && host != nil && host.SetSurfaceOverlayOpen != nil {
-				host.SetSurfaceOverlayOpen(rec.spec.SurfaceID, false)
-			}
-			return
-		}
-	}
-}
-
 // Rpc 异步经由宿主 MountUI + InvokeUIRPC 转发至插件 Go 子进程后端并返回解码后的 JSON 值。
 func (b *pluginHostBridge) Rpc(ctx context.Context, method string, args any) (any, error) {
 	if b.rec.closed.Load() {

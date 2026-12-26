@@ -288,7 +288,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 		t.Fatalf("点击左下角通知按钮失败: %v", err)
 	}
 	h.settle()
-	if !h.app.MainWindow().NotifyOpen {
+	if !h.app.MainWindow().IsNotifyOpen() {
 		t.Fatal("点击左下角通知按钮应打开通知中心")
 	}
 

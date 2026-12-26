@@ -13,7 +13,6 @@ import (
 
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -30,7 +29,7 @@ func TestRunningTailStallAndResumeInPlaceSwap(t *testing.T) {
 				Id:     "sess-tail-swap",
 				Cancel: func() {},
 			}
-			p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+			p := theme.Compute(false, s.Hex("#339cff"), 0)
 
 			tt := ui.NewTester(func() {
 				c := ui.Current()
@@ -221,7 +220,7 @@ func TestRunningTailFirstTokenSyncAndReducedMotion(t *testing.T) {
 
 	var msg *state.ChatMessage
 	sv := &state.SessionView{Id: "sess-tail-first", Cancel: func() {}}
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 
 	tt := ui.NewTester(func() {
 		c := ui.Current()

@@ -399,8 +399,8 @@ func TestControllerOpenSelectCloseGuardsAndMultiInstance(t *testing.T) {
 	if ctrl.Close(t1.ID, false) {
 		t.Fatal("运行中终端 force=false 时应被拦截返回 false")
 	}
-	if a.MainWindow().Confirms.TerminalClose == nil || a.MainWindow().Confirms.TerminalClose.TabID != t1.ID {
-		t.Fatalf("应写入 MainWindow.Confirms.TerminalClose(TabID=%d)，got=%+v", t1.ID, a.MainWindow().Confirms.TerminalClose)
+	if a.MainWindow().Confirms.PeekTerminalClose() == nil || a.MainWindow().Confirms.PeekTerminalClose().TabID != t1.ID {
+		t.Fatalf("应写入 MainWindow.Confirms.PeekTerminalClose()(TabID=%d)，got=%+v", t1.ID, a.MainWindow().Confirms.PeekTerminalClose())
 	}
 	if !ctrl.Close(t1.ID, true) || termSpy.disposeCount(t1.ID) != 1 {
 		t.Fatalf("force=true 应关闭并 Dispose 终端 t1：disposed=%v", termSpy.disposed)
@@ -690,7 +690,7 @@ func TestControllerResizerDragZeroDiskWritesSingleCommitAndReset(t *testing.T) {
 	saveCalls := attachPrefsSaveCounter(t, a)
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-drag"})
 
-	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 	widthSig := ui.NewSignal(float32(420))
 	activeSig := ui.NewSignal(false)
@@ -937,7 +937,7 @@ func TestControllerRenderPathReconcileHasZeroOwnedWrites(t *testing.T) {
 	popSrc, _ := ctrl.Open(OpenRequest{Kind: "ext:demo.plug:live", OpenPanel: true})
 	_, _ = ctrl.Detach(popSrc.ID, "pop-live")
 
-	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 	tt := ui.NewTesterWith(func() {
 		theme.Bind(ui.NewSignal(pal))
@@ -999,7 +999,7 @@ func TestControllerCloseAddMenuClosesAllThreePopovers(t *testing.T) {
 		t.Fatalf("打开预览后应激活预览标签：ref=%+v ok=%v", prevRef, ok)
 	}
 
-	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 	tt := ui.NewTesterWith(func() {
 		theme.Bind(ui.NewSignal(pal))

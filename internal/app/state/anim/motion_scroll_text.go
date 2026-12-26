@@ -142,7 +142,7 @@ func plumeScrollTextCore[T ui.StringValue, C ColorValue, A, R ui.BoolValue, SC C
 			return min(boxW*0.80, clearPx)
 		}
 		return 0
-	}, HoverFadeAnimation(), func() bool {
+	}, theme.HoverFadeAnimation(), func() bool {
 		// 退出悬停时行尾时间标签已瞬间回归占宽，清空区必须当帧立即归零，避免与时间标签叠加出大片空洞。
 		return readRed() || !readReveal()
 	})

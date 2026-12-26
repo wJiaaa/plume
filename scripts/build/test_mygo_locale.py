@@ -166,14 +166,13 @@ class MyGoLocaleCachePublishTest(unittest.TestCase):
 
             # 模拟进程 B 在缓存发布前已通过初检，进入打补丁阶段并滞后尝试发布。
             entered_extract = False
-            real_is_file = Path.is_file
+            real_probe = mygo_locale._probe_cache_once
 
-            def stale_initial_check(self_path: Path) -> bool:
-                nonlocal entered_extract
-                if not entered_extract and self_path == target_dir / ".ready":
-                    # 仅对前两次入口检查返回 False，模拟冷启动时与进程 A 并发跨过检查。
-                    return False
-                return real_is_file(self_path)
+            def stale_initial_probe(t_dir: Path, s_dir: Path, k: str):
+                if not entered_extract and t_dir == target_dir:
+                    # 仅在进入打补丁前返回 invalid，模拟冷启动时与进程 A 并发跨过检查。
+                    return mygo_locale._CACHE_INVALID, None
+                return real_probe(t_dir, s_dir, k)
 
             real_run = mygo_locale.subprocess.run
 
@@ -187,7 +186,7 @@ class MyGoLocaleCachePublishTest(unittest.TestCase):
                 mock.patch.object(mygo_locale, "_resolve_patch_cache_root", return_value=cache_root),
                 mock.patch.object(mygo_locale, "fcntl", None),
                 mock.patch.object(mygo_locale, "msvcrt", None, create=True),
-                mock.patch.object(Path, "is_file", stale_initial_check),
+                mock.patch.object(mygo_locale, "_probe_cache_once", side_effect=stale_initial_probe),
                 mock.patch.object(mygo_locale.subprocess, "run", side_effect=mark_after_patch),
             ):
                 source_b = mygo_locale._ensure_patched_source(module, patches)
@@ -304,6 +303,180 @@ class MyGoLocaleCachePublishTest(unittest.TestCase):
             self.assertEqual(sentinel.read_text(encoding="utf-8"), "must-not-delete")
             leftovers = [p.name for p in cache_root.iterdir() if p.name.startswith((".stage-", ".broken-"))]
             self.assertEqual(leftovers, [])
+
+    def test_permission_error_on_ready_preserves_live_target_and_propagates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cache_root = tmp_path / "cache"
+            cache_root.mkdir()
+            module, patches = _make_module_and_patch(tmp_path)
+
+            with mock.patch.object(mygo_locale, "_resolve_patch_cache_root", return_value=cache_root):
+                source_live = mygo_locale._ensure_patched_source(module, patches)
+
+            key = mygo_locale._compute_cache_key(module["Version"], module["Sum"], patches)
+            target_dir = cache_root / key
+            ready_marker = target_dir / ".ready"
+            live_file = source_live / "hello.txt"
+            target_ino = target_dir.stat().st_ino
+            file_ino = live_file.stat().st_ino
+
+            real_read_bytes = Path.read_bytes
+            real_rename = os.rename
+            real_rmtree = shutil.rmtree
+            touched_target: list[str] = []
+
+            def denied_ready_read(self_path: Path) -> bytes:
+                if self_path == ready_marker:
+                    raise PermissionError(errno.EACCES, "sharing violation on .ready")
+                return real_read_bytes(self_path)
+
+            def spy_rename(src, dst, *args, **kwargs):
+                if Path(src).resolve() == target_dir.resolve() or Path(dst).resolve() == target_dir.resolve():
+                    touched_target.append(f"rename:{src}->{dst}")
+                return real_rename(src, dst, *args, **kwargs)
+
+            def spy_rmtree(path, *args, **kwargs):
+                if Path(path).resolve() == target_dir.resolve():
+                    touched_target.append(f"rmtree:{path}")
+                return real_rmtree(path, *args, **kwargs)
+
+            with (
+                mock.patch.object(mygo_locale, "_resolve_patch_cache_root", return_value=cache_root),
+                mock.patch.object(Path, "read_bytes", denied_ready_read),
+                mock.patch.object(mygo_locale.os, "rename", side_effect=spy_rename),
+                mock.patch.object(mygo_locale.shutil, "rmtree", side_effect=spy_rmtree),
+            ):
+                with self.assertRaises(PermissionError):
+                    mygo_locale._ensure_patched_source(module, patches)
+
+                # 直接调用持锁发布路径同样绝不可移离或删除活跃 target_dir。
+                stage_dir = cache_root / f".stage-{key}-direct"
+                stage_dir.mkdir()
+                (stage_dir / ".ready").write_text(key + "\n", encoding="utf-8")
+                with self.assertRaises(PermissionError):
+                    mygo_locale._publish_stage_dir(stage_dir, target_dir, source_live, key, locked=True)
+
+            self.assertEqual(touched_target, [], f".ready 遇 PermissionError 时绝不可重命名或删除活跃目录: {touched_target}")
+            self.assertEqual(target_dir.stat().st_ino, target_ino)
+            self.assertEqual(live_file.stat().st_ino, file_ino)
+            self.assertEqual(live_file.read_text(encoding="utf-8"), "after\n")
+            leftovers = [p.name for p in cache_root.iterdir() if p.name.startswith((".stage-", ".broken-"))]
+            self.assertEqual(leftovers, [])
+
+    def test_invalid_utf8_ready_marker_recovers_cleanly_under_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cache_root = tmp_path / "cache"
+            cache_root.mkdir()
+            module, patches = _make_module_and_patch(tmp_path)
+
+            key = mygo_locale._compute_cache_key(module["Version"], module["Sum"], patches)
+            corrupt_dir = cache_root / key
+            corrupt_source = corrupt_dir / f"{module['Path']}@{module['Version']}"
+            corrupt_source.mkdir(parents=True)
+            (corrupt_source / "stale.txt").write_text("bad", encoding="utf-8")
+            (corrupt_dir / ".ready").write_bytes(b"\xff\xfe\x00corrupt-utf8")
+
+            with mock.patch.object(mygo_locale, "_resolve_patch_cache_root", return_value=cache_root):
+                source = mygo_locale._ensure_patched_source(module, patches)
+
+            self.assertEqual((source / "hello.txt").read_text(encoding="utf-8"), "after\n")
+            self.assertFalse((source / "stale.txt").exists())
+            self.assertEqual((corrupt_dir / ".ready").read_text(encoding="utf-8").strip(), key)
+            leftovers = [p.name for p in cache_root.iterdir() if p.name.startswith((".stage-", ".broken-"))]
+            self.assertEqual(leftovers, [])
+
+    def test_second_rename_failure_cleans_safely_without_touching_unrelated_live_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cache_root = tmp_path / "cache"
+            cache_root.mkdir()
+            module, patches = _make_module_and_patch(tmp_path)
+
+            key = mygo_locale._compute_cache_key(module["Version"], module["Sum"], patches)
+            target_dir = cache_root / key
+            target_dir.mkdir()
+            (target_dir / "partial.tmp").write_text("corrupt", encoding="utf-8")
+
+            unrelated_dir = cache_root / "v1.0.0-other-live"
+            unrelated_dir.mkdir()
+            unrelated_sentinel = unrelated_dir / "alive.txt"
+            unrelated_sentinel.write_text("keep-alive", encoding="utf-8")
+            unrelated_ino = unrelated_dir.stat().st_ino
+
+            real_rename = os.rename
+            rename_calls: list[tuple[Path, Path]] = []
+
+            def fail_second_publish(src, dst, *args, **kwargs):
+                src_p, dst_p = Path(src), Path(dst)
+                rename_calls.append((src_p, dst_p))
+                # 第 1 次 stage->target 命中真实 ENOTEMPTY/EEXIST；第 2 次 target->broken 正常隔离；
+                # 第 3 次（第二次发布 stage->target）模拟并发出现新目录或权限失败，验证只清理 stage/broken 且不碰无关目录。
+                if dst_p == target_dir and src_p.name.startswith(".stage-") and len(rename_calls) >= 3:
+                    raise PermissionError(errno.EACCES, "simulated second rename failure")
+                return real_rename(src, dst, *args, **kwargs)
+
+            with (
+                mock.patch.object(mygo_locale, "_resolve_patch_cache_root", return_value=cache_root),
+                mock.patch.object(mygo_locale.os, "rename", side_effect=fail_second_publish),
+            ):
+                with self.assertRaises(PermissionError):
+                    mygo_locale._ensure_patched_source(module, patches)
+
+            self.assertGreaterEqual(len(rename_calls), 3)
+            self.assertEqual(unrelated_dir.stat().st_ino, unrelated_ino)
+            self.assertEqual(unrelated_sentinel.read_text(encoding="utf-8"), "keep-alive")
+            leftovers = [p.name for p in cache_root.iterdir() if p.name.startswith((".stage-", ".broken-"))]
+            self.assertEqual(leftovers, [], f"第二次重命名失败后不应残留临时目录: {leftovers}")
+
+    def test_patch_toctou_single_read_keeps_cache_key_and_applied_content_consistent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cache_root = tmp_path / "cache"
+            cache_root.mkdir()
+            module, patches = _make_module_and_patch(tmp_path)
+            patch_path = patches[0]
+
+            expected_first_bytes = mygo_locale._read_patch_lf(patch_path)
+            expected_key = mygo_locale._compute_cache_key_from_snapshots(
+                module["Version"],
+                module["Sum"],
+                ((patch_path.name, expected_first_bytes),),
+            )
+
+            mutated_patch = (
+                "diff --git a/hello.txt b/hello.txt\n"
+                "--- a/hello.txt\n"
+                "+++ b/hello.txt\n"
+                "@@ -1 +1 @@\n"
+                "-before\n"
+                "+mutated-after\n"
+            )
+            real_read_patch_lf = mygo_locale._read_patch_lf
+            read_count = 0
+
+            def mutate_after_first_read(p: Path) -> bytes:
+                nonlocal read_count
+                data = real_read_patch_lf(p)
+                if p == patch_path:
+                    read_count += 1
+                    if read_count == 1:
+                        # 首次读取后立即篡改磁盘上的 patch，验证不会二次读盘导致缓存键与实际应用补丁漂移。
+                        p.write_text(mutated_patch, encoding="utf-8")
+                return data
+
+            with (
+                mock.patch.object(mygo_locale, "_resolve_patch_cache_root", return_value=cache_root),
+                mock.patch.object(mygo_locale, "_read_patch_lf", side_effect=mutate_after_first_read),
+            ):
+                source = mygo_locale._ensure_patched_source(module, patches)
+
+            expected_target = cache_root / expected_key
+            self.assertEqual(read_count, 1, "每个补丁文件在 _ensure_patched_source 中只能读取一次")
+            self.assertEqual(source, expected_target / f"{module['Path']}@{module['Version']}")
+            self.assertEqual((source / "hello.txt").read_text(encoding="utf-8"), "after\n")
+            self.assertEqual((expected_target / ".ready").read_text(encoding="utf-8").strip(), expected_key)
 
 
 if __name__ == "__main__":

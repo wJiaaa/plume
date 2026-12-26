@@ -13,7 +13,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 // AddAttachmentsFromDialog 弹系统文件选择框添加图片、文本或任意本地文件附件（默认当前激活窗格）。
@@ -244,7 +243,19 @@ func (s *Controller) TryPasteClipboardImageFor(cp *state.ChatPane) bool {
 }
 
 func (s *Controller) tryPasteClipboardMessageFor(cp *state.ChatPane) bool {
-	c := theme.TryCurrentUI()
+	var c *ui.Context
+	if s.App != nil {
+		if cp != nil {
+			if win := s.App.WindowForPaneID(cp.ID); win != nil {
+				c = win.UICtx
+			}
+		}
+		if c == nil {
+			if mw := s.App.MainWindow(); mw != nil {
+				c = mw.UICtx
+			}
+		}
+	}
 	if c == nil {
 		return false
 	}

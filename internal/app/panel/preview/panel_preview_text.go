@@ -412,6 +412,7 @@ func (a *view) bindPreviewRevealHighlight(st *TabState, ed *editor.State, pal ui
 	alive := true
 	lastLine := -1
 	var lastAt time.Time
+	var lastJumpGen uint64
 
 	stopTimer := func() {
 		if cancel != nil {
@@ -443,7 +444,7 @@ func (a *view) bindPreviewRevealHighlight(st *TabState, ed *editor.State, pal ui
 		}
 		if st.RevealLine <= 0 || st.TextSlice == SliceTail {
 			stopTimer()
-			lastLine, lastAt = 0, time.Time{}
+			lastLine, lastAt, lastJumpGen = 0, time.Time{}, 0
 			st.RevealLine = 0
 			st.RevealAt = time.Time{}
 			ed.LineBackgrounds = nil
@@ -452,7 +453,7 @@ func (a *view) bindPreviewRevealHighlight(st *TabState, ed *editor.State, pal ui
 		lineIdx := st.RevealLine - 1
 		if ed.Buffer != nil && lineIdx >= ed.Buffer.LineCount() {
 			stopTimer()
-			lastLine, lastAt = 0, time.Time{}
+			lastLine, lastAt, lastJumpGen = 0, time.Time{}, 0
 			st.RevealLine = 0
 			st.RevealAt = time.Time{}
 			ed.LineBackgrounds = nil
@@ -462,17 +463,17 @@ func (a *view) bindPreviewRevealHighlight(st *TabState, ed *editor.State, pal ui
 		if st.RevealAt.IsZero() {
 			st.RevealAt = now
 		}
-		if st.RevealLine == lastLine && st.RevealAt.Equal(lastAt) {
+		if st.RevealLine == lastLine && st.RevealAt.Equal(lastAt) && st.JumpGen == lastJumpGen {
 			return
 		}
 		stopTimer()
-		lastLine, lastAt = st.RevealLine, st.RevealAt
+		lastLine, lastAt, lastJumpGen = st.RevealLine, st.RevealAt, st.JumpGen
 
 		alpha, wait, done := computeAlpha(now)
 		if done {
 			st.RevealLine = 0
 			st.RevealAt = time.Time{}
-			lastLine, lastAt = 0, time.Time{}
+			lastLine, lastAt, lastJumpGen = 0, time.Time{}, 0
 			ed.LineBackgrounds = nil
 			return
 		}
@@ -486,7 +487,7 @@ func (a *view) bindPreviewRevealHighlight(st *TabState, ed *editor.State, pal ui
 					return
 				}
 				if st.RevealLine <= 0 {
-					lastLine, lastAt = 0, time.Time{}
+					lastLine, lastAt, lastJumpGen = 0, time.Time{}, 0
 					ed.LineBackgrounds = nil
 					ed.Refresh()
 					return
@@ -495,7 +496,7 @@ func (a *view) bindPreviewRevealHighlight(st *TabState, ed *editor.State, pal ui
 				if finished {
 					st.RevealLine = 0
 					st.RevealAt = time.Time{}
-					lastLine, lastAt = 0, time.Time{}
+					lastLine, lastAt, lastJumpGen = 0, time.Time{}, 0
 					ed.LineBackgrounds = nil
 					ed.Refresh()
 					return

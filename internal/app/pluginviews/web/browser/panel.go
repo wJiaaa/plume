@@ -241,7 +241,7 @@ func BuildPanel(v pluginsurface.View, deps Deps) {
 		return snap.activeTab.ID
 	})
 	stackSuppressedMemo := ui.NewMemo(func() bool {
-		return !panelReadShown(v)
+		return !panelReadShown(v) || (c != nil && c.WindowHidden().Get())
 	})
 
 	ui.Column().Key(st.kp).Style(

@@ -8,11 +8,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/workspace/approval"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -140,7 +140,7 @@ func (a *view) buildPermissionTriggerFor(iconOnly bool, cp *state.ChatPane) {
 		Children: func(_ primitive.InteractiveState) {
 			ui.Box().Style(s.TextColor(permFg(true, func(cur theme.Palette) s.Color { return cur.Icon })), s.NoShrink(true)).Children(func() {
 				ui.DynamicOn(iconKindMemo.Get, func(icon *ui.SVG) {
-					kit.AnimatedIcon(paneScopedKey(cp, "composer-perm-ico"), icon, 14, s.Color{}, activeHover)
+					action.AnimatedIcon(paneScopedKey(cp, "composer-perm-ico"), icon, 14, s.Color{}, activeHover)
 				})
 			})
 			if !iconOnly {
@@ -155,7 +155,7 @@ func (a *view) buildPermissionTriggerFor(iconOnly bool, cp *state.ChatPane) {
 					s.TextColor(permFg(true, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 					s.SingleLine(true),
 				)
-				kit.DropdownChevron(
+				action.DropdownChevron(
 					paneScopedKey(cp, "composer-perm-chev"),
 					func() bool { return snapMemo.Get().menuOpen },
 					12,

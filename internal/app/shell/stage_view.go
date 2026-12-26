@@ -552,13 +552,24 @@ func (a *app) buildStagePaneTitleControls(palRes ui.Reader[theme.Palette], req d
 	a.sessions.BuildChatTitleControlForPane(req.SessionID, cp)
 	ui.Spacer().Style(s.MinWidth(4))
 	if req.SessionID != "" {
-		if req.Focused && cp.StageW > 0 {
-			mainWin := a.MainWindow()
-			if _, changed := mainWin.EnvCard.SyncStageWidthQuiet(cp.StageW); changed {
-				ui.Current().Post(mainWin.EnvCard.Touch)
-			}
+		// 仅将环境开关按钮纳入 Focused 重建键，切焦时立即重绑 ToggleBtn 与按下态且不中断非焦点关闭按钮点击。
+		type envToggleKey struct {
+			sid     string
+			focused bool
 		}
-		deskoverlays.BuildEnvironmentToggleFor(&a.App, &a.desktop.overlays, req.SessionID, "split-"+keySuffix+"-", req.Focused)
+		ui.DynamicOn(func() envToggleKey {
+			_ = a.WatchStageNav()
+			return envToggleKey{sid: req.SessionID, focused: a.IsActivePane(cp)}
+		}, func(k envToggleKey) {
+			stageW := cmp.Or(cp.StageW, req.Width)
+			if k.focused && stageW > 0 {
+				mainWin := a.MainWindow()
+				if _, changed := mainWin.EnvCard.SyncStageWidthQuiet(stageW); changed {
+					ui.Current().Post(mainWin.EnvCard.Touch)
+				}
+			}
+			deskoverlays.BuildEnvironmentToggleFor(&a.App, &a.desktop.overlays, k.sid, "split-"+keySuffix+"-", k.focused)
+		})
 	}
 	if req.Split && req.OnClose != nil {
 		action.IconButton(action.IconSpec{

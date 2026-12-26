@@ -9,8 +9,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	deskbridge "plume/internal/app/desktop/bridge"
+	deskupdater "plume/internal/app/desktop/updater"
 	deskwin "plume/internal/app/desktop/windows"
 	panelpreview "plume/internal/app/panel/preview"
 	setdialog "plume/internal/app/settings/dialog"
@@ -24,33 +27,73 @@ import (
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
-func (a *app) syncPluginUIFrame() {
+func (a *app) syncPluginUIFrame(modals deskbridge.MainModalState) {
 	if a.pluginUIMgr == nil {
 		return
 	}
 	a.pluginUIMgr.SyncTheme()
-	modals := a.mainModalState()
+	// 仅在真正阻塞键盘焦点的模态（HasBackdrop）打开时让外部 HTML 插件页/面板退出 placement；
+	// 侧栏右键菜单、下拉菜单与自动补全不再触发插件网页闪白，且 SlotSettings 继续豁免自身设置弹窗遮挡。
 	secondaryAboveSettings := modals.OccludesSettingsWebView()
-	mainModalOpen := secondaryAboveSettings || a.hasMainNonSettingsOverlayOpen()
-	a.pluginUIMgr.SetOcclusionState(mainModalOpen, modals.Settings, secondaryAboveSettings)
+	a.pluginUIMgr.SetOcclusionState(secondaryAboveSettings, modals.Settings, secondaryAboveSettings)
 }
 
-func (a *app) hasMainNonSettingsOverlayOpen() bool {
+func (a *app) watchMainNonSettingsOverlayOpen() bool {
 	mainWin := a.MainWindow()
+	if mainWin.WatchAnyPanePopoverOpen() || mainWin.WatchNotifyOpen() {
+		return true
+	}
+	_ = a.UpdRev()
+	if deskupdater.IsHeaderUpdatePopoverOpen(&a.App) {
+		return true
+	}
+	sb := a.SidebarSignals()
+	if _ = sb.WatchMenus(); a.hasMainSidebarMenuOpen() {
+		return true
+	}
+	if _ = sb.WatchShortcuts(); a.SessionList.Shortcuts.HasOverlay() {
+		return true
+	}
+	_ = a.Workspace.WatchProjectPickerRev()
+	if a.Workspace.ProjectPickerOpen && (a.Workspace.ProjectPickerWindowID == "" || a.Workspace.ProjectPickerWindowID == state.MainWindowID) {
+		return true
+	}
+	_ = a.Workspace.WatchBranchMenuRev()
+	if a.Workspace.BranchMenuOpen && (a.Workspace.BranchMenuWindowID == "" || a.Workspace.BranchMenuWindowID == state.MainWindowID) {
+		return true
+	}
+	_ = a.PluginsSignals().WatchUIMount()
+	if a.extUI.HasFooterPopoverOpen() || (mainWin.ActivePluginRailPage != "" && a.extUI.HasRailPageOverlay(mainWin.ActivePluginRailPage)) {
+		return true
+	}
+	pSig := a.PanelSignals()
+	_ = pSig.WatchPanelModal()
+	_ = pSig.WatchFrame()
+	if a.panelCtrl.HasAddMenuOpen() || a.panelCtrl.HasStartPaneMenuOpen() || a.hasOpenPreviewTreePopover() {
+		return true
+	}
+	cs := a.Composer.ComposerSignals()
+	if _ = cs.WatchDraftRev(); a.Composer.QuotePreviewID != "" {
+		return true
+	}
+	if _ = cs.WatchAutocompleteRev(); a.Composer.Ac.Open {
+		return true
+	}
+	if _ = mainWin.EnvCard.Version(); mainWin.EnvCard.HasOpenMenu() || mainWin.EnvCard.OverlayOpen {
+		return true
+	}
+	if _ = mainWin.EnvRuntime.Version(); mainWin.EnvRuntime.HasOpenMenu() {
+		return true
+	}
+	if _ = a.AgentRuntime.Workflow.WatchPlanModeRev(); a.AgentRuntime.Workflow.HasOpenPopover() {
+		return true
+	}
+	return false
+}
+
+func (a *app) hasMainSidebarMenuOpen() bool {
 	menuInMain := a.SessionList.Menu != nil && (a.SessionList.Menu.WindowID == "" || a.SessionList.Menu.WindowID == state.MainWindowID)
-	pickerInMain := a.Workspace.ProjectPickerOpen && (a.Workspace.ProjectPickerWindowID == "" || a.Workspace.ProjectPickerWindowID == state.MainWindowID)
-	branchInMain := a.Workspace.BranchMenuOpen && (a.Workspace.BranchMenuWindowID == "" || a.Workspace.BranchMenuWindowID == state.MainWindowID)
-	return menuInMain || a.Workspace.ProjectMenu != nil ||
-		a.SessionList.Groups.Menu != nil || a.SessionList.ProjectSortMenuOpen || a.SessionList.Shortcuts.HasOverlay() ||
-		pickerInMain || branchInMain ||
-		mainWin.HasAnyPanePopoverOpen() ||
-		mainWin.NotifyOpen || a.extUI.HasFooterPopoverOpen() ||
-		a.panelCtrl.HasAddMenuOpen() ||
-		a.Composer.QuotePreviewID != "" || a.Composer.Ac.Open ||
-		mainWin.EnvCard.HasOpenMenu() || mainWin.EnvCard.OverlayOpen ||
-		a.AgentRuntime.Workflow.HasOpenPopover() ||
-		a.hasOpenPreviewTreePopover() || mainWin.EnvRuntime.HasOpenMenu() ||
-		(mainWin.ActivePluginRailPage != "" && a.extUI.HasRailPageOverlay(mainWin.ActivePluginRailPage))
+	return menuInMain || a.Workspace.ProjectMenu != nil || a.SessionList.Groups.Menu != nil || a.SessionList.ProjectSortMenuOpen
 }
 
 func (a *app) hasOpenPreviewTreePopover() bool {
@@ -61,13 +104,12 @@ func (a *app) hasOpenPreviewTreePopover() bool {
 	return ok && ref.Kind == string(state.PanelPreview) && panelpreview.HasOpenTreePopover(&a.panels.preview, ref.ID)
 }
 
-func (a *app) hasAnyOverlayOpen() bool {
-	return a.hasModalBackdropOpen() || a.hasMainNonSettingsOverlayOpen()
+func (a *app) watchAnyOverlayOpen() bool {
+	return a.watchModalBackdropOpen() || a.watchMainNonSettingsOverlayOpen()
 }
 
-func (a *app) watchAnyOverlayOpen() bool {
-	_ = a.WatchOverlayVersion()
-	return a.hasAnyOverlayOpen()
+func (a *app) hasAnyOverlayOpen() bool {
+	return ui.Untrack(a.watchAnyOverlayOpen)
 }
 
 // onMainWindowFocused 在主窗口重获焦点时失效外部命令缓存、刷新当前项目配置，并在命令/常规设置页打开时立即重扫磁盘。
@@ -178,7 +220,7 @@ func (a *app) initScreenHost(pluginRT *pluginruntime.Runtime, dataDir string) {
 		ResolvePluginOwnedRoots: pluginRT.PluginOwnedRoots,
 	})
 	pluginRT.SetShortcutGestureIssuer(a.pluginUIMgr.NewActivePluginGestureIssuer(pluginRT.InstanceGeneration))
-	if a.MainWindow().OnboardingOpen {
+	if a.MainWindow().IsOnboardingOpen() {
 		a.screenHost.SetShortcutsSuspended(true)
 	}
 }

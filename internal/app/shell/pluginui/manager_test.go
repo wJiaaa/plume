@@ -432,6 +432,24 @@ func TestModalOccludedAndSyncThemeDedup(t *testing.T) {
 		t.Fatal("all slots must recover after occlusion clears")
 	}
 
+	// T16：HasModalBackdrop 仅对主窗键盘阻塞模态（设置主弹窗或阻断模态）返回 true，轻量非模态浮层不误报。
+	mgr.SetOcclusionState(true, false, false)
+	if mgr.HasModalBackdrop() {
+		t.Fatal("non-modal main overlay alone must not set HasModalBackdrop")
+	}
+	mgr.SetOcclusionState(false, true, false)
+	if !mgr.HasModalBackdrop() {
+		t.Fatal("settingsModalOpen must set HasModalBackdrop")
+	}
+	mgr.SetOcclusionState(false, false, true)
+	if !mgr.HasModalBackdrop() {
+		t.Fatal("secondaryAboveSettings must set HasModalBackdrop")
+	}
+	mgr.SetOcclusionState(false, false, false)
+	if mgr.HasModalBackdrop() {
+		t.Fatal("HasModalBackdrop must clear when all modals close")
+	}
+
 	lightCSS := BuildPaletteCSS(theme.Compute(false, s.Color{}, 0.5))
 	dark := theme.Compute(true, s.Color{}, 0.5)
 	darkCSS := BuildPaletteCSS(dark)

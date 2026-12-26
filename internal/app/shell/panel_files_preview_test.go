@@ -143,7 +143,7 @@ func TestFilesPanelRenameCopyConflictAtomicRestoreAndDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	panelfiles.MoveOrCopyFilePaths(&h.app.App, &h.app.panels.files, st, []string{renamed}, dstDir, false, false)
-	if h.app.MainWindow().Confirms.FileConflict == nil {
+	if h.app.MainWindow().Confirms.PeekFileConflict() == nil {
 		t.Fatal("目标存在同名文件时应触发替换确认弹窗")
 	}
 	h.app.MainWindow().Confirms.SetFileConflict(nil)
@@ -177,7 +177,7 @@ func TestFilesPanelRenameCopyConflictAtomicRestoreAndDelete(t *testing.T) {
 
 	// 永久删除确认后删除磁盘文件并联动关闭已打开的预览标签。
 	panelfiles.RequestPermanentDeleteFiles(&h.app.App, &h.app.panels.files, st, []string{renamed})
-	if h.app.MainWindow().Confirms.FileDelete == nil {
+	if h.app.MainWindow().Confirms.PeekFileDelete() == nil {
 		t.Fatal("永久删除应打开确认弹窗")
 	}
 	panelfiles.ConfirmPermanentDeleteFiles(&h.app.App, &h.app.panels.files)

@@ -196,7 +196,7 @@ func (a *view) environmentHostFor(
 			Running:    a.app.IsRunning(sessionID),
 			Reduced:    a.app.ReduceMotion(),
 			Prefs: func() envview.Prefs {
-				return a.app.EnvPrefs()
+				return a.app.Prefs.EnvironmentCardPrefs()
 			},
 			OnSavePrefs:     a.saveEnvironmentCardPrefs,
 			Mode:            envview.ResolveCardMode(envState.LastStageWidth),

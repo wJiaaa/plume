@@ -100,7 +100,7 @@ func StatusIsland(opts Options) ui.Element {
 		avail := availWMemo.Get()
 		narrow := narrowMemo.Get()
 		phrase := composePillPhrase(sn.Headline, sn.Activity)
-		phraseW := measureSingleLineWidth(c, phrase, theme.FontCaption, theme.WeightMedium)
+		phraseW := measureSingleLineWidth(phrase, theme.FontCaption, theme.WeightMedium)
 
 		w := float32(34) + liveRingSize + 7 + 13 + 7
 		if mw := pillMascotClusterWidth(sn.Items); mw > 0 {
@@ -108,13 +108,13 @@ func StatusIsland(opts Options) ui.Element {
 		}
 		w += phraseW + 10
 		if sn.Elapsed != "" && !(narrow && sn.QuickAction != nil) {
-			w += measureSingleLineWidth(c, sn.Elapsed, theme.FontLabel, theme.WeightRegular) + 10 + islandElapsedGapExtra
+			w += measureSingleLineWidth(sn.Elapsed, theme.FontLabel, theme.WeightRegular) + 10 + islandElapsedGapExtra
 		}
 		if sn.QuickAction != nil {
 			if narrow {
 				w += 24 + 6
 			} else {
-				w += measureSingleLineWidth(c, sn.QuickAction.Label, theme.FontLabel, theme.WeightMedium) + 30 + 8
+				w += measureSingleLineWidth(sn.QuickAction.Label, theme.FontLabel, theme.WeightMedium) + 30 + 8
 			}
 		}
 		maxW := min(islandMaxPillWidth, avail)

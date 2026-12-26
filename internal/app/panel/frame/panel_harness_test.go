@@ -22,7 +22,6 @@ import (
 	panelplan "plume/internal/app/panel/plan"
 	panelpreview "plume/internal/app/panel/preview"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
@@ -180,7 +179,7 @@ func newPanelHarness(t *testing.T) *panelHarness {
 					}
 					a.PendingToasts = a.PendingToasts[:0]
 				}
-				p := kit.PlumePalette(rk.dark, state.AccentPresets[0].Color, 0.5)
+				p := theme.Compute(rk.dark, state.AccentPresets[0].Color, 0.5)
 				p.Reduced = a.ReduceMotion()
 				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 					if rk.open {

@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
@@ -97,8 +98,8 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 			cardKey := fmt.Sprintf("%s:%s", targetSessionID, persistKey)
 			block, cardSig, ok := resolveChoiceBlock(ownerMsg, targetSessionID, cardKey, code)
 			locale := ""
-			if cur := activeUICtx(c); cur != nil {
-				locale = cur.Locale()
+			if c != nil {
+				locale = c.Locale()
 			}
 			if !ok {
 				return choiceRenderKey{code: code, done: done, persistKey: persistKey, cardKey: cardKey, locale: locale}
@@ -164,7 +165,7 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 				return
 			}
 			before := a.app.AgentRuntime.Workflow.ChoicePicking[w.cardKey]
-			if lbl := a.resolveChoicePicking(c, view, w.cardKey, &cancelSettle, func() { settleRev.Set(settleRev.Peek() + 1) }); lbl == "" && before.StartedAt > 0 {
+			if lbl := a.resolveChoicePicking(view, w.cardKey, &cancelSettle, func() { settleRev.Set(settleRev.Peek() + 1) }); lbl == "" && before.StartedAt > 0 {
 				settleRev.Set(settleRev.Peek() + 1)
 			}
 		})
@@ -243,7 +244,7 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 							a.app.ViewSignal(targetSessionID, view).BumpMeta()
 						},
 						Children: func(_ primitive.InteractiveState) {
-							kit.AnimatedIconGroup("choice-close-ico-"+renderKey, icons.Close, 16, s.Color{})
+							action.AnimatedIconGroup("choice-close-ico-"+renderKey, icons.Close, 16, s.Color{})
 						},
 					})
 				}
@@ -329,15 +330,13 @@ func (a *view) renderChoiceOptionButton(
 }
 
 // resolveChoicePicking 维护点击后的瞬时已选过渡态，对齐 Electron SETTLE_MS(1000ms) 结算释放逻辑。
-func (a *view) resolveChoicePicking(c *ui.Context, view *state.SessionView, cardKey string, cancelSettle *func(), onExpire func()) string {
+func (a *view) resolveChoicePicking(view *state.SessionView, cardKey string, cancelSettle *func(), onExpire func()) string {
 	pick, ok := a.app.AgentRuntime.Workflow.ChoicePicking[cardKey]
 	if !ok || pick.StartedAt <= 0 {
 		return ""
 	}
-	now := time.Now()
-	if cur := activeUICtx(c); cur != nil {
-		now = cur.Now()
-	}
+	c := ui.Current()
+	now := c.Now()
 	nowMs := now.UnixMilli()
 	running := view.Cancel != nil
 	queued := len(view.Queue) > 0
@@ -366,19 +365,17 @@ func (a *view) resolveChoicePicking(c *ui.Context, view *state.SessionView, card
 		delete(a.app.AgentRuntime.Workflow.ChoicePicking, cardKey)
 		return ""
 	}
-	if cur := activeUICtx(c); cur != nil {
-		if *cancelSettle != nil {
-			(*cancelSettle)()
-		}
-		wait := time.Duration(choiceSettleMS-elapsed) * time.Millisecond
-		*cancelSettle = cur.After(wait, func() {
-			*cancelSettle = nil
-			if onExpire != nil {
-				onExpire()
-			}
-			a.app.ViewSignal(view.Id, view).BumpMeta()
-		})
+	if *cancelSettle != nil {
+		(*cancelSettle)()
 	}
+	wait := time.Duration(choiceSettleMS-elapsed) * time.Millisecond
+	*cancelSettle = c.After(wait, func() {
+		*cancelSettle = nil
+		if onExpire != nil {
+			onExpire()
+		}
+		a.app.ViewSignal(view.Id, view).BumpMeta()
+	})
 	return pick.Label
 }
 

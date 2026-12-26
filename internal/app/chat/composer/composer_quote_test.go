@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/tokens/theme"
 )
@@ -175,7 +174,7 @@ func TestComposerInlineQuoteChipsFlowUndoAndPreviewAnchor(t *testing.T) {
 
 	// 7. 窄栏（360px 侧边子会话宽度）下芯片宽度自动钳制不溢出。
 	narrow := ui.NewTester(func() {
-		p := kit.PlumePalette(true, theme.AccentBlue, 0.5)
+		p := theme.Compute(true, theme.AccentBlue, 0.5)
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Justify(s.End)).Children(func() {
 			v.buildComposerFor(PersistentOptions{}, cp)
 		})

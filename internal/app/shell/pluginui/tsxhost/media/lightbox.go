@@ -284,12 +284,14 @@ func (ctrl *plumeLightboxCtrl) enterOverlayOnce() {
 	if !ctrl.overlayEntered {
 		ctrl.overlayEntered = true
 		ctrl.h.enterOverlay()
+		ctrl.h.enterModal()
 	}
 }
 
 func (ctrl *plumeLightboxCtrl) leaveOverlayOnce() {
 	if ctrl.overlayEntered {
 		ctrl.overlayEntered = false
+		ctrl.h.leaveModal()
 		ctrl.h.leaveOverlay()
 	}
 }

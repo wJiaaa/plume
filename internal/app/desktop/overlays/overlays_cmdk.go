@@ -52,7 +52,7 @@ func (a *view) buildCmdKOverlayBody(
 	scrollSt := kit.EnsureScroll(&win.CmdK.Scroll)
 
 	closeCmdK := func() {
-		if !win.CmdK.Open {
+		if !win.CmdK.IsOpen() {
 			return
 		}
 		win.CmdK.Close()
@@ -71,7 +71,7 @@ func (a *view) buildCmdKOverlayBody(
 	keysMemo := ui.NewMemoFunc(func() []string { return snapMemo.Get().keys }, slices.Equal)
 
 	execEntry := func(e CmdKEntry) {
-		if !win.CmdK.Open {
+		if !win.CmdK.IsOpen() {
 			return
 		}
 		win.CmdK.Close()
@@ -106,7 +106,7 @@ func (a *view) buildCmdKOverlayBody(
 			firstOpenWatch = false
 			if nextOpen {
 				c.Post(func() {
-					if win.CmdK.Open {
+					if win.CmdK.IsOpen() {
 						if a.host.OnCmdKOpened != nil {
 							a.host.OnCmdKOpened()
 						}
@@ -123,7 +123,7 @@ func (a *view) buildCmdKOverlayBody(
 		}
 		pointerGate.Reset()
 		c.Post(func() {
-			if win.CmdK.Open {
+			if win.CmdK.IsOpen() {
 				if a.host.OnCmdKOpened != nil {
 					a.host.OnCmdKOpened()
 				}
@@ -137,7 +137,7 @@ func (a *view) buildCmdKOverlayBody(
 	dialog.Build(overlay.DialogHostSpec{
 		BackdropKey: "cmdk-backdrop", HostKey: "cmdk-host",
 		OnBackdropPress: func(down bool) {
-			if down && win.CmdK.Open {
+			if down && win.CmdK.IsOpen() {
 				closeCmdK()
 			}
 		},
@@ -158,7 +158,7 @@ func (a *view) buildCmdKOverlayBody(
 			card.OverlayShortcut(ui.Cmd, ui.KeyK, closeCmdK)
 		})
 		card.OnPointerMove(func(px, py float32) {
-			if !win.CmdK.Open || animating.Peek() {
+			if !win.CmdK.IsOpen() || animating.Peek() {
 				return
 			}
 			pointerGate.ObserveMove(card, px, py)
@@ -198,7 +198,7 @@ func (a *view) buildCmdKOverlayBody(
 					scrollActiveIntoView(next)
 				}
 				searchInput.OnTextKey(func(k ui.TextKey) bool {
-					if !win.CmdK.Open {
+					if !win.CmdK.IsOpen() {
 						return false
 					}
 					entries := snapMemo.Peek().entries
@@ -318,7 +318,7 @@ func (a *view) buildCmdKRow(
 			},
 			OnHover: func(in bool) {
 				hoveredSig.Set(in)
-				if !in || !win.CmdK.Open || animating.Peek() || !pointerGate.CanHoverSelect() {
+				if !in || !win.CmdK.IsOpen() || animating.Peek() || !pointerGate.CanHoverSelect() {
 					return
 				}
 				if _, idx, ok := snapMemo.Peek().lookup(rowKey); ok && activeSig.Peek() != idx {
@@ -332,7 +332,7 @@ func (a *view) buildCmdKRow(
 			},
 			Children: func(_ primitive.InteractiveState) {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
-					kit.AnimatedIcon("cmdk-ic-"+rowKey, initEntry.Icon, 15, s.Color{}, func() bool {
+					action.AnimatedIcon("cmdk-ic-"+rowKey, initEntry.Icon, 15, s.Color{}, func() bool {
 						return isSelected() || hoveredSig.Get()
 					})
 					ui.Text(func() string { return curEntry().Title }).Style(
@@ -347,7 +347,7 @@ func (a *view) buildCmdKRow(
 			},
 		})
 		row.OnPointerMove(func(lx, ly float32) {
-			if !win.CmdK.Open || animating.Peek() {
+			if !win.CmdK.IsOpen() || animating.Peek() {
 				return
 			}
 			if pointerGate.OnPointerMove(row, lx, ly) {

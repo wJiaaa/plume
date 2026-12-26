@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
@@ -40,7 +39,7 @@ func TestPeerInboxProtectedApprovalHidesFeedbackBox(t *testing.T) {
 		RespCh:        respCh,
 		AllowFeedback: false,
 	}}
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 	v := newView(a, &Host{})
 	msgs := locales.In("zh-Hans")
 
@@ -99,7 +98,7 @@ func TestApprovalCardFourExitButtonsAllowAlwaysAndFeedbackSubmit(t *testing.T) {
 			Subject:     "write:/tmp/scope-only-dir",
 			AllowAlways: true,
 		}, respCh, time.Time{})
-		p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+		p := theme.Compute(false, s.Hex("#339cff"), 0)
 		v := newView(a, &Host{})
 
 		tt := ui.NewTester(func() {
@@ -171,7 +170,7 @@ func TestApprovalCardFourExitButtonsAllowAlwaysAndFeedbackSubmit(t *testing.T) {
 			Subject:     "bash:/tmp/ws:go test ./...",
 			AllowAlways: false,
 		}, respCh, time.Time{})
-		p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+		p := theme.Compute(false, s.Hex("#339cff"), 0)
 		v := newView(a, &Host{})
 
 		tt := ui.NewTester(func() {
@@ -217,7 +216,7 @@ func TestApprovalCardPopupCooldownAndProtectedEnterFocusGuard(t *testing.T) {
 			Title:     "允许运行测试？",
 			Detail:    "go test ./...",
 		}, respCh, time.Time{})
-		p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+		p := theme.Compute(false, s.Hex("#339cff"), 0)
 		v := newView(a, &Host{})
 		var neutralBtn ui.Element
 
@@ -284,7 +283,7 @@ func TestApprovalCardPopupCooldownAndProtectedEnterFocusGuard(t *testing.T) {
 			BypassNonExempt: true,
 			AllowAlways:     false,
 		}, respCh, time.Time{})
-		p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+		p := theme.Compute(false, s.Hex("#339cff"), 0)
 		v := newView(a, &Host{})
 		var neutralBtn ui.Element
 
@@ -349,7 +348,7 @@ func TestApprovalSnippetCodeBoxFollowsLiveLocale(t *testing.T) {
 		Detail:    strings.Repeat("echo hello\n", 14),
 	}, respCh, time.Time{})
 
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 	p.Reduced = true
 	v := newView(a, &Host{})
 	rootBuilds := 0

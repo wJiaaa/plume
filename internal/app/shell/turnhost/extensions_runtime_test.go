@@ -465,12 +465,12 @@ func TestExtensionsHubCachePluginDataSkillsAndMemoryLimit(t *testing.T) {
 	if err := os.WriteFile(bigPath, []byte(bigContent), 0o600); err != nil {
 		t.Fatalf("写入大记忆文件失败: %v", err)
 	}
-	memHintSig := s.PluginsSignals().MemoryHintRev
+	memHintSig := s.AgentRuntime.MemoryPreview.HintRevSignal()
 	extHubSig := s.PluginsSignals().ExtHubRev
 	beforeMemHint := memHintSig.Peek()
 	OpenMemoryFilePreview(s, bigPath, "超大记忆")
 	if !s.AgentRuntime.MemoryPreview.Open || memHintSig.Peek() <= beforeMemHint {
-		t.Fatalf("OpenMemoryFilePreview 应打开弹窗并推进 MemoryHintRev: open=%v rev=%d->%d", s.AgentRuntime.MemoryPreview.Open, beforeMemHint, memHintSig.Peek())
+		t.Fatalf("OpenMemoryFilePreview 应打开弹窗并推进 MemoryPreview 修订号: open=%v rev=%d->%d", s.AgentRuntime.MemoryPreview.Open, beforeMemHint, memHintSig.Peek())
 	}
 	mktDeps := marketOpsDeps(s, nil)
 	if mktDeps.SyncHubState == nil {

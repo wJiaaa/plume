@@ -76,11 +76,19 @@ func TestPlanMainWindowVibrancyAllPlatforms(t *testing.T) {
 		}
 	})
 
-	t.Run("win11_22h2_pref_on_keeps_tabbed", func(t *testing.T) {
+	t.Run("win11_22h2_pref_on_hidden_create_for_dcomp_probe", func(t *testing.T) {
 		opts := mygo.WindowOptions{TitleBarStyle: mygo.TitleBarHidden, HideWindowButtons: true}
 		plan := planMainWindowVibrancy(&opts, "windows", 10, 22621, true, false)
-		if opts.Vibrancy != mygo.VibrancyTabbed || opts.Hidden || plan.clearInitial || plan.showAfterSetup {
-			t.Fatalf("Win11 22H2+ 偏好开启方案异常：opts.Vibrancy=%q hidden=%v plan=%+v", opts.Vibrancy, opts.Hidden, plan)
+		if opts.Vibrancy != mygo.VibrancyTabbed || !opts.Hidden || plan.clearInitial || !plan.showAfterSetup {
+			t.Fatalf("Win11 22H2+ 偏好开启也须先隐藏建窗待 DComp 探测后再 Show：opts.Vibrancy=%q hidden=%v plan=%+v", opts.Vibrancy, opts.Hidden, plan)
+		}
+	})
+
+	t.Run("win11_22h2_pref_on_preserves_e2e_hidden", func(t *testing.T) {
+		opts := mygo.WindowOptions{TitleBarStyle: mygo.TitleBarHidden, HideWindowButtons: true}
+		plan := planMainWindowVibrancy(&opts, "windows", 10, 22621, true, true)
+		if opts.Vibrancy != mygo.VibrancyTabbed || !opts.Hidden || plan.clearInitial || plan.showAfterSetup {
+			t.Fatalf("Win11 22H2+ 偏好开启且 PLUME_E2E_HIDDEN=1 时不得自动 Show：opts.Vibrancy=%q hidden=%v plan=%+v", opts.Vibrancy, opts.Hidden, plan)
 		}
 	})
 
@@ -155,6 +163,21 @@ func TestBindMainWindowVibrancyOrderCapabilityAndThreeStates(t *testing.T) {
 		}
 	})
 
+	t.Run("win11_pref_on_dcomp_ok_probes_before_show", func(t *testing.T) {
+		a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+		opts := mygo.WindowOptions{}
+		plan := planMainWindowVibrancy(&opts, "windows", 10, 22621, true, false)
+		win := &fakeVibrancyWindow{hwnd: 0x7777}
+		capable := bindMainWindowVibrancy(win, a, plan, func(hwnd uintptr) bool { return hwnd == 0x7777 })
+		if !capable || !a.WindowVibrancySupported() || a.Host.SetVibrancy == nil {
+			t.Fatalf("Win11 偏好开启且 DComp 成功应判定支持材质并绑定 Host.SetVibrancy：capable=%v", capable)
+		}
+		wantEvents := []string{"handle", "show"}
+		if !slices.Equal(win.events, wantEvents) {
+			t.Fatalf("Win11 偏好开启且 DComp 成功应先探测句柄再统一 Show：got=%v want=%v", win.events, wantEvents)
+		}
+	})
+
 	t.Run("win11_dcomp_failure_hides_capability_without_mutating_user_pref", func(t *testing.T) {
 		a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
 		opts := mygo.WindowOptions{}
@@ -167,12 +190,27 @@ func TestBindMainWindowVibrancyOrderCapabilityAndThreeStates(t *testing.T) {
 		if a.Host.SetVibrancy != nil {
 			t.Fatal("不支持材质的窗口不应绑定 Host.SetVibrancy")
 		}
-		wantEvents := []string{"handle", "set:"}
+		wantEvents := []string{"handle", "set:", "show"}
 		if !slices.Equal(win.events, wantEvents) {
-			t.Fatalf("DComp 降级必须调用 SetVibrancy(None) 回退建窗期残留的 VibrancyTabbed：got=%v want=%v", win.events, wantEvents)
+			t.Fatalf("prefEnabled=true && DComp=false 必须先 SetVibrancy(None) 回退再统一 Show：got=%v want=%v", win.events, wantEvents)
 		}
 		if !a.Prefs.VibrancyEnabled() || a.Prefs.Vibrancy() != nil {
 			t.Fatalf("能力降级不得篡改用户默认偏好意图：prefs=%v", a.Prefs.Vibrancy())
+		}
+	})
+
+	t.Run("win11_pref_on_dcomp_failure_e2e_hidden_skips_show", func(t *testing.T) {
+		a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+		opts := mygo.WindowOptions{}
+		plan := planMainWindowVibrancy(&opts, "windows", 10, 22621, true, true)
+		win := &fakeVibrancyWindow{hwnd: 0x9abd}
+		capable := bindMainWindowVibrancy(win, a, plan, func(uintptr) bool { return false })
+		if capable || a.WindowVibrancySupported() {
+			t.Fatalf("E2E 隐藏模式下 DComp 失败也应判定不支持材质：capable=%v", capable)
+		}
+		wantEvents := []string{"handle", "set:"}
+		if !slices.Equal(win.events, wantEvents) {
+			t.Fatalf("PLUME_E2E_HIDDEN=1 下 DComp 降级回退后不得 Show：got=%v want=%v", win.events, wantEvents)
 		}
 	})
 

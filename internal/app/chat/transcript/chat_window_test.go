@@ -337,7 +337,7 @@ func TestTranscriptWindowTrimBehind(t *testing.T) {
 	sv2 := makeMultiRoundView("win-trim-ui", 25, false)
 	a2 := &state.App{CurrentID: sv2.Id, Views: map[string]*state.SessionView{sv2.Id: sv2}}
 	vp2 := &sv2.TranscriptViewport
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	cp := a2.EnsurePanes().Primary
 	cp.SessionID = sv2.Id
 	cp.StageW = 860
@@ -379,7 +379,7 @@ func TestTranscriptWindowTrimBehind(t *testing.T) {
 func TestTranscriptWindowHeadlessUIInteractions(t *testing.T) {
 	sv := makeMultiRoundView("win-ui-22", 22, false)
 	a := &state.App{CurrentID: sv.Id, Views: map[string]*state.SessionView{sv.Id: sv}}
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = sv.Id
 	cp.StageW = 860
@@ -507,7 +507,7 @@ func TestTranscriptStreamingHotPathUsesStreamSignalsWithoutRebuildingHistory(t *
 	}
 	a := &state.App{CurrentID: sv.Id, Views: map[string]*state.SessionView{sv.Id: sv}}
 	a.Prefs.SetReduceMotion("on")
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	p.Reduced = true
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = sv.Id

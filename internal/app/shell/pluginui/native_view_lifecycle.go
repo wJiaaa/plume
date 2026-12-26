@@ -13,8 +13,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
-
-	"plume/internal/ui/tokens/theme"
 )
 
 const maxPendingNativeEvents = 64
@@ -286,7 +284,7 @@ func (m *Manager) EnsureNativeViewMounted(nvCtx NativeViewContext) (uint64, bool
 		wSig, hSig, sSig := existing.widthSig, existing.heightSig, existing.shownSig
 		mountSeq = existing.mountSeq
 		m.mu.Unlock()
-		syncNativeViewSignals(wSig, hSig, sSig, nvCtx.Width, nvCtx.Height, nvCtx.Shown)
+		syncNativeViewSignals(nvCtx.UICtx, wSig, hSig, sSig, nvCtx.Width, nvCtx.Height, nvCtx.Shown)
 		return mountSeq, true
 	}
 	if existing := m.st.nativeInstances[surfaceID]; existing != nil {
@@ -614,8 +612,8 @@ func (m *Manager) teardownNativeViewInstance(inst *nativeViewInstance, reason st
 }
 
 // syncNativeViewSignals 在复入挂载时同步更新原生视图单轨尺寸/显隐信号；
-// 位于 UI 构建期内时通过 c.Post 延迟写入，严格避免触发 MyGo OwnedWrites。
-func syncNativeViewSignals(wSig, hSig *ui.Signal[float32], sSig *ui.Signal[bool], w, h float32, shown bool) {
+// 位于 UI 构建期内时由调用方显式传入 uiCtx，通过 uiCtx.Post 延迟写入以严格避免触发 MyGo OwnedWrites。
+func syncNativeViewSignals(uiCtx *ui.Context, wSig, hSig *ui.Signal[float32], sSig *ui.Signal[bool], w, h float32, shown bool) {
 	wChanged := wSig != nil && w > 0 && wSig.Peek() != w
 	hChanged := hSig != nil && h > 0 && hSig.Peek() != h
 	sChanged := sSig != nil && sSig.Peek() != shown
@@ -633,7 +631,7 @@ func syncNativeViewSignals(wSig, hSig *ui.Signal[float32], sSig *ui.Signal[bool]
 			sSig.Set(shown)
 		}
 	}
-	if uiCtx := theme.TryCurrentUI(); uiCtx != nil {
+	if uiCtx != nil {
 		uiCtx.Post(apply)
 		return
 	}

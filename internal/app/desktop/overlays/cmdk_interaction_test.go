@@ -13,7 +13,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -270,7 +269,7 @@ func TestCmdKHoverFollowAndKeyboardLock(t *testing.T) {
 		},
 	}
 	v := newView(a, h)
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tt := ui.NewTester(func() {
@@ -392,7 +391,7 @@ func TestCmdKLeavingUnblocksUnderlyingAndAutoFocus(t *testing.T) {
 			ProjectNameForSession: func(session.Summary) string { return "" },
 		},
 	}
-	palSig := ui.NewSignal(kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5))
+	palSig := ui.NewSignal(theme.Compute(false, state.AccentPresets[0].Color, 0.5))
 
 	bgClicks := 0
 	tester := ui.NewTester(func() {
@@ -428,7 +427,7 @@ func TestCmdKLeavingUnblocksUnderlyingAndAutoFocus(t *testing.T) {
 	// 2. 按 Esc 触发关闭进入 120ms 退场淡出期：仅推进 32ms，.Modal() 须已立即卸除，底层按钮立刻可点。
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
-	if win.CmdK.Open {
+	if win.CmdK.IsOpen() {
 		t.Fatal("按 Esc 应立即关闭 CmdKOpen")
 	}
 	tester.Advance(32 * time.Millisecond)

@@ -10,11 +10,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -77,7 +77,7 @@ func (a *view) buildGitPane(ref statewf.PanelTabRef) {
 		// 拍档群这类页面借用面板时选了「全部项目」：没有仓库可看，提示去顶部选一个。切回全部项目时面板不会重绑目录，
 		// 所以提示要盖过上一个项目留下的改动列表。
 		if rk.allProjects {
-			kit.PanelPlaceholder(kit.PlaceholderSpec{Key: fmt.Sprintf("git-pick-project-%d", tabID), Subtitle: locales.PanelScopePickProjectGit})
+			feedback.EmptyState(feedback.EmptySpec{Key: fmt.Sprintf("git-pick-project-%d", tabID), Subtitle: locales.PanelScopePickProjectGit})
 			return
 		}
 		if !rk.hasCwd {

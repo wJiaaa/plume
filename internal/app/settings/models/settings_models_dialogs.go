@@ -10,8 +10,6 @@ import (
 	setcatalog "plume/internal/app/settings/catalog"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -158,7 +156,7 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState) {
 						return w > 0 && w < 460
 					}, func(compactSeg bool) {
 						ui.Row().Style(s.Align(s.Center)).Children(func() {
-							anim.PlumeSegmented("padd-api-seg", apiSig, providerAPIFormatLabels, compactSeg, func(idx int) {
+							form.Segmented("padd-api-seg", apiSig, providerAPIFormatLabels, compactSeg, func(idx int) {
 								d.Api = providerAPIFormats[idx]
 							})
 						})
@@ -238,7 +236,7 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState) {
 						ui.Text(locales.ProviderAddAutoFetch).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 						ui.Text(locales.ProviderAddAutoFetchDetail).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 					})
-					kit.SettingsSwitch("padd-autofetch", locales.ProviderAddAutoFetch, autoFetchSig, func(on bool) {
+					form.Switch("padd-autofetch", locales.ProviderAddAutoFetch, autoFetchSig, func(on bool) {
 						d.AutoFetch = on
 					})
 				})

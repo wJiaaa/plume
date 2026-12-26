@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -77,7 +76,7 @@ func TestAskUserCardActionURLValidRendersAndOpensExternalURL(t *testing.T) {
 		},
 	}
 	v := newView(a, h)
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-ask-1"
 
@@ -150,7 +149,7 @@ func TestAskUserCardActionURLFallbackLabel(t *testing.T) {
 			return nil
 		},
 	})
-	p := kit.PlumePalette(true, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(true, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-ask-fallback"
 
@@ -186,7 +185,7 @@ func TestAskUserCardActionURLRejectsUnsafeSchemesAndPayloads(t *testing.T) {
 		{name: "overlength", actionURL: "https://accounts.google.com/" + strings.Repeat("a", 2048)},
 	}
 
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			called := false
@@ -268,7 +267,7 @@ func TestPlanApprovalCardAndPermissionMenuReactiveLifecycle(t *testing.T) {
 			resolvedPlanID, resolvedPlan = id, reply
 		},
 	}
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
@@ -304,8 +303,8 @@ func TestPlanApprovalCardAndPermissionMenuReactiveLifecycle(t *testing.T) {
 	tt.Advance(120 * time.Millisecond)
 	RequestPermissionModeChange(a, h, agent.PermissionBypass)
 	tt.Advance(120 * time.Millisecond)
-	if a.MainWindow().Confirms.Bypass == nil || a.MainWindow().Confirms.Bypass.IsGlobal {
-		t.Fatalf("单对话切换到完全访问模式应打开单对话确认弹窗，got=%+v", a.MainWindow().Confirms.Bypass)
+	if a.MainWindow().Confirms.PeekBypass() == nil || a.MainWindow().Confirms.PeekBypass().IsGlobal {
+		t.Fatalf("单对话切换到完全访问模式应打开单对话确认弹窗，got=%+v", a.MainWindow().Confirms.PeekBypass())
 	}
 	assertCleanReactive(t, tt)
 }

@@ -14,7 +14,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
@@ -90,7 +89,7 @@ func TestChildSuppressedLongReplyNoBlankGapAndToolToggleRestores(t *testing.T) {
 		},
 	}
 
-	p := kit.PlumePalette(true, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(true, s.Hex("#3b82f6"), 0)
 	tt := ui.NewTester(func() {
 		a.BindWindowMotion(ui.Current())
 		theme.Bind(ui.NewSignal(p))
@@ -207,7 +206,7 @@ func TestChildSuppressedShortReplyAndFooterLeaveZeroGhostRows(t *testing.T) {
 		},
 	}
 
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(p))
 		BuildChatPaneFor(a, nil, childPane)
@@ -331,7 +330,7 @@ func TestChildSuppressedStreamTransitionClearsReplyText(t *testing.T) {
 			return text
 		},
 	}
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(p))
 		BuildChatPaneFor(aStream, nil, paneStream)

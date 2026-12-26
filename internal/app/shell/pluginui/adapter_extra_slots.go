@@ -105,7 +105,7 @@ func (a *ExternalUIAdapter) BuildPluginSettingsBody(pluginID string) {
 			if a.mountNativeView(e, nvCtx) {
 				continue
 			}
-			if a.mountTSXSlot(e, sid, uischema.SlotSettings, sessionID, nil, false) {
+			if a.mountTSXSlot(e, sid, uischema.SlotSettings, sessionID, winID, false, nil, false) {
 				continue
 			}
 			if strings.TrimSpace(e.Origin) == "builtin" {

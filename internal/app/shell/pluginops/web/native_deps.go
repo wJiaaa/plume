@@ -137,7 +137,14 @@ func (h *Host) browserPanelDeps(v pluginsurface.View) viewsbrowser.Deps {
 		WebViewAvailable: mygo.WebViewAvailable,
 		Focused:          h.hasAnyWindowFocused,
 		BuildViewportStack: func(stageSize ui.Reader[ui.Size], activeTabID ui.Reader[string], suppressed ui.Reader[bool]) {
-			BuildBrowserPersistentWebViewStack(theme.Reader(), svc, panelCtrl, bctrl, resolvePoolSID, surfID, v.Popout, stageSize, activeTabID, suppressed)
+			modalOccluded := h.watchMainModalBackdrop(v.Popout)
+			effSuppressed := suppressed
+			if modalOccluded != nil {
+				effSuppressed = ui.NewMemo(func() bool {
+					return (suppressed != nil && suppressed.Get()) || modalOccluded.Get()
+				})
+			}
+			BuildBrowserPersistentWebViewStack(theme.Reader(), svc, panelCtrl, bctrl, resolvePoolSID, surfID, v.Popout, stageSize, activeTabID, effSuppressed)
 		},
 		Favicon: func(tabID string) *ui.Bitmap {
 			if svc == nil {

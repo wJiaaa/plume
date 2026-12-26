@@ -11,10 +11,10 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	corewf "plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -391,5 +391,5 @@ func splitPlanFileDisplay(raw, cwd string) (name, dirHint string) {
 	if dir == "." || dir == "/" || strings.HasPrefix(dir, "/var/folders/") || strings.HasPrefix(dir, "/tmp/") {
 		return base, ""
 	}
-	return base, kit.ShortenHomePath(dir)
+	return base, display.ShortPath(dir, 0)
 }

@@ -455,7 +455,7 @@ func (a *view) buildTailLiveThought(cp *state.ChatPane, groupKey string, liveThi
 			s.FontFeatures("tnum"),
 			s.SingleLine(true),
 			s.NoShrink(true),
-			anim.OpticalSingleLineMarginAttr(c, 12),
+			anim.OpticalSingleLineMarginAttr(12),
 		)
 	})
 }

@@ -10,9 +10,9 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
@@ -33,7 +33,7 @@ func assertCleanReactiveExt(t *testing.T, tt *ui.Tester) {
 // 已经画在屏幕上的汇总接到新工具，只有数字和扫光变化，不能重播整组入场。
 func TestToolGroupAlreadyVisibleDoesNotFadeOnAppend(t *testing.T) {
 	a, v := &state.App{}, &state.SessionView{}
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 	var members []state.ToolGroupMember
 	for i, name := range []string{"read", "read", "read", "read", "read", "read", "read", "read", "read", "grep", "ls", "ls", "ls", "bash"} {
 		members = append(members, state.ToolGroupMember{Call: &state.ToolCallEntry{Id: fmt.Sprint(i), Name: name, Done: true}})

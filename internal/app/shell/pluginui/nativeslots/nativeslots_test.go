@@ -91,9 +91,11 @@ func newTestHarness(t *testing.T, footerItems []FooterSlotItem, modalItems []Mod
 				SurfaceID: surfaceID, Reason: reason,
 			})
 		},
-		IsGenerationAlive:      func(_, _ string) bool { return h.generationAlive },
-		IsPopoverBlocked:       func() bool { return h.popoverBlocked },
-		WatchOverlayVersion:    func() uint64 { return h.overlayVer.Get() },
+		IsGenerationAlive: func(_, _ string) bool { return h.generationAlive },
+		IsPopoverBlocked: func() bool {
+			_ = h.overlayVer.Get()
+			return h.popoverBlocked
+		},
 		CloseTransientPopovers: func() { h.closePopCnt++ },
 		PrepareOpenModal:       func() { h.prepareOpenCnt++ },
 		ReduceMotion:           func() bool { return true },

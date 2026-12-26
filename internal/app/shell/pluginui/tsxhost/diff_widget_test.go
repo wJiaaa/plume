@@ -378,6 +378,7 @@ export default function DiffErrorSample() {
         return truncatedPatch
     }
   }
+  const curPath = () => (mode() === "binary" ? "img.png" : "sample.go")
   const curOld = () => (mode() === "dual" ? "package p\nvar x = 1\n" : "")
   const curNew = () => (mode() === "dual" ? "package p\nvar x = 2\n" : "")
   return (
@@ -390,7 +391,7 @@ export default function DiffErrorSample() {
         <PlumeButton key="m-ok" text="ModeValid" onClick={() => setMode("valid")} />
         <PlumeButton key="m-dual" text="ModeDual" onClick={() => setMode("dual")} />
       </Row>
-      <PlumeDiff key="err-diff" path="sample.go" patch={curPatch()} oldText={curOld()} newText={curNew()} />
+      <PlumeDiff key="err-diff" path={curPath()} patch={curPatch()} oldText={curOld()} newText={curNew()} />
     </Column>
   )
 }
@@ -508,6 +509,221 @@ export default function DiffErrorSample() {
 	}
 	if rootBuilds != 1 {
 		t.Fatalf("整个错误/恢复流程不应重建根视图：rootBuilds=%d", rootBuilds)
+	}
+	assertCleanDiffReactive(t, tt)
+}
+
+func TestDiffWidgetMixedMalformedHunksAndMultiFileTargetSelection(t *testing.T) {
+	src := `
+import { Column, Row, createSignal } from "mygo/ui"
+import { PlumeButton, PlumeDiff } from "mygo/go"
+
+const validThenMalformed = [
+  "--- a/a.go",
+  "+++ b/a.go",
+  "@@ -1,2 +1,2 @@",
+  "-oldA()",
+  "+newA()",
+  " keepA()",
+  "@@-20 +20@@",
+  "-bad()",
+  "+bad2()",
+  "",
+].join("\n")
+
+const malformedThenValid = [
+  "--- a/a.go",
+  "+++ b/a.go",
+  "@@-1,1 +1,1@@",
+  "-bad()",
+  "+bad2()",
+  "@@ -10,2 +10,2 @@",
+  "-oldA()",
+  "+newA()",
+  " keepA()",
+  "",
+].join("\n")
+
+const multiFileOneMalformed = [
+  "diff --git a/a.go b/a.go",
+  "--- a/a.go",
+  "+++ b/a.go",
+  "@@ -1,2 +1,2 @@",
+  "-oldA()",
+  "+newA()",
+  " keepA()",
+  "diff --git a/b.go b/b.go",
+  "--- a/b.go",
+  "+++ b/b.go",
+  "@@-5,1 +5,1@@",
+  "-oldB()",
+  "+newB()",
+  "",
+].join("\n")
+
+const multiFilePatch = [
+  "diff --git a/a.go b/a.go",
+  "--- a/a.go",
+  "+++ b/a.go",
+  "@@ -1,2 +1,2 @@",
+  "-alphaOld()",
+  "+alphaNew()",
+  " alphaKeep()",
+  "diff --git a/logo.png b/logo.png",
+  "index 1..2 100644",
+  "Binary files a/logo.png and b/logo.png differ",
+  "diff --git a/old_name.go b/new_name.go",
+  "similarity index 100%",
+  "rename from old_name.go",
+  "rename to new_name.go",
+  "diff --git a/b.go b/b.go",
+  "--- a/b.go",
+  "+++ b/b.go",
+  "@@ -8,2 +8,2 @@",
+  "-betaOld()",
+  "+betaNew()",
+  " betaKeep()",
+  "",
+].join("\n")
+
+export default function MultiFileDiffSample() {
+  const [caseName, setCaseName] = createSignal("validThenMalformed")
+  const curPatch = () => {
+    switch (caseName()) {
+      case "validThenMalformed":
+        return validThenMalformed
+      case "malformedThenValid":
+        return malformedThenValid
+      case "multiFileOneMalformed":
+        return multiFileOneMalformed
+      default:
+        return multiFilePatch
+    }
+  }
+  const curPath = () => {
+    switch (caseName()) {
+      case "validThenMalformed":
+      case "malformedThenValid":
+      case "multiFileOneMalformed":
+        return "a.go"
+      case "targetBinary":
+        return "logo.png"
+      case "targetRename":
+        return "new_name.go"
+      case "targetMissing":
+        return "missing.go"
+      case "targetB":
+        return "b.go"
+      default:
+        return "a.go"
+    }
+  }
+  return (
+    <Column style={{ width: "fill", height: "fill", gap: 6 }}>
+      <Row style={{ gap: 6, wrap: true }}>
+        <PlumeButton key="c-vtm" text="CaseVTM" onClick={() => setCaseName("validThenMalformed")} />
+        <PlumeButton key="c-mtv" text="CaseMTV" onClick={() => setCaseName("malformedThenValid")} />
+        <PlumeButton key="c-mfm" text="CaseMFM" onClick={() => setCaseName("multiFileOneMalformed")} />
+        <PlumeButton key="c-bin" text="CaseBinary" onClick={() => setCaseName("targetBinary")} />
+        <PlumeButton key="c-ren" text="CaseRename" onClick={() => setCaseName("targetRename")} />
+        <PlumeButton key="c-mis" text="CaseMissing" onClick={() => setCaseName("targetMissing")} />
+        <PlumeButton key="c-b" text="CaseB" onClick={() => setCaseName("targetB")} />
+      </Row>
+      <PlumeDiff key="mf-diff" path={curPath()} patch={curPatch()} />
+    </Column>
+  )
+}
+`
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"MultiFileDiffSample.tsx": src})
+	ctrl := New(Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-1", assets, pluginID == "com.example.diff-mf"
+		},
+		Locale: func() string { return "en" },
+	})
+	defer ctrl.Close()
+
+	spec := MountSpec{
+		PluginID:   "com.example.diff-mf",
+		Origin:     "market",
+		Generation: "gen-1",
+		SurfaceID:  "ext:com.example.diff-mf:page",
+		SlotID:     "page",
+		SlotKind:   pluginapi.UISlotPage,
+		UISlot:     uischema.SlotPage,
+		Entry:      "ui/MultiFileDiffSample.tsx",
+		Title:      "DiffMF",
+	}
+
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal, theme.AttachPointerCursor(ui.NewSignal(true)))
+		ctrl.Render(spec, true)
+	}, 960, 540)
+	defer tt.Close()
+	defer tt.SetLocale("")
+
+	containsText := func(substr string) bool {
+		for _, txt := range tt.Texts() {
+			if strings.Contains(txt, substr) {
+				return true
+			}
+		}
+		return false
+	}
+
+	tt.SetLocale("en")
+	tt.Frame()
+	if tt.HasText("New text") || !containsText("malformed hunk header") {
+		t.Fatalf("合法 hunk 后跟畸形 hunk 必须明确报错，texts=%q", tt.Texts())
+	}
+
+	if err := tt.Click("CaseMTV"); err != nil {
+		t.Fatalf("click CaseMTV: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("New text") || !containsText("malformed hunk header") {
+		t.Fatalf("畸形 hunk 后跟合法 hunk 必须明确报错，texts=%q", tt.Texts())
+	}
+
+	if err := tt.Click("CaseMFM"); err != nil {
+		t.Fatalf("click CaseMFM: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("New text") || !containsText("malformed hunk header") {
+		t.Fatalf("多文件补丁任一文件含畸形 hunk 必须明确报错，texts=%q", tt.Texts())
+	}
+
+	if err := tt.Click("CaseBinary"); err != nil {
+		t.Fatalf("click CaseBinary: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("New text") || containsText("invalid unified patch") {
+		t.Fatalf("多文件补丁选中二进制 logo.png 应为空展示且不串染 a.go 或报错，texts=%q", tt.Texts())
+	}
+
+	if err := tt.Click("CaseRename"); err != nil {
+		t.Fatalf("click CaseRename: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("New text") || containsText("invalid unified patch") {
+		t.Fatalf("多文件补丁选中纯重命名文件应为空展示且不串染其他文件或报错，texts=%q", tt.Texts())
+	}
+
+	if err := tt.Click("CaseMissing"); err != nil {
+		t.Fatalf("click CaseMissing: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("New text") || !containsText("not found in patch") {
+		t.Fatalf("多文件补丁目标 missing.go 不存在时必须明确报错，texts=%q", tt.Texts())
+	}
+
+	if err := tt.Click("CaseB"); err != nil {
+		t.Fatalf("click CaseB: %v", err)
+	}
+	tt.Frame()
+	if containsText("invalid unified patch") || !tt.HasText("@@ -8,2 +8,2 @@") || tt.HasText("@@ -1,2 +1,2 @@") {
+		t.Fatalf("多文件补丁目标 b.go 应仅渲染 b.go 的 hunk，texts=%q", tt.Texts())
 	}
 	assertCleanDiffReactive(t, tt)
 }

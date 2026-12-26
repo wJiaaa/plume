@@ -19,6 +19,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -85,7 +86,7 @@ func (a *view) buildQueueStripFor(view *state.SessionView, pc paneComposer) {
 		s.Width(s.Fill), s.Padding(8, 12, 8, 14), s.Gap(2), s.BorderWidth(1), s.Overflow(s.Clip),
 		theme.MotionAttr(enterSpec),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			shadowCol := s.RGBA(0, 0, 0, kit.LerpFloat32(0.06, 0.28, cur.DarkMix))
+			shadowCol := s.RGBA(0, 0, 0, theme.Lerp(0.06, 0.28, cur.DarkMix))
 			return s.Of(
 				s.Radius(cur.RCard),
 				s.Background(cur.Float),
@@ -135,7 +136,7 @@ func (a *view) buildQueueStripFor(view *state.SessionView, pc paneComposer) {
 				})
 			},
 		})
-		anim.PlumeCollapseDynamic(pc.scoped("queue-list-body"), openSig, readRed, func() {
+		display.CollapseDynamic(pc.scoped("queue-list-body"), openSig, readRed, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(2, 0, 0, 0), s.Gap(1)).Children(func() {
 				ui.For(queueIDsMemo, func(id string) string { return id }, func(itemID string) {
 					a.buildQueueItemRow(view, pc, itemID, pal, readRed, readMsgs, dragRev, bumpDrag)
@@ -247,7 +248,7 @@ func (a *view) buildQueueItemRow(
 		_ = dragRev.Get()
 		return view.QueueDragging && view.QueueDragID == itemID
 	}
-	shiftAnim := anim.AnimateToOrJump(func() float32 {
+	shiftAnim := theme.AnimateToOrJump(func() float32 {
 		_ = dragRev.Get()
 		sn := snapMemo.Get()
 		if !sn.exists || (view.QueueDragging && view.QueueDragID == itemID) {

@@ -15,6 +15,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/diffstream"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -86,7 +87,7 @@ func (a *view) renderRevertWithFilesDialog(win *state.WindowScope, r ui.Reader[t
 	if allSafe {
 		spec.AlternateKey = "revert-files-only-chat"
 		spec.AlternateLabel = onlyChatLabel
-		spec.AlternateTone = kit.DialogToneSecondary
+		spec.AlternateTone = overlay.DialogToneSecondary
 		spec.AlternateDisabled = st.Checking || st.Submitting
 		spec.OnAlternate = func() {
 			if !st.Submitting && a.host.ExecuteRevertWithFiles != nil {
@@ -96,7 +97,7 @@ func (a *view) renderRevertWithFilesDialog(win *state.WindowScope, r ui.Reader[t
 		}
 		spec.ConfirmKey = "revert-files-with-disk"
 		spec.ConfirmLabel = withFilesLabel
-		spec.ConfirmTone = kit.DialogToneDanger
+		spec.ConfirmTone = overlay.DialogToneDanger
 		spec.ConfirmDisabled = st.Checking || st.Submitting
 		spec.OnConfirm = func() {
 			if !st.Submitting && a.host.ExecuteRevertWithFiles != nil {
@@ -107,7 +108,7 @@ func (a *view) renderRevertWithFilesDialog(win *state.WindowScope, r ui.Reader[t
 	} else {
 		spec.ConfirmKey = "revert-files-only-chat"
 		spec.ConfirmLabel = onlyChatLabel
-		spec.ConfirmTone = kit.DialogToneDanger
+		spec.ConfirmTone = overlay.DialogToneDanger
 		spec.ConfirmDisabled = st.Checking || st.Submitting
 		spec.OnConfirm = func() {
 			if !st.Checking && !st.Submitting && a.host.ExecuteRevertWithFiles != nil {
@@ -227,7 +228,7 @@ func (a *view) buildDeliveryUndoConfirmDialog(win *state.WindowScope) {
 		CancelLabel:  locales.CommonCancel,
 		ConfirmKey:   "delivery-undo-ok",
 		ConfirmLabel: locales.DeliveryUndoConfirmButton,
-		ConfirmTone:  kit.DialogToneDanger,
+		ConfirmTone:  overlay.DialogToneDanger,
 		OnCancel: func() {
 			a.app.AgentRuntime.Workflow.UndoConfirm = nil
 			a.app.AgentRuntime.Workflow.BumpUndoConfirm()
@@ -246,13 +247,13 @@ func (a *view) buildRevertConfirmDialog(win *state.WindowScope) {
 	if win == nil {
 		win = a.app.MainWindow()
 	}
-	if win.Confirms.Revert == nil {
+	if win.Confirms.PeekRevert() == nil {
 		return
 	}
 	kit.ConfirmDialog(kit.ConfirmDialogSpec{
 		BackdropKey: "revert-backdrop", DialogKey: "revert-dialog", Width: 400, EstHeight: 168,
 		Title: locales.RevertConfirmTitle, Detail: locales.RevertConfirmDetail,
-		CancelKey: "revert-cancel", ConfirmKey: "revert-ok", ConfirmLabel: locales.RevertConfirmButton, ConfirmTone: kit.DialogToneDanger,
+		CancelKey: "revert-cancel", ConfirmKey: "revert-ok", ConfirmLabel: locales.RevertConfirmButton, ConfirmTone: overlay.DialogToneDanger,
 		OnCancel: func() {
 			win.Confirms.SetRevert(nil)
 			win.ClearConfirmTarget()
@@ -271,16 +272,16 @@ func (a *view) buildRetryConfirmDialog(win *state.WindowScope) {
 	if win == nil {
 		win = a.app.MainWindow()
 	}
-	if win.Confirms.Retry == nil {
+	if win.Confirms.PeekRetry() == nil {
 		return
 	}
 	kit.ConfirmDialog(kit.ConfirmDialogSpec{
 		BackdropKey: "retry-backdrop", DialogKey: "retry-dialog", Width: 420, EstHeight: 190,
 		Title: locales.RetryConfirmTitle, Detail: locales.RetryConfirmDetail,
-		CancelKey: "retry-cancel", ConfirmKey: "retry-ok", ConfirmLabel: locales.RetryConfirmButton, ConfirmTone: kit.DialogToneDanger,
+		CancelKey: "retry-cancel", ConfirmKey: "retry-ok", ConfirmLabel: locales.RetryConfirmButton, ConfirmTone: overlay.DialogToneDanger,
 		OnCancel: func() { a.app.CloseRetryConfirmation(win) },
 		OnConfirm: func() {
-			request := win.Confirms.Retry
+			request := win.Confirms.PeekRetry()
 			if request == nil {
 				return
 			}
@@ -294,13 +295,13 @@ func (a *view) buildRetryConfirmDialog(win *state.WindowScope) {
 }
 
 func (a *view) buildArchivedClearDialog() {
-	if !a.app.Settings.ArchivedClearConfirm {
+	if !a.app.Settings.IsArchivedClearConfirm() {
 		return
 	}
 	kit.ConfirmDialog(kit.ConfirmDialogSpec{
 		BackdropKey: "arch-clear-backdrop", DialogKey: "arch-clear-dialog", Width: 400, EstHeight: 168,
 		Title: locales.ArchivedClearConfirmTitle, Detail: locales.ArchivedClearConfirmDetail,
-		CancelKey: "arch-clear-cancel", ConfirmKey: "arch-clear-ok", ConfirmLabel: locales.ArchivedClearConfirmButton, ConfirmTone: kit.DialogToneDanger,
+		CancelKey: "arch-clear-cancel", ConfirmKey: "arch-clear-ok", ConfirmLabel: locales.ArchivedClearConfirmButton, ConfirmTone: overlay.DialogToneDanger,
 		OnCancel: func() {
 			a.app.Settings.SetArchivedClearConfirm(false)
 		},

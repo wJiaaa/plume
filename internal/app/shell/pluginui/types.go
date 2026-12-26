@@ -82,6 +82,7 @@ type tsxManagerHooks struct {
 	unmountCard  func(surfaceID, reason string)
 	identity     func(surfaceID string) (pluginID, instanceGen string, mountSeq uint64, slotKind pluginapi.UISlotKind, ok bool)
 	waitIdentity func(ctx context.Context, pluginID, surfaceID string) (instanceGen string, mountSeq uint64, ok bool, err error)
+	windowOwner  func(surfaceID string) (windowID string, popout, ok bool)
 }
 
 // BridgeRequest 描述隔离页面经 window.plume 向 /__plume_bridge 提交的结构化桥接请求。
@@ -626,5 +627,15 @@ func (a *ExternalUIAdapter) buildRailPageSidebarTSX(entry ExternalSlotEntry, sid
 	if a.cfg.Manager != nil {
 		sessionID = a.cfg.Manager.CurrentSessionID()
 	}
-	return a.mountTSXSlot(entry, sid, uischema.SlotPageSidebar, sessionID, initCtx, true)
+	return a.mountTSXSlot(entry, sid, uischema.SlotPageSidebar, sessionID, a.resolveWindowID("", false), false, initCtx, true)
+}
+
+// WriteTSXPluginTypeDefs 导出当前 TSX 宿主的完整 TypeScript 声明文件至 path（供命令行与开发工具链调用）。
+func WriteTSXPluginTypeDefs(path string) error {
+	return tsxhost.WritePluginTypeDefs(path)
+}
+
+// GenerateTSXPluginTypeDefs 生成当前 TSX 宿主的完整 TypeScript 声明文本（供 stdout 输出与校验使用）。
+func GenerateTSXPluginTypeDefs() (string, error) {
+	return tsxhost.GeneratePluginTypeDefs()
 }

@@ -13,7 +13,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
 	uimd "plume/internal/ui/engines/markdown"
@@ -52,7 +51,7 @@ func TestMathAndMermaidRenderAndFallbackSafely(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "sess-math"}},
 		Views:     map[string]*state.SessionView{"sess-math": view},
 	}
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 
 	tt := ui.NewTester(func() {
 		opts := OptionsForSession(app, nil, pal, "", "sess-math", 1, KindReply)
@@ -116,7 +115,7 @@ func TestNativeUIBlockInteractiveSendDiagnosticAndHotToggle(t *testing.T) {
 			savedRaw = append(json.RawMessage(nil), raw...)
 		},
 	}
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 
 	tt := ui.NewTester(func() {
 		opts := OptionsForSession(app, host, pal, "", "sess-ui", 2, KindReply)
@@ -203,7 +202,7 @@ func TestNativeUIBlockPreservesCapturedEpochAcrossPluginNotifications(t *testing
 			})
 		},
 	}
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 	tt := ui.NewTester(func() {
 		opts := OptionsForSession(app, host, pal, "", sum.ID, 3, KindReply)
 		ui.Column().Style(s.Width(760), s.Padding(16)).Children(func() {
@@ -270,7 +269,7 @@ func TestNativeUIBlockDisabledForAbortedAndUserAndReportsBadBlockDiagnostic(t *t
 			return true
 		},
 	}
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 
 	tt := ui.NewTester(func() {
 		ui.Column().Style(s.Width(760), s.Gap(12)).Children(func() {
@@ -327,7 +326,7 @@ func TestNativeUIBlockUnrecoverableRendersFallbackAndReportsDiag(t *testing.T) {
 			diags = append(diags, msg)
 		},
 	}
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 
 	tt := ui.NewTester(func() {
 		opts := OptionsForSession(app, host, pal, "", "sess-fallback", 20, KindReply)
@@ -415,7 +414,7 @@ func TestNativeUIBlockSQLitePersistenceCap200AndReload(t *testing.T) {
 		Sessions:  []session.Summary{{ID: sid}},
 		Views:     map[string]*state.SessionView{sid: view},
 	}
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 	tt := ui.NewTester(func() {
 		opts := OptionsForSession(app, nil, pal, "", sid, 1, KindReply)
 		uimd.View(view.Messages[0].Text, opts).Key("reload-md")
@@ -446,8 +445,8 @@ func TestInlineMathColoringCacheAndDiagDedupOnSeqBackfill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lightPal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
-	darkPal := kit.PlumePalette(true, s.RGB(51, 156, 255), 0.5)
+	lightPal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
+	darkPal := theme.Compute(true, s.RGB(51, 156, 255), 0.5)
 	midPal := lightPal
 	midPal.DarkMix = 0.5
 	midPal.Ink = s.RGBA(123, 125, 127, 1)
@@ -510,8 +509,8 @@ func TestInlineMathColoringCacheAndDiagDedupOnSeqBackfill(t *testing.T) {
 }
 
 func TestMermaidThemeAnimationQuantizesRebuildCount(t *testing.T) {
-	lightPal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
-	darkPal := kit.PlumePalette(true, s.RGB(51, 156, 255), 0.5)
+	lightPal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
+	darkPal := theme.Compute(true, s.RGB(51, 156, 255), 0.5)
 
 	md := "```mermaid\nflowchart LR\n  A[Start] --> B[End]\n```"
 	sv := &state.SessionView{
@@ -529,12 +528,12 @@ func TestMermaidThemeAnimationQuantizesRebuildCount(t *testing.T) {
 	seenAnimKeys := map[mermaidBlockKey]struct{}{}
 	for step := range 20 {
 		mix := float32(step) / 19.0
-		p := kit.MixPalette(lightPal, darkPal, mix)
+		p := theme.Mix(lightPal, darkPal, mix)
 		p.Animating = true
 		mk := mermaidBlockKey{
 			code:      "flowchart LR\n  A[Start] --> B[End]\n",
 			animating: p.Animating,
-			darkMixQ:  uint8(kit.QuantizedDarkMix(p.DarkMix)*4 + 0.5),
+			darkMixQ:  uint8(theme.QuantizedDarkMix(p.DarkMix)*4 + 0.5),
 		}
 		seenAnimKeys[mk] = struct{}{}
 	}
@@ -554,7 +553,7 @@ func TestMermaidThemeAnimationQuantizesRebuildCount(t *testing.T) {
 	defer tt.Close()
 	tt.Frame()
 	for step := 1; step <= 10; step++ {
-		p := kit.MixPalette(lightPal, darkPal, float32(step)/10.0)
+		p := theme.Mix(lightPal, darkPal, float32(step)/10.0)
 		p.Animating = step < 10
 		palSig.Set(p)
 		tt.Frame()

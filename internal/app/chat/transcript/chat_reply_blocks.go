@@ -19,6 +19,7 @@ import (
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/nativeui"
@@ -300,7 +301,7 @@ func (a *view) buildThinkingBlockFor(view *state.SessionView, cp *pane.ChatPane,
 func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, readLive func() bool) {
 	c, pal, cwd := ui.Current(), theme.Reader(), a.paneCWD(cp, view)
 	readRed := a.reducedReader(pal)
-	readMsgs := localeMsgsReader(c)
+	readMsgs := localeMsgsReader()
 	stateKey, ss := fmt.Sprintf("think-%d", m.Id), m.EnsureStream()
 	liveMemo := ui.NewMemo(func() bool { return readLive != nil && readLive() })
 	openSig, nowSig := ui.NewSignal(view.IsGroupOpen(stateKey) || m.ThinkingOpen), ui.NewSignal(c.Now())
@@ -408,7 +409,7 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 				},
 			})
 		})
-		bodyShown = anim.PlumeCollapseDynamic(paneScopedKey(cp, "think-body-"+stateKey), openSig, readRed, func() {
+		bodyShown = display.CollapseDynamic(paneScopedKey(cp, "think-body-"+stateKey), openSig, readRed, func() {
 			bodyBoxEl = ui.Box().Style(
 				s.Width(s.Fill),
 				s.Margin(4, 0, 2, 0),

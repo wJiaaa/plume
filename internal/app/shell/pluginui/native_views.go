@@ -53,6 +53,7 @@ type NativeViewContext struct {
 	ExtraCount        func() int
 	ExpiresAt         time.Time
 	HostManagedMotion bool
+	UICtx             *ui.Context
 }
 
 func normalizeNativeViewKey(key NativeViewKey) NativeViewKey {

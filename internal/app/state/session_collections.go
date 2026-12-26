@@ -9,23 +9,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 )
-
-// SidebarReactiveSignals 透传 state/workflow 侧栏域细粒度响应式信号类型。
-type SidebarReactiveSignals = statewf.SidebarReactiveSignals
-
-// SidebarSignals 惰性创建并返回侧栏域细粒度主线程响应式信号集合。
-func (a *App) SidebarSignals() *SidebarReactiveSignals {
-	if a == nil {
-		return nil
-	}
-	if a.SessionList.Reactive == nil {
-		a.SessionList.Reactive = statewf.NewSidebarReactiveSignals()
-	}
-	return a.SessionList.Reactive
-}
 
 func (a *App) bumpSessionsRev() uint64 {
 	return a.SidebarSignals().BumpList()
@@ -352,7 +337,7 @@ func (a *App) AttachSessionView(id string, view *SessionView) bool {
 		slot.BumpLifecycle()
 	} else if view.signals != nil {
 		if a.AgentRuntime.sessionSignals == nil {
-			a.AgentRuntime.sessionSignals = map[string]*statewf.SessionReactiveSignals{}
+			a.AgentRuntime.sessionSignals = map[string]*SessionReactiveSignals{}
 		}
 		a.AgentRuntime.sessionSignals[id] = view.signals
 		if !already {
@@ -580,16 +565,6 @@ type SessionGroupDeleteState struct {
 	SessionCount int
 }
 
-// SidebarGroupDragState 追踪逻辑分组头在侧栏内的拖拽排序态。
-type SidebarGroupDragState struct {
-	Active, Started                bool
-	GroupID, Title                 string
-	From, To                       int
-	StartX, StartY, DeltaX, DeltaY float32
-	PointerX, PointerY             float32
-	DragY                          *ui.Signal[float32]
-}
-
 // SessionGroupsState 汇聚主线程侧栏纯逻辑分组列表、菜单、弹窗与拖拽命中活体元素。
 type SessionGroupsState struct {
 	Items          []session.Group
@@ -597,7 +572,7 @@ type SessionGroupsState struct {
 	MenuAnchor     ui.Element
 	Dialog         *SessionGroupDialogState
 	DeleteConfirm  *SessionGroupDeleteState
-	Drag           SidebarGroupDragState
+	Drag           SidebarVerticalDragState
 	Els            map[string]ui.Element
 	ProjectsDropEl ui.Element
 	LooseDropEl    ui.Element
@@ -630,7 +605,7 @@ func (a *App) DismissSessionGroupUI() {
 	g.Menu = nil
 	g.Dialog = nil
 	g.DeleteConfirm = nil
-	g.Drag = SidebarGroupDragState{DragY: g.Drag.DragY}
+	g.Drag = SidebarVerticalDragState{DragY: g.Drag.DragY}
 	a.SessionList.SessDrag.HoverGroupID = ""
 	a.SessionList.SessDrag.HoverUngroup = ""
 	if a.SessionList.Menu != nil && a.SessionList.Menu.Mode == "groups" {

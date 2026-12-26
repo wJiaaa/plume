@@ -105,7 +105,7 @@ func (t *Controller) deferRevealPumpIfNeeded(view *state.SessionView, reply *sta
 			timer.Stop()
 		}
 	}
-	bumpComposerDraftForSession(a, view.Id)
+	turnhost.BumpComposerDraftForSession(a, view.Id)
 	sig := a.ViewSignal(view.Id, view)
 	sig.BumpMessages()
 	sig.BumpRunning()
@@ -139,7 +139,7 @@ func (t *Controller) completeRevealPump(view *state.SessionView, gen uint64) {
 		t.ScheduleIdleCompactionForView(view)
 	}
 	a.SidebarSignals().BumpSessions()
-	bumpComposerDraftForSession(a, view.Id)
+	turnhost.BumpComposerDraftForSession(a, view.Id)
 	sig := a.ViewSignal(view.Id, view)
 	sig.BumpMessages()
 	sig.BumpRunning()

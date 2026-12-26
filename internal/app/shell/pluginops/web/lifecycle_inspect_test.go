@@ -356,10 +356,10 @@ func TestOnPageTitleUpdatedPanelControllerAndCloseIdempotency(t *testing.T) {
 	metaSig := app.PanelSignals().TabMetaRev
 	frameSig := app.PanelSignals().FrameRev
 	ps := app.PluginsSignals()
-	pluginRevs := func() [11]uint64 {
-		return [11]uint64{
+	pluginRevs := func() [10]uint64 {
+		return [10]uint64{
 			ps.CatalogRev.Peek(), ps.UIMountRev.Peek(), ps.RulesRev.Peek(), ps.StewardRev.Peek(),
-			ps.MemoryHintRev.Peek(), ps.EngineModelsRev.Peek(), ps.ExtHubRev.Peek(), ps.NotifsRev.Peek(),
+			ps.EngineModelsRev.Peek(), ps.ExtHubRev.Peek(), ps.NotifsRev.Peek(),
 			ps.SessionMarkRev.Peek(), ps.StartPaneRev.Peek(), ps.LightSlotsRev.Peek(),
 		}
 	}

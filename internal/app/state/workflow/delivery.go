@@ -31,19 +31,6 @@ func NewDiffDocument(filePath, oldText, newText string) *DiffDocument {
 	return &DiffDocument{Old: oldBuf, New: newBuf}
 }
 
-// SetLanguage 同步切换双侧共享缓冲区的语法高亮语言（nil 表示纯文本）。
-func (d *DiffDocument) SetLanguage(lang *editor.Language) {
-	if d == nil {
-		return
-	}
-	if d.Old != nil {
-		d.Old.SetLanguage(lang)
-	}
-	if d.New != nil {
-		d.New.SetLanguage(lang)
-	}
-}
-
 // ReviewImageDiff 缓存交付审核与悬停预览中单个图片变更的解码位图与尺寸信息。
 type ReviewImageDiff struct {
 	OldBmp       *ui.Bitmap

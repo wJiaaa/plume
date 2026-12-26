@@ -269,7 +269,7 @@ func buildResetConfirmDialog(st *State, host Host) {
 			st.PresetsError = ""
 			if host.ResetPreset != nil {
 				if err := host.ResetPreset(id); err != nil {
-					st.PresetsError = locales.PromptPresetActionFailed(err.Error())
+					st.PresetsError = err.Error()
 					st.notifyPresets()
 					return
 				}
@@ -305,7 +305,7 @@ func buildDeleteConfirmDialog(st *State, host Host) {
 			st.PresetsError = ""
 			if host.RemovePreset != nil {
 				if err := host.RemovePreset(id); err != nil {
-					st.PresetsError = locales.PromptPresetActionFailed(err.Error())
+					st.PresetsError = err.Error()
 					st.notifyPresets()
 					return
 				}

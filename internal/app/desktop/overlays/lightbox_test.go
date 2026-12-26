@@ -390,7 +390,7 @@ func TestLightboxHidesImageTitleAndKeepsTopRightToolbar(t *testing.T) {
 		t.Fatalf("点击关闭按钮失败: %v", err)
 	}
 	tester.Frame()
-	if a.MainWindow().Lightbox.Active != nil {
+	if a.MainWindow().Lightbox.PeekActive() != nil {
 		t.Fatal("点击关闭按钮后应关闭灯箱")
 	}
 }

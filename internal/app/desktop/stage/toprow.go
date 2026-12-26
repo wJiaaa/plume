@@ -22,7 +22,10 @@ func (c *Controller) BuildStageTopRow(
 	if !ui.Untrack(c.IsStageActive) {
 		return false
 	}
-	winW := c.windowWidth()
+	winW := ui.Untrack(ui.Current().Size().Get).Width
+	if winW <= 0 {
+		winW = c.windowWidth()
+	}
 	if winW <= 0 {
 		winW = width
 	}

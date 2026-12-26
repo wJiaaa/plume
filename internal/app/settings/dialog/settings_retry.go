@@ -8,9 +8,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/table"
@@ -166,7 +166,7 @@ func (a *view) buildRetryFaultRow(
 			},
 		})
 
-		anim.PlumeCollapseDynamic(keyPrefix+"-body", openReader, reducedFn, func() {
+		display.CollapseDynamic(keyPrefix+"-body", openReader, reducedFn, func() {
 			a.buildRetryFaultEditor(kind, keyPrefix, reducedFn)
 		})
 	})
@@ -254,7 +254,7 @@ func (a *view) buildRetryFaultEditor(kind llm.FailureKind, keyPrefix string, red
 							},
 						})
 					})
-					kit.SettingsSwitch(keyPrefix+"-unlimited", locales.SettingsRetryUnlimited, unlimitedSig, func(on bool) {
+					form.Switch(keyPrefix+"-unlimited", locales.SettingsRetryUnlimited, unlimitedSig, func(on bool) {
 						a.updateRetryRule(kind, func(r *llm.RetryRule) {
 							if on {
 								r.Retries = nil

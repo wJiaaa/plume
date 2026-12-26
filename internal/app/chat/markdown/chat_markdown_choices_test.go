@@ -8,10 +8,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	uimd "plume/internal/ui/engines/markdown"
+	"plume/internal/ui/tokens/theme"
 )
 
 func assertCleanReactive(t *testing.T, tt *ui.Tester) {
@@ -70,7 +70,7 @@ func TestChoiceCardMatchesElectronLayoutAndLifecycle(t *testing.T) {
 		},
 		DismissChoiceCard: func(_ string, _ string) {},
 	}
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.6)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.6)
 
 	tester := ui.NewTester(func() {
 		opts := OptionsForSession(app, host, pal, "", "sess-choice", 10, KindReply)
@@ -190,7 +190,7 @@ func TestChoiceCardPersistedInteractionCardAndStructuredOutcome(t *testing.T) {
 		},
 		DismissChoiceCard: func(string, string) {},
 	}
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.6)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.6)
 	tester := ui.NewTester(func() {
 		opts := OptionsForSession(app, host, pal, "", "sess-card", 30, KindReply)
 		ui.Column().Style(s.Width(760), s.Padding(20)).Children(func() {
@@ -251,7 +251,7 @@ func TestChoiceCardHiddenUnderStewardAndRestoresOnStop(t *testing.T) {
 		SendChoiceCardMessage: func(string, string, string, workflow.OutcomeReply) {},
 		DismissChoiceCard:     func(string, string) {},
 	}
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.6)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.6)
 
 	tester := ui.NewTester(func() {
 		opts := OptionsForSession(app, host, pal, "", "sess-steward-choice", 20, KindReply)

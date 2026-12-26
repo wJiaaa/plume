@@ -4,9 +4,9 @@ package shell
 import (
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/platform"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -19,9 +19,9 @@ func (a *app) initMainSwipeNav(
 	c *ui.Context,
 	palRes ui.Reader[theme.Palette],
 	vs *shellViewState,
-) *anim.SwipeNavController {
+) *layout.SwipeNavController {
 	mainWin := a.MainWindow()
-	ctrl := anim.NewSwipeNavController(anim.SwipeNavOptions{
+	ctrl := layout.NewSwipeNavController(layout.SwipeNavOptions{
 		Enabled: func() bool { return trackpadSwipePrefEnabled() },
 		CanStartAt: func(x, y float32) bool {
 			return a.canStartSwipeNavAt(vs, x, y)

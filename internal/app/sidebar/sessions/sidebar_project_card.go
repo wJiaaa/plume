@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
@@ -233,7 +232,7 @@ func (a *view) buildProjectHoverCard(
 				return s.Of(s.Radius(cur.RCard), s.Background(cur.Float), s.BorderColor(cur.LineFloat))
 			}),
 		).IgnoreInput(true)
-		kit.ApplyPopoverShadow(card)
+		card.Style(theme.LivePopoverShadow())
 
 		cardSz := card.Size()
 		ui.Watch(cardSz.Get, func(sz, _ ui.Size) {

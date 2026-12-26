@@ -254,7 +254,7 @@ func TestShellStructureAndTopBar(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.app.MainWindow().CmdK.Open {
+	if !h.app.MainWindow().CmdK.IsOpen() {
 		t.Fatal("点击顶栏搜索图标应打开命令面板")
 	}
 	h.app.MainWindow().CmdK.SetOpen(false)

@@ -131,7 +131,7 @@ func FocusTab(a *state.App, h *Host, tabID int) bool {
 	if st == nil || st.Term == nil {
 		return false
 	}
-	newView(a, h).focusElementDeferred(&st.Handle)
+	newView(a, h).focusElementDeferred(st, &st.Handle)
 	return true
 }
 

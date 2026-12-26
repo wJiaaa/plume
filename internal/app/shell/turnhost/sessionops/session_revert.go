@@ -79,10 +79,10 @@ func ConfirmRevertMessage(a *state.App) {
 		return
 	}
 	win := a.CurrentWindow()
-	if win == nil || win.Confirms.Revert == nil {
+	if win == nil || win.Confirms.PeekRevert() == nil {
 		return
 	}
-	st := win.Confirms.Revert
+	st := win.Confirms.PeekRevert()
 	win.Confirms.SetRevert(nil)
 	win.ClearConfirmTarget()
 	view := a.Views[st.SessionID]

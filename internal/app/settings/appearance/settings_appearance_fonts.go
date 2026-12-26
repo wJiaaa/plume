@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/table"
@@ -266,7 +267,7 @@ func (a *view) buildCodeFontRows() {
 		}).Label(locales.SettingsCodeFontTitle)
 	})
 
-	showCustomSig := watchDerivedSignal(func() bool {
+	showCustomSig := kit.WatchDerivedSignal(func() bool {
 		customOpen := st.WatchCodeCustomOpen()
 		savedRaw := a.app.Prefs.CodeFontRaw()
 		_, matched := a.matchCodeFontOption(savedRaw)

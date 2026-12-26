@@ -252,8 +252,14 @@ func (a *view) buildToolDiffCard(itemKey string, tc *state.ToolCallEntry, cwd, c
 		return struct{}{}
 	})
 	if theme.IsBound() {
-		// 因为 StaticReader / ThemedBox 作用域内色板静态不可变，所以通过 theme.WatchOn 跳过无效 Watch 避免 StaticEffects。
+		// 因为 StaticReader / ThemedBox 作用域内色板静态不可变，所以通过 theme.WatchOn 跳过无效 Watch 避免 StaticEffects；
+		// 同时跳过 ui.Watch 挂载期首帧同步回调，避免重复计算 PlumeEditorTheme 与多余 Refresh()。
+		firstSync := true
 		theme.WatchOn(pal, func(cur, _ theme.Palette) {
+			if firstSync {
+				firstSync = false
+				return
+			}
 			ui.Untrack(func() struct{} {
 				applyDiffTheme(cur)
 				return struct{}{}
@@ -348,8 +354,14 @@ func (a *view) tryBuildToolReadCard(
 		previewState = newReadState(tc.ReadPreviewBuf)
 	}
 	if theme.IsBound() {
-		// 因为 StaticReader / ThemedBox 作用域内色板静态不可变，所以通过 theme.WatchOn 跳过无效 Watch 避免 StaticEffects。
+		// 因为 StaticReader / ThemedBox 作用域内色板静态不可变，所以通过 theme.WatchOn 跳过无效 Watch 避免 StaticEffects；
+		// 同时跳过 ui.Watch 挂载期首帧同步回调，避免重复计算 PlumeEditorTheme 与多余 Refresh()。
+		firstSync := true
 		theme.WatchOn(pal, func(cur, _ theme.Palette) {
+			if firstSync {
+				firstSync = false
+				return
+			}
 			th := ui.Untrack(func() *editor.Theme { return chatmd.PlumeEditorTheme(a.app, cur, codeview.CardSurface(cur)) })
 			fullState.Theme = th
 			fullState.Refresh()

@@ -18,6 +18,7 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/molecules/overlay"
@@ -133,7 +134,7 @@ func (a *view) buildPreviewPane(ref statewf.PanelTabRef) {
 					)
 				})
 			case ModeError:
-				kit.PanelPlaceholder(kit.PlaceholderSpec{
+				feedback.EmptyState(feedback.EmptySpec{
 					Key:       fmt.Sprintf("prev-err-%d", tabID),
 					Icon:      icons.TriangleAlert,
 					IconSize:  24,
@@ -185,7 +186,7 @@ func (a *view) buildPreviewPane(ref statewf.PanelTabRef) {
 				if st.FallbackReason == FallbackImageTooLarge || st.FallbackReason == FallbackImageDecodeFailed {
 					fallbackIcon = icons.Image
 				}
-				kit.PanelPlaceholder(kit.PlaceholderSpec{
+				feedback.EmptyState(feedback.EmptySpec{
 					Key:   fmt.Sprintf("prev-bin-%d", tabID),
 					Icon:  fallbackIcon,
 					Title: func() string { return filepath.Base(st.Path) },

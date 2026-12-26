@@ -516,7 +516,7 @@ func TestCommandsApplyDataOpenPageAndMapEngine(t *testing.T) {
 	if got := app.MainWindow().ActivePluginRailPage; got != "ext:plume.image:gallery" {
 		t.Fatalf("本插件合法 open_page 应打开自有页，实际=%q", got)
 	}
-	if app.MainWindow().CmdK.Open || app.MainWindow().NotifyOpen {
+	if app.MainWindow().CmdK.IsOpen() || app.MainWindow().IsNotifyOpen() {
 		t.Fatal("打开独立页后应关闭 CmdK 与通知浮层")
 	}
 	app.LeavePluginRailPage()
@@ -565,7 +565,7 @@ func TestCommandsApplyDataOpenPageAndMapEngine(t *testing.T) {
 	if got := app.MainWindow().ActivePluginRailPage; got != "ext:plume.image:gallery" {
 		t.Fatalf("面板处理器改写 payload 后仍应按原 action/pageId 打开独立页，实际=%q", got)
 	}
-	if app.MainWindow().CmdK.Open {
+	if app.MainWindow().CmdK.IsOpen() {
 		t.Fatal("正式入口成功打开独立页后应关闭 CmdK 浮层")
 	}
 

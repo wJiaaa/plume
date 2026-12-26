@@ -51,8 +51,9 @@ func mainWindowVibrancyMaterial(goos string, winMajor, winBuild uint32) mygo.Vib
 }
 
 // PrepareMainWindowVibrancy 按当前运行平台与用户偏好配置主窗口创建参数并返回创建后收尾方案。
-// 在 Windows 11 22H2+ 且用户偏好为关时，会以隐藏窗口申请 VibrancyTabbed 使 WS_EX_NOREDIRECTIONBITMAP 生效，
-// 待句柄绑定并调用 SetVibrancy(VibrancyNone) 后再决定是否 Show，规避 SetVibrancy 内部 settleShow 抢先显窗。
+// 在 Windows 11 22H2+ 下无论初始偏好开关，一律以隐藏窗口申请 VibrancyTabbed 使 WS_EX_NOREDIRECTIONBITMAP 生效，
+// 待句柄绑定探测 DComp 实际能力并在降级或偏好关闭时调用 SetVibrancy(VibrancyNone) 后再决定是否 Show，
+// 规避建窗或 SetVibrancy 内部 settleShow 抢先显窗。
 func PrepareMainWindowVibrancy(options *mygo.WindowOptions, prefEnabled, e2eHidden bool) MainWindowVibrancyPlan {
 	var major, build uint32
 	if runtime.GOOS == "windows" {
@@ -89,13 +90,12 @@ func planMainWindowVibrancy(
 			return plan
 		}
 		// 因为 Windows 仅在建窗期按 Vibrancy 非空决定 WS_EX_NOREDIRECTIONBITMAP 且该样式终身不可热改，
-		// 所以 Win11 22H2+ 无论初始偏好开关均须带 VibrancyTabbed 建窗，偏好关闭时先隐藏建窗再切回 VibrancyNone。
+		// 且无论偏好开关都须在 BindMainWindowVibrancy 先经 NativeHandle 探测 DComp 能力并在降级或偏好关闭时回退 SetVibrancy(VibrancyNone)，
+		// 所以 Win11 22H2+ 一律隐藏建窗后再统一 Show（保留 PLUME_E2E_HIDDEN），防止 WARP/DComp 降级时 settleShow 抢先显窗。
 		options.Vibrancy = material
-		if !prefEnabled {
-			options.Hidden = true
-			plan.clearInitial = true
-			plan.showAfterSetup = !e2eHidden
-		}
+		options.Hidden = true
+		plan.clearInitial = !prefEnabled
+		plan.showAfterSetup = !e2eHidden
 	default:
 		options.Vibrancy = mygo.VibrancyNone
 	}

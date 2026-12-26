@@ -522,7 +522,7 @@ flowchart LR
 | 目录扇出 `≤ 7`、单包手写生产文件 `≤ 12`、薄根入口 | `scripts/ci/check-package-layout.sh` → `lib/check_package_layout.py` | 文件系统拓扑扫描 | 零豁免已强制 |
 | 手写生产文件 `≤ 650` 行（自动豁免 `Code generated`） | `scripts/ci/check-file-size.sh` → `lib/check_file_size.py` | 行数严格扫描 | 零豁免强制 |
 | 5 条 AST 反压行与可读性规则（R1–R5） | `scripts/ci/check-code-readability.sh` → `lib/code_readability_ast.go.tmpl` | Go AST 分析 + `test_code_readability.py` 自测 | 零豁免强制 |
-| 禁裸 `Transition` / 裸 `el.Cache()` / `p.Dark` 硬切 / 值传 `Palette` | `scripts/ci/check-theme-transitions.sh` → `lib/check_theme_transitions.py` | 源码词法/正则扫描 | 0 违规已强制 |
+| 禁裸 `Transition` / 不安全 `ui.Animate` / 裸 `AnimateColorTo`/`NewAnimatedColor` / 裸 `el.Cache()` / `p.Dark` 硬切 | `scripts/ci/check-theme-transitions.sh` → `lib/theme_transitions_ast.go.tmpl` | Go AST 分析 + `test_theme_transitions.py` 自测 | 0 违规已强制 |
 | MyGo 1.0 信号、Draw 禁 `Get`、零重建语言、Toast 禁 Tooltip、三级 Escape | `scripts/ci/check-mygo-pitfalls.sh` → `lib/check_mygo_pitfalls.py` + `go tool mygo vet .` | 源码规则 + 官方 `uivet` 静态分析 | 0 违规已强制 |
 | 主线程 `state.App` 零互斥锁 / 并发态收敛 `state.Runtime` | `scripts/ci/check-app-concurrency.sh` → `lib/app_concurrency_ast.go.tmpl` | Go AST 分析 + `test_app_concurrency.py` 自测 | 已强制 |
 | i18n 词条完整性与占位符一致 | `go tool mygo i18n check` | MyGo 官方 i18n 校验器 | 已强制 |

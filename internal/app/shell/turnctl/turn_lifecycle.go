@@ -546,7 +546,7 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 		}
 	}
 	a.SidebarSignals().BumpSessions()
-	bumpComposerDraftForSession(a, view.Id)
+	turnhost.BumpComposerDraftForSession(a, view.Id)
 	viewSig.BumpMeta()
 	t.refreshPopoutAndTray()
 }
@@ -617,7 +617,7 @@ func (t *Controller) StopSession(sessionID string) {
 		turnhost.NotifyStoppedWithWakeups(a, canceled)
 	}
 	a.SidebarSignals().BumpSessions()
-	bumpComposerDraftForSession(a, view.Id)
+	turnhost.BumpComposerDraftForSession(a, view.Id)
 	sig := a.ViewSignal(view.Id, view)
 	sig.BumpRunning()
 	sig.BumpMessages()

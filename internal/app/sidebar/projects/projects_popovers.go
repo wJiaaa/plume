@@ -16,6 +16,7 @@ import (
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -138,7 +139,7 @@ func (a *view) buildProjectPickerPopover(win *state.WindowScope) {
 						}
 						for _, item := range listed {
 							proj := item
-							shortPath := kit.ShortenHomePath(proj.Path)
+							shortPath := display.ShortPath(proj.Path, 0)
 							overlay.MenuItem(overlay.MenuItemSpec{
 								Key:           "ppick-" + proj.ID,
 								Icon:          icons.Folder,

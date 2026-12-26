@@ -14,7 +14,9 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/edgefade"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -87,7 +89,7 @@ func (a *view) buildArchivedGroupSection(
 	querySig *ui.Signal[string],
 	resolveData func(bool) archivedViewData,
 	reducedFn func() bool,
-	sticky *anim.TwoLevelStickyController,
+	sticky *layout.TwoLevelStickyController,
 	ap archivedPalette,
 ) {
 	c := ui.Current()
@@ -129,7 +131,7 @@ func (a *view) buildArchivedGroupSection(
 				}, ap)
 			})
 		})
-		anim.PlumeCollapseDynamic("arch-grp-body-"+gKey, isExpanded, reducedFn, func() {
+		display.CollapseDynamic("arch-grp-body-"+gKey, isExpanded, reducedFn, func() {
 			ui.Column().Style(s.Width(s.Fill)).Children(func() {
 				ui.For(sessionsMemo, func(sess session.Summary) string { return sess.ID }, func(sess session.Summary) {
 					a.buildArchivedSessionRow(sess, ap)
@@ -149,7 +151,7 @@ func (a *view) buildArchivedGroupSection(
 }
 
 func (a *view) buildArchivedStickyOverlay(
-	sticky *anim.TwoLevelStickyController,
+	sticky *layout.TwoLevelStickyController,
 	scrollSt *ui.ScrollState,
 	querySig *ui.Signal[string],
 	resolveData func(bool) archivedViewData,

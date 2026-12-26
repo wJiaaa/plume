@@ -16,7 +16,6 @@ import (
 
 	"plume/internal/app/chat/composer"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	agentstatus "plume/internal/ui/molecules/agentplan/status"
@@ -296,7 +295,7 @@ func TestTaskStatusCapsuleLocalAndProviderNativeAnchoringClickAndStop(t *testing
 		},
 	}
 
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
@@ -503,7 +502,7 @@ func TestTaskStatusCapsule1000HistoricalTasksStreamingOnlyRefreshesTargetRound(t
 		},
 	}
 
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	// 使用足够高的视口令 r0..r4 全部 5 个回合同时挂载在可视虚拟列表中，直接验证历史轮次零重建。
 	tt := ui.NewTester(func() {

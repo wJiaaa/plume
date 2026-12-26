@@ -32,7 +32,7 @@ type ModelMenuUIState struct {
 
 // CmdKUIState 封装单个窗口 Cmd+K 快速命令面板的开关、搜索词、键盘高亮下标与滚动状态（主线程独占）。
 type CmdKUIState struct {
-	Open        bool
+	open        bool
 	Query       string
 	PrevQuery   string
 	Active      int
@@ -43,18 +43,23 @@ type CmdKUIState struct {
 	activeSig   *ui.Signal[int]
 }
 
+// IsOpen 非追踪报告本窗口 Cmd+K 快速命令面板是否处于展开态。
+func (ck *CmdKUIState) IsOpen() bool {
+	return ck != nil && ck.open
+}
+
 // WatchOpen 响应式订阅本窗口 Cmd+K 快速命令面板展开态。
 func (ck *CmdKUIState) WatchOpen() bool {
 	if ck == nil {
 		return false
 	}
-	return watchLazySignal(&ck.openSig, ck.Open)
+	return watchLazySignal(&ck.openSig, ck.open)
 }
 
 // SetOpen 在主线程更新本窗口 Cmd+K 展开态并同步原生信号。
 func (ck *CmdKUIState) SetOpen(open bool) {
 	if ck != nil {
-		setLazySignal(&ck.Open, &ck.openSig, open)
+		setLazySignal(&ck.open, &ck.openSig, open)
 	}
 }
 
@@ -151,17 +156,17 @@ type BypassConfirmState struct {
 
 // ConfirmDialogsUIState 聚合单个窗口的全部二次确认弹窗、重命名弹窗及目标窗格归属（主线程独占）。
 type ConfirmDialogsUIState struct {
-	Revert                 *RevertConfirmState
-	Retry                  *RetryConfirmState
-	Bypass                 *BypassConfirmState
+	revert                 *RevertConfirmState
+	retry                  *RetryConfirmState
+	bypass                 *BypassConfirmState
 	bypassConfirmGen       uint64
-	TerminalClose          *TerminalCloseConfirmState
+	terminalClose          *TerminalCloseConfirmState
 	terminalRename         *TerminalRenameState
-	StoragePurge           *StoragePurgeConfirmState
+	storagePurge           *StoragePurgeConfirmState
 	ArchivedBatchDeleteIDs []string
-	FileDelete             *FileDeleteConfirmState
-	FileConflict           *FileConflictConfirmState
-	ModelSwitch            *ModelSwitchConfirmState
+	fileDelete             *FileDeleteConfirmState
+	fileConflict           *FileConflictConfirmState
+	modelSwitch            *ModelSwitchConfirmState
 	TargetPaneID           string
 	TargetSessionID        string
 	ForkingSession         bool
@@ -187,18 +192,12 @@ type RetryConfirmState struct {
 
 // LightboxUIState 封装单个窗口的全屏图片看图器当前展示状态（主线程独占）。
 type LightboxUIState struct {
-	Active    *ImageLightboxState
+	active    *ImageLightboxState
 	activeSig *ui.Signal[*ImageLightboxState]
 }
 
 // EnvCardUIState 封装单个窗口的环境卡片浮层状态，别名复用 envview.State 以零转换承接内部细粒度修订信号（主线程独占）。
 type EnvCardUIState = envview.State
-
-func bumpOverlayRev(sig *ui.Signal[uint64]) {
-	if sig != nil {
-		sig.Set(sig.Peek() + 1)
-	}
-}
 
 // LightboxImage 是全屏看图器中的一张图片（Root 为 workspace 根目录，Data 为可选内联 base64，FromBubble 标明来源）。
 type LightboxImage struct {
@@ -356,7 +355,7 @@ func (w *WindowScope) OpenGlobalBypassConfirm() *BypassConfirmState {
 
 // CloseBypassConfirm 关闭当前窗口的「开启完全访问？」确认框并同步细粒度信号。
 func (w *WindowScope) CloseBypassConfirm() {
-	if w == nil || w.Confirms.Bypass == nil {
+	if w == nil || w.Confirms.bypass == nil {
 		return
 	}
 	w.Confirms.SetBypass(nil)
@@ -364,10 +363,10 @@ func (w *WindowScope) CloseBypassConfirm() {
 
 // TakeBypassConfirm 按预期代际（0 表示不限）一次性认领并关闭当前窗口的完全访问确认态，防止过期或重复确认串台。
 func (w *WindowScope) TakeBypassConfirm(expectedGen uint64) (*BypassConfirmState, bool) {
-	if w == nil || w.Confirms.Bypass == nil {
+	if w == nil || w.Confirms.bypass == nil {
 		return nil, false
 	}
-	cur := w.Confirms.Bypass
+	cur := w.Confirms.bypass
 	if expectedGen != 0 && cur.Generation != expectedGen {
 		return nil, false
 	}

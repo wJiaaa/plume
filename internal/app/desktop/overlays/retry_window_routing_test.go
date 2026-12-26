@@ -44,13 +44,13 @@ func TestRetryConfirmationRoutesAndConsumesEscapeInOwningWindow(t *testing.T) {
 		t.Fatal("独立窗请求应只在目标独立窗展示")
 	}
 	main.Key(0, ui.KeyEscape)
-	if popWin.Confirms.Retry == nil {
+	if popWin.Confirms.PeekRetry() == nil {
 		t.Fatal("主窗 Escape 不应消费独立窗请求")
 	}
 	popout.Key(0, ui.KeyEscape)
 	main.Frame()
 	popout.Advance(time.Second)
-	if popWin.Confirms.Retry != nil || main.HasText(title) || popout.HasText(title) {
+	if popWin.Confirms.PeekRetry() != nil || main.HasText(title) || popout.HasText(title) {
 		t.Fatal("目标独立窗 Escape 应关闭请求及其视图")
 	}
 	mainContext.Post(func() { a.RequestRetryConfirmation("primary", "first-main-session") })
@@ -65,8 +65,8 @@ func TestRetryConfirmationRoutesAndConsumesEscapeInOwningWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	main.Frame()
-	if retried != "final-main-session" || a.MainWindow().Confirms.Retry != nil {
-		t.Fatalf("同窗更新目标后应确认最新请求并关闭，retried=%q request=%+v", retried, a.MainWindow().Confirms.Retry)
+	if retried != "final-main-session" || a.MainWindow().Confirms.PeekRetry() != nil {
+		t.Fatalf("同窗更新目标后应确认最新请求并关闭，retried=%q request=%+v", retried, a.MainWindow().Confirms.PeekRetry())
 	}
 	for _, tester := range []*ui.Tester{main, popout} {
 		if got := tester.Untracked(); len(got) != 0 {

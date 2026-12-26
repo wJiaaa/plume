@@ -9,7 +9,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -45,7 +44,7 @@ func (a *view) buildArchivedPage() {
 		}
 	})
 	ap := newArchivedPalette()
-	kit.SettingsPageHeader(table.PageHeaderSpec{
+	table.PageHeader(table.PageHeaderSpec{
 		Key:      "archived-header",
 		Icon:     icons.Archive,
 		Title:    locales.SettingsNavArchived,
@@ -111,7 +110,7 @@ func (a *view) buildArchivedPage() {
 			})
 		}, func() {
 			scrollSt := kit.EnsureScroll(&a.app.Settings.ArchivedScroll)
-			sticky := anim.NewTwoLevelStickyController(scrollSt, func() uint64 {
+			sticky := layout.NewTwoLevelStickyController(scrollSt, func() uint64 {
 				sb := a.app.SidebarSignals()
 				return kit.FnvMixUint64(kit.FnvMixUint64(a.app.Settings.WatchArchivedRev(), sb.WatchSessions()), sb.WatchProjects())
 			})

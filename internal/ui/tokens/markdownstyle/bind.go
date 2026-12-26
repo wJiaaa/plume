@@ -44,10 +44,8 @@ func IsBound() bool {
 
 // Reader 返回当前局部 ui.Themed 作用域或窗口主题附着的 Profile 读取器；未绑定时返回默认「通透」方案读取器。
 func Reader() ui.Reader[Profile] {
-	if c := theme.TryCurrentUI(); c != nil {
-		if r, ok := profileKey.Lookup(ui.Untrack(c.Theme)); ok && r != nil {
-			return r
-		}
+	if r, ok := profileKey.Lookup(ui.Untrack(ui.Current().Theme)); ok && r != nil {
+		return r
 	}
 	return staticProfileReader{p: DefaultProfile()}
 }

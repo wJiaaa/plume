@@ -1,6 +1,7 @@
 package state
 
 import (
+	"math"
 	"sync"
 	"testing"
 	"time"
@@ -54,9 +55,9 @@ func TestPluginRailPageStateTransitions(t *testing.T) {
 
 	var a App
 	mainWin := a.MainWindow()
-	a.Settings.SettingsOpen = true
-	mainWin.CmdK.Open = true
-	mainWin.NotifyOpen = true
+	a.Settings.SetOpen(true)
+	mainWin.CmdK.SetOpen(true)
+	mainWin.SetNotifyOpen(true)
 	a.AgentRuntime.SidebarNav.SwitchTo(stateext.PageExtensions)
 
 	a.OpenPluginRailPage("scheduled")
@@ -66,8 +67,8 @@ func TestPluginRailPageStateTransitions(t *testing.T) {
 	if a.AgentRuntime.SidebarNav.IsExtensions() {
 		t.Fatal("OpenPluginRailPage 应同步离开扩展中心页")
 	}
-	if a.Settings.SettingsOpen || mainWin.CmdK.Open || mainWin.NotifyOpen {
-		t.Fatalf("OpenPluginRailPage 应同步收起设置、Cmd+K 与临时浮层：settings=%v cmdk=%v notify=%v", a.Settings.SettingsOpen, mainWin.CmdK.Open, mainWin.NotifyOpen)
+	if a.Settings.SettingsOpen || mainWin.CmdK.IsOpen() || mainWin.IsNotifyOpen() {
+		t.Fatalf("OpenPluginRailPage 应同步收起设置、Cmd+K 与临时浮层：settings=%v cmdk=%v notify=%v", a.Settings.SettingsOpen, mainWin.CmdK.IsOpen(), mainWin.IsNotifyOpen())
 	}
 
 	a.LeavePluginRailPage()
@@ -577,5 +578,100 @@ func TestDismissApprovalsForSessionCancelsApprovalHumanAndElicitation(t *testing
 	case dec := <-otherRespCh:
 		t.Fatalf("其他会话 s2 的审批项不应被误结算：%+v", dec)
 	default:
+	}
+}
+
+func TestSidebarResizerDraggingSignal(t *testing.T) {
+	var nilApp *App
+	if nilApp.IsSidebarResizerDragging() {
+		t.Fatal("nil App 应返回 false")
+	}
+	nilApp.SetSidebarResizerDragging(true)
+
+	a := &App{}
+	if a.IsSidebarResizerDragging() {
+		t.Fatal("初始侧栏拖拽态应为 false")
+	}
+	a.SetSidebarResizerDragging(true)
+	if !a.IsSidebarResizerDragging() {
+		t.Fatal("SetSidebarResizerDragging(true) 后应返回 true")
+	}
+	a.SetSidebarResizerDragging(false)
+	if a.IsSidebarResizerDragging() {
+		t.Fatal("SetSidebarResizerDragging(false) 后应复位为 false")
+	}
+}
+
+func TestSetSidebarResizerDraggingBeforeFirstRead(t *testing.T) {
+	a := &App{}
+	a.SetSidebarResizerDragging(true)
+
+	var cur bool
+	var hits int
+	tt := ui.NewTester(func() {
+		ui.Watch(a.IsSidebarResizerDragging, func(dragging, _ bool) {
+			hits++
+			cur = dragging
+		})
+	}, 240, 120)
+	defer tt.Close()
+	tt.Frame()
+
+	if !cur {
+		t.Fatal("首次读取前调用 SetSidebarResizerDragging(true) 不应静默丢失写入")
+	}
+	before := hits
+	a.SetSidebarResizerDragging(true)
+	tt.Frame()
+	if hits != before {
+		t.Fatalf("写入相同拖拽态不应触发重复通知: hits=%d->%d", before, hits)
+	}
+
+	a.SetSidebarResizerDragging(false)
+	tt.Frame()
+	if hits != before+1 || cur {
+		t.Fatalf("复位拖拽态为 false 应通知订阅者一次: hits=%d->%d cur=%v", before, hits, cur)
+	}
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Fatalf("未追踪信号读取：%v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("构建期信号写入：%v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Fatalf("死监听：%v", got)
+	}
+}
+
+func TestSavePreferencesMarshalErrorNotifiesWatchErrorText(t *testing.T) {
+	a := &App{}
+	var gotErr string
+	var hits int
+	tt := ui.NewTester(func() {
+		ui.Watch(a.WatchErrorText, func(text, _ string) {
+			hits++
+			gotErr = text
+		})
+	}, 240, 120)
+	defer tt.Close()
+	tt.Frame()
+
+	before := hits
+	a.Prefs.SetCodeLineHeight(float32(math.NaN()))
+	a.SavePreferences()
+	tt.Frame()
+
+	if hits != before+1 || gotErr == "" || a.ErrorText != gotErr {
+		t.Fatalf("SavePreferences JSON 序列化失败应通过 SetErrorText 唤醒 WatchErrorText: hits=%d->%d watch=%q field=%q",
+			before, hits, gotErr, a.ErrorText)
+	}
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Fatalf("未追踪信号读取：%v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("构建期信号写入：%v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Fatalf("死监听：%v", got)
 	}
 }

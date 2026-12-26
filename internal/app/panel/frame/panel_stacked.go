@@ -99,7 +99,7 @@ func (c *Controller) computeStackedStageSnap(cfg MainStageLayout) stackedStageSn
 	if snap.stacked {
 		snap.panelH = c.singleStackedPanelHeight(snap.stageH)
 		fullH := max(snap.panelH, snap.stageH)
-		snap.targetH = kit.LerpFloat32(snap.panelH, fullH, snap.maxProgress)
+		snap.targetH = theme.Lerp(snap.panelH, fullH, snap.maxProgress)
 		if snap.maxProgress > 0 && snap.maxProgress < 1 {
 			snap.targetH = float32(math.Round(float64(snap.targetH)))
 		}

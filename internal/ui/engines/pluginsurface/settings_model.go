@@ -263,10 +263,19 @@ func extractInlineCommand(text string) string {
 }
 
 type settingsBodyItem struct {
-	key          string
+	id           keyedOccurrence
+	isFirst      bool
 	progressRun  []uischema.Node
 	singleNode   uischema.Node
 	isProgressGp bool
+}
+
+func (a settingsBodyItem) Equal(b settingsBodyItem) bool {
+	return a.id == b.id &&
+		a.isFirst == b.isFirst &&
+		a.isProgressGp == b.isProgressGp &&
+		reflect.DeepEqual(a.singleNode, b.singleNode) &&
+		reflect.DeepEqual(a.progressRun, b.progressRun)
 }
 
 func buildSettingsBodyItems(nodes []uischema.Node) []settingsBodyItem {
@@ -282,22 +291,25 @@ func buildSettingsBodyItems(nodes []uischema.Node) []settingsBodyItem {
 				j++
 			}
 			base := fmt.Sprintf("pg:%d", i)
-			counts[base]++
-			key := base
-			if counts[base] > 1 {
-				key = fmt.Sprintf("%s#%d", base, counts[base])
-			}
-			out = append(out, settingsBodyItem{key: key, progressRun: nodes[i:j], isProgressGp: true})
+			occ := counts[base]
+			counts[base] = occ + 1
+			out = append(out, settingsBodyItem{
+				id:           keyedOccurrence{base: base, occ: occ},
+				isFirst:      len(out) == 0,
+				progressRun:  nodes[i:j],
+				isProgressGp: true,
+			})
 			i = j
 			continue
 		}
 		base := nodeStructuralKey(nodes[i], i)
-		counts[base]++
-		key := base
-		if counts[base] > 1 {
-			key = fmt.Sprintf("%s#%d", base, counts[base])
-		}
-		out = append(out, settingsBodyItem{key: key, singleNode: nodes[i]})
+		occ := counts[base]
+		counts[base] = occ + 1
+		out = append(out, settingsBodyItem{
+			id:         keyedOccurrence{base: base, occ: occ},
+			isFirst:    len(out) == 0,
+			singleNode: nodes[i],
+		})
 		i++
 	}
 	return out
@@ -308,22 +320,11 @@ func settingsBodyItemsEqual(a, b []settingsBodyItem) bool {
 		return false
 	}
 	for i := range a {
-		if a[i].key != b[i].key || a[i].isProgressGp != b[i].isProgressGp ||
-			!reflect.DeepEqual(a[i].singleNode, b[i].singleNode) ||
-			!reflect.DeepEqual(a[i].progressRun, b[i].progressRun) {
+		if !a[i].Equal(b[i]) {
 			return false
 		}
 	}
 	return true
-}
-
-func findSettingsBodyItem(items []settingsBodyItem, key string) (settingsBodyItem, bool) {
-	for i := range items {
-		if items[i].key == key {
-			return items[i], true
-		}
-	}
-	return settingsBodyItem{}, false
 }
 
 // splitModelKV 识别结构化模型目录 KV 条目（如 "gpt-5-codex · 200k · 思考: low/medium/high"），

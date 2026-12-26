@@ -384,14 +384,13 @@ func TestPrefsStoreDeepCopyIsolation(t *testing.T) {
 
 func TestPrefsStoreFloatNaNAndEqualWriteDedupe(t *testing.T) {
 	var s Store
-	widthHits, contrastHits, starredHits, pluginsHits, revHits, retryHits, bgHits := 0, 0, 0, 0, 0, 0, 0
+	widthHits, contrastHits, starredHits, pluginsHits, retryHits, bgHits := 0, 0, 0, 0, 0, 0
 
 	tt := ui.NewTester(func() {
 		ui.Dynamic(func() { widthHits++; _ = s.SidebarWidth() })
 		ui.Dynamic(func() { contrastHits++; _ = s.LightContrast() })
 		ui.Dynamic(func() { starredHits++; _ = s.StarredModels() })
 		ui.Dynamic(func() { pluginsHits++; _ = s.Plugins() })
-		ui.Dynamic(func() { revHits++; _ = s.PluginsRev().Get() })
 		ui.Dynamic(func() { retryHits++; _ = s.RetryPolicy() })
 		ui.Dynamic(func() { bgHits++; _ = s.ChatBackground() })
 	}, 200, 120)
@@ -423,9 +422,9 @@ func TestPrefsStoreFloatNaNAndEqualWriteDedupe(t *testing.T) {
 	})
 	s.SetChatBackground(&ChatBackgroundPrefs{File: "a.png", Strength: 0.2, OnNewChat: BoolPtr(true), InChat: BoolPtr(false)})
 	tt.Frame()
-	if starredHits != 2 || pluginsHits != 2 || revHits != 2 || retryHits != 2 || bgHits != 2 {
-		t.Fatalf("首次等值基准写入计数异常: starred=%d plugins=%d rev=%d retry=%d bg=%d",
-			starredHits, pluginsHits, revHits, retryHits, bgHits)
+	if starredHits != 2 || pluginsHits != 2 || retryHits != 2 || bgHits != 2 {
+		t.Fatalf("首次等值基准写入计数异常: starred=%d plugins=%d retry=%d bg=%d",
+			starredHits, pluginsHits, retryHits, bgHits)
 	}
 
 	// 再次写入新分配但值完全相同的切片/map/指针对象，全部应静音。
@@ -437,16 +436,9 @@ func TestPrefsStoreFloatNaNAndEqualWriteDedupe(t *testing.T) {
 	})
 	s.SetChatBackground(&ChatBackgroundPrefs{File: "a.png", Strength: 0.2, OnNewChat: BoolPtr(true), InChat: BoolPtr(false)})
 	tt.Frame()
-	if starredHits != 2 || pluginsHits != 2 || revHits != 2 || retryHits != 2 || bgHits != 2 {
-		t.Fatalf("等值重分配对象写入触发了虚假重绘: starred=%d plugins=%d rev=%d retry=%d bg=%d",
-			starredHits, pluginsHits, revHits, retryHits, bgHits)
-	}
-
-	// 显式 BumpPlugins 唤醒 PluginsRev 订阅者。
-	s.BumpPlugins()
-	tt.Frame()
-	if revHits != 3 {
-		t.Fatalf("BumpPlugins 应递增并唤醒 PluginsRev 订阅者: revHits=%d", revHits)
+	if starredHits != 2 || pluginsHits != 2 || retryHits != 2 || bgHits != 2 {
+		t.Fatalf("等值重分配对象写入触发了虚假重绘: starred=%d plugins=%d retry=%d bg=%d",
+			starredHits, pluginsHits, retryHits, bgHits)
 	}
 }
 

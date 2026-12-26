@@ -29,7 +29,7 @@ type SettingsUIState struct {
 	OpenAtLoginLoaded             bool
 	RetryOpenKind                 llm.FailureKind
 	ProjectLayers                 ProjectLayersState
-	ColorPickerKey                string
+	colorPickerKey                string
 	ColorPickerAnchors            map[string]*ui.Element
 	AppearanceFonts               AppearanceFontsState
 
@@ -38,7 +38,7 @@ type SettingsUIState struct {
 	ArchivedExpandedGroups map[string]bool
 	ArchivedSelectMode     bool
 	ArchivedSelected       map[string]bool
-	ArchivedClearConfirm   bool
+	archivedClearConfirm   bool
 	ArchivedClearBusy      bool
 	ArchivedScroll         *ui.ScrollState
 	ArchivedCacheValid     bool
@@ -54,7 +54,7 @@ type SettingsUIState struct {
 	StorageDateStart      string
 	StorageDateEnd        string
 	StorageDateErr        string
-	StorageDatePickerOpen bool
+	storageDatePickerOpen bool
 	StorageRangeBusy      bool
 
 	archivedRev              *ui.Signal[uint64]
@@ -84,22 +84,6 @@ type SettingsUIState struct {
 	memoryAutoEnabledSig  *ui.Signal[bool]
 }
 
-func watchLazySignal[T comparable](sig **ui.Signal[T], cur T) T {
-	if *sig == nil {
-		*sig = ui.NewSignal(cur)
-	}
-	return (*sig).Get()
-}
-
-func setLazySignal[T comparable](dst *T, sig **ui.Signal[T], next T) bool {
-	changed := *dst != next
-	*dst = next
-	if *sig != nil && (*sig).Peek() != next {
-		(*sig).Set(next)
-	}
-	return changed
-}
-
 // WatchArchivedRev 响应式订阅已归档设置页的非偏好交互修订号。
 func (s *SettingsUIState) WatchArchivedRev() uint64 {
 	if s == nil {
@@ -124,21 +108,6 @@ func (s *SettingsUIState) SetArchivedQuery(query string) {
 	s.BumpArchivedRev()
 }
 
-// WatchArchivedClearConfirm 响应式订阅「清空全部已归档」确认弹窗打开态。
-func (s *SettingsUIState) WatchArchivedClearConfirm() bool {
-	if s == nil {
-		return false
-	}
-	return watchLazySignal(&s.archivedClearConfirmSig, s.ArchivedClearConfirm)
-}
-
-// SetArchivedClearConfirm 在主线程切换「清空全部已归档」确认弹窗打开态并同步原生信号。
-func (s *SettingsUIState) SetArchivedClearConfirm(open bool) {
-	if s != nil {
-		setLazySignal(&s.ArchivedClearConfirm, &s.archivedClearConfirmSig, open)
-	}
-}
-
 // WatchStorageRev 响应式订阅存储设置页的统计、忙碌态与日期表单修订号。
 func (s *SettingsUIState) WatchStorageRev() uint64 {
 	if s == nil {
@@ -151,21 +120,6 @@ func (s *SettingsUIState) WatchStorageRev() uint64 {
 func (s *SettingsUIState) BumpStorageRev() {
 	if s != nil {
 		bumpRevSignal(&s.storageRev)
-	}
-}
-
-// WatchStorageDatePickerOpen 响应式订阅存储页日期区间日历弹层打开态。
-func (s *SettingsUIState) WatchStorageDatePickerOpen() bool {
-	if s == nil {
-		return false
-	}
-	return watchLazySignal(&s.storageDatePickerOpenSig, s.StorageDatePickerOpen)
-}
-
-// SetStorageDatePickerOpen 在主线程更新存储页日历弹层打开态并同步原生信号。
-func (s *SettingsUIState) SetStorageDatePickerOpen(open bool) {
-	if s != nil {
-		setLazySignal(&s.StorageDatePickerOpen, &s.storageDatePickerOpenSig, open)
 	}
 }
 
@@ -572,69 +526,4 @@ var SettingsNavGroups = []SettingsNavGroup{
 		{ID: SecAbout, Label: func(m locales.Messages) string { return m.SettingsNavAbout() }, Icon: icons.Info},
 		{ID: SecArchived, Label: func(m locales.Messages) string { return m.SettingsNavArchived() }, Icon: icons.Archive},
 	}},
-}
-
-// WatchNotifyOpen 响应式订阅本窗口活动栏通知菜单打开态。
-func (w *WindowScope) WatchNotifyOpen() bool {
-	if w == nil {
-		return false
-	}
-	return watchLazySignal(&w.notifyOpenSig, w.NotifyOpen)
-}
-
-// SetNotifyOpen 在主线程更新本窗口活动栏通知菜单打开态并同步原生信号。
-func (w *WindowScope) SetNotifyOpen(open bool) {
-	if w != nil {
-		setLazySignal(&w.NotifyOpen, &w.notifyOpenSig, open)
-	}
-}
-
-// WatchMaximized 响应式订阅本窗口最大化态（供自绘窗口控制按钮使用）。
-func (w *WindowScope) WatchMaximized() bool {
-	if w == nil {
-		return false
-	}
-	return watchLazySignal(&w.maximizedSig, w.Maximized)
-}
-
-// SetMaximized 在主线程更新本窗口最大化态并同步原生信号。
-func (w *WindowScope) SetMaximized(maximized bool) {
-	if w != nil {
-		setLazySignal(&w.Maximized, &w.maximizedSig, maximized)
-	}
-}
-
-// WatchAnyPanePopoverOpen 响应式订阅本窗口内是否存在任一窗格打开瞬态弹层的聚合状态。
-func (w *WindowScope) WatchAnyPanePopoverOpen() bool {
-	if w == nil {
-		return false
-	}
-	if w.anyPanePopoverSig == nil {
-		w.anyPanePopoverSig = ui.NewSignal(w.HasAnyPanePopoverOpen())
-	}
-	return w.anyPanePopoverSig.Get()
-}
-
-// RefreshPanePopoverState 差量同步本窗口的窗格弹层聚合信号与活跃浮层窗格修订号。
-func (w *WindowScope) RefreshPanePopoverState() {
-	if w == nil {
-		return
-	}
-	open := w.HasAnyPanePopoverOpen()
-	if w.anyPanePopoverSig != nil && w.anyPanePopoverSig.Peek() != open {
-		w.anyPanePopoverSig.Set(open)
-	}
-	bumpOverlayRev(w.activePanesRev)
-}
-
-// WatchActiveOverlayPaneIDs 响应式订阅本窗口应挂载窗格级浮层的持久窗格 ID 列表。
-func (w *WindowScope) WatchActiveOverlayPaneIDs() []string {
-	if w == nil {
-		return nil
-	}
-	_ = ensureRevSignal(&w.activePanesRev).Get()
-	if w.app != nil {
-		_ = w.app.WatchStageNav()
-	}
-	return w.ActiveOverlayPaneIDs()
 }

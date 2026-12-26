@@ -108,8 +108,8 @@ func assertCleanDialogInternalSignals(t *testing.T, tester *ui.Tester) {
 
 func renderSettingsInLocale(t *testing.T, app *state.App, sec state.SettingsSectionID, locale string, w, h int) (*ui.Tester, ui.Rect) {
 	t.Helper()
-	app.Settings.SettingsOpen = true
-	app.Settings.SettingsSection = sec
+	app.Settings.SetOpen(true)
+	app.Settings.SetSection(sec)
 	kit.EnsureScroll(&app.Settings.SettingsScroll).ScrollTo(0, 0)
 	p := theme.Compute(true, theme.AccentBlue, 0.5)
 	p.Reduced = true
@@ -429,7 +429,7 @@ func TestSettingsNarrowLayoutEnglishAndSplitBoundary(t *testing.T) {
 func TestSettingsDialogLocaleFollowsWindow(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		app := newNarrowSettingsApp(t)
-		app.Settings.SettingsSection = state.SecAbout
+		app.Settings.SetSection(state.SecAbout)
 		p := theme.Compute(true, theme.AccentBlue, 0.5)
 		p.Reduced = true
 		host := newNarrowSettingsHost()

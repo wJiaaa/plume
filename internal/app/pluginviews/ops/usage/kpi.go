@@ -20,7 +20,8 @@ const (
 
 // buildKPIGridSection 仅单次挂载 5 张等宽 KPI 卡片，后续数据刷新全部原地更新文案，
 // 彻底杜绝销毁重建与延迟渐显造成的白洞闪烁。
-func buildKPIGridSection(st *usageViewState, c *ui.Context) {
+func buildKPIGridSection(st *usageViewState) {
+	c := ui.Current()
 	r := theme.Reader()
 	inkOf := func(cur theme.Palette) s.Color { return cur.Ink }
 	okOf := func(cur theme.Palette) s.Color { return usageToneSuccess(cur) }
@@ -158,7 +159,8 @@ func buildKPIGridSection(st *usageViewState, c *ui.Context) {
 	})
 }
 
-func buildCacheMissCard(st *usageViewState, c *ui.Context) {
+func buildCacheMissCard(st *usageViewState) {
+	c := ui.Current()
 	r := theme.Reader()
 	ui.Column().Key("usage-miss-card").Style(
 		s.Width(s.Fill), s.Padding(14, 16), s.Gap(theme.Space12), s.BorderWidth(1),
@@ -199,7 +201,7 @@ func buildCacheMissCard(st *usageViewState, c *ui.Context) {
 					if rowStat.Count == 0 {
 						continue
 					}
-					buildCacheMissRow(r, c, i, rowIdx, rowStat, instant)
+					buildCacheMissRow(r, i, rowIdx, rowStat, instant)
 					rowIdx++
 				}
 			})
@@ -209,11 +211,11 @@ func buildCacheMissCard(st *usageViewState, c *ui.Context) {
 
 func buildCacheMissRow(
 	r ui.Reader[theme.Palette],
-	c *ui.Context,
 	origIdx, rowIdx int,
 	rowStat cacheMissCauseStat,
 	instant bool,
 ) {
+	c := ui.Current()
 	cause := rowStat.Cause
 	frac := max(float32(0.02), min(float32(1), float32(rowStat.Share)))
 	hovered := ui.NewSignal(false)

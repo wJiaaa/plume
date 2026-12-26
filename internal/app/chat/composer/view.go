@@ -47,7 +47,14 @@ func (a *view) buildComposerAuxCards(
 				suppressTodo,
 				func() bool { return a.hasDockedPlanForPane(pc.cp, k.sv) },
 				readRed,
-				func() { cards.BuildDockedComposerPlanLive(a.app, a.host.Cards, k.sv, suppressTodo) },
+				func() {
+					// 因为 InlineRelayFade 异步挂载子槽时外层 RenderPane 已还原，所以须显式绑定当前窗格。
+					win := a.app.CurrentWindow()
+					prev := win.RenderPane
+					win.RenderPane = pc.cp
+					cards.BuildDockedComposerPlanLive(a.app, a.host.Cards, k.sv, suppressTodo)
+					win.RenderPane = prev
+				},
 			)
 		}
 		anim.InlineRelayFade(
@@ -56,7 +63,11 @@ func (a *view) buildComposerAuxCards(
 			func() bool { return cards.HasOpenSessionTodos(a.app, k.sv) },
 			readRed,
 			func() {
+				win := a.app.CurrentWindow()
+				prev := win.RenderPane
+				win.RenderPane = pc.cp
 				cards.BuildInlineTodoCardLive(a.app, a.host.Cards, k.sv, colWFn, suppressTodo)
+				win.RenderPane = prev
 			},
 		)
 	})

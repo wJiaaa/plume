@@ -10,13 +10,14 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -46,7 +47,7 @@ func (a *view) buildProjectFoldersDialog() {
 			a.app.SidebarSignals().BumpProjects()
 		}
 
-		kit.ModalDialog(kit.ModalDialogSpec{
+		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: "pfolders-backdrop",
 			DialogKey:   "pfolders-dialog",
 			Label:       locales.ProjectFoldersModalLabel,
@@ -86,7 +87,7 @@ func (a *view) buildProjectFoldersDialog() {
 							},
 						})
 						box.Style(s.Grow(1), s.MinWidth(0))
-						kit.DialogActionButton("pedit-save-name", locales.ProjectEditSave, kit.DialogToneSecondary, false, func() {
+						overlay.DialogActionButton("pedit-save-name", locales.ProjectEditSave, overlay.DialogToneSecondary, false, func() {
 							a.renameProject(projID, a.app.Workspace.ProjectEditName)
 						})
 					})
@@ -142,7 +143,7 @@ func (a *view) buildProjectFoldersDialog() {
 												)
 											}
 										})
-										ui.Text(kit.ShortenHomePath(d)).Style(s.FontSize(11.5), s.TextColor(inkFaint), s.SingleLine(true))
+										ui.Text(display.ShortPath(d, 0)).Style(s.FontSize(11.5), s.TextColor(inkFaint), s.SingleLine(true))
 									})
 									if !isPrimary {
 										action.Button(action.ButtonSpec{
@@ -174,11 +175,11 @@ func (a *view) buildProjectFoldersDialog() {
 					})
 				})
 				ui.Row().Style(s.Width(s.Fill), s.Padding(16, 20, 20, 20), s.Gap(8), s.Align(s.Center)).Children(func() {
-					kit.DialogActionButton("pfolders-add", locales.ProjectMenuAddFolder, kit.DialogToneSecondary, false, func() {
+					overlay.DialogActionButton("pfolders-add", locales.ProjectMenuAddFolder, overlay.DialogToneSecondary, false, func() {
 						a.addFolderToProjectFromDialog(projID)
 					})
 					ui.Spacer()
-					kit.DialogActionButton("pfolders-done", locales.CommonDone, kit.DialogTonePrimary, false, func() {
+					overlay.DialogActionButton("pfolders-done", locales.CommonDone, overlay.DialogTonePrimary, false, func() {
 						a.renameProject(projID, a.app.Workspace.ProjectEditName)
 						closeDialog()
 					})
@@ -207,7 +208,7 @@ func (a *view) buildProjectRemoveDialog() {
 			Label: locales.ProjectRemoveDialogLabel, Width: 400, EstHeight: 176,
 			Title: func() string { return locales.ProjectRemoveDialogTitle(name) }, Detail: locales.ProjectRemoveDialogDetail,
 			CancelKey: "premove-cancel", ConfirmKey: "premove-confirm",
-			ConfirmLabel: locales.CommonRemove, ConfirmTone: kit.DialogToneDanger,
+			ConfirmLabel: locales.CommonRemove, ConfirmTone: overlay.DialogToneDanger,
 			OnCancel: closeDialog,
 			OnConfirm: func() {
 				closeDialog()
@@ -238,7 +239,7 @@ func (a *view) buildProjectCreateDialog() {
 			a.app.SidebarSignals().BumpProjects()
 		}
 
-		kit.ModalDialog(kit.ModalDialogSpec{
+		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: "pcreate-backdrop",
 			DialogKey:   "pcreate-dialog",
 			Label:       locales.ProjectCreateTitle,
@@ -389,12 +390,12 @@ func (a *view) buildProjectCreateFolderRow(r ui.Reader[theme.Palette], st *state
 				s.FontSize(12), s.TextColor(inkFaint), s.SingleLine(true), s.Padding(0, 6), s.NoShrink(true),
 			).Tooltip(locales.ProjectCreatePrimaryTooltip)
 		} else {
-			alpha := anim.AnimateToOrJump(func() float32 {
+			alpha := theme.AnimateToOrJump(func() float32 {
 				if rowHovered.Get() {
 					return 1
 				}
 				return 0
-			}, anim.HoverFadeAnimation(), reducedFn)
+			}, theme.HoverFadeAnimation(), reducedFn)
 			reveal := ui.Box().Key("pcreate-make-main-wrap-"+folder).Style(
 				s.NoShrink(true), ui.LiveOpacity(alpha),
 			).IgnoreInput(func() bool { return !rowHovered.Get() })

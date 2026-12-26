@@ -1,134 +1,19 @@
-// render_controls.go 实现按钮、开关与文本输入表单控件节点的零重建 Retained 原生渲染、IME 预编辑绑定与按压守卫（选择器见 render_select.go）。
+// render_controls.go 实现开关与文本输入表单控件节点的零重建 Retained 原生渲染、IME 预编辑绑定与按压守卫（按钮见 render_inline_actions.go，选择器见 render_select.go）。
 package pluginsurface
 
 import (
+	"strings"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/wJiaaa/plume/pkg/uischema"
-	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
-
-func (st *State) renderButtonNodeReactive(key string, ms *mountedSurface, initNode uischema.Node, nodeFn func() uischema.Node, compact bool) {
-	if initNode.Presentation == "icon" && initNode.Icon != "" {
-		st.renderIconButtonNodeReactive(key, ms, initNode, nodeFn, compact)
-		return
-	}
-	size := action.SizeMD
-	if compact {
-		size = action.SizeSM
-	}
-	styleMemo := ui.NewMemo(func() uischema.ActionStyle { return nodeFn().EffectiveStyle() })
-	var icon *ui.SVG
-	if initNode.Icon != "" {
-		icon = icons.ByName(initNode.Icon)
-	}
-	ui.DynamicOn(styleMemo.Get, func(actStyle uischema.ActionStyle) {
-		guard := newActionPressGuard()
-		actionIDFn := func() string { return initNode.ID }
-		btn := action.Button(action.ButtonSpec{
-			Key:   key + "-btn-" + initNode.ID,
-			Label: func() string { return nodeFn().Label },
-			Icon:  icon,
-			Tooltip: func() string {
-				n := nodeFn()
-				if n.Tooltip != "" {
-					return n.Tooltip
-				}
-				return n.Href
-			},
-			Tone:     mapActionTone(actStyle),
-			Size:     size,
-			Disabled: func() bool { return ms.surf().Document.Disabled || nodeFn().Disabled },
-			OnClick:  func() { guard.submitClick(ms, actionIDFn) },
-		})
-		guard.attachPress(btn, ms, actionIDFn)
-	})
-}
-
-func (st *State) renderIconButtonNodeReactive(key string, ms *mountedSurface, initNode uischema.Node, nodeFn func() uischema.Node, compact bool) {
-	r := theme.Reader()
-	styleMemo := ui.NewMemo(func() uischema.ActionStyle { return nodeFn().EffectiveStyle() })
-	icon := icons.ByName(initNode.Icon)
-	labelFn := func() string { return nodeFn().Label }
-	tipFn := func() string {
-		n := nodeFn()
-		if n.Tooltip != "" {
-			return n.Tooltip
-		}
-		return n.Label
-	}
-	disabledFn := func() bool { return ms.surf().Document.Disabled || nodeFn().Disabled }
-
-	ui.DynamicOn(styleMemo.Get, func(actStyle uischema.ActionStyle) {
-		guard := newActionPressGuard()
-		actionIDFn := func() string { return initNode.ID }
-		if actStyle == uischema.StyleSecondary {
-			btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
-				Key:        key + "-ibtn-" + initNode.ID,
-				Label:      labelFn,
-				Tooltip:    tipFn,
-				Tone:       primitive.ToneBare,
-				Radius:     primitive.RadiusBtn,
-				Width:      theme.HeightCompact,
-				Height:     theme.HeightCompact,
-				Align:      s.Center,
-				Justify:    s.Center,
-				ShrinkZero: true,
-				Disabled:   disabledFn,
-				ExtraStyle: []s.Attr{
-					s.Background(s.Transparent), s.BorderWidth(1),
-					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-						return s.Of(
-							s.BorderColor(cur.Line),
-							s.TextColor(cur.Ink),
-							s.Hover(s.Background(cur.CardHover), s.BorderColor(cur.InkFaint)),
-							s.Pressed(s.Background(cur.Elevated), s.BorderColor(cur.InkFaint)),
-						)
-					}),
-				},
-				OnClick: func() { guard.submitClick(ms, actionIDFn) },
-				Children: func(_ primitive.InteractiveState) {
-					ui.Icon(icon).Style(s.Width(13), s.Height(13))
-				},
-			})
-			guard.attachPress(btn, ms, actionIDFn)
-			return
-		}
-		tone := action.IconToneGhost
-		iconSize := float32(13)
-		size := theme.HeightXS
-		switch actStyle {
-		case uischema.StyleDanger:
-			tone = action.IconToneDangerHover
-		case uischema.StylePrimary:
-			tone = action.IconToneAccent
-		}
-		if compact {
-			size = 20
-			iconSize = 12
-		}
-		btn := action.IconButton(action.IconSpec{
-			Key:        key + "-ibtn-" + initNode.ID,
-			Icon:       icon,
-			Label:      labelFn,
-			Tooltip:    tipFn,
-			Size:       size,
-			IconSize:   iconSize,
-			Radius:     r.Peek().RBtn,
-			Tone:       tone,
-			ShrinkZero: true,
-			Disabled:   disabledFn,
-			OnClick:    func() { guard.submitClick(ms, actionIDFn) },
-		})
-		guard.attachPress(btn, ms, actionIDFn)
-	})
-}
 
 func (st *State) fieldChangeCommitter(ms *mountedSurface, fieldKey draftFieldKey, nodeFn func() uischema.Node) func() {
 	return func() {
@@ -276,8 +161,9 @@ func renderInputNodeReactive(key string, ms *mountedSurface, initNode uischema.N
 	}
 
 	inPrefix := key + "-in-" + initNode.ID
+	iconFn := func() string { return nodeFn().Icon }
 	if initNode.Presentation == "inline" {
-		renderInlineInput(inPrefix, initNode.Icon, labelFn, placeholderFn, disabledFn, valSig, field, onEdit, commitBlurOrEnter, mode.inRow)
+		renderInlineInput(inPrefix, iconFn, labelFn, placeholderFn, disabledFn, valSig, field, onEdit, commitBlurOrEnter, mode.inRow)
 		return
 	}
 	renderReactiveField(
@@ -291,7 +177,7 @@ func renderInputNodeReactive(key string, ms *mountedSurface, initNode uischema.N
 				renderMultilineInput(inPrefix, labelFn, placeholderFn, disabledFn, valSig, hasErr, field, onEdit, commitBlurOrEnter)
 				return
 			}
-			renderSingleLineInput(ms.st, inPrefix, initNode.Icon, labelFn, placeholderFn, disabledFn, valSig, hasErr, initNode.Secret, field, onEdit, commitBlurOrEnter)
+			renderSingleLineInput(ms.st, inPrefix, iconFn, labelFn, placeholderFn, disabledFn, valSig, hasErr, initNode.Secret, field, onEdit, commitBlurOrEnter)
 		},
 	)
 }
@@ -335,7 +221,8 @@ func renderReactiveField(
 }
 
 func renderInlineInput(
-	inPrefix, iconName string,
+	inPrefix string,
+	iconFn func() string,
 	labelFn, placeholderFn func() string,
 	disabledFn func() bool,
 	valSig *ui.Signal[string],
@@ -346,6 +233,12 @@ func renderInlineInput(
 ) {
 	r := theme.Reader()
 	focusSig := ui.NewSignal("")
+	iconMemo := ui.NewMemo(func() string {
+		if iconFn == nil {
+			return ""
+		}
+		return strings.TrimSpace(iconFn())
+	})
 	rowAttrs := []s.Attr{s.Align(s.Center), s.Gap(theme.Space8), s.MinWidth(0)}
 	if inRow {
 		rowAttrs = append(rowAttrs, s.Grow(1))
@@ -353,11 +246,7 @@ func renderInlineInput(
 		rowAttrs = append(rowAttrs, s.Width(s.Fill))
 	}
 	ui.Row().Key(inPrefix + "-inline").Style(rowAttrs...).Children(func() {
-		if iconName != "" {
-			ui.Icon(icons.ByName(iconName)).Style(
-				s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true),
-			)
-		}
+		renderReactiveControlIcon(iconMemo, 14, s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 		ti := ui.TextInputBase(valSig).Placeholder(placeholderFn)
 		ti.OnChange(onChange)
 		ti.OnTextKey(func(k ui.TextKey) bool {
@@ -397,7 +286,8 @@ func renderInlineInput(
 
 func renderSingleLineInput(
 	st *State,
-	inPrefix, iconName string,
+	inPrefix string,
+	iconFn func() string,
 	labelFn, placeholderFn func() string,
 	disabledFn func() bool,
 	valSig *ui.Signal[string],
@@ -408,6 +298,12 @@ func renderSingleLineInput(
 	onCommit func(),
 ) {
 	r := theme.Reader()
+	iconMemo := ui.NewMemo(func() string {
+		if iconFn == nil {
+			return ""
+		}
+		return strings.TrimSpace(iconFn())
+	})
 	var revealSig *ui.Signal[bool]
 	if secret {
 		revealSig = ui.NewSignal(false)
@@ -447,11 +343,7 @@ func renderSingleLineInput(
 			return s.Of(base...)
 		}),
 	).Children(func() {
-		if iconName != "" {
-			ui.Icon(icons.ByName(iconName)).Style(
-				s.Width(13), s.Height(13), s.TextColor(theme.ColorOf(r, colorInkFaint)), s.NoShrink(true),
-			)
-		}
+		renderReactiveControlIcon(iconMemo, 13, s.TextColor(theme.ColorOf(r, colorInkFaint)), s.NoShrink(true))
 		// 保持单常驻 TextInputBase 并通过 ti.Password(fn) 原地切换掩码态，避免重建引发焦点丢失与 unbindComposing 清理竞态。
 		ti := ui.TextInputBase(valSig).Placeholder(placeholderFn)
 		if secret {
@@ -586,19 +478,6 @@ func renderMultilineInput(
 		field.bindComposing(func() bool { return ui.Untrack(ta.Composing) })
 		ui.OnCleanup(func() { field.unbindComposing() })
 	})
-}
-
-func mapActionTone(st uischema.ActionStyle) action.ButtonTone {
-	switch st {
-	case uischema.StylePrimary:
-		return action.ToneAccent
-	case uischema.StyleGhost:
-		return action.ToneGhost
-	case uischema.StyleDanger:
-		return action.ToneDanger
-	default:
-		return action.ToneSecondary
-	}
 }
 
 func colorInkFaint(cur theme.Palette) s.Color { return cur.InkFaint }

@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/codetheme"
 	"plume/internal/ui/tokens/markdownstyle"
@@ -25,7 +24,7 @@ func (a *view) buildCodeAppearancePreviewRow(lightSpec, darkSpec codetheme.Spec,
 	resolveInline := func(cur theme.Palette) markdownstyle.InlineSurface {
 		fallbackCodeBg := cur.CodeBg
 		if fallbackCodeBg.A == 0 {
-			fallbackCodeBg = cur.Shell.Mix(s.RGB(0, 0, 0), kit.LerpFloat32(0.04, 0.18, cur.DarkMix))
+			fallbackCodeBg = cur.Shell.Mix(s.RGB(0, 0, 0), theme.Lerp(0.04, 0.18, cur.DarkMix))
 		}
 		prof := markdownstyle.Reader().Get()
 		inlineSpec := cs.InlineCode

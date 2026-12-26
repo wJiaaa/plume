@@ -223,3 +223,94 @@ func TestSkinWindowTintFallbackAndPlatformOuterOpacity(t *testing.T) {
 			winMid.A, winCustomLight.A, winCustomDark.A)
 	}
 }
+
+func TestDrawWindowBackdropVibrancyScalingAcrossPlatformsAndTransitions(t *testing.T) {
+	renderCenterR := func(p Palette, goos string, vibrancy bool) uint8 {
+		tt := ui.NewTester(func() {
+			ui.Box().Style(s.Width(32), s.Height(32), s.Background(s.RGB(0, 0, 0))).Children(func() {
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(func(painter *ui.Painter, r ui.Rect) {
+					p.DrawWindowBackdropFor(painter, r, goos, vibrancy)
+				})
+			})
+		}, 32, 32)
+		defer tt.Close()
+		tt.Frame()
+		return tt.Image().RGBAAt(16, 16).R
+	}
+	nearByte := func(got, want uint8) bool {
+		diff := int(got) - int(want)
+		if diff < 0 {
+			diff = -diff
+		}
+		return diff <= 2
+	}
+
+	lightSkin := SkinOverride{
+		Key:          "grad-light",
+		Dark:         false,
+		HasBackdrop:  true,
+		BackdropFrom: s.RGB(255, 255, 255),
+		BackdropTo:   s.RGB(255, 255, 255),
+		WindowBg:     s.Hex("#EEF2F8"),
+		Shell:        s.Hex("#FFFFFF"),
+	}
+	darkSkin := SkinOverride{
+		Key:          "grad-dark",
+		Dark:         true,
+		HasBackdrop:  true,
+		BackdropFrom: s.RGB(255, 255, 255),
+		BackdropTo:   s.RGB(255, 255, 255),
+		WindowBg:     s.Hex("#141821"),
+		Shell:        s.Hex("#0E1117"),
+	}
+	lightPal := ApplySkin(Compute(false, AccentBlue, 0.5), lightSkin)
+	darkPal := ApplySkin(Compute(true, AccentBlue, 0.5), darkSkin)
+	midPal := Mix(lightPal, darkPal, 0.5)
+
+	// 1. vibrancy=false 时两端点均按 BackdropAlpha 全不透明绘制（255）。
+	for _, goos := range []string{"darwin", "windows"} {
+		if got := renderCenterR(lightPal, goos, false); got != 255 {
+			t.Fatalf("%s vibrancy=false 浅色底纹应全不透明 255，got=%d", goos, got)
+		}
+		if got := renderCenterR(darkPal, goos, false); got != 255 {
+			t.Fatalf("%s vibrancy=false 深色底纹应全不透明 255，got=%d", goos, got)
+		}
+	}
+
+	// 2. vibrancy=true 时按与 WindowOuterColorFor 一致的平台不透明度与明暗过渡钟形包络缩放渐变端点。
+	for _, goos := range []string{"darwin", "windows"} {
+		lightR := renderCenterR(lightPal, goos, true)
+		darkR := renderCenterR(darkPal, goos, true)
+		midR := renderCenterR(midPal, goos, true)
+
+		wantLight := lightPal.WindowOuterColorFor(goos, true).A
+		wantDark := darkPal.WindowOuterColorFor(goos, true).A
+		wantMid := midPal.WindowOuterColorFor(goos, true).A
+
+		if !nearByte(lightR, wantLight) || lightR >= 255 {
+			t.Fatalf("%s vibrancy=true 浅色底纹透明度不匹配 WindowOuterColorFor：got=%d want=%d", goos, lightR, wantLight)
+		}
+		if !nearByte(darkR, wantDark) || darkR >= 255 {
+			t.Fatalf("%s vibrancy=true 深色底纹透明度不匹配 WindowOuterColorFor：got=%d want=%d", goos, darkR, wantDark)
+		}
+		if !nearByte(midR, wantMid) || midR <= lightR || midR <= darkR || midR >= 255 {
+			t.Fatalf("%s vibrancy=true 明暗过渡中段应沿钟形包络平滑抬升并保持半透明：mid=%d light=%d dark=%d wantMid=%d",
+				goos, midR, lightR, darkR, wantMid)
+		}
+
+		// BackdropAlpha 过渡中段（0.5）须与平台材质透明因子叠乘。
+		halfPal := lightPal
+		halfPal.BackdropAlpha = 0.5
+		halfR := renderCenterR(halfPal, goos, true)
+		wantHalf := uint8(int(wantLight) / 2)
+		if !nearByte(halfR, wantHalf) || halfR >= lightR {
+			t.Fatalf("%s vibrancy=true BackdropAlpha=0.5 应与外圈材质透明叠加：got=%d want~=%d full=%d",
+				goos, halfR, wantHalf, lightR)
+		}
+	}
+
+	// 3. Windows Mica Alt 下底纹不透明度必须严格低于 darwin，确保系统材质可透出。
+	if winR, macR := renderCenterR(lightPal, "windows", true), renderCenterR(lightPal, "darwin", true); winR >= macR {
+		t.Fatalf("Windows vibrancy 底纹不透明度应严格低于 darwin：win=%d darwin=%d", winR, macR)
+	}
+}

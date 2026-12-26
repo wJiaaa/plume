@@ -551,7 +551,7 @@ func TestCmdKNotificationsSettingsAndDeepLink(t *testing.T) {
 	// Cmd+K 打开命令面板并按关键字跳转到目标会话。
 	h.tester.Key(ui.Cmd, ui.KeyK)
 	h.settle()
-	if !h.app.MainWindow().CmdK.Open {
+	if !h.app.MainWindow().CmdK.IsOpen() {
 		t.Fatal("按 Cmd+K 应打开命令面板")
 	}
 	h.app.MainWindow().CmdK.SetQuery("命令面板目标")
@@ -560,8 +560,8 @@ func TestCmdKNotificationsSettingsAndDeepLink(t *testing.T) {
 		t.Fatalf("命令面板应筛出目标会话：%v", err)
 	}
 	h.settle()
-	if h.app.CurrentID != s1.ID || h.app.MainWindow().CmdK.Open {
-		t.Fatalf("点击命令面板项应切换会话并关闭面板：current=%q open=%v", h.app.CurrentID, h.app.MainWindow().CmdK.Open)
+	if h.app.CurrentID != s1.ID || h.app.MainWindow().CmdK.IsOpen() {
+		t.Fatalf("点击命令面板项应切换会话并关闭面板：current=%q open=%v", h.app.CurrentID, h.app.MainWindow().CmdK.IsOpen())
 	}
 
 	// 通知菜单浮层逻辑保留：直接开启通知浮层仍能展示待查看失败会话并点击跳转。

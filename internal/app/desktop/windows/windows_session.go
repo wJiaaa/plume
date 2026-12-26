@@ -2,6 +2,8 @@
 package windows
 
 import (
+	"math"
+
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -10,14 +12,14 @@ import (
 	"plume/internal/app/desktop/overlays"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) resolvedWindowThemeTarget(watchPrefs bool) kit.ThemeTarget {
-	read := func() kit.ThemeTarget {
+func (a *view) resolvedWindowThemeTarget(watchPrefs bool) theme.Target {
+	read := func() theme.Target {
 		dark := a.app.Prefs.Theme() == string(mygo.ThemeDark)
 		if a.host.ResolvedDarkTarget != nil {
 			dark = a.host.ResolvedDarkTarget()
@@ -34,7 +36,7 @@ func (a *view) resolvedWindowThemeTarget(watchPrefs bool) kit.ThemeTarget {
 		if watchPrefs {
 			reduced = a.app.WatchReduceMotion()
 		}
-		return kit.ThemeTarget{
+		return theme.Target{
 			Dark:     dark,
 			Accent:   a.app.Prefs.ResolvedAccentColorFor(dark),
 			Contrast: a.app.Prefs.ContrastValueFor(dark),
@@ -62,7 +64,7 @@ func (a *view) resolvedWindowPaletteAndFont() (theme.Palette, string) {
 			}
 			out = theme.ApplySkin(theme.Compute(t.Skin.Dark, acc, t.Contrast), *t.Skin)
 		} else {
-			out = kit.PlumePaletteWithColors(t.Dark, t.Accent, t.Contrast, t.Base)
+			out = theme.ComputeWithColors(t.Dark, t.Accent, t.Contrast, t.Base)
 		}
 		out.Reduced = t.Reduced
 		return out, t.UIFont
@@ -72,7 +74,7 @@ func (a *view) resolvedWindowPaletteAndFont() (theme.Palette, string) {
 		return out, ui.Untrack(func() string { return a.app.Prefs.UiFontStackFor(out.DarkMix >= 0.5) })
 	}
 	t := a.resolvedWindowThemeTarget(false)
-	out := kit.PlumePaletteWithColors(t.Dark, t.Accent, t.Contrast, t.Base)
+	out := theme.ComputeWithColors(t.Dark, t.Accent, t.Contrast, t.Base)
 	out.Reduced = t.Reduced
 	return out, t.UIFont
 }
@@ -92,7 +94,7 @@ func (a *view) windowPaletteReader() ui.Reader[theme.Palette] {
 			return a.host.ResolvedThemePalette()
 		})
 	}
-	return kit.NewThemeResolver(func() kit.ThemeTarget {
+	return theme.NewResolver(func() theme.Target {
 		watchAppearance()
 		return a.resolvedWindowThemeTarget(true)
 	})
@@ -198,7 +200,7 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 	a.app.BindWindowPopout(sw)
 	c := ui.Current()
 	swScope.BindContext(c)
-	anim.BindWindowScrollClaim(c)
+	layout.BindWindowScrollClaim(c)
 	a.app.BindWindowMotion(c)
 
 	palReader := a.windowPaletteReader()
@@ -211,12 +213,18 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 	ui.Watch(func() float32 { return winSize.Get().Width }, func(winW, _ float32) {
 		if winW > 0 {
 			swScope.LastWinW = winW
-			cp.StageW = winW
 			if firstWinSync {
+				// 因为首帧同步位于构建期内，直接落字段并在已有信号失配时延至 Post，避免触发 OwnedWrites。
+				cp.StageW = winW
+				if cp.StageWSig != nil && math.Abs(float64(cp.StageWSig.Peek()-winW)) > 0.5 {
+					w := winW
+					c.Post(func() { cp.SetStageW(w) })
+				}
 				if _, changed := swScope.EnvCard.SyncStageWidthQuiet(winW); changed {
 					c.Post(swScope.EnvCard.Touch)
 				}
 			} else {
+				cp.SetStageW(winW)
 				swScope.EnvCard.SyncStageWidth(winW)
 			}
 		}

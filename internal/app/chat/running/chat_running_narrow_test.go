@@ -17,7 +17,6 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/tokens/theme"
 )
@@ -51,7 +50,7 @@ func TestNarrowRunningRowSingleLine28pxAndPriorityCollapse(t *testing.T) {
 		CurrentID: sv.Id,
 		Views:     map[string]*state.SessionView{sv.Id: sv},
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeChild)
 	cp.SessionID = sv.Id
@@ -125,7 +124,7 @@ func TestNarrowRunningRowSingleLine28pxAndPriorityCollapse(t *testing.T) {
 }
 
 func TestRunningHandoffOverlayStaysSingleLine28pxInNarrowPane(t *testing.T) {
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeChild)
 	cp.SessionID = "sess-handoff-narrow"
@@ -183,7 +182,7 @@ func TestRunningHandoffOverlayStaysSingleLine28pxInNarrowPane(t *testing.T) {
 }
 
 func TestHandoffOverlayReplySpringAndReducedMotion(t *testing.T) {
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeChild)
 	cp.SessionID = "sess-handoff-spring"
@@ -249,7 +248,7 @@ func TestHandoffOverlayReplySpringAndReducedMotion(t *testing.T) {
 }
 
 func TestRunningRowMotionActiveHeightAndSignalsClean(t *testing.T) {
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 	now := time.Now()
 	reply := &state.ChatMessage{

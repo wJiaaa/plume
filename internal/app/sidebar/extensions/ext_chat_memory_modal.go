@@ -83,32 +83,10 @@ func (b *stateBridge[K, V]) forEach(key K, fn func(V)) {
 	}
 }
 
-type memoryModalSignals struct {
-	st   *stateext.MemoryPreviewState
-	open *ui.Signal[bool]
-	rev  *ui.Signal[uint64]
-}
-
-var memModalBridge stateBridge[*stateext.MemoryPreviewState, *memoryModalSignals]
-
-func acquireMemoryModalSignals(st *stateext.MemoryPreviewState) *memoryModalSignals {
-	return memModalBridge.acquire(st, func() *memoryModalSignals {
-		return &memoryModalSignals{st: st, open: ui.NewSignal(st.Open), rev: ui.NewSignal[uint64](0)}
-	})
-}
-
-func (m *memoryModalSignals) sync() {
-	if m == nil || m.st == nil {
-		return
-	}
-	m.open.Set(m.st.Open)
-	m.rev.Update(func(v uint64) uint64 { return v + 1 })
-}
-
-// SyncMemoryPreviewState 在外部宿主打开、关闭或更新 MemoryPreviewState 后同步推送至只读预览弹窗。
-func SyncMemoryPreviewState(st *stateext.MemoryPreviewState) {
-	if st != nil {
-		memModalBridge.forEach(st, func(sig *memoryModalSignals) { sig.sync() })
+func onMemoryRev[T any](watchRev func() uint64, read func() T) func() T {
+	return func() T {
+		_ = watchRev()
+		return read()
 	}
 }
 
@@ -119,27 +97,36 @@ func BuildMemoryFileModal(st *stateext.MemoryPreviewState, host MemoryModalHost)
 	}
 	lc := extmarket.NewLiveColors()
 	r := lc.R
-	sig := acquireMemoryModalSignals(st)
-	extmarket.WatchExternalRevision(host.Revision, sig.sync)
+	// 因为 Show/ShowError/Close 已原生推进 HintRevSignal，所以直接订阅原生修订号，
+	// 仅在宿主传入独立 Revision 信号时补充监听，避免额外同步桥导致重复刷新。
+	nativeRev := st.HintRevSignal()
+	watchRev := func() uint64 {
+		rev := st.WatchHintRev()
+		if host.Revision != nil && host.Revision != nativeRev {
+			rev += host.Revision.Get()
+		}
+		return rev
+	}
 	ic := host.Icons.Resolve()
-	closeModal := extmarket.WithSync(st.Close, sig.sync)
+	closeModal := st.Close
 
-	titleFn := extmarket.OnRev(sig.rev, func() string { return st.Title })
-	kindFn := extmarket.OnRev(sig.rev, func() string { return st.Kind })
-	hasPathFn := extmarket.OnRev(sig.rev, func() bool { return st.Path != "" })
-	pathLineFn := extmarket.OnRev(sig.rev, func() string { return "文件路径：" + st.Path })
-	hasCharsFn := extmarket.OnRev(sig.rev, func() bool { return st.Chars > 0 })
-	charsLineFn := extmarket.OnRev(sig.rev, func() string { return fmt.Sprintf("内容规模：%d 字符", st.Chars) })
-	loadErrFn := extmarket.OnRev(sig.rev, func() string { return st.LoadError })
-	contentFn := extmarket.OnRev(sig.rev, func() string { return st.Content })
-	canCopyFn := extmarket.OnRev(sig.rev, func() bool { return host.OnCopyText != nil && st.Content != "" })
-	canOpenFn := extmarket.OnRev(sig.rev, func() bool { return host.OnOpenPath != nil && st.Path != "" })
+	openFn := onMemoryRev(watchRev, func() bool { return st.Open })
+	titleFn := onMemoryRev(watchRev, func() string { return st.Title })
+	kindFn := onMemoryRev(watchRev, func() string { return st.Kind })
+	hasPathFn := onMemoryRev(watchRev, func() bool { return st.Path != "" })
+	pathLineFn := onMemoryRev(watchRev, func() string { return "文件路径：" + st.Path })
+	hasCharsFn := onMemoryRev(watchRev, func() bool { return st.Chars > 0 })
+	charsLineFn := onMemoryRev(watchRev, func() string { return fmt.Sprintf("内容规模：%d 字符", st.Chars) })
+	loadErrFn := onMemoryRev(watchRev, func() string { return st.LoadError })
+	contentFn := onMemoryRev(watchRev, func() string { return st.Content })
+	canCopyFn := onMemoryRev(watchRev, func() bool { return host.OnCopyText != nil && st.Content != "" })
+	canOpenFn := onMemoryRev(watchRev, func() bool { return host.OnOpenPath != nil && st.Path != "" })
 
-	ui.Show(sig.open, func() {
+	ui.Show(openFn, func() {
 		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: "ext-mem-modal-backdrop",
 			DialogKey:   "ext-mem-modal-dialog",
-			Label:       func() string { return st.Title },
+			Label:       titleFn,
 			Width:       stateext.MemoryModalWidth,
 			OnClose:     closeModal,
 			Body: func() {
@@ -184,7 +171,7 @@ func BuildMemoryFileModal(st *stateext.MemoryPreviewState, host MemoryModalHost)
 						})
 						ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
 							ui.Text(func() string {
-								_ = sig.rev.Get()
+								_ = watchRev()
 								if ts := st.LastPromptedTime(); !ts.IsZero() {
 									return "最后进入提示词时间：" + formatTimestamp(ts)
 								}
@@ -262,7 +249,7 @@ func BuildMemoryFileModal(st *stateext.MemoryPreviewState, host MemoryModalHost)
 								OnClick: func() {
 									if err := host.OnOpenPath(st.Path); err != nil {
 										st.LoadError = err.Error()
-										sig.sync()
+										st.BumpHintRev()
 									}
 								},
 							})

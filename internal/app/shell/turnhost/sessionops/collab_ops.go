@@ -154,7 +154,7 @@ func clearSessionSwitchOverlays(a *state.App, sessionID string) {
 	mainWin := a.MainWindow()
 	mainWin.CloseTransientPopovers()
 	// 切会话时关闭绑定原会话的撤回确认弹窗，避免确认后将旧会话草稿覆写到新会话。
-	if mainWin.Confirms.Revert != nil && mainWin.Confirms.Revert.SessionID != sessionID {
+	if mainWin.Confirms.PeekRevert() != nil && mainWin.Confirms.PeekRevert().SessionID != sessionID {
 		mainWin.Confirms.SetRevert(nil)
 	}
 	if rm := a.AgentRuntime.Workflow.RevertModal; rm != nil && rm.SessionID != sessionID && mainWin.OwnsSharedConfirm(rm.WindowID) {

@@ -10,8 +10,8 @@ import (
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/core/session"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -53,19 +53,6 @@ func findTreeNodeByID(nodes []state.SessionTreeNode, sid string) (state.SessionT
 		}
 	}
 	return state.SessionTreeNode{}, false
-}
-
-// buildSessionTreeNodes 按静态父子嵌套树渲染一组会话，复用统一 ui.For 行构建路径。
-func (a *view) buildSessionTreeNodes(
-	keyPrefix, sourceKind, containerID string,
-	nodes []state.SessionTreeNode,
-	_ []string,
-	draggable bool,
-	now time.Time,
-) {
-	a.buildLiveSessionTree(keyPrefix, sourceKind, containerID, func() []state.SessionTreeNode {
-		return nodes
-	}, draggable, now)
 }
 
 // buildLiveSessionTree 以稳定会话 ID 驱动 ui.For 渲染父子嵌套会话树，支持组内拖拽排序与跨区拖拽入组/移出。
@@ -168,7 +155,7 @@ func (a *view) buildLiveSessionTree(
 					dragHost:   nodeWrap,
 				})
 				ui.Show(hasKidsFn, func() {
-					anim.PlumeCollapseDynamic(keyPrefix+"children-"+sid, func() bool {
+					display.CollapseDynamic(keyPrefix+"children-"+sid, func() bool {
 						_ = a.app.SidebarSignals().WatchSessions()
 						return !sidebarsess.IsParentSessionCollapsed(a.app, sid)
 					}, reducedFn, func() {

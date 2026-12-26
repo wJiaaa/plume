@@ -11,8 +11,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	sidebarproj "plume/internal/app/sidebar/projects"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
 )
 
 func TestSlashMenuVisualLayoutHierarchyAndNarrowViewport(t *testing.T) {
@@ -106,8 +106,8 @@ func TestSlashMenuVisualLayoutHierarchyAndNarrowViewport(t *testing.T) {
 				}
 			}
 			rowPlan, okPlan := h.tester.AccessByRole(ui.RoleMenuItem, "/plan")
-			if !okPlan || math.Abs(float64(rowPlan.Bounds.H-kit.CommandMenuSingleRowH)) > 1.5 {
-				t.Fatalf("斜杠命令行高应统一为 %.0f，ok=%v bounds=%+v", kit.CommandMenuSingleRowH, okPlan, rowPlan.Bounds)
+			if !okPlan || math.Abs(float64(rowPlan.Bounds.H-overlay.CommandMenuSingleRowH)) > 1.5 {
+				t.Fatalf("斜杠命令行高应统一为 %.0f，ok=%v bounds=%+v", overlay.CommandMenuSingleRowH, okPlan, rowPlan.Bounds)
 			}
 			// 3b. 通栏满宽轻选中条（#008）：严禁左右缩进与圆角盒套盒。
 			if leftInset := rowPlan.Bounds.X - menu.Bounds.X; leftInset > 1.5 {

@@ -19,7 +19,6 @@ import (
 const streamPreviewCardHeight float32 = 228
 
 func buildPreviewStage(st *State, host Host) {
-	c := ui.Current()
 	r := theme.Reader()
 
 	ui.Box().Key("stream-preview-stage").Style(
@@ -34,7 +33,7 @@ func buildPreviewStage(st *State, host Host) {
 				return s.Of(s.Background(cardBg), s.BorderColor(cur.SettingsCardBorder), theme.CardShadowAttr(cur.DarkMix))
 			}),
 		).Children(func() {
-			buildPreviewLangBar(c, st)
+			buildPreviewLangBar(st)
 			layout.NativeScroll("stream-preview-scroll", st.previewScroll, layout.NativeScrollOptions{
 				GuardNested:    true,
 				ShowBarOnHover: true,
@@ -46,12 +45,13 @@ func buildPreviewStage(st *State, host Host) {
 					buildPreviewTranscript(st, host)
 				})
 			})
-			buildPreviewInputBar(c, st)
+			buildPreviewInputBar(st)
 		})
 	})
 }
 
-func buildPreviewLangBar(c *ui.Context, st *State) {
+func buildPreviewLangBar(st *State) {
+	c := ui.Current()
 	ui.Row().Key("stream-preview-topbar").Style(
 		s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center), s.NoShrink(true),
 	).Children(func() {
@@ -199,7 +199,8 @@ func buildPreviewMarkdownOptions(st *State, r ui.Reader[theme.Palette]) *markdow
 	}
 }
 
-func buildPreviewInputBar(c *ui.Context, st *State) {
+func buildPreviewInputBar(st *State) {
+	c := ui.Current()
 	r := theme.Reader()
 	zhMsg := locales.In("zh-Hans")
 	enMsg := locales.In("en")

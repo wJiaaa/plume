@@ -9,36 +9,18 @@ import (
 	_ "image/png"
 	"time"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
-	"plume/internal/ui/tokens/theme"
 )
 
 type (
-	CopyButtonSpec   = action.CopySpec
-	EdgeResizerState = layout.EdgeResizerState
-	EdgeResizerSpec  = layout.EdgeResizerSpec
-	SearchInputSpec  = form.SearchBoxSpec
-	PlaceholderSpec  = feedback.EmptySpec
+	CopyButtonSpec  = action.CopySpec
+	SearchInputSpec = form.SearchBoxSpec
 )
-
-const TooltipBottom = theme.TooltipBottom
-
-// AnimatedIcon 渲染支持 Lucide Animated 风格悬停微动效的矢量图标。
-func AnimatedIcon[H ui.BoolValue](key string, icon *ui.SVG, size float32, fg s.Color, hovered H) {
-	action.AnimatedIcon(key, icon, size, fg, hovered)
-}
-
-// AnimatedIconGroup 渲染跟随外层 .Group() 悬停态的 Lucide Animated 矢量图标。
-func AnimatedIconGroup(key string, icon *ui.SVG, size float32, fg s.Color) {
-	action.AnimatedIconGroup(key, icon, size, fg)
-}
 
 // CopyIconButton 渲染带复制成功短暂打勾反馈的图标按钮（自动填充默认本地化标签），返回元素与反馈态信号。
 func CopyIconButton(spec CopyButtonSpec) (ui.Element, *ui.Signal[bool]) {
@@ -62,25 +44,12 @@ func CopyPillButton(spec CopyPillSpec) (ui.Element, *ui.Signal[bool]) {
 	return action.CopyPillButton(spec)
 }
 
-// BuildEdgeResizer 渲染带统一 CardInset 底边距的面板边缘拖拽调节器。
-func BuildEdgeResizer(st *EdgeResizerState, spec EdgeResizerSpec) ui.Element {
-	if spec.BottomInset == 0 {
-		spec.BottomInset = CardInset
-	}
-	return layout.EdgeResizer(st, spec)
-}
-
 // SearchInputBox 渲染带清除按钮的搜索输入框（自动填充默认响应式清除标签）。
 func SearchInputBox(spec SearchInputSpec) ui.Element {
 	if spec.ClearLabel == nil {
 		spec.ClearLabel = locales.CommonClearSearch
 	}
 	return form.SearchBox(spec)
-}
-
-// PanelPlaceholder 渲染空状态提示块。
-func PanelPlaceholder(spec PlaceholderSpec) {
-	feedback.EmptyState(spec)
 }
 
 // WallNow 返回用于与持久化 Unix 时间戳做日历/相对时长比对的当前墙钟时间：

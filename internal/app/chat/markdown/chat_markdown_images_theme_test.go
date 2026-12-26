@@ -13,7 +13,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	uimd "plume/internal/ui/engines/markdown"
@@ -65,7 +64,7 @@ func TestReplyAndDocumentLocalImagesWithAbsolutePathAndSymlink(t *testing.T) {
 func TestReplyVsDocumentRemoteImagePolicyAndSafeHTTPSFetch(t *testing.T) {
 	a := &state.App{}
 	v := newView(a, &Host{})
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 
 	// 1. 对话回复选项禁止远程图自动拉取，文档预览选项开启远程 HTTPS 拉取。
 	var replyOpts *uimd.Options
@@ -155,7 +154,7 @@ func TestFetchSafeHTTPSImageBlocksPrivateAndLoopbackSSRF(t *testing.T) {
 func TestCodeStylePreferencesConsumedByMarkdownTheme(t *testing.T) {
 	a := &state.App{}
 	v := newView(a, &Host{})
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 
 	thOff := v.replyMarkdownTheme(p)
 	bgOff := thOff.CodeBackground
@@ -201,7 +200,7 @@ func TestDocumentMarkdownOptionsOpensMultiImageLightboxForLocalImages(t *testing
 			return nil
 		},
 	})
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	var docOpts uimd.Options
 	tt := ui.NewTester(func() {
 		v.configureDocumentMarkdownOptions(&docOpts, p, dir, docMd)
@@ -222,7 +221,7 @@ func TestDocumentMarkdownOptionsOpensMultiImageLightboxForLocalImages(t *testing
 func TestDocumentMarkdownThemeMatchesElectronDocumentVariant(t *testing.T) {
 	a := &state.App{}
 	v := newView(a, &Host{})
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0.6)
+	p := theme.Compute(false, s.Hex("#339cff"), 0.6)
 
 	th := v.documentMarkdownTheme(p)
 	defProf := markdownstyle.DefaultProfile()
@@ -246,8 +245,8 @@ func TestDefaultAndCustomCodeThemeSunkBackgroundAndThinkingLineHeight(t *testing
 	v := newView(a, &Host{})
 
 	// 1. 默认继承代码主题：p.CodeBg 本身已沉一档（浅 4% / 深 18%），不可二次混黑。
-	lightP := kit.PlumePalette(false, s.Hex("#339cff"), 0.6)
-	darkP := kit.PlumePalette(true, s.Hex("#339cff"), 0.6)
+	lightP := theme.Compute(false, s.Hex("#339cff"), 0.6)
+	darkP := theme.Compute(true, s.Hex("#339cff"), 0.6)
 	thLight := v.replyMarkdownTheme(lightP)
 	if thLight.CodeBlockBackground != lightP.CodeBg {
 		t.Fatalf("浅色默认代码主题底色不应二次压暗：got=%+v want=%+v", thLight.CodeBlockBackground, lightP.CodeBg)
@@ -281,7 +280,7 @@ func TestDefaultAndCustomCodeThemeSunkBackgroundAndThinkingLineHeight(t *testing
 func TestCodeBlockFitContentLongNoFoldAndOverflowTableLayout(t *testing.T) {
 	a := &state.App{}
 	v := newView(a, &Host{})
-	pal := kit.PlumePalette(false, s.Hex("#339cff"), 0.6)
+	pal := theme.Compute(false, s.Hex("#339cff"), 0.6)
 
 	var longLines strings.Builder
 	longLines.WriteString("```go\n")
@@ -343,8 +342,8 @@ func TestAllSkinsAndModesKeepSoftInlineCodeColors(t *testing.T) {
 	v := newView(a, &Host{})
 
 	// 1. 默认浅/深色板行内代码底色均保持轻柔低透明。
-	lightBase := kit.PlumePalette(false, s.Hex("#339cff"), 0.6)
-	darkBase := kit.PlumePalette(true, s.Hex("#339cff"), 0.6)
+	lightBase := theme.Compute(false, s.Hex("#339cff"), 0.6)
+	darkBase := theme.Compute(true, s.Hex("#339cff"), 0.6)
 	if float32(lightBase.InlineCodeBg.A)/255.0 > 0.06 {
 		t.Fatalf("默认浅色 InlineCodeBg 过深：alpha=%.3f", float32(lightBase.InlineCodeBg.A)/255.0)
 	}

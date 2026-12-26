@@ -11,7 +11,6 @@ import (
 
 	"plume/internal/app/chat/filelink"
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
@@ -32,7 +31,7 @@ const (
 )
 
 var mdLinkHoverTransition = ui.Transition{
-	Animation: anim.HoverFadeAnimation(),
+	Animation: theme.HoverFadeAnimation(),
 	Colors:    true,
 }
 
@@ -304,7 +303,7 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		}
 	}
 
-	a.bindMarkdownLinkHandlers(opts, cwd, sessionID, paneID, readMsgs, c)
+	a.bindMarkdownLinkHandlers(opts, cwd, sessionID, paneID, readMsgs)
 
 	opts.SetAllowRemoteImages(false)
 	opts.ImageScope = "local"

@@ -102,13 +102,16 @@ func (a *view) attachMeterPreviewCard(r ui.Reader[theme.Palette], spec meterPrev
 
 	// 响应外部关闭互斥弹层（如打开 CmdK/设置/灯箱/更新弹窗或切换到其它配额环）同步收起本浮层。
 	firstOverlay := true
-	ui.Watch(func() uint64 {
-		h := a.watchMeterRev()
-		if a.host.WatchOverlayVersion != nil {
-			h = kit.FnvMixUint64(h, a.host.WatchOverlayVersion())
+	type overlayGuardKey struct {
+		meterRev uint64
+		blocked  bool
+	}
+	ui.Watch(func() overlayGuardKey {
+		return overlayGuardKey{
+			meterRev: a.watchMeterRev(),
+			blocked:  a.watchBlocked(),
 		}
-		return h
-	}, func(_, _ uint64) {
+	}, func(cur, _ overlayGuardKey) {
 		if firstOverlay {
 			firstOverlay = false
 			return
@@ -116,7 +119,7 @@ func (a *view) attachMeterPreviewCard(r ui.Reader[theme.Palette], spec meterPrev
 		if opening || !openSig.Peek() {
 			return
 		}
-		if a.blocked() || rm.ShownID != spec.id {
+		if cur.blocked || rm.ShownID != spec.id {
 			openSig.Set(false)
 		}
 	})

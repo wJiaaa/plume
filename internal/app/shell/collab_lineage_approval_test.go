@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"plume/internal/ui/tokens/theme"
 	"slices"
 	"strings"
 	"sync"
@@ -34,6 +33,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	pluginruntime "plume/internal/plugin/runtime"
+	"plume/internal/ui/tokens/theme"
 )
 
 type m2ScopeProbeTool struct {
@@ -565,8 +565,8 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 	showChildSig := ui.NewSignal(false)
 	revSig := ui.NewSignal(0)
 	var parentAreaText, childAreaText bool
-	pLight := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
-	pDark := kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5)
+	pLight := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	pDark := theme.Compute(true, state.AccentPresets[0].Color, 0.5)
 	darkSig := ui.NewSignal(false)
 
 	tester := ui.NewTester(func() {

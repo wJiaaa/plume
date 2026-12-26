@@ -34,31 +34,35 @@ const (
 
 // DiffEntry 缓存 Git 改动、提交或分支对比中单个文件的文本/图片 Diff 加载态与可视化资源。
 type DiffEntry struct {
-	Loading       bool
-	LoadingRoot   string
-	ErrText       string
-	Binary        bool
-	SizeBytes     int64
-	IsDir         bool
-	IsImage       bool
-	ImageTooLarge bool
-	OldImage      *ui.Bitmap
-	NewImage      *ui.Bitmap
-	OldImgW       int
-	OldImgH       int
-	NewImgW       int
-	NewImgH       int
-	OldSizeBytes  int64
-	NewSizeBytes  int64
-	OldText       string
-	NewText       string
-	OldEmpty      bool
-	NewEmpty      bool
-	DiffDoc       *statewf.DiffDocument
-	mountedDiffs  []*editor.DiffState
-	Fit           bool
-	Gen           int
-	lastUsed      uint64
+	Loading          bool
+	LoadingRoot      string
+	LoadingStatusRev int
+	NeedsReload      bool
+	reloadDisplay    string
+	reloadLoader     func(ctx context.Context, root string) (gitutil.FileDiffDetail, error)
+	ErrText          string
+	Binary           bool
+	SizeBytes        int64
+	IsDir            bool
+	IsImage          bool
+	ImageTooLarge    bool
+	OldImage         *ui.Bitmap
+	NewImage         *ui.Bitmap
+	OldImgW          int
+	OldImgH          int
+	NewImgW          int
+	NewImgH          int
+	OldSizeBytes     int64
+	NewSizeBytes     int64
+	OldText          string
+	NewText          string
+	OldEmpty         bool
+	NewEmpty         bool
+	DiffDoc          *statewf.DiffDocument
+	mountedDiffs     []*editor.DiffState
+	Fit              bool
+	Gen              int
+	lastUsed         uint64
 }
 
 func (e *DiffEntry) attachDiff(ds *editor.DiffState) {
@@ -286,6 +290,10 @@ func releaseDiffEntry(entry *DiffEntry) {
 	entry.Gen++
 	entry.Loading = false
 	entry.LoadingRoot = ""
+	entry.LoadingStatusRev = 0
+	entry.NeedsReload = false
+	entry.reloadDisplay = ""
+	entry.reloadLoader = nil
 	entry.DiffDoc = nil
 	entry.mountedDiffs = nil
 	entry.OldImage = nil

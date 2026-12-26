@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
@@ -183,7 +182,7 @@ func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap], min
 			if it.dir == "" {
 				return it.name
 			}
-			short := kit.ShortenHomePath(it.dir)
+			short := display.ShortPath(it.dir, 0)
 			if it.name == "" {
 				return short
 			}
@@ -287,7 +286,7 @@ func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap], min
 					for i, raw := range snap.Peek().items {
 						it := raw
 						dir := it.dir
-						shortDir := kit.ShortenHomePath(dir)
+						shortDir := display.ShortPath(dir, 0)
 						overlay.MenuItem(overlay.MenuItemSpec{
 							Key:              "panel-scope-project-" + strconv.Itoa(i),
 							Icon:             icons.Folder,

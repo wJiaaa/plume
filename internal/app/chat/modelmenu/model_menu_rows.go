@@ -292,12 +292,12 @@ func buildModelMenuRow(rc *menuRenderCtx, ref visibleRowRef) {
 		rc.chooseModel(ref.modelIndex)
 	})
 
-	swapProg := anim.AnimateToOrJump(func() float32 {
+	swapProg := theme.AnimateToOrJump(func() float32 {
 		if hovered.Get() {
 			return 1
 		}
 		return 0
-	}, anim.HoverFadeAnimation(), rc.readRed)
+	}, theme.HoverFadeAnimation(), rc.readRed)
 
 	starredMemo := ui.NewMemo(func() bool {
 		_ = rc.a.app.ModelCatalogRev()

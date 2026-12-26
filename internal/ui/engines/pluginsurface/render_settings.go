@@ -433,45 +433,22 @@ func (st *State) renderSettingsGroupBodyReactive(
 		itemsMemo := ui.NewMemoFunc(func() []settingsBodyItem {
 			return buildSettingsBodyItems(nodesFn())
 		}, settingsBodyItemsEqual)
-		itemKeys := ui.NewMemoFunc(func() []string {
-			items := itemsMemo.Get()
-			if len(items) == 0 {
-				return nil
-			}
-			out := make([]string, len(items))
-			for i, it := range items {
-				out[i] = it.key
-			}
-			return out
-		}, slices.Equal)
 
-		ui.For(itemKeys, func(k string) string { return k }, func(ik string) {
-			initItem, ok := findSettingsBodyItem(itemsMemo.Peek(), ik)
-			if !ok {
-				return
-			}
-			ui.Show(func() bool {
-				ks := itemKeys.Get()
-				return len(ks) > 0 && ks[0] != ik
-			}, func() {
+		ui.ForStore(itemsMemo, func(it settingsBodyItem) keyedOccurrence { return it.id }, func(item *ui.Store[settingsBodyItem]) {
+			initItem := item.Peek()
+			ik := initItem.id.elementKey()
+			ui.Show(func() bool { return !item.Get().isFirst }, func() {
 				settingsDivider(r)
 			})
 			if initItem.isProgressGp {
 				st.renderSettingsProgressGridReactive(gKey+"-"+ik, func() []uischema.Node {
-					if cur, found := findSettingsBodyItem(itemsMemo.Get(), ik); found {
-						return cur.progressRun
-					}
-					return initItem.progressRun
+					return item.Get().progressRun
 				})
 				return
 			}
-			nodeMemo := ui.NewMemoFunc(func() uischema.Node {
-				if cur, found := findSettingsBodyItem(itemsMemo.Get(), ik); found {
-					return cur.singleNode
-				}
-				return initItem.singleNode
-			}, func(a, b uischema.Node) bool { return reflect.DeepEqual(a, b) })
-			st.renderSettingsNodeRowReactive(gKey+"-"+ik, stableKey, ms, initItem.singleNode, nodeMemo.Get)
+			st.renderSettingsNodeRowReactive(gKey+"-"+ik, stableKey, ms, initItem.singleNode, func() uischema.Node {
+				return item.Get().singleNode
+			})
 		})
 	})
 }

@@ -81,6 +81,86 @@ func TestGroupRowDragPointerCancelClearsState(t *testing.T) {
 	assertCleanSessionSignals(t, tt)
 }
 
+func TestGroupRowDragMidFlightRemovalRevalidatesIndexOnDrop(t *testing.T) {
+	a := &state.App{
+		Prefs:       state.NewPrefsStore(state.DefaultPreferences()),
+		SessionList: NewSessionListState(),
+	}
+	a.SessionList.Groups.Items = []session.Group{
+		{ID: "g1", Name: "分组一"},
+		{ID: "g2", Name: "分组二"},
+		{ID: "g3", Name: "分组三"},
+		{ID: "g4", Name: "分组四"},
+	}
+	pal := theme.Compute(false, theme.AccentBlue, 0.5)
+	pal.Reduced = true
+
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		groupIDsMemo := ui.NewMemoFunc(func() []string {
+			_ = a.SidebarSignals().WatchGroups()
+			ids := make([]string, len(a.SessionList.Groups.Items))
+			for i, g := range a.SessionList.Groups.Items {
+				ids[i] = g.ID
+			}
+			return ids
+		}, slices.Equal)
+		ui.Column().Style(s.Width(240)).Children(func() {
+			ui.For(groupIDsMemo, func(id string) string { return id }, func(gid string) {
+				BuildSidebarGroupBlock(a, nil, "grp-reval-", gid, GroupStickyHooks{}, nil)
+			})
+		})
+	}, 320, 300)
+	defer tt.Close()
+	defer tt.SetLocale("")
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	m := locales.In("zh-Hans")
+	r2, ok2 := tt.Find(m.SidebarGroupLabel("分组二"))
+	r3, ok3 := tt.Find(m.SidebarGroupLabel("分组三"))
+	if !ok2 || !ok3 {
+		t.Fatalf("未找到分组二/三：ok2=%v ok3=%v texts=%v", ok2, ok3, tt.Texts())
+	}
+
+	// 1. 按下分组三（初始索引 2）并向上拖到分组二上方。
+	start := r3.Center()
+	tt.Press(start, 0)
+	tt.MoveTo(ui.Point{X: start.X, Y: r2.Y + 2})
+	tt.Frame()
+	if !a.SessionList.Groups.Drag.Started || a.SessionList.Groups.Drag.ItemID != "g3" {
+		t.Fatalf("分组三应进入拖拽 Started 态：%+v", a.SessionList.Groups.Drag)
+	}
+
+	// 2. 拖拽中途删除排在前面的分组一，列表变为 [g2, g3, g4]（此时旧 From=2 指向的是相邻的 g4！）。
+	a.SessionList.Groups.Items = []session.Group{
+		{ID: "g2", Name: "分组二"},
+		{ID: "g3", Name: "分组三"},
+		{ID: "g4", Name: "分组四"},
+	}
+	a.SidebarSignals().BumpGroups()
+	tt.Frame()
+
+	r2After, ok := tt.Find(m.SidebarGroupLabel("分组二"))
+	if !ok {
+		t.Fatal("删除 g1 后未找到分组二")
+	}
+	// 松手落在分组二上半区：必须实时重算源索引移动 g3 到最前，而非用旧 From=2 误移 g4。
+	dropPt := ui.Point{X: r2After.Center().X, Y: r2After.Y + 2}
+	tt.Release(dropPt)
+	tt.Frame()
+
+	gotIDs := make([]string, len(a.SessionList.Groups.Items))
+	for i, g := range a.SessionList.Groups.Items {
+		gotIDs[i] = g.ID
+	}
+	wantIDs := []string{"g3", "g2", "g4"}
+	if !slices.Equal(gotIDs, wantIDs) {
+		t.Fatalf("拖拽途中移除前序项后松手应移动真实被拖项 g3：got=%v want=%v", gotIDs, wantIDs)
+	}
+	assertCleanSessionSignals(t, tt)
+}
+
 func TestSessionOpenInSubmenuLocalLeaveTimerGraceAndCleanup(t *testing.T) {
 	a := &state.App{
 		SessionList: NewSessionListState(),

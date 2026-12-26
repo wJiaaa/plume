@@ -4,6 +4,7 @@ package frame
 import (
 	"math"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -19,6 +20,7 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 // PluginSlotsHost 定义右侧面板框架访问插件面板目录、渲染、生命周期与终端接管所需的最小槽位回调。
@@ -180,7 +182,11 @@ func ForceClosePanelTab(h *Host, id int) {
 
 // HandlePanelTabScrollInput 处理面板标签条的横向滚轮映射逻辑（供滚轮事件与单测共用）。
 func HandlePanelTabScrollInput(h *Host, ev ui.ScrollEvent, reduced bool) bool {
-	return h.Ctrl.handlePanelTabScrollInput(ev, reduced)
+	var now time.Time
+	if uiCtx := h.Ctrl.activePanelUICtx(); uiCtx != nil {
+		now = uiCtx.Now()
+	}
+	return h.Ctrl.handlePanelTabScrollInput(ev, reduced, now)
 }
 
 // LaunchPanelKind 启动内建或已启用插件声明的右侧面板类型。
@@ -319,7 +325,7 @@ func (sl PanelSlideLayout) HorizontalGeometry(frameInnerW, topRowFullW, panelW f
 	if frameInnerW > 0 {
 		fullInnerW = max(regularInnerW, frameInnerW)
 	}
-	targetInnerW := kit.LerpFloat32(regularInnerW, fullInnerW, sl.MaxProgress)
+	targetInnerW := theme.Lerp(regularInnerW, fullInnerW, sl.MaxProgress)
 	if sl.MaxProgress > 0 && sl.MaxProgress < 1 {
 		targetInnerW = float32(math.Round(float64(targetInnerW)))
 	}
@@ -330,7 +336,7 @@ func (sl PanelSlideLayout) HorizontalGeometry(frameInnerW, topRowFullW, panelW f
 	if topRowFullW > 0 {
 		fullTopW = max(regularTopW, topRowFullW)
 	}
-	topTargetW := kit.LerpFloat32(regularTopW, fullTopW, sl.MaxProgress)
+	topTargetW := theme.Lerp(regularTopW, fullTopW, sl.MaxProgress)
 	if sl.MaxProgress > 0 && sl.MaxProgress < 1 {
 		topTargetW = float32(math.Round(float64(topTargetW)))
 	}

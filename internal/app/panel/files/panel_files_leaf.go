@@ -13,10 +13,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/display"
 )
 
 // FileTreeNode 表示文件树中的单个目录或文件节点结构与异步加载态（主线程独占）；目录展开态由 TabState 单源托管。
@@ -27,6 +27,7 @@ type FileTreeNode struct {
 	Loaded     bool
 	Loading    bool
 	loadingGen int
+	loadSeq    uint64
 	LoadErr    string
 	Children   []*FileTreeNode
 }
@@ -516,7 +517,7 @@ func isElementFocusWithin(el ui.Element) bool {
 
 func tabTooltipForState(st *TabState, m locales.Messages) string {
 	if st != nil && strings.TrimSpace(st.RootPath) != "" {
-		return kit.ShortenHomePath(st.RootPath)
+		return display.ShortPath(st.RootPath, 0)
 	}
 	return m.MenuProjectFiles()
 }

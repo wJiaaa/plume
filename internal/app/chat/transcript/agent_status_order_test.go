@@ -333,7 +333,7 @@ func TestAgentStatusRenderedGeometryAboveRunningTailAndIdleFooter(t *testing.T) 
 	cp := a.ActivePane()
 	cp.SessionID = sv.Id
 
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	h := &Host{
 		Composer:       &composer.Host{},

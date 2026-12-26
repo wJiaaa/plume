@@ -13,11 +13,12 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/tokens/theme"
 )
 
 // 插件侧栏行与会话行同款：画名称与相对时间，左键走 OnClick，右键走 OnMenu。
 func TestListRowDrawsSessionStyleRowAndRoutesClicks(t *testing.T) {
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	a := &state.App{}
 	clicks, menus := 0, 0
@@ -99,7 +100,7 @@ func TestListRowHoverButtonsPinAndArchive(t *testing.T) {
 func TestListRowHoverCardShowsPluginContent(t *testing.T) {
 	a := &state.App{SessionList: sidebarsess.NewSessionListState()}
 	h := &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	mounted := ui.NewSignal(true)
 	tester := ui.NewTester(func() {

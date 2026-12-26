@@ -64,6 +64,7 @@ type AdapterDeps struct {
 	IssueTSXGesture       func(pluginID, instanceGeneration, surfaceID string, mountSeq uint64, actionID, targetID string) (string, error)
 	ClearSurfaceGestures  func(surfaceID string)
 	SetSurfaceOverlayOpen func(surfaceID string, open bool)
+	SetSurfaceModalOpen   func(surfaceID string, open bool)
 	ResolveRequest        ResolveRequestFunc
 	OpenLink              func(rawURL, sessionID string, forceExternal bool) (bool, error)
 	OpenExternal          func(ctx context.Context, rawURL, sessionID string) error
@@ -156,6 +157,7 @@ func NewControllerFromAdapter(deps AdapterDeps) *Controller {
 		IssueTSXGesture:       deps.IssueTSXGesture,
 		ClearSurfaceGestures:  deps.ClearSurfaceGestures,
 		SetSurfaceOverlayOpen: deps.SetSurfaceOverlayOpen,
+		SetSurfaceModalOpen:   deps.SetSurfaceModalOpen,
 		ResolveRequest:        deps.ResolveRequest,
 		OpenURL: func(ctx context.Context, _ string, _, _ string, _ uint64, rawURL, sessionID string, forceExternal bool) error {
 			// 非强制外链（如 PlumeMarkdown 链接点击）优先走宿主 link_opener（内置浏览器），

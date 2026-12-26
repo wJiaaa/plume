@@ -309,7 +309,7 @@ func renderSettingsInputRowReactive(
 		if initNode.Multiline && !initNode.Secret {
 			renderMultilineInput(inPrefix, labelFn, placeholderFn, disabledFn, valSig, hasErr, field, onEdit, nil)
 		} else {
-			renderSingleLineInput(ms.st, inPrefix, initNode.Icon, labelFn, placeholderFn, disabledFn, valSig, hasErr, initNode.Secret, field, onEdit, nil)
+			renderSingleLineInput(ms.st, inPrefix, func() string { return nodeFn().Icon }, labelFn, placeholderFn, disabledFn, valSig, hasErr, initNode.Secret, field, onEdit, nil)
 		}
 		renderInlineFieldError(errFn)
 	})

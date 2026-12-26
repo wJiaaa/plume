@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state/anim"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -329,7 +330,7 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 	c := ui.Current()
 	winScope := pw.EnsureScope(a.app)
 	winScope.BindContext(c)
-	anim.BindWindowScrollClaim(c)
+	layout.BindWindowScrollClaim(c)
 	a.app.BindWindowMotion(c)
 	paneID := panelPopoutPaneID(pw)
 	overlays.BindPanelPopoutPaneID(paneID)
@@ -385,7 +386,7 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 			s.BorderWidth(0, 0, 0.5, 0),
 			s.BorderColor(s.Palette.BorderStrong.Alpha(0.65)),
 		).DragWindow().Children(func() {
-			a.buildPopoutHeaderTitleOrInlineTabs(pw, palReader, c)
+			a.buildPopoutHeaderTitleOrInlineTabs(pw, palReader)
 
 			a.popoutPinButton(fmt.Sprintf("pw-pin-%d", pw.ID), pinnedSig, palReader, func() {
 				pw.AlwaysOnTop = !pw.AlwaysOnTop

@@ -8,6 +8,7 @@ import (
 
 	deskbridge "plume/internal/app/desktop/bridge"
 	"plume/internal/app/state"
+	envview "plume/internal/app/state/environment"
 )
 
 func TestClosedSettingsDoesNotLockMainModalBackdrop(t *testing.T) {
@@ -17,16 +18,16 @@ func TestClosedSettingsDoesNotLockMainModalBackdrop(t *testing.T) {
 			return a.Settings.SettingsModels.FetchModal != nil
 		},
 	}
-	a.Settings.SettingsOpen = false
+	a.Settings.SetOpen(false)
 	a.Settings.SettingsModels.OpenFetchModal("custom", []string{"m1"})
 	if deskbridge.HasModalBackdropOpen(a, h) {
 		t.Fatal("设置页已关闭时，遗留的模型设置子弹窗不应锁死主窗口 hasModalBackdropOpen")
 	}
-	a.Settings.SettingsOpen = true
+	a.Settings.SetOpen(true)
 	if !deskbridge.HasModalBackdropOpen(a, h) {
 		t.Fatal("设置页打开且有子模态时 hasModalBackdropOpen 应为 true")
 	}
-	a.Settings.SettingsOpen = false
+	a.Settings.SetOpen(false)
 	a.MainWindow().Confirms.SetTerminalClose(&state.TerminalCloseConfirmState{TabID: 7})
 	if !deskbridge.HasModalBackdropOpen(a, h) {
 		t.Fatal("运行中终端关闭确认框打开时 hasModalBackdropOpen 应为 true")
@@ -74,7 +75,7 @@ func TestMainModalStatePolicyMatrix(t *testing.T) {
 		{
 			name: "settings-only",
 			setup: func(a *state.App, _ *deskbridge.Host) {
-				a.Settings.SettingsOpen = true
+				a.Settings.SetOpen(true)
 			},
 			want: expectation{
 				backdrop:    true,
@@ -85,7 +86,7 @@ func TestMainModalStatePolicyMatrix(t *testing.T) {
 		{
 			name: "settings-with-child-overlay",
 			setup: func(a *state.App, h *deskbridge.Host) {
-				a.Settings.SettingsOpen = true
+				a.Settings.SetOpen(true)
 				h.HasSettingsChildOverlay = func() bool { return true }
 			},
 			want: expectation{
@@ -99,7 +100,7 @@ func TestMainModalStatePolicyMatrix(t *testing.T) {
 		{
 			name: "closed-settings-ignores-stale-child-overlay",
 			setup: func(a *state.App, h *deskbridge.Host) {
-				a.Settings.SettingsOpen = false
+				a.Settings.SetOpen(false)
 				h.HasSettingsChildOverlay = func() bool { return true }
 			},
 			want: expectation{},
@@ -107,7 +108,7 @@ func TestMainModalStatePolicyMatrix(t *testing.T) {
 		{
 			name: "cmdk-only",
 			setup: func(a *state.App, _ *deskbridge.Host) {
-				a.MainWindow().CmdK.Open = true
+				a.MainWindow().CmdK.SetOpen(true)
 			},
 			want: expectation{
 				backdrop:      true,
@@ -119,7 +120,7 @@ func TestMainModalStatePolicyMatrix(t *testing.T) {
 		{
 			name: "update-dialog-above-settings",
 			setup: func(a *state.App, _ *deskbridge.Host) {
-				a.Settings.SettingsOpen = true
+				a.Settings.SetOpen(true)
 				a.HostRuntime.Upd.DialogOpen = true
 			},
 			want: expectation{
@@ -146,7 +147,7 @@ func TestMainModalStatePolicyMatrix(t *testing.T) {
 		{
 			name: "onboarding",
 			setup: func(a *state.App, _ *deskbridge.Host) {
-				a.MainWindow().OnboardingOpen = true
+				a.MainWindow().SetOnboardingOpen(true)
 			},
 			want: expectation{
 				backdrop:      true,
@@ -159,7 +160,7 @@ func TestMainModalStatePolicyMatrix(t *testing.T) {
 		{
 			name: "exclusive-plugin-modal-above-settings",
 			setup: func(a *state.App, h *deskbridge.Host) {
-				a.Settings.SettingsOpen = true
+				a.Settings.SetOpen(true)
 				h.HasPluginModalOpen = func() bool { return true }
 			},
 			want: expectation{
@@ -213,7 +214,7 @@ func TestMainModalStatePolicyMatrix(t *testing.T) {
 		})
 	}
 
-	// 验证 WatchMainModalState 通过 WatchModalOverlayVersion 无短路订阅全部模态信号并保持响应式洁净。
+	// 验证 WatchMainModalState 直接订阅全部模态信号并保持响应式洁净。
 	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
 	var last deskbridge.MainModalState
 	var c *ui.Context
@@ -260,5 +261,148 @@ func TestMainModalStatePolicyMatrix(t *testing.T) {
 	}
 	if got := tt.StaticEffects(); len(got) != 0 {
 		t.Fatalf("存在静态无依赖 Effect：%v", got)
+	}
+}
+
+func TestWatchMainModalStateTracksSettingsOverlaysAndModalSplit(t *testing.T) {
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a.Settings.SetSection(state.SecWorktree)
+	a.Settings.SetOpen(true)
+
+	childSig := ui.NewSignal(false)
+	modalSig := ui.NewSignal(false)
+	h := &deskbridge.Host{
+		HasSettingsChildOverlay: childSig.Get,
+		HasSettingsModalOverlay: modalSig.Get,
+	}
+
+	var got deskbridge.MainModalState
+	var memoHits int
+	tt := ui.NewTester(func() {
+		memo := ui.NewMemo(func() deskbridge.MainModalState {
+			memoHits++
+			return deskbridge.WatchMainModalState(a, h)
+		})
+		ui.Watch(memo.Get, func(next, _ deskbridge.MainModalState) {
+			got = next
+		})
+	}, 240, 100)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	if !got.Settings || got.SettingsChild || got.SettingsBlockingModal || got.OccludesSettingsWebView() {
+		t.Fatalf("初始打开设置页时不应存在子浮层或模态遮挡：got=%+v", got)
+	}
+
+	// 1. 混排设置页打开非模态 TSX Popover：SettingsChild=true 拦截 Esc/导航，但 SettingsBlockingModal=false 不误遮挡同页 HTML WebView。
+	before := memoHits
+	childSig.Set(true)
+	tt.Frame()
+	if memoHits <= before || !got.SettingsChild || got.SettingsBlockingModal || !got.BlocksNav(true, true) || got.OccludesSettingsWebView() {
+		t.Fatalf("仅非模态子浮层打开时应阻塞导航但不遮挡设置 WebView：hits=%d->%d got=%+v", before, memoHits, got)
+	}
+
+	// 2. 打开阻塞型二级模态：SettingsBlockingModal=true 并触发 OccludesSettingsWebView。
+	before = memoHits
+	modalSig.Set(true)
+	tt.Frame()
+	if memoHits <= before || !got.SettingsBlockingModal || !got.OccludesSettingsWebView() {
+		t.Fatalf("阻塞模态打开后应立即唤醒 Memo 并遮挡设置 WebView：hits=%d->%d got=%+v", before, memoHits, got)
+	}
+
+	// 3. 关闭全部设置子浮层与模态：仅靠子信号变化（不改 Section、不调用 notifyAll）自动回落。
+	before = memoHits
+	modalSig.Set(false)
+	childSig.Set(false)
+	tt.Frame()
+	if memoHits <= before || got.SettingsChild || got.SettingsBlockingModal || got.OccludesSettingsWebView() || !got.CanLeaveSettings() {
+		t.Fatalf("关闭全部设置子浮层后应恢复可离开态：hits=%d->%d got=%+v", before, memoHits, got)
+	}
+
+	// 4. 未注入 HasSettingsModalOverlay 时，回退沿用 HasSettingsChildOverlay 语义以兼容旧单测。
+	fallbackHost := &deskbridge.Host{HasSettingsChildOverlay: func() bool { return true }}
+	m := deskbridge.ResolveMainModalState(a, fallbackHost)
+	if !m.SettingsChild || !m.SettingsBlockingModal || !m.OccludesSettingsWebView() {
+		t.Fatalf("未注入 HasSettingsModalOverlay 时应回退至 HasSettingsChildOverlay：got=%+v", m)
+	}
+
+	if u := tt.Untracked(); len(u) != 0 {
+		t.Fatalf("存在未跟踪信号读取：%v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) != 0 {
+		t.Fatalf("存在构建期信号写入：%v", w)
+	}
+	if se := tt.StaticEffects(); len(se) != 0 {
+		t.Fatalf("存在静态无依赖 Effect：%v", se)
+	}
+}
+
+func TestWatchMainModalStateLightboxToAnnotateHandoffAndEnvCardConfirm(t *testing.T) {
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	annotateOpen := ui.NewSignal(false)
+	h := &deskbridge.Host{
+		HasAnnotateModalOpen: annotateOpen.Get,
+	}
+
+	var got deskbridge.MainModalState
+	tt := ui.NewTester(func() {
+		memo := ui.NewMemo(func() deskbridge.MainModalState {
+			return deskbridge.WatchMainModalState(a, h)
+		})
+		ui.Watch(memo.Get, func(next, _ deskbridge.MainModalState) {
+			got = next
+		})
+	}, 240, 100)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	if got.ExclusiveBlocking {
+		t.Fatalf("初始态 ExclusiveBlocking 应为 false：got=%+v", got)
+	}
+
+	// 1. 打开灯箱 -> 切入标注弹窗 -> 关闭灯箱：交接期间 ExclusiveBlocking 必须持续保持 true。
+	a.MainWindow().Lightbox.SetActive(&state.ImageLightboxState{})
+	tt.Frame()
+	if !got.ExclusiveBlocking || !got.HasBackdrop() {
+		t.Fatalf("打开图片灯箱后 ExclusiveBlocking 应为 true：got=%+v", got)
+	}
+	annotateOpen.Set(true)
+	a.MainWindow().Lightbox.SetActive(nil)
+	tt.Frame()
+	if !got.ExclusiveBlocking || !got.HasBackdrop() || !got.OccludesSettingsWebView() {
+		t.Fatalf("灯箱切标注交接期间关闭灯箱后 ExclusiveBlocking 不得跌落为 false：got=%+v", got)
+	}
+
+	// 2. 关闭标注弹窗后 ExclusiveBlocking 应干净回落为 false。
+	annotateOpen.Set(false)
+	tt.Frame()
+	if got.ExclusiveBlocking || got.HasBackdrop() {
+		t.Fatalf("关闭标注弹窗后 ExclusiveBlocking 应回落为 false：got=%+v", got)
+	}
+
+	// 3. 验证 WindowScope.WatchEnvCardDefaultConfirm 接入主窗 ExclusiveBlocking 响应式聚合。
+	a.MainWindow().EnvCard.GitWork.ConfirmDefault = &envview.PendingDefaultBranchConfirm{
+		Action: envview.GitActionPush,
+		Branch: "main",
+	}
+	a.MainWindow().EnvCard.Touch()
+	tt.Frame()
+	if !got.ExclusiveBlocking || !got.BlocksNav(true, true) {
+		t.Fatalf("打开环境卡片默认分支确认框后 ExclusiveBlocking 应为 true：got=%+v", got)
+	}
+	a.MainWindow().EnvCard.GitWork.ConfirmDefault = nil
+	a.MainWindow().EnvCard.Touch()
+	tt.Frame()
+	if got.ExclusiveBlocking {
+		t.Fatalf("关闭环境卡片默认分支确认框后 ExclusiveBlocking 应回落为 false：got=%+v", got)
+	}
+
+	if u := tt.Untracked(); len(u) != 0 {
+		t.Fatalf("存在未跟踪信号读取：%v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) != 0 {
+		t.Fatalf("存在构建期信号写入：%v", w)
+	}
+	if se := tt.StaticEffects(); len(se) != 0 {
+		t.Fatalf("存在静态无依赖 Effect：%v", se)
 	}
 }

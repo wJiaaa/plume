@@ -288,12 +288,12 @@ func (a *view) buildSessionRowLeadingStatus(ctx *sessionRowViewCtx) {
 		statusWrap := ui.Box().Key(ctx.rowKey+"-status-wrap").Style(
 			s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
 		)
-		alpha := anim.AnimateToOrJump(func() float32 {
+		alpha := theme.AnimateToOrJump(func() float32 {
 			if ctx.showFold.Get() {
 				return 0
 			}
 			return 1
-		}, anim.HoverFadeAnimation(), ctx.reducedFn)
+		}, theme.HoverFadeAnimation(), ctx.reducedFn)
 		statusWrap.Style(ui.LiveOpacity(alpha))
 		statusWrap.Children(func() {
 			ui.DynamicOn(func() statusMarkKey {

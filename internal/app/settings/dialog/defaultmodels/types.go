@@ -138,9 +138,23 @@ func (s *State) ActiveSlot() Slot {
 	return SlotNone
 }
 
-// HasChildOverlay 报告当前页是否展开了任一模型选择弹层（用于设置弹窗 Esc 与外侧点击拦截）。
+// WatchActiveSlot 响应式订阅全部 5 个模型选择弹层并返回当前处于展开态的槽位（同一时刻至多展开一个）。
+func (s *State) WatchActiveSlot() Slot {
+	if s == nil {
+		return SlotNone
+	}
+	active := SlotNone
+	for _, slot := range []Slot{SlotChat, SlotImage, SlotTitle, SlotMemory, SlotSideChat} {
+		if st := s.pickerFor(slot); st != nil && st.WatchOpen() && active == SlotNone {
+			active = slot
+		}
+	}
+	return active
+}
+
+// HasChildOverlay 响应式报告当前页是否展开了任一模型选择弹层（用于设置弹窗 Esc、外侧点击拦截与模态聚合）。
 func (s *State) HasChildOverlay() bool {
-	return s.ActiveSlot() != SlotNone
+	return s.WatchActiveSlot() != SlotNone
 }
 
 // ToggleSlot 切换目标槽位弹层开关；展开前先收起其他槽位，确保屏幕上仅存在一个模型弹层。

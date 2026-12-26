@@ -13,7 +13,6 @@ import (
 
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/ui/tokens/theme"
 )
@@ -65,7 +64,7 @@ func TestRunningRowRemountNoDimFlashAndStableGeometry(t *testing.T) {
 		Messages: []*state.ChatMessage{m1, m2},
 		Cancel:   func() {},
 	}
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 
 	// hostSlot 模拟 embedded-tail 从工具汇总行（slot=0）迁移至新插入工具胶囊行（slot=1）。
 	hostSlot := ui.NewSignal(0)
@@ -151,7 +150,7 @@ func TestRunningRowReducedMotionInstantMount(t *testing.T) {
 	cp.SessionID = "sess-run-red"
 	msg := &state.ChatMessage{Id: 20, Seq: 1, Done: false, CreatedAt: now, StartedAt: now, Thinking: "reduced motion"}
 	sv := &state.SessionView{Id: "sess-run-red", Messages: []*state.ChatMessage{msg}, Cancel: func() {}}
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 
 	tt := ui.NewTester(func() {
 		a.BindWindowMotion(ui.Current())
@@ -182,7 +181,7 @@ func TestRunningRowZeroBlankPhraseFramesOnRetryAndPhaseSwap(t *testing.T) {
 	cp.SessionID = "sess-run-blank"
 	msg := &state.ChatMessage{Id: 30, Seq: 1, Done: false, CreatedAt: now, StartedAt: now, Thinking: "梳理上下文"}
 	sv := &state.SessionView{Id: "sess-run-blank", Messages: []*state.ChatMessage{msg}, Cancel: func() {}}
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))

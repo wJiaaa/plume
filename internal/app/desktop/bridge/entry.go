@@ -8,12 +8,14 @@ import (
 // Host 定义桌面原生桥接（菜单、托盘、窗口按钮与模态门控）所需的最小跨大域回调契约。
 type Host struct {
 	CloseAllSessionTerminals     func()
+	HasAnnotateModalOpen         func() bool
 	HasDiagnosticsModalOpen      func() bool
 	HasExtensionsModalOpen       func() bool
 	HasFocusedPopoutWindow       func() bool
 	HasMainGitDialog             func() bool
 	HasPluginModalOpen           func() bool
 	HasSettingsChildOverlay      func() bool
+	HasSettingsModalOverlay      func() bool
 	IsOpenAtLogin                func() bool
 	NotifyPopoutWindows          func()
 	OnMainWindowFocused          func()
@@ -69,7 +71,7 @@ func ResolveMainModalState(a *state.App, h *Host) MainModalState {
 	return newView(a, h).mainModalState()
 }
 
-// WatchMainModalState 无短路订阅主窗口全部模态信号并单点派生类型化模态事实快照，专供响应式追踪闭包使用。
+// WatchMainModalState 按当前活跃模态分支动态收集依赖并单点派生主窗口类型化模态事实快照，专供响应式追踪闭包使用。
 func WatchMainModalState(a *state.App, h *Host) MainModalState {
 	return newView(a, h).watchMainModalState()
 }

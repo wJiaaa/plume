@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/overlay"
 )
 
 func (a *view) loadPurgePreviewAsync(req *state.StoragePurgeConfirmState, cutoffMs, startMs, endMs int64) {
@@ -39,7 +40,7 @@ func (a *view) loadPurgePreviewAsync(req *state.StoragePurgeConfirmState, cutoff
 		}
 		update(func() {
 			// 通过指针身份校验忽略已关闭或被新弹窗覆盖的过期预览回调。
-			if a.app.MainWindow().Confirms.StoragePurge != req {
+			if a.app.MainWindow().Confirms.PeekStoragePurge() != req {
 				return
 			}
 			req.Loading = false
@@ -249,12 +250,12 @@ func (a *view) buildStorageAndArchiveConfirmDialogs(win *state.WindowScope) {
 			CancelKey:    "storage-purge-cancel",
 			ConfirmKey:   "storage-purge-ok",
 			ConfirmLabel: locales.SettingsStoragePurgeConfirmAction,
-			ConfirmTone:  kit.DialogToneDanger,
+			ConfirmTone:  overlay.DialogToneDanger,
 			OnCancel: func() {
 				win.Confirms.SetStoragePurge(nil)
 			},
 			OnConfirm: func() {
-				req := win.Confirms.StoragePurge
+				req := win.Confirms.PeekStoragePurge()
 				win.Confirms.SetStoragePurge(nil)
 				if req == nil {
 					return
@@ -282,7 +283,7 @@ func (a *view) buildStorageAndArchiveConfirmDialogs(win *state.WindowScope) {
 			CancelKey:    "arch-bdel-cancel",
 			ConfirmKey:   "arch-bdel-ok",
 			ConfirmLabel: locales.CommonDelete,
-			ConfirmTone:  kit.DialogToneDanger,
+			ConfirmTone:  overlay.DialogToneDanger,
 			OnCancel: func() {
 				win.Confirms.SetArchivedBatchDeleteIDs(nil)
 			},

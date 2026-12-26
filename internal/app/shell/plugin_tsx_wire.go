@@ -428,10 +428,10 @@ func savePluginChatPaneMap(dataDir string, src *sync.Map) {
 }
 
 func buildTSXTerminalTheme(r ui.Reader[theme.Palette], customJSON string) *terminal.Theme {
-	var cur theme.Palette
+	cur := theme.Compute(false, theme.AccentBlue, 0.5)
 	if r != nil {
 		cur = r.Peek()
-	} else {
+	} else if theme.TryCurrentUI() != nil {
 		cur = theme.Peek()
 	}
 	c := theme.ApplyTerminalThemeJSON(theme.ResolveTerminalColors(cur), customJSON)
@@ -565,7 +565,7 @@ func (a *app) bindTSXTerminal(extUI *pluginui.ExternalUIAdapter, pluginRT *plugi
 				return
 			}
 			if curTerm := a.pluginUIMgr.GetHostedTerminal(pluginID, streamID); curTerm != nil {
-				nextTh := buildTSXTerminalTheme(theme.Reader(), trimmed)
+				nextTh := buildTSXTerminalTheme(nil, trimmed)
 				curTerm.SetTheme(nextTh, nextTh)
 			}
 		},

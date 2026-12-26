@@ -15,7 +15,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -161,20 +160,20 @@ func TestSidebarRowVerticalCenteringGeometry(t *testing.T) {
 	}
 
 	var plainHost, approvalHost, doneHost, projRowHost ui.Element
-	pal := kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(true, state.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(pal))
 		ui.Column().Style(s.Width(260), s.Padding(8), s.Gap(6)).Children(func() {
 			ui.Box().Key("wrap-plain").Style(s.Width(s.Fill)).Ref(&plainHost).Children(func() {
-				BuildSessionTreeNodes(a, h, "t-", "", []state.SessionTreeNode{{Summary: a.Sessions[0]}}, []string{"s-plain"}, false, now)
+				buildStaticSessionTreeNodes(a, h, "t-", "", []state.SessionTreeNode{{Summary: a.Sessions[0]}}, false, now)
 			})
 			ui.Box().Key("wrap-approval").Style(s.Width(s.Fill)).Ref(&approvalHost).Children(func() {
-				BuildSessionTreeNodes(a, h, "t-", "", []state.SessionTreeNode{{Summary: a.Sessions[1]}}, []string{"s-approval"}, false, now)
+				buildStaticSessionTreeNodes(a, h, "t-", "", []state.SessionTreeNode{{Summary: a.Sessions[1]}}, false, now)
 			})
 			ui.Box().Key("wrap-done").Style(s.Width(s.Fill)).Ref(&doneHost).Children(func() {
-				BuildSessionTreeNodes(a, h, "t-", "", []state.SessionTreeNode{{Summary: a.Sessions[2]}}, []string{"s-done"}, false, now)
+				buildStaticSessionTreeNodes(a, h, "t-", "", []state.SessionTreeNode{{Summary: a.Sessions[2]}}, false, now)
 			})
 			ui.Box().Key("wrap-proj").Style(s.Width(s.Fill)).Ref(&projRowHost).Children(func() {
 				projects.BuildSidebarProjectStickyHeader(a, projHost, "tp-", a.Projects[0].ID, nil)
@@ -304,7 +303,7 @@ func TestSidebarFullChromeRowsVerticalCentering(t *testing.T) {
 		PluginSlotsHost:               slotsHost,
 		IsSessionHighlightedInSidebar: func(string) bool { return false },
 	}
-	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 
 	var borderedShell, borderedTitle ui.Element

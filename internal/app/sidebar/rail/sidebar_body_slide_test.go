@@ -19,7 +19,6 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -104,7 +103,7 @@ func newSlideTestFixture(t *testing.T, sessionCount int) *slideTestFixture {
 
 func newPermanentSidebarTester(t *testing.T, a *state.App, h *Host, reduced bool, sidebarW float32) *ui.Tester {
 	t.Helper()
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = reduced
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
@@ -417,7 +416,7 @@ func TestSidebarBodySlideReducedMotionInstantCut(t *testing.T) {
 func TestSidebarBodySlideDrawerIsolation(t *testing.T) {
 	const sidebarW = float32(248)
 	fx := newSlideTestFixture(t, 1)
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 
 	permTester := newPermanentSidebarTester(t, fx.app, fx.host, false, sidebarW)

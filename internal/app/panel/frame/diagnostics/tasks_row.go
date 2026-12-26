@@ -236,9 +236,8 @@ func drawRunningIndicator(host TasksHost, pal ui.Reader[theme.Palette], reduced 
 // 减少动效时不做动画。
 func buildLatestLine(key string, line func() string, seq func() uint64, reduced func() bool) {
 	pal := theme.Reader()
-	c := ui.Current()
-	h := anim.OpticalSingleLineBoxHeight(c, theme.FontCaption, "Ag")
-	margin := anim.OpticalSingleLineMarginAttr(c, theme.FontCaption)
+	h := anim.OpticalSingleLineBoxHeight(theme.FontCaption, "Ag")
+	margin := anim.OpticalSingleLineMarginAttr(theme.FontCaption)
 	mounted := false
 	ui.Box().Key(key).Style(s.Width(s.Fill), s.Height(h), s.Overflow(s.Clip)).Children(func() {
 		ui.DynamicOn(seq, func(own uint64) {

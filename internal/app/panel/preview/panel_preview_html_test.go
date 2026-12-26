@@ -447,3 +447,70 @@ func TestPreviewHTMLHotReloadPopoutResetAndRepath(t *testing.T) {
 		t.Fatalf("RepathTabs 未同步 HTML 重命名路径：path=%q rel=%q", st.Path, st.RelPath)
 	}
 }
+
+func TestPreviewWebViewSlotModalBackdropPlacementGate(t *testing.T) {
+	a := &state.App{}
+	anyOverlaySig := ui.NewSignal(false)
+	modalBackdropSig := ui.NewSignal(false)
+	h := &Host{
+		HasAnyOverlayOpen:    anyOverlaySig.Get,
+		HasModalBackdropOpen: modalBackdropSig.Get,
+	}
+	v := newView(a, h)
+
+	mainSt := &TabState{Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s1"}}
+	popSt := &TabState{Owner: statewf.PanelOwnerKey{WindowID: "panel-pop-9", SessionID: "s1"}}
+	mainWV := &ui.TestWebView{}
+	popWV := &ui.TestWebView{}
+
+	tt := ui.NewTester(func() {
+		palSig := ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0.5))
+		theme.Bind(palSig)
+		ui.Row().Style(s.Width(400), s.Height(200)).Children(func() {
+			ui.Column().Style(s.Width(200), s.Height(200), s.Overflow(s.Clip)).Children(func() {
+				v.buildPreviewWebViewSlot(mainSt, mainWV, "prev-main-wv")
+			})
+			ui.Column().Style(s.Width(200), s.Height(200), s.Overflow(s.Clip)).Children(func() {
+				v.buildPreviewWebViewSlot(popSt, popWV, "prev-pop-wv")
+			})
+		})
+	}, 400, 200)
+	defer tt.Close()
+	tt.Frame()
+
+	ptMain := ui.Point{X: 100, Y: 100}
+	ptPop := ui.Point{X: 300, Y: 100}
+
+	// 1. 初始无模态：主窗与弹出窗预览 WebView 均正常进入 placement。
+	if tt.WebViewAt(ptMain) != mainWV || tt.WebViewAt(ptPop) != popWV {
+		t.Fatalf("初始无模态时主窗与弹出窗预览 WebView 均应进入 placement：main=%v pop=%v", tt.WebViewAt(ptMain), tt.WebViewAt(ptPop))
+	}
+
+	// 2. 非模态浮层（侧栏右键菜单/自动补全：HasAnyOverlayOpen=true、HasModalBackdropOpen=false）绝不得令预览 WebView 退出 placement。
+	anyOverlaySig.Set(true)
+	tt.Frame()
+	if tt.WebViewAt(ptMain) != mainWV || tt.WebViewAt(ptPop) != popWV {
+		t.Fatalf("非模态浮层打开时预览 WebView 必须保持原实例在 placement：main=%v pop=%v", tt.WebViewAt(ptMain), tt.WebViewAt(ptPop))
+	}
+
+	// 3. 主窗键盘阻塞模态（HasModalBackdropOpen=true）：仅主窗退出 placement 回收焦点，弹出窗不受影响。
+	modalBackdropSig.Set(true)
+	tt.Frame()
+	if tt.WebViewAt(ptMain) != nil || tt.WebViewAt(ptPop) != popWV {
+		t.Fatalf("主窗模态暗幕打开时仅主窗预览 WebView 应退出 placement：main=%v pop=%v", tt.WebViewAt(ptMain), tt.WebViewAt(ptPop))
+	}
+
+	// 4. 模态暗幕关闭后（即使非模态浮层仍为 true），主窗预览 WebView 应原地恢复同一实例。
+	modalBackdropSig.Set(false)
+	tt.Frame()
+	if tt.WebViewAt(ptMain) != mainWV || tt.WebViewAt(ptPop) != popWV {
+		t.Fatalf("模态暗幕关闭后主窗预览 WebView 应原地恢复同一实例：main=%v pop=%v", tt.WebViewAt(ptMain), tt.WebViewAt(ptPop))
+	}
+
+	anyOverlaySig.Set(false)
+	tt.Frame()
+	if tt.WebViewAt(ptMain) != mainWV {
+		t.Fatalf("清空全部浮层后主窗预览 WebView 应保持挂载，got=%v", tt.WebViewAt(ptMain))
+	}
+	assertPreviewSignalHygiene(t, tt)
+}

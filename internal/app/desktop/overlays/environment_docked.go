@@ -61,7 +61,8 @@ func makeDockedEnvBand[K comparable](
 	}
 }
 
-func (a *view) buildDockedEnvironmentCardLive(c *ui.Context, cp *state.ChatPane, envState *envview.State, envRt *envview.RuntimeState) {
+func (a *view) buildDockedEnvironmentCardLive(cp *state.ChatPane, envState *envview.State, envRt *envview.RuntimeState) {
+	c := ui.Current()
 	readSess := func() (string, *state.SessionView) {
 		if cp != nil {
 			if cp.SessionID != "" {
@@ -81,7 +82,7 @@ func (a *view) buildDockedEnvironmentCardLive(c *ui.Context, cp *state.ChatPane,
 		ctx := a.environmentProviderCtx(loc, m, host, envState, envRt, true)
 		reg := a.ensureEnvRegistry()
 		secs := mergeEnvironmentSections(reg.BuildSections(ctx), a.pluginEnvironmentSections(m, host, ctx.ProjectID))
-		return a.app.EnvPrefs(), secs
+		return a.app.Prefs.EnvironmentCardPrefs(), secs
 	}
 	envview.BuildCardLive(envState, envview.CardLiveSpec{
 		Context: func() envview.ContextHost {
@@ -95,7 +96,7 @@ func (a *view) buildDockedEnvironmentCardLive(c *ui.Context, cp *state.ChatPane,
 				CWD:       a.app.SessionCWD(sid),
 				Reduced:   a.app.ReduceMotion(),
 				Prefs: func() envview.Prefs {
-					return a.app.EnvPrefs()
+					return a.app.Prefs.EnvironmentCardPrefs()
 				},
 				OnSavePrefs:     a.saveEnvironmentCardPrefs,
 				Mode:            envview.ModeDocked,
@@ -126,7 +127,7 @@ func (a *view) buildDockedEnvironmentCardLive(c *ui.Context, cp *state.ChatPane,
 			return max(float32(140), avail)
 		},
 		Quick: makeDockedEnvBand(readSess, a.app.SessionCWD, func(_, cwd string, _ *state.SessionView) envQuickKey {
-			return a.readEnvQuickKey(c, cwd)
+			return a.readEnvQuickKey(cwd)
 		}, buildAllSections, func(prefs envview.Prefs, secs []envview.SectionSnapshot) []envview.SectionSnapshot {
 			var out []envview.SectionSnapshot
 			for _, sec := range envview.VisibleSectionsByPlace(prefs, secs, envview.PlaceHead) {
@@ -137,7 +138,7 @@ func (a *view) buildDockedEnvironmentCardLive(c *ui.Context, cp *state.ChatPane,
 			return out
 		}, false),
 		Head: makeDockedEnvBand(readSess, a.app.SessionCWD, func(sid, cwd string, _ *state.SessionView) envHeadKey {
-			return a.readEnvHeadKey(c, sid, cwd, envRt)
+			return a.readEnvHeadKey(sid, cwd, envRt)
 		}, buildAllSections, func(prefs envview.Prefs, secs []envview.SectionSnapshot) []envview.SectionSnapshot {
 			var out []envview.SectionSnapshot
 			for _, sec := range envview.VisibleSectionsByPlace(prefs, secs, envview.PlaceHead) {
@@ -148,19 +149,19 @@ func (a *view) buildDockedEnvironmentCardLive(c *ui.Context, cp *state.ChatPane,
 			return out
 		}, false),
 		VCS: makeDockedEnvBand(readSess, a.app.SessionCWD, func(sid, cwd string, _ *state.SessionView) envVCSKey {
-			return a.readEnvVCSKey(c, sid, cwd, envState)
+			return a.readEnvVCSKey(sid, cwd, envState)
 		}, buildAllSections, func(prefs envview.Prefs, secs []envview.SectionSnapshot) []envview.SectionSnapshot {
 			return envview.VisibleSectionsByPlace(prefs, secs, envview.PlaceVCS)
 		}, false),
 		Body: makeDockedEnvBand(readSess, a.app.SessionCWD, func(sid, _ string, sv *state.SessionView) envBodyKey {
-			return a.readEnvBodyKey(c, sid, sv, envState, envRt)
+			return a.readEnvBodyKey(sid, sv, envState, envRt)
 		}, buildAllSections, func(prefs envview.Prefs, secs []envview.SectionSnapshot) []envview.SectionSnapshot {
 			bg := envview.VisibleSectionsByPlace(prefs, secs, envview.PlaceBackground)
 			out := envview.VisibleSectionsByPlace(prefs, secs, envview.PlaceOutput)
 			return append(bg, out...)
 		}, true),
 		Foot: makeDockedEnvBand(readSess, a.app.SessionCWD, func(_, _ string, sv *state.SessionView) envFootKey {
-			return a.readEnvFootKey(c, sv)
+			return a.readEnvFootKey(sv)
 		}, buildAllSections, func(prefs envview.Prefs, secs []envview.SectionSnapshot) []envview.SectionSnapshot {
 			return envview.VisibleSectionsByPlace(prefs, secs, envview.PlaceFoot)
 		}, true),
@@ -176,7 +177,7 @@ type envQuickKey struct {
 	pluginsDomain uint64
 }
 
-func (a *view) readEnvQuickKey(c *ui.Context, cwd string) envQuickKey {
+func (a *view) readEnvQuickKey(cwd string) envQuickKey {
 	sb := a.app.SidebarSignals()
 	_, _ = sb.WatchSessions(), sb.WatchProjects()
 	_ = a.app.WatchStageNav()
@@ -185,10 +186,10 @@ func (a *view) readEnvQuickKey(c *ui.Context, cwd string) envQuickKey {
 	if a.host.PluginSnapshotVersion != nil {
 		plugVer = a.host.PluginSnapshotVersion()
 	}
-	prefs := a.app.EnvPrefs()
+	prefs := a.app.Prefs.EnvironmentCardPrefs()
 	return envQuickKey{
 		cwd:           cwd,
-		locale:        c.Locale(),
+		locale:        ui.Current().Locale(),
 		hidden:        prefs.IsHidden(envreg.SectionQuickPanels),
 		gitRev:        a.app.GitStatusRevFor(cwd),
 		pluginSnapVer: plugVer,
@@ -213,7 +214,7 @@ type envHeadKey struct {
 	runURL          string
 }
 
-func (a *view) readEnvHeadKey(c *ui.Context, sid, cwd string, envRt *envview.RuntimeState) envHeadKey {
+func (a *view) readEnvHeadKey(sid, cwd string, envRt *envview.RuntimeState) envHeadKey {
 	sb := a.app.SidebarSignals()
 	_, _ = sb.WatchSessions(), sb.WatchProjects()
 	_ = a.app.WatchStageNav()
@@ -222,7 +223,7 @@ func (a *view) readEnvHeadKey(c *ui.Context, sid, cwd string, envRt *envview.Run
 		_ = envRt.Version()
 		busyScriptID = envRt.BusyScriptID
 	}
-	prefs := a.app.EnvPrefs()
+	prefs := a.app.Prefs.EnvironmentCardPrefs()
 	projID := ""
 	if proj := a.app.ProjectForSession(sid); proj != nil {
 		projID = proj.ID
@@ -239,7 +240,7 @@ func (a *view) readEnvHeadKey(c *ui.Context, sid, cwd string, envRt *envview.Run
 	return envHeadKey{
 		cwd:             cwd,
 		projID:          projID,
-		locale:          c.Locale(),
+		locale:          ui.Current().Locale(),
 		preferredEditor: strings.TrimSpace(a.app.Prefs.PreferredEditor()),
 		editorsRev:      a.app.EditorsRev(),
 		openInHidden:    prefs.IsHidden(envview.SectionOpenIn),
@@ -271,7 +272,7 @@ type envVCSKey struct {
 
 // readEnvVCSKey 仅订阅目录、项目归属与 Git 仓库细粒度信号，剔除会话 ID 与消息流噪声，
 // 确保同项目切会话命中 WorkspaceCache 时 VCS 分区零重建、零闪烁。
-func (a *view) readEnvVCSKey(c *ui.Context, sid, cwd string, envState *envview.State) envVCSKey {
+func (a *view) readEnvVCSKey(sid, cwd string, envState *envview.State) envVCSKey {
 	sb := a.app.SidebarSignals()
 	_, _ = sb.WatchSessions(), sb.WatchProjects()
 	_ = a.app.WatchStageNav()
@@ -280,11 +281,11 @@ func (a *view) readEnvVCSKey(c *ui.Context, sid, cwd string, envState *envview.S
 		_ = envState.Version()
 		gw = envState.GitWork
 	}
-	prefs := a.app.EnvPrefs()
+	prefs := a.app.Prefs.EnvironmentCardPrefs()
 	return envVCSKey{
 		cwd:              cwd,
 		hasProject:       a.app.ProjectForSession(sid) != nil,
-		locale:           c.Locale(),
+		locale:           ui.Current().Locale(),
 		gitBranchHidden:  prefs.IsHidden(envview.SectionGitBranch),
 		gitActionsHidden: prefs.IsHidden(envview.SectionGitActions),
 		gitRev:           a.app.GitStatusRevFor(cwd),
@@ -335,7 +336,6 @@ func (a *view) envChildSessionsDigest(sid string) uint64 {
 // readEnvBodyKey 直接消费 SessionEnvProjection（RefsRev/PlansRev）、BgJobsAndWakeupsRev 与 JobsPanel.EndpointsRev，
 // 彻底消除对整条会话消息流与后台任务列表的每帧扫描，且剔除折叠偏好以保护分组折叠动画。
 func (a *view) readEnvBodyKey(
-	c *ui.Context,
 	sid string,
 	sv *state.SessionView,
 	envState *envview.State,
@@ -366,9 +366,9 @@ func (a *view) readEnvBodyKey(
 	if a.host.PluginSnapshotVersion != nil {
 		plugVer = a.host.PluginSnapshotVersion()
 	}
-	prefs := a.app.EnvPrefs()
+	prefs := a.app.Prefs.EnvironmentCardPrefs()
 	return envBodyKey{
-		locale:        c.Locale(),
+		locale:        ui.Current().Locale(),
 		hiddenKey:     strings.Join(prefs.Hidden, "\x00"),
 		allRefs:       allRefs,
 		busyJobID:     busyJobID,
@@ -390,10 +390,10 @@ type envFootKey struct {
 	compCount int
 }
 
-func (a *view) readEnvFootKey(c *ui.Context, sv *state.SessionView) envFootKey {
+func (a *view) readEnvFootKey(sv *state.SessionView) envFootKey {
 	_ = a.app.SidebarSignals().WatchSessions()
 	_ = a.app.WatchStageNav()
-	prefs := a.app.EnvPrefs()
+	prefs := a.app.Prefs.EnvironmentCardPrefs()
 	var compRev uint64
 	var compCount int
 	if sv != nil {
@@ -402,7 +402,7 @@ func (a *view) readEnvFootKey(c *ui.Context, sv *state.SessionView) envFootKey {
 		compCount = proj.CompactionCount()
 	}
 	return envFootKey{
-		locale:    c.Locale(),
+		locale:    ui.Current().Locale(),
 		hidden:    prefs.IsHidden(envreg.SectionCompactions),
 		compRev:   compRev,
 		compCount: compCount,
@@ -426,16 +426,16 @@ type envOverlayCardKey struct {
 // readEnvOverlayCardKey 聚合窄屏悬浮环境卡片的细粒度依赖键（不含分组折叠偏好），
 // 宽屏并排态拒绝在悬浮槽位重复渲染，保证退场动画与分组折叠顺滑不断链。
 func (a *view) readEnvOverlayCardKey(
-	c *ui.Context,
 	sid string,
 	sv *state.SessionView,
 	envState *envview.State,
 	envRt *envview.RuntimeState,
 	dockSlot, hasPaneHost bool,
 ) envOverlayCardKey {
+	c := ui.Current()
 	_ = envState.Version()
 	_ = envRt.Version()
-	prefs := a.app.EnvPrefs()
+	prefs := a.app.Prefs.EnvironmentCardPrefs()
 	mode := envview.ResolveCardMode(envState.LastStageWidth)
 	if !dockSlot && hasPaneHost && mode == envview.ModeDocked {
 		return envOverlayCardKey{}
@@ -454,10 +454,10 @@ func (a *view) readEnvOverlayCardKey(
 		mode:         mode,
 		dockedActive: envState.DockedActive,
 		open:         open,
-		quick:        a.readEnvQuickKey(c, cwd),
-		head:         a.readEnvHeadKey(c, sid, cwd, envRt),
-		vcs:          a.readEnvVCSKey(c, sid, cwd, envState),
-		body:         a.readEnvBodyKey(c, sid, sv, envState, envRt),
-		foot:         a.readEnvFootKey(c, sv),
+		quick:        a.readEnvQuickKey(cwd),
+		head:         a.readEnvHeadKey(sid, cwd, envRt),
+		vcs:          a.readEnvVCSKey(sid, cwd, envState),
+		body:         a.readEnvBodyKey(sid, sv, envState, envRt),
+		foot:         a.readEnvFootKey(sv),
 	}
 }

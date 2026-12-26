@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -345,7 +346,7 @@ func (a *view) buildNavPinnedRow(
 				}
 			})
 			ui.Box().Style(s.Width(16), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center), s.TextColor(s.Palette.Text)).Children(func() {
-				kit.AnimatedIcon(rowKey+"-ic", it.Icon, 14.5, s.Color{}, func() bool {
+				action.AnimatedIcon(rowKey+"-ic", it.Icon, 14.5, s.Color{}, func() bool {
 					return hoveredSig.Get() && !drag.active.Get().Started
 				})
 			})
@@ -457,7 +458,7 @@ func (a *view) buildNavAvailableRow(r ui.Reader[theme.Palette], drag *pickerDrag
 				ui.Icon(icons.GripVertical).Style(s.Width(11), s.Height(11))
 			})
 			ui.Box().Style(s.Width(16), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center), s.TextColor(iconCol)).Children(func() {
-				kit.AnimatedIcon(rowKey+"-ic", it.Icon, 14.5, s.Color{}, func() bool {
+				action.AnimatedIcon(rowKey+"-ic", it.Icon, 14.5, s.Color{}, func() bool {
 					return hoveredSig.Get() && !drag.active.Get().Started
 				})
 			})

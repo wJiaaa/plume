@@ -12,7 +12,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
@@ -52,7 +51,7 @@ func TestComposerBusyPlaceholderAndBlankDraftProjectIsolation(t *testing.T) {
 	a.SaveDraft(other, state.SessionDraft{Text: "B 草稿"})
 	a.SelectDraftProject("proj-a")
 	v := newView(a, nil)
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
 
@@ -92,7 +91,7 @@ func TestQueueStripCollapsesEditAndPluginActionsIntoMoreMenu(t *testing.T) {
 		},
 	}
 	v := newView(a, nil)
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
 	pc := v.composerBinding(cp)
@@ -425,7 +424,7 @@ func TestComposerZeroRebuildAndFocusAcrossToolbarAndQueueMutations(t *testing.T)
 	}
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	v := newView(a, nil)
 
 	tt := ui.NewTester(func() {
@@ -500,7 +499,7 @@ func TestQueueStripPointerDragSortAndZeroPxClickCleanup(t *testing.T) {
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
 	pc := v.composerBinding(cp)
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
@@ -553,7 +552,7 @@ func TestDisabledChildComposerHidesContextRingAndRendersMutedModelBadge(t *testi
 		cp.Child.ComposerDisabled = disabled
 		cp.Child.ReadOnlyModelBadge = true
 		cp.Child.ModelBadgeTip = "子智能体已结束"
-		p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+		p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 		p.Reduced = true
 		v := newView(a, nil)
 
@@ -647,7 +646,7 @@ func TestQueueStripMoreMenuRendersVisibleTitlesAndHotSwitchesLocale(t *testing.T
 			QueueActions: bilingualQueueActions,
 		},
 	})
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	p.Reduced = true
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"

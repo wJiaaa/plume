@@ -11,7 +11,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	statewf "plume/internal/app/state/workflow"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/agentplan"
 	"plume/internal/ui/tokens/theme"
 )
@@ -42,10 +41,11 @@ func BuildDockedTodoCardForPane(
 	c := ui.Current()
 	pal := theme.Reader()
 	readRed := reducedReader(a, pal, false)
-	readMsgs := localeMsgsReader(c, locales.Messages{})
+	readMsgs := localeMsgsReader()
 	a.AgentRuntime.Workflow.EnsureInit()
 	plans := a.AgentRuntime.Workflow.Plans
 	envState := a.EnvCardStateFor(cp)
+	panePlan := a.PlanCardStateFor(cp)
 
 	type rightPlanState struct {
 		sv      *state.SessionView
@@ -66,11 +66,17 @@ func BuildDockedTodoCardForPane(
 		sid := sv.UiKey()
 		pk := planSessionKey(sv, "")
 		_ = plans.SessionSignal(pk).Get()
+		composerAlive := false
+		if panePlan != nil {
+			composerAlive = panePlan.IsComposerPlanAlive()
+		} else if envState != nil {
+			composerAlive = envState.IsComposerPlanAlive()
+		}
 		return rightPlanState{
 			sv:      sv,
 			sid:     sid,
 			planKey: pk,
-			visible: (envState == nil || !envState.IsComposerPlanAlive()) && HasRightDockedPlan(a, sv, ""),
+			visible: !composerAlive && HasRightDockedPlan(a, sv, ""),
 		}
 	})
 
@@ -142,7 +148,14 @@ func BuildDockedTodoCardForPane(
 			tl = ExtractSessionTodoTimelineCached(a, prev.sv)
 		}
 		completed := sameSess && isSessionPlanCompleted(a, prev.planKey, tl) &&
-			ui.Untrack(func() bool { return !HasVisiblePlanCard(a, prev.sv, prev.planKey) && !HasOpenSessionTodos(a, prev.sv) })
+			ui.Untrack(func() bool {
+				curWin := a.CurrentWindow()
+				prevPane := curWin.RenderPane
+				curWin.RenderPane = cp
+				ok := !HasVisiblePlanCard(a, prev.sv, prev.planKey) && !HasOpenSessionTodos(a, prev.sv)
+				curWin.RenderPane = prevPane
+				return ok
+			})
 		if completed && !ui.Untrack(readRed) && prev.sv != nil {
 			doneSnap := ui.Untrack(func() agentplan.Snapshot {
 				return buildAgentPlanSnapshot(a, prev.sv, tl, resolveTodoStepState(prev.sv), listMaxH(), true, readMsgs())
@@ -176,24 +189,31 @@ func BuildDockedTodoCardForPane(
 
 	var lastActiveSnap agentplan.Snapshot
 	hasLastActiveSnap := false
-	if envState != nil {
+	setRightAlive := func(on bool) {
+		if panePlan != nil {
+			panePlan.SetRightPlanAlive(on)
+		}
+		if envState != nil && paneOwnsWindowEnv(a, cp) {
+			envState.SetRightPlanAlive(on)
+			if !on {
+				envState.RightPlanHeight = 0
+			}
+		}
+	}
+	if panePlan != nil || envState != nil {
 		firstRightMount := true
 		ui.Watch(mountedMemo.Get, func(on, _ bool) {
 			if firstRightMount {
 				firstRightMount = false
 				if on {
-					c.Post(func() { envState.SetRightPlanAlive(ui.Untrack(mountedMemo.Get)) })
+					c.Post(func() { setRightAlive(ui.Untrack(mountedMemo.Get)) })
 				}
 				return
 			}
-			envState.SetRightPlanAlive(on)
-			if !on {
-				envState.RightPlanHeight = 0
-			}
+			setRightAlive(on)
 		})
 		ui.OnCleanup(func() {
-			envState.SetRightPlanAlive(false)
-			envState.RightPlanHeight = 0
+			setRightAlive(false)
 		})
 	}
 
@@ -213,12 +233,12 @@ func BuildDockedTodoCardForPane(
 		}
 		slotSize := slot.Size()
 		ui.Watch(slotSize.Get, func(sz, _ ui.Size) {
-			if envState != nil {
+			if envState != nil && paneOwnsWindowEnv(a, cp) {
 				envState.RightPlanHeight = sz.Height
 			}
 		})
 		ui.OnCleanup(func() {
-			if envState != nil {
+			if envState != nil && paneOwnsWindowEnv(a, cp) {
 				envState.RightPlanHeight = 0
 			}
 		})

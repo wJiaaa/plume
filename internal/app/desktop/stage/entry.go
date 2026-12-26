@@ -4,7 +4,6 @@ package stage
 import (
 	"slices"
 
-	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
 	deskwin "plume/internal/app/desktop/windows"
@@ -12,7 +11,6 @@ import (
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 // PaneRenderReq 描述主舞台渲染单个会话窗格时的纯值请求参数。
@@ -251,10 +249,7 @@ func (c *Controller) emitPaneFocusChanged(sessionID, paneID string) {
 }
 
 func (c *Controller) messages() locales.Messages {
-	if ctx := theme.TryCurrentUI(); ctx != nil {
-		return locales.In(ui.Untrack(ctx.Locale))
-	}
-	return locales.In(i18n.Locale())
+	return locales.In(locales.ActiveLocale())
 }
 
 func (c *Controller) messagesReader() func() locales.Messages {
@@ -263,14 +258,16 @@ func (c *Controller) messagesReader() func() locales.Messages {
 }
 
 func (c *Controller) windowWidth() float32 {
-	if ctx := theme.TryCurrentUI(); ctx != nil {
-		if sz := ui.Untrack(ctx.Size().Get); sz.Width > 0 {
-			return sz.Width
-		}
-	}
 	if c.app != nil {
-		if mainWin := c.app.MainWindow(); mainWin != nil && mainWin.LastWinW > 0 {
-			return mainWin.LastWinW
+		if mainWin := c.app.MainWindow(); mainWin != nil {
+			if mainWin.UICtx != nil {
+				if sz := ui.Untrack(mainWin.UICtx.Size().Get); sz.Width > 0 {
+					return sz.Width
+				}
+			}
+			if mainWin.LastWinW > 0 {
+				return mainWin.LastWinW
+			}
 		}
 		if c.app.Host.MainWindowBounds != nil {
 			if b := c.app.Host.MainWindowBounds(); b.Width > 0 {

@@ -117,7 +117,7 @@ func (c *Controller) hydrateLayoutFromSaved(
 	usedKeys := map[string]struct{}{}
 	deferredSeen := map[string]struct{}{}
 	activeID := 0
-	m := locales.In(currentLocale())
+	m := locales.In(locales.ActiveLocale())
 
 	for _, rawSaved := range saved.Tabs {
 		kindStr := strings.TrimSpace(rawSaved.Kind)

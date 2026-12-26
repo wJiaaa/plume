@@ -14,16 +14,10 @@ import (
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
-
-func currentLocale() string {
-	if uiCtx := theme.TryCurrentUI(); uiCtx != nil {
-		return uiCtx.Locale()
-	}
-	return ""
-}
 
 func isElementFocused(el ui.Element) bool {
 	if !el.Valid() {
@@ -39,7 +33,7 @@ func isElementFocusWithin(el ui.Element) bool {
 	return ui.Untrack(el.FocusWithin)
 }
 
-func focusElementDeferred(ref *ui.Element) {
+func (c *Controller) focusElementDeferred(ref *ui.Element) {
 	if ref == nil {
 		return
 	}
@@ -47,7 +41,7 @@ func focusElementDeferred(ref *ui.Element) {
 		ref.Focus()
 		return
 	}
-	if uiCtx := theme.TryCurrentUI(); uiCtx != nil {
+	if uiCtx := c.activePanelUICtx(); uiCtx != nil {
 		uiCtx.Post(func() {
 			if ref.Valid() {
 				ref.Focus()
@@ -171,7 +165,7 @@ func (c *Controller) canOpenPanelKind(kind state.PanelTabKind) bool {
 	if c.hasDockedTabOfKind(kind) {
 		return true
 	}
-	return c.isPanelKindAvailable(c.currentPanelSessionID(), kind, locales.In(currentLocale()))
+	return c.isPanelKindAvailable(c.currentPanelSessionID(), kind, locales.In(locales.ActiveLocale()))
 }
 
 func (c *Controller) rememberPluginPanelMeta(spec stateplugins.PluginPanelSpec) {
@@ -356,7 +350,7 @@ func (c *Controller) buildPanelTabIconWithBadge(ref statewf.PanelTabRef, fg s.Co
 	icon := c.TabIconFor(ref)
 	icoKey := fmt.Sprintf("panel-tab-ico-%d", ref.ID)
 	ui.Box().Style(s.Width(13), s.Height(13), s.NoShrink(true)).Children(func() {
-		kit.AnimatedIcon(icoKey, icon, 13, fg, hovered)
+		action.AnimatedIcon(icoKey, icon, 13, fg, hovered)
 		if unreadFn != nil {
 			ui.Show(unreadFn, func() {
 				ui.Box().Style(
@@ -440,7 +434,7 @@ func (c *Controller) resolvePanelSessionContext(ref statewf.PanelTabRef) (
 }
 
 func (c *Controller) launchPluginPanelKind(kind state.PanelTabKind) {
-	m := locales.In(currentLocale())
+	m := locales.In(locales.ActiveLocale())
 	spec, ok := c.findPluginPanelSpec(string(kind), m)
 	if !ok {
 		return

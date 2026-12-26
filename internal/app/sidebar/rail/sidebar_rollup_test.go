@@ -9,7 +9,6 @@ import (
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/session"
@@ -216,7 +215,7 @@ func TestSidebarExitsBreathingAndShowsDoneWhenTurnFinishesWithLingeringBgJob(t *
 	}
 
 	// 注意此处刻意开启 Reduced=false，以真实校验运行中开钟与结束后严格停钟（NeedsFrame 归零）。
-	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	pal.Reduced = false
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(pal))

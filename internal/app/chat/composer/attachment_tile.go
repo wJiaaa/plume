@@ -111,7 +111,7 @@ func (a *view) buildAttachmentTile(spec attTileSpec) {
 			if spec.onMenu != nil {
 				overlay.BindRightClick(tile, spec.onMenu)
 			}
-			rmAlpha := anim.AnimateToOrJump(func() float32 { return anim.FadeRevealOpacity(wrapHovered.Get()) }, anim.HoverFadeAnimation(), readRed)
+			rmAlpha := theme.AnimateToOrJump(func() float32 { return anim.FadeRevealOpacity(wrapHovered.Get()) }, theme.HoverFadeAnimation(), readRed)
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
 				Key: spec.key("att-rm-"), Tone: primitive.ToneBare,
 				Width: 18, Height: 18, CustomRadius: 9, Justify: s.Center,

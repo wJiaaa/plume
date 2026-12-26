@@ -4,6 +4,7 @@ package pluginsurface
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -58,8 +59,19 @@ type nodeRenderMode struct {
 	inRow   bool
 }
 
+// keyedOccurrence 以可比较结构体对 (base, occ) 作为 ForStore 唯一标识，避免 "x"+"x"+"x#1"/"x#2" 键名碰撞。
+type keyedOccurrence struct {
+	base string
+	occ  int
+}
+
+// elementKey 采用长度前缀编码，保证任意包含 '#' 或 ':' 的节点标识映射到唯一 Element.Key。
+func (k keyedOccurrence) elementKey() string {
+	return strconv.Itoa(len(k.base)) + ":" + k.base + "#" + strconv.Itoa(k.occ)
+}
+
 type keyedNode struct {
-	key     string
+	id      keyedOccurrence
 	isFirst bool
 	node    uischema.Node
 }
@@ -103,12 +115,13 @@ func buildKeyedNodes(nodes []uischema.Node) []keyedNode {
 	counts := make(map[string]int, len(nodes))
 	for i, n := range nodes {
 		base := nodeStructuralKey(n, i)
-		counts[base]++
-		key := base
-		if counts[base] > 1 {
-			key = fmt.Sprintf("%s#%d", base, counts[base])
+		occ := counts[base]
+		counts[base] = occ + 1
+		out[i] = keyedNode{
+			id:      keyedOccurrence{base: base, occ: occ},
+			isFirst: i == 0,
+			node:    n,
 		}
-		out[i] = keyedNode{key: key, isFirst: i == 0, node: n}
 	}
 	return out
 }
@@ -116,10 +129,10 @@ func buildKeyedNodes(nodes []uischema.Node) []keyedNode {
 func forKeyedNodes(nodesFn func() []uischema.Node, render func(nk string, initNode uischema.Node, nodeFn func() uischema.Node, isFirst func() bool)) {
 	ui.ForStore(func() []keyedNode {
 		return buildKeyedNodes(nodesFn())
-	}, func(kn keyedNode) string { return kn.key }, func(item *ui.Store[keyedNode]) {
+	}, func(kn keyedNode) keyedOccurrence { return kn.id }, func(item *ui.Store[keyedNode]) {
 		init := item.Peek()
 		render(
-			init.key,
+			init.id.elementKey(),
 			init.node,
 			func() uischema.Node { return item.Get().node },
 			func() bool { return item.Get().isFirst },

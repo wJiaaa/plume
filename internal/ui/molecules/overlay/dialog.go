@@ -314,10 +314,11 @@ const dialogHostEpsilon float32 = 0.001
 // DialogHost 统一常驻模态窗的挂载、遮罩、退场效果和焦点生命周期。
 // Track 由窗口宿主持有，重挂载时继续原轨迹。
 type DialogHost struct {
-	Track     *theme.DialogMotionTrack
-	Open      func() bool
-	Mounted   ui.Reader[bool]
-	Animating ui.Reader[bool]
+	Track           *theme.DialogMotionTrack
+	Open            func() bool
+	Mounted         ui.Reader[bool]
+	Animating       ui.Reader[bool]
+	buildingPrewarm bool
 }
 
 // DialogHostSpec 描述业务遮罩策略及设置页的不可交互预热分支。
@@ -339,40 +340,66 @@ func BindDialogHost(track *theme.DialogMotionTrack, open, reduced func() bool) *
 }
 
 // Build 在当前挂载分支创建整屏遮罩和非裁切内容宿主。
-// 预热分支保持透明与可穿透，焦点门控只覆盖实际打开态。
+// 预热分支隐藏遮罩且跳过卡片指针护盾，退场期将可点交互层置为 Hidden 以退出 MyGo webview.covers()，
+// 同时保持宿主常驻不重建以支持退场半途反向重开。
 func (d *DialogHost) Build(spec DialogHostSpec, body func()) {
 	pal := theme.Reader()
 	leaving := func() bool { return !d.Open() }
+	prevPrewarm := d.buildingPrewarm
+	d.buildingPrewarm = spec.Prewarm
+	defer func() { d.buildingPrewarm = prevPrewarm }()
+
 	ui.Overlay(func() {
+		// 因为 MyGo webview.covers() 跳过 flagHidden|flagRemoved 与 flagNoInput 子树，
+		// 预热分支直接 Hidden(true) + IgnoreInput(true) 彻底避免遮挡底层 WebView，非预热分支则按 leaving 实时切态。
 		backdrop := ui.Box().Key(spec.BackdropKey).Style(
 			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
-		).IgnoreInput(leaving).AccessHidden(leaving)
-		if spec.OnBackdropPress != nil {
-			backdrop.OnPress(spec.OnBackdropPress)
+		)
+		if spec.Prewarm {
+			backdrop.Hidden(true).IgnoreInput(true).AccessHidden(true)
+		} else {
+			backdrop.IgnoreInput(leaving).AccessHidden(leaving)
+			backdrop.Draw(func(p *ui.Painter, rect ui.Rect) {
+				progress, moving, _ := d.Track.Sample(p.Now())
+				if moving {
+					p.RepaintNext()
+				}
+				if progress <= dialogHostEpsilon {
+					return
+				}
+				if spec.DrawBackdrop != nil {
+					spec.DrawBackdrop(p, rect, progress)
+					return
+				}
+				alpha := theme.Lerp(0.40, 0.50, pal.Peek().DarkMix)
+				p.Fill(rect, s.RGBA(0, 0, 0, alpha*progress), 0)
+			})
+			theme.RepaintOn(backdrop, pal)
+			bindDialogBackdropRepaint(backdrop, d.Open, d.Animating)
 		}
-		backdrop.Draw(func(p *ui.Painter, rect ui.Rect) {
-			progress, moving, _ := d.Track.Sample(p.Now())
-			if moving {
-				p.RepaintNext()
+
+		// 可点击暗幕交互层仅在非预热打开期可见：进入退场瞬间置位 Hidden(leaving) 立即退出 covers()，
+		// 既不挡底层 WebView 点击，也不卸载宿主树以保 Cmd+K/设置半途反向重开。
+		var backdropHit ui.Element
+		if !spec.Prewarm && spec.OnBackdropPress != nil {
+			hitKey := ""
+			if spec.BackdropKey != "" {
+				hitKey = spec.BackdropKey + "-hit"
 			}
-			if progress <= dialogHostEpsilon {
-				return
-			}
-			if spec.DrawBackdrop != nil {
-				spec.DrawBackdrop(p, rect, progress)
-				return
-			}
-			alpha := theme.Lerp(0.40, 0.50, pal.Peek().DarkMix)
-			p.Fill(rect, s.RGBA(0, 0, 0, alpha*progress), 0)
-		})
-		theme.RepaintOn(backdrop, pal)
-		bindDialogBackdropRepaint(backdrop, d.Open, d.Animating)
+			backdropHit = ui.Box().Key(hitKey).Style(
+				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+			).Hidden(leaving).IgnoreInput(leaving).AccessHidden(true).OnPress(spec.OnBackdropPress)
+		}
+
 		host := ui.Box().Key(spec.HostKey).Style(
 			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
 			s.Align(s.Center), s.Justify(s.Center),
-		).PassThrough(true).IgnoreInput(leaving).AccessHidden(leaving)
-		if !spec.Prewarm {
-			bindDialogModalGate(leaving, backdrop, host)
+		).PassThrough(true)
+		if spec.Prewarm {
+			host.IgnoreInput(true).AccessHidden(true)
+		} else {
+			host.IgnoreInput(leaving).AccessHidden(leaving)
+			bindDialogModalGate(leaving, backdropHit, host)
 		}
 		host.Children(body)
 	})
@@ -380,9 +407,15 @@ func (d *DialogHost) Build(spec DialogHostSpec, body func()) {
 
 // BindCard 将卡片输入、无障碍可见性和微缩淡变效果绑定到宿主。
 func (d *DialogHost) BindCard(card ui.Element) {
-	leaving := func() bool { return !d.Open() }
-	// 独立样式层挂载 BlockBackdropPointerAttr 置位 flagHovers，确保在 Prewarm、深浅主题动态重算或无 DragWindow 标题栏下均不穿透到 backdrop.OnPress。
-	card.Style(BlockBackdropPointerAttr()).IgnoreInput(leaving).AccessHidden(leaving)
+	if d.buildingPrewarm {
+		// 空闲预热分支跳过指针护盾并静态置位 IgnoreInput(true)，避免卡片及内部交互控件命中 MyGo webview.covers()。
+		card.IgnoreInput(true).AccessHidden(true)
+	} else {
+		leaving := func() bool { return !d.Open() }
+		// 独立样式层挂载 BlockBackdropPointerAttr 置位 flagHovers，确保在深浅主题动态重算或无 DragWindow 标题栏下均不穿透到 backdrop.OnPress。
+		card.Style(BlockBackdropPointerAttr())
+		card.IgnoreInput(leaving).AccessHidden(leaving)
+	}
 	ui.Effect(func() {
 		if d.Animating.Get() || !d.Open() {
 			card.Effect(theme.DialogScaleFadeEffect(d.Track, theme.DialogEffectMargin))

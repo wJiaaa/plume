@@ -37,22 +37,6 @@ func newView(a *state.App, h *Host) *view {
 	return &view{app: a, host: h.orEmpty()}
 }
 
-// watchDerivedSignal 仅订阅 read 实际访问的细粒度偏好信号，值变化时才差量同步派生控件信号，避免跨控件串扰。
-func watchDerivedSignal[T comparable](read func() T) *ui.Signal[T] {
-	sig := ui.NewSignal(ui.Untrack(read))
-	firstSync := true
-	ui.Watch(read, func(next, _ T) {
-		if firstSync {
-			firstSync = false
-			return
-		}
-		if sig.Peek() != next {
-			sig.Set(next)
-		}
-	})
-	return sig
-}
-
 func (a *view) newDarkModeMemo() *ui.Memo[bool] {
 	r := theme.Reader()
 	return ui.NewMemo(func() bool {

@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/edgefade"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
@@ -44,13 +45,12 @@ const (
 
 // handlePanelTabScrollInput 对齐旧版 Sideways(plainWheel: true)：
 // 普通鼠标垂直滚轮直接横滚标签条，忽略 Ctrl+滚轮（缩放），触摸板原生横划 250ms 内防抖不叠加垂直量，Shift+滚轮留给 MyGo 原生横滚。
-func (c *Controller) handlePanelTabScrollInput(ev ui.ScrollEvent, reduced bool) bool {
+func (c *Controller) handlePanelTabScrollInput(ev ui.ScrollEvent, reduced bool, now time.Time) bool {
 	if ev.Mods&ui.Ctrl != 0 {
 		return false
 	}
-	now := time.Now()
-	if uiCtx := theme.TryCurrentUI(); uiCtx != nil {
-		now = uiCtx.Now()
+	if now.IsZero() {
+		now = time.Now()
 	}
 	if !c.header.LastWheelAt.IsZero() && now.Sub(c.header.LastWheelAt) > panelTabNativeWheelSpan {
 		c.header.NativeSideways = false
@@ -220,7 +220,7 @@ func buildTabCloseButton(
 		},
 	})
 	closeBtn.Children(func() {
-		kit.AnimatedIcon(icoKey, icons.Close, 11, s.Color{}, closeHoverSig)
+		action.AnimatedIcon(icoKey, icons.Close, 11, s.Color{}, closeHoverSig)
 	})
 	if attachMiddle != nil {
 		attachMiddle(closeBtn)

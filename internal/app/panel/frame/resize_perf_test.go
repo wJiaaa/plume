@@ -134,7 +134,7 @@ func TestLargeMarkdownPreviewVirtualizesAndSurvives60Resizes(t *testing.T) {
 	ctrl := NewController(a, h)
 	preview.OpenFilePreview(a, h.Preview, mdPath)
 
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	panelWSig := ui.NewSignal(float32(520))
@@ -221,7 +221,7 @@ func TestLargeSoftWrapCodePreviewReflowsLiveDuring60Resizes(t *testing.T) {
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-ui11-code"})
 	preview.OpenFilePreview(a, h.Preview, codePath)
 
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	panelWSig := ui.NewSignal(float32(500))
@@ -342,7 +342,7 @@ func TestPanelTopRowLiveZeroRebuildDuring60Resizes(t *testing.T) {
 	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelFiles, OpenPanel: true})
 	ctrl.Select(ref1.ID)
 
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	panelWSig := ui.NewSignal(float32(460))
@@ -395,7 +395,7 @@ func TestActiveLastPanelTabFullyRevealedInsideNarrowHeader(t *testing.T) {
 	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelTasks, OpenPanel: true})
 	ctrl.HeaderState().RevealActiveTab = true
 
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {

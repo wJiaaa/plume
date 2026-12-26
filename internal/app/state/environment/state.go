@@ -167,6 +167,7 @@ type State struct {
 
 	rev                *ui.Signal[uint64]
 	branchQuerySig     *ui.Signal[string]
+	dockedActiveFn     func() bool
 	rightPlanDockedSig *ui.Signal[bool]
 	rightPlanDockedFn  func() bool
 	composerPlanAlive  *ui.Signal[bool]
@@ -220,6 +221,29 @@ func (s *State) Touch() {
 		sig := s.RevSignal()
 		sig.Set(sig.Peek() + 1)
 	}
+}
+
+// BindDockedActive 将当前活跃对话窗格的 envDockedShownMemo 绑定为单一实时真源，
+// 使环境卡片与关联待办位在首帧渲染即可直接读到最新停靠态，无需渲染期内命令式回写。
+func (s *State) BindDockedActive(fn func() bool) {
+	if s == nil {
+		return
+	}
+	s.dockedActiveFn = fn
+}
+
+// IsDockedActive 响应式读取宽屏右侧并排环境卡片是否激活，并同步写回 DockedActive 兼容只读断言。
+func (s *State) IsDockedActive() bool {
+	if s == nil {
+		return false
+	}
+	if s.dockedActiveFn != nil {
+		v := s.dockedActiveFn()
+		s.DockedActive = v
+		return v
+	}
+	_ = s.Version()
+	return s.DockedActive
 }
 
 // RightPlanDockedSignal 返回宽屏右侧独立栏是否承接计划卡的原子响应式信号，
@@ -279,28 +303,35 @@ func (s *State) SetRightPlanDocked(v bool) {
 	}
 }
 
+func readLazyBoolSig(sig **ui.Signal[bool]) bool {
+	if *sig == nil {
+		*sig = ui.NewSignal(false)
+	}
+	return (*sig).Get()
+}
+
+func setLazyBoolSig(sig **ui.Signal[bool], v bool) {
+	if *sig == nil {
+		*sig = ui.NewSignal(v)
+		return
+	}
+	if (*sig).Peek() != v {
+		(*sig).Set(v)
+	}
+}
+
 // IsComposerPlanAlive 响应式报告底部输入框上方计划卡是否仍处于挂载或平滑退场中（供右侧槽位错峰接力防双影）。
 func (s *State) IsComposerPlanAlive() bool {
 	if s == nil {
 		return false
 	}
-	if s.composerPlanAlive == nil {
-		s.composerPlanAlive = ui.NewSignal(false)
-	}
-	return s.composerPlanAlive.Get()
+	return readLazyBoolSig(&s.composerPlanAlive)
 }
 
 // SetComposerPlanAlive 更新底部计划卡实时挂载/退场态。
 func (s *State) SetComposerPlanAlive(alive bool) {
-	if s == nil {
-		return
-	}
-	if s.composerPlanAlive == nil {
-		s.composerPlanAlive = ui.NewSignal(alive)
-		return
-	}
-	if s.composerPlanAlive.Peek() != alive {
-		s.composerPlanAlive.Set(alive)
+	if s != nil {
+		setLazyBoolSig(&s.composerPlanAlive, alive)
 	}
 }
 
@@ -309,23 +340,13 @@ func (s *State) IsRightPlanAlive() bool {
 	if s == nil {
 		return false
 	}
-	if s.rightPlanAlive == nil {
-		s.rightPlanAlive = ui.NewSignal(false)
-	}
-	return s.rightPlanAlive.Get()
+	return readLazyBoolSig(&s.rightPlanAlive)
 }
 
 // SetRightPlanAlive 更新右侧计划卡实时挂载/淡出态。
 func (s *State) SetRightPlanAlive(alive bool) {
-	if s == nil {
-		return
-	}
-	if s.rightPlanAlive == nil {
-		s.rightPlanAlive = ui.NewSignal(alive)
-		return
-	}
-	if s.rightPlanAlive.Peek() != alive {
-		s.rightPlanAlive.Set(alive)
+	if s != nil {
+		setLazyBoolSig(&s.rightPlanAlive, alive)
 	}
 }
 
@@ -496,53 +517,37 @@ func (s *State) CopyStateFrom(src *State) {
 	if s == nil || src == nil || s == src {
 		return
 	}
-	s.Motion = src.Motion
-	s.BodyScroll = src.BodyScroll
-	s.ToggleBtn = src.ToggleBtn
-	s.SectionsMenu = src.SectionsMenu
-	s.SectionsAnchor = src.SectionsAnchor
-	s.SectionsPoint = src.SectionsPoint
-	s.UsePointAnchor = src.UsePointAnchor
-	s.OpenInMenu = src.OpenInMenu
-	s.OpenInAnchor = src.OpenInAnchor
-	s.BranchMenu = src.BranchMenu
-	s.BranchAnchor = src.BranchAnchor
-	s.BranchSearch = src.BranchSearch
-	s.BranchQuery = src.BranchQuery
+	// 因为 s 可能已被视图挂载并订阅，所以先保存 s 既有的 5 个信号指针与回调绑定，再原地同步字段值。
+	rev := s.rev
+	branchQuerySig := s.branchQuerySig
+	rightPlanDockedSig := s.rightPlanDockedSig
+	composerPlanAlive := s.composerPlanAlive
+	rightPlanAlive := s.rightPlanAlive
+	dockedActiveFn := s.dockedActiveFn
+	rightPlanDockedFn := s.rightPlanDockedFn
+
+	*s = *src
+	s.rev = rev
+	s.branchQuerySig = branchQuerySig
+	s.rightPlanDockedSig = rightPlanDockedSig
+	s.composerPlanAlive = composerPlanAlive
+	s.rightPlanAlive = rightPlanAlive
+	if dockedActiveFn != nil {
+		s.dockedActiveFn = dockedActiveFn
+	}
+	if rightPlanDockedFn != nil {
+		s.rightPlanDockedFn = rightPlanDockedFn
+	}
 	if src.branchQuerySig != nil {
 		s.BranchQuery = src.branchQuerySig.Peek()
 	}
-	s.BranchScroll = src.BranchScroll
-	s.BranchFocus = src.BranchFocus
-	s.GitActionsMenu = src.GitActionsMenu
-	s.GitActionsAnchor = src.GitActionsAnchor
-	s.GitWork = src.GitWork
 	if src.GitWork.ConfirmDefault != nil {
 		cp := *src.GitWork.ConfirmDefault
 		s.GitWork.ConfirmDefault = &cp
 	}
-	s.AllReferences = src.AllReferences
-	s.ActiveSessionID = src.ActiveSessionID
-	s.ActiveCWD = src.ActiveCWD
-	s.CardHandle = src.CardHandle
-	s.LastCardHeight = src.LastCardHeight
-	s.RightPlanHeight = src.RightPlanHeight
-	s.OverlayOpen = src.OverlayOpen
-	s.DockedActive = src.DockedActive
-	s.RightPlanDocked = src.RightPlanDocked
 	if src.rightPlanDockedSig != nil {
 		s.RightPlanDocked = src.rightPlanDockedSig.Peek()
 	}
-	s.OverlayVisible = src.OverlayVisible
-	s.TogglePressedInside = src.TogglePressedInside
-	s.LastStageWidth = src.LastStageWidth
-	s.lastCanDockKnown = src.lastCanDockKnown
-	s.lastCanDock = src.lastCanDock
-	if s.rightPlanDockedFn == nil && src.rightPlanDockedFn != nil {
-		s.rightPlanDockedFn = src.rightPlanDockedFn
-	}
-
-	// 因为 s 可能已被视图挂载并订阅，所以只同步既有信号值而不替换指针，避免订阅悬空。
 	if s.branchQuerySig != nil && s.branchQuerySig.Peek() != s.BranchQuery {
 		s.branchQuerySig.Set(s.BranchQuery)
 	}

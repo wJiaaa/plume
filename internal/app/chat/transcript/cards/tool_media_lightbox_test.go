@@ -13,7 +13,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/ui/tokens/theme"
@@ -35,7 +34,7 @@ func TestToolMediaInlineDataOnlyImageOpensLightbox(t *testing.T) {
 	a := &state.App{}
 	cp := pane.NewChatPane("popout:s1", pane.ModePopout)
 	cp.SessionID = "s1"
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	msgImages := []llm.Content{
 		{Type: "image", Name: "纯内联图", MediaType: "image/png", Data: b64},
 	}
@@ -52,11 +51,11 @@ func TestToolMediaInlineDataOnlyImageOpensLightbox(t *testing.T) {
 	if err := tester.Click("纯内联图"); err != nil {
 		t.Fatalf("点击纯 Data 工具结果图缩略图失败：%v", err)
 	}
-	lb := a.WindowForPaneID("popout:s1").Lightbox.Active
+	lb := a.WindowForPaneID("popout:s1").Lightbox.PeekActive()
 	if lb == nil {
 		t.Fatal("仅有 Data 的工具结果图片点击后必须打开灯箱")
 	}
-	if a.MainWindow().Lightbox.Active != nil {
+	if a.MainWindow().Lightbox.PeekActive() != nil {
 		t.Fatal("独立会话窗打开图片灯箱不应污染主窗口灯箱状态")
 	}
 	if lb.PaneID != "popout:s1" {

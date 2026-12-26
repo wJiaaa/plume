@@ -54,6 +54,12 @@ func registerPlumeWidgets(app *tsx.App, host *Host, rec *surfaceRecord) {
 		LeaveOverlay: func() {
 			rec.leaveOverlay(host)
 		},
+		EnterModal: func() {
+			rec.enterModal(host)
+		},
+		LeaveModal: func() {
+			rec.leaveModal(host)
+		},
 		Locale: func() string {
 			if rec != nil && rec.locale != nil {
 				return normalizeLocale(rec.locale.Get())
@@ -73,6 +79,12 @@ func registerPlumeWidgets(app *tsx.App, host *Host, rec *surfaceRecord) {
 		},
 		LeaveOverlay: func() {
 			rec.leaveOverlay(host)
+		},
+		EnterModal: func() {
+			rec.enterModal(host)
+		},
+		LeaveModal: func() {
+			rec.leaveModal(host)
 		},
 		Locale: func() string {
 			if rec != nil && rec.locale != nil {

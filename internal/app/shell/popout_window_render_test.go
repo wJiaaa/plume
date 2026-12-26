@@ -198,7 +198,7 @@ func TestLightboxOpenThenToggleReduceMotionSnapsNextActions(t *testing.T) {
 
 	h.tester.Key(0, ui.KeyEscape)
 	h.tester.Frame()
-	if h.app.MainWindow().Lightbox.Active != nil {
+	if h.app.MainWindow().Lightbox.PeekActive() != nil {
 		t.Fatal("按 Escape 关闭灯箱后状态应立即清空")
 	}
 	if blueLeft := t1CountColorPixels(h.tester.Image(), isBlue); blueLeft != 0 {

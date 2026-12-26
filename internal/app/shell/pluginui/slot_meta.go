@@ -141,6 +141,22 @@ func (m *Manager) IsOccludedFor(slot uischema.SlotKind) bool {
 	return m.st.mainModalOpen || m.st.settingsModalOpen || m.st.secondaryAboveSettings
 }
 
+// HasModalBackdrop 报告主窗当前是否存在全屏键盘阻塞模态遮罩（对应 MainModalState.HasBackdrop）。
+func (m *Manager) HasModalBackdrop() bool {
+	if m == nil || m.st == nil {
+		return false
+	}
+	m.mu.RLock()
+	blocked := m.st.settingsModalOpen || m.st.secondaryAboveSettings
+	m.mu.RUnlock()
+	return blocked
+}
+
+// WatchUI 订阅管理器视觉状态版本变更并在主 UI 线程回调，供同域宿主监听模态遮挡变化。
+func (m *Manager) WatchUI(c *ui.Context, fn func()) func() {
+	return m.watchUI(c, fn)
+}
+
 // SlotMetaVersion 返回动态槽位元数据（setBadge/setTitle/setUnread 及卸载清理）的单调版本号，
 // 仅在 slotMeta 发生真实增改删时递增，避免 WebView 高度变化或普通重绘击穿槽位目录快照缓存。
 func (m *Manager) SlotMetaVersion() uint64 {

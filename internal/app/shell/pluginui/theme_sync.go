@@ -109,8 +109,9 @@ func BuildPaletteCSS(p theme.Palette) string {
 	}
 	reducedFlag := 0
 	durs := [4]string{"120ms", "150ms", "180ms", "280ms"}
-	// 因为 SyncTheme 可能在视图构建期被触发，所以用 ui.Untrack(theme.Reduced()) 读取当前窗口或 theme.With 作用域的实时减弱动效状态。
-	if ui.Untrack(theme.Reduced()) {
+	// BuildPaletteCSS 同时被无窗口初始化/单测与活跃窗口 SyncTheme 调用；
+	// 遵循 P17 不读静态 p.Reduced，仅在活跃窗口内通过 ui.Untrack(theme.Reduced()) 读取当前减弱动效状态。
+	if theme.TryCurrentUI() != nil && ui.Untrack(theme.Reduced()) {
 		reducedFlag = 1
 		durs = [4]string{"0ms", "0ms", "0ms", "0ms"}
 	}
@@ -618,6 +619,10 @@ func (a *ExternalUIAdapter) ensureTSXHost() *tsxhost.Controller {
 		deps.IssueTSXGesture = mgr.IssueTSXGesture
 		deps.ClearSurfaceGestures = mgr.ClearSurfaceGestures
 		deps.SetSurfaceOverlayOpen = mgr.SetSurfaceOverlayOpen
+		deps.SetSurfaceModalOpen = func(surfaceID string, open bool) {
+			mgr.SetSurfaceModalOpen(surfaceID, open)
+			a.bumpModalRev()
+		}
 		deps.ResolveRequest = mgr.ResolveTSXRequest
 		deps.OpenLink = func(rawURL, sessionID string, forceExternal bool) (bool, error) {
 			if forceExternal || !a.HasLinkOpener() {

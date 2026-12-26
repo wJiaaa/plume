@@ -12,7 +12,6 @@ import (
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 // Open 按 OpenRequest 统一执行单实例复用、多实例新建、开始页原地替换、叶子初始化、显隐切换与单点落盘。
@@ -295,7 +294,7 @@ func (c *Controller) Close(tabID int, force bool) bool {
 			if mainWin := c.app.MainWindow(); mainWin != nil {
 				mainWin.Confirms.SetTerminalClose(&state.TerminalCloseConfirmState{
 					TabID: tabID,
-					Title: c.TabLabelFor(ref, locales.In(currentLocale())),
+					Title: c.TabLabelFor(ref, locales.In(locales.ActiveLocale())),
 				})
 			}
 			c.app.PanelSignals().BumpPanelModal()
@@ -319,11 +318,11 @@ func (c *Controller) Close(tabID int, force bool) bool {
 		ghost := &panelClosingGhost{
 			sessionID:  sid,
 			tab:        ref,
-			slots:      c.buildHeaderSlotsSnapshot(locales.In(currentLocale())),
+			slots:      c.buildHeaderSlotsSnapshot(locales.In(locales.ActiveLocale())),
 			activeKey:  panelHeaderSlotKey{id: ref.ID, kind: ref.Kind},
 			showPopout: ref.Kind != string(state.PanelStart),
 		}
-		if uiCtx := theme.TryCurrentUI(); uiCtx != nil {
+		if uiCtx := c.activePanelUICtx(); uiCtx != nil {
 			ghost.cancelFlush = uiCtx.After(480*time.Millisecond, c.flushClosingGhost)
 		}
 		c.closingGhost = ghost
@@ -610,7 +609,7 @@ func (c *Controller) resolveKindMultiplicity(kind state.PanelTabKind, reqMultipl
 		state.PanelTasks:
 		return false, statepluginsSpec{}, false
 	default:
-		spec, ok := c.findPluginPanelSpec(string(kind), locales.In(currentLocale()))
+		spec, ok := c.findPluginPanelSpec(string(kind), locales.In(locales.ActiveLocale()))
 		if ok {
 			return spec.Multiple, spec, true
 		}

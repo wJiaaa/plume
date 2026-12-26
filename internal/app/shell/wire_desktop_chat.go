@@ -128,8 +128,8 @@ func (a *app) wireChatHosts() {
 	}
 	a.chat.tools = chattools.Host{
 		Markdown: &a.chat.markdown, BuildThinkingBlock: bind3H(s, &a.chat.transcript, chattranscript.BuildThinkingBlock),
-		EffectivePermission: a.turns.EffectivePermissionForSession, HasAnyOverlayOpen: a.hasAnyOverlayOpen,
-		HasModalBackdropOpen: a.hasModalBackdropOpen, OpenBrowserPanel: a.web.OpenBrowserPanel,
+		EffectivePermission: a.turns.EffectivePermissionForSession, HasAnyOverlayOpen: a.watchAnyOverlayOpen,
+		HasModalBackdropOpen: a.watchModalBackdropOpen, OpenBrowserPanel: a.web.OpenBrowserPanel,
 		OpenFilePreview: a.openFilePreview, OpenPlanPanel: a.openPlanPanel,
 		OpenTasksPanel:          func(id string) { panelframe.OpenTasksPanel(&a.panels.frame, id) },
 		OpenURL:                 a.actions.OpenURL,
@@ -162,7 +162,6 @@ func (a *app) wireChatHosts() {
 		CleanupRequestCard: func(id string) { a.extUI.CleanupRequestCard(id) },
 	}
 	a.chat.running = chatrun.Host{
-		BuildComposer:      bind1H(s, &a.chat.composer, chatcomposer.BuildComposer),
 		HasWelcomeLine:     func() bool { return a.extUI.HasWelcomeLine() },
 		CurrentWelcomeLine: func(locale string) (string, bool) { return a.extUI.CurrentWelcomeLine(locale) },
 		RefreshWelcomeLine: func(ctx context.Context, locale string) { a.extUI.RefreshWelcomeLine(ctx, locale) },
@@ -175,7 +174,7 @@ func (a *app) wireChatHosts() {
 		ExportSessionDiagnostic: a.sessions.ExportSessionDiagnostic,
 		BuildBackdropLayer:      bind1H(s, &a.appearanceHost, appearancehost.BuildBackdropLayer),
 		SyncSessionWindowDraft:  bind1(s, deskwin.SyncSessionWindowDraftByID),
-		HasModalBackdropOpen:    a.hasModalBackdropOpen, HasAnyOverlayOpen: a.hasAnyOverlayOpen,
+		HasModalBackdropOpen:    a.hasModalBackdropOpen, HasAnyOverlayOpen: a.watchAnyOverlayOpen,
 		AttachFilePaths:      a.sessions.AttachFilePathsFor,
 		BuildEnvironmentCard: bind2H(s, &a.desktop.overlays, deskoverlays.BuildEnvironmentCard),
 		OpenSession:          a.sessions.OpenSession, ContinueSession: a.turns.ContinueSession, ContinueCurrent: a.turns.ContinueCurrent,

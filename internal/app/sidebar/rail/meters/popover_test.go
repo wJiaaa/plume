@@ -2,7 +2,6 @@
 package meters
 
 import (
-	"plume/internal/ui/tokens/theme"
 	"testing"
 	"time"
 
@@ -11,6 +10,7 @@ import (
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestPopoverDelegatesToRenderPopoverWithoutHostDuplicateRefresh(t *testing.T) {
@@ -37,7 +37,7 @@ func TestPopoverDelegatesToRenderPopoverWithoutHostDuplicateRefresh(t *testing.T
 
 	var meter kit.RailMeterPopoverState
 	h := &Host{RailMeters: func() []stateplugins.RailMeterItem { return items }}
-	p := kit.PlumePalette(false, s.RGB(0, 122, 255), 0.5)
+	p := theme.Compute(false, s.RGB(0, 122, 255), 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -92,7 +92,7 @@ func TestOverflowPopoverUsesGenericStatusLabels(t *testing.T) {
 		OpenPluginSettings: func(id string) { opened = id },
 		RailMeters:         func() []stateplugins.RailMeterItem { return items },
 	}
-	p := kit.PlumePalette(false, s.RGB(0, 122, 255), 0.5)
+	p := theme.Compute(false, s.RGB(0, 122, 255), 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -141,7 +141,7 @@ func TestOverflowPopoverEnglishLocale(t *testing.T) {
 	}
 	var meter kit.RailMeterPopoverState
 	h := &Host{RailMeters: func() []stateplugins.RailMeterItem { return items }}
-	p := kit.PlumePalette(false, s.RGB(0, 122, 255), 0.5)
+	p := theme.Compute(false, s.RGB(0, 122, 255), 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -189,7 +189,7 @@ func TestPreviewCardHoverLifecycleBlockAndSettingsSuppress(t *testing.T) {
 		OpenPluginSettings: func(id string) { openedPlugin = id },
 		RailMeters:         func() []stateplugins.RailMeterItem { return items },
 	}
-	p := kit.PlumePalette(false, s.RGB(0, 122, 255), 0.5)
+	p := theme.Compute(false, s.RGB(0, 122, 255), 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {

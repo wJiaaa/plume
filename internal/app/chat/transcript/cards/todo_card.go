@@ -13,7 +13,6 @@ import (
 	"plume/internal/app/state/anim"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/agentplan"
 	"plume/internal/ui/tokens/theme"
 )
@@ -72,7 +71,8 @@ func BuildFloatingTodoCardLive(a *state.App, h *Host, view *state.SessionView, c
 		if colHeightFn != nil {
 			ch = colHeightFn()
 		}
-		if HasActiveUnifiedPlan(a, view, "") || ResolveTodoPlacement(a, envState != nil && envState.DockedActive, cw) != TodoPlacementFloating {
+		envDocked := envState != nil && paneOwnsWindowEnv(a, renderPane) && envState.IsDockedActive()
+		if HasActiveUnifiedPlan(a, view, "") || ResolveTodoPlacement(a, envDocked, cw) != TodoPlacementFloating {
 			return statewf.TodoFloatGeom{}
 		}
 		sid := ""
@@ -92,9 +92,9 @@ func BuildFloatingTodoCardLive(a *state.App, h *Host, view *state.SessionView, c
 	ui.Box().Key("todo-float-slot").Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0), s.ZIndex(24)).PassThrough(true).Children(func() {
 		ui.Show(func() bool { return snapMemo.Get().Visible }, func() {
 			posAnim := ui.Animation{Duration: theme.CardEnterDuration, Ease: anim.EasePlumeOut}
-			curTop := anim.AnimateToOrJump(func() float32 { return snapMemo.Get().Top }, posAnim, readRed)
-			curRight := anim.AnimateToOrJump(func() float32 { return snapMemo.Get().Right }, posAnim, readRed)
-			curW := anim.AnimateToOrJump(func() float32 { return snapMemo.Get().Width }, posAnim, readRed)
+			curTop := theme.AnimateToOrJump(func() float32 { return snapMemo.Get().Top }, posAnim, readRed)
+			curRight := theme.AnimateToOrJump(func() float32 { return snapMemo.Get().Right }, posAnim, readRed)
+			curW := theme.AnimateToOrJump(func() float32 { return snapMemo.Get().Width }, posAnim, readRed)
 			ui.Box().Key("todo-float-anchor").Style(
 				s.Position(s.Absolute), s.ZIndex(24),
 				s.Top(func() s.Length { return s.Px(curTop.Get()) }),
@@ -138,12 +138,8 @@ func BuildInlineTodoCardLive(a *state.App, h *Host, view *state.SessionView, col
 	renderPane, winSize := a.CurrentWindow().RenderPane, ui.Current().Size()
 	buildTodoSlot(a, h, view, &todoCardMotionState{}, "todo-inline-slot", false, false, false, func() bool {
 		_, _, _ = a.WatchStageNav(), a.WatchApprovalsRev(), a.AgentRuntime.Workflow.WatchPlanModeRev()
-		envState := a.EnvCardStateFor(renderPane)
-		if envState != nil {
-			_ = envState.Version()
-			if envState.IsRightPlanDocked() || envState.IsRightPlanAlive() {
-				return false
-			}
+		if isPaneRightPlanBusy(a, renderPane) {
+			return false
 		}
 		if HasActiveUnifiedPlan(a, view, "") || (suppressedFn != nil && suppressedFn()) {
 			return false
@@ -152,7 +148,9 @@ func BuildInlineTodoCardLive(a *state.App, h *Host, view *state.SessionView, col
 		if colWidthFn != nil {
 			cw = colWidthFn()
 		}
-		return ResolveTodoPlacement(a, envState != nil && envState.DockedActive, cw) == TodoPlacementInline
+		envState := a.EnvCardStateFor(renderPane)
+		envDocked := envState != nil && paneOwnsWindowEnv(a, renderPane) && envState.IsDockedActive()
+		return ResolveTodoPlacement(a, envDocked, cw) == TodoPlacementInline
 	}, func() float32 { return statewf.ClampTodoListMaxH(winSize.Get().Height, statewf.TodoCardListMaxHeight) })
 }
 
@@ -168,12 +166,8 @@ func BuildDockedComposerPlanLive(a *state.App, h *Host, view *state.SessionView,
 		if suppressedFn != nil && suppressedFn() {
 			return false
 		}
-		envState := a.EnvCardStateFor(renderPane)
-		if envState != nil {
-			_ = envState.Version()
-			if envState.IsRightPlanDocked() || envState.IsRightPlanAlive() {
-				return false
-			}
+		if isPaneRightPlanBusy(a, renderPane) {
+			return false
 		}
 		curWin := a.CurrentWindow()
 		prev := curWin.RenderPane
@@ -199,7 +193,7 @@ func buildTodoSlot(
 	slotKey string, floating, compactHint, unified bool, allowed func() bool, listMaxH func() float32,
 ) {
 	c, pal, renderPane := ui.Current(), theme.Reader(), a.CurrentWindow().RenderPane
-	readRed, readMsgs := reducedReader(a, pal, false), localeMsgsReader(c, locales.Messages{})
+	readRed, readMsgs := reducedReader(a, pal, false), localeMsgsReader()
 	readPaneSID := func() string {
 		if renderPane != nil {
 			if renderPane.SessionID != "" {
@@ -261,6 +255,7 @@ func buildTodoSlot(
 	exitProg := ui.NewAnimated(initVis, exitSpec)
 	isComposerSlot, isTranscriptSlot := slotKey == "todo-composer-dock-slot", slotKey == "todo-transcript-slot"
 	envState := a.EnvCardStateFor(renderPane)
+	panePlan := a.PlanCardStateFor(renderPane)
 	firstVis := true
 	ui.Watch(visibleMemo.Get, func(nowVis, _ bool) {
 		if firstVis {
@@ -285,7 +280,8 @@ func buildTodoSlot(
 		if !switched && view != nil {
 			tl = ExtractSessionTodoTimelineCached(a, view)
 		}
-		if isComposerSlot && !switched && !ui.Untrack(readRed) && envState != nil && envState.RightPlanDocked && renderPane != nil {
+		rightDocked := ui.Untrack(func() bool { return isPaneRightPlanDocked(a, renderPane) })
+		if isComposerSlot && !switched && !ui.Untrack(readRed) && rightDocked && renderPane != nil {
 			if ho := renderPane.EnsurePanelHandover().Peek(); ho.Active && ho.CurPanelW > 0.5 {
 				hold.stop()
 				hold.clearSnap()
@@ -293,7 +289,15 @@ func buildTodoSlot(
 				return
 			}
 		}
-		if switched || ui.Untrack(readRed) || ui.Untrack(func() bool { return HasVisiblePlanCard(a, view, "") || HasOpenSessionTodos(a, view) }) {
+		stillVisible := ui.Untrack(func() bool {
+			curWin := a.CurrentWindow()
+			prev := curWin.RenderPane
+			curWin.RenderPane = renderPane
+			ok := HasVisiblePlanCard(a, view, "") || HasOpenSessionTodos(a, view)
+			curWin.RenderPane = prev
+			return ok
+		})
+		if switched || ui.Untrack(readRed) || stillVisible {
 			hold.stop()
 			hold.clearSnap()
 			exitProg.Jump(0)
@@ -336,8 +340,15 @@ func buildTodoSlot(
 		})
 		ui.OnCleanup(func() { set(false) })
 	}
-	if isComposerSlot && envState != nil {
-		watchMount(envState.SetComposerPlanAlive)
+	if isComposerSlot && (panePlan != nil || envState != nil) {
+		watchMount(func(on bool) {
+			if panePlan != nil {
+				panePlan.SetComposerPlanAlive(on)
+			}
+			if envState != nil && paneOwnsWindowEnv(a, renderPane) {
+				envState.SetComposerPlanAlive(on)
+			}
+		})
 	} else if isTranscriptSlot && view != nil {
 		uk := view.UiKey()
 		watchMount(func(on bool) { a.AgentRuntime.Workflow.SetTranscriptPlanAlive(uk, on) })
@@ -394,8 +405,8 @@ func buildTodoCardShell(
 	if view == nil {
 		return
 	}
-	c, pal, sid := ui.Current(), theme.Reader(), view.UiKey()
-	readRed, readMsgs := reducedReader(a, pal, false), localeMsgsReader(c, locales.Messages{})
+	pal, sid := theme.Reader(), view.UiKey()
+	readRed, readMsgs := reducedReader(a, pal, false), localeMsgsReader()
 	a.AgentRuntime.Workflow.EnsureInit()
 	plans := a.AgentRuntime.Workflow.Plans
 	initialOpen, exists := a.AgentRuntime.Workflow.TodoOpen[sid]

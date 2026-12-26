@@ -299,7 +299,7 @@ func (a *view) renderFileCandidatesPopoverFor(win *state.WindowScope, st *state.
 		win.SetFileCandidates(nil)
 	}
 
-	kit.ModalDialog(kit.ModalDialogSpec{
+	overlay.ModalDialog(overlay.ModalDialogSpec{
 		BackdropKey: "fcand-backdrop",
 		DialogKey:   "fcand-card",
 		Label:       titleFn,

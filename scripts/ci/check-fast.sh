@@ -10,7 +10,7 @@
 #   --smoke / PLUME_FAST_SMOKE=1 强制运行 TestRegressionSmoke（默认仅改 internal/app/shell 或 main.go 时自动跑）
 #   PLUME_NO_LOCK=1             跳过本机跨会话排队槽
 #   PLUME_FAST_JOBS             静态与测试并发任务上限（默认 3）
-#   PLUME_FAST_BASE             变更比较基线（默认 origin/mygo）
+#   PLUME_FAST_BASE             变更比较基线（默认自动探测 origin/dev -> origin/main -> origin/HEAD）
 
 set -euo pipefail
 
@@ -24,7 +24,15 @@ if [ -z "${CI:-}" ] && [ "${PLUME_NO_LOCK:-0}" != "1" ] && [ "${PLUME_SLOT_HELD:
 fi
 
 export GOWORK=off
-BASE_REF="${PLUME_FAST_BASE:-origin/mygo}"
+if [ -n "${PLUME_FAST_BASE:-}" ]; then
+	BASE_REF="$PLUME_FAST_BASE"
+elif git rev-parse --verify --quiet "origin/dev" >/dev/null 2>&1; then
+	BASE_REF="origin/dev"
+elif git rev-parse --verify --quiet "origin/main" >/dev/null 2>&1; then
+	BASE_REF="origin/main"
+else
+	BASE_REF="origin/HEAD"
+fi
 RUN_RACE="${PLUME_FAST_RACE:-0}"
 
 for arg in "$@"; do
@@ -103,7 +111,7 @@ while IFS= read -r f; do
 		scripts/ci/check-mygo-pitfalls.sh|scripts/ci/lib/mygo_pitfalls_ast.go.tmpl|scripts/ci/lib/test_mygo_pitfalls.py)
 			pitfalls_gate_touched=1
 			;;
-		scripts/build/mygo-*.patch|scripts/build/mygo_locale.py|go.mod|internal/app/shell/locale_worker_test.go)
+		scripts/build/mygo-*.patch|scripts/build/mygo_locale.py|scripts/build/test_mygo_locale.py|go.mod|go.sum|internal/app/shell/locale_worker_test.go)
 			patch_regression_touched=1
 			;;
 		scripts/ci/check-package-layout.sh|scripts/ci/lib/check_package_layout.py|scripts/ci/lib/test_package_layout.py)
@@ -214,7 +222,7 @@ flush_tasks() {
 					echo "OK  TestRegressionSmoke 真渲染冒烟通过"
 					;;
 				patch-regression)
-					echo "OK  patch-regression 通过（-tags=plume_mygo：locale_worker_test + TestRegressionSmoke + 补丁 UI 回归）"
+					echo "OK  patch-regression 通过（test_mygo_locale + -tags=plume_mygo：locale_worker_test + TestRegressionSmoke + 补丁 UI 回归）"
 					;;
 				pkg-tests|internal-tests)
 					echo "OK  $name 通过"
@@ -287,38 +295,123 @@ run_smoke() {
 }
 
 run_patch_regression() {
-	local shell_re='^(TestBackgroundLocaleReadDoesNotRemountWindow|TestConcurrentBackgroundTasksDuringLocaleSwitchNeverRemountsWindow|TestRegressionSmoke)'
-	local transcript_re='^(TestToolGroupExpand2xPixelsAboveNeverJitter|TestTranscriptDragSelectionAutoScrollsAndQuoteBarScrolls)$'
-	local preview_re='^TestPreviewMarkdownDragSelectionAutoScrollsAndQuoteBarScrolls$'
-	local markdown_re='^(TestInlineCodeSymmetricPaddingAfterCJKPunctuation|TestFileLinkUnderlineHoverAndTaskCheckboxRadius)$'
+	python3 -m unittest scripts/build/test_mygo_locale.py
 
+	# 逐项校验每条显式声明的补丁回归测试均实际执行并通过（exact:<Name> 精确匹配，prefix:<Prefix> 要求 >=1 条顶层测试通过），
+	# 避免组合 regex 下某条测试被改名或删除时因其余测试仍运行而绕过 "no tests to run" 粗检。
 	run_checked_patch_test() {
 		local pkg="$1"
-		local pat="$2"
-		local out
+		shift
+		local specs=("$@")
+		local pat_parts=()
+		local spec kind name
+		for spec in "${specs[@]}"; do
+			kind="${spec%%:*}"
+			name="${spec#*:}"
+			if [ "$kind" = "prefix" ]; then
+				pat_parts+=("^${name}")
+			else
+				pat_parts+=("^${name}\$")
+			fi
+		done
+		local IFS='|'
+		local pat="${pat_parts[*]}"
+		unset IFS
+
+		local cmd=(python3 scripts/build/mygo_locale.py go test)
 		if [ "${#test_flags[@]}" -gt 0 ]; then
-			if ! out="$(CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test "${test_flags[@]}" -tags=plume_mygo -p "$TEST_P" -run "$pat" "$pkg" 2>&1)"; then
-				printf '%s\n' "$out" >&2
-				return 1
-			fi
+			cmd+=("${test_flags[@]}")
 		else
-			if ! out="$(CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test -trimpath=false -tags=plume_mygo -p "$TEST_P" -run "$pat" "$pkg" 2>&1)"; then
-				printf '%s\n' "$out" >&2
-				return 1
-			fi
+			cmd+=(-trimpath=false)
 		fi
-		if printf '%s\n' "$out" | grep -q "no tests to run"; then
-			echo "FAIL: patch-regression 未匹配到任何测试（pkg=${pkg}，pattern=${pat}）：" >&2
-			printf '%s\n' "$out" >&2
-			return 1
-		fi
-		printf '%s\n' "$out"
+		cmd+=(-tags=plume_mygo -json -p "$TEST_P" -run "$pat" "$pkg")
+
+		local json_log="$TMP_DIR/patch-regression-item.json"
+		local test_rc=0
+		CGO_ENABLED=0 "${cmd[@]}" >"$json_log" 2>&1 || test_rc=$?
+
+		python3 - "$pkg" "$pat" "$test_rc" "$json_log" "${specs[@]}" <<'PY'
+import json
+import sys
+
+pkg = sys.argv[1]
+pat = sys.argv[2]
+test_rc = int(sys.argv[3])
+json_log = sys.argv[4]
+specs = sys.argv[5:]
+
+passed_top: set[str] = set()
+output_lines: list[str] = []
+
+with open(json_log, "r", encoding="utf-8", errors="replace") as f:
+    for raw in f:
+        line = raw.rstrip("\r\n")
+        if not line:
+            continue
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            output_lines.append(line)
+            continue
+        action = ev.get("Action")
+        test_name = ev.get("Test", "")
+        if action == "output" and "Output" in ev:
+            output_lines.append(ev["Output"].rstrip("\r\n"))
+        elif test_name and "/" not in test_name and action == "pass":
+            passed_top.add(test_name)
+
+if test_rc != 0:
+    print(f"FAIL: patch-regression 测试失败（pkg={pkg}，pattern={pat}）：", file=sys.stderr)
+    for line in output_lines:
+        print(line, file=sys.stderr)
+    sys.exit(test_rc)
+
+missing: list[str] = []
+matched_count = 0
+for spec in specs:
+    kind, name = spec.split(":", 1)
+    if kind == "exact":
+        if name in passed_top:
+            matched_count += 1
+        else:
+            missing.append(name)
+    elif kind == "prefix":
+        hits = [t for t in passed_top if t.startswith(name)]
+        if hits:
+            matched_count += len(hits)
+        else:
+            missing.append(f"{name}*")
+    else:
+        missing.append(spec)
+
+if missing:
+    print(
+        f"FAIL: patch-regression 缺少必跑通过测试（pkg={pkg}，缺失={', '.join(missing)}，实际通过={sorted(passed_top)}）：",
+        file=sys.stderr,
+    )
+    for line in output_lines:
+        print(line, file=sys.stderr)
+    sys.exit(1)
+
+print(f"OK  patch-regression {pkg}: 已逐条确认 {matched_count} 项顶层回归测试执行并通过")
+PY
 	}
 
-	run_checked_patch_test "./internal/app/shell" "$shell_re"
-	run_checked_patch_test "./internal/app/chat/transcript" "$transcript_re"
-	run_checked_patch_test "./internal/app/panel/preview" "$preview_re"
-	run_checked_patch_test "./internal/ui/engines/markdown" "$markdown_re"
+	run_checked_patch_test "./internal/app/shell" \
+		"exact:TestBackgroundLocaleReadDoesNotRemountWindow" \
+		"exact:TestConcurrentBackgroundTasksDuringLocaleSwitchNeverRemountsWindow" \
+		"prefix:TestRegressionSmoke"
+	run_checked_patch_test "./internal/app/chat/transcript" \
+		"exact:TestToolGroupExpand2xPixelsAboveNeverJitter" \
+		"exact:TestTranscriptDragSelectionAutoScrollsAndQuoteBarScrolls"
+	run_checked_patch_test "./internal/app/panel/preview" \
+		"exact:TestPreviewMarkdownDragSelectionAutoScrollsAndQuoteBarScrolls"
+	run_checked_patch_test "./internal/ui/engines/markdown" \
+		"exact:TestInlineCodeSymmetricPaddingAfterCJKPunctuation" \
+		"exact:TestFileLinkUnderlineHoverAndTaskCheckboxRadius"
+	run_checked_patch_test "./internal/ui/molecules/overlay" \
+		"exact:TestDialogHostPrewarmAndLeavingNeverCoversWebView" \
+		"exact:TestPopoverColumnClampMatchesWebViewCovers"
 }
 
 echo "==> [check-fast] 低载限流执行全部规范门禁、全仓 mygo vet 与改动子包单测（jobs=${MAX_JOBS}，-p ${TEST_P}）"
@@ -376,7 +469,7 @@ if [ "$pkg_touched" -eq 1 ]; then
 fi
 
 if [ "$patch_regression_touched" -eq 1 ]; then
-	echo "-> 检测到 MyGo 补丁或 go.mod 改动：自动触发 -tags=plume_mygo 补丁与 UI 回归测试"
+	echo "-> 检测到 MyGo 补丁或 go.mod/go.sum 改动：自动触发 test_mygo_locale 与 -tags=plume_mygo 补丁及 UI 回归测试"
 	launch_task "patch-regression" run_patch_regression
 elif [ "$need_smoke" -eq 1 ]; then
 	launch_task "smoke" run_smoke

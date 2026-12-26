@@ -12,12 +12,13 @@ import (
 
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	uiaction "plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
@@ -28,7 +29,7 @@ import (
 func (a *view) buildGitBrokenRepoEmpty(tabID int, st *TabState) {
 	pal := theme.Reader()
 	panelRev := a.app.PanelSignals().GitRev
-	kit.PanelPlaceholder(kit.PlaceholderSpec{
+	feedback.EmptyState(feedback.EmptySpec{
 		Key:      fmt.Sprintf("git-broken-%d", tabID),
 		Icon:     icons.CircleAlert,
 		IconSize: 30,
@@ -70,7 +71,7 @@ func (a *view) buildGitNoRepoEmpty(tabID int, st *TabState) {
 	if len(st.SubRepos) > 0 {
 		subTitle = locales.GitSubReposHint
 	}
-	kit.PanelPlaceholder(kit.PlaceholderSpec{
+	feedback.EmptyState(feedback.EmptySpec{
 		Key:      fmt.Sprintf("git-notrepo-%d", tabID),
 		Icon:     icons.GitBranch,
 		IconSize: 30,
@@ -88,7 +89,7 @@ func (a *view) buildGitNoRepoEmpty(tabID int, st *TabState) {
 							if r, rerr := filepath.Rel(st.Cwd, targetDir); rerr == nil && r != "" {
 								rel = r
 							}
-							shortPath := kit.ShortenHomePath(targetDir)
+							shortPath := display.ShortPath(targetDir, 0)
 							uiaction.RowSurface(primitive.ClickableBoxSpec{
 								Key:     "git-subrepo-" + targetDir,
 								Label:   func() string { return rel },

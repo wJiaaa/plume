@@ -6,12 +6,13 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	chatmd "plume/internal/app/chat/markdown"
 	setdialog "plume/internal/app/settings/dialog"
 	"plume/internal/app/shell/appearancehost"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/appearance"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestBatch3AccentPresetsAndFonts(t *testing.T) {
@@ -54,16 +55,16 @@ func TestBatch3AppearanceThemeColorPopoverAndSkinReadOnly(t *testing.T) {
 		t.Fatalf("点击强调色色块打开取色器失败：%v", err)
 	}
 	h.settle()
-	if h.app.Settings.ColorPickerKey != "set-color-accent" || !setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.settings.dialog) {
-		t.Fatalf("打开取色器后应登记为子浮层：key=%q childOverlay=%v", h.app.Settings.ColorPickerKey, setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.settings.dialog))
+	if h.app.Settings.PeekColorPickerKey() != "set-color-accent" || !setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.settings.dialog) {
+		t.Fatalf("打开取色器后应登记为子浮层：key=%q childOverlay=%v", h.app.Settings.PeekColorPickerKey(), setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.settings.dialog))
 	}
 	h.tester.ClickAt(ui.Point{X: 8, Y: 8})
 	h.settle()
 	if !h.app.Settings.SettingsOpen {
 		t.Fatal("打开取色浮层时点击设置外侧暗幕误关了整个设置弹窗")
 	}
-	if h.app.Settings.ColorPickerKey != "" {
-		t.Fatalf("点击外侧后应关闭取色浮层，实际 key=%q", h.app.Settings.ColorPickerKey)
+	if h.app.Settings.PeekColorPickerKey() != "" {
+		t.Fatalf("点击外侧后应关闭取色浮层，实际 key=%q", h.app.Settings.PeekColorPickerKey())
 	}
 
 	// 激活插件外观覆写后，配色区应进入只读态并展示当前皮肤名，且保留用户原偏好。
@@ -102,7 +103,7 @@ func TestBatch3AppearanceThemeColorPopoverAndSkinReadOnly(t *testing.T) {
 
 	// 自定义代码字体应同步进入 Markdown 主题。
 	h.app.Prefs.SetCodeFont(`"JetBrains Mono", ui-monospace, Menlo, monospace`)
-	th := chatmd.ReplyMarkdownTheme(&h.app.App, kit.PlumePalette(true, s.Hex("#3ECF8E"), 0.6))
+	th := chatmd.ReplyMarkdownTheme(&h.app.App, theme.Compute(true, s.Hex("#3ECF8E"), 0.6))
 	if !strings.Contains(th.CodeFont, `"JetBrains Mono"`) || !strings.Contains(th.CodeFont, `"PingFang SC"`) {
 		t.Fatalf("Markdown 主题未同步自定义代码字体与中文回退：%q", th.CodeFont)
 	}
