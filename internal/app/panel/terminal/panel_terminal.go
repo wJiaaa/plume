@@ -47,7 +47,7 @@ func (a *view) restartTerminalTab(st *TabState) {
 	}
 	a.stopTerminal(st)
 	a.startTerminal(st)
-	a.notifyPanel()
+	a.notifyTerminalMetaAndFrame()
 	if st.Term != nil {
 		a.focusElementDeferred(&st.Handle)
 	}
@@ -214,7 +214,7 @@ func (a *view) startTerminalWithEnvAndExit(st *TabState, extraEnv map[string]str
 					return
 				}
 				st.Title = title
-				a.notifyPanel()
+				a.notifyTerminalMetaAndFrame()
 				a.notifyPopoutWindows()
 			})
 		},
@@ -236,7 +236,7 @@ func (a *view) startTerminalWithEnvAndExit(st *TabState, extraEnv map[string]str
 					return
 				}
 				st.ShellStatus = latest
-				a.notifyPanel()
+				a.notifyTerminalMetaAndFrame()
 				a.notifyPopoutWindows()
 			})
 		},
@@ -263,7 +263,7 @@ func (a *view) startTerminalWithEnvAndExit(st *TabState, extraEnv map[string]str
 				if st.Gen == gen {
 					st.Exited = true
 					st.ExitCode = code
-					a.notifyPanel()
+					a.notifyTerminalMetaAndFrame()
 					if onExit != nil {
 						onExit(code)
 					}
@@ -276,7 +276,7 @@ func (a *view) startTerminalWithEnvAndExit(st *TabState, extraEnv map[string]str
 				}
 				st.Exited = true
 				st.ExitCode = code
-				a.notifyPanel()
+				a.notifyTerminalMetaAndFrame()
 				a.notifyPopoutWindows()
 				if onExit != nil {
 					onExit(code)
@@ -286,11 +286,13 @@ func (a *view) startTerminalWithEnvAndExit(st *TabState, extraEnv map[string]str
 	})
 	if err != nil {
 		st.InitErr = err.Error()
+		a.notifyTerminalMetaAndFrame()
 		return
 	}
 	st.Term = term
 	st.TermFontFamily = initFontFamily
 	st.TermFontSize = initFontSize
+	a.notifyTerminalMetaAndFrame()
 }
 
 func (a *view) stopTerminal(st *TabState) {
@@ -303,6 +305,7 @@ func (a *view) stopTerminal(st *TabState) {
 		// 主动停止终端时忽略已关闭 PTY 句柄的重复关闭错误。
 		_ = st.Term.Close()
 		st.Term = nil
+		a.notifyTerminalMetaAndFrame()
 	}
 }
 
@@ -327,7 +330,7 @@ func (a *view) buildTerminalPane(ref statewf.PanelTabRef, frozenW func() float32
 		return
 	}
 	pal := theme.Reader()
-	panelRev := a.app.Signals.Signal(kit.DomainPanel)
+	panelRev := a.app.PanelSignals().TerminalRev
 	a.syncTerminalAppearance(st, pal)
 
 	appearFirst := true

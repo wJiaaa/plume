@@ -120,7 +120,7 @@ func RegisterDeliveryUndoReminderHook(reg *agent.Registry) {
 	})
 }
 
-// SyncDeliveryReviewSummary 将异步水合或撤销刷新后的交付摘要同步回审核面板，并通知面板域重绘。
+// SyncDeliveryReviewSummary 将异步水合或撤销刷新后的交付摘要同步回审核面板，并通知面板预览与标签元数据信号重绘。
 func SyncDeliveryReviewSummary(
 	a *state.App,
 	previewHost *panelpreview.Host,
@@ -130,7 +130,9 @@ func SyncDeliveryReviewSummary(
 ) {
 	panelpreview.SyncDeliveryReviewSummary(previewHost, sessionID, turnKey, sum, undoing)
 	if a != nil {
-		a.Signals.Notify(kit.DomainPanel)
+		pSig := a.PanelSignals()
+		pSig.BumpPreview()
+		pSig.BumpTabMeta()
 	}
 }
 
@@ -188,7 +190,8 @@ func ExecuteDeliveryUndo(a *state.App, h *Host) {
 	if h != nil && h.SetDeliveryReviewUndoing != nil {
 		h.SetDeliveryReviewUndoing(req.SessionID, req.TurnKey, true)
 	}
-	notifyDomains(a, kit.DomainChat, kit.DomainPanel)
+	a.PanelSignals().BumpPreview()
+	notifyDomains(a, kit.DomainChat)
 	runningCWDs := RunningCWDs(a, req.SessionID)
 	rt := a.RT
 	dataDir := a.DataDir
@@ -209,7 +212,8 @@ func ExecuteDeliveryUndo(a *state.App, h *Host) {
 				h.SetDeliveryReviewUndoing(sid, turnKey, false)
 			}
 			a.AgentRuntime.Workflow.Delivery.Bump()
-			notifyDomains(a, kit.DomainChat, kit.DomainPanel)
+			a.PanelSignals().BumpPreview()
+			notifyDomains(a, kit.DomainChat)
 			if err != nil {
 				a.PushToast(ui.Toast{Title: locales.FileUndoFailedToast(err.Error()), Type: "error"})
 				return
@@ -287,7 +291,7 @@ func refreshOpenReviewPanelsAsync(
 	}
 	if !a.RT.HasDispatch() {
 		h.SyncDeliveryReviewSummary(sid, turnKey, collect(), false)
-		notifyDomains(a, kit.DomainPanel)
+		a.PanelSignals().BumpPreview()
 		return
 	}
 	update := a.RT.Dispatch
@@ -297,7 +301,7 @@ func refreshOpenReviewPanelsAsync(
 		nextSum := collect()
 		update(func() {
 			h.SyncDeliveryReviewSummary(sid, turnKey, nextSum, false)
-			notifyDomains(a, kit.DomainPanel)
+			a.PanelSignals().BumpPreview()
 			notifyPopoutWindowsForHost(a, h)
 		})
 	}()
@@ -491,7 +495,8 @@ func persistSessionChatWorkspaceOnTouch(a *state.App, sessionID, scopeCWD string
 		}
 		rt.Dispatch(func() {
 			if sessionops.ApplyPersistedChatWorkspace(a, sid, cwd) {
-				notifyDomains(a, kit.DomainSidebar, kit.DomainPanel)
+				a.PanelSignals().BumpFrame()
+				notifyDomains(a, kit.DomainSidebar)
 			}
 		})
 	}

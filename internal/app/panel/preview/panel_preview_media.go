@@ -21,8 +21,6 @@ import (
 	_ "github.com/egoist/mygo/audio/vorbis"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/video"
-
-	"plume/internal/app/state/kit"
 )
 
 func formatMediaDuration(d time.Duration) string {
@@ -362,7 +360,7 @@ func (a *view) maybeStartPDFFallbackBitmap(st *TabState) {
 			}
 			st.Bitmap = bmp
 			st.ImgW, st.ImgH = bmp.Size()
-			a.app.Signals.Notify(kit.DomainPanel)
+			a.app.PanelSignals().BumpPreview()
 			a.notifyPopoutWindows()
 		})
 	}()

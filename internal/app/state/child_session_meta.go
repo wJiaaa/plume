@@ -497,12 +497,12 @@ func (c *ConfirmDialogsUIState) Reset() {
 	c.Retry = nil
 	c.Bypass = nil
 	c.bypassConfirmGen = 0
-	c.TerminalClose = nil
-	c.TerminalRename = nil
+	c.SetTerminalClose(nil)
+	c.SetTerminalRename(nil)
 	c.SetStoragePurge(nil)
 	c.SetArchivedBatchDeleteIDs(nil)
-	c.FileDelete = nil
-	c.FileConflict = nil
+	c.SetFileDelete(nil)
+	c.SetFileConflict(nil)
 	c.ModelSwitch = nil
 	c.TargetPaneID = ""
 	c.TargetSessionID = ""
@@ -524,6 +524,11 @@ func (a *App) WatchModalOverlayVersion() uint64 {
 	h = kit.FnvMixBool(h, mainWin.WatchOnboardingOpen())
 	h = kit.FnvMixBool(h, mainWin.Lightbox.WatchOpen())
 	h = kit.FnvMixBool(h, mainWin.Confirms.WatchStorageConfirmOpen())
+	h = kit.FnvMixBool(h, mainWin.Confirms.WatchTerminalClose() != nil)
+	h = kit.FnvMixBool(h, mainWin.Confirms.WatchTerminalRename() != nil)
+	h = kit.FnvMixBool(h, mainWin.Confirms.WatchFilesConfirmOpen())
+	h = kit.FnvMixUint64(h, a.PanelSignals().WatchPanelModal())
+	h = kit.FnvMixUint64(h, a.AgentRuntime.JobsPanel.WatchModalRev())
 	h = kit.FnvMixBool(h, a.Settings.WatchArchivedClearConfirm())
 	h = kit.FnvMixBool(h, a.Settings.WatchStorageDatePickerOpen())
 	h = kit.FnvMixUint64(h, a.Settings.SettingsModels.WatchOverlayRev())
@@ -533,9 +538,6 @@ func (a *App) WatchModalOverlayVersion() uint64 {
 		h = kit.FnvMixBool(h, s.BypassConfirm.Get() != nil)
 		h = kit.FnvMixBool(h, s.RevertConfirm.Get() != nil)
 		h = kit.FnvMixBool(h, s.RetryConfirm.Get() != nil)
-		h = kit.FnvMixBool(h, s.TerminalCloseConfirm.Get() != nil)
-		h = kit.FnvMixBool(h, s.TerminalRename.Get() != nil)
-		h = kit.FnvMixBool(h, s.FilesConfirmOpen.Get())
 		h = kit.FnvMixBool(h, s.ModelSwitchConfirm.Get() != nil)
 		h = kit.FnvMixBool(h, s.WorkflowRevertOpen.Get())
 		h = kit.FnvMixBool(h, s.WorkflowUndoOpen.Get())
@@ -545,7 +547,6 @@ func (a *App) WatchModalOverlayVersion() uint64 {
 	h = kit.FnvMixBool(h, a.Settings.WatchOpen())
 	h = kit.FnvMixBool(h, a.Settings.WatchColorPickerKey() != "")
 	h = kit.FnvMixUint64(h, a.Signals.Watch(kit.DomainSidebar))
-	h = kit.FnvMixUint64(h, a.Signals.Watch(kit.DomainPanel))
 	h = kit.FnvMixUint64(h, a.PluginsSignals().WatchUIMount())
 	return h
 }
@@ -580,6 +581,10 @@ func (a *App) WatchPopoutModalOpen(paneID string) bool {
 		return false
 	}
 	_ = win.Lightbox.WatchOpen()
+	_ = win.Confirms.WatchTerminalClose()
+	_ = win.Confirms.WatchTerminalRename()
+	_ = win.Confirms.WatchFilesConfirmOpen()
+	_ = a.PanelSignals().WatchPanelModal()
 	win.OverlaySignals().WatchModalSignals()
 	_ = a.Signals.Watch(kit.DomainOverlays)
 	_ = a.Signals.Watch(kit.DomainSidebar)

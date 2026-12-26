@@ -137,7 +137,7 @@ func TestBotsAndGroupTopHeaderAcrossPlatforms(t *testing.T) {
 				h.app.SetSidebarOpen(sideOpen)
 				h.setPanelOpen(false)
 				h.syncLayoutSignals()
-				h.app.Signals.Notify(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+				h.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 				h.settle()
 
 				ctx := fmt.Sprintf("%s/group/side=%v", prof.name, sideOpen)
@@ -297,7 +297,7 @@ func TestBotsGroupNarrowHeaderHidesMembersAndKeepsGear(t *testing.T) {
 	h.setPanelOpen(true)
 	h.tester.Resize(760, 760)
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+	h.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	h.settle()
 	assertTopChromeInvariants(t, h, mainChromeProfiles[2], 760, "windows/group/narrow-760")
 	if _, hasMembers := findTopRowText(h, m.BotsGroupMembers(2)); hasMembers {
@@ -467,7 +467,7 @@ func TestDumpChrome2MainScreenshots(t *testing.T) {
 			h.setPanelOpen(false)
 			h.tester.MoveTo(ui.Point{X: 600, Y: 300})
 			h.syncLayoutSignals()
-			h.app.Signals.Notify(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+			h.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 			h.settle()
 			saveChromeShot(t, h, dir, "mac_chat_compare")
 		}
@@ -493,7 +493,7 @@ func TestDumpChrome2MainScreenshots(t *testing.T) {
 		h.setPanelOpen(false)
 		h.tester.MoveTo(ui.Point{X: 600, Y: 300})
 		h.syncLayoutSignals()
-		h.app.Signals.Notify(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+		h.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 		h.settle()
 		saveChromeShot(t, h, dir, prof.name+"_group")
 
@@ -502,13 +502,13 @@ func TestDumpChrome2MainScreenshots(t *testing.T) {
 			h.setPanelOpen(true)
 			h.tester.MoveTo(ui.Point{X: 600, Y: 300})
 			h.syncLayoutSignals()
-			h.app.Signals.Notify(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+			h.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 			h.settle()
 			saveChromeShot(t, h, dir, "mac_group_side_closed_panel_open")
 			h.app.SetSidebarOpen(true)
 			h.setPanelOpen(false)
 			h.syncLayoutSignals()
-			h.app.Signals.Notify(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+			h.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 			h.settle()
 		}
 
@@ -516,7 +516,7 @@ func TestDumpChrome2MainScreenshots(t *testing.T) {
 			h.tester.SetDark(true)
 			h.tester.MoveTo(ui.Point{X: 600, Y: 300})
 			h.syncLayoutSignals()
-			h.app.Signals.Notify(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+			h.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 			h.settle()
 			saveChromeShot(t, h, dir, "windows_group_dark")
 			h.tester.SetDark(false)
@@ -535,7 +535,7 @@ func TestDumpChrome2MainScreenshots(t *testing.T) {
 		h.app.SetSidebarOpen(true)
 		h.tester.MoveTo(ui.Point{X: 600, Y: 300})
 		h.syncLayoutSignals()
-		h.app.Signals.Notify(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+		h.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 		h.settle()
 		saveChromeShot(t, h, dir, prof.name+"_bot")
 	}

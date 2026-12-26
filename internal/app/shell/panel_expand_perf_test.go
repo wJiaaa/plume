@@ -249,7 +249,7 @@ func TestMarkdownWorkspaceRefCacheInvalidation(t *testing.T) {
 	if ref.AbsPath != filePath || ref.Line != 3 {
 		t.Fatalf("解析结果异常：%+v", ref)
 	}
-	if len(h.app.Composer.FileRefCache.Entries) == 0 {
+	if h.app.Composer.FileRefCache.SlotCount() == 0 {
 		t.Fatal("解析就绪后应写入 fileRefCache")
 	}
 	// 同版本二次查询应直接命中快表返回相同结果。
@@ -259,7 +259,7 @@ func TestMarkdownWorkspaceRefCacheInvalidation(t *testing.T) {
 	}
 	// 调用失效入口后应清空快表。
 	chatfilelink.InvalidateFileExistCache(&h.app.App, &h.app.chat.filelink)
-	if h.app.Composer.FileRefCache.Entries != nil {
+	if h.app.Composer.FileRefCache.SlotCount() != 0 {
 		t.Fatal("invalidateFileExistCache 应清空 fileRefCache")
 	}
 }

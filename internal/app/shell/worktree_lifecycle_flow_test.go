@@ -415,7 +415,7 @@ func TestWorktreeResizeZeroGitTraversalAndZeroDiskIO(t *testing.T) {
 		h.app.Prefs.SetPanelWidth(state.NormalizePanelWidth(float32(340 + (step%6)*40)))
 		h.tester.Resize(winW, winH)
 		h.syncLayoutSignals()
-		h.app.Signals.Notify(kit.DomainSidebar, kit.DomainPanel)
+		h.app.Signals.Notify(kit.DomainSidebar)
 		drainUpdates()
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()

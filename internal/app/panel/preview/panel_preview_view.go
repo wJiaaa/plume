@@ -197,7 +197,7 @@ func (a *view) buildPreviewPane(ref statewf.PanelTabRef) {
 	).Children(func() {
 		a.buildPreviewHeader(tabID, st)
 		ui.DynamicOn(func() previewBodyKey {
-			_ = a.app.Signals.Watch(kit.DomainPanel)
+			_ = a.app.PanelSignals().WatchPreview()
 			_ = a.app.PluginsSignals().WatchCatalog()
 			return previewBodyKey{
 				mode: st.Mode, contentGen: st.ContentGen, showSource: st.ShowSource, wrap: st.Wrap,
@@ -290,7 +290,7 @@ func (a *view) buildPreviewPane(ref statewf.PanelTabRef) {
 		})
 	})
 	overlay.PopoverHost(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.PanelSignals().WatchPanelModal()
 		return st.TreePopoverOpen && st.TreeKey != "" && a.host.BuildPreviewFileTree != nil && a.host.PreparePreviewFileTree != nil
 	}, func() {
 		a.buildPreviewFileTreePopover(tabID, st)

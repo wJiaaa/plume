@@ -74,7 +74,9 @@ func (a *view) openReviewPanel(sessionID, cwd, turnKey, title, singleFile string
 	}
 	a.host.setReviewState(ref.ID, st)
 	a.notifyPersistNeeded(ref.ID)
-	a.app.Signals.Notify(kit.DomainPanel)
+	a.app.PanelSignals().BumpPreview()
+	a.app.PanelSignals().BumpTabMeta()
+	a.app.PanelSignals().BumpFrame()
 }
 
 type reviewStructKey struct {
@@ -102,7 +104,7 @@ func (a *view) buildReviewPane(ref statewf.PanelTabRef) {
 		// 因为首帧尚未测宽时若默认放行分栏，窄面板会先按分栏挂载再立刻回切，未测出有效宽度一律先走统一视图。
 		return w >= diffstream.SplitMinWidth
 	})
-	ctxMenu, panelRev := ui.NewSignal[*reviewCtxMenuState](nil), a.app.Signals.Signal(kit.DomainPanel)
+	ctxMenu, panelRev := ui.NewSignal[*reviewCtxMenuState](nil), a.app.PanelSignals().PreviewRev
 
 	structKeyMemo := ui.NewMemo(func() reviewStructKey {
 		_ = panelRev.Get()
@@ -144,7 +146,7 @@ func (a *view) buildReviewPane(ref statewf.PanelTabRef) {
 }
 
 func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *ui.Memo[bool], ctxMenu *ui.Signal[*reviewCtxMenuState]) {
-	pal, panelRev := theme.Reader(), a.app.Signals.Signal(kit.DomainPanel)
+	pal, panelRev := theme.Reader(), a.app.PanelSignals().PreviewRev
 	files := filterReviewFiles(st)
 	totalAdded, totalRemoved := 0, 0
 	var undoableIDs []string
@@ -196,17 +198,17 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 				for _, f := range files {
 					st.OpenFiles[f.Path] = next
 				}
-				a.app.Signals.Notify(kit.DomainPanel)
+				a.app.PanelSignals().BumpPreview()
 			},
 			OnSplitChange: func(split bool) {
 				a.app.Prefs.SetDiffSplit(split)
 				a.app.SavePreferences()
-				a.app.Signals.Notify(kit.DomainPanel)
+				a.app.PanelSignals().BumpPreview()
 			},
 			OnWrapToggle: func() {
 				a.app.Prefs.SetDiffWrap(state.BoolPtr(!a.app.Prefs.DiffWrapEnabled()))
 				a.app.SavePreferences()
-				a.app.Signals.Notify(kit.DomainPanel)
+				a.app.PanelSignals().BumpPreview()
 			},
 			TailSlot: func() {
 				if len(undoableIDs) == 0 || a.host.RequestDeliveryUndo == nil {
@@ -269,7 +271,7 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 								Deleted: f.IsDeleted, Open: open, ShowDir: true, CopyTip: locales.GitDiffCopyPath, CopiedTip: locales.GitDiffCopiedPath,
 								OnToggle: func() {
 									st.OpenFiles[f.Path] = !st.OpenFiles[f.Path]
-									a.app.Signals.Notify(kit.DomainPanel)
+									a.app.PanelSignals().BumpPreview()
 								},
 								OnCopy: func(rel string) { ui.Current().WriteClipboard(rel) },
 								OnRightClick: func(x, y float32) {
@@ -450,7 +452,7 @@ func (a *view) buildReviewDiffBody(tabID int, st *ReviewTabState, f filechanges.
 		return struct{}{}
 	})
 	mountedDS := kit.AcquireDiffState(fmt.Sprintf("win-%p-review-%d-%s", c, tabID, f.Path), ds)
-	panelRev := a.app.Signals.Signal(kit.DomainPanel)
+	panelRev := a.app.PanelSignals().PreviewRev
 	firstSync := true
 	type reviewDiffKey struct {
 		panel      uint64

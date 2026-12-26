@@ -115,6 +115,7 @@ func (l *Leaf) Dispose(tabID int) {
 		return
 	}
 	// 先置 disposed、清空可见态/弹窗/菜单并递增全部异步世代号，再取消上下文，确保在途后台回调回到主线程时被彻底拦截。
+	hadDialog := st.hasDialog()
 	st.disposed = true
 	st.Visible = false
 	st.Loading = false
@@ -145,6 +146,9 @@ func (l *Leaf) Dispose(tabID int) {
 	delete(l.v.host.tabs, tabID)
 	// 先从 Host 移除当前标签，仅当其余存活标签不再引用同一仓库路径时才清理草稿，避免误删同仓库兄弟标签草稿。
 	l.v.clearDiffDraftIfUnused(st)
+	if hadDialog && l.v.app != nil {
+		l.v.app.PanelSignals().BumpPanelModal()
+	}
 }
 
 // RefreshTab 按工作区目录变化或强制刷新请求同步指定 Git 标签页的仓库状态。

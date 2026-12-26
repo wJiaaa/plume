@@ -11,7 +11,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -100,7 +99,7 @@ func TestPopoutBrowserHeaderNewWindowButtonAndInlineTabMoveContextMenu(t *testin
 			},
 		},
 	}
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpTabMeta()
 	tester.Frame()
 	assertReactiveClean(t, tester)
 

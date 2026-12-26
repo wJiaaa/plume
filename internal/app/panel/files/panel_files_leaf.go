@@ -94,8 +94,9 @@ type TabState struct {
 	WatchCancel     context.CancelFunc
 	WatchGen        int
 
-	watchCtx  context.Context
-	searchCtx context.Context
+	watchCtx      context.Context
+	searchCtx     context.Context
+	isPreviewTree bool
 }
 
 // StopWatchers 递增监听世代号并取消当前标签的文件系统监听及在途搜索任务。
@@ -351,7 +352,7 @@ func (h *Host) ensurePreviewTree(treeKey string) *TabState {
 	if st := h.previewTrees[key]; st != nil {
 		return st
 	}
-	st := &TabState{}
+	st := &TabState{isPreviewTree: true}
 	h.previewTrees[key] = st
 	return st
 }
@@ -549,5 +550,29 @@ func (a *view) notifyPersist(tabID int) {
 }
 
 func (a *view) notifyPanel() {
-	a.app.Signals.Notify(kit.DomainPanel)
+	if a != nil && a.app != nil {
+		a.app.PanelSignals().BumpFiles()
+	}
+}
+
+func (a *view) notifyPanelModal() {
+	if a != nil && a.app != nil {
+		a.app.PanelSignals().BumpPanelModal()
+	}
+}
+
+func (a *view) notifyForState(st *TabState) {
+	if st != nil && st.isPreviewTree {
+		a.notifyPanelModal()
+		return
+	}
+	a.notifyPanel()
+}
+
+func (a *view) notifyTabMetaAndFrame() {
+	if a != nil && a.app != nil {
+		ps := a.app.PanelSignals()
+		ps.BumpTabMeta()
+		ps.BumpFrame()
+	}
 }

@@ -122,13 +122,13 @@ func TestPanelPopoutZeroRebuildOnThemeLocaleAndPinStable(t *testing.T) {
 		t.Fatalf("切换英文后置顶按钮标签应更新为 %q", locales.In("en").WindowUnpin())
 	}
 
-	// DomainPanel 变更刷新标签文字与图标而不重建整窗。
+	// TabMetaRev 变更刷新标签文字与图标而不重建整窗。
 	tabTitleEN = "Git Changes"
 	tabIcon = icons.GitBranch
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpTabMeta()
 	tester.Frame()
 	if bodyMounts != 1 || !tester.HasText("Git Changes") {
-		t.Fatalf("DomainPanel 更新后应零重建刷新标题：mounts=%d texts=%q", bodyMounts, tester.Texts())
+		t.Fatalf("TabMetaRev 更新后应零重建刷新标题：mounts=%d texts=%q", bodyMounts, tester.Texts())
 	}
 	assertReactiveClean(t, tester)
 }

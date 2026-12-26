@@ -146,7 +146,7 @@ func TestFilesPanelRenameCopyConflictAtomicRestoreAndDelete(t *testing.T) {
 	if h.app.MainWindow().Confirms.FileConflict == nil {
 		t.Fatal("目标存在同名文件时应触发替换确认弹窗")
 	}
-	h.app.MainWindow().Confirms.FileConflict = nil
+	h.app.MainWindow().Confirms.SetFileConflict(nil)
 	panelfiles.MoveOrCopyFilePaths(&h.app.App, &h.app.panels.files, st, []string{renamed}, dstDir, false, true)
 	gotBody, err := os.ReadFile(conflictDst)
 	if err != nil || string(gotBody) != "v1" {

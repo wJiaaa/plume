@@ -103,11 +103,10 @@ func TestTerminalPaneDialogsSearchAndThemeMix(t *testing.T) {
 	}
 
 	// 3. 关闭确认弹窗：点击确认触发 ForceClosePanelTab。
-	a.MainWindow().Confirms.TerminalClose = &state.TerminalCloseConfirmState{
+	a.MainWindow().Confirms.SetTerminalClose(&state.TerminalCloseConfirmState{
 		TabID: 1,
 		Title: "Dev Server",
-	}
-	a.Signals.Notify(kit.DomainOverlays)
+	})
 	tt.Frame()
 	if err := tt.Click(m.PanelTerminalCloseConfirmButton()); err != nil {
 		t.Fatalf("点击确认关闭终端失败: %v", err)
@@ -210,16 +209,18 @@ func TestTerminalThemeAnimationQuantizationAndTitleDedup(t *testing.T) {
 	defer StopTab(a, h, 2)
 
 	// 1. OnTitle 收到相同标题时应直接去重，不重复通知面板与弹出窗。
-	panelBefore := a.Signals.Signal(kit.DomainPanel).Peek()
+	ps := a.PanelSignals()
+	termBefore, metaBefore, frameBefore := ps.TerminalRev.Peek(), ps.TabMetaRev.Peek(), ps.FrameRev.Peek()
 	popoutBefore := popoutCalls
 	capturedOpts.OnTitle("zsh")
-	panelAfterFirst := a.Signals.Signal(kit.DomainPanel).Peek()
+	termAfterFirst, metaAfterFirst, frameAfterFirst := ps.TerminalRev.Peek(), ps.TabMetaRev.Peek(), ps.FrameRev.Peek()
 	popoutAfterFirst := popoutCalls
-	if panelAfterFirst == panelBefore || popoutAfterFirst != popoutBefore+1 {
-		t.Fatalf("首次标题变更应通知面板与弹出窗：panel=%d->%d popout=%d->%d", panelBefore, panelAfterFirst, popoutBefore, popoutAfterFirst)
+	if termAfterFirst == termBefore || metaAfterFirst == metaBefore || frameAfterFirst == frameBefore || popoutAfterFirst != popoutBefore+1 {
+		t.Fatalf("首次标题变更应通知终端/标签元数据/框架信号与弹出窗：term=%d->%d meta=%d->%d frame=%d->%d popout=%d->%d",
+			termBefore, termAfterFirst, metaBefore, metaAfterFirst, frameBefore, frameAfterFirst, popoutBefore, popoutAfterFirst)
 	}
 	capturedOpts.OnTitle("zsh")
-	if a.Signals.Signal(kit.DomainPanel).Peek() != panelAfterFirst || popoutCalls != popoutAfterFirst {
+	if ps.TerminalRev.Peek() != termAfterFirst || ps.TabMetaRev.Peek() != metaAfterFirst || ps.FrameRev.Peek() != frameAfterFirst || popoutCalls != popoutAfterFirst {
 		t.Fatal("重复相同标题不应重复通知面板或弹出窗")
 	}
 

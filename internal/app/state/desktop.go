@@ -58,7 +58,7 @@ type ConfirmDialogsUIState struct {
 	Bypass                 *BypassConfirmState
 	bypassConfirmGen       uint64
 	TerminalClose          *TerminalCloseConfirmState
-	TerminalRename         *TerminalRenameState
+	terminalRename         *TerminalRenameState
 	StoragePurge           *StoragePurgeConfirmState
 	ArchivedBatchDeleteIDs []string
 	FileDelete             *FileDeleteConfirmState
@@ -71,6 +71,10 @@ type ConfirmDialogsUIState struct {
 	storagePurgeSig        *ui.Signal[*StoragePurgeConfirmState]
 	storagePurgeRev        *ui.Signal[uint64]
 	archivedBatchDeleteRev *ui.Signal[uint64]
+	terminalCloseSig       *ui.Signal[*TerminalCloseConfirmState]
+	terminalRenameSig      *ui.Signal[*TerminalRenameState]
+	fileDeleteSig          *ui.Signal[*FileDeleteConfirmState]
+	fileConflictSig        *ui.Signal[*FileConflictConfirmState]
 }
 
 // RetryConfirmState 是重试确认请求的不可变目标，nil 请求表示关闭。
@@ -95,16 +99,13 @@ type OverlayReactiveSignals struct {
 	CmdKQuery  *ui.Signal[string]
 	CmdKActive *ui.Signal[int]
 
-	BypassConfirm        *ui.Signal[*BypassConfirmState]
-	RevertConfirm        *ui.Signal[*RevertConfirmState]
-	RetryConfirm         *ui.Signal[*RetryConfirmState]
-	TerminalCloseConfirm *ui.Signal[*TerminalCloseConfirmState]
-	TerminalRename       *ui.Signal[*TerminalRenameState]
-	FilesConfirmOpen     *ui.Signal[bool]
-	ModelSwitchConfirm   *ui.Signal[*ModelSwitchConfirmState]
-	WorkflowRevertOpen   *ui.Signal[bool]
-	WorkflowRevertKey    *ui.Signal[uint64]
-	WorkflowUndoOpen     *ui.Signal[bool]
+	BypassConfirm      *ui.Signal[*BypassConfirmState]
+	RevertConfirm      *ui.Signal[*RevertConfirmState]
+	RetryConfirm       *ui.Signal[*RetryConfirmState]
+	ModelSwitchConfirm *ui.Signal[*ModelSwitchConfirmState]
+	WorkflowRevertOpen *ui.Signal[bool]
+	WorkflowRevertKey  *ui.Signal[uint64]
+	WorkflowUndoOpen   *ui.Signal[bool]
 
 	HoverCardKind     *ui.Signal[SidebarHoverCardKind]
 	HoverCardID       *ui.Signal[string]
@@ -138,9 +139,6 @@ func (s *OverlayReactiveSignals) WatchModalSignals() {
 	_ = s.BypassConfirm.Get()
 	_ = s.RevertConfirm.Get()
 	_ = s.RetryConfirm.Get()
-	_ = s.TerminalCloseConfirm.Get()
-	_ = s.TerminalRename.Get()
-	_ = s.FilesConfirmOpen.Get()
 	_ = s.ModelSwitchConfirm.Get()
 	_ = s.WorkflowRevertOpen.Get()
 	_ = s.WorkflowUndoOpen.Get()

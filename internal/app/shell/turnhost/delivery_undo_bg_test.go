@@ -180,7 +180,7 @@ func TestPersistSessionChatWorkspaceOnTouch(t *testing.T) {
 		Sessions: []session.Summary{loose},
 	}
 	sidebarBefore := a.Signals.Signal(kit.DomainSidebar).Peek()
-	panelBefore := a.Signals.Signal(kit.DomainPanel).Peek()
+	frameBefore := a.PanelSignals().FrameRev.Peek()
 
 	persistSessionChatWorkspaceOnTouch(a, loose.ID, chatDir)
 	select {
@@ -194,8 +194,8 @@ func TestPersistSessionChatWorkspaceOnTouch(t *testing.T) {
 	if !ok || gotSum.CWD != chatDir {
 		t.Fatalf("成功落库后应通过 ApplyPersistedChatWorkspace 更新 CWD: got=%+v want=%q", gotSum, chatDir)
 	}
-	if a.Signals.Signal(kit.DomainSidebar).Peek() == sidebarBefore || a.Signals.Signal(kit.DomainPanel).Peek() == panelBefore {
-		t.Fatal("成功更新散聊 CWD 后应通知 DomainSidebar 与 DomainPanel")
+	if a.Signals.Signal(kit.DomainSidebar).Peek() == sidebarBefore || a.PanelSignals().FrameRev.Peek() == frameBefore {
+		t.Fatal("成功更新散聊 CWD 后应通知 DomainSidebar 与 PanelSignals().FrameRev")
 	}
 	if persisted, err := store.Get(ctx, loose.ID); err != nil || persisted.CWD != chatDir {
 		t.Fatalf("SQLite 应持久化 CWD=%q，got=%+v err=%v", chatDir, persisted, err)

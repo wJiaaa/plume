@@ -310,7 +310,7 @@ func (a *view) prepareRestoredReview(sessionID string, st *ReviewTabState) {
 				return
 			}
 			applySummary(collected, false)
-			a.app.Signals.Notify(kit.DomainPanel)
+			a.app.PanelSignals().BumpPreview()
 		})
 	})
 }

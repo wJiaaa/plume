@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -200,9 +199,11 @@ func (c *Controller) buildPanelInlineTabChip(
 	msgsFn := func() locales.Messages {
 		return locales.In(uiCtx.Locale())
 	}
+	pSig := c.app.PanelSignals()
 	ps := c.app.PluginsSignals()
 	readInline := func() (stateplugins.PanelInlineTab, bool) {
-		_, _, _ = c.app.Signals.Watch(kit.DomainPanel), ps.WatchCatalog(), ps.WatchUIMount()
+		_, _ = pSig.WatchFrame(), pSig.WatchTabMeta()
+		_, _ = ps.WatchCatalog(), ps.WatchUIMount()
 		if inlineVer != nil {
 			_ = inlineVer.Get()
 		}

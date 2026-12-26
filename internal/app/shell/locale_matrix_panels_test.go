@@ -70,7 +70,8 @@ func TestLocaleMatrixRightPanelStartAndSixPanelsWithThemeAndLocale(t *testing.T)
 		h.app.Sessions = []session.Summary{{ID: "s-start", Title: "Start Chat", ProjectID: proj.ID, CWD: projDir, UpdatedAt: time.Now().UnixMilli()}}
 		h.app.CurrentID = "s-start"
 		h.app.Views["s-start"] = &state.SessionView{Id: "s-start"}
-		h.app.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainPanel)
+		h.app.PanelSignals().BumpFrame()
+		h.app.Signals.Notify(kit.DomainSidebar, kit.DomainChat)
 		h.settle()
 
 		clickOrFatal(t, h, zh.PanelToggleOpen())
@@ -223,7 +224,9 @@ func TestLocaleMatrixRightPanelStartAndSixPanelsWithThemeAndLocale(t *testing.T)
 		})
 		h.app.AgentRuntime.Workflow.Plans.SelectStep(sid, "st-1")
 		turnhost.OpenPlanPanel(&h.app.App, h.app.panelCtrl, &h.app.panels.plan, sid, "req-t4-plan", "Locale Matrix Plan", "", "")
-		h.app.Signals.Notify(kit.DomainPanel, kit.DomainChat)
+		h.app.PanelSignals().BumpFrame()
+		h.app.PanelSignals().BumpPlan()
+		h.app.Signals.Notify(kit.DomainChat)
 		h.settle()
 
 		rootBefore := h.viewRuns
@@ -433,7 +436,8 @@ func TestLocaleMatrixBuiltinPagesConnectorEditorAndPopoutWindows(t *testing.T) {
 		h.app.CurrentID = "s-sub-t4"
 		h.app.Views["s-sub-t4"] = &state.SessionView{Id: "s-sub-t4"}
 		h.app.AgentRuntime.SidebarNav.SwitchTo(stateext.PageChats)
-		h.app.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainPanel)
+		h.app.PanelSignals().BumpFrame()
+		h.app.Signals.Notify(kit.DomainSidebar, kit.DomainChat)
 		h.settle()
 		panelframe.LaunchPanelKind(&h.app.panels.frame, state.PanelTabKind(prefs.CanonicalPanelKindSubagents))
 		h.applyUntil("子智能体面板中文文案渲染就绪", func() bool {

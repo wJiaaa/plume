@@ -417,7 +417,7 @@ func (a *view) hasSettingsChildOverlay() bool {
 		win.HasSessionDialog() || a.app.HasProjectDialog() ||
 		(a.host.HasPluginModalOpen != nil && a.host.HasPluginModalOpen()) ||
 		a.app.Settings.ArchivedClearConfirm || cf.HasStorageConfirmOpen() ||
-		cf.TerminalClose != nil || cf.TerminalRename != nil || cf.FileDelete != nil || cf.FileConflict != nil ||
+		cf.TerminalClose != nil || cf.PeekTerminalRename() != nil || cf.FileDelete != nil || cf.FileConflict != nil ||
 		cf.ModelSwitch != nil || cf.Bypass != nil || cf.Revert != nil || a.app.RetryConfirmationInWindow(cf.Retry, "") || win.Lightbox.Active != nil ||
 		a.app.Settings.ColorPickerKey != "" || a.app.Settings.StorageDatePickerOpen
 }

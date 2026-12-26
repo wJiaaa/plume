@@ -163,7 +163,8 @@ func (a *app) registerGlobalShortcuts() {
 	ui.Show(func() bool {
 		modal := a.watchModalBackdropOpen()
 		_ = a.WatchStageNav()
-		a.watchDomains(kit.DomainPanel)
+		pSig := a.PanelSignals()
+		_, _ = pSig.WatchFrame(), pSig.WatchTerminal()
 		if modal || mainWin.CmdK.Open || a.AgentRuntime.SidebarNav.IsExtensions() || mainWin.ActivePluginRailPage != "" || !a.panelCtrl.IsPanelOpen() {
 			return false
 		}
@@ -247,7 +248,8 @@ func (a *app) registerGlobalShortcuts() {
 		_ = a.WatchStageNav()
 		ps := a.PluginsSignals()
 		_, _ = ps.WatchCatalog(), ps.WatchUIMount()
-		a.watchDomains(kit.DomainPanel, kit.DomainSidebar, kit.DomainChat)
+		_ = a.PanelSignals().WatchFrame()
+		a.watchDomains(kit.DomainSidebar, kit.DomainChat)
 		if overlayOpen {
 			return false
 		}

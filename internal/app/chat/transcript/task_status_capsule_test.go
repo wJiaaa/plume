@@ -615,7 +615,7 @@ func TestTaskStatusCapsule1000HistoricalTasksStreamingOnlyRefreshesTargetRound(t
 
 	// 4. 选中 r4 中的任务：仅 r4 刷新选中态，历史轮次 r0..r3 依然 0 快照重算。
 	selectedID = "task-live-r4"
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpFrame()
 	tt.Frame()
 	obsMu.Lock()
 	for _, histKey := range []string{"r0", "r1", "r2", "r3"} {

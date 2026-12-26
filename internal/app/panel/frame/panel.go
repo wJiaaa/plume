@@ -277,7 +277,7 @@ func (c *Controller) buildPanelResizer(
 	onCommit := func() {
 		c.PersistScope(c.activeScope.SessionID)
 		c.app.BumpPanelGeom()
-		c.app.Signals.Notify(kit.DomainPanel)
+		c.app.PanelSignals().BumpFrame()
 	}
 	onReset := func() {
 		resetting = true

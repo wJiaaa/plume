@@ -22,7 +22,6 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/codetheme"
@@ -459,7 +458,7 @@ func TestPreviewEditorRevealScrollAndPDFBitmapKey(t *testing.T) {
 	st.Mode = ModePDF
 	st.PdfWebViewFailed = true
 	st.Bitmap = nil
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpPreview()
 	tt.Frame()
 	keyBefore := previewBodyKey{
 		mode: st.Mode, contentGen: st.ContentGen, showSource: st.ShowSource,
@@ -470,7 +469,7 @@ func TestPreviewEditorRevealScrollAndPDFBitmapKey(t *testing.T) {
 	}
 	st.Bitmap = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 32, 32)))
 	st.ImgW, st.ImgH = 32, 32
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpPreview()
 	tt.Frame()
 	keyAfter := previewBodyKey{
 		mode: st.Mode, contentGen: st.ContentGen, showSource: st.ShowSource,

@@ -927,8 +927,9 @@ func TestControllerRenderPathReconcileHasZeroOwnedWrites(t *testing.T) {
 		},
 		ClosePopoutWindowByTabID: func(_ int, _ bool) {
 			popClosed++
-			// 模拟 Step 3B windows_panel.go 在关窗时写 DomainPanel/DomainOverlays，若在 DynamicOn 内同步触发将立刻暴露 OwnedWrites。
-			a.Signals.Notify(kit.DomainPanel, kit.DomainOverlays)
+			// 模拟 Step 3B windows_panel.go 在关窗时写 PanelSignals，若在 DynamicOn 内同步触发将立刻暴露 OwnedWrites。
+			a.PanelSignals().BumpFrame()
+			a.PanelSignals().BumpPanelModal()
 		},
 	}
 	ctrl := NewController(a, h)

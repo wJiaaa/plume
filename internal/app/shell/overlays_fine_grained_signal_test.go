@@ -179,10 +179,11 @@ func TestBatchedDomainNotificationsShowRetryDialog(t *testing.T) {
 		name       string
 		extra      []kit.UIDomain
 		bumpLayout bool
+		bumpPanel  bool
 	}{
-		{"单域通知", nil, false},
-		{"同帧浮层两次和布局一次", []kit.UIDomain{kit.DomainOverlays}, true},
-		{"同帧浮层四次和面板一次", []kit.UIDomain{kit.DomainOverlays, kit.DomainOverlays, kit.DomainOverlays, kit.DomainPanel}, false},
+		{"单域通知", nil, false, false},
+		{"同帧浮层两次和布局一次", []kit.UIDomain{kit.DomainOverlays}, true, false},
+		{"同帧浮层四次和面板一次", []kit.UIDomain{kit.DomainOverlays, kit.DomainOverlays, kit.DomainOverlays}, false, true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			app, tester, probes := newFineGrainedOverlayProbeTester(t)
@@ -201,6 +202,10 @@ func TestBatchedDomainNotificationsShowRetryDialog(t *testing.T) {
 				if scenario.bumpLayout {
 					app.BumpNavEpoch()
 					app.BumpPanelGeom()
+				}
+				if scenario.bumpPanel {
+					app.PanelSignals().BumpFrame()
+					app.PanelSignals().BumpPanelModal()
 				}
 			})
 			tester.Frame()

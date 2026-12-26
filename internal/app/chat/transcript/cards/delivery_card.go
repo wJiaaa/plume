@@ -59,7 +59,7 @@ func BuildDeliveryCard(a *state.App, h *Host, view *state.SessionView, turnKey s
 		if entry.Signature == "" && len(entry.Summary.Files) == 0 {
 			if pre, ok := a.AgentRuntime.Workflow.Delivery.LookupPrewarmed(contentKey); ok {
 				// 命中会话加载或回合结算预热缓存：首帧直接落位完整摘要，避免 0px→44px 迟到撑开触发列表上顶；
-				// 审核面板同步会通知 DomainPanel，不能在 DynamicOn 键函数内同步写信号，延后至 Post。
+				// 审核面板同步会通知面板预览信号，不能在 DynamicOn 键函数内同步写信号，延后至 Post。
 				entry.Summary = pre.Summary
 				entry.Signature = pre.Signature
 				entry.SessionID = view.Id

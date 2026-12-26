@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 )
@@ -135,7 +134,7 @@ func (a *view) loadGitDiffCacheEntry(
 			if err != nil {
 				entry.ErrText = err.Error()
 				entry.DiffState = nil
-				a.app.Signals.Notify(kit.DomainPanel)
+				a.app.PanelSignals().BumpGit()
 				return
 			}
 			var ds *editor.DiffState
@@ -166,7 +165,7 @@ func (a *view) loadGitDiffCacheEntry(
 					gitDiffComments.ReconcileFile(root, displayPath, oldLines, newLines)
 				}
 			}
-			a.app.Signals.Notify(kit.DomainPanel)
+			a.app.PanelSignals().BumpGit()
 			a.notifyPopoutWindows()
 		})
 	}()
@@ -178,7 +177,8 @@ func (a *view) finishCommitGenIntoDialog(st *TabState, startRepoGen uint64, msg 
 	}
 	st.Busy, st.CommitAction = false, ""
 	if errors.Is(err, context.Canceled) {
-		a.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
+		a.app.PanelSignals().BumpPanelModal()
+		a.app.PanelSignals().BumpGit()
 		return
 	}
 	if err != nil || strings.TrimSpace(msg) == "" {
@@ -190,5 +190,6 @@ func (a *view) finishCommitGenIntoDialog(st *TabState, startRepoGen uint64, msg 
 	} else {
 		st.CommitMsg = strings.TrimSpace(msg)
 	}
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
+	a.app.PanelSignals().BumpPanelModal()
+	a.app.PanelSignals().BumpGit()
 }

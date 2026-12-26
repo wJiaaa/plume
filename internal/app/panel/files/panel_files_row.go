@@ -148,7 +148,11 @@ func (a *view) bindFileTreeModel(
 		}
 		apply(st.Roots)
 		if changed {
-			a.notifyPanel()
+			if flattenSingleRoot {
+				a.notifyPanelModal()
+			} else {
+				a.notifyForState(st)
+			}
 		}
 	}, sameKeySet)
 

@@ -10,7 +10,6 @@ const (
 	DomainSidebar UIDomain = iota
 	DomainChat
 	DomainComposer
-	DomainPanel
 	DomainOverlays
 	domainCount
 )

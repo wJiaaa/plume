@@ -339,13 +339,13 @@ func TestFilesLeafStaleInflightCallbacksDroppedAfterHideAndDispose(t *testing.T)
 	if st1.TreeGen <= treeGenBeforeDispose {
 		t.Fatalf("Dispose 必须递增 TreeGen：before=%d after=%d", treeGenBeforeDispose, st1.TreeGen)
 	}
-	panelRevBefore := a.Signals.Signal(kit.DomainPanel).Peek()
+	panelRevBefore := a.PanelSignals().FilesRev.Peek()
 	popoutBefore := popoutNotifies
 	loadCB()
 	if rootNode1.Loaded || len(rootNode1.Children) != 0 {
 		t.Fatalf("Dispose 后到达的在途 loadFileTreeDir 回调不得改写已销毁节点：loaded=%v children=%d", rootNode1.Loaded, len(rootNode1.Children))
 	}
-	if a.Signals.Signal(kit.DomainPanel).Peek() != panelRevBefore || popoutNotifies != popoutBefore {
+	if a.PanelSignals().FilesRev.Peek() != panelRevBefore || popoutNotifies != popoutBefore {
 		t.Fatal("Dispose 后被丢弃的在途目录回调不得触发面板或弹出窗刷新")
 	}
 
@@ -376,13 +376,13 @@ func TestFilesLeafStaleInflightCallbacksDroppedAfterHideAndDispose(t *testing.T)
 	if st2.SearchGen <= searchGenBeforeHide {
 		t.Fatalf("SetVisible(false) 经 StopSearch 必须递增 SearchGen：before=%d after=%d", searchGenBeforeHide, st2.SearchGen)
 	}
-	panelRevBefore = a.Signals.Signal(kit.DomainPanel).Peek()
+	panelRevBefore = a.PanelSignals().FilesRev.Peek()
 	popoutBefore = popoutNotifies
 	staleSearchCB()
 	if len(st2.SearchHits) != 0 {
 		t.Fatalf("SetVisible(false) 后到达的过期搜索回调不得写入 SearchHits：got=%+v", st2.SearchHits)
 	}
-	if a.Signals.Signal(kit.DomainPanel).Peek() != panelRevBefore || popoutNotifies != popoutBefore {
+	if a.PanelSignals().FilesRev.Peek() != panelRevBefore || popoutNotifies != popoutBefore {
 		t.Fatal("过期搜索回调被丢弃后不得触发额外刷新")
 	}
 

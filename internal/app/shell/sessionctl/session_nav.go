@@ -111,7 +111,7 @@ func (s *Controller) FocusPane(target *pane.ChatPane) {
 	if s.PersistPanelScope != nil {
 		s.PersistPanelScope(a.CurrentID)
 	}
-	// 因为会话焦点切换期间面板水合可能同步调用 Notify(DomainPanel)，所以通过 Batch 保证 CurrentID 与面板作用域原子提交。
+	// 因为会话焦点切换期间面板水合可能同步调用 PanelSignals().BumpFrame()，所以通过 Batch 保证 CurrentID 与面板作用域原子提交。
 	a.Signals.Batch(func() {
 		a.Composer.Panes.SetActive(target.ID)
 		a.CommitActiveSession(sessionID)
@@ -140,7 +140,7 @@ func (s *Controller) FocusPane(target *pane.ChatPane) {
 		a.SyncSplitOnPaneFocusChanged(sessionID)
 	}
 	s.publishSessionMetaEvent(string(pluginapi.EventSessionFocusChanged), sessionID, target.ID)
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar, kit.DomainPanel)
+	notifySessionNavDomains(a)
 }
 
 func (s *Controller) commitSessionSwitch(prevID, sessionID string, keepFocus bool) {
@@ -186,7 +186,7 @@ func (s *Controller) commitSessionSwitch(prevID, sessionID string, keepFocus boo
 			a.SyncSplitOnSessionOpened(sessionID)
 		}
 	}
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar, kit.DomainPanel)
+	notifySessionNavDomains(a)
 }
 
 // OpenLooseNewChat 清空当前项目选中态并进入无项目新对话，避免顶部「新对话」与 ⌘N 被先前项目或临时模型粘住。
@@ -589,7 +589,7 @@ func (s *Controller) applyLoadedSession(
 	if len(a.SessionWindows) > 0 {
 		deskwin.NotifyPopoutWindowsWithHost(a, s.DeskWin)
 	}
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar, kit.DomainPanel)
+	notifySessionNavDomains(a)
 	if s.OnSessionLoaded != nil {
 		s.OnSessionLoaded(sessionID)
 	}

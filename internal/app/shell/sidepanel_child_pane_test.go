@@ -65,7 +65,8 @@ func TestSideChatSelectionQuotePopoverAndIsolation(t *testing.T) {
 		{Id: 1, Seq: 0, Mine: true, Text: sideUserLine, CreatedAt: time.Now().Add(-2 * time.Second)},
 		{Id: 2, Seq: 1, Mine: false, Text: sideReplyLine, Done: true, CreatedAt: time.Now().Add(-time.Second)},
 	}
-	h.app.Signals.Notify(kit.DomainChat, kit.DomainPanel)
+	h.app.PanelSignals().BumpFrame()
+	h.app.Signals.Notify(kit.DomainChat)
 	h.settle()
 
 	// 1. 拖选侧边聊天助手回复文字：松手后必须弹出「引用到输入框」，且不得出现套娃按钮「在侧边聊天中提问」。

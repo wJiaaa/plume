@@ -158,7 +158,9 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 				})
 				h.app.AgentRuntime.Workflow.Plans.OpenOverviewView(sessionID)
 				turnhost.OpenPlanPanel(&h.app.App, h.app.panelCtrl, &h.app.panels.plan, sessionID, "req-locale-plan", "Locale Switch Plan", "", "")
-				h.app.Signals.Notify(kit.DomainChat, kit.DomainPanel, kit.DomainOverlays)
+				h.app.PanelSignals().BumpFrame()
+				h.app.PanelSignals().BumpPlan()
+				h.app.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
 				h.settle()
 			},
 			wants: []string{

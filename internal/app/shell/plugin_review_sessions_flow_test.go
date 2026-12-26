@@ -18,7 +18,6 @@ import (
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
@@ -202,7 +201,6 @@ func TestStartPaneItemFilePreviewSessionAndSlotRouting(t *testing.T) {
 	h.resetPanelToStart()
 	h.syncLayoutSignals()
 	h.app.PluginsSignals().BumpStartPane()
-	h.app.Signals.Notify(kit.DomainPanel)
 	h.settle()
 
 	if !h.tester.HasText("审阅简报") {
@@ -210,7 +208,7 @@ func TestStartPaneItemFilePreviewSessionAndSlotRouting(t *testing.T) {
 	}
 	h.app.Prefs.SetTheme("dark")
 	h.tester.SetDark(true)
-	h.app.Signals.Notify(kit.DomainPanel)
+	h.app.PanelSignals().BumpFrame()
 	h.settle()
 	if !h.tester.HasText("审阅简报") {
 		t.Fatalf("真实 startpane 暗色主题下应持续渲染 StartPaneItem，texts=%q", h.tester.Texts())
@@ -268,7 +266,7 @@ func TestStartPaneItemFilePreviewSessionAndSlotRouting(t *testing.T) {
 	})
 	h.resetPanelToStart()
 	h.app.PluginsSignals().BumpStartPane()
-	h.app.Signals.Notify(kit.DomainPanel)
+	h.app.PanelSignals().BumpFrame()
 	h.settle()
 
 	if err := h.tester.Click("打开插件槽位"); err != nil {

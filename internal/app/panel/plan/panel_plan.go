@@ -83,7 +83,9 @@ func (a *view) openPlanPanel(sessionID, reqID, title, filePath, md string) {
 	} else {
 		a.notifyPersistNeeded(ref.ID)
 	}
-	a.app.Signals.Notify(kit.DomainPanel)
+	a.app.PanelSignals().BumpPlan()
+	a.app.PanelSignals().BumpTabMeta()
+	a.app.PanelSignals().BumpFrame()
 }
 
 func (a *view) loadPlanContentIfNeeded(tabID int, st *TabState) {
@@ -122,12 +124,12 @@ func (a *view) loadPlanContentIfNeeded(tabID int, st *TabState) {
 			if err != nil {
 				log.Printf("plume: async read plan file %q failed: %v", path, err)
 				a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-				a.app.Signals.Notify(kit.DomainPanel)
+				a.app.PanelSignals().BumpPlan()
 				a.notifyPopoutWindows()
 				return
 			}
 			st.Markdown = string(raw)
-			a.app.Signals.Notify(kit.DomainPanel)
+			a.app.PanelSignals().BumpPlan()
 			a.notifyPopoutWindows()
 		})
 	})
@@ -142,12 +144,12 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 	pal := theme.Reader()
 	a.app.AgentRuntime.Workflow.EnsureInit()
 	plans := a.app.AgentRuntime.Workflow.Plans
-	panelRev := a.app.Signals.Signal(kit.DomainPanel)
+	panelRev := a.app.PanelSignals().PlanRev
 	chatRev := a.app.Signals.Signal(kit.DomainChat)
 	localRev := ui.NewSignal[uint64](0)
 	bump := func() {
 		localRev.Set(localRev.Peek() + 1)
-		a.app.Signals.Notify(kit.DomainPanel)
+		a.app.PanelSignals().BumpPlan()
 	}
 	resolveTabSessionID := func() string {
 		if sid := tabSessionID(a.host.tabState(tabID)); sid != "" {
@@ -219,7 +221,8 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 		}
 		if st := a.host.tabState(tabID); st != nil && strings.TrimSpace(st.Title) != goal {
 			st.Title = goal
-			a.app.Signals.Notify(kit.DomainPanel)
+			a.app.PanelSignals().BumpPlan()
+			a.app.PanelSignals().BumpTabMeta()
 		}
 	}
 	ui.Watch(func() string {

@@ -17,6 +17,7 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
@@ -123,4 +124,9 @@ func (s *Controller) HasActiveChatTitle() bool {
 	return s.App.CurrentID != "" ||
 		(s.App.Draft != nil && len(s.App.Draft.Messages) > 0) ||
 		s.App.CurrentProject() != nil
+}
+
+func notifySessionNavDomains(a *state.App) {
+	a.PanelSignals().BumpFrame()
+	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar)
 }

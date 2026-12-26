@@ -59,6 +59,7 @@ func (a *view) openFilesPanelFor(cwd string, extra []string) {
 	a.rebindFilesPanel(st, cwd, extra, created)
 	a.notifyPersist(ref.ID)
 	a.notifyPanel()
+	a.notifyTabMetaAndFrame()
 }
 
 func (a *view) rebindFilesPanel(st *TabState, cwd string, extra []string, force bool) {
@@ -119,6 +120,9 @@ func (a *view) rebindFilesPanel(st *TabState, cwd string, extra []string, force 
 	}
 	if strings.TrimSpace(st.Query) != "" {
 		a.runFilesSearch(st)
+	}
+	if !same && a.app != nil {
+		a.app.PanelSignals().BumpTabMeta()
 	}
 	a.notifyPanel()
 }
@@ -316,7 +320,7 @@ func (a *view) loadFileTreeDir(st *TabState, node *FileTreeNode, openPaths map[s
 			node.Loaded = true
 			if err != nil {
 				node.LoadErr = err.Error()
-				a.notifyPanel()
+				a.notifyForState(st)
 				return
 			}
 			// 按路径复用已有节点指针并保留目录折叠/已加载态，防止后台刷新重建正在重命名或拖拽的列表行。
@@ -344,7 +348,7 @@ func (a *view) loadFileTreeDir(st *TabState, node *FileTreeNode, openPaths map[s
 					}
 				}
 			}
-			a.notifyPanel()
+			a.notifyForState(st)
 			a.notifyPopoutWindows()
 		})
 	}()

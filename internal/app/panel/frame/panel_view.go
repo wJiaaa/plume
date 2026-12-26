@@ -149,7 +149,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 		return fn != nil && fn()
 	}
 	metricsMemo := ui.NewMemo(func() panelLiveMetrics {
-		_ = c.app.Signals.Watch(kit.DomainPanel)
+		_ = c.app.PanelSignals().WatchFrame()
 		innerW := readF(live.InnerPanelW)
 		pp := readF(live.PanelProgress)
 		mp := readF(live.MaxProgress)
@@ -256,7 +256,8 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 			// 视频/图片预览在普通面板开合期间实时跟随 panel-shell 实宽并配合柔和淡入淡出，
 			// 避免固定终态宽被外层硬竖切「拉门帘」（大播放键与控制条削半）；文本/代码/终端仍保持定宽防逐帧重排。
 			bodyModeMemo := ui.NewMemo(func() [2]bool {
-				_ = c.app.Signals.Watch(kit.DomainPanel)
+				pSig := c.app.PanelSignals()
+				_, _ = pSig.WatchFrame(), pSig.WatchPreview()
 				tab, ok := c.displayActiveTab()
 				if !ok {
 					return [2]bool{false, true}
@@ -278,7 +279,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 					return panelBodySlideAlpha(m.width, m.panelProgress, m.panelOpen, bm[0], bm[1])
 				}),
 			).IgnoreInput(func() bool {
-				_ = c.app.Signals.Watch(kit.DomainPanel)
+				_ = c.app.PanelSignals().WatchFrame()
 				return !c.IsPanelOpen()
 			}).OnFileDrop(c.handlePanelChromeDrop)
 			theme.RepaintOn(body, pal)
@@ -290,7 +291,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 					kind  state.PanelTabKind
 				}
 				readSwitchKey := func() panelTabSwitchKey {
-					_ = c.app.Signals.Watch(kit.DomainPanel)
+					_ = c.app.PanelSignals().WatchFrame()
 					open := c.IsPanelOpen()
 					tab, ok := c.ActiveTab()
 					if !ok {
@@ -397,7 +398,7 @@ func (c *Controller) buildPanelPane(bodyW, frozenTermW func() float32) {
 		c.scheduleReconcileCatalog()
 	})
 	ui.DynamicOn(func() panelPaneIdentity {
-		_ = c.app.Signals.Watch(kit.DomainPanel)
+		_ = c.app.PanelSignals().WatchFrame()
 		_ = c.app.PluginsSignals().WatchCatalog()
 		panelOpen := c.IsPanelOpen()
 		tab, ok := c.displayActiveTab()

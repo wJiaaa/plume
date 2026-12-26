@@ -43,6 +43,9 @@ func (c *Controller) ActivateScope(scope statewf.PanelOwnerKey) {
 		}
 		c.syncStageNavPanelSummary()
 		c.syncStageGeometry()
+		if c.app != nil {
+			c.app.PanelSignals().BumpFrame()
+		}
 		return
 	}
 
@@ -54,6 +57,9 @@ func (c *Controller) ActivateScope(scope statewf.PanelOwnerKey) {
 	}
 	c.syncStageNavPanelSummary()
 	c.syncStageGeometry()
+	if c.app != nil {
+		c.app.PanelSignals().BumpFrame()
+	}
 }
 
 // ensureHydratedLayout 确保目标作用域已完成 preferences.json 首次单轨恢复，
@@ -496,15 +502,24 @@ func (c *Controller) PreserveSplitOpenState(prevOpen, enteringSplit bool) {
 			c.setTabVisible(act, false)
 		}
 		c.syncStageNavPanelSummary()
+		if c.app != nil {
+			c.app.PanelSignals().BumpFrame()
+		}
 		return
 	}
 	if act, ok := c.activeTabInLayout(layout); ok {
 		c.setTabVisible(act, true)
 		c.syncStageNavPanelSummary()
+		if c.app != nil {
+			c.app.PanelSignals().BumpFrame()
+		}
 		return
 	}
 	c.appendStartTab(layout)
 	c.syncStageNavPanelSummary()
+	if c.app != nil {
+		c.app.PanelSignals().BumpFrame()
+	}
 }
 
 // CloseAll 彻底释放全部停靠与弹出面板标签占用的活资源（供应用退出或测试清理调用）。

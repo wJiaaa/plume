@@ -500,3 +500,86 @@ func (s *SettingsModelsState) WatchExportConfirm() bool {
 func (s *SettingsModelsState) SetExportConfirm(open bool) {
 	s.setOverlayBool(&s.ExportConfirm, &s.exportConfirmSig, open)
 }
+
+// WatchTerminalClose 响应式订阅本窗口运行中终端关闭二次确认弹窗状态指针。
+func (c *ConfirmDialogsUIState) WatchTerminalClose() *TerminalCloseConfirmState {
+	if c == nil {
+		return nil
+	}
+	return watchLazySignal(&c.terminalCloseSig, c.TerminalClose)
+}
+
+// SetTerminalClose 在主线程更新本窗口运行中终端关闭二次确认弹窗状态并同步原生信号。
+func (c *ConfirmDialogsUIState) SetTerminalClose(st *TerminalCloseConfirmState) {
+	if c != nil {
+		setLazySignal(&c.TerminalClose, &c.terminalCloseSig, st)
+	}
+}
+
+// PeekTerminalRename 非追踪读取本窗口终端标签重命名弹窗状态指针（零信号订阅）。
+func (c *ConfirmDialogsUIState) PeekTerminalRename() *TerminalRenameState {
+	if c == nil {
+		return nil
+	}
+	return c.terminalRename
+}
+
+// WatchTerminalRename 响应式订阅本窗口终端标签重命名弹窗状态指针。
+func (c *ConfirmDialogsUIState) WatchTerminalRename() *TerminalRenameState {
+	if c == nil {
+		return nil
+	}
+	return watchLazySignal(&c.terminalRenameSig, c.terminalRename)
+}
+
+// SetTerminalRename 在主线程更新本窗口终端标签重命名弹窗状态并同步原生信号。
+func (c *ConfirmDialogsUIState) SetTerminalRename(st *TerminalRenameState) {
+	if c != nil {
+		setLazySignal(&c.terminalRename, &c.terminalRenameSig, st)
+	}
+}
+
+// WatchFileDelete 响应式订阅本窗口文件永久删除确认弹窗状态指针。
+func (c *ConfirmDialogsUIState) WatchFileDelete() *FileDeleteConfirmState {
+	if c == nil {
+		return nil
+	}
+	return watchLazySignal(&c.fileDeleteSig, c.FileDelete)
+}
+
+// SetFileDelete 在主线程更新本窗口文件永久删除确认弹窗状态并同步原生信号。
+func (c *ConfirmDialogsUIState) SetFileDelete(st *FileDeleteConfirmState) {
+	if c != nil {
+		setLazySignal(&c.FileDelete, &c.fileDeleteSig, st)
+	}
+}
+
+// WatchFileConflict 响应式订阅本窗口文件同名冲突替换确认弹窗状态指针。
+func (c *ConfirmDialogsUIState) WatchFileConflict() *FileConflictConfirmState {
+	if c == nil {
+		return nil
+	}
+	return watchLazySignal(&c.fileConflictSig, c.FileConflict)
+}
+
+// SetFileConflict 在主线程更新本窗口文件同名冲突替换确认弹窗状态并同步原生信号。
+func (c *ConfirmDialogsUIState) SetFileConflict(st *FileConflictConfirmState) {
+	if c != nil {
+		setLazySignal(&c.FileConflict, &c.fileConflictSig, st)
+	}
+}
+
+// HasFilesConfirmOpen 非追踪报告本窗口是否存在文件永久删除或同名冲突替换确认弹窗（零信号订阅）。
+func (c *ConfirmDialogsUIState) HasFilesConfirmOpen() bool {
+	return c != nil && ((c.FileDelete != nil && len(c.FileDelete.Paths) > 0) || c.FileConflict != nil)
+}
+
+// WatchFilesConfirmOpen 无短路订阅文件永久删除与同名冲突替换原生信号并报告是否打开。
+func (c *ConfirmDialogsUIState) WatchFilesConfirmOpen() bool {
+	if c == nil {
+		return false
+	}
+	dc := c.WatchFileDelete()
+	fc := c.WatchFileConflict()
+	return (dc != nil && len(dc.Paths) > 0) || fc != nil
+}

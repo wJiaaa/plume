@@ -577,3 +577,17 @@ func (a *App) PanelSessionCWD() string { return a.SessionCWD(a.PanelSessionID())
 
 // PanelProject 返回右侧面板跟随的会话所属的项目；借用作用域时是选中项目对应的 Plume 项目。
 func (a *App) PanelProject() *project.Project { return a.ProjectForSession(a.PanelSessionID()) }
+
+// PanelReactiveSignals 透传 state/workflow 面板域 8 信号细粒度响应式信号类型。
+type PanelReactiveSignals = statewf.PanelReactiveSignals
+
+// PanelSignals 惰性创建并返回右侧面板域 8 个细粒度主线程响应式信号集合。
+func (a *App) PanelSignals() *PanelReactiveSignals {
+	if a == nil {
+		return nil
+	}
+	if a.AgentRuntime.PanelReactive == nil {
+		a.AgentRuntime.PanelReactive = statewf.NewPanelReactiveSignals()
+	}
+	return a.AgentRuntime.PanelReactive
+}

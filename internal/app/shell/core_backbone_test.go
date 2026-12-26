@@ -393,7 +393,8 @@ func TestGitPanelInspectDiffStageAndCommit(t *testing.T) {
 		return !h.tester.HasText(locales.In("zh-Hans").GitDiffLoading())
 	})
 	h.app.Prefs.SetDiffSplit(true)
-	h.app.Signals.Notify(kit.DomainPanel)
+	h.app.PanelSignals().BumpGit()
+	h.app.PanelSignals().BumpFrame()
 	h.tester.Frame()
 
 	// 点击分区头「全部暂存」并通过提交弹窗提交。
@@ -732,7 +733,6 @@ func TestComposerWorkspaceTrayProjectBranchAndChanges(t *testing.T) {
 	}
 	h.setPanelOpen(false)
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainPanel)
 	h.settle()
 
 	// 加载分支列表并切换到 dev 分支，验证工作区 Git 状态同步更新。

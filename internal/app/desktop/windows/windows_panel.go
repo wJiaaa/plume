@@ -13,7 +13,6 @@ import (
 	"plume/internal/app/desktop/overlays"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -144,7 +143,7 @@ func (a *view) popoutPanelTab(tabID int) {
 		}
 		a.app.BumpPanelGeom()
 		a.app.SyncStageNav()
-		a.app.Signals.Notify(kit.DomainPanel)
+		a.app.PanelSignals().BumpFrame()
 		return
 	}
 	if a.effectivePopoutOS() == "windows" {
@@ -181,12 +180,11 @@ func (a *view) popoutPanelTab(tabID int) {
 					closeTitle = host.PanelTabLabel(pw.TabRef, locales.In(locales.ActiveLocale()))
 				}
 				mainWin := a.app.MainWindow()
-				mainWin.Confirms.TerminalClose = &state.TerminalCloseConfirmState{
+				mainWin.Confirms.SetTerminalClose(&state.TerminalCloseConfirmState{
 					TabID: pw.TabRef.ID,
 					Title: closeTitle,
-				}
-				mainWin.SyncConfirmDialogSignals()
-				a.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
+				})
+				a.app.PanelSignals().BumpPanelModal()
 				if a.app.Host.FocusMainWindow != nil {
 					a.app.Host.FocusMainWindow()
 				}
@@ -212,12 +210,14 @@ func (a *view) popoutPanelTab(tabID int) {
 					host.ClosePanelTab(pw.TabRef.ID, true)
 				}
 			}
-			a.app.Signals.Notify(kit.DomainPanel, kit.DomainOverlays)
+			pSig := a.app.PanelSignals()
+			pSig.BumpFrame()
+			pSig.BumpPanelModal()
 		})
 	})
 	a.app.BumpPanelGeom()
 	a.app.SyncStageNav()
-	a.app.Signals.Notify(kit.DomainPanel)
+	a.app.PanelSignals().BumpFrame()
 }
 
 func (a *view) removePanelWindow(target *PanelPopoutWindow) {
@@ -255,7 +255,9 @@ func (a *view) closePanelWindow(pw *PanelPopoutWindow, disposeTab bool) {
 	if disposeTab && a.host.ClosePanelTab != nil {
 		a.host.ClosePanelTab(pw.TabRef.ID, true)
 	}
-	a.app.Signals.Notify(kit.DomainPanel, kit.DomainOverlays)
+	pSig := a.app.PanelSignals()
+	pSig.BumpFrame()
+	pSig.BumpPanelModal()
 }
 
 func (a *view) dockPanelWindow(pw *PanelPopoutWindow) {
@@ -295,7 +297,7 @@ func (a *view) dockPanelWindow(pw *PanelPopoutWindow) {
 	}
 	a.app.BumpPanelGeom()
 	a.app.SyncStageNav()
-	a.app.Signals.Notify(kit.DomainPanel)
+	a.app.PanelSignals().BumpFrame()
 	a.notifyAndFocusMainWindow()
 }
 
@@ -407,8 +409,8 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 			}
 		})
 		a.mountPopoutCaptionButtons(fmt.Sprintf("pw-%d", pw.ID), pw.Win, headerHFn, func() bool {
-			a.app.Signals.Watch(kit.DomainPanel)
-			a.app.Signals.Watch(kit.DomainOverlays)
+			pSig := a.app.PanelSignals()
+			_, _, _ = pSig.WatchFrame(), pSig.WatchGit(), pSig.WatchPanelModal()
 			return a.host.PanelTabHasGitDialog != nil && a.host.PanelTabHasGitDialog(pw.TabRef.ID)
 		}, maxSig)
 	})

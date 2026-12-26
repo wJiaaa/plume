@@ -36,7 +36,7 @@ func openNamedTerminalTab(t *testing.T, h *harness, title string) statewf.PanelT
 		t.Fatalf("新建终端标签 %q 失败", title)
 	}
 	panelterminal.OpenRenameDialog(&h.app.App, &h.app.panels.terminal, ref.ID)
-	h.app.MainWindow().Confirms.TerminalRename.Draft = title
+	h.app.MainWindow().Confirms.PeekTerminalRename().Draft = title
 	panelterminal.CommitTerminalRename(&h.app.App, &h.app.panels.terminal)
 	h.app.panelCtrl.PersistScope(h.app.CurrentID)
 	return ref

@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
 )
@@ -194,14 +193,12 @@ func (a *view) moveOrCopyFilePaths(st *TabState, srcs []string, dstDir string, c
 					return false
 				}
 				a.host.setConfirmConflictTab(windowScopeID(win), st)
-				win.Confirms.FileConflict = &state.FileConflictConfirmState{
+				win.Confirms.SetFileConflict(&state.FileConflictConfirmState{
 					Srcs:   append([]string(nil), srcs...),
 					DstDir: dstDir,
 					Cut:    cut,
 					Name:   filepath.Base(dst),
-				}
-				win.SyncConfirmDialogSignals()
-				a.app.Signals.Notify(kit.DomainOverlays)
+				})
 				if a.app.RT != nil && a.app.RT.HasDispatch() {
 					a.app.RT.Dispatch(func() {})
 				}
@@ -320,9 +317,7 @@ func (a *view) requestPermanentDeleteFiles(st *TabState, paths []string) {
 		return
 	}
 	a.host.setConfirmDeleteTab(windowScopeID(win), st)
-	win.Confirms.FileDelete = &state.FileDeleteConfirmState{Paths: valid}
-	win.SyncConfirmDialogSignals()
-	a.app.Signals.Notify(kit.DomainOverlays)
+	win.Confirms.SetFileDelete(&state.FileDeleteConfirmState{Paths: valid})
 	if a.app.RT != nil && a.app.RT.HasDispatch() {
 		a.app.RT.Dispatch(func() {})
 	}
@@ -347,9 +342,7 @@ func (a *view) confirmPermanentDeleteFilesFor(win *state.WindowScope) {
 	if dc == nil {
 		return
 	}
-	win.Confirms.FileDelete = nil
-	win.SyncConfirmDialogSignals()
-	a.app.Signals.Notify(kit.DomainOverlays)
+	win.Confirms.SetFileDelete(nil)
 	roots := a.allowedFilesRoots(st)
 	valid := make([]string, 0, len(dc.Paths))
 	for _, p := range dc.Paths {

@@ -16,7 +16,6 @@ import (
 	panelterminal "plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/delivery"
@@ -332,7 +331,7 @@ func OpenSubagentTask(
 		}
 	}
 	a.PluginsSignals().BumpUIMount()
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpFrame()
 	return ref, tid, true
 }
 
@@ -384,7 +383,7 @@ func ToggleSubagentPanel(
 				toggleShortcut(kind)
 			}
 			a.PluginsSignals().BumpUIMount()
-			a.Signals.Notify(kit.DomainPanel)
+			a.PanelSignals().BumpFrame()
 			return
 		}
 	}
@@ -412,7 +411,7 @@ func ToggleSubagentPanel(
 			binder.BindTab(existing.ID, sid, tid)
 		}
 		a.PluginsSignals().BumpUIMount()
-		a.Signals.Notify(kit.DomainPanel)
+		a.PanelSignals().BumpFrame()
 		return
 	}
 	if sid == "" {

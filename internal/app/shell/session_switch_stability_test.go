@@ -354,7 +354,6 @@ func TestSessionSwitchSameSessionAnimationsIntact(t *testing.T) {
 	}
 	h.setPanelOpen(false)
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainPanel)
 	for range 5 {
 		h.tester.Frame()
 	}

@@ -26,6 +26,7 @@ func (a *view) preparePreviewFileTree(st *TabState, cwd string, extra []string, 
 	if st == nil {
 		return
 	}
+	st.isPreviewTree = true
 	cleanCWD := ""
 	if cwd != "" {
 		cleanCWD = filepath.Clean(cwd)
@@ -66,7 +67,7 @@ func (a *view) preparePreviewFileTree(st *TabState, cwd string, extra []string, 
 		for _, root := range st.Roots {
 			a.loadFileTreeDir(st, root, openPaths)
 		}
-		a.notifyPanel()
+		a.notifyPanelModal()
 		return
 	}
 
@@ -84,7 +85,7 @@ func (a *view) preparePreviewFileTree(st *TabState, cwd string, extra []string, 
 		st.Roots = append(st.Roots, node)
 		a.loadFileTreeDir(st, node, openPaths)
 	}
-	a.notifyPanel()
+	a.notifyPanelModal()
 }
 
 func collectAncestorDirs(cwd string, extra []string, openPath string) map[string]bool {
@@ -138,7 +139,7 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *TabState, openPath str
 	}
 	c := ui.Current()
 	pal := theme.Reader()
-	panelRev := a.app.Signals.Signal(kit.DomainPanel)
+	panelRev := a.app.PanelSignals().PanelModalRev
 
 	syncSearchQuery := func() {
 		if st.Query != st.PrevQuery {
@@ -249,7 +250,7 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *TabState, openPath str
 								if it.IsDir {
 									if curNode := findFileTreeNode(st.Roots, nodePath); curNode != nil {
 										model.setDirOpen(curNode, !curNode.Open)
-										a.notifyPanel()
+										a.notifyPanelModal()
 									}
 									if treeEl != nil && treeEl.Valid() {
 										treeEl.Focus()
@@ -310,7 +311,7 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *TabState, openPath str
 						if it.IsDir {
 							if curNode := findFileTreeNode(st.Roots, it.Path); curNode != nil {
 								model.setDirOpen(curNode, !curNode.Open)
-								a.notifyPanel()
+								a.notifyPanelModal()
 							}
 							return
 						}

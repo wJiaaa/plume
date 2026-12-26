@@ -41,9 +41,10 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 					}
 					s.TryFlushPendingDoneNotify(sid, title, locales.AppNotifyReplyDone())
 				}
-				// 「后台任务」面板跟着面板域刷新：后台任务起停、晋升常驻都要让它（含群面板的汇总）跟上。
+				// 「后台任务」面板跟着面板框架信号刷新：后台任务起停、晋升常驻都要让它（含群面板的汇总）跟上。
 				s.BumpBgJobsAndWakeupsRev()
-				notifyDomains(s, kit.DomainChat, kit.DomainSidebar, kit.DomainPanel)
+				s.PanelSignals().BumpFrame()
+				notifyDomains(s, kit.DomainChat, kit.DomainSidebar)
 			})
 		}
 	}
@@ -340,7 +341,9 @@ func clearRunningScriptForTab(s *state.App, sessionID, tabID string) {
 		delete(s.AgentRuntime.RunningScripts, sessionID)
 		s.BumpRunningScriptsRev()
 		s.SyncKeepAwake()
-		notifyDomains(s, kit.DomainPanel, kit.DomainComposer, kit.DomainOverlays)
+		s.PanelSignals().BumpFrame()
+		s.PanelSignals().BumpTerminal()
+		notifyDomains(s, kit.DomainComposer, kit.DomainOverlays)
 	}
 }
 
@@ -412,7 +415,9 @@ func RunProjectScript(s *state.App, h *Host, sessionID, projectID, cwd, scriptID
 	}
 	s.BumpRunningScriptsRev()
 	s.SyncKeepAwake()
-	notifyDomains(s, kit.DomainPanel, kit.DomainComposer, kit.DomainOverlays)
+	s.PanelSignals().BumpFrame()
+	s.PanelSignals().BumpTerminal()
+	notifyDomains(s, kit.DomainComposer, kit.DomainOverlays)
 	if target.AutoOpenPreview && strings.TrimSpace(target.PreviewURL) != "" {
 		var openErr error
 		if h != nil && h.OpenURL != nil {
@@ -448,7 +453,9 @@ func StopProjectScript(s *state.App, sessionID, jobID string) {
 		}
 	}
 	clearRunningScriptForTab(s, sessionID, jobID)
-	notifyDomains(s, kit.DomainPanel, kit.DomainComposer, kit.DomainOverlays)
+	s.PanelSignals().BumpFrame()
+	s.PanelSignals().BumpTerminal()
+	notifyDomains(s, kit.DomainComposer, kit.DomainOverlays)
 }
 
 // RevealProjectScript 在 UI 主线程无死锁切换至指定会话项目脚本所在的托管终端标签。

@@ -182,7 +182,8 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 
 	// 2. 新对话 + 已选项目（Session=false, CWD=projDir）：新增展示 Git，其余需会话面板与已改弹窗的换肤工坊仍隐藏。
 	a.Prefs.SetSelectedProjectID("p1")
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpFrame()
+	a.PanelSignals().BumpTabMeta()
 	tester.Frame()
 	for _, shown := range []string{"Git", "终端"} {
 		if !tester.HasText(shown) {
@@ -203,7 +204,8 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	a.CurrentID = "s-noproj"
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-noproj"})
 	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpFrame()
+	a.PanelSignals().BumpTabMeta()
 	tester.Frame()
 	for _, shown := range []string{"终端", "后台任务", "侧边聊天", "子 Agent"} {
 		if !tester.HasText(shown) {
@@ -220,7 +222,8 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	a.CurrentID = "s-proj"
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-proj"})
 	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpFrame()
+	a.PanelSignals().BumpTabMeta()
 	tester.Frame()
 	for _, shown := range []string{"Git", "项目文件", "终端", "后台任务", "侧边聊天", "子 Agent"} {
 		if !tester.HasText(shown) {
@@ -237,7 +240,8 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 		t.Fatalf("期望打开 side-chat 顶层标签，实际=%+v ok=%v", sideTab, ok)
 	}
 	plug.metaByTab[sideTab.ID] = stateplugins.PanelTabMeta{Title: "排查接口耗时", Unread: true}
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpFrame()
+	a.PanelSignals().BumpTabMeta()
 	tester.Frame()
 	if dir := os.Getenv("PLUME_DUMP_VISUAL_DIR"); dir != "" {
 		dumpPNG(t, filepath.Join(dir, "panel_header_toplevel_sidechat_unread.png"), tester.Image())

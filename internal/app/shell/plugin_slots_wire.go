@@ -233,7 +233,8 @@ func (a *app) handlePluginStateChanged(pluginID string, enabled bool) {
 			a.Settings.SetSideChatSettings(modelID, enabled)
 		}
 		a.PluginsSignals().BumpCatalog()
-		a.Signals.Notify(kit.DomainSidebar, kit.DomainPanel)
+		a.PanelSignals().BumpFrame()
+		a.Signals.Notify(kit.DomainSidebar)
 		if !a.pluginPersistReady.Load() {
 			return
 		}

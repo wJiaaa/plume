@@ -115,7 +115,7 @@ func watchRev[T any](sig ui.Reader[uint64], read func() T) func() T {
 	}
 }
 
-func watchExternalRevision(rev *ui.Signal[uint64], syncFn func()) {
+func watchExternalRevision(rev ui.Reader[uint64], syncFn func()) {
 	if rev == nil || syncFn == nil {
 		return
 	}

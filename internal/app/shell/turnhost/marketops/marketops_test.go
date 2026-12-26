@@ -72,7 +72,8 @@ func TestMarketOpsNotifiesSignalsAndDecodesIcons(t *testing.T) {
 	sigExtHub := ps.ExtHubRev
 	sigOverlays := a.Signals.Signal(kit.DomainOverlays)
 	sigChat := a.Signals.Signal(kit.DomainChat)
-	sigPanel := a.Signals.Signal(kit.DomainPanel)
+	sigFrame := a.PanelSignals().FrameRev
+	sigTabMeta := a.PanelSignals().TabMetaRev
 	var syncHits int
 	deps := Deps{
 		SyncHubState: func() { syncHits++ },
@@ -152,9 +153,9 @@ func TestMarketOpsNotifiesSignalsAndDecodesIcons(t *testing.T) {
 	if !hasBmp || afterExtHub <= beforeExtHub || syncHits <= beforeSync {
 		t.Fatalf("LoadLocalBundleIconsAsync 应解码位图、触发 SyncHubState 并递增信号: hasBmp=%v rev=%d->%d sync=%d->%d", hasBmp, beforeExtHub, afterExtHub, beforeSync, syncHits)
 	}
-	if sigChat.Peek() != 0 || sigPanel.Peek() != 0 || ps.CatalogRev.Peek() != 0 || ps.LightSlotsRev.Peek() != 0 {
-		t.Fatalf("市场操作不应触发无关 DomainChat/DomainPanel/CatalogRev/LightSlotsRev 广播，got chat=%d panel=%d catalog=%d light=%d",
-			sigChat.Peek(), sigPanel.Peek(), ps.CatalogRev.Peek(), ps.LightSlotsRev.Peek())
+	if sigChat.Peek() != 0 || sigFrame.Peek() != 0 || sigTabMeta.Peek() != 0 || ps.CatalogRev.Peek() != 0 || ps.LightSlotsRev.Peek() != 0 {
+		t.Fatalf("市场操作不应触发无关 DomainChat/FrameRev/TabMetaRev/CatalogRev/LightSlotsRev 广播，got chat=%d frame=%d tabMeta=%d catalog=%d light=%d",
+			sigChat.Peek(), sigFrame.Peek(), sigTabMeta.Peek(), ps.CatalogRev.Peek(), ps.LightSlotsRev.Peek())
 	}
 
 	// 4. 仅存在 icon.svg 时应解析写入 IconSVGs 并触发 SyncHubState。

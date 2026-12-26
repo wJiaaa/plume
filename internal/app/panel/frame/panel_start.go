@@ -10,7 +10,6 @@ import (
 	"plume/internal/app/panel/frame/startpane"
 	"plume/internal/app/panel/git"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
@@ -72,8 +71,8 @@ type startOverlayKey struct {
 
 func (c *Controller) buildStartPaneOverlays() {
 	ui.DynamicOn(func() startOverlayKey {
-		_ = c.app.Signals.Watch(kit.DomainOverlays)
-		_ = c.app.PluginsSignals().WatchCatalog()
+		pSig := c.app.PanelSignals()
+		_, _, _ = pSig.WatchPanelModal(), pSig.WatchFrame(), c.app.PluginsSignals().WatchCatalog()
 		if !c.startPane.HasOpenMenu() || !c.IsPanelOpen() {
 			return startOverlayKey{}
 		}
@@ -273,11 +272,15 @@ func (c *Controller) prepareStartPaneView(
 	}
 	uiCtx := ui.Current()
 	host := startpane.Host{
-		Revision: c.app.Signals.Signal(kit.DomainPanel),
+		Revision: c.app.PanelSignals().FrameRev,
 		OnNotify: func() {
-			c.app.Signals.Notify(kit.DomainPanel)
-			// 延后到同帧 Post 通知浮层域，确保 startpane 内按钮因 active 态重建写回新 Ref 后再挂载 Popover 锚点。
-			uiCtx.Post(func() { c.app.Signals.Notify(kit.DomainOverlays) })
+			c.app.PanelSignals().BumpFrame()
+			// 延后到同帧 Post 通知面板浮层信号，确保 startpane 内按钮因 active 态重建写回新 Ref 后再挂载 Popover 锚点。
+			if uiCtx != nil {
+				uiCtx.Post(func() { c.app.PanelSignals().BumpPanelModal() })
+			} else {
+				c.app.PanelSignals().BumpPanelModal()
+			}
 		},
 		IsSectionHidden: func(id startpane.SectionID) bool {
 			return c.app.Prefs.StartPanePrefs().IsSectionHidden(string(id))
@@ -286,13 +289,13 @@ func (c *Controller) prepareStartPaneView(
 			next := c.app.Prefs.StartPanePrefs().ToggleSectionHidden(string(id))
 			c.app.Prefs.SetStartPane(&next)
 			c.app.SavePreferences()
-			c.app.Signals.Notify(kit.DomainPanel)
+			c.app.PanelSignals().BumpFrame()
 		},
 		ShowAllSections: func() {
 			next := c.app.Prefs.StartPanePrefs().ShowAllSections()
 			c.app.Prefs.SetStartPane(&next)
 			c.app.SavePreferences()
-			c.app.Signals.Notify(kit.DomainPanel)
+			c.app.PanelSignals().BumpFrame()
 		},
 		HiddenCount: func() int {
 			return c.app.Prefs.StartPanePrefs().HiddenCount()

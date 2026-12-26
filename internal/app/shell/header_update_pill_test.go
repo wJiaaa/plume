@@ -245,7 +245,7 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	panelframe.SetPanelMaximized(&h.app.panels.frame, true)
 	h.app.BumpUpd()
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainOverlays)
+	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 	pillMax, okMax := h.tester.Find("更新 v0.4.2")
 	if !okMax {
@@ -261,7 +261,6 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	dumpHeaderUpdateShot(t, h, "h02c_panel_maximized_light")
 	panelframe.SetPanelMaximized(&h.app.panels.frame, false)
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainPanel)
 	h.settle()
 
 	// 4. 切至独立页（插件市场）：点击胶囊展开精简浮层，确认无重复标题与冗长灰条，且 Hover 胶囊不再叠出 Tooltip。

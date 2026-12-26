@@ -424,15 +424,18 @@ func TestGitPanelRefreshGenerationFenceAndAbandonBusy(t *testing.T) {
 		}
 
 		composerBefore := a.Signals.Signal(kit.DomainComposer).Peek()
-		overlaysBefore := a.Signals.Signal(kit.DomainOverlays).Peek()
+		panelModalBefore := a.PanelSignals().PanelModalRev.Peek()
+		gitBefore := a.PanelSignals().GitRev.Peek()
 		leaf.Dispose(2)
 		cbPanel()
 
 		if a.GitStatusBusyFor(repo) {
 			t.Fatal("被 Dispose 的覆盖 panel_git 探测必须释放 GitStatusBusy，避免永久卡死")
 		}
-		if a.Signals.Signal(kit.DomainComposer).Peek() == composerBefore || a.Signals.Signal(kit.DomainOverlays).Peek() == overlaysBefore {
-			t.Fatal("释放滞留 GitStatusBusy 后应通知 DomainComposer 与 DomainOverlays")
+		if a.Signals.Signal(kit.DomainComposer).Peek() == composerBefore ||
+			a.PanelSignals().PanelModalRev.Peek() == panelModalBefore ||
+			a.PanelSignals().GitRev.Peek() == gitBefore {
+			t.Fatal("释放滞留 GitStatusBusy 后应通知 DomainComposer、PanelModalRev 与 GitRev")
 		}
 	})
 
@@ -465,7 +468,8 @@ func TestGitPanelRefreshGenerationFenceAndAbandonBusy(t *testing.T) {
 		}
 
 		composerBefore := a.Signals.Signal(kit.DomainComposer).Peek()
-		overlaysBefore := a.Signals.Signal(kit.DomainOverlays).Peek()
+		panelModalBefore := a.PanelSignals().PanelModalRev.Peek()
+		gitBefore := a.PanelSignals().GitRev.Peek()
 		cbErr()
 
 		if st.ErrText == "" {
@@ -474,8 +478,10 @@ func TestGitPanelRefreshGenerationFenceAndAbandonBusy(t *testing.T) {
 		if a.GitStatusBusyFor(repo) {
 			t.Fatal("报错的覆盖 panel_git 探测必须释放 GitStatusBusy")
 		}
-		if a.Signals.Signal(kit.DomainComposer).Peek() == composerBefore || a.Signals.Signal(kit.DomainOverlays).Peek() == overlaysBefore {
-			t.Fatal("报错分支释放 GitStatusBusy 后应通知 DomainComposer 与 DomainOverlays")
+		if a.Signals.Signal(kit.DomainComposer).Peek() == composerBefore ||
+			a.PanelSignals().PanelModalRev.Peek() == panelModalBefore ||
+			a.PanelSignals().GitRev.Peek() == gitBefore {
+			t.Fatal("报错分支释放 GitStatusBusy 后应通知 DomainComposer、PanelModalRev 与 GitRev")
 		}
 	})
 

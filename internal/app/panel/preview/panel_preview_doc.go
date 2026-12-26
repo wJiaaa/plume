@@ -177,7 +177,9 @@ func (a *view) openMemoryDocumentPreview(sessionID, docID, name string, data []b
 		}
 		a.app.SyncStageNavPanelSummary(panelSID, true, cur.PanelMax)
 		a.app.BumpPanelGeom()
-		a.app.Signals.Notify(kit.DomainPanel)
+		a.app.PanelSignals().BumpPreview()
+		a.app.PanelSignals().BumpTabMeta()
+		a.app.PanelSignals().BumpFrame()
 	}
 	return nil
 }
@@ -258,7 +260,7 @@ func (a *view) loadMemoryDocumentPreview(tabID int, st *TabState, sessionID stri
 			st.Mode = ModeDocument
 		}
 		st.ContentGen++
-		a.app.Signals.Notify(kit.DomainPanel)
+		a.app.PanelSignals().BumpPreview()
 		a.notifyPopoutWindows()
 	}
 

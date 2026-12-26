@@ -27,7 +27,7 @@ import (
 
 func (a *view) buildGitBrokenRepoEmpty(tabID int, st *TabState) {
 	pal := theme.Reader()
-	panelRev := a.app.Signals.Signal(kit.DomainPanel)
+	panelRev := a.app.PanelSignals().GitRev
 	kit.PanelPlaceholder(kit.PlaceholderSpec{
 		Key:      fmt.Sprintf("git-broken-%d", tabID),
 		Icon:     icons.CircleAlert,
@@ -200,8 +200,8 @@ func gitRepoPickerEntries(st *TabState, baseCWD string) []gitRepoPickerEntry {
 
 func (a *view) buildGitRepoPickerPopover(tabID int, st *TabState) {
 	overlay.PopoverHost(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainPanel)
+		_ = a.app.PanelSignals().WatchPanelModal()
+		_ = a.app.PanelSignals().WatchGit()
 		return st.RepoMenuOpen && (len(st.Worktrees) > 1 || len(st.SubRepos) > 1)
 	}, func() {
 		entries := gitRepoPickerEntries(st, ui.Untrack(a.app.PanelSessionCWD))
@@ -242,7 +242,7 @@ func (a *view) buildGitRepoPickerPopover(tabID int, st *TabState) {
 						Selected: func() bool { return selected },
 						OnClick: func() {
 							st.RepoMenuOpen = false
-							a.app.Signals.Notify(kit.DomainOverlays)
+							a.app.PanelSignals().BumpPanelModal()
 							if !selected {
 								a.switchGitPanelCWD(st, entry.Path)
 								a.notifyPersistNeeded(tabID)
@@ -275,7 +275,7 @@ func (a *view) buildGitDiscardConfirmDialog(tabID int, st *TabState) {
 			OnCancel:     a.onOverlayAction(func() { st.DiscardConfirm = nil }),
 			OnConfirm: func() {
 				st.DiscardConfirm = nil
-				a.app.Signals.Notify(kit.DomainOverlays)
+				a.app.PanelSignals().BumpPanelModal()
 				a.runGitMutation(st, locales.GitDiscardChange(), func(ctx context.Context, root string) error {
 					return gitutil.Discard(ctx, root, dc)
 				}, nil)
@@ -303,7 +303,7 @@ func (a *view) buildGitDeleteBranchConfirmDialog(tabID int, st *TabState) {
 			OnCancel:     a.onOverlayAction(func() { st.DeleteBranchConfirm = "" }),
 			OnConfirm: func() {
 				st.DeleteBranchConfirm = ""
-				a.app.Signals.Notify(kit.DomainOverlays)
+				a.app.PanelSignals().BumpPanelModal()
 				a.runGitMutation(st, locales.GitBranchesDelete(), func(ctx context.Context, root string) error {
 					return gitutil.DeleteBranch(ctx, root, branch)
 				}, func() { a.loadGitBranches(st, true) })
@@ -376,7 +376,8 @@ func (a *view) populateEnvironmentGitHost(host *envview.Host, cwd string) {
 	}
 	host.GitBranches = func() *gitutil.BranchList {
 		_ = a.app.Signals.Watch(kit.DomainComposer)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.PanelSignals().WatchPanelModal()
+		_ = a.app.PanelSignals().WatchGit()
 		return readBranches()
 	}
 	host.OnRefreshGit = func(dir string) {
@@ -413,7 +414,7 @@ func (a *view) initEnvGitRepo(cwd string) {
 	}
 	win.EnvCard.GitWork.Initializing = true
 	win.EnvCard.Touch()
-	a.app.Signals.Notify(kit.DomainOverlays)
+	a.app.PanelSignals().BumpPanelModal()
 	lifeCtx := a.appLifeCtx()
 	go func() {
 		err := gitutil.InitRepo(lifeCtx, cwd)
@@ -422,7 +423,7 @@ func (a *view) initEnvGitRepo(cwd string) {
 			if err != nil {
 				a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(locales.GitInitRepo(), err.Error()), Type: "error"})
 				win.EnvCard.Touch()
-				a.app.Signals.Notify(kit.DomainOverlays)
+				a.app.PanelSignals().BumpPanelModal()
 				return
 			}
 			win.EnvCard.Touch()

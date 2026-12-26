@@ -33,8 +33,8 @@ func TestWorkspaceFileRefCacheMultiSlotZeroEviction(t *testing.T) {
 	if got := cache.SlotEvictions(); got != 0 {
 		t.Fatalf("双会话同帧交替查询不应发生任何驱逐，evictions=%d", got)
 	}
-	if len(cache.Entries) == 0 {
-		t.Fatal("Entries 镜像应保持非空以兼容既有诊断检查")
+	if cache.SlotEntries("/ws/a", "sess-a") == 0 || cache.SlotEntries("/ws/b", "sess-b") == 0 {
+		t.Fatal("双会话槽位应均保留已写入的文件签解析结果")
 	}
 
 	// 仅清理 /ws/a 不应影响 /ws/b 槽位。
@@ -46,10 +46,10 @@ func TestWorkspaceFileRefCacheMultiSlotZeroEviction(t *testing.T) {
 		t.Fatalf("ResetForCWD(/ws/a) 不应清除 /ws/b 槽位：ok=%v ref=%+v", ok, gotB)
 	}
 
-	// 全量 Reset 应清空全部槽位与兼容镜像。
+	// 全量 Reset 应清空全部槽位。
 	cache.Reset()
-	if cache.Entries != nil || cache.SlotCount() != 0 {
-		t.Fatalf("Reset 后应彻底清空槽位与 Entries：slots=%d entries=%v", cache.SlotCount(), cache.Entries)
+	if cache.SlotCount() != 0 || cache.SlotEntries("/ws/b", "sess-b") != 0 {
+		t.Fatalf("Reset 后应彻底清空槽位：slots=%d entries=%d", cache.SlotCount(), cache.SlotEntries("/ws/b", "sess-b"))
 	}
 }
 

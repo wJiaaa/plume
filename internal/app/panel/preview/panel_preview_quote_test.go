@@ -13,7 +13,6 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/ui/tokens/theme"
 )
@@ -320,7 +319,7 @@ func TestPreviewSelectionQuoteOverlayGuardAndPopoutRouting(t *testing.T) {
 
 	// 打开顶层浮层后划词浮条必须自动隐藏。
 	overlayOpen = true
-	a.Signals.Notify(kit.DomainOverlays)
+	a.PanelSignals().BumpPanelModal()
 	tester.Frame()
 	if _, found := tester.Find("引用到输入框"); found {
 		t.Fatal("主窗存在其他浮层时划词浮条必须隐藏")
@@ -328,7 +327,7 @@ func TestPreviewSelectionQuoteOverlayGuardAndPopoutRouting(t *testing.T) {
 
 	// 浮层关闭后浮条恢复可见。
 	overlayOpen = false
-	a.Signals.Notify(kit.DomainOverlays)
+	a.PanelSignals().BumpPanelModal()
 	tester.Frame()
 	if _, found := tester.Find("引用到输入框"); !found {
 		t.Fatal("浮层关闭后划词浮条应恢复可见")
@@ -336,7 +335,7 @@ func TestPreviewSelectionQuoteOverlayGuardAndPopoutRouting(t *testing.T) {
 
 	// 隐藏标签页后浮条必须立即隐藏。
 	NewLeaf(a, h).SetVisible(tabID, false)
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpPreview()
 	tester.Frame()
 	if _, found := tester.Find("引用到输入框"); found {
 		t.Fatal("预览标签隐藏后划词浮条必须隐藏")

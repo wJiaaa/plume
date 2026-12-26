@@ -1,6 +1,6 @@
 // browser_single_header_test.go 在完整主窗口中联合回归验证：
 // 1) 右侧面板单行一体化顶栏（项目文件与多张浏览器网页标签平级共行、彻底零双重导航栏、零搜索总览与冗余胶囊）；
-// 2) 多 Agent 专属色点、区分标签名、专属 Loading 颜色与高频锁态步进零触发 DomainPanel 重排；
+// 2) 多 Agent 专属色点、区分标签名、专属 Loading 颜色与高频锁态步进零触发面板信号重排；
 // 3) 输入框圆形停止钮（28×28）与浏览器底部红色停止胶囊（30px）的克制比例呈现；
 // 4) 窄面板多标签溢出横滚、点击顶栏一步切换标签、以及关闭最后一张网页标签联动移除外层浏览器 PanelTab。
 package shell
@@ -25,7 +25,6 @@ import (
 	panelframe "plume/internal/app/panel/frame"
 	webops "plume/internal/app/shell/pluginops/web"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
@@ -312,13 +311,14 @@ func TestBrowserSingleHeaderIntegratedAndStopButtons(t *testing.T) {
 	h.tester.SetDark(false)
 	h.settle()
 
-	// 5. 高频触发 30 次多 Agent 锁态步进，验证 DomainPanel 版本号零递增（避免主窗布局风暴）。
-	panelBefore := h.app.Signals.Signal(kit.DomainPanel).Peek()
+	// 5. 高频触发 30 次多 Agent 锁态步进，验证 FrameRev 与 TabMetaRev 版本号零递增（避免主窗布局风暴）。
+	frameBefore := h.app.PanelSignals().FrameRev.Peek()
+	metaBefore := h.app.PanelSignals().TabMetaRev.Peek()
 	for i := range 30 {
 		mgr.SetTabAgentLock(curSess.ID, t2.Info.ID, agResearch, fmt.Sprintf("检查步骤 %d", i+1), i+1, 30)
 	}
-	if panelAfter := h.app.Signals.Signal(kit.DomainPanel).Peek(); panelAfter != panelBefore {
-		t.Fatalf("高频多 Agent 锁态步进不得通知 DomainPanel：before=%d after=%d", panelBefore, panelAfter)
+	if frameAfter, metaAfter := h.app.PanelSignals().FrameRev.Peek(), h.app.PanelSignals().TabMetaRev.Peek(); frameAfter != frameBefore || metaAfter != metaBefore {
+		t.Fatalf("高频多 Agent 锁态步进不得通知面板信号：frame %d->%d meta %d->%d", frameBefore, frameAfter, metaBefore, metaAfter)
 	}
 
 	// 6. 一步点击顶栏未激活网页标签「bing.com」直接切换过去，并释放底部 Agent 红色停止胶囊。
@@ -357,7 +357,7 @@ func TestBrowserSingleHeaderIntegratedAndStopButtons(t *testing.T) {
 	// 移走光标消除前序点击留下的悬停 Tooltip，避免遮挡窄面板截屏。
 	h.tester.MoveTo(ui.Point{X: 4, Y: 4})
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainPanel)
+	h.app.PanelSignals().BumpFrame()
 	h.settle()
 	if panelBounds := h.app.panelCtrl.PanelHandle().Bounds(); panelBounds.W <= 0 || panelBounds.W > 326 {
 		t.Fatalf("窄面板实测宽度应收敛至 ≤326px，实际 %+v", panelBounds)

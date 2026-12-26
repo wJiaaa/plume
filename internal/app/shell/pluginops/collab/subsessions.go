@@ -79,7 +79,8 @@ func (h *Host) BindCapextDeps(deps *capext.Deps, store *session.Store) {
 			rt.Dispatch(func() {
 				fn()
 				if h.app != nil {
-					h.app.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainPanel, kit.DomainOverlays)
+					h.app.PanelSignals().BumpFrame()
+					h.app.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainOverlays)
 				}
 			})
 		}
@@ -109,7 +110,8 @@ func (h *Host) BindCapextDeps(deps *capext.Deps, store *session.Store) {
 		register := func() {
 			h.onSubsessionCreatedUI(sum)
 			if h.app != nil {
-				h.app.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainPanel, kit.DomainOverlays)
+				h.app.PanelSignals().BumpFrame()
+				h.app.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainOverlays)
 			}
 		}
 		if h.callUISync(ctx, register) != nil {

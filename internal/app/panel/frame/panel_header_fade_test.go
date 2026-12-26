@@ -269,7 +269,7 @@ func TestPanelHeaderTabsKeepStableWidthOnSelection(t *testing.T) {
 							Closable: true,
 							OnSelect: func() {
 								activeInlineID = "tab-long"
-								a.Signals.Notify(kit.DomainPanel)
+								a.PanelSignals().BumpTabMeta()
 							},
 						},
 						{
@@ -279,7 +279,7 @@ func TestPanelHeaderTabsKeepStableWidthOnSelection(t *testing.T) {
 							Closable: true,
 							OnSelect: func() {
 								activeInlineID = "tab-short"
-								a.Signals.Notify(kit.DomainPanel)
+								a.PanelSignals().BumpTabMeta()
 							},
 						},
 					},

@@ -262,7 +262,7 @@ func buildGitDiffBodyKey(e *DiffEntry) gitDiffBodyKey {
 
 func (a *view) buildGitDiffFileBody(tabID int, st *TabState, item gitutil.DiffItem, canSplitFn func() bool, commentable bool) {
 	c, pal := ui.Current(), theme.Reader()
-	panelRev := a.app.Signals.Signal(kit.DomainPanel)
+	panelRev := a.app.PanelSignals().GitRev
 	bodyKeyMemo := ui.NewMemo(watchRev(panelRev, func() gitDiffBodyKey {
 		return buildGitDiffBodyKey(st.DiffCache[item.Key])
 	}))
@@ -480,7 +480,7 @@ func buildGitStatusBadge(code byte) {
 
 func (a *view) buildGitDiffTreeNodes(spec gitDiffTreeSpec) {
 	pal := theme.Reader()
-	panelRev := a.app.Signals.Signal(kit.DomainPanel)
+	panelRev := a.app.PanelSignals().GitRev
 	indent := gitTreeIndentBase + float32(spec.depth)*gitTreeIndentStep
 	for _, node := range spec.nodes {
 		if node.IsFile && node.File != nil {
@@ -524,7 +524,7 @@ func (a *view) buildGitDiffTreeNodes(spec gitDiffTreeSpec) {
 				} else {
 					spec.st.CollapsedDirs[dirKey] = true
 				}
-				a.app.Signals.Notify(kit.DomainPanel)
+				a.app.PanelSignals().BumpGit()
 			},
 			Children: func(primitive.InteractiveState) {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {

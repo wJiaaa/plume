@@ -99,7 +99,7 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 	c := ui.Current()
 	pal := theme.Reader()
 	hdrMemo := ui.NewMemo(func() previewHeaderSnap {
-		_ = a.app.Signals.Watch(kit.DomainPanel)
+		_ = a.app.PanelSignals().WatchPreview()
 		_ = a.app.PluginsSignals().WatchCatalog()
 		_, _, roots := a.workspaceForState(st)
 		parentCrumb, baseName := previewHeaderCrumb(st.Path, roots)
@@ -128,7 +128,7 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 			}),
 		)
 
-		// 面包屑路径与快捷文件树下拉触发器（常驻挂载不随 DomainPanel 重建，彻底保住锚点与搜索焦点）
+		// 面包屑路径与快捷文件树下拉触发器（常驻挂载不随 PreviewRev 重建，彻底保住锚点与搜索焦点）
 		ui.Row().Key(fmt.Sprintf("prev-crumb-%d", tabID)).Style(
 			s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(4),
 		).Children(func() {
@@ -149,7 +149,7 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 
 			ui.Show(func() bool { return hdrMemo.Get().canPickTree }, func() {
 				treeOpenReader := func() bool {
-					_ = a.app.Signals.Watch(kit.DomainOverlays)
+					_ = a.app.PanelSignals().WatchPanelModal()
 					return st.TreePopoverOpen
 				}
 				primitive.ClickableBox(primitive.ClickableBoxSpec{
@@ -221,7 +221,7 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 					}
 					st.ShowSource = nextSource
 					a.notifyPersistNeeded(tabID)
-					a.app.Signals.Notify(kit.DomainPanel)
+					a.app.PanelSignals().BumpPreview()
 				},
 			})
 		})
@@ -260,7 +260,7 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 						a.cleanupPluginDocumentViewer(tabID, st)
 					}
 					a.notifyPersistNeeded(tabID)
-					a.app.Signals.Notify(kit.DomainPanel)
+					a.app.PanelSignals().BumpPreview()
 				},
 				Children: func(ist primitive.InteractiveState) {
 					ui.Icon(func() *ui.SVG {
@@ -295,7 +295,7 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 						kit.SyncEditorClones(st.Ed)
 					}
 					a.notifyPersistNeeded(tabID)
-					a.app.Signals.Notify(kit.DomainPanel)
+					a.app.PanelSignals().BumpPreview()
 				},
 			})
 		})
@@ -372,7 +372,7 @@ func (a *view) togglePreviewFileTree(tabID int, st *TabState) {
 		if st.TreeKey != "" && a.host.ResetPreviewFileTree != nil {
 			a.host.ResetPreviewFileTree(st.TreeKey)
 		}
-		a.app.Signals.Notify(kit.DomainOverlays)
+		a.app.PanelSignals().BumpPanelModal()
 		return
 	}
 	if win := a.app.CurrentWindow(); win != nil {
@@ -386,7 +386,7 @@ func (a *view) togglePreviewFileTree(tabID int, st *TabState) {
 		a.host.PreparePreviewFileTree(st.TreeKey, cwd, extra, st.Path)
 	}
 	st.TreePopoverOpen = true
-	a.app.Signals.Notify(kit.DomainOverlays)
+	a.app.PanelSignals().BumpPanelModal()
 }
 
 func (a *view) buildPreviewFileTreePopover(tabID int, st *TabState) {
@@ -404,7 +404,7 @@ func (a *view) buildPreviewFileTreePopover(tabID int, st *TabState) {
 			a.host.SetPreviewFileTreeQuery(st.TreeKey, q)
 			return
 		}
-		a.app.Signals.Notify(kit.DomainPanel)
+		a.app.PanelSignals().BumpPanelModal()
 	}
 	querySig := ui.NewSignal(getQuery())
 	closeTree := func() {
@@ -412,7 +412,7 @@ func (a *view) buildPreviewFileTreePopover(tabID int, st *TabState) {
 		if st.TreeKey != "" && a.host.ResetPreviewFileTree != nil {
 			a.host.ResetPreviewFileTree(st.TreeKey)
 		}
-		a.app.Signals.Notify(kit.DomainOverlays)
+		a.app.PanelSignals().BumpPanelModal()
 	}
 	overlay.Popover(overlay.PopoverSpec{
 		Key:          fmt.Sprintf("prev-tree-pop-%d", tabID),
@@ -479,7 +479,7 @@ func (a *view) pickPreviewFileFromTree(tabID int, st *TabState, filePath string)
 			} else if st.Mode != ModeLoading {
 				a.refreshPreviewIfChangedAt(tabID, st, 0)
 			}
-			a.app.Signals.Notify(kit.DomainPanel)
+			a.app.PanelSignals().BumpPreview()
 			return
 		}
 		_, _, roots := a.workspaceForState(st)
@@ -493,7 +493,9 @@ func (a *view) pickPreviewFileFromTree(tabID int, st *TabState, filePath string)
 			}
 		}
 		a.notifyPopoutWindows()
-		a.app.Signals.Notify(kit.DomainPanel)
+		a.app.PanelSignals().BumpPreview()
+		a.app.PanelSignals().BumpTabMeta()
+		a.app.PanelSignals().BumpFrame()
 		return
 	}
 	a.openFilePreview(clean)

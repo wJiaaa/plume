@@ -39,7 +39,7 @@ func (h *Host) CleanupPanelTab(tabID int, kind string) {
 	CleanupBrowserPanelTab(h.uiActiveSessionID(), h.deps.PanelCtrl, h.browserCtrl, h.Service(), kind, tabID)
 }
 
-// NotifyBrowserPageMeta 刷新浏览器局部视图，并仅在标题真实变化且命中可见主面板/同会话副窗时通知 DomainPanel。
+// NotifyBrowserPageMeta 刷新浏览器局部视图，并仅在标题真实变化且命中可见主面板/同会话副窗时通知 TabMetaRev。
 func (h *Host) NotifyBrowserPageMeta(sessionID, tabID string) {
 	if h == nil {
 		return
@@ -497,7 +497,7 @@ func RevealBrowserPanelForAgent(
 }
 
 // ShouldNotifyBrowserPanelMeta 在 UI 主线程判定某网页元数据变更是否影响可见外层面板或独立弹出窗标题，
-// 并按当前激活标签标题去重防抖，避免高频 SPA/404 跳转刷爆 DomainPanel。
+// 并按当前激活标签标题去重防抖，避免高频 SPA/404 跳转刷爆 TabMetaRev。
 func ShouldNotifyBrowserPanelMeta(
 	activeSID string,
 	ctrl PanelController,

@@ -160,7 +160,7 @@ func SetPreviewFileTreeQuery(a *state.App, h *Host, treeKey, query string) {
 		kit.EnsureScroll(&st.SearchScroll).ScrollTo(0, 0)
 	}
 	v.runFilesSearch(st)
-	v.notifyPanel()
+	v.notifyPanelModal()
 }
 
 // PreviewFileTreeQuery 返回指定 treeKey 预览下拉树当前的筛选词。

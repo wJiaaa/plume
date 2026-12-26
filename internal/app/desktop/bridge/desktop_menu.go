@@ -161,7 +161,8 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							if host.TogglePanelKindShortcut != nil {
 								host.TogglePanelKindShortcut(state.PanelTerminal)
 							}
-							a.Signals.Notify(kit.DomainPanel, kit.DomainSidebar, kit.DomainOverlays)
+							a.PanelSignals().BumpFrame()
+							a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 							showMain()
 						})
 					},
@@ -181,7 +182,8 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							if host.TogglePanelKindShortcut != nil {
 								host.TogglePanelKindShortcut(state.PanelFiles)
 							}
-							a.Signals.Notify(kit.DomainPanel, kit.DomainSidebar, kit.DomainOverlays)
+							a.PanelSignals().BumpFrame()
+							a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 							showMain()
 						})
 					},
@@ -201,7 +203,8 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							if host.TogglePanelKindShortcut != nil {
 								host.TogglePanelKindShortcut(state.PanelGit)
 							}
-							a.Signals.Notify(kit.DomainPanel, kit.DomainSidebar, kit.DomainOverlays)
+							a.PanelSignals().BumpFrame()
+							a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 							showMain()
 						})
 					},

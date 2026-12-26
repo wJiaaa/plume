@@ -223,7 +223,9 @@ func TestPreviewHeaderTreeSearchAbortReopenRecovers(t *testing.T) {
 		t.Fatalf("键入查询后应立即进入搜索防抖态，texts=%q", h.tester.Texts())
 	}
 	panelpreview.CloseTreePopovers(&h.app.panels.preview)
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainOverlays)
+	h.app.PanelSignals().BumpPreview()
+	h.app.PanelSignals().BumpPanelModal()
+	h.app.Signals.Notify(kit.DomainOverlays)
 	h.tester.Frame()
 	if panelpreview.HasOpenTreePopover(&h.app.panels.preview, tab.ID) || h.tester.HasText(m.FilesSearching()) {
 		t.Fatal("关闭弹层停止搜索后浮层与搜索态必须归零")

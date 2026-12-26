@@ -104,7 +104,9 @@ func (a *view) openFilePreviewAtLine(filePath string, line int) {
 			}
 		}
 		a.notifyPersistNeeded(ref.ID)
-		a.app.Signals.Notify(kit.DomainPanel)
+		a.app.PanelSignals().BumpPreview()
+		a.app.PanelSignals().BumpTabMeta()
+		a.app.PanelSignals().BumpFrame()
 		return
 	}
 
@@ -118,7 +120,9 @@ func (a *view) openFilePreviewAtLine(filePath string, line int) {
 	a.host.setTabState(ref.ID, st)
 	a.loadFilePreviewForTab(ref.ID, st, previewLoadOpts{})
 	a.notifyPersistNeeded(ref.ID)
-	a.app.Signals.Notify(kit.DomainPanel)
+	a.app.PanelSignals().BumpPreview()
+	a.app.PanelSignals().BumpTabMeta()
+	a.app.PanelSignals().BumpFrame()
 }
 
 // focusPreviewPanel 聚焦最近打开的文件预览标签（⌥⌘P）。
@@ -208,10 +212,10 @@ func (a *view) loadFilePreviewForTab(tabID int, st *TabState, opts previewLoadOp
 		st.Mode = ModeError
 		st.ErrText = err.Error()
 		st.ContentGen++
-		a.app.Signals.Notify(kit.DomainPanel)
+		a.app.PanelSignals().BumpPreview()
 		return
 	}
-	a.app.Signals.Notify(kit.DomainPanel)
+	a.app.PanelSignals().BumpPreview()
 	dispatch := a.app.RT.DispatchFn()
 	if dispatch == nil {
 		st.Loading = false
@@ -220,7 +224,7 @@ func (a *view) loadFilePreviewForTab(tabID int, st *TabState, opts previewLoadOp
 	update := func(fn func()) {
 		dispatch(func() {
 			fn()
-			a.app.Signals.Notify(kit.DomainPanel)
+			a.app.PanelSignals().BumpPreview()
 			a.notifyPopoutWindows()
 		})
 	}

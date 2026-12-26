@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/ui/molecules/diffstream"
@@ -342,14 +341,14 @@ func TestGitDiffSyncKeyIsolationAndThemeQuantization(t *testing.T) {
 	t.Cleanup(tt.Close)
 	tt.Frame()
 
-	// 1. 无关 DomainPanel 刷新不得唤醒已展开的 DiffView 重跑 applyDS/Relayout。
+	// 1. 无关 GitRev 刷新不得唤醒已展开的 DiffView 重跑 applyDS/Relayout。
 	callsAfterMount := themeCalls
 	for range 5 {
-		a.Signals.Notify(kit.DomainPanel)
+		a.PanelSignals().BumpGit()
 		tt.Frame()
 	}
 	if themeCalls != callsAfterMount {
-		t.Fatalf("无关 DomainPanel 刷新不应触发 DiffView 重排：before=%d after=%d", callsAfterMount, themeCalls)
+		t.Fatalf("无关 GitRev 刷新不应触发 DiffView 重排：before=%d after=%d", callsAfterMount, themeCalls)
 	}
 
 	// 2. 仅给 a.go 新增评论后，只有 a.go 同步（+1），兄弟文件 b.go 零开销。
@@ -360,7 +359,7 @@ func TestGitDiffSyncKeyIsolationAndThemeQuantization(t *testing.T) {
 		EndLine:   1,
 		Body:      "只应唤醒 a.go",
 	})
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpGit()
 	tt.Frame()
 	if themeCalls != callsAfterMount+1 {
 		t.Fatalf("单文件评论变更应只同步目标文件 1 次：want=%d got=%d", callsAfterMount+1, themeCalls)

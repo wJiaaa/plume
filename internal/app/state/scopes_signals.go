@@ -333,11 +333,6 @@ func (w *WindowScope) workflowRevertModalHash() uint64 {
 	return h
 }
 
-func (w *WindowScope) filesConfirmOpen() bool {
-	return w != nil && ((w.Confirms.FileDelete != nil && len(w.Confirms.FileDelete.Paths) > 0) ||
-		w.Confirms.FileConflict != nil)
-}
-
 // OverlaySignals 惰性创建并返回本窗口专属的窗口级细粒度响应式信号集合（构建期零 Set 写入）。
 func (w *WindowScope) OverlaySignals() *OverlayReactiveSignals {
 	if w == nil {
@@ -360,24 +355,21 @@ func (w *WindowScope) OverlaySignals() *OverlayReactiveSignals {
 		}
 	}
 	s := &OverlayReactiveSignals{
-		CmdKOpen:             ui.NewSignal(ck.Open),
-		CmdKQuery:            ui.NewSignal(ck.Query),
-		CmdKActive:           ui.NewSignal(ck.Active),
-		BypassConfirm:        ui.NewSignal(cf.Bypass),
-		RevertConfirm:        ui.NewSignal(cf.Revert),
-		RetryConfirm:         ui.NewSignal(cf.Retry),
-		TerminalCloseConfirm: ui.NewSignal(cf.TerminalClose),
-		TerminalRename:       ui.NewSignal(cf.TerminalRename),
-		FilesConfirmOpen:     ui.NewSignal(w.filesConfirmOpen()),
-		ModelSwitchConfirm:   ui.NewSignal(cf.ModelSwitch),
-		WorkflowRevertOpen:   ui.NewSignal(wfRevert),
-		WorkflowRevertKey:    ui.NewSignal(w.workflowRevertModalHash()),
-		WorkflowUndoOpen:     ui.NewSignal(wfUndo),
-		HoverCardKind:        ui.NewSignal(hc.ShownKind),
-		HoverCardID:          ui.NewSignal(hc.ShownID),
-		HoverCardRect:        ui.NewSignal(hc.ShownRect),
-		HoverCardStatsRev:    ui.NewSignal(uint64(0)),
-		AnyPanePopoverOpen:   ui.NewSignal(w.HasAnyPanePopoverOpen()),
+		CmdKOpen:           ui.NewSignal(ck.Open),
+		CmdKQuery:          ui.NewSignal(ck.Query),
+		CmdKActive:         ui.NewSignal(ck.Active),
+		BypassConfirm:      ui.NewSignal(cf.Bypass),
+		RevertConfirm:      ui.NewSignal(cf.Revert),
+		RetryConfirm:       ui.NewSignal(cf.Retry),
+		ModelSwitchConfirm: ui.NewSignal(cf.ModelSwitch),
+		WorkflowRevertOpen: ui.NewSignal(wfRevert),
+		WorkflowRevertKey:  ui.NewSignal(w.workflowRevertModalHash()),
+		WorkflowUndoOpen:   ui.NewSignal(wfUndo),
+		HoverCardKind:      ui.NewSignal(hc.ShownKind),
+		HoverCardID:        ui.NewSignal(hc.ShownID),
+		HoverCardRect:      ui.NewSignal(hc.ShownRect),
+		HoverCardStatsRev:  ui.NewSignal(uint64(0)),
+		AnyPanePopoverOpen: ui.NewSignal(w.HasAnyPanePopoverOpen()),
 	}
 	w.Reactive = s
 	return s
@@ -434,9 +426,6 @@ func (w *WindowScope) SyncConfirmDialogSignals() {
 	syncOverlaySignal(s.BypassConfirm, cf.Bypass)
 	syncOverlaySignal(s.RevertConfirm, cf.Revert)
 	syncOverlaySignal(s.RetryConfirm, cf.Retry)
-	syncOverlaySignal(s.TerminalCloseConfirm, cf.TerminalClose)
-	syncOverlaySignal(s.TerminalRename, cf.TerminalRename)
-	syncOverlaySignal(s.FilesConfirmOpen, w.filesConfirmOpen())
 	syncOverlaySignal(s.ModelSwitchConfirm, cf.ModelSwitch)
 	syncOverlaySignal(s.WorkflowRevertKey, w.workflowRevertModalHash())
 	if w.app != nil {
@@ -503,12 +492,9 @@ func (w *WindowScope) watchOverlaysDomainBridge() {
 	_ = w.OverlaySignals()
 	a := w.app
 	firstSync := true
-	ui.Watch(func() [2]uint64 {
-		return [2]uint64{
-			a.Signals.Watch(kit.DomainOverlays),
-			a.Signals.Watch(kit.DomainPanel),
-		}
-	}, func(_, _ [2]uint64) {
+	ui.Watch(func() uint64 {
+		return a.Signals.Watch(kit.DomainOverlays)
+	}, func(_, _ uint64) {
 		// 因为 ui.Watch 挂载时同步执行 apply，初值已由 OverlaySignals 创建，所以跳过首帧写入。
 		if firstSync {
 			firstSync = false

@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
@@ -42,14 +41,14 @@ func captureToggleSlideFrames(t *testing.T, vibrancy, withTabs, closing bool) (t
 		openPreviewTabs(t, h, "terminal-1.go", "workspace-long-preview-tab.go")
 	} else {
 		h.setPanelOpen(true)
-		h.app.Signals.Notify(kit.DomainPanel)
+		h.app.PanelSignals().BumpFrame()
 		h.settle()
 	}
 
 	clickLabel := "收起面板"
 	if !closing {
 		h.setPanelOpen(false)
-		h.app.Signals.Notify(kit.DomainPanel)
+		h.app.PanelSignals().BumpFrame()
 		h.settle()
 		clickLabel = "打开面板"
 	}
@@ -125,7 +124,6 @@ func TestSidePanelSlideTopToolbarMonotonicNoBounce(t *testing.T) {
 	})
 	h.setPanelOpen(false)
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainPanel)
 	h.settle()
 
 	envLabel := locales.In("zh-Hans").EnvToggleLabel()

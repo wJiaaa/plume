@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
@@ -233,6 +232,7 @@ func (a *view) mountPreviewEditorSelectionQuote(
 }
 
 func (a *view) watchPreviewSelectionOverlayBlocked(st *TabState, winScope *state.WindowScope) bool {
+	_ = a.app.PanelSignals().WatchPanelModal()
 	treeOpen := st != nil && st.TreePopoverOpen
 	isPopoutWin := (winScope != nil && winScope.Popout) || (st != nil && st.isPopout())
 	if isPopoutWin {
@@ -286,7 +286,7 @@ func (a *view) mountPreviewSelectionQuoteHost(st *TabState, q *state.SelectionQu
 	geomMemo := ui.NewMemo(func() previewSelQuoteGeom {
 		_ = q.EnsureTick().Get()
 		scrollY := src.readScrollY()
-		_ = a.app.Signals.Watch(kit.DomainPanel)
+		_ = a.app.PanelSignals().WatchPreview()
 		if st == nil || !st.Visible || src.isSelecting() || q.Pressing {
 			return previewSelQuoteGeom{}
 		}

@@ -318,7 +318,9 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 		UpdatedAt:       nowMs,
 	})
 	h.app.PluginsSignals().BumpCatalog()
-	h.app.Signals.Notify(kit.DomainChat, kit.DomainPanel)
+	h.app.PanelSignals().BumpFrame()
+	h.app.PanelSignals().BumpPlan()
+	h.app.Signals.Notify(kit.DomainChat)
 	h.settle()
 
 	if _, ok := h.tester.AccessByRole(ui.RoleRegion, "子智能体状态"); !ok {
@@ -448,7 +450,9 @@ func TestUnifiedPlanDualPaneHostWiring(t *testing.T) {
 	}
 	h.app.AgentRuntime.Workflow.Plans.LoadDraftFromPayload(sess.ID, reqID, "Claude", "anthropic", payload)
 	h.setPanelOpen(false)
-	h.app.Signals.Notify(kit.DomainChat, kit.DomainPanel)
+	h.app.PanelSignals().BumpFrame()
+	h.app.PanelSignals().BumpPlan()
+	h.app.Signals.Notify(kit.DomainChat)
 	h.settle()
 	if err := h.tester.Click("核验执行档案"); err != nil {
 		t.Fatalf("点击计划草案步骤标题失败: %v (texts=%q)", err, h.tester.Texts())

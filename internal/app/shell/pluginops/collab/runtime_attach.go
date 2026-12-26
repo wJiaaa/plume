@@ -49,6 +49,7 @@ func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Sto
 			logCollabErr(op, sid, fn(ctx))
 			r.Dispatch(func() {
 				if h.app != nil {
+					h.app.PanelSignals().BumpFrame()
 					h.app.Signals.Notify(domains...)
 				}
 			})
@@ -84,7 +85,7 @@ func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Sto
 					"removedToolCallIds": copiedIDs,
 				})
 				return err
-			}, kit.DomainChat, kit.DomainComposer, kit.DomainPanel)
+			}, kit.DomainChat, kit.DomainComposer)
 		})
 		unsubDel = store.OnDeleted(func(sessionID string) {
 			sid := strings.TrimSpace(sessionID)
@@ -98,7 +99,7 @@ func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Sto
 			runCascade("collab delete cascade", sid, func(ctx context.Context) error {
 				_, err := parentQ.CascadeParentDeleted(ctx, sid)
 				return err
-			}, kit.DomainChat, kit.DomainComposer, kit.DomainPanel, kit.DomainSidebar)
+			}, kit.DomainChat, kit.DomainComposer, kit.DomainSidebar)
 		})
 	}
 

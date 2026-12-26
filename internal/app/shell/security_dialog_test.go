@@ -228,10 +228,10 @@ func TestTerminalLinksProcessNameAndRename(t *testing.T) {
 
 	// 3. 终端自定义重命名弹窗与提交生效。
 	panelterminal.OpenRenameDialog(&h.app.App, &h.app.panels.terminal, tab.ID)
-	if h.app.MainWindow().Confirms.TerminalRename == nil || !deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
+	if h.app.MainWindow().Confirms.PeekTerminalRename() == nil || !deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
 		t.Fatal("打开终端重命名弹窗后应置位 terminalRename 并触发模态拦截")
 	}
-	h.app.MainWindow().Confirms.TerminalRename.Draft = "后端服务"
+	h.app.MainWindow().Confirms.PeekTerminalRename().Draft = "后端服务"
 	panelterminal.CommitTerminalRename(&h.app.App, &h.app.panels.terminal)
 	if got := panelterminal.TabDisplayLabel(&h.app.panels.terminal, tab.ID, locales.In("zh-Hans")); got != "后端服务" {
 		t.Fatalf("提交终端重命名后 customTitle 应更新，got=%q", got)

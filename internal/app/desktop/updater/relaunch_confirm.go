@@ -140,7 +140,8 @@ func (a *view) buildRelaunchConfirmDialog() {
 				ui.Show(func() bool {
 					_ = a.app.UpdRev()
 					a.app.Signals.Watch(kit.DomainChat)
-					a.app.Signals.Watch(kit.DomainPanel)
+					pSig := a.app.PanelSignals()
+					_, _, _ = pSig.WatchFrame(), pSig.WatchTabMeta(), pSig.WatchTerminal()
 					return a.hasActiveUpdateTasks()
 				}, func() {
 					ui.Row().Key("upd-relaunch-active-warning").Style(

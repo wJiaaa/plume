@@ -13,7 +13,7 @@ func TestUISignalsBatchOrderDedupNestingAndPanicReset(t *testing.T) {
 	var seen []UIDomain
 
 	tt := ui.NewTester(func() {
-		for _, dom := range []UIDomain{DomainChat, DomainComposer, DomainPanel, DomainOverlays} {
+		for _, dom := range []UIDomain{DomainChat, DomainComposer, DomainOverlays} {
 			d := dom
 			first := true
 			ui.Watch(func() uint64 { return sigs.Watch(d) }, func(_, _ uint64) {
@@ -32,7 +32,7 @@ func TestUISignalsBatchOrderDedupNestingAndPanicReset(t *testing.T) {
 	sigs.Batch(func() {
 		sigs.Notify(DomainChat, DomainComposer)
 		sigs.Batch(func() {
-			sigs.Notify(DomainPanel, DomainChat)
+			sigs.Notify(DomainOverlays, DomainChat)
 			if len(seen) != 0 {
 				t.Fatalf("内层 Batch 尚未结束不应提前刷出，seen=%v", seen)
 			}
@@ -40,9 +40,9 @@ func TestUISignalsBatchOrderDedupNestingAndPanicReset(t *testing.T) {
 		if len(seen) != 0 {
 			t.Fatalf("外层 Batch 尚未结束不应提前刷出，seen=%v", seen)
 		}
-		sigs.Notify(DomainOverlays, DomainPanel)
+		sigs.Notify(DomainOverlays, DomainComposer)
 	})
-	wantOrder := []UIDomain{DomainChat, DomainComposer, DomainPanel, DomainOverlays}
+	wantOrder := []UIDomain{DomainChat, DomainComposer, DomainOverlays}
 	if !slices.Equal(seen, wantOrder) {
 		t.Fatalf("Batch 应去重并按首次入队顺序刷出：want=%v got=%v", wantOrder, seen)
 	}
@@ -50,13 +50,13 @@ func TestUISignalsBatchOrderDedupNestingAndPanicReset(t *testing.T) {
 	// 2. 先具名通知未惰性分配域，再无参全量通知：具名域按序被惰性创建并递增，已订阅域亦仅刷一次。
 	seen = nil
 	sigs.Batch(func() {
-		sigs.Notify(DomainSidebar, DomainPanel)
+		sigs.Notify(DomainSidebar, DomainOverlays)
 		sigs.Notify()
 	})
 	if sigs.sigs[DomainSidebar] == nil || sigs.sigs[DomainSidebar].Peek() != 1 {
 		t.Fatalf("先具名 Notify(DomainSidebar) 后无参 Notify() 应惰性分配并递增该域，got=%v", sigs.sigs[DomainSidebar])
 	}
-	if len(seen) != 4 || seen[0] != DomainPanel {
+	if len(seen) != 3 || seen[0] != DomainOverlays {
 		t.Fatalf("混合具名与全量 Notify 应保序且每域仅刷一次：seen=%v", seen)
 	}
 

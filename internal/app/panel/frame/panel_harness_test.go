@@ -155,7 +155,7 @@ func newPanelHarness(t *testing.T) *panelHarness {
 		h.ctx = c
 		ui.Show(localeReady, func() {
 			ui.DynamicOn(func() rootKey {
-				_ = a.Signals.Watch(kit.DomainPanel)
+				_ = a.PanelSignals().WatchFrame()
 				_ = a.WatchStageNav()
 				_ = a.WatchPanelGeomRev()
 				_ = a.Appearance.SkinRev()

@@ -92,14 +92,15 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 		OnInvalidate: func() {
 			a.RT.Dispatch(func() {
 				a.PluginsSignals().BumpUIMount()
-				a.Signals.Notify(kit.DomainPanel, kit.DomainChat, kit.DomainOverlays)
+				a.PanelSignals().BumpFrame()
+				a.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
 			})
 		},
 		OnError:      func(pluginID string, err error) { log.Printf("pluginui %s error: %v", pluginID, err) },
 		OnErrorToast: func(msg string) { a.RT.Dispatch(func() { a.PushToast(ui.Toast{Title: msg, Type: "error"}) }) },
 		OnTSXConsole: newTSXConsoleLogger(),
 	})
-	a.pluginUIMgr.SetOnPanelMetaInvalidate(func() { a.RT.Dispatch(func() { a.Signals.Notify(kit.DomainPanel) }) })
+	a.pluginUIMgr.SetOnPanelMetaInvalidate(func() { a.RT.Dispatch(func() { a.PanelSignals().BumpTabMeta() }) })
 	a.web.BindPluginUIManager(a.pluginUIMgr)
 	if err := a.bindBuiltinNativeViews(a.pluginUIMgr); err != nil {
 		a.rollbackPluginUIManager(pluginRT)
@@ -271,7 +272,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 			}
 			if ch.StartPaneChanged {
 				ps.BumpStartPane()
-				a.Signals.Notify(kit.DomainPanel)
+				a.PanelSignals().BumpFrame()
 			}
 			if ch.AnySurfaceChanged {
 				ps.BumpLightSlots()
@@ -429,7 +430,8 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 				appearancehost.ReconcileFromRuntime(&a.App, &a.appearanceHost, pluginRT.CatalogSnapshot())
 				statusEmitter()
 				a.PluginsSignals().BumpCatalog()
-				a.Signals.Notify(kit.DomainSidebar, kit.DomainPanel)
+				a.PanelSignals().BumpFrame()
+				a.Signals.Notify(kit.DomainSidebar)
 			})
 		}
 	})

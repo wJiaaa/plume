@@ -112,7 +112,7 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 		OpenPanel: true,
 	})
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainChat, kit.DomainOverlays)
+	h.app.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
 	for range 35 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -140,7 +140,6 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 	startMainW := cp.EnsureMainColWidth().Peek()
 	panelframe.TogglePanel(&h.app.panels.frame)
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainPanel)
 
 	prevMainW := startMainW
 	maxPanelTarget := float32(520)
@@ -199,8 +198,6 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 	prevMainW = cp.EnsureMainColWidth().Peek()
 	panelframe.OpenPanel(&h.app.panels.frame)
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainPanel)
-
 	for step := range 45 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -239,7 +236,6 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 	// 3. 中途反手打断测试：关面板滑到第 3 帧（~48ms）立即反手重新打开，验证零双栏碰撞、零双计划卡重影。
 	panelframe.TogglePanel(&h.app.panels.frame)
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainPanel)
 	for step := range 3 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -255,7 +251,6 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 	}
 	panelframe.OpenPanel(&h.app.panels.frame)
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainPanel)
 	for step := range 40 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()

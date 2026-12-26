@@ -146,7 +146,8 @@ func TestThreeWindowScopesIndependentOverlaysAndZeroLeakDispose(t *testing.T) {
 	sessWin.SyncOverlaySignals()
 
 	panelWin.OpenImageLightbox(panelWinID, []LightboxImage{{Title: "panel.png", Path: "panel.png"}}, 0)
-	panelWin.Confirms.TerminalClose = &TerminalCloseConfirmState{TabID: 7, Title: "term-1"}
+	panelWin.Confirms.SetTerminalClose(&TerminalCloseConfirmState{TabID: 7, Title: "term-1"})
+	_ = ui.Untrack(panelWin.Confirms.WatchTerminalClose)
 	panelWin.ShiftHeld = true
 	panelWin.SyncOverlaySignals()
 
@@ -181,7 +182,7 @@ func TestThreeWindowScopesIndependentOverlaysAndZeroLeakDispose(t *testing.T) {
 	if a.Window(panelWinID) != nil {
 		t.Fatal("DisposeWindow 后独立面板窗不应残留在窗口表中")
 	}
-	if panelWin.Lightbox.Active != nil || panelWin.Confirms.TerminalClose != nil || panelSig.TerminalCloseConfirm.Peek() != nil {
+	if panelWin.Lightbox.Active != nil || panelWin.Confirms.TerminalClose != nil || ui.Untrack(panelWin.Confirms.WatchTerminalClose) != nil {
 		t.Fatal("DisposeWindow 后独立面板窗确认框/灯箱与信号应彻底清空")
 	}
 

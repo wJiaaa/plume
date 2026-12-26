@@ -73,7 +73,7 @@ func (c *Controller) singleStackedPanelHeight(stageH float32) float32 {
 }
 
 func (c *Controller) computeStackedStageSnap(cfg MainStageLayout) stackedStageSnap {
-	_ = c.app.Signals.Watch(kit.DomainPanel)
+	_ = c.app.PanelSignals().WatchFrame()
 	_ = c.app.WatchStageNav()
 	_ = c.app.WatchPanelGeomRev()
 	var snap stackedStageSnap

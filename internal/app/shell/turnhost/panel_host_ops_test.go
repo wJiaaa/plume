@@ -10,7 +10,6 @@ import (
 	panelplan "plume/internal/app/panel/plan"
 	panelpreview "plume/internal/app/panel/preview"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/filechanges"
 )
@@ -94,7 +93,8 @@ func TestSyncDeliveryReviewSummaryUpdatesReviewAndNotifiesPanel(t *testing.T) {
 		t.Fatalf("恢复 review 标签失败：%v", err)
 	}
 
-	panelBefore := a.Signals.Signal(kit.DomainPanel).Peek()
+	previewBefore := a.PanelSignals().PreviewRev.Peek()
+	tabMetaBefore := a.PanelSignals().TabMetaRev.Peek()
 	sum := filechanges.Summary{
 		Files: []filechanges.ChangedFile{
 			{Path: filepath.Join(ws, "pkg/a.go"), DisplayPath: "pkg/a.go", CanUndo: true},
@@ -102,8 +102,8 @@ func TestSyncDeliveryReviewSummaryUpdatesReviewAndNotifiesPanel(t *testing.T) {
 	}
 	SyncDeliveryReviewSummary(a, previewHost, "s-rev", "s-rev:delivery-t1-12", sum, false)
 
-	if a.Signals.Signal(kit.DomainPanel).Peek() == panelBefore {
-		t.Fatal("SyncDeliveryReviewSummary 应触发 kit.DomainPanel 信号通知")
+	if a.PanelSignals().PreviewRev.Peek() == previewBefore || a.PanelSignals().TabMetaRev.Peek() == tabMetaBefore {
+		t.Fatal("SyncDeliveryReviewSummary 应触发 PreviewRev 与 TabMetaRev 信号通知")
 	}
 	snap, ok := leaf.Snapshot(30)
 	if !ok {

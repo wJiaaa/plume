@@ -165,21 +165,25 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 		a.buildPaneOverlays(win, win.Pane(paneID), b)
 	})
 
-	a.showPopoverOverlay(b.BuildPanelAddMenu, func() bool {
+	pSig := a.app.PanelSignals()
+	a.showPopoverByCond(b.BuildPanelAddMenu, func() bool {
+		_, _ = pSig.WatchPanelModal(), pSig.WatchFrame()
 		return a.host.IsPanelAddMenuOpen != nil && a.host.IsPanelAddMenuOpen()
-	}, kit.DomainOverlays, kit.DomainPanel)
-	a.showPopoverOverlay(b.BuildStartPaneOverlays, func() bool {
+	})
+	a.showPopoverByCond(b.BuildStartPaneOverlays, func() bool {
+		_, _ = pSig.WatchPanelModal(), pSig.WatchFrame()
 		return a.host.HasStartPaneMenuOpen != nil && a.host.HasStartPaneMenuOpen()
-	}, kit.DomainOverlays, kit.DomainPanel)
+	})
 	a.showPopoverByCond(func() { a.buildEnvironmentOverlays(win) }, func() bool {
 		_ = win.EnvCard.Version()
 		_ = win.EnvRuntime.Version()
 		return win.EnvCard.HasOpenOverlay() || win.EnvRuntime.HasOpenMenu()
 	})
 	callOverlay(b.BuildDiagnosticsOverlays)
-	a.showOverlay(b.BuildEnvCommitDialogOverlay, func() bool {
+	a.showByCond(b.BuildEnvCommitDialogOverlay, func() bool {
+		_ = pSig.WatchPanelModal()
 		return a.host.HasEnvCommitDialog != nil && a.host.HasEnvCommitDialog()
-	}, kit.DomainOverlays)
+	})
 	a.buildCmdKOverlay(win)
 	callOverlay(b.BuildSettingsOverlay)
 	callOverlay(b.BuildPluginNativeOverlays)
@@ -243,18 +247,16 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 	}
 	if b.BuildTerminalCloseConfirmDialog != nil {
 		a.showByCond(func() { b.BuildTerminalCloseConfirmDialog(win) }, func() bool {
-			return ovSig.TerminalCloseConfirm.Get() != nil
+			return win.Confirms.WatchTerminalClose() != nil
 		})
 	}
 	if b.BuildTerminalRenameDialog != nil {
 		a.showByCond(func() { b.BuildTerminalRenameDialog(win) }, func() bool {
-			return ovSig.TerminalRename.Get() != nil
+			return win.Confirms.WatchTerminalRename() != nil
 		})
 	}
 	if b.BuildFilesConfirmDialogs != nil {
-		a.showByCond(func() { b.BuildFilesConfirmDialogs(win) }, func() bool {
-			return ovSig.FilesConfirmOpen.Get()
-		})
+		a.showByCond(func() { b.BuildFilesConfirmDialogs(win) }, win.Confirms.WatchFilesConfirmOpen)
 	}
 	if b.BuildFileCandidatesPopover != nil {
 		a.showOverlay(func() { b.BuildFileCandidatesPopover(win) }, func() bool {

@@ -11,7 +11,6 @@ import (
 
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
@@ -89,7 +88,7 @@ func (a *app) declareRailPanelScope(pageID string, scope state.PanelScope) {
 	}
 	a.SyncStageNav()
 	a.BumpPanelGeom()
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpFrame()
 }
 
 // sameDeclaredScope 比较两次声明是否相同；选中目录与手动标记是面板自己的状态，不在声明里。
@@ -153,7 +152,7 @@ func (a *app) applyRailPanelScope(key string) {
 	a.panelCtrl.SyncOpenPanelsWorkspace(false)
 	a.SyncStageNav()
 	a.BumpPanelGeom()
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpFrame()
 }
 
 // followRailPanelToFile 在插件页借用面板时把面板切到包含 path 的项目（记为手动选择），
@@ -164,7 +163,7 @@ func (a *app) followRailPanelToFile(path string) {
 	}
 	if dir := a.PanelScopeProjectOf(path); dir != "" && a.SelectPanelScopeProject(dir) {
 		a.panelCtrl.SyncOpenPanelsWorkspace(false)
-		a.Signals.Notify(kit.DomainPanel)
+		a.PanelSignals().BumpFrame()
 	}
 }
 

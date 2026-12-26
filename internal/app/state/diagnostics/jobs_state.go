@@ -111,6 +111,7 @@ type JobsPanelState struct {
 	BusyJobID        string
 	ConfirmForceKill *ForceKillConfirm
 	ActionError      string
+	modalRev         *ui.Signal[uint64]
 
 	LocateJobID    string
 	HighlightJobID string
@@ -157,7 +158,8 @@ func (s *JobsPanelState) ResetForSession(sessionID string) {
 	s.ExpandedJobs = map[string]bool{}
 	s.TermOpen = nil
 	s.Outputs = map[string]*JobOutputCache{}
-	s.CloseFullLog()
+	hadModal := s.FullLogDrawerOpen || s.ConfirmForceKill != nil
+	s.closeFullLogState()
 	hadEndpoints := len(s.Endpoints) > 0
 	s.Endpoints = map[string][]bgjobs.ServiceEndpoint{}
 	s.EndpointsSessionID = ""
@@ -169,6 +171,9 @@ func (s *JobsPanelState) ResetForSession(sessionID string) {
 	s.LastDiscoveredAt = time.Time{}
 	s.BusyJobID = ""
 	s.ConfirmForceKill = nil
+	if hadModal {
+		s.bumpModalRevDeferred()
+	}
 	s.ActionError = ""
 	s.LocateJobID = ""
 	s.HighlightJobID = ""
@@ -313,6 +318,7 @@ func (s *JobsPanelState) OpenFullLog(job bgjobs.JobSnapshot) {
 	s.FullLogError = ""
 	s.FullLogLoading = true
 	resetScroll(&s.FullLogScroll)
+	s.bumpModalRev()
 }
 
 // SetFullLogResult 写入 ≤2MiB 完整日志读取结果。
@@ -326,11 +332,7 @@ func (s *JobsPanelState) SetFullLogResult(jobID, text string, truncated bool, er
 	s.FullLogError = errText
 }
 
-// CloseFullLog 关闭完整日志抽屉。
-func (s *JobsPanelState) CloseFullLog() {
-	if s == nil {
-		return
-	}
+func (s *JobsPanelState) closeFullLogState() {
 	s.FullLogDrawerOpen = false
 	s.FullLogJobID = ""
 	s.FullLogCommand = ""
@@ -340,6 +342,18 @@ func (s *JobsPanelState) CloseFullLog() {
 	s.FullLogError = ""
 	s.FullLogLoading = false
 	resetScroll(&s.FullLogScroll)
+}
+
+// CloseFullLog 关闭完整日志抽屉。
+func (s *JobsPanelState) CloseFullLog() {
+	if s == nil {
+		return
+	}
+	wasOpen := s.FullLogDrawerOpen
+	s.closeFullLogState()
+	if wasOpen {
+		s.bumpModalRev()
+	}
 }
 
 // RequestForceKill 在任务处于 StatusStopping 时进入强停二次确认态；非停止中任务拒绝直接弹窗。
@@ -352,6 +366,7 @@ func (s *JobsPanelState) RequestForceKill(job bgjobs.JobSnapshot) bool {
 		Command:     job.Command,
 		Description: job.Description,
 	}
+	s.bumpModalRev()
 	return true
 }
 
@@ -360,7 +375,44 @@ func (s *JobsPanelState) CancelForceKill() {
 	if s == nil {
 		return
 	}
+	hadConfirm := s.ConfirmForceKill != nil
 	s.ConfirmForceKill = nil
+	if hadConfirm {
+		s.bumpModalRev()
+	}
+}
+
+// WatchModalRev 响应式读取并订阅后台任务面板强停确认框与完整日志抽屉的开关修订号。
+func (s *JobsPanelState) WatchModalRev() uint64 {
+	if s == nil {
+		return 0
+	}
+	if s.modalRev == nil {
+		s.modalRev = ui.NewSignal(uint64(0))
+	}
+	return s.modalRev.Get()
+}
+
+func (s *JobsPanelState) bumpModalRev() {
+	if s == nil {
+		return
+	}
+	if s.modalRev == nil {
+		s.modalRev = ui.NewSignal(uint64(0))
+	}
+	s.modalRev.Set(s.modalRev.Peek() + 1)
+}
+
+func (s *JobsPanelState) bumpModalRevDeferred() {
+	if s == nil {
+		return
+	}
+	// ResetForSession 可在视图构建体内触发，处于构建上下文时改经 Post 延后写信号防 OwnedWrites。
+	if c := theme.TryCurrentUI(); c != nil {
+		c.Post(s.bumpModalRev)
+		return
+	}
+	s.bumpModalRev()
 }
 
 // EndpointsRev 响应式读取并订阅已发现端口快照的修订号。

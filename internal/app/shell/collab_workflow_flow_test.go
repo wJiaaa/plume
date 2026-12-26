@@ -658,7 +658,8 @@ func TestCollabSideChatQuotePanelAndDispatchToParentQueue(t *testing.T) {
 		// 标记侧聊处于运行态，确保转发消息入侧聊队列而不触发外部网关网络请求。
 		sv.Cancel = func() {}
 	}
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainChat)
+	h.app.PanelSignals().BumpFrame()
+	h.app.Signals.Notify(kit.DomainChat)
 	h.settle()
 
 	queueActions := h.app.extUI.QueueActions(stateplugins.QueueActionReq{

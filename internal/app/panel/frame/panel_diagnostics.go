@@ -12,7 +12,6 @@ import (
 	diagpanel "plume/internal/app/panel/frame/diagnostics"
 	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/runtime/bgjobs"
@@ -94,14 +93,14 @@ func (c *Controller) tasksHost(shown bool) diagpanel.TasksHost {
 		Terminals:           terms,
 		BuildTerminal:       buildTerm,
 		RunningStyle:        c.app.Prefs.RunningIndicatorStyle,
-		Revision:            c.app.Signals.Signal(kit.DomainPanel),
+		Revision:            c.app.PanelSignals().FrameRev,
 		OnDiscoverEndpoints: c.discoverJobEndpointsAsync,
 		OnStopJob: func(_, jobID string, force bool) error {
 			if c.app.RT == nil || c.app.RT.Ext == nil || c.app.RT.Ext.BgJobs == nil {
 				return nil
 			}
 			err := c.app.RT.Ext.BgJobs.Kill(jobID, force)
-			c.dispatchDiagUI(func() { c.app.Signals.Notify(kit.DomainPanel) })
+			c.dispatchDiagUI(func() { c.app.PanelSignals().BumpFrame() })
 			return err
 		},
 		OnOpenSubagent: c.openSubagentFromTasks,
@@ -281,17 +280,17 @@ func (c *Controller) stopSubagentFromTasks(taskID string) error {
 			c.host.StopSession(id)
 		}
 	}
-	c.dispatchDiagUI(func() { c.app.Signals.Notify(kit.DomainPanel) })
+	c.dispatchDiagUI(func() { c.app.PanelSignals().BumpFrame() })
 	return nil
 }
 
 func (c *Controller) discoverJobEndpointsAsync(sessionID string, jobs []bgjobs.JobSnapshot) {
-	discoverJobEndpointsForApp(c.app.RT, &c.app.Signals, &c.app.AgentRuntime, sessionID, jobs)
+	discoverJobEndpointsForApp(c.app.RT, c.app.PanelSignals(), &c.app.AgentRuntime, sessionID, jobs)
 }
 
 func discoverJobEndpointsForApp(
 	rt *state.Runtime,
-	signals *kit.UISignals,
+	panelSig *state.PanelReactiveSignals,
 	agentRuntime *state.AgentRuntimeState,
 	sessionID string,
 	jobs []bgjobs.JobSnapshot,
@@ -300,8 +299,8 @@ func discoverJobEndpointsForApp(
 		return
 	}
 	notifyPanel := func() {
-		if signals != nil {
-			signals.Notify(kit.DomainPanel)
+		if panelSig != nil {
+			panelSig.BumpFrame()
 		}
 	}
 	if len(jobs) == 0 {

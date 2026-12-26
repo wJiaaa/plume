@@ -27,7 +27,7 @@ func TestGlobalOverlayBridgeRunsOncePerBatchAndCleansUp(t *testing.T) {
 	t.Cleanup(tester.Close)
 	tester.Frame()
 	before := tester.Stats().Bindings
-	c.Post(func() { a.Signals.Notify(kit.DomainPanel, kit.DomainPanel) })
+	c.Post(func() { a.Signals.Notify(kit.DomainOverlays, kit.DomainOverlays) })
 	tester.Frame()
 	if got := tester.Stats().Bindings - before; got != 1 {
 		t.Fatalf("常驻浮层根、Cmd+K 和嵌套消费者同批应只同步一次，响应式执行=%d", got)
@@ -35,7 +35,7 @@ func TestGlobalOverlayBridgeRunsOncePerBatchAndCleansUp(t *testing.T) {
 	mounted.Set(false)
 	tester.Frame()
 	before = tester.Stats().Bindings
-	c.Post(func() { a.Signals.Notify(kit.DomainPanel) })
+	c.Post(func() { a.Signals.Notify(kit.DomainOverlays) })
 	tester.Frame()
 	if got := tester.Stats().Bindings - before; got != 0 {
 		t.Fatalf("卸载后应无浮层桥订阅，响应式执行=%d", got)
@@ -43,7 +43,7 @@ func TestGlobalOverlayBridgeRunsOncePerBatchAndCleansUp(t *testing.T) {
 	mounted.Set(true)
 	tester.Frame()
 	before = tester.Stats().Bindings
-	c.Post(func() { a.Signals.Notify(kit.DomainPanel) })
+	c.Post(func() { a.Signals.Notify(kit.DomainOverlays) })
 	tester.Frame()
 	if got := tester.Stats().Bindings - before; got != 1 {
 		t.Fatalf("重新挂载后应恢复唯一浮层桥，响应式执行=%d", got)
@@ -81,7 +81,7 @@ func TestOverlayBridgeWindowsKeepIndependentLifetimes(t *testing.T) {
 	main.Frame()
 	popout.Frame()
 	before := main.Stats().Bindings
-	mainContext.Post(func() { a.Signals.Notify(kit.DomainPanel) })
+	mainContext.Post(func() { a.Signals.Notify(kit.DomainOverlays) })
 	main.Frame()
 	popout.Frame()
 	if got := main.Stats().Bindings - before; got != 2 {
@@ -89,14 +89,14 @@ func TestOverlayBridgeWindowsKeepIndependentLifetimes(t *testing.T) {
 	}
 	popout.Close()
 	before = main.Stats().Bindings
-	mainContext.Post(func() { a.Signals.Notify(kit.DomainPanel) })
+	mainContext.Post(func() { a.Signals.Notify(kit.DomainOverlays) })
 	main.Frame()
 	if got := main.Stats().Bindings - before; got != 1 {
 		t.Fatalf("副窗关闭后主窗桥应继续独立同步，响应式执行=%d", got)
 	}
 	main.Close()
 	before = main.Stats().Bindings
-	a.Signals.Notify(kit.DomainPanel)
+	a.Signals.Notify(kit.DomainOverlays)
 	if got := main.Stats().Bindings - before; got != 0 {
 		t.Fatalf("两窗关闭后应无桥接执行，响应式执行=%d", got)
 	}
@@ -117,7 +117,7 @@ func TestStandaloneCmdKBridgeReleasesWithComponent(t *testing.T) {
 	t.Cleanup(tester.Close)
 	tester.Frame()
 	before := tester.Stats().Bindings
-	c.Post(func() { a.Signals.Notify(kit.DomainPanel) })
+	c.Post(func() { a.Signals.Notify(kit.DomainOverlays) })
 	tester.Frame()
 	if got := tester.Stats().Bindings - before; got != 1 {
 		t.Fatalf("独立 Cmd+K 应保留自身桥接，响应式执行=%d", got)
@@ -125,7 +125,7 @@ func TestStandaloneCmdKBridgeReleasesWithComponent(t *testing.T) {
 	mounted.Set(false)
 	tester.Frame()
 	before = tester.Stats().Bindings
-	c.Post(func() { a.Signals.Notify(kit.DomainPanel) })
+	c.Post(func() { a.Signals.Notify(kit.DomainOverlays) })
 	tester.Frame()
 	if got := tester.Stats().Bindings - before; got != 0 {
 		t.Fatalf("独立 Cmd+K 卸载后应释放桥接，响应式执行=%d", got)

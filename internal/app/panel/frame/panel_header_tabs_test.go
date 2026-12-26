@@ -13,7 +13,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -197,7 +196,7 @@ func TestPanelTabGeomMatchesLayout(t *testing.T) {
 	}
 
 	// 再验证纯中文与英文组合无缓存差异：刷新信号后结果仍稳定。
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpFrame()
 	tester.Frame()
 }
 

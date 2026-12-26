@@ -863,7 +863,7 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 	drainHarnessUpdates(h)
 
 	ps := h.app.PluginsSignals()
-	panelBefore := h.app.Signals.Signal(kit.DomainPanel).Peek()
+	frameBefore := h.app.PanelSignals().FrameRev.Peek()
 	startPaneBefore := ps.StartPaneRev.Peek()
 	sessionMarkBefore := ps.SessionMarkRev.Peek()
 	catalogBefore := ps.CatalogRev.Peek()
@@ -872,9 +872,9 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 
 	emitCh <- s1.ID
 
-	h.applyUntil("StartPaneFingerprint 变化通知 DomainPanel 与 StartPaneRev", func() bool {
+	h.applyUntil("StartPaneFingerprint 变化通知 FrameRev 与 StartPaneRev", func() bool {
 		return h.app.PluginSurfaces.StartPaneFingerprint() != fpBefore &&
-			h.app.Signals.Signal(kit.DomainPanel).Peek() > panelBefore &&
+			h.app.PanelSignals().FrameRev.Peek() > frameBefore &&
 			ps.StartPaneRev.Peek() > startPaneBefore
 	})
 	if h.app.Signals.Signal(kit.DomainSidebar).Peek() != sidebarBefore ||
@@ -1554,14 +1554,15 @@ func TestRailMeterPublishNotifiesDomainPluginsAndUpdatesMeters(t *testing.T) {
 		}
 	}
 
-	// 1. 首次发布 82%：应仅推进 LightSlotsRev（不扰动 DomainSidebar / DomainPanel / SessionMarkRev / StartPaneRev / CatalogRev）并更新 RailMeters。
+	// 1. 首次发布 82%：应仅推进 LightSlotsRev（不扰动 DomainSidebar / FrameRev / TabMetaRev / SessionMarkRev / StartPaneRev / CatalogRev）并更新 RailMeters。
 	ps := h.app.PluginsSignals()
 	lightBefore := ps.LightSlotsRev.Peek()
 	markBefore := ps.SessionMarkRev.Peek()
 	startBefore := ps.StartPaneRev.Peek()
 	catalogBefore := ps.CatalogRev.Peek()
 	sidebarBefore := h.app.Signals.Signal(kit.DomainSidebar).Peek()
-	panelBefore := h.app.Signals.Signal(kit.DomainPanel).Peek()
+	frameBefore := h.app.PanelSignals().FrameRev.Peek()
+	tabMetaBefore := h.app.PanelSignals().TabMetaRev.Peek()
 	publishQuota(1, 82)
 	h.applyUntil("首次发布 rail_meter 应推进 LightSlotsRev 并更新快照", func() bool {
 		items := h.app.extUI.RailMeters()
@@ -1569,11 +1570,12 @@ func TestRailMeterPublishNotifiesDomainPluginsAndUpdatesMeters(t *testing.T) {
 			len(items) == 1 && len(items[0].Rings) == 1 && items[0].Rings[0].RemainingPercent == 82
 	})
 	if h.app.Signals.Signal(kit.DomainSidebar).Peek() != sidebarBefore ||
-		h.app.Signals.Signal(kit.DomainPanel).Peek() != panelBefore ||
+		h.app.PanelSignals().FrameRev.Peek() != frameBefore ||
+		h.app.PanelSignals().TabMetaRev.Peek() != tabMetaBefore ||
 		ps.SessionMarkRev.Peek() != markBefore ||
 		ps.StartPaneRev.Peek() != startBefore ||
 		ps.CatalogRev.Peek() != catalogBefore {
-		t.Fatal("仅 rail_meter 更新不得误触发 DomainSidebar / DomainPanel / SessionMarkRev / StartPaneRev / CatalogRev")
+		t.Fatal("仅 rail_meter 更新不得误触发 DomainSidebar / FrameRev / TabMetaRev / SessionMarkRev / StartPaneRev / CatalogRev")
 	}
 
 	// 2. 再次更新到 47%：LightSlotsRev 必须再次推进，RailMeters 立即反映最新剩余额度。

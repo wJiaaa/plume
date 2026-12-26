@@ -137,7 +137,8 @@ func (a *view) buildTaskStatusCapsuleFor(
 	readSelected := func() string { return "" }
 	if a.host.SelectedTaskID != nil {
 		selectedInRoundMemo := ui.NewMemo(func() string {
-			a.watchDomains(kit.DomainPanel, kit.DomainOverlays)
+			_ = a.app.PanelSignals().WatchFrame()
+			a.watchDomains(kit.DomainOverlays)
 			sel := strings.TrimSpace(a.host.SelectedTaskID(sid))
 			if sel == "" {
 				return ""

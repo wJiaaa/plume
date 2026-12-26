@@ -411,6 +411,7 @@ func RepathTabs(a *state.App, h *Host, oldPath, newPath string) {
 		return
 	}
 	v := newView(a, h)
+	anyChanged := false
 	for _, tabID := range h.sortedTabIDs() {
 		st := h.tabs[tabID]
 		if st == nil || st.Path == "" {
@@ -429,6 +430,7 @@ func RepathTabs(a *state.App, h *Host, oldPath, newPath string) {
 			changed = true
 		}
 		if changed {
+			anyChanged = true
 			// 重命名或移动 HTML 文件后销毁旧路径对应的 WebView，避免导航守卫仍绑定旧路径。
 			if st.HTMLWebView != nil {
 				if !st.HTMLWebView.IsDestroyed() {
@@ -440,6 +442,10 @@ func RepathTabs(a *state.App, h *Host, oldPath, newPath string) {
 			}
 			v.notifyPersistNeeded(tabID)
 		}
+	}
+	if anyChanged && a != nil {
+		a.PanelSignals().BumpPreview()
+		a.PanelSignals().BumpTabMeta()
 	}
 }
 

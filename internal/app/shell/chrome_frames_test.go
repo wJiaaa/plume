@@ -794,7 +794,6 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 				return func() {
 					panelframe.SetPanelMaximized(&h.app.panels.frame, v)
 					h.syncLayoutSignals()
-					h.app.Signals.Notify(kit.DomainPanel)
 					h.tester.Frame()
 				}
 			}
@@ -1036,7 +1035,6 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 				return func() {
 					panelframe.SetPanelMaximized(&th.app.panels.frame, v)
 					th.syncLayoutSignals()
-					th.app.Signals.Notify(kit.DomainPanel)
 					th.tester.Frame()
 				}
 			}

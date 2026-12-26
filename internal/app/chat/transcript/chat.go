@@ -251,7 +251,7 @@ func (a *view) buildChatStageWithDock(cp *pane.ChatPane, opts stageBuildOpts, pa
 	readRawW := func() float32 {
 		_ = a.app.WatchStageNav()
 		_ = a.app.WatchPanelGeomRev()
-		a.watchDomains(kit.DomainPanel)
+		_ = a.app.PanelSignals().WatchFrame()
 		_ = stageWSig.Get()
 		if cp.StageW > 0 {
 			return cp.StageW
@@ -277,7 +277,7 @@ func (a *view) buildChatStageWithDock(cp *pane.ChatPane, opts stageBuildOpts, pa
 	}
 	ownsEnvMemo := ui.NewMemo(func() bool {
 		_ = a.app.WatchStageNav()
-		a.watchDomains(kit.DomainPanel)
+		_ = a.app.PanelSignals().WatchFrame()
 		ap := a.app.ActivePane()
 		return !isChild && envState != nil && (isPopout || !a.app.Composer.Panes.IsSplit() || ap == nil || ap.ID == cp.ID)
 	})

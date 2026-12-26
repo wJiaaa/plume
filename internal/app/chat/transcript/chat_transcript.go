@@ -299,7 +299,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	colMetrics := ui.NewMemo(func() transcriptColMetrics {
 		_ = a.app.WatchStageNav()
 		_ = a.app.WatchPanelGeomRev()
-		a.watchDomains(kit.DomainPanel)
+		_ = a.app.PanelSignals().WatchFrame()
 		_ = stageWSig.Get()
 		w := a.paneInitialWidth(cp, 0)
 		if isChild || w <= 0 {

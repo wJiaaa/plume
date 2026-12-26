@@ -46,6 +46,8 @@ func (a *view) popoutPluginTabMeta(ref statewf.PanelTabRef, m locales.Messages) 
 }
 
 func (a *view) watchPopoutPluginTabMeta() {
+	pSig := a.app.PanelSignals()
+	_, _ = pSig.WatchFrame(), pSig.WatchTabMeta()
 	ps := a.app.PluginsSignals()
 	_, _ = ps.WatchCatalog(), ps.WatchUIMount()
 }
@@ -65,7 +67,6 @@ func (a *view) buildPopoutHeaderTitleOrInlineTabs(pw *PanelPopoutWindow, pal ui.
 	}
 
 	hasInlineMemo := ui.NewMemo(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainPanel)
 		a.watchPopoutPluginTabMeta()
 		_ = inlineVer.Get()
 		meta, ok := a.popoutPluginTabMeta(pw.TabRef, locales.In(locales.ActiveLocale()))
@@ -73,7 +74,6 @@ func (a *view) buildPopoutHeaderTitleOrInlineTabs(pw *PanelPopoutWindow, pal ui.
 	})
 
 	hasNewWindowMemo := ui.NewMemo(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainPanel)
 		a.watchPopoutPluginTabMeta()
 		_ = inlineVer.Get()
 		meta, ok := a.popoutPluginTabMeta(pw.TabRef, locales.In(locales.ActiveLocale()))
@@ -84,14 +84,14 @@ func (a *view) buildPopoutHeaderTitleOrInlineTabs(pw *PanelPopoutWindow, pal ui.
 		a.buildPopoutInlineTabStrip(pw, pal, inlineVer, hasNewWindowMemo)
 	}, func() {
 		ui.Icon(func() *ui.SVG {
-			a.app.Signals.Watch(kit.DomainPanel)
+			pSig := a.app.PanelSignals()
+			_, _ = pSig.WatchFrame(), pSig.WatchTabMeta()
 			if a.host.PanelTabIcon != nil {
 				return a.host.PanelTabIcon(pw.TabRef)
 			}
 			return icons.Folder
 		}).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 		ui.Text(func() string {
-			a.app.Signals.Watch(kit.DomainPanel)
 			a.watchPopoutPluginTabMeta()
 			m := locales.In(c.Locale())
 			if meta, ok := a.popoutPluginTabMeta(pw.TabRef, m); ok && strings.TrimSpace(meta.Title) != "" {
@@ -134,7 +134,6 @@ func (a *view) buildPopoutInlineTabStrip(pw *PanelPopoutWindow, pal ui.Reader[th
 	scrollSt := ui.NewScrollState()
 	inlineCtxMenu := overlay.NewPointMenuController[string]()
 	idsMemo := ui.NewMemoFunc(func() []string {
-		_ = a.app.Signals.Watch(kit.DomainPanel)
 		a.watchPopoutPluginTabMeta()
 		_ = inlineVer.Get()
 		meta, ok := a.popoutPluginTabMeta(pw.TabRef, locales.In(locales.ActiveLocale()))
@@ -149,7 +148,6 @@ func (a *view) buildPopoutInlineTabStrip(pw *PanelPopoutWindow, pal ui.Reader[th
 	}, slices.Equal)
 
 	activeIDMemo := ui.NewMemo(func() string {
-		_ = a.app.Signals.Watch(kit.DomainPanel)
 		a.watchPopoutPluginTabMeta()
 		_ = inlineVer.Get()
 		meta, ok := a.popoutPluginTabMeta(pw.TabRef, locales.In(locales.ActiveLocale()))
@@ -282,7 +280,6 @@ func (a *view) buildPopoutInlineTabChip(
 ) {
 	controlCursor := theme.ControlCursor()
 	readInline := func() (stateplugins.PanelInlineTab, bool) {
-		_ = a.app.Signals.Watch(kit.DomainPanel)
 		a.watchPopoutPluginTabMeta()
 		_ = inlineVer.Get()
 		meta, ok := a.popoutPluginTabMeta(pw.TabRef, locales.In(locales.ActiveLocale()))

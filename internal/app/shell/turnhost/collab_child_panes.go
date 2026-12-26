@@ -185,7 +185,8 @@ func CollabSideChatChildPair(
 		if p.Composer.InputHandle.Valid() {
 			p.Composer.InputHandle.Focus()
 		}
-		a.Signals.Notify(kit.DomainPanel, kit.DomainComposer)
+		a.PanelSignals().BumpFrame()
+		a.Signals.Notify(kit.DomainComposer)
 		return true
 	}
 	return buildChild, addQuote

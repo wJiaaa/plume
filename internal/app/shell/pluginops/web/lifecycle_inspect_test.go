@@ -16,7 +16,6 @@ import (
 	deskweb "plume/internal/app/desktop/bridge/web"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	toolsext "plume/internal/core/agent/tools/ext"
 	"plume/internal/infra/locales"
@@ -354,7 +353,8 @@ func TestOnPageTitleUpdatedPanelControllerAndCloseIdempotency(t *testing.T) {
 		t.Fatalf("open tab2: %v", err)
 	}
 
-	panelSig := app.Signals.Signal(kit.DomainPanel)
+	metaSig := app.PanelSignals().TabMetaRev
+	frameSig := app.PanelSignals().FrameRev
 	ps := app.PluginsSignals()
 	pluginRevs := func() [11]uint64 {
 		return [11]uint64{
@@ -364,22 +364,23 @@ func TestOnPageTitleUpdatedPanelControllerAndCloseIdempotency(t *testing.T) {
 		}
 	}
 
-	// 1. 活跃标签 tab2 标题变化推进 DomainPanel 且不广播任何插件域细分信号。
-	basePanel := panelSig.Peek()
+	// 1. 活跃标签 tab2 标题变化仅推进 TabMetaRev，不推进 FrameRev 且不广播任何插件域细分信号。
+	baseMeta := metaSig.Peek()
+	baseFrame := frameSig.Peek()
 	basePlugins := pluginRevs()
 	host.NotifyBrowserPageMeta(sess.ID, tab2.ID)
-	if panelSig.Peek() != basePanel+1 || pluginRevs() != basePlugins {
-		t.Fatalf("active tab meta should only notify DomainPanel: panel %d->%d plugins %v->%v",
-			basePanel, panelSig.Peek(), basePlugins, pluginRevs())
+	if metaSig.Peek() != baseMeta+1 || frameSig.Peek() != baseFrame || pluginRevs() != basePlugins {
+		t.Fatalf("active tab meta should only notify TabMetaRev: meta %d->%d frame %d->%d plugins %v->%v",
+			baseMeta, metaSig.Peek(), baseFrame, frameSig.Peek(), basePlugins, pluginRevs())
 	}
 
 	// 2. 相同标题重复触发严格去重、零通知；后台非活跃标签 tab1 零通知。
-	dupPanel := panelSig.Peek()
+	dupMeta := metaSig.Peek()
 	host.NotifyBrowserPageMeta(sess.ID, tab2.ID)
 	host.NotifyBrowserPageMeta(sess.ID, tab1.ID)
-	if panelSig.Peek() != dupPanel || pluginRevs() != basePlugins {
-		t.Fatalf("duplicate or background tab meta must not notify: panel %d->%d plugins %v->%v",
-			dupPanel, panelSig.Peek(), basePlugins, pluginRevs())
+	if metaSig.Peek() != dupMeta || frameSig.Peek() != baseFrame || pluginRevs() != basePlugins {
+		t.Fatalf("duplicate or background tab meta must not notify: meta %d->%d frame %d->%d plugins %v->%v",
+			dupMeta, metaSig.Peek(), baseFrame, frameSig.Peek(), basePlugins, pluginRevs())
 	}
 
 	// 3. BrowserPanelTabMeta 展平平级内联标签，并能格式化徽章与关闭末页收起主面板。

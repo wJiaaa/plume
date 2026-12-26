@@ -15,7 +15,7 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/runtime/bgjobs"
 )
 
@@ -56,7 +56,7 @@ type ExecutorOptions struct {
 type Executor struct {
 	boundUI       bool
 	rt            *state.Runtime
-	signals       *kit.UISignals
+	panelSignals  *statewf.PanelReactiveSignals
 	currentID     func() string
 	startTermTab  func(st *TabState, extraEnv map[string]string, onExit func(code int))
 	host          *Host
@@ -117,7 +117,7 @@ func NewExecutorWithOptions(a *state.App, opts ExecutorOptions) *Executor {
 	if a != nil {
 		ex.boundUI = true
 		ex.rt = a.RT
-		ex.signals = &a.Signals
+		ex.panelSignals = a.PanelSignals()
 		ex.currentID = func() string { return a.PanelSessionID() }
 		ex.startTermTab = func(st *TabState, extraEnv map[string]string, onExit func(code int)) {
 			newView(a, host).startTerminalWithEnvAndExit(st, extraEnv, onExit)
@@ -453,6 +453,15 @@ func (e *Executor) lifeDone() <-chan struct{} {
 		return e.rt.LifeCtx.Done()
 	}
 	return nil
+}
+
+func (e *Executor) notifyTerminalMetaAndFrame() {
+	if e == nil || e.panelSignals == nil {
+		return
+	}
+	e.panelSignals.BumpTerminal()
+	e.panelSignals.BumpTabMeta()
+	e.panelSignals.BumpFrame()
 }
 
 func (e *Executor) lifeErr() error {

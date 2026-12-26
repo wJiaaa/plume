@@ -174,7 +174,6 @@ func TestSidebarToggleTitleAndTabMonotonic(t *testing.T) {
 	h.setPanelOpen(true)
 	panelframe.SetPanelMaximized(&h.app.panels.frame, true)
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainPanel)
 	h.settle()
 	readTabPlus := func() (float32, bool) {
 		return findBtnUnclippedX(h.tester, m.PanelAddLabel())
@@ -436,7 +435,7 @@ func TestPanelMaximizeTopRowPillAndEnvSmooth(t *testing.T) {
 	h.setPanelOpen(true)
 	h.app.BumpUpd()
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
+	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 
 	runMax := func(label string, target bool, midReverse bool, capture bool) {
@@ -456,7 +455,6 @@ func TestPanelMaximizeTopRowPillAndEnvSmooth(t *testing.T) {
 		setMax := func(v bool) {
 			panelframe.SetPanelMaximized(&h.app.panels.frame, v)
 			h.syncLayoutSignals()
-			h.app.Signals.Notify(kit.DomainPanel)
 		}
 		rec(0)
 		setMax(target)
@@ -559,7 +557,7 @@ func TestGroupPagePanelMaximizeFrozenBodyAndHeader(t *testing.T) {
 	})
 	h.setPanelOpen(true)
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
+	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 
 	baseTopTitle, ok := findUnclippedTextInArea(h.tester, groupAName, 0, kit.MainToolbarHeight)
@@ -608,7 +606,6 @@ func TestGroupPagePanelMaximizeFrozenBodyAndHeader(t *testing.T) {
 		rec(0)
 		panelframe.SetPanelMaximized(&h.app.panels.frame, target)
 		h.syncLayoutSignals()
-		h.app.Signals.Notify(kit.DomainPanel)
 		for i := 1; i <= 40; i++ {
 			pumpHarnessUpdates(h)
 			h.tester.Frame()

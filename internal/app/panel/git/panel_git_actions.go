@@ -19,7 +19,6 @@ import (
 	_ "golang.org/x/image/webp"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 )
@@ -33,12 +32,12 @@ func (a *view) toggleGitChangeFile(st *TabState, ch gitutil.FileChange, staged b
 	if target[ch.Path] {
 		delete(target, ch.Path)
 		st.evictDiffCache("")
-		a.app.Signals.Notify(kit.DomainPanel)
+		a.app.PanelSignals().BumpGit()
 		return
 	}
 	target[ch.Path] = true
 	a.loadGitChangeDiff(st, ch, staged)
-	a.app.Signals.Notify(kit.DomainPanel)
+	a.app.PanelSignals().BumpGit()
 }
 
 func (a *view) toggleAllGitChanges(st *TabState, staged, unstaged []gitutil.FileChange) {
@@ -62,7 +61,7 @@ func (a *view) toggleAllGitChanges(st *TabState, staged, unstaged []gitutil.File
 		st.OpenStaged = map[string]bool{}
 		st.OpenUnstaged = map[string]bool{}
 		st.evictDiffCache("")
-		a.app.Signals.Notify(kit.DomainPanel)
+		a.app.PanelSignals().BumpGit()
 		return
 	}
 	for _, ch := range staged {
@@ -73,7 +72,7 @@ func (a *view) toggleAllGitChanges(st *TabState, staged, unstaged []gitutil.File
 		st.OpenUnstaged[ch.Path] = true
 		a.loadGitChangeDiff(st, ch, false)
 	}
-	a.app.Signals.Notify(kit.DomainPanel)
+	a.app.PanelSignals().BumpGit()
 }
 
 const gitDiffImageMaxSide = 1024
@@ -145,7 +144,7 @@ func (a *view) runGitMutation(st *TabState, opName string, fn func(ctx context.C
 		return
 	}
 	st.Busy = true
-	a.app.Signals.Notify(kit.DomainPanel)
+	a.app.PanelSignals().BumpGit()
 	root := st.Status.Root
 	mutCWD := st.Cwd
 	startRepoGen := st.repoGen
@@ -166,7 +165,7 @@ func (a *view) runGitMutation(st *TabState, opName string, fn func(ctx context.C
 			st.Busy = false
 			if err != nil {
 				a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opName, err.Error()), Type: "error"})
-				a.app.Signals.Notify(kit.DomainPanel)
+				a.app.PanelSignals().BumpGit()
 				return
 			}
 			if afterOK != nil {
@@ -201,7 +200,7 @@ func (a *view) runGitRemoteSyncForRoot(st *TabState, expectedRoot, kind, opName 
 	ctx, cancel := context.WithCancel(a.tabLifeCtx(st))
 	st.SyncKind = kind
 	st.SyncCancel = cancel
-	a.app.Signals.Notify(kit.DomainPanel)
+	a.app.PanelSignals().BumpGit()
 	root := st.Status.Root
 	syncCWD := st.Cwd
 	startRepoGen := st.repoGen
@@ -232,7 +231,7 @@ func (a *view) cancelGitRemoteSync(st *TabState) {
 	if st != nil && st.SyncCancel != nil {
 		st.SyncCancel()
 		st.SyncCancel = nil
-		a.app.Signals.Notify(kit.DomainPanel)
+		a.app.PanelSignals().BumpGit()
 	}
 }
 
@@ -245,7 +244,7 @@ func (a *view) initGitRepoInPanel(st *TabState) {
 		return
 	}
 	st.Busy = true
-	a.app.Signals.Notify(kit.DomainPanel)
+	a.app.PanelSignals().BumpGit()
 	dir := st.Cwd
 	startRepoGen := st.repoGen
 	lifeCtx := a.appLifeCtx()
@@ -267,7 +266,7 @@ func (a *view) initGitRepoInPanel(st *TabState) {
 			st.Busy = false
 			if err != nil {
 				a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(locales.GitInitRepo(), err.Error()), Type: "error"})
-				a.app.Signals.Notify(kit.DomainPanel)
+				a.app.PanelSignals().BumpGit()
 				return
 			}
 			a.refreshGitPanel(st)
@@ -300,7 +299,7 @@ func (a *view) runEnvGitCommitFlow(win *state.WindowScope, cwd string, pushAfter
 	ag := a.app.RT.Agent
 	win.EnvCard.GitWork.ProgressLabel = locales.EnvGitCommitting()
 	win.EnvCard.Touch()
-	a.app.Signals.Notify(kit.DomainOverlays)
+	a.app.PanelSignals().BumpPanelModal()
 	lifeCtx := a.appLifeCtx()
 
 	go func() {
@@ -324,7 +323,7 @@ func (a *view) runEnvGitCommitFlow(win *state.WindowScope, cwd string, pushAfter
 				a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opLabel, err.Error()), Type: "error"})
 				a.syncAfterEnvOrPanelGitMutation(cwd)
 				win.EnvCard.Touch()
-				a.app.Signals.Notify(kit.DomainOverlays)
+				a.app.PanelSignals().BumpPanelModal()
 			})
 		}
 
@@ -361,7 +360,7 @@ func (a *view) runEnvGitCommitFlow(win *state.WindowScope, cwd string, pushAfter
 			update(func() {
 				win.EnvCard.GitWork.ProgressLabel = label
 				win.EnvCard.Touch()
-				a.app.Signals.Notify(kit.DomainOverlays)
+				a.app.PanelSignals().BumpPanelModal()
 			})
 		}
 		setProgress(locales.EnvGitGeneratingMsg())

@@ -93,6 +93,6 @@ type PanelTabMeta struct {
 	// OnNewWindow 在独立弹出窗顶栏响应「新建独立窗口」按钮直接拉起同插件的新独立窗口。
 	OnNewWindow func()
 	// Watch 可选订阅插件局部高频状态变更（如多 Agent 指示点、音频与网页标题/Favicon 刷新），
-	// 使顶栏内联标签微粒度自刷新而不触发全窗 kit.DomainPanel 重排。
+	// 使顶栏内联标签微粒度自刷新而不触发全窗面板框架信号（FrameRev）重排。
 	Watch func(c *ui.Context, fn func()) func()
 }

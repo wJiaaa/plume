@@ -373,7 +373,7 @@ func TestFilesBackgroundRefreshPreservesInlineRenameInput(t *testing.T) {
 		{Name: "new_sibling.go", Path: siblingFile},
 		{Name: "other.go", Path: otherFile},
 	}
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpFiles()
 	tt.Frame()
 
 	if st.RenamingPath != mainFile {

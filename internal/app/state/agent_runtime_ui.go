@@ -69,6 +69,7 @@ type AgentRuntimeState struct {
 	MemoryPreview         stateext.MemoryPreviewState
 	SettingsPluginsActive bool
 	PluginsReactive       *statewf.PluginsReactiveSignals
+	PanelReactive         *statewf.PanelReactiveSignals
 	envPrefs              envview.EnvPrefsSig
 	bgJobsAndWakeupsRev   *ui.Signal[uint64]
 	scriptsRev            *ui.Signal[uint64]

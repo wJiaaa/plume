@@ -23,8 +23,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/webp"
-
-	"plume/internal/app/state/kit"
 )
 
 const (
@@ -318,7 +316,7 @@ func (a *view) maybeStartPixelatedDecode(st *TabState) {
 				return
 			}
 			st.ImgView.PixelatedBmp = bmp
-			a.app.Signals.Notify(kit.DomainPanel)
+			a.app.PanelSignals().BumpPreview()
 			a.notifyPopoutWindows()
 		})
 	}()

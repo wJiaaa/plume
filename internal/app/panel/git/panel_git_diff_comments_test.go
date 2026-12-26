@@ -19,7 +19,6 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/ui/molecules/diffstream"
@@ -241,7 +240,7 @@ func TestGitPanelDiffCommentsSendAndReadOnlyViewsDisabled(t *testing.T) {
 	st.ExpandedCommit = "deadbeef"
 	st.CommitFiles = []gitutil.RefFileChange{{Path: "main.go", Status: 'M', Added: 1, Removed: 1}}
 	st.CommitOpenFiles = map[string]bool{"main.go": true}
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpGit()
 	tester.Frame()
 	if histDS.LineSelection || histDS.OnGutterButton != nil || len(histDS.Annotations) != 0 {
 		t.Fatal("历史提交只读视图必须禁用 LineSelection / OnGutterButton / Annotations")
@@ -593,7 +592,7 @@ func TestGitPanelDiffCommentsRouteMainWindowAndPopoutWithoutWorktreeCoupling(t *
 			EndLine:   2,
 			Body:      body,
 		})
-		a.Signals.Notify(kit.DomainPanel)
+		a.PanelSignals().BumpGit()
 		tester.Frame()
 	}
 

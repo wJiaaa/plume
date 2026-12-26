@@ -26,7 +26,7 @@ func (a *view) hasModalBackdropOpen() bool {
 		mainWin.Confirms.Bypass != nil || mainWin.Confirms.Revert != nil || a.app.RetryConfirmationInWindow(mainWin.Confirms.Retry, "") ||
 		mainWorkflowConfirm ||
 		a.app.Settings.ArchivedClearConfirm || mainWin.Confirms.HasStorageConfirmOpen() ||
-		mainWin.Confirms.TerminalClose != nil || mainWin.Confirms.TerminalRename != nil ||
+		mainWin.Confirms.TerminalClose != nil || mainWin.Confirms.PeekTerminalRename() != nil ||
 		mainWin.Confirms.FileDelete != nil || mainWin.Confirms.FileConflict != nil ||
 		mainWin.FileCandidates != nil || mainWin.Confirms.ModelSwitch != nil ||
 		callBool(a.host.HasExtensionsModalOpen) ||
@@ -52,7 +52,7 @@ func (a *view) hasBlockingNavModal(allowSettings, allowCmdK bool) bool {
 		mainWin.Confirms.Bypass != nil || mainWin.Confirms.Revert != nil || a.app.RetryConfirmationInWindow(mainWin.Confirms.Retry, "") ||
 		mainWorkflowConfirm ||
 		a.app.Settings.ArchivedClearConfirm || mainWin.Confirms.HasStorageConfirmOpen() ||
-		mainWin.Confirms.TerminalClose != nil || mainWin.Confirms.TerminalRename != nil ||
+		mainWin.Confirms.TerminalClose != nil || mainWin.Confirms.PeekTerminalRename() != nil ||
 		mainWin.Confirms.FileDelete != nil || mainWin.Confirms.FileConflict != nil ||
 		mainWin.FileCandidates != nil || mainWin.Confirms.ModelSwitch != nil ||
 		callBool(a.host.HasExtensionsModalOpen) ||

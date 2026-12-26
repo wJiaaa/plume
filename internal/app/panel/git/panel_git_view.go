@@ -42,10 +42,11 @@ func (a *view) buildGitPane(ref statewf.PanelTabRef) {
 	tabID := ref.ID
 	pal := theme.Reader()
 	st.EnsureMaps()
-	panelRev := a.app.Signals.Signal(kit.DomainPanel)
+	panelRev := a.app.PanelSignals().GitRev
 
 	rootKeyMemo := ui.NewMemo(func() gitRootKey {
 		_ = panelRev.Get()
+		_ = a.app.PanelSignals().WatchFrame()
 		st.EnsureMaps()
 		hasCwd := strings.TrimSpace(st.Cwd) != ""
 		return gitRootKey{
@@ -124,7 +125,7 @@ func (a *view) buildGitPane(ref statewf.PanelTabRef) {
 	a.buildGitDiscardConfirmDialog(tabID, st)
 	a.buildGitDeleteBranchConfirmDialog(tabID, st)
 	ui.Show(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.PanelSignals().WatchPanelModal()
 		_ = panelRev.Get()
 		return st.CommitDialogOpen
 	}, func() {
@@ -134,7 +135,7 @@ func (a *view) buildGitPane(ref statewf.PanelTabRef) {
 
 // buildGitHeader 渲染对齐 Electron .git-header 的三段式头部：可选仓库切换条 + 34px 同步行 + 视图切换排。
 func (a *view) buildGitHeader(tabID int, st *TabState) {
-	c, pal, panelRev := ui.Current(), theme.Reader(), a.app.Signals.Signal(kit.DomainPanel)
+	c, pal, panelRev := ui.Current(), theme.Reader(), a.app.PanelSignals().GitRev
 	ui.Column().Key(fmt.Sprintf("git-header-%d", tabID)).Style(
 		s.NoShrink(true), s.Width(s.Fill), s.BorderWidth(0, 0, 1, 0),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Background(cur.Shell), s.BorderColor(cur.LineSoft)) }),
@@ -270,7 +271,7 @@ func (a *view) buildGitHeader(tabID int, st *TabState) {
 }
 
 func (a *view) buildGitViewNav(tabID int, st *TabState) {
-	c, pal, panelRev := ui.Current(), theme.Reader(), a.app.Signals.Signal(kit.DomainPanel)
+	c, pal, panelRev := ui.Current(), theme.Reader(), a.app.PanelSignals().GitRev
 	navRow := ui.Row().Key(fmt.Sprintf("git-views-%d", tabID)).Style(
 		s.NoShrink(true), s.Width(s.Fill), s.Padding(0, 12, 8, 10), s.Gap(2), s.Align(s.Center),
 	)
@@ -307,7 +308,7 @@ func (a *view) buildGitViewNav(tabID int, st *TabState) {
 					} else if item.id == ViewBranches {
 						a.loadGitBranches(st, false)
 					}
-					a.app.Signals.Notify(kit.DomainPanel)
+					a.app.PanelSignals().BumpGit()
 				}
 				labelFn := func() string { return item.labelFn(locales.In(c.Locale())) }
 				if narrowNav {
@@ -456,7 +457,7 @@ func (a *view) buildGitSyncControl(spec gitSyncControlSpec) {
 }
 
 func (a *view) buildGitRepoPickerBar(tabID int, st *TabState) {
-	pal, panelRev := theme.Reader(), a.app.Signals.Signal(kit.DomainPanel)
+	pal, panelRev := theme.Reader(), a.app.PanelSignals().GitRev
 	type pickerSnap struct {
 		label      string
 		count      int

@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/delivery"
@@ -313,7 +312,7 @@ func (h *Host) CloseSubsessionPanelsOnUI(pluginID string) {
 	if h.app != nil {
 		h.app.BumpPanelGeom()
 		h.app.PluginsSignals().BumpCatalog()
-		h.app.Signals.Notify(kit.DomainPanel)
+		h.app.PanelSignals().BumpFrame()
 	}
 }
 

@@ -71,7 +71,7 @@ func setupGroupWithLongProjectAnd4Tabs(t *testing.T, prof chromeTestProfile, red
 		h.app.SetGitStatusSnapshot(sc.Dir, gitutil.Status{IsRepo: true, Branch: branch})
 	}
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainComposer)
+	h.app.Signals.Notify(kit.DomainComposer)
 	h.settle()
 	waitPreviewFileLoaded(t, h, names[len(names)-1])
 	return h, names
@@ -199,7 +199,6 @@ func dragPanelResizerByStep(t *testing.T, h *harness, m locales.Messages, ctx, n
 	}
 	h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{sc.Key: {Width: startW}})
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainPanel)
 	h.settle()
 
 	sp, ok := findVerticalSplitter(h, true)
@@ -404,7 +403,6 @@ func checkActiveTabPinnedWhileResizing(t *testing.T, profiles ...chromeTestProfi
 					}
 					h.tester.Resize(1240, 760)
 					h.syncLayoutSignals()
-					h.app.Signals.Notify(kit.DomainPanel)
 					h.settle()
 					for _, step := range []float32{1, 7} {
 						var st tabResizeFrameStats
@@ -455,7 +453,6 @@ func checkActiveTabPinnedWhileResizing(t *testing.T, profiles ...chromeTestProfi
 					}
 					h.tester.Resize(1240, 760)
 					h.syncLayoutSignals()
-					h.app.Signals.Notify(kit.DomainPanel)
 					h.settle()
 					sp, ok := findVerticalSplitter(h, false)
 					if !ok || sp.X >= 400 {
@@ -591,7 +588,7 @@ func setupMacAudibleInlineTab(t *testing.T, dark bool) (*harness, []string, *int
 				Audible:  audible && activeIdx == i,
 				OnSelect: func() {
 					activeIdx = idx
-					h.app.Signals.Notify(kit.DomainPanel)
+					h.app.PanelSignals().BumpTabMeta()
 				},
 			}
 		}
@@ -605,7 +602,7 @@ func setupMacAudibleInlineTab(t *testing.T, dark bool) (*harness, []string, *int
 		h.app.SetGitStatusSnapshot(sc.Dir, gitutil.Status{IsRepo: true, Branch: branch})
 	}
 	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainComposer)
+	h.app.Signals.Notify(kit.DomainComposer)
 	h.settle()
 	return h, titles, &activeIdx, &audible
 }
@@ -620,7 +617,7 @@ func TestAudibleInlineTabFitsWithScopeSwitcher(t *testing.T) {
 		hasSW := false
 		for i, title := range titles {
 			*activeIdx = i
-			h.app.Signals.Notify(kit.DomainPanel)
+			h.app.PanelSignals().BumpTabMeta()
 			h.settle()
 			sw, okS := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
 			tl, okTL := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel())
@@ -661,11 +658,11 @@ func TestAudibleInlineTabFitsWithScopeSwitcher(t *testing.T) {
 	// 专门对比切换 Audible 前后项目切换器宽度不变。
 	*activeIdx = 1
 	*audible = false
-	h.app.Signals.Notify(kit.DomainPanel)
+	h.app.PanelSignals().BumpTabMeta()
 	h.settle()
 	swOff, okOff := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
 	*audible = true
-	h.app.Signals.Notify(kit.DomainPanel)
+	h.app.PanelSignals().BumpTabMeta()
 	h.settle()
 	swOn, okOn := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
 	if !okOff || !okOn {
@@ -747,7 +744,6 @@ func TestDumpChrome4Fix3Screenshots(t *testing.T) {
 			h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{sc.Key: {Width: startW}})
 		}
 		h.syncLayoutSignals()
-		h.app.Signals.Notify(kit.DomainPanel)
 		h.settle()
 
 		sp, ok := findVerticalSplitter(h, true)
@@ -800,7 +796,7 @@ func TestDumpChrome4Fix3Screenshots(t *testing.T) {
 		h, _, activeIdx, audible := setupMacAudibleInlineTab(t, th.dark)
 		*activeIdx = 1
 		*audible = true
-		h.app.Signals.Notify(kit.DomainPanel)
+		h.app.PanelSignals().BumpTabMeta()
 		h.settle()
 		saveChrome4PNG(t, filepath.Join(dir, "mac_audible_default_1240"+th.suffix+".png"), h.tester.Image())
 	}
@@ -1060,7 +1056,6 @@ func checkDragFramesNoLateFrame(t *testing.T, profiles ...chromeTestProfile) {
 						h.setPanelOpen(true)
 						panelframe.SetPanelMaximized(&h.app.panels.frame, true)
 						h.syncLayoutSignals()
-						h.app.Signals.Notify(kit.DomainPanel)
 					default:
 						h.setPanelOpen(true)
 					}

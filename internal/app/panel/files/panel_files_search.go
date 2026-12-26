@@ -35,7 +35,7 @@ func (a *view) runFilesSearch(st *TabState) {
 	if q == "" {
 		st.Searching = false
 		st.SearchHits = nil
-		a.notifyPanel()
+		a.notifyForState(st)
 		return
 	}
 	roots := a.allowedFilesRoots(st)
@@ -45,22 +45,22 @@ func (a *view) runFilesSearch(st *TabState) {
 	if len(roots) == 0 {
 		st.Searching = false
 		st.SearchHits = nil
-		a.notifyPanel()
+		a.notifyForState(st)
 		return
 	}
 	if a.app.RT == nil {
 		st.Searching = false
-		a.notifyPanel()
+		a.notifyForState(st)
 		return
 	}
 	update := a.app.RT.DispatchFn()
 	if update == nil {
 		st.Searching = false
-		a.notifyPanel()
+		a.notifyForState(st)
 		return
 	}
 	st.Searching = true
-	a.notifyPanel()
+	a.notifyForState(st)
 	ctx, cancel := context.WithCancel(context.Background())
 	st.searchCtx = ctx
 	st.SearchCancel = cancel
@@ -124,7 +124,7 @@ func (a *view) runFilesSearch(st *TabState) {
 			}
 			st.Searching = false
 			st.SearchHits = hits
-			a.notifyPanel()
+			a.notifyForState(st)
 			a.notifyPopoutWindows()
 		})
 	})

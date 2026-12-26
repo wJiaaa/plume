@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
@@ -45,7 +44,7 @@ func TestReviewDiffUpdatesForBatchWidthAndTheme(t *testing.T) {
 	c.Post(func() {
 		wrap := true
 		a.Prefs.SetDiffWrap(&wrap)
-		a.Signals.Notify(kit.DomainPanel, kit.DomainPanel)
+		a.PanelSignals().BumpPreview()
 	})
 	tester.Frame()
 	if !ds.Wrap {

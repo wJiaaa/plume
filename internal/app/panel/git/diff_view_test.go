@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
@@ -112,7 +111,8 @@ func TestGitDiffSelectionCommentTargetsLiveStateAndClearsHighlight(t *testing.T)
 	// 4. 提交弹窗底栏按钮随草稿响应式启停且不丢焦，切深色主题原地生效且零诊断违规。
 	st.CommitIncludeUnstaged = true
 	st.CommitDialogOpen = true
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
+	a.PanelSignals().BumpPanelModal()
+	a.PanelSignals().BumpGit()
 	tt.Frame()
 	if st.CommitInput.Valid() {
 		st.CommitInput.Focus()
@@ -124,7 +124,8 @@ func TestGitDiffSelectionCommentTargetsLiveStateAndClearsHighlight(t *testing.T)
 		t.Fatalf("提交说明输入期间不应重建丢字，got=%q", st.CommitMsg)
 	}
 	st.CommitDialogOpen = false
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
+	a.PanelSignals().BumpPanelModal()
+	a.PanelSignals().BumpGit()
 	palSig.Set(darkPal)
 	tt.Frame()
 

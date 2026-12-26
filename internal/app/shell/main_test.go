@@ -91,6 +91,7 @@ func (h *harness) syncLayoutSignals() {
 	h.app.SyncStageNav()
 	h.app.BumpSidebarWidth()
 	h.app.BumpPanelGeom()
+	h.app.PanelSignals().BumpFrame()
 }
 
 func (h *harness) notifyWithLayout(domains ...kit.UIDomain) {

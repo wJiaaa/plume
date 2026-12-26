@@ -12,7 +12,6 @@ import (
 	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
@@ -109,7 +108,7 @@ func (c *Controller) openPanel() {
 	c.PersistScope(c.activeScope.SessionID)
 	c.syncStageNavPanelSummary()
 	c.app.BumpPanelGeom()
-	c.app.Signals.Notify(kit.DomainPanel)
+	c.app.PanelSignals().BumpFrame()
 	if tab.Kind == string(state.PanelTerminal) {
 		c.focusTerminalByID(tab.ID)
 	}
@@ -186,7 +185,7 @@ func (c *Controller) addTerminalTab() {
 func (c *Controller) launchPanelKind(kind state.PanelTabKind) {
 	c.CloseAddMenu()
 	if !c.canOpenPanelKind(kind) {
-		c.notifyPanelOverlay()
+		c.app.PanelSignals().BumpPanelModal()
 		return
 	}
 	switch kind {
@@ -213,8 +212,8 @@ func (c *Controller) RevealOrFocusTab(tabID int) bool {
 	if c.detached[tabID] != nil {
 		if c.host != nil && c.host.FocusPopoutWindowByTabID != nil {
 			if c.host.FocusPopoutWindowByTabID(tabID) {
-				// 因为 FocusPopoutWindowByTabID 仅聚焦 OS 窗口而不触发面板域重绘，所以补发 DomainPanel 驱动副窗标题栏原地刷新。
-				c.notifyPanelOverlay()
+				// 因为 FocusPopoutWindowByTabID 仅聚焦 OS 窗口而不触发面板标签元数据重绘，所以补发 TabMetaRev 驱动副窗标题栏原地刷新。
+				c.app.PanelSignals().BumpTabMeta()
 				return true
 			}
 		}
@@ -233,7 +232,7 @@ func (c *Controller) togglePanelKindShortcut(kind state.PanelTabKind) {
 			if kind == state.PanelTerminal && terminal.HasLiveTerminal(c.host.Terminal, cur.ID) {
 				if h := terminal.TabHandle(c.host.Terminal, cur.ID); h != nil && h.Valid() && !isElementFocused(*h) {
 					h.Focus()
-					c.app.Signals.Notify(kit.DomainPanel)
+					c.app.PanelSignals().BumpFrame()
 					return
 				}
 			}
@@ -319,7 +318,8 @@ func (c *Controller) openNewStartTab() {
 // buildPanelAddMenu 画添加面板弹出菜单（保留兼容入口供快捷键/显式打开场景使用）。
 func (c *Controller) buildPanelAddMenu() {
 	ui.DynamicOn(func() addMenuOverlayKey {
-		_ = c.app.Signals.Watch(kit.DomainOverlays)
+		pSig := c.app.PanelSignals()
+		_, _ = pSig.WatchPanelModal(), pSig.WatchFrame()
 		if !c.addMenuOpen || !c.IsPanelOpen() {
 			return addMenuOverlayKey{}
 		}
@@ -377,7 +377,7 @@ func (c *Controller) buildPanelAddMenuPopover(m locales.Messages) {
 	}
 	closeMenu := func(restoreFocus bool) {
 		c.CloseAddMenu()
-		c.notifyPanelOverlay()
+		c.app.PanelSignals().BumpPanelModal()
 		if restoreFocus && c.addBtnHandle.Valid() {
 			c.addBtnHandle.Focus()
 		}

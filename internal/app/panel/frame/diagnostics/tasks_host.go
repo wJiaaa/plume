@@ -37,7 +37,7 @@ type TasksHost struct {
 	Jobs      func() []bgjobs.JobSnapshot
 	Subagents func() []statediag.SubagentItem
 	LoadError func() string
-	Revision  *ui.Signal[uint64]
+	Revision  ui.Reader[uint64]
 
 	// Sources 非空表示面板在汇总多个会话的任务：顶部改按来源（全部、各成员、各项目）筛，运行中的一直显示，
 	// 每张卡片标上 SessionLabel 给的来源。为 nil 时照旧只看一个会话、按状态筛。

@@ -97,7 +97,7 @@ func (a *app) view() {
 	a.MountPendingToastConsumer(c, nil, &a.PendingToasts, func() bool { return !mainWin.WatchOnboardingOpen() })
 	firstFlushPanel := true
 	ui.Watch(func() [2]uint64 {
-		return [2]uint64{a.Signals.Watch(kit.DomainPanel), a.PluginsSignals().WatchCatalog()}
+		return [2]uint64{a.PanelSignals().WatchFrame(), a.PluginsSignals().WatchCatalog()}
 	}, func(_, _ [2]uint64) {
 		if firstFlushPanel {
 			firstFlushPanel = false
@@ -145,8 +145,8 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 
 	layoutMemo := ui.NewMemo(func() shellLayoutSnap {
 		a.watchLayoutSignals()
-		_ = a.PluginsSignals().WatchCatalog()
-		a.watchDomains(kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+		_, _ = a.PluginsSignals().WatchCatalog(), a.PanelSignals().WatchFrame()
+		a.watchDomains(kit.DomainSidebar, kit.DomainOverlays)
 		_, _ = sidebarDragW.Get(), panelDragW.Get()
 		sz, bar := winSize.Get(), barSig.Get()
 		winW, winH := sz.Width, sz.Height

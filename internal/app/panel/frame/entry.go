@@ -362,7 +362,7 @@ func TriggerEndpointDiscoveryForSession(a *state.App, sessionID string) {
 		sid = a.PanelSessionID()
 	}
 	if sid != "" {
-		discoverJobEndpointsForApp(a.RT, &a.Signals, &a.AgentRuntime, sid, panelJobs(a, sid))
+		discoverJobEndpointsForApp(a.RT, a.PanelSignals(), &a.AgentRuntime, sid, panelJobs(a, sid))
 	}
 }
 
@@ -373,8 +373,9 @@ type diagOverlayKey struct {
 
 func (c *Controller) buildDiagnosticsOverlays() {
 	ui.DynamicOn(func() diagOverlayKey {
-		_ = c.app.Signals.Watch(kit.DomainPanel)
-		_ = c.app.Signals.Watch(kit.DomainOverlays)
+		_ = c.app.AgentRuntime.JobsPanel.WatchModalRev()
+		pSig := c.app.PanelSignals()
+		_, _ = pSig.WatchPanelModal(), pSig.WatchFrame()
 		_ = c.app.Signals.Watch(kit.DomainChat)
 		if !c.hasDiagnosticsModalOpen() {
 			return diagOverlayKey{}

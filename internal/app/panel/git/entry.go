@@ -159,14 +159,14 @@ func watchRev[T any](sig ui.Reader[uint64], read func() T) func() T {
 }
 
 func (a *view) gitBusyReader(st *TabState) func() bool {
-	return watchRev(a.app.Signals.Signal(kit.DomainPanel), func() bool {
+	return watchRev(a.app.PanelSignals().GitRev, func() bool {
 		return st.Busy
 	})
 }
 
 func (a *view) watchOverlayBool(read func() bool) func() bool {
 	return func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.PanelSignals().WatchPanelModal()
 		return read()
 	}
 }
@@ -174,7 +174,7 @@ func (a *view) watchOverlayBool(read func() bool) func() bool {
 func (a *view) onOverlayAction(mutate func()) func() {
 	return func() {
 		mutate()
-		a.app.Signals.Notify(kit.DomainOverlays)
+		a.app.PanelSignals().BumpPanelModal()
 	}
 }
 
@@ -448,7 +448,7 @@ func (a *view) wireGitDiffComments(tabID int, st *TabState, item gitutil.DiffIte
 			side: toCommentSide(r.Side), startLine: lo + 1, endLine: hi + 1,
 			textSig: ui.NewSignal(""), needsFocus: true,
 		})
-		a.app.Signals.Notify(kit.DomainPanel)
+		a.app.PanelSignals().BumpGit()
 	}
 	ds.LineSelection, ds.OnLineSelection = true, openDraft
 	ds.OnGutterButton = func(r editor.DiffLineRange) {
@@ -497,7 +497,7 @@ func (a *view) wireGitDiffComments(tabID int, st *TabState, item gitutil.DiffIte
 				OnCancel: func() {
 					a.setDiffDraftFor(root, nil)
 					clearSel()
-					a.app.Signals.Notify(kit.DomainPanel)
+					a.app.PanelSignals().BumpGit()
 				},
 				OnSave: func() {
 					body := strings.TrimSpace(sig.Peek())
@@ -517,7 +517,7 @@ func (a *view) wireGitDiffComments(tabID int, st *TabState, item gitutil.DiffIte
 					}
 					a.setDiffDraftFor(root, nil)
 					clearSel()
-					a.app.Signals.Notify(kit.DomainPanel)
+					a.app.PanelSignals().BumpGit()
 				},
 			})
 			if draft.needsFocus {
@@ -545,11 +545,11 @@ func (a *view) wireGitDiffComments(tabID int, st *TabState, item gitutil.DiffIte
 						side: cm.Side, startLine: cm.StartLine, endLine: cm.EndLine,
 						editingID: cm.ID, textSig: ui.NewSignal(cm.Body), needsFocus: true,
 					})
-					a.app.Signals.Notify(kit.DomainPanel)
+					a.app.PanelSignals().BumpGit()
 				},
 				OnDelete: func() {
 					gitDiffComments.Delete(root, cm.ID)
-					a.app.Signals.Notify(kit.DomainPanel)
+					a.app.PanelSignals().BumpGit()
 				},
 			})
 		}

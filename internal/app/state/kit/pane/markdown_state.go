@@ -58,25 +58,13 @@ type fileRefSlot struct {
 // WorkspaceFileRefCache 在 UI 线程按 (cwd, sessionID) 多槽 LRU 缓存 Markdown 文件签解析结果，
 // 消除双分屏同帧交替渲染两个不同会话/工作区时反复清空驱逐缓存的抖动问题。
 type WorkspaceFileRefCache struct {
-	// Cwd、Rev、SessionID、Touched、Entries 保留最近一次写入/命中槽位的只读镜像，兼容既有诊断与回归测试。
-	Cwd       string
-	Rev       uint64
-	SessionID string
-	Touched   int
-	Entries   map[string]WorkspaceFileRef
-
 	slots     map[fileRefSlotKey]*fileRefSlot
 	clock     uint64
 	evictions int
 }
 
-// Reset 清空所有槽位与镜像状态。
+// Reset 清空所有槽位。
 func (c *WorkspaceFileRefCache) Reset() {
-	c.Cwd = ""
-	c.Rev = 0
-	c.SessionID = ""
-	c.Touched = 0
-	c.Entries = nil
 	c.slots = nil
 	c.clock = 0
 	c.evictions = 0
@@ -90,13 +78,6 @@ func (c *WorkspaceFileRefCache) ResetForCWD(cwd string) {
 				delete(c.slots, k)
 			}
 		}
-	}
-	if c.Cwd == cwd {
-		c.Cwd = ""
-		c.Rev = 0
-		c.SessionID = ""
-		c.Touched = 0
-		c.Entries = nil
 	}
 }
 
@@ -113,7 +94,6 @@ func (c *WorkspaceFileRefCache) Lookup(cwd string, rev uint64, sessionID string,
 	if ok {
 		c.clock++
 		slot.stamp = c.clock
-		c.mirror(slot)
 	}
 	return ref, ok
 }
@@ -147,7 +127,6 @@ func (c *WorkspaceFileRefCache) Store(cwd string, rev uint64, sessionID string, 
 	c.clock++
 	slot.stamp = c.clock
 	slot.entries[raw] = ref
-	c.mirror(slot)
 }
 
 // SlotCount 返回当前活跃的 (cwd, sessionID) 缓存槽位数量。
@@ -187,14 +166,6 @@ func (c *WorkspaceFileRefCache) evictOldestSlot() {
 		delete(c.slots, oldestKey)
 		c.evictions++
 	}
-}
-
-func (c *WorkspaceFileRefCache) mirror(slot *fileRefSlot) {
-	c.Cwd = slot.key.cwd
-	c.Rev = slot.rev
-	c.SessionID = slot.key.sessionID
-	c.Touched = slot.touched
-	c.Entries = slot.entries
 }
 
 // FileCandidatesMenuState 保存同名模糊文件签被点击后的候选路径浮层状态。

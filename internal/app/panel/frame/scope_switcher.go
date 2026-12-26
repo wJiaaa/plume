@@ -128,8 +128,9 @@ func scopeSwitcherNaturalWidth(it scopeProjectItem, uiCtx *ui.Context) float32 {
 // buildScopeProjectSwitcher 画项目切换器；面板没借给插件页、或作用域里没有项目时不占位。
 func (c *Controller) buildScopeProjectSwitcher(minWidthFn func() float32) {
 	snap := ui.NewMemoFunc(func() scopeSwitcherSnap {
-		// git 状态刷新完通知的是输入区与浮层域，这里一起订阅，分支与改动数才会跟着变。
-		_, _ = c.app.Signals.Watch(kit.DomainPanel), c.app.Signals.Watch(kit.DomainComposer)
+		// git 状态刷新完通知的是 GitRev 与输入区，这里一起订阅，分支与改动数才会跟着变。
+		pSig := c.app.PanelSignals()
+		_, _, _ = pSig.WatchFrame(), pSig.WatchGit(), c.app.Signals.Watch(kit.DomainComposer)
 		return c.scopeSwitcherSnapshot()
 	}, scopeSwitcherSnap.equal)
 	// 作用域里的项目一变就拉一次它们的 git 状态，切换器与菜单才有分支和改动数。
@@ -160,7 +161,7 @@ func (c *Controller) refreshScopeGit(sn scopeSwitcherSnap, force bool) {
 func (c *Controller) selectScopeProject(dir string) {
 	if c.app.SelectPanelScopeProject(dir) {
 		c.SyncOpenPanelsWorkspace(false)
-		c.app.Signals.Notify(kit.DomainPanel)
+		c.app.PanelSignals().BumpFrame()
 	}
 }
 

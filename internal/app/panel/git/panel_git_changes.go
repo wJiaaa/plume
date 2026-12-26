@@ -82,7 +82,7 @@ func (a *view) ensureGitChangesCache(st *TabState) (*gitChangesCache, []gitutil.
 }
 
 func (a *view) buildGitChangesView(tabID int, st *TabState) {
-	c, pal, panelRev := ui.Current(), theme.Reader(), a.app.Signals.Signal(kit.DomainPanel)
+	c, pal, panelRev := ui.Current(), theme.Reader(), a.app.PanelSignals().GitRev
 	isCleanMemo := ui.NewMemo(func() bool {
 		_ = panelRev.Get()
 		cache, _, _ := a.ensureGitChangesCache(st)
@@ -233,7 +233,7 @@ func (a *view) buildGitChangesView(tabID int, st *TabState) {
 func (a *view) clearDiffComments(repoRoot string) {
 	gitDiffComments.Clear(repoRoot)
 	a.setDiffDraftFor(repoRoot, nil)
-	a.app.Signals.Notify(kit.DomainPanel)
+	a.app.PanelSignals().BumpGit()
 }
 
 // deliverDiffComments 剥离评论路径的内部暂存/未暂存作用域前缀并格式化提示词，
@@ -315,12 +315,12 @@ func (a *view) buildGitDiffToolbar(tabID, files, added, removed int, expanded, c
 		OnSplitChange: func(split bool) {
 			a.app.Prefs.SetDiffSplit(split)
 			a.app.SavePreferences()
-			a.app.Signals.Notify(kit.DomainPanel)
+			a.app.PanelSignals().BumpGit()
 		},
 		OnWrapToggle: func() {
 			a.app.Prefs.SetDiffWrap(state.BoolPtr(!wrapEnabled))
 			a.app.SavePreferences()
-			a.app.Signals.Notify(kit.DomainPanel)
+			a.app.PanelSignals().BumpGit()
 		},
 		TailSlot: func() {
 			treeTip, treeIcon := locales.GitDiffTreeView, icons.FolderTree
@@ -340,7 +340,7 @@ func (a *view) buildGitDiffToolbar(tabID, files, added, removed int, expanded, c
 				OnClick: func() {
 					a.app.Prefs.SetDiffTreeView(!a.app.Prefs.DiffTreeView())
 					a.app.SavePreferences()
-					a.app.Signals.Notify(kit.DomainPanel)
+					a.app.PanelSignals().BumpGit()
 				},
 			})
 		},
@@ -369,7 +369,7 @@ func (a *view) buildGitChangeSection(spec gitChangeSectionSpec) {
 	staged := spec.staged
 	m := spec.m
 
-	pal, panelRev := theme.Reader(), a.app.Signals.Signal(kit.DomainPanel)
+	pal, panelRev := theme.Reader(), a.app.PanelSignals().GitRev
 	busyFn := a.gitBusyReader(st)
 	changeByPath := make(map[string]gitutil.FileChange, len(spec.rawChanges))
 	for _, ch := range spec.rawChanges {
@@ -549,7 +549,8 @@ func (a *view) generateCommitMessageIntoDialog(st *TabState) {
 		return
 	}
 	st.Busy, st.CommitAction = true, "generating"
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
+	a.app.PanelSignals().BumpPanelModal()
+	a.app.PanelSignals().BumpGit()
 	root := st.Status.Root
 	startRepoGen := st.repoGen
 	tabCtx := a.tabLifeCtx(st)

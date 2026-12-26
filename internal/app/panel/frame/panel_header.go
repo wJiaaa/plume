@@ -23,7 +23,7 @@ import (
 // buildPanelToggle 画钉在工作区右上角的单颗面板开关，开合时留在原处，图标右侧那格随开合淡入淡出。
 func (c *Controller) buildPanelToggle(top, right float32) {
 	openFn := func() bool {
-		_ = c.app.Signals.Watch(kit.DomainPanel)
+		_ = c.app.PanelSignals().WatchFrame()
 		return c.IsPanelOpen()
 	}
 	labelFn := func() string {
@@ -56,7 +56,7 @@ func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 		return fn != nil && fn()
 	}
 	metricsMemo := ui.NewMemo(func() panelTopRowMetrics {
-		_ = c.app.Signals.Watch(kit.DomainPanel)
+		_ = c.app.PanelSignals().WatchFrame()
 		pw := readF(live.PanelW)
 		pp := readF(live.PanelProgress)
 		mp := readF(live.MaxProgress)
@@ -156,7 +156,7 @@ func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 					s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center),
 					s.Padding(func() s.Edges { return s.Pad(0, 0, 0, metricsMemo.Get().leftPad) }),
 				).IgnoreInput(func() bool {
-					_ = c.app.Signals.Watch(kit.DomainPanel)
+					_ = c.app.PanelSignals().WatchFrame()
 					return !c.IsPanelOpen()
 				}).Children(func() {
 					c.buildPanelHeaderControls(
@@ -190,13 +190,14 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 	scrollSt := kit.EnsureScroll(&c.tabScroll)
 	animatingMemo := ui.NewMemo(func() bool { return maxMoving != nil && maxMoving() })
 	inlineVer := ui.NewSignal(uint64(0))
+	pSig := c.app.PanelSignals()
 	watchPluginTabs := func() uint64 {
 		ps := c.app.PluginsSignals()
 		return ps.WatchCatalog() + ps.WatchUIMount()
 	}
 
 	pluginWatchSigMemo := ui.NewMemo(func() uint64 {
-		_, _ = c.app.Signals.Watch(kit.DomainPanel), watchPluginTabs()
+		_, _ = pSig.WatchFrame(), watchPluginTabs()
 		h := uint64(14695981039346656037)
 		if layout := c.layouts[c.activeScope.SessionID]; layout != nil {
 			for _, ref := range layout.Tabs {
@@ -209,7 +210,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 		return h
 	})
 
-	// 订阅带局部通知的插件（如内置浏览器）的高频元信息变更，仅局部刷新顶栏芯片而不触发 DomainPanel 全窗重排。
+	// 订阅带局部通知的插件（如内置浏览器）的高频元信息变更，仅局部刷新顶栏芯片而不触发 FrameRev 全窗重排。
 	var inlineUnsubs []func()
 	clearInlineSubs := func() {
 		for _, off := range inlineUnsubs {
@@ -251,7 +252,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 		locale                         string
 	}
 	slotsMemo := ui.NewMemoFunc(func() []panelHeaderSlot {
-		_, _, _ = c.app.Signals.Watch(kit.DomainPanel), watchPluginTabs(), inlineVer.Get()
+		_, _, _, _ = pSig.WatchFrame(), pSig.WatchTabMeta(), watchPluginTabs(), inlineVer.Get()
 		if out := c.buildHeaderSlotsSnapshot(locales.In(locales.ActiveLocale())); len(out) > 0 {
 			return out
 		}
@@ -261,7 +262,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 		return nil
 	}, func(x, y []panelHeaderSlot) bool { return slices.Equal(x, y) })
 	activeKeyMemo := ui.NewMemo(func() panelHeaderSlotKey {
-		_, _, _ = c.app.Signals.Watch(kit.DomainPanel), watchPluginTabs(), inlineVer.Get()
+		_, _, _, _ = pSig.WatchFrame(), pSig.WatchTabMeta(), watchPluginTabs(), inlineVer.Get()
 		act, ok := c.ActiveTab()
 		if !ok {
 			if g := c.activeClosingGhost(); g != nil {
@@ -286,7 +287,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 	firstReveal := true
 	ui.Watch(func() revealTrigger {
 		return revealTrigger{
-			panelVer:  c.app.Signals.Watch(kit.DomainPanel),
+			panelVer:  pSig.WatchFrame() + pSig.WatchTabMeta(),
 			pluginVer: watchPluginTabs(),
 			inlineVer: inlineVer.Get(),
 			activeKey: activeKeyMemo.Get(),
@@ -307,7 +308,8 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 	// 72 是「＋」(22)、切换器与页签/加号间距(最多 4)、中间拖动留白最小宽(4)与右端弹出/全屏操作区(42)之和。
 	const panelHeaderControlsReserve = float32(72)
 	switcherNaturalWMemo := ui.NewMemo(func() float32 {
-		_, _, _ = c.app.Signals.Watch(kit.DomainPanel), c.app.Signals.Watch(kit.DomainComposer), locales.ActiveLocale()
+		_, _ = pSig.WatchFrame(), pSig.WatchGit()
+		_, _ = c.app.Signals.Watch(kit.DomainComposer), locales.ActiveLocale()
 		sn := c.scopeSwitcherSnapshot()
 		if len(sn.items) == 0 {
 			return 0
@@ -315,12 +317,12 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 		return scopeSwitcherNaturalWidth(sn.current(), uiCtx)
 	})
 	tabsReservedWMemo := ui.NewMemo(func() float32 {
-		_, _, _ = c.app.Signals.Watch(kit.DomainPanel), watchPluginTabs(), inlineVer.Get()
+		_, _, _, _ = pSig.WatchFrame(), pSig.WatchTabMeta(), watchPluginTabs(), inlineVer.Get()
 		loc := locales.ActiveLocale()
 		return c.panelTabsReservedWidth(slotsMemo.Get(), locales.In(loc), uiCtx)
 	})
 	showPopout := ui.NewMemo(func() bool {
-		_ = c.app.Signals.Watch(kit.DomainPanel)
+		_ = pSig.WatchFrame()
 		active, ok := c.ActiveTab()
 		if !ok {
 			if g := c.activeClosingGhost(); g != nil {
@@ -331,7 +333,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 		return active.Kind != string(state.PanelStart)
 	})
 	showFullScreen := ui.NewMemo(func() bool {
-		_ = c.app.Signals.Watch(kit.DomainPanel)
+		_ = pSig.WatchFrame()
 		_ = c.app.WatchStageNav()
 		return (compactFn == nil || !compactFn()) || c.header.Maximized
 	})
@@ -390,7 +392,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 		if len(slotsMemo.Get()) == 0 {
 			return panelTabGeom{}
 		}
-		_, _, _ = c.app.Signals.Watch(kit.DomainPanel), watchPluginTabs(), inlineVer.Get()
+		_, _, _, _ = pSig.WatchFrame(), pSig.WatchTabMeta(), watchPluginTabs(), inlineVer.Get()
 		avail := headingAvail()
 		if !showPopout.Get() && !showFullScreen.Get() {
 			avail += 42
@@ -515,7 +517,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 	ui.Spacer().Style(s.MinWidth(4), s.Height(s.Fill)).DragWindow()
 
 	maximizedMemo := ui.NewMemo(func() bool {
-		_ = c.app.Signals.Watch(kit.DomainPanel)
+		_ = pSig.WatchFrame()
 		return c.header.Maximized
 	})
 	ui.Show(func() bool { return showPopout.Get() || showFullScreen.Get() }, func() {

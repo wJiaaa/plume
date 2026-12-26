@@ -309,7 +309,8 @@ func (t *Controller) deliverCollabQueueItem(pid, cid string, storeChild session.
 	}
 	a.RT.Agent.DeliveryBus().RemoveSteered(pid, picked.ID)
 	t.NotifyQueueChanged()
-	a.Signals.Notify(kit.DomainPanel, kit.DomainChat)
+	a.PanelSignals().BumpFrame()
+	a.Signals.Notify(kit.DomainChat)
 	return nil
 }
 

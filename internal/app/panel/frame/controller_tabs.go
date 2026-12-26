@@ -10,7 +10,6 @@ import (
 
 	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -294,17 +293,16 @@ func (c *Controller) Close(tabID int, force bool) bool {
 	if !force {
 		if ref.Kind == string(state.PanelTerminal) && terminal.NeedsCloseConfirm(c.app, c.host.Terminal, tabID) {
 			if mainWin := c.app.MainWindow(); mainWin != nil {
-				mainWin.Confirms.TerminalClose = &state.TerminalCloseConfirmState{
+				mainWin.Confirms.SetTerminalClose(&state.TerminalCloseConfirmState{
 					TabID: tabID,
 					Title: c.TabLabelFor(ref, locales.In(currentLocale())),
-				}
-				mainWin.SyncConfirmDialogSignals()
+				})
 			}
-			c.notifyPanelOverlay()
+			c.app.PanelSignals().BumpPanelModal()
 			return false
 		}
 		if c.interceptPluginPanelClose(ref) {
-			c.notifyPanelOverlay()
+			c.app.PanelSignals().BumpPanelModal()
 			return false
 		}
 	}
@@ -411,13 +409,17 @@ func (c *Controller) notifyPanelLayout() {
 	if c != nil {
 		c.syncStageNavPanelSummary()
 		c.app.BumpPanelGeom()
-		c.app.Signals.Notify(kit.DomainPanel, kit.DomainOverlays)
+		pSig := c.app.PanelSignals()
+		pSig.BumpFrame()
+		pSig.BumpPanelModal()
 	}
 }
 
 func (c *Controller) notifyPanelOverlay() {
 	if c != nil {
-		c.app.Signals.Notify(kit.DomainPanel, kit.DomainOverlays)
+		pSig := c.app.PanelSignals()
+		pSig.BumpFrame()
+		pSig.BumpPanelModal()
 	}
 }
 

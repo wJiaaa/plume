@@ -385,7 +385,7 @@ func (a *view) buildHTMLPreviewPane(tabID int, st *TabState) {
 						OnClick: func() {
 							st.ShowSource = true
 							a.notifyPersistNeeded(tabID)
-							a.app.Signals.Notify(kit.DomainPanel)
+							a.app.PanelSignals().BumpPreview()
 						},
 					})
 				}
