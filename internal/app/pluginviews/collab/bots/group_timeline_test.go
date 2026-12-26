@@ -1126,29 +1126,36 @@ func TestGroupTimelineAnchorRefillUnlocksFrozenAndReturn(t *testing.T) {
 	e.assertClean()
 }
 
-// TestGroupAnchorRefillClearsSeqAndUnlocksFrozen 直接验证填满 minHeight 后再上滚不会锁死 frozen。
+// TestGroupAnchorRefillClearsSeqAndUnlocksFrozen 直接验证填满活跃回合 minHeight 后再上滚不会锁死 frozen。
 func TestGroupAnchorRefillClearsSeqAndUnlocksFrozen(t *testing.T) {
 	ws := &botsWorkspace{convs: map[string]*groupConv{}}
 	c := ws.conv("g1")
 	scroll := ui.NewScrollState()
-	var listEl *ui.ListElement[string, string]
-	var contentEl ui.Element
+	var listEl *ui.ListElement[uint64, uint64]
 	follow := ui.NewSignal(true)
 	anc := c.ensureAnchor()
+	rows := []uint64{1, 2 | timelineRowAnchorBit}
 
 	tt := ui.NewTester(func() {
-		listEl = ui.List(timelineSingleItem, func(s string) string { return s }, func(_ string, _ ui.ListRow) {
-			contentEl = ui.Box().Style(s.Width(400), s.Height(1000))
-			anc.bindContent(contentEl)
+		listEl = ui.List(rows, func(id uint64) uint64 { return id }, func(id uint64, _ ui.ListRow) {
+			if id&timelineRowAnchorBit != 0 {
+				ui.Box().Style(s.Width(400), s.Height(1000))
+				return
+			}
+			ui.Box().Style(s.Width(400), s.Height(400))
 		})
 		listEl.TrackScroll(scroll).Style(s.Width(400), s.Height(500))
-		anc.bind(ui.Current(), listEl, scroll, follow)
+		anc.bind(ui.Current(), listEl, scroll, follow, nil)
 	}, 400, 500)
+	defer tt.Close()
 	tt.Frame()
 
-	// 模拟触发锚定且 minHeight 已被实际内容填满（realH=1000 >= curMin=900）。
-	anc.seq = 5
-	anc.minHeight.Set(900)
+	// 模拟触发锚定且活跃回合实际内容已填满目标空间（turnContentH=1000 >= targetSpace）。
+	anc.setSeq(5)
+	anc.bindTurnMetrics(2)
+	anc.setTurnRowH(2, 1000)
+	anc.setTurnContentH(2, 1000)
+	anc.minHeight.Set(layout.ComputeTurnAnchorTargetSpace(500, composerGap))
 	anc.syncGlide(testNow)
 	// 随后用户上滚再滚回底端：frozen 必须解除，不得卡死 follow。
 	anc.onUserScroll(-120)
@@ -1157,7 +1164,7 @@ func TestGroupAnchorRefillClearsSeqAndUnlocksFrozen(t *testing.T) {
 		t.Fatalf("填满后上滚再同步不应锁死 frozen：seq=%d frozen=%v minH=%.2f", anc.seq, anc.frozen, anc.minHeight.Peek())
 	}
 	// 再模拟 frozen=true 且 minHeight=0 的存量状态：syncGlide 必须解除 frozen。
-	anc.seq = 6
+	anc.setSeq(6)
 	anc.frozen = true
 	anc.minHeight.Set(0)
 	anc.syncGlide(testNow.Add(100 * time.Millisecond))
@@ -1177,7 +1184,7 @@ func TestGroupAnchorSecondSendDuringGlideKeepsAnchorAndRevealsFirst(t *testing.T
 		{Seq: 3, Author: authorUser, Text: "第一条"},
 	}
 	anc := c.ensureAnchor()
-	anc.seq = 3
+	anc.setSeq(3)
 	anc.lastTriggeredSeq = 3
 	anc.gliding = true
 	anc.skipDelay = false
@@ -1197,44 +1204,48 @@ func TestGroupAnchorSecondSendDuringGlideKeepsAnchorAndRevealsFirst(t *testing.T
 	}
 }
 
-// TestGroupAnchorCalibratesStaleBubbleTopY 验证 startForMessage 传入的 realContentH 偏大（如异步刷新已含新增高度）时，
-// 后续 syncGlide 会以已布局用户行的真实顶边校准 bubbleTopY 与 minHeight。
-func TestGroupAnchorCalibratesStaleBubbleTopY(t *testing.T) {
+// TestGroupAnchorRetargetsViewportMinHeight 验证虚拟列表下活跃回合 minHeight 仅取决于列表视口目标净高，
+// 与上方历史行高度解耦，并在视口尺寸变化时实时重算。
+func TestGroupAnchorRetargetsViewportMinHeight(t *testing.T) {
 	ws := &botsWorkspace{convs: map[string]*groupConv{}}
-	c := ws.conv("g-calib")
+	c := ws.conv("g-retarget")
 	scroll := ui.NewScrollState()
 	follow := ui.NewSignal(true)
-	testNow := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
-	var listEl *ui.ListElement[string, string]
-	var contentEl ui.Element
+	listH := ui.NewSignal(float32(610))
+	var listEl *ui.ListElement[uint64, uint64]
 	anc := c.ensureAnchor()
+	rows := []uint64{1, 2 | timelineRowAnchorBit}
 
 	tt := ui.NewTester(func() {
-		listEl = ui.List(timelineSingleItem, func(s string) string { return s }, func(_ string, _ ui.ListRow) {
-			contentEl = ui.Column().Style(s.Width(400)).Children(func() {
-				ui.Box().Style(s.Width(400), s.Height(700))
-				row := ui.Box().Style(s.Width(400), s.Height(42))
-				anc.bindUserRow(5, row)
-			})
-			anc.bindContent(contentEl)
+		listEl = ui.List(rows, func(id uint64) uint64 { return id }, func(id uint64, _ ui.ListRow) {
+			if id&timelineRowAnchorBit != 0 {
+				ui.Box().Style(s.Width(400), s.Height(42))
+				return
+			}
+			ui.Box().Style(s.Width(400), s.Height(700))
 		})
-		listEl.TrackScroll(scroll).Style(s.Width(400), s.Height(610))
-		anc.bind(ui.Current(), listEl, scroll, follow)
-	}, 400, 610)
+		listEl.TrackScroll(scroll).Style(s.Width(400), s.Height(func() s.Length { return s.Px(listH.Get()) }))
+		anc.bind(ui.Current(), listEl, scroll, follow, nil)
+	}, 400, 800)
+	defer tt.Close()
 	tt.Frame()
 
-	targetSpace := layout.ComputeTurnAnchorTargetSpace(610, composerGap)
-	// 模拟发消息那瞬间 realContentH 偏大 31px（真实用户行顶边应为 700）。
-	anc.seq = 5
-	anc.bubbleTopY = 731
-	anc.minHeight.Set(731 + targetSpace)
+	anc.setSeq(5)
+	anc.bindTurnMetrics(2)
+	anc.setTurnContentH(2, 42)
+	anc.minHeight.Set(200)
 	anc.syncGlide(testNow)
 
-	if math.Abs(float64(anc.bubbleTopY-700)) > 0.5 {
-		t.Fatalf("bubbleTopY 应校准为已布局用户行顶边 700：got %.2f", anc.bubbleTopY)
-	}
-	wantMin := 700 + targetSpace
+	wantMin := layout.ComputeTurnAnchorTargetSpace(610, composerGap)
 	if math.Abs(float64(anc.minHeight.Peek()-wantMin)) > 0.5 {
-		t.Fatalf("minHeight 应随校准后的 bubbleTopY 更新为 %.2f：got %.2f", wantMin, anc.minHeight.Peek())
+		t.Fatalf("minHeight 应仅按 610px 视口重算为 %.2f（与上方 700px 历史行无关）：got %.2f", wantMin, anc.minHeight.Peek())
+	}
+
+	listH.Set(740)
+	tt.Frame()
+	anc.syncGlide(testNow.Add(32 * time.Millisecond))
+	wantResized := layout.ComputeTurnAnchorTargetSpace(740, composerGap)
+	if math.Abs(float64(anc.minHeight.Peek()-wantResized)) > 0.5 {
+		t.Fatalf("视口增高到 740px 后 minHeight 应同步重算为 %.2f：got %.2f", wantResized, anc.minHeight.Peek())
 	}
 }

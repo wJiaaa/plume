@@ -48,7 +48,7 @@ type groupConv struct {
 	mGen, sGen  uint64
 	// rows 统一维护消息与进行中回复的稳定行身份及进度先到时的流式正文缓存。
 	rows *timelineRowTable
-	// anchor 维护发送与编辑重发后的整列最小高锚定与 220ms 滑行状态。
+	// anchor 维护发送与编辑重发后的活跃回合最小高锚定与 220ms 滑行状态。
 	anchor *groupTurnAnchor
 }
 
@@ -396,7 +396,16 @@ func (ws *botsWorkspace) projectName(gid, dir string) string {
 }
 
 func (a *groupTurnAnchor) isLiveInsert(seq int64) bool {
-	return a.liveInserts != nil && a.liveInserts[seq]
+	return a.liveInserts != nil && a.liveInserts[seq] != 0
+}
+
+// consumeLiveInsertReveal 仅在并发插话首次挂载时返回 true，防止虚拟列表滚出视口再滚回时重播入场展开动画。
+func (a *groupTurnAnchor) consumeLiveInsertReveal(seq int64) bool {
+	if a.liveInserts == nil || a.liveInserts[seq] != liveInsertPending {
+		return false
+	}
+	a.liveInserts[seq] = liveInsertShown
+	return true
 }
 
 // notifyNewUserMsgs 对新到达的用户消息触发锚定滑行（空闲）或从零高度平滑长出（有人正在回复）。
@@ -413,7 +422,7 @@ func (ws *botsWorkspace) notifyNewUserMsgs(c *groupConv, added []groupMessage) {
 			continue
 		}
 		_, hasPrev := c.prevVisibleMsg(m.Seq)
-		anc.startForMessage(m.Seq, anc.realContentH(), hasPrev, false, reduced)
+		anc.startForMessage(m.Seq, hasPrev, false, reduced)
 	}
 }
 

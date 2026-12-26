@@ -189,13 +189,12 @@ func TestGroupTimelineEdgeFadesScrollStatesAndBackButton(t *testing.T) {
 	}
 
 	// 3. 逐帧：从底端往上滚（12 帧），再回到底端（12 帧），每帧 16ms，渐隐高度平滑变化不闪。
-	st.ScrollTo(0, st.MaxY())
+	// 真虚拟列表在滚动经过未测行时会按实测高同步修正 Y 与 MaxY，因此每帧基于当前 st.Y() 相对位移 ±6px。
+	st.ScrollTo(0, math.MaxFloat32)
 	e.settle()
-	maxY := st.MaxY()
 	var prevBot float32 = -1
 	for i := 1; i <= 12; i++ {
-		dist := float32(i * 6)
-		st.ScrollTo(0, maxY-dist)
+		st.ScrollTo(0, max(0, st.Y()-6))
 		e.tt.Advance(16 * time.Millisecond)
 		e.tt.Frame()
 		m := layout.ComputeScrollEdgeFade(layout.ScrollEdgeFadeInput{
@@ -211,13 +210,12 @@ func TestGroupTimelineEdgeFadesScrollStatesAndBackButton(t *testing.T) {
 			t.Fatalf("往上滚第 %d 帧底部渐隐应单调不减：prev=%.1f cur=%.1f", i, prevBot, m.BottomFade)
 		}
 		if m.BottomFade <= 0 {
-			t.Fatalf("往上滚第 %d 帧（dist=%.1f）底部渐隐应大于 0", i, dist)
+			t.Fatalf("往上滚第 %d 帧（dist=%.1f）底部渐隐应大于 0", i, float32(i*6))
 		}
 		prevBot = m.BottomFade
 	}
 	for i := 11; i >= 0; i-- {
-		dist := float32(i * 6)
-		st.ScrollTo(0, maxY-dist)
+		st.ScrollTo(0, st.Y()+6)
 		e.tt.Advance(16 * time.Millisecond)
 		e.tt.Frame()
 		m := layout.ComputeScrollEdgeFade(layout.ScrollEdgeFadeInput{

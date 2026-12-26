@@ -1,0 +1,294 @@
+// group_timeline_virtual_test.go 验证群聊时间线基于稳定 []uint64 段 ID 的真虚拟 ui.List 渲染、
+// 滚出视口再滚回不重播入场动画、活跃回合最小高度聚合与跟底滚动表现。
+package bots
+
+import (
+	"fmt"
+	"math"
+	"testing"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/tokens/theme"
+)
+
+// mountVirtualTimelineEnv 挂载群聊时间线并统计当前实时在树中的 Markdown 行数量（用于验证真虚拟窗口裁剪）。
+func mountVirtualTimelineEnv(t *testing.T, bridge *fakeBridge, host *fakeHost, reduced *ui.Signal[bool]) (*botsEnv, *hostedRender, map[string]bool) {
+	t.Helper()
+	prevNow := nowFunc
+	nowFunc = func() time.Time { return testNow }
+	t.Cleanup(func() { nowFunc = prevNow })
+
+	rec := &hostedRender{md: map[string]pluginsurface.MarkdownSpec{}, tools: map[string]turnToolsCall{}, att: map[string][]string{}}
+	mounted := map[string]bool{}
+	e := &botsEnv{t: t, bridge: bridge, host: host, shown: ui.NewSignal(true), dark: ui.NewSignal(false)}
+	cache := pluginsurface.NewMemoryViewCache()
+	sideView := e.view("bots-sidebar", "ext:plume.bots:bots-sidebar", cache)
+	pageView := e.view("bots", "ext:plume.bots:bots", cache)
+	native := host.native()
+	native.Markdown = func(spec pluginsurface.MarkdownSpec) {
+		rec.md[spec.Key] = spec
+		mounted[spec.Key] = true
+		ui.OnCleanup(func() { delete(mounted, spec.Key) })
+		text := func() string { return "md:" + spec.Text }
+		if spec.Stream != nil {
+			text = func() string { return "md:" + spec.Stream() }
+		}
+		ui.Text(text).Key(spec.Key).Style(s.Height(28))
+	}
+	native.BackToBottom = func(spec pluginsurface.BackToBottomSpec) { rec.back = append(rec.back, spec) }
+	native.TurnTools = func(key, sessionID string, from, to int64) { rec.tools[key] = turnToolsCall{sessionID, from, to} }
+	e.tt = ui.NewTester(func() {
+		theme.Bind(theme.NewResolver(func() theme.Target {
+			return theme.Target{Dark: e.dark.Get(), Accent: theme.AccentBlue, Contrast: 0.6, Reduced: reduced.Get()}
+		}))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(260), s.Height(s.Fill), s.NoShrink(true)).Children(func() {
+				BuildSidebar(sideView, native)
+			})
+			ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
+				BuildPage(pageView, native)
+			})
+		})
+	}, 1100, 680)
+	e.tt.SetLocale("zh-Hans")
+	t.Cleanup(e.tt.Close)
+	e.settle()
+	return e, rec, mounted
+}
+
+func seedAlternatingLongGroup(gid string, rounds int) (*fakeBridge, *fakeHost, int64) {
+	const (
+		botA = "b000000000001"
+		botB = "b000000000002"
+	)
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	gf := newGroupFake(seedGroup(gid, "长历史虚拟列表群", botA, botB))
+	at := testNow.Add(-2 * time.Hour).UnixMilli()
+	var seq int64
+	for i := 1; i <= rounds; i++ {
+		seq++
+		gf.msgs[gid] = append(gf.msgs[gid], groupMessage{
+			Seq: seq, Author: authorUser, Text: fmt.Sprintf("用户问题-%03d", i), At: at + seq*1000,
+		})
+		seq++
+		botID := botA
+		if i%2 == 0 {
+			botID = botB
+		}
+		gf.msgs[gid] = append(gf.msgs[gid], groupMessage{
+			Seq: seq, Author: botID, Text: fmt.Sprintf("拍档回复-%03d", i), At: at + seq*1000, Round: seq - 1, ReplyTo: seq - 1, By: authorUser,
+		})
+	}
+	bridge.groups = gf
+	return bridge, host, seq
+}
+
+// TestGroupTimelineVirtualizesLongHistory 验证长群聊历史仅挂载可见区窗口行（而非全量挂载），
+// 且上滚与回底时虚拟窗口按需挂载并回收离屏行，无关域刷新不重置滚动位置。
+func TestGroupTimelineVirtualizesLongHistory(t *testing.T) {
+	const gid = "g000000000020"
+	bridge, host, lastSeq := seedAlternatingLongGroup(gid, 60) // 120 个独立消息段
+	e, rec, mounted := mountVirtualTimelineEnv(t, bridge, host, ui.NewSignal(true))
+	e.click("长历史虚拟列表群")
+	e.settle()
+
+	if len(rec.back) == 0 {
+		t.Fatal("长群聊应挂出回到底部浮钮")
+	}
+	st := rec.back[len(rec.back)-1].Scroll
+	if st.MaxY() <= 0 || st.Y() < st.MaxY()-1 {
+		t.Fatalf("打开长群聊时应默认贴底：y=%.1f maxY=%.1f", st.Y(), st.MaxY())
+	}
+
+	firstKey := fmt.Sprintf("bots-msg-%s-1-md", gid)
+	lastKey := fmt.Sprintf("bots-msg-%s-%d-md", gid, lastSeq)
+	if !mounted[lastKey] {
+		t.Fatalf("停在底端时最后一条消息应已挂载，mounted=%d", len(mounted))
+	}
+	if mounted[firstKey] {
+		t.Fatalf("停在底端时首条历史消息不应挂载（未发生虚拟化），mounted=%d", len(mounted))
+	}
+	if len(mounted) >= 40 {
+		t.Fatalf("120 段历史在 680px 视口下仅应挂载可见窗口行（远小于 40），实际挂载 %d 行", len(mounted))
+	}
+
+	// 滚到顶部：首条挂载，末条回收，仍保持窗口级挂载规模。
+	st.ScrollTo(0, 0)
+	e.settle()
+	if !mounted[firstKey] {
+		t.Fatalf("滚到顶部后首条历史消息应已挂载，mounted=%d", len(mounted))
+	}
+	if mounted[lastKey] {
+		t.Fatalf("滚到顶部后末条消息应已被虚拟列表回收，mounted=%d", len(mounted))
+	}
+	if len(mounted) >= 40 {
+		t.Fatalf("滚到顶部后仍应仅挂载可见窗口行，实际挂载 %d 行", len(mounted))
+	}
+
+	// 滚到中间后触发无关域刷新（c.bump 但段 ID 未变）：listIDs memo 应保持稳定且滚动位不漂移。
+	midY := st.MaxY() / 2
+	st.ScrollTo(0, midY)
+	e.settle()
+	yBefore := st.Y()
+	c := e.workspace().conv(gid)
+	c.bump()
+	e.settle()
+	if math.Abs(float64(st.Y()-yBefore)) > 0.5 {
+		t.Fatalf("无关 rev 刷新不应清空行高缓存或引起滚动漂移：before=%.2f after=%.2f", yBefore, st.Y())
+	}
+	e.assertClean()
+}
+
+// TestGroupTimelineScrollOutAndBackDoesNotReplayEntrance 验证新发消息经 arrivedSeq 记录后，
+// 即使活跃回合仍在运行（anc.seq 仍等于该消息序号）时滚出虚拟视口卸载再滚回重新挂载，也绝不重播入场弹出动画；
+// 同时验证并发插话滚回不重播 RevealEntrance、活跃回合保留最小高度以及流式结束后自动解包保持跟底。
+func TestGroupTimelineScrollOutAndBackDoesNotReplayEntrance(t *testing.T) {
+	const (
+		gid  = "g000000000021"
+		botA = "b000000000001"
+	)
+	bridge, host, lastSeq := seedAlternatingLongGroup(gid, 50) // 100 个独立历史段
+	reduced := ui.NewSignal(false)
+	e, rec, mounted := mountVirtualTimelineEnv(t, bridge, host, reduced)
+	e.click("长历史虚拟列表群")
+	e.settle()
+
+	c := e.workspace().conv(gid)
+	anc := c.ensureAnchor()
+	st := rec.back[len(rec.back)-1].Scroll
+
+	// 1. 发送一条新用户消息并开启本轮成员回复：触发活跃回合最小高度聚合与 220ms 滑行，同时历史段仍保持虚拟化。
+	newSeq := lastSeq + 1
+	turnAt := testNow.UnixMilli()
+	bridge.groups.msgs[gid] = append(bridge.groups.msgs[gid], groupMessage{
+		Seq: newSeq, Author: authorUser, Text: "新发送的锚定消息", At: turnAt,
+	})
+	bridge.groups.rounds[gid] = append(bridge.groups.rounds[gid], replyRound{
+		Seq: newSeq, Goal: "新发送的锚定消息", At: turnAt,
+		Jobs: []replyJob{{
+			ID: 99, Round: newSeq, BotID: botA, SessionID: "gs-live-anchor",
+			By: authorUser, State: jobRunning, StartedAt: turnAt + 50,
+		}},
+	})
+	bridge.groups.active[gid] = true
+	host.setLive("gs-live-anchor", memberLive{Running: true, Text: "正在流式回复中"})
+	bridge.emitActivity(gid)
+	e.tt.Frame()
+	wantMin := layout.ComputeTurnAnchorTargetSpace(anc.viewH(), composerGap)
+	if math.Abs(float64(anc.minHeight.Peek()-wantMin)) > 0.5 {
+		t.Fatalf("新发消息应为活跃回合保留最小高度 %.2f，实际 %.2f", wantMin, anc.minHeight.Peek())
+	}
+	firstKey := fmt.Sprintf("bots-msg-%s-1-md", gid)
+	if mounted[firstKey] {
+		t.Fatalf("活跃回合锚定期间，顶部历史段仍应保持虚拟化未挂载（mounted=%d）", len(mounted))
+	}
+
+	// 推进超过 220ms 滑行 + 450ms 微弹，确认入场动画已完成并记录 arrivedSeq。
+	for range 45 {
+		e.tt.Advance(16 * time.Millisecond)
+		e.tt.Frame()
+	}
+	if anc.seq != newSeq || anc.arrivedSeq < newSeq {
+		t.Fatalf("活跃回合入场完成后应保持 seq=%d 且 arrivedSeq>=%d，实际 seq=%d arrivedSeq=%d",
+			newSeq, newSeq, anc.seq, anc.arrivedSeq)
+	}
+	if st.MaxY()-st.Y() > 2 {
+		t.Fatalf("滑行结束后应停在底端跟底状态：y=%.2f maxY=%.2f", st.Y(), st.MaxY())
+	}
+
+	// 2. 在成员仍流式回复期间发送并发插话（liveInsert），首次挂载消费一次 RevealEntrance。
+	liveSeq := newSeq + 1
+	bridge.groups.msgs[gid] = append(bridge.groups.msgs[gid], groupMessage{
+		Seq: liveSeq, Author: authorUser, Text: "回复途中的并发插话", At: turnAt + 1000,
+	})
+	bridge.emitActivity(gid)
+	for range 20 {
+		e.tt.Advance(16 * time.Millisecond)
+		e.tt.Frame()
+	}
+	if !anc.isLiveInsert(liveSeq) || anc.consumeLiveInsertReveal(liveSeq) {
+		t.Fatal("并发插话首次挂载后应已被标记并消费 RevealEntrance，不得重复触发")
+	}
+
+	// 3. 在活跃回合仍在线时滚到顶部：因为 live=true，anc.seq 仍保持 newSeq，同时底部锚定行被虚拟列表卸载。
+	newKey := fmt.Sprintf("bots-msg-%s-%d-md", gid, newSeq)
+	liveKey := fmt.Sprintf("bots-msg-%s-%d-md", gid, liveSeq)
+	e.tt.Scroll(ui.Point{X: 600, Y: 360}, 0, -240)
+	e.settle()
+	st.ScrollTo(0, 0)
+	e.settle()
+	if anc.seq != newSeq {
+		t.Fatalf("流式回复未结束前上滚不应拆除活跃回合身份：want seq=%d got %d", newSeq, anc.seq)
+	}
+	if mounted[newKey] || mounted[liveKey] {
+		t.Fatalf("滚到顶部后底部活跃回合消息应已滚出虚拟视口被卸载：new=%v live=%v", mounted[newKey], mounted[liveKey])
+	}
+
+	// 4. 滚回底端重新挂载（此时 anc.seq 仍等于 newSeq）：靠 arrivedSeq 与 liveInsertShown 防重播，首帧立即可见且零微弹位移。
+	st.ScrollTo(0, math.MaxFloat32)
+	e.tt.Frame()
+	if !mounted[newKey] || !mounted[liveKey] {
+		t.Fatalf("滚回底端后活跃回合消息应重新挂载：new=%v live=%v", mounted[newKey], mounted[liveKey])
+	}
+	r0, ok := e.tt.Find("md:新发送的锚定消息")
+	if !ok {
+		t.Fatalf("滚回底端首帧应立即显示新发消息，texts=%q", e.tt.Texts())
+	}
+	liveR0, ok := e.tt.Find("md:回复途中的并发插话")
+	if !ok {
+		t.Fatalf("滚回底端首帧应立即显示并发插话，texts=%q", e.tt.Texts())
+	}
+	// 连续推进 10 帧验证没有任何微弹或 RevealEntrance 高度重播。
+	for i := 1; i <= 10; i++ {
+		e.tt.Advance(16 * time.Millisecond)
+		e.tt.Frame()
+		ri, ok := e.tt.Find("md:新发送的锚定消息")
+		if !ok {
+			t.Fatalf("滚回后第 %d 帧消息丢失", i)
+		}
+		if math.Abs(float64(ri.Y-r0.Y)) > 0.5 || math.Abs(float64(ri.X-r0.X)) > 0.5 {
+			t.Fatalf("滚回后第 %d 帧不应重播入场位移动画：frame0=(%.2f,%.2f) frame%d=(%.2f,%.2f)",
+				i, r0.X, r0.Y, i, ri.X, ri.Y)
+		}
+		lri, ok := e.tt.Find("md:回复途中的并发插话")
+		if !ok || math.Abs(float64(lri.Y-liveR0.Y)) > 0.5 {
+			t.Fatalf("滚回后第 %d 帧并发插话不应重播高度展开动画：frame0=%.2f frame%d=%.2f", i, liveR0.Y, i, lri.Y)
+		}
+	}
+
+	// 5. 流式回复收尾后，活跃回合因已冻结清零最小高应自动解包为普通虚拟行，且回底后后续新消息继续跟底。
+	replySeq := liveSeq + 1
+	bridge.groups.msgs[gid] = append(bridge.groups.msgs[gid], groupMessage{
+		Seq: replySeq, Author: botA, Text: "流式回复已完成", At: turnAt + 2000,
+		Round: newSeq, ReplyTo: newSeq, By: authorUser, StartedAt: turnAt + 50,
+	})
+	bridge.groups.rounds[gid][len(bridge.groups.rounds[gid])-1].Jobs[0].State = jobDone
+	bridge.groups.rounds[gid][len(bridge.groups.rounds[gid])-1].Jobs[0].ReplySeq = replySeq
+	bridge.groups.active[gid] = false
+	host.setLive("gs-live-anchor", memberLive{})
+	bridge.emitActivity(gid)
+	e.settle()
+	if anc.seq != 0 {
+		t.Fatalf("流式收尾且最小高已清零后应自动解包活跃回合：got seq=%d minH=%.2f", anc.seq, anc.minHeight.Peek())
+	}
+	back := rec.back[len(rec.back)-1]
+	back.OnReturn()
+	st.ScrollTo(0, math.MaxFloat32)
+	e.settle()
+	followSeq := replySeq + 1
+	bridge.groups.msgs[gid] = append(bridge.groups.msgs[gid], groupMessage{
+		Seq: followSeq, Author: botA, Text: "解包后的跟底新消息", At: turnAt + 3000,
+		Round: newSeq, ReplyTo: newSeq, By: authorUser,
+	})
+	bridge.emitActivity(gid)
+	e.settle()
+	if st.MaxY()-st.Y() > 2 || back.Unread() {
+		t.Fatalf("解包后应保持跟底滚动且无未读红点：y=%.2f maxY=%.2f unread=%v", st.Y(), st.MaxY(), back.Unread())
+	}
+	e.assertClean()
+}

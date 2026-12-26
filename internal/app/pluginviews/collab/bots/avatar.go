@@ -1,8 +1,9 @@
-// avatar.go 渲染圆形动物头像、4×4 头像选择浮层、群聊回复状态扫光短语（buildTurnStatus）及回合锚定视口重算辅助函数。
+// avatar.go 渲染圆形动物头像、4×4 头像选择浮层、群聊回复状态扫光短语（buildTurnStatus）以及群聊虚拟列表行分发与活跃回合锚定。
 package bots
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"time"
 
@@ -311,51 +312,28 @@ func buildTurnStatus(key string, isWaiting func() bool, runningText func() strin
 	})
 }
 
-func (a *groupTurnAnchor) bindEditRow(seq int64, el ui.Element) {
-	a.editRowSeq, a.editRowEl = seq, el
+func (a *groupTurnAnchor) bindTurnMetrics(segID uint64) {
+	a.turnSegID = segID
+	a.turnRowH, a.turnContentH = 0, 0
 }
 
-func (a *groupTurnAnchor) editRowTopInContent(seq int64) (float32, bool) {
-	if !a.contentEl.Valid() || !a.editRowEl.Valid() || a.editRowSeq != seq {
-		return 0, false
+func (a *groupTurnAnchor) unbindTurnMetrics(segID uint64) {
+	if a.turnSegID == segID {
+		a.turnSegID = 0
+		a.turnRowH, a.turnContentH = 0, 0
 	}
-	return max(0, a.editRowEl.Bounds().Y-a.contentEl.Bounds().Y), true
 }
 
-func (a *groupTurnAnchor) bindUserRow(seq int64, el ui.Element) {
-	if seq <= 0 {
-		return
+func (a *groupTurnAnchor) setTurnRowH(segID uint64, h float32) {
+	if a.turnSegID == segID {
+		a.turnRowH = h
 	}
-	if a.userRows == nil {
-		a.userRows = make(map[int64]ui.Element)
-	}
-	a.userRows[seq] = el
-	ui.OnCleanup(func() {
-		if a.userRows[seq] == el {
-			delete(a.userRows, seq)
-		}
-	})
 }
 
-func (a *groupTurnAnchor) userRowTopInContent(seq int64) (float32, bool) {
-	if !a.contentEl.Valid() || seq <= 0 {
-		return 0, false
+func (a *groupTurnAnchor) setTurnContentH(segID uint64, h float32) {
+	if a.turnSegID == segID {
+		a.turnContentH = h
 	}
-	el, ok := a.userRows[seq]
-	if !ok || !el.Valid() {
-		return 0, false
-	}
-	if el.LayoutBounds().H <= 0 {
-		return 0, false
-	}
-	return max(0, el.LayoutBounds().Y-a.contentEl.LayoutBounds().Y), true
-}
-
-func (a *groupTurnAnchor) realContentH() float32 {
-	if !a.contentEl.Valid() {
-		return 0
-	}
-	return a.contentEl.Bounds().H
 }
 
 func (a *groupTurnAnchor) viewH() float32 {
@@ -365,16 +343,32 @@ func (a *groupTurnAnchor) viewH() float32 {
 	return a.listEl.Bounds().H
 }
 
-// retargetMinHeight 按当前列表视口高度重算锚定最小高；非滑行期若内容已填满新目标空间则立即收掉留白并恢复跟随。
-func (a *groupTurnAnchor) retargetMinHeight(curMin, realH float32) (float32, bool) {
+// columnWidth 返回群聊正文列可用宽度（与虚拟列表行的水平内边距与最大宽约束一致），供原地编辑框测宽复用。
+func (a *groupTurnAnchor) columnWidth() float32 {
+	if a.listEl == nil || !a.listEl.Valid() {
+		return 0
+	}
+	w := a.listEl.Bounds().W - 2*theme.Space24
+	if w <= 0 {
+		return 0
+	}
+	return min(w, timelineMaxWidth)
+}
+
+// retargetMinHeight 按当前列表视口高度重算活跃回合最小高；非滑行期若活跃回合内容已填满目标空间则收掉留白并恢复跟随。
+func (a *groupTurnAnchor) retargetMinHeight(curMin float32, live bool) (float32, bool) {
 	viewH := a.viewH()
 	if viewH <= 0.5 {
 		return curMin, false
 	}
 	targetSpace := layout.ComputeTurnAnchorTargetSpace(viewH, composerGap)
-	if targetSpace <= 0.5 {
+	if targetSpace <= 0.5 || (!a.gliding && a.turnContentH >= targetSpace-0.5) {
 		if !a.gliding {
-			a.clear()
+			if !live {
+				a.clear()
+			} else if curMin != 0 {
+				a.minHeight.Set(0)
+			}
 			if a.follow != nil && !a.follow.Peek() {
 				a.follow.Set(true)
 			}
@@ -382,21 +376,208 @@ func (a *groupTurnAnchor) retargetMinHeight(curMin, realH float32) (float32, boo
 		}
 		return curMin, false
 	}
-	if top, ok := a.userRowTopInContent(a.seq); ok && math.Abs(float64(top-a.bubbleTopY)) > 0.5 {
-		// 异步刷新期间 startForMessage 读取的 realContentH 可能已含新增高度，用已布局行顶边校准。
-		a.bubbleTopY = top
-	}
-	wantMin := a.bubbleTopY + targetSpace
-	if !a.gliding && realH >= wantMin-0.5 {
-		a.clear()
-		if a.follow != nil && !a.follow.Peek() {
-			a.follow.Set(true)
-		}
-		return 0, true
-	}
-	if math.Abs(float64(wantMin-curMin)) > 0.5 {
-		a.minHeight.Set(wantMin)
-		return wantMin, false
+	if math.Abs(float64(targetSpace-curMin)) > 0.5 {
+		a.minHeight.Set(targetSpace)
+		return targetSpace, false
 	}
 	return curMin, false
+}
+
+// syncGlide 跟随视口高度/maxY 变化重设终点，滑行结束后恢复 FollowEnd，并在冻结上滚与活跃回合填满时回收最小高。
+func (a *groupTurnAnchor) syncGlide(now time.Time) {
+	if a.seq <= 0 || a.listEl == nil || !a.listEl.Valid() || a.scroll == nil {
+		return
+	}
+	curY, curMax := ui.Untrack(a.scroll.Y), ui.Untrack(a.scroll.MaxY)
+	// Target 在布局尚未应用 ScrollTo 时即返回 true，防止首帧布局测量误把刚启动的滑行判停。
+	targetActive := ui.Untrack(func() bool {
+		_, _, ok := a.scroll.Target()
+		return ok
+	})
+	scrolling := ui.Untrack(a.scroll.Scrolling) || targetActive
+	live := a.isTurnLive != nil && ui.Untrack(a.isTurnLive)
+	curMin := a.minHeight.Peek()
+
+	if a.gliding {
+		curMin, _ = a.retargetMinHeight(curMin, live)
+		if !scrolling {
+			dist := curMax - curY
+			atEnd := ui.Untrack(a.listEl.AtEnd)
+			if !now.Before(a.glideEndAt) || atEnd || dist <= 1 {
+				a.gliding = false
+				if !a.frozen && (dist > 1 || !atEnd) {
+					a.listEl.ScrollToEnd()
+				}
+				if !a.frozen && curMin > 0.5 {
+					a.retargetMinHeight(curMin, live)
+				}
+			}
+			return
+		}
+		if a.glideGoal < 0 {
+			a.glideGoal = curMax
+			return
+		}
+		if math.Abs(float64(curMax-a.glideGoal)) > float64(layout.TurnAnchorRetargetDelta) {
+			if rem := a.glideEndAt.Sub(now); rem > 16*time.Millisecond {
+				a.glideGoal = curMax
+				a.scroll.ScrollTo(0, math.MaxFloat32, ui.Animation{Duration: rem, Ease: theme.EasePlumeOut})
+			}
+		}
+		return
+	}
+
+	if a.frozen {
+		if curMin <= 0.5 {
+			if !live {
+				a.clear()
+			}
+		} else if curMax > 0.5 {
+			rowH := a.turnRowH
+			if rowH <= 0.5 {
+				rowH = curMin
+			}
+			visibleH := max(0, rowH-max(0, curMax-curY))
+			nextMin := min(curMin, visibleH)
+			if nextMin <= 0.5 || (a.turnContentH > 0.5 && nextMin <= a.turnContentH+0.5) {
+				if !live {
+					a.clear()
+				} else {
+					a.minHeight.Set(0)
+				}
+			} else if math.Abs(float64(nextMin-curMin)) > 0.5 {
+				a.minHeight.Set(nextMin)
+			}
+		}
+		return
+	}
+	if curMin > 0.5 {
+		if _, cleared := a.retargetMinHeight(curMin, live); cleared {
+			return
+		}
+	} else if !live {
+		a.clear()
+	}
+}
+
+func (c *groupConv) anchorSegIndex(segs []timelineSeg, anchorSeq int64) int {
+	for i := len(segs) - 1; i >= 0; i-- {
+		if e, ok := c.rowEntryByID(segs[i].id); ok && e.hasMsg && e.msg.Author == authorUser && e.msg.Seq == anchorSeq {
+			return i
+		}
+	}
+	return -1
+}
+
+// timelineListIDs 返回供原生虚拟 ui.List 消费的稳定段 ID 切片：历史段独立虚拟化，仅当前活跃回合聚合成末尾锚定行。
+func (t *timeline) timelineListIDs(anc *groupTurnAnchor, mergeQueued func() string) []uint64 {
+	c := t.c
+	_ = c.rev.Get()
+	segs := c.timelineSegs()
+	if len(segs) == 0 {
+		if c.loaded && len(c.msgs) == 0 {
+			return []uint64{timelineRowEmpty}
+		}
+		return nil
+	}
+	if anchorSeq := anc.seqSig.Get(); anchorSeq > 0 {
+		if anchorIdx := c.anchorSegIndex(segs, anchorSeq); anchorIdx > 0 {
+			out := make([]uint64, anchorIdx+1)
+			for i := range anchorIdx {
+				out[i] = segs[i].id
+			}
+			out[anchorIdx] = segs[anchorIdx].id | timelineRowAnchorBit
+			return out
+		}
+	}
+	hasQueued := mergeQueued() != ""
+	out := make([]uint64, len(segs), len(segs)+1)
+	for i, sg := range segs {
+		out[i] = sg.id
+	}
+	if hasQueued {
+		out = append(out, timelineRowQueued)
+	}
+	return out
+}
+
+func (t *timeline) buildRowFrame(children func()) {
+	ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(0, theme.Space24)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.MaxWidth(timelineMaxWidth)).Children(children)
+	})
+}
+
+func (t *timeline) buildVirtualRow(id uint64, anc *groupTurnAnchor, mergeQueued func() string) {
+	switch {
+	case id == timelineRowEmpty:
+		t.buildRowFrame(t.buildEmpty)
+	case id == timelineRowQueued:
+		t.buildRowFrame(func() { t.buildQueued(mergeQueued) })
+	case id&timelineRowAnchorBit != 0:
+		t.buildAnchoredTurn(id&^timelineRowAnchorBit, anc, mergeQueued)
+	default:
+		t.buildRowFrame(func() { t.buildTimelineSegByID(id) })
+	}
+}
+
+// buildAnchoredTurn 仅对当前活跃回合保留单一最小高度聚合容器，避免历史消息流退出虚拟化。
+func (t *timeline) buildAnchoredTurn(anchorSegID uint64, anc *groupTurnAnchor, mergeQueued func() string) {
+	c := t.c
+	anc.bindTurnMetrics(anchorSegID)
+	ui.OnCleanup(func() { anc.unbindTurnMetrics(anchorSegID) })
+	turnIDs := ui.NewMemoFunc(func() []uint64 {
+		_ = c.rev.Get()
+		anchorSeq := anc.seqSig.Get()
+		if anchorSeq <= 0 {
+			return nil
+		}
+		// 仅在锚定仍属于本段时透出子段，防止切到下一轮锚定时将要卸载的旧容器幽灵挂载新气泡。
+		if e, ok := c.rowEntryByID(anchorSegID); !ok || !e.hasMsg || e.msg.Seq != anchorSeq {
+			return nil
+		}
+		segs := c.timelineSegs()
+		_, idx, ok := c.segByID(anchorSegID)
+		if !ok {
+			return nil
+		}
+		out := make([]uint64, len(segs)-idx)
+		for i, sg := range segs[idx:] {
+			out[i] = sg.id
+		}
+		return out
+	}, slices.Equal)
+	t.buildRowFrame(func() {
+		outer := ui.Column().Key("bots-tl-anchor-"+c.gid).Style(
+			s.Width(s.Fill),
+			s.MinHeight(func() s.Length { return s.Px(anc.minHeight.Get()) }),
+		)
+		outerSz := outer.Size()
+		firstOuter := true
+		ui.Watch(func() float32 { return outerSz.Get().Height }, func(h, _ float32) {
+			if firstOuter {
+				firstOuter = false
+				return
+			}
+			anc.setTurnRowH(anchorSegID, h)
+		})
+		outer.Children(func() {
+			inner := ui.Column().Key("bots-tl-turn-" + c.gid).Style(s.Width(s.Fill))
+			innerSz := inner.Size()
+			firstInner := true
+			ui.Watch(func() float32 { return innerSz.Get().Height }, func(h, _ float32) {
+				if firstInner {
+					firstInner = false
+					return
+				}
+				anc.setTurnContentH(anchorSegID, h)
+				if ctx := ui.Current(); ctx != nil {
+					anc.syncGlide(ctx.Now())
+				}
+			})
+			inner.Children(func() {
+				ui.For(turnIDs, func(id uint64) uint64 { return id }, t.buildTimelineSegByID)
+				ui.Show(func() bool { return mergeQueued() != "" }, func() { t.buildQueued(mergeQueued) })
+			})
+		})
+	})
 }

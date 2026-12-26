@@ -72,64 +72,55 @@ func (t *timeline) build() {
 		}
 		return out
 	}, slices.Equal)
-	segs := ui.NewMemoFunc(func() []timelineSeg {
-		_ = c.rev.Get()
-		return c.timelineSegs()
-	}, func(a, b []timelineSeg) bool {
-		// 仅按段身份比较，确保等待 → 回复中 → 进度先到 → 正式消息始终复用同一段节点。
-		return slices.EqualFunc(a, b, func(x, y timelineSeg) bool { return x.id == y.id })
-	})
 	mergeQueued := func() string {
 		_ = c.rev.Get()
 		return c.mergeQueuedNames(ws)
 	}
-	empty := func() bool {
-		_ = c.rev.Get()
-		return c.loaded && len(c.msgs) == 0 && len(segs.Get()) == 0
-	}
 	anc := c.ensureAnchor()
-	var listEl *ui.ListElement[string, string]
+	// 经结构等值 ui.NewMemoFunc 稳定化段 ID 切片，避免无关域刷新清空虚拟列表行高缓存。
+	listIDs := ui.NewMemoFunc(func() []uint64 {
+		return t.timelineListIDs(anc, mergeQueued)
+	}, slices.Equal)
+	var listEl *ui.ListElement[uint64, uint64]
 	// 外面包一层给边缘渐隐和「回到底部」浮钮做绝对定位参照，尺寸与滚动容器一致且不盖住顶栏。
 	ui.Column().Key("bots-tl-frame-"+c.gid).Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinHeight(0)).Children(func() {
 		listWrap := ui.Column().Key("bots-tl-wrap-"+c.gid).Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinHeight(0), s.Overflow(s.Clip))
 		listWrap.Children(func() {
-			listEl = ui.List(func() []string { return timelineSingleItem }, func(k string) string { return k }, func(_ string, _ ui.ListRow) {
-				ui.Column().Key("bots-tl-outer-"+c.gid).Style(
-					s.Width(s.Fill), s.Align(s.Center), s.Padding(layout.TurnAnchorTopPadding, theme.Space24, composerGap, theme.Space24),
-				).Children(func() {
-					ui.Column().Key("bots-tl-col-"+c.gid).Style(
-						s.Width(s.Fill), s.MaxWidth(timelineMaxWidth),
-						s.MinHeight(func() s.Length { return s.Px(anc.minHeight.Get()) }),
-					).Children(func() {
-						contentEl := ui.Column().Key("bots-tl-content-" + c.gid).Style(s.Width(s.Fill))
-						anc.bindContent(contentEl)
-						contentEl.Children(func() {
-							ui.Show(empty, t.buildEmpty)
-							ui.For(segs, func(sg timelineSeg) uint64 { return sg.id }, t.buildTimelineSeg)
-							ui.Show(func() bool { return mergeQueued() != "" }, func() { t.buildQueued(mergeQueued) })
-						})
-						contentSz := contentEl.Size()
-						ui.Watch(func() float32 { return contentSz.Get().Height }, func(_, _ float32) {
-							if ctx := ui.Current(); ctx != nil {
-								anc.syncGlide(ctx.Now())
-							}
-						})
-					})
-				})
-			}).Overscan(1).FollowEnd()
+			listEl = ui.List(listIDs, func(id uint64) uint64 { return id }, func(id uint64, _ ui.ListRow) {
+				t.buildVirtualRow(id, anc, mergeQueued)
+			}).RowStyle(s.Of(s.Radius(0), s.Padding(0))).EstimatedRowHeight(84).Overscan(2).FollowEnd()
 			listEl.Key("bots-tl-"+c.gid).TrackScroll(t.scroll).Scrollbars(false).Style(
 				s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinHeight(0),
+				s.Padding(layout.TurnAnchorTopPadding, 0, composerGap, 0),
 			)
-			// 仅在列表高度变化时重算锚定留白，避免静止期间空转轮询。
+			// 仅在列表高度变化时重算锚定留白，避免静止期间空转轮询；跳过挂载期首帧同步回调。
 			listSz := listEl.Size()
+			firstListH := true
 			ui.Watch(func() float32 { return listSz.Get().Height }, func(_, _ float32) {
+				if firstListH {
+					firstListH = false
+					return
+				}
 				if ctx := ui.Current(); ctx != nil {
 					anc.syncGlide(ctx.Now())
 				}
 			})
 		})
-		anc.bind(ui.Current(), listEl, t.scroll, t.follow)
+		isTurnLive := func() bool { return c.readRunning() || c.activeSpeakerID(t.p.deps) != 0 }
+		anc.bind(ui.Current(), listEl, t.scroll, t.follow, isTurnLive)
 		ui.OnCleanup(func() { anc.unbind(listEl) })
+		ui.Watch(func() bool {
+			if anc.seqSig.Get() <= 0 {
+				return false
+			}
+			return isTurnLive()
+		}, func(live, _ bool) {
+			if !live && anc.seq > 0 && anc.minHeight.Peek() <= 0.5 {
+				if ctx := ui.Current(); ctx != nil {
+					anc.syncGlide(ctx.Now())
+				}
+			}
+		})
 		layout.AttachNativeListPhysics("bots-tl-"+c.gid, listWrap, listEl.Element, t.scroll, layout.NativeScrollOptions{
 			ShowBarOnHover: true,
 			OnScrollEvent:  func(ev ui.ScrollEvent) { anc.onUserScroll(ev.DY) },
@@ -177,8 +168,8 @@ func (t *timeline) buildEmpty() {
 	})
 }
 
-func (t *timeline) buildTimelineSeg(sg timelineSeg) {
-	e, ok := t.c.rowEntryByID(sg.id)
+func (t *timeline) buildTimelineSegByID(id uint64) {
+	e, ok := t.c.rowEntryByID(id)
 	if !ok {
 		return
 	}
@@ -191,7 +182,7 @@ func (t *timeline) buildTimelineSeg(sg timelineSeg) {
 		}
 		return
 	}
-	t.buildReplySeg(sg.id)
+	t.buildReplySeg(id)
 }
 
 // buildNotice 渲染插件的系统提示：居中一行淡色字。「要把 X 加进工作项目吗」还在等回答时，下面给「加入」「不用」两个按钮。
@@ -244,13 +235,11 @@ func (t *timeline) buildUserBubble(m groupMessage) {
 			}
 			return s.Padding(c.msgTopGap(m.Seq), 0, 0, padLeft)
 		}))
-		anc.bindUserRow(m.Seq, row)
 		anc.applyBubbleArrive(row, m.Seq, ui.Untrack(theme.ReducedOf(r)))
 		row.Children(func() {
 			mountUserBubbleHeightWrap(key, editing, theme.ReducedOf(r), func() {
 				ui.DynamicOn(editing, func(isEditing bool) {
 					if isEditing {
-						anc.bindEditRow(m.Seq, row)
 						t.buildInlineEditor(m)
 						return
 					}
@@ -313,7 +302,7 @@ func (t *timeline) buildUserBubble(m groupMessage) {
 			})
 		})
 	}
-	if anc.isLiveInsert(m.Seq) && !ui.Untrack(theme.ReducedOf(r)) {
+	if anc.consumeLiveInsertReveal(m.Seq) && !ui.Untrack(theme.ReducedOf(r)) {
 		display.RevealEntrance(key+"-ins", true, false, renderRow)
 		return
 	}
