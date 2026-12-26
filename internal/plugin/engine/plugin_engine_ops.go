@@ -119,9 +119,7 @@ func (e *PluginTurnEngine) CompactSession(ctx context.Context, req CompactReques
 	case compactErr != "":
 		return CompactResult{}, errors.New(compactErr)
 	}
-	if usedTokens == 0 && res.InputTokens > 0 {
-		usedTokens = res.InputTokens
-	}
+	usedTokens, usedFromFallback := resolveCompactedTokens(usedTokens, res.InputTokens, windowTokens)
 	nowMs := time.Now().UnixMilli()
 	run := session.CompactionRun{
 		ID: cmp.Or(strings.TrimSpace(req.RunID), fmt.Sprintf("cmp-engine-%d", time.Now().UnixNano())), At: nowMs, AfterSeq: req.AfterSeq,
@@ -130,17 +128,37 @@ func (e *PluginTurnEngine) CompactSession(ctx context.Context, req CompactReques
 	est := &session.ContextEstimate{Messages: usedTokens, WindowTokens: windowTokens, At: nowMs, Compacted: true}
 	if store != nil {
 		if saveErr := store.UpdateContext(context.WithoutCancel(ctx), sid, func(cur *session.ContextRecord) {
-			cur.Runs = append(cur.Runs, run)
-			if est.WindowTokens == 0 && cur.Estimate != nil && cur.Estimate.WindowTokens > 0 {
-				est.WindowTokens = cur.Estimate.WindowTokens
-			}
-			cp := *est
-			cur.Estimate = &cp
+			applyCompactedEstimate(cur, run, est, usedFromFallback)
 		}); saveErr != nil {
 			return CompactResult{}, saveErr
 		}
 	}
 	return CompactResult{Compacted: true, Run: run, Estimate: est}, nil
+}
+
+// resolveCompactedTokens 结合事件上报值与终态回退输入值，过滤超过上下文窗口的多步累计 Token。
+func resolveCompactedTokens(usedTokens, fallbackInput, windowTokens int) (int, bool) {
+	if usedTokens > 0 || fallbackInput <= 0 {
+		return usedTokens, false
+	}
+	// 因为部分外部引擎会把多步累计 InputTokens 上报在终态，超过窗口时绝不能充当压缩后上下文估值。
+	if windowTokens > 0 && fallbackInput > windowTokens {
+		return 0, false
+	}
+	return fallbackInput, true
+}
+
+// applyCompactedEstimate 继承历史窗口并在回退路径上复核估算值，防止多步累计输入覆盖压缩后真实水位。
+func applyCompactedEstimate(cur *session.ContextRecord, run session.CompactionRun, est *session.ContextEstimate, usedFromFallback bool) {
+	cur.Runs = append(cur.Runs, run)
+	if est.WindowTokens == 0 && cur.Estimate != nil && cur.Estimate.WindowTokens > 0 {
+		est.WindowTokens = cur.Estimate.WindowTokens
+	}
+	if usedFromFallback && est.WindowTokens > 0 && est.Messages > est.WindowTokens {
+		est.Messages = 0
+	}
+	cp := *est
+	cur.Estimate = &cp
 }
 
 // GenerateTitle 通过外部引擎 action="title"（ReadOnly=true）生成并清洗会话标题。

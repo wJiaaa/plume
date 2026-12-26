@@ -698,6 +698,18 @@ func TestTurnEngineUnifiedGenerateTitleAndCompactPersistence(t *testing.T) {
 	if err != nil || len(persisted.Runs) != 1 || persisted.Runs[0].ID != "cmp-custom-1" || persisted.Estimate == nil || persisted.Estimate.WindowTokens != 200000 {
 		t.Fatalf("CompactSession did not persist normalized context: rec=%+v err=%v", persisted, err)
 	}
+
+	// 4. 若外部引擎未推送 context_estimate 且终态累计 InputTokens 超过已持久化窗口，绝不能污染压缩后估值。
+	runner.onRun = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+		return pluginapi.EngineTurnResult{StopReason: "done", InputTokens: 450000}, nil
+	}
+	cOver, err := plugEng.CompactSession(ctx, CompactRequest{SessionID: sum.ID, Manual: true, RunID: "cmp-over-win"})
+	if err != nil || !cOver.Compacted {
+		t.Fatalf("CompactSession oversized fallback = (%+v, %v)", cOver, err)
+	}
+	if cOver.Estimate == nil || cOver.Estimate.WindowTokens != 200000 || cOver.Estimate.Messages != 0 {
+		t.Fatalf("oversized cumulative InputTokens must not pollute post-compaction estimate: %+v", cOver.Estimate)
+	}
 }
 
 func TestPluginTurnEngineDefaultDeadlinesForAuxOpsOnly(t *testing.T) {
