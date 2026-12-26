@@ -2,9 +2,12 @@
 package rail
 
 import (
+	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	sidebarproj "plume/internal/app/sidebar/projects"
@@ -12,6 +15,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestSidebarNoRebuildOnTimeTickOrUpdatedAt(t *testing.T) {
@@ -178,5 +182,108 @@ func TestSidebarNoRebuildOnTitleUpdateAndPlaysReveal(t *testing.T) {
 	}
 	if got := tester.StaticEffects(); len(got) > 0 {
 		t.Fatalf("存在静态无依赖 Effect：%v", got)
+	}
+}
+
+func TestSidebarLargeListTimeTickAndSingleUpdateAvoidRedundantTreeEval(t *testing.T) {
+	now := time.Now()
+	const count = 200
+	sessions := make([]session.Summary, count)
+	for i := range count {
+		updated := now.Add(-time.Duration(i+5) * time.Minute)
+		if i == 0 {
+			// 第 0 行距今 20 秒（四舍五入为 0 分钟「刚刚」），推进 30 秒后到 50 秒（四舍五入为「1 分钟」），
+			// 验证跨分钟边界尾标原地刷新零重建。
+			updated = now.Add(-20 * time.Second)
+		}
+		sessions[i] = session.Summary{
+			ID:        fmt.Sprintf("perf-row-%03d", i),
+			Title:     fmt.Sprintf("侧栏会话 %03d", i),
+			UpdatedAt: updated.UnixMilli(),
+		}
+	}
+
+	// 1. 验证 buildLiveSessionTree 对 nodesFn 单次求值且 30s TimeTickSig 零触发 nodesFn 重算。
+	aTree := &state.App{SidebarOpen: true, Sessions: append([]session.Summary(nil), sessions...)}
+	hTree := &Host{Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }}}
+	var nodesFnCalls atomic.Int64
+	treeTester := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
+		if aTree.SessionList.TimeTickSig == nil {
+			aTree.SessionList.TimeTickSig = ui.NewSignal[uint64](0)
+		}
+		v := newView(aTree, hTree)
+		groupsMemo := v.newSidebarGroupsMemo()
+		ui.Column().Style(s.Width(260), s.Height(600)).Children(func() {
+			v.buildLiveSessionTree("sess-", "loose", "", func() []state.SessionTreeNode {
+				nodesFnCalls.Add(1)
+				return groupsMemo.Get().cache.LooseTree
+			}, true, time.Time{})
+		})
+	}, 260, 600)
+	t.Cleanup(treeTester.Close)
+	treeTester.SetLocale("zh-Hans")
+	treeTester.Frame()
+
+	if got := nodesFnCalls.Load(); got > 2 {
+		t.Fatalf("挂载 %d 行时 nodesFn 仅应求值 1 次（防 O(N²) 扇出），实际=%d", count, got)
+	}
+
+	beforeTickCalls := nodesFnCalls.Load()
+	beforeTickRemakes := len(treeTester.Remakes())
+	aTree.SessionList.TimeTickSig.Set(aTree.SessionList.TimeTickSig.Peek() + 1)
+	treeTester.Frame()
+	if delta := nodesFnCalls.Load() - beforeTickCalls; delta != 0 {
+		t.Fatalf("30 秒时间滴答不应触发侧栏分组树 nodesFn 重算，实际新增调用=%d", delta)
+	}
+	if delta := len(treeTester.Remakes()) - beforeTickRemakes; delta != 0 {
+		t.Fatalf("30 秒时间滴答仅应原地更新相对时间文本，不应触发尾标节点重建，新增 remakes=%d", delta)
+	}
+
+	beforePatchCalls := nodesFnCalls.Load()
+	aTree.PatchSessionSummary(aTree.Sessions[0].ID, func(sum *session.Summary) {
+		sum.Title = "单条变更后的会话标题"
+	})
+	aTree.SidebarSignals().BumpSessions()
+	treeTester.Frame()
+	if delta := nodesFnCalls.Load() - beforePatchCalls; delta > 1 {
+		t.Fatalf("单条会话变更时 nodesFn 最多重算 1 次（防 O(N²) 扇出），实际新增调用=%d", delta)
+	}
+	if got := treeTester.Untracked(); len(got) > 0 {
+		t.Fatalf("存在未追踪信号读取：%v", got)
+	}
+	if got := treeTester.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("存在反应体内写信号：%v", got)
+	}
+	if got := treeTester.StaticEffects(); len(got) > 0 {
+		t.Fatalf("存在静态无依赖 Effect：%v", got)
+	}
+
+	// 2. 验证完整侧栏在 200 会话下跨分钟边界推进 30s 定时器时零尾标节点重建且文案刷新正确。
+	aFull := &state.App{SidebarOpen: true, Sessions: append([]session.Summary(nil), sessions...)}
+	projHost := &sidebarproj.Host{
+		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
+	}
+	fullTester := newPermanentSidebarTester(t, aFull, &Host{Projects: projHost, Sessions: projHost.Sessions}, true, 260)
+	if !fullTester.HasText("刚刚") {
+		t.Fatalf("初始 20 秒前的会话应显示「刚刚」，实际文本数=%d", len(fullTester.Texts()))
+	}
+	fullRemakesBefore := len(fullTester.Remakes())
+	fullTester.Advance(sidebarsess.SessionTimeRefreshStep)
+	fullTester.Frame()
+	if delta := len(fullTester.Remakes()) - fullRemakesBefore; delta != 0 {
+		t.Fatalf("完整侧栏 30 秒跨分钟时间刷新不应触发任何节点重建，新增 remakes=%d", delta)
+	}
+	if !fullTester.HasText("1 分钟") {
+		t.Fatalf("推进 30 秒后第 0 行相对时间应从「刚刚」原地更新为「1 分钟」")
+	}
+	if got := fullTester.Untracked(); len(got) > 0 {
+		t.Fatalf("完整侧栏存在未追踪信号读取：%v", got)
+	}
+	if got := fullTester.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("完整侧栏存在反应体内写信号：%v", got)
+	}
+	if got := fullTester.StaticEffects(); len(got) > 0 {
+		t.Fatalf("完整侧栏存在静态无依赖 Effect：%v", got)
 	}
 }

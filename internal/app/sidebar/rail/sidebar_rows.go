@@ -113,15 +113,11 @@ func (a *view) latestSessionSummary(fallback session.Summary) session.Summary {
 	return fallback
 }
 
-func (a *view) sessionAgeNow(c *ui.Context, fixedNow time.Time, track bool) time.Time {
+func (a *view) sessionAgeNow(c *ui.Context, fixedNow time.Time) time.Time {
 	tickSig := a.app.SessionList.TimeTickSig
 	var tick uint64
 	if tickSig != nil {
-		if track {
-			tick = tickSig.Get()
-		} else {
-			tick = tickSig.Peek()
-		}
+		tick = tickSig.Get()
 	}
 	if !fixedNow.IsZero() && (tickSig == nil || tick == 0) {
 		return fixedNow
@@ -198,18 +194,16 @@ func (a *view) buildSessionRowMainButton(ctx *sessionRowViewCtx) {
 							widgetTick = ctx.refreshTk.Get()
 						}
 						curSummary := a.latestSessionSummary(ctx.summary)
-						curNow := a.sessionAgeNow(ctx.c, ctx.now, true)
 						return a.computeSidebarTrailKey(
 							curSummary, ctx.opts, ctx.selected(), ctx.collapsed(),
 							dec, a.app.ReduceMotion() || palRed(),
-							widgetTick, curNow, ctx.c.Locale(),
+							widgetTick, ctx.c.Locale(),
 						)
 					}, func(tk sidebarTrailKey) {
 						curSummary := a.latestSessionSummary(ctx.summary)
-						curNow := a.sessionAgeNow(ctx.c, ctx.now, false)
 						a.buildSidebarRowTrailing(
-							ctx.rowKey, curSummary, ctx.opts, tk.sel, tk.col, ctx.decMemo.Peek(),
-							tk.reduced, curNow, ctx.r, locales.In(tk.locale),
+							ctx.c, ctx.rowKey, curSummary, ctx.opts, tk.sel, tk.col, ctx.decMemo.Peek(),
+							tk.reduced, ctx.now, ctx.r, locales.In(tk.locale),
 						)
 					})
 				})

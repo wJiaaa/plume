@@ -173,13 +173,13 @@ type sidebarTrailKey struct {
 	sel        bool
 	col        bool
 	showDraft  bool
+	showAge    bool
 	reduced    bool
 	widgetTick uint64
 	foldedSig  uint64
 	pillSig    uint64
 	badgesSig  uint64
 	boundProj  string
-	ageText    string
 	locale     string
 }
 
@@ -190,7 +190,6 @@ func (a *view) computeSidebarTrailKey(
 	dec pluginsurface.SessionRowDecoration,
 	reduced bool,
 	widgetTick uint64,
-	now time.Time,
 	locale string,
 ) sidebarTrailKey {
 	m := locales.In(locale)
@@ -202,20 +201,19 @@ func (a *view) computeSidebarTrailKey(
 		widgetTick: widgetTick,
 		locale:     locale,
 	}
-	var children []session.Summary
-	if opts.childrenFn != nil {
-		children = opts.childrenFn()
-	}
-	if len(children) > 0 && collapsed {
-		h := uint64(14695981039346656037)
-		h = kit.FnvMixUint64(h, uint64(len(children)))
-		for _, ch := range children {
-			r := sidebarsess.SessionStatusRollup(a.app, a.host.Sessions, ch.ID)
-			h = kit.FnvMixString(h, string(r.Mark))
-			h = kit.FnvMixUint64(h, uint64(r.WaitingCount))
-			h = kit.FnvMixUint64(h, uint64(r.RunningCount))
+	// 仅在行折叠时才需汇总子会话徽章，避免未折叠行无谓触发树索引查询。
+	if collapsed && opts.childrenFn != nil {
+		if children := opts.childrenFn(); len(children) > 0 {
+			h := uint64(14695981039346656037)
+			h = kit.FnvMixUint64(h, uint64(len(children)))
+			for _, ch := range children {
+				r := sidebarsess.SessionStatusRollup(a.app, a.host.Sessions, ch.ID)
+				h = kit.FnvMixString(h, string(r.Mark))
+				h = kit.FnvMixUint64(h, uint64(r.WaitingCount))
+				h = kit.FnvMixUint64(h, uint64(r.RunningCount))
+			}
+			k.foldedSig = h
 		}
-		k.foldedSig = h
 	}
 	if dec.Active {
 		h := uint64(14695981039346656037)
@@ -249,16 +247,14 @@ func (a *view) computeSidebarTrailKey(
 	if opts.sourceKind == "group" {
 		k.boundProj = sidebarsess.ProjectNameForSession(a.app, summary)
 	}
-	if !k.showDraft && (!dec.Active || !dec.HideUpdatedAt) && summary.UpdatedAt > 0 {
-		k.ageText = kit.SessionAgeFor(m, time.UnixMilli(summary.UpdatedAt), now)
-	}
+	k.showAge = !k.showDraft && (!dec.Active || !dec.HideUpdatedAt) && summary.UpdatedAt > 0
 	return k
 }
 
 func (a *view) buildSidebarRowTrailing(
-	rowKey string, summary session.Summary, opts sessionRowOpts,
+	c *ui.Context, rowKey string, summary session.Summary, opts sessionRowOpts,
 	selected, collapsed bool, dec pluginsurface.SessionRowDecoration, reduced bool,
-	now time.Time, r ui.Reader[theme.Palette], m locales.Messages,
+	fixedNow time.Time, r ui.Reader[theme.Palette], m locales.Messages,
 ) {
 	if opts.childrenFn != nil && collapsed {
 		if children := ui.Untrack(opts.childrenFn); len(children) > 0 {
@@ -296,11 +292,26 @@ func (a *view) buildSidebarRowTrailing(
 			ui.Icon(icons.PenLine).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted))
 		})
 	} else if (!dec.Active || !dec.HideUpdatedAt) && summary.UpdatedAt > 0 {
-		at := time.UnixMilli(summary.UpdatedAt)
-		ui.Text(kit.SessionAgeFor(m, at, now)).Style(
+		// 因为 30 秒时间滴答仅影响行尾相对时间文本，所以将其收敛到独立响应式 ui.Text，
+		// 避免定时刷新唤醒整行尾标 ui.DynamicOn 重算与重建。
+		ui.Text(func() string {
+			_ = a.app.SidebarSignals().WatchSessions()
+			cur := a.latestSessionSummary(summary)
+			if cur.UpdatedAt <= 0 {
+				return ""
+			}
+			return kit.SessionAgeFor(locales.In(c.Locale()), time.UnixMilli(cur.UpdatedAt), a.sessionAgeNow(c, fixedNow))
+		}).Style(
 			s.FontSize(12), s.LineHeight(1.2), s.FontFeatures("tnum"),
 			s.TextColor(s.Palette.TextMuted), s.Margin(0, 0, 0, 4), s.SingleLine(true), s.NoShrink(true),
-		).Tooltip(sidebarsess.SessionExactTime(at))
+		).Tooltip(func() string {
+			_ = a.app.SidebarSignals().WatchSessions()
+			cur := a.latestSessionSummary(summary)
+			if cur.UpdatedAt <= 0 {
+				return ""
+			}
+			return sidebarsess.SessionExactTime(time.UnixMilli(cur.UpdatedAt))
+		})
 	}
 }
 

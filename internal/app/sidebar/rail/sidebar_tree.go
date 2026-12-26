@@ -24,6 +24,19 @@ func sessionDropLine(key string, r ui.Reader[theme.Palette]) {
 	)
 }
 
+type sidebarGroupsSnap struct {
+	sig   uint64
+	sCnt  int
+	gCnt  int
+	pCnt  int
+	cache *state.SidebarGroupsCache
+}
+
+type sessionTreeSnap struct {
+	nodes []state.SessionTreeNode
+	byID  map[string]state.SessionTreeNode
+}
+
 func (a *view) watchSidebarGroups() *state.SidebarGroupsCache {
 	sb := a.app.SidebarSignals()
 	_, _, _ = sb.WatchSessions(), sb.WatchProjects(), sb.WatchGroups()
@@ -33,6 +46,21 @@ func (a *view) watchSidebarGroups() *state.SidebarGroupsCache {
 		_ = sec.EnsureComposer().ComposerSignals().WatchDraftRev()
 	}
 	return sidebarsess.SidebarGroups(a.app, a.host.Sessions)
+}
+
+// newSidebarGroupsMemo 在侧栏根作用域收口分组树订阅与缓存签名快照，
+// 避免单次会话变更或时间刷新时每个已挂载会话行各自重算全量 FNV 签名（O(N²)）。
+func (a *view) newSidebarGroupsMemo() *ui.Memo[sidebarGroupsSnap] {
+	return ui.NewMemo(func() sidebarGroupsSnap {
+		g := a.watchSidebarGroups()
+		return sidebarGroupsSnap{
+			sig:   g.Sig,
+			sCnt:  g.SessionCount,
+			gCnt:  g.GroupCount,
+			pCnt:  g.ProjectCount,
+			cache: g,
+		}
+	})
 }
 
 func sessionTreeIDs(nodes []state.SessionTreeNode) []string {
@@ -46,15 +74,6 @@ func sessionTreeIDs(nodes []state.SessionTreeNode) []string {
 	return ids
 }
 
-func findTreeNodeByID(nodes []state.SessionTreeNode, sid string) (state.SessionTreeNode, bool) {
-	for _, n := range nodes {
-		if n.Summary.ID == sid {
-			return n, true
-		}
-	}
-	return state.SessionTreeNode{}, false
-}
-
 // buildLiveSessionTree 以稳定会话 ID 驱动 ui.For 渲染父子嵌套会话树，支持组内拖拽排序与跨区拖拽入组/移出。
 // 重命名、增删或重排单条会话时，其余保留行的节点实例与内部信号状态保持不变。
 func (a *view) buildLiveSessionTree(
@@ -65,8 +84,23 @@ func (a *view) buildLiveSessionTree(
 ) {
 	r := theme.Reader()
 	reducedFn := func() bool { return a.app.ReduceMotion() || r.Get().Reduced }
+	// treeSnapMemo 在当前分组树作用域内单次读取 nodesFn 并建 O(1) 索引，
+	// 防止每行 childIDsMemo 与尾标回调各自触发 O(N) 线性扫描或重复求值。
+	treeSnapMemo := ui.NewMemoFunc(func() sessionTreeSnap {
+		nodes := nodesFn()
+		var byID map[string]state.SessionTreeNode
+		if len(nodes) > 0 {
+			byID = make(map[string]state.SessionTreeNode, len(nodes))
+			for _, n := range nodes {
+				byID[n.Summary.ID] = n
+			}
+		}
+		return sessionTreeSnap{nodes: nodes, byID: byID}
+	}, func(_, _ sessionTreeSnap) bool {
+		return false
+	})
 	rootIDsMemo := ui.NewMemoFunc(func() []string {
-		return sessionTreeIDs(nodesFn())
+		return sessionTreeIDs(treeSnapMemo.Get().nodes)
 	}, slices.Equal)
 	canReorderZone := draggable && (sourceKind == "group" || sourceKind == "project")
 
@@ -92,14 +126,13 @@ func (a *view) buildLiveSessionTree(
 			}
 
 			initNode := ui.Untrack(func() state.SessionTreeNode {
-				n, ok := findTreeNodeByID(nodesFn(), sid)
-				if !ok {
-					return state.SessionTreeNode{Summary: session.Summary{ID: sid}}
+				if n, ok := treeSnapMemo.Get().byID[sid]; ok {
+					return n
 				}
-				return n
+				return state.SessionTreeNode{Summary: session.Summary{ID: sid}}
 			})
 			childrenFn := func() []session.Summary {
-				n, ok := findTreeNodeByID(nodesFn(), sid)
+				n, ok := treeSnapMemo.Get().byID[sid]
 				if !ok {
 					return nil
 				}
