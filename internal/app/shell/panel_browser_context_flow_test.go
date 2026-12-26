@@ -594,11 +594,14 @@ func TestPanelBrowserContextSendExternalEngine(t *testing.T) {
 		return backend.last()
 	}
 
-	// 1. 外部引擎通过 AppendSystemPromptBlock 收到面板与活动网页快照，Text 保持用户原文。
+	// 1. 外部引擎通过动态 TurnContext 收到面板与活动网页快照（不污染静态 SystemPromptAppend），Text 保持用户原文。
 	p1 := "外部引擎看看当前页面"
 	req1 := sendExt(p1)
 	if req1.Text != p1 {
 		t.Fatalf("外部引擎 req.Text 应保持用户原文: got=%q want=%q", req1.Text, p1)
+	}
+	if strings.Contains(req1.SystemPromptAppend, "<workspace_panel_state>") {
+		t.Fatalf("动态面板快照不应混入静态 SystemPromptAppend：\n%s", req1.SystemPromptAppend)
 	}
 	for _, want := range []string{
 		"<workspace_panel_state>",
@@ -608,17 +611,17 @@ func TestPanelBrowserContextSendExternalEngine(t *testing.T) {
 		"session_id=[REDACTED]",
 		"view=logs",
 	} {
-		if !strings.Contains(req1.SystemPromptAppend, want) {
-			t.Fatalf("外部引擎 SystemPromptAppend 缺少 %q：\n%s", want, req1.SystemPromptAppend)
+		if !strings.Contains(req1.TurnContext, want) {
+			t.Fatalf("外部引擎 TurnContext 缺少 %q：\n%s", want, req1.TurnContext)
 		}
 	}
 	for _, leak := range []string{"pw123", "sid999"} {
-		if strings.Contains(req1.SystemPromptAppend, leak) {
-			t.Fatalf("外部引擎 SystemPromptAppend 严禁泄漏敏感信息 %q：\n%s", leak, req1.SystemPromptAppend)
+		if strings.Contains(req1.TurnContext, leak) || strings.Contains(req1.SystemPromptAppend, leak) {
+			t.Fatalf("外部引擎上下文严禁泄漏敏感信息 %q：\nTurnContext=%s\nSystemPromptAppend=%s", leak, req1.TurnContext, req1.SystemPromptAppend)
 		}
 	}
 
-	// 2. 切回第一张并关闭第二张后再次发送，仅保留最新活动页。
+	// 2. 切回第一张并关闭第二张后再次发送，仅保留最新活动页，且静态 SystemPromptAppend 保持稳定以保留 Prompt Cache。
 	if _, err := mgr.SwitchTab(sessX.ID, tabX1.Info.ID, false); err != nil {
 		t.Fatalf("SwitchTab X1: %v", err)
 	}
@@ -627,9 +630,12 @@ func TestPanelBrowserContextSendExternalEngine(t *testing.T) {
 	}
 	p2 := "关闭第二页后现在在看什么"
 	req2 := sendExt(p2)
-	if !strings.Contains(req2.SystemPromptAppend, "tabId="+tabX1.Info.ID+` [active] "Ext Home"`) ||
-		strings.Contains(req2.SystemPromptAppend, tabX2.Info.ID) {
-		t.Fatalf("外部引擎第二轮未反映最新活动页或残留旧页：\n%s", req2.SystemPromptAppend)
+	if req2.SystemPromptAppend != req1.SystemPromptAppend {
+		t.Fatalf("切网页标签不应改变外部引擎静态 SystemPromptAppend")
+	}
+	if !strings.Contains(req2.TurnContext, "tabId="+tabX1.Info.ID+` [active] "Ext Home"`) ||
+		strings.Contains(req2.TurnContext, tabX2.Info.ID) {
+		t.Fatalf("外部引擎第二轮未反映最新活动页或残留旧页：\n%s", req2.TurnContext)
 	}
 
 	// 3. 关闭全部网页标签后，外部引擎收到空态提示，绝不沿用旧页。
@@ -638,9 +644,12 @@ func TestPanelBrowserContextSendExternalEngine(t *testing.T) {
 	}
 	p3 := "所有网页都关了"
 	req3 := sendExt(p3)
-	if !strings.Contains(req3.SystemPromptAppend, "[active] browser (no web tabs open)") ||
-		strings.Contains(req3.SystemPromptAppend, tabX1.Info.ID) {
-		t.Fatalf("外部引擎空态应显示 no web tabs open 且不得残留旧页：\n%s", req3.SystemPromptAppend)
+	if req3.SystemPromptAppend != req1.SystemPromptAppend {
+		t.Fatalf("关闭网页标签不应改变外部引擎静态 SystemPromptAppend")
+	}
+	if !strings.Contains(req3.TurnContext, "[active] browser (no web tabs open)") ||
+		strings.Contains(req3.TurnContext, tabX1.Info.ID) {
+		t.Fatalf("外部引擎空态应显示 no web tabs open 且不得残留旧页：\n%s", req3.TurnContext)
 	}
 
 	assertUserHistoryVerbatim(t, h, sessX.ID, []string{p1, p2, p3})
