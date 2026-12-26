@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -587,5 +588,111 @@ func TestBrowserSecurityPromptsCertAuthAndPermissions(t *testing.T) {
 		URL: "https://localhost:8443", Host: "localhost", Error: "self-signed", Certificate: certA,
 	}) {
 		t.Fatal("driver.Close must clear trusted certificate cache")
+	}
+}
+
+func TestBrowserPageRouteSyncAdaptiveBackoffAndUnmountStop(t *testing.T) {
+	binding := PageBinding{
+		Lease:      Lease{PluginID: BrowserPluginID, InstanceGen: 1},
+		SessionID:  "s-route",
+		ResourceID: "tab-route",
+		SurfaceID:  "ext:plume.browser:browser-panel",
+		MountSeq:   1,
+	}
+	bp := newBrowserPage(nil, nil, binding, nil, "https://example.com", "Example", PolicyOptions{}, false)
+
+	sched := routeSyncSchedule{
+		activeInterval: 15 * time.Millisecond,
+		activeTicks:    2,
+		calmInterval:   45 * time.Millisecond,
+		calmTicks:      1,
+		idleInterval:   140 * time.Millisecond,
+	}
+	if sched.delayFor(0) != 15*time.Millisecond || sched.delayFor(2) != 45*time.Millisecond || sched.delayFor(3) != 140*time.Millisecond {
+		t.Fatalf("unexpected routeSyncSchedule backoff delays")
+	}
+
+	syncTimes := make(chan time.Time, 64)
+	var nextChanged atomic.Bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		bp.runRouteSyncLoop(func() bool {
+			syncTimes <- time.Now()
+			return nextChanged.Swap(false)
+		}, sched)
+	}()
+	defer func() {
+		bp.Close()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("route sync goroutine did not exit on Close")
+		}
+	}()
+
+	// 1. 初始未挂载态必须彻底停钟（零同步调用）。
+	select {
+	case ts := <-syncTimes:
+		t.Fatalf("unmounted page must not poll route, got tick at %v", ts)
+	case <-time.After(60 * time.Millisecond):
+	}
+
+	// 2. 挂载后立刻同步 1 次并按 active -> calm -> idle 逐级退避。
+	bp.SetMounted(true)
+	var stamps []time.Time
+	for i := 0; i < 6; i++ {
+		select {
+		case ts := <-syncTimes:
+			stamps = append(stamps, ts)
+		case <-time.After(time.Second):
+			t.Fatalf("timed out waiting for sync #%d", i)
+		}
+	}
+	// stamps[0]=mount 即时同步, [1..2]=active(15ms), [3]=calm(45ms), [4..5]=idle(140ms)
+	idleGap := stamps[5].Sub(stamps[4])
+	if idleGap < 90*time.Millisecond {
+		t.Fatalf("expected steady idle backoff gap >= 90ms, got %v (stamps=%v)", idleGap, stamps)
+	}
+
+	// 3. 在 idle 长间隔态触发 wakeRouteSync 与路由变更回调，均应复位回活跃频率。
+	wakeAt := time.Now()
+	nextChanged.Store(true)
+	bp.wakeRouteSync()
+	var afterWake, afterChange time.Time
+	select {
+	case afterWake = <-syncTimes:
+		if d := afterWake.Sub(wakeAt); d >= 90*time.Millisecond {
+			t.Fatalf("wakeRouteSync must reset idle timer to active interval, got delay %v", d)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for post-wake active tick")
+	}
+	select {
+	case afterChange = <-syncTimes:
+		if d := afterChange.Sub(afterWake); d >= 90*time.Millisecond {
+			t.Fatalf("changed route tick must stay at active interval, got delay %v", d)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for post-change active tick")
+	}
+
+	// 4. 卸载后必须立即停钟不再产生任何同步调用。
+	bp.SetMounted(false)
+	// 等待可能已在途的当次回调排空。
+	drainTimer := time.NewTimer(30 * time.Millisecond)
+	defer drainTimer.Stop()
+drainLoop:
+	for {
+		select {
+		case <-syncTimes:
+		case <-drainTimer.C:
+			break drainLoop
+		}
+	}
+	select {
+	case ts := <-syncTimes:
+		t.Fatalf("unmounted page must stop polling immediately, got tick at %v", ts)
+	case <-time.After(180 * time.Millisecond):
 	}
 }

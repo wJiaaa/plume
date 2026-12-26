@@ -66,6 +66,7 @@ type browserPage struct {
 	metaSyncGen                     atomic.Uint64
 	closeOnce                       sync.Once
 	stopCh                          chan struct{}
+	routeWakeCh                     chan struct{}
 	captureGate                     CaptureGate
 	captureFn                       func() ([]byte, error)
 	zoomApplyFn                     func(float64)
@@ -83,7 +84,14 @@ func newBrowserPage(
 	if isBlankOrUncommittedURL(initURL) {
 		initURL = ""
 	}
-	bp := &browserPage{driver: driver, svc: svc, binding: normBind, wv: wv, stopCh: make(chan struct{})}
+	bp := &browserPage{
+		driver:      driver,
+		svc:         svc,
+		binding:     normBind,
+		wv:          wv,
+		stopCh:      make(chan struct{}),
+		routeWakeCh: make(chan struct{}, 1),
+	}
 	bp.st.Store(&browserPageState{
 		sessionID: normBind.SessionID, policyOpts: polOpts, lastURL: initURL, lastTitle: lastTitle,
 		agentMode: fromAgent, mountSeq: normBind.MountSeq,
@@ -143,6 +151,7 @@ func (p *browserPage) wireEvents() {
 		pg.OnPageTitleUpdated(func(e *mygo.TitleEvent) {
 			if e != nil {
 				p.syncPageRoute(pg, e.Title)
+				p.wakeRouteSync()
 			}
 		}),
 		pg.OnAudibleChanged(func(a bool) {
@@ -166,6 +175,7 @@ func (p *browserPage) wireEvents() {
 			p.applyEffectiveZoom(true, true)
 			p.pushScrollChromeAsync(true)
 			p.schedulePageMetaAndFaviconSync()
+			p.wakeRouteSync()
 			if metaChanged {
 				p.notifyMetaUI()
 				return
@@ -262,6 +272,7 @@ func (p *browserPage) handleDidNavigate(rawURL string, back, fwd bool) {
 		s.canGoBack = back
 		s.canGoForward = fwd
 	})
+	p.wakeRouteSync()
 	if metaChanged {
 		p.notifyMetaUI()
 		return
@@ -306,12 +317,6 @@ func (p *browserPage) SessionID() string {
 	return p.binding.SessionID
 }
 
-func (p *browserPage) SetMounted(v bool) {
-	if p != nil {
-		p.mounted.Store(v)
-	}
-}
-
 func (p *browserPage) promoteMountSeq(seq uint64) {
 	p.updateState(func(s *browserPageState) {
 		if seq > s.mountSeq {
@@ -328,6 +333,7 @@ func (p *browserPage) RecoverCrash() {
 	if pg := p.activePage(); pg != nil {
 		pg.Reload()
 	}
+	p.wakeRouteSync()
 	p.notifyUI()
 }
 
@@ -356,22 +362,6 @@ func (p *browserPage) PopInspectCapture(ctx context.Context) (*InspectCapture, b
 	}
 	p.updateState(func(s *browserPageState) { s.inspectOn = false })
 	return &capData, true
-}
-
-func (p *browserPage) GoBackNonBlocking()    { p.stepHistory(false) }
-func (p *browserPage) GoForwardNonBlocking() { p.stepHistory(true) }
-
-func (p *browserPage) stepHistory(forward bool) {
-	pg := p.activePage()
-	if pg == nil {
-		return
-	}
-	p.updateState(func(s *browserPageState) { s.loading = true })
-	if forward {
-		pg.GoForward()
-		return
-	}
-	pg.GoBack()
 }
 
 func (p *browserPage) Load(_ context.Context, target ResolvedTarget) error {
@@ -428,6 +418,7 @@ func (p *browserPage) Load(_ context.Context, target ResolvedTarget) error {
 		p.updateState(func(s *browserPageState) { s.loading = false })
 		return err
 	}
+	p.wakeRouteSync()
 	return nil
 }
 
@@ -574,6 +565,7 @@ func (p *browserPage) Act(ctx context.Context, req ActRequest) (ActOutcome, erro
 		return ActOutcome{OK: false, Message: blocked}, nil
 	}
 	p.syncPageRoute(pg, "")
+	p.wakeRouteSync()
 	return out, nil
 }
 

@@ -1,5 +1,5 @@
 // browser_tabs_store.go 实现内置浏览器多会话休眠标签的零互斥锁原子持久化（tabs.json）、
-// 启动期协议与本地 HTML 安全复核注回、唤醒期租约动态重绑、孤儿清理以及关停前防空写排空。
+// 启动期协议与本地 HTML 安全复核注回、唤醒期租约动态重绑、孤儿清理、关停前防空写排空以及单页自适应路由同步。
 package web
 
 import (
@@ -15,6 +15,9 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
+
+	"github.com/egoist/mygo"
 
 	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/infra/storage/actor"
@@ -520,4 +523,124 @@ func (m *BrowserManager) PruneSessions(keepSessionIDs map[string]bool) int {
 		m.notifyChange()
 	}
 	return pruned
+}
+
+type routeSyncSchedule struct {
+	activeInterval time.Duration
+	activeTicks    int
+	calmInterval   time.Duration
+	calmTicks      int
+	idleInterval   time.Duration
+}
+
+var defaultRouteSync = routeSyncSchedule{
+	activeInterval: 350 * time.Millisecond,
+	activeTicks:    14,
+	calmInterval:   2 * time.Second,
+	calmTicks:      3,
+	idleInterval:   5 * time.Second,
+}
+
+func (s routeSyncSchedule) delayFor(idleStreak int) time.Duration {
+	if idleStreak < s.activeTicks {
+		return s.activeInterval
+	}
+	if idleStreak < s.activeTicks+s.calmTicks {
+		return s.calmInterval
+	}
+	return s.idleInterval
+}
+
+// SetMounted 切换当前页签的前台挂载可见态，并在显隐变更时立即唤醒或停钟路由同步协程。
+func (p *browserPage) SetMounted(v bool) {
+	if p != nil && p.mounted.Swap(v) != v {
+		p.wakeRouteSync()
+	}
+}
+
+func (p *browserPage) wakeRouteSync() {
+	if p == nil || p.routeWakeCh == nil {
+		return
+	}
+	select {
+	case p.routeWakeCh <- struct{}{}:
+	default:
+	}
+}
+
+func (p *browserPage) startRouteSyncLoop(pg *mygo.Page) {
+	if p == nil || pg == nil || p.stopCh == nil {
+		return
+	}
+	go p.runRouteSyncLoop(func() bool {
+		if p.activePage() == nil {
+			return false
+		}
+		return p.syncPageRoute(pg, "")
+	}, defaultRouteSync)
+}
+
+// runRouteSyncLoop 在未挂载时彻底停钟（零唤醒），挂载活跃期按 350ms 跟踪 SPA 路由并随静置逐级退避至 5s。
+func (p *browserPage) runRouteSyncLoop(syncOnce func() bool, sched routeSyncSchedule) {
+	var timer *time.Timer
+	var timerC <-chan time.Time
+	defer stopRouteSyncTimer(&timer, &timerC)
+
+	wasMounted := p.mounted.Load()
+	idleStreak := 0
+	if wasMounted {
+		armRouteSyncTimer(&timer, &timerC, sched.activeInterval)
+	}
+
+	for {
+		select {
+		case <-p.stopCh:
+			return
+		case <-p.routeWakeCh:
+			if !p.mounted.Load() {
+				wasMounted = false
+				idleStreak = 0
+				stopRouteSyncTimer(&timer, &timerC)
+				continue
+			}
+			idleStreak = 0
+			if !wasMounted {
+				wasMounted = true
+				syncOnce()
+			}
+			armRouteSyncTimer(&timer, &timerC, sched.activeInterval)
+		case <-timerC:
+			timerC = nil
+			if !p.mounted.Load() {
+				wasMounted = false
+				idleStreak = 0
+				continue
+			}
+			if syncOnce() {
+				idleStreak = 0
+			} else {
+				idleStreak++
+			}
+			armRouteSyncTimer(&timer, &timerC, sched.delayFor(idleStreak))
+		}
+	}
+}
+
+func stopRouteSyncTimer(timer **time.Timer, timerC *<-chan time.Time) {
+	if *timer != nil {
+		(*timer).Stop()
+	}
+	*timerC = nil
+}
+
+func armRouteSyncTimer(timer **time.Timer, timerC *<-chan time.Time, d time.Duration) {
+	if d <= 0 {
+		d = time.Millisecond
+	}
+	if *timer == nil {
+		*timer = time.NewTimer(d)
+	} else {
+		(*timer).Reset(d)
+	}
+	*timerC = (*timer).C
 }

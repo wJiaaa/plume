@@ -941,3 +941,93 @@ func TestTaskLedgerAppendQueuedPromptAndBeginResume(t *testing.T) {
 		t.Fatalf("persisted resumed record still contains stale fields: %+v", diskResumed)
 	}
 }
+
+func TestTaskLedgerEventDrivenFlushAndRetryBackoff(t *testing.T) {
+	base := 1500 * time.Millisecond
+	capBackoff := 15 * time.Second
+	if got := nextTaskFlushBackoff(0, base, capBackoff); got != base {
+		t.Fatalf("first backoff = %v, want %v", got, base)
+	}
+	if got := nextTaskFlushBackoff(base, base, capBackoff); got != 3*time.Second {
+		t.Fatalf("second backoff = %v, want 3s", got)
+	}
+	if got := nextTaskFlushBackoff(10*time.Second, base, capBackoff); got != capBackoff {
+		t.Fatalf("capped backoff = %v, want %v", got, capBackoff)
+	}
+
+	waitCond := func(desc string, timeout time.Duration, pred func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(timeout)
+		tick := time.NewTicker(5 * time.Millisecond)
+		defer tick.Stop()
+		for !pred() {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s", desc)
+			}
+			<-tick.C
+		}
+	}
+
+	path := filepath.Join(t.TempDir(), "tasks.db")
+	ledger, err := openTaskLedgerWithFlushInterval(path, 20*time.Millisecond)
+	if err != nil {
+		t.Fatalf("openTaskLedgerWithFlushInterval failed: %v", err)
+	}
+	t.Cleanup(func() { _ = ledger.Close() })
+
+	if ledger.hasPendingFlush() {
+		t.Fatal("fresh ledger must not report pending flush")
+	}
+
+	// 1. 增量输出标脏后无需手动 FlushPending，后台事件驱动 worker 应在防抖窗内自动落盘并归零。
+	started, ok := ledger.ApplyEngineEvent(EngineTaskEvent{
+		ParentSessionID: "parent-auto",
+		TurnID:          "turn-1",
+		Kind:            "tool_start",
+		ToolCallID:      "call-auto",
+	})
+	if !ok || started.ID == "" {
+		t.Fatal("ApplyEngineEvent tool_start should succeed")
+	}
+	if _, ok := ledger.ApplyEngineEvent(EngineTaskEvent{
+		ParentSessionID: "parent-auto",
+		TurnID:          "turn-1",
+		Kind:            "tool_output_delta",
+		ToolCallID:      "call-auto",
+		ToolOutput:      "step 1\n",
+	}); !ok {
+		t.Fatal("ApplyEngineEvent delta should succeed")
+	}
+	if !ledger.hasPendingFlush() {
+		t.Fatal("delta event must mark task dirty before background flush")
+	}
+	waitCond("dirty delta flushed automatically", time.Second, func() bool {
+		return !ledger.hasPendingFlush()
+	})
+	rows, err := ledger.eng.QueryRowsRO(context.Background(), `SELECT payload FROM tasks WHERE id = ?`, started.ID)
+	if err != nil || len(rows.Values) != 1 || !strings.Contains(sqlitedb.RowOf(rows.Values[0]).String(0), "step 1") {
+		t.Fatalf("delta should be persisted to sqlite automatically: err=%v rows=%d", err, len(rows.Values))
+	}
+
+	// 2. 删除遇瞬时表缺失失败后入队待删，恢复建表无需额外新写操作，退避重试应自动清零。
+	if _, err := ledger.eng.Tx(context.Background(), []sqlitedb.Statement{{SQL: `DROP TABLE tasks`}}); err != nil {
+		t.Fatalf("drop tasks table failed: %v", err)
+	}
+	ledger.OnSessionDeleted("parent-auto")
+	if !ledger.hasPendingFlush() {
+		t.Fatal("failed session delete must keep pending flush queued")
+	}
+	var ddlStmts []sqlitedb.Statement
+	for _, ddl := range taskLedgerSchemaSpec.BaselineDDL {
+		ddlStmts = append(ddlStmts, sqlitedb.Statement{SQL: ddl})
+	}
+	if _, err := ledger.eng.Tx(context.Background(), ddlStmts); err != nil {
+		t.Fatalf("recreate tasks table failed: %v", err)
+	}
+	waitCond("failed delete reconciled by retry backoff", 2*time.Second, func() bool {
+		return !ledger.hasPendingFlush()
+	})
+	if err := ledger.Close(); err != nil {
+		t.Fatalf("Close after clean reconcile failed: %v", err)
+	}
+}

@@ -150,6 +150,7 @@ type TaskLedger struct {
 	pendingDeleteSessions map[string]struct{}
 	pendingDeleteIDs      map[string]struct{}
 	flushInterval         time.Duration
+	flushWakeCh           chan struct{}
 	stopCh                chan struct{}
 	workerDone            chan struct{}
 	closeOnce             sync.Once
@@ -184,6 +185,10 @@ func NewTaskLedger() *TaskLedger {
 // OpenTaskLedger 打开并加载基于 L0 sqlitedb 的持久化任务账本库（tasks.db），
 // 启动时自动把上一进程遗留的 queued/running 任务收敛为 stopped/interrupted；dbPath 为空退回纯内存模式。
 func OpenTaskLedger(dbPath string) (*TaskLedger, error) {
+	return openTaskLedgerWithFlushInterval(dbPath, taskLedgerDeltaFlushInterval)
+}
+
+func openTaskLedgerWithFlushInterval(dbPath string, flushInterval time.Duration) (*TaskLedger, error) {
 	l := NewTaskLedger()
 	cleanPath := strings.TrimSpace(dbPath)
 	if cleanPath == "" {
@@ -195,7 +200,8 @@ func OpenTaskLedger(dbPath string) (*TaskLedger, error) {
 	}
 	l.eng = eng
 	l.dbPath = eng.Path()
-	l.flushInterval = taskLedgerDeltaFlushInterval
+	l.flushInterval = flushInterval
+	l.flushWakeCh = make(chan struct{}, 1)
 	l.stopCh = make(chan struct{})
 	l.workerDone = make(chan struct{})
 	for _, rec := range loaded {

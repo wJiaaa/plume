@@ -1,6 +1,6 @@
 // task_ledger_store.go 实现 TaskLedger 基于 L0 sqlitedb 的 tasks.db 持久化存储：
 // 包含 Schema v1 建表、启动加载与活跃态收敛、mu 锁外串行单行/批量 UPSERT、删除失败对账重试、
-// 启动孤儿（父+子会话）范围清理与 1.5s 增量日志防抖刷盘。
+// 启动孤儿（父+子会话）范围清理与按需事件驱动 1.5s 防抖刷盘（空载零唤醒、失败指数退避重试）。
 package delivery
 
 import (
@@ -18,6 +18,7 @@ import (
 const (
 	taskLedgerSQLiteSchemaVersion = 1
 	taskLedgerDeltaFlushInterval  = 1500 * time.Millisecond
+	taskLedgerMaxRetryBackoff     = 15 * time.Second
 )
 
 var taskLedgerSchemaSpec = sqlitedb.SchemaSpec{
@@ -130,26 +131,101 @@ func openTaskLedgerDB(dbPath string) (*sqlitedb.Engine, []TaskRecord, error) {
 }
 
 func (l *TaskLedger) startDeltaFlushWorker() {
-	if l.eng == nil || l.stopCh == nil || l.workerDone == nil {
+	if l.eng == nil || l.stopCh == nil || l.workerDone == nil || l.flushWakeCh == nil {
 		return
 	}
 	interval := l.flushInterval
 	if interval <= 0 {
 		interval = taskLedgerDeltaFlushInterval
 	}
+	maxBackoff := max(interval*10, taskLedgerMaxRetryBackoff)
 	go func() {
 		defer close(l.workerDone)
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
+		var timer *time.Timer
+		var timerC <-chan time.Time
+		var retryBackoff time.Duration
+		defer stopTaskFlushTimer(&timer, &timerC)
+
 		for {
 			select {
-			case <-ticker.C:
-				_ = l.flushPending("delta_tick")
 			case <-l.stopCh:
 				return
+			case <-l.flushWakeCh:
+				// 仅在尚未安排定时且确有待落盘项时启动单次防抖定时器，避免高频增量写入无限延后刷盘。
+				if timerC == nil && l.hasPendingFlush() {
+					armTaskFlushTimer(&timer, &timerC, interval)
+				}
+			case <-timerC:
+				timerC = nil
+				if !l.hasPendingFlush() {
+					retryBackoff = 0
+					continue
+				}
+				err := l.flushPending("delta_tick")
+				if !l.hasPendingFlush() {
+					retryBackoff = 0
+					continue
+				}
+				if err != nil {
+					retryBackoff = nextTaskFlushBackoff(retryBackoff, interval, maxBackoff)
+					armTaskFlushTimer(&timer, &timerC, retryBackoff)
+					continue
+				}
+				retryBackoff = 0
+				armTaskFlushTimer(&timer, &timerC, interval)
 			}
 		}
 	}()
+}
+
+func stopTaskFlushTimer(timer **time.Timer, timerC *<-chan time.Time) {
+	if *timer != nil {
+		(*timer).Stop()
+	}
+	*timerC = nil
+}
+
+func armTaskFlushTimer(timer **time.Timer, timerC *<-chan time.Time, d time.Duration) {
+	if d <= 0 {
+		d = time.Millisecond
+	}
+	if *timer == nil {
+		*timer = time.NewTimer(d)
+	} else {
+		(*timer).Reset(d)
+	}
+	*timerC = (*timer).C
+}
+
+func nextTaskFlushBackoff(prev, base, maxBackoff time.Duration) time.Duration {
+	if prev <= 0 {
+		return base
+	}
+	next := prev * 2
+	if next > maxBackoff {
+		return maxBackoff
+	}
+	return next
+}
+
+func (l *TaskLedger) signalFlushWake() {
+	if l == nil || l.flushWakeCh == nil {
+		return
+	}
+	select {
+	case l.flushWakeCh <- struct{}{}:
+	default:
+	}
+}
+
+func (l *TaskLedger) hasPendingFlush() bool {
+	if l == nil {
+		return false
+	}
+	l.mu.RLock()
+	pending := !l.closed && (len(l.dirty) > 0 || len(l.pendingDeleteIDs) > 0 || len(l.pendingDeleteSessions) > 0)
+	l.mu.RUnlock()
+	return pending
 }
 
 // Close 停止增量刷盘协程、标记已关闭拒绝后续写入、排空待落盘脏记录与待重试删除，并合并上报刷盘与关库错误。
@@ -212,10 +288,15 @@ func (l *TaskLedger) markDirtyLocked(taskIDs ...string) {
 	if l.dirty == nil {
 		l.dirty = make(map[string]struct{})
 	}
+	marked := false
 	for _, id := range taskIDs {
 		if id != "" {
 			l.dirty[id] = struct{}{}
+			marked = true
 		}
+	}
+	if marked {
+		l.signalFlushWake()
 	}
 }
 

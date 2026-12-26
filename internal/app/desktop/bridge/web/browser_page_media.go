@@ -96,8 +96,29 @@ func (p *browserPage) ReloadNonBlocking() {
 			resetLoadState(st)
 		})
 		pg.Reload()
+		p.wakeRouteSync()
 		p.notifyUI()
 	}
+}
+
+// GoBackNonBlocking 供工具栏主线程安全触发后退并唤醒短窗路由同步。
+func (p *browserPage) GoBackNonBlocking() { p.stepHistory(false) }
+
+// GoForwardNonBlocking 供工具栏主线程安全触发前进并唤醒短窗路由同步。
+func (p *browserPage) GoForwardNonBlocking() { p.stepHistory(true) }
+
+func (p *browserPage) stepHistory(forward bool) {
+	pg := p.activePage()
+	if pg == nil {
+		return
+	}
+	p.updateState(func(s *browserPageState) { s.loading = true })
+	if forward {
+		pg.GoForward()
+	} else {
+		pg.GoBack()
+	}
+	p.wakeRouteSync()
 }
 
 // StopLoadingNonBlocking 供工具栏加载态「✕ 停止」按钮零阻塞中止当前加载与自动刷新。
@@ -555,25 +576,24 @@ func (p *browserPage) applyTitleUpdate(rawTitle string) bool {
 }
 
 // syncPageRoute 从原生页面读取实时 URL 与前进/后退状态，并与可选标题一并同步；
-// 在已有真实目标时忽略 about:blank/about:srcdoc 占位页状态，未变化时短路零通知。
-func (p *browserPage) syncPageRoute(pg *mygo.Page, rawTitle string) {
+// 在已有真实目标时忽略 about:blank/about:srcdoc 占位页状态，未变化时短路零通知并返回是否变更。
+func (p *browserPage) syncPageRoute(pg *mygo.Page, rawTitle string) bool {
 	if p == nil || p.closed.Load() {
-		return
+		return false
 	}
 	if pg == nil {
-		p.handleRouteUpdate("", rawTitle, nil, nil)
-		return
+		return p.handleRouteUpdate("", rawTitle, nil, nil)
 	}
 	liveURL := strings.TrimSpace(pg.URL())
 	if isBlankOrUncommittedURL(liveURL) && hasCommittedTarget(p.loadState()) {
-		return
+		return false
 	}
 	title := strings.TrimSpace(rawTitle)
 	if title == "" && (isBlankOrUncommittedURL(liveURL) || strings.HasPrefix(liveURL, LocalScheme+"://") || p.loadState().lastURL == liveURL) {
-		return
+		return false
 	}
 	back, fwd := pg.CanGoBack(), pg.CanGoForward()
-	p.handleRouteUpdate(liveURL, title, &back, &fwd)
+	return p.handleRouteUpdate(liveURL, title, &back, &fwd)
 }
 
 func (p *browserPage) handleRouteBridgePayload(raw string) bool {
@@ -623,24 +643,4 @@ func (p *browserPage) handleRouteUpdate(rawURL, rawTitle string, back, fwd *bool
 		p.notifyMetaUI()
 	}
 	return changed
-}
-
-func (p *browserPage) startRouteSyncLoop(pg *mygo.Page) {
-	if p == nil || pg == nil || p.stopCh == nil {
-		return
-	}
-	go func() {
-		ticker := time.NewTicker(350 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-p.stopCh:
-				return
-			case <-ticker.C:
-				if p.mounted.Load() && p.activePage() != nil {
-					p.syncPageRoute(pg, "")
-				}
-			}
-		}
-	}()
 }
