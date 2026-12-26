@@ -6,7 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"os"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -46,6 +49,33 @@ type peer struct {
 	termErr         error
 	shutdownDone    chan struct{}
 	shutdownOnce    sync.Once
+	// panicOut 指定后台回调恢复 panic 后的诊断输出目标（默认 os.Stderr，绝不写入承载 JSON-RPC 帧的 stdout）。
+	panicOut io.Writer
+}
+
+func reportRecoveredPanic(w io.Writer, where string, r any) {
+	if r == nil {
+		return
+	}
+	if w == nil {
+		w = os.Stderr
+	}
+	_, _ = fmt.Fprintf(w, "[plume-pluginsdk] panic recovered in %s: %v\n%s\n", where, r, debug.Stack())
+}
+
+func (p *peer) logPanic(where string, r any) {
+	var out io.Writer
+	if p != nil {
+		out = p.panicOut
+	}
+	reportRecoveredPanic(out, where, r)
+}
+
+// recoverPanic 必须直接作为 defer 目标调用，以便捕获回调 panic 并向 stderr 输出诊断堆栈。
+func (p *peer) recoverPanic(where string) {
+	if r := recover(); r != nil {
+		p.logPanic(where, r)
+	}
 }
 
 func newPeer(parent context.Context, server *Server, out io.Writer) *peer {
@@ -71,7 +101,9 @@ func newPeer(parent context.Context, server *Server, out io.Writer) *peer {
 		uiSurfaceTail:   make(map[string]chan struct{}),
 		tombstones:      newTombstoneRing(),
 		shutdownDone:    make(chan struct{}),
+		panicOut:        os.Stderr,
 	}
+	p.v21.panicOut = p.panicOut
 	// cancelSession 同步取消会话上下文并关闭异步有序事件分发，确保发生在 Serve 的 businessWG.Wait 之前且零竞态。
 	p.orderedHooks = newOrderedHookQueue(p)
 	p.cancelSession = func() {
@@ -282,7 +314,8 @@ func (p *peer) handleInboundRequest(env pluginapi.Envelope) error {
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				defer func() { _ = recover() }() // 兜底吞掉回调 panic，确保仍能完成 OK 回包与正常退出。
+				// 兜底捕获关闭回调 panic 并记录 stderr 诊断堆栈，确保仍能完成 OK 回包与正常退出。
+				defer p.recoverPanic("onShutdown")
 				onShutdown(shutdownCtx)
 			}()
 			select {
@@ -420,7 +453,7 @@ func (p *peer) handleHello(env pluginapi.Envelope) error {
 		}
 		go func() {
 			defer p.businessWG.Done()
-			defer func() { _ = recover() }()
+			defer p.recoverPanic("onStarted")
 			onStarted(p.sessionCtx, p.host)
 		}()
 	}

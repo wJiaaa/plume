@@ -54,6 +54,7 @@ const (
 	vaultImportPath      = "plume/internal/infra/storage/vault"
 	sessionImportPath    = "plume/internal/core/session"
 	agentImportPath      = "plume/internal/core/agent"
+	worktreeImportPath   = "plume/internal/core/workspace/gitutil/worktree"
 )
 
 var allRules = []string{ruleB1, ruleB2, ruleB3, ruleB4, ruleB5, ruleB6, ruleB7, ruleB8}
@@ -164,6 +165,17 @@ var b8AmbiguousVoidBareNames = map[string]bool{
 	"SetAutoTitle":    true,
 	"MoveQueueItem":   true,
 	"RemoveQueueItem": true,
+	"DeleteSession":   true,
+	"SaveConfig":      true,
+}
+
+// b8WorktreeWriteMethods 定义 B8 监控的 worktree.Store 持久化写方法。
+var b8WorktreeWriteMethods = map[string]bool{
+	"SaveConfig":      true,
+	"PutSession":      true,
+	"DeleteSession":   true,
+	"UpdateSessions":  true,
+	"ReplaceSessions": true,
 }
 
 // b8SQLiteWriteMethods 定义 B8 监控的 sqlitedb.Engine 写方法。
@@ -226,6 +238,7 @@ type fileImports struct {
 	hasAgent          bool
 	hasSQLiteDB       bool
 	hasVault          bool
+	hasWorktree       bool
 }
 
 func parseImports(af *ast.File) fileImports {
@@ -317,6 +330,8 @@ func parseImports(af *ast.File) fileImports {
 			}
 		case rawPath == vaultImportPath:
 			fi.hasVault = true
+		case rawPath == worktreeImportPath:
+			fi.hasWorktree = true
 		case rawPath == sessionImportPath:
 			fi.hasSession = true
 		case rawPath == agentImportPath:
@@ -492,6 +507,12 @@ func matchB8PersistenceWrite(call *ast.CallExpr, fi fileImports, rel string, bar
 		return name, true
 	}
 	if (fi.hasVault || strings.HasPrefix(rel, "internal/infra/storage/vault/")) && name == "PutSecrets" {
+		return name, true
+	}
+	if (fi.hasWorktree || strings.HasPrefix(rel, "internal/core/workspace/gitutil/worktree/")) && b8WorktreeWriteMethods[name] {
+		if bareExpr && b8AmbiguousVoidBareNames[name] {
+			return "", false
+		}
 		return name, true
 	}
 	return "", false

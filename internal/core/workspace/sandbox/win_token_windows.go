@@ -5,6 +5,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -164,9 +165,11 @@ func createWindowsRestrictedToken(policy Policy) (windows.Token, string, error) 
 		}
 
 		// 若 WorkspaceRoot 涵盖 DataDir 或主目录凭据区（如 $HOME），仅针对受限能力 wsSID 施加显式 DENY 写 ACE，
-		// 既与 macOS Seatbelt 后置保护对齐，又不影响用户本人或独立 scratchSID 写权限。
+		// 既与 macOS Seatbelt 后置保护对齐，又不影响用户本人或独立 scratchSID 写权限；施加失败必须 fail-closed 拒启。
 		if wsSID != nil && wsRootClean != "" {
-			denyProtectedSubdirsForSID(wsRootClean, policy.DataDir, policy.ScratchDirs, wsSID)
+			if err := denyProtectedSubdirsForSID(wsRootClean, policy.DataDir, policy.ScratchDirs, wsSID); err != nil {
+				return 0, "", fmt.Errorf("deny protected paths acl (%s): %w", wsRootClean, err)
+			}
 		}
 	}
 
@@ -335,18 +338,24 @@ func ensureDirWriteGrant(dir string, sid *windows.SID) error {
 	return err
 }
 
-func ensureDirWriteDeny(target string, sid *windows.SID, inherit uint32) {
+func ensureDirWriteDeny(target string, sid *windows.SID, inherit uint32) error {
 	if _, err := os.Stat(target); err != nil {
-		return
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("stat protected target %s: %w", target, err)
 	}
 	sd, err := windows.GetNamedSecurityInfo(target, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
-	if err != nil || sd == nil {
-		return
+	if err != nil {
+		return fmt.Errorf("read dacl for protected target %s: %w", target, err)
+	}
+	if sd == nil {
+		return fmt.Errorf("empty security descriptor for protected target %s", target)
 	}
 	defer runtime.KeepAlive(sd)
 	oldDacl, _, err := sd.DACL()
 	if err != nil {
-		return
+		return fmt.Errorf("extract dacl for protected target %s: %w", target, err)
 	}
 	entries := []windows.EXPLICIT_ACCESS{{
 		AccessPermissions: winGrantWriteMask,
@@ -361,76 +370,122 @@ func ensureDirWriteDeny(target string, sid *windows.SID, inherit uint32) {
 	newDacl, err := windows.ACLFromEntries(entries, oldDacl)
 	runtime.KeepAlive(entries)
 	runtime.KeepAlive(sid)
-	if err == nil {
-		_ = windows.SetNamedSecurityInfo(target, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION, nil, nil, newDacl, nil)
-		runtime.KeepAlive(newDacl)
+	if err != nil {
+		return fmt.Errorf("build deny dacl for protected target %s: %w", target, err)
 	}
+	err = windows.SetNamedSecurityInfo(target, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION, nil, nil, newDacl, nil)
+	runtime.KeepAlive(newDacl)
+	if err != nil {
+		return fmt.Errorf("apply deny dacl for protected target %s: %w", target, err)
+	}
+	return nil
 }
 
-func denyProtectedSubdirsForSID(wsRoot, dataDir string, scratchDirs []string, wsSID *windows.SID) {
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		protected := workspace.HostProtectedPaths()
-		dirTargets := append(protected.SandboxDenyHomeDirs(),
-			filepath.Join("Documents", "PowerShell"),
-			filepath.Join("Documents", "WindowsPowerShell"),
-		)
-		for _, sub := range dirTargets {
-			p := filepath.Join(home, sub)
-			if workspace.WithinOrIs(wsRoot, p) {
-				denyPathOrNearestParent(wsRoot, p, wsSID, winContainerObjectInh)
-			}
+func denyProtectedSubdirsForSID(wsRoot, dataDir string, scratchDirs []string, wsSID *windows.SID) error {
+	if err := denyProtectedHomeForSID(wsRoot, wsSID); err != nil {
+		return err
+	}
+	return denyDataDirForSID(wsRoot, dataDir, scratchDirs, wsSID)
+}
+
+func denyProtectedHomeForSID(wsRoot string, wsSID *windows.SID) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("resolve user home for protected deny: %w", err)
+	}
+	if home == "" {
+		return nil
+	}
+	protected := workspace.HostProtectedPaths()
+	dirTargets := append(protected.SandboxDenyHomeDirs(),
+		filepath.Join("Documents", "PowerShell"),
+		filepath.Join("Documents", "WindowsPowerShell"),
+	)
+	for _, sub := range dirTargets {
+		p := filepath.Join(home, sub)
+		if !workspace.WithinOrIs(wsRoot, p) {
+			continue
 		}
-		for _, file := range protected.SandboxDenyHomeFiles() {
-			p := filepath.Join(home, file)
-			if workspace.WithinOrIs(wsRoot, p) {
-				denyPathOrNearestParent(wsRoot, p, wsSID, windows.NO_INHERITANCE)
-			}
+		if err := denyPathOrNearestParent(wsRoot, p, wsSID, winContainerObjectInh); err != nil {
+			return err
 		}
 	}
+	for _, file := range protected.SandboxDenyHomeFiles() {
+		p := filepath.Join(home, file)
+		if !workspace.WithinOrIs(wsRoot, p) {
+			continue
+		}
+		if err := denyPathOrNearestParent(wsRoot, p, wsSID, windows.NO_INHERITANCE); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func denyDataDirForSID(wsRoot, dataDir string, scratchDirs []string, wsSID *windows.SID) error {
 	if strings.TrimSpace(dataDir) == "" || !workspace.WithinOrIs(wsRoot, dataDir) {
-		return
+		return nil
+	}
+	if _, err := os.Stat(dataDir); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return denyPathOrNearestParent(wsRoot, dataDir, wsSID, windows.NO_INHERITANCE)
+		}
+		return fmt.Errorf("stat data dir %s for protected deny: %w", dataDir, err)
 	}
 	// DataDir 顶层施加非继承 DENY 保护数据库/偏好/凭据文件，并对除 ScratchDirs 祖先外的全部子项施加递归 DENY。
-	ensureDirWriteDeny(dataDir, wsSID, windows.NO_INHERITANCE)
+	if err := ensureDirWriteDeny(dataDir, wsSID, windows.NO_INHERITANCE); err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(dataDir)
 	if err != nil {
-		return
+		return fmt.Errorf("read data dir %s for protected deny: %w", dataDir, err)
 	}
 	for _, ent := range entries {
 		child := filepath.Join(dataDir, ent.Name())
-		holdsScratch := false
-		for _, sd := range scratchDirs {
-			if strings.TrimSpace(sd) != "" && workspace.WithinOrIs(child, sd) {
-				holdsScratch = true
-				break
-			}
-		}
-		if holdsScratch {
+		if pathHoldsAnyScratch(child, scratchDirs) {
 			continue
 		}
-		ensureDirWriteDeny(child, wsSID, winContainerObjectInh)
+		if err := ensureDirWriteDeny(child, wsSID, winContainerObjectInh); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+func pathHoldsAnyScratch(child string, scratchDirs []string) bool {
+	for _, sd := range scratchDirs {
+		if strings.TrimSpace(sd) != "" && workspace.WithinOrIs(child, sd) {
+			return true
+		}
+	}
+	return false
 }
 
 // denyPathOrNearestParent 对已存在的保护目标施加指定继承模式的 DENY ACE；
 // 若目标尚不存在，则沿父链定位位于 wsRoot 内的最近已存在祖先目录并施加非继承 DENY，防止受限进程凭空创建敏感文件/配置目录。
-func denyPathOrNearestParent(wsRoot, target string, wsSID *windows.SID, existInherit uint32) {
-	if _, err := os.Stat(target); err == nil {
-		ensureDirWriteDeny(target, wsSID, existInherit)
-		return
+func denyPathOrNearestParent(wsRoot, target string, wsSID *windows.SID, existInherit uint32) error {
+	_, err := os.Stat(target)
+	if err == nil {
+		return ensureDirWriteDeny(target, wsSID, existInherit)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("stat protected path %s: %w", target, err)
 	}
 	cur := filepath.Dir(filepath.Clean(target))
 	for {
 		if cur == "" || !workspace.WithinOrIs(wsRoot, cur) {
-			return
+			return nil
 		}
-		if info, err := os.Stat(cur); err == nil && info.IsDir() {
-			ensureDirWriteDeny(cur, wsSID, windows.NO_INHERITANCE)
-			return
+		info, statErr := os.Stat(cur)
+		if statErr == nil && info.IsDir() {
+			return ensureDirWriteDeny(cur, wsSID, windows.NO_INHERITANCE)
+		}
+		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+			return fmt.Errorf("stat protected ancestor %s: %w", cur, statErr)
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
-			return
+			return nil
 		}
 		cur = parent
 	}

@@ -159,7 +159,11 @@ func (q *orderedHookQueue) drain(sid string, b *orderedHookBucket) {
 }
 
 func (q *orderedHookQueue) runHookSafely(ev pluginapi.HookEvent) {
-	defer func() { _ = recover() }()
+	defer func() {
+		if r := recover(); r != nil {
+			q.peer.logPanic("hook.event", r)
+		}
+	}()
 	q.peer.dispatchHookEvent(q.peer.sessionCtx, ev)
 }
 

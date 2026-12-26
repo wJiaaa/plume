@@ -436,7 +436,9 @@ func (p *peer) dispatchHookEvent(ctx context.Context, ev pluginapi.HookEvent) {
 
 func (p *peer) dispatchNotify(env pluginapi.Envelope, ch channelKind) {
 	defer func() {
-		_ = recover()
+		if r := recover(); r != nil {
+			p.logPanic("notify:"+string(env.Op), r)
+		}
 		p.mu.Lock()
 		if p.inFlight[ch] > 0 {
 			p.inFlight[ch]--

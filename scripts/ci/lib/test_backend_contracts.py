@@ -987,6 +987,20 @@ func badBare(ctx context.Context, store *session.Store) {
             "internal/plugin/harness/badb8f.go:10",
             ["[B5]"],
         ),
+        (
+            "B8g-discard-worktree-put-session",
+            "internal/core/workspace/gitutil/worktree/badb8g.go",
+            """// Package worktree 触发 B8 静默丢弃 store.PutSession 错误。
+package worktree
+
+func badPut(s *Store, sid string, rec SessionRecord) {
+	_ = s.PutSession(sid, rec)
+}
+""",
+            "[B8]",
+            "internal/core/workspace/gitutil/worktree/badb8g.go:5",
+            ["[B2]", "[B5]"],
+        ),
     ]
 
     for name, rel, content, expect_rule, expect_loc, forbid_substrs in neg_cases:
