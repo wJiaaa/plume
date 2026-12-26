@@ -111,6 +111,13 @@ func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 	if !strings.Contains(zh0310, "液态分段切换") || strings.Contains(zh0310, "Liquid segmented controls") || !strings.Contains(en0310, "Liquid segmented controls") || strings.Contains(en0310, "定高预览舞台") {
 		t.Fatalf("v0.3.10 关于页双语更新日志切分异常：zh=%q en=%q", zh0310, en0310)
 	}
+	zh0317 := CurrentVersionAboutNotes("0.3.17", "zh-Hans")
+	en0317 := CurrentVersionAboutNotes("0.3.17", "en")
+	if !strings.Contains(zh0317, "MyGo v1.0.0-beta.16") || !strings.Contains(zh0317, "拍档群聊升级为原生真虚拟列表") ||
+		strings.Contains(zh0317, "Native virtualized Partners group chats") || !strings.Contains(en0317, "Native virtualized Partners group chats") ||
+		!strings.Contains(en0317, "TurnContext") || strings.Contains(en0317, "拍档群聊升级为原生真虚拟列表") {
+		t.Fatalf("v0.3.17 关于页双语更新日志切分异常：zh=%q en=%q", zh0317, en0317)
+	}
 	zh0316 := CurrentVersionAboutNotes("0.3.16", "zh-Hans")
 	en0316 := CurrentVersionAboutNotes("0.3.16", "en")
 	if !strings.Contains(zh0316, "顶部合成一条") || !strings.Contains(zh0316, "群聊记录不再丢前文") ||
