@@ -266,8 +266,8 @@ func (a *view) prepareRestoredReview(sessionID string, st *ReviewTabState) {
 	if st.OpenFiles == nil {
 		st.OpenFiles = map[string]bool{}
 	}
-	if st.DiffStates == nil {
-		st.DiffStates = map[string]*editor.DiffState{}
+	if st.DiffDocs == nil {
+		st.DiffDocs = map[string]*statewf.DiffDocument{}
 	}
 	applySummary := func(sum filechanges.Summary, undoing bool) {
 		if len(sum.Files) == 0 {

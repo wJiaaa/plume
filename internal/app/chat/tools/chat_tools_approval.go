@@ -29,7 +29,7 @@ func (a *view) enqueueApproval(req agent.ApprovalRequest, respCh chan agent.Appr
 		ExpiresAt:     expiresAt,
 	}
 	if req.DiffPath != "" && (req.DiffOld != "" || req.DiffNew != "") {
-		pa.DiffState, pa.DiffFits = buildInlineDiffState(req.DiffPath, req.DiffOld, req.DiffNew)
+		pa.DiffDoc, pa.DiffFits = buildInlineDiffDoc(req.DiffPath, req.DiffOld, req.DiffNew)
 	}
 	a.app.AgentRuntime.Approvals = append(a.app.AgentRuntime.Approvals, pa)
 	a.app.SyncHumanWaitMetrics(req.SessionID, time.Now())

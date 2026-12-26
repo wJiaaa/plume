@@ -49,11 +49,11 @@ type ToolCallEntry struct {
 	StartedAt, FinishedAt                         time.Time
 	DiffPath, DiffOld, DiffNew                    string
 	DiffAdded, DiffRemoved, DiffTruncated         int
-	DiffState                                     *editor.DiffState
+	DiffDoc                                       *statewf.DiffDocument
 	DiffFits                                      bool
 	Changes                                       *llm.FileChangeRef
 	Details                                       json.RawMessage
-	ReadEdState                                   *editor.State
+	ReadEdBuf, ReadPreviewBuf                     *editor.Buffer
 	ReadEdFits, ReadEdParsed                      bool
 	ReadEdTailNote                                string
 	CopiedUntil, OutCopiedUntil                   time.Time
@@ -93,7 +93,7 @@ type PendingApproval struct {
 	Elicit        *stateext.ElicitationForm
 	WaitingText   string
 	OnDismiss     func()
-	DiffState     *editor.DiffState
+	DiffDoc       *statewf.DiffDocument
 	DiffFits      bool
 	ShownAt       time.Time // 卡片首次展示的主线程时间戳，供键盘快捷键防误触冷却窗口使用
 	ExpiresAt     time.Time

@@ -240,32 +240,13 @@ func ScrollMaxY(st *ui.ScrollState) float32 {
 	return st.MaxY()
 }
 
-type mountClone[S any] struct {
-	state S
-	token uint64
-}
-
-type mountGroup[S any] struct {
-	owner  string
-	token  uint64
-	clones map[string]*mountClone[S]
-}
-
-type mountRegistry[S comparable] struct {
-	groups sync.Map // S -> *mountGroup[S]（单个 State 归属单一 UI 线程，sync.Map 隔离跨测试并发）
-}
-
 type diffLayoutSlot struct {
 	layout editor.DiffLayout
 	rev    *ui.Signal[uint64]
 	token  uint64
 }
 
-var (
-	editorMounts   = &mountRegistry[*editor.State]{}
-	diffMounts     = &mountRegistry[*editor.DiffState]{}
-	diffLayoutSigs sync.Map // *editor.DiffState -> *diffLayoutSlot（单实例归属单一 UI 线程，sync.Map 隔离跨测试并发）
-)
+var diffLayoutSigs sync.Map // *editor.DiffState -> *diffLayoutSlot（单实例归属单一 UI 线程，sync.Map 隔离跨测试并发）
 
 func bindDiffLayoutSlot(st *editor.DiffState) *diffLayoutSlot {
 	if st == nil {
@@ -306,130 +287,4 @@ func RefreshDiffState(st *editor.DiffState) {
 		}
 	}
 	st.Refresh()
-}
-
-func (r *mountRegistry[S]) groupFor(src S, create bool) *mountGroup[S] {
-	if v, ok := r.groups.Load(src); ok {
-		return v.(*mountGroup[S])
-	}
-	if !create {
-		return nil
-	}
-	actual, _ := r.groups.LoadOrStore(src, &mountGroup[S]{})
-	return actual.(*mountGroup[S])
-}
-
-func (r *mountRegistry[S]) acquire(paneID string, src S, cloneFn func(S) S, onCloneRelease func(src, clone S)) S {
-	if paneID == "" {
-		paneID = "default"
-	}
-	g := r.groupFor(src, true)
-	if g.owner == "" || g.owner == paneID {
-		g.owner, g.token = paneID, g.token+1
-		tok := g.token
-		ui.OnCleanup(func() {
-			if g.owner == paneID && g.token == tok {
-				g.owner = ""
-				if len(g.clones) == 0 {
-					r.groups.Delete(src)
-				}
-			}
-		})
-		return src
-	}
-	clone := cloneFn(src)
-	if g.clones == nil {
-		g.clones = map[string]*mountClone[S]{}
-	}
-	tok := uint64(1)
-	if prev := g.clones[paneID]; prev != nil {
-		tok = prev.token + 1
-	}
-	g.clones[paneID] = &mountClone[S]{state: clone, token: tok}
-	ui.OnCleanup(func() {
-		if onCloneRelease != nil {
-			onCloneRelease(src, clone)
-		}
-		if slot := g.clones[paneID]; slot != nil && slot.token == tok {
-			delete(g.clones, paneID)
-		}
-		if g.owner == "" && len(g.clones) == 0 {
-			r.groups.Delete(src)
-		}
-	})
-	return clone
-}
-
-func (r *mountRegistry[S]) clonesOf(src S) []S {
-	g := r.groupFor(src, false)
-	if g == nil || len(g.clones) == 0 {
-		return nil
-	}
-	out := make([]S, 0, len(g.clones))
-	for _, slot := range g.clones {
-		out = append(out, slot.state)
-	}
-	return out
-}
-
-// AcquireEditorState 按窗格标识获取可安全挂载的 *editor.State：单窗格或同窗格重挂零克隆复用 src，多窗格并发自动隔离。
-func AcquireEditorState(paneID string, src *editor.State) *editor.State {
-	if src == nil {
-		return nil
-	}
-	// 因为 MyGo beta.14 起 editor.State.ScrollY/ScrollX 为响应式读取，构建期采集初始偏移须用 ui.Untrack 隔离。
-	initY, initX := ui.Untrack(src.ScrollY), ui.Untrack(src.ScrollX)
-	return editorMounts.acquire(paneID, src, cloneEditorState, func(s, clone *editor.State) {
-		if y := ui.Untrack(clone.ScrollY); y != initY {
-			s.SetScrollY(y)
-		}
-		if x := ui.Untrack(clone.ScrollX); x != initX {
-			s.SetScrollX(x)
-		}
-	})
-}
-
-// SyncEditorClones 将 src 上的视觉与高亮字段同步到所有并发挂载的副窗格副本并触发重绘。
-func SyncEditorClones(src *editor.State) {
-	if src == nil {
-		return
-	}
-	for _, dst := range editorMounts.clonesOf(src) {
-		dst.Theme, dst.Font, dst.LineHeight = src.Theme, src.Font, src.LineHeight
-		dst.SoftWrap, dst.LineNumbers, dst.ReadOnly = src.SoftWrap, src.LineNumbers, src.ReadOnly
-		dst.LineBackgrounds, dst.TextBackgrounds, dst.GutterMarks = src.LineBackgrounds, src.TextBackgrounds, src.GutterMarks
-		dst.Refresh()
-	}
-}
-
-// AcquireDiffState 按窗格标识获取可安全挂载的 *editor.DiffState：单窗格或同窗格重挂零克隆复用 src，多窗格并发自动隔离。
-func AcquireDiffState(paneID string, src *editor.DiffState) *editor.DiffState {
-	if src == nil {
-		return nil
-	}
-	// 因为 MyGo beta.14 起 editor.DiffState.ScrollY 为响应式读取，构建期采集初始偏移须用 ui.Untrack 隔离。
-	initY := ui.Untrack(src.ScrollY)
-	return diffMounts.acquire(paneID, src, cloneDiffState, func(s, clone *editor.DiffState) {
-		if y := ui.Untrack(clone.ScrollY); y != initY {
-			s.SetScrollY(y)
-		}
-	})
-}
-
-// SyncDiffClones 将 src 上的布局、主题与标注字段同步到所有并发挂载的副窗格副本并触发重绘。
-func SyncDiffClones(src *editor.DiffState) {
-	if src == nil {
-		return
-	}
-	for _, dst := range diffMounts.clonesOf(src) {
-		dst.Layout = src.Layout
-		dst.Theme = src.Theme
-		dst.Font = src.Font
-		dst.LineHeight = src.LineHeight
-		dst.Wrap = src.Wrap
-		dst.Annotations = src.Annotations
-		dst.OnLineSelection = src.OnLineSelection
-		dst.OnGutterButton = src.OnGutterButton
-		RefreshDiffState(dst)
-	}
 }

@@ -3,7 +3,9 @@ package git
 
 import (
 	"encoding/binary"
+	"fmt"
 	"hash/crc32"
+	"strings"
 	"testing"
 
 	s "github.com/egoist/mygo/style"
@@ -14,6 +16,7 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/diffstream"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -35,9 +38,9 @@ func TestGitDiffSelectionCommentTargetsLiveStateAndClearsHighlight(t *testing.T)
 	diffKey := GitChangeDiffKey("main.go", false)
 	oldText := "package main\n\nfunc a() int {\n\treturn 1\n}\n"
 	newText := "package main\n\nfunc a() int {\n\treturn 2\n}\nfunc b() int {\n\treturn 3\n}\n"
-	ds, fit := buildGitEditorDiff("main.go", gitutil.FileDiffDetail{OldText: oldText, NewText: newText})
-	if ds == nil {
-		t.Fatal("构造测试 DiffState 失败")
+	doc, fit := buildGitDiffDoc("main.go", gitutil.FileDiffDetail{OldText: oldText, NewText: newText})
+	if doc == nil {
+		t.Fatal("构造测试 DiffDocument 失败")
 	}
 
 	st := &TabState{
@@ -53,10 +56,11 @@ func TestGitDiffSelectionCommentTargetsLiveStateAndClearsHighlight(t *testing.T)
 	}
 	st.EnsureMaps()
 	st.OpenUnstaged["main.go"] = true
-	st.DiffCache[diffKey] = &DiffEntry{
-		DiffState: ds,
-		Fit:       fit,
+	entry := &DiffEntry{
+		DiffDoc: doc,
+		Fit:     fit,
 	}
+	st.DiffCache[diffKey] = entry
 
 	a := &state.App{}
 	h := &Host{
@@ -77,9 +81,10 @@ func TestGitDiffSelectionCommentTargetsLiveStateAndClearsHighlight(t *testing.T)
 	}, 720, 560, ui.TesterOptions{ReduceMotion: true})
 	tt.Frame()
 
-	// 1. 单窗格下应零克隆直接挂载 entry.DiffState，并把 LineSelection/OnLineSelection 绑定到实时 ds。
-	if !ds.LineSelection || ds.OnLineSelection == nil || ds.OnGutterButton == nil {
-		t.Fatalf("wireGitDiffComments 应直接作用于实时挂载的 DiffState：LineSelection=%v OnLineSelection=%v", ds.LineSelection, ds.OnLineSelection != nil)
+	// 1. 挂载窗格应独占 *editor.DiffState 并把 LineSelection/OnLineSelection 绑定到实时 ds。
+	ds := entry.activeDiff()
+	if ds == nil || !ds.LineSelection || ds.OnLineSelection == nil || ds.OnGutterButton == nil {
+		t.Fatalf("wireGitDiffComments 应直接作用于实时挂载的 DiffState：ds=%v", ds)
 	}
 
 	// 2. 模拟多行选区评论触发：在实时 ds 上设置选区并打开评论草稿。
@@ -153,9 +158,9 @@ func TestGitDiffSplitThreshold720AndCleanRemount(t *testing.T) {
 	diffKey := GitChangeDiffKey("main.go", false)
 	oldText := "package main\n\nfunc a() int {\n\treturn 1\n}\n"
 	newText := "package main\n\nfunc a() int {\n\treturn 2\n}\n"
-	ds, fit := buildGitEditorDiff("main.go", gitutil.FileDiffDetail{OldText: oldText, NewText: newText})
-	if ds == nil {
-		t.Fatal("构造测试 DiffState 失败")
+	doc, fit := buildGitDiffDoc("main.go", gitutil.FileDiffDetail{OldText: oldText, NewText: newText})
+	if doc == nil {
+		t.Fatal("构造测试 DiffDocument 失败")
 	}
 
 	st := &TabState{
@@ -171,7 +176,8 @@ func TestGitDiffSplitThreshold720AndCleanRemount(t *testing.T) {
 	}
 	st.EnsureMaps()
 	st.OpenUnstaged["main.go"] = true
-	st.DiffCache[diffKey] = &DiffEntry{DiffState: ds, Fit: fit}
+	entry := &DiffEntry{DiffDoc: doc, Fit: fit}
+	st.DiffCache[diffKey] = entry
 
 	wrap := true
 	a := &state.App{Prefs: state.NewPrefsStore(state.Preferences{DiffSplit: true, DiffWrap: &wrap})}
@@ -196,8 +202,9 @@ func TestGitDiffSplitThreshold720AndCleanRemount(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	if ds.Layout != editor.DiffUnified || tt.HasText("旧文本") {
-		t.Fatalf("Git 面板 680px (<720px) 应直接保持统一视图且不挂载旧侧编辑器，layout=%v texts=%q", ds.Layout, tt.Texts())
+	ds := entry.activeDiff()
+	if ds == nil || ds.Layout != editor.DiffUnified || tt.HasText("旧文本") {
+		t.Fatalf("Git 面板 680px (<720px) 应直接保持统一视图且不挂载旧侧编辑器，ds=%v texts=%q", ds, tt.Texts())
 	}
 
 	widthSig.Set(800)
@@ -251,4 +258,161 @@ func TestGitDiffImageDimensionsRetainPixelBoundary(t *testing.T) {
 	if bmp, width, height := decodeGitDiffBitmap(gitImageHeader(8000, 8001)); bmp != nil || width != 0 || height != 0 {
 		t.Fatalf("超限图片不得进入位图解码，bmp=%v width=%d height=%d", bmp, width, height)
 	}
+}
+
+func TestGitDualPaneSharedDiffDocIndependentLayoutScrollAndComments(t *testing.T) {
+	repoRoot := t.TempDir()
+	diffKey := GitChangeDiffKey("main.go", false)
+	var oldB, newB strings.Builder
+	oldB.WriteString("package main\n\n")
+	newB.WriteString("package main\n\n")
+	for i := 1; i <= 90; i++ {
+		if i <= 3 || i >= 12 {
+			fmt.Fprintf(&oldB, "func fn%02d() int { return %d }\n", i, i)
+			fmt.Fprintf(&newB, "func fn%02d() int { return %d }\n", i, i+100)
+		} else {
+			fmt.Fprintf(&oldB, "func fn%02d() int { return %d }\n", i, i)
+			fmt.Fprintf(&newB, "func fn%02d() int { return %d }\n", i, i)
+		}
+	}
+	doc, _ := buildGitDiffDoc("main.go", gitutil.FileDiffDetail{OldText: oldB.String(), NewText: newB.String()})
+	if doc == nil {
+		t.Fatal("构造测试 DiffDocument 失败")
+	}
+
+	st := &TabState{
+		Cwd: repoRoot,
+		Status: gitutil.Status{
+			IsRepo: true,
+			Root:   repoRoot,
+			Branch: "main",
+			Changes: []gitutil.FileChange{
+				{Path: "main.go", WorkTree: 'M', Unstaged: true},
+			},
+		},
+	}
+	st.EnsureMaps()
+	st.OpenUnstaged["main.go"] = true
+	// Fit=false 走固定高度内滚容器，用于实测双窗格独立滚动。
+	entry := &DiffEntry{DiffDoc: doc, Fit: false}
+	st.DiffCache[diffKey] = entry
+
+	wrap := true
+	a := &state.App{Prefs: state.NewPrefsStore(state.Preferences{DiffSplit: true, DiffWrap: &wrap})}
+	h := &Host{
+		PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme {
+			return &editor.Theme{Background: bg, Text: s.RGB(212, 212, 212), Deleted: s.RGB(248, 81, 73)}
+		},
+	}
+	h.setTabState(9, st)
+	ref := statewf.PanelTabRef{ID: 9, Kind: string(state.PanelGit)}
+	palSig := ui.NewSignal(theme.Compute(true, theme.AccentBlue, 0.5))
+
+	ttWide := ui.NewTesterWith(func() {
+		theme.Bind(palSig)
+		ui.Box().Key("git-pane-wide").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildGitPane(a, h, ref)
+		})
+	}, 820, 560, ui.TesterOptions{ReduceMotion: true})
+	t.Cleanup(ttWide.Close)
+	ttWide.SetLocale("zh-Hans")
+	ttWide.Frame()
+	ttWide.Frame()
+
+	ttNarrow := ui.NewTesterWith(func() {
+		theme.Bind(palSig)
+		ui.Box().Key("git-pane-narrow").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildGitPane(a, h, ref)
+		})
+	}, 640, 560, ui.TesterOptions{ReduceMotion: true})
+	t.Cleanup(ttNarrow.Close)
+	ttNarrow.SetLocale("zh-Hans")
+	ttNarrow.Frame()
+	ttNarrow.Frame()
+
+	if len(entry.mountedDiffs) != 2 {
+		t.Fatalf("双窗格挂载同一 DiffEntry 应各自独占 DiffState，got=%d", len(entry.mountedDiffs))
+	}
+	dsWide, dsNarrow := entry.mountedDiffs[0], entry.mountedDiffs[1]
+	if dsWide == dsNarrow {
+		t.Fatal("双窗格不得复用同一个 *editor.DiffState 实例")
+	}
+	if dsWide.Old != doc.Old || dsNarrow.Old != doc.Old || dsWide.New != doc.New || dsNarrow.New != doc.New {
+		t.Fatal("双窗格 DiffState 应共享同一对底层 Old/New *editor.Buffer")
+	}
+	if dsWide.Layout != editor.DiffSplit || dsNarrow.Layout != editor.DiffUnified {
+		t.Fatalf("宽窗格(820px)与窄窗格(640px)应各自维持独立 Diff 布局，wide=%v narrow=%v", dsWide.Layout, dsNarrow.Layout)
+	}
+
+	// 独立滚动：滚动宽窗格不应联动窄窗格。
+	dsWide.SetScrollY(260)
+	ttWide.Frame()
+	ttNarrow.Frame()
+	if dsWide.ScrollY() <= 0 || dsNarrow.ScrollY() != 0 {
+		t.Fatalf("双窗格 Diff 滚动应相互独立，wide=%v narrow=%v", dsWide.ScrollY(), dsNarrow.ScrollY())
+	}
+
+	// 评论批注同步：新增持久化评论后两窗格 DiffState 都应立即同步标注。
+	storedPath := scopedDiffCommentPath(diffKey, "main.go")
+	gitDiffComments.Add(repoRoot, diffstream.DiffComment{
+		Path: storedPath, Side: diffstream.CommentSideNew, StartLine: 5, EndLine: 5, Body: "双窗格共享批注验证",
+	})
+	a.PanelSignals().BumpGit()
+	ttWide.Frame()
+	ttNarrow.Frame()
+	if len(dsWide.Annotations) != 1 || len(dsNarrow.Annotations) != 1 {
+		t.Fatalf("新增评论后两窗格应同步挂载批注，wide=%d narrow=%d", len(dsWide.Annotations), len(dsNarrow.Annotations))
+	}
+
+	// 跨窗格取消评论草稿：在宽窗格选行开草稿，在窄窗格点取消后两窗格选区高亮均应清空。
+	m := locales.In("zh-Hans")
+	dsWide.SetScrollY(0)
+	ttWide.Frame()
+	selCancel := editor.DiffLineRange{Side: editor.DiffNew, Start: 2, End: 4}
+	dsWide.SetSelectedLines(selCancel, true)
+	dsWide.OnLineSelection(selCancel)
+	ttNarrow.Frame()
+	ttWide.Frame()
+	if _, ok := dsWide.SelectedLines(); !ok {
+		t.Fatal("打开草稿后宽窗格应保持多行选区高亮")
+	}
+	if len(dsWide.Annotations) != 2 || len(dsNarrow.Annotations) != 2 {
+		t.Fatalf("开启评论草稿后双窗格均应显示草稿批注，wide=%d narrow=%d", len(dsWide.Annotations), len(dsNarrow.Annotations))
+	}
+	if err := ttNarrow.Click(m.GitP8CommentCancel()); err != nil {
+		t.Fatalf("在窄窗格点击评论取消按钮失败：%v (texts=%v)", err, ttNarrow.Texts())
+	}
+	ttNarrow.Frame()
+	ttWide.Frame()
+	if _, ok := dsWide.SelectedLines(); ok {
+		t.Fatal("在窄窗格取消评论草稿后，宽窗格的多行选区高亮必须同步清空")
+	}
+	if _, ok := dsNarrow.SelectedLines(); ok {
+		t.Fatal("取消评论草稿后窄窗格选区必须为空")
+	}
+
+	// 跨窗格保存评论草稿：在宽窗格选行开草稿，在窄窗格输入并保存后两窗格选区均清空且同步新评论。
+	selSave := editor.DiffLineRange{Side: editor.DiffNew, Start: 3, End: 4}
+	dsWide.SetSelectedLines(selSave, true)
+	dsWide.OnLineSelection(selSave)
+	ttNarrow.Frame()
+	ttNarrow.Frame()
+	ttNarrow.Type("跨窗格保存批注")
+	ttNarrow.Frame()
+	if err := ttNarrow.Click(m.GitP8CommentSave()); err != nil {
+		t.Fatalf("在窄窗格点击评论保存按钮失败：%v (texts=%v)", err, ttNarrow.Texts())
+	}
+	ttNarrow.Frame()
+	ttWide.Frame()
+	if _, ok := dsWide.SelectedLines(); ok {
+		t.Fatal("在窄窗格保存评论草稿后，宽窗格的多行选区高亮必须同步清空")
+	}
+	if _, ok := dsNarrow.SelectedLines(); ok {
+		t.Fatal("保存评论草稿后窄窗格选区必须为空")
+	}
+	if len(dsWide.Annotations) != 2 || len(dsNarrow.Annotations) != 2 {
+		t.Fatalf("跨窗格保存评论后两窗格均应同步显示 2 条持久化批注，wide=%d narrow=%d", len(dsWide.Annotations), len(dsNarrow.Annotations))
+	}
+	assertReactiveClean(t, ttWide)
+	assertReactiveClean(t, ttNarrow)
 }

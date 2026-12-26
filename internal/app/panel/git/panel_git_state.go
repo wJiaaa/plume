@@ -3,6 +3,7 @@ package git
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -53,10 +54,32 @@ type DiffEntry struct {
 	NewText       string
 	OldEmpty      bool
 	NewEmpty      bool
-	DiffState     *editor.DiffState
+	DiffDoc       *statewf.DiffDocument
+	mountedDiffs  []*editor.DiffState
 	Fit           bool
 	Gen           int
 	lastUsed      uint64
+}
+
+func (e *DiffEntry) attachDiff(ds *editor.DiffState) {
+	if e == nil || ds == nil {
+		return
+	}
+	e.mountedDiffs = append(e.mountedDiffs, ds)
+}
+
+func (e *DiffEntry) detachDiff(ds *editor.DiffState) {
+	if e == nil || ds == nil || len(e.mountedDiffs) == 0 {
+		return
+	}
+	e.mountedDiffs = slices.DeleteFunc(e.mountedDiffs, func(cur *editor.DiffState) bool { return cur == ds })
+}
+
+func (e *DiffEntry) activeDiff() *editor.DiffState {
+	if e == nil || len(e.mountedDiffs) == 0 {
+		return nil
+	}
+	return e.mountedDiffs[len(e.mountedDiffs)-1]
 }
 
 func (e *DiffEntry) estimatedBytes() int64 {
@@ -64,8 +87,8 @@ func (e *DiffEntry) estimatedBytes() int64 {
 		return 0
 	}
 	textBytes := int64(len(e.OldText) + len(e.NewText))
-	if e.DiffState != nil {
-		// DiffState 内部 Old/New 缓冲区会再持有一份文本副本，按双倍计入内存预算。
+	if e.DiffDoc != nil {
+		// DiffDocument 内部 Old/New 缓冲区会再持有一份文本副本，按双倍计入内存预算。
 		textBytes *= 2
 	}
 	var imgBytes int64
@@ -263,7 +286,8 @@ func releaseDiffEntry(entry *DiffEntry) {
 	entry.Gen++
 	entry.Loading = false
 	entry.LoadingRoot = ""
-	entry.DiffState = nil
+	entry.DiffDoc = nil
+	entry.mountedDiffs = nil
 	entry.OldImage = nil
 	entry.NewImage = nil
 	entry.OldText = ""

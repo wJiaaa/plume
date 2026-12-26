@@ -25,93 +25,6 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-const (
-	previewRevealHold     = 1400 * time.Millisecond // 跳行高亮停留时长（对齐 Electron .cm-file-reveal 1400ms）
-	previewRevealFade     = 360 * time.Millisecond  // 跳行高亮淡出时长
-	previewRevealStep     = 16 * time.Millisecond   // 跳行淡出定时器步进周期
-	previewRevealMaxAlpha = float32(0.18)           // 跳行强调底色透明度
-)
-
-// applyPreviewRevealHighlight 在只读编辑器上渲染跳行强调高亮（停留 1.4s 后平滑淡出，减弱动效时到期瞬清）。
-// 因为 MyGo 的非圆点 GutterMark 会动态撑宽行号槽并在清空时收缩，所以跳行提示仅使用 LineBackgrounds，避免淡出后整页代码向左跳动。
-func (a *view) applyPreviewRevealHighlight(st *TabState, pal ui.Reader[theme.Palette]) {
-	if st == nil || st.Ed == nil {
-		return
-	}
-	ed := st.Ed
-	if st.RevealLine <= 0 || st.TextSlice == SliceTail {
-		st.RevealLine = 0
-		st.RevealAt = time.Time{}
-		ed.LineBackgrounds = nil
-		return
-	}
-	lineIdx := st.RevealLine - 1
-	if ed.Buffer != nil && lineIdx >= ed.Buffer.LineCount() {
-		st.RevealLine = 0
-		st.RevealAt = time.Time{}
-		ed.LineBackgrounds = nil
-		return
-	}
-	cur := ui.Current()
-	now := cur.Now()
-	if st.RevealAt.IsZero() {
-		st.RevealAt = now
-	}
-	computeAlpha := func(t time.Time) (alpha float32, wait time.Duration, done bool) {
-		reduced := a.app.ReduceMotion() || pal.Peek().Reduced
-		elapsed := max(time.Duration(0), t.Sub(st.RevealAt))
-		if (reduced && elapsed >= previewRevealHold) || (!reduced && elapsed >= previewRevealHold+previewRevealFade) {
-			return 0, 0, true
-		}
-		if elapsed < previewRevealHold {
-			return previewRevealMaxAlpha, previewRevealHold - elapsed, false
-		}
-		progress := float32(elapsed-previewRevealHold) / float32(previewRevealFade)
-		return previewRevealMaxAlpha * max(float32(0), 1-progress), previewRevealStep, false
-	}
-
-	alpha, wait, done := computeAlpha(now)
-	if done {
-		st.RevealLine = 0
-		st.RevealAt = time.Time{}
-		ed.LineBackgrounds = nil
-		return
-	}
-	ed.LineBackgrounds = []editor.LineBackground{{First: lineIdx, Last: lineIdx, Color: pal.Peek().Accent.Alpha(alpha)}}
-
-	// 通过定时器异步推进淡出并 Refresh，同时同步所有并发副窗格克隆实例，不在渲染体内写内部信号。
-	var cancel func()
-	alive := true
-	ui.OnCleanup(func() {
-		alive = false
-		if cancel != nil {
-			cancel()
-		}
-	})
-	var step func(time.Duration)
-	step = func(d time.Duration) {
-		cancel = cur.After(d, func() {
-			if !alive || st.Ed != ed {
-				return
-			}
-			a2, nextWait, finished := computeAlpha(cur.Now())
-			if finished {
-				st.RevealLine = 0
-				st.RevealAt = time.Time{}
-				ed.LineBackgrounds = nil
-				ed.Refresh()
-				kit.SyncEditorClones(ed)
-				return
-			}
-			ed.LineBackgrounds = []editor.LineBackground{{First: lineIdx, Last: lineIdx, Color: pal.Peek().Accent.Alpha(a2)}}
-			ed.Refresh()
-			kit.SyncEditorClones(ed)
-			step(nextWait)
-		})
-	}
-	step(wait)
-}
-
 // refreshPreviewIfChangedAt 通过单次轻量 os.Stat 比对磁盘 mtime/size，零常驻 FD 实现外部改动热刷新。
 func (a *view) refreshPreviewIfChangedAt(tabID int, st *TabState, targetLine int) {
 	if st == nil || st.Path == "" || st.Loading {
@@ -167,12 +80,10 @@ type previewBodyKey struct {
 	mode          Mode
 	contentGen    int
 	showSource    bool
-	wrap          bool
 	textTruncated bool
 	textSlice     TextSlice
-	hasEd         bool
+	hasBuf        bool
 	hasBitmap     bool
-	revealLine    int
 	pdfFailed     bool
 	htmlFailed    bool
 	docFailed     bool
@@ -200,9 +111,9 @@ func (a *view) buildPreviewPane(ref statewf.PanelTabRef) {
 			_ = a.app.PanelSignals().WatchPreview()
 			_ = a.app.PluginsSignals().WatchCatalog()
 			return previewBodyKey{
-				mode: st.Mode, contentGen: st.ContentGen, showSource: st.ShowSource, wrap: st.Wrap,
-				textTruncated: st.TextTruncated, textSlice: st.TextSlice, hasEd: st.Ed != nil, hasBitmap: st.Bitmap != nil,
-				revealLine: st.RevealLine, pdfFailed: st.PdfWebViewFailed, htmlFailed: st.HTMLWebViewFailed,
+				mode: st.Mode, contentGen: st.ContentGen, showSource: st.ShowSource,
+				textTruncated: st.TextTruncated, textSlice: st.TextSlice, hasBuf: st.Buf != nil, hasBitmap: st.Bitmap != nil,
+				pdfFailed: st.PdfWebViewFailed, htmlFailed: st.HTMLWebViewFailed,
 				docFailed:    st.DocWebViewFailed,
 				pluginViewer: st.Mode != ModeLoading && st.Mode != ModeError && a.hasPluginDocumentViewer(st),
 				textLen:      len(st.Text),
@@ -239,11 +150,11 @@ func (a *view) buildPreviewPane(ref statewf.PanelTabRef) {
 				if st.TextTruncated {
 					a.buildLargeTextBanner(tabID, st)
 				}
-				if st.Ed != nil {
+				if st.Buf != nil {
 					a.renderPreviewEditor(tabID, st, fmt.Sprintf("prev-ed-%d-%d", tabID, st.ContentGen))
 				}
 			case ModeMarkdown:
-				if st.ShowSource && st.Ed != nil {
+				if st.ShowSource && st.Buf != nil {
 					a.renderPreviewEditor(tabID, st, fmt.Sprintf("prev-md-ed-%d-%d", tabID, st.ContentGen))
 				} else {
 					a.renderPreviewMarkdown(tabID, st)
@@ -253,7 +164,7 @@ func (a *view) buildPreviewPane(ref statewf.PanelTabRef) {
 					if st.TextTruncated {
 						a.buildLargeTextBanner(tabID, st)
 					}
-					if st.Ed != nil {
+					if st.Buf != nil {
 						a.renderPreviewEditor(tabID, st, fmt.Sprintf("prev-html-ed-%d-%d", tabID, st.ContentGen))
 					}
 				} else {
@@ -298,61 +209,119 @@ func (a *view) buildPreviewPane(ref statewf.PanelTabRef) {
 }
 
 func (a *view) renderPreviewEditor(tabID int, st *TabState, key string) {
-	c, pal, srcEd := ui.Current(), theme.Reader(), st.Ed
+	c, pal, buf := ui.Current(), theme.Reader(), st.Buf
+	if buf == nil {
+		return
+	}
+	ed := &editor.State{
+		Buffer:            buf,
+		ReadOnly:          true,
+		SoftWrap:          st.Wrap,
+		GutterPadding:     10,
+		Whitespace:        editor.WhitespaceNone,
+		NoStickyScroll:    true,
+		NoScrollPastEnd:   true,
+		NoScrollbarCarets: true,
+	}
 	applyEdProps := func(cur theme.Palette) {
 		if a.host.PlumeEditorTheme != nil {
-			srcEd.Theme = a.host.PlumeEditorTheme(cur, cur.Shell)
+			ed.Theme = a.host.PlumeEditorTheme(cur, cur.Shell)
 		}
-		srcEd.Font = editor.Font{Family: a.app.ResolvedCodeFont(), Size: a.app.Prefs.CodeFontSizeValue()}
-		srcEd.LineHeight, srcEd.SoftWrap = a.app.Prefs.CodeLineHeightValue(), st.Wrap
+		ed.Font = editor.Font{Family: a.app.ResolvedCodeFont(), Size: a.app.Prefs.CodeFontSizeValue()}
+		ed.LineHeight, ed.SoftWrap = a.app.Prefs.CodeLineHeightValue(), st.Wrap
 	}
 	ui.Untrack(func() struct{} {
 		applyEdProps(pal.Peek())
 		return struct{}{}
 	})
-	a.applyPreviewRevealHighlight(st, pal)
 
-	mountedEd := kit.AcquireEditorState(fmt.Sprintf("win-%p-prev-tab-%d", c, tabID), srcEd)
-	if mountedEd != srcEd {
+	lastJumpGen := st.JumpGen
+	if st.TargetLine > 0 && st.TextSlice != SliceTail {
+		jumpEditorToLine(ed, st.Text, st.TargetLine)
+		initJumpGen := st.JumpGen
+		// 延迟到当前帧全部同代窗格挂载完成后再清零 TargetLine，避免同帧第二窗格漏跳且不阻断后续重载滚动捕获。
 		c.Post(func() {
-			if st.Ed == srcEd {
-				kit.SyncEditorClones(srcEd)
+			if st.Buf == buf && st.JumpGen == initJumpGen {
+				st.TargetLine = 0
+			}
+		})
+	} else if st.PendingScrollY > 0 {
+		ed.SetScrollY(float64(st.PendingScrollY))
+		initPending := st.PendingScrollY
+		// 延迟到当前帧全部同代窗格挂载完成后再清零 PendingScrollY，避免同帧第二窗格漏恢复且防止滞留旧滚动位。
+		c.Post(func() {
+			if st.Buf == buf && len(st.mountedEds) > 0 && st.PendingScrollY == initPending {
+				st.PendingScrollY = 0
 			}
 		})
 	}
+
+	slot := st.attachEditor(ed)
+	ui.OnCleanup(func() {
+		st.detachEditor(slot)
+		if st.Buf == buf && len(st.mountedEds) == 0 {
+			st.TargetLine = 0
+			st.PendingScrollY = float32(ui.Untrack(ed.ScrollY))
+		}
+	})
+
+	syncReveal := a.bindPreviewRevealHighlight(st, ed, pal)
+	syncReveal()
+
 	type edStyleKey struct {
 		pal        theme.Palette
 		font       editor.Font
 		lineHeight float32
 		codeLight  string
 		codeDark   string
+		wrap       bool
+		jumpGen    uint64
+		jumpLine   int
+		revealLine int
+		revealAt   time.Time
 	}
 	firstSync := true
 	ui.Watch(func() edStyleKey {
+		_ = a.app.PanelSignals().WatchPreview()
 		return edStyleKey{
 			pal:        pal.Get(),
 			font:       editor.Font{Family: a.app.ResolvedCodeFont(), Size: a.app.Prefs.CodeFontSizeValue()},
 			lineHeight: a.app.Prefs.CodeLineHeightValue(),
 			codeLight:  a.app.Prefs.CodeLightThemeID(),
 			codeDark:   a.app.Prefs.CodeDarkThemeID(),
+			wrap:       st.Wrap,
+			jumpGen:    st.JumpGen,
+			jumpLine:   st.JumpLine,
+			revealLine: st.RevealLine,
+			revealAt:   st.RevealAt,
 		}
-	}, func(cur, _ edStyleKey) {
+	}, func(cur, prev edStyleKey) {
 		if firstSync {
 			firstSync = false
 			return
 		}
-		if st.Ed != srcEd {
+		if st.Buf != buf {
 			return
 		}
 		applyEdProps(cur.pal)
-		srcEd.Refresh()
-		kit.SyncEditorClones(srcEd)
+		jumped := cur.jumpGen != lastJumpGen
+		if jumped {
+			lastJumpGen = cur.jumpGen
+			if cur.jumpLine > 0 && st.TextSlice != SliceTail {
+				jumpEditorToLine(ed, st.Text, cur.jumpLine)
+				st.TargetLine = 0
+			}
+		}
+		if jumped || cur.revealLine != prev.revealLine || !cur.revealAt.Equal(prev.revealAt) {
+			syncReveal()
+		}
+		ed.Refresh()
 	})
 
 	selQuote := &state.SelectionQuoteState{}
-	extraMenu := a.previewEditorExtraMenu(st, mountedEd, selQuote)
-	edHost := kit.EditorViewWithMenu(mountedEd, &st.EditorHandle, extraMenu).Key(key).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
-	a.mountPreviewEditorSelectionQuote(tabID, st, selQuote, edHost, mountedEd)
+	extraMenu := a.previewEditorExtraMenu(st, ed, selQuote)
+	edHost := kit.EditorViewWithMenu(ed, &slot.handle, extraMenu).Key(key).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+	a.mountPreviewEditorSelectionQuote(tabID, st, selQuote, edHost, ed)
 }
 
 func (a *view) previewEditorExtraMenu(st *TabState, mountedEd *editor.State, selQuote *state.SelectionQuoteState) func(m locales.Messages, closeMenu func()) {

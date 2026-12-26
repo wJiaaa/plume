@@ -376,7 +376,7 @@ func (a *view) buildHTMLPreviewPane(tabID int, st *TabState) {
 		Subtitle: locales.PreviewHtmlWebViewFallback,
 		Actions: func() {
 			ui.Column().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				if st.Ed != nil {
+				if st.Buf != nil {
 					action.Button(action.ButtonSpec{
 						Key:   fmt.Sprintf("prev-html-fb-src-%d", tabID),
 						Label: locales.PreviewHtmlViewSource,

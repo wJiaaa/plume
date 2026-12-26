@@ -21,7 +21,7 @@ func TestGitChangesStatusRefreshPreservesFileRowIdentityAndUpdatesMeta(t *testin
 	repoA := t.TempDir()
 	repoB := t.TempDir()
 
-	dsAlpha, fitAlpha := buildGitEditorDiff("pkg/alpha.go", gitutil.FileDiffDetail{
+	docAlpha, fitAlpha := buildGitDiffDoc("pkg/alpha.go", gitutil.FileDiffDetail{
 		OldText: "package pkg\nfunc a() int { return 1 }\n",
 		NewText: "package pkg\nfunc a() int { return 2 }\n",
 	})
@@ -43,10 +43,10 @@ func TestGitChangesStatusRefreshPreservesFileRowIdentityAndUpdatesMeta(t *testin
 	st.EnsureMaps()
 	st.OpenStaged["pkg/alpha.go"] = true
 	st.DiffCache[GitChangeDiffKey("pkg/alpha.go", true)] = &DiffEntry{
-		OldText:   "package pkg\nfunc a() int { return 1 }\n",
-		NewText:   "package pkg\nfunc a() int { return 2 }\n",
-		DiffState: dsAlpha,
-		Fit:       fitAlpha,
+		OldText: "package pkg\nfunc a() int { return 1 }\n",
+		NewText: "package pkg\nfunc a() int { return 2 }\n",
+		DiffDoc: docAlpha,
+		Fit:     fitAlpha,
 	}
 
 	themeCalls := 0
@@ -158,7 +158,7 @@ func TestGitChangesStatusRefreshPreservesFileRowIdentityAndUpdatesMeta(t *testin
 
 func TestGitChangesTreeModePreservesRowIdentityOnStatusRefresh(t *testing.T) {
 	repoRoot := t.TempDir()
-	ds, fit := buildGitEditorDiff("dir/file.go", gitutil.FileDiffDetail{OldText: "a\n", NewText: "b\n"})
+	doc, fit := buildGitDiffDoc("dir/file.go", gitutil.FileDiffDetail{OldText: "a\n", NewText: "b\n"})
 	st := &TabState{
 		Cwd:       repoRoot,
 		StatusRev: 1,
@@ -174,7 +174,7 @@ func TestGitChangesTreeModePreservesRowIdentityOnStatusRefresh(t *testing.T) {
 	st.EnsureMaps()
 	st.OpenStaged["dir/file.go"] = true
 	st.DiffCache[GitChangeDiffKey("dir/file.go", true)] = &DiffEntry{
-		OldText: "a\n", NewText: "b\n", DiffState: ds, Fit: fit,
+		OldText: "a\n", NewText: "b\n", DiffDoc: doc, Fit: fit,
 	}
 
 	themeCalls := 0

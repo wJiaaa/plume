@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 )
@@ -133,14 +133,14 @@ func (a *view) loadGitDiffCacheEntry(
 			entry.LoadingRoot = ""
 			if err != nil {
 				entry.ErrText = err.Error()
-				entry.DiffState = nil
+				entry.DiffDoc = nil
 				a.app.PanelSignals().BumpGit()
 				return
 			}
-			var ds *editor.DiffState
+			var doc *statewf.DiffDocument
 			fit := true
 			if !detail.IsImage {
-				ds, fit = buildGitEditorDiff(displayPath, detail)
+				doc, fit = buildGitDiffDoc(displayPath, detail)
 			}
 			entry.Binary, entry.SizeBytes, entry.IsDir = detail.Binary, detail.SizeBytes, detail.IsDir
 			entry.IsImage, entry.ImageTooLarge = detail.IsImage, imgTooLarge
@@ -154,7 +154,7 @@ func (a *view) loadGitDiffCacheEntry(
 			entry.NewSizeBytes = newSz
 			entry.OldText, entry.NewText = detail.OldText, detail.NewText
 			entry.OldEmpty, entry.NewEmpty = detail.OldText == "", detail.NewText == ""
-			entry.DiffState, entry.Fit = ds, fit
+			entry.DiffDoc, entry.Fit = doc, fit
 			st.touchDiffEntry(entry)
 			st.evictDiffCache(key)
 			if !detail.IsImage && !detail.Binary && (strings.HasPrefix(key, "s:") || strings.HasPrefix(key, "u:")) {

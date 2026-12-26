@@ -289,11 +289,6 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 				Active:     func() bool { return hdrMemo.Get().wrap },
 				OnClick: func() {
 					st.Wrap = !st.Wrap
-					if st.Ed != nil {
-						st.Ed.SoftWrap = st.Wrap
-						st.Ed.Refresh()
-						kit.SyncEditorClones(st.Ed)
-					}
 					a.notifyPersistNeeded(tabID)
 					a.app.PanelSignals().BumpPreview()
 				},

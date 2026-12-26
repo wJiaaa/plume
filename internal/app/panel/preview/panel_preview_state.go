@@ -4,6 +4,7 @@ package preview
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -100,6 +101,12 @@ type ImageViewState struct {
 	PixelatedTried bool       // 避免重复触发最近邻位图解码
 }
 
+// previewMountedEditor 记录单个挂载预览窗格独占的编辑器实例与其输入元素句柄。
+type previewMountedEditor struct {
+	ed     *editor.State
+	handle ui.Element
+}
+
 // TabState 持有单个文件预览标签页的完整主线程独占运行态（含整合后的只读文档状态，零锁）。
 type TabState struct {
 	Owner   statewf.PanelOwnerKey
@@ -113,8 +120,8 @@ type TabState struct {
 	Wrap                   bool
 	SizeBytes              int64
 	Text                   string
-	Ed                     *editor.State
-	EditorHandle           ui.Element
+	Buf                    *editor.Buffer // 多窗格共享的底层只读文档缓冲区，各窗格独占独立 *editor.State
+	mountedEds             []*previewMountedEditor
 	Bitmap                 *ui.Bitmap
 	ImgW, ImgH             int
 	ImgScaled              bool           // 图片位图是否已按预览上限降采样
@@ -149,6 +156,8 @@ type TabState struct {
 	LoadCtx                context.Context
 	LoadCancel             context.CancelFunc
 	TargetLine             int
+	JumpLine               int       // 最近一次跳行目标（1-based），配合 JumpGen 驱动各已挂载窗格就地跳行
+	JumpGen                uint64    // 每次跳行请求递增，使多窗格各自消费而不互相吞掉
 	RevealLine             int       // 跳行后待强调高亮的 1-based 行号（0 表示无高亮）
 	RevealAt               time.Time // 跳行高亮开始计时点（零值在首次渲染时以 c.Now() 初始化，适配虚拟时钟）
 	ModTime                time.Time // 最近一次成功加载时磁盘文件的 ModTime，用于零 FD 外部改动检测
@@ -260,22 +269,85 @@ func (st *TabState) ownerSession() string {
 	return ""
 }
 
+func (st *TabState) attachEditor(ed *editor.State) *previewMountedEditor {
+	slot := &previewMountedEditor{ed: ed}
+	if st != nil {
+		st.mountedEds = append(st.mountedEds, slot)
+	}
+	return slot
+}
+
+func (st *TabState) detachEditor(slot *previewMountedEditor) {
+	if st == nil || slot == nil || len(st.mountedEds) == 0 {
+		return
+	}
+	st.mountedEds = slices.DeleteFunc(st.mountedEds, func(cur *previewMountedEditor) bool { return cur == slot })
+}
+
+func (st *TabState) activeEditor() *editor.State {
+	if st == nil || len(st.mountedEds) == 0 {
+		return nil
+	}
+	return st.mountedEds[len(st.mountedEds)-1].ed
+}
+
+func (st *TabState) activeEditorHandle() ui.Element {
+	if st == nil || len(st.mountedEds) == 0 {
+		return ui.Element{}
+	}
+	return st.mountedEds[len(st.mountedEds)-1].handle
+}
+
 // ReviewTabState 持有隐藏交付审核面板（基于 DiffStream）的完整主线程独占运行态（零锁）。
 type ReviewTabState struct {
-	Owner      statewf.PanelOwnerKey
-	Visible    bool
-	SessionID  string
-	CWD        string
-	Title      string
-	SingleFile string // 非空时仅展示该单个文件
-	TurnKey    string
-	Summary    filechanges.Summary
-	OpenFiles  map[string]bool
-	DiffStates map[string]*editor.DiffState
-	ImageDiffs map[string]*statewf.ReviewImageDiff
-	Scroll     *ui.ScrollState
-	Undoing    bool
-	disposed   bool
+	Owner        statewf.PanelOwnerKey
+	Visible      bool
+	SessionID    string
+	CWD          string
+	Title        string
+	SingleFile   string // 非空时仅展示该单个文件
+	TurnKey      string
+	Summary      filechanges.Summary
+	OpenFiles    map[string]bool
+	DiffDocs     map[string]*statewf.DiffDocument
+	mountedDiffs map[string][]*editor.DiffState
+	ImageDiffs   map[string]*statewf.ReviewImageDiff
+	Scroll       *ui.ScrollState
+	Undoing      bool
+	disposed     bool
+}
+
+func (s *ReviewTabState) attachDiff(path string, ds *editor.DiffState) {
+	if s == nil || ds == nil {
+		return
+	}
+	if s.mountedDiffs == nil {
+		s.mountedDiffs = map[string][]*editor.DiffState{}
+	}
+	s.mountedDiffs[path] = append(s.mountedDiffs[path], ds)
+}
+
+func (s *ReviewTabState) detachDiff(path string, ds *editor.DiffState) {
+	if s == nil || ds == nil || len(s.mountedDiffs) == 0 {
+		return
+	}
+	list := slices.DeleteFunc(s.mountedDiffs[path], func(cur *editor.DiffState) bool { return cur == ds })
+	if len(list) == 0 {
+		delete(s.mountedDiffs, path)
+		return
+	}
+	s.mountedDiffs[path] = list
+}
+
+func (s *ReviewTabState) activeDiff(path string) *editor.DiffState {
+	if s == nil {
+		return nil
+	}
+	list := s.mountedDiffs[path]
+	if len(list) == 0 {
+		return nil
+	}
+	return list[len(list)-1]
 }
 
 // ScrollState 返回审核面板的非空滚动状态（首次访问时惰性创建）。
@@ -351,13 +423,14 @@ func InspectTab(h *Host, tabID int) (TabInspectSnapshot, bool) {
 			scrollY = y
 		}
 	}
-	if st.Ed != nil && (st.Mode == ModeCode || ((st.Mode == ModeMarkdown || st.Mode == ModeHTML) && st.ShowSource)) {
-		scrollY = float32(ui.Untrack(st.Ed.ScrollY))
+	activeEd := st.activeEditor()
+	if activeEd != nil && (st.Mode == ModeCode || ((st.Mode == ModeMarkdown || st.Mode == ModeHTML) && st.ShowSource)) {
+		scrollY = float32(ui.Untrack(activeEd.ScrollY))
 	}
 	var highlights []LineHighlightSnapshot
-	if st.Ed != nil && len(st.Ed.LineBackgrounds) > 0 {
-		highlights = make([]LineHighlightSnapshot, len(st.Ed.LineBackgrounds))
-		for i, bg := range st.Ed.LineBackgrounds {
+	if activeEd != nil && len(activeEd.LineBackgrounds) > 0 {
+		highlights = make([]LineHighlightSnapshot, len(activeEd.LineBackgrounds))
+		for i, bg := range activeEd.LineBackgrounds {
 			highlights[i] = LineHighlightSnapshot{
 				First: bg.First,
 				Last:  bg.Last,
@@ -379,7 +452,7 @@ func InspectTab(h *Host, tabID int) (TabInspectSnapshot, bool) {
 		TextTruncated:      st.TextTruncated,
 		TextSlice:          st.TextSlice,
 		ScrollY:            scrollY,
-		HasEditor:          st.Ed != nil,
+		HasEditor:          st.Buf != nil,
 		RevealLine:         st.RevealLine,
 		LineHighlights:     highlights,
 		ImgW:               st.ImgW,

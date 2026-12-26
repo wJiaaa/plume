@@ -1,4 +1,4 @@
-// overlay.go 提供应用层搜索文案、命令菜单、确认弹窗和编辑器挂载隔离。
+// overlay.go 提供应用层搜索文案、命令菜单、确认弹窗与编辑器/Diff 本地化视图封装。
 package kit
 
 import (
@@ -374,60 +374,4 @@ func localizedEditor(fitContent bool, init func(), mount func() ui.Element) ui.E
 		})
 	})
 	return host
-}
-
-// cloneEditorState 拷贝公开配置字段并共享底层 *editor.Buffer，返回带全新私有渲染态的新 *editor.State（仅供并发副窗格隔离使用）。
-func cloneEditorState(src *editor.State) *editor.State {
-	if src == nil {
-		return nil
-	}
-	dst := &editor.State{
-		Buffer: src.Buffer, Font: src.Font, LineHeight: src.LineHeight, TabSize: src.TabSize, Indent: src.Indent,
-		SoftWrap: src.SoftWrap, WrapColumn: src.WrapColumn, LineNumbers: src.LineNumbers, GutterDigits: src.GutterDigits,
-		GutterPadding: src.GutterPadding, ReadOnly: src.ReadOnly, Whitespace: src.Whitespace, WrapGuides: src.WrapGuides,
-		NoIndentGuides: src.NoIndentGuides, NoStickyScroll: src.NoStickyScroll, NoScrollPastEnd: src.NoScrollPastEnd,
-		ScrollMargin: src.ScrollMargin, NoAutoClose: src.NoAutoClose, NoFolding: src.NoFolding,
-		KeepFoldMarkers: src.KeepFoldMarkers, BracketColors: src.BracketColors, NoActiveLine: src.NoActiveLine,
-		CursorShape: src.CursorShape, FitContent: src.FitContent, KeepScrollbars: src.KeepScrollbars,
-		NoScrollbars: src.NoScrollbars, NoScrollbarCarets: src.NoScrollbarCarets, Scrollbar: src.Scrollbar,
-		Placeholder: src.Placeholder, Label: src.Label, Theme: src.Theme, Bindings: src.Bindings,
-		MultiCursorModifier: src.MultiCursorModifier, DiffBase: src.DiffBase, OnCompletion: src.OnCompletion,
-		OnHover: src.OnHover, HoverDelay: src.HoverDelay, NoPointerHover: src.NoPointerHover, OnDefinition: src.OnDefinition,
-		NoDefinitionClick: src.NoDefinitionClick, NoDefinitionLink: src.NoDefinitionLink, OnGutterClick: src.OnGutterClick,
-		ContextMenu: src.ContextMenu, GutterMarks: src.GutterMarks, LineBackgrounds: src.LineBackgrounds,
-		TextBackgrounds: src.TextBackgrounds, OnInput: src.OnInput, NoInputMethod: src.NoInputMethod,
-		RenderFindBar: src.RenderFindBar, RenderGoToLine: src.RenderGoToLine,
-		RenderCompletions: src.RenderCompletions, RenderHover: src.RenderHover,
-	}
-	if sy := ui.Untrack(src.ScrollY); sy > 0 {
-		dst.SetScrollY(sy)
-	}
-	if sx := ui.Untrack(src.ScrollX); sx > 0 {
-		dst.SetScrollX(sx)
-	}
-	return dst
-}
-
-// cloneDiffState 拷贝公开配置字段并共享底层 Old/New *editor.Buffer，返回带全新私有渲染态的 *editor.DiffState（仅供并发副窗格隔离使用）。
-func cloneDiffState(src *editor.DiffState) *editor.DiffState {
-	if src == nil {
-		return nil
-	}
-	dst := &editor.DiffState{
-		Old: src.Old, New: src.New, Layout: src.Layout, SplitPercent: src.SplitPercent, Editable: src.Editable,
-		Inline: src.Inline, Indicators: src.Indicators, ContextLines: src.ContextLines,
-		ExpansionLines: src.ExpansionLines, ExpandUnchanged: src.ExpandUnchanged,
-		NoBackground: src.NoBackground, NoLineNumbers: src.NoLineNumbers, Wrap: src.Wrap, FitContent: src.FitContent,
-		ScrollPastEnd: src.ScrollPastEnd, KeepScrollbars: src.KeepScrollbars, NoScrollbars: src.NoScrollbars,
-		Font: src.Font, LineHeight: src.LineHeight, TabSize: src.TabSize, Theme: src.Theme, Bindings: src.Bindings,
-		MultiCursorModifier: src.MultiCursorModifier, HunkActions: src.HunkActions, LineSelection: src.LineSelection,
-		OnLineSelection: src.OnLineSelection, OnGutterButton: src.OnGutterButton, Annotations: src.Annotations,
-		RenderAnnotation: src.RenderAnnotation, OnView: src.OnView, RenderSeparator: src.RenderSeparator,
-		RenderHunkActions: src.RenderHunkActions, RenderGutterButton: src.RenderGutterButton,
-		RenderFindBar: src.RenderFindBar, RenderGoToLine: src.RenderGoToLine,
-	}
-	if sy := ui.Untrack(src.ScrollY); sy > 0 {
-		dst.SetScrollY(sy)
-	}
-	return dst
 }

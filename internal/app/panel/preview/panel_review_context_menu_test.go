@@ -24,7 +24,7 @@ func TestReviewDiffUpdatesForBatchWidthAndTheme(t *testing.T) {
 	v := newView(a, &Host{PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme {
 		return &editor.Theme{Background: bg}
 	}})
-	st := &ReviewTabState{DiffStates: map[string]*editor.DiffState{}}
+	st := &ReviewTabState{DiffDocs: map[string]*statewf.DiffDocument{}}
 	before, after := "旧行", "新行"
 	file := filechanges.ChangedFile{Path: "sample.txt", Before: &before, After: &after}
 	wide := ui.NewSignal(true)
@@ -37,8 +37,8 @@ func TestReviewDiffUpdatesForBatchWidthAndTheme(t *testing.T) {
 	}, 900, 480)
 	t.Cleanup(tester.Close)
 	tester.Frame()
-	ds := st.DiffStates[file.Path]
-	if ds.Layout != editor.DiffSplit || ds.Wrap {
+	ds := st.activeDiff(file.Path)
+	if ds == nil || ds.Layout != editor.DiffSplit || ds.Wrap {
 		t.Fatal("初次挂载应分栏且不换行")
 	}
 	c.Post(func() {
@@ -190,7 +190,7 @@ func TestReviewPaneNarrowWidthDefaultsUnifiedAndRemountsOnThresholdCross(t *test
 	tt.Frame()
 	tt.Frame()
 
-	ds := rst.DiffStates["/tmp/demo/config.yaml"]
+	ds := rst.activeDiff("/tmp/demo/config.yaml")
 	if ds == nil || ds.Layout != editor.DiffUnified {
 		t.Fatalf("680px (<720px) 打开审核面板应保持统一视图，got=%v", ds)
 	}
@@ -230,7 +230,7 @@ func TestReviewPaneNarrowWidthDefaultsUnifiedAndRemountsOnThresholdCross(t *test
 	ttDel.SetLocale("zh-Hans")
 	ttDel.Frame()
 	ttDel.Frame()
-	if delDS := delSt.DiffStates["/tmp/demo/removed.yaml"]; delDS == nil || delDS.Layout != editor.DiffUnified {
+	if delDS := delSt.activeDiff("/tmp/demo/removed.yaml"); delDS == nil || delDS.Layout != editor.DiffUnified {
 		t.Fatalf("纯删除文件不应进入左右分栏，got=%v", delDS)
 	}
 	assertPreviewSignalHygiene(t, ttDel)

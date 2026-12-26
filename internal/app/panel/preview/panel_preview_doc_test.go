@@ -4,6 +4,7 @@ package preview
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -380,16 +381,12 @@ func TestPreviewEditorRevealScrollAndPDFBitmapKey(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ed := &editor.State{
-		Buffer:   buildPreviewEditorBuffer(filePath, content),
-		ReadOnly: true,
-	}
 	st := &TabState{
 		Path:       filePath,
 		RelPath:    "sample.go",
 		Mode:       ModeCode,
 		Text:       content,
-		Ed:         ed,
+		Buf:        buildPreviewEditorBuffer(filePath, content),
 		RevealLine: 5,
 	}
 	a := &state.App{}
@@ -411,47 +408,48 @@ func TestPreviewEditorRevealScrollAndPDFBitmapKey(t *testing.T) {
 	}, 640, 480, ui.TesterOptions{ReduceMotion: false})
 	tt.Frame()
 
-	// 1. 跳行高亮应直接作用于活跃挂载的 st.Ed（零克隆隔离），不挂临时 GutterMarks，淡出清零前后正文横坐标零位移。
-	if len(st.Ed.LineBackgrounds) != 1 || st.Ed.LineBackgrounds[0].First != 4 {
-		t.Fatalf("首帧应在活跃 st.Ed 上设置第 5 行（索引 4）高亮，got=%+v", st.Ed.LineBackgrounds)
+	// 1. 跳行高亮应直接作用于活跃挂载的窗格独占 editor.State，不挂临时 GutterMarks，淡出清零前后正文横坐标零位移。
+	ed := st.activeEditor()
+	if ed == nil || len(ed.LineBackgrounds) != 1 || ed.LineBackgrounds[0].First != 4 {
+		t.Fatalf("首帧应在活跃窗格编辑器上设置第 5 行（索引 4）高亮，ed=%v", ed)
 	}
-	if len(st.Ed.GutterMarks) != 0 {
-		t.Fatalf("跳行高亮不应挂载会改变 gutter 宽度的临时 GutterMarks，got=%+v", st.Ed.GutterMarks)
+	if len(ed.GutterMarks) != 0 {
+		t.Fatalf("跳行高亮不应挂载会改变 gutter 宽度的临时 GutterMarks，got=%+v", ed.GutterMarks)
 	}
-	initTextX := st.Ed.TextX()
-	initAlpha := st.Ed.LineBackgrounds[0].Color.A
+	initTextX := ed.TextX()
+	initAlpha := ed.LineBackgrounds[0].Color.A
 	if initAlpha <= 0 {
 		t.Fatalf("初始跳行高亮 alpha 应大于 0，got=%v", initAlpha)
 	}
 	// 推进到淡出中途（1400ms 停留 + 180ms 淡出）：高亮透明度应明显衰减。
 	tt.Advance(1580 * time.Millisecond)
-	if len(st.Ed.LineBackgrounds) != 1 || st.Ed.LineBackgrounds[0].Color.A >= initAlpha {
-		t.Fatalf("淡出中途 st.Ed 高亮 alpha 应衰减：init=%v cur=%+v", initAlpha, st.Ed.LineBackgrounds)
+	if len(ed.LineBackgrounds) != 1 || ed.LineBackgrounds[0].Color.A >= initAlpha {
+		t.Fatalf("淡出中途编辑器高亮 alpha 应衰减：init=%v cur=%+v", initAlpha, ed.LineBackgrounds)
 	}
 	// 推进超过总时长（1400+360ms）：高亮应彻底清除且编辑器正文起点 TextX 保持零位移。
 	tt.Advance(300 * time.Millisecond)
-	if st.RevealLine != 0 || len(st.Ed.LineBackgrounds) != 0 || len(st.Ed.GutterMarks) != 0 {
-		t.Fatalf("淡出结束后应清空 RevealLine 与 LineBackgrounds：line=%d bgs=%+v marks=%+v", st.RevealLine, st.Ed.LineBackgrounds, st.Ed.GutterMarks)
+	if st.RevealLine != 0 || len(ed.LineBackgrounds) != 0 || len(ed.GutterMarks) != 0 {
+		t.Fatalf("淡出结束后应清空 RevealLine 与 LineBackgrounds：line=%d bgs=%+v marks=%+v", st.RevealLine, ed.LineBackgrounds, ed.GutterMarks)
 	}
-	if gotTextX := st.Ed.TextX(); gotTextX != initTextX {
+	if gotTextX := ed.TextX(); gotTextX != initTextX {
 		t.Fatalf("跳行高亮淡出结束后正文横坐标不应位移：before=%v after=%v", initTextX, gotTextX)
 	}
 
-	// 2. jumpEditorToLine 跳行选区直接作用于活跃挂载的 st.Ed。
-	jumpEditorToLine(st.Ed, content, 20)
-	if got := st.Ed.SelectedText(); got != "line_20 := 20" {
+	// 2. jumpEditorToLine 跳行选区直接作用于活跃挂载的窗格编辑器。
+	jumpEditorToLine(ed, content, 20)
+	if got := ed.SelectedText(); got != "line_20 := 20" {
 		t.Fatalf("jumpEditorToLine(20) 应选中第 20 行内容，got=%q", got)
 	}
 
-	// 3. 刷新前 capturePreviewScroll 能从真实挂载的 st.Ed 捕获非零滚动位。
-	st.Ed.SetScrollY(240)
+	// 3. 刷新前 capturePreviewScroll 能从真实挂载的窗格编辑器捕获非零滚动位。
+	ed.SetScrollY(240)
 	tt.Frame()
-	if st.Ed.ScrollY() <= 0 {
-		t.Fatalf("挂载后的 st.Ed 应保持非零 ScrollY，got=%v", st.Ed.ScrollY())
+	if ed.ScrollY() <= 0 {
+		t.Fatalf("挂载后的窗格编辑器应保持非零 ScrollY，got=%v", ed.ScrollY())
 	}
 	capturePreviewScroll(st)
 	if st.PendingScrollY <= 0 {
-		t.Fatalf("capturePreviewScroll 应捕获活跃 st.Ed 的非零滚动位，got=%v", st.PendingScrollY)
+		t.Fatalf("capturePreviewScroll 应捕获活跃编辑器的非零滚动位，got=%v", st.PendingScrollY)
 	}
 
 	// 4. PDF 降级首页位图就绪后，previewBodyKey 因包含 hasBitmap 立刻从占位切换到位图渲染。
@@ -534,22 +532,12 @@ func TestPreviewCodeContextMenuAndStyle(t *testing.T) {
 			mode = "dark"
 		}
 		t.Run(mode, func(t *testing.T) {
-			ed := &editor.State{
-				Buffer:            buildPreviewEditorBuffer(filePath, content),
-				ReadOnly:          true,
-				SoftWrap:          true,
-				GutterPadding:     10,
-				Whitespace:        editor.WhitespaceNone,
-				NoStickyScroll:    true,
-				NoScrollPastEnd:   true,
-				NoScrollbarCarets: true,
-			}
 			st := &TabState{
 				Path:    filePath,
 				RelPath: "internal/tracker/tracker.go",
 				Mode:    ModeCode,
 				Text:    content,
-				Ed:      ed,
+				Buf:     buildPreviewEditorBuffer(filePath, content),
 				Wrap:    true,
 			}
 			a := &state.App{}
@@ -569,6 +557,10 @@ func TestPreviewCodeContextMenuAndStyle(t *testing.T) {
 			tt.SetDark(dark)
 			tt.SetLocale("zh-Hans")
 			tt.Frame()
+			ed := st.activeEditor()
+			if ed == nil {
+				t.Fatalf("%s 预览挂载后应创建活跃 editor.State", mode)
+			}
 			ed.Select(18, 42)
 			tt.Frame()
 
@@ -622,4 +614,247 @@ func TestPreviewCodeContextMenuAndStyle(t *testing.T) {
 			assertPreviewSignalHygiene(t, tt)
 		})
 	}
+}
+
+func TestPreviewDualPaneSharedBufferIndependentScrollSelectionWrapAndJump(t *testing.T) {
+	dir := t.TempDir()
+	filePath := filepath.Join(dir, "shared.go")
+	var b strings.Builder
+	b.WriteString("package shared\n")
+	for i := 2; i <= 100; i++ {
+		fmt.Fprintf(&b, "func fn%03d() int { return %d }\n", i, i)
+	}
+	content := b.String()
+	if err := os.WriteFile(filePath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	st := &TabState{
+		Path:    filePath,
+		RelPath: "shared.go",
+		Mode:    ModeCode,
+		Text:    content,
+		Buf:     buildPreviewEditorBuffer(filePath, content),
+		Wrap:    true,
+	}
+	a := &state.App{}
+	h := &Host{
+		PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme {
+			return &editor.Theme{Background: bg, Text: p.Ink}
+		},
+	}
+	h.setTabState(25, st)
+	ref := statewf.PanelTabRef{ID: 25, Kind: string(state.PanelPreview)}
+	palSig := ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0.5))
+
+	ttA := ui.NewTesterWith(func() {
+		theme.Bind(palSig)
+		BuildPreviewPane(a, h, ref)
+	}, 640, 420, ui.TesterOptions{ReduceMotion: true})
+	defer ttA.Close()
+	ttA.Frame()
+
+	ttB := ui.NewTesterWith(func() {
+		theme.Bind(palSig)
+		BuildPreviewPane(a, h, ref)
+	}, 640, 420, ui.TesterOptions{ReduceMotion: true})
+	defer ttB.Close()
+	ttB.Frame()
+
+	if len(st.mountedEds) != 2 {
+		t.Fatalf("双窗格并发挂载同一预览标签应各自持有独立 editor.State，got=%d", len(st.mountedEds))
+	}
+	edA, edB := st.mountedEds[0].ed, st.mountedEds[1].ed
+	if edA == edB || edA.Buffer != st.Buf || edB.Buffer != st.Buf {
+		t.Fatalf("双窗格应独占不同 editor.State 且共享同一 st.Buf：sameEd=%v sameBuf=(%v,%v)",
+			edA == edB, edA.Buffer == st.Buf, edB.Buffer == st.Buf)
+	}
+
+	// 1. 独立选区与独立滚动互不干扰（Select 会触发 revealFit 滚动到选区，因此先校验独立选区再设置滚动）。
+	edA.Select(0, len("package"))
+	edB.Select(len("package "), len("package shared"))
+	ttA.Frame()
+	ttB.Frame()
+	if edA.SelectedText() != "package" || edB.SelectedText() != "shared" {
+		t.Fatalf("双窗格选区应完全独立：a=%q b=%q", edA.SelectedText(), edB.SelectedText())
+	}
+	edA.SetScrollY(260)
+	ttA.Frame()
+	ttB.Frame()
+	if edA.ScrollY() <= 0 || edB.ScrollY() != 0 {
+		t.Fatalf("窗格 A 滚动不应干扰窗格 B：a=%v b=%v", edA.ScrollY(), edB.ScrollY())
+	}
+
+	// 2. 切换自动换行与主题通过响应式 Watch 原地同步两个窗格且不重建编辑器实例。
+	st.Wrap = false
+	a.PanelSignals().BumpPreview()
+	dark := theme.Compute(true, theme.AccentBlue, 0.5)
+	palSig.Set(dark)
+	ttA.Frame()
+	ttB.Frame()
+	if edA.SoftWrap || edB.SoftWrap {
+		t.Fatalf("切换 Wrap 后双窗格应原地关闭 SoftWrap：a=%v b=%v", edA.SoftWrap, edB.SoftWrap)
+	}
+	if edA.Theme.Background != dark.Shell || edB.Theme.Background != dark.Shell {
+		t.Fatalf("切换主题后双窗格应同步刷新深色主题")
+	}
+	if len(st.mountedEds) != 2 || st.mountedEds[0].ed != edA || st.mountedEds[1].ed != edB {
+		t.Fatal("切换 Wrap 与主题不得销毁重建双窗格的 editor.State 实例")
+	}
+
+	// 3. 跳行请求驱动双窗格同步跳转并亮起第 10 行高亮。
+	st.TargetLine = 10
+	st.JumpLine = 10
+	st.JumpGen++
+	st.RevealLine = 10
+	st.RevealAt = time.Time{}
+	a.PanelSignals().BumpPreview()
+	ttA.Frame()
+	ttB.Frame()
+	wantLine10 := "func fn010() int { return 10 }"
+	if edA.SelectedText() != wantLine10 || edB.SelectedText() != wantLine10 {
+		t.Fatalf("跳行后双窗格均应选中第 10 行：a=%q b=%q", edA.SelectedText(), edB.SelectedText())
+	}
+	if len(edA.LineBackgrounds) != 1 || edA.LineBackgrounds[0].First != 9 ||
+		len(edB.LineBackgrounds) != 1 || edB.LineBackgrounds[0].First != 9 {
+		t.Fatalf("跳行后双窗格均应挂载第 10 行高亮：a=%+v b=%+v", edA.LineBackgrounds, edB.LineBackgrounds)
+	}
+
+	// 4. 高亮淡出结束后，在 st.RevealAt 为零值前提下重复跳向同一行，双窗格高亮均应重新亮起。
+	fadeDur := previewRevealHold + previewRevealFade + 200*time.Millisecond
+	ttA.Advance(fadeDur)
+	ttB.Advance(fadeDur)
+	if st.RevealLine != 0 || !st.RevealAt.IsZero() || len(edA.LineBackgrounds) != 0 || len(edB.LineBackgrounds) != 0 {
+		t.Fatalf("高亮淡出后应清零状态与背景：line=%d at=%v a=%+v b=%+v",
+			st.RevealLine, st.RevealAt, edA.LineBackgrounds, edB.LineBackgrounds)
+	}
+	st.TargetLine = 10
+	st.JumpLine = 10
+	st.JumpGen++
+	st.RevealLine = 10
+	st.RevealAt = time.Time{}
+	a.PanelSignals().BumpPreview()
+	ttA.Frame()
+	ttB.Frame()
+	if len(edA.LineBackgrounds) != 1 || edA.LineBackgrounds[0].First != 9 ||
+		len(edB.LineBackgrounds) != 1 || edB.LineBackgrounds[0].First != 9 {
+		t.Fatalf("淡出后零 RevealAt 重复跳同一行应重新亮起双窗格高亮：a=%+v b=%+v", edA.LineBackgrounds, edB.LineBackgrounds)
+	}
+	assertPreviewSignalHygiene(t, ttA)
+	assertPreviewSignalHygiene(t, ttB)
+}
+
+func TestPreviewScrollReturnToTopPersistsZeroAcrossRemountAndSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	filePath := filepath.Join(dir, "scroll_top.go")
+	var b strings.Builder
+	b.WriteString("package scrolltop\n")
+	for i := 2; i <= 120; i++ {
+		fmt.Fprintf(&b, "func line%03d() int { return %d }\n", i, i)
+	}
+	content := b.String()
+	if err := os.WriteFile(filePath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	st := &TabState{
+		Path:    filePath,
+		RelPath: "scroll_top.go",
+		Mode:    ModeCode,
+		Text:    content,
+		Buf:     buildPreviewEditorBuffer(filePath, content),
+		Wrap:    true,
+	}
+	a := &state.App{}
+	h := &Host{
+		PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme {
+			return &editor.Theme{Background: bg, Text: p.Ink}
+		},
+	}
+	h.setTabState(26, st)
+	leaf := NewLeaf(a, h)
+	ref := statewf.PanelTabRef{ID: 26, Kind: string(state.PanelPreview)}
+	palSig := ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0.5))
+	mountedSig := ui.NewSignal(true)
+
+	tt := ui.NewTesterWith(func() {
+		theme.Bind(palSig)
+		ui.Show(mountedSig.Get, func() {
+			BuildPreviewPane(a, h, ref)
+		})
+	}, 640, 360, ui.TesterOptions{ReduceMotion: true})
+	defer tt.Close()
+	tt.Frame()
+
+	ed1 := st.activeEditor()
+	if ed1 == nil {
+		t.Fatal("首次挂载应创建预览编辑器实例")
+	}
+	// 1. 滚到 240 后卸载，末窗格应保存 PendingScrollY=240。
+	ed1.SetScrollY(240)
+	tt.Frame()
+	if ed1.ScrollY() != 240 {
+		t.Fatalf("首次滚动应定位到 240，got=%v", ed1.ScrollY())
+	}
+	mountedSig.Set(false)
+	tt.Frame()
+	if len(st.mountedEds) != 0 || st.PendingScrollY != 240 {
+		t.Fatalf("末窗格卸载应保存 PendingScrollY=240，mounted=%d pending=%v", len(st.mountedEds), st.PendingScrollY)
+	}
+
+	// 2. 重挂应恢复 240，并在挂载帧后清零 PendingScrollY 避免滞留。
+	mountedSig.Set(true)
+	tt.Frame()
+	tt.Frame()
+	ed2 := st.activeEditor()
+	if ed2 == nil || ed2.ScrollY() != 240 {
+		t.Fatalf("重挂后应恢复滚动位 240，ed=%v scrollY=%v", ed2, func() float64 {
+			if ed2 == nil {
+				return -1
+			}
+			return ed2.ScrollY()
+		}())
+	}
+	if st.PendingScrollY != 0 {
+		t.Fatalf("重挂消费 PendingScrollY 后应经 Post 清零，got=%v", st.PendingScrollY)
+	}
+
+	// 3. 用户滚回顶部 0 后卸载，PendingScrollY、Leaf.Snapshot 与再次重挂均必须保持 0。
+	ed2.SetScrollY(0)
+	tt.Frame()
+	mountedSig.Set(false)
+	tt.Frame()
+	if st.PendingScrollY != 0 {
+		t.Fatalf("滚回顶部卸载后 PendingScrollY 应无条件归零，got=%v", st.PendingScrollY)
+	}
+	assertSnapshotScrollZero := func(stage string) {
+		t.Helper()
+		snap, ok := leaf.Snapshot(26)
+		if !ok {
+			t.Fatalf("%s：Leaf.Snapshot(26) 应返回 true", stage)
+		}
+		var blob previewRestoreBlobV1
+		if err := json.Unmarshal(snap.RestoreBlob, &blob); err != nil {
+			t.Fatalf("%s：解码 Snapshot 失败：%v", stage, err)
+		}
+		if blob.ScrollY != 0 {
+			t.Fatalf("%s：Snapshot.ScrollY 应为 0，got=%v", stage, blob.ScrollY)
+		}
+	}
+	assertSnapshotScrollZero("卸载态")
+
+	mountedSig.Set(true)
+	tt.Frame()
+	tt.Frame()
+	ed3 := st.activeEditor()
+	if ed3 == nil || ed3.ScrollY() != 0 {
+		t.Fatalf("顶部卸载后再次重挂必须保持 0，不得回弹旧位：scrollY=%v", func() float64 {
+			if ed3 == nil {
+				return -1
+			}
+			return ed3.ScrollY()
+		}())
+	}
+	assertSnapshotScrollZero("再次重挂态")
+	assertPreviewSignalHygiene(t, tt)
 }

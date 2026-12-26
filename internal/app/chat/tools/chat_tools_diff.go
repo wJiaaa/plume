@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/runtime/wakeups"
 	"plume/internal/infra/locales"
 )
@@ -91,34 +92,35 @@ func clampLines(text string, limit int) (string, int) {
 	return strings.Join(lines[:limit], "\n"), len(lines) - limit
 }
 
-// buildInlineDiffState 为工具调用结果或审批卡构造高亮 DiffState：
-// 使用 editor.DiffBars（左缘实色增删条）与词级行内高亮，超过 600 行温和截断防卡顿。
-func buildInlineDiffState(path, oldText, newText string) (ds *editor.DiffState, fitContent bool) {
-	ds, fitContent, _ = buildInlineDiffStateWithClamp(path, oldText, newText)
-	return ds, fitContent
+// buildInlineDiffDoc 为工具调用结果或审批卡构造共享双侧缓冲区：超过 600 行温和截断防卡顿。
+func buildInlineDiffDoc(path, oldText, newText string) (doc *statewf.DiffDocument, fitContent bool) {
+	doc, fitContent, _ = buildInlineDiffDocWithClamp(path, oldText, newText)
+	return doc, fitContent
 }
 
-func buildInlineDiffStateWithClamp(path, oldText, newText string) (ds *editor.DiffState, fitContent bool, omitted int) {
+func buildInlineDiffDocWithClamp(path, oldText, newText string) (doc *statewf.DiffDocument, fitContent bool, omitted int) {
 	cOld, dropOld := clampLines(oldText, maxInlineDiffLines)
 	cNew, dropNew := clampLines(newText, maxInlineDiffLines)
 	omitted = max(dropOld, dropNew)
+	return statewf.NewDiffDocument(path, cOld, cNew), true, omitted
+}
 
-	oldBuf := editor.NewBuffer(cOld)
-	newBuf := editor.NewBuffer(cNew)
-	if lang := editor.LanguageFor(filepath.Base(path)); lang != nil {
-		oldBuf.SetLanguage(lang)
-		newBuf.SetLanguage(lang)
+// newInlineDiffState 基于共享 DiffDocument 为当前挂载窗格创建独占 *editor.DiffState，
+// 使用 editor.DiffBars（左缘实色增删条）与词级行内高亮。
+func newInlineDiffState(doc *statewf.DiffDocument) *editor.DiffState {
+	if doc == nil {
+		return nil
 	}
 	return &editor.DiffState{
-		Old:          oldBuf,
-		New:          newBuf,
+		Old:          doc.Old,
+		New:          doc.New,
 		Layout:       editor.DiffUnified,
 		Inline:       editor.DiffInlineWordAlt,
 		Indicators:   editor.DiffBars,
 		ContextLines: 3,
 		Wrap:         true,
 		FitContent:   true,
-	}, true, omitted
+	}
 }
 
 // parseReadToolOutput 解析 read 工具输出的 "%d: %s" 编号行和尾部省略说明，用于构造语法高亮 + 独立行号栏视图。

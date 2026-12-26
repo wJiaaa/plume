@@ -181,7 +181,7 @@ func TestReadOnlyEditorContextMenuActionsAndStyle(t *testing.T) {
 		t.Fatalf("点击「全选」应选中全文，got=%q want=%q", got, ed.Buffer.String())
 	}
 
-	// 3. 验证追加的业务菜单项可执行，且克隆同步保留新增样式字段。
+	// 3. 验证追加的业务菜单项可执行，且同 Buffer 的独立窗格 State 保持相同只读配置且互不干扰。
 	if err := tt.RightClick("代码编辑器"); err != nil {
 		t.Fatalf("第三次右键失败：%v", err)
 	}
@@ -194,9 +194,16 @@ func TestReadOnlyEditorContextMenuActionsAndStyle(t *testing.T) {
 	if !extraClicked {
 		t.Fatal("追加的右键菜单项回调未触发")
 	}
-	cloned := cloneEditorState(ed)
-	if cloned.GutterPadding != 10 || cloned.Whitespace != editor.WhitespaceNone || !cloned.NoStickyScroll || !cloned.NoScrollbarCarets {
-		t.Fatalf("cloneEditorState 未保留只读编辑器样式配置：%+v", cloned)
+	peer := &editor.State{
+		Buffer:            ed.Buffer,
+		ReadOnly:          ed.ReadOnly,
+		GutterPadding:     ed.GutterPadding,
+		Whitespace:        ed.Whitespace,
+		NoStickyScroll:    ed.NoStickyScroll,
+		NoScrollbarCarets: ed.NoScrollbarCarets,
+	}
+	if peer.Buffer != ed.Buffer || peer.GutterPadding != 10 || peer.Whitespace != editor.WhitespaceNone || !peer.NoStickyScroll || !peer.NoScrollbarCarets {
+		t.Fatalf("共享 Buffer 的独立窗格 State 应保留只读编辑器样式配置：%+v", peer)
 	}
 	if len(tt.Untracked()) > 0 || len(tt.OwnedWrites()) > 0 || len(tt.StaticEffects()) > 0 {
 		t.Fatalf("只读编辑器右键菜单存在响应式告警：untracked=%v ownedWrites=%v staticEffects=%v",
@@ -251,12 +258,27 @@ func TestDiffViewRemountsCleanlyAcrossLayoutSwitch(t *testing.T) {
 	refTT.Frame()
 	wantUnifiedPix := append([]byte(nil), refTT.Image().Pix...)
 
-	// 待测：先以 DiffSplit 挂载（含主窗格 + 并发副窗格克隆），再经 RefreshDiffState + SyncDiffClones 切 DiffUnified 与切回 DiffSplit。
-	srcDS := makeDS(editor.DiffSplit)
-	var cloneDS *editor.DiffState
+	// 待测：两个独立窗格共享同一对 Old/New Buffer，各自持有独占 *editor.DiffState，
+	// 先以 DiffSplit 挂载，再经 RefreshDiffState 切 DiffUnified 与切回 DiffSplit。
+	sharedOld := editor.NewBuffer(oldB.String())
+	sharedNew := editor.NewBuffer(newB.String())
+	makeSharedDS := func(layout editor.DiffLayout) *editor.DiffState {
+		return &editor.DiffState{
+			Old:          sharedOld,
+			New:          sharedNew,
+			Layout:       layout,
+			Wrap:         true,
+			ContextLines: 3,
+			FitContent:   true,
+			Theme:        th,
+			Font:         editor.Font{Family: "monospace", Size: 12},
+			LineHeight:   1.5,
+		}
+	}
+	primaryDS := makeSharedDS(editor.DiffSplit)
+	peerDS := makeSharedDS(editor.DiffSplit)
 	tt := ui.NewTester(func() {
-		primary := AcquireDiffState("kit-layout-primary", srcDS)
-		DiffView(primary).Key("kit-layout-primary").Style(s.Width(s.Fill))
+		DiffView(primaryDS).Key("kit-layout-primary").Style(s.Width(s.Fill))
 	}, 480, 640)
 	defer tt.Close()
 	tt.SetLocale("en")
@@ -264,31 +286,29 @@ func TestDiffViewRemountsCleanlyAcrossLayoutSwitch(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	ttClone := ui.NewTester(func() {
-		cloneDS = AcquireDiffState("kit-layout-clone", srcDS)
-		DiffView(cloneDS).Key("kit-layout-clone").Style(s.Width(s.Fill))
+	ttPeer := ui.NewTester(func() {
+		DiffView(peerDS).Key("kit-layout-peer").Style(s.Width(s.Fill))
 	}, 480, 640)
-	defer ttClone.Close()
-	ttClone.SetLocale("en")
-	ttClone.SetDark(true)
-	ttClone.Frame()
-	ttClone.Frame()
+	defer ttPeer.Close()
+	ttPeer.SetLocale("en")
+	ttPeer.SetDark(true)
+	ttPeer.Frame()
+	ttPeer.Frame()
 
 	if !tt.HasText("Old text") || !tt.HasText("New text") {
 		t.Fatalf("初始 DiffSplit 应同时挂载旧/新双侧编辑器，texts=%q", tt.Texts())
 	}
-	if cloneDS == nil || cloneDS == srcDS || !ttClone.HasText("Old text") {
-		t.Fatalf("并发副窗格应隔离克隆并以 DiffSplit 挂载，clone=%p src=%p texts=%q", cloneDS, srcDS, ttClone.Texts())
+	if !ttPeer.HasText("Old text") || !ttPeer.HasText("New text") {
+		t.Fatalf("共享 Buffer 的第二窗格应以 DiffSplit 挂载，texts=%q", ttPeer.Texts())
 	}
 
-	// 1. DiffSplit -> DiffUnified：必须卸载旧侧编辑器与中缝，像素与直接挂载 Unified 逐字节一致。
-	srcDS.Layout = editor.DiffUnified
-	RefreshDiffState(srcDS)
-	SyncDiffClones(srcDS)
+	// 1. 仅将主窗格从 DiffSplit -> DiffUnified：主窗格必须卸载旧侧与中缝且逐字节对齐基线，第二窗格保持 DiffSplit 互不干扰。
+	primaryDS.Layout = editor.DiffUnified
+	RefreshDiffState(primaryDS)
 	tt.Frame()
 	tt.Frame()
-	ttClone.Frame()
-	ttClone.Frame()
+	ttPeer.Frame()
+	ttPeer.Frame()
 
 	if tt.HasText("Old text") || !tt.HasText("New text") {
 		t.Fatalf("切回 DiffUnified 后不应残留旧侧编辑器，texts=%q", tt.Texts())
@@ -296,26 +316,35 @@ func TestDiffViewRemountsCleanlyAcrossLayoutSwitch(t *testing.T) {
 	if !bytes.Equal(tt.Image().Pix, wantUnifiedPix) {
 		t.Fatal("DiffSplit 切回 DiffUnified 后像素与直接挂载 DiffUnified 不一致（疑似残留旧侧编辑器或中缝重叠）")
 	}
-	if ttClone.HasText("Old text") || !bytes.Equal(ttClone.Image().Pix, wantUnifiedPix) {
-		t.Fatalf("SyncDiffClones 同步切回 DiffUnified 后副窗格像素/结构异常，texts=%q", ttClone.Texts())
+	if !ttPeer.HasText("Old text") || !ttPeer.HasText("New text") {
+		t.Fatalf("主窗格切换布局不应破坏共享 Buffer 的第二窗格 DiffSplit 态，texts=%q", ttPeer.Texts())
 	}
 
-	// 2. DiffUnified -> DiffSplit：必须重新挂载旧侧编辑器（不得出现左半边空白）。
-	srcDS.Layout = editor.DiffSplit
-	RefreshDiffState(srcDS)
-	SyncDiffClones(srcDS)
+	// 2. 第二窗格也切到 DiffUnified，像素同样逐字节一致；随后双窗格再切回 DiffSplit。
+	peerDS.Layout = editor.DiffUnified
+	RefreshDiffState(peerDS)
+	ttPeer.Frame()
+	ttPeer.Frame()
+	if ttPeer.HasText("Old text") || !bytes.Equal(ttPeer.Image().Pix, wantUnifiedPix) {
+		t.Fatalf("第二窗格切回 DiffUnified 后像素/结构异常，texts=%q", ttPeer.Texts())
+	}
+
+	primaryDS.Layout = editor.DiffSplit
+	peerDS.Layout = editor.DiffSplit
+	RefreshDiffState(primaryDS)
+	RefreshDiffState(peerDS)
 	tt.Frame()
 	tt.Frame()
-	ttClone.Frame()
-	ttClone.Frame()
+	ttPeer.Frame()
+	ttPeer.Frame()
 
 	if !tt.HasText("Old text") || !tt.HasText("New text") {
 		t.Fatalf("切回 DiffSplit 后应重新挂载旧侧编辑器，texts=%q", tt.Texts())
 	}
-	if !ttClone.HasText("Old text") || !ttClone.HasText("New text") {
-		t.Fatalf("副窗格切回 DiffSplit 后应重新挂载旧侧编辑器，texts=%q", ttClone.Texts())
+	if !ttPeer.HasText("Old text") || !ttPeer.HasText("New text") {
+		t.Fatalf("第二窗格切回 DiffSplit 后应重新挂载旧侧编辑器，texts=%q", ttPeer.Texts())
 	}
-	for name, cur := range map[string]*ui.Tester{"primary": tt, "clone": ttClone} {
+	for name, cur := range map[string]*ui.Tester{"primary": tt, "peer": ttPeer} {
 		if len(cur.Untracked()) > 0 || len(cur.OwnedWrites()) > 0 || len(cur.StaticEffects()) > 0 {
 			t.Fatalf("%s 布局切换存在响应式诊断异常：untracked=%v ownedWrites=%v staticEffects=%v",
 				name, cur.Untracked(), cur.OwnedWrites(), cur.StaticEffects())

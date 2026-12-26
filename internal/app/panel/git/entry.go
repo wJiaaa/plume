@@ -16,7 +16,6 @@ import (
 
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -432,13 +431,22 @@ func (a *view) wireGitDiffComments(tabID int, st *TabState, item gitutil.DiffIte
 		return
 	}
 	clearSel := func() {
-		ds.SetSelectedLines(editor.DiffLineRange{}, false)
-		if entry != nil && entry.DiffState != nil && entry.DiffState != ds {
-			entry.DiffState.SetSelectedLines(editor.DiffLineRange{}, false)
+		clearedSelf := false
+		if entry != nil {
+			for _, mounted := range entry.mountedDiffs {
+				if mounted == nil {
+					continue
+				}
+				if mounted == ds {
+					clearedSelf = true
+				}
+				mounted.SetSelectedLines(editor.DiffLineRange{}, false)
+				mounted.Refresh()
+			}
 		}
-		ds.Refresh()
-		if entry != nil && entry.DiffState != nil {
-			kit.SyncDiffClones(entry.DiffState)
+		if !clearedSelf {
+			ds.SetSelectedLines(editor.DiffLineRange{}, false)
+			ds.Refresh()
 		}
 	}
 	openDraft := func(r editor.DiffLineRange) {

@@ -19,6 +19,7 @@ import (
 	_ "golang.org/x/image/webp"
 
 	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 )
@@ -102,27 +103,14 @@ func decodeGitDiffBitmap(raw []byte) (bmp *ui.Bitmap, w, h int) {
 	return b, iw, ih
 }
 
-func buildGitEditorDiff(path string, detail gitutil.FileDiffDetail) (*editor.DiffState, bool) {
+func buildGitDiffDoc(path string, detail gitutil.FileDiffDetail) (*statewf.DiffDocument, bool) {
 	if detail.Binary || detail.IsDir || (detail.OldText == "" && detail.NewText == "") {
 		return nil, true
 	}
-	oldBuf := editor.NewBuffer(detail.OldText)
-	newBuf := editor.NewBuffer(detail.NewText)
-	if lang := editor.LanguageFor(filepath.Base(path)); lang != nil {
-		oldBuf.SetLanguage(lang)
-		newBuf.SetLanguage(lang)
-	}
-	ds := &editor.DiffState{
-		Old:          oldBuf,
-		New:          newBuf,
-		Inline:       editor.DiffInlineWordAlt,
-		Indicators:   editor.DiffBars,
-		ContextLines: 3,
-	}
+	doc := statewf.NewDiffDocument(path, detail.OldText, detail.NewText)
+	ds := &editor.DiffState{Old: doc.Old, New: doc.New}
 	added, deleted := ds.Stats()
-	fit := added+deleted <= 1200
-	ds.FitContent = fit
-	return ds, fit
+	return doc, added+deleted <= 1200
 }
 
 func (a *view) loadGitChangeDiff(st *TabState, change gitutil.FileChange, staged bool) {

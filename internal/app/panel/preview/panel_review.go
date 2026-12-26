@@ -3,7 +3,6 @@ package preview
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -70,7 +69,7 @@ func (a *view) openReviewPanel(sessionID, cwd, turnKey, title, singleFile string
 	st := &ReviewTabState{
 		Owner: owner, Visible: true,
 		SessionID: sessionID, CWD: cwd, Title: title, SingleFile: singleFile, TurnKey: turnKey,
-		Summary: sum, OpenFiles: openFiles, DiffStates: map[string]*editor.DiffState{}, Undoing: undoing,
+		Summary: sum, OpenFiles: openFiles, DiffDocs: map[string]*statewf.DiffDocument{}, Undoing: undoing,
 	}
 	a.host.setReviewState(ref.ID, st)
 	a.notifyPersistNeeded(ref.ID)
@@ -131,8 +130,8 @@ func (a *view) buildReviewPane(ref statewf.PanelTabRef) {
 			if st.OpenFiles == nil {
 				st.OpenFiles = map[string]bool{}
 			}
-			if st.DiffStates == nil {
-				st.DiffStates = map[string]*editor.DiffState{}
+			if st.DiffDocs == nil {
+				st.DiffDocs = map[string]*statewf.DiffDocument{}
 			}
 			a.renderReviewContent(tabID, st, canSplitMemo, ctxMenu)
 		})
@@ -413,13 +412,16 @@ func reviewStatusBadge(f filechanges.ChangedFile, p theme.Palette) (string, s.Co
 }
 
 func (a *view) buildReviewDiffBody(tabID int, st *ReviewTabState, f filechanges.ChangedFile, rowKey string, canSplitMemo *ui.Memo[bool]) {
-	c, pal := ui.Current(), theme.Reader()
+	pal := theme.Reader()
 	if f.IsImage {
 		a.buildReviewImageDiffBody(st, f, rowKey)
 		return
 	}
-	ds := st.DiffStates[f.Path]
-	if ds == nil {
+	if st.DiffDocs == nil {
+		st.DiffDocs = map[string]*statewf.DiffDocument{}
+	}
+	doc := st.DiffDocs[f.Path]
+	if doc == nil {
 		oldText, newText := "", ""
 		if f.Before != nil {
 			oldText = *f.Before
@@ -427,14 +429,18 @@ func (a *view) buildReviewDiffBody(tabID int, st *ReviewTabState, f filechanges.
 		if f.After != nil {
 			newText = *f.After
 		}
-		oldBuf, newBuf := editor.NewBuffer(oldText), editor.NewBuffer(newText)
-		if lang := editor.LanguageFor(filepath.Base(f.Path)); lang != nil {
-			oldBuf.SetLanguage(lang)
-			newBuf.SetLanguage(lang)
-		}
-		ds = &editor.DiffState{Old: oldBuf, New: newBuf, Inline: editor.DiffInlineWordAlt, ContextLines: 3, FitContent: true}
-		st.DiffStates[f.Path] = ds
+		doc = statewf.NewDiffDocument(f.Path, oldText, newText)
+		st.DiffDocs[f.Path] = doc
 	}
+	ds := &editor.DiffState{
+		Old:          doc.Old,
+		New:          doc.New,
+		Inline:       editor.DiffInlineWordAlt,
+		ContextLines: 3,
+		FitContent:   true,
+	}
+	st.attachDiff(f.Path, ds)
+	ui.OnCleanup(func() { st.detachDiff(f.Path, ds) })
 	applyDS := func(curP theme.Palette, canSplit bool) {
 		ds.Layout = editor.DiffUnified
 		if canSplit && a.app.Prefs.DiffSplit() && !f.IsNew && !f.IsDeleted {
@@ -451,7 +457,6 @@ func (a *view) buildReviewDiffBody(tabID int, st *ReviewTabState, f filechanges.
 		applyDS(pal.Peek(), canSplitMemo.Peek())
 		return struct{}{}
 	})
-	mountedDS := kit.AcquireDiffState(fmt.Sprintf("win-%p-review-%d-%s", c, tabID, f.Path), ds)
 	panelRev := a.app.PanelSignals().PreviewRev
 	firstSync := true
 	type reviewDiffKey struct {
@@ -486,7 +491,6 @@ func (a *view) buildReviewDiffBody(tabID int, st *ReviewTabState, f filechanges.
 		}
 		applyDS(cur.palette, cur.canSplit)
 		kit.RefreshDiffState(ds)
-		kit.SyncDiffClones(ds)
 	})
 	ui.Column().Key(rowKey+"-body").Style(s.Width(s.Fill), s.Background(func() s.Color {
 		curP := pal.Get()
@@ -515,7 +519,7 @@ func (a *view) buildReviewDiffBody(tabID int, st *ReviewTabState, f filechanges.
 				}
 			})
 		}
-		kit.DiffView(mountedDS).Key(rowKey + "-diff").Style(s.Width(s.Fill))
+		kit.DiffView(ds).Key(rowKey + "-diff").Style(s.Width(s.Fill))
 	})
 }
 

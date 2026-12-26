@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
@@ -137,10 +136,10 @@ func TestGitLeafRestoreSnapshotSetVisibleAndDispose(t *testing.T) {
 	st1.SilentFetching = true
 	st1.SilentFetchCancel = func() { silentCanceled2 = true }
 	diffEntry := &DiffEntry{
-		DiffState: &editor.DiffState{},
-		OldImage:  ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 4, 4))),
-		NewImage:  ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 4, 4))),
-		Gen:       3,
+		DiffDoc:  &statewf.DiffDocument{},
+		OldImage: ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 4, 4))),
+		NewImage: ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 4, 4))),
+		Gen:      3,
 	}
 	st1.DiffCache["u:a.go"] = diffEntry
 	st1.changesCache.stagedItems = []gitutil.DiffItem{{Path: "a.go"}}
@@ -157,8 +156,8 @@ func TestGitLeafRestoreSnapshotSetVisibleAndDispose(t *testing.T) {
 	if st1.Gen <= prevGen || st1.HistoryGen <= prevHistGen || st1.BranchesGen <= prevBrGen || st1.CompareGen <= prevCmpGen {
 		t.Fatal("Dispose(10) 应递增全部异步世代号")
 	}
-	if diffEntry.DiffState != nil || diffEntry.OldImage != nil || diffEntry.NewImage != nil || diffEntry.Gen <= 3 {
-		t.Fatalf("Dispose(10) 应释放 DiffEntry 中的 DiffState 与位图并递增世代号：%+v", diffEntry)
+	if diffEntry.DiffDoc != nil || diffEntry.OldImage != nil || diffEntry.NewImage != nil || diffEntry.Gen <= 3 {
+		t.Fatalf("Dispose(10) 应释放 DiffEntry 中的 DiffDoc 与位图并递增世代号：%+v", diffEntry)
 	}
 	if len(st1.changesCache.stagedItems) != 0 || len(h.diffDrafts) != 0 {
 		t.Fatal("Dispose(10) 应重置 changesCache 并清理仓库 diffDrafts")

@@ -68,7 +68,7 @@ func BuildDeliveryCard(a *state.App, h *Host, view *state.SessionView, turnKey s
 				entry.Signature = pre.Signature
 				entry.SessionID = view.Id
 				entry.CWD = cwd
-				entry.PreviewDiff = nil
+				entry.PreviewDiffDoc = nil
 				if h != nil && h.SyncDeliveryReviewSummary != nil && len(entry.Summary.Files) > 0 {
 					if cur := ui.Current(); cur != nil {
 						cur.Post(func() { hydrateRestoredReviewPanels(a, h, cacheKey, entry) })
@@ -79,7 +79,7 @@ func BuildDeliveryCard(a *state.App, h *Host, view *state.SessionView, turnKey s
 		if entry.Signature != sig {
 			if !a.RT.HasDispatch() {
 				entry.Summary, entry.Signature, entry.PendingSig = mgr.CollectTurnSummary(view.Id, cwd, refs), sig, ""
-				entry.SessionID, entry.CWD, entry.PreviewDiff = view.Id, cwd, nil
+				entry.SessionID, entry.CWD, entry.PreviewDiffDoc = view.Id, cwd, nil
 				a.AgentRuntime.Workflow.Delivery.StorePrewarmed(view.Id, contentKey, sig, entry.Summary)
 				hydrateRestoredReviewPanels(a, h, cacheKey, entry)
 			} else if entry.PendingSig != sig {
@@ -94,7 +94,7 @@ func BuildDeliveryCard(a *state.App, h *Host, view *state.SessionView, turnKey s
 							return
 						}
 						entry.Summary, entry.Signature, entry.PendingSig = collected, sig, ""
-						entry.SessionID, entry.CWD, entry.PreviewDiff = sid, cwd, nil
+						entry.SessionID, entry.CWD, entry.PreviewDiffDoc = sid, cwd, nil
 						a.AgentRuntime.Workflow.Delivery.StorePrewarmed(sid, contentKey, sig, collected)
 						hydrateRestoredReviewPanels(a, h, cacheKey, entry)
 						a.ViewSignal(sid, view).BumpMessages()

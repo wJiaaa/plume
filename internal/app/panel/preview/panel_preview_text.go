@@ -1,4 +1,4 @@
-// panel_preview_text.go 负责文本/大文本流式首尾窗口读取、二进制嗅探、UTF-8 边界对齐与超长行高亮保护。
+// panel_preview_text.go 负责文本/大文本流式首尾窗口读取、二进制嗅探、UTF-8 边界对齐、跳行高亮与超长行保护。
 package preview
 
 import (
@@ -6,12 +6,22 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/tokens/theme"
+)
+
+const (
+	previewRevealHold     = 1400 * time.Millisecond // 跳行高亮停留时长（对齐 Electron .cm-file-reveal 1400ms）
+	previewRevealFade     = 360 * time.Millisecond  // 跳行高亮淡出时长
+	previewRevealStep     = 16 * time.Millisecond   // 跳行淡出定时器步进周期
+	previewRevealMaxAlpha = float32(0.18)           // 跳行强调底色透明度
 )
 
 const (
@@ -390,4 +400,111 @@ func hasLongLine(text string, maxLineBytes int) bool {
 		}
 	}
 	return false
+}
+
+// bindPreviewRevealHighlight 为当前窗格独占的只读编辑器绑定跳行强调高亮淡出控制器
+// （停留 1.4s 后平滑淡出，减弱动效时到期瞬清）。
+// 因为 MyGo 的非圆点 GutterMark 会动态撑宽行号槽并在清空时收缩，所以跳行提示仅使用 LineBackgrounds，避免淡出后整页代码向左跳动。
+func (a *view) bindPreviewRevealHighlight(st *TabState, ed *editor.State, pal ui.Reader[theme.Palette]) func() {
+	cur := ui.Current()
+	buf := st.Buf
+	var cancel func()
+	alive := true
+	lastLine := -1
+	var lastAt time.Time
+
+	stopTimer := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+	}
+	ui.OnCleanup(func() {
+		alive = false
+		stopTimer()
+	})
+
+	computeAlpha := func(t time.Time) (alpha float32, wait time.Duration, done bool) {
+		reduced := a.app.ReduceMotion() || pal.Peek().Reduced
+		elapsed := max(time.Duration(0), t.Sub(st.RevealAt))
+		if (reduced && elapsed >= previewRevealHold) || (!reduced && elapsed >= previewRevealHold+previewRevealFade) {
+			return 0, 0, true
+		}
+		if elapsed < previewRevealHold {
+			return previewRevealMaxAlpha, previewRevealHold - elapsed, false
+		}
+		progress := float32(elapsed-previewRevealHold) / float32(previewRevealFade)
+		return previewRevealMaxAlpha * max(float32(0), 1-progress), previewRevealStep, false
+	}
+
+	return func() {
+		if !alive || st == nil || ed == nil || st.Buf != buf {
+			return
+		}
+		if st.RevealLine <= 0 || st.TextSlice == SliceTail {
+			stopTimer()
+			lastLine, lastAt = 0, time.Time{}
+			st.RevealLine = 0
+			st.RevealAt = time.Time{}
+			ed.LineBackgrounds = nil
+			return
+		}
+		lineIdx := st.RevealLine - 1
+		if ed.Buffer != nil && lineIdx >= ed.Buffer.LineCount() {
+			stopTimer()
+			lastLine, lastAt = 0, time.Time{}
+			st.RevealLine = 0
+			st.RevealAt = time.Time{}
+			ed.LineBackgrounds = nil
+			return
+		}
+		now := cur.Now()
+		if st.RevealAt.IsZero() {
+			st.RevealAt = now
+		}
+		if st.RevealLine == lastLine && st.RevealAt.Equal(lastAt) {
+			return
+		}
+		stopTimer()
+		lastLine, lastAt = st.RevealLine, st.RevealAt
+
+		alpha, wait, done := computeAlpha(now)
+		if done {
+			st.RevealLine = 0
+			st.RevealAt = time.Time{}
+			lastLine, lastAt = 0, time.Time{}
+			ed.LineBackgrounds = nil
+			return
+		}
+		ed.LineBackgrounds = []editor.LineBackground{{First: lineIdx, Last: lineIdx, Color: pal.Peek().Accent.Alpha(alpha)}}
+
+		var step func(time.Duration)
+		step = func(d time.Duration) {
+			cancel = cur.After(d, func() {
+				cancel = nil
+				if !alive || st.Buf != buf {
+					return
+				}
+				if st.RevealLine <= 0 {
+					lastLine, lastAt = 0, time.Time{}
+					ed.LineBackgrounds = nil
+					ed.Refresh()
+					return
+				}
+				a2, nextWait, finished := computeAlpha(cur.Now())
+				if finished {
+					st.RevealLine = 0
+					st.RevealAt = time.Time{}
+					lastLine, lastAt = 0, time.Time{}
+					ed.LineBackgrounds = nil
+					ed.Refresh()
+					return
+				}
+				ed.LineBackgrounds = []editor.LineBackground{{First: lineIdx, Last: lineIdx, Color: pal.Peek().Accent.Alpha(a2)}}
+				ed.Refresh()
+				step(nextWait)
+			})
+		}
+		step(wait)
+	}
 }

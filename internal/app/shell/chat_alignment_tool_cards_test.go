@@ -162,14 +162,14 @@ func TestToolOutputCopyButtonClearsScrollbarAndReadWraps(t *testing.T) {
 	readLongTC := v.Messages[1].ToolCalls[1]
 	readWideTC := v.Messages[1].ToolCalls[2]
 	readSmallTC := v.Messages[1].ToolCalls[3]
-	if readLongTC.ReadEdState == nil || !readLongTC.ReadEdState.SoftWrap {
-		t.Fatalf("长文件 read 视图应开启 SoftWrap：state=%+v", readLongTC.ReadEdState)
+	if readLongTC.ReadEdBuf == nil || readLongTC.ReadPreviewBuf == nil {
+		t.Fatalf("长文件 read 视图应构造共享全文与预览 Buffer：full=%v preview=%v", readLongTC.ReadEdBuf != nil, readLongTC.ReadPreviewBuf != nil)
 	}
-	if readWideTC.ReadEdState == nil || !readWideTC.ReadEdState.SoftWrap {
-		t.Fatalf("超长单行 read 视图应开启 SoftWrap：state=%+v", readWideTC.ReadEdState)
+	if readWideTC.ReadEdBuf == nil {
+		t.Fatal("超长单行 read 视图应构造共享 Buffer")
 	}
-	if readSmallTC.ReadEdState == nil || !readSmallTC.ReadEdState.SoftWrap {
-		t.Fatalf("短文件 read 视图应开启 SoftWrap：state=%+v", readSmallTC.ReadEdState)
+	if readSmallTC.ReadEdBuf == nil || readSmallTC.ReadPreviewBuf != nil {
+		t.Fatalf("短文件 read 视图应仅构造全文 Buffer：full=%v preview=%v", readSmallTC.ReadEdBuf != nil, readSmallTC.ReadPreviewBuf != nil)
 	}
 	if !h.tester.HasText("展开全部（共 30 行）") {
 		t.Fatalf("30 行 read 文件默认应折叠预览并展示「展开全部（共 30 行）」，画面上是 %q", h.tester.Texts())

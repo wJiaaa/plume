@@ -507,8 +507,8 @@ func TestMultiStepToolGroupCardsApprovalAndPersistence(t *testing.T) {
 	h.applyUntil("审批卡出现", func() bool { return len(h.app.AgentRuntime.Approvals) == 1 })
 	h.settle()
 
-	if h.app.AgentRuntime.Approvals[0].DiffState == nil {
-		t.Fatal("edit 审批卡应内嵌 editor.DiffState 预览")
+	if h.app.AgentRuntime.Approvals[0].DiffDoc == nil {
+		t.Fatal("edit 审批卡应内嵌共享 DiffDocument 预览")
 	}
 	if !h.tester.HasText("允许一次") || !h.tester.HasText("拒绝") {
 		t.Fatalf("审批卡应显示允许/拒绝按钮，画面上是 %q", h.tester.Texts())
@@ -558,8 +558,8 @@ func TestMultiStepToolGroupCardsApprovalAndPersistence(t *testing.T) {
 	if editEntry == nil {
 		t.Fatal("找不到 edit 工具调用记录")
 	}
-	if editEntry.DiffState == nil {
-		t.Fatal("点击展开单次 edit 工具组应直接构造内嵌 DiffState")
+	if editEntry.DiffDoc == nil {
+		t.Fatal("点击展开单次 edit 工具组应直接构造共享 DiffDocument")
 	}
 
 	// 模拟重启从 SQLite 重新加载会话：tool_result 不应画成用户气泡，工具组卡片保留完整 diff。

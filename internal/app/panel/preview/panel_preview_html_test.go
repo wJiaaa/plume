@@ -61,8 +61,8 @@ func TestPreviewHTMLModeTogglePersistenceAndFallback(t *testing.T) {
 	tabID := ids[0]
 	st := h.tabState(tabID)
 	drainPreviewQueueUntil(t, uiQueue, func() bool { return !st.Loading })
-	if st.Mode != ModeHTML || st.ShowSource || st.Ed == nil {
-		t.Fatalf(".html 应默认加载为 ModeHTML 预览态且备好源码缓冲区：mode=%v showSource=%v ed=%v", st.Mode, st.ShowSource, st.Ed != nil)
+	if st.Mode != ModeHTML || st.ShowSource || st.Buf == nil {
+		t.Fatalf(".html 应默认加载为 ModeHTML 预览态且备好源码缓冲区：mode=%v showSource=%v buf=%v", st.Mode, st.ShowSource, st.Buf != nil)
 	}
 	if _, modeName, ok := InspectContext(h, tabID); !ok || modeName != "html" {
 		t.Fatalf("InspectContext 应返回 mode=html，got=(%q, %v)", modeName, ok)
@@ -129,7 +129,11 @@ func TestPreviewHTMLModeTogglePersistenceAndFallback(t *testing.T) {
 	}
 
 	// 4. Snapshot 与 Restore 往返保留 showSource 与源码滚动偏移。
-	st.Ed.SetScrollY(196)
+	activeEd := st.activeEditor()
+	if activeEd == nil {
+		t.Fatal("切到 HTML 源码模式后应挂载活跃窗格编辑器")
+	}
+	activeEd.SetScrollY(196)
 	tt.Frame()
 	leaf := NewLeaf(a, h)
 	snap, ok := leaf.Snapshot(tabID)
@@ -355,11 +359,18 @@ func TestPreviewHTMLLargeFileJumpToLineAndExternalOpen(t *testing.T) {
 	}
 
 	OpenFilePreviewAtLine(a, h, smallHTML, 3)
-	if !smallSt.ShowSource || smallSt.RevealLine != 3 {
-		t.Fatalf("对已打开的 HTML 跳行应自动切到源码并记录 RevealLine=3：showSource=%v reveal=%d", smallSt.ShowSource, smallSt.RevealLine)
+	if !smallSt.ShowSource || smallSt.RevealLine != 3 || smallSt.TargetLine != 3 {
+		t.Fatalf("对已打开的 HTML 跳行应自动切到源码并记录 RevealLine/TargetLine=3：showSource=%v reveal=%d target=%d",
+			smallSt.ShowSource, smallSt.RevealLine, smallSt.TargetLine)
 	}
-	if got := smallSt.Ed.SelectedText(); got != "<body><h1>Line3</h1></body>" {
-		t.Fatalf("跳行应选中第 3 行内容，got=%q", got)
+	smallRef := statewf.PanelTabRef{ID: smallID, Kind: string(state.PanelPreview), Owner: smallSt.Owner}
+	smallTT := ui.NewTester(func() {
+		BuildPreviewPane(a, h, smallRef)
+	}, 640, 320)
+	defer smallTT.Close()
+	smallTT.Frame()
+	if ed := smallSt.activeEditor(); ed == nil || ed.SelectedText() != "<body><h1>Line3</h1></body>" {
+		t.Fatalf("跳行挂载后应选中第 3 行内容，ed=%v", ed)
 	}
 
 	// 3. HTML 预览态默认应用打开（浏览器），源码态优先代码编辑器。

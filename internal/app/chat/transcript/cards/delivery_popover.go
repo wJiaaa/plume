@@ -67,7 +67,7 @@ func (d *deliveryHoverCtrl) dispose() {
 	if d.entry != nil {
 		d.entry.PreviewPath = ""
 		d.entry.PreviewFocus = false
-		d.entry.PreviewDiff = nil
+		d.entry.PreviewDiffDoc = nil
 	}
 }
 
@@ -237,10 +237,9 @@ func attachDeliveryPreviewCard(
 
 func prepareDeliveryDiffPayload(
 	ctx *deliveryCardCtx,
-	idx int,
 	f filechanges.ChangedFile,
 	curP theme.Palette,
-) (ds, mountedDS *editor.DiffState, imgDiff *statewf.ReviewImageDiff) {
+) (mountedDS *editor.DiffState, imgDiff *statewf.ReviewImageDiff) {
 	entry := ctx.entry
 	wantKey := f.Path + ":" + entry.Signature
 	if f.IsImage {
@@ -263,36 +262,36 @@ func prepareDeliveryDiffPayload(
 			}
 			entry.PreviewImages[wantKey] = imgDiff
 		}
-		return nil, nil, imgDiff
+		return nil, imgDiff
 	}
 
-	if entry.PreviewDiff == nil || ctx.ctrl.diffCacheKey != wantKey {
-		entry.PreviewDiff = buildCompactDiffState(f)
+	if entry.PreviewDiffDoc == nil || ctx.ctrl.diffCacheKey != wantKey {
+		entry.PreviewDiffDoc = buildCompactDiffDoc(f)
 		ctx.ctrl.diffCacheKey = wantKey
 	}
-	ds = entry.PreviewDiff
+	doc := entry.PreviewDiffDoc
+	mountedDS = &editor.DiffState{
+		Old:          doc.Old,
+		New:          doc.New,
+		Layout:       editor.DiffUnified,
+		Inline:       editor.DiffInlineWordAlt,
+		ContextLines: 2,
+		FitContent:   true,
+	}
 	ui.Untrack(func() struct{} {
 		if ctx.host.PlumeEditorTheme != nil {
-			ds.Theme = ctx.host.PlumeEditorTheme(curP, curP.Float)
+			mountedDS.Theme = ctx.host.PlumeEditorTheme(curP, curP.Float)
 		}
-		ds.Font = editor.Font{
+		mountedDS.Font = editor.Font{
 			Family: ctx.resolvedCodeFont(),
 			Size:   max(float32(11), ctx.prefs.CodeFontSizeValue()-1.5),
 		}
-		ds.LineHeight = ctx.prefs.CodeLineHeightValue()
-		ds.Indicators = ctx.prefs.DiffIndicators()
-		ds.Wrap = ctx.prefs.DiffWrapEnabled()
+		mountedDS.LineHeight = ctx.prefs.CodeLineHeightValue()
+		mountedDS.Indicators = ctx.prefs.DiffIndicators()
+		mountedDS.Wrap = ctx.prefs.DiffWrapEnabled()
 		return struct{}{}
 	})
-
-	paneID := ""
-	if pp := ctx.windowPopoutPane(); pp != nil {
-		paneID = pp.ID
-	} else if curWin := ctx.currentWindow(); curWin != nil && curWin.RenderPane != nil {
-		paneID = curWin.RenderPane.ID
-	}
-	mountedDS = kit.AcquireDiffState(fmt.Sprintf("delivery-pop-%s-%s-%d", paneID, entry.TurnKey, idx), ds)
-	return ds, mountedDS, nil
+	return mountedDS, nil
 }
 
 func buildDeliveryDiffPopoverPanel(
@@ -308,7 +307,7 @@ func buildDeliveryDiffPopoverPanel(
 	curP := pal.Peek()
 	entry := ctx.entry
 	popKey := fmt.Sprintf("delivery-pop-%s-%d", entry.TurnKey, idx)
-	ds, mountedDS, imgDiff := prepareDeliveryDiffPayload(ctx, idx, f, curP)
+	mountedDS, imgDiff := prepareDeliveryDiffPayload(ctx, f, curP)
 
 	// PreviewCardBase 默认对面板标记 AccessHidden(true)；交付 Diff 预览卡包含可点击的撤销按钮，须恢复无障碍树可见。
 	panel.AccessHidden(false)
@@ -391,10 +390,8 @@ func buildDeliveryDiffPopoverPanel(
 						return
 					}
 					nextTheme := ui.Untrack(func() *editor.Theme { return ctx.host.PlumeEditorTheme(next, next.Float) })
-					ds.Theme = nextTheme
 					mountedDS.Theme = nextTheme
 					mountedDS.Refresh()
-					kit.SyncDiffClones(ds)
 					diffEl.Repaint()
 				})
 			}
@@ -455,7 +452,7 @@ func mountDeliveryRowContextMenu(ctx *deliveryCardCtx) {
 	})
 }
 
-func buildCompactDiffState(f filechanges.ChangedFile) *editor.DiffState {
+func buildCompactDiffDoc(f filechanges.ChangedFile) *statewf.DiffDocument {
 	oldText, newText := "", ""
 	if f.Before != nil {
 		oldText = *f.Before
@@ -463,15 +460,7 @@ func buildCompactDiffState(f filechanges.ChangedFile) *editor.DiffState {
 	if f.After != nil {
 		newText = *f.After
 	}
-	oldBuf, newBuf := editor.NewBuffer(oldText), editor.NewBuffer(newText)
-	if lang := editor.LanguageFor(filepath.Base(f.Path)); lang != nil {
-		oldBuf.SetLanguage(lang)
-		newBuf.SetLanguage(lang)
-	}
-	return &editor.DiffState{
-		Old: oldBuf, New: newBuf, Layout: editor.DiffUnified,
-		Inline: editor.DiffInlineWordAlt, ContextLines: 2, FitContent: true,
-	}
+	return statewf.NewDiffDocument(f.Path, oldText, newText)
 }
 
 func buildDeliveryImagePreview(turnKey string, f filechanges.ChangedFile, img *statewf.ReviewImageDiff) {

@@ -237,20 +237,20 @@ func (a *view) editorCardStyle(pal ui.Reader[theme.Palette]) s.Attr {
 }
 
 func (a *view) buildToolDiffCard(itemKey string, tc *state.ToolCallEntry, cwd, codeFont string, codeSize float32, m locales.Messages, pal ui.Reader[theme.Palette]) {
-	if tc.DiffState == nil {
-		tc.DiffState, tc.DiffFits, tc.DiffTruncated = buildInlineDiffStateWithClamp(tc.DiffPath, tc.DiffOld, tc.DiffNew)
+	if tc.DiffDoc == nil {
+		tc.DiffDoc, tc.DiffFits, tc.DiffTruncated = buildInlineDiffDocWithClamp(tc.DiffPath, tc.DiffOld, tc.DiffNew)
 	}
+	ds := newInlineDiffState(tc.DiffDoc)
 	applyDiffTheme := func(cur theme.Palette) {
-		tc.DiffState.Indicators = a.app.Prefs.DiffIndicators()
-		tc.DiffState.Theme = chatmd.PlumeEditorTheme(a.app, cur, codeview.CardSurface(cur))
-		tc.DiffState.Font = editor.Font{Family: codeFont, Size: codeSize}
-		tc.DiffState.LineHeight = a.app.Prefs.CodeLineHeightValue()
+		ds.Indicators = a.app.Prefs.DiffIndicators()
+		ds.Theme = chatmd.PlumeEditorTheme(a.app, cur, codeview.CardSurface(cur))
+		ds.Font = editor.Font{Family: codeFont, Size: codeSize}
+		ds.LineHeight = a.app.Prefs.CodeLineHeightValue()
 	}
 	ui.Untrack(func() struct{} {
 		applyDiffTheme(pal.Peek())
 		return struct{}{}
 	})
-	ds := kit.AcquireDiffState(itemKey, tc.DiffState)
 	if theme.IsBound() {
 		// 因为 StaticReader / ThemedBox 作用域内色板静态不可变，所以通过 theme.WatchOn 跳过无效 Watch 避免 StaticEffects。
 		theme.WatchOn(pal, func(cur, _ theme.Palette) {
@@ -258,7 +258,6 @@ func (a *view) buildToolDiffCard(itemKey string, tc *state.ToolCallEntry, cwd, c
 				applyDiffTheme(cur)
 				return struct{}{}
 			})
-			ds.Theme = tc.DiffState.Theme
 			ds.Refresh()
 		})
 	}
@@ -295,59 +294,65 @@ func (a *view) tryBuildToolReadCard(
 	if !tc.Done || tc.IsError || tc.Result == "" {
 		return false
 	}
+	const readPreviewLines = 16
 	if !tc.ReadEdParsed {
 		tc.ReadEdParsed = true
 		if code, _, note, ok := ParseReadToolOutput(tc.Result); ok {
 			buf := editor.NewBuffer(code)
-			if lang := editor.LanguageFor(filepath.Base(resolved)); lang != nil {
+			lang := editor.LanguageFor(filepath.Base(resolved))
+			if lang != nil {
 				buf.SetLanguage(lang)
 			}
 			tc.ReadEdFits = true
 			tc.ReadEdTailNote = note
-			tc.ReadEdState = &editor.State{
-				Buffer: buf, ReadOnly: true, SoftWrap: true, LineNumbers: editor.LineNumbersOn,
-				NoFolding: true, NoActiveLine: true, NoScrollPastEnd: true, FitContent: true,
+			tc.ReadEdBuf = buf
+			if buf.LineCount() > readPreviewLines {
+				lines := strings.SplitN(code, "\n", readPreviewLines+1)
+				prevBuf := editor.NewBuffer(strings.Join(lines[:min(readPreviewLines, len(lines))], "\n"))
+				if lang != nil {
+					prevBuf.SetLanguage(lang)
+				}
+				tc.ReadPreviewBuf = prevBuf
 			}
 		}
 	}
-	if tc.ReadEdState == nil {
+	if tc.ReadEdBuf == nil {
 		if resolved != "" {
 			a.buildToolPathHeader(itemKey+"-readpath", kit.RelativeDisplayPath(cwd, resolved), resolved, m)
 		}
 		return false
 	}
 	curPal := pal.Peek()
+	var initTheme *editor.Theme
+	var lineH float32
 	ui.Untrack(func() struct{} {
-		tc.ReadEdState.Theme = chatmd.PlumeEditorTheme(a.app, curPal, codeview.CardSurface(curPal))
-		tc.ReadEdState.Font = editor.Font{Family: codeFont, Size: codeSize}
-		tc.ReadEdState.LineHeight = a.app.Prefs.CodeLineHeightValue()
+		initTheme = chatmd.PlumeEditorTheme(a.app, curPal, codeview.CardSurface(curPal))
+		lineH = a.app.Prefs.CodeLineHeightValue()
 		return struct{}{}
 	})
+	edFont := editor.Font{Family: codeFont, Size: codeSize}
+	newReadState := func(buf *editor.Buffer) *editor.State {
+		return &editor.State{
+			Buffer: buf, ReadOnly: true, SoftWrap: true, LineNumbers: editor.LineNumbersOn,
+			NoFolding: true, NoActiveLine: true, NoScrollPastEnd: true, FitContent: true,
+			Theme: initTheme, Font: edFont, LineHeight: lineH,
+		}
+	}
 
-	const readPreviewLines = 16
-	totalLines := tc.ReadEdState.Buffer.LineCount()
-	canFold := totalLines > readPreviewLines
+	fullState := newReadState(tc.ReadEdBuf)
+	totalLines := tc.ReadEdBuf.LineCount()
+	canFold := totalLines > readPreviewLines && tc.ReadPreviewBuf != nil
 	readExpanded := ui.NewSignal(false)
 	var previewState *editor.State
 	if canFold {
-		lines := strings.SplitN(tc.ReadEdState.Buffer.String(), "\n", readPreviewLines+1)
-		buf := editor.NewBuffer(strings.Join(lines[:min(readPreviewLines, len(lines))], "\n"))
-		if lang := editor.LanguageFor(filepath.Base(resolved)); lang != nil {
-			buf.SetLanguage(lang)
-		}
-		previewState = &editor.State{
-			Buffer: buf, ReadOnly: true, SoftWrap: true, LineNumbers: editor.LineNumbersOn,
-			NoFolding: true, NoActiveLine: true, NoScrollPastEnd: true, FitContent: true,
-			Theme: tc.ReadEdState.Theme, Font: tc.ReadEdState.Font, LineHeight: tc.ReadEdState.LineHeight,
-		}
+		previewState = newReadState(tc.ReadPreviewBuf)
 	}
 	if theme.IsBound() {
 		// 因为 StaticReader / ThemedBox 作用域内色板静态不可变，所以通过 theme.WatchOn 跳过无效 Watch 避免 StaticEffects。
 		theme.WatchOn(pal, func(cur, _ theme.Palette) {
 			th := ui.Untrack(func() *editor.Theme { return chatmd.PlumeEditorTheme(a.app, cur, codeview.CardSurface(cur)) })
-			tc.ReadEdState.Theme = th
-			tc.ReadEdState.Refresh()
-			kit.SyncEditorClones(tc.ReadEdState)
+			fullState.Theme = th
+			fullState.Refresh()
 			if previewState != nil {
 				previewState.Theme = th
 				previewState.Refresh()
@@ -358,20 +363,20 @@ func (a *view) tryBuildToolReadCard(
 		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip), a.editorCardStyle(pal),
 	).Children(func() {
 		if resolved != "" {
-			a.buildToolCardFileHeader(itemKey+"-readhdr", kit.RelativeDisplayPath(cwd, resolved), resolved, tc.ReadEdState.Buffer.String(), m)
+			a.buildToolCardFileHeader(itemKey+"-readhdr", kit.RelativeDisplayPath(cwd, resolved), resolved, tc.ReadEdBuf.String(), m)
 			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorOf(pal, codeview.SectionDivider)))
 		}
 		ui.Box().Key(itemKey+"-readbox").Style(s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {
 			if !canFold {
-				kit.EditorView(kit.AcquireEditorState(itemKey, tc.ReadEdState)).Key(itemKey + "-readview").Style(s.Width(s.Fill))
+				kit.EditorView(fullState).Key(itemKey + "-readview").Style(s.Width(s.Fill))
 				return
 			}
 			ui.DynamicOn(readExpanded.Get, func(exp bool) {
 				if !exp && previewState != nil {
-					kit.EditorView(kit.AcquireEditorState(itemKey+"-preview", previewState)).Key(itemKey + "-readview-preview").Style(s.Width(s.Fill))
+					kit.EditorView(previewState).Key(itemKey + "-readview-preview").Style(s.Width(s.Fill))
 					return
 				}
-				kit.EditorView(kit.AcquireEditorState(itemKey, tc.ReadEdState)).Key(itemKey + "-readview").Style(s.Width(s.Fill))
+				kit.EditorView(fullState).Key(itemKey + "-readview").Style(s.Width(s.Fill))
 			})
 		})
 		if canFold {

@@ -14,7 +14,6 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
@@ -89,8 +88,8 @@ func TestPreviewLeafRestoreSnapshotSetVisibleAndDispose(t *testing.T) {
 		t.Fatalf("缺省 wrap 应为 true，got=%+v", stDef)
 	}
 	drainPreviewQueueUntil(t, uiQueue, func() bool { return !stDef.Loading })
-	if stDef.Mode != ModeCode || stDef.Ed == nil {
-		t.Fatalf("恢复后应异步加载代码预览，got mode=%v ed=%v", stDef.Mode, stDef.Ed != nil)
+	if stDef.Mode != ModeCode || stDef.Buf == nil {
+		t.Fatalf("恢复后应异步加载代码预览，got mode=%v buf=%v", stDef.Mode, stDef.Buf != nil)
 	}
 
 	wrapFalse := false
@@ -113,12 +112,24 @@ func TestPreviewLeafRestoreSnapshotSetVisibleAndDispose(t *testing.T) {
 		t.Fatalf("应严格保留显式 wrap:false 与 showSource:true，got=%+v", stExp)
 	}
 	drainPreviewQueueUntil(t, uiQueue, func() bool { return !stExp.Loading })
-	if stExp.Mode != ModeMarkdown || stExp.Ed == nil {
+	if stExp.Mode != ModeMarkdown || stExp.Buf == nil {
 		t.Fatalf("恢复后应完成 Markdown 预览加载，got mode=%v", stExp.Mode)
 	}
 
 	// 3. Snapshot 往返保留 scrollY/showSource/wrap:false；内存只读文档（Path==""）返回 false。
-	stExp.Ed.SetScrollY(215)
+	tester := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPreviewPane(a, h, refExplicit)
+		})
+	}, 480, 200)
+	defer tester.Close()
+	tester.Frame()
+	srcEd := stExp.activeEditor()
+	if srcEd == nil {
+		t.Fatal("ShowSource=true 挂载后应创建活跃窗格编辑器")
+	}
+	srcEd.SetScrollY(215)
+	tester.Frame()
 	snap, ok := leaf.Snapshot(11)
 	if !ok || snap.RestoreVersion != statewf.PanelRestoreVersionV1 {
 		t.Fatalf("Snapshot(11) 失败：ok=%v snap=%+v", ok, snap)
@@ -133,11 +144,7 @@ func TestPreviewLeafRestoreSnapshotSetVisibleAndDispose(t *testing.T) {
 
 	// Markdown 渲染态（ShowSource=false）应采集已挂载滚动容器的 ScrollState.Y。
 	stExp.ShowSource = false
-	tester := ui.NewTester(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildPreviewPane(a, h, refExplicit)
-		})
-	}, 480, 200)
+	a.PanelSignals().BumpPreview()
 	tester.Frame()
 	stExp.ScrollState.ScrollTo(0, 180)
 	tester.Frame()
@@ -196,8 +203,8 @@ func TestPreviewLeafRestoreSnapshotSetVisibleAndDispose(t *testing.T) {
 	if !loadCanceled || stDef.LoadGen <= prevLoadGen {
 		t.Fatalf("Dispose(10) 应取消 LoadCancel 并递增 LoadGen：canceled=%v gen=%d", loadCanceled, stDef.LoadGen)
 	}
-	if stDef.Bitmap != nil || stDef.ImgView.PixelatedBmp != nil || stDef.Doc != nil || stDef.DocMemoryBytes != nil || stDef.Ed != nil {
-		t.Fatalf("Dispose(10) 应释放全部媒体、文档缓存与编辑器引用：%+v", stDef)
+	if stDef.Bitmap != nil || stDef.ImgView.PixelatedBmp != nil || stDef.Doc != nil || stDef.DocMemoryBytes != nil || stDef.Buf != nil {
+		t.Fatalf("Dispose(10) 应释放全部媒体、文档缓存与共享缓冲区引用：%+v", stDef)
 	}
 	if len(disposedTrees) != 1 || disposedTrees[0] != treeKey10 {
 		t.Fatalf("Dispose(10) 应调用 DisposePreviewFileTree(%q)，got=%v", treeKey10, disposedTrees)
@@ -270,12 +277,12 @@ func TestPreviewLeafReviewLifecycleAndDeliverySync(t *testing.T) {
 		t.Fatal("SetDeliveryReviewUndoing(true) 未生效")
 	}
 
-	// Dispose 清理 DiffStates/ImageDiffs 并幂等。
-	rst.DiffStates["pkg/a.go"] = &editor.DiffState{}
+	// Dispose 清理 DiffDocs/ImageDiffs 并幂等。
+	rst.DiffDocs["pkg/a.go"] = &statewf.DiffDocument{}
 	rst.ImageDiffs = map[string]*statewf.ReviewImageDiff{"logo.png": {}}
 	leaf.Dispose(30)
-	if !rst.disposed || h.reviewState(30) != nil || rst.DiffStates != nil || rst.ImageDiffs != nil {
-		t.Fatalf("Review Dispose(30) 应置 disposed、清空 DiffStates/ImageDiffs 并移除条目：%+v", rst)
+	if !rst.disposed || h.reviewState(30) != nil || rst.DiffDocs != nil || rst.ImageDiffs != nil {
+		t.Fatalf("Review Dispose(30) 应置 disposed、清空 DiffDocs/ImageDiffs 并移除条目：%+v", rst)
 	}
 	leaf.Dispose(30)
 

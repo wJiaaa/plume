@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -69,6 +68,8 @@ func (a *view) openFilePreviewAtLine(filePath string, line int) {
 		}
 		if line > 0 {
 			st.TargetLine = line
+			st.JumpLine = line
+			st.JumpGen++
 			st.RevealLine = line
 			st.RevealAt = time.Time{}
 			if st.Mode == ModeMarkdown || st.Mode == ModeHTML || st.Mode == ModeLoading {
@@ -76,6 +77,7 @@ func (a *view) openFilePreviewAtLine(filePath string, line int) {
 			}
 		} else {
 			st.TargetLine = 0
+			st.JumpLine = 0
 			st.RevealLine = 0
 			st.RevealAt = time.Time{}
 		}
@@ -87,11 +89,7 @@ func (a *view) openFilePreviewAtLine(filePath string, line int) {
 				a.loadFilePreviewForTab(ref.ID, st, previewLoadOpts{})
 			}
 		default:
-			if line > 0 && st.Ed != nil && st.TextSlice != SliceTail {
-				jumpEditorToLine(st.Ed, st.Text, line)
-				st.Ed.Refresh()
-				kit.SyncEditorClones(st.Ed)
-				st.TargetLine = 0
+			if line > 0 && st.Buf != nil && st.TextSlice != SliceTail {
 				if cur := theme.TryCurrentUI(); cur != nil {
 					st.RevealAt = cur.Now()
 				}
@@ -145,8 +143,8 @@ func capturePreviewScroll(st *TabState) {
 	if st == nil || st.TargetLine > 0 {
 		return
 	}
-	if st.Ed != nil && (st.Mode == ModeCode || ((st.Mode == ModeMarkdown || st.Mode == ModeHTML) && st.ShowSource)) {
-		st.PendingScrollY = float32(ui.Untrack(st.Ed.ScrollY))
+	if ed := st.activeEditor(); ed != nil && (st.Mode == ModeCode || ((st.Mode == ModeMarkdown || st.Mode == ModeHTML) && st.ShowSource)) {
+		st.PendingScrollY = float32(ui.Untrack(ed.ScrollY))
 	} else if st.Mode == ModeMarkdown {
 		st.PendingScrollY = kit.ScrollY(st.ScrollState)
 	}
@@ -163,7 +161,8 @@ func (a *view) clearPreviewPayload(st *TabState) {
 	st.PdfFallbackTried = false
 	st.HTMLWebViewFailed = false
 	st.SizeBytes, st.ModTime, st.Text = 0, time.Time{}, ""
-	st.Ed = nil
+	st.Buf = nil
+	st.mountedEds = nil
 	st.ImgW, st.ImgH, st.ImgScaled = 0, 0, false
 	st.FallbackReason = FallbackBinary
 	st.TextTruncated, st.TextShownBytes = false, 0
@@ -393,24 +392,13 @@ func (a *view) loadFilePreviewForTab(tabID int, st *TabState, opts previewLoadOp
 				st.TextForceFull = false
 			}
 			st.MdPrepared = preparedMD
-			st.Ed = &editor.State{
-				Buffer:            buf,
-				ReadOnly:          true,
-				SoftWrap:          st.Wrap,
-				GutterPadding:     10,
-				Whitespace:        editor.WhitespaceNone,
-				NoStickyScroll:    true,
-				NoScrollPastEnd:   true,
-				NoScrollbarCarets: true,
-			}
+			st.Buf = buf
 			if st.TargetLine > 0 {
-				jumpEditorToLine(st.Ed, res.Text, st.TargetLine)
-				st.TargetLine = 0
+				st.JumpLine = st.TargetLine
+				st.JumpGen++
 				st.PendingScrollY = 0
 			} else if st.PendingScrollY > 0 {
-				st.Ed.SetScrollY(float64(st.PendingScrollY))
 				kit.EnsureScroll(&st.ScrollState).ScrollTo(0, st.PendingScrollY)
-				st.PendingScrollY = 0
 			}
 			switch {
 			case isHTML:

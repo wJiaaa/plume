@@ -148,8 +148,8 @@ func TestDeliveryPreviewCardHoverFocusEscapeContextMenuAndCleanup(t *testing.T) 
 	}
 	tt.Advance(150 * time.Millisecond)
 	tt.Frame()
-	if entry.PreviewPath != readmePath || entry.PreviewDiff == nil {
-		t.Fatalf("悬停 750ms 后应弹出 README.md 预览卡，got path=%q diff=%v", entry.PreviewPath, entry.PreviewDiff != nil)
+	if entry.PreviewPath != readmePath || entry.PreviewDiffDoc == nil {
+		t.Fatalf("悬停 750ms 后应弹出 README.md 预览卡，got path=%q diff=%v", entry.PreviewPath, entry.PreviewDiffDoc != nil)
 	}
 	headerRect, okHeader := tt.Find(m.DeliveryCardTitle(2))
 	if !okHeader {
@@ -278,20 +278,20 @@ func TestDeliveryPreviewCardHoverFocusEscapeContextMenuAndCleanup(t *testing.T) 
 		t.Fatalf("左键点击后停留原地不应再误弹预览卡，previewPath=%q", entry.PreviewPath)
 	}
 
-	// 6. 移走再悬停打开后，卸载交付卡必须清理 PreviewPath 与 PreviewDiff。
+	// 6. 移走再悬停打开后，卸载交付卡必须清理 PreviewPath 与 PreviewDiffDoc。
 	tt.MoveTo(away)
 	tt.Frame()
 	tt.MoveTo(readmeCenter)
 	tt.Frame()
 	tt.Advance(750 * time.Millisecond)
 	tt.Frame()
-	if entry.PreviewPath != readmePath || entry.PreviewDiff == nil {
-		t.Fatalf("卸载前预览卡应处于打开态，path=%q diff=%v", entry.PreviewPath, entry.PreviewDiff != nil)
+	if entry.PreviewPath != readmePath || entry.PreviewDiffDoc == nil {
+		t.Fatalf("卸载前预览卡应处于打开态，path=%q diff=%v", entry.PreviewPath, entry.PreviewDiffDoc != nil)
 	}
 	shownSig.Set(false)
 	tt.Frame()
-	if entry.PreviewPath != "" || entry.PreviewDiff != nil {
-		t.Fatalf("交付卡卸载后应清理 PreviewPath 与 PreviewDiff，path=%q diff=%v", entry.PreviewPath, entry.PreviewDiff != nil)
+	if entry.PreviewPath != "" || entry.PreviewDiffDoc != nil {
+		t.Fatalf("交付卡卸载后应清理 PreviewPath 与 PreviewDiffDoc，path=%q diff=%v", entry.PreviewPath, entry.PreviewDiffDoc != nil)
 	}
 
 	assertCleanReactive(t, tt)
@@ -415,7 +415,7 @@ func TestDeliveryPopoverRefreshesMountedDiffOnThemeFlip(t *testing.T) {
 	tt.Frame()
 
 	entry := a.AgentRuntime.Workflow.Delivery.Entry(view.UiKey() + ":delivery-diff-theme")
-	if entry == nil || entry.PreviewPath == "" || entry.PreviewDiff == nil {
+	if entry == nil || entry.PreviewPath == "" || entry.PreviewDiffDoc == nil {
 		t.Fatalf("悬停 750ms 后应打开交付卡 Diff 弹层，entry=%+v", entry)
 	}
 	// 采样位于文件行上方、属于 Diff 弹层主体区域的像素亮度。
@@ -434,7 +434,7 @@ func TestDeliveryPopoverRefreshesMountedDiffOnThemeFlip(t *testing.T) {
 	if darkLuma > 90 {
 		t.Fatalf("交付卡已挂载 Diff 弹层在切深色主题后未刷新渲染像素：lightLuma=%.1f darkLuma=%.1f", lightLuma, darkLuma)
 	}
-	if entry.PreviewDiff.Theme == nil || entry.PreviewDiff.Theme.Background.R > 80 {
-		t.Fatalf("entry.PreviewDiff.Theme 未同步更新为深色背景：got=%+v", entry.PreviewDiff.Theme)
+	if entry.PreviewDiffDoc == nil || entry.PreviewDiffDoc.Old == nil || entry.PreviewDiffDoc.New == nil {
+		t.Fatalf("切深色主题后共享 DiffDocument 缓冲区应保持完整：got=%+v", entry.PreviewDiffDoc)
 	}
 }

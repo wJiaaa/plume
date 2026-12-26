@@ -222,12 +222,14 @@ func TestPreviewCodeEditorSelectionQuotesWithLineRangeAndRightClick(t *testing.T
 	}
 
 	// 在代码区拖拽选中第 3~4 行。
-	edRect := st.EditorHandle.Bounds()
-	if edRect.W <= 0 || edRect.H <= 0 {
-		t.Fatalf("编辑器句柄矩形异常：%+v", edRect)
+	edHandle := st.activeEditorHandle()
+	ed := st.activeEditor()
+	edRect := edHandle.Bounds()
+	if ed == nil || edRect.W <= 0 || edRect.H <= 0 {
+		t.Fatalf("编辑器句柄矩形异常：ed=%v rect=%+v", ed, edRect)
 	}
-	r3, ok3 := st.Ed.Rect(strings.Index(code, "func alpha"))
-	r4, ok4 := st.Ed.Rect(strings.Index(code, "return 42") + len("return 42"))
+	r3, ok3 := ed.Rect(strings.Index(code, "func alpha"))
+	r4, ok4 := ed.Rect(strings.Index(code, "return 42") + len("return 42"))
 	if !ok3 || !ok4 {
 		t.Fatalf("应测得第 3~4 行屏幕坐标：ok=(%v,%v)", ok3, ok4)
 	}
@@ -238,7 +240,7 @@ func TestPreviewCodeEditorSelectionQuotesWithLineRangeAndRightClick(t *testing.T
 	tester.Frame()
 
 	if _, found := tester.Find("引用到输入框"); !found {
-		t.Fatalf("代码预览拖拽划词后应弹出「引用到输入框」浮条，sel=%q texts=%q", st.Ed.SelectedText(), tester.Texts())
+		t.Fatalf("代码预览拖拽划词后应弹出「引用到输入框」浮条，sel=%q texts=%q", ed.SelectedText(), tester.Texts())
 	}
 	if err := tester.Click("引用到输入框"); err != nil {
 		t.Fatalf("点击代码划词浮条失败: %v", err)
@@ -274,10 +276,10 @@ func TestPreviewCodeEditorSelectionQuotesWithLineRangeAndRightClick(t *testing.T
 	tester.Frame()
 	tester.Frame()
 	if _, found := tester.Find("引用到输入框"); !found {
-		r0, ok0 := st.Ed.Rect(st.Ed.Selection().Start())
-		r1, ok1 := st.Ed.Rect(st.Ed.Selection().End())
+		r0, ok0 := ed.Rect(ed.Selection().Start())
+		r1, ok1 := ed.Rect(ed.Selection().End())
 		t.Fatalf("代码预览 Cmd+A 全选后应弹出「引用到输入框」浮条，focused=%v within=%v sel=%+v r0=%+v(%v) r1=%+v(%v) edRect=%+v texts=%q",
-			st.Ed.Focused(), st.EditorHandle.FocusWithin(), st.Ed.Selection(), r0, ok0, r1, ok1, st.EditorHandle.Bounds(), tester.Texts())
+			ed.Focused(), edHandle.FocusWithin(), ed.Selection(), r0, ok0, r1, ok1, edHandle.Bounds(), tester.Texts())
 	}
 	assertPreviewSignalHygiene(t, tester)
 }
@@ -418,9 +420,10 @@ func TestPreviewMarkdownSourceModeQuotesWithLineRange(t *testing.T) {
 	ref := statewf.PanelTabRef{ID: tabID, Kind: string(state.PanelPreview), Owner: st.Owner}
 
 	tester := mountPreviewQuoteTester(t, a, h, ref, 640, 420)
-	edRect := st.EditorHandle.Bounds()
-	r3, ok3 := st.Ed.Rect(strings.Index(src, "第二行"))
-	r4, ok4 := st.Ed.Rect(strings.Index(src, "第三行总结") + len("第三行总结"))
+	ed := st.activeEditor()
+	edRect := st.activeEditorHandle().Bounds()
+	r3, ok3 := ed.Rect(strings.Index(src, "第二行"))
+	r4, ok4 := ed.Rect(strings.Index(src, "第三行总结") + len("第三行总结"))
 	if !ok3 || !ok4 {
 		t.Fatalf("未测得源码模式选区坐标：ok=(%v,%v)", ok3, ok4)
 	}

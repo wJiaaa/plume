@@ -259,7 +259,7 @@ func buildGitDiffBodyKey(e *DiffEntry) gitDiffBodyKey {
 		return gitDiffBodyKey{kind: 3, gen: e.Gen, size: e.SizeBytes}
 	case e.Binary:
 		return gitDiffBodyKey{kind: 4, gen: e.Gen, size: e.SizeBytes}
-	case e.DiffState == nil:
+	case e.DiffDoc == nil:
 		return gitDiffBodyKey{kind: 5, gen: e.Gen}
 	default:
 		return gitDiffBodyKey{kind: 6, gen: e.Gen}
@@ -274,7 +274,7 @@ func (a *view) buildGitDiffFileBody(
 	canSplitFn func() bool,
 	commentable bool,
 ) {
-	c, pal := ui.Current(), theme.Reader()
+	pal := theme.Reader()
 	panelRev := a.app.PanelSignals().GitRev
 	bodyKeyMemo := ui.NewMemo(watchRev(panelRev, func() gitDiffBodyKey {
 		return buildGitDiffBodyKey(st.DiffCache[diffKey])
@@ -307,11 +307,19 @@ func (a *view) buildGitDiffFileBody(
 				})
 				return
 			}
-			if entry == nil || entry.DiffState == nil {
+			if entry == nil || entry.DiffDoc == nil {
 				return
 			}
-			srcDS := entry.DiffState
-			ds := kit.AcquireDiffState(fmt.Sprintf("win-%p-git-tab-%d-%s", c, tabID, rowKey), srcDS)
+			ds := &editor.DiffState{
+				Old:          entry.DiffDoc.Old,
+				New:          entry.DiffDoc.New,
+				Inline:       editor.DiffInlineWordAlt,
+				Indicators:   editor.DiffBars,
+				ContextLines: 3,
+				FitContent:   entry.Fit,
+			}
+			entry.attachDiff(ds)
+			ui.OnCleanup(func() { entry.detachDiff(ds) })
 			applyDS := func(curP theme.Palette, canSplit bool) {
 				mode, wrap, ind := editor.DiffUnified, a.app.Prefs.DiffWrapEnabled(), a.app.Prefs.DiffIndicators()
 				if canSplit && a.app.Prefs.DiffSplit() && !entry.OldEmpty && !entry.NewEmpty {
@@ -322,14 +330,12 @@ func (a *view) buildGitDiffFileBody(
 					th = a.host.PlumeEditorTheme(curP, curP.CodeBg)
 				}
 				font, lh := editor.Font{Family: a.app.ResolvedCodeFont(), Size: a.app.Prefs.CodeFontSizeValue()}, a.app.Prefs.CodeLineHeightValue()
-				for _, t := range []*editor.DiffState{srcDS, ds} {
-					t.Layout = mode
-					t.Wrap = wrap
-					t.Indicators = ind
-					t.Theme = th
-					t.Font = font
-					t.LineHeight = lh
-				}
+				ds.Layout = mode
+				ds.Wrap = wrap
+				ds.Indicators = ind
+				ds.Theme = th
+				ds.Font = font
+				ds.LineHeight = lh
 				if commentable {
 					a.wireGitDiffComments(tabID, st, gitutil.DiffItem{Key: diffKey, Path: path}, entry, ds)
 				} else {
@@ -401,7 +407,6 @@ func (a *view) buildGitDiffFileBody(
 				}
 				applyDS(pal.Peek(), curKey.canSplit)
 				kit.RefreshDiffState(ds)
-				kit.SyncDiffClones(srcDS)
 			})
 			dvKey := fmt.Sprintf("git-dv-%d-%s-%d", tabID, rowKey, entry.Gen)
 			if entry.Fit {

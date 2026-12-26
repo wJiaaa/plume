@@ -3,6 +3,7 @@ package workflow
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -11,6 +12,37 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/filechanges"
 )
+
+// DiffDocument 保存一对可被多个窗格 *editor.DiffState 并发共享的底层文档缓冲区。
+// 各窗格挂载时各自创建独占的 *editor.DiffState 引用同一对 Old/New，独立管理滚动、选区、光标、标注与布局。
+type DiffDocument struct {
+	Old *editor.Buffer
+	New *editor.Buffer
+}
+
+// NewDiffDocument 根据文件路径与旧/新文本构造共享双侧缓冲区，并按文件名后缀绑定语法高亮语言。
+func NewDiffDocument(filePath, oldText, newText string) *DiffDocument {
+	oldBuf := editor.NewBuffer(oldText)
+	newBuf := editor.NewBuffer(newText)
+	if lang := editor.LanguageFor(filepath.Base(filePath)); lang != nil {
+		oldBuf.SetLanguage(lang)
+		newBuf.SetLanguage(lang)
+	}
+	return &DiffDocument{Old: oldBuf, New: newBuf}
+}
+
+// SetLanguage 同步切换双侧共享缓冲区的语法高亮语言（nil 表示纯文本）。
+func (d *DiffDocument) SetLanguage(lang *editor.Language) {
+	if d == nil {
+		return
+	}
+	if d.Old != nil {
+		d.Old.SetLanguage(lang)
+	}
+	if d.New != nil {
+		d.New.SetLanguage(lang)
+	}
+}
 
 // ReviewImageDiff 缓存交付审核与悬停预览中单个图片变更的解码位图与尺寸信息。
 type ReviewImageDiff struct {
@@ -36,7 +68,7 @@ type DeliveryEntry struct {
 	PreviewPath        string
 	PreviewFocus       bool
 	DismissedFocusPath string
-	PreviewDiff        *editor.DiffState
+	PreviewDiffDoc     *DiffDocument
 	PreviewImages      map[string]*ReviewImageDiff
 	RowHandles         map[string]*ui.Element
 }
@@ -201,7 +233,7 @@ type ReviewPanelState struct {
 	TurnKey    string
 	Summary    filechanges.Summary
 	OpenFiles  map[string]bool
-	DiffStates map[string]*editor.DiffState
+	DiffDocs   map[string]*DiffDocument
 	ImageDiffs map[string]*ReviewImageDiff
 	Scroll     *ui.ScrollState
 	Undoing    bool
