@@ -16,6 +16,8 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+const toolGlidePeriodMs = 1750.0
+
 // 工具已返回但模型还没接着写时，仍在跑的末尾汇总应继续扫光；出现正文或回合结束时才停。
 func TestTranscriptSummaryGlidesBetweenCalls(t *testing.T) {
 	a := &state.App{}
@@ -35,9 +37,9 @@ func TestTranscriptSummaryGlidesBetweenCalls(t *testing.T) {
 	const label = "搜索 4 次，查看 8 个文件"
 	ink := func(phase float64) []byte {
 		t.Helper()
-		delta := phase*primitive.GlidePeriodMs - math.Mod(float64(c.Now().UnixMilli()), primitive.GlidePeriodMs)
+		delta := phase*toolGlidePeriodMs - math.Mod(float64(c.Now().UnixMilli()), toolGlidePeriodMs)
 		if delta <= 0 {
-			delta += primitive.GlidePeriodMs
+			delta += toolGlidePeriodMs
 		}
 		tt.Advance(time.Duration(math.Round(delta)) * time.Millisecond)
 		r, ok := tt.Find(label)
@@ -51,10 +53,15 @@ func TestTranscriptSummaryGlidesBetweenCalls(t *testing.T) {
 		}
 		return pixels
 	}
-	moving := func() bool { return !bytes.Equal(ink(.25), ink(.5)) }
+	quietPhase, peakPhase := primitive.GlideQuietCycleFrac, primitive.GlidePeakCycleFrac
+	moving := func() bool { return !bytes.Equal(ink(quietPhase), ink(peakPhase)) }
 	tt.Advance(time.Second)
-	if !moving() {
-		t.Error("等待模型的末尾工具汇总失去了流光")
+	quiet, peak := ink(quietPhase), ink(peakPhase)
+	if bytes.Equal(quiet, peak) {
+		t.Fatal("等待模型的末尾工具汇总失去了流光")
+	}
+	if !bytes.Equal(quiet, ink(quietPhase)) || bytes.Equal(quiet, ink(peakPhase)) {
+		t.Error("工具汇总应每 1.75s 重复扫光")
 	}
 	v.Messages = append(v.Messages, &state.ChatMessage{Id: 2, Text: "正文开始了", Done: true})
 	a.ViewSignal(v.Id, v).BumpMessages()

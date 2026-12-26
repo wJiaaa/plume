@@ -5,6 +5,7 @@ package primitive
 import (
 	"math"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
@@ -107,10 +108,11 @@ type TextSpec struct {
 	Tone          TextTone
 	Color         func() s.Color // 非 nil 时覆盖 Tone，用于与 ClickableBox 前景色联动
 	LineHeight    float32
-	SingleLine    bool        // 开启即强制 Shrink(1)+MinWidth(0)+Overflow(Clip)+尾部省略截断，杜绝溢出
-	Grow          bool        // 为真时占据父容器主轴剩余弹性空间（常与 SingleLine 组合用于左文右计时布局）
-	TabularNums   bool        // 开启 tnum 等宽数字，计数与计时器零横向抖动
-	Glide         func() bool // 非 nil 且返回 true 时启用单行安全流光扫光（严格约束在 r.W 内截断）
+	SingleLine    bool          // 开启即强制 Shrink(1)+MinWidth(0)+Overflow(Clip)+尾部省略截断，杜绝溢出
+	Grow          bool          // 为真时占据父容器主轴剩余弹性空间（常与 SingleLine 组合用于左文右计时布局）
+	TabularNums   bool          // 开启 tnum 等宽数字，计数与计时器零横向抖动
+	Glide         func() bool   // 非 nil 且返回 true 时启用单行安全流光扫光（严格约束在 r.W 内截断）
+	GlidePeriod   time.Duration // 非正值沿用默认扫光周期
 	GlideLitColor func() s.Color
 	ExtraStyle    []s.Attr
 }
@@ -167,7 +169,7 @@ func Text(spec TextSpec) ui.Element {
 }
 
 const (
-	// GlidePeriodMs 定义全站单行安全扫光呼吸循环周期（2.5s：首尾各 15% 停顿，中段 70% 按非对称 S 曲线扫过）。
+	// GlidePeriodMs 定义单行安全扫光的默认循环周期（2.5s：首尾各 15% 停顿，中段 70% 按非对称 S 曲线扫过）。
 	GlidePeriodMs = 2500.0
 	// GlideQuietCycleFrac 是周期内位于前段安静停顿区的代表采样相位。
 	GlideQuietCycleFrac = 0.05
@@ -178,7 +180,7 @@ const (
 	glideFrameRateFPS  = 30
 )
 
-// GlideSweepPhase 将 2.5s 呼吸周期内的归一化进度 cycleFrac（[0, 1)）映射为 GlideShader 的 Phase 坐标：
+// GlideSweepPhase 将扫光周期内的归一化进度 cycleFrac（[0, 1)）映射为 GlideShader 的 Phase 坐标：
 // 0–15% 与 85–100% 落在文字外的安静停顿区（Phase=0.25），15%–85% 按非对称 S 曲线从文字左侧外滑至右侧外。
 func GlideSweepPhase(cycleFrac float64) float32 {
 	u := cycleFrac - math.Floor(cycleFrac)
@@ -265,6 +267,10 @@ func FitSingleLineEllipsis(text string, maxW float32, measure func(string) float
 }
 
 func buildGlideText(spec TextSpec) ui.Element {
+	glidePeriodMs := GlidePeriodMs
+	if spec.GlidePeriod > 0 {
+		glidePeriodMs = float64(spec.GlidePeriod) / float64(time.Millisecond)
+	}
 	r := theme.Reader()
 	readVal := spec.Value
 	if readVal == nil {
@@ -396,11 +402,11 @@ func buildGlideText(spec TextSpec) ui.Element {
 			return
 		}
 		painter.AnimationFrameRate(glideFrameRateFPS)
-		ms := math.Mod(float64(painter.Now().UnixMilli()), GlidePeriodMs)
+		ms := math.Mod(float64(painter.Now().UnixMilli()), glidePeriodMs)
 		if ms < 0 {
-			ms += GlidePeriodMs
+			ms += glidePeriodMs
 		}
-		phase := GlideSweepPhase(ms / GlidePeriodMs)
+		phase := GlideSweepPhase(ms / glidePeriodMs)
 		spanW := max(float32(1), min(rect.W, cachedLayout.Width))
 		if !glideBandHits(spanW, max(cachedLayout.Height, 1), phase) {
 			painter.Text(cachedLayout, rect.X, drawY, baseCol)

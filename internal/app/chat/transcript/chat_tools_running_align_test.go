@@ -69,9 +69,9 @@ func TestReadPendingNoDimAndNoDuplicateInRunningRow(t *testing.T) {
 	}, 720, 220)
 	// 等待入场淡入结束并落到扫光安静相位（Phase=0.25，全行稳定在 inkFaint）。
 	tt.Advance(400 * time.Millisecond)
-	delta := 0.25*primitive.GlidePeriodMs - math.Mod(float64(c.Now().UnixMilli()), primitive.GlidePeriodMs)
+	delta := primitive.GlideQuietCycleFrac*toolGlidePeriodMs - math.Mod(float64(c.Now().UnixMilli()), toolGlidePeriodMs)
 	if delta <= 0 {
-		delta += primitive.GlidePeriodMs
+		delta += toolGlidePeriodMs
 	}
 	tt.Advance(time.Duration(math.Round(delta)) * time.Millisecond)
 

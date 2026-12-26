@@ -199,6 +199,8 @@ type toolWordsState struct {
 	marks          toolMarks
 }
 
+const toolGlidePeriod = 1750 * time.Millisecond
+
 // toolWordsSwap 画工具标题或工具行的那句话。swapKey 换了才交叉淡入淡出，同一 swapKey 内字变长只缓宽度。
 func toolWordsSwap(key string, read func() toolWordsState, fontSize float32, reduced bool, fadeBg func() s.Color) {
 	c := ui.Current()
@@ -248,6 +250,7 @@ func toolWordsSwap(key string, read func() toolWordsState, fontSize float32, red
 					TabularNums:   true,
 					SingleLine:    true,
 					Glide:         func() bool { return !reduced },
+					GlidePeriod:   toolGlidePeriod,
 					ExtraStyle:    []s.Attr{opticalMargin},
 				})
 				ui.Show(hasMarks, func() {
