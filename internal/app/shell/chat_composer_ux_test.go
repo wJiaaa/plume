@@ -126,12 +126,12 @@ func TestCompactingSendPreservesDraftAttachmentsAndQuotes(t *testing.T) {
 	}
 }
 
-func TestReplyForkButtonAndMultiVersionGuard(t *testing.T) {
+func TestReplyForkButton(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SetSidebarOpen(false)
 	h.tester.Resize(1080, 760)
-	s := seedTestSession(t, h, "回复分叉与多版本", []llm.Message{
+	s := seedTestSession(t, h, "回复分叉", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "介绍一下 Plume"}}, Timestamp: time.Now().UnixMilli() - 3000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "最新版本回答内容"}}, StopReason: llm.StopDone, Timestamp: time.Now().UnixMilli() - 1000},
 	})
@@ -142,7 +142,7 @@ func TestReplyForkButtonAndMultiVersionGuard(t *testing.T) {
 	})
 	h.settle()
 
-	// 最新单版本回复底栏应展示「从这里分叉」按钮（连同用户气泡共 2 处）。
+	// 最新回复底栏应展示「从这里分叉」按钮（连同用户气泡共 2 处）。
 	countFork := func() int {
 		n := 0
 		for _, acc := range h.tester.AccessAll() {
@@ -156,35 +156,7 @@ func TestReplyForkButtonAndMultiVersionGuard(t *testing.T) {
 		t.Fatalf("助手回复底栏应补回分叉入口（用户+助手至少 2 处），实际 %d，texts=%q", got, h.tester.Texts())
 	}
 
-	// 构造双版本回复：切回旧版本 1/2 时隐藏助手分叉按钮，切回最新 2/2 恢复。
-	view := h.app.Views[s.ID]
-	userSeq := view.Messages[0].Seq
-	view.SaveTurnVersionBeforeRetry(userSeq)
-	// 替换出第 2 版回答。
-	view.Messages = []*state.ChatMessage{
-		view.Messages[0],
-		{Id: 888, Seq: 1, Mine: false, Done: true, Text: "第二版回答内容", FinishedAt: time.Now()},
-	}
-	h.app.SessionSignal(s.ID).BumpMessages()
-	h.settle()
-	if got := countFork(); got < 2 {
-		t.Fatalf("停留在最新第 2 版时应显示助手分叉按钮，实际 %d", got)
-	}
-	if !view.SwitchTurnVersion(userSeq, -1) {
-		t.Fatal("切换到第 1 版失败")
-	}
-	h.app.SessionSignal(s.ID).BumpMessages()
-	h.settle()
-	if got := countFork(); got != 1 {
-		t.Fatalf("切回旧内存版本 1/2 时应隐藏助手分叉按钮（仅剩用户气泡 1 处），实际 %d", got)
-	}
-
-	// 切回最新第 2 版并真正点击助手回复底栏的分叉按钮，验证生成并切入新分叉会话。
-	if !view.SwitchTurnVersion(userSeq, +1) {
-		t.Fatal("切回第 2 版失败")
-	}
-	h.app.SessionSignal(s.ID).BumpMessages()
-	h.settle()
+	// 点击助手回复底栏的分叉按钮，验证生成并切入新分叉会话。
 	var forkRects []ui.Rect
 	for _, acc := range h.tester.AccessAll() {
 		if acc.Name == locales.ChatForkHere() {
@@ -192,7 +164,7 @@ func TestReplyForkButtonAndMultiVersionGuard(t *testing.T) {
 		}
 	}
 	if len(forkRects) < 2 {
-		t.Fatalf("切回最新第 2 版后应恢复助手分叉按钮，实际数量=%d", len(forkRects))
+		t.Fatalf("助手回复底栏应保留分叉按钮，实际数量=%d", len(forkRects))
 	}
 	// 助手回复在用户消息下方，取 Y 坐标最大的分叉按钮点击。
 	replyFork := forkRects[0]

@@ -161,7 +161,6 @@ func RetryLastTurnFor(a *state.App, sessionID string, truncateAndRun TruncateAnd
 	if lastUser == nil {
 		return
 	}
-	view.SaveTurnVersionBeforeRetry(lastUser.Seq)
 	truncateAndRun(view, lastUser.Seq, lastUser.Text, lastUser.Images, model, lastUser.FileRefs...)
 }
 

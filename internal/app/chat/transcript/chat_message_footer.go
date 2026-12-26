@@ -549,15 +549,14 @@ func (a *view) buildUserMessageActionsFor(
 	})
 }
 
-// buildReplyActionsFor 渲染回复底栏：多版本回复常显，单版本回复悬停/聚焦平滑淡入，
-// 左侧放置操作图标按钮（版本切换 / 复制 / 重试 / 分叉与插件槽位），右侧内联展示相对时间与轮次统计摘要。
+// buildReplyActionsFor 渲染回复底栏：悬停或聚焦时平滑淡入，
+// 左侧放置操作图标按钮（复制 / 重试 / 分叉与插件槽位），右侧内联展示相对时间与轮次统计摘要。
 func (a *view) buildReplyActionsFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
 	m *state.ChatMessage,
 	hoverTarget ui.Element,
 	targetHovered func() bool,
-	userSeq int,
 	isLastRound bool,
 	turnHovered func() bool,
 	stats *state.TurnFooterStats,
@@ -567,19 +566,11 @@ func (a *view) buildReplyActionsFor(
 	readMsgs := localeMsgsReader()
 	readRed := a.reducedReader(pal)
 	sid := paneSessionID(cp, view)
-	_, verTotal := view.TurnVersionInfo(userSeq)
 	copiedSig := ui.NewSignal(false)
-	alwaysStatic := verTotal >= 2
-
-	leftOffset := action.ActionRowReplyOffsetX
-	if verTotal >= 2 {
-		leftOffset = -7
-	}
 	action.ActionRow(action.ActionRowSpec{
 		Key:             paneScopedKey(cp, fmt.Sprintf("actions-%d", m.Id)),
 		Gap:             action.ActionRowReplyGap,
-		OffsetX:         leftOffset,
-		AlwaysStatic:    alwaysStatic,
+		OffsetX:         action.ActionRowReplyOffsetX,
 		Hovered:         targetHovered,
 		ExternalHovered: turnHovered,
 		FocusTarget:     hoverTarget,
@@ -587,7 +578,7 @@ func (a *view) buildReplyActionsFor(
 		Reduced:         readRed,
 		Children: func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(action.ActionRowReplyGap), s.NoShrink(true)).Children(func() {
-				a.buildArcReplyCoreControlsFor(view, cp, m, sid, userSeq, isLastRound, sessionRunning, copiedSig)
+				a.buildArcReplyCoreControlsFor(view, cp, m, sid, isLastRound, sessionRunning, copiedSig)
 				replySID := sid
 				if replySID == "" {
 					replySID = a.app.CurrentID

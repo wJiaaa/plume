@@ -103,7 +103,7 @@ func TestMainChatActionRowPixelParity(t *testing.T) {
 				}
 			}
 
-			// 默认态（最新单版本回复操作行占位隐藏）。
+			// 默认态（最新回复操作行占位隐藏）。
 			check("main-default")
 			if mode == "compare-after" {
 				dumpMenuShot(t, dir, "a2-after-main-default-"+tc.name, h.tester)

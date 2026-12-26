@@ -401,16 +401,9 @@ type SessionView struct {
 		Count  int
 		Values []int
 	}
-	NativeUI     SessionNativeUIStates
-	TurnVersions map[int]*TurnVersionHistory
-	EnvProj      envview.SessionEnvProjection
-	signals      *SessionReactiveSignals
-}
-
-// TurnVersionHistory 保存单回合通过重新生成产生的多版本助手回复快照与当前激活版本下标。
-type TurnVersionHistory struct {
-	Versions [][]*ChatMessage
-	Active   int
+	NativeUI SessionNativeUIStates
+	EnvProj  envview.SessionEnvProjection
+	signals  *SessionReactiveSignals
 }
 
 // uiKey 返回当前 sessionView 在转录列表与滚动条上的稳定 key：
@@ -488,7 +481,6 @@ type TranscriptItem struct {
 	GroupMembers      []ToolGroupMember
 	IsTurnTail        bool
 	IsLastRound       bool
-	UserSeq           int
 	TurnStats         *TurnFooterStats
 	ThinkingLive      bool
 	HasTail           bool           // 将运行行/续写槽直接嵌在当前末尾内容行底部，确保 ui.List.glideToEnd 跟踪本行增长
@@ -507,7 +499,7 @@ func (a TranscriptItem) Equal(b TranscriptItem) bool {
 		a.WindowHiddenCount == b.WindowHiddenCount && a.WindowStepCount == b.WindowStepCount &&
 		a.Msg == b.Msg && a.ReplyDoc == b.ReplyDoc && a.ReplyChunkIdx == b.ReplyChunkIdx &&
 		a.IsLastUser == b.IsLastUser && a.ShowTimeSep == b.ShowTimeSep && a.GroupKey == b.GroupKey &&
-		a.IsTurnTail == b.IsTurnTail && a.IsLastRound == b.IsLastRound && a.UserSeq == b.UserSeq &&
+		a.IsTurnTail == b.IsTurnTail && a.IsLastRound == b.IsLastRound &&
 		a.TurnStats == b.TurnStats && a.ThinkingLive == b.ThinkingLive && a.HasTail == b.HasTail &&
 		a.LastReplyMsg == b.LastReplyMsg && a.SessionActive == b.SessionActive &&
 		a.Compaction == b.Compaction && a.FromModel == b.FromModel && a.ToModel == b.ToModel &&

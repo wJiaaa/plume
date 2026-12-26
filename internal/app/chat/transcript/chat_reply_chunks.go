@@ -555,7 +555,6 @@ func (a *view) computeTranscriptSnapWithCache(
 		row.IsLastUser = false
 		row.IsTurnTail = false
 		row.IsLastRound = false
-		row.UserSeq = 0
 		row.TurnStats = nil
 		stripped[i] = row
 	}

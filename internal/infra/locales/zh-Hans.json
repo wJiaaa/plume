@@ -411,19 +411,6 @@
   "commonCopy": "复制",
   "commonCopied": "已复制",
   "commonSelectAll": "全选",
-  "chatVersionPrev": "上一版回答",
-  "chatVersionNext": "下一版回答",
-  "chatVersionStatus": "第 {current} 版，共 {total} 版",
-  "@chatVersionStatus": {
-    "placeholders": {
-      "current": {
-        "type": "int"
-      },
-      "total": {
-        "type": "int"
-      }
-    }
-  },
   "commonClearSearch": "清空搜索",
   "commonRemove": "移除",
   "commonAdd": "添加",

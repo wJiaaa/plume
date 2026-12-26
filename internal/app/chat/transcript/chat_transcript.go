@@ -610,7 +610,7 @@ func (a *view) renderTranscriptRow(rc *transcriptRowCtx, it state.TranscriptItem
 						return
 					}
 					rm := ui.Untrack(func() footerRowMeta { return snapFooterMeta(readSnap(), rowKey) })
-					a.buildReplyActionsFor(view, cp, it.Msg, footer, footerHovered.Get, rm.userSeq, rm.isLastRound, func() bool { return readHoveredTurn() == turn }, rm.stats, rm.running)
+					a.buildReplyActionsFor(view, cp, it.Msg, footer, footerHovered.Get, rm.isLastRound, func() bool { return readHoveredTurn() == turn }, rm.stats, rm.running)
 				})
 			})
 		}

@@ -1,5 +1,5 @@
 // arc_chat_experience_test.go 端到端真渲染回归验证 Arc 风格 AI 对话体验：
-// Plume 品牌微动效徽标、可折叠思考行、工具胶囊 Pill、带语言顶栏代码块 Copy/Copied 反馈与一键重试多版本 < 1 / 2 > 切换。
+// Plume 品牌微动效徽标、可折叠思考行、工具胶囊 Pill、带语言顶栏代码块 Copy/Copied 反馈与一键重新生成。
 package shell
 
 import (
@@ -146,7 +146,7 @@ func TestArcChatBrandThinkingToolPillCodeBlockAndVersions(t *testing.T) {
 	if chromatic < 60 {
 		t.Fatalf("聚合工具胶囊彩色官方图标应渲染真实彩色像素，实际 chromatic=%d (rect=%+v)", chromatic, pillRect)
 	}
-	// 单版本底栏未悬停时默认隐藏，未配置耗时统计时不渲染多余 tok/s 文本。
+	// 底栏未悬停时默认隐藏，未配置耗时统计时不渲染多余 tok/s 文本。
 	if h.tester.HasText("tok/s") {
 		t.Fatalf("无轮次耗时数据时底栏不应渲染 tok/s 文本，texts=%q", h.tester.Texts())
 	}
@@ -244,7 +244,7 @@ func TestArcChatBrandThinkingToolPillCodeBlockAndVersions(t *testing.T) {
 	}
 	saveArcCheckPNG(t, outDir, "02_light_arc_chat", h.tester)
 
-	// 2. 验证一键重新生成（Retry）产生第 2 版回复，并出现 < 2 / 2 > 版本切换器可无缝切回 1 / 2 与切回 2 / 2。
+	// 2. 验证一键重新生成（Retry）直接替换为新回复，不再展示多版本切换器。
 	h.model.next = make(chan string, 2)
 	if err := h.tester.Click(m.RetryConfirmButton()); err != nil {
 		t.Fatalf("点击回复底栏重新生成按钮失败：%v (texts=%q)", err, h.tester.Texts())
@@ -256,7 +256,7 @@ func TestArcChatBrandThinkingToolPillCodeBlockAndVersions(t *testing.T) {
 
 	h.model.next <- "第二版优化估算：开启并发索引维护后约 18 分钟即可完成。"
 	close(h.model.next)
-	h.applyUntil("第 2 版生成完成", func() bool {
+	h.applyUntil("新回复生成完成", func() bool {
 		return v.Cancel == nil && len(v.Messages) >= 2 && v.Messages[len(v.Messages)-1].Done
 	})
 	for range 25 {
@@ -264,31 +264,13 @@ func TestArcChatBrandThinkingToolPillCodeBlockAndVersions(t *testing.T) {
 		h.tester.Frame()
 	}
 
-	if !h.tester.HasText("2 / 2") {
-		t.Fatalf("重试完成后底栏应展示版本计数 2 / 2，texts=%q", h.tester.Texts())
+	if h.tester.HasText("2 / 2") || h.tester.HasText("1 / 2") {
+		t.Fatalf("重新生成后不应再展示多版本切换计数，texts=%q", h.tester.Texts())
 	}
-	if !h.tester.HasText("18 分钟") {
-		t.Fatalf("第 2 版回复正文应已渲染，texts=%q", h.tester.Texts())
+	if !h.tester.HasText("18 分钟") || h.tester.HasText("23 分钟") {
+		t.Fatalf("新回复正文应完整替换旧回复，texts=%q", h.tester.Texts())
 	}
 	saveArcCheckPNG(t, outDir, "04_light_arc_v2", h.tester)
-
-	// 点击 < 切回第 1 版回复。
-	if err := h.tester.Click(m.ChatVersionPrev()); err != nil {
-		t.Fatalf("点击上一版回答按钮失败：%v", err)
-	}
-	h.settle()
-	if !h.tester.HasText("1 / 2") || !h.tester.HasText("23 分钟") {
-		t.Fatalf("切回上一版后应展示 1 / 2 与第 1 版正文，texts=%q", h.tester.Texts())
-	}
-
-	// 点击 > 切回第 2 版回复。
-	if err := h.tester.Click(m.ChatVersionNext()); err != nil {
-		t.Fatalf("点击下一版回答按钮失败：%v", err)
-	}
-	h.settle()
-	if !h.tester.HasText("2 / 2") || !h.tester.HasText("18 分钟") {
-		t.Fatalf("切回下一版后应展示 2 / 2 与第 2 版正文，texts=%q", h.tester.Texts())
-	}
 }
 
 func TestArcPolishModelLogoToolOrderApprovalQueueAndTodo(t *testing.T) {

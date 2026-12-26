@@ -1,5 +1,4 @@
-// chat_message_footer_hover_test.go 验证主对话最后一轮单版本操作行改为悬停/聚焦显示且零跳动，
-// 多版本（>=2）时照旧常驻显示版本切换器与操作行。
+// chat_message_footer_hover_test.go 验证主对话最后一轮操作行悬停/聚焦显示且零跳动。
 package transcript_test
 
 import (
@@ -23,8 +22,8 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func TestReplyActionsHoverLastRoundAndMultiVersion(t *testing.T) {
-	setup := func(multiVersion bool) (*ui.Tester, *state.SessionView, s.Color, locales.Messages) {
+func TestReplyActionsHoverLastRound(t *testing.T) {
+	setup := func() (*ui.Tester, s.Color, locales.Messages) {
 		dataDir := t.TempDir()
 		ws := t.TempDir()
 		mgr := filechanges.NewManager(dataDir)
@@ -55,12 +54,6 @@ func TestReplyActionsHoverLastRoundAndMultiVersion(t *testing.T) {
 				}}},
 				{Id: 3, Seq: 2, Done: true, Text: "第一版回复内容。"},
 			},
-		}
-		if multiVersion {
-			view.SaveTurnVersionBeforeRetry(0)
-			view.Messages = append(view.Messages[:2], &state.ChatMessage{
-				Id: 4, Seq: 2, Done: true, Text: "第二版回复内容。",
-			})
 		}
 		a := &state.App{
 			DataDir:   dataDir,
@@ -98,7 +91,7 @@ func TestReplyActionsHoverLastRoundAndMultiVersion(t *testing.T) {
 			tt.Advance(16 * time.Millisecond)
 			tt.Frame()
 		}
-		return tt, view, p.Shell, locales.In("zh-Hans")
+		return tt, p.Shell, locales.In("zh-Hans")
 	}
 
 	rectInk := func(tt *ui.Tester, bg s.Color, r ui.Rect) int {
@@ -113,8 +106,8 @@ func TestReplyActionsHoverLastRoundAndMultiVersion(t *testing.T) {
 		return n
 	}
 
-	t.Run("single-version-hover-and-focus", func(t *testing.T) {
-		tt, _, bg, m := setup(false)
+	t.Run("hover-and-focus", func(t *testing.T) {
+		tt, bg, m := setup()
 		bodyRect, ok := tt.Find("第一版回复内容。")
 		if !ok {
 			t.Fatalf("找不到最后一轮回复正文，texts=%q", tt.Texts())
@@ -143,10 +136,10 @@ func TestReplyActionsHoverLastRoundAndMultiVersion(t *testing.T) {
 
 		// 1. 未悬停时最后一轮操作行隐藏。
 		if ink := rectInk(tt, bg, copyRect); ink != 0 {
-			t.Fatalf("单版本最后一轮未悬停时复制按钮应隐藏，ink=%d", ink)
+			t.Fatalf("最后一轮未悬停时复制按钮应隐藏，ink=%d", ink)
 		}
 		if ink := rectInk(tt, bg, retryInfo.Bounds); ink != 0 {
-			t.Fatalf("单版本最后一轮未悬停时重试按钮应隐藏，ink=%d", ink)
+			t.Fatalf("最后一轮未悬停时重试按钮应隐藏，ink=%d", ink)
 		}
 
 		// 2. 悬停正文后逐帧单调淡入显示，交付卡纵坐标始终不变。
@@ -203,34 +196,6 @@ func TestReplyActionsHoverLastRoundAndMultiVersion(t *testing.T) {
 		}
 		if cur, ok := tt.Find(m.DeliveryCardTitle(1)); !ok || cur.Y != delivBefore.Y {
 			t.Fatalf("键盘聚焦显示操作行前后下方交付卡纵坐标不应变化：%.2f→%.2f ok=%v", delivBefore.Y, cur.Y, ok)
-		}
-		assertCleanReactiveExt(t, tt)
-	})
-
-	t.Run("multi-version-stays-visible", func(t *testing.T) {
-		tt, view, bg, m := setup(true)
-		if active, total := view.TurnVersionInfo(0); active != 1 || total != 2 {
-			t.Fatalf("多版本夹具状态异常：active=%d total=%d", active, total)
-		}
-		bodyRect, ok := tt.Find("第二版回复内容。")
-		if !ok {
-			t.Fatalf("找不到第二版回复正文，texts=%q", tt.Texts())
-		}
-		if !tt.HasText("2 / 2") {
-			t.Fatalf("多版本时应常驻显示 2 / 2 版本切换器，texts=%q", tt.Texts())
-		}
-		var copyRect ui.Rect
-		for _, acc := range tt.AccessAll() {
-			if acc.Role == ui.RoleButton && acc.Name == m.CommonCopy() && acc.Bounds.Y > bodyRect.Y {
-				copyRect = acc.Bounds
-				break
-			}
-		}
-		if copyRect.W == 0 {
-			t.Fatalf("找不到第二版操作行复制按钮")
-		}
-		if ink := rectInk(tt, bg, copyRect); ink == 0 {
-			t.Fatalf("多版本最后一轮未悬停时操作行应保持常显")
 		}
 		assertCleanReactiveExt(t, tt)
 	})

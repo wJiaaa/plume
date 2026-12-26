@@ -2333,42 +2333,6 @@ func (msgs Messages) CommonSelectAll() string {
 	return Catalog.Format(msgs.locale, "commonSelectAll", nil)
 }
 
-// ChatVersionPrev says "上一版回答"
-// in the language the app shows.
-func ChatVersionPrev() string {
-	return Catalog.Say("chatVersionPrev", nil)
-}
-
-// ChatVersionPrev says "上一版回答"
-// in the language of msgs.
-func (msgs Messages) ChatVersionPrev() string {
-	return Catalog.Format(msgs.locale, "chatVersionPrev", nil)
-}
-
-// ChatVersionNext says "下一版回答"
-// in the language the app shows.
-func ChatVersionNext() string {
-	return Catalog.Say("chatVersionNext", nil)
-}
-
-// ChatVersionNext says "下一版回答"
-// in the language of msgs.
-func (msgs Messages) ChatVersionNext() string {
-	return Catalog.Format(msgs.locale, "chatVersionNext", nil)
-}
-
-// ChatVersionStatus says "第 {current} 版，共 {total} 版"
-// in the language the app shows.
-func ChatVersionStatus(current int, total int) string {
-	return Catalog.Say("chatVersionStatus", map[string]any{"current": current, "total": total})
-}
-
-// ChatVersionStatus says "第 {current} 版，共 {total} 版"
-// in the language of msgs.
-func (msgs Messages) ChatVersionStatus(current int, total int) string {
-	return Catalog.Format(msgs.locale, "chatVersionStatus", map[string]any{"current": current, "total": total})
-}
-
 // CommonClearSearch says "清空搜索"
 // in the language the app shows.
 func CommonClearSearch() string {

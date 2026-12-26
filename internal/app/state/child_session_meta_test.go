@@ -68,7 +68,7 @@ func TestDeriveChildSessionLiveMeta(t *testing.T) {
 	})
 }
 
-func TestSessionViewEnvProjectionSwitchVersionAndGitSignals(t *testing.T) {
+func TestSessionViewEnvProjectionRebuildAndGitSignals(t *testing.T) {
 	approvedRaw, err := json.Marshal(corewf.PlanDetails{
 		Title:  "版本一计划",
 		Plan:   "# V1",
@@ -102,9 +102,6 @@ func TestSessionViewEnvProjectionSwitchVersionAndGitSignals(t *testing.T) {
 			{Id: 1, Seq: 0, Mine: true, FileRefs: []llm.FileAttachment{{Path: "/repo/main.go"}}},
 			v1Reply,
 		},
-		TurnVersions: map[int]*TurnVersionHistory{
-			0: {Versions: [][]*ChatMessage{{v1Reply}, {v2Reply}}, Active: 0},
-		},
 		CompactionRuns: []session.CompactionRun{{ID: "cmp-1", Status: "done"}},
 	}
 	view.RebuildEnvProjection()
@@ -130,26 +127,24 @@ func TestSessionViewEnvProjectionSwitchVersionAndGitSignals(t *testing.T) {
 	defer tt.Close()
 	tt.Frame()
 
-	// 1. 切换回合版本到无计划无图片的 v2：RefsRev 与 PlansRev 推进，CompactionRev 不变。
+	// 1. 替换为无计划无图片的回复并重建投影：RefsRev 与 PlansRev 推进，CompactionRev 不变。
 	initRefs, initPlans, initComp := refsRev, plansRev, compRev
-	if !view.SwitchTurnVersion(0, 1) {
-		t.Fatal("SwitchTurnVersion 应成功切换至版本 2")
-	}
+	view.Messages[1] = v2Reply
+	view.RebuildEnvProjection()
 	tt.Frame()
 	if refsRev != initRefs+1 || plansRev != initPlans+1 || compRev != initComp {
-		t.Fatalf("切版本应精准推进 RefsRev/PlansRev 且保持 CompactionRev：refs=%d plans=%d comp=%d", refsRev, plansRev, compRev)
+		t.Fatalf("重建环境投影应精准推进 RefsRev/PlansRev 且保持 CompactionRev：refs=%d plans=%d comp=%d", refsRev, plansRev, compRev)
 	}
 	if len(view.ApprovedPlans()) != 0 {
-		t.Fatalf("版本 2 不应残留已批准计划：%+v", view.ApprovedPlans())
+		t.Fatalf("替换回复后不应残留已批准计划：%+v", view.ApprovedPlans())
 	}
 
-	// 2. 切回版本 1：计划与工具图片应同步恢复。
-	if !view.SwitchTurnVersion(0, -1) {
-		t.Fatal("SwitchTurnVersion 应成功切回版本 1")
-	}
+	// 2. 恢复含计划与工具图片的回复并重建投影：计划与工具图片应同步恢复。
+	view.Messages[1] = v1Reply
+	view.RebuildEnvProjection()
 	tt.Frame()
 	if len(view.ApprovedPlans()) != 1 || view.ApprovedPlans()[0].Title != "版本一计划" {
-		t.Fatalf("切回版本 1 后应恢复已批准计划：%+v", view.ApprovedPlans())
+		t.Fatalf("恢复回复后应恢复已批准计划：%+v", view.ApprovedPlans())
 	}
 
 	// 3. Git 状态仅在真实内容变化时推进 GitStatusRevFor；相同快照重复提交不推进。

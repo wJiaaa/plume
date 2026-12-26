@@ -425,48 +425,18 @@ func parseNativeUIKeyIndex(key, prefix string) (int, bool) {
 	return n, err == nil
 }
 
-// buildArcReplyCoreControlsFor 渲染回复核心操作图标（< 1 / 2 > 版本切换、复制、重试、分叉）。
+// buildArcReplyCoreControlsFor 渲染回复核心操作图标（复制、重试、分叉）。
 func (a *view) buildArcReplyCoreControlsFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
 	m *state.ChatMessage,
 	sid string,
-	userSeq int,
 	isLastRound, sessionRunning bool,
 	copiedSig *ui.Signal[bool],
 ) {
 	pal := theme.Reader()
 	readMsgs := localeMsgsReader()
 	curP := pal.Peek()
-	verActive, verTotal := view.TurnVersionInfo(userSeq)
-	if verTotal >= 2 {
-		verBtn := func(key string, icon *ui.SVG, labelFn func() string, disabled bool, delta int) {
-			action.IconButton(action.IconSpec{
-				Key:      key,
-				Icon:     icon,
-				Label:    labelFn,
-				Tooltip:  labelFn,
-				Size:     26,
-				IconSize: 13.5,
-				Radius:   curP.RSM,
-				Disabled: func() bool { return disabled },
-				OnClick: func() {
-					if view.SwitchTurnVersion(userSeq, delta) {
-						a.app.ViewSignal(sid, view).BumpMessages()
-					}
-				},
-			})
-		}
-		ui.Row().Key(paneScopedKey(cp, fmt.Sprintf("versions-%d-%d", userSeq, m.Id))).Style(
-			s.Height(30), s.Gap(2), s.Align(s.Center),
-		).Label(func() string { return readMsgs().ChatVersionStatus(verActive+1, verTotal) }).Children(func() {
-			verBtn(paneScopedKey(cp, fmt.Sprintf("ver-prev-%d", m.Id)), icons.ChevronLeft, func() string { return readMsgs().ChatVersionPrev() }, sessionRunning || verActive <= 0, -1)
-			ui.Text(fmt.Sprintf("%d / %d", verActive+1, verTotal)).Style(
-				s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.FontFeatures("tnum"), s.Padding(0, 4), s.SingleLine(true),
-			).Unselectable()
-			verBtn(paneScopedKey(cp, fmt.Sprintf("ver-next-%d", m.Id)), icons.Chevron, func() string { return readMsgs().ChatVersionNext() }, sessionRunning || verActive >= verTotal-1, +1)
-		})
-	}
 	a.copyMiniButtonFor(view, cp, m, copiedSig)
 	hasTailStopRow := m.Stopped || m.Failed != "" ||
 		(view != nil && view.LastStop != nil && view.LastStop.Reason != "" && view.LastStop.Reason != session.StopReasonDone)
@@ -483,9 +453,7 @@ func (a *view) buildArcReplyCoreControlsFor(
 			OnClick:  func() { a.host.RetryLastTurnFor(sid) },
 		})
 	}
-	// TurnVersions 为纯内存快照，SQLite 仅保存最新版本；仅在最新已落库版本展示分叉入口，避免切回旧版本时分出不匹配内容。
-	isLatestVersion := verTotal < 2 || verActive == verTotal-1
-	if m.Seq >= 0 && m.Done && !sessionRunning && isLatestVersion && (cp == nil || !cp.IsChild()) && a.host.ForkAtMessage != nil {
+	if m.Seq >= 0 && m.Done && !sessionRunning && (cp == nil || !cp.IsChild()) && a.host.ForkAtMessage != nil {
 		msgRef := m
 		action.IconButton(action.IconSpec{
 			Key:      paneScopedKey(cp, fmt.Sprintf("reply-fork-%d", m.Id)),

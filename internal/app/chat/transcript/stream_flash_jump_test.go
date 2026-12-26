@@ -203,7 +203,7 @@ func TestStreamProseToToolCallKeepsReplyIdentityThinkingLiveAndSmoothEntrance(t 
 		t.Fatal("思考阶段未找到 think-2")
 	}
 
-	// 1. 思考结束转入流式正文输出 + 乐观用户消息落盘回填 Seq=0（改变 ThinkingLive 与 UserSeq）。
+	// 1. 思考结束转入流式正文输出 + 乐观用户消息落盘回填 Seq=0（改变 ThinkingLive）。
 	user.Seq = 0
 	reply.ThinkingDurationMs = 1800
 	reply.Text = "下面我立即为你写入 2026 年 12 月 09 日的排障分析文档，请稍候。"
