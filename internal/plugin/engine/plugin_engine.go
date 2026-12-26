@@ -413,32 +413,18 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 		revertedNotice = BuildWorkspaceRevertedNotice(dirtySnap.Paths)
 	}
 	mcpToolsNote := buildMCPToolsPrompt(k, req, effReadOnly, planMode, len(mcpServers) > 0, e.cfg.NativeTools, allowedTools, hasToolLimit)
-	promptBlocks := []systemPromptBlock{
-		{key: "core", priority: promptPriorityCore, order: 0, text: sysAppend},
-		{key: "panel_context", priority: promptPrioritySecondary, order: 1, text: req.PanelContext},
-		{key: "prompt_submit", priority: promptPriorityCore, order: 2, text: promptAppendCtx},
-	}
-	if req.InterruptedPrev {
-		promptBlocks = append(promptBlocks, systemPromptBlock{
-			key: "interrupted_notice", priority: promptPriorityMandatory, order: 3,
-			text: agent.InterruptedTurnNotice, atomic: true,
-		})
-	}
-	if revertedNotice != "" {
-		promptBlocks = append(promptBlocks, systemPromptBlock{
-			key: "workspace_reverted_notice", priority: promptPriorityMandatory, order: 4,
-			text: revertedNotice, atomic: true,
-		})
-	}
-	if mcpToolsNote != "" {
-		promptBlocks = append(promptBlocks, systemPromptBlock{
-			key: "mcp_tools", priority: promptPriorityTools, order: 5,
-			text: mcpToolsNote,
-		})
-	}
-	var includedBlocks map[string]bool
-	sysAppend, includedBlocks = compileSystemPromptBlocks(promptBlocks, MaxSystemPromptAppendBytes)
-	dirtyNoticeDelivered := revertedNotice != "" && includedBlocks["workspace_reverted_notice"]
+	prompts := compileExternalPromptChannels(externalPromptInput{
+		corePrompt:      sysAppend,
+		mcpToolsNote:    mcpToolsNote,
+		turnEvents:      compiled.TurnContext,
+		promptSubmit:    promptAppendCtx,
+		panelContext:    req.PanelContext,
+		interruptedPrev: req.InterruptedPrev,
+		revertedNotice:  revertedNotice,
+	})
+	sysAppend = prompts.systemPromptAppend
+	turnCtxPrompt := prompts.turnContext
+	dirtyNoticeDelivered := prompts.dirtyNoticeDelivered
 	effectiveText := req.Text
 	effectiveDisplayText := req.DisplayText
 	effectiveAttachments := req.Attachments
@@ -555,7 +541,7 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 		ThinkingEffort: string(req.Options.Thinking),
 		ReadOnly:       effReadOnly, Continue: req.Continue, ResetSession: resetDec.resetSession,
 		Attachments:        ResolveMediaRefs(req.Options.MediaDir, req.SessionID, effectiveAttachments, effectiveFileRefs),
-		SystemPromptAppend: sysAppend, Briefing: briefing, MCPServers: mcpServers,
+		SystemPromptAppend: sysAppend, TurnContext: turnCtxPrompt, Briefing: briefing, MCPServers: mcpServers,
 	}, func(ev pluginapi.EngineTurnEvent) {
 		if ev.Kind != "warning" {
 			pendingCollab.commit(turnCtx)

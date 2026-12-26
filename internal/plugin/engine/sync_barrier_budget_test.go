@@ -81,16 +81,20 @@ func TestSessionSyncBarrierFourActions(t *testing.T) {
 
 		// 第一次尝试在受理前直接失败（含返回 StopReason=error 且零事件/零输出）：绝不能消标或消耗 ResetSession！
 		resets.Mark(sum.ID)
-		var firstSys string
+		var firstSys, firstTurnCtx string
 		runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 			firstSys = req.SystemPromptAppend
+			firstTurnCtx = req.TurnContext
 			return pluginapi.EngineTurnResult{StopReason: "error", ErrorMessage: "boot failed"}, nil
 		}
 		if _, err := eng.RunTurn(ctx, nil, agent.TurnRequest{SessionID: sum.ID, Text: "try 1", Scope: workspace.Scope{CWD: ws}}, agent.TurnCallbacks{}); err == nil || !strings.Contains(err.Error(), "boot failed") {
 			t.Fatalf("pre-start stopReason=error should surface boot failed error, got %v", err)
 		}
-		if !strings.Contains(firstSys, "<workspace_reverted_notice>") || !strings.Contains(firstSys, "a.go") {
-			t.Fatalf("expected <workspace_reverted_notice> on first turn, got %q", firstSys)
+		if strings.Contains(firstSys, "<workspace_reverted_notice>") {
+			t.Fatalf("workspace reverted notice must stay out of static SystemPromptAppend, got %q", firstSys)
+		}
+		if !strings.Contains(firstTurnCtx, "<workspace_reverted_notice>") || !strings.Contains(firstTurnCtx, "a.go") {
+			t.Fatalf("expected <workspace_reverted_notice> in TurnContext on first turn, got %q", firstTurnCtx)
 		}
 		if !uiDirty.HasDirtyForSession(ws, sum.ID) {
 			t.Fatal("pre-start StopReason=error turn must NOT consume dirty workspace markers")
@@ -101,9 +105,9 @@ func TestSessionSyncBarrierFourActions(t *testing.T) {
 
 		// 第二次尝试成功受理，并在回合执行期间并发追加新脏路径 c.go：仅推进 sum.ID 水位保留 c.go，且同 CWD 分屏 paneB 仍独立可见 a.go/b.go/c.go！
 		paneB, _ := st.CreateInProject(ctx, "p1", ws)
-		var secondSys string
+		var secondTurnCtx string
 		runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
-			secondSys = req.SystemPromptAppend
+			secondTurnCtx = req.TurnContext
 			barrier.OnWorkspaceMutated(ws, "c.go")
 			emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "accepted"})
 			return pluginapi.EngineTurnResult{StopReason: "done", Text: "accepted"}, nil
@@ -111,8 +115,8 @@ func TestSessionSyncBarrierFourActions(t *testing.T) {
 		if _, err := eng.RunTurn(ctx, nil, agent.TurnRequest{SessionID: sum.ID, Text: "try 2", Scope: workspace.Scope{CWD: ws}}, agent.TurnCallbacks{}); err != nil {
 			t.Fatalf("second turn failed: %v", err)
 		}
-		if !strings.Contains(secondSys, "<workspace_reverted_notice>") || !strings.Contains(secondSys, "b.go") {
-			t.Fatalf("expected notice resent on retry, got %q", secondSys)
+		if !strings.Contains(secondTurnCtx, "<workspace_reverted_notice>") || !strings.Contains(secondTurnCtx, "b.go") {
+			t.Fatalf("expected notice resent in TurnContext on retry, got %q", secondTurnCtx)
 		}
 		remA := uiDirty.PeekDirtyForSession(ws, sum.ID).Paths
 		if !slices.Equal(remA, []string{"c.go"}) {

@@ -232,26 +232,54 @@ func (rt *Runtime) RunEngineTurn(
 			onEvent(ev)
 		}
 	}
-	extKnown := false
-	if rt.host != nil {
-		supported, known := rt.host.PluginHasFeature(pluginID, pluginapi.FeatureEngineExtV1)
-		extKnown = known
-		if known && !supported {
-			if req.Action == "revert" || req.Action == "fork" {
-				return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeUnsupported, "engine plugin does not advertise engine.ext.v1")
-			}
-			req.ExtraRoots = nil
-		}
+	extKnown, turnCtxKnown, featErr := rt.applyEngineTurnFeatures(pluginID, &req)
+	if featErr != nil {
+		return pluginapi.EngineTurnResult{}, featErr
 	}
+	res, err := rt.dispatchEngineTurnWithFallback(ctx, pluginID, req, wireEvent, extKnown, turnCtxKnown)
+	if err != nil {
+		return pluginapi.EngineTurnResult{}, normalizeEngineTurnErr(ctx, err)
+	}
+	return res, nil
+}
+
+func (rt *Runtime) applyEngineTurnFeatures(pluginID string, req *pluginapi.EngineTurnRequest) (extKnown, turnCtxKnown bool, err error) {
+	if rt.host == nil {
+		return false, false, nil
+	}
+	supported, known := rt.host.PluginHasFeature(pluginID, pluginapi.FeatureEngineExtV1)
+	extKnown = known
+	if known && !supported {
+		if req.Action == "revert" || req.Action == "fork" {
+			return extKnown, false, pluginapi.NewError(pluginapi.CodeUnsupported, "engine plugin does not advertise engine.ext.v1")
+		}
+		req.ExtraRoots = nil
+	}
+	tcSupported, tcKnown := rt.host.PluginHasFeature(pluginID, pluginapi.FeatureEngineTurnContextV1)
+	turnCtxKnown = tcKnown
+	if tcKnown && !tcSupported && req.TurnContext != "" {
+		foldLegacyTurnContext(req)
+	}
+	return extKnown, turnCtxKnown, nil
+}
+
+func (rt *Runtime) dispatchEngineTurnWithFallback(
+	ctx context.Context,
+	pluginID string,
+	req pluginapi.EngineTurnRequest,
+	wireEvent func(pluginapi.EngineTurnEvent),
+	extKnown, turnCtxKnown bool,
+) (pluginapi.EngineTurnResult, error) {
 	res, err := rt.agentReg.RunTurn(ctx, pluginID, req, wireEvent)
 	if err != nil && !extKnown && len(req.ExtraRoots) > 0 && isUnknownExtraRootsErr(err) {
 		req.ExtraRoots = nil
 		res, err = rt.agentReg.RunTurn(ctx, pluginID, req, wireEvent)
 	}
-	if err != nil {
-		return pluginapi.EngineTurnResult{}, normalizeEngineTurnErr(ctx, err)
+	if err != nil && !turnCtxKnown && req.TurnContext != "" && isUnknownTurnContextErr(err) {
+		foldLegacyTurnContext(&req)
+		res, err = rt.agentReg.RunTurn(ctx, pluginID, req, wireEvent)
 	}
-	return res, nil
+	return res, err
 }
 
 // SteerEngineTurn 向运行中的外部引擎回合追加纯文本指令并返回插件受理状态。

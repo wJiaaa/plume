@@ -333,8 +333,11 @@ func TestPluginTurnEnginePreExecutionOrderTurnIDHookCWDPermAndMCP(t *testing.T) 
 	if recomputedCWD != finalCWD || gotReq.CWD != finalCWD || gotReq.PermissionMode != string(agent.PermissionAsk) {
 		t.Fatalf("③ finalCWD & recomputed perm mismatch: recomputed=%q reqCWD=%q perm=%q", recomputedCWD, gotReq.CWD, gotReq.PermissionMode)
 	}
-	if !strings.Contains(gotReq.SystemPromptAppend, "<hook_note>rewritten</hook_note>") {
-		t.Fatalf("expected BeforePromptSubmit AppendContext forwarded, got %q", gotReq.SystemPromptAppend)
+	if strings.Contains(gotReq.SystemPromptAppend, "<hook_note>rewritten</hook_note>") {
+		t.Fatalf("BeforePromptSubmit AppendContext must stay in TurnContext rather than SystemPromptAppend, got %q", gotReq.SystemPromptAppend)
+	}
+	if !strings.Contains(gotReq.TurnContext, "<hook_note>rewritten</hook_note>") {
+		t.Fatalf("expected BeforePromptSubmit AppendContext forwarded in TurnContext, got %q", gotReq.TurnContext)
 	}
 	if len(runner.mcpBindCalls) != 1 || runner.mcpBindCalls[0].cwd != finalCWD || runner.mcpBindCalls[0].turnID != gotReq.TurnID || runner.mcpBindCalls[0].instanceGen != 3 {
 		t.Fatalf("③ mcpbridge must bind with finalCWD, turnID and instanceGen: %+v", runner.mcpBindCalls)

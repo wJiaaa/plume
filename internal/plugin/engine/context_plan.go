@@ -15,11 +15,12 @@ import (
 	"plume/internal/core/session"
 )
 
-// ExternalCompiledContext 汇总外部 CLI 回合经统一 ContextResolver + ContextCompiler 编译后的投影结果。
+// ExternalCompiledContext 汇总外部 CLI 回合经统一 ContextResolver + ContextCompiler 编译后的静态前缀与动态回合投影结果。
 type ExternalCompiledContext struct {
 	State             agent.ExecutionState
 	Plan              prompt.ContextPlan
 	CorePrompt        string
+	TurnContext       string
 	AllowedTools      map[string]struct{}
 	HasToolLimit      bool
 	PromptedMemoryIDs []string
@@ -175,27 +176,19 @@ func CompileExternalContextPlan(
 		extraSegs = filtered
 	}
 
+	var planModeText string
 	if effReadOnly && state.Control.IsTopLevel {
 		plansDir := ""
 		if sdir := strings.TrimSpace(state.Scope.ScratchDir); sdir != "" {
 			plansDir = sdir + "/plans"
 		}
-		if planText := strings.TrimSpace(prompt.PlanModePrompt(plansDir)); planText != "" {
-			extraSegs = append(extraSegs, prompt.ExtraSegmentInput{
-				ID:         "external:plan_mode",
-				Layer:      prompt.LayerKnowledgeIndex,
-				Category:   "workflow",
-				Origin:     "kernel",
-				TrustLevel: "system",
-				RawText:    planText,
-				Priority:   1,
-				PreEncoded: true,
-			})
-		}
+		// 因为 Plan 模式可在同一会话中途开启并在审批续跑时退出，所以将其归入回合动态上下文而非静态系统前缀，避免击穿 Prompt Cache。
+		planModeText = strings.TrimSpace(prompt.PlanModePrompt(plansDir))
 	}
-	// 因为决策选择卡（```choices）渲染与点击发送对所有引擎通用，所以统一消费 ExecutionState.Control.AllowChoices：
-	// 仅顶层非隔离非代管会话注入 ChoicesPrompt。
-	if state.Control.Interactions.Allows(workflow.InteractionChoices) {
+	// 因为决策选择卡（```choices）渲染与点击发送对所有引擎通用，且 Plan 模式可在同会话中途开关，
+	// 所以仅按会话基态资格（忽略临时 PlanReadOnly 切换）决定是否编入静态前缀，避免切 Plan 击穿 Prompt Cache；
+	// 规划回合实际的交互拦截仍由 TurnAcc.AllowChoices 与 TurnContext 中的 PlanModePrompt 双重保证。
+	if externalSessionAllowsChoicesPrompt(state) {
 		if choicesText := strings.TrimSpace(workflow.ChoicesPrompt); choicesText != "" {
 			extraSegs = append(extraSegs, prompt.ExtraSegmentInput{
 				ID:         "external:choices",
@@ -243,6 +236,7 @@ func CompileExternalContextPlan(
 	})
 
 	corePrompt := projectExternalCorePrompt(state, plan)
+	turnContext := projectExternalTurnContext(plan, planModeText)
 	trimmed := make(map[string]bool, len(plan.TrimmedIDs))
 	for _, id := range plan.TrimmedIDs {
 		trimmed[id] = true
@@ -282,15 +276,16 @@ func CompileExternalContextPlan(
 		State:             state,
 		Plan:              plan,
 		CorePrompt:        corePrompt,
+		TurnContext:       turnContext,
 		AllowedTools:      allowedTools,
 		HasToolLimit:      hasToolLimit,
 		PromptedMemoryIDs: promptedMemIDs,
 	}
 }
 
-// projectExternalCorePrompt 将统一编译的 ContextPlan 投影为外部 CLI 的核心增量提示词：
-// 绝不重复倾倒内置默认宪章、环境样板或未修改的内置默认预设，仅保留自定义/覆写人格、非默认语气、
-// 个人全局指令（隔离态与 PersonaPolicy=replace/none 自动抑制）、绑定角色职责、插件/Hook/Plan/选择卡段以及 H2 事件段。
+// projectExternalCorePrompt 将统一编译的 ContextPlan 投影为外部 CLI 的会话级静态系统提示词前缀：
+// 绝不重复倾倒内置默认宪章、环境样板或未修改的内置默认预设，也不混入 H2 瞬时事件；仅保留自定义/覆写人格、
+// 非默认语气、个人全局指令（隔离态与 PersonaPolicy=replace/none 自动抑制）、绑定角色职责、S3 静态/知识/epoch 插件段与选择卡规则。
 func projectExternalCorePrompt(state agent.ExecutionState, plan prompt.ContextPlan) string {
 	var parts []string
 	personaPolicy := ""
@@ -323,6 +318,16 @@ func projectExternalCorePrompt(state agent.ExecutionState, plan prompt.ContextPl
 			parts = append(parts, text)
 		}
 	}
+	return strings.Join(parts, "\n\n")
+}
+
+// projectExternalTurnContext 提取单回合动态事件段（H2 EventSegments 与可动态切换的 Plan 模式指引），
+// 经独立 TurnContext 通道按 append-only 投递给外部引擎，避免改写系统前缀击穿模型缓存。
+func projectExternalTurnContext(plan prompt.ContextPlan, planModeText string) string {
+	var parts []string
+	if text := strings.TrimSpace(planModeText); text != "" {
+		parts = append(parts, text)
+	}
 	for _, ev := range plan.EventSegments {
 		if text := strings.TrimSpace(ev.RenderedText); text != "" {
 			parts = append(parts, text)
@@ -332,6 +337,30 @@ func projectExternalCorePrompt(state agent.ExecutionState, plan prompt.ContextPl
 }
 
 // isBuiltinCompilerSegment 按权威 Source.ID 识别 ContextCompiler 内置默认段，避免仅按裸段名误过滤插件同名段（如 identity）。
+// externalSessionAllowsChoicesPrompt 判断会话基态是否允许编入静态 choices 提示词：
+// 排除可随时开关的临时 PlanReadOnly 影响以保前缀缓存，同时严格遵守角色、隔离、代管、子会话、无人值守与永久只读限制。
+func externalSessionAllowsChoicesPrompt(state agent.ExecutionState) bool {
+	if state.Control.Interactions.Allows(workflow.InteractionChoices) {
+		return true
+	}
+	if !state.Scope.PlanReadOnly || state.Scope.PolicyReadOnly || state.Scope.IsolationReadOnly || state.Scope.InheritedReadOnly {
+		return false
+	}
+	unattended := state.Purpose == agent.PurposeBackgroundTask || !state.Control.Interactions.AllowAskUser
+	var roleAllowed []string
+	if state.Role != nil {
+		roleAllowed = state.Role.Interactions
+	}
+	base := workflow.ResolveInteractionPolicy(workflow.InteractionPolicyInput{
+		IsTopLevel:      state.Control.IsTopLevel,
+		IsolatedContext: state.Scope.IsolatedContext,
+		Stewarded:       state.Control.Kind == agent.ControlSteward,
+		Unattended:      unattended,
+		RoleAllowed:     roleAllowed,
+	})
+	return base.Allows(workflow.InteractionChoices)
+}
+
 func isBuiltinCompilerSegment(seg prompt.Segment) bool {
 	src := seg.Source.ID
 	return src == "kernel:charter" ||

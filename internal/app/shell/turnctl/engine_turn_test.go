@@ -901,9 +901,10 @@ func TestPluginEngineMarkSessionResetConsumedOnceAndPreservedOnImmediateFailure(
 
 func TestPluginEngineInterruptedPrevInjectsNoticeAndScheduleIdleCompactionUsesPricingTier(t *testing.T) {
 	runner := newMockEngineRunner()
-	var gotSysAppend string
+	var gotSysAppend, gotTurnCtx string
 	runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 		gotSysAppend = req.SystemPromptAppend
+		gotTurnCtx = req.TurnContext
 		return pluginapi.EngineTurnResult{StopReason: "done", Text: "ok"}, nil
 	}
 
@@ -914,7 +915,7 @@ func TestPluginEngineInterruptedPrevInjectsNoticeAndScheduleIdleCompactionUsesPr
 		t.Fatal(err)
 	}
 
-	// 1. PluginTurnEngine 收到 InterruptedPrev=true 时向外部引擎追加中断说明。
+	// 1. PluginTurnEngine 收到 InterruptedPrev=true 时向外部引擎 TurnContext 追加中断说明，不污染静态前缀。
 	if _, err := tc.runPluginEngineTurn(ctx, st, a.RT.Agent, agent.TurnRequest{
 		SessionID:       sum.ID,
 		Text:            "立刻改做另一件事",
@@ -922,8 +923,11 @@ func TestPluginEngineInterruptedPrevInjectsNoticeAndScheduleIdleCompactionUsesPr
 	}, engModel, agent.TurnCallbacks{}); err != nil {
 		t.Fatalf("插件引擎执行失败: %v", err)
 	}
-	if !strings.Contains(gotSysAppend, agent.InterruptedTurnNotice) {
-		t.Fatalf("InterruptedPrev=true 时插件引擎 SystemPromptAppend 应包含中断说明，got=%q", gotSysAppend)
+	if strings.Contains(gotSysAppend, agent.InterruptedTurnNotice) {
+		t.Fatalf("InterruptedPrev=true 时中断说明不应混入静态 SystemPromptAppend，got=%q", gotSysAppend)
+	}
+	if !strings.Contains(gotTurnCtx, agent.InterruptedTurnNotice) {
+		t.Fatalf("InterruptedPrev=true 时插件引擎 TurnContext 应包含中断说明，got=%q", gotTurnCtx)
 	}
 
 	// 2. ScheduleIdleCompactionForView 按阶梯定价边界判断是否触发空闲压缩。

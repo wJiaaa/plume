@@ -7,11 +7,15 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"plume/internal/core/agent"
 )
 
 const (
-	// MaxSystemPromptAppendBytes 是宿主向外部引擎透传的系统提示词增量字节上限。
+	// MaxSystemPromptAppendBytes 是宿主向外部引擎透传的会话级静态系统提示词增量字节上限。
 	MaxSystemPromptAppendBytes = 60 * 1024
+	// MaxTurnContextBytes 是宿主向外部引擎透传的单回合动态上下文字节上限。
+	MaxTurnContextBytes = 60 * 1024
 	// MaxBriefingBytes 是交接摘要的字节上限。
 	MaxBriefingBytes      = 64 * 1024
 	maxBriefingEntryBytes = 2048
@@ -137,6 +141,56 @@ func compileSystemPromptBlocks(blocks []systemPromptBlock, maxBytes int) (string
 		parts = append(parts, b.text)
 	}
 	return strings.Join(parts, "\n\n"), included
+}
+
+type externalPromptInput struct {
+	corePrompt      string
+	mcpToolsNote    string
+	turnEvents      string
+	promptSubmit    string
+	panelContext    string
+	interruptedPrev bool
+	revertedNotice  string
+}
+
+type externalPromptOutput struct {
+	systemPromptAppend   string
+	turnContext          string
+	dirtyNoticeDelivered bool
+}
+
+// compileExternalPromptChannels 将外部引擎上下文拆为「会话级稳定前缀 SystemPromptAppend」与
+// 「单回合动态上下文 TurnContext」两条独立预算通道，避免面板状态、撤回/中断通知与 H2 事件污染模型前缀缓存。
+func compileExternalPromptChannels(in externalPromptInput) externalPromptOutput {
+	sysBlocks := []systemPromptBlock{
+		{key: "core", priority: promptPriorityCore, order: 0, text: in.corePrompt},
+		{key: "mcp_tools", priority: promptPriorityTools, order: 1, text: in.mcpToolsNote},
+	}
+	sysAppend, _ := compileSystemPromptBlocks(sysBlocks, MaxSystemPromptAppendBytes)
+
+	turnBlocks := []systemPromptBlock{
+		{key: "turn_events", priority: promptPriorityCore, order: 0, text: in.turnEvents},
+		{key: "prompt_submit", priority: promptPriorityCore, order: 1, text: in.promptSubmit},
+		{key: "panel_context", priority: promptPrioritySecondary, order: 2, text: in.panelContext},
+	}
+	if in.interruptedPrev {
+		turnBlocks = append(turnBlocks, systemPromptBlock{
+			key: "interrupted_notice", priority: promptPriorityMandatory, order: 3,
+			text: agent.InterruptedTurnNotice, atomic: true,
+		})
+	}
+	if in.revertedNotice != "" {
+		turnBlocks = append(turnBlocks, systemPromptBlock{
+			key: "workspace_reverted_notice", priority: promptPriorityMandatory, order: 4,
+			text: in.revertedNotice, atomic: true,
+		})
+	}
+	turnCtx, included := compileSystemPromptBlocks(turnBlocks, MaxTurnContextBytes)
+	return externalPromptOutput{
+		systemPromptAppend:   sysAppend,
+		turnContext:          turnCtx,
+		dirtyNoticeDelivered: in.revertedNotice != "" && included["workspace_reverted_notice"],
+	}
 }
 
 // BuildWorkspaceRevertedNotice 为工作区撤回或分支切换后的下一轮外部引擎生成标准 `<workspace_reverted_notice>` 提示块。

@@ -40,8 +40,10 @@ func TestExternalEngineBudgetTruncationPreservesRevertedNoticeOrWatermark(t *tes
 	}
 
 	var capturedSysAppend string
+	var capturedTurnCtx string
 	runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 		capturedSysAppend = req.SystemPromptAppend
+		capturedTurnCtx = req.TurnContext
 		emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "accepted"})
 		return pluginapi.EngineTurnResult{StopReason: "done", Text: "accepted"}, nil
 	}
@@ -69,14 +71,17 @@ func TestExternalEngineBudgetTruncationPreservesRevertedNoticeOrWatermark(t *tes
 		t.Fatalf("RunTurn failed: %v", err)
 	}
 
-	noticeDelivered := strings.Contains(capturedSysAppend, "<workspace_reverted_notice>") &&
-		strings.Contains(capturedSysAppend, revertedPath)
+	if strings.Contains(capturedSysAppend, "<workspace_reverted_notice>") || strings.Contains(capturedSysAppend, "<workspace_panel_state>") {
+		t.Fatalf("dynamic panel/reverted notices must not leak into static SystemPromptAppend, got %q", capturedSysAppend)
+	}
+	noticeDelivered := strings.Contains(capturedTurnCtx, "<workspace_reverted_notice>") &&
+		strings.Contains(capturedTurnCtx, revertedPath)
 	stillDirty := uiDirty.HasDirtyForSession(ws, sum.ID)
 
-	// 不变量：工作区撤回通知要么完整进入 SystemPromptAppend，要么在因预算未编入时严禁提前推进脏路径水位。
+	// 不变量：工作区撤回通知要么完整进入 TurnContext，要么在因预算未编入时严禁提前推进脏路径水位。
 	if !noticeDelivered && !stillDirty {
-		t.Fatalf("60 KiB truncation dropped <workspace_reverted_notice> (%q) yet ConsumeDirtyIfAcceptedForSession still consumed the dirty watermark (sysAppendLen=%d)",
-			revertedPath, len(capturedSysAppend))
+		t.Fatalf("60 KiB truncation dropped <workspace_reverted_notice> (%q) yet ConsumeDirtyIfAcceptedForSession still consumed the dirty watermark (turnCtxLen=%d)",
+			revertedPath, len(capturedTurnCtx))
 	}
 }
 

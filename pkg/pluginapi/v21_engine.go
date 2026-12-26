@@ -26,6 +26,8 @@ const (
 	MaxAskHumanQuestions = 4
 	// FeatureEngineExtV1 宣告外部引擎插件支持 v2.1 扩展字段（engine.models.cwd、extraRoots、keepTurns、sourceSessionId、revert/fork 与 warning）。
 	FeatureEngineExtV1 = "engine.ext.v1"
+	// FeatureEngineTurnContextV1 宣告外部引擎插件支持独立的 turnContext 回合动态上下文通道，使 systemPromptAppend 保持会话级稳定前缀。
+	FeatureEngineTurnContextV1 = "engine.turn_context.v1"
 
 	// 引擎审批粒度枚举常量（默认 "step"）。
 	EngineApprovalStep         = "step"
@@ -147,6 +149,7 @@ type EngineTurnRequest struct {
 	SourceSessionID    string            `json:"sourceSessionId,omitempty"`
 	Attachments        []MediaRef        `json:"attachments,omitempty"`
 	SystemPromptAppend string            `json:"systemPromptAppend,omitempty"`
+	TurnContext        string            `json:"turnContext,omitempty"`
 	Briefing           string            `json:"briefing,omitempty"`
 	MCPServers         []EngineMCPServer `json:"mcpServers,omitempty"`
 }
@@ -276,7 +279,7 @@ func DecodeEngineTurnRequest(raw json.RawMessage) (EngineTurnRequest, error) {
 	opt := []string{
 		"modelId", "text", "displayText", "cwd", "extraRoots", "permissionMode", "permissionGen", "interactive", "thinkingEffort",
 		"readOnly", "continue", "action", "resetSession", "keepTurns", "sourceSessionId",
-		"attachments", "systemPromptAppend", "briefing", "mcpServers",
+		"attachments", "systemPromptAppend", "turnContext", "briefing", "mcpServers",
 	}
 	root, err := parseWireObject(raw, CodeInvalidArgument, "engine.turn_start", []string{"turnId", "sessionId", "engineId"}, opt)
 	if err != nil {
@@ -292,7 +295,7 @@ func DecodeEngineTurnRequest(raw json.RawMessage) (EngineTurnRequest, error) {
 		ReadOnly:       r.OptBool("readOnly"), Continue: r.OptBool("continue"),
 		Action: r.OptStr("action"), ResetSession: r.OptBool("resetSession"),
 		SourceSessionID:    r.OptStr("sourceSessionId"),
-		SystemPromptAppend: r.OptStr("systemPromptAppend"), Briefing: r.OptStr("briefing"),
+		SystemPromptAppend: r.OptStr("systemPromptAppend"), TurnContext: r.OptStr("turnContext"), Briefing: r.OptStr("briefing"),
 	}
 	if gn := root.Get("permissionGen"); gn != nil {
 		gen, gerr := gn.AsUint64()
@@ -312,7 +315,7 @@ func DecodeEngineTurnRequest(raw json.RawMessage) (EngineTurnRequest, error) {
 		(out.ThinkingEffort != "" && !manifestcheck.IsValidDisplayText(out.ThinkingEffort, 1, 64)) ||
 		len(out.Text) > MaxPayloadBytes || len(out.DisplayText) > MaxPayloadBytes ||
 		len(out.CWD) > 4096 || strings.IndexByte(out.CWD, 0) >= 0 || len(out.ExtraRoots) > MaxEngineExtraRoots ||
-		len(out.SystemPromptAppend) > MaxEngineSystemPromptBytes || len(out.Briefing) > MaxEngineBriefingBytes {
+		len(out.SystemPromptAppend) > MaxEngineSystemPromptBytes || len(out.TurnContext) > MaxEngineTurnContextBytes || len(out.Briefing) > MaxEngineBriefingBytes {
 		return EngineTurnRequest{}, NewError(CodeInvalidArgument, "invalid engine.turn_start request")
 	}
 	if (out.Action == "fork" && (out.SourceSessionID == "" || out.SourceSessionID == out.SessionID)) ||

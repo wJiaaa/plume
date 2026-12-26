@@ -45,8 +45,9 @@ func TestBuildEngineSystemPromptAppendOrderingAndPlanMode(t *testing.T) {
 	reg.RegisterHook(agent.Hook{Name: "test.prompt", PromptHook: subHook})
 	ag := agent.NewKernel(nil, reg)
 
-	// 1. 顶层 Plan 模式：包含自定义指令、非默认语气、静态/动态钩子段与 Plan 规划指引，按统一 InteractionPolicy 关闭 ```choices。
-	topOut := turnengine.BuildSystemPromptAppend(ag, agent.TurnRequest{
+	// 1. 顶层 Plan 模式：静态前缀仅保留自定义指令、非默认语气、静态/知识钩子段与会话基态 ```choices（避免切 Plan 击穿缓存）；
+	// 动态 Plan 规划指引归入 TurnContext，不污染 SystemPromptAppend。
+	planReq := agent.TurnRequest{
 		SessionID: "sess-top",
 		Scope:     workspace.Scope{CWD: "/ws/app", ExtraRoots: []string{"/ws/shared"}},
 		Prompt: agent.PromptConfig{
@@ -55,21 +56,34 @@ func TestBuildEngineSystemPromptAppendOrderingAndPlanMode(t *testing.T) {
 			ScratchDir:         "/tmp/scratch/sess-top",
 			ReadOnly:           true,
 		},
-	}, true)
+	}
+	planState, err := ag.ContextResolver().Resolve(context.Background(), agent.ResolveInput{
+		SessionID:      planReq.SessionID,
+		Purpose:        agent.PurposeConversation,
+		Request:        planReq,
+		PersistPersona: true,
+	})
+	if err != nil {
+		t.Fatalf("Resolve failed: %v", err)
+	}
+	compiledPlan := turnengine.CompileExternalContextPlan(ag, planState, planReq, nil)
+	topOut := compiledPlan.CorePrompt
 	for _, want := range []string{
 		"Always begin with [PLUME-CTX-OK].",
 		"extremely concise",
 		"Subagent Identity (@reviewer)",
 		"Report back concisely",
 		"In-flight subagents (1 active)",
-		"/tmp/scratch/sess-top/plans",
 	} {
 		if !strings.Contains(topOut, want) {
 			t.Fatalf("SystemPromptAppend missing %q in:\n%s", want, topOut)
 		}
 	}
-	if strings.Contains(topOut, "```choices") {
-		t.Fatalf("Plan mode must disable ```choices to avoid colliding with submit_plan:\n%s", topOut)
+	if strings.Contains(topOut, "/tmp/scratch/sess-top/plans") {
+		t.Fatalf("Plan mode guidance must route to dynamic TurnContext rather than static SystemPromptAppend:\n%s", topOut)
+	}
+	if !strings.Contains(compiledPlan.TurnContext, "/tmp/scratch/sess-top/plans") {
+		t.Fatalf("TurnContext missing Plan mode plans dir in:\n%s", compiledPlan.TurnContext)
 	}
 	if subHook.seenCtx.SessionID != "sess-top" || subHook.seenCtx.CWD != "/ws/app" || subHook.seenCtx.IsChild {
 		t.Fatalf("PromptHookContext mismatch: %+v", subHook.seenCtx)

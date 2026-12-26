@@ -358,6 +358,9 @@ func (s *Server) copyFeatures() []string {
 	if len(s.engines) > 0 && !slices.Contains(cp, pluginapi.FeatureEngineExtV1) && len(cp) < 32 {
 		cp = append(cp, pluginapi.FeatureEngineExtV1)
 	}
+	if len(s.engines) > 0 && !slices.Contains(cp, pluginapi.FeatureEngineTurnContextV1) && len(cp) < 32 {
+		cp = append(cp, pluginapi.FeatureEngineTurnContextV1)
+	}
 	return cp
 }
 
