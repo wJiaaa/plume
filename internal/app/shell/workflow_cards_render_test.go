@@ -56,7 +56,7 @@ func TestTodoCardChoicesAndAskUserRender(t *testing.T) {
 	h.app.AgentRuntime.Workflow.TodoOpen[view.UiKey()] = true
 
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	if !h.tester.HasText("计划") || !h.tester.HasText("1/2") || !h.tester.HasText("实现核心逻辑") {
@@ -76,7 +76,7 @@ func TestTodoCardChoicesAndAskUserRender(t *testing.T) {
 	// 切换「待办清单位置 = 会话末尾」后，卡片应嵌进消息流末尾（位于回复下方，随对话流向上滚动区定位）。
 	h.app.Prefs.SetTodoPosition("transcript")
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	embHead, ok := h.tester.Find("1/2")
 	if !ok {
@@ -86,7 +86,7 @@ func TestTodoCardChoicesAndAskUserRender(t *testing.T) {
 		t.Fatalf("会话末尾模式待办卡片应嵌入消息流正文下方而非停留在底部输入框停靠槽：dock=%+v embedded=%+v", dockHead, embHead)
 	}
 	h.app.Prefs.SetTodoPosition("")
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 随后推入一条 30 分钟 ask_user 问答卡片：问答卡与决策选择卡清晰呈现，且底部停靠待办卡自动避让不与问答卡叠罗汉。
@@ -115,7 +115,7 @@ func TestTodoCardChoicesAndAskUserRender(t *testing.T) {
 	})
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("先做哪一步？") || !h.tester.HasText("立刻实现") {
 		t.Fatalf("应渲染 ```choices 决策选择卡，画面=%q", h.tester.Texts())
@@ -134,7 +134,7 @@ func TestTodoCardChoicesAndAskUserRender(t *testing.T) {
 		Done:         true,
 	})
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("先做哪一步？") || !h.tester.HasText("立刻实现") || h.tester.HasText("先写单测") || h.tester.Click("关闭") == nil {
 		t.Fatalf("后续消息携带匹配 OutcomeReply 后选择卡应转为已选态（保留问题+答案、隐藏其余按钮与关闭），画面=%q", h.tester.Texts())
@@ -149,7 +149,7 @@ func TestTodoCardChoicesAndAskUserRender(t *testing.T) {
 	})
 	view.Messages[1].ToolCalls[0].Details = doneDet
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if h.tester.HasText("2/2") || h.tester.HasText("完成设计文档") {
 		t.Fatalf("全部待办完成后待办浮卡应自动隐藏，画面=%q", h.tester.Texts())
@@ -187,7 +187,7 @@ func TestPlanChipApprovalCardAndPanelCommentSync(t *testing.T) {
 	h.app.SyncStageNav()
 	h.app.AgentRuntime.Workflow.EnsureInit()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 
 	// 极简输入框底栏已移除「计划」按钮，通过 /plan 命令或 TogglePlanModeFor 切换计划模式依然生效。
 	h.settle()
@@ -227,7 +227,7 @@ func TestPlanChipApprovalCardAndPanelCommentSync(t *testing.T) {
 	})
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// #006 统一计划草案直接内嵌在对话流正文下方，默认展开呈现 Draft 步骤列表与「添加步骤 / 继续规划 / 批准执行」，绝不浮于输入框上方。
@@ -297,7 +297,7 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 	})
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 1. 宽屏（1200×800）：统一计划草案落位在对话流回复/状态行之下、底部主输入框之上（绝不压盖输入框），且不渲染裸 ## 源码。
@@ -396,7 +396,7 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 	})
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click("继续规划"); err != nil {
 		t.Fatalf("点击「继续规划」失败: %v", err)
@@ -460,7 +460,7 @@ func TestAskUserCardElectronParity(t *testing.T) {
 	})
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 1. 极简顶栏直接呈现完整问题正文、渲染字母键帽 A/B/C、推荐徽标、自定义行与右上角关闭「取消」及底栏「跳过此步」。
@@ -541,7 +541,7 @@ func TestAskUserCardElectronParity(t *testing.T) {
 	})
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	h.tester.Key(0, ui.KeyEnter)
 	h.settle()

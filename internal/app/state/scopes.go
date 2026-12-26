@@ -68,6 +68,7 @@ type WindowScope struct {
 	EnvCard              EnvCardUIState
 	EnvRuntime           envview.RuntimeState
 	NotifyOpen           bool
+	notifyOpenSig        *ui.Signal[bool]
 	NotifyClosedAt       time.Time
 	NotifyBtnHandle      ui.Element
 	FileCandidates       *FileCandidatesMenuState
@@ -79,12 +80,15 @@ type WindowScope struct {
 	onboardingOpenSig    *ui.Signal[bool]
 
 	// 窗口级几何尺寸、修饰键与当前锚定/渲染窗格引用
-	AnchorPaneID  string
-	AnchorPaneRef *ChatPane
-	RenderPane    *ChatPane
-	LastWinW      float32
-	ShiftHeld     bool
-	Maximized     bool
+	AnchorPaneID      string
+	AnchorPaneRef     *ChatPane
+	RenderPane        *ChatPane
+	LastWinW          float32
+	ShiftHeld         bool
+	Maximized         bool
+	maximizedSig      *ui.Signal[bool]
+	anyPanePopoverSig *ui.Signal[bool]
+	activePanesRev    *ui.Signal[uint64]
 
 	// 本窗口持有的持久窗格作用域表（按 paneID 持久存活，绝不每帧新建）
 	panes map[string]*PaneScope
@@ -92,10 +96,8 @@ type WindowScope struct {
 	// 本窗口内已挂载消息流的划词浮条观测项（按组件生命周期自动登记与注销）
 	selQuoteObservers []*selectionQuoteObserver
 
-	// 每窗口独立的细粒度响应式信号集与域桥接上下文
-	Layout            *statewf.WindowLayoutSignals
-	Reactive          *OverlayReactiveSignals
-	domainBridgeOwner *ui.Context
+	// 每窗口独立的细粒度布局响应式信号集
+	Layout *statewf.WindowLayoutSignals
 
 	app *App
 }
@@ -166,11 +168,13 @@ func (a *App) DisposeWindowIf(windowID string, expected *WindowScope) {
 		return
 	}
 	w.CloseTransientPopovers()
-	w.CmdK = CmdKUIState{}
+	w.CmdK.Reset()
 	w.Confirms.Reset()
 	w.Lightbox.Reset()
 	w.EnvCard.CloseTransient()
 	w.EnvRuntime.CloseMenus()
+	w.SetNotifyOpen(false)
+	w.SetMaximized(false)
 	w.SetFileCandidates(nil)
 	w.ActivePluginRailPage = ""
 	w.OnRailPageChange = nil
@@ -182,8 +186,7 @@ func (a *App) DisposeWindowIf(windowID string, expected *WindowScope) {
 	w.ShiftHeld = false
 	w.Win = nil
 	w.UICtx = nil
-	w.domainBridgeOwner = nil
-	w.SyncOverlaySignals()
+	w.RefreshPanePopoverState()
 	w.selQuoteObservers = nil
 	clear(w.panes)
 	delete(a.windows, windowID)
@@ -400,7 +403,7 @@ func (w *WindowScope) DisposePane(paneID string) {
 	if w.RenderPane != nil && w.RenderPane.ID == paneID {
 		w.RenderPane = nil
 	}
-	w.SyncAnyPanePopoverSignal()
+	w.RefreshPanePopoverState()
 }
 
 // ActiveOverlayPaneIDs 返回本窗口当前应挂载独立弹层宿主的稳定有序窗格 ID 列表。
@@ -449,13 +452,16 @@ func (w *WindowScope) SetAnchorPane(cp *ChatPane) {
 		return
 	}
 	if cp == nil {
-		w.AnchorPaneID = ""
-		w.AnchorPaneRef = nil
+		w.ClearAnchorPane()
 		return
 	}
+	changed := w.AnchorPaneID != cp.ID || w.AnchorPaneRef != cp
 	w.AnchorPaneID = cp.ID
 	w.AnchorPaneRef = cp
 	w.EnsurePane(cp)
+	if changed {
+		bumpOverlayRev(w.activePanesRev)
+	}
 }
 
 // ClearAnchorPane 清空本窗口的锚定弹层来源窗格记录。
@@ -463,8 +469,12 @@ func (w *WindowScope) ClearAnchorPane() {
 	if w == nil {
 		return
 	}
+	changed := w.AnchorPaneID != "" || w.AnchorPaneRef != nil
 	w.AnchorPaneID = ""
 	w.AnchorPaneRef = nil
+	if changed {
+		bumpOverlayRev(w.activePanesRev)
+	}
 }
 
 // AnchorPane 返回本窗口当前锚定弹层的来源窗格；未显式记录时回退本窗口默认窗格。

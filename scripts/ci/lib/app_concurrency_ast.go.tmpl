@@ -78,32 +78,23 @@ var forbiddenLegacyIdents = map[string]bool{
 var baselineAppMainThreadFields = map[string]bool{
 	"DataDir":             true,
 	"AgentRuntime":        true,
-	"NewModel":            true,
 	"ErrorText":           true,
 	"PendingToasts":       true,
 	"Prefs":               true,
-	"Gateway":             true,
-	"GatewayError":        true,
-	"MagpieFallback":      true,
 	"Providers":           true,
-	"ChatgptProviders":    true,
-	"ChatgptAccountLabel": true,
 	"ProviderStore":       true,
-	"ChatgptSource":       true,
 	"ProviderHTTPClient":  true,
-	"OpenExternalURL":     true,
-	"LegacyHomeDir":       true,
 	"NewProviderModel":    true,
 	"Models":              true,
 	"ModelIdx":            true,
 	"Sessions":            true,
 	"Projects":            true,
 	"Views":               true,
-	"Draft":               true,
+	"draft":               true,
 	"drafts":              true,
 	"CurrentID":           true,
-	"History":             true,
-	"HistoryIdx":          true,
+	"history":             true,
+	"historyIdx":          true,
 	"NextMsgID":           true,
 	"SidebarOpen":         true,
 	"SidebarResizer":      true,
@@ -266,18 +257,19 @@ var protectedFields = []protectedAppField{protectedCurrentID, protectedSessions,
 
 type protectedSlotSpec struct {
 	slot             protectedAppField
-	legacyExported   string
-	privateNames     []string
+	lockedName       string
+	forbiddenNames   []string
 	forbiddenSigName string
 }
 
+// Route B 终态锁死：CurrentID/Sessions/Views 保持导出只读（Rule 5d 锁写），draft/history/historyIdx 严格包内私有。
 var protectedSlotSpecs = []protectedSlotSpec{
-	{slot: protectedCurrentID, legacyExported: "CurrentID", privateNames: []string{"currentID", "currentIDSig"}, forbiddenSigName: "CurrentIDSig"},
-	{slot: protectedSessions, legacyExported: "Sessions", privateNames: []string{"sessions", "sessionsSig"}, forbiddenSigName: "SessionsSig"},
-	{slot: protectedViews, legacyExported: "Views", privateNames: []string{"views", "viewsSig"}, forbiddenSigName: "ViewsSig"},
-	{slot: protectedDraft, legacyExported: "Draft", privateNames: []string{"draft", "draftSig"}, forbiddenSigName: "DraftSig"},
-	{slot: protectedHistory, legacyExported: "History", privateNames: []string{"history", "historySig"}, forbiddenSigName: "HistorySig"},
-	{slot: protectedHistoryIdx, legacyExported: "HistoryIdx", privateNames: []string{"historyIdx", "historyIdxSig"}, forbiddenSigName: "HistoryIdxSig"},
+	{slot: protectedCurrentID, lockedName: "CurrentID", forbiddenNames: []string{"currentID", "currentIDSig"}, forbiddenSigName: "CurrentIDSig"},
+	{slot: protectedSessions, lockedName: "Sessions", forbiddenNames: []string{"sessions", "sessionsSig"}, forbiddenSigName: "SessionsSig"},
+	{slot: protectedViews, lockedName: "Views", forbiddenNames: []string{"views", "viewsSig"}, forbiddenSigName: "ViewsSig"},
+	{slot: protectedDraft, lockedName: "draft", forbiddenNames: []string{"Draft", "draftSig"}, forbiddenSigName: "DraftSig"},
+	{slot: protectedHistory, lockedName: "history", forbiddenNames: []string{"History", "historySig"}, forbiddenSigName: "HistorySig"},
+	{slot: protectedHistoryIdx, lockedName: "historyIdx", forbiddenNames: []string{"HistoryIdx", "historyIdxSig"}, forbiddenSigName: "HistoryIdxSig"},
 }
 
 type protectedFieldDecl struct {
@@ -297,22 +289,22 @@ func protectedFieldNamed(name string) protectedAppField {
 	return protectedNone
 }
 
-// protectedSlotForAppField 将 state.App 中的旧导出名、新私有/信号名及禁止导出的信号别名映射到对应受保护核心槽位。
-func protectedSlotForAppField(name string) (slot protectedAppField, isForbiddenExportedSigName bool) {
-	for _, spec := range protectedSlotSpecs {
-		if name == spec.legacyExported {
-			return spec.slot, false
+// protectedSlotForAppField 按 Route B 终态契约映射 state.App 受保护核心槽位，区分唯一合法字段名、已禁旧名/双态名与禁止导出的 *Sig 别名。
+func protectedSlotForAppField(name string) (spec protectedSlotSpec, matched bool, isForbiddenName bool, isForbiddenExportedSigName bool) {
+	for _, s := range protectedSlotSpecs {
+		if name == s.lockedName {
+			return s, true, false, false
 		}
-		for _, pName := range spec.privateNames {
-			if name == pName {
-				return spec.slot, false
+		for _, fName := range s.forbiddenNames {
+			if name == fName {
+				return s, true, true, false
 			}
 		}
-		if name == spec.forbiddenSigName {
-			return spec.slot, true
+		if name == s.forbiddenSigName {
+			return s, true, false, true
 		}
 	}
-	return protectedNone, false
+	return protectedSlotSpec{}, false, false, false
 }
 
 func (field protectedAppField) isSlice() bool {
@@ -624,6 +616,7 @@ func (c *checker) run() {
 	c.inspectStateAppProtectedFields()
 	c.collectProtectedSignalGetters()
 	c.computeStructClosures()
+	c.checkPersistentMemoFields()
 	c.collectTrustedFuncParams()
 
 	// Rule 5a 命中校验：internal/app/state 必须声明 type App struct、type Runtime struct 及六项受保护核心字段（不写死文件名）
@@ -779,7 +772,7 @@ func (c *checker) isWritableReactiveSignalType(pf *parsedFile, expr ast.Expr) bo
 	return cat == "mygoui" && writableReactiveSignalNames[name]
 }
 
-// inspectStateAppProtectedFields 在全包类型表就绪后核验 state.App 6 个受保护核心槽位的过渡双态、双轨禁令与可写信号导出禁令。
+// inspectStateAppProtectedFields 在全包类型表就绪后核验 state.App 6 个受保护核心槽位的 Route B 终态锁死与可写信号导出禁令。
 func (c *checker) inspectStateAppProtectedFields() {
 	if !c.foundStateApp || c.stateAppStruct == nil || c.stateAppStruct.Fields == nil || c.stateAppPF == nil {
 		return
@@ -791,42 +784,41 @@ func (c *checker) inspectStateAppProtectedFields() {
 		}
 		isWritableSig := c.isWritableReactiveSignalType(pf, f.Type)
 		for _, name := range f.Names {
-			slot, isForbiddenSigName := protectedSlotForAppField(name.Name)
-			if slot == protectedNone {
+			spec, matched, isForbiddenName, isForbiddenSigName := protectedSlotForAppField(name.Name)
+			if !matched {
 				continue
 			}
 			// 仅当后缀为 *Sig 的导出名确实声明为可写信号时才归入该槽位拦截，避免误伤同名非信号普通字段。
-			if isForbiddenSigName && !isWritableSig {
+			if isForbiddenSigName {
+				if !isWritableSig {
+					continue
+				}
+				c.addErr(name.Pos(), pf.rel, fmt.Sprintf("state.App 受保护核心槽位 %s 禁止导出可写响应式信号字段 %s（请改用非导出私有字段并经 state 授权方法写入）", spec.slot, name.Name))
+				continue
+			}
+			if isForbiddenName {
+				c.addErr(name.Pos(), pf.rel, fmt.Sprintf("state.App 受保护核心槽位 %s 已锁定为 Route B 字段名 %s，禁止回流或双轨声明 %s", spec.slot, spec.lockedName, name.Name))
 				continue
 			}
 			decl := protectedFieldDecl{
-				slot:             slot,
+				slot:             spec.slot,
 				name:             name.Name,
 				pos:              name.Pos(),
 				typeExpr:         f.Type,
 				isWritableSignal: isWritableSig,
 			}
-			c.protectedFieldDecls[slot] = append(c.protectedFieldDecls[slot], decl)
-			if !c.protectedFieldPos[slot].IsValid() {
-				c.protectedFieldPos[slot] = name.Pos()
+			c.protectedFieldDecls[spec.slot] = append(c.protectedFieldDecls[spec.slot], decl)
+			if !c.protectedFieldPos[spec.slot].IsValid() {
+				c.protectedFieldPos[spec.slot] = name.Pos()
 			}
-			c.protectedPosField[name.Pos()] = slot
+			c.protectedPosField[name.Pos()] = spec.slot
 			if isWritableSig {
-				c.protectedSignalPos[name.Pos()] = slot
-				c.protectedSignalFieldNames[name.Name] = slot
-				c.protectedSignalSlots[slot] = true
+				c.protectedSignalPos[name.Pos()] = spec.slot
+				c.protectedSignalFieldNames[name.Name] = spec.slot
+				c.protectedSignalSlots[spec.slot] = true
 				if ast.IsExported(name.Name) {
-					c.addErr(name.Pos(), pf.rel, fmt.Sprintf("state.App 受保护核心槽位 %s 禁止导出可写响应式信号字段 %s（请改用非导出私有字段并经 state 授权方法写入）", slot, name.Name))
+					c.addErr(name.Pos(), pf.rel, fmt.Sprintf("state.App 受保护核心槽位 %s 禁止导出可写响应式信号字段 %s（请改用非导出私有字段并经 state 授权方法写入）", spec.slot, name.Name))
 				}
-			}
-		}
-	}
-	for _, slot := range protectedFields {
-		decls := c.protectedFieldDecls[slot]
-		if len(decls) > 1 {
-			first := decls[0]
-			for _, dup := range decls[1:] {
-				c.addErr(dup.pos, pf.rel, fmt.Sprintf("state.App 受保护核心槽位 %s 禁止旧导出名与新私有/信号名双轨并存（冲突字段: %s 与 %s）", slot, first.name, dup.name))
 			}
 		}
 	}
@@ -1682,6 +1674,181 @@ func (c *checker) computeStructClosures() {
 	}
 }
 
+func isPersistentMemoRoot(pkgDir, structName string) (string, bool) {
+	if pkgDir == "internal/app/state" {
+		switch structName {
+		case "App", "WindowScope", "PaneScope", "SessionView":
+			return "state." + structName, true
+		}
+	}
+	if strings.HasPrefix(pkgDir, "internal/app/panel/") && structName == "TabState" {
+		leaf := strings.TrimPrefix(pkgDir, "internal/app/panel/")
+		return "panel/" + leaf + ".TabState", true
+	}
+	return "", false
+}
+
+// checkPersistentMemoFields 跨包检查所有持久化根结构体（App/WindowScope/PaneScope/SessionView/panel/*.TabState）
+// 及其任意可达嵌套结构体/容器/别名字段，禁止持有 *ui.Memo 或 ui.Memo（Memo 必须绑定视图组件渲染作用域）。
+func (c *checker) checkPersistentMemoFields() {
+	pkgDirs := make([]string, 0, len(c.pkgStructs))
+	for dir := range c.pkgStructs {
+		pkgDirs = append(pkgDirs, dir)
+	}
+	sort.Strings(pkgDirs)
+
+	for _, pkgDir := range pkgDirs {
+		smap := c.pkgStructs[pkgDir]
+		names := make([]string, 0, len(smap))
+		for name := range smap {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			rootLabel, ok := isPersistentMemoRoot(pkgDir, name)
+			if !ok {
+				continue
+			}
+			si := smap[name]
+			if si == nil {
+				continue
+			}
+			rootKey := pkgDir + "#" + name
+			c.checkPersistentMemoInStruct(si, rootLabel, nil, map[string]bool{rootKey: true})
+		}
+	}
+}
+
+func (c *checker) checkPersistentMemoInStruct(si *structInfo, rootLabel string, path []string, visitedStructs map[string]bool) {
+	if si == nil || si.pf == nil {
+		return
+	}
+	td := c.pkgTypes[si.pf.pkgDir][si.name]
+	if td == nil {
+		return
+	}
+	st, ok := stripParens(td.spec.Type).(*ast.StructType)
+	if !ok || st.Fields == nil {
+		return
+	}
+	for _, field := range st.Fields.List {
+		if len(field.Names) == 0 {
+			label := exprShortLabel(field.Type)
+			nextPath := append(append([]string(nil), path...), label)
+			c.checkPersistentMemoInExpr(si.pf, field.Type, field.Pos(), rootLabel, nextPath, visitedStructs, map[string]bool{})
+			continue
+		}
+		for _, fn := range field.Names {
+			nextPath := append(append([]string(nil), path...), fn.Name)
+			c.checkPersistentMemoInExpr(si.pf, field.Type, fn.Pos(), rootLabel, nextPath, visitedStructs, map[string]bool{})
+		}
+	}
+}
+
+func (c *checker) checkPersistentMemoInExpr(pf *parsedFile, expr ast.Expr, reportPos token.Pos, rootLabel string, path []string, visitedStructs, visitedAliases map[string]bool) {
+	if pf == nil || expr == nil {
+		return
+	}
+	expr = stripParens(expr)
+	if cat, tname, _ := c.resolveStateTypeName(pf, expr); cat == "mygoui" && tname == "Memo" {
+		c.addErr(reportPos, pf.rel, fmt.Sprintf("持久化根结构体 %s 严禁经 %s 持有 *ui.Memo/ui.Memo（ui.Memo 必须绑定视图组件生命周期，禁止挂在持久化根状态上）", rootLabel, strings.Join(path, ".")))
+		return
+	}
+	switch x := expr.(type) {
+	case *ast.StarExpr:
+		c.checkPersistentMemoInExpr(pf, x.X, reportPos, rootLabel, path, visitedStructs, visitedAliases)
+		return
+	case *ast.ArrayType:
+		c.checkPersistentMemoInExpr(pf, x.Elt, reportPos, rootLabel, path, visitedStructs, visitedAliases)
+		return
+	case *ast.MapType:
+		c.checkPersistentMemoInExpr(pf, x.Key, reportPos, rootLabel, path, visitedStructs, visitedAliases)
+		c.checkPersistentMemoInExpr(pf, x.Value, reportPos, rootLabel, path, visitedStructs, visitedAliases)
+		return
+	case *ast.ChanType:
+		c.checkPersistentMemoInExpr(pf, x.Value, reportPos, rootLabel, path, visitedStructs, visitedAliases)
+		return
+	case *ast.IndexExpr:
+		c.checkPersistentMemoInExpr(pf, x.Index, reportPos, rootLabel, path, visitedStructs, visitedAliases)
+		c.checkPersistentMemoInExpr(pf, x.X, reportPos, rootLabel, path, visitedStructs, visitedAliases)
+		return
+	case *ast.IndexListExpr:
+		for _, idx := range x.Indices {
+			c.checkPersistentMemoInExpr(pf, idx, reportPos, rootLabel, path, visitedStructs, visitedAliases)
+		}
+		c.checkPersistentMemoInExpr(pf, x.X, reportPos, rootLabel, path, visitedStructs, visitedAliases)
+		return
+	case *ast.StructType:
+		if x.Fields == nil {
+			return
+		}
+		for _, field := range x.Fields.List {
+			if len(field.Names) == 0 {
+				nextPath := append(append([]string(nil), path...), exprShortLabel(field.Type))
+				c.checkPersistentMemoInExpr(pf, field.Type, field.Pos(), rootLabel, nextPath, visitedStructs, visitedAliases)
+				continue
+			}
+			for _, fn := range field.Names {
+				nextPath := append(append([]string(nil), path...), fn.Name)
+				c.checkPersistentMemoInExpr(pf, field.Type, fn.Pos(), rootLabel, nextPath, visitedStructs, visitedAliases)
+			}
+		}
+		return
+	case *ast.FuncType, *ast.InterfaceType:
+		return
+	}
+
+	nextPF, nextExpr := c.resolveTypeAlias(pf, expr, visitedAliases)
+	if nextExpr != expr || nextPF != pf {
+		c.checkPersistentMemoInExpr(nextPF, nextExpr, reportPos, rootLabel, path, visitedStructs, visitedAliases)
+		return
+	}
+
+	var targetDir, targetName string
+	switch x := expr.(type) {
+	case *ast.Ident:
+		targetDir = pf.pkgDir
+		targetName = x.Name
+	case *ast.SelectorExpr:
+		if pkgIdent, ok := stripParens(x.X).(*ast.Ident); ok {
+			impPath := pf.resolvePkgPath(pkgIdent.Name)
+			if dir, ok := internalAppPkgDir(impPath); ok {
+				targetDir = dir
+				targetName = x.Sel.Name
+			}
+		}
+	}
+	if targetDir == "" || targetName == "" {
+		return
+	}
+	targetKey := targetDir + "#" + targetName
+	if visitedStructs[targetKey] {
+		return
+	}
+	if childSI := c.pkgStructs[targetDir][targetName]; childSI != nil {
+		visitedStructs[targetKey] = true
+		c.checkPersistentMemoInStruct(childSI, rootLabel, path, visitedStructs)
+	}
+}
+
+func exprShortLabel(expr ast.Expr) string {
+	expr = stripParens(expr)
+	switch x := expr.(type) {
+	case *ast.StarExpr:
+		return exprShortLabel(x.X)
+	case *ast.IndexExpr:
+		return exprShortLabel(x.X)
+	case *ast.IndexListExpr:
+		return exprShortLabel(x.X)
+	case *ast.Ident:
+		return x.Name
+	case *ast.SelectorExpr:
+		return x.Sel.Name
+	default:
+		return "<embedded>"
+	}
+}
+
 func (c *checker) inlineTypeHasUIPtr(pf *parsedFile, expr ast.Expr, visited map[string]bool) bool {
 	if expr == nil {
 		return false
@@ -2132,7 +2299,7 @@ func (c *checker) fileMentionsProtectedSymbol(f *ast.File) bool {
 				found = true
 				return false
 			}
-			if slot, _ := protectedSlotForAppField(id.Name); slot != protectedNone {
+			if _, matched, _, _ := protectedSlotForAppField(id.Name); matched {
 				found = true
 				return false
 			}

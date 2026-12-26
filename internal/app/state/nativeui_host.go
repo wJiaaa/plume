@@ -590,7 +590,7 @@ func (ps *PaneScope) SetContextOpen(open bool) {
 	}
 	setLazySignal(&ps.ContextOpen, &ps.contextOpenSig, open)
 	if ps.win != nil {
-		ps.win.SyncAnyPanePopoverSignal()
+		ps.win.RefreshPanePopoverState()
 	}
 }
 
@@ -609,7 +609,7 @@ func (ps *PaneScope) SetPermOpen(open bool) {
 	}
 	setLazySignal(&ps.PermOpen, &ps.permOpenSig, open)
 	if ps.win != nil {
-		ps.win.SyncAnyPanePopoverSignal()
+		ps.win.RefreshPanePopoverState()
 	}
 }
 
@@ -636,6 +636,6 @@ func (ps *PaneScope) SyncTransientComposerPopovers() {
 		ps.transientPopoverSig.Set(open)
 	}
 	if ps.win != nil {
-		ps.win.SyncAnyPanePopoverSignal()
+		ps.win.RefreshPanePopoverState()
 	}
 }

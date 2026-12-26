@@ -91,7 +91,8 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 	entry := h.app.WorkspaceCacheEntryFor(repo)
 	entry.HasGit = true
 	entry.GitStatus = gitutil.Status{IsRepo: true, Root: repo, Branch: "main"}
-	h.app.Signals.Notify()
+	h.app.Workspace.BumpWorkspace()
+	h.notifyAll()
 	h.settle()
 
 	if _, ok := h.tester.Find(locales.WtToggleTipOff()); ok {
@@ -236,7 +237,8 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 	wtEntry := h.app.WorkspaceCacheEntryFor(wtCWD)
 	wtEntry.HasGit = true
 	wtEntry.GitStatus = gitutil.Status{IsRepo: true, Root: wtCWD, Branch: wtBranch}
-	h.app.Signals.Notify()
+	h.app.Workspace.BumpWorkspace()
+	h.notifyAll()
 	h.app.sessions.PublishSessionOpened(wtSID)
 
 	waitBar("原生工作树芯片展示分支与 ↑1 ↓1", func() bool {
@@ -299,7 +301,7 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 	h.app.CommitActiveSession(failSID)
 	h.app.SyncStageNav()
 	appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, mygo.ThemeLight)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	barTester.SetDark(false)
 	h.app.sessions.PublishSessionOpened(failSID)
 

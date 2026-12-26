@@ -20,17 +20,12 @@ func (a *view) toggleCmdK(win *state.WindowScope) {
 		win = a.app.MainWindow()
 	}
 	if win.CmdK.Open {
-		win.CmdK.Open = false
-		win.SyncCmdKSignals()
+		win.CmdK.Close()
 		return
 	}
 	win.CloseTransientPopovers()
-	win.CmdK.Open = true
-	win.CmdK.Query = ""
-	win.CmdK.PrevQuery = ""
-	win.CmdK.Active = 0
 	kit.EnsureScroll(&win.CmdK.Scroll).ScrollTo(0, 0)
-	win.SyncCmdKSignals()
+	win.CmdK.OpenFresh()
 	if win.CmdK.InputHandle.Valid() {
 		win.CmdK.InputHandle.Focus()
 	}
@@ -119,7 +114,7 @@ func (a *view) leaveStandalonePagesForCmdK() {
 	a.app.AgentRuntime.LeaveExtensions()
 	a.app.LeavePluginRailPage()
 	a.app.SyncStageNav()
-	a.app.Signals.Notify(kit.DomainOverlays)
+	a.app.SidebarSignals().BumpShortcuts()
 }
 
 func (a *view) appendCmdKActionEntries(col *cmdKEntryCollector, m locales.Messages) {
@@ -232,7 +227,7 @@ func (a *view) appendCmdKPlaceAndProjectEntries(col *cmdKEntryCollector, m local
 			// 使用无类型常量字面量 "extensions"，遵守 overlays 不导入 state/extensions 的分层白名单。
 			a.app.AgentRuntime.SidebarNav.SwitchTo("extensions")
 			a.app.SyncStageNav()
-			a.app.Signals.Notify(kit.DomainOverlays)
+			a.app.SidebarSignals().BumpShortcuts()
 		},
 	}, "extensions", "plugins", "skills", "connectors", "mcp", "marketplace", "扩展", "插件市场")
 	if a.host.RailPages != nil {
@@ -264,7 +259,7 @@ func (a *view) appendCmdKPlaceAndProjectEntries(col *cmdKEntryCollector, m local
 				Run: func() {
 					a.app.OpenPluginRailPage(pid)
 					a.app.SyncStageNav()
-					a.app.Signals.Notify(kit.DomainOverlays)
+					a.app.SidebarSignals().BumpShortcuts()
 				},
 			}, "page", pid, title, sub)
 		}

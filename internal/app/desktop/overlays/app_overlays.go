@@ -8,7 +8,6 @@ import (
 
 	deskannotate "plume/internal/app/desktop/annotate"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/molecules/overlay"
 )
 
@@ -34,38 +33,6 @@ func callOverlayAtLive(fn func(float32), fixed float32, liveFn func() float32) {
 	ui.DynamicOn(liveFn, func(top float32) {
 		fn(top)
 	})
-}
-
-func (a *view) showPopoverOverlay(fn func(), cond func() bool, domains ...kit.UIDomain) {
-	if fn == nil {
-		return
-	}
-	overlay.PopoverHost(func() bool {
-		if len(domains) == 0 {
-			a.app.Signals.Watch(kit.DomainOverlays)
-		} else {
-			for _, d := range domains {
-				a.app.Signals.Watch(d)
-			}
-		}
-		return cond()
-	}, fn)
-}
-
-func (a *view) showOverlay(fn func(), cond func() bool, domains ...kit.UIDomain) {
-	if fn == nil {
-		return
-	}
-	ui.Show(func() bool {
-		if len(domains) == 0 {
-			a.app.Signals.Watch(kit.DomainOverlays)
-		} else {
-			for _, d := range domains {
-				a.app.Signals.Watch(d)
-			}
-		}
-		return cond()
-	}, fn)
 }
 
 func (a *view) showPopoverByCond(fn func(), cond func() bool) {
@@ -120,10 +87,11 @@ func (a *view) buildPaneOverlays(win *state.WindowScope, ps *state.PaneScope, b 
 }
 
 func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() float32) {
-	// 挂载主窗专属粗→细差量桥接，避免旧路径漏同步。
 	win := a.app.MainWindow()
 	sb := a.app.SidebarSignals()
-	win.BindOverlaysDomainBridge()
+	if c := ui.Current(); win.UICtx != c {
+		win.BindContext(c)
+	}
 	host := a.host.orEmpty()
 	b := host.Builders
 	if b == nil {
@@ -173,10 +141,8 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 
 	// 按持久 PaneScope 分别挂载主/副分屏与可见子窗格的独立弹层宿主，彻底隔离左右分屏菜单与补全锚点。
 	panesMemo := ui.NewMemoFunc(func() []string {
-		_ = a.app.WatchStageNav()
 		_ = a.app.WatchViewsRev()
-		a.app.Signals.Watch(kit.DomainOverlays)
-		return win.ActiveOverlayPaneIDs()
+		return win.WatchActiveOverlayPaneIDs()
 	}, slices.Equal)
 	ui.For(panesMemo, func(id string) string { return id }, func(paneID string) {
 		a.buildPaneOverlays(win, win.Pane(paneID), b)
@@ -319,7 +285,9 @@ func (a *view) buildSessionWindowOverlays(win *state.WindowScope, ps *state.Pane
 	}
 	cp := ps.Pane
 	sb := a.app.SidebarSignals()
-	win.BindOverlaysDomainBridge()
+	if c := ui.Current(); win.UICtx != c {
+		win.BindContext(c)
+	}
 	host := a.host.orEmpty()
 	b := host.Builders
 	if b == nil {

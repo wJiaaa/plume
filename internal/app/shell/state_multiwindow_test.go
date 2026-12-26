@@ -166,7 +166,7 @@ func TestSettingsModelsAPIKeyEscapeClearsBufferAndBaseURLDraft(t *testing.T) {
 	}}
 	h.app.OpenSettings(state.SecModels)
 	setproviders.SelectSettingsProvider(&h.app.App, "p1")
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 1. 先单步追加合法后缀（验证不丢最后一个字符、立即落盘），再输入非法字符不把校验错写进顶部 saveError。
@@ -183,7 +183,7 @@ func TestSettingsModelsAPIKeyEscapeClearsBufferAndBaseURLDraft(t *testing.T) {
 	}
 	h.app.Settings.SettingsModels.DraftBaseURL = "http://"
 	h.app.Settings.SettingsModels.BumpPageRev()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.tester.Frame()
 	h.tester.Type("bad host")
 	h.tester.Frame()
@@ -298,7 +298,7 @@ func TestSettingsGlobalShortcutsAllowCmdKAndCmdNWithoutChildModal(t *testing.T) 
 	h.app.sessions.OpenSession(s1.ID)
 	h.app.OpenSettings("")
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 无子模态时按 Cmd+K 应关设置页并开命令面板。
@@ -309,9 +309,9 @@ func TestSettingsGlobalShortcutsAllowCmdKAndCmdNWithoutChildModal(t *testing.T) 
 	}
 
 	// 重新打开设置页且无子模态时按 Cmd+N 应关设置页并开新对话。
-	h.app.MainWindow().CmdK.Open = false
+	h.app.MainWindow().CmdK.SetOpen(false)
 	h.app.OpenSettings("")
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	h.tester.Key(ui.Cmd, ui.KeyN)
 	h.tester.Frame()
@@ -322,7 +322,7 @@ func TestSettingsGlobalShortcutsAllowCmdKAndCmdNWithoutChildModal(t *testing.T) 
 	// 若设置页正开着子确认弹窗（如导出确认），Cmd+K 不得穿透。
 	h.app.OpenSettings(state.SecModels)
 	h.app.Settings.SettingsModels.SetExportConfirm(true)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	h.tester.Key(ui.Cmd, ui.KeyK)
 	h.tester.Frame()

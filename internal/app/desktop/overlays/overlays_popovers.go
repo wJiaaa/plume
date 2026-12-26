@@ -27,11 +27,7 @@ func (a *view) buildNotifyMenu(win *state.WindowScope) {
 	}
 
 	r := theme.Reader()
-	overlay.PopoverHost(func() bool {
-		a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.SidebarSignals().WatchMenus()
-		return win.NotifyOpen
-	}, func() {
+	overlay.PopoverHost(win.WatchNotifyOpen, func() {
 		c := ui.Current()
 		type notifySnap struct {
 			entries []NotificationEntry
@@ -39,13 +35,13 @@ func (a *view) buildNotifyMenu(win *state.WindowScope) {
 			byKey   map[string]int
 		}
 		snapMemo := ui.NewMemoFunc(func() notifySnap {
-			a.app.Signals.Watch(kit.DomainOverlays)
 			_ = a.app.SidebarSignals().WatchSessions()
 			_ = a.app.WatchStageNav()
 			_ = a.app.WatchApprovalsRev()
 			_ = a.app.WatchAnyRunning()
 			_ = a.app.WatchViewsRev()
 			_ = a.app.PluginsSignals().WatchNotifs()
+			_ = a.app.PluginsSignals().WatchUIMount()
 			for _, sess := range a.app.Sessions {
 				if sess.Archived {
 					continue
@@ -77,10 +73,9 @@ func (a *view) buildNotifyMenu(win *state.WindowScope) {
 			Role:      ui.RoleMenu,
 			Label:     locales.RailNotifications,
 			OnClose: func() {
-				win.NotifyOpen = false
 				win.NotifyClosedAt = c.Now()
+				win.SetNotifyOpen(false)
 				a.app.SidebarSignals().BumpMenus()
-				a.app.Signals.Notify(kit.DomainOverlays)
 			},
 		}
 		if !win.NotifyBtnHandle.Valid() {
@@ -124,9 +119,8 @@ func (a *view) buildNotifyMenu(win *state.WindowScope) {
 						OnClick: func() {
 							snap := snapMemo.Peek()
 							idx, ok := snap.byKey[rowKey]
-							win.NotifyOpen = false
+							win.SetNotifyOpen(false)
 							a.app.SidebarSignals().BumpMenus()
-							a.app.Signals.Notify(kit.DomainOverlays)
 							if !ok || idx >= len(snap.entries) {
 								return
 							}

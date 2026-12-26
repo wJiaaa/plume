@@ -48,7 +48,7 @@ func (a *view) bindPopoutMaximizeWatcher(win state.PopoutWindow, scope *state.Wi
 	}
 	sig := ui.NewSignal(initial)
 	if scope != nil {
-		scope.Maximized = initial
+		scope.SetMaximized(initial)
 	}
 	var dispatch func(func())
 	if win != nil {
@@ -56,7 +56,7 @@ func (a *view) bindPopoutMaximizeWatcher(win state.PopoutWindow, scope *state.Wi
 	}
 	off := bridge.BindPopoutMaximizeState(win, func(maximized bool) {
 		if scope != nil {
-			scope.Maximized = maximized
+			scope.SetMaximized(maximized)
 		}
 		if sig.Peek() != maximized {
 			sig.Set(maximized)

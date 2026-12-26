@@ -97,7 +97,7 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 	}
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	cardAcc, ok := h.tester.AccessByRole(ui.RoleDialog, "操作审批：允许运行命令？")
@@ -188,7 +188,7 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 	}
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	wantMore := locales.In("zh-Hans").ApprovalQueuedMore(1)
 	if !queuedMoreShown(h.tester.Texts(), wantMore) {
@@ -264,7 +264,7 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 	}
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	// 用点击勾选第 1 项，用快捷键 2 勾选第 2 项，检验双路径勾选与底栏「已选 2 项」。
 	if err := h.tester.Click("授权审批浮卡"); err != nil {
@@ -280,7 +280,7 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 
 	// 窄窗（680×720，侧栏抽屉收起态）核验：重建视图后 askDrafts 保留原已勾选两项，且所有按钮落在卡片边界内无裁切。
 	h.app.SetSidebarOpen(false)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.replaceTester(func() *ui.Tester { return ui.NewTester(h.app.view, 680, 720) })
 	h.settle()
 	capture("06_narrow_ask_multi")
@@ -332,7 +332,7 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 	}
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click("取消"); err != nil {
 		t.Fatalf("点击右上角取消关闭按钮失败：%v", err)

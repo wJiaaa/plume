@@ -119,7 +119,6 @@ func TestPersonalizationAndMemoryReopenDiscardsDirtyDraft(t *testing.T) {
 	}
 	h.app.Settings.SetSection(state.SecPersonalization)
 	h.app.Settings.SetOpen(true)
-	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 
 	if pst.InstructionsDraft != "persisted-instruction" {
@@ -148,7 +147,6 @@ func TestPersonalizationAndMemoryReopenDiscardsDirtyDraft(t *testing.T) {
 	}
 	h.app.Settings.SetSection(state.SecMemory)
 	h.app.Settings.SetOpen(true)
-	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 
 	if mst.NewUserDraft != "" {
@@ -247,7 +245,6 @@ func TestSettingsMainDialogNavIconExitModalAndShortcuts(t *testing.T) {
 
 	tester.Advance(200 * time.Millisecond)
 	app.Settings.SetOpen(true)
-	app.Signals.Notify(kit.DomainOverlays)
 	tester.Advance(200 * time.Millisecond)
 
 	tester.Key(ui.Cmd, ui.KeyN)
@@ -259,7 +256,6 @@ func TestSettingsMainDialogNavIconExitModalAndShortcuts(t *testing.T) {
 	// 4. 开启态点击暗幕不会穿透到底层按钮；进入退场淡出期（仅推进 32ms，远小于 120ms 动画）后立即卸掉 .Modal()，底层窗口按钮立刻可点。
 	tester.Advance(200 * time.Millisecond)
 	app.Settings.SetOpen(true)
-	app.Signals.Notify(kit.DomainOverlays)
 	tester.Advance(200 * time.Millisecond)
 
 	tester.ClickAt(ui.Point{X: 30, Y: 16})

@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 )
 
@@ -19,14 +18,12 @@ func (v *view) triggerNewChatAction() bool {
 	host := v.host
 	mainWin := v.app.MainWindow()
 	v.app.CloseSettings()
-	mainWin.CmdK.Open = false
-	mainWin.SyncCmdKSignals()
+	mainWin.CmdK.Close()
 	mainWin.CloseTransientPopovers()
 	v.app.AgentRuntime.LeaveExtensions()
 	v.app.LeavePluginRailPage()
 	v.app.SyncStageNav()
 	v.app.SidebarSignals().BumpShortcuts()
-	v.app.Signals.Notify(kit.DomainOverlays)
 	if host.OpenLooseNewChat != nil {
 		host.OpenLooseNewChat()
 	} else if host.OpenSession != nil {
@@ -93,9 +90,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 						window.Update(func() {
 							mainWin := a.MainWindow()
 							if mainWin.CmdK.Open {
-								mainWin.CmdK.Open = false
-								mainWin.SyncCmdKSignals()
-								a.Signals.Notify(kit.DomainOverlays)
+								mainWin.CmdK.Close()
 								showMain()
 								return
 							}
@@ -105,11 +100,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							}
 							a.CloseSettings()
 							mainWin.CloseTransientPopovers()
-							mainWin.CmdK.Open = true
-							mainWin.CmdK.Query = ""
-							mainWin.CmdK.Active = 0
-							mainWin.SyncCmdKSignals()
-							a.Signals.Notify(kit.DomainOverlays)
+							mainWin.CmdK.OpenFresh()
 							showMain()
 						})
 					},
@@ -166,7 +157,6 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							a.PanelSignals().BumpFrame()
 							a.SyncStageNav()
 							a.SidebarSignals().BumpShortcuts()
-							a.Signals.Notify(kit.DomainOverlays)
 							showMain()
 						})
 					},
@@ -189,7 +179,6 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							a.PanelSignals().BumpFrame()
 							a.SyncStageNav()
 							a.SidebarSignals().BumpShortcuts()
-							a.Signals.Notify(kit.DomainOverlays)
 							showMain()
 						})
 					},
@@ -212,7 +201,6 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							a.PanelSignals().BumpFrame()
 							a.SyncStageNav()
 							a.SidebarSignals().BumpShortcuts()
-							a.Signals.Notify(kit.DomainOverlays)
 							showMain()
 						})
 					},

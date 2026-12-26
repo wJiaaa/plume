@@ -272,8 +272,7 @@ func (a *view) dockPanelWindow(pw *PanelPopoutWindow) {
 	}
 	a.app.CloseSettings()
 	mainWin := a.app.MainWindow()
-	mainWin.CmdK.Open = false
-	mainWin.SyncCmdKSignals()
+	mainWin.CmdK.Close()
 	mainWin.CloseTransientPopovers()
 
 	pw.Docking = true
@@ -329,7 +328,7 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 	}
 	c := ui.Current()
 	winScope := pw.EnsureScope(a.app)
-	winScope.BindOverlaysDomainBridge()
+	winScope.BindContext(c)
 	anim.BindWindowScrollClaim(c)
 	a.app.BindWindowMotion(c)
 	paneID := panelPopoutPaneID(pw)

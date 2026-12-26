@@ -33,7 +33,6 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/commands"
@@ -341,7 +340,6 @@ func (a *app) setDefaultPermission(mode agent.PermissionMode) {
 	a.turns.ApplyDefaultPermissionChange()
 	a.collab.RejudgeAllAwaitingOnUI()
 	s.Workspace.BumpWorkspace()
-	s.Signals.Notify(kit.DomainOverlays)
 }
 
 func (a *app) onActiveSessionChanged(sessionID string) {

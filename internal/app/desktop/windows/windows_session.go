@@ -187,7 +187,6 @@ func (a *view) openSessionWindow(sessionID string) {
 			sb := a.app.SidebarSignals()
 			sb.BumpSessions()
 			sb.BumpMenus()
-			a.app.Signals.Notify(kit.DomainOverlays)
 		})
 	})
 }
@@ -197,8 +196,8 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 	cp := sw.EnsurePane()
 	ps := swScope.EnsurePane(cp)
 	a.app.BindWindowPopout(sw)
-	swScope.BindOverlaysDomainBridge()
 	c := ui.Current()
+	swScope.BindContext(c)
 	anim.BindWindowScrollClaim(c)
 	a.app.BindWindowMotion(c)
 
@@ -308,8 +307,7 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 				sid := sw.SessionID
 				a.app.CloseSettings()
 				mainWin := a.app.MainWindow()
-				mainWin.CmdK.Open = false
-				mainWin.SyncCmdKSignals()
+				mainWin.CmdK.Close()
 				mainWin.CloseTransientPopovers()
 				a.closeSessionWindow(sid)
 				if a.host.SessionActions != nil {

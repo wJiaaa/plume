@@ -27,8 +27,7 @@ import (
 // 所有后台持久化、Agent 与并发运行时服务统一收敛在不可变指针 RT (*Runtime) 中，后台通过 RT.Dispatch 回流主线程。
 type App struct {
 	// 后台并发运行时唯一入口（构造期一次建齐）
-	RT      *Runtime
-	Signals kit.UISignals
+	RT *Runtime
 
 	// 数据目录、偏好与模型供应商（主线程独占）
 	DataDir, ErrorText         string
@@ -158,6 +157,22 @@ type HostRuntimeState struct {
 	vibrancySupportedSig    *ui.Signal[bool]
 	editorsRev              *ui.Signal[uint64]
 	updRev                  *ui.Signal[uint64]
+	toastRev                *ui.Signal[uint64]
+}
+
+// WatchToastRev 响应式订阅待展示 Toast 队列的入队与迁移修订号。
+func (a *App) WatchToastRev() uint64 {
+	if a == nil {
+		return 0
+	}
+	return ensureRevSignal(&a.HostRuntime.toastRev).Get()
+}
+
+// BumpToastRev 递增待展示 Toast 队列修订号，唤醒窗口根 Toast 消费者。
+func (a *App) BumpToastRev() {
+	if a != nil {
+		bumpRevSignal(&a.HostRuntime.toastRev)
+	}
 }
 
 // WindowVibrancySupported 返回当前主窗口是否具备系统材质（macOS 毛玻璃 / Windows 11 Mica Alt）能力（非追踪读）。
@@ -404,14 +419,14 @@ func (a *App) enqueueToastInto(queue *[]ui.Toast, owner *toastWindowOwner, t ui.
 				(*queue)[i] = t
 				tickets[i] = tk
 				a.toastOwners.pending[queue] = tickets
-				a.Signals.Notify(kit.DomainOverlays)
+				a.BumpToastRev()
 				return
 			}
 		}
 	}
 	*queue = append(*queue, t)
 	a.toastOwners.pending[queue] = append(tickets, tk)
-	a.Signals.Notify(kit.DomainOverlays)
+	a.BumpToastRev()
 }
 
 // PushToast 将提示定向推送至当前聚焦的未关闭独立子窗口，否则入队到主窗口待展示列表。
@@ -502,7 +517,7 @@ func (a *App) MountPendingToastConsumer(c *ui.Context, ownerKey any, pending *[]
 		return owner.canConsume() && (allow == nil || allow()) && len(*pending) > 0
 	}
 	ui.Effect(func() {
-		_ = a.Signals.Watch(kit.DomainOverlays)
+		_ = a.WatchToastRev()
 		allowed := allow == nil || allow()
 		if scheduled || !owner.canConsume() || !allowed || len(*pending) == 0 {
 			return

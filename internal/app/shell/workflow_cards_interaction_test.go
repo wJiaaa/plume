@@ -50,7 +50,7 @@ func TestChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 	h.app.CommitActiveSession(sess.ID)
 	h.app.SyncStageNav()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	texts := h.tester.Texts()
@@ -166,7 +166,7 @@ func TestHumanCardFocusGuardAndCollapsedEscape(t *testing.T) {
 	})
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 会话隔离检查：s1 有问答卡，s2 无待响应请求。
@@ -215,7 +215,7 @@ func TestPlanAutoOpenHandoffModelAndCleanup(t *testing.T) {
 	h.app.CommitActiveSession(sess.ID)
 	h.app.SyncStageNav()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 1. BuildHumanRequester 收到 HumanKindPlan 时应入队并载入 UnifiedPlanManager Draft，绝不自动弹出右侧计划面板（#010-D），并在 ctx 取消后自动清理。
@@ -376,7 +376,7 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 	h.app.CommitActiveSession(sess.ID)
 	h.app.SyncStageNav()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if slices.Contains(h.tester.Texts(), "思考选项A") {
 		t.Fatalf("思考过程块内的 choices 不应渲染成交互选择卡按钮，画面=%q", h.tester.Texts())
@@ -427,7 +427,7 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 	})
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click("继续规划"); err != nil {
 		t.Fatalf("点击「继续规划」失败: %v", err)
@@ -463,7 +463,7 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 	h.app.BumpApprovals()
 	h.app.ActivePaneScope().ModelMenu.SetOpen(true)
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	h.tester.Key(0, ui.Key1)
 	h.tester.Key(0, ui.KeyEnter)
@@ -475,7 +475,7 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 	}
 	h.app.ActivePaneScope().ModelMenu.SetOpen(false)
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 
 	// 4b. ask_user 自定义输入框聚焦后按第一次 Esc 必须真正失焦退出编辑，第二次 Esc 才跳过问答卡（验证 FocusBind 失焦不死锁）。
 	h.settle()

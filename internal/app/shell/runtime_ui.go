@@ -22,7 +22,6 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/redact"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -365,7 +364,6 @@ func (a *app) publishTurnFinished(sessionID, outcome string) {
 	a.web.OnTurnFinished(sid)
 	a.PluginsSignals().BumpLightSlots()
 	a.SidebarSignals().BumpSessions()
-	a.Signals.Notify(kit.DomainOverlays)
 }
 
 func canonicalTurnStopReason(outcome string) string {

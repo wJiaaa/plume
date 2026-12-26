@@ -160,15 +160,15 @@ func BadCalls(a *ui.Animated, st *ui.ScrollState) {
                 "internal/app/desktop/bad_rules.go": """package desktop
 
 import (
+	"net/http"
+
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-type fakeSig struct{}
-func (fakeSig) Notify(int) {}
 type fakeApp struct {
-	Signals fakeSig
+	openSig *ui.Signal[bool]
 	w       interface{ Invalidate() }
 }
 
@@ -188,10 +188,12 @@ func BadRules(a *fakeApp, c *ui.Context, m *mygo.Menu, p struct{ Reduced bool })
 	c.SetTheme(nil)
 	ui.Box().OnShortcut(0, ui.KeyEscape, func() {})
 
+	hdr := http.Header{}
 	ui.Effect(func() {
-		a.Signals.Notify(1)
+		a.openSig.Set(true)
+		hdr.Set("X-Plume", "ok")
 		c.Post(func() {
-			a.Signals.Notify(2)
+			a.openSig.Set(false)
 		})
 	})
 
@@ -209,9 +211,9 @@ func BadRules(a *fakeApp, c *ui.Context, m *mygo.Menu, p struct{ Reduced bool })
         joined = "\n".join(fails)
         for tag in ("P5", "P6", "P8", "P9", "P10", "P13", "P14", "P15", "P16", "P17"):
             self.assertIn(tag, joined, f"期望命中 {tag}，实际: {fails}")
-        # P14 应仅命中同步体 1 次，c.Post 嵌套闭包内不误报
+        # P14 应仅命中同步体信号写 1 次，c.Post 嵌套闭包与 http.Header.Set 均不误报
         p14_hits = [f for f in fails if "P14" in f]
-        self.assertEqual(len(p14_hits), 1, f"P14 应放行 c.Post 内异步 Notify，实际: {p14_hits}")
+        self.assertEqual(len(p14_hits), 1, f"P14 应放行 c.Post 内异步写与 http.Header.Set，实际: {p14_hits}")
 
     def test_p11_context_type_resolution_positive_and_negative(self):
         """P11 跨文件精确识别 *ui.Context，放行任意变量名/结构体字段/辅助函数返回，拦截非 *ui.Context。"""
@@ -599,6 +601,108 @@ func badStack(inactive func() bool) {
         self.assertNotEqual(rc_bad, 0)
         p27_hits = [f for f in fails_bad if "P27" in f]
         self.assertEqual(len(p27_hits), 9, f"P27 应精确命中全部 9 处 Wave 3 违规，实际: {p27_hits}")
+
+    def test_p14_reactive_signal_effect_writes_positive_and_negative(self):
+        """P14 剥离泛型 IndexExpr 精准识别 *ui.Signal/Store/Set/Animated 同步写，放行 http.Header.Set 与 c.Post 嵌套回调。"""
+        rc_ok, fails_ok, out_ok = _run_gate(
+            {
+                "internal/app/desktop/good_effect.go": """package desktop
+
+import (
+	"net/http"
+
+	"github.com/egoist/mygo/ui"
+)
+
+type boxState struct {
+	sig *ui.Signal[int]
+	st  *ui.Store[map[string]int]
+}
+
+func GoodEffect(c *ui.Context, b *boxState) {
+	hdr := http.Header{}
+	localSig := ui.NewSignal[int](0)
+	ui.Effect(func() {
+		hdr.Set("Content-Type", "application/json")
+		c.Post(func() {
+			b.sig.Set(1)
+			b.st.Notify()
+			localSig.Update(func(v int) int { return v + 1 })
+		})
+	})
+}
+""",
+            }
+        )
+        self.assertEqual(rc_ok, 0, f"P14 合法正例（http.Header.Set + c.Post 异步写）应通过，实际: {out_ok}")
+        self.assertEqual(fails_ok, [])
+
+        rc_bad, fails_bad, _ = _run_gate(
+            {
+                "internal/app/desktop/bad_effect.go": """package desktop
+
+import "github.com/egoist/mygo/ui"
+
+type boxState struct {
+	sig *ui.Signal[int]
+	st  *ui.Store[map[string]int]
+	set *ui.Set[string]
+}
+
+func BadEffect(b *boxState, anim *ui.Animated) {
+	localSig := ui.NewSignal[int](0)
+	ui.Effect(func() {
+		b.sig.Set(1)
+		b.st.Update(func(m map[string]int) map[string]int { return m })
+		b.st.Notify()
+		b.set.Set("a")
+		localSig.Set(2)
+		anim.Set(1.0)
+	})
+}
+""",
+            }
+        )
+        self.assertNotEqual(rc_bad, 0)
+        p14_hits = [f for f in fails_bad if "P14" in f]
+        self.assertEqual(len(p14_hits), 6, f"P14 应精确命中全部 6 处同步信号写，实际: {p14_hits}")
+
+    def test_p28_wave4_exact_banned_symbols_and_no_sync_wildcard_false_positive(self):
+        """P28 精确封杀 Wave 4 旧符号回流，同时放行 market_signals.go 的 SyncSignalOnRev。"""
+        rc_ok, fails_ok, out_ok = _run_gate(
+            {
+                "internal/app/sidebar/extensions/market/market_signals.go": """package market
+
+func SyncSignalOnRev(rev uint64) uint64 { return rev + 1 }
+""",
+            }
+        )
+        self.assertEqual(rc_ok, 0, f"P28 严禁通配误伤 SyncSignalOnRev，实际: {out_ok}")
+        self.assertEqual(fails_ok, [])
+
+        rc_bad, fails_bad, _ = _run_gate(
+            {
+                "internal/app/desktop/bad_wave4.go": """package desktop
+
+type badRef struct {
+	s  UISignals
+	d  UIDomain
+	ov OverlayReactiveSignals
+}
+
+func badCalls() {
+	_ = DomainOverlays
+	_ = BindOverlaysDomainBridge
+	_ = SyncCmdKSignals
+	_ = SyncAnyPanePopoverSignal
+	_ = SyncSettingsSignals
+}
+""",
+            }
+        )
+        self.assertNotEqual(rc_bad, 0)
+        p28_hits = [f for f in fails_bad if "P28" in f]
+        self.assertEqual(len(p28_hits), 8, f"P28 应精确命中全部 8 处 Wave 4 旧符号回流，实际: {p28_hits}")
 
 
 def main() -> int:

@@ -113,7 +113,7 @@ func renderSnapshotDarkTerminal(t *testing.T) *image.RGBA {
 	h.tester.SetDark(true)
 	h.app.SetSidebarOpen(true)
 	h.setPanelOpen(true)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	_, _ = panelframe.NewTerminalTab(&h.app.panels.frame)
 	for range 25 {
 		h.tester.Advance(16 * time.Millisecond)
@@ -138,7 +138,7 @@ func renderSnapshotSidebarHover(t *testing.T) *image.RGBA {
 	h.app.ReplaceSessionList([]session.Summary{s})
 	h.app.CommitActiveSession("")
 	h.app.SyncStageNav()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if r, ok := h.tester.Find(s.Title); ok {
 		h.tester.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
@@ -156,7 +156,7 @@ func renderSnapshotSettingsToast(t *testing.T) *image.RGBA {
 	h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 	h.tester.SetDark(true)
 	h.app.OpenSettings("")
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	h.app.PushToast(ui.Toast{
 		Title:       "保存设置成功",
@@ -181,7 +181,7 @@ func renderSnapshotCompactDrawer(t *testing.T) *image.RGBA {
 	h.app.ReplaceSessionList([]session.Summary{
 		{ID: "snap-narrow-1", Title: "窄屏抽屉会话示例", MessageCount: 2, UpdatedAt: now},
 	})
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	return h.tester.Image()
 }
@@ -240,7 +240,7 @@ func renderSnapshotChatMarkdown(t *testing.T) *image.RGBA {
 	h.app.CommitActiveSession(s.ID)
 	h.app.SyncStageNav()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	return h.tester.Image()
 }
@@ -261,7 +261,7 @@ func renderSnapshotSettingsArchived(t *testing.T) *image.RGBA {
 	h.app.OpenSettings(state.SecArchived)
 	h.app.Settings.ArchivedExpandedGroups = map[string]bool{proj.ID: true}
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	return h.tester.Image()
 }

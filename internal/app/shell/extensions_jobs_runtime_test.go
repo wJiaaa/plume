@@ -145,7 +145,7 @@ func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 	})
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	elicitForm.SetTextDraft("env", "staging")
 	ans, ok := elicitForm.TryAccept()
@@ -237,7 +237,7 @@ func TestJobsRuntimeEndToEndWiring(t *testing.T) {
 		t.Fatalf("期望打开 SecScripts 设置页，实际 open=%v sec=%v", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection)
 	}
 	h.app.CloseSettings()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 4. 停止当前会话取消唤醒并触发 Toast。
@@ -346,7 +346,7 @@ func TestMarketPluginDetailToggleWiring(t *testing.T) {
 	h.app.OpenPluginMarket()
 	hub.Market.OpenDetail(demoID)
 	turnhost.InvalidateExtensionsHubCache(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	m := locales.In("zh-Hans")

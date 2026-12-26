@@ -17,13 +17,13 @@ import (
 func TestPointerPreferenceSwitchAndResetUpdateMountedApplication(t *testing.T) {
 	h := newHarness(t)
 	h.setPanelOpen(true)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	rootRuns := h.viewRuns
 
 	setAppearance := func() {
 		h.app.OpenSettings(state.SecAppearance)
-		h.app.Signals.Notify()
+		h.notifyAll()
 		h.settle()
 	}
 	findByRole := func(role ui.AccessRole, name string) (ui.Rect, bool) {
@@ -64,7 +64,7 @@ func TestPointerPreferenceSwitchAndResetUpdateMountedApplication(t *testing.T) {
 	}
 	assertMain := func(on bool) {
 		h.app.CloseSettings()
-		h.app.Signals.Notify()
+		h.notifyAll()
 		h.settle()
 		wantControl := s.CursorDefault
 		if on {

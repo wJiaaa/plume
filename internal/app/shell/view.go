@@ -88,7 +88,7 @@ func (vs *shellViewState) cornerPillEligible() bool {
 func (a *app) view() {
 	c := ui.Current()
 	mainWin := a.MainWindow()
-	mainWin.BindOverlaysDomainBridge()
+	mainWin.BindContext(c)
 	anim.BindWindowScrollClaim(c)
 	a.BindWindowMotion(c)
 	palRes := appearancehost.NewThemeResolver(&a.App, &a.appearanceHost)
@@ -392,7 +392,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 				mainWin.EnvCard.SyncStageWidth(judgeW)
 			}
 			if mainWin.EnvCard.DockedActive != prevDocked || mainWin.EnvCard.OverlayOpen != prevOverlay {
-				c.Post(func() { a.Signals.Notify(kit.DomainOverlays) })
+				c.Post(mainWin.EnvCard.Touch)
 			}
 		}
 		firstGeomSync = false

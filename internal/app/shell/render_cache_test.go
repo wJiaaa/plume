@@ -177,7 +177,7 @@ func TestComposerToolbarMinThreeColumn760pxNoOverflow(t *testing.T) {
 	h.app.CommitActiveSession("s-narrow-3col")
 	h.app.SyncStageNav()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.tester.Resize(760, 450)
 	h.settle()
 
@@ -291,7 +291,7 @@ func TestPopoverEscapeClosesContextMenuAndSettingsPopovers(t *testing.T) {
 	h := newHarness(t)
 	h.app.OpenSettings(state.SecModels)
 	h.app.Settings.SettingsModels.SetTransferMenuOpen(true)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.tester.Frame()
 	h.tester.Key(0, ui.KeyEscape)
 	h.tester.Frame()

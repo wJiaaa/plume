@@ -179,7 +179,7 @@ func TestPluginV2AllEightUISlotsWiringAndSecurityGuards(t *testing.T) {
 	h.app.chat.composer.BuildComposerItems = stub.BuildComposerItems
 	h.app.chat.composer.HasComposerHint = stub.HasComposerHint
 	h.app.chat.composer.BuildComposerHint = stub.BuildComposerHint
-	h.app.Signals.Notify()
+	h.notifyAll()
 
 	cwd := t.TempDir()
 	now := time.Now().UnixMilli()
@@ -362,7 +362,7 @@ func TestPluginV2ReplyTransformDisplayOnlyAndOriginalPreserved(t *testing.T) {
 		{ID: "mask-secret", Match: "SECRET_VAL", Replace: "MASKED_VAL", Scope: uischema.ReplyScopeProse},
 	})
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	_ = chattranscript.SessionTranscriptItemsCachedForApp(&h.app.App, sv, false, false, false)

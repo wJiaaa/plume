@@ -18,7 +18,6 @@ import (
 
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
@@ -394,7 +393,7 @@ func TestStartSessionStatusObserverZeroScanShortCircuitWithoutReadyObservers(t *
 	app.BumpApprovals()
 	app.SyncStageNav()
 	app.SidebarSignals().BumpSessions()
-	app.Signals.Notify(kit.DomainOverlays)
+	app.PluginsSignals().BumpUIMount()
 	tt.Frame()
 	syncReady()
 

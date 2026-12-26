@@ -1,4 +1,4 @@
-// overlays_fine_grained_signal_test.go 验证 DomainOverlays 全部六大热路径浮层的细粒度 Signal 化：
+// overlays_fine_grained_signal_test.go 验证窗口与窗格全部六大热路径浮层的原生细粒度 Signal 化：
 // 1. ModelMenu / CmdK 移动高亮与输入过滤时，无关浮层重建次数 == 0 且自身外壳 == 1；
 // 2. SidebarHoverCard 悬停切会话、开关 ContextPopover / EnvCard 时，无关浮层重建次数 == 0；
 // 3. 全程保持 UntrackedReads == 0、OwnedWrites == 0、StaticEffects == 0。
@@ -134,17 +134,16 @@ func newFineGrainedOverlayProbeTester(t *testing.T) (*app, *ui.Tester, *overlayR
 		theme.Bind(theme.StaticReader(pal))
 		mainWin := a.MainWindow()
 		primaryPS := mainWin.EnsurePane(a.PrimaryPane())
-		ovSig := mainWin.OverlaySignals()
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			// 锚点占位盒，供模型菜单与上下文弹层就地定位。
 			ui.Box().Key("anchor-model-btn").Ref(&primaryPS.Pane.ModelBtnHandle).Style(s.Position(s.Absolute), s.Left(240), s.Top(620), s.Width(120), s.Height(28))
 			ui.Box().Key("anchor-ctx-btn").Ref(&primaryPS.Pane.ContextBtnHandle).Style(s.Position(s.Absolute), s.Left(420), s.Top(620), s.Width(28), s.Height(28))
 
-			// 真实全局浮层树（含细粒度信号桥接、ModelMenu、CmdK、ConfirmDialogs、ContextPopover、EnvCard、SidebarHoverCard）。
+			// 真实全局浮层树（含原生细粒度信号、ModelMenu、CmdK、ConfirmDialogs、ContextPopover、EnvCard、SidebarHoverCard）。
 			deskoverlays.BuildGlobalOverlaysLive(&a.App, &a.desktop.overlays, nil)
 
 			// 独立细粒度槽位探针：验证各窗口级与窗格级细粒度信号互不串扰唤醒。
-			ui.Show(ovSig.CmdKOpen.Get, func() {
+			ui.Show(mainWin.CmdK.WatchOpen, func() {
 				probes.cmdKOuterRebuilds++
 			})
 			ui.Show(primaryPS.WatchContextOpen, func() {
@@ -175,14 +174,14 @@ func newFineGrainedOverlayProbeTester(t *testing.T) (*app, *ui.Tester, *overlayR
 
 func TestBatchedDomainNotificationsShowRetryDialog(t *testing.T) {
 	for _, scenario := range []struct {
-		name       string
-		extra      []kit.UIDomain
-		bumpLayout bool
-		bumpPanel  bool
+		name              string
+		extraOverlayBumps int
+		bumpLayout        bool
+		bumpPanel         bool
 	}{
-		{"单域通知", nil, false, false},
-		{"同帧浮层两次和布局一次", []kit.UIDomain{kit.DomainOverlays}, true, false},
-		{"同帧浮层四次和面板一次", []kit.UIDomain{kit.DomainOverlays, kit.DomainOverlays, kit.DomainOverlays}, false, true},
+		{"单信号通知", 0, false, false},
+		{"同帧浮层信号两次和布局一次", 1, true, false},
+		{"同帧浮层信号四次和面板一次", 3, false, true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			app, tester, probes := newFineGrainedOverlayProbeTester(t)
@@ -195,8 +194,9 @@ func TestBatchedDomainNotificationsShowRetryDialog(t *testing.T) {
 
 			probes.ctx.Post(func() {
 				app.chat.cards.RetryTurnFromTodo(app.ActivePane().ID, app.ActiveSessionID())
-				for _, domain := range scenario.extra {
-					app.Signals.Notify(domain)
+				for range scenario.extraOverlayBumps {
+					app.BumpToastRev()
+					app.SidebarSignals().BumpMenus()
 				}
 				if scenario.bumpLayout {
 					app.BumpNavEpoch()
@@ -254,7 +254,6 @@ func TestOverlaysFineGrainedModelMenuAndCmdKZeroCrossRebuild(t *testing.T) {
 	a, tt, probes := newFineGrainedOverlayProbeTester(t)
 	mainWin := a.MainWindow()
 	primaryPS := mainWin.EnsurePane(a.PrimaryPane())
-	ovSig := mainWin.OverlaySignals()
 
 	// === 场景 1：ModelMenu 移动高亮、输入过滤与切换厂商轨 ===
 	primaryPS.ModelMenu.Reset()
@@ -311,15 +310,12 @@ func TestOverlaysFineGrainedModelMenuAndCmdKZeroCrossRebuild(t *testing.T) {
 	}
 
 	for _, idx := range []int{1, 2, 3, 0} {
-		mainWin.CmdK.Active = idx
-		ovSig.CmdKActive.Set(idx)
+		mainWin.CmdK.SetActive(idx)
 		tt.Frame()
 	}
 	for _, q := range []string{"终端", "设置", ""} {
-		mainWin.CmdK.Query = q
-		mainWin.CmdK.Active = 0
-		ovSig.CmdKQuery.Set(q)
-		ovSig.CmdKActive.Set(0)
+		mainWin.CmdK.SetQuery(q)
+		mainWin.CmdK.SetActive(0)
 		tt.Frame()
 	}
 	assertReactiveCleanForOverlays(t, tt, "CmdK 移动高亮与输入过滤")
@@ -439,18 +435,18 @@ func TestOverlaysFineGrainedHoverCardContextAndEnvCardZeroCrossRebuild(t *testin
 	assertReactiveCleanForOverlays(t, tt, "原生信号打开 FullAccessConfirm")
 
 	if probes.confirmFullAccess != 1 {
-		t.Fatalf("桥接差量同步应精确挂载 FullAccessConfirm 1 次：got=%d", probes.confirmFullAccess)
+		t.Fatalf("原生信号应精确挂载 FullAccessConfirm 1 次：got=%d", probes.confirmFullAccess)
 	}
 	if probes.modelMenuBuilds != baseModel || probes.cmdKOuterRebuilds != baseCmdK ||
 		probes.contextShellBuilds != ctxAfter || probes.envCardShellBuilds != envAfter ||
 		probes.sidebarHoverBuilds != baseHoverOuter || probes.confirmStorage != 0 || probes.confirmModelSwitch != 0 {
-		t.Fatalf("DomainOverlays 桥接打开单个确认框时不得串扰重建其他浮层：model=%d cmdk=%d ctx=%d env=%d hover=%d storage=%d mswitch=%d",
+		t.Fatalf("原生信号打开单个确认框时不得串扰重建其他浮层：model=%d cmdk=%d ctx=%d env=%d hover=%d storage=%d mswitch=%d",
 			probes.modelMenuBuilds-baseModel, probes.cmdKOuterRebuilds-baseCmdK,
 			probes.contextShellBuilds-ctxAfter, probes.envCardShellBuilds-envAfter,
 			probes.sidebarHoverBuilds-baseHoverOuter, probes.confirmStorage, probes.confirmModelSwitch)
 	}
 
-	// === 场景 5：存储清理与归档清空确认框通过各自原生私有信号开关，零 DomainOverlays 广播且零无关浮层串扰 ===
+	// === 场景 5：存储清理与归档清空确认框通过各自原生私有信号开关，零全局广播且零无关浮层串扰 ===
 	fullAccessAfter := probes.confirmFullAccess
 	mainWin.Confirms.SetStoragePurge(&state.StoragePurgeConfirmState{Days: 30})
 	tt.Frame()

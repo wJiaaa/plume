@@ -251,7 +251,7 @@ func seedPerfSession(h *perfHarness, title, cwd string, msgs []llm.Message) stri
 		}
 	}
 	h.app.ReplaceSessionList(list)
-	h.app.Signals.Notify()
+	h.app.SyncStageNav()
 	h.tester.Frame()
 	h.app.sessions.OpenSession(s.ID)
 	h.waitUntil("加载性能基准会话", func() bool {

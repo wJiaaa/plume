@@ -154,7 +154,7 @@ func TestProjectScriptsArchiveCascadeAndWorktreeSetup(t *testing.T) {
 	h.app.PatchSessionSummary(sid, func(s *session.Summary) {
 		s.ProjectID = proj.ID
 	})
-	h.app.Signals.Notify()
+	h.notifyAll()
 	if err := h.app.RT.Ext.Scripts.SetForProject(proj.ID, []corescripts.ProjectScript{
 		{ID: "sc-dev", Name: "Dev NoURL", Command: "echo dev", StopOnArchive: true},
 	}, ""); err != nil {
@@ -317,7 +317,7 @@ func TestExtensionsApproverCronUnlockAndElicitationIsolation(t *testing.T) {
 	})
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	jumpLabel := locales.In("zh-Hans").ExtElicitJumpButton()
@@ -341,7 +341,7 @@ func TestExtensionsApproverCronUnlockAndElicitationIsolation(t *testing.T) {
 	h.app.AgentRuntime.Approvals = nil
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 验证 startTurn 收尾调用 Wakeups.MarkTurnEnded 解除周期 Cron 防叠发锁（先红后绿）：
@@ -444,7 +444,7 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 	h.app.SyncStageNav()
 	h.app.SidebarSignals().BumpShortcuts()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	for _, info := range h.tester.AccessAll() {
 		if info.Name == "旧对话专属标题XYZ" && (info.Bounds.Y < kit.MainToolbarHeight || info.Bounds.X >= kit.SidebarDefaultWidth) {
@@ -454,14 +454,14 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 	prevSidebarOpen := h.app.SidebarOpen
 	h.app.SetSidebarOpen(false)
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if slices.Contains(h.tester.Texts(), "旧对话专属标题XYZ") {
 		t.Fatalf("收起侧栏后扩展页不得残留旧对话标题，画面=%q", h.tester.Texts())
 	}
 	h.app.SetSidebarOpen(prevSidebarOpen)
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
@@ -512,7 +512,7 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 		t.Fatalf("无子弹窗时 HasSettingsChildOverlay 应返回 false")
 	}
 	h.app.CloseSettings()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 4. UI P1-8：验证自定义 /命令展开走 discoverManagedSkills（被禁用技能不得被注入）。
@@ -600,7 +600,7 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 	// 1. UI P1-3：窄窗（< 820px）下在对话页展开侧栏会显示侧栏抽屉；切到扩展页后绝不可再渲染侧栏抽屉遮挡正文。
 	m := locales.In("zh-Hans")
 	h.app.SetSidebarOpen(true)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.tester.Resize(float32(int(kit.CompactWindowWidth)-60), 760)
 	h.settle()
 	if _, ok := h.tester.Find(m.SidebarNavLabel()); !ok {
@@ -609,7 +609,7 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
 	h.app.SyncStageNav()
 	h.app.SidebarSignals().BumpShortcuts()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if _, ok := h.tester.Find(m.SidebarNavLabel()); ok {
 		t.Fatalf("窄窗切到「扩展」页时严禁渲染侧栏抽屉遮挡扩展正文，texts=%q", h.tester.Texts())
@@ -618,7 +618,7 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 	// 恢复宽窗验证扩展页快捷键协调。
 	h.tester.Resize(1240, 760)
 	h.app.AgentRuntime.LeaveExtensions()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 先打开一个真实终端面板标签。
@@ -636,7 +636,7 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
 	h.app.SyncStageNav()
 	h.app.SidebarSignals().BumpShortcuts()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if runtime.GOOS == "darwin" {
 		h.tester.Key(ui.Cmd, ui.KeyF)
@@ -648,7 +648,7 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 		t.Fatalf("扩展页下按终端搜索快捷键不应离开扩展页")
 	}
 	h.app.AgentRuntime.LeaveExtensions()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if h.tester.HasText(m.PanelTerminalSearchPlaceholder()) || h.tester.HasText(m.PanelTerminalSearchClose()) {
 		t.Fatalf("扩展页下按终端搜索快捷键绝不得偷偷打开隐藏终端的搜索栏")
@@ -668,7 +668,7 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 	for _, tc := range cases {
 		h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
 		h.app.SyncStageNav()
-		h.app.Signals.Notify()
+		h.notifyAll()
 		h.settle()
 		h.tester.Key(tc.mods, tc.key)
 		h.settle()
@@ -680,7 +680,7 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 	h.app.SetSidebarOpen(true)
 	h.app.SyncStageNav()
 	h.app.SidebarSignals().BumpShortcuts()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	h.tester.Key(ui.Cmd, ui.KeyB)
 	h.settle()
@@ -714,7 +714,7 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 	})
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	jumpLabel := locales.In("zh-Hans").ExtElicitJumpButton()

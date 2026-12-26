@@ -87,7 +87,7 @@ func TestSidebarStickyHeadersMatchOuterSurfaceWithoutColorDiff(t *testing.T) {
 				t.Fatal(err)
 			}
 			h.app.ReplaceSessionList(list)
-			h.app.Signals.Notify()
+			h.notifyAll()
 			h.tester.SetDark(tc.dark)
 			h.tester.SetVibrancy(tc.vibrancy)
 			h.settle()
@@ -206,7 +206,7 @@ func TestSidebarVibrancyLayerSeparatedStickyAndAlphaFadeMask(t *testing.T) {
 			h.app.ReplaceSessionList(list)
 			h.app.CommitActiveSession(selectedLooseID)
 			h.app.SyncStageNav()
-			h.app.Signals.Notify()
+			h.notifyAll()
 			h.tester.SetDark(tc.dark)
 			h.tester.SetVibrancy(tc.vibrancy)
 			h.settle()

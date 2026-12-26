@@ -16,7 +16,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -240,7 +239,6 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 	})
 	a.BumpApprovals()
 	a.SidebarSignals().BumpSessions()
-	a.Signals.Notify(kit.DomainOverlays)
 
 	f1 := waitForObserverFrame(t, evA, updates, func(f pluginapi.SessionLiveFrame) bool {
 		return f.SessionID == "s-wait" && f.WaitingCount == 1
@@ -264,7 +262,6 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 	a.SessionSignal("s-wait").BumpMessages()
 	a.SyncAnyRunning()
 	a.SidebarSignals().BumpSessions()
-	a.Signals.Notify(kit.DomainOverlays)
 
 	f0 := waitForObserverFrame(t, evA, updates, func(f pluginapi.SessionLiveFrame) bool {
 		return f.SessionID == "s-wait" && f.WaitingCount == 0 && f.Done
@@ -329,7 +326,6 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 	})
 	a.BumpApprovals()
 	a.SidebarSignals().BumpSessions()
-	a.Signals.Notify(kit.DomainOverlays)
 	// 先消费掉 alpha 对 s-run-init 的正常增量通知。
 	_ = waitForObserverFrame(t, evA, updates, func(f pluginapi.SessionLiveFrame) bool {
 		return f.SessionID == "s-run-init" && f.WaitingCount == 1

@@ -23,11 +23,9 @@ func (a *view) buildCmdKOverlay(win *state.WindowScope) {
 		win = a.app.MainWindow()
 	}
 	r := theme.Reader()
-	ovSig := win.OverlaySignals()
-	win.WatchOverlaysDomainBridge()
 	reducedOf := theme.ReducedOf(r)
 	reducedFn := func() bool { return a.app.WatchReduceMotion() || reducedOf() }
-	openReader := ovSig.CmdKOpen.Get
+	openReader := win.CmdK.WatchOpen
 	var localTrack theme.DialogMotionTrack
 	track := &localTrack
 	if !win.Popout {
@@ -46,20 +44,18 @@ func (a *view) buildCmdKOverlayBody(
 	openReader := dialog.Open
 	animating := dialog.Animating
 	winSize := c.Size()
-	ovSig := win.OverlaySignals()
 	leavingReader := func() bool { return !openReader() }
 	inkFaintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
-	querySig := ovSig.CmdKQuery
-	activeSig := ovSig.CmdKActive
+	querySig := win.CmdK.QuerySignal()
+	activeSig := win.CmdK.ActiveSignal()
 	scrollSt := kit.EnsureScroll(&win.CmdK.Scroll)
 
 	closeCmdK := func() {
 		if !win.CmdK.Open {
 			return
 		}
-		win.CmdK.Open = false
-		win.SyncCmdKSignals()
+		win.CmdK.Close()
 	}
 
 	snapMemo := ui.NewMemoFunc(func() cmdKViewSnap {
@@ -78,8 +74,7 @@ func (a *view) buildCmdKOverlayBody(
 		if !win.CmdK.Open {
 			return
 		}
-		win.CmdK.Open = false
-		win.SyncCmdKSignals()
+		win.CmdK.Close()
 		if e.Run != nil {
 			e.Run()
 		}
@@ -185,11 +180,10 @@ func (a *view) buildCmdKOverlayBody(
 					Style(s.FontSize(14), s.TextColor(s.Palette.Text), s.PlaceholderColor(inkFaintCol), s.Grow(1), s.MinWidth(0))
 				searchInput.OnChange(func() {
 					q := querySig.Peek()
-					win.CmdK.Query = q
+					win.CmdK.SetQuery(q)
 					if q != win.CmdK.PrevQuery {
 						win.CmdK.PrevQuery = q
-						win.CmdK.Active = 0
-						activeSig.Set(0)
+						win.CmdK.SetActive(0)
 						pointerGate.LockKeyboard()
 						scrollSt.ScrollTo(0, 0)
 					}
@@ -199,8 +193,7 @@ func (a *view) buildCmdKOverlayBody(
 						return
 					}
 					next := (activeSig.Peek() + delta + len(entries)) % len(entries)
-					win.CmdK.Active = next
-					activeSig.Set(next)
+					win.CmdK.SetActive(next)
 					pointerGate.LockKeyboard()
 					scrollActiveIntoView(next)
 				}
@@ -329,8 +322,7 @@ func (a *view) buildCmdKRow(
 					return
 				}
 				if _, idx, ok := snapMemo.Peek().lookup(rowKey); ok && activeSig.Peek() != idx {
-					win.CmdK.Active = idx
-					activeSig.Set(idx)
+					win.CmdK.SetActive(idx)
 				}
 			},
 			OnClick: func() {
@@ -360,8 +352,7 @@ func (a *view) buildCmdKRow(
 			}
 			if pointerGate.OnPointerMove(row, lx, ly) {
 				if _, idx, ok := snapMemo.Peek().lookup(rowKey); ok && activeSig.Peek() != idx {
-					win.CmdK.Active = idx
-					activeSig.Set(idx)
+					win.CmdK.SetActive(idx)
 				}
 			}
 		})

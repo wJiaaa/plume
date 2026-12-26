@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -95,7 +94,6 @@ func TestLocaleMatrixMainChatDraftTranscriptApprovalAndMarkdownHooks(t *testing.
 	}}
 	h.app.SessionSignal(sid).BumpMessages()
 	h.app.BumpApprovals()
-	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 
 	vp := h.app.TranscriptViewportFor(h.app.ActivePane(), v)
@@ -231,7 +229,6 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 		sb := h.app.SidebarSignals()
 		sb.BumpProjects()
 		sb.BumpMenus()
-		h.app.Signals.Notify(kit.DomainOverlays)
 		h.settle()
 
 		rootBefore := h.viewRuns
@@ -279,7 +276,6 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 			DeleteChatWorkspace:    true,
 		}
 		h.app.SidebarSignals().BumpMenus()
-		h.app.Signals.Notify(kit.DomainOverlays)
 		h.settle()
 
 		rootBefore := h.viewRuns
@@ -322,7 +318,7 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 		h.app.Settings.SettingsModels.SetSelectedID("prov-t4")
 		h.app.Settings.SettingsModels.OpenAddModal()
 		h.app.Settings.SettingsModels.AddModal.Name = "MyGateway"
-		h.app.Signals.Notify(kit.DomainOverlays)
+		h.app.Settings.SettingsModels.BumpPageRev()
 		h.settle()
 
 		rootBefore := h.viewRuns

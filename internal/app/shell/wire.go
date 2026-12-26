@@ -40,7 +40,6 @@ import (
 	sidebarrail "plume/internal/app/sidebar/rail"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
 	"plume/internal/core/workspace/filechanges"
@@ -392,8 +391,7 @@ func (a *app) wireDesktopHosts() {
 			mainWin := s.MainWindow()
 			mainWin.CloseTransientPopovers()
 			s.CloseSettings()
-			mainWin.CmdK.Open = false
-			mainWin.SyncCmdKSignals()
+			mainWin.CmdK.Close()
 		},
 		CompleteOnboarding: func() {
 			if !s.Prefs.OnboardingCompleted() {
@@ -436,7 +434,6 @@ func (a *app) handleRootFileDrop(files []string) {
 		a.MainWindow().SetConfirmTarget(target.ID, target.SessionID)
 		a.sessions.FocusPane(target)
 		target.EnsureComposer().ComposerSignals().BumpDraft()
-		a.Signals.Notify(kit.DomainOverlays)
 	}
 	a.sessions.AttachFilePathsFor(target, files)
 }

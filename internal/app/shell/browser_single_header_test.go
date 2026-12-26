@@ -246,7 +246,7 @@ func TestBrowserSingleHeaderIntegratedAndStopButtons(t *testing.T) {
 	if !ok {
 		t.Fatalf("打开浏览器面板失败")
 	}
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 1. 断言右侧面板仅存在唯一 1 条 RoleTabList（零双重导航栏）、零「搜索标签页」下拉按钮。
@@ -422,7 +422,7 @@ func TestComposerRunningModeSwitchesToSendOnInputAndBackToStop(t *testing.T) {
 	})
 	h.app.ActivePane().SessionID = curSess.ID
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 1. 执行态且输入框为空：右下角按钮必须显示「停止」。

@@ -15,7 +15,6 @@ import (
 	"plume/internal/app/shell/pluginui"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -45,7 +44,6 @@ func TestOpenSessionDeleteConfirmNonBlockingAndBackfillsRisk(t *testing.T) {
 	}
 	h.app.SessionList.ConfirmDelete = nil
 	h.app.SidebarSignals().BumpMenus()
-	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 
 	// 2. 脏工作树会话：弹窗必须先非阻塞打开，随后后台探测自动补全未提交文件告警并渲染到界面。
@@ -93,13 +91,11 @@ func TestOpenSessionDeleteConfirmNonBlockingAndBackfillsRisk(t *testing.T) {
 	// 3. 刚打开立即关闭：过期后台探测回包不得重新污染已关闭的 ConfirmDelete。
 	h.app.SessionList.ConfirmDelete = nil
 	h.app.SidebarSignals().BumpMenus()
-	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 
 	sidebarsess.OpenSessionDeleteConfirm(&h.app.App, &h.app.sidebar.sessions, wtSum)
 	h.app.SessionList.ConfirmDelete = nil
 	h.app.SidebarSignals().BumpMenus()
-	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 	// 再次打开普通会话，等待后台收敛，确认前一次工作树探测不会串写到当前普通会话弹窗。
 	sidebarsess.OpenSessionDeleteConfirm(&h.app.App, &h.app.sidebar.sessions, plainSum)

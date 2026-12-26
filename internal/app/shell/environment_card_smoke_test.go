@@ -46,7 +46,7 @@ func TestEnvironmentCardToggleLayoutAndClickThrough(t *testing.T) {
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	m := locales.In("zh-Hans")
@@ -169,7 +169,7 @@ func TestEnvironmentCardRightClickMenuAndPersistence(t *testing.T) {
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Signals.Notify()
+	h.notifyAll()
 
 	cwd := t.TempDir()
 	now := time.Now().UnixMilli()
@@ -267,7 +267,7 @@ func TestEnvironmentCardDarkModeAndReducedMotion(t *testing.T) {
 	appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, mygo.ThemeDark)
 	h.tester.SetDark(true)
 	h.app.Prefs.SetReduceMotion("on")
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	if err := h.tester.Click(m.EnvToggleLabel()); err != nil {
@@ -322,7 +322,7 @@ func TestEnvironmentCardReflowPerfBudget(t *testing.T) {
 			h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 			h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: cardOpen})
 			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-			h.app.Signals.Notify()
+			h.notifyAll()
 
 			now := time.Now().UnixMilli()
 			seedEnvironmentSession(t, h, "环境卡片重排探针", cwd, []llm.Message{
@@ -400,7 +400,7 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Signals.Notify()
+	h.notifyAll()
 
 	cwd := t.TempDir()
 	now := time.Now().UnixMilli()
@@ -460,7 +460,7 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 
 	// 2. 展开左侧边栏（stageW 跌破 1000px）：自动收起且不覆写 Prefs.Open。
 	h.app.SetSidebarOpen(true)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if h.tester.HasText(revealLabel) || h.app.MainWindow().EnvCard.DockedActive || h.app.MainWindow().EnvCard.OverlayOpen {
 		t.Fatalf("跌破并排阈值后应自动收起环境卡片: docked=%v overlay=%v", h.app.MainWindow().EnvCard.DockedActive, h.app.MainWindow().EnvCard.OverlayOpen)
@@ -530,7 +530,7 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 
 	// 4. 重新收起左侧边栏回到宽屏：自动恢复并排显示。
 	h.app.SetSidebarOpen(false)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if !h.app.MainWindow().EnvCard.DockedActive || !h.tester.HasText(revealLabel) {
 		t.Fatalf("回到宽屏后应依据 Prefs.Open=true 自动恢复并排显示: docked=%v texts=%q", h.app.MainWindow().EnvCard.DockedActive, h.tester.Texts())
@@ -538,7 +538,7 @@ func TestEnvironmentCardResponsiveDockOverlayAndShadow(t *testing.T) {
 
 	// 5. 关闭减弱动效验证宽屏开关时中间正文列的平滑弹簧过渡（非单帧瞬跳），同时滚动容器始终稳居全宽。
 	h.app.Prefs.SetReduceMotion("off")
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	findMsgX := func() float32 {
 		r, ok := h.tester.Find("检查环境卡片宽屏并排与窄屏悬浮切换")

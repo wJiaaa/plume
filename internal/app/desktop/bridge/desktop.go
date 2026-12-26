@@ -90,7 +90,6 @@ func (b *DeepLinkBuffer) Close() {
 type DesktopBridge struct {
 	window           *mygo.Window
 	appHost          *state.HostBridgeState
-	signals          *kit.UISignals
 	mainWindow       func() *state.WindowScope
 	sessions         func() []session.Summary
 	openSettings     func(state.SettingsSectionID)
@@ -124,7 +123,6 @@ func NewDesktopBridge(window *mygo.Window, a *state.App, h *Host) *DesktopBridge
 	}
 	if a != nil {
 		b.appHost = &a.Host
-		b.signals = &a.Signals
 		b.mainWindow = a.MainWindow
 		b.sessions = func() []session.Summary { return a.Sessions }
 		b.openSettings = a.OpenSettings
@@ -176,7 +174,6 @@ func bindMainWindowFocusBridge(a *state.App, h *Host, win windowFocusTarget) (of
 			if host.NotifyPopoutWindows != nil {
 				host.NotifyPopoutWindows()
 			}
-			a.Signals.Notify(kit.DomainOverlays)
 		})
 	})
 	offBlur = win.OnBlur(func() {
@@ -186,7 +183,6 @@ func bindMainWindowFocusBridge(a *state.App, h *Host, win windowFocusTarget) (of
 			if host.NotifyPopoutWindows != nil {
 				host.NotifyPopoutWindows()
 			}
-			a.Signals.Notify(kit.DomainOverlays)
 		})
 	})
 	return offFocus, offBlur
@@ -268,10 +264,8 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 				}
 				a.CloseSettings()
 				mainWin := a.MainWindow()
-				mainWin.CmdK.Open = false
-				mainWin.SyncCmdKSignals()
+				mainWin.CmdK.Close()
 				mainWin.CloseTransientPopovers()
-				a.Signals.Notify(kit.DomainOverlays)
 				host.OpenSession(sid)
 				showMain()
 			})
@@ -300,10 +294,8 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 				}
 				a.CloseSettings()
 				mainWin := a.MainWindow()
-				mainWin.CmdK.Open = false
-				mainWin.SyncCmdKSignals()
+				mainWin.CmdK.Close()
 				mainWin.CloseTransientPopovers()
-				a.Signals.Notify(kit.DomainOverlays)
 				host.OpenSession(sessionID)
 				showMain()
 			})
@@ -460,13 +452,9 @@ func bindMainWindowMaximizeState(win maximizeStateWindow, a *state.App, dispatch
 		return nil, nil
 	}
 	mainWin := a.MainWindow()
-	mainWin.Maximized = win.IsMaximized()
+	mainWin.SetMaximized(win.IsMaximized())
 	return bindMaximizeState(win, func(maximized bool) {
-		if mainWin.Maximized == maximized {
-			return
-		}
-		mainWin.Maximized = maximized
-		a.Signals.Notify(kit.DomainOverlays)
+		mainWin.SetMaximized(maximized)
 	}, dispatch)
 }
 

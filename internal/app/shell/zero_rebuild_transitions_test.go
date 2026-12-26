@@ -12,7 +12,6 @@ import (
 	"plume/internal/app/shell/appearancehost"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	corewf "plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
@@ -48,7 +47,7 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 			name: "设置通用页",
 			open: func(t *testing.T, h *harness, _ string) {
 				h.app.OpenSettings(state.SecGeneral)
-				h.app.Signals.Notify()
+				h.notifyAll()
 				h.settle()
 			},
 		},
@@ -60,7 +59,6 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 					WorktreeBranch: "feat/x", WorktreeUncommitted: []string{"a.go"},
 				}
 				h.app.SidebarSignals().BumpMenus()
-				h.app.Signals.Notify(kit.DomainOverlays)
 				h.settle()
 			},
 			wants: []string{en.SessionDeleteTitle()},
@@ -80,7 +78,6 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 					ExpiresAt: h.now().Add(3 * time.Minute),
 				}}
 				h.app.BumpApprovals()
-				h.app.Signals.Notify(kit.DomainOverlays)
 				h.settle()
 				// 同步展开分体下拉，一并校验“以后不再问”在语言切换时不关闭且原地翻成英文。
 				clickOrFatal(t, h, locales.In("zh-Hans").ApprovalMoreOptionsAria())
@@ -106,7 +103,6 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 					RespCh: make(chan agent.ApprovalDecision, 1),
 				}}
 				h.app.BumpApprovals()
-				h.app.Signals.Notify(kit.DomainOverlays)
 				h.settle()
 			},
 			wants: []string{en.ApprovalJumpButton()},
@@ -167,7 +163,6 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 				h.app.PanelSignals().BumpFrame()
 				h.app.PanelSignals().BumpPlan()
 				h.app.SessionSignal(sessionID).BumpMessages()
-				h.app.Signals.Notify(kit.DomainOverlays)
 				h.settle()
 			},
 			wants: []string{
@@ -225,7 +220,7 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 			sum := session.Summary{ID: "s-locale", Title: "locale probe", UpdatedAt: time.Now().UnixMilli()}
 			h.app.ReplaceSessionList([]session.Summary{sum})
 			notifyTestChatSignals(&h.app.App)
-			h.app.Signals.Notify()
+			h.notifyAll()
 			h.settle()
 
 			tc.open(t, h, sum.ID)
@@ -323,8 +318,7 @@ func TestRootZeroRebuildPreservesFocusMenuAndScrollAcrossThemeAndLocale(t *testi
 	if !h.app.Composer.InputHandle.Focused() {
 		t.Fatal("前置条件失败：主输入框未能获得焦点")
 	}
-	h.app.ActivePaneScope().PermOpen = true
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.ActivePaneScope().SetPermOpen(true)
 	h.settle()
 
 	initListEl := vp.ListEl

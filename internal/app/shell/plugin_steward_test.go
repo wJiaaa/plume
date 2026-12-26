@@ -21,7 +21,6 @@ import (
 	"plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -326,9 +325,9 @@ func TestSessionAndGlobalStewardStopIndependently(t *testing.T) {
 	h.app.chat.transcript.StopSteward = func() {
 		stoppedGlobal++
 		h.app.SetStewardBanner(state.StewardBannerState{})
-		h.app.Signals.Notify()
+		h.notifyAll()
 	}
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("global stewardship fixture") || !h.tester.HasText("此会话由 com.example.session 代管") {
 		t.Fatalf("双态来源缺失 %q", h.tester.Texts())
@@ -342,7 +341,7 @@ func TestSessionAndGlobalStewardStopIndependently(t *testing.T) {
 		t.Fatalf("全局停止影响单会话 %+v %v global=%d", saved, err, stoppedGlobal)
 	}
 	h.app.SetStewardBanner(state.StewardBannerState{Active: true, PluginID: "com.example.global", DisplayName: "Global fixture", RelayNotice: "global stewardship fixture"})
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click("此会话由 com.example.session 代管"); err != nil {
 		t.Fatal(err)
@@ -692,7 +691,6 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 	}
 	h.app.BumpApprovals()
 	h.app.SidebarSignals().BumpSessions()
-	h.app.Signals.Notify(kit.DomainOverlays)
 
 	// 1. 确认 Steward 通过 session.live 收到待审批信号。
 	var gotManagedWaiting bool

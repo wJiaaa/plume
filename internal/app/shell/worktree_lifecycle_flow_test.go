@@ -25,7 +25,6 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -257,7 +256,6 @@ func TestWorktreeLifecyclePermissionDiffCommentsAndPluginDisabled(t *testing.T) 
 	}
 	h.app.SessionList.ConfirmDelete = nil
 	h.app.SidebarSignals().BumpMenus()
-	h.app.Signals.Notify(kit.DomainOverlays)
 
 	// 热停用 plume.worktree：验证删会话告警仍由宿主 Coordinator 兜底触发，且既有工作树会话可继续正常聊天。
 	if err := h.app.actions.SetPluginEnabled(vcsworktree.PluginID, false); err != nil {
@@ -279,7 +277,6 @@ func TestWorktreeLifecyclePermissionDiffCommentsAndPluginDisabled(t *testing.T) 
 	}
 	h.app.SessionList.ConfirmDelete = nil
 	h.app.SidebarSignals().BumpMenus()
-	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 
 	// 停用 plume.worktree 后，既有工作树会话继续正常聊天且保持在工作树目录。

@@ -20,7 +20,6 @@ import (
 
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -93,7 +92,7 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 			h.app.panelCtrl.IsPanelOpen(), tab)
 	}
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	cp := h.app.ActivePane()
@@ -139,7 +138,7 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 	plans.AddStep(sess.ID, "补充端到端回归门禁")
 	plans.DeleteStep(sess.ID, "s3")
 	plans.ReorderStep(sess.ID, 1, 0)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("定义统一计划与 Diff 协议") || !h.tester.HasText("补充端到端回归门禁") || h.tester.HasText("联调双栏节点详情面板") {
 		t.Fatalf("Draft 原地编辑（改名/加步/删步）应实时反映在对话流卡片内，texts=%q", h.tester.Texts())
@@ -203,7 +202,7 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 	if _, ok := h.findPanelTab(state.PanelPlan); h.app.panelCtrl.IsPanelOpen() || ok {
 		t.Fatal("AI Review 二次 submit_plan 到达时绝不应自动弹出右侧计划侧边栏")
 	}
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.tester.Frame()
 	if !h.tester.Animating() {
 		t.Fatalf("AI Review 新建议步骤到达时应激活流现与浅光洗入动效")
@@ -277,7 +276,7 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 		Todos: doneTodos,
 	})
 	plans.SyncFromToolDone(sess.ID, draftPlan.Goal, "todo_write", doneDetails, nil)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.tester.Advance(320 * time.Millisecond)
 	h.settle()
 
@@ -367,7 +366,7 @@ func TestAutoModeTodoWriteSkipsDraftAndDefaultsCollapsed(t *testing.T) {
 	})
 	h.app.AgentRuntime.Workflow.Plans.SyncFromToolDone(sess.ID, "自动重构数据库连接池", "todo_write", todoRaw, nil)
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	st := h.app.AgentRuntime.Workflow.Plans.Get(sess.ID)
@@ -402,7 +401,6 @@ func TestAutoModeTodoWriteSkipsDraftAndDefaultsCollapsed(t *testing.T) {
 		ExpiresAt: time.Now().Add(5 * time.Minute),
 	}}
 	h.app.BumpApprovals()
-	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 	if !h.tester.HasText("允许执行 go test") || !h.tester.HasText("自动重构数据库连接池") {
 		t.Fatalf("普通工具审批浮卡与对话流计划卡应互不干扰，画面=%q", h.tester.Texts())

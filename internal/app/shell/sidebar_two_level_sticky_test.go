@@ -64,7 +64,7 @@ func refreshHarnessSessions(t *testing.T, h *harness) {
 		t.Fatal(err)
 	}
 	h.app.ReplaceSessionList(list)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 }
 
@@ -475,7 +475,7 @@ func TestSidebarTwoLevelStickyActionsAnchorsAndViewportModes(t *testing.T) {
 	// 4. 窄窗抽屉态（width=720）：打开侧栏抽屉并滚动验证抽屉内两级吸顶正常零压字。
 	h.tester.Resize(720, 560)
 	h.app.SetSidebarOpen(true)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	h.tester.Scroll(ui.Point{X: 120, Y: 300}, 0, 72)
 	h.settle()

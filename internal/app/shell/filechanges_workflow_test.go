@@ -105,7 +105,7 @@ func seedSessionWithFileChange(t *testing.T, h *harness, cwd, relPath, beforeCon
 	h.app.CommitActiveSession(sess.ID)
 	h.app.SyncStageNav()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	return sess.ID, view, absPath, 0
 }
 
@@ -215,7 +215,7 @@ func TestDeliveryCardHiddenWhenNoNetFilesDespiteWarnings(t *testing.T) {
 	h.app.CommitActiveSession(sess.ID)
 	h.app.SyncStageNav()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	h.applyUntil("等待异步交付摘要收敛", func() bool {
 		if h.app.AgentRuntime.Workflow.Delivery == nil {
@@ -304,7 +304,7 @@ func TestDeliveryCardVisualParityWithElectron(t *testing.T) {
 	h.app.CommitActiveSession(sess.ID)
 	h.app.SyncStageNav()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	h.applyUntil("等待 4 文件交付卡异步摘要加载", func() bool {
 		if h.app.AgentRuntime.Workflow.Delivery == nil {
@@ -361,7 +361,7 @@ func TestDeliveryCardVisualParityWithElectron(t *testing.T) {
 	saveTopbarCropPNG(t, outDir, "02_light_expanded", h.tester.Image())
 
 	h.app.Prefs.SetTheme(string(mygo.ThemeDark))
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.tester.SetDark(true)
 	h.settle()
 	saveTopbarCropPNG(t, outDir, "03_dark_expanded", h.tester.Image())
@@ -371,7 +371,7 @@ func TestDeliveryCardVisualParityWithElectron(t *testing.T) {
 		t.Fatalf("external edit: %v", err)
 	}
 	h.app.AgentRuntime.Workflow.Delivery.Bump()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	h.applyUntil("等待外部修改后刷新 CanUndo=false", func() bool {
 		for _, e := range h.app.AgentRuntime.Workflow.Delivery.Entries {

@@ -65,7 +65,7 @@ func TestSettingsAppearanceFontSmoothingSwitch(t *testing.T) {
 		calls = append(calls, on)
 	}
 	h.app.OpenSettings(state.SecAppearance)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	findSwitch := func() ui.Rect {

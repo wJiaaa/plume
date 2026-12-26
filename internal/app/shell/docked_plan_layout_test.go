@@ -171,7 +171,7 @@ func seedMultiRoundPlanSession(t *testing.T, h *harness) (*session.Summary, *sta
 	h.app.AgentRuntime.Workflow.Plans.SyncFromToolDone(sess.ID, "第一轮旧计划：初始化工程脚手架", "todo_write", r1TodoRaw, nil)
 	h.app.AgentRuntime.Workflow.Plans.SyncFromToolDone(sess.ID, "第二轮：极简排版收紧与性能压测", "todo_write", r2TodoRaw, nil)
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	return &sess, view, ledger
 }
@@ -272,11 +272,11 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 	// 导出浅/深双主题 2× 默认态整屏截图（默认收起态停靠计划卡 + 7 只正文单行 + 双回合正确顺序 + 0px 压盖）。
 	dumpLayoutRetinaPNG(t, h, dumpDir, "light-collapsed.png")
 	h.app.Prefs.SetTheme("dark")
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	dumpLayoutRetinaPNG(t, h, dumpDir, "dark-collapsed.png")
 	h.app.Prefs.SetTheme("light")
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 5. 第 2 轮无折叠停靠计划卡：验证 0 步误标「由 Agent 新增」，并切入流式运行态核验 0 压盖与 0 空白文案帧。
@@ -296,7 +296,7 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 	view.Cancel = func() {}
 	view.Messages[len(view.Messages)-1].Done = false
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.applyUntil("活跃子智能体由 0 → 1 时自动展开右侧子 Agent 面板", func() bool {
 		_, ok := h.findPanelTab(state.PanelTabKind(prefs.CanonicalPanelKindSubagents))
 		return h.app.panelCtrl.IsPanelOpen() && ok
@@ -330,7 +330,7 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 
 	dumpLayoutRetinaPNG(t, h, dumpDir, "light-plan-expanded-and-streaming.png")
 	h.app.Prefs.SetTheme("dark")
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.tester.Advance(160 * time.Millisecond)
 	h.tester.Frame()
 	dumpLayoutRetinaPNG(t, h, dumpDir, "dark-plan-expanded-and-streaming.png")
@@ -339,7 +339,7 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 	h.setPanelOpen(false)
 	h.app.Prefs.SetTheme("light")
 	h.tester.Resize(920, 1080)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	narrowPlanHead, ok := h.tester.Find("第二轮：极简排版收紧与性能压测")
 	if !ok {
@@ -367,7 +367,7 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 	h.app.Prefs.SetTheme("light")
 	h.app.Prefs.SetWideChat(true)
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	wideCompRect := h.app.ActivePane().Composer.ComposerHandle.Bounds()
 	if math.Abs(float64(wideCompRect.W-kit.ContentWideMaxWidth)) > 2 {

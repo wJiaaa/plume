@@ -375,7 +375,6 @@ func (a *view) buildArchivedSessionRow(sess session.Summary, ap archivedPalette,
 						a.host.OpenSessionDeleteConfirm(sess)
 					}
 					a.app.SidebarSignals().BumpMenus()
-					a.app.Signals.Notify(kit.DomainOverlays)
 				})
 			})
 		})

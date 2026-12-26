@@ -155,7 +155,7 @@ func TestExternalPanelShortcutGlobalAndRichInputWiring(t *testing.T) {
 	if h.app.panelCtrl.IsPanelOpen() {
 		t.Fatal("被拦截的 Mod+K 外部插件面板不得被打开")
 	}
-	h.app.MainWindow().CmdK.Open = false
+	h.app.MainWindow().CmdK.SetOpen(false)
 	h.notifyAll()
 	h.settle()
 

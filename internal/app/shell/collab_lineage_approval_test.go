@@ -610,7 +610,7 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 	// 2. 认领态：ChildPane 认领后审批从父会话撤离至子面板，且父会话不误报「其他会话等待批准」。
 	showChildSig.Set(true)
 	tester.Frame()
-	a.Signals.Notify(kit.DomainOverlays)
+	a.BumpApprovals()
 	tester.Frame()
 	if !a.RT.Collab.ApprovalClaims.IsClaimed("sess-child") {
 		t.Fatal("ChildPane 开启 ClaimApprovals 后必须登记 ApprovalClaims")
@@ -632,7 +632,7 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 	darkSig.Set(true)
 	cpChild.Release("subagents-panel")
 	revSig.Set(revSig.Peek() + 1)
-	a.Signals.Notify(kit.DomainOverlays)
+	a.BumpApprovals()
 	tester.SetDark(true)
 	tester.Frame()
 	if a.RT.Collab.ApprovalClaims.IsClaimed("sess-child") {

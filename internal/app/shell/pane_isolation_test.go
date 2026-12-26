@@ -378,7 +378,7 @@ func TestSplitPaneEnvCardDoesNotFlashCloseOrResetScroll(t *testing.T) {
 	mainWin.EnvCard.OverlayOpen = true
 	mainWin.EnvCard.Touch()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	mainWin.EnvCard.EnsureBodyScroll().ScrollTo(0, 42)
 	h.tester.Frame()

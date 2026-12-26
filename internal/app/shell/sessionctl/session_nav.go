@@ -10,7 +10,6 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 )
@@ -133,7 +132,7 @@ func (s *Controller) focusPane(target *pane.ChatPane, leaveStandalone bool) {
 	s.publishSessionMetaEvent(string(pluginapi.EventSessionFocusChanged), sessionID, target.ID)
 	if leaveStandalone {
 		a.PluginsSignals().BumpUIMount()
-		a.Signals.Notify(kit.DomainOverlays)
+		a.SidebarSignals().BumpShortcuts()
 	}
 	notifySessionNavDomains(a)
 }
@@ -181,7 +180,7 @@ func (s *Controller) commitSessionSwitch(prevID, sessionID string, keepFocus boo
 		}
 	}
 	a.PluginsSignals().BumpUIMount()
-	a.Signals.Notify(kit.DomainOverlays)
+	a.SidebarSignals().BumpShortcuts()
 	notifySessionNavDomains(a)
 }
 

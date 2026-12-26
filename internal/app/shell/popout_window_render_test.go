@@ -43,7 +43,7 @@ func TestApplyComposerDraftToPopoutNotifiesComposerWhenMainDiffers(t *testing.T)
 	cp := sw.EnsurePane()
 	h.app.SessionWindows = map[string]*state.SessionPopoutWindow{"sess-popout": sw}
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	var composerNotifies, sidebarNotifies int

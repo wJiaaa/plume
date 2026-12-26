@@ -391,13 +391,13 @@ func (h *Host) NotificationItems(_ locales.Messages) []stateplugins.Notification
 					if h.deps.App != nil {
 						h.deps.App.CloseSettings()
 						mainWin := h.deps.App.MainWindow()
-						mainWin.CmdK.Open = false
+						mainWin.CmdK.Close()
 						mainWin.CloseTransientPopovers()
 					}
 					h.OpenRailPage(pageKey)
 				}
 				if h.deps.App != nil {
-					h.deps.App.MainWindow().NotifyOpen = false
+					h.deps.App.MainWindow().SetNotifyOpen(false)
 				}
 				switch {
 				case autoReadOnPage && pageKey != "":
@@ -418,7 +418,6 @@ func (h *Host) NotificationItems(_ locales.Messages) []stateplugins.Notification
 						Payload:        payload,
 					})
 				}
-				h.notifySignalsOnUI(kit.DomainOverlays)
 				if h.deps.App != nil {
 					h.deps.App.SidebarSignals().BumpShortcuts()
 					h.deps.App.PluginsSignals().BumpNotifs()

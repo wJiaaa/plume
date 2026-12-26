@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/appearance/background"
 	"plume/internal/ui/engines/backdrop"
 	"plume/internal/ui/tokens/theme"
@@ -208,7 +207,6 @@ func ClearGlobalBackground(a *state.App, h *Host) {
 	a.SavePreferences()
 	a.Appearance.BumpBackdrop()
 	notifyPopout(h)
-	a.Signals.Notify(kit.DomainOverlays)
 	PruneOrphanBackdrops(a)
 }
 
@@ -225,7 +223,6 @@ func SetGrain(a *state.App, h *Host, enabled bool) {
 	a.SavePreferences()
 	a.Appearance.BumpBackdrop()
 	notifyPopout(h)
-	a.Signals.Notify(kit.DomainOverlays)
 }
 
 func loadBackdropResource(a *state.App, rt *backdropRuntime, eff background.EffectiveLayer, engineEff backdrop.Effect) (ui.ImageSource, *ui.Bitmap) {

@@ -274,7 +274,7 @@ func TestBotsGroupSegmentsSpacingHoverAndShots(t *testing.T) {
 
 	// 4. 减少动效时移入/移出首帧直接切换。
 	h.app.Prefs.SetReduceMotion("on")
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	h.tester.MoveTo(rFail.Center())
 	h.tester.Frame()

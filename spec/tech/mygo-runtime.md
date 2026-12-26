@@ -22,7 +22,7 @@
 
 - **构建与测试参数**：所有 Go 命令显式 `GOWORK=off`，所有 `go test` 显式 `-trimpath=false`（保障 MyGo 1.0 自动源码调用点身份稳定）。
 - **信号写入与渲染纯净**：
-  - 严禁在视图构建体或 `ui.Effect` 同步体内调用 `Signal.Set` 或 `Signals.Notify(...)`（触发 `OwnedWrites`，改用 `ui.NewMemo`、`ui.Watch` 回调或 `c.Post`）。
+  - 严禁在视图构建体或 `ui.Effect` 同步体内调用 `Signal.Set` 或任意原生信号的 `Bump*`/`Set*` 写方法（触发 `OwnedWrites`，改用 `ui.NewMemo`、`ui.Watch` 回调或 `c.Post`）。
   - 严禁在非主线程 goroutine 中读取信号（`Signal.Get()` 或向 `fmt.*` 传入信号，自 `beta.16` 起由 `go tool mygo vet .` 与开发期 Inspector 联合拦截），须在启动协程前于主线程取值或经 `c.Post` 读取。
   - 严禁在 `.Draw`/`.DrawOver` 回调内调用 `Signal.Get()` 或写回 `*Rects[...]` 命中缓存（改用 `Peek()` + `theme.RepaintOn` / `ui.Watch` 调 `el.Repaint()`，命中几何用稳定句柄 + `Element.Bounds()`）。
   - 严禁调用全窗 `win.Invalidate()`（改用响应式信号或目标元素 `el.Repaint()`）。

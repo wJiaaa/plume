@@ -13,7 +13,6 @@ import (
 
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -34,7 +33,7 @@ func TestSidebarMigrationFollowUpsFoldPersistAndCleanup(t *testing.T) {
 		UpdatedAt:    now - 2000,
 	}
 	h.app.ReplaceSessionList(append(h.app.Sessions, child))
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 默认展开，可见后续会话且不显示折起条数胶囊。
@@ -114,7 +113,7 @@ func TestSidebarMigrationProjectPagination(t *testing.T) {
 		})
 	}
 	h.app.ReplaceSessionList(list)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 初始显示 5 条 + 「展开显示（7）」，无「收起」。
@@ -192,7 +191,7 @@ func TestSidebarMigrationSectionCountSortMenuAndExpandOnNewChat(t *testing.T) {
 	// 排序菜单：含「排序方式」，三项顺序 手动排序 / 最近更新 / 最近创建，且仅有一项「收起全部项目」。
 	h.app.SessionList.ProjectSortMenuOpen = true
 	h.app.SidebarSignals().BumpMenus()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	lbl, okLbl := h.tester.Find("排序方式")
 	mMan, okMan := h.tester.Find("手动排序")
@@ -214,7 +213,7 @@ func TestSidebarMigrationSectionCountSortMenuAndExpandOnNewChat(t *testing.T) {
 	}
 	h.app.SessionList.ProjectSortMenuOpen = false
 	h.app.SidebarSignals().BumpMenus()
-	h.app.Signals.Notify()
+	h.notifyAll()
 
 	// 在折起的项目里新建会话会自动展开该项目。
 	sidebarproj.NewChatInProject(&h.app.App, &h.app.sidebar.projects, p1.ID)
@@ -234,7 +233,7 @@ func TestSidebarMigrationMenuOrderRunningDisabledToastsAndDeleteDialog(t *testin
 		ID: "del-child-1", Title: "嵌套子会话", ForkedFrom: s.ID, MessageCount: 1, CreatedAt: now - 1000, UpdatedAt: now - 1000,
 	}
 	h.app.ReplaceSessionList(append(h.app.Sessions, child))
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 1. 右键打开菜单并核对顺序：置顶 < 重命名 < 归档 < 标记为未读 < 项目 < 打开方式 < 导出为 SQLite < 导出为 Markdown < 复制会话 ID < 删除。
@@ -254,13 +253,13 @@ func TestSidebarMigrationMenuOrderRunningDisabledToastsAndDeleteDialog(t *testin
 		prevY = item.Bounds.Y
 	}
 	h.app.CloseSessionMenu()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 2. 运行中会话的「项目」菜单项置灰不可点。
 	attachTestSessionView(&h.app.App, s.ID, &state.SessionView{Id: s.ID, Cancel: func() {}})
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.tester.RightClickAt(ui.Point{X: row.X + 24, Y: row.Y + row.H/2})
 	h.settle()
 	projItem, ok := h.tester.AccessByRole(ui.RoleMenuItem, "项目")
@@ -270,7 +269,7 @@ func TestSidebarMigrationMenuOrderRunningDisabledToastsAndDeleteDialog(t *testin
 	h.app.Views[s.ID].Cancel = nil
 	h.app.CloseSessionMenu()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 
 	// 3. 置顶 / 标为未读成功后弹提示条。
 	sidebarsess.SetSessionPinned(&h.app.App, &h.app.sidebar.sessions, s.ID, true)
@@ -313,7 +312,7 @@ func TestSidebarMigrationProjectCardDismissAndKeyboardContextMenu(t *testing.T) 
 	s, _ = h.store.Rename(ctx, s.ID, "键盘菜单会话")
 	list, _ := h.store.List(ctx)
 	h.app.ReplaceSessionList(list)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 1. 项目悬停卡：悬停 420ms 显示项目名、会话数与全部源文件夹路径。
@@ -336,16 +335,16 @@ func TestSidebarMigrationProjectCardDismissAndKeyboardContextMenu(t *testing.T) 
 		t.Fatalf("侧栏悬停卡静态展示期不应维持 60 FPS 空转：1s 内帧数=%d", delta)
 	}
 
-	// 窗口失焦（与 desktop.go win.OnBlur 一致触发 DomainOverlays 通知）立即收起悬停卡。
+	// 窗口失焦（与 desktop.go win.OnBlur 一致触发浮层版本信号刷新）立即收起悬停卡。
 	focused := false
 	h.app.Host.IsWindowFocused = func() bool { return focused }
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.SidebarSignals().BumpMenus()
 	h.tester.Frame()
 	if h.tester.HasText("1 个聊天") {
 		t.Fatal("窗口失焦时悬停卡应立即收起")
 	}
 	focused = true
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.SidebarSignals().BumpMenus()
 
 	// 2. 聚焦会话行按 Shift+F10 打开会话菜单。
 	sessRow := findSidebarSessionRow(t, h, "键盘菜单会话")
@@ -372,7 +371,7 @@ func TestSidebarMigrationProjectCollapseSmoothFlowAnimation(t *testing.T) {
 			CreatedAt: now - int64(i)*1000, UpdatedAt: now - int64(i)*1000,
 		}))
 	}
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	bOpen, ok := h.tester.Find("折叠动效项目B")

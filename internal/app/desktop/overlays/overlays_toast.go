@@ -307,8 +307,7 @@ func (a *view) openToastTroubleshootDraft(t ui.Toast) {
 	}
 	a.app.CloseSettings()
 	mainWin := a.app.MainWindow()
-	mainWin.CmdK.Open = false
-	mainWin.SyncCmdKSignals()
+	mainWin.CmdK.Close()
 	mainWin.CloseTransientPopovers()
 	if a.host.OpenSession != nil {
 		a.host.OpenSession("")
@@ -329,7 +328,6 @@ func (a *view) openToastTroubleshootDraft(t ui.Toast) {
 	compSig := composer.ComposerSignals()
 	compSig.PushDraftSync(draft, false, false, true)
 	compSig.BumpDraft()
-	a.app.Signals.Notify(kit.DomainOverlays)
 	if a.app.Host.FocusMainWindow != nil {
 		a.app.Host.FocusMainWindow()
 	}

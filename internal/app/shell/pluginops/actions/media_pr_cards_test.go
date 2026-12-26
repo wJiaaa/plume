@@ -405,7 +405,7 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 	if !notifs[0].Unread || notifs[0].Title != verbatimTitle || notifs[0].SessionID != "sess-1" || notifs[0].Priority != 1 {
 		t.Fatalf("审批通知未读态或字段透传异常: %+v", notifs[0])
 	}
-	app.MainWindow().NotifyOpen = true
+	app.MainWindow().SetNotifyOpen(true)
 	notifs[0].OnClick()
 	if app.MainWindow().NotifyOpen || app.MainWindow().ActivePluginRailPage != opsPageID {
 		t.Fatalf("点击审批通知应关闭弹窗并打开目标页: notify=%v page=%q", app.MainWindow().NotifyOpen, app.MainWindow().ActivePluginRailPage)
@@ -428,7 +428,7 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 	if len(emptyNotifs) != 2 || !emptyNotifs[0].Unread {
 		t.Fatalf("空 pageSlotId 在普通对话页下必须保持 Unread==true: %+v", emptyNotifs)
 	}
-	app.MainWindow().NotifyOpen = true
+	app.MainWindow().SetNotifyOpen(true)
 	emptyNotifs[0].OnClick()
 	if app.MainWindow().ActivePluginRailPage != "" {
 		t.Fatalf("空 pageSlotId 点击不得误导航独立页: page=%q", app.MainWindow().ActivePluginRailPage)

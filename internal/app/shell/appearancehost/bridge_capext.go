@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/appearance/background"
 	"plume/internal/infra/locales"
 	capextappearance "plume/internal/plugin/runtime/capext/appearancehost"
@@ -75,7 +74,6 @@ func NewCapextDeps(a *state.App, h *Host) *capextappearance.Deps {
 				a.Appearance.BumpBackdrop()
 				notifyPopout(h)
 				h.NotifyThumbReady()
-				a.Signals.Notify(kit.DomainOverlays)
 				PruneOrphanBackdrops(a)
 				return nil
 			})
@@ -86,7 +84,6 @@ func NewCapextDeps(a *state.App, h *Host) *capextappearance.Deps {
 				a.SavePreferences()
 				a.Appearance.BumpBackdrop()
 				notifyPopout(h)
-				a.Signals.Notify(kit.DomainOverlays)
 				return nil
 			})
 		},

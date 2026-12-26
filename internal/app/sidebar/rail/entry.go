@@ -351,8 +351,7 @@ func (a *view) buildTopToolbarControlsForPage(showSidebarToggle bool, pageToolba
 }
 
 func (a *view) isCmdKOpenLive() bool {
-	_ = a.app.MainWindow().OverlaySignals().CmdKOpen.Get()
-	return a.app.MainWindow().CmdK.Open
+	return a.app.MainWindow().CmdK.WatchOpen()
 }
 
 func (a *view) buildSidebarToggleButton() {

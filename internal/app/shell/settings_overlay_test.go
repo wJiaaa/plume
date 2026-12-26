@@ -261,7 +261,7 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	if !h.app.MainWindow().CmdK.Open {
 		t.Fatal("退场动画期间点击底层搜索按钮应立即打开命令面板")
 	}
-	h.app.MainWindow().CmdK.Open = false
+	h.app.MainWindow().CmdK.SetOpen(false)
 	h.notifyAll()
 	h.settle()
 

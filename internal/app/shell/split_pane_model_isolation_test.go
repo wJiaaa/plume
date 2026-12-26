@@ -156,7 +156,7 @@ func TestSplitPaneChildPaneAnchorModelAndThinkingWriteDoesNotPolluteMainSession(
 	childPS := mainWin.EnsurePane(childPane)
 	childPS.ModelMenu.SetOpen(true)
 	mainWin.SetAnchorPane(childPane)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click("模型 B"); err != nil {
 		t.Fatalf("点击模型菜单中的「模型 B」失败: %v，texts=%q", err, h.tester.Texts())
@@ -179,7 +179,7 @@ func TestSplitPaneChildPaneAnchorModelAndThinkingWriteDoesNotPolluteMainSession(
 	// 打开锚定到子窗格的统一模型弹层，在底部思考强度滑杆最右端点击切换为最高档。
 	childPS.ModelMenu.SetOpen(true)
 	mainWin.SetAnchorPane(childPane)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	var sliderRect ui.Rect
 	for _, info := range h.tester.AccessAll() {
@@ -264,11 +264,11 @@ func TestSplitPaneConfirmModelSwitchResendDoesNotCorruptOtherActivePaneModelIdx(
 		t.Fatalf("s2 激活时 ModelIdx 应为 0，实际=%d", h.app.ModelIdx)
 	}
 
-	h.app.MainWindow().Confirms.ModelSwitch = &state.ModelSwitchConfirmState{
+	h.app.MainWindow().Confirms.SetModelSwitch(&state.ModelSwitchConfirmState{
 		SessionID: s1.ID,
 		ModelID:   modelB,
 		ModelIdx:  1,
-	}
+	})
 	chatmodelmenu.ConfirmModelSwitchAndResend(&h.app.App, &h.app.chat.modelmenu)
 
 	if sum1, ok := h.app.FindSession(s1.ID); !ok || sum1.Model != modelB {

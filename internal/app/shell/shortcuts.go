@@ -20,7 +20,6 @@ import (
 	sidebarrail "plume/internal/app/sidebar/rail"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
@@ -132,11 +131,10 @@ func (a *app) registerGlobalShortcuts() {
 		if modalOpen() {
 			if canLeaveSettingsModal() {
 				a.CloseSettings()
-				mainWin.CmdK.Open = false
+				mainWin.CmdK.Close()
 				mainWin.CloseTransientPopovers()
 				leaveStandalonePages()
 				a.sessions.OpenLooseNewChat()
-				a.Signals.Notify(kit.DomainOverlays)
 			}
 			return
 		}

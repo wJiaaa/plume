@@ -434,8 +434,7 @@ func TestPanelMaximizeTopRowPillAndEnvSmooth(t *testing.T) {
 	h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
 	h.setPanelOpen(true)
 	h.app.BumpUpd()
-	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.notifyWithLayout()
 	h.settle()
 
 	runMax := func(label string, target bool, midReverse bool, capture bool) {
@@ -556,8 +555,7 @@ func TestGroupPagePanelMaximizeFrozenBodyAndHeader(t *testing.T) {
 		return okGear && okToggle && h.tester.HasText(m.BotsGroupPlaceholder(groupAName))
 	})
 	h.setPanelOpen(true)
-	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.notifyWithLayout()
 	h.settle()
 
 	baseTopTitle, ok := findUnclippedTextInArea(h.tester, groupAName, 0, kit.MainToolbarHeight)

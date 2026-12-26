@@ -705,7 +705,7 @@ func TestBotsGroupQuestionAndPlanInPlace(t *testing.T) {
 	)
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 先到的是小猫的问题：卡在输入框上方，写着来自小猫，超时后由小猫自己决定；问题只出现在这一处。

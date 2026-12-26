@@ -189,6 +189,10 @@ func (a *view) buildFooterIconButton(r ui.Reader[theme.Palette], key string, lab
 func (a *view) buildFooterNotifyButton(r ui.Reader[theme.Palette], keyPrefix string) {
 	unreadFn := func() int {
 		_ = a.app.SidebarSignals().WatchSessions()
+		_ = a.app.WatchApprovalsRev()
+		_ = a.app.PluginsSignals().WatchUIMount()
+		_ = a.app.PluginsSignals().WatchNotifs()
+		_ = a.app.WatchStageNav()
 		_ = a.app.WatchOverlayVersion()
 		if a.host.UnreadNotificationCount != nil {
 			return a.host.UnreadNotificationCount()
@@ -202,11 +206,7 @@ func (a *view) buildFooterNotifyButton(r ui.Reader[theme.Palette], keyPrefix str
 		return locales.RailNotifications()
 	}
 	win := a.app.MainWindow()
-	button := a.buildFooterIconButton(r, keyPrefix+"footer-notify", locales.RailNotifications, func() bool {
-		_ = a.app.SidebarSignals().WatchMenus()
-		_ = a.app.WatchOverlayVersion()
-		return win.NotifyOpen
-	}, &win.NotifyBtnHandle)
+	button := a.buildFooterIconButton(r, keyPrefix+"footer-notify", locales.RailNotifications, win.WatchNotifyOpen, &win.NotifyBtnHandle)
 	theme.AttachTooltip(button, tipFn, theme.TooltipTop)
 	// 通知按钮作为弹出浮层锚点禁用按压缩放，避免松手回弹拖抖浮层。
 	button.Children(func() {
@@ -220,7 +220,10 @@ func (a *view) buildFooterNotifyButton(r ui.Reader[theme.Palette], keyPrefix str
 		})
 	})
 	button.OnClick(func() {
-		a.toggleDebouncedOverlay(&win.NotifyOpen, &win.NotifyClosedAt, nil, a.app.SidebarSignals().BumpMenus)
+		a.toggleDebouncedOverlay(&win.NotifyOpen, &win.NotifyClosedAt, nil, func() {
+			win.SetNotifyOpen(win.NotifyOpen)
+			a.app.SidebarSignals().BumpMenus()
+		})
 	})
 }
 

@@ -16,7 +16,6 @@ import (
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -242,8 +241,7 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	h.app.HostRuntime.Upd.Status = state.UpdateAvailable
 	panelframe.SetPanelMaximized(&h.app.panels.frame, true)
 	h.app.BumpUpd()
-	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.notifyWithLayout()
 	h.settle()
 	pillMax, okMax := h.tester.Find("更新 v0.4.2")
 	if !okMax {

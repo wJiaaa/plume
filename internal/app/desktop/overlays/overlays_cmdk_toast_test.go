@@ -15,7 +15,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -261,7 +260,6 @@ func TestLightboxAnnotateUsesExplicitFromBubbleAndValidatesRoot(t *testing.T) {
 
 	// 1. 生图画廊图片（Root == "" 且 FromBubble == false）：不得再因 Root == "" 误判为气泡图。
 	a.OpenImageLightbox([]state.LightboxImage{{Title: "gallery.png", Path: insideImg, FromBubble: false}}, 0)
-	a.Signals.Notify(kit.DomainOverlays)
 	tester.Frame()
 	if err := tester.Click("标注"); err != nil {
 		t.Fatalf("点击标注按钮失败: %v", err)
@@ -273,7 +271,6 @@ func TestLightboxAnnotateUsesExplicitFromBubbleAndValidatesRoot(t *testing.T) {
 
 	// 2. 气泡图片（FromBubble == true）：正确透传 fromBubble=true。
 	a.OpenImageLightbox([]state.LightboxImage{{Title: "bubble.png", Path: insideImg, FromBubble: true}}, 0)
-	a.Signals.Notify(kit.DomainOverlays)
 	tester.Frame()
 	if err := tester.Click("标注"); err != nil {
 		t.Fatalf("点击气泡图标注失败: %v", err)
@@ -286,7 +283,6 @@ func TestLightboxAnnotateUsesExplicitFromBubbleAndValidatesRoot(t *testing.T) {
 	// 3. 携带 Root 的图片若 Path 越界出 Root：必须拦截并弹错，绝不调用 OpenLightboxAnnotate。
 	a.PendingToasts = nil
 	a.OpenImageLightbox([]state.LightboxImage{{Title: "escape.png", Path: outsideImg, Root: root, FromBubble: false}}, 0)
-	a.Signals.Notify(kit.DomainOverlays)
 	tester.Frame()
 	if err := tester.Click("标注"); err != nil {
 		t.Fatalf("点击越界图标注按钮失败: %v", err)

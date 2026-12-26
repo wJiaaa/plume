@@ -192,9 +192,7 @@ func (a *view) buildSelectionQuoteHostCore(
 			modalOpen := a.app.WatchPopoutModalOpen(winID)
 			popoverOpen := false
 			if popWin != nil {
-				popWin.OverlaySignals().WatchAllOverlaySignals()
-				_ = popWin.EnvCard.Version()
-				_ = popWin.EnvRuntime.Version()
+				_ = popWin.WatchWindowOverlayVersion()
 				popoverOpen = popWin.AnchorPaneID != "" || popWin.HasAnyPanePopoverOpen()
 			}
 			overlayBlocked = modalOpen || popoverOpen

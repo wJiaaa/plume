@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/appearance"
 	"plume/internal/core/llm"
@@ -597,4 +598,32 @@ func (c *ConfirmDialogsUIState) SetModelSwitch(st *ModelSwitchConfirmState) {
 	if c != nil {
 		setLazySignal(&c.ModelSwitch, &c.modelSwitchSig, st)
 	}
+}
+
+// WatchWindowOverlayVersion 无短路订阅本窗口全部模态、确认弹窗与瞬态浮层信号，供划词浮条与副窗遮挡检查使用。
+func (w *WindowScope) WatchWindowOverlayVersion() uint64 {
+	if w == nil {
+		return 0
+	}
+	h := uint64(14695981039346656037)
+	h = kit.FnvMixBool(h, w.CmdK.WatchOpen())
+	h = kit.FnvMixBool(h, w.Lightbox.WatchOpen())
+	h = kit.FnvMixBool(h, w.WatchNotifyOpen())
+	h = kit.FnvMixBool(h, w.WatchFileCandidates() != nil)
+	h = kit.FnvMixBool(h, w.WatchAnyPanePopoverOpen())
+	h = kit.FnvMixBool(h, w.Confirms.WatchBypass() != nil)
+	h = kit.FnvMixBool(h, w.Confirms.WatchRevert() != nil)
+	h = kit.FnvMixBool(h, w.Confirms.WatchRetry() != nil)
+	h = kit.FnvMixBool(h, w.Confirms.WatchTerminalClose() != nil)
+	h = kit.FnvMixBool(h, w.Confirms.WatchTerminalRename() != nil)
+	h = kit.FnvMixBool(h, w.Confirms.WatchFilesConfirmOpen())
+	h = kit.FnvMixBool(h, w.Confirms.WatchModelSwitch() != nil)
+	h = kit.FnvMixUint64(h, w.EnvCard.Version())
+	h = kit.FnvMixUint64(h, w.EnvRuntime.Version())
+	if w.app != nil {
+		h = kit.FnvMixUint64(h, w.app.AgentRuntime.Workflow.WatchRevertModalRev())
+		h = kit.FnvMixUint64(h, w.app.AgentRuntime.Workflow.WatchUndoConfirmRev())
+		h = kit.FnvMixUint64(h, w.app.SidebarSignals().WatchMenus())
+	}
+	return h
 }

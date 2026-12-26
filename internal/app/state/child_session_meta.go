@@ -137,7 +137,7 @@ func (m *ModelMenuUIState) SetOpen(open bool) {
 	}
 	m.openSig.Set(open)
 	if m.win != nil {
-		m.win.SyncAnyPanePopoverSignal()
+		m.win.RefreshPanePopoverState()
 	}
 }
 
@@ -322,7 +322,7 @@ func (m *ModelMenuUIState) Reset() {
 		m.Scroll.ScrollTo(0, 0)
 	}
 	if wasOpen && m.win != nil {
-		m.win.SyncAnyPanePopoverSignal()
+		m.win.RefreshPanePopoverState()
 	}
 }
 
@@ -539,12 +539,10 @@ func (a *App) WatchModalOverlayVersion() uint64 {
 	h = kit.FnvMixBool(h, a.Settings.WatchStorageDatePickerOpen())
 	h = kit.FnvMixUint64(h, a.Settings.SettingsModels.WatchOverlayRev())
 	h = kit.FnvMixBool(h, mainWin.WatchFileCandidates() != nil)
+	h = kit.FnvMixBool(h, mainWin.CmdK.WatchOpen())
+	h = kit.FnvMixBool(h, mainWin.WatchNotifyOpen())
 	h = kit.FnvMixUint64(h, a.UpdRev())
-	if s := mainWin.OverlaySignals(); s != nil {
-		h = kit.FnvMixBool(h, s.CmdKOpen.Get())
-	}
 	h = kit.FnvMixUint64(h, mainWin.EnvCard.Version())
-	h = kit.FnvMixUint64(h, a.Signals.Watch(kit.DomainOverlays))
 	h = kit.FnvMixBool(h, a.Settings.WatchOpen())
 	h = kit.FnvMixBool(h, a.Settings.WatchColorPickerKey() != "")
 	sb := a.SidebarSignals()
@@ -569,9 +567,7 @@ func (a *App) WatchOverlayVersion() uint64 {
 		return 0
 	}
 	h := a.WatchModalOverlayVersion()
-	if s := mainWin.OverlaySignals(); s != nil {
-		h = kit.FnvMixBool(h, s.AnyPanePopoverOpen.Get())
-	}
+	h = kit.FnvMixBool(h, mainWin.WatchAnyPanePopoverOpen())
 	h = kit.FnvMixUint64(h, mainWin.EnvRuntime.Version())
 	sb := a.SidebarSignals()
 	h = kit.FnvMixUint64(h, sb.WatchShortcuts())
@@ -594,6 +590,7 @@ func (a *App) WatchPopoutModalOpen(paneID string) bool {
 		return false
 	}
 	_ = win.Lightbox.WatchOpen()
+	_ = win.CmdK.WatchOpen()
 	_ = win.WatchFileCandidates()
 	_ = win.Confirms.WatchTerminalClose()
 	_ = win.Confirms.WatchTerminalRename()
@@ -605,8 +602,6 @@ func (a *App) WatchPopoutModalOpen(paneID string) bool {
 	_ = a.AgentRuntime.Workflow.WatchRevertModalRev()
 	_ = a.AgentRuntime.Workflow.WatchUndoConfirmRev()
 	_ = a.PanelSignals().WatchPanelModal()
-	win.OverlaySignals().WatchModalSignals()
-	_ = a.Signals.Watch(kit.DomainOverlays)
 	_ = a.SidebarSignals().WatchMenus()
 	return a.HasPopoutModalOpen(paneID)
 }

@@ -89,7 +89,7 @@ func (a *view) clearPaneAnchor(cp *pane.ChatPane) {
 			return
 		}
 	}
-	win.SyncAnyPanePopoverSignal()
+	win.RefreshPanePopoverState()
 }
 
 func (a *view) reconcileQuotesFromEditorFor(pc paneComposer) {

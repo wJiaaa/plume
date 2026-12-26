@@ -15,7 +15,6 @@ import (
 
 	panelframe "plume/internal/app/panel/frame"
 	panelpreview "plume/internal/app/panel/preview"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -228,7 +227,6 @@ func TestPreviewHeaderTreeSearchAbortReopenRecovers(t *testing.T) {
 	panelpreview.CloseTreePopovers(&h.app.panels.preview)
 	h.app.PanelSignals().BumpPreview()
 	h.app.PanelSignals().BumpPanelModal()
-	h.app.Signals.Notify(kit.DomainOverlays)
 	h.tester.Frame()
 	if panelpreview.HasOpenTreePopover(&h.app.panels.preview, tab.ID) || h.tester.HasText(m.FilesSearching()) {
 		t.Fatal("关闭弹层停止搜索后浮层与搜索态必须归零")

@@ -122,7 +122,7 @@ func TestAskCardCheckZoomFadeAndFixedSlot(t *testing.T) {
 			h.app.AgentRuntime.Approvals = []*state.PendingApproval{pa}
 			h.app.BumpApprovals()
 			notifyTestChatSignals(&h.app.App)
-			h.app.Signals.Notify()
+			h.notifyAll()
 			h.settle()
 
 			dlgBefore, ok := h.tester.AccessByRole(ui.RoleDialog, locales.AskUserCardTitle())
@@ -280,7 +280,7 @@ func TestAskCardKeycapPressTimingAndMappings(t *testing.T) {
 		}
 		h.app.BumpApprovals()
 		notifyTestChatSignals(&h.app.App)
-		h.app.Signals.Notify()
+		h.notifyAll()
 		h.settle()
 
 		btn1, ok := h.tester.AccessByRole(ui.RoleButton, "方案 A")
@@ -327,7 +327,7 @@ func TestAskCardKeycapPressTimingAndMappings(t *testing.T) {
 		}
 		h.app.BumpApprovals()
 		notifyTestChatSignals(&h.app.App)
-		h.app.Signals.Notify()
+		h.notifyAll()
 		h.settle()
 		btn1, _ := h.tester.AccessByRole(ui.RoleButton, "第一项")
 		btn2, _ := h.tester.AccessByRole(ui.RoleButton, "第二项")
@@ -384,7 +384,7 @@ func TestAskCardKeycapPressTimingAndMappings(t *testing.T) {
 			}
 			h.app.BumpApprovals()
 			notifyTestChatSignals(&h.app.App)
-			h.app.Signals.Notify()
+			h.notifyAll()
 			h.settle()
 
 			otherBtn, ok := h.tester.AccessByRole(ui.RoleButton, "其他")
@@ -407,7 +407,7 @@ func TestAskCardKeycapPressTimingAndMappings(t *testing.T) {
 			}
 			h.app.BumpApprovals()
 			notifyTestChatSignals(&h.app.App)
-			h.app.Signals.Notify()
+			h.notifyAll()
 			h.settle()
 
 			h.tester.Key(0, tc.key)
@@ -438,14 +438,14 @@ func TestAskCardKeycapPressTimingAndMappings(t *testing.T) {
 		}
 		h.app.BumpApprovals()
 		notifyTestChatSignals(&h.app.App)
-		h.app.Signals.Notify()
+		h.notifyAll()
 		h.settle()
 		h.tester.Key(0, ui.Key1)
 		// 未到 150ms 直接换卡并推进 300ms，验证定时器安全清理无异常。
 		h.app.AgentRuntime.Approvals = h.app.AgentRuntime.Approvals[1:]
 		h.app.BumpApprovals()
 		notifyTestChatSignals(&h.app.App)
-		h.app.Signals.Notify()
+		h.notifyAll()
 		h.tester.Advance(300 * time.Millisecond)
 		if !h.tester.HasText("第二张卡") {
 			t.Fatalf("换卡后应正常显示第二张卡：%q", h.tester.Texts())
@@ -454,7 +454,7 @@ func TestAskCardKeycapPressTimingAndMappings(t *testing.T) {
 		// 减少动效时重复按已选数字键无键帽按下态。
 		h.app.Prefs.SetReduceMotion("on")
 		notifyTestChatSignals(&h.app.App)
-		h.app.Signals.Notify()
+		h.notifyAll()
 		h.settle()
 		btn, _ := h.tester.AccessByRole(ui.RoleButton, "乙")
 		kr := askRowKeycapRect(btn.Bounds)

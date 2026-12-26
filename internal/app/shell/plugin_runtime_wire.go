@@ -26,7 +26,6 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
@@ -93,7 +92,6 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 			a.RT.Dispatch(func() {
 				a.PluginsSignals().BumpUIMount()
 				a.PanelSignals().BumpFrame()
-				a.Signals.Notify(kit.DomainOverlays)
 			})
 		},
 		OnError:      func(pluginID string, err error) { log.Printf("pluginui %s error: %v", pluginID, err) },
@@ -498,7 +496,6 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 			notify := func() {
 				a.PluginsSignals().BumpNotifs()
 				a.SidebarSignals().BumpShortcuts()
-				a.Signals.Notify(kit.DomainOverlays)
 			}
 			if rt != nil {
 				rt.PostUI(notify)

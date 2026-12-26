@@ -9,7 +9,6 @@ import (
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -60,9 +59,8 @@ func TestCmdKMergesPluginEntriesAndExecutesOnClickAndEnter(t *testing.T) {
 
 	// 1. 打开 Cmd+K 并按插件自定义关键字过滤，点击执行。
 	win := a.MainWindow()
-	win.CmdK.Open = true
-	win.CmdK.Query = "dual-pane"
-	a.Signals.Notify(kit.DomainOverlays)
+	win.CmdK.SetQuery("dual-pane")
+	win.CmdK.SetOpen(true)
 	tester.Frame()
 	tester.Frame()
 	if stub.lastSID != "sess-active" {
@@ -80,10 +78,9 @@ func TestCmdKMergesPluginEntriesAndExecutesOnClickAndEnter(t *testing.T) {
 	}
 
 	// 2. 再次打开 Cmd+K，通过回车执行聚焦条目。
-	win.CmdK.Open = true
-	win.CmdK.Query = "splitview"
-	win.CmdK.Active = 0
-	a.Signals.Notify(kit.DomainOverlays)
+	win.CmdK.SetQuery("splitview")
+	win.CmdK.SetActive(0)
+	win.CmdK.SetOpen(true)
 	tester.Frame()
 	tester.Frame()
 	tester.Frame()
@@ -344,7 +341,7 @@ func TestNotificationItemsPluginMergeAndSubsessionRollupToParent(t *testing.T) {
 
 	// 渲染通知菜单并分别点击插件通知项与归并后的父会话通知项。
 	win := a.MainWindow()
-	win.NotifyOpen = true
+	win.SetNotifyOpen(true)
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Box().Key("notify-btn").Style(s.Width(28), s.Height(28)).Ref(&win.NotifyBtnHandle)
@@ -361,8 +358,7 @@ func TestNotificationItemsPluginMergeAndSubsessionRollupToParent(t *testing.T) {
 		t.Fatalf("带 OnClick 的插件通知项应调用自定义回调：clicked=%d opened=%v", plug.pluginClicked, opened)
 	}
 
-	win.NotifyOpen = true
-	a.Signals.Notify(kit.DomainOverlays)
+	win.SetNotifyOpen(true)
 	tester.Frame()
 	if err := tester.Click("父顶层会话 · " + m.NotifyStatusApproval()); err != nil {
 		t.Fatalf("点击子会话归并后的父会话通知项失败: %v", err)

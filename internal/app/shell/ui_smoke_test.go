@@ -39,7 +39,7 @@ func TestRegressionSmokeTerminalDarkRenderPixels(t *testing.T) {
 	h.tester.SetDark(true)
 	h.app.SetSidebarOpen(false)
 	h.setPanelOpen(true)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	tab, ok := panelframe.NewTerminalTab(&h.app.panels.frame)
 	if !ok || !panelterminal.HasLiveTerminal(&h.app.panels.terminal, tab.ID) {
 		t.Fatalf("新建终端标签失败：ok=%v tab=%+v", ok, tab)
@@ -92,7 +92,7 @@ func TestRegressionSmokeSidebarNoInProgressAndHoverZeroOverlap(t *testing.T) {
 			h.app.SyncStageNav()
 			attachTestSessionView(&h.app.App, s.ID, &state.SessionView{Id: s.ID, Cancel: func() {}})
 			notifyTestChatSignals(&h.app.App)
-			h.app.Signals.Notify()
+			h.notifyAll()
 			h.settle()
 
 			if h.tester.HasText("进行中") {
@@ -124,7 +124,7 @@ func TestRegressionSmokeToastTextActionDismissAndWarning(t *testing.T) {
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.OpenSettings("")
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 1. 两条不同 ID 但同标题的 Toast：关闭后一条不应把前一条藏起来再原地弹回，且各自保留完整文本操作钮。
@@ -191,7 +191,7 @@ func TestRegressionSmokeReducedMotionInstantNo500msSpring(t *testing.T) {
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.SetReduceMotion("on")
 	h.app.SetSidebarOpen(true)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 确认初始侧栏展开（存在「新对话」按钮）。
@@ -201,7 +201,7 @@ func TestRegressionSmokeReducedMotionInstantNo500msSpring(t *testing.T) {
 
 	// 关闭侧栏后仅推 1 帧（16ms）：ReduceMotion=on 必须真正瞬切，不得退化为 500ms 弹簧仍停在展开态。
 	h.app.SetSidebarOpen(false)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.tester.Frame()
 	h.tester.Advance(16 * time.Millisecond)
 	h.tester.Frame()
@@ -281,7 +281,7 @@ func TestRegressionSmokeClickDoesNotLockListDrag(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.ReplaceSessionList(list)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 普通原地单击项目内会话，松手帧不得残留 sessDrag.active。
@@ -340,7 +340,7 @@ func TestRegressionSmokeModelResendTruncatesAfterSeqBackfill(t *testing.T) {
 	// 模拟连接期间用户确认切模型：此时 user.seq 尚未回填（为 -1），仅挂起 resend。
 	canceled := false
 	view.Cancel = func() { canceled = true }
-	h.app.MainWindow().Confirms.ModelSwitch = &state.ModelSwitchConfirmState{SessionID: s.ID, ModelID: targetModelID, ModelIdx: 0}
+	h.app.MainWindow().Confirms.SetModelSwitch(&state.ModelSwitchConfirmState{SessionID: s.ID, ModelID: targetModelID, ModelIdx: 0})
 	chatmodelmenu.ConfirmModelSwitchAndResend(&h.app.App, &h.app.chat.modelmenu)
 	if !canceled || view.PendingResend == nil || view.PendingResend.MsgID != 101 {
 		t.Fatalf("确认切模型重发应取消旧轮并记录 msgID=101，got=%+v", view.PendingResend)
@@ -396,7 +396,7 @@ func TestRegressionSmokeSidebarThreadHoverCardAndSticky(t *testing.T) {
 		CreatedAt: now - 4000, UpdatedAt: now - 3000,
 	}
 	h.app.ReplaceSessionList(append(h.app.Sessions, child))
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	parentBtn, okP := h.tester.AccessByRole(ui.RoleButton, "父行宽度基线")
@@ -445,7 +445,7 @@ func TestRegressionSmokeSidebarThreadHoverCardAndSticky(t *testing.T) {
 			},
 		))
 	}
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	headA0, okA := h.tester.Find("吸顶项目A")

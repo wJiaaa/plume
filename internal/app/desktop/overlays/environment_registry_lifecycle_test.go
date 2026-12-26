@@ -113,7 +113,6 @@ func TestEnvironmentCardReviewDiffStatUpdatesOnLineCountChange(t *testing.T) {
 		Added:   42,
 		Removed: 7,
 	})
-	app.Signals.Notify(kit.DomainOverlays)
 	tt.Frame()
 	for _, want := range []string{"+42", "−7", "2"} {
 		if !tt.HasText(want) {
@@ -135,7 +134,6 @@ func TestEnvironmentCardReviewDiffStatUpdatesOnLineCountChange(t *testing.T) {
 		Added:   0,
 		Removed: 0,
 	})
-	app.Signals.Notify(kit.DomainOverlays)
 	tt.Frame()
 	if !tt.HasText("2") {
 		t.Fatalf("仅二进制/空文件变更时应保留右侧文件数胶囊，texts=%v", tt.Texts())
@@ -165,7 +163,7 @@ func TestEnvironmentToggleOverlaysAndNotifyFollowLiveLocale(t *testing.T) {
 	mainWin.EnvCard.SectionsMenu = true
 	mainWin.EnvCard.UsePointAnchor = true
 	mainWin.EnvCard.SectionsPoint = ui.Point{X: 120, Y: 120}
-	mainWin.NotifyOpen = true
+	mainWin.SetNotifyOpen(true)
 
 	var seenNotifyLocales []string
 	host := &Host{
@@ -315,7 +313,7 @@ func TestDockedEnvBandsRefreshFineGrained(t *testing.T) {
 		t.Fatalf("初始 5 Band 渲染内容缺失，texts=%v", tt.Texts())
 	}
 
-	// 1. 不触发任何 DomainOverlays 或会话消息信号：仅推送 GitRev 刷新 Quick 与 VCS。
+	// 1. 不触发任何全局浮层广播或会话消息信号：仅推送 GitRev 刷新 Quick 与 VCS。
 	app.SetGitStatusSnapshot(cwd, gitutil.Status{
 		IsRepo:  true,
 		Root:    cwd,

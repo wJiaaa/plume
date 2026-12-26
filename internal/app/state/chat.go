@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	envview "plume/internal/app/state/environment"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 )
@@ -279,14 +278,12 @@ func (a *App) OpenPluginRailPage(pageID string) {
 		fn(pageID)
 	}
 	a.CloseSettings()
-	mainWin.CmdK.Open = false
-	mainWin.SyncCmdKSignals()
+	mainWin.CmdK.Close()
 	mainWin.CloseTransientPopovers()
 	a.AgentRuntime.LeaveExtensions()
 	a.SyncStageNav()
 	a.SidebarSignals().BumpSessions()
 	a.SidebarSignals().BumpShortcuts()
-	a.Signals.Notify(kit.DomainOverlays)
 }
 
 // LeavePluginRailPageQuiet 静默退出主窗口插件独立页并复位面板作用域，供复合事务阶段 1 清态，严禁触发信号通知或面板重算。
@@ -313,7 +310,6 @@ func (a *App) LeavePluginRailPage() {
 		a.SyncStageNav()
 		a.SidebarSignals().BumpSessions()
 		a.SidebarSignals().BumpShortcuts()
-		a.Signals.Notify(kit.DomainOverlays)
 	}
 }
 

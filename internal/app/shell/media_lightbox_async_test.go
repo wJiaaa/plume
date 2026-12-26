@@ -86,7 +86,7 @@ func TestTranscriptInlineVideoFrameClickOpensLightboxAndBubbleThumbRefreshes(t *
 	h.settle()
 
 	// 3. 在完整 chat_transcript + observeSelectionQuoteRootInput 链路下模拟真实 PointerDown -> PointerUp 点击第 1 帧！
-	// 旧代码会在 PointerDown 时触发 DomainOverlays 重建 tile 按钮吞掉 OnClick；修复后必须 100% 打开灯箱。
+	// 旧代码会在 PointerDown 时触发全浮层域广播重建 tile 按钮吞掉 OnClick；修复后必须 100% 打开灯箱。
 	tileRect, ok := h.tester.Find("frame_1.png")
 	if !ok || tileRect.W <= 0 {
 		t.Fatalf("未在对话流中找到视频抽帧缩略图按钮 frame_1.png，texts=%q", h.tester.Texts())

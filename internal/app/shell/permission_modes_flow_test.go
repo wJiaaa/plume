@@ -199,7 +199,7 @@ func switchToFullAccess(t *testing.T, h *harness, from string) {
 		return
 	}
 	h.app.MainWindow().OpenGlobalBypassConfirm()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click(m.PermBypassGlobalConfirmButton()); err != nil {
 		t.Fatalf("全局切到完全访问时应能点到「%s」：%v，画面上是 %q", m.PermBypassGlobalConfirmButton(), err, h.tester.Texts())

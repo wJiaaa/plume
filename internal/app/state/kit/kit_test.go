@@ -254,18 +254,6 @@ func TestUISignalsAndScrollHelpers(t *testing.T) {
 	if ensured == nil || EnsureScroll(&sc) != ensured {
 		t.Fatalf("EnsureScroll 应惰性初始化并稳定复用")
 	}
-
-	var bus UISignals
-	ovSig := bus.Signal(DomainOverlays)
-	bus.Notify(DomainOverlays)
-	if ovSig.Peek() != 1 {
-		t.Fatalf("分域通知应递增目标域：ov=%d", ovSig.Peek())
-	}
-	bus.Notify()
-	if ovSig.Peek() != 2 {
-		t.Fatalf("空参全量通知应唤醒所有已订阅域：ov=%d", ovSig.Peek())
-	}
-
 }
 
 // TestDialogBindingSlowFirstPaintPreservesStart 固定旧 kit 绑定在首绘前消费轨迹的问题。

@@ -273,7 +273,7 @@ type SelectionQuoteState struct {
 	Tick                                     *ui.Signal[uint64]
 }
 
-// EnsureTick 惰性返回局部划词状态变化信号，避免每次鼠标按下/松手轰炸全局 DomainOverlays。
+// EnsureTick 惰性返回局部划词状态变化信号，仅通知本会话划词浮条。
 func (s *SelectionQuoteState) EnsureTick() *ui.Signal[uint64] {
 	if s.Tick == nil {
 		s.Tick = ui.NewSignal[uint64](0)

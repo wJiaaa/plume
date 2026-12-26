@@ -8,7 +8,6 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/assets"
 	"plume/internal/infra/locales"
@@ -131,10 +130,8 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 						}
 						b.closeSettings()
 						mainWin := b.mainWindow()
-						mainWin.CmdK.Open = false
-						mainWin.SyncCmdKSignals()
+						mainWin.CmdK.Close()
 						mainWin.CloseTransientPopovers()
-						b.signals.Notify(kit.DomainOverlays)
 						host.OpenSession(sid)
 					})
 				},
@@ -177,9 +174,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 				b.window.Update(func() {
 					mainWin := b.mainWindow()
 					if mainWin.CmdK.Open {
-						mainWin.CmdK.Open = false
-						mainWin.SyncCmdKSignals()
-						b.signals.Notify(kit.DomainOverlays)
+						mainWin.CmdK.Close()
 						return
 					}
 					if v.hasBlockingNavModal(true, false) {
@@ -187,11 +182,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 					}
 					b.closeSettings()
 					mainWin.CloseTransientPopovers()
-					mainWin.CmdK.Open = true
-					mainWin.CmdK.Query = ""
-					mainWin.CmdK.Active = 0
-					mainWin.SyncCmdKSignals()
-					b.signals.Notify(kit.DomainOverlays)
+					mainWin.CmdK.OpenFresh()
 				})
 			},
 		},

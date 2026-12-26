@@ -245,9 +245,7 @@ func (a *view) watchPreviewSelectionOverlayBlocked(st *TabState, winScope *state
 		modalOpen := a.app.WatchPopoutModalOpen(winID)
 		popoverOpen := false
 		if winScope != nil {
-			winScope.OverlaySignals().WatchAllOverlaySignals()
-			_ = winScope.EnvCard.Version()
-			_ = winScope.EnvRuntime.Version()
+			_ = winScope.WatchWindowOverlayVersion()
 			popoverOpen = winScope.AnchorPaneID != "" || winScope.HasAnyPanePopoverOpen()
 		}
 		return treeOpen || modalOpen || popoverOpen

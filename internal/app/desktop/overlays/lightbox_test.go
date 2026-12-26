@@ -21,7 +21,6 @@ import (
 
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 )
 
 func assertReactiveClean(t *testing.T, tt *ui.Tester) {
@@ -101,7 +100,6 @@ func TestLightboxNaturalSizeAndSmoothCloseReleasesInputImmediately(t *testing.T)
 
 	// 打开一张 327x247 小图，验证真像素渲染尺寸绝不暴拉到 800px 窗口高度，且左下显示 100%。
 	a.OpenImageLightbox([]state.LightboxImage{{Title: "small.png", Data: encodeSolidPNGBase64(t, 327, 247)}}, 0)
-	a.Signals.Notify(kit.DomainOverlays)
 	tester.Frame()
 	tester.Advance(250 * time.Millisecond)
 	tester.Frame()
@@ -174,7 +172,6 @@ func TestLightboxKeepsBatchedDomainAndBitmapVersions(t *testing.T) {
 	}, 1000, 700)
 	t.Cleanup(tester.Close)
 	a.OpenImageLightbox([]state.LightboxImage{{Path: "ready.png", Title: "Loading image"}}, 0)
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainOverlays)
 	tester.Frame()
 	// 使用明确缓存中的另一张主图，蓝色色块由 327×247 变成 180×120。
 	raw, err = base64.StdEncoding.DecodeString(encodeSolidPNGBase64(t, 180, 120))
@@ -187,7 +184,6 @@ func TestLightboxKeepsBatchedDomainAndBitmapVersions(t *testing.T) {
 	}
 	c.Post(func() {
 		deskmedia.FinishMediaBitmapLoad(a, "ready.png", full, nil)
-		a.Signals.Notify(kit.DomainOverlays, kit.DomainOverlays)
 	})
 	tester.Frame()
 	frame := tester.Image()

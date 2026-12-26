@@ -245,7 +245,7 @@ func TestBotsGroupBottomGapMatchesMainChat(t *testing.T) {
 	}}
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	for range 20 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -262,7 +262,7 @@ func TestBotsGroupBottomGapMatchesMainChat(t *testing.T) {
 	h.app.AgentRuntime.Approvals = nil
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	for range 25 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()

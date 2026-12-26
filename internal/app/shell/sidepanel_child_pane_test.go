@@ -381,7 +381,7 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 	if h.app.panelCtrl.IsPanelOpen() {
 		h.setPanelOpen(false)
 		notifyTestChatSignals(&h.app.App)
-		h.app.Signals.Notify()
+		h.notifyAll()
 		h.settle()
 	}
 	h.tester.Key(ui.Cmd|ui.Alt, ui.KeyU)

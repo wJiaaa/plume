@@ -547,7 +547,7 @@ func TestCollabSideChatQuotePanelAndDispatchToParentQueue(t *testing.T) {
 	// 保持父会话处于运行态，确保派单稳定停留在父会话队列条供验证。
 	h.app.Views[parentSum.ID].Cancel = func() {}
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 1. 经真实 ExternalUIAdapter.SelectionActions(...).OnClick() 触发划选提问（零手填 gestureToken，完全依赖宿主自动签发）。
@@ -800,7 +800,7 @@ func TestCollabSubagentsLocalAndProviderNativeCapsuleAndDetailJump(t *testing.T)
 	if !applied || nativeRec.State != delivery.TaskDone || nativeRec.ChildSessionID != "" {
 		t.Fatalf("engine.TaskEventSink done 未正确收敛: applied=%v rec=%+v", applied, nativeRec)
 	}
-	h.app.Signals.Notify()
+	h.notifyAll()
 
 	// 2. 验证两回合各自渲染独立的状态胶囊。
 	var capsuleRects []ui.Rect
@@ -1019,7 +1019,7 @@ func TestCollabParentTruncateCascadeClearsSubtasksAndQueue(t *testing.T) {
 	pv := h.app.Views[parentSum.ID]
 	pv.Queue = []session.QueueItem{qCollab1, qCollab2, qUser}
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 触发父会话截断（从 seq 1 起截断），驱动 store.OnTruncated → CascadeParentTruncated 级联清理。
@@ -1144,7 +1144,7 @@ func TestSubtasksThousandPartialRefresh120FPS(t *testing.T) {
 	h.app.SyncStageNav()
 	h.setPanelOpen(false)
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 1. 局部刷新验证：对最新回合连续写入 20 次流式增量，断言 20 个历史回合分组 0 变化（历史回合 0 重建），仅最新回合更新。

@@ -211,7 +211,6 @@ func TestProjectConfigTighteningAndPermissionModes(t *testing.T) {
 
 	// 尝试切全局默认到「完全访问」必须弹确认对话框。
 	h.app.MainWindow().OpenGlobalBypassConfirm()
-	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 	if h.app.MainWindow().Confirms.Bypass == nil || !h.tester.HasText(locales.In("zh-Hans").PermBypassGlobalConfirmTitle()) {
 		t.Fatalf("切到完全访问前应弹确认框，bypassConfirm=%+v texts=%q", h.app.MainWindow().Confirms.Bypass, h.tester.Texts())
@@ -278,7 +277,7 @@ func TestFileTreeAndFilePreviewPanels(t *testing.T) {
 	h.app.SyncStageNav()
 	h.app.Composer.Panes.EnsureInit()
 	h.app.Composer.Panes.Primary.SessionID = "s-files-preview"
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// ⌘P 打开「项目文件」面板并加载文件树。
@@ -450,7 +449,7 @@ func TestMultiStepToolGroupCardsApprovalAndPersistence(t *testing.T) {
 	// 切到「请求批准」档：read 自动放行，edit 会弹审批卡并带 editor.DiffView。
 	h.app.Prefs.SetPermissionMode(string(agent.PermissionAsk))
 	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	readArgs, _ := json.Marshal(map[string]any{"path": "app.txt"})
@@ -606,7 +605,7 @@ func TestApprovalDenyAndCancelCleanup(t *testing.T) {
 	h.app.Prefs.SetPermissionMode(string(agent.PermissionAsk))
 	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	writeArgs, _ := json.Marshal(map[string]any{"path": "keep.txt", "content": "overwritten\n"})

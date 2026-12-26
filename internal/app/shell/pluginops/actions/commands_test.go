@@ -510,8 +510,8 @@ func TestCommandsApplyDataOpenPageAndMapEngine(t *testing.T) {
 	if got := app.MainWindow().ActivePluginRailPage; got != "" {
 		t.Fatalf("越权命令不得打开其他插件独立页，实际=%q", got)
 	}
-	app.MainWindow().CmdK.Open = true
-	app.MainWindow().NotifyOpen = true
+	app.MainWindow().CmdK.SetOpen(true)
+	app.MainWindow().SetNotifyOpen(true)
 	cmds.ApplyExternalCommandOpenPage("plume.image", " OPEN_PAGE ", " gallery ")
 	if got := app.MainWindow().ActivePluginRailPage; got != "ext:plume.image:gallery" {
 		t.Fatalf("本插件合法 open_page 应打开自有页，实际=%q", got)
@@ -555,7 +555,7 @@ func TestCommandsApplyDataOpenPageAndMapEngine(t *testing.T) {
 
 	// 4. 面板与页面共用单次解码时，即使面板处理器修改了 payload，仍按修改前保存的 action/pageId 打开自有独立页。
 	mutatePanelPayload = true
-	app.MainWindow().CmdK.Open = true
+	app.MainWindow().CmdK.SetOpen(true)
 	cmds.applyCommandExecResultOnUI("/combo", app.DraftTarget(""), "plume.image", pluginapi.CommandExecResponse{
 		Data: json.RawMessage(`{"panelSlotId":"sub","action":"open_page","pageId":"gallery"}`),
 	}, nil)

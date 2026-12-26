@@ -15,7 +15,7 @@
 //	P11 构建期绑定元素 Size Reader，基于同包 Go AST 类型解析仅放行 *ui.Context 接收者的 .Size().Get()
 //	P12 严禁重新引入 theme.DynamicPalette / theme.ResolveReader 或 palRes.Get 驱动 ui.DynamicOn
 //	P13 严禁使用 .OnShortcut(0, ui.KeyEscape, ...)
-//	P14 严禁在 ui.Effect 同步体内直接调用 Signals.Notify(...)（排除嵌套 Post 回调）
+//	P14 严禁在 ui.Effect 同步体内直接调用响应式信号写方法（*ui.Signal/Store/Memo/Set/Animated 的 .Set/.Update/.Notify，排除嵌套 Post 回调且零误报非信号类型）
 //	P15 严禁在 .Draw/.DrawOver 回调中读写 *Rects[...] 命中缓存
 //	P16 严禁调用全窗 win/inv/a.w.Invalidate()
 //	P17 严禁读取静态 p/pal/palette.Reduced
@@ -29,6 +29,7 @@
 //	P25 [单写口锁定] c.SetThemes 仅允许在 internal/ui/tokens/theme/context.go 调用；c.SetMotion 仅允许在 internal/app/state/settings_reactive.go 调用
 //	P26 [Wave 2B] 严禁回流 Wave 2B 已清退的浮层三层壳/表单旧壳/richinput 双分支/liquidglass/pluginsurface O(N²) 链/nativeui 旧存档兼容符号，及 overlay OnHover(nil)、SliderSpec.OnChange、PageHeaderSpec.NoBorder
 //	P27 [Wave 3] 严禁回流 ext-wv-occ- 灰盒占位/renderHTMLSurfaceBranch/SetModalOccluded、SetVibrancyTint、主窗 Frameless:true、Windows 分支 VibrancyHUD、外观材质页硬编码 runtime.GOOS，及后台 0.004 WebView 漏挂 AccessHidden
+//	P28 [Wave 4] 采用精确旧符号黑名单 map 永久封杀 UISignals/UIDomain/10 个 Domain*/*ReactiveSignals/*DomainBridge/13 个旧 Sync*Signal(s) 回流（严禁通配 Sync*Signal* 防误伤 SyncSignalOnRev）
 package main
 
 import (
@@ -193,6 +194,61 @@ var wave3BannedSymbols = map[string]string{
 	"SetModalOccluded":        "旧 WebView 模态遮挡接口已删除",
 }
 
+// wave4BannedSymbols 是 Wave 4（W4-00..W4-16）已彻底物理删除的粗粒度分域信号总线、桥接与镜像同步旧符号精确黑名单。
+// 必须保持精确 map 枚举，严禁使用 Sync*Signal* 前缀/通配匹配（以免误伤 market_signals.go 的 SyncSignalOnRev 等合法辅助函数）。
+var wave4BannedSymbols = map[string]string{
+	"UISignals":                 "Wave 4 已物理删除粗粒度分域信号总线，请改用原生细粒度业务信号",
+	"UIDomain":                  "Wave 4 已物理删除 UIDomain 枚举，请改用原生细粒度业务信号",
+	"DomainTheme":               "Wave 4 已清退 DomainTheme，请改用 theme.Reader / Prefs 原生信号",
+	"DomainLayout":              "Wave 4 已清退 DomainLayout，请改用 StageNavSnap / 布局原生信号",
+	"DomainSidebar":             "Wave 4 已清退 DomainSidebar，请改用 SidebarSignals 原生信号",
+	"DomainChat":                "Wave 4 已清退 DomainChat，请改用 SessionSignal / StreamSignals / DeltaRev 原生信号",
+	"DomainComposer":            "Wave 4 已清退 DomainComposer，请改用 PaneComposerSignals / PaneScope 原生信号",
+	"DomainPanel":               "Wave 4 已清退 DomainPanel，请改用 PanelSignals / Confirms 原生信号",
+	"DomainSettings":            "Wave 4 已清退 DomainSettings，请改用 PrefsStore / Settings 原生信号",
+	"DomainOverlays":            "Wave 4 已清退 DomainOverlays，请改用 CmdK / NotifyOpen / WatchOverlayVersion 原生信号",
+	"DomainPlugins":             "Wave 4 已清退 DomainPlugins，请改用 PluginsSignals 原生信号",
+	"DomainEditors":             "Wave 4 已清退 DomainEditors，请改用编辑器局部信号",
+	"OverlayReactiveSignals":    "Wave 4 已清退旧镜像信号结构体 OverlayReactiveSignals",
+	"PaneReactiveSignals":       "Wave 4 已清退旧镜像信号结构体 PaneReactiveSignals",
+	"SettingsReactiveSignals":   "Wave 4 已清退旧镜像信号结构体 SettingsReactiveSignals",
+	"OverlaysDomainBridge":      "Wave 4 已拆除粗→细域桥接 OverlaysDomainBridge",
+	"BindOverlaysDomainBridge":  "Wave 4 已拆除粗→细域桥接 BindOverlaysDomainBridge，上下文绑定请用 WindowScope.BindContext",
+	"WatchOverlaysDomainBridge": "Wave 4 已拆除粗→细域桥接 WatchOverlaysDomainBridge",
+	"WatchSettingsDomainBridge": "Wave 4 已拆除粗→细域桥接 WatchSettingsDomainBridge",
+	"SyncOverlaySignals":        "Wave 4 已删除镜像同步壳 SyncOverlaySignals",
+	"SyncSettingsSignals":       "Wave 4 已删除镜像同步壳 SyncSettingsSignals",
+	"SyncConfirmDialogSignals":  "Wave 4 已删除镜像同步壳 SyncConfirmDialogSignals",
+	"SyncCmdKSignals":           "Wave 4 已删除镜像同步壳 SyncCmdKSignals，请直接调用 CmdK setter",
+	"SyncModelMenuSignals":      "Wave 4 已删除镜像同步壳 SyncModelMenuSignals，请直接调用 ModelMenu setter",
+	"SyncContextPopoverSignals": "Wave 4 已删除镜像同步壳 SyncContextPopoverSignals，请直接调用 PaneScope setter",
+	"SyncPermSignals":           "Wave 4 已删除镜像同步壳 SyncPermSignals，请直接调用 workflow.Runtime / PaneScope setter",
+	"SyncHoverCardSignals":      "Wave 4 已删除镜像同步壳 SyncHoverCardSignals",
+	"SyncEnvCardSignals":        "Wave 4 已删除镜像同步壳 SyncEnvCardSignals，请直接调用 EnvCard.Touch()",
+	"SyncAnyPanePopoverSignal":  "Wave 4 已删除镜像同步壳 SyncAnyPanePopoverSignal，请改用 WindowScope.RefreshPanePopoverState()",
+	"SyncSideChatSettingsSignal": "Wave 4 已删除镜像同步壳 SyncSideChatSettingsSignal",
+	"SyncMemorySettingsSignal":  "Wave 4 已删除镜像同步壳 SyncMemorySettingsSignal",
+}
+
+var uiReactiveTypeNames = map[string]bool{
+	"Signal":   true,
+	"Store":    true,
+	"Memo":     true,
+	"Set":      true,
+	"Animated": true,
+}
+
+var uiReactiveCtorNames = map[string]bool{
+	"NewSignal":     true,
+	"NewSignalFunc": true,
+	"NewStore":      true,
+	"NewStoreFunc":  true,
+	"NewMemo":       true,
+	"NewMemoFunc":   true,
+	"NewSet":        true,
+	"NewAnimated":   true,
+}
+
 var reGenerated = regexp.MustCompile(`^// Code generated .* DO NOT EDIT\.$`)
 
 type violation struct {
@@ -354,6 +410,41 @@ func isEditorSelector(expr ast.Expr, name string, imp importCtx) bool {
 	return ok && imp.editorAliases[id.Name]
 }
 
+func isUIReactiveType(expr ast.Expr, imp importCtx) bool {
+	expr = stripGenericIndex(expr)
+	for name := range uiReactiveTypeNames {
+		if isUIIdent(expr, name, imp) {
+			return true
+		}
+	}
+	return false
+}
+
+func isUIReactiveCtor(expr ast.Expr, imp importCtx) bool {
+	expr = stripGenericIndex(expr)
+	for name := range uiReactiveCtorNames {
+		if isUIIdent(expr, name, imp) {
+			return true
+		}
+	}
+	return false
+}
+
+func stripGenericIndex(expr ast.Expr) ast.Expr {
+	for {
+		switch x := expr.(type) {
+		case *ast.ParenExpr:
+			expr = x.X
+		case *ast.IndexExpr:
+			expr = x.X
+		case *ast.IndexListExpr:
+			expr = x.X
+		default:
+			return expr
+		}
+	}
+}
+
 func classifyTypeExpr(expr ast.Expr, imp importCtx) string {
 	if expr == nil {
 		return ""
@@ -361,17 +452,37 @@ func classifyTypeExpr(expr ast.Expr, imp importCtx) string {
 	switch t := expr.(type) {
 	case *ast.ParenExpr:
 		return classifyTypeExpr(t.X, imp)
+	case *ast.IndexExpr:
+		if isUIReactiveType(t, imp) {
+			return "ui_reactive"
+		}
+		return classifyTypeExpr(t.X, imp)
+	case *ast.IndexListExpr:
+		if isUIReactiveType(t, imp) {
+			return "ui_reactive"
+		}
+		return classifyTypeExpr(t.X, imp)
 	case *ast.StarExpr:
-		if isUIIdent(t.X, "Context", imp) {
+		inner := stripGenericIndex(t.X)
+		if isUIIdent(inner, "Context", imp) {
 			return "ui_context"
 		}
-		if id, ok := t.X.(*ast.Ident); ok {
+		if isUIReactiveType(t.X, imp) {
+			return "ui_reactive"
+		}
+		if id, ok := inner.(*ast.Ident); ok {
 			return id.Name
 		}
 		return "other"
 	case *ast.Ident:
+		if isUIReactiveType(t, imp) {
+			return "ui_reactive"
+		}
 		return t.Name
 	case *ast.SelectorExpr:
+		if isUIReactiveType(t, imp) {
+			return "ui_reactive"
+		}
 		return "other"
 	default:
 		return "other"
@@ -526,6 +637,9 @@ func resolveExprType(expr ast.Expr, scopes []map[string]string, info *pkgTypeInf
 	case *ast.CallExpr:
 		if isUIIdent(x.Fun, "Current", imp) {
 			return "ui_context"
+		}
+		if isUIReactiveCtor(x.Fun, imp) {
+			return "ui_reactive"
 		}
 		if id, ok := x.Fun.(*ast.Ident); ok && info != nil {
 			if tag, ok := info.funcReturns[id.Name]; ok {
@@ -777,6 +891,9 @@ func checkFile(pf *parsedFile, info *pkgTypeInfo) []violation {
 			}
 			if reason, banned := wave3BannedSymbols[x.Name]; banned {
 				add(x.Pos(), fmt.Sprintf("P27 禁止重新引入 Wave 3 已清理旧符号 %s（%s）", x.Name, reason))
+			}
+			if reason, banned := wave4BannedSymbols[x.Name]; banned {
+				add(x.Pos(), fmt.Sprintf("P28 禁止重新引入 Wave 4 已清理旧符号 %s（%s）", x.Name, reason))
 			}
 			if inAgentPlan && x.Name == "DraftMode" {
 				add(x.Pos(), "P22 禁止在 agentplan 重新引入已废弃的 DraftMode（唯一草案态为 StatusDraft）")
@@ -1257,10 +1374,10 @@ func checkFile(pf *parsedFile, info *pkgTypeInfo) []violation {
 						if len(x.Args) >= 2 && isZeroIntLit(x.Args[0]) && isUIIdent(x.Args[1], "KeyEscape", imp) {
 							add(x.Pos(), "P13 禁止使用 .OnShortcut(0, ui.KeyEscape, ...)，浮层请改用 .OverlayShortcut(0, ui.KeyEscape, ...) 或 ui.Show 门控的 ui.Shortcut")
 						}
-					case "Notify":
+					case "Set", "Update", "Notify":
 						if inEffect {
-							if sigSel, ok := sel.X.(*ast.SelectorExpr); ok && sigSel.Sel.Name == "Signals" {
-								add(x.Pos(), "P14 禁止在 ui.Effect 同步体内直接调用 Signals.Notify(...)（触发 OwnedWrites），请改用 ui.Watch 回调或 c.Post")
+							if resolveExprType(sel.X, scopes, info, imp) == "ui_reactive" {
+								add(x.Pos(), fmt.Sprintf("P14 禁止在 ui.Effect 同步体内直接调用响应式信号写方法 .%s(...)（触发 OwnedWrites 或渲染循环），请改用 ui.Watch 回调或 c.Post", sel.Sel.Name))
 							}
 						}
 					case "Invalidate":

@@ -91,7 +91,9 @@ func attachHostSlotTestHooks(a *app, h *hostSlotTestHarness) {
 			origPublishLifecycle(ev)
 		}
 	}
-	a.Signals.Notify()
+	a.PluginsSignals().BumpLightSlots()
+	a.PluginsSignals().BumpUIMount()
+	a.SidebarSignals().BumpMenus()
 }
 
 func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
@@ -122,7 +124,7 @@ func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
 	sidebarsess.OpenSessionMenuAtAnchor(&h.app.App, s2.ID, "sess-"+s2.ID)
 	h.app.SessionList.Menu.OpenInSubmenu = true
 	h.app.SidebarSignals().BumpMenus()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if slots.lastMenuReq.InTitleBar {
 		t.Fatal("侧栏菜单应传 InTitleBar=false")
@@ -138,8 +140,8 @@ func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
 	// 3. CmdKEntries 合并、关键字检索与点击执行。
 	h.tester.Key(ui.Cmd, ui.KeyK)
 	h.settle()
-	h.app.MainWindow().CmdK.Query = "host-slot-split"
-	h.app.Signals.Notify()
+	h.app.MainWindow().CmdK.SetQuery("host-slot-split")
+	h.notifyAll()
 	h.tester.Frame()
 	if err := h.tester.Click("切换双屏布局"); err != nil {
 		t.Fatalf("Cmd+K 未命中插件命令条目：%v", err)
@@ -156,7 +158,7 @@ func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
 		t.Fatalf("Cmd+\\ 应派发到插件 HandlePluginGlobalShortcut，got=%d", slots.shortcutHits)
 	}
 	h.app.OpenSettings("")
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	h.tester.Key(ui.Cmd, ui.KeyBackslash)
 	h.settle()
@@ -164,7 +166,7 @@ func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
 		t.Fatalf("设置弹窗打开时应门控插件全局快捷键，got=%d", slots.shortcutHits)
 	}
 	h.app.CloseSettings()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 }
 
@@ -213,7 +215,7 @@ func TestHostSlotsStageLayoutTakeoverAndFallback(t *testing.T) {
 	splitSigHalf := h.app.ChatSplit.ColumnSig
 	h.app.SetSplitShare(0.62)
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if h.app.ChatSplit.ColumnSig == splitSigHalf {
 		t.Fatal("修改内存分屏比例 ChatSplit.Share 后 columnSig 应随比例变化")

@@ -380,7 +380,7 @@ func TestMainWindowChromeLayoutMatrix(t *testing.T) {
 					h.app.stage.SetEnabled(true)
 					h.app.stage.OpenSplit(s2)
 				}
-				h.notifySidebarWithLayout(kit.DomainOverlays)
+				h.notifySidebarWithLayout()
 				h.settle()
 
 				for _, sideOpen := range sideStates {
@@ -405,7 +405,7 @@ func TestMainWindowChromeLayoutMatrix(t *testing.T) {
 									h.setPanelOpen(true)
 									panelframe.SetPanelMaximized(&h.app.panels.frame, true)
 								}
-								h.notifySidebarWithLayout(kit.DomainOverlays)
+								h.notifySidebarWithLayout()
 								h.settle()
 								assertTopChromeInvariants(t, h, prof, winW, ctx)
 								if (page == "chat" || page == "group") && (panelSt == "open" || panelSt == "max") {
@@ -792,7 +792,7 @@ func TestDumpWindowChromeScreenshots(t *testing.T) {
 			h.app.SetSidebarOpen(false)
 			h.setPanelOpen(false)
 			h.tester.MoveTo(ui.Point{X: 600, Y: 300})
-			h.notifySidebarWithLayout(kit.DomainOverlays)
+			h.notifySidebarWithLayout()
 			h.settle()
 			saveChromeShot(t, h, dir, "mac_fullscreen_chat")
 			continue
@@ -800,7 +800,7 @@ func TestDumpWindowChromeScreenshots(t *testing.T) {
 			h.app.SetSidebarOpen(true)
 			h.setPanelOpen(false)
 			h.tester.MoveTo(ui.Point{X: 600, Y: 300})
-			h.notifySidebarWithLayout(kit.DomainOverlays)
+			h.notifySidebarWithLayout()
 			h.settle()
 			saveChromeShot(t, h, dir, "linux_left_chat")
 			continue
@@ -838,7 +838,7 @@ func TestDumpWindowChromeScreenshots(t *testing.T) {
 			} {
 				h.app.SetSidebarOpen(layout.sideOpen)
 				h.setPanelOpen(layout.panelOpen)
-				h.notifySidebarWithLayout(kit.DomainOverlays)
+				h.notifySidebarWithLayout()
 				h.settle()
 				saveChromeShot(t, h, dir, fmt.Sprintf("%s_%s_%s", prof.name, page, layout.tag))
 			}
@@ -852,7 +852,7 @@ func TestDumpWindowChromeScreenshots(t *testing.T) {
 			h.setPanelOpen(false)
 			h.tester.MoveTo(ui.Point{X: 600, Y: 300})
 			h.tester.SetDark(true)
-			h.notifySidebarWithLayout(kit.DomainOverlays)
+			h.notifySidebarWithLayout()
 			h.settle()
 			saveChromeShot(t, h, dir, "windows_chat_dark")
 		}
@@ -1121,7 +1121,7 @@ func TestTSXRailKeepAliveChromeLayoutMatrix(t *testing.T) {
 								h.setPanelOpen(true)
 								panelframe.SetPanelMaximized(&h.app.panels.frame, true)
 							}
-							h.notifySidebarWithLayout(kit.DomainOverlays)
+							h.notifySidebarWithLayout()
 							h.settle()
 
 							assertTopChromeInvariants(t, h, prof, winW, ctx)
@@ -1220,13 +1220,13 @@ func TestDumpChrome4Screenshots(t *testing.T) {
 		h.app.SetSidebarOpen(true)
 		h.setPanelOpen(true)
 		h.tester.MoveTo(ui.Point{X: 600, Y: 300})
-		h.notifySidebarWithLayout(kit.DomainOverlays)
+		h.notifySidebarWithLayout()
 		h.settle()
 		saveChromeShot(t, h, dir, prof.name+"_grouped_panel_3tabs")
 
 		if prof.name == "windows" {
 			h.tester.Resize(760, 760)
-			h.notifySidebarWithLayout(kit.DomainOverlays)
+			h.notifySidebarWithLayout()
 			h.settle()
 			saveChromeShot(t, h, dir, "windows_narrow_760")
 		}
@@ -1247,7 +1247,7 @@ func TestDumpChrome4Screenshots(t *testing.T) {
 		th.app.SetSidebarOpen(true)
 		th.setPanelOpen(true)
 		th.tester.MoveTo(ui.Point{X: 600, Y: 300})
-		th.notifySidebarWithLayout(kit.DomainOverlays)
+		th.notifySidebarWithLayout()
 		th.settle()
 		saveChromeShot(t, th, dir, prof.name+"_tsx_rail_panel_open")
 	}
@@ -1768,7 +1768,7 @@ func TestDumpChrome4Fix1Screenshots(t *testing.T) {
 		h.tester.Resize(1240, 760)
 		h.tester.SetDark(false)
 		h.tester.MoveTo(ui.Point{X: 600, Y: 300})
-		h.notifySidebarWithLayout(kit.DomainOverlays)
+		h.notifySidebarWithLayout()
 		h.settle()
 		waitPreviewFileLoaded(t, h, "gamma-very-long-preview-tab-three.go")
 		saveChromeShot(t, h, dir, prof.name+"_group_3tabs_1240")
@@ -1787,7 +1787,7 @@ func TestDumpChrome4Fix1Screenshots(t *testing.T) {
 
 			h.tester.SetDark(false)
 			h.tester.Resize(900, 760)
-			h.notifySidebarWithLayout(kit.DomainOverlays)
+			h.notifySidebarWithLayout()
 			h.settle()
 			waitPreviewFileLoaded(t, h, "gamma-very-long-preview-tab-three.go")
 			saveChromeShot(t, h, dir, "windows_group_3tabs_900")
@@ -1804,7 +1804,7 @@ func TestDumpChrome4Fix1Screenshots(t *testing.T) {
 	hs.tester.Resize(1240, 760)
 	hs.tester.SetDark(false)
 	hs.tester.MoveTo(ui.Point{X: 600, Y: 300})
-	hs.notifySidebarWithLayout(kit.DomainOverlays)
+	hs.notifySidebarWithLayout()
 	hs.settle()
 	waitPreviewFileLoaded(t, hs, "a.go")
 	saveChromeShot(t, hs, dir, "mac_group_short_tab_1240")
@@ -2365,14 +2365,14 @@ func TestDumpChrome4Fix2Screenshots(t *testing.T) {
 		h.tester.Resize(1240, 760)
 		h.tester.SetDark(false)
 		h.tester.MoveTo(ui.Point{X: 600, Y: 300})
-		h.notifySidebarWithLayout(kit.DomainOverlays)
+		h.notifySidebarWithLayout()
 		h.settle()
 		waitPreviewFileLoaded(t, h, "gamma-very-long-preview-tab-three.go")
 		saveChromeShot(t, h, dir, prof.name+"_group_default_1240")
 
 		if prof.name == "windows" {
 			h.tester.Resize(900, 760)
-			h.notifySidebarWithLayout(kit.DomainOverlays)
+			h.notifySidebarWithLayout()
 			h.settle()
 			waitPreviewFileLoaded(t, h, "gamma-very-long-preview-tab-three.go")
 			saveChromeShot(t, h, dir, "windows_group_narrow_900")
@@ -2395,7 +2395,7 @@ func TestDumpChrome4Fix2Screenshots(t *testing.T) {
 	th.app.SetSidebarOpen(true)
 	th.setPanelOpen(true)
 	th.tester.MoveTo(ui.Point{X: 600, Y: 300})
-	th.notifySidebarWithLayout(kit.DomainOverlays)
+	th.notifySidebarWithLayout()
 	th.settle()
 	waitPreviewFileLoaded(t, th, "gamma-very-long-preview-tab-three.go")
 	saveChromeShot(t, th, dir, "windows_tsx_rail_panel_1240")

@@ -13,7 +13,6 @@ import (
 
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
@@ -54,7 +53,7 @@ func StartSessionStatusObserver(a *state.App, pluginRT *pluginruntime.Runtime) (
 		}
 		return statusObsKey{
 			sidebar:    a.SidebarSignals().WatchSessions(),
-			overlays:   a.Signals.Watch(kit.DomainOverlays),
+			overlays:   a.WatchOverlayVersion(),
 			approvals:  a.WatchApprovalsRev(),
 			views:      a.WatchViewsRev(),
 			runningSum: runningSum,

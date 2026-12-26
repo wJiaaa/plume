@@ -69,7 +69,6 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 				sb.BumpGroups()
 				sb.BumpMenus()
 				sb.BumpDrag()
-				a.app.Signals.Notify(kit.DomainOverlays)
 			},
 		)
 		a.buildBoolSettingRowIcon(icons.Columns, "set-split-view", m.SplitPluginName(), m.SplitPluginDesc(),

@@ -146,7 +146,7 @@ func TestWindowsCaptionButtonsMyGo1InteractionAndReactivity(t *testing.T) {
 
 func TestNewChatBridgeActionUsesOpenLooseNewChatOverOpenSession(t *testing.T) {
 	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
-	a.MainWindow().CmdK.Open = true
+	a.MainWindow().CmdK.SetOpen(true)
 	a.Settings.SettingsOpen = true
 	looseCalls := 0
 	openSessionCalls := 0

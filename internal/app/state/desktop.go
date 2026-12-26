@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	envview "plume/internal/app/state/environment"
-	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
@@ -39,6 +38,105 @@ type CmdKUIState struct {
 	Active      int
 	InputHandle ui.Element
 	Scroll      *ui.ScrollState
+	openSig     *ui.Signal[bool]
+	querySig    *ui.Signal[string]
+	activeSig   *ui.Signal[int]
+}
+
+// WatchOpen 响应式订阅本窗口 Cmd+K 快速命令面板展开态。
+func (ck *CmdKUIState) WatchOpen() bool {
+	if ck == nil {
+		return false
+	}
+	return watchLazySignal(&ck.openSig, ck.Open)
+}
+
+// SetOpen 在主线程更新本窗口 Cmd+K 展开态并同步原生信号。
+func (ck *CmdKUIState) SetOpen(open bool) {
+	if ck != nil {
+		setLazySignal(&ck.Open, &ck.openSig, open)
+	}
+}
+
+// WatchQuery 响应式订阅本窗口 Cmd+K 搜索词。
+func (ck *CmdKUIState) WatchQuery() string {
+	if ck == nil {
+		return ""
+	}
+	return watchLazySignal(&ck.querySig, ck.Query)
+}
+
+// QuerySignal 惰性初始化并返回 Cmd+K 搜索词信号，供输入框双向绑定。
+func (ck *CmdKUIState) QuerySignal() *ui.Signal[string] {
+	if ck == nil {
+		return nil
+	}
+	if ck.querySig == nil {
+		ck.querySig = ui.NewSignal(ck.Query)
+	}
+	return ck.querySig
+}
+
+// SetQuery 在主线程更新本窗口 Cmd+K 搜索词并同步原生信号。
+func (ck *CmdKUIState) SetQuery(q string) {
+	if ck != nil {
+		setLazySignal(&ck.Query, &ck.querySig, q)
+	}
+}
+
+// WatchActive 响应式订阅本窗口 Cmd+K 高亮条目下标。
+func (ck *CmdKUIState) WatchActive() int {
+	if ck == nil {
+		return 0
+	}
+	return watchLazySignal(&ck.activeSig, ck.Active)
+}
+
+// ActiveSignal 惰性初始化并返回 Cmd+K 高亮下标信号。
+func (ck *CmdKUIState) ActiveSignal() *ui.Signal[int] {
+	if ck == nil {
+		return nil
+	}
+	if ck.activeSig == nil {
+		ck.activeSig = ui.NewSignal(ck.Active)
+	}
+	return ck.activeSig
+}
+
+// SetActive 在主线程更新本窗口 Cmd+K 高亮条目下标并同步原生信号。
+func (ck *CmdKUIState) SetActive(idx int) {
+	if ck != nil {
+		setLazySignal(&ck.Active, &ck.activeSig, idx)
+	}
+}
+
+// OpenFresh 清空旧搜索词与高亮游标后以安全顺序打开 Cmd+K 面板。
+func (ck *CmdKUIState) OpenFresh() {
+	if ck == nil {
+		return
+	}
+	ck.PrevQuery = ""
+	ck.SetQuery("")
+	ck.SetActive(0)
+	ck.SetOpen(true)
+}
+
+// Close 关闭本窗口 Cmd+K 快速命令面板并同步原生信号。
+func (ck *CmdKUIState) Close() {
+	ck.SetOpen(false)
+}
+
+// Reset 原地清空 Cmd+K 状态，保持底层信号指针稳定，严防结构体值覆写切断订阅。
+func (ck *CmdKUIState) Reset() {
+	if ck == nil {
+		return
+	}
+	ck.SetOpen(false)
+	ck.SetQuery("")
+	ck.PrevQuery = ""
+	ck.SetActive(0)
+	ck.InputHandle = ui.Element{}
+	ck.Scroll = nil
 }
 
 // BypassConfirmState 描述「开启完全访问？」二次确认弹窗的不可变作用域目标（nil 表示关闭）。
@@ -96,45 +194,10 @@ type LightboxUIState struct {
 // EnvCardUIState 封装单个窗口的环境卡片浮层状态，别名复用 envview.State 以零转换承接内部细粒度修订信号（主线程独占）。
 type EnvCardUIState = envview.State
 
-// OverlayReactiveSignals 提供单个 WindowScope 的窗口级热路径细粒度信号（CmdK 与窗格弹层汇总）。
-type OverlayReactiveSignals struct {
-	CmdKOpen   *ui.Signal[bool]
-	CmdKQuery  *ui.Signal[string]
-	CmdKActive *ui.Signal[int]
-
-	// 派生汇总信号：任一下属 PaneScope 打开弹层时通知主窗插件遮挡检查，不持有重复状态。
-	AnyPanePopoverOpen *ui.Signal[bool]
-}
-
-func syncOverlaySignal[T comparable](sig *ui.Signal[T], next T) bool {
-	if sig == nil || sig.Peek() == next {
-		return false
-	}
-	sig.Set(next)
-	return true
-}
-
 func bumpOverlayRev(sig *ui.Signal[uint64]) {
 	if sig != nil {
 		sig.Set(sig.Peek() + 1)
 	}
-}
-
-// WatchModalSignals 订阅本窗口 Cmd+K 模态浮层的细粒度信号，供快捷键门控使用。
-func (s *OverlayReactiveSignals) WatchModalSignals() {
-	if s == nil {
-		return
-	}
-	_ = s.CmdKOpen.Get()
-}
-
-// WatchAllOverlaySignals 订阅本窗口全部窗口级浮层与窗格弹层汇总信号，供窗口 WebView 遮挡状态实时同步。
-func (s *OverlayReactiveSignals) WatchAllOverlaySignals() {
-	if s == nil {
-		return
-	}
-	s.WatchModalSignals()
-	_ = s.AnyPanePopoverOpen.Get()
 }
 
 // LightboxImage 是全屏看图器中的一张图片（Root 为 workspace 根目录，Data 为可选内联 base64，FromBubble 标明来源）。
@@ -334,8 +397,7 @@ func (a *App) HasFocusedPopoutAtomic() bool {
 func (a *App) OpenSettings(section SettingsSectionID) {
 	mainWin := a.MainWindow()
 	mainWin.CloseTransientPopovers()
-	mainWin.CmdK.Open = false
-	mainWin.SyncCmdKSignals()
+	mainWin.CmdK.Close()
 	if section != "" {
 		a.Settings.SetSection(section)
 		a.Settings.SetColorPickerKey("")
@@ -345,7 +407,6 @@ func (a *App) OpenSettings(section SettingsSectionID) {
 		}
 	}
 	a.Settings.SetOpen(true)
-	a.Signals.Notify(kit.DomainOverlays)
 }
 
 // CloseSettings 关闭设置及主窗口内打开的模型菜单，同步细粒度信号和浮层可见性。
@@ -355,7 +416,6 @@ func (a *App) CloseSettings() {
 	}
 	a.MainWindow().CloseAllModelMenus()
 	a.Settings.SetOpen(false)
-	a.Signals.Notify(kit.DomainOverlays)
 }
 
 // OpenLocalPath 在后台解析实际文件，只在 UI 线程调用系统应用和显示错误。

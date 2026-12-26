@@ -18,7 +18,6 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	setstorage "plume/internal/app/settings/storage"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/ui/tokens/theme"
 )
@@ -204,7 +203,7 @@ func (h *settingsHarness) drain() {
 
 func (h *settingsHarness) settle() {
 	h.drain()
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.Settings.SetOpen(h.app.Settings.SettingsOpen)
 	h.tester.Frame()
 	h.tester.Advance(400 * time.Millisecond)
 	h.drain()

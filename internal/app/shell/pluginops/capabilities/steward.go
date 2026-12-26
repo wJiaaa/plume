@@ -16,7 +16,6 @@ import (
 
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -106,7 +105,8 @@ func (s *Steward) AttachRuntime(pluginRT *pluginruntime.Runtime) func() {
 				}
 			}
 			app.BumpChatBanner()
-			app.Signals.Notify(kit.DomainOverlays)
+			app.PluginsSignals().BumpSteward()
+			app.PluginsSignals().BumpUIMount()
 		})
 	})
 

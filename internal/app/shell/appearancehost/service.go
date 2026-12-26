@@ -10,7 +10,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/appearance"
 	"plume/internal/core/appearance/background"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -104,7 +103,6 @@ func CommitView(a *state.App, h *Host, view appearance.View, syncAppearance bool
 	a.Appearance.BumpSkin()
 	a.Appearance.BumpBackdrop()
 	notifyPopout(h)
-	a.Signals.Notify(kit.DomainOverlays)
 }
 
 // DesiredNativeThemeSource 计算当前应同步至系统原生窗口（NSAppearance）的明暗源。
@@ -292,7 +290,6 @@ func SwitchSystemTheme(a *state.App, h *Host, source mygo.ThemeSource) error {
 	} else {
 		SetThemeSource(a, h, source)
 	}
-	a.Signals.Notify(kit.DomainOverlays)
 	return nil
 }
 

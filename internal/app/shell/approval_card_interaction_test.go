@@ -23,7 +23,6 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -54,7 +53,7 @@ func TestApprovalCardEnterEscKeys(t *testing.T) {
 			h.app.CommitActiveSession(sess.ID)
 			h.app.SyncStageNav()
 			notifyTestChatSignals(&h.app.App)
-			h.app.Signals.Notify()
+			h.notifyAll()
 			h.settle()
 
 			// 先在输入框里，卡片再出来：焦点留在输入框。
@@ -74,7 +73,7 @@ func TestApprovalCardEnterEscKeys(t *testing.T) {
 			})
 			h.app.BumpApprovals()
 			notifyTestChatSignals(&h.app.App)
-			h.app.Signals.Notify()
+			h.notifyAll()
 			h.settle()
 			if !h.tester.HasText(m.ApprovalAllowOnce()) {
 				t.Fatalf("应出批准卡：%q", h.tester.Texts())
@@ -144,7 +143,7 @@ func TestApprovalCardCollapsedReleasesGlobalEsc(t *testing.T) {
 	})
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	m := locales.In("zh-Hans")
 	card, ok := h.tester.AccessByRole(ui.RoleDialog, m.ApprovalDialogLabel(m.ToolAskBashTitle()))
@@ -203,7 +202,7 @@ func TestApprovalCardQueuedMoreRolls(t *testing.T) {
 				})
 				h.app.BumpApprovals()
 				notifyTestChatSignals(&h.app.App)
-				h.app.Signals.Notify()
+				h.notifyAll()
 			}
 			add("q1")
 			add("q2")
@@ -382,7 +381,6 @@ func TestEmbeddedChildPaneApprovalAndAskCardNoLayoutPingPong(t *testing.T) {
 			Detail:    longMultilineCmd,
 		}, respCh, time.Now().Add(5*time.Minute))
 		h.app.BumpApprovals()
-		h.app.Signals.Notify(kit.DomainOverlays)
 
 		// 给 4 帧完成初始挂载与首轮尺寸测量，然后检查后续 24 帧是否出现任何高度震荡跳动。
 		for range 4 {
@@ -439,7 +437,6 @@ func TestEmbeddedChildPaneApprovalAndAskCardNoLayoutPingPong(t *testing.T) {
 		// 清理审批卡并验证同窗口下的长问答卡（ask_user）同样零震荡。
 		chattools.ResolveApproval(&h.app.App, "req-ssh-multiline", agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman})
 		h.app.BumpApprovals()
-		h.app.Signals.Notify(kit.DomainOverlays)
 		tester.Frame()
 
 		askPayload := &workflow.AskUserInput{
@@ -470,7 +467,6 @@ func TestEmbeddedChildPaneApprovalAndAskCardNoLayoutPingPong(t *testing.T) {
 			ExpiresAt:  time.Now().Add(5 * time.Minute),
 		})
 		h.app.BumpApprovals()
-		h.app.Signals.Notify(kit.DomainOverlays)
 
 		for range 4 {
 			tester.Frame()

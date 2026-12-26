@@ -19,7 +19,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
@@ -110,8 +109,7 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 		Title:     "Files",
 		OpenPanel: true,
 	})
-	h.syncLayoutSignals()
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.notifyAll()
 	for range 35 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()

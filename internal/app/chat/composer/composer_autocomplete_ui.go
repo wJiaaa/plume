@@ -198,7 +198,7 @@ func (a *view) dismissAcFor(win *state.WindowScope, ps *state.PaneScope, ac *sta
 		if cp := win.AnchorPane(); cp != nil {
 			cp.EnsureComposer().ComposerSignals().BumpAutocomplete()
 		}
-		win.SyncAnyPanePopoverSignal()
+		win.RefreshPanePopoverState()
 	}
 }
 

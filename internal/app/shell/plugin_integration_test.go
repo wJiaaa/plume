@@ -97,7 +97,7 @@ func TestAppPluginSurfaceProjectionAndAboutBrandLogo(t *testing.T) {
 		t.Fatal("expected embedded M3 brand logo bitmap to decode cleanly")
 	}
 	h.app.OpenSettings(state.SecAbout)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	for _, want := range []string{"原生 AI 工作台 · MyGo", "版本与更新"} {
 		if !h.tester.HasText(want) {
@@ -115,7 +115,7 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 	h.app.chat.transcript.StopSteward = func() {
 		stopped = true
 		h.app.SetStewardBanner(state.StewardBannerState{})
-		h.app.Signals.Notify()
+		h.notifyAll()
 	}
 	h.app.SetStewardBanner(state.StewardBannerState{
 		Active:      true,
@@ -136,7 +136,7 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 	}}
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	if !h.tester.HasText("Steward Probe") || !h.tester.HasText("停止代管") {
@@ -172,7 +172,7 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 	}}
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click(moreOptsLabel); err != nil {
 		t.Fatalf("停止代管后应恢复审批卡的「%s」分体下拉：%v (texts=%q)", moreOptsLabel, err, h.tester.Texts())
@@ -309,7 +309,7 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 
 	// 1. 打开设置并切到「插件」页，验证导航项、列表、二级详情页、面包屑与 Esc 返回、热切换开关及深链直达。
 	h.app.OpenSettings(state.SecPlugins)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	m := locales.In("zh-Hans")
 	for _, want := range []string{m.SettingsNavPlugins(), "壳层演示插件", m.SettingsPluginsSectionBuiltin(), m.SettingsPluginsSectionExternal(), m.SettingsPluginsEmptyExternal()} {
@@ -360,7 +360,7 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 	}
 	// 深链 OpenPluginSettings 应直接进入目标插件二级详情页，且点击「返回」或二次 Esc 可退出。
 	h.app.CloseSettings()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	setdialog.OpenPluginSettings(&h.app.App, &h.app.settings.dialog, "plume.shell-demo")
 	h.settle()
@@ -557,7 +557,7 @@ func TestLayeredModalOcclusionForPluginUI(t *testing.T) {
 
 	// 1. 仅打开设置弹窗时，设置页内部 SlotSettings 不应被遮挡，主窗后台 SlotPanel 必须被遮挡。
 	h.app.OpenSettings(state.SecPlugins)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if h.app.pluginUIMgr.IsOccludedFor(uischema.SlotSettings) {
 		t.Fatal("仅打开设置弹窗时 SlotSettings 不应被自身遮挡")
@@ -568,7 +568,7 @@ func TestLayeredModalOcclusionForPluginUI(t *testing.T) {
 
 	// 2. 设置弹窗之上再弹出二级确认框时，SlotSettings 与 SlotPanel 均须立即遮挡防穿透。
 	h.app.MainWindow().OpenGlobalBypassConfirm()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if !h.app.pluginUIMgr.IsOccludedFor(uischema.SlotSettings) {
 		t.Fatal("设置页之上弹出确认框时 SlotSettings 必须立即被遮挡")
@@ -580,7 +580,7 @@ func TestLayeredModalOcclusionForPluginUI(t *testing.T) {
 	// 3. 全部关闭后恢复不遮挡。
 	h.app.MainWindow().CloseBypassConfirm()
 	h.app.CloseSettings()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if h.app.pluginUIMgr.IsOccludedFor(uischema.SlotSettings) || h.app.pluginUIMgr.IsOccludedFor(uischema.SlotPanel) {
 		t.Fatal("关闭全部弹窗后 SlotSettings 与 SlotPanel 均应恢复可见")

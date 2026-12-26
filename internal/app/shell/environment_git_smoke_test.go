@@ -109,7 +109,7 @@ func TestEnvironmentGitInitRepoEndToEnd(t *testing.T) {
 	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 
 	cwd := t.TempDir()
 	seedEnvProjectSession(t, h, "空目录项目会话", cwd, true)
@@ -158,7 +158,7 @@ func TestEnvironmentGitNoModelFallbackCommitDialog(t *testing.T) {
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.app.Models = nil
 	if _, ok := h.app.ActiveModel(); ok {
 		t.Fatalf("测试夹具应处于无可用模型状态")
@@ -235,7 +235,7 @@ func TestEnvironmentGitFakeModelAutoCommit(t *testing.T) {
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
-	h.app.Signals.Notify()
+	h.notifyAll()
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	const wantMsg = "feat(env): auto generated commit"
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
@@ -282,7 +282,7 @@ func TestEnvironmentGitDefaultBranchPushConfirm(t *testing.T) {
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
-	h.app.Signals.Notify()
+	h.notifyAll()
 
 	bareDir := t.TempDir()
 	runEnvTestGit(t, bareDir, "init", "--bare")
@@ -361,7 +361,7 @@ func TestEnvironmentGitBranchCreateSyncsComposerChip(t *testing.T) {
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
-	h.app.Signals.Notify()
+	h.notifyAll()
 
 	cwd := initEnvTestRepo(t, "main")
 	seedEnvProjectSession(t, h, "分支新建与底条同步", cwd, true)
@@ -383,7 +383,7 @@ func TestEnvironmentGitBranchCreateSyncsComposerChip(t *testing.T) {
 
 	const newBranch = "feat/env-smoke"
 	h.app.MainWindow().EnvCard.SetBranchQuery(newBranch)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	createLabel := m.EnvGitCreateBranch(newBranch)
@@ -416,7 +416,7 @@ func TestEnvironmentGitSingleFlightAndFrameBudget(t *testing.T) {
 	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	h.app.SetSidebarOpen(false)
 	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
-	h.app.Signals.Notify()
+	h.notifyAll()
 
 	cwd := initEnvTestRepo(t, "main")
 	seedEnvProjectSession(t, h, "单飞并发与帧时预算", cwd, true)
@@ -429,7 +429,8 @@ func TestEnvironmentGitSingleFlightAndFrameBudget(t *testing.T) {
 	// 模拟同目录正在刷新（GitStatusBusy == true），验证连续渲染、悬停与回调均不会递增 GitStatusGen。
 	cacheEntry := h.app.WorkspaceCacheEntryFor(cwd)
 	cacheEntry.GitStatusBusy = true
-	h.app.Signals.Notify()
+	h.app.Workspace.BumpWorkspace()
+	h.notifyAll()
 	genBefore := cacheEntry.GitStatusGen
 
 	m := locales.In("zh-Hans")
@@ -459,7 +460,8 @@ func TestEnvironmentGitSingleFlightAndFrameBudget(t *testing.T) {
 		t.Fatalf("gitStatusBusy=true 期间同一 cwd 触发了并发重复刷新: before=%d after=%d", genBefore, cacheEntry.GitStatusGen)
 	}
 	cacheEntry.GitStatusBusy = false
-	h.app.Signals.Notify()
+	h.app.Workspace.BumpWorkspace()
+	h.notifyAll()
 	h.settle()
 
 	// 稳态帧时预算：连续构建 20 帧环境卡片打开态（含分支与 Git 操作两节），断言每帧 < 16ms。
@@ -508,7 +510,7 @@ func TestEnvironmentGitReviewRowShowsRealDiffCountsAndRefreshes(t *testing.T) {
 			h.app.SetSidebarOpen(false)
 			h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 			appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, tc.theme)
-			h.app.Signals.Notify()
+			h.notifyAll()
 
 			cwd := initEnvTestRepo(t, "main")
 			if err := os.WriteFile(filepath.Join(cwd, "README.md"), []byte("line-1\nline-2\nline-3\n"), 0o644); err != nil {

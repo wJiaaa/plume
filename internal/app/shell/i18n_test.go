@@ -131,7 +131,7 @@ func TestSettingsLanguageSwitchAndDynamicRender(t *testing.T) {
 	}
 
 	h.app.OpenSettings(state.SecGeneral)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 默认中文渲染，并显示语言母语选项。
@@ -188,7 +188,7 @@ func TestSettingsLanguageSwitchAndDynamicRender(t *testing.T) {
 
 	// 切到外观页确认所有静态切片重构项也实时为英文。
 	h.app.OpenSettings(state.SecAppearance)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	for _, want := range []string{"Light theme", "Code appearance", "Typography & code", "Plume Default", "Reset"} {
 		if !h.tester.HasText(want) {
@@ -198,7 +198,7 @@ func TestSettingsLanguageSwitchAndDynamicRender(t *testing.T) {
 
 	// 切回常规页点击 System，回到默认中文。
 	h.app.OpenSettings(state.SecGeneral)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click("System"); err != nil {
 		t.Fatal(err)
@@ -266,8 +266,8 @@ func TestMainUIEnglishRender(t *testing.T) {
 	}
 
 	// 2. 新对话无项目时 Cmd+K 仅列可用面板（终端），不列项目文件/Git；打开项目会话后展示完整英文面板项与分组。
-	h.app.MainWindow().CmdK.Open = true
-	h.app.Signals.Notify()
+	h.app.MainWindow().CmdK.SetOpen(true)
+	h.notifyAll()
 	h.settle()
 	for _, want := range []string{"Actions", "Open terminal", "Add project…"} {
 		if !h.tester.HasText(want) {
@@ -277,7 +277,7 @@ func TestMainUIEnglishRender(t *testing.T) {
 	if h.tester.HasText("Open project files") || h.tester.HasText("Open Git panel") {
 		t.Fatalf("无项目新对话命令面板不应显示项目文件/Git，当前文本：%q", h.tester.Texts())
 	}
-	h.app.MainWindow().CmdK.Open = false
+	h.app.MainWindow().CmdK.Close()
 
 	projDir := t.TempDir()
 	proj := project.Project{ID: "p-en", Name: "Demo", Path: projDir}
@@ -287,19 +287,19 @@ func TestMainUIEnglishRender(t *testing.T) {
 	h.app.SyncStageNav()
 	h.app.Composer.Panes.EnsureInit()
 	h.app.Composer.Panes.Primary.SessionID = "s-en"
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
-	h.app.MainWindow().CmdK.Open = true
-	h.app.Signals.Notify()
+	h.app.MainWindow().CmdK.SetOpen(true)
+	h.notifyAll()
 	h.settle()
 	for _, want := range []string{"Actions", "Open project files", "Open Git panel", "Add project…"} {
 		if !h.tester.HasText(want) {
 			t.Fatalf("英文项目会话命令面板缺少 %q，当前文本：%q", want, h.tester.Texts())
 		}
 	}
-	h.app.MainWindow().CmdK.Open = false
-	h.app.Signals.Notify()
+	h.app.MainWindow().CmdK.Close()
+	h.notifyAll()
 
 	// 3. 右侧面板（项目文件 / Git）在项目会话下应渲染英文界面与非仓库提示。
 	panelframe.TogglePanelKindShortcut(&h.app.panels.frame, state.PanelFiles)

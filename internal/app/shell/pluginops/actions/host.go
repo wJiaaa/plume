@@ -15,7 +15,6 @@ import (
 
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
@@ -362,12 +361,6 @@ func (h *Host) pushToastOnUI(t ui.Toast) {
 	}
 }
 
-func (h *Host) notifySignalsOnUI(domains ...kit.UIDomain) {
-	if h != nil && h.deps.App != nil {
-		h.deps.App.Signals.Notify(domains...)
-	}
-}
-
 func (h *Host) leavePluginRailPageOnUI() {
 	if h != nil && h.deps.App != nil {
 		h.deps.App.LeavePluginRailPage()
@@ -381,10 +374,9 @@ func (h *Host) dismissOverlaysAfterRailPageOpen() {
 	app := h.deps.App
 	app.CloseSettings()
 	mainWin := app.MainWindow()
-	mainWin.CmdK.Open = false
-	mainWin.NotifyOpen = false
+	mainWin.CmdK.Close()
+	mainWin.SetNotifyOpen(false)
 	mainWin.CloseTransientPopovers()
-	app.Signals.Notify(kit.DomainOverlays)
 	app.PluginsSignals().BumpNotifs()
 }
 

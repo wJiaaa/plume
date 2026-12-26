@@ -449,10 +449,7 @@ func (a *ExternalUIAdapter) BindNativeSlotsForApp(
 			win := appState.MainWindow()
 			if win != nil {
 				win.CloseTransientPopovers()
-				if win.CmdK.Open {
-					win.CmdK.Open = false
-					win.SyncCmdKSignals()
-				}
+				win.CmdK.Close()
 			}
 			if appState.Host.ClosePanelAddMenu != nil {
 				appState.Host.ClosePanelAddMenu()
@@ -463,11 +460,10 @@ func (a *ExternalUIAdapter) BindNativeSlotsForApp(
 			if win != nil && win.LastWinW > 0 && win.LastWinW < kit.CompactWindowWidth && appState.SidebarOpen {
 				appState.SetSidebarOpen(false)
 			}
-			appState.Signals.Notify(kit.DomainOverlays)
+			appState.PluginsSignals().BumpUIMount()
 		},
 		ReduceMotion: appState.ReduceMotion,
 		OnStateChanged: func() {
-			appState.Signals.Notify(kit.DomainOverlays)
 			appState.PluginsSignals().BumpUIMount()
 		},
 	})

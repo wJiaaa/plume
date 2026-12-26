@@ -372,7 +372,7 @@ func TestSessionPopoutReopenLateOnClosedDoesNotKillNewWindowScope(t *testing.T) 
 	if sw2 == nil || sw2 == sw1 || sw2.Scope == nil || sw2.Scope == sw1.Scope {
 		t.Fatal("重开同会话独立窗应分配全新的 SessionPopoutWindow 与 WindowScope")
 	}
-	sw2.Scope.CmdK.Open = true
+	sw2.Scope.CmdK.SetOpen(true)
 	sw2.Scope.OpenImageLightbox(winID, []state.LightboxImage{{Title: "new.png", Path: "new.png"}}, 0)
 
 	// 回放旧窗 sw1 晚到的 OnClosed PostUI 回调：绝不得误杀或清空新窗 sw2 的 WindowScope。

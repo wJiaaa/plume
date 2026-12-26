@@ -304,7 +304,7 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 	}
 
 	// 4. 点击 AutoReadOnPage=true 通知：即使携带 SessionID，仍优先跳转对应独立页并在该页自动静音红点。
-	h.app.MainWindow().NotifyOpen = true
+	h.app.MainWindow().SetNotifyOpen(true)
 	items[0].OnClick()
 	drainHarnessUpdates(h)
 	if h.app.MainWindow().ActivePluginRailPage != "ext:plume.bots:bots" {
@@ -319,7 +319,7 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 	}
 
 	// 5. 点击通用插件失败通知（AutoReadOnPage=false）：打开目标会话并派发 notification.clicked 供插件清除通知。
-	h.app.MainWindow().NotifyOpen = true
+	h.app.MainWindow().SetNotifyOpen(true)
 	items[1].OnClick()
 	drainHarnessUpdates(h)
 	if h.app.ActiveSessionID() != createdSID {

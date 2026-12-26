@@ -554,8 +554,7 @@ func TestCmdKNotificationsSettingsAndDeepLink(t *testing.T) {
 	if !h.app.MainWindow().CmdK.Open {
 		t.Fatal("按 Cmd+K 应打开命令面板")
 	}
-	h.app.MainWindow().CmdK.Query = "命令面板目标"
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.MainWindow().CmdK.SetQuery("命令面板目标")
 	h.tester.Frame()
 	if err := h.tester.Click("命令面板目标会话"); err != nil {
 		t.Fatalf("命令面板应筛出目标会话：%v", err)
@@ -568,8 +567,7 @@ func TestCmdKNotificationsSettingsAndDeepLink(t *testing.T) {
 	// 通知菜单浮层逻辑保留：直接开启通知浮层仍能展示待查看失败会话并点击跳转。
 	h.app.sessions.OpenSession("")
 	sidebarsess.SetSessionActivity(&h.app.App, s1.ID, state.ActivityFailed)
-	h.app.MainWindow().NotifyOpen = true
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.MainWindow().SetNotifyOpen(true)
 	h.settle()
 	if !h.tester.HasText("执行失败") {
 		t.Fatalf("通知菜单应显示失败会话，画面上是 %q", h.tester.Texts())

@@ -183,10 +183,8 @@ func (a *view) buildSettingsOverlayBody(dialog *overlay.DialogHost, prewarmOnly 
 					}
 					a.app.CloseSettings()
 					win := a.app.MainWindow()
-					win.CmdK.Open = false
-					win.SyncCmdKSignals()
+					win.CmdK.Close()
 					win.CloseTransientPopovers()
-					a.app.Signals.Notify(kit.DomainOverlays)
 					if a.host.OpenSession != nil {
 						a.host.OpenSession("")
 					}

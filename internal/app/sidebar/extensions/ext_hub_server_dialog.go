@@ -105,7 +105,7 @@ func buildServerEditorFields(lc extmarket.LiveColors, ed *stateext.ServerEditorS
 		pinnedSig.Set(ed.Pinned)
 		perSessSig.Set(ed.PerSession)
 		trustSig.Set(ed.TrustReadOnly)
-		// 仅在切换编辑对象时重建变量行；外部无关 DomainOverlays/Rev 刷新绝不递增 varsRev 踢掉 API Key 焦点。
+		// 仅在切换编辑对象时重建变量行；外部无关浮层或 Rev 刷新绝不递增 varsRev 踢掉 API Key 焦点。
 		if ed.EditingID != lastEditingID {
 			lastEditingID = ed.EditingID
 			varsRev.Update(func(v uint64) uint64 { return v + 1 })

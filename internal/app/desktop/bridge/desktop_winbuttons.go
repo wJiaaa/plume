@@ -93,8 +93,7 @@ func (a *view) toggleSidebarClean() {
 // 当全局弹窗/灯箱/设置遮罩打开时按浅色 40% / 深色 50% 压暗，避免系统亮钮浮在暗幕上方突兀刺眼。
 func (a *view) buildWindowsCaptionButtons(h float32) {
 	a.buildWindowsCaptionButtonsContentLive(h, kit.WindowCaptionButtonWidth, "win", a.watchModalBackdropOpen, func() bool {
-		a.app.Signals.Watch(kit.DomainOverlays)
-		return a.app.MainWindow().Maximized
+		return a.app.MainWindow().WatchMaximized()
 	}, a.app.Host.MinimizeMainWindow, a.app.Host.ToggleMaximizeMainWindow, a.app.Host.CloseMainWindow)
 }
 

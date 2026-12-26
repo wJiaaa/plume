@@ -20,7 +20,6 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -94,37 +93,54 @@ func (h *harness) syncLayoutSignals() {
 	h.app.PanelSignals().BumpFrame()
 }
 
-func (h *harness) notifyWithLayout(domains ...kit.UIDomain) {
+func (h *harness) notifyWithLayout() {
 	h.syncLayoutSignals()
-	if len(domains) > 0 {
-		h.app.Signals.Notify(domains...)
+	if h == nil || h.app == nil {
+		return
 	}
+	if win := h.app.MainWindow(); win != nil {
+		win.CmdK.SetOpen(win.CmdK.Open)
+		win.CmdK.SetQuery(win.CmdK.Query)
+		win.CmdK.SetActive(win.CmdK.Active)
+		win.SetNotifyOpen(win.NotifyOpen)
+		win.SetMaximized(win.Maximized)
+		win.RefreshPanePopoverState()
+	}
+	h.app.BumpToastRev()
+	h.app.BumpUpd()
+	h.app.PluginsSignals().BumpUIMount()
+	h.app.Workspace.BumpProjectPicker()
+	h.app.Workspace.BumpBranchMenu()
 }
 
-func (h *harness) notifySidebarWithLayout(domains ...kit.UIDomain) {
-	h.syncLayoutSignals()
-	if h != nil && h.app != nil {
-		sb := h.app.SidebarSignals()
-		sb.BumpSessions()
-		sb.BumpShortcuts()
+func (h *harness) notifySidebarWithLayout() {
+	h.notifyWithLayout()
+	if h == nil || h.app == nil {
+		return
 	}
-	if len(domains) > 0 {
-		h.app.Signals.Notify(domains...)
-	}
+	sb := h.app.SidebarSignals()
+	sb.BumpSessions()
+	sb.BumpShortcuts()
+	sb.BumpMenus()
+	sb.BumpProjects()
+	sb.BumpGroups()
 }
 
 func (h *harness) notifyAll() {
-	h.syncLayoutSignals()
-	if h != nil && h.app != nil {
-		sb := h.app.SidebarSignals()
-		sb.BumpSessions()
-		sb.BumpProjects()
-		sb.BumpGroups()
-		sb.BumpMenus()
-		sb.BumpShortcuts()
-		notifyTestChatSignals(&h.app.App)
+	h.notifySidebarWithLayout()
+	if h == nil || h.app == nil {
+		return
 	}
-	h.app.Signals.Notify()
+	h.app.PluginsSignals().BumpSteward()
+	h.app.PanelSignals().BumpPanelModal()
+	h.app.Appearance.BumpSkin()
+	h.app.Appearance.BumpBackdrop()
+	h.app.Settings.SetOpen(h.app.Settings.SettingsOpen)
+	if win := h.app.MainWindow(); win != nil {
+		win.EnvCard.Touch()
+		win.EnvRuntime.Touch()
+	}
+	notifyTestChatSignals(&h.app.App)
 }
 
 func notifyTestChatSignals(a *state.App) {

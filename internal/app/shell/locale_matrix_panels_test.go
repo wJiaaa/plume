@@ -23,7 +23,6 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/store"
@@ -401,7 +400,6 @@ func TestLocaleMatrixBuiltinPagesConnectorEditorAndPopoutWindows(t *testing.T) {
 		h.app.SyncStageNav()
 		h.app.PluginsSignals().BumpExtHub()
 		h.app.SidebarSignals().BumpShortcuts()
-		h.app.Signals.Notify(kit.DomainOverlays)
 		h.settle()
 
 		rootBefore := h.viewRuns

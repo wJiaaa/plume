@@ -43,7 +43,7 @@ func seedTestSession(t *testing.T, h *harness, title string, messages []llm.Mess
 		t.Fatal(err)
 	}
 	h.app.ReplaceSessionList(list)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.tester.Frame()
 	for _, item := range list {
 		if item.ID == s.ID {
@@ -652,7 +652,7 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 		h.tester.SetVibrancy(on)
 	}
 	h.app.OpenSettings(state.SecAppearance)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	findVibrancySwitchOpt := func() (ui.Rect, bool) {
@@ -764,7 +764,7 @@ func TestSidebarEmptyProjectHidesPlaceholder(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.ReplaceSessionList(list)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("项目内首条会话") {
 		t.Fatalf("项目新增会话后应在侧栏显示，画面上是 %q", h.tester.Texts())

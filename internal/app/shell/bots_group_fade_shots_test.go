@@ -156,7 +156,7 @@ func TestMainChatMidFadeShot(t *testing.T) {
 	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{Id: sess.ID, Messages: msgs})
 	h.app.CommitActiveSession(sess.ID)
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	for range 14 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()

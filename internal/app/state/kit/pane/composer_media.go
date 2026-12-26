@@ -52,7 +52,7 @@ func (c *MediaBitmapCache) Init() {
 	}
 }
 
-// EnsureVersion 惰性返回媒体位图局部变更版本号信号，供缩略图格局部响应而不轰炸全局 DomainOverlays。
+// EnsureVersion 惰性返回媒体位图局部变更版本号信号，供缩略图格局部响应。
 func (c *MediaBitmapCache) EnsureVersion() *ui.Signal[uint64] {
 	if c.Version == nil {
 		c.Version = ui.NewSignal[uint64](0)
@@ -157,7 +157,7 @@ type MarkdownImageCache struct {
 	Version *ui.Signal[uint64]
 }
 
-// EnsureVersion 惰性返回 Markdown 本地图片/SVG 异步解码版本号信号，供灯箱局部刷新而不广播粗粒度 DomainOverlays。
+// EnsureVersion 惰性返回 Markdown 本地图片/SVG 异步解码版本号信号，供灯箱局部刷新。
 func (c *MarkdownImageCache) EnsureVersion() *ui.Signal[uint64] {
 	if c.Version == nil {
 		c.Version = ui.NewSignal[uint64](0)

@@ -142,8 +142,7 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			baseBackdrop := tt.Image().RGBAAt(backdropX, backdropY)
 
 			// 1. 打开 Cmd+K 并逐帧采样打开 14 帧暗幕平滑曲线（无首帧 0 白顿、无硬跳、停稳零空转）。
-			a.MainWindow().CmdK.Open = true
-			a.Signals.Notify(kit.DomainOverlays)
+			a.MainWindow().CmdK.SetOpen(true)
 			var openRaw []float64
 			for range 14 {
 				tt.Frame()
@@ -167,8 +166,7 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			}
 
 			// 2. 触发关闭并逐帧采样纯遮罩区像素衰减 14 帧。
-			a.MainWindow().CmdK.Open = false
-			a.Signals.Notify(kit.DomainOverlays)
+			a.MainWindow().CmdK.SetOpen(false)
 
 			var ratios []float64
 			for range 14 {
@@ -182,14 +180,12 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			}
 
 			// 3. 退场半途折返重新打开：平滑回升无断崖。
-			a.MainWindow().CmdK.Open = true
-			a.Signals.Notify(kit.DomainOverlays)
+			a.MainWindow().CmdK.SetOpen(true)
 			tt.Frame()
 			tt.Advance(300 * time.Millisecond)
 			tt.Frame()
 
-			a.MainWindow().CmdK.Open = false
-			a.Signals.Notify(kit.DomainOverlays)
+			a.MainWindow().CmdK.SetOpen(false)
 			for range 4 {
 				tt.Frame()
 			}
@@ -197,8 +193,7 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			if midRatio <= 0.10 || midRatio >= 0.90 {
 				t.Fatalf("[%s] Cmd+K 退场中段遮罩进度应在 (0.10, 0.90)，got=%.3f", tc.name, midRatio)
 			}
-			a.MainWindow().CmdK.Open = true
-			a.Signals.Notify(kit.DomainOverlays)
+			a.MainWindow().CmdK.SetOpen(true)
 			tt.Frame()
 			reopenFirst := cmdKPixelDiffL1(baseBackdrop, tt.Image().RGBAAt(backdropX, backdropY)) / fullDiff
 			if reopenFirst < midRatio-0.02 {
@@ -221,8 +216,7 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 
 			// 4. ReduceMotion="on" 单帧瞬切并停稳零空转。
 			a.Prefs.SetReduceMotion("on")
-			a.MainWindow().CmdK.Open = false
-			a.Signals.Notify(kit.DomainOverlays)
+			a.MainWindow().CmdK.SetOpen(false)
 			tt.Frame()
 			if got := tt.Image().RGBAAt(backdropX, backdropY); got != baseBackdrop {
 				t.Fatalf("[%s] ReduceMotion=on 关闭 Cmd+K 应单帧清除暗幕：got=%v want=%v", tc.name, got, baseBackdrop)
@@ -268,8 +262,8 @@ func TestCmdKHoverFollowAndKeyboardLock(t *testing.T) {
 	a := &state.App{}
 	a.Prefs.SetReduceMotion("on")
 	win := a.MainWindow()
-	win.CmdK.Open = true
-	win.CmdK.Active = 0
+	win.CmdK.SetOpen(true)
+	win.CmdK.SetActive(0)
 	h := &Host{
 		SessionActionsHost: SessionActionsHost{
 			ProjectNameForSession: func(session.Summary) string { return "" },
@@ -390,8 +384,8 @@ func TestCmdKLeavingUnblocksUnderlyingAndAutoFocus(t *testing.T) {
 	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
 	a.Prefs.SetReduceMotion("off")
 	win := a.MainWindow()
-	win.CmdK.Open = true
-	win.CmdK.Active = 0
+	win.CmdK.SetOpen(true)
+	win.CmdK.SetActive(0)
 
 	h := &Host{
 		SessionActionsHost: SessionActionsHost{

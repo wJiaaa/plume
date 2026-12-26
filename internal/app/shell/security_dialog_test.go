@@ -281,7 +281,7 @@ func TestToastGroupingSidebarAnchorsAndStores(t *testing.T) {
 	h.app.Workspace.ProjectFoldersModal = proj.ID
 	h.app.Workspace.ProjectEditName = ""
 	h.app.SidebarSignals().BumpProjects()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.tester.Frame()
 	if h.app.Workspace.ProjectEditName != "" {
 		t.Fatalf("清空项目编辑名输入框后不应在渲染期强制回填旧名，got=%q", h.app.Workspace.ProjectEditName)

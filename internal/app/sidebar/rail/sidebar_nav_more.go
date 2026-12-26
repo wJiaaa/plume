@@ -405,8 +405,7 @@ func (a *view) prepareNavActivation() {
 	win.CloseTransientPopovers()
 	a.app.SessionList.Shortcuts.ExitAllEditModes()
 	a.app.CloseSettings()
-	win.CmdK.Open = false
-	win.SyncCmdKSignals()
+	win.CmdK.Close()
 }
 
 func (a *view) finishNavActivation(closeCompactDrawer bool) {

@@ -86,7 +86,7 @@ func setupRound3TodoSession(t *testing.T, h *harness, sid string, running bool, 
 		p.SessionID = sid
 	}
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	return sv
 }
@@ -192,7 +192,6 @@ func TestApprovalOverlayFloatsAboveComposerWithoutCompressingTranscript(t *testi
 		ExpiresAt: h.now().Add(5 * time.Minute),
 	}}
 	h.app.BumpApprovals()
-	h.app.Signals.Notify(kit.DomainOverlays)
 	for range 20 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -393,7 +392,7 @@ func TestChatFullCanvasScrollZoneAndPanelAddStartTab(t *testing.T) {
 		p.SessionID = sid
 	}
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	m := locales.In("zh-Hans")

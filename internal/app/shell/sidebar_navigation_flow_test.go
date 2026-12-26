@@ -232,7 +232,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 
 	// 恢复双入口默认，并将 5 项全部放入顶部导航测试入口一「更多顶部导航」溢出菜单。
 	h.app.Prefs.SetSidebarTopNav([]string{"home", "extensions", extNotesPageID, extGalleryPageID, extBotsPageID, extBoardPageID})
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click("更多顶部导航"); err != nil {
 		t.Fatalf("点击入口一「更多顶部导航」失败: %v", err)
@@ -250,7 +250,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	// 纯契约独立页使用 ext:<pluginID>:<slotID> 标识，重置后按默认双入口重新挂回便签与插件市场以便验证态 3 与态 7/8。
 	h.app.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, extNotesPageID, extBoardPageID})
 	h.app.Prefs.SetSidebarShortcuts([]string{extGalleryPageID, state.SidebarShortcutExtensions})
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 态 3：右键顶部导航「便签」弹出精致上下文菜单（含统一自定义与跨入口迁移）。
@@ -297,7 +297,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	h.app.HostRuntime.Upd.Status = state.UpdateReady
 	h.app.HostRuntime.Upd.Version = "1.9.0"
 	h.app.BumpUpd()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.tester.SetDark(true)
 	h.settle()
 	dumpShortcutShot(t, h, "08a_dark_topnav_idle")

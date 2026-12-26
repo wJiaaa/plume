@@ -43,7 +43,7 @@ func TestAskUserFiveMinuteTimeoutAndRecommendedFallback(t *testing.T) {
 	h.app.CommitActiveSession(sess.ID)
 	h.app.SyncStageNav()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	in := workflow.AskUserInput{
@@ -161,7 +161,7 @@ func TestAskUserDockedPlanYieldsAndTopBoundsStayVisible(t *testing.T) {
 			})
 			h.app.AgentRuntime.Workflow.TodoOpen[view.UiKey()] = true
 			notifyTestChatSignals(&h.app.App)
-			h.app.Signals.Notify()
+			h.notifyAll()
 			h.settle()
 
 			if !h.tester.HasText("输入框文字垂直居中修复") {
@@ -285,7 +285,7 @@ func TestNonChatPageShowsPendingAskUserBannerAndJumps(t *testing.T) {
 	h.app.SyncStageNav()
 	h.app.SidebarSignals().BumpShortcuts()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 在后台会话挂入 ask_user 请求。
@@ -310,7 +310,7 @@ func TestNonChatPageShowsPendingAskUserBannerAndJumps(t *testing.T) {
 	}}
 	h.app.BumpApprovals()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	if !h.tester.HasText("前往回答") || !h.tester.HasText("文字垂直居中指哪一处？") {

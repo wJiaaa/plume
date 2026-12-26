@@ -107,7 +107,7 @@ func mountRailPageHostFixture(t *testing.T, h *harness, pluginID, slotID, title 
 		})
 		return false
 	}
-	h.app.Signals.Notify()
+	h.notifyAll()
 	return f
 }
 
@@ -180,7 +180,7 @@ func TestRailPageHostOpenEscapeAndShortcutGating(t *testing.T) {
 	// 2. 窄窗下展开侧栏不应弹出侧栏抽屉遮挡插件独立页。
 	m := locales.In("zh-Hans")
 	h.app.SetSidebarOpen(true)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.tester.Resize(float32(int(kit.CompactWindowWidth)-60), 760)
 	h.settle()
 	if _, found := h.tester.Find(m.SidebarNavLabel()); found {
@@ -208,7 +208,7 @@ func TestRailPageHostOpenEscapeAndShortcutGating(t *testing.T) {
 	// 4. 有模态弹窗或浮层打开时，按 Esc 不得误关闭底层插件独立页。
 	h.tester.MoveTo(ui.Point{X: 600, Y: 400})
 	h.app.OpenSettings("")
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
@@ -216,7 +216,7 @@ func TestRailPageHostOpenEscapeAndShortcutGating(t *testing.T) {
 		t.Fatalf("设置模态弹窗打开时按 Esc 不应关闭底层插件独立页，实际=%q", h.app.MainWindow().ActivePluginRailPage)
 	}
 	h.app.CloseSettings()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 5. 无模态弹窗时按 Esc 退出插件独立页回到聊天，且不会误触发后台会话 stopCurrent。
@@ -297,7 +297,7 @@ func TestRailPageHostOpenSessionAndHotDisableFallback(t *testing.T) {
 	h.app.actions.ReconcileActiveRailPage()
 	h.app.PluginsSignals().BumpCatalog()
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if h.app.MainWindow().ActivePluginRailPage != "" {
 		t.Fatalf("插件热停用后应自动清零 ActivePluginRailPage，实际=%q", h.app.MainWindow().ActivePluginRailPage)
@@ -316,7 +316,7 @@ func TestRailPageHostOpenSessionAndHotDisableFallback(t *testing.T) {
 	plug.enabled = true
 	plug.adapter.InvalidateCatalogCache()
 	h.app.PluginsSignals().BumpCatalog()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click("搜索"); err != nil {
 		t.Fatalf("点击顶栏「搜索」失败: %v", err)

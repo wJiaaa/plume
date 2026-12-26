@@ -302,7 +302,7 @@ func TestBotsGroupPanelToggleKeepsBottomSteady(t *testing.T) {
 
 	// 5. 减少动效时首帧一步到位。
 	h.app.Prefs.SetReduceMotion("on")
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	openBtn, _ = h.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen())
 	h.tester.ClickAt(openBtn.Bounds.Center())
@@ -357,7 +357,7 @@ func TestMainChatPanelToggleKeepsBottomSteady(t *testing.T) {
 	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{Id: sess.ID, Messages: msgs})
 	h.app.CommitActiveSession(sess.ID)
 	notifyTestChatSignals(&h.app.App)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	for range 20 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -483,7 +483,7 @@ func TestMainChatPanelToggleKeepsBottomSteady(t *testing.T) {
 
 	// 减少动效时首帧一步到位。
 	h.app.Prefs.SetReduceMotion("on")
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	openBtn, _ = h.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen())
 	h.tester.ClickAt(openBtn.Bounds.Center())

@@ -1,4 +1,4 @@
-// scopes_signals.go 承载 WindowScope 与 PaneScope 的窗口/窗格级瞬态关闭、细粒度响应式信号与域桥接逻辑。
+// scopes_signals.go 承载 WindowScope 与 PaneScope 的窗口/窗格级瞬态关闭与原生响应式信号逻辑。
 package state
 
 import (
@@ -8,7 +8,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 )
@@ -23,7 +22,7 @@ func (w *WindowScope) CloseAllModelMenus() {
 			ps.ModelMenu.SetOpen(false)
 		}
 	}
-	w.SyncAnyPanePopoverSignal()
+	w.RefreshPanePopoverState()
 }
 
 // HasAnyPaneModelMenuOpen 报告本窗口内是否存在任一窗格打开了模型选择菜单。
@@ -61,7 +60,6 @@ func (w *WindowScope) CloseTransientPopovers() {
 	hadNotify := w.NotifyOpen
 	hadSidebarMenu := false
 	hadShortcuts := false
-	hadOther := hadNotify || w.FileCandidates != nil || w.EnvCard.HasOpenOverlay() || w.EnvRuntime.HasOpenMenu()
 	if !w.Popout && a != nil {
 		ownsMain := func(winID string) bool { return winID == "" || winID == MainWindowID }
 		menuOwned := a.SessionList.Menu != nil && ownsMain(a.SessionList.Menu.WindowID)
@@ -69,11 +67,6 @@ func (w *WindowScope) CloseTransientPopovers() {
 		branchOwned := a.Workspace.BranchMenuOpen && ownsMain(a.Workspace.BranchMenuWindowID)
 		hadSidebarMenu = a.Workspace.ProjectMenu != nil || a.SessionList.ProjectSortMenuOpen || a.SessionList.Groups.Menu != nil
 		hadShortcuts = a.SessionList.Shortcuts.HasOverlay()
-		hadOther = hadOther ||
-			menuOwned || hadSidebarMenu || pickerOwned || branchOwned ||
-			hadShortcuts || a.HostRuntime.Upd.HeaderPopoverOpen ||
-			(a.Host.IsPluginFooterPopoverOpen != nil && a.Host.IsPluginFooterPopoverOpen()) ||
-			(a.Host.IsPanelAddMenuOpen != nil && a.Host.IsPanelAddMenuOpen()) || a.Composer.QuotePreviewID != "" || a.Composer.Ac.Open
 		a.DismissSidebarHoverCard()
 		if menuOwned {
 			a.CloseSessionMenu()
@@ -99,16 +92,28 @@ func (w *WindowScope) CloseTransientPopovers() {
 		if a.Host.ClosePluginFooterPopover != nil {
 			a.Host.ClosePluginFooterPopover()
 		}
-		a.Composer.QuotePreviewID = ""
-		a.Composer.Ac.Open = false
+		if a.Composer.QuotePreviewID != "" {
+			a.Composer.QuotePreviewID = ""
+			a.Composer.ComposerSignals().BumpDraft()
+		}
+		if a.Composer.Ac.Open {
+			a.Composer.Ac.Open = false
+			a.Composer.ComposerSignals().BumpAutocomplete()
+		}
 		a.AgentRuntime.Workflow.ClosePopovers()
 		for _, cp := range a.VisiblePanes() {
 			if cp == nil {
 				continue
 			}
 			if cp.Composer != nil {
-				cp.Composer.QuotePreviewID = ""
-				cp.Composer.Ac.Open = false
+				if cp.Composer.QuotePreviewID != "" {
+					cp.Composer.QuotePreviewID = ""
+					cp.Composer.ComposerSignals().BumpDraft()
+				}
+				if cp.Composer.Ac.Open {
+					cp.Composer.Ac.Open = false
+					cp.Composer.ComposerSignals().BumpAutocomplete()
+				}
 			}
 			if v := a.ViewForPane(cp); v != nil {
 				v.SelQuote.Dismiss()
@@ -121,36 +126,36 @@ func (w *WindowScope) CloseTransientPopovers() {
 		if a.SessionList.Menu != nil && (a.SessionList.Menu.WindowID == w.WindowID ||
 			(a.SessionList.Menu.WindowID == "" && a.SessionList.Menu.BelowAnchor && w.ownsPaneID(w.AnchorPaneID))) {
 			a.CloseSessionMenu()
-			hadOther = true
 		}
 		if a.Workspace.ProjectPickerOpen && (a.Workspace.ProjectPickerWindowID == w.WindowID ||
 			(a.Workspace.ProjectPickerWindowID == "" && w.ownsPaneID(w.AnchorPaneID))) {
 			a.Workspace.ProjectPickerOpen = false
 			a.Workspace.ProjectPickerWindowID = ""
 			a.Workspace.BumpProjectPicker()
-			hadOther = true
 		}
 		if a.Workspace.BranchMenuOpen && (a.Workspace.BranchMenuWindowID == w.WindowID ||
 			(a.Workspace.BranchMenuWindowID == "" && w.ownsPaneID(w.AnchorPaneID))) {
 			a.Workspace.BranchMenuOpen = false
 			a.Workspace.BranchMenuWindowID = ""
 			a.Workspace.BumpBranchMenu()
-			hadOther = true
 		}
 		if sw := a.PopoutWindowForPane(w.WindowID); sw != nil {
 			sw.Viewport.SelQuote.Dismiss()
 			if sw.Pane != nil && sw.Pane.Composer != nil {
-				if sw.Pane.Composer.Ac.Open || sw.Pane.Composer.QuotePreviewID != "" {
-					hadOther = true
+				if sw.Pane.Composer.Ac.Open {
+					sw.Pane.Composer.Ac.Open = false
+					sw.Pane.Composer.ComposerSignals().BumpAutocomplete()
 				}
-				sw.Pane.Composer.Ac.Open = false
-				sw.Pane.Composer.QuotePreviewID = ""
+				if sw.Pane.Composer.QuotePreviewID != "" {
+					sw.Pane.Composer.QuotePreviewID = ""
+					sw.Pane.Composer.ComposerSignals().BumpDraft()
+				}
 			}
 		}
 	}
 
 	w.dismissSelectionQuoteObservers()
-	w.NotifyOpen = false
+	w.SetNotifyOpen(false)
 	w.SetFileCandidates(nil)
 	w.EnvCard.CloseTransient()
 	w.EnvRuntime.CloseMenus()
@@ -158,22 +163,16 @@ func (w *WindowScope) CloseTransientPopovers() {
 		if ps == nil {
 			continue
 		}
-		if ps.HasTransientPopoverOpen() {
-			hadOther = true
-		}
 		ps.CloseTransientPopovers()
 	}
 	w.ClearAnchorPane()
-	w.SyncOverlaySignals()
+	w.RefreshPanePopoverState()
 	if a != nil {
 		if hadSidebarMenu || hadNotify {
 			a.SidebarSignals().BumpMenus()
 		}
 		if hadShortcuts {
 			a.SidebarSignals().BumpShortcuts()
-		}
-		if hadOther || w.Reactive == nil {
-			a.Signals.Notify(kit.DomainOverlays)
 		}
 	}
 }
@@ -302,110 +301,6 @@ func (w *WindowScope) SetFileCandidates(st *FileCandidatesMenuState) {
 	if w != nil {
 		setLazySignal(&w.FileCandidates, &w.fileCandidatesSig, st)
 	}
-}
-
-// OverlaySignals 惰性创建并返回本窗口专属的窗口级细粒度响应式信号集合（构建期零 Set 写入）。
-func (w *WindowScope) OverlaySignals() *OverlayReactiveSignals {
-	if w == nil {
-		return nil
-	}
-	if w.Reactive != nil {
-		return w.Reactive
-	}
-	ck := &w.CmdK
-	s := &OverlayReactiveSignals{
-		CmdKOpen:           ui.NewSignal(ck.Open),
-		CmdKQuery:          ui.NewSignal(ck.Query),
-		CmdKActive:         ui.NewSignal(ck.Active),
-		AnyPanePopoverOpen: ui.NewSignal(w.HasAnyPanePopoverOpen()),
-	}
-	w.Reactive = s
-	return s
-}
-
-// SyncAnyPanePopoverSignal 差量更新本窗口的窗格弹层汇总信号，驱动插件遮挡与主窗状态同步而不惊动无关浮层。
-func (w *WindowScope) SyncAnyPanePopoverSignal() {
-	if w == nil || w.Reactive == nil {
-		return
-	}
-	syncOverlaySignal(w.Reactive.AnyPanePopoverOpen, w.HasAnyPanePopoverOpen())
-}
-
-// SyncOverlaySignals 差量同步本窗口的全部窗口级信号与本窗口下属窗格信号，绝不惊动其他窗口。
-func (w *WindowScope) SyncOverlaySignals() {
-	if w == nil {
-		return
-	}
-	if w.Reactive != nil {
-		w.SyncCmdKSignals()
-		w.SyncAnyPanePopoverSignal()
-	}
-	for _, ps := range w.panes {
-		if ps != nil {
-			ps.SyncTransientComposerPopovers()
-		}
-	}
-}
-
-// SyncCmdKSignals 仅差量同步本窗口的 Cmd+K 快速命令面板细粒度信号。
-func (w *WindowScope) SyncCmdKSignals() {
-	if w == nil || w.Reactive == nil {
-		return
-	}
-	s, ck := w.Reactive, &w.CmdK
-	if !ck.Open {
-		syncOverlaySignal(s.CmdKOpen, false)
-	}
-	syncOverlaySignal(s.CmdKQuery, ck.Query)
-	syncOverlaySignal(s.CmdKActive, ck.Active)
-	if ck.Open {
-		syncOverlaySignal(s.CmdKOpen, true)
-	}
-}
-
-// BindOverlaysDomainBridge 在本窗口常驻根作用域绑定专属粗→细差量桥接，并在卸载时自动释放。
-func (w *WindowScope) BindOverlaysDomainBridge() {
-	if w == nil || w.app == nil {
-		return
-	}
-	c := ui.Current()
-	w.BindContext(c)
-	if w.domainBridgeOwner == c {
-		return
-	}
-	w.domainBridgeOwner = c
-	ui.OnCleanup(func() {
-		if w.domainBridgeOwner == c {
-			w.domainBridgeOwner = nil
-		}
-	})
-	w.watchOverlaysDomainBridge()
-}
-
-// WatchOverlaysDomainBridge 在独立挂载测试/子视图未走窗口根桥接时，为本窗口建立随组件释放的差量桥。
-func (w *WindowScope) WatchOverlaysDomainBridge() {
-	if w == nil || w.app == nil {
-		return
-	}
-	if w.domainBridgeOwner != ui.Current() {
-		w.watchOverlaysDomainBridge()
-	}
-}
-
-func (w *WindowScope) watchOverlaysDomainBridge() {
-	_ = w.OverlaySignals()
-	a := w.app
-	firstSync := true
-	ui.Watch(func() uint64 {
-		return a.Signals.Watch(kit.DomainOverlays)
-	}, func(_, _ uint64) {
-		// 因为 ui.Watch 挂载时同步执行 apply，初值已由 OverlaySignals 创建，所以跳过首帧写入。
-		if firstSync {
-			firstSync = false
-			return
-		}
-		w.SyncOverlaySignals()
-	})
 }
 
 // SessionReactiveSignals 透传 state/workflow 单会话细粒度响应式信号类型。

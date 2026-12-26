@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
@@ -377,14 +376,12 @@ func TestSessionSwitchSameSessionAnimationsIntact(t *testing.T) {
 		ExpiresAt: time.Now().Add(5 * time.Minute),
 	}}
 	h.app.BumpApprovals()
-	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 	if !h.tester.HasText(aprTitle) {
 		t.Fatalf("同一会话内审批卡应正常弹出显示，画面=%q", h.tester.Texts())
 	}
 	h.app.AgentRuntime.Approvals = nil
 	h.app.BumpApprovals()
-	h.app.Signals.Notify(kit.DomainOverlays)
 	h.tester.Frame()
 	h.tester.Frame()
 	if !cp.EnsureApprovalExiting().Peek() {
@@ -404,7 +401,6 @@ func TestSessionSwitchSameSessionAnimationsIntact(t *testing.T) {
 	})
 	h.app.SessionSignal(sid).BumpTodo()
 	h.app.SessionSignal(sid).BumpMessages()
-	h.app.Signals.Notify(kit.DomainOverlays)
 	h.tester.Frame()
 	h.tester.Frame()
 	h.tester.Frame()
