@@ -27,7 +27,7 @@ func TestResolveSessionPermissionTakesStricterLaunchMode(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &state.App{
-				Prefs:    state.Preferences{PermissionMode: tc.global},
+				Prefs:    state.NewPrefsStore(state.Preferences{PermissionMode: tc.global}),
 				Sessions: []session.Summary{{ID: "member", PermissionMode: tc.launch}},
 			}
 			if got := ResolveSessionPermission(a, "member").Mode; got != tc.want {
@@ -38,7 +38,7 @@ func TestResolveSessionPermissionTakesStricterLaunchMode(t *testing.T) {
 
 	// 单对话显式覆写（如计划批准后提到 auto）也越不过启动时给的 ask 上限。
 	a := &state.App{
-		Prefs:    state.Preferences{PermissionMode: "ask"},
+		Prefs:    state.NewPrefsStore(state.Preferences{PermissionMode: "ask"}),
 		Sessions: []session.Summary{{ID: "member", PermissionMode: "ask"}},
 	}
 	a.AgentRuntime.Workflow.BeginSessionPermChange("member", approval.PermissionAuto, false)
@@ -58,7 +58,7 @@ func TestSubsessionInheritsParentBypassMode(t *testing.T) {
 	})
 	a := &state.App{
 		RT:    rt,
-		Prefs: state.Preferences{PermissionMode: string(approval.PermissionAuto)},
+		Prefs: state.NewPrefsStore(state.Preferences{PermissionMode: string(approval.PermissionAuto)}),
 		Sessions: []session.Summary{
 			{ID: "parent", Title: "Parent"},
 			{ID: "child-inherit", ParentSessionID: "parent", Owner: "subagents"},
@@ -105,7 +105,7 @@ func TestSetSessionPermissionAsyncDefersUpgradeChoiceUntilSaved(t *testing.T) {
 
 	a := &state.App{
 		RT:       rt,
-		Prefs:    state.Preferences{PermissionMode: string(approval.PermissionAsk)},
+		Prefs:    state.NewPrefsStore(state.Preferences{PermissionMode: string(approval.PermissionAsk)}),
 		Sessions: []session.Summary{created},
 	}
 	a.AgentRuntime.Workflow.HydrateSessionPerm(created.ID, approval.PermissionAsk, 0)

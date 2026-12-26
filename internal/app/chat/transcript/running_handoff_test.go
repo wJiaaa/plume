@@ -246,7 +246,7 @@ func TestWaitingHandoffReduceMotionAndSplicedTailTopGap(t *testing.T) {
 	// 2. ReduceMotion=on 时切正文不挂载淡出浮层，直接瞬切。
 	now := time.Unix(1_700_000_000, 0)
 	a := &state.App{CurrentID: "sess-handoff-red"}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	u2 := &state.ChatMessage{Id: 11, Seq: 0, Mine: true, Text: "你好", Done: true, CreatedAt: now}
 	r2 := &state.ChatMessage{Id: 12, Seq: 1, Mine: false, Done: false, CreatedAt: now, StartedAt: now}
 	sv := &state.SessionView{Id: "sess-handoff-red", Messages: []*state.ChatMessage{u2, r2}, Cancel: func() {}}
@@ -286,7 +286,7 @@ func TestWaitingHandoffReduceMotionAndSplicedTailTopGap(t *testing.T) {
 func TestReplyEntranceSpringAfterThinkingWithoutHandoff(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	a := &state.App{CurrentID: "sess-reply-spring-no-handoff"}
-	a.Prefs.ShowThinking = true
+	a.Prefs.SetShowThinking(true)
 	user := &state.ChatMessage{Id: 21, Seq: 0, Mine: true, Text: "分析下架构", Done: true, CreatedAt: now}
 	reply := &state.ChatMessage{
 		Id: 22, Seq: 1, Mine: false, Done: false,

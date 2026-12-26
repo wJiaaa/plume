@@ -241,7 +241,7 @@ func newTestUpdaterApp(t *testing.T, adapter state.AppUpdater) (*state.App, func
 	var queue []func()
 	app := &state.App{
 		DataDir: t.TempDir(),
-		Prefs:   state.DefaultPreferences(),
+		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 		RT: state.NewRuntime(state.RuntimeOptions{
 			Dispatch: func(fn func()) {
 				mu.Lock()

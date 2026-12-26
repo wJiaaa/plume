@@ -37,7 +37,7 @@ func (a *view) buildModelMenuFor(win *state.WindowScope, ps *state.PaneScope) {
 }
 
 func (a *view) effectiveStarredFor(targetSID string) []string {
-	starred := a.app.Prefs.StarredModels
+	starred := a.app.Prefs.StarredModels()
 	if cwd := a.app.SessionCWD(targetSID); cwd != "" && a.app.ProjectModelOverrideFor != nil {
 		if eff := a.app.ProjectModelOverrideFor(cwd); eff.HasFavoriteModels {
 			return eff.FavoriteModels

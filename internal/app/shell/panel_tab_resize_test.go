@@ -38,7 +38,7 @@ func setupGroupWithLongProjectAnd4Tabs(t *testing.T, prof chromeTestProfile, red
 
 	h = newHarness(t)
 	h.app.platformOS = prof.goos
-	h.app.Prefs.ReduceMotion = reduceMotion
+	h.app.Prefs.SetReduceMotion(reduceMotion)
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(prof.bar)
 	h.tester.Resize(1240, 760)
@@ -196,7 +196,7 @@ func dragPanelResizerByStep(t *testing.T, h *harness, m locales.Messages, ctx, n
 	if sc == nil {
 		t.Fatalf("%s: 缺少 PanelScope", ctx)
 	}
-	h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{sc.Key: {Width: startW}}
+	h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{sc.Key: {Width: startW}})
 	h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
 	h.settle()
 
@@ -398,7 +398,7 @@ func checkActiveTabPinnedWhileResizing(t *testing.T, profiles ...chromeTestProfi
 
 					// 拖窗口边（1240 -> 1000 -> 1240），每帧 7px 和 1px（取 1px 验证慢拖，避免 Windows 上下堆叠切换帧误报宽度单帧差）。
 					if sc := h.app.PanelScope(); sc != nil {
-						h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{sc.Key: {Width: startW}}
+						h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{sc.Key: {Width: startW}})
 					}
 					h.tester.Resize(1240, 760)
 					h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
@@ -448,7 +448,7 @@ func checkActiveTabPinnedWhileResizing(t *testing.T, profiles ...chromeTestProfi
 
 					// 拖侧栏（向右拖宽侧栏让面板变窄，再拖回），每帧 7px 和 1px。
 					if sc := h.app.PanelScope(); sc != nil {
-						h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{sc.Key: {Width: startW}}
+						h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{sc.Key: {Width: startW}})
 					}
 					h.tester.Resize(1240, 760)
 					h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
@@ -521,7 +521,7 @@ func setupMacAudibleInlineTab(t *testing.T, dark bool) (*harness, []string, *int
 
 	h := newHarness(t)
 	h.app.platformOS = prof.goos
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	if dark {
 		appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, mygo.ThemeDark)
 		h.tester.SetDark(true)
@@ -739,7 +739,7 @@ func TestDumpChrome4Fix3Screenshots(t *testing.T) {
 		defW, minW, _ := panelframe.PanelWidthFor(&h.app.panels.frame, 1240, kit.SidebarDefaultWidth, winProf.rightZone)
 		startW := max(defW, minW+100)
 		if sc := h.app.PanelScope(); sc != nil {
-			h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{sc.Key: {Width: startW}}
+			h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{sc.Key: {Width: startW}})
 		}
 		h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
 		h.settle()
@@ -853,7 +853,7 @@ func TestTabWidthStableAcrossPanelSlide(t *testing.T) {
 		for _, page := range []string{"chat", "group"} {
 			t.Run(prof.name+"/"+page, func(t *testing.T) {
 				h, chat1, _, groupName := setupChromeHarness(t, prof)
-				h.app.Prefs.ReduceMotion = "off"
+				h.app.Prefs.SetReduceMotion("off")
 				h.app.SidebarOpen = true
 				h.tester.Resize(1240, 760)
 				h.notifyAll()
@@ -1011,7 +1011,7 @@ func checkDragFramesNoLateFrame(t *testing.T, profiles ...chromeTestProfile) {
 				name := prof.name + "/" + page + "/" + pState
 				t.Run(name, func(t *testing.T) {
 					h, chat1, _, groupName := setupChromeHarness(t, prof)
-					h.app.Prefs.ReduceMotion = "off"
+					h.app.Prefs.SetReduceMotion("off")
 					h.app.SidebarOpen = true
 					h.tester.Resize(1240, 760)
 					h.notifyAll()
@@ -1159,7 +1159,7 @@ func checkDragFramesNoLateFrame(t *testing.T, profiles ...chromeTestProfile) {
 			t.Run(prof.name, func(t *testing.T) {
 				h := newHarness(t)
 				h.app.platformOS = prof.goos
-				h.app.Prefs.ReduceMotion = "off"
+				h.app.Prefs.SetReduceMotion("off")
 				h.tester.SetLocale("zh-Hans")
 				h.tester.SetTitleBar(prof.bar)
 				h.tester.Resize(1240, 760)
@@ -1328,7 +1328,7 @@ func TestWelcomeBannersHeightAndDragFrames(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _, _, _ := setupChromeHarness(t, mainChromeProfiles[0])
-			h.app.Prefs.ReduceMotion = "off"
+			h.app.Prefs.SetReduceMotion("off")
 			h.app.SidebarOpen = true
 			h.tester.Resize(1240, 760)
 			h.app.AgentRuntime.LeaveExtensions()
@@ -1408,7 +1408,7 @@ func TestWelcomeBannersHeightAndDragFrames(t *testing.T) {
 func TestMarketFiltersNoLateFrameWhileResizing(t *testing.T) {
 	m := locales.In("zh-Hans")
 	h, _, _, _ := setupChromeHarness(t, mainChromeProfiles[0])
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.app.SidebarOpen = true
 	hub := &h.app.AgentRuntime.ExtensionsHub
 	hub.EnsureInit()

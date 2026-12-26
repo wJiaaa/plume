@@ -20,9 +20,10 @@ import (
 )
 
 type addMenuOverlayKey struct {
-	open     bool
-	anchorID uint64
-	locale   string
+	open       bool
+	anchorID   uint64
+	locale     string
+	catalogSig string
 }
 
 func (c *Controller) flushPendingPanelHeaderActions() {
@@ -324,7 +325,12 @@ func (c *Controller) buildPanelAddMenu() {
 		if c.addBtnHandle.Valid() {
 			anchorID = c.addBtnHandle.ID()
 		}
-		return addMenuOverlayKey{open: true, anchorID: anchorID, locale: locales.ActiveLocale()}
+		return addMenuOverlayKey{
+			open:       true,
+			anchorID:   anchorID,
+			locale:     locales.ActiveLocale(),
+			catalogSig: c.startCatalogSignature(c.currentPanelSessionID()),
+		}
 	}, func(k addMenuOverlayKey) {
 		if !k.open {
 			return
@@ -334,7 +340,10 @@ func (c *Controller) buildPanelAddMenu() {
 }
 
 func (c *Controller) buildPanelAddMenuPopover(m locales.Messages) {
-	entries := c.availablePanelCatalog(c.currentPanelSessionID(), m)
+	// 外层 addMenuOverlayKey 已追踪目录签名与当前会话，此处构建体快照读取显式 Untrack。
+	entries := ui.Untrack(func() []panelCatalogEntry {
+		return c.availablePanelCatalog(c.currentPanelSessionID(), m)
+	})
 	enabled := make([]bool, len(entries))
 	enabledIdx := make([]int, 0, len(entries))
 	for i, entry := range entries {

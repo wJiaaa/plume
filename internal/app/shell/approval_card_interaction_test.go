@@ -170,11 +170,11 @@ func TestApprovalCardQueuedMoreRolls(t *testing.T) {
 			h := newHarness(t)
 			m := locales.In("zh-Hans")
 			if dumpTheme() == "dark" {
-				h.app.Prefs.Theme = "dark"
+				h.app.Prefs.SetTheme("dark")
 				h.tester.SetDark(true)
 			}
 			if reduced {
-				h.app.Prefs.ReduceMotion = "on"
+				h.app.Prefs.SetReduceMotion("on")
 			}
 			sess, err := h.app.RT.Data.Store.Create(context.Background())
 			if err != nil {

@@ -86,7 +86,7 @@ func (a *view) buildMarkdownFileMenu(menu *ui.Menu, ref state.WorkspaceFileRef, 
 			addDefault := func(parent *ui.Menu) {
 				parent.Item(defaultLabel).OnClick(func() { a.app.OpenLocalPath(ref.AbsPath) })
 			}
-			if !filelink.BuildEditorMenu(menu, ref, msgs, a.app.Prefs.PreferredEditor, a.app.PushToast, addDefault) {
+			if !filelink.BuildEditorMenu(menu, ref, msgs, ui.Untrack(a.app.Prefs.PreferredEditor), a.app.PushToast, addDefault) {
 				addDefault(menu)
 			}
 		}

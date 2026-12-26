@@ -46,7 +46,7 @@ func newSplitE2EHarness(t *testing.T) *harness {
 	t.Helper()
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.tester.SetLocale("zh-Hans")
 	h.tester.Resize(1600, 900)
 	h.settle()
@@ -411,15 +411,14 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 	}
 	activeBeforeDisable := h.app.CurrentID
 
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecPlugins
+	h.app.OpenSettings(state.SecPlugins)
 	h.app.Signals.Notify()
 	h.settle()
 	if h.tester.HasText(m.SplitPluginName()) {
 		t.Fatalf("设置 › 插件页不应再列出已内建的 %q，画面=%q", m.SplitPluginName(), h.tester.Texts())
 	}
 
-	h.app.Settings.SettingsSection = state.SecGeneral
+	h.app.OpenSettings(state.SecGeneral)
 	h.app.Signals.Notify()
 	h.settle()
 	h.tester.Scroll(ui.Point{X: 600, Y: 400}, 0, 360)
@@ -449,7 +448,7 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 		t.Fatalf("关闭分屏总开关应优雅收拢回当前激活单屏 %q: split=%v cur=%q primary=%q",
 			activeBeforeDisable, h.app.Composer.Panes.IsSplit(), h.app.CurrentID, h.app.Composer.Panes.Primary.SessionID)
 	}
-	h.app.Settings.SettingsOpen = false
+	h.app.CloseSettings()
 	h.app.Signals.Notify()
 	h.settle()
 	if _, found := h.tester.Find(m.SplitDividerLabel()); found {
@@ -464,7 +463,7 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 		t.Fatal("重新启用分屏开关后应能经菜单正常再开双屏")
 	}
 	for _, rm := range []string{"on", "off"} {
-		h.app.Prefs.ReduceMotion = rm
+		h.app.Prefs.SetReduceMotion(rm)
 		appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, mygo.ThemeDark)
 		h.tester.SetDark(true)
 		for range 8 {
@@ -518,7 +517,7 @@ func TestSmokeSplitSeamDraftsDividerAndPanelGeometry(t *testing.T) {
 		t.Fatalf("分屏激活窗格执行 /commands 应打开命令设置并清空该窗格输入: settingsOpen=%v input=%q",
 			h.app.Settings.SettingsOpen, h.app.Composer.Panes.Secondary.Composer.Input)
 	}
-	h.app.Settings.SettingsOpen = false
+	h.app.CloseSettings()
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -581,8 +580,8 @@ func TestSmokeSplitSeamDraftsDividerAndPanelGeometry(t *testing.T) {
 		t.Errorf("宽舞台向右拖拽 +100px 应明显增大左屏并更新内存比例: share=%v before=%v after=%v",
 			h.app.ChatSplit.Share, wideLeftBefore, h.app.Composer.Panes.Primary.PaneRect.W)
 	}
-	if h.app.Prefs.ChatSplitRatio != 0 {
-		t.Errorf("对齐 Electron：拖拽比例仅驻留内存，不应写入 Prefs.ChatSplitRatio，实际=%v", h.app.Prefs.ChatSplitRatio)
+	if h.app.Prefs.ChatSplitRatio() != 0 {
+		t.Errorf("对齐 Electron：拖拽比例仅驻留内存，不应写入 Prefs.ChatSplitRatio，实际=%v", h.app.Prefs.ChatSplitRatio())
 	}
 
 	// 3. 关闭非焦点左屏 s1 后退回单屏 s2：单屏主输入框应无缝继承 s2 的未发草稿，且内存比例复位 0.5。

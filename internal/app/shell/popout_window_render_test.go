@@ -128,8 +128,7 @@ func t1CountColorPixels(img *image.RGBA, match func(color.RGBA) bool) int {
 func TestLightboxOpenThenToggleReduceMotionSnapsNextActions(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: false})
-	h.app.Prefs.ReduceMotion = "off"
-	h.app.SyncSettingsSignals()
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.Frame()
 
 	redPath := t1SaveSolidMedia(t, &h.app.App, "red.png", color.RGBA{R: 225, G: 40, B: 40, A: 255})
@@ -161,8 +160,7 @@ func TestLightboxOpenThenToggleReduceMotionSnapsNextActions(t *testing.T) {
 	})
 
 	// 2. 灯箱已打开状态下热切减弱动效：下一次缩放、翻页与关闭均必须走瞬切路径。
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.SyncSettingsSignals()
+	h.app.Prefs.SetReduceMotion("on")
 	h.app.Signals.Notify(kit.DomainLayout)
 	h.tester.Frame()
 
@@ -192,8 +190,7 @@ func TestLightboxOpenThenToggleReduceMotionSnapsNextActions(t *testing.T) {
 	}
 
 	// 2c. 再以系统级 ReduceMotion 偏好验证关闭灯箱首帧瞬离，无飞行退场残影。
-	h.app.Prefs.ReduceMotion = "auto"
-	h.app.SyncSettingsSignals()
+	h.app.Prefs.SetReduceMotion("auto")
 	h.app.Signals.Notify(kit.DomainLayout)
 	h.tester.SetReduceMotion(true)
 	h.tester.Frame()

@@ -106,7 +106,7 @@ func TestAskCardCheckZoomFadeAndFixedSlot(t *testing.T) {
 			}
 			h, sess, _ := setupSwapSession(t, true)
 			if reduced {
-				h.app.Prefs.ReduceMotion = "on"
+				h.app.Prefs.SetReduceMotion("on")
 			}
 			opts := []workflow.AskOption{
 				{Label: longLabel, Description: longDesc},
@@ -438,7 +438,7 @@ func TestAskCardKeycapPressTimingAndMappings(t *testing.T) {
 		}
 
 		// 减少动效时重复按已选数字键无键帽按下态。
-		h.app.Prefs.ReduceMotion = "on"
+		h.app.Prefs.SetReduceMotion("on")
 		h.app.Signals.Notify()
 		h.settle()
 		btn, _ := h.tester.AccessByRole(ui.RoleButton, "乙")

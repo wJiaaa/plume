@@ -116,7 +116,7 @@ func (a *view) buildMermaidBlock(cb *markdown.CodeBlockView, pal ui.Reader[theme
 		ui.DynamicOn(keyMemo.Get, func(mk mermaidBlockKey) {
 			curP := pal.Peek()
 			if mk.animating {
-				curP = a.quantizedAnimPalette(curP)
+				curP = ui.Untrack(func() theme.Palette { return a.quantizedAnimPalette(curP) })
 			}
 			if a.renderPluginCodeBlock(cb, msgID, sessionID, paneID, strings.TrimSuffix(mk.code, "\n")) {
 				return
@@ -191,7 +191,6 @@ func (a *view) buildNativeUIBlock(
 
 	// 外层仅按「是否启用、语言」重建；流式写作中、闭合、拿到落库序号与存档恢复全程复用同一 RenderLive 与 BlockState。
 	outerMemo := ui.NewMemo(func() nativeUIOuterKey {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
 		_ = a.app.Signals.Watch(kit.DomainPlugins)
 		return nativeUIOuterKey{
 			enabled: a.app.NativeUIEnabled() && kind != KindThinking,

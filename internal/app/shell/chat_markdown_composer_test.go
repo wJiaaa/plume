@@ -46,24 +46,24 @@ func TestBodyMarkdownFontSizeIsInterfacePlusOneAndWideChatScalesWithWindow(t *te
 		t.Fatalf("助手回复与用户气泡的行内代码样式应统一遵循阅读排版：%v %v", th.CodeBackground, bth.CodeBackground)
 	}
 
-	h.app.Prefs.FontSize = 16
+	h.app.Prefs.SetFontSize(16)
 	th16 := chatmd.ReplyMarkdownTheme(&h.app.App, p)
 	if th16.FontSize != 16 || th16.CodeSize != th.CodeSize || th16.BlockSpacing != th.BlockSpacing {
 		t.Fatalf("正文调至 16 时行内代码和段距应同比缩放：%v %v %v", th16.FontSize, th16.CodeSize, th16.BlockSpacing)
 	}
-	h.app.Prefs.CodeFontSize = 13
+	h.app.Prefs.SetCodeFontSize(13)
 	custom := chatmd.ReplyMarkdownTheme(&h.app.App, p)
 	if custom.Em(custom.CodeSize) != 13 {
 		t.Fatalf("显式选择代码字号 13 应覆盖随正文缩放的默认值，实际 %v", custom.Em(custom.CodeSize))
 	}
 
 	// 宽档固定为 1120px（与 95f1c993 基线一致），且侧栏开合不改目标列宽。
-	h.app.Prefs.WideChat = false
+	h.app.Prefs.SetWideChat(false)
 	h.app.MainWindow().LastWinW = 1600
 	if got := h.app.ChatMaxWidth(); got != kit.ContentMaxWidth {
 		t.Fatalf("标准档应固定 864，got=%v", got)
 	}
-	h.app.Prefs.WideChat = true
+	h.app.Prefs.SetWideChat(true)
 	if got := h.app.ChatMaxWidth(); got != kit.ContentWideMaxWidth {
 		t.Fatalf("宽档应固定 1120，got=%v", got)
 	}

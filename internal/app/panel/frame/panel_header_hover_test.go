@@ -99,7 +99,7 @@ func newPanelHeaderHoverTester(t *testing.T, dark, reduced bool) (*ui.Tester, *s
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-tab-hover",
-		Prefs:     state.Preferences{PanelWidth: 360},
+		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 360}),
 		Sessions:  []session.Summary{{ID: "sess-tab-hover", Title: "悬停测试"}},
 	}
 	h := &Host{PopoutPanelTab: func(int) {}}

@@ -75,8 +75,7 @@ func TestThemeSmoothOklabTransitionAndReversal(t *testing.T) {
 	}
 
 	// 3. 打开设置弹窗后切深色：验证弹窗卡片外框（shell）与内部卡片（card）同步迅速变暗，无滞后撕裂，且 240ms 内精准落定。
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecAppearance
+	h.app.OpenSettings(state.SecAppearance)
 	h.notifyAll()
 	h.settle()
 	presetRect, ok := h.tester.Find("配色预设")
@@ -111,8 +110,7 @@ func TestThemeSmoothOklabTransitionAndReversal(t *testing.T) {
 
 func TestThemeReduceMotionInstantSnap(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.SyncSettingsSignals()
+	h.app.Prefs.SetReduceMotion("on")
 	h.tester.SetDark(false)
 	h.settle()
 

@@ -227,7 +227,7 @@ func TestOTADeltaPipelineEndToEndResumeFallbackRetryAndRelaunch(t *testing.T) {
 	newTestApp := func(workSub string, inst ota.Installer, onRelaunch func()) (*state.App, *sync.Mutex) {
 		var mu sync.Mutex
 		app := &state.App{
-			Prefs: state.DefaultPreferences(),
+			Prefs: state.NewPrefsStore(state.DefaultPreferences()),
 			RT: state.NewRuntime(state.RuntimeOptions{
 				Dispatch: func(fn func()) {
 					mu.Lock()

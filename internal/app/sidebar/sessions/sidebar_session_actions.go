@@ -442,7 +442,7 @@ func (a *view) applyArchiveTransition(change session.ArchiveChange) {
 		// 归档不取消正在运行的当前轮（允许后台轮次自然收尾落库），仅对父会话及直接子会话结清未读来信与广播归档事件。
 		ids := append(a.collectDirectTreeIDs(id), change.ChildIDs...)
 		a.applyArchivedLocalForIDs(ids, wasArchived)
-		if !wasArchived && projID != "" && a.app.Prefs.CollapseProjectOnArchive {
+		if !wasArchived && projID != "" && a.app.Prefs.CollapseProjectOnArchive() {
 			hasRemaining := false
 			for _, item := range a.app.Sessions {
 				if item.ProjectID == projID && !item.Archived {
@@ -472,7 +472,8 @@ func (a *view) applyArchiveTransition(change session.ArchiveChange) {
 	} else if wasArchived {
 		a.notifySessionUnarchivedIfUnwired(id)
 	}
-	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainSettings, kit.DomainOverlays)
+	a.app.Settings.BumpArchivedRev()
+	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainOverlays)
 }
 
 // ApplyCommittedArchive 在主线程复用归档生命周期，不重复写入已由插件提交的会话。

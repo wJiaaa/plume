@@ -42,6 +42,13 @@ func (a *app) computeStageWidth(winW, curSidebarW, curPanelW, leftInset float32)
 // syncStageGeometryForCurrentSession 在切会话恢复右侧面板状态后同步算出目标会话终态舞台宽度与主对话列宽，
 // 确保第 1 帧渲染时中栏消息流、悬浮输入框与右侧面板一步到位对齐，无次帧水平跳动。
 func (a *app) syncStageGeometryForCurrentSession() {
+	ui.Untrack(func() struct{} {
+		a.syncStageGeometryForCurrentSessionUntracked()
+		return struct{}{}
+	})
+}
+
+func (a *app) syncStageGeometryForCurrentSessionUntracked() {
 	mainWin := a.MainWindow()
 	winW := mainWin.LastWinW
 	if winW <= 0 || a.Composer.Panes.IsSplit() {
@@ -147,7 +154,7 @@ func (a *app) buildTopTitleContent(palRes ui.Reader[theme.Palette], tk topTitleK
 		}
 		a.sessions.BuildChatTitleControl()
 		ui.Spacer().Style(s.MinWidth(4))
-		a.buildMainSessionToolbar(palRes, judgeW)
+		a.buildMainSessionToolbar(palRes, tk.isWS, tk.wsCWD, judgeW)
 		return
 	}
 	ui.Spacer()

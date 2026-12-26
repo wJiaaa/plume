@@ -22,7 +22,6 @@ func TestAlwaysAllowOwnerUsesRealPluginCatalogName(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h.app.SyncSettingsSignals()
 	h.app.OpenSettings(state.SecGeneral)
 	h.settle()
 

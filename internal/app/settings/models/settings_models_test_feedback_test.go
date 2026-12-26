@@ -94,7 +94,7 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 	a := &state.App{
 		RT:      &state.Runtime{},
 		DataDir: dataDir,
-		Prefs:   state.DefaultPreferences(),
+		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 		Providers: []llm.ProviderConfig{{
 			ID:      provID,
 			Name:    "Acme",
@@ -248,7 +248,7 @@ func TestRegularProviderFailureFeedbackBannerToastAndModelTestCancel(t *testing.
 
 	a := &state.App{
 		DataDir: dataDir,
-		Prefs:   state.DefaultPreferences(),
+		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 		Providers: []llm.ProviderConfig{{
 			ID:      "custom",
 			Name:    "Custom",
@@ -381,14 +381,14 @@ func TestManagedProviderBrandDoesNotVoteByModels(t *testing.T) {
 
 	a := &state.App{
 		DataDir:         t.TempDir(),
-		Prefs:           state.DefaultPreferences(),
+		Prefs:           state.NewPrefsStore(state.DefaultPreferences()),
 		PluginProviders: []llm.ProviderConfig{magpieProv},
 		RT:              &state.Runtime{},
 	}
 	a.Settings.SettingsOpen = true
 	a.Settings.SettingsSection = state.SecModels
 	a.Settings.SettingsModels.SelectedID = "magpie"
-	a.Prefs.Model = "magpie/china-magpie/group/deepseek"
+	a.Prefs.SetModel("magpie/china-magpie/group/deepseek")
 	setproviders.RebuildModels(a, &setproviders.Host{})
 
 	p := theme.Compute(true, theme.AccentBlue, 0.5)

@@ -146,7 +146,7 @@ func TestEffortTriggerOrderSliderHelpAndPersistence(t *testing.T) {
 	// 清除空白页临时档位与继承记忆后修改全局偏好，滑杆状态应同步对齐。
 	h.app.Composer.DraftThinkingEffort = ""
 	h.app.LastChosenThinkingEffort = ""
-	h.app.Prefs.ThinkingEffort = string(llm.ThinkingLow)
+	h.app.Prefs.SetThinkingEffort(string(llm.ThinkingLow))
 	h.notifyAll()
 	h.tester.Frame()
 	h.settle()

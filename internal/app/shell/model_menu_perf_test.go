@@ -337,12 +337,10 @@ func TestFoldedUserBubbleGPUFadeAndExpand(t *testing.T) {
 			h := newHarness(t)
 			h.tester.SetDark(dark)
 			if dark {
-				h.app.Prefs.Theme = "dark"
+				h.app.Prefs.SetTheme("dark")
 			} else {
-				h.app.Prefs.Theme = "light"
+				h.app.Prefs.SetTheme("light")
 			}
-			h.app.SyncSettingsSignals()
-			h.app.Signals.Notify(kit.DomainSettings)
 			now := time.Now().UnixMilli()
 			s := seedTestSession(t, h, "折叠气泡验证", []llm.Message{
 				{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: longBody}}, Timestamp: now - 1000},

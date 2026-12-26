@@ -78,7 +78,7 @@ func b3NewGroupTester(t *testing.T, groupKey string, initMembers []state.ToolGro
 	}
 	a := &state.App{}
 	if reduced {
-		a.Prefs = state.Preferences{ReduceMotion: "on"}
+		a.Prefs.Load(state.Preferences{ReduceMotion: "on"})
 	}
 	sv := &state.SessionView{GroupExpanded: map[string]bool{groupKey: true}}
 	sig := ui.NewSignalFunc(initMembers, nil)

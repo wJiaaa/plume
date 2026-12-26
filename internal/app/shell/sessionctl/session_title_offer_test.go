@@ -24,7 +24,7 @@ func newTitleOfferTestApp(offer *session.TitleOffer) *state.App {
 		}
 	}
 	a := &state.App{
-		Prefs: state.DefaultPreferences(),
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
 		Sessions: []session.Summary{
 			{
 				ID:           "s-1",

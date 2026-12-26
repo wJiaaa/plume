@@ -444,7 +444,7 @@ func TestSessionWindowHeaderRendersPluginToolbarSlotAndModeAppearance(t *testing
 		Sessions: []session.Summary{
 			{ID: "s-pop", Title: "独立窗会话", MessageCount: 1},
 		},
-		Prefs: state.Preferences{
+		Prefs: state.NewPrefsStore(state.Preferences{
 			LightAccentColor: "#1F9D6B",
 			DarkAccentColor:  "#3ECF8E",
 			LightUIFont:      "SF Pro Text",
@@ -452,7 +452,7 @@ func TestSessionWindowHeaderRendersPluginToolbarSlotAndModeAppearance(t *testing
 			LightContrast:    &lightContrast,
 			DarkContrast:     &darkContrast,
 			ReduceMotion:     "on",
-		},
+		}),
 	}
 	h := &Host{
 		WindowChromeHost: WindowChromeHost{

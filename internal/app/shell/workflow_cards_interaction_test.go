@@ -364,7 +364,7 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 			{Id: 2, Seq: 1, Mine: false, Thinking: thinkChoiceMD, ThinkingOpen: true, Text: "分析完成。", Done: true},
 		},
 	}
-	h.app.Prefs.ShowThinking = true
+	h.app.Prefs.SetShowThinking(true)
 	h.app.Views[sess.ID] = view
 	h.app.CurrentID = sess.ID
 	h.app.Signals.Notify()

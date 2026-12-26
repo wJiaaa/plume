@@ -33,7 +33,7 @@ func setupPlan07AcceptanceHarness(t *testing.T) (*harness, *pluginruntime.Runtim
 	t.Helper()
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 
 	pluginRT := pluginruntime.NewWithOptions(h.app.DataDir, h.app.RT.Dispatch, func(id string) bool {
 		return h.app.RT.Config().IsPluginEnabled(id, true)
@@ -206,10 +206,9 @@ func TestStartPaneItemFilePreviewSessionAndSlotRouting(t *testing.T) {
 	if !h.tester.HasText("审阅简报") {
 		t.Fatalf("真实 startpane 浅色主题下应渲染 StartPaneItem，texts=%q", h.tester.Texts())
 	}
-	h.app.Prefs.Theme = "dark"
+	h.app.Prefs.SetTheme("dark")
 	h.tester.SetDark(true)
-	h.app.SyncSettingsSignals()
-	h.app.Signals.Notify(kit.DomainSettings, kit.DomainPanel)
+	h.app.Signals.Notify(kit.DomainPanel)
 	h.settle()
 	if !h.tester.HasText("审阅简报") {
 		t.Fatalf("真实 startpane 暗色主题下应持续渲染 StartPaneItem，texts=%q", h.tester.Texts())
@@ -283,10 +282,8 @@ func TestStartPaneItemFilePreviewSessionAndSlotRouting(t *testing.T) {
 	h.applyUntil("StartPaneItem TargetSessionID 路由打开目标会话", func() bool {
 		return h.app.CurrentID == s2.ID
 	})
-	h.app.Prefs.Theme = "light"
+	h.app.Prefs.SetTheme("light")
 	h.tester.SetDark(false)
-	h.app.SyncSettingsSignals()
-	h.app.Signals.Notify(kit.DomainSettings)
 	h.settle()
 	assertTesterDiagnosticsClean(t, h.tester)
 }

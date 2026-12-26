@@ -226,8 +226,8 @@ func TestListRowDragReordersWithinGroupFrameByFrame(t *testing.T) {
 }
 
 func TestListRowStatusTooltipFollowsLiveLocale(t *testing.T) {
-	a := &state.App{Prefs: state.DefaultPreferences()}
-	a.Prefs.ReduceMotion = "on"
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a.Prefs.SetReduceMotion("on")
 	rootBuilds := 0
 	tt := ui.NewTester(func() {
 		rootBuilds++

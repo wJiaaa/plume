@@ -496,7 +496,7 @@ func (a *view) buildSessionHoverCard(
 			if !ok {
 				return
 			}
-			a.renderSessionHoverCardBody(summary, c.Now(), locales.In(k.locale), inkFaint)
+			a.renderSessionHoverCardBody(summary, k.projectStr, c.Now(), locales.In(k.locale), inkFaint)
 		})
 	})
 }

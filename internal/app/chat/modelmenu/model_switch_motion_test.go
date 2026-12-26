@@ -47,7 +47,7 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 		CurrentID: "s-model-switch",
 		ModelIdx:  0,
 	}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.EnsurePanes()
 	a.Composer.Panes.Primary.SessionID = "s-model-switch"
 
@@ -155,8 +155,7 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 	}
 
 	// 3. 验证 ReduceMotion 下瞬时切换无等待（菜单亦 0 帧瞬消、占位区当帧即 100% 干净）。
-	a.Prefs.ReduceMotion = "on"
-	a.SyncSettingsSignals()
+	a.Prefs.SetReduceMotion("on")
 	if err := tester.Click("gpt-6-astra"); err != nil {
 		t.Fatalf("ReduceMotion 下打开菜单失败：%v", err)
 	}
@@ -197,7 +196,7 @@ func TestModelSwitchSessionChangeUpdatesInstantlyWithoutMotion(t *testing.T) {
 		CurrentID: "s-short",
 		ModelIdx:  0,
 	}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.EnsurePanes()
 	a.Composer.Panes.Primary.SessionID = "s-short"
 

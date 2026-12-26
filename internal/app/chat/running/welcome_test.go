@@ -82,7 +82,7 @@ func TestWelcomeAlwaysCenteredHorizontallyAndVerticallyAcrossWindowSizes(t *test
 	}
 
 	app := &state.App{
-		Prefs:       state.DefaultPreferences(),
+		Prefs:       state.NewPrefsStore(state.DefaultPreferences()),
 		SidebarOpen: true,
 	}
 	app.EnsurePanes()

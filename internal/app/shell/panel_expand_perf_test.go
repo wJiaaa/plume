@@ -86,7 +86,7 @@ func TestPanelExpandSmoothReflowWithoutFreezing(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
-			h.app.Prefs.AutoTitle = state.BoolPtr(false)
+			h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 			reply := buildLongUniqueMarkdownReply(10)
@@ -270,7 +270,7 @@ func TestMarkdownWorkspaceRefCacheInvalidation(t *testing.T) {
 // 3. 流式输出期间保持单块不打断释字与跟底动效，收尾淡入结束后自动升格为分块并保持贴底。
 func TestLongReplyChunkVirtualizationAndStreamingPromotion(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	longReply := buildLongUniqueMarkdownReply(10)

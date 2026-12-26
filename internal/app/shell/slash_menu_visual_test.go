@@ -27,10 +27,10 @@ func TestSlashMenuVisualLayoutHierarchyAndNarrowViewport(t *testing.T) {
 			h := newHarness(t)
 			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 			if dark {
-				h.app.Prefs.Theme = string(mygo.ThemeDark)
+				h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 				h.tester.SetDark(true)
 			} else {
-				h.app.Prefs.Theme = string(mygo.ThemeLight)
+				h.app.Prefs.SetTheme(string(mygo.ThemeLight))
 				h.tester.SetDark(false)
 			}
 

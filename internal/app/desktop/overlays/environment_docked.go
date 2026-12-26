@@ -87,7 +87,6 @@ func (a *view) buildDockedEnvironmentCardLive(c *ui.Context, cp *state.ChatPane,
 		Context: func() envview.ContextHost {
 			// 暂保留 DomainSidebar 订阅至 W4-11/W4-12，确保宽屏切会话时 SessionID/CWD 实时更新不冻结。
 			_ = a.app.Signals.Watch(kit.DomainSidebar)
-			_ = a.app.Signals.Watch(kit.DomainSettings)
 			sid, _ := readSess()
 			return envview.ContextHost{
 				SessionID: sid,
@@ -234,7 +233,7 @@ func (a *view) readEnvHeadKey(c *ui.Context, sid, cwd string, envRt *envview.Run
 		cwd:             cwd,
 		projID:          projID,
 		locale:          c.Locale(),
-		preferredEditor: a.app.SettingsSignals().PreferredEditor.Get(),
+		preferredEditor: strings.TrimSpace(a.app.Prefs.PreferredEditor()),
 		editorsRev:      a.app.EditorsRev(),
 		openInHidden:    prefs.IsHidden(envview.SectionOpenIn),
 		scriptsHidden:   prefs.IsHidden(envreg.SectionScripts),

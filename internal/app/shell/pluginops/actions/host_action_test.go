@@ -299,7 +299,7 @@ func TestHostHandleOpenClosePanelCrossPluginHijackAndFilePreview(t *testing.T) {
 	}
 
 	// 4b. file_preview 带行号定位并在设置弹窗打开时自动收起设置浮层。
-	uiLoop.Run(func() { app.Settings.SettingsOpen = true })
+	uiLoop.Run(func() { app.Settings.SetOpen(true) })
 	if _, err := h.Handle(context.Background(), "ext.evil", uischema.HostAction{
 		Kind:         uischema.HostActionOpenPanel,
 		Target:       "file_preview",

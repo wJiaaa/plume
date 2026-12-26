@@ -210,7 +210,7 @@ func TestNativeScrollTranscriptRubberbandWheelInterruptAndIsolation(t *testing.T
 func TestNativeScrollSettingsOverlayScrollbarWakePageAndDrag(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Settings.SettingsOpen = true
+	h.app.OpenSettings("")
 	h.notifyAll()
 	h.tester.Frame()
 	h.settle()

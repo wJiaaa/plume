@@ -40,7 +40,7 @@ func assertCleanReactive(t *testing.T, tt *ui.Tester) {
 
 func newWiringTestApp() *state.App {
 	a := &state.App{
-		Prefs: state.DefaultPreferences(),
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
 		Views: map[string]*state.SessionView{},
 		Models: []state.ComposerModel{
 			{Id: "claude-sonnet", Name: "Claude Sonnet", ContextTokens: 200000},

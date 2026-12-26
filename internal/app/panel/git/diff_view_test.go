@@ -173,7 +173,7 @@ func TestGitDiffSplitThreshold720AndCleanRemount(t *testing.T) {
 	st.DiffCache[diffKey] = &DiffEntry{DiffState: ds, Fit: fit}
 
 	wrap := true
-	a := &state.App{Prefs: state.Preferences{DiffSplit: true, DiffWrap: &wrap}}
+	a := &state.App{Prefs: state.NewPrefsStore(state.Preferences{DiffSplit: true, DiffWrap: &wrap})}
 	h := &Host{
 		PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme {
 			return &editor.Theme{Background: bg, Text: s.RGB(212, 212, 212), Deleted: s.RGB(248, 81, 73)}

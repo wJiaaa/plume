@@ -127,7 +127,7 @@ func TestGitChangesTreeViewUsesTabCacheAndDisposesCleanly(t *testing.T) {
 		},
 	}
 	st.EnsureMaps()
-	a := &state.App{Prefs: state.Preferences{DiffTreeView: true}}
+	a := &state.App{Prefs: state.NewPrefsStore(state.Preferences{DiffTreeView: true})}
 	h := &Host{
 		PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{Background: bg} },
 	}

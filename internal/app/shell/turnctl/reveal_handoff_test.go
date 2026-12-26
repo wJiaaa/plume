@@ -39,7 +39,7 @@ func setupRevealHandoffEnv(t *testing.T, model agent.Model) (*Controller, *state
 	a := &state.App{
 		RT:               rt,
 		DataDir:          dir,
-		Prefs:            prefs,
+		Prefs:            state.NewPrefsStore(prefs),
 		NewProviderModel: func(state.ComposerModel) agent.Model { return model },
 		Models: []state.ComposerModel{{
 			Id:         "magpie/fast",
@@ -245,9 +245,9 @@ func TestFinishReplyDeferredPumpRespectsDeleteStopUnmountAndBackground(t *testin
 			release := make(chan struct{})
 			tc, a, view, _, updates := setupRevealHandoffEnv(t, &blockingStubModel{started: started, release: release})
 			if reduced {
-				a.Prefs.ReduceMotion = "on"
+				a.Prefs.SetReduceMotion("on")
 			} else {
-				a.Prefs.ReduceMotion = "off"
+				a.Prefs.SetReduceMotion("off")
 			}
 			reply := &state.ChatMessage{
 				Id:             2,

@@ -437,7 +437,7 @@ func (a *view) applySessionProjectForClear(sessionID string) {
 	if proj := a.app.ProjectForSession(sessionID); proj != nil {
 		targetProjID = proj.ID
 	}
-	if a.app.Prefs.SelectedProjectID != targetProjID {
+	if a.app.Prefs.SelectedProjectID() != targetProjID {
 		a.app.SelectDraftProject(targetProjID)
 		a.app.SavePreferences()
 	}

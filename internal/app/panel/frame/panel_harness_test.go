@@ -64,7 +64,7 @@ type panelHarness struct {
 }
 
 func (a *panelTestApp) setThemeSource(src mygo.ThemeSource) {
-	a.Prefs.Theme = string(src)
+	a.Prefs.SetTheme(string(src))
 	a.SavePreferences()
 	if a.Host.ApplyThemeSource != nil {
 		a.Host.ApplyThemeSource(src)
@@ -92,7 +92,7 @@ func newPanelHarness(t *testing.T) *panelHarness {
 		App: state.App{
 			RT:      rt,
 			DataDir: dir,
-			Prefs:   state.DefaultPreferences(),
+			Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 			Views:   map[string]*state.SessionView{},
 		},
 	}
@@ -159,12 +159,12 @@ func newPanelHarness(t *testing.T) *panelHarness {
 				_ = a.Signals.Watch(kit.DomainLayout)
 				_ = a.Appearance.SkinRev()
 				dark := h.darkSig.Get()
-				if a.Prefs.Theme == string(mygo.ThemeDark) {
+				if a.Prefs.Theme() == string(mygo.ThemeDark) {
 					dark = true
-				} else if a.Prefs.Theme == string(mygo.ThemeLight) {
+				} else if a.Prefs.Theme() == string(mygo.ThemeLight) {
 					dark = false
 				}
-				panelW := a.Prefs.PanelWidth
+				panelW := a.Prefs.PanelWidth()
 				if snapW := ctrl.LayoutSnapshot(ctrl.CurrentScope().SessionID).Width; snapW > 0 {
 					panelW = snapW
 				}
@@ -210,9 +210,9 @@ func (h *panelHarness) setDark(dark bool) {
 	h.tester.SetDark(dark)
 	h.darkSig.Set(dark)
 	if dark {
-		h.app.Prefs.Theme = string(mygo.ThemeDark)
+		h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 	} else {
-		h.app.Prefs.Theme = string(mygo.ThemeLight)
+		h.app.Prefs.SetTheme(string(mygo.ThemeLight))
 	}
 	h.app.Appearance.BumpSkin()
 }

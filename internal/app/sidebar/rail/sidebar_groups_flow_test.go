@@ -21,7 +21,7 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 	now := time.Now().UnixMilli()
 	a := &state.App{
 		SidebarOpen: true,
-		Prefs:       state.DefaultPreferences(),
+		Prefs:       state.NewPrefsStore(state.DefaultPreferences()),
 		Projects:    []project.Project{{ID: "p1", Name: "PlumeRepo", Path: "/workspace/plume"}},
 		Sessions: []session.Summary{
 			{ID: "s-pin", Title: "置顶会话", Pinned: true, MessageCount: 1, UpdatedAt: now - 1000},
@@ -37,7 +37,7 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 		{ID: "g2", Name: "调研组"},
 	}
 	// 将 g2 预先折叠，验证跨区拖拽可直接投放到折叠态逻辑分组上并自动展开。
-	a.Prefs.CollapsedSections = []string{state.GroupKeyPrefix + "g2"}
+	a.Prefs.SetCollapsedSections([]string{state.GroupKeyPrefix + "g2"})
 
 	var railHost Host
 	sessHost := &sidebarsess.Host{
@@ -219,8 +219,7 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 	// 7. 关闭「启用会话分组」配置项：隐藏「分组」区并将已归组会话恢复回原项目/聊天区，重新开启后完整还原。
 	a.DismissSessionGroupUI()
 	a.Prefs.SetSessionGroupsEnabled(false)
-	a.SyncSettingsSignals()
-	a.Signals.Notify(kit.DomainSettings, kit.DomainSidebar, kit.DomainOverlays)
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	tester.Frame()
 	if _, ok := tester.Find(locales.In("zh-Hans").SidebarSectionGroups()); ok {
 		t.Fatal("关闭分组开关后侧栏不应显示「分组」分区")
@@ -233,8 +232,7 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 	}
 
 	a.Prefs.SetSessionGroupsEnabled(true)
-	a.SyncSettingsSignals()
-	a.Signals.Notify(kit.DomainSettings, kit.DomainSidebar, kit.DomainOverlays)
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	tester.Frame()
 	if _, ok := tester.Find(locales.In("zh-Hans").SidebarSectionGroups()); !ok {
 		t.Fatal("重新开启分组开关后应恢复显示「分组」分区")

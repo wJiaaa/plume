@@ -167,7 +167,7 @@ func newEngineTestHarness(t *testing.T, runner turnengine.Runner) (*Controller, 
 	}
 	a := &state.App{
 		RT: rt, DataDir: dir, NewProviderModel: func(state.ComposerModel) agent.Model { return stubTitleModel{} },
-		Prefs: state.DefaultPreferences(), Models: []state.ComposerModel{engModel},
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()), Models: []state.ComposerModel{engModel},
 		Views: map[string]*state.SessionView{}, History: []string{""},
 	}
 	sc := sessionctl.New(a)
@@ -581,12 +581,12 @@ func TestPluginEngineSkipsAutoTitleAndIdleCompaction(t *testing.T) {
 
 	longText := "请帮我详细排查这套外部插件执行引擎在长对话中的消息持久化行为"
 	// 1. 主模型为插件引擎且未设独立标题模型：跳过自动起标题且不构造 HTTP 客户端。
-	a.Prefs.TitleModel = ""
+	a.Prefs.SetTitleModel("")
 	if mdl, _, _, _, ok := tc.ResolveAutoTitleTarget("", longText, engModel); ok || mdl != nil {
 		t.Fatalf("主模型为插件引擎时应跳过自动起标题: ok=%v mdl=%v", ok, mdl)
 	}
 	// 2. 独立标题模型指向插件引擎：同样跳过。
-	a.Prefs.TitleModel = engModel.Id
+	a.Prefs.SetTitleModel(engModel.Id)
 	if mdl, _, _, _, ok := tc.ResolveAutoTitleTarget("", longText, fastModel); ok || mdl != nil {
 		t.Fatalf("独立标题模型为插件引擎时应跳过自动起标题: ok=%v mdl=%v", ok, mdl)
 	}
@@ -594,7 +594,7 @@ func TestPluginEngineSkipsAutoTitleAndIdleCompaction(t *testing.T) {
 		t.Fatalf("跳过插件引擎标题时不得调用 CreateTurnModel: calls=%d", providerModelCalls.Load())
 	}
 	// 3. 独立标题模型为常规模型时仍正常放行。
-	a.Prefs.TitleModel = fastModel.Id
+	a.Prefs.SetTitleModel(fastModel.Id)
 	if _, _, mid, _, ok := tc.ResolveAutoTitleTarget("", longText, engModel); !ok || mid != "fast" {
 		t.Fatalf("常规独立标题模型应正常解析: ok=%v mid=%q", ok, mid)
 	}

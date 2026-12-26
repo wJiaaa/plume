@@ -19,7 +19,7 @@ func TestTranscriptReplyRevealGateFastTailWaiterAndUnmountRelease(t *testing.T) 
 	a := newWiringTestApp()
 	cfg := markdown.DefaultStreamTextConfig()
 	a.Prefs.SetStreamText(cfg)
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 
 	now := time.Date(2026, 12, 17, 23, 20, 0, 0, time.Local)
 	longText := strings.Repeat("澳门气象局四日预报与实况读数对比说明，多云有微风。", 18)
@@ -95,7 +95,7 @@ func TestTranscriptReplyRevealGateFastTailWaiterAndUnmountRelease(t *testing.T) 
 
 func TestTranscriptReplyRevealGateReleasesWaiterOnUnmount(t *testing.T) {
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 
 	now := time.Date(2026, 12, 17, 23, 21, 0, 0, time.Local)
 	longText := strings.Repeat("切走会话时的未播完文本内容，", 24)
@@ -146,7 +146,7 @@ func TestTranscriptReplyRevealGateFastTailSettlesWithoutDoneOrTools(t *testing.T
 	a := newWiringTestApp()
 	cfg := markdown.DefaultStreamTextConfig()
 	a.Prefs.SetStreamText(cfg)
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 
 	now := time.Date(2026, 12, 22, 19, 30, 0, 0, time.Local)
 	longText := strings.Repeat("先说明排查背景与备选方向，随后弹出提问卡等待确认。", 16)
@@ -213,7 +213,7 @@ func TestTranscriptReplyRevealGateFirstFrameBeforeMountAndListUnmount(t *testing
 		a := newWiringTestApp()
 		cfg := markdown.DefaultStreamTextConfig()
 		a.Prefs.SetStreamText(cfg)
-		a.Prefs.ReduceMotion = "off"
+		a.Prefs.SetReduceMotion("off")
 
 		now := time.Date(2026, 12, 22, 19, 55, 0, 0, time.Local)
 		user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "确认一下", CreatedAt: now}
@@ -284,7 +284,7 @@ func TestTranscriptReplyRevealGateFirstFrameBeforeMountAndListUnmount(t *testing
 
 	t.Run("首帧挂载前卸载对话流列表时立即释放等待者不卡死", func(t *testing.T) {
 		a := newWiringTestApp()
-		a.Prefs.ReduceMotion = "off"
+		a.Prefs.SetReduceMotion("off")
 		now := time.Date(2026, 12, 22, 19, 56, 0, 0, time.Local)
 		user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "问", CreatedAt: now}
 		reply := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, ModelID: "deepseek-v4.1-flash", CreatedAt: now, StartedAt: now}

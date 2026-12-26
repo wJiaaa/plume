@@ -10,7 +10,6 @@ import (
 
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -22,8 +21,8 @@ func setup018WideProjectHarness(t *testing.T) (*harness, string) {
 	t.Helper()
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.ReduceMotion = "off"
-	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+	h.app.Prefs.SetReduceMotion("off")
+	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	h.setPanelOpen(false)
 	cwd := "/repo/plume-018"
 	h.app.Projects = []project.Project{{ID: "proj-018", Name: "Plume018", Path: cwd}}
@@ -173,8 +172,7 @@ func TestSessionSwitchEnvCardPersistentSpringAndSections(t *testing.T) {
 	}
 
 	// 3. ReduceMotion="on" 时切会话单帧（t=0ms）高度一步直达终态。
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.Prefs.SetReduceMotion("on")
 	h.settle()
 	h.app.sessions.OpenSession(sidRich)
 	h.tester.Frame()
@@ -349,8 +347,7 @@ func TestSessionSwitchRightPlanTranscriptTitleAndMicroTransitions(t *testing.T) 
 	}
 
 	// 4. ReduceMotion="on" 切会话：中栏透明度 t=0ms 直接为 1.0，右侧计划卡有→无单帧直接卸载。
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.Prefs.SetReduceMotion("on")
 	h.settle()
 	h.app.sessions.OpenSession(sidP3)
 	h.tester.Frame()

@@ -1,4 +1,4 @@
-// editor_focus_and_tick_test.go 验证模型设置页测速 tick 推进零 DomainSettings 广播且重命名框不失焦、API Key 输入与行更多锚点稳定。
+// editor_focus_and_tick_test.go 验证模型设置页测速 tick 推进零设置壳层/页面列表扰动且重命名框不失焦、API Key 输入与行更多锚点稳定。
 package models
 
 import (
@@ -10,13 +10,12 @@ import (
 
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
-func TestElapsedTickNoDomainSettingsBroadcastAndRenameKeepsFocus(t *testing.T) {
+func TestElapsedTickNoSettingsShellBroadcastAndRenameKeepsFocus(t *testing.T) {
 	updates := make(chan func(), 64)
 	drain := func() {
 		for {
@@ -31,7 +30,7 @@ func TestElapsedTickNoDomainSettingsBroadcastAndRenameKeepsFocus(t *testing.T) {
 	a := &state.App{
 		DataDir: t.TempDir(),
 		RT:      &state.Runtime{},
-		Prefs:   state.DefaultPreferences(),
+		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 		Providers: []llm.ProviderConfig{
 			{
 				ID:      "prov-1",
@@ -45,8 +44,8 @@ func TestElapsedTickNoDomainSettingsBroadcastAndRenameKeepsFocus(t *testing.T) {
 			},
 		},
 	}
-	a.Settings.SettingsOpen = true
-	a.Settings.SettingsSection = state.SecModels
+	a.Settings.SetOpen(true)
+	a.Settings.SetSection(state.SecModels)
 	a.Settings.SettingsModels.SelectedID = "prov-1"
 	a.RT.BindDispatch(func(fn func()) {
 		select {
@@ -67,16 +66,36 @@ func TestElapsedTickNoDomainSettingsBroadcastAndRenameKeepsFocus(t *testing.T) {
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	m := locales.In("zh-Hans")
 
-	domainSettingsBumps := 0
+	shellSigBumps := 0
+	pageRevBumps := 0
+	overlayRevBumps := 0
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		first := true
-		ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
+		ui.Watch(func() [2]any {
+			return [2]any{a.Settings.WatchOpen(), a.Settings.WatchSection()}
+		}, func(_, _ [2]any) {
 			if first {
 				first = false
 				return
 			}
-			domainSettingsBumps++
+			shellSigBumps++
+		})
+		firstPage := true
+		ui.Watch(a.Settings.SettingsModels.WatchPageRev, func(_, _ uint64) {
+			if firstPage {
+				firstPage = false
+				return
+			}
+			pageRevBumps++
+		})
+		firstOverlay := true
+		ui.Watch(a.Settings.SettingsModels.WatchOverlayRev, func(_, _ uint64) {
+			if firstOverlay {
+				firstOverlay = false
+				return
+			}
+			overlayRevBumps++
 		})
 		BuildModelsPage(a, host, m)
 		BuildSettingsModelsOverlays(a, host)
@@ -99,18 +118,21 @@ func TestElapsedTickNoDomainSettingsBroadcastAndRenameKeepsFocus(t *testing.T) {
 			st.Renaming, st.RenameH.Valid(), st.RenameH.Valid() && st.RenameH.Focused())
 	}
 
-	// 2. 启动真实测速并推进独立 elapsed tick 信号，验证不广播 DomainSettings 且重命名框全程不失焦。
+	// 2. 启动真实测速并推进独立 elapsed tick 信号，验证不惊动设置壳层/页面列表且重命名框全程不失焦。
 	setproviders.RunProviderTest(a, host.Providers, "prov-1", "")
 	tester.Frame()
 
-	domainSettingsBumps = 0
+	shellSigBumps = 0
+	pageRevBeforeTick := pageRevBumps
+	overlayRevBeforeTick := overlayRevBumps
 	tick := st.EnsureTestElapsedTick()
 	for i := 0; i < 3; i++ {
 		drain()
 		tick.Set(tick.Peek() + 1)
 		tester.Frame()
-		if domainSettingsBumps != 0 {
-			t.Fatalf("第 %d 次测速 elapsed tick 不得广播 DomainSettings，实际 bumps=%d", i+1, domainSettingsBumps)
+		if shellSigBumps != 0 || pageRevBumps != pageRevBeforeTick || overlayRevBumps != overlayRevBeforeTick {
+			t.Fatalf("第 %d 次测速 elapsed tick 不得惊动设置壳层、页面或浮层信号，shell=%d page=%d->%d overlay=%d->%d",
+				i+1, shellSigBumps, pageRevBeforeTick, pageRevBumps, overlayRevBeforeTick, overlayRevBumps)
 		}
 		if !st.RenameH.Valid() || !st.RenameH.Focused() {
 			t.Fatalf("第 %d 次测速 elapsed tick 后重命名输入框失焦", i+1)
@@ -124,7 +146,7 @@ func TestElapsedTickNoDomainSettingsBroadcastAndRenameKeepsFocus(t *testing.T) {
 		t.Fatalf("测速 tick 后重命名输入框应持续接收输入，DraftName=%q", st.DraftName)
 	}
 
-	// 退出重命名并取消测速，测试 API Key 输入与行更多菜单锚点零 DomainSettings 广播。
+	// 退出重命名并取消测速，测试 API Key 输入与行更多菜单锚点零壳层/列表扰动。
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
 	setproviders.CancelProviderTest(a, host.Providers, "prov-1", "")
@@ -138,29 +160,35 @@ func TestElapsedTickNoDomainSettingsBroadcastAndRenameKeepsFocus(t *testing.T) {
 	keyBounds := st.KeyH.Bounds()
 	tester.ClickAt(ui.Point{X: keyBounds.X + keyBounds.W/2, Y: keyBounds.Y + keyBounds.H/2})
 	tester.Frame()
-	domainSettingsBumps = 0
+	shellSigBumps = 0
+	pageRevBeforeKey := pageRevBumps
+	overlayRevBeforeKey := overlayRevBumps
 	tester.Type("sk-test-12345")
 	tester.Frame()
 	if !st.KeyH.Focused() {
 		t.Fatal("输入 API Key 期间输入框不应失焦")
 	}
-	if domainSettingsBumps != 0 {
-		t.Fatalf("输入 API Key 草稿期间不应广播 DomainSettings，实际=%d", domainSettingsBumps)
+	if shellSigBumps != 0 || pageRevBumps != pageRevBeforeKey || overlayRevBumps != overlayRevBeforeKey {
+		t.Fatalf("输入 API Key 草稿期间不应惊动壳层或页面列表，shell=%d page=%d->%d overlay=%d->%d",
+			shellSigBumps, pageRevBeforeKey, pageRevBumps, overlayRevBeforeKey, overlayRevBumps)
 	}
 
-	// 点击模型行「更多」锚点按钮：仅通知 DomainOverlays，零 DomainSettings 广播，且弹层成功展开。
+	// 点击模型行「更多」锚点按钮：仅走私有行菜单信号，零壳层扰动且不惊动页面列表，弹层成功展开。
 	moreAnchor := st.RowMenuHandleFor("prov-1", "gpt-5")
 	if !moreAnchor.Valid() {
 		t.Fatal("模型行更多按钮锚点应有效")
 	}
+	pageRevBeforeMore := pageRevBumps
+	overlayRevBeforeMore := overlayRevBumps
 	moreRect := moreAnchor.Bounds()
 	tester.ClickAt(ui.Point{X: moreRect.X + moreRect.W/2, Y: moreRect.Y + moreRect.H/2})
 	tester.Frame()
 	if st.RowMenuModelID != "gpt-5" {
 		t.Fatalf("点击行更多按钮应打开行菜单，RowMenuModelID=%q", st.RowMenuModelID)
 	}
-	if domainSettingsBumps != 0 {
-		t.Fatalf("打开行更多菜单应仅走 DomainOverlays，不得广播 DomainSettings，实际=%d", domainSettingsBumps)
+	if shellSigBumps != 0 || pageRevBumps != pageRevBeforeMore || overlayRevBumps <= overlayRevBeforeMore {
+		t.Fatalf("打开行更多菜单应仅走私有行菜单信号，不得惊动壳层或重绘列表，shell=%d pageRev=%d->%d overlayRev=%d->%d",
+			shellSigBumps, pageRevBeforeMore, pageRevBumps, overlayRevBeforeMore, overlayRevBumps)
 	}
 	if !moreAnchor.Valid() {
 		t.Fatal("打开行更多菜单后锚点按钮不应被销毁")

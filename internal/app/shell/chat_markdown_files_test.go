@@ -265,7 +265,7 @@ func TestToolDoneDoesNotFlickerRenderedFileLinks(t *testing.T) {
 	}
 
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	replyText := "进度小结：入口 `main.go` 与 `internal/app/shell/run.go`，核心状态目录 `internal/app/state`，稍后新增 `internal/app/shell/added.go`。\n\n后续锚点段落"
@@ -382,7 +382,7 @@ func TestColdSessionOpenPrewarmsFileLinkIconsWithoutReflow(t *testing.T) {
 	}
 
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	absLink := chatfilelink.EncodeFileLinkDest(filepath.Join(dir, "internal/app/shell/arc_chat_experience_test.go"), 0)

@@ -210,7 +210,7 @@ func TestUpdateDialogDownloadCancelRetryAndRelaunch(t *testing.T) {
 				mu.Unlock()
 			},
 		}),
-		Prefs: state.DefaultPreferences(),
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
 	}
 	t.Cleanup(func() { a.RT.Close(time.Second, nil, nil) })
 	a.Host.Updater = upd
@@ -326,7 +326,7 @@ func TestUpdateDialogDownloadCancelRetryAndRelaunch(t *testing.T) {
 }
 
 func TestUpdateDialogPausedStateRendersResumeAndCancel(t *testing.T) {
-	a := &state.App{Prefs: state.DefaultPreferences()}
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
 	a.HostRuntime.Upd = state.UpdateState{
 		Status:     state.UpdatePaused,
 		Version:    "0.3.0",

@@ -21,7 +21,7 @@ import (
 
 func TestReviewDiffUpdatesForBatchWidthAndTheme(t *testing.T) {
 	a := &state.App{}
-	a.Prefs.DiffSplit = true
+	a.Prefs.SetDiffSplit(true)
 	v := newView(a, &Host{PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme {
 		return &editor.Theme{Background: bg}
 	}})
@@ -44,8 +44,8 @@ func TestReviewDiffUpdatesForBatchWidthAndTheme(t *testing.T) {
 	}
 	c.Post(func() {
 		wrap := true
-		a.Prefs.DiffWrap = &wrap
-		a.Signals.Notify(kit.DomainPanel, kit.DomainPanel, kit.DomainSettings)
+		a.Prefs.SetDiffWrap(&wrap)
+		a.Signals.Notify(kit.DomainPanel, kit.DomainPanel)
 	})
 	tester.Frame()
 	if !ds.Wrap {
@@ -175,7 +175,7 @@ func TestReviewPaneNarrowWidthDefaultsUnifiedAndRemountsOnThresholdCross(t *test
 	h := &Host{PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme {
 		return &editor.Theme{Background: bg, Text: s.RGB(212, 212, 212), Deleted: s.RGB(248, 81, 73)}
 	}}
-	v := newView(&state.App{Prefs: state.Preferences{DiffSplit: true, DiffWrap: &wrap}}, h)
+	v := newView(&state.App{Prefs: state.NewPrefsStore(state.Preferences{DiffSplit: true, DiffWrap: &wrap})}, h)
 	pal := ui.NewSignal(theme.Compute(true, theme.AccentBlue, 0.5))
 	widthSig := ui.NewSignal(float32(680))
 	rst, ref := makeReview(h, 2, "/tmp/demo/config.yaml", before, after, false)

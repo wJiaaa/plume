@@ -88,9 +88,8 @@ func TestPluginsAll15HotToggleMatrix(t *testing.T) {
 	}
 
 	// 2. 打开设置 › 插件页，验证真实渲染包含内置分组标题与插件条目且零响应式缺陷。
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecPlugins
-	h.app.Signals.Notify(kit.DomainSettings, kit.DomainPlugins)
+	h.app.OpenSettings(state.SecPlugins)
+	h.app.Signals.Notify(kit.DomainPlugins)
 	h.settle()
 	if !h.tester.HasText(m.SettingsPluginsSectionBuiltin()) {
 		t.Fatalf("设置 › 插件页缺少内置插件分组标题 %q，texts=%q", m.SettingsPluginsSectionBuiltin(), h.tester.Texts())
@@ -266,7 +265,7 @@ func TestPluginsAll15PlusExternal120FPSFrameBudget(t *testing.T) {
 	h.tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { h.tester.SetLocale("") })
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	h.tester.Resize(1360, 860)
 
@@ -368,9 +367,8 @@ func TestPluginsAll15PlusExternal120FPSFrameBudget(t *testing.T) {
 	for i := 0; i < measureFrames; i++ {
 		// 覆盖三段真实交互面：对话流+侧栏+开始页滚动（0..79）、设置 › 插件页（80..119），并同帧压测预编译槽位 O(1) 查询。
 		if i == 80 {
-			h.app.Settings.SettingsOpen = true
-			h.app.Settings.SettingsSection = state.SecPlugins
-			h.app.Signals.Notify(kit.DomainSettings, kit.DomainPlugins)
+			h.app.OpenSettings(state.SecPlugins)
+			h.app.Signals.Notify(kit.DomainPlugins)
 			h.tester.Frame()
 		}
 		start := time.Now()

@@ -32,6 +32,7 @@ type Host struct {
 	ReadBodyFontSize func() float32
 	ReadUIFont       func(dark bool) string
 	ReadSkinView     func() appearance.View
+	WatchSkinRev     func() uint64 // 可选响应式皮肤/插件修订号读取器，外部换肤或插件更新时驱动本页热刷新
 	InitialDark      func() bool
 	SetDraft         func(prefs.MarkdownStyleDraftSnap)
 	PushToast        func(ui.Toast)
@@ -108,7 +109,7 @@ func (st *State) readCodeStyle() prefs.CodeStyle {
 
 func (st *State) mount(host Host) uint64 {
 	st.host = host
-	pref := st.readPref()
+	pref := ui.Untrack(st.readPref)
 	snap := pref.Snapshot()
 	prof, meta := prefs.ResolveMarkdownStyleSnapshot(snap, st.readSkinView())
 	initDark := host.InitialDark != nil && host.InitialDark()
@@ -117,7 +118,7 @@ func (st *State) mount(host Host) uint64 {
 		st.prefSig = ui.NewSignal(snap)
 		st.paramsSig = ui.NewSignal(meta.Params)
 		st.previewProfSig = ui.NewSignal(prof)
-		st.inlineSpecSig = ui.NewSignal(st.readInlineSpec())
+		st.inlineSpecSig = ui.NewSignal(ui.Untrack(st.readInlineSpec))
 		st.skinRevSig = ui.NewSignal(uint64(0))
 		st.resetGenSig = ui.NewSignal(uint64(0))
 		st.moreOpenSig = ui.NewSignal(false)
@@ -129,6 +130,56 @@ func (st *State) mount(host Host) uint64 {
 		st.hasSavedSnap = true
 		st.pendingSave = false
 	}
+
+	// 直接响应式订阅 Host 阅读排版、行内代码与皮肤修订号，外部重置/换肤热刷新且拖动草稿期不覆盖调参。
+	type readingHostSyncKey struct {
+		snap       prefs.MarkdownStyleSnapshot
+		inlineSpec codetheme.InlineSpec
+		skinRev    uint64
+		reset      uint64
+	}
+	firstHostSync := true
+	ui.Watch(func() readingHostSyncKey {
+		var skinRev uint64
+		if st.host.WatchSkinRev != nil {
+			skinRev = st.host.WatchSkinRev()
+		}
+		return readingHostSyncKey{
+			snap:       st.readPref().Snapshot(),
+			inlineSpec: st.readInlineSpec(),
+			skinRev:    skinRev,
+			reset:      st.resetGenSig.Get(),
+		}
+	}, func(next, prev readingHostSyncKey) {
+		if firstHostSync {
+			firstHostSync = false
+			return
+		}
+		if st.prefSig == nil {
+			return
+		}
+		if next.skinRev != prev.skinRev && st.skinRevSig != nil {
+			st.skinRevSig.Set(st.skinRevSig.Peek() + 1)
+		}
+		if st.inlineSpecSig != nil && st.inlineSpecSig.Peek() != next.inlineSpec {
+			st.inlineSpecSig.Set(next.inlineSpec)
+		}
+		if st.pendingSave {
+			return
+		}
+		st.lastSavedSnap = next.snap
+		st.hasSavedSnap = true
+		nextProf, nextMeta := prefs.ResolveMarkdownStyleSnapshot(next.snap, st.readSkinView())
+		if st.prefSig.Peek() != next.snap {
+			st.prefSig.Set(next.snap)
+		}
+		if st.paramsSig.Peek() != nextMeta.Params {
+			st.paramsSig.Set(nextMeta.Params)
+		}
+		if st.previewProfSig.Peek() != nextProf {
+			st.previewProfSig.Set(nextProf)
+		}
+	})
 
 	st.activeViews++
 	st.mountGen++
@@ -155,41 +206,6 @@ func (st *State) mount(host Host) uint64 {
 		}
 	})
 	return gen
-}
-
-// SyncHost 在外部偏好、皮肤或插件变更时同步最新状态（拖动草稿期不覆盖用户进行中的调参）。
-func (st *State) SyncHost(host Host) {
-	if st == nil {
-		return
-	}
-	st.host = host
-	if st.prefSig == nil {
-		return
-	}
-	if st.skinRevSig != nil {
-		st.skinRevSig.Set(st.skinRevSig.Peek() + 1)
-	}
-	spec := st.readInlineSpec()
-	if st.inlineSpecSig != nil && st.inlineSpecSig.Peek() != spec {
-		st.inlineSpecSig.Set(spec)
-	}
-	if st.pendingSave {
-		return
-	}
-	pref := st.readPref()
-	snap := pref.Snapshot()
-	st.lastSavedSnap = snap
-	st.hasSavedSnap = true
-	prof, meta := prefs.ResolveMarkdownStyleSnapshot(snap, st.readSkinView())
-	if st.prefSig.Peek() != snap {
-		st.prefSig.Set(snap)
-	}
-	if st.paramsSig.Peek() != meta.Params {
-		st.paramsSig.Set(meta.Params)
-	}
-	if st.previewProfSig.Peek() != prof {
-		st.previewProfSig.Set(prof)
-	}
 }
 
 // FlushPendingSave 在离页、关窗或切换方案前立即收束未落盘的拖动草稿，确保不丢最后一次修改。
@@ -372,7 +388,7 @@ func (st *State) SaveCustomInlineColors(dark bool, isBg bool, hex string) {
 	if st == nil || st.inlineSpecSig == nil {
 		return
 	}
-	cur := st.readInlineSpec()
+	cur := ui.Untrack(st.readInlineSpec)
 	trimmed := strings.TrimSpace(hex)
 	if trimmed == "" {
 		return
@@ -424,7 +440,7 @@ func (st *State) ResetAll(m locales.Messages) {
 	st.prefSig.Set(snap)
 	st.paramsSig.Set(meta.Params)
 	st.previewProfSig.Set(prof)
-	st.inlineSpecSig.Set(st.readInlineSpec())
+	st.inlineSpecSig.Set(ui.Untrack(st.readInlineSpec))
 	st.bumpResetGen()
 	if st.host.PushToast != nil {
 		st.host.PushToast(ui.Toast{Title: m.SettingsReadingResetToast(), Type: "success"})

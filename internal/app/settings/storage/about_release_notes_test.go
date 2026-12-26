@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -31,7 +30,7 @@ func assertCleanSignals(t *testing.T, tester *ui.Tester) {
 func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 	a := &state.App{
 		DataDir: t.TempDir(),
-		Prefs:   state.DefaultPreferences(),
+		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 	}
 	a.HostRuntime.Upd.Status = state.UpdateIdle // 无待安装新版本时也必须常驻展示当前版本更新日志
 	host := &Host{
@@ -160,7 +159,7 @@ func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 func TestStoragePageAndConfirmDialogSignalsClean(t *testing.T) {
 	a := &state.App{
 		DataDir: t.TempDir(),
-		Prefs:   state.DefaultPreferences(),
+		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 	}
 	a.Settings.StorageLoaded = true
 	a.Settings.StorageStats = session.StorageStats{
@@ -186,9 +185,8 @@ func TestStoragePageAndConfirmDialogSignalsClean(t *testing.T) {
 	}, 920, 1200)
 	tester.Frame()
 
-	// 模拟打开存储清理确认弹窗并点击取消，验证响应式挂载卸载与信号干净度。
-	a.MainWindow().Confirms.StoragePurge = &state.StoragePurgeConfirmState{Days: 30}
-	a.Signals.Notify(kit.DomainOverlays)
+	// 模拟打开存储清理确认弹窗并点击取消，验证原生信号挂载卸载与信号干净度。
+	a.MainWindow().Confirms.SetStoragePurge(&state.StoragePurgeConfirmState{Days: 30})
 	tester.Frame()
 	if _, ok := tester.Find(m.SettingsStoragePurgeConfirmTitle()); !ok {
 		t.Fatalf("确认弹窗未渲染：%v", tester.Texts())

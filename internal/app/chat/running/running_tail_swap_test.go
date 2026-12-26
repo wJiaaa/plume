@@ -21,7 +21,7 @@ func TestRunningTailStallAndResumeInPlaceSwap(t *testing.T) {
 	for _, rowW := range []float32{640, 440} {
 		t.Run(fmt.Sprintf("w=%.0f", rowW), func(t *testing.T) {
 			a := &state.App{CurrentID: "sess-tail-swap"}
-			a.Prefs.ReduceMotion = "off"
+			a.Prefs.SetReduceMotion("off")
 			cp := a.EnsurePanes().Primary
 			cp.SessionID = "sess-tail-swap"
 
@@ -215,7 +215,7 @@ func TestRunningTailStallAndResumeInPlaceSwap(t *testing.T) {
 func TestRunningTailFirstTokenSyncAndReducedMotion(t *testing.T) {
 	// 1. 首字同时打开 tokens 与 trace 时，零未追踪信号且平稳落位。
 	a := &state.App{CurrentID: "sess-tail-first"}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "sess-tail-first"
 
@@ -258,7 +258,7 @@ func TestRunningTailFirstTokenSyncAndReducedMotion(t *testing.T) {
 
 	// 2. ReduceMotion 下停顿与恢复均首帧瞬切到位，无 70ms AfterExits 等待。
 	aRed := &state.App{CurrentID: "sess-tail-red"}
-	aRed.Prefs.ReduceMotion = "on"
+	aRed.Prefs.SetReduceMotion("on")
 	cpRed := aRed.EnsurePanes().Primary
 	cpRed.SessionID = "sess-tail-red"
 

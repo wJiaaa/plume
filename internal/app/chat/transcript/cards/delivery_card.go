@@ -137,7 +137,7 @@ type deliveryCardCtx struct {
 	view              *state.SessionView
 	ctrl              *deliveryHoverCtrl
 	entry             *statewf.DeliveryEntry
-	prefs             *state.Preferences
+	prefs             *state.PrefsStore
 	cacheKey          string
 	detailSize        float32
 	captionSize       float32
@@ -154,7 +154,7 @@ type deliveryCardCtx struct {
 
 func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView, entry *statewf.DeliveryEntry, cacheKey string, sum filechanges.Summary, allCanUndo bool) {
 	c, pal := ui.Current(), theme.Reader()
-	uiSize := a.Prefs.FontSizeValue()
+	uiSize := ui.Untrack(a.Prefs.FontSizeValue)
 	if entry.PreviewPath != "" {
 		if _, ok := findChangedFile(sum.Files, entry.PreviewPath); !ok {
 			entry.PreviewPath = ""

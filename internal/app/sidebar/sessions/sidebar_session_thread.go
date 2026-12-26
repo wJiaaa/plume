@@ -24,30 +24,33 @@ import (
 )
 
 func (a *view) isParentSessionCollapsed(parentID string) bool {
-	return slices.Contains(a.app.Prefs.CollapsedThreads, parentID)
+	return slices.Contains(a.app.Prefs.CollapsedThreads(), parentID)
 }
 
 func (a *view) toggleParentSessionCollapsed(parentID string) {
 	if parentID == "" {
 		return
 	}
-	idx := slices.Index(a.app.Prefs.CollapsedThreads, parentID)
+	collapsed := a.app.Prefs.CollapsedThreads()
+	idx := slices.Index(collapsed, parentID)
 	if idx >= 0 {
-		a.app.Prefs.CollapsedThreads = append(a.app.Prefs.CollapsedThreads[:idx], a.app.Prefs.CollapsedThreads[idx+1:]...)
+		collapsed = append(collapsed[:idx], collapsed[idx+1:]...)
 	} else {
-		a.app.Prefs.CollapsedThreads = append(a.app.Prefs.CollapsedThreads, parentID)
+		collapsed = append(collapsed, parentID)
 	}
+	a.app.Prefs.SetCollapsedThreads(collapsed)
 	a.app.SavePreferences()
 	a.app.Signals.Notify(kit.DomainSidebar)
 }
 
 func (a *view) removeCollapsedThread(ids ...string) {
-	if len(ids) == 0 || len(a.app.Prefs.CollapsedThreads) == 0 {
+	collapsed := a.app.Prefs.CollapsedThreads()
+	if len(ids) == 0 || len(collapsed) == 0 {
 		return
 	}
 	changed := false
-	kept := a.app.Prefs.CollapsedThreads[:0]
-	for _, existing := range a.app.Prefs.CollapsedThreads {
+	kept := collapsed[:0]
+	for _, existing := range collapsed {
 		if slices.Contains(ids, existing) {
 			changed = true
 			continue
@@ -57,13 +60,14 @@ func (a *view) removeCollapsedThread(ids ...string) {
 	if !changed {
 		return
 	}
-	a.app.Prefs.CollapsedThreads = kept
+	a.app.Prefs.SetCollapsedThreads(kept)
 	a.app.SavePreferences()
 	a.app.Signals.Notify(kit.DomainSidebar)
 }
 
 func (a *view) expandParentForSession(sessionID string) {
-	if sessionID == "" || len(a.app.Prefs.CollapsedThreads) == 0 {
+	collapsed := a.app.Prefs.CollapsedThreads()
+	if sessionID == "" || len(collapsed) == 0 {
 		return
 	}
 	cur := sessionID
@@ -78,7 +82,7 @@ func (a *view) expandParentForSession(sessionID string) {
 		if pid == "" || visited[pid] {
 			break
 		}
-		if slices.Contains(a.app.Prefs.CollapsedThreads, pid) {
+		if slices.Contains(collapsed, pid) {
 			toExpand = append(toExpand, pid)
 		}
 		visited[pid] = true
@@ -273,7 +277,7 @@ func (a *view) deleteSession(id, approvedDir string) {
 		}
 		return
 	}
-	spec := deleteWorkspaceSpec{dirs: dirs, approvedDir: approvedDir, root: a.app.Prefs.ChatWorkspaceRoot, dataDir: a.app.DataDir}
+	spec := deleteWorkspaceSpec{dirs: dirs, approvedDir: approvedDir, root: a.app.Prefs.ChatWorkspaceRoot(), dataDir: a.app.DataDir}
 	if a.app.RT == nil || a.app.RT.Data == nil || a.app.RT.Data.Store == nil {
 		a.cleanupDeletedSessions(ids, nil)
 		if a.host.ForgetSessionScratchAsync != nil {

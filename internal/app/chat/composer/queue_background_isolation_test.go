@@ -29,7 +29,7 @@ func TestComposerQueueStripHidesBackgroundNoticesAndPreservesHumanQueueOps(t *te
 	}
 	a := &state.App{
 		CurrentID: "s-q-iso",
-		Prefs:     state.DefaultPreferences(),
+		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
 		Models:    []state.ComposerModel{{Id: "m1", Name: "Claude", Provider: "Anthropic", ContextTokens: 200000}},
 		Views:     map[string]*state.SessionView{"s-q-iso": sv},
 	}

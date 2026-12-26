@@ -683,7 +683,7 @@ func TestStaticSessionFollowAnimDoesNotGlideOnLateGrowth(t *testing.T) {
 
 	sv := makeMultiRoundView("sess-static-no-glide", 8, false)
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.CurrentID = sv.Id
 	a.Sessions = []session.Summary{{ID: sv.Id, Title: "静态历史会话", CWD: "/tmp/proj"}}
 	a.Views[sv.Id] = sv
@@ -800,7 +800,7 @@ func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testi
 
 	a := newWiringTestApp()
 	a.DataDir = dataDir
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.AgentRuntime.Workflow.FileChanges = mgr
 	a.AgentRuntime.Workflow.EnsureInit()
 	a.CurrentID = sv.Id

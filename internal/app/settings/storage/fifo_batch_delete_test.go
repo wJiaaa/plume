@@ -70,7 +70,7 @@ func TestStorageThreeBatchDeletePathsFIFOAndReloadInvalidation(t *testing.T) {
 		gcCount, reloadCount := 0, 0
 		a := &state.App{
 			DataDir: t.TempDir(),
-			Prefs:   state.DefaultPreferences(),
+			Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 			RT:      rt,
 			Views: map[string]*state.SessionView{
 				root.ID:  {Id: root.ID, Cancel: func() { record("cancel:" + root.ID) }},
@@ -163,7 +163,7 @@ func TestStorageThreeBatchDeletePathsFIFOAndReloadInvalidation(t *testing.T) {
 		gcCount, reloadCount := 0, 0
 		a := &state.App{
 			DataDir:  t.TempDir(),
-			Prefs:    state.DefaultPreferences(),
+			Prefs:    state.NewPrefsStore(state.DefaultPreferences()),
 			RT:       rt,
 			Sessions: []session.Summary{arch},
 			Settings: state.SettingsUIState{
@@ -253,7 +253,7 @@ func TestStorageThreeBatchDeletePathsFIFOAndReloadInvalidation(t *testing.T) {
 		gcCount, reloadCount := 0, 0
 		a := &state.App{
 			DataDir:  t.TempDir(),
-			Prefs:    state.DefaultPreferences(),
+			Prefs:    state.NewPrefsStore(state.DefaultPreferences()),
 			RT:       rt,
 			Sessions: []session.Summary{arch1, child1},
 			Settings: state.SettingsUIState{
@@ -338,7 +338,7 @@ func TestStorageThreeBatchDeletePathsDBWriterRejectionResetsBusyFlags(t *testing
 	cleanupCalls := 0
 	a := &state.App{
 		DataDir:  t.TempDir(),
-		Prefs:    state.DefaultPreferences(),
+		Prefs:    state.NewPrefsStore(state.DefaultPreferences()),
 		RT:       rt,
 		Sessions: []session.Summary{created},
 		Settings: state.SettingsUIState{

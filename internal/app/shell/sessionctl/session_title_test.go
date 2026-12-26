@@ -18,7 +18,7 @@ import (
 
 func TestSessionTitleReactiveThemeLocaleAndCleanSignals(t *testing.T) {
 	a := &state.App{
-		Prefs: state.DefaultPreferences(),
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
 		Projects: []project.Project{
 			{ID: "p-1", Name: "PlumeRepo", Path: "/tmp/plume"},
 		},
@@ -114,7 +114,7 @@ func TestSessionTitleSwitchDirAndNewChatTransition(t *testing.T) {
 	}
 
 	a := &state.App{
-		Prefs:    state.DefaultPreferences(),
+		Prefs:    state.NewPrefsStore(state.DefaultPreferences()),
 		Sessions: list,
 		Views: map[string]*state.SessionView{
 			"s-1": {Id: "s-1"},
@@ -187,7 +187,7 @@ func TestSessionTitleSwitchDirAndNewChatTransition(t *testing.T) {
 
 func TestSessionTitleRenamePlaysTwoPhaseBlurReveal(t *testing.T) {
 	a := &state.App{
-		Prefs: state.DefaultPreferences(),
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
 		Sessions: []session.Summary{
 			{ID: "s-1", Title: "初始长标题文本"},
 		},

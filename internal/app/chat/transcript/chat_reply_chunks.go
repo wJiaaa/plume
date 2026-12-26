@@ -493,7 +493,7 @@ func (a *view) computeTranscriptSnapWithCache(
 	taskGroupCache *TaskCapsuleGroupCache,
 	anchorIn turnAnchorInputs,
 ) transcriptSnap {
-	items, startRound, endRound, totalRounds, roundWeights := sessionTranscriptItemsWindowedForApp(a.app, view, vp, view.Cancel != nil, a.app.Prefs.ShowThinking, isChild)
+	items, startRound, endRound, totalRounds, roundWeights := sessionTranscriptItemsWindowedForApp(a.app, view, vp, view.Cancel != nil, a.app.Prefs.ShowThinking(), isChild)
 	if isChild && cp != nil && cp.Child.FilterReplyText != nil {
 		items = filterChildSuppressedTranscriptItems(view, cp, items)
 	}

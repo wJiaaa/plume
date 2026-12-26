@@ -42,13 +42,12 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 	h := newHarness(t)
 	h.tester.Resize(1360, 860)
 	h.app.SidebarOpen = true
-	h.app.Prefs.SidebarWidth = 220
-	h.app.Prefs.ReduceMotion = "off"
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
+	h.app.Prefs.SetSidebarWidth(220)
+	h.app.Prefs.SetReduceMotion("off")
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	envPrefs := h.app.Prefs.EnvironmentCardPrefs()
 	envPrefs.Open = true
-	h.app.Prefs.EnvironmentCard = &envPrefs
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.SetEnvironmentCardPrefs(envPrefs)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	cwd := t.TempDir()
@@ -105,7 +104,7 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 	cp := h.app.PrimaryPane()
 
 	// 初始：打开右侧面板（宽 ~520px，导致 stageW < 1000，计划卡停靠在底部输入框上方）。
-	h.app.Prefs.PanelWidth = 520
+	h.app.Prefs.SetPanelWidth(520)
 	_, _ = h.app.panelCtrl.Open(panelframe.OpenRequest{
 		Kind:      state.PanelFiles,
 		Scope:     statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: seeded.ID},

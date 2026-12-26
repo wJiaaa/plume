@@ -94,7 +94,7 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-right",
-		Prefs:     state.Preferences{PanelWidth: 380},
+		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 380}),
 		Sessions: []session.Summary{
 			{ID: "sess-left", Title: "左会话", CWD: "/tmp/left"},
 			{ID: "sess-right", Title: "右会话", CWD: "/tmp/right"},

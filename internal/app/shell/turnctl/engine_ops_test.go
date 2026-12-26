@@ -397,7 +397,7 @@ func TestEngineAutoTitleTriggerCleaningAndTitleEditedGuard(t *testing.T) {
 		}
 
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
-		a.Prefs.TitleModel = ""
+		a.Prefs.SetTitleModel("")
 		ctx := context.Background()
 		sum, err := st.Create(ctx)
 		if err != nil {
@@ -465,20 +465,20 @@ func TestEngineAutoTitleTriggerCleaningAndTitleEditedGuard(t *testing.T) {
 		a.Models = []state.ComposerModel{engModel, fastModel}
 		longText := "请帮我详细梳理一次高并发会话生命周期管理方案"
 
-		a.Prefs.TitleModel = fastModel.Id
+		a.Prefs.SetTitleModel(fastModel.Id)
 		if tc.shouldStartEngineAutoTitle("", longText, engModel) {
 			t.Fatal("已配置独立 API TitleModel 时不应走外部引擎起标题")
 		}
-		a.Prefs.TitleModel = "p/unavailable"
+		a.Prefs.SetTitleModel("p/unavailable")
 		if tc.shouldStartEngineAutoTitle("", longText, engModel) {
 			t.Fatal("显式配置了失效 TitleModel 时不应静默回落到外部引擎起标题")
 		}
-		a.Prefs.TitleModel = ""
+		a.Prefs.SetTitleModel("")
 		if tc.shouldStartEngineAutoTitle("", "你好", engModel) {
 			t.Fatal("短文本未超过门槛不应触发外部引擎起标题")
 		}
 		off := false
-		a.Prefs.AutoTitle = &off
+		a.Prefs.SetAutoTitle(&off)
 		if tc.shouldStartEngineAutoTitle("", longText, engModel) {
 			t.Fatal("关闭 AutoTitle 开关时不应触发外部引擎起标题")
 		}

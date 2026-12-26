@@ -130,8 +130,7 @@ func TestSettingsLanguageSwitchAndDynamicRender(t *testing.T) {
 		h.tester.SetLocale(tag)
 	}
 
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecGeneral
+	h.app.OpenSettings(state.SecGeneral)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -188,7 +187,7 @@ func TestSettingsLanguageSwitchAndDynamicRender(t *testing.T) {
 	}
 
 	// 切到外观页确认所有静态切片重构项也实时为英文。
-	h.app.Settings.SettingsSection = state.SecAppearance
+	h.app.OpenSettings(state.SecAppearance)
 	h.app.Signals.Notify()
 	h.settle()
 	for _, want := range []string{"Light theme", "Code appearance", "Typography & code", "Plume Default", "Reset"} {
@@ -198,7 +197,7 @@ func TestSettingsLanguageSwitchAndDynamicRender(t *testing.T) {
 	}
 
 	// 切回常规页点击 System，回到默认中文。
-	h.app.Settings.SettingsSection = state.SecGeneral
+	h.app.OpenSettings(state.SecGeneral)
 	h.app.Signals.Notify()
 	h.settle()
 	if err := h.tester.Click("System"); err != nil {

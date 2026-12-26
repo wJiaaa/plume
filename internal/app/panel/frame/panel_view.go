@@ -362,18 +362,16 @@ func (c *Controller) sessionPanelPreferredWidth(sid string, windowWidth float32,
 		if layout := c.layouts[""]; layout != nil && layout.Width > 0 {
 			return max(layout.Width, minW)
 		}
-		if c.app.Prefs.PanelWidth > 0 {
-			return max(c.app.Prefs.PanelWidth, minW)
+		if pw := c.app.Prefs.PanelWidth(); pw > 0 {
+			return max(pw, minW)
 		}
 		return kit.PanelDefaultWidth
 	}
 	if layout := c.layouts[sid]; layout != nil && layout.Width > 0 {
 		return max(layout.Width, minW)
 	}
-	if c.app.Prefs.PanelSessions != nil {
-		if saved, ok := c.app.Prefs.PanelSessions[sid]; ok && saved.Width > 0 {
-			return max(saved.Width, minW)
-		}
+	if saved, ok := c.app.Prefs.PanelSession(sid); ok && saved.Width > 0 {
+		return max(saved.Width, minW)
 	}
 	return defaultSessionPanelWidth(windowWidth, splitActive)
 }

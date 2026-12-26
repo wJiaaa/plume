@@ -47,8 +47,7 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 		{
 			name: "设置通用页",
 			open: func(t *testing.T, h *harness, _ string) {
-				h.app.Settings.SettingsOpen = true
-				h.app.Settings.SettingsSection = state.SecGeneral
+				h.app.OpenSettings(state.SecGeneral)
 				h.app.Signals.Notify()
 				h.settle()
 			},
@@ -278,10 +277,8 @@ func seedZeroRebuildLongSession(t testing.TB, h *harness) string {
 func TestRootZeroRebuildPreservesFocusMenuAndScrollAcrossThemeAndLocale(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.Theme = string(mygo.ThemeLight)
-	h.app.Prefs.ReduceMotion = "off"
-	h.app.SyncSettingsSignals()
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.Resize(1280, 780)
 	h.settle()
 
@@ -380,10 +377,8 @@ func TestRootZeroRebuildPreservesFocusMenuAndScrollAcrossThemeAndLocale(t *testi
 func runThemeTransition190msZeroRebuild(tb testing.TB) frameLatencyStats {
 	tb.Helper()
 	h := newPerfHarness(tb, 1280, 780)
-	h.app.Prefs.Theme = string(mygo.ThemeLight)
-	h.app.Prefs.ReduceMotion = "off"
-	h.app.SyncSettingsSignals()
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
+	h.app.Prefs.SetReduceMotion("off")
 	h.settle()
 
 	now := time.Now().UnixMilli()

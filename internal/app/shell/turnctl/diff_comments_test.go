@@ -67,7 +67,7 @@ func TestSendDiffCommentsValidationBlankPageAndDirectSubmitWithoutHostBounce(t *
 
 	// 2. 欢迎页空白草稿（sessionID == ""）按当前项目草稿身份定位：已有草稿时只追加一次并保留原附件/引用。
 	a.Projects = []project.Project{{ID: "proj-a", Name: "A", Path: t.TempDir()}}
-	a.Prefs.SelectedProjectID = "proj-a"
+	a.Prefs.SetSelectedProjectID("proj-a")
 	a.CurrentID = ""
 	a.ActivePane().SessionID = ""
 	att := state.PendingAttachment{Id: "att-w1", Name: "spec.md", SourcePath: "/tmp/spec.md"}

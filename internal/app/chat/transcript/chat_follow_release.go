@@ -369,7 +369,7 @@ func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, readDockW func() 
 	toolsHost := a.host.Tools
 	colWFn := cp.MainColWidthReader(nil)
 	maxWMemo := ui.NewMemo(func() float32 {
-		a.watchDomains(kit.DomainSettings, kit.DomainLayout)
+		a.watchDomains(kit.DomainLayout)
 		return a.app.ChatMaxWidth()
 	})
 	isCompactPad := cp.Mode == pane.ModeChild || cp.IsPopout()

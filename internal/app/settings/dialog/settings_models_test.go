@@ -31,8 +31,8 @@ func testHTTPResponse(status int, body string) *http.Response {
 
 func TestSettingsModelsEmptyAndAddProviderFlow(t *testing.T) {
 	h := newSettingsHarness(t)
-	h.app.Settings.SettingsSection = state.SecModels
-	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetOpen(true)
 	h.tester.Frame()
 	h.settle()
 
@@ -54,6 +54,7 @@ func TestSettingsModelsEmptyAndAddProviderFlow(t *testing.T) {
 	h.app.Settings.SettingsModels.AddModal.Api = llm.APIOpenAIResponses
 	h.app.Settings.SettingsModels.AddModal.ApiKey = "sk-test-openai"
 	h.app.Settings.SettingsModels.AddModal.AutoFetch = false
+	h.app.Settings.SettingsModels.BumpPageRev()
 	h.tester.Frame()
 	h.settle()
 
@@ -117,8 +118,8 @@ func TestSettingsModelsMultiProviderEditorFetchTestAndDialogs(t *testing.T) {
 	setproviders.SetDefaultModelID(&h.app.App, &h.app.providersHost, "openai/gpt-5.2-codex")
 	setproviders.SelectSettingsProvider(&h.app.App, "openai")
 
-	h.app.Settings.SettingsSection = state.SecModels
-	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetOpen(true)
 	h.tester.Frame()
 	h.settle()
 
@@ -187,6 +188,7 @@ func TestSettingsModelsMultiProviderEditorFetchTestAndDialogs(t *testing.T) {
 		t.Fatal("应打开模型编辑器弹窗")
 	}
 	h.app.Settings.SettingsModels.ModelModal.Name = "o3 Pro Reasoning"
+	h.app.Settings.SettingsModels.BumpPageRev()
 	h.tester.Frame()
 	h.settle()
 

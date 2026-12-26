@@ -19,7 +19,7 @@ import (
 func TestAskUserMultiKindChoiceTextNumberPreviewAndHeaderPills(t *testing.T) {
 	minW, maxW, stepW := float64(1), float64(16), float64(1)
 	a := &state.App{CurrentID: "s-ask-typed"}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = a.CurrentID
 
@@ -169,7 +169,7 @@ func TestAskUserMultiKindChoiceTextNumberPreviewAndHeaderPills(t *testing.T) {
 
 func TestAskUserSingleQuestionHidesStepperAndSupportsOptionalNotes(t *testing.T) {
 	a := &state.App{CurrentID: "s-ask-single"}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = a.CurrentID
 	msgs := locales.In("zh-Hans")

@@ -55,7 +55,7 @@ func BuildFloatingTodoCardLive(a *state.App, h *Host, view *state.SessionView, c
 	a.AgentRuntime.Workflow.EnsureInit()
 	planSig := a.AgentRuntime.Workflow.Plans.SessionSignal(planSessionKey(view, ""))
 	snapMemo := ui.NewMemo(func() statewf.TodoFloatGeom {
-		watchAppDomains(a, kit.DomainSettings, kit.DomainChat, kit.DomainOverlays, kit.DomainLayout)
+		watchAppDomains(a, kit.DomainChat, kit.DomainOverlays, kit.DomainLayout)
 		_ = planSig.Get()
 		envState, cw, ch := a.EnvCardStateFor(renderPane), float32(0), float32(0)
 		if colWidthFn != nil {
@@ -220,7 +220,7 @@ func buildTodoSlot(
 	a.AgentRuntime.Workflow.EnsureInit()
 	plans := a.AgentRuntime.Workflow.Plans
 	visibleMemo := ui.NewMemo(func() bool {
-		watchAppDomains(a, kit.DomainSettings, kit.DomainChat)
+		watchAppDomains(a, kit.DomainChat)
 		_ = plans.SessionSignal(planSessionKey(view, "")).Get()
 		if unified {
 			_ = a.Signals.Watch(kit.DomainOverlays)

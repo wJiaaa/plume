@@ -54,12 +54,12 @@ func TestTasksPanelRowsMotion(t *testing.T) {
 				}, 1240, 760, ui.TesterOptions{Now: time.Now()})
 			})
 			if dumpTheme() == "dark" {
-				h.app.Prefs.Theme = "dark"
+				h.app.Prefs.SetTheme("dark")
 				h.tester.SetDark(true)
 				h.notifyAll()
 			}
 			if reduced {
-				h.app.Prefs.ReduceMotion = "on"
+				h.app.Prefs.SetReduceMotion("on")
 				h.notifyAll()
 			}
 			h.settle()

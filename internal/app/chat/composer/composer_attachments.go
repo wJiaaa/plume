@@ -86,7 +86,7 @@ func (a *view) buildInlineAttachmentChipsFor(draft *pane.ComposerDraftState, m l
 }
 
 func (a *view) composerChipMetrics(cardW float32) (availW, fontSize, lineH float32) {
-	fontSize = a.app.Prefs.FontSizeValue()
+	fontSize = ui.Untrack(a.app.Prefs.FontSizeValue)
 	if fontSize <= 0 {
 		fontSize = uicomposer.DefaultFontSize
 	}

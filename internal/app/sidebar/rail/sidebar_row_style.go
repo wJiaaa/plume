@@ -397,10 +397,10 @@ func reactiveStatusDot(size float32, col func() s.Color, hollow bool) ui.Element
 }
 
 // sessionStatusMark 画对齐旧 Plume SessionStatus 的 14×14 状态槽，并聚合隐藏子会话树冒泡状态。
-func (a *view) sessionStatusMark(summary session.Summary, r ui.Reader[theme.Palette]) {
-	m := locales.In(ui.Untrack(ui.Current().Locale))
+func (a *view) sessionStatusMark(summary session.Summary, sk statusMarkKey, r ui.Reader[theme.Palette]) {
+	m := locales.In(sk.locale)
 	rollup := sidebarsess.SessionStatusRollup(a.app, a.host.Sessions, summary.ID)
-	visible := a.isSessionHighlighted(summary.ID)
+	visible := sk.visible
 	slot := ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center))
 	switch {
 	case rollup.WaitingCount > 0:
@@ -412,7 +412,7 @@ func (a *view) sessionStatusMark(summary session.Summary, r ui.Reader[theme.Pale
 		accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 		violet := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Violet })
 		slot.Label(tip).Tooltip(tip).Children(func() {
-			if a.app.Prefs.RunningIndicatorStyle() == "spinner" {
+			if sk.runStyle == "spinner" {
 				anim.DrawActionSpinner(12, accent, reduced)
 				return
 			}

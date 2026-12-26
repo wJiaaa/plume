@@ -476,7 +476,7 @@ func replyReveal(a *state.App, reduced bool) *markdown.Reveal {
 		Rush:         120 * time.Millisecond,
 		Direct:       true,
 		CompleteTail: true,
-		StreamEffect: func() markdown.StreamTextConfig { return a.Prefs.ResolvedStreamText() },
+		StreamEffect: func() markdown.StreamTextConfig { return ui.Untrack(a.Prefs.ResolvedStreamText) },
 	}
 }
 
@@ -554,7 +554,7 @@ func buildPacedStream(a *state.App, rp *replyPace, key string, opts *markdown.Op
 		raw, fin := ui.Untrack(stream), ui.Untrack(finished)
 		rp.feed(raw)
 		rp.finishing, rp.used = fin, now
-		cfg := a.Prefs.ResolvedStreamText()
+		cfg := ui.Untrack(a.Prefs.ResolvedStreamText)
 		shown, wake := anim.AdvanceReplyPrefixFor(&rp.pace, rp.fed, fin, now, ui.Untrack(reduced), string(cfg.ActiveUnit()), cfg.ActiveSpeed())
 		if shown < len(raw) {
 			return raw[:shown], false, false, wake
@@ -610,7 +610,9 @@ func buildPacedStream(a *state.App, rp *replyPace, key string, opts *markdown.Op
 	}
 	scheduleWake(c.Now(), initWake)
 	ui.Watch(func() uint64 {
-		return kit.FnvMixBool(kit.FnvMixBool(fnvMixStreamText(0, stream()), finished()), reduced())
+		cfg := a.Prefs.ResolvedStreamText()
+		h := kit.FnvMixUint64(kit.FnvMixString(kit.FnvMixString(fnvMixStreamText(0, stream()), string(cfg.Effect)), string(cfg.ActiveUnit())), uint64(cfg.ActiveSpeed()))
+		return kit.FnvMixBool(kit.FnvMixBool(h, finished()), reduced())
 	}, func(_, _ uint64) { advance(c.Now()) })
 	if settled != nil && settled.Peek() != initSettled {
 		c.Post(func() { settled.Set(initSettled) })

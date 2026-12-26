@@ -12,8 +12,8 @@ import (
 )
 
 func TestGlobalOverlayBridgeRunsOncePerBatchAndCleansUp(t *testing.T) {
-	a := &state.App{Prefs: state.DefaultPreferences()}
-	a.Prefs.ReduceMotion = "on"
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a.Prefs.SetReduceMotion("on")
 	mounted := ui.NewSignal(true)
 	var c *ui.Context
 	tester := ui.NewTester(func() {
@@ -60,8 +60,8 @@ func TestGlobalOverlayBridgeRunsOncePerBatchAndCleansUp(t *testing.T) {
 }
 
 func TestOverlayBridgeWindowsKeepIndependentLifetimes(t *testing.T) {
-	a := &state.App{Prefs: state.DefaultPreferences()}
-	a.Prefs.ReduceMotion = "on"
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a.Prefs.SetReduceMotion("on")
 	var mainContext *ui.Context
 	main := ui.NewTester(func() {
 		mainContext = ui.Current()
@@ -105,8 +105,8 @@ func TestOverlayBridgeWindowsKeepIndependentLifetimes(t *testing.T) {
 }
 
 func TestStandaloneCmdKBridgeReleasesWithComponent(t *testing.T) {
-	a := &state.App{Prefs: state.DefaultPreferences()}
-	a.Prefs.ReduceMotion = "on"
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a.Prefs.SetReduceMotion("on")
 	mounted := ui.NewSignal(true)
 	var c *ui.Context
 	tester := ui.NewTester(func() {

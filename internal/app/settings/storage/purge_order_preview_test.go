@@ -77,7 +77,7 @@ func TestPurgeOlderThanCancelsRunningSessionsBeforeDBDeleteAndPreviewsCounts(t *
 
 	a := &state.App{
 		DataDir: t.TempDir(),
-		Prefs:   state.DefaultPreferences(),
+		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 		RT:      rt,
 		Views: map[string]*state.SessionView{
 			parentOld.ID: {
@@ -103,7 +103,7 @@ func TestPurgeOlderThanCancelsRunningSessionsBeforeDBDeleteAndPreviewsCounts(t *
 	// 1. 先打开清理确认弹窗并等待只读预览回调落地，断言准确算出 1 个顶层会话 + 1 个子会话。
 	futureCutoff := time.Now().Add(time.Hour).UnixMilli()
 	req := &state.StoragePurgeConfirmState{Days: 7, CutoffMs: futureCutoff}
-	a.MainWindow().Confirms.StoragePurge = req
+	a.MainWindow().Confirms.SetStoragePurge(req)
 	v.loadPurgePreviewAsync(req, futureCutoff, 0, 0)
 	drainDispatch(func() bool { return !req.Loading })
 

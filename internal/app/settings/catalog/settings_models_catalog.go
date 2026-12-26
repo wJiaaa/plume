@@ -9,7 +9,6 @@ import (
 
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -105,7 +104,7 @@ func (a *view) buildModelBatchSelectActions(prov llm.ProviderConfig, m locales.M
 					st.SelectedModels[mod.ModelID] = true
 				}
 			}
-			a.app.Signals.Notify(kit.DomainSettings)
+			st.BumpPageRev()
 		},
 	})
 	action.Button(action.ButtonSpec{
@@ -116,11 +115,10 @@ func (a *view) buildModelBatchSelectActions(prov llm.ProviderConfig, m locales.M
 		Size:     action.SizeSM,
 		Disabled: func() bool { return len(pickedIDs) == 0 },
 		OnClick: func() {
-			st.DeleteModelsConf = &state.ModelDeleteConfirmState{
+			st.SetDeleteModelsConf(&state.ModelDeleteConfirmState{
 				ProviderID: prov.ID,
 				ModelIDs:   pickedIDs,
-			}
-			a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			})
 		},
 	})
 	action.Button(action.ButtonSpec{
@@ -131,7 +129,7 @@ func (a *view) buildModelBatchSelectActions(prov llm.ProviderConfig, m locales.M
 		OnClick: func() {
 			st.SelectingModels = false
 			st.SelectedModels = nil
-			a.app.Signals.Notify(kit.DomainSettings)
+			st.BumpPageRev()
 		},
 	})
 }
@@ -151,7 +149,6 @@ func (a *view) buildModelSectionActions(prov llm.ProviderConfig, fetching, testi
 		Size:  action.SizeSM,
 		OnClick: func() {
 			st.OpenModelModal(prov, nil)
-			a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 		},
 	})
 	if len(prov.Models) > 1 {
@@ -164,7 +161,7 @@ func (a *view) buildModelSectionActions(prov llm.ProviderConfig, fetching, testi
 			OnClick: func() {
 				st.SelectingModels = true
 				st.SelectedModels = map[string]bool{}
-				a.app.Signals.Notify(kit.DomainSettings)
+				st.BumpPageRev()
 			},
 		})
 	}

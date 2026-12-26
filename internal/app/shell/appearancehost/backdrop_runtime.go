@@ -60,7 +60,7 @@ func resolveGlobalBackgroundConfig(a *state.App) *background.GlobalConfig {
 	if a == nil {
 		return nil
 	}
-	bg := a.Prefs.ChatBackground
+	bg := a.Prefs.ChatBackground()
 	if bg == nil || !background.IsValidFileName(bg.File) {
 		return nil
 	}
@@ -203,12 +203,12 @@ func ClearGlobalBackground(a *state.App, h *Host) {
 	if a == nil {
 		return
 	}
-	a.Prefs.ChatBackground = nil
+	a.Prefs.SetChatBackground(nil)
 	ClearBackdropCache(h)
 	a.SavePreferences()
 	a.Appearance.BumpBackdrop()
 	notifyPopout(h)
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+	a.Signals.Notify(kit.DomainOverlays)
 	PruneOrphanBackdrops(a)
 }
 
@@ -218,14 +218,14 @@ func SetGrain(a *state.App, h *Host, enabled bool) {
 		return
 	}
 	if enabled {
-		a.Prefs.Grain = "grain"
+		a.Prefs.SetGrain("grain")
 	} else {
-		a.Prefs.Grain = ""
+		a.Prefs.SetGrain("")
 	}
 	a.SavePreferences()
 	a.Appearance.BumpBackdrop()
 	notifyPopout(h)
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+	a.Signals.Notify(kit.DomainOverlays)
 }
 
 func loadBackdropResource(a *state.App, rt *backdropRuntime, eff background.EffectiveLayer, engineEff backdrop.Effect) (ui.ImageSource, *ui.Bitmap) {

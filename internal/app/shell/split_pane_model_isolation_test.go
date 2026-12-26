@@ -205,7 +205,7 @@ func TestSplitPaneChildPaneAnchorModelAndThinkingWriteDoesNotPolluteMainSession(
 func TestSplitPaneModelForSessionWithoutExplicitModelDoesNotLeakActiveModelIdx(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.Model = h.app.Models[0].Id // Models[0]
+	h.app.Prefs.SetModel(h.app.Models[0].Id) // Models[0]
 
 	sA := session.Summary{ID: "sess-a", Model: h.app.Models[1].Id}
 	sB := session.Summary{ID: "sess-b", Model: ""}

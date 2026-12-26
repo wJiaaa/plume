@@ -122,17 +122,21 @@ func buildPreviewTranscript(m locales.Messages, st *State, host Host) {
 		s.Width(s.Fill), s.MinHeight(68), s.Padding(2, 2, 2, 2),
 	).Children(func() {
 		type waitViewKey struct {
-			waiting bool
-			style   string
+			waiting   bool
+			style     string
+			modelID   string
+			modelName string
 		}
 		waitKeyFn := func() waitViewKey {
 			if st.phaseSig.Get() != phaseWaiting {
 				return waitViewKey{}
 			}
-			return waitViewKey{
-				waiting: true,
-				style:   markdown.NormalizeWaitIndicator(st.cfgSig.Get().WaitIndicator),
+			style := markdown.NormalizeWaitIndicator(st.cfgSig.Get().WaitIndicator)
+			k := waitViewKey{waiting: true, style: style}
+			if style == markdown.StreamWaitBrand {
+				k.modelID, k.modelName = host.activeModel()
 			}
+			return k
 		}
 		ui.DynamicOn(waitKeyFn, func(wk waitViewKey) {
 			if wk.waiting {
@@ -141,9 +145,8 @@ func buildPreviewTranscript(m locales.Messages, st *State, host Host) {
 				darkMixFn := func() float32 { return r.Get().DarkMix }
 				reducedFn := func() bool { return host.ReduceMotion != nil && host.ReduceMotion() }
 				if wk.style == markdown.StreamWaitBrand {
-					modelID, modelName := host.activeModel()
 					ui.Row().Key("stream-preview-wait-brand").Style(s.Align(s.Center), s.Gap(6), s.Height(21), s.NoShrink(true)).Children(func() {
-						kit.DrawModelBrandMark("stream-preview-brand-mark", modelID, modelName, 20, true, false, reducedFn())
+						kit.DrawModelBrandMark("stream-preview-brand-mark", wk.modelID, wk.modelName, 20, true, false, reducedFn())
 						thinking.DrawShimmerLabel("stream-preview-brand-label", thinkingLabel, 13.5, 21, inkFn, mutedFn, reducedFn)
 					})
 					return

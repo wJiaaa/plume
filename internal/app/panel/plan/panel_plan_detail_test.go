@@ -264,7 +264,7 @@ func TestUnifiedPlanNodeSwitchSmoothTransitionAndReduceMotion(t *testing.T) {
 	tt.Frame()
 
 	// 开启 ReduceMotion 后切换上一节点应单帧瞬切无延迟。
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	if err := tt.Click(m.PlanDetailPrevStep()); err != nil {
 		t.Fatalf("ReduceMotion 下点击上一节点失败: %v", err)
 	}

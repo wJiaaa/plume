@@ -154,7 +154,7 @@ func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
 	if slots.shortcutHits != 1 {
 		t.Fatalf("Cmd+\\ 应派发到插件 HandlePluginGlobalShortcut，got=%d", slots.shortcutHits)
 	}
-	h.app.Settings.SettingsOpen = true
+	h.app.OpenSettings("")
 	h.app.Signals.Notify()
 	h.settle()
 	h.tester.Key(ui.Cmd, ui.KeyBackslash)
@@ -162,7 +162,7 @@ func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
 	if slots.shortcutHits != 1 {
 		t.Fatalf("设置弹窗打开时应门控插件全局快捷键，got=%d", slots.shortcutHits)
 	}
-	h.app.Settings.SettingsOpen = false
+	h.app.CloseSettings()
 	h.app.Signals.Notify()
 	h.settle()
 }
@@ -248,10 +248,10 @@ func TestOpenSessionSplitFocusSwapAndBlankAutoCollapse(t *testing.T) {
 	if !ok || s1Tab.Kind != string(state.PanelStart) {
 		t.Fatalf("s1 应已打开开始页标签，实际=%+v (ok=%v)", s1Tab, ok)
 	}
-	if h.app.Prefs.PanelSessions == nil {
-		h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{}
+	if h.app.Prefs.PanelSessions() == nil {
+		h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{})
 	}
-	h.app.Prefs.PanelSessions[s2.ID] = state.SavedPanelState{Open: false}
+	h.app.Prefs.SetPanelSession(s2.ID, state.SavedPanelState{Open: false})
 
 	h.app.EnsurePanes()
 	h.app.Composer.Panes.OpenSecondary(s2.ID)

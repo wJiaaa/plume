@@ -211,7 +211,6 @@ func (a *view) buildRunningIndicatorReactive(
 	snapMemo := ui.NewMemoFunc(func() runningViewSnap {
 		_ = a.app.Signals.Watch(kit.DomainChat)
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSettings)
 		_ = clockTick.Get()
 		if m := readMsg(); m != nil {
 			_ = m.EnsureStream().Progress.Get()

@@ -397,10 +397,10 @@ func (s *SelectionQuoteState) ObserveCardInput(ev ui.InputEvent) {
 	}
 }
 func (a *App) ChatWorkspaceRoot() string {
-	return workspace.ResolveChatWorkspaceRoot(a.Prefs.ChatWorkspaceRoot, a.DataDir)
+	return workspace.ResolveChatWorkspaceRoot(a.Prefs.ChatWorkspaceRoot(), a.DataDir)
 }
 func (a *App) IsChatWorkspacePath(path string) bool {
-	return workspace.IsChatWorkspacePathFast(a.Prefs.ChatWorkspaceRoot, a.DataDir, path)
+	return workspace.IsChatWorkspacePathFast(a.Prefs.ChatWorkspaceRoot(), a.DataDir, path)
 }
 
 // StreamSignals 承载单条流式助手消息的高频热路径细粒度信号，
@@ -456,17 +456,17 @@ func (draft SessionDraft) clone() SessionDraft {
 
 // SelectDraftProject 切换新对话项目；留在空白页时先按旧项目保存，再按新项目恢复并重置临时模型选择。
 func (a *App) SelectDraftProject(projectID string) {
-	if a.Prefs.SelectedProjectID == projectID {
+	if a.Prefs.SelectedProjectID() == projectID {
 		return
 	}
 	if a.CurrentID != "" {
-		a.Prefs.SelectedProjectID = projectID
+		a.Prefs.SetSelectedProjectID(projectID)
 		a.ResetDraftModelSelection()
 		return
 	}
 	active := a.ActivePane()
 	a.SavePaneDraft(active)
-	a.Prefs.SelectedProjectID = projectID
+	a.Prefs.SetSelectedProjectID(projectID)
 	active.BumpSessionEpoch()
 	a.RestorePaneDraft(active)
 	a.ResetDraftModelSelection()
@@ -482,7 +482,7 @@ type DraftTarget struct {
 // DraftTarget 将空会话 ID 绑定到当前项目，非空 ID 与项目无关。
 func (a *App) DraftTarget(sessionID string) DraftTarget {
 	if sessionID == "" {
-		return DraftTarget{projectID: a.Prefs.SelectedProjectID}
+		return DraftTarget{projectID: a.Prefs.SelectedProjectID()}
 	}
 	return DraftTarget{SessionID: sessionID}
 }

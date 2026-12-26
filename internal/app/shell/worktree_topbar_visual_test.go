@@ -79,13 +79,13 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	_ = attachContractPluginsForCollabE2E(t, h)
-	h.app.Prefs.Theme = string(mygo.ThemeLight)
+	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
 	h.tester.SetDark(false)
 	h.app.SidebarOpen = false
 
 	proj := project.Project{ID: "proj-wt", Name: "plume", Path: repo}
 	h.app.Projects = []project.Project{proj}
-	h.app.Prefs.SelectedProjectID = proj.ID
+	h.app.Prefs.SetSelectedProjectID(proj.ID)
 	h.app.CurrentID = ""
 	entry := h.app.WorkspaceCacheEntryFor(repo)
 	entry.HasGit = true

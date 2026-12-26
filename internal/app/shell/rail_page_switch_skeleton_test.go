@@ -95,8 +95,8 @@ func TestRailPageSwitchBotsAndGalleryNoSkeletonFlicker(t *testing.T) {
 	h.app.extUI.InvalidateCatalogCache()
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = true
-	h.app.Prefs.Theme = "dark"
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetTheme("dark")
+	h.app.Prefs.SetReduceMotion("off")
 
 	botsPageID := "ext:plume.bots:bots"
 	galleryPageID := "ext:" + testGalleryPluginID + ":gallery"

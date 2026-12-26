@@ -41,7 +41,7 @@ func newSynthesisTestApp(t *testing.T, ext *setproviders.ExternalEngineSource) (
 	reg := coreproviders.NewRegistry(nil)
 	a := &state.App{
 		RT:               &state.Runtime{},
-		Prefs:            state.DefaultPreferences(),
+		Prefs:            state.NewPrefsStore(state.DefaultPreferences()),
 		ProviderRegistry: reg,
 		ProviderHTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			httpCalls.Add(1)
@@ -280,13 +280,13 @@ func TestRebuildModelsExternalWarmupSyncAndAsyncSingleflight(t *testing.T) {
 func TestRebuildModelsColdStartPreservesPrefsModelAndRewarmsOnRegistryGen(t *testing.T) {
 	// 1. pluginRT 未就绪（ExternalEngines == nil）时，Prefs.Model 指向外部引擎不得被覆写为直连模型。
 	aNil, hostNil, _ := newSynthesisTestApp(t, nil)
-	aNil.Prefs.Model = "codex/gpt-5.4"
+	aNil.Prefs.SetModel("codex/gpt-5.4")
 	setproviders.RebuildModels(aNil, hostNil)
 	if aNil.ModelIdx != 0 {
 		t.Fatalf("未就绪冷启动临时展示下标应为 0，got=%d", aNil.ModelIdx)
 	}
-	if aNil.Prefs.Model != "codex/gpt-5.4" {
-		t.Fatalf("pluginRT 未就绪时严禁覆写 Prefs.Model，got=%q", aNil.Prefs.Model)
+	if aNil.Prefs.Model() != "codex/gpt-5.4" {
+		t.Fatalf("pluginRT 未就绪时严禁覆写 Prefs.Model，got=%q", aNil.Prefs.Model())
 	}
 
 	// 2. 存在未预热外部引擎期间同样保活 Prefs.Model；预热完成后自动恢复选中；随后 RegistryGen 递增（CatalogVersion 不变）必触发重新预热。
@@ -317,7 +317,7 @@ func TestRebuildModelsColdStartPreservesPrefsModelAndRewarmsOnRegistryGen(t *tes
 		},
 	}
 	a, host, _ := newSynthesisTestApp(t, ext)
-	a.Prefs.Model = "codex/gpt-5.4"
+	a.Prefs.SetModel("codex/gpt-5.4")
 	var pendingFn func()
 	doneCh := make(chan struct{}, 2)
 	a.RT.BindDispatch(func(fn func()) {
@@ -327,8 +327,8 @@ func TestRebuildModelsColdStartPreservesPrefsModelAndRewarmsOnRegistryGen(t *tes
 
 	// 首次异步触发预热：本帧尚未拿到 codex 模型，但 Prefs.Model 必须保持原值。
 	setproviders.RebuildModels(a, host)
-	if a.Prefs.Model != "codex/gpt-5.4" {
-		t.Fatalf("预热期间严禁覆写 Prefs.Model，got=%q", a.Prefs.Model)
+	if a.Prefs.Model() != "codex/gpt-5.4" {
+		t.Fatalf("预热期间严禁覆写 Prefs.Model，got=%q", a.Prefs.Model())
 	}
 	<-doneCh
 	pendingFn()

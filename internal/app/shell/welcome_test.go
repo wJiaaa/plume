@@ -227,7 +227,7 @@ func TestWelcomeMinimalLayoutLogoAndBottomComposer(t *testing.T) {
 func TestWelcomeSendAndReturnToNewChat(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.settle()
 
 	centeredInput, ok := h.tester.Find("消息")
@@ -503,8 +503,8 @@ func TestWelcomeComposerFirstFrameNoVerticalJump(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
 			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-			h.app.Prefs.Theme = string(mygo.ThemeDark)
-			h.app.Prefs.ReduceMotion = reduceMotion
+			h.app.Prefs.SetTheme(string(mygo.ThemeDark))
+			h.app.Prefs.SetReduceMotion(reduceMotion)
 
 			var (
 				recording bool

@@ -102,11 +102,11 @@ func (a *view) newChatRow() {
 
 // openLooseNewChat 清空先前选中的项目并打开无项目自由新对话。
 func (a *view) openLooseNewChat() {
-	if a.app.Prefs.SelectedProjectID != "" && a.host.Projects != nil {
+	if a.app.Prefs.SelectedProjectID() != "" && a.host.Projects != nil {
 		sidebarproj.SelectWorkspaceProject(a.app, a.host.Projects, "")
 		return
 	}
-	if a.app.Prefs.SelectedProjectID != "" {
+	if a.app.Prefs.SelectedProjectID() != "" {
 		a.app.SelectDraftProject("")
 		a.app.SavePreferences()
 	}
@@ -120,9 +120,7 @@ func (a *view) settingsFooterRow(keyPrefix string) {
 	r := theme.Reader()
 	ui.Row().Key(keyPrefix+"sidebar-footer-row").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
 		isActive := func() bool {
-			_ = a.app.Signals.Watch(kit.DomainOverlays)
-			_ = a.app.Signals.Watch(kit.DomainSettings)
-			return a.app.Settings.SettingsOpen
+			return a.app.Settings.WatchOpen()
 		}
 		row := primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key: keyPrefix + "btn-settings", Label: locales.SettingsTitle,
@@ -305,7 +303,9 @@ func (a *view) buildSidebarStickyOverlay(sticky *anim.TwoLevelStickyController, 
 								if k.itemID == "" {
 									return
 								}
-								groups := sidebarsess.SidebarGroups(a.app, a.host.Sessions)
+								groups := ui.Untrack(func() *state.SidebarGroupsCache {
+									return sidebarsess.SidebarGroups(a.app, a.host.Sessions)
+								})
 								if k.l1ID == state.SectionKeyGroups {
 									grp, _ := a.app.FindGroup(k.itemID)
 									if grp == nil {
@@ -360,25 +360,24 @@ func (a *view) buildStickyL1Header(sticky *anim.TwoLevelStickyController, l1ID s
 			return g.Pinned, len(g.Pinned)
 		}, toggleL1(state.SectionKeyPinned), nil, nil, nil, nil)
 	case state.SectionKeyGroups:
-		if !a.app.IsSessionGroupsEnabled() {
-			return
-		}
-		a.sectionHeader(
-			keyPrefix+"sticky-sec-groups",
-			locales.SidebarSectionGroups,
-			true,
-			nil,
-			openFn(state.SectionKeyGroups),
-			func() ([]session.Summary, int) {
-				g := sidebarsess.SidebarGroups(a.app, a.host.Sessions)
-				return g.AllGroupSessions, len(a.app.SessionList.Groups.Items)
-			},
-			toggleL1(state.SectionKeyGroups),
-			locales.SidebarNewGroup,
-			func() { sidebarsess.OpenGroupCreateDialog(a.app, "") },
-			nil,
-			nil,
-		)
+		ui.Show(a.app.IsSessionGroupsEnabled, func() {
+			a.sectionHeader(
+				keyPrefix+"sticky-sec-groups",
+				locales.SidebarSectionGroups,
+				true,
+				nil,
+				openFn(state.SectionKeyGroups),
+				func() ([]session.Summary, int) {
+					g := sidebarsess.SidebarGroups(a.app, a.host.Sessions)
+					return g.AllGroupSessions, len(a.app.SessionList.Groups.Items)
+				},
+				toggleL1(state.SectionKeyGroups),
+				locales.SidebarNewGroup,
+				func() { sidebarsess.OpenGroupCreateDialog(a.app, "") },
+				nil,
+				nil,
+			)
+		})
 	case state.SectionKeyProjects:
 		a.sectionHeader(
 			keyPrefix+"sticky-sec-projects",

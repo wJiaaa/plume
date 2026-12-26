@@ -13,9 +13,9 @@ import (
 
 func TestBatch2RetryAndGeneralSettingsRender(t *testing.T) {
 	h := newSettingsHarness(t)
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecGeneral
-	h.app.Settings.RetryOpenKind = llm.FailureNetwork
+	h.app.Settings.SetOpen(true)
+	h.app.Settings.SetSection(state.SecGeneral)
+	h.app.Settings.SetRetryOpenKind(llm.FailureNetwork)
 
 	// 1. 注入一条永久授权，验证 UI 渲染与撤销。
 	grant := agent.AlwaysAllowGrant{Subject: "read:/tmp/example"}
@@ -36,7 +36,7 @@ func TestBatch2RetryAndGeneralSettingsRender(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.Projects = []project.Project{proj}
-	h.app.Prefs.PermissionMode = string(agent.PermissionAuto)
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionAuto))
 	h.app.Settings.ProjectLayers.Loaded = false
 
 	h.settle()
@@ -76,12 +76,11 @@ func TestSettingsGeneralPermissionDirectSetAndGlobalBypassConfirm(t *testing.T) 
 	var applied []agent.PermissionMode
 	h.app.dialogHost.SetDefaultPermission = func(mode agent.PermissionMode) {
 		applied = append(applied, mode)
-		h.app.Prefs.PermissionMode = string(mode)
+		h.app.Prefs.SetPermissionMode(string(mode))
 	}
-	h.app.Prefs.PermissionMode = string(agent.PermissionAuto)
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecGeneral
-	h.app.SyncSettingsSignals()
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionAuto))
+	h.app.Settings.SetOpen(true)
+	h.app.Settings.SetSection(state.SecGeneral)
 	h.settle()
 
 	// 1. 切到「请求批准」直连 SetDefaultPermission，不弹全局确认框。
@@ -100,7 +99,7 @@ func TestSettingsGeneralPermissionDirectSetAndGlobalBypassConfirm(t *testing.T) 
 		t.Fatalf("点击完全访问应打开全局 Bypass 确认框 (IsGlobal=true)，got=%#v", cf)
 	}
 	if len(applied) != 1 || h.app.Prefs.ResolvedPermissionMode() != agent.PermissionAsk {
-		t.Fatalf("全局确认框未确认前绝不得提前应用 bypass：applied=%v pref=%q", applied, h.app.Prefs.PermissionMode)
+		t.Fatalf("全局确认框未确认前绝不得提前应用 bypass：applied=%v pref=%q", applied, h.app.Prefs.PermissionMode())
 	}
 	assertCleanDialogTestSignals(t, h.tester)
 }

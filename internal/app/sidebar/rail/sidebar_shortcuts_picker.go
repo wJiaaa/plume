@@ -91,7 +91,14 @@ func (a *view) buildUnifiedNavCustomizerPopover(anchor ui.Element, fallback ui.P
 		}, func(key string) {
 			m := locales.In(strings.SplitN(key, ":", 2)[0]) // 键以语言开头，body 用键里的语言
 			catalog := a.buildShortcutCatalog(m)
-			topNavPinned, listPinned := a.resolveDualNavPinned(catalog)
+			type navPinnedPair struct {
+				top, list []sidebarShortcutItem
+			}
+			pinned := ui.Untrack(func() navPinnedPair {
+				t, l := a.resolveDualNavPinned(catalog)
+				return navPinnedPair{top: t, list: l}
+			})
+			topNavPinned, listPinned := pinned.top, pinned.list
 
 			assigned := make(map[string]bool, len(topNavPinned)+len(listPinned))
 			topIDs := make([]string, 0, len(topNavPinned))
@@ -119,7 +126,10 @@ func (a *view) buildUnifiedNavCustomizerPopover(anchor ui.Element, fallback ui.P
 				).Children(func() {
 					ui.Text(m.SidebarNavCustomize()).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 					ui.Spacer()
-					if a.app.Prefs.HasCustomSidebarTopNav() || a.app.Prefs.HasCustomSidebarShortcuts() {
+					hasCustom := ui.Untrack(func() bool {
+						return a.app.Prefs.HasCustomSidebarTopNav() || a.app.Prefs.HasCustomSidebarShortcuts()
+					})
+					if hasCustom {
 						a.buildNavPillAction(r, "nav-cust-reset", m.SidebarNavReset(), m.SidebarNavReset(), false, func() {
 							drag.reset()
 							a.app.Prefs.ResetAllSidebarNav()

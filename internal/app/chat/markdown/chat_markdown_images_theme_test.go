@@ -169,7 +169,7 @@ func TestCodeStylePreferencesConsumedByMarkdownTheme(t *testing.T) {
 		Custom:      &custom,
 		LocalSource: stateprefs.MarkdownCustom,
 	})
-	a.Prefs.CodeLetterSpacing = 0.08
+	a.Prefs.SetCodeLetterSpacing(0.08)
 	thOn := v.replyMarkdownTheme(p)
 
 	if thOn == thOff {
@@ -258,8 +258,8 @@ func TestDefaultAndCustomCodeThemeSunkBackgroundAndThinkingLineHeight(t *testing
 	}
 
 	// 2. 独立底色代码主题（github-light / dracula）：按浅 4% / 深 18% 各沉一档。
-	a.Prefs.CodeLightTheme = "github-light"
-	a.Prefs.CodeDarkTheme = "dracula"
+	a.Prefs.SetCodeLightTheme("github-light")
+	a.Prefs.SetCodeDarkTheme("dracula")
 	thCustomLight := v.replyMarkdownTheme(lightP)
 	wantCustomLight := s.Hex("#ffffff").Mix(s.RGB(0, 0, 0), 0.04)
 	if thCustomLight.CodeBlockBackground != wantCustomLight {

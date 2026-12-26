@@ -49,8 +49,8 @@ func TestSidebarResize(t *testing.T) {
 	h.tester.MoveTo(ui.Point{X: kit.RailWidth + kit.SidebarDefaultWidth, Y: 300})
 	h.tester.Press(ui.Point{X: kit.RailWidth + kit.SidebarDefaultWidth, Y: 300}, 0)
 	h.tester.MoveTo(ui.Point{X: kit.RailWidth + kit.SidebarDefaultWidth + 100, Y: 300})
-	if h.app.Prefs.SidebarWidth != kit.SidebarDefaultWidth+100 {
-		t.Fatalf("拖宽后宽度应为 %v，实际 %v", kit.SidebarDefaultWidth+100, h.app.Prefs.SidebarWidth)
+	if h.app.Prefs.SidebarWidth() != kit.SidebarDefaultWidth+100 {
+		t.Fatalf("拖宽后宽度应为 %v，实际 %v", kit.SidebarDefaultWidth+100, h.app.Prefs.SidebarWidth())
 	}
 	toggleAfter, ok := h.tester.Find("收起侧边栏 (" + kit.ShortcutLabel("B") + ")")
 	if !ok || toggleAfter.X != toggleBefore.X {
@@ -60,19 +60,19 @@ func TestSidebarResize(t *testing.T) {
 	waitSavedWidth(kit.SidebarDefaultWidth + 100)
 
 	// 拖过上限后回拉：指针回到边界内之前保持上限，过线后重新跟手。
-	startX := kit.RailWidth + h.app.Prefs.SidebarWidth
+	startX := kit.RailWidth + h.app.Prefs.SidebarWidth()
 	h.tester.Press(ui.Point{X: startX, Y: 300}, 0)
 	h.tester.MoveTo(ui.Point{X: kit.RailWidth + kit.SidebarMaxWidth + 40, Y: 300})
-	if h.app.Prefs.SidebarWidth != kit.SidebarMaxWidth {
-		t.Fatalf("拖过上限应夹在 %v，实际 %v", kit.SidebarMaxWidth, h.app.Prefs.SidebarWidth)
+	if h.app.Prefs.SidebarWidth() != kit.SidebarMaxWidth {
+		t.Fatalf("拖过上限应夹在 %v，实际 %v", kit.SidebarMaxWidth, h.app.Prefs.SidebarWidth())
 	}
 	h.tester.MoveTo(ui.Point{X: kit.RailWidth + kit.SidebarMaxWidth + 20, Y: 300})
-	if h.app.Prefs.SidebarWidth != kit.SidebarMaxWidth {
-		t.Fatalf("指针还在上限外侧时不应提前回缩，实际 %v", h.app.Prefs.SidebarWidth)
+	if h.app.Prefs.SidebarWidth() != kit.SidebarMaxWidth {
+		t.Fatalf("指针还在上限外侧时不应提前回缩，实际 %v", h.app.Prefs.SidebarWidth())
 	}
 	h.tester.MoveTo(ui.Point{X: kit.RailWidth + 400, Y: 300})
-	if h.app.Prefs.SidebarWidth != 400 {
-		t.Fatalf("指针回到边界内后应跟到 400，实际 %v", h.app.Prefs.SidebarWidth)
+	if h.app.Prefs.SidebarWidth() != 400 {
+		t.Fatalf("指针回到边界内后应跟到 400，实际 %v", h.app.Prefs.SidebarWidth())
 	}
 	h.tester.Release(ui.Point{X: kit.RailWidth + 400, Y: 300})
 	waitSavedWidth(400)
@@ -80,8 +80,8 @@ func TestSidebarResize(t *testing.T) {
 	// 窗口缩窄只临时收窄实际显示宽度，不改写偏好；窗口拉宽后恢复。
 	h.tester.Resize(760, 760)
 	h.tester.Frame()
-	if h.app.Prefs.SidebarWidth != 400 {
-		t.Fatalf("窗口缩窄不应改写偏好宽度，实际 %v", h.app.Prefs.SidebarWidth)
+	if h.app.Prefs.SidebarWidth() != 400 {
+		t.Fatalf("窗口缩窄不应改写偏好宽度，实际 %v", h.app.Prefs.SidebarWidth())
 	}
 	if shown, _ := sidebarrail.SidebarWidthFor(&h.app.App, 760); shown != 336 {
 		t.Fatalf("760px 窗口下扣除内容最小宽与边距后侧栏显示宽度应夹到 336，实际 %v", shown)
@@ -100,16 +100,16 @@ func TestSidebarResize(t *testing.T) {
 	// 拖过下限夹在 sidebarMinWidth。
 	h.tester.Press(ui.Point{X: kit.RailWidth + 400, Y: 300}, 0)
 	h.tester.MoveTo(ui.Point{X: kit.RailWidth + 180, Y: 300})
-	if h.app.Prefs.SidebarWidth != kit.SidebarMinWidth {
-		t.Fatalf("拖过下限应夹在 %v，实际 %v", kit.SidebarMinWidth, h.app.Prefs.SidebarWidth)
+	if h.app.Prefs.SidebarWidth() != kit.SidebarMinWidth {
+		t.Fatalf("拖过下限应夹在 %v，实际 %v", kit.SidebarMinWidth, h.app.Prefs.SidebarWidth())
 	}
 	h.tester.Release(ui.Point{X: kit.RailWidth + 180, Y: 300})
 	waitSavedWidth(kit.SidebarMinWidth)
 
 	// 双击边界恢复默认宽度。
 	h.tester.ClickCount(ui.Point{X: kit.RailWidth + kit.SidebarMinWidth, Y: 300}, 2)
-	if h.app.Prefs.SidebarWidth != kit.SidebarDefaultWidth {
-		t.Fatalf("双击边界应恢复默认宽度 %v，实际 %v", kit.SidebarDefaultWidth, h.app.Prefs.SidebarWidth)
+	if h.app.Prefs.SidebarWidth() != kit.SidebarDefaultWidth {
+		t.Fatalf("双击边界应恢复默认宽度 %v，实际 %v", kit.SidebarDefaultWidth, h.app.Prefs.SidebarWidth())
 	}
 	waitSavedWidth(kit.SidebarDefaultWidth)
 
@@ -127,8 +127,8 @@ func TestSidebarResize(t *testing.T) {
 	}
 	h.tester.Key(ui.Cmd, ui.KeyB)
 	h.settle()
-	if h.app.Prefs.SidebarWidth != 310 {
-		t.Fatalf("重新展开后宽度应保持 310，实际 %v", h.app.Prefs.SidebarWidth)
+	if h.app.Prefs.SidebarWidth() != 310 {
+		t.Fatalf("重新展开后宽度应保持 310，实际 %v", h.app.Prefs.SidebarWidth())
 	}
 	h.tester.MoveTo(ui.Point{X: kit.RailWidth + 310, Y: 300})
 	if got := h.tester.Cursor(); got != s.CursorResizeColumn {
@@ -221,7 +221,7 @@ func TestShellStructureAndTopBar(t *testing.T) {
 	if !h.app.Settings.SettingsOpen {
 		t.Fatal("点击侧栏左下角设置按钮应打开设置弹窗")
 	}
-	h.app.Settings.SettingsOpen = false
+	h.app.CloseSettings()
 	h.notifyAll()
 	h.settle()
 

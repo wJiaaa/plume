@@ -34,7 +34,7 @@ type App struct {
 	DataDir, ErrorText         string
 	AgentRuntime               AgentRuntimeState
 	PendingToasts              []ui.Toast
-	Prefs                      Preferences
+	Prefs                      PrefsStore
 	Providers, PluginProviders []llm.ProviderConfig
 	ProviderRegistry           *providers.Registry
 	ProviderStore              *providers.Store
@@ -155,11 +155,12 @@ type HostRuntimeState struct {
 	keepAwakeActive         bool
 	keepAwakeDisplayActive  bool
 	windowVibrancySupported bool
+	vibrancySupportedSig    *ui.Signal[bool]
 	editorsRev              *ui.Signal[uint64]
 	updRev                  *ui.Signal[uint64]
 }
 
-// WindowVibrancySupported 返回当前主窗口是否具备系统材质（macOS 毛玻璃 / Windows 11 Mica Alt）能力。
+// WindowVibrancySupported 返回当前主窗口是否具备系统材质（macOS 毛玻璃 / Windows 11 Mica Alt）能力（非追踪读）。
 // 该能力态与用户意图 Prefs.VibrancyEnabled()、实时生效态 ui.Context.Vibrancy() 严格分离，仅控制设置开关显隐与宿主切换门控。
 func (a *App) WindowVibrancySupported() bool {
 	if a == nil {
@@ -168,18 +169,20 @@ func (a *App) WindowVibrancySupported() bool {
 	return a.HostRuntime.windowVibrancySupported
 }
 
-// SetWindowVibrancySupported 记录当前主窗口的系统材质能力态并差量同步设置域响应式信号。
+// WatchWindowVibrancySupported 响应式订阅当前主窗口的系统材质能力态。
+func (a *App) WatchWindowVibrancySupported() bool {
+	if a == nil {
+		return false
+	}
+	return watchLazySignal(&a.HostRuntime.vibrancySupportedSig, a.HostRuntime.windowVibrancySupported)
+}
+
+// SetWindowVibrancySupported 记录当前主窗口的系统材质能力态并差量同步响应式信号。
 func (a *App) SetWindowVibrancySupported(supported bool) {
-	if a == nil || a.HostRuntime.windowVibrancySupported == supported {
+	if a == nil {
 		return
 	}
-	a.HostRuntime.windowVibrancySupported = supported
-	if s := a.Settings.Reactive; s != nil {
-		if syncSettingsSignal(s.VibrancySupported, supported) {
-			bumpSettingsRev(s.AppearanceRev)
-		}
-	}
-	a.Signals.Notify(kit.DomainSettings)
+	setLazySignal(&a.HostRuntime.windowVibrancySupported, &a.HostRuntime.vibrancySupportedSig, supported)
 }
 
 // WorkspaceUIState 封装项目菜单、多源目录、分支菜单与按目录索引的唯一缓存 WorkspaceCache。
@@ -256,15 +259,15 @@ func (c RuntimeConfig) IsPluginExternalMCPGranted(id string) bool {
 // SyncRuntimeConfig 将主线程当前偏好单向同步发布为后台协程可读的只读运行时配置快照。
 func (a *App) SyncRuntimeConfig() {
 	if a != nil && a.RT != nil {
-		a.RT.PublishConfig(BuildRuntimeConfig(a.Prefs))
+		a.RT.PublishConfig(BuildRuntimeConfig(a.Prefs.Snapshot()))
 	}
 }
 
 // SavePreferences 在主线程上同步只读配置快照并拍下当前偏好 JSON，交由后台顺序写入器落盘。
 func (a *App) SavePreferences() {
 	a.SyncRuntimeConfig()
-	a.SyncSettingsSignals()
-	body, err := json.MarshalIndent(a.Prefs, "", "  ")
+	a.SyncEnvPrefs()
+	body, err := json.MarshalIndent(a.Prefs.Snapshot(), "", "  ")
 	if err != nil {
 		a.ErrorText = err.Error()
 		return
@@ -278,21 +281,6 @@ func (a *App) SavePreferences() {
 type AppearanceColorsSnap = prefs.AppearanceColorsSnap
 type AppearanceModeSnap = prefs.AppearanceModeSnap
 type CodeAppearanceSnap = prefs.CodeAppearanceSnap
-
-// WatchSettingsDomainBridge 挂载粗粒度 DomainSettings/DomainOverlays 到细粒度信号的唯一差量桥接。
-func (a *App) WatchSettingsDomainBridge() {
-	_ = a.SettingsSignals()
-	firstSync := true
-	ui.Watch(func() [2]uint64 {
-		return [2]uint64{a.Signals.Watch(kit.DomainSettings), a.Signals.Watch(kit.DomainOverlays)}
-	}, func(_, _ [2]uint64) {
-		if firstSync {
-			firstSync = false
-			return
-		}
-		a.SyncSettingsSignals()
-	})
-}
 
 type toastWindowOwner struct {
 	mounted   bool
@@ -551,7 +539,7 @@ func (a *App) reduceMotion(track bool) bool {
 
 // ChatMaxWidth 返回当前对话主栏内容最大宽度。
 func (a *App) ChatMaxWidth() float32 {
-	if a.Prefs.WideChat {
+	if a.Prefs.WideChat() {
 		return kit.ContentWideMaxWidth
 	}
 	return kit.ContentMaxWidth

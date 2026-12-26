@@ -53,10 +53,20 @@ func (a *view) watchDomains(domains ...kit.UIDomain) {
 }
 
 func (a *view) paneCWD(cp *pane.ChatPane, sv *state.SessionView) string {
-	if sid := paneSessionID(cp, sv); sid != "" {
-		return a.app.SessionCWD(sid)
-	}
-	return a.app.CurrentSessionCWD()
+	return ui.Untrack(func() string {
+		if sid := paneSessionID(cp, sv); sid != "" {
+			return a.app.SessionCWD(sid)
+		}
+		return a.app.CurrentSessionCWD()
+	})
+}
+
+func (a *view) resolveMessageModelUntracked(cp *pane.ChatPane, sv *state.SessionView, msgs ...*state.ChatMessage) (string, string) {
+	pair := ui.Untrack(func() [2]string {
+		id, name := a.app.ResolveMessageModel(cp, sv, msgs...)
+		return [2]string{id, name}
+	})
+	return pair[0], pair[1]
 }
 
 func (a *view) reducedReader(r ui.Reader[theme.Palette]) func() bool {

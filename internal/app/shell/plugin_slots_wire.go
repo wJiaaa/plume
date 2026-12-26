@@ -230,9 +230,9 @@ func (a *app) handlePluginStateChanged(pluginID string, enabled bool) {
 	a.RT.PostUI(func() {
 		if pluginID == "plume.side-chat" {
 			modelID, _ := a.collab.SideChatDefaultModel()
-			a.SyncSideChatSettingsSignal(modelID, enabled)
+			a.Settings.SetSideChatSettings(modelID, enabled)
 		}
-		a.Signals.Notify(kit.DomainPlugins, kit.DomainSidebar, kit.DomainSettings, kit.DomainPanel)
+		a.Signals.Notify(kit.DomainPlugins, kit.DomainSidebar, kit.DomainPanel)
 		if !a.pluginPersistReady.Load() {
 			return
 		}

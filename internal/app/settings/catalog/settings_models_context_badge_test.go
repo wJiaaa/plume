@@ -70,7 +70,7 @@ func TestImageModelRowReservesUnpaintedContextColumn(t *testing.T) {
 func TestCatalogDialogsAndSectionSignalsClean(t *testing.T) {
 	a := &state.App{
 		RT:    &state.Runtime{},
-		Prefs: state.DefaultPreferences(),
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
 		Providers: []llm.ProviderConfig{
 			{
 				ID:      "openai",
@@ -109,7 +109,7 @@ func TestCatalogDialogsAndSectionSignalsClean(t *testing.T) {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
 			ui.Dynamic(func() {
-				_ = a.Signals.Watch(kit.DomainSettings)
+				_ = a.Settings.SettingsModels.WatchPageRev()
 				setcatalog.BuildProviderModelsSection(a, &setcatalog.Host{}, a.Providers[0], m)
 			})
 			setcatalog.BuildModelCatalogFill(a, &setcatalog.Host{}, d, func() string { return d.ModelID }, func() { filled = true }, m)

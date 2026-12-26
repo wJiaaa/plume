@@ -467,7 +467,8 @@ func (c *Controller) rehydrateScopeDeferred(sid string, layout *scopeLayout, m l
 		return false
 	}
 
-	if len(layout.Tabs) > 0 && (wasDeferredOpen || c.app.Prefs.PanelSessions[sid].Open) {
+	saved, _ := c.app.Prefs.PanelSession(sid)
+	if len(layout.Tabs) > 0 && (wasDeferredOpen || saved.Open) {
 		layout.Open = true
 	}
 	for _, ev := range pendingMounts {

@@ -109,7 +109,7 @@ func renderSnapshotDarkTerminal(t *testing.T) *image.RGBA {
 	t.Helper()
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.Theme = string(mygo.ThemeDark)
+	h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 	h.tester.SetDark(true)
 	h.app.SidebarOpen = true
 	h.setPanelOpen(true)
@@ -126,7 +126,7 @@ func renderSnapshotSidebarHover(t *testing.T) *image.RGBA {
 	t.Helper()
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.Theme = string(mygo.ThemeDark)
+	h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 	h.tester.SetDark(true)
 	now := time.Now().UnixMilli()
 	s := session.Summary{
@@ -152,9 +152,9 @@ func renderSnapshotSettingsToast(t *testing.T) *image.RGBA {
 	t.Helper()
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.Theme = string(mygo.ThemeDark)
+	h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 	h.tester.SetDark(true)
-	h.app.Settings.SettingsOpen = true
+	h.app.OpenSettings("")
 	h.app.Signals.Notify()
 	h.settle()
 	h.app.PushToast(ui.Toast{
@@ -246,7 +246,7 @@ func renderSnapshotSettingsArchived(t *testing.T) *image.RGBA {
 	t.Helper()
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.Theme = string(mygo.ThemeDark)
+	h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 	h.tester.SetDark(true)
 	dir := t.TempDir()
 	proj := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "Plume", []string{dir})
@@ -255,8 +255,7 @@ func renderSnapshotSettingsArchived(t *testing.T) *image.RGBA {
 		{ID: "snap-arch-1", Title: "已归档会话一", ProjectID: proj.ID, CWD: dir, MessageCount: 6, Archived: true, UpdatedAt: now - 3600_000},
 		{ID: "snap-arch-2", Title: "已归档会话二", ProjectID: proj.ID, CWD: dir, MessageCount: 3, Archived: true, UpdatedAt: now - 7200_000},
 	}
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecArchived
+	h.app.OpenSettings(state.SecArchived)
 	h.app.Settings.ArchivedExpandedGroups = map[string]bool{proj.ID: true}
 	h.app.Signals.Notify()
 	h.settle()

@@ -303,7 +303,7 @@ func (t *Controller) shouldStartEngineAutoTitle(sessionID, text string, mainMode
 		return false
 	}
 	a, trimmed := t.App, strings.TrimSpace(text)
-	if strings.TrimSpace(a.Prefs.TitleModel) != "" || !a.Prefs.AutoTitleEnabled() || !workflow.ShouldGenerateTitle(trimmed) {
+	if strings.TrimSpace(a.Prefs.TitleModel()) != "" || !a.Prefs.AutoTitleEnabled() || !workflow.ShouldGenerateTitle(trimmed) {
 		return false
 	}
 	if delivery.IsAutomatedText(trimmed) || strings.HasPrefix(trimmed, "<env>") || strings.HasPrefix(trimmed, "<plume:event") {

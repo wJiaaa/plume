@@ -152,8 +152,8 @@ func TestLightboxNaturalSizeAndSmoothCloseReleasesInputImmediately(t *testing.T)
 }
 
 func TestLightboxKeepsBatchedDomainAndBitmapVersions(t *testing.T) {
-	a := &state.App{Prefs: state.DefaultPreferences(), DataDir: t.TempDir()}
-	a.Prefs.ReduceMotion = "on"
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences()), DataDir: t.TempDir()}
+	a.Prefs.SetReduceMotion("on")
 	a.Composer.MediaBitmaps.Init()
 	a.Composer.MediaBitmaps.Loading["ready.png"] = true
 	// 缩略图先可用，主图稍后完成，沿生产完成入口写入缓存。
@@ -212,7 +212,7 @@ func TestLightboxClipboardFailureFallsBackToSaveAs(t *testing.T) {
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dir, Dispatch: func(fn func()) { updates <- fn }})
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{RT: rt, DataDir: dir}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 
 	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
 	for y := 0; y < 32; y++ {
@@ -272,7 +272,7 @@ func TestLightboxLoadsAndExportsAbsoluteLocalImageAndInlineDataImage(t *testing.
 	workDir := t.TempDir()
 	extDir := t.TempDir()
 	a := &state.App{DataDir: t.TempDir()}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 
 	img := image.NewRGBA(image.Rect(0, 0, 20, 20))
 	for y := 0; y < 20; y++ {
@@ -337,7 +337,7 @@ func TestLightboxLoadsAndExportsAbsoluteLocalImageAndInlineDataImage(t *testing.
 func TestLightboxHidesImageTitleAndKeepsTopRightToolbar(t *testing.T) {
 	dir := t.TempDir()
 	a := &state.App{DataDir: dir}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 
 	srcImg := image.NewRGBA(image.Rect(0, 0, 640, 400))
 	for y := 0; y < 400; y++ {
@@ -484,8 +484,8 @@ func TestLightboxRefreshesOnAsyncLocalMarkdownImageDecode(t *testing.T) {
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir(), Dispatch: func(fn func()) { updates <- fn }})
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 
-	a := &state.App{RT: rt, DataDir: t.TempDir(), Prefs: state.DefaultPreferences()}
-	a.Prefs.ReduceMotion = "on"
+	a := &state.App{RT: rt, DataDir: t.TempDir(), Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a.Prefs.SetReduceMotion("on")
 
 	tester := ui.NewTester(func() {
 		a.BindWindowMotion(ui.Current())

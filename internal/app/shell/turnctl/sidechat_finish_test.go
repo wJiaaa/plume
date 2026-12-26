@@ -61,7 +61,7 @@ func TestSideChatFinishDoesNotToastOrHijackMainStage(t *testing.T) {
 		body      string
 	}
 	var notices []desktopNotice
-	a.Prefs.SystemNotifications = state.BoolPtr(true)
+	a.Prefs.SetSystemNotifications(state.BoolPtr(true))
 	a.Host.NotifyDesktop = func(sessionID, title, body string) {
 		notices = append(notices, desktopNotice{sessionID: sessionID, title: title, body: body})
 	}

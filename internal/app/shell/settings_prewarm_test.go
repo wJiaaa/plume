@@ -63,10 +63,10 @@ func TestSettingsOverlaySkipsPrewarmAfterRealOpen(t *testing.T) {
 	builds := trackGeneralPageBuilds(h)
 
 	h.tester.Frame()
-	h.app.Settings.SettingsOpen = true
+	h.app.OpenSettings("")
 	h.notifyAll()
 	h.tester.Frame()
-	h.app.Settings.SettingsOpen = false
+	h.app.CloseSettings()
 	h.notifyAll()
 	h.tester.Advance(time.Second)
 	h.tester.Frame()

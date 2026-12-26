@@ -91,7 +91,7 @@ func TestStorageAndArchivedBatchConfirmDialogs(t *testing.T) {
 	if h.app.MainWindow().Confirms.StoragePurge == nil || !deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
 		t.Fatal("按天数清理必须先弹出确认弹窗并触发模态拦截")
 	}
-	h.app.MainWindow().Confirms.StoragePurge = nil
+	h.app.MainWindow().Confirms.SetStoragePurge(nil)
 
 	now := time.Now().In(time.Local)
 	h.app.Settings.StorageDateStart = now.AddDate(0, 0, -6).Format("2006-01-02")
@@ -100,13 +100,11 @@ func TestStorageAndArchivedBatchConfirmDialogs(t *testing.T) {
 	if h.app.MainWindow().Confirms.StoragePurge == nil || h.app.MainWindow().Confirms.StoragePurge.Start != h.app.Settings.StorageDateStart {
 		t.Fatalf("按日期区间清理必须先弹出确认弹窗，got=%+v", h.app.MainWindow().Confirms.StoragePurge)
 	}
-	h.app.MainWindow().Confirms.StoragePurge = nil
+	h.app.MainWindow().Confirms.SetStoragePurge(nil)
 
 	// 2. 已归档批量删除必须先挂起确认列表，点击确认后才真正删除。
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecArchived
-	h.app.MainWindow().Confirms.ArchivedBatchDeleteIDs = []string{s1.ID, s2.ID}
-	h.app.Signals.Notify()
+	h.app.OpenSettings(state.SecArchived)
+	h.app.MainWindow().Confirms.SetArchivedBatchDeleteIDs([]string{s1.ID, s2.ID})
 	if !deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
 		t.Fatal("已归档批量删除确认弹窗应计入 hasModalBackdropOpen")
 	}
@@ -262,7 +260,7 @@ func TestToastGroupingSidebarAnchorsAndStores(t *testing.T) {
 	projDir := t.TempDir()
 	proj := project.Project{ID: "p-collapse", Name: "Demo", Path: projDir, Folders: []string{projDir}}
 	h.app.Projects = []project.Project{proj}
-	h.app.Prefs.CollapseProjectOnArchive = true
+	h.app.Prefs.SetCollapseProjectOnArchive(true)
 	s := seedTestSession(t, h, "唯一会话", []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}}})
 	h.settle()
 	moved, err := h.store.MoveToProject(context.Background(), s.ID, proj.ID, projDir)

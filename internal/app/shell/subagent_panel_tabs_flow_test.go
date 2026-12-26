@@ -49,10 +49,10 @@ func TestWelcomeCleanAndSubagentMultiTabHeaderE2E(t *testing.T) {
 	// 2. 切入含 4 路并发子智能体的会话，验证每个子智能体拥有独立顶层标签且标题自动为对应任务标题。
 	curSess := seedNamedSession(t, h, "今日AI新闻5000字介绍")
 	refreshHarnessSessions(t, h)
-	if h.app.Prefs.PanelSessions == nil {
-		h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{}
+	if h.app.Prefs.PanelSessions() == nil {
+		h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{})
 	}
-	h.app.Prefs.PanelSessions[curSess.ID] = state.SavedPanelState{Width: 480}
+	h.app.Prefs.SetPanelSession(curSess.ID, state.SavedPanelState{Width: 480})
 	h.app.CommitActiveSession(curSess.ID)
 	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: curSess.ID})
 	h.app.ActivePane().SessionID = curSess.ID
@@ -94,7 +94,7 @@ func TestWelcomeCleanAndSubagentMultiTabHeaderE2E(t *testing.T) {
 		}
 	}
 
-	h.app.Prefs.PanelWidth = 480
+	h.app.Prefs.SetPanelWidth(480)
 
 	// 依次打开前 3 个子智能体任务，验证右侧顶栏同时出现 3 张独立任务标题标签页且不再出现「子 Agent」。
 	h.app.collab.OpenSubagentTask(curSess.ID, "sa-us")

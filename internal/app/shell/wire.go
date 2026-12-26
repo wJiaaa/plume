@@ -396,8 +396,8 @@ func (a *app) wireDesktopHosts() {
 			mainWin.SyncCmdKSignals()
 		},
 		CompleteOnboarding: func() {
-			if !s.Prefs.OnboardingCompleted {
-				s.Prefs.OnboardingCompleted = true
+			if !s.Prefs.OnboardingCompleted() {
+				s.Prefs.SetOnboardingCompleted(true)
 				s.SavePreferences()
 			}
 		},

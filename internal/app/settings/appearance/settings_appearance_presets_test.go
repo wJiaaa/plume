@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -32,7 +31,7 @@ func assertCleanSignals(t *testing.T, tester *ui.Tester) {
 func newAppearanceTestApp(darkTarget *bool) (*state.App, *Host, *[]bool) {
 	var fontSmoothCalls []bool
 	a := &state.App{
-		Prefs: state.DefaultPreferences(),
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
 	}
 	a.Host.SetFontSmoothing = func(on bool) {
 		fontSmoothCalls = append(fontSmoothCalls, on)
@@ -42,14 +41,14 @@ func newAppearanceTestApp(darkTarget *bool) (*state.App, *Host, *[]bool) {
 		ActiveSkinOverride:   func() *theme.SkinOverride { return nil },
 		ApplySkinStudioID:    func(*string) bool { return false },
 		ResolvedDarkTarget:   func() bool { return *darkTarget },
-		SetThemeSource:       func(src mygo.ThemeSource) { a.Prefs.Theme = string(src) },
+		SetThemeSource:       func(src mygo.ThemeSource) { a.Prefs.SetTheme(string(src)) },
 		NotifyPopoutWindows:  func() {},
 		SetFontSmoothingPreference: func(on bool, _ string) {
-			a.Prefs.FontSmoothing = state.BoolPtr(on)
+			a.Prefs.SetFontSmoothing(state.BoolPtr(on))
 			a.Host.SetFontSmoothing(on)
 		},
 		SetWindowVibrancy: func(on bool) {
-			a.Prefs.Vibrancy = state.BoolPtr(on)
+			a.Prefs.SetVibrancy(state.BoolPtr(on))
 		},
 	}
 	return a, host, &fontSmoothCalls
@@ -77,9 +76,9 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 		t.Fatalf("浅色模式点击 Sage 预设失败：%v", err)
 	}
 	tester.Frame()
-	if a.Prefs.LightAccentColor != "#1F9D6B" || a.Prefs.LightBackground != "#F4F9F6" || a.Prefs.DarkAccentColor != "" || a.Prefs.DarkBackground != "" {
+	if a.Prefs.LightAccentColor() != "#1F9D6B" || a.Prefs.LightBackground() != "#F4F9F6" || a.Prefs.DarkAccentColor() != "" || a.Prefs.DarkBackground() != "" {
 		t.Fatalf("浅色预设不应写入 Dark*：light=(%q,%q) dark=(%q,%q)",
-			a.Prefs.LightAccentColor, a.Prefs.LightBackground, a.Prefs.DarkAccentColor, a.Prefs.DarkBackground)
+			a.Prefs.LightAccentColor(), a.Prefs.LightBackground(), a.Prefs.DarkAccentColor(), a.Prefs.DarkBackground())
 	}
 
 	// 2. 切到深色模式并递 SkinRev，点选 Moss 预设，仅更新 Dark*，保留浅色 Sage 配置。
@@ -90,9 +89,9 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 		t.Fatalf("深色模式点击 Moss 预设失败：%v", err)
 	}
 	tester.Frame()
-	if a.Prefs.DarkAccentColor != "#3ECF8E" || a.Prefs.DarkBackground != "#121614" || a.Prefs.LightAccentColor != "#1F9D6B" {
+	if a.Prefs.DarkAccentColor() != "#3ECF8E" || a.Prefs.DarkBackground() != "#121614" || a.Prefs.LightAccentColor() != "#1F9D6B" {
 		t.Fatalf("深色预设应独立更新 Dark* 且保留 Light*：light=%q dark=(%q,%q)",
-			a.Prefs.LightAccentColor, a.Prefs.DarkAccentColor, a.Prefs.DarkBackground)
+			a.Prefs.LightAccentColor(), a.Prefs.DarkAccentColor(), a.Prefs.DarkBackground())
 	}
 
 	// 3. 验证「使用指针光标」「代码字距」与迁出后的「阅读排版」跳转入口。
@@ -121,8 +120,8 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 		t.Fatalf("点击待办清单位置「会话末尾」失败：%v", err)
 	}
 	tester.Frame()
-	if !a.Prefs.TodoInTranscript() || a.Prefs.TodoPosition != "transcript" {
-		t.Fatalf("切到会话末尾后 TodoPosition 应为 transcript，实际=%q", a.Prefs.TodoPosition)
+	if !a.Prefs.TodoInTranscript() || a.Prefs.TodoPosition() != "transcript" {
+		t.Fatalf("切到会话末尾后 TodoPosition 应为 transcript，实际=%q", a.Prefs.TodoPosition())
 	}
 
 	// 4. 点击整页底部的「恢复默认」（页面上方代码区也有同名按钮，故选取最底部按钮），
@@ -133,22 +132,21 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 	host.ApplySkinStudioID = func(id *string) bool {
 		if id == nil {
 			resetAppliedSkinNil = true
-			bgClearedBeforeSkinClear = a.Prefs.ChatBackground == nil && !a.Prefs.GrainEnabled()
+			bgClearedBeforeSkinClear = a.Prefs.ChatBackground() == nil && !a.Prefs.GrainEnabled()
 		}
 		return false
 	}
-	a.Prefs.CodeLetterSpacing = 0.06
-	a.Prefs.FontSmoothing = state.BoolPtr(true)
-	a.Prefs.Grain = "grain"
-	a.Prefs.ChatBackground = &state.ChatBackgroundPrefs{
+	a.Prefs.SetCodeLetterSpacing(0.06)
+	a.Prefs.SetFontSmoothing(state.BoolPtr(true))
+	a.Prefs.SetGrain("grain")
+	a.Prefs.SetChatBackground(&state.ChatBackgroundPrefs{
 		File:      "chat-123.png",
 		Fit:       "tile",
 		Strength:  0.38,
 		Effect:    "dither",
 		OnNewChat: state.BoolPtr(true),
 		InChat:    state.BoolPtr(true),
-	}
-	a.Signals.Notify(kit.DomainSettings)
+	})
 	tester.Frame()
 	var resetRect ui.Rect
 	foundReset := false
@@ -165,17 +163,17 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 	}
 	tester.ClickAt(ui.Point{X: resetRect.X + resetRect.W/2, Y: resetRect.Y + resetRect.H/2})
 	tester.Frame()
-	if a.Prefs.LightAccentColor != "" || a.Prefs.DarkAccentColor != "" || a.Prefs.CodeLetterSpacing != 0 || a.Prefs.CodeStyle().InlineCodeBorder || a.Prefs.UsePointerCursorEnabled() {
-		t.Fatalf("恢复默认后新增外观偏好未清空：%+v", a.Prefs)
+	if a.Prefs.LightAccentColor() != "" || a.Prefs.DarkAccentColor() != "" || a.Prefs.CodeLetterSpacing() != 0 || a.Prefs.CodeStyle().InlineCodeBorder || a.Prefs.UsePointerCursorEnabled() {
+		t.Fatalf("恢复默认后新增外观偏好未清空：%+v", a.Prefs.Snapshot())
 	}
-	if a.Prefs.GrainEnabled() || a.Prefs.ChatBackground != nil {
-		t.Fatalf("恢复默认后应同步清空磨砂与首页背景：grain=%v bg=%+v", a.Prefs.GrainEnabled(), a.Prefs.ChatBackground)
+	if a.Prefs.GrainEnabled() || a.Prefs.ChatBackground() != nil {
+		t.Fatalf("恢复默认后应同步清空磨砂与首页背景：grain=%v bg=%+v", a.Prefs.GrainEnabled(), a.Prefs.ChatBackground())
 	}
 	if !resetAppliedSkinNil || !bgClearedBeforeSkinClear {
 		t.Fatalf("恢复默认应先清空背景偏好再经 ApplySkinStudioID(nil) 触发 ClearBackdropCache：called=%v clearedBefore=%v", resetAppliedSkinNil, bgClearedBeforeSkinClear)
 	}
-	if a.Prefs.FontSmoothing == nil || *a.Prefs.FontSmoothing != false || a.Prefs.FontSmoothingEnabled() {
-		t.Fatalf("恢复默认后 FontSmoothing 应对齐 Electron 置为 false：got=%v", a.Prefs.FontSmoothing)
+	if a.Prefs.FontSmoothing() == nil || *a.Prefs.FontSmoothing() != false || a.Prefs.FontSmoothingEnabled() {
+		t.Fatalf("恢复默认后 FontSmoothing 应对齐 Electron 置为 false：got=%v", a.Prefs.FontSmoothing())
 	}
 	if !slices.Equal(*fontSmoothCalls, []bool{false}) {
 		t.Fatalf("恢复默认应调用 SetFontSmoothing(false)，实际回调=%v", *fontSmoothCalls)

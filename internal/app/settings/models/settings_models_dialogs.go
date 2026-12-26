@@ -29,10 +29,8 @@ func (a *view) buildSettingsModelsOverlays() {
 		loc string
 	}
 	active := ui.NewMemo(func() overlayKey {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		return overlayKey{
-			on:  a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == state.SecModels,
+			on:  a.app.Settings.WatchOpen() && a.app.Settings.WatchSection() == state.SecModels,
 			loc: c.Locale(),
 		}
 	})
@@ -51,11 +49,7 @@ func (a *view) buildSettingsModelsOverlays() {
 }
 
 func (a *view) buildProviderAddDialog(m locales.Messages) {
-	ui.DynamicOn(func() *state.ProviderAddModalState {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		return a.app.Settings.SettingsModels.AddModal
-	}, func(d *state.ProviderAddModalState) {
+	ui.DynamicOn(a.app.Settings.SettingsModels.WatchAddModal, func(d *state.ProviderAddModalState) {
 		if d == nil {
 			return
 		}
@@ -65,8 +59,7 @@ func (a *view) buildProviderAddDialog(m locales.Messages) {
 
 func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m locales.Messages) {
 	closeModal := func() {
-		a.app.Settings.SettingsModels.AddModal = nil
-		a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+		a.app.Settings.SettingsModels.SetAddModal(nil)
 	}
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -79,7 +72,7 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 	errSig := ui.NewSignal(d.ErrText)
 
 	firstSync := true
-	ui.Watch(func() uint64 { return a.app.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
+	ui.Watch(a.app.Settings.SettingsModels.WatchPageRev, func(_, _ uint64) {
 		if firstSync {
 			firstSync = false
 			return
@@ -273,11 +266,7 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 
 func (a *view) buildSettingsModelsConfirmDialogs(m locales.Messages) {
 	st := &a.app.Settings.SettingsModels
-	ui.DynamicOn(func() *state.ProviderDeleteConfirmState {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		return st.DeleteProviderConf
-	}, func(conf *state.ProviderDeleteConfirmState) {
+	ui.DynamicOn(st.WatchDeleteProviderConf, func(conf *state.ProviderDeleteConfirmState) {
 		if conf == nil {
 			return
 		}
@@ -292,22 +281,16 @@ func (a *view) buildSettingsModelsConfirmDialogs(m locales.Messages) {
 			ConfirmLabel: m.CommonDelete,
 			ConfirmTone:  overlay.DialogToneDanger,
 			OnCancel: func() {
-				st.DeleteProviderConf = nil
-				a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+				st.SetDeleteProviderConf(nil)
 			},
 			OnConfirm: func() {
 				id := conf.ProviderID
-				st.DeleteProviderConf = nil
+				st.SetDeleteProviderConf(nil)
 				setproviders.DeleteProvider(a.app, a.host.Providers, id)
-				a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 			},
 		})
 	})
-	ui.DynamicOn(func() *state.ModelDeleteConfirmState {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		return st.DeleteModelsConf
-	}, func(conf *state.ModelDeleteConfirmState) {
+	ui.DynamicOn(st.WatchDeleteModelsConf, func(conf *state.ModelDeleteConfirmState) {
 		if conf == nil {
 			return
 		}
@@ -318,9 +301,15 @@ func (a *view) buildSettingsModelsConfirmDialogs(m locales.Messages) {
 		}
 		// 删掉的若有当前默认模型，先说清楚之后要另选一个。
 		var detail func() string
-		if active, ok := a.app.ActiveModel(); ok {
+		activeID := ui.Untrack(func() string {
+			if active, ok := a.app.ActiveModel(); ok {
+				return active.Id
+			}
+			return ""
+		})
+		if activeID != "" {
 			for _, id := range conf.ModelIDs {
-				if active.Id != conf.ProviderID+"/"+id {
+				if activeID != conf.ProviderID+"/"+id {
 					continue
 				}
 				detail = m.ProviderModelsDeleteManyDefaultDetail
@@ -340,24 +329,19 @@ func (a *view) buildSettingsModelsConfirmDialogs(m locales.Messages) {
 			ConfirmLabel: m.CommonDelete,
 			ConfirmTone:  overlay.DialogToneDanger,
 			OnCancel: func() {
-				st.DeleteModelsConf = nil
-				a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+				st.SetDeleteModelsConf(nil)
 			},
 			OnConfirm: func() {
 				pid, ids := conf.ProviderID, conf.ModelIDs
-				st.DeleteModelsConf = nil
+				st.SetDeleteModelsConf(nil)
 				st.SelectingModels = false
 				st.SelectedModels = nil
 				setproviders.DeleteProviderModels(a.app, a.host.Providers, pid, ids)
-				a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+				st.BumpPageRev()
 			},
 		})
 	})
-	ui.DynamicOn(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		return st.ExportConfirm
-	}, func(open bool) {
+	ui.DynamicOn(st.WatchExportConfirm, func(open bool) {
 		if !open {
 			return
 		}
@@ -373,12 +357,10 @@ func (a *view) buildSettingsModelsConfirmDialogs(m locales.Messages) {
 			ConfirmLabel: m.ProviderTransferExportAction,
 			ConfirmTone:  overlay.DialogTonePrimary,
 			OnCancel: func() {
-				st.ExportConfirm = false
-				a.app.Signals.Notify(kit.DomainOverlays)
+				st.SetExportConfirm(false)
 			},
 			OnConfirm: func() {
-				st.ExportConfirm = false
-				a.app.Signals.Notify(kit.DomainOverlays)
+				st.SetExportConfirm(false)
 				setproviders.ExportProvidersFile(a.app)
 			},
 		})

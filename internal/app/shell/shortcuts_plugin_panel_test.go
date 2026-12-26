@@ -81,7 +81,7 @@ func TestResolveExternalPanelShortcutsCoreProtectionAndConflictArbitration(t *te
 
 func TestExternalPanelShortcutGlobalAndRichInputWiring(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.settle()
 
 	mgr := pluginui.NewManager(pluginui.ManagerConfig{})

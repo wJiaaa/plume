@@ -137,7 +137,7 @@ func TestTodoCardParallelSevenSubagentsFullTraceHistoryAndFooterPause(t *testing
 			openPanelCalls++
 		},
 	}
-	a.Prefs.TodoPosition = "transcript"
+	a.Prefs.SetTodoPosition("transcript")
 
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))

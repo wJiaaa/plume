@@ -39,12 +39,12 @@ func TestDraftModelResetsOnClearAndProjectSwitch(t *testing.T) {
 	}
 	defaultModelID := h.app.Models[0].Id
 	tempModelID := h.app.Models[1].Id
-	h.app.Prefs.Model = defaultModelID
+	h.app.Prefs.SetModel(defaultModelID)
 	h.app.Projects = []project.Project{
 		{ID: "proj-a", Name: "Proj A", Path: t.TempDir()},
 		{ID: "proj-b", Name: "Proj B", Path: t.TempDir()},
 	}
-	h.app.Prefs.SelectedProjectID = "proj-a"
+	h.app.Prefs.SetSelectedProjectID("proj-a")
 	h.app.SyncSessionModelAndEffortOnSwitch()
 
 	// 1. 空白页临时切换模型与思考档位后，切换项目应重置临时选择。

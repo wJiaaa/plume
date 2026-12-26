@@ -90,7 +90,8 @@ func (c *Controller) BuildStageBody(
 	width, height float32,
 	renderPane func(req PaneRenderReq),
 ) bool {
-	if !c.IsStageActive() || renderPane == nil {
+	// 外层 ui.Show/DynamicOn 已响应式追踪 IsStageActive，此处仅为构建体同步门控防裸读取。
+	if !ui.Untrack(c.IsStageActive) || renderPane == nil {
 		return false
 	}
 	c.app.ChatSplit.LastStageW = width

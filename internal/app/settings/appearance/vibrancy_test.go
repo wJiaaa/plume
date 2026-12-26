@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -23,7 +22,7 @@ func TestAppearanceVibrancySwitchGatedByWindowCapability(t *testing.T) {
 	var toggleCalls []bool
 	host.SetWindowVibrancy = func(on bool) {
 		toggleCalls = append(toggleCalls, on)
-		a.Prefs.Vibrancy = state.BoolPtr(on)
+		a.Prefs.SetVibrancy(state.BoolPtr(on))
 	}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
@@ -59,9 +58,8 @@ func TestAppearanceVibrancySwitchGatedByWindowCapability(t *testing.T) {
 	}
 
 	// 2. 具备窗口能力且当前实时材质关闭（c.Vibrancy()==false、用户偏好为关）时，开关仍必须显示，允许用户热开启。
-	a.Prefs.Vibrancy = state.BoolPtr(false)
+	a.Prefs.SetVibrancy(state.BoolPtr(false))
 	a.SetWindowVibrancySupported(true)
-	a.SyncSettingsSignals()
 	tester.Frame()
 
 	swRect, ok := findVibrancySwitch()
@@ -82,8 +80,7 @@ func TestAppearanceVibrancySwitchGatedByWindowCapability(t *testing.T) {
 	}
 
 	// 3. 具备能力时点击「恢复默认」，将 Prefs.Vibrancy 复位为 nil 并调用 Host.SetVibrancy(true)。
-	a.Prefs.Vibrancy = state.BoolPtr(false)
-	a.Signals.Notify(kit.DomainSettings)
+	a.Prefs.SetVibrancy(state.BoolPtr(false))
 	tester.Frame()
 	var resetRect ui.Rect
 	foundReset := false
@@ -100,8 +97,8 @@ func TestAppearanceVibrancySwitchGatedByWindowCapability(t *testing.T) {
 	}
 	tester.ClickAt(ui.Point{X: resetRect.X + resetRect.W/2, Y: resetRect.Y + resetRect.H/2})
 	tester.Frame()
-	if a.Prefs.Vibrancy != nil || !slices.Equal(hostCalls, []bool{true}) {
-		t.Fatalf("有能力窗口恢复默认应重置 Vibrancy=nil 并调用 Host.SetVibrancy(true)：pref=%v calls=%v", a.Prefs.Vibrancy, hostCalls)
+	if a.Prefs.Vibrancy() != nil || !slices.Equal(hostCalls, []bool{true}) {
+		t.Fatalf("有能力窗口恢复默认应重置 Vibrancy=nil 并调用 Host.SetVibrancy(true)：pref=%v calls=%v", a.Prefs.Vibrancy(), hostCalls)
 	}
 
 	// 4. 能力置为 false 后开关隐藏，且再次恢复默认不触发 Host.SetVibrancy。

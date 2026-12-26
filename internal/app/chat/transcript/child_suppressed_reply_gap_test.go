@@ -61,10 +61,10 @@ func TestChildSuppressedLongReplyNoBlankGapAndToolToggleRestores(t *testing.T) {
 
 	a := &state.App{
 		CurrentID: "child-long",
-		Prefs:     state.DefaultPreferences(),
+		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
 		Views:     map[string]*state.SessionView{"child-long": sv},
 	}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 
 	childPane := pane.NewChatPane("sub-long-pane", pane.ModeChild)
 	childPane.SessionID = "child-long"
@@ -179,10 +179,10 @@ func TestChildSuppressedShortReplyAndFooterLeaveZeroGhostRows(t *testing.T) {
 
 	a := &state.App{
 		CurrentID: "child-short",
-		Prefs:     state.DefaultPreferences(),
+		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
 		Views:     map[string]*state.SessionView{"child-short": sv},
 	}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 
 	childPane := pane.NewChatPane("sub-short-pane", pane.ModeChild)
 	childPane.SessionID = "child-short"
@@ -257,10 +257,10 @@ func TestChildSuppressedReplyPreservesEmbeddedTail(t *testing.T) {
 	}
 	aStop := &state.App{
 		CurrentID: "child-stop-tail",
-		Prefs:     state.DefaultPreferences(),
+		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
 		Views:     map[string]*state.SessionView{"child-stop-tail": svStop},
 	}
-	aStop.Prefs.ReduceMotion = "on"
+	aStop.Prefs.SetReduceMotion("on")
 	paneStop := pane.NewChatPane("sub-stop-pane", pane.ModeChild)
 	paneStop.SessionID = "child-stop-tail"
 	paneStop.Child = pane.ChildHooks{
@@ -310,10 +310,10 @@ func TestChildSuppressedStreamTransitionClearsReplyText(t *testing.T) {
 	}
 	aStream := &state.App{
 		CurrentID: "child-stream",
-		Prefs:     state.DefaultPreferences(),
+		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
 		Views:     map[string]*state.SessionView{"child-stream": svStream},
 	}
-	aStream.Prefs.ReduceMotion = "off"
+	aStream.Prefs.SetReduceMotion("off")
 	suppressNow := false
 	suppressSig := ui.NewSignal(false)
 	paneStream := pane.NewChatPane("sub-stream-pane", pane.ModeChild)
@@ -366,8 +366,8 @@ func TestChildSuppressedStreamTransitionClearsReplyText(t *testing.T) {
 	// 激活抑制后同样必须卸载 buildGrowingReply、零残留文本且零响应式异常。
 	directMsg := &state.ChatMessage{Id: 20, Seq: 1, Mine: false, Text: "直连流式正文片段", Done: false}
 	directSV := &state.SessionView{Id: "direct-stream", Messages: []*state.ChatMessage{directMsg}}
-	aDirect := &state.App{CurrentID: "direct-stream", Prefs: state.DefaultPreferences(), Views: map[string]*state.SessionView{"direct-stream": directSV}}
-	aDirect.Prefs.ReduceMotion = "off"
+	aDirect := &state.App{CurrentID: "direct-stream", Prefs: state.NewPrefsStore(state.DefaultPreferences()), Views: map[string]*state.SessionView{"direct-stream": directSV}}
+	aDirect.Prefs.SetReduceMotion("off")
 	directSuppress := false
 	directPane := pane.NewChatPane("direct-pane", pane.ModeChild)
 	directPane.SessionID = "direct-stream"

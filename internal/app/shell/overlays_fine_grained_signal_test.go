@@ -180,7 +180,7 @@ func TestBatchedDomainNotificationsShowRetryDialog(t *testing.T) {
 		extra []kit.UIDomain
 	}{
 		{"单域通知", nil},
-		{"同帧浮层两次和设置一次", []kit.UIDomain{kit.DomainOverlays, kit.DomainSettings}},
+		{"同帧浮层两次和布局一次", []kit.UIDomain{kit.DomainOverlays, kit.DomainLayout}},
 		{"同帧浮层四次和面板一次", []kit.UIDomain{kit.DomainOverlays, kit.DomainOverlays, kit.DomainOverlays, kit.DomainPanel}},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
@@ -222,24 +222,20 @@ func TestBatchedDomainNotificationsOpenModelSettings(t *testing.T) {
 	app, tester, probes := newFineGrainedOverlayProbeTester(t)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
-	settings := app.SettingsSignals()
-	if settings.Open.Peek() {
+	if app.Settings.SettingsOpen {
 		t.Fatal("首帧设置应关闭")
 	}
 	probes.ctx.Post(func() {
-		app.Settings.SettingsSection = state.SecModels
-		app.Signals.Notify(kit.DomainSettings)
-		app.Settings.SettingsOpen = true
-		app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+		app.OpenSettings(state.SecModels)
 	})
 	tester.Frame()
 	tester.Advance(time.Second)
-	if !settings.Open.Peek() || settings.Section.Peek() != state.SecModels || !tester.Focused("模型设置") {
-		t.Fatalf("设置应打开并聚焦模型页，实际 open=%v section=%q", settings.Open.Peek(), settings.Section.Peek())
+	if !app.Settings.SettingsOpen || app.Settings.SettingsSection != state.SecModels || !tester.Focused("模型设置") {
+		t.Fatalf("设置应打开并聚焦模型页，实际 open=%v section=%q", app.Settings.SettingsOpen, app.Settings.SettingsSection)
 	}
 	tester.Key(0, ui.KeyEscape)
 	tester.Advance(time.Second)
-	if app.Settings.SettingsOpen || settings.Open.Peek() {
+	if app.Settings.SettingsOpen {
 		t.Fatal("Escape 后设置应关闭")
 	}
 	assertReactiveCleanForOverlays(t, tester, "模型设置关闭")
@@ -446,6 +442,38 @@ func TestOverlaysFineGrainedHoverCardContextAndEnvCardZeroCrossRebuild(t *testin
 			probes.modelMenuBuilds-baseModel, probes.cmdKOuterRebuilds-baseCmdK,
 			probes.contextShellBuilds-ctxAfter, probes.envCardShellBuilds-envAfter,
 			probes.sidebarHoverBuilds-baseHoverOuter, probes.confirmStorage, probes.confirmModelSwitch)
+	}
+
+	// === 场景 5：存储清理与归档清空确认框通过各自原生私有信号开关，零 DomainOverlays 广播且零无关浮层串扰 ===
+	fullAccessAfter := probes.confirmFullAccess
+	mainWin.Confirms.SetStoragePurge(&state.StoragePurgeConfirmState{Days: 30})
+	tt.Frame()
+	assertReactiveCleanForOverlays(t, tt, "原生信号打开 StoragePurgeConfirm")
+	if probes.confirmStorage != 1 {
+		t.Fatalf("原生信号打开存储清理确认框应精确挂载 1 次：got=%d", probes.confirmStorage)
+	}
+	if probes.modelMenuBuilds != baseModel || probes.cmdKOuterRebuilds != baseCmdK ||
+		probes.contextShellBuilds != ctxAfter || probes.envCardShellBuilds != envAfter ||
+		probes.sidebarHoverBuilds != baseHoverOuter || probes.confirmFullAccess != fullAccessAfter || probes.confirmModelSwitch != 0 {
+		t.Fatalf("打开存储清理确认框不得串扰重建其他浮层：model=%d cmdk=%d ctx=%d env=%d hover=%d bypass=%d mswitch=%d",
+			probes.modelMenuBuilds-baseModel, probes.cmdKOuterRebuilds-baseCmdK,
+			probes.contextShellBuilds-ctxAfter, probes.envCardShellBuilds-envAfter,
+			probes.sidebarHoverBuilds-baseHoverOuter, probes.confirmFullAccess-fullAccessAfter, probes.confirmModelSwitch)
+	}
+	mainWin.Confirms.SetStoragePurge(nil)
+	tt.Frame()
+
+	a.Settings.SetArchivedClearConfirm(true)
+	tt.Frame()
+	assertReactiveCleanForOverlays(t, tt, "原生信号打开 ArchivedClearConfirm")
+	if !tt.HasText(locales.In("zh-Hans").ArchivedClearConfirmTitle()) {
+		t.Fatalf("原生信号打开归档清空确认框后应渲染标题，texts=%q", tt.Texts())
+	}
+	a.Settings.SetArchivedClearConfirm(false)
+	tt.Frame()
+	if probes.confirmStorage != 1 || probes.confirmFullAccess != fullAccessAfter {
+		t.Fatalf("开关归档清空确认框不得串扰重建其他确认弹窗：storage=%d bypass=%d/%d",
+			probes.confirmStorage, probes.confirmFullAccess, fullAccessAfter)
 	}
 	_ = fmt.Sprintf("verified envview=%T", envview.Prefs{})
 }

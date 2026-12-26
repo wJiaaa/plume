@@ -35,9 +35,9 @@ func TestSyncKeepAwakeRespectsPolicyAndBackgroundScripts(t *testing.T) {
 	}
 	var calls []call
 	a := &App{
-		Prefs: Preferences{
+		Prefs: NewPrefsStore(Preferences{
 			KeepAwakePolicy: stateprefs.KeepAwakePolicySystem,
-		},
+		}),
 		AgentRuntime: AgentRuntimeState{
 			RunningScripts: map[string]*envview.RunningScriptInfo{
 				"s-1": {ScriptID: "dev", Name: "dev", JobID: "tab-1"},
@@ -57,14 +57,14 @@ func TestSyncKeepAwakeRespectsPolicyAndBackgroundScripts(t *testing.T) {
 	}
 
 	// 2. 切换为 display 策略时应热切换为保持亮屏。
-	a.Prefs.KeepAwakePolicy = stateprefs.KeepAwakePolicyDisplay
+	a.Prefs.SetKeepAwakePolicy(stateprefs.KeepAwakePolicyDisplay)
 	a.SyncKeepAwake()
 	if len(calls) != 2 || !calls[1].active || !calls[1].display {
 		t.Fatalf("切换 display 策略应更新为 display=true，实际=%+v", calls)
 	}
 
 	// 3. 关闭策略时立即释放防休眠。
-	a.Prefs.KeepAwakePolicy = stateprefs.KeepAwakePolicyOff
+	a.Prefs.SetKeepAwakePolicy(stateprefs.KeepAwakePolicyOff)
 	a.SyncKeepAwake()
 	if len(calls) != 3 || calls[2].active || calls[2].display {
 		t.Fatalf("off 策略应立即释放防休眠锁，实际=%+v", calls)

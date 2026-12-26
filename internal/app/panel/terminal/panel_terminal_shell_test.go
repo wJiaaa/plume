@@ -60,7 +60,7 @@ func TestResolveTerminalFileLinkAbsoluteUnblockedAndUniqueSuffixFallback(t *test
 		DataDir:  dataDir,
 		Projects: []project.Project{proj},
 	}
-	a.Prefs.SelectedProjectID = proj.ID
+	a.Prefs.SetSelectedProjectID(proj.ID)
 	h := &Host{
 		tabs: map[int]*TabState{
 			1: {ID: 1, Dir: root},

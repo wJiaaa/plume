@@ -352,13 +352,13 @@ func (a *view) buildMarkdownTable(
 		return
 	}
 	c := ui.Current()
-	// 自定义块延迟构建时可能已退出 theme.With，沿用装配正文时捕获的色板读取器。
-	var th *markdown.Theme
-	if isReplyBody {
-		th = a.replyMarkdownTheme(pal.Peek())
-	} else {
-		th = a.baseMarkdownTheme(pal.Peek())
-	}
+	// 自定义块延迟构建时可能已退出 theme.With，沿用装配正文时捕获的色板读取器；初始化快照显式 Untrack 防裸读取。
+	th := ui.Untrack(func() *markdown.Theme {
+		if isReplyBody {
+			return a.replyMarkdownTheme(pal.Peek())
+		}
+		return a.baseMarkdownTheme(pal.Peek())
+	})
 	tableKey := formatTableKey(paneID, sessionID, msgID, b.Start)
 	initWrapped := a.app.Composer.MdTableWrap[tableKey]
 	readRed := func() bool { return a.app.ReduceMotion() || theme.ReducedOf(pal)() }

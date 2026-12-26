@@ -379,8 +379,8 @@ func TestSidePanelResizeAndNarrowWindow(t *testing.T) {
 	// 向左拖 80px 变宽到 500，松手落盘。
 	h.tester.Press(ui.Point{X: dividerX(kit.PanelDefaultWidth), Y: 300}, 0)
 	h.tester.MoveTo(ui.Point{X: dividerX(kit.PanelDefaultWidth + 80), Y: 300})
-	if h.app.Prefs.PanelWidth != kit.PanelDefaultWidth+80 {
-		t.Fatalf("拖宽后偏好宽度应为 %v，实际 %v", kit.PanelDefaultWidth+80, h.app.Prefs.PanelWidth)
+	if h.app.Prefs.PanelWidth() != kit.PanelDefaultWidth+80 {
+		t.Fatalf("拖宽后偏好宽度应为 %v，实际 %v", kit.PanelDefaultWidth+80, h.app.Prefs.PanelWidth())
 	}
 	h.tester.Release(ui.Point{X: dividerX(kit.PanelDefaultWidth + 80), Y: 300})
 	waitSavedPanelWidth(kit.PanelDefaultWidth + 80)
@@ -389,16 +389,16 @@ func TestSidePanelResizeAndNarrowWindow(t *testing.T) {
 	maxW := float32(1240 - kit.RailWidth - kit.CardInset - kit.SidebarDefaultWidth - kit.ContentMinWidth)
 	h.tester.Press(ui.Point{X: dividerX(500), Y: 300}, 0)
 	h.tester.MoveTo(ui.Point{X: dividerX(maxW + 40), Y: 300})
-	if h.app.Prefs.PanelWidth != maxW {
-		t.Fatalf("拖过上限应夹在 %v，实际 %v", maxW, h.app.Prefs.PanelWidth)
+	if h.app.Prefs.PanelWidth() != maxW {
+		t.Fatalf("拖过上限应夹在 %v，实际 %v", maxW, h.app.Prefs.PanelWidth())
 	}
 	h.tester.MoveTo(ui.Point{X: dividerX(maxW + 20), Y: 300})
-	if h.app.Prefs.PanelWidth != maxW {
-		t.Fatalf("指针还在上限外侧时不应提前回缩，实际 %v", h.app.Prefs.PanelWidth)
+	if h.app.Prefs.PanelWidth() != maxW {
+		t.Fatalf("指针还在上限外侧时不应提前回缩，实际 %v", h.app.Prefs.PanelWidth())
 	}
 	h.tester.MoveTo(ui.Point{X: dividerX(460), Y: 300})
-	if h.app.Prefs.PanelWidth != 460 {
-		t.Fatalf("指针回到边界内后应跟到 460，实际 %v", h.app.Prefs.PanelWidth)
+	if h.app.Prefs.PanelWidth() != 460 {
+		t.Fatalf("指针回到边界内后应跟到 460，实际 %v", h.app.Prefs.PanelWidth())
 	}
 	h.tester.Release(ui.Point{X: dividerX(460), Y: 300})
 	waitSavedPanelWidth(460)
@@ -406,8 +406,8 @@ func TestSidePanelResizeAndNarrowWindow(t *testing.T) {
 	// 窗口缩窄只临时收窄显示宽度，不改写偏好宽度；拉宽后恢复。
 	h.tester.Resize(760, 760)
 	h.tester.Frame()
-	if h.app.Prefs.PanelWidth != 460 {
-		t.Fatalf("窄窗不应改写面板偏好宽度，实际 %v", h.app.Prefs.PanelWidth)
+	if h.app.Prefs.PanelWidth() != 460 {
+		t.Fatalf("窄窗不应改写面板偏好宽度，实际 %v", h.app.Prefs.PanelWidth())
 	}
 	if shown, _, _ := panelframe.PanelWidthFor(&h.app.panels.frame, 760, kit.SidebarDefaultWidth, 0); shown >= 300 {
 		t.Fatalf("760px 窄窗带侧栏时面板显示宽度应临时收窄，实际 %v", shown)
@@ -418,15 +418,15 @@ func TestSidePanelResizeAndNarrowWindow(t *testing.T) {
 	// 拖过下限夹在 panelMinWidth，双击分界线回默认宽度。
 	h.tester.Press(ui.Point{X: dividerX(460), Y: 300}, 0)
 	h.tester.MoveTo(ui.Point{X: dividerX(200), Y: 300})
-	if h.app.Prefs.PanelWidth != kit.PanelMinWidth {
-		t.Fatalf("拖过下限应夹在 %v，实际 %v", kit.PanelMinWidth, h.app.Prefs.PanelWidth)
+	if h.app.Prefs.PanelWidth() != kit.PanelMinWidth {
+		t.Fatalf("拖过下限应夹在 %v，实际 %v", kit.PanelMinWidth, h.app.Prefs.PanelWidth())
 	}
 	h.tester.Release(ui.Point{X: dividerX(200), Y: 300})
 	waitSavedPanelWidth(kit.PanelMinWidth)
 
 	h.tester.ClickCount(ui.Point{X: dividerX(kit.PanelMinWidth), Y: 300}, 2)
-	if h.app.Prefs.PanelWidth != kit.PanelDefaultWidth {
-		t.Fatalf("双击分界线应恢复默认宽度 %v，实际 %v", kit.PanelDefaultWidth, h.app.Prefs.PanelWidth)
+	if h.app.Prefs.PanelWidth() != kit.PanelDefaultWidth {
+		t.Fatalf("双击分界线应恢复默认宽度 %v，实际 %v", kit.PanelDefaultWidth, h.app.Prefs.PanelWidth())
 	}
 	waitSavedPanelWidth(kit.PanelDefaultWidth)
 

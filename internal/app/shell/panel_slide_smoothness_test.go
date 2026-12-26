@@ -109,11 +109,11 @@ func TestPanelSlideHeaderMonotonicNoFlashNoClipAndStableTranscript(t *testing.T)
 	h := newHarness(t)
 	h.tester.Resize(1312, 775)
 	h.app.SidebarOpen = true
-	h.app.Prefs.SidebarWidth = 220
-	h.app.Prefs.PanelWidth = 640
-	h.app.Prefs.ReduceMotion = "off"
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Signals.Notify(kit.DomainSettings, kit.DomainLayout)
+	h.app.Prefs.SetSidebarWidth(220)
+	h.app.Prefs.SetPanelWidth(640)
+	h.app.Prefs.SetReduceMotion("off")
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Signals.Notify(kit.DomainLayout)
 	h.tester.SetLocale("zh-Hans")
 
 	dir := t.TempDir()

@@ -11,7 +11,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -51,7 +50,7 @@ func avgLuminance(img *image.RGBA, rect image.Rectangle) float64 {
 func TestAppearanceThemedBoxColorPickerNoRebuildAndReadingEntry(t *testing.T) {
 	darkMode := false
 	a, host, _ := newAppearanceTestApp(&darkMode)
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	m := locales.In("zh-Hans")
 
 	rootBuilds := 0
@@ -60,7 +59,6 @@ func TestAppearanceThemedBoxColorPickerNoRebuildAndReadingEntry(t *testing.T) {
 		c := ui.Current()
 		palRes := theme.NewResolver(func() theme.Target {
 			_ = a.Appearance.SkinRev()
-			_ = a.Signals.Watch(kit.DomainSettings)
 			return theme.Target{
 				Dark:     darkMode,
 				Accent:   a.Prefs.ResolvedAccentColorFor(darkMode),
@@ -129,16 +127,13 @@ func TestAppearanceThemedBoxColorPickerNoRebuildAndReadingEntry(t *testing.T) {
 	}
 
 	// 2. 打开强调色 ColorPicker 弹层，连续更新强调色模拟拖拽，弹层与色块预设不得重建关闭。
-	a.Settings.ColorPickerKey = "set-color-accent"
-	a.Signals.Notify(kit.DomainSettings)
+	a.Settings.SetColorPickerKey("set-color-accent")
 	tester.Frame()
 	if a.Settings.ColorPickerKey != "set-color-accent" {
 		t.Fatal("ColorPicker 应处于打开态")
 	}
 	for _, hex := range []string{"#FF3366", "#22AA88", "#6644EE"} {
-		a.Prefs.LightAccentColor = hex
-		a.SyncSettingsSignals()
-		a.Signals.Notify(kit.DomainSettings)
+		a.Prefs.SetLightAccentColor(hex)
 		tester.Frame()
 		if a.Settings.ColorPickerKey != "set-color-accent" {
 			t.Fatalf("调色 %s 期间 ColorPicker 弹层被异常关闭", hex)
@@ -147,8 +142,7 @@ func TestAppearanceThemedBoxColorPickerNoRebuildAndReadingEntry(t *testing.T) {
 	if rootBuilds != 1 {
 		t.Fatalf("调色期间不应触发根视图重建，rootBuilds=%d", rootBuilds)
 	}
-	a.Settings.ColorPickerKey = ""
-	a.Signals.Notify(kit.DomainSettings)
+	a.Settings.SetColorPickerKey("")
 	tester.Frame()
 
 	// 3. 行内代码样式已收口至「阅读排版」，外观页应展示跳转入口且不再残留旧描边开关。
@@ -203,7 +197,7 @@ func TestSystemThemePreviewDiagonalVectorClipExactness(t *testing.T) {
 func TestAppearanceMigratedStringsLocaleRoundTrip(t *testing.T) {
 	darkMode := false
 	a, host, _ := newAppearanceTestApp(&darkMode)
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	zh := locales.In("zh-Hans")
 	en := locales.In("en")
 
@@ -280,20 +274,38 @@ func TestAppearanceMigratedStringsLocaleRoundTrip(t *testing.T) {
 func TestContrastPreviewBumpsOnlyContrastPreviewRev(t *testing.T) {
 	darkMode := false
 	a, host, _ := newAppearanceTestApp(&darkMode)
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	m := locales.In("zh-Hans")
-	ss := a.SettingsSignals()
+
+	popoutNotifies := 0
+	host.NotifyPopoutWindows = func() { popoutNotifies++ }
 
 	resolverRuns := 0
+	unrelatedHits := 0
 	var lastContrast float64
 	tester := ui.NewTester(func() {
+		firstUnrelated := true
+		ui.Watch(func() [4]any {
+			return [4]any{
+				a.Prefs.Theme(),
+				a.Prefs.WideChat(),
+				a.Prefs.AutoTitleEnabled(),
+				a.Prefs.ContrastValueFor(true),
+			}
+		}, func(_, _ [4]any) {
+			if firstUnrelated {
+				firstUnrelated = false
+				return
+			}
+			unrelatedHits++
+		})
 		palRes := theme.NewResolver(func() theme.Target {
 			resolverRuns++
 			_ = a.Appearance.SkinRev()
 			_ = a.Appearance.ContrastPreviewRev()
-			_ = ss.Theme.Get()
-			_ = ss.ModeColors.Get()
-			_ = ss.ModePrefs.Get()
+			_ = a.Prefs.Theme()
+			_ = a.Prefs.AppearanceColorsSnap()
+			_ = a.Prefs.AppearanceModeSnap()
 			lastContrast = a.Prefs.ContrastValueFor(darkMode)
 			return theme.Target{
 				Dark:     darkMode,
@@ -326,12 +338,9 @@ func TestContrastPreviewBumpsOnlyContrastPreviewRev(t *testing.T) {
 	}
 
 	previewBefore := ui.Untrack(a.Appearance.ContrastPreviewRev)
-	appRevBefore := ss.AppearanceRev.Peek()
-	genRevBefore := ss.GeneralRev.Peek()
-	modePrefsBefore := ss.ModePrefs.Peek()
 	runsBefore := resolverRuns
 
-	// 拖动中仅触发 OnPreview：必须递增 ContrastPreviewRev 并刷新主题解析器，严禁触发 SyncSettingsSignals。
+	// 拖动中仅触发 OnPreview：必须递增 ContrastPreviewRev 并刷新主题解析器，严禁触发无关偏好信号或通知副窗。
 	startPt := ui.Point{X: sliderRect.X + sliderRect.W*0.30, Y: sliderRect.Y + sliderRect.H/2}
 	dragPt := ui.Point{X: sliderRect.X + sliderRect.W*0.85, Y: sliderRect.Y + sliderRect.H/2}
 	tester.Press(startPt, 0)
@@ -344,16 +353,16 @@ func TestContrastPreviewBumpsOnlyContrastPreviewRev(t *testing.T) {
 	if resolverRuns <= runsBefore || lastContrast <= 0.6 {
 		t.Fatalf("对比度 OnPreview 应驱动主题解析器实时生效：runs=%d->%d contrast=%.2f", runsBefore, resolverRuns, lastContrast)
 	}
-	if ss.AppearanceRev.Peek() != appRevBefore || ss.GeneralRev.Peek() != genRevBefore || ss.ModePrefs.Peek() != modePrefsBefore {
-		t.Fatalf("对比度 OnPreview 严禁调用 SyncSettingsSignals：appRev=%d->%d genRev=%d->%d",
-			appRevBefore, ss.AppearanceRev.Peek(), genRevBefore, ss.GeneralRev.Peek())
+	if unrelatedHits != 0 || popoutNotifies != 0 {
+		t.Fatalf("对比度 OnPreview 严禁惊动无关偏好或通知副窗：unrelated=%d popout=%d", unrelatedHits, popoutNotifies)
 	}
 
-	// 松手触发 OnCommit 后才同步设置信号。
+	// 松手触发 OnCommit 后才落盘并通知副窗。
 	tester.Release(dragPt)
 	tester.Frame()
-	if ss.ModePrefs.Peek() == modePrefsBefore {
-		t.Fatalf("对比度滑块 OnCommit 后应同步 ModePrefs 快照：got=%+v", ss.ModePrefs.Peek())
+	if popoutNotifies != 1 || a.Prefs.ContrastValueFor(false) <= 0.6 {
+		t.Fatalf("对比度滑块 OnCommit 后应通知副窗并保留对比度值：popout=%d contrast=%.2f",
+			popoutNotifies, a.Prefs.ContrastValueFor(false))
 	}
 	assertCleanSignals(t, tester)
 }

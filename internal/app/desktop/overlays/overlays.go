@@ -230,7 +230,7 @@ func (a *view) appendCmdKPlaceAndProjectEntries(col *cmdKEntryCollector, m local
 			a.app.MainWindow().CloseTransientPopovers()
 			// 使用无类型常量字面量 "extensions"，遵守 overlays 不导入 state/extensions 的分层白名单。
 			a.app.AgentRuntime.SidebarNav.SwitchTo("extensions")
-			a.app.Signals.Notify(kit.DomainSettings, kit.DomainLayout, kit.DomainOverlays)
+			a.app.Signals.Notify(kit.DomainLayout, kit.DomainOverlays)
 		},
 	}, "extensions", "plugins", "skills", "connectors", "mcp", "marketplace", "扩展", "插件市场")
 	if a.host.RailPages != nil {

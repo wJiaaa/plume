@@ -60,7 +60,7 @@ func TestModelMenuSpeedFooterAndSessionPersistence(t *testing.T) {
 			{ID: "sess-1", Model: "openai/gpt-5.4"},
 		},
 	}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "sess-1"
 	ps := a.ActivePaneScope()

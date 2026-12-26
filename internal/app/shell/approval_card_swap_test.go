@@ -61,7 +61,7 @@ func setupSwapSession(t *testing.T, withMessages bool) (*harness, session.Summar
 	h := newHarness(t)
 	m := locales.In("zh-Hans")
 	if dumpTheme() == "dark" {
-		h.app.Prefs.Theme = "dark"
+		h.app.Prefs.SetTheme("dark")
 		h.tester.SetDark(true)
 	}
 	sess, err := h.app.RT.Data.Store.Create(context.Background())
@@ -89,11 +89,11 @@ func TestApprovalCardSwapToQueuedQuestion(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			h, sess, m := setupSwapSession(t, withMsgs)
 			if reduced {
-				h.app.Prefs.ReduceMotion = "on"
+				h.app.Prefs.SetReduceMotion("on")
 			}
 			if mode == "sys_reduced_app_off" {
 				h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-				h.app.Prefs.ReduceMotion = "off"
+				h.app.Prefs.SetReduceMotion("off")
 			}
 			h.app.AgentRuntime.Approvals = []*state.PendingApproval{
 				makeSwapApproval("swap-approve", sess.ID, m.ToolAskBashTitle(), "echo swap"),
@@ -401,7 +401,7 @@ func TestApprovalCardSwapShrinkAndInterrupted(t *testing.T) {
 			h.tester.Frame()
 		}
 		// 动画中途开启减少动效，应立刻取消计时器并在当帧完成换树与终态显示。
-		h.app.Prefs.ReduceMotion = "on"
+		h.app.Prefs.SetReduceMotion("on")
 		h.app.Signals.Notify()
 		h.tester.Frame()
 		if !h.tester.HasText(swapQuestion) || h.tester.HasText("echo before") {

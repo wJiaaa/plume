@@ -34,7 +34,7 @@ func TestSidebarToggleVibrancyNoWhiteClipAndSmoothSlide(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
-			h.app.Prefs.ReduceMotion = "off"
+			h.app.Prefs.SetReduceMotion("off")
 			for i := 1; i <= 4; i++ {
 				seedNamedSession(t, h, fmt.Sprintf("侧栏白切回归验证会话 %02d", i))
 			}

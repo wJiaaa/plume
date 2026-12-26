@@ -104,7 +104,7 @@ func CommitView(a *state.App, h *Host, view appearance.View, syncAppearance bool
 	a.Appearance.BumpSkin()
 	a.Appearance.BumpBackdrop()
 	notifyPopout(h)
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+	a.Signals.Notify(kit.DomainOverlays)
 }
 
 // DesiredNativeThemeSource 计算当前应同步至系统原生窗口（NSAppearance）的明暗源。
@@ -118,7 +118,7 @@ func DesiredNativeThemeSource(a *state.App) mygo.ThemeSource {
 		}
 		return mygo.ThemeLight
 	}
-	switch src := mygo.ThemeSource(a.Prefs.Theme); src {
+	switch src := mygo.ThemeSource(a.Prefs.Theme()); src {
 	case mygo.ThemeLight, mygo.ThemeDark:
 		return src
 	default:
@@ -178,7 +178,7 @@ func ResolvedDarkTarget(a *state.App) bool {
 	if a == nil {
 		return false
 	}
-	switch mygo.ThemeSource(a.Prefs.Theme) {
+	switch mygo.ThemeSource(a.Prefs.Theme()) {
 	case mygo.ThemeDark:
 		return true
 	case mygo.ThemeLight:
@@ -196,12 +196,11 @@ func SetThemeSource(a *state.App, h *Host, source mygo.ThemeSource) {
 	if a == nil {
 		return
 	}
-	a.Prefs.Theme = string(source)
+	a.Prefs.SetTheme(string(source))
 	if a.Host.ApplyThemeSource != nil {
 		a.Host.ApplyThemeSource(source)
 	}
 	a.SavePreferences()
-	a.Signals.Notify(kit.DomainSettings)
 	notifyPopout(h)
 }
 
@@ -211,16 +210,15 @@ func SetWindowVibrancy(a *state.App, on bool) {
 	if a == nil {
 		return
 	}
-	if a.Prefs.Vibrancy != nil && *a.Prefs.Vibrancy == on {
+	if cur := a.Prefs.Vibrancy(); cur != nil && *cur == on {
 		return
 	}
 	v := on
-	a.Prefs.Vibrancy = &v
+	a.Prefs.SetVibrancy(&v)
 	a.SavePreferences()
 	if a.WindowVibrancySupported() && a.Host.SetVibrancy != nil {
 		a.Host.SetVibrancy(on)
 	}
-	a.Signals.Notify(kit.DomainSettings)
 }
 
 // SetFontSmoothingPreference 切换 macOS 字体平滑偏好、同步应用域 NSUserDefaults 并在需要时提示重启生效。
@@ -232,7 +230,7 @@ func SetFontSmoothingPreference(a *state.App, on bool, restartToast string) {
 		return
 	}
 	v := on
-	a.Prefs.FontSmoothing = &v
+	a.Prefs.SetFontSmoothing(&v)
 	a.SavePreferences()
 	if a.Host.SetFontSmoothing != nil {
 		a.Host.SetFontSmoothing(on)
@@ -240,7 +238,6 @@ func SetFontSmoothingPreference(a *state.App, on bool, restartToast string) {
 	if restartToast != "" {
 		a.PushToast(ui.Toast{Title: restartToast})
 	}
-	a.Signals.Notify(kit.DomainSettings)
 }
 
 func resolvedDarkTarget(a *state.App, h *Host) bool {
@@ -295,7 +292,7 @@ func SwitchSystemTheme(a *state.App, h *Host, source mygo.ThemeSource) error {
 	} else {
 		SetThemeSource(a, h, source)
 	}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+	a.Signals.Notify(kit.DomainOverlays)
 	return nil
 }
 
@@ -309,8 +306,8 @@ func PruneOrphanBackdrops(a *state.App) {
 		return
 	}
 	globalFile := ""
-	if a.Prefs.ChatBackground != nil {
-		globalFile = a.Prefs.ChatBackground.File
+	if bg := a.Prefs.ChatBackground(); bg != nil {
+		globalFile = bg.File
 	}
 	var keep []string
 	if a.Appearance.Service != nil {

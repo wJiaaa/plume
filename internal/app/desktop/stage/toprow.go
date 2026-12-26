@@ -18,7 +18,8 @@ func (c *Controller) BuildStageTopRow(
 	width, stageH, leftPad, rightPad float32,
 	renderTitle func(req StagePaneTopRowReq),
 ) bool {
-	if !c.IsStageActive() {
+	// 外层与下方 ui.Show 已响应式追踪 IsStageActive，此处仅为构建体同步入口门控。
+	if !ui.Untrack(c.IsStageActive) {
 		return false
 	}
 	winW := c.windowWidth()

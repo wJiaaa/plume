@@ -355,9 +355,9 @@ func TestComposerRichTextNoEscapeAndTokenHighlightPixels(t *testing.T) {
 	accent := setdialog.AccentPresets[0].Color
 	for _, dark := range []bool{false, true} {
 		if dark {
-			h.app.Prefs.Theme = string(mygo.ThemeDark)
+			h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 		} else {
-			h.app.Prefs.Theme = string(mygo.ThemeLight)
+			h.app.Prefs.SetTheme(string(mygo.ThemeLight))
 		}
 		h.tester.SetDark(dark)
 

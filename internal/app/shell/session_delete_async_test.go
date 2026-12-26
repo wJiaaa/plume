@@ -50,7 +50,7 @@ func TestOpenSessionDeleteConfirmNonBlockingAndBackfillsRisk(t *testing.T) {
 	// 2. 脏工作树会话：弹窗必须先非阻塞打开，随后后台探测自动补全未提交文件告警并渲染到界面。
 	proj := project.Project{ID: "proj-del-async", Name: "DeleteAsyncRepo", Path: repo}
 	h.app.Projects = []project.Project{proj}
-	h.app.Prefs.SelectedProjectID = proj.ID
+	h.app.Prefs.SetSelectedProjectID(proj.ID)
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return &captureReplyModel{} }
 	h.app.worktreeCoord.SetPickForProject(proj.ID, true)
 	h.app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)

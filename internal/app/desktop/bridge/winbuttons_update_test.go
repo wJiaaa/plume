@@ -102,7 +102,7 @@ func TestWindowsCaptionButtonsUpdateDialogDimmingAndPillAvoidance(t *testing.T) 
 }
 
 func TestRetryCaptionRecoversAfterConfirmationCloses(t *testing.T) {
-	a := &state.App{Prefs: state.DefaultPreferences()}
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
 	v := newView(a, &Host{})
 	var c *ui.Context
 	dimmed := false
@@ -163,7 +163,7 @@ func (w *fakeMaximizeStateWindow) OnUnmaximize(fn func()) func() {
 }
 
 func TestMainWindowsCaptionMaximizeFollowsWindowState(t *testing.T) {
-	a := &state.App{Prefs: state.DefaultPreferences()}
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
 	fw := &fakeMaximizeStateWindow{}
 	b := NewDesktopBridge(nil, a, nil)
 	b.offMaximize, b.offUnmaximize = bindMainWindowMaximizeState(fw, a, func(fn func()) { fn() })

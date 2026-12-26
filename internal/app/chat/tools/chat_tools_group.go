@@ -69,7 +69,7 @@ func (a *view) buildToolGroupReactive(sv *state.SessionView, cp *state.ChatPane,
 	if sv != nil && sv.Id != "" {
 		sid = sv.Id
 	}
-	cwd := a.app.SessionCWD(sid)
+	cwd := ui.Untrack(func() string { return a.app.SessionCWD(sid) })
 	snapMemo := ui.NewMemoFunc(func() toolGroupSnap {
 		_, _ = a.app.Signals.Watch(kit.DomainChat), a.app.Signals.Watch(kit.DomainOverlays)
 		return a.computeToolGroupSnap(sv, sid, groupKey, readMembers(), readTailLive != nil && readTailLive())

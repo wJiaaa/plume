@@ -94,7 +94,7 @@ func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = false
-	h.app.Prefs.PanelWidth = 640
+	h.app.Prefs.SetPanelWidth(640)
 	h.tester.Resize(1200, 760)
 
 	root := t.TempDir()
@@ -112,7 +112,7 @@ func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 	h.app.CurrentID = "s-img"
 
 	// 1. 深色主题打开 1600x900 透明图，验证顶栏面包屑、访达按钮、底栏控制条与真像素棋盘格。
-	h.app.Prefs.Theme = string(mygo.ThemeDark)
+	h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 	h.notifyAll()
 	h.tester.SetDark(true)
 	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, bannerPath)
@@ -210,7 +210,7 @@ func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 	}
 
 	// 5. 滚轮放大与「适应窗口」复位，以及 ReduceMotion 瞬切。
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.notifyAll()
 	h.tester.Frame()
 	beforeSnap, _ := panelpreview.InspectTab(&h.app.panels.preview, bannerTab.ID)
@@ -310,7 +310,7 @@ func TestPreviewHeaderDropdownFileTreePopoverAndShortWindow(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = false
-	h.app.Prefs.PanelWidth = 520
+	h.app.Prefs.SetPanelWidth(520)
 
 	root := t.TempDir()
 	nested := filepath.Join(root, "docs", "guide")
@@ -424,7 +424,7 @@ func TestPreviewCodeRevealLineHighlightFadeAndReduceMotion(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = false
-	h.app.Prefs.PanelWidth = 560
+	h.app.Prefs.SetPanelWidth(560)
 	h.tester.Resize(1200, 760)
 
 	root := t.TempDir()
@@ -500,7 +500,7 @@ func TestPreviewCodeRevealLineHighlightFadeAndReduceMotion(t *testing.T) {
 	}
 
 	// 6. 减弱动效模式下：停留 1400ms 后直接瞬清，不进入渐隐淡出。
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.notifyAll()
 	panelpreview.OpenFilePreviewAtLine(&h.app.App, &h.app.panels.preview, goPath, 10)
 	h.tester.Frame()
@@ -520,7 +520,7 @@ func TestPreviewZeroFDAutoRefreshOnDiskChange(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = false
-	h.app.Prefs.PanelWidth = 560
+	h.app.Prefs.SetPanelWidth(560)
 	h.tester.Resize(1200, 760)
 
 	root := t.TempDir()

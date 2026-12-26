@@ -27,7 +27,7 @@ func sessionDropLine(key string, r ui.Reader[theme.Palette]) {
 // buildSessionTreeNodes 按已缓存的父子嵌套树渲染一组会话，支持组内拖拽排序与跨区拖拽入组/移出。
 func (a *view) buildSessionTreeNodes(keyPrefix, sourceKind, containerID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time) {
 	r := theme.Reader()
-	hasGroups := a.app.IsSessionGroupsEnabled() && len(a.app.SessionList.Groups.Items) > 0
+	hasGroups := ui.Untrack(a.app.IsSessionGroupsEnabled) && len(a.app.SessionList.Groups.Items) > 0
 	var canDrag, canReorder bool
 	switch sourceKind {
 	case "group":
@@ -357,10 +357,9 @@ func (a *view) buildSessionRowLeadingStatus(ctx *sessionRowViewCtx) {
 		statusWrap.Children(func() {
 			ui.DynamicOn(func() statusMarkKey {
 				_ = a.app.Signals.Watch(kit.DomainSidebar)
-				_ = a.app.Signals.Watch(kit.DomainSettings)
 				return a.computeStatusMarkKey(a.latestSessionSummary(ctx.summary), ctx.c.Locale())
-			}, func(_ statusMarkKey) {
-				a.sessionStatusMark(a.latestSessionSummary(ctx.summary), ctx.r)
+			}, func(sk statusMarkKey) {
+				a.sessionStatusMark(a.latestSessionSummary(ctx.summary), sk, ctx.r)
 			})
 		})
 	})

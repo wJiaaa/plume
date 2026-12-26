@@ -6,7 +6,6 @@ import (
 
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
@@ -16,14 +15,9 @@ import (
 func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 	st := &a.app.Settings.SettingsModels
 
-	overlay.PopoverHost(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		return st.TransferMenuOpen
-	}, func() {
+	overlay.PopoverHost(st.WatchTransferMenuOpen, func() {
 		closeTransfer := func() {
-			st.TransferMenuOpen = false
-			a.app.Signals.Notify(kit.DomainOverlays)
+			st.SetTransferMenuOpen(false)
 		}
 		overlay.Popover(overlay.PopoverSpec{
 			Key:       "models-transfer-menu",
@@ -50,23 +44,15 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 					Title:    m.ProviderTransferExport,
 					Disabled: len(a.app.Providers) == 0,
 					OnClick: func() {
-						st.TransferMenuOpen = false
-						st.ExportConfirm = true
-						a.app.Signals.Notify(kit.DomainOverlays)
+						st.SetTransferMenuOpen(false)
+						st.SetExportConfirm(true)
 					},
 				})
 			},
 		})
 	})
 
-	overlay.PopoverHostKeyed(func() string {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		if st.RowMenuModelID == "" || st.RowMenuProviderID == "" {
-			return ""
-		}
-		return st.RowMenuProviderID + "/" + st.RowMenuModelID
-	}, func(string) {
+	overlay.PopoverHostKeyed(st.WatchRowMenuKey, func(string) {
 		providerID := st.RowMenuProviderID
 		modelID := st.RowMenuModelID
 		prov := setproviders.FindDisplayProvider(a.app, providerID)
@@ -84,14 +70,9 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 			return
 		}
 		fullID := prov.ID + "/" + mod.ModelID
-		activeModel, hasActive := a.app.ActiveModel()
 		isImage := llm.IsImageModel(*mod)
-		isDefault := (isImage && setproviders.EffectiveImageModelID(a.app, a.host.Providers) == fullID) || (!isImage && hasActive && activeModel.Id == fullID)
-		isStarred := a.app.IsModelStarred(fullID)
 		closeMenu := func() {
-			st.RowMenuModelID = ""
-			st.RowMenuProviderID = ""
-			a.app.Signals.Notify(kit.DomainOverlays)
+			st.SetRowMenu("", "")
 		}
 
 		overlay.Popover(overlay.PopoverSpec{
@@ -104,48 +85,59 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 			Label:     func() string { return mod.ModelID },
 			OnClose:   closeMenu,
 			Body: func(_ ui.Element) {
-				overlay.MenuItem(overlay.MenuItemSpec{
-					Key:      "pm-menu-default",
-					Icon:     icons.Check,
-					Title:    m.ProviderModelsMakeDefault,
-					Selected: func() bool { return isDefault },
-					Disabled: isDefault || !prov.Enabled,
-					OnClick: func() {
-						closeMenu()
-						if isImage {
-							setproviders.SetImageModelID(a.app, fullID)
-						} else {
-							setproviders.SetDefaultModelID(a.app, a.host.Providers, fullID)
-						}
-					},
-				})
-				starLbl, starIc := m.ModelMenuFavoriteTooltip, icons.Star
-				if isStarred {
-					starLbl, starIc = m.ModelMenuUnfavoriteTooltip, icons.StarFilled
+				type rowMenuPrefKey struct {
+					isDefault bool
+					isStarred bool
 				}
-				overlay.MenuItem(overlay.MenuItemSpec{
-					Key:              "pm-menu-star",
-					Icon:             starIc,
-					Title:            starLbl,
-					Selected:         func() bool { return isStarred },
-					AccentIconActive: isStarred,
-					OnClick: func() {
-						closeMenu()
-						if a.host.ToggleModelStar != nil {
-							a.host.ToggleModelStar(fullID)
-						}
-						a.app.Signals.Notify(kit.DomainSettings)
-					},
+				ui.DynamicOn(func() rowMenuPrefKey {
+					activeModel, hasActive := a.app.ActiveModel()
+					isDefault := (isImage && setproviders.EffectiveImageModelID(a.app, a.host.Providers) == fullID) || (!isImage && hasActive && activeModel.Id == fullID)
+					return rowMenuPrefKey{
+						isDefault: isDefault,
+						isStarred: a.app.IsModelStarred(fullID),
+					}
+				}, func(k rowMenuPrefKey) {
+					overlay.MenuItem(overlay.MenuItemSpec{
+						Key:      "pm-menu-default",
+						Icon:     icons.Check,
+						Title:    m.ProviderModelsMakeDefault,
+						Selected: func() bool { return k.isDefault },
+						Disabled: k.isDefault || !prov.Enabled,
+						OnClick: func() {
+							closeMenu()
+							if isImage {
+								setproviders.SetImageModelID(a.app, fullID)
+							} else {
+								setproviders.SetDefaultModelID(a.app, a.host.Providers, fullID)
+							}
+						},
+					})
+					starLbl, starIc := m.ModelMenuFavoriteTooltip, icons.Star
+					if k.isStarred {
+						starLbl, starIc = m.ModelMenuUnfavoriteTooltip, icons.StarFilled
+					}
+					overlay.MenuItem(overlay.MenuItemSpec{
+						Key:              "pm-menu-star",
+						Icon:             starIc,
+						Title:            starLbl,
+						Selected:         func() bool { return k.isStarred },
+						AccentIconActive: k.isStarred,
+						OnClick: func() {
+							closeMenu()
+							if a.host.ToggleModelStar != nil {
+								a.host.ToggleModelStar(fullID)
+							}
+							st.BumpPageRev()
+						},
+					})
 				})
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:   "pm-menu-edit",
 					Icon:  icons.Pencil,
 					Title: m.ProviderModelsEdit,
 					OnClick: func() {
-						st.RowMenuModelID = ""
-						st.RowMenuProviderID = ""
+						st.SetRowMenu("", "")
 						st.OpenModelModal(*prov, mod)
-						a.app.Signals.Notify(kit.DomainOverlays)
 					},
 				})
 				overlay.MenuSeparator()
@@ -155,10 +147,8 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 					Title:  m.ProviderModelsDelete,
 					Danger: true,
 					OnClick: func() {
-						st.RowMenuModelID = ""
-						st.RowMenuProviderID = ""
-						st.DeleteModelsConf = &state.ModelDeleteConfirmState{ProviderID: prov.ID, ModelIDs: []string{mod.ModelID}}
-						a.app.Signals.Notify(kit.DomainOverlays)
+						st.SetRowMenu("", "")
+						st.SetDeleteModelsConf(&state.ModelDeleteConfirmState{ProviderID: prov.ID, ModelIDs: []string{mod.ModelID}})
 					},
 				})
 			},

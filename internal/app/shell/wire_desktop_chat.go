@@ -331,15 +331,14 @@ func (a *app) isProtectedPendingRequest(requestID string) bool {
 func (a *app) setDefaultPermission(mode agent.PermissionMode) {
 	s := &a.App
 	norm := approval.NormalizeMode(mode)
-	s.Prefs.PermissionMode = string(norm)
+	s.Prefs.SetPermissionMode(string(norm))
 	s.SavePreferences()
 	if cwd := s.CurrentSessionCWD(); cwd != "" {
 		sidebarproj.RefreshProjectConfigFor(s, &a.sidebar.projects, cwd)
 	}
 	a.turns.ApplyDefaultPermissionChange()
 	a.collab.RejudgeAllAwaitingOnUI()
-	s.SyncSettingsSignals()
-	s.Signals.Notify(kit.DomainSettings, kit.DomainOverlays, kit.DomainComposer)
+	s.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
 }
 
 func (a *app) onActiveSessionChanged(sessionID string) {

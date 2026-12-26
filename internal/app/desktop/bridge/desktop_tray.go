@@ -134,7 +134,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 						mainWin.CmdK.Open = false
 						mainWin.SyncCmdKSignals()
 						mainWin.CloseTransientPopovers()
-						b.signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+						b.signals.Notify(kit.DomainOverlays)
 						host.OpenSession(sid)
 					})
 				},
@@ -191,7 +191,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 					mainWin.CmdK.Query = ""
 					mainWin.CmdK.Active = 0
 					mainWin.SyncCmdKSignals()
-					b.signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+					b.signals.Notify(kit.DomainOverlays)
 				})
 			},
 		},

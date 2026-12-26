@@ -292,7 +292,7 @@ func previewMarkdownTheme(st *State, r ui.Reader[theme.Palette], prof markdownst
 
 func buildPreviewCodeBlock(st *State, r ui.Reader[theme.Palette], cb *markdown.CodeBlockView) {
 	lang := strings.TrimSpace(cb.Language)
-	cs := st.readCodeStyle()
+	cs := ui.Untrack(st.readCodeStyle)
 	readSurf := func() (theme.Palette, markdownstyle.Profile, markdownstyle.CodeSurface) {
 		cur := r.Get()
 		prof := st.previewProfSig.Get()

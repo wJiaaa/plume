@@ -98,7 +98,7 @@ func (t *Controller) ScheduleTitleRefreshForView(view *state.SessionView) {
 
 func (t *Controller) resolveTitleRefreshTarget(mainModel state.ComposerModel) (titleRefreshTarget, bool) {
 	a := t.App
-	if prefID := strings.TrimSpace(a.Prefs.TitleModel); prefID != "" {
+	if prefID := strings.TrimSpace(a.Prefs.TitleModel()); prefID != "" {
 		idx := a.ModelIndexByID(prefID)
 		if idx < 0 {
 			log.Printf("plume: configured titleModel %q is unavailable; skipping title refresh without fallback", prefID)

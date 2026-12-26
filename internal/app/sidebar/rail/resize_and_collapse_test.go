@@ -18,7 +18,7 @@ func TestSidebarLiveZeroRebuildDuringResizes(t *testing.T) {
 	a := &state.App{
 		CurrentID:   "sess-resize-side",
 		SidebarOpen: true,
-		Prefs:       state.Preferences{SidebarWidth: 260},
+		Prefs:       state.NewPrefsStore(state.Preferences{SidebarWidth: 260}),
 		Sessions:    []session.Summary{{ID: "sess-resize-side", Title: "侧栏拖拽零重建"}},
 	}
 	h := &Host{}
@@ -65,7 +65,7 @@ func TestCollapsedProjectsShowsChevronAndLongTitleClearsAge(t *testing.T) {
 		a := &state.App{
 			CurrentID:   "s-long",
 			SidebarOpen: true,
-			Prefs:       prefs,
+			Prefs:       state.NewPrefsStore(prefs),
 			Projects:    []project.Project{{ID: "p1", Name: "示例项目", Path: "/tmp/demo"}},
 			Sessions: []session.Summary{
 				{ID: "s-proj", Title: "项目内会话", ProjectID: "p1", UpdatedAt: now.Add(-2 * time.Hour).UnixMilli()},
@@ -148,7 +148,7 @@ func TestSidebarLiveCollapseAndReopenKeepsTreeMounted(t *testing.T) {
 	a := &state.App{
 		CurrentID:   "sess-keep-mounted",
 		SidebarOpen: true,
-		Prefs:       state.Preferences{SidebarWidth: 260},
+		Prefs:       state.NewPrefsStore(state.Preferences{SidebarWidth: 260}),
 		Sessions:    []session.Summary{{ID: "sess-keep-mounted", Title: "侧栏收展保活"}},
 	}
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)

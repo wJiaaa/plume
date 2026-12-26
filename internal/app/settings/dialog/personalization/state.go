@@ -33,14 +33,12 @@ type State struct {
 	// 内部 MyGo 1.0 细粒度响应式信号（随视图挂载惰性初始化，全部卸载后回收）。
 	activeViews      int
 	instDraftSig     *ui.Signal[string]
-	instCommittedSig *ui.Signal[string]
 	instSavedSig     *ui.Signal[bool]
 	instErrSig       *ui.Signal[string]
 	cancelSavedTimer func()
 
 	presetsRev      *ui.Signal[uint64]
 	presetsLocale   string
-	toneSig         *ui.Signal[prompt.Tone]
 	toneMenuOpenSig *ui.Signal[bool]
 
 	editorOpenSig *ui.Signal[bool]
@@ -51,18 +49,34 @@ type State struct {
 	deleteRev     *ui.Signal[uint64]
 }
 
-// Host 由 settings/dialog 注入的宿主数据与持久化回调，彻底解耦 *state.App。
+// Host 由 settings/dialog 注入的宿主响应式读取与持久化回调，彻底解耦 *state.App。
 type Host struct {
-	GlobalInstructions string
-	Tone               prompt.Tone
-	Reduced            bool
-	LoadPresets        func() prompt.PresetsView
-	SaveInstructions   func(text string) error
-	SelectTone         func(tone prompt.Tone)
-	SelectPreset       func(id string) error
-	SavePreset         func(in prompt.SavePresetInput) (prompt.PresetItem, error)
-	ResetPreset        func(id string) error
-	RemovePreset       func(id string) error
+	ReadGlobalInstructions func() string
+	ReadTone               func() prompt.Tone
+	Reduced                bool
+	LoadPresets            func() prompt.PresetsView
+	SaveInstructions       func(text string) error
+	SelectTone             func(tone prompt.Tone)
+	SelectPreset           func(id string) error
+	SavePreset             func(in prompt.SavePresetInput) (prompt.PresetItem, error)
+	ResetPreset            func(id string) error
+	RemovePreset           func(id string) error
+}
+
+func (h Host) readGlobalInstructions() string {
+	if h.ReadGlobalInstructions != nil {
+		return h.ReadGlobalInstructions()
+	}
+	return ""
+}
+
+func (h Host) readTone() prompt.Tone {
+	if h.ReadTone != nil {
+		if t := h.ReadTone(); t != "" {
+			return t
+		}
+	}
+	return prompt.ToneFriendly
 }
 
 func (s *State) ensureLoaded(host Host) {
@@ -70,7 +84,7 @@ func (s *State) ensureLoaded(host Host) {
 		return
 	}
 	if !s.InstructionsLoaded {
-		s.InstructionsDraft = host.GlobalInstructions
+		s.InstructionsDraft = ui.Untrack(host.readGlobalInstructions)
 		s.InstructionsLoaded = true
 	}
 	if !s.PresetsLoaded && host.LoadPresets != nil {
@@ -95,7 +109,7 @@ func (s *State) mount(host Host) {
 		}
 	})
 	s.ensureLoaded(host)
-	s.ensureSignals(host)
+	s.ensureSignals()
 	s.activeViews++
 	ui.OnCleanup(func() {
 		if s.activeViews > 0 {
@@ -103,11 +117,9 @@ func (s *State) mount(host Host) {
 		}
 		if s.activeViews == 0 {
 			s.instDraftSig = nil
-			s.instCommittedSig = nil
 			s.instSavedSig = nil
 			s.instErrSig = nil
 			s.presetsRev = nil
-			s.toneSig = nil
 			s.toneMenuOpenSig = nil
 			s.editorOpenSig = nil
 			s.editorRev = nil
@@ -119,52 +131,33 @@ func (s *State) mount(host Host) {
 	})
 }
 
-// SyncHost 在宿主配置或预设缓存刷新时同步已挂载视图的 1.0 信号（请在事件或 Watch 回调中调用）。
-func (s *State) SyncHost(host Host) {
+// ReloadPresets 失效预设缓存；若页面已挂载则立即重读磁盘并刷新列表。
+func (s *State) ReloadPresets(load func() prompt.PresetsView) {
 	if s == nil {
 		return
 	}
-	reloadedInst := !s.InstructionsLoaded
-	reloadedPresets := !s.PresetsLoaded
-	s.ensureLoaded(host)
+	s.PresetsLoaded = false
 	if s.presetsRev == nil {
 		return
 	}
-	if reloadedInst && s.instDraftSig.Peek() != s.InstructionsDraft {
-		s.instDraftSig.Set(s.InstructionsDraft)
+	if load != nil {
+		s.PresetsView = load()
+		s.PresetsLoaded = true
 	}
-	if s.instCommittedSig.Peek() != host.GlobalInstructions {
-		s.instCommittedSig.Set(host.GlobalInstructions)
-	}
-	curTone := host.Tone
-	if curTone == "" {
-		curTone = prompt.ToneFriendly
-	}
-	if s.toneSig.Peek() != curTone {
-		s.toneSig.Set(curTone)
-	}
-	if reloadedPresets {
-		s.presetsRev.Set(s.presetsRev.Peek() + 1)
-	}
+	s.presetsRev.Set(s.presetsRev.Peek() + 1)
 }
 
-func (s *State) ensureSignals(host Host) {
+func (s *State) ensureSignals() {
 	if s == nil {
 		return
 	}
 	if s.presetsRev != nil {
 		return
 	}
-	curTone := host.Tone
-	if curTone == "" {
-		curTone = prompt.ToneFriendly
-	}
 	s.instDraftSig = ui.NewSignal(s.InstructionsDraft)
-	s.instCommittedSig = ui.NewSignal(host.GlobalInstructions)
 	s.instSavedSig = ui.NewSignal(false)
 	s.instErrSig = ui.NewSignal(s.InstructionsError)
 	s.presetsRev = ui.NewSignal(uint64(0))
-	s.toneSig = ui.NewSignal(curTone)
 	s.toneMenuOpenSig = ui.NewSignal(s.ToneMenuOpen)
 	s.editorOpenSig = ui.NewSignal(s.Editor != nil)
 	s.editorRev = ui.NewSignal(uint64(0))

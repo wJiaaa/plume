@@ -81,7 +81,7 @@ func TestMenuUnifySettingsDropdownsAndComposerContextMenu(t *testing.T) {
 		}
 		t.Run(mode, func(t *testing.T) {
 			h := newSplitE2EHarness(t)
-			h.app.Prefs.Theme = mode
+			h.app.Prefs.SetTheme(mode)
 			if dark {
 				h.tester.SetDark(true)
 			}
@@ -139,7 +139,7 @@ func TestMenuUnifySettingsDropdownsAndComposerContextMenu(t *testing.T) {
 			}
 
 			// 3. 设置 › 常规：打开「默认推理强度」下拉并核验零系统菜单。
-			h.app.Settings.SettingsSection = state.SecGeneral
+			h.app.OpenSettings(state.SecGeneral)
 			h.notifyAll()
 			h.settle()
 			for _, acc := range h.tester.AccessAll() {
@@ -157,7 +157,7 @@ func TestMenuUnifySettingsDropdownsAndComposerContextMenu(t *testing.T) {
 			}
 
 			// 4. 设置 › 外观：先点开强调色选色器浮层核验 260px 宽面板，再向下滚动展开首个代码主题下拉。
-			h.app.Settings.SettingsSection = state.SecAppearance
+			h.app.OpenSettings(state.SecAppearance)
 			h.notifyAll()
 			h.settle()
 			if anchor := h.app.Settings.ColorPickerAnchors["set-color-accent"]; anchor != nil && anchor.Valid() {

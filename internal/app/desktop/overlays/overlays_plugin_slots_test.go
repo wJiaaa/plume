@@ -40,7 +40,7 @@ func TestCmdKMergesPluginEntriesAndExecutesOnClickAndEnter(t *testing.T) {
 	stub := &stubOverlaySlots{}
 	a := &state.App{
 		CurrentID: "sess-active",
-		Prefs:     state.Preferences{ReduceMotion: "on"},
+		Prefs:     state.NewPrefsStore(state.Preferences{ReduceMotion: "on"}),
 	}
 	h := &Host{
 		SessionActionsHost: SessionActionsHost{
@@ -188,9 +188,9 @@ func TestEnvironmentSectionsPluginSlotOrderAndAttention(t *testing.T) {
 	openSig := ui.NewSignal(true)
 	a := &state.App{
 		CurrentID: "sess-1",
-		Prefs: state.Preferences{
+		Prefs: state.NewPrefsStore(state.Preferences{
 			EnvironmentCard: &envview.Prefs{Open: true},
-		},
+		}),
 		Sessions: []session.Summary{
 			{ID: "sess-1", Title: "主会话", CWD: "/tmp/repo"},
 		},

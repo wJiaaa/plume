@@ -620,10 +620,10 @@ func (a *App) DismissSessionGroupUI() {
 	}
 }
 
-// HasGroupDialog 判断是否存在打开中的逻辑分组新建/重命名或删除确认框。
+// HasGroupDialog 判断是否存在打开中的逻辑分组新建/重命名或删除确认框（非追踪读，遵循红线 8）。
 func (a *App) HasGroupDialog() bool {
-	if !a.IsSessionGroupsEnabled() {
+	if a == nil || (a.SessionList.Groups.Dialog == nil && a.SessionList.Groups.DeleteConfirm == nil) {
 		return false
 	}
-	return a.SessionList.Groups.Dialog != nil || a.SessionList.Groups.DeleteConfirm != nil
+	return ui.Untrack(a.IsSessionGroupsEnabled)
 }

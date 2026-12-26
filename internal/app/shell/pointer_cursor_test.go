@@ -22,8 +22,7 @@ func TestPointerPreferenceSwitchAndResetUpdateMountedApplication(t *testing.T) {
 	rootRuns := h.viewRuns
 
 	setAppearance := func() {
-		h.app.Settings.SettingsOpen = true
-		h.app.Settings.SettingsSection = state.SecAppearance
+		h.app.OpenSettings(state.SecAppearance)
 		h.app.Signals.Notify()
 		h.settle()
 	}
@@ -64,7 +63,7 @@ func TestPointerPreferenceSwitchAndResetUpdateMountedApplication(t *testing.T) {
 		h.settle()
 	}
 	assertMain := func(on bool) {
-		h.app.Settings.SettingsOpen = false
+		h.app.CloseSettings()
 		h.app.Signals.Notify()
 		h.settle()
 		wantControl := s.CursorDefault

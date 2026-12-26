@@ -35,7 +35,7 @@ func TestRegressionSmokeTerminalDarkRenderPixels(t *testing.T) {
 		return origFactory(opts)
 	}
 
-	h.app.Prefs.Theme = string(mygo.ThemeDark)
+	h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 	h.tester.SetDark(true)
 	h.app.SidebarOpen = false
 	h.setPanelOpen(true)
@@ -79,7 +79,7 @@ func TestRegressionSmokeSidebarNoInProgressAndHoverZeroOverlap(t *testing.T) {
 		t.Run("reduceMotion="+rm, func(t *testing.T) {
 			h := newHarness(t)
 			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-			h.app.Prefs.ReduceMotion = rm
+			h.app.Prefs.SetReduceMotion(rm)
 			now := time.Now().UnixMilli()
 			s := session.Summary{
 				ID:           "s-hover-overlap",
@@ -120,7 +120,7 @@ func TestRegressionSmokeSidebarNoInProgressAndHoverZeroOverlap(t *testing.T) {
 func TestRegressionSmokeToastTextActionDismissAndWarning(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Settings.SettingsOpen = true
+	h.app.OpenSettings("")
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -186,7 +186,7 @@ func TestRegressionSmokeToastTextActionDismissAndWarning(t *testing.T) {
 func TestRegressionSmokeReducedMotionInstantNo500msSpring(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.app.SidebarOpen = true
 	h.app.Signals.Notify()
 	h.settle()
@@ -241,7 +241,7 @@ func TestRegressionSmokeDefaultsAndModelThinkingPreserved(t *testing.T) {
 	}
 
 	// 宽屏对话固定 1120px，深色毛玻璃 WindowTint 保持 0.42 半透明通透度。
-	h.app.Prefs.WideChat = true
+	h.app.Prefs.SetWideChat(true)
 	h.app.MainWindow().LastWinW = 1240
 	if got := h.app.ChatMaxWidth(); math.Abs(float64(got-kit.ContentWideMaxWidth)) > 0.5 {
 		t.Fatalf("宽屏对话最大宽应保持 %v，实际=%v", kit.ContentWideMaxWidth, got)
@@ -376,7 +376,7 @@ func TestRegressionSmokeModelResendTruncatesAfterSeqBackfill(t *testing.T) {
 // 3. 项目标题行在各自项目组内吸顶，滚过上一组时被下一组项目标题顶走。
 func TestRegressionSmokeSidebarThreadHoverCardAndSticky(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.Theme = string(mygo.ThemeDark)
+	h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 	now := time.Now().UnixMilli()
 
 	// 1. 后续会话与父行等宽、L 形连线不画到高亮块外部。

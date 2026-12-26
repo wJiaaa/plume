@@ -344,14 +344,14 @@ func (h *Host) activeSessionIDOnUI() string {
 
 func (h *Host) currentSessionCWDOnUI() string {
 	if h != nil && h.deps.App != nil {
-		return strings.TrimSpace(h.deps.App.CurrentSessionCWD())
+		return strings.TrimSpace(ui.Untrack(h.deps.App.CurrentSessionCWD))
 	}
 	return ""
 }
 
 func (h *Host) sessionCWDOnUI(sid string) string {
 	if h != nil && h.deps.App != nil {
-		return strings.TrimSpace(h.deps.App.SessionCWD(sid))
+		return strings.TrimSpace(ui.Untrack(func() string { return h.deps.App.SessionCWD(sid) }))
 	}
 	return ""
 }
@@ -384,7 +384,7 @@ func (h *Host) dismissOverlaysAfterRailPageOpen() {
 	mainWin.CmdK.Open = false
 	mainWin.NotifyOpen = false
 	mainWin.CloseTransientPopovers()
-	app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays, kit.DomainPlugins)
+	app.Signals.Notify(kit.DomainOverlays, kit.DomainPlugins)
 }
 
 func pluginCatalogEntry(pluginRT *pluginruntime.Runtime, pluginID string) (pluginruntime.PluginEntry, bool) {

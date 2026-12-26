@@ -84,7 +84,7 @@ func TestGitPanelElectronAlignedViewsAndInteractions(t *testing.T) {
 		t.Skip("系统未安装 git")
 	}
 	h := newPanelHarness(t)
-	h.app.Prefs.PanelWidth = 600
+	h.app.Prefs.SetPanelWidth(600)
 
 	// 1. 非仓库目录展示 Electron 风格空态（「初始化仓库」+「让 Agent 处理」）。
 	plainDir := t.TempDir()
@@ -141,8 +141,8 @@ func TestGitPanelElectronAlignedViewsAndInteractions(t *testing.T) {
 		t.Fatalf("点击树状视图切换失败：%v", err)
 	}
 	h.settle()
-	if !h.app.Prefs.DiffTreeView || !h.tester.HasText("pkg/ui") {
-		t.Fatalf("开启树状视图后应显示紧凑目录 pkg/ui，prefs=%v 画面=%q", h.app.Prefs.DiffTreeView, h.tester.Texts())
+	if !h.app.Prefs.DiffTreeView() || !h.tester.HasText("pkg/ui") {
+		t.Fatalf("开启树状视图后应显示紧凑目录 pkg/ui，prefs=%v 画面=%q", h.app.Prefs.DiffTreeView(), h.tester.Texts())
 	}
 
 	// 点击全部展开，确认两个文件的手风琴 Diff 加载完成（notes.md 下移且无加载中占位）。
@@ -203,9 +203,9 @@ func TestGitDiffHeaderStableHeightAndStickyScroll(t *testing.T) {
 		t.Skip("系统未安装 git")
 	}
 	h := newPanelHarness(t)
-	h.app.Prefs.PanelWidth = 600
-	h.app.Prefs.DiffTreeView = false
-	h.app.Prefs.DiffSplit = true
+	h.app.Prefs.SetPanelWidth(600)
+	h.app.Prefs.SetDiffTreeView(false)
+	h.app.Prefs.SetDiffSplit(true)
 
 	repo := t.TempDir()
 	mustGit := func(args ...string) {

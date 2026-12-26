@@ -100,7 +100,7 @@ func TestToastIconButtonsAndErrorTroubleshootDraft(t *testing.T) {
 	var openedSID string
 	a := &state.App{
 		CurrentID: "s-cur",
-		Prefs:     state.Preferences{ReduceMotion: "on"},
+		Prefs:     state.NewPrefsStore(state.Preferences{ReduceMotion: "on"}),
 		Projects:  []project.Project{{ID: "proj-1", Name: "当前项目", Path: "/tmp/proj1"}},
 		Sessions:  []session.Summary{{ID: "s-cur", Title: "会话", ProjectID: "proj-1", CWD: "/tmp/proj1"}},
 	}
@@ -164,8 +164,8 @@ func TestToastIconButtonsAndErrorTroubleshootDraft(t *testing.T) {
 	if openedSID != "" || a.CurrentID != "" {
 		t.Fatalf("点击排查后应打开空白新对话页，actual opened=%q cur=%q", openedSID, a.CurrentID)
 	}
-	if a.Prefs.SelectedProjectID != "proj-1" {
-		t.Fatalf("点击排查应保留当前项目 proj-1，actual=%q", a.Prefs.SelectedProjectID)
+	if a.Prefs.SelectedProjectID() != "proj-1" {
+		t.Fatalf("点击排查应保留当前项目 proj-1，actual=%q", a.Prefs.SelectedProjectID())
 	}
 	if !strings.Contains(a.Composer.Input, "上游鉴权失败") {
 		t.Fatalf("排查草稿应包含错误摘要，got=%q", a.Composer.Input)

@@ -34,8 +34,8 @@ func TestChatVisualSnapshots(t *testing.T) {
 
 	renderScene := func(themeMode, prefix string) {
 		h := newHarness(t)
-		h.app.Prefs.Theme = themeMode
-		h.app.Prefs.ShowThinking = true
+		h.app.Prefs.SetTheme(themeMode)
+		h.app.Prefs.SetShowThinking(true)
 		if themeMode == "dark" {
 			h.replaceTester(func() *ui.Tester { return ui.NewTesterWith(h.app.view, 1240, 760, ui.TesterOptions{Dark: true}) })
 		}

@@ -203,7 +203,6 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 		}
 		ui.DynamicOn(func() menuPageKey {
 			_ = a.app.Signals.Watch(kit.DomainOverlays)
-			_ = a.app.SettingsSignals().SessionGroupsEnabled.Get()
 			groupsEnabled := a.app.IsSessionGroupsEnabled()
 			mode := menu.Mode
 			if mode == "groups" && !groupsEnabled {
@@ -217,7 +216,7 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 			case "projects":
 				a.buildSessionMenuProjectsPage(menu, summary, m)
 			default:
-				a.renderSessionMenuMainItems(mainCtx)
+				a.renderSessionMenuMainItems(mainCtx, cur.groupsEnabled)
 			}
 		})
 	}
@@ -257,7 +256,7 @@ type sessionMenuMainCtx struct {
 	scheduleSubmenuLeave func()
 }
 
-func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx) {
+func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx, groupsEnabled bool) {
 	c := ui.Current()
 	r, menu, summary, m := ctx.r, ctx.menu, ctx.summary, ctx.m
 	popoutPaneID, isRunning, mainPluginItems := ctx.popoutPaneID, ctx.isRunning, ctx.mainPluginItems
@@ -302,7 +301,7 @@ func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx) {
 	}
 
 	overlay.MenuSeparator()
-	if a.app.IsSessionGroupsEnabled() {
+	if groupsEnabled {
 		overlay.MenuItem(overlay.MenuItemSpec{
 			Key:      "smenu-group",
 			Icon:     icons.Layers,
@@ -379,7 +378,7 @@ func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx) {
 	}
 
 	overlay.MenuSeparator()
-	if cwd := a.app.SessionCWD(summary.ID); cwd != "" {
+	if cwd := ui.Untrack(func() string { return a.app.SessionCWD(summary.ID) }); cwd != "" {
 		dir := cwd
 		SessionMenuItem("smenu-reveal-cwd", icons.CornerUpRight, m.SettingsRevealInFinder, false, func() {
 			closeMenu()

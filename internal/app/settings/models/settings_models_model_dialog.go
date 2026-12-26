@@ -23,11 +23,7 @@ import (
 )
 
 func (a *view) buildModelEditorDialog(m locales.Messages) {
-	ui.DynamicOn(func() *state.ModelEditorModalState {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		return a.app.Settings.SettingsModels.ModelModal
-	}, func(d *state.ModelEditorModalState) {
+	ui.DynamicOn(a.app.Settings.SettingsModels.WatchModelModal, func(d *state.ModelEditorModalState) {
 		if d == nil {
 			return
 		}
@@ -37,12 +33,11 @@ func (a *view) buildModelEditorDialog(m locales.Messages) {
 
 func (a *view) buildModelEditorDialogBody(d *state.ModelEditorModalState, m locales.Messages) {
 	closeModal := func() {
-		a.app.Settings.SettingsModels.ModelModal = nil
-		a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+		a.app.Settings.SettingsModels.SetModelModal(nil)
 	}
 	ms := newModelEditorSignals(d)
 	firstSync := true
-	ui.Watch(func() uint64 { return a.app.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
+	ui.Watch(a.app.Settings.SettingsModels.WatchPageRev, func(_, _ uint64) {
 		if firstSync {
 			firstSync = false
 			return

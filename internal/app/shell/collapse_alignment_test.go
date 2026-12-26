@@ -105,7 +105,7 @@ func TestTodoCardSmoothCollapseExpandAndReduceMotion(t *testing.T) {
 	}
 
 	// ReduceMotion=on 时：重开待办单帧直呈、用户主动点击顶栏「详情」打开右侧计划面板、再完结单帧消失。
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.app.Views[sess.ID].Messages[1].ToolCalls[0].Details = todoDet
 	h.notifyAll()
 	h.tester.Frame()
@@ -356,7 +356,7 @@ func TestDeliveryCardExpandFooterSmoothCollapseAndInertOnClose(t *testing.T) {
 	}
 
 	// 4. ReduceMotion=on 时点击顶栏与二级展开均单帧瞬开与单帧瞬收。
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.notifyAll()
 	h.tester.Frame()
 	if err := h.tester.Click(titleText); err != nil {

@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
+	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
 	"plume/internal/core/llm/transfer"
@@ -56,7 +57,116 @@ type SettingsUIState struct {
 	StorageDatePickerOpen bool
 	StorageRangeBusy      bool
 
-	Reactive *SettingsReactiveSignals
+	archivedRev              *ui.Signal[uint64]
+	archivedClearConfirmSig  *ui.Signal[bool]
+	storageRev               *ui.Signal[uint64]
+	storageDatePickerOpenSig *ui.Signal[bool]
+
+	openSig               *ui.Signal[bool]
+	sectionSig            *ui.Signal[SettingsSectionID]
+	colorPickerKeySig     *ui.Signal[string]
+	retryOpenKindSig      *ui.Signal[llm.FailureKind]
+	pluginDetailRev       *ui.Signal[uint64]
+	openAtLoginSig        *ui.Signal[bool]
+	motionDraft           prefs.MotionDraftSnap
+	motionDraftSig        *ui.Signal[prefs.MotionDraftSnap]
+	markdownStyleDraft    prefs.MarkdownStyleDraftSnap
+	markdownStyleDraftSig *ui.Signal[prefs.MarkdownStyleDraftSnap]
+	alwaysAllowRev        *ui.Signal[uint64]
+	sideChatModel         string
+	sideChatModelSig      *ui.Signal[string]
+	sideChatEnabled       bool
+	sideChatEnabledSet    bool
+	sideChatEnabledSig    *ui.Signal[bool]
+	memoryModel           string
+	memoryModelSig        *ui.Signal[string]
+	memoryAutoEnabled     bool
+	memoryAutoEnabledSig  *ui.Signal[bool]
+}
+
+func watchLazySignal[T comparable](sig **ui.Signal[T], cur T) T {
+	if *sig == nil {
+		*sig = ui.NewSignal(cur)
+	}
+	return (*sig).Get()
+}
+
+func setLazySignal[T comparable](dst *T, sig **ui.Signal[T], next T) bool {
+	changed := *dst != next
+	*dst = next
+	if *sig != nil && (*sig).Peek() != next {
+		(*sig).Set(next)
+	}
+	return changed
+}
+
+// WatchArchivedRev 响应式订阅已归档设置页的非偏好交互修订号。
+func (s *SettingsUIState) WatchArchivedRev() uint64 {
+	if s == nil {
+		return 0
+	}
+	return ensureRevSignal(&s.archivedRev).Get()
+}
+
+// BumpArchivedRev 在主线程递增已归档设置页的私有修订号。
+func (s *SettingsUIState) BumpArchivedRev() {
+	if s != nil {
+		bumpRevSignal(&s.archivedRev)
+	}
+}
+
+// SetArchivedQuery 在主线程更新已归档检索词并推进私有修订号。
+func (s *SettingsUIState) SetArchivedQuery(query string) {
+	if s == nil {
+		return
+	}
+	s.ArchivedQuery = query
+	s.BumpArchivedRev()
+}
+
+// WatchArchivedClearConfirm 响应式订阅「清空全部已归档」确认弹窗打开态。
+func (s *SettingsUIState) WatchArchivedClearConfirm() bool {
+	if s == nil {
+		return false
+	}
+	return watchLazySignal(&s.archivedClearConfirmSig, s.ArchivedClearConfirm)
+}
+
+// SetArchivedClearConfirm 在主线程切换「清空全部已归档」确认弹窗打开态并同步原生信号。
+func (s *SettingsUIState) SetArchivedClearConfirm(open bool) {
+	if s != nil {
+		setLazySignal(&s.ArchivedClearConfirm, &s.archivedClearConfirmSig, open)
+	}
+}
+
+// WatchStorageRev 响应式订阅存储设置页的统计、忙碌态与日期表单修订号。
+func (s *SettingsUIState) WatchStorageRev() uint64 {
+	if s == nil {
+		return 0
+	}
+	return ensureRevSignal(&s.storageRev).Get()
+}
+
+// BumpStorageRev 在主线程递增存储设置页的私有修订号。
+func (s *SettingsUIState) BumpStorageRev() {
+	if s != nil {
+		bumpRevSignal(&s.storageRev)
+	}
+}
+
+// WatchStorageDatePickerOpen 响应式订阅存储页日期区间日历弹层打开态。
+func (s *SettingsUIState) WatchStorageDatePickerOpen() bool {
+	if s == nil {
+		return false
+	}
+	return watchLazySignal(&s.storageDatePickerOpenSig, s.StorageDatePickerOpen)
+}
+
+// SetStorageDatePickerOpen 在主线程更新存储页日历弹层打开态并同步原生信号。
+func (s *SettingsUIState) SetStorageDatePickerOpen(open bool) {
+	if s != nil {
+		setLazySignal(&s.StorageDatePickerOpen, &s.storageDatePickerOpenSig, open)
+	}
 }
 
 // SettingsSectionID 标识设置弹窗左侧导航的各个分组。
@@ -87,18 +197,19 @@ const (
 )
 
 type AppearanceFontsState struct {
-	ProbeStarted    bool
-	Probed          bool
-	ProbedSig       *ui.Signal[bool]
-	AllFamilies     map[string]bool // lower-case family name -> installed
-	ExtraMono       []string
-	CodeCustomOpen  bool
-	UiFontEditing   bool
-	UiFontDraft     string
-	UiFontHandle    ui.Element
-	CodeFontEditing bool
-	CodeFontDraft   string
-	CodeFontHandle  ui.Element
+	ProbeStarted      bool
+	Probed            bool
+	ProbedSig         *ui.Signal[bool]
+	AllFamilies       map[string]bool // lower-case family name -> installed
+	ExtraMono         []string
+	CodeCustomOpen    bool
+	codeCustomOpenSig *ui.Signal[bool]
+	UiFontEditing     bool
+	UiFontDraft       string
+	UiFontHandle      ui.Element
+	CodeFontEditing   bool
+	CodeFontDraft     string
+	CodeFontHandle    ui.Element
 }
 
 // EnsureProbedSignal 惰性返回本机等宽字体探测完成信号，避免探测完成误触发代码预览卡重建。
@@ -107,6 +218,36 @@ func (s *AppearanceFontsState) EnsureProbedSignal() *ui.Signal[bool] {
 		s.ProbedSig = ui.NewSignal(s.Probed)
 	}
 	return s.ProbedSig
+}
+
+// WatchProbed 响应式订阅本机等宽字体探测完成态。
+func (s *AppearanceFontsState) WatchProbed() bool {
+	if s == nil {
+		return false
+	}
+	return watchLazySignal(&s.ProbedSig, s.Probed)
+}
+
+// SetProbed 在主线程更新等宽字体探测完成态并直接推送信号。
+func (s *AppearanceFontsState) SetProbed(probed bool) {
+	if s != nil {
+		setLazySignal(&s.Probed, &s.ProbedSig, probed)
+	}
+}
+
+// WatchCodeCustomOpen 响应式订阅自定义等宽字体输入框展开态。
+func (s *AppearanceFontsState) WatchCodeCustomOpen() bool {
+	if s == nil {
+		return false
+	}
+	return watchLazySignal(&s.codeCustomOpenSig, s.CodeCustomOpen)
+}
+
+// SetCodeCustomOpen 在主线程更新自定义等宽字体输入框展开态并同步信号。
+func (s *AppearanceFontsState) SetCodeCustomOpen(open bool) {
+	if s != nil {
+		setLazySignal(&s.CodeCustomOpen, &s.codeCustomOpenSig, open)
+	}
 }
 
 type ProviderAddModalState struct {
@@ -229,6 +370,20 @@ type SettingsModelsState struct {
 	DeleteProviderConf *ProviderDeleteConfirmState
 	DeleteModelsConf   *ModelDeleteConfirmState
 	ExportConfirm      bool
+
+	pageRev               *ui.Signal[uint64]
+	catalogRev            *ui.Signal[uint64]
+	selectedSig           *ui.Signal[string]
+	overlayRev            *ui.Signal[uint64]
+	transferMenuOpenSig   *ui.Signal[bool]
+	rowMenuKeySig         *ui.Signal[string]
+	addModalSig           *ui.Signal[*ProviderAddModalState]
+	modelModalSig         *ui.Signal[*ModelEditorModalState]
+	fetchModalSig         *ui.Signal[*FetchModelsModalState]
+	importModalSig        *ui.Signal[*ProviderImportModalState]
+	deleteProviderConfSig *ui.Signal[*ProviderDeleteConfirmState]
+	deleteModelsConfSig   *ui.Signal[*ModelDeleteConfirmState]
+	exportConfirmSig      *ui.Signal[bool]
 }
 
 func (s *SettingsModelsState) SyncEditorDraft(p *llm.ProviderConfig) {
@@ -253,7 +408,7 @@ func (s *SettingsModelsState) EnsureTestElapsedTick() *ui.Signal[uint64] {
 	return s.TestElapsedTick
 }
 func (s *SettingsModelsState) OpenAddModal() {
-	s.AddModal = &ProviderAddModalState{Api: llm.APIOpenAIChat, AutoFetch: true}
+	s.SetAddModal(&ProviderAddModalState{Api: llm.APIOpenAIChat, AutoFetch: true})
 }
 
 func (s *SettingsModelsState) OpenModelModal(provider llm.ProviderConfig, m *llm.ProviderModel) {
@@ -285,7 +440,7 @@ func (s *SettingsModelsState) OpenModelModal(provider llm.ProviderConfig, m *llm
 		d.OrigModelID = m.ModelID
 	}
 	d.SetStoredPricing(base.Pricing)
-	s.ModelModal = d
+	s.SetModelModal(d)
 }
 
 // setStoredPricing 把一份完整价格记录填进价格框，并记下此刻的框值用来判断之后有没有被改过。
@@ -305,14 +460,14 @@ func FormatPrice(v *float64) string {
 	return strconv.FormatFloat(*v, 'f', -1, 64)
 }
 func (s *SettingsModelsState) OpenFetchModal(providerID string, listed []string) {
-	s.FetchModal = &FetchModelsModalState{ProviderID: providerID, Listed: append([]string(nil), listed...), Unchecked: map[string]bool{}}
+	s.SetFetchModal(&FetchModelsModalState{ProviderID: providerID, Listed: append([]string(nil), listed...), Unchecked: map[string]bool{}})
 }
 func (s *SettingsModelsState) OpenImportModal(preview transfer.ProviderImportPreview) {
 	sel := make(map[string]bool, len(preview.Entries))
 	for _, e := range preview.Entries {
 		sel[e.Provider.ID] = true
 	}
-	s.ImportModal = &ProviderImportModalState{Preview: preview, Selected: sel}
+	s.SetImportModal(&ProviderImportModalState{Preview: preview, Selected: sel})
 }
 func (s *SettingsModelsState) RowMenuHandleFor(providerID, modelID string) *ui.Element {
 	if s.RowMenuHandles == nil {
@@ -355,6 +510,22 @@ type ProjectLayersState struct {
 	Gen             int
 	Sig             uint64
 	Items           []ProjectLayerCard
+	rev             *ui.Signal[uint64]
+}
+
+// WatchRev 响应式订阅项目配置分层扫描结果的变更修订号。
+func (s *ProjectLayersState) WatchRev() uint64 {
+	if s == nil {
+		return 0
+	}
+	return ensureRevSignal(&s.rev).Get()
+}
+
+// BumpRev 在主线程递增项目配置分层修订号。
+func (s *ProjectLayersState) BumpRev() {
+	if s != nil {
+		bumpRevSignal(&s.rev)
+	}
 }
 
 // SettingsNavItem 与 SettingsNavGroup 定义设置侧栏及命令面板共享的静态导航分组元数据。

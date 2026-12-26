@@ -172,7 +172,7 @@ func (a *view) buildSidebarProjectGroup(
 		)
 		if sticky.Register != nil {
 			sticky.Register(proj.ID, headWrap, wrap, 32, func() bool {
-				return !sidebarsess.IsSectionCollapsed(a.app, secKey)
+				return !ui.Untrack(func() bool { return sidebarsess.IsSectionCollapsed(a.app, secKey) })
 			}, projIdx < len(a.app.Projects)-1)
 		}
 		showInline := func() bool {

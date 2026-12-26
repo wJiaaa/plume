@@ -261,7 +261,7 @@ func (c *Controller) buildPanelResizer(
 		if ww > 0 {
 			mw = max(kit.SidebarMinWidth, min(kit.SidebarMaxWidth, ww-kit.ContentMinWidth-kit.CardInset))
 		}
-		return min(max(state.NormalizeSidebarWidth(c.app.Prefs.SidebarWidth), kit.SidebarMinWidth), mw)
+		return min(max(state.NormalizeSidebarWidth(c.app.Prefs.SidebarWidth()), kit.SidebarMinWidth), mw)
 	}
 	if widthSig == nil {
 		widthSig = ui.NewSignal(panelW)
@@ -269,7 +269,8 @@ func (c *Controller) buildPanelResizer(
 	resetting := false
 	defW := kit.PanelDefaultWidth
 	if c.activeScope.SessionID != "" {
-		splitActive := c.app.IsSplitStageActive()
+		// 仅用于拖拽条初始默认宽，运行期由下方 DynamicBounds 响应式追踪 IsSplitStageActive。
+		splitActive := ui.Untrack(c.app.IsSplitStageActive)
 		defW = min(maxPanelW, max(minPanelW, defaultSessionPanelWidth(winW, splitActive)))
 	}
 	onCommit := func() {
@@ -281,7 +282,7 @@ func (c *Controller) buildPanelResizer(
 		sid := c.activeScope.SessionID
 		c.ensureLayout(sid).Width = 0
 		if sid == "" {
-			c.app.Prefs.PanelWidth = kit.PanelDefaultWidth
+			c.app.Prefs.SetPanelWidth(kit.PanelDefaultWidth)
 		}
 		c.PersistScope(sid)
 		c.app.Signals.Notify(kit.DomainLayout)
@@ -319,7 +320,7 @@ func (c *Controller) buildPanelResizer(
 			sid := c.activeScope.SessionID
 			c.ensureLayout(sid).Width = next
 			if sid == "" {
-				c.app.Prefs.PanelWidth = next
+				c.app.Prefs.SetPanelWidth(next)
 			}
 		},
 		OnReset:  onReset,

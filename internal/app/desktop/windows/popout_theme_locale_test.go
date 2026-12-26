@@ -18,9 +18,9 @@ import (
 func TestPanelPopoutZeroRebuildOnThemeLocaleAndPinStable(t *testing.T) {
 	a := &state.App{
 		CurrentID: "sess-main",
-		Prefs:     state.DefaultPreferences(),
+		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
 	}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 
 	darkTarget := false
 	tabTitleZH := "文件树"
@@ -136,9 +136,9 @@ func TestPanelPopoutZeroRebuildOnThemeLocaleAndPinStable(t *testing.T) {
 func TestSessionPopoutZeroRebuildOnThemeLocaleAndPinStable(t *testing.T) {
 	a := &state.App{
 		CurrentID: "sess-pop",
-		Prefs:     state.DefaultPreferences(),
+		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
 	}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 
 	darkTarget := false
 	sessTitle := "初始会话标题"
@@ -257,10 +257,10 @@ func (w *titleTrackingPopoutWin) SetTitle(title string) {
 func TestPopoutWindowOSTitleFollowsLocaleChange(t *testing.T) {
 	a := &state.App{
 		CurrentID:      "sess-title",
-		Prefs:          state.DefaultPreferences(),
+		Prefs:          state.NewPrefsStore(state.DefaultPreferences()),
 		SessionWindows: map[string]*state.SessionPopoutWindow{},
 	}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 
 	panelWin := &titleTrackingPopoutWin{stubPanelPopoutWin: stubPanelPopoutWin{focused: true}}
 	sessWin := &titleTrackingPopoutWin{stubPanelPopoutWin: stubPanelPopoutWin{focused: false}}

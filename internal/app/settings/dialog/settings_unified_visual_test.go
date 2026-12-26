@@ -22,8 +22,8 @@ import (
 func TestSettingsUnifiedSystemSnapshots(t *testing.T) {
 	snapDir := os.Getenv("PLUME_POLISH_SNAP_DIR")
 	app := newNarrowSettingsApp(t)
-	app.Prefs.ReduceMotion = "off"
-	app.Prefs.Model = "claude-opus-4-6"
+	app.Prefs.SetReduceMotion("off")
+	app.Prefs.SetModel("claude-opus-4-6")
 	darkSig := ui.NewSignal(false)
 	host := newNarrowSettingsHost()
 	host.Appearance.ResolvedDarkTarget = func() bool { return darkSig.Peek() }
@@ -60,8 +60,7 @@ func TestSettingsUnifiedSystemSnapshots(t *testing.T) {
 	switchTo := func(sec state.SettingsSectionID, dark bool, loc string, advanceSteps int) {
 		darkSig.Set(dark)
 		tt.SetLocale(loc)
-		app.Settings.SettingsSection = sec
-		app.SyncSettingsSignals()
+		app.Settings.SetSection(sec)
 		tt.Frame()
 		tt.Frame()
 		for range advanceSteps {
@@ -121,8 +120,8 @@ func TestSettingsUnifiedSystemSnapshots(t *testing.T) {
 
 func TestSettingsDialogBackgroundFollowsLightSkin(t *testing.T) {
 	app := newNarrowSettingsApp(t)
-	app.Prefs.ReduceMotion = "on"
-	app.Settings.SettingsSection = state.SecGeneral
+	app.Prefs.SetReduceMotion("on")
+	app.Settings.SetSection(state.SecGeneral)
 	skinSig := ui.NewSignal[*theme.SkinOverride](nil)
 	host := newNarrowSettingsHost()
 	host.Appearance.ResolvedDarkTarget = func() bool { return false }

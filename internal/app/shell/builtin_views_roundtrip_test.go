@@ -70,7 +70,7 @@ func newRoundTripEnv(t *testing.T, existingHarness *harness) *roundTripEnv {
 	h := existingHarness
 	if h == nil {
 		h = newHarness(t)
-		h.app.Prefs.ReduceMotion = "on"
+		h.app.Prefs.SetReduceMotion("on")
 	}
 	env := &roundTripEnv{t: t, h: h}
 	env.startRuntime(func(string) bool { return true })

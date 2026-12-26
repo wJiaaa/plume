@@ -537,7 +537,7 @@ func TestToolMotionToolGroupLiveRowRevealVsHistoryOpen(t *testing.T) {
 
 	// 场景 3：ReduceMotion 开启时，实时追加新行首帧即满高。
 	aRed := &state.App{}
-	aRed.Prefs = state.Preferences{ReduceMotion: "on"}
+	aRed.Prefs.Load(state.Preferences{ReduceMotion: "on"})
 	viewRed := &state.SessionView{GroupExpanded: map[string]bool{"red-grp": true}}
 	redMembers := []state.ToolGroupMember{
 		{Call: &state.ToolCallEntry{Id: "r1", Name: "read", Input: mustJSON(map[string]any{"path": "a.go"}), Done: true}},

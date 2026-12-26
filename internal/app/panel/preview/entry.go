@@ -419,10 +419,15 @@ func (a *view) workspaceForSession(sid string) (cwd string, extra []string, root
 	if sid == "" {
 		sid = a.app.PanelSessionID()
 	}
-	cwd = a.app.SessionCWD(sid)
-	if proj := a.app.ProjectForSession(sid); proj != nil {
-		extra = proj.ExtraFolders()
-	}
+	cwd = ui.Untrack(func() string {
+		return a.app.SessionCWD(sid)
+	})
+	extra = ui.Untrack(func() []string {
+		if proj := a.app.ProjectForSession(sid); proj != nil {
+			return proj.ExtraFolders()
+		}
+		return nil
+	})
 	if cwd != "" {
 		roots = append(roots, cwd)
 	}
@@ -450,7 +455,7 @@ func (a *view) previewExternalOpenTooltip(m locales.Messages, mode Mode) string 
 
 func (a *view) previewExternalOpenTooltipFor(m locales.Messages, mode Mode, showSource bool) string {
 	if previewShouldUseCodeEditorFor(mode, showSource) {
-		if ed, ok := kit.PreferredEditorCachedFor(a.app.Prefs.PreferredEditor); ok {
+		if ed, ok := kit.PreferredEditorCachedFor(a.app.Prefs.PreferredEditor()); ok {
 			return m.MdContextOpenInEditor(ed.Name)
 		}
 	}
@@ -468,7 +473,7 @@ func (a *view) openPreviewExternally(st *TabState) {
 		st.AudioPlayer.Pause()
 	}
 	if previewShouldUseCodeEditorFor(st.Mode, st.ShowSource) {
-		if ed, ok := kit.PreferredEditorFor(a.app.Prefs.PreferredEditor); ok {
+		if ed, ok := kit.PreferredEditorFor(a.app.Prefs.PreferredEditor()); ok {
 			if err := kit.OpenPathInEditor(ed, st.Path, 0); err != nil {
 				a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 			}

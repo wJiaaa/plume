@@ -215,7 +215,7 @@ func TestPanelPopoutWindowOwnsMarkdownImageLightboxAndCleansUpOnClose(t *testing
 	}
 
 	a := &state.App{
-		Prefs: state.Preferences{ReduceMotion: "on"},
+		Prefs: state.NewPrefsStore(state.Preferences{ReduceMotion: "on"}),
 	}
 	pw := &PanelPopoutWindow{
 		ID:       7,

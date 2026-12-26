@@ -271,16 +271,19 @@ func prepareDeliveryDiffPayload(
 		ctx.ctrl.diffCacheKey = wantKey
 	}
 	ds = entry.PreviewDiff
-	if ctx.host.PlumeEditorTheme != nil {
-		ds.Theme = ctx.host.PlumeEditorTheme(curP, curP.Float)
-	}
-	ds.Font = editor.Font{
-		Family: ctx.resolvedCodeFont(),
-		Size:   max(float32(11), ctx.prefs.CodeFontSizeValue()-1.5),
-	}
-	ds.LineHeight = ctx.prefs.CodeLineHeightValue()
-	ds.Indicators = ctx.prefs.DiffIndicators()
-	ds.Wrap = ctx.prefs.DiffWrapEnabled()
+	ui.Untrack(func() struct{} {
+		if ctx.host.PlumeEditorTheme != nil {
+			ds.Theme = ctx.host.PlumeEditorTheme(curP, curP.Float)
+		}
+		ds.Font = editor.Font{
+			Family: ctx.resolvedCodeFont(),
+			Size:   max(float32(11), ctx.prefs.CodeFontSizeValue()-1.5),
+		}
+		ds.LineHeight = ctx.prefs.CodeLineHeightValue()
+		ds.Indicators = ctx.prefs.DiffIndicators()
+		ds.Wrap = ctx.prefs.DiffWrapEnabled()
+		return struct{}{}
+	})
 
 	paneID := ""
 	if pp := ctx.windowPopoutPane(); pp != nil {
@@ -387,7 +390,7 @@ func buildDeliveryDiffPopoverPanel(
 						firstThemeSync = false
 						return
 					}
-					nextTheme := ctx.host.PlumeEditorTheme(next, next.Float)
+					nextTheme := ui.Untrack(func() *editor.Theme { return ctx.host.PlumeEditorTheme(next, next.Float) })
 					ds.Theme = nextTheme
 					mountedDS.Theme = nextTheme
 					mountedDS.Refresh()

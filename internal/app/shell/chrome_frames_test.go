@@ -722,7 +722,7 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 		t.Run(prof.name, func(t *testing.T) {
 			h := newHarness(t)
 			h.app.platformOS = prof.goos
-			h.app.Prefs.ReduceMotion = "off"
+			h.app.Prefs.SetReduceMotion("off")
 			h.tester.SetLocale("zh-Hans")
 			h.tester.SetTitleBar(prof.bar)
 			h.tester.Resize(1240, 760)

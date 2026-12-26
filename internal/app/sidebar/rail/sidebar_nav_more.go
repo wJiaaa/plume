@@ -3,6 +3,7 @@ package rail
 
 import (
 	"strconv"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -25,15 +26,31 @@ func (a *view) buildTopNavMorePopover() {
 		_ = a.app.Signals.Watch(kit.DomainSidebar)
 		return a.app.SessionList.Shortcuts.TopMoreOpen
 	}, func() {
-		// 溢出项标题来自按语言构建的目录，语言作键随切换重建菜单，body 不再直接读语言。
-		ui.DynamicOn(func() ui.Font {
-			return ui.Font{Family: c.Theme().Font, Size: 13, Weight: int(theme.WeightMedium), Lang: c.Locale()}
-		}, func(font ui.Font) {
-			st := &a.app.SessionList.Shortcuts
+		// 溢出项标题与可见集合在键函数内追踪，body 用键里的语言与宽度并跳过重复偏好追踪。
+		type topNavMoreKey struct {
+			font     ui.Font
+			availW   float32
+			overflow string
+		}
+		ui.DynamicOn(func() topNavMoreKey {
+			font := ui.Font{Family: c.Theme().Font, Size: 13, Weight: int(theme.WeightMedium), Lang: c.Locale()}
 			m := locales.In(font.Lang)
 			topNav, _ := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
 			availW := max(float32(0), a.resolvedSidebarInnerWidth()-20)
 			_, overflow := partitionTopNavItems(topNav, availW, state.SidebarTopNavMaxVisible, font)
+			var b strings.Builder
+			for _, it := range overflow {
+				b.WriteString(it.ID + "=" + it.Title + ",")
+			}
+			return topNavMoreKey{font: font, availW: availW, overflow: b.String()}
+		}, func(k topNavMoreKey) {
+			st := &a.app.SessionList.Shortcuts
+			m := locales.In(k.font.Lang)
+			topNav := ui.Untrack(func() []sidebarShortcutItem {
+				tn, _ := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
+				return tn
+			})
+			_, overflow := partitionTopNavItems(topNav, k.availW, state.SidebarTopNavMaxVisible, k.font)
 			if len(overflow) == 0 {
 				st.TopMoreOpen = false
 				return
@@ -57,10 +74,27 @@ func (a *view) buildShortcutListMorePopover() {
 		_ = a.app.Signals.Watch(kit.DomainSidebar)
 		return a.app.SessionList.Shortcuts.ListMoreOpen
 	}, func() {
-		ui.DynamicOn(c.Locale, func(loc string) {
-			st := &a.app.SessionList.Shortcuts
+		type listMoreKey struct {
+			loc      string
+			overflow string
+		}
+		ui.DynamicOn(func() listMoreKey {
+			loc := c.Locale()
 			m := locales.In(loc)
 			_, shortcuts := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
+			_, overflow := partitionShortcutListItems(shortcuts, state.SidebarShortcutMaxVisible, false)
+			var b strings.Builder
+			for _, it := range overflow {
+				b.WriteString(it.ID + "=" + it.Title + ",")
+			}
+			return listMoreKey{loc: loc, overflow: b.String()}
+		}, func(k listMoreKey) {
+			st := &a.app.SessionList.Shortcuts
+			m := locales.In(k.loc)
+			shortcuts := ui.Untrack(func() []sidebarShortcutItem {
+				_, sc := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
+				return sc
+			})
 			_, overflow := partitionShortcutListItems(shortcuts, state.SidebarShortcutMaxVisible, false)
 			if len(overflow) == 0 {
 				st.ListMoreOpen = false

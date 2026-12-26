@@ -61,8 +61,8 @@ func TestSettingsModelsFetchApplySwitchesLostDefaultToAdded(t *testing.T) {
 	setproviders.SaveProviderModel(&h.app.App, &h.app.providersHost, "openai", catalog.DefaultProviderModel("https://api.openai.com/v1", "gpt-5.2-codex"), "")
 	setproviders.SaveProviderModel(&h.app.App, &h.app.providersHost, "openai", catalog.DefaultProviderModel("https://api.openai.com/v1", "o3-pro"), "")
 	setproviders.SetDefaultModelID(&h.app.App, &h.app.providersHost, "openai/gpt-5.2-codex")
-	h.app.Settings.SettingsSection = state.SecModels
-	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetOpen(true)
 	h.tester.Frame()
 	h.settle()
 
@@ -70,6 +70,7 @@ func TestSettingsModelsFetchApplySwitchesLostDefaultToAdded(t *testing.T) {
 	h.applyUntil("拉取模型列表完成", func() bool { return h.app.Settings.SettingsModels.FetchModal != nil })
 	// 取消勾选当前默认模型（= 移除），新列出的 gpt-4.1-mini 默认勾着（= 添加）。
 	h.app.Settings.SettingsModels.FetchModal.Unchecked["gpt-5.2-codex"] = true
+	h.app.Settings.SettingsModels.BumpPageRev()
 	h.tester.Frame()
 	h.settle()
 	if !h.tester.HasText("将移除") {
@@ -84,8 +85,8 @@ func TestSettingsModelsFetchApplySwitchesLostDefaultToAdded(t *testing.T) {
 	if h.app.ModelIndexByID("openai/gpt-5.2-codex") >= 0 {
 		t.Fatal("取消勾选的模型应被移除")
 	}
-	if h.app.Prefs.Model != "openai/gpt-4.1-mini" {
-		t.Fatalf("默认模型被删后应换成新加的第一个，得到 %q", h.app.Prefs.Model)
+	if h.app.Prefs.Model() != "openai/gpt-4.1-mini" {
+		t.Fatalf("默认模型被删后应换成新加的第一个，得到 %q", h.app.Prefs.Model())
 	}
 	entry, ok := catalog.CatalogModelFor("https://api.openai.com/v1", "gpt-4.1-mini")
 	added := h.app.Providers[0].Models[len(h.app.Providers[0].Models)-1]
@@ -100,11 +101,12 @@ func TestSettingsModelsEditorCatalogSuggestionAndManualPricing(t *testing.T) {
 	if err := setproviders.AddProvider(&h.app.App, &h.app.providersHost, "OpenAI", "https://api.openai.com/v1", llm.APIOpenAIChat, "sk", false); err != nil {
 		t.Fatal(err)
 	}
-	h.app.Settings.SettingsSection = state.SecModels
-	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetOpen(true)
 	h.app.Settings.SettingsModels.OpenModelModal(h.app.Providers[0], nil)
 	d := h.app.Settings.SettingsModels.ModelModal
 	d.ModelID = "gpt-4.1-mini"
+	h.app.Settings.SettingsModels.BumpPageRev()
 	h.tester.Frame()
 	h.settle()
 	if d.Name != "gpt-4.1-mini" {
@@ -122,6 +124,7 @@ func TestSettingsModelsEditorCatalogSuggestionAndManualPricing(t *testing.T) {
 
 	// 改动价格后目录价格作废，按手填价格保存。
 	d.Prices[0] = "0.5"
+	h.app.Settings.SettingsModels.BumpPageRev()
 	h.tester.Frame()
 	h.settle()
 	if err := h.tester.Click("保存"); err != nil {
@@ -147,8 +150,8 @@ func TestSettingsModelsImportKeepsLocalKeyAndReportsProblems(t *testing.T) {
 	}
 	bundle := `{"kind":"plume.providers","version":1,"providers":[{"id":"relay","name":"Renamed","baseUrl":"https://relay2.example.com/v1","models":[{"modelId":"m1"}]},{"id":"fresh","name":"Relay","baseUrl":"https://fresh.example.com"}]}`
 	preview := transfer.PreviewProviderImport(bundle, h.app.Providers)
-	h.app.Settings.SettingsSection = state.SecModels
-	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetOpen(true)
 	h.app.Settings.SettingsModels.OpenImportModal(preview)
 	h.tester.Frame()
 	h.settle()
@@ -177,8 +180,8 @@ func TestSettingsModelsImportKeepsLocalKeyAndReportsProblems(t *testing.T) {
 func TestSettingsModelsHeader(t *testing.T) {
 	h := newSettingsHarness(t)
 	h.app.setTestProvider(testProvider)
-	h.app.Settings.SettingsSection = state.SecModels
-	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetOpen(true)
 	for _, size := range [][2]int{{1240, 760}, {760, 500}} {
 		h.tester.Resize(float32(size[0]), float32(size[1]))
 		h.tester.Frame()
@@ -201,8 +204,8 @@ func TestProviderTitleInlineRename(t *testing.T) {
 	if err := setproviders.AddProvider(&h.app.App, &h.app.providersHost, "Relay", "https://relay.example.com/v1", llm.APIOpenAIResponses, "", false); err != nil {
 		t.Fatal(err)
 	}
-	h.app.Settings.SettingsSection = state.SecModels
-	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetOpen(true)
 	h.settle()
 	for _, key := range []ui.Key{ui.KeyEscape, ui.KeyEnter} {
 		title, ok := h.tester.Find("重命名供应商")
@@ -241,8 +244,8 @@ func TestSettingsModelsCatalogUpdateButtonShowsResult(t *testing.T) {
 		}
 		return testHTTPResponse(http.StatusServiceUnavailable, ""), nil
 	})}
-	h.app.Settings.SettingsSection = state.SecModels
-	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetOpen(true)
 	h.tester.Frame()
 	h.settle()
 	if !h.tester.HasText("立即更新") {

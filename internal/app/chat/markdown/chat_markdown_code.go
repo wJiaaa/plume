@@ -132,8 +132,8 @@ func (a *view) renderPlainCodeBlock(b *markdown.CodeBlockView, msgID int, sessio
 		return cur.Ink
 	}
 	initP := pal.Peek()
-	initTh := a.replyMarkdownTheme(initP)
-	cs := a.app.Prefs.CodeStyle()
+	initTh := ui.Untrack(func() *markdown.Theme { return a.replyMarkdownTheme(initP) })
+	cs := ui.Untrack(a.app.Prefs.CodeStyle)
 	codeSize := cs.FontSize
 	letterSpacing := cs.LetterSpacingEm
 	srcLine := b.SourceLine()
@@ -151,7 +151,6 @@ func (a *view) renderPlainCodeBlock(b *markdown.CodeBlockView, msgID int, sessio
 	hoveredSig := ui.NewSignal(false)
 
 	readProf := func() markdownstyle.Profile {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
 		return a.watchMarkdownProfile()
 	}
 	readSurface := func(cur theme.Palette) (markdownstyle.Profile, markdownstyle.CodeSurface) {
@@ -309,13 +308,13 @@ func (a *view) renderPlainCodeBlock(b *markdown.CodeBlockView, msgID int, sessio
 			}),
 		).Children(func() {
 			effSize := codeSize
-			if a.app.Prefs.CodeFontSize == 0 && initP.SkinCodeSize > 0 {
+			if ui.Untrack(a.app.Prefs.CodeFontSize) == 0 && initP.SkinCodeSize > 0 {
 				effSize = initP.SkinCodeSize
 			}
 			bodyEl := b.BodyWithPadding(effSize, 0, 0, 0, 0)
 			if letterSpacing != 0 {
 				bodyEl.Style(s.LetterSpacing(letterSpacing))
-			} else if a.app.Prefs.CodeLetterSpacing == 0 && initP.SkinCodeTrackingEm != 0 {
+			} else if ui.Untrack(a.app.Prefs.CodeLetterSpacing) == 0 && initP.SkinCodeTrackingEm != 0 {
 				bodyEl.Style(s.LetterSpacing(initP.SkinCodeTrackingEm))
 			}
 		})

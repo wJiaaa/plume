@@ -42,8 +42,8 @@ func TestUserBubbleFolderAndFilesRenderInlineChipsWithoutPromptLeak(t *testing.T
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
 		return staticEchoModel{reply: "已查看该目录与附件。"}
@@ -135,7 +135,7 @@ func TestUserBubbleFolderAndFilesRenderInlineChipsWithoutPromptLeak(t *testing.T
 	if h.app.MainWindow().Lightbox.Active == nil || h.app.MainWindow().Lightbox.Active.Index != 0 {
 		t.Fatalf("左键点击已发气泡内图片芯片应打开灯箱第 0 张，got=%+v", h.app.MainWindow().Lightbox.Active)
 	}
-	h.app.MainWindow().Lightbox.Active = nil
+	h.app.CloseImageLightbox()
 	h.notifyAll()
 	h.settle()
 
@@ -247,9 +247,9 @@ func TestUserBubbleFolderAndFilesRenderInlineChipsWithoutPromptLeak(t *testing.T
 	accent := setdialog.AccentPresets[0].Color
 	for _, dark := range []bool{false, true} {
 		if dark {
-			h.app.Prefs.Theme = string(mygo.ThemeDark)
+			h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 		} else {
-			h.app.Prefs.Theme = string(mygo.ThemeLight)
+			h.app.Prefs.SetTheme(string(mygo.ThemeLight))
 		}
 		h.tester.SetDark(dark)
 		h.settle()
@@ -269,8 +269,8 @@ func TestUserBubbleLargeFileNoFalseFoldLegacyAndPopoutWindow(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
 		return staticEchoModel{reply: "分析完成。"}

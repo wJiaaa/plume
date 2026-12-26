@@ -300,7 +300,7 @@ func (a *view) openToastTroubleshootDraft(t ui.Toast) {
 	}
 	draft := "请帮我排查以下错误：\n\n" + summary
 	if proj := a.app.CurrentProject(); proj != nil && proj.ID != "" {
-		if a.app.Prefs.SelectedProjectID != proj.ID {
+		if a.app.Prefs.SelectedProjectID() != proj.ID {
 			a.app.SelectDraftProject(proj.ID)
 			a.app.SavePreferences()
 		}
@@ -325,7 +325,7 @@ func (a *view) openToastTroubleshootDraft(t ui.Toast) {
 	if composer.InputHandle.Valid() {
 		composer.InputHandle.Focus()
 	}
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings, kit.DomainComposer, kit.DomainLayout)
+	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainComposer, kit.DomainLayout)
 	if a.app.Host.FocusMainWindow != nil {
 		a.app.Host.FocusMainWindow()
 	}

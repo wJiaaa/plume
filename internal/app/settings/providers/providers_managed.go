@@ -81,7 +81,7 @@ func (a *view) updateManagedProvider(id string, mutate func(*llm.ProviderConfig)
 	clean, err := llm.ValidateProvider(cand)
 	if err != nil {
 		a.app.Settings.SettingsModels.SaveError = err.Error()
-		a.app.Signals.Notify(kit.DomainSettings)
+		a.app.Settings.SettingsModels.BumpPageRev()
 		return
 	}
 	a.persistManagedProvider(clean, nil)
@@ -123,19 +123,19 @@ func (a *view) saveManagedProviderModel(providerID string, next llm.ProviderMode
 			oldFull := providerID + "/" + origModelID
 			newFull := providerID + "/" + next.ModelID
 			changedPref := false
-			if a.app.Prefs.Model == oldFull {
-				a.app.Prefs.Model = newFull
+			if a.app.Prefs.Model() == oldFull {
+				a.app.Prefs.SetModel(newFull)
 				changedPref = true
 			}
-			if a.app.Prefs.ImageModel == oldFull {
-				a.app.Prefs.ImageModel = newFull
+			if a.app.Prefs.ImageModel() == oldFull {
+				a.app.Prefs.SetImageModel(newFull)
 				changedPref = true
 			}
 			if changedPref {
 				a.app.SavePreferences()
 			}
 		}
-		if a.app.Prefs.Model == "" && len(a.app.Models) > 0 {
+		if a.app.Prefs.Model() == "" && len(a.app.Models) > 0 {
 			a.setDefaultModelID(providerID + "/" + next.ModelID)
 		}
 	}
@@ -168,7 +168,7 @@ func (a *view) deleteManagedProviderModels(providerID string, modelIDs []string)
 	clean, err := llm.ValidateProvider(cand)
 	if err != nil {
 		a.app.Settings.SettingsModels.SaveError = err.Error()
-		a.app.Signals.Notify(kit.DomainSettings)
+		a.app.Settings.SettingsModels.BumpPageRev()
 		return
 	}
 	_ = a.persistManagedProvider(clean, nil)
@@ -182,13 +182,13 @@ func (a *view) persistManagedProvider(clean llm.ProviderConfig, onSuccess func()
 	id := clean.ID
 	a.setManagedProviderBusy(id, true)
 	a.app.Settings.SettingsModels.SaveError = ""
-	a.app.Signals.Notify(kit.DomainSettings)
+	a.app.Settings.SettingsModels.BumpPageRev()
 
 	applyResult := func(err error) {
 		a.setManagedProviderBusy(id, false)
 		if err != nil {
 			a.app.Settings.SettingsModels.SaveError = err.Error()
-			a.app.Signals.Notify(kit.DomainSettings)
+			a.app.Settings.SettingsModels.BumpPageRev()
 			return
 		}
 		a.app.Settings.SettingsModels.SaveError = ""
@@ -197,7 +197,7 @@ func (a *view) persistManagedProvider(clean llm.ProviderConfig, onSuccess func()
 			onSuccess()
 		}
 		a.notifyPopoutWindows()
-		a.app.Signals.Notify(kit.DomainSettings)
+		a.app.Settings.SettingsModels.BumpPageRev()
 	}
 
 	var update func(func())
@@ -227,13 +227,13 @@ func (a *view) deleteManagedProvider(id string) {
 	}
 	a.setManagedProviderBusy(id, true)
 	a.app.Settings.SettingsModels.SaveError = ""
-	a.app.Signals.Notify(kit.DomainSettings)
+	a.app.Settings.SettingsModels.BumpPageRev()
 
 	applyResult := func(err error) {
 		a.setManagedProviderBusy(id, false)
 		if err != nil {
 			a.app.Settings.SettingsModels.SaveError = err.Error()
-			a.app.Signals.Notify(kit.DomainSettings)
+			a.app.Settings.SettingsModels.BumpPageRev()
 			return
 		}
 		a.clearProviderTestResult(id)
@@ -246,7 +246,7 @@ func (a *view) deleteManagedProvider(id string) {
 			a.selectSettingsProvider(next)
 		}
 		a.notifyPopoutWindows()
-		a.app.Signals.Notify(kit.DomainSettings)
+		a.app.Settings.SettingsModels.BumpPageRev()
 	}
 
 	var update func(func())

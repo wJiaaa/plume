@@ -154,7 +154,7 @@ func TestBotsGroupChatRendersLikeMainChat(t *testing.T) {
 		return
 	}
 	dumpMenuShot(t, shotDir, "bots-group-light", h.tester)
-	h.app.Prefs.Theme = "dark"
+	h.app.Prefs.SetTheme("dark")
 	h.tester.SetDark(true)
 	h.notifyAll()
 	h.settle()
@@ -170,7 +170,7 @@ func TestBotsGroupChatRendersLikeMainChat(t *testing.T) {
 	h.tester.Advance(2 * time.Second)
 	h.settle()
 	dumpMenuShot(t, shotDir, "bots-group-config-dark", h.tester)
-	h.app.Prefs.Theme = "light"
+	h.app.Prefs.SetTheme("light")
 	h.tester.SetDark(false)
 	h.notifyAll()
 	h.settle()
@@ -214,7 +214,7 @@ func TestBotsGroupHoverActionRowShots(t *testing.T) {
 	sendScriptedTurn(t, h, m, call, gid, "@小猫 第二轮补下测试", "第二轮回复：回归测试已补全并全部通过。", waitUI, "第二轮回复")
 
 	for _, mode := range []string{"light", "dark"} {
-		h.app.Prefs.Theme = mode
+		h.app.Prefs.SetTheme(mode)
 		h.tester.SetDark(mode == "dark")
 		h.notifyAll()
 		h.settle()

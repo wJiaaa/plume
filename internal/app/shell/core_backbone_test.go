@@ -392,7 +392,7 @@ func TestGitPanelInspectDiffStageAndCommit(t *testing.T) {
 		h.tester.Frame()
 		return !h.tester.HasText(locales.In("zh-Hans").GitDiffLoading())
 	})
-	h.app.Prefs.DiffSplit = true
+	h.app.Prefs.SetDiffSplit(true)
 	h.app.Signals.Notify(kit.DomainPanel)
 	h.tester.Frame()
 
@@ -446,8 +446,8 @@ func TestMultiStepToolGroupCardsApprovalAndPersistence(t *testing.T) {
 	}
 	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
 	// 切到「请求批准」档：read 自动放行，edit 会弹审批卡并带 editor.DiffView。
-	h.app.Prefs.PermissionMode = string(agent.PermissionAsk)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionAsk))
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -601,8 +601,8 @@ func TestApprovalDenyAndCancelCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
-	h.app.Prefs.PermissionMode = string(agent.PermissionAsk)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionAsk))
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	h.app.Signals.Notify()
 	h.settle()
 

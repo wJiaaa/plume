@@ -145,7 +145,7 @@ func (a *view) resolveDualNavPinned(catalog []sidebarShortcutItem) (topNav, shor
 		topSeen[id] = struct{}{}
 		topNav = append(topNav, item)
 	}
-	if a.app.Prefs.SidebarTopNav == nil {
+	if a.app.Prefs.SidebarTopNav() == nil {
 		for _, item := range catalog {
 			if _, dup := topSeen[item.ID]; dup {
 				continue
@@ -175,7 +175,7 @@ func (a *view) resolveDualNavPinned(catalog []sidebarShortcutItem) (topNav, shor
 		listSeen[id] = struct{}{}
 		shortcuts = append(shortcuts, item)
 	}
-	if a.app.Prefs.SidebarShortcuts == nil {
+	if a.app.Prefs.SidebarShortcuts() == nil {
 		for _, item := range catalog {
 			if _, inTop := topSeen[item.ID]; inTop {
 				continue

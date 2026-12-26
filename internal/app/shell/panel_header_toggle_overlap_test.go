@@ -34,7 +34,7 @@ func diffRectPixels(a, b *image.RGBA, x0, y0, x1, y1 int) int {
 func captureToggleSlideFrames(t *testing.T, vibrancy, withTabs, closing bool) (toggleRect struct{ X, Y, W, H int }, frames []*image.RGBA) {
 	t.Helper()
 	h := newHarness(t)
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.SetVibrancy(vibrancy)
 	h.settle()
 
@@ -113,7 +113,7 @@ func TestSidePanelSlideNeverOverlapsPanelToggle(t *testing.T) {
 
 func TestSidePanelSlideTopToolbarMonotonicNoBounce(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.SetLocale("zh-Hans")
 	sess := seedTestSession(t, h, "顶栏单调性回归", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hello"}}, Timestamp: time.Now().UnixMilli() - 1000},

@@ -31,7 +31,7 @@ func captureTurnChatWorkspaceSnap(a *state.App, sessionID, newProjectID string, 
 	}
 	return turnChatWorkspaceSnap{
 		projectID:       projID,
-		configuredRoot:  a.Prefs.ChatWorkspaceRoot,
+		configuredRoot:  a.Prefs.ChatWorkspaceRoot(),
 		dataDir:         a.DataDir,
 		hadPersistedCWD: strings.TrimSpace(scope.CWD) != "",
 	}

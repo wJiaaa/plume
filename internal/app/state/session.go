@@ -221,7 +221,7 @@ func (a *App) sessionModelIDFor(sessionID string) string {
 	if id := a.ExplicitSessionModelIDFor(sessionID); id != "" {
 		return id
 	}
-	return a.Prefs.Model
+	return a.Prefs.Model()
 }
 
 // defaultModelIndexForSession 按「会话独立记忆 -> 项目默认 -> 全局偏好 -> 首项」确定性解析模型下标，绝不读取全局 a.ModelIdx。
@@ -232,7 +232,7 @@ func (a *App) defaultModelIndexForSession(sessionID string) int {
 	if idx := a.ModelIndexByID(a.sessionModelIDFor(sessionID)); idx >= 0 {
 		return idx
 	}
-	if idx := a.ModelIndexByID(a.Prefs.Model); idx >= 0 {
+	if idx := a.ModelIndexByID(a.Prefs.Model()); idx >= 0 {
 		return idx
 	}
 	return 0

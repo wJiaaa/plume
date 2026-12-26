@@ -162,7 +162,7 @@ func TestComposerToolbarMinThreeColumn760pxNoOverflow(t *testing.T) {
 
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.PermissionMode = string(agent.PermissionBypass)
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionBypass))
 	h.app.Models = []state.ComposerModel{{
 		Id:               "deepseek/deepseek-reasoner-extremely-long",
 		Name:             "deepseek-reasoner-extremely-long-v3",
@@ -173,10 +173,10 @@ func TestComposerToolbarMinThreeColumn760pxNoOverflow(t *testing.T) {
 		SupportsThinking: true,
 	}}
 	h.app.ModelIdx = 0
-	h.app.Prefs.ThinkingEffort = string(llm.ThinkingHigh)
+	h.app.Prefs.SetThinkingEffort(string(llm.ThinkingHigh))
 	h.app.SidebarOpen = true
 	h.setPanelOpen(true)
-	h.app.Prefs.PanelWidth = 260
+	h.app.Prefs.SetPanelWidth(260)
 	// 使用已建会话并设为 760×450（工作区净高 < 单屏上下排 414px 门限），验证 760px 最小三栏横排下推理强度钮退让为 28×28 纯图标且发送不溢出。
 	h.app.Views["s-narrow-3col"] = &state.SessionView{
 		Id:       "s-narrow-3col",
@@ -295,9 +295,8 @@ func TestPopoverEscapeClosesContextMenuAndSettingsPopovers(t *testing.T) {
 	}
 
 	h := newHarness(t)
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecModels
-	h.app.Settings.SettingsModels.TransferMenuOpen = true
+	h.app.OpenSettings(state.SecModels)
+	h.app.Settings.SettingsModels.SetTransferMenuOpen(true)
 	h.app.Signals.Notify()
 	h.tester.Frame()
 	h.tester.Key(0, ui.KeyEscape)

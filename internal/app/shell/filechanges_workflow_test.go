@@ -239,7 +239,7 @@ func TestDeliveryCardVisualParityWithElectron(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = false
-	h.app.Prefs.Theme = string(mygo.ThemeLight)
+	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
 	h.tester.SetDark(false)
 	cwd := t.TempDir()
 
@@ -354,7 +354,7 @@ func TestDeliveryCardVisualParityWithElectron(t *testing.T) {
 	}
 	saveTopbarCropPNG(t, outDir, "02_light_expanded", h.tester.Image())
 
-	h.app.Prefs.Theme = string(mygo.ThemeDark)
+	h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 	h.app.Signals.Notify()
 	h.tester.SetDark(true)
 	h.settle()
@@ -466,7 +466,7 @@ func TestRevertWithFilesAllOrNothingAndRestore(t *testing.T) {
 func TestColdSessionOpenPrewarmsDeliveryCardWithoutGlide(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	cwd := t.TempDir()
 
 	absPath := filepath.Join(cwd, "src/todo.ts")

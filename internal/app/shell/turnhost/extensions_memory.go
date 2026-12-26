@@ -378,7 +378,7 @@ func resolveMemorySummarizeTargetOnUI(s *state.App, h *Host, preferredID string)
 	}
 	// 第一级：按 preferred -> TitleModel -> Active -> Prefs.Model -> 其余候选 查找可用直连 host_models 模型。
 	candidates := make([]state.ComposerModel, 0, len(s.Models)+4)
-	for _, id := range []string{preferredID, s.Prefs.TitleModel} {
+	for _, id := range []string{preferredID, s.Prefs.TitleModel()} {
 		if m, ok := findModel(id); ok {
 			candidates = append(candidates, m)
 		}
@@ -386,7 +386,7 @@ func resolveMemorySummarizeTargetOnUI(s *state.App, h *Host, preferredID string)
 	if active, ok := s.ActiveModel(); ok {
 		candidates = append(candidates, active)
 	}
-	if m, ok := findModel(s.Prefs.Model); ok {
+	if m, ok := findModel(s.Prefs.Model()); ok {
 		candidates = append(candidates, m)
 	}
 	candidates = append(candidates, s.Models...)

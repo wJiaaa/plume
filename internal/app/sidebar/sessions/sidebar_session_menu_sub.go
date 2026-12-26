@@ -72,7 +72,6 @@ func (a *view) buildProjectSortMenu() {
 				}
 				ui.DynamicOn(func() sortBodyKey {
 					_ = a.app.Signals.Watch(kit.DomainSidebar)
-					_ = a.app.Signals.Watch(kit.DomainSettings)
 					allCollapsed := len(a.app.Projects) > 0
 					for _, proj := range a.app.Projects {
 						if !a.isSectionCollapsed(state.ProjectKeyPrefix + proj.ID) {
@@ -355,17 +354,19 @@ func (a *view) buildSessionOpenInSubmenu(
 					}
 				},
 			})
-			if !menu.BelowAnchor && summary.ID != "" && a.app.Prefs.IsSplitViewEnabled() && a.host.OpenSplitSession != nil {
-				overlay.MenuItem(overlay.MenuItemSpec{
-					Key:      "smenu-open-split",
-					Icon:     icons.Columns,
-					IconSize: 13,
-					Title:    locales.SplitMenuOpenIn,
-					OnClick: func() {
-						a.app.CloseSessionMenu()
-						a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
-						a.host.OpenSplitSession(summary.ID)
-					},
+			if !menu.BelowAnchor && summary.ID != "" && a.host.OpenSplitSession != nil {
+				ui.Show(a.app.Prefs.IsSplitViewEnabled, func() {
+					overlay.MenuItem(overlay.MenuItemSpec{
+						Key:      "smenu-open-split",
+						Icon:     icons.Columns,
+						IconSize: 13,
+						Title:    locales.SplitMenuOpenIn,
+						OnClick: func() {
+							a.app.CloseSessionMenu()
+							a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+							a.host.OpenSplitSession(summary.ID)
+						},
+					})
 				})
 			}
 			a.renderSidebarPluginMenuItems("smenu-openin-plugin", openInItems)

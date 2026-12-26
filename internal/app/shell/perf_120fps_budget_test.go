@@ -227,7 +227,7 @@ func TestPerfDragResizePreservesReadingAnchorAndSmoothWrap(t *testing.T) {
 	// 2. 验证拖拽结束后用户再次滚轮滚动能立刻解除锚点锁并正常下滚。
 	readPreviewScrollY := func() float32 {
 		h.app.panelCtrl.PersistScope(h.app.CurrentID)
-		for _, st := range h.app.Prefs.PanelSessions[h.app.CurrentID].Tabs {
+		for _, st := range h.app.Prefs.PanelSessions()[h.app.CurrentID].Tabs {
 			var blob struct {
 				FilePath string  `json:"filePath"`
 				ScrollY  float32 `json:"scrollY"`

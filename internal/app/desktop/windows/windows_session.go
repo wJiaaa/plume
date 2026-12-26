@@ -17,31 +17,37 @@ import (
 )
 
 func (a *view) resolvedWindowThemeTarget(watchPrefs bool) kit.ThemeTarget {
-	dark := a.app.Prefs.Theme == string(mygo.ThemeDark)
-	if a.host.ResolvedDarkTarget != nil {
-		dark = a.host.ResolvedDarkTarget()
+	read := func() kit.ThemeTarget {
+		dark := a.app.Prefs.Theme() == string(mygo.ThemeDark)
+		if a.host.ResolvedDarkTarget != nil {
+			dark = a.host.ResolvedDarkTarget()
+		}
+		var skinOv *theme.SkinOverride
+		if a.host.ActiveSkinOverride != nil {
+			skinOv = a.host.ActiveSkinOverride()
+		}
+		fontDark := dark
+		if a.host.EffectiveDarkTarget != nil {
+			fontDark = a.host.EffectiveDarkTarget()
+		}
+		reduced := a.app.ReduceMotion()
+		if watchPrefs {
+			reduced = a.app.WatchReduceMotion()
+		}
+		return kit.ThemeTarget{
+			Dark:     dark,
+			Accent:   a.app.Prefs.ResolvedAccentColorFor(dark),
+			Contrast: a.app.Prefs.ContrastValueFor(dark),
+			Base:     a.app.Prefs.CustomBaseColors(),
+			Skin:     skinOv,
+			Reduced:  reduced,
+			UIFont:   a.app.Prefs.UiFontStackFor(fontDark),
+		}
 	}
-	var skinOv *theme.SkinOverride
-	if a.host.ActiveSkinOverride != nil {
-		skinOv = a.host.ActiveSkinOverride()
+	if !watchPrefs {
+		return ui.Untrack(read)
 	}
-	fontDark := dark
-	if a.host.EffectiveDarkTarget != nil {
-		fontDark = a.host.EffectiveDarkTarget()
-	}
-	reduced := a.app.ReduceMotion()
-	if watchPrefs {
-		reduced = a.app.WatchReduceMotion()
-	}
-	return kit.ThemeTarget{
-		Dark:     dark,
-		Accent:   a.app.Prefs.ResolvedAccentColorFor(dark),
-		Contrast: a.app.Prefs.ContrastValueFor(dark),
-		Base:     a.app.Prefs.CustomBaseColors(),
-		Skin:     skinOv,
-		Reduced:  reduced,
-		UIFont:   a.app.Prefs.UiFontStackFor(fontDark),
-	}
+	return read()
 }
 
 // resolvedWindowPaletteAndFont 消费浅/深独立外观访问器（强调色、对比度与 UI 字体栈），同时兼容仅注入 ResolvedThemePalette 的单测。
@@ -63,7 +69,7 @@ func (a *view) resolvedWindowPaletteAndFont() (theme.Palette, string) {
 	}
 	if a.host.ResolvedThemePalette != nil {
 		out := a.host.ResolvedThemePalette()
-		return out, a.app.Prefs.UiFontStackFor(out.DarkMix >= 0.5)
+		return out, ui.Untrack(func() string { return a.app.Prefs.UiFontStackFor(out.DarkMix >= 0.5) })
 	}
 	t := a.resolvedWindowThemeTarget(false)
 	out := kit.PlumePaletteWithColors(t.Dark, t.Accent, t.Contrast, t.Base)
@@ -73,13 +79,12 @@ func (a *view) resolvedWindowPaletteAndFont() (theme.Palette, string) {
 
 // windowPaletteReader 为独立弹出窗口构造响应式主题读取器，供 BindPopoutWindowAppearance 一次性同步原生 ui.Theme 与字体栈。
 func (a *view) windowPaletteReader() ui.Reader[theme.Palette] {
-	ss := a.app.SettingsSignals()
 	watchAppearance := func() {
 		_ = a.app.Appearance.SkinRev()
 		_ = a.app.Appearance.ContrastPreviewRev()
-		_ = ss.Theme.Get()
-		_ = ss.ModeColors.Get()
-		_ = ss.ModePrefs.Get()
+		_ = a.app.Prefs.Theme()
+		_ = a.app.Prefs.AppearanceColorsSnap()
+		_ = a.app.Prefs.AppearanceModeSnap()
 	}
 	if a.host.ResolvedDarkTarget == nil && a.host.ResolvedThemePalette != nil {
 		return ui.NewMemo(func() theme.Palette {
@@ -269,10 +274,7 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 					}
 					return ""
 				}).Style(
-					s.FontSize(func() float32 {
-						a.app.Signals.Watch(kit.DomainSettings)
-						return a.app.Prefs.FontSizeValue()
-					}),
+					s.FontSize(a.app.Prefs.FontSizeValue),
 					s.FontWeight(400), s.TextColor(s.Palette.Text),
 					s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 				)

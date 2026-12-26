@@ -20,10 +20,8 @@ import (
 func TestShellFontSyncAccentAndZeroRebuildAcrossTransitions(t *testing.T) {
 	skipVisualRasterTestUnderRace(t, "T2 主题强调色与过渡像素断言")
 	h := newHarness(t)
-	h.app.Prefs.Theme = string(mygo.ThemeLight)
-	h.app.Prefs.ReduceMotion = "off"
-	h.app.SyncSettingsSignals()
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.SetDark(false)
 	h.settle()
 
@@ -36,8 +34,7 @@ func TestShellFontSyncAccentAndZeroRebuildAcrossTransitions(t *testing.T) {
 	}
 
 	// 1. 纯切换浅色模式 UI 字体（明暗/强调色/对比度均不变）：窗口原生 ui.Theme.Font 必须实时更新且零重建。
-	h.app.Prefs.LightUIFont = "SF Pro Text"
-	h.app.SyncSettingsSignals()
+	h.app.Prefs.SetLightUIFont("SF Pro Text")
 	h.tester.Frame()
 	if got := ui.Untrack(h.ctx.Theme).Font; !strings.Contains(got, "SF Pro Text") {
 		t.Fatalf("纯切换 UIFont 后主窗 ui.Theme.Font 未同步：got=%q", got)
@@ -46,8 +43,7 @@ func TestShellFontSyncAccentAndZeroRebuildAcrossTransitions(t *testing.T) {
 		t.Fatalf("纯切换 UIFont 触发了根重建：viewRuns=%d", h.viewRuns)
 	}
 
-	h.app.Prefs.LightUIFont = "Helvetica"
-	h.app.SyncSettingsSignals()
+	h.app.Prefs.SetLightUIFont("Helvetica")
 	h.tester.Frame()
 	if got := ui.Untrack(h.ctx.Theme).Font; !strings.Contains(got, "Helvetica") {
 		t.Fatalf("二次切换 UIFont 后主窗 ui.Theme.Font 未同步：got=%q", got)
@@ -89,9 +85,7 @@ func TestShellFontSyncAccentAndZeroRebuildAcrossTransitions(t *testing.T) {
 	h.tester.Frame()
 
 	// 强调色切换（AccentEmerald #10B981）
-	h.app.Prefs.DarkAccentColor = "#10B981"
-	h.app.SyncSettingsSignals()
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.Prefs.SetDarkAccentColor("#10B981")
 	h.tester.Advance(200 * time.Millisecond)
 	h.tester.Frame()
 	if got := ui.Untrack(h.ctx.Theme).Accent; got != theme.AccentEmerald {
@@ -99,9 +93,7 @@ func TestShellFontSyncAccentAndZeroRebuildAcrossTransitions(t *testing.T) {
 	}
 
 	// 减弱动效单帧瞬切浅色
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.SyncSettingsSignals()
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.Prefs.SetReduceMotion("on")
 	h.tester.Frame()
 	appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, mygo.ThemeLight)
 	h.tester.Frame()
@@ -128,10 +120,9 @@ func TestShellFontSyncAccentAndZeroRebuildAcrossTransitions(t *testing.T) {
 // 在主窗明暗切换、失焦与字体切换下互不串色且零重建。
 func TestShellAppearanceThemedBoxCardsStayIsolated(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.Theme = string(mygo.ThemeLight)
-	h.app.Prefs.ReduceMotion = "off"
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecAppearance
+	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
+	h.app.Prefs.SetReduceMotion("off")
+	h.app.OpenSettings(state.SecAppearance)
 	h.notifyAll()
 	h.tester.SetDark(false)
 	h.settle()
@@ -161,8 +152,7 @@ func TestShellAppearanceThemedBoxCardsStayIsolated(t *testing.T) {
 	h.tester.Frame()
 	h.tester.SetWindowActive(false)
 	h.tester.Frame()
-	h.app.Prefs.DarkUIFont = "Menlo"
-	h.app.SyncSettingsSignals()
+	h.app.Prefs.SetDarkUIFont("Menlo")
 	h.tester.Frame()
 
 	lumaLightInDarkWin := sampleCardPreview(lightCardRect)
@@ -179,10 +169,8 @@ func TestShellAppearanceThemedBoxCardsStayIsolated(t *testing.T) {
 // 运行中热切为 ReduceMotion=off 时常驻侧栏分组折叠能恢复平滑动画（不再被挂载期 bool 永久冻死）。
 func TestShellSidebarReduceMotionBidirectionalHotToggle(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.Theme = string(mygo.ThemeLight)
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.SyncSettingsSignals()
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
+	h.app.Prefs.SetReduceMotion("on")
 	seedTestSession(t, h, "双向热切减弱动效会话", nil)
 	h.settle()
 
@@ -194,9 +182,7 @@ func TestShellSidebarReduceMotionBidirectionalHotToggle(t *testing.T) {
 	}
 
 	// 2. 热切 ReduceMotion=off 后再次展开同一常驻侧栏分组：必须恢复 240ms 平滑折叠动画！
-	h.app.Prefs.ReduceMotion = "off"
-	h.app.SyncSettingsSignals()
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.Frame()
 
 	sidebarsess.ToggleSectionCollapsed(&h.app.App, state.SectionKeyRecent)

@@ -40,7 +40,7 @@ func (p *stubQueueActions) QueueActions(req stateplugins.QueueActionReq) []state
 
 func TestComposerBusyPlaceholderAndBlankDraftProjectIsolation(t *testing.T) {
 	a := &state.App{
-		Prefs: state.Preferences{SelectedProjectID: "proj-a"},
+		Prefs: state.NewPrefsStore(state.Preferences{SelectedProjectID: "proj-a"}),
 		Views: map[string]*state.SessionView{
 			"s1": {Id: "s1", Cancel: func() {}},
 		},
@@ -414,7 +414,7 @@ func TestChildSteerModeComposerGuardsAndForcesSteer(t *testing.T) {
 func TestComposerZeroRebuildAndFocusAcrossToolbarAndQueueMutations(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s1",
-		Prefs:     state.DefaultPreferences(),
+		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
 		Models: []state.ComposerModel{
 			{Id: "m1", Name: "Model One", SupportsThinking: true},
 			{Id: "m2", Name: "Model Two", SupportsThinking: true},
@@ -458,7 +458,7 @@ func TestComposerZeroRebuildAndFocusAcrossToolbarAndQueueMutations(t *testing.T)
 	}
 	a.Composer.Quotes = []state.DraftQuote{{Id: "qt1", Text: "引用片段", PendingInsert: true}}
 	a.Composer.Attachments = []state.PendingAttachment{{Id: "att1", Name: "spec.md", SourcePath: "/tmp/spec.md", Kind: "file"}}
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSettings)
+	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
 	tt.Frame()
 	tt.Frame()
 
@@ -533,7 +533,7 @@ func TestDisabledChildComposerHidesContextRingAndRendersMutedModelBadge(t *testi
 	makeTester := func(disabled bool) (*pane.ChatPane, *ui.Tester) {
 		a := &state.App{
 			CurrentID: "child-done",
-			Prefs:     state.DefaultPreferences(),
+			Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
 			Models:    []state.ComposerModel{{Id: "gemini-2.5-pro", Name: "Gemini 2.5 Pro", Provider: "Google", ContextTokens: 1000000}},
 			Views: map[string]*state.SessionView{
 				"child-done": {

@@ -314,11 +314,13 @@ func listRowStatus(app *state.App, st pluginsurface.RowStatus, r ui.Reader[theme
 		accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 		violet := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Violet })
 		slot.Label(locales.SidebarStatusRunning).Tooltip(locales.SidebarStatusRunning).Children(func() {
-			if app.Prefs.RunningIndicatorStyle() == "spinner" {
-				anim.DrawActionSpinner(12, accent, reduced)
-				return
-			}
-			anim.DrawPlumeBreathe(12, accent, violet, reduced)
+			ui.DynamicOn(app.Prefs.RunningIndicatorStyle, func(runStyle string) {
+				if runStyle == "spinner" {
+					anim.DrawActionSpinner(12, accent, reduced)
+					return
+				}
+				anim.DrawPlumeBreathe(12, accent, violet, reduced)
+			})
 		})
 	case pluginsurface.RowFailed:
 		dot(locales.SidebarStatusFailedUnread, func(p theme.Palette) s.Color { return p.Danger }, false)

@@ -97,7 +97,6 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 		if centered {
 			return kit.WelcomeMaxWidth
 		}
-		a.watchDomains(kit.DomainSettings)
 		return a.app.ChatMaxWidth()
 	}
 	pal := theme.Reader()
@@ -207,7 +206,7 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 	a.applyComposerDockFlight(outer, pc, centered, isChild || isPopout)
 	currentView := func() *state.SessionView { return a.app.ViewForPane(pc.cp) }
 	hasModelFn := func() bool {
-		a.watchDomains(kit.DomainComposer, kit.DomainSettings)
+		a.watchDomains(kit.DomainComposer)
 		return a.hasModelForPane(pc)
 	}
 	runningFn := func() bool {
@@ -428,8 +427,8 @@ func (a *view) buildComposerRichInput(p composerRichInputParams) {
 		GhostHint:    locales.FollowupTabHint,
 		FontSize:     fontSize,
 		LineHeight:   lineH,
-		CodeFont:     a.app.ResolvedCodeFont(),
-		CodeFontSize: a.app.Prefs.CodeFontSizeValue(),
+		CodeFont:     ui.Untrack(a.app.ResolvedCodeFont),
+		CodeFontSize: ui.Untrack(a.app.Prefs.CodeFontSizeValue),
 		MinLines:     1,
 		MaxLines:     8,
 		MaxHeight:    func() float32 { return winSize.Get().Height / 3 },

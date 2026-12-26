@@ -70,7 +70,7 @@ func TestComposerAuxFlagsMatchesPersistedDraftSessionKey(t *testing.T) {
 	if !planOrTodo {
 		t.Fatal("非嵌入态旧待办应返回 planOrTodo=true")
 	}
-	a.Prefs.TodoPosition = "transcript"
+	a.Prefs.SetTodoPosition("transcript")
 	planOrTodo, _ = v.composerAuxFlags(pc, false, false, func() *state.SessionView { return sv }, nil)
 	if planOrTodo {
 		t.Fatal("TodoInTranscript 开启时旧待办不应在 composerAuxFlags 返回 planOrTodo=true")
@@ -79,7 +79,7 @@ func TestComposerAuxFlagsMatchesPersistedDraftSessionKey(t *testing.T) {
 
 func TestComposerAuxSlotOmitsActiveSpawnedChildStrip(t *testing.T) {
 	a := newComposerTestApp()
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	a.EnsurePanes()
 
 	parentView := &state.SessionView{Id: "sess-parent"}

@@ -199,7 +199,7 @@ func (a *view) buildSidebarGroupBlock(
 		)
 		if sticky.Register != nil {
 			sticky.Register(grp.ID, headWrap, wrap, 32, func() bool {
-				return !a.isSectionCollapsed(secKey)
+				return !ui.Untrack(func() bool { return a.isSectionCollapsed(secKey) })
 			}, grpIdx < len(a.app.SessionList.Groups.Items)-1)
 		}
 		showInline := func() bool {

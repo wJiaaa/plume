@@ -54,7 +54,7 @@ func TestUserBubbleReusesChipsUntilLocaleChanges(t *testing.T) {
 
 func TestUserBubbleHoverHitExcludesLeftBlankArea(t *testing.T) {
 	app := newWiringTestApp()
-	app.Prefs.ReduceMotion = "on"
+	app.Prefs.SetReduceMotion("on")
 	cp := app.Composer.Panes.Primary
 	cp.SessionID = "bubble-hover"
 	msg := &state.ChatMessage{
@@ -133,7 +133,7 @@ func TestUserBubbleHoverHitExcludesLeftBlankArea(t *testing.T) {
 
 func TestUserBubbleInlineChipsFollowZeroRebuildThemeSwitch(t *testing.T) {
 	app := newWiringTestApp()
-	app.Prefs.ReduceMotion = "on"
+	app.Prefs.SetReduceMotion("on")
 	cp := app.Composer.Panes.Primary
 	cp.SessionID = "bubble-theme"
 	msg := &state.ChatMessage{

@@ -232,13 +232,13 @@ func TestSessionDraftHasContentAndAppLookup(t *testing.T) {
 
 func TestClearingDraftPreservesPanelSessionPrefs(t *testing.T) {
 	a := &App{}
-	a.Prefs.PanelSessions = map[string]SavedPanelState{"s-panel": {Width: 360}}
+	a.Prefs.SetPanelSessions(map[string]SavedPanelState{"s-panel": {Width: 360}})
 	if a.HasSessionDraft("s-panel") {
 		t.Fatal("仅有面板偏好的会话不应显示草稿标记")
 	}
 	a.SaveSessionDraft("s-panel", SessionDraft{Text: "草稿"})
 	a.SaveSessionDraft("s-panel", SessionDraft{})
-	if a.HasSessionDraft("s-panel") || a.SavedDraftCount() != 0 || a.Prefs.PanelSessions["s-panel"].Width != 360 {
+	if a.HasSessionDraft("s-panel") || a.SavedDraftCount() != 0 || a.Prefs.PanelSessions()["s-panel"].Width != 360 {
 		t.Fatal("清空草稿后应保留原会话面板偏好")
 	}
 }
@@ -299,7 +299,7 @@ func TestWindowPopoutBindingAndStreamSignals(t *testing.T) {
 }
 
 func TestReduceMotionSnapshotAndWatchContract(t *testing.T) {
-	a := &App{Prefs: DefaultPreferences()}
+	a := &App{Prefs: NewPrefsStore(DefaultPreferences())}
 	var watchedVal bool
 	var bodyInit bool
 	var winCtx *ui.Context
@@ -330,8 +330,7 @@ func TestReduceMotionSnapshotAndWatchContract(t *testing.T) {
 	}
 
 	// 2. 系统保持 ReduceMotion=true，但应用偏好切至 "off"（MotionFull）：窗口唯一真源应覆盖为 false。
-	a.Prefs.ReduceMotion = "off"
-	a.SyncSettingsSignals()
+	a.Prefs.SetReduceMotion("off")
 	tt.Frame()
 	if watchedVal || winCtx.Preferences().ReduceMotion {
 		t.Fatal("系统开启减动效但应用设为 off（MotionFull）时，窗口 ReduceMotion 应同步覆盖为 false")
@@ -339,16 +338,14 @@ func TestReduceMotionSnapshotAndWatchContract(t *testing.T) {
 
 	// 3. 系统关闭 ReduceMotion，应用偏好切至 "on"（MotionReduced）：窗口唯一真源应覆盖为 true。
 	tt.SetReduceMotion(false)
-	a.Prefs.ReduceMotion = "on"
-	a.SyncSettingsSignals()
+	a.Prefs.SetReduceMotion("on")
 	tt.Frame()
 	if !watchedVal || !winCtx.Preferences().ReduceMotion {
 		t.Fatal("系统关闭减动效但应用设为 on（MotionReduced）时，窗口 ReduceMotion 应同步覆盖为 true")
 	}
 
 	// 4. 切回 "system"：重新跟随系统关闭态。
-	a.Prefs.ReduceMotion = "system"
-	a.SyncSettingsSignals()
+	a.Prefs.SetReduceMotion("system")
 	tt.Frame()
 	if watchedVal || winCtx.Preferences().ReduceMotion {
 		t.Fatal("切回 system 后应重新跟随系统 ReduceMotion=false")
@@ -365,11 +362,11 @@ func TestReduceMotionSnapshotAndWatchContract(t *testing.T) {
 	}
 
 	// 5. 无窗口上下文的纯逻辑回退路径。
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	if !a.ReduceMotion() || !a.WatchReduceMotion() {
 		t.Fatal("无窗口上下文且显式 ReduceMotion=on 时两套读取器均应返回 true")
 	}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	if a.ReduceMotion() || a.WatchReduceMotion() {
 		t.Fatal("无窗口上下文且显式 ReduceMotion=off 时两套读取器均应返回 false")
 	}

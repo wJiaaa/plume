@@ -17,7 +17,7 @@ import (
 
 func TestRunningBashLiveOutputCappedHeight(t *testing.T) {
 	a := &state.App{}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.Composer.Panes.Primary = state.NewChatPane("primary", state.ModeFull)
 	a.Composer.Panes.Primary.SessionID = "s-live-out"
 

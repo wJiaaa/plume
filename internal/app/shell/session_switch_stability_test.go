@@ -107,7 +107,7 @@ func assertZeroCreep(t *testing.T, label string, frameIdx int, base, cur switchF
 func TestSessionSwitchZeroGhostingAndZeroFrameCreep(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.Resize(1400, 860)
 	h.settle()
 
@@ -147,7 +147,7 @@ func TestSessionSwitchZeroGhostingAndZeroFrameCreep(t *testing.T) {
 	})
 
 	// 为会话 A / B / C 预设差异化右侧面板状态：A 宽面板 460px、B 关闭面板、C 窄面板 300px。
-	h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{
+	h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{
 		sidA: {
 			Open:  true,
 			Width: 460,
@@ -162,7 +162,7 @@ func TestSessionSwitchZeroGhostingAndZeroFrameCreep(t *testing.T) {
 			Width: 300,
 			Tabs:  []state.SavedPanelTab{{Kind: string(state.PanelFiles)}},
 		},
-	}
+	})
 
 	// 进入会话 A 并稳定。
 	h.app.sessions.OpenSession(sidA)
@@ -299,8 +299,7 @@ func TestSessionSwitchZeroGhostingAndZeroFrameCreep(t *testing.T) {
 	}
 
 	// 4. ReduceMotion="on" 时，全量维度（含 dockH/effDockH/composer-card.Y,H）必须第 1 帧单帧 0.0px 瞬切到位。
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.Prefs.SetReduceMotion("on")
 	h.settle()
 	h.app.sessions.OpenSession(sidA)
 	h.settle()
@@ -322,7 +321,7 @@ func TestSessionSwitchZeroGhostingAndZeroFrameCreep(t *testing.T) {
 func TestSessionSwitchSameSessionAnimationsIntact(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.Resize(1360, 820)
 	h.settle()
 
@@ -334,13 +333,13 @@ func TestSessionSwitchSameSessionAnimationsIntact(t *testing.T) {
 	now := time.Now().UnixMilli()
 	h.app.Sessions = []session.Summary{{ID: sid, Title: "同会话动效校验", MessageCount: 2, UpdatedAt: now}}
 	h.app.Views[sid] = make031SessionView(sid, "请检查同会话动效", "正在处理同会话动效检查。", false)
-	h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{
+	h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{
 		sid: {
 			Open:  true,
 			Width: 400,
 			Tabs:  []state.SavedPanelTab{{Kind: string(state.PanelFiles)}},
 		},
-	}
+	})
 	h.app.AgentRuntime.Workflow.EnsureInit()
 	h.app.AgentRuntime.Workflow.Plans.SyncTodos(sid, planTitle, []workflow.TodoItem{
 		{ID: "st-1", Content: "同会话唯一计划步骤", Status: workflow.TodoInProgress},

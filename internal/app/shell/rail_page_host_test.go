@@ -207,7 +207,7 @@ func TestRailPageHostOpenEscapeAndShortcutGating(t *testing.T) {
 
 	// 4. 有模态弹窗或浮层打开时，按 Esc 不得误关闭底层插件独立页。
 	h.tester.MoveTo(ui.Point{X: 600, Y: 400})
-	h.app.Settings.SettingsOpen = true
+	h.app.OpenSettings("")
 	h.app.Signals.Notify()
 	h.settle()
 	h.tester.Key(0, ui.KeyEscape)
@@ -215,7 +215,7 @@ func TestRailPageHostOpenEscapeAndShortcutGating(t *testing.T) {
 	if h.app.MainWindow().ActivePluginRailPage != plug.pageKey {
 		t.Fatalf("设置模态弹窗打开时按 Esc 不应关闭底层插件独立页，实际=%q", h.app.MainWindow().ActivePluginRailPage)
 	}
-	h.app.Settings.SettingsOpen = false
+	h.app.CloseSettings()
 	h.app.Signals.Notify()
 	h.settle()
 

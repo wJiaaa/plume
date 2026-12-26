@@ -204,11 +204,18 @@ func (a *view) buildSidebarBodySlide(m locales.Messages, req sidebarBodySlideReq
 	r := theme.Reader()
 	readNavSnapshot := func() (target sidebarBodyTarget, order int) {
 		catalog := a.buildShortcutCatalog(m)
-		topNavPinned, listPinned := a.resolveDualNavPinned(catalog)
+		type navPinnedPair struct {
+			top, list []sidebarShortcutItem
+		}
+		// 仅用于挂载初值与切换动画方向判断，外层 ui.Watch 已显式订阅导航变更，避免构建体读偏好信号触发 UntrackedRead。
+		pinned := ui.Untrack(func() navPinnedPair {
+			t, l := a.resolveDualNavPinned(catalog)
+			return navPinnedPair{top: t, list: l}
+		})
 		if pageID := a.activePageSidebarID(); pageID != "" {
 			target = sidebarBodyTarget{id: pageID}
 		}
-		order = resolveSidebarNavOrder(a.activeTopNavID(), topNavPinned, listPinned, catalog)
+		order = resolveSidebarNavOrder(a.activeTopNavID(), pinned.top, pinned.list, catalog)
 		return target, order
 	}
 

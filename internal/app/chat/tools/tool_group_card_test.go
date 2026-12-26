@@ -73,7 +73,7 @@ func TestCollectGroupBrandBadgesSkipsNonWebToolResultURLs(t *testing.T) {
 
 func TestToolGroupRowHotzoneUnifiedExecCardAndCollapse(t *testing.T) {
 	a := &state.App{}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.Composer.Panes.Primary = state.NewChatPane("primary", state.ModeFull)
 	a.Composer.Panes.Primary.SessionID = "s-tools-card"
 
@@ -210,7 +210,7 @@ func TestToolGroupRowHotzoneUnifiedExecCardAndCollapse(t *testing.T) {
 
 func TestLongToolGroupMaxHeightEdgeFadeScrollAndNoBlankReopen(t *testing.T) {
 	a := &state.App{}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.Composer.Panes.Primary = state.NewChatPane("primary", state.ModeFull)
 	a.Composer.Panes.Primary.SessionID = "s-long-grp"
 
@@ -366,7 +366,7 @@ func absInt(v int) int {
 // 3. 悬停、点击展开与收起交互态正常且无 Untracked / StaticEffects。
 func TestToolGroupSummaryPillVerticalAlignment2x(t *testing.T) {
 	a := &state.App{}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	a.Composer.Panes.Primary = state.NewChatPane("primary", state.ModeFull)
 	a.Composer.Panes.Primary.SessionID = "s-align-2x"
 

@@ -64,8 +64,7 @@ func TestSettingsAppearanceFontSmoothingSwitch(t *testing.T) {
 	h.app.Host.SetFontSmoothing = func(on bool) {
 		calls = append(calls, on)
 	}
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecAppearance
+	h.app.OpenSettings(state.SecAppearance)
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -137,8 +136,8 @@ func TestSettingsAppearanceFontSmoothingSwitch(t *testing.T) {
 		t.Fatalf("点击恢复默认按钮失败：%v", err)
 	}
 	h.settle()
-	if h.app.Prefs.FontSmoothing == nil || h.app.Prefs.FontSmoothingEnabled() {
-		t.Fatalf("恢复默认后应将 FontSmoothing 重置为关闭（false），实际 %+v", h.app.Prefs.FontSmoothing)
+	if h.app.Prefs.FontSmoothing() == nil || h.app.Prefs.FontSmoothingEnabled() {
+		t.Fatalf("恢复默认后应将 FontSmoothing 重置为关闭（false），实际 %+v", h.app.Prefs.FontSmoothing())
 	}
 	if !slices.Equal(calls, []bool{true, false, true, false}) {
 		t.Fatalf("恢复默认后 setFontSmoothing 回调 = %v, want [true false true false]", calls)

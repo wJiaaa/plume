@@ -105,9 +105,9 @@ func TestWorkspaceBarPreservesAnchorOnComposerNotify(t *testing.T) {
 	repoDir := t.TempDir()
 	a := &state.App{
 		Projects: []project.Project{{ID: "p1", Name: "Repo", Path: repoDir}},
-		Prefs:    state.DefaultPreferences(),
+		Prefs:    state.NewPrefsStore(state.DefaultPreferences()),
 	}
-	a.Prefs.SelectedProjectID = "p1"
+	a.Prefs.SetSelectedProjectID("p1")
 	a.Workspace.WorkspaceCache = map[string]*state.WorkspaceCacheEntry{
 		repoDir: {
 			HasGit:    true,

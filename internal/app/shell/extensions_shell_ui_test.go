@@ -128,8 +128,8 @@ func (r *stubWorktreeRunner) RunWorktreeInit(_ context.Context, req corescripts.
 // 6. RunWorktreeInitForSession 同步驱动 SetupBar 并在结束后清空。
 func TestProjectScriptsArchiveCascadeAndWorktreeSetup(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
 
@@ -149,7 +149,7 @@ func TestProjectScriptsArchiveCascadeAndWorktreeSetup(t *testing.T) {
 	})
 	proj := project.Project{ID: "proj-wave4b-scripts", Name: "Wave4B Scripts", Path: cwd}
 	h.app.Projects = append(h.app.Projects, proj)
-	h.app.Prefs.SelectedProjectID = proj.ID
+	h.app.Prefs.SetSelectedProjectID(proj.ID)
 	for i := range h.app.Sessions {
 		if h.app.Sessions[i].ID == sid {
 			h.app.Sessions[i].ProjectID = proj.ID
@@ -246,8 +246,8 @@ func TestProjectScriptsArchiveCascadeAndWorktreeSetup(t *testing.T) {
 // 3. Elicitation 跨会话隔离：在其他会话显示轻量跳转提示，点击「前往处理」切回源会话并展示表单卡。
 func TestExtensionsApproverCronUnlockAndElicitationIsolation(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
 
@@ -407,8 +407,8 @@ func TestExtensionsApproverCronUnlockAndElicitationIsolation(t *testing.T) {
 // 3. 自定义 /命令展开走 discoverManagedSkills 尊重技能禁用态。
 func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
 
@@ -427,7 +427,7 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 	})
 	proj := project.Project{ID: "proj-wave4b-ext", Name: "Wave4B Ext", Path: cwd}
 	h.app.Projects = append(h.app.Projects, proj)
-	h.app.Prefs.SelectedProjectID = proj.ID
+	h.app.Prefs.SetSelectedProjectID(proj.ID)
 	for i := range h.app.Sessions {
 		if h.app.Sessions[i].ID == sid {
 			h.app.Sessions[i].ProjectID = proj.ID
@@ -501,12 +501,11 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 	}
 	h.app.MainWindow().EnvRuntime.ScriptsMenuOpen = false
 
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecWebSearch
+	h.app.OpenSettings(state.SecWebSearch)
 	if setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.settings.dialog) {
 		t.Fatalf("无子弹窗时 HasSettingsChildOverlay 应返回 false")
 	}
-	h.app.Settings.SettingsOpen = false
+	h.app.CloseSettings()
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -578,8 +577,8 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 // 4. 欢迎页（CurrentID == ""）遇后台会话 s1 的 MCP Elicitation 时显示跳转轻提示而非串显敏感表单，点击「前往处理」切回 s1 后才展示表单。
 func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
 

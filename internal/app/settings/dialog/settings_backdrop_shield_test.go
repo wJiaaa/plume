@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 )
 
@@ -29,8 +28,8 @@ func assertDialogRoleHasNoActionPress(t *testing.T, tt *ui.Tester, label string)
 func TestSettingsDialogAndNestedAddProviderBackdropShield(t *testing.T) {
 	h := newSettingsHarness(t)
 	defer h.tester.Close()
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.Theme = string(mygo.ThemeLight)
+	h.app.Prefs.SetReduceMotion("on")
+	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
 
 	// 1. 先推进超过空闲预热延迟（3s），触发真实的 Prewarm 预挂载并结束预热，
 	//    验证经历 Prewarm 生命周期后再打开真实设置弹窗仍具备完整防穿透护盾。
@@ -40,8 +39,8 @@ func TestSettingsDialogAndNestedAddProviderBackdropShield(t *testing.T) {
 	h.tester.Frame()
 
 	// 2. 打开设置主弹窗并切至「模型」分页。
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecModels
+	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetOpen(true)
 	h.settle()
 
 	m := locales.In("zh-Hans")
@@ -161,6 +160,5 @@ func TestSettingsDialogAndNestedAddProviderBackdropShield(t *testing.T) {
 	if h.app.Settings.SettingsOpen {
 		t.Fatal("点击设置主弹窗外部暗幕 (8, 8) 应关闭设置主弹窗")
 	}
-	_ = kit.DomainSettings
 	assertCleanDialogTestSignals(t, h.tester)
 }

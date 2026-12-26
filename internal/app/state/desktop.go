@@ -67,6 +67,10 @@ type ConfirmDialogsUIState struct {
 	TargetPaneID           string
 	TargetSessionID        string
 	ForkingSession         bool
+
+	storagePurgeSig        *ui.Signal[*StoragePurgeConfirmState]
+	storagePurgeRev        *ui.Signal[uint64]
+	archivedBatchDeleteRev *ui.Signal[uint64]
 }
 
 // RetryConfirmState 是重试确认请求的不可变目标，nil 请求表示关闭。
@@ -94,7 +98,6 @@ type OverlayReactiveSignals struct {
 	BypassConfirm        *ui.Signal[*BypassConfirmState]
 	RevertConfirm        *ui.Signal[*RevertConfirmState]
 	RetryConfirm         *ui.Signal[*RetryConfirmState]
-	StorageConfirmOpen   *ui.Signal[bool]
 	TerminalCloseConfirm *ui.Signal[*TerminalCloseConfirmState]
 	TerminalRename       *ui.Signal[*TerminalRenameState]
 	FilesConfirmOpen     *ui.Signal[bool]
@@ -135,7 +138,6 @@ func (s *OverlayReactiveSignals) WatchModalSignals() {
 	_ = s.BypassConfirm.Get()
 	_ = s.RevertConfirm.Get()
 	_ = s.RetryConfirm.Get()
-	_ = s.StorageConfirmOpen.Get()
 	_ = s.TerminalCloseConfirm.Get()
 	_ = s.TerminalRename.Get()
 	_ = s.FilesConfirmOpen.Get()
@@ -233,6 +235,7 @@ func (sw *SessionPopoutWindow) EnsureScope(a *App) *WindowScope {
 // 透明转导出 state/prefs 偏好模型与辅助入口，确保各垂直包统一通过 state 引用。
 type (
 	Preferences         = stateprefs.Preferences
+	PrefsStore          = stateprefs.Store
 	ChatBackgroundPrefs = stateprefs.ChatBackgroundPrefs
 	SavedPanelTab       = stateprefs.SavedPanelTab
 	SavedPanelState     = stateprefs.SavedPanelState
@@ -262,6 +265,7 @@ const (
 var (
 	AccentPresets, IntPtr, BoolPtr = stateprefs.AccentPresets, stateprefs.IntPtr, stateprefs.BoolPtr
 	DefaultPreferences             = stateprefs.DefaultPreferences
+	NewPrefsStore                  = stateprefs.NewStore
 	NormalizeSidebarWidth          = stateprefs.NormalizeSidebarWidth
 	NormalizePanelWidth            = stateprefs.NormalizePanelWidth
 	PreferencesPath                = stateprefs.PreferencesPath
@@ -367,16 +371,15 @@ func (a *App) OpenSettings(section SettingsSectionID) {
 	mainWin.CmdK.Open = false
 	mainWin.SyncCmdKSignals()
 	if section != "" {
-		a.Settings.SettingsSection = section
-		a.Settings.ColorPickerKey = ""
-		a.Settings.StorageDatePickerOpen = false
+		a.Settings.SetSection(section)
+		a.Settings.SetColorPickerKey("")
+		a.Settings.SetStorageDatePickerOpen(false)
 		if a.Settings.SettingsScroll != nil {
 			a.Settings.SettingsScroll.ScrollTo(0, 0)
 		}
 	}
-	a.Settings.SettingsOpen = true
-	a.SyncSettingsSignals()
-	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+	a.Settings.SetOpen(true)
+	a.Signals.Notify(kit.DomainOverlays)
 }
 
 // CloseSettings 关闭设置及主窗口内打开的模型菜单，同步细粒度信号和浮层可见性。
@@ -385,9 +388,8 @@ func (a *App) CloseSettings() {
 		return
 	}
 	a.MainWindow().CloseAllModelMenus()
-	a.Settings.SettingsOpen = false
-	a.SyncSettingsSignals()
-	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+	a.Settings.SetOpen(false)
+	a.Signals.Notify(kit.DomainOverlays)
 }
 
 // OpenLocalPath 在后台解析实际文件，只在 UI 线程调用系统应用和显示错误。

@@ -153,7 +153,7 @@ func TestNativeUIBlockInteractiveSendDiagnosticAndHotToggle(t *testing.T) {
 
 	// 关闭偏好开关后，同一 ```ui 块应退回源码显示。
 	app.Prefs.SetNativeUIEnabled(false)
-	app.Signals.Notify(kit.DomainSettings, kit.DomainChat)
+	app.Signals.Notify(kit.DomainChat)
 	tt.Frame()
 	if !tt.HasText(`<Card title="部署确认">`) {
 		t.Fatalf("关闭开关后 ```ui 应退回源码块，texts=%q", tt.Texts())
@@ -187,7 +187,7 @@ func TestNativeUIBlockPreservesCapturedEpochAcrossPluginNotifications(t *testing
 	}
 	app := &state.App{
 		RT:        rt,
-		Prefs:     state.DefaultPreferences(),
+		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
 		CurrentID: sum.ID,
 		Sessions:  []session.Summary{sum},
 		Views:     map[string]*state.SessionView{sum.ID: view},
@@ -215,11 +215,12 @@ func TestNativeUIBlockPreservesCapturedEpochAcrossPluginNotifications(t *testing
 	tt.Frame()
 	tt.Frame()
 
-	// 块渲染于 Epoch=0；随后发生隐私撤销/世代递增并触发无关的 DomainPlugins 与 DomainSettings 通知。
+	// 块渲染于 Epoch=0；随后发生隐私撤销/世代递增并触发无关的 DomainPlugins 与偏好更新。
 	if _, err := store.BumpContextEpoch(ctx, sum.ID, false); err != nil {
 		t.Fatalf("BumpContextEpoch: %v", err)
 	}
-	app.Signals.Notify(kit.DomainPlugins, kit.DomainSettings)
+	app.Prefs.SetWideChat(!app.Prefs.WideChat())
+	app.Signals.Notify(kit.DomainPlugins)
 	tt.Frame()
 
 	btnRect, ok := tt.Find("执行")

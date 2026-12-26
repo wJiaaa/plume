@@ -69,7 +69,7 @@ func newStageTestHarness(t *testing.T) *stageTestHarness {
 			Data: &state.DataHub{PrefsWriter: writer},
 		},
 	}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	h := &stageTestHarness{
 		app: a,
 		dir: dir,
@@ -296,8 +296,8 @@ func TestDividerDragZeroClickCancelDoubleClickAndKeyboard(t *testing.T) {
 	if h.stage.drag.active {
 		t.Fatal("drag state must clear on release")
 	}
-	if h.app.Prefs.ChatSplitRatio != 0 {
-		t.Fatalf("drag share must stay in-memory without writing Prefs.ChatSplitRatio, got %v", h.app.Prefs.ChatSplitRatio)
+	if h.app.Prefs.ChatSplitRatio() != 0 {
+		t.Fatalf("drag share must stay in-memory without writing Prefs.ChatSplitRatio, got %v", h.app.Prefs.ChatSplitRatio())
 	}
 	h.app.RT.Data.PrefsWriter.Close()
 	if rawPrefs, err := os.ReadFile(prefstore.Path(h.dir)); err == nil && strings.Contains(string(rawPrefs), `"chatSplitRatio"`) {

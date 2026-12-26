@@ -176,7 +176,7 @@ func TestComposerInlineAttachmentChipsSyncUndoAndStrip(t *testing.T) {
 	if h.app.MainWindow().Lightbox.Active == nil {
 		t.Fatal("左键单击图片芯片应打开全屏看图器")
 	}
-	h.app.MainWindow().Lightbox.Active = nil
+	h.app.CloseImageLightbox()
 	h.notifyAll()
 	h.settle()
 
@@ -253,9 +253,9 @@ func TestComposerInlineAttachmentChipsSyncUndoAndStrip(t *testing.T) {
 	accent := setdialog.AccentPresets[0].Color
 	for _, dark := range []bool{false, true} {
 		if dark {
-			h.app.Prefs.Theme = string(mygo.ThemeDark)
+			h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 		} else {
-			h.app.Prefs.Theme = string(mygo.ThemeLight)
+			h.app.Prefs.SetTheme(string(mygo.ThemeLight))
 		}
 		h.tester.SetDark(dark)
 		h.notifyAll()

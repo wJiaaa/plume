@@ -28,7 +28,7 @@ func openModeChat(t *testing.T, mode agent.PermissionMode) *modeChat {
 	t.Helper()
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.PermissionMode = string(mode)
+	h.app.Prefs.SetPermissionMode(string(mode))
 	s := seedTestSession(t, h, "权限档位", nil)
 	dir := t.TempDir()
 	row, err := h.store.SetCWD(context.Background(), s.ID, dir)

@@ -233,7 +233,7 @@ func (a *view) buildComposerToolbarFor(pc paneComposer, cardW func() float32, ha
 	extItemsW := ui.NewSignal(float32(0))
 	// 上下文用量在每轮流式与会话切换时仅计算一次，由工具栏退让与右侧圆环共享，避免重复扫描整段消息列表。
 	ctxUsageMemo := ui.NewMemo(func() ctxRingSnap {
-		a.watchDomains(kit.DomainChat, kit.DomainComposer, kit.DomainSettings)
+		a.watchDomains(kit.DomainChat, kit.DomainComposer)
 		info, hasCtx := a.contextUsageForPane(pc)
 		if !hasCtx {
 			return ctxRingSnap{}
@@ -251,7 +251,7 @@ func (a *view) buildComposerToolbarFor(pc paneComposer, cardW func() float32, ha
 	hasCtxMemo := ui.NewMemo(func() bool { return ctxUsageMemo.Get().show })
 	// 先按工具栏文案与布尔槽位等值去重，仅当权限/模型/思考标签或外挂宽实际变化时才触发 3–4 次 ShapeText。
 	fitInputsMemo := ui.NewMemo(func() composerFitInputs {
-		a.watchDomains(kit.DomainComposer, kit.DomainChat, kit.DomainSettings, kit.DomainPlugins)
+		a.watchDomains(kit.DomainComposer, kit.DomainChat, kit.DomainPlugins)
 		return a.resolveComposerFitInputsFor(readMsgs(), pc, hasCtxMemo.Get(), hasModelFn(), extItemsW.Get())
 	})
 	metricsMemo := ui.NewMemo(func() ComposerFitMetrics {

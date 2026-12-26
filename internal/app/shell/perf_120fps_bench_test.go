@@ -608,7 +608,7 @@ func runHeavyDragResize120(tb testing.TB) (frameLatencyStats, float32, float32) 
 	h.settle()
 
 	// 后 40 步：大幅往复拖拽左侧边栏分割线（同步重排侧栏、中栏 50 图长对话与右侧面板）。
-	sideX := h.app.Prefs.SidebarWidth
+	sideX := h.app.Prefs.SidebarWidth()
 	if sideX <= 0 {
 		sideX = 248
 	}

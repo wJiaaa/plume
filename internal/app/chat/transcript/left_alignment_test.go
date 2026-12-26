@@ -162,7 +162,7 @@ func TestTranscriptLeftAlignmentCleanCardsAndToolRowHover(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "sess-align", CWD: ws}},
 		RT:        &state.Runtime{},
 	}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	a.AgentRuntime.Workflow.FileChanges = mgr
 	a.AgentRuntime.Workflow.EnsureInit()
 	a.EnsurePanes()

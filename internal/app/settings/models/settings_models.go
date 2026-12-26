@@ -77,10 +77,7 @@ func (a *view) buildModelsPage(m locales.Messages) {
 	// 避免额外叠加页头挤占 760px 高度下的编辑器首屏与模型列表，并保持「立即更新」与「添加供应商」同行对齐。
 	ui.Row().Key("models-page-header").Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space10)).Children(func() {
 		a.buildModelCatalogStatus(m)
-		transferOpenFn := func() bool {
-			_ = a.app.Signals.Watch(kit.DomainOverlays)
-			return st.TransferMenuOpen
-		}
+		transferOpenFn := st.WatchTransferMenuOpen
 		action.IconButton(action.IconSpec{
 			Key:         "models-transfer-more",
 			Icon:        icons.MoreHorizontal,
@@ -93,8 +90,7 @@ func (a *view) buildModelsPage(m locales.Messages) {
 			Expanded:    transferOpenFn,
 			Ref:         &st.TransferBtnH,
 			OnClick: func() {
-				st.TransferMenuOpen = !st.TransferMenuOpen
-				a.app.Signals.Notify(kit.DomainOverlays)
+				st.SetTransferMenuOpen(!st.TransferMenuOpen)
 			},
 		})
 		action.Button(action.ButtonSpec{
@@ -105,13 +101,12 @@ func (a *view) buildModelsPage(m locales.Messages) {
 			Size:  action.SizeLG,
 			OnClick: func() {
 				st.OpenAddModal()
-				a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 			},
 		})
 	})
 
 	ui.DynamicOn(func() string {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
+		_ = st.WatchPageRev()
 		if store := setproviders.EnsureProviderStore(a.app); store != nil {
 			if uerr := store.UnreadableError(); uerr != nil {
 				return uerr.Error()
@@ -149,7 +144,7 @@ func (a *view) buildModelsPage(m locales.Messages) {
 		)
 		shell.Children(func() {
 			ui.DynamicOn(func() bool {
-				_ = a.app.Signals.Watch(kit.DomainSettings)
+				_ = st.WatchPageRev()
 				return len(setproviders.AllDisplayProviders(a.app)) > 0
 			}, func(hasProviders bool) {
 				if hasProviders {
@@ -182,8 +177,9 @@ func (a *view) buildProviderListPane(narrow bool, m locales.Messages) {
 			TopInset:    4,
 			BottomInset: func() float32 { return 4 },
 		}, func() {
+			st := &a.app.Settings.SettingsModels
 			ui.DynamicOn(func() uint64 {
-				_ = a.app.Signals.Watch(kit.DomainSettings)
+				_ = st.WatchPageRev()
 				providers, _ := a.resolveSelectedProvider()
 				return providerListSignature(providers)
 			}, func(uint64) {
@@ -193,8 +189,9 @@ func (a *view) buildProviderListPane(narrow bool, m locales.Messages) {
 						item := prov
 						id := item.ID
 						isSelected := func() bool {
-							_ = a.app.Signals.Watch(kit.DomainSettings)
-							return a.app.Settings.SettingsModels.SelectedID == id
+							_ = st.WatchSelectedID()
+							_ = st.WatchPageRev()
+							return st.SelectedID == id
 						}
 						action.RowSurface(primitive.ClickableBoxSpec{
 							Key:      "provider-item-" + id,
@@ -258,9 +255,11 @@ func (a *view) buildProviderListPane(narrow bool, m locales.Messages) {
 }
 
 func (a *view) buildProviderDetailPane(m locales.Messages) {
+	st := &a.app.Settings.SettingsModels
 	ui.Column().Key("models-detail-pane").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
 		ui.DynamicOn(func() detailPaneKey {
-			_ = a.app.Signals.Watch(kit.DomainSettings)
+			_ = st.WatchSelectedID()
+			_ = st.WatchPageRev()
 			_, selected := a.resolveSelectedProvider()
 			if selected == nil {
 				return detailPaneKey{}
@@ -296,7 +295,6 @@ func (a *view) buildEmptyProvidersPane(m locales.Messages) {
 					Size:  action.SizeLG,
 					OnClick: func() {
 						a.app.Settings.SettingsModels.OpenAddModal()
-						a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 					},
 				})
 			})
@@ -312,7 +310,7 @@ func (a *view) buildModelCatalogStatus(m locales.Messages) {
 	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 
 	ui.DynamicOn(func() catalogStatusKey {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
+		_ = st.WatchCatalogRev()
 		doc := catalog.ActiveCatalog()
 		k := catalogStatusKey{
 			source:   doc.Source.Name,

@@ -397,6 +397,117 @@ func (w *WindowScope) SetOnboardingOpen(open bool) {
 	}
 }
 
+func (c *ConfirmDialogsUIState) ensureStoragePurgeSignal() *ui.Signal[*StoragePurgeConfirmState] {
+	if c.storagePurgeSig == nil {
+		c.storagePurgeSig = ui.NewSignal(c.StoragePurge)
+	}
+	return c.storagePurgeSig
+}
+
+func (c *ConfirmDialogsUIState) ensureStoragePurgeRev() *ui.Signal[uint64] {
+	if c.storagePurgeRev == nil {
+		c.storagePurgeRev = ui.NewSignal(uint64(0))
+	}
+	return c.storagePurgeRev
+}
+
+func (c *ConfirmDialogsUIState) ensureArchivedBatchDeleteRev() *ui.Signal[uint64] {
+	if c.archivedBatchDeleteRev == nil {
+		c.archivedBatchDeleteRev = ui.NewSignal(uint64(0))
+	}
+	return c.archivedBatchDeleteRev
+}
+
+// HasStorageConfirmOpen 非追踪报告本窗口是否存在存储清理或已归档批量删除确认弹窗（零信号订阅）。
+func (c *ConfirmDialogsUIState) HasStorageConfirmOpen() bool {
+	return c != nil && (c.StoragePurge != nil || len(c.ArchivedBatchDeleteIDs) > 0)
+}
+
+// WatchStorageConfirmOpen 无短路订阅存储清理与已归档批量删除确认弹窗的原生信号并报告是否打开。
+func (c *ConfirmDialogsUIState) WatchStorageConfirmOpen() bool {
+	if c == nil {
+		return false
+	}
+	_ = c.ensureStoragePurgeSignal().Get()
+	_ = c.ensureArchivedBatchDeleteRev().Get()
+	return c.HasStorageConfirmOpen()
+}
+
+// WatchStoragePurge 响应式订阅并返回当前存储清理确认状态（含异步预览进度/计数更新）。
+func (c *ConfirmDialogsUIState) WatchStoragePurge() *StoragePurgeConfirmState {
+	if c == nil {
+		return nil
+	}
+	_ = c.ensureStoragePurgeSignal().Get()
+	_ = c.ensureStoragePurgeRev().Get()
+	return c.StoragePurge
+}
+
+// SetStoragePurge 在主线程打开、替换或关闭存储清理确认弹窗，并同步原生信号。
+func (c *ConfirmDialogsUIState) SetStoragePurge(req *StoragePurgeConfirmState) {
+	if c == nil {
+		return
+	}
+	prev := c.StoragePurge
+	c.StoragePurge = req
+	if c.storagePurgeSig != nil && c.storagePurgeSig.Peek() != req {
+		c.storagePurgeSig.Set(req)
+	}
+	if prev != req {
+		bumpOverlayRev(c.storagePurgeRev)
+	}
+}
+
+// NotifyStoragePurgeUpdated 在异步预览结果回写至当前 StoragePurge 后递增修订号唤醒弹窗内容刷新。
+func (c *ConfirmDialogsUIState) NotifyStoragePurgeUpdated() {
+	if c == nil {
+		return
+	}
+	bumpOverlayRev(c.storagePurgeRev)
+}
+
+// WatchArchivedBatchDeleteCount 响应式订阅并返回当前待确认批量删除的已归档会话数量。
+func (c *ConfirmDialogsUIState) WatchArchivedBatchDeleteCount() int {
+	if c == nil {
+		return 0
+	}
+	_ = c.ensureArchivedBatchDeleteRev().Get()
+	return len(c.ArchivedBatchDeleteIDs)
+}
+
+// SetArchivedBatchDeleteIDs 在主线程更新待批量删除的已归档会话 ID 列表并递增原生修订信号。
+func (c *ConfirmDialogsUIState) SetArchivedBatchDeleteIDs(ids []string) {
+	if c == nil {
+		return
+	}
+	wasEmpty := len(c.ArchivedBatchDeleteIDs) == 0
+	c.ArchivedBatchDeleteIDs = ids
+	if !wasEmpty || len(ids) > 0 {
+		bumpOverlayRev(c.archivedBatchDeleteRev)
+	}
+}
+
+// Reset 原地清空本窗口全部确认弹窗状态，保持底层信号指针稳定，严防结构体值覆写切断订阅。
+func (c *ConfirmDialogsUIState) Reset() {
+	if c == nil {
+		return
+	}
+	c.Revert = nil
+	c.Retry = nil
+	c.Bypass = nil
+	c.bypassConfirmGen = 0
+	c.TerminalClose = nil
+	c.TerminalRename = nil
+	c.SetStoragePurge(nil)
+	c.SetArchivedBatchDeleteIDs(nil)
+	c.FileDelete = nil
+	c.FileConflict = nil
+	c.ModelSwitch = nil
+	c.TargetPaneID = ""
+	c.TargetSessionID = ""
+	c.ForkingSession = false
+}
+
 // WatchModalOverlayVersion 无短路订阅主窗口全部模态遮罩源并返回合成版本号，
 // 专供自绘标题按钮、快捷键门控等追踪闭包使用，严禁在非追踪回调内调用。
 func (a *App) WatchModalOverlayVersion() uint64 {
@@ -411,13 +522,16 @@ func (a *App) WatchModalOverlayVersion() uint64 {
 	h := uint64(14695981039346656037)
 	h = kit.FnvMixBool(h, mainWin.WatchOnboardingOpen())
 	h = kit.FnvMixBool(h, mainWin.Lightbox.WatchOpen())
+	h = kit.FnvMixBool(h, mainWin.Confirms.WatchStorageConfirmOpen())
+	h = kit.FnvMixBool(h, a.Settings.WatchArchivedClearConfirm())
+	h = kit.FnvMixBool(h, a.Settings.WatchStorageDatePickerOpen())
+	h = kit.FnvMixUint64(h, a.Settings.SettingsModels.WatchOverlayRev())
 	h = kit.FnvMixUint64(h, a.UpdRev())
 	if s := mainWin.OverlaySignals(); s != nil {
 		h = kit.FnvMixBool(h, s.CmdKOpen.Get())
 		h = kit.FnvMixBool(h, s.BypassConfirm.Get() != nil)
 		h = kit.FnvMixBool(h, s.RevertConfirm.Get() != nil)
 		h = kit.FnvMixBool(h, s.RetryConfirm.Get() != nil)
-		h = kit.FnvMixBool(h, s.StorageConfirmOpen.Get())
 		h = kit.FnvMixBool(h, s.TerminalCloseConfirm.Get() != nil)
 		h = kit.FnvMixBool(h, s.TerminalRename.Get() != nil)
 		h = kit.FnvMixBool(h, s.FilesConfirmOpen.Get())
@@ -427,7 +541,8 @@ func (a *App) WatchModalOverlayVersion() uint64 {
 	}
 	h = kit.FnvMixUint64(h, mainWin.EnvCard.Version())
 	h = kit.FnvMixUint64(h, a.Signals.Watch(kit.DomainOverlays))
-	h = kit.FnvMixUint64(h, a.Signals.Watch(kit.DomainSettings))
+	h = kit.FnvMixBool(h, a.Settings.WatchOpen())
+	h = kit.FnvMixBool(h, a.Settings.WatchColorPickerKey() != "")
 	h = kit.FnvMixUint64(h, a.Signals.Watch(kit.DomainSidebar))
 	h = kit.FnvMixUint64(h, a.Signals.Watch(kit.DomainPanel))
 	h = kit.FnvMixUint64(h, a.Signals.Watch(kit.DomainPlugins))

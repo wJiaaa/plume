@@ -33,7 +33,7 @@ func (a *view) buildArchivedPage(m locales.Messages) {
 	}
 	querySig := ui.NewSignal(a.app.Settings.ArchivedQuery)
 	firstSync := true
-	ui.Watch(func() uint64 { return a.app.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
+	ui.Watch(a.app.Settings.WatchArchivedRev, func(_, _ uint64) {
 		if firstSync {
 			firstSync = false
 			return
@@ -58,24 +58,26 @@ func (a *view) buildArchivedPage(m locales.Messages) {
 	}
 
 	ui.Show(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
+		_ = a.app.Settings.WatchArchivedRev()
+		_ = a.app.Signals.Watch(kit.DomainSidebar)
 		allCount, _ := a.archivedSessionsCached("", "")
 		return allCount > 0
 	}, func() { a.buildArchivedToolbar(querySig, resolveData, m) })
 
 	ui.Show(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
+		_ = a.app.Settings.WatchArchivedRev()
+		_ = a.app.Signals.Watch(kit.DomainSidebar)
 		return a.app.Settings.ArchivedSelectMode && len(resolveData(false).archived) > 0
 	}, func() { a.buildArchivedBatchBar(resolveData, ap, m) })
 
-	ss := a.app.SettingsSignals()
 	reducedFn := func() bool {
-		_ = ss.ReduceMotion.Get()
+		_ = a.app.Prefs.ReduceMotionMode()
 		return a.app.WatchReduceMotion()
 	}
 
 	groupKeysMemo := ui.NewMemoFunc(func() []string {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
+		_ = a.app.Settings.WatchArchivedRev()
+		_ = a.app.Signals.Watch(kit.DomainSidebar)
 		groups := resolveData(false).groups
 		keys := make([]string, len(groups))
 		for i, g := range groups {
@@ -86,14 +88,15 @@ func (a *view) buildArchivedPage(m locales.Messages) {
 
 	ui.Column().Key("arch-section").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Gap(8)).Children(func() {
 		ui.Text(func() string {
-			_ = a.app.Signals.Watch(kit.DomainSettings)
+			_ = a.app.Settings.WatchArchivedRev()
+			_ = a.app.Signals.Watch(kit.DomainSidebar)
 			return m.SettingsArchivedSectionTitle(len(resolveData(false).archived))
 		}).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(s.Palette.TextMuted), s.Padding(0, 2), s.NoShrink(true))
 
 		ui.Show(func() bool { return len(groupKeysMemo.Get()) == 0 }, func() {
 			ui.Box().Style(s.Width(s.Fill), s.Padding(28, 16), s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(1), ap.card).Children(func() {
 				ui.Text(func() string {
-					_ = a.app.Signals.Watch(kit.DomainSettings)
+					_ = a.app.Settings.WatchArchivedRev()
 					if strings.TrimSpace(querySig.Get()) != "" || a.app.Settings.ArchivedProjectFilter != "" {
 						return m.SettingsArchivedEmptySearch()
 					}
@@ -104,7 +107,7 @@ func (a *view) buildArchivedPage(m locales.Messages) {
 			c := ui.Current()
 			scrollSt := kit.EnsureScroll(&a.app.Settings.ArchivedScroll)
 			sticky := anim.NewTwoLevelStickyController(scrollSt, func() uint64 {
-				return a.app.Signals.Watch(kit.DomainSettings)
+				return kit.FnvMixUint64(a.app.Settings.WatchArchivedRev(), a.app.Signals.Watch(kit.DomainSidebar))
 			})
 			// 因为每个分组需要用 PlumeCollapseDynamic 做连续高度裁切推进下方兄弟分组，
 			// 且外层卡片需要叠加与滚动容器同裁剪盒的贴顶槽，所以用 Column 卡片包住自适应高度的 NativeScroll。
@@ -163,15 +166,14 @@ func (a *view) buildArchivedToolbar(
 			IconSize:    13.5,
 			PadX:        10,
 			OnChange: func(v string) {
-				a.app.Settings.ArchivedQuery = v
-				a.app.Signals.Notify(kit.DomainSettings)
+				a.app.Settings.SetArchivedQuery(v)
 			},
 		}).Style(s.Basis(180), s.MaxWidth(s.Percent(100)))
 
 		setProjectFilter := func(val string) func() {
 			return func() {
 				a.app.Settings.ArchivedProjectFilter = val
-				a.app.Signals.Notify(kit.DomainSettings)
+				a.app.Settings.BumpArchivedRev()
 			}
 		}
 		form.SelectMenu(form.SelectMenuSpec{
@@ -181,7 +183,8 @@ func (a *view) buildArchivedToolbar(
 				Width:  144,
 				Height: 32,
 				Value: func() string {
-					_ = a.app.Signals.Watch(kit.DomainSettings)
+					_ = a.app.Settings.WatchArchivedRev()
+					_ = a.app.Signals.Watch(kit.DomainSidebar)
 					if a.app.Settings.ArchivedProjectFilter == archivedLooseGroupKey {
 						return m.SettingsArchivedLooseGroup()
 					}
@@ -212,12 +215,14 @@ func (a *view) buildArchivedToolbar(
 		})
 
 		ui.Show(func() bool {
-			_ = a.app.Signals.Watch(kit.DomainSettings)
+			_ = a.app.Settings.WatchArchivedRev()
+			_ = a.app.Signals.Watch(kit.DomainSidebar)
 			d := resolveData(false)
 			return len(d.groups) > 0 && !d.forceExpanded
 		}, func() {
 			archivedReactiveBtn("arch-toggle-groups", func() string {
-				_ = a.app.Signals.Watch(kit.DomainSettings)
+				_ = a.app.Settings.WatchArchivedRev()
+				_ = a.app.Signals.Watch(kit.DomainSidebar)
 				if a.anyArchivedGroupCollapsed(resolveData(false).groups) {
 					return m.SettingsArchivedExpandAll()
 				}
@@ -228,16 +233,17 @@ func (a *view) buildArchivedToolbar(
 				for _, g := range groups {
 					a.app.Settings.ArchivedExpandedGroups[g.key] = expand
 				}
-				a.app.Signals.Notify(kit.DomainSettings)
+				a.app.Settings.BumpArchivedRev()
 			})
 		})
 		ui.Show(func() bool {
-			_ = a.app.Signals.Watch(kit.DomainSettings)
+			_ = a.app.Settings.WatchArchivedRev()
+			_ = a.app.Signals.Watch(kit.DomainSidebar)
 			n, _ := a.archivedSessionsCached("", "")
 			return n > 1 || a.app.Settings.ArchivedSelectMode
 		}, func() {
 			archivedReactiveBtn("arch-toggle-select", func() string {
-				_ = a.app.Signals.Watch(kit.DomainSettings)
+				_ = a.app.Settings.WatchArchivedRev()
 				if a.app.Settings.ArchivedSelectMode {
 					return m.SettingsArchivedBatchDone()
 				}
@@ -247,12 +253,11 @@ func (a *view) buildArchivedToolbar(
 				if !a.app.Settings.ArchivedSelectMode {
 					clear(a.app.Settings.ArchivedSelected)
 				}
-				a.app.Signals.Notify(kit.DomainSettings)
+				a.app.Settings.BumpArchivedRev()
 			})
 		})
 		kit.SettingsDangerButton("arch-clear-all", m.SettingsArchivedClearAll(), func() {
-			a.app.Settings.ArchivedClearConfirm = true
-			a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			a.app.Settings.SetArchivedClearConfirm(true)
 		})
 	})
 }
@@ -260,7 +265,8 @@ func (a *view) buildArchivedToolbar(
 func (a *view) buildArchivedBatchBar(resolveData func(bool) archivedViewData, ap archivedPalette, m locales.Messages) {
 	ui.Row().Key("arch-batch-bar").Style(s.Width(s.Fill), s.Wrap(true), s.NoShrink(true), s.Padding(8, 12), s.BorderWidth(1), s.Gap(8), s.Align(s.Center), ap.card).Children(func() {
 		archivedReactiveBtn("arch-sel-all", func() string {
-			_ = a.app.Signals.Watch(kit.DomainSettings)
+			_ = a.app.Settings.WatchArchivedRev()
+			_ = a.app.Signals.Watch(kit.DomainSidebar)
 			archived := resolveData(false).archived
 			if len(a.archivedSelectedIDs(archived)) == len(archived) {
 				return m.SettingsArchivedDeselectAll()
@@ -275,15 +281,17 @@ func (a *view) buildArchivedBatchBar(resolveData func(bool) archivedViewData, ap
 					a.app.Settings.ArchivedSelected[sess.ID] = true
 				}
 			}
-			a.app.Signals.Notify(kit.DomainSettings)
+			a.app.Settings.BumpArchivedRev()
 		})
 		ui.Text(func() string {
-			_ = a.app.Signals.Watch(kit.DomainSettings)
+			_ = a.app.Settings.WatchArchivedRev()
+			_ = a.app.Signals.Watch(kit.DomainSidebar)
 			return m.SettingsArchivedSelectedCount(len(a.archivedSelectedIDs(resolveData(false).archived)))
 		}).Style(s.FontSize(12.5), s.TextColor(s.Palette.TextMuted))
 		ui.Spacer()
 		ui.Show(func() bool {
-			_ = a.app.Signals.Watch(kit.DomainSettings)
+			_ = a.app.Settings.WatchArchivedRev()
+			_ = a.app.Signals.Watch(kit.DomainSidebar)
 			return len(a.archivedSelectedIDs(resolveData(false).archived)) > 0
 		}, func() {
 			kit.SettingsButton("arch-batch-restore", m.SettingsArchivedBatchRestore(), func() {
@@ -294,13 +302,11 @@ func (a *view) buildArchivedBatchBar(resolveData func(bool) archivedViewData, ap
 				}
 				clear(a.app.Settings.ArchivedSelected)
 				a.app.Settings.ArchivedSelectMode = false
-				a.app.Signals.Notify(kit.DomainSettings)
+				a.app.Settings.BumpArchivedRev()
 			})
 			kit.SettingsDangerButton("arch-batch-delete", m.SettingsArchivedBatchDelete(), func() {
 				win := a.app.MainWindow()
-				win.Confirms.ArchivedBatchDeleteIDs = append([]string(nil), a.archivedSelectedIDs(resolveData(true).archived)...)
-				win.SyncConfirmDialogSignals()
-				a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+				win.Confirms.SetArchivedBatchDeleteIDs(append([]string(nil), a.archivedSelectedIDs(resolveData(true).archived)...))
 			})
 		})
 	})

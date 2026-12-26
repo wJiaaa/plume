@@ -219,14 +219,16 @@ func buildMarketAutoUpdateRow(m locales.Messages, st *State, host Host) {
 		}
 		return true
 	}
-	checked := ui.NewSignal(readEnabled())
+	checked := ui.NewSignal(ui.Untrack(readEnabled))
 	firstSync := true
-	ui.Watch(st.pageRev.Get, func(_, _ uint64) {
+	ui.Watch(func() bool {
+		_ = st.pageRev.Get()
+		return readEnabled()
+	}, func(on, _ bool) {
 		if firstSync {
 			firstSync = false
 			return
 		}
-		on := readEnabled()
 		if checked.Peek() != on {
 			checked.Set(on)
 		}

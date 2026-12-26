@@ -165,7 +165,7 @@ func TestAppCloseDrainsWritersAndCancelsViews(t *testing.T) {
 	a.Views["running"] = &state.SessionView{Id: "running", Cancel: func() { viewCanceled.Store(true) }}
 	a.HostRuntime.Upd.Cancel = func() { updCanceled.Store(true) }
 
-	a.Prefs.WideChat = true
+	a.Prefs.SetWideChat(true)
 	a.SavePreferences()
 	if p, err := project.New(projDir, "demo"); err == nil {
 		a.Projects = []project.Project{p}

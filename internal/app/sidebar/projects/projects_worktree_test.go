@@ -35,7 +35,7 @@ func TestWorkspaceBarWorktreeToggleAndDelegation(t *testing.T) {
 			},
 		},
 	}
-	a.Prefs.SelectedProjectID = "p-git"
+	a.Prefs.SetSelectedProjectID("p-git")
 
 	picks := map[string]bool{}
 	activeWorktreeSessions := map[string]bool{}
@@ -92,7 +92,7 @@ func TestWorkspaceBarWorktreeToggleAndDelegation(t *testing.T) {
 	}
 
 	// 2. 切到非 Git 项目应隐藏开关。
-	a.Prefs.SelectedProjectID = "p-plain"
+	a.Prefs.SetSelectedProjectID("p-plain")
 	a.Signals.Notify(kit.DomainComposer)
 	tester.Frame()
 	if err := tester.Click(locales.In("zh-Hans").WtToggleTipOff()); err == nil {
@@ -100,7 +100,7 @@ func TestWorkspaceBarWorktreeToggleAndDelegation(t *testing.T) {
 	}
 
 	// 3. 已有普通会话（无活跃工作树，例如建树失败）应保留分支签并委托 BuildWorktreeComposerBar。
-	a.Prefs.SelectedProjectID = "p-git"
+	a.Prefs.SetSelectedProjectID("p-git")
 	a.CurrentID = "sess-existing"
 	a.Signals.Notify(kit.DomainComposer)
 	tester.Frame()
@@ -159,7 +159,7 @@ func TestWorkspaceBarWorktreeCoordinatorDirectAndDisabledPluginSafeguard(t *test
 			},
 		},
 	}
-	a.Prefs.SelectedProjectID = "p-git"
+	a.Prefs.SetSelectedProjectID("p-git")
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true

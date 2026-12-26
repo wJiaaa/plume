@@ -183,11 +183,7 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 	a.buildCmdKOverlay(win)
 	callOverlay(b.BuildSettingsOverlay)
 	callOverlay(b.BuildPluginNativeOverlays)
-	ui.Show(func() bool {
-		a.app.Signals.Watch(kit.DomainSettings)
-		a.app.Signals.Watch(kit.DomainOverlays)
-		return a.app.Settings.SettingsOpen
-	}, func() {
+	ui.Show(a.app.Settings.WatchOpen, func() {
 		callOverlay(b.BuildSettingsModelsOverlays)
 		callOverlay(b.BuildCommandsSettingsOverlays)
 		callOverlay(b.BuildPersonalizationSettingsOverlays)
@@ -241,13 +237,9 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 	a.showByCond(func() { a.buildRetryConfirmDialog(win) }, func() bool {
 		return a.app.RetryConfirmationInWindow(ovSig.RetryConfirm.Get(), "")
 	})
-	a.showOverlay(a.buildArchivedClearDialog, func() bool {
-		return a.app.Settings.ArchivedClearConfirm
-	}, kit.DomainOverlays, kit.DomainSettings)
+	a.showByCond(a.buildArchivedClearDialog, a.app.Settings.WatchArchivedClearConfirm)
 	if b.BuildStorageAndArchiveConfirmDialogs != nil {
-		a.showByCond(func() { b.BuildStorageAndArchiveConfirmDialogs(win) }, func() bool {
-			return ovSig.StorageConfirmOpen.Get()
-		})
+		a.showByCond(func() { b.BuildStorageAndArchiveConfirmDialogs(win) }, win.Confirms.WatchStorageConfirmOpen)
 	}
 	if b.BuildTerminalCloseConfirmDialog != nil {
 		a.showByCond(func() { b.BuildTerminalCloseConfirmDialog(win) }, func() bool {

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/egoist/mygo/ui"
+
 	deskwin "plume/internal/app/desktop/windows"
 	panelfiles "plume/internal/app/panel/files"
 	panelframe "plume/internal/app/panel/frame"
@@ -109,9 +111,17 @@ func resolveSubagentTabParentSession(a *state.App, ctrl *panelframe.Controller, 
 	if parentSID == "" && a != nil {
 		parentSID = strings.TrimSpace(a.ActiveSessionID())
 	}
-	if a != nil && parentSID != "" && tabKey != "" && a.Prefs.PanelSessions != nil {
-		if saved, ok := a.Prefs.PanelSessions[parentSID]; ok {
-			for _, st := range saved.Tabs {
+	if a != nil && parentSID != "" && tabKey != "" {
+		type savedPanelRes struct {
+			saved state.SavedPanelState
+			ok    bool
+		}
+		res := ui.Untrack(func() savedPanelRes {
+			saved, ok := a.Prefs.PanelSession(parentSID)
+			return savedPanelRes{saved: saved, ok: ok}
+		})
+		if res.ok {
+			for _, st := range res.saved.Tabs {
 				if strings.TrimSpace(st.Key) == tabKey && strings.TrimSpace(st.Title) != "" {
 					savedTitle = strings.TrimSpace(st.Title)
 					break

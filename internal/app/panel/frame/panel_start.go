@@ -33,7 +33,8 @@ func isCoreFlatPanelKind(kind state.PanelTabKind) bool {
 }
 
 func (c *Controller) buildPanelStartPane(ref statewf.PanelTabRef) {
-	c.buildPanelStartPaneScoped(ref, c.currentPanelSessionID(), "", nil)
+	// 上游 buildPanelPane 的 keyFn 已追踪会话与目录切换，此处构建体读取当前会话 ID 显式 Untrack。
+	c.buildPanelStartPaneScoped(ref, ui.Untrack(c.currentPanelSessionID), "", nil)
 }
 
 func (c *Controller) buildPanelStartPaneScoped(
@@ -43,8 +44,16 @@ func (c *Controller) buildPanelStartPaneScoped(
 ) {
 	c.startPane.SyncSession(sid)
 	// 不把整个开始页套进语言 DynamicOn，保证顶部搜索框在语言切换时零重建、不丢焦点与搜索词；
-	// 快捷入口与动态分区通过 DataForLocale 按当前窗口语言实时求值。
-	baseData, host := c.prepareStartPaneView(ref, sid, keyPrefix, onLaunch, locales.In(""))
+	// 快捷入口与动态分区通过 DataForLocale 在响应式键函数内实时求值，首帧基准快照显式 Untrack。
+	type startInitSnap struct {
+		data startpane.ViewData
+		host startpane.Host
+	}
+	initSnap := ui.Untrack(func() startInitSnap {
+		d, h := c.prepareStartPaneView(ref, sid, keyPrefix, onLaunch, locales.In(""))
+		return startInitSnap{data: d, host: h}
+	})
+	baseData, host := initSnap.data, initSnap.host
 	baseData.DataForLocale = func(locale string) startpane.ViewData {
 		d, _ := c.prepareStartPaneView(ref, sid, keyPrefix, onLaunch, locales.In(locale))
 		return d
@@ -86,9 +95,16 @@ func (c *Controller) buildStartPaneOverlays() {
 			return
 		}
 		tab, _ := c.ActiveTab()
-		sid := c.currentPanelSessionID()
-		data, host := c.prepareStartPaneView(tab, sid, "", nil, locales.In(k.locale))
-		startpane.BuildOverlays(&c.startPane, data, host)
+		type startOverlaySnap struct {
+			data startpane.ViewData
+			host startpane.Host
+		}
+		snap := ui.Untrack(func() startOverlaySnap {
+			sid := c.currentPanelSessionID()
+			d, h := c.prepareStartPaneView(tab, sid, "", nil, locales.In(k.locale))
+			return startOverlaySnap{data: d, host: h}
+		})
+		startpane.BuildOverlays(&c.startPane, snap.data, snap.host)
 	})
 }
 
@@ -265,13 +281,13 @@ func (c *Controller) prepareStartPaneView(
 		},
 		ToggleSectionHidden: func(id startpane.SectionID) {
 			next := c.app.Prefs.StartPanePrefs().ToggleSectionHidden(string(id))
-			c.app.Prefs.StartPane = &next
+			c.app.Prefs.SetStartPane(&next)
 			c.app.SavePreferences()
 			c.app.Signals.Notify(kit.DomainPanel)
 		},
 		ShowAllSections: func() {
 			next := c.app.Prefs.StartPanePrefs().ShowAllSections()
-			c.app.Prefs.StartPane = &next
+			c.app.Prefs.SetStartPane(&next)
 			c.app.SavePreferences()
 			c.app.Signals.Notify(kit.DomainPanel)
 		},

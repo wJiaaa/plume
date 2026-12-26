@@ -117,7 +117,7 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &state.App{}
-			a.Prefs.ReduceMotion = "off"
+			a.Prefs.SetReduceMotion("off")
 			h := &Host{
 				SessionActionsHost: SessionActionsHost{
 					ProjectNameForSession: func(session.Summary) string { return "" },
@@ -220,8 +220,7 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			}
 
 			// 4. ReduceMotion="on" 单帧瞬切并停稳零空转。
-			a.Prefs.ReduceMotion = "on"
-			a.SyncSettingsSignals()
+			a.Prefs.SetReduceMotion("on")
 			a.MainWindow().CmdK.Open = false
 			a.Signals.Notify(kit.DomainOverlays)
 			tt.Frame()
@@ -267,7 +266,7 @@ func cmdKColorDiff(a, b color.RGBA) int {
 
 func TestCmdKHoverFollowAndKeyboardLock(t *testing.T) {
 	a := &state.App{}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	win := a.MainWindow()
 	win.CmdK.Open = true
 	win.CmdK.Active = 0
@@ -388,8 +387,8 @@ func TestCmdKHoverFollowAndKeyboardLock(t *testing.T) {
 }
 
 func TestCmdKLeavingUnblocksUnderlyingAndAutoFocus(t *testing.T) {
-	a := &state.App{Prefs: state.DefaultPreferences()}
-	a.Prefs.ReduceMotion = "off"
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a.Prefs.SetReduceMotion("off")
 	win := a.MainWindow()
 	win.CmdK.Open = true
 	win.CmdK.Active = 0

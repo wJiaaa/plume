@@ -210,13 +210,13 @@ func pickDirectAPITurnModel(a *state.App, want string) (state.ComposerModel, boo
 	return state.ComposerModel{}, false
 }
 
-// OnExternalEnginesChanged 在外部 AgentRegistry 目录变更后于主线程重建模型列表并通知插件/设置界面刷新。
+// OnExternalEnginesChanged 在外部 AgentRegistry 目录变更后于主线程重建模型列表并通知插件界面刷新。
 func OnExternalEnginesChanged(a *state.App, h *Host) {
 	if a == nil {
 		return
 	}
 	RebuildModels(a, h)
-	a.Signals.Notify(kit.DomainPlugins, kit.DomainSettings)
+	a.Signals.Notify(kit.DomainPlugins)
 }
 
 // FinishExternalEngineProbe 在主线程收尾单次外部引擎 Force:true 探测，成功时重建模型目录并提示，失败时绝不吞错直接弹错误 Toast。
@@ -230,7 +230,7 @@ func FinishExternalEngineProbe(a *state.App, h *Host, name string, count int, er
 		RebuildModels(a, h)
 		a.PushToast(ui.Toast{Title: locales.SettingsPluginsEngineProbeSuccess(name, count), Type: "success"})
 	}
-	a.Signals.Notify(kit.DomainPlugins, kit.DomainSettings)
+	a.Signals.Notify(kit.DomainPlugins)
 }
 
 // NewExternalEngineProbeAction 构造主线程安全的外部引擎强刷探测（Force:true）回调：

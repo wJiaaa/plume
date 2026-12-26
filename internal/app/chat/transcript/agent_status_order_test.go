@@ -41,7 +41,7 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 
 	makeHarness := func(sid string, tasks []TaskCapsuleItem) (*state.App, *view, *fakeTaskProjectionProvider) {
 		a := newWiringTestApp()
-		a.Prefs.ShowThinking = true
+		a.Prefs.SetShowThinking(true)
 		a.RT = state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()})
 		t.Cleanup(func() { a.RT.Close(time.Second, nil, nil) })
 

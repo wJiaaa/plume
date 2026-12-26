@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"time"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm/catalog"
 )
 
@@ -27,7 +26,7 @@ func (a *view) startModelCatalogSync(ctx context.Context) {
 			}
 			if res.Status == catalog.CatalogUpdated {
 				// 目录换了：设置页的目录状态行与搜索结果要重画。
-				update(func() { a.app.Signals.Notify(kit.DomainSettings) })
+				update(func() { a.app.Settings.SettingsModels.BumpCatalogRev() })
 			}
 			select {
 			case <-ctx.Done():
@@ -46,7 +45,7 @@ func (a *view) updateModelCatalogNow() {
 	}
 	st.UpdatingCatalog = true
 	st.CatalogResult = nil
-	a.app.Signals.Notify(kit.DomainSettings)
+	st.BumpCatalogRev()
 	cacheFile := catalog.CatalogCachePath(a.app.DataDir)
 	client := a.catalogHTTPClient()
 	update := a.app.RT.Dispatch
@@ -56,7 +55,7 @@ func (a *view) updateModelCatalogNow() {
 		update(func() {
 			a.app.Settings.SettingsModels.UpdatingCatalog = false
 			a.app.Settings.SettingsModels.CatalogResult = &res
-			a.app.Signals.Notify(kit.DomainSettings)
+			a.app.Settings.SettingsModels.BumpCatalogRev()
 		})
 	}()
 }

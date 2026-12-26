@@ -67,7 +67,7 @@ func (a *view) buildReplySegmentWithHandoffFor(
 	mountedAtInit bool,
 ) {
 	col := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msg-%d", m.Id))).Style(s.Width(s.Fill))
-	cwd, hideFollowup := a.paneCWD(cp, view), a.shouldHideFollowupFor(view, cp, m)
+	cwd, hideFollowup := a.paneCWD(cp, view), ui.Untrack(func() bool { return a.shouldHideFollowupFor(view, cp, m) })
 	if m.Done && m.Pace == nil {
 		m.RevealedPrefix = max(m.RevealedPrefix, len(m.Text))
 		c := ui.Current()
@@ -131,7 +131,7 @@ func (a *view) buildReplySegmentWithHandoffFor(
 		if done && cp != nil && cp.Child.FilterReplyText != nil && strings.TrimSpace(cp.Child.FilterReplyText(m.Id, isLastAssistantMsg(view, m.Id), raw)) == "" {
 			return "", true, false, true, time.Time{}
 		}
-		cfg := a.app.Prefs.ResolvedStreamText()
+		cfg := ui.Untrack(a.app.Prefs.ResolvedStreamText)
 		// 活流式消息若在首帧挂载前就已进入工具调用或快收尾，先建 StreamPace 避免被当成静态历史短路跳过动画。
 		if m.Pace == nil && !m.Done && raw != "" && !ui.Untrack(isReduced) {
 			m.Pace = &anim.StreamPace{}
@@ -186,9 +186,11 @@ func (a *view) buildReplySegmentWithHandoffFor(
 	}
 	scheduleWake(c.Now(), initWake)
 	ui.Watch(func() uint64 {
-		a.watchDomains(kit.DomainChat, kit.DomainSettings)
+		a.watchDomains(kit.DomainChat)
+		cfg := a.app.Prefs.ResolvedStreamText()
 		flags := kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(0, m.Done), m.RevealGate.FastTail), isReduced())
 		h := kit.FnvMixUint64(kit.FnvMixUint64(flags, uint64(len(m.Text))), uint64(len(m.ToolCalls)))
+		h = kit.FnvMixUint64(kit.FnvMixString(kit.FnvMixString(h, string(cfg.Effect)), string(cfg.ActiveUnit())), uint64(cfg.ActiveSpeed()))
 		if cp != nil && cp.Child.FilterReplyText != nil {
 			h = kit.FnvMixUint64(h, a.app.Signals.Watch(kit.DomainPlugins))
 		}
@@ -347,7 +349,7 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 			s.Gap(4),
 			s.Align(s.Center),
 		).OnHover(headHovered.Set).Children(func() {
-			modelID, modelName := a.app.ResolveMessageModel(cp, view, m)
+			modelID, modelName := a.resolveMessageModelUntracked(cp, view, m)
 			kit.DrawModelBrandMark(paneScopedKey(cp, "think-brand-"+stateKey), modelID, modelName, 20, liveMemo, headHovered, ui.Untrack(readRed))
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
 				Key:        paneScopedKey(cp, "think-hdr-"+stateKey),
@@ -441,7 +443,7 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 							ui.Text(func() string { return readMsgs().ChatThinkingOmitted(tailMemo.Get().omitted) }).Style(s.FontSize(12), s.Italic(true), s.TextColor(palFaint(pal)))
 						})
 						ui.Text(func() string { return tailMemo.Get().shown }).Style(
-							s.FontSize(max(float32(12), a.app.Prefs.FontSizeValue()-1)),
+							s.FontSize(func() float32 { return max(float32(12), a.app.Prefs.FontSizeValue()-1) }),
 							s.LineHeight(1.5),
 							s.TextColor(palFaint(pal)),
 						).Selectable()

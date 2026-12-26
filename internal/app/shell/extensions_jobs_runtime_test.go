@@ -40,8 +40,8 @@ import (
 // 5. CloseExtensionsRuntime 优雅关闭零报错。
 func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
 
@@ -166,12 +166,11 @@ func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 	h.settle()
 
 	// 5. 依次打开设置页全部 2 个内置扩展子页并真渲染。
-	h.app.Settings.SettingsOpen = true
 	for _, sec := range []state.SettingsSectionID{state.SecWebSearch, state.SecMemory} {
-		h.app.Settings.SettingsSection = sec
+		h.app.OpenSettings(sec)
 		h.settle()
 	}
-	h.app.Settings.SettingsOpen = false
+	h.app.CloseSettings()
 	h.settle()
 
 	// 6. 优雅释放扩展全部子系统。
@@ -185,8 +184,8 @@ func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 // 4. 停止会话可取消挂起唤醒并弹提示 Toast，截断会话触发 session.truncated 回调，删除会话终止关联后台状态。
 func TestJobsRuntimeEndToEndWiring(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
 
@@ -233,7 +232,7 @@ func TestJobsRuntimeEndToEndWiring(t *testing.T) {
 	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != state.SecScripts {
 		t.Fatalf("期望打开 SecScripts 设置页，实际 open=%v sec=%v", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection)
 	}
-	h.app.Settings.SettingsOpen = false
+	h.app.CloseSettings()
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -316,7 +315,7 @@ func TestMarketPluginDetailToggleWiring(t *testing.T) {
 	}
 	t.Cleanup(unregV2)
 
-	h.app.SyncSideChatSettingsSignal("", true)
+	h.app.Settings.SetSideChatSettings("", true)
 	h.applyUntil("插件就绪并处于启用态", func() bool {
 		return h.app.actions.IsPluginEnabled(demoID)
 	})
@@ -363,7 +362,7 @@ func TestMarketPluginDetailToggleWiring(t *testing.T) {
 	h.applyUntil("停用后运行时、偏好与侧边聊天信号同步为关闭", func() bool {
 		return !h.app.actions.IsPluginEnabled(demoID) &&
 			!h.app.Prefs.PluginEnabled(demoID, true) &&
-			!h.app.SettingsSignals().SideChatEnabled.Peek()
+			!h.app.Settings.SideChatEnabled()
 	})
 	h.settle()
 
@@ -378,7 +377,7 @@ func TestMarketPluginDetailToggleWiring(t *testing.T) {
 	h.applyUntil("重新启用后运行时、偏好与侧边聊天信号同步为开启", func() bool {
 		return h.app.actions.IsPluginEnabled(demoID) &&
 			h.app.Prefs.PluginEnabled(demoID, false) &&
-			h.app.SettingsSignals().SideChatEnabled.Peek()
+			h.app.Settings.SideChatEnabled()
 	})
 	h.settle()
 

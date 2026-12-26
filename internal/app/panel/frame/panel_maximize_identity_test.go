@@ -24,7 +24,7 @@ func TestPanelMaximizeKeepsShellAndHeader(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "audit-maximize",
-		Prefs:     state.Preferences{PanelWidth: 460},
+		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 460}),
 		Sessions:  []session.Summary{{ID: "audit-maximize", Title: "合成放大核验"}},
 	}
 	h := &Host{PopoutPanelTab: func(int) {}}
@@ -96,7 +96,7 @@ func TestPanelMaximizeSmoothlyReflowsMarkdownWithoutRebuild(t *testing.T) {
 		RT:        rt,
 		DataDir:   dir,
 		CurrentID: "audit-reflow",
-		Prefs:     state.Preferences{PanelWidth: 460},
+		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 460}),
 		Sessions:  []session.Summary{{ID: "audit-reflow", Title: "合成折行"}},
 	}
 	h := &Host{
@@ -200,7 +200,7 @@ func TestPanelMaximizeReflowsLargeSoftWrapCodeEditorLive(t *testing.T) {
 		RT:        rt,
 		DataDir:   dir,
 		CurrentID: "audit-20k-max",
-		Prefs:     state.Preferences{PanelWidth: 500},
+		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 500}),
 		Sessions:  []session.Summary{{ID: "audit-20k-max", Title: "大代码全屏平滑"}},
 	}
 	h := &Host{Preview: &preview.Host{}, PopoutPanelTab: func(int) {}}
@@ -315,7 +315,7 @@ func TestPanelMaximizeAndRestoreKeepsStartPaneCentered(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "audit-start-center",
-		Prefs:     state.Preferences{PanelWidth: 594},
+		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 594}),
 		Sessions:  []session.Summary{{ID: "audit-start-center", Title: "开始页展开居中回归"}},
 	}
 	h := &Host{PopoutPanelTab: func(int) {}}
@@ -414,7 +414,7 @@ func TestTopRowMaximizeKeepsActionButtonsPinned(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "audit-incard-max",
-		Prefs:     state.Preferences{PanelWidth: 420},
+		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 420}),
 		Sessions:  []session.Summary{{ID: "audit-incard-max", Title: "卡片顶栏全屏锚定"}},
 	}
 	h := &Host{PopoutPanelTab: func(int) {}}

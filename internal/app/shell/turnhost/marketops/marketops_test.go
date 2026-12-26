@@ -69,7 +69,8 @@ func TestMarketOpsNotifiesSignalsAndDecodesIcons(t *testing.T) {
 	sigComposer := a.Signals.Signal(kit.DomainComposer)
 	sigPlugins := a.Signals.Signal(kit.DomainPlugins)
 	sigOverlays := a.Signals.Signal(kit.DomainOverlays)
-	sigSettings := a.Signals.Signal(kit.DomainSettings)
+	sigChat := a.Signals.Signal(kit.DomainChat)
+	sigPanel := a.Signals.Signal(kit.DomainPanel)
 	var syncHits int
 	deps := Deps{
 		SyncHubState: func() { syncHits++ },
@@ -149,8 +150,8 @@ func TestMarketOpsNotifiesSignalsAndDecodesIcons(t *testing.T) {
 	if !hasBmp || afterPlugins <= beforePlugins || syncHits <= beforeSync {
 		t.Fatalf("LoadLocalBundleIconsAsync 应解码位图、触发 SyncHubState 并递增信号: hasBmp=%v rev=%d->%d sync=%d->%d", hasBmp, beforePlugins, afterPlugins, beforeSync, syncHits)
 	}
-	if sigSettings.Peek() != 0 {
-		t.Fatalf("市场操作不应触发无关 DomainSettings 广播，got=%d", sigSettings.Peek())
+	if sigChat.Peek() != 0 || sigPanel.Peek() != 0 {
+		t.Fatalf("市场操作不应触发无关 DomainChat/DomainPanel 广播，got chat=%d panel=%d", sigChat.Peek(), sigPanel.Peek())
 	}
 
 	// 4. 仅存在 icon.svg 时应解析写入 IconSVGs 并触发 SyncHubState。

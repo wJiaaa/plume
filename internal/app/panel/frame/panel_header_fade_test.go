@@ -110,7 +110,7 @@ func TestPanelHeaderTabsUseTrueAlphaFadeWithoutWhitePatch(t *testing.T) {
 			a := &state.App{
 				DataDir:   t.TempDir(),
 				CurrentID: "sess-ui16-fade",
-				Prefs:     state.Preferences{PanelWidth: 340},
+				Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 340}),
 				Sessions:  []session.Summary{{ID: "sess-ui16-fade", Title: "UI-16 顶栏羽化"}},
 			}
 			h := &Host{PopoutPanelTab: func(int) {}}
@@ -248,7 +248,7 @@ func TestPanelHeaderTabsKeepStableWidthOnSelection(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-tab-stable-width",
-		Prefs:     state.Preferences{PanelWidth: 620},
+		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 620}),
 		Sessions:  []session.Summary{{ID: "sess-tab-stable-width", Title: "标签宽度稳定"}},
 	}
 	h := &Host{

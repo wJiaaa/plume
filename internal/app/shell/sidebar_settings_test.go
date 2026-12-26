@@ -55,7 +55,7 @@ func TestProjectDefaultCreatedSortEditRenameRemoveArchivesFirst(t *testing.T) {
 	}
 
 	// 启用「归档后收起项目」，归档聊天自动收起项目分组。
-	h.app.Prefs.CollapseProjectOnArchive = true
+	h.app.Prefs.SetCollapseProjectOnArchive(true)
 	ctx := context.Background()
 	s, err := h.store.CreateInProject(ctx, proj.ID, dir)
 	if err != nil {
@@ -147,15 +147,15 @@ func TestSessionMoveKeepsCWDBlocksRunningArchiveKeepsRunningAndDeleteDescendants
 func TestPerSessionModelAndEffortMemoryRetrySwitchConfirmAndCmdKProject(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	origGlobalModel := h.app.Prefs.Model
-	origGlobalEffort := h.app.Prefs.ThinkingEffort
+	origGlobalModel := h.app.Prefs.Model()
+	origGlobalEffort := h.app.Prefs.ThinkingEffort()
 
 	// 空白页临时选模型与思考档位不改写全局默认。
 	h.app.CurrentID = ""
 	chatmodelmenu.ChooseModel(&h.app.App, &h.app.chat.modelmenu, 0)
 	chatmodelmenu.ChooseThinkingEffortForCurrent(&h.app.App, &h.app.chat.modelmenu, llm.ThinkingHigh)
-	if h.app.Prefs.Model != origGlobalModel || h.app.Prefs.ThinkingEffort != origGlobalEffort {
-		t.Fatalf("空白页临时选择不应改写全局默认：model=%q/%q effort=%q/%q", h.app.Prefs.Model, origGlobalModel, h.app.Prefs.ThinkingEffort, origGlobalEffort)
+	if h.app.Prefs.Model() != origGlobalModel || h.app.Prefs.ThinkingEffort() != origGlobalEffort {
+		t.Fatalf("空白页临时选择不应改写全局默认：model=%q/%q effort=%q/%q", h.app.Prefs.Model(), origGlobalModel, h.app.Prefs.ThinkingEffort(), origGlobalEffort)
 	}
 
 	// 按会话独立记忆模型与思考档位，切换会话自动恢复。

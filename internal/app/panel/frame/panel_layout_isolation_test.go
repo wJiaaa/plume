@@ -49,12 +49,12 @@ func TestPanelWidthStrictlyIsolatedPerSessionWithDynamic40PercentDefault(t *test
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-a",
-		Prefs: state.Preferences{
+		Prefs: state.NewPrefsStore(state.Preferences{
 			PanelWidth: 600, // 历史全局值不应干扰独立会话
 			PanelSessions: map[string]state.SavedPanelState{
 				"sess-a": {Open: true, Width: 520},
 			},
-		},
+		}),
 	}
 	h := &Host{}
 	ctrl := NewController(a, h)
@@ -88,8 +88,8 @@ func TestPanelWidthStrictlyIsolatedPerSessionWithDynamic40PercentDefault(t *test
 	if wA2, _, _ := PanelWidthFor(h, winW, sideW, 0); wA2 != 520 {
 		t.Fatalf("切回会话 A 应严格保持 520，实际=%v", wA2)
 	}
-	if a.Prefs.PanelWidth != 600 {
-		t.Fatalf("单屏面板宽度读写不应改写全局 Prefs.PanelWidth，实际=%v", a.Prefs.PanelWidth)
+	if a.Prefs.PanelWidth() != 600 {
+		t.Fatalf("单屏面板宽度读写不应改写全局 Prefs.PanelWidth，实际=%v", a.Prefs.PanelWidth())
 	}
 }
 
@@ -400,7 +400,7 @@ func TestPanelStartPaneMinimalFlatListAndUnifiedShortcuts(t *testing.T) {
 		a := &state.App{
 			DataDir:   t.TempDir(),
 			CurrentID: "sess-start-minimal",
-			Prefs:     state.Preferences{PanelWidth: 360},
+			Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 360}),
 			Sessions:  []session.Summary{{ID: "sess-start-minimal", Title: "开始页测试"}},
 			RT:        &state.Runtime{},
 		}

@@ -106,7 +106,7 @@ func TestBotsGroupSegmentsSpacingHoverAndShots(t *testing.T) {
 
 	at := time.Now().Add(-5 * time.Minute).UnixMilli()
 	failNote := m.BotsFailError("鉴权失败（401）")
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	seedBotsGroupTimelineFile(t, h.app.DataDir, gid, []collabbots.GroupMessage{
 		{Seq: 1, Author: collabbots.AuthorUser, Text: "大家好，打个招呼", At: at},
 		{Seq: 2, Author: foxID, Text: "", At: at + 1000, Round: 1, ReplyTo: 1, By: collabbots.AuthorUser, Status: collabbots.StatusFailed, Reason: "error", Error: "鉴权失败（401）"},
@@ -273,7 +273,7 @@ func TestBotsGroupSegmentsSpacingHoverAndShots(t *testing.T) {
 	}
 
 	// 4. 减少动效时移入/移出首帧直接切换。
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.app.Signals.Notify()
 	h.settle()
 	h.tester.MoveTo(rFail.Center())

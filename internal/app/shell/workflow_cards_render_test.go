@@ -72,7 +72,7 @@ func TestTodoCardChoicesAndAskUserRender(t *testing.T) {
 	}
 
 	// 切换「待办清单位置 = 会话末尾」后，卡片应嵌进消息流末尾（位于回复下方，随对话流向上滚动区定位）。
-	h.app.Prefs.TodoPosition = "transcript"
+	h.app.Prefs.SetTodoPosition("transcript")
 	h.app.Signals.Notify()
 	h.settle()
 	embHead, ok := h.tester.Find("1/2")
@@ -82,7 +82,7 @@ func TestTodoCardChoicesAndAskUserRender(t *testing.T) {
 	if embHead.Y >= dockHead.Y-40 {
 		t.Fatalf("会话末尾模式待办卡片应嵌入消息流正文下方而非停留在底部输入框停靠槽：dock=%+v embedded=%+v", dockHead, embHead)
 	}
-	h.app.Prefs.TodoPosition = ""
+	h.app.Prefs.SetTodoPosition("")
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -503,7 +503,7 @@ func TestAskUserCardElectronParity(t *testing.T) {
 	}
 
 	// 4. DefaultOptionIndex 预选：新挂一张卡不点任何选项，直接按 Enter 接受默认项（兼测深色模式渲染）。
-	h.app.Prefs.Theme = "dark"
+	h.app.Prefs.SetTheme("dark")
 	respCh2 := make(chan workflow.HumanResponse, 1)
 	h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
 		Kind:        statewf.RequestKindQuestion,

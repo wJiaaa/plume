@@ -210,7 +210,7 @@ func TestToolCallDetailHasNoBackgroundFill(t *testing.T) {
 	runCase := func(t *testing.T, themeMode string, dark bool) {
 		h := newHarness(t)
 		applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-		h.app.Prefs.Theme = themeMode
+		h.app.Prefs.SetTheme(themeMode)
 		h.tester.SetDark(dark)
 		h.tester.Resize(1240, 860)
 		h.notifyAll()

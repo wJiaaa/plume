@@ -40,7 +40,7 @@ func assertBoundsSteady(t *testing.T, label string, base, cur ui.Rect, frame int
 func TestInlineRequestCardLayoutSplitMenuAndSteadyBounds(t *testing.T) {
 	sv := makeMultiRoundView("sess-inline-steady", 8, false)
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.CurrentID = sv.Id
 	a.Sessions = []session.Summary{{ID: sv.Id, Title: "内联请求卡稳态校验", CWD: "/tmp/proj"}}
 	a.Views[sv.Id] = sv
@@ -213,7 +213,7 @@ func TestInlineRequestCardLayoutSplitMenuAndSteadyBounds(t *testing.T) {
 func TestInlineRequestAwayPillScrollAndComposerUpFocus(t *testing.T) {
 	sv := makeMultiRoundView("sess-inline-away", 16, false)
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	a.CurrentID = sv.Id
 	a.Sessions = []session.Summary{{ID: sv.Id, Title: "滚离胶囊与键盘聚焦校验", CWD: "/tmp/proj"}}
 	a.Views[sv.Id] = sv

@@ -25,7 +25,7 @@ import (
 func TestDockedTodoLiveProgressAndTranscriptInsertStaysAtEnd(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.Theme = string(mygo.ThemeLight)
+	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
 	h.tester.SetDark(false)
 	h.tester.Resize(1360, 580)
 	h.app.SidebarOpen = true

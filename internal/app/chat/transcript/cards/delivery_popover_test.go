@@ -75,7 +75,7 @@ func seedDeliveryPopoverFixture(t *testing.T) (*state.App, *state.SessionView, s
 		Views:     map[string]*state.SessionView{"sess-pop": view},
 		RT:        &state.Runtime{},
 	}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	a.AgentRuntime.Workflow.FileChanges = mgr
 	a.AgentRuntime.Workflow.EnsureInit()
 	a.Sessions = []session.Summary{{ID: "sess-pop", CWD: ws}}
@@ -359,7 +359,7 @@ func TestDeliveryPopoverRefreshesMountedDiffOnThemeFlip(t *testing.T) {
 		Views:     map[string]*state.SessionView{"sess-diff-theme": view},
 		RT:        &state.Runtime{},
 	}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	a.AgentRuntime.Workflow.FileChanges = mgr
 	a.AgentRuntime.Workflow.EnsureInit()
 	a.Sessions = []session.Summary{{ID: "sess-diff-theme", CWD: ws}}

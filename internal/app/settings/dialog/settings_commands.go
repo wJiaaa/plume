@@ -27,12 +27,12 @@ func (a *view) deactivateCommandsSettings() {
 }
 
 func (a *view) switchSettingsSection(id state.SettingsSectionID) {
-	a.app.Settings.SettingsSection = id
+	a.app.Settings.SetSection(id)
 	if a.app.Settings.SettingsScroll != nil {
 		a.app.Settings.SettingsScroll.ScrollTo(0, 0)
 	}
-	a.app.Settings.ColorPickerKey = ""
-	a.app.Settings.StorageDatePickerOpen = false
+	a.app.Settings.SetColorPickerKey("")
+	a.app.Settings.SetStorageDatePickerOpen(false)
 	if id != state.SecDefaultModels {
 		a.deactivateDefaultModelsSettings()
 	} else {
@@ -53,8 +53,6 @@ func (a *view) switchSettingsSection(id state.SettingsSectionID) {
 	if id == state.SecStorage {
 		storage.RefreshStorageInfo(a.app)
 	}
-	a.app.SyncSettingsSignals()
-	a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 }
 
 func (a *view) openCommandsSettings() {
@@ -137,10 +135,8 @@ func (a *view) buildCommandsSettingsOverlays() {
 		loc string
 	}
 	active := ui.NewMemo(func() overlayKey {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		return overlayKey{
-			on:  a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == state.SecCommands,
+			on:  a.app.Settings.WatchOpen() && a.app.Settings.WatchSection() == state.SecCommands,
 			loc: c.Locale(),
 		}
 	})
@@ -214,7 +210,7 @@ func (a *view) openCommandFile(path string) {
 	var err error
 	if a.app.Host.OpenCommandFileFn != nil {
 		err = a.app.Host.OpenCommandFileFn(path)
-	} else if ed, ok := kit.PreferredEditorFor(a.app.Prefs.PreferredEditor); ok {
+	} else if ed, ok := kit.PreferredEditorFor(ui.Untrack(a.app.Prefs.PreferredEditor)); ok {
 		err = kit.OpenPathInEditor(ed, path, 0)
 	} else {
 		err = a.app.Host.OpenLocalPathChecked(path)

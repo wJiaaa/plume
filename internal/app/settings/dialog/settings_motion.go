@@ -2,8 +2,6 @@
 package dialog
 
 import (
-	"github.com/egoist/mygo/ui"
-
 	motionview "plume/internal/app/settings/dialog/motion"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
@@ -22,71 +20,43 @@ func (a *view) deactivateMotionSettings() {
 }
 
 func (a *view) motionHost() motionview.Host {
+	notifyPopout := func() {
+		a.app.SavePreferences()
+		if a.host != nil && a.host.NotifyPopoutWindows != nil {
+			a.host.NotifyPopoutWindows()
+		}
+	}
 	return motionview.Host{
 		ReadPref: func() prefs.InteractionMotionPref {
 			return a.app.Prefs.ResolvedInteractionMotion()
 		},
 		SavePref: func(pref prefs.InteractionMotionPref) {
 			a.app.Prefs.SetInteractionMotion(pref)
-			a.app.SavePreferences()
-			a.app.SyncSettingsSignals()
-			a.app.Signals.Notify(kit.DomainSettings)
-			if a.host != nil && a.host.NotifyPopoutWindows != nil {
-				a.host.NotifyPopoutWindows()
-			}
+			notifyPopout()
 		},
 		ResetPref: func() {
 			a.app.Prefs.ResetInteractionMotion()
-			a.app.SavePreferences()
-			a.app.SyncSettingsSignals()
-			a.app.Signals.Notify(kit.DomainSettings)
-			if a.host != nil && a.host.NotifyPopoutWindows != nil {
-				a.host.NotifyPopoutWindows()
-			}
+			notifyPopout()
 		},
 		ReadReduceMotion: func() string {
 			return a.app.Prefs.ReduceMotionMode()
 		},
 		SaveReduceMotion: func(mode string) {
-			a.app.Prefs.ReduceMotion = mode
-			a.app.SavePreferences()
-			a.app.SyncSettingsSignals()
-			a.app.Signals.Notify(kit.DomainSettings)
-			if a.host != nil && a.host.NotifyPopoutWindows != nil {
-				a.host.NotifyPopoutWindows()
-			}
+			a.app.Prefs.SetReduceMotion(mode)
+			notifyPopout()
 		},
-		EffectiveReduced: a.app.ReduceMotion,
+		EffectiveReduced: a.app.WatchReduceMotion,
 		ReadSkinView: func() appearance.View {
 			return a.app.Appearance.View
 		},
-		SetDraft: func(draft prefs.MotionDraftSnap) {
-			if ss := a.app.SettingsSignals(); ss != nil && ss.MotionDraft != nil {
-				if ss.MotionDraft.Peek() != draft {
-					ss.MotionDraft.Set(draft)
-				}
-			}
+		WatchSkinRev: func() uint64 {
+			return kit.FnvMixUint64(a.app.Appearance.SkinRev(), a.app.Signals.Watch(kit.DomainPlugins))
 		},
+		SetDraft:  a.app.Settings.SetMotionDraft,
 		PushToast: a.app.PushToast,
 	}
 }
 
 func (a *view) buildMotionSettingsPage(m locales.Messages) {
-	st := a.motionState()
-	host := a.motionHost()
-	first := true
-	ui.Watch(func() [3]uint64 {
-		return [3]uint64{
-			a.app.Signals.Watch(kit.DomainSettings),
-			a.app.Appearance.SkinRev(),
-			a.app.Signals.Watch(kit.DomainPlugins),
-		}
-	}, func(_, _ [3]uint64) {
-		if first {
-			first = false
-			return
-		}
-		st.SyncHost(a.motionHost())
-	})
-	motionview.BuildPage(m, st, host)
+	motionview.BuildPage(m, a.motionState(), a.motionHost())
 }

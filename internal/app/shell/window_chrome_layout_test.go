@@ -259,7 +259,7 @@ func setupChromeHarness(t *testing.T, prof chromeTestProfile) (h *harness, chat1
 	t.Helper()
 	h = newHarness(t)
 	h.app.platformOS = prof.goos
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(prof.bar)
 	h.settle()
@@ -476,9 +476,9 @@ func TestPanelMinWidthHeaderControlsVisibleAndClickable(t *testing.T) {
 			t.Run(prof.name+"/"+page, func(t *testing.T) {
 				h := newHarness(t)
 				h.app.platformOS = prof.goos
-				h.app.Prefs.ReduceMotion = "on"
-				h.app.Prefs.PanelWidth = 10
-				h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{}
+				h.app.Prefs.SetReduceMotion("on")
+				h.app.Prefs.SetPanelWidth(10)
+				h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{})
 				h.tester.SetLocale("zh-Hans")
 				h.tester.SetTitleBar(prof.bar)
 				h.settle()
@@ -488,7 +488,7 @@ func TestPanelMinWidthHeaderControlsVisibleAndClickable(t *testing.T) {
 					s1 := seedTestSession(t, h, "最窄面板顶栏验证", []llm.Message{
 						{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}, Timestamp: time.Now().UnixMilli() - 1000},
 					})
-					h.app.Prefs.PanelSessions[s1.ID] = state.SavedPanelState{Width: 10}
+					h.app.Prefs.SetPanelSession(s1.ID, state.SavedPanelState{Width: 10})
 					h.app.sessions.OpenSession(s1.ID)
 					h.applyUntil("加载会话完成", func() bool {
 						v := h.app.Views[s1.ID]
@@ -500,7 +500,7 @@ func TestPanelMinWidthHeaderControlsVisibleAndClickable(t *testing.T) {
 					const groupName = "最窄面板群"
 					groupID, resolvedDir := seedChromeGroup(t, h, groupName, filepath.Join(t.TempDir(), "narrow-project-dir"))
 					scopeKey := state.PanelScopeKey(botsPageSurface, groupID)
-					h.app.Prefs.PanelSessions[scopeKey] = state.SavedPanelState{Width: 10}
+					h.app.Prefs.SetPanelSession(scopeKey, state.SavedPanelState{Width: 10})
 					h.app.SetGitStatusSnapshot(resolvedDir, gitutil.Status{IsRepo: true, Branch: "main"})
 					h.applyUntil("群出现在侧栏", func() bool {
 						h.tester.Frame()
@@ -624,7 +624,7 @@ func TestScopeSwitcherKeepsNaturalWidthWhenTabsOverflow(t *testing.T) {
 	prof := mainChromeProfiles[0] // mac
 	h := newHarness(t)
 	h.app.platformOS = prof.goos
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(prof.bar)
 	h.tester.Resize(1240, 760)
@@ -651,7 +651,7 @@ func TestScopeSwitcherKeepsNaturalWidthWhenTabsOverflow(t *testing.T) {
 		return ok
 	})
 	// 进入群聊后再写入 PanelSessions，避免 c.layouts[scopeKey].Width 缓存锁定导致后续切换 600 宽不生效。
-	h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{scopeKey: {Width: 420}}
+	h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: 420}})
 
 	measure := func(label string) (switcherW, tabListW float32) {
 		h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainComposer)
@@ -737,7 +737,7 @@ func TestScopeSwitcherKeepsNaturalWidthWhenTabsOverflow(t *testing.T) {
 
 	// 宽度足够同时容纳切换器自然宽与当前标签时（收起侧栏、面板 600 宽），切换器应保持自然宽且当前标签完整。
 	h.app.SidebarOpen = false
-	h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{scopeKey: {Width: 600}}
+	h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: 600}})
 	h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
 	h.settle()
 	if gotWideW, _, _ := panelframe.PanelWidthFor(&h.app.panels.frame, 1240, 0, prof.rightZone); math.Abs(float64(gotWideW-600)) > 0.5 {
@@ -937,7 +937,7 @@ func setupChromeTSXRailHarness(t *testing.T, prof chromeTestProfile, reduceMotio
 	t.Helper()
 	h = newHarness(t)
 	h.app.platformOS = prof.goos
-	h.app.Prefs.ReduceMotion = reduceMotion
+	h.app.Prefs.SetReduceMotion(reduceMotion)
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(prof.bar)
 	h.tester.Resize(1240, 760)
@@ -1266,7 +1266,7 @@ func setupGroupWithLongProjectAnd3Tabs(t *testing.T, prof chromeTestProfile, red
 
 	h = newHarness(t)
 	h.app.platformOS = prof.goos
-	h.app.Prefs.ReduceMotion = reduceMotion
+	h.app.Prefs.SetReduceMotion(reduceMotion)
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(prof.bar)
 	h.tester.Resize(1240, 760)
@@ -1318,7 +1318,7 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 	for _, prof := range profiles {
 		t.Run(prof.name+"/group", func(t *testing.T) {
 			h, _, projName, branch := setupGroupWithLongProjectAnd3Tabs(t, prof, "on")
-			defer func() { h.app.Prefs.ReduceMotion = "on" }()
+			defer func() { h.app.Prefs.SetReduceMotion("on") }()
 
 			// 1. 1240 宽默认 420 面板：先缩切换器至最小（或仅剩够放下完整当前标签的宽度），让当前标签拿到应有宽度。
 			sw, ok := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
@@ -1380,7 +1380,7 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 			}
 			steps = append(steps, 760)
 			for _, w := range steps {
-				h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{scopeKey: {Width: w}}
+				h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: w}})
 				h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
 				h.settle()
 				sCur, okS := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
@@ -1423,7 +1423,7 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 			// 再从 760 拖回 minDragW，验证反向收缩也连续单调无反转。
 			var backSW, backTL []float32
 			for i := len(steps) - 1; i >= 0; i-- {
-				h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{scopeKey: {Width: steps[i]}}
+				h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: steps[i]}})
 				h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
 				h.settle()
 				sCur, _ := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
@@ -1440,7 +1440,7 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 				}
 			}
 			// 复位默认宽与侧栏开。
-			h.app.Prefs.PanelSessions = nil
+			h.app.Prefs.SetPanelSessions(nil)
 			h.app.SidebarOpen = true
 			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
 			h.settle()
@@ -1462,8 +1462,7 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 			// 4. 开合与最大化逐帧检查（windows）：面板滑行单调平滑，切换器与页签区宽度单调无反转、单帧变化不超过面板宽增量。
 			if prof.name == "windows" {
 				h.tester.Resize(1240, 760)
-				h.app.Prefs.ReduceMotion = "off"
-				h.app.SyncSettingsSignals()
+				h.app.Prefs.SetReduceMotion("off")
 				h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
 				h.settle()
 				checkMotion := func(name string, trigger func()) {
@@ -1578,7 +1577,7 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 			if !t.Run("short-fit", func(t *testing.T) {
 				hs := newHarness(t)
 				hs.app.platformOS = prof.goos
-				hs.app.Prefs.ReduceMotion = "off"
+				hs.app.Prefs.SetReduceMotion("off")
 				hs.tester.SetLocale("zh-Hans")
 				hs.tester.SetTitleBar(prof.bar)
 				hs.tester.Resize(1240, 760)
@@ -1707,7 +1706,7 @@ func setupGroupWithShortAndLongTabs(t *testing.T, prof chromeTestProfile, reduce
 
 	h = newHarness(t)
 	h.app.platformOS = prof.goos
-	h.app.Prefs.ReduceMotion = reduceMotion
+	h.app.Prefs.SetReduceMotion(reduceMotion)
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(prof.bar)
 	h.tester.Resize(1240, 760)
@@ -1943,7 +1942,7 @@ func TestWindowResizeDividerMonotonicAllPlatforms(t *testing.T) {
 				return ok
 			})
 			h.setPanelOpen(true)
-			h.app.Prefs.PanelSessions = nil
+			h.app.Prefs.SetPanelSessions(nil)
 			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
 			h.settle()
 
@@ -1995,7 +1994,7 @@ func TestPanelTabClickMinimalScrollAllPlatforms(t *testing.T) {
 		t.Run(prof.name, func(t *testing.T) {
 			h := newHarness(t)
 			h.app.platformOS = prof.goos
-			h.app.Prefs.ReduceMotion = "off"
+			h.app.Prefs.SetReduceMotion("off")
 			h.tester.SetLocale("zh-Hans")
 			h.tester.SetTitleBar(prof.bar)
 			h.tester.Resize(1240, 760)
@@ -2004,10 +2003,10 @@ func TestPanelTabClickMinimalScrollAllPlatforms(t *testing.T) {
 
 			const groupName = "最小滚动群"
 			groupID, resolvedDir := seedChromeGroup(t, h, groupName, filepath.Join(t.TempDir(), "plume-short"))
-			if h.app.Prefs.PanelSessions == nil {
-				h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{}
+			if h.app.Prefs.PanelSessions() == nil {
+				h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{})
 			}
-			h.app.Prefs.PanelSessions[state.PanelScopeKey(botsPageSurface, groupID)] = state.SavedPanelState{Width: 700}
+			h.app.Prefs.SetPanelSession(state.PanelScopeKey(botsPageSurface, groupID), state.SavedPanelState{Width: 700})
 			h.app.SetGitStatusSnapshot(resolvedDir, gitutil.Status{IsRepo: true, Branch: "main"})
 			h.applyUntil("群出现在侧栏", func() bool {
 				h.tester.Frame()
@@ -2170,7 +2169,7 @@ func TestAdaptiveTabLabelAndNoFadeOverlapAllPlatforms(t *testing.T) {
 			refWidths := make([]float32, 3)
 			for i, name := range names {
 				panelframe.SelectPanelTab(&h.app.panels.frame, tabs[i].ID)
-				h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{scopeKey: {Width: 760}}
+				h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: 760}})
 				h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
 				h.settle()
 				tab, ok := h.tester.AccessByRole(ui.RoleTab, name)
@@ -2203,9 +2202,9 @@ func TestAdaptiveTabLabelAndNoFadeOverlapAllPlatforms(t *testing.T) {
 				for i, name := range names {
 					panelframe.SelectPanelTab(&h.app.panels.frame, tabs[i].ID)
 					if wc.width > 0 {
-						h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{scopeKey: {Width: wc.width}}
+						h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: wc.width}})
 					} else {
-						h.app.Prefs.PanelSessions = nil
+						h.app.Prefs.SetPanelSessions(nil)
 					}
 					h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
 					h.settle()
@@ -2248,7 +2247,7 @@ func TestAdaptiveTabLabelAndNoFadeOverlapAllPlatforms(t *testing.T) {
 			steps = append(steps, minNoSideW)
 			var shrinkWs []float32
 			for _, w := range steps {
-				h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{scopeKey: {Width: w}}
+				h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: w}})
 				h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
 				h.settle()
 				tab, ok := h.tester.AccessByRole(ui.RoleTab, names[2])
@@ -2269,7 +2268,7 @@ func TestAdaptiveTabLabelAndNoFadeOverlapAllPlatforms(t *testing.T) {
 			}
 			var growWs []float32
 			for i := len(steps) - 1; i >= 0; i-- {
-				h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{scopeKey: {Width: steps[i]}}
+				h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{scopeKey: {Width: steps[i]}})
 				h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
 				h.settle()
 				tab, ok := h.tester.AccessByRole(ui.RoleTab, names[2])

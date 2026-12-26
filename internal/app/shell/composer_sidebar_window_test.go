@@ -540,7 +540,7 @@ func TestUpdaterOpenAtLoginAndRecentSessionsTray(t *testing.T) {
 	}
 
 	// 2. 常规设置页滚动到底部切换「开机时启动」，联动刷新托盘菜单。
-	h.app.Settings.SettingsSection = state.SecGeneral
+	h.app.OpenSettings(state.SecGeneral)
 	h.notifyAll()
 	h.settle()
 	h.tester.Scroll(ui.Point{X: 600, Y: 400}, 0, 1400)
@@ -584,8 +584,7 @@ func TestSettingsGeneralScrollCachesOpenAtLogin(t *testing.T) {
 	}
 
 	// 进入常规设置页：仅查询一次系统开机启动状态。
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecGeneral
+	h.app.OpenSettings(state.SecGeneral)
 	h.notifyAll()
 	h.settle()
 	if readCalls != 1 {
@@ -617,11 +616,11 @@ func TestSettingsGeneralScrollCachesOpenAtLogin(t *testing.T) {
 	}
 
 	// 离开常规页后（如切到外观页或关闭设置），外部修改了系统登录项，再次进入常规页应重新同步一次。
-	h.app.Settings.SettingsSection = state.SecAppearance
+	h.app.OpenSettings(state.SecAppearance)
 	h.notifyAll()
 	h.settle()
 	loginOn = false
-	h.app.Settings.SettingsSection = state.SecGeneral
+	h.app.OpenSettings(state.SecGeneral)
 	h.notifyAll()
 	h.settle()
 	if readCalls != 2 {
@@ -788,8 +787,7 @@ func TestVirtualizedSecondaryListsRenderAndInteract(t *testing.T) {
 			UpdatedAt:    now - int64(i)*1000,
 		})
 	}
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecArchived
+	h.app.OpenSettings(state.SecArchived)
 	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("未归属项目") {
@@ -804,14 +802,14 @@ func TestVirtualizedSecondaryListsRenderAndInteract(t *testing.T) {
 	}
 	h.tester.Scroll(ui.Point{X: 600, Y: 420}, 0, 240)
 	h.settle()
-	h.app.Settings.ArchivedQuery = "归档会话 79"
+	h.app.Settings.SetArchivedQuery("归档会话 79")
 	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("归档会话 79") {
 		t.Fatalf("归档搜索过滤应命中第 79 条，画面上是 %q", h.tester.Texts())
 	}
-	h.app.Settings.SettingsOpen = false
-	h.app.Settings.ArchivedQuery = ""
+	h.app.CloseSettings()
+	h.app.Settings.SetArchivedQuery("")
 	h.notifyAll()
 
 	// 2. 项目文件树虚拟化：展开目录与滚动正常。

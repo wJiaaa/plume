@@ -65,7 +65,7 @@ func (a *view) buildCmdKOverlayBody(
 	snapMemo := ui.NewMemoFunc(func() cmdKViewSnap {
 		a.app.Signals.Watch(kit.DomainSidebar)
 		a.app.Signals.Watch(kit.DomainPanel)
-		a.app.Signals.Watch(kit.DomainSettings)
+		_ = a.app.Appearance.SkinRev()
 		a.app.Signals.Watch(kit.DomainPlugins)
 		return a.buildCmdKSnap(locales.In(c.Locale()), querySig.Get())
 	}, nil)

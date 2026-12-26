@@ -651,8 +651,7 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 		calls = append(calls, on)
 		h.tester.SetVibrancy(on)
 	}
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecAppearance
+	h.app.OpenSettings(state.SecAppearance)
 	h.app.Signals.Notify()
 	h.settle()
 

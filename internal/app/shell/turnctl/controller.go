@@ -190,7 +190,7 @@ func (t *Controller) ResolveAutoTitleTarget(sessionID, text string, mainModel st
 		}
 	}
 	target := mainModel
-	if prefID := strings.TrimSpace(a.Prefs.TitleModel); prefID != "" {
+	if prefID := strings.TrimSpace(a.Prefs.TitleModel()); prefID != "" {
 		idx := a.ModelIndexByID(prefID)
 		if idx < 0 {
 			log.Printf("plume: configured titleModel %q is unavailable; skipping auto-title without fallback", prefID)

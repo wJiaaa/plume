@@ -135,8 +135,8 @@ func (a *view) buildGitChangesView(tabID int, st *TabState) {
 				return gitChangesToolbarKey{
 					files: len(cache.stagedItems) + len(cache.unstagedItems), added: cache.stagedAdded + cache.unstagedAdded,
 					removed: cache.stagedRemoved + cache.unstagedRemoved, anyExpanded: anyExpandedMemo.Get(),
-					canSplit: canSplitMemo.Get(), split: a.app.Prefs.DiffSplit, wrap: a.app.Prefs.DiffWrapEnabled(),
-					treeView: a.app.Prefs.DiffTreeView, reduced: a.app.ReduceMotion() || pal.Get().Reduced,
+					canSplit: canSplitMemo.Get(), split: a.app.Prefs.DiffSplit(), wrap: a.app.Prefs.DiffWrapEnabled(),
+					treeView: a.app.Prefs.DiffTreeView(), reduced: a.app.ReduceMotion() || pal.Get().Reduced,
 				}
 			})
 			ui.DynamicOn(toolbarKeyMemo.Get, func(tk gitChangesToolbarKey) {
@@ -154,7 +154,7 @@ func (a *view) buildGitChangesView(tabID int, st *TabState) {
 				}, func() {
 					ui.DynamicOn(func() gitChangesListKey {
 						_ = panelRev.Get()
-						return gitChangesListKey{statusRev: st.StatusRev, treeView: a.app.Prefs.DiffTreeView, root: st.Status.Root, loc: c.Locale()}
+						return gitChangesListKey{statusRev: st.StatusRev, treeView: a.app.Prefs.DiffTreeView(), root: st.Status.Root, loc: c.Locale()}
 					}, func(lk gitChangesListKey) {
 						m := locales.In(lk.loc)
 						cache, staged, unstaged := a.ensureGitChangesCache(st)
@@ -291,7 +291,7 @@ func gitChangeDiffItems(changes []gitutil.FileChange, staged bool) (items []gitu
 
 // buildGitDiffToolbar 复用 diffstream.Toolbar 渲染 34px 固定工具栏，并附加树形/平铺切换按钮。
 func (a *view) buildGitDiffToolbar(tabID, files, added, removed int, expanded, canSplit, reduced bool, onToggleAll func()) {
-	wrapEnabled := a.app.Prefs.DiffWrapEnabled()
+	wrapEnabled := ui.Untrack(a.app.Prefs.DiffWrapEnabled)
 	wrapTip := locales.GitDiffWrap
 	if wrapEnabled {
 		wrapTip = locales.GitDiffUnwrap
@@ -303,7 +303,7 @@ func (a *view) buildGitDiffToolbar(tabID, files, added, removed int, expanded, c
 		TotalRemoved:   removed,
 		AnyExpanded:    expanded,
 		CanSplit:       canSplit,
-		Split:          func() bool { return a.app.Prefs.DiffSplit },
+		Split:          a.app.Prefs.DiffSplit,
 		Wrap:           wrapEnabled,
 		Reduced:        reduced,
 		ExpandAllTip:   locales.GitDiffExpandAll,
@@ -313,18 +313,18 @@ func (a *view) buildGitDiffToolbar(tabID, files, added, removed int, expanded, c
 		WrapTip:        wrapTip,
 		OnToggleAll:    onToggleAll,
 		OnSplitChange: func(split bool) {
-			a.app.Prefs.DiffSplit = split
+			a.app.Prefs.SetDiffSplit(split)
 			a.app.SavePreferences()
 			a.app.Signals.Notify(kit.DomainPanel)
 		},
 		OnWrapToggle: func() {
-			a.app.Prefs.DiffWrap = state.BoolPtr(!wrapEnabled)
+			a.app.Prefs.SetDiffWrap(state.BoolPtr(!wrapEnabled))
 			a.app.SavePreferences()
 			a.app.Signals.Notify(kit.DomainPanel)
 		},
 		TailSlot: func() {
 			treeTip, treeIcon := locales.GitDiffTreeView, icons.FolderTree
-			if a.app.Prefs.DiffTreeView {
+			if ui.Untrack(a.app.Prefs.DiffTreeView) {
 				treeTip, treeIcon = locales.GitDiffFlatView, icons.List
 			}
 			action.IconButton(action.IconSpec{
@@ -335,10 +335,10 @@ func (a *view) buildGitDiffToolbar(tabID, files, added, removed int, expanded, c
 				Size:       22,
 				IconSize:   13,
 				Radius:     theme.Reader().Peek().RBtn,
-				Active:     func() bool { return a.app.Prefs.DiffTreeView },
+				Active:     a.app.Prefs.DiffTreeView,
 				ShrinkZero: true,
 				OnClick: func() {
-					a.app.Prefs.DiffTreeView = !a.app.Prefs.DiffTreeView
+					a.app.Prefs.SetDiffTreeView(!a.app.Prefs.DiffTreeView())
 					a.app.SavePreferences()
 					a.app.Signals.Notify(kit.DomainPanel)
 				},
@@ -494,7 +494,7 @@ func (a *view) buildGitChangeSection(spec gitChangeSectionSpec) {
 		})
 	}
 
-	if a.app.Prefs.DiffTreeView {
+	if ui.Untrack(a.app.Prefs.DiffTreeView) {
 		var tree *gitutil.TreeNode
 		if spec.cache != nil {
 			treeSlot := &spec.cache.unstagedTree

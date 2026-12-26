@@ -70,7 +70,7 @@ func TestReplyActionsHoverLastRoundAndMultiVersion(t *testing.T) {
 			Sessions:  []session.Summary{{ID: "sess-hover", CWD: ws}},
 			RT:        &state.Runtime{},
 		}
-		a.Prefs.ReduceMotion = "off"
+		a.Prefs.SetReduceMotion("off")
 		a.AgentRuntime.Workflow.FileChanges = mgr
 		a.AgentRuntime.Workflow.EnsureInit()
 		a.EnsurePanes()
@@ -259,7 +259,7 @@ func TestReplyFooterInlineMetaAndCleanCopyTooltip(t *testing.T) {
 		},
 		RT: &state.Runtime{},
 	}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.EnsurePanes()
 	a.Composer.Panes.Primary.SessionID = "sess-meta-inline"
 

@@ -141,7 +141,7 @@ func (a *view) buildLiveOutputScroll(key string, tc *state.ToolCallEntry, codeFo
 
 func (a *view) buildToolCallDetail(sessionID, itemKey string, tc *state.ToolCallEntry, cwd string) {
 	c, pal := ui.Current(), theme.Reader()
-	codeFont, codeSize := a.app.ResolvedCodeFont(), max(float32(11.5), a.app.Prefs.CodeFontSizeValue()-1)
+	codeFont, codeSize := ui.Untrack(a.app.ResolvedCodeFont), max(float32(11.5), ui.Untrack(a.app.Prefs.CodeFontSizeValue)-1)
 	reduced := a.app.ReduceMotion() || ui.Untrack(theme.ReducedOf(pal))
 	const maxOutputRunes = 20000
 
@@ -166,7 +166,7 @@ func (a *view) buildToolCallDetail(sessionID, itemKey string, tc *state.ToolCall
 		ui.DynamicOn(snapMemo.Get, func(sn toolDetailSnap) {
 			m, lb := locales.In(sn.locale), codeviewLabelsForLocale(sn.locale)
 			curP, rawInput := pal.Peek(), tc.EffectiveInput()
-			codeTheme := chatmd.ReplyMarkdownTheme(a.app, curP).CodeColors
+			codeTheme := ui.Untrack(func() *editor.Theme { return chatmd.ReplyMarkdownTheme(a.app, curP).CodeColors })
 			if sn.hasDiff {
 				a.buildToolDiffCard(itemKey, tc, cwd, codeFont, codeSize, m, pal)
 				return
@@ -239,12 +239,18 @@ func (a *view) buildToolDiffCard(itemKey string, tc *state.ToolCallEntry, cwd, c
 		tc.DiffState.Font = editor.Font{Family: codeFont, Size: codeSize}
 		tc.DiffState.LineHeight = a.app.Prefs.CodeLineHeightValue()
 	}
-	applyDiffTheme(pal.Peek())
+	ui.Untrack(func() struct{} {
+		applyDiffTheme(pal.Peek())
+		return struct{}{}
+	})
 	ds := kit.AcquireDiffState(itemKey, tc.DiffState)
 	if theme.IsBound() {
 		// 因为 StaticReader / ThemedBox 作用域内色板静态不可变，所以通过 theme.WatchOn 跳过无效 Watch 避免 StaticEffects。
 		theme.WatchOn(pal, func(cur, _ theme.Palette) {
-			applyDiffTheme(cur)
+			ui.Untrack(func() struct{} {
+				applyDiffTheme(cur)
+				return struct{}{}
+			})
 			ds.Theme = tc.DiffState.Theme
 			ds.Refresh()
 		})
@@ -304,9 +310,12 @@ func (a *view) tryBuildToolReadCard(
 		return false
 	}
 	curPal := pal.Peek()
-	tc.ReadEdState.Theme = chatmd.PlumeEditorTheme(a.app, curPal, codeview.CardSurface(curPal))
-	tc.ReadEdState.Font = editor.Font{Family: codeFont, Size: codeSize}
-	tc.ReadEdState.LineHeight = a.app.Prefs.CodeLineHeightValue()
+	ui.Untrack(func() struct{} {
+		tc.ReadEdState.Theme = chatmd.PlumeEditorTheme(a.app, curPal, codeview.CardSurface(curPal))
+		tc.ReadEdState.Font = editor.Font{Family: codeFont, Size: codeSize}
+		tc.ReadEdState.LineHeight = a.app.Prefs.CodeLineHeightValue()
+		return struct{}{}
+	})
 
 	const readPreviewLines = 16
 	totalLines := tc.ReadEdState.Buffer.LineCount()
@@ -328,7 +337,7 @@ func (a *view) tryBuildToolReadCard(
 	if theme.IsBound() {
 		// 因为 StaticReader / ThemedBox 作用域内色板静态不可变，所以通过 theme.WatchOn 跳过无效 Watch 避免 StaticEffects。
 		theme.WatchOn(pal, func(cur, _ theme.Palette) {
-			th := chatmd.PlumeEditorTheme(a.app, cur, codeview.CardSurface(cur))
+			th := ui.Untrack(func() *editor.Theme { return chatmd.PlumeEditorTheme(a.app, cur, codeview.CardSurface(cur)) })
 			tc.ReadEdState.Theme = th
 			tc.ReadEdState.Refresh()
 			kit.SyncEditorClones(tc.ReadEdState)
@@ -427,12 +436,14 @@ func (a *view) buildSnippetCodeBox(key, raw string, isShell, softFill bool, maxH
 	c := ui.Current()
 	ui.DynamicOn(c.Locale, func(loc string) {
 		curP := theme.Reader().Peek()
-		codeview.CodeBox(codeview.CodeBoxSpec{
-			Key: key, Raw: raw, IsShell: isShell, IsJSON: !isShell, SoftFill: softFill, MaxHeight: maxH,
-			FontFamily: a.app.ResolvedCodeFont(), FontSize: max(float32(11.5), a.app.Prefs.CodeFontSizeValue()-1),
-			CodeTheme: chatmd.ReplyMarkdownTheme(a.app, curP).CodeColors, Reduced: a.app.ReduceMotion() || curP.Reduced,
-			Labels: codeviewLabelsForLocale(loc),
-		})
+		codeview.CodeBox(ui.Untrack(func() codeview.CodeBoxSpec {
+			return codeview.CodeBoxSpec{
+				Key: key, Raw: raw, IsShell: isShell, IsJSON: !isShell, SoftFill: softFill, MaxHeight: maxH,
+				FontFamily: a.app.ResolvedCodeFont(), FontSize: max(float32(11.5), a.app.Prefs.CodeFontSizeValue()-1),
+				CodeTheme: chatmd.ReplyMarkdownTheme(a.app, curP).CodeColors, Reduced: a.app.ReduceMotion() || curP.Reduced,
+				Labels: codeviewLabelsForLocale(loc),
+			}
+		}))
 	})
 }
 func (a *view) buildCommandCodeBox(key, cmd string, softFill bool) {

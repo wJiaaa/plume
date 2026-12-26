@@ -160,7 +160,7 @@ func TestBotsGroupFinishedRepliesKeepTurnTools(t *testing.T) {
 func dumpBotsLightDark(t *testing.T, h *harness, dir, name string) {
 	t.Helper()
 	setTheme := func(theme string) {
-		h.app.Prefs.Theme = theme
+		h.app.Prefs.SetTheme(theme)
 		h.tester.SetDark(theme == "dark")
 		h.notifyAll()
 		h.settle()

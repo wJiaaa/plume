@@ -41,11 +41,14 @@ func (a *view) environmentProviderCtx(
 		envRt = &win.EnvRuntime
 	}
 	sid := host.SessionID
-	proj := a.app.ProjectForSession(sid)
-	projectID := ""
-	if proj != nil {
-		projectID = proj.ID
-	}
+	// 与 environmentHostFor 一致，上下文仅在 buildFn 快照阶段组装，上游已追踪变更，此处 Untrack 读项目归属。
+	projMeta := ui.Untrack(func() [2]string {
+		if p := a.app.ProjectForSession(sid); p != nil {
+			return [2]string{p.ID, p.Path}
+		}
+		return [2]string{}
+	})
+	projectID := projMeta[0]
 	var (
 		jobs    []bgjobs.JobSnapshot
 		wakes   []wakeups.Entry
@@ -69,8 +72,8 @@ func (a *view) environmentProviderCtx(
 	var importable []corescripts.ProjectScript
 	if includeDetails {
 		projectRoot := host.CWD
-		if proj != nil && strings.TrimSpace(proj.Path) != "" {
-			projectRoot = proj.Path
+		if strings.TrimSpace(projMeta[1]) != "" {
+			projectRoot = projMeta[1]
 		}
 		importable = a.loadCachedImportableScripts(projectRoot, scList)
 	}
@@ -538,7 +541,7 @@ func (a *view) buildEnvironmentCard(sv *state.SessionView, width float32) {
 	}, func(k envOverlayCardKey) {
 		if !k.visible {
 			if !dockSlot && !envState.DockedActive {
-				envState.ResetForSession(sid, a.app.SessionCWD(sid))
+				envState.ResetForSession(sid, ui.Untrack(func() string { return a.app.SessionCWD(sid) }))
 				envState.LastCardHeight = 0
 				envState.OverlayVisible = false
 				envRt.CloseMenus()

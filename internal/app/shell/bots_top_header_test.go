@@ -77,7 +77,7 @@ func TestBotsAndGroupTopHeaderAcrossPlatforms(t *testing.T) {
 		t.Run(prof.name, func(t *testing.T) {
 			h := newHarness(t)
 			h.app.platformOS = prof.goos
-			h.app.Prefs.ReduceMotion = "on"
+			h.app.Prefs.SetReduceMotion("on")
 			h.tester.SetLocale("zh-Hans")
 			h.tester.SetTitleBar(prof.bar)
 			h.tester.Resize(1240, 760)
@@ -262,7 +262,7 @@ func TestBotsGroupNarrowHeaderHidesMembersAndKeepsGear(t *testing.T) {
 	m := locales.In("zh-Hans")
 	h := newHarness(t)
 	h.app.platformOS = "windows"
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(ui.TitleBar{})
 	h.tester.Resize(1240, 760)
@@ -306,7 +306,7 @@ func TestBotsSwitchFrameByFrameNoBlankOrTitleMismatch(t *testing.T) {
 	m := locales.In("zh-Hans")
 	h := newHarness(t)
 	h.app.platformOS = "darwin"
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(mainChromeProfiles[0].bar)
 	h.tester.Resize(1240, 760)
@@ -438,7 +438,7 @@ func TestDumpChrome2MainScreenshots(t *testing.T) {
 	for _, prof := range targetProfiles {
 		h := newHarness(t)
 		h.app.platformOS = prof.goos
-		h.app.Prefs.ReduceMotion = "on"
+		h.app.Prefs.SetReduceMotion("on")
 		h.tester.SetLocale("zh-Hans")
 		h.tester.SetTitleBar(prof.bar)
 		h.tester.Resize(1240, 760)

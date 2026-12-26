@@ -12,7 +12,6 @@ const (
 	DomainChat
 	DomainComposer
 	DomainPanel
-	DomainSettings
 	DomainOverlays
 	DomainPlugins
 	domainCount

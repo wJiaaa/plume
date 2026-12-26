@@ -103,7 +103,7 @@ func (a *view) removeProject(projectID string) {
 	a.archiveProjectSessionsSilent(projectID)
 	name := a.app.Projects[idx].Name
 	a.app.Projects = append(a.app.Projects[:idx], a.app.Projects[idx+1:]...)
-	if a.app.Prefs.SelectedProjectID == projectID {
+	if a.app.Prefs.SelectedProjectID() == projectID {
 		a.app.SelectDraftProject("")
 		a.app.SavePreferences()
 	}
@@ -123,7 +123,7 @@ func (a *view) newChatInProject(projectID string) {
 			sidebarsess.ToggleSectionCollapsed(a.app, secKey)
 		}
 	}
-	changed := a.app.Prefs.SelectedProjectID != projectID
+	changed := a.app.Prefs.SelectedProjectID() != projectID
 	if changed {
 		a.app.SelectDraftProject(projectID)
 		a.app.SavePreferences()
@@ -142,7 +142,7 @@ func (a *view) newChatInProject(projectID string) {
 // selectWorkspaceProject 对齐旧 Plume ProjectPicker：只决定下一段新对话所属的项目，
 // 不改动已有会话的归属（移动已有会话由会话菜单「移到项目」负责）。
 func (a *view) selectWorkspaceProject(projectID string) {
-	if a.app.Prefs.SelectedProjectID != projectID {
+	if a.app.Prefs.SelectedProjectID() != projectID {
 		a.app.SelectDraftProject(projectID)
 		a.app.SavePreferences()
 	} else {
@@ -271,7 +271,7 @@ func (a *view) archiveProjectSessionsSilent(projectID string) int {
 		sidebarsess.SetSessionArchived(a.app, a.host.Sessions, id, true)
 	}
 	count := len(targets)
-	if count > 0 && a.app.Prefs.CollapseProjectOnArchive {
+	if count > 0 && a.app.Prefs.CollapseProjectOnArchive() {
 		secKey := state.ProjectKeyPrefix + projectID
 		if !sidebarsess.IsSectionCollapsed(a.app, secKey) {
 			sidebarsess.ToggleSectionCollapsed(a.app, secKey)
@@ -384,12 +384,16 @@ func (a *view) refreshProjectConfig(cwd string, inRender bool) {
 		cur.HasCfg = true
 		cur.CfgSnapSig = snapSig
 		a.emitProjectConfigNoticeIfChanged(cwd, cfg)
-		if cwd != a.app.CurrentSessionCWD() {
+		curCWD := a.app.CurrentSessionCWD
+		if deferSync {
+			if cwd != ui.Untrack(curCWD) {
+				return
+			}
+			// 因为渲染期同步回落（update == nil）位于 MyGo DynamicOn 反应体内，直接写信号会触发 OwnedWrites，所以延后到帧外 UI 队列同步模型与思考档位。
+			ui.Current().Post(a.app.SyncSessionModelAndEffortOnSwitch)
 			return
 		}
-		// 因为渲染期同步回落（update == nil）位于 MyGo DynamicOn 反应体内，直接写信号会触发 OwnedWrites，所以延后到帧外 UI 队列同步模型与思考档位。
-		if deferSync {
-			ui.Current().Post(a.app.SyncSessionModelAndEffortOnSwitch)
+		if cwd != curCWD() {
 			return
 		}
 		a.app.SyncSessionModelAndEffortOnSwitch()

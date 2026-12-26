@@ -90,7 +90,7 @@ func collectBuiltinSlotCatalog(pluginRT *pluginruntime.Runtime) []pluginui.Exter
 func newBuiltinPluginsHarness(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	t.Helper()
 	h := newHarness(t)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 
 	pluginRT := pluginruntime.NewWithOptions(h.app.DataDir, h.app.RT.Dispatch, func(string) bool { return true })
 	t.Cleanup(func() {

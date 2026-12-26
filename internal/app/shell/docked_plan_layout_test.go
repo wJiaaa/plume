@@ -176,8 +176,8 @@ func seedMultiRoundPlanSession(t *testing.T, h *harness) (*session.Summary, *sta
 
 func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 	h := newSplitE2EHarness(t)
-	h.app.Prefs.WideChat = false
-	h.app.Prefs.Theme = "light"
+	h.app.Prefs.SetWideChat(false)
+	h.app.Prefs.SetTheme("light")
 	h.tester.Resize(1440, 1080)
 	h.settle()
 
@@ -269,11 +269,11 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 
 	// 导出浅/深双主题 2× 默认态整屏截图（默认收起态停靠计划卡 + 7 只正文单行 + 双回合正确顺序 + 0px 压盖）。
 	dumpLayoutRetinaPNG(t, h, dumpDir, "light-collapsed.png")
-	h.app.Prefs.Theme = "dark"
+	h.app.Prefs.SetTheme("dark")
 	h.app.Signals.Notify()
 	h.settle()
 	dumpLayoutRetinaPNG(t, h, dumpDir, "dark-collapsed.png")
-	h.app.Prefs.Theme = "light"
+	h.app.Prefs.SetTheme("light")
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -326,7 +326,7 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 	}
 
 	dumpLayoutRetinaPNG(t, h, dumpDir, "light-plan-expanded-and-streaming.png")
-	h.app.Prefs.Theme = "dark"
+	h.app.Prefs.SetTheme("dark")
 	h.app.Signals.Notify()
 	h.tester.Advance(160 * time.Millisecond)
 	h.tester.Frame()
@@ -334,7 +334,7 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 
 	// 6. 验证关闭右侧面板并缩窄至 920px 时计划卡依然稳居输入框正上方且与底部活跃胶囊零压盖。
 	h.setPanelOpen(false)
-	h.app.Prefs.Theme = "light"
+	h.app.Prefs.SetTheme("light")
 	h.tester.Resize(920, 1080)
 	h.app.Signals.Notify()
 	h.settle()
@@ -361,8 +361,8 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 	view.Cancel = nil
 	view.Messages[len(view.Messages)-1].Done = true
 	h.setPanelOpen(false)
-	h.app.Prefs.Theme = "light"
-	h.app.Prefs.WideChat = true
+	h.app.Prefs.SetTheme("light")
+	h.app.Prefs.SetWideChat(true)
 	h.app.Signals.Notify()
 	h.settle()
 	wideCompRect := h.app.ActivePane().Composer.ComposerHandle.Bounds()
@@ -415,10 +415,10 @@ func TestOverviewCardAndWideTaskPlanFullInteractionAnd2xVisuals(t *testing.T) {
 				h.tester.SetScale(2)
 			}
 			h.app.SidebarOpen = true
-			h.app.Prefs.SidebarWidth = 220
-			h.app.Prefs.AutoTitle = state.BoolPtr(false)
-			h.app.Prefs.ReduceMotion = "on"
-			h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
+			h.app.Prefs.SetSidebarWidth(220)
+			h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+			h.app.Prefs.SetReduceMotion("on")
+			h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 			appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, tc.theme)
 			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 

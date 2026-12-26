@@ -333,10 +333,6 @@ func (w *WindowScope) workflowRevertModalHash() uint64 {
 	return h
 }
 
-func (w *WindowScope) storageConfirmOpen() bool {
-	return w != nil && (w.Confirms.StoragePurge != nil || len(w.Confirms.ArchivedBatchDeleteIDs) > 0)
-}
-
 func (w *WindowScope) filesConfirmOpen() bool {
 	return w != nil && ((w.Confirms.FileDelete != nil && len(w.Confirms.FileDelete.Paths) > 0) ||
 		w.Confirms.FileConflict != nil)
@@ -370,7 +366,6 @@ func (w *WindowScope) OverlaySignals() *OverlayReactiveSignals {
 		BypassConfirm:        ui.NewSignal(cf.Bypass),
 		RevertConfirm:        ui.NewSignal(cf.Revert),
 		RetryConfirm:         ui.NewSignal(cf.Retry),
-		StorageConfirmOpen:   ui.NewSignal(w.storageConfirmOpen()),
 		TerminalCloseConfirm: ui.NewSignal(cf.TerminalClose),
 		TerminalRename:       ui.NewSignal(cf.TerminalRename),
 		FilesConfirmOpen:     ui.NewSignal(w.filesConfirmOpen()),
@@ -439,7 +434,6 @@ func (w *WindowScope) SyncConfirmDialogSignals() {
 	syncOverlaySignal(s.BypassConfirm, cf.Bypass)
 	syncOverlaySignal(s.RevertConfirm, cf.Revert)
 	syncOverlaySignal(s.RetryConfirm, cf.Retry)
-	syncOverlaySignal(s.StorageConfirmOpen, w.storageConfirmOpen())
 	syncOverlaySignal(s.TerminalCloseConfirm, cf.TerminalClose)
 	syncOverlaySignal(s.TerminalRename, cf.TerminalRename)
 	syncOverlaySignal(s.FilesConfirmOpen, w.filesConfirmOpen())
@@ -509,13 +503,12 @@ func (w *WindowScope) watchOverlaysDomainBridge() {
 	_ = w.OverlaySignals()
 	a := w.app
 	firstSync := true
-	ui.Watch(func() [3]uint64 {
-		return [3]uint64{
+	ui.Watch(func() [2]uint64 {
+		return [2]uint64{
 			a.Signals.Watch(kit.DomainOverlays),
-			a.Signals.Watch(kit.DomainSettings),
 			a.Signals.Watch(kit.DomainPanel),
 		}
-	}, func(_, _ [3]uint64) {
+	}, func(_, _ [2]uint64) {
 		// 因为 ui.Watch 挂载时同步执行 apply，初值已由 OverlaySignals 创建，所以跳过首帧写入。
 		if firstSync {
 			firstSync = false

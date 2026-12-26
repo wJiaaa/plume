@@ -45,10 +45,10 @@ func NewCapextDeps(a *state.App, h *Host) *capextappearance.Deps {
 			var snap capextappearance.HostPrefsSnapshot
 			_ = runOnUI(func() error {
 				snap = capextappearance.HostPrefsSnapshot{
-					ThemeSource:    a.Prefs.Theme,
+					ThemeSource:    a.Prefs.Theme(),
 					ResolvedDark:   EffectiveDarkTarget(a, h),
 					GlobalBackdrop: resolveGlobalBackgroundConfig(a),
-					Grain:          a.Prefs.Grain,
+					Grain:          a.Prefs.Grain(),
 				}
 				return nil
 			})
@@ -62,31 +62,31 @@ func NewCapextDeps(a *state.App, h *Host) *capextappearance.Deps {
 				}
 				onNew := bg.OnNewChat
 				inChat := bg.InChat
-				a.Prefs.ChatBackground = &state.ChatBackgroundPrefs{
+				a.Prefs.SetChatBackground(&state.ChatBackgroundPrefs{
 					File:      bg.File,
 					Fit:       string(background.NormalizeFit(bg.Fit)),
 					Strength:  background.NormalizeStrength(bg.Strength),
 					Effect:    string(background.NormalizeEffect(bg.Effect)),
 					OnNewChat: &onNew,
 					InChat:    &inChat,
-				}
+				})
 				ClearBackdropCache(h)
 				a.SavePreferences()
 				a.Appearance.BumpBackdrop()
 				notifyPopout(h)
 				h.NotifyThumbReady()
-				a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+				a.Signals.Notify(kit.DomainOverlays)
 				PruneOrphanBackdrops(a)
 				return nil
 			})
 		},
 		SetGrain: func(grain string) error {
 			return runOnUI(func() error {
-				a.Prefs.Grain = strings.TrimSpace(grain)
+				a.Prefs.SetGrain(strings.TrimSpace(grain))
 				a.SavePreferences()
 				a.Appearance.BumpBackdrop()
 				notifyPopout(h)
-				a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+				a.Signals.Notify(kit.DomainOverlays)
 				return nil
 			})
 		},

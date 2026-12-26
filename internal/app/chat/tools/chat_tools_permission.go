@@ -66,7 +66,7 @@ func (a *view) buildPermissionTriggerFor(iconOnly bool, cp *state.ChatPane) {
 	ps := win.EnsurePane(cp)
 	paneSig := ps.PaneSignals()
 	snapMemo := ui.NewMemo(func() permSnap {
-		_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainSettings)
+		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		_, _ = a.app.Signals.Watch(kit.DomainChat), a.app.Signals.Watch(kit.DomainComposer)
 		sid := a.paneSessionID(cp)
 		eff, tightened, _ := a.effectivePermissionForSession(sid)
@@ -204,11 +204,22 @@ func (a *view) buildPermissionMenuFor(win *state.WindowScope, ps *state.PaneScop
 			}
 			ps.SyncPermSignals()
 		}
-		eff, tightened, warnings := a.effectivePermissionForSession(sid)
-		selectedSessionMode := a.sessionPermEntry(sid).Choice
-		if selectedSessionMode == "" {
-			selectedSessionMode = eff
+		readPerm := func() (eff, selected agent.PermissionMode, tightened bool, warnings []string) {
+			eff, tightened, warnings = a.effectivePermissionForSession(sid)
+			selected = a.sessionPermEntry(sid).Choice
+			if selected == "" {
+				selected = eff
+			}
+			return eff, selected, tightened, warnings
 		}
+		type permInitSnap struct {
+			tightened bool
+			warnings  []string
+		}
+		initPerm := ui.Untrack(func() permInitSnap {
+			_, _, t, w := readPerm()
+			return permInitSnap{tightened: t, warnings: w}
+		})
 		opts := []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionBypass}
 		anchorBtn := ps.AnchorButtonHandle(func(cp *state.ChatPane) ui.Element { return cp.PermBtnHandle })
 		overlay.Popover(overlay.PopoverSpec{
@@ -218,7 +229,7 @@ func (a *view) buildPermissionMenuFor(win *state.WindowScope, ps *state.PaneScop
 			Body: func(_ ui.Element) {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 					overlay.MenuSection("", locales.PermSectionTitle, 4)
-					if tightened {
+					if initPerm.tightened {
 						ui.Row().Style(
 							s.Width(s.Fill), s.Padding(6, 10), s.Gap(6), s.Align(s.Start),
 							s.Radius(overlay.PopoverRowRadius()),
@@ -227,6 +238,7 @@ func (a *view) buildPermissionMenuFor(win *state.WindowScope, ps *state.PaneScop
 							ui.Icon(icons.FolderLock).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 							ui.Text(func() string {
 								m := locales.In(c.Locale())
+								eff, _, _, _ := readPerm()
 								return m.PermProjectConstraintNote(PermissionModeLabelFor(m, eff))
 							}).Style(s.FontSize(12), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
 						})
@@ -238,16 +250,19 @@ func (a *view) buildPermissionMenuFor(win *state.WindowScope, ps *state.PaneScop
 							Title:             func() string { return PermissionModeLabelFor(locales.In(c.Locale()), mode) },
 							Subtitle:          func() string { return permissionModeDescFor(locales.In(c.Locale()), mode) },
 							MultilineSubtitle: true, TitleSize: 13.5, ReserveCheckSlot: true, Danger: mode == agent.PermissionBypass,
-							Selected: func() bool { return mode == selectedSessionMode },
+							Selected: func() bool {
+								_, sel, _, _ := readPerm()
+								return mode == sel
+							},
 							OnClick: func() {
 								closeMenu()
 								a.requestSessionPermissionChangeFor(win, ps.PaneID, sid, mode)
 							},
 						})
 					}
-					if len(warnings) > 0 {
+					if len(initPerm.warnings) > 0 {
 						ui.Column().Style(s.Width(s.Fill), s.Padding(6, 10, 4, 10), s.Gap(2), s.BorderWidth(1, 0, 0, 0), s.BorderColor(palLineSoft(pal))).Children(func() {
-							ui.Text(warnings[0]).Style(s.FontSize(11.5), s.TextColor(s.Palette.Warning))
+							ui.Text(initPerm.warnings[0]).Style(s.FontSize(11.5), s.TextColor(s.Palette.Warning))
 						})
 					}
 				})
@@ -327,7 +342,7 @@ func (a *view) applySessionPermission(sid string, choice agent.PermissionMode) {
 	if cwd := a.app.SessionCWD(sid); cwd != "" && a.host.RefreshProjectConfigFor != nil {
 		a.host.RefreshProjectConfigFor(cwd)
 	}
-	a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays, kit.DomainComposer)
+	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
 }
 
 func (a *view) applyDefaultPermission(mode agent.PermissionMode) {
@@ -336,14 +351,14 @@ func (a *view) applyDefaultPermission(mode agent.PermissionMode) {
 		a.host.SetDefaultPermission(mode)
 		return
 	}
-	a.app.Prefs.PermissionMode = string(mode)
+	a.app.Prefs.SetPermissionMode(string(mode))
 	a.app.SavePreferences()
 	if sid := a.app.ActiveSessionID(); sid != "" {
 		if cwd := a.app.SessionCWD(sid); cwd != "" && a.host.RefreshProjectConfigFor != nil {
 			a.host.RefreshProjectConfigFor(cwd)
 		}
 	}
-	a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays, kit.DomainComposer)
+	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
 }
 
 func (a *view) sessionPermEntry(sid string) statewf.SessionPermEntry {

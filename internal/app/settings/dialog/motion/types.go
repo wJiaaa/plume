@@ -30,6 +30,7 @@ type Host struct {
 	SaveReduceMotion func(string)
 	EffectiveReduced func() bool
 	ReadSkinView     func() appearance.View
+	WatchSkinRev     func() uint64 // 可选响应式皮肤/插件修订号读取器，外部换肤或插件更新时驱动本页热刷新
 	SetDraft         func(prefs.MotionDraftSnap)
 	PushToast        func(ui.Toast)
 }
@@ -100,16 +101,16 @@ func (st *State) readReduceMode() string {
 
 func (st *State) mount(host Host) uint64 {
 	st.host = host
-	pref := st.readPref()
+	pref := ui.Untrack(st.readPref)
 	snap := pref.Snapshot()
-	red := st.readEffectiveReduced()
+	red := ui.Untrack(st.readEffectiveReduced)
 	prof, meta := prefs.ResolveMotionSnapshot(snap, st.readSkinView(), red)
 
 	if st.prefSig == nil {
 		st.prefSig = ui.NewSignal(snap)
 		st.paramsSig = ui.NewSignal(meta.Params)
 		st.previewProfSig = ui.NewSignal(prof)
-		st.reduceModeSig = ui.NewSignal(st.readReduceMode())
+		st.reduceModeSig = ui.NewSignal(ui.Untrack(st.readReduceMode))
 		st.reducedSig = ui.NewSignal(red)
 		st.skinRevSig = ui.NewSignal(uint64(0))
 		st.resetGenSig = ui.NewSignal(uint64(0))
@@ -126,6 +127,65 @@ func (st *State) mount(host Host) uint64 {
 		st.hasSavedSnap = true
 		st.pendingSave = false
 	}
+
+	// 直接响应式订阅 Host 偏好、减少动态与皮肤修订号，外部重置/换肤热刷新且拖动草稿期不覆盖调参。
+	type motionHostSyncKey struct {
+		snap    prefs.MotionSnapshot
+		mode    string
+		reduced bool
+		skinRev uint64
+		reset   uint64
+	}
+	firstHostSync := true
+	ui.Watch(func() motionHostSyncKey {
+		var skinRev uint64
+		if st.host.WatchSkinRev != nil {
+			skinRev = st.host.WatchSkinRev()
+		}
+		return motionHostSyncKey{
+			snap:    st.readPref().Snapshot(),
+			mode:    st.readReduceMode(),
+			reduced: st.readEffectiveReduced(),
+			skinRev: skinRev,
+			reset:   st.resetGenSig.Get(),
+		}
+	}, func(next, prev motionHostSyncKey) {
+		if firstHostSync {
+			firstHostSync = false
+			return
+		}
+		if st.prefSig == nil {
+			return
+		}
+		if st.reduceModeSig != nil && st.reduceModeSig.Peek() != next.mode {
+			st.reduceModeSig.Set(next.mode)
+		}
+		if st.reducedSig != nil && st.reducedSig.Peek() != next.reduced {
+			st.reducedSig.Set(next.reduced)
+		}
+		if next.skinRev != prev.skinRev && st.skinRevSig != nil {
+			st.skinRevSig.Set(st.skinRevSig.Peek() + 1)
+		}
+		if st.pendingSave {
+			// 拖动草稿期仅刷新减少动态效果对预览 Profile 的约束，不覆盖进行中的调参。
+			if nextProf := motion.Resolve(st.paramsSig.Peek(), next.reduced); st.previewProfSig.Peek() != nextProf {
+				st.previewProfSig.Set(nextProf)
+			}
+			return
+		}
+		st.lastSavedSnap = next.snap
+		st.hasSavedSnap = true
+		nextProf, nextMeta := prefs.ResolveMotionSnapshot(next.snap, st.readSkinView(), next.reduced)
+		if st.prefSig.Peek() != next.snap {
+			st.prefSig.Set(next.snap)
+		}
+		if st.paramsSig.Peek() != nextMeta.Params {
+			st.paramsSig.Set(nextMeta.Params)
+		}
+		if st.previewProfSig.Peek() != nextProf {
+			st.previewProfSig.Set(nextProf)
+		}
+	})
 
 	st.activeViews++
 	st.mountGen++
@@ -155,47 +215,6 @@ func (st *State) mount(host Host) uint64 {
 		}
 	})
 	return gen
-}
-
-// SyncHost 在外部偏好、系统减少动态或皮肤插件变更时同步最新状态（拖动草稿期不覆盖用户进行中的调参）。
-func (st *State) SyncHost(host Host) {
-	if st == nil {
-		return
-	}
-	st.host = host
-	if st.prefSig == nil {
-		return
-	}
-	red := st.readEffectiveReduced()
-	mode := st.readReduceMode()
-	if st.reduceModeSig != nil && st.reduceModeSig.Peek() != mode {
-		st.reduceModeSig.Set(mode)
-	}
-	if st.reducedSig != nil && st.reducedSig.Peek() != red {
-		st.reducedSig.Set(red)
-	}
-	if st.skinRevSig != nil {
-		st.skinRevSig.Set(st.skinRevSig.Peek() + 1)
-	}
-	if st.pendingSave {
-		// 拖动草稿期仅刷新减少动态效果对预览 Profile 的约束。
-		st.previewProfSig.Set(motion.Resolve(st.paramsSig.Peek(), red))
-		return
-	}
-	pref := st.readPref()
-	snap := pref.Snapshot()
-	st.lastSavedSnap = snap
-	st.hasSavedSnap = true
-	prof, meta := prefs.ResolveMotionSnapshot(snap, st.readSkinView(), red)
-	if st.prefSig.Peek() != snap {
-		st.prefSig.Set(snap)
-	}
-	if st.paramsSig.Peek() != meta.Params {
-		st.paramsSig.Set(meta.Params)
-	}
-	if st.previewProfSig.Peek() != prof {
-		st.previewProfSig.Set(prof)
-	}
 }
 
 // FlushPendingSave 在离页、关窗或切换方案前立即收束未落盘的拖动草稿，确保不丢最后一次修改。
@@ -361,7 +380,7 @@ func (st *State) PreviewParam(mutate func(*motion.Parameters)) {
 	st.pendingPref = cur
 	st.prefSig.Set(cur.Snapshot())
 	st.paramsSig.Set(nextParams)
-	st.previewProfSig.Set(motion.Resolve(nextParams, st.readEffectiveReduced()))
+	st.previewProfSig.Set(motion.Resolve(nextParams, ui.Untrack(st.readEffectiveReduced)))
 	st.setHostDraft(nextParams)
 }
 
@@ -392,7 +411,7 @@ func (st *State) SetReduceMotion(mode string) {
 	if st.host.SaveReduceMotion != nil {
 		st.host.SaveReduceMotion(mode)
 	}
-	red := st.readEffectiveReduced()
+	red := ui.Untrack(st.readEffectiveReduced)
 	if st.reduceModeSig != nil {
 		st.reduceModeSig.Set(mode)
 	}
@@ -419,7 +438,7 @@ func (st *State) ResetAll(m locales.Messages) {
 	snap := def.Snapshot()
 	st.lastSavedSnap = snap
 	st.hasSavedSnap = true
-	prof, meta := prefs.ResolveMotionSnapshot(snap, st.readSkinView(), st.readEffectiveReduced())
+	prof, meta := prefs.ResolveMotionSnapshot(snap, st.readSkinView(), ui.Untrack(st.readEffectiveReduced))
 	st.prefSig.Set(snap)
 	st.paramsSig.Set(meta.Params)
 	st.previewProfSig.Set(prof)
@@ -441,7 +460,7 @@ func (st *State) commitPreference(pref prefs.InteractionMotionPref, demo bool) {
 	st.lastSavedSnap = snap
 	st.hasSavedSnap = true
 
-	prof, meta := prefs.ResolveMotionSnapshot(snap, st.readSkinView(), st.readEffectiveReduced())
+	prof, meta := prefs.ResolveMotionSnapshot(snap, st.readSkinView(), ui.Untrack(st.readEffectiveReduced))
 	st.prefSig.Set(snap)
 	st.paramsSig.Set(meta.Params)
 	st.previewProfSig.Set(prof)

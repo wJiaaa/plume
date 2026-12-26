@@ -45,7 +45,7 @@ func TestExternalPluginCanRegisterMagpieIDAndSetDefaultModelChecked(t *testing.T
 
 	a := &state.App{
 		DataDir:          t.TempDir(),
-		Prefs:            state.Preferences{Model: "openai/gpt-5", ThinkingEffort: string(llm.ThinkingHigh)},
+		Prefs:            state.NewPrefsStore(state.Preferences{Model: "openai/gpt-5", ThinkingEffort: string(llm.ThinkingHigh)}),
 		ProviderRegistry: reg,
 		Providers: []llm.ProviderConfig{{
 			ID:      "openai",
@@ -81,15 +81,15 @@ func TestExternalPluginCanRegisterMagpieIDAndSetDefaultModelChecked(t *testing.T
 	if wantSlider <= 0 {
 		t.Fatalf("预置高思考档位应映射到非零滑杆位置：got=%v", wantSlider)
 	}
-	if a.Prefs.Model != "magpie/claude-sonnet" || a.ModelIdx != wantIdx || ps.ThinkingSliderVal != wantSlider {
+	if a.Prefs.Model() != "magpie/claude-sonnet" || a.ModelIdx != wantIdx || ps.ThinkingSliderVal != wantSlider {
 		t.Fatalf("切换默认模型后会话模型下标与思考档位未同步：model=%q idx=%d(want=%d) slider=%v(want=%v)",
-			a.Prefs.Model, a.ModelIdx, wantIdx, ps.ThinkingSliderVal, wantSlider)
+			a.Prefs.Model(), a.ModelIdx, wantIdx, ps.ThinkingSliderVal, wantSlider)
 	}
 	if err := setproviders.SetDefaultModelChecked(a, h, "magpie/nonexistent"); err == nil {
 		t.Fatal("SetDefaultModelChecked 对不存在的模型必须返回错误")
 	}
-	if a.Prefs.Model != "magpie/claude-sonnet" {
-		t.Fatalf("非法切换失败后原默认模型不应被修改：got=%q", a.Prefs.Model)
+	if a.Prefs.Model() != "magpie/claude-sonnet" {
+		t.Fatalf("非法切换失败后原默认模型不应被修改：got=%q", a.Prefs.Model())
 	}
 }
 
@@ -102,7 +102,7 @@ func TestRebuildModelsPreservesPrefsModelWhileProviderSourceFailed(t *testing.T)
 
 	a := &state.App{
 		DataDir:          t.TempDir(),
-		Prefs:            state.Preferences{Model: "magpie/claude-sonnet"},
+		Prefs:            state.NewPrefsStore(state.Preferences{Model: "magpie/claude-sonnet"}),
 		ProviderRegistry: reg,
 		Providers: []llm.ProviderConfig{{
 			ID:      "openai",
@@ -125,8 +125,8 @@ func TestRebuildModelsPreservesPrefsModelWhileProviderSourceFailed(t *testing.T)
 	if a.ModelIdx != 0 {
 		t.Fatalf("托管源暂未就绪时临时展示下标应回落为 0，got=%d", a.ModelIdx)
 	}
-	if a.Prefs.Model != "magpie/claude-sonnet" {
-		t.Fatalf("托管供应商源拉取失败期间严禁覆写 Prefs.Model，got=%q", a.Prefs.Model)
+	if a.Prefs.Model() != "magpie/claude-sonnet" {
+		t.Fatalf("托管供应商源拉取失败期间严禁覆写 Prefs.Model，got=%q", a.Prefs.Model())
 	}
 
 	// 托管源恢复并上报模型后，重新同步应自动恢复命中原默认模型。
@@ -147,8 +147,8 @@ func TestRebuildModelsPreservesPrefsModelWhileProviderSourceFailed(t *testing.T)
 		t.Fatalf("Reload failed: %v", err)
 	}
 	setproviders.SyncPluginProviders(a, h)
-	if a.Prefs.Model != "magpie/claude-sonnet" || a.Models[a.ModelIdx].Id != "magpie/claude-sonnet" {
-		t.Fatalf("托管源恢复后应自动切回原默认模型，prefs=%q active=%+v", a.Prefs.Model, a.Models[a.ModelIdx])
+	if a.Prefs.Model() != "magpie/claude-sonnet" || a.Models[a.ModelIdx].Id != "magpie/claude-sonnet" {
+		t.Fatalf("托管源恢复后应自动切回原默认模型，prefs=%q active=%+v", a.Prefs.Model(), a.Models[a.ModelIdx])
 	}
 }
 

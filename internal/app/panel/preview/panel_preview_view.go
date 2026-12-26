@@ -306,7 +306,10 @@ func (a *view) renderPreviewEditor(tabID int, st *TabState, key string) {
 		srcEd.Font = editor.Font{Family: a.app.ResolvedCodeFont(), Size: a.app.Prefs.CodeFontSizeValue()}
 		srcEd.LineHeight, srcEd.SoftWrap = a.app.Prefs.CodeLineHeightValue(), st.Wrap
 	}
-	applyEdProps(pal.Peek())
+	ui.Untrack(func() struct{} {
+		applyEdProps(pal.Peek())
+		return struct{}{}
+	})
 	a.applyPreviewRevealHighlight(st, pal)
 
 	mountedEd := kit.AcquireEditorState(fmt.Sprintf("win-%p-prev-tab-%d", c, tabID), srcEd)
@@ -317,13 +320,23 @@ func (a *view) renderPreviewEditor(tabID int, st *TabState, key string) {
 			}
 		})
 	}
-	settingsRev := a.app.Signals.Signal(kit.DomainSettings)
 	type edStyleKey struct {
-		pal         theme.Palette
-		settingsRev uint64
+		pal        theme.Palette
+		font       editor.Font
+		lineHeight float32
+		codeLight  string
+		codeDark   string
 	}
 	firstSync := true
-	ui.Watch(func() edStyleKey { return edStyleKey{pal: pal.Get(), settingsRev: settingsRev.Get()} }, func(cur, _ edStyleKey) {
+	ui.Watch(func() edStyleKey {
+		return edStyleKey{
+			pal:        pal.Get(),
+			font:       editor.Font{Family: a.app.ResolvedCodeFont(), Size: a.app.Prefs.CodeFontSizeValue()},
+			lineHeight: a.app.Prefs.CodeLineHeightValue(),
+			codeLight:  a.app.Prefs.CodeLightThemeID(),
+			codeDark:   a.app.Prefs.CodeDarkThemeID(),
+		}
+	}, func(cur, _ edStyleKey) {
 		if firstSync {
 			firstSync = false
 			return

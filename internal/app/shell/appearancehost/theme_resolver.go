@@ -3,6 +3,7 @@ package appearancehost
 
 import (
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/core/appearance"
@@ -126,17 +127,13 @@ func themeTarget(a *state.App, h *Host, watchPrefs bool) theme.Target {
 
 // NewThemeResolver 创建订阅皮肤、对比度预览与外观偏好信号的窗口级响应式主题解析器。
 func NewThemeResolver(a *state.App, h *Host) *theme.Resolver {
-	var ss *state.SettingsReactiveSignals
-	if a != nil {
-		ss = a.SettingsSignals()
-	}
 	return theme.NewResolver(func() theme.Target {
 		if a != nil {
 			_ = a.Appearance.SkinRev()
 			_ = a.Appearance.ContrastPreviewRev()
-			_ = ss.Theme.Get()
-			_ = ss.ModeColors.Get()
-			_ = ss.ModePrefs.Get()
+			_ = a.Prefs.Theme()
+			_ = a.Prefs.AppearanceColorsSnap()
+			_ = a.Prefs.AppearanceModeSnap()
 		}
 		return ThemeTarget(a, h)
 	})
@@ -144,7 +141,7 @@ func NewThemeResolver(a *state.App, h *Host) *theme.Resolver {
 
 // ResolvedThemePalette 计算当前稳态主题调色板快照（适用于无过渡场景与静态渲染）。
 func ResolvedThemePalette(a *state.App, h *Host) theme.Palette {
-	t := themeTarget(a, h, false)
+	t := ui.Untrack(func() theme.Target { return themeTarget(a, h, false) })
 	var out theme.Palette
 	if t.Skin != nil {
 		skin := *t.Skin

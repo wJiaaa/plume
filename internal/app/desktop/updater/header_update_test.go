@@ -49,7 +49,7 @@ func TestHeaderUpdatePillFourStatesAndPopoverFlow(t *testing.T) {
 		}
 	}
 	a := &state.App{
-		Prefs: state.DefaultPreferences(),
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
 		RT:    state.NewRuntime(state.RuntimeOptions{Dispatch: func(fn func()) { uiQueue <- fn }}),
 	}
 	t.Cleanup(func() { a.RT.Close(time.Second, nil, nil) })
@@ -415,7 +415,7 @@ func TestHeaderUpdatePillHoverMicroInteractionAndErrorRetryFlow(t *testing.T) {
 		}
 	}
 	a := &state.App{
-		Prefs: state.DefaultPreferences(),
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
 		RT: state.NewRuntime(state.RuntimeOptions{
 			Dispatch: func(fn func()) {
 				uiQueue <- fn

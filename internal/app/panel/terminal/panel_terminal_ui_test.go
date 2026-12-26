@@ -123,9 +123,9 @@ func TestTerminalPaneDialogsSearchAndThemeMix(t *testing.T) {
 func TestTerminalSettingsHotUpdateFontAndReactiveTheme(t *testing.T) {
 	dir := t.TempDir()
 	a := &state.App{
-		Prefs: state.Preferences{
+		Prefs: state.NewPrefsStore(state.Preferences{
 			CodeFontSize: 13,
-		},
+		}),
 	}
 	h := &Host{
 		NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
@@ -163,12 +163,11 @@ func TestTerminalSettingsHotUpdateFontAndReactiveTheme(t *testing.T) {
 		t.Fatalf("初始终端字号应为 13，got=%v", st.TermFontSize)
 	}
 
-	// 1. 修改代码字号并通知 DomainSettings，已开终端应通过 ui.Watch 原地热更新，无需重建或重启。
-	a.Prefs.CodeFontSize = 16
-	a.Signals.Notify(kit.DomainSettings)
+	// 1. 修改代码字号，已开终端应通过原生偏好信号与 ui.Watch 原地热更新，无需重建或重启。
+	a.Prefs.SetCodeFontSize(16)
 	tt.Frame()
 	if st.TermFontSize != 16 {
-		t.Fatalf("DomainSettings 更新后已开终端字号应热更新为 16，got=%v", st.TermFontSize)
+		t.Fatalf("代码字号偏好更新后已开终端字号应热更新为 16，got=%v", st.TermFontSize)
 	}
 
 	// 2. 切换深色主题，终端底色与 darkMix 同步更新且零响应式违规。

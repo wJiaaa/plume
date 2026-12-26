@@ -252,7 +252,7 @@ func TestMoveSessionToGroupAsyncGenerationAndRollback(t *testing.T) {
 func TestSessionGroupsDisabledPreservesDataAndHidesMenuEntry(t *testing.T) {
 	now := time.Now().UnixMilli()
 	a := &state.App{
-		Prefs:    state.DefaultPreferences(),
+		Prefs:    state.NewPrefsStore(state.DefaultPreferences()),
 		Projects: []project.Project{{ID: "p1", Name: "Repo", Path: "/workspace/p1"}},
 		Sessions: []session.Summary{
 			{ID: "s-proj", Title: "项目会话", GroupID: "g1", ProjectID: "p1", CWD: "/workspace/p1", MessageCount: 1, UpdatedAt: now},
@@ -299,7 +299,6 @@ func TestSessionGroupsDisabledPreservesDataAndHidesMenuEntry(t *testing.T) {
 
 	// 3. 重新开启分组开关：原有分组归属与菜单项自动恢复。
 	a.Prefs.SetSessionGroupsEnabled(true)
-	a.SyncSettingsSignals()
 	tester.Frame()
 	buckets = SidebarGroups(a, host)
 	if len(buckets.ByGroup["g1"]) != 2 {

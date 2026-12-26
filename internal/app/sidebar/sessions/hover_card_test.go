@@ -355,7 +355,7 @@ func TestMinimalSessionHoverCardContentAndWorkspaceFilter(t *testing.T) {
 			Sessions:    []session.Summary{sum},
 			SessionList: NewSessionListState(),
 		}
-		a.Prefs.ChatWorkspaceRoot = chatRoot
+		a.Prefs.SetChatWorkspaceRoot(chatRoot)
 		a.SessionList.HoverCard.ShownKind = state.HoverCardSession
 		a.SessionList.HoverCard.ShownID = sum.ID
 		a.SessionList.HoverCard.ShownRect = ui.Rect{X: 10, Y: 80, W: 220, H: 32}

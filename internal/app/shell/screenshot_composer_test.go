@@ -43,7 +43,7 @@ import (
 func TestExternalComposerIconButtonDynamicSettingsNavAndMediaDraft(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.PermissionMode = string(agent.PermissionBypass)
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionBypass))
 
 	gestureMgr := pluginui.NewManager(pluginui.ManagerConfig{})
 	t.Cleanup(gestureMgr.Close)
@@ -125,7 +125,7 @@ func TestExternalComposerIconButtonDynamicSettingsNavAndMediaDraft(t *testing.T)
 	// 2. 窄栏下按 Level 2 自动收起外部按钮，发送按钮绝不溢出卡片右边界。
 	h.app.SidebarOpen = true
 	h.setPanelOpen(true)
-	h.app.Prefs.PanelWidth = 340
+	h.app.Prefs.SetPanelWidth(340)
 	h.notifyAll()
 	h.tester.Resize(960, 760)
 	h.settle()
@@ -143,8 +143,7 @@ func TestExternalComposerIconButtonDynamicSettingsNavAndMediaDraft(t *testing.T)
 
 	// 3. 打开设置弹窗：验证外部插件动态注册进「智能体与能力」分组并能渲染其原生设置页；停用后自动消失。
 	h.tester.Resize(1280, 760)
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SettingsSectionID("ext-settings:com.plumeai.screenshot")
+	h.app.OpenSettings(state.SettingsSectionID("ext-settings:com.plumeai.screenshot"))
 	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("截屏") || !h.tester.HasText("启用屏幕截图") {
@@ -152,7 +151,7 @@ func TestExternalComposerIconButtonDynamicSettingsNavAndMediaDraft(t *testing.T)
 	}
 	enabled = false
 	extAdapter.InvalidateCatalogCache()
-	h.app.Settings.SettingsSection = state.SecGeneral
+	h.app.OpenSettings(state.SecGeneral)
 	h.notifyAll()
 	h.settle()
 	if h.tester.HasText("启用屏幕截图") {
@@ -175,7 +174,7 @@ func TestExternalComposerIconButtonDynamicSettingsNavAndMediaDraft(t *testing.T)
 	if err != nil {
 		t.Fatalf("save capture media failed: %v", err)
 	}
-	h.app.Settings.SettingsOpen = false
+	h.app.CloseSettings()
 	actErrCh := make(chan error, 1)
 	go func() {
 		_, actErr := h.app.actions.Handle(context.Background(), "com.plumeai.screenshot", uischema.HostAction{

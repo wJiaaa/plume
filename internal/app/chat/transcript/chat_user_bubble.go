@@ -343,7 +343,7 @@ func (a *view) buildUserBubbleBodyFor(
 		return
 	}
 	c, curP := ui.Current(), pal.Peek()
-	bodySize := a.app.Prefs.FontSizeValue()
+	bodySize := ui.Untrack(a.app.Prefs.FontSizeValue)
 	lineH := bodySize * (24.0 / 14.0)
 	foldH := float32(bubbleFoldTo) * lineH
 	// 窄列按 85% 放宽阅读空间，宽列收敛到 75%；在 520..589px 过渡区保持单调不回缩（442px = 520*0.85）。
@@ -460,7 +460,7 @@ func (a *view) buildUserBubbleBodyFor(
 // 提交时按显式窗格调用 SubmitInlineEdit。
 func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages) {
 	sid := paneSessionID(cp, view)
-	fontSize := a.app.Prefs.FontSizeValue()
+	fontSize := ui.Untrack(a.app.Prefs.FontSizeValue)
 	if fontSize <= 0 {
 		fontSize = uicomposer.DefaultFontSize
 	}
@@ -530,8 +530,8 @@ func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.Cha
 			Label:        func() string { return readMsgs().ChatEditMessageLabel() },
 			FontSize:     fontSize,
 			LineHeight:   uicomposer.DefaultLineHeight,
-			CodeFont:     a.app.ResolvedCodeFont(),
-			CodeFontSize: a.app.Prefs.CodeFontSizeValue(),
+			CodeFont:     ui.Untrack(a.app.ResolvedCodeFont),
+			CodeFontSize: ui.Untrack(a.app.Prefs.CodeFontSizeValue),
 			MinLines:     1,
 			MaxLines:     12,
 			PadTop:       uicomposer.InputPadTop,

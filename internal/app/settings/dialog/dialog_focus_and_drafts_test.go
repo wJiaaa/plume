@@ -40,13 +40,13 @@ func hasTextContaining(tt *ui.Tester, sub string) bool {
 
 func TestRetryNumberFieldContinuousStepKeepsFocus(t *testing.T) {
 	h := newSettingsHarness(t)
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecGeneral
-	h.app.Settings.RetryOpenKind = llm.FailureNetwork
+	h.app.Prefs.SetReduceMotion("on")
+	h.app.Settings.SetOpen(true)
+	h.app.Settings.SetSection(state.SecGeneral)
+	h.app.Settings.SetRetryOpenKind(llm.FailureNetwork)
 	pol := h.app.Prefs.ResolvedRetryPolicy()
 	pol.Network.Retries = llm.RetryInt(3)
-	h.app.Prefs.RetryPolicy = &pol
+	h.app.Prefs.SetRetryPolicy(&pol)
 	h.settle()
 
 	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 700)
@@ -88,15 +88,15 @@ func TestRetryNumberFieldContinuousStepKeepsFocus(t *testing.T) {
 
 func TestPersonalizationAndMemoryReopenDiscardsDirtyDraft(t *testing.T) {
 	h := newSettingsHarness(t)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.app.RT.Ext.ExtBundle = &toolsext.Bundle{
 		Memory: corememory.NewStore(h.app.DataDir, nil),
 	}
 	// 写入已持久化的自定义指令，验证二次打开后丢弃脏草稿并还原持久化内容。
-	h.app.Prefs.Personalization = &state.PersonalizationPrefs{CustomInstructions: "persisted-instruction"}
+	h.app.Prefs.SetPersonalization(&state.PersonalizationPrefs{CustomInstructions: "persisted-instruction"})
 	h.app.SavePreferences()
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecPersonalization
+	h.app.Settings.SetOpen(true)
+	h.app.Settings.SetSection(state.SecPersonalization)
 	h.settle()
 
 	pst := setdialog.PersonalizationStateForTest(&h.app.dialogHost)
@@ -117,9 +117,9 @@ func TestPersonalizationAndMemoryReopenDiscardsDirtyDraft(t *testing.T) {
 	if h.app.Settings.SettingsOpen {
 		t.Fatal("按 Esc 应关闭设置弹窗")
 	}
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecPersonalization
-	h.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+	h.app.Settings.SetSection(state.SecPersonalization)
+	h.app.Settings.SetOpen(true)
+	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 
 	if pst.InstructionsDraft != "persisted-instruction" {
@@ -130,8 +130,7 @@ func TestPersonalizationAndMemoryReopenDiscardsDirtyDraft(t *testing.T) {
 	}
 
 	// 切到记忆页，制造未保存的新增记忆草稿后关闭再重开，验证草稿被清空。
-	h.app.Settings.SettingsSection = state.SecMemory
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.Settings.SetSection(state.SecMemory)
 	h.settle()
 
 	mst := setdialog.MemoryStateForTest(&h.app.dialogHost)
@@ -147,9 +146,9 @@ func TestPersonalizationAndMemoryReopenDiscardsDirtyDraft(t *testing.T) {
 	if h.app.Settings.SettingsOpen {
 		t.Fatal("记忆页按 Esc 应关闭设置弹窗")
 	}
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecMemory
-	h.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+	h.app.Settings.SetSection(state.SecMemory)
+	h.app.Settings.SetOpen(true)
+	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 
 	if mst.NewUserDraft != "" {
@@ -166,8 +165,8 @@ func TestSettingsMainDialogNavIconExitModalAndShortcuts(t *testing.T) {
 	pref := state.DefaultPreferences()
 	pref.ReduceMotion = "off"
 	app := newSettingsApp(t, t.TempDir(), pref, func(fn func()) { updates <- fn })
-	app.Settings.SettingsOpen = true
-	app.Settings.SettingsSection = state.SecGeneral
+	app.Settings.SetOpen(true)
+	app.Settings.SetSection(state.SecGeneral)
 
 	cmdKCount := 0
 	newSessionCount := 0
@@ -184,12 +183,12 @@ func TestSettingsMainDialogNavIconExitModalAndShortcuts(t *testing.T) {
 		app.winCtx = c
 		palRes := theme.NewResolver(func() theme.Target {
 			_ = app.Appearance.SkinRev()
-			_ = app.Signals.Watch(kit.DomainSettings)
+			_ = app.Prefs.ReduceMotionMode()
 			return theme.Target{
 				Dark:     c.Theme().Dark,
 				Accent:   theme.AccentBlue,
 				Contrast: 0.5,
-				Reduced:  app.ReduceMotion(),
+				Reduced:  app.WatchReduceMotion(),
 			}
 		})
 		theme.Bind(palRes)
@@ -231,8 +230,7 @@ func TestSettingsMainDialogNavIconExitModalAndShortcuts(t *testing.T) {
 	genBefore := regionPix(tester.Image(), genRect)
 	appBefore := regionPix(tester.Image(), appRect)
 
-	app.Settings.SettingsSection = state.SecAppearance
-	app.Signals.Notify(kit.DomainSettings)
+	app.Settings.SetSection(state.SecAppearance)
 	tester.Advance(160 * time.Millisecond)
 	genAfter := regionPix(tester.Image(), genRect)
 	appAfter := regionPix(tester.Image(), appRect)
@@ -248,8 +246,8 @@ func TestSettingsMainDialogNavIconExitModalAndShortcuts(t *testing.T) {
 	}
 
 	tester.Advance(200 * time.Millisecond)
-	app.Settings.SettingsOpen = true
-	app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+	app.Settings.SetOpen(true)
+	app.Signals.Notify(kit.DomainOverlays)
 	tester.Advance(200 * time.Millisecond)
 
 	tester.Key(ui.Cmd, ui.KeyN)
@@ -260,8 +258,8 @@ func TestSettingsMainDialogNavIconExitModalAndShortcuts(t *testing.T) {
 
 	// 4. 开启态点击暗幕不会穿透到底层按钮；进入退场淡出期（仅推进 32ms，远小于 120ms 动画）后立即卸掉 .Modal()，底层窗口按钮立刻可点。
 	tester.Advance(200 * time.Millisecond)
-	app.Settings.SettingsOpen = true
-	app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+	app.Settings.SetOpen(true)
+	app.Signals.Notify(kit.DomainOverlays)
 	tester.Advance(200 * time.Millisecond)
 
 	tester.ClickAt(ui.Point{X: 30, Y: 16})

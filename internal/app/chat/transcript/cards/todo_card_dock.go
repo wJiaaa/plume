@@ -55,7 +55,7 @@ func BuildDockedTodoCardForPane(
 		visible bool
 	}
 	stateMemo := ui.NewMemo(func() rightPlanState {
-		watchAppDomains(a, kit.DomainSettings, kit.DomainChat, kit.DomainOverlays, kit.DomainLayout)
+		watchAppDomains(a, kit.DomainChat, kit.DomainOverlays, kit.DomainLayout)
 		sv := readView()
 		if sv == nil {
 			return rightPlanState{}
@@ -283,7 +283,7 @@ func BuildDockedTodoCardForPane(
 					}
 					// stateMemo 仅返回 4 个标量字段且会被 ui.NewMemo 等值去重，同会话推进期间 visible 恒为 true，
 					// 必须显式订阅对话/浮层与计划信号，避免右侧待办卡冻结在初始进度直到全完成才瞬跳。
-					watchAppDomains(a, kit.DomainSettings, kit.DomainChat, kit.DomainOverlays)
+					watchAppDomains(a, kit.DomainChat, kit.DomainOverlays)
 					if st.planKey != "" {
 						_ = plans.SessionSignal(st.planKey).Get()
 					}

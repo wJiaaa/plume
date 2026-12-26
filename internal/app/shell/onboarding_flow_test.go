@@ -27,7 +27,7 @@ func TestShellOnboardingReplayAndModalGuard(t *testing.T) {
 	}
 
 	// 经「设置 › 通用」重开入口直接弹出极简液态玻璃开始页
-	h.app.Settings.SettingsOpen = true
+	h.app.OpenSettings("")
 	h.tester.Frame()
 	if h.app.settings.dialog.OpenOnboarding == nil {
 		t.Fatal("settings.dialog.Host.OpenOnboarding 未装配")
@@ -63,7 +63,7 @@ func TestShellOnboardingReplayAndModalGuard(t *testing.T) {
 	if deskonboarding.IsActive(&h.app.desktop.onboarding, &h.app.onboarding) {
 		t.Fatal("全屏液态玻璃波面转场结束后应完整关闭开始页并露出主工作台")
 	}
-	if !h.app.Prefs.OnboardingCompleted {
+	if !h.app.Prefs.OnboardingCompleted() {
 		t.Fatal("完成开始页后应持久化 Prefs.OnboardingCompleted=true")
 	}
 	if deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
@@ -111,12 +111,12 @@ func TestGenerateOnboardingVisualSheet(t *testing.T) {
 		}),
 		capture(22, func(h *harness) {
 			// 2. 深色静置开始页
-			h.app.Prefs.Theme = string(mygo.ThemeDark)
+			h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 			h.tester.SetDark(true)
 		}),
 		capture(22, func(h *harness) {
 			// 3. 深色亮蓝 ✓ 确认态
-			h.app.Prefs.Theme = string(mygo.ThemeDark)
+			h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 			h.tester.SetDark(true)
 			h.app.onboarding.Slide.Phase = deskonboarding.SlideSuccess
 			h.app.onboarding.Slide.PhaseStart = h.now()

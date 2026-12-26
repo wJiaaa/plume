@@ -444,7 +444,7 @@ func TestTodoCardTranscriptPositionModeSwitch(t *testing.T) {
 	a := &state.App{CurrentID: "s-pos"}
 	a.AgentRuntime.Workflow.EnsureInit()
 	a.AgentRuntime.Workflow.TodoOpen[view.UiKey()] = true
-	a.Prefs.TodoPosition = "transcript"
+	a.Prefs.SetTodoPosition("transcript")
 	ttCornerSkipped := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
@@ -473,8 +473,7 @@ func TestTodoCardTranscriptPositionModeSwitch(t *testing.T) {
 		t.Fatalf("执行态计划卡不应再渲染已取消的底部状态栏，画面=%q", ttTranscript.Texts())
 	}
 
-	a.Prefs.TodoPosition = "corner"
-	a.Signals.Notify(kit.DomainSettings)
+	a.Prefs.SetTodoPosition("corner")
 	ttTranscript.Frame()
 	if ttTranscript.HasText("1/2") {
 		t.Fatalf("切回右上角模式后 BuildTranscriptTodoCard 不应再渲染，画面=%q", ttTranscript.Texts())
@@ -497,10 +496,10 @@ func TestTodoCardIntegratedHooksChevronAndSwapStatus(t *testing.T) {
 	view := makeTodoSessionView("s-hooks", step1Items, true, "", "")
 
 	tt := ui.NewTester(func() {
+		a.BindWindowMotion(ui.Current())
 		palMemo := ui.NewMemo(func() theme.Palette {
-			_ = a.Signals.Watch(kit.DomainSettings)
 			cur := p
-			cur.Reduced = a.ReduceMotion()
+			cur.Reduced = a.WatchReduceMotion()
 			return cur
 		})
 		theme.Bind(palMemo)
@@ -529,8 +528,7 @@ func TestTodoCardIntegratedHooksChevronAndSwapStatus(t *testing.T) {
 	}
 
 	// 验证热切 ReduceMotion="on" 稳定零重建，且主动点击顶栏「详情」精准触发右侧联动回调。
-	a.Prefs.ReduceMotion = "on"
-	a.Signals.Notify(kit.DomainSettings)
+	a.Prefs.SetReduceMotion("on")
 	tt.Frame()
 	if !tt.HasText("收集依赖") || !tt.HasText("运行门禁") || !tt.HasText("1/2") {
 		t.Fatalf("热切 ReduceMotion=on 后步骤列表与进度应保持可见，画面=%q", tt.Texts())

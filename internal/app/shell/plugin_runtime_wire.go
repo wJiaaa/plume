@@ -246,7 +246,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		pluginRT.SetActionResultCallback(func(owner, generation, surfaceID, sessionID, docID string, revision uint64, success bool) {
 			ack := func() {
 				a.PluginSurfaces.AckActionResult(owner, generation, surfaceID, sessionID, docID, revision, success)
-				a.Signals.Notify(kit.DomainPlugins, kit.DomainSettings, kit.DomainSidebar)
+				a.Signals.Notify(kit.DomainPlugins, kit.DomainSidebar)
 			}
 			if rt != nil {
 				rt.PostUI(ack)
@@ -302,7 +302,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 			return setproviders.ResolveImageModelEndpoint(&a.App, &a.settings.providers, want)
 		},
 		GetDefaultModel: func() string {
-			return a.Prefs.Model
+			return a.Prefs.Model()
 		},
 		SetDefaultModel: func(fullID string) error {
 			return setproviders.SetDefaultModelChecked(&a.App, &a.settings.providers, fullID)
@@ -418,7 +418,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 				extUI.ReconcileNativeSlots()
 				appearancehost.ReconcileFromRuntime(&a.App, &a.appearanceHost, pluginRT.CatalogSnapshot())
 				statusEmitter()
-				a.Signals.Notify(kit.DomainPlugins, kit.DomainSidebar, kit.DomainSettings, kit.DomainPanel)
+				a.Signals.Notify(kit.DomainPlugins, kit.DomainSidebar, kit.DomainPanel)
 			})
 		}
 	})

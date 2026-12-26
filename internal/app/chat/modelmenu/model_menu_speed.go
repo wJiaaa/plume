@@ -37,7 +37,6 @@ func (a *view) buildModelMenuSpeedFooter(
 ) {
 	supportsMemo := ui.NewMemo(func() bool {
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSettings)
 		_ = a.app.Signals.Watch(kit.DomainComposer)
 		_ = a.app.Signals.Watch(kit.DomainChat)
 		return a.paneSupportsFastMode(targetPane)
@@ -53,7 +52,6 @@ func (a *view) buildModelMenuSpeedFooter(
 			FastTooltip:   func() string { return readMsgs().SpeedFastTooltip() },
 			IsFast: func() bool {
 				_ = a.app.Signals.Watch(kit.DomainOverlays)
-				_ = a.app.Signals.Watch(kit.DomainSettings)
 				_ = a.app.Signals.Watch(kit.DomainComposer)
 				_ = a.app.Signals.Watch(kit.DomainChat)
 				startSessID = a.paneSessionID(targetPane)
@@ -71,7 +69,7 @@ func (a *view) buildModelMenuSpeedFooter(
 				if a.serviceTierForPane(targetPane) != nextTier {
 					a.chooseServiceTierForPane(targetPane, nextTier)
 				}
-				a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings, kit.DomainChat)
+				a.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 			},
 		})
 	})

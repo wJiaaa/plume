@@ -49,7 +49,7 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-1",
-		Prefs:     state.Preferences{PanelWidth: 760},
+		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 760}),
 		Sessions: []session.Summary{
 			{ID: "sess-1", Title: "主会话", CWD: "/repo"},
 			{ID: "side-1", Title: "确认布局细节", ParentSessionID: "sess-1", Owner: "plume.side-chat"},
@@ -239,7 +239,7 @@ func TestPanelAddMenuPopoverAndScrollWheelFilter(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-menu",
-		Prefs:     state.Preferences{PanelWidth: 420},
+		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 420}),
 		Sessions:  []session.Summary{{ID: "sess-menu", Title: "菜单测试"}},
 		RT:        &state.Runtime{},
 	}

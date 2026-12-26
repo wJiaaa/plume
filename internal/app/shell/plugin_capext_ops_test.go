@@ -121,7 +121,7 @@ func TestCapextCompleteAndAgentRegistrySynthesisGuard(t *testing.T) {
 	a := &app{
 		App: state.App{
 			RT:      &state.Runtime{},
-			Prefs:   state.DefaultPreferences(),
+			Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 			DataDir: t.TempDir(),
 		},
 	}

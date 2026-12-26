@@ -3,7 +3,6 @@
 package shell
 
 import (
-	"cmp"
 	"errors"
 	"strings"
 
@@ -47,7 +46,7 @@ func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 		Reveal:            func(sid string) error { return a.sessions.RevealWorktreePath(sid, false) },
 		RevealRoot:        func(sid string) error { return a.sessions.RevealWorktreePath(sid, true) },
 		NotifyError:       a.actions.PushErrorToast,
-		UIFontSize:        func() float32 { return cmp.Or(a.SettingsSignals().FontSize.Get(), a.Prefs.FontSizeValue()) },
+		UIFontSize:        a.Prefs.FontSizeValue,
 		ApplyDiffComments: a.turns.ApplyWorktreeDiffComments,
 		PickRootDir:       a.sessions.PickWorktreeRootDir,
 		ArchiveSession:    a.sessions.ArchiveWorktreeSession,

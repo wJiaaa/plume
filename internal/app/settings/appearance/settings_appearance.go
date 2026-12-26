@@ -34,7 +34,6 @@ func (a *view) buildAppearancePage(m locales.Messages) {
 	runStyleLabels := []string{m.SettingsRunningIndicatorBreathe(), m.SettingsRunningIndicatorSpinner()}
 	diffLabels := []string{m.SettingsDiffMarkersColor(), m.SettingsDiffMarkersSymbols()}
 
-	ss := a.app.SettingsSignals()
 	kit.SettingsPageHeader(table.PageHeaderSpec{
 		Key:      "appearance-header",
 		Icon:     icons.Palette,
@@ -43,7 +42,7 @@ func (a *view) buildAppearancePage(m locales.Messages) {
 	})
 	darkMemo := a.newDarkModeMemo()
 	skinMemo := ui.NewMemo(func() skinBannerKey {
-		_ = ss.Theme.Get()
+		_ = a.app.Prefs.Theme()
 		_ = a.app.Appearance.SkinRev()
 		name, _, ok := a.activeStudioSkinInfo()
 		return skinBannerKey{hasSkin: ok, skinName: name}
@@ -81,7 +80,6 @@ func (a *view) buildSkinBanner(m locales.Messages, k skinBannerKey) {
 		)
 		kit.SettingsButton("settings-skin-restore", m.SkinStudioRestore(), func() {
 			a.applySkinStudioID(nil)
-			a.app.Signals.Notify(kit.DomainSettings)
 		})
 	})
 }
@@ -118,7 +116,6 @@ func (a *view) buildStaticSkinsSection(m locales.Messages) {
 						Key: "default", Title: m.SkinStudioRestore(), Selected: activeStaticID == "",
 						OnClick: func() {
 							a.applySkinStudioID(nil)
-							a.app.Signals.Notify(kit.DomainSettings)
 						},
 					})
 					for _, item := range view.StaticSkins {
@@ -128,7 +125,6 @@ func (a *view) buildStaticSkinsSection(m locales.Messages) {
 							OnClick: func() {
 								id := sk.ID
 								a.applySkinStudioID(&id)
-								a.app.Signals.Notify(kit.DomainSettings)
 							},
 						})
 					}
@@ -140,10 +136,9 @@ func (a *view) buildStaticSkinsSection(m locales.Messages) {
 }
 
 func (a *view) buildTypographySection(m locales.Messages, diffLabels, widthLabels, todoPosLabels []string) {
-	ss := a.app.SettingsSignals()
 	kit.SettingsSectionBlock(m.SettingsAppearanceTypographyGroup(), func() {
 		kit.SettingsRowIcon(icons.Type, m.SettingsFontSizeTitle(), m.SettingsFontSizeDetail(), func() {
-			fontSizeSig := watchFineSignal(ss.FontSize, func() float64 { return float64(a.app.Prefs.FontSizeValue()) })
+			fontSizeSig := watchDerivedSignal(func() float64 { return float64(a.app.Prefs.FontSizeValue()) })
 			form.NumberField(form.NumberFieldSpec{
 				Key:   "set-fontsize",
 				Label: m.SettingsFontSizeTitle(),
@@ -153,24 +148,23 @@ func (a *view) buildTypographySection(m locales.Messages, diffLabels, widthLabel
 				Step:  1,
 				Unit:  "px",
 				OnChange: func(v float64) {
-					a.app.Prefs.FontSize = int(math.Round(v))
-					a.saveAndNotify(kit.DomainSettings)
+					a.app.Prefs.SetFontSize(int(math.Round(v)))
+					a.savePreferences()
 				},
 			})
 		})
 		if runtime.GOOS == "darwin" {
 			kit.SettingsRowIcon(icons.Eye, m.SettingsFontSmoothingTitle(), m.SettingsFontSmoothingDetail(), func() {
-				kit.SettingsSwitch("set-fontsmoothing", m.SettingsFontSmoothingTitle(), ss.FontSmoothing, func(on bool) {
+				fontSmoothingSig := watchDerivedSignal(a.app.Prefs.FontSmoothingEnabled)
+				kit.SettingsSwitch("set-fontsmoothing", m.SettingsFontSmoothingTitle(), fontSmoothingSig, func(on bool) {
 					if a.host.SetFontSmoothingPreference != nil {
 						a.host.SetFontSmoothingPreference(on, m.SettingsFontSmoothingRestartToast())
 					}
-					a.app.SyncSettingsSignals()
-					a.app.Signals.Notify(kit.DomainSettings)
 				})
 			})
 		}
 		kit.SettingsRowIcon(icons.GitCompare, m.SettingsDiffMarkersTitle(), m.SettingsDiffMarkersDetail(), func() {
-			diffSig := watchFineSignal(ss.DiffMarkers, func() int {
+			diffSig := watchDerivedSignal(func() int {
 				if a.app.Prefs.DiffMarkersMode() == "symbols" {
 					return 1
 				}
@@ -178,27 +172,27 @@ func (a *view) buildTypographySection(m locales.Messages, diffLabels, widthLabel
 			})
 			anim.PlumeSegmented("set-diffmarkers", diffSig, diffLabels, false, func(idx int) {
 				if idx == 1 {
-					a.app.Prefs.DiffMarkers = "symbols"
+					a.app.Prefs.SetDiffMarkers("symbols")
 				} else {
-					a.app.Prefs.DiffMarkers = "color"
+					a.app.Prefs.SetDiffMarkers("color")
 				}
-				a.saveAndNotify(kit.DomainSettings)
+				a.savePreferences()
 			})
 		})
 		kit.SettingsRowIcon(icons.Columns, m.SettingsChatWidthTitle(), m.SettingsChatWidthDetail(), func() {
-			widthSig := watchFineSignal(ss.WideChat, func() int {
-				if a.app.Prefs.WideChat {
+			widthSig := watchDerivedSignal(func() int {
+				if a.app.Prefs.WideChat() {
 					return 1
 				}
 				return 0
 			})
 			anim.PlumeSegmented("set-chatwidth", widthSig, widthLabels, false, func(idx int) {
-				a.app.Prefs.WideChat = idx == 1
-				a.saveAndNotify(kit.DomainSettings)
+				a.app.Prefs.SetWideChat(idx == 1)
+				a.savePreferences()
 			})
 		})
 		kit.SettingsRowIcon(icons.ListTodo, m.SettingsTodoPositionTitle(), m.SettingsTodoPositionDetail(), func() {
-			todoSig := watchFineSignal(ss.TodoPosition, func() int {
+			todoSig := watchDerivedSignal(func() int {
 				if a.app.Prefs.TodoInTranscript() {
 					return 1
 				}
@@ -206,35 +200,35 @@ func (a *view) buildTypographySection(m locales.Messages, diffLabels, widthLabel
 			})
 			anim.PlumeSegmented("set-todo-position", todoSig, todoPosLabels, false, func(idx int) {
 				if idx == 1 {
-					a.app.Prefs.TodoPosition = "transcript"
+					a.app.Prefs.SetTodoPosition("transcript")
 				} else {
-					a.app.Prefs.TodoPosition = "corner"
+					a.app.Prefs.SetTodoPosition("corner")
 				}
-				a.saveAndNotify(kit.DomainSettings)
+				a.savePreferences()
 			})
 		})
 	})
 }
 
 func (a *view) buildMotionSection(m locales.Messages, runStyleLabels []string) {
-	ss := a.app.SettingsSignals()
 	kit.SettingsSectionBlock(m.SettingsAppearanceMotionGroup(), func() {
 		kit.SettingsRowIcon(icons.Activity, m.SettingsRunningIndicatorTitle(), m.SettingsRunningIndicatorDetail(), func() {
-			runSig := watchFineSignal(ss.RunningIndicator, func() int {
+			runSig := watchDerivedSignal(func() int {
 				if a.app.Prefs.RunningIndicatorStyle() == "spinner" {
 					return 1
 				}
 				return 0
 			})
 			anim.PlumeSegmented("set-runstyle", runSig, runStyleLabels, false, func(idx int) {
-				a.app.Prefs.RunningIndicator = kit.RunStyleValues[idx]
-				a.saveAndNotify(kit.DomainSettings)
+				a.app.Prefs.SetRunningIndicator(kit.RunStyleValues[idx])
+				a.savePreferences()
 			})
 		})
 		kit.SettingsRowIcon(icons.Zap, m.SettingsAppearanceMotionEntryTitle(), m.SettingsAppearanceMotionEntryDetail(), func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.Text(func() string {
-					snap := ss.InteractionMotion.Get()
+					_ = a.app.Appearance.SkinRev()
+					snap := a.app.Prefs.MotionSnapshot()
 					_, meta := prefs.ResolveMotionSnapshot(snap, a.app.Appearance.View, false)
 					if meta.EffectiveSource == prefs.MotionCustom {
 						return m.SettingsMotionPresetCustom()
@@ -262,9 +256,10 @@ func (a *view) buildMotionSection(m locales.Messages, runStyleLabels []string) {
 			})
 		})
 		kit.SettingsRowIcon(icons.Hand, m.SettingsPointerCursorTitle(), m.SettingsPointerCursorDetail(), func() {
-			kit.SettingsSwitch("set-pointer-cursor", m.SettingsPointerCursorTitle(), ss.UsePointerCursor, func(on bool) {
-				a.app.Prefs.UsePointerCursor = state.BoolPtr(on)
-				a.saveAndNotify(kit.DomainSettings)
+			ptrSig := watchDerivedSignal(a.app.Prefs.UsePointerCursorEnabled)
+			kit.SettingsSwitch("set-pointer-cursor", m.SettingsPointerCursorTitle(), ptrSig, func(on bool) {
+				a.app.Prefs.SetUsePointerCursor(state.BoolPtr(on))
+				a.savePreferences()
 			})
 		})
 		kit.SettingsRowIcon(icons.RotateCcw, m.SettingsResetAppearanceTitle(), m.SettingsResetAppearanceDetail(), func() {
@@ -276,44 +271,44 @@ func (a *view) buildMotionSection(m locales.Messages, runStyleLabels []string) {
 }
 
 func (a *view) resetAllAppearanceDefaults(m locales.Messages) {
-	a.app.Settings.ColorPickerKey = ""
-	a.app.Prefs.Theme = string(mygo.ThemeSystem)
-	a.app.Prefs.LightAccentColor = ""
-	a.app.Prefs.DarkAccentColor = ""
-	a.app.Prefs.LightBackground = ""
-	a.app.Prefs.LightForeground = ""
-	a.app.Prefs.DarkBackground = ""
-	a.app.Prefs.DarkForeground = ""
-	a.app.Prefs.LightUIFont = ""
-	a.app.Prefs.DarkUIFont = ""
+	a.app.Settings.SetColorPickerKey("")
+	a.app.Prefs.SetTheme(string(mygo.ThemeSystem))
+	a.app.Prefs.SetLightAccentColor("")
+	a.app.Prefs.SetDarkAccentColor("")
+	a.app.Prefs.SetLightBackground("")
+	a.app.Prefs.SetLightForeground("")
+	a.app.Prefs.SetDarkBackground("")
+	a.app.Prefs.SetDarkForeground("")
+	a.app.Prefs.SetLightUIFont("")
+	a.app.Prefs.SetDarkUIFont("")
 	a.app.Settings.AppearanceFonts.UiFontEditing = false
 	a.app.Settings.AppearanceFonts.UiFontDraft = ""
-	a.app.Prefs.LightContrast = nil
-	a.app.Prefs.DarkContrast = nil
-	a.app.Prefs.UsePointerCursor = nil
-	a.app.Prefs.FontSize = 0
-	a.app.Prefs.WideChat = false
-	a.app.Prefs.TodoPosition = ""
-	a.app.Prefs.DiffMarkers = ""
+	a.app.Prefs.SetLightContrast(nil)
+	a.app.Prefs.SetDarkContrast(nil)
+	a.app.Prefs.SetUsePointerCursor(nil)
+	a.app.Prefs.SetFontSize(0)
+	a.app.Prefs.SetWideChat(false)
+	a.app.Prefs.SetTodoPosition("")
+	a.app.Prefs.SetDiffMarkers("")
 	a.resetCodeAppearanceDefaults()
-	a.app.Prefs.RunningIndicator = ""
-	a.app.Prefs.ChatBackground = nil
-	a.app.Prefs.Grain = ""
+	a.app.Prefs.SetRunningIndicator("")
+	a.app.Prefs.SetChatBackground(nil)
+	a.app.Prefs.SetGrain("")
 	// 清空背景图偏好后再经 Host 撤下皮肤并触发 ClearBackdropCache 释放离屏烘焙纹理，防止弹出窗重绘旧图。
 	a.applySkinStudioID(nil)
 	a.app.Appearance.BumpBackdrop()
 	if dir := a.app.DataDir; dir != "" {
 		go func() { _, _ = background.PruneOrphans(dir) }()
 	}
-	a.app.Prefs.Vibrancy = nil
+	a.app.Prefs.SetVibrancy(nil)
 	if a.app.WindowVibrancySupported() && a.app.Host.SetVibrancy != nil {
 		a.app.Host.SetVibrancy(true)
 	}
-	a.app.Prefs.FontSmoothing = state.BoolPtr(false)
+	a.app.Prefs.SetFontSmoothing(state.BoolPtr(false))
 	if a.app.Host.SetFontSmoothing != nil {
 		a.app.Host.SetFontSmoothing(false)
 	}
 	a.setThemeSource(mygo.ThemeSystem)
-	a.saveAndNotify()
+	a.savePreferences()
 	a.app.PushToast(ui.Toast{Title: m.SettingsResetAppearanceToast(), Type: "success"})
 }

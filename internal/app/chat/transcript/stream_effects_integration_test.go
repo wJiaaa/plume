@@ -25,7 +25,7 @@ func TestTranscriptLiveStreamAppliesAllFiveEffectsAndWaitIndicators(t *testing.T
 			cfg.Effect = eff
 			cfg.WaitIndicator = markdown.StreamWaitRose
 			a.Prefs.SetStreamText(cfg)
-			a.Prefs.ReduceMotion = "off"
+			a.Prefs.SetReduceMotion("off")
 
 			now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.Local)
 			user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "写一段关于灯塔的开头。", CreatedAt: now}
@@ -51,7 +51,6 @@ func TestTranscriptLiveStreamAppliesAllFiveEffectsAndWaitIndicators(t *testing.T
 			for _, ws := range markdown.AllStreamWaitIndicators {
 				cfg.WaitIndicator = ws
 				a.Prefs.SetStreamText(cfg)
-				a.Signals.Notify(kit.DomainSettings)
 				tt.Frame()
 				tt.Advance(40 * time.Millisecond)
 				if _, ok := findAccessRectContaining(tt, "DeepSeek"); !ok {
@@ -114,7 +113,7 @@ func TestTranscriptNarrationSettlesCleanlyWhenToolStartsWhileMessageNotDone(t *t
 			cfg.Effect = eff
 			cfg.WaitIndicator = markdown.StreamWaitRose
 			a.Prefs.SetStreamText(cfg)
-			a.Prefs.ReduceMotion = "off"
+			a.Prefs.SetReduceMotion("off")
 
 			now := time.Date(2026, 12, 14, 19, 50, 0, 0, time.Local)
 			user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "重新给我写个", CreatedAt: now}
@@ -219,7 +218,7 @@ func TestTranscriptHighSpeedStreamFollowsBottomAndPreservesVisualEffect(t *testi
 	cfg.Effect = markdown.StreamEffectSoftEdge
 	cfg.SoftEdge.Speed = 110
 	a.Prefs.SetStreamText(cfg)
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 
 	now := time.Date(2026, 12, 14, 20, 15, 0, 0, time.Local)
 	user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "给我写个悬疑温情小说吧", CreatedAt: now}

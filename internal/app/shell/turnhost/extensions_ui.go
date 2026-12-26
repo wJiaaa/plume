@@ -203,7 +203,7 @@ func UninstalledMarketCmdKEntries(s *state.App, th *Host, m locales.Messages) []
 				s.AgentRuntime.ExtensionsHub.Market.OpenDetailFromSource(entry.EffectiveSourceID(), entry.ID)
 				marketops.LoadReadmeAsync(s, entry, func() { syncExtensionsHub(s) })
 				syncExtensionsHub(s)
-				s.Signals.Notify(kit.DomainSettings, kit.DomainLayout, kit.DomainOverlays, kit.DomainSidebar)
+				s.Signals.Notify(kit.DomainLayout, kit.DomainOverlays, kit.DomainSidebar)
 			},
 		})
 	}
@@ -373,7 +373,8 @@ func buildHubPluginsOps(
 ) sidebarext.PluginsOpsHost {
 	ops := buildPluginHubOps(s, th, mktDeps, notify)
 	if eager {
-		snap := loadSnap()
+		// 首次挂载拍一次快照，后续变更由 DomainPlugins 修订信号驱动，避免构建体读当前项目偏好触发 UntrackedRead。
+		snap := ui.Untrack(loadSnap)
 		ops.Plugins = snap.plugins
 	}
 	if b != nil && b.MCP != nil {

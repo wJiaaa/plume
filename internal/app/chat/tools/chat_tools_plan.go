@@ -47,22 +47,23 @@ type planVP struct {
 	maxCardH, stageW float32
 }
 type planCardState struct {
-	cp                      *state.ChatPane
-	pa                      *state.PendingApproval
-	rev                     *statewf.PlanReviewState
-	reqID, subject          string
-	by                      string // 提计划的拍档名；为空时是主对话里的 Plume
-	readExtra               func() int
-	showAutoAccept, reduced bool
-	pal                     ui.Reader[theme.Palette]
-	readMsgs                func() locales.Messages
-	revTick                 *ui.Signal[uint64]
-	fbSig, fbFocusSig       *ui.Signal[string]
-	fbFocusedSig            *ui.Signal[bool]
-	mp                      *modelpicker.State
-	expiryReader            ui.Reader[string]
-	revMemo                 *ui.Memo[planRevSnap]
-	metricsMemo             *ui.Memo[planMetrics]
+	cp                *state.ChatPane
+	pa                *state.PendingApproval
+	rev               *statewf.PlanReviewState
+	reqID, subject    string
+	by                string // 提计划的拍档名；为空时是主对话里的 Plume
+	readExtra         func() int
+	showAutoAccept    func() bool
+	reduced           bool
+	pal               ui.Reader[theme.Palette]
+	readMsgs          func() locales.Messages
+	revTick           *ui.Signal[uint64]
+	fbSig, fbFocusSig *ui.Signal[string]
+	fbFocusedSig      *ui.Signal[bool]
+	mp                *modelpicker.State
+	expiryReader      ui.Reader[string]
+	revMemo           *ui.Memo[planRevSnap]
+	metricsMemo       *ui.Memo[planMetrics]
 }
 
 // heading 是卡片标题：拍档提的写「X提出了一个计划」，主对话里照旧。
@@ -91,12 +92,19 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 		a.app.AgentRuntime.Workflow.PlanReviews[reqID] = &statewf.PlanReviewState{SessionID: pa.Req.SessionID, RequestID: reqID}
 	}
 	rev := a.app.AgentRuntime.Workflow.PlanReviews[reqID]
-	effMode, tightened, _ := a.effectivePermissionForSession(cmp.Or(pa.Req.SessionID, a.paneSessionID(cp)))
+	targetSID := cmp.Or(pa.Req.SessionID, a.paneSessionID(cp))
 	st := &planCardState{
 		cp: cp, pa: pa, rev: rev, reqID: reqID, subject: pp.DisplayTitle(), by: by, readExtra: readExtra,
 		reduced: a.app.ReduceMotion() || ui.Untrack(theme.ReducedOf(pal)), pal: pal, readMsgs: readMsgs,
-		showAutoAccept: by == "" && !tightened && effMode == agent.PermissionAsk, revTick: ui.NewSignal(uint64(0)),
-		fbSig: ui.NewSignal(rev.Feedback), fbFocusSig: ui.NewSignal(rev.FeedbackFocus), fbFocusedSig: ui.NewSignal(false),
+		showAutoAccept: func() bool {
+			if by != "" {
+				return false
+			}
+			effMode, tightened, _ := a.effectivePermissionForSession(targetSID)
+			return !tightened && effMode == agent.PermissionAsk
+		},
+		revTick: ui.NewSignal(uint64(0)),
+		fbSig:   ui.NewSignal(rev.Feedback), fbFocusSig: ui.NewSignal(rev.FeedbackFocus), fbFocusedSig: ui.NewSignal(false),
 		mp: &modelpicker.State{}, expiryReader: approvalExpirySignal(pa.ExpiresAt),
 	}
 	if rev.ModelMenuOpen {
@@ -209,7 +217,7 @@ func (a *view) registerPlanCardShortcuts(st *planCardState, card ui.Element) {
 	})
 	ui.Show(func() bool {
 		_ = a.app.Signals.Watch(kit.DomainPlugins)
-		return canConsumeMemo.Get() && !st.revMemo.Get().editing && st.showAutoAccept && !a.app.IsSessionStewardActive(st.pa.Req.SessionID)
+		return canConsumeMemo.Get() && !st.revMemo.Get().editing && st.showAutoAccept() && !a.app.IsSessionStewardActive(st.pa.Req.SessionID)
 	}, func() { ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyEnter, func() { a.acceptPlanApproval(st, true, false) }) })
 }
 
@@ -389,7 +397,7 @@ func (a *view) buildPlanActions(st *planCardState) {
 			rs:           st.revMemo.Get(),
 			showKeys:     st.metricsMemo.Get().showKeys,
 			answering:    st.pa.Answering,
-			autoAllowed:  st.showAutoAccept && !a.app.IsSessionStewardActive(st.pa.Req.SessionID),
+			autoAllowed:  st.showAutoAccept() && !a.app.IsSessionStewardActive(st.pa.Req.SessionID),
 			handoffModel: st.rev.HandoffModel,
 			locale:       c.Locale(),
 			commentCount: len(st.rev.Comments),

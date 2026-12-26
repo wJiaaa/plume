@@ -36,7 +36,7 @@ func TestBackdropLayerPrecedesForegroundAndSplitsPerPane(t *testing.T) {
 	// 1. 像素级真渲染验证：启用外圈磨砂层走真实 appearancehost.BuildBackdropLayer("outer")，
 	// 并将 new_chat 背景层涂成纯红；若背景层错挂在前景之后会盖住欢迎页控件，
 	// 正确前置到底层后，输入框卡片中心像素保持卡片色而非被纯红盖掉。
-	h.app.Prefs.Grain = "grain"
+	h.app.Prefs.SetGrain("grain")
 	var scopes []string
 	h.app.chat.transcript.BuildBackdropLayer = func(scope string) {
 		scopes = append(scopes, scope)
@@ -131,7 +131,7 @@ func TestMotionFramesThemeTransitionMonotonic(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = true
-	h.app.Prefs.Theme = string(mygo.ThemeLight)
+	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
 	h.notifyAll()
 	h.tester.SetDark(false)
 	// 先收敛在纯浅色稳态。
@@ -252,9 +252,8 @@ func TestMotionFramesTerminalSyncWithTheme(t *testing.T) {
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = true
 	h.setPanelOpen(true)
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecAppearance
-	h.app.Prefs.Theme = string(mygo.ThemeLight)
+	h.app.OpenSettings(state.SecAppearance)
+	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
 	// 外观页的着色器在无头截图里由 CPU 逐像素解释，整幅很慢；这里只比区域平均亮度，半分辨率取图结果一致。
 	h.tester.SetScale(0.5)
 	h.notifyAll()

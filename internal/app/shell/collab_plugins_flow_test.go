@@ -100,8 +100,7 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	}
 
 	// 2. 打开「设置 › 插件」，确认全部 15 个内置插件（含纯契约插件）均渲染呈现且无崩溃。
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecPlugins
+	h.app.OpenSettings(state.SecPlugins)
 	h.app.Signals.Notify()
 	h.settle()
 	for _, id := range wantAllPlugins {
@@ -112,13 +111,13 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	}
 
 	// 2b. 切到「设置 › 智能体」独立页，确认纯契约 plume.subagents 原生设置表单渲染呈现且包含角色与自定义编辑器分组。
-	h.app.Settings.SettingsSection = state.SecAgents
+	h.app.OpenSettings(state.SecAgents)
 	h.app.Signals.Notify()
 	h.applyUntil("plume.subagents 原生设置页渲染就绪", func() bool {
 		h.tester.Frame()
 		return h.tester.HasText("内置智能体") && h.tester.HasText("新建")
 	})
-	h.app.Settings.SettingsOpen = false
+	h.app.CloseSettings()
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -422,13 +421,13 @@ func TestCollabDynamicRightPanelsCoexistWithSplitView(t *testing.T) {
 	}
 
 	// 切换暗色主题渲染数帧，验证明暗双主题与分屏+协作面板同屏无崩溃。
-	h.app.Prefs.Theme = "dark"
+	h.app.Prefs.SetTheme("dark")
 	h.app.Signals.Notify()
 	h.settle()
 	if !h.app.Composer.Panes.IsSplit() || !h.app.panelCtrl.IsPanelOpen() {
 		t.Fatal("暗色主题切换后双分屏与右侧协作面板应持续保持稳定")
 	}
-	h.app.Prefs.Theme = "light"
+	h.app.Prefs.SetTheme("light")
 	h.app.Signals.Notify()
 	h.settle()
 

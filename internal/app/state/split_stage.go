@@ -46,7 +46,7 @@ func (a *App) IsSplitViewEnabled() bool {
 
 // IsSplitStageActive 报告主舞台双会话分屏当前是否处于激活接管态（含窄屏临时退化保活期）。
 func (a *App) IsSplitStageActive() bool {
-	return a != nil && a.Prefs.IsSplitViewEnabled() && a.SplitStage != nil && a.SplitStage.Active()
+	return a != nil && a.SplitStage != nil && a.SplitStage.Active() && a.Prefs.IsSplitViewEnabled()
 }
 
 // IsSplitVisibleNow 报告双会话分屏在最近已知窗口与舞台尺寸下是否实际并排渲染双屏。
@@ -526,7 +526,8 @@ func (a *App) SyncEnvPrefs() {
 	if a == nil {
 		return
 	}
-	a.AgentRuntime.envPrefs.Sync(a.Prefs.EnvironmentCardPrefs())
+	snap := a.Prefs.Snapshot()
+	a.AgentRuntime.envPrefs.Sync(snap.EnvironmentCardPrefs())
 }
 
 // SetEnvironmentCardPrefs 归一化并写入 Prefs.EnvironmentCard，同时推送 EnvPrefsSig。
@@ -535,7 +536,7 @@ func (a *App) SetEnvironmentCardPrefs(next envview.Prefs) {
 		return
 	}
 	norm := envview.ClonePrefs(next)
-	a.Prefs.EnvironmentCard = &norm
+	a.Prefs.SetEnvironmentCard(&norm)
 	a.AgentRuntime.envPrefs.Set(norm)
 }
 

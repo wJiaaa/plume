@@ -166,8 +166,12 @@ func buildWaitIndicatorCard(c *ui.Context, m locales.Messages, st *State, host H
 
 func buildWaitCardPreviewGlyph(c *ui.Context, kind string, host Host, hovered *ui.Signal[bool], reducedFn func() bool) {
 	if kind == markdown.StreamWaitBrand {
-		modelID, modelName := host.activeModel()
-		kit.DrawModelBrandMark("stream-wait-glyph-brand", modelID, modelName, 22, true, hovered, reducedFn())
+		ui.DynamicOn(func() [2]string {
+			id, name := host.activeModel()
+			return [2]string{id, name}
+		}, func(model [2]string) {
+			kit.DrawModelBrandMark("stream-wait-glyph-brand", model[0], model[1], 22, true, hovered, reducedFn())
+		})
 		return
 	}
 	r := theme.Reader()

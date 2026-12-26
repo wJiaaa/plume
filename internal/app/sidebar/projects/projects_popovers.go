@@ -187,7 +187,7 @@ func (a *view) buildBranchMenuPopover(win *state.WindowScope) {
 		gitSt := a.gitStatusForCWD(cwd)
 		return cwd != "" && gitSt != nil && gitSt.IsRepo
 	}, func() {
-		cwd := a.app.SessionCWD(win.AnchorSessionID())
+		cwd := ui.Untrack(func() string { return a.app.SessionCWD(win.AnchorSessionID()) })
 		querySig := ui.NewSignal(a.app.Workspace.BranchMenuQuery)
 		ui.Watch(querySig.Get, func(v, _ string) { a.app.Workspace.BranchMenuQuery = v })
 		scrollSt := kit.EnsureScroll(&a.app.Workspace.BranchMenuScroll)

@@ -153,8 +153,8 @@ func TestModelMenuEntryKeyboardScrollSearchCollapseAndFavorites(t *testing.T) {
 		CurrentID: "s-menu-e3",
 		ModelIdx:  0,
 	}
-	a.Prefs.ReduceMotion = "on"
-	a.Prefs.StarredModels = []string{"openai/model-00"}
+	a.Prefs.SetReduceMotion("on")
+	a.Prefs.SetStarredModels([]string{"openai/model-00"})
 	a.EnsurePanes()
 	a.Composer.Panes.Primary.SessionID = "s-menu-e3"
 	ps := a.PaneScopeFor(a.Composer.Panes.Primary)

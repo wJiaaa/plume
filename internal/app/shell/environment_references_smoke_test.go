@@ -92,11 +92,11 @@ func (m *envRefToolStepModel) Stream(_ context.Context, _ []llm.Message, onText 
 // 3. 模拟重启清空内存视图并从 SQLite 重载会话后，引用文件芯片与图片缩略图完整恢复。
 func TestEnvironmentReferencesSendPersistToolImageAndReload(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
+	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	h.app.SidebarOpen = false
-	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Signals.Notify()
 
@@ -191,11 +191,11 @@ func TestEnvironmentReferencesSendPersistToolImageAndReload(t *testing.T) {
 // 点击文件芯片打开右侧预览面板，点击第 3 张缩略图打开全屏灯箱且定位 index == 2。
 func TestEnvironmentReferencesPaginationPreviewAndLightbox(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
+	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	h.app.SidebarOpen = false
-	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Signals.Notify()
 
@@ -308,11 +308,11 @@ func TestEnvironmentReferencesPaginationPreviewAndLightbox(t *testing.T) {
 // TestEnvironmentReferencesCollapsePersistsToPrefs 验证折叠「引用」保留计数并落盘 preferences.json，重载后保持折叠。
 func TestEnvironmentReferencesCollapsePersistsToPrefs(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
+	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	h.app.SidebarOpen = false
-	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Signals.Notify()
 
@@ -345,8 +345,8 @@ func TestEnvironmentReferencesCollapsePersistsToPrefs(t *testing.T) {
 		t.Fatalf("点击「引用」标题折叠失败: %v", err)
 	}
 	h.settle()
-	if h.app.Prefs.EnvironmentCard == nil || !h.app.Prefs.EnvironmentCard.IsCollapsed(envview.SectionReferences) {
-		t.Fatalf("点击后应将 references 写入 Collapsed: %+v", h.app.Prefs.EnvironmentCard)
+	if h.app.Prefs.EnvironmentCard() == nil || !h.app.Prefs.EnvironmentCard().IsCollapsed(envview.SectionReferences) {
+		t.Fatalf("点击后应将 references 写入 Collapsed: %+v", h.app.Prefs.EnvironmentCard())
 	}
 	if h.tester.HasText("alpha.txt") {
 		t.Fatalf("折叠后不应继续展示文件芯片，画面=%q", h.tester.Texts())
@@ -371,7 +371,7 @@ func TestEnvironmentReferencesCollapsePersistsToPrefs(t *testing.T) {
 	}
 
 	// 应用重载偏好后重绘，确认仍处于折叠态且保留计数。
-	h.app.Prefs.EnvironmentCard = reloaded.EnvironmentCard
+	h.app.Prefs.SetEnvironmentCard(reloaded.EnvironmentCard)
 	h.app.Signals.Notify()
 	h.settle()
 	if h.tester.HasText("alpha.txt") || !h.tester.HasText("2") {
@@ -383,11 +383,11 @@ func TestEnvironmentReferencesCollapsePersistsToPrefs(t *testing.T) {
 func TestEnvironmentReferencesFrameBudget(t *testing.T) {
 	skipPerfTestUnderRace(t, "环境卡片 40 附件稳态帧耗时基准")
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
+	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	h.app.SidebarOpen = false
-	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Signals.Notify()
 
@@ -462,11 +462,11 @@ func TestEnvironmentReferencesFrameBudget(t *testing.T) {
 // 能在后台异步解码缩略图完成后自动从占位图标切换为 16×16 真实缩略图，不再永久停在占位符。
 func TestEnvironmentReferencesColdCacheAsyncThumbRefresh(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
+	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	h.app.SidebarOpen = false
-	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Signals.Notify()
 

@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform/ota"
 )
@@ -101,10 +100,10 @@ func (a *view) startAutoUpdateLoop(stopCh <-chan struct{}) {
 // refreshOpenAtLogin 同步查询一次系统开机启动状态并更新缓存，避免每帧渲染重复阻塞主线程。
 func (a *view) refreshOpenAtLogin() bool {
 	if a.app.Host.OpenAtLogin == nil {
-		a.app.Settings.OpenAtLoginState = false
+		a.app.Settings.SetOpenAtLogin(false)
 		return false
 	}
-	a.app.Settings.OpenAtLoginState = a.app.Host.OpenAtLogin()
+	a.app.Settings.SetOpenAtLogin(a.app.Host.OpenAtLogin())
 	a.app.Settings.OpenAtLoginLoaded = true
 	return a.app.Settings.OpenAtLoginState
 }
@@ -114,7 +113,9 @@ func (a *view) isOpenAtLogin() bool {
 		return false
 	}
 	if !a.app.Settings.OpenAtLoginLoaded {
-		return a.refreshOpenAtLogin()
+		// 首次渲染惰性探测系统开机自启状态仅填充初始缓存字段，避免视图构建期写入响应式信号触发 OwnedWrites。
+		a.app.Settings.OpenAtLoginState = a.app.Host.OpenAtLogin()
+		a.app.Settings.OpenAtLoginLoaded = true
 	}
 	return a.app.Settings.OpenAtLoginState
 }
@@ -128,7 +129,6 @@ func (a *view) toggleOpenAtLogin(enabled bool) {
 		a.app.PushToast(ui.Toast{Title: locales.UpdaterLaunchAtLoginFailedToast(err.Error()), Type: "error"})
 		return
 	}
-	a.app.Settings.OpenAtLoginState = enabled
+	a.app.Settings.SetOpenAtLogin(enabled)
 	a.app.Settings.OpenAtLoginLoaded = true
-	a.app.Signals.Notify(kit.DomainSettings)
 }

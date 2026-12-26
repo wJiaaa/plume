@@ -36,19 +36,16 @@ var (
 )
 
 func (a *view) buildSettingsOverlay() {
-	a.app.WatchSettingsDomainBridge()
-	ss := a.app.SettingsSignals()
-	openReader := ss.Open.Get
+	openReader := a.app.Settings.WatchOpen
 	reducedFn := func() bool {
-		_ = ss.ReduceMotion.Get()
+		_ = a.app.Prefs.ReduceMotionMode()
 		return a.app.WatchReduceMotion()
 	}
 	track := &a.host.overlayTrack
 	dialog := overlay.BindDialogHost(track, openReader, reducedFn)
 	mounted := dialog.Mounted
 	prewarm := useSettingsPrewarm(openReader, func() bool { return a.app.Settings.SettingsOpen }, &a.host.prewarmDone, func() {
-		a.app.SyncSettingsSignals()
-		a.app.Signals.Notify(kit.DomainSettings)
+		a.app.Settings.SetOpen(a.app.Settings.SettingsOpen)
 	})
 	winSize := ui.Current().Size()
 
@@ -83,13 +80,12 @@ func (a *view) buildSettingsOverlayBody(dialog *overlay.DialogHost, prewarmOnly 
 	winSize := c.Size()
 	r := theme.Reader()
 
-	ss := a.app.SettingsSignals()
 	type sectionState struct {
 		open bool
 		sec  state.SettingsSectionID
 	}
 	readSection := func() sectionState {
-		return sectionState{open: ss.Open.Get(), sec: ss.Section.Get()}
+		return sectionState{open: a.app.Settings.WatchOpen(), sec: a.app.Settings.WatchSection()}
 	}
 	if !prewarmOnly {
 		firstSec := true
@@ -191,8 +187,7 @@ func (a *view) buildSettingsOverlayBody(dialog *overlay.DialogHost, prewarmOnly 
 					win.CmdK.Open = false
 					win.SyncCmdKSignals()
 					win.CloseTransientPopovers()
-					a.app.SyncSettingsSignals()
-					a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+					a.app.Signals.Notify(kit.DomainOverlays)
 					if a.host.OpenSession != nil {
 						a.host.OpenSession("")
 					}
@@ -234,15 +229,14 @@ func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings 
 			})
 		})
 
-		ss := a.app.SettingsSignals()
 		reducedFn := func() bool {
-			_ = ss.ReduceMotion.Get()
+			_ = a.app.Prefs.ReduceMotionMode()
 			return a.app.WatchReduceMotion()
 		}
 		contentReveal := motion.NewContentReveal(motion.RevealContent)
-		lastSec := ui.Untrack(ss.Section.Get)
+		lastSec := ui.Untrack(a.app.Settings.WatchSection)
 		firstSecWatch := true
-		ui.Watch(ss.Section.Get, func(next, _ state.SettingsSectionID) {
+		ui.Watch(a.app.Settings.WatchSection, func(next, _ state.SettingsSectionID) {
 			if firstSecWatch {
 				firstSecWatch = false
 				lastSec = next
@@ -253,7 +247,7 @@ func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings 
 			}
 			dir := a.settingsSectionSwitchDirFor(lastSec, next, locales.In(c.Locale()))
 			lastSec = next
-			if !ss.Open.Peek() {
+			if !a.app.Settings.SettingsOpen {
 				contentReveal.Reset()
 				return
 			}
@@ -276,7 +270,7 @@ func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings 
 			contentReveal.BindBounds(revealEl)
 			revealEl.Children(func() {
 				ui.DynamicOn(func() pageKey {
-					return pageKey{sec: ss.Section.Get(), loc: c.Locale()}
+					return pageKey{sec: a.app.Settings.WatchSection(), loc: c.Locale()}
 				}, func(pk pageKey) {
 					m := locales.In(pk.loc)
 					padAttr := func(top, bottom, wideX float32) s.Attr {
@@ -328,9 +322,8 @@ func (a *view) buildSettingsBreadcrumb() {
 	c := ui.Current()
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	ss := a.app.SettingsSignals()
 	reducedFn := func() bool {
-		_ = ss.ReduceMotion.Get()
+		_ = a.app.Prefs.ReduceMotionMode()
 		return a.app.WatchReduceMotion()
 	}
 	crumbReveal := motion.NewContentReveal(motion.RevealLabel)
@@ -339,12 +332,12 @@ func (a *view) buildSettingsBreadcrumb() {
 		detailRev uint64
 	}
 	initCrumb := ui.Untrack(func() crumbWatchKey {
-		return crumbWatchKey{sec: ss.Section.Get(), detailRev: ss.PluginDetailRev.Get()}
+		return crumbWatchKey{sec: a.app.Settings.WatchSection(), detailRev: a.app.Settings.WatchPluginDetailRev()}
 	})
 	lastCrumb := initCrumb
 	firstCrumb := true
 	ui.Watch(func() crumbWatchKey {
-		return crumbWatchKey{sec: ss.Section.Get(), detailRev: ss.PluginDetailRev.Get()}
+		return crumbWatchKey{sec: a.app.Settings.WatchSection(), detailRev: a.app.Settings.WatchPluginDetailRev()}
 	}, func(next, _ crumbWatchKey) {
 		if firstCrumb {
 			firstCrumb = false
@@ -361,7 +354,7 @@ func (a *view) buildSettingsBreadcrumb() {
 			dir = -1
 		}
 		lastCrumb = next
-		if !ss.Open.Peek() {
+		if !a.app.Settings.SettingsOpen {
 			crumbReveal.Reset()
 			return
 		}
@@ -387,9 +380,9 @@ func (a *view) buildSettingsBreadcrumb() {
 			crumbReveal.Attr(),
 		).Children(func() {
 			ui.DynamicOn(func() crumbKey {
-				_ = ss.PluginDetailRev.Get()
+				_ = a.app.Settings.WatchPluginDetailRev()
 				loc := c.Locale()
-				return crumbKey{ss.Section.Get(), a.activePluginDetailName(locales.In(loc)), loc}
+				return crumbKey{a.app.Settings.WatchSection(), a.activePluginDetailName(locales.In(loc)), loc}
 			}, func(ck crumbKey) {
 				m := locales.In(ck.loc)
 				secName := a.settingsSectionTitle(m, ck.sec)

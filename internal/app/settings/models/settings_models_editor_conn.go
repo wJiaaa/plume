@@ -59,7 +59,7 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 	r := theme.Reader()
 	if prov.ReadOnlyConnection {
 		ui.DynamicOn(func() readOnlyConnSnap {
-			_ = a.app.Signals.Watch(kit.DomainSettings)
+			_ = st.WatchPageRev()
 			cur := setproviders.FindDisplayProvider(a.app, providerID)
 			if cur == nil {
 				return readOnlyConnSnap{}
@@ -86,7 +86,7 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 	keySig := ui.NewSignal(st.DraftAPIKey)
 	showKeySig := ui.NewSignal(st.ShowAPIKey)
 	firstSync := true
-	ui.Watch(func() uint64 { return a.app.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
+	ui.Watch(st.WatchPageRev, func(_, _ uint64) {
 		if firstSync {
 			firstSync = false
 			return
@@ -114,12 +114,12 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 	keyEmpty := ui.NewMemo(func() bool { return keySig.Get() == "" })
 	hasDraftKey := ui.NewMemo(func() bool { return strings.TrimSpace(keySig.Get()) != "" })
 	hasSavedKey := ui.NewMemo(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
+		_ = st.WatchPageRev()
 		cur := setproviders.FindDisplayProvider(a.app, providerID)
 		return cur != nil && (cur.HasKey || cur.APIKey != "")
 	})
 	testSnap := ui.NewMemo(func() providerTestSnap {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
+		_ = st.WatchPageRev()
 		return a.readProviderTestSnap(providerID)
 	})
 
@@ -144,7 +144,7 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 							setproviders.UpdateProvider(a.app, a.host.Providers, providerID, func(cfg *llm.ProviderConfig) { cfg.BaseURL = next })
 						} else if st.SaveError != "" {
 							st.SaveError = ""
-							a.app.Signals.Notify(kit.DomainSettings)
+							st.BumpPageRev()
 						}
 					}
 				},

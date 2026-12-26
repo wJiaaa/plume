@@ -24,6 +24,7 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/prompt"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -193,6 +194,22 @@ func newView(a *state.App, h *Host) *view {
 	return &view{app: a, host: h.orEmpty()}
 }
 
+// watchDerivedSignal 仅订阅 read 实际访问的细粒度偏好信号，值变化时才差量写回派生控件信号。
+func watchDerivedSignal[T comparable](read func() T) *ui.Signal[T] {
+	sig := ui.NewSignal(ui.Untrack(read))
+	firstSync := true
+	ui.Watch(read, func(next, _ T) {
+		if firstSync {
+			firstSync = false
+			return
+		}
+		if sig.Peek() != next {
+			sig.Set(next)
+		}
+	})
+	return sig
+}
+
 // BuildSettingsOverlay 渲染主设置模态浮层壳与当前分组页。
 func BuildSettingsOverlay(a *state.App, h *Host) {
 	newView(a, h).buildSettingsOverlay()
@@ -254,11 +271,16 @@ func BuildSettingsExtOverlays(a *state.App, h *Host) {
 	newView(a, h).buildExtSettingsOverlays()
 }
 
-// RefreshSettingsPersonalization 失效个性化设置页的预设与指令缓存，以便主窗回前台时重读磁盘。
+// RefreshSettingsPersonalization 失效个性化设置页的预设缓存，若页面已挂载则立即重读磁盘。
 func RefreshSettingsPersonalization(a *state.App, h *Host) {
-	st := newView(a, h).personalizationState()
-	st.PresetsLoaded = false
-	a.Signals.Notify(kit.DomainSettings)
+	v := newView(a, h)
+	st := v.personalizationState()
+	store := v.ensurePromptPresetStore()
+	var load func() prompt.PresetsView
+	if store != nil {
+		load = store.View
+	}
+	st.ReloadPresets(load)
 }
 
 // RefreshSettingsCommands 刷新设置命令页当前选定项目与全局目录的命令列表。
@@ -268,7 +290,7 @@ func RefreshSettingsCommands(a *state.App, h *Host, force bool) {
 
 // OpenProviderSettings 从空模型目录进入供应商编辑，复用设置页的离页清理和滚动复位。
 func OpenProviderSettings(a *state.App, h *Host) {
-	a.Settings.SettingsOpen = true
+	a.Settings.SetOpen(true)
 	a.Settings.SettingsModels.OpenAddModal()
 	SwitchSettingsSection(a, h, state.SecModels)
 }
@@ -411,7 +433,7 @@ func (a *view) toggleArchivedSelected(sessionID string) {
 	} else {
 		a.app.Settings.ArchivedSelected[sessionID] = true
 	}
-	a.app.Signals.Notify(kit.DomainSettings)
+	a.app.Settings.BumpArchivedRev()
 }
 
 type archivedPalette struct {

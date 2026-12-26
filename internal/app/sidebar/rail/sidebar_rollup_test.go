@@ -121,7 +121,7 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 	a.AgentRuntime.Approvals = []*state.PendingApproval{
 		{Req: agent.ApprovalRequest{ID: "ap-sub", SessionID: "sub-side", ToolName: "bash"}},
 	}
-	a.Prefs.CollapsedSections = []string{state.SectionKeyRecent}
+	a.Prefs.SetCollapsedSections([]string{state.SectionKeyRecent})
 
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(260), s.Height(540)).Children(func() {
@@ -144,7 +144,7 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 	}
 
 	// 展开「聊天」分组，推进折叠展开动效并验证嵌套顶层 SpawnedFrom 会话可见且点击父会话正常跳转。
-	a.Prefs.CollapsedSections = nil
+	a.Prefs.SetCollapsedSections(nil)
 	a.Signals.Notify(kit.DomainSidebar)
 	tester.Frame()
 	tester.Advance(400 * time.Millisecond)

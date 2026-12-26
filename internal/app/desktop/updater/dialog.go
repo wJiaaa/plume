@@ -281,7 +281,6 @@ func (a *view) buildUpdateChannelSwitcher(msgsFn func() locales.Messages) {
 func (a *view) buildChannelPill(key, ch string, labelFn func() string, disabledFn func() bool) {
 	selectedFn := func() bool {
 		_ = a.app.UpdRev()
-		a.app.Signals.Watch(kit.DomainSettings)
 		return a.app.Prefs.ResolvedUpdateChannel() == ch
 	}
 	primitive.ClickableBox(primitive.ClickableBoxSpec{

@@ -56,8 +56,8 @@ func TestEnvironmentCardReviewDiffStatUpdatesOnLineCountChange(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "s-diff", CWD: cwd}},
 		Views:     map[string]*state.SessionView{"s-diff": sv},
 	}
-	app.Prefs.ReduceMotion = "on"
-	app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+	app.Prefs.SetReduceMotion("on")
+	app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	app.MainWindow().EnvCard.DockedActive = true
 
 	app.SetGitStatusSnapshot(cwd, gitutil.Status{
@@ -159,8 +159,8 @@ func TestEnvironmentToggleOverlaysAndNotifyFollowLiveLocale(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "s-env-loc", CWD: cwd}},
 		Views:     map[string]*state.SessionView{"s-env-loc": sv},
 	}
-	app.Prefs.ReduceMotion = "on"
-	app.Prefs.EnvironmentCard = &envview.Prefs{Open: false}
+	app.Prefs.SetReduceMotion("on")
+	app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: false})
 	mainWin := app.MainWindow()
 	mainWin.EnvCard.SectionsMenu = true
 	mainWin.EnvCard.UsePointAnchor = true
@@ -267,9 +267,9 @@ func TestDockedEnvBandsRefreshFineGrained(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "s-bands", CWD: cwd}},
 		Views:     map[string]*state.SessionView{"s-bands": sv},
 	}
-	app.Prefs.ReduceMotion = "on"
-	app.Prefs.PreferredEditor = kit.PreferredEditorReveal
-	app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+	app.Prefs.SetReduceMotion("on")
+	app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
+	app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	app.MainWindow().EnvCard.DockedActive = true
 
 	app.SetGitStatusSnapshot(cwd, gitutil.Status{
@@ -329,9 +329,8 @@ func TestDockedEnvBandsRefreshFineGrained(t *testing.T) {
 		t.Fatalf("仅推送 GitRev 应刷新 Quick/VCS 分区，texts=%v", tt.Texts())
 	}
 
-	// 2. 仅更新 SettingsSignals().PreferredEditor 刷新 Head。
-	app.Prefs.PreferredEditor = "zed"
-	app.SyncSettingsSignals()
+	// 2. 仅更新 Prefs.PreferredEditor 刷新 Head。
+	app.Prefs.SetPreferredEditor("zed")
 	tt.Frame()
 	if !tt.HasText(zh.EnvOpenInApp("Zed")) {
 		t.Fatalf("更新 PreferredEditor 信号应刷新 Head 分区，texts=%v", tt.Texts())

@@ -29,19 +29,19 @@ func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
 func TestPersonalizationPageAndEditorDraftLifecycle(t *testing.T) {
 	store := prompt.NewPresetStore(t.TempDir(), nil)
 	st := NewState()
-	savedInst := ""
-	selectedTone := prompt.ToneFriendly
+	savedInstSig := ui.NewSignal("")
+	selectedToneSig := ui.NewSignal(prompt.ToneFriendly)
 
 	host := Host{
-		GlobalInstructions: "",
-		Tone:               selectedTone,
-		Reduced:            true,
-		LoadPresets:        func() prompt.PresetsView { return store.View() },
+		ReadGlobalInstructions: savedInstSig.Get,
+		ReadTone:               selectedToneSig.Get,
+		Reduced:                true,
+		LoadPresets:            func() prompt.PresetsView { return store.View() },
 		SaveInstructions: func(text string) error {
-			savedInst = text
+			savedInstSig.Set(text)
 			return nil
 		},
-		SelectTone:   func(tn prompt.Tone) { selectedTone = tn },
+		SelectTone:   func(tn prompt.Tone) { selectedToneSig.Set(tn) },
 		SelectPreset: func(id string) error { return store.Select(id) },
 		SavePreset:   func(in prompt.SavePresetInput) (prompt.PresetItem, error) { return store.Save(in) },
 		ResetPreset:  func(id string) error { return store.Reset(id) },
@@ -106,8 +106,8 @@ func TestPersonalizationPageAndEditorDraftLifecycle(t *testing.T) {
 		t.Fatalf("点击保存指令失败: %v", err)
 	}
 	tester.Frame()
-	if savedInst != "Always reply concisely." {
-		t.Fatalf("SaveInstructions 未写入期望值，got=%q", savedInst)
+	if savedInstSig.Peek() != "Always reply concisely." {
+		t.Fatalf("SaveInstructions 未写入期望值，got=%q", savedInstSig.Peek())
 	}
 	if !tester.HasText(m.CommonSaved()) {
 		t.Fatalf("保存后应展示已保存反馈 %q，实际=%q", m.CommonSaved(), tester.Texts())
@@ -130,8 +130,8 @@ func TestPersonalizationPageAndEditorDraftLifecycle(t *testing.T) {
 		t.Fatalf("选择精炼语气失败: %v", err)
 	}
 	tester.Frame()
-	if st.ToneMenuOpen || selectedTone != prompt.ToneConcise {
-		t.Fatalf("选择语气后状态异常：open=%v tone=%q", st.ToneMenuOpen, selectedTone)
+	if st.ToneMenuOpen || selectedToneSig.Peek() != prompt.ToneConcise {
+		t.Fatalf("选择语气后状态异常：open=%v tone=%q", st.ToneMenuOpen, selectedToneSig.Peek())
 	}
 
 	assertNoReactiveIssues(t, tester)
@@ -141,7 +141,7 @@ func TestPersonalizationEditorScrollsAndKeepsFooterVisibleInShortViewport(t *tes
 	store := prompt.NewPresetStore(t.TempDir(), nil)
 	st := NewState()
 	host := Host{
-		Tone:         prompt.ToneFriendly,
+		ReadTone:     func() prompt.Tone { return prompt.ToneFriendly },
 		Reduced:      true,
 		LoadPresets:  func() prompt.PresetsView { return store.View() },
 		SavePreset:   func(in prompt.SavePresetInput) (prompt.PresetItem, error) { return store.Save(in) },
@@ -185,7 +185,7 @@ func TestPersonalizationToneSelectMenuOverlayLifecycle(t *testing.T) {
 	store := prompt.NewPresetStore(t.TempDir(), nil)
 	st := NewState()
 	host := Host{
-		Tone:        prompt.ToneFriendly,
+		ReadTone:    func() prompt.Tone { return prompt.ToneFriendly },
 		Reduced:     true,
 		LoadPresets: func() prompt.PresetsView { return store.View() },
 	}

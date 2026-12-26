@@ -452,6 +452,55 @@ func TestOverlayReadWriteSeparationAndInPlaceReset(t *testing.T) {
 		t.Fatal("BumpUpd 必须唤醒 WatchModalOverlayVersion")
 	}
 
+	// 验证存储确认框、归档清空确认框、日历弹层与模型子弹窗均无需 DomainOverlays 即可唤醒 WatchModalOverlayVersion，
+	// 且 Confirms.Reset 原地清空后不切断存储确认信号指针。
+	beforeModal = mainModalHits
+	mainWin.Confirms.SetStoragePurge(&StoragePurgeConfirmState{Days: 7})
+	tt.Frame()
+	if mainModalHits == beforeModal || !mainWin.Confirms.HasStorageConfirmOpen() {
+		t.Fatal("SetStoragePurge 必须唤醒 WatchModalOverlayVersion")
+	}
+	mainWin.Confirms.Reset()
+	tt.Frame()
+	if mainWin.Confirms.HasStorageConfirmOpen() {
+		t.Fatal("Confirms.Reset 后 HasStorageConfirmOpen 应回落为 false")
+	}
+	beforeModal = mainModalHits
+	mainWin.Confirms.SetArchivedBatchDeleteIDs([]string{"s-arch-1"})
+	tt.Frame()
+	if mainModalHits == beforeModal || !mainWin.Confirms.HasStorageConfirmOpen() {
+		t.Fatal("Confirms.Reset 后再次 SetArchivedBatchDeleteIDs 必须仍唤醒原信号订阅者")
+	}
+	mainWin.Confirms.SetArchivedBatchDeleteIDs(nil)
+	tt.Frame()
+
+	beforeModal = mainModalHits
+	a.Settings.SetArchivedClearConfirm(true)
+	tt.Frame()
+	if mainModalHits == beforeModal {
+		t.Fatal("SetArchivedClearConfirm 必须唤醒 WatchModalOverlayVersion")
+	}
+	a.Settings.SetArchivedClearConfirm(false)
+	tt.Frame()
+
+	beforeModal = mainModalHits
+	a.Settings.SettingsModels.OpenAddModal()
+	tt.Frame()
+	if mainModalHits == beforeModal {
+		t.Fatal("SettingsModels.OpenAddModal 必须唤醒 WatchModalOverlayVersion")
+	}
+	a.Settings.SettingsModels.SetAddModal(nil)
+	tt.Frame()
+
+	beforeModal = mainModalHits
+	a.Settings.SetStorageDatePickerOpen(true)
+	tt.Frame()
+	if mainModalHits == beforeModal {
+		t.Fatal("SetStorageDatePickerOpen 必须唤醒 WatchModalOverlayVersion")
+	}
+	a.Settings.SetStorageDatePickerOpen(false)
+	tt.Frame()
+
 	// 验证 Popout 窗 Lightbox 原地 Reset 不切断底层信号指针，重开后仍可靠唤醒 WatchPopoutModalOpen 与 Lightbox.WatchOpen。
 	popWin.OpenImageLightbox(popID, []LightboxImage{{Title: "pop.png", Path: "pop.png"}}, 0)
 	tt.Frame()

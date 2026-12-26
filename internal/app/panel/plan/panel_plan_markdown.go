@@ -113,26 +113,38 @@ func (a *view) buildMarkdownPlanPane(
 					NoStickyScroll:    true,
 					NoScrollPastEnd:   true,
 					NoScrollbarCarets: true,
-					Font:              editor.Font{Family: a.app.ResolvedCodeFont(), Size: a.app.Prefs.CodeFontSizeValue()},
-					LineHeight:        a.app.Prefs.CodeLineHeightValue(),
 				}
-				if a.host.PlumeEditorTheme != nil {
-					ed.Theme = a.host.PlumeEditorTheme(curP, curP.Shell)
-				}
+				ui.Untrack(func() struct{} {
+					ed.Font = editor.Font{Family: a.app.ResolvedCodeFont(), Size: a.app.Prefs.CodeFontSizeValue()}
+					ed.LineHeight = a.app.Prefs.CodeLineHeightValue()
+					if a.host.PlumeEditorTheme != nil {
+						ed.Theme = a.host.PlumeEditorTheme(curP, curP.Shell)
+					}
+					return struct{}{}
+				})
 				firstSrcSync := true
 				type srcStyleKey struct {
-					p        theme.Palette
-					settings uint64
+					p         theme.Palette
+					font      editor.Font
+					lh        float32
+					codeLight string
+					codeDark  string
 				}
 				ui.Watch(func() srcStyleKey {
-					return srcStyleKey{p: pal.Get(), settings: a.app.Signals.Watch(kit.DomainSettings)}
+					return srcStyleKey{
+						p:         pal.Get(),
+						font:      editor.Font{Family: a.app.ResolvedCodeFont(), Size: a.app.Prefs.CodeFontSizeValue()},
+						lh:        a.app.Prefs.CodeLineHeightValue(),
+						codeLight: a.app.Prefs.CodeLightThemeID(),
+						codeDark:  a.app.Prefs.CodeDarkThemeID(),
+					}
 				}, func(cur, _ srcStyleKey) {
 					if firstSrcSync {
 						firstSrcSync = false
 						return
 					}
-					ed.Font = editor.Font{Family: a.app.ResolvedCodeFont(), Size: a.app.Prefs.CodeFontSizeValue()}
-					ed.LineHeight = a.app.Prefs.CodeLineHeightValue()
+					ed.Font = cur.font
+					ed.LineHeight = cur.lh
 					if a.host.PlumeEditorTheme != nil {
 						ed.Theme = a.host.PlumeEditorTheme(cur.p, cur.p.Shell)
 					}

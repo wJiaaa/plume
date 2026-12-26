@@ -511,8 +511,8 @@ func (a *view) directCommitModelCandidates() []state.ComposerModel {
 	if active, ok := a.app.ActiveModel(); ok {
 		out = append(out, active)
 	}
-	addByID(a.app.Prefs.TitleModel)
-	addByID(a.app.Prefs.Model)
+	addByID(a.app.Prefs.TitleModel())
+	addByID(a.app.Prefs.Model())
 	return append(out, a.app.Models...)
 }
 

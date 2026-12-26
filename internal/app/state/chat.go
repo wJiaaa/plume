@@ -256,7 +256,7 @@ func (a *App) ModelIndexByID(id string) int {
 
 // IsModelStarred 判断指定模型是否已被收藏。
 func (a *App) IsModelStarred(id string) bool {
-	for _, s := range a.Prefs.StarredModels {
+	for _, s := range a.Prefs.StarredModels() {
 		if s == id {
 			return true
 		}
@@ -497,8 +497,8 @@ func (a *App) ResolveMessageModel(cp *ChatPane, view *SessionView, msgs ...*Chat
 		if m, ok := a.ActiveModel(); ok && strings.TrimSpace(m.Id) != "" {
 			return m.Id, m.Name
 		}
-		if strings.TrimSpace(a.Prefs.Model) != "" {
-			return pick(a.Prefs.Model)
+		if modelID := strings.TrimSpace(a.Prefs.Model()); modelID != "" {
+			return pick(modelID)
 		}
 	}
 	if view != nil {

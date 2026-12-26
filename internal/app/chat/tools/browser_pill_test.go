@@ -133,7 +133,7 @@ func TestBrowserToolsCategoryBadgeAndReadableLabels(t *testing.T) {
 
 func TestBrowserToolGroupRendersOpenBrowserActionButton(t *testing.T) {
 	a := &state.App{}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	a.Composer.Panes.Primary = state.NewChatPane("primary", state.ModeFull)
 	a.Composer.Panes.Primary.SessionID = "sess-chat-browser"
 

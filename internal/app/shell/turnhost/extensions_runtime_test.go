@@ -156,7 +156,7 @@ func TestWebFetchBlockPrivateAndIdleSummarizerWired(t *testing.T) {
 			{Id: "test/mini", ProviderID: "test", ModelID: "mini", Name: "Mini"},
 		},
 	}
-	s.Prefs.Model = "test/mini"
+	s.Prefs.SetModel("test/mini")
 	th := &Host{
 		TurnOps: TurnOps{
 			CreateTurnModel: func(state.ComposerModel) agent.Model { return fakeModel },

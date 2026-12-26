@@ -56,14 +56,12 @@ func newT4Harness(t *testing.T) *harness {
 	t.Helper()
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.Theme = string(mygo.ThemeLight)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
+	h.app.Prefs.SetReduceMotion("on")
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	h.tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { h.tester.SetLocale("") })
 	h.tester.Resize(1280, 780)
-	h.app.SyncSettingsSignals()
-	h.app.Signals.Notify(kit.DomainSettings)
 	h.settle()
 	return h
 }
@@ -313,12 +311,11 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 		h.app.Providers = append(h.app.Providers, llm.ProviderConfig{
 			ID: "prov-t4", Name: "T4 Custom Provider", API: llm.APIOpenAIChat, BaseURL: "https://example.com/v1",
 		})
-		h.app.Settings.SettingsOpen = true
-		h.app.Settings.SettingsSection = state.SecModels
-		h.app.Settings.SettingsModels.SelectedID = "prov-t4"
+		h.app.OpenSettings(state.SecModels)
+		h.app.Settings.SettingsModels.SetSelectedID("prov-t4")
 		h.app.Settings.SettingsModels.OpenAddModal()
 		h.app.Settings.SettingsModels.AddModal.Name = "MyGateway"
-		h.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+		h.app.Signals.Notify(kit.DomainOverlays)
 		h.settle()
 
 		rootBefore := h.viewRuns
@@ -365,7 +362,7 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 		}
 
 		// 遍历验证常规/外观/命令/默认模型/已归档（保留搜索词）/存储分页中→英→中零重建更新。
-		h.app.Settings.ArchivedQuery = "audit"
+		h.app.Settings.SetArchivedQuery("audit")
 		sections := []struct {
 			sec    state.SettingsSectionID
 			zhWant string
@@ -381,8 +378,7 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 			{state.SecStorage, zh.SettingsStorageRefresh(), en.SettingsStorageRefresh()},
 		}
 		for _, sc := range sections {
-			h.app.Settings.SettingsSection = sc.sec
-			h.app.Signals.Notify(kit.DomainSettings)
+			h.app.OpenSettings(sc.sec)
 			h.settle()
 			assertT4HasAnyTextOrLabel(t, "设置分页-中文-"+string(sc.sec), h.tester, sc.zhWant)
 

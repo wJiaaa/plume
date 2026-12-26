@@ -1,4 +1,4 @@
-// settings_fine_grained_signal_test.go 验证 Phase E2-7 DomainSettings 细粒度信号原位驱动：
+// settings_fine_grained_signal_test.go 验证设置页原生细粒度信号（Prefs / SettingsUIState）原位驱动：
 // 切换外观主题/字号/宽屏/减弱动效/指针光标、通用偏好开关与默认模型开关时，
 // 页面根节点与核心控件零销毁重建（pageBuilds == 1, unmounts == 0），且跨子域零无关信号串扰。
 package dialog_test
@@ -19,6 +19,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
+	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -34,10 +35,10 @@ func clickRoleByName(t *testing.T, tester *ui.Tester, role ui.AccessRole, name s
 	t.Fatalf("找不到 Role=%v Name=%q 的交互控件", role, name)
 }
 
-func watchSignalHits[T comparable](sig *ui.Signal[T]) *int {
+func watchReaderHits[T comparable](read func() T) *int {
 	hits := 0
 	first := true
-	ui.Watch(sig.Get, func(_, _ T) {
+	ui.Watch(read, func(_, _ T) {
 		if first {
 			first = false
 			return
@@ -55,7 +56,7 @@ func TestSettingsFineGrainedAppearanceZeroRebuildAndSignalIsolation(t *testing.T
 	app := newSettingsApp(t, t.TempDir(), pref, func(fn func()) { updates <- fn })
 	app.appearanceHost.ResolvedDarkTarget = func() bool { return darkMode }
 	app.appearanceHost.SetThemeSource = func(src mygo.ThemeSource) {
-		app.Prefs.Theme = string(src)
+		app.Prefs.SetTheme(string(src))
 		switch src {
 		case mygo.ThemeDark:
 			darkMode = true
@@ -66,7 +67,6 @@ func TestSettingsFineGrainedAppearanceZeroRebuildAndSignalIsolation(t *testing.T
 	}
 
 	m := locales.In("zh-Hans")
-	ss := app.SettingsSignals()
 	pageBuilds, unmounts := 0, 0
 	var (
 		themeHits, wideChatHits, reduceMotionHits, pointerHits *int
@@ -77,21 +77,27 @@ func TestSettingsFineGrainedAppearanceZeroRebuildAndSignalIsolation(t *testing.T
 	tester := ui.NewTesterWith(func() {
 		pageBuilds++
 		ui.OnCleanup(func() { unmounts++ })
-		themeHits = watchSignalHits(ss.Theme)
-		wideChatHits = watchSignalHits(ss.WideChat)
-		reduceMotionHits = watchSignalHits(ss.ReduceMotion)
-		pointerHits = watchSignalHits(ss.UsePointerCursor)
-		generalRevHits = watchSignalHits(ss.GeneralRev)
-		defaultModelsRevHits = watchSignalHits(ss.DefaultModelsRev)
-		codeStyleHits = watchSignalHits(ss.CodeStyle)
-		sectionHits = watchSignalHits(ss.Section)
-		openHits = watchSignalHits(ss.Open)
+		themeHits = watchReaderHits(app.Prefs.Theme)
+		wideChatHits = watchReaderHits(app.Prefs.WideChat)
+		reduceMotionHits = watchReaderHits(app.Prefs.ReduceMotionMode)
+		pointerHits = watchReaderHits(app.Prefs.UsePointerCursorEnabled)
+		generalRevHits = watchReaderHits(func() [3]any {
+			return [3]any{app.Prefs.AutoTitleEnabled(), app.Prefs.ShowThinking(), app.Prefs.ResolvedPermissionMode()}
+		})
+		defaultModelsRevHits = watchReaderHits(func() [3]string {
+			return [3]string{app.Prefs.Model(), app.Prefs.ImageModel(), app.Prefs.TitleModel()}
+		})
+		codeStyleHits = watchReaderHits(func() state.CodeAppearanceSnap {
+			return app.Prefs.CodeAppearanceSnap(app.Settings.AppearanceFonts.WatchCodeCustomOpen())
+		})
+		sectionHits = watchReaderHits(app.Settings.WatchSection)
+		openHits = watchReaderHits(app.Settings.WatchOpen)
 
 		palRes := theme.NewResolver(func() theme.Target {
-			_ = ss.Theme.Get()
-			_ = ss.ModeColors.Get()
-			_ = ss.ModePrefs.Get()
-			_ = ss.ReduceMotion.Get()
+			_ = app.Prefs.Theme()
+			_ = app.Prefs.AppearanceColorsSnap()
+			_ = app.Prefs.AppearanceModeSnap()
+			_ = app.Prefs.ReduceMotionMode()
 			_ = app.Appearance.SkinRev()
 			_ = app.Appearance.ContrastPreviewRev()
 			return theme.Target{
@@ -124,8 +130,8 @@ func TestSettingsFineGrainedAppearanceZeroRebuildAndSignalIsolation(t *testing.T
 		t.Fatalf("点击深色主题卡失败：%v", err)
 	}
 	tester.Frame()
-	if !darkMode || app.Prefs.Theme != string(mygo.ThemeDark) {
-		t.Fatalf("点击深色主题卡后状态未更新：darkMode=%v theme=%q", darkMode, app.Prefs.Theme)
+	if !darkMode || app.Prefs.Theme() != string(mygo.ThemeDark) {
+		t.Fatalf("点击深色主题卡后状态未更新：darkMode=%v theme=%q", darkMode, app.Prefs.Theme())
 	}
 	if !tester.HasText(m.SettingsAppearanceDarkThemeGroup()) {
 		t.Fatalf("切至深色主题后配色分组标题应原位切换为 %q", m.SettingsAppearanceDarkThemeGroup())
@@ -143,24 +149,24 @@ func TestSettingsFineGrainedAppearanceZeroRebuildAndSignalIsolation(t *testing.T
 		t.Fatalf("深色模式下点击 Moss 预设失败：%v", err)
 	}
 	tester.Frame()
-	if app.Prefs.DarkAccentColor != "#3ECF8E" {
-		t.Fatalf("点击 Moss 后深色强调色应为 #3ECF8E，got=%q", app.Prefs.DarkAccentColor)
+	if app.Prefs.DarkAccentColor() != "#3ECF8E" {
+		t.Fatalf("点击 Moss 后深色强调色应为 #3ECF8E，got=%q", app.Prefs.DarkAccentColor())
 	}
 
 	if err := tester.Click(m.SettingsChatWidthWide()); err != nil {
 		t.Fatalf("切换宽屏对话失败：%v", err)
 	}
 	tester.Frame()
-	if !app.Prefs.WideChat || *wideChatHits != 1 {
-		t.Fatalf("切换宽屏后状态或信号未命中：WideChat=%v wideChatHits=%d", app.Prefs.WideChat, *wideChatHits)
+	if !app.Prefs.WideChat() || *wideChatHits != 1 {
+		t.Fatalf("切换宽屏后状态或信号未命中：WideChat=%v wideChatHits=%d", app.Prefs.WideChat(), *wideChatHits)
 	}
 
 	if err := tester.Click(m.SettingsRunningIndicatorSpinner()); err != nil {
 		t.Fatalf("切换运行指示样式失败：%v", err)
 	}
 	tester.Frame()
-	if app.Prefs.RunningIndicator != "spinner" {
-		t.Fatalf("切换运行指示后状态未更新：RunningIndicator=%q", app.Prefs.RunningIndicator)
+	if app.Prefs.RunningIndicator() != "spinner" {
+		t.Fatalf("切换运行指示后状态未更新：RunningIndicator=%q", app.Prefs.RunningIndicator())
 	}
 	if !tester.HasText(m.SettingsAppearanceMotionEntryTitle()) || *reduceMotionHits != 0 {
 		t.Fatalf("外观页应展示交互动效跳转入口且不误触发 ReduceMotion 信号，reduceHits=%d", *reduceMotionHits)
@@ -190,10 +196,9 @@ func TestSettingsFineGrainedDialogGeneralAndNavFontSizeZeroRebuild(t *testing.T)
 	pref := state.DefaultPreferences()
 	pref.ReduceMotion = "on"
 	app := newSettingsApp(t, t.TempDir(), pref, func(fn func()) { updates <- fn })
-	app.Settings.SettingsOpen = true
-	app.Settings.SettingsSection = state.SecGeneral
+	app.Settings.SetOpen(true)
+	app.Settings.SetSection(state.SecGeneral)
 
-	ss := app.SettingsSignals()
 	rootBuilds, unmounts := 0, 0
 	var (
 		autoTitleHits, showThinkingHits, collapseHits, sessionGroupsHits, notifyHits, keepAwakeHits *int
@@ -205,25 +210,31 @@ func TestSettingsFineGrainedDialogGeneralAndNavFontSizeZeroRebuild(t *testing.T)
 		rootBuilds++
 		ui.OnCleanup(func() { unmounts++ })
 		app.winCtx = ui.Current()
-		autoTitleHits = watchSignalHits(ss.AutoTitle)
-		showThinkingHits = watchSignalHits(ss.ShowThinking)
-		collapseHits = watchSignalHits(ss.CollapseProjectOnArchive)
-		sessionGroupsHits = watchSignalHits(ss.SessionGroupsEnabled)
-		notifyHits = watchSignalHits(ss.Notifications)
-		keepAwakeHits = watchSignalHits(ss.KeepAwake)
-		appearanceRevHits = watchSignalHits(ss.AppearanceRev)
-		defaultModelsRevHits = watchSignalHits(ss.DefaultModelsRev)
-		retryRevHits = watchSignalHits(ss.RetryRev)
-		projectLayersHits = watchSignalHits(ss.ProjectLayersRev)
-		alwaysAllowHits = watchSignalHits(ss.AlwaysAllowRev)
-		openHits = watchSignalHits(ss.Open)
-		sectionHits = watchSignalHits(ss.Section)
-		fontSizeHits = watchSignalHits(ss.FontSize)
-		chatWsHits = watchSignalHits(ss.ChatWorkspaceRoot)
+		autoTitleHits = watchReaderHits(app.Prefs.AutoTitleEnabled)
+		showThinkingHits = watchReaderHits(app.Prefs.ShowThinking)
+		collapseHits = watchReaderHits(app.Prefs.CollapseProjectOnArchive)
+		sessionGroupsHits = watchReaderHits(app.Prefs.IsSessionGroupsEnabled)
+		notifyHits = watchReaderHits(app.Prefs.NotificationsEnabled)
+		keepAwakeHits = watchReaderHits(app.Prefs.KeepAwakeEnabled)
+		appearanceRevHits = watchReaderHits(func() [3]any {
+			return [3]any{app.Prefs.Theme(), app.Prefs.WideChat(), app.Prefs.UsePointerCursorEnabled()}
+		})
+		defaultModelsRevHits = watchReaderHits(func() [3]string {
+			return [3]string{app.Prefs.Model(), app.Prefs.ImageModel(), app.Prefs.TitleModel()}
+		})
+		retryRevHits = watchReaderHits(func() uint64 {
+			return prefs.RetryPolicyHash(app.Prefs.ResolvedRetryPolicy())
+		})
+		projectLayersHits = watchReaderHits(app.Settings.ProjectLayers.WatchRev)
+		alwaysAllowHits = watchReaderHits(app.Settings.WatchAlwaysAllowRev)
+		openHits = watchReaderHits(app.Settings.WatchOpen)
+		sectionHits = watchReaderHits(app.Settings.WatchSection)
+		fontSizeHits = watchReaderHits(app.Prefs.FontSizeValue)
+		chatWsHits = watchReaderHits(app.Prefs.ChatWorkspaceRoot)
 
 		palRes := theme.NewResolver(func() theme.Target {
-			_ = ss.Theme.Get()
-			_ = ss.ReduceMotion.Get()
+			_ = app.Prefs.Theme()
+			_ = app.Prefs.ReduceMotionMode()
 			_ = app.Appearance.SkinRev()
 			return theme.Target{
 				Dark:     app.appearanceHost.ResolvedDarkTarget(),
@@ -269,9 +280,9 @@ func TestSettingsFineGrainedDialogGeneralAndNavFontSizeZeroRebuild(t *testing.T)
 	clickRoleByName(t, tester, ui.RoleSwitch, m.SettingsNotificationsTitle())
 	clickRoleByName(t, tester, ui.RoleSwitch, m.SettingsKeepAwakeTitle())
 	tester.Frame()
-	if !app.Prefs.ShowThinking || !app.Prefs.CollapseProjectOnArchive || app.Prefs.IsSessionGroupsEnabled() || app.Prefs.NotificationsEnabled() || app.Prefs.KeepAwakeEnabled() {
+	if !app.Prefs.ShowThinking() || !app.Prefs.CollapseProjectOnArchive() || app.Prefs.IsSessionGroupsEnabled() || app.Prefs.NotificationsEnabled() || app.Prefs.KeepAwakeEnabled() {
 		t.Fatalf("通用开关写回失败：showThinking=%v collapse=%v sessionGroups=%v notify=%v keepAwake=%v",
-			app.Prefs.ShowThinking, app.Prefs.CollapseProjectOnArchive, app.Prefs.IsSessionGroupsEnabled(), app.Prefs.NotificationsEnabled(), app.Prefs.KeepAwakeEnabled())
+			app.Prefs.ShowThinking(), app.Prefs.CollapseProjectOnArchive(), app.Prefs.IsSessionGroupsEnabled(), app.Prefs.NotificationsEnabled(), app.Prefs.KeepAwakeEnabled())
 	}
 	if *showThinkingHits != 1 || *collapseHits != 1 || *sessionGroupsHits != 1 || *notifyHits != 1 || *keepAwakeHits != 1 {
 		t.Fatalf("通用开关细粒度信号命中次数异常：showThinking=%d collapse=%d sessionGroups=%d notify=%d keepAwake=%d",
@@ -280,7 +291,7 @@ func TestSettingsFineGrainedDialogGeneralAndNavFontSizeZeroRebuild(t *testing.T)
 
 	// 2. 更新聊天临时工作区目录并点击「恢复默认」，验证原位更新且「恢复默认」按钮精确显隐。
 	customRoot := filepath.Join(t.TempDir(), "scratch-root")
-	app.Prefs.ChatWorkspaceRoot = customRoot
+	app.Prefs.SetChatWorkspaceRoot(customRoot)
 	app.SavePreferences()
 	tester.Frame()
 	if *chatWsHits != 1 || !hasTextContaining(tester, customRoot) || !tester.HasText("恢复默认") {
@@ -290,13 +301,13 @@ func TestSettingsFineGrainedDialogGeneralAndNavFontSizeZeroRebuild(t *testing.T)
 		t.Fatalf("点击恢复默认聊天临时工作区失败：%v", err)
 	}
 	tester.Frame()
-	if app.Prefs.ChatWorkspaceRoot != "" || *chatWsHits != 2 || tester.HasText("恢复默认") {
-		t.Fatalf("恢复默认后路径与按钮未原位复位：root=%q hits=%d", app.Prefs.ChatWorkspaceRoot, *chatWsHits)
+	if app.Prefs.ChatWorkspaceRoot() != "" || *chatWsHits != 2 || tester.HasText("恢复默认") {
+		t.Fatalf("恢复默认后路径与按钮未原位复位：root=%q hits=%d", app.Prefs.ChatWorkspaceRoot(), *chatWsHits)
 	}
 
 	// 3. 修改字号（旧实现把 fontSize 塞进 navKey 会重建整个左侧导航栏并丢失导航焦点），
 	// 验证聚焦左侧导航项后调整字号，根与导航均零重建且焦点不丢。
-	app.Prefs.FontSize = 16
+	app.Prefs.SetFontSize(16)
 	app.SavePreferences()
 	tester.Frame()
 	if *fontSizeHits != 1 || *openHits != 0 || *sectionHits != 0 {
@@ -313,7 +324,6 @@ func TestSettingsFineGrainedDefaultModelsZeroPageRebuild(t *testing.T) {
 	pref := state.DefaultPreferences()
 	pref.ReduceMotion = "on"
 	app := newSettingsApp(t, t.TempDir(), pref, func(fn func()) { updates <- fn })
-	ss := app.SettingsSignals()
 
 	chatOpts := []modelpicker.Option{
 		{ID: "anthropic/claude-haiku-4-5", ModelID: "claude-haiku-4-5", Name: "Claude Haiku 4.5", Provider: "Anthropic", Window: "200K"},
@@ -322,49 +332,48 @@ func TestSettingsFineGrainedDefaultModelsZeroPageRebuild(t *testing.T) {
 	imgOpts := []modelpicker.Option{
 		{ID: "openai/gpt-image-1", ModelID: "gpt-image-1", Name: "GPT Image 1", Provider: "OpenAI"},
 	}
-	app.Prefs.Model = chatOpts[0].ID
-	app.SyncSettingsSignals()
+	app.Prefs.SetModel(chatOpts[0].ID)
 	st := defaultmodels.NewState()
 	st.MemoryLoaded = true
 	st.MemoryAutoEnabled = true
-	app.SyncMemorySettingsSignal("", true)
-	app.SyncSideChatSettingsSignal("", true)
+	app.Settings.SetMemorySettings("", true)
+	app.Settings.SetSideChatSettings("", true)
 
 	host := defaultmodels.Host{
-		DefaultChatModel:  ss.DefaultChatModel.Get,
-		DefaultImageModel: ss.DefaultImageModel.Get,
-		TitleModel:        ss.TitleModel.Get,
-		MemoryModel:       ss.MemoryModel.Get,
-		SideChatModel:     ss.SideChatModel.Get,
-		ChatModels:        func() []modelpicker.Option { _ = ss.DefaultModelsRev.Get(); return chatOpts },
-		ImageModels:       func() []modelpicker.Option { _ = ss.DefaultModelsRev.Get(); return imgOpts },
+		DefaultChatModel:  app.Prefs.Model,
+		DefaultImageModel: app.Prefs.ImageModel,
+		TitleModel:        app.Prefs.TitleModel,
+		MemoryModel:       app.Settings.WatchMemoryModel,
+		SideChatModel:     app.Settings.WatchSideChatModel,
+		ChatModels:        func() []modelpicker.Option { _ = app.ModelCatalogRev(); return chatOpts },
+		ImageModels:       func() []modelpicker.Option { _ = app.ModelCatalogRev(); return imgOpts },
 		EffectiveImageHint: func() string {
-			_ = ss.DefaultModelsRev.Get()
+			_ = app.ModelCatalogRev()
 			return imgOpts[0].Name
 		},
-		AutoTitleEnabled:  ss.AutoTitle.Get,
+		AutoTitleEnabled:  app.Prefs.AutoTitleEnabled,
 		MemoryAvailable:   func() bool { return true },
-		MemoryAutoEnabled: ss.MemoryAutoEnabled.Get,
-		SideChatEnabled:   ss.SideChatEnabled.Get,
-		Reduced:           func() bool { _ = ss.ReduceMotion.Get(); return true },
+		MemoryAutoEnabled: app.Settings.WatchMemoryAutoEnabled,
+		SideChatEnabled:   app.Settings.WatchSideChatEnabled,
+		Reduced:           func() bool { _ = app.Prefs.ReduceMotionMode(); return true },
 		OnSelectChatModel: func(id string) {
-			app.Prefs.Model = id
+			app.Prefs.SetModel(id)
 			app.SavePreferences()
 		},
 		OnSelectImageModel: func(id string) {
-			app.Prefs.ImageModel = id
+			app.Prefs.SetImageModel(id)
 			app.SavePreferences()
 		},
 		OnSelectTitleModel: func(id string) {
-			app.Prefs.TitleModel = id
+			app.Prefs.SetTitleModel(id)
 			app.SavePreferences()
 		},
 		OnSelectMemoryModel: func(id string) error {
-			app.SyncMemorySettingsSignal(id, ss.MemoryAutoEnabled.Peek())
+			app.Settings.SetMemorySettings(id, ui.Untrack(app.Settings.WatchMemoryAutoEnabled))
 			return nil
 		},
 		OnSelectSideChatModel: func(id string) error {
-			app.SyncSideChatSettingsSignal(id, ss.SideChatEnabled.Peek())
+			app.Settings.SetSideChatSettings(id, app.Settings.SideChatEnabled())
 			return nil
 		},
 	}
@@ -376,8 +385,18 @@ func TestSettingsFineGrainedDefaultModelsZeroPageRebuild(t *testing.T) {
 	tester := ui.NewTesterWith(func() {
 		pageBuilds++
 		ui.OnCleanup(func() { unmounts++ })
-		appearanceRevHits = watchSignalHits(ss.AppearanceRev)
-		defaultModelsRevHits = watchSignalHits(ss.DefaultModelsRev)
+		appearanceRevHits = watchReaderHits(func() [3]any {
+			return [3]any{app.Prefs.Theme(), app.Prefs.WideChat(), app.Prefs.FontSizeValue()}
+		})
+		defaultModelsRevHits = watchReaderHits(func() [5]any {
+			return [5]any{
+				app.Prefs.Model(),
+				app.Prefs.ImageModel(),
+				app.Prefs.TitleModel(),
+				app.Settings.WatchMemoryModel(),
+				app.Settings.WatchSideChatModel(),
+			}
+		})
 		pal := theme.Compute(false, theme.AccentBlue, 0.5)
 		theme.Bind(theme.StaticReader(pal))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(20)).Children(func() {
@@ -401,15 +420,15 @@ func TestSettingsFineGrainedDefaultModelsZeroPageRebuild(t *testing.T) {
 		t.Fatalf("选择 GPT-5 Mini 失败：%v", err)
 	}
 	tester.Frame()
-	if app.Prefs.Model != "openai/gpt-5-mini" || ss.DefaultChatModel.Peek() != "openai/gpt-5-mini" {
-		t.Fatalf("默认对话模型未更新：prefs=%q sig=%q", app.Prefs.Model, ss.DefaultChatModel.Peek())
+	if app.Prefs.Model() != "openai/gpt-5-mini" {
+		t.Fatalf("默认对话模型未更新：prefs=%q", app.Prefs.Model())
 	}
 
 	// 2. 热切自动标题、记忆自动整理、侧边聊天开关：副标题提示全部原位响应，页面根零重建且外观子域零触发。
-	app.Prefs.AutoTitle = state.BoolPtr(false)
+	app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	app.SavePreferences()
-	app.SyncMemorySettingsSignal("", false)
-	app.SyncSideChatSettingsSignal("", false)
+	app.Settings.SetMemorySettings("", false)
+	app.Settings.SetSideChatSettings("", false)
 	tester.Frame()
 
 	joined := strings.Join(tester.Texts(), "\n")

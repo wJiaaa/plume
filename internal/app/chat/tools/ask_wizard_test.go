@@ -17,7 +17,7 @@ import (
 
 func TestAskUserWizardBackReviseAndSubmit(t *testing.T) {
 	a := &state.App{}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	cp := state.NewChatPane("primary", state.ModeFull)
 	cp.SessionID = "s-ask-wiz-1"
 	a.Composer.Panes.Primary = cp
@@ -181,7 +181,7 @@ func TestAskUserWizardBackReviseAndSubmit(t *testing.T) {
 
 func TestAskUserWizardJumpAheadAndCollapsePreservesDraft(t *testing.T) {
 	a := &state.App{}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	cp := state.NewChatPane("primary", state.ModeFull)
 	cp.SessionID = "s-ask-wiz-2"
 	a.Composer.Panes.Primary = cp

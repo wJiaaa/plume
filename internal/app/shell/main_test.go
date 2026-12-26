@@ -183,7 +183,7 @@ func applyTestProvider(a *state.App, h *setproviders.Host, prov llm.ProviderConf
 	} else {
 		a.SyncSessionModelAndEffortOnSwitch()
 	}
-	a.Signals.Notify(kit.DomainComposer, kit.DomainSettings, kit.DomainChat)
+	a.Signals.Notify(kit.DomainComposer, kit.DomainChat)
 }
 
 func newHarness(t *testing.T) *harness {
@@ -389,8 +389,8 @@ func TestSendFromWelcome(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.Frame()
-	if !h.tester.HasText("模型 B") || h.app.Prefs.Model != "magpie/company/b" {
-		t.Errorf("应选上默认模型，偏好 %+v，画面上是 %q", h.app.Prefs, h.tester.Texts())
+	if !h.tester.HasText("模型 B") || h.app.Prefs.Model() != "magpie/company/b" {
+		t.Errorf("应选上默认模型，偏好 %+v，画面上是 %q", h.app.Prefs.Snapshot(), h.tester.Texts())
 	}
 
 	h.sendByEnter("第一句话")

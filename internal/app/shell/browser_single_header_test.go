@@ -229,10 +229,10 @@ func TestBrowserSingleHeaderIntegratedAndStopButtons(t *testing.T) {
 
 	// 右侧面板同时打开「项目文件」与「浏览器」，验证两者在同一行平级共存（显式设定会话面板宽 560px）。
 	scope := statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: curSess.ID}
-	if h.app.Prefs.PanelSessions == nil {
-		h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{}
+	if h.app.Prefs.PanelSessions() == nil {
+		h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{})
 	}
-	h.app.Prefs.PanelSessions[curSess.ID] = state.SavedPanelState{Width: 560}
+	h.app.Prefs.SetPanelSession(curSess.ID, state.SavedPanelState{Width: 560})
 	h.app.panelCtrl.ActivateScope(scope)
 	browserKind := h.app.web.PanelSurfaceID(browserdomain.PluginID, browserdomain.PanelSlotID)
 	if _, ok := h.app.panelCtrl.Open(panelframe.OpenRequest{
@@ -405,7 +405,7 @@ func TestBrowserSingleHeaderIntegratedAndStopButtons(t *testing.T) {
 
 func TestComposerRunningModeSwitchesToSendOnInputAndBackToStop(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	curSess := seedNamedSession(t, h, "运行态输入切发送按钮验证")
 	refreshHarnessSessions(t, h)

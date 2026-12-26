@@ -222,11 +222,9 @@ func (a *view) deleteGroup(groupID string) {
 		a.app.SessionList.Groups.Menu = nil
 	}
 	secKey := state.GroupKeyPrefix + groupID
-	if cIdx := slices.Index(a.app.Prefs.CollapsedSections, secKey); cIdx >= 0 {
-		a.app.Prefs.CollapsedSections = append(
-			a.app.Prefs.CollapsedSections[:cIdx],
-			a.app.Prefs.CollapsedSections[cIdx+1:]...,
-		)
+	collapsed := a.app.Prefs.CollapsedSections()
+	if cIdx := slices.Index(collapsed, secKey); cIdx >= 0 {
+		a.app.Prefs.SetCollapsedSections(append(collapsed[:cIdx], collapsed[cIdx+1:]...))
 		a.app.SavePreferences()
 	}
 	delete(a.app.SessionList.ShownByProject, secKey)

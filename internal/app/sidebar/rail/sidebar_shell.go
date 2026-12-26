@@ -92,12 +92,14 @@ func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string,
 			// 用结构签名保活子树：拖拽、每 30 秒时钟推进或同位置时间戳刷新均不销毁重建节点，避免闪烁与悬停/指针捕获中断。
 			ui.DynamicOn(func() uint64 {
 				_ = a.app.Signals.Watch(kit.DomainSidebar)
-				_ = a.app.SettingsSignals().SessionGroupsEnabled.Get()
+				_ = a.app.Prefs.IsSessionGroupsEnabled()
 				return kit.FnvMixString(a.sidebarTreeStructuralSig(sidebarsess.SidebarGroups(a.app, a.host.Sessions)), c.Locale())
 			}, func(_ uint64) {
 				sticky.ResetEntries()
-				groupsEnabled := a.app.IsSessionGroupsEnabled()
-				groups := sidebarsess.SidebarGroups(a.app, a.host.Sessions)
+				groupsEnabled := ui.Untrack(a.app.IsSessionGroupsEnabled)
+				groups := ui.Untrack(func() *state.SidebarGroupsCache {
+					return sidebarsess.SidebarGroups(a.app, a.host.Sessions)
+				})
 				pinned, loose := groups.Pinned, groups.Loose
 				byGroup, byProject := groups.ByGroup, groups.ByProject
 				// 传入零值 now，由每行尾部细粒度 DynamicOn 订阅 TimeTickSig 与最新 UpdatedAt 局部刷新。
@@ -128,7 +130,9 @@ func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string,
 					IsCaptured: sticky.IsL2Captured,
 				}
 				sectionOpenUntracked := func(secKey string) func() bool {
-					return func() bool { return !sidebarsess.IsSectionCollapsed(a.app, secKey) }
+					return func() bool {
+						return !ui.Untrack(func() bool { return sidebarsess.IsSectionCollapsed(a.app, secKey) })
+					}
 				}
 
 				listCol := ui.Column().Style(s.Width(s.Fill), s.Padding(0, 10, 8, 10))

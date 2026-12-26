@@ -16,7 +16,7 @@ func newTestModelApp() *state.App {
 			{Id: "magpie/company/a", ProviderID: "magpie", Provider: "Magpie", ModelID: "company/a", Name: "模型 A", ContextTokens: 400_000},
 			{Id: "magpie/company/b", ProviderID: "magpie", Provider: "Magpie", ModelID: "company/b", Name: "模型 B"},
 		},
-		Prefs: state.Preferences{Model: "magpie/company/b"},
+		Prefs: state.NewPrefsStore(state.Preferences{Model: "magpie/company/b"}),
 	}
 	a.EnsurePanes()
 	return a
@@ -24,7 +24,7 @@ func newTestModelApp() *state.App {
 
 func TestModelForSessionActiveVsInactiveFallback(t *testing.T) {
 	a := newTestModelApp()
-	a.Prefs.Model = "magpie/company/a"
+	a.Prefs.SetModel("magpie/company/a")
 	a.Sessions = []session.Summary{
 		{ID: "s-active", Model: ""},
 		{ID: "s-other", Model: ""},

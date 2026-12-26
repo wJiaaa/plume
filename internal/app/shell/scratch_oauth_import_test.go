@@ -86,8 +86,7 @@ func TestScratchPruneOrphansAndForgetOnDelete(t *testing.T) {
 
 func TestChatGPTOAuthEntryAndVaultBanner(t *testing.T) {
 	h := newHarness(t)
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecModels
+	h.app.OpenSettings(state.SecModels)
 
 	// 1. 构造不可读 credentials.json（目录占位）验证模型设置页顶部展示 Vault 保护横幅。
 	credPath := filepath.Join(h.app.DataDir, "credentials.json")
@@ -117,20 +116,20 @@ func TestChatGPTOAuthEntryAndVaultBanner(t *testing.T) {
 	}
 
 	// 5. 设置页打开子确认框时 hasBlockingNavModal 必须拦截；主界面仅打开普通模型菜单或设置关闭后残留子态不应误拦。
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.ArchivedClearConfirm = true
+	h.app.OpenSettings("")
+	h.app.Settings.SetArchivedClearConfirm(true)
 	if !deskbridge.HasBlockingNavModal(&h.app.App, &h.app.desktop.bridge, true, true) {
 		t.Fatal("设置页有子确认弹窗时 hasBlockingNavModal 必须返回 true")
 	}
-	h.app.Settings.ArchivedClearConfirm = false
-	h.app.Settings.SettingsOpen = false
+	h.app.Settings.SetArchivedClearConfirm(false)
+	h.app.CloseSettings()
 	h.app.ActivePaneScope().ModelMenu.SetOpen(true)
 	h.app.Settings.SettingsModels.OpenFetchModal("custom", []string{"m1"})
 	if deskbridge.HasBlockingNavModal(&h.app.App, &h.app.desktop.bridge, false, false) {
 		t.Fatal("主界面打开模型菜单或关闭设置后残留模型子态不应锁死菜单/托盘导航")
 	}
 	h.app.ActivePaneScope().ModelMenu.SetOpen(false)
-	h.app.Settings.SettingsModels.FetchModal = nil
+	h.app.Settings.SettingsModels.SetFetchModal(nil)
 
 	// 6. 数据库 Timestamp == 0 加载为 zero time，不产生 1970-01-01。
 	zeroMsg := sessionops.StoredMessage(&h.app.App, session.Record{

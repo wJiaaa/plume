@@ -446,7 +446,7 @@ func (a *view) openSentAttachmentExternal(m locales.Messages, target kit.SentAtt
 	if !a.checkSentPathExists(m, target.Label, target.Name, target.Path) {
 		return
 	}
-	if pref := strings.TrimSpace(a.app.Prefs.PreferredEditor); !target.IsFolder && pref != "" && pref != kit.PreferredEditorReveal {
+	if pref := strings.TrimSpace(a.app.Prefs.PreferredEditor()); !target.IsFolder && pref != "" && pref != kit.PreferredEditorReveal {
 		if ed, ok := kit.PreferredEditorFor(pref); ok {
 			if err := kit.OpenPathInEditor(ed, target.Path, 0); err != nil {
 				a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
@@ -539,7 +539,7 @@ func (a *view) composerAuxFlags(
 	currentView func() *state.SessionView,
 	suppressTodo func() bool,
 ) (planOrTodo, queue bool) {
-	a.watchDomains(kit.DomainChat, kit.DomainLayout, kit.DomainOverlays, kit.DomainSettings)
+	a.watchDomains(kit.DomainChat, kit.DomainLayout, kit.DomainOverlays)
 	sv := currentView()
 	if sv == nil {
 		return false, false

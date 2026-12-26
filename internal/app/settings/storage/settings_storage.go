@@ -24,7 +24,7 @@ func (a *view) refreshStorageInfo() {
 		return
 	}
 	a.app.Settings.StorageLoading = true
-	a.app.Signals.Notify(kit.DomainSettings)
+	a.app.Settings.BumpStorageRev()
 	store, update := a.app.RT.Data.Store, a.app.RT.Dispatch
 	go func() {
 		stats, err := store.StorageInfo(context.Background())
@@ -32,12 +32,12 @@ func (a *view) refreshStorageInfo() {
 			a.app.Settings.StorageLoading = false
 			if err != nil {
 				a.app.PushToast(ui.Toast{Title: locales.SettingsStorageLoadFailed(err.Error()), Type: "error"})
-				a.app.Signals.Notify(kit.DomainSettings)
+				a.app.Settings.BumpStorageRev()
 				return
 			}
 			a.app.Settings.StorageStats = stats
 			a.app.Settings.StorageLoaded = true
-			a.app.Signals.Notify(kit.DomainSettings)
+			a.app.Settings.BumpStorageRev()
 		})
 	}()
 }
@@ -70,7 +70,7 @@ func (a *view) executePurgeSessions(
 		return
 	}
 	*busyPtr = true
-	a.app.Signals.Notify(kit.DomainSettings)
+	a.app.Settings.BumpStorageRev()
 	store := a.app.RT.Data.Store
 	go func() {
 		var (
@@ -89,12 +89,12 @@ func (a *view) executePurgeSessions(
 			if err != nil {
 				*busyPtr = false
 				a.app.PushToast(ui.Toast{Title: locales.SettingsStoragePurgeFailed(err.Error()), Type: "error"})
-				a.app.Signals.Notify(kit.DomainSettings)
+				a.app.Settings.BumpStorageRev()
 				return
 			}
 			if len(rootIDs) == 0 {
 				*busyPtr = false
-				a.app.Signals.Notify(kit.DomainSettings)
+				a.app.Settings.BumpStorageRev()
 				a.app.PushToast(ui.Toast{Title: noneToast()})
 				return
 			}
@@ -108,7 +108,7 @@ func (a *view) executePurgeSessions(
 				*busyPtr = false
 				if derr != nil {
 					a.app.PushToast(ui.Toast{Title: locales.SettingsStoragePurgeFailed(derr.Error()), Type: "error"})
-					a.app.Signals.Notify(kit.DomainSettings)
+					a.app.Settings.BumpStorageRev()
 					return
 				}
 				a.host.CleanupDeletedSessions(ids)
@@ -122,7 +122,7 @@ func (a *view) executePurgeSessions(
 				if a.host.ReloadSessions != nil {
 					a.host.ReloadSessions()
 				}
-				a.app.Signals.Notify(kit.DomainSettings)
+				a.app.Settings.BumpStorageRev()
 				a.refreshStorageInfo()
 				if len(ids) == 0 {
 					a.app.PushToast(ui.Toast{Title: noneToast()})
@@ -133,7 +133,7 @@ func (a *view) executePurgeSessions(
 			if !accepted {
 				*busyPtr = false
 				a.app.PushToast(ui.Toast{Title: locales.SettingsStoragePurgeFailed(context.Canceled.Error()), Type: "error"})
-				a.app.Signals.Notify(kit.DomainSettings)
+				a.app.Settings.BumpStorageRev()
 			}
 		})
 	}()
@@ -156,7 +156,7 @@ func (a *view) deleteAllArchivedSessions() {
 		return
 	}
 	a.app.Settings.ArchivedClearBusy = true
-	a.app.Signals.Notify(kit.DomainSettings)
+	a.app.Settings.BumpArchivedRev()
 	archivedSet := make(map[string]bool)
 	for _, item := range a.app.Sessions {
 		if item.Archived {
@@ -175,7 +175,7 @@ func (a *view) deleteAllArchivedSessions() {
 		a.app.Settings.ArchivedClearBusy = false
 		if err != nil {
 			a.app.PushToast(ui.Toast{Title: locales.SettingsArchivedClearFailed(err.Error()), Type: "error"})
-			a.app.Signals.Notify(kit.DomainSettings)
+			a.app.Settings.BumpArchivedRev()
 			return
 		}
 		a.host.CleanupDeletedSessions(ids)
@@ -191,7 +191,7 @@ func (a *view) deleteAllArchivedSessions() {
 		if a.host.ReloadSessions != nil {
 			a.host.ReloadSessions()
 		}
-		a.app.Signals.Notify(kit.DomainSettings)
+		a.app.Settings.BumpArchivedRev()
 		a.refreshStorageInfo()
 		if len(ids) > 0 {
 			a.app.PushToast(ui.Toast{Title: locales.SettingsArchivedClearDone(len(ids)), Type: "success"})
@@ -203,7 +203,7 @@ func (a *view) deleteAllArchivedSessions() {
 	if !accepted {
 		a.app.Settings.ArchivedClearBusy = false
 		a.app.PushToast(ui.Toast{Title: locales.SettingsArchivedClearFailed(context.Canceled.Error()), Type: "error"})
-		a.app.Signals.Notify(kit.DomainSettings)
+		a.app.Settings.BumpArchivedRev()
 	}
 }
 
@@ -241,7 +241,7 @@ func (a *view) buildStoragePage(m locales.Messages) {
 	})
 
 	ui.DynamicOn(func() storageStatsKey {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
+		_ = a.app.Settings.WatchStorageRev()
 		st := a.app.Settings.StorageStats
 		return storageStatsKey{
 			loaded:        a.app.Settings.StorageLoaded,
@@ -289,12 +289,18 @@ func (a *view) buildStoragePage(m locales.Messages) {
 		a.app.Settings.StorageDateEnd = v
 		lastEnd = v
 	})
+	firstOpenWrite := true
 	ui.Watch(openSig.Get, func(v, _ bool) {
-		a.app.Settings.StorageDatePickerOpen = v
 		lastOpen = v
+		if firstOpenWrite {
+			firstOpenWrite = false
+			a.app.Settings.StorageDatePickerOpen = v
+			return
+		}
+		a.app.Settings.SetStorageDatePickerOpen(v)
 	})
 	firstSync := true
-	ui.Watch(func() uint64 { return a.app.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
+	ui.Watch(a.app.Settings.WatchStorageRev, func(_, _ uint64) {
 		if firstSync {
 			firstSync = false
 			return
@@ -307,9 +313,16 @@ func (a *view) buildStoragePage(m locales.Messages) {
 			lastEnd = a.app.Settings.StorageDateEnd
 			endSig.Set(lastEnd)
 		}
-		if a.app.Settings.StorageDatePickerOpen != lastOpen {
-			lastOpen = a.app.Settings.StorageDatePickerOpen
-			openSig.Set(lastOpen)
+	})
+	firstOpenSync := true
+	ui.Watch(a.app.Settings.WatchStorageDatePickerOpen, func(nextOpen, _ bool) {
+		if firstOpenSync {
+			firstOpenSync = false
+			return
+		}
+		if nextOpen != lastOpen {
+			lastOpen = nextOpen
+			openSig.Set(nextOpen)
 		}
 	})
 
@@ -338,13 +351,13 @@ func (a *view) buildStoragePage(m locales.Messages) {
 				StartLabel: m.SettingsStorageDateStart(),
 				EndLabel:   m.SettingsStorageDateEnd(),
 				ErrorText: func() string {
-					_ = a.app.Signals.Watch(kit.DomainSettings)
+					_ = a.app.Settings.WatchStorageRev()
 					return a.app.Settings.StorageDateErr
 				},
 				Open: openSig,
 				OnChange: func() {
 					a.app.Settings.StorageDateErr = ""
-					a.app.Signals.Notify(kit.DomainSettings)
+					a.app.Settings.BumpStorageRev()
 				},
 				Presets: []form.DateRangePreset{
 					{Key: "7d", Label: m.SettingsStorageDatePreset(7), Days: 7},
@@ -361,7 +374,7 @@ func (a *view) purgeSessionsInDateRange(startMs, endMs int64) {
 		parsedStart, parsedEnd, ok := form.ParseDateRange(a.app.Settings.StorageDateStart, a.app.Settings.StorageDateEnd)
 		if !ok {
 			a.app.Settings.StorageDateErr = locales.SettingsStorageDateInvalid()
-			a.app.Signals.Notify(kit.DomainSettings)
+			a.app.Settings.BumpStorageRev()
 			return
 		}
 		startMs, endMs = parsedStart, parsedEnd

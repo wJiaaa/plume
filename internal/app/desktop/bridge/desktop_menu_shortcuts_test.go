@@ -106,7 +106,7 @@ func TestMainWindowFocusBridgeHandlesBlurImmediately(t *testing.T) {
 }
 
 func TestWindowsCaptionButtonsMyGo1InteractionAndReactivity(t *testing.T) {
-	a := &state.App{Prefs: state.DefaultPreferences()}
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
 	minClicks, maxClicks, closeClicks := 0, 0, 0
 	m := locales.In("zh-Hans")
 
@@ -145,7 +145,7 @@ func TestWindowsCaptionButtonsMyGo1InteractionAndReactivity(t *testing.T) {
 }
 
 func TestNewChatBridgeActionUsesOpenLooseNewChatOverOpenSession(t *testing.T) {
-	a := &state.App{Prefs: state.DefaultPreferences()}
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
 	a.MainWindow().CmdK.Open = true
 	a.Settings.SettingsOpen = true
 	looseCalls := 0

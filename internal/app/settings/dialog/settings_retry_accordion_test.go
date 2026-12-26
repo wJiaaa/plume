@@ -22,9 +22,9 @@ func retryChevronRect(rowRect ui.Rect) image.Rectangle {
 func TestSettingsRetryAccordionSmoothExpandCollapseAndSwitch(t *testing.T) {
 	h := newSettingsHarness(t)
 	h.tester.SetDark(false)
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecGeneral
-	h.app.Settings.RetryOpenKind = ""
+	h.app.Settings.SetOpen(true)
+	h.app.Settings.SetSection(state.SecGeneral)
+	h.app.Settings.SetRetryOpenKind("")
 	h.settle()
 
 	// 滚动常规页，使「请求重试」整张卡片完整落在可见视口内。
@@ -189,10 +189,10 @@ func TestSettingsRetryAccordionReduceMotionThreeStates(t *testing.T) {
 	// 1. 应用内 ReduceMotion="on"：展开与收起单帧立刻到位。
 	h := newSettingsHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: false})
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecGeneral
-	h.app.Settings.RetryOpenKind = ""
+	h.app.Prefs.SetReduceMotion("on")
+	h.app.Settings.SetOpen(true)
+	h.app.Settings.SetSection(state.SecGeneral)
+	h.app.Settings.SetRetryOpenKind("")
 	h.settle()
 	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 640)
 	h.settle()
@@ -218,9 +218,7 @@ func TestSettingsRetryAccordionReduceMotionThreeStates(t *testing.T) {
 
 	// 2. 应用内 ReduceMotion="off" 且系统开启 ReduceMotion：仍完整播放平滑过渡。
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-	h.app.Prefs.ReduceMotion = "off"
-	h.app.SyncSettingsSignals()
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.Prefs.SetReduceMotion("off")
 	h.settle()
 	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 640)
 	h.settle()

@@ -168,7 +168,7 @@ func (a *App) DisposeWindowIf(windowID string, expected *WindowScope) {
 	}
 	w.CloseTransientPopovers()
 	w.CmdK = CmdKUIState{}
-	w.Confirms = ConfirmDialogsUIState{}
+	w.Confirms.Reset()
 	w.Lightbox.Reset()
 	w.EnvCard.CloseTransient()
 	w.EnvRuntime.CloseMenus()

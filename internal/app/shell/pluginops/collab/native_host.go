@@ -65,18 +65,16 @@ func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
 	out.ListRow = h.deps.ListRow
 	out.Trace = func(sessionID string) pluginsurface.SessionTrace { return sessionTrace(a, owner, sessionID) }
 	out.Permission = func() string {
-		_ = a.Signals.Signal(kit.DomainSettings).Get()
 		return string(a.Prefs.ResolvedPermissionMode())
 	}
-	out.FontSize = func() float32 {
-		return cmp.Or(a.SettingsSignals().FontSize.Get(), a.Prefs.FontSizeValue())
-	}
+	out.FontSize = a.Prefs.FontSizeValue
 	out.Models = func() []pluginsurface.ModelInfo {
-		_ = a.Signals.Signal(kit.DomainSettings).Get()
+		_ = a.ModelCatalogRev()
 		return modelInfos(a.Models)
 	}
 	out.DefaultModel = func() string {
-		_ = a.Signals.Signal(kit.DomainSettings).Get()
+		_ = a.ModelCatalogRev()
+		_ = a.Prefs.Model()
 		if m, ok := a.ActiveModel(); ok {
 			return m.Id
 		}
@@ -147,7 +145,7 @@ func (h *Host) markdownRenderer(owner string) func(pluginsurface.MarkdownSpec) {
 	return func(spec pluginsurface.MarkdownSpec) {
 		sid, cwd := strings.TrimSpace(spec.SessionID), ""
 		if _, ok := ownedSummary(a, owner, sid); ok {
-			cwd = a.SessionCWD(sid)
+			cwd = ui.Untrack(func() string { return a.SessionCWD(sid) })
 		} else {
 			sid = ""
 		}

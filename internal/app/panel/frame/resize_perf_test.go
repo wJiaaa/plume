@@ -122,7 +122,7 @@ func TestLargeMarkdownPreviewVirtualizesAndSurvives60Resizes(t *testing.T) {
 		RT:        rt,
 		DataDir:   dir,
 		CurrentID: "sess-ui11-md",
-		Prefs:     state.Preferences{PanelWidth: 520},
+		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 520}),
 		Sessions:  []session.Summary{{ID: "sess-ui11-md", Title: "UI-11 大文档"}},
 	}
 	h := &Host{
@@ -205,12 +205,12 @@ func TestLargeSoftWrapCodePreviewReflowsLiveDuring60Resizes(t *testing.T) {
 		RT:        rt,
 		DataDir:   dir,
 		CurrentID: "sess-ui11-code",
-		Prefs: state.Preferences{
+		Prefs: state.NewPrefsStore(state.Preferences{
 			PanelWidth: 500,
 			PanelSessions: map[string]state.SavedPanelState{
 				"sess-ui11-code": {Open: true, Width: 500},
 			},
-		},
+		}),
 		Sessions: []session.Summary{{ID: "sess-ui11-code", Title: "UI-11 大代码"}},
 	}
 	h := &Host{
@@ -333,7 +333,7 @@ func TestPanelTopRowLiveZeroRebuildDuring60Resizes(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-ui11-live",
-		Prefs:     state.Preferences{PanelWidth: 460},
+		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 460}),
 		Sessions:  []session.Summary{{ID: "sess-ui11-live", Title: "实时改宽零重建"}},
 	}
 	h := &Host{PopoutPanelTab: func(int) {}}
@@ -384,7 +384,7 @@ func TestActiveLastPanelTabFullyRevealedInsideNarrowHeader(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-ui04-tabs",
-		Prefs:     state.Preferences{PanelWidth: 340},
+		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 340}),
 		Sessions:  []session.Summary{{ID: "sess-ui04-tabs", Title: "UI-04 顶栏标签"}},
 	}
 	h := &Host{PopoutPanelTab: func(int) {}}

@@ -31,7 +31,7 @@ func TestWorkspaceCacheIsolatesDualPaneGitAndConfig(t *testing.T) {
 	}
 
 	a := &state.App{
-		Prefs: state.DefaultPreferences(),
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
 		Projects: []project.Project{
 			{ID: "p-a", Name: "AlphaRepo", Path: dirA, Folders: []string{dirA}},
 			{ID: "p-b", Name: "BetaRepo", Path: dirB, Folders: []string{dirB}},

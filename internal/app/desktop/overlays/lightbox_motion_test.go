@@ -81,7 +81,7 @@ func saveGreenTestMedia(t *testing.T, a *state.App, w, h int) string {
 func TestLightboxOpensAndClosesWithAnimation(t *testing.T) {
 	dir := t.TempDir()
 	a := &state.App{DataDir: dir}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	mediaPath := saveGreenTestMedia(t, a, 640, 400)
 
 	tester := ui.NewTester(func() {
@@ -212,8 +212,7 @@ func TestLightboxOpensAndClosesWithAnimation(t *testing.T) {
 	}
 
 	// 3. ReduceMotion=on 时单帧瞬切到终态并单帧关闭。
-	a.Prefs.ReduceMotion = "on"
-	a.SyncSettingsSignals()
+	a.Prefs.SetReduceMotion("on")
 	a.OpenImageLightbox([]state.LightboxImage{{Title: "hero.png", Path: mediaPath, OriginRect: origin, OriginRadius: 10}}, 0)
 	tester.Frame()
 	instantBox, _ := lightboxColorBounds(tester.Image(), isGreenTint)
@@ -257,7 +256,7 @@ func isBlueTint(px color.RGBA) bool {
 func TestLightboxSlideTransitionAndModalTabFocus(t *testing.T) {
 	dir := t.TempDir()
 	a := &state.App{DataDir: dir}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	redPath := saveColoredTestMedia(t, a, "red.png", color.RGBA{R: 225, G: 40, B: 40, A: 255}, 420, 280)
 	greenPath := saveColoredTestMedia(t, a, "green.png", color.RGBA{R: 35, G: 215, B: 60, A: 255}, 420, 280)
 	bluePath := saveColoredTestMedia(t, a, "blue.png", color.RGBA{R: 45, G: 90, B: 230, A: 255}, 420, 280)
@@ -337,8 +336,7 @@ func TestLightboxSlideTransitionAndModalTabFocus(t *testing.T) {
 	}
 
 	// 5. ReduceMotion=on 时切图瞬切，不残留旧图。
-	a.Prefs.ReduceMotion = "on"
-	a.SyncSettingsSignals()
+	a.Prefs.SetReduceMotion("on")
 	tester.Key(0, ui.KeyRight)
 	tester.Frame()
 	if a.MainWindow().Lightbox.Active.Index != 0 {
@@ -427,7 +425,7 @@ func TestDocumentMarkdownMultiImageLightboxInPopoutPanelWindow(t *testing.T) {
 	docMd := "说明 ![图一](first.png)\n\n| 列 |\n| --- |\n| ![图二](second.png) |\n"
 
 	a := &state.App{DataDir: t.TempDir()}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 
 	panelWin := a.EnsureWindow("popout:panel:9", true)
 	opened := false
@@ -464,7 +462,7 @@ func TestDocumentMarkdownMultiImageLightboxInPopoutPanelWindow(t *testing.T) {
 func TestLightboxSlideAsymmetricImagesNoOverlapOrGhosting(t *testing.T) {
 	dir := t.TempDir()
 	a := &state.App{DataDir: dir}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	// 窄高红图（600×600）与宽矮绿图（1080×360），复现录屏中不同宽高比图片左右切换场景。
 	narrowPath := saveColoredTestMedia(t, a, "narrow.png", color.RGBA{R: 225, G: 40, B: 40, A: 255}, 600, 600)
 	widePath := saveColoredTestMedia(t, a, "wide.png", color.RGBA{R: 35, G: 215, B: 60, A: 255}, 1080, 360)

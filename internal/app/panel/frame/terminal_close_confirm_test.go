@@ -100,14 +100,14 @@ func TestTerminalProcessTitleLinksAndCloseConfirm(t *testing.T) {
 
 	// 无会话且无工作目录时不解析裸路径。
 	a.CurrentID = ""
-	a.Prefs.SelectedProjectID = ""
+	a.Prefs.SetSelectedProjectID("")
 	if panelterminal.HandleTerminalOpenLink(a, termHost, 999, "hello.go:3") {
 		t.Fatal("无会话且无工作目录时不应解析裸路径")
 	}
 
 	proj := project.Project{ID: "p1", Name: "P1", Path: mainDir, Folders: []string{mainDir, extraDir}}
 	a.Projects = []project.Project{proj}
-	a.Prefs.SelectedProjectID = proj.ID
+	a.Prefs.SetSelectedProjectID(proj.ID)
 
 	// 运行中终端经 Controller.Open 启动后，等待真实 PTY 上报 OSC 标题，再验证展示文案、链接解析与关闭确认。
 	m := locales.In("zh-Hans")

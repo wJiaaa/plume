@@ -17,13 +17,13 @@ import (
 
 func TestContextPopoverNearLimitHandoffButton(t *testing.T) {
 	a := &state.App{
-		Prefs: state.DefaultPreferences(),
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
 		Sessions: []session.Summary{
 			{ID: "sess-top", Title: "长对话", ProjectID: "proj-1"},
 			{ID: "sess-child", Title: "子任务", ParentSessionID: "sess-top"},
 		},
 	}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	win := a.MainWindow()
 	ps := win.EnsurePane(a.ActivePane())
 	ps.Pane.SessionID = "sess-top"
@@ -85,12 +85,12 @@ func TestContextPopoverNearLimitHandoffButton(t *testing.T) {
 
 func TestContextPopoverHidesHandoffForChildSession(t *testing.T) {
 	a := &state.App{
-		Prefs: state.DefaultPreferences(),
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
 		Sessions: []session.Summary{
 			{ID: "sess-child", Title: "子任务", ParentSessionID: "sess-top"},
 		},
 	}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	win := a.MainWindow()
 	ps := win.EnsurePane(a.ActivePane())
 	ps.Pane.SessionID = "sess-child"
@@ -132,8 +132,8 @@ func TestContextPopoverHidesHandoffForChildSession(t *testing.T) {
 }
 
 func TestContextPopoverHoverDoesNotRebuildBarsOrChevron(t *testing.T) {
-	a := &state.App{Prefs: state.DefaultPreferences()}
-	a.Prefs.ReduceMotion = "on"
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a.Prefs.SetReduceMotion("on")
 	win := a.MainWindow()
 	ps := win.EnsurePane(a.ActivePane())
 	ps.ContextOpen = true
@@ -198,12 +198,12 @@ func TestContextPopoverHoverDoesNotRebuildBarsOrChevron(t *testing.T) {
 
 func TestContextPopoverActualRequestManifestAndLocaleSwitch(t *testing.T) {
 	a := &state.App{
-		Prefs: state.DefaultPreferences(),
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
 		Sessions: []session.Summary{
 			{ID: "sess-manifest", Title: "清单测试"},
 		},
 	}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	win := a.MainWindow()
 	ps := win.EnsurePane(a.ActivePane())
 	ps.Pane.SessionID = "sess-manifest"

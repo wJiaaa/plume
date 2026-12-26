@@ -294,11 +294,11 @@ func (a *view) buildChatStageWithDock(cp *pane.ChatPane, opts stageBuildOpts, pa
 	})
 	a.app.AgentRuntime.Workflow.EnsureInit()
 	envOpenMemo := ui.NewMemo(func() bool {
-		a.watchDomains(kit.DomainSettings, kit.DomainOverlays, kit.DomainLayout)
+		a.watchDomains(kit.DomainOverlays, kit.DomainLayout)
 		return canDockMemo.Get() && a.app.Prefs.EnvironmentCardPrefs().Open
 	})
 	planDockWantMemo := ui.NewMemo(func() bool {
-		a.watchDomains(kit.DomainSettings, kit.DomainChat, kit.DomainOverlays, kit.DomainLayout)
+		a.watchDomains(kit.DomainChat, kit.DomainOverlays, kit.DomainLayout)
 		sk := sessionMemo.Get()
 		_ = a.app.AgentRuntime.Workflow.Plans.SessionSignal(sk.sid).Get()
 		return canDockMemo.Get() && sk.sv != nil && cards.HasRightDockedPlan(a.app, sk.sv, "")

@@ -95,7 +95,7 @@ func (a *App) IsStewardActiveNow() bool {
 
 // GlobalProjectSnapshot 将应用全局偏好转换为供 project.LoadProjectConfigWithGlobal 对比的纯值快照。
 func (a *App) GlobalProjectSnapshot() project.GlobalSnapshot {
-	return prefs.GlobalProjectSnapshot(a.Prefs)
+	return prefs.GlobalProjectSnapshot(a.Prefs.Snapshot())
 }
 
 // ApplyProjectRetryPolicy 将项目级重试策略覆写片段深合并至全局重试策略并做合法性归一化。

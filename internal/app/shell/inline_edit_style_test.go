@@ -22,7 +22,7 @@ import (
 func openInlineEditStyleScene(t *testing.T, themeMode string) *harness {
 	t.Helper()
 	h := newHarness(t)
-	h.app.Prefs.Theme = themeMode
+	h.app.Prefs.SetTheme(themeMode)
 	if themeMode == "dark" {
 		h.replaceTester(func() *ui.Tester {
 			return ui.NewTesterWith(func() {

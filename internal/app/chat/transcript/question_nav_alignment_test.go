@@ -106,8 +106,8 @@ func TestQuestionNavNarrowWindowHideAndWideLeftAlignment(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newWiringTestApp()
-			a.Prefs.ReduceMotion = "on"
-			a.Prefs.WideChat = tc.wideChat
+			a.Prefs.SetReduceMotion("on")
+			a.Prefs.SetWideChat(tc.wideChat)
 			a.CurrentID = "sess-qnav-align"
 			a.Sessions = []session.Summary{{ID: "sess-qnav-align", Title: "导航对齐", CWD: "/tmp/proj"}}
 			a.Views["sess-qnav-align"] = &state.SessionView{
@@ -199,11 +199,11 @@ func TestQuestionNavNarrowWindowHideAndWideLeftAlignment(t *testing.T) {
 // QuestionNav 按真实左留白自动隐藏与恢复，且消息流与输入框始终对称齐平。
 func TestQuestionNavAutoHidesWhenRightDockShrinksGutter(t *testing.T) {
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "on"
-	a.Prefs.WideChat = false
+	a.Prefs.SetReduceMotion("on")
+	a.Prefs.SetWideChat(false)
 	envPrefs := a.Prefs.EnvironmentCardPrefs()
 	envPrefs.Open = false
-	a.Prefs.EnvironmentCard = &envPrefs
+	a.Prefs.SetEnvironmentCard(&envPrefs)
 	a.CurrentID = "sess-qnav-dock"
 	a.Sessions = []session.Summary{{ID: "sess-qnav-dock", Title: "右停靠导航", CWD: "/tmp/proj"}}
 	a.Views["sess-qnav-dock"] = &state.SessionView{
@@ -244,8 +244,8 @@ func TestQuestionNavAutoHidesWhenRightDockShrinksGutter(t *testing.T) {
 
 	// 2. 打开右停靠：主列缩至 708px（左留白 24px < 48px），自动隐藏 QuestionNav 且保持左右 24px 对称。
 	envPrefs.Open = true
-	a.Prefs.EnvironmentCard = &envPrefs
-	a.Signals.Notify(kit.DomainSettings, kit.DomainLayout, kit.DomainOverlays)
+	a.Prefs.SetEnvironmentCard(&envPrefs)
+	a.Signals.Notify(kit.DomainLayout, kit.DomainOverlays)
 	advanceFrames(tt, 6, 16*time.Millisecond)
 	if !a.MainWindow().EnvCard.DockedActive {
 		t.Fatalf("1000px 下打开环境卡应进入右侧停靠态")
@@ -264,8 +264,8 @@ func TestQuestionNavAutoHidesWhenRightDockShrinksGutter(t *testing.T) {
 
 	// 3. 关闭右停靠：左留白恢复至 120px >= 48px，QuestionNav 干净恢复。
 	envPrefs.Open = false
-	a.Prefs.EnvironmentCard = &envPrefs
-	a.Signals.Notify(kit.DomainSettings, kit.DomainLayout, kit.DomainOverlays)
+	a.Prefs.SetEnvironmentCard(&envPrefs)
+	a.Signals.Notify(kit.DomainLayout, kit.DomainOverlays)
 	advanceFrames(tt, 6, 16*time.Millisecond)
 	if navInfo, ok := tt.AccessByRole(ui.RoleGroup, msgs.ChatQuestionNavLabel()); !ok || math.Abs(float64(navInfo.Bounds.X-12)) > 1 {
 		t.Fatalf("关闭右停靠恢复 120px 左留白后 QuestionNav 应重新显示于 X=12：ok=%v bounds=%+v", ok, navInfo.Bounds)

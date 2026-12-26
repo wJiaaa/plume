@@ -75,7 +75,7 @@ func writeProjectPermissionConfig(t *testing.T, dir, permMode string) {
 func TestConcurrentBackgroundTurnUsesTargetWorkspacePermission(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.PermissionMode = string(agent.PermissionAuto)
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionAuto))
 
 	projA := t.TempDir()
 	projB := t.TempDir()
@@ -137,7 +137,7 @@ func TestConcurrentBackgroundTurnUsesTargetWorkspacePermission(t *testing.T) {
 func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.PermissionMode = string(agent.PermissionAsk)
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionAsk))
 
 	projA := t.TempDir()
 	projB := t.TempDir()
@@ -193,8 +193,8 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 		return h.app.Views[sB.ID].Cancel == nil
 	})
 
-	if h.app.Prefs.PermissionMode != string(agent.PermissionAsk) {
-		t.Fatalf("批准后台会话 B 的计划严禁篡改全局 Prefs.PermissionMode：got=%q want=ask", h.app.Prefs.PermissionMode)
+	if h.app.Prefs.PermissionMode() != string(agent.PermissionAsk) {
+		t.Fatalf("批准后台会话 B 的计划严禁篡改全局 Prefs.PermissionMode：got=%q want=ask", h.app.Prefs.PermissionMode())
 	}
 	if turnhost.IsSessionPlanMode(&h.app.App, sB.ID) {
 		t.Fatal("批准计划后会话 B 应退出计划模式")

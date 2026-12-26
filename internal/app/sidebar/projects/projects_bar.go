@@ -10,6 +10,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
+	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
@@ -44,7 +45,7 @@ type workspaceBarSnap struct {
 }
 
 // buildComposerWorkspaceBarFor 画在指定窗格输入框外层托盘顶部的工作区状态条：
-// 仅订阅 Sidebar/Overlays/Settings 并以精准快照 Memo 保活芯片与锚点，输入打字（DomainComposer）零重建。
+// 仅订阅 Sidebar/Overlays/Plugins 与细粒度偏好信号并以精准快照 Memo 保活芯片与锚点，输入打字（DomainComposer）零重建。
 func (a *view) buildComposerWorkspaceBarFor(cp *state.ChatPane) {
 	c := ui.Current()
 	r := theme.Reader()
@@ -52,7 +53,6 @@ func (a *view) buildComposerWorkspaceBarFor(cp *state.ChatPane) {
 		_ = a.app.Signals.Watch(kit.DomainSidebar)
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		_ = a.app.Signals.Watch(kit.DomainComposer)
-		_ = a.app.Signals.Watch(kit.DomainSettings)
 		_ = a.app.Signals.Watch(kit.DomainPlugins)
 		pane := cp
 		if pane == nil {
@@ -100,7 +100,10 @@ func (a *view) buildComposerWorkspaceBarFor(cp *state.ChatPane) {
 			pane = a.app.ActivePane()
 		}
 		m := locales.In(snap.locale)
-		curProj := a.app.ProjectForSession(snap.sid)
+		var curProj *project.Project
+		if snap.projID != "" {
+			curProj, _ = a.app.FindProject(snap.projID)
+		}
 		a.ensureWorkspaceGitStatusFor(snap.cwd)
 		a.ensureWorkspaceConfigFor(snap.cwd)
 		gitSt := a.gitStatusForCWD(snap.cwd)
@@ -122,7 +125,7 @@ func (a *view) buildComposerWorkspaceBarFor(cp *state.ChatPane) {
 		).Children(func() {
 			a.buildWorkspaceProjectChip(pane, snap.projName, snap.projID != "", pickerOpenHere, uiSize, r, m)
 			a.buildWorkspaceGitChip(pane, snap.sid, snap.cwd, gitSt, branchOpenHere, uiSize, r, m)
-			a.buildWorkspaceWorktreeControl(pane, snap.paneID, snap.windowID, snap.sid, curProj, gitSt, m)
+			a.buildWorkspaceWorktreeControl(pane, snap.paneID, snap.windowID, snap.sid, curProj, gitSt, snap.wtPluginOn, snap.wtPickOn, uiSize, m)
 			ui.Box().Style(s.Grow(1), s.MinWidth(8))
 			a.buildWorkspaceChangesControls(pane, snap.cwd, gitSt, uiSize, r, m)
 		})

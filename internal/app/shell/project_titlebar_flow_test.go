@@ -102,8 +102,8 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 	}
 	h.settle()
 
-	if h.app.CurrentID != "" || h.app.Prefs.SelectedProjectID != projGrid.ID {
-		t.Fatalf("点击项目新建会话后应停在项目空白页：cur=%q selected=%q", h.app.CurrentID, h.app.Prefs.SelectedProjectID)
+	if h.app.CurrentID != "" || h.app.Prefs.SelectedProjectID() != projGrid.ID {
+		t.Fatalf("点击项目新建会话后应停在项目空白页：cur=%q selected=%q", h.app.CurrentID, h.app.Prefs.SelectedProjectID())
 	}
 	if !h.app.sessions.HasActiveChatTitle() {
 		t.Fatal("项目内新建对话页顶栏应显示项目名称与新对话")
@@ -163,8 +163,8 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 	}
 	h.tester.ClickAt(ui.Point{X: plumeItem.X + plumeItem.W/2, Y: plumeItem.Y + plumeItem.H/2})
 	h.settle()
-	if h.app.Workspace.ProjectPickerOpen || h.app.Prefs.SelectedProjectID != projPlume.ID {
-		t.Fatalf("选择 plume 后应关闭选择器并切换项目：open=%v selected=%q", h.app.Workspace.ProjectPickerOpen, h.app.Prefs.SelectedProjectID)
+	if h.app.Workspace.ProjectPickerOpen || h.app.Prefs.SelectedProjectID() != projPlume.ID {
+		t.Fatalf("选择 plume 后应关闭选择器并切换项目：open=%v selected=%q", h.app.Workspace.ProjectPickerOpen, h.app.Prefs.SelectedProjectID())
 	}
 	if _, ok := findTopBarText(h, m.WorkspaceProjectLabel(projPlume.Name)); !ok {
 		t.Fatalf("切换项目后顶栏应立即更新为 plume，texts=%q", h.tester.Texts())
@@ -179,12 +179,12 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 		t.Fatalf("点击「不在项目中工作」失败: %v", err)
 	}
 	h.settle()
-	if h.app.Prefs.SelectedProjectID != "" || h.app.sessions.HasActiveChatTitle() {
-		t.Fatalf("选择不在项目中工作后应回到无项目空白欢迎页：selected=%q hasTitle=%v", h.app.Prefs.SelectedProjectID, h.app.sessions.HasActiveChatTitle())
+	if h.app.Prefs.SelectedProjectID() != "" || h.app.sessions.HasActiveChatTitle() {
+		t.Fatalf("选择不在项目中工作后应回到无项目空白欢迎页：selected=%q hasTitle=%v", h.app.Prefs.SelectedProjectID(), h.app.sessions.HasActiveChatTitle())
 	}
 
 	// 4. 先重新选中 plume 新建会话，再点击侧栏顶部「+ 新对话」按钮：应清空项目选中态并回归无项目欢迎页。
-	h.app.Prefs.SelectedProjectID = projPlume.ID
+	h.app.Prefs.SetSelectedProjectID(projPlume.ID)
 	h.settle()
 	if !h.app.sessions.HasActiveChatTitle() {
 		t.Fatal("选中 plume 项目后顶栏应显示项目面包屑")
@@ -193,8 +193,8 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 		t.Fatalf("点击侧栏顶部新对话按钮失败: %v", err)
 	}
 	h.settle()
-	if h.app.Prefs.SelectedProjectID != "" || h.app.sessions.HasActiveChatTitle() {
-		t.Fatalf("点击侧栏顶部「+ 新对话」应回到无项目空白欢迎页：selected=%q hasTitle=%v", h.app.Prefs.SelectedProjectID, h.app.sessions.HasActiveChatTitle())
+	if h.app.Prefs.SelectedProjectID() != "" || h.app.sessions.HasActiveChatTitle() {
+		t.Fatalf("点击侧栏顶部「+ 新对话」应回到无项目空白欢迎页：selected=%q hasTitle=%v", h.app.Prefs.SelectedProjectID(), h.app.sessions.HasActiveChatTitle())
 	}
 
 	// 5. 打开项目已有对话：顶栏应呈现「plume / SSH主机侧边栏插件化改造」与右侧「⋯」按钮。
@@ -222,8 +222,8 @@ func TestProjectTitlebarBreadcrumbAndInteractions(t *testing.T) {
 	// 6. ⌘N 从项目会话触发应回到无项目空白欢迎页。
 	h.tester.Key(ui.Cmd, ui.KeyN)
 	h.settle()
-	if h.app.CurrentID != "" || h.app.Prefs.SelectedProjectID != "" || h.app.sessions.HasActiveChatTitle() {
-		t.Fatalf("⌘N 应切回无项目空白欢迎页：cur=%q selected=%q hasTitle=%v", h.app.CurrentID, h.app.Prefs.SelectedProjectID, h.app.sessions.HasActiveChatTitle())
+	if h.app.CurrentID != "" || h.app.Prefs.SelectedProjectID() != "" || h.app.sessions.HasActiveChatTitle() {
+		t.Fatalf("⌘N 应切回无项目空白欢迎页：cur=%q selected=%q hasTitle=%v", h.app.CurrentID, h.app.Prefs.SelectedProjectID(), h.app.sessions.HasActiveChatTitle())
 	}
 
 	// 7. 窄窗口 + 超长项目名 + 超长会话标题：面包屑整体截断让位，「⋯」按钮 28×28 完整可见且不越界。

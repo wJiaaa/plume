@@ -117,7 +117,7 @@ func (c *Controller) panelAvailabilityContextFor(sid string) stateplugins.PanelA
 	page := state.IsPanelScopeKey(cleanID)
 	cwd, scopeSessions := "", false
 	if c != nil {
-		cwd = strings.TrimSpace(c.app.SessionCWD(cleanID))
+		cwd = strings.TrimSpace(ui.Untrack(func() string { return c.app.SessionCWD(cleanID) }))
 		sc := c.app.PanelScope()
 		scopeSessions = page && sc != nil && sc.Key == cleanID && len(sc.Sessions) > 0
 	}
@@ -455,8 +455,28 @@ func (c *Controller) launchPluginPanelKind(kind state.PanelTabKind) {
 }
 
 func (c *Controller) buildPluginPanelTabContent(ref statewf.PanelTabRef, bodyW func() float32) {
-	sessionID, ownerSessionID, popout, windowID, newWebView := c.resolvePanelSessionContext(ref)
-	cwd := c.app.SessionCWD(sessionID)
+	type pluginCtxSnap struct {
+		sessionID      string
+		ownerSessionID string
+		popout         bool
+		windowID       string
+		newWebView     func(mygo.WebViewOptions) *mygo.WebView
+		cwd            string
+	}
+	ctxSnap := ui.Untrack(func() pluginCtxSnap {
+		sid, ownerSID, pop, winID, wv := c.resolvePanelSessionContext(ref)
+		return pluginCtxSnap{
+			sessionID:      sid,
+			ownerSessionID: ownerSID,
+			popout:         pop,
+			windowID:       winID,
+			newWebView:     wv,
+			cwd:            c.app.SessionCWD(sid),
+		}
+	})
+	sessionID, ownerSessionID := ctxSnap.sessionID, ctxSnap.ownerSessionID
+	popout, windowID := ctxSnap.popout, ctxSnap.windowID
+	newWebView, cwd := ctxSnap.newWebView, ctxSnap.cwd
 
 	host := ui.Column().Key(fmt.Sprintf("panel-plugin-host-%d", ref.ID)).Style(
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.MinWidth(0),
@@ -481,7 +501,7 @@ func (c *Controller) buildPluginPanelTabContent(ref statewf.PanelTabRef, bodyW f
 			} else if c.panelHandle.Valid() && c.panelHandle.Bounds().W > 0 {
 				panelW = max(float32(0), c.panelHandle.Bounds().W-1)
 			} else {
-				panelW = state.NormalizePanelWidth(c.app.Prefs.PanelWidth)
+				panelW = state.NormalizePanelWidth(c.app.Prefs.PanelWidth())
 			}
 		}
 		if popout {

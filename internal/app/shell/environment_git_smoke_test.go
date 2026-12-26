@@ -104,11 +104,11 @@ func seedEnvProjectSession(t *testing.T, h *harness, title, cwd string, withProj
 // 非 Git 项目会话打开环境卡片显示「初始化 Git」，点击后真实初始化仓库并切换为分支行与 Git 操作行。
 func TestEnvironmentGitInitRepoEndToEnd(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
+	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	h.app.SidebarOpen = false
-	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	h.app.Signals.Notify()
 
 	cwd := t.TempDir()
@@ -153,11 +153,11 @@ func TestEnvironmentGitInitRepoEndToEnd(t *testing.T) {
 // 未配置模型时点击一键「提交」弹失败提示并自动打开独立提交弹窗（无需先开右侧 Git 面板），手填提交后工作区变干净。
 func TestEnvironmentGitNoModelFallbackCommitDialog(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
+	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	h.app.SidebarOpen = false
-	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	h.app.Signals.Notify()
 	h.app.Models = nil
 	if _, ok := h.app.ActiveModel(); ok {
@@ -230,11 +230,11 @@ func TestEnvironmentGitNoModelFallbackCommitDialog(t *testing.T) {
 // 注入假模型修改文件后，点击左半主按钮自动暂存 + 生成提交说明 + 提交，出现行内成功反馈且 git log -1 一致。
 func TestEnvironmentGitFakeModelAutoCommit(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
+	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	h.app.SidebarOpen = false
-	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	h.app.Signals.Notify()
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	const wantMsg = "feat(env): auto generated commit"
@@ -277,11 +277,11 @@ func TestEnvironmentGitFakeModelAutoCommit(t *testing.T) {
 // 绑定本地 bare remote 且位于默认分支 main，点击推送先弹确认框（取消不推送），确认后成功推送至 bare remote。
 func TestEnvironmentGitDefaultBranchPushConfirm(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
+	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	h.app.SidebarOpen = false
-	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	h.app.Signals.Notify()
 
 	bareDir := t.TempDir()
@@ -356,11 +356,11 @@ func TestEnvironmentGitDefaultBranchPushConfirm(t *testing.T) {
 // 在环境卡片分支菜单搜索并新建切换 feat/env-smoke 后，环境卡片分支行与底部输入框分支芯片同步更新。
 func TestEnvironmentGitBranchCreateSyncsComposerChip(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
+	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	h.app.SidebarOpen = false
-	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	h.app.Signals.Notify()
 
 	cwd := initEnvTestRepo(t, "main")
@@ -411,11 +411,11 @@ func TestEnvironmentGitBranchCreateSyncsComposerChip(t *testing.T) {
 // 同一 cwd 处于 gitStatusBusy 时，打开卡片、悬停刷新与展开菜单绝不并发重复触发 git status，且单帧构建耗时 < 16ms。
 func TestEnvironmentGitSingleFlightAndFrameBudget(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
+	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	h.app.SidebarOpen = false
-	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	h.app.Signals.Notify()
 
 	cwd := initEnvTestRepo(t, "main")
@@ -502,11 +502,11 @@ func TestEnvironmentGitReviewRowShowsRealDiffCountsAndRefreshes(t *testing.T) {
 			if outDir != "" {
 				h.tester.SetScale(2)
 			}
-			h.app.Prefs.AutoTitle = state.BoolPtr(false)
-			h.app.Prefs.ReduceMotion = "on"
-			h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
+			h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+			h.app.Prefs.SetReduceMotion("on")
+			h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 			h.app.SidebarOpen = false
-			h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+			h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 			appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, tc.theme)
 			h.app.Signals.Notify()
 

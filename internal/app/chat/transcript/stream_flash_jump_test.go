@@ -171,7 +171,7 @@ func TestStreamFinishWithPendingPaceNoWhiteFlashAndZeroRowRebuild(t *testing.T) 
 func TestStreamProseToToolCallKeepsReplyIdentityThinkingLiveAndSmoothEntrance(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	a := &state.App{}
-	a.Prefs.ShowThinking = true
+	a.Prefs.SetShowThinking(true)
 	user := &state.ChatMessage{Id: 1, Seq: -1, Mine: true, Text: "帮我生成 2026 年 12 月分析报告并落盘。", Done: true, CreatedAt: now}
 	reply := &state.ChatMessage{
 		Id: 2, Seq: 1, Mine: false, Done: false, CreatedAt: now, StartedAt: now,

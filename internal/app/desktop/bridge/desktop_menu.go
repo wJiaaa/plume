@@ -24,7 +24,7 @@ func (v *view) triggerNewChatAction() bool {
 	mainWin.CloseTransientPopovers()
 	v.app.AgentRuntime.LeaveExtensions()
 	v.app.LeavePluginRailPage()
-	v.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays, kit.DomainChat, kit.DomainSidebar)
+	v.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat, kit.DomainSidebar)
 	if host.OpenLooseNewChat != nil {
 		host.OpenLooseNewChat()
 	} else if host.OpenSession != nil {
@@ -107,7 +107,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							mainWin.CmdK.Query = ""
 							mainWin.CmdK.Active = 0
 							mainWin.SyncCmdKSignals()
-							a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+							a.Signals.Notify(kit.DomainOverlays)
 							showMain()
 						})
 					},

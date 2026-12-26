@@ -55,7 +55,7 @@ func TestPanelTabGeomMatchesLayout(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-geom",
-		Prefs:     state.Preferences{PanelWidth: 1100},
+		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 1100}),
 		Sessions:  []session.Summary{{ID: "sess-geom", Title: "估宽核对"}},
 	}
 	h := &Host{PopoutPanelTab: func(int) {}}

@@ -23,9 +23,7 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		t.Helper()
 		h := newHarness(t)
 		applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-		h.app.Prefs.ReduceMotion = reduceMotion
-		h.app.SyncSettingsSignals()
-		h.app.Signals.Notify(kit.DomainSettings)
+		h.app.Prefs.SetReduceMotion(reduceMotion)
 		h.tester.Resize(1240, 760)
 		now := time.Now().UnixMilli()
 		s := seedTestSession(t, h, "面板展开动画验证", []llm.Message{
@@ -316,7 +314,7 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 	t.Run("NarrowWindowStackedMaximizeAndRestoreGlidesVertically", func(t *testing.T) {
 		h := newHarness(t)
 		applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-		h.app.Prefs.ReduceMotion = "off"
+		h.app.Prefs.SetReduceMotion("off")
 		// 无左侧 48px 活动栏时，760px（>= CompactWindowWidth 保留全屏按钮）展开侧栏后主卡片可用宽 504px (< 720px)，触发单屏上下堆叠。
 		h.app.SidebarOpen = true
 		h.setPanelOpen(false)
@@ -410,8 +408,8 @@ func TestSideChatMaximizeAndRestoreNoLagClipAndCenteredWide(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	_ = attachContractPluginsForCollabE2E(t, h)
 	h.tester.SetLocale("zh-Hans")
-	h.app.Prefs.ReduceMotion = "off"
-	h.app.Prefs.WideChat = false
+	h.app.Prefs.SetReduceMotion("off")
+	h.app.Prefs.SetWideChat(false)
 	h.notifyAll()
 	h.tester.Resize(1440, 760)
 
@@ -566,7 +564,7 @@ func TestSideChatMaximizeAndRestoreNoLagClipAndCenteredWide(t *testing.T) {
 func TestExpandedMarkdownPreviewCentersAtReadingWidth(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.notifyAll()
 	h.tester.Resize(1440, 760)
 	h.settle()
@@ -607,8 +605,8 @@ func TestExpandedMarkdownPreviewCentersAtReadingWidth(t *testing.T) {
 func TestSidebarToggleKeepsUndraggedRightPanelWidthStable(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.ReduceMotion = "off"
-	h.app.Prefs.SidebarWidth = 297
+	h.app.Prefs.SetReduceMotion("off")
+	h.app.Prefs.SetSidebarWidth(297)
 	h.app.SidebarOpen = true
 	h.notifyAll()
 	h.tester.Resize(1508, 946)

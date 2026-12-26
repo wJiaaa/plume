@@ -116,9 +116,9 @@ func setupPlan09Harness(t *testing.T, configure func(a *app) error) (*harness, *
 	t.Helper()
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	autoTitle := false
-	h.app.Prefs.AutoTitle = &autoTitle
+	h.app.Prefs.SetAutoTitle(&autoTitle)
 
 	if configure != nil {
 		if err := configure(h.app); err != nil {
@@ -157,10 +157,10 @@ func TestWorktreeLifecyclePermissionDiffCommentsAndPluginDisabled(t *testing.T) 
 	h, _ := setupPlan09Harness(t, nil)
 
 	// 全局权限设为 auto，但仓库 .plume/config.json 收紧为 ask，用于验证新工作树首轮权限重算生效。
-	h.app.Prefs.PermissionMode = string(agent.PermissionAuto)
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionAuto))
 	proj := project.Project{ID: "proj-p09", Name: "Plan09Repo", Path: repo}
 	h.app.Projects = []project.Project{proj}
-	h.app.Prefs.SelectedProjectID = proj.ID
+	h.app.Prefs.SetSelectedProjectID(proj.ID)
 
 	toolModel := &plan09ToolCallModel{}
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return toolModel }
@@ -354,7 +354,7 @@ func TestWorktreeResizeZeroGitTraversalAndZeroDiskIO(t *testing.T) {
 
 	proj := project.Project{ID: "proj-resize", Name: "ResizeRepo", Path: repo}
 	h.app.Projects = []project.Project{proj}
-	h.app.Prefs.SelectedProjectID = proj.ID
+	h.app.Prefs.SetSelectedProjectID(proj.ID)
 
 	// 创建真实工作树并预热探针快照。
 	activeSID := "wt-resize-active-1"
@@ -411,8 +411,8 @@ func TestWorktreeResizeZeroGitTraversalAndZeroDiskIO(t *testing.T) {
 	for step := range 24 {
 		winW := float32(960 + (step%8)*80)
 		winH := float32(680 + (step%6)*60)
-		h.app.Prefs.SidebarWidth = state.NormalizeSidebarWidth(float32(220 + (step%5)*28))
-		h.app.Prefs.PanelWidth = state.NormalizePanelWidth(float32(340 + (step%6)*40))
+		h.app.Prefs.SetSidebarWidth(state.NormalizeSidebarWidth(float32(220 + (step%5)*28)))
+		h.app.Prefs.SetPanelWidth(state.NormalizePanelWidth(float32(340 + (step%6)*40)))
 		h.tester.Resize(winW, winH)
 		h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
 		drainUpdates()

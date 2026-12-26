@@ -441,10 +441,10 @@ func (c *Controller) ensureLayout(sessionID string) *scopeLayout {
 	if layout := c.layouts[sid]; layout != nil {
 		return layout
 	}
-	var width float32
-	if c.app.Prefs.PanelSessions != nil {
-		width = c.app.Prefs.PanelSessions[sid].Width
-	}
+	width := ui.Untrack(func() float32 {
+		saved, _ := c.app.Prefs.PanelSession(sid)
+		return saved.Width
+	})
 	layout := &scopeLayout{
 		Width:         width,
 		VerticalShare: paneDefaultShare,

@@ -21,7 +21,7 @@ import (
 func TestAboutPageDisplaysDeltaSavingsSpeedFallbackPreDownloadAndLocaleZeroRebuild(t *testing.T) {
 	a := &state.App{
 		DataDir: t.TempDir(),
-		Prefs:   state.DefaultPreferences(),
+		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 	}
 	a.HostRuntime.Upd = state.UpdateState{
 		Status:       state.UpdateAvailable,
@@ -187,7 +187,7 @@ func dumpAboutShot(t *testing.T, tester *ui.Tester, name string) {
 func TestAboutPageCheckingStateNoDuplicateTextAndMarkdownNotes(t *testing.T) {
 	a := &state.App{
 		DataDir: t.TempDir(),
-		Prefs:   state.DefaultPreferences(),
+		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 	}
 	a.HostRuntime.Upd = state.UpdateState{
 		Status: state.UpdateChecking,

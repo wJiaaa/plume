@@ -275,7 +275,7 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 					if h.BuildMarkdown != nil {
 						docDir := ""
 						if a != nil {
-							docDir = a.SessionCWD(spec.SessionID)
+							docDir = ui.Untrack(func() string { return a.SessionCWD(spec.SessionID) })
 						}
 						h.BuildMarkdown(rowKey+"-md", bodyText, docDir)
 						return

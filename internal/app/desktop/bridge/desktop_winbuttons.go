@@ -25,7 +25,7 @@ func (a *view) hasModalBackdropOpen() bool {
 		callBool(a.host.HasSettingsCommandsOverlay) ||
 		mainWin.Confirms.Bypass != nil || mainWin.Confirms.Revert != nil || a.app.RetryConfirmationInWindow(mainWin.Confirms.Retry, "") ||
 		mainWorkflowConfirm ||
-		a.app.Settings.ArchivedClearConfirm || mainWin.Confirms.StoragePurge != nil || len(mainWin.Confirms.ArchivedBatchDeleteIDs) > 0 ||
+		a.app.Settings.ArchivedClearConfirm || mainWin.Confirms.HasStorageConfirmOpen() ||
 		mainWin.Confirms.TerminalClose != nil || mainWin.Confirms.TerminalRename != nil ||
 		mainWin.Confirms.FileDelete != nil || mainWin.Confirms.FileConflict != nil ||
 		mainWin.FileCandidates != nil || mainWin.Confirms.ModelSwitch != nil ||
@@ -51,7 +51,7 @@ func (a *view) hasBlockingNavModal(allowSettings, allowCmdK bool) bool {
 		mainWin.EnvCard.GitWork.ConfirmDefault != nil ||
 		mainWin.Confirms.Bypass != nil || mainWin.Confirms.Revert != nil || a.app.RetryConfirmationInWindow(mainWin.Confirms.Retry, "") ||
 		mainWorkflowConfirm ||
-		a.app.Settings.ArchivedClearConfirm || mainWin.Confirms.StoragePurge != nil || len(mainWin.Confirms.ArchivedBatchDeleteIDs) > 0 ||
+		a.app.Settings.ArchivedClearConfirm || mainWin.Confirms.HasStorageConfirmOpen() ||
 		mainWin.Confirms.TerminalClose != nil || mainWin.Confirms.TerminalRename != nil ||
 		mainWin.Confirms.FileDelete != nil || mainWin.Confirms.FileConflict != nil ||
 		mainWin.FileCandidates != nil || mainWin.Confirms.ModelSwitch != nil ||

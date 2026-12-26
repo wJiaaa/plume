@@ -136,7 +136,7 @@ func TestThreePaneConcurrentPastePlanApprovalAndRevertIsolation(t *testing.T) {
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	h.app.Host.NewPopoutWindow = func(opts mygo.WindowOptions) state.PopoutWindow { return &fakePopoutWindow{opts: opts} }
 	seedPopoutParityModels(h.app)
-	h.app.Prefs.PermissionMode = string(agent.PermissionBypass)
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionBypass))
 
 	dirA := t.TempDir()
 	dirB := t.TempDir()

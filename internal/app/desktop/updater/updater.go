@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform/ota"
 )
@@ -105,19 +104,17 @@ func (a *view) openAboutAndCheckUpdates() {
 func (a *view) setUpdateChannel(channel string) {
 	norm := string(ota.NormalizeChannel(channel))
 	prev := a.app.Prefs.ResolvedUpdateChannel()
-	a.app.Prefs.UpdateChannel = norm
+	a.app.Prefs.SetUpdateChannel(norm)
 	a.app.HostRuntime.Upd.Channel = norm
 	a.app.SavePreferences()
 
 	if prev == norm {
 		a.app.BumpUpd()
-		a.app.Signals.Notify(kit.DomainSettings)
 		return
 	}
 	// 正在下载或暂停中切换渠道时先持久化偏好，避免强行中断用户当前下载。
 	if a.app.HostRuntime.Upd.Status == state.UpdateDownloading || a.app.HostRuntime.Upd.Status == state.UpdatePaused {
 		a.app.BumpUpd()
-		a.app.Signals.Notify(kit.DomainSettings)
 		return
 	}
 	a.app.HostRuntime.Upd.OpGen++
@@ -129,7 +126,6 @@ func (a *view) setUpdateChannel(channel string) {
 	a.clearDiscoveredReleaseState()
 	a.app.HostRuntime.Upd.Status = state.UpdateIdle
 	a.app.BumpUpd()
-	a.app.Signals.Notify(kit.DomainSettings)
 
 	if a.resolvedUpdater().Enabled() {
 		a.checkForUpdates(false)

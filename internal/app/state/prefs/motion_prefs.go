@@ -42,7 +42,7 @@ type InteractionMotionPref struct {
 	LocalSource MotionSource       `json:"localSource"`
 }
 
-// MotionSnapshot 是无指针的严格可比较交互动效偏好快照，供 state.SettingsReactiveSignals 精确去重。
+// MotionSnapshot 是无指针的严格可比较交互动效偏好快照，供 prefs.Store 原生信号精确去重。
 type MotionSnapshot struct {
 	Source      MotionSource
 	Preset      motion.PresetID

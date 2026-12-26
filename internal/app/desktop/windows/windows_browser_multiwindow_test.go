@@ -20,7 +20,7 @@ import (
 func TestPopoutBrowserHeaderNewWindowButtonAndInlineTabMoveContextMenu(t *testing.T) {
 	a := &state.App{
 		CurrentID: "sess-br",
-		Prefs:     state.Preferences{ReduceMotion: "on"},
+		Prefs:     state.NewPrefsStore(state.Preferences{ReduceMotion: "on"}),
 	}
 	newWindowClicks := 0
 	movedID := ""

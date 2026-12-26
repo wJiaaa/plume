@@ -93,7 +93,11 @@ func (a *view) buildContextPopoverFor(win *state.WindowScope, ps *state.PaneScop
 		}
 		return state.ContextUsageInfo{}, false
 	}
-	if _, ok := resolveUsage(); !ok {
+	hasUsage := ui.Untrack(func() bool {
+		_, ok := resolveUsage()
+		return ok
+	})
+	if !hasUsage {
 		ps.ContextOpen = false
 		ps.SyncContextPopoverSignals()
 		if win.AnchorPaneID == ps.PaneID {
@@ -133,7 +137,6 @@ func (a *view) buildContextPopoverFor(win *state.WindowScope, ps *state.PaneScop
 			usageMemo := ui.NewMemoFunc(func() ctxUsageSnap {
 				_ = a.app.Signals.Watch(kit.DomainChat)
 				_ = a.app.Signals.Watch(kit.DomainComposer)
-				_ = a.app.Signals.Watch(kit.DomainSettings)
 				_ = paneSig.ContextMenuOpen.Get()
 				info, ok := resolveUsage()
 				if !ok {
@@ -154,7 +157,6 @@ func (a *view) buildContextPopoverFor(win *state.WindowScope, ps *state.PaneScop
 			manifestMemo := ui.NewMemoFunc(func() ctxManifestSnap {
 				_ = a.app.Signals.Watch(kit.DomainChat)
 				_ = a.app.Signals.Watch(kit.DomainComposer)
-				_ = a.app.Signals.Watch(kit.DomainSettings)
 				_ = paneSig.ContextMenuOpen.Get()
 				sid := resolveSessionID()
 				if sid == "" || a.host.ContextManifestForSession == nil {

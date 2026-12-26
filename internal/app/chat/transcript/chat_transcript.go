@@ -189,7 +189,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	initRed := ui.Untrack(readRed)
 
 	maxWMemo := ui.NewMemo(func() float32 {
-		a.watchDomains(kit.DomainSettings, kit.DomainLayout)
+		a.watchDomains(kit.DomainLayout)
 		return a.app.ChatMaxWidth()
 	})
 	mdOpts := a.buildTranscriptMarkdownOpts(cp, pal, a.paneCWD(cp, view), initRed)
@@ -243,7 +243,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	dockHSig := cp.EnsureComposerDockH()
 	effDockH := a.smoothDockHeightFor(cp, floatingComposer, readRed)
 	snapMemo := ui.NewMemoFunc(func() transcriptSnap {
-		a.watchDomains(kit.DomainChat, kit.DomainSettings, kit.DomainOverlays, kit.DomainPlugins)
+		a.watchDomains(kit.DomainChat, kit.DomainOverlays, kit.DomainPlugins)
 		_, _ = vpTick.Get(), planSig.Get()
 		if taskProjVerSig != nil {
 			_ = taskProjVerSig.Get()

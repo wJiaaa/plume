@@ -287,7 +287,7 @@ func (s *AppearanceState) ContrastPreviewRev() uint64 {
 	return ensureRevSignal(&s.contrastPreviewRev).Get()
 }
 
-// BumpContrastPreview 仅在对比度拖动预览帧递增轻量修订号，避免触发全量 SyncSettingsSignals 扫描。
+// BumpContrastPreview 仅在对比度拖动预览帧递增轻量修订号，避免拖动期间触发整页外观重建。
 func (s *AppearanceState) BumpContrastPreview() {
 	if s == nil {
 		return

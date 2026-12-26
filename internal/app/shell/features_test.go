@@ -261,8 +261,8 @@ func TestThinkingBlockRetryContextMeterAndContinue(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	chatmodelmenu.ChooseModel(&h.app.App, &h.app.chat.modelmenu, 0) // 模型 A，400K 上下文
-	h.app.Prefs.ThinkingEffort = string(llm.ThinkingMedium)
-	h.app.Prefs.ShowThinking = true
+	h.app.Prefs.SetThinkingEffort(string(llm.ThinkingMedium))
+	h.app.Prefs.SetShowThinking(true)
 
 	retryGate := make(chan struct{})
 	finishGate := make(chan struct{})
@@ -582,16 +582,13 @@ func TestCmdKNotificationsSettingsAndDeepLink(t *testing.T) {
 	}
 
 	// 设置 › 常规 & 存储 & 已归档搜索和清空。
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecGeneral
-	h.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+	h.app.OpenSettings(state.SecGeneral)
 	h.settle()
 	if !h.tester.HasText("智能标题总结") || !h.tester.HasText("请求重试") || !h.tester.HasText("运行时防止休眠") {
 		t.Fatalf("常规设置页缺少关键项，画面上是 %q", h.tester.Texts())
 	}
 
-	h.app.Settings.SettingsSection = state.SecStorage
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.OpenSettings(state.SecStorage)
 	setstorage.RefreshStorageInfo(&h.app.App)
 	h.applyUntil("加载存储统计", func() bool { return h.app.Settings.StorageLoaded })
 	h.settle()
@@ -600,15 +597,13 @@ func TestCmdKNotificationsSettingsAndDeepLink(t *testing.T) {
 	}
 
 	// 已归档页面：筛选 + 清空全部确认。
-	h.app.Settings.SettingsSection = state.SecArchived
-	h.app.Settings.ArchivedQuery = "阿尔法"
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.OpenSettings(state.SecArchived)
+	h.app.Settings.SetArchivedQuery("阿尔法")
 	h.settle()
 	if !h.tester.HasText("旧归档阿尔法") || h.tester.HasText("旧归档贝塔") {
 		t.Fatalf("已归档搜索筛选异常，画面上是 %q", h.tester.Texts())
 	}
-	h.app.Settings.ArchivedQuery = ""
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.Settings.SetArchivedQuery("")
 	h.settle()
 	if err := h.tester.Click("清空全部"); err != nil {
 		t.Fatal(err)

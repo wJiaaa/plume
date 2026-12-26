@@ -81,10 +81,7 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 	r := theme.Reader()
 	readMsgs := func() locales.Messages { return locales.In(ctx.Locale()) }
 	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	fontSizeFn := func() float32 {
-		_ = a.Signals.Watch(kit.DomainSettings)
-		return a.Prefs.FontSizeValue()
-	}
+	fontSizeFn := a.Prefs.FontSizeValue
 
 	keyPrefix := "chat-title"
 	if cp != nil && cp.ID != "" {

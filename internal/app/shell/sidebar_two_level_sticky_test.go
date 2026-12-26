@@ -457,7 +457,7 @@ func TestSidebarTwoLevelStickyActionsAnchorsAndViewportModes(t *testing.T) {
 	h.settle()
 
 	// 3. 切换「减弱动态效果=on」+ 关闭毛玻璃 + 窗口高度缩放（760 -> 520）：验证两级吸顶依然严丝合缝无叠字。
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.tester.SetVibrancy(false)
 	h.tester.Resize(1080, 520)
 	h.settle()

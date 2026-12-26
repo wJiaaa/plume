@@ -489,8 +489,7 @@ func TestChatUserBubbleArriveAnimationAlignment(t *testing.T) {
 		runMode := func(sysReduce bool, appMode string, wantAnimate bool) {
 			h := newHarness(t)
 			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-			h.app.Prefs.ReduceMotion = appMode
-			h.app.SyncSettingsSignals()
+			h.app.Prefs.SetReduceMotion(appMode)
 			h.tester.SetReduceMotion(sysReduce)
 			now := time.Now().UnixMilli()
 			s := seedTestSession(t, h, "减少动效三态", []llm.Message{

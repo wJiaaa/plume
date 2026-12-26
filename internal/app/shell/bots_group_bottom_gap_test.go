@@ -409,7 +409,7 @@ func setupMainShortTurn(t *testing.T, userText, reply string) (*harness, session
 	t.Helper()
 	h := newHarness(t)
 	h.tester.Resize(1080, 760)
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.notifyAll()
 	h.settle()
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")

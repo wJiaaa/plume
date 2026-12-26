@@ -91,7 +91,7 @@ func (st *State) mount(host Host, m locales.Messages) uint64 {
 	st.host = host
 	cfg := markdown.DefaultStreamTextConfig()
 	if host.ReadConfig != nil {
-		cfg = host.ReadConfig().Normalized()
+		cfg = ui.Untrack(host.ReadConfig).Normalized()
 	}
 	uiIsEn := strings.EqualFold(strings.TrimSpace(m.SettingsStreamingReplay()), "Replay")
 	syncLangOnPost := false
@@ -127,6 +127,29 @@ func (st *State) mount(host Host, m locales.Messages) uint64 {
 			}
 		})
 	}
+	// 直接响应式订阅 Host 流式配置读取器，外部重置或跨窗口变更时热刷新，拖动草稿期不覆盖调参。
+	firstHostSync := true
+	ui.Watch(func() markdown.StreamTextConfig {
+		_ = st.resetGenSig.Get()
+		if st.host.ReadConfig == nil {
+			return markdown.DefaultStreamTextConfig()
+		}
+		return st.host.ReadConfig().Normalized()
+	}, func(nextCfg, _ markdown.StreamTextConfig) {
+		if firstHostSync {
+			firstHostSync = false
+			return
+		}
+		if st.cfgSig == nil || st.pendingSave {
+			return
+		}
+		st.lastSavedCfg = nextCfg
+		st.hasSavedCfg = true
+		if st.cfgSig.Peek() != nextCfg {
+			st.cfgSig.Set(nextCfg)
+		}
+	})
+
 	st.activeViews++
 	st.mountGen++
 	gen := st.mountGen
@@ -152,23 +175,6 @@ func (st *State) mount(host Host, m locales.Messages) uint64 {
 		}
 	})
 	return gen
-}
-
-// SyncHost 在外部偏好变更（如全局重置或跨窗口同步）时刷新内部配置信号；拖动草稿期不覆盖用户进行中的调参。
-func (st *State) SyncHost(host Host) {
-	if st == nil {
-		return
-	}
-	st.host = host
-	if host.ReadConfig == nil || st.cfgSig == nil || st.pendingSave {
-		return
-	}
-	cfg := host.ReadConfig().Normalized()
-	st.lastSavedCfg = cfg
-	st.hasSavedCfg = true
-	if st.cfgSig.Peek() != cfg {
-		st.cfgSig.Set(cfg)
-	}
 }
 
 // FlushPendingSave 在离页、关闭弹窗或切换效果前立即收束尚未落盘的滑块预览草稿，确保不丢最后一次调整。

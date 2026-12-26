@@ -56,7 +56,7 @@ func buildInstructionsSection(m locales.Messages, st *State, host Host) {
 	r := theme.Reader()
 
 	dirtyMemo := ui.NewMemo(func() bool {
-		return st.instDraftSig.Get() != st.instCommittedSig.Get()
+		return st.instDraftSig.Get() != host.readGlobalInstructions()
 	})
 	showSavedMemo := ui.NewMemo(func() bool {
 		return !dirtyMemo.Get() && st.instSavedSig.Get()
@@ -105,7 +105,6 @@ func buildInstructionsSection(m locales.Messages, st *State, host Host) {
 							}
 						}
 						st.InstructionsSavedAt = c.Now()
-						st.instCommittedSig.Set(draft)
 						st.cancelSavedFeedback()
 						st.instSavedSig.Set(true)
 						st.cancelSavedTimer = c.After(savedFeedbackDuration, func() {
@@ -170,17 +169,14 @@ func buildToneSection(m locales.Messages, st *State, host Host) {
 				Select: form.SelectSpec{
 					Key:   "pers-tone-select",
 					Label: m.PersonalizationToneTitle(),
-					Value: func() string { return toneLabel(st.toneSig.Get(), m) },
+					Value: func() string { return toneLabel(host.readTone(), m) },
 					Width: 210,
 				},
 				Open:      st.toneMenuOpenSig,
 				MenuWidth: 220,
 				Align:     overlay.AlignEnd,
 				Options: func() []form.SelectOption {
-					cur := st.toneSig.Peek()
-					if cur == "" {
-						cur = prompt.ToneFriendly
-					}
+					cur := ui.Untrack(host.readTone)
 					opts := make([]form.SelectOption, 0, len(allToneChoices))
 					for _, tc := range allToneChoices {
 						tone := tc
@@ -189,7 +185,6 @@ func buildToneSection(m locales.Messages, st *State, host Host) {
 							Title:    toneLabel(tone, m),
 							Selected: cur == tone,
 							OnClick: func() {
-								st.toneSig.Set(tone)
 								st.ToneMenuOpen = false
 								if host.SelectTone != nil {
 									host.SelectTone(tone)

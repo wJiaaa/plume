@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 )
@@ -35,8 +36,8 @@ func seedArchivedCollapseGroups(h *settingsHarness) {
 		{ID: "arch-e1", Title: "Eim 归档一", ProjectID: "proj-eim", MessageCount: 3, Archived: true, UpdatedAt: now - 3000},
 		{ID: "arch-l1", Title: "零散归档一", MessageCount: 1, Archived: true, UpdatedAt: now - 4000},
 	}
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecArchived
+	h.app.Settings.SetOpen(true)
+	h.app.Settings.SetSection(state.SecArchived)
 	h.app.Settings.ArchivedExpandedGroups = map[string]bool{}
 }
 
@@ -204,7 +205,7 @@ func TestSettingsArchivedGroupReduceMotionThreeStates(t *testing.T) {
 	// 1. 应用内 ReduceMotion="on"：展开与收起单帧立刻到位。
 	h := newSettingsHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: false})
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	seedArchivedCollapseGroups(h)
 	h.settle()
 
@@ -229,8 +230,7 @@ func TestSettingsArchivedGroupReduceMotionThreeStates(t *testing.T) {
 
 	// 2. 应用内 ReduceMotion="off" 且系统开启 ReduceMotion：应覆盖系统偏好并完整播放平滑展开。
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-	h.app.Prefs.ReduceMotion = "off"
-	h.app.SyncSettingsSignals()
+	h.app.Prefs.SetReduceMotion("off")
 	h.settle()
 
 	if err := h.tester.Click("plume"); err != nil {
@@ -273,8 +273,8 @@ func TestSettingsArchivedLargeGroupScrollSearchAndRemoveFirstGroup(t *testing.T)
 		})
 	}
 	h.app.Sessions[len(h.app.Sessions)-1].Title = "归档会话 79"
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecArchived
+	h.app.Settings.SetOpen(true)
+	h.app.Settings.SetSection(state.SecArchived)
 	h.app.Settings.ArchivedExpandedGroups = map[string]bool{}
 	h.settle()
 
@@ -306,16 +306,17 @@ func TestSettingsArchivedLargeGroupScrollSearchAndRemoveFirstGroup(t *testing.T)
 	}
 
 	// 搜索过滤应命中最后一条并强制展开。
-	h.app.Settings.ArchivedQuery = "归档会话 79"
+	h.app.Settings.SetArchivedQuery("归档会话 79")
 	h.settle()
 	if !h.tester.HasText("归档会话 79") {
 		t.Fatalf("归档搜索过滤应命中「归档会话 79」，画面上是 %q", h.tester.Texts())
 	}
-	h.app.Settings.ArchivedQuery = ""
+	h.app.Settings.SetArchivedQuery("")
 	h.settle()
 
 	// 移除首组全部会话后，「未归属项目」自然晋升为首组且无渲染异常。
 	h.app.Sessions = h.app.Sessions[1:]
+	h.app.Signals.Notify(kit.DomainSidebar)
 	h.settle()
 	if h.tester.HasText("顶部项目") || !h.tester.HasText("未归属项目") {
 		t.Fatalf("首组清空后应仅保留「未归属项目」，画面上是 %q", h.tester.Texts())
@@ -357,12 +358,12 @@ func TestSettingsArchivedStickyHeaderScrollPushAndCollapse(t *testing.T) {
 		Archived:     true,
 		UpdatedAt:    now - 100000,
 	})
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecArchived
 	h.app.Settings.ArchivedExpandedGroups = map[string]bool{
 		"proj-plume": true,
 		"proj-eim":   true,
 	}
+	h.app.Settings.SetSection(state.SecArchived)
+	h.app.Settings.SetOpen(true)
 	h.settle()
 
 	plumeInitial, ok := h.tester.Find("plume")

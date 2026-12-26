@@ -232,7 +232,10 @@ type gitDiffSyncKey struct {
 	split       bool
 	wrap        bool
 	indicators  editor.DiffIndicators
-	settingsRev uint64
+	codeFont    editor.Font
+	lineHeight  float32
+	codeLight   string
+	codeDark    string
 	commentRev  uint64
 	rawComRev   uint64
 	activeDraft *diffCommentDraft
@@ -259,7 +262,7 @@ func buildGitDiffBodyKey(e *DiffEntry) gitDiffBodyKey {
 
 func (a *view) buildGitDiffFileBody(tabID int, st *TabState, item gitutil.DiffItem, canSplitFn func() bool, commentable bool) {
 	c, pal := ui.Current(), theme.Reader()
-	panelRev, settingsRev := a.app.Signals.Signal(kit.DomainPanel), a.app.Signals.Signal(kit.DomainSettings)
+	panelRev := a.app.Signals.Signal(kit.DomainPanel)
 	bodyKeyMemo := ui.NewMemo(watchRev(panelRev, func() gitDiffBodyKey {
 		return buildGitDiffBodyKey(st.DiffCache[item.Key])
 	}))
@@ -298,7 +301,7 @@ func (a *view) buildGitDiffFileBody(tabID int, st *TabState, item gitutil.DiffIt
 			ds := kit.AcquireDiffState(fmt.Sprintf("win-%p-git-tab-%d-%s", c, tabID, item.Key), srcDS)
 			applyDS := func(curP theme.Palette, canSplit bool) {
 				mode, wrap, ind := editor.DiffUnified, a.app.Prefs.DiffWrapEnabled(), a.app.Prefs.DiffIndicators()
-				if canSplit && a.app.Prefs.DiffSplit && !entry.OldEmpty && !entry.NewEmpty {
+				if canSplit && a.app.Prefs.DiffSplit() && !entry.OldEmpty && !entry.NewEmpty {
 					mode = editor.DiffSplit
 				}
 				var th *editor.Theme
@@ -324,19 +327,25 @@ func (a *view) buildGitDiffFileBody(tabID int, st *TabState, item gitutil.DiffIt
 					ds.RenderAnnotation = nil
 				}
 			}
-			applyDS(pal.Peek(), ui.Untrack(canSplitFn))
+			ui.Untrack(func() struct{} {
+				applyDS(pal.Peek(), canSplitFn())
+				return struct{}{}
+			})
 			firstSync := true
 			ui.Watch(func() gitDiffSyncKey {
 				_ = panelRev.Get()
 				cur := pal.Get()
 				key := gitDiffSyncKey{
-					darkMix:     theme.QuantizedDarkMix(cur.DarkMix),
-					animating:   cur.Animating,
-					canSplit:    canSplitFn(),
-					split:       a.app.Prefs.DiffSplit,
-					wrap:        a.app.Prefs.DiffWrapEnabled(),
-					indicators:  a.app.Prefs.DiffIndicators(),
-					settingsRev: settingsRev.Get(),
+					darkMix:    theme.QuantizedDarkMix(cur.DarkMix),
+					animating:  cur.Animating,
+					canSplit:   canSplitFn(),
+					split:      a.app.Prefs.DiffSplit(),
+					wrap:       a.app.Prefs.DiffWrapEnabled(),
+					indicators: a.app.Prefs.DiffIndicators(),
+					codeFont:   editor.Font{Family: a.app.ResolvedCodeFont(), Size: a.app.Prefs.CodeFontSizeValue()},
+					lineHeight: a.app.Prefs.CodeLineHeightValue(),
+					codeLight:  a.app.Prefs.CodeLightThemeID(),
+					codeDark:   a.app.Prefs.CodeDarkThemeID(),
 				}
 				// 主题过渡动画期间仅按量化 DarkMix 步进同步，避免每帧对全部展开的 DiffView 触发 Relayout。
 				if !cur.Animating {
@@ -368,7 +377,10 @@ func (a *view) buildGitDiffFileBody(tabID int, st *TabState, item gitutil.DiffIt
 					curKey.split == prevKey.split &&
 					curKey.wrap == prevKey.wrap &&
 					curKey.indicators == prevKey.indicators &&
-					curKey.settingsRev == prevKey.settingsRev &&
+					curKey.codeFont == prevKey.codeFont &&
+					curKey.lineHeight == prevKey.lineHeight &&
+					curKey.codeLight == prevKey.codeLight &&
+					curKey.codeDark == prevKey.codeDark &&
 					curKey.commentRev == prevKey.commentRev &&
 					curKey.rawComRev == prevKey.rawComRev &&
 					curKey.activeDraft == prevKey.activeDraft {

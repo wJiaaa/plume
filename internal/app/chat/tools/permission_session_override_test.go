@@ -17,7 +17,7 @@ import (
 
 func TestPermissionSessionScopedOverrideAndBypassConfirm(t *testing.T) {
 	a := &state.App{CurrentID: "s1"}
-	a.Prefs.PermissionMode = string(agent.PermissionAsk)
+	a.Prefs.SetPermissionMode(string(agent.PermissionAsk))
 	var sessionCalls []struct {
 		sid    string
 		choice agent.PermissionMode
@@ -33,15 +33,15 @@ func TestPermissionSessionScopedOverrideAndBypassConfirm(t *testing.T) {
 		},
 		SetDefaultPermission: func(mode agent.PermissionMode) {
 			defaultCalls = append(defaultCalls, mode)
-			a.Prefs.PermissionMode = string(mode)
+			a.Prefs.SetPermissionMode(string(mode))
 		},
 	}
 	v := newView(a, h)
 
 	// 1. 胶囊切到 auto 只改当前对话，绝不改写全局默认 Prefs.PermissionMode。
 	v.requestSessionPermissionChangeFor(nil, "primary", "s1", agent.PermissionAuto)
-	if a.Prefs.PermissionMode != string(agent.PermissionAsk) {
-		t.Fatalf("单对话切 auto 不应改写全局默认，prefs=%q", a.Prefs.PermissionMode)
+	if a.Prefs.PermissionMode() != string(agent.PermissionAsk) {
+		t.Fatalf("单对话切 auto 不应改写全局默认，prefs=%q", a.Prefs.PermissionMode())
 	}
 	if len(sessionCalls) != 1 || sessionCalls[0].sid != "s1" || sessionCalls[0].choice != agent.PermissionAuto {
 		t.Fatalf("应通过 SetSessionPermission 写入单对话 auto，got=%+v", sessionCalls)
@@ -63,8 +63,8 @@ func TestPermissionSessionScopedOverrideAndBypassConfirm(t *testing.T) {
 	if win.Confirms.Bypass != nil || len(sessionCalls) != 2 || sessionCalls[1].choice != agent.PermissionBypass {
 		t.Fatalf("单对话 bypass 确认后应生效，confirm=%+v calls=%+v", win.Confirms.Bypass, sessionCalls)
 	}
-	if a.Prefs.PermissionMode != string(agent.PermissionAsk) {
-		t.Fatalf("单对话开启 bypass 不得污染全局默认，prefs=%q", a.Prefs.PermissionMode)
+	if a.Prefs.PermissionMode() != string(agent.PermissionAsk) {
+		t.Fatalf("单对话开启 bypass 不得污染全局默认，prefs=%q", a.Prefs.PermissionMode())
 	}
 
 	// 3. 设置页发起全局完全访问确认窗（IsGlobal=true），确认后走 SetDefaultPermission。
@@ -73,8 +73,8 @@ func TestPermissionSessionScopedOverrideAndBypassConfirm(t *testing.T) {
 		t.Fatalf("全局 bypass 应打开全局确认窗，got=%+v", win.Confirms.Bypass)
 	}
 	v.confirmEnableBypassFor(win, win.Confirms.Bypass.Generation)
-	if len(defaultCalls) != 1 || defaultCalls[0] != agent.PermissionBypass || a.Prefs.PermissionMode != string(agent.PermissionBypass) {
-		t.Fatalf("确认全局 bypass 后应更新默认档位，defaultCalls=%+v prefs=%q", defaultCalls, a.Prefs.PermissionMode)
+	if len(defaultCalls) != 1 || defaultCalls[0] != agent.PermissionBypass || a.Prefs.PermissionMode() != string(agent.PermissionBypass) {
+		t.Fatalf("确认全局 bypass 后应更新默认档位，defaultCalls=%+v prefs=%q", defaultCalls, a.Prefs.PermissionMode())
 	}
 
 	// 4. 在全局 bypass 下，从对话菜单把当前对话收紧回 auto，全局默认仍保持 bypass。
@@ -82,14 +82,14 @@ func TestPermissionSessionScopedOverrideAndBypassConfirm(t *testing.T) {
 	if got := sessionCalls[len(sessionCalls)-1]; got.sid != "s1" || got.choice != agent.PermissionAuto {
 		t.Fatalf("单对话收紧应把当前对话切回 auto，got=%+v", got)
 	}
-	if a.Prefs.PermissionMode != string(agent.PermissionBypass) {
-		t.Fatalf("单对话收紧 bypass 不应改写全局默认，prefs=%q", a.Prefs.PermissionMode)
+	if a.Prefs.PermissionMode() != string(agent.PermissionBypass) {
+		t.Fatalf("单对话收紧 bypass 不应改写全局默认，prefs=%q", a.Prefs.PermissionMode())
 	}
 }
 
 func TestPermissionMenuSubtitlesStaySingleLine(t *testing.T) {
 	a := &state.App{CurrentID: "s-perm-width"}
-	a.Prefs.PermissionMode = string(agent.PermissionBypass)
+	a.Prefs.SetPermissionMode(string(agent.PermissionBypass))
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-perm-width"
 	p := kit.PlumePalette(true, s.Hex("#339cff"), 0)

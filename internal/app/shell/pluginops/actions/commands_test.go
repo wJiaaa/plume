@@ -369,21 +369,37 @@ func TestCommandsAutoSubmitAndTargetGuard(t *testing.T) {
 	})
 
 	// 1. 内置插件 + autoSubmit=true -> 允许直接发送。
-	if cmds.ExecuteSlashCommand("sess-builtin", "/ship", "") != stateplugins.CommandExecDispatched {
+	var slashOutcome stateplugins.CommandExecOutcome
+	uiLoop.Run(func() {
+		slashOutcome = cmds.ExecuteSlashCommand("sess-builtin", "/ship", "")
+	})
+	if slashOutcome != stateplugins.CommandExecDispatched {
 		t.Fatal("ExecuteSlashCommand(/ship) 应匹配执行")
 	}
 	waitUntil(t, "内置命令直发完成", func() bool { return sentCount.Load() == 1 })
-	if lastSentSID != "sess-builtin" || lastSentText != "ship release" || draftCount.Load() != 0 {
-		t.Fatalf("内置命令直发异常: sid=%q text=%q drafts=%d", lastSentSID, lastSentText, draftCount.Load())
+	var gotStep1SID, gotStep1Text string
+	uiLoop.Run(func() {
+		gotStep1SID, gotStep1Text = lastSentSID, lastSentText
+	})
+	if gotStep1SID != "sess-builtin" || gotStep1Text != "ship release" || draftCount.Load() != 0 {
+		t.Fatalf("内置命令直发异常: sid=%q text=%q drafts=%d", gotStep1SID, gotStep1Text, draftCount.Load())
 	}
 
 	// 2. 内置插件 + autoSubmit=false -> 写草稿。
-	if !cmds.ExecuteDollarCommand("sess-dollar", "$deploy", "") {
+	var dollarDispatched bool
+	uiLoop.Run(func() {
+		dollarDispatched = cmds.ExecuteDollarCommand("sess-dollar", "$deploy", "")
+	})
+	if !dollarDispatched {
 		t.Fatal("ExecuteDollarCommand($deploy) 应匹配执行")
 	}
 	waitUntil(t, "美元命令写草稿完成", func() bool { return draftCount.Load() == 1 })
-	if lastDraftSID != "sess-dollar" || lastDraftText != "draft only" || sentCount.Load() != 1 {
-		t.Fatalf("autoSubmit=false 不得直发: sid=%q text=%q sent=%d", lastDraftSID, lastDraftText, sentCount.Load())
+	var gotStep2SID, gotStep2Text string
+	uiLoop.Run(func() {
+		gotStep2SID, gotStep2Text = lastDraftSID, lastDraftText
+	})
+	if gotStep2SID != "sess-dollar" || gotStep2Text != "draft only" || sentCount.Load() != 1 {
+		t.Fatalf("autoSubmit=false 不得直发: sid=%q text=%q sent=%d", gotStep2SID, gotStep2Text, sentCount.Load())
 	}
 
 	// 3. 外部来源（Origin=="local"）请求 autoSubmit=true 时直接提交至目标会话。
@@ -408,7 +424,7 @@ func TestCommandsAutoSubmitAndTargetGuard(t *testing.T) {
 	// 命令发起和切换安排在同一个 UI 回调，确保两种命令的结果都在切换后返回。
 	var original state.DraftTarget
 	uiLoop.Run(func() {
-		app.Prefs.SelectedProjectID = "original"
+		app.Prefs.SetSelectedProjectID("original")
 		original = app.DraftTarget("")
 		if !cmds.ExecuteDollarCommand("", "$deploy", "") {
 			t.Error("空白页草稿命令未受理")
@@ -425,7 +441,7 @@ func TestCommandsAutoSubmitAndTargetGuard(t *testing.T) {
 		if cmds.ExecuteSlashCommand("", "/ship", "") != stateplugins.CommandExecDispatched {
 			t.Error("空白页自动提交命令未受理")
 		}
-		app.Prefs.SelectedProjectID = "next"
+		app.Prefs.SetSelectedProjectID("next")
 	})
 	rt.WaitTurns()
 	uiLoop.Run(func() {

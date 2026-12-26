@@ -143,8 +143,8 @@ func setupPostStreamLongChatPane(t *testing.T, id string) (*state.App, *state.Se
 	sv, reply := makeIsomorphic0823View(id, now)
 
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "off"
-	a.Prefs.ShowThinking = true
+	a.Prefs.SetReduceMotion("off")
+	a.Prefs.SetShowThinking(true)
 	a.CurrentID = sv.Id
 	a.Sessions = []session.Summary{{ID: sv.Id, Title: "撰写五万字儿童教育论文", CWD: "/tmp/thesis"}}
 	a.Views[sv.Id] = sv

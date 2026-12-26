@@ -506,7 +506,7 @@ func TestTranscriptStreamingHotPathUsesStreamSignalsWithoutRebuildingHistory(t *
 		Cancel:   func() {},
 	}
 	a := &state.App{CurrentID: sv.Id, Views: map[string]*state.SessionView{sv.Id: sv}}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 	p.Reduced = true
 	cp := a.EnsurePanes().Primary

@@ -36,6 +36,7 @@ type execStepSnap struct {
 	index, total int
 	phase        corewf.PlanPhase
 	docDir       string
+	cwd          string
 	fullGoal     string
 	doneCount    int
 	failedCount  int
@@ -48,7 +49,7 @@ type execStepSnap struct {
 }
 
 func execSnapEqual(a, b execStepSnap) bool {
-	return a.found == b.found && a.index == b.index && a.total == b.total && a.phase == b.phase && a.docDir == b.docDir &&
+	return a.found == b.found && a.index == b.index && a.total == b.total && a.phase == b.phase && a.docDir == b.docDir && a.cwd == b.cwd &&
 		a.fullGoal == b.fullGoal && a.doneCount == b.doneCount && a.failedCount == b.failedCount &&
 		a.skippedCount == b.skippedCount && a.totalDoneSec == b.totalDoneSec && a.summary == b.summary &&
 		a.step.ID == b.step.ID && a.step.Title == b.step.Title && a.step.State == b.step.State &&
@@ -235,7 +236,7 @@ func (a *view) readExecStepSnap(sid, stepID string, planRev func() uint64) execS
 	}
 	return execStepSnap{
 		found: true, step: selStep, index: selIdx, total: len(up.Steps), phase: up.Phase, docDir: docDir,
-		fullGoal: fullGoal, doneCount: doneCnt, failedCount: failCnt, skippedCount: skipCnt, totalDoneSec: totalSec,
+		cwd: a.app.SessionCWD(sid), fullGoal: fullGoal, doneCount: doneCnt, failedCount: failCnt, skippedCount: skipCnt, totalDoneSec: totalSec,
 		summary: strings.TrimSpace(selMeta.Summary), substeps: subs,
 		mergedFiles: mergeUniquePlanFiles(selStep.Files, selMeta.Files), outline: outline,
 	}
@@ -399,7 +400,10 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 		sn := snapMemo.Get()
 		return sn.step.Note + "\x1f" + sn.summary + "\x1f" + strings.Join(sn.step.Comments, "\x00")
 	})
-	filesKey := ui.NewMemo(func() string { return strings.Join(snapMemo.Get().mergedFiles, "\x00") })
+	filesKey := ui.NewMemo(func() string {
+		sn := snapMemo.Get()
+		return sn.cwd + "\x1f" + strings.Join(sn.mergedFiles, "\x00")
+	})
 	showAllSubs := ui.NewSignal(false)
 	subsKey := ui.NewMemo(func() string {
 		sn := snapMemo.Get()
@@ -457,10 +461,10 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 			planLineDivider()
 			planSectionCard(keyPrefix+"-files-card", func() {
 				ui.DynamicOn(filesKey.Get, func(_ string) {
-					files := ui.Untrack(snapMemo.Get).mergedFiles
+					sn := ui.Untrack(snapMemo.Get)
+					files, cwd := sn.mergedFiles, sn.cwd
 					planSectionHeading(func() string { return msgsFn().PlanNodeFilesHeading() }, fmt.Sprintf("%d", len(files)), nil)
 					ui.Column().Style(s.Width(s.Fill), s.Gap(0)).Children(func() {
-						cwd := a.app.SessionCWD(sid)
 						for idx, fp := range files {
 							if idx > 0 {
 								planLineDivider()

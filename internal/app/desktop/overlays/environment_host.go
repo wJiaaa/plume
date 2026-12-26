@@ -45,7 +45,7 @@ func (a *view) environmentOpenTargets(m locales.Messages) ([]envview.OpenTarget,
 		Label: kit.PreferredEditorRevealLabel(m),
 	})
 
-	if editor, ok := kit.SelectPreferredEditor(eds, a.app.Prefs.PreferredEditor); ok {
+	if editor, ok := kit.SelectPreferredEditor(eds, ui.Untrack(a.app.Prefs.PreferredEditor)); ok {
 		return targets, editor.ID
 	}
 	return targets, kit.PreferredEditorReveal
@@ -61,7 +61,7 @@ func (a *view) openCWDWithTarget(targetID, cwd string) {
 		return
 	}
 	editors := kit.DetectInstalledEditors()
-	editor, found := kit.SelectPreferredEditor(editors, a.app.Prefs.PreferredEditor)
+	editor, found := kit.SelectPreferredEditor(editors, a.app.Prefs.PreferredEditor())
 	for _, candidate := range editors {
 		if candidate.ID == targetID {
 			editor, found = candidate, true
@@ -80,7 +80,6 @@ func (a *view) openCWDWithTarget(targetID, cwd string) {
 func (a *view) saveEnvironmentCardPrefs(next envview.Prefs) {
 	a.app.SetEnvironmentCardPrefs(next)
 	a.app.SavePreferences()
-	a.app.Signals.Notify(kit.DomainSettings)
 }
 
 // populateEnvironmentRefHost 从会话增量投影读取去重后的文件引用、图片缩略图与已批准计划（零同步磁盘 I/O）并挂接预览/灯箱回调。
@@ -186,13 +185,14 @@ func (a *view) environmentHostFor(
 	if envRt == nil {
 		envRt = &win.EnvRuntime
 	}
-	cwd := a.app.SessionCWD(sessionID)
-	proj := a.app.ProjectForSession(sessionID)
+	// 本函数在 DynamicOn/构建体装配快照阶段调用，上游 keyFn 已追踪目录与项目变更，此处显式 Untrack 避免裸读取。
+	cwd := ui.Untrack(func() string { return a.app.SessionCWD(sessionID) })
+	hasProject := ui.Untrack(func() bool { return a.app.ProjectForSession(sessionID) != nil })
 	host := envview.Host{
 		ContextHost: envview.ContextHost{
 			SessionID:  sessionID,
 			CWD:        cwd,
-			HasProject: proj != nil,
+			HasProject: hasProject,
 			Running:    a.app.IsRunning(sessionID),
 			Reduced:    a.app.ReduceMotion(),
 			Prefs: func() envview.Prefs {
@@ -210,7 +210,7 @@ func (a *view) environmentHostFor(
 	host.OpenTargets, host.SelectedOpenID = a.environmentOpenTargets(m)
 	host.OnOpenProject = a.openCWDWithTarget
 	host.OnSelectOpenTarget = func(targetID string) {
-		a.app.Prefs.PreferredEditor = strings.TrimSpace(targetID)
+		a.app.Prefs.SetPreferredEditor(strings.TrimSpace(targetID))
 		a.app.SavePreferences()
 		if a.host.NotifyPopoutWindows != nil {
 			a.host.NotifyPopoutWindows()

@@ -98,16 +98,18 @@ func (a *view) markSessionViewed(id string) {
 }
 
 func (a *view) isSectionCollapsed(key string) bool {
-	return slices.Contains(a.app.Prefs.CollapsedSections, key)
+	return slices.Contains(a.app.Prefs.CollapsedSections(), key)
 }
 
 func (a *view) toggleSectionCollapsed(key string) {
-	idx := slices.Index(a.app.Prefs.CollapsedSections, key)
+	collapsed := a.app.Prefs.CollapsedSections()
+	idx := slices.Index(collapsed, key)
 	if idx >= 0 {
-		a.app.Prefs.CollapsedSections = append(a.app.Prefs.CollapsedSections[:idx], a.app.Prefs.CollapsedSections[idx+1:]...)
+		collapsed = append(collapsed[:idx], collapsed[idx+1:]...)
 	} else {
-		a.app.Prefs.CollapsedSections = append(a.app.Prefs.CollapsedSections, key)
+		collapsed = append(collapsed, key)
 	}
+	a.app.Prefs.SetCollapsedSections(collapsed)
 	a.app.SavePreferences()
 	a.app.Signals.Notify(kit.DomainSidebar)
 }

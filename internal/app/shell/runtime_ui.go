@@ -94,6 +94,7 @@ func (a *app) onMainWindowFocused() {
 			setdialog.RefreshSettingsCommands(&a.App, &a.settings.dialog, true)
 		case state.SecGeneral:
 			a.Settings.ProjectLayers.Loaded = false
+			a.Settings.ProjectLayers.BumpRev()
 		case state.SecPersonalization:
 			setdialog.RefreshSettingsPersonalization(&a.App, &a.settings.dialog)
 		}
@@ -161,11 +162,8 @@ func saveScreenCaptureMedia(ctx context.Context, mediaStore sessionops.PluginMed
 func (a *app) initScreenHost(pluginRT *pluginruntime.Runtime, dataDir string) {
 	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir, Store: a.RT.Data.Store}
 	a.screenHost = screenhost.New(screenhost.Config{
-		UsePointerCursor: func() bool {
-			a.Signals.Watch(kit.DomainSettings)
-			return a.Prefs.UsePointerCursorEnabled()
-		},
-		DataDir: dataDir, LifeCtx: func() context.Context { return a.RT.LifeCtx }, PostUI: a.RT.PostUI, BindMotion: a.BindWindowMotion, ReduceMotion: a.WatchReduceMotion,
+		UsePointerCursor: a.Prefs.UsePointerCursorEnabled,
+		DataDir:          dataDir, LifeCtx: func() context.Context { return a.RT.LifeCtx }, PostUI: a.RT.PostUI, BindMotion: a.BindWindowMotion, ReduceMotion: a.WatchReduceMotion,
 		SaveMedia: func(ctx context.Context, mime string, data []byte) (string, error) {
 			return saveScreenCaptureMedia(ctx, mediaStore, mime, data)
 		},

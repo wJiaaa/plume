@@ -134,20 +134,19 @@ func (a *view) memorySettingsHost() memset.Host {
 	}
 	disabledReason := ""
 	if a.host != nil && a.host.MemorySummarizeDisabledReason != nil {
-		disabledReason = a.host.MemorySummarizeDisabledReason()
+		disabledReason = ui.Untrack(a.host.MemorySummarizeDisabledReason)
 	} else if a.app.AgentRuntime.MemoryPreview.SummarizeCap.Tier != "" {
 		disabledReason = a.app.AgentRuntime.MemoryPreview.SummarizeDisabledReason()
 	}
 	h := memset.Host{
-		WorkspaceDir: a.app.CurrentSessionCWD(), Projects: projects, Reduced: a.app.ReduceMotion(),
+		WorkspaceDir: ui.Untrack(a.app.CurrentSessionCWD), Projects: projects, Reduced: a.app.ReduceMotion(),
 		AutoSummarizeDisabledReason: disabledReason,
 		OnOpenPath: func(path string) {
 			a.app.OpenLocalPath(path)
 		},
 		OnChanged: func() {
 			mst := a.memorySettingsState()
-			a.app.SyncMemorySettingsSignal(mst.Settings.SummarizeModel, mst.Settings.ProjectEnabled && mst.Settings.AutoSummarizeEnabled)
-			a.app.Signals.Notify(kit.DomainSettings)
+			a.app.Settings.SetMemorySettings(mst.Settings.SummarizeModel, mst.Settings.ProjectEnabled && mst.Settings.AutoSummarizeEnabled)
 		},
 		RunAsync: func(work func() error, onDone func(error)) {
 			if work == nil {
@@ -208,14 +207,13 @@ func (a *view) buildExtOrPluginSettingsSection(sec state.SettingsSectionID, m lo
 
 func (a *view) buildExtSettingsOverlays() {
 	c := ui.Current()
-	ss := a.app.SettingsSignals()
 	type overlayKey struct {
 		open bool
 		sec  state.SettingsSectionID
 		loc  string
 	}
 	keyMemo := ui.NewMemo(func() overlayKey {
-		return overlayKey{open: ss.Open.Get(), sec: ss.Section.Get(), loc: c.Locale()}
+		return overlayKey{open: a.app.Settings.WatchOpen(), sec: a.app.Settings.WatchSection(), loc: c.Locale()}
 	})
 	ui.DynamicOn(keyMemo.Get, func(k overlayKey) {
 		if !k.open {
@@ -245,7 +243,6 @@ func (a *view) openPluginSettings(pluginID string) {
 		if _, found := a.findExternalSettingsNavEntry(locales.In(locales.ActiveLocale()), id); found {
 			a.deactivatePluginsSettings()
 			a.app.OpenSettings(state.SettingsSectionID(externalSettingsSectionPrefix + id))
-			a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 			return
 		}
 	}
@@ -257,14 +254,13 @@ func (a *view) openPluginSettings(pluginID string) {
 	}
 	st.Notify()
 	a.app.OpenSettings(state.SecPlugins)
-	a.app.NotifySettingsPluginDetail()
+	a.app.Settings.BumpPluginDetailRev()
 }
 
 func (a *view) closePluginDetail() {
 	a.pluginsState().CloseDetail()
 	kit.EnsureScroll(&a.app.Settings.SettingsScroll).ScrollTo(0, 0)
-	a.app.NotifySettingsPluginDetail()
-	a.app.Signals.Notify(kit.DomainSettings)
+	a.app.Settings.BumpPluginDetailRev()
 }
 
 func (a *view) deactivatePluginsSettings() {
@@ -288,29 +284,26 @@ func (a *view) pluginsHost() pluginsview.Host {
 			}
 			if pluginID == "plume.side-chat" {
 				modelID, _ := a.sideChatDefaultModelValue()
-				a.app.SyncSideChatSettingsSignal(modelID, enabled)
+				a.app.Settings.SetSideChatSettings(modelID, enabled)
 			}
-			a.app.Signals.Notify(kit.DomainSettings)
 			return nil
 		},
 		CanRenderSettings: a.hasPluginSettings,
 		BuildSettingsBody: a.buildPluginSettingsBody,
 		OnOpenDetail: func(string) {
 			kit.EnsureScroll(&a.app.Settings.SettingsScroll).ScrollTo(0, 0)
-			a.app.NotifySettingsPluginDetail()
-			a.app.Signals.Notify(kit.DomainSettings)
+			a.app.Settings.BumpPluginDetailRev()
 		},
 		OnCloseDetail: a.closePluginDetail,
 		MarketAutoUpdateEnabled: func() bool {
 			return a.app.Prefs.MarketAutoUpdateEnabled()
 		},
 		OnToggleMarketAutoUpdate: func(enabled bool) {
-			a.app.Prefs.MarketAutoUpdate = state.BoolPtr(enabled)
+			a.app.Prefs.SetMarketAutoUpdate(state.BoolPtr(enabled))
 			a.app.SavePreferences()
 			if a.app.RT != nil && a.app.RT.Ext != nil && a.app.RT.Ext.MarketAutoUpdater != nil {
 				a.app.RT.Ext.MarketAutoUpdater.SetEnabled(enabled)
 			}
-			a.app.Signals.Notify(kit.DomainSettings)
 		},
 	}
 	return h

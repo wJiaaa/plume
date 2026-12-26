@@ -106,7 +106,7 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 	sv.Messages[len(sv.Messages)-1].Text = lastSentinel
 
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.CurrentID = sv.Id
 	a.Sessions = []session.Summary{{ID: sv.Id, Title: "浮动卡回归会话", CWD: "/tmp/proj"}}
 	a.Views[sv.Id] = sv
@@ -261,8 +261,7 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 	_ = beforePopupScrollY
 
 	// 6. 验证 ReduceMotion 瞬切规范：关闭动效时弹出/关闭即时完成，不滞留动画。
-	a.Prefs.ReduceMotion = "on"
-	a.SyncSettingsSignals()
+	a.Prefs.SetReduceMotion("on")
 	pReduced := p
 	pReduced.Reduced = true
 	a.AgentRuntime.Approvals = []*state.PendingApproval{{
@@ -292,7 +291,7 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 // 提问卡/审批卡/插件询问卡零销毁、零重建、零原地白闪，保留输入焦点并实时刷新排队角标。
 func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	stubPlug := &stubCountingRequestCard{}
 
 	sv := makeMultiRoundView("sess-stable-003", 6, false)
@@ -474,7 +473,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 // 2. 深色模式下毛玻璃浮动审批卡折叠途中底边柔化渐隐使用 p.Float 而非发黑的 p.Shell。
 func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	sv := &state.SessionView{Id: "sess-empty-plan"}
 	a.CurrentID = sv.Id
 	a.Sessions = []session.Summary{{ID: sv.Id, Title: "空会话计划卡", CWD: "/tmp/proj"}}
@@ -610,7 +609,7 @@ func TestScrollBackToRunningToolGroupNoReenterAnimation(t *testing.T) {
 	sv.Cancel = func() {}
 
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.CurrentID = sv.Id
 	a.Sessions = []session.Summary{{ID: sv.Id, Title: "工具组滚回重挂回归", CWD: "/tmp/proj"}}
 	a.Views[sv.Id] = sv
@@ -740,7 +739,7 @@ func queuedMoreShown(texts []string, want string) bool {
 func TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner(t *testing.T) {
 	sv := makeMultiRoundView("sess-chat-to-welcome", 4, false)
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	a.CurrentID = sv.Id
 	a.Sessions = []session.Summary{{ID: sv.Id, Title: "切欢迎页回归会话", CWD: "/tmp/proj"}}
 	a.Views[sv.Id] = sv

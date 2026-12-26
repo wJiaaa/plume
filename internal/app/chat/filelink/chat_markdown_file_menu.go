@@ -76,9 +76,10 @@ func (a *view) buildFileRefPreviewTooltipFor(dest, cwd, sessionID string) func(t
 		shown = markdown.FormatPathWithLine(ref.RelPath, ref.Line, ref.EndLine)
 	}
 	hint := locales.MdFileHoverOpenHint()
-	if ref.IsDir || strings.TrimSpace(a.app.Prefs.PreferredEditor) == kit.PreferredEditorReveal {
+	prefEditor := a.app.Prefs.PreferredEditor()
+	if ref.IsDir || strings.TrimSpace(prefEditor) == kit.PreferredEditorReveal {
 		hint = kit.PreferredEditorRevealLabel(m)
-	} else if ed, ok := kit.PreferredEditorCachedFor(a.app.Prefs.PreferredEditor); ok {
+	} else if ed, ok := kit.PreferredEditorCachedFor(prefEditor); ok {
 		hint = hint + " · " + ed.Name
 	}
 	return makeTip(shown, hint)
@@ -211,7 +212,7 @@ func (a *view) buildMarkdownLinkContextMenuFor(m *ui.Menu, dest, cwd, sessionID 
 				addDefault := func(sub *ui.Menu) {
 					sub.Item(msgs.MdContextOpenDefault()).OnClick(func() { a.app.OpenLocalPath(ref.AbsPath) })
 				}
-				if !BuildEditorMenu(m, ref, msgs, a.app.Prefs.PreferredEditor, a.app.PushToast, addDefault) {
+				if !BuildEditorMenu(m, ref, msgs, a.app.Prefs.PreferredEditor(), a.app.PushToast, addDefault) {
 					m.Submenu(msgs.MdContextOpenWith(), addDefault)
 				}
 			}

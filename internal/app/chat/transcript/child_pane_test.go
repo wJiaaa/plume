@@ -393,7 +393,7 @@ func TestChildPaneDropRoutingPopoutIsolationAndReadOnly(t *testing.T) {
 
 func TestChildPaneThemeSwitchZeroRemountAndCleanSignals(t *testing.T) {
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	a.Sessions = []session.Summary{
 		{ID: "child-p8", Title: "P8 子会话", CWD: "/tmp/proj", Owner: "plume.side-chat"},
 	}
@@ -532,7 +532,7 @@ func TestChildPaneScrollbarAvoidsFloatingComposer(t *testing.T) {
 func TestChildPaneSelectionQuotePopoutAndReadOnlyGuards(t *testing.T) {
 	t.Run("popout-panel-child-pane", func(t *testing.T) {
 		a := newWiringTestApp()
-		a.Prefs.ReduceMotion = "on"
+		a.Prefs.SetReduceMotion("on")
 		const sid = "child-popout-quote"
 		a.Sessions = []session.Summary{{ID: sid, Title: "独立弹出侧聊", Owner: "plume.side-chat"}}
 		replyLine := "独立弹出侧边聊天窗格的回复正文用于验证划词引用。"
@@ -624,7 +624,7 @@ func TestChildPaneSelectionQuotePopoutAndReadOnlyGuards(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newWiringTestApp()
-			a.Prefs.ReduceMotion = "on"
+			a.Prefs.SetReduceMotion("on")
 			const sid = "child-ro-quote"
 			a.Sessions = []session.Summary{{ID: sid, Title: "只读子会话"}}
 			replyLine := "只读或禁用输入子窗格的普通正文内容。"
@@ -678,7 +678,7 @@ func TestChildPaneSelectionQuotePopoutAndReadOnlyGuards(t *testing.T) {
 
 func TestChildPaneTriggersEnsureSessionLoadedWithoutEmptyFlash(t *testing.T) {
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	const sid = "child-persisted-1"
 	a.Sessions = []session.Summary{{
 		ID:           sid,
@@ -741,7 +741,7 @@ func TestChildPaneTriggersEnsureSessionLoadedWithoutEmptyFlash(t *testing.T) {
 
 func TestChildPaneDynamicWidthSyncsStageWAndUserBubble(t *testing.T) {
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	const sid = "child-dynamic-width"
 	// 构造与 SSH 运维助手一致的单行长标题 + 围栏代码块，验证动态拖宽时用户气泡同步放宽、无回缩跳变。
 	const longHeader = "SSH prod-gateway (root@203.0.113.10:2222, session_id=ssh-0123456789abcdef):"

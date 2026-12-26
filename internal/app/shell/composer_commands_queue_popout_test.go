@@ -78,28 +78,28 @@ func TestComposerClearInheritsProjectManagePreservesAttachmentsAndAsyncAbort(t *
 	if setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).HasChildOverlay() || setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).CreateBusy || setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).CreateName != "" || setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).CreateError != "" {
 		t.Fatalf("openCommandsSettings 应清零命令设置页子弹窗状态：%+v", setdialog.CommandsState(&h.app.App, &h.app.settings.dialog))
 	}
-	h.app.Settings.SettingsOpen = false
+	h.app.CloseSettings()
 	h.app.Composer.Attachments = nil
 	h.app.Composer.Quotes = nil
 
 	// 2. Finding #9：在非默认项目会话 sB 执行 /clear，新对话继承 projB；在无项目会话 sLoose 执行 /clear，新对话无项目归属。
-	h.app.Prefs.SelectedProjectID = projB.ID
+	h.app.Prefs.SetSelectedProjectID(projB.ID)
 	h.app.SaveSessionDraft("", state.SessionDraft{Text: "项目 B 未发送"})
-	h.app.Prefs.SelectedProjectID = projA.ID
+	h.app.Prefs.SetSelectedProjectID(projA.ID)
 	h.app.turns.SubmitComposer("/clear", false, nil)
 	if h.app.Composer.Input != "项目 B 未发送" || h.app.HasSessionDraft(sB.ID) {
 		t.Fatal("/clear 应只清空来源会话，恢复项目空白页草稿")
 	}
-	if h.app.CurrentID != "" || h.app.Prefs.SelectedProjectID != projB.ID || h.app.CurrentSessionCWD() != projB.Path {
-		t.Fatalf("sB 执行 /clear 应继承 projB：cur=%q selected=%q cwd=%q", h.app.CurrentID, h.app.Prefs.SelectedProjectID, h.app.CurrentSessionCWD())
+	if h.app.CurrentID != "" || h.app.Prefs.SelectedProjectID() != projB.ID || h.app.CurrentSessionCWD() != projB.Path {
+		t.Fatalf("sB 执行 /clear 应继承 projB：cur=%q selected=%q cwd=%q", h.app.CurrentID, h.app.Prefs.SelectedProjectID(), h.app.CurrentSessionCWD())
 	}
 
 	h.app.sessions.OpenSession(sLoose.ID)
 	h.applyUntil("加载 sLoose", func() bool { return !h.app.CurrentView().Loading })
-	h.app.Prefs.SelectedProjectID = projB.ID
+	h.app.Prefs.SetSelectedProjectID(projB.ID)
 	h.app.turns.SubmitComposer("/clear", false, nil)
-	if h.app.CurrentID != "" || h.app.Prefs.SelectedProjectID != "" || h.app.CurrentSessionCWD() != "" {
-		t.Fatalf("无项目会话执行 /clear 应回到无项目态：cur=%q selected=%q cwd=%q", h.app.CurrentID, h.app.Prefs.SelectedProjectID, h.app.CurrentSessionCWD())
+	if h.app.CurrentID != "" || h.app.Prefs.SelectedProjectID() != "" || h.app.CurrentSessionCWD() != "" {
+		t.Fatalf("无项目会话执行 /clear 应回到无项目态：cur=%q selected=%q cwd=%q", h.app.CurrentID, h.app.Prefs.SelectedProjectID(), h.app.CurrentSessionCWD())
 	}
 
 	// 3. Finding #11：异步展开期间不提前清空草稿；若期间切会话或修改草稿则作废不误发。
@@ -174,7 +174,7 @@ func TestComposerQueueOrderStoppedConsecutiveSteerAndResend(t *testing.T) {
 
 	h := newHarness(t)
 	// 因为本用例精确断言 orderedTurnModel 收到的提示词序列，关闭自动标题与动态标题刷新以避免额外模型调用。
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	om := &orderedTurnModel{
 		release: make(chan struct{}),
 		notify:  func() { h.app.RT.Dispatch(func() {}) },
@@ -309,7 +309,7 @@ func TestComposerSubmitGuardsAcrossWindows(t *testing.T) {
 					if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != state.SecCommands {
 						t.Error("应打开命令设置")
 					}
-					h.app.Settings.SettingsOpen = false
+					h.app.CloseSettings()
 				}
 				if h.app.CurrentID != s.ID || len(h.app.Views[s.ID].Messages) != 0 || sw.Expanding {
 					t.Error("不应切会话、启动投递或遗留展开状态")
@@ -334,7 +334,7 @@ func TestPopoutSessionWindowSlashCommands(t *testing.T) {
 
 	h := newHarness(t)
 	// 因为本用例精确断言 orderedTurnModel 收到的提示词序列，关闭自动标题与动态标题刷新以避免额外模型调用。
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	om := &orderedTurnModel{
 		release: make(chan struct{}),
 		notify:  func() { h.app.RT.Dispatch(func() {}) },
@@ -395,7 +395,7 @@ func TestPopoutSessionWindowSlashCommands(t *testing.T) {
 	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != state.SecCommands || swDraft.Input != "" || mainFocused == 0 {
 		t.Fatalf("独立窗 /commands 无参（无模型）应清输入、打开命令设置并聚焦主窗：open=%v sec=%q input=%q focused=%d", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection, swDraft.Input, mainFocused)
 	}
-	h.app.Settings.SettingsOpen = false
+	h.app.CloseSettings()
 
 	swDraft.Input = "/clear extra"
 	deskwin.SubmitSessionWindowComposer(&h.app.App, &h.app.desktop.windows, sw, swDraft.Input, false, nil)
@@ -406,10 +406,10 @@ func TestPopoutSessionWindowSlashCommands(t *testing.T) {
 
 	prevFocus := mainFocused
 	swDraft.Input = "/clear"
-	h.app.Prefs.SelectedProjectID = projA.ID
+	h.app.Prefs.SetSelectedProjectID(projA.ID)
 	deskwin.SubmitSessionWindowComposer(&h.app.App, &h.app.desktop.windows, sw, swDraft.Input, false, nil)
-	if h.app.CurrentID != "" || h.app.Prefs.SelectedProjectID != projB.ID || h.app.CurrentSessionCWD() != projB.Path || swDraft.Input != "" || mainFocused <= prevFocus {
-		t.Fatalf("独立窗 /clear 应清输入、继承 sB 项目归属并聚焦主窗开新对话：cur=%q selected=%q cwd=%q input=%q", h.app.CurrentID, h.app.Prefs.SelectedProjectID, h.app.CurrentSessionCWD(), swDraft.Input)
+	if h.app.CurrentID != "" || h.app.Prefs.SelectedProjectID() != projB.ID || h.app.CurrentSessionCWD() != projB.Path || swDraft.Input != "" || mainFocused <= prevFocus {
+		t.Fatalf("独立窗 /clear 应清输入、继承 sB 项目归属并聚焦主窗开新对话：cur=%q selected=%q cwd=%q input=%q", h.app.CurrentID, h.app.Prefs.SelectedProjectID(), h.app.CurrentSessionCWD(), swDraft.Input)
 	}
 
 	h.app.Composer.Input = "项目 B 主窗草稿"

@@ -118,8 +118,8 @@ func TestPlanMainWindowVibrancyAllPlatforms(t *testing.T) {
 
 func TestBindMainWindowVibrancyOrderCapabilityAndThreeStates(t *testing.T) {
 	t.Run("win11_pref_off_clears_before_show_and_supports_hot_toggle", func(t *testing.T) {
-		a := &state.App{Prefs: state.DefaultPreferences()}
-		a.Prefs.Vibrancy = state.BoolPtr(false)
+		a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+		a.Prefs.SetVibrancy(state.BoolPtr(false))
 		opts := mygo.WindowOptions{TitleBarStyle: mygo.TitleBarHidden, HideWindowButtons: true}
 		plan := planMainWindowVibrancy(&opts, "windows", 10, 22621, false, false)
 
@@ -144,7 +144,7 @@ func TestBindMainWindowVibrancyOrderCapabilityAndThreeStates(t *testing.T) {
 	})
 
 	t.Run("win11_pref_off_e2e_hidden_skips_show", func(t *testing.T) {
-		a := &state.App{Prefs: state.DefaultPreferences()}
+		a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
 		opts := mygo.WindowOptions{}
 		plan := planMainWindowVibrancy(&opts, "windows", 10, 22621, false, true)
 		win := &fakeVibrancyWindow{hwnd: 0x5678}
@@ -156,7 +156,7 @@ func TestBindMainWindowVibrancyOrderCapabilityAndThreeStates(t *testing.T) {
 	})
 
 	t.Run("win11_dcomp_failure_hides_capability_without_mutating_user_pref", func(t *testing.T) {
-		a := &state.App{Prefs: state.DefaultPreferences()}
+		a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
 		opts := mygo.WindowOptions{}
 		plan := planMainWindowVibrancy(&opts, "windows", 10, 22621, true, false)
 		win := &fakeVibrancyWindow{hwnd: 0x9abc}
@@ -171,8 +171,8 @@ func TestBindMainWindowVibrancyOrderCapabilityAndThreeStates(t *testing.T) {
 		if !slices.Equal(win.events, wantEvents) {
 			t.Fatalf("DComp 降级必须调用 SetVibrancy(None) 回退建窗期残留的 VibrancyTabbed：got=%v want=%v", win.events, wantEvents)
 		}
-		if !a.Prefs.VibrancyEnabled() || a.Prefs.Vibrancy != nil {
-			t.Fatalf("能力降级不得篡改用户默认偏好意图：prefs=%v", a.Prefs.Vibrancy)
+		if !a.Prefs.VibrancyEnabled() || a.Prefs.Vibrancy() != nil {
+			t.Fatalf("能力降级不得篡改用户默认偏好意图：prefs=%v", a.Prefs.Vibrancy())
 		}
 	})
 
@@ -185,7 +185,7 @@ func TestBindMainWindowVibrancyOrderCapabilityAndThreeStates(t *testing.T) {
 			{goos: "windows", build: 22000},
 			{goos: "linux", build: 0},
 		} {
-			a := &state.App{Prefs: state.DefaultPreferences()}
+			a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
 			opts := mygo.WindowOptions{}
 			plan := planMainWindowVibrancy(&opts, tc.goos, 10, tc.build, true, false)
 			win := &fakeVibrancyWindow{hwnd: 0x1111}
@@ -200,7 +200,7 @@ func TestBindMainWindowVibrancyOrderCapabilityAndThreeStates(t *testing.T) {
 	})
 
 	t.Run("darwin_binds_hud_without_win32_probe", func(t *testing.T) {
-		a := &state.App{Prefs: state.DefaultPreferences()}
+		a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
 		opts := mygo.WindowOptions{}
 		plan := planMainWindowVibrancy(&opts, "darwin", 0, 0, true, false)
 		win := &fakeVibrancyWindow{hwnd: 0x2222}

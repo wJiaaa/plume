@@ -282,16 +282,14 @@ func (a *view) changeAlwaysAllow(apply func(*agent.AlwaysAllowStore) error) bool
 		// 因为只抛系统错误原文时用户看不出撤销到底成没成，所以先说清没撤成、改动没保存，再附上原因。
 		a.app.PushToast(ui.Toast{Title: locales.SettingsAlwaysAllowSaveFailed(err.Error()), Type: "error"})
 	}
-	a.app.SyncSettingsSignals()
-	a.app.Signals.Notify(kit.DomainSettings)
+	a.app.Settings.BumpAlwaysAllowRev()
 	return err == nil
 }
 
 // buildAlwaysAllowRow 在常规页只放一行摘要：记住了几项、点「管理」打开完整清单。
 func (a *view) buildAlwaysAllowRow(m locales.Messages) {
-	ss := a.app.SettingsSignals()
 	count := func() int {
-		_ = ss.AlwaysAllowRev.Get()
+		_ = a.app.Settings.WatchAlwaysAllowRev()
 		return len(a.alwaysAllowGrants())
 	}
 	table.SettingRow(icons.Lock, m.SettingsAlwaysAllowTitle, func() string {
@@ -315,9 +313,8 @@ func (a *view) buildAlwaysAllowRow(m locales.Messages) {
 // buildAlwaysAllowOverlays 挂载管理弹窗与「全部撤销」确认框，由设置子浮层总入口在常规页打开时调用。
 func (a *view) buildAlwaysAllowOverlays(m locales.Messages) {
 	dlg := a.host.alwaysAllowDialog()
-	ss := a.app.SettingsSignals()
 	count := func() int {
-		_ = ss.AlwaysAllowRev.Get()
+		_ = a.app.Settings.WatchAlwaysAllowRev()
 		return len(a.alwaysAllowGrants())
 	}
 	// 确认框开着时名单被别处清空（如审批卡上撤销了最后一条），就收起确认框，不显示「撤销全部 0 项」，
@@ -331,7 +328,7 @@ func (a *view) buildAlwaysAllowOverlays(m locales.Messages) {
 		a.buildAlwaysAllowDialog(m, dlg)
 	})
 	ui.Show(func() bool { return dlg.open.Get() && dlg.confirm.Get() && count() > 0 }, func() {
-		ui.DynamicOn(ss.AlwaysAllowRev.Get, func(uint64) {
+		ui.DynamicOn(a.app.Settings.WatchAlwaysAllowRev, func(uint64) {
 			countNow := len(a.alwaysAllowGrants())
 			overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 				BackdropKey:  "always-allow-clear-backdrop",
@@ -359,12 +356,11 @@ func (a *view) buildAlwaysAllowOverlays(m locales.Messages) {
 }
 
 func (a *view) buildAlwaysAllowDialog(m locales.Messages, dlg *alwaysAllowDialog) {
-	ss := a.app.SettingsSignals()
 	r := theme.Reader()
 	iconMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted })
 	query := ui.NewSignal("")
 	total := func() int {
-		_ = ss.AlwaysAllowRev.Get()
+		_ = a.app.Settings.WatchAlwaysAllowRev()
 		return len(a.alwaysAllowGrants())
 	}
 	type listKey struct {
@@ -435,7 +431,7 @@ func (a *view) buildAlwaysAllowDialog(m locales.Messages, dlg *alwaysAllowDialog
 					ui.Column().Key("always-allow-list").Style(s.Width(s.Fill), s.MinHeight(func() s.Length { return s.Px(floor.Get()) })).Children(func() {
 						// 插件目录可能在弹窗打开后才加载完，归属名要跟着从命名空间换成显示名。
 						ui.DynamicOn(func() listKey {
-							return listKey{rev: ss.AlwaysAllowRev.Get(), plugins: a.app.Signals.Watch(kit.DomainPlugins), query: query.Get()}
+							return listKey{rev: a.app.Settings.WatchAlwaysAllowRev(), plugins: a.app.Signals.Watch(kit.DomainPlugins), query: query.Get()}
 						}, func(k listKey) {
 							a.buildAlwaysAllowList(m, k.query, holdHeight)
 						})

@@ -70,14 +70,14 @@ func (h *Host) newPickerRenderer(v pluginsurface.View) func(pickerReq) {
 		if h == nil || h.app == nil {
 			return nil
 		}
-		_ = h.app.Signals.Signal(kit.DomainSettings).Get()
+		_ = h.app.ModelCatalogRev()
 		return ModelPickerOptions(h.app.Models)
 	}
 	readTextOpts := func() []modelpicker.Option {
 		if h == nil || h.app == nil {
 			return nil
 		}
-		_ = h.app.Signals.Signal(kit.DomainSettings).Get()
+		_ = h.app.ModelCatalogRev()
 		models := make([]state.ComposerModel, 0, len(h.app.Models))
 		for _, m := range h.app.Models {
 			if !m.EngineMeta().IsExternalEngine() {
@@ -327,8 +327,8 @@ func (h *Host) ResolveSpawnThinking(sessionID, modelID string) viewsspawn.ModelT
 		return viewsspawn.ModelThinkingInfo{SupportsThinking: true}
 	}
 	m, ok := h.ResolveTopLevelSpawnModel(sessionID, modelID)
-	defEff := string(h.app.Prefs.ResolvedThinkingEffort())
-	if cwd := strings.TrimSpace(h.app.SessionCWD(sessionID)); cwd != "" && h.app.ProjectModelOverrideFor != nil {
+	defEff := string(ui.Untrack(h.app.Prefs.ResolvedThinkingEffort))
+	if cwd := strings.TrimSpace(ui.Untrack(func() string { return h.app.SessionCWD(sessionID) })); cwd != "" && h.app.ProjectModelOverrideFor != nil {
 		defEff = cmp.Or(strings.TrimSpace(h.app.ProjectModelOverrideFor(cwd).Thinking), defEff)
 	}
 	if !ok {
@@ -420,9 +420,9 @@ func (h *Host) SubagentSettingsCatalog() viewssubagents.SettingsCatalog {
 	activeSID := strings.TrimSpace(h.app.ActiveSessionID())
 	cat := viewssubagents.SettingsCatalog{
 		ActiveSessionID: activeSID,
-		ActiveCWD:       strings.TrimSpace(h.app.SessionCWD(activeSID)),
-		DefaultModel:    strings.TrimSpace(h.app.Prefs.Model),
-		DefaultThinking: string(h.app.Prefs.ResolvedThinkingEffort()),
+		ActiveCWD:       strings.TrimSpace(ui.Untrack(func() string { return h.app.SessionCWD(activeSID) })),
+		DefaultModel:    strings.TrimSpace(ui.Untrack(h.app.Prefs.Model)),
+		DefaultThinking: string(ui.Untrack(h.app.Prefs.ResolvedThinkingEffort)),
 	}
 	if m, ok := h.app.ActiveModel(); cat.DefaultModel == "" && ok {
 		cat.DefaultModel = strings.TrimSpace(m.Id)

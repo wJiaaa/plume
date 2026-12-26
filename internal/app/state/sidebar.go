@@ -391,8 +391,8 @@ func (a *App) ProjectForSession(sessionID string) *project.Project {
 			return nil
 		}
 	}
-	if a.Prefs.SelectedProjectID != "" {
-		if p, _ := a.FindProject(a.Prefs.SelectedProjectID); p != nil {
+	if pid := a.Prefs.SelectedProjectID(); pid != "" {
+		if p, _ := a.FindProject(pid); p != nil {
 			return p
 		}
 	}

@@ -175,11 +175,11 @@ func (a *view) startTerminalWithEnvAndExit(st *TabState, extraEnv map[string]str
 	}
 
 	initTheme := plumeTerminalLightTheme
-	if a.app.Prefs.Theme == string(mygo.ThemeDark) {
+	if ui.Untrack(a.app.Prefs.Theme) == string(mygo.ThemeDark) {
 		initTheme = plumeTerminalDarkTheme
 	}
-	initFontSize := a.app.Prefs.CodeFontSizeValue()
-	initFontFamily := a.app.ResolvedCodeFont()
+	initFontSize := ui.Untrack(a.app.Prefs.CodeFontSizeValue)
+	initFontFamily := ui.Untrack(a.app.ResolvedCodeFont)
 	env := mergeTerminalEnv(platform.FreshTerminalEnv(), extraEnv)
 
 	// 无活动会话且仅回退到用户默认家目录时，不注册 OpenLink/LinkAt，避免终端把默认家目录路径画成可点击链接；
@@ -312,11 +312,12 @@ type termPaneMode struct {
 }
 
 type termAppearKey struct {
-	settings  uint64
-	darkMix   float32
-	animating bool
-	shell     s.Color
-	ink       s.Color
+	fontFamily string
+	fontSize   float32
+	darkMix    float32
+	animating  bool
+	shell      s.Color
+	ink        s.Color
 }
 
 func (a *view) buildTerminalPane(ref statewf.PanelTabRef, frozenW func() float32) {
@@ -327,20 +328,19 @@ func (a *view) buildTerminalPane(ref statewf.PanelTabRef, frozenW func() float32
 	pal := theme.Reader()
 	panelRev := a.app.Signals.Signal(kit.DomainPanel)
 	layoutRev := a.app.Signals.Signal(kit.DomainLayout)
-	settingsRev := a.app.Signals.Signal(kit.DomainSettings)
 	a.syncTerminalAppearance(st, pal)
 
 	appearFirst := true
 	ui.Watch(func() termAppearKey {
-		sr := settingsRev.Get()
 		cur := pal.Peek()
 		if theme.IsBound() {
 			cur = pal.Get()
 		}
 		key := termAppearKey{
-			settings:  sr,
-			darkMix:   kit.QuantizedDarkMix(cur.DarkMix),
-			animating: cur.Animating,
+			fontFamily: a.app.ResolvedCodeFont(),
+			fontSize:   a.app.Prefs.CodeFontSizeValue(),
+			darkMix:    kit.QuantizedDarkMix(cur.DarkMix),
+			animating:  cur.Animating,
 		}
 		// 主题过渡动画期间仅按量化 DarkMix 步进比较，避免每帧触发终端 SetTheme 重绘；动画结束后恢复精确比对。
 		if !cur.Animating {

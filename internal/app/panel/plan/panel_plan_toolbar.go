@@ -137,10 +137,9 @@ func (a *view) buildPlanToolbar(
 
 			ui.Show(hasPath, func() {
 				openTipFn := func() string {
-					_ = a.app.Signals.Watch(kit.DomainSettings)
 					_ = a.app.EditorsRev()
 					m := msgsFn()
-					if ed, ok := kit.PreferredEditorCachedFor(a.app.Prefs.PreferredEditor); ok {
+					if ed, ok := kit.PreferredEditorCachedFor(a.app.Prefs.PreferredEditor()); ok {
 						return m.MdContextOpenInEditor(ed.Name)
 					}
 					return m.PlanOpenExternalTip()
@@ -338,7 +337,7 @@ func (a *view) openPlanFileExternal(path string) {
 	if strings.TrimSpace(path) == "" {
 		return
 	}
-	if ed, ok := kit.PreferredEditorFor(a.app.Prefs.PreferredEditor); ok {
+	if ed, ok := kit.PreferredEditorFor(a.app.Prefs.PreferredEditor()); ok {
 		if err := kit.OpenPathInEditor(ed, path, 0); err != nil {
 			a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 		}
@@ -371,17 +370,16 @@ func (a *view) buildPlanExternalAppMenu(
 				return a.app.EditorsRev()
 			}, func(uint64) {
 				editors, _ := kit.CachedInstalledEditors()
-				pref := strings.TrimSpace(a.app.Prefs.PreferredEditor)
 				for _, item := range editors {
 					ed := item
 					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:      fmt.Sprintf("plan-ext-ed-%d-%s", tabID, ed.ID),
 						Icon:     icons.ExternalLink,
 						Title:    func() string { return ed.Name },
-						Selected: func() bool { return pref == ed.ID },
+						Selected: func() bool { return strings.TrimSpace(a.app.Prefs.PreferredEditor()) == ed.ID },
 						OnClick: func() {
 							open.Set(false)
-							a.app.Prefs.PreferredEditor = ed.ID
+							a.app.Prefs.SetPreferredEditor(ed.ID)
 							a.app.SavePreferences()
 							if err := kit.OpenPathInEditor(ed, filePath, 0); err != nil {
 								a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
@@ -393,7 +391,7 @@ func (a *view) buildPlanExternalAppMenu(
 					Key:      fmt.Sprintf("plan-ext-sys-%d", tabID),
 					Icon:     icons.FileText,
 					Title:    locales.PreviewOpenDefault,
-					Selected: func() bool { return pref == "" },
+					Selected: func() bool { return strings.TrimSpace(a.app.Prefs.PreferredEditor()) == "" },
 					OnClick: func() {
 						open.Set(false)
 						a.app.OpenLocalPath(filePath)

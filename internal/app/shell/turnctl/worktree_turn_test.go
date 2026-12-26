@@ -60,7 +60,7 @@ func TestTurnCtlPrepareWorktreeCreateAndPermissionRecompute(t *testing.T) {
 	coord := wt.NewCoordinator(a.DataDir)
 	tc.Worktree = coord
 	a.Projects = []project.Project{{ID: "proj-wt", Name: "Repo", Path: repo}}
-	a.Prefs.SelectedProjectID = "proj-wt"
+	a.Prefs.SetSelectedProjectID("proj-wt")
 
 	var cwdChangedTo string
 	tc.OnWorktreeCWDChanged = func(_, _, newCWD string) { cwdChangedTo = newCWD }

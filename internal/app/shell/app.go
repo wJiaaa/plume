@@ -165,7 +165,7 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 	a = &app{App: state.App{
 		RT:          rt,
 		DataDir:     dataDir,
-		Prefs:       pref,
+		Prefs:       state.NewPrefsStore(pref),
 		Views:       map[string]*state.SessionView{},
 		SidebarOpen: true,
 		SessionList: sidebarsess.NewSessionListState(),
@@ -198,7 +198,7 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 	a.PushHistory("")
 	rt.Ext.ShutdownPlugins = a.shutdownPluginsAndDevices
 	rt.Data.AlwaysAllow.SetOnChange(func() {
-		rt.Dispatch(func() { a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays) })
+		rt.Dispatch(func() { a.Settings.BumpAlwaysAllowRev() })
 	})
 	a.Composer.InitDefaults()
 	a.EnsurePanes()

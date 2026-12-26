@@ -48,8 +48,8 @@ func TestArcChatBrandThinkingToolPillCodeBlockAndVersions(t *testing.T) {
 	outDir := strings.TrimSpace(os.Getenv("PLUME_ARC_VISUAL_DIR"))
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ShowThinking = true
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetShowThinking(true)
 	h.app.SidebarOpen = false
 	h.tester.Resize(1080, 760)
 
@@ -295,9 +295,9 @@ func TestArcPolishModelLogoToolOrderApprovalQueueAndTodo(t *testing.T) {
 	outDir := strings.TrimSpace(os.Getenv("PLUME_ARC_VISUAL_DIR"))
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ShowThinking = true
-	h.app.Prefs.TodoPosition = "transcript"
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetShowThinking(true)
+	h.app.Prefs.SetTodoPosition("transcript")
 	h.tester.Resize(1160, 820)
 
 	// 1. 验证浅/深毛玻璃 WindowTint 与全局更深图标色 Token 规范。

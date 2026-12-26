@@ -41,15 +41,16 @@ type modelMenuSection struct {
 
 // toggleModelStar 对齐 Plume toggleFavourite：加在末尾、取消保序，避免重排常用列表。
 func (a *view) toggleModelStar(id string) {
-	for i, st := range a.app.Prefs.StarredModels {
+	starred := a.app.Prefs.StarredModels()
+	for i, st := range starred {
 		if st == id {
-			a.app.Prefs.StarredModels = append(a.app.Prefs.StarredModels[:i], a.app.Prefs.StarredModels[i+1:]...)
+			a.app.Prefs.SetStarredModels(append(starred[:i], starred[i+1:]...))
 			a.app.SavePreferences()
 			a.app.BumpModelCatalogRev()
 			return
 		}
 	}
-	a.app.Prefs.StarredModels = append(a.app.Prefs.StarredModels, id)
+	a.app.Prefs.SetStarredModels(append(starred, id))
 	a.app.SavePreferences()
 	a.app.BumpModelCatalogRev()
 }
@@ -164,7 +165,7 @@ func (a *view) sessionMotionScopeFor(cp *state.ChatPane) string {
 	if sid := a.paneSessionID(cp); sid != "" {
 		return sid
 	}
-	return "blank:" + a.app.Prefs.SelectedProjectID
+	return "blank:" + a.app.Prefs.SelectedProjectID()
 }
 
 func paneScopedKey(cp *state.ChatPane, name string) string {
@@ -200,7 +201,6 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 		_ = a.app.Signals.Watch(kit.DomainComposer)
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		_ = a.app.Signals.Watch(kit.DomainChat)
-		_ = a.app.Signals.Watch(kit.DomainSettings)
 		return a.sessionMotionScopeFor(cp)
 	})
 	modelSnapMemo := ui.NewMemo(func() triggerModelSnap {
@@ -212,7 +212,6 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 	effortSnapMemo := ui.NewMemo(func() triggerEffortSnap {
 		_ = a.app.Signals.Watch(kit.DomainComposer)
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSettings)
 		_ = a.app.Signals.Watch(kit.DomainChat)
 		if !a.paneHasAdjustableThinking(cp) {
 			return triggerEffortSnap{}
@@ -233,7 +232,6 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 	fastOnMemo := ui.NewMemo(func() bool {
 		_ = a.app.Signals.Watch(kit.DomainComposer)
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSettings)
 		_ = a.app.Signals.Watch(kit.DomainChat)
 		return a.paneFastModeActive(cp)
 	})

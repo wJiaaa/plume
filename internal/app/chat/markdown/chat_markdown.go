@@ -31,7 +31,7 @@ func (a *view) resolvedMarkdownProfile() markdownstyle.Profile {
 	if a == nil {
 		return markdownstyle.DefaultProfile()
 	}
-	prof, _ := prefs.ResolveMarkdownStyleSnapshot(a.app.Prefs.MarkdownStyleSnapshot(), a.app.Appearance.View)
+	prof, _ := prefs.ResolveMarkdownStyleSnapshot(ui.Untrack(a.app.Prefs.MarkdownStyleSnapshot), a.app.Appearance.View)
 	return prof
 }
 
@@ -40,7 +40,12 @@ func (a *view) watchMarkdownProfile() markdownstyle.Profile {
 	if markdownstyle.IsBound() {
 		return markdownstyle.Reader().Get()
 	}
-	return a.resolvedMarkdownProfile()
+	if a == nil {
+		return markdownstyle.DefaultProfile()
+	}
+	_ = a.app.Appearance.SkinRev()
+	prof, _ := prefs.ResolveMarkdownStyleSnapshot(a.app.Prefs.MarkdownStyleSnapshot(), a.app.Appearance.View)
+	return prof
 }
 
 func applyInlineSurface(th *markdown.Theme, surf markdownstyle.InlineSurface, codeSize float32) {
@@ -229,16 +234,17 @@ func (a *view) baseMarkdownTheme(p theme.Palette) *markdown.Theme {
 	p = a.quantizedAnimPalette(p)
 	cs := a.app.Prefs.CodeStyle()
 	cs.Font = a.app.ResolvedCodeFont()
+	codeFontSize := a.app.Prefs.CodeFontSize()
 	effCodeSize := cs.FontSize
-	if a.app.Prefs.CodeFontSize == 0 && p.SkinCodeSize > 0 {
+	if codeFontSize == 0 && p.SkinCodeSize > 0 {
 		effCodeSize = p.SkinCodeSize
 	}
 	effCodeLH := cs.LineHeight
-	if a.app.Prefs.CodeLineHeight == 0 && p.SkinCodeLineHeight > 0 {
+	if a.app.Prefs.CodeLineHeight() == 0 && p.SkinCodeLineHeight > 0 {
 		effCodeLH = p.SkinCodeLineHeight
 	}
 	effCodeTrack := cs.LetterSpacingEm
-	if a.app.Prefs.CodeLetterSpacing == 0 && p.SkinCodeTrackingEm != 0 {
+	if a.app.Prefs.CodeLetterSpacing() == 0 && p.SkinCodeTrackingEm != 0 {
 		effCodeTrack = p.SkinCodeTrackingEm
 	}
 	prof := a.resolvedMarkdownProfile()
@@ -251,7 +257,7 @@ func (a *view) baseMarkdownTheme(p theme.Palette) *markdown.Theme {
 		UiFont:          a.app.Prefs.UiFontStackFor(p.DarkMix >= 0.5),
 		CodeFont:        cs.Font,
 		FontSize:        a.app.Prefs.FontSizeValue(),
-		CodeFontSize:    float32(a.app.Prefs.CodeFontSize),
+		CodeFontSize:    float32(codeFontSize),
 		CodeLineHeight:  effCodeLH,
 		CodeLightTheme:  cs.LightThemeID,
 		CodeDarkTheme:   cs.DarkThemeID,
@@ -290,7 +296,7 @@ func (a *view) replyMarkdownTheme(p theme.Palette) *markdown.Theme {
 	th.Strong = p.Ink
 	th.StrongWeight = int(theme.WeightSemibold)
 	// 默认遵循阅读排版的行内字号比例；若用户显式指定了绝对代码字号则按比例换算。
-	if a.app.Prefs.CodeFontSize > 0 {
+	if a.app.Prefs.CodeFontSize() > 0 {
 		th.CodeSize = a.app.Prefs.CodeFontSizeValue() / th.FontSize
 	} else {
 		th.CodeSize = prof.InlineSize
@@ -367,7 +373,7 @@ func (a *view) buildDocumentMarkdown(key, text, docDir string) {
 	pal := theme.Reader()
 	curP := pal.Peek()
 	wrap := ui.Box().Key(key).Style(s.Width(s.Fill)).Selectable()
-	initTheme := a.documentMarkdownTheme(curP)
+	initTheme := ui.Untrack(func() *markdown.Theme { return a.documentMarkdownTheme(curP) })
 	opts := &markdown.Options{
 		Theme:          func() *markdown.Theme { return initTheme },
 		WrapCode:       a.resolvedMarkdownProfile().Params.CodeWrap,
@@ -375,7 +381,6 @@ func (a *view) buildDocumentMarkdown(key, text, docDir string) {
 	}
 	if theme.IsBound() || markdownstyle.IsBound() {
 		opts.Theme = func() *markdown.Theme {
-			_ = a.app.Signals.Watch(kit.DomainSettings)
 			_ = a.watchMarkdownProfile()
 			return a.documentMarkdownTheme(pal.Get())
 		}
@@ -512,7 +517,7 @@ func (a *view) buildDisplayMathBlock(tex string, pal ui.Reader[theme.Palette], k
 	if pal == nil {
 		pal = theme.Reader()
 	}
-	fontSize := a.app.Prefs.FontSizeValue()
+	fontSize := ui.Untrack(a.app.Prefs.FontSizeValue)
 	if fontSize <= 0 {
 		fontSize = theme.FontTitle
 	}

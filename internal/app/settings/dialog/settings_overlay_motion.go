@@ -171,8 +171,8 @@ func (a *view) deactivateAllSettingsSections() {
 	a.deactivateScriptsSettings()
 	a.deactivateExtSettings()
 	a.deactivatePluginsSettings()
-	a.app.Settings.ColorPickerKey = ""
-	a.app.Settings.StorageDatePickerOpen = false
+	a.app.Settings.SetColorPickerKey("")
+	a.app.Settings.SetStorageDatePickerOpen(false)
 }
 
 func (a *view) syncSectionLifecycle(open bool, sec state.SettingsSectionID) {
@@ -250,7 +250,6 @@ func (a *view) findExternalSettingsNavEntry(m locales.Messages, pluginID string)
 func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 	c := ui.Current()
 	r := theme.Reader()
-	ss := a.app.SettingsSignals()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	type navKey struct {
 		metrics settingsNavMetrics
@@ -280,7 +279,7 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 		}
 		renderNavItem := func(id state.SettingsSectionID, label string, icon *ui.SVG) {
 			isSel := func() bool {
-				return ss.Section.Get() == id
+				return a.app.Settings.WatchSection() == id
 			}
 			hovered := ui.NewSignal(false)
 			iconColor := func() s.Color {
@@ -342,7 +341,7 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 							kit.AnimatedIcon("snav-ic-"+string(id), icon, 16, s.Color{}, hovered)
 						})
 						ui.Text(label).Style(
-							s.FontSize(ss.FontSize.Get),
+							s.FontSize(a.app.Prefs.FontSizeValue),
 							s.TextColor(func() s.Color {
 								cur := r.Get()
 								if isSel() {
@@ -417,7 +416,7 @@ func (a *view) hasSettingsChildOverlay() bool {
 		a.hasExtSettingsChildOverlay() ||
 		win.HasSessionDialog() || a.app.HasProjectDialog() ||
 		(a.host.HasPluginModalOpen != nil && a.host.HasPluginModalOpen()) ||
-		a.app.Settings.ArchivedClearConfirm || cf.StoragePurge != nil || len(cf.ArchivedBatchDeleteIDs) > 0 ||
+		a.app.Settings.ArchivedClearConfirm || cf.HasStorageConfirmOpen() ||
 		cf.TerminalClose != nil || cf.TerminalRename != nil || cf.FileDelete != nil || cf.FileConflict != nil ||
 		cf.ModelSwitch != nil || cf.Bypass != nil || cf.Revert != nil || a.app.RetryConfirmationInWindow(cf.Retry, "") || win.Lightbox.Active != nil ||
 		a.app.Settings.ColorPickerKey != "" || a.app.Settings.StorageDatePickerOpen

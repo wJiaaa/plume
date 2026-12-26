@@ -104,13 +104,12 @@ func (a *view) buildAboutPage(m locales.Messages, locale string) {
 					Key:   "set-update-channel",
 					Label: m.UpdaterChannelTitle(),
 					Value: func() string {
-						_ = a.app.Signals.Watch(kit.DomainSettings)
 						return channelLabels[currentChannelIdx()]
 					},
 					Width: 148,
 				},
 				Options: func() []form.SelectOption {
-					idx := currentChannelIdx()
+					idx := ui.Untrack(currentChannelIdx)
 					opts := make([]form.SelectOption, 0, len(channelLabels))
 					for i, lbl := range channelLabels {
 						ch := channelValues[i]
@@ -123,11 +122,10 @@ func (a *view) buildAboutPage(m locales.Messages, locale string) {
 									a.host.SetUpdateChannel(ch)
 									return
 								}
-								a.app.Prefs.UpdateChannel = ch
+								a.app.Prefs.SetUpdateChannel(ch)
 								a.app.HostRuntime.Upd.Channel = ch
 								a.app.SavePreferences()
 								a.app.BumpUpd()
-								a.app.Signals.Notify(kit.DomainSettings)
 							},
 						})
 					}
@@ -142,13 +140,12 @@ func (a *view) buildAboutPage(m locales.Messages, locale string) {
 					Key:   "set-update-freq",
 					Label: m.SettingsAboutUpdateFreqTitle(),
 					Value: func() string {
-						_ = a.app.Signals.Watch(kit.DomainSettings)
 						return freqLabels[currentFreqIdx()]
 					},
 					Width: 148,
 				},
 				Options: func() []form.SelectOption {
-					idx := currentFreqIdx()
+					idx := ui.Untrack(currentFreqIdx)
 					opts := make([]form.SelectOption, 0, len(freqLabels))
 					for i, lbl := range freqLabels {
 						hours := freqHours[i]
@@ -156,9 +153,8 @@ func (a *view) buildAboutPage(m locales.Messages, locale string) {
 							Title:    lbl,
 							Selected: i == idx,
 							OnClick: func() {
-								a.app.Prefs.UpdateCheckHours = state.IntPtr(hours)
+								a.app.Prefs.SetUpdateCheckHours(state.IntPtr(hours))
 								a.app.SavePreferences()
-								a.app.Signals.Notify(kit.DomainSettings)
 							},
 						})
 					}

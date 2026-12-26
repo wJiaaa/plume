@@ -46,7 +46,7 @@ func newProbeTestApp(t *testing.T, lifeCtx context.Context, transport http.Round
 	a := &state.App{
 		DataDir: t.TempDir(),
 		RT:      rt,
-		Prefs:   state.DefaultPreferences(),
+		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 		Providers: []llm.ProviderConfig{{
 			ID:      "prov-1",
 			Name:    "OpenAI",

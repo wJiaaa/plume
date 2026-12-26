@@ -236,7 +236,7 @@ func TestComposerAutocompleteNoReopenBlurEscapeAndClickFocus(t *testing.T) {
 	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != state.SecCommands {
 		t.Fatalf("补全为 /commands 后再按 Enter 应打开命令设置：open=%v sec=%q", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection)
 	}
-	h.app.Settings.SettingsOpen = false
+	h.app.CloseSettings()
 	h.notifyAll()
 	h.settle()
 

@@ -124,9 +124,9 @@ func TestTranscriptInlineVideoFrameClickOpensLightboxAndBubbleThumbRefreshes(t *
 	// 5. ISS-13：在视频分析会话中连续多次切换深浅主题，验证无卡死且界面响应流畅。
 	startTheme := time.Now()
 	for i := 0; i < 4; i++ {
-		h.app.Prefs.Theme = "dark"
+		h.app.Prefs.SetTheme("dark")
 		if i%2 == 1 {
-			h.app.Prefs.Theme = "light"
+			h.app.Prefs.SetTheme("light")
 		}
 		h.notifyAll()
 		h.tester.Frame()
@@ -177,8 +177,8 @@ func makeLargeNoisyPNG(t *testing.T, w, h int) []byte {
 func TestAsyncLargeImageAttachmentBlocksPrematureSendAndSendsOnceReady(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
 		return staticEchoModel{reply: "已收到高清大图。"}
@@ -259,7 +259,7 @@ func countTintedPixelsInRect(img *image.RGBA, r ui.Rect, match func(color.RGBA) 
 
 func TestTranscriptThumbnailsRemainVisibleBehindLightboxBackdrop(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.Resize(1600, 860)
 
 	toolAtt, err := deskmedia.SaveImageAttachment(

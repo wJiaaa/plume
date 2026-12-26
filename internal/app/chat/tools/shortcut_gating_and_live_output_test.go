@@ -33,7 +33,7 @@ func assertNoReactiveDiagnostics(t *testing.T, tt *ui.Tester) {
 
 func TestAskUserShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 	a := &state.App{}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	cp := state.NewChatPane("primary", state.ModeFull)
 	cp.SessionID = "s-ask-p4"
 	a.Composer.Panes.Primary = cp
@@ -139,7 +139,7 @@ func TestAskUserShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 
 func TestPlanApprovalShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 	a := &state.App{}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	cp := state.NewChatPane("primary", state.ModeFull)
 	cp.SessionID = "s-plan-p4"
 	a.Composer.Panes.Primary = cp
@@ -208,7 +208,7 @@ func TestPlanApprovalShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 
 func TestToolCallDetailLiveOutputUpdatesInPlaceWithoutRebuild(t *testing.T) {
 	a := &state.App{}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	bashIn, _ := json.Marshal(map[string]any{"command": "echo stream"})
 	tc := &state.ToolCallEntry{
 		Id:         "tc-live-p4",
@@ -250,7 +250,7 @@ func TestToolCallDetailLiveOutputUpdatesInPlaceWithoutRebuild(t *testing.T) {
 
 func TestAskUserCustomRowVerticalAlignment(t *testing.T) {
 	a := &state.App{}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	cp := state.NewChatPane("primary", state.ModeFull)
 	cp.SessionID = "s-ask-align"
 	a.Composer.Panes.Primary = cp

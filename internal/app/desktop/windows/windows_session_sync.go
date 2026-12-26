@@ -104,7 +104,7 @@ func (a *view) cleanupSessionWindowOverlays(sw *state.SessionPopoutWindow) {
 		if dl := a.app.SessionList.ConfirmDelete; dl != nil && swScope.OwnsSharedConfirm(dl.WindowID) {
 			a.app.SessionList.ConfirmDelete = nil
 		}
-		swScope.Confirms = state.ConfirmDialogsUIState{}
+		swScope.Confirms.Reset()
 		swScope.FileCandidates = nil
 		swScope.SyncConfirmDialogSignals()
 	}

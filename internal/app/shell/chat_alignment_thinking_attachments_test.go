@@ -27,7 +27,7 @@ func TestChatThinkingToolGroupAndApprovalInteractions(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	// 推理默认不画（对齐旧 Plume prefs.ts），这里要看思考块的交互，打开「显示思考过程」。
-	h.app.Prefs.ShowThinking = true
+	h.app.Prefs.SetShowThinking(true)
 	now := time.Now().UnixMilli()
 
 	readInA, _ := json.Marshal(map[string]any{"path": "chat.go", "offset": 1, "limit": 80})
@@ -136,13 +136,13 @@ func TestChatThinkingToolGroupAndApprovalInteractions(t *testing.T) {
 	}
 
 	// 关掉「显示思考过程」后推理行整个不画，工具胶囊保留。
-	h.app.Prefs.ShowThinking = false
+	h.app.Prefs.SetShowThinking(false)
 	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText(mergedHeadline) || h.tester.HasText("思考了一会儿") || h.tester.HasText("现有工具分组实现") {
 		t.Fatalf("不显示思考时推理行不应出现且工具胶囊应保留，画面上是 %q", h.tester.Texts())
 	}
-	h.app.Prefs.ShowThinking = true
+	h.app.Prefs.SetShowThinking(true)
 	h.notifyAll()
 	h.settle()
 

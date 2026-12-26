@@ -309,12 +309,10 @@ func (a *view) buildArchivedClearDialog() {
 		Title: locales.ArchivedClearConfirmTitle, Detail: locales.ArchivedClearConfirmDetail,
 		CancelKey: "arch-clear-cancel", ConfirmKey: "arch-clear-ok", ConfirmLabel: locales.ArchivedClearConfirmButton, ConfirmTone: kit.DialogToneDanger,
 		OnCancel: func() {
-			a.app.Settings.ArchivedClearConfirm = false
-			a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+			a.app.Settings.SetArchivedClearConfirm(false)
 		},
 		OnConfirm: func() {
-			a.app.Settings.ArchivedClearConfirm = false
-			a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+			a.app.Settings.SetArchivedClearConfirm(false)
 			if a.host.DeleteAllArchivedSessions != nil {
 				a.host.DeleteAllArchivedSessions()
 			}

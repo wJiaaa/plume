@@ -31,7 +31,7 @@ func assertCleanProviderSignals(t *testing.T, tester *ui.Tester) {
 func TestProviderUIWidgetsSignalsClean(t *testing.T) {
 	a := &state.App{
 		RT:    &state.Runtime{},
-		Prefs: state.DefaultPreferences(),
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
 	}
 	host := &setproviders.Host{}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)

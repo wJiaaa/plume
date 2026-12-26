@@ -6,7 +6,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -39,16 +38,16 @@ func newView(a *state.App, h *Host) *view {
 	return &view{app: a, host: h.orEmpty()}
 }
 
-// watchFineSignal 仅订阅单一细粒度来源信号，值变化时才差量同步派生控件信号，避免跨控件串扰。
-func watchFineSignal[S comparable, T comparable](src ui.Reader[S], read func() T) *ui.Signal[T] {
-	sig := ui.NewSignal(read())
+// watchDerivedSignal 仅订阅 read 实际访问的细粒度偏好信号，值变化时才差量同步派生控件信号，避免跨控件串扰。
+func watchDerivedSignal[T comparable](read func() T) *ui.Signal[T] {
+	sig := ui.NewSignal(ui.Untrack(read))
 	firstSync := true
-	ui.Watch(src.Get, func(_, _ S) {
+	ui.Watch(read, func(next, _ T) {
 		if firstSync {
 			firstSync = false
 			return
 		}
-		if next := read(); sig.Peek() != next {
+		if sig.Peek() != next {
 			sig.Set(next)
 		}
 	})
@@ -57,9 +56,8 @@ func watchFineSignal[S comparable, T comparable](src ui.Reader[S], read func() T
 
 func (a *view) newDarkModeMemo() *ui.Memo[bool] {
 	r := theme.Reader()
-	ss := a.app.SettingsSignals()
 	return ui.NewMemo(func() bool {
-		themePref := ss.Theme.Get()
+		themePref := a.app.Prefs.Theme()
 		_ = a.app.Appearance.SkinRev()
 		palDark := r.Get().Dark
 		if a.host.ActiveSkinOverride != nil {
@@ -110,18 +108,12 @@ func (a *view) setThemeSource(source mygo.ThemeSource) {
 	}
 }
 
-func (a *view) saveAndNotify(domains ...kit.UIDomain) {
+func (a *view) savePreferences() {
 	a.app.SavePreferences()
 	a.notifyPopoutWindows()
-	if len(domains) == 0 {
-		a.app.Signals.Notify(kit.DomainSettings)
-		return
-	}
-	a.app.Signals.Notify(domains...)
 }
 
 // BuildAppearancePage 渲染「设置 › 外观」页面。
 func BuildAppearancePage(a *state.App, h *Host, m locales.Messages) {
-	a.WatchSettingsDomainBridge()
 	newView(a, h).buildAppearancePage(m)
 }

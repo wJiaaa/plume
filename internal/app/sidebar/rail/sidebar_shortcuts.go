@@ -206,7 +206,7 @@ func (a *view) buildSidebarShortcutRow(
 	activeFn := func() bool {
 		_ = a.app.Signals.Watch(kit.DomainSidebar)
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSettings)
+		_ = a.app.Settings.WatchOpen()
 		return a.isShortcutActive(itemID)
 	}
 

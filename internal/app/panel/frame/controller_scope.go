@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"strings"
 
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/panel/preview"
 	"plume/internal/app/state"
 	stateprefs "plume/internal/app/state/prefs"
@@ -62,10 +64,12 @@ func (c *Controller) ensureHydratedLayout(scope statewf.PanelOwnerKey) *scopeLay
 		return layout
 	}
 	layout.Hydrated = true
-	if c.app.Prefs.PanelSessions == nil {
-		return layout
-	}
-	saved, ok := c.app.Prefs.PanelSessions[sid]
+	var saved state.SavedPanelState
+	ok := ui.Untrack(func() bool {
+		var found bool
+		saved, found = c.app.Prefs.PanelSession(sid)
+		return found
+	})
 	if !ok {
 		return layout
 	}
@@ -282,15 +286,13 @@ func (c *Controller) AdoptDraft(newSessionID string) {
 	}
 
 	hadDraftPref := false
-	if c.app.Prefs.PanelSessions != nil {
-		if savedDraft, ok := c.app.Prefs.PanelSessions[""]; ok {
-			hadDraftPref = true
-			delete(c.app.Prefs.PanelSessions, "")
-			if c.layouts[newSID] == nil {
-				c.app.Prefs.PanelSessions[newSID] = savedDraft
-				c.app.SavePreferences()
-				return
-			}
+	if savedDraft, ok := c.app.Prefs.PanelSession(""); ok {
+		hadDraftPref = true
+		c.app.Prefs.DeletePanelSession("")
+		if c.layouts[newSID] == nil {
+			c.app.Prefs.SetPanelSession(newSID, savedDraft)
+			c.app.SavePreferences()
+			return
 		}
 	}
 	if c.layouts[newSID] != nil || hadDraftPref {
@@ -324,9 +326,7 @@ func (c *Controller) DeleteSession(sessionID string) {
 		}
 	}
 
-	if c.app.Prefs.PanelSessions != nil {
-		delete(c.app.Prefs.PanelSessions, sid)
-	}
+	c.app.Prefs.DeletePanelSession(sid)
 	c.app.SavePreferences()
 
 	if c.activeScope.SessionID == sid {
@@ -345,9 +345,7 @@ func (c *Controller) PersistScope(sessionID string) {
 	sid := strings.TrimSpace(sessionID)
 	layout := c.layouts[sid]
 	if layout == nil {
-		if c.app.Prefs.PanelSessions != nil {
-			delete(c.app.Prefs.PanelSessions, sid)
-		}
+		c.app.Prefs.DeletePanelSession(sid)
 		c.app.SavePreferences()
 		return
 	}
@@ -466,13 +464,10 @@ func (c *Controller) PersistScope(sessionID string) {
 		ActiveKey: activeKey,
 		Tabs:      savedTabs,
 	}
-	if c.app.Prefs.PanelSessions == nil {
-		c.app.Prefs.PanelSessions = map[string]state.SavedPanelState{}
-	}
 	if !saved.Open && len(saved.Tabs) == 0 && saved.Width <= 0 {
-		delete(c.app.Prefs.PanelSessions, sid)
+		c.app.Prefs.DeletePanelSession(sid)
 	} else {
-		c.app.Prefs.PanelSessions[sid] = saved
+		c.app.Prefs.SetPanelSession(sid, saved)
 	}
 	c.app.SavePreferences()
 }

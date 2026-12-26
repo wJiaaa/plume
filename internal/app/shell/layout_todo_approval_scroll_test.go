@@ -366,8 +366,8 @@ func TestChatFullCanvasScrollZoneAndPanelAddStartTab(t *testing.T) {
 	h.tester.Resize(1280, 820)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = false
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
+	h.app.Prefs.SetReduceMotion("on")
+	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 
 	sid := "sess-full-canvas-scroll"
 	msgs := make([]*state.ChatMessage, 0, 32)

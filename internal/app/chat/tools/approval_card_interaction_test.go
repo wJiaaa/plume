@@ -20,7 +20,7 @@ import (
 
 func TestPeerInboxProtectedApprovalHidesFeedbackBox(t *testing.T) {
 	a := &state.App{CurrentID: "s-peer-inbox"}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-peer-inbox"
 	respCh := make(chan agent.ApprovalDecision, 1)
@@ -86,7 +86,7 @@ func TestApprovalCardFourExitButtonsAllowAlwaysAndFeedbackSubmit(t *testing.T) {
 	msgs := locales.In("zh-Hans")
 	t.Run("four_exits_and_feedback_deny_without_inline_scope_row", func(t *testing.T) {
 		a := &state.App{CurrentID: "s-four-exit"}
-		a.Prefs.ReduceMotion = "on"
+		a.Prefs.SetReduceMotion("on")
 		cp := a.EnsurePanes().Primary
 		cp.SessionID = "s-four-exit"
 		respCh := make(chan agent.ApprovalDecision, 1)
@@ -158,7 +158,7 @@ func TestApprovalCardFourExitButtonsAllowAlwaysAndFeedbackSubmit(t *testing.T) {
 
 	t.Run("allow_once_only_trims_always_button_and_denies_cleanly", func(t *testing.T) {
 		a := &state.App{CurrentID: "s-once-only"}
-		a.Prefs.ReduceMotion = "on"
+		a.Prefs.SetReduceMotion("on")
 		cp := a.EnsurePanes().Primary
 		cp.SessionID = "s-once-only"
 		respCh := make(chan agent.ApprovalDecision, 1)
@@ -206,7 +206,7 @@ func TestApprovalCardFourExitButtonsAllowAlwaysAndFeedbackSubmit(t *testing.T) {
 func TestApprovalCardPopupCooldownAndProtectedEnterFocusGuard(t *testing.T) {
 	t.Run("normal_card_enforces_popup_cooldown", func(t *testing.T) {
 		a := &state.App{CurrentID: "s-cool-1"}
-		a.Prefs.ReduceMotion = "on"
+		a.Prefs.SetReduceMotion("on")
 		cp := a.EnsurePanes().Primary
 		cp.SessionID = "s-cool-1"
 		respCh := make(chan agent.ApprovalDecision, 1)
@@ -271,7 +271,7 @@ func TestApprovalCardPopupCooldownAndProtectedEnterFocusGuard(t *testing.T) {
 
 	t.Run("protected_card_forbids_unfocused_single_enter_allow", func(t *testing.T) {
 		a := &state.App{CurrentID: "s-prot-1"}
-		a.Prefs.ReduceMotion = "on"
+		a.Prefs.SetReduceMotion("on")
 		cp := a.EnsurePanes().Primary
 		cp.SessionID = "s-prot-1"
 		respCh := make(chan agent.ApprovalDecision, 1)
@@ -337,7 +337,7 @@ func TestApprovalCardPopupCooldownAndProtectedEnterFocusGuard(t *testing.T) {
 
 func TestApprovalSnippetCodeBoxFollowsLiveLocale(t *testing.T) {
 	a := &state.App{CurrentID: "s-ap-loc"}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-ap-loc"
 	respCh := make(chan agent.ApprovalDecision, 1)

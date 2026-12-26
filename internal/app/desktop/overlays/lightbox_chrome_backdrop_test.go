@@ -20,7 +20,7 @@ import (
 func TestLightboxChromeBarsAndPagerClickDoesNotCloseBackdropCloses(t *testing.T) {
 	dir := t.TempDir()
 	a := &state.App{DataDir: dir}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	mediaPath := saveGreenTestMedia(t, a, 640, 400)
 
 	darkSig := ui.NewSignal(false)
@@ -133,7 +133,7 @@ func TestLightboxChromeBarsAndPagerClickDoesNotCloseBackdropCloses(t *testing.T)
 }
 
 func TestToastCardAboveModalDialogDoesNotPenetrateBackdrop(t *testing.T) {
-	a := &state.App{Prefs: state.Preferences{ReduceMotion: "on"}}
+	a := &state.App{Prefs: state.NewPrefsStore(state.Preferences{ReduceMotion: "on"})}
 	modalOpen := ui.NewSignal(true)
 	darkSig := ui.NewSignal(false)
 	modalClosed := 0
@@ -222,7 +222,7 @@ func TestToastCardAboveModalDialogDoesNotPenetrateBackdrop(t *testing.T) {
 func TestLightboxToAnnotateHandoffKeepsDarkroomScrimWithoutBrightFlash(t *testing.T) {
 	dir := t.TempDir()
 	a := &state.App{DataDir: dir}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	mediaPath := saveGreenTestMedia(t, a, 640, 400)
 
 	annHost := &deskannotate.Host{

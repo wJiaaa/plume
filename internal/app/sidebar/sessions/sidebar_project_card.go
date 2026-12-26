@@ -306,6 +306,7 @@ func (a *view) buildProjectHoverCard(
 
 func (a *view) renderSessionHoverCardBody(
 	summary session.Summary,
+	projectName string,
 	now time.Time,
 	m locales.Messages,
 	inkFaint func() s.Color,
@@ -315,7 +316,6 @@ func (a *view) renderSessionHoverCardBody(
 	if title == "" {
 		title = m.TrayNewSessionFallback()
 	}
-	projectName := a.resolveSessionCardProjectName(summary)
 	var allProviders []llm.ProviderConfig
 	if a.host.AllDisplayProviders != nil {
 		allProviders = a.host.AllDisplayProviders()

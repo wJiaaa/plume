@@ -13,7 +13,7 @@ import (
 
 func TestPanelWidthForReservesDualSplitWidthWithoutAffectingSingleScreen(t *testing.T) {
 	a := &state.App{
-		Prefs: state.Preferences{PanelWidth: 500},
+		Prefs: state.NewPrefsStore(state.Preferences{PanelWidth: 500}),
 	}
 	h := &Host{}
 	NewController(a, h)

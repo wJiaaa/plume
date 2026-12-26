@@ -87,8 +87,8 @@ func setupToolExpandHoldPane(t *testing.T, id string, historyRounds int, withThi
 
 	sv := &state.SessionView{Id: id, Messages: msgs}
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "off"
-	a.Prefs.ShowThinking = withThinking
+	a.Prefs.SetReduceMotion("off")
+	a.Prefs.SetShowThinking(withThinking)
 	a.CurrentID = sv.Id
 	a.Sessions = []session.Summary{{ID: sv.Id, Title: "总结文章核心内容", CWD: "/tmp/demo"}}
 	a.Views[sv.Id] = sv
@@ -328,7 +328,7 @@ func TestBackToLatestNeverFlickersOnSlackOrTurnAnchor(t *testing.T) {
 
 	sv := &state.SessionView{Id: "sess-back-latest-no-flicker", Messages: msgs}
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.CurrentID = sv.Id
 	a.Sessions = []session.Summary{{ID: sv.Id, Title: "no-flicker", CWD: "/tmp/demo"}}
 	a.Views[sv.Id] = sv

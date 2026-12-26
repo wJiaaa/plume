@@ -196,7 +196,7 @@ func (a *view) sidebarWidthFor(windowWidth float32) (width, maxWidth float32) {
 	if windowWidth > 0 {
 		maxWidth = max(kit.SidebarMinWidth, min(kit.SidebarMaxWidth, windowWidth-kit.ContentMinWidth-kit.CardInset))
 	}
-	preferred := state.NormalizeSidebarWidth(a.app.Prefs.SidebarWidth)
+	preferred := state.NormalizeSidebarWidth(a.app.Prefs.SidebarWidth())
 	return min(max(preferred, kit.SidebarMinWidth), maxWidth), maxWidth
 }
 
@@ -213,10 +213,16 @@ func (a *view) buildSidebarResizer(winW, sidebarW, maxSidebarW, openProgress, to
 		a.app.Signals.Notify(kit.DomainLayout)
 	}
 	return kit.BuildEdgeResizer(&a.app.SidebarResizer, kit.EdgeResizerSpec{
-		Key:     "sidebar-resizer",
-		Enabled: a.app.SidebarOpen && openProgress >= 0.99, TopInset: topInset,
-		CurWidth: sidebarW, MinWidth: kit.SidebarMinWidth, MaxWidth: maxSidebarW, DefaultWidth: kit.SidebarDefaultWidth,
-		Width: widthSig, PrefWidth: &a.app.Prefs.SidebarWidth, Active: activeSig,
+		Key:           "sidebar-resizer",
+		Enabled:       a.app.SidebarOpen && openProgress >= 0.99,
+		TopInset:      topInset,
+		CurWidth:      sidebarW,
+		MinWidth:      kit.SidebarMinWidth,
+		MaxWidth:      maxSidebarW,
+		DefaultWidth:  kit.SidebarDefaultWidth,
+		Width:         widthSig,
+		ReadPrefWidth: func() float32 { return a.app.Prefs.SidebarWidth() },
+		Active:        activeSig,
 		DynamicBounds: func() (float32, float32, float32, float32) {
 			_ = a.app.Signals.Watch(kit.DomainLayout)
 			w, mw := a.sidebarWidthFor(liveWinW())
@@ -224,11 +230,15 @@ func (a *view) buildSidebarResizer(winW, sidebarW, maxSidebarW, openProgress, to
 		},
 		// 左缘仅探入侧栏 2px，完整避让侧栏右侧 2px 内缩的 4–6px 滚动条滑块。
 		LeftX: func(w float32) float32 { return w - 2 },
-		Recompute: func() float32 {
-			w, _ := a.sidebarWidthFor(ui.Untrack(liveWinW))
-			return w
+		OnChange: func(w float32) {
+			a.app.Prefs.SetSidebarWidth(w)
 		},
-		OnReset: commit, OnCommit: commit,
+		OnReset: func() {
+			// EdgeResizer 先调用 OnReset 再调用 applyWidth，须先落写默认宽度再执行落盘。
+			a.app.Prefs.SetSidebarWidth(kit.SidebarDefaultWidth)
+			commit()
+		},
+		OnCommit: commit,
 	}).Label(locales.SidebarResizeLabel)
 }
 

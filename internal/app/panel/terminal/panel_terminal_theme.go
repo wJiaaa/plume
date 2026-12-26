@@ -68,8 +68,8 @@ func (a *view) syncTerminalAppearance(st *TabState, pal ui.Reader[theme.Palette]
 		th := terminalThemeFromColors(theme.ResolveTerminalColors(cur))
 		st.Term.SetTheme(th, th)
 	}
-	wantFontFamily := a.app.ResolvedCodeFont()
-	wantFontSize := a.app.Prefs.CodeFontSizeValue()
+	wantFontFamily := ui.Untrack(a.app.ResolvedCodeFont)
+	wantFontSize := ui.Untrack(a.app.Prefs.CodeFontSizeValue)
 	if st.TermFontFamily != wantFontFamily || st.TermFontSize != wantFontSize {
 		st.TermFontFamily = wantFontFamily
 		st.TermFontSize = wantFontSize

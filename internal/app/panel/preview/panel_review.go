@@ -166,7 +166,7 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 			}
 		}
 		return reviewToolbarKey{
-			anyExpanded: anyExpanded, canSplit: canSplitMemo.Get(), split: a.app.Prefs.DiffSplit,
+			anyExpanded: anyExpanded, canSplit: canSplitMemo.Get(), split: a.app.Prefs.DiffSplit(),
 			wrap: a.app.Prefs.DiffWrapEnabled(), undoing: st.Undoing, reduced: a.app.ReduceMotion() || pal.Get().Reduced,
 		}
 	})
@@ -199,12 +199,12 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 				a.app.Signals.Notify(kit.DomainPanel)
 			},
 			OnSplitChange: func(split bool) {
-				a.app.Prefs.DiffSplit = split
+				a.app.Prefs.SetDiffSplit(split)
 				a.app.SavePreferences()
 				a.app.Signals.Notify(kit.DomainPanel)
 			},
 			OnWrapToggle: func() {
-				a.app.Prefs.DiffWrap = state.BoolPtr(!a.app.Prefs.DiffWrapEnabled())
+				a.app.Prefs.SetDiffWrap(state.BoolPtr(!a.app.Prefs.DiffWrapEnabled()))
 				a.app.SavePreferences()
 				a.app.Signals.Notify(kit.DomainPanel)
 			},
@@ -435,7 +435,7 @@ func (a *view) buildReviewDiffBody(tabID int, st *ReviewTabState, f filechanges.
 	}
 	applyDS := func(curP theme.Palette, canSplit bool) {
 		ds.Layout = editor.DiffUnified
-		if canSplit && a.app.Prefs.DiffSplit && !f.IsNew && !f.IsDeleted {
+		if canSplit && a.app.Prefs.DiffSplit() && !f.IsNew && !f.IsDeleted {
 			ds.Layout = editor.DiffSplit
 		}
 		ds.Wrap, ds.Indicators = a.app.Prefs.DiffWrapEnabled(), a.app.Prefs.DiffIndicators()
@@ -445,18 +445,38 @@ func (a *view) buildReviewDiffBody(tabID int, st *ReviewTabState, f filechanges.
 		ds.Font = editor.Font{Family: a.app.ResolvedCodeFont(), Size: max(float32(11.5), a.app.Prefs.CodeFontSizeValue()-1)}
 		ds.LineHeight = a.app.Prefs.CodeLineHeightValue()
 	}
-	applyDS(pal.Peek(), canSplitMemo.Peek())
+	ui.Untrack(func() struct{} {
+		applyDS(pal.Peek(), canSplitMemo.Peek())
+		return struct{}{}
+	})
 	mountedDS := kit.AcquireDiffState(fmt.Sprintf("win-%p-review-%d-%s", c, tabID, f.Path), ds)
 	panelRev := a.app.Signals.Signal(kit.DomainPanel)
-	settingsRev := a.app.Signals.Signal(kit.DomainSettings)
 	firstSync := true
 	type reviewDiffKey struct {
-		panel, settings uint64
-		palette         theme.Palette
-		canSplit        bool
+		panel      uint64
+		palette    theme.Palette
+		canSplit   bool
+		split      bool
+		wrap       bool
+		indicators editor.DiffIndicators
+		font       editor.Font
+		lineHeight float32
+		codeLight  string
+		codeDark   string
 	}
 	ui.Watch(func() reviewDiffKey {
-		return reviewDiffKey{panelRev.Get(), settingsRev.Get(), pal.Get(), canSplitMemo.Get()}
+		return reviewDiffKey{
+			panel:      panelRev.Get(),
+			palette:    pal.Get(),
+			canSplit:   canSplitMemo.Get(),
+			split:      a.app.Prefs.DiffSplit(),
+			wrap:       a.app.Prefs.DiffWrapEnabled(),
+			indicators: a.app.Prefs.DiffIndicators(),
+			font:       editor.Font{Family: a.app.ResolvedCodeFont(), Size: max(float32(11.5), a.app.Prefs.CodeFontSizeValue()-1)},
+			lineHeight: a.app.Prefs.CodeLineHeightValue(),
+			codeLight:  a.app.Prefs.CodeLightThemeID(),
+			codeDark:   a.app.Prefs.CodeDarkThemeID(),
+		}
 	}, func(cur, _ reviewDiffKey) {
 		if firstSync {
 			firstSync = false

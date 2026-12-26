@@ -133,8 +133,7 @@ func (a *view) ensureProjectLayersLoaded() {
 		}
 		update(func() {
 			applyFound(found)
-			a.app.NotifySettingsProjectLayers()
-			a.app.Signals.Notify(kit.DomainSettings)
+			a.app.Settings.ProjectLayers.BumpRev()
 		})
 	})
 }
@@ -150,15 +149,14 @@ func (a *view) buildProjectLayerCardsSection(m locales.Messages) {
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
-	ss := a.app.SettingsSignals()
 	ui.DynamicOn(func() projectLayersKey {
-		_ = ss.ProjectLayersRev.Get()
-		_ = ss.PermissionMode.Get()
-		_ = ss.ThinkingEffort.Get()
-		_ = ss.DefaultChatModel.Get()
-		_ = ss.DefaultImageModel.Get()
-		_ = ss.RetryRev.Get()
-		_ = ss.Section.Get()
+		_ = a.app.Settings.ProjectLayers.WatchRev()
+		_ = a.app.Prefs.ResolvedPermissionMode()
+		_ = a.app.Prefs.ResolvedThinkingEffort()
+		_ = a.app.Prefs.Model()
+		_ = a.app.Prefs.ImageModel()
+		_ = a.app.Prefs.ResolvedRetryPolicy()
+		_ = a.app.Settings.WatchSection()
 		a.ensureProjectLayersLoaded()
 		st := &a.app.Settings.ProjectLayers
 		return projectLayersKey{loaded: st.Loaded, sig: st.Sig, gen: st.Gen, count: len(st.Items)}
@@ -223,7 +221,6 @@ func (a *view) buildProjectLayerCardsSection(m locales.Messages) {
 func (a *view) buildChatWorkspaceRootRow(m locales.Messages) {
 	errSig := ui.NewSignal("")
 	r := theme.Reader()
-	ss := a.app.SettingsSignals()
 	isEN := strings.EqualFold(strings.TrimSpace(m.SettingsTitle()), "Settings")
 	rowTitle, detailPrefix, resetLbl, pickLbl, resetToast := "聊天临时工作区",
 		"无项目聊天写脚本或运行命令时使用的默认沙箱目录：", "恢复默认", "更改目录", "已恢复默认聊天临时工作区目录"
@@ -242,7 +239,6 @@ func (a *view) buildChatWorkspaceRootRow(m locales.Messages) {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
 				ui.Text(rowTitle).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 				ui.Text(func() string {
-					_ = ss.ChatWorkspaceRoot.Get()
 					return detailPrefix + a.app.ChatWorkspaceRoot()
 				}).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(s.Palette.TextMuted)).Selectable()
 			})
@@ -250,15 +246,14 @@ func (a *view) buildChatWorkspaceRootRow(m locales.Messages) {
 		ui.Box().Style(s.NoShrink(true), s.MaxWidth(s.Percent(100))).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 				kit.MiniActionButton("set-chat-ws-reveal", icons.ExternalLink, func() string { return m.SettingsRevealInFinder() }, func() {
-					mygo.Shell.ShowItemInFolder(a.app.ChatWorkspaceRoot())
+					mygo.Shell.ShowItemInFolder(ui.Untrack(a.app.ChatWorkspaceRoot))
 				})
-				ui.Show(func() bool { return ss.ChatWorkspaceRoot.Get() != "" }, func() {
+				ui.Show(func() bool { return strings.TrimSpace(a.app.Prefs.ChatWorkspaceRoot()) != "" }, func() {
 					kit.SettingsButton("set-chat-ws-reset", resetLbl, func() {
-						a.app.Prefs.ChatWorkspaceRoot = ""
+						a.app.Prefs.SetChatWorkspaceRoot("")
 						errSig.Set("")
 						a.app.SavePreferences()
 						a.app.PushToast(ui.Toast{Title: resetToast, Type: "success"})
-						a.app.Signals.Notify(kit.DomainSettings)
 					})
 				})
 				kit.SettingsButton("set-chat-ws-pick", pickLbl, func() {
@@ -285,10 +280,9 @@ func (a *view) buildChatWorkspaceRootRow(m locales.Messages) {
 								return
 							}
 							errSig.Set("")
-							a.app.Prefs.ChatWorkspaceRoot = valid
+							a.app.Prefs.SetChatWorkspaceRoot(valid)
 							a.app.SavePreferences()
 							a.app.PushToast(ui.Toast{Title: "已更新聊天临时工作区目录", Type: "success"})
-							a.app.Signals.Notify(kit.DomainSettings)
 						})
 					}()
 				})

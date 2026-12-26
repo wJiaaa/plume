@@ -2,8 +2,6 @@
 package dialog
 
 import (
-	"github.com/egoist/mygo/ui"
-
 	readingview "plume/internal/app/settings/dialog/reading"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
@@ -26,8 +24,6 @@ func (a *view) deactivateReadingSettings() {
 func (a *view) readingHost() readingview.Host {
 	notify := func() {
 		a.app.SavePreferences()
-		a.app.SyncSettingsSignals()
-		a.app.Signals.Notify(kit.DomainSettings)
 		if a.host != nil && a.host.NotifyPopoutWindows != nil {
 			a.host.NotifyPopoutWindows()
 		}
@@ -48,10 +44,10 @@ func (a *view) readingHost() readingview.Host {
 			return a.app.Prefs.InlineCodeSpec()
 		},
 		SaveInlineColors: func(lightBg, lightFg, darkBg, darkFg string) {
-			a.app.Prefs.InlineCodeLightBg = lightBg
-			a.app.Prefs.InlineCodeLightFg = lightFg
-			a.app.Prefs.InlineCodeDarkBg = darkBg
-			a.app.Prefs.InlineCodeDarkFg = darkFg
+			a.app.Prefs.SetInlineCodeLightBg(lightBg)
+			a.app.Prefs.SetInlineCodeLightFg(lightFg)
+			a.app.Prefs.SetInlineCodeDarkBg(darkBg)
+			a.app.Prefs.SetInlineCodeDarkFg(darkFg)
 			notify()
 		},
 		ReadCodeStyle: func() prefs.CodeStyle {
@@ -66,36 +62,17 @@ func (a *view) readingHost() readingview.Host {
 		ReadSkinView: func() coreappearance.View {
 			return a.app.Appearance.View
 		},
+		WatchSkinRev: func() uint64 {
+			return kit.FnvMixUint64(a.app.Appearance.SkinRev(), a.app.Signals.Watch(kit.DomainPlugins))
+		},
 		InitialDark: func() bool {
 			return theme.Peek().Dark
 		},
-		SetDraft: func(draft prefs.MarkdownStyleDraftSnap) {
-			if ss := a.app.SettingsSignals(); ss != nil && ss.MarkdownStyleDraft != nil {
-				if ss.MarkdownStyleDraft.Peek() != draft {
-					ss.MarkdownStyleDraft.Set(draft)
-				}
-			}
-		},
+		SetDraft:  a.app.Settings.SetMarkdownStyleDraft,
 		PushToast: a.app.PushToast,
 	}
 }
 
 func (a *view) buildReadingSettingsPage(m locales.Messages) {
-	st := a.readingState()
-	host := a.readingHost()
-	first := true
-	ui.Watch(func() [3]uint64 {
-		return [3]uint64{
-			a.app.Signals.Watch(kit.DomainSettings),
-			a.app.Appearance.SkinRev(),
-			a.app.Signals.Watch(kit.DomainPlugins),
-		}
-	}, func(_, _ [3]uint64) {
-		if first {
-			first = false
-			return
-		}
-		st.SyncHost(a.readingHost())
-	})
-	readingview.BuildPage(m, st, host)
+	readingview.BuildPage(m, a.readingState(), a.readingHost())
 }

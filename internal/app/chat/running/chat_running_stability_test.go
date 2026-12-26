@@ -146,7 +146,7 @@ func TestRunningRowRemountNoDimFlashAndStableGeometry(t *testing.T) {
 func TestRunningRowReducedMotionInstantMount(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	a := &state.App{CurrentID: "sess-run-red"}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "sess-run-red"
 	msg := &state.ChatMessage{Id: 20, Seq: 1, Done: false, CreatedAt: now, StartedAt: now, Thinking: "reduced motion"}
@@ -177,7 +177,7 @@ func TestRunningRowReducedMotionInstantMount(t *testing.T) {
 func TestRunningRowZeroBlankPhraseFramesOnRetryAndPhaseSwap(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	a := &state.App{CurrentID: "sess-run-blank"}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "sess-run-blank"
 	msg := &state.ChatMessage{Id: 30, Seq: 1, Done: false, CreatedAt: now, StartedAt: now, Thinking: "梳理上下文"}

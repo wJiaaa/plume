@@ -35,11 +35,11 @@ func TestSettingsBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := newSettingsApp(t, t.TempDir(), state.DefaultPreferences(), func(fn func()) { fn() })
-			app.Prefs.ReduceMotion = "off"
+			app.Prefs.SetReduceMotion("off")
 			if tc.dark {
-				app.Prefs.Theme = "dark"
+				app.Prefs.SetTheme("dark")
 			} else {
-				app.Prefs.Theme = "light"
+				app.Prefs.SetTheme("light")
 			}
 			p := theme.Compute(tc.dark, state.AccentPresets[0].Color, 0.5)
 
@@ -62,8 +62,8 @@ func TestSettingsBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			baseCard := tester.Image().RGBAAt(cardX, cardY)
 
 			// 1. 触发打开并逐帧（16ms）采样磨砂遮罩与设置卡片打开 14 帧曲线（消除首帧 0 白顿与中途硬跳）。
-			app.Settings.SettingsOpen = true
-			app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			app.Settings.SetOpen(true)
+			app.Signals.Notify(kit.DomainOverlays)
 
 			var openBgRaw, openCardRaw []float64
 			for range 14 {
@@ -98,8 +98,8 @@ func TestSettingsBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			}
 
 			// 2. 触发关闭并逐帧（16ms）采样磨砂遮罩与卡片退场 14 帧曲线。
-			app.Settings.SettingsOpen = false
-			app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			app.Settings.SetOpen(false)
+			app.Signals.Notify(kit.DomainOverlays)
 
 			var bgRatios, cardRatios []float64
 			for range 14 {
@@ -120,14 +120,14 @@ func TestSettingsBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			}
 
 			// 3. 退场半途折返重新打开：从当前衰减进度平滑回升，不硬跳归零或冻结。
-			app.Settings.SettingsOpen = true
-			app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			app.Settings.SetOpen(true)
+			app.Signals.Notify(kit.DomainOverlays)
 			tester.Frame()
 			tester.Advance(300 * time.Millisecond)
 			tester.Frame()
 
-			app.Settings.SettingsOpen = false
-			app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			app.Settings.SetOpen(false)
+			app.Signals.Notify(kit.DomainOverlays)
 			for range 4 {
 				tester.Frame()
 			}
@@ -136,8 +136,8 @@ func TestSettingsBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 				t.Fatalf("[%s] 退场中段（第 4 帧）磨砂遮罩进度应在 (0.10, 0.90)，got=%.3f", tc.name, midRatio)
 			}
 
-			app.Settings.SettingsOpen = true
-			app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			app.Settings.SetOpen(true)
+			app.Signals.Notify(kit.DomainOverlays)
 			tester.Frame()
 			reopenFirst := rgbaDiffL1(baseBackdrop, tester.Image().RGBAAt(backdropX, backdropY)) / fullBackdropDiff
 			if reopenFirst < midRatio-0.02 {
@@ -159,9 +159,9 @@ func TestSettingsBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			}
 
 			// 4. ReduceMotion="on"：关闭单帧瞬时卸载且停稳零空转。
-			app.Prefs.ReduceMotion = "on"
-			app.Settings.SettingsOpen = false
-			app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			app.Prefs.SetReduceMotion("on")
+			app.Settings.SetOpen(false)
+			app.Signals.Notify(kit.DomainOverlays)
 			tester.Frame()
 			if got := tester.Image().RGBAAt(backdropX, backdropY); got != baseBackdrop {
 				t.Fatalf("[%s] ReduceMotion=on 关闭应单帧清除磨砂遮罩：got=%v want=%v", tc.name, got, baseBackdrop)

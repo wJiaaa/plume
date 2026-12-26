@@ -34,52 +34,50 @@ func (a *app) resolvePageToolbarFn(_ ui.Reader[theme.Palette]) func() {
 	return nil
 }
 
-func (a *app) buildMainSessionToolbar(palRes ui.Reader[theme.Palette], stageW float32) {
+func (a *app) buildMainSessionToolbar(palRes ui.Reader[theme.Palette], isWS bool, chatCWD string, stageW float32) {
 	// 新对话（CurrentID 为空）同样要挂载 session_toolbar 槽位：外部插件可发布 SessionID="" 的全局文档，使顶栏工具栏在草稿阶段即可用。
 	if a.extUI != nil {
 		a.extUI.BuildSessionToolbar(a.CurrentID)
 	}
-	if a.CurrentID != "" && a.CurrentProject() == nil {
-		if chatCWD := a.CurrentSessionCWD(); a.IsChatWorkspacePath(chatCWD) {
-			primitive.ClickableBox(primitive.ClickableBoxSpec{
-				Key:              "chat-ws-top-btn",
-				Label:            locales.ChatWorkspaceTempLabel,
-				Tooltip:          func() string { return locales.ChatWorkspaceTempTooltip(chatCWD) },
-				TooltipPlacement: theme.TooltipBottom,
-				Tone:             primitive.ToneBare,
-				Radius:           primitive.RadiusBtn,
-				Height:           24,
-				Padding:          s.Padding(0, 8),
-				Align:            s.Center,
-				ExtraStyle: []s.Attr{
-					theme.StyleOf(palRes, func(cur theme.Palette) s.Attr {
-						return s.Of(
-							s.Background(cur.Ink.Alpha(theme.Lerp(0.04, 0.06, cur.DarkMix))),
-							s.Hover(s.Background(cur.CardHover)),
-							s.Pressed(s.Background(cur.Elevated)),
-							theme.HoverAttr(cur.Animating),
-						)
-					}),
-				},
-				OnClick: func() { panelfiles.OpenFilesPanel(&a.App, &a.panels.files) },
-				Children: func(_ primitive.InteractiveState) {
-					ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-						ui.Icon(icons.FolderOpen).Style(
-							s.Width(12.5),
-							s.Height(12.5),
-							s.TextColor(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Icon })),
-							s.NoShrink(true),
-						)
-						ui.Text(locales.ChatWorkspaceTempLabel).Style(
-							s.FontSize(11.5),
-							s.FontWeight(theme.WeightMedium),
-							s.TextColor(s.Palette.TextMuted),
-							s.SingleLine(true),
-						)
-					})
-				},
-			})
-		}
+	if isWS && chatCWD != "" {
+		primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key:              "chat-ws-top-btn",
+			Label:            locales.ChatWorkspaceTempLabel,
+			Tooltip:          func() string { return locales.ChatWorkspaceTempTooltip(chatCWD) },
+			TooltipPlacement: theme.TooltipBottom,
+			Tone:             primitive.ToneBare,
+			Radius:           primitive.RadiusBtn,
+			Height:           24,
+			Padding:          s.Padding(0, 8),
+			Align:            s.Center,
+			ExtraStyle: []s.Attr{
+				theme.StyleOf(palRes, func(cur theme.Palette) s.Attr {
+					return s.Of(
+						s.Background(cur.Ink.Alpha(theme.Lerp(0.04, 0.06, cur.DarkMix))),
+						s.Hover(s.Background(cur.CardHover)),
+						s.Pressed(s.Background(cur.Elevated)),
+						theme.HoverAttr(cur.Animating),
+					)
+				}),
+			},
+			OnClick: func() { panelfiles.OpenFilesPanel(&a.App, &a.panels.files) },
+			Children: func(_ primitive.InteractiveState) {
+				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+					ui.Icon(icons.FolderOpen).Style(
+						s.Width(12.5),
+						s.Height(12.5),
+						s.TextColor(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Icon })),
+						s.NoShrink(true),
+					)
+					ui.Text(locales.ChatWorkspaceTempLabel).Style(
+						s.FontSize(11.5),
+						s.FontWeight(theme.WeightMedium),
+						s.TextColor(s.Palette.TextMuted),
+						s.SingleLine(true),
+					)
+				})
+			},
+		})
 	}
 	sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, stageW, false)
 	deskoverlays.BuildEnvironmentToggle(&a.App, &a.desktop.overlays)
@@ -137,7 +135,7 @@ func (a *app) registerGlobalShortcuts() {
 				mainWin.CloseTransientPopovers()
 				leaveStandalonePages()
 				a.sessions.OpenLooseNewChat()
-				a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+				a.Signals.Notify(kit.DomainOverlays)
 			}
 			return
 		}

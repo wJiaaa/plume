@@ -112,7 +112,7 @@ func TestSidebarToggleTitleAndTabMonotonic(t *testing.T) {
 	m := locales.In("zh-Hans")
 	h := newHarness(t)
 	h.app.platformOS = "darwin"
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(mainChromeProfiles[0].bar)
 	h.tester.Resize(1240, 760)
@@ -229,7 +229,7 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 	m := locales.In("zh-Hans")
 	h := newHarness(t)
 	h.app.platformOS = "darwin"
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(mainChromeProfiles[0].bar)
 	h.tester.Resize(1240, 760)
@@ -375,8 +375,7 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 	h.settle()
 
 	// 关闭动效时更新按钮出现、消失直接到位。
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.SyncSettingsSignals()
+	h.app.Prefs.SetReduceMotion("on")
 	h.app.HostRuntime.Upd = state.UpdateState{}
 	h.app.BumpUpd()
 	pumpHarnessUpdates(h)
@@ -419,7 +418,7 @@ func TestPanelMaximizeTopRowPillAndEnvSmooth(t *testing.T) {
 	m := locales.In("zh-Hans")
 	h := newHarness(t)
 	h.app.platformOS = "darwin"
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(mainChromeProfiles[0].bar)
 	h.tester.Resize(1240, 760)
@@ -529,7 +528,7 @@ func TestGroupPagePanelMaximizeFrozenBodyAndHeader(t *testing.T) {
 	m := locales.In("zh-Hans")
 	h := newHarness(t)
 	h.app.platformOS = "darwin"
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(mainChromeProfiles[0].bar)
 	h.tester.Resize(1240, 760)
@@ -626,7 +625,7 @@ func TestMacFullscreenNavButtonsSmooth(t *testing.T) {
 	// 1. 启动第一帧即直接到位（全屏下 NavStartX = 12，不做从 82 滑入的动画）。
 	hFS := newHarness(t)
 	hFS.app.platformOS = "darwin"
-	hFS.app.Prefs.ReduceMotion = "off"
+	hFS.app.Prefs.SetReduceMotion("off")
 	hFS.tester.SetLocale("zh-Hans")
 	hFS.tester.SetTitleBar(ui.TitleBar{})
 	hFS.tester.Resize(1240, 760)
@@ -638,7 +637,7 @@ func TestMacFullscreenNavButtonsSmooth(t *testing.T) {
 	// 2. 侧栏收起状态下进出全屏：左上四按钮与标题同步在 200ms 内平滑移动、无重叠、不反转。
 	h := newHarness(t)
 	h.app.platformOS = "darwin"
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(mainChromeProfiles[0].bar)
 	h.tester.Resize(1240, 760)
@@ -703,8 +702,8 @@ func TestMacFullscreenNavButtonsSmooth(t *testing.T) {
 	runFS("exit", mainChromeProfiles[0].bar, 82)
 
 	// 3. 关掉动效时直接到位。
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Signals.Notify(kit.DomainSettings, kit.DomainLayout)
+	h.app.Prefs.SetReduceMotion("on")
+	h.app.Signals.Notify(kit.DomainLayout)
 	h.settle()
 	h.tester.SetTitleBar(ui.TitleBar{})
 	h.tester.Frame()

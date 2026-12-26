@@ -46,7 +46,7 @@ func TestPluginsHostToggleMarketAutoUpdatePersistsAndSyncsUpdater(t *testing.T) 
 	upd := coremarket.NewAutoUpdater(coremarket.AutoUpdaterConfig{Enabled: true})
 	app := &state.App{
 		DataDir: dir,
-		Prefs:   state.DefaultPreferences(),
+		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 		RT: &state.Runtime{
 			Ext: &state.ExtensionHub{
 				MarketAutoUpdater: upd,
@@ -61,15 +61,15 @@ func TestPluginsHostToggleMarketAutoUpdatePersistsAndSyncsUpdater(t *testing.T) 
 	}
 
 	host.OnToggleMarketAutoUpdate(false)
-	if app.Prefs.MarketAutoUpdate == nil || *app.Prefs.MarketAutoUpdate || host.MarketAutoUpdateEnabled() || upd.Enabled() {
+	if app.Prefs.MarketAutoUpdate() == nil || *app.Prefs.MarketAutoUpdate() || host.MarketAutoUpdateEnabled() || upd.Enabled() {
 		t.Fatalf("关闭开关后应写入 Prefs.MarketAutoUpdate=false 并同步 AutoUpdater：pref=%v host=%v updater=%v",
-			app.Prefs.MarketAutoUpdate, host.MarketAutoUpdateEnabled(), upd.Enabled())
+			app.Prefs.MarketAutoUpdate(), host.MarketAutoUpdateEnabled(), upd.Enabled())
 	}
 
 	host.OnToggleMarketAutoUpdate(true)
-	if app.Prefs.MarketAutoUpdate == nil || !*app.Prefs.MarketAutoUpdate || !host.MarketAutoUpdateEnabled() || !upd.Enabled() {
+	if app.Prefs.MarketAutoUpdate() == nil || !*app.Prefs.MarketAutoUpdate() || !host.MarketAutoUpdateEnabled() || !upd.Enabled() {
 		t.Fatalf("重新开启开关后应写入 Prefs.MarketAutoUpdate=true 并同步 AutoUpdater：pref=%v host=%v updater=%v",
-			app.Prefs.MarketAutoUpdate, host.MarketAutoUpdateEnabled(), upd.Enabled())
+			app.Prefs.MarketAutoUpdate(), host.MarketAutoUpdateEnabled(), upd.Enabled())
 	}
 }
 
@@ -159,8 +159,8 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 		t.Fatalf("选择默认对话模型失败：%v", err)
 	}
 	tester.Frame()
-	if app.Prefs.Model != "openai/gpt-5-mini" {
-		t.Fatalf("选中默认对话模型后应保存 Prefs.Model，got=%q", app.Prefs.Model)
+	if app.Prefs.Model() != "openai/gpt-5-mini" {
+		t.Fatalf("选中默认对话模型后应保存 Prefs.Model，got=%q", app.Prefs.Model())
 	}
 
 	// 2. 默认生图模型 -> GPT Image 1
@@ -170,8 +170,8 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 		t.Fatalf("选择默认生图模型失败：%v", err)
 	}
 	tester.Frame()
-	if app.Prefs.ImageModel != "openai/gpt-image-1" {
-		t.Fatalf("选中默认生图模型后应保存 Prefs.ImageModel，got=%q", app.Prefs.ImageModel)
+	if app.Prefs.ImageModel() != "openai/gpt-image-1" {
+		t.Fatalf("选中默认生图模型后应保存 Prefs.ImageModel，got=%q", app.Prefs.ImageModel())
 	}
 
 	// 3. 自动标题模型 -> GPT-5 Mini
@@ -181,8 +181,8 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 		t.Fatalf("选择自动标题模型失败：%v", err)
 	}
 	tester.Frame()
-	if app.Prefs.TitleModel != "openai/gpt-5-mini" {
-		t.Fatalf("选中自动标题模型后应保存 Prefs.TitleModel，got=%q", app.Prefs.TitleModel)
+	if app.Prefs.TitleModel() != "openai/gpt-5-mini" {
+		t.Fatalf("选中自动标题模型后应保存 Prefs.TitleModel，got=%q", app.Prefs.TitleModel())
 	}
 
 	// 4. 记忆整理模型 -> Claude Haiku 4.5（验证落盘且保留 3 个默认开关）
@@ -633,9 +633,9 @@ func TestPluginSlotsNavEntriesToggleAndSideChatFallback(t *testing.T) {
 	if err := v.pluginsHost().SetEnabled("plume.side-chat", false); err != nil {
 		t.Fatalf("预期 SetEnabled 成功，实际错误：%v", err)
 	}
-	if toggledID != "plume.side-chat" || toggledEnabled || app.SettingsSignals().SideChatEnabled.Peek() {
+	if toggledID != "plume.side-chat" || toggledEnabled || app.Settings.SideChatEnabled() {
 		t.Fatalf("SetEnabled 未透传或未同步侧边聊天信号：id=%q enabled=%v sig=%v",
-			toggledID, toggledEnabled, app.SettingsSignals().SideChatEnabled.Peek())
+			toggledID, toggledEnabled, app.Settings.SideChatEnabled())
 	}
 
 	// 未注入 Plugins 或 SideChat 回调时须安全返回错误/零值且不回退读旧偏好。
@@ -688,8 +688,7 @@ func TestGeneralSettingsPluginRowsEmbeddedAndDeferredPrewarm(t *testing.T) {
 	}
 
 	// 打开常规设置页后，应按需触发一次刷新并在行为分组内渲染插件行。
-	app.Settings.SettingsOpen = true
-	app.SyncSettingsSignals()
+	app.Settings.SetOpen(true)
 	tester.Frame()
 	tester.Frame()
 

@@ -277,7 +277,7 @@ func TestPreviewSafePathDocumentMarkdownAudioAndPersistence(t *testing.T) {
 	}
 	h.settle()
 	h.app.panelCtrl.PersistScope(h.app.CurrentID)
-	saved := h.app.Prefs.PanelSessions[h.app.CurrentID]
+	saved := h.app.Prefs.PanelSessions()[h.app.CurrentID]
 	var savedBlob struct {
 		FilePath   string  `json:"filePath"`
 		ScrollY    float32 `json:"scrollY"`
@@ -288,7 +288,7 @@ func TestPreviewSafePathDocumentMarkdownAudioAndPersistence(t *testing.T) {
 		!savedBlob.ShowSource || savedBlob.Wrap == nil || *savedBlob.Wrap || savedBlob.ScrollY < 140 {
 		t.Fatalf("预览持久化应保存 showSource/wrap/scrollY，saved=%+v blob=%+v", saved.Tabs, savedBlob)
 	}
-	h.app.Prefs.PanelSessions["s-restore"] = saved
+	h.app.Prefs.SetPanelSession("s-restore", saved)
 	h.app.CurrentID = "s-restore"
 	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-restore"})
 	h.applyUntil("恢复预览加载完成", func() bool {

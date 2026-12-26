@@ -25,7 +25,7 @@ func TestBotsGroupRemoveMemberInlineConfirmFrames(t *testing.T) {
 			g := openApprovalGroup(t)
 			h, m := g.h, g.m
 			if reduced {
-				h.app.Prefs.ReduceMotion = "on"
+				h.app.Prefs.SetReduceMotion("on")
 			}
 			// 第三位成员小熊：群里有 3 个成员时才能移出一位。
 			var res struct {

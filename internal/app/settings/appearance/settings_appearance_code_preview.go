@@ -15,13 +15,13 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildCodeAppearancePreviewRow(m locales.Messages, lightSpec, darkSpec codetheme.Spec) {
+func (a *view) buildCodeAppearancePreviewRow(m locales.Messages, lightSpec, darkSpec codetheme.Spec, bodySize float32) {
 	r := theme.Reader()
-	cs := a.app.Prefs.CodeStyle()
+	cs := ui.Untrack(a.app.Prefs.CodeStyle)
 	codeSize := cs.FontSize
 	lineHeight := cs.LineHeight
 	letterSpacingPx := codeSize * cs.LetterSpacingEm
-	codeFont := a.app.ResolvedCodeFont()
+	codeFont := ui.Untrack(a.app.ResolvedCodeFont)
 	resolveInline := func(cur theme.Palette) markdownstyle.InlineSurface {
 		fallbackCodeBg := cur.CodeBg
 		if fallbackCodeBg.A == 0 {
@@ -44,7 +44,6 @@ func (a *view) buildCodeAppearancePreviewRow(m locales.Messages, lightSpec, dark
 		)
 		previewBox.Children(func() {
 			parts := strings.Split(m.SettingsCodePreviewInline(), "`")
-			bodySize := a.app.Prefs.FontSizeValue()
 			inlineSize := max(float32(10), codeSize*0.86)
 			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(4)).Children(func() {
 				for i, part := range parts {

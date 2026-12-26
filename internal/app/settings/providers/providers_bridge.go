@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
@@ -80,6 +79,7 @@ func (a *view) clearProviderAPIKey(providerID string) {
 	if store := a.ensureProviderStore(); store != nil {
 		if err := store.ClearProviderKey(providerID); err != nil {
 			a.app.Settings.SettingsModels.SaveError = err.Error()
+			a.app.Settings.SettingsModels.BumpPageRev()
 			return
 		}
 	}
@@ -105,13 +105,14 @@ func (a *view) applyFetchedModels(providerID string, addIDs, removeIDs []string)
 	for _, id := range removeIDs {
 		removeSet[id] = true
 	}
-	lostDefault := a.app.Prefs.Model == ""
+	curModel := a.app.Prefs.Model()
+	lostDefault := curModel == ""
 	cand := a.app.Providers[idx]
 	kept := make([]llm.ProviderModel, 0, len(cand.Models)+len(addIDs))
 	seen := map[string]bool{}
 	for _, m := range cand.Models {
 		if removeSet[m.ModelID] {
-			if a.app.Prefs.Model == providerID+"/"+m.ModelID {
+			if curModel == providerID+"/"+m.ModelID {
 				lostDefault = true
 			}
 			continue
@@ -133,12 +134,14 @@ func (a *view) applyFetchedModels(providerID string, addIDs, removeIDs []string)
 	clean, err := llm.ValidateProvider(cand)
 	if err != nil {
 		a.app.Settings.SettingsModels.SaveError = err.Error()
+		a.app.Settings.SettingsModels.BumpPageRev()
 		return
 	}
 	list := append([]llm.ProviderConfig(nil), a.app.Providers...)
 	list[idx] = clean
 	if err := a.persistProviders(list); err != nil {
 		a.app.Settings.SettingsModels.SaveError = err.Error()
+		a.app.Settings.SettingsModels.BumpPageRev()
 		return
 	}
 	a.app.Providers = list
@@ -220,10 +223,12 @@ func (a *view) selectSettingsProvider(id string) {
 		return
 	}
 	st := &a.app.Settings.SettingsModels
-	st.SelectedID, st.Renaming, st.SaveError, st.FetchError = id, false, "", ""
-	st.SelectingModels, st.SelectedModels, st.RowMenuModelID = false, nil, ""
+	st.SetSelectedID(id)
+	st.Renaming, st.SaveError, st.FetchError = false, "", ""
+	st.SelectingModels, st.SelectedModels = false, nil
+	st.SetRowMenu("", "")
 	st.SyncEditorDraft(a.findDisplayProvider(id))
-	a.app.Signals.Notify(kit.DomainSettings)
+	st.BumpPageRev()
 }
 
 // ResolveTurnModel 严格限定仅从直连真 API 模型（EngineModelMode == host_models，即 EngineMeta().CanDirectAPI()）

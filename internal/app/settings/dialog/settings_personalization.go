@@ -9,7 +9,6 @@ import (
 
 	persview "plume/internal/app/settings/dialog/personalization"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/infra/locales"
 )
@@ -41,12 +40,17 @@ func (a *view) ensurePromptPresetStore() *prompt.PresetStore {
 }
 
 func (a *view) personalizationHost(_ locales.Messages) persview.Host {
-	inst, rawTone := a.app.Prefs.ResolvedPersonalization()
 	store := a.ensurePromptPresetStore()
 	return persview.Host{
-		GlobalInstructions: inst,
-		Tone:               prompt.NormalizeTone(rawTone),
-		Reduced:            a.app.ReduceMotion(),
+		ReadGlobalInstructions: func() string {
+			inst, _ := a.app.Prefs.ResolvedPersonalization()
+			return inst
+		},
+		ReadTone: func() prompt.Tone {
+			_, rawTone := a.app.Prefs.ResolvedPersonalization()
+			return prompt.NormalizeTone(rawTone)
+		},
+		Reduced: a.app.ReduceMotion(),
 		LoadPresets: func() prompt.PresetsView {
 			if store == nil {
 				return prompt.PresetsView{}
@@ -54,19 +58,23 @@ func (a *view) personalizationHost(_ locales.Messages) persview.Host {
 			return store.View()
 		},
 		SaveInstructions: func(text string) error {
-			if a.app.Prefs.Personalization == nil {
-				a.app.Prefs.Personalization = &state.PersonalizationPrefs{}
+			p := ui.Untrack(a.app.Prefs.Personalization)
+			if p == nil {
+				p = &state.PersonalizationPrefs{}
 			}
-			a.app.Prefs.Personalization.CustomInstructions = text
+			p.CustomInstructions = text
+			a.app.Prefs.SetPersonalization(p)
 			a.app.SavePreferences()
 			a.app.Settings.ProjectLayers.Loaded = false
 			return nil
 		},
 		SelectTone: func(tone prompt.Tone) {
-			if a.app.Prefs.Personalization == nil {
-				a.app.Prefs.Personalization = &state.PersonalizationPrefs{}
+			p := ui.Untrack(a.app.Prefs.Personalization)
+			if p == nil {
+				p = &state.PersonalizationPrefs{}
 			}
-			a.app.Prefs.Personalization.Tone = string(prompt.NormalizeTone(string(tone)))
+			p.Tone = string(prompt.NormalizeTone(string(tone)))
+			a.app.Prefs.SetPersonalization(p)
 			a.app.SavePreferences()
 			a.app.Settings.ProjectLayers.Loaded = false
 		},
@@ -105,14 +113,6 @@ func (a *view) buildPersonalizationSettingsPage(m locales.Messages) {
 		st.InstructionsLoaded = false
 		st.PresetsLoaded = false
 	}
-	first := true
-	ui.Watch(func() uint64 { return a.app.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
-		if first {
-			first = false
-			return
-		}
-		st.SyncHost(a.personalizationHost(m))
-	})
 	persview.BuildPage(m, st, host)
 }
 
@@ -123,10 +123,8 @@ func (a *view) buildPersonalizationSettingsOverlays() {
 		loc string
 	}
 	active := ui.NewMemo(func() overlayKey {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		return overlayKey{
-			on:  a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == state.SecPersonalization,
+			on:  a.app.Settings.WatchOpen() && a.app.Settings.WatchSection() == state.SecPersonalization,
 			loc: c.Locale(),
 		}
 	})

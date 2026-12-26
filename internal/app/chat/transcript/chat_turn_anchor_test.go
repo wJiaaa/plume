@@ -35,9 +35,9 @@ func setupTurnAnchorTranscript(
 	}
 	a := newWiringTestApp()
 	if reduced {
-		a.Prefs.ReduceMotion = "on"
+		a.Prefs.SetReduceMotion("on")
 	} else {
-		a.Prefs.ReduceMotion = "off"
+		a.Prefs.SetReduceMotion("off")
 	}
 	a.CurrentID = sv.Id
 	a.Sessions = []session.Summary{{ID: sv.Id, Title: "回合上顶测试", CWD: "/tmp/proj"}}
@@ -447,7 +447,7 @@ func TestTurnAnchorFirstTurnHistoryWindowAndUnmountCleanup(t *testing.T) {
 	t.Run("first_turn_has_no_bogus_spacer_or_overflow", func(t *testing.T) {
 		sv := &state.SessionView{Id: "sess-anchor-first"}
 		a := newWiringTestApp()
-		a.Prefs.ReduceMotion = "on"
+		a.Prefs.SetReduceMotion("on")
 		a.CurrentID = sv.Id
 		a.Sessions = []session.Summary{{ID: sv.Id, Title: "首轮对话"}}
 		a.Views[sv.Id] = sv
@@ -481,7 +481,7 @@ func TestTurnAnchorFirstTurnHistoryWindowAndUnmountCleanup(t *testing.T) {
 	t.Run("history_window_send_and_session_switch_cleanup", func(t *testing.T) {
 		sv := makeMultiRoundView("sess-anchor-hist", 24, false)
 		a := newWiringTestApp()
-		a.Prefs.ReduceMotion = "on"
+		a.Prefs.SetReduceMotion("on")
 		a.CurrentID = sv.Id
 		a.Sessions = []session.Summary{{ID: sv.Id, Title: "历史分窗发送"}}
 		a.Views[sv.Id] = sv

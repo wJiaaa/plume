@@ -42,7 +42,7 @@ type MarkdownStylePref struct {
 	LocalSource MarkdownStyleSource       `json:"localSource"`
 }
 
-// MarkdownStyleSnapshot 是无指针的严格可比较阅读排版偏好快照，供 state.SettingsReactiveSignals 精确去重。
+// MarkdownStyleSnapshot 是无指针的严格可比较阅读排版偏好快照，供 prefs.Store 原生信号精确去重。
 type MarkdownStyleSnapshot struct {
 	Source      MarkdownStyleSource
 	Preset      markdownstyle.PresetID

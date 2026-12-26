@@ -447,13 +447,13 @@ func buildTSXTerminalTheme(r ui.Reader[theme.Palette], customJSON string) *termi
 }
 
 func resolveTSXTerminalFont(a *app, fontSize float32) terminal.Font {
-	fam := strings.TrimSpace(a.ResolvedCodeFont())
+	fam := strings.TrimSpace(ui.Untrack(a.ResolvedCodeFont))
 	if fam == "" {
 		fam = "monospace"
 	}
 	sz := fontSize
 	if sz <= 0 {
-		sz = a.Prefs.CodeFontSizeValue()
+		sz = ui.Untrack(a.Prefs.CodeFontSizeValue)
 	}
 	if sz <= 0 {
 		sz = 13

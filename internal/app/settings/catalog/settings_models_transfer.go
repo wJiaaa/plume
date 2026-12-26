@@ -23,11 +23,7 @@ import (
 )
 
 func (a *view) buildProviderImportDialog(m locales.Messages) {
-	ui.DynamicOn(func() *state.ProviderImportModalState {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		return a.app.Settings.SettingsModels.ImportModal
-	}, func(d *state.ProviderImportModalState) {
+	ui.DynamicOn(a.app.Settings.SettingsModels.WatchImportModal, func(d *state.ProviderImportModalState) {
 		if d == nil {
 			return
 		}
@@ -37,8 +33,7 @@ func (a *view) buildProviderImportDialog(m locales.Messages) {
 
 func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, m locales.Messages) {
 	closeModal := func() {
-		a.app.Settings.SettingsModels.ImportModal = nil
-		a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+		a.app.Settings.SettingsModels.SetImportModal(nil)
 	}
 	selRev := ui.NewSignal(uint64(0))
 	bump := func() { selRev.Set(selRev.Peek() + 1) }

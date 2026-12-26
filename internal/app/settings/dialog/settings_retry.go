@@ -38,19 +38,18 @@ func formatRetryRuleSummary(m locales.Messages, rule llm.RetryRule) string {
 }
 
 func (a *view) updateRetryRule(kind llm.FailureKind, mutate func(*llm.RetryRule)) {
-	pol := a.app.Prefs.ResolvedRetryPolicy()
+	pol := ui.Untrack(a.app.Prefs.ResolvedRetryPolicy)
 	if kind == llm.FailureNetwork {
 		mutate(&pol.Network)
 	} else {
 		mutate(&pol.Upstream)
 	}
 	norm := llm.NormalizeRetryPolicy(pol)
-	a.app.Prefs.RetryPolicy = &norm
+	a.app.Prefs.SetRetryPolicy(&norm)
 	a.app.SavePreferences()
 	if a.host.NotifyPopoutWindows != nil {
 		a.host.NotifyPopoutWindows()
 	}
-	a.app.Signals.Notify(kit.DomainSettings)
 }
 
 func (a *view) retryRuleFor(kind llm.FailureKind) llm.RetryRule {
@@ -72,9 +71,8 @@ func (a *view) buildRetrySettingsSection(m locales.Messages) {
 		{llm.FailureUpstream, icons.ShieldAlert, m.SettingsRetryUpstreamTitle(), m.SettingsRetryUpstreamDetail()},
 	}
 	r := theme.Reader()
-	ss := a.app.SettingsSignals()
 	reducedFn := func() bool {
-		_ = ss.ReduceMotion.Get()
+		_ = a.app.Prefs.ReduceMotionMode()
 		return a.app.WatchReduceMotion()
 	}
 
@@ -101,9 +99,8 @@ func (a *view) buildRetryFaultRow(
 	keyPrefix := "set-retry-" + string(kind)
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	ss := a.app.SettingsSignals()
 	openReader := func() bool {
-		return ss.RetryOpenKind.Get() == kind
+		return a.app.Settings.WatchRetryOpenKind() == kind
 	}
 	hovered := ui.NewSignal(false)
 
@@ -141,12 +138,10 @@ func (a *view) buildRetryFaultRow(
 			OnHover:   func(in bool) { hovered.Set(in) },
 			OnClick: func() {
 				if a.app.Settings.RetryOpenKind == kind {
-					a.app.Settings.RetryOpenKind = ""
+					a.app.Settings.SetRetryOpenKind("")
 				} else {
-					a.app.Settings.RetryOpenKind = kind
+					a.app.Settings.SetRetryOpenKind(kind)
 				}
-				a.app.SyncSettingsSignals()
-				a.app.Signals.Notify(kit.DomainSettings)
 			},
 			Children: func(_ primitive.InteractiveState) {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
@@ -166,7 +161,6 @@ func (a *view) buildRetryFaultRow(
 						ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(inkFaint))
 					})
 					ui.Text(func() string {
-						_ = ss.RetryRev.Get()
 						return formatRetryRuleSummary(m, a.retryRuleFor(kind))
 					}).Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 				})
@@ -194,35 +188,44 @@ func (a *view) buildRetryFaultEditor(m locales.Messages, kind llm.FailureKind, k
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
-	initUnlim, initRetries, initInterval, initMaxWait, initLinear := retryRuleValues(a.retryRuleFor(kind))
+	initRule := ui.Untrack(func() llm.RetryRule { return a.retryRuleFor(kind) })
+	initUnlim, initRetries, initInterval, initMaxWait, initLinear := retryRuleValues(initRule)
 	unlimitedSig := ui.NewSignal(initUnlim)
 	retriesSig := ui.NewSignal(initRetries)
 	intervalSig := ui.NewSignal(float64(initInterval))
 	maxWaitSig := ui.NewSignal(float64(initMaxWait))
 	linearSig := ui.NewSignal(initLinear)
 
-	ss := a.app.SettingsSignals()
+	type retryRuleSnap struct {
+		unlim   bool
+		retries float64
+		iv, mv  int
+		lin     bool
+	}
+	readSnap := func() retryRuleSnap {
+		unlim, rv, iv, mv, lin := retryRuleValues(a.retryRuleFor(kind))
+		return retryRuleSnap{unlim, rv, iv, mv, lin}
+	}
 	firstSync := true
-	ui.Watch(ss.RetryRev.Get, func(_, _ uint64) {
+	ui.Watch(readSnap, func(next, _ retryRuleSnap) {
 		if firstSync {
 			firstSync = false
 			return
 		}
-		unlim, rv, iv, mv, lin := retryRuleValues(a.retryRuleFor(kind))
-		if unlimitedSig.Peek() != unlim {
-			unlimitedSig.Set(unlim)
+		if unlimitedSig.Peek() != next.unlim {
+			unlimitedSig.Set(next.unlim)
 		}
-		if retriesSig.Peek() != rv {
-			retriesSig.Set(rv)
+		if retriesSig.Peek() != next.retries {
+			retriesSig.Set(next.retries)
 		}
-		if intervalSig.Peek() != float64(iv) {
-			intervalSig.Set(float64(iv))
+		if intervalSig.Peek() != float64(next.iv) {
+			intervalSig.Set(float64(next.iv))
 		}
-		if maxWaitSig.Peek() != float64(mv) {
-			maxWaitSig.Set(float64(mv))
+		if maxWaitSig.Peek() != float64(next.mv) {
+			maxWaitSig.Set(float64(next.mv))
 		}
-		if linearSig.Peek() != lin {
-			linearSig.Set(lin)
+		if linearSig.Peek() != next.lin {
+			linearSig.Set(next.lin)
 		}
 	})
 

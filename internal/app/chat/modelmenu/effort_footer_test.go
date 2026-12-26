@@ -52,7 +52,7 @@ func TestModelMenuEffortFooterVisibilityAndDirectStopSelection(t *testing.T) {
 		},
 		ModelIdx: 0,
 	}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	cp := a.EnsurePanes().Primary
 	ps := a.ActivePaneScope()
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
@@ -144,7 +144,7 @@ func TestModelMenuRailedMinimalEffortFooter(t *testing.T) {
 		},
 		ModelIdx: 0,
 	}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	cp := a.EnsurePanes().Primary
 	ps := a.ActivePaneScope()
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
@@ -254,7 +254,7 @@ func TestModelMenuEffortFooterPersistentSevenStops(t *testing.T) {
 		},
 		ModelIdx: 0,
 	}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	cp := a.EnsurePanes().Primary
 	ps := a.ActivePaneScope()
 	p := theme.Compute(true, s.Hex("#339cff"), 0.5)

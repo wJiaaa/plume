@@ -89,15 +89,14 @@ func TestLocaleSwitchWithCodePreviewUpdatesContextMenuWithoutRemount(t *testing.
 	}
 	editorPt := ui.Point{X: panelRect.X + panelRect.W*0.5, Y: panelRect.Y + panelRect.H*0.5}
 	// 打开设置弹窗，确保语言切换时已展开浮层不会被整窗重载冲掉。
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecGeneral
+	h.app.OpenSettings(state.SecGeneral)
 	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 
 	rootBefore := h.viewRuns
 
 	// 关闭设置以便直接右键命中右侧编辑器，先验证中文态菜单，再在弹窗打开状态下切语言。
-	h.app.Settings.SettingsOpen = false
+	h.app.CloseSettings()
 	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 
@@ -120,7 +119,7 @@ func TestLocaleSwitchWithCodePreviewUpdatesContextMenuWithoutRemount(t *testing.
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
 
-	h.app.Settings.SettingsOpen = true
+	h.app.OpenSettings("")
 	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 
@@ -133,7 +132,7 @@ func TestLocaleSwitchWithCodePreviewUpdatesContextMenuWithoutRemount(t *testing.
 		t.Fatalf("设置弹窗切英文后未原地更新文案")
 	}
 
-	h.app.Settings.SettingsOpen = false
+	h.app.CloseSettings()
 	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 	panelRect = h.panelRect()

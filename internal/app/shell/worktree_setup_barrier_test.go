@@ -37,9 +37,9 @@ func TestFirstTurnRespectsWorktreeInitialization(t *testing.T) {
 			h := newHarness(t)
 			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 			autoTitle := false
-			h.app.Prefs.AutoTitle = &autoTitle
+			h.app.Prefs.SetAutoTitle(&autoTitle)
 			h.app.Projects = []project.Project{{ID: "project", Name: "Project", Path: initTempGitRepo(t)}}
-			h.app.Prefs.SelectedProjectID = "project"
+			h.app.Prefs.SetSelectedProjectID("project")
 			exec := &setupTerminal{started: make(chan bgjobs.TerminalRunOptions, 1), exit: make(chan bgjobs.TerminalExitResult, 1)}
 			ext := h.app.RT.Ext
 			script := scripts.ProjectScript{ID: "init", Name: "Setup", Command: "setup", RunOnWorktreeCreate: true, WaitForSetup: tc.wait}

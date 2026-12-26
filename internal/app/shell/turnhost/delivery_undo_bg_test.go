@@ -176,7 +176,7 @@ func TestPersistSessionChatWorkspaceOnTouch(t *testing.T) {
 	a := &state.App{
 		RT:       rt,
 		DataDir:  dataDir,
-		Prefs:    state.Preferences{ChatWorkspaceRoot: chatRoot},
+		Prefs:    state.NewPrefsStore(state.Preferences{ChatWorkspaceRoot: chatRoot}),
 		Sessions: []session.Summary{loose},
 	}
 	sidebarBefore := a.Signals.Signal(kit.DomainSidebar).Peek()

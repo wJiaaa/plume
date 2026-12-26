@@ -12,7 +12,6 @@ import (
 	"plume/internal/app/chat/filelink"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
@@ -87,7 +86,7 @@ func (a *view) optionsForPane(target *state.ChatPane, p theme.Palette, cwd strin
 	if target == nil {
 		return a.optionsForSession(p, cwd, a.app.ActiveSessionID(), msgID, kind)
 	}
-	initTheme := a.themeForKind(p, kind)
+	initTheme := ui.Untrack(func() *markdown.Theme { return a.themeForKind(p, kind) })
 	opts := &markdown.Options{
 		Theme:          func() *markdown.Theme { return initTheme },
 		WrapCode:       a.resolvedMarkdownProfile().Params.CodeWrap,
@@ -101,7 +100,7 @@ func (a *view) optionsForPane(target *state.ChatPane, p theme.Palette, cwd strin
 // optionsForSession 按显式 (cwd, sessionID, msgID, kind) 分配完全独立的 *markdown.Options 与回调绑定，
 // 保证同帧交替渲染多会话时各回调目标 100% 隔离、永不串位。
 func (a *view) optionsForSession(p theme.Palette, cwd, sessionID string, msgID int, kind OptionKind) *markdown.Options {
-	initTheme := a.themeForKind(p, kind)
+	initTheme := ui.Untrack(func() *markdown.Theme { return a.themeForKind(p, kind) })
 	opts := &markdown.Options{
 		Theme:          func() *markdown.Theme { return initTheme },
 		WrapCode:       a.resolvedMarkdownProfile().Params.CodeWrap,
@@ -126,7 +125,6 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 	opts.HardBreaks = true
 	if theme.IsBound() || markdownstyle.IsBound() {
 		opts.Theme = func() *markdown.Theme {
-			_ = a.app.Signals.Watch(kit.DomainSettings)
 			_ = a.watchMarkdownProfile()
 			return a.themeForKind(pal.Get(), kind)
 		}

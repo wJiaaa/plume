@@ -14,7 +14,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/ops"
 	"plume/internal/core/llm/transfer"
@@ -89,7 +88,7 @@ func (a *view) cancelProviderTest(providerID, targetModelID string) {
 	} else {
 		delete(a.app.Settings.SettingsModels.TestingModels, key)
 	}
-	a.app.Signals.Notify(kit.DomainSettings)
+	a.app.Settings.SettingsModels.BumpPageRev()
 }
 
 // clearProviderTestResult 在连接参数变更、清密钥或删除/断开供应商时清理过时的测试状态，并取消进行中的旧探测。
@@ -117,7 +116,7 @@ func (a *view) clearProviderTestResult(providerID string) {
 			delete(a.app.Settings.SettingsModels.ModelTestResults, key)
 		}
 	}
-	a.app.Signals.Notify(kit.DomainSettings)
+	a.app.Settings.SettingsModels.BumpPageRev()
 }
 
 func probeTargetDisplayName(p llm.ProviderConfig, targetModelID string) string {
@@ -200,7 +199,7 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 	store.nextSeq++
 	seq := store.nextSeq
 	store.runs[key] = &providerTestRun{seq: seq, cancel: cancel, startedAt: time.Now(), target: target}
-	a.app.Signals.Notify(kit.DomainSettings)
+	st.BumpPageRev()
 
 	rt := a.app.RT
 	run := func(async bool) {
@@ -231,7 +230,7 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 			}
 			m := locales.In(i18n.Locale())
 			a.app.PushToast(formatProviderTestToast(m, snap.Name, target, res))
-			a.app.Signals.Notify(kit.DomainSettings)
+			a.app.Settings.SettingsModels.BumpPageRev()
 		}
 		if async {
 			// 应用生命周期已取消时不再向 UI 派发退出态取消结果。
@@ -277,7 +276,7 @@ func (a *view) runProviderFetchModels(providerID string) {
 	}
 	st.FetchingProviders[providerID] = true
 	st.FetchError = ""
-	a.app.Signals.Notify(kit.DomainSettings)
+	st.BumpPageRev()
 	snap, client := *p, a.app.ProviderHTTPClient
 	if client == nil {
 		client = http.DefaultClient
@@ -291,13 +290,13 @@ func (a *view) runProviderFetchModels(providerID string) {
 				if a.app.Settings.SettingsModels.SelectedID == providerID {
 					a.app.Settings.SettingsModels.FetchError = res.Error
 				}
-				a.app.Signals.Notify(kit.DomainSettings)
+				a.app.Settings.SettingsModels.BumpPageRev()
 				return
 			}
 			if a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == state.SecModels && a.app.Settings.SettingsModels.SelectedID == providerID {
 				a.app.Settings.SettingsModels.OpenFetchModal(providerID, res.Models)
 			}
-			a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			a.app.Settings.SettingsModels.BumpPageRev()
 		})
 	}()
 }
@@ -365,7 +364,6 @@ func (a *view) openProviderImportPicker() {
 			}
 			if a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == state.SecModels {
 				a.app.Settings.SettingsModels.OpenImportModal(preview)
-				a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 			}
 		})
 	}()
@@ -382,12 +380,13 @@ func (a *view) confirmProviderImport(chosen []llm.ProviderConfig) {
 	}
 	a.app.Providers = providers
 	a.rebuildModels()
-	a.app.Settings.SettingsModels.ImportModal = nil
+	a.app.Settings.SettingsModels.SetImportModal(nil)
 	if cur := a.findDisplayProvider(a.app.Settings.SettingsModels.SelectedID); cur != nil {
 		a.app.Settings.SettingsModels.SyncEditorDraft(cur)
 	} else if len(a.app.Providers) > 0 {
 		a.selectSettingsProvider(a.app.Providers[0].ID)
 	}
+	a.app.Settings.SettingsModels.BumpPageRev()
 	a.app.PushToast(ui.Toast{Title: locales.ProviderTransferImported(len(chosen)), Type: "success"})
 }
 

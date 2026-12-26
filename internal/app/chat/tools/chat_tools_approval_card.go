@@ -253,18 +253,21 @@ func (a *view) buildApprovalCardDetailContent(cp *state.ChatPane, pa *state.Pend
 	c, req := ui.Current(), pa.Req
 	if pa.DiffState != nil {
 		curP := pal.Peek()
-		pa.DiffState.Indicators = a.app.Prefs.DiffIndicators()
-		pa.DiffState.Theme = chatmd.PlumeEditorTheme(a.app, curP, curP.Shell)
-		pa.DiffState.Font = editor.Font{
-			Family: a.app.ResolvedCodeFont(),
-			Size:   max(float32(11.5), a.app.Prefs.CodeFontSizeValue()-1),
-		}
-		pa.DiffState.LineHeight = a.app.Prefs.CodeLineHeightValue()
+		ui.Untrack(func() struct{} {
+			pa.DiffState.Indicators = a.app.Prefs.DiffIndicators()
+			pa.DiffState.Theme = chatmd.PlumeEditorTheme(a.app, curP, curP.Shell)
+			pa.DiffState.Font = editor.Font{
+				Family: a.app.ResolvedCodeFont(),
+				Size:   max(float32(11.5), a.app.Prefs.CodeFontSizeValue()-1),
+			}
+			pa.DiffState.LineHeight = a.app.Prefs.CodeLineHeightValue()
+			return struct{}{}
+		})
 		ds := kit.AcquireDiffState(paneScopedKey(cp, "approval-"+req.ID), pa.DiffState)
 		if theme.IsBound() {
 			// 因为 StaticReader / ThemedBox 作用域内色板静态不可变，所以通过 theme.WatchOn 跳过无效 Watch 避免 StaticEffects。
 			theme.WatchOn(pal, func(cur, _ theme.Palette) {
-				th := chatmd.PlumeEditorTheme(a.app, cur, cur.Shell)
+				th := ui.Untrack(func() *editor.Theme { return chatmd.PlumeEditorTheme(a.app, cur, cur.Shell) })
 				pa.DiffState.Theme, ds.Theme = th, th
 				ds.Refresh()
 			})
@@ -358,7 +361,8 @@ func (a *view) buildApprovalCardDetailContent(cp *state.ChatPane, pa *state.Pend
 		}),
 	).Children(func() {
 		ui.Text(strings.TrimSpace(req.Detail)).Style(
-			s.Width(s.Fill), s.MinWidth(0), s.Font(a.app.ResolvedCodeFont()),
+			s.Width(s.Fill), s.MinWidth(0),
+			s.Dynamic(func() s.Attr { return s.Font(a.app.ResolvedCodeFont()) }),
 			s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(s.Palette.TextMuted),
 		).Selectable()
 	})

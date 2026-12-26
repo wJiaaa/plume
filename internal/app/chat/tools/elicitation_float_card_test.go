@@ -20,7 +20,7 @@ import (
 
 func TestElicitationSharesSingleApprovalFloatSlotAndProbe(t *testing.T) {
 	a := &state.App{CurrentID: "s-elicit-1"}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-elicit-1"
 
@@ -129,7 +129,7 @@ func TestElicitationDeclineAndCancelSettleOnce(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &state.App{CurrentID: "s-elicit-" + tc.name}
-			a.Prefs.ReduceMotion = "on"
+			a.Prefs.SetReduceMotion("on")
 			cp := a.EnsurePanes().Primary
 			cp.SessionID = a.CurrentID
 			var got []mcp.ElicitAnswer

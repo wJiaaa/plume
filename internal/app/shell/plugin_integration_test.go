@@ -96,8 +96,7 @@ func TestAppPluginSurfaceProjectionAndAboutBrandLogo(t *testing.T) {
 	if setstorage.AboutBrandLogoBitmap() == nil {
 		t.Fatal("expected embedded M3 brand logo bitmap to decode cleanly")
 	}
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecAbout
+	h.app.OpenSettings(state.SecAbout)
 	h.app.Signals.Notify()
 	h.settle()
 	for _, want := range []string{"原生 AI 工作台 · MyGo", "版本与更新"} {
@@ -198,7 +197,7 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 	}
 
 	// 全局默认权限入口 SetDefaultPermission 在 Steward 激活期同样保持生效（Steward 不再降级或拦截 bypass，仅把 MaxGrant 钳制为 once）。
-	h.app.Prefs.PermissionMode = string(agent.PermissionAsk)
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionAsk))
 	h.app.MainWindow().Confirms.Bypass = nil
 	h.app.settings.dialog.SetDefaultPermission(agent.PermissionAuto)
 	if got := h.app.Prefs.ResolvedPermissionMode(); got != agent.PermissionAuto {
@@ -304,8 +303,7 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 	})
 
 	// 1. 打开设置并切到「插件」页，验证导航项、列表、二级详情页、面包屑与 Esc 返回、热切换开关及深链直达。
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecPlugins
+	h.app.OpenSettings(state.SecPlugins)
 	h.app.Signals.Notify()
 	h.settle()
 	m := locales.In("zh-Hans")
@@ -356,7 +354,7 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 		t.Fatalf("详情页按 Esc 应先返回插件列表: open=%v texts=%q", h.app.Settings.SettingsOpen, h.tester.Texts())
 	}
 	// 深链 OpenPluginSettings 应直接进入目标插件二级详情页，且点击「返回」或二次 Esc 可退出。
-	h.app.Settings.SettingsOpen = false
+	h.app.CloseSettings()
 	h.app.Signals.Notify()
 	h.settle()
 	setdialog.OpenPluginSettings(&h.app.App, &h.app.settings.dialog, "plume.shell-demo")
@@ -553,8 +551,7 @@ func TestLayeredModalOcclusionForPluginUI(t *testing.T) {
 	t.Cleanup(h.app.pluginUIMgr.Close)
 
 	// 1. 仅打开设置弹窗时，设置页内部 SlotSettings 不应被遮挡，主窗后台 SlotPanel 必须被遮挡。
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecPlugins
+	h.app.OpenSettings(state.SecPlugins)
 	h.app.Signals.Notify()
 	h.settle()
 	if h.app.pluginUIMgr.IsOccludedFor(uischema.SlotSettings) {
@@ -577,7 +574,7 @@ func TestLayeredModalOcclusionForPluginUI(t *testing.T) {
 
 	// 3. 全部关闭后恢复不遮挡。
 	h.app.MainWindow().CloseBypassConfirm()
-	h.app.Settings.SettingsOpen = false
+	h.app.CloseSettings()
 	h.app.Signals.Notify()
 	h.settle()
 	if h.app.pluginUIMgr.IsOccludedFor(uischema.SlotSettings) || h.app.pluginUIMgr.IsOccludedFor(uischema.SlotPanel) {

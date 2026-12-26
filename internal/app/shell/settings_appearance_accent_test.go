@@ -31,8 +31,7 @@ func TestBatch3AccentPresetsAndFonts(t *testing.T) {
 func TestBatch3AppearanceThemeColorPopoverAndSkinReadOnly(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetDark(true)
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecAppearance
+	h.app.OpenSettings(state.SecAppearance)
 	h.settle()
 
 	for _, want := range []string{"深色主题", "配色预设", "背景色", "前景色", "UI 字体", "代码字体"} {
@@ -46,8 +45,8 @@ func TestBatch3AppearanceThemeColorPopoverAndSkinReadOnly(t *testing.T) {
 		t.Fatalf("点击 Moss 预设失败：%v", err)
 	}
 	h.settle()
-	if h.app.Prefs.AccentHexFor(true) != "#3ECF8E" || h.app.Prefs.DarkBackground != "#121614" || h.app.Prefs.DarkForeground != "#E6F2EC" {
-		t.Fatalf("Moss 预设写入不完整：darkAccent=%q bg=%q fg=%q", h.app.Prefs.AccentHexFor(true), h.app.Prefs.DarkBackground, h.app.Prefs.DarkForeground)
+	if h.app.Prefs.AccentHexFor(true) != "#3ECF8E" || h.app.Prefs.DarkBackground() != "#121614" || h.app.Prefs.DarkForeground() != "#E6F2EC" {
+		t.Fatalf("Moss 预设写入不完整：darkAccent=%q bg=%q fg=%q", h.app.Prefs.AccentHexFor(true), h.app.Prefs.DarkBackground(), h.app.Prefs.DarkForeground())
 	}
 
 	// 打开强调色 Popover 取色器后点击设置窗外侧暗幕，必须只关取色器、不能误关设置弹窗！
@@ -102,7 +101,7 @@ func TestBatch3AppearanceThemeColorPopoverAndSkinReadOnly(t *testing.T) {
 	h.settle()
 
 	// 自定义代码字体应同步进入 Markdown 主题。
-	h.app.Prefs.CodeFont = `"JetBrains Mono", ui-monospace, Menlo, monospace`
+	h.app.Prefs.SetCodeFont(`"JetBrains Mono", ui-monospace, Menlo, monospace`)
 	th := chatmd.ReplyMarkdownTheme(&h.app.App, kit.PlumePalette(true, s.Hex("#3ECF8E"), 0.6))
 	if !strings.Contains(th.CodeFont, `"JetBrains Mono"`) || !strings.Contains(th.CodeFont, `"PingFang SC"`) {
 		t.Fatalf("Markdown 主题未同步自定义代码字体与中文回退：%q", th.CodeFont)

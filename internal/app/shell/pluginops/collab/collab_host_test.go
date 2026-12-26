@@ -1129,7 +1129,7 @@ func TestPeerInboxMustAskHumanApproveRefuseRejudge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.Prefs.PermissionMode = string(agent.PermissionBypass)
+	a.Prefs.SetPermissionMode(string(agent.PermissionBypass))
 	a.Sessions = []session.Summary{targetSum}
 
 	sessCtl := sessionctl.New(a)
@@ -1258,7 +1258,7 @@ func TestPeerInboxMustAskHumanApproveRefuseRejudge(t *testing.T) {
 	waitCond("let-rejudge 审批卡入队", func() bool { return findApproval("let-rejudge") != nil })
 	rejudgeDone := make(chan struct{})
 	rt.Dispatch(func() {
-		a.Prefs.PermissionMode = string(agent.PermissionAuto)
+		a.Prefs.SetPermissionMode(string(agent.PermissionAuto))
 		host.RejudgeAllAwaitingOnUI()
 		close(rejudgeDone)
 	})

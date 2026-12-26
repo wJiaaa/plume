@@ -34,7 +34,7 @@ func TestUserBubbleActionsAppearAfterSeqBackfill(t *testing.T) {
 		Views:     map[string]*state.SessionView{sv.Id: sv},
 		RT:        &state.Runtime{},
 	}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	a.EnsurePanes()
 	a.Composer.Panes.Primary.SessionID = sv.Id
 

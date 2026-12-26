@@ -14,15 +14,15 @@ import (
 
 func TestDefaultModelsHostSyncKeepsBatchedDomainVersions(t *testing.T) {
 	app := &state.App{
-		Prefs: state.DefaultPreferences(),
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
 		Models: []state.ComposerModel{
 			{Id: "test/first", Name: "First model"},
 			{Id: "test/second", Name: "Second model"},
 			{Id: "test/final", Name: "Final model"},
 		},
 	}
-	app.Prefs.Model = "test/first"
-	app.Prefs.ReduceMotion = "on"
+	app.Prefs.SetModel("test/first")
+	app.Prefs.SetReduceMotion("on")
 	v := newView(app, &Host{})
 	var c *ui.Context
 	tester := ui.NewTester(func() {
@@ -36,10 +36,8 @@ func TestDefaultModelsHostSyncKeepsBatchedDomainVersions(t *testing.T) {
 		t.Fatal("首帧应展示原默认模型")
 	}
 	c.Post(func() {
-		app.Prefs.Model = "test/second"
-		app.SyncSettingsSignals()
-		app.Prefs.Model = "test/final"
-		app.SyncSettingsSignals()
+		app.Prefs.SetModel("test/second")
+		app.Prefs.SetModel("test/final")
 		app.Signals.Notify(kit.DomainComposer)
 	})
 	tester.Frame()

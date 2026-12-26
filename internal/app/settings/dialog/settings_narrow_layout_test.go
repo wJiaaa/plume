@@ -64,7 +64,7 @@ func newNarrowSettingsApp(t *testing.T) *state.App {
 		},
 	}
 	app.RT = &state.Runtime{Data: &state.DataHub{AlwaysAllow: agent.NewAlwaysAllowStore(dir)}}
-	app.Prefs.ReduceMotion = "on"
+	app.Prefs.SetReduceMotion("on")
 	return app
 }
 
@@ -197,8 +197,8 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 			tester.ClickAt(highItem.Bounds.Center())
 			tester.Advance(150 * time.Millisecond)
 			tester.Frame()
-			if app.Prefs.ThinkingEffort != "high" {
-				t.Fatalf("%dx%d 选择「高」后 ThinkingEffort 应为 high，got=%q", w, h, app.Prefs.ThinkingEffort)
+			if app.Prefs.ThinkingEffort() != "high" {
+				t.Fatalf("%dx%d 选择「高」后 ThinkingEffort 应为 high，got=%q", w, h, app.Prefs.ThinkingEffort())
 			}
 		})
 
@@ -231,8 +231,8 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 			tester.ClickAt(item12.Bounds.Center())
 			tester.Advance(150 * time.Millisecond)
 			tester.Frame()
-			if app.Prefs.UpdateCheckHours == nil || *app.Prefs.UpdateCheckHours != 12 {
-				t.Fatalf("%dx%d 选择「12 小时」后 UpdateCheckHours 应为 12，got=%v", w, h, app.Prefs.UpdateCheckHours)
+			if app.Prefs.UpdateCheckHours() == nil || *app.Prefs.UpdateCheckHours() != 12 {
+				t.Fatalf("%dx%d 选择「12 小时」后 UpdateCheckHours 应为 12，got=%v", w, h, app.Prefs.UpdateCheckHours())
 			}
 		})
 
@@ -342,7 +342,7 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 
 func TestSettingsGeneralCustomThinkingEffortPreservedAndResettable(t *testing.T) {
 	app := newNarrowSettingsApp(t)
-	app.Prefs.ThinkingEffort = "custom-budget"
+	app.Prefs.SetThinkingEffort("custom-budget")
 	tester, dlg := renderSettingsAt(t, app, state.SecGeneral, 760, 640)
 
 	if !tester.HasText("custom-budget") {
@@ -361,8 +361,8 @@ func TestSettingsGeneralCustomThinkingEffortPreservedAndResettable(t *testing.T)
 	tester.ClickAt(defItem.Bounds.Center())
 	tester.Advance(150 * time.Millisecond)
 	tester.Frame()
-	if app.Prefs.ThinkingEffort != "" {
-		t.Fatalf("选择默认项后 ThinkingEffort 应清空，got=%q", app.Prefs.ThinkingEffort)
+	if app.Prefs.ThinkingEffort() != "" {
+		t.Fatalf("选择默认项后 ThinkingEffort 应清空，got=%q", app.Prefs.ThinkingEffort())
 	}
 }
 

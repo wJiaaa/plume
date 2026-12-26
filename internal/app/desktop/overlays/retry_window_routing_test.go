@@ -14,8 +14,8 @@ import (
 )
 
 func TestRetryConfirmationRoutesAndConsumesEscapeInOwningWindow(t *testing.T) {
-	a := &state.App{Prefs: state.DefaultPreferences()}
-	a.Prefs.ReduceMotion = "on"
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a.Prefs.SetReduceMotion("on")
 	var retried string
 	h := &Host{SessionActionsHost: SessionActionsHost{RetryLastTurn: func(sid string) { retried = sid }}}
 	cp := state.NewChatPane("popout:session", state.ModeFull)
@@ -82,8 +82,8 @@ func TestRetryConfirmationRoutesAndConsumesEscapeInOwningWindow(t *testing.T) {
 }
 
 func TestRetryBackdropBlocksInputUntilEscape(t *testing.T) {
-	a := &state.App{Prefs: state.DefaultPreferences()}
-	a.Prefs.ReduceMotion = "on"
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a.Prefs.SetReduceMotion("on")
 	var c *ui.Context
 	clicks := 0
 	tester := ui.NewTesterWith(func() {

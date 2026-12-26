@@ -291,8 +291,8 @@ func TestSidebarFullChromeRowsVerticalCentering(t *testing.T) {
 	}
 	topNav := []string{state.SidebarTopNavHome}
 	shortcuts := []string{state.SidebarShortcutExtensions, testSidebarShortcutScheduled, testSidebarShortcutGallery}
-	a.Prefs.SidebarTopNav = &topNav
-	a.Prefs.SidebarShortcuts = &shortcuts
+	a.Prefs.SetSidebarTopNav(topNav)
+	a.Prefs.SetSidebarShortcuts(shortcuts)
 	sessHost := &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }}
 	slotsHost := fx.pluginSlotsHost()
 	slotsHost.BuildFooterPluginButtons = func(keyPrefix string) {

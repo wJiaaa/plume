@@ -29,7 +29,7 @@ func newComposerTestApp() *state.App {
 
 func TestQueueStripStreamDomainChatDoesNotBreakDragOrRebuild(t *testing.T) {
 	a := newComposerTestApp()
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	sv := &state.SessionView{
 		Id:     "sess-queue-p4",
 		Cancel: func() {},
@@ -79,7 +79,7 @@ func TestQueueStripStreamDomainChatDoesNotBreakDragOrRebuild(t *testing.T) {
 
 func TestAttachmentStripTypingAndStreamZeroRebuild(t *testing.T) {
 	a := newComposerTestApp()
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	cp := a.ActivePane()
 	a.Composer.Attachments = []state.PendingAttachment{
 		{Id: "att-1", Name: "shot-1.png", IsImage: true, MediaPath: "/tmp/shot-1.png"},
@@ -142,7 +142,7 @@ func TestAutocompleteMenuArrowKeysZeroRebuild(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newComposerTestApp()
-			a.Prefs.ReduceMotion = "on"
+			a.Prefs.SetReduceMotion("on")
 			a.Composer.Ac.Open = true
 			a.Composer.Ac.Trigger = state.ComposerTrigger{Kind: tc.kind}
 			a.Composer.Ac.Items = tc.items
@@ -304,7 +304,7 @@ func TestAtAutocompleteFileCachePreservedWithDynamicMentionProvider(t *testing.T
 
 func TestDisabledChildComposerPlaceholderFollowsLiveLocale(t *testing.T) {
 	a := newComposerTestApp()
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	sv := &state.SessionView{Id: "child-ro"}
 	a.Views[sv.Id] = sv
 	cp := &pane.ChatPane{

@@ -59,7 +59,7 @@ func (a *view) stepThinkingEffortForPane(ps *state.PaneScope, cp *state.ChatPane
 		ps.ThinkingSliderVal = float64(nextIdx)
 	}
 	a.chooseThinkingEffortForPane(cp, options[nextIdx].Value)
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings, kit.DomainChat)
+	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 	return true
 }
 
@@ -73,7 +73,6 @@ func (a *view) buildModelMenuEffortFooter(
 ) {
 	modelKeyMemo := ui.NewMemo(func() string {
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSettings)
 		_ = a.app.Signals.Watch(kit.DomainComposer)
 		_ = a.app.Signals.Watch(kit.DomainChat)
 		if !a.paneHasAdjustableThinking(targetPane) {
@@ -87,7 +86,11 @@ func (a *view) buildModelMenuEffortFooter(
 		if modelKey == "" {
 			return
 		}
-		_, options, _ := a.thinkingModelAndOptionsForPane(targetPane)
+		// 外层 modelKeyMemo 已追踪模型与思考选项变更，此处构建体读取显式 Untrack。
+		options := ui.Untrack(func() []kit.ThinkingOption {
+			_, opts, _ := a.thinkingModelAndOptionsForPane(targetPane)
+			return opts
+		})
 		if len(options) <= 1 {
 			return
 		}
@@ -110,7 +113,6 @@ func (a *view) buildModelMenuEffortFooter(
 			Stops:       stops,
 			CurrentIndex: func() int {
 				_ = a.app.Signals.Watch(kit.DomainOverlays)
-				_ = a.app.Signals.Watch(kit.DomainSettings)
 				_ = a.app.Signals.Watch(kit.DomainComposer)
 				_ = a.app.Signals.Watch(kit.DomainChat)
 				startSessID = a.paneSessionID(targetPane)
@@ -134,7 +136,7 @@ func (a *view) buildModelMenuEffortFooter(
 				if a.thinkingEffortForPane(targetPane) != nextEffort {
 					a.chooseThinkingEffortForPane(targetPane, nextEffort)
 				}
-				a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings, kit.DomainChat)
+				a.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 			},
 		})
 	})

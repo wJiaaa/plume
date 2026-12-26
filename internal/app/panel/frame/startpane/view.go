@@ -125,9 +125,19 @@ func Build(st *state.StartPaneState, data ViewData, host Host) {
 					}
 				}, func(k startSectionsKey) {
 					lbl := LabelsFor(k.locale)
-					curData := resolveData(k.locale)
-					filteredQuick := FilterQuickEntries(curData.Quick, curData.PluginItems, k.query)
-					filteredSec := BuildFilteredSections(curData.Sections, host.IsSectionHidden, k.query, lbl)
+					// 上游 keyFn 已完整追踪 DataForLocale 与 host.IsSectionHidden 信号，此处构建体快照读取显式 Untrack。
+					type filteredSnap struct {
+						quick []QuickEntry
+						sec   FilteredResult
+					}
+					snap := ui.Untrack(func() filteredSnap {
+						curData := resolveData(k.locale)
+						return filteredSnap{
+							quick: FilterQuickEntries(curData.Quick, curData.PluginItems, k.query),
+							sec:   BuildFilteredSections(curData.Sections, host.IsSectionHidden, k.query, lbl),
+						}
+					})
+					filteredQuick, filteredSec := snap.quick, snap.sec
 					searching := strings.TrimSpace(k.query) != ""
 
 					for _, sec := range filteredSec.Sections {

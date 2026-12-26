@@ -31,9 +31,9 @@ func seedLongHistoryGroup(t *testing.T, groupName string, dark, reduced bool, ro
 	h, m, call, _, foxID, catID, waitUI := openScriptedBotsGroup(t, groupName+"-引导")
 	h.tester.Resize(1080, 760)
 	if reduced {
-		h.app.Prefs.ReduceMotion = "on"
+		h.app.Prefs.SetReduceMotion("on")
 	} else {
-		h.app.Prefs.ReduceMotion = "off"
+		h.app.Prefs.SetReduceMotion("off")
 	}
 	src := mygo.ThemeLight
 	if dark {
@@ -99,7 +99,7 @@ func measureMainSendCurve(t *testing.T, shotDir string) []smoothFrameSample {
 	t.Helper()
 	h := newHarness(t)
 	h.tester.Resize(1080, 760)
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.notifyAll()
 	h.settle()
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")

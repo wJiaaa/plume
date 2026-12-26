@@ -26,26 +26,28 @@ func (a *view) currentScope() workspace.Scope {
 	return a.scopeForSession(a.app.CurrentID)
 }
 
-// scopeForSession 按指定会话组装工作区读写边界。
+// scopeForSession 按指定会话组装工作区读写边界（纯安全边界查询，不参与视图信号追踪）。
 func (a *view) scopeForSession(sessionID string) workspace.Scope {
-	cwd := a.app.SessionCWD(sessionID)
-	var extra []string
-	p := a.app.ProjectForSession(sessionID)
-	if p != nil {
-		extra = p.ExtraFolders()
-	}
-	isChatWS := p == nil && cwd != "" && a.app.IsChatWorkspacePath(cwd)
-	chatRoot := ""
-	if isChatWS {
-		chatRoot = a.app.ChatWorkspaceRoot()
-	}
-	return workspace.Scope{
-		CWD:               cwd,
-		ExtraRoots:        extra,
-		DataDir:           a.app.DataDir,
-		ChatWorkspace:     isChatWS,
-		ChatWorkspaceRoot: chatRoot,
-	}
+	return ui.Untrack(func() workspace.Scope {
+		cwd := a.app.SessionCWD(sessionID)
+		var extra []string
+		p := a.app.ProjectForSession(sessionID)
+		if p != nil {
+			extra = p.ExtraFolders()
+		}
+		isChatWS := p == nil && cwd != "" && a.app.IsChatWorkspacePath(cwd)
+		chatRoot := ""
+		if isChatWS {
+			chatRoot = a.app.ChatWorkspaceRoot()
+		}
+		return workspace.Scope{
+			CWD:               cwd,
+			ExtraRoots:        extra,
+			DataDir:           a.app.DataDir,
+			ChatWorkspace:     isChatWS,
+			ChatWorkspaceRoot: chatRoot,
+		}
+	})
 }
 
 // effectivePermission 返回结合当前项目 `.plume/config.json` 收紧规则后的实际权限档位。
@@ -132,7 +134,7 @@ func (a *view) setGlobalProjectSortMode(mode string) {
 	default:
 		mode = "created"
 	}
-	a.app.Prefs.ProjectSortMode = mode
+	a.app.Prefs.SetProjectSortMode(mode)
 	a.app.SavePreferences()
 	changedProj := false
 	for i := range a.app.Projects {

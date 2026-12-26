@@ -198,7 +198,7 @@ func (a *view) buildSessionDeleteDialog(win *state.WindowScope) {
 		}
 		hasActiveWT := a.host.Worktree != nil && a.host.Worktree.HasActiveWorktree(sessionID)
 		hasChatWSPath := false
-		if sum, ok := a.app.FindSession(sessionID); ok && sum.ProjectID == "" && a.app.IsChatWorkspacePath(sum.CWD) {
+		if sum, ok := a.app.FindSession(sessionID); ok && sum.ProjectID == "" && ui.Untrack(func() bool { return a.app.IsChatWorkspacePath(sum.CWD) }) {
 			hasChatWSPath = true
 		}
 		width := SessionDeleteDialogW

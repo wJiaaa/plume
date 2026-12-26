@@ -116,7 +116,7 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	projDir := t.TempDir()
 	a := &state.App{
 		DataDir:  t.TempDir(),
-		Prefs:    state.Preferences{PanelWidth: 420},
+		Prefs:    state.NewPrefsStore(state.Preferences{PanelWidth: 420}),
 		Projects: []project.Project{{ID: "p1", Name: "Demo", Path: projDir}},
 		Sessions: []session.Summary{
 			{ID: "s-noproj", Title: "散聊"},
@@ -181,7 +181,7 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	}
 
 	// 2. 新对话 + 已选项目（Session=false, CWD=projDir）：新增展示 Git，其余需会话面板与已改弹窗的换肤工坊仍隐藏。
-	a.Prefs.SelectedProjectID = "p1"
+	a.Prefs.SetSelectedProjectID("p1")
 	a.Signals.Notify(kit.DomainPanel)
 	tester.Frame()
 	for _, shown := range []string{"Git", "终端"} {
@@ -199,7 +199,7 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	}
 
 	// 3. 已有无项目会话（Session=true, CWD=""）：展示终端/后台任务/侧边聊天/子 Agent；Git、项目文件与换肤工坊隐藏。
-	a.Prefs.SelectedProjectID = ""
+	a.Prefs.SetSelectedProjectID("")
 	a.CurrentID = "s-noproj"
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-noproj"})
 	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})

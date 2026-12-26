@@ -42,7 +42,7 @@ func newTurnCtlHarness(t *testing.T) (*state.App, *session.Store, *sessionctl.Co
 		RT:               rt,
 		DataDir:          dir,
 		NewProviderModel: func(state.ComposerModel) agent.Model { return noopModel{} },
-		Prefs:            state.DefaultPreferences(),
+		Prefs:            state.NewPrefsStore(state.DefaultPreferences()),
 		Views:            map[string]*state.SessionView{},
 		History:          []string{""},
 	}
@@ -82,21 +82,21 @@ func TestIndependentTitleModelNeverFallsBackOnMissing(t *testing.T) {
 	longText := "请帮我详细分析一下服务端高并发场景下的连接池泄漏原因与修复方案"
 
 	// 1. 未配置 TitleModel 时跟随主模型。
-	a.Prefs.TitleModel = ""
+	a.Prefs.SetTitleModel("")
 	_, prov, mid, _, ok := tc.ResolveAutoTitleTarget("", longText, mainModel)
 	if !ok || prov != "p" || mid != "main" {
 		t.Fatalf("未配置独立标题模型应跟随主模型，got ok=%v prov=%q mid=%q", ok, prov, mid)
 	}
 
 	// 2. 配置有效轻量模型时优先使用该轻量模型。
-	a.Prefs.TitleModel = "p/fast"
+	a.Prefs.SetTitleModel("p/fast")
 	_, prov, mid, _, ok = tc.ResolveAutoTitleTarget("", longText, mainModel)
 	if !ok || prov != "p" || mid != "fast" {
 		t.Fatalf("配置有效 TitleModel 应选 p/fast，got ok=%v prov=%q mid=%q", ok, prov, mid)
 	}
 
 	// 3. 配置失效/下线模型时必须跳过起标题，绝不回退主模型。
-	a.Prefs.TitleModel = "p/deleted-model"
+	a.Prefs.SetTitleModel("p/deleted-model")
 	mdl, _, _, _, ok := tc.ResolveAutoTitleTarget("", longText, mainModel)
 	if ok || mdl != nil {
 		t.Fatalf("TitleModel 不可用时必须跳过而非回退主模型，got ok=%v mdl=%v", ok, mdl)

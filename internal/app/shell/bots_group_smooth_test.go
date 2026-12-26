@@ -862,7 +862,7 @@ func runGroupSmoothScenario(t *testing.T, scripts, prefixes []string, dark, redu
 	h, m, call, gid, _, _, waitUI := openScriptedBotsGroup(t, "顺滑测试群")
 	h.tester.Resize(1080, 760)
 	if reduced {
-		h.app.Prefs.ReduceMotion = "on"
+		h.app.Prefs.SetReduceMotion("on")
 	}
 	src := mygo.ThemeLight
 	if dark {
