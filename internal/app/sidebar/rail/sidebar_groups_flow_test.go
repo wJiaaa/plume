@@ -1,6 +1,7 @@
 package rail
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -246,6 +247,87 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 	}
 	if _, ok := tester.Find(locales.In("zh-Hans").SidebarGroupLabel("冲刺组")); !ok {
 		t.Fatal("重新开启分组开关后应恢复已有分组「冲刺组」")
+	}
+
+	assertCleanRailSignals(t, tester)
+}
+
+func TestSidebarGroupPagination(t *testing.T) {
+	now := time.Now().UnixMilli()
+	sessions := make([]session.Summary, 0, 12)
+	for i := 1; i <= 12; i++ {
+		sessions = append(sessions, session.Summary{
+			ID:           fmt.Sprintf("grp-pg-%02d", i),
+			Title:        fmt.Sprintf("分组分页会话 %02d", i),
+			GroupID:      "g1",
+			MessageCount: 2,
+			CreatedAt:    now - int64(i)*1000,
+			UpdatedAt:    now - int64(i)*1000,
+		})
+	}
+	a := &state.App{
+		SidebarOpen: true,
+		Prefs:       state.NewPrefsStore(state.DefaultPreferences()),
+		Sessions:    sessions,
+		SessionList: sidebarsess.NewSessionListState(),
+	}
+	a.SessionList.Groups.Items = []session.Group{{ID: "g1", Name: "分页分组"}}
+
+	sessHost := &sidebarsess.Host{
+		HasPendingApprovalForSession: func(string) bool { return false },
+		HasAnyOverlayOpen:            func() bool { return false },
+	}
+	projHost := &sidebarproj.Host{Sessions: sessHost}
+	railHost := &Host{Projects: projHost, Sessions: sessHost}
+
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p.Reduced = true
+	tester := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+			BuildSidebar(a, railHost, 260, 1, 40)
+		})
+	}, 320, 760)
+	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() {
+		tester.SetLocale("")
+		tester.Close()
+	})
+	tester.Frame()
+
+	if !tester.HasText("分组分页会话 05") || tester.HasText("分组分页会话 06") {
+		t.Fatalf("逻辑分组初始应只展示 5 条会话，画面上是 %q", tester.Texts())
+	}
+	moreBtn, ok := tester.Find("展开显示（7）")
+	if !ok {
+		t.Fatalf("缺少「展开显示（7）」，画面上是 %q", tester.Texts())
+	}
+
+	tester.ClickAt(moreBtn.Center())
+	tester.Frame()
+	if !tester.HasText("分组分页会话 10") || tester.HasText("分组分页会话 11") {
+		t.Fatalf("首次展开后应显示 10 条，画面上是 %q", tester.Texts())
+	}
+	more2, ok := tester.Find("展开显示（2）")
+	if !ok || !tester.HasText("收起") {
+		t.Fatalf("中间页应同时显示「展开显示（2）」与「收起」，画面上是 %q", tester.Texts())
+	}
+
+	tester.ClickAt(more2.Center())
+	tester.Frame()
+	if !tester.HasText("分组分页会话 12") || tester.HasText("展开显示") {
+		t.Fatalf("二次展开后应显示全部 12 条且隐藏「展开显示」，画面上是 %q", tester.Texts())
+	}
+	colBtn, ok := tester.AccessByRole(ui.RoleButton, "收起")
+	if !ok {
+		t.Fatal("全部展示后应显示「收起」按钮")
+	}
+
+	tester.ClickAt(colBtn.Bounds.Center())
+	tester.Frame()
+	if tester.HasText("分组分页会话 06") || !tester.HasText("展开显示（7）") {
+		t.Fatalf("点击收起后应回到 5 条并恢复「展开显示（7）」，画面上是 %q", tester.Texts())
 	}
 
 	assertCleanRailSignals(t, tester)

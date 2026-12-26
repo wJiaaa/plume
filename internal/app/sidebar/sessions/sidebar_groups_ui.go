@@ -189,7 +189,12 @@ func (a *view) buildSidebarGroupBlock(
 			display.CollapseDynamic(rowKey+"-children", open, reducedFn, func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(4, 0, 0, 0), s.Gap(2)).Children(func() {
 					if renderTree != nil {
-						renderTree(keyPrefix+"gsess-", func() int { return a.groupShownCount(groupID) })
+						renderTree(keyPrefix+"gsess-", func() int {
+							// 因为外层 groupsMemo 按分组树签名去重，分页条数变化不会改变树签名，
+							// 所以这里必须订阅分组信号，驱动会话树按新上限重算。
+							_ = a.app.SidebarSignals().WatchGroups()
+							return a.groupShownCount(groupID)
+						})
 					}
 					type groupShowMoreKey struct {
 						hidden      int
