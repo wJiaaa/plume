@@ -184,7 +184,7 @@ func (tc *ToolCallEntry) AppendPartialInput(chunk string) (pathJustFound bool) {
 	tc.partialBuf.WriteString(chunk)
 	if tc.Name == "write" {
 		if tc.StreamedPath == "" && tc.partialBuf.Len() <= 4096 {
-			if p := ExtractStreamedJSONString(tc.partialBuf.String(), "path"); p != "" {
+			if p := kit.ExtractStreamedJSONString(tc.partialBuf.String(), "path"); p != "" {
 				tc.StreamedPath, pathJustFound = p, true
 			}
 		}
@@ -284,7 +284,7 @@ func (tc *ToolCallEntry) EnsureParsedArgs() *ParsedToolArgs {
 		if tc.StreamedPath != "" {
 			next.Path = tc.StreamedPath
 		} else if tc.PartialInput != "" {
-			next.Path = ExtractStreamedJSONString(tc.PartialInput, "path")
+			next.Path = kit.ExtractStreamedJSONString(tc.PartialInput, "path")
 		}
 	}
 	switch tc.Name {
@@ -325,9 +325,6 @@ func (tc *ToolCallEntry) Category() string {
 		return ""
 	}
 	return tc.EnsureParsedArgs().Category
-}
-func ExtractStreamedJSONString(partial, key string) string {
-	return kit.ExtractStreamedJSONString(partial, key)
 }
 
 // ContextUsageInfo 描述当前会话最近一次回复的上下文窗口占比、各项 Token 读数与多色分段明细。

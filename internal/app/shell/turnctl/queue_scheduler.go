@@ -78,7 +78,7 @@ func (t *Controller) SendMessage(rawText string, atts []state.PendingAttachment,
 	if q := strings.TrimSpace(quote); q != "" {
 		qs = []state.DraftQuote{{Text: q}}
 	}
-	t.SendMessageWithQuotes(rawText, atts, qs)
+	t.SendMessageToViewWithDelivery(t.App.CurrentView(), true, rawText, atts, qs, commands.DeliveryDefault, false)
 }
 
 // SubmitComposer 统一处理回车与发送按钮：本地内置命令免模型校验，普通消息按可用态放行。
@@ -343,16 +343,6 @@ func (t *Controller) finishAsyncComposerSend(
 	if onAccepted != nil {
 		onAccepted()
 	}
-}
-
-// SendMessageWithQuotes 向当前会话发送带多条引用签与附件的消息。
-func (t *Controller) SendMessageWithQuotes(rawText string, atts []state.PendingAttachment, quotes []state.DraftQuote) {
-	t.SendMessageToView(t.App.CurrentView(), true, rawText, atts, quotes)
-}
-
-// SendMessageToView 向指定会话视图发送消息。
-func (t *Controller) SendMessageToView(view *state.SessionView, allowCreateDraft bool, rawText string, atts []state.PendingAttachment, quotes []state.DraftQuote) {
-	t.SendMessageToViewWithDelivery(view, allowCreateDraft, rawText, atts, quotes, commands.DeliveryDefault, false)
 }
 
 // DeliverBackgroundNotice 将后台任务/监视器/定时唤醒通知压入 DeliveryBus 系统后台通知槽（400ms 聚合、按 sourceID 去重/可撤回），

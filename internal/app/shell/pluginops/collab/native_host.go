@@ -119,16 +119,12 @@ func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
 		}
 		// 重启后成员会话还没载入时延后到下一拍在后台载入历史，避免在响应式构建体里同步写 ViewsRev 触发 OwnedWrites。
 		if a.Views[sid] == nil && h.sessions != nil {
-			if c := ui.Current(); c != nil {
-				sessions := h.sessions
-				c.Post(func() {
-					if a.Views[sid] == nil {
-						sessions.ShowSession(sid)
-					}
-				})
-			} else {
-				h.sessions.ShowSession(sid)
-			}
+			sessions := h.sessions
+			ui.Current().Post(func() {
+				if a.Views[sid] == nil {
+					sessions.ShowSession(sid)
+				}
+			})
 		}
 		chattranscript.BuildSessionTurnTools(a, h.transcript, key, sid, from, to)
 	}

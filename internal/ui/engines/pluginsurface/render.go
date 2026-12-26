@@ -55,7 +55,7 @@ func (st *State) mountScopedSurfaceList(
 // BuildSlot 按原生轻槽位类型挂载全局作用域响应式 Retained 渲染器，并在 SetSurfaces 更新时自动增量更新属性；
 // 返回挂载时刻该槽位是否已有活跃快照，空槽位时不产出任何可见元素。
 func (st *State) BuildSlot(slot uischema.SlotKind) bool {
-	return st.BuildSlotForSession(slot, "")
+	return st.BuildSlotForSessionFiltered(slot, "", nil)
 }
 
 // BuildSlotForSession 按原生轻槽位类型与可选会话作用域挂载响应式 Retained 渲染器，

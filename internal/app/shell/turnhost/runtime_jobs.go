@@ -78,7 +78,7 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 	if strings.TrimSpace(s.DataDir) != "" {
 		scriptStore = corescripts.NewStore(s.DataDir)
 	}
-	termExec := panelterminal.NewTerminalExecutor(s, termHost)
+	termExec := panelterminal.NewExecutor(s, termHost)
 	termExec.SetOnTabExit(func(sessionID, tabID string, _ int) {
 		clearRunningScriptForTab(s, sessionID, tabID)
 	})

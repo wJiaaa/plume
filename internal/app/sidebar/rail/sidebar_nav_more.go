@@ -8,7 +8,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	sidebarext "plume/internal/app/sidebar/extensions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
@@ -410,7 +409,6 @@ func (a *view) prepareNavActivation() {
 }
 
 func (a *view) finishNavActivation(closeCompactDrawer bool) {
-	sidebarext.SyncRailNavState(&a.app.AgentRuntime.SidebarNav)
 	if closeCompactDrawer {
 		if winW := ui.Current().Size().Peek().Width; winW > 0 && winW < kit.CompactWindowWidth {
 			a.app.SetSidebarOpen(false)

@@ -4,7 +4,6 @@ package diagnostics
 import (
 	"os"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -27,11 +26,7 @@ func BuildTasksOverlays(st *statediag.JobsPanelState, host TasksHost) {
 	ic := host.Icons.Resolve()
 	initNow := host.Now
 	if initNow.IsZero() {
-		if c := ui.Current(); c != nil {
-			initNow = c.Now()
-		} else {
-			initNow = time.Now()
-		}
+		initNow = ui.Current().Now()
 	}
 	bridge, _ := acquireTasksBridge(st, initNow)
 	watchExternalRevision(host.Revision, bridge.syncFromState)

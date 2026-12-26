@@ -476,13 +476,12 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 	sessionSig := ui.NewSignal(cleanSID)
 	winActiveInitial := true
 	winHiddenInitial := false
-	if uiCtx := ui.Current(); uiCtx != nil {
-		if rActive := uiCtx.WindowActive(); rActive != nil {
-			winActiveInitial = rActive.Peek()
-		}
-		if rHidden := uiCtx.WindowHidden(); rHidden != nil {
-			winHiddenInitial = rHidden.Peek()
-		}
+	uiCtx := ui.Current()
+	if rActive := uiCtx.WindowActive(); rActive != nil {
+		winActiveInitial = rActive.Peek()
+	}
+	if rHidden := uiCtx.WindowHidden(); rHidden != nil {
+		winHiddenInitial = rHidden.Peek()
 	}
 	winActiveSig := ui.NewSignal(winActiveInitial)
 	winHiddenSig := ui.NewSignal(winHiddenInitial)
@@ -568,13 +567,11 @@ func (c *Controller) syncReusedSurfaceContext(cur *surfaceRecord, spec MountSpec
 	if cur.currentSessionID() != nextSID {
 		cur.storeSessionID(nextSID)
 		// 因为 ensureSurface 运行在视图构建体内，严禁同步写信号，必须经 ui.Current().Post 切出构建期更新。
-		if ctx := ui.Current(); ctx != nil {
-			ctx.Post(func() {
-				if !cur.closed.Load() && cur.sessionID != nil && cur.sessionID.Peek() != nextSID {
-					cur.sessionID.Set(nextSID)
-				}
-			})
-		}
+		ui.Current().Post(func() {
+			if !cur.closed.Load() && cur.sessionID != nil && cur.sessionID.Peek() != nextSID {
+				cur.sessionID.Set(nextSID)
+			}
+		})
 	}
 	nextCtx := bytes.TrimSpace(spec.InitialContext)
 	if !bytes.Equal(cur.currentContextRaw(), nextCtx) {

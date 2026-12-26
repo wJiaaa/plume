@@ -500,10 +500,7 @@ func (a *groupTurnAnchor) applyBubbleArrive(row ui.Element, seq int64, reduced b
 	}
 	a.arrivedSeq = seq
 	delay := !a.skipDelay && (a.pending || a.gliding)
-	mountAt := time.Now()
-	if c := ui.Current(); c != nil {
-		mountAt = c.Now()
-	}
+	mountAt := ui.Current().Now()
 	y0, s0, _ := motion.UserBubbleArriveTransform(0)
 	initAlpha := float32(1)
 	if delay {

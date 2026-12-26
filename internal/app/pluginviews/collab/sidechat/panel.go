@@ -139,22 +139,20 @@ func BuildPanel(v pluginsurface.View, deps Deps) {
 		unsub()
 	})
 
-	// 因为构建期内直接写信号（含宿主 AddChildQuote）会触发 OwnedWrites，所以挂载后经 uiCtx.Post 异步投递并拉取权威状态。
-	if uiCtx := ui.Current(); uiCtx != nil {
-		uiCtx.Post(func() {
-			if !ctrl.mounted {
-				return
+	// 因为构建期内直接写信号（含宿主 AddChildQuote）会触发 OwnedWrites，所以挂载后经 ui.Current().Post 异步投递并拉取权威状态。
+	ui.Current().Post(func() {
+		if !ctrl.mounted {
+			return
+		}
+		if hasInitQuote && deps.AddChildQuote != nil {
+			if initDraft.Quote != "" {
+				targetSID := firstNonEmpty(initDraft.SessionID, initDraft.SideID, initChildID)
+				ctrl.applyStructuredQuote(targetSID, initDraft.QuoteID, initDraft.Quote, firstNonEmpty(initDraft.FromLabel, initDraft.From))
 			}
-			if hasInitQuote && deps.AddChildQuote != nil {
-				if initDraft.Quote != "" {
-					targetSID := firstNonEmpty(initDraft.SessionID, initDraft.SideID, initChildID)
-					ctrl.applyStructuredQuote(targetSID, initDraft.QuoteID, initDraft.Quote, firstNonEmpty(initDraft.FromLabel, initDraft.From))
-				}
-				ctrl.applyPendingQuotes(initChildID, initPendingQuotes)
-			}
-			ctrl.fetchInitialState()
-		})
-	}
+			ctrl.applyPendingQuotes(initChildID, initPendingQuotes)
+		}
+		ctrl.fetchInitialState()
+	})
 
 	ctrl.buildRoot()
 }

@@ -105,11 +105,6 @@ func (a *App) GlobalProjectSnapshot() project.GlobalSnapshot {
 	return prefs.GlobalProjectSnapshot(a.Prefs.Snapshot())
 }
 
-// ApplyProjectRetryPolicy 将项目级重试策略覆写片段深合并至全局重试策略并做合法性归一化。
-func ApplyProjectRetryPolicy(base llm.RetryPolicy, ov *project.RetryPolicyConfig) llm.RetryPolicy {
-	return prefs.ApplyProjectRetryPolicy(base, ov)
-}
-
 // ExpectAsyncDispatch 委托至 UI 派发子句柄，声明生产异步 UI 生命周期。
 func (r *Runtime) ExpectAsyncDispatch() {
 	if u := r.ensureUI(); u != nil {

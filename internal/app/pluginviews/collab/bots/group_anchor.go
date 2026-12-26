@@ -483,9 +483,7 @@ func (t *timeline) buildAnchoredTurn(anchorSegID uint64, anc *groupTurnAnchor, m
 					return
 				}
 				anc.setTurnContentH(anchorSegID, h)
-				if ctx := ui.Current(); ctx != nil {
-					anc.syncGlide(ctx.Now())
-				}
+				anc.syncGlide(ui.Current().Now())
 			})
 			inner.Children(func() {
 				ui.For(turnIDs, func(id uint64) uint64 { return id }, t.buildTimelineSegByID)
@@ -506,9 +504,7 @@ func (t *timeline) watchFollow(seqs *ui.Memo[[]int64], anc *groupTurnAnchor) {
 		}
 		return [3]float32{st.Y(), st.MaxY(), b}
 	}, func(cur, _ [3]float32) {
-		if ctx := ui.Current(); ctx != nil {
-			anc.syncGlide(ctx.Now())
-		}
+		anc.syncGlide(ui.Current().Now())
 		atEnd := cur[0] >= cur[1]-followSlack
 		if t.returning {
 			if !atEnd && cur[2] != 0 {

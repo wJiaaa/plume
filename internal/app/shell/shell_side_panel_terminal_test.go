@@ -18,6 +18,7 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 )
 
@@ -360,7 +361,7 @@ func TestSidePanelResizeAndNarrowWindow(t *testing.T) {
 			saved, err := state.LoadPreferences(h.app.DataDir)
 			return err == nil && saved.PanelWidth == want
 		}) {
-			raw, _ := os.ReadFile(state.PreferencesPath(h.app.DataDir))
+			raw, _ := os.ReadFile(stateprefs.PreferencesPath(h.app.DataDir))
 			t.Fatalf("落盘面板宽度应为 %v，文件是 %s", want, raw)
 		}
 	}

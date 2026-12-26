@@ -13,6 +13,7 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/prompt"
@@ -390,7 +391,7 @@ func resolveTurnProjectConfigForInputs(
 		baseFn := rt.RetryPolicy
 		ov := retryOverride
 		retrySource = func() llm.RetryPolicy {
-			return state.ApplyProjectRetryPolicy(baseFn(), ov)
+			return stateprefs.ApplyProjectRetryPolicy(baseFn(), ov)
 		}
 	}
 	return approval.ResolvePermission(in), promptCfg, retrySource

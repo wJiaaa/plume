@@ -276,10 +276,7 @@ func buildTurnStatus(key string, isWaiting func() bool, runningText func() strin
 		if ghostEl.Valid() {
 			ghostEl.Repaint()
 		}
-		startAt := time.Now()
-		if cur := ui.Current(); cur != nil {
-			startAt = cur.Now()
-		}
+		startAt := ui.Current().Now()
 		loop := ui.OnFrame(func(f ui.Frame) bool {
 			if ui.Untrack(readReduced) {
 				reset()

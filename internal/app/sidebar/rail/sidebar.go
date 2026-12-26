@@ -7,7 +7,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	sidebarext "plume/internal/app/sidebar/extensions"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
@@ -67,7 +66,6 @@ func (a *view) newChatRow() {
 			a.app.SessionList.Shortcuts.ExitAllEditModes()
 			a.app.LeavePluginRailPage()
 			a.app.AgentRuntime.LeaveExtensions()
-			sidebarext.SyncRailNavState(&a.app.AgentRuntime.SidebarNav)
 			a.openLooseNewChat()
 			if winW := c.Size().Peek().Width; winW > 0 && winW < kit.CompactWindowWidth {
 				a.app.SetSidebarOpen(false)

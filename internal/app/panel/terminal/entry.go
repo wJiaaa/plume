@@ -211,11 +211,6 @@ func ResolveTerminalFileLink(a *state.App, h *Host, tabID int, raw string) (stri
 	return newView(a, h).resolveTerminalFileLinkState(h.tab(tabID), raw)
 }
 
-// NewTerminalExecutor 创建实现 bgjobs.TerminalExecutor 纯 Go 契约的会话终端执行器。
-func NewTerminalExecutor(a *state.App, h *Host) *Executor {
-	return NewExecutor(a, h)
-}
-
 // InspectContext 返回指定终端标签页的只读上下文摘要（工作目录、标题与运行态）。
 func InspectContext(h *Host, tabID int) (cwd, title, status string, ok bool) {
 	st := h.tab(tabID)

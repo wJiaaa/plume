@@ -334,16 +334,7 @@ func commandMenuItemsEqual(a, b []overlay.CommandMenuItem) bool {
 		return false
 	}
 	for i := range a {
-		if a[i].Key != b[i].Key || a[i].Prefix != b[i].Prefix || a[i].Name != b[i].Name ||
-			a[i].Title != b[i].Title || a[i].Description != b[i].Description || a[i].Source != b[i].Source ||
-			a[i].Icon != b[i].Icon || a[i].AvatarKey != b[i].AvatarKey ||
-			(a[i].RenderAvatar == nil) != (b[i].RenderAvatar == nil) {
-			return false
-		}
-		if (a[i].IconColor == nil) != (b[i].IconColor == nil) {
-			return false
-		}
-		if a[i].IconColor != nil && ui.Untrack(a[i].IconColor) != ui.Untrack(b[i].IconColor) {
+		if !a[i].Equal(b[i]) {
 			return false
 		}
 	}

@@ -312,9 +312,7 @@ var (
 	NewPrefsStore                  = stateprefs.NewStore
 	NormalizeSidebarWidth          = stateprefs.NormalizeSidebarWidth
 	NormalizePanelWidth            = stateprefs.NormalizePanelWidth
-	PreferencesPath                = stateprefs.PreferencesPath
 	LoadPreferences                = stateprefs.LoadPreferences
-	WritePreferences               = stateprefs.WritePreferences
 	SanitizeFontStack              = stateprefs.SanitizeFontStack
 	WithHanFallback                = stateprefs.WithHanFallback
 	SplitFontStack                 = stateprefs.SplitFontStack

@@ -71,9 +71,7 @@ func BuildDeliveryCard(a *state.App, h *Host, view *state.SessionView, turnKey s
 				entry.CWD = cwd
 				entry.PreviewDiffDoc = nil
 				if h != nil && h.SyncDeliveryReviewSummary != nil && len(entry.Summary.Files) > 0 {
-					if cur := ui.Current(); cur != nil {
-						cur.Post(func() { hydrateRestoredReviewPanels(a, h, cacheKey, entry) })
-					}
+					ui.Current().Post(func() { hydrateRestoredReviewPanels(a, h, cacheKey, entry) })
 				}
 			}
 		}

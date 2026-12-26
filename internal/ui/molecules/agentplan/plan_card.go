@@ -156,12 +156,8 @@ func Card(opts Options) ui.Element {
 		if !next.open || next.stepID == "" || next.idx < 3 {
 			return
 		}
-		if c := ui.Current(); c != nil {
-			targetIdx := next.idx
-			c.Post(func() { autoScrollActive(targetIdx) })
-		} else {
-			autoScrollActive(next.idx)
-		}
+		targetIdx := next.idx
+		ui.Current().Post(func() { autoScrollActive(targetIdx) })
 	})
 
 	shellBgFn := func(cur theme.Palette) s.Color { return cur.Shell }

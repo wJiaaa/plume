@@ -239,13 +239,11 @@ func (a *view) styleRequestCard(card ui.Element, cp *state.ChatPane, maxWidth fl
 			cp.InlineRequestHandle = card
 			if cp.PendingFocusInlineRequest {
 				cp.PendingFocusInlineRequest = false
-				if ctx := ui.Current(); ctx != nil {
-					ctx.Post(func() {
-						if card.Valid() {
-							card.Focus(ui.FocusOptions{FocusVisible: true})
-						}
-					})
-				}
+				ui.Current().Post(func() {
+					if card.Valid() {
+						card.Focus(ui.FocusOptions{FocusVisible: true})
+					}
+				})
 			}
 			ui.OnCleanup(func() {
 				if cp.InlineRequestHandle == card {

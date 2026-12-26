@@ -453,7 +453,7 @@ func TestStewardHidesChoicesPromptUIAndSend(t *testing.T) {
 	h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{ID: sPrompt.ID, Steward: "plume.steward-demo"}))
 	h.app.sessions.OpenSession(sPrompt.ID)
 	h.applyUntil("加载代管会话", func() bool { return h.app.Views[sPrompt.ID] != nil && !h.app.Views[sPrompt.ID].Loading })
-	h.app.turns.SendMessageToView(h.app.Views[sPrompt.ID], false, "帮我看看状态", nil, nil)
+	h.app.turns.SendMessageToViewWithDelivery(h.app.Views[sPrompt.ID], false, "帮我看看状态", nil, nil, commands.DeliveryDefault, false)
 	h.applyUntil("等待代管轮次完成", func() bool {
 		capModel.mu.Lock()
 		n := len(capModel.systems)

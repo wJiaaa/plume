@@ -81,14 +81,12 @@ func BuildSettings(v pluginsurface.View, deps Deps) {
 		unsub()
 	})
 
-	// 挂载后经 uiCtx.Post 发起初始配置加载，避免视图构建期内同步写信号触发 OwnedWrites。
-	if uiCtx := ui.Current(); uiCtx != nil {
-		uiCtx.Post(func() {
-			if ctrl.mounted {
-				ctrl.loadSettings()
-			}
-		})
-	}
+	// 挂载后经 ui.Current().Post 发起初始配置加载，避免视图构建期内同步写信号触发 OwnedWrites。
+	ui.Current().Post(func() {
+		if ctrl.mounted {
+			ctrl.loadSettings()
+		}
+	})
 	ctrl.buildRoot()
 }
 

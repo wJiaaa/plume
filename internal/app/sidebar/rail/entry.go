@@ -7,7 +7,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	sidebarext "plume/internal/app/sidebar/extensions"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	railmeters "plume/internal/app/sidebar/rail/meters"
 	sidebarsess "plume/internal/app/sidebar/sessions"
@@ -292,7 +291,6 @@ func (a *view) buildTopToolbarControlsForPage(showSidebarToggle bool, pageToolba
 	stepNav := func(delta int) {
 		a.app.LeavePluginRailPage()
 		a.app.AgentRuntime.LeaveExtensions()
-		sidebarext.SyncRailNavState(&a.app.AgentRuntime.SidebarNav)
 		if a.host.StepHistory != nil {
 			a.host.StepHistory(delta)
 		}

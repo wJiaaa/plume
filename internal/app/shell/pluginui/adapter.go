@@ -120,7 +120,15 @@ func (a *ExternalUIAdapter) buildHTMLSurface(desc SurfaceDescriptor, width, fixe
 	mgr, r := a.cfg.Manager, theme.Reader()
 	mgr.SyncTheme()
 	if theme.IsBound() {
-		theme.WatchOn(r, func(next, _ theme.Palette) { mgr.SyncTheme() })
+		firstThemeSync := true
+		theme.WatchOn(r, func(_, _ theme.Palette) {
+			// 首帧已由上方 SyncTheme 完成初始化，跳过 WatchOn 首次同步触发以避免重复构建 CSS 与哈希。
+			if firstThemeSync {
+				firstThemeSync = false
+				return
+			}
+			mgr.SyncTheme()
+		})
 	}
 	title, ver := firstNonEmptyStr(desc.Title, desc.DisplayName, desc.PluginID), ui.NewSignal(mgr.UIVersion())
 	ui.OnCleanup(mgr.watchUI(ui.Current(), func() { ver.Set(mgr.UIVersion()) }))

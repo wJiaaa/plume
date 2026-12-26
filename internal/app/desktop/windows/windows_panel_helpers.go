@@ -159,9 +159,7 @@ func (a *view) buildPanelWindowExtras(pw *PanelPopoutWindow) {
 	if a == nil || pw == nil || a.host.BuildPluginPanelOverlays == nil {
 		return
 	}
-	if c := ui.Current(); c != nil {
-		pw.EnsureScope(a.app).BindContext(c)
-	}
+	pw.EnsureScope(a.app).BindContext(ui.Current())
 	a.host.BuildPluginPanelOverlays()
 }
 

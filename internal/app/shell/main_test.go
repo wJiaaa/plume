@@ -20,6 +20,7 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/state"
+	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -659,7 +660,7 @@ func TestProviderModelChoice(t *testing.T) {
 	// 偏好按顺序写盘。
 	var lastRaw []byte
 	if !waitCondition(5*time.Second, 10*time.Millisecond, func() bool {
-		raw, _ := os.ReadFile(state.PreferencesPath(h.app.DataDir))
+		raw, _ := os.ReadFile(stateprefs.PreferencesPath(h.app.DataDir))
 		lastRaw = raw
 		var saved state.Preferences
 		return json.Unmarshal(raw, &saved) == nil && saved.Model == "magpie/company/a"

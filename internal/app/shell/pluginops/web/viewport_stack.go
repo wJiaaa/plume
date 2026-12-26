@@ -49,11 +49,9 @@ func (h *Host) watchMainModalBackdrop(popout bool) ui.Reader[bool] {
 		return nil
 	}
 	ver := ui.NewSignal(mgr.UIVersion())
-	if c := ui.Current(); c != nil {
-		ui.OnCleanup(mgr.WatchUI(c, func() {
-			ver.Set(mgr.UIVersion())
-		}))
-	}
+	ui.OnCleanup(mgr.WatchUI(ui.Current(), func() {
+		ver.Set(mgr.UIVersion())
+	}))
 	return ui.NewMemo(func() bool {
 		_ = ver.Get()
 		return mgr.HasModalBackdrop()
@@ -293,11 +291,9 @@ func BuildBrowserPersistentWebViewStack(
 	mgr := svc.BrowserManager()
 	revSig := ui.NewSignal[uint64](0)
 	if bctrl != nil {
-		if c := ui.Current(); c != nil {
-			ui.OnCleanup(bctrl.notifier.Watch(c, func() {
-				revSig.Set(revSig.Peek() + 1)
-			}))
-		}
+		ui.OnCleanup(bctrl.notifier.Watch(ui.Current(), func() {
+			revSig.Set(revSig.Peek() + 1)
+		}))
 	}
 
 	// ZIndex(1) 实底挡板：位于后台 WebView（ZIndex 0）之上、激活 WebView（ZIndex 2）之下；

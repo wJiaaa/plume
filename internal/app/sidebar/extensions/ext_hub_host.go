@@ -37,45 +37,17 @@ type RailNavHost struct {
 	OnSelectPage    func(page stateext.SidebarPage)
 }
 
-type railNavSignals struct {
-	nav  *stateext.SidebarNavState
-	page *ui.Signal[stateext.SidebarPage]
-	rev  *ui.Signal[uint64]
-}
-
-var railNavBridge stateBridge[*stateext.SidebarNavState, *railNavSignals]
-
-func (r *railNavSignals) sync() {
-	if r == nil || r.nav == nil {
-		return
-	}
-	r.page.Set(r.nav.Page())
-	r.rev.Update(func(v uint64) uint64 { return v + 1 })
-}
-
-// SyncRailNavState 在外部宿主直接修改 SidebarNavState 后同步驱动已挂载的活动栏导航按钮。
-func SyncRailNavState(nav *stateext.SidebarNavState) {
-	if nav != nil {
-		railNavBridge.forEach(nav, func(sig *railNavSignals) { sig.sync() })
-	}
-}
-
 // BuildRailNavItems 在 48px 左侧活动栏主区域渲染「对话」与「插件市场」切换按钮，供 sidebar/rail 一行挂载。
 func BuildRailNavItems(nav *stateext.SidebarNavState, host RailNavHost) {
 	if nav == nil {
 		return
 	}
 	r := theme.Reader()
-	sig := railNavBridge.acquire(nav, func() *railNavSignals {
-		return &railNavSignals{nav: nav, page: ui.NewSignal(nav.Page()), rev: ui.NewSignal[uint64](0)}
-	})
-	extmarket.WatchExternalRevision(host.Revision, sig.sync)
 	ic := host.Icons.Resolve()
 	chatLabel := locales.SidebarPageChats
 	extLabel := locales.SidebarNavMarketplace
 	selectPage := func(next stateext.SidebarPage) {
 		nav.SwitchTo(next)
-		sig.sync()
 		if host.OnSelectPage != nil {
 			host.OnSelectPage(next)
 		}
@@ -87,16 +59,21 @@ func BuildRailNavItems(nav *stateext.SidebarNavState, host RailNavHost) {
 		return false
 	}
 	readBadge := func() int {
-		_ = sig.rev.Get()
+		if host.Revision != nil {
+			_ = host.Revision.Get()
+		}
 		if host.ExtensionsBadge != nil {
 			return host.ExtensionsBadge()
 		}
 		return 0
 	}
 	isPageActive := func(target stateext.SidebarPage) func() bool {
-		return extmarket.OnRev(sig.rev, func() bool {
-			return !isSettingsOpen() && sig.page.Get() == target
-		})
+		return func() bool {
+			if host.Revision != nil {
+				_ = host.Revision.Get()
+			}
+			return !isSettingsOpen() && nav.WatchPage() == target
+		}
 	}
 	action.IconButton(action.IconSpec{
 		Key:              "rail-nav-chats",

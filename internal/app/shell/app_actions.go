@@ -26,11 +26,11 @@ func (a *app) watchMainModalState() deskbridge.MainModalState {
 }
 
 func (a *app) hasModalBackdropOpen() bool {
-	return a.mainModalState().HasBackdrop()
+	return deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge)
 }
 
 func (a *app) watchModalBackdropOpen() bool {
-	return a.watchMainModalState().HasBackdrop()
+	return deskbridge.WatchMainModalState(&a.App, &a.desktop.bridge).HasBackdrop()
 }
 
 func (a *app) openFilePreview(path string) {

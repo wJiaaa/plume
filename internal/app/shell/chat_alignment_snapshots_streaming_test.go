@@ -20,6 +20,7 @@ import (
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -292,7 +293,7 @@ func TestChatReadOnlyShellStreamArgsAndRunningThinkingProgress(t *testing.T) {
 	}
 
 	partial := `{"path":"src/new_file.go","content":"package main\nfunc a() {}\nfunc b() {}\n`
-	if got := state.ExtractStreamedJSONString(partial, "path"); got != "src/new_file.go" {
+	if got := kit.ExtractStreamedJSONString(partial, "path"); got != "src/new_file.go" {
 		t.Fatalf("流式路径提取失败：got=%q", got)
 	}
 	if got := chattools.CountStreamedContentLines(partial); got != 4 {

@@ -89,20 +89,18 @@ func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, items []st
 			getGen, startGen = readReleaseGen[0], readReleaseGen[0]()
 		}
 		listEl.ScrollToEnd()
-		if c := ui.Current(); c != nil {
-			c.Post(func() {
-				canScroll := (getGen == nil || getGen() == startGen) &&
-					vp.ListEl == listEl &&
-					vp.PendingJumpMsgID == 0 &&
-					vp.PendingAnchorKey == "" &&
-					!vp.Returning &&
-					vp.HoldUntil.IsZero() &&
-					(vp.ScrollState == nil || !vp.ScrollState.Scrolling())
-				if canScroll {
-					listEl.ScrollToEnd()
-				}
-			})
-		}
+		ui.Current().Post(func() {
+			canScroll := (getGen == nil || getGen() == startGen) &&
+				vp.ListEl == listEl &&
+				vp.PendingJumpMsgID == 0 &&
+				vp.PendingAnchorKey == "" &&
+				!vp.Returning &&
+				vp.HoldUntil.IsZero() &&
+				(vp.ScrollState == nil || !vp.ScrollState.Scrolling())
+			if canScroll {
+				listEl.ScrollToEnd()
+			}
+		})
 	}
 }
 func syncTranscriptWindowTrim(

@@ -137,11 +137,7 @@ func (a *view) runCommandInTerminal(raw string) {
 }
 
 func (a *view) startTerminal(st *TabState) {
-	a.startTerminalWithEnv(st, nil)
-}
-
-func (a *view) startTerminalWithEnv(st *TabState, extraEnv map[string]string) {
-	a.startTerminalWithEnvAndExit(st, extraEnv, nil)
+	a.startTerminalWithEnvAndExit(st, nil, nil)
 }
 
 func (a *view) startTerminalWithEnvAndExit(st *TabState, extraEnv map[string]string, onExit func(code int)) {

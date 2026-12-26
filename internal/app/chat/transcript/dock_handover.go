@@ -308,9 +308,7 @@ func (a *view) bindChatPaneDock(
 		if cur.owns {
 			if firstWidthSync {
 				if _, changed := envState.SyncStageWidthQuiet(cur.w); changed {
-					if curCtx := ui.Current(); curCtx != nil {
-						curCtx.Post(envState.Touch)
-					}
+					ui.Current().Post(envState.Touch)
 				}
 			} else {
 				envState.SyncStageWidth(cur.w)

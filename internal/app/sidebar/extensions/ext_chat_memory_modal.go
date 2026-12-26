@@ -5,7 +5,6 @@ package extensions
 import (
 	"fmt"
 	"strings"
-	"sync"
 	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
@@ -34,53 +33,6 @@ type MemoryModalHost struct {
 	Icons      Icons
 	OnOpenPath func(path string) error
 	OnCopyText func(text string)
-}
-
-type bridgeKey[K comparable] struct {
-	ctx *ui.Context
-	key K
-}
-
-type stateBridge[K comparable, V any] struct {
-	m sync.Map // map[bridgeKey[K]]*bridgeEntry[V]（零互斥锁，按 ui.Context 与状态指针隔离）
-}
-
-type bridgeEntry[V any] struct {
-	val  V
-	refs int
-}
-
-func (b *stateBridge[K, V]) acquire(key K, initFn func() V) V {
-	bk := bridgeKey[K]{ctx: ui.Current(), key: key}
-	var ent *bridgeEntry[V]
-	if raw, ok := b.m.Load(bk); ok {
-		ent = raw.(*bridgeEntry[V])
-	} else {
-		cand := &bridgeEntry[V]{val: initFn()}
-		actual, _ := b.m.LoadOrStore(bk, cand)
-		ent = actual.(*bridgeEntry[V])
-	}
-	ent.refs++
-	ui.OnCleanup(func() {
-		ent.refs--
-		if ent.refs <= 0 {
-			b.m.CompareAndDelete(bk, ent)
-		}
-	})
-	return ent.val
-}
-
-func (b *stateBridge[K, V]) forEach(key K, fn func(V)) {
-	var list []V
-	b.m.Range(func(k, v any) bool {
-		if k.(bridgeKey[K]).key == key {
-			list = append(list, v.(*bridgeEntry[V]).val)
-		}
-		return true
-	})
-	for _, v := range list {
-		fn(v)
-	}
 }
 
 func onMemoryRev[T any](watchRev func() uint64, read func() T) func() T {

@@ -59,9 +59,7 @@ func markStaticSettled(settled *ui.Signal[bool]) {
 		return
 	}
 	// 通过 Post 异步写回，避免在构建体内直接写外部信号或挂无依赖 StaticEffect。
-	if c := ui.Current(); c != nil {
-		c.Post(func() { settled.Set(true) })
-	}
+	ui.Current().Post(func() { settled.Set(true) })
 }
 
 // SessionMarkdownOptions 返回 BuildSessionMarkdown 用的 Markdown 选项：与主对话回复（或用户气泡）同一套，

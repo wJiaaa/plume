@@ -16,6 +16,7 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -128,7 +129,7 @@ func TestSidebarSectionsCollapseAndHoverActions(t *testing.T) {
 		saved, err := state.LoadPreferences(h.app.DataDir)
 		return err == nil && slices.Contains(saved.CollapsedSections, state.SectionKeyRecent)
 	}) {
-		raw, _ := os.ReadFile(state.PreferencesPath(h.app.DataDir))
+		raw, _ := os.ReadFile(stateprefs.PreferencesPath(h.app.DataDir))
 		t.Fatalf("折叠状态应持久化，文件是 %s", raw)
 	}
 	if err := h.tester.Click("聊天"); err != nil {

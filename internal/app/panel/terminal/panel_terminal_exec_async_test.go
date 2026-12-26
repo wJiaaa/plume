@@ -66,7 +66,7 @@ func TestExecutorAsyncUpdateQueueNoDeadlockStopTabAndExitCallback(t *testing.T) 
 		globalExitCh <- exitEvent{sid: sessionID, tabID: tabID, code: exitCode}
 	})
 
-	// 1. 模拟在 UI 主线程回调内同步调用 RunFromUIWithExit、RevealTab、Reveal、CloseByTag、CloseByTagOnUI 与 StopTab：
+	// 1. 模拟在 UI 主线程回调内同步调用 RunFromUIWithExit、RevealTab、Reveal、CloseByTag、CloseByTagImmediate 与 StopTab：
 	// 在 uiQueue 尚未被消费（同线程）时必须全部零阻塞返回！
 	doneMain := make(chan struct{})
 	var tab1ID, tab2ID, tab3ID string
@@ -133,8 +133,8 @@ func TestExecutorAsyncUpdateQueueNoDeadlockStopTabAndExitCallback(t *testing.T) 
 
 		// 主线程直接调 CloseByTag（模拟 OnSessionArchived 在 UI 主线程直调）：绝不死锁！
 		exec.CloseByTag("s1", "stop-on-archive")
-		// CloseByTagOnUI 同样零阻塞安全幂等。
-		exec.CloseByTagOnUI("s1", "stop-on-archive")
+		// CloseByTagImmediate 同样零阻塞安全幂等。
+		exec.CloseByTagImmediate("s1", "stop-on-archive")
 	}()
 
 	select {

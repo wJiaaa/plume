@@ -510,8 +510,5 @@ func resolveInitTime(override time.Time) time.Time {
 	if !override.IsZero() {
 		return override
 	}
-	if c := ui.Current(); c != nil {
-		return c.Now()
-	}
-	return time.Now()
+	return ui.Current().Now()
 }

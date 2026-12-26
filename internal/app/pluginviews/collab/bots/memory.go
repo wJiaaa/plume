@@ -367,13 +367,11 @@ func (m *memorySection) buildEditor(r ui.Reader[theme.Palette], key string) {
 				m.commit()
 			}
 		})
-		if c := ui.Current(); c != nil {
-			c.Post(func() {
-				if !m.disposed && area.Valid() {
-					area.Focus()
-				}
-			})
-		}
+		ui.Current().Post(func() {
+			if !m.disposed && area.Valid() {
+				area.Focus()
+			}
+		})
 	})
 }
 

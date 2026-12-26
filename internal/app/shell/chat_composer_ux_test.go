@@ -426,7 +426,7 @@ func TestSideChatOriginPersistsAndRendersDedicatedBadge(t *testing.T) {
 			release:   releaseFirstStep,
 		}
 	}
-	h.app.turns.SendMessageToView(view, false, "先做第一件事", nil, nil)
+	h.app.turns.SendMessageToViewWithDelivery(view, false, "先做第一件事", nil, nil, commands.DeliveryDefault, false)
 	select {
 	case <-enteredFirstStep:
 	case <-time.After(3 * time.Second):

@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
+	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -492,7 +493,7 @@ func TestSendNowInterruptInjectsPrevAndRedirectContext(t *testing.T) {
 	mdl := &sendNowInterruptCaptureModel{step1Started: make(chan struct{})}
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return mdl }
 
-	h.app.turns.SendMessageToView(view, false, "先做旧任务", nil, nil)
+	h.app.turns.SendMessageToViewWithDelivery(view, false, "先做旧任务", nil, nil, commands.DeliveryDefault, false)
 	<-mdl.step1Started
 	// 运行中先排队一条「稍后发送」消息，再通过「现在就发」主动打断当前半截轮次。
 	h.app.turns.EnqueueToView(view, "立刻改成新方案", nil)

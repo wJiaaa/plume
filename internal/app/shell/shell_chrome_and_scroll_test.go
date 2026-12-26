@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 )
 
@@ -26,7 +27,7 @@ func TestSidebarResize(t *testing.T) {
 			saved, err := state.LoadPreferences(h.app.DataDir)
 			return err == nil && saved.SidebarWidth == want
 		}) {
-			raw, _ := os.ReadFile(state.PreferencesPath(h.app.DataDir))
+			raw, _ := os.ReadFile(stateprefs.PreferencesPath(h.app.DataDir))
 			t.Fatalf("落盘侧栏宽度应为 %v，文件是 %s", want, raw)
 		}
 	}

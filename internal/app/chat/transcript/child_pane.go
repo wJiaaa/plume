@@ -424,9 +424,7 @@ func (cp *ChildPane) syncClaim(a *state.App, entry *childPaneEntry, paneID strin
 		oldRelease()
 	}
 	// 非对话页底部的全局审批条按认领挑选要显示的审批，认领变了要让它重挑，免得同一条审批在窗格里和底部各出现一次。
-	if c := ui.Current(); c != nil {
-		c.Post(func() { a.BumpApprovals() })
-	}
+	ui.Current().Post(func() { a.BumpApprovals() })
 }
 
 // Build 以 pane.ModeChild 模式渲染子会话完整聊天区（含可选头部插槽、消息流、输入框上方插槽、拖放与富文本输入）。
@@ -459,16 +457,12 @@ func (cp *ChildPane) Build(a *state.App, opts ChildPaneOptions) {
 	}
 	if sid := opts.SessionID; sid != "" && a.Views[sid] == nil && cp.host != nil && cp.host.EnsureSessionLoaded != nil {
 		loadFn := cp.host.EnsureSessionLoaded
-		if c := ui.Current(); c != nil {
-			// 因为 ShowSession 会创建视图并通知对话域信号，所以放到下一拍执行，避免构建体内同步写信号。
-			c.Post(func() {
-				if a.Views[sid] == nil {
-					loadFn(sid)
-				}
-			})
-		} else {
-			loadFn(sid)
-		}
+		// 因为 ShowSession 会创建视图并通知对话域信号，所以放到下一拍执行，避免构建体内同步写信号。
+		ui.Current().Post(func() {
+			if a.Views[sid] == nil {
+				loadFn(sid)
+			}
+		})
 	}
 	chatPane.Composer.PlaceholderOverride = opts.Placeholder
 	chatPane.Child = pane.ChildHooks{
@@ -491,11 +485,7 @@ func (cp *ChildPane) Build(a *state.App, opts ChildPaneOptions) {
 		} else if diff := chatPane.StageWSig.Peek() - opts.Width; diff > 0.5 || diff < -0.5 {
 			chatPane.StageW = opts.Width
 			w := opts.Width
-			if c := ui.Current(); c != nil {
-				c.Post(func() { chatPane.SetStageW(w) })
-			} else {
-				chatPane.SetStageW(w)
-			}
+			ui.Current().Post(func() { chatPane.SetStageW(w) })
 		}
 	}
 	canWrite := !opts.ReadOnly && !opts.ComposerDisabled

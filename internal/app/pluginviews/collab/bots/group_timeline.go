@@ -101,9 +101,7 @@ func (t *timeline) build() {
 					firstListH = false
 					return
 				}
-				if ctx := ui.Current(); ctx != nil {
-					anc.syncGlide(ctx.Now())
-				}
+				anc.syncGlide(ui.Current().Now())
 			})
 		})
 		isTurnLive := func() bool { return c.readRunning() || c.activeSpeakerID(t.p.deps) != 0 }
@@ -122,9 +120,7 @@ func (t *timeline) build() {
 			return isTurnLive()
 		}, func(live, _ bool) {
 			if !live && anc.seq > 0 && anc.minHeight.Peek() <= 0.5 {
-				if ctx := ui.Current(); ctx != nil {
-					anc.syncGlide(ctx.Now())
-				}
+				anc.syncGlide(ui.Current().Now())
 			}
 		})
 		layout.AttachNativeListPhysics("bots-tl-"+c.gid, listWrap, listEl.Element, t.scroll, layout.NativeScrollOptions{
@@ -614,9 +610,7 @@ func (t *timeline) buildReplySeg(segID uint64) {
 		}
 		return hs.Get() || !t.follow.Get() || reduced()
 	}
-	if ctx := ui.Current(); ctx != nil {
-		ctx.Post(func() { syncHeightSettled(ui.Untrack(readHeightSettled)) })
-	}
+	ui.Current().Post(func() { syncHeightSettled(ui.Untrack(readHeightSettled)) })
 	ui.Watch(readHeightSettled, func(ok, _ bool) { syncHeightSettled(ok) })
 }
 

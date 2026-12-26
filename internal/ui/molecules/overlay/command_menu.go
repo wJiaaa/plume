@@ -184,22 +184,23 @@ type commandMenuRow struct {
 	item   CommandMenuItem
 }
 
-func (a commandMenuRow) Equal(b commandMenuRow) bool {
-	if a.rowKey != b.rowKey || a.idx != b.idx {
+// Equal 按内容语义逐字段比对两条命令菜单候选项（IconColor 经 Untrack 采样，避免 Memo 建立多余订阅）。
+func (a CommandMenuItem) Equal(b CommandMenuItem) bool {
+	if a.Key != b.Key || a.Prefix != b.Prefix || a.Name != b.Name ||
+		a.Title != b.Title || a.Description != b.Description || a.Source != b.Source ||
+		a.Icon != b.Icon || a.AvatarKey != b.AvatarKey ||
+		(a.RenderAvatar == nil) != (b.RenderAvatar == nil) ||
+		(a.IconColor == nil) != (b.IconColor == nil) {
 		return false
 	}
-	x, y := a.item, b.item
-	if x.Key != y.Key || x.Prefix != y.Prefix || x.Name != y.Name ||
-		x.Title != y.Title || x.Description != y.Description || x.Source != y.Source ||
-		x.Icon != y.Icon || x.AvatarKey != y.AvatarKey ||
-		(x.RenderAvatar == nil) != (y.RenderAvatar == nil) ||
-		(x.IconColor == nil) != (y.IconColor == nil) {
-		return false
-	}
-	if x.IconColor != nil && ui.Untrack(x.IconColor) != ui.Untrack(y.IconColor) {
+	if a.IconColor != nil && ui.Untrack(a.IconColor) != ui.Untrack(b.IconColor) {
 		return false
 	}
 	return true
+}
+
+func (a commandMenuRow) Equal(b commandMenuRow) bool {
+	return a.rowKey == b.rowKey && a.idx == b.idx && a.item.Equal(b.item)
 }
 
 func commandMenuRowsEqual(a, b []commandMenuRow) bool {

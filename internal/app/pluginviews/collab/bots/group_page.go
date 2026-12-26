@@ -26,13 +26,11 @@ const (
 func (p *pageCtrl) buildGroup(id string) {
 	ws := p.ws
 	c := ws.conv(id)
-	if cur := ui.Current(); cur != nil {
-		cur.Post(func() {
-			if !p.disposed {
-				ws.refreshConv(c)
-			}
-		})
-	}
+	ui.Current().Post(func() {
+		if !p.disposed {
+			ws.refreshConv(c)
+		}
+	})
 	if !p.deps.HostedHeader {
 		p.buildGroupHeader(id, false)
 	}
@@ -329,9 +327,7 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 					if cur.settled != nil && cur.settled.Peek() {
 						cur.settled.Set(false)
 					}
-					if ctx := ui.Current(); ctx != nil {
-						ctx.Post(func() { cur.primed.Set(true) })
-					}
+					ui.Current().Post(func() { cur.primed.Set(true) })
 				}
 			}
 		})
@@ -341,9 +337,7 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 			if !hasMsg || !cur.displayStarted || cur.seenStream || cur.primed == nil || cur.primed.Peek() {
 				return
 			}
-			if ctx := ui.Current(); ctx != nil {
-				ctx.Post(func() { cur.primed.Set(true) })
-			}
+			ui.Current().Post(func() { cur.primed.Set(true) })
 		})
 		if entry.settled != nil {
 			ui.Watch(entry.settled.Get, func(settled, prev bool) {

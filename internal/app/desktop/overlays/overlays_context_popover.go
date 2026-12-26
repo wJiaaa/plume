@@ -101,11 +101,7 @@ func (a *view) buildContextPopoverFor(win *state.WindowScope, ps *state.PaneScop
 		if win.AnchorPaneID == ps.PaneID {
 			win.ClearAnchorPane()
 		}
-		if cur := ui.Current(); cur != nil {
-			cur.Post(func() { ps.SetContextOpen(false) })
-		} else {
-			ps.SetContextOpen(false)
-		}
+		ui.Current().Post(func() { ps.SetContextOpen(false) })
 		return
 	}
 	c := ui.Current()
