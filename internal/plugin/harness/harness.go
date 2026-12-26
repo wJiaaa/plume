@@ -25,7 +25,7 @@ const DefaultHarnessID = "plume.default-harness"
 
 const defaultMaxSteps = guard.DefaultMaxSteps
 
-// DefaultHarness 封装内置默认 LLM 推理循环、8 段提示词冻结与上下文压缩/超长恢复能力。
+// DefaultHarness 封装内置默认 LLM 推理循环、S0–S3 确定性分层编译、Persona 首句冻结与上下文压缩/超长恢复能力。
 // 它是轻量级无状态调度壳，跨轮状态均收敛在注入的 *agent.Kernel 中。
 type DefaultHarness struct {
 	kernel *agent.Kernel
@@ -346,6 +346,12 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 		if stepAccepted {
 			lastReqAt = time.Now()
 			overflow.Reset()
+			k.RecordAcceptedPrefix(agent.AcceptedPrefixSnapshot{
+				SessionID:      req.SessionID,
+				Version:        prepared.State.Version,
+				SystemSegments: opts.System,
+				DirectTools:    opts.Tools,
+			})
 			// Step 9 受理推进：仅在模型成功受理本步请求后才更新记忆 LastPromptedAt，预览/编译/失败重试绝不污染。
 			if lc := k.TurnLifecycle(); lc.OnStepAccepted != nil {
 				lc.OnStepAccepted(req.SessionID, req.Scope.CWD, prepared.State.Identity.StepID, prepared.PromptedMemoryIDs)

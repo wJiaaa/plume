@@ -1,5 +1,5 @@
-// context_manifest.go 定义「实际请求上下文清单」只读快照（ContextManifestSnapshot）及构造器，
-// 汇总人格/角色来源、四类只读原因、S0–S3/H1–H2 分段 Token 占用、直曝/延迟工具数、裁剪提示与最近一次缓存失效归因。
+// context_manifest.go 定义「实际请求上下文清单」只读快照（ContextManifestSnapshot）、
+// 已受理主对话前缀快照（AcceptedPrefixSnapshot）及对应构造与深拷贝辅助。
 package agent
 
 import (
@@ -185,4 +185,62 @@ func estimateHistorySlice(msgs []llm.Message) (tokens, chars int) {
 		}
 	}
 	return tokens, chars
+}
+
+// AcceptedPrefixSnapshot 保存指定会话最近一次被模型真实受理的主对话编译前缀与直曝工具定义，
+// 供 L1 热缓存分叉压缩严格按字节复用系统段与工具表，避免工具或前缀分歧导致 Prompt Cache 失效。
+type AcceptedPrefixSnapshot struct {
+	SessionID      string
+	Version        ContextVersion
+	SystemSegments []llm.SystemSegment
+	DirectTools    []llm.ToolDefinition
+}
+
+func cloneAcceptedPrefixSnapshot(snap AcceptedPrefixSnapshot) AcceptedPrefixSnapshot {
+	snap.SystemSegments = slices.Clone(snap.SystemSegments)
+	snap.DirectTools = cloneToolDefinitions(snap.DirectTools)
+	return snap
+}
+
+func cloneToolDefinitions(defs []llm.ToolDefinition) []llm.ToolDefinition {
+	if len(defs) == 0 {
+		return nil
+	}
+	out := make([]llm.ToolDefinition, len(defs))
+	for i, d := range defs {
+		out[i] = llm.ToolDefinition{
+			Name:        d.Name,
+			Description: d.Description,
+			InputSchema: cloneSchemaMap(d.InputSchema),
+		}
+	}
+	return out
+}
+
+func cloneSchemaMap(src map[string]any) map[string]any {
+	if src == nil {
+		return nil
+	}
+	out := make(map[string]any, len(src))
+	for k, v := range src {
+		out[k] = cloneSchemaValue(v)
+	}
+	return out
+}
+
+func cloneSchemaValue(v any) any {
+	switch tv := v.(type) {
+	case map[string]any:
+		return cloneSchemaMap(tv)
+	case []string:
+		return slices.Clone(tv)
+	case []any:
+		out := make([]any, len(tv))
+		for i := range tv {
+			out[i] = cloneSchemaValue(tv[i])
+		}
+		return out
+	default:
+		return v
+	}
 }

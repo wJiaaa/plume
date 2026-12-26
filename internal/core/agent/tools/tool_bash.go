@@ -39,17 +39,17 @@ func (bashTool) Meta() prompt.ToolMeta {
 func (bashTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "bash",
-		Description: "在当前工作目录执行 shell 命令（受当前权限模式与沙箱约束）。优先使用专用工具 read/ls/grep/glob；未传 timeout 时满 120s 自动转后台，传 timeout 硬杀上限 600s；可传 run_in_background=true 立即后台运行；如需离开沙箱传 escalate=true 并说明 reason。",
+		Description: "Execute a shell command in the current working directory (subject to host permission and sandbox policies). Prefer read/ls/grep/glob for file inspection. Moves to background after 120s when timeout is omitted (explicit timeout hard-kills up to 600s); pass run_in_background=true to start asynchronously; pass escalate=true with reason if unsandboxed execution is required.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"command":           map[string]any{"type": "string", "description": "要执行的 shell 命令"},
-				"description":       map[string]any{"type": "string", "description": "一句话说明这条命令要做什么"},
-				"timeout":           map[string]any{"type": "integer", "description": "硬杀超时毫秒数（上限 600000；不传则满 120000ms 自动转后台）"},
-				"timeout_sec":       map[string]any{"type": "integer", "description": "硬杀超时秒数（兼容别名，上限 600）"},
-				"run_in_background": map[string]any{"type": "boolean", "description": "立即放到后台执行并返回 job_id"},
-				"escalate":          map[string]any{"type": "boolean", "description": "是否申请离开沙箱运行（必须人工批准）"},
-				"reason":            map[string]any{"type": "string", "description": "申请提权的理由"},
+				"command":           map[string]any{"type": "string", "description": "Shell command to execute"},
+				"description":       map[string]any{"type": "string", "description": "One-sentence summary of what this command does"},
+				"timeout":           map[string]any{"type": "integer", "description": "Hard-kill timeout in milliseconds (max 600000; omits to background after 120000ms)"},
+				"timeout_sec":       map[string]any{"type": "integer", "description": "Hard-kill timeout in seconds (alias, max 600)"},
+				"run_in_background": map[string]any{"type": "boolean", "description": "Start immediately in the background and return a job_id"},
+				"escalate":          map[string]any{"type": "boolean", "description": "Request unsandboxed execution (always requires explicit human approval)"},
+				"reason":            map[string]any{"type": "string", "description": "Reason for requesting escalation"},
 			},
 			"required": []string{"command"},
 		},

@@ -3,6 +3,7 @@ package turnhost
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -458,15 +459,19 @@ func copyTextToClipboard(s *state.App, text string) {
 
 const maxMemoryPreviewBytes = marketops.MaxMemoryPreviewBytes
 
-// OpenMemoryFilePreview 从磁盘只读加载记忆文件并在预览弹窗展示（含最后进入提示词时间）。
+// OpenMemoryFilePreview 从磁盘只读加载记忆文件并在预览弹窗展示（含最后进入提示词时间，绝不触发写盘或推进 LastPromptedAt）。
 func OpenMemoryFilePreview(s *state.App, path, title string) {
 	if s == nil || strings.TrimSpace(path) == "" {
 		return
 	}
 	ref := memory.MemoryFileRef{Path: path}
 	if b := s.RT.Ext.ExtBundle; b != nil && b.Memory != nil {
-		if snap, err := b.Memory.SnapshotForSession(s.CurrentID, s.CurrentSessionCWD()); err == nil {
-			for _, f := range snap.Files {
+		// 使用纯只读 BuildThinIndex 查询文件元数据，避免预览动作写入 LastPromptedAt 或创建冻结快照副作用。
+		if idxRes, err := b.Memory.BuildThinIndex(context.Background(), memory.ThinIndexOptions{
+			SessionID:  s.CurrentID,
+			ProjectCWD: s.CurrentSessionCWD(),
+		}); err == nil {
+			for _, f := range idxRes.Files {
 				if filepath.Clean(f.Path) == filepath.Clean(path) {
 					ref = f
 					break

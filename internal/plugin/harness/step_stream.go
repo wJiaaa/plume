@@ -489,5 +489,5 @@ func continuePromptText(custom string) string {
 	if s := strings.TrimSpace(custom); s != "" {
 		return s
 	}
-	return "请接着刚才中断的地方继续回答，不要重复已经写过的内容。"
+	return "Continue from where your previous response was interrupted without repeating content you already wrote."
 }

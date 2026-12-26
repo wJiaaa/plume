@@ -37,12 +37,12 @@ func (lsTool) Meta() prompt.ToolMeta {
 func (lsTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "ls",
-		Description: "列出目录中的子目录与文件（默认隐藏以 . 开头项，传 all=true 显示；自动识别指向目录的符号链接并附文件大小；支持 scratch://）。",
+		Description: "List files and subdirectories in a directory (hides dot-entries unless all=true; resolves directory symlinks and shows file sizes; supports scratch:// and registered scheme:// URIs).",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path": map[string]any{"type": "string", "description": "目录路径或 scratch:// 路径（默认当前工作目录）"},
-				"all":  map[string]any{"type": "boolean", "description": "是否显示隐藏文件（默认 false）"},
+				"path": map[string]any{"type": "string", "description": "Directory path or scheme:// URI (defaults to current working directory)"},
+				"all":  map[string]any{"type": "boolean", "description": "Include hidden dot-entries (default false)"},
 			},
 		},
 	}

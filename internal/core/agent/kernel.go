@@ -46,19 +46,21 @@ type Kernel struct {
 	requestGate      *SerialRequestGate
 	roleResolver     func(sessionID string) *RoleBinding
 	manifests        map[string]ContextManifestSnapshot
+	acceptedPrefixes map[string]AcceptedPrefixSnapshot
 	nativeActions    *workflow.NativeActionRegistry
 }
 
 // NewKernel 构造代理微内核实例并挂载会话库与工具/钩子注册表（两者均可为 nil，供轻量无盘单测使用）。
 func NewKernel(store *session.Store, registry *Registry) *Kernel {
 	return &Kernel{
-		store:         store,
-		registry:      registry,
-		deliveryBus:   delivery.NewBus(),
-		repWatch:      map[string]*guard.RepetitionWatch{},
-		requestGate:   NewSerialRequestGate(store),
-		manifests:     map[string]ContextManifestSnapshot{},
-		nativeActions: workflow.NewNativeActionRegistry(),
+		store:            store,
+		registry:         registry,
+		deliveryBus:      delivery.NewBus(),
+		repWatch:         map[string]*guard.RepetitionWatch{},
+		requestGate:      NewSerialRequestGate(store),
+		manifests:        map[string]ContextManifestSnapshot{},
+		acceptedPrefixes: map[string]AcceptedPrefixSnapshot{},
+		nativeActions:    workflow.NewNativeActionRegistry(),
 	}
 }
 
@@ -147,6 +149,16 @@ func (k *Kernel) SetScratchManager(mgr *scratch.Manager) {
 		})
 	}
 	k.resources = router
+}
+
+// ScratchManager 返回当前挂载的会话临时目录管理器（未挂载时为 nil）。
+func (k *Kernel) ScratchManager() *scratch.Manager {
+	if k == nil {
+		return nil
+	}
+	k.alwaysMu.Lock()
+	defer k.alwaysMu.Unlock()
+	return k.scratchMgr
 }
 
 // ArtifactStore 返回当前会话临时目录管理器对应的产物存储。
@@ -339,6 +351,7 @@ func (k *Kernel) ForgetSession(sessionID string) {
 	k.alwaysMu.Lock()
 	delete(k.repWatch, sessionID)
 	delete(k.manifests, sessionID)
+	delete(k.acceptedPrefixes, sessionID)
 	bus, tracker, gate := k.deliveryBus, k.spendTrack, k.requestGate
 	k.alwaysMu.Unlock()
 	if bus != nil {
@@ -400,6 +413,44 @@ func (k *Kernel) ContextManifest(sessionID string) (ContextManifestSnapshot, boo
 	return cloneContextManifestSnapshot(snap), true
 }
 
+// RecordAcceptedPrefix 保存指定会话最近一次经模型受理的编译系统段与直曝工具表，供 L1 热缓存分叉压缩逐字节复用。
+func (k *Kernel) RecordAcceptedPrefix(snap AcceptedPrefixSnapshot) {
+	if k == nil || strings.TrimSpace(snap.SessionID) == "" {
+		return
+	}
+	cp := cloneAcceptedPrefixSnapshot(snap)
+	k.alwaysMu.Lock()
+	if k.acceptedPrefixes == nil {
+		k.acceptedPrefixes = map[string]AcceptedPrefixSnapshot{}
+	}
+	k.acceptedPrefixes[cp.SessionID] = cp
+	k.alwaysMu.Unlock()
+}
+
+// AcceptedPrefix 返回指定会话最近一次经模型受理的前缀快照副本（不存在时返回 false）。
+func (k *Kernel) AcceptedPrefix(sessionID string) (AcceptedPrefixSnapshot, bool) {
+	if k == nil || strings.TrimSpace(sessionID) == "" {
+		return AcceptedPrefixSnapshot{}, false
+	}
+	k.alwaysMu.Lock()
+	snap, ok := k.acceptedPrefixes[sessionID]
+	k.alwaysMu.Unlock()
+	if !ok {
+		return AcceptedPrefixSnapshot{}, false
+	}
+	return cloneAcceptedPrefixSnapshot(snap), true
+}
+
+// InvalidateAcceptedPrefix 清除指定会话缓存的已受理前缀快照，在隐私撤销或策略收紧后强制 L1 分叉重新完整编译。
+func (k *Kernel) InvalidateAcceptedPrefix(sessionID string) {
+	if k == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	k.alwaysMu.Lock()
+	delete(k.acceptedPrefixes, sessionID)
+	k.alwaysMu.Unlock()
+}
+
 // NativeActions 返回微内核持有的受控原生动作白名单与点击期复核注册表。
 func (k *Kernel) NativeActions() *workflow.NativeActionRegistry {
 	if k == nil {
@@ -446,7 +497,7 @@ func (k *Kernel) RevokeSessionPrivacy(ctx context.Context, sessionID string, too
 	if k == nil || k.store == nil {
 		return nil
 	}
-	return k.RequestGate().WithInvalidationLock(sessionID, func() (ContextVersion, error) {
+	err := k.RequestGate().WithInvalidationLock(sessionID, func() (ContextVersion, error) {
 		if err := k.store.RevokeContextPrivacy(ctx, sessionID, toolUseIDs, maskNote); err != nil {
 			return ContextVersion{}, err
 		}
@@ -461,6 +512,10 @@ func (k *Kernel) RevokeSessionPrivacy(ctx context.Context, sessionID string, too
 			RevocationGen:   rec.State.RevocationGen,
 		}, nil
 	})
+	if err == nil {
+		k.InvalidateAcceptedPrefix(sessionID)
+	}
+	return err
 }
 
 // TightenSessionPolicy 在 RequestGate 写锁保护下原子收紧会话策略并递增世代，同时标记外部引擎待重置。
@@ -468,7 +523,7 @@ func (k *Kernel) TightenSessionPolicy(ctx context.Context, sessionID string) err
 	if k == nil || k.store == nil {
 		return nil
 	}
-	return k.RequestGate().WithInvalidationLock(sessionID, func() (ContextVersion, error) {
+	err := k.RequestGate().WithInvalidationLock(sessionID, func() (ContextVersion, error) {
 		st, err := k.store.BumpContextPolicy(ctx, sessionID, true)
 		if err != nil {
 			return ContextVersion{}, err
@@ -480,6 +535,10 @@ func (k *Kernel) TightenSessionPolicy(ctx context.Context, sessionID string) err
 			RevocationGen:   st.RevocationGen,
 		}, nil
 	})
+	if err == nil {
+		k.InvalidateAcceptedPrefix(sessionID)
+	}
+	return err
 }
 
 // SpendTracker 返回线程安全的会话级缓存前缀与扩展账本列追踪器。

@@ -1,4 +1,4 @@
-// tools_date.go 实现 4 组确定性工具排序、冻结工具表尾部追加合并以及消息流 <env> 日期外置注入。
+// tools_date.go 实现 4 组确定性工具排序以及消息流 <env> 日期外置注入。
 package prompt
 
 import (
@@ -9,29 +9,6 @@ import (
 
 	"plume/internal/core/llm"
 )
-
-// MergeTools 保留冻结工具表中仍存活工具的原始顺序（更新为最新定义），新增工具严格追加到末尾以保护前缀缓存。
-func MergeTools(frozen, current []llm.ToolDefinition) []llm.ToolDefinition {
-	byName := make(map[string]llm.ToolDefinition, len(current))
-	for _, t := range current {
-		byName[t.Name] = t
-	}
-	out := make([]llm.ToolDefinition, 0, len(current))
-	seen := make(map[string]bool, len(current))
-	for _, old := range frozen {
-		if latest, ok := byName[old.Name]; ok && !seen[old.Name] {
-			out = append(out, latest)
-			seen[old.Name] = true
-		}
-	}
-	for _, cur := range current {
-		if !seen[cur.Name] {
-			out = append(out, cur)
-			seen[cur.Name] = true
-		}
-	}
-	return out
-}
 
 // SortTools 按确定性 4 组顺序排列工具定义：内置带 Kind -> 内置无 Kind -> 第三方非 MCP -> MCP。
 func SortTools(defs []llm.ToolDefinition, metas map[string]ToolMeta) []llm.ToolDefinition {
@@ -133,7 +110,7 @@ func WithEnvironmentDate(messages []llm.Message, now time.Time) []llm.Message {
 		lastDate = date
 		out = append(out, llm.Message{
 			Role:      llm.RoleUser,
-			Content:   []llm.Content{{Type: "text", Text: fmt.Sprintf("<env>\n今天是 %s。这是环境信息，不是用户的请求。\n</env>", date)}},
+			Content:   []llm.Content{{Type: "text", Text: fmt.Sprintf("<env>\nToday is %s. This is environment metadata, not a user request.\n</env>", date)}},
 			Timestamp: m.Timestamp,
 			Synthetic: true,
 		})

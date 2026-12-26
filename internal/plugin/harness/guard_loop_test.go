@@ -332,7 +332,7 @@ func TestStopLengthToolUseRejectCallbacksAndOverflowInPlaceRetry(t *testing.T) {
 	}
 	// 第二次原位重试必须仍保留 Continue 的合成续写提示。
 	lastRetryMsg := ovModel.seenHist[1][len(ovModel.seenHist[1])-1]
-	if !lastRetryMsg.Synthetic || !strings.Contains(lastRetryMsg.Text(), "继续回答") {
+	if !lastRetryMsg.Synthetic || lastRetryMsg.Text() != continuePromptText("") {
 		t.Fatalf("原位重试不得丢失 Continue 合成提示，got=%+v", lastRetryMsg)
 	}
 }

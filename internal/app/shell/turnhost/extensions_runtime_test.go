@@ -622,3 +622,34 @@ func TestCopyTextToClipboardOutsideWindowFallsBackWithoutPanic(t *testing.T) {
 		t.Fatalf("窗外调用 copyTextToClipboard 应回退 Host.WriteClipboardText，got=%q", copied)
 	}
 }
+
+func TestOpenMemoryFilePreviewDoesNotMutateLastPromptedAt(t *testing.T) {
+	dataDir := t.TempDir()
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	s := &state.App{RT: rt, DataDir: dataDir, CurrentID: "sess-mem-preview"}
+	InitExtensionsRuntime(s, nil, nil)
+	defer CloseExtensionsRuntime(s)
+
+	memStore := s.RT.Ext.ExtBundle.Memory
+	if _, err := memStore.AddUserEntry("Prefer concise commits."); err != nil {
+		t.Fatalf("AddUserEntry failed: %v", err)
+	}
+	beforeEntries, err := memStore.ListUserEntries()
+	if err != nil || len(beforeEntries) != 1 || beforeEntries[0].LastPromptedAt != 0 {
+		t.Fatalf("unexpected initial user memory entries: entries=%+v err=%v", beforeEntries, err)
+	}
+
+	OpenMemoryFilePreview(s, memStore.UserMemoryFilePath(), "用户记忆")
+	if !s.AgentRuntime.MemoryPreview.Open {
+		t.Fatal("OpenMemoryFilePreview must open preview modal")
+	}
+
+	afterEntries, err := memStore.ListUserEntries()
+	if err != nil || len(afterEntries) != 1 {
+		t.Fatalf("ListUserEntries failed after preview: entries=%+v err=%v", afterEntries, err)
+	}
+	if afterEntries[0].LastPromptedAt != 0 {
+		t.Fatalf("只读打开记忆预览弹窗绝不得写盘推进 LastPromptedAt，got=%d", afterEntries[0].LastPromptedAt)
+	}
+}

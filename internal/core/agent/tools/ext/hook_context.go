@@ -1,4 +1,4 @@
-// hook_context.go 实现内置知识索引提示词钩子（技能目录、冻结记忆与 MCP 按需目录）及只读历史事件观察与 BuildAgentHooks 总装入口。
+// hook_context.go 实现内置知识索引提示词钩子（技能目录与纯只读长期记忆索引）、只读历史事件观察与 BuildAgentHooks 总装入口。
 package ext
 
 import (
@@ -23,7 +23,7 @@ type TurnContextResult struct {
 }
 
 // BuildAgentHooks 按确定性顺序构造并组装内置知识索引与只读事件观察钩子：
-// 1. knowledge-index（结构化技能目录 + 会话级冻结 <memory> + 延迟工具目录，经 SessionPromptHook 直入 S3_knowledge_index）
+// 1. knowledge-index（结构化技能目录 + 纯只读 S3 长期记忆薄索引/小记忆直联，经 SessionPromptHook 直入 S3_knowledge_index）
 func BuildAgentHooks(bundle *Bundle) []agent.Hook {
 	if bundle == nil {
 		return nil

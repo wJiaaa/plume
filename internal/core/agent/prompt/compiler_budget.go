@@ -29,6 +29,8 @@ func buildKernelCharterText() string {
 	return b.String()
 }
 
+const budgetTruncatedSuffix = "\n...[truncated]"
+
 func applyPreEncodeBudget(segs []Segment, budgetBytes int) ([]Segment, []string) {
 	if budgetBytes <= 0 {
 		return segs, nil
@@ -56,7 +58,7 @@ func applyPreEncodeBudget(segs []Segment, budgetBytes int) ([]Segment, []string)
 				continue
 			}
 			keep := curLen - excess
-			cut := truncateUTF8Bytes(out[i].RawText, keep)
+			cut := truncateUTF8WithSuffix(out[i].RawText, keep, budgetTruncatedSuffix)
 			total -= curLen - len(cut)
 			out[i].RawText = cut
 			trimmed = append(trimmed, out[i].ID)
@@ -69,6 +71,23 @@ func applyPreEncodeBudget(segs []Segment, budgetBytes int) ([]Segment, []string)
 		}
 	}
 	return kept, trimmed
+}
+
+func truncateUTF8WithSuffix(s string, maxBytes int, suffix string) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	if len(suffix) >= maxBytes {
+		return truncateUTF8Bytes(s, maxBytes)
+	}
+	head := truncateUTF8Bytes(s, maxBytes-len(suffix))
+	if head == "" {
+		return ""
+	}
+	return head + suffix
 }
 
 func truncateUTF8Bytes(s string, maxBytes int) string {

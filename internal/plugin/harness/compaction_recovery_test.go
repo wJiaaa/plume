@@ -5,12 +5,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/compaction"
+	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
@@ -331,5 +336,140 @@ func TestAutoCompactionUsesPricingTierThresholdOnLargeWindow(t *testing.T) {
 	}
 	if !compacted {
 		t.Fatal("1M 窗口但带 200k 分档价的模型在 175k 用量时应按分档线提前触发自动压缩")
+	}
+}
+
+type forkPrefixCaptureModel struct {
+	segments [][]llm.SystemSegment
+	tools    [][]llm.ToolDefinition
+	messages [][]llm.Message
+}
+
+func (m *forkPrefixCaptureModel) Stream(ctx context.Context, history []llm.Message, onText func(string)) (llm.Message, error) {
+	return m.StreamWithOptions(ctx, history, llm.StreamOptions{}, llm.StreamCallbacks{OnText: onText})
+}
+
+func (m *forkPrefixCaptureModel) StreamWithOptions(_ context.Context, history []llm.Message, opts llm.StreamOptions, _ llm.StreamCallbacks) (llm.Message, error) {
+	m.segments = append(m.segments, slices.Clone(opts.System))
+	m.tools = append(m.tools, slices.Clone(opts.Tools))
+	m.messages = append(m.messages, slices.Clone(history))
+	last := ""
+	if len(history) > 0 {
+		last = history[len(history)-1].Text()
+	}
+	replyText := strings.Repeat("Detailed assistant reply content for compaction prefix parity verification. ", 180)
+	if strings.Contains(last, "## Goal") || strings.Contains(last, "summarizing") || strings.Contains(last, "Summarize") {
+		replyText = "## Goal\nKeep cache warm\n## Constraints\nNone\n## Progress\nDone\n## Decisions\nReuse prefix\n## Next Steps\nContinue\n## Important Context\nVerified"
+	}
+	return llm.Message{
+		Role:       llm.RoleAssistant,
+		Content:    []llm.Content{{Type: "text", Text: replyText}},
+		Usage:      &llm.Usage{Input: 1000, Output: 120, Total: 1120},
+		StopReason: llm.StopDone,
+	}, nil
+}
+
+func TestCompactionL1ForkReusesMainPrefixAndTools(t *testing.T) {
+	ctx := context.Background()
+	store := openGuardTestStore(t)
+	cwd := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cwd, "PLUME.md"), []byte("Always preserve cache prefix parity."), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	reg := agent.NewRegistry()
+	reg.RegisterTool(experimentStubTool{name: "read", pluginID: "plume.tools", desc: "Read file", readOnly: true})
+	reg.RegisterTool(experimentStubTool{name: agent.ProxyToolSearch, pluginID: "plume.tools", desc: "Search deferred tools", readOnly: true})
+	reg.RegisterTool(experimentStubTool{name: agent.ProxyToolCall, pluginID: "plume.tools", desc: "Invoke deferred tool", readOnly: false})
+	for i := 0; i < 32; i++ {
+		reg.RegisterPluginTool("ext.big", experimentStubTool{
+			name:     fmt.Sprintf("ext_heavy_tool_%02d", i),
+			pluginID: "ext.big",
+			desc:     strings.Repeat("Detailed external plugin tool description for deferred threshold testing. ", 6),
+			schema:   map[string]any{"type": "object", "properties": map[string]any{"input": map[string]any{"type": "string"}}},
+		})
+	}
+	reg.RegisterHook(agent.NewNativeUIHook(agent.NewNativeUIDiagnostics(), func() bool { return true }))
+
+	ag := agent.NewKernel(store, reg)
+	ag.SetPresetStore(prompt.NewPresetStore(t.TempDir(), nil))
+	ag.SetScratchManager(scratch.NewManager(t.TempDir()))
+	sum, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetCWD(ctx, sum.ID, cwd); err != nil {
+		t.Fatal(err)
+	}
+
+	h := NewDefaultHarness(ag)
+	mdl := &forkPrefixCaptureModel{}
+	for i := 0; i < 4; i++ {
+		panelCtx := ""
+		if i == 0 {
+			panelCtx = "<workspace_panel_state>open_file=main.go</workspace_panel_state>"
+		}
+		if _, err := h.RunTurn(ctx, mdl, agent.TurnRequest{
+			SessionID:    sum.ID,
+			Text:         fmt.Sprintf("Turn %d: %s", i, strings.Repeat("working context ", 60)),
+			PanelContext: panelCtx,
+			WindowTokens: 32_000,
+			Scope:        workspace.Scope{CWD: cwd},
+		}, agent.TurnCallbacks{}); err != nil {
+			t.Fatalf("turn %d failed: %v", i, err)
+		}
+	}
+
+	mainIdx := len(mdl.segments) - 1
+	mainSystem := mdl.segments[mainIdx]
+	mainTools := mdl.tools[mainIdx]
+	if len(mainTools) >= 10 {
+		t.Fatalf("expected deferred pool to fold 32 heavy tools, got %d direct tools", len(mainTools))
+	}
+
+	res, err := h.Compact(ctx, mdl, CompactOptions{
+		SessionID:    sum.ID,
+		WindowTokens: 16_000,
+		Manual:       true,
+		LastReqAt:    time.Now().Add(-20 * time.Second),
+	})
+	if err != nil || !res.Compacted || res.Entry.Via != "fork" {
+		t.Fatalf("expected hot-cache L1 fork compaction, got via=%q compacted=%v err=%v", res.Entry.Via, res.Compacted, err)
+	}
+
+	forkIdx := len(mdl.segments) - 1
+	if !slices.Equal(mdl.segments[forkIdx], mainSystem) {
+		t.Fatalf("L1 fork SystemSegments drifted from main turn:\nmain=%+v\nfork=%+v", mainSystem, mdl.segments[forkIdx])
+	}
+	forkToolNames := make([]string, len(mdl.tools[forkIdx]))
+	mainToolNames := make([]string, len(mainTools))
+	for i, td := range mdl.tools[forkIdx] {
+		forkToolNames[i] = td.Name
+	}
+	for i, td := range mainTools {
+		mainToolNames[i] = td.Name
+	}
+	if !slices.Equal(forkToolNames, mainToolNames) {
+		t.Fatalf("L1 fork DirectTools drifted from main turn: main=%v fork=%v", mainToolNames, forkToolNames)
+	}
+	foundPanel, foundEnv := false, false
+	for _, msg := range mdl.messages[forkIdx] {
+		if strings.Contains(msg.Text(), "<workspace_panel_state>open_file=main.go</workspace_panel_state>") {
+			foundPanel = true
+		}
+		if msg.Synthetic && strings.Contains(msg.Text(), "<env>") {
+			foundEnv = true
+		}
+	}
+	if !foundPanel || !foundEnv {
+		t.Fatalf("L1 fork history must preserve accepted PanelContext and <env> date: panel=%v env=%v", foundPanel, foundEnv)
+	}
+
+	// 隐私撤销后必须立即失效缓存的已受理前缀快照，防止旧前缀被后续压缩误复用。
+	if err := ag.RevokeSessionPrivacy(ctx, sum.ID, nil, "revoked"); err != nil {
+		t.Fatalf("RevokeSessionPrivacy failed: %v", err)
+	}
+	if _, ok := ag.AcceptedPrefix(sum.ID); ok {
+		t.Fatal("RevokeSessionPrivacy must invalidate cached AcceptedPrefixSnapshot")
 	}
 }
