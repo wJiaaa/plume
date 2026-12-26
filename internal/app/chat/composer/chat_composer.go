@@ -185,7 +185,7 @@ func (a *view) buildComposerFor(opts PersistentOptions, cp *pane.ChatPane) {
 	a.bindComposerDockHeight(outer, outerSize, pc, centeredFn, reactiveCentered)
 	switch {
 	case isChild:
-		outer.Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(0, 16, 19, 16))
+		outer.Style(childComposerDockStyle)
 	case isPopout:
 		outer.Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(0, 16, 14, 16))
 	default:

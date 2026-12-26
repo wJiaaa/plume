@@ -8,6 +8,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	"plume/internal/app/chat/composer"
 	viewsbots "plume/internal/app/pluginviews/collab/bots"
 	viewssessions "plume/internal/app/pluginviews/collab/sessions"
 	viewssidechat "plume/internal/app/pluginviews/collab/sidechat"
@@ -78,7 +79,9 @@ func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 			viewsspawn.BuildComposer(v, a.collab.NewSpawnSessionViewDeps(v))
 		}),
 		reg(collabsidechat.PluginID, pluginapi.UISlotPanel, collabsidechat.PanelSlotID, func(v pluginsurface.View) {
-			viewssidechat.BuildPanel(v, a.collab.NewSideChatViewDeps(v))
+			deps := a.collab.NewSideChatViewDeps(v)
+			deps.BuildPendingComposer = func() { composer.BuildPendingChildComposer(&a.App) }
+			viewssidechat.BuildPanel(v, deps)
 		}),
 		reg(collabsidechat.PluginID, pluginapi.UISlotToolCard, collabsidechat.DispatchCardSlotID, func(v pluginsurface.View) {
 			viewssidechat.BuildDispatch(v, a.collab.NewSideChatViewDeps(v))

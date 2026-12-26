@@ -367,6 +367,26 @@ func (a *view) buildComposerSendBtn(bc composerBarCtx, runningFn, canSendFn func
 	})
 }
 
+var childComposerDockStyle = s.Of(s.Width(s.Fill), s.Justify(s.Center), s.Padding(0, 16, 19, 16))
+
+// BuildPendingChildComposer 按空草稿的单行输入区和工具栏预留位置，绑定会话前不创建编辑器或注册快捷键。
+func BuildPendingChildComposer(a *state.App) {
+	ui.Row().Style(childComposerDockStyle).Children(func() {
+		ui.Box().Style(
+			s.Grow(1), s.MinWidth(0), s.MaxWidth(func() s.Length { return s.Px(a.ChatMaxWidth()) }),
+			s.BorderWidth(1), theme.StyleOf(theme.Reader(), func(cur theme.Palette) s.Attr {
+				return uicomposer.CardSurface(cur, false, false)
+			}),
+		).Children(func() {
+			ui.Box().Style(s.Height(func() s.Length {
+				input := uicomposer.InputPadTop + a.Prefs.FontSizeValue()*uicomposer.DefaultLineHeight + uicomposer.InputPadBottom
+				bar := uicomposer.BarPadTop + uicomposer.SendButtonSize + uicomposer.BarPadBottom
+				return s.Px(input + bar)
+			}))
+		})
+	})
+}
+
 func (a *view) bindComposerDockHeight(
 	outer ui.Element,
 	outerSize ui.Reader[ui.Size],

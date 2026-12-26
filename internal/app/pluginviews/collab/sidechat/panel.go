@@ -384,7 +384,13 @@ func (c *panelController) buildMainBody() {
 	).Children(func() {
 		ui.DynamicOn(c.boundChildSig.Get, func(childSessionID string) {
 			if childSessionID == "" {
-				c.buildEmptyBody()
+				// 首次同步期间沿用子窗格的欢迎布局，避免输入框挂载时重新居中。
+				ui.Show(c.initDoneSig, c.buildEmptyBody, func() {
+					BuildEmptyState(c.viewKey + "-empty")
+					if c.deps.BuildPendingComposer != nil {
+						c.deps.BuildPendingComposer()
+					}
+				})
 				c.buildTaskStrip()
 				return
 			}
@@ -432,7 +438,7 @@ func (c *panelController) buildEmptyBody() {
 			PadBottom: 8,
 		})
 		ui.Show(func() bool {
-			return c.initDoneSig.Get() && c.view.Call != nil && firstNonEmpty(c.stateSig.Get().ParentSessionID, c.view.OwnerSessionID, c.view.SessionID) != ""
+			return c.view.Call != nil && firstNonEmpty(c.stateSig.Get().ParentSessionID, c.view.OwnerSessionID, c.view.SessionID) != ""
 		}, func() {
 			action.Button(action.ButtonSpec{
 				Key:      c.viewKey + "-empty-start",

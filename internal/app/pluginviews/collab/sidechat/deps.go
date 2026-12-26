@@ -99,6 +99,8 @@ type Deps struct {
 	ModelPicker func(ModelPickerOptions)
 	// ResolveThinking 根据当前会话与所选模型 ID（为空表示继承默认模型）返回思考能力与可用档位列表。
 	ResolveThinking func(sessionID, modelID string) ModelThinkingInfo
+	// BuildPendingComposer 在子会话绑定前绘制等高的输入框外壳，不接收输入或焦点。
+	BuildPendingComposer func()
 	// BuildChild 渲染经宿主父子归属校验后的子会话对话流与输入区；
 	// aboveComposer 非空时由宿主挂载于消息列表与输入框之间（对齐 c9e681b7 AboveComposerSlot），承载 TaskStrip。
 	BuildChild func(childSessionID string, aboveComposer func())

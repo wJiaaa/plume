@@ -3,6 +3,7 @@ package shell
 
 import (
 	"context"
+	"image"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +22,57 @@ import (
 	"plume/internal/infra/locales"
 	subagentsdomain "plume/internal/plugin/builtin/collab/subagents"
 )
+
+func TestSideChatOpenKeepsWelcomePosition(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	h := newSplitE2EHarness(t)
+	attachContractPluginsForCollabE2E(t, h)
+	h.tester.SetLocale("zh-Hans")
+	h.tester.Resize(1440, 880)
+	mainSession := seedTestSession(t, h, "主会话", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "测试"}}, Timestamp: time.Now().UnixMilli()},
+	})
+	h.app.sessions.OpenSession(mainSession.ID)
+	waitSessionLoaded(t, h, mainSession.ID)
+	h.settle()
+	if err := h.tester.Click("打开面板"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if err := h.tester.Click("侧边聊天"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 先不消费插件回调，保留点击后尚未绑定子会话的首帧。
+	const subtitle = "围绕当前对话聊一聊"
+	h.tester.Frame()
+	initial, ok := h.tester.Find(subtitle)
+	if !ok || len(h.app.Composer.VisibleChildPanes) != 0 {
+		t.Fatal("首帧应显示欢迎提示，且不能提前挂载可写子窗格")
+	}
+	first := h.tester.Image()
+	h.applyUntil("侧聊子窗格就绪", func() bool {
+		h.tester.Frame()
+		current, visible := h.tester.Find(subtitle)
+		if !visible || absDiffF(initial.Y, current.Y) > 0.5 {
+			t.Fatalf("侧聊欢迎提示在绑定过程中消失或跳动：首帧=%v，当前=%v", initial, current)
+		}
+		return len(h.app.Composer.VisibleChildPanes) == 1
+	})
+	h.settle()
+	ready, ok := h.tester.Find(subtitle)
+	panes := h.app.Composer.VisibleChildPanes
+	if !ok || len(panes) != 1 || !panes[0].Composer.InputHandle.Valid() {
+		t.Fatal("绑定后应同时显示欢迎提示和输入框")
+	}
+	if absDiffF(initial.Y, ready.Y) > 0.5 {
+		t.Fatalf("侧聊输入框挂载时欢迎提示跳动：首帧 y=%.2f，绑定后 y=%.2f", initial.Y, ready.Y)
+	}
+	area := image.Rect(int(ready.X), int(ready.Y), int(ready.X+ready.W), int(ready.Y+ready.H))
+	if changed := slotDiff(first, h.tester.Image(), area); changed != 0 {
+		t.Fatalf("侧聊欢迎提示在绑定前后有 %d 个像素变化", changed)
+	}
+}
 
 func TestSideChatSelectionQuotePopoverAndIsolation(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
