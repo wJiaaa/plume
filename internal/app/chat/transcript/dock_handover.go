@@ -211,6 +211,7 @@ type chatPaneDockCtx struct {
 	dockRevealMemo       *ui.Memo[float32]
 	envDockedShownMemo   *ui.Memo[bool]
 	dockWantMemo         *ui.Memo[bool]
+	syncEnvForBuild      func()
 }
 
 // bindChatPaneDock 在窗格主容器层绑定会话停靠栏交接与主对话列宽派生，
@@ -367,14 +368,23 @@ func (a *view) bindChatPaneDock(
 		return ap == nil || ap.ID == cp.ID
 	}
 	boundRightPlan := false
-	if envState != nil && ui.Untrack(ownsEnvMemo.Get) {
-		if initSess.sid != "" {
-			envState.ResetForSession(initSess.sid, a.paneCWD(cp, initSess.sv))
+	// 因为外层 ui.Watch 在同轮响应式刷新中晚于内层 ui.DynamicOn/ui.Show 执行，
+	// 挂载对话舞台或环境停靠槽前须先无信号写入地同步会话状态与 DockedActive/RightPlanDocked，
+	// 防止 BuildEnvironmentCard 在挂载首帧读到陈旧 DockedActive=false 落入浮层分支。
+	syncEnvForBuild := func() {
+		if envState == nil || !ui.Untrack(ownsEnvMemo.Get) {
+			return
 		}
+		sk := ui.Untrack(sessionMemo.Get)
+		if sk.sid != "" {
+			envState.ResetForSession(sk.sid, a.paneCWD(cp, sk.sv))
+		}
+		envState.DockedActive = ui.Untrack(envDockedShownMemo.Get)
 		envState.InitRightPlanDocked(ui.Untrack(planDockedShownMemo.Get))
 		envState.BindRightPlanDocked(planDockedShownMemo.Get)
 		boundRightPlan = true
 	}
+	syncEnvForBuild()
 	firstOwnsWatch := true
 	ui.Watch(ownsEnvMemo.Get, func(owns, prevOwns bool) {
 		if firstOwnsWatch {
@@ -389,6 +399,7 @@ func (a *view) bindChatPaneDock(
 			if sk.sid != "" {
 				envState.ResetForSession(sk.sid, a.paneCWD(cp, sk.sv))
 			}
+			envState.DockedActive = ui.Untrack(envDockedShownMemo.Get)
 			envState.BindRightPlanDocked(planDockedShownMemo.Get)
 			envState.SetRightPlanDocked(ui.Untrack(planDockedShownMemo.Get))
 			boundRightPlan = true
@@ -397,6 +408,7 @@ func (a *view) bindChatPaneDock(
 		if !owns && prevOwns && boundRightPlan {
 			boundRightPlan = false
 			if canReleaseWindowEnv() {
+				envState.DockedActive = false
 				envState.BindRightPlanDocked(nil)
 				envState.SetRightPlanDocked(false)
 			}
@@ -487,6 +499,7 @@ func (a *view) bindChatPaneDock(
 		dockRevealMemo:       dockRevealMemo,
 		envDockedShownMemo:   envDockedShownMemo,
 		dockWantMemo:         dockWantMemo,
+		syncEnvForBuild:      syncEnvForBuild,
 	}
 }
 

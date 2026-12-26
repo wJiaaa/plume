@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/chat/composer"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
+	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -521,4 +522,83 @@ func TestApprovalHostOwnershipTransitionsAcrossModesAndEmbeddedChild(t *testing.
 
 		assertCleanReactive(t, tt)
 	})
+}
+
+// TestWelcomeToChatDockSyncsEnvironmentCardOnFirstMount 验证宽屏下：
+// 1. 欢迎页预先开启环境卡后首次切入对话态，右侧停靠环境卡挂载瞬间即观察到 DockedActive=true 与正确会话 ID；
+// 2. 对话态内由关闭切换为开启环境卡时，右侧停靠环境卡挂载瞬间同样观察到 DockedActive=true（不落入浮层分支）。
+func TestWelcomeToChatDockSyncsEnvironmentCardOnFirstMount(t *testing.T) {
+	a := newPersistentComposerTestApp()
+	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
+	cp.StageW = 1280
+	a.Composer.Panes.Primary = cp
+	a.Composer.Panes.ActiveID = cp.ID
+	a.CurrentID = ""
+	a.SetEnvironmentCardPrefs(envview.Prefs{Open: true})
+
+	var seenDocked []bool
+	var seenSID []string
+	host := &Host{
+		Composer: &composer.Host{ChromeHost: composer.ChromeHost{Tools: &chattools.Host{}}},
+		BuildEnvironmentCard: func(sv *state.SessionView, _ float32) {
+			env := a.EnvCardStateFor(cp)
+			if env == nil || !env.DockedActive {
+				seenDocked = append(seenDocked, false)
+				return
+			}
+			seenDocked = append(seenDocked, true)
+			seenSID = append(seenSID, env.ActiveSessionID)
+			ui.Text("docked-env-ready")
+		},
+	}
+
+	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
+	tt := ui.NewTester(func() {
+		a.BindWindowMotion(ui.Current())
+		theme.Bind(theme.StaticReader(p))
+		BuildChatPaneFor(a, host, cp)
+	}, 1280, 760)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	advanceFrames(tt, 4, 16*time.Millisecond)
+
+	const sid = "sess-env-dock-sync"
+	a.ReplaceSessionList([]session.Summary{{ID: sid, Title: "停靠同步", CWD: "/tmp/env-proj"}})
+	a.Views[sid] = &state.SessionView{
+		Id: sid,
+		Messages: []*state.ChatMessage{
+			{Id: 1, Seq: 0, Mine: true, Text: "检查环境", Done: true},
+			{Id: 2, Seq: 1, Mine: false, Text: "已完成", Done: true},
+		},
+	}
+	cp.SessionID = sid
+	a.CommitActiveSession(sid)
+	a.SyncStageNav()
+	a.BumpViewsRev()
+	advanceFrames(tt, 6, 16*time.Millisecond)
+
+	if len(seenDocked) == 0 || !seenDocked[0] || !tt.HasText("docked-env-ready") {
+		t.Fatalf("欢迎页切入对话首帧应以 DockedActive=true 挂载停靠环境卡：seenDocked=%v texts=%q", seenDocked, tt.Texts())
+	}
+	if len(seenSID) == 0 || seenSID[0] != sid {
+		t.Fatalf("停靠环境卡挂载首帧应已同步会话 ID=%q，got=%v", sid, seenSID)
+	}
+
+	// 关闭环境卡后在对话态内再次打开，验证 ui.Show 先于外层 ui.Watch 时仍见 DockedActive=true。
+	a.SetEnvironmentCardPrefs(envview.Prefs{Open: false})
+	a.SyncStageNav()
+	advanceFrames(tt, 4, 16*time.Millisecond)
+	if a.MainWindow().EnvCard.DockedActive {
+		t.Fatal("关闭环境卡后 DockedActive 应回落为 false")
+	}
+
+	seenDocked = nil
+	a.SetEnvironmentCardPrefs(envview.Prefs{Open: true})
+	a.SyncStageNav()
+	advanceFrames(tt, 6, 16*time.Millisecond)
+	if len(seenDocked) == 0 || !seenDocked[0] || !tt.HasText("docked-env-ready") {
+		t.Fatalf("对话态重开环境卡首帧应以 DockedActive=true 挂载：seenDocked=%v texts=%q", seenDocked, tt.Texts())
+	}
+
+	assertCleanReactive(t, tt)
 }

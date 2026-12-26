@@ -252,6 +252,9 @@ func (a *view) buildChatStageContent(
 	paneH *ui.Signal[float32],
 	pal ui.Reader[theme.Palette],
 ) {
+	if dock.syncEnvForBuild != nil {
+		dock.syncEnvForBuild()
+	}
 	readRed := a.reducedReader(pal)
 	reveal := setupTranscriptReveal(cp, enterOnMount, func() (string, *state.SessionView) {
 		sk := dock.sessionMemo.Get()
@@ -296,6 +299,9 @@ func (a *view) buildChatStageContent(
 					}),
 				).PassThrough(true).IgnoreInput(func() bool { return !dock.dockWantMemo.Get() }).Children(func() {
 					ui.Show(dock.envDockedShownMemo.Get, func() {
+						if dock.syncEnvForBuild != nil {
+							dock.syncEnvForBuild()
+						}
 						if a.host.BuildEnvironmentCard != nil {
 							curWin := a.app.CurrentWindow()
 							pPrev := curWin.RenderPane
