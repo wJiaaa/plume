@@ -6,7 +6,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -114,6 +113,6 @@ func (a *view) savePreferences() {
 }
 
 // BuildAppearancePage 渲染「设置 › 外观」页面。
-func BuildAppearancePage(a *state.App, h *Host, m locales.Messages) {
-	newView(a, h).buildAppearancePage(m)
+func BuildAppearancePage(a *state.App, h *Host) {
+	newView(a, h).buildAppearancePage()
 }

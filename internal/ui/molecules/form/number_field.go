@@ -16,7 +16,7 @@ import (
 // NumberFieldSpec 描述数值输入框的配置与回调。
 type NumberFieldSpec struct {
 	Key          string
-	Label        string
+	Label        func() string
 	Value        *ui.Signal[float64]
 	Empty        bool // true 时展示空串（例如「不限」禁用态）
 	Min          float64
@@ -166,8 +166,14 @@ func NumberField(spec NumberFieldSpec) ui.Element {
 				}
 				return false
 			})
+			labelText := func() string {
+				if spec.Label != nil {
+					return spec.Label()
+				}
+				return ""
+			}
 			input := ti.Key(spec.Key).
-				Label(spec.Label).
+				Label(labelText).
 				Style(s.FontSize(theme.FontControl), s.FontFeatures("tnum"), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0)).
 				Disabled(spec.Disabled).
 				ContextMenu(theme.EditContextMenu)
@@ -180,10 +186,9 @@ func NumberField(spec NumberFieldSpec) ui.Element {
 
 			if !spec.HideSteppers && !spec.Disabled && !spec.Empty {
 				renderStepBtn := func(suffix, sign string, ic *ui.SVG, delta float64) {
-					lbl := spec.Label + sign
 					primitive.ClickableBox(primitive.ClickableBoxSpec{
 						Key:          spec.Key + suffix,
-						Label:        func() string { return lbl },
+						Label:        func() string { return labelText() + sign },
 						Tone:         primitive.ToneGhost,
 						CustomRadius: 3,
 						Width:        16,

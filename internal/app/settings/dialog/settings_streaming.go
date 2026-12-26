@@ -3,7 +3,6 @@ package dialog
 
 import (
 	streamview "plume/internal/app/settings/dialog/streaming"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 )
 
@@ -47,6 +46,6 @@ func (a *view) streamingHost() streamview.Host {
 	}
 }
 
-func (a *view) buildStreamingSettingsPage(m locales.Messages) {
-	streamview.BuildPage(m, a.streamingState(), a.streamingHost())
+func (a *view) buildStreamingSettingsPage() {
+	streamview.BuildPage(a.streamingState(), a.streamingHost())
 }

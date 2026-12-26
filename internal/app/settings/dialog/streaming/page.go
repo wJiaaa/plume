@@ -14,19 +14,19 @@ import (
 )
 
 // BuildPage 渲染「设置 › 流式对话」完整页面并自动启动首轮预览重播。
-func BuildPage(m locales.Messages, st *State, host Host) {
+func BuildPage(st *State, host Host) {
 	if st == nil {
 		return
 	}
 	c := ui.Current()
-	myGen := st.mount(host, m)
+	myGen := st.mount(host)
 
 	// 挂载后在下一帧启动首轮预览播放，避免构建阶段触发响应式写信号；若已离页则跳过。
 	c.Post(func() {
 		if st.mountGen != myGen {
 			return
 		}
-		st.StartReplay(c, m, true)
+		st.StartReplay(c, true)
 	})
 
 	ui.Column().Key("settings-streaming-page").Style(s.Width(s.Fill), s.Gap(22)).Children(func() {
@@ -34,18 +34,18 @@ func BuildPage(m locales.Messages, st *State, host Host) {
 		kit.SettingsPageHeader(table.PageHeaderSpec{
 			Key:      "streaming-header",
 			Icon:     icons.Activity,
-			Title:    func() string { return m.SettingsStreamingTitle() },
-			Subtitle: func() string { return m.SettingsStreamingSubtitle() },
+			Title:    locales.SettingsStreamingTitle,
+			Subtitle: locales.SettingsStreamingSubtitle,
 			Actions: func() {
 				action.Button(action.ButtonSpec{
 					Key:     "stream-reset-all-btn",
-					Label:   func() string { return m.SettingsStreamingResetAllShort() },
-					Tooltip: func() string { return m.SettingsStreamingResetAllDetail() },
+					Label:   locales.SettingsStreamingResetAllShort,
+					Tooltip: locales.SettingsStreamingResetAllDetail,
 					Icon:    icons.RotateCcw,
 					Tone:    action.ToneOutline,
 					Size:    action.SizeMD,
 					OnClick: func() {
-						st.ResetAllEffects(c, m)
+						st.ResetAllEffects(c)
 					},
 				})
 			},
@@ -54,11 +54,11 @@ func BuildPage(m locales.Messages, st *State, host Host) {
 		// 2. 复用 L2 一体化圆角清透渐变大舞台：上方实时预览卡片 + 下方调参控制台。
 		form.TuningStage(form.TuningStageSpec{
 			Key:      "stream-studio-card",
-			Preview:  func() { buildPreviewStage(m, st, host) },
-			Controls: func() { buildTuningPanel(m, st) },
+			Preview:  func() { buildPreviewStage(st, host) },
+			Controls: func() { buildTuningPanel(st) },
 		})
 
 		// 3. 真实对话联动分组：5 款实时可视化流式等待指示器卡片选择器。
-		buildWaitIndicatorSection(c, m, st, host)
+		buildWaitIndicatorSection(c, st, host)
 	})
 }

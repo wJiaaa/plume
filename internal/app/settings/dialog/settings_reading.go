@@ -6,7 +6,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	coreappearance "plume/internal/core/appearance"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/codetheme"
 	"plume/internal/ui/tokens/theme"
 )
@@ -73,6 +72,6 @@ func (a *view) readingHost() readingview.Host {
 	}
 }
 
-func (a *view) buildReadingSettingsPage(m locales.Messages) {
-	readingview.BuildPage(m, a.readingState(), a.readingHost())
+func (a *view) buildReadingSettingsPage() {
+	readingview.BuildPage(a.readingState(), a.readingHost())
 }

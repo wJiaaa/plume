@@ -421,7 +421,7 @@ func (st *State) SaveCustomInlineColors(dark bool, isBg bool, hex string) {
 }
 
 // ResetAll 恢复默认「通透」方案并清除自定义覆盖与插件关联。
-func (st *State) ResetAll(m locales.Messages) {
+func (st *State) ResetAll() {
 	if st == nil || st.prefSig == nil {
 		return
 	}
@@ -443,7 +443,7 @@ func (st *State) ResetAll(m locales.Messages) {
 	st.inlineSpecSig.Set(ui.Untrack(st.readInlineSpec))
 	st.bumpResetGen()
 	if st.host.PushToast != nil {
-		st.host.PushToast(ui.Toast{Title: m.SettingsReadingResetToast(), Type: "success"})
+		st.host.PushToast(ui.Toast{Title: locales.SettingsReadingResetToast(), Type: "success"})
 	}
 }
 
@@ -454,15 +454,15 @@ func (st *State) bumpResetGen() {
 }
 
 // PresetDisplayName 返回指定内置预设的本地化展示名称。
-func PresetDisplayName(m locales.Messages, id markdownstyle.PresetID) string {
+func PresetDisplayName(id markdownstyle.PresetID) string {
 	switch id {
 	case markdownstyle.PresetCodex:
-		return m.SettingsReadingPresetCodex()
+		return locales.SettingsReadingPresetCodex()
 	case markdownstyle.PresetMinimal:
-		return m.SettingsReadingPresetMinimal()
+		return locales.SettingsReadingPresetMinimal()
 	case markdownstyle.PresetCompact:
-		return m.SettingsReadingPresetCompact()
+		return locales.SettingsReadingPresetCompact()
 	default:
-		return m.SettingsReadingPresetAiry()
+		return locales.SettingsReadingPresetAiry()
 	}
 }

@@ -18,7 +18,7 @@ import (
 
 const streamPreviewCardHeight float32 = 228
 
-func buildPreviewStage(m locales.Messages, st *State, host Host) {
+func buildPreviewStage(st *State, host Host) {
 	c := ui.Current()
 	r := theme.Reader()
 
@@ -34,7 +34,7 @@ func buildPreviewStage(m locales.Messages, st *State, host Host) {
 				return s.Of(s.Background(cardBg), s.BorderColor(cur.SettingsCardBorder), theme.CardShadowAttr(cur.DarkMix))
 			}),
 		).Children(func() {
-			buildPreviewLangBar(c, m, st)
+			buildPreviewLangBar(c, st)
 			layout.NativeScroll("stream-preview-scroll", st.previewScroll, layout.NativeScrollOptions{
 				GuardNested:    true,
 				ShowBarOnHover: true,
@@ -43,15 +43,15 @@ func buildPreviewStage(m locales.Messages, st *State, host Host) {
 				RightInset:     2,
 			}, func() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					buildPreviewTranscript(m, st, host)
+					buildPreviewTranscript(st, host)
 				})
 			})
-			buildPreviewInputBar(c, m, st)
+			buildPreviewInputBar(c, st)
 		})
 	})
 }
 
-func buildPreviewLangBar(c *ui.Context, m locales.Messages, st *State) {
+func buildPreviewLangBar(c *ui.Context, st *State) {
 	ui.Row().Key("stream-preview-topbar").Style(
 		s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center), s.NoShrink(true),
 	).Children(func() {
@@ -74,13 +74,13 @@ func buildPreviewLangBar(c *ui.Context, m locales.Messages, st *State) {
 				if st.previewScroll != nil {
 					st.previewScroll.ScrollTo(0, 0)
 				}
-				st.SetPreviewEnglish(c, m, idx == 0)
+				st.SetPreviewEnglish(c, idx == 0)
 			},
 		})
 	})
 }
 
-func buildPreviewTranscript(m locales.Messages, st *State, host Host) {
+func buildPreviewTranscript(st *State, host Host) {
 	r := theme.Reader()
 
 	zhMsg := locales.In("zh-Hans")
@@ -199,7 +199,7 @@ func buildPreviewMarkdownOptions(st *State, r ui.Reader[theme.Palette]) *markdow
 	}
 }
 
-func buildPreviewInputBar(c *ui.Context, m locales.Messages, st *State) {
+func buildPreviewInputBar(c *ui.Context, st *State) {
 	r := theme.Reader()
 	zhMsg := locales.In("zh-Hans")
 	enMsg := locales.In("en")
@@ -236,9 +236,9 @@ func buildPreviewInputBar(c *ui.Context, m locales.Messages, st *State) {
 			Key: "stream-preview-action-btn",
 			Label: func() string {
 				if isPlaying() {
-					return m.SettingsStreamingPreviewStopLabel()
+					return locales.SettingsStreamingPreviewStopLabel()
 				}
-				return m.SettingsStreamingPreviewSendLabel()
+				return locales.SettingsStreamingPreviewSendLabel()
 			},
 			TooltipFallbackLabel: true,
 			Tone:                 primitive.ToneBare,
@@ -266,7 +266,7 @@ func buildPreviewInputBar(c *ui.Context, m locales.Messages, st *State) {
 					st.StopPreview()
 					return
 				}
-				st.StartReplay(c, m, true)
+				st.StartReplay(c, true)
 			},
 			Children: func(_ primitive.InteractiveState) {
 				ui.DynamicOn(isPlaying, func(playing bool) {

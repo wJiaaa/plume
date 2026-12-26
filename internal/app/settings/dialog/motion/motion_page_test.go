@@ -64,8 +64,11 @@ func TestMotionSettingsPagePresetsSliderDragAndWorkspacePreview(t *testing.T) {
 			return theme.Compute(darkSig.Get(), s.RGB(59, 130, 246), 0)
 		})
 		theme.Bind(pal)
-		BuildPage(m, st, host)
+		BuildPage(st, host)
 	}, 780, 920)
+	defer tt.Close()
+	defer tt.SetLocale("")
+	tt.SetLocale("zh-Hans")
 	tt.Frame()
 
 	// 1. 默认应为「清透」，零位移且 0fps 静止。
@@ -226,7 +229,6 @@ func TestMotionSettingsPagePluginSuggestionsAndBreakpoints(t *testing.T) {
 
 	st := NewState()
 	stored := prefs.DefaultInteractionMotion()
-	m := locales.In("en")
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0)
 
 	host := Host{
@@ -238,8 +240,11 @@ func TestMotionSettingsPagePluginSuggestionsAndBreakpoints(t *testing.T) {
 	// 验证窄屏（360 DIP）+ 英文界面 + 插件建议芯片选用 + 调参脱离归属自定义。
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
-		BuildPage(m, st, host)
+		BuildPage(st, host)
 	}, 360, 960)
+	defer tt.Close()
+	defer tt.SetLocale("")
+	tt.SetLocale("en")
 	tt.Frame()
 
 	if err := tt.Click("Paper Minimal"); err != nil {

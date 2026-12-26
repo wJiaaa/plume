@@ -86,13 +86,16 @@ func TestNumberFieldAndColorFieldInteract(t *testing.T) {
 	lastAccent := "#339CFF"
 	picked := false
 
+	sizeLabel := ui.NewSignal("UI 字号")
+	accentLabel := ui.NewSignal("强调色")
+
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
 			NumberField(NumberFieldSpec{
 				Key:   "nf-size",
-				Label: "UI 字号",
+				Label: sizeLabel.Get,
 				Value: fontSize,
 				Min:   11,
 				Max:   20,
@@ -104,7 +107,7 @@ func TestNumberFieldAndColorFieldInteract(t *testing.T) {
 			})
 			ColorField(ColorFieldSpec{
 				Key:   "cf-accent",
-				Label: "强调色",
+				Label: accentLabel.Get,
 				Value: accent,
 				OnChange: func(hex string) {
 					lastAccent = hex
@@ -151,6 +154,20 @@ func TestNumberFieldAndColorFieldInteract(t *testing.T) {
 	tester.Frame()
 	if !picked || lastAccent != "#339CFF" {
 		t.Fatalf("点击色块后应触发 OnPickClick：picked=%v accent=%q", picked, lastAccent)
+	}
+
+	// 验证动态标签切换时，输入框、步进按钮与色块触发器无障碍名均原地更新、不残留旧文案。
+	sizeLabel.Set("UI font size")
+	accentLabel.Set("Accent")
+	tester.Frame()
+	if _, ok := tester.AccessNamed("UI font size +"); !ok {
+		t.Fatalf("动态切换标签后步进加按钮未更新：access=%v", tester.Texts())
+	}
+	if _, ok := tester.AccessNamed("Accent color"); !ok {
+		t.Fatalf("动态切换标签后色块触发器未更新：access=%v", tester.Texts())
+	}
+	if tester.HasText("UI 字号") || tester.HasText("强调色") {
+		t.Fatalf("动态切换标签后不应残留旧中文标签：texts=%v", tester.Texts())
 	}
 	assertNoReactiveIssues(t, tester)
 }

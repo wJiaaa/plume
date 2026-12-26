@@ -10,7 +10,6 @@ import (
 	persview "plume/internal/app/settings/dialog/personalization"
 	"plume/internal/app/state"
 	"plume/internal/core/agent/prompt"
-	"plume/internal/infra/locales"
 )
 
 func (a *view) personalizationState() *persview.State {
@@ -39,7 +38,7 @@ func (a *view) ensurePromptPresetStore() *prompt.PresetStore {
 	return prompt.NewPresetStore(a.app.DataDir, trashFn)
 }
 
-func (a *view) personalizationHost(_ locales.Messages) persview.Host {
+func (a *view) personalizationHost() persview.Host {
 	store := a.ensurePromptPresetStore()
 	return persview.Host{
 		ReadGlobalInstructions: func() string {
@@ -105,34 +104,21 @@ func (a *view) personalizationHost(_ locales.Messages) persview.Host {
 	}
 }
 
-func (a *view) buildPersonalizationSettingsPage(m locales.Messages) {
+func (a *view) buildPersonalizationSettingsPage() {
 	st := a.personalizationState()
-	host := a.personalizationHost(m)
+	host := a.personalizationHost()
 	if a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == state.SecPersonalization && !a.app.Settings.SettingsPersonalizationActive {
 		a.app.Settings.SettingsPersonalizationActive = true
 		st.InstructionsLoaded = false
 		st.PresetsLoaded = false
 	}
-	persview.BuildPage(m, st, host)
+	persview.BuildPage(st, host)
 }
 
 func (a *view) buildPersonalizationSettingsOverlays() {
-	c := ui.Current()
-	type overlayKey struct {
-		on  bool
-		loc string
-	}
-	active := ui.NewMemo(func() overlayKey {
-		return overlayKey{
-			on:  a.app.Settings.WatchOpen() && a.app.Settings.WatchSection() == state.SecPersonalization,
-			loc: c.Locale(),
-		}
-	})
-	ui.DynamicOn(active.Get, func(k overlayKey) {
-		if !k.on {
-			return
-		}
-		m := locales.In(k.loc)
-		persview.BuildOverlays(m, a.personalizationState(), a.personalizationHost(m))
+	ui.Show(func() bool {
+		return a.app.Settings.WatchOpen() && a.app.Settings.WatchSection() == state.SecPersonalization
+	}, func() {
+		persview.BuildOverlays(a.personalizationState(), a.personalizationHost())
 	})
 }

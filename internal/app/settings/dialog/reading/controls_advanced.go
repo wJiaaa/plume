@@ -16,10 +16,10 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildAdvancedControls(m locales.Messages, st *State, r ui.Reader[theme.Palette]) {
+func buildAdvancedControls(st *State, r ui.Reader[theme.Palette]) {
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:         "reading-more-params-toggle",
-		Label:       func() string { return m.SettingsReadingMoreParams() },
+		Label:       locales.SettingsReadingMoreParams,
 		Tone:        primitive.ToneBare,
 		Radius:      primitive.RadiusSM,
 		Height:      24,
@@ -31,7 +31,7 @@ func buildAdvancedControls(m locales.Messages, st *State, r ui.Reader[theme.Pale
 		HasExpanded: true,
 		OnClick:     func() { st.moreOpenSig.Set(!st.moreOpenSig.Peek()) },
 		Children: func(ist primitive.InteractiveState) {
-			ui.Text(m.SettingsReadingMoreParams()).Style(
+			ui.Text(locales.SettingsReadingMoreParams).Style(
 				s.FontSize(12), s.FontWeight(theme.WeightMedium),
 				s.TextColor(func() s.Color {
 					cur := r.Get()
@@ -63,22 +63,22 @@ func buildAdvancedControls(m locales.Messages, st *State, r ui.Reader[theme.Pale
 		ui.Column().Key("reading-advanced-panel").Style(
 			s.Width(s.Fill), s.Gap(10), s.Padding(6, 0, 0, 0),
 		).Children(func() {
-			buildAdvGroupHeader(r, m.SettingsReadingGroupInline(), false)
-			buildAdvInlineGroup(m, st)
+			buildAdvGroupHeader(r, locales.SettingsReadingGroupInline, false)
+			buildAdvInlineGroup(st)
 
-			buildAdvGroupHeader(r, m.SettingsReadingGroupCode(), true)
-			buildAdvCodeGroup(m, st)
+			buildAdvGroupHeader(r, locales.SettingsReadingGroupCode, true)
+			buildAdvCodeGroup(st)
 
-			buildAdvGroupHeader(r, m.SettingsReadingGroupProse(), true)
-			buildAdvProseGroup(m, st)
+			buildAdvGroupHeader(r, locales.SettingsReadingGroupProse, true)
+			buildAdvProseGroup(st)
 
-			buildAdvGroupHeader(r, m.SettingsReadingGroupElements(), true)
-			buildAdvElementsGroup(m, st)
+			buildAdvGroupHeader(r, locales.SettingsReadingGroupElements, true)
+			buildAdvElementsGroup(st)
 		})
 	})
 }
 
-func buildAdvGroupHeader(r ui.Reader[theme.Palette], title string, withDivider bool) {
+func buildAdvGroupHeader(r ui.Reader[theme.Palette], title func() string, withDivider bool) {
 	if withDivider {
 		ui.Box().Style(
 			s.Width(s.Fill), s.Height(1), s.Margin(6, 0, 2, 0),
@@ -91,7 +91,7 @@ func buildAdvGroupHeader(r ui.Reader[theme.Palette], title string, withDivider b
 	)
 }
 
-func buildSwitchRow(key, label string, read func() bool, onChange func(bool)) {
+func buildSwitchRow(key string, label func() string, read func() bool, onChange func(bool)) {
 	sig := ui.NewSignal(ui.Untrack(read))
 	ui.Watch(read, func(next, _ bool) {
 		if sig.Peek() != next {
@@ -108,10 +108,10 @@ func buildSwitchRow(key, label string, read func() bool, onChange func(bool)) {
 	})
 }
 
-func buildAdvInlineGroup(m locales.Messages, st *State) {
+func buildAdvInlineGroup(st *State) {
 	form.TuningSliderRow(form.TuningSliderSpec{
 		Key: "inline-size", RowKey: "reading-row-inline-size", SliderKey: "reading-slider-inline-size",
-		Label: m.SettingsReadingParamInlineSize(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
+		Label: locales.SettingsReadingParamInlineSize(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
 		Min: markdownstyle.MinInlineSizePct, Max: markdownstyle.MaxInlineSizePct, Step: 1, DefaultValue: 85,
 		ReadVal:   func() float64 { return float64(st.paramsSig.Get().InlineSizePct) },
 		ResetGen:  st.resetGenSig,
@@ -125,7 +125,7 @@ func buildAdvInlineGroup(m locales.Messages, st *State) {
 	})
 	form.TuningSliderRow(form.TuningSliderSpec{
 		Key: "inline-pad", RowKey: "reading-row-inline-pad", SliderKey: "reading-slider-inline-pad",
-		Label: m.SettingsReadingParamInlinePad(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
+		Label: locales.SettingsReadingParamInlinePad(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
 		Min: markdownstyle.MinInlinePaddingX, Max: markdownstyle.MaxInlinePaddingX, Step: 1, DefaultValue: 4,
 		ReadVal:   func() float64 { return float64(st.paramsSig.Get().InlinePaddingX) },
 		ResetGen:  st.resetGenSig,
@@ -139,7 +139,7 @@ func buildAdvInlineGroup(m locales.Messages, st *State) {
 	})
 	form.TuningSliderRow(form.TuningSliderSpec{
 		Key: "inline-radius", RowKey: "reading-row-inline-radius", SliderKey: "reading-slider-inline-radius",
-		Label: m.SettingsReadingParamInlineRadius(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
+		Label: locales.SettingsReadingParamInlineRadius(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
 		Min: markdownstyle.MinInlineRadius, Max: markdownstyle.MaxInlineRadius, Step: 1, DefaultValue: 4,
 		ReadVal:   func() float64 { return float64(st.paramsSig.Get().InlineRadius) },
 		ResetGen:  st.resetGenSig,
@@ -153,7 +153,7 @@ func buildAdvInlineGroup(m locales.Messages, st *State) {
 	})
 	form.TuningSliderRow(form.TuningSliderSpec{
 		Key: "inline-margin", RowKey: "reading-row-inline-margin", SliderKey: "reading-slider-inline-margin",
-		Label: m.SettingsReadingParamInlineMargin(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
+		Label: locales.SettingsReadingParamInlineMargin(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
 		Min: 0, Max: 0.35, Step: 0.01, DefaultValue: 0.18,
 		ReadVal:   func() float64 { return float64(st.paramsSig.Get().InlineMarginBp) / 100.0 },
 		ResetGen:  st.resetGenSig,
@@ -165,7 +165,7 @@ func buildAdvInlineGroup(m locales.Messages, st *State) {
 			st.CommitParam(func(p *markdownstyle.Parameters) { p.InlineMarginBp = int(math.Round(v * 100)) })
 		},
 	})
-	buildSwitchRow("inline-bold", m.SettingsReadingParamInlineBold(),
+	buildSwitchRow("inline-bold", locales.SettingsReadingParamInlineBold,
 		func() bool { return st.paramsSig.Get().InlineInheritBold },
 		func(on bool) { st.CommitParam(func(p *markdownstyle.Parameters) { p.InlineInheritBold = on }) },
 	)
@@ -173,11 +173,11 @@ func buildAdvInlineGroup(m locales.Messages, st *State) {
 	modes := []markdownstyle.InlineColorMode{markdownstyle.ColorApp, markdownstyle.ColorSyntax, markdownstyle.ColorCustom}
 	form.TuningSegmentRow(form.TuningSegmentSpec{
 		Key: "inline-color", RowKey: "reading-row-inline-color", ItemPrefix: "reading-seg-icolor-",
-		Label: m.SettingsReadingParamInlineColor(), LabelWidth: ctrlLabelW,
+		Label: locales.SettingsReadingParamInlineColor, LabelWidth: ctrlLabelW,
 		Items: []form.TuningSegmentItem{
-			{Key: "app", Label: m.SettingsInlineCodeApp()},
-			{Key: "syntax", Label: m.SettingsInlineCodeSyntax()},
-			{Key: "custom", Label: m.SettingsInlineCodeCustom()},
+			{Key: "app", Label: locales.SettingsInlineCodeApp},
+			{Key: "syntax", Label: locales.SettingsInlineCodeSyntax},
+			{Key: "custom", Label: locales.SettingsInlineCodeCustom},
 		},
 		ReadIndex: func() int {
 			cur := st.paramsSig.Get().InlineColorMode
@@ -195,7 +195,7 @@ func buildAdvInlineGroup(m locales.Messages, st *State) {
 	})
 
 	ui.Show(func() bool { return st.paramsSig.Get().InlineColorMode == markdownstyle.ColorCustom }, func() {
-		colorPair := func(key, label string, dark, isBg bool) {
+		colorPair := func(key string, label func() string, dark, isBg bool) {
 			readHex := func() string {
 				sp := st.inlineSpecSig.Get()
 				if dark {
@@ -230,27 +230,27 @@ func buildAdvInlineGroup(m locales.Messages, st *State) {
 			})
 		}
 		ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(2, 0, 2, 0)).Children(func() {
-			colorPair("lbg", m.SettingsInlineCodeLightBg(), false, true)
-			colorPair("lfg", m.SettingsInlineCodeLightFg(), false, false)
-			colorPair("dbg", m.SettingsInlineCodeDarkBg(), true, true)
-			colorPair("dfg", m.SettingsInlineCodeDarkFg(), true, false)
+			colorPair("lbg", locales.SettingsInlineCodeLightBg, false, true)
+			colorPair("lfg", locales.SettingsInlineCodeLightFg, false, false)
+			colorPair("dbg", locales.SettingsInlineCodeDarkBg, true, true)
+			colorPair("dfg", locales.SettingsInlineCodeDarkFg, true, false)
 		})
 	})
 }
 
-func buildAdvCodeGroup(m locales.Messages, st *State) {
-	buildSwitchRow("code-hide-hdr", m.SettingsReadingParamCodeHideHeader(),
+func buildAdvCodeGroup(st *State) {
+	buildSwitchRow("code-hide-hdr", locales.SettingsReadingParamCodeHideHeader,
 		func() bool { return st.paramsSig.Get().CodeHideEmptyHeader },
 		func(on bool) { st.CommitParam(func(p *markdownstyle.Parameters) { p.CodeHideEmptyHeader = on }) },
 	)
 	borders := []markdownstyle.BorderStrength{markdownstyle.BorderNone, markdownstyle.BorderSubtle, markdownstyle.BorderStandard}
 	form.TuningSegmentRow(form.TuningSegmentSpec{
 		Key: "code-border", RowKey: "reading-row-code-border", ItemPrefix: "reading-seg-cborder-",
-		Label: m.SettingsReadingParamCodeBorder(), LabelWidth: ctrlLabelW,
+		Label: locales.SettingsReadingParamCodeBorder, LabelWidth: ctrlLabelW,
 		Items: []form.TuningSegmentItem{
-			{Key: "none", Label: m.SettingsReadingBorderNone()},
-			{Key: "subtle", Label: m.SettingsReadingBorderSubtle()},
-			{Key: "standard", Label: m.SettingsReadingBorderStandard()},
+			{Key: "none", Label: locales.SettingsReadingBorderNone},
+			{Key: "subtle", Label: locales.SettingsReadingBorderSubtle},
+			{Key: "standard", Label: locales.SettingsReadingBorderStandard},
 		},
 		ReadIndex: func() int {
 			cur := st.paramsSig.Get().CodeBorder
@@ -268,7 +268,7 @@ func buildAdvCodeGroup(m locales.Messages, st *State) {
 	})
 	form.TuningSliderRow(form.TuningSliderSpec{
 		Key: "code-radius", RowKey: "reading-row-code-radius", SliderKey: "reading-slider-code-radius",
-		Label: m.SettingsReadingParamCodeRadius(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
+		Label: locales.SettingsReadingParamCodeRadius(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
 		Min: markdownstyle.MinCodeRadius, Max: markdownstyle.MaxCodeRadius, Step: 1, DefaultValue: 10,
 		ReadVal:   func() float64 { return float64(st.paramsSig.Get().CodeRadius) },
 		ResetGen:  st.resetGenSig,
@@ -282,7 +282,7 @@ func buildAdvCodeGroup(m locales.Messages, st *State) {
 	})
 	form.TuningSliderRow(form.TuningSliderSpec{
 		Key: "code-pad", RowKey: "reading-row-code-pad", SliderKey: "reading-slider-code-pad",
-		Label: m.SettingsReadingParamCodePadding(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
+		Label: locales.SettingsReadingParamCodePadding(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
 		Min: markdownstyle.MinCodePadding, Max: markdownstyle.MaxCodePadding, Step: 1, DefaultValue: 14,
 		ReadVal:   func() float64 { return float64(st.paramsSig.Get().CodePadding) },
 		ResetGen:  st.resetGenSig,
@@ -297,11 +297,11 @@ func buildAdvCodeGroup(m locales.Messages, st *State) {
 	surfaces := []markdownstyle.SurfaceContrast{markdownstyle.SurfaceBlend, markdownstyle.SurfaceSubtle, markdownstyle.SurfaceDistinct}
 	form.TuningSegmentRow(form.TuningSegmentSpec{
 		Key: "code-surface", RowKey: "reading-row-code-surface", ItemPrefix: "reading-seg-csurf-",
-		Label: m.SettingsReadingParamCodeSurface(), LabelWidth: ctrlLabelW,
+		Label: locales.SettingsReadingParamCodeSurface, LabelWidth: ctrlLabelW,
 		Items: []form.TuningSegmentItem{
-			{Key: "blend", Label: m.SettingsReadingSurfaceBlend()},
-			{Key: "subtle", Label: m.SettingsReadingSurfaceSubtle()},
-			{Key: "distinct", Label: m.SettingsReadingSurfaceDistinct()},
+			{Key: "blend", Label: locales.SettingsReadingSurfaceBlend},
+			{Key: "subtle", Label: locales.SettingsReadingSurfaceSubtle},
+			{Key: "distinct", Label: locales.SettingsReadingSurfaceDistinct},
 		},
 		ReadIndex: func() int {
 			cur := st.paramsSig.Get().CodeSurface
@@ -317,16 +317,16 @@ func buildAdvCodeGroup(m locales.Messages, st *State) {
 			st.CommitParam(func(p *markdownstyle.Parameters) { p.CodeSurface = chosen })
 		},
 	})
-	buildSwitchRow("code-wrap", m.SettingsReadingParamCodeWrap(),
+	buildSwitchRow("code-wrap", locales.SettingsReadingParamCodeWrap,
 		func() bool { return st.paramsSig.Get().CodeWrap },
 		func(on bool) { st.CommitParam(func(p *markdownstyle.Parameters) { p.CodeWrap = on }) },
 	)
 }
 
-func buildAdvProseGroup(m locales.Messages, st *State) {
+func buildAdvProseGroup(st *State) {
 	form.TuningSliderRow(form.TuningSliderSpec{
 		Key: "block-gap", RowKey: "reading-row-block-gap", SliderKey: "reading-slider-block-gap",
-		Label: m.SettingsReadingParamBlockGap(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
+		Label: locales.SettingsReadingParamBlockGap(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
 		Min: 0.50, Max: 1.30, Step: 0.02, DefaultValue: 0.86,
 		ReadVal:   func() float64 { return float64(st.paramsSig.Get().BlockSpacingPct) / 100.0 },
 		ResetGen:  st.resetGenSig,
@@ -340,7 +340,7 @@ func buildAdvProseGroup(m locales.Messages, st *State) {
 	})
 	form.TuningSliderRow(form.TuningSliderSpec{
 		Key: "item-gap", RowKey: "reading-row-item-gap", SliderKey: "reading-slider-item-gap",
-		Label: m.SettingsReadingParamItemGap(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
+		Label: locales.SettingsReadingParamItemGap(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
 		Min: 0.18, Max: 0.75, Step: 0.01, DefaultValue: 0.43,
 		ReadVal:   func() float64 { return float64(st.paramsSig.Get().ItemSpacingPct) / 100.0 },
 		ResetGen:  st.resetGenSig,
@@ -354,7 +354,7 @@ func buildAdvProseGroup(m locales.Messages, st *State) {
 	})
 	form.TuningSliderRow(form.TuningSliderSpec{
 		Key: "list-indent", RowKey: "reading-row-list-indent", SliderKey: "reading-slider-list-indent",
-		Label: m.SettingsReadingParamListIndent(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
+		Label: locales.SettingsReadingParamListIndent(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
 		Min: 1.10, Max: 2.00, Step: 0.05, DefaultValue: 1.55,
 		ReadVal:   func() float64 { return float64(st.paramsSig.Get().ListIndentPct) / 100.0 },
 		ResetGen:  st.resetGenSig,
@@ -368,7 +368,7 @@ func buildAdvProseGroup(m locales.Messages, st *State) {
 	})
 	form.TuningSliderRow(form.TuningSliderSpec{
 		Key: "tracking", RowKey: "reading-row-tracking", SliderKey: "reading-slider-tracking",
-		Label: m.SettingsReadingParamTracking(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
+		Label: locales.SettingsReadingParamTracking(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
 		Min: -0.020, Max: 0.040, Step: 0.002, DefaultValue: 0,
 		ReadVal:   func() float64 { return float64(st.paramsSig.Get().LetterSpacingBp) / 1000.0 },
 		ResetGen:  st.resetGenSig,
@@ -382,15 +382,15 @@ func buildAdvProseGroup(m locales.Messages, st *State) {
 	})
 }
 
-func buildAdvElementsGroup(m locales.Messages, st *State) {
+func buildAdvElementsGroup(st *State) {
 	scales := []markdownstyle.HeadingScale{markdownstyle.HeadingSubtle, markdownstyle.HeadingStandard, markdownstyle.HeadingProminent}
 	form.TuningSegmentRow(form.TuningSegmentSpec{
 		Key: "heading-scale", RowKey: "reading-row-heading-scale", ItemPrefix: "reading-seg-hscale-",
-		Label: m.SettingsReadingParamHeadingScale(), LabelWidth: ctrlLabelW,
+		Label: locales.SettingsReadingParamHeadingScale, LabelWidth: ctrlLabelW,
 		Items: []form.TuningSegmentItem{
-			{Key: "subtle", Label: m.SettingsReadingHeadingSubtle()},
-			{Key: "standard", Label: m.SettingsReadingHeadingStandard()},
-			{Key: "prominent", Label: m.SettingsReadingHeadingProminent()},
+			{Key: "subtle", Label: locales.SettingsReadingHeadingSubtle},
+			{Key: "standard", Label: locales.SettingsReadingHeadingStandard},
+			{Key: "prominent", Label: locales.SettingsReadingHeadingProminent},
 		},
 		ReadIndex: func() int {
 			cur := st.paramsSig.Get().HeadingScale
@@ -408,7 +408,7 @@ func buildAdvElementsGroup(m locales.Messages, st *State) {
 	})
 	form.TuningSliderRow(form.TuningSliderSpec{
 		Key: "heading-gap", RowKey: "reading-row-heading-gap", SliderKey: "reading-slider-heading-gap",
-		Label: m.SettingsReadingParamHeadingGap(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
+		Label: locales.SettingsReadingParamHeadingGap(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
 		Min: markdownstyle.MinHeadingGapPct, Max: markdownstyle.MaxHeadingGapPct, Step: 5, DefaultValue: 100,
 		ReadVal:   func() float64 { return float64(st.paramsSig.Get().HeadingGapPct) },
 		ResetGen:  st.resetGenSig,
@@ -422,7 +422,7 @@ func buildAdvElementsGroup(m locales.Messages, st *State) {
 	})
 	form.TuningSliderRow(form.TuningSliderSpec{
 		Key: "quote-w", RowKey: "reading-row-quote-w", SliderKey: "reading-slider-quote-w",
-		Label: m.SettingsReadingParamQuoteWidth(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
+		Label: locales.SettingsReadingParamQuoteWidth(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
 		Min: markdownstyle.MinQuoteBarWidth, Max: markdownstyle.MaxQuoteBarWidth, Step: 1, DefaultValue: 2,
 		ReadVal:   func() float64 { return float64(st.paramsSig.Get().QuoteBarWidth) },
 		ResetGen:  st.resetGenSig,
@@ -436,10 +436,10 @@ func buildAdvElementsGroup(m locales.Messages, st *State) {
 	})
 	form.TuningSegmentRow(form.TuningSegmentSpec{
 		Key: "quote-tone", RowKey: "reading-row-quote-tone", ItemPrefix: "reading-seg-qtone-",
-		Label: m.SettingsReadingParamQuoteTone(), LabelWidth: ctrlLabelW,
+		Label: locales.SettingsReadingParamQuoteTone, LabelWidth: ctrlLabelW,
 		Items: []form.TuningSegmentItem{
-			{Key: "neutral", Label: m.SettingsReadingQuoteNeutral()},
-			{Key: "accent", Label: m.SettingsReadingQuoteAccent()},
+			{Key: "neutral", Label: locales.SettingsReadingQuoteNeutral},
+			{Key: "accent", Label: locales.SettingsReadingQuoteAccent},
 		},
 		ReadIndex: func() int {
 			if st.paramsSig.Get().QuoteTone == markdownstyle.QuoteAccent {
@@ -458,11 +458,11 @@ func buildAdvElementsGroup(m locales.Messages, st *State) {
 	rules := []markdownstyle.RuleStrength{markdownstyle.RuleSubtle, markdownstyle.RuleStandard, markdownstyle.RuleHidden}
 	form.TuningSegmentRow(form.TuningSegmentSpec{
 		Key: "rule", RowKey: "reading-row-rule", ItemPrefix: "reading-seg-rule-",
-		Label: m.SettingsReadingParamRule(), LabelWidth: ctrlLabelW,
+		Label: locales.SettingsReadingParamRule, LabelWidth: ctrlLabelW,
 		Items: []form.TuningSegmentItem{
-			{Key: "subtle", Label: m.SettingsReadingRuleSubtle()},
-			{Key: "standard", Label: m.SettingsReadingRuleStandard()},
-			{Key: "hidden", Label: m.SettingsReadingRuleHidden()},
+			{Key: "subtle", Label: locales.SettingsReadingRuleSubtle},
+			{Key: "standard", Label: locales.SettingsReadingRuleStandard},
+			{Key: "hidden", Label: locales.SettingsReadingRuleHidden},
 		},
 		ReadIndex: func() int {
 			cur := st.paramsSig.Get().RuleStrength
@@ -481,11 +481,11 @@ func buildAdvElementsGroup(m locales.Messages, st *State) {
 	densities := []markdownstyle.TableDensity{markdownstyle.TableCompact, markdownstyle.TableStandard, markdownstyle.TableRelaxed}
 	form.TuningSegmentRow(form.TuningSegmentSpec{
 		Key: "table-density", RowKey: "reading-row-table-density", ItemPrefix: "reading-seg-tdens-",
-		Label: m.SettingsReadingParamTableDensity(), LabelWidth: ctrlLabelW,
+		Label: locales.SettingsReadingParamTableDensity, LabelWidth: ctrlLabelW,
 		Items: []form.TuningSegmentItem{
-			{Key: "compact", Label: m.SettingsReadingSpacingCompact()},
-			{Key: "standard", Label: m.SettingsReadingSpacingComfort()},
-			{Key: "relaxed", Label: m.SettingsReadingSpacingRelaxed()},
+			{Key: "compact", Label: locales.SettingsReadingSpacingCompact},
+			{Key: "standard", Label: locales.SettingsReadingSpacingComfort},
+			{Key: "relaxed", Label: locales.SettingsReadingSpacingRelaxed},
 		},
 		ReadIndex: func() int {
 			cur := st.paramsSig.Get().TableDensity
@@ -501,18 +501,18 @@ func buildAdvElementsGroup(m locales.Messages, st *State) {
 			st.CommitParam(func(p *markdownstyle.Parameters) { p.TableDensity = chosen })
 		},
 	})
-	buildSwitchRow("table-zebra", m.SettingsReadingParamTableZebra(),
+	buildSwitchRow("table-zebra", locales.SettingsReadingParamTableZebra,
 		func() bool { return st.paramsSig.Get().TableZebra },
 		func(on bool) { st.CommitParam(func(p *markdownstyle.Parameters) { p.TableZebra = on }) },
 	)
 	links := []markdownstyle.LinkUnderlineMode{markdownstyle.LinkUnderlineHover, markdownstyle.LinkUnderlineAlways, markdownstyle.LinkUnderlineNever}
 	form.TuningSegmentRow(form.TuningSegmentSpec{
 		Key: "link-underline", RowKey: "reading-row-link-underline", ItemPrefix: "reading-seg-link-",
-		Label: m.SettingsReadingParamLinkUnderline(), LabelWidth: ctrlLabelW,
+		Label: locales.SettingsReadingParamLinkUnderline, LabelWidth: ctrlLabelW,
 		Items: []form.TuningSegmentItem{
-			{Key: "hover", Label: m.SettingsReadingLinkHover()},
-			{Key: "always", Label: m.SettingsReadingLinkAlways()},
-			{Key: "never", Label: m.SettingsReadingLinkNever()},
+			{Key: "hover", Label: locales.SettingsReadingLinkHover},
+			{Key: "always", Label: locales.SettingsReadingLinkAlways},
+			{Key: "never", Label: locales.SettingsReadingLinkNever},
 		},
 		ReadIndex: func() int {
 			cur := st.paramsSig.Get().LinkUnderline

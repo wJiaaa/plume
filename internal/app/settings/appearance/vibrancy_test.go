@@ -32,11 +32,13 @@ func TestAppearanceVibrancySwitchGatedByWindowCapability(t *testing.T) {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.ScrollView().Key("vibrancy-cap-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16)).Children(func() {
-				BuildAppearancePage(a, host, m)
+				BuildAppearancePage(a, host)
 			})
 		})
 	}, 960, 2200)
 	defer tester.Close()
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
 	tester.SetVibrancy(false)
 	tester.Frame()
 

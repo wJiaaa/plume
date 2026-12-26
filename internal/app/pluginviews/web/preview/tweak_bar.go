@@ -479,7 +479,7 @@ func (sc *surfaceController) buildTweakControlRow(
 			sig := sc.tweakFloatSig(snapID, ctrl.Key, fv)
 			form.NumberField(form.NumberFieldSpec{
 				Key:   key + "-num",
-				Label: lbl,
+				Label: func() string { return lbl },
 				Value: sig,
 				Min:   ctrl.Min,
 				Max:   ctrl.Max,
@@ -510,7 +510,7 @@ func (sc *surfaceController) buildTweakControlRow(
 			sig := sc.tweakTextSig(snapID, ctrl.Key, strVal)
 			_, _ = form.ColorField(form.ColorFieldSpec{
 				Key:   key + "-col",
-				Label: lbl,
+				Label: func() string { return lbl },
 				Value: sig,
 				Width: 124,
 				OnChange: func(hexVal string) {

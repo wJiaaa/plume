@@ -53,9 +53,12 @@ func TestPersonalizationPageAndEditorDraftLifecycle(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
-		BuildPage(m, st, host)
-		BuildOverlays(m, st, host)
+		BuildPage(st, host)
+		BuildOverlays(st, host)
 	}, 800, 720)
+	defer tester.Close()
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
 
 	tester.Frame()
 	if !st.PresetsLoaded || len(st.PresetsView.Presets) != 2 {
@@ -76,7 +79,7 @@ func TestPersonalizationPageAndEditorDraftLifecycle(t *testing.T) {
 	st.closeEditor()
 	tester.Frame()
 
-	st.OpenNewEditor(m.PromptPresetNewTitle())
+	st.OpenNewEditor()
 	if st.Editor.Name != "My Custom" || st.Editor.Identity != "You are My Custom Agent." {
 		t.Fatalf("重开同一新建弹窗应恢复未保存草稿，got=%+v", st.Editor)
 	}
@@ -155,12 +158,15 @@ func TestPersonalizationEditorScrollsAndKeepsFooterVisibleInShortViewport(t *tes
 	const vpH = 440
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
-		BuildPage(m, st, host)
-		BuildOverlays(m, st, host)
+		BuildPage(st, host)
+		BuildOverlays(st, host)
 	}, 720, vpH)
+	defer tester.Close()
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
 
 	tester.Frame()
-	st.OpenNewEditor(m.PromptPresetNewTitle())
+	st.OpenNewEditor()
 	tester.Frame()
 
 	_, hasCancel := tester.Find(m.CommonCancel())
@@ -194,10 +200,12 @@ func TestPersonalizationToneSelectMenuOverlayLifecycle(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
-		BuildPage(m, st, host)
-		BuildOverlays(m, st, host)
+		BuildPage(st, host)
+		BuildOverlays(st, host)
 	}, 800, 720)
 	defer tester.Close()
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
 
 	tester.Frame()
 	if err := tester.Click(m.PersonalizationToneTitle()); err != nil {

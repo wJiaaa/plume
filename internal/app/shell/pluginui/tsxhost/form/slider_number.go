@@ -154,7 +154,7 @@ func mountPlumeNumberField(p tsx.Props, h Hooks) {
 	}, func(st numberFieldRenderState) {
 		el := uiform.NumberField(uiform.NumberFieldSpec{
 			Key:          key,
-			Label:        st.label,
+			Label:        func() string { return st.label },
 			Value:        valSig,
 			Min:          st.minVal,
 			Max:          st.maxVal,

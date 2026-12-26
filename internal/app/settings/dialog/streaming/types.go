@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
@@ -87,25 +88,46 @@ func (h Host) activeModel() (id, name string) {
 }
 
 // mount 绑定宿主回调、惰性初始化当前窗口归属的 MyGo 1.0 信号并注册作用域卸载清理。
-func (st *State) mount(host Host, m locales.Messages) uint64 {
+func (st *State) mount(host Host) uint64 {
+	c := ui.Current()
 	st.host = host
 	cfg := markdown.DefaultStreamTextConfig()
 	if host.ReadConfig != nil {
 		cfg = ui.Untrack(host.ReadConfig).Normalized()
 	}
-	uiIsEn := strings.EqualFold(strings.TrimSpace(m.SettingsStreamingReplay()), "Replay")
+
+	// 因为预览卡语言在用户未手选 EN/中文时需跟随应用语言，且构建体禁止直读语言触发整树重建，
+	// 所以先以 ui.Watch 监听语言变化：首帧同步填充 st.previewEn，后续热切语言再原地更新信号并重播。
+	firstLocaleSync := true
 	syncLangOnPost := false
-	if !st.previewLangInited {
-		st.previewLangInited = true
-		st.lastUILocEn = uiIsEn
-		st.previewEn = uiIsEn
-	} else if st.lastUILocEn != uiIsEn {
-		st.lastUILocEn = uiIsEn
-		if !st.userPickedLang {
+	ui.Watch(i18n.Locale, func(loc, _ string) {
+		uiIsEn := strings.EqualFold(strings.TrimSpace(locales.In(loc).SettingsStreamingReplay()), "Replay")
+		wasFirst := firstLocaleSync
+		firstLocaleSync = false
+		if !st.previewLangInited {
+			st.previewLangInited = true
+			st.lastUILocEn = uiIsEn
 			st.previewEn = uiIsEn
-			syncLangOnPost = st.previewEnSig != nil && st.previewEnSig.Peek() != uiIsEn
+			return
 		}
-	}
+		if st.lastUILocEn == uiIsEn {
+			return
+		}
+		st.lastUILocEn = uiIsEn
+		if st.userPickedLang {
+			return
+		}
+		st.previewEn = uiIsEn
+		if wasFirst {
+			syncLangOnPost = st.previewEnSig != nil && st.previewEnSig.Peek() != uiIsEn
+			return
+		}
+		if st.previewEnSig != nil && st.previewEnSig.Peek() != uiIsEn {
+			st.previewEnSig.Set(uiIsEn)
+			st.StartReplay(c, true)
+		}
+	})
+
 	if st.cfgSig == nil {
 		st.cfgSig = ui.NewSignal(cfg)
 		st.previewEnSig = ui.NewSignal(st.previewEn)
@@ -121,7 +143,7 @@ func (st *State) mount(host Host, m locales.Messages) uint64 {
 	} else if syncLangOnPost {
 		targetEn := st.previewEn
 		// 延迟到视图构建完成后同步预览语言信号，避免触发 MyGo OwnedWrites 诊断。
-		ui.Current().Post(func() {
+		c.Post(func() {
 			if st.previewEnSig != nil && st.previewEnSig.Peek() != targetEn {
 				st.previewEnSig.Set(targetEn)
 			}
@@ -225,7 +247,7 @@ func (st *State) isReduced() bool {
 }
 
 // previewStory 返回当前预览语言对应的用户提示词、AI 灯塔故事正文、追问占位词与思考态文案。
-func (st *State) previewStory(_ locales.Messages) (prompt, reply, placeholder, thinking string) {
+func (st *State) previewStory() (prompt, reply, placeholder, thinking string) {
 	if st.previewEn {
 		en := locales.In("en")
 		return en.SettingsStreamingPreviewPromptEn(),
@@ -241,7 +263,7 @@ func (st *State) previewStory(_ locales.Messages) (prompt, reply, placeholder, t
 }
 
 // SetPreviewEnglish 切换预览卡片语言（EN / 中文）并立即重播预览。
-func (st *State) SetPreviewEnglish(c *ui.Context, m locales.Messages, targetEn bool) {
+func (st *State) SetPreviewEnglish(c *ui.Context, targetEn bool) {
 	if st == nil || st.previewEnSig == nil {
 		return
 	}
@@ -251,11 +273,11 @@ func (st *State) SetPreviewEnglish(c *ui.Context, m locales.Messages, targetEn b
 	}
 	st.previewEn = targetEn
 	st.previewEnSig.Set(targetEn)
-	st.StartReplay(c, m, true)
+	st.StartReplay(c, true)
 }
 
 // StartReplay 立即重启预览播放；showWait 为 true 时先展示三叶玫瑰曲线等待态再开始流式输出。
-func (st *State) StartReplay(c *ui.Context, m locales.Messages, showWait bool) {
+func (st *State) StartReplay(c *ui.Context, showWait bool) {
 	if st == nil || c == nil || st.cfgSig == nil {
 		return
 	}
@@ -263,7 +285,7 @@ func (st *State) StartReplay(c *ui.Context, m locales.Messages, showWait bool) {
 	st.playGen++
 	gen := st.playGen
 
-	_, reply, _, _ := st.previewStory(m)
+	_, reply, _, _ := st.previewStory()
 	st.previewRunSig.Set(st.previewRunSig.Peek() + 1)
 	st.previewTextSig.Set("")
 	st.previewDoneSig.Set(false)
@@ -372,7 +394,7 @@ func (st *State) NotifyRevealed(revealed bool) {
 }
 
 // PreviewConfig 在滑块拖动或按键步进期间仅更新轻量本地预览信号并按需防抖重播，绝不触发主线程全量落盘与跨窗通知。
-func (st *State) PreviewConfig(c *ui.Context, m locales.Messages, next markdown.StreamTextConfig) {
+func (st *State) PreviewConfig(c *ui.Context, next markdown.StreamTextConfig) {
 	if st == nil || st.cfgSig == nil {
 		return
 	}
@@ -388,11 +410,11 @@ func (st *State) PreviewConfig(c *ui.Context, m locales.Messages, next markdown.
 	if st.phaseSig != nil && st.phaseSig.Peek() == phaseStreaming {
 		return
 	}
-	st.scheduleDebouncedReplay(c, m, false)
+	st.scheduleDebouncedReplay(c, false)
 }
 
 // CommitConfig 在一次有效滑块拖动或键盘编辑结束时提交最新配置，相对上次已落盘值有变化时仅调用 1 次 SaveConfig。
-func (st *State) CommitConfig(c *ui.Context, m locales.Messages, next markdown.StreamTextConfig) {
+func (st *State) CommitConfig(c *ui.Context, next markdown.StreamTextConfig) {
 	if st == nil || st.cfgSig == nil {
 		return
 	}
@@ -406,23 +428,23 @@ func (st *State) CommitConfig(c *ui.Context, m locales.Messages, next markdown.S
 		st.host.SaveConfig(norm)
 	}
 	if c != nil && changed {
-		st.scheduleDebouncedReplay(c, m, false)
+		st.scheduleDebouncedReplay(c, false)
 	}
 }
 
-func (st *State) scheduleDebouncedReplay(c *ui.Context, m locales.Messages, showWait bool) {
+func (st *State) scheduleDebouncedReplay(c *ui.Context, showWait bool) {
 	if st.cancelDebounce != nil {
 		st.cancelDebounce()
 		st.cancelDebounce = nil
 	}
 	st.cancelDebounce = c.After(previewSliderDebounce, func() {
 		st.cancelDebounce = nil
-		st.StartReplay(c, m, showWait)
+		st.StartReplay(c, showWait)
 	})
 }
 
 // ApplyConfig 保存并同步离散选项（切换效果 Tab、入场粒度、等待指示器）的最新流式配置并重播。
-func (st *State) ApplyConfig(c *ui.Context, m locales.Messages, next markdown.StreamTextConfig, showWait, debounced bool) {
+func (st *State) ApplyConfig(c *ui.Context, next markdown.StreamTextConfig, showWait, debounced bool) {
 	if st == nil || st.cfgSig == nil {
 		return
 	}
@@ -439,14 +461,14 @@ func (st *State) ApplyConfig(c *ui.Context, m locales.Messages, next markdown.St
 		return
 	}
 	if !debounced {
-		st.StartReplay(c, m, showWait)
+		st.StartReplay(c, showWait)
 		return
 	}
-	st.scheduleDebouncedReplay(c, m, showWait)
+	st.scheduleDebouncedReplay(c, showWait)
 }
 
 // ResetAllEffects 恢复全部 5 种效果参数、粒度、速率与等待指示器到初始默认值，并递增重置代数使在途滑块手势立即失效。
-func (st *State) ResetAllEffects(c *ui.Context, m locales.Messages) {
+func (st *State) ResetAllEffects(c *ui.Context) {
 	if st == nil {
 		return
 	}
@@ -466,9 +488,9 @@ func (st *State) ResetAllEffects(c *ui.Context, m locales.Messages) {
 	if st.host.SaveConfig != nil && st.host.ResetAll == nil {
 		st.host.SaveConfig(def)
 	}
-	st.StartReplay(c, m, true)
+	st.StartReplay(c, true)
 	if st.host.PushToast != nil {
-		st.host.PushToast(ui.Toast{Title: m.SettingsStreamingResetAllToast(), Type: "info"})
+		st.host.PushToast(ui.Toast{Title: locales.SettingsStreamingResetAllToast(), Type: "info"})
 	}
 }
 

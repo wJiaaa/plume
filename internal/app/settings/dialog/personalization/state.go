@@ -88,7 +88,7 @@ func (s *State) ensureLoaded(host Host) {
 		s.InstructionsLoaded = true
 	}
 	if !s.PresetsLoaded && host.LoadPresets != nil {
-		s.PresetsView = host.LoadPresets()
+		s.PresetsView = ui.Untrack(host.LoadPresets)
 		s.PresetsLoaded = true
 	}
 }
@@ -97,13 +97,13 @@ func (s *State) mount(host Host) {
 	if s == nil {
 		return
 	}
-	// 内置预设名由 prompt 包按应用语言本地化：放进语言 Watch 加载（apply 不计入构建体读取），
-	// 避免构建体读语言触发整窗重建，并让切语言后预设名随之刷新。
+	// 内置预设名由 prompt 包按应用语言本地化：放进语言 Watch 加载并包在 ui.Untrack 中，
+	// 防止 MyGo Watch.apply 未消费外源读取计数而被外层构建体误判为 langInBody 触发整窗重建。
 	ui.Watch(i18n.Locale, func(loc, _ string) {
 		if host.LoadPresets == nil || (s.PresetsLoaded && loc == s.presetsLocale) {
 			return
 		}
-		s.PresetsView, s.PresetsLoaded, s.presetsLocale = host.LoadPresets(), true, loc
+		s.PresetsView, s.PresetsLoaded, s.presetsLocale = ui.Untrack(host.LoadPresets), true, loc
 		if s.presetsRev != nil {
 			s.presetsRev.Set(s.presetsRev.Peek() + 1)
 		}

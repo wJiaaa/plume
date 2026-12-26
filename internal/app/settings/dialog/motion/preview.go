@@ -37,32 +37,32 @@ func previewItemOrder(item previewNavItem) int {
 	}
 }
 
-func previewItemMeta(m locales.Messages, item previewNavItem) (label, cardTitle, cardBody string, icon *ui.SVG) {
+func previewItemMeta(item previewNavItem) (label, cardTitle, cardBody func() string, icon *ui.SVG) {
 	switch item {
 	case previewModels:
-		return m.SettingsMotionPreviewNavModels(),
-			m.SettingsMotionPreviewCardTitleModels(),
-			m.SettingsMotionPreviewCardBodyModels(),
+		return locales.SettingsMotionPreviewNavModels,
+			locales.SettingsMotionPreviewCardTitleModels,
+			locales.SettingsMotionPreviewCardBodyModels,
 			icons.Layers
 	case previewNotes:
-		return m.SettingsMotionPreviewSessNotes(),
-			m.SettingsMotionPreviewCardTitleNotes(),
-			m.SettingsMotionPreviewCardBodyNotes(),
+		return locales.SettingsMotionPreviewSessNotes,
+			locales.SettingsMotionPreviewCardTitleNotes,
+			locales.SettingsMotionPreviewCardBodyNotes,
 			icons.FileText
 	case previewPlan:
-		return m.SettingsMotionPreviewSessPlan(),
-			m.SettingsMotionPreviewCardTitlePlan(),
-			m.SettingsMotionPreviewCardBodyPlan(),
+		return locales.SettingsMotionPreviewSessPlan,
+			locales.SettingsMotionPreviewCardTitlePlan,
+			locales.SettingsMotionPreviewCardBodyPlan,
 			icons.ListChecks
 	default:
-		return m.SettingsMotionPreviewNavAppearance(),
-			m.SettingsMotionPreviewCardTitleAppearance(),
-			m.SettingsMotionPreviewCardBodyAppearance(),
+		return locales.SettingsMotionPreviewNavAppearance,
+			locales.SettingsMotionPreviewCardTitleAppearance,
+			locales.SettingsMotionPreviewCardBodyAppearance,
 			icons.Palette
 	}
 }
 
-func buildPreviewStage(m locales.Messages, st *State) {
+func buildPreviewStage(st *State) {
 	r := theme.Reader()
 	stageWrap := motion.Scoped(st.previewProfSig).Key("motion-preview-stage").Style(
 		s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Background(s.Transparent),
@@ -93,7 +93,7 @@ func buildPreviewStage(m locales.Messages, st *State) {
 	// 通过 stageWrap 上的 motion.Scoped（ui.Themed + ThemeKey）将微型工作台整体隔离到当前设置页局部 Profile，
 	// 既复用生产组件数学又绝不干扰外层窗口。
 	stageWrap.Children(func() {
-		buildPreviewWorkspaceCard(m, st, r, modeMemo)
+		buildPreviewWorkspaceCard(st, r, modeMemo)
 		ui.Show(st.reducedSig.Get, func() {
 			ui.Row().Key("motion-preview-reduced-note").Style(
 				s.Width(s.Fill), s.Padding(6, 10), s.Radius(8), s.Gap(6), s.Align(s.Center),
@@ -106,7 +106,7 @@ func buildPreviewStage(m locales.Messages, st *State) {
 					s.Width(13), s.Height(13), s.NoShrink(true),
 					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })),
 				)
-				ui.Text(m.SettingsMotionPreviewReducedBanner()).Style(
+				ui.Text(locales.SettingsMotionPreviewReducedBanner).Style(
 					s.FontSize(11.5), s.LineHeight(1.4), s.Grow(1), s.MinWidth(0),
 					s.TextColor(s.Palette.TextMuted),
 				)
@@ -116,7 +116,6 @@ func buildPreviewStage(m locales.Messages, st *State) {
 }
 
 func buildPreviewWorkspaceCard(
-	m locales.Messages,
 	st *State,
 	r ui.Reader[theme.Palette],
 	modeMemo *ui.Memo[previewLayoutMode],
@@ -154,24 +153,24 @@ func buildPreviewWorkspaceCard(
 		ui.DynamicOn(modeMemo.Get, func(mode previewLayoutMode) {
 			if mode == previewModeNarrow {
 				ui.Column().Key("motion-preview-narrow-layout").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-					buildPreviewTopNavCompact(m, st, r)
-					buildPreviewMainPane(m, st, r, mode)
+					buildPreviewTopNavCompact(st, r)
+					buildPreviewMainPane(st, r, mode)
 				})
 				return
 			}
 			ui.Row().Key("motion-preview-split-layout").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				buildPreviewSidebar(m, st, r, mode)
-				buildPreviewMainPane(m, st, r, mode)
+				buildPreviewSidebar(st, r, mode)
+				buildPreviewMainPane(st, r, mode)
 			})
 		})
 
 		// 舞台内部绝对定位层：复用生产 DialogMotionTrack，完整限制在工作台圆角裁切内，不抢全局模态锁。
-		buildPreviewLocalMenuLayer(m, st, r)
-		buildPreviewLocalConfirmLayer(m, st, r)
+		buildPreviewLocalMenuLayer(st, r)
+		buildPreviewLocalConfirmLayer(st, r)
 	})
 }
 
-func buildPreviewSidebar(m locales.Messages, st *State, r ui.Reader[theme.Palette], mode previewLayoutMode) {
+func buildPreviewSidebar(st *State, r ui.Reader[theme.Palette], mode previewLayoutMode) {
 	sideW := float32(128)
 	if mode == previewModeCompact {
 		sideW = 106
@@ -183,17 +182,17 @@ func buildPreviewSidebar(m locales.Messages, st *State, r ui.Reader[theme.Palett
 			return s.Of(s.Background(cur.SettingsBg), s.BorderColor(cur.SettingsCardBorder))
 		}),
 	).Children(func() {
-		buildPreviewGroupLabel(r, m.SettingsMotionPreviewSettingsGroup())
-		buildPreviewNavRow(m, st, r, previewAppearance, mode)
-		buildPreviewNavRow(m, st, r, previewModels, mode)
+		buildPreviewGroupLabel(r, locales.SettingsMotionPreviewSettingsGroup)
+		buildPreviewNavRow(st, r, previewAppearance, mode)
+		buildPreviewNavRow(st, r, previewModels, mode)
 		ui.Box().Style(s.Height(6), s.NoShrink(true))
-		buildPreviewGroupLabel(r, m.SettingsMotionPreviewSessionsGroup())
-		buildPreviewNavRow(m, st, r, previewNotes, mode)
-		buildPreviewNavRow(m, st, r, previewPlan, mode)
+		buildPreviewGroupLabel(r, locales.SettingsMotionPreviewSessionsGroup)
+		buildPreviewNavRow(st, r, previewNotes, mode)
+		buildPreviewNavRow(st, r, previewPlan, mode)
 	})
 }
 
-func buildPreviewGroupLabel(r ui.Reader[theme.Palette], title string) {
+func buildPreviewGroupLabel(r ui.Reader[theme.Palette], title func() string) {
 	ui.Text(title).Style(
 		s.FontSize(10.5), s.FontWeight(theme.WeightMedium), s.SingleLine(true), s.Ellipsis("…"),
 		s.Padding(2, 6, 3, 6),
@@ -201,8 +200,8 @@ func buildPreviewGroupLabel(r ui.Reader[theme.Palette], title string) {
 	)
 }
 
-func buildPreviewNavRow(m locales.Messages, st *State, r ui.Reader[theme.Palette], item previewNavItem, mode previewLayoutMode) {
-	label, _, _, icon := previewItemMeta(m, item)
+func buildPreviewNavRow(st *State, r ui.Reader[theme.Palette], item previewNavItem, mode previewLayoutMode) {
+	label, _, _, icon := previewItemMeta(item)
 	rowH := float32(28)
 	if mode == previewModeCompact {
 		rowH = 27
@@ -210,7 +209,7 @@ func buildPreviewNavRow(m locales.Messages, st *State, r ui.Reader[theme.Palette
 	isSel := func() bool { return st.previewItemSig.Get() == item }
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:        "motion-preview-nav-" + string(item),
-		Label:      func() string { return label },
+		Label:      label,
 		Tone:       primitive.ToneGhost,
 		Radius:     primitive.RadiusSM,
 		Height:     rowH,
@@ -242,13 +241,13 @@ func buildPreviewNavRow(m locales.Messages, st *State, r ui.Reader[theme.Palette
 	})
 }
 
-func buildPreviewTopNavCompact(m locales.Messages, st *State, r ui.Reader[theme.Palette]) {
+func buildPreviewTopNavCompact(st *State, r ui.Reader[theme.Palette]) {
 	buildChip := func(item previewNavItem) {
-		label, _, _, icon := previewItemMeta(m, item)
+		label, _, _, icon := previewItemMeta(item)
 		isSel := func() bool { return st.previewItemSig.Get() == item }
 		primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key:        "motion-preview-narrow-" + string(item),
-			Label:      func() string { return label },
+			Label:      label,
 			Tone:       primitive.ToneGhost,
 			Radius:     primitive.RadiusSM,
 			Height:     26,
@@ -287,7 +286,7 @@ func buildPreviewTopNavCompact(m locales.Messages, st *State, r ui.Reader[theme.
 	})
 }
 
-func buildPreviewMainPane(m locales.Messages, st *State, r ui.Reader[theme.Palette], mode previewLayoutMode) {
+func buildPreviewMainPane(st *State, r ui.Reader[theme.Palette], mode previewLayoutMode) {
 	padX := float32(16)
 	if mode == previewModeCompact {
 		padX = 12
@@ -344,7 +343,7 @@ func buildPreviewMainPane(m locales.Messages, st *State, r ui.Reader[theme.Palet
 			s.Width(s.Fill), s.Height(26), s.Align(s.Center), s.Gap(6), s.NoShrink(true),
 		).Children(func() {
 			if mode == previewModeRegular {
-				ui.Text(m.SettingsMotionPreviewWorkspace()).Style(
+				ui.Text(locales.SettingsMotionPreviewWorkspace).Style(
 					s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.NoShrink(true),
 				)
 				ui.Text("/").Style(s.FontSize(12), s.TextColor(inkFaint), s.NoShrink(true))
@@ -353,8 +352,8 @@ func buildPreviewMainPane(m locales.Messages, st *State, r ui.Reader[theme.Palet
 				s.Grow(1), s.MinWidth(0), labelReveal.Attr(),
 			).Children(func() {
 				ui.Text(func() string {
-					lbl, _, _, _ := previewItemMeta(m, st.previewItemSig.Get())
-					return lbl
+					lbl, _, _, _ := previewItemMeta(st.previewItemSig.Get())
+					return lbl()
 				}).Style(
 					s.FontSize(13), s.FontWeight(theme.WeightSemibold), s.SingleLine(true), s.Ellipsis("…"), s.TextColor(s.Palette.Text),
 				)
@@ -362,8 +361,8 @@ func buildPreviewMainPane(m locales.Messages, st *State, r ui.Reader[theme.Palet
 			action.IconButton(action.IconSpec{
 				Key:      "motion-preview-more-btn",
 				Icon:     icons.MoreHorizontal,
-				Label:    func() string { return m.SettingsMotionPreviewMore() },
-				Tooltip:  func() string { return m.SettingsMotionPreviewMore() },
+				Label:    locales.SettingsMotionPreviewMore,
+				Tooltip:  locales.SettingsMotionPreviewMore,
 				Size:     26,
 				IconSize: 14,
 				Active:   st.previewMenuOpenSig.Get,
@@ -389,8 +388,8 @@ func buildPreviewMainPane(m locales.Messages, st *State, r ui.Reader[theme.Palet
 					st.previewTabSig.Set(id)
 				},
 				Items: []form.TabItem{
-					{ID: "overview", Label: func() string { return m.SettingsMotionPreviewTabOverview() }},
-					{ID: "options", Label: func() string { return m.SettingsMotionPreviewTabOptions() }},
+					{ID: "overview", Label: locales.SettingsMotionPreviewTabOverview},
+					{ID: "options", Label: locales.SettingsMotionPreviewTabOptions},
 				},
 			})
 		})
@@ -409,8 +408,8 @@ func buildPreviewMainPane(m locales.Messages, st *State, r ui.Reader[theme.Palet
 		contentCard.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.Text(func() string {
-					_, title, _, _ := previewItemMeta(m, st.previewItemSig.Get())
-					return title
+					_, title, _, _ := previewItemMeta(st.previewItemSig.Get())
+					return title()
 				}).Style(
 					s.FontSize(13), s.FontWeight(theme.WeightSemibold), s.SingleLine(true), s.Ellipsis("…"),
 					s.Grow(1), s.MinWidth(0), s.TextColor(s.Palette.Text),
@@ -421,11 +420,11 @@ func buildPreviewMainPane(m locales.Messages, st *State, r ui.Reader[theme.Palet
 						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })),
 					)
 				})
-				form.Switch("motion-preview-switch", m.SettingsMotionPreviewToggle(), st.previewToggleSig, nil)
+				form.Switch("motion-preview-switch", locales.SettingsMotionPreviewToggle, st.previewToggleSig, nil)
 			})
 			ui.Text(func() string {
-				_, _, body, _ := previewItemMeta(m, st.previewItemSig.Get())
-				return body
+				_, _, body, _ := previewItemMeta(st.previewItemSig.Get())
+				return body()
 			}).Style(
 				s.FontSize(12), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted),
 			)

@@ -326,9 +326,10 @@ func (a *view) buildAskNumberKindBody(
 	numSig := ui.NewSignal(initVal)
 	ui.Column().Style(s.Width(s.Fill), s.Padding(4, 16, 8, 16), s.Gap(6)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10), s.Wrap(true)).Children(func() {
+			askLabel := cmp.Or(strings.TrimSpace(q.Placeholder), strings.TrimSpace(q.Header), q.Question)
 			form.NumberField(form.NumberFieldSpec{
 				Key:   paneScopedKey(cp, fmt.Sprintf("ask-num-%s-%d", reqID, stepIdx)),
-				Label: cmp.Or(strings.TrimSpace(q.Placeholder), strings.TrimSpace(q.Header), q.Question),
+				Label: func() string { return askLabel },
 				Value: numSig,
 				Min:   minV,
 				Max:   maxV,

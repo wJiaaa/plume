@@ -6,7 +6,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/appearance"
-	"plume/internal/infra/locales"
 )
 
 func (a *view) motionState() *motionview.State {
@@ -57,6 +56,6 @@ func (a *view) motionHost() motionview.Host {
 	}
 }
 
-func (a *view) buildMotionSettingsPage(m locales.Messages) {
-	motionview.BuildPage(m, a.motionState(), a.motionHost())
+func (a *view) buildMotionSettingsPage() {
+	motionview.BuildPage(a.motionState(), a.motionHost())
 }

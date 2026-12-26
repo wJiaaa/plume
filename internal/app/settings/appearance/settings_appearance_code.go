@@ -8,8 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -59,11 +57,12 @@ func (a *view) resetCodeAppearanceDefaults() {
 	a.app.Settings.AppearanceFonts.CodeFontDraft = ""
 }
 
-func (a *view) buildCodeAppearanceSection(m locales.Messages, darkMemo *ui.Memo[bool]) {
-	table.SectionBlock(m.SettingsCodeAppearanceGroup, func() {
+func (a *view) buildCodeAppearanceSection(darkMemo *ui.Memo[bool]) {
+	c := ui.Current()
+	table.SectionBlock(locales.SettingsCodeAppearanceGroup, func() {
 		action.Button(action.ButtonSpec{
 			Key:      "reset-code-appearance",
-			Label:    func() string { return m.SettingsCodeResetButton() },
+			Label:    locales.SettingsCodeResetButton,
 			Icon:     icons.RotateCcw,
 			Tone:     action.ToneGhost,
 			Size:     action.SizeSM,
@@ -71,21 +70,21 @@ func (a *view) buildCodeAppearanceSection(m locales.Messages, darkMemo *ui.Memo[
 			OnClick: func() {
 				a.resetCodeAppearanceDefaults()
 				a.savePreferences()
-				a.app.PushToast(ui.Toast{Title: m.SettingsCodeResetToast(), Type: "success"})
+				a.app.PushToast(ui.Toast{Title: locales.SettingsCodeResetToast(), Type: "success"})
 			},
 		})
 	}, func() {
-		kit.SettingsRow(m.SettingsCodeLightThemeTitle(), m.SettingsCodeLightThemeDetail(), func() {
+		table.SettingRow(nil, locales.SettingsCodeLightThemeTitle, locales.SettingsCodeLightThemeDetail, func() {
 			form.SelectMenu(form.SelectMenuSpec{
 				Select: form.SelectSpec{
-					Key:   "set-code-light-theme",
-					Label: m.SettingsCodeLightThemeTitle(),
+					Key: "set-code-light-theme",
 					Value: func() string {
-						return codetheme.Label(m, codetheme.FindLight(a.app.Prefs.CodeLightThemeID()))
+						return codetheme.Label(locales.In(c.Locale()), codetheme.FindLight(a.app.Prefs.CodeLightThemeID()))
 					},
 					Width: 186,
 				},
 				Options: func() []form.SelectOption {
+					m := locales.In(locales.ActiveLocale())
 					cur := codetheme.FindLight(ui.Untrack(a.app.Prefs.CodeLightThemeID))
 					opts := make([]form.SelectOption, 0, len(codetheme.LightThemes))
 					for _, spec := range codetheme.LightThemes {
@@ -100,20 +99,20 @@ func (a *view) buildCodeAppearanceSection(m locales.Messages, darkMemo *ui.Memo[
 					}
 					return opts
 				},
-			})
+			}).Label(locales.SettingsCodeLightThemeTitle)
 		})
 
-		kit.SettingsRow(m.SettingsCodeDarkThemeTitle(), m.SettingsCodeDarkThemeDetail(), func() {
+		table.SettingRow(nil, locales.SettingsCodeDarkThemeTitle, locales.SettingsCodeDarkThemeDetail, func() {
 			form.SelectMenu(form.SelectMenuSpec{
 				Select: form.SelectSpec{
-					Key:   "set-code-dark-theme",
-					Label: m.SettingsCodeDarkThemeTitle(),
+					Key: "set-code-dark-theme",
 					Value: func() string {
-						return codetheme.Label(m, codetheme.FindDark(a.app.Prefs.CodeDarkThemeID()))
+						return codetheme.Label(locales.In(c.Locale()), codetheme.FindDark(a.app.Prefs.CodeDarkThemeID()))
 					},
 					Width: 186,
 				},
 				Options: func() []form.SelectOption {
+					m := locales.In(locales.ActiveLocale())
 					cur := codetheme.FindDark(ui.Untrack(a.app.Prefs.CodeDarkThemeID))
 					opts := make([]form.SelectOption, 0, len(codetheme.DarkThemes))
 					for _, spec := range codetheme.DarkThemes {
@@ -128,10 +127,10 @@ func (a *view) buildCodeAppearanceSection(m locales.Messages, darkMemo *ui.Memo[
 					}
 					return opts
 				},
-			})
+			}).Label(locales.SettingsCodeDarkThemeTitle)
 		})
 
-		a.buildReadingEntryRow(m)
+		a.buildReadingEntryRow()
 
 		type codePreviewKey struct {
 			style    state.CodeAppearanceSnap
@@ -147,16 +146,16 @@ func (a *view) buildCodeAppearanceSection(m locales.Messages, darkMemo *ui.Memo[
 		}, func(k codePreviewKey) {
 			lightSpec := codetheme.FindLight(k.style.LightTheme)
 			darkSpec := codetheme.FindDark(k.style.DarkTheme)
-			a.buildCodeAppearancePreviewRow(m, lightSpec, darkSpec, k.bodySize)
+			a.buildCodeAppearancePreviewRow(lightSpec, darkSpec, k.bodySize)
 		})
 
-		a.buildCodeFontRows(m)
+		a.buildCodeFontRows()
 
-		kit.SettingsRow(m.SettingsCodeFontSizeTitle(), m.SettingsCodeFontSizeDetail(), func() {
+		table.SettingRow(nil, locales.SettingsCodeFontSizeTitle, locales.SettingsCodeFontSizeDetail, func() {
 			codeSizeSig := watchDerivedSignal(func() float64 { return float64(a.app.Prefs.CodeFontSizeValue()) })
 			form.NumberField(form.NumberFieldSpec{
 				Key:   "set-codefontsize",
-				Label: m.SettingsCodeFontSizeTitle(),
+				Label: locales.SettingsCodeFontSizeTitle,
 				Value: codeSizeSig,
 				Min:   10,
 				Max:   20,
@@ -169,7 +168,7 @@ func (a *view) buildCodeAppearanceSection(m locales.Messages, darkMemo *ui.Memo[
 			})
 		})
 
-		kit.SettingsRow(m.SettingsCodeLineHeightTitle(), m.SettingsCodeLineHeightDetail(), func() {
+		table.SettingRow(nil, locales.SettingsCodeLineHeightTitle, locales.SettingsCodeLineHeightDetail, func() {
 			lhPresetSig := watchDerivedSignal(func() int {
 				curLH := a.app.Prefs.CodeLineHeightValue()
 				for i, v := range codeLineHeightPresetVals {
@@ -180,14 +179,13 @@ func (a *view) buildCodeAppearanceSection(m locales.Messages, darkMemo *ui.Memo[
 				return -1
 			})
 			lhNumSig := watchDerivedSignal(func() float64 { return float64(a.app.Prefs.CodeLineHeightValue()) })
-			labels := []string{
-				m.SettingsCodeLineHeightCompact(),
-				m.SettingsCodeLineHeightStandard(),
-				m.SettingsCodeLineHeightRelaxed(),
-				m.SettingsCodeLineHeightWidest(),
-			}
 			ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(8)).Children(func() {
-				anim.PlumeSegmented("set-code-lh-preset", lhPresetSig, labels, false, func(idx int) {
+				form.SegmentedOptions("set-code-lh-preset", lhPresetSig, []form.SegmentedOption{
+					{Label: locales.SettingsCodeLineHeightCompact},
+					{Label: locales.SettingsCodeLineHeightStandard},
+					{Label: locales.SettingsCodeLineHeightRelaxed},
+					{Label: locales.SettingsCodeLineHeightWidest},
+				}, false, func(idx int) {
 					if idx >= 0 && idx < len(codeLineHeightPresetVals) {
 						a.app.Prefs.SetCodeLineHeight(codeLineHeightPresetVals[idx])
 						a.savePreferences()
@@ -195,7 +193,7 @@ func (a *view) buildCodeAppearanceSection(m locales.Messages, darkMemo *ui.Memo[
 				})
 				form.NumberField(form.NumberFieldSpec{
 					Key:   "set-code-lh-num",
-					Label: m.SettingsCodeLineHeightTitle(),
+					Label: locales.SettingsCodeLineHeightTitle,
 					Value: lhNumSig,
 					Min:   1.0,
 					Max:   3.0,
@@ -209,11 +207,11 @@ func (a *view) buildCodeAppearanceSection(m locales.Messages, darkMemo *ui.Memo[
 			})
 		})
 
-		kit.SettingsRow(m.SettingsCodeLetterSpacingTitle(), m.SettingsCodeLetterSpacingDetail(), func() {
+		table.SettingRow(nil, locales.SettingsCodeLetterSpacingTitle, locales.SettingsCodeLetterSpacingDetail, func() {
 			lsSig := watchDerivedSignal(func() float64 { return float64(a.app.Prefs.CodeLetterSpacingValue()) })
 			form.NumberField(form.NumberFieldSpec{
 				Key:   "set-code-letter-spacing",
-				Label: m.SettingsCodeLetterSpacingTitle(),
+				Label: locales.SettingsCodeLetterSpacingTitle,
 				Value: lsSig,
 				Min:   -0.05,
 				Max:   0.20,
@@ -229,34 +227,34 @@ func (a *view) buildCodeAppearanceSection(m locales.Messages, darkMemo *ui.Memo[
 	})
 }
 
-func (a *view) buildReadingEntryRow(m locales.Messages) {
-	kit.SettingsRowIcon(icons.BookOpen, m.SettingsAppearanceReadingEntryTitle(), m.SettingsAppearanceReadingEntryDetail(), func() {
+func (a *view) buildReadingEntryRow() {
+	table.SettingRow(icons.BookOpen, locales.SettingsAppearanceReadingEntryTitle, locales.SettingsAppearanceReadingEntryDetail, func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Text(func() string {
 				_ = a.app.Appearance.SkinRev()
 				snap := a.app.Prefs.MarkdownStyleSnapshot()
 				_, meta := prefs.ResolveMarkdownStyleSnapshot(snap, a.app.Appearance.View)
 				if meta.EffectiveSource == prefs.MarkdownCustom {
-					return m.SettingsReadingPresetCustom()
+					return locales.SettingsReadingPresetCustom()
 				}
 				if meta.SkinName != "" && (meta.EffectiveSource == prefs.MarkdownPlugin || meta.EffectiveSource == prefs.MarkdownSkin) {
 					return meta.SkinName
 				}
 				switch meta.Preset {
 				case markdownstyle.PresetCodex:
-					return m.SettingsReadingPresetCodex()
+					return locales.SettingsReadingPresetCodex()
 				case markdownstyle.PresetMinimal:
-					return m.SettingsReadingPresetMinimal()
+					return locales.SettingsReadingPresetMinimal()
 				case markdownstyle.PresetCompact:
-					return m.SettingsReadingPresetCompact()
+					return locales.SettingsReadingPresetCompact()
 				default:
-					return m.SettingsReadingPresetAiry()
+					return locales.SettingsReadingPresetAiry()
 				}
 			}).Style(
 				s.FontSize(12), s.SingleLine(true),
 				s.TextColor(s.Palette.TextMuted),
 			)
-			kit.SettingsButton("appearance-open-reading", m.SettingsAppearanceReadingEntryAction(), func() {
+			appearanceOutlineButton("appearance-open-reading", locales.SettingsAppearanceReadingEntryAction, func() {
 				a.app.OpenSettings(state.SecReading)
 			})
 		})

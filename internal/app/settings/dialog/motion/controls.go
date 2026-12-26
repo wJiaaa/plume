@@ -19,53 +19,53 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildMotionControlsPanel(m locales.Messages, st *State) {
+func buildMotionControlsPanel(st *State) {
 	ui.Column().Key("motion-tuning-panel").Style(
 		s.Width(s.Fill), s.Padding(6, 18, 18, 18), s.Gap(16),
 	).Children(func() {
-		buildPresetTabsBar(m, st)
-		buildPluginMotionBar(m, st)
-		buildMotionControlsBody(m, st)
+		buildPresetTabsBar(st)
+		buildPluginMotionBar(st)
+		buildMotionControlsBody(st)
 	})
 }
 
-func presetMeta(m locales.Messages, id motion.PresetID, isCustom bool) (title, desc string, icon *ui.SVG) {
+func presetMeta(id motion.PresetID, isCustom bool) (title, desc func() string, icon *ui.SVG) {
 	if isCustom {
-		return m.SettingsMotionPresetCustom(), m.SettingsMotionPresetCustomDesc(), icons.Sliders
+		return locales.SettingsMotionPresetCustom, locales.SettingsMotionPresetCustomDesc, icons.Sliders
 	}
 	switch id {
 	case motion.PresetBreathe:
-		return m.SettingsMotionPresetBreathe(), m.SettingsMotionPresetBreatheDesc(), icons.Activity
+		return locales.SettingsMotionPresetBreathe, locales.SettingsMotionPresetBreatheDesc, icons.Activity
 	case motion.PresetFocus:
-		return m.SettingsMotionPresetFocus(), m.SettingsMotionPresetFocusDesc(), icons.ZoomIn
+		return locales.SettingsMotionPresetFocus, locales.SettingsMotionPresetFocusDesc, icons.ZoomIn
 	case motion.PresetInstant:
-		return m.SettingsMotionPresetInstant(), m.SettingsMotionPresetInstantDesc(), icons.Zap
+		return locales.SettingsMotionPresetInstant, locales.SettingsMotionPresetInstantDesc, icons.Zap
 	default:
-		return m.SettingsMotionPresetClear(), m.SettingsMotionPresetClearDesc(), icons.Sparkles
+		return locales.SettingsMotionPresetClear, locales.SettingsMotionPresetClearDesc, icons.Sparkles
 	}
 }
 
-func buildPresetTabsBar(m locales.Messages, st *State) {
+func buildPresetTabsBar(st *State) {
 	opts := make([]form.SegmentedOption, 0, len(motion.AllPresets)+1)
 	for _, presetID := range motion.AllPresets {
 		pid := presetID
-		label, _, icon := presetMeta(m, pid, false)
+		label, _, icon := presetMeta(pid, false)
 		opts = append(opts, form.SegmentedOption{
 			Key:   string(pid),
-			Label: func() string { return label },
+			Label: label,
 			Icon:  icon,
 		})
 	}
-	customLabel, _, customIcon := presetMeta(m, motion.PresetClear, true)
+	customLabel, _, customIcon := presetMeta(motion.PresetClear, true)
 	opts = append(opts, form.SegmentedOption{
 		Key:   "custom",
-		Label: func() string { return customLabel },
+		Label: customLabel,
 		Icon:  customIcon,
 	})
 
 	form.SegmentedWithSpec(form.SegmentedSpec{
 		Key:              "motion-preset-tabs",
-		Label:            func() string { return m.SettingsMotionTitle() },
+		Label:            locales.SettingsMotionTitle,
 		ItemKeyPrefix:    "motion-tab-",
 		FillWidth:        true,
 		AccentActiveIcon: true,
@@ -96,7 +96,7 @@ func buildPresetTabsBar(m locales.Messages, st *State) {
 	})
 }
 
-func buildPluginMotionBar(m locales.Messages, st *State) {
+func buildPluginMotionBar(st *State) {
 	r := theme.Reader()
 	hasPluginSourceMemo := ui.NewMemo(func() bool {
 		_ = st.skinRevSig.Get()
@@ -128,17 +128,17 @@ func buildPluginMotionBar(m locales.Messages, st *State) {
 					s.Width(13), s.Height(13), s.NoShrink(true),
 					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })),
 				)
-				ui.Text(m.SettingsMotionSourceRowTitle()).Style(
+				ui.Text(locales.SettingsMotionSourceRowTitle).Style(
 					s.FontSize(12), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
 					s.TextColor(s.Palette.Text),
 				)
 				ui.Spacer()
 				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-					ui.Text(m.SettingsMotionFollowSkin()).Style(
+					ui.Text(locales.SettingsMotionFollowSkin).Style(
 						s.FontSize(11.5), s.SingleLine(true),
 						s.TextColor(s.Palette.TextMuted),
 					)
-					form.Switch("motion-follow-skin-switch", m.SettingsMotionFollowSkin(), followSig, func(on bool) {
+					form.Switch("motion-follow-skin-switch", locales.SettingsMotionFollowSkin, followSig, func(on bool) {
 						st.SetFollowSkin(on)
 					})
 				})
@@ -152,7 +152,7 @@ func buildPluginMotionBar(m locales.Messages, st *State) {
 				ui.Row().Key("motion-plugin-preset-chips").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(6)).Children(func() {
 					for _, item := range presets {
 						ext := item
-						buildPluginPresetChip(m, st, r, ext)
+						buildPluginPresetChip(st, r, ext)
 					}
 				})
 			})
@@ -160,7 +160,7 @@ func buildPluginMotionBar(m locales.Messages, st *State) {
 	})
 }
 
-func buildPluginPresetChip(m locales.Messages, st *State, r ui.Reader[theme.Palette], ext appearance.ExternalMotionPreset) {
+func buildPluginPresetChip(st *State, r ui.Reader[theme.Palette], ext appearance.ExternalMotionPreset) {
 	isSel := func() bool {
 		snap := st.prefSig.Get()
 		return snap.Source == prefs.MotionPlugin && snap.PluginID == ext.PluginID && snap.SkinID == ext.SkinID
@@ -206,7 +206,7 @@ func buildPluginPresetChip(m locales.Messages, st *State, r ui.Reader[theme.Pale
 	})
 }
 
-func buildMotionControlsBody(m locales.Messages, st *State) {
+func buildMotionControlsBody(st *State) {
 	r := theme.Reader()
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 
@@ -221,8 +221,8 @@ func buildMotionControlsBody(m locales.Messages, st *State) {
 			ui.Text(func() string {
 				snap := st.prefSig.Get()
 				if snap.Source == prefs.MotionCustom {
-					t, _, _ := presetMeta(m, motion.PresetClear, true)
-					return t
+					t, _, _ := presetMeta(motion.PresetClear, true)
+					return t()
 				}
 				if snap.Source == prefs.MotionPlugin || snap.Source == prefs.MotionSkin {
 					_, meta := prefs.ResolveMotionSnapshot(snap, st.readSkinView(), false)
@@ -230,8 +230,8 @@ func buildMotionControlsBody(m locales.Messages, st *State) {
 						return meta.SkinName
 					}
 				}
-				t, _, _ := presetMeta(m, snap.Preset, false)
-				return t
+				t, _, _ := presetMeta(snap.Preset, false)
+				return t()
 			}).Style(
 				s.FontSize(18), s.FontWeight(theme.WeightSemibold), s.LineHeight(1.25),
 				s.TextColor(s.Palette.Text),
@@ -242,22 +242,22 @@ func buildMotionControlsBody(m locales.Messages, st *State) {
 				snap := st.prefSig.Get()
 				switch snap.Source {
 				case prefs.MotionCustom:
-					_, d, _ := presetMeta(m, motion.PresetClear, true)
-					return d
+					_, d, _ := presetMeta(motion.PresetClear, true)
+					return d()
 				case prefs.MotionPlugin:
 					_, meta := prefs.ResolveMotionSnapshot(snap, st.readSkinView(), false)
 					if meta.EffectiveSource == prefs.MotionPlugin && meta.SkinName != "" {
-						return m.SettingsMotionPluginSourceActive(meta.SkinName)
+						return locales.SettingsMotionPluginSourceActive(meta.SkinName)
 					}
 				case prefs.MotionSkin:
 					_, meta := prefs.ResolveMotionSnapshot(snap, st.readSkinView(), false)
 					if meta.EffectiveSource == prefs.MotionSkin && meta.SkinName != "" {
-						return m.SettingsMotionFollowSkinActive(meta.SkinName)
+						return locales.SettingsMotionFollowSkinActive(meta.SkinName)
 					}
-					return m.SettingsMotionFollowSkinFallback(PresetDisplayName(m, meta.Preset))
+					return locales.SettingsMotionFollowSkinFallback(PresetDisplayName(meta.Preset))
 				}
-				_, d, _ := presetMeta(m, snap.Preset, false)
-				return d
+				_, d, _ := presetMeta(snap.Preset, false)
+				return d()
 			}).Style(
 				s.FontSize(12.5), s.LineHeight(1.5),
 				s.TextColor(s.Palette.TextMuted),
@@ -269,7 +269,7 @@ func buildMotionControlsBody(m locales.Messages, st *State) {
 			}, func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 					ui.Icon(icons.Sparkles).Style(s.Width(12), s.Height(12), s.TextColor(accent))
-					ui.Text(m.SettingsMotionPluginBadge()).Style(s.FontSize(11.5), s.FontWeight(theme.WeightMedium), s.TextColor(accent))
+					ui.Text(locales.SettingsMotionPluginBadge).Style(s.FontSize(11.5), s.FontWeight(theme.WeightMedium), s.TextColor(accent))
 				})
 			})
 		})
@@ -278,24 +278,24 @@ func buildMotionControlsBody(m locales.Messages, st *State) {
 		ui.Column().Key("motion-controls-right").Style(
 			s.Grow(2), s.Basis(320), s.MinWidth(240), s.Gap(8),
 		).Children(func() {
-			buildBasicMotionControls(m, st)
-			buildAdvancedMotionControls(m, st, r)
+			buildBasicMotionControls(st)
+			buildAdvancedMotionControls(st, r)
 		})
 	})
 }
 
-func buildBasicMotionControls(m locales.Messages, st *State) {
+func buildBasicMotionControls(st *State) {
 	styleItems := []form.TuningSegmentItem{
-		{Key: "fade", Label: m.SettingsMotionStyleFade()},
-		{Key: "shift", Label: m.SettingsMotionStyleShift()},
-		{Key: "focus", Label: m.SettingsMotionStyleFocus()},
-		{Key: "instant", Label: m.SettingsMotionStyleInstant()},
+		{Key: "fade", Label: locales.SettingsMotionStyleFade},
+		{Key: "shift", Label: locales.SettingsMotionStyleShift},
+		{Key: "focus", Label: locales.SettingsMotionStyleFocus},
+		{Key: "instant", Label: locales.SettingsMotionStyleInstant},
 	}
 	form.TuningSegmentRow(form.TuningSegmentSpec{
 		Key:        "motion-style",
 		RowKey:     "motion-row-style",
 		ItemPrefix: "motion-seg-style-",
-		Label:      m.SettingsMotionParamStyle(),
+		Label:      locales.SettingsMotionParamStyle,
 		LabelWidth: 72,
 		Items:      styleItems,
 		ReadIndex: func() int {
@@ -356,7 +356,7 @@ func buildBasicMotionControls(m locales.Messages, st *State) {
 		ui.Column().Key("motion-content-sliders").Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 			form.TuningSliderRow(form.TuningSliderSpec{
 				Key: "content-ms", RowKey: "motion-row-duration", SliderKey: "motion-slider-duration",
-				Label: m.SettingsMotionParamDuration(), LabelWidth: 72, ValueWidth: 64,
+				Label: locales.SettingsMotionParamDuration(), LabelWidth: 72, ValueWidth: 64,
 				Min: motion.MinContentMS, Max: motion.MaxContentMS, Step: 5, DefaultValue: 140,
 				ReadVal: func() float64 {
 					ms := st.paramsSig.Get().ContentMS
@@ -377,7 +377,7 @@ func buildBasicMotionControls(m locales.Messages, st *State) {
 
 			form.TuningSliderRow(form.TuningSliderSpec{
 				Key: "start-alpha", RowKey: "motion-row-alpha", SliderKey: "motion-slider-alpha",
-				Label: m.SettingsMotionParamAlpha(), LabelWidth: 72, ValueWidth: 64,
+				Label: locales.SettingsMotionParamAlpha(), LabelWidth: 72, ValueWidth: 64,
 				Min: motion.MinStartAlphaPct, Max: motion.MaxStartAlphaPct, Step: 1, DefaultValue: 84,
 				ReadVal:   func() float64 { return float64(st.paramsSig.Get().StartAlphaPct) },
 				ResetGen:  st.resetGenSig,
@@ -394,7 +394,7 @@ func buildBasicMotionControls(m locales.Messages, st *State) {
 			ui.Show(isShiftStyle, func() {
 				form.TuningSliderRow(form.TuningSliderSpec{
 					Key: "offset-dip", RowKey: "motion-row-offset", SliderKey: "motion-slider-offset",
-					Label: m.SettingsMotionParamOffset(), LabelWidth: 72, ValueWidth: 64,
+					Label: locales.SettingsMotionParamOffset(), LabelWidth: 72, ValueWidth: 64,
 					Min: 0, Max: 3, Step: 0.25, DefaultValue: 2,
 					ReadVal:  func() float64 { return float64(st.paramsSig.Get().OffsetQuarterDIP) * 0.25 },
 					ResetGen: st.resetGenSig,
@@ -417,7 +417,7 @@ func buildBasicMotionControls(m locales.Messages, st *State) {
 			ui.Show(isFocusStyle, func() {
 				form.TuningSliderRow(form.TuningSliderSpec{
 					Key: "focus-scale", RowKey: "motion-row-scale", SliderKey: "motion-slider-scale",
-					Label: m.SettingsMotionParamScale(), LabelWidth: 72, ValueWidth: 64,
+					Label: locales.SettingsMotionParamScale(), LabelWidth: 72, ValueWidth: 64,
 					Min: 0, Max: 0.6, Step: 0.05, DefaultValue: 0.5,
 					ReadVal:  func() float64 { return float64(st.paramsSig.Get().ScaleBasisPoints) / 100.0 },
 					ResetGen: st.resetGenSig,
@@ -437,7 +437,7 @@ func buildBasicMotionControls(m locales.Messages, st *State) {
 
 	form.TuningSliderRow(form.TuningSliderSpec{
 		Key: "speed-pct", RowKey: "motion-row-speed", SliderKey: "motion-slider-speed",
-		Label: m.SettingsMotionParamSpeed(), LabelWidth: 72, ValueWidth: 64,
+		Label: locales.SettingsMotionParamSpeed(), LabelWidth: 72, ValueWidth: 64,
 		Min: 0.80, Max: 1.40, Step: 0.05, DefaultValue: 1.00,
 		ReadVal:  func() float64 { return float64(st.paramsSig.Get().SpeedPercent) / 100.0 },
 		ResetGen: st.resetGenSig,
@@ -453,10 +453,10 @@ func buildBasicMotionControls(m locales.Messages, st *State) {
 	})
 }
 
-func buildAdvancedMotionControls(m locales.Messages, st *State, r ui.Reader[theme.Palette]) {
+func buildAdvancedMotionControls(st *State, r ui.Reader[theme.Palette]) {
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:         "motion-more-params-toggle",
-		Label:       func() string { return m.SettingsMotionMoreParams() },
+		Label:       locales.SettingsMotionMoreParams,
 		Tone:        primitive.ToneBare,
 		Radius:      primitive.RadiusSM,
 		Height:      24,
@@ -470,7 +470,7 @@ func buildAdvancedMotionControls(m locales.Messages, st *State, r ui.Reader[them
 			st.moreOpenSig.Set(!st.moreOpenSig.Peek())
 		},
 		Children: func(ist primitive.InteractiveState) {
-			ui.Text(m.SettingsMotionMoreParams()).Style(
+			ui.Text(locales.SettingsMotionMoreParams).Style(
 				s.FontSize(12), s.FontWeight(theme.WeightMedium),
 				s.TextColor(func() s.Color {
 					cur := r.Get()
@@ -504,7 +504,7 @@ func buildAdvancedMotionControls(m locales.Messages, st *State, r ui.Reader[them
 		).Children(func() {
 			form.TuningSliderRow(form.TuningSliderSpec{
 				Key: "nav-ms", RowKey: "motion-row-nav", SliderKey: "motion-slider-nav",
-				Label: m.SettingsMotionParamNavMs(), LabelWidth: 72, ValueWidth: 64,
+				Label: locales.SettingsMotionParamNavMs(), LabelWidth: 72, ValueWidth: 64,
 				Min: motion.MinNavigationMS, Max: motion.MaxNavigationMS, Step: 5, DefaultValue: 90,
 				ReadVal: func() float64 {
 					ms := st.paramsSig.Get().NavigationMS
@@ -525,11 +525,11 @@ func buildAdvancedMotionControls(m locales.Messages, st *State, r ui.Reader[them
 
 			form.TuningSegmentRow(form.TuningSegmentSpec{
 				Key: "rhythm", RowKey: "motion-row-rhythm", ItemPrefix: "motion-seg-rhythm-",
-				Label: m.SettingsMotionParamRhythm(), LabelWidth: 72,
+				Label: locales.SettingsMotionParamRhythm, LabelWidth: 72,
 				Items: []form.TuningSegmentItem{
-					{Key: "quick", Label: m.SettingsMotionRhythmQuick()},
-					{Key: "standard", Label: m.SettingsMotionRhythmStandard()},
-					{Key: "soft", Label: m.SettingsMotionRhythmSoft()},
+					{Key: "quick", Label: locales.SettingsMotionRhythmQuick},
+					{Key: "standard", Label: locales.SettingsMotionRhythmStandard},
+					{Key: "soft", Label: locales.SettingsMotionRhythmSoft},
 				},
 				ReadIndex: func() int {
 					switch st.paramsSig.Get().SurfaceRhythm {
@@ -550,11 +550,11 @@ func buildAdvancedMotionControls(m locales.Messages, st *State, r ui.Reader[them
 
 			form.TuningSegmentRow(form.TuningSegmentSpec{
 				Key: "feedback", RowKey: "motion-row-feedback", ItemPrefix: "motion-seg-feedback-",
-				Label: m.SettingsMotionParamFeedback(), LabelWidth: 72,
+				Label: locales.SettingsMotionParamFeedback, LabelWidth: 72,
 				Items: []form.TuningSegmentItem{
-					{Key: "off", Label: m.SettingsMotionFeedbackOff()},
-					{Key: "subtle", Label: m.SettingsMotionFeedbackSubtle()},
-					{Key: "standard", Label: m.SettingsMotionFeedbackStandard()},
+					{Key: "off", Label: locales.SettingsMotionFeedbackOff},
+					{Key: "subtle", Label: locales.SettingsMotionFeedbackSubtle},
+					{Key: "standard", Label: locales.SettingsMotionFeedbackStandard},
 				},
 				ReadIndex: func() int {
 					switch st.paramsSig.Get().Feedback {
@@ -575,10 +575,10 @@ func buildAdvancedMotionControls(m locales.Messages, st *State, r ui.Reader[them
 
 			form.TuningSegmentRow(form.TuningSegmentSpec{
 				Key: "curve", RowKey: "motion-row-curve", ItemPrefix: "motion-seg-curve-",
-				Label: m.SettingsMotionParamCurve(), LabelWidth: 72,
+				Label: locales.SettingsMotionParamCurve, LabelWidth: 72,
 				Items: []form.TuningSegmentItem{
-					{Key: "soft", Label: m.SettingsMotionCurveSoft()},
-					{Key: "crisp", Label: m.SettingsMotionCurveCrisp()},
+					{Key: "soft", Label: locales.SettingsMotionCurveSoft},
+					{Key: "crisp", Label: locales.SettingsMotionCurveCrisp},
 				},
 				ReadIndex: func() int {
 					if st.paramsSig.Get().Curve == motion.CurveCrisp {

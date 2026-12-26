@@ -416,19 +416,19 @@ func (a *view) buildSettingsBreadcrumb() {
 func (a *view) buildScrollableSettingsSection(sec state.SettingsSectionID, m locales.Messages) {
 	switch sec {
 	case state.SecAppearance:
-		appearance.BuildAppearancePage(a.app, a.host.Appearance, m)
+		appearance.BuildAppearancePage(a.app, a.host.Appearance)
 	case state.SecReading:
-		a.buildReadingSettingsPage(m)
+		a.buildReadingSettingsPage()
 	case state.SecMotion:
-		a.buildMotionSettingsPage(m)
+		a.buildMotionSettingsPage()
 	case state.SecStreaming:
-		a.buildStreamingSettingsPage(m)
+		a.buildStreamingSettingsPage()
 	case state.SecGeneral:
-		a.buildGeneralPage(m)
+		a.buildGeneralPage()
 	case state.SecDefaultModels:
 		a.buildDefaultModelsSettingsPage(m)
 	case state.SecPersonalization:
-		a.buildPersonalizationSettingsPage(m)
+		a.buildPersonalizationSettingsPage()
 	case state.SecCommands:
 		a.buildCommandsSettingsPage(m)
 	case state.SecScripts:

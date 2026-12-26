@@ -233,7 +233,7 @@ func TestFormControlsThemeSwitchZeroColorLag(t *testing.T) {
 		).Children(func() {
 			colorBox, _ = ColorField(ColorFieldSpec{
 				Key:   "cf-lag",
-				Label: "Accent",
+				Label: func() string { return "Accent" },
 				Value: hexSig,
 				Width: 160,
 			})

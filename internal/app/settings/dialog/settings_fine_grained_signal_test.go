@@ -110,7 +110,7 @@ func TestSettingsFineGrainedAppearanceZeroRebuildAndSignalIsolation(t *testing.T
 		theme.Bind(palRes)
 		ui.ScrollView().Key("fg-appearance-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16)).Children(func() {
-				setappearance.BuildAppearancePage(&app.App, &app.appearanceHost, m)
+				setappearance.BuildAppearancePage(&app.App, &app.appearanceHost)
 			})
 		})
 	}, 960, 2200, ui.TesterOptions{Now: time.Now()})

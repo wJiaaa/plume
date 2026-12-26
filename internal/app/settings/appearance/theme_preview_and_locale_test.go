@@ -70,10 +70,12 @@ func TestAppearanceThemedBoxColorPickerNoRebuildAndReadingEntry(t *testing.T) {
 		c.Root().Style(s.Background(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Shell })))
 		ui.ScrollView().Key("appearance-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16)).Children(func() {
-				BuildAppearancePage(a, host, m)
+				BuildAppearancePage(a, host)
 			})
 		})
 	}, 960, 2200)
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
 	// 1. 验证浅色与深色主题缩略图卡经 theme.ThemedBox 隔离渲染：浅色卡明亮、深色卡深邃，且切换全局深色主题时原地换肤零根重建。
@@ -201,34 +203,47 @@ func TestAppearanceMigratedStringsLocaleRoundTrip(t *testing.T) {
 	zh := locales.In("zh-Hans")
 	en := locales.In("en")
 
+	rootBuilds := 0
 	tester := ui.NewTester(func() {
-		c := ui.Current()
+		rootBuilds++
 		pal := theme.Compute(false, theme.AccentBlue, 0.5)
 		pal.Reduced = true
 		theme.Bind(theme.StaticReader(pal))
-		ui.DynamicOn(c.Locale, func(loc string) {
-			ui.ScrollView().Key("app-locale-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16)).Children(func() {
-					BuildAppearancePage(a, host, locales.In(loc))
-				})
+		ui.ScrollView().Key("app-locale-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16)).Children(func() {
+				BuildAppearancePage(a, host)
 			})
 		})
 	}, 960, 2400)
+	defer tester.Close()
 	defer tester.SetLocale("")
 
 	zhWanted := []string{
+		zh.SettingsNavAppearance(), zh.SettingsThemeTitle(), zh.SettingsAccentTitle(),
 		zh.SettingsPointerCursorTitle(), zh.SettingsPointerCursorDetail(),
 		zh.SettingsAppearanceReadingEntryTitle(), zh.SettingsAppearanceReadingEntryAction(),
 		zh.SettingsCodeLetterSpacingTitle(), zh.SettingsCodeLetterSpacingDetail(),
+		zh.SettingsCodePreviewLight(), zh.SettingsCodePreviewDark(),
 	}
 	enWanted := []string{
+		en.SettingsNavAppearance(), en.SettingsThemeTitle(), en.SettingsAccentTitle(),
 		en.SettingsPointerCursorTitle(), en.SettingsPointerCursorDetail(),
 		en.SettingsAppearanceReadingEntryTitle(), en.SettingsAppearanceReadingEntryAction(),
 		en.SettingsCodeLetterSpacingTitle(), en.SettingsCodeLetterSpacingDetail(),
+		en.SettingsCodePreviewLight(), en.SettingsCodePreviewDark(),
 	}
 
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
+	if rootBuilds != 1 {
+		t.Fatalf("初始挂载不应重复构建根视图：rootBuilds=%d", rootBuilds)
+	}
+	uiFontHandleBefore := a.Settings.AppearanceFonts.UiFontHandle
+	if !uiFontHandleBefore.Valid() {
+		t.Fatal("UI 字体输入框句柄应有效")
+	}
+	a.Settings.AppearanceFonts.UiFontEditing = true
+	a.Settings.AppearanceFonts.UiFontDraft = "Inter, sans-serif"
 	for _, want := range zhWanted {
 		if !tester.HasText(want) {
 			t.Fatalf("中文态外观页缺少词条 %q", want)
@@ -237,6 +252,13 @@ func TestAppearanceMigratedStringsLocaleRoundTrip(t *testing.T) {
 
 	tester.SetLocale("en")
 	tester.Frame()
+	if rootBuilds != 1 {
+		t.Fatalf("切英文不应触发外观页根视图重建：rootBuilds=%d", rootBuilds)
+	}
+	if a.Settings.AppearanceFonts.UiFontHandle != uiFontHandleBefore || !a.Settings.AppearanceFonts.UiFontEditing || a.Settings.AppearanceFonts.UiFontDraft != "Inter, sans-serif" {
+		t.Fatalf("切英文后 UI 字体输入框实例或编辑草稿丢失：sameHandle=%v editing=%v draft=%q",
+			a.Settings.AppearanceFonts.UiFontHandle == uiFontHandleBefore, a.Settings.AppearanceFonts.UiFontEditing, a.Settings.AppearanceFonts.UiFontDraft)
+	}
 	for _, want := range enWanted {
 		if !tester.HasText(want) {
 			t.Fatalf("英文态外观页缺少词条 %q，texts=%v", want, tester.Texts())
@@ -252,9 +274,21 @@ func TestAppearanceMigratedStringsLocaleRoundTrip(t *testing.T) {
 			t.Fatalf("英文态外观页残留中文词条 %q", stale)
 		}
 	}
+	if _, ok := tester.AccessNamed(en.SettingsCodeLetterSpacingTitle() + " +"); !ok {
+		t.Fatalf("英文态代码字距步进按钮标签未原位更新")
+	}
+	if _, ok := tester.AccessNamed(en.SettingsAccentTitle() + " color"); !ok {
+		t.Fatalf("英文态强调色色块按钮标签未原位更新")
+	}
 
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
+	if rootBuilds != 1 {
+		t.Fatalf("切回中文不应触发外观页根视图重建：rootBuilds=%d", rootBuilds)
+	}
+	if a.Settings.AppearanceFonts.UiFontHandle != uiFontHandleBefore || a.Settings.AppearanceFonts.UiFontDraft != "Inter, sans-serif" {
+		t.Fatalf("切回中文后 UI 字体输入框实例或草稿丢失")
+	}
 	for _, want := range zhWanted {
 		if !tester.HasText(want) {
 			t.Fatalf("切回中文后外观页未恢复词条 %q", want)
@@ -317,11 +351,13 @@ func TestContrastPreviewBumpsOnlyContrastPreviewRev(t *testing.T) {
 		theme.Bind(palRes)
 		ui.ScrollView().Key("contrast-preview-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16)).Children(func() {
-				BuildAppearancePage(a, host, m)
+				BuildAppearancePage(a, host)
 			})
 		})
 	}, 960, 2200)
 	defer tester.Close()
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
 	var sliderRect ui.Rect

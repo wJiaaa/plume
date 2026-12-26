@@ -16,7 +16,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildPreviewLocalMenuLayer(m locales.Messages, st *State, r ui.Reader[theme.Palette]) {
+func buildPreviewLocalMenuLayer(st *State, r ui.Reader[theme.Palette]) {
 	track := &theme.DialogMotionTrack{}
 	mounted, animating := bindLocalPreviewTrack(track, st.previewMenuOpenSig.Get, st.previewProfSig, false)
 
@@ -44,11 +44,11 @@ func buildPreviewLocalMenuLayer(m locales.Messages, st *State, r ui.Reader[theme
 			}
 		})
 		menu.Children(func() {
-			buildPreviewMenuItem("motion-preview-menu-pin", m.SettingsMotionPreviewMenuPin(), func() {
+			buildPreviewMenuItem("motion-preview-menu-pin", locales.SettingsMotionPreviewMenuPin, func() {
 				st.previewPinnedSig.Set(!st.previewPinnedSig.Peek())
 				st.previewMenuOpenSig.Set(false)
 			})
-			buildPreviewMenuItem("motion-preview-menu-confirm", m.SettingsMotionPreviewMenuConfirm(), func() {
+			buildPreviewMenuItem("motion-preview-menu-confirm", locales.SettingsMotionPreviewMenuConfirm, func() {
 				st.previewMenuOpenSig.Set(false)
 				st.previewConfirmOpenSig.Set(true)
 			})
@@ -56,10 +56,10 @@ func buildPreviewLocalMenuLayer(m locales.Messages, st *State, r ui.Reader[theme
 	})
 }
 
-func buildPreviewMenuItem(key, label string, onClick func()) {
+func buildPreviewMenuItem(key string, label func() string, onClick func()) {
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:        key,
-		Label:      func() string { return label },
+		Label:      label,
 		Tone:       primitive.ToneGhost,
 		Radius:     primitive.RadiusSM,
 		Height:     28,
@@ -75,7 +75,7 @@ func buildPreviewMenuItem(key, label string, onClick func()) {
 	})
 }
 
-func buildPreviewLocalConfirmLayer(m locales.Messages, st *State, r ui.Reader[theme.Palette]) {
+func buildPreviewLocalConfirmLayer(st *State, r ui.Reader[theme.Palette]) {
 	track := &theme.DialogMotionTrack{}
 	mounted, animating := bindLocalPreviewTrack(track, st.previewConfirmOpenSig.Get, st.previewProfSig, true)
 
@@ -120,18 +120,18 @@ func buildPreviewLocalConfirmLayer(m locales.Messages, st *State, r ui.Reader[th
 				}
 			})
 			card.Children(func() {
-				ui.Text(m.SettingsMotionPreviewConfirmTitle()).Style(
+				ui.Text(locales.SettingsMotionPreviewConfirmTitle).Style(
 					s.FontSize(13), s.FontWeight(theme.WeightSemibold),
 					s.TextColor(s.Palette.Text),
 				)
-				ui.Text(m.SettingsMotionPreviewConfirmDesc()).Style(
+				ui.Text(locales.SettingsMotionPreviewConfirmDesc).Style(
 					s.FontSize(11.5), s.LineHeight(1.45),
 					s.TextColor(s.Palette.TextMuted),
 				)
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Margin(2, 0, 0, 0)).Children(func() {
 					action.Button(action.ButtonSpec{
 						Key:   "motion-preview-confirm-done",
-						Label: func() string { return m.SettingsMotionPreviewConfirmDone() },
+						Label: locales.SettingsMotionPreviewConfirmDone,
 						Tone:  action.TonePrimary,
 						Size:  action.SizeSM,
 						OnClick: func() {

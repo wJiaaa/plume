@@ -16,24 +16,24 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildPresetsSection(m locales.Messages, st *State, host Host) {
+func buildPresetsSection(st *State, host Host) {
 	r := theme.Reader()
 
 	ui.Column().Key("pers-presets-sec").Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
-		table.SectionHeader(func() string { return m.PromptPresetsTitle() }, nil)
+		table.SectionHeader(locales.PromptPresetsTitle, nil)
 
 		ui.DynamicOn(st.presetsRev.Get, func(uint64) {
 			view := st.PresetsView
 
 			if view.Problem != nil {
-				msg := m.PromptPresetProblemMissing()
+				msgFn := locales.PromptPresetProblemMissing
 				if view.Problem.Reason == "invalid" {
-					msg = m.PromptPresetProblemInvalid()
+					msgFn = locales.PromptPresetProblemInvalid
 				}
 				feedback.Banner(feedback.BannerSpec{
 					Key:    "pers-preset-problem",
 					Tone:   feedback.BannerInfo,
-					Detail: func() string { return msg },
+					Detail: msgFn,
 				})
 			}
 			if st.PresetsError != "" {
@@ -50,12 +50,12 @@ func buildPresetsSection(m locales.Messages, st *State, host Host) {
 			).Children(func() {
 				for _, rawItem := range view.Presets {
 					item := rawItem
-					buildPresetRow(r, m, st, host, item, item.ID == view.Selected)
+					buildPresetRow(r, st, host, item, item.ID == view.Selected)
 				}
 
 				primitive.ClickableBox(primitive.ClickableBoxSpec{
 					Key:       "pers-preset-create",
-					Label:     func() string { return m.PromptPresetCreate() },
+					Label:     locales.PromptPresetCreate,
 					Tone:      primitive.ToneGhost,
 					Radius:    primitive.RadiusNone,
 					FillWidth: true,
@@ -71,12 +71,12 @@ func buildPresetsSection(m locales.Messages, st *State, host Host) {
 							st.PresetsError = ""
 							st.notifyPresets()
 						}
-						st.OpenNewEditor(m.PromptPresetNewTitle())
+						st.OpenNewEditor()
 					},
 					Children: func(_ primitive.InteractiveState) {
 						ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 							ui.Icon(icons.Plus).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
-							ui.Text(m.PromptPresetCreate()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
+							ui.Text(locales.PromptPresetCreate).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 						})
 					},
 				})
@@ -85,7 +85,7 @@ func buildPresetsSection(m locales.Messages, st *State, host Host) {
 	})
 }
 
-func buildPresetRow(r ui.Reader[theme.Palette], m locales.Messages, st *State, host Host, item prompt.PresetItem, selected bool) {
+func buildPresetRow(r ui.Reader[theme.Palette], st *State, host Host, item prompt.PresetItem, selected bool) {
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 	row := ui.Row().Key("pers-preset-row-"+item.ID).Style(
 		s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16),
@@ -98,7 +98,7 @@ func buildPresetRow(r ui.Reader[theme.Palette], m locales.Messages, st *State, h
 	row.Children(func() {
 		primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key:   "pers-preset-pick-" + item.ID,
-			Label: func() string { return presetDisplayName(item, m) },
+			Label: func() string { return presetDisplayName(item) },
 			Tone:  primitive.ToneBare,
 			Align: s.Center,
 			ExtraStyle: []s.Attr{
@@ -110,7 +110,7 @@ func buildPresetRow(r ui.Reader[theme.Palette], m locales.Messages, st *State, h
 				}
 				st.PresetsError = ""
 				if err := host.SelectPreset(item.ID); err != nil {
-					st.PresetsError = m.PromptPresetActionFailed(err.Error())
+					st.PresetsError = locales.PromptPresetActionFailed(err.Error())
 					st.notifyPresets()
 					return
 				}
@@ -140,42 +140,42 @@ func buildPresetRow(r ui.Reader[theme.Palette], m locales.Messages, st *State, h
 
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
 						ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
-							ui.Text(presetDisplayName(item, m)).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
-							kindLabel := m.PromptPresetCustom()
+							ui.Text(func() string { return presetDisplayName(item) }).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
+							kindLabel := locales.PromptPresetCustom
 							if item.Builtin {
-								kindLabel = m.PromptPresetBuiltin()
+								kindLabel = locales.PromptPresetBuiltin
 							}
-							display.Badge(display.BadgeSpec{Text: func() string { return kindLabel }, Tone: display.BadgeNeutral})
+							display.Badge(display.BadgeSpec{Text: kindLabel, Tone: display.BadgeNeutral})
 							if item.Modified {
 								display.Badge(display.BadgeSpec{
-									Text: func() string { return m.PromptPresetModified() },
+									Text: locales.PromptPresetModified,
 									Tone: display.BadgeInfo,
 								})
 							}
 							if selected {
 								display.Badge(display.BadgeSpec{
-									Text: func() string { return m.PromptPresetInUse() },
+									Text: locales.PromptPresetInUse,
 									Tone: display.BadgeSuccess,
 								})
 							}
 						})
-						ui.Text(presetDetailLine(item, m)).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+						ui.Text(func() string { return presetDetailLine(item) }).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 					})
 				})
 			},
 		})
 
-		buildPresetRowActions(m, st, item)
+		buildPresetRowActions(st, item)
 	})
 }
 
-func buildPresetRowActions(m locales.Messages, st *State, item prompt.PresetItem) {
+func buildPresetRowActions(st *State, item prompt.PresetItem) {
 	ui.Row().Key("pers-preset-acts-"+item.ID).Style(s.Align(s.Center), s.Gap(theme.Space4), s.NoShrink(true)).Children(func() {
 		action.IconButton(action.IconSpec{
 			Key:      "pers-preset-edit-" + item.ID,
 			Icon:     icons.Pencil,
-			Label:    func() string { return m.PromptPresetEdit() },
-			Tooltip:  func() string { return m.PromptPresetEdit() },
+			Label:    locales.PromptPresetEdit,
+			Tooltip:  locales.PromptPresetEdit,
 			Size:     26,
 			IconSize: 13,
 			Tone:     action.IconToneMuted,
@@ -184,14 +184,14 @@ func buildPresetRowActions(m locales.Messages, st *State, item prompt.PresetItem
 					st.PresetsError = ""
 					st.notifyPresets()
 				}
-				st.OpenEditEditor(item, m.PromptPresetEditTitle(presetDisplayName(item, m)))
+				st.OpenEditEditor(item)
 			},
 		})
 		action.IconButton(action.IconSpec{
 			Key:      "pers-preset-copy-" + item.ID,
 			Icon:     icons.Copy,
-			Label:    func() string { return m.PromptPresetCopy() },
-			Tooltip:  func() string { return m.PromptPresetCopy() },
+			Label:    locales.PromptPresetCopy,
+			Tooltip:  locales.PromptPresetCopy,
 			Size:     26,
 			IconSize: 13,
 			Tone:     action.IconToneMuted,
@@ -200,15 +200,15 @@ func buildPresetRowActions(m locales.Messages, st *State, item prompt.PresetItem
 					st.PresetsError = ""
 					st.notifyPresets()
 				}
-				st.OpenCopyEditor(item, m.PromptPresetCopyName(presetDisplayName(item, m)), m.PromptPresetNewTitle())
+				st.OpenCopyEditor(item)
 			},
 		})
 		if item.Builtin && item.Modified {
 			action.IconButton(action.IconSpec{
 				Key:      "pers-preset-reset-" + item.ID,
 				Icon:     icons.RotateCcw,
-				Label:    func() string { return m.PromptPresetReset() },
-				Tooltip:  func() string { return m.PromptPresetReset() },
+				Label:    locales.PromptPresetReset,
+				Tooltip:  locales.PromptPresetReset,
 				Size:     26,
 				IconSize: 13,
 				Tone:     action.IconToneMuted,
@@ -222,8 +222,8 @@ func buildPresetRowActions(m locales.Messages, st *State, item prompt.PresetItem
 			action.IconButton(action.IconSpec{
 				Key:      "pers-preset-del-" + item.ID,
 				Icon:     icons.Trash2,
-				Label:    func() string { return m.PromptPresetRemove() },
-				Tooltip:  func() string { return m.PromptPresetRemove() },
+				Label:    locales.PromptPresetRemove,
+				Tooltip:  locales.PromptPresetRemove,
 				Size:     26,
 				IconSize: 13,
 				Tone:     action.IconToneDangerHover,

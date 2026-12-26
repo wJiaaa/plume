@@ -1,9 +1,12 @@
 // drafts.go 定义预设编辑会话与草稿暂存/恢复辅助方法。
 package personalization
 
-import "strings"
+import (
+	"strings"
 
-import "plume/internal/core/agent/prompt"
+	"plume/internal/core/agent/prompt"
+	"plume/internal/infra/locales"
+)
 
 // PresetDraft 暂存单个预设弹窗中尚未保存的草稿（Esc 或点遮罩关闭时保留，重开同一预设自动恢复）。
 type PresetDraft struct {
@@ -17,7 +20,6 @@ type EditorSession struct {
 	DraftKey      string // "new" | "copy:<id>" | "<id>"
 	EditID        string // 空表示新建或复制，非空表示修改既有预设
 	Builtin       bool
-	Title         string
 	InitName      string
 	InitIdentity  string
 	InitGuide     string
@@ -27,6 +29,17 @@ type EditorSession struct {
 	Error         string
 	ConfirmCancel bool
 	FocusField    bool
+}
+
+func (e *EditorSession) title() string {
+	if e != nil && e.EditID != "" {
+		return locales.PromptPresetEditTitle(presetDisplayName(prompt.PresetItem{
+			ID:      e.EditID,
+			Name:    e.InitName,
+			Builtin: e.Builtin,
+		}))
+	}
+	return locales.PromptPresetNewTitle()
 }
 
 // IsDirty 报告当前弹窗表单是否相对初始打开内容存在未保存修改。
@@ -70,21 +83,19 @@ func (s *State) openEditor(ed *EditorSession) {
 }
 
 // OpenNewEditor 打开新建预设弹窗，若有对应未保存草稿自动恢复。
-func (s *State) OpenNewEditor(title string) {
+func (s *State) OpenNewEditor() {
 	s.openEditor(&EditorSession{
 		DraftKey:   "new",
-		Title:      title,
 		FocusField: true,
 	})
 }
 
 // OpenEditEditor 打开编辑既有预设弹窗，若有对应未保存草稿自动恢复。
-func (s *State) OpenEditEditor(item prompt.PresetItem, title string) {
+func (s *State) OpenEditEditor(item prompt.PresetItem) {
 	s.openEditor(&EditorSession{
 		DraftKey:     item.ID,
 		EditID:       item.ID,
 		Builtin:      item.Builtin,
-		Title:        title,
 		InitName:     item.Name,
 		InitIdentity: item.Identity,
 		InitGuide:    item.Guidelines,
@@ -96,10 +107,10 @@ func (s *State) OpenEditEditor(item prompt.PresetItem, title string) {
 }
 
 // OpenCopyEditor 基于既有预设打开复制新建弹窗，若有对应未保存草稿自动恢复。
-func (s *State) OpenCopyEditor(item prompt.PresetItem, copyName, title string) {
+func (s *State) OpenCopyEditor(item prompt.PresetItem) {
+	copyName := locales.PromptPresetCopyName(presetDisplayName(item))
 	s.openEditor(&EditorSession{
 		DraftKey:     "copy:" + item.ID,
-		Title:        title,
 		InitName:     copyName,
 		InitIdentity: item.Identity,
 		InitGuide:    item.Guidelines,

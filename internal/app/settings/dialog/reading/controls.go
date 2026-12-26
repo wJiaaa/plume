@@ -23,53 +23,53 @@ const (
 	ctrlValueW float32 = 64
 )
 
-func buildControlsPanel(m locales.Messages, st *State) {
+func buildControlsPanel(st *State) {
 	ui.Column().Key("reading-tuning-panel").Style(
 		s.Width(s.Fill), s.Padding(6, 18, 18, 18), s.Gap(16),
 	).Children(func() {
-		buildPresetTabsBar(m, st)
-		buildPluginSourceBar(m, st)
-		buildControlsBody(m, st)
+		buildPresetTabsBar(st)
+		buildPluginSourceBar(st)
+		buildControlsBody(st)
 	})
 }
 
-func presetMeta(m locales.Messages, id markdownstyle.PresetID, isCustom bool) (title, desc string, icon *ui.SVG) {
+func presetMeta(id markdownstyle.PresetID, isCustom bool) (title, desc func() string, icon *ui.SVG) {
 	if isCustom {
-		return m.SettingsReadingPresetCustom(), m.SettingsReadingPresetCustomDesc(), icons.Sliders
+		return locales.SettingsReadingPresetCustom, locales.SettingsReadingPresetCustomDesc, icons.Sliders
 	}
 	switch id {
 	case markdownstyle.PresetCodex:
-		return m.SettingsReadingPresetCodex(), m.SettingsReadingPresetCodexDesc(), icons.FileText
+		return locales.SettingsReadingPresetCodex, locales.SettingsReadingPresetCodexDesc, icons.FileText
 	case markdownstyle.PresetMinimal:
-		return m.SettingsReadingPresetMinimal(), m.SettingsReadingPresetMinimalDesc(), icons.Minus
+		return locales.SettingsReadingPresetMinimal, locales.SettingsReadingPresetMinimalDesc, icons.Minus
 	case markdownstyle.PresetCompact:
-		return m.SettingsReadingPresetCompact(), m.SettingsReadingPresetCompactDesc(), icons.Minimize2
+		return locales.SettingsReadingPresetCompact, locales.SettingsReadingPresetCompactDesc, icons.Minimize2
 	default:
-		return m.SettingsReadingPresetAiry(), m.SettingsReadingPresetAiryDesc(), icons.Sparkles
+		return locales.SettingsReadingPresetAiry, locales.SettingsReadingPresetAiryDesc, icons.Sparkles
 	}
 }
 
-func buildPresetTabsBar(m locales.Messages, st *State) {
+func buildPresetTabsBar(st *State) {
 	opts := make([]form.SegmentedOption, 0, len(markdownstyle.AllPresets)+1)
 	for _, pid := range markdownstyle.AllPresets {
 		id := pid
-		label, _, icon := presetMeta(m, id, false)
+		label, _, icon := presetMeta(id, false)
 		opts = append(opts, form.SegmentedOption{
 			Key:   string(id),
-			Label: func() string { return label },
+			Label: label,
 			Icon:  icon,
 		})
 	}
-	customLabel, _, customIcon := presetMeta(m, markdownstyle.PresetAiry, true)
+	customLabel, _, customIcon := presetMeta(markdownstyle.PresetAiry, true)
 	opts = append(opts, form.SegmentedOption{
 		Key:   "custom",
-		Label: func() string { return customLabel },
+		Label: customLabel,
 		Icon:  customIcon,
 	})
 
 	form.SegmentedWithSpec(form.SegmentedSpec{
 		Key:              "reading-preset-tabs",
-		Label:            func() string { return m.SettingsReadingTitle() },
+		Label:            locales.SettingsReadingTitle,
 		ItemKeyPrefix:    "reading-tab-",
 		FillWidth:        true,
 		AccentActiveIcon: true,
@@ -100,7 +100,7 @@ func buildPresetTabsBar(m locales.Messages, st *State) {
 	})
 }
 
-func buildPluginSourceBar(m locales.Messages, st *State) {
+func buildPluginSourceBar(st *State) {
 	r := theme.Reader()
 	hasPluginSource := ui.NewMemo(func() bool {
 		_ = st.skinRevSig.Get()
@@ -123,7 +123,7 @@ func buildPluginSourceBar(m locales.Messages, st *State) {
 					s.Width(13), s.Height(13), s.NoShrink(true),
 					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })),
 				)
-				ui.Text(m.SettingsReadingSourceRowTitle()).Style(
+				ui.Text(locales.SettingsReadingSourceRowTitle).Style(
 					s.FontSize(12), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
 					s.TextColor(s.Palette.Text),
 				)
@@ -187,7 +187,7 @@ func buildPluginPresetChip(st *State, r ui.Reader[theme.Palette], ext appearance
 	})
 }
 
-func buildControlsBody(m locales.Messages, st *State) {
+func buildControlsBody(st *State) {
 	r := theme.Reader()
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 
@@ -209,8 +209,8 @@ func buildControlsBody(m locales.Messages, st *State) {
 			ui.Text(func() string {
 				snap := st.prefSig.Get()
 				if snap.Source == prefs.MarkdownCustom {
-					t, _, _ := presetMeta(m, markdownstyle.PresetAiry, true)
-					return t
+					t, _, _ := presetMeta(markdownstyle.PresetAiry, true)
+					return t()
 				}
 				if snap.Source == prefs.MarkdownPlugin || snap.Source == prefs.MarkdownSkin {
 					_, meta := prefs.ResolveMarkdownStyleSnapshot(snap, st.readSkinView())
@@ -218,8 +218,8 @@ func buildControlsBody(m locales.Messages, st *State) {
 						return meta.SkinName
 					}
 				}
-				t, _, _ := presetMeta(m, snap.Preset, false)
-				return t
+				t, _, _ := presetMeta(snap.Preset, false)
+				return t()
 			}).Style(s.FontSize(18), s.FontWeight(theme.WeightSemibold), s.LineHeight(1.25), s.TextColor(s.Palette.Text))
 
 			ui.Text(func() string {
@@ -227,29 +227,29 @@ func buildControlsBody(m locales.Messages, st *State) {
 				snap := st.prefSig.Get()
 				switch snap.Source {
 				case prefs.MarkdownCustom:
-					_, d, _ := presetMeta(m, markdownstyle.PresetAiry, true)
-					return d
+					_, d, _ := presetMeta(markdownstyle.PresetAiry, true)
+					return d()
 				case prefs.MarkdownPlugin:
 					_, meta := prefs.ResolveMarkdownStyleSnapshot(snap, st.readSkinView())
 					if meta.EffectiveSource == prefs.MarkdownPlugin && meta.SkinName != "" {
-						return m.SettingsReadingPluginSourceActive(meta.SkinName)
+						return locales.SettingsReadingPluginSourceActive(meta.SkinName)
 					}
 				case prefs.MarkdownSkin:
 					_, meta := prefs.ResolveMarkdownStyleSnapshot(snap, st.readSkinView())
 					if meta.EffectiveSource == prefs.MarkdownSkin && meta.SkinName != "" {
-						return m.SettingsReadingFollowSkinActive(meta.SkinName)
+						return locales.SettingsReadingFollowSkinActive(meta.SkinName)
 					}
-					return m.SettingsReadingFollowSkinFallback(PresetDisplayName(m, meta.Preset))
+					return locales.SettingsReadingFollowSkinFallback(PresetDisplayName(meta.Preset))
 				}
-				_, d, _ := presetMeta(m, snap.Preset, false)
-				return d
+				_, d, _ := presetMeta(snap.Preset, false)
+				return d()
 			}).Style(s.FontSize(12.5), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
 
 			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(4, 0, 0, 0)).Children(func() {
-				form.Switch("reading-follow-skin-switch", m.SettingsReadingFollowSkin(), followSig, func(on bool) {
+				form.Switch("reading-follow-skin-switch", locales.SettingsReadingFollowSkin, followSig, func(on bool) {
 					st.SetFollowSkin(on)
 				})
-				ui.Text(m.SettingsReadingFollowSkin()).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+				ui.Text(locales.SettingsReadingFollowSkin).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 			})
 
 			ui.Show(func() bool {
@@ -258,7 +258,7 @@ func buildControlsBody(m locales.Messages, st *State) {
 			}, func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
 					ui.Icon(icons.Sparkles).Style(s.Width(12), s.Height(12), s.TextColor(accent))
-					ui.Text(m.SettingsReadingPluginBadge()).Style(s.FontSize(11.5), s.FontWeight(theme.WeightMedium), s.TextColor(accent))
+					ui.Text(locales.SettingsReadingPluginBadge).Style(s.FontSize(11.5), s.FontWeight(theme.WeightMedium), s.TextColor(accent))
 				})
 			})
 		})
@@ -267,13 +267,13 @@ func buildControlsBody(m locales.Messages, st *State) {
 		ui.Column().Key("reading-controls-right").Style(
 			s.Grow(2), s.Basis(340), s.MinWidth(260), s.Gap(8),
 		).Children(func() {
-			buildBasicControls(m, st)
-			buildAdvancedControls(m, st, r)
+			buildBasicControls(st)
+			buildAdvancedControls(st, r)
 		})
 	})
 }
 
-func buildBasicControls(m locales.Messages, st *State) {
+func buildBasicControls(st *State) {
 	inlineStyles := []markdownstyle.InlineCodeStyle{
 		markdownstyle.InlineNone,
 		markdownstyle.InlineTint,
@@ -284,13 +284,13 @@ func buildBasicControls(m locales.Messages, st *State) {
 		Key:        "reading-inline-style",
 		RowKey:     "reading-row-inline-style",
 		ItemPrefix: "reading-seg-inline-",
-		Label:      m.SettingsReadingParamInlineStyle(),
+		Label:      locales.SettingsReadingParamInlineStyle,
 		LabelWidth: ctrlLabelW,
 		Items: []form.TuningSegmentItem{
-			{Key: "none", Label: m.SettingsReadingInlineNone()},
-			{Key: "tint", Label: m.SettingsReadingInlineTint()},
-			{Key: "pill", Label: m.SettingsReadingInlinePill()},
-			{Key: "outline", Label: m.SettingsReadingInlineOutline()},
+			{Key: "none", Label: locales.SettingsReadingInlineNone},
+			{Key: "tint", Label: locales.SettingsReadingInlineTint},
+			{Key: "pill", Label: locales.SettingsReadingInlinePill},
+			{Key: "outline", Label: locales.SettingsReadingInlineOutline},
 		},
 		ReadIndex: func() int {
 			cur := st.paramsSig.Get().InlineStyle
@@ -331,7 +331,7 @@ func buildBasicControls(m locales.Messages, st *State) {
 		ui.Box().Style(s.Width(s.Fill), s.Opacity(op)).Children(func() {
 			form.TuningSliderRow(form.TuningSliderSpec{
 				Key: "inline-tint", RowKey: "reading-row-inline-tint", SliderKey: "reading-slider-inline-tint",
-				Label: m.SettingsReadingParamInlineTint(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
+				Label: locales.SettingsReadingParamInlineTint(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
 				Min: markdownstyle.MinInlineTintPct, Max: markdownstyle.MaxInlineTintPct, Step: 1, DefaultValue: 4,
 				Disabled:  disabled,
 				ReadVal:   func() float64 { return float64(st.paramsSig.Get().InlineTintPct) },
@@ -357,13 +357,13 @@ func buildBasicControls(m locales.Messages, st *State) {
 		Key:        "reading-code-style",
 		RowKey:     "reading-row-code-style",
 		ItemPrefix: "reading-seg-code-",
-		Label:      m.SettingsReadingParamCodeStyle(),
+		Label:      locales.SettingsReadingParamCodeStyle,
 		LabelWidth: ctrlLabelW,
 		Items: []form.TuningSegmentItem{
-			{Key: "card", Label: m.SettingsReadingCodeCard()},
-			{Key: "floating", Label: m.SettingsReadingCodeFloating()},
-			{Key: "borderless", Label: m.SettingsReadingCodeBorderless()},
-			{Key: "terminal", Label: m.SettingsReadingCodeTerminal()},
+			{Key: "card", Label: locales.SettingsReadingCodeCard},
+			{Key: "floating", Label: locales.SettingsReadingCodeFloating},
+			{Key: "borderless", Label: locales.SettingsReadingCodeBorderless},
+			{Key: "terminal", Label: locales.SettingsReadingCodeTerminal},
 		},
 		ReadIndex: func() int {
 			cur := st.paramsSig.Get().CodeStyle
@@ -382,7 +382,7 @@ func buildBasicControls(m locales.Messages, st *State) {
 
 	form.TuningSliderRow(form.TuningSliderSpec{
 		Key: "line-height", RowKey: "reading-row-line-height", SliderKey: "reading-slider-line-height",
-		Label: m.SettingsReadingParamLineHeight(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
+		Label: locales.SettingsReadingParamLineHeight(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
 		Min: 1.45, Max: 1.95, Step: 0.01, DefaultValue: 1.68,
 		ReadVal:   func() float64 { return float64(st.paramsSig.Get().LineHeightPct) / 100.0 },
 		ResetGen:  st.resetGenSig,
@@ -399,12 +399,12 @@ func buildBasicControls(m locales.Messages, st *State) {
 		Key:        "reading-spacing",
 		RowKey:     "reading-row-spacing",
 		ItemPrefix: "reading-seg-spacing-",
-		Label:      m.SettingsReadingParamSpacing(),
+		Label:      locales.SettingsReadingParamSpacing,
 		LabelWidth: ctrlLabelW,
 		Items: []form.TuningSegmentItem{
-			{Key: "compact", Label: m.SettingsReadingSpacingCompact()},
-			{Key: "comfort", Label: m.SettingsReadingSpacingComfort()},
-			{Key: "relaxed", Label: m.SettingsReadingSpacingRelaxed()},
+			{Key: "compact", Label: locales.SettingsReadingSpacingCompact},
+			{Key: "comfort", Label: locales.SettingsReadingSpacingComfort},
+			{Key: "relaxed", Label: locales.SettingsReadingSpacingRelaxed},
 		},
 		ReadIndex: func() int { return markdownstyle.SpacingTier(st.paramsSig.Get()) },
 		OnSelect: func(idx int) {

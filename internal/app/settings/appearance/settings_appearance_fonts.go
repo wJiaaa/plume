@@ -10,9 +10,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
 )
 
@@ -133,7 +133,7 @@ func (a *view) codeFontMenuOptions(curOpt codeFontOption, matched bool) []codeFo
 	return out
 }
 
-func (a *view) buildUIFontRow(m locales.Messages, darkMemo *ui.Memo[bool]) {
+func (a *view) buildUIFontRow(darkMemo *ui.Memo[bool]) {
 	st := &a.app.Settings.AppearanceFonts
 	readSaved := func() string { return a.app.Prefs.UiFontStackFor(darkMemo.Peek()) }
 	if !st.UiFontEditing {
@@ -162,14 +162,14 @@ func (a *view) buildUIFontRow(m locales.Messages, darkMemo *ui.Memo[bool]) {
 		}
 	})
 
-	kit.SettingsRowIcon(icons.Type, m.SettingsAppearanceUIFontTitle(), "", func() {
+	table.SettingRow(icons.Type, locales.SettingsAppearanceUIFontTitle, nil, func() {
 		ui.Box().Style(s.Width(280)).Children(func() {
 			_, input := form.TextField(form.TextFieldSpec{
 				BoxKey:      "set-uifont-box",
 				InputKey:    "set-uifont",
 				Value:       draftSig,
-				Label:       func() string { return m.SettingsAppearanceUIFontTitle() },
-				Placeholder: func() string { return m.SettingsAppearanceUIFontPlaceholder() },
+				Label:       locales.SettingsAppearanceUIFontTitle,
+				Placeholder: locales.SettingsAppearanceUIFontPlaceholder,
 				Ref:         &st.UiFontHandle,
 				OnChange: func(v string) {
 					st.UiFontDraft = v
@@ -197,26 +197,25 @@ func (a *view) buildUIFontRow(m locales.Messages, darkMemo *ui.Memo[bool]) {
 	})
 }
 
-func (a *view) buildCodeFontRows(m locales.Messages) {
+func (a *view) buildCodeFontRows() {
 	a.ensureMonoFontsProbed()
 	st := &a.app.Settings.AppearanceFonts
 
 	optionLabel := func(opt codeFontOption) string {
 		name := opt.label
 		if opt.useSystem {
-			name = m.SettingsCodeFontSystem()
+			name = locales.SettingsCodeFontSystem()
 		}
 		if !a.codeFontAvailable(opt) {
-			return m.SettingsCodeFontNotInstalled(name)
+			return locales.SettingsCodeFontNotInstalled(name)
 		}
 		return name
 	}
 
-	kit.SettingsRow(m.SettingsCodeFontTitle(), m.SettingsCodeFontDetail(), func() {
+	table.SettingRow(nil, locales.SettingsCodeFontTitle, locales.SettingsCodeFontDetail, func() {
 		form.SelectMenu(form.SelectMenuSpec{
 			Select: form.SelectSpec{
-				Key:   "set-code-font",
-				Label: m.SettingsCodeFontTitle(),
+				Key: "set-code-font",
 				Value: func() string {
 					_ = st.WatchProbed()
 					customOpen := st.WatchCodeCustomOpen()
@@ -226,7 +225,7 @@ func (a *view) buildCodeFontRows(m locales.Messages) {
 					if !showCustom && matched {
 						return optionLabel(matchedOpt)
 					}
-					return m.SettingsCodeFontCustom()
+					return locales.SettingsCodeFontCustom()
 				},
 				Width: 210,
 			},
@@ -256,7 +255,7 @@ func (a *view) buildCodeFontRows(m locales.Messages) {
 				}
 				opts = append(opts, form.SelectOption{Separator: true})
 				opts = append(opts, form.SelectOption{
-					Key: "custom", Title: m.SettingsCodeFontCustom(), Selected: showCustom,
+					Key: "custom", Title: locales.SettingsCodeFontCustom(), Selected: showCustom,
 					OnClick: func() {
 						st.CodeFontDraft = ui.Untrack(a.app.Prefs.CodeFontRaw)
 						st.SetCodeCustomOpen(true)
@@ -264,7 +263,7 @@ func (a *view) buildCodeFontRows(m locales.Messages) {
 				})
 				return opts
 			},
-		})
+		}).Label(locales.SettingsCodeFontTitle)
 	})
 
 	showCustomSig := watchDerivedSignal(func() bool {
@@ -292,13 +291,13 @@ func (a *view) buildCodeFontRows(m locales.Messages) {
 				draftSig.Set(saved)
 			}
 		})
-		kit.SettingsRow(m.SettingsCodeFontCustomStackTitle(), m.SettingsCodeFontCustomStackDetail(), func() {
+		table.SettingRow(nil, locales.SettingsCodeFontCustomStackTitle, locales.SettingsCodeFontCustomStackDetail, func() {
 			ui.Box().Style(s.Width(280)).Children(func() {
 				_, input := form.TextField(form.TextFieldSpec{
 					BoxKey:      "set-codefont-custom-box",
 					InputKey:    "set-codefont-custom",
 					Value:       draftSig,
-					Label:       func() string { return m.SettingsCodeFontCustomStackTitle() },
+					Label:       locales.SettingsCodeFontCustomStackTitle,
 					Placeholder: func() string { return `"Fira Code", ui-monospace, Menlo, monospace` },
 					Ref:         &st.CodeFontHandle,
 					OnChange: func(v string) {

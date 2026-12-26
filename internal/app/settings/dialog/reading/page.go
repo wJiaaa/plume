@@ -14,7 +14,7 @@ import (
 )
 
 // BuildPage 渲染「设置 › 阅读排版」完整页面。
-func BuildPage(m locales.Messages, st *State, host Host) {
+func BuildPage(st *State, host Host) {
 	if st == nil {
 		return
 	}
@@ -24,25 +24,25 @@ func BuildPage(m locales.Messages, st *State, host Host) {
 		kit.SettingsPageHeader(table.PageHeaderSpec{
 			Key:      "reading-header",
 			Icon:     icons.BookOpen,
-			Title:    func() string { return m.SettingsReadingTitle() },
-			Subtitle: func() string { return m.SettingsReadingSubtitle() },
+			Title:    locales.SettingsReadingTitle,
+			Subtitle: locales.SettingsReadingSubtitle,
 			Actions: func() {
 				action.Button(action.ButtonSpec{
 					Key:     "reading-reset-all-btn",
-					Label:   func() string { return m.SettingsReadingResetShort() },
-					Tooltip: func() string { return m.SettingsReadingResetDetail() },
+					Label:   locales.SettingsReadingResetShort,
+					Tooltip: locales.SettingsReadingResetDetail,
 					Icon:    icons.RotateCcw,
 					Tone:    action.ToneOutline,
 					Size:    action.SizeMD,
-					OnClick: func() { st.ResetAll(m) },
+					OnClick: func() { st.ResetAll() },
 				})
 			},
 		})
 
 		form.TuningStage(form.TuningStageSpec{
 			Key:      "reading-studio-card",
-			Preview:  func() { buildPreviewStage(m, st) },
-			Controls: func() { buildControlsPanel(m, st) },
+			Preview:  func() { buildPreviewStage(st) },
+			Controls: func() { buildControlsPanel(st) },
 		})
 	})
 }

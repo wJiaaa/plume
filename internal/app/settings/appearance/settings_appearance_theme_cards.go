@@ -192,7 +192,18 @@ func themeSourceIcon(source mygo.ThemeSource) *ui.SVG {
 	}
 }
 
-func (a *view) buildThemeSourceCards(m locales.Messages, darkMemo *ui.Memo[bool], skinMemo *ui.Memo[skinBannerKey]) {
+func themeSourceLabel(source mygo.ThemeSource) func() string {
+	switch source {
+	case mygo.ThemeLight:
+		return locales.SettingsThemeLight
+	case mygo.ThemeDark:
+		return locales.SettingsThemeDark
+	default:
+		return locales.SettingsThemeSystem
+	}
+}
+
+func (a *view) buildThemeSourceCards(darkMemo *ui.Memo[bool], skinMemo *ui.Memo[skinBannerKey]) {
 	r := theme.Reader()
 
 	lightPal := theme.Compute(false, theme.AccentBlue, 0.5)
@@ -224,15 +235,14 @@ func (a *view) buildThemeSourceCards(m locales.Messages, darkMemo *ui.Memo[bool]
 	}
 
 	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-		ui.Text(m.SettingsThemeTitle()).Style(
+		ui.Text(locales.SettingsThemeTitle).Style(
 			s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.LetterSpacing(0.32),
 			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.Padding(0, theme.Space4),
 		)
 		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Stretch)).Children(func() {
-			themeLabels := kit.ThemeOptionLabels(m)
-			for i, src := range kit.ThemeSources {
+			for _, src := range kit.ThemeSources {
 				source := src
-				label := themeLabels[i]
+				labelFn := themeSourceLabel(source)
 				icon := themeSourceIcon(source)
 				hasSkinFn := func() bool {
 					return skinMemo.Get().hasSkin
@@ -245,7 +255,7 @@ func (a *view) buildThemeSourceCards(m locales.Messages, darkMemo *ui.Memo[bool]
 				}
 				action.CardSurface(primitive.ClickableBoxSpec{
 					Key:          "set-theme-card-" + string(source),
-					Label:        func() string { return label },
+					Label:        labelFn,
 					Tone:         primitive.ToneBare,
 					CustomRadius: 16,
 					Padding:      s.Padding(6, 6, 10, 6),
@@ -342,7 +352,7 @@ func (a *view) buildThemeSourceCards(m locales.Messages, darkMemo *ui.Memo[bool]
 										return cur.IconMuted
 									}),
 								)
-								ui.Text(label).Style(
+								ui.Text(labelFn).Style(
 									s.FontSize(12.5), s.SingleLine(true),
 									s.Dynamic(func() s.Attr {
 										cur := r.Get()

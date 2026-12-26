@@ -10,12 +10,12 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/appearance"
 	"plume/internal/core/appearance/background"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
@@ -28,17 +28,22 @@ type skinBannerKey struct {
 	skinName string
 }
 
-func (a *view) buildAppearancePage(m locales.Messages) {
-	widthLabels := []string{m.SettingsChatWidthStandard(), m.SettingsChatWidthWide()}
-	todoPosLabels := []string{m.SettingsTodoPositionCorner(), m.SettingsTodoPositionTranscript()}
-	runStyleLabels := []string{m.SettingsRunningIndicatorBreathe(), m.SettingsRunningIndicatorSpinner()}
-	diffLabels := []string{m.SettingsDiffMarkersColor(), m.SettingsDiffMarkersSymbols()}
+func appearanceOutlineButton(key string, label func() string, onClick func()) {
+	action.Button(action.ButtonSpec{
+		Key:     key,
+		Label:   label,
+		Tone:    action.ToneOutline,
+		Size:    action.SizeMD,
+		OnClick: onClick,
+	})
+}
 
+func (a *view) buildAppearancePage() {
 	kit.SettingsPageHeader(table.PageHeaderSpec{
 		Key:      "appearance-header",
 		Icon:     icons.Palette,
-		Title:    func() string { return m.SettingsNavAppearance() },
-		Subtitle: func() string { return m.SettingsAppearanceSubtitle() },
+		Title:    locales.SettingsNavAppearance,
+		Subtitle: locales.SettingsAppearanceSubtitle,
 	})
 	darkMemo := a.newDarkModeMemo()
 	skinMemo := ui.NewMemo(func() skinBannerKey {
@@ -49,20 +54,20 @@ func (a *view) buildAppearancePage(m locales.Messages) {
 	})
 
 	ui.DynamicOn(skinMemo.Get, func(k skinBannerKey) {
-		a.buildSkinBanner(m, k)
+		a.buildSkinBanner(k)
 	})
-	a.buildStaticSkinsSection(m)
+	a.buildStaticSkinsSection()
 
-	a.buildThemeAndColorsSections(m, darkMemo, skinMemo)
+	a.buildThemeAndColorsSections(darkMemo, skinMemo)
 
-	a.buildCodeAppearanceSection(m, darkMemo)
+	a.buildCodeAppearanceSection(darkMemo)
 
-	a.buildTypographySection(m, diffLabels, widthLabels, todoPosLabels)
+	a.buildTypographySection()
 
-	a.buildMotionSection(m, runStyleLabels)
+	a.buildMotionSection()
 }
 
-func (a *view) buildSkinBanner(m locales.Messages, k skinBannerKey) {
+func (a *view) buildSkinBanner(k skinBannerKey) {
 	if !k.hasSkin {
 		return
 	}
@@ -75,33 +80,32 @@ func (a *view) buildSkinBanner(m locales.Messages, k skinBannerKey) {
 		}),
 	).Children(func() {
 		ui.Icon(icons.Palette).Style(s.Width(16), s.Height(16), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })), s.NoShrink(true))
-		ui.Text(m.SkinStudioAppearanceBanner(k.skinName)).Style(
+		ui.Text(func() string { return locales.SkinStudioAppearanceBanner(k.skinName) }).Style(
 			s.FontSize(12.5), s.TextColor(s.Palette.Text), s.Grow(1), s.Basis(200), s.MinWidth(0), s.MaxWidth(s.Percent(100)),
 		)
-		kit.SettingsButton("settings-skin-restore", m.SkinStudioRestore(), func() {
+		appearanceOutlineButton("settings-skin-restore", locales.SkinStudioRestore, func() {
 			a.applySkinStudioID(nil)
 		})
 	})
 }
 
-func (a *view) buildStaticSkinsSection(m locales.Messages) {
+func (a *view) buildStaticSkinsSection() {
 	hasStatic := ui.NewMemo(func() bool {
 		_ = a.app.Appearance.SkinRev()
 		return len(a.app.Appearance.View.StaticSkins) > 0
 	})
 	ui.Show(hasStatic.Get, func() {
-		kit.SettingsRowIcon(icons.Palette, m.SettingsAppearanceCurrentSkin(), m.SettingsAppearanceSubtitle(), func() {
+		table.SettingRow(icons.Palette, locales.SettingsAppearanceCurrentSkin, locales.SettingsAppearanceSubtitle, func() {
 			form.SelectMenu(form.SelectMenuSpec{
 				Select: form.SelectSpec{
-					Key:   "set-static-skin-select",
-					Label: m.SettingsAppearanceCurrentSkin(),
+					Key: "set-static-skin-select",
 					Value: func() string {
 						_ = a.app.Appearance.SkinRev()
 						view := a.app.Appearance.View
 						if sk, ok := view.ActiveSkin(); ok && view.Active.Source == appearance.SourceStatic {
 							return sk.Name
 						}
-						return m.SkinStudioRestore()
+						return locales.SkinStudioRestore()
 					},
 					Width: 186,
 				},
@@ -113,7 +117,7 @@ func (a *view) buildStaticSkinsSection(m locales.Messages) {
 					}
 					opts := make([]form.SelectOption, 0, len(view.StaticSkins)+1)
 					opts = append(opts, form.SelectOption{
-						Key: "default", Title: m.SkinStudioRestore(), Selected: activeStaticID == "",
+						Key: "default", Title: locales.SkinStudioRestore(), Selected: activeStaticID == "",
 						OnClick: func() {
 							a.applySkinStudioID(nil)
 						},
@@ -130,18 +134,18 @@ func (a *view) buildStaticSkinsSection(m locales.Messages) {
 					}
 					return opts
 				},
-			})
+			}).Label(locales.SettingsAppearanceCurrentSkin)
 		})
 	}, nil)
 }
 
-func (a *view) buildTypographySection(m locales.Messages, diffLabels, widthLabels, todoPosLabels []string) {
-	kit.SettingsSectionBlock(m.SettingsAppearanceTypographyGroup(), func() {
-		kit.SettingsRowIcon(icons.Type, m.SettingsFontSizeTitle(), m.SettingsFontSizeDetail(), func() {
+func (a *view) buildTypographySection() {
+	table.SectionBlock(locales.SettingsAppearanceTypographyGroup, nil, func() {
+		table.SettingRow(icons.Type, locales.SettingsFontSizeTitle, locales.SettingsFontSizeDetail, func() {
 			fontSizeSig := watchDerivedSignal(func() float64 { return float64(a.app.Prefs.FontSizeValue()) })
 			form.NumberField(form.NumberFieldSpec{
 				Key:   "set-fontsize",
-				Label: m.SettingsFontSizeTitle(),
+				Label: locales.SettingsFontSizeTitle,
 				Value: fontSizeSig,
 				Min:   11,
 				Max:   20,
@@ -154,23 +158,26 @@ func (a *view) buildTypographySection(m locales.Messages, diffLabels, widthLabel
 			})
 		})
 		if runtime.GOOS == "darwin" {
-			kit.SettingsRowIcon(icons.Eye, m.SettingsFontSmoothingTitle(), m.SettingsFontSmoothingDetail(), func() {
+			table.SettingRow(icons.Eye, locales.SettingsFontSmoothingTitle, locales.SettingsFontSmoothingDetail, func() {
 				fontSmoothingSig := watchDerivedSignal(a.app.Prefs.FontSmoothingEnabled)
-				kit.SettingsSwitch("set-fontsmoothing", m.SettingsFontSmoothingTitle(), fontSmoothingSig, func(on bool) {
+				kit.SettingsSwitch("set-fontsmoothing", locales.SettingsFontSmoothingTitle, fontSmoothingSig, func(on bool) {
 					if a.host.SetFontSmoothingPreference != nil {
-						a.host.SetFontSmoothingPreference(on, m.SettingsFontSmoothingRestartToast())
+						a.host.SetFontSmoothingPreference(on, locales.SettingsFontSmoothingRestartToast())
 					}
 				})
 			})
 		}
-		kit.SettingsRowIcon(icons.GitCompare, m.SettingsDiffMarkersTitle(), m.SettingsDiffMarkersDetail(), func() {
+		table.SettingRow(icons.GitCompare, locales.SettingsDiffMarkersTitle, locales.SettingsDiffMarkersDetail, func() {
 			diffSig := watchDerivedSignal(func() int {
 				if a.app.Prefs.DiffMarkersMode() == "symbols" {
 					return 1
 				}
 				return 0
 			})
-			anim.PlumeSegmented("set-diffmarkers", diffSig, diffLabels, false, func(idx int) {
+			form.SegmentedOptions("set-diffmarkers", diffSig, []form.SegmentedOption{
+				{Label: locales.SettingsDiffMarkersColor},
+				{Label: locales.SettingsDiffMarkersSymbols},
+			}, false, func(idx int) {
 				if idx == 1 {
 					a.app.Prefs.SetDiffMarkers("symbols")
 				} else {
@@ -179,26 +186,32 @@ func (a *view) buildTypographySection(m locales.Messages, diffLabels, widthLabel
 				a.savePreferences()
 			})
 		})
-		kit.SettingsRowIcon(icons.Columns, m.SettingsChatWidthTitle(), m.SettingsChatWidthDetail(), func() {
+		table.SettingRow(icons.Columns, locales.SettingsChatWidthTitle, locales.SettingsChatWidthDetail, func() {
 			widthSig := watchDerivedSignal(func() int {
 				if a.app.Prefs.WideChat() {
 					return 1
 				}
 				return 0
 			})
-			anim.PlumeSegmented("set-chatwidth", widthSig, widthLabels, false, func(idx int) {
+			form.SegmentedOptions("set-chatwidth", widthSig, []form.SegmentedOption{
+				{Label: locales.SettingsChatWidthStandard},
+				{Label: locales.SettingsChatWidthWide},
+			}, false, func(idx int) {
 				a.app.Prefs.SetWideChat(idx == 1)
 				a.savePreferences()
 			})
 		})
-		kit.SettingsRowIcon(icons.ListTodo, m.SettingsTodoPositionTitle(), m.SettingsTodoPositionDetail(), func() {
+		table.SettingRow(icons.ListTodo, locales.SettingsTodoPositionTitle, locales.SettingsTodoPositionDetail, func() {
 			todoSig := watchDerivedSignal(func() int {
 				if a.app.Prefs.TodoInTranscript() {
 					return 1
 				}
 				return 0
 			})
-			anim.PlumeSegmented("set-todo-position", todoSig, todoPosLabels, false, func(idx int) {
+			form.SegmentedOptions("set-todo-position", todoSig, []form.SegmentedOption{
+				{Label: locales.SettingsTodoPositionCorner},
+				{Label: locales.SettingsTodoPositionTranscript},
+			}, false, func(idx int) {
 				if idx == 1 {
 					a.app.Prefs.SetTodoPosition("transcript")
 				} else {
@@ -210,67 +223,70 @@ func (a *view) buildTypographySection(m locales.Messages, diffLabels, widthLabel
 	})
 }
 
-func (a *view) buildMotionSection(m locales.Messages, runStyleLabels []string) {
-	kit.SettingsSectionBlock(m.SettingsAppearanceMotionGroup(), func() {
-		kit.SettingsRowIcon(icons.Activity, m.SettingsRunningIndicatorTitle(), m.SettingsRunningIndicatorDetail(), func() {
+func (a *view) buildMotionSection() {
+	table.SectionBlock(locales.SettingsAppearanceMotionGroup, nil, func() {
+		table.SettingRow(icons.Activity, locales.SettingsRunningIndicatorTitle, locales.SettingsRunningIndicatorDetail, func() {
 			runSig := watchDerivedSignal(func() int {
 				if a.app.Prefs.RunningIndicatorStyle() == "spinner" {
 					return 1
 				}
 				return 0
 			})
-			anim.PlumeSegmented("set-runstyle", runSig, runStyleLabels, false, func(idx int) {
+			form.SegmentedOptions("set-runstyle", runSig, []form.SegmentedOption{
+				{Label: locales.SettingsRunningIndicatorBreathe},
+				{Label: locales.SettingsRunningIndicatorSpinner},
+			}, false, func(idx int) {
 				a.app.Prefs.SetRunningIndicator(kit.RunStyleValues[idx])
 				a.savePreferences()
 			})
 		})
-		kit.SettingsRowIcon(icons.Zap, m.SettingsAppearanceMotionEntryTitle(), m.SettingsAppearanceMotionEntryDetail(), func() {
+		table.SettingRow(icons.Zap, locales.SettingsAppearanceMotionEntryTitle, locales.SettingsAppearanceMotionEntryDetail, func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.Text(func() string {
 					_ = a.app.Appearance.SkinRev()
 					snap := a.app.Prefs.MotionSnapshot()
 					_, meta := prefs.ResolveMotionSnapshot(snap, a.app.Appearance.View, false)
 					if meta.EffectiveSource == prefs.MotionCustom {
-						return m.SettingsMotionPresetCustom()
+						return locales.SettingsMotionPresetCustom()
 					}
 					if meta.SkinName != "" && (meta.EffectiveSource == prefs.MotionPlugin || meta.EffectiveSource == prefs.MotionSkin) {
 						return meta.SkinName
 					}
 					switch meta.Preset {
 					case motion.PresetBreathe:
-						return m.SettingsMotionPresetBreathe()
+						return locales.SettingsMotionPresetBreathe()
 					case motion.PresetFocus:
-						return m.SettingsMotionPresetFocus()
+						return locales.SettingsMotionPresetFocus()
 					case motion.PresetInstant:
-						return m.SettingsMotionPresetInstant()
+						return locales.SettingsMotionPresetInstant()
 					default:
-						return m.SettingsMotionPresetClear()
+						return locales.SettingsMotionPresetClear()
 					}
 				}).Style(
 					s.FontSize(12), s.SingleLine(true),
 					s.TextColor(s.Palette.TextMuted),
 				)
-				kit.SettingsButton("appearance-open-motion", m.SettingsAppearanceMotionEntryAction(), func() {
+				appearanceOutlineButton("appearance-open-motion", locales.SettingsAppearanceMotionEntryAction, func() {
 					a.app.OpenSettings(state.SecMotion)
 				})
 			})
 		})
-		kit.SettingsRowIcon(icons.Hand, m.SettingsPointerCursorTitle(), m.SettingsPointerCursorDetail(), func() {
+		table.SettingRow(icons.Hand, locales.SettingsPointerCursorTitle, locales.SettingsPointerCursorDetail, func() {
 			ptrSig := watchDerivedSignal(a.app.Prefs.UsePointerCursorEnabled)
-			kit.SettingsSwitch("set-pointer-cursor", m.SettingsPointerCursorTitle(), ptrSig, func(on bool) {
+			kit.SettingsSwitch("set-pointer-cursor", locales.SettingsPointerCursorTitle, ptrSig, func(on bool) {
 				a.app.Prefs.SetUsePointerCursor(state.BoolPtr(on))
 				a.savePreferences()
 			})
 		})
-		kit.SettingsRowIcon(icons.RotateCcw, m.SettingsResetAppearanceTitle(), m.SettingsResetAppearanceDetail(), func() {
-			kit.SettingsButton("reset-appearance", m.SettingsResetAppearanceButton(), func() {
-				a.resetAllAppearanceDefaults(m)
+		table.SettingRow(icons.RotateCcw, locales.SettingsResetAppearanceTitle, locales.SettingsResetAppearanceDetail, func() {
+			appearanceOutlineButton("reset-appearance", locales.SettingsResetAppearanceButton, func() {
+				a.resetAllAppearanceDefaults()
 			})
 		})
 	})
 }
 
-func (a *view) resetAllAppearanceDefaults(m locales.Messages) {
+func (a *view) resetAllAppearanceDefaults() {
 	a.app.Settings.SetColorPickerKey("")
 	a.app.Prefs.SetTheme(string(mygo.ThemeSystem))
 	a.app.Prefs.SetLightAccentColor("")
@@ -310,5 +326,5 @@ func (a *view) resetAllAppearanceDefaults(m locales.Messages) {
 	}
 	a.setThemeSource(mygo.ThemeSystem)
 	a.savePreferences()
-	a.app.PushToast(ui.Toast{Title: m.SettingsResetAppearanceToast(), Type: "success"})
+	a.app.PushToast(ui.Toast{Title: locales.SettingsResetAppearanceToast(), Type: "success"})
 }

@@ -15,7 +15,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildCodeAppearancePreviewRow(m locales.Messages, lightSpec, darkSpec codetheme.Spec, bodySize float32) {
+func (a *view) buildCodeAppearancePreviewRow(lightSpec, darkSpec codetheme.Spec, bodySize float32) {
 	r := theme.Reader()
 	cs := ui.Untrack(a.app.Prefs.CodeStyle)
 	codeSize := cs.FontSize
@@ -43,57 +43,59 @@ func (a *view) buildCodeAppearancePreviewRow(m locales.Messages, lightSpec, dark
 			}),
 		)
 		previewBox.Children(func() {
-			parts := strings.Split(m.SettingsCodePreviewInline(), "`")
 			inlineSize := max(float32(10), codeSize*0.86)
-			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(4)).Children(func() {
-				for i, part := range parts {
-					if part == "" {
-						continue
-					}
-					if i%2 == 1 {
-						ui.Box().Style(
-							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-								surf := resolveInline(cur)
-								if surf.HideBackground {
-									return s.Attr{}
+			ui.DynamicOn(locales.SettingsCodePreviewInline, func(raw string) {
+				parts := strings.Split(raw, "`")
+				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(4)).Children(func() {
+					for i, part := range parts {
+						if part == "" {
+							continue
+						}
+						if i%2 == 1 {
+							ui.Box().Style(
+								theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+									surf := resolveInline(cur)
+									if surf.HideBackground {
+										return s.Attr{}
+									}
+									return s.Of(s.Padding(1, surf.PaddingX), s.Radius(surf.Radius), s.Background(surf.Background))
+								}),
+							).Children(func() {
+								tAttrs := []s.Attr{
+									s.Font(codeFont), s.FontSize(inlineSize),
+									s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+										return resolveInline(cur).Foreground
+									})),
 								}
-								return s.Of(s.Padding(1, surf.PaddingX), s.Radius(surf.Radius), s.Background(surf.Background))
-							}),
-						).Children(func() {
-							tAttrs := []s.Attr{
-								s.Font(codeFont), s.FontSize(inlineSize),
-								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
-									return resolveInline(cur).Foreground
-								})),
-							}
-							if cs.LetterSpacingEm != 0 {
-								tAttrs = append(tAttrs, s.LetterSpacing(inlineSize*cs.LetterSpacingEm))
-							}
-							ui.Text(part).Style(tAttrs...)
-						})
-					} else {
-						ui.Text(part).Style(s.FontSize(bodySize), s.TextColor(s.Palette.Text))
+								if cs.LetterSpacingEm != 0 {
+									tAttrs = append(tAttrs, s.LetterSpacing(inlineSize*cs.LetterSpacingEm))
+								}
+								ui.Text(part).Style(tAttrs...)
+							})
+						} else {
+							ui.Text(part).Style(s.FontSize(bodySize), s.TextColor(s.Palette.Text))
+						}
 					}
-				}
+				})
 			})
 		})
 
 		// 浅色与深色双卡代码语法 + 增删底色预览；窄宽容器下自动上下堆叠。
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(10), s.Align(s.Stretch)).Children(func() {
-			commentLine := m.SettingsCodePreviewComment()
 			buildCodePreviewCard(
-				"preview-light", m.SettingsCodePreviewLight(), codetheme.Label(m, lightSpec),
-				commentLine, lightSpec, codeFont, codeSize, lineHeight, letterSpacingPx,
+				"preview-light", locales.SettingsCodePreviewLight,
+				lightSpec, codeFont, codeSize, lineHeight, letterSpacingPx,
 			)
 			buildCodePreviewCard(
-				"preview-dark", m.SettingsCodePreviewDark(), codetheme.Label(m, darkSpec),
-				commentLine, darkSpec, codeFont, codeSize, lineHeight, letterSpacingPx,
+				"preview-dark", locales.SettingsCodePreviewDark,
+				darkSpec, codeFont, codeSize, lineHeight, letterSpacingPx,
 			)
 		})
 	})
 }
 
-func buildCodePreviewCard(key, modeLabel, themeName, commentLine string, spec codetheme.Spec, codeFont string, codeSize, lineHeight, letterSpacingPx float32) {
+func buildCodePreviewCard(key string, modeLabel func() string, spec codetheme.Spec, codeFont string, codeSize, lineHeight, letterSpacingPx float32) {
+	c := ui.Current()
 	r := theme.Reader()
 	edTheme := codetheme.SingleModeTheme(spec)
 	bg := edTheme.Background
@@ -113,13 +115,28 @@ func buildCodePreviewCard(key, modeLabel, themeName, commentLine string, spec co
 		).Children(func() {
 			ui.Text(modeLabel).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.TextColor(fg.Alpha(0.65)), s.NoShrink(true))
 			ui.Spacer()
-			ui.Text(themeName).Style(s.FontSize(11), s.TextColor(fg.Alpha(0.65)), s.SingleLine(true))
+			ui.Text(func() string {
+				return codetheme.Label(locales.In(c.Locale()), spec)
+			}).Style(s.FontSize(11), s.TextColor(fg.Alpha(0.65)), s.SingleLine(true))
 		})
 		ui.Column().Style(s.Width(s.Fill), s.Padding(8, 0), s.Gap(0)).Children(func() {
 			var tokState uint64
 			for idx, line := range codePreviewSampleLines {
-				if idx == 0 && commentLine != "" {
-					line = commentLine
+				if idx == 0 {
+					ui.DynamicOn(locales.SettingsCodePreviewComment, func(commentLine string) {
+						text := line
+						if commentLine != "" {
+							text = commentLine
+						}
+						var commentTokState uint64
+						spans := tokenizePreviewLine(lang, text, &commentTokState, edTheme, codeFont, codeSize, letterSpacingPx)
+						ui.Box().Style(s.Width(s.Fill), s.Padding(0, 10)).Children(func() {
+							ui.RichText(func() {
+								ui.Spans(spans)
+							}).Style(s.LineHeight(lineHeight), s.NoWrap(true))
+						})
+					})
+					continue
 				}
 				rowAttrs := []s.Attr{s.Width(s.Fill), s.Padding(0, 10)}
 				switch idx {

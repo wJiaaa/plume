@@ -64,8 +64,11 @@ func TestStreamingSettingsPageFullInteractiveFlow(t *testing.T) {
 			return theme.Compute(darkSig.Get(), s.RGB(59, 130, 246), 0)
 		})
 		theme.Bind(pal)
-		BuildPage(m, st, host)
+		BuildPage(st, host)
 	}, 780, 960)
+	defer tt.Close()
+	defer tt.SetLocale("")
+	tt.SetLocale("zh-Hans")
 
 	// 1. 首次挂载：默认效果应为「模糊聚焦」且置首，默认等待态应为「模型 Logo」。
 	tt.Frame()
@@ -246,17 +249,19 @@ func TestStreamingSettingsPageFullInteractiveFlow(t *testing.T) {
 func TestStreamingSettingsPageDeactivateStopsTimers(t *testing.T) {
 	st := NewState()
 	stored := markdown.DefaultStreamTextConfig()
-	m := locales.In("en")
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0)
 
 	pal := ui.NewSignal(p)
 	tt := ui.NewTester(func() {
 		theme.Bind(pal)
-		BuildPage(m, st, Host{
+		BuildPage(st, Host{
 			ReadConfig: func() markdown.StreamTextConfig { return stored },
 			SaveConfig: func(cfg markdown.StreamTextConfig) { stored = cfg },
 		})
 	}, 760, 860)
+	defer tt.Close()
+	defer tt.SetLocale("")
+	tt.SetLocale("en")
 
 	tt.Frame()
 	tt.Frame()
@@ -284,7 +289,7 @@ func TestStreamingSliderDragSmoothAndSingleSave(t *testing.T) {
 	pal := ui.NewSignal(p)
 	tt := ui.NewTester(func() {
 		theme.Bind(pal)
-		BuildPage(m, st, Host{
+		BuildPage(st, Host{
 			ReadConfig: func() markdown.StreamTextConfig { return stored },
 			SaveConfig: func(cfg markdown.StreamTextConfig) {
 				stored = cfg
@@ -292,6 +297,9 @@ func TestStreamingSliderDragSmoothAndSingleSave(t *testing.T) {
 			},
 		})
 	}, 780, 900)
+	defer tt.Close()
+	defer tt.SetLocale("")
+	tt.SetLocale("zh-Hans")
 
 	tt.Frame()
 	tt.Frame()
@@ -366,7 +374,6 @@ func TestStreamingSettingsPageVisualAndInteractionSnapshots(t *testing.T) {
 	st := NewState()
 	stored := markdown.DefaultStreamTextConfig()
 	darkSig := ui.NewSignal(false)
-	locSig := ui.NewSignal("en")
 
 	host := Host{
 		ReadConfig: func() markdown.StreamTextConfig { return stored },
@@ -374,7 +381,9 @@ func TestStreamingSettingsPageVisualAndInteractionSnapshots(t *testing.T) {
 		ResetAll:   func() { stored = markdown.DefaultStreamTextConfig() },
 	}
 
+	rootBuilds := 0
 	tt := ui.NewTester(func() {
+		rootBuilds++
 		pal := ui.NewMemo(func() theme.Palette {
 			return theme.Compute(darkSig.Get(), s.RGB(59, 130, 246), 0)
 		})
@@ -383,10 +392,11 @@ func TestStreamingSettingsPageVisualAndInteractionSnapshots(t *testing.T) {
 		c.Root().Style(theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			return s.Of(s.Background(cur.Shell), s.Padding(24))
 		}))
-		ui.DynamicOn(locSig.Get, func(loc string) {
-			BuildPage(locales.In(loc), st, host)
-		})
+		BuildPage(st, host)
 	}, 780, 920)
+	defer tt.Close()
+	defer tt.SetLocale("")
+	tt.SetLocale("en")
 
 	advanceUntil := func(maxSteps int, step time.Duration, pred func() bool) {
 		for range maxSteps {
@@ -429,8 +439,7 @@ func TestStreamingSettingsPageVisualAndInteractionSnapshots(t *testing.T) {
 
 	// 3. 切中文界面 + 深色主题 + 中文预览，展示 Decode 字符解码流式中段（彩色替身清晰可见）。
 	darkSig.Set(true)
-	locSig.Set("zh-Hans")
-	tt.Frame()
+	tt.SetLocale("zh-Hans")
 	tt.Frame()
 	if err := tt.Click("中文"); err != nil {
 		t.Fatalf("切中文预览失败: %v", err)
@@ -445,8 +454,7 @@ func TestStreamingSettingsPageVisualAndInteractionSnapshots(t *testing.T) {
 
 	// 4. Pixel trail 浅色英文流式中段（带硬边像素块与紧凑粒子）。
 	darkSig.Set(false)
-	locSig.Set("en")
-	tt.Frame()
+	tt.SetLocale("en")
 	tt.Frame()
 	if err := tt.Click("EN"); err != nil {
 		t.Fatalf("切 EN 预览失败: %v", err)
@@ -460,8 +468,7 @@ func TestStreamingSettingsPageVisualAndInteractionSnapshots(t *testing.T) {
 	saveTesterPNG(t, tt, snapDir, "04_pixel_trail_streaming_light_en.png")
 
 	// 5. Blur in 浅色中文流式中段（柔焦模糊清晰可见）。
-	locSig.Set("zh-Hans")
-	tt.Frame()
+	tt.SetLocale("zh-Hans")
 	tt.Frame()
 	if err := tt.Click("中文"); err != nil {
 		t.Fatalf("切中文预览失败: %v", err)
@@ -475,8 +482,7 @@ func TestStreamingSettingsPageVisualAndInteractionSnapshots(t *testing.T) {
 	saveTesterPNG(t, tt, snapDir, "05_blur_in_streaming_light_zh.png")
 
 	// 6. Rise 浅色英文（默认 Phrase 逐句）流式中段。
-	locSig.Set("en")
-	tt.Frame()
+	tt.SetLocale("en")
 	tt.Frame()
 	if err := tt.Click("EN"); err != nil {
 		t.Fatalf("切 EN 预览失败: %v", err)
@@ -488,6 +494,9 @@ func TestStreamingSettingsPageVisualAndInteractionSnapshots(t *testing.T) {
 		return st.phaseSig.Peek() == phaseStreaming && len(st.previewTextSig.Peek()) >= 110
 	})
 	saveTesterPNG(t, tt, snapDir, "06_rise_phrase_streaming_light_en.png")
+	if rootBuilds != 1 {
+		t.Fatalf("多轮切语言不应触发根视图重建：rootBuilds=%d", rootBuilds)
+	}
 
 	assertCleanReactive(t, tt)
 }
@@ -500,13 +509,15 @@ func TestStreamingPreviewCardFixedHeight(t *testing.T) {
 		SaveConfig: func(cfg markdown.StreamTextConfig) { stored = cfg },
 		ResetAll:   func() { stored = markdown.DefaultStreamTextConfig() },
 	}
-	m := locales.In("zh-Hans")
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	tt := ui.NewTester(func() {
 		palMemo := ui.NewMemo(func() theme.Palette { return pal })
 		theme.Bind(palMemo)
-		BuildPage(m, st, host)
+		BuildPage(st, host)
 	}, 780, 900)
+	defer tt.Close()
+	defer tt.SetLocale("")
+	tt.SetLocale("zh-Hans")
 	tt.Frame()
 
 	checkH := func(tag string) {

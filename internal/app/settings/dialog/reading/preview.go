@@ -18,7 +18,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildPreviewStage(m locales.Messages, st *State) {
+func buildPreviewStage(st *State) {
 	outerR := theme.Reader()
 	ui.Column().Key("reading-preview-stage").Style(
 		s.Width(s.Fill), s.Padding(14, 18, 12, 18), s.Gap(10),
@@ -27,18 +27,17 @@ func buildPreviewStage(m locales.Messages, st *State) {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(8)).Children(func() {
 			scenes := []struct {
 				id    previewScene
-				label string
+				label func() string
 			}{
-				{sceneDense, m.SettingsReadingPreviewSceneDense()},
-				{sceneDoc, m.SettingsReadingPreviewSceneDoc()},
-				{sceneCode, m.SettingsReadingPreviewSceneCode()},
+				{sceneDense, locales.SettingsReadingPreviewSceneDense},
+				{sceneDoc, locales.SettingsReadingPreviewSceneDoc},
+				{sceneCode, locales.SettingsReadingPreviewSceneCode},
 			}
 			sceneOpts := make([]form.SegmentedOption, len(scenes))
 			for i, sc := range scenes {
-				lbl := sc.label
 				sceneOpts[i] = form.SegmentedOption{
 					Key:   string(sc.id),
-					Label: func() string { return lbl },
+					Label: sc.label,
 				}
 			}
 			form.SegmentedWithSpec(form.SegmentedSpec{
@@ -62,7 +61,7 @@ func buildPreviewStage(m locales.Messages, st *State) {
 				},
 			})
 			ui.Spacer()
-			buildPreviewThemeToggle(m, st)
+			buildPreviewThemeToggle(st)
 		})
 
 		// 独立预览画布：同明暗态沿用当前色板（支持直接检视当前皮肤），异明暗态构造对照色板。
@@ -86,23 +85,21 @@ func buildPreviewStage(m locales.Messages, st *State) {
 				pal = theme.Compute(ck.dark, outer.Accent, 0.55)
 			}
 			theme.ThemedBox(pal, func() {
-				buildPreviewCanvas(m, st)
+				buildPreviewCanvas(st)
 			}, markdownstyle.Attach(st.previewProfSig)).Style(s.Width(s.Fill), s.Background(s.Transparent))
 		})
 	})
 }
 
-func buildPreviewThemeToggle(m locales.Messages, st *State) {
-	lightLabel := m.SettingsReadingPreviewLight()
-	darkLabel := m.SettingsReadingPreviewDark()
+func buildPreviewThemeToggle(st *State) {
 	form.SegmentedWithSpec(form.SegmentedSpec{
 		Key:              "reading-preview-mode",
 		ItemKeyPrefix:    "reading-preview-",
 		Compact:          true,
 		AccentActiveIcon: true,
 		Options: []form.SegmentedOption{
-			{Key: "light", Label: func() string { return lightLabel }, Icon: icons.Sun},
-			{Key: "dark", Label: func() string { return darkLabel }, Icon: icons.Moon},
+			{Key: "light", Label: locales.SettingsReadingPreviewLight, Icon: icons.Sun},
+			{Key: "dark", Label: locales.SettingsReadingPreviewDark, Icon: icons.Moon},
 		},
 		ReadIndex: func() int {
 			if st.previewDarkSig.Get() {
@@ -118,16 +115,16 @@ func buildPreviewThemeToggle(m locales.Messages, st *State) {
 
 const readingPreviewCardHeight float32 = 228
 
-func buildPreviewCanvas(m locales.Messages, st *State) {
+func buildPreviewCanvas(st *State) {
 	r := theme.Reader()
 	sampleReader := func() string {
 		switch st.previewSceneSig.Get() {
 		case sceneDoc:
-			return m.SettingsReadingSampleDoc()
+			return locales.SettingsReadingSampleDoc()
 		case sceneCode:
-			return m.SettingsReadingSampleCode()
+			return locales.SettingsReadingSampleCode()
 		default:
-			return m.SettingsReadingSampleDense()
+			return locales.SettingsReadingSampleDense()
 		}
 	}
 	// 切换场景时复位预览滚动条到顶部，跳过首帧避免触发 MyGo OwnedWrites。

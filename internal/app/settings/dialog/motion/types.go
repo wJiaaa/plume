@@ -423,7 +423,7 @@ func (st *State) SetReduceMotion(mode string) {
 }
 
 // ResetAll 恢复默认「清透」方案并清除自定义覆盖与插件关联（保留独立辅助功能 ReduceMotion）。
-func (st *State) ResetAll(m locales.Messages) {
+func (st *State) ResetAll() {
 	if st == nil || st.prefSig == nil {
 		return
 	}
@@ -447,7 +447,7 @@ func (st *State) ResetAll(m locales.Messages) {
 	}
 	st.triggerDemoSwitch()
 	if st.host.PushToast != nil {
-		st.host.PushToast(ui.Toast{Title: m.SettingsMotionResetToast(), Type: "info"})
+		st.host.PushToast(ui.Toast{Title: locales.SettingsMotionResetToast(), Type: "info"})
 	}
 }
 
@@ -490,15 +490,15 @@ func (st *State) triggerDemoSwitch() {
 }
 
 // PresetDisplayName 返回指定内置方案的本地化名称。
-func PresetDisplayName(m locales.Messages, id motion.PresetID) string {
+func PresetDisplayName(id motion.PresetID) string {
 	switch id {
 	case motion.PresetBreathe:
-		return m.SettingsMotionPresetBreathe()
+		return locales.SettingsMotionPresetBreathe()
 	case motion.PresetFocus:
-		return m.SettingsMotionPresetFocus()
+		return locales.SettingsMotionPresetFocus()
 	case motion.PresetInstant:
-		return m.SettingsMotionPresetInstant()
+		return locales.SettingsMotionPresetInstant()
 	default:
-		return m.SettingsMotionPresetClear()
+		return locales.SettingsMotionPresetClear()
 	}
 }

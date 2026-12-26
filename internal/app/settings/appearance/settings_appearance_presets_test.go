@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -59,16 +58,18 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 	a, host, fontSmoothCalls := newAppearanceTestApp(&darkMode)
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
-	m := locales.In("zh-Hans")
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.ScrollView().Key("test-app-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16)).Children(func() {
-				BuildAppearancePage(a, host, m)
+				BuildAppearancePage(a, host)
 			})
 		})
 	}, 960, 2200)
+	defer tester.Close()
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
 	// 1. 浅色模式下点选 Sage 预设，仅更新 Light*，绝不污染 Dark*。

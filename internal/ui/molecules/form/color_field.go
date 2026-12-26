@@ -13,7 +13,7 @@ import (
 // ColorFieldSpec 描述颜色输入控件的配置与交互回调。
 type ColorFieldSpec struct {
 	Key         string
-	Label       string
+	Label       func() string
 	Value       *ui.Signal[string] // 目标 Hex 颜色值信号，如 "#339CFF"
 	Width       float32
 	ReadOnly    bool
@@ -113,10 +113,15 @@ func ColorField(spec ColorFieldSpec) (box, trigger ui.Element) {
 		if canPick {
 			onPick = spec.OnPickClick
 		}
-		swatchLabel := spec.Label + " color"
+		labelText := func() string {
+			if spec.Label != nil {
+				return spec.Label()
+			}
+			return ""
+		}
 		trigger = primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key:        spec.Key + "-swatch",
-			Label:      func() string { return swatchLabel },
+			Label:      func() string { return labelText() + " color" },
 			Tone:       primitive.ToneBare,
 			Radius:     primitive.RadiusXS,
 			Width:      18,
@@ -169,7 +174,7 @@ func ColorField(spec ColorFieldSpec) (box, trigger ui.Element) {
 		})
 
 		input := ti.Key(spec.Key).
-			Label(spec.Label).
+			Label(labelText).
 			Style(
 				s.Font("monospace"), s.FontSize(theme.FontSmall),
 				s.TextColor(func() s.Color {
