@@ -19,12 +19,11 @@ import (
 	"plume/internal/infra/locales"
 )
 
-// FileTreeNode 表示文件树中的单个目录或文件节点（主线程独占）。
+// FileTreeNode 表示文件树中的单个目录或文件节点结构与异步加载态（主线程独占）；目录展开态由 TabState 单源托管。
 type FileTreeNode struct {
 	Name       string
 	Path       string
 	IsDir      bool
-	Open       bool
 	Loaded     bool
 	Loading    bool
 	loadingGen int
@@ -53,10 +52,10 @@ type TabState struct {
 	RootPath          string
 	ExtraRoots        []string
 	Roots             []*FileTreeNode
-	SelectedPath      string
-	SelectedPaths     map[string]bool
-	AnchorPath        string
-	FocusHandle       ui.Element
+	expandedKeys      *ui.Set[string]
+	selectedKeys      *ui.Set[string]
+	cursorKey         *ui.Signal[string]
+	anchorPath        string
 	Query             string
 	PrevQuery         string
 	SearchScope       string

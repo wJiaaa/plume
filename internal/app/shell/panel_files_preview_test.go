@@ -167,7 +167,7 @@ func TestFilesPanelRenameCopyConflictAtomicRestoreAndDelete(t *testing.T) {
 	if err := os.WriteFile(extFile, []byte("from-outside"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st.SelectedPath = dstDir
+	st.SetSelectedPath(dstDir)
 	if !panelfiles.HandleFilesDropCopy(&h.app.App, &h.app.panels.files, st, []string{extFile}) {
 		t.Fatal("外部拖入应复制文件进目标目录")
 	}

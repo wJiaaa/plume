@@ -19,20 +19,16 @@ func (a *view) filesEffectiveSelection(st *TabState, fallback string) []string {
 	if st == nil {
 		return nil
 	}
-	if fallback != "" && (len(st.SelectedPaths) == 0 || !st.SelectedPaths[fallback]) {
+	selected := st.selectedPaths()
+	if fallback != "" && !slices.Contains(selected, fallback) {
 		return []string{fallback}
 	}
-	out := make([]string, 0, len(st.SelectedPaths))
-	for p := range st.SelectedPaths {
-		if p != "" {
-			out = append(out, p)
+	if len(selected) == 0 {
+		if cur := st.selectedPath(); cur != "" {
+			return []string{cur}
 		}
 	}
-	slices.Sort(out)
-	if len(out) == 0 && st.SelectedPath != "" {
-		return []string{st.SelectedPath}
-	}
-	return out
+	return selected
 }
 
 func (a *view) startFilesCreate(st *TabState, baseDir string, isDir bool) {
@@ -100,13 +96,7 @@ func (a *view) commitFilesRename(st *TabState) {
 		a.app.PushToast(ui.Toast{Title: locales.FilesRenameFailedToast(err.Error()), Type: "error"})
 		return
 	}
-	if st.SelectedPath == oldPath {
-		st.SelectedPath = newPath
-	}
-	if st.SelectedPaths != nil && st.SelectedPaths[oldPath] {
-		delete(st.SelectedPaths, oldPath)
-		st.SelectedPaths[newPath] = true
-	}
+	st.renameNodePath(oldPath, newPath)
 	a.repathPreviewTabs(oldPath, newPath)
 	a.refreshFilesPanel(st)
 }
@@ -152,7 +142,7 @@ func (a *view) duplicateFilePaths(st *TabState, paths []string) {
 			a.app.PushToast(ui.Toast{Title: locales.FilesOpFailedToast(err.Error()), Type: "error"})
 			continue
 		}
-		st.SelectedPath = dst
+		st.SetSelectedPath(dst)
 	}
 	a.refreshFilesPanel(st)
 }
@@ -243,12 +233,12 @@ func (a *view) handleFilesDropCopy(st *TabState, paths []string) bool {
 		return false
 	}
 	dstDir := st.RootPath
-	if st.SelectedPath != "" {
-		if info, err := os.Stat(st.SelectedPath); err == nil {
+	if sel := st.selectedPath(); sel != "" {
+		if info, err := os.Stat(sel); err == nil {
 			if info.IsDir() {
-				dstDir = st.SelectedPath
+				dstDir = sel
 			} else {
-				dstDir = filepath.Dir(st.SelectedPath)
+				dstDir = filepath.Dir(sel)
 			}
 		}
 	}

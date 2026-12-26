@@ -135,8 +135,11 @@ func (a *view) finalizeFileTreeDrag(st *TabState, rows []FlatFileRow, frameRects
 		return
 	}
 	if !sample.ActiveRendered || sample.Canceled {
+		hadVisualDrag := len(st.DragSourcePaths) > 0 || st.DragHoverDir != ""
 		ResetFilesDragState(st)
-		a.notifyPanel()
+		if hadVisualDrag {
+			a.notifyPanel()
+		}
 		return
 	}
 	// 因为导出的 FinalizeFileTreeDrag 会被无头单测在窗口外直接调用，所以经唯一双上下文探针读取 ui.Context。
@@ -170,27 +173,19 @@ func (a *view) finalizeFileTreeDrag(st *TabState, rows []FlatFileRow, frameRects
 				st.DragHoverDir = dstDir
 				st.DragHoverSince = now
 				a.notifyPanel()
-				if hitNode.IsDir && !hitNode.Open && c != nil {
+				if hitNode.IsDir && !st.isDirExpanded(hitNode.Path) && c != nil {
 					targetDir := dstDir
 					st.DragHoverCancel = c.After(600*time.Millisecond, func() {
 						st.DragHoverCancel = nil
 						dirNode := findFileTreeNode(st.Roots, targetDir)
-						if st.DragActivePath != "" && st.DragHoverDir == targetDir && dirNode != nil && dirNode.IsDir && !dirNode.Open {
-							dirNode.Open = true
-							if !dirNode.Loaded && !dirNode.Loading {
-								a.loadFileTreeDir(st, dirNode, nil)
-							}
-							a.notifyPanel()
+						if st.DragActivePath != "" && st.DragHoverDir == targetDir && dirNode != nil && dirNode.IsDir && !st.isDirExpanded(dirNode.Path) {
+							a.setFileTreeDirOpen(st, dirNode, true)
 						}
 					})
 				}
-			} else if hitNode.IsDir && !hitNode.Open && !st.DragHoverSince.IsZero() && now.Sub(st.DragHoverSince) >= 600*time.Millisecond {
+			} else if hitNode.IsDir && !st.isDirExpanded(hitNode.Path) && !st.DragHoverSince.IsZero() && now.Sub(st.DragHoverSince) >= 600*time.Millisecond {
 				cancelDragHoverTimer(st)
-				hitNode.Open = true
-				if !hitNode.Loaded && !hitNode.Loading {
-					a.loadFileTreeDir(st, hitNode, nil)
-				}
-				a.notifyPanel()
+				a.setFileTreeDirOpen(st, hitNode, true)
 			}
 		} else if st.DragHoverDir != "" {
 			cancelDragHoverTimer(st)
@@ -203,8 +198,11 @@ func (a *view) finalizeFileTreeDrag(st *TabState, rows []FlatFileRow, frameRects
 	srcs := append([]string(nil), st.DragSourcePaths...)
 	dstDir := st.DragHoverDir
 	cut := sample.Mods&ui.Alt == 0
+	hadVisualDrag := len(srcs) > 0 || dstDir != ""
 	ResetFilesDragState(st)
-	a.notifyPanel()
+	if hadVisualDrag {
+		a.notifyPanel()
+	}
 	if sample.Ended && len(srcs) > 0 && dstDir != "" {
 		a.moveOrCopyFilePaths(st, srcs, dstDir, cut, false)
 	}

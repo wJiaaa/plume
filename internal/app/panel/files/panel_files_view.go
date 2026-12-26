@@ -32,7 +32,7 @@ func collectFlatTreeRows(st *TabState, m locales.Messages, flattenSingleRoot boo
 			IsRoot: isRoot,
 			Node:   n,
 		})
-		if !n.IsDir || !n.Open {
+		if !n.IsDir || !st.isDirExpanded(n.Path) {
 			return
 		}
 		if !n.Loaded && !n.Loading {

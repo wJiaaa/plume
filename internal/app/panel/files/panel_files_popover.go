@@ -48,24 +48,13 @@ func (a *view) preparePreviewFileTree(st *TabState, cwd string, extra []string, 
 	if same && len(st.Roots) > 0 {
 		// 保留已有展开态并同步展开当前文件祖先节点，递增 TreeGen 淘汰旧请求，刷新目录内容而不启动常驻监听器。
 		st.TreeGen++
-		var syncOpen func(nodes []*FileTreeNode)
-		syncOpen = func(nodes []*FileTreeNode) {
-			for _, n := range nodes {
-				if n.IsDir {
-					if openPaths[n.Path] {
-						n.Open = true
-					} else if n.Open {
-						openPaths[n.Path] = true
-					}
-				}
-				if len(n.Children) > 0 {
-					syncOpen(n.Children)
-				}
-			}
+		for p := range openPaths {
+			st.setDirExpanded(p, true)
 		}
-		syncOpen(st.Roots)
+		allOpen := st.expandedPathMap()
 		for _, root := range st.Roots {
-			a.loadFileTreeDir(st, root, openPaths)
+			clearStaleLoading(root, st.TreeGen)
+			a.loadFileTreeDir(st, root, allOpen)
 		}
 		a.notifyPanelModal()
 		return
@@ -75,12 +64,20 @@ func (a *view) preparePreviewFileTree(st *TabState, cwd string, extra []string, 
 	st.RootPath = cleanCWD
 	st.ExtraRoots = cleanExtra
 	st.Roots = nil
-	for _, r := range st.AllRoots() {
+	allRoots := st.AllRoots()
+	initKeys := make([]string, 0, len(allRoots)+len(openPaths))
+	for _, r := range allRoots {
+		openPaths[r] = true
+	}
+	for p := range openPaths {
+		initKeys = append(initKeys, treeNodeKey(p))
+	}
+	st.expandedSet().Replace(initKeys...)
+	for _, r := range allRoots {
 		node := &FileTreeNode{
 			Name:  filepath.Base(r),
 			Path:  r,
 			IsDir: true,
-			Open:  true,
 		}
 		st.Roots = append(st.Roots, node)
 		a.loadFileTreeDir(st, node, openPaths)
@@ -203,7 +200,7 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *TabState, openPath str
 				s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip),
 			)
 			popTreeWrap.Children(func() {
-				selSig := ui.NewSignal("")
+				cursorSig := st.cursorSig()
 				var treeEl *ui.TreeElement[fileTreeItem, string]
 				treeEl = ui.TreeBase(
 					model.roots,
@@ -231,7 +228,7 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *TabState, openPath str
 							ExtraStyle: []s.Attr{
 								theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 									baseBg := s.Transparent
-									if isCurrent || selSig.Get() == it.Key {
+									if isCurrent || cursorSig.Get() == it.Key {
 										baseBg = cur.CardHover
 									} else if multiRoot && it.IsRoot {
 										baseBg = cur.Card.Alpha(0.75)
@@ -246,11 +243,10 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *TabState, openPath str
 								}),
 							},
 							OnClick: func() {
-								selSig.Set(it.Key)
+								cursorSig.Set(it.Key)
 								if it.IsDir {
 									if curNode := findFileTreeNode(st.Roots, nodePath); curNode != nil {
-										model.setDirOpen(curNode, !curNode.Open)
-										a.notifyPanelModal()
+										a.setFileTreeDirOpen(st, curNode, !st.isDirExpanded(curNode.Path))
 									}
 									if treeEl != nil && treeEl.Valid() {
 										treeEl.Focus()
@@ -302,7 +298,7 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *TabState, openPath str
 					},
 				)
 				treeEl.Expanded(model.expanded).
-					Select(selSig).
+					Select(cursorSig).
 					RowLabel(func(it fileTreeItem) string { return it.Name }).
 					OnActivate(func(it fileTreeItem) {
 						if it.Kind != FlatFileNode {
@@ -310,8 +306,7 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *TabState, openPath str
 						}
 						if it.IsDir {
 							if curNode := findFileTreeNode(st.Roots, it.Path); curNode != nil {
-								model.setDirOpen(curNode, !curNode.Open)
-								a.notifyPanelModal()
+								a.setFileTreeDirOpen(st, curNode, !st.isDirExpanded(curNode.Path))
 							}
 							return
 						}
@@ -319,6 +314,7 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *TabState, openPath str
 							onPick(it.Path)
 						}
 					})
+				treeEl.SelectionColor(s.Transparent)
 				treeEl.Key(keyPrefix + "-list")
 				treeEl.Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(4, 6, 8, 6), s.Gap(1))
 				treeEl.TrackScroll(scrollSt).Scrollbars(false)

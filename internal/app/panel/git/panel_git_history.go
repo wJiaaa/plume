@@ -298,10 +298,14 @@ func (a *view) buildGitCommitRow(tabID int, st *TabState, row gitutil.GraphRow, 
 							keyPrefix := "c:" + commit.SHA + ":"
 							for _, f := range st.CommitFiles {
 								fc := f
+								it := refFileDiffItem(keyPrefix, fc)
 								a.buildGitDiffFileItem(gitDiffFileItemSpec{
 									tabID:      tabID,
 									st:         st,
-									item:       refFileDiffItem(keyPrefix, fc),
+									rowKey:     it.Key,
+									diffKey:    it.Key,
+									path:       it.Path,
+									readItem:   func() gitutil.DiffItem { return it },
 									openFn:     watchRev(panelRev, func() bool { return st.CommitOpenFiles[fc.Path] }),
 									indent:     10,
 									showDir:    true,

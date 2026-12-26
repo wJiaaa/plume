@@ -184,11 +184,12 @@ type (
 		loc        string
 	}
 	gitBrWTKey struct {
-		n, rev int
-		loc    string
+		n         int
+		root, cwd string
+		loc       string
 	}
 	gitBrListKey struct {
-		gen, rev     int
+		gen          int
 		cur, up, loc string
 	}
 )
@@ -299,10 +300,14 @@ func (a *view) buildGitBranchCompareView(tabID int, st *TabState, canSplitFn fun
 			keyPrefix := "r:" + st.CompareBase + ".." + st.CompareHead + ":"
 			for _, f := range st.CompareFiles {
 				fc := f
+				it := refFileDiffItem(keyPrefix, fc)
 				a.buildGitDiffFileItem(gitDiffFileItemSpec{
 					tabID:      tabID,
 					st:         st,
-					item:       refFileDiffItem(keyPrefix, fc),
+					rowKey:     it.Key,
+					diffKey:    it.Key,
+					path:       it.Path,
+					readItem:   func() gitutil.DiffItem { return it },
 					openFn:     watchRev(panelRev, func() bool { return st.CompareOpenFiles[fc.Path] }),
 					indent:     10,
 					showDir:    true,
@@ -324,7 +329,7 @@ func (a *view) buildGitBranchListView(tabID int, st *TabState) {
 	ui.Show(watchRev(panelRev, func() bool { return len(st.Worktrees) > 1 }), func() {
 		ui.DynamicOn(func() gitBrWTKey {
 			_ = panelRev.Get()
-			return gitBrWTKey{n: len(st.Worktrees), rev: st.StatusRev, loc: c.Locale()}
+			return gitBrWTKey{n: len(st.Worktrees), root: st.Status.Root, cwd: st.Cwd, loc: c.Locale()}
 		}, func(k gitBrWTKey) {
 			m := locales.In(k.loc)
 			buildGitPlainGroupHeader(m.GitBranchesWorkspace(), len(st.Worktrees), nil)
@@ -443,7 +448,7 @@ func (a *view) buildGitBranchListView(tabID int, st *TabState) {
 
 	ui.DynamicOn(func() gitBrListKey {
 		_ = panelRev.Get()
-		return gitBrListKey{gen: st.BranchesGen, rev: st.StatusRev, cur: cmp.Or(st.Branches.Current, st.Status.Branch), up: st.Status.Upstream, loc: c.Locale()}
+		return gitBrListKey{gen: st.BranchesGen, cur: cmp.Or(st.Branches.Current, st.Status.Branch), up: st.Status.Upstream, loc: c.Locale()}
 	}, func(lk gitBrListKey) {
 		m, current := locales.In(lk.loc), lk.cur
 		for _, br := range st.Branches.Local {

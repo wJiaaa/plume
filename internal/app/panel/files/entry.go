@@ -245,5 +245,5 @@ func InspectContext(h *Host, tabID int) (rootPath, selectedPath, query string, o
 	if st == nil {
 		return "", "", "", false
 	}
-	return st.RootPath, st.SelectedPath, st.Query, true
+	return st.RootPath, st.selectedPath(), st.Query, true
 }

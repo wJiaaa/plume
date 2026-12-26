@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/i18n"
@@ -50,11 +51,15 @@ type gitCommentsKey struct {
 	count int
 }
 
-type gitChangesListKey struct {
-	statusRev int
-	treeView  bool
-	root      string
-	loc       string
+// gitChangeRowID 是改动列表文件行的稳定身份键（repo, section, path），避免 StatusRev 递增导致整表行重建。
+type gitChangeRowID struct {
+	repo    string
+	section string
+	path    string
+}
+
+func (id gitChangeRowID) rowKey() string {
+	return id.repo + "|" + id.section + "|" + id.path
 }
 
 func (a *view) ensureGitChangesCache(st *TabState) (*gitChangesCache, []gitutil.FileChange, []gitutil.FileChange) {
@@ -69,16 +74,66 @@ func (a *view) ensureGitChangesCache(st *TabState) (*gitChangesCache, []gitutil.
 	staged, unstaged := splitGitChanges(st.Status.Changes)
 	cache.stagedChanges = staged
 	cache.unstagedChanges = unstaged
+	cache.stagedChangeByPath = indexGitChangesByPath(staged)
+	cache.unstagedChangeByPath = indexGitChangesByPath(unstaged)
 	cache.stagedItems, cache.stagedAdded, cache.stagedRemoved = gitChangeDiffItems(staged, true)
 	cache.unstagedItems, cache.unstagedAdded, cache.unstagedRemoved = gitChangeDiffItems(unstaged, false)
+	cache.stagedItemByPath = indexGitDiffItemsByPath(cache.stagedItems)
+	cache.unstagedItemByPath = indexGitDiffItemsByPath(cache.unstagedItems)
 	cache.stagedTree = nil
+	cache.stagedTreeByPath = nil
 	cache.unstagedTree = nil
+	cache.unstagedTreeByPath = nil
 	cache.rev = st.StatusRev
 	cache.rawLen = rawLen
 	cache.count = len(staged) + len(unstaged)
 	cache.cwd = st.Cwd
 	cache.valid = true
 	return cache, staged, unstaged
+}
+
+func indexGitChangesByPath(changes []gitutil.FileChange) map[string]gitutil.FileChange {
+	if len(changes) == 0 {
+		return nil
+	}
+	out := make(map[string]gitutil.FileChange, len(changes))
+	for _, ch := range changes {
+		out[ch.Path] = ch
+	}
+	return out
+}
+
+func indexGitDiffItemsByPath(items []gitutil.DiffItem) map[string]gitutil.DiffItem {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make(map[string]gitutil.DiffItem, len(items))
+	for _, it := range items {
+		out[it.Path] = it
+	}
+	return out
+}
+
+func (a *view) findGitChange(st *TabState, staged bool, path string) (gitutil.FileChange, bool) {
+	cache, _, _ := a.ensureGitChangesCache(st)
+	if staged {
+		ch, ok := cache.stagedChangeByPath[path]
+		return ch, ok
+	}
+	ch, ok := cache.unstagedChangeByPath[path]
+	return ch, ok
+}
+
+func (a *view) findGitChangeItem(st *TabState, staged bool, path string) gitutil.DiffItem {
+	cache, _, _ := a.ensureGitChangesCache(st)
+	if staged {
+		if it, ok := cache.stagedItemByPath[path]; ok {
+			return it
+		}
+	} else if it, ok := cache.unstagedItemByPath[path]; ok {
+		return it
+	}
+	return gitutil.DiffItem{Key: GitChangeDiffKey(path, staged), Path: path}
 }
 
 func (a *view) buildGitChangesView(tabID int, st *TabState) {
@@ -152,49 +207,27 @@ func (a *view) buildGitChangesView(tabID int, st *TabState) {
 				layout.NativeScroll(fmt.Sprintf("git-changes-scroll-%d", tabID), sc, layout.NativeScrollOptions{
 					TopInset: 4, BottomInset: func() float32 { return 4 },
 				}, func() {
-					ui.DynamicOn(func() gitChangesListKey {
-						_ = panelRev.Get()
-						return gitChangesListKey{statusRev: st.StatusRev, treeView: a.app.Prefs.DiffTreeView(), root: st.Status.Root, loc: c.Locale()}
-					}, func(lk gitChangesListKey) {
-						m := locales.In(lk.loc)
-						cache, staged, unstaged := a.ensureGitChangesCache(st)
-						ui.Column().Key(fmt.Sprintf("git-changes-list-%d", tabID)).Style(s.Width(s.Fill), s.Padding(0, 0, 12, 0)).Children(func() {
-							if len(cache.stagedItems) > 0 {
-								a.buildGitChangeSection(gitChangeSectionSpec{
-									tabID:      tabID,
-									st:         st,
-									cache:      cache,
-									scopeKey:   "staged",
-									title:      m.GitScopeStaged(),
-									rawChanges: staged,
-									items:      cache.stagedItems,
-									added:      cache.stagedAdded,
-									removed:    cache.stagedRemoved,
-									staged:     true,
-									canSplitFn: canSplitMemo.Get,
-									m:          m,
-								})
-							}
-							if len(cache.unstagedItems) > 0 {
-								if len(cache.stagedItems) > 0 {
-									ui.Box().Style(s.Width(s.Fill), s.Height(8), s.NoShrink(true))
-									ui.Box().Style(s.Width(s.Fill), s.Height(1), s.NoShrink(true), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })))
-								}
-								a.buildGitChangeSection(gitChangeSectionSpec{
-									tabID:      tabID,
-									st:         st,
-									cache:      cache,
-									scopeKey:   "unstaged",
-									title:      m.GitScopeUnstaged(),
-									rawChanges: unstaged,
-									items:      cache.unstagedItems,
-									added:      cache.unstagedAdded,
-									removed:    cache.unstagedRemoved,
-									staged:     false,
-									canSplitFn: canSplitMemo.Get,
-									m:          m,
-								})
-							}
+					hasStagedMemo := ui.NewMemo(watchRev(panelRev, func() bool {
+						cache, _, _ := a.ensureGitChangesCache(st)
+						return len(cache.stagedItems) > 0
+					}))
+					hasUnstagedMemo := ui.NewMemo(watchRev(panelRev, func() bool {
+						cache, _, _ := a.ensureGitChangesCache(st)
+						return len(cache.unstagedItems) > 0
+					}))
+					ui.Column().Key(fmt.Sprintf("git-changes-list-%d", tabID)).Style(s.Width(s.Fill), s.Padding(0, 0, 12, 0)).Children(func() {
+						ui.Show(hasStagedMemo.Get, func() {
+							a.buildGitChangeSection(tabID, st, true, canSplitMemo.Get)
+						})
+						ui.Show(func() bool { return hasStagedMemo.Get() && hasUnstagedMemo.Get() }, func() {
+							ui.Box().Style(s.Width(s.Fill), s.Height(8), s.NoShrink(true))
+							ui.Box().Style(
+								s.Width(s.Fill), s.Height(1), s.NoShrink(true),
+								s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
+							)
+						})
+						ui.Show(hasUnstagedMemo.Get, func() {
+							a.buildGitChangeSection(tabID, st, false, canSplitMemo.Get)
 						})
 					})
 				}).Style(s.Width(s.Fill), s.Height(s.Fill))
@@ -347,49 +380,44 @@ func (a *view) buildGitDiffToolbar(tabID, files, added, removed int, expanded, c
 	})
 }
 
-type gitChangeSectionSpec struct {
-	tabID      int
-	st         *TabState
-	cache      *gitChangesCache
-	scopeKey   string
-	title      string
-	rawChanges []gitutil.FileChange
-	items      []gitutil.DiffItem
-	added      int
-	removed    int
-	staged     bool
-	canSplitFn func() bool
-	m          locales.Messages
-}
-
-func (a *view) buildGitChangeSection(spec gitChangeSectionSpec) {
-	tabID := spec.tabID
-	st := spec.st
-	scopeKey := spec.scopeKey
-	staged := spec.staged
-	m := spec.m
-
+func (a *view) buildGitChangeSection(tabID int, st *TabState, staged bool, canSplitFn func() bool) {
+	scopeKey, titleFn := "unstaged", locales.GitScopeUnstaged
+	if staged {
+		scopeKey, titleFn = "staged", locales.GitScopeStaged
+	}
 	pal, panelRev := theme.Reader(), a.app.PanelSignals().GitRev
 	busyFn := a.gitBusyReader(st)
-	changeByPath := make(map[string]gitutil.FileChange, len(spec.rawChanges))
-	for _, ch := range spec.rawChanges {
-		changeByPath[ch.Path] = ch
+
+	countFn := watchRev(panelRev, func() int {
+		cache, _, _ := a.ensureGitChangesCache(st)
+		if staged {
+			return len(cache.stagedItems)
+		}
+		return len(cache.unstagedItems)
+	})
+	statsFn := func() (int, int) {
+		_ = panelRev.Get()
+		cache, _, _ := a.ensureGitChangesCache(st)
+		if staged {
+			return cache.stagedAdded, cache.stagedRemoved
+		}
+		return cache.unstagedAdded, cache.unstagedRemoved
 	}
 
-	buildGitSectionBar(fmt.Sprintf("git-sec-%s-%d", scopeKey, tabID), spec.title, len(spec.items), spec.added, spec.removed, func() {
+	buildGitSectionBar(fmt.Sprintf("git-sec-%s-%d", scopeKey, tabID), titleFn, countFn, statsFn, func() {
 		if staged {
 			action.IconButton(action.IconSpec{
 				Key:        fmt.Sprintf("git-unstage-all-%d", tabID),
 				Icon:       icons.Minus,
-				Label:      func() string { return m.GitUnstageAll() },
-				Tooltip:    func() string { return m.GitUnstageAll() },
+				Label:      locales.GitUnstageAll,
+				Tooltip:    locales.GitUnstageAll,
 				Size:       22,
 				IconSize:   13,
 				Radius:     pal.Peek().RBtn,
 				Disabled:   busyFn,
 				ShrinkZero: true,
 				OnClick: func() {
-					a.runGitMutation(st, m.GitUnstage(), func(ctx context.Context, root string) error { return gitutil.Unstage(ctx, root, "") }, nil)
+					a.runGitMutation(st, locales.GitUnstage(), func(ctx context.Context, root string) error { return gitutil.Unstage(ctx, root, "") }, nil)
 				},
 			})
 			return
@@ -397,146 +425,153 @@ func (a *view) buildGitChangeSection(spec gitChangeSectionSpec) {
 		action.IconButton(action.IconSpec{
 			Key:        fmt.Sprintf("git-stage-all-%d", tabID),
 			Icon:       icons.Plus,
-			Label:      func() string { return m.GitStageAll() },
-			Tooltip:    func() string { return m.GitStageAll() },
+			Label:      locales.GitStageAll,
+			Tooltip:    locales.GitStageAll,
 			Size:       22,
 			IconSize:   13,
 			Radius:     pal.Peek().RBtn,
 			Disabled:   busyFn,
 			ShrinkZero: true,
 			OnClick: func() {
-				a.runGitMutation(st, m.GitStageAll(), func(ctx context.Context, root string) error { return gitutil.Stage(ctx, root, "") }, nil)
+				a.runGitMutation(st, locales.GitStageAll(), func(ctx context.Context, root string) error { return gitutil.Stage(ctx, root, "") }, nil)
 			},
 		})
 	})
 
-	isOpen := func(path string) bool {
-		if staged {
-			return st.OpenStaged[path]
-		}
-		return st.OpenUnstaged[path]
-	}
-	onToggle := func(item gitutil.DiffItem) {
-		if ch, ok := changeByPath[item.Path]; ok {
-			a.toggleGitChangeFile(st, ch, staged)
-		}
-	}
-	actionsFor := func(item gitutil.DiffItem) {
-		ch, ok := changeByPath[item.Path]
-		if !ok {
+	ui.DynamicOn(a.app.Prefs.DiffTreeView, func(treeView bool) {
+		if treeView {
+			a.buildGitChangeTreeLevel(tabID, st, staged, "", 0, canSplitFn)
 			return
 		}
-		rowKey := fmt.Sprintf("git-ch-%d-%s-%s", tabID, scopeKey, item.Path)
-		if st.Status.Root != "" && item.Status != 'D' && !strings.HasSuffix(item.Path, "/") {
-			full := filepath.Join(st.Status.Root, filepath.FromSlash(item.Path))
+		rowIDsMemo := ui.NewMemoFunc(func() []gitChangeRowID {
+			_ = panelRev.Get()
+			cache, _, _ := a.ensureGitChangesCache(st)
+			items := cache.unstagedItems
+			if staged {
+				items = cache.stagedItems
+			}
+			repo := st.Status.Root
+			out := make([]gitChangeRowID, len(items))
+			for i, it := range items {
+				out[i] = gitChangeRowID{repo: repo, section: scopeKey, path: it.Path}
+			}
+			return out
+		}, slices.Equal)
+		ui.For(rowIDsMemo, func(id gitChangeRowID) gitChangeRowID { return id }, func(id gitChangeRowID) {
+			a.buildGitChangeFileRow(tabID, st, id, 10, true, canSplitFn)
+		})
+	})
+}
+
+func (a *view) buildGitChangeFileRow(tabID int, st *TabState, id gitChangeRowID, indent float32, showDir bool, canSplitFn func() bool) {
+	staged := id.section == "staged"
+	pal, panelRev := theme.Reader(), a.app.PanelSignals().GitRev
+	busyFn := a.gitBusyReader(st)
+	diffKey := GitChangeDiffKey(id.path, staged)
+	rowKey := id.rowKey()
+	readItem := watchRev(panelRev, func() gitutil.DiffItem {
+		return a.findGitChangeItem(st, staged, id.path)
+	})
+	openFn := watchRev(panelRev, func() bool {
+		if staged {
+			return st.OpenStaged[id.path]
+		}
+		return st.OpenUnstaged[id.path]
+	})
+	a.buildGitDiffFileItem(gitDiffFileItemSpec{
+		tabID:       tabID,
+		st:          st,
+		rowKey:      rowKey,
+		diffKey:     diffKey,
+		path:        id.path,
+		readItem:    readItem,
+		openFn:      openFn,
+		indent:      indent,
+		showDir:     showDir,
+		canSplitFn:  canSplitFn,
+		commentable: true,
+		onToggle: func() {
+			if ch, ok := a.findGitChange(st, staged, id.path); ok {
+				a.toggleGitChangeFile(st, ch, staged)
+			}
+		},
+		extraActions: func() {
+			actKey := fmt.Sprintf("git-ch-%d-%s", tabID, rowKey)
+			ui.Show(func() bool {
+				_ = panelRev.Get()
+				return st.Status.Root != "" && readItem().Status != 'D' && !strings.HasSuffix(id.path, "/")
+			}, func() {
+				action.IconButton(action.IconSpec{
+					Key:        actKey + "-preview",
+					Icon:       icons.FileSearch,
+					Label:      locales.GitDiffPreviewLabel,
+					Tooltip:    locales.GitDiffPreviewTooltip,
+					Size:       22,
+					IconSize:   12,
+					Radius:     pal.Peek().RBtn,
+					ShrinkZero: true,
+					OnClick: func() {
+						if a.host.OpenFilePreview != nil && st.Status.Root != "" {
+							a.host.OpenFilePreview(filepath.Join(st.Status.Root, filepath.FromSlash(id.path)))
+						}
+					},
+				})
+			})
+			if staged {
+				action.IconButton(action.IconSpec{
+					Key:        actKey + "-unstage",
+					Icon:       icons.Minus,
+					Label:      locales.GitUnstage,
+					Tooltip:    locales.GitUnstage,
+					Size:       22,
+					IconSize:   12,
+					Radius:     pal.Peek().RBtn,
+					Disabled:   busyFn,
+					ShrinkZero: true,
+					OnClick: func() {
+						a.runGitMutation(st, locales.GitUnstage(), func(ctx context.Context, root string) error {
+							return gitutil.Unstage(ctx, root, id.path)
+						}, nil)
+					},
+				})
+				return
+			}
 			action.IconButton(action.IconSpec{
-				Key:        rowKey + "-preview",
-				Icon:       icons.FileSearch,
-				Label:      func() string { return m.GitDiffPreviewLabel() },
-				Tooltip:    func() string { return m.GitDiffPreviewTooltip() },
+				Key:        actKey + "-discard",
+				Icon:       icons.RotateCcw,
+				Label:      locales.GitDiscardChange,
+				Tooltip:    locales.GitDiscardChange,
 				Size:       22,
 				IconSize:   12,
 				Radius:     pal.Peek().RBtn,
+				Tone:       action.IconToneDangerHover,
+				Disabled:   busyFn,
 				ShrinkZero: true,
-				OnClick: func() {
-					if a.host.OpenFilePreview != nil {
-						a.host.OpenFilePreview(full)
+				OnClick: a.onOverlayAction(func() {
+					if ch, ok := a.findGitChange(st, false, id.path); ok {
+						cp := ch
+						st.DiscardConfirm = &cp
 					}
-				},
+				}),
 			})
-		}
-		if staged {
 			action.IconButton(action.IconSpec{
-				Key:        rowKey + "-unstage",
-				Icon:       icons.Minus,
-				Label:      func() string { return m.GitUnstage() },
-				Tooltip:    func() string { return m.GitUnstage() },
+				Key:        actKey + "-stage",
+				Icon:       icons.Plus,
+				Label:      locales.GitStage,
+				Tooltip:    locales.GitStageChange,
 				Size:       22,
 				IconSize:   12,
 				Radius:     pal.Peek().RBtn,
 				Disabled:   busyFn,
 				ShrinkZero: true,
 				OnClick: func() {
-					a.runGitMutation(st, m.GitUnstage(), func(ctx context.Context, root string) error { return gitutil.Unstage(ctx, root, ch.Path) }, nil)
+					a.runGitMutation(st, locales.GitStage(), func(ctx context.Context, root string) error {
+						return gitutil.Stage(ctx, root, id.path)
+					}, nil)
 				},
 			})
-			return
-		}
-		action.IconButton(action.IconSpec{
-			Key:        rowKey + "-discard",
-			Icon:       icons.RotateCcw,
-			Label:      func() string { return m.GitDiscardChange() },
-			Tooltip:    func() string { return m.GitDiscardChange() },
-			Size:       22,
-			IconSize:   12,
-			Radius:     pal.Peek().RBtn,
-			Tone:       action.IconToneDangerHover,
-			Disabled:   busyFn,
-			ShrinkZero: true,
-			OnClick: a.onOverlayAction(func() {
-				cp := ch
-				st.DiscardConfirm = &cp
-			}),
-		})
-		action.IconButton(action.IconSpec{
-			Key:        rowKey + "-stage",
-			Icon:       icons.Plus,
-			Label:      func() string { return m.GitStage() },
-			Tooltip:    func() string { return m.GitStageChange() },
-			Size:       22,
-			IconSize:   12,
-			Radius:     pal.Peek().RBtn,
-			Disabled:   busyFn,
-			ShrinkZero: true,
-			OnClick: func() {
-				a.runGitMutation(st, m.GitStage(), func(ctx context.Context, root string) error { return gitutil.Stage(ctx, root, ch.Path) }, nil)
-			},
-		})
-	}
-
-	if ui.Untrack(a.app.Prefs.DiffTreeView) {
-		var tree *gitutil.TreeNode
-		if spec.cache != nil {
-			treeSlot := &spec.cache.unstagedTree
-			if staged {
-				treeSlot = &spec.cache.stagedTree
-			}
-			if *treeSlot == nil {
-				*treeSlot = gitutil.BuildCompactTree(spec.items)
-			}
-			tree = *treeSlot
-		} else {
-			tree = gitutil.BuildCompactTree(spec.items)
-		}
-		a.buildGitDiffTreeNodes(gitDiffTreeSpec{
-			tabID:       tabID,
-			st:          st,
-			scopeKey:    scopeKey,
-			nodes:       tree.Children,
-			depth:       0,
-			isOpen:      isOpen,
-			onToggle:    onToggle,
-			actionsFor:  actionsFor,
-			canSplitFn:  spec.canSplitFn,
-			commentable: true,
-		})
-		return
-	}
-	for _, item := range spec.items {
-		it := item
-		a.buildGitDiffFileItem(gitDiffFileItemSpec{
-			tabID:        tabID,
-			st:           st,
-			item:         it,
-			openFn:       watchRev(panelRev, func() bool { return isOpen(it.Path) }),
-			indent:       10,
-			showDir:      true,
-			canSplitFn:   spec.canSplitFn,
-			commentable:  true,
-			onToggle:     func() { onToggle(it) },
-			extraActions: func() { actionsFor(it) },
-		})
-	}
+		},
+	})
 }
 
 func (a *view) generateCommitMessageIntoDialog(st *TabState) {

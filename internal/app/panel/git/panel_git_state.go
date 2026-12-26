@@ -80,21 +80,27 @@ func (e *DiffEntry) estimatedBytes() int64 {
 
 // gitChangesCache 缓存单个 Git 标签页改动视图的派生列表/紧凑目录树与历史视图的提交图布局，随 TabState 生命周期创建与释放。
 type gitChangesCache struct {
-	valid           bool
-	rev             int
-	rawLen          int
-	count           int
-	cwd             string
-	stagedChanges   []gitutil.FileChange
-	unstagedChanges []gitutil.FileChange
-	stagedItems     []gitutil.DiffItem
-	stagedAdded     int
-	stagedRemoved   int
-	unstagedItems   []gitutil.DiffItem
-	unstagedAdded   int
-	unstagedRemoved int
-	stagedTree      *gitutil.TreeNode
-	unstagedTree    *gitutil.TreeNode
+	valid                bool
+	rev                  int
+	rawLen               int
+	count                int
+	cwd                  string
+	stagedChanges        []gitutil.FileChange
+	unstagedChanges      []gitutil.FileChange
+	stagedChangeByPath   map[string]gitutil.FileChange
+	unstagedChangeByPath map[string]gitutil.FileChange
+	stagedItems          []gitutil.DiffItem
+	stagedItemByPath     map[string]gitutil.DiffItem
+	stagedAdded          int
+	stagedRemoved        int
+	unstagedItems        []gitutil.DiffItem
+	unstagedItemByPath   map[string]gitutil.DiffItem
+	unstagedAdded        int
+	unstagedRemoved      int
+	stagedTree           *gitutil.TreeNode
+	stagedTreeByPath     map[string]*gitutil.TreeNode
+	unstagedTree         *gitutil.TreeNode
+	unstagedTreeByPath   map[string]*gitutil.TreeNode
 
 	graphRev     int
 	graphCount   int

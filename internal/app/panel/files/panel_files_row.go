@@ -34,15 +34,14 @@ type fileTreeItem struct {
 }
 
 type fileTreeModel struct {
-	roots      func() []fileTreeItem
-	children   func(fileTreeItem) []fileTreeItem
-	expanded   *ui.Set[string]
-	setDirOpen func(node *FileTreeNode, open bool)
+	roots    func() []fileTreeItem
+	children func(fileTreeItem) []fileTreeItem
+	expanded *ui.Set[string]
 }
 
 func fileTreeNodeToItem(n *FileTreeNode, isRoot bool) fileTreeItem {
 	return fileTreeItem{
-		Key:    "node:" + n.Path,
+		Key:    treeNodeKey(n.Path),
 		Kind:   FlatFileNode,
 		IsRoot: isRoot,
 		Path:   n.Path,
@@ -51,133 +50,37 @@ func fileTreeNodeToItem(n *FileTreeNode, isRoot bool) fileTreeItem {
 	}
 }
 
-func collectOpenTreeKeys(roots []*FileTreeNode) []string {
-	var out []string
-	var walk func(nodes []*FileTreeNode)
-	walk = func(nodes []*FileTreeNode) {
-		for _, n := range nodes {
-			if n.IsDir && n.Open {
-				out = append(out, "node:"+n.Path)
-			}
-			if len(n.Children) > 0 {
-				walk(n.Children)
-			}
-		}
-	}
-	walk(roots)
-	return out
-}
-
-func sameKeySet(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	if len(a) == 0 {
-		return true
-	}
-	seen := make(map[string]struct{}, len(a))
-	for _, k := range a {
-		seen[k] = struct{}{}
-	}
-	for _, k := range b {
-		if _, ok := seen[k]; !ok {
-			return false
-		}
-	}
-	return true
-}
-
-// bindFileTreeModel 将 TabState.Roots 适配为 ui.TreeBase 所需的无指针根节点、子节点读取器与双向同步展开集合。
+// bindFileTreeModel 将 TabState.Roots 与单源展开集合直接适配给 ui.TreeBase，不维护任何双向 Watch 镜像。
 func (a *view) bindFileTreeModel(
 	c *ui.Context,
 	st *TabState,
 	panelRev *ui.Signal[uint64],
 	flattenSingleRoot bool,
 ) fileTreeModel {
-	expanded := ui.NewSet(collectOpenTreeKeys(st.Roots)...)
-	syncingExpanded := false
+	expanded := st.expandedSet()
 
-	// 模型 -> ui.Set：响应后台刷新、拖悬展开、预览祖先预展开等外部 n.Open 变更。
-	firstRevWatch := true
-	ui.Watch(panelRev.Get, func(_, _ uint64) {
-		if firstRevWatch {
-			firstRevWatch = false
-			return
-		}
-		want := collectOpenTreeKeys(st.Roots)
-		if sameKeySet(want, expanded.PeekKeys()) {
-			return
-		}
-		syncingExpanded = true
-		expanded.Replace(want...)
-		syncingExpanded = false
-	})
-
-	// ui.Set -> 模型：响应 ui.TreeBase 键盘左右键、Option 递归展开或无障碍操作对展开集合的变更。
-	firstExpWatch := true
-	ui.WatchFunc(expanded.Keys, func(keys, _ []string) {
-		if firstExpWatch {
-			firstExpWatch = false
-			return
-		}
-		if syncingExpanded {
-			return
-		}
-		openMap := make(map[string]bool, len(keys))
-		for _, k := range keys {
-			openMap[k] = true
-		}
-		changed := false
-		var apply func(nodes []*FileTreeNode)
-		apply = func(nodes []*FileTreeNode) {
-			for _, n := range nodes {
-				if n.IsDir {
-					want := openMap["node:"+n.Path]
-					if n.Open != want {
-						n.Open = want
-						changed = true
-						if want && !n.Loaded && !n.Loading {
-							a.loadFileTreeDir(st, n, nil)
-						}
-					}
-				}
-				if len(n.Children) > 0 {
-					apply(n.Children)
-				}
-			}
-		}
-		apply(st.Roots)
-		if changed {
-			if flattenSingleRoot {
-				a.notifyPanelModal()
-			} else {
-				a.notifyForState(st)
-			}
-		}
-	}, sameKeySet)
-
-	scheduleLoad := func(dir *FileTreeNode) {
+	scheduleLoad := func(dir *FileTreeNode, force bool) {
 		c.Post(func() {
-			if (dir.Open || expanded.PeekHas("node:"+dir.Path)) && !dir.Loaded && !dir.Loading {
-				a.loadFileTreeDir(st, dir, nil)
+			if (force || st.isDirExpanded(dir.Path)) && !dir.Loaded && !dir.Loading {
+				if a.loadFileTreeDir(st, dir, nil) {
+					a.notifyForState(st)
+				}
 			}
 		})
 	}
 
-	var curM locales.Messages
 	rootsFn := func() []fileTreeItem {
 		_ = panelRev.Get()
-		curM = locales.In(c.Locale())
 		if len(st.Roots) == 0 {
 			return nil
 		}
 		if flattenSingleRoot && len(st.Roots) == 1 {
 			root := st.Roots[0]
 			if !root.Loaded && !root.Loading {
-				scheduleLoad(root)
+				scheduleLoad(root, true)
 			}
 			if root.Loading && len(root.Children) == 0 {
-				return []fileTreeItem{{Key: "load:" + root.Path, Kind: flatFileLoading, Text: curM.CommonLoading()}}
+				return []fileTreeItem{{Key: "load:" + root.Path, Kind: flatFileLoading, Text: locales.In(c.Locale()).CommonLoading()}}
 			}
 			if root.LoadErr != "" {
 				return []fileTreeItem{{Key: "err:" + root.Path, Kind: flatFileErr, Text: root.LoadErr}}
@@ -203,13 +106,12 @@ func (a *view) bindFileTreeModel(
 		if n == nil {
 			return []fileTreeItem{}
 		}
-		isOpen := expanded.PeekHas(it.Key)
-		if isOpen {
+		if expanded.PeekHas(it.Key) {
 			if !n.Loaded && !n.Loading {
-				scheduleLoad(n)
+				scheduleLoad(n, false)
 			}
 			if n.Loading && len(n.Children) == 0 {
-				return []fileTreeItem{{Key: "load:" + n.Path, Kind: flatFileLoading, Text: curM.CommonLoading()}}
+				return []fileTreeItem{{Key: "load:" + n.Path, Kind: flatFileLoading, Text: locales.In(c.Locale()).CommonLoading()}}
 			}
 			if n.LoadErr != "" {
 				return []fileTreeItem{{Key: "err:" + n.Path, Kind: flatFileErr, Text: n.LoadErr}}
@@ -225,24 +127,10 @@ func (a *view) bindFileTreeModel(
 		return out
 	}
 
-	setDirOpen := func(node *FileTreeNode, open bool) {
-		if node == nil || !node.IsDir {
-			return
-		}
-		node.Open = open
-		if open && !node.Loaded && !node.Loading {
-			a.loadFileTreeDir(st, node, nil)
-		}
-		syncingExpanded = true
-		expanded.Set("node:"+node.Path, open)
-		syncingExpanded = false
-	}
-
 	return fileTreeModel{
-		roots:      rootsFn,
-		children:   childrenFn,
-		expanded:   expanded,
-		setDirOpen: setDirOpen,
+		roots:    rootsFn,
+		children: childrenFn,
+		expanded: expanded,
 	}
 }
 
@@ -252,56 +140,8 @@ func (a *view) buildFilesTreeList(tabID int, st *TabState, panelRev *ui.Signal[u
 	rowEls := map[string]ui.Element{}
 	ctxMenu := overlay.NewPointMenuController[fileTreeCtxPayload]()
 	model := a.bindFileTreeModel(c, st, panelRev, false)
-
-	initialSel := ""
-	if st.SelectedPath != "" {
-		initialSel = "node:" + st.SelectedPath
-	}
-	selSig := ui.NewSignal(initialSel)
-	syncingSel := false
-
-	// 外部选中变化（点击/多选/改名）同步至 TreeBase 选中游标。
-	firstSelRevWatch := true
-	ui.Watch(panelRev.Get, func(_, _ uint64) {
-		if firstSelRevWatch {
-			firstSelRevWatch = false
-			return
-		}
-		want := ""
-		if st.SelectedPath != "" {
-			want = "node:" + st.SelectedPath
-		}
-		if selSig.Peek() == want {
-			return
-		}
-		syncingSel = true
-		selSig.Set(want)
-		syncingSel = false
-	})
-
-	// TreeBase 键盘漫游（上下左右/Home/End/首字母跳转）同步回 TabState 选中态。
-	firstSelWatch := true
-	ui.Watch(selSig.Get, func(nextKey, _ string) {
-		if firstSelWatch {
-			firstSelWatch = false
-			return
-		}
-		if syncingSel || st.RenamingPath != "" {
-			return
-		}
-		nodePath, ok := strings.CutPrefix(nextKey, "node:")
-		if !ok || nodePath == "" || st.SelectedPath == nodePath {
-			return
-		}
-		if st.SelectedPaths == nil {
-			st.SelectedPaths = map[string]bool{}
-		}
-		clear(st.SelectedPaths)
-		st.SelectedPaths[nodePath] = true
-		st.SelectedPath = nodePath
-		st.AnchorPath = nodePath
-		a.notifyPanel()
-	})
+	cursorSig := st.cursorSig()
+	selectedSet := st.selectedSet()
 
 	rowsLive := func() []FlatFileRow {
 		rows, _ := collectFlatTreeRows(st, locales.In(c.Locale()), false)
@@ -350,12 +190,13 @@ func (a *view) buildFilesTreeList(tabID int, st *TabState, panelRev *ui.Signal[u
 							treeEl.Focus()
 						}
 					}
-					a.buildFileTreeNodeRow(st, rowsLive, rowEls, it, r, selSig, model.setDirOpen, focusTree, panelRev, pal, ctxMenu)
+					a.buildFileTreeNodeRow(st, rowsLive, rowEls, it, r, focusTree, panelRev, pal, ctxMenu)
 				})
 			},
 		)
 		treeEl.Expanded(model.expanded).
-			Select(selSig).
+			Select(cursorSig).
+			SelectMany(selectedSet).
 			RowLabel(func(it fileTreeItem) string { return it.Name }).
 			OnActivate(func(it fileTreeItem) {
 				if st.RenamingPath != "" || it.Kind != FlatFileNode {
@@ -363,8 +204,7 @@ func (a *view) buildFilesTreeList(tabID int, st *TabState, panelRev *ui.Signal[u
 				}
 				if it.IsDir {
 					if curNode := findFileTreeNode(st.Roots, it.Path); curNode != nil {
-						model.setDirOpen(curNode, !curNode.Open)
-						a.notifyPanel()
+						a.setFileTreeDirOpen(st, curNode, !st.isDirExpanded(curNode.Path))
 					}
 					return
 				}
@@ -372,6 +212,7 @@ func (a *view) buildFilesTreeList(tabID int, st *TabState, panelRev *ui.Signal[u
 					a.host.OpenFilePreview(it.Path)
 				}
 			})
+		treeEl.SelectionColor(s.Transparent)
 		treeEl.Key(fmt.Sprintf("files-tree-list-%d", tabID))
 		treeEl.Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(6, 6, 12, 6), s.Gap(1))
 		treeEl.TrackScroll(scrollSt).Scrollbars(false)
@@ -430,8 +271,6 @@ func (a *view) buildFileTreeNodeRow(
 	rowEls map[string]ui.Element,
 	it fileTreeItem,
 	tr ui.TreeRow,
-	selSig *ui.Signal[string],
-	setDirOpen func(*FileTreeNode, bool),
 	focusTree func(),
 	panelRev *ui.Signal[uint64],
 	pal ui.Reader[theme.Palette],
@@ -460,7 +299,7 @@ func (a *view) buildFileTreeNodeRow(
 				_ = panelRev.Get()
 				cur := pal.Get()
 				hov := hoveredSig.Get()
-				selected := st.SelectedPath == nodePath || (st.SelectedPaths != nil && st.SelectedPaths[nodePath])
+				selected := tr.Selected()
 				dropTarget := len(st.DragSourcePaths) > 0 && st.DragHoverDir == nodePath
 				bg := s.Transparent
 				if dropTarget {
@@ -492,15 +331,10 @@ func (a *view) buildFileTreeNodeRow(
 			}
 			mods := c.Modifiers()
 			a.selectFileTreeNode(st, rows, idx, mods)
-			if st.SelectedPath != "" {
-				selSig.Set("node:" + st.SelectedPath)
-			} else {
-				selSig.Set("")
-			}
 			if mods&(ui.Cmd|ui.Ctrl|ui.Shift) == 0 {
 				curNode := findFileTreeNode(st.Roots, nodePath)
 				if it.IsDir && curNode != nil {
-					setDirOpen(curNode, !curNode.Open)
+					a.setFileTreeDirOpen(st, curNode, !st.isDirExpanded(curNode.Path))
 				} else if !it.IsDir && a.host.OpenFilePreview != nil {
 					a.host.OpenFilePreview(nodePath)
 				}
@@ -509,7 +343,6 @@ func (a *view) buildFileTreeNodeRow(
 			if focusTree != nil {
 				focusTree()
 			}
-			a.notifyPanel()
 		},
 		Children: func(primitive.InteractiveState) {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Align(s.Center)).Children(func() {

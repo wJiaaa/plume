@@ -165,7 +165,7 @@ func (a *view) createNewFileInFilesPanel(st *TabState) {
 		st.CreatingDir = false
 		st.CreateBaseDir = ""
 		st.NewFileDraft = ""
-		st.SelectedPath = cleanTarget
+		st.SetSelectedPath(cleanTarget)
 		a.refreshFilesPanel(st)
 		return
 	}
@@ -197,7 +197,7 @@ func (a *view) createNewFileInFilesPanel(st *TabState) {
 	st.CreatingDir = false
 	st.CreateBaseDir = ""
 	st.NewFileDraft = ""
-	st.SelectedPath = cleanTarget
+	st.SetSelectedPath(cleanTarget)
 	a.refreshFilesPanel(st)
 	if a.host.OpenFilePreview != nil {
 		a.host.OpenFilePreview(cleanTarget)
@@ -208,8 +208,8 @@ func (a *view) selectedFilesBaseDir(st *TabState) string {
 	if st == nil {
 		return ""
 	}
-	if st.SelectedPath != "" {
-		if n := findFileTreeNode(st.Roots, st.SelectedPath); n != nil {
+	if sel := st.selectedPath(); sel != "" {
+		if n := findFileTreeNode(st.Roots, sel); n != nil {
 			if n.IsDir {
 				return n.Path
 			}
@@ -293,10 +293,9 @@ func (a *view) buildFilesSearchResults(tabID int, st *TabState, panelRev *ui.Sig
 						Padding: s.Padding(0, 8),
 						ExtraStyle: []s.Attr{
 							s.Dynamic(func() s.Attr {
-								_ = panelRev.Get()
 								cur := pal.Get()
 								bg := s.Transparent
-								if st.SelectedPath == hit.Path {
+								if st.cursorSig().Get() == treeNodeKey(hit.Path) {
 									bg = cur.CardHover
 								}
 								return s.Of(
@@ -308,8 +307,7 @@ func (a *view) buildFilesSearchResults(tabID int, st *TabState, panelRev *ui.Sig
 							}),
 						},
 						OnClick: func() {
-							st.SelectedPath = hit.Path
-							a.notifyPanel()
+							st.SetSelectedPath(hit.Path)
 							if a.host.OpenFilePreview != nil {
 								a.host.OpenFilePreview(hit.Path)
 							}

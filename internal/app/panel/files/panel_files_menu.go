@@ -57,60 +57,69 @@ func (a *view) selectFileTreeNode(st *TabState, rows []FlatFileRow, idx int, mod
 		return
 	}
 	target := rows[idx].Node.Path
-	if st.SelectedPaths == nil {
-		st.SelectedPaths = map[string]bool{}
-	}
+	targetKey := treeNodeKey(target)
+	selected := st.selectedSet()
+	cursor := st.cursorSig()
 	switch {
-	case mods&ui.Shift != 0 && st.AnchorPath != "":
+	case mods&ui.Shift != 0:
+		anchor := st.anchorPath
+		if anchor == "" || !selected.PeekHas(treeNodeKey(anchor)) {
+			anchor = st.selectedPath()
+			st.anchorPath = anchor
+		}
 		anchorIdx := -1
-		for i, r := range rows {
-			if r.Node != nil && r.Node.Path == st.AnchorPath {
-				anchorIdx = i
-				break
+		if anchor != "" {
+			for i, r := range rows {
+				if r.Node != nil && r.Node.Path == anchor {
+					anchorIdx = i
+					break
+				}
 			}
 		}
 		if anchorIdx >= 0 {
 			lo, hi := min(anchorIdx, idx), max(anchorIdx, idx)
-			clear(st.SelectedPaths)
+			keys := make([]string, 0, hi-lo+1)
 			for i := lo; i <= hi; i++ {
 				if rows[i].Node != nil {
-					st.SelectedPaths[rows[i].Node.Path] = true
+					keys = append(keys, treeNodeKey(rows[i].Node.Path))
 				}
 			}
-			st.SelectedPath = target
+			selected.Replace(keys...)
+			cursor.Set(targetKey)
 			return
 		}
 	case mods&(ui.Cmd|ui.Ctrl) != 0:
-		if st.SelectedPaths[target] {
-			delete(st.SelectedPaths, target)
-			if st.SelectedPath == target {
-				st.SelectedPath = ""
-				for p := range st.SelectedPaths {
-					st.SelectedPath = p
-					break
+		if selected.PeekHas(targetKey) {
+			selected.Delete(targetKey)
+			if cursor.Peek() == targetKey {
+				nextKey := ""
+				if remaining := st.selectedPaths(); len(remaining) > 0 {
+					nextKey = treeNodeKey(remaining[0])
 				}
+				cursor.Set(nextKey)
 			}
 		} else {
-			st.SelectedPaths[target] = true
-			st.SelectedPath = target
-			st.AnchorPath = target
+			selected.Add(targetKey)
+			cursor.Set(targetKey)
+			st.anchorPath = target
 		}
 		return
 	}
-	clear(st.SelectedPaths)
-	st.SelectedPaths[target] = true
-	st.SelectedPath = target
-	st.AnchorPath = target
+	st.SetSelectedPath(target)
 }
 
 // bindFileTreeShortcuts 在文件树容器级挂载文件业务快捷键（重命名/复制/剪切/粘贴/删至废纸篓）；
 // 上下左右/Home/End/首字母跳转与回车激活统一交由底层 ui.TreeBase 原生承接。
 func (a *view) bindFileTreeShortcuts(st *TabState, container ui.Element) {
 	selectedNode := func() (*FileTreeNode, string) {
-		if st == nil || st.RenamingPath != "" || st.SelectedPath == "" {
+		if st == nil || st.RenamingPath != "" {
 			return nil, ""
 		}
-		return findFileTreeNode(st.Roots, st.SelectedPath), st.SelectedPath
+		p := st.selectedPath()
+		if p == "" {
+			return nil, ""
+		}
+		return findFileTreeNode(st.Roots, p), p
 	}
 
 	container.OnShortcut(0, ui.KeyF2, func() {

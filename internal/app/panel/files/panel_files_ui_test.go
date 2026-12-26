@@ -49,7 +49,6 @@ func TestFilesPaneTreeCreateRenameConfirmAndPreviewTree(t *testing.T) {
 		Name:   "pkg",
 		Path:   subDir,
 		IsDir:  true,
-		Open:   false,
 		Loaded: true,
 		Children: []*FileTreeNode{
 			{Name: "util.go", Path: subFile, IsDir: false},
@@ -59,7 +58,6 @@ func TestFilesPaneTreeCreateRenameConfirmAndPreviewTree(t *testing.T) {
 		Name:   filepath.Base(root),
 		Path:   root,
 		IsDir:  true,
-		Open:   true,
 		Loaded: true,
 		Children: []*FileTreeNode{
 			subNode,
@@ -72,6 +70,7 @@ func TestFilesPaneTreeCreateRenameConfirmAndPreviewTree(t *testing.T) {
 		Roots:    []*FileTreeNode{rootNode},
 		Visible:  true,
 	}
+	st.setDirExpanded(root, true)
 	ref := statewf.PanelTabRef{
 		ID:    1,
 		Kind:  "files",
@@ -118,8 +117,8 @@ func TestFilesPaneTreeCreateRenameConfirmAndPreviewTree(t *testing.T) {
 		t.Fatalf("点击目录 pkg 失败: %v", err)
 	}
 	tt.Frame()
-	if !subNode.Open || !tt.HasText("util.go") {
-		t.Fatalf("展开目录 pkg 后应显示 util.go：open=%v texts=%v", subNode.Open, tt.Texts())
+	if !st.isDirExpanded(subDir) || !tt.HasText("util.go") {
+		t.Fatalf("展开目录 pkg 后应显示 util.go：open=%v texts=%v", st.isDirExpanded(subDir), tt.Texts())
 	}
 
 	// 2. 点击工具栏「新建文件」按钮：当前选中目录为 pkg，输入文件名并回车应在 pkg 下创建 hello.txt。
@@ -189,7 +188,6 @@ func TestFilesTreeBaseKeyboardNavigationAndA11y(t *testing.T) {
 		Name:   "pkg",
 		Path:   subDir,
 		IsDir:  true,
-		Open:   false,
 		Loaded: true,
 		Children: []*FileTreeNode{
 			{Name: "util.go", Path: subFile, IsDir: false},
@@ -199,7 +197,6 @@ func TestFilesTreeBaseKeyboardNavigationAndA11y(t *testing.T) {
 		Name:   filepath.Base(root),
 		Path:   root,
 		IsDir:  true,
-		Open:   true,
 		Loaded: true,
 		Children: []*FileTreeNode{
 			subNode,
@@ -212,6 +209,7 @@ func TestFilesTreeBaseKeyboardNavigationAndA11y(t *testing.T) {
 		Roots:    []*FileTreeNode{rootNode},
 		Visible:  true,
 	}
+	st.setDirExpanded(root, true)
 	ref := statewf.PanelTabRef{ID: 9, Kind: "files", Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID}}
 	var openedPath string
 	a := &state.App{}
@@ -239,14 +237,14 @@ func TestFilesTreeBaseKeyboardNavigationAndA11y(t *testing.T) {
 		t.Fatalf("点击 main.go 失败: %v", err)
 	}
 	tt.Frame()
-	if st.SelectedPath != mainFile {
-		t.Fatalf("点击 main.go 后应选中 main.go，got=%q", st.SelectedPath)
+	if st.selectedPath() != mainFile {
+		t.Fatalf("点击 main.go 后应选中 main.go，got=%q", st.selectedPath())
 	}
 
 	tt.Key(0, ui.KeyUp)
 	tt.Frame()
-	if st.SelectedPath != subDir {
-		t.Fatalf("KeyUp 应移至 pkg，got=%q", st.SelectedPath)
+	if st.selectedPath() != subDir {
+		t.Fatalf("KeyUp 应移至 pkg，got=%q", st.selectedPath())
 	}
 
 	// 验证焦点已归位到单停点 TreeBase：此时按 Enter 应展开 pkg 而非误触发旧行 main.go 的点击。
@@ -256,20 +254,20 @@ func TestFilesTreeBaseKeyboardNavigationAndA11y(t *testing.T) {
 	if openedPath != "" {
 		t.Fatalf("在 pkg 行按 Enter 不应误触发旧行 main.go 预览，got=%q", openedPath)
 	}
-	if !subNode.Open || !tt.HasText("util.go") {
-		t.Fatalf("在 pkg 行按 Enter 应展开目录：open=%v texts=%v", subNode.Open, tt.Texts())
+	if !st.isDirExpanded(subDir) || !tt.HasText("util.go") {
+		t.Fatalf("在 pkg 行按 Enter 应展开目录：open=%v texts=%v", st.isDirExpanded(subDir), tt.Texts())
 	}
 	// 再按一次 Left 折叠，验证 KeyRight 也能正常展开。
 	tt.Key(0, ui.KeyLeft)
 	tt.Frame()
-	if subNode.Open {
+	if st.isDirExpanded(subDir) {
 		t.Fatal("KeyLeft 应先折叠 pkg")
 	}
 
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
-	if !subNode.Open || !tt.HasText("util.go") {
-		t.Fatalf("KeyRight 应展开 pkg 并显现 util.go: open=%v texts=%v", subNode.Open, tt.Texts())
+	if !st.isDirExpanded(subDir) || !tt.HasText("util.go") {
+		t.Fatalf("KeyRight 应展开 pkg 并显现 util.go: open=%v texts=%v", st.isDirExpanded(subDir), tt.Texts())
 	}
 	if node, ok := tt.AccessByRole(ui.RoleTreeItem, "pkg"); !ok || !node.Expanded {
 		t.Fatalf("展开 pkg 后 TreeItem.Expanded 应为 true: ok=%v node=%+v", ok, node)
@@ -277,19 +275,19 @@ func TestFilesTreeBaseKeyboardNavigationAndA11y(t *testing.T) {
 
 	tt.Key(0, ui.KeyRight)
 	tt.Frame()
-	if st.SelectedPath != subFile {
-		t.Fatalf("再次 KeyRight 应进入子节点 util.go，got=%q", st.SelectedPath)
+	if st.selectedPath() != subFile {
+		t.Fatalf("再次 KeyRight 应进入子节点 util.go，got=%q", st.selectedPath())
 	}
 
 	tt.Key(0, ui.KeyLeft)
 	tt.Frame()
-	if st.SelectedPath != subDir {
-		t.Fatalf("子节点按 KeyLeft 应回到父目录 pkg，got=%q", st.SelectedPath)
+	if st.selectedPath() != subDir {
+		t.Fatalf("子节点按 KeyLeft 应回到父目录 pkg，got=%q", st.selectedPath())
 	}
 
 	tt.Key(0, ui.KeyLeft)
 	tt.Frame()
-	if subNode.Open {
+	if st.isDirExpanded(subDir) {
 		t.Fatalf("已展开目录按 KeyLeft 应折叠 pkg")
 	}
 
@@ -297,8 +295,8 @@ func TestFilesTreeBaseKeyboardNavigationAndA11y(t *testing.T) {
 	openedPath = ""
 	tt.Key(0, ui.KeyDown)
 	tt.Frame()
-	if st.SelectedPath != mainFile {
-		t.Fatalf("折叠后 KeyDown 应选中 main.go，got=%q", st.SelectedPath)
+	if st.selectedPath() != mainFile {
+		t.Fatalf("折叠后 KeyDown 应选中 main.go，got=%q", st.selectedPath())
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
@@ -324,7 +322,6 @@ func TestFilesBackgroundRefreshPreservesInlineRenameInput(t *testing.T) {
 		Name:   filepath.Base(root),
 		Path:   root,
 		IsDir:  true,
-		Open:   true,
 		Loaded: true,
 		Children: []*FileTreeNode{
 			{Name: "main.go", Path: mainFile},
@@ -337,6 +334,7 @@ func TestFilesBackgroundRefreshPreservesInlineRenameInput(t *testing.T) {
 		Roots:    []*FileTreeNode{rootNode},
 		Visible:  true,
 	}
+	st.setDirExpanded(root, true)
 	ref := statewf.PanelTabRef{ID: 1, Kind: "files"}
 	a := &state.App{}
 	h := &Host{tabs: map[int]*TabState{1: st}}
@@ -409,13 +407,12 @@ func TestFilesDragHoverCancelPreventsStaleExpand(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	subNode := &FileTreeNode{Name: "folder", Path: subDir, IsDir: true, Open: false, Loaded: true}
+	subNode := &FileTreeNode{Name: "folder", Path: subDir, IsDir: true, Loaded: true}
 	fileNode := &FileTreeNode{Name: "a.txt", Path: fileA, IsDir: false}
 	rootNode := &FileTreeNode{
 		Name:     filepath.Base(root),
 		Path:     root,
 		IsDir:    true,
-		Open:     true,
 		Loaded:   true,
 		Children: []*FileTreeNode{subNode, fileNode},
 	}
@@ -425,6 +422,7 @@ func TestFilesDragHoverCancelPreventsStaleExpand(t *testing.T) {
 		Roots:    []*FileTreeNode{rootNode},
 		Visible:  true,
 	}
+	st.setDirExpanded(root, true)
 	ref := statewf.PanelTabRef{ID: 2, Kind: "files"}
 	a := &state.App{}
 	h := &Host{tabs: map[int]*TabState{2: st}}
@@ -488,7 +486,7 @@ func TestFilesDragHoverCancelPreventsStaleExpand(t *testing.T) {
 		t.Fatalf("悬停折叠目录后应记录 DragHoverDir 与 DragHoverCancel：dir=%q cancel=%v", st.DragHoverDir, st.DragHoverCancel != nil)
 	}
 	tt.Advance(300 * time.Millisecond)
-	if subNode.Open {
+	if st.isDirExpanded(subDir) {
 		t.Fatal("悬停 300ms（未满 600ms）时不应提前展开目录")
 	}
 	triggerHover.Set(2)
@@ -497,7 +495,7 @@ func TestFilesDragHoverCancelPreventsStaleExpand(t *testing.T) {
 		t.Fatalf("拖离行后应清空 DragHoverDir 并取消定时器：dir=%q cancel=%v", st.DragHoverDir, st.DragHoverCancel != nil)
 	}
 	tt.Advance(700 * time.Millisecond)
-	if subNode.Open {
+	if st.isDirExpanded(subDir) {
 		t.Fatal("已取消的 600ms 拖悬定时器到期后不得误展开目录")
 	}
 
@@ -508,7 +506,7 @@ func TestFilesDragHoverCancelPreventsStaleExpand(t *testing.T) {
 		t.Fatal("ResetFilesDragState 后 DragHoverCancel 应已清空")
 	}
 	tt.Advance(700 * time.Millisecond)
-	if subNode.Open {
+	if st.isDirExpanded(subDir) {
 		t.Fatal("ResetFilesDragState 取消定时器后目录不得误展开")
 	}
 
