@@ -105,9 +105,9 @@ func (a *app) railPanelFor(pageID string) string {
 	return ""
 }
 
-// watchRailPanelScope 在页面切换命令与兜底监听两处保持面板作用域同步：
-// 常规入口（OpenPluginRailPage / LeavePluginRailPage）在发信号前同步切换，消除切回群聊首帧闪跳。
-func (a *app) watchRailPanelScope(layoutMemo *ui.Memo[shellLayoutSnap]) {
+// bindRailPanelScopeHooks 在组合根装配主窗独立页切换同步钩子，
+// 确保所有切页入口在首帧布局前同步持久化旧布局、切换 PanelOwner 并同步工作目录。
+func (a *app) bindRailPanelScopeHooks() {
 	mainWin := a.MainWindow()
 	mainWin.OnRailPageChange = func(pageID string) {
 		a.applyRailPanelScope(a.railPanelFor(pageID))
@@ -115,11 +115,13 @@ func (a *app) watchRailPanelScope(layoutMemo *ui.Memo[shellLayoutSnap]) {
 	mainWin.OnRailPageResetQuiet = func() {
 		a.railPanel.applied = ""
 	}
-	ui.OnCleanup(func() {
-		mainWin.OnRailPageChange = nil
-		mainWin.OnRailPageResetQuiet = nil
-	})
-	c := ui.Current()
+}
+
+// watchRailPanelScope 在页面切换命令与兜底监听两处同步维护面板作用域：
+// 常规入口经 OnRailPageChange 在发信号前同步切换；兜底监听在 ui.Watch 非 owned 的 apply 回调内同步纠偏，
+// 消除 c.Post 异步滞后一帧导致常驻右侧面板错绑旧作用域的问题。
+func (a *app) watchRailPanelScope(layoutMemo *ui.Memo[shellLayoutSnap]) {
+	a.bindRailPanelScopeHooks()
 	ui.Watch(func() string {
 		_ = a.WatchStageNav()
 		_ = a.WatchPanelGeomRev()
@@ -129,7 +131,7 @@ func (a *app) watchRailPanelScope(layoutMemo *ui.Memo[shellLayoutSnap]) {
 		}
 		return a.railPanel.scopes[ls.railPageID].Key
 	}, func(next, _ string) {
-		c.Post(func() { a.applyRailPanelScope(next) })
+		a.applyRailPanelScope(next)
 	})
 }
 
@@ -185,7 +187,7 @@ func (a *app) railFrozenHooks(vs *shellViewState) (freeze func() bool, veil func
 	return freeze, veil
 }
 
-// buildRailPage 渲染插件独立页；页面借用了右侧面板时，在页面右边摆上主对话同一个面板，页面随面板开合让出宽度。
+// buildRailPage 渲染插件独立页；借用右侧面板时与主对话共用外提常驻的右侧面板及冻结容器/淡出遮罩。
 func (a *app) buildRailPage(palRes ui.Reader[theme.Palette], vs *shellViewState, railID string) {
 	if a.extUI == nil || !a.extUI.HasRailPage(railID) {
 		return
@@ -199,11 +201,15 @@ func (a *app) buildRailPage(palRes ui.Reader[theme.Palette], vs *shellViewState,
 			s.Background(s.Palette.Background),
 		).Children(func() { a.extUI.BuildRailPage(railID, 0, 0) })
 	})
-	a.buildRailBorrowedPanel(vs)
 }
 
-func (a *app) buildRailBorrowedPanel(vs *shellViewState) {
-	ui.Show(func() bool { return vs.layoutMemo.Get().railPanel }, func() {
+// buildPersistentSidePanel 将右侧面板外提脱离 DynamicOn(stageMemo) 常驻挂载：
+// 对话页与借用右侧面板的独立页之间切换时复用同一面板实例，避免误毁/重建，并在无右面板独立页或上下堆叠态退场。
+func (a *app) buildPersistentSidePanel(vs *shellViewState) {
+	ui.Show(func() bool {
+		ls := vs.layoutMemo.Get()
+		return (!ls.inStandalonePage || ls.railPanel) && !vs.singleStacked()
+	}, func() {
 		panelframe.BuildPanelLive(&a.panels.frame, panelframe.PanelLiveLayout{
 			InnerPanelW:    func() float32 { return vs.geomMemo.Get().geom.TargetInnerW },
 			PanelProgress:  vs.panelProgress,

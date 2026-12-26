@@ -298,7 +298,7 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 			})
 
 			a.popoutHeaderButton("sw-dock-"+sw.SessionID, locales.WindowOpenInMain, icons.ArrowUpRight, palReader, func() {
-				if bridge.HasBlockingNavModal(a.app, a.host.Bridge, true, true) {
+				if bridge.ResolveMainModalState(a.app, a.host.Bridge).BlocksNav(true, true) {
 					if a.app.Host.FocusMainWindow != nil {
 						a.app.Host.FocusMainWindow()
 					}
@@ -349,7 +349,9 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 				})
 			}
 		})
-		a.mountPopoutCaptionButtons("sw-"+sw.SessionID, sw.Win, headerHFn, nil, maxSig)
+		a.mountPopoutCaptionButtons("sw-"+sw.SessionID, sw.Win, headerHFn, func() bool {
+			return a.app.WatchPopoutModalOpen(swScope.WindowID)
+		}, maxSig)
 	})
 	overlays.BuildSessionWindowOverlays(a.app, a.host.Overlays, swScope, ps)
 	ui.DynamicOn(headerHFn, func(h float32) {

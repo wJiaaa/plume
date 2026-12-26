@@ -17,12 +17,20 @@ func (a *app) notifyPopoutWindows() {
 	deskwin.NotifyPopoutWindowsWithHost(&a.App, &a.desktop.windows)
 }
 
+func (a *app) mainModalState() deskbridge.MainModalState {
+	return deskbridge.ResolveMainModalState(&a.App, &a.desktop.bridge)
+}
+
+func (a *app) watchMainModalState() deskbridge.MainModalState {
+	return deskbridge.WatchMainModalState(&a.App, &a.desktop.bridge)
+}
+
 func (a *app) hasModalBackdropOpen() bool {
-	return deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge)
+	return a.mainModalState().HasBackdrop()
 }
 
 func (a *app) watchModalBackdropOpen() bool {
-	return deskbridge.WatchModalBackdropOpen(&a.App, &a.desktop.bridge)
+	return a.watchMainModalState().HasBackdrop()
 }
 
 func (a *app) openFilePreview(path string) {

@@ -14,7 +14,6 @@ type Host struct {
 	HasMainGitDialog             func() bool
 	HasPluginModalOpen           func() bool
 	HasSettingsChildOverlay      func() bool
-	HasSettingsCommandsOverlay   func() bool
 	IsOpenAtLogin                func() bool
 	NotifyPopoutWindows          func()
 	OnMainWindowFocused          func()
@@ -65,24 +64,24 @@ func CurrentChosenLocale(a *state.App) string {
 	return newView(a, nil).currentChosenLocale()
 }
 
-// HasBlockingNavModal 非追踪判定是否存在不可被菜单或托盘导航顶掉的阻塞模态弹窗（零信号订阅）。
-func HasBlockingNavModal(a *state.App, h *Host, allowSettings, allowCmdK bool) bool {
-	return newView(a, h).hasBlockingNavModal(allowSettings, allowCmdK)
+// ResolveMainModalState 非追踪单点派生主窗口当前类型化模态事实快照（零信号订阅）。
+func ResolveMainModalState(a *state.App, h *Host) MainModalState {
+	return newView(a, h).mainModalState()
 }
 
-// WatchBlockingNavModal 无短路订阅主窗口全部模态信号并判定阻塞导航模态，专供响应式追踪闭包使用。
-func WatchBlockingNavModal(a *state.App, h *Host, allowSettings, allowCmdK bool) bool {
-	return newView(a, h).watchBlockingNavModal(allowSettings, allowCmdK)
+// WatchMainModalState 无短路订阅主窗口全部模态信号并单点派生类型化模态事实快照，专供响应式追踪闭包使用。
+func WatchMainModalState(a *state.App, h *Host) MainModalState {
+	return newView(a, h).watchMainModalState()
+}
+
+// HasBlockingNavModal 非追踪判定是否存在不可被菜单或托盘导航顶掉的阻塞模态弹窗（零信号订阅）。
+func HasBlockingNavModal(a *state.App, h *Host, allowSettings, allowCmdK bool) bool {
+	return ResolveMainModalState(a, h).BlocksNav(allowSettings, allowCmdK)
 }
 
 // HasModalBackdropOpen 非追踪判定主窗口是否存在全屏暗幕模态遮罩（零信号订阅）。
 func HasModalBackdropOpen(a *state.App, h *Host) bool {
-	return newView(a, h).hasModalBackdropOpen()
-}
-
-// WatchModalBackdropOpen 无短路订阅主窗口全部模态信号并判定是否存在暗幕模态遮罩，专供响应式追踪闭包使用。
-func WatchModalBackdropOpen(a *state.App, h *Host) bool {
-	return newView(a, h).watchModalBackdropOpen()
+	return ResolveMainModalState(a, h).HasBackdrop()
 }
 
 func ToggleSidebarClean(a *state.App) {

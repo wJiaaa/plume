@@ -11,10 +11,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
-	deskbridge "plume/internal/app/desktop/bridge"
-	deskupdater "plume/internal/app/desktop/updater"
 	deskwin "plume/internal/app/desktop/windows"
-	panelframe "plume/internal/app/panel/frame"
 	panelpreview "plume/internal/app/panel/preview"
 	setdialog "plume/internal/app/settings/dialog"
 	"plume/internal/app/shell/pluginops/capabilities"
@@ -32,12 +29,10 @@ func (a *app) syncPluginUIFrame() {
 		return
 	}
 	a.pluginUIMgr.SyncTheme()
-	settingsOpen := a.Settings.SettingsOpen
-	secondaryAboveSettings := deskbridge.HasBlockingNavModal(&a.App, &a.desktop.bridge, true, false) ||
-		deskupdater.IsUpdateDialogOpen(&a.App) ||
-		(settingsOpen && setdialog.HasSettingsChildOverlay(&a.App, &a.settings.dialog))
+	modals := a.mainModalState()
+	secondaryAboveSettings := modals.OccludesSettingsWebView()
 	mainModalOpen := secondaryAboveSettings || a.hasMainNonSettingsOverlayOpen()
-	a.pluginUIMgr.SetOcclusionState(mainModalOpen, settingsOpen, secondaryAboveSettings)
+	a.pluginUIMgr.SetOcclusionState(mainModalOpen, modals.Settings, secondaryAboveSettings)
 }
 
 func (a *app) hasMainNonSettingsOverlayOpen() bool {
@@ -45,7 +40,7 @@ func (a *app) hasMainNonSettingsOverlayOpen() bool {
 	menuInMain := a.SessionList.Menu != nil && (a.SessionList.Menu.WindowID == "" || a.SessionList.Menu.WindowID == state.MainWindowID)
 	pickerInMain := a.Workspace.ProjectPickerOpen && (a.Workspace.ProjectPickerWindowID == "" || a.Workspace.ProjectPickerWindowID == state.MainWindowID)
 	branchInMain := a.Workspace.BranchMenuOpen && (a.Workspace.BranchMenuWindowID == "" || a.Workspace.BranchMenuWindowID == state.MainWindowID)
-	return menuInMain || mainWin.HasSessionDialog() || a.Workspace.ProjectMenu != nil ||
+	return menuInMain || a.Workspace.ProjectMenu != nil ||
 		a.SessionList.Groups.Menu != nil || a.SessionList.ProjectSortMenuOpen || a.SessionList.Shortcuts.HasOverlay() ||
 		pickerInMain || branchInMain ||
 		mainWin.HasAnyPanePopoverOpen() ||
@@ -55,8 +50,7 @@ func (a *app) hasMainNonSettingsOverlayOpen() bool {
 		mainWin.EnvCard.HasOpenMenu() || mainWin.EnvCard.OverlayOpen ||
 		a.AgentRuntime.Workflow.HasOpenPopover() ||
 		a.hasOpenPreviewTreePopover() || mainWin.EnvRuntime.HasOpenMenu() ||
-		(mainWin.ActivePluginRailPage != "" && a.extUI.HasRailPageOverlay(mainWin.ActivePluginRailPage)) ||
-		panelframe.HasDiagnosticsModalOpen(&a.App)
+		(mainWin.ActivePluginRailPage != "" && a.extUI.HasRailPageOverlay(mainWin.ActivePluginRailPage))
 }
 
 func (a *app) hasOpenPreviewTreePopover() bool {

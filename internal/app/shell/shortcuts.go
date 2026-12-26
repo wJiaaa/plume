@@ -93,11 +93,8 @@ func (a *app) registerGlobalShortcuts() {
 		a.SidebarSignals().BumpShortcuts()
 	}
 	modalOpen := a.hasModalBackdropOpen
-	canLeaveSettingsModal := func() bool {
-		return a.Settings.SettingsOpen && !deskbridge.HasBlockingNavModal(&a.App, &a.desktop.bridge, true, true)
-	}
 	runPanelAction := func(fn func()) {
-		if modalOpen() || mainWin.CmdK.Open {
+		if modalOpen() {
 			return
 		}
 		mainWin.CloseTransientPopovers()
@@ -128,8 +125,9 @@ func (a *app) registerGlobalShortcuts() {
 
 	ui.Shortcut(ui.Cmd, ui.KeyK, a.triggerCmdKShortcut)
 	ui.Shortcut(ui.Cmd, ui.KeyN, func() {
-		if modalOpen() {
-			if canLeaveSettingsModal() {
+		modals := a.mainModalState()
+		if modals.HasBackdrop() {
+			if modals.CanLeaveSettings() {
 				a.CloseSettings()
 				mainWin.CmdK.Close()
 				mainWin.CloseTransientPopovers()
@@ -138,10 +136,8 @@ func (a *app) registerGlobalShortcuts() {
 			}
 			return
 		}
-		if !mainWin.CmdK.Open {
-			leaveStandalonePages()
-			a.sessions.OpenLooseNewChat()
-		}
+		leaveStandalonePages()
+		a.sessions.OpenLooseNewChat()
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyComma, func() {
 		if !modalOpen() {
@@ -163,7 +159,7 @@ func (a *app) registerGlobalShortcuts() {
 		_ = a.WatchStageNav()
 		pSig := a.PanelSignals()
 		_, _ = pSig.WatchFrame(), pSig.WatchTerminal()
-		if modal || mainWin.CmdK.Open || a.AgentRuntime.SidebarNav.IsExtensions() || mainWin.ActivePluginRailPage != "" || !a.panelCtrl.IsPanelOpen() {
+		if modal || a.AgentRuntime.SidebarNav.IsExtensions() || mainWin.ActivePluginRailPage != "" || !a.panelCtrl.IsPanelOpen() {
 			return false
 		}
 		ref, ok := a.panelCtrl.ActiveTab()
@@ -299,11 +295,11 @@ func registerGitPanelToggleShortcut(goos string, onTrigger func()) {
 }
 
 func (a *app) triggerCmdKShortcut() {
-	mainWin := a.MainWindow()
-	if a.hasModalBackdropOpen() {
-		if mainWin.CmdK.Open {
+	modals := a.mainModalState()
+	if modals.HasBackdrop() {
+		if modals.CmdK {
 			deskoverlays.ToggleCmdK(&a.App)
-		} else if a.Settings.SettingsOpen && !deskbridge.HasBlockingNavModal(&a.App, &a.desktop.bridge, true, true) {
+		} else if modals.CanLeaveSettings() {
 			a.CloseSettings()
 			deskoverlays.ToggleCmdK(&a.App)
 		}
@@ -313,7 +309,7 @@ func (a *app) triggerCmdKShortcut() {
 }
 
 func (a *app) triggerToggleSidebarShortcut() {
-	if !a.hasModalBackdropOpen() && !a.MainWindow().CmdK.Open && !a.Settings.SettingsOpen {
+	if !a.mainModalState().HasBackdrop() {
 		deskbridge.ToggleSidebarClean(&a.App)
 	}
 }
@@ -437,7 +433,7 @@ func (a *app) handleRichInputConflictShortcut(mods ui.Modifiers, key ui.Key) boo
 		return false
 	}
 	if kind, ok := a.findApprovedExternalPanelShortcut(mods, key); ok {
-		if !a.hasModalBackdropOpen() && !mainWin.CmdK.Open && mainWin.ActivePluginRailPage == "" {
+		if !a.hasModalBackdropOpen() && mainWin.ActivePluginRailPage == "" {
 			mainWin.CloseTransientPopovers()
 			a.AgentRuntime.LeaveExtensions()
 			a.LeavePluginRailPage()

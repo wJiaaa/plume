@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	deskbridge "plume/internal/app/desktop/bridge"
@@ -16,9 +17,11 @@ import (
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 func dumpHeaderUpdateShot(t *testing.T, h *harness, name string) {
@@ -440,5 +443,234 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	h.settle()
 	if !fu.relaunched || deskupdater.IsRelaunchConfirmOpen(&h.app.App) {
 		t.Fatalf("点击确认重启并更新后应关闭弹窗并触发重启：relaunched=%v confirm=%v", fu.relaunched, deskupdater.IsRelaunchConfirmOpen(&h.app.App))
+	}
+}
+
+func TestHeaderUpdatePillSingleEntityHandoverAtSplitThreshold(t *testing.T) {
+	// 1. 精确进度点（0.34 / 0.35 / 0.36 / 0.45 / 0.51）验证单一胶囊实体的透明度、IgnoreInput、AccessHidden、可点击性与锚点 100% 一致。
+	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), nil)
+	t.Cleanup(a.close)
+	a.HostRuntime.Upd = state.UpdateState{
+		Status:  state.UpdateAvailable,
+		Version: "0.4.2",
+	}
+
+	makeSnap := func(winW, panelW, mp float32) (shellLayoutSnap, shellFrameGeom) {
+		ls := shellLayoutSnap{
+			winW:             winW,
+			winH:             760,
+			panelW:           panelW,
+			panelOpen:        true,
+			wantPanelMax:     mp > 0,
+			panelToggleRight: 18,
+			togglePillPad:    44,
+			panelTogglePad:   42,
+			chromeEndPad:     8,
+			topInsetH:        kit.MainToolbarHeight,
+		}
+		topRowFullW := max(float32(0), winW-kit.CardInset)
+		frameInnerW := max(float32(1), topRowFullW-2*kit.MainFrameBorder)
+		slide := panelframe.PanelSlideLayout{
+			Open:           true,
+			WantMax:        mp > 0,
+			PanelProgress:  1,
+			MaxProgress:    mp,
+			MaxMoving:      mp > 0 && mp < 1,
+			FullyMaximized: mp >= 1,
+		}
+		geom := slide.HorizontalGeometry(frameInnerW, topRowFullW, panelW)
+		return ls, shellFrameGeom{slide: slide, geom: geom}
+	}
+
+	const pillLabel = "更新 v0.4.2"
+	const pillW float32 = 86
+
+	mpSig := ui.NewSignal(float32(0))
+	panelWSig := ui.NewSignal(float32(820))
+	var c *ui.Context
+	var frameMemo *ui.Memo[headerUpdatePillFrame]
+	tt := ui.NewTester(func() {
+		c = ui.Current()
+		pal := theme.Compute(false, theme.AccentBlue, 0.5)
+		pal.Reduced = true
+		theme.Bind(theme.StaticReader(pal))
+		frameMemo = ui.NewMemo(func() headerUpdatePillFrame {
+			ls, g := makeSnap(1000, panelWSig.Get(), mpSig.Get())
+			return resolveHeaderUpdatePillFrame(ls, g, true, pillW, 1, true)
+		})
+		ui.Row().Key("shell-top-row").Style(
+			s.Width(1000), s.Height(kit.MainToolbarHeight), s.Overflow(s.Clip),
+		).Children(func() {
+			a.buildHeaderUpdatePillHost(func() bool { return true }, frameMemo)
+		})
+	}, 1000, 60)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	initialHandle := a.HostRuntime.Upd.HeaderBtnHandle
+	if !initialHandle.Valid() {
+		t.Fatal("初始单一更新胶囊句柄应有效")
+	}
+
+	countPillAccess := func() []ui.AccessInfo {
+		var out []ui.AccessInfo
+		for _, info := range tt.AccessAll() {
+			if info.Role == ui.RoleButton && info.Name == pillLabel {
+				out = append(out, info)
+			}
+		}
+		return out
+	}
+
+	resetPopover := func() {
+		a.HostRuntime.Upd.HeaderPopoverOpen = false
+		a.HostRuntime.Upd.HeaderPopoverClosedAt = time.Time{}
+		a.BumpUpd()
+		tt.Frame()
+	}
+
+	type probe struct {
+		name      string
+		panelW    float32
+		mp        float32
+		wantOwner headerPillOwner
+		wantInert bool
+		wantRight bool // 锚点是否处于右上角槽位（X > 800）
+	}
+	probes := []probe{
+		// 0.34 未被展开面板完全遮盖：左槽位可见、可点、读屏可见，锚点归属左槽位。
+		{name: "0.34-left-visible", panelW: 820, mp: 0.34, wantOwner: headerPillOwnerLeft, wantInert: false, wantRight: false},
+		// 0.34 已被展开面板完全覆盖：视觉被裁切归零，IgnoreInput 与 AccessHidden 同步开启，点击不穿透触发。
+		{name: "0.34-left-clipped", panelW: 420, mp: 0.34, wantOwner: headerPillOwnerLeft, wantInert: true, wantRight: false},
+		// 0.35 零透明度交接点：不可见、不可点、无障碍隐藏。
+		{name: "0.35-split-zero", panelW: 820, mp: 0.35, wantOwner: headerPillOwnerLeft, wantInert: true, wantRight: false},
+		// 0.36 / 0.45（原 0.35–0.50 盲区）/ 0.51：原子切至右上角槽位，可见、可点、读屏可见、锚点准确在右上角。
+		{name: "0.36-corner-active", panelW: 420, mp: 0.36, wantOwner: headerPillOwnerCorner, wantInert: false, wantRight: true},
+		{name: "0.45-corner-active", panelW: 420, mp: 0.45, wantOwner: headerPillOwnerCorner, wantInert: false, wantRight: true},
+		{name: "0.51-corner-active", panelW: 420, mp: 0.51, wantOwner: headerPillOwnerCorner, wantInert: false, wantRight: true},
+	}
+
+	for _, tc := range probes {
+		c.Post(func() {
+			panelWSig.Set(tc.panelW)
+			mpSig.Set(tc.mp)
+		})
+		resetPopover()
+		f := ui.Untrack(frameMemo.Get)
+		if f.owner != tc.wantOwner || f.inert != tc.wantInert {
+			t.Fatalf("%s: frame=%+v wantOwner=%v wantInert=%v", tc.name, f, tc.wantOwner, tc.wantInert)
+		}
+		if a.HostRuntime.Upd.HeaderBtnHandle != initialHandle {
+			t.Fatalf("%s: 单一更新胶囊实体不应在切权期间销毁重建", tc.name)
+		}
+		vis := f.alpha > 0.001 && f.visibleW > 0.5
+		if vis == f.inert {
+			t.Fatalf("%s: 视觉可见态(%v)必须与 inert(%v)严格互补: frame=%+v", tc.name, vis, f.inert, f)
+		}
+		acc := countPillAccess()
+		if tc.wantInert {
+			if len(acc) != 0 {
+				t.Fatalf("%s: inert 态必须同步 AccessHidden，实际无障碍树仍含 %d 项: %+v", tc.name, len(acc), acc)
+			}
+			clickPt := ui.Point{X: f.clipLeft + f.pillLeft + 10, Y: kit.MainToolbarHeight / 2}
+			tt.ClickAt(clickPt)
+			tt.Frame()
+			if a.HostRuntime.Upd.HeaderPopoverOpen {
+				t.Fatalf("%s: inert 态点击不得触发打开更新浮层", tc.name)
+			}
+			continue
+		}
+		if len(acc) != 1 {
+			t.Fatalf("%s: 活跃态无障碍树应且仅应有 1 枚更新胶囊，实际=%d: %+v", tc.name, len(acc), acc)
+		}
+		bounds := a.HostRuntime.Upd.HeaderBtnHandle.Bounds()
+		if bounds.W <= 0.5 || bounds.H <= 0.5 {
+			t.Fatalf("%s: 活跃态 HeaderBtnHandle 锚点应具非零区域，实际=%+v", tc.name, bounds)
+		}
+		if tc.wantRight && bounds.X < 800 {
+			t.Fatalf("%s: 右上角活跃态锚点应在右侧，实际=%+v", tc.name, bounds)
+		}
+		if !tc.wantRight && bounds.X >= 800 {
+			t.Fatalf("%s: 左槽活跃态锚点应在左侧，实际=%+v", tc.name, bounds)
+		}
+		visibleRect := acc[0].Bounds
+		if visibleRect.W <= 0.5 || visibleRect.H <= 0.5 {
+			t.Fatalf("%s: 活跃态可见裁切区域应非零，实际=%+v", tc.name, visibleRect)
+		}
+		tt.ClickAt(visibleRect.Center())
+		tt.Frame()
+		if !a.HostRuntime.Upd.HeaderPopoverOpen {
+			t.Fatalf("%s: 点击活跃态可见中心(%+v)必须触发打开更新浮层", tc.name, visibleRect.Center())
+		}
+	}
+
+	if got := tt.Untracked(); len(got) != 0 {
+		t.Fatalf("存在未跟踪信号读取：%v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) != 0 {
+		t.Fatalf("存在构建期信号写入：%v", got)
+	}
+	if got := tt.StaticEffects(); len(got) != 0 {
+		t.Fatalf("存在静态无依赖 Effect：%v", got)
+	}
+
+	// 2. 真实主壳最大化动画逐 4ms 采样：全程无障碍树最多 1 枚更新胶囊，且刚切至右上角（早于旧 0.50 阈值）即刻可点开浮层。
+	h := newHarness(t)
+	h.app.platformOS = "darwin"
+	h.app.Prefs.SetReduceMotion("off")
+	h.tester.SetLocale("zh-Hans")
+	h.tester.SetTitleBar(mainChromeProfiles[0].bar)
+	h.tester.Resize(1240, 760)
+	h.app.SetSidebarOpen(true)
+	h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2", FullSize: 30 << 20}
+	h.setPanelOpen(true)
+	h.app.BumpUpd()
+	h.notifyWithLayout()
+	h.settle()
+
+	shellHandle0 := h.app.HostRuntime.Upd.HeaderBtnHandle
+	if !shellHandle0.Valid() {
+		t.Fatal("主壳单一更新胶囊初始句柄应有效")
+	}
+	panelframe.SetPanelMaximized(&h.app.panels.frame, true)
+	h.syncLayoutSignals()
+
+	clickedMidCorner := false
+	for step := range 80 {
+		pumpHarnessUpdates(h)
+		h.tester.Advance(4 * time.Millisecond)
+		h.tester.Frame()
+		if h.app.HostRuntime.Upd.HeaderBtnHandle != shellHandle0 {
+			t.Fatalf("step %d: 最大化途中单一更新胶囊句柄不应重建", step)
+		}
+		var pills []ui.AccessInfo
+		for _, info := range h.tester.AccessAll() {
+			if info.Role == ui.RoleButton && info.Name == pillLabel {
+				pills = append(pills, info)
+			}
+		}
+		if len(pills) > 1 {
+			t.Fatalf("step %d: 任一帧无障碍树不得出现双份更新胶囊：%v", step, pills)
+		}
+		if !clickedMidCorner && len(pills) == 1 && pills[0].Bounds.X >= 900 && pills[0].Bounds.W < 60 {
+			// 在胶囊刚切入右上角（裁切宽尚小于 60px，对应原 0.35–0.50 盲区）立刻点击验证可达性。
+			b := h.app.HostRuntime.Upd.HeaderBtnHandle.Bounds()
+			if b.X < 900 || b.W <= 0.5 {
+				t.Fatalf("step %d: 刚切入右上角时 HeaderBtnHandle 锚点应已同步至右上角：%v", step, b)
+			}
+			h.tester.ClickAt(pills[0].Bounds.Center())
+			h.tester.Frame()
+			if !h.app.HostRuntime.Upd.HeaderPopoverOpen {
+				t.Fatalf("step %d: 刚切入右上角时点击胶囊(%+v)应立即打开更新浮层", step, pills[0].Bounds)
+			}
+			h.app.HostRuntime.Upd.HeaderPopoverOpen = false
+			h.app.HostRuntime.Upd.HeaderPopoverClosedAt = time.Time{}
+			h.app.BumpUpd()
+			clickedMidCorner = true
+		}
+	}
+	if !clickedMidCorner {
+		t.Fatal("最大化动画过程中未捕获到刚切入右上角（宽 < 60px）的胶囊可点击帧")
 	}
 }

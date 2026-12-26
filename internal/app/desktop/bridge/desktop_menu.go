@@ -12,7 +12,7 @@ import (
 
 // triggerNewChatAction 统一处理原生菜单与托盘的「新对话」入口，确保清空项目绑定与空白页临时模型。
 func (v *view) triggerNewChatAction() bool {
-	if v.hasBlockingNavModal(true, true) {
+	if v.mainModalState().BlocksNav(true, true) {
 		return false
 	}
 	host := v.host
@@ -51,7 +51,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 					Accelerator: "CmdOrCtrl+,",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						window.Update(func() {
-							if v.hasBlockingNavModal(true, true) {
+							if v.mainModalState().BlocksNav(true, true) {
 								showMain()
 								return
 							}
@@ -94,7 +94,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 								showMain()
 								return
 							}
-							if v.hasBlockingNavModal(true, false) {
+							if v.mainModalState().BlocksNav(true, false) {
 								showMain()
 								return
 							}
@@ -130,7 +130,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 					Accelerator: "CmdOrCtrl+B",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						window.Update(func() {
-							if v.hasBlockingNavModal(false, false) || a.Settings.SettingsOpen {
+							if v.mainModalState().BlocksNav(false, false) {
 								showMain()
 								return
 							}
@@ -144,7 +144,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 					Accelerator: "Ctrl+`",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						window.Update(func() {
-							if v.hasBlockingNavModal(false, false) {
+							if v.mainModalState().BlocksNav(false, false) {
 								showMain()
 								return
 							}
@@ -166,7 +166,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 					Accelerator: "CmdOrCtrl+P",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						window.Update(func() {
-							if v.hasBlockingNavModal(false, false) {
+							if v.mainModalState().BlocksNav(false, false) {
 								showMain()
 								return
 							}
@@ -188,7 +188,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 					Accelerator: "CmdOrCtrl+Shift+R",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						window.Update(func() {
-							if v.hasBlockingNavModal(false, false) {
+							if v.mainModalState().BlocksNav(false, false) {
 								showMain()
 								return
 							}

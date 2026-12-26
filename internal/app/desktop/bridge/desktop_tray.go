@@ -125,7 +125,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 				Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 					showMain()
 					b.window.Update(func() {
-						if v.hasBlockingNavModal(true, true) {
+						if v.mainModalState().BlocksNav(true, true) {
 							return
 						}
 						b.closeSettings()
@@ -177,7 +177,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 						mainWin.CmdK.Close()
 						return
 					}
-					if v.hasBlockingNavModal(true, false) {
+					if v.mainModalState().BlocksNav(true, false) {
 						return
 					}
 					b.closeSettings()
@@ -193,7 +193,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				showMain()
 				b.window.Update(func() {
-					if v.hasBlockingNavModal(true, true) {
+					if v.mainModalState().BlocksNav(true, true) {
 						return
 					}
 					b.openSettings("")
@@ -206,7 +206,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				showMain()
 				b.window.Update(func() {
-					if v.hasBlockingNavModal(true, true) {
+					if v.mainModalState().BlocksNav(true, true) {
 						return
 					}
 					host.OpenAboutAndCheckUpdates()

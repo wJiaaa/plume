@@ -264,7 +264,7 @@ func (a *view) dockPanelWindow(pw *PanelPopoutWindow) {
 	if a == nil || pw == nil || !pw.TabRef.Valid() || pw.Docking || pw.Closing {
 		return
 	}
-	if bridge.HasBlockingNavModal(a.app, a.host.Bridge, true, true) {
+	if bridge.ResolveMainModalState(a.app, a.host.Bridge).BlocksNav(true, true) {
 		if a.app.Host.FocusMainWindow != nil {
 			a.app.Host.FocusMainWindow()
 		}
@@ -408,9 +408,12 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 			}
 		})
 		a.mountPopoutCaptionButtons(fmt.Sprintf("pw-%d", pw.ID), pw.Win, headerHFn, func() bool {
+			// 无短路订阅面板独立窗的灯箱/确认模态与 Git 子弹窗，确保压暗状态实时响应两类模态源。
+			popModal := a.app.WatchPopoutModalOpen(winScope.WindowID)
 			pSig := a.app.PanelSignals()
 			_, _, _ = pSig.WatchFrame(), pSig.WatchGit(), pSig.WatchPanelModal()
-			return a.host.PanelTabHasGitDialog != nil && a.host.PanelTabHasGitDialog(pw.TabRef.ID)
+			gitModal := a.host.PanelTabHasGitDialog != nil && a.host.PanelTabHasGitDialog(pw.TabRef.ID)
+			return popModal || gitModal
 		}, maxSig)
 	})
 	a.buildPanelWindowExtras(pw)

@@ -521,7 +521,7 @@ func (a *app) watchHeaderUpdatePopoverAnchor(vs *shellViewState) {
 
 func (a *app) buildMainFrame(palRes ui.Reader[theme.Palette], vs *shellViewState) {
 	mainFrame := ui.Row().Key("main-frame").Ref(&a.mainFrameHandle).Style(
-		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch), s.BorderWidth(kit.MainFrameBorder), s.Overflow(s.Clip),
+		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch), s.Justify(s.End), s.BorderWidth(kit.MainFrameBorder), s.Overflow(s.Clip),
 		theme.StyleOf(palRes, func(cur theme.Palette) s.Attr {
 			return s.Of(s.Radius(cur.RCard), s.BorderColor(cur.LineFloat.Alpha(0.75)), s.Background(cur.Shell))
 		}),
@@ -577,12 +577,16 @@ func (a *app) buildMainFrame(palRes ui.Reader[theme.Palette], vs *shellViewState
 	})
 	activeTSXPageMemo, stageMemo := a.buildTSXRailStageMemos(pageMemo)
 	mainFrame.Children(func() {
-		ui.Row().Key("main-stage-reveal-host").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Justify(s.End), pageReveal.Attr()).Children(func() {
+		ui.Row().Key("main-stage-reveal-host").Style(
+			s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Justify(s.End), pageReveal.Attr(),
+		).Hidden(func() bool {
+			ls := vs.layoutMemo.Get()
+			return (!ls.inStandalonePage || ls.railPanel) && vs.stageVeilProgress() >= 1
+		}).Children(func() {
 			a.buildTSXRailKeepAliveHost(palRes, vs, activeTSXPageMemo)
 			ui.DynamicOn(stageMemo.Get, func(pk mainPageKey) {
 				switch pk.mode {
 				case "tsx-rail":
-					a.buildRailBorrowedPanel(vs)
 				case "ext":
 					turnhost.BuildExtensionsHubPage(&a.App, &a.turnHost, func() float32 { return vs.geomMemo.Get().frameInnerW })
 				case "rail":
@@ -598,17 +602,10 @@ func (a *app) buildMainFrame(palRes ui.Reader[theme.Palette], vs *shellViewState
 							a.buildMainSwipeNavOverlay(vs)
 						})
 					})
-					ui.Show(func() bool { return !vs.singleStacked() }, func() {
-						panelframe.BuildPanelLive(&a.panels.frame, panelframe.PanelLiveLayout{
-							InnerPanelW:   func() float32 { return vs.geomMemo.Get().geom.TargetInnerW },
-							PanelProgress: vs.panelProgress, MaxProgress: vs.maxProgress,
-							Compact:        vs.narrowDrawer,
-							ToggleRightPad: func() float32 { return vs.layoutMemo.Get().panelTogglePad },
-						})
-					})
 				}
 			})
 		})
+		a.buildPersistentSidePanel(vs)
 		ui.Show(func() bool { return pageMemo.Get().mode != "chat" }, func() {
 			ui.Row().Key("non-chat-approval-float").Style(
 				s.Position(s.Absolute), s.Left(16), s.Right(16), s.Bottom(16), s.ZIndex(35), s.Justify(s.Center),

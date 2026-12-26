@@ -86,7 +86,7 @@ func TestWindowsCaptionButtonsUpdateDialogDimmingAndPillAvoidance(t *testing.T) 
 	if pillRect.X+pillRect.W > minBtn.Bounds.X-4 {
 		t.Fatalf("Windows 顶栏更新胶囊与最小化按钮间距不足或重叠：pill=%+v minBtn=%+v", pillRect, minBtn.Bounds)
 	}
-	if v.hasModalBackdropOpen() || v.hasBlockingNavModal(true, true) {
+	if m := v.mainModalState(); m.HasBackdrop() || m.BlocksNav(true, true) {
 		t.Fatal("未打开更新主弹窗时，Windows 标题栏三键不应处于压暗或阻塞态")
 	}
 	dumpWinTitlebarShot(t, tt, "h07_windows_titlebar_normal_light")
@@ -95,8 +95,8 @@ func TestWindowsCaptionButtonsUpdateDialogDimmingAndPillAvoidance(t *testing.T) 
 	a.HostRuntime.Upd.DialogOpen = true
 	a.BumpUpd()
 	tt.Frame()
-	if !v.hasModalBackdropOpen() || !v.hasBlockingNavModal(true, true) {
-		t.Fatal("打开更新主模态弹窗时 hasModalBackdropOpen 与 hasBlockingNavModal 必须为 true")
+	if m := v.mainModalState(); !m.Update || !m.HasBackdrop() || !m.BlocksNav(true, true) || !m.OccludesSettingsWebView() {
+		t.Fatalf("打开更新主模态弹窗时 MainModalState 策略必须一致：got=%+v", m)
 	}
 	dumpWinTitlebarShot(t, tt, "h08_windows_titlebar_dimmed_light")
 }

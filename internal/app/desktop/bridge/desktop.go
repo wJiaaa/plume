@@ -258,7 +258,7 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 				if _, exists := a.FindSession(sid); !exists {
 					return
 				}
-				if v.hasBlockingNavModal(true, true) {
+				if v.mainModalState().BlocksNav(true, true) {
 					showMain()
 					return
 				}
@@ -288,7 +288,7 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 		})
 		n.OnClick(func() {
 			window.Update(func() {
-				if v.hasBlockingNavModal(true, true) {
+				if v.mainModalState().BlocksNav(true, true) {
 					showMain()
 					return
 				}

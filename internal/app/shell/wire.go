@@ -113,6 +113,7 @@ func (a *app) wireHosts() {
 	s.Host.ClosePluginFooterPopover = func() { a.extUI.DismissFooterPopover() }
 	a.wireSettingsHosts()
 	a.wirePanelHosts()
+	a.bindRailPanelScopeHooks()
 	a.wireWebHost()
 	a.wireSidebarHosts()
 	a.turns.BindSessionSync()
@@ -450,7 +451,6 @@ func (a *app) buildDesktopBridgeHost() deskbridge.Host {
 		},
 		HasPluginModalOpen:           func() bool { return a.extUI != nil && a.extUI.HasNativeModalOpen() },
 		HasSettingsChildOverlay:      func() bool { return setdialog.HasSettingsChildOverlay(s, &a.settings.dialog) },
-		HasSettingsCommandsOverlay:   bind0HR(s, &a.settings.dialog, setdialog.HasSettingsCommandsOverlay),
 		IsOpenAtLogin:                bind0R(s, deskupdater.IsOpenAtLogin),
 		NotifyPopoutWindows:          a.notifyPopoutWindows,
 		OnMainWindowFocused:          a.onMainWindowFocused,
