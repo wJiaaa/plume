@@ -4,6 +4,8 @@ package running
 import (
 	"context"
 
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/state"
 )
 
@@ -54,13 +56,17 @@ func BuildRunningIndicatorForLiveWithHandoff(
 	newView(a, nil).buildRunningIndicatorReactive(sv, cp, readTurnMsgs, readMsg, handoff)
 }
 
-func BuildWelcome(a *state.App, h *Host) {
-	newView(a, h).buildWelcomeFor(a.ActivePane(), nil)
+// PersistentStageOptions 配置窗格唯一常驻输入框在欢迎页居中滚动与对话态底部停靠之间无缝切换所需的响应式输入。
+type PersistentStageOptions struct {
+	Centered  *ui.Memo[bool]
+	DockWidth *ui.Memo[float32]
+	StageSize ui.Reader[ui.Size]
 }
 
-// BuildWelcomeFor 为指定 ChatPane 渲染空会话欢迎页；buildComposer 非空时用于渲染该窗格的居中输入框。
-func BuildWelcomeFor(a *state.App, h *Host, cp *state.ChatPane, buildComposer func()) {
-	newView(a, h).buildWelcomeFor(cp, buildComposer)
+// BuildPersistentComposerStage 为 ChatPane 挂载唯一常驻输入框舞台：
+// 欢迎页态同帧 Flex 9:11 光学居中并启用滚动与 Overlay 滚动条；对话态收缩贴底、取消裁剪并开启 PassThrough，全程不重建输入框。
+func BuildPersistentComposerStage(a *state.App, h *Host, cp *state.ChatPane, opts PersistentStageOptions, buildComposer func()) {
+	newView(a, h).buildPersistentComposerStage(cp, opts, buildComposer)
 }
 
 func paneScopedKey(cp *state.ChatPane, name string) string {

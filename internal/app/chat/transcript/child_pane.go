@@ -556,6 +556,7 @@ func (cp *ChildPane) buildCustomChildPaneBody(
 	}
 	paneEl := ui.Column().Key(chatPane.ScopedKey("childchat-pane")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Background(s.Palette.Background))
 	chatPane.PaneHandle = paneEl
+	chatPane.InitApprovalHost(false, false)
 	ui.AfterFrame(func() {
 		if paneEl.Valid() {
 			chatPane.PaneRect = paneEl.Bounds()

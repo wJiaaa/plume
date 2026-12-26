@@ -123,7 +123,7 @@ func HasVisibleApprovalBannerFor(a *state.App, cp *state.ChatPane) bool {
 
 // HasInlineRequestFor 报告启用消息流内联宿主的窗格当前是否存在本会话待处理请求卡。
 func HasInlineRequestFor(a *state.App, cp *state.ChatPane) bool {
-	if a == nil || cp == nil || !cp.InlineRequestHost || len(a.AgentRuntime.Approvals) == 0 {
+	if a == nil || cp == nil || !cp.WatchInlineRequestHost() || len(a.AgentRuntime.Approvals) == 0 {
 		return false
 	}
 	return newView(a, nil).computeApprovalBannerKey(cp, false).mode == 2
@@ -131,7 +131,7 @@ func HasInlineRequestFor(a *state.App, cp *state.ChatPane) bool {
 
 // HasInlineRequestOrExitingFor 报告消息流末尾是否需要保留内联请求槽（活跃请求或处于受控退场期）。
 func HasInlineRequestOrExitingFor(a *state.App, cp *state.ChatPane) bool {
-	if a == nil || cp == nil || !cp.InlineRequestHost {
+	if a == nil || cp == nil || !cp.WatchInlineRequestHost() {
 		return false
 	}
 	_, _ = a.WatchApprovalsRev(), a.WatchStageNav()
@@ -147,7 +147,7 @@ func HasVisibleFloatingBannerFor(a *state.App, cp *state.ChatPane) bool {
 		return false
 	}
 	key := newView(a, nil).computeApprovalBannerKey(cp, false)
-	if cp != nil && cp.InlineRequestHost {
+	if cp != nil && cp.WatchInlineRequestHost() {
 		return key.mode == 1
 	}
 	return key.mode != 0
@@ -250,7 +250,7 @@ func (a *view) buildApprovalBannerFor(cp *state.ChatPane) {
 	targetMemo := ui.NewMemo(func() approvalBannerKey {
 		_, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav()
 		key := a.computeApprovalBannerKey(cp, true)
-		if cp != nil && cp.InlineRequestHost && key.mode == 2 {
+		if cp != nil && cp.WatchInlineRequestHost() && key.mode == 2 {
 			return approvalBannerKey{}
 		}
 		return key
@@ -506,7 +506,7 @@ func (a *view) rejudgeApprovals(match func(pa *state.PendingApproval) bool) {
 // 独立悬浮宿主（FloatingApprovalHost）直接依据底部 composer-dock 总高；
 // 嵌入式子会话（!FloatingApprovalHost）的卡片位于 composer-dock 内部，改读不含自身的 ComposerCardH 防自激震荡。
 func clampApprovalCardScrollMaxH(winH float32, cp *state.ChatPane, ceiling float32, hasCustomRow bool) float32 {
-	if cp != nil && cp.FloatingApprovalHost {
+	if cp != nil && cp.WatchFloatingApprovalHost() {
 		return clampFloatingCardScrollMaxH(winH, cp.EnsureComposerDockH(), ceiling, hasCustomRow)
 	}
 	effH := winH

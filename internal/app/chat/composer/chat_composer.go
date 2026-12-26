@@ -84,17 +84,25 @@ func (a *view) composerBinding(cp *pane.ChatPane) paneComposer {
 }
 
 // buildComposerFor 为目标 ChatPane 渲染 Retained 响应式输入框卡片、队列条、审批横幅、插件扩展槽与底部工具栏。
-// 保证输入文字、切换模型/权限/思考档位、增删附件/引用芯片、排队条拖拽排序期间 richinput 零重建、零失焦。
-func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
+// 保证模式切换（欢迎页居中↔对话停靠）、输入文字、切换模型/权限/思考档位、增删附件/引用芯片及排队条操作期间 richinput 零重建、零失焦。
+func (a *view) buildComposerFor(opts PersistentOptions, cp *pane.ChatPane) {
 	c, pc := ui.Current(), a.composerBinding(cp)
 	pc.fileCache = &acFileScoreCache{}
 	isChild, isPopout := pc.cp.Mode == pane.ModeChild, pc.cp.IsPopout()
-	if isChild || isPopout {
-		centered = false
+	staticCentered := !isChild && !isPopout && opts.StaticCentered
+	var reactiveCentered func() bool
+	if !isChild && !isPopout && opts.Centered != nil {
+		reactiveCentered = opts.Centered
+	}
+	centeredFn := func() bool {
+		if reactiveCentered != nil {
+			return reactiveCentered()
+		}
+		return staticCentered
 	}
 	initLoc := ui.Untrack(c.Locale)
 	readMaxW := func() float32 {
-		if centered {
+		if centeredFn() {
 			return kit.WelcomeMaxWidth
 		}
 		return a.app.ChatMaxWidth()
@@ -108,9 +116,10 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 	}
 	mainColSig := pc.cp.EnsureMainColWidth()
 	resolveOuterW := func() float32 {
+		centered := centeredFn()
 		var stageW, outW, paneW, bW float32
 		// 悬浮主舞台模式下优先读取已扣除右侧停靠栏且切会话同帧预置的 MainColWidth，彻底消除首/次帧缩进跳动。
-		if !centered && pc.cp.FloatingApprovalHost && mainColSig != nil {
+		if !centered && pc.cp.WatchFloatingApprovalHost() && mainColSig != nil {
 			if mw := mainColSig.Get(); mw > 0 {
 				return mw
 			}
@@ -137,7 +146,7 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 		if cardSize != nil && cardSize.Get().Width > 0 {
 			return cardSize.Get().Width
 		}
-		return fallbackComposerCardW(resolveOuterW(), ui.Untrack(readMaxW), centered, isChild || isPopout, pc.compEl)
+		return fallbackComposerCardW(resolveOuterW(), readMaxW(), centeredFn(), isChild || isPopout, pc.compEl)
 	}
 	peekCardW := func() float32 { return ui.Untrack(resolveCardW) }
 	// 首帧同步初始化（全在 Untrack 中执行，零 Untracked 读取）。
@@ -177,28 +186,20 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 	}
 	outer = ui.Row().Key(pc.scoped("composer-dock")).PassThrough(true)
 	outerSize = outer.Size()
-	pc.cp.EnsureComposerDockH()
-	pc.cp.EnsureDockSnapDone()
-	if !centered {
-		pc.cp.DockSnapPending = true
-		ui.Watch(outerSize.Get, func(sz, _ ui.Size) { pc.cp.SetComposerDockH(sz.Height) })
-		ui.AfterFrame(func() {
-			if outer.Valid() && pc.cp.DockSnapPending && !pc.cp.AuxSlotAnimating {
-				pc.cp.DockSnapPending = false
-				pc.cp.CompleteDockSnap(outer.Bounds().H)
-			}
-		})
-	}
+	a.bindComposerDockHeight(outer, outerSize, pc, centeredFn, reactiveCentered)
 	switch {
 	case isChild:
 		outer.Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(0, 16, 19, 16))
 	case isPopout:
 		outer.Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(0, 16, 14, 16))
-	case centered:
+	case reactiveCentered == nil && staticCentered:
 		outer.Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(0))
 	default:
 		stageWSig := pc.cp.EnsureStageW()
 		outer.Style(s.Width(s.Fill), s.Justify(s.Center), s.Dynamic(func() s.Attr {
+			if centeredFn() {
+				return s.Padding(0)
+			}
 			_ = stageWSig.Get()
 			_ = a.app.WatchStageNav()
 			_ = a.app.WatchPanelGeomRev()
@@ -206,7 +207,8 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 			return s.Padding(0, pr, 19, pl)
 		}))
 	}
-	a.applyComposerDockFlight(outer, pc, centered, isChild || isPopout)
+	a.watchComposerWelcomeFocus(c, pc, reactiveCentered)
+	a.applyComposerDockFlight(outer, pc, centeredFn, reactiveCentered, isChild || isPopout)
 	compSig := pc.cp.EnsureComposer().ComposerSignals()
 	currentView := func() *state.SessionView { return a.app.ViewForPane(pc.cp) }
 	hasModelFn := func() bool {
@@ -240,9 +242,10 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 	}
 	inputFocusedSig, cardHoveredSig := ui.NewSignal(false), ui.NewSignal(false)
 	outer.Children(func() {
-		ui.Column().Key(pc.scoped("composer-stack")).Style(
+		stack := ui.Column().Key(pc.scoped("composer-stack")).Style(
 			s.Grow(1), s.MinWidth(0), s.MaxWidth(func() s.Length { return s.Px(readMaxW()) }),
-		).Children(func() {
+		)
+		stack.Children(func() {
 			aboveBox := ui.Column().Key(pc.scoped("composer-above-group")).Style(s.Width(s.Fill), s.Gap(8))
 			aboveSize := aboveBox.Size()
 			aboveBox.Style(s.Dynamic(func() s.Attr {
@@ -297,17 +300,17 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 						a.host.BuildComposerAbove(locales.In(ak.l), req)
 					})
 				}
-				if centered || !pc.cp.FloatingApprovalHost {
+				ui.Show(func() bool {
+					return centeredFn() || !pc.cp.WatchFloatingApprovalHost()
+				}, func() {
 					chattools.BuildApprovalBannerFor(a.app, a.host.Tools, pc.cp)
-				}
+				})
 			})
-			a.buildComposerAuxSlot(pc, pal, centered, isChild, currentView, resolveOuterW)
+			a.buildComposerAuxSlot(pc, pal, staticCentered, reactiveCentered, isChild, currentView, resolveOuterW)
 			card = ui.Column().Key(pc.scoped("composer-card")).Ref(pc.compEl)
 			cardSize = card.Size()
-			if !centered {
-				pc.cp.EnsureComposerCardH()
-				ui.Watch(cardSize.Get, func(sz, _ ui.Size) { pc.cp.SetComposerCardH(sz.Height) })
-			}
+			pc.cp.EnsureComposerCardH()
+			ui.Watch(cardSize.Get, func(sz, _ ui.Size) { pc.cp.SetComposerCardH(sz.Height) })
 			card.Style(
 				s.Width(s.Fill), s.Overflow(s.Clip), s.BorderWidth(1), theme.HoverOf(pal),
 				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
@@ -357,7 +360,7 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 						c:               c,
 						pal:             pal,
 						pc:              pc,
-						centered:        centered,
+						centeredFn:      centeredFn,
 						isChild:         isChild,
 						fontSize:        fontSize,
 						lineH:           lineH,
@@ -387,7 +390,7 @@ type composerRichInputParams struct {
 	c               *ui.Context
 	pal             ui.Reader[theme.Palette]
 	pc              paneComposer
-	centered        bool
+	centeredFn      func() bool
 	isChild         bool
 	fontSize        float32
 	lineH           float32
@@ -405,7 +408,7 @@ func (a *view) buildComposerRichInput(p composerRichInputParams) {
 	c := p.c
 	pal := p.pal
 	pc := p.pc
-	centered := p.centered
+	centeredFn := p.centeredFn
 	isChild := p.isChild
 	fontSize := p.fontSize
 	lineH := p.lineH
@@ -455,7 +458,7 @@ func (a *view) buildComposerRichInput(p composerRichInputParams) {
 		PadRight:     uicomposer.InputPadRight,
 		PadBottom:    uicomposer.InputPadBottom,
 		PadLeft:      uicomposer.InputPadLeft,
-		AutoFocus:    (centered && !hasHumanCard) || pendingFocus,
+		AutoFocus:    (ui.Untrack(centeredFn) && !hasHumanCard) || pendingFocus,
 		Ref:          pc.inputEl,
 		TokensVersion: func() int {
 			return a.composerTokensVersionFor(pc, locales.In(ui.Untrack(c.Locale)))

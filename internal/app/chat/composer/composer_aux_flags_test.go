@@ -119,7 +119,7 @@ func TestComposerAuxSlotOmitsActiveSpawnedChildStrip(t *testing.T) {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
 			hostEl = ui.Column().Key("aux-host").Style(s.Width(s.Fill))
 			hostEl.Children(func() {
-				v.buildComposerAuxSlot(pc, theme.Reader(), false, false, func() *state.SessionView { return parentView }, func() float32 { return 640 })
+				v.buildComposerAuxSlot(pc, theme.Reader(), false, nil, false, func() *state.SessionView { return parentView }, func() float32 { return 640 })
 			})
 		})
 	}, 640, 240)

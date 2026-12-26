@@ -2,7 +2,6 @@
 package running
 
 import (
-	"fmt"
 	"os"
 	"os/user"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/motion"
@@ -144,16 +144,19 @@ type welcomeLayout struct {
 	subSize, subLH, subTracking                  float32
 }
 
-// buildWelcomeFor 渲染极简新对话欢迎页：
-// 柔灰渐变 Plume 双瓣羽毛 Logo、个性化问候语、可选居中欢迎页扩展行与极简单层输入框整体光学垂直居中；
-// 矮窗或多行草稿超出视口时由外层 NativeScroll 接管平滑纵向滚动。
-func (a *view) buildWelcomeFor(cp *state.ChatPane, buildComposer func()) {
-	c := ui.Current()
-	pal := theme.Reader()
-	palRed := theme.ReducedOf(pal)
-	readRed := func() bool { return a.app.ReduceMotion() || palRed() }
-	mountedAt := c.Now()
-	lineMemo := ui.NewMemo(func() welcomeLineState {
+func (a *view) welcomeDraftFor(cp *state.ChatPane) *pane.ComposerDraftState {
+	target := cp
+	if target == nil {
+		target = a.app.ActivePane()
+	}
+	if target != nil {
+		return &target.EnsureComposer().ComposerDraftState
+	}
+	return &a.app.Composer.ComposerDraftState
+}
+
+func (a *view) newWelcomeLineMemo(c *ui.Context) *ui.Memo[welcomeLineState] {
+	return ui.NewMemo(func() welcomeLineState {
 		ps := a.app.PluginsSignals()
 		_, _ = ps.WatchLightSlots(), ps.WatchCatalog()
 		if a.app.PluginSurfaces != nil {
@@ -161,13 +164,14 @@ func (a *view) buildWelcomeFor(cp *state.ChatPane, buildComposer func()) {
 		}
 		return a.resolveWelcomeLine(c.Locale())
 	})
+}
 
-	winSize := c.Size()
-	var paneSize ui.Reader[ui.Size]
-	if cp != nil && cp.PaneHandle != (ui.Element{}) {
-		paneSize = cp.PaneHandle.Size()
-	}
-	layoutMemo := ui.NewMemo(func() welcomeLayout {
+func (a *view) newWelcomeLayoutMemo(
+	cp *state.ChatPane,
+	winSize, paneSize ui.Reader[ui.Size],
+	lineMemo *ui.Memo[welcomeLineState],
+) *ui.Memo[welcomeLayout] {
+	return ui.NewMemo(func() welcomeLayout {
 		st := lineMemo.Get()
 		hasWelcomeLine := st.loading || st.text != ""
 		winW := winSize.Get().Width
@@ -195,24 +199,91 @@ func (a *view) buildWelcomeFor(cp *state.ChatPane, buildComposer func()) {
 		}
 		return welcomeLayout{70, 16, 8, cg, 24 * fs, 1.3, -0.35 * fs, 14 * fs, 1.45, -0.05 * fs}
 	})
+}
 
-	target := cp
-	if target == nil {
-		target = a.app.ActivePane()
-	}
-	draft := &a.app.Composer.ComposerDraftState
-	if target != nil {
-		draft = &target.EnsureComposer().ComposerDraftState
-	}
+func (a *view) buildWelcomeHero(
+	c *ui.Context,
+	pal ui.Reader[theme.Palette],
+	cp *state.ChatPane,
+	draft *pane.ComposerDraftState,
+	mountedAt time.Time,
+	lineMemo *ui.Memo[welcomeLineState],
+	layoutMemo *ui.Memo[welcomeLayout],
+	readRed func() bool,
+) {
 	welcomeShown := draft.WelcomeShown
+	hero := ui.Column().Key(paneScopedKey(cp, "welcome-hero")).Style(
+		s.Width(s.Fill), s.MaxWidth(kit.WelcomeMaxWidth), s.NoShrink(true), s.Align(s.Center),
+		s.Gap(func() float32 { return layoutMemo.Get().heroGap }),
+	)
+	if !ui.Untrack(readRed) && !pal.Peek().Animating && draft.WelcomeAnimatedShown != welcomeShown+1 {
+		draft.WelcomeAnimatedShown = welcomeShown + 1
+		prof := motion.Peek()
+		if !prof.Reduced && !prof.Instant && prof.Content.Duration > 0 {
+			var fromTr s.Transform
+			if prof.Content.OffsetDIP > 0 {
+				fromTr.Y = prof.Content.OffsetDIP
+			} else if prof.Content.StartScale > 0 && prof.Content.StartScale < 1 {
+				fromTr.Scale = prof.Content.StartScale
+			}
+			anim.AnimateFrom(hero, fromTr, s.Transform{}, prof.Content.StartAlpha, 1, ui.Animation{
+				Duration: prof.Content.Duration,
+				Ease:     motion.Curve(prof.Content.Curve),
+			})
+		}
+	}
+	hero.Children(func() {
+		buildWelcomeBrandMark(cp, func() s.Length { return s.Px(layoutMemo.Get().logoSize) })
+		ui.Column().Key(paneScopedKey(cp, "welcome-copy")).Style(
+			s.Width(s.Fill), s.Align(s.Center),
+			s.Gap(func() float32 { return layoutMemo.Get().textGroupGap }),
+		).Children(func() {
+			ui.Text(func() string { return greetingFor(locales.In(c.Locale()), mountedAt) }).Key(paneScopedKey(cp, "welcome-greeting")).Style(
+				s.FontSize(func() float32 { return layoutMemo.Get().heroSize }),
+				s.FontWeight(theme.WeightRegular),
+				s.LineHeight(func() float32 { return layoutMemo.Get().heroLH }),
+				s.LetterSpacing(func() float32 { return layoutMemo.Get().heroTracking }),
+				s.TextColor(s.Palette.Text),
+				s.TextAlign(s.Center),
+			)
+			a.buildWelcomeLine(pal, cp, lineMemo,
+				func() float32 { return layoutMemo.Get().subSize },
+				func() float32 { return layoutMemo.Get().subLH },
+				func() float32 { return layoutMemo.Get().subTracking },
+				readRed,
+			)
+		})
+	})
+}
+
+// buildPersistentComposerStage 在单一常驻容器内统一承载欢迎页 9:11 光学居中滚动与对话态底部停靠，
+// 确保 buildComposer 在 ChatPane 全生命周期仅挂载一次，且多行草稿与审批卡增高在同一 Flex 排版内零滞后完成。
+func (a *view) buildPersistentComposerStage(cp *state.ChatPane, opts PersistentStageOptions, buildComposer func()) {
+	c := ui.Current()
+	pal := theme.Reader()
+	palRed := theme.ReducedOf(pal)
+	readRed := func() bool { return a.app.ReduceMotion() || palRed() }
+	mountedAt := c.Now()
+	lineMemo := a.newWelcomeLineMemo(c)
+
+	winSize := c.Size()
+	var paneSize ui.Reader[ui.Size]
+	if cp != nil && cp.PaneHandle != (ui.Element{}) {
+		paneSize = cp.PaneHandle.Size()
+	}
+	layoutMemo := a.newWelcomeLayoutMemo(cp, winSize, paneSize, lineMemo)
+
+	draft := a.welcomeDraftFor(cp)
 	welcomeScroll := draft.EnsureWelcomeScroll()
-	screenKey := fmt.Sprintf("welcome-screen-%d", welcomeShown)
 	var scSize ui.Reader[ui.Size]
 	viewportHMemo := ui.NewMemo(func() float32 {
-		// 非分屏主窗格优先读取同帧响应式的舞台净高，避免拖面板高度、调窗高与并排↔堆叠切换晚一帧，
-		// 也避免非响应式的 cp.StageH 静态字段短路响应式依赖导致 Resize 后欢迎页卡在旧高度。
 		if h := a.liveWelcomeViewportHeight(cp); h > 0 {
 			return h
+		}
+		if opts.StageSize != nil {
+			if h := opts.StageSize.Get().Height; h > 0 {
+				return h
+			}
 		}
 		if scSize != nil {
 			if h := scSize.Get().Height; h > 0 {
@@ -225,83 +296,129 @@ func (a *view) buildWelcomeFor(cp *state.ChatPane, buildComposer func()) {
 		return draft.WelcomeLastH
 	})
 
-	layout.NativeScroll(paneScopedKey(cp, screenKey), welcomeScroll, layout.NativeScrollOptions{
-		TopInset:        6,
-		BottomInset:     func() float32 { return 6 },
-		OnScrollElement: func(sc ui.Element) { scSize = sc.Size() },
-	}, func() {
-		ui.Column().Style(
-			s.Width(s.Fill),
-			s.MinHeight(func() s.Length {
-				h := viewportHMemo.Get()
-				if h > 0 {
-					draft.WelcomeLastH = h
-				}
-				return s.Px(h)
-			}),
-			s.Align(s.Center),
-			s.Padding(0, 24, 24, 24),
-		).Children(func() {
-			// 上 9 / 下 11 光学居中，让品牌标志、问候语与极简输入框整体稳落画布视觉中心。
-			ui.Box().Style(s.Width(s.Fill), s.MinHeight(24), s.Grow(9))
+	isNotCentered := func() bool { return !opts.Centered.Get() }
+	var sc ui.Element
 
-			hero := ui.Column().Key(paneScopedKey(cp, "welcome-hero")).Style(
-				s.Width(s.Fill), s.MaxWidth(kit.WelcomeMaxWidth), s.NoShrink(true), s.Align(s.Center),
-				s.Gap(func() float32 { return layoutMemo.Get().heroGap }),
-			)
-			if !ui.Untrack(readRed) && !pal.Peek().Animating && draft.WelcomeAnimatedShown != welcomeShown+1 {
-				draft.WelcomeAnimatedShown = welcomeShown + 1
-				prof := motion.Peek()
-				if !prof.Reduced && !prof.Instant && prof.Content.Duration > 0 {
-					var fromTr s.Transform
-					if prof.Content.OffsetDIP > 0 {
-						fromTr.Y = prof.Content.OffsetDIP
-					} else if prof.Content.StartScale > 0 && prof.Content.StartScale < 1 {
-						fromTr.Scale = prof.Content.StartScale
-					}
-					anim.AnimateFrom(hero, fromTr, s.Transform{}, prof.Content.StartAlpha, 1, ui.Animation{
-						Duration: prof.Content.Duration,
-						Ease:     motion.Curve(prof.Content.Curve),
-					})
-				}
+	// ShowSession("") 重置新对话时会把 draft.WelcomeScroll 置空；监听导航与草稿变更先同步请求滚回顶部，
+	// 再于下一帧 AfterFrame（紧贴同帧 tracks.sync(true) 写回 y=0 之前）把常驻滚动状态回挂，避免帧前读到旧偏移。
+	type scrollSyncKey struct {
+		centered bool
+		nav      state.StageNavSnapshot
+		draftRev uint64
+	}
+	firstScrollSync := true
+	ui.Watch(func() scrollSyncKey {
+		var draftRev uint64
+		if cp != nil {
+			draftRev = cp.EnsureComposer().ComposerSignals().WatchDraftRev()
+		}
+		return scrollSyncKey{
+			centered: opts.Centered.Get(),
+			nav:      a.app.WatchStageNav(),
+			draftRev: draftRev,
+		}
+	}, func(cur, _ scrollSyncKey) {
+		if firstScrollSync {
+			firstScrollSync = false
+			return
+		}
+		if !cur.centered {
+			if sc.Valid() {
+				sc.ScrollTo(0, 0)
 			}
-			hero.Children(func() {
-				buildWelcomeBrandMark(cp, func() s.Length { return s.Px(layoutMemo.Get().logoSize) })
-				ui.Column().Key(paneScopedKey(cp, "welcome-copy")).Style(
-					s.Width(s.Fill), s.Align(s.Center),
-					s.Gap(func() float32 { return layoutMemo.Get().textGroupGap }),
-				).Children(func() {
-					ui.Text(func() string { return greetingFor(locales.In(c.Locale()), mountedAt) }).Key(paneScopedKey(cp, "welcome-greeting")).Style(
-						s.FontSize(func() float32 { return layoutMemo.Get().heroSize }),
-						s.FontWeight(theme.WeightRegular),
-						s.LineHeight(func() float32 { return layoutMemo.Get().heroLH }),
-						s.LetterSpacing(func() float32 { return layoutMemo.Get().heroTracking }),
-						s.TextColor(s.Palette.Text),
-						s.TextAlign(s.Center),
-					)
-					a.buildWelcomeLine(pal, cp, lineMemo,
-						func() float32 { return layoutMemo.Get().subSize },
-						func() float32 { return layoutMemo.Get().subLH },
-						func() float32 { return layoutMemo.Get().subTracking },
-						readRed,
-					)
+			welcomeScroll.ScrollTo(0, 0)
+			return
+		}
+		if draft.WelcomeScroll == nil {
+			if sc.Valid() {
+				sc.ScrollTo(0, 0)
+			}
+			welcomeScroll.ScrollTo(0, 0)
+		}
+	})
+	ui.AfterFrame(func() {
+		if ui.Untrack(opts.Centered.Get) && draft.WelcomeScroll == nil {
+			draft.WelcomeScroll = welcomeScroll
+		}
+	})
+
+	wrap := ui.Column().Key(paneScopedKey(cp, "composer-float-host")).Style(
+		s.Position(s.Absolute),
+		s.Left(0),
+		s.ZIndex(28),
+		s.Dynamic(func() s.Attr {
+			if opts.Centered.Get() {
+				return s.Of(s.Top(0), s.Bottom(0), s.Right(0), s.Overflow(s.Clip))
+			}
+			var dockW float32
+			if opts.DockWidth != nil {
+				dockW = opts.DockWidth.Get()
+			}
+			return s.Of(s.Right(s.Px(dockW)), s.Bottom(0), s.Overflow(s.Visible))
+		}),
+	).PassThrough(isNotCentered)
+
+	wrap.Children(func() {
+		sc = ui.Box().Key(paneScopedKey(cp, "welcome-scroll")).
+			TrackScroll(welcomeScroll).
+			Scrollbars(false).
+			PassThrough(isNotCentered).
+			Style(s.Dynamic(func() s.Attr {
+				if opts.Centered.Get() {
+					return s.Of(s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinHeight(0), s.Overflow(s.Scroll))
+				}
+				return s.Of(s.Width(s.Fill), s.Overflow(s.Visible))
+			}))
+		scSize = sc.Size()
+		sc.Children(func() {
+			body := ui.Column().Key(paneScopedKey(cp, "welcome-body")).
+				PassThrough(isNotCentered).
+				Style(s.Dynamic(func() s.Attr {
+					if opts.Centered.Get() {
+						h := viewportHMemo.Get()
+						if h > 0 {
+							draft.WelcomeLastH = h
+						}
+						return s.Of(
+							s.Width(s.Fill),
+							s.MinHeight(s.Px(h)),
+							s.Align(s.Center),
+							s.Padding(0, 24, 24, 24),
+						)
+					}
+					return s.Of(s.Width(s.Fill))
+				}))
+			body.Children(func() {
+				ui.Show(opts.Centered.Get, func() {
+					// 上 9 / 下 11 光学居中，让品牌标志、问候语与极简输入框整体稳落画布视觉中心。
+					ui.Box().Style(s.Width(s.Fill), s.MinHeight(24), s.Grow(9))
+					a.buildWelcomeHero(c, pal, cp, draft, mountedAt, lineMemo, layoutMemo, readRed)
+					ui.Box().Style(s.Height(func() s.Length { return s.Px(layoutMemo.Get().composerGap) }), s.NoShrink(true))
+				})
+				ui.Box().Key(paneScopedKey(cp, "welcome-composer-wrap")).Style(
+					s.Width(s.Fill),
+					s.NoShrink(true),
+					s.Dynamic(func() s.Attr {
+						if opts.Centered.Get() {
+							return s.MaxWidth(kit.WelcomeMaxWidth)
+						}
+						return s.Attr{}
+					}),
+				).PassThrough(true).Children(buildComposer)
+				ui.Show(opts.Centered.Get, func() {
+					ui.Box().Style(s.Width(s.Fill), s.MinHeight(24), s.Grow(11))
 				})
 			})
-
-			ui.Box().Style(s.Height(func() s.Length { return s.Px(layoutMemo.Get().composerGap) }), s.NoShrink(true))
-
-			// 紧随问候语下方的垂直居中极简输入框；发送首条消息后通过非线性 FLIP 弹簧飞落到底部。
-			ui.Box().Key(paneScopedKey(cp, "welcome-composer-wrap")).Style(
-				s.Width(s.Fill), s.MaxWidth(kit.WelcomeMaxWidth), s.NoShrink(true),
-			).Children(func() {
-				if buildComposer != nil {
-					buildComposer()
-				} else if a.host.BuildComposer != nil {
-					a.host.BuildComposer(true)
-				}
+		})
+		ui.Show(opts.Centered.Get, func() {
+			layout.OverlayScrollbar(layout.OverlayScrollbarSpec{
+				Key:           paneScopedKey(cp, "welcome-sb"),
+				State:         welcomeScroll,
+				ScrollElement: sc,
+				ViewHeight:    viewportHMemo.Get,
+				TopInset:      6,
+				BottomInset:   func() float32 { return 6 },
 			})
-
-			ui.Box().Style(s.Width(s.Fill), s.MinHeight(24), s.Grow(11))
 		})
 	})
 }

@@ -89,19 +89,14 @@ func TestWelcomeAlwaysCenteredHorizontallyAndVerticallyAcrossWindowSizes(t *test
 
 	sidebarWSig := ui.NewSignal(float32(260))
 	compHSig := ui.NewSignal(float32(105))
+	centeredSig := ui.NewSignal(true)
 	var paneBox, compEl ui.Element
-	host := &Host{
-		BuildComposer: func(centered bool) {
-			compEl = ui.Box().Key("mock-composer").Style(
-				s.Width(s.Fill),
-				s.Height(func() s.Length { return s.Px(compHSig.Get()) }),
-			)
-		},
-	}
+	host := &Host{}
 
 	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
+		centeredMemo := ui.NewMemo(centeredSig.Get)
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(44, 8, 8, 0)).Children(func() {
 			ui.Box().Style(
 				s.Width(func() s.Length { return s.Px(sidebarWSig.Get()) }),
@@ -110,7 +105,15 @@ func TestWelcomeAlwaysCenteredHorizontallyAndVerticallyAcrossWindowSizes(t *test
 			)
 			paneBox = ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill))
 			paneBox.Children(func() {
-				BuildWelcomeFor(app, host, app.PrimaryPane(), nil)
+				BuildPersistentComposerStage(app, host, app.PrimaryPane(), PersistentStageOptions{
+					Centered:  centeredMemo,
+					StageSize: paneBox.Size(),
+				}, func() {
+					compEl = ui.Box().Key("mock-composer").Style(
+						s.Width(s.Fill),
+						s.Height(func() s.Length { return s.Px(compHSig.Get()) }),
+					)
+				})
 			})
 		})
 	}, 1100, 760)

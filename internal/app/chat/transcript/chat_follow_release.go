@@ -230,7 +230,7 @@ func watchDockMeasurement(cp *pane.ChatPane, reset, complete func()) {
 // smoothDockHeightFor 包装 smoothDockHeight 并在主对话内联请求卡退场完毕当帧预还原被抑制前的底栏高度，
 // 消除内联请求卡卸载与 composer-dock 下一帧才测得新高度之间的 1 帧下坠回弹抖动。
 func (a *view) smoothDockHeightFor(cp *pane.ChatPane, floating bool, reduced func() bool) ui.Reader[float32] {
-	if cp == nil || !cp.InlineRequestHost {
+	if cp == nil || !floating {
 		return smoothDockHeight(cp, floating, reduced)
 	}
 	return smoothDockHeight(cp, floating, reduced, func() bool {

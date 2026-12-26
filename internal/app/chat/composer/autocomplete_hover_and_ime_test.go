@@ -357,7 +357,7 @@ func TestComposerIMECompositionSlashFilterKeyYieldAndCleanInput(t *testing.T) {
 		theme.Bind(theme.StaticReader(p))
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End)).Children(func() {
-			v.buildComposerFor(false, cp)
+			v.buildComposerFor(PersistentOptions{}, cp)
 		})
 		v.buildComposerAutocompletePopoverFor(a.MainWindow(), a.ActivePaneScope())
 	}, 760, 540)

@@ -53,7 +53,7 @@ func TestComposerQueueStripHidesBackgroundNoticesAndPreservesHumanQueueOps(t *te
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(p))
 		ui.Column().Style(s.Width(720), s.Background(p.Shell)).Children(func() {
-			v.buildComposerFor(false, cp)
+			v.buildComposerFor(PersistentOptions{}, cp)
 		})
 	}, 760, 360)
 	defer tt.Close()

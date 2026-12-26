@@ -72,6 +72,7 @@ type ChatPane struct {
 	EffDockHSig               *ui.Signal[float32]
 	ApprovalFloatHSig         *ui.Signal[float32]
 	ApprovalExitingSig        *ui.Signal[bool]
+	ApprovalHostSig           *ui.Signal[ApprovalHostState]
 	SessionEpochSig           *ui.Signal[uint64]
 	DockSnapDoneSig           *ui.Signal[uint64]
 	DockSnapPending           bool

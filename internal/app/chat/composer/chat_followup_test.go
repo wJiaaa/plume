@@ -60,7 +60,7 @@ func TestComposerFollowupGhostAndTabAccept(t *testing.T) {
 	// 2. 真渲染空框显示幽灵建议，聚焦后按 Tab 一键填入输入框。
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(p))
-		v.buildComposerFor(false, cp)
+		v.buildComposerFor(PersistentOptions{}, cp)
 	}, 900, 320)
 	tt.Frame()
 	tt.Frame()

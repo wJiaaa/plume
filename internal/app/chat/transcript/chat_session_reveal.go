@@ -7,8 +7,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/chat/composer"
-	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit/pane"
@@ -99,25 +97,6 @@ func setupTranscriptReveal(
 		reveal.Trigger(dir, ui.Untrack(readRed))
 	})
 	return reveal
-}
-
-func (a *view) buildWelcomeWithReveal(cp *pane.ChatPane, animate bool, pal ui.Reader[theme.Palette]) {
-	var revealAttr s.Attr
-	if animate {
-		// 欢迎页内部 welcome-hero 已自带微升缩放动效，而居中输入框要求首帧垂直位置零跳变，
-		// 因此外层仅施加纯 GPU Opacity 显影，既柔和过渡又保持输入框稳落靶心。
-		reveal := motion.NewContentRevealEntering(motion.RevealContent, -1, ui.Untrack(a.reducedReader(pal)))
-		revealAttr = reveal.OpacityAttr()
-	}
-	ui.Column().Key(paneScopedKey(cp, "welcome-reveal-clip")).Style(
-		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip),
-	).Children(func() {
-		ui.Column().Key(paneScopedKey(cp, "welcome-reveal-host")).Style(
-			s.Grow(1), s.MinHeight(0), s.Width(s.Fill), revealAttr,
-		).Children(func() {
-			chatrun.BuildWelcomeFor(a.app, a.host.Running, cp, func() { composer.BuildComposerCenteredFor(a.app, a.host.Composer, true, cp) })
-		})
-	})
 }
 
 type transcriptContentEndState struct {

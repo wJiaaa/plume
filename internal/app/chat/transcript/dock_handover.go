@@ -3,15 +3,20 @@
 package transcript
 
 import (
+	"math"
+	"time"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/tokens/motion"
+	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -90,7 +95,9 @@ func computeEffectiveDockLayout(
 
 // bindDockHandoverController 协调右侧停靠栏独立弹簧与主窗口右侧面板的互斥交接状态机。
 func bindDockHandoverController(
+	initInChat bool,
 	initSID string,
+	readInChat func() bool,
 	readSID func() string,
 	ownsEnvMemo, canDockMemo, dockWantMemo *ui.Memo[bool],
 	panelHandoverSig *ui.Signal[pane.PanelHandoverState],
@@ -101,20 +108,22 @@ func bindDockHandoverController(
 	dockProgress := ui.NewAnimated(boolFloat(ui.Untrack(dockWantMemo.Get)), dockAnim)
 	handoverModeSig := ui.NewSignal(dockHandoverIdle)
 	type dockWatchKey struct {
-		sid  string
-		want bool
+		inChat bool
+		sid    string
+		want   bool
 	}
+	lastInChat := initInChat
 	lastDockSID := initSID
 	firstDockWatch := true
 	ui.Watch(func() dockWatchKey {
-		return dockWatchKey{sid: readSID(), want: dockWantMemo.Get()}
+		return dockWatchKey{inChat: readInChat(), sid: readSID(), want: dockWantMemo.Get()}
 	}, func(cur, prev dockWatchKey) {
 		if firstDockWatch {
 			firstDockWatch = false
 			return
 		}
-		switched := cur.sid != lastDockSID
-		lastDockSID = cur.sid
+		switched := cur.sid != lastDockSID || cur.inChat != lastInChat
+		lastInChat, lastDockSID = cur.inChat, cur.sid
 		reduced := ui.Untrack(readRed)
 		owns := ui.Untrack(ownsEnvMemo.Get)
 		ho := pane.PanelHandoverState{}
@@ -189,6 +198,296 @@ func bindDockHandoverController(
 			ho,
 		)
 	})
+}
+
+type chatPaneDockCtx struct {
+	envState             *envview.State
+	sessionMemo          *ui.Memo[stageSessionKey]
+	readDockJudgeW       func() float32
+	envOpenMemo          *ui.Memo[bool]
+	curDockWMemo         *ui.Memo[float32]
+	dockShownMemo        *ui.Memo[bool]
+	dockContentShownMemo *ui.Memo[bool]
+	dockRevealMemo       *ui.Memo[float32]
+	envDockedShownMemo   *ui.Memo[bool]
+	dockWantMemo         *ui.Memo[bool]
+}
+
+// bindChatPaneDock 在窗格主容器层绑定会话停靠栏交接与主对话列宽派生，
+// 使常驻输入框、对话流与右侧停靠栏在任意模式切换首帧即对齐同一宽度事实源。
+func (a *view) bindChatPaneDock(
+	cp *pane.ChatPane,
+	isChild, isPopout bool,
+	inChatMemo *ui.Memo[bool],
+	paneW *ui.Signal[float32],
+	stageSize ui.Reader[ui.Size],
+	pal ui.Reader[theme.Palette],
+) chatPaneDockCtx {
+	c := ui.Current()
+	readRed := a.reducedReader(pal)
+	stageWSig := cp.EnsureStageW()
+	epochSig := cp.EnsureSessionEpoch()
+	_, _ = cp.EnsureComposerDockH(), cp.EnsureApprovalFloatH()
+
+	sessionMemo := ui.NewMemo(func() stageSessionKey {
+		_, _ = a.app.WatchStageNav(), a.app.WatchViewsRev()
+		sv := a.app.ViewForPane(cp)
+		sid := paneSessionID(cp, sv)
+		if sig := a.app.ViewSignal(sid, sv); sig != nil {
+			_, _ = sig.WatchMessages(), sig.WatchRunning()
+		}
+		sk := ""
+		if sv != nil {
+			sk = sv.UiKey()
+		}
+		return stageSessionKey{sv: sv, sid: sid, sessionKey: sk}
+	})
+	initSess := ui.Untrack(sessionMemo.Get)
+	lastStageSID := initSess.sid
+	lastSeenEpoch := epochSig.Peek()
+	firstSessWatch := true
+	ui.Watch(sessionMemo.Get, func(cur, _ stageSessionKey) {
+		if firstSessWatch {
+			firstSessWatch = false
+			return
+		}
+		if cur.sid != lastStageSID {
+			lastStageSID = cur.sid
+			if ui.Untrack(inChatMemo.Get) && epochSig.Peek() == lastSeenEpoch {
+				cp.BumpSessionEpoch()
+			}
+			lastSeenEpoch = epochSig.Peek()
+		}
+	})
+	readRawW := func() float32 {
+		_ = a.app.WatchStageNav()
+		_ = a.app.WatchPanelGeomRev()
+		_ = a.app.PanelSignals().WatchFrame()
+		_ = stageWSig.Get()
+		if cp.StageW > 0 {
+			return cp.StageW
+		}
+		useSplitStageW := cp.IsPrimary() && !a.app.Composer.Panes.IsSplit()
+		if useSplitStageW && a.app.ChatSplit.StageW > 0 {
+			return a.app.ChatSplit.StageW
+		}
+		if w := paneW.Get(); w > 0 {
+			return w
+		}
+		return a.paneInitialWidth(cp, 0)
+	}
+	envState := a.app.EnvCardStateFor(cp)
+	panelHandoverSig := cp.EnsurePanelHandover()
+	readDockJudgeW := func() float32 {
+		if !isChild && !isPopout && !a.app.Composer.Panes.IsSplit() && panelHandoverSig != nil {
+			if ho := panelHandoverSig.Get(); ho.Active && ho.TargetStageW > 0 {
+				return ho.TargetStageW
+			}
+		}
+		return readRawW()
+	}
+	ownsEnvMemo := ui.NewMemo(func() bool {
+		if !inChatMemo.Get() {
+			return false
+		}
+		_ = a.app.WatchStageNav()
+		_ = a.app.PanelSignals().WatchFrame()
+		ap := a.app.ActivePane()
+		return !isChild && envState != nil && (isPopout || !a.app.Composer.Panes.IsSplit() || ap == nil || ap.ID == cp.ID)
+	})
+	canDockMemo := ui.NewMemo(func() bool { return ownsEnvMemo.Get() && envState.CanDockWidth(readDockJudgeW()) })
+	type widthSyncKey struct {
+		owns bool
+		w    float32
+	}
+	firstWidthSync := true
+	ui.Watch(func() widthSyncKey {
+		return widthSyncKey{owns: ownsEnvMemo.Get(), w: readDockJudgeW()}
+	}, func(cur, _ widthSyncKey) {
+		if cur.owns {
+			if firstWidthSync {
+				if _, changed := envState.SyncStageWidthQuiet(cur.w); changed {
+					if curCtx := ui.Current(); curCtx != nil {
+						curCtx.Post(envState.Touch)
+					}
+				}
+			} else {
+				envState.SyncStageWidth(cur.w)
+			}
+		}
+		firstWidthSync = false
+	})
+	a.app.AgentRuntime.Workflow.EnsureInit()
+	envOpenMemo := ui.NewMemo(func() bool {
+		_ = a.app.WatchStageNav()
+		return canDockMemo.Get() && a.app.Prefs.EnvironmentCardPrefs().Open
+	})
+	planDockWantMemo := ui.NewMemo(func() bool {
+		_, _, _ = a.app.WatchStageNav(), a.app.WatchApprovalsRev(), a.app.AgentRuntime.Workflow.WatchPlanModeRev()
+		if envState != nil {
+			_ = envState.Version()
+		}
+		sk := sessionMemo.Get()
+		if sig := a.app.ViewSignal(sk.sid, sk.sv); sig != nil {
+			_, _ = sig.WatchMessages(), sig.WatchTodo()
+		}
+		planKey := sk.sid
+		if planKey == "" {
+			planKey = sk.sessionKey
+		}
+		_ = a.app.AgentRuntime.Workflow.Plans.SessionSignal(planKey).Get()
+		return canDockMemo.Get() && sk.sv != nil && cards.HasRightDockedPlan(a.app, sk.sv, "")
+	})
+	dockWantMemo := ui.NewMemo(func() bool {
+		return envOpenMemo.Get() || planDockWantMemo.Get()
+	})
+	dockAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.04}}
+	dockLayoutMemo := bindDockHandoverController(
+		ui.Untrack(inChatMemo.Get),
+		initSess.sid,
+		inChatMemo.Get,
+		func() string { return sessionMemo.Get().sid },
+		ownsEnvMemo, canDockMemo, dockWantMemo,
+		panelHandoverSig, envState, readRed, dockAnim,
+	)
+	curDockWMemo := ui.NewMemo(func() float32 { return dockLayoutMemo.Get().width })
+	dockShownMemo := ui.NewMemo(func() bool { return ownsEnvMemo.Get() && dockLayoutMemo.Get().shellShown })
+	dockContentShownMemo := ui.NewMemo(func() bool { return ownsEnvMemo.Get() && dockLayoutMemo.Get().contentShown })
+	dockRevealMemo := ui.NewMemo(func() float32 { return dockLayoutMemo.Get().reveal })
+	envDockedShownMemo := ui.NewMemo(func() bool {
+		return ownsEnvMemo.Get() && (envOpenMemo.Get() || (!planDockWantMemo.Get() && dockContentShownMemo.Get()))
+	})
+	planDockedShownMemo := ui.NewMemo(func() bool { return ownsEnvMemo.Get() && planDockWantMemo.Get() })
+
+	canReleaseWindowEnv := func() bool {
+		if isPopout || !a.app.Composer.Panes.IsSplit() {
+			return true
+		}
+		ap := a.app.ActivePane()
+		return ap == nil || ap.ID == cp.ID
+	}
+	boundRightPlan := false
+	if envState != nil && ui.Untrack(ownsEnvMemo.Get) {
+		if initSess.sid != "" {
+			envState.ResetForSession(initSess.sid, a.paneCWD(cp, initSess.sv))
+		}
+		envState.InitRightPlanDocked(ui.Untrack(planDockedShownMemo.Get))
+		envState.BindRightPlanDocked(planDockedShownMemo.Get)
+		boundRightPlan = true
+	}
+	firstOwnsWatch := true
+	ui.Watch(ownsEnvMemo.Get, func(owns, prevOwns bool) {
+		if firstOwnsWatch {
+			firstOwnsWatch = false
+			return
+		}
+		if envState == nil {
+			return
+		}
+		if owns && !prevOwns {
+			sk := sessionMemo.Peek()
+			if sk.sid != "" {
+				envState.ResetForSession(sk.sid, a.paneCWD(cp, sk.sv))
+			}
+			envState.BindRightPlanDocked(planDockedShownMemo.Get)
+			envState.SetRightPlanDocked(ui.Untrack(planDockedShownMemo.Get))
+			boundRightPlan = true
+			return
+		}
+		if !owns && prevOwns && boundRightPlan {
+			boundRightPlan = false
+			if canReleaseWindowEnv() {
+				envState.BindRightPlanDocked(nil)
+				envState.SetRightPlanDocked(false)
+			}
+		}
+	})
+	ui.OnCleanup(func() {
+		if envState != nil && boundRightPlan && canReleaseWindowEnv() {
+			envState.BindRightPlanDocked(nil)
+		}
+	})
+
+	type dockFlagKey struct {
+		sid   string
+		shown bool
+	}
+	ui.Watch(func() dockFlagKey {
+		return dockFlagKey{sid: sessionMemo.Get().sid, shown: envDockedShownMemo.Get()}
+	}, func(cur, _ dockFlagKey) {
+		if envState != nil && ui.Untrack(ownsEnvMemo.Get) {
+			if cur.sid != "" {
+				envState.ResetForSession(cur.sid, a.paneCWD(cp, sessionMemo.Peek().sv))
+			}
+			envState.DockedActive = cur.shown
+		}
+	})
+	firstRightPlanWatch := true
+	ui.Watch(func() dockFlagKey {
+		return dockFlagKey{sid: sessionMemo.Get().sid, shown: planDockedShownMemo.Get()}
+	}, func(cur, _ dockFlagKey) {
+		if firstRightPlanWatch {
+			firstRightPlanWatch = false
+			if envState != nil && ui.Untrack(ownsEnvMemo.Get) {
+				envState.RightPlanDocked = cur.shown
+			}
+			return
+		}
+		if envState != nil && ui.Untrack(ownsEnvMemo.Get) {
+			if cur.sid != "" {
+				envState.ResetForSession(cur.sid, a.paneCWD(cp, sessionMemo.Peek().sv))
+			}
+			// 同步推送响应式信号（非 Post 延后 1 帧），杜绝底部与右侧计划卡同帧双影。
+			envState.SetRightPlanDocked(cur.shown)
+		}
+	})
+
+	mainColTargetMemo := ui.NewMemo(func() float32 {
+		rawW := readRawW()
+		if rawW <= 0 {
+			rawW = stageSize.Get().Width
+		}
+		if rawW <= 0 {
+			return 0
+		}
+		return max(float32(0), rawW-curDockWMemo.Get())
+	})
+	initMainW := ui.Untrack(mainColTargetMemo.Get)
+	if cp.MainColWidthSig == nil && initMainW > 0 {
+		cp.MainColWidthSig = ui.NewSignal(initMainW)
+	} else {
+		cp.EnsureMainColWidth()
+	}
+	firstMainColWatch := true
+	ui.Watch(mainColTargetMemo.Get, func(w, _ float32) {
+		if firstMainColWatch {
+			firstMainColWatch = false
+			if w > 0 && math.Abs(float64(w-cp.EnsureMainColWidth().Peek())) > 0.5 {
+				c.Post(func() {
+					if next := ui.Untrack(mainColTargetMemo.Get); next > 0 {
+						cp.SetMainColWidth(next)
+					}
+				})
+			}
+			return
+		}
+		if w > 0 {
+			cp.SetMainColWidth(w)
+		}
+	})
+
+	return chatPaneDockCtx{
+		envState:             envState,
+		sessionMemo:          sessionMemo,
+		readDockJudgeW:       readDockJudgeW,
+		envOpenMemo:          envOpenMemo,
+		curDockWMemo:         curDockWMemo,
+		dockShownMemo:        dockShownMemo,
+		dockContentShownMemo: dockContentShownMemo,
+		dockRevealMemo:       dockRevealMemo,
+		envDockedShownMemo:   envDockedShownMemo,
+		dockWantMemo:         dockWantMemo,
+	}
 }
 
 func (a *view) buildTranscriptFloatEnvCard(view *state.SessionView, cp *pane.ChatPane, floatingComposer bool, dockHSig, listW *ui.Signal[float32]) {

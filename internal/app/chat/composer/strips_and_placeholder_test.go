@@ -321,7 +321,7 @@ func TestDisabledChildComposerPlaceholderFollowsLiveLocale(t *testing.T) {
 		rootBuilds++
 		theme.Bind(theme.StaticReader(pal))
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			v.buildComposerFor(false, cp)
+			v.buildComposerFor(PersistentOptions{}, cp)
 		})
 	}, 640, 260)
 	defer tt.Close()

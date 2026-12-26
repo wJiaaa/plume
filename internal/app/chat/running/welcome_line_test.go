@@ -59,10 +59,8 @@ func TestWelcomeLinePlaceholderFadeInAndDisable(t *testing.T) {
 	}
 
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
+	centeredSig := ui.NewSignal(true)
 	host := &Host{
-		BuildComposer: func(_ bool) {
-			ui.Box().Key("test-composer").Style(s.Width(s.Fill), s.Height(80)).Label("test-composer-box")
-		},
 		HasWelcomeLine:     stub.HasWelcomeLine,
 		CurrentWelcomeLine: stub.CurrentWelcomeLine,
 		RefreshWelcomeLine: stub.RefreshWelcomeLine,
@@ -70,7 +68,12 @@ func TestWelcomeLinePlaceholderFadeInAndDisable(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(p))
-		BuildWelcome(app, host)
+		centeredMemo := ui.NewMemo(centeredSig.Get)
+		BuildPersistentComposerStage(app, host, app.ActivePane(), PersistentStageOptions{
+			Centered: centeredMemo,
+		}, func() {
+			ui.Box().Key("test-composer").Style(s.Width(s.Fill), s.Height(80)).Label("test-composer-box")
+		})
 	}, 900, 680)
 
 	// 1. 未就绪态：留 1 行空占位防输入框跳动，同时触发 RefreshWelcomeLine。
@@ -125,19 +128,21 @@ func TestWelcomeFirstFrameComposerDoesNotCollapse(t *testing.T) {
 	app.ChatSplit.StageH = 680
 
 	p := theme.Compute(true, s.RGB(59, 130, 246), 0.6)
+	centeredSig := ui.NewSignal(true)
 	var paintedYs []float32
-	host := &Host{
-		BuildComposer: func(_ bool) {
+	host := &Host{}
+
+	tester := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
+		centeredMemo := ui.NewMemo(centeredSig.Get)
+		BuildPersistentComposerStage(app, host, app.ActivePane(), PersistentStageOptions{
+			Centered: centeredMemo,
+		}, func() {
 			box := ui.Box().Key("test-composer").Style(s.Width(s.Fill), s.Height(86))
 			box.DrawOver(func(_ *ui.Painter, r ui.Rect) {
 				paintedYs = append(paintedYs, r.Y)
 			})
-		},
-	}
-
-	tester := ui.NewTester(func() {
-		theme.Bind(theme.StaticReader(p))
-		BuildWelcome(app, host)
+		})
 	}, 900, 680)
 	tester.Frame()
 

@@ -117,6 +117,79 @@ func (p *ChatPane) SetApprovalFloatH(h float32) {
 	}
 }
 
+// ApprovalHostState 描述窗格审批浮卡与消息流内联请求卡的当前宿主归属模式，由 ChatPane 舞台态派生驱动。
+type ApprovalHostState struct {
+	Floating bool
+	Inline   bool
+}
+
+// EnsureApprovalHost 返回窗格审批/内联请求宿主归属的响应式信号，惰性初始化自既有布尔字段以兼容独立测试夹具。
+func (p *ChatPane) EnsureApprovalHost() *ui.Signal[ApprovalHostState] {
+	if p == nil {
+		return nil
+	}
+	if p.ApprovalHostSig == nil {
+		p.ApprovalHostSig = ui.NewSignal(ApprovalHostState{
+			Floating: p.FloatingApprovalHost,
+			Inline:   p.InlineRequestHost,
+		})
+	}
+	return p.ApprovalHostSig
+}
+
+// InitApprovalHost 在窗格主容器首次挂载时同步落盘审批宿主初值并分配新信号，避免重挂载路径触发 OwnedWrites。
+func (p *ChatPane) InitApprovalHost(floating, inline bool) {
+	if p == nil {
+		return
+	}
+	p.FloatingApprovalHost = floating
+	p.InlineRequestHost = inline
+	p.ApprovalHostSig = ui.NewSignal(ApprovalHostState{
+		Floating: floating,
+		Inline:   inline,
+	})
+}
+
+// SetApprovalHost 在舞台模式切换的 Watch 回调中原子更新审批宿主归属与兼容布尔字段。
+func (p *ChatPane) SetApprovalHost(floating, inline bool) {
+	if p == nil {
+		return
+	}
+	p.FloatingApprovalHost = floating
+	p.InlineRequestHost = inline
+	sig := p.EnsureApprovalHost()
+	next := ApprovalHostState{Floating: floating, Inline: inline}
+	if sig.Peek() != next {
+		sig.Set(next)
+	}
+}
+
+// ResetApprovalHost 在窗格主容器卸载清理期复位审批宿主状态并释放旧信号引用。
+func (p *ChatPane) ResetApprovalHost() {
+	if p == nil {
+		return
+	}
+	p.FloatingApprovalHost = false
+	p.InlineRequestHost = false
+	p.ApprovalHostSig = nil
+}
+
+// WatchFloatingApprovalHost 响应式读取当前窗格是否由对话舞台独立悬浮槽承接审批横幅。
+func (p *ChatPane) WatchFloatingApprovalHost() bool {
+	if p == nil {
+		return false
+	}
+	return p.EnsureApprovalHost().Get().Floating
+}
+
+// WatchInlineRequestHost 响应式读取当前窗格是否由消息流底端内联槽承接本会话待处理请求卡。
+func (p *ChatPane) WatchInlineRequestHost() bool {
+	if p == nil {
+		return false
+	}
+	return p.EnsureApprovalHost().Get().Inline
+}
+
 // EnsureApprovalExiting 返回浮动审批/问答卡是否正处于受控退场窗口的响应式信号，
 // 供浮动宿主冻结 Bottom 基准值，并供内联待办/Agent Plan 卡片延迟承接防同帧抢位叠印。
 func (p *ChatPane) EnsureApprovalExiting() *ui.Signal[bool] {

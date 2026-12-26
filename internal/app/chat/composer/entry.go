@@ -234,18 +234,30 @@ func BuildAutocompleteItems(a *state.App, h *Host, m locales.Messages, trig stat
 	v := newView(a, h)
 	return v.buildAutocompleteItemsFor(v.composerBinding(a.ActivePane()), m, trig, now)
 }
+
+// PersistentOptions 配置每窗格唯一常驻输入框的响应式布局模式。
+type PersistentOptions struct {
+	StaticCentered bool
+	Centered       func() bool
+}
+
 func BuildComposer(a *state.App, h *Host, centered bool) {
-	newView(a, h).buildComposerFor(centered, a.ActivePane())
+	newView(a, h).buildComposerFor(PersistentOptions{StaticCentered: centered}, a.ActivePane())
 }
 
 // BuildComposerFor 为指定 ChatPane 渲染会话与键隔离的底部输入框卡片（含插件扩展槽与子窗格精简）。
 func BuildComposerFor(a *state.App, h *Host, cp *pane.ChatPane) {
-	newView(a, h).buildComposerFor(false, cp)
+	newView(a, h).buildComposerFor(PersistentOptions{}, cp)
 }
 
 // BuildComposerCenteredFor 为指定 ChatPane 渲染居中欢迎页或底部停靠形态的输入框卡片。
 func BuildComposerCenteredFor(a *state.App, h *Host, centered bool, cp *pane.ChatPane) {
-	newView(a, h).buildComposerFor(centered, cp)
+	newView(a, h).buildComposerFor(PersistentOptions{StaticCentered: centered}, cp)
+}
+
+// BuildComposerPersistentFor 为指定 ChatPane 挂载唯一常驻输入框，居中/停靠与审批宿主均随派生状态实时切换。
+func BuildComposerPersistentFor(a *state.App, h *Host, cp *pane.ChatPane, opts PersistentOptions) {
+	newView(a, h).buildComposerFor(opts, cp)
 }
 
 // BuildComposerAutocompletePopover 在主窗口当前激活窗格挂载输入框自动补全浮层（委托至 BuildComposerAutocompletePopoverFor）。
@@ -359,7 +371,9 @@ const (
 func (a *view) buildComposerAuxSlot(
 	pc paneComposer,
 	pal ui.Reader[theme.Palette],
-	centered, isChild bool,
+	staticCentered bool,
+	reactiveCentered func() bool,
+	isChild bool,
 	currentView func() *state.SessionView,
 	resolveOuterW func() float32,
 ) {
@@ -370,10 +384,6 @@ func (a *view) buildComposerAuxSlot(
 	}
 	fadeSpec := ui.Animation{Duration: composerAuxFadeInDur, Ease: anim.EasePlumeOut, NonMotion: true}
 
-	type auxSessKey struct {
-		sv  *state.SessionView
-		sid string
-	}
 	viewKeyMemo := ui.NewMemo(func() auxSessKey {
 		_, _ = a.app.WatchStageNav(), a.app.WatchViewsRev()
 		if sv := currentView(); sv != nil {
@@ -388,6 +398,10 @@ func (a *view) buildComposerAuxSlot(
 	suppressTodo := func() bool { return chattools.ApprovalBannerSuppressesInlineCard(a.app, pc.cp) }
 	type auxFlags struct{ planOrTodo, queue bool }
 	auxFlagsMemo := ui.NewMemo(func() auxFlags {
+		centered := staticCentered
+		if reactiveCentered != nil {
+			centered = reactiveCentered()
+		}
 		pt, q := a.composerAuxFlags(pc, centered, isChild, currentView, suppressTodo)
 		return auxFlags{pt, q}
 	})
@@ -515,30 +529,12 @@ func (a *view) buildComposerAuxSlot(
 		)
 		innerSize = inner.Size()
 		inner.Children(func() {
-			if !centered {
-				ui.DynamicOn(viewKeyMemo.Get, func(k auxSessKey) {
-					if k.sv == nil {
-						return
-					}
-					if !isChild {
-						anim.InlineRelayFade(
-							pc.scoped("plan-dock-relay"),
-							suppressTodo,
-							func() bool { return a.hasDockedPlanForPane(pc.cp, k.sv) },
-							readRed,
-							func() { cards.BuildDockedComposerPlanLive(a.app, a.host.Cards, k.sv, suppressTodo) },
-						)
-					}
-					anim.InlineRelayFade(
-						pc.scoped("todo-inline-relay"),
-						suppressTodo,
-						func() bool { return cards.HasOpenSessionTodos(a.app, k.sv) },
-						readRed,
-						func() {
-							cards.BuildInlineTodoCardLive(a.app, a.host.Cards, k.sv, colWFn, suppressTodo)
-						},
-					)
+			if reactiveCentered != nil {
+				ui.Show(func() bool { return !reactiveCentered() }, func() {
+					a.buildComposerAuxCards(pc, viewKeyMemo, isChild, suppressTodo, colWFn, readRed)
 				})
+			} else if !staticCentered {
+				a.buildComposerAuxCards(pc, viewKeyMemo, isChild, suppressTodo, colWFn, readRed)
 			}
 			ui.Box().Key(pc.scoped("queue-slot-wrap")).Style(s.Width(s.Fill), s.Shrink(0), s.Dynamic(func() s.Attr {
 				if f := auxFlagsMemo.Get(); f.queue && f.planOrTodo {

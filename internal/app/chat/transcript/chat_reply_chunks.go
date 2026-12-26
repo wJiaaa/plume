@@ -516,7 +516,7 @@ func (a *view) computeTranscriptSnapWithCache(
 	if keepTodo {
 		items = cards.SpliceUnifiedPlanInContext(items, state.TranscriptItem{Kind: state.ItemTodoCard, Key: "unified-plan-" + sessionKey, RoundIdx: -1})
 	}
-	if !hasLater && cp != nil && cp.InlineRequestHost && chattools.HasInlineRequestOrExitingFor(a.app, cp) {
+	if !hasLater && cp != nil && cp.WatchInlineRequestHost() && chattools.HasInlineRequestOrExitingFor(a.app, cp) {
 		items = append(items, state.TranscriptItem{Kind: state.ItemInlineRequest, Key: "inline-request-" + sessionKey, TopGap: 8, RoundIdx: -1})
 	}
 	holding := now.Before(vp.HoldUntil)

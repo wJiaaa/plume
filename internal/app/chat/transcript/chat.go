@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/composer"
+	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
@@ -31,12 +32,6 @@ const (
 	TranscriptHoldDuration           = 900 * time.Millisecond
 )
 
-type chatPaneStageKey struct {
-	mode       uint8 // 0=loading, 1=empty, 2=chat
-	sessionKey string
-	hasView    bool
-}
-
 func (a *view) paneInitialWidth(cp *pane.ChatPane, fallback float32) float32 {
 	if cp.StageW > 0 {
 		return cp.StageW
@@ -50,7 +45,8 @@ func (a *view) paneInitialWidth(cp *pane.ChatPane, fallback float32) float32 {
 	return fallback
 }
 
-// buildChatPaneFor 为目标 ChatPane 渲染对话卡片：单/双屏空态进欢迎页，子会话模式跳过欢迎大卡直接进对话与输入框。
+// buildChatPaneFor 为目标 ChatPane 渲染对话主窗格：全生命周期仅挂载 1 个常驻 Composer 实例，
+// 欢迎页居中与对话态底部停靠、以及 FloatingApprovalHost/InlineRequestHost 归属均由舞台态派生驱动。
 func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 	if cp == nil {
 		if cp = a.app.ActivePane(); cp == nil {
@@ -77,13 +73,6 @@ func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 		s.Background(s.Palette.Background),
 	)
 	cp.PaneHandle = paneEl
-	ui.OnCleanup(func() {
-		if cp.PaneHandle == paneEl {
-			cp.FloatingApprovalHost = false
-			cp.InlineRequestHost = false
-			cp.InlineRequestHandle = ui.Element{}
-		}
-	})
 	if cp.IsPrimary() && !a.app.Composer.Panes.IsSplit() {
 		a.setChatPaneHandle(paneEl)
 	}
@@ -117,35 +106,48 @@ func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 			a.host.AttachFilePaths(cp, files)
 		}
 	})
-	stageMemo := ui.NewMemo(func() chatPaneStageKey {
+	// 舞台模式：0=loading, 1=empty(欢迎页/空态), 2=chat。
+	stageMemo := ui.NewMemo(func() uint8 {
 		_, _ = a.app.WatchStageNav(), a.app.WatchViewsRev()
 		if cp.IsPrimary() && !a.app.Composer.Panes.IsSplit() {
 			a.app.EnsurePanes()
 		}
-		sv, key := a.app.ViewForPane(cp), ""
+		sv := a.app.ViewForPane(cp)
 		if sig := a.app.ViewSignal(paneSessionID(cp, sv), sv); sig != nil {
 			_, _ = sig.WatchMessages(), sig.WatchRunning()
 		}
-		if sv != nil {
-			key = sv.UiKey()
-		}
 		switch {
 		case (sv != nil && sv.Loading) || (isPopout && sv == nil):
-			return chatPaneStageKey{mode: 0, sessionKey: key, hasView: sv != nil}
+			return 0
 		case sv == nil || len(sv.Messages) == 0:
-			return chatPaneStageKey{mode: 1, sessionKey: key, hasView: sv != nil}
+			return 1
 		default:
-			// mode==2 普通对话态跨会话复用舞台与底部输入框外壳，仅在内部按会话切换消息流与停靠槽，
-			// 消除整棵 composer-card / richinput 销毁重建引发的闪烁、焦点重绑与首帧测量跳变。
-			return chatPaneStageKey{mode: 2, hasView: true}
+			return 2
+		}
+	})
+	inChatMemo := ui.NewMemo(func() bool { return stageMemo.Get() == 2 })
+	centeredMemo := ui.NewMemo(func() bool { return !isChild && !isPopout && stageMemo.Get() == 1 })
+
+	initInChat := ui.Untrack(inChatMemo.Get)
+	cp.InitApprovalHost(initInChat, initInChat)
+	firstApprovalHostWatch := true
+	ui.Watch(inChatMemo.Get, func(inChat, _ bool) {
+		if firstApprovalHostWatch {
+			firstApprovalHostWatch = false
+			return
+		}
+		cp.SetApprovalHost(inChat, inChat)
+	})
+	ui.OnCleanup(func() {
+		if cp.PaneHandle == paneEl {
+			cp.ResetApprovalHost()
+			cp.InlineRequestHandle = ui.Element{}
 		}
 	})
 
 	paneEl.Children(func() {
 		if !isChild && a.host.BuildBackdropLayer != nil {
-			ui.DynamicOn(func() bool {
-				return stageMemo.Get().mode == 2
-			}, func(inChat bool) {
+			ui.DynamicOn(inChatMemo.Get, func(inChat bool) {
 				scope := "new_chat"
 				if inChat {
 					scope = "in_chat"
@@ -160,45 +162,77 @@ func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 		if !isChild {
 			a.buildChatPaneBanners(cp, readMsgs, pal)
 		}
-		hasStageInit := false
-		prevStageMode := uint8(0)
-		prevStageKey := ""
-		ui.DynamicOn(stageMemo.Get, func(sk chatPaneStageKey) {
-			// MyGo ui.DynamicOn 先构造新分支再执行旧分支 OnCleanup，必须在此同步更新宿主标志，
-			// 避免从对话态（mode==2）切回欢迎页/加载态时新挂载的 composer 读到陈旧 true 而漏挂审批横幅。
-			cp.FloatingApprovalHost = sk.mode == 2
-			cp.InlineRequestHost = sk.mode == 2
-			prevMode, prevKey := prevStageMode, prevStageKey
-			wasInit := hasStageInit
-			hasStageInit, prevStageMode, prevStageKey = true, sk.mode, sk.sessionKey
-			switch sk.mode {
-			case 0:
-				a.buildEmptyPanePlaceholder(cp, isPopout, locales.WindowLoadingSession, pal)
-				composer.BuildComposerFor(a.app, a.host.Composer, cp)
-			case 1:
-				if isChild || isPopout {
-					a.buildEmptyPanePlaceholder(cp, isPopout, locales.WindowNoMessages, pal)
-					composer.BuildComposerFor(a.app, a.host.Composer, cp)
-				} else {
-					animateWelcome := wasInit && (prevMode == 2 || (prevMode == 1 && sk.sessionKey != prevKey))
-					a.buildWelcomeWithReveal(cp, animateWelcome, pal)
+
+		paneStage := ui.Box().Key(paneScopedKey(cp, "chat-stage-row")).Style(
+			s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip),
+		)
+		stageSize := paneStage.Size()
+		dockCtx := a.bindChatPaneDock(cp, isChild, isPopout, inChatMemo, paneW, stageSize, pal)
+
+		paneStage.Children(func() {
+			hasStageInit := false
+			prevStageMode := uint8(0)
+			ui.DynamicOn(stageMemo.Get, func(mode uint8) {
+				prevMode := prevStageMode
+				wasInit := hasStageInit
+				hasStageInit, prevStageMode = true, mode
+				switch mode {
+				case 0:
+					a.buildEmptyPanePlaceholder(cp, isPopout, locales.WindowLoadingSession, pal)
+				case 1:
+					if isChild || isPopout {
+						a.buildEmptyPanePlaceholder(cp, isPopout, locales.WindowNoMessages, pal)
+					}
+				default:
+					// 仅从欢迎页切入已有历史会话（paneSessionID 非空）时触发入场微升；
+					// 欢迎页直接发送首条消息时草稿尚无正式 ID，保持气泡与布局零位移直出。
+					curSID := paneSessionID(cp, a.app.ViewForPane(cp))
+					a.buildChatStageContent(cp, dockCtx, wasInit && prevMode == 1 && curSID != "", paneH, pal)
 				}
-			default:
-				// 仅从欢迎页切入已有历史会话（paneSessionID 非空）时触发入场微升；
-				// 欢迎页直接发送首条消息时草稿尚无正式 ID，保持气泡与布局零位移直出。
-				curSID := paneSessionID(cp, a.app.ViewForPane(cp))
-				a.buildChatStageWithDock(cp, stageBuildOpts{
-					isChild:      isChild,
-					isPopout:     isPopout,
-					enterOnMount: wasInit && prevMode == 1 && curSID != "",
-				}, paneW, paneH, pal)
-			}
+			})
+			a.buildPersistentComposerHost(cp, isChild || isPopout, centeredMemo, dockCtx.curDockWMemo, stageSize)
 		})
 		ui.Show(dragOver, func() { BuildFileDropOverlay(paneScopedKey(cp, "chat-drop-overlay")) })
 	})
 }
+
+func (a *view) buildPersistentComposerHost(
+	cp *pane.ChatPane,
+	alwaysDocked bool,
+	centeredMemo *ui.Memo[bool],
+	curDockWMemo *ui.Memo[float32],
+	stageSize ui.Reader[ui.Size],
+) {
+	renderComposer := func() {
+		curWin := a.app.CurrentWindow()
+		prev := curWin.RenderPane
+		curWin.RenderPane = cp
+		opts := composer.PersistentOptions{}
+		if !alwaysDocked {
+			opts.Centered = centeredMemo.Get
+		}
+		composer.BuildComposerPersistentFor(a.app, a.host.Composer, cp, opts)
+		curWin.RenderPane = prev
+	}
+	if alwaysDocked {
+		ui.Box().Key(paneScopedKey(cp, "composer-float-host")).Style(
+			s.Position(s.Absolute),
+			s.Left(0),
+			s.Right(func() s.Length { return s.Px(curDockWMemo.Get()) }),
+			s.Bottom(0),
+			s.ZIndex(28),
+		).PassThrough(true).Children(renderComposer)
+		return
+	}
+	chatrun.BuildPersistentComposerStage(a.app, a.host.Running, cp, chatrun.PersistentStageOptions{
+		Centered:  centeredMemo,
+		DockWidth: curDockWMemo,
+		StageSize: stageSize,
+	}, renderComposer)
+}
+
 func (a *view) buildEmptyPanePlaceholder(cp *pane.ChatPane, isPopout bool, textFn func() string, pal ui.Reader[theme.Palette]) {
-	ui.Box().Key(paneScopedKey(cp, "transcript-wrap")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+	ui.Box().Key(paneScopedKey(cp, "transcript-wrap")).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		if isPopout {
 			ui.Box().Style(s.Padding(16, 20)).Children(func() { ui.Text(textFn).Style(s.FontSize(13), s.TextColor(palFaint(pal))) })
 		}
@@ -211,294 +245,79 @@ type stageSessionKey struct {
 	sessionKey string
 }
 
-type stageBuildOpts struct {
-	isChild      bool
-	isPopout     bool
-	enterOnMount bool
-}
-
-func (a *view) buildChatStageWithDock(cp *pane.ChatPane, opts stageBuildOpts, paneW, paneH *ui.Signal[float32], pal ui.Reader[theme.Palette]) {
-	isChild, isPopout := opts.isChild, opts.isPopout
-	c := ui.Current()
+func (a *view) buildChatStageContent(
+	cp *pane.ChatPane,
+	dock chatPaneDockCtx,
+	enterOnMount bool,
+	paneH *ui.Signal[float32],
+	pal ui.Reader[theme.Palette],
+) {
 	readRed := a.reducedReader(pal)
-	stageWSig := cp.EnsureStageW()
-	epochSig := cp.EnsureSessionEpoch()
-	sessionMemo := ui.NewMemo(func() stageSessionKey {
-		_, _ = a.app.WatchStageNav(), a.app.WatchViewsRev()
-		sv := a.app.ViewForPane(cp)
-		sid := paneSessionID(cp, sv)
-		if sig := a.app.ViewSignal(sid, sv); sig != nil {
-			_, _ = sig.WatchMessages(), sig.WatchRunning()
-		}
-		sk := ""
-		if sv != nil {
-			sk = sv.UiKey()
-		}
-		return stageSessionKey{sv: sv, sid: sid, sessionKey: sk}
-	})
-	initSess := ui.Untrack(sessionMemo.Get)
-	lastStageSID := initSess.sid
-	lastSeenEpoch := epochSig.Peek()
-	firstSessWatch := true
-	ui.Watch(sessionMemo.Get, func(cur, _ stageSessionKey) {
-		if firstSessWatch {
-			firstSessWatch = false
-			return
-		}
-		if cur.sid != lastStageSID {
-			lastStageSID = cur.sid
-			if epochSig.Peek() == lastSeenEpoch {
-				cp.BumpSessionEpoch()
-			}
-			lastSeenEpoch = epochSig.Peek()
-		}
-	})
-	readRawW := func() float32 {
-		_ = a.app.WatchStageNav()
-		_ = a.app.WatchPanelGeomRev()
-		_ = a.app.PanelSignals().WatchFrame()
-		_ = stageWSig.Get()
-		if cp.StageW > 0 {
-			return cp.StageW
-		}
-		useSplitStageW := cp.IsPrimary() && !a.app.Composer.Panes.IsSplit()
-		if useSplitStageW && a.app.ChatSplit.StageW > 0 {
-			return a.app.ChatSplit.StageW
-		}
-		if w := paneW.Get(); w > 0 {
-			return w
-		}
-		return a.paneInitialWidth(cp, 0)
-	}
-	envState := a.app.EnvCardStateFor(cp)
-	panelHandoverSig := cp.EnsurePanelHandover()
-	readDockJudgeW := func() float32 {
-		if !isChild && !isPopout && !a.app.Composer.Panes.IsSplit() && panelHandoverSig != nil {
-			if ho := panelHandoverSig.Get(); ho.Active && ho.TargetStageW > 0 {
-				return ho.TargetStageW
-			}
-		}
-		return readRawW()
-	}
-	ownsEnvMemo := ui.NewMemo(func() bool {
-		_ = a.app.WatchStageNav()
-		_ = a.app.PanelSignals().WatchFrame()
-		ap := a.app.ActivePane()
-		return !isChild && envState != nil && (isPopout || !a.app.Composer.Panes.IsSplit() || ap == nil || ap.ID == cp.ID)
-	})
-	canDockMemo := ui.NewMemo(func() bool { return ownsEnvMemo.Get() && envState.CanDockWidth(readDockJudgeW()) })
-	firstWidthSync := true
-	ui.Watch(readDockJudgeW, func(w, _ float32) {
-		if ui.Untrack(ownsEnvMemo.Get) {
-			if firstWidthSync {
-				if _, changed := envState.SyncStageWidthQuiet(w); changed {
-					if cur := ui.Current(); cur != nil {
-						cur.Post(envState.Touch)
-					}
-				}
-			} else {
-				envState.SyncStageWidth(w)
-			}
-		}
-		firstWidthSync = false
-	})
-	a.app.AgentRuntime.Workflow.EnsureInit()
-	envOpenMemo := ui.NewMemo(func() bool {
-		_ = a.app.WatchStageNav()
-		return canDockMemo.Get() && a.app.Prefs.EnvironmentCardPrefs().Open
-	})
-	planDockWantMemo := ui.NewMemo(func() bool {
-		_, _, _ = a.app.WatchStageNav(), a.app.WatchApprovalsRev(), a.app.AgentRuntime.Workflow.WatchPlanModeRev()
-		if envState != nil {
-			_ = envState.Version()
-		}
-		sk := sessionMemo.Get()
-		if sig := a.app.ViewSignal(sk.sid, sk.sv); sig != nil {
-			_, _ = sig.WatchMessages(), sig.WatchTodo()
-		}
-		planKey := sk.sid
-		if planKey == "" {
-			planKey = sk.sessionKey
-		}
-		_ = a.app.AgentRuntime.Workflow.Plans.SessionSignal(planKey).Get()
-		return canDockMemo.Get() && sk.sv != nil && cards.HasRightDockedPlan(a.app, sk.sv, "")
-	})
-	dockWantMemo := ui.NewMemo(func() bool {
-		return envOpenMemo.Get() || planDockWantMemo.Get()
-	})
-	dockAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.04}}
-	dockLayoutMemo := bindDockHandoverController(
-		initSess.sid,
-		func() string { return sessionMemo.Get().sid },
-		ownsEnvMemo, canDockMemo, dockWantMemo,
-		panelHandoverSig, envState, readRed, dockAnim,
-	)
-	curDockWMemo := ui.NewMemo(func() float32 { return dockLayoutMemo.Get().width })
-	dockShownMemo := ui.NewMemo(func() bool { return ownsEnvMemo.Get() && dockLayoutMemo.Get().shellShown })
-	dockContentShownMemo := ui.NewMemo(func() bool { return ownsEnvMemo.Get() && dockLayoutMemo.Get().contentShown })
-	dockRevealMemo := ui.NewMemo(func() float32 { return dockLayoutMemo.Get().reveal })
-	envDockedShownMemo := ui.NewMemo(func() bool {
-		return ownsEnvMemo.Get() && (envOpenMemo.Get() || (!planDockWantMemo.Get() && dockContentShownMemo.Get()))
-	})
-	planDockedShownMemo := ui.NewMemo(func() bool { return ownsEnvMemo.Get() && planDockWantMemo.Get() })
-	type dockFlagKey struct {
-		sid   string
-		shown bool
-	}
-	if envState != nil && ui.Untrack(ownsEnvMemo.Get) {
-		if initSess.sid != "" {
-			envState.ResetForSession(initSess.sid, a.paneCWD(cp, initSess.sv))
-		}
-		envState.InitRightPlanDocked(ui.Untrack(planDockedShownMemo.Get))
-		envState.BindRightPlanDocked(planDockedShownMemo.Get)
-		ui.OnCleanup(func() { envState.BindRightPlanDocked(nil) })
-	}
-	ui.Watch(func() dockFlagKey {
-		return dockFlagKey{sid: sessionMemo.Get().sid, shown: envDockedShownMemo.Get()}
-	}, func(cur, _ dockFlagKey) {
-		if envState != nil && ui.Untrack(ownsEnvMemo.Get) {
-			if cur.sid != "" {
-				envState.ResetForSession(cur.sid, a.paneCWD(cp, sessionMemo.Peek().sv))
-			}
-			envState.DockedActive = cur.shown
-		}
-	})
-	firstRightPlanWatch := true
-	ui.Watch(func() dockFlagKey {
-		return dockFlagKey{sid: sessionMemo.Get().sid, shown: planDockedShownMemo.Get()}
-	}, func(cur, _ dockFlagKey) {
-		if firstRightPlanWatch {
-			firstRightPlanWatch = false
-			if envState != nil && ui.Untrack(ownsEnvMemo.Get) {
-				envState.RightPlanDocked = cur.shown
-			}
-			return
-		}
-		if envState != nil && ui.Untrack(ownsEnvMemo.Get) {
-			if cur.sid != "" {
-				envState.ResetForSession(cur.sid, a.paneCWD(cp, sessionMemo.Peek().sv))
-			}
-			// 同步推送响应式信号（非 Post 延后 1 帧），杜绝底部与右侧计划卡同帧双影。
-			envState.SetRightPlanDocked(cur.shown)
-		}
-	})
-	stage := ui.Box().Key(paneScopedKey(cp, "chat-stage-row")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
-	stageSize := stage.Size()
-	cp.FloatingApprovalHost = true
-	cp.InlineRequestHost = true
-	_, _ = cp.EnsureComposerDockH(), cp.EnsureApprovalFloatH()
-	mainColTargetMemo := ui.NewMemo(func() float32 {
-		rawW := readRawW()
-		if rawW <= 0 {
-			rawW = stageSize.Get().Width
-		}
-		if rawW <= 0 {
-			return 0
-		}
-		return max(float32(0), rawW-curDockWMemo.Get())
-	})
-	initMainW := ui.Untrack(mainColTargetMemo.Get)
-	if cp.MainColWidthSig == nil && initMainW > 0 {
-		cp.MainColWidthSig = ui.NewSignal(initMainW)
-	} else {
-		cp.EnsureMainColWidth()
-	}
-	firstMainColWatch := true
-	ui.Watch(mainColTargetMemo.Get, func(w, _ float32) {
-		if firstMainColWatch {
-			firstMainColWatch = false
-			if w > 0 && math.Abs(float64(w-cp.EnsureMainColWidth().Peek())) > 0.5 {
-				c.Post(func() {
-					if next := ui.Untrack(mainColTargetMemo.Get); next > 0 {
-						cp.SetMainColWidth(next)
-					}
-				})
-			}
-			return
-		}
-		if w > 0 {
-			cp.SetMainColWidth(w)
-		}
-	})
-	reveal := setupTranscriptReveal(cp, opts.enterOnMount, func() (string, *state.SessionView) {
-		sk := sessionMemo.Get()
+	reveal := setupTranscriptReveal(cp, enterOnMount, func() (string, *state.SessionView) {
+		sk := dock.sessionMemo.Get()
 		return sk.sid, sk.sv
 	}, func() []session.Summary { return a.app.Sessions }, readRed)
-	stage.Children(func() {
-		ui.Box().Key(paneScopedKey(cp, "transcript-reveal-clip")).Style(
-			s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip),
+
+	ui.Box().Key(paneScopedKey(cp, "transcript-reveal-clip")).Style(
+		s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip),
+	).Children(func() {
+		ui.Box().Key(paneScopedKey(cp, "transcript-reveal-host")).Style(
+			s.Width(s.Fill), s.Height(s.Fill),
+			reveal.Attr(),
 		).Children(func() {
-			ui.Box().Key(paneScopedKey(cp, "transcript-reveal-host")).Style(
-				s.Width(s.Fill), s.Height(s.Fill),
-				reveal.Attr(),
-			).Children(func() {
-				ui.DynamicOn(sessionMemo.Get, func(sk stageSessionKey) {
-					if sk.sv != nil {
-						a.buildTranscriptForWithDock(sk.sv, cp, curDockWMemo.Get, true)
-					}
-				})
+			ui.DynamicOn(dock.sessionMemo.Get, func(sk stageSessionKey) {
+				if sk.sv != nil {
+					a.buildTranscriptForWithDock(sk.sv, cp, dock.curDockWMemo.Get, true)
+				}
 			})
 		})
-		ui.Show(dockShownMemo.Get, func() {
-			ui.Row().Key(paneScopedKey(cp, "env-dock-shell")).Style(
-				s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.ZIndex(25),
-				s.Width(func() s.Length { return s.Px(curDockWMemo.Get()) }), s.NoShrink(true), s.Align(s.Stretch),
-				s.Dynamic(func() s.Attr {
-					if dockRevealMemo.Get() < 0.999 {
-						return s.Overflow(s.Clip)
-					}
-					return s.Attr{}
-				}),
-			).PassThrough(true).Children(func() {
-				ui.Show(dockContentShownMemo.Get, func() {
-					ui.Column().Key(paneScopedKey(cp, "env-dock-col")).Style(
-						s.Width(envState.DockLaneWidth()), s.NoShrink(true), s.Height(s.Fill), s.Padding(12, 14, 12, 0), s.Gap(12),
-						ui.LiveOpacity(dockRevealMemo),
-						ui.LivePose(func() s.Transform {
-							rev := dockRevealMemo.Get()
-							if rev >= 0.999 {
-								return s.Transform{}
-							}
-							return s.Transform{X: 8 * (1 - rev)}
-						}),
-					).PassThrough(true).IgnoreInput(func() bool { return !dockWantMemo.Get() }).Children(func() {
-						ui.Show(envDockedShownMemo.Get, func() {
-							if a.host.BuildEnvironmentCard != nil {
-								curWin := a.app.CurrentWindow()
-								pPrev := curWin.RenderPane
-								curWin.RenderPane = cp
-								a.host.BuildEnvironmentCard(ui.Untrack(sessionMemo.Get).sv, ui.Untrack(readDockJudgeW))
-								curWin.RenderPane = pPrev
-							}
-						})
-						curWin := a.app.CurrentWindow()
-						pPrev := curWin.RenderPane
-						curWin.RenderPane = cp
-						cards.BuildDockedTodoCardForPane(a.app, a.host.Cards, cp, func() *state.SessionView {
-							return sessionMemo.Get().sv
-						}, func() float32 {
-							return max(cp.EnsureStageH().Get(), paneH.Get(), cp.PaneRect.H)
-						}, envOpenMemo.Get)
-						curWin.RenderPane = pPrev
-					})
-				})
-			})
-		})
-		ui.Box().Key(paneScopedKey(cp, "composer-float-host")).Style(
-			s.Position(s.Absolute),
-			s.Left(0),
-			s.Bottom(0),
-			s.ZIndex(28),
-			s.Right(func() s.Length { return s.Px(curDockWMemo.Get()) }),
-		).PassThrough(true).Children(func() {
-			curWin := a.app.CurrentWindow()
-			prev := curWin.RenderPane
-			curWin.RenderPane = cp
-			composer.BuildComposerFor(a.app, a.host.Composer, cp)
-			curWin.RenderPane = prev
-		})
-		a.buildFloatingApprovalOverlay(cp, curDockWMemo.Get)
 	})
+	ui.Show(dock.dockShownMemo.Get, func() {
+		ui.Row().Key(paneScopedKey(cp, "env-dock-shell")).Style(
+			s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.ZIndex(25),
+			s.Width(func() s.Length { return s.Px(dock.curDockWMemo.Get()) }), s.NoShrink(true), s.Align(s.Stretch),
+			s.Dynamic(func() s.Attr {
+				if dock.dockRevealMemo.Get() < 0.999 {
+					return s.Overflow(s.Clip)
+				}
+				return s.Attr{}
+			}),
+		).PassThrough(true).Children(func() {
+			ui.Show(dock.dockContentShownMemo.Get, func() {
+				ui.Column().Key(paneScopedKey(cp, "env-dock-col")).Style(
+					s.Width(dock.envState.DockLaneWidth()), s.NoShrink(true), s.Height(s.Fill), s.Padding(12, 14, 12, 0), s.Gap(12),
+					ui.LiveOpacity(dock.dockRevealMemo),
+					ui.LivePose(func() s.Transform {
+						rev := dock.dockRevealMemo.Get()
+						if rev >= 0.999 {
+							return s.Transform{}
+						}
+						return s.Transform{X: 8 * (1 - rev)}
+					}),
+				).PassThrough(true).IgnoreInput(func() bool { return !dock.dockWantMemo.Get() }).Children(func() {
+					ui.Show(dock.envDockedShownMemo.Get, func() {
+						if a.host.BuildEnvironmentCard != nil {
+							curWin := a.app.CurrentWindow()
+							pPrev := curWin.RenderPane
+							curWin.RenderPane = cp
+							a.host.BuildEnvironmentCard(ui.Untrack(dock.sessionMemo.Get).sv, ui.Untrack(dock.readDockJudgeW))
+							curWin.RenderPane = pPrev
+						}
+					})
+					curWin := a.app.CurrentWindow()
+					pPrev := curWin.RenderPane
+					curWin.RenderPane = cp
+					cards.BuildDockedTodoCardForPane(a.app, a.host.Cards, cp, func() *state.SessionView {
+						return dock.sessionMemo.Get().sv
+					}, func() float32 {
+						return max(cp.EnsureStageH().Get(), paneH.Get(), cp.PaneRect.H)
+					}, dock.envOpenMemo.Get)
+					curWin.RenderPane = pPrev
+				})
+			})
+		})
+	})
+	a.buildFloatingApprovalOverlay(cp, dock.curDockWMemo.Get)
 }
 func (a *view) returnToBottom(vp *state.TranscriptViewport, now time.Time, reduced bool) {
 	if vp == nil {

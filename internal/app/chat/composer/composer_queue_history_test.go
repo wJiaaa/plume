@@ -58,7 +58,7 @@ func TestComposerBusyPlaceholderAndBlankDraftProjectIsolation(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(p))
-		v.buildComposerFor(false, cp)
+		v.buildComposerFor(PersistentOptions{}, cp)
 	}, 900, 320)
 	tt.Frame()
 	assertCleanReactive(t, tt)
@@ -430,7 +430,7 @@ func TestComposerZeroRebuildAndFocusAcrossToolbarAndQueueMutations(t *testing.T)
 
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(p))
-		v.buildComposerFor(false, cp)
+		v.buildComposerFor(PersistentOptions{}, cp)
 	}, 920, 360)
 	tt.Frame()
 
@@ -560,7 +560,7 @@ func TestDisabledChildComposerHidesContextRingAndRendersMutedModelBadge(t *testi
 		tt := ui.NewTester(func() {
 			theme.Bind(ui.NewSignal(p))
 			ui.Column().Style(s.Width(340), s.Background(p.Shell)).Children(func() {
-				v.buildComposerFor(false, cp)
+				v.buildComposerFor(PersistentOptions{}, cp)
 			})
 		}, 360, 220)
 		tt.SetLocale("zh-Hans")

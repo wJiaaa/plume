@@ -3,12 +3,14 @@ package composer
 
 import (
 	"math"
+	"slices"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/modelmenu"
 	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
@@ -365,54 +367,164 @@ func (a *view) buildComposerSendBtn(bc composerBarCtx, runningFn, canSendFn func
 	})
 }
 
-// applyComposerDockFlight 通过 FLIP 几何记录追踪欢迎页发送首条消息后的过渡，以 LivePose + OnFrame 飞落至底部停靠位。
-func (a *view) applyComposerDockFlight(outer ui.Element, pc paneComposer, centered, skip bool) {
+func (a *view) bindComposerDockHeight(
+	outer ui.Element,
+	outerSize ui.Reader[ui.Size],
+	pc paneComposer,
+	centeredFn, reactiveCentered func() bool,
+) {
+	pc.cp.EnsureComposerDockH()
+	pc.cp.EnsureDockSnapDone()
+	if !ui.Untrack(centeredFn) {
+		pc.cp.DockSnapPending = true
+	}
+	if reactiveCentered != nil {
+		firstCentered := true
+		ui.Watch(reactiveCentered, func(nowCentered, prevCentered bool) {
+			if firstCentered {
+				firstCentered = false
+				return
+			}
+			if prevCentered && !nowCentered {
+				pc.cp.DockSnapPending = true
+			}
+		})
+	}
+	ui.Watch(outerSize.Get, func(sz, _ ui.Size) {
+		if !ui.Untrack(centeredFn) {
+			pc.cp.SetComposerDockH(sz.Height)
+		}
+	})
+	ui.AfterFrame(func() {
+		if outer.Valid() && !ui.Untrack(centeredFn) && pc.cp.DockSnapPending && !pc.cp.AuxSlotAnimating {
+			pc.cp.DockSnapPending = false
+			pc.cp.CompleteDockSnap(outer.Bounds().H)
+		}
+	})
+}
+
+// watchComposerWelcomeFocus 维护常驻输入框在欢迎页与对话态切换间的焦点契约：
+// 1) 从对话态切回欢迎页时为激活窗格归还键盘焦点（无审批/提问卡阻塞）；
+// 2) 从欢迎页切入另一条已有历史会话且非首条发送/显式保焦时释放欢迎页 AutoFocus 遗留焦点，避免劫持目标会话审批卡快捷键。
+func (a *view) watchComposerWelcomeFocus(c *ui.Context, pc paneComposer, reactiveCentered func() bool) {
+	if reactiveCentered == nil {
+		return
+	}
+	type focusSnap struct {
+		centered bool
+		sid      string
+	}
+	first := true
+	ui.Watch(func() focusSnap {
+		_ = a.app.WatchStageNav()
+		return focusSnap{centered: reactiveCentered(), sid: pc.sid()}
+	}, func(cur, prev focusSnap) {
+		if first {
+			first = false
+			return
+		}
+		if cur.centered && !prev.centered {
+			if !a.app.IsActivePane(pc.cp) || pc.inputEl == nil {
+				return
+			}
+			hasHumanCard := cur.sid != "" && slices.ContainsFunc(a.app.AgentRuntime.Approvals, func(pa *state.PendingApproval) bool {
+				return pa != nil && pa.Req.SessionID == cur.sid
+			})
+			if hasHumanCard {
+				return
+			}
+			c.Post(func() {
+				if ui.Untrack(reactiveCentered) && pc.inputEl.Valid() && !ui.Untrack(pc.inputEl.Focused) {
+					pc.inputEl.Focus()
+				}
+			})
+			return
+		}
+		if prev.centered && !cur.centered {
+			keepFocus := cur.sid == "" || cur.sid == prev.sid ||
+				pc.draft.PendingFocus || pc.draft.PendingFocusEnd ||
+				pc.draft.ComposerFlightPending || pc.draft.ComposerFlightActive
+			if !keepFocus && pc.inputEl != nil && pc.inputEl.Valid() && ui.Untrack(pc.inputEl.Focused) {
+				c.Post(func() {
+					if !ui.Untrack(reactiveCentered) && !pc.draft.PendingFocus && !pc.draft.PendingFocusEnd &&
+						pc.inputEl.Valid() && ui.Untrack(pc.inputEl.Focused) {
+						c.Blur()
+					}
+				})
+			}
+		}
+	})
+}
+
+// applyComposerDockFlight 通过 FLIP 几何记录追踪常驻输入框在欢迎页居中与底部停靠之间切换的过渡，
+// 以单一常驻 LivePose + OnFrame 飞落到底部停靠位，全程不销毁重建编辑器。
+func (a *view) applyComposerDockFlight(outer ui.Element, pc paneComposer, centeredFn, reactiveCentered func() bool, skip bool) {
 	if skip {
 		pc.draft.ComposerFlightActive, pc.draft.ComposerFlightPending = false, false
 		return
 	}
-	c, reduced := ui.Current(), a.app.ReduceMotion()
-	if !pc.draft.ComposerFlightActive && pc.compEl != nil && pc.compEl.Valid() {
-		if prev := pc.compEl.Bounds(); prev.H > 0 {
-			pc.draft.ComposerLastCardY, pc.draft.ComposerLastCardH = prev.Y, prev.H
+	c := ui.Current()
+	// 仅施整数像素纯 Y 平移，避免 ScaleX/ScaleY 对含 editor.View 裁剪子树触发 c.moved=true 多核 CPU ClipMask。
+	mkPose := func(y float32) s.Transform { return s.Transform{Y: float32(math.Round(float64(y)))} }
+	recordCardRect := func() {
+		if !pc.draft.ComposerFlightActive && pc.compEl != nil && pc.compEl.Valid() {
+			if prev := pc.compEl.Bounds(); prev.H > 0 {
+				pc.draft.ComposerLastCardY, pc.draft.ComposerLastCardH = prev.Y, prev.H
+			}
 		}
 	}
-	if centered != pc.draft.ComposerLastCentered {
-		prevY, pending := pc.draft.ComposerLastCardY, pc.draft.ComposerFlightPending
-		pc.draft.ComposerLastCentered, pc.draft.ComposerFlightPending = centered, false
-		if !centered && pending && !reduced && prevY > 0 {
-			paneTop, paneH := kit.MainToolbarHeight, max(float32(200), c.Size().Peek().Height-kit.MainToolbarHeight-kit.CardInset-2)
-			if pc.paneEl != nil && pc.paneEl.Valid() {
-				if pr := pc.paneEl.Bounds(); pr.H > 0 {
-					paneTop, paneH = pr.Y, pr.H
-				}
+	ui.AfterFrame(recordCardRect)
+
+	computeFlightDelta := func(prevY, prevH float32) float32 {
+		paneTop, paneH := kit.MainToolbarHeight, max(float32(200), c.Size().Peek().Height-kit.MainToolbarHeight-kit.CardInset-2)
+		if pc.paneEl != nil && pc.paneEl.Valid() {
+			if pr := pc.paneEl.Bounds(); pr.H > 0 {
+				paneTop, paneH = pr.Y, pr.H
 			}
-			estH := float32(86)
-			if (len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0) && pc.draft.ComposerLastCardH > estH {
-				estH = min(pc.draft.ComposerLastCardH, 168)
-			}
+		}
+		estH := float32(86)
+		if (len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0) && prevH > estH {
+			estH = min(prevH, 168)
+		}
+		return min(max(prevY-(paneTop+paneH-19-estH), float32(-540)), float32(-44))
+	}
+
+	initCentered := ui.Untrack(centeredFn)
+	reduced := a.app.ReduceMotion()
+	recordCardRect()
+	if initCentered != pc.draft.ComposerLastCentered {
+		prevY, prevH, pending := pc.draft.ComposerLastCardY, pc.draft.ComposerLastCardH, pc.draft.ComposerFlightPending
+		pc.draft.ComposerLastCentered, pc.draft.ComposerFlightPending = initCentered, false
+		if !initCentered && pending && !reduced && prevY > 0 {
 			pc.draft.ComposerFlightStart, pc.draft.ComposerFlightActive = c.Now(), true
-			pc.draft.ComposerFlightDeltaY = min(max(prevY-(paneTop+paneH-19-estH), float32(-540)), float32(-44))
+			pc.draft.ComposerFlightDeltaY = computeFlightDelta(prevY, prevH)
 		} else {
 			pc.draft.ComposerFlightActive = false
 		}
-	} else if !centered {
+	} else if !initCentered {
 		pc.draft.ComposerFlightPending = false
 	}
-	if !pc.draft.ComposerFlightActive || reduced {
+
+	initPose := s.Transform{}
+	if pc.draft.ComposerFlightActive && !reduced {
+		y0, _, _, done0 := anim.ComposerDockFlightTransform(c.Now().Sub(pc.draft.ComposerFlightStart), pc.draft.ComposerFlightDeltaY)
+		if done0 {
+			pc.draft.ComposerFlightActive = false
+		} else {
+			initPose = mkPose(y0)
+		}
+	} else {
 		pc.draft.ComposerFlightActive = false
-		return
 	}
-	y0, _, _, done0 := anim.ComposerDockFlightTransform(c.Now().Sub(pc.draft.ComposerFlightStart), pc.draft.ComposerFlightDeltaY)
-	if done0 {
-		pc.draft.ComposerFlightActive = false
-		return
-	}
-	// 仅施整数像素纯 Y 平移，避免 ScaleX/ScaleY 对含 editor.View 裁剪子树触发 c.moved=true 多核 CPU ClipMask。
-	mkPose := func(y float32) s.Transform { return s.Transform{Y: float32(math.Round(float64(y)))} }
-	poseSig := ui.NewSignal(mkPose(y0))
+
+	poseSig := ui.NewSignal(initPose)
 	outer.Style(ui.LivePose(poseSig))
-	loop := ui.OnFrame(func(f ui.Frame) bool {
+	flightLoop := ui.OnFrame(func(f ui.Frame) bool {
+		if !pc.draft.ComposerFlightActive || a.app.ReduceMotion() || theme.Peek().Reduced {
+			pc.draft.ComposerFlightActive = false
+			poseSig.Set(s.Transform{})
+			return false
+		}
 		y, _, _, done := anim.ComposerDockFlightTransform(f.Now.Sub(pc.draft.ComposerFlightStart), pc.draft.ComposerFlightDeltaY)
 		if done {
 			pc.draft.ComposerFlightActive = false
@@ -422,8 +534,48 @@ func (a *view) applyComposerDockFlight(outer ui.Element, pc paneComposer, center
 		poseSig.Set(mkPose(y))
 		return true
 	})
+	if !pc.draft.ComposerFlightActive {
+		flightLoop.Stop()
+	}
+
+	if reactiveCentered != nil {
+		firstCenteredWatch := true
+		ui.Watch(reactiveCentered, func(nowCentered, _ bool) {
+			if firstCenteredWatch {
+				firstCenteredWatch = false
+				return
+			}
+			if nowCentered == pc.draft.ComposerLastCentered {
+				if !nowCentered {
+					pc.draft.ComposerFlightPending = false
+				}
+				return
+			}
+			prevY, prevH := pc.draft.ComposerLastCardY, pc.draft.ComposerLastCardH
+			if pc.compEl != nil && pc.compEl.Valid() {
+				if b := pc.compEl.Bounds(); b.H > 0 {
+					prevY, prevH = b.Y, b.H
+				}
+			}
+			pending := pc.draft.ComposerFlightPending
+			pc.draft.ComposerLastCentered, pc.draft.ComposerFlightPending = nowCentered, false
+			if !nowCentered && pending && !a.app.ReduceMotion() && !theme.Peek().Reduced && prevY > 0 {
+				pc.draft.ComposerFlightStart, pc.draft.ComposerFlightActive = c.Now(), true
+				pc.draft.ComposerFlightDeltaY = computeFlightDelta(prevY, prevH)
+				y0, _, _, done0 := anim.ComposerDockFlightTransform(0, pc.draft.ComposerFlightDeltaY)
+				if !done0 {
+					poseSig.Set(mkPose(y0))
+					flightLoop.Start()
+					return
+				}
+			}
+			pc.draft.ComposerFlightActive = false
+			poseSig.Set(s.Transform{})
+			flightLoop.Stop()
+		})
+	}
 	ui.OnCleanup(func() {
-		loop.Stop()
+		flightLoop.Stop()
 		pc.draft.ComposerFlightActive = false
 	})
 }
