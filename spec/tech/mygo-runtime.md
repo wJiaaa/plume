@@ -24,6 +24,7 @@
 - **信号写入与渲染纯净**：
   - 严禁在视图构建体或 `ui.Effect` 同步体内调用 `Signal.Set` 或任意原生信号的 `Bump*`/`Set*` 写方法（触发 `OwnedWrites`，改用 `ui.NewMemo`、`ui.Watch` 回调或 `c.Post`）。
   - 严禁在非主线程 goroutine 中读取信号（`Signal.Get()` 或向 `fmt.*` 传入信号，自 `beta.16` 起由 `go tool mygo vet .` 与开发期 Inspector 联合拦截），须在启动协程前于主线程取值或经 `c.Post` 读取。
+  - **主线程窗外探针禁调 `ui.Current()` 判空**：MyGo `ui.Current()` 在窗口上下文外会直接 `panic`（不会返回 `nil`）。托盘菜单、`Application.Ready` 生命周期、跨窗口切会话/切目录、剪贴板兜底等可能在窗口外执行的主线程路径严禁写 `if c := ui.Current(); c != nil`，须改用主线程有窗/无窗安全探针 `theme.TryCurrentUI()`（仅限主线程使用，不可在后台协程中用作线程身份判断）。
   - 严禁在 `.Draw`/`.DrawOver` 回调内调用 `Signal.Get()` 或写回 `*Rects[...]` 命中缓存（改用 `Peek()` + `theme.RepaintOn` / `ui.Watch` 调 `el.Repaint()`，命中几何用稳定句柄 + `Element.Bounds()`）。
   - 严禁调用全窗 `win.Invalidate()`（改用响应式信号或目标元素 `el.Repaint()`）。
   - 元素 `.Size()` 必须在构建期绑定 `sz := el.Size()`，严禁在闭包内直接连调 `el.Size().Get()` 重复分配测量订阅（`c.Size().Get()` / `ctx.Size().Get()` 除外）。
@@ -35,7 +36,7 @@
   - 带 `terminal.View` 的终端必须配置 `Options.Theme` 与 `Options.DarkTheme` 并调用 `term.SetTheme(light, dark)`，严禁调用 `term.UseTheme(...)`（会被每帧覆写回默认浅色）。
 - **减弱动效瞬切与 `ui.List` 稳定**：
   - MyGo 零值 `ui.Animation{}`（`Duration == 0` 且无 `Spring`）会静默退化为 **500ms 默认 Smooth 弹簧**；瞬切必须使用 `theme.AnimateToOrJump` / `theme.AnimatePoseOrInstant`（滚动瞬跳直接设 `ScrollState.Y`），严禁构造无 `Spring` 的 `Duration: 0` 动画或使用 `AnimOrInstant`。
-  - 严禁读取静态 `p.Reduced` / `pal.Reduced`，一律通过 `theme.Reduced()` / `theme.ReducedOf(r)` / `a.ReduceMotion()` 实时热响应；自 `beta.16` 起无限重复的 `ui.Loop` / `Timeline` 遇到 `DisableAnimations()` 不再被打停，且在 `ReduceMotion` 开启时停在末值、关闭后自动从首帧恢复。
+  - 严禁读取静态 `p.Reduced` / `pal.Reduced`；窗口级减动效统一经 `c.SetMotion` 写入，滚动物理等窗口级交互优先直读 `c.Preferences().ReduceMotion`（防止局部静态 `theme.ThemedBox` 预览绕过窗口减动效），主题组件通过 `theme.Reduced()` / `theme.ReducedOf(r)` / `a.ReduceMotion()` 实时热响应；自 `beta.16` 起无限重复的 `ui.Loop` / `Timeline` 遇到 `DisableAnimations()` 不再被打停，且在 `ReduceMotion` 开启时停在末值、关闭后自动从首帧恢复。
   - 传给 `ui.List` / `ui.For` 的数据读取器必须经结构等值 `ui.NewMemoFunc` 稳定化（含切片的条目类型优先实现 `Equal(T) bool` 避免 `beta.16` 退化为 `reflect.DeepEqual`），避免无关域刷新触发 `virtual.sync()` 清空行高缓存引起滚动漂移。
 - **`ui.OnFrame`、`ui.Watch` 与 `Placer` 滚动**：
   - `ui.OnFrame` 回调返回 `false` 时，即使内部调用了 `loop.Start()` 也会被帧循环强制 `Stop()`；正确范式是挂载期单次创建 `loop` 并以 `needNextFrame` 返回值续帧。
