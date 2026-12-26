@@ -72,7 +72,6 @@ type Deps struct {
 	SendToView         func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool) bool
 	ApplyComposerDraft func(target state.DraftTarget, text string, appendMode bool, attachPaths []string)
 	OpenSession        func(sessionID string)
-	ReloadSessions     func()
 
 	// 协作子面板路由回调（由组合根绑定 pluginops/collab）。
 	HandleCollabSubsessionOpenPanel func(pluginID, panelTarget string, payload, res map[string]any) bool

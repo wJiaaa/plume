@@ -4,7 +4,6 @@ package shell
 import (
 	"cmp"
 	"context"
-	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/transfer"
@@ -35,7 +34,6 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
-	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/approval"
 	"plume/internal/core/workspace/filechanges"
@@ -191,50 +189,10 @@ func (a *app) wireChatHosts() {
 		},
 		OpenMemoryPreview:     bind2(s, turnhost.OpenMemoryFilePreview),
 		MediaThumbBitmapState: mediaThumb,
-		SubmitInlineEdit: func(cp *state.ChatPane, msg *state.ChatMessage) {
-			sid := paneSID(cp)
-			if msg == nil {
-				return
-			}
-			rawEdited := strings.TrimSpace(msg.InlineEditDraft)
-			dispatchSubmit := func(expanded string) {
-				msg.InlineEditDraft = expanded
-				if rawEdited != "" && strings.Contains(rawEdited, "@session:") {
-					a.turns.GrantPeerSessionsFromRaw(sid, rawEdited)
-				}
-				sessionops.SubmitInlineEditFor(s, sid, msg, func(app *state.App, targetSID string, m *state.ChatMessage, edited string, fb sessionops.TruncateAndRunFn) {
-					turnhost.RequestEditResendWithFilesFor(app, &a.turnHost, targetSID, m, edited, fb)
-				}, a.turns.TruncateAndRunTurn)
-			}
-			if rawEdited == "" {
-				dispatchSubmit("")
-				return
-			}
-			// 提交前退出原地编辑态，避免异步读取磁盘技能或引用会话期间重复触发提交。
-			msg.InlineEditing = false
-			msg.InlineEditDraft = ""
-			if sig := s.ViewSignal(sid, s.ViewForPane(cp)); sig != nil {
-				sig.BumpMeta()
-			}
-			syncText, _, syncErr, async := chatcomposer.ExpandComposerForSessionAsync(s, sid, rawEdited, func(text string, _ commands.Delivery, errMsg string) {
-				if errMsg != "" {
-					s.PushToast(ui.Toast{Title: errMsg, Type: "error"})
-					return
-				}
-				dispatchSubmit(text)
-			})
-			if async {
-				return
-			}
-			if syncErr != "" {
-				s.PushToast(ui.Toast{Title: syncErr, Type: "error"})
-				return
-			}
-			dispatchSubmit(syncText)
-		},
-		CancelInlineEdit:   sessionops.CancelInlineEdit,
-		StopSessionSteward: bind1H(s, &a.sidebar.sessions, sidebarsess.StopSessionSteward),
-		StopSteward:        a.steward.Stop,
+		SubmitInlineEdit:      a.turns.SubmitInlineEdit,
+		CancelInlineEdit:      sessionops.CancelInlineEdit,
+		StopSessionSteward:    bind1H(s, &a.sidebar.sessions, sidebarsess.StopSessionSteward),
+		StopSteward:           a.steward.Stop,
 		SyncVisiblePluginCards: func(paneID, sessionID string, visible chattranscript.VisiblePluginCards) {
 			a.actions.SyncVisiblePluginCards(paneID, sessionID, actions.VisibleCards{
 				CallIDs:             visible.CallIDs,
@@ -277,16 +235,7 @@ func (a *app) buildComposerHost(
 			BuildMessageClipboardData: func(spoken string, images []llm.Content, fileRefs []llm.FileAttachment, rawText string, msgs locales.Messages) (transfer.Data, bool) {
 				return deskmedia.BuildMessageClipboardData(s, spoken, images, fileRefs, rawText, msgs)
 			},
-			CurrentScopeRoots: func() []string {
-				scope := sidebarproj.CurrentScope(s)
-				roots := make([]string, 0, 1+len(scope.ExtraRoots))
-				for _, p := range append([]string{scope.CWD}, scope.ExtraRoots...) {
-					if p != "" && !slices.Contains(roots, p) {
-						roots = append(roots, p)
-					}
-				}
-				return roots
-			},
+			CurrentScopeRoots:   bind0R(s, sidebarproj.CurrentScopeRoots),
 			EngineSlashCommands: a.actions.Commands().EngineSlashCommands,
 		},
 		SessionSyncHost: chatcomposer.SessionSyncHost{

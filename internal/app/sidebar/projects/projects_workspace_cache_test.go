@@ -340,3 +340,29 @@ func TestInvalidateGitStatusPreservesProjectCfgAndGitFiles(t *testing.T) {
 		t.Fatalf("InvalidateGitStatus 不得抹除 Branches：ok=%v list=%+v", ok, list)
 	}
 }
+
+func TestCurrentScopeRootsPrimaryFirstSkipsEmptyAndDedups(t *testing.T) {
+	mainDir := t.TempDir()
+	extraA := t.TempDir()
+	extraB := t.TempDir()
+	a := &state.App{
+		Projects: []project.Project{
+			{
+				ID:      "p-multi",
+				Name:    "MultiRoot",
+				Path:    mainDir,
+				Folders: []string{mainDir, "", extraA, mainDir, extraB, extraA},
+			},
+		},
+		Sessions: []session.Summary{
+			{ID: "sess-1", ProjectID: "p-multi", CWD: mainDir},
+		},
+		CurrentID: "sess-1",
+	}
+
+	got := CurrentScopeRoots(a)
+	want := []string{mainDir, extraA, extraB}
+	if !slices.Equal(got, want) {
+		t.Fatalf("CurrentScopeRoots 应主目录优先、去空并保序去重：got=%v want=%v", got, want)
+	}
+}

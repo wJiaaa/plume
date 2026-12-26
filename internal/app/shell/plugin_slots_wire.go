@@ -132,7 +132,6 @@ func (a *app) wirePluginOpsHosts() {
 		SendToView:                      a.turns.SendMessageToViewWithDelivery,
 		ApplyComposerDraft:              a.sessions.ApplyDraftToTarget,
 		OpenSession:                     a.sessions.OpenSession,
-		ReloadSessions:                  a.sessions.ReloadSessions,
 		HandleCollabSubsessionOpenPanel: a.collab.HandleSubsessionOpenPanelAction,
 		HandleSideChatOpenPanel:         a.collab.HandleSideChatOpenPanelAction,
 		HandleSubagentPanelToggle:       a.collab.HandleSubagentPanelToggle,

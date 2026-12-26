@@ -2,6 +2,8 @@
 package projects
 
 import (
+	"slices"
+
 	"github.com/egoist/mygo/ui"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
@@ -184,6 +186,18 @@ func CreateProject(a *state.App, h *Host, name string, folders []string) *projec
 
 func CurrentScope(a *state.App) workspace.Scope {
 	return newView(a, nil).currentScope()
+}
+
+// CurrentScopeRoots 返回当前工作区作用域的根目录列表，主工作目录优先并去空、保序去重。
+func CurrentScopeRoots(a *state.App) []string {
+	scope := CurrentScope(a)
+	roots := make([]string, 0, 1+len(scope.ExtraRoots))
+	for _, p := range append([]string{scope.CWD}, scope.ExtraRoots...) {
+		if p != "" && !slices.Contains(roots, p) {
+			roots = append(roots, p)
+		}
+	}
+	return roots
 }
 
 func EffectivePermission(a *state.App) (mode agent.PermissionMode, tightened bool, warnings []string) {
