@@ -107,8 +107,14 @@ func (t *timeline) build() {
 			})
 		})
 		isTurnLive := func() bool { return c.readRunning() || c.activeSpeakerID(t.p.deps) != 0 }
-		anc.bind(ui.Current(), listEl, t.scroll, t.follow, isTurnLive)
-		ui.OnCleanup(func() { anc.unbind(listEl) })
+		tlCtx := ui.Current()
+		anc.bind(tlCtx, listEl, t.scroll, t.follow, isTurnLive)
+		ui.OnCleanup(func() {
+			anc.unbind(listEl)
+			if tlCtx != nil {
+				tlCtx.Post(c.releaseDetachedLiveItems)
+			}
+		})
 		ui.Watch(func() bool {
 			if anc.seqSig.Get() <= 0 {
 				return false
@@ -551,6 +557,7 @@ func (t *timeline) buildReplySeg(segID uint64) {
 		return row
 	}
 	if !head.liveAtMount || (head.hasMsg && head.doneInDisplay()) {
+		c.demoteDoneLiveSeg(segID)
 		renderBody()
 		return
 	}
@@ -607,6 +614,19 @@ func (t *timeline) buildReplySeg(segID uint64) {
 	}
 	if ctx := ui.Current(); ctx != nil {
 		ctx.Post(func() { syncHeightSettled(ui.Untrack(readHeightSettled)) })
+		ui.OnCleanup(func() {
+			// 用户上翻离开底部导致虚拟列表卸载本段时，流式节拍器会停表；异步放行 settled/heightSettled，
+			// 避免已卸载旧段永久占住 activeSpeakerID 阻塞后续成员。
+			if t.follow.Peek() || t.p.disposed {
+				return
+			}
+			items := slices.Clone(itemIDs.Peek())
+			ctx.Post(func() {
+				if !t.p.disposed && !t.follow.Peek() {
+					c.releaseUnmountedItems(items)
+				}
+			})
+		})
 	}
 	ui.Watch(readHeightSettled, func(ok, _ bool) { syncHeightSettled(ok) })
 }

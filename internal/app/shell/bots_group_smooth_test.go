@@ -29,6 +29,7 @@ import (
 	"golang.org/x/image/font/basicfont"
 	"golang.org/x/image/math/fixed"
 
+	viewsbots "plume/internal/app/pluginviews/collab/bots"
 	"plume/internal/app/shell/appearancehost"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -172,16 +173,24 @@ func buildRelayScripts() ([]string, []string) {
 }
 
 type smoothFrameSample struct {
-	frame       int
-	tMs         int
-	scrollY     float64
-	dy          float64
-	segChars    [4]int
-	segLines    [4]int
-	segContentY [4]float64
-	segPresent  [4]bool
-	segHasCopy  [4]bool
-	segStatus   [4]string
+	frame        int
+	tMs          int
+	scrollY      float64
+	dy           float64
+	segChars     [4]int
+	segLines     [4]int
+	segContentY  [4]float64
+	segPresent   [4]bool
+	segOffscreen [4]bool
+	segHasCopy   [4]bool
+	segStatus    [4]string
+}
+
+func botsGroupScrollY(gid string) float64 {
+	if st := viewsbots.GroupTimelineScroll(gid); st != nil {
+		return float64(kit.ScrollY(st))
+	}
+	return 0
 }
 
 type smoothSummary struct {
@@ -363,7 +372,7 @@ func summarizeSamples(label string, samples []smoothFrameSample) smoothSummary {
 			growing := 0
 			newLines := 0
 			for seg := range 4 {
-				if s.segChars[seg] > samples[i-1].segChars[seg] {
+				if !s.segOffscreen[seg] && !samples[i-1].segOffscreen[seg] && s.segChars[seg] > samples[i-1].segChars[seg] {
 					growing++
 				}
 				if s.segLines[seg] > maxSeenLine[seg] {
@@ -391,7 +400,7 @@ func summarizeSamples(label string, samples []smoothFrameSample) smoothSummary {
 				} else if d := math.Abs(s.segContentY[seg] - baseContentY[seg]); d > sum.maxAvatarDrift {
 					sum.maxAvatarDrift = d
 				}
-			} else if firstSeen[seg] {
+			} else if firstSeen[seg] && !s.segOffscreen[seg] {
 				sum.missingFrames++
 			}
 		}
@@ -523,7 +532,13 @@ func countPrefixChars(allText, prefix string) int {
 	return n
 }
 
-func inspectGroupSegments(tt *ui.Tester, m locales.Messages, prefixes []string, scrollY float64) (chars, lines [4]int, contentY [4]float64, present, hasCopy [4]bool, status [4]string) {
+func inspectGroupSegments(
+	tt *ui.Tester,
+	m locales.Messages,
+	prefixes []string,
+	scrollY, turnUserY float64,
+	hasTurnUserY bool,
+) (chars, lines [4]int, contentY [4]float64, present, hasCopy [4]bool, status [4]string) {
 	allAcc := tt.AccessAll()
 	texts := tt.Texts()
 	allText := strings.Join(texts, "\n")
@@ -536,41 +551,104 @@ func inspectGroupSegments(tt *ui.Tester, m locales.Messages, prefixes []string, 
 		y    float64
 		h    float64
 	}
+	accX := func(acc ui.AccessInfo) float32 {
+		if acc.UnclippedBounds.W > 0 {
+			return acc.UnclippedBounds.X
+		}
+		return acc.Bounds.X
+	}
+	accY := func(acc ui.AccessInfo) float64 {
+		if acc.UnclippedBounds.H > 0 {
+			return float64(acc.UnclippedBounds.Y)
+		}
+		return float64(acc.Bounds.Y)
+	}
 	var headers []headerHit
 	for _, acc := range allAcc {
-		if acc.Bounds.X > 260 && (acc.Name == "小狐" || acc.Name == "小猫") {
-			headers = append(headers, headerHit{name: acc.Name, y: float64(acc.Bounds.Y), h: float64(acc.Bounds.H)})
+		if accX(acc) > 260 && (acc.Name == "小狐" || acc.Name == "小猫") {
+			ay := accY(acc)
+			if hasTurnUserY && ay+scrollY <= turnUserY {
+				continue
+			}
+			headers = append(headers, headerHit{name: acc.Name, y: ay, h: float64(acc.Bounds.H)})
 		}
 	}
 	sort.SliceStable(headers, func(i, j int) bool { return headers[i].y < headers[j].y })
-	// 跳过顶部背景轮小狐（始终位于背景回复「安全下撤」之前），之后严格按出现顺序对应 0..3 四段。
-	if bgRect, ok := tt.Find("安全下撤"); ok {
-		filtered := headers[:0]
-		for _, hd := range headers {
-			if hd.y > float64(bgRect.Y) {
-				filtered = append(filtered, hd)
+	if !hasTurnUserY {
+		// 跳过顶部背景轮小狐（始终位于背景回复「安全下撤」之前），之后按段正文前缀或顺序对应 0..3 四段。
+		if bgRect, ok := tt.Find("安全下撤"); ok {
+			filtered := headers[:0]
+			for _, hd := range headers {
+				if hd.y > float64(bgRect.Y) {
+					filtered = append(filtered, hd)
+				}
 			}
+			headers = filtered
+		} else if len(headers) > 4 {
+			headers = headers[len(headers)-4:]
 		}
-		headers = filtered
-	} else if len(headers) > 4 {
-		headers = headers[len(headers)-4:]
 	}
-	for i := 0; i < len(headers) && i < 4; i++ {
+	prevSeg := -1
+	for i := 0; i < len(headers); i++ {
 		hd := headers[i]
-		present[i] = true
-		contentY[i] = hd.y + scrollY
 		nextY := math.MaxFloat64
 		if i+1 < len(headers) {
 			nextY = headers[i+1].y
 		}
-		var stParts []string
+		segIdx := -1
 		for _, acc := range allAcc {
-			if acc.Bounds.X <= 260 {
+			if accX(acc) <= 260 {
 				continue
 			}
-			ay := float64(acc.Bounds.Y)
+			ay := accY(acc)
+			if ay < hd.y-4 || ay >= nextY-4 {
+				continue
+			}
+			// headers 已按从上到下排序，段号必严格递增且与作者奇偶一致（小狐=0/2、小猫=1/3），
+			// 避免前段 GrowingReply 裁剪区外未释放行的 UnclippedBounds 向下跨入后段导致误配。
+			for k := prevSeg + 1; k < 4; k++ {
+				wantName := "小狐"
+				if k%2 == 1 {
+					wantName = "小猫"
+				}
+				if hd.name != wantName {
+					continue
+				}
+				if strings.Contains(acc.Name, prefixes[k]) || strings.Contains(acc.Value, prefixes[k]) {
+					segIdx = k
+					break
+				}
+			}
+			if segIdx >= 0 {
+				break
+			}
+		}
+		if segIdx < 0 {
+			for k := prevSeg + 1; k < 4; k++ {
+				wantName := "小狐"
+				if k%2 == 1 {
+					wantName = "小猫"
+				}
+				if hd.name == wantName {
+					segIdx = k
+					break
+				}
+			}
+		}
+		if segIdx < 0 || segIdx >= 4 {
+			continue
+		}
+		prevSeg = segIdx
+		present[segIdx] = true
+		contentY[segIdx] = hd.y + scrollY
+		var stParts []string
+		for _, acc := range allAcc {
+			if accX(acc) <= 260 {
+				continue
+			}
+			ay := accY(acc)
 			if acc.Role == ui.RoleButton && acc.Name == m.CommonCopy() && ay >= hd.y-4 && ay < nextY-4 {
-				hasCopy[i] = true
+				hasCopy[segIdx] = true
 			}
 			if acc.Name == hd.name || math.Abs(ay-hd.y) > 12 {
 				continue
@@ -579,7 +657,7 @@ func inspectGroupSegments(tt *ui.Tester, m locales.Messages, prefixes []string, 
 				stParts = append(stParts, acc.Name)
 			}
 		}
-		status[i] = strings.Join(stParts, " ")
+		status[segIdx] = strings.Join(stParts, " ")
 	}
 	return
 }
@@ -689,6 +767,19 @@ func assertGroupSmoothInvariants(t *testing.T, m locales.Messages, samples []smo
 	}
 	// c. 每段从首次出现到结束每一帧头部都在；前一段 GrowingReply 完全停钟后（以切换前 20 帧到测试结束核验），本段内容位置漂移不超过 1px。
 	if sum.missingFrames > 0 {
+		var seen [4]bool
+		logged := 0
+		for _, s := range samples {
+			for seg := range 4 {
+				if s.segPresent[seg] {
+					seen[seg] = true
+				} else if seen[seg] && !s.segOffscreen[seg] && logged < 8 {
+					logged++
+					t.Logf("  missing #%d seg=%d scroll=%.1f present=%v off=%v y=%v st=%q",
+						s.frame, seg, s.scrollY, s.segPresent, s.segOffscreen, s.segContentY, s.segStatus)
+				}
+			}
+		}
 		t.Fatalf("断言 c 失败：出现 %d 帧段落头部/头像缺失", sum.missingFrames)
 	}
 	for seg := range 4 {
@@ -728,10 +819,19 @@ func assertGroupSmoothInvariants(t *testing.T, m locales.Messages, samples []smo
 	if sum.dualGrowFrames > 0 {
 		t.Fatalf("断言 e 失败：出现 %d 帧两段同时出字", sum.dualGrowFrames)
 	}
+	var segFinished [4]bool
 	for _, s := range samples {
+		for p := range 4 {
+			if s.segPresent[p] && s.segLines[p] >= 34 && !strings.Contains(s.segStatus[p], m.BotsJobRunning()) {
+				segFinished[p] = true
+			}
+		}
 		for k := 1; k < 4; k++ {
 			if s.segLines[k] > 0 || s.segChars[k] > 0 {
 				for p := 0; p < k; p++ {
+					if s.segOffscreen[p] && segFinished[p] {
+						continue
+					}
 					if s.segLines[p] < 34 || strings.Contains(s.segStatus[p], m.BotsJobRunning()) {
 						t.Fatalf("断言 e 失败：帧 %d 前一段 %d 尚未放完（lines=%d status=%q），后一段 %d 已出字（lines=%d chars=%d）",
 							s.frame, p, s.segLines[p], s.segStatus[p], k, s.segLines[k], s.segChars[k])
@@ -800,10 +900,13 @@ func assertGroupSmoothInvariants(t *testing.T, m locales.Messages, samples []smo
 			}
 		}
 	}
-	// i1. 每段已显示的字数逐帧只增不减。
+	// i1. 每段已显示的字数逐帧只增不减（已滚出虚拟列表上方 Overscan 窗口被正常卸载的完结历史段除外）。
 	charDrops := 0
 	for i := 1; i < len(samples); i++ {
 		for k := range 4 {
+			if samples[i].segOffscreen[k] || samples[i-1].segOffscreen[k] {
+				continue
+			}
 			if samples[i].segChars[k] < samples[i-1].segChars[k] {
 				charDrops++
 				if charDrops <= 3 {
@@ -883,11 +986,7 @@ func runGroupSmoothScenario(t *testing.T, scripts, prefixes []string, dark, redu
 		turnUser = "@小狐 @小猫 按四段接力补全周末登山安排"
 	)
 	sendScriptedTurn(t, h, m, call, gid, bgUser, bgReply, waitUI, "安全下撤")
-	baseBgRect, ok := h.tester.Find(bgUser)
-	if !ok {
-		t.Fatal("群聊找不到顶部锚点用户消息")
-	}
-	baseBgY := float64(baseBgRect.Y)
+	baseScrollY := botsGroupScrollY(gid)
 
 	rm := newPacedRelayModel(scripts)
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return rm }
@@ -923,6 +1022,41 @@ func runGroupSmoothScenario(t *testing.T, scripts, prefixes []string, dark, redu
 	prevFin := 0
 	modelDoneFrame := [4]int{-1, -1, -1, -1}
 	uiDoneFrame := [4]int{-1, -1, -1, -1}
+	turnUserY, hasTurnUserY := 0.0, false
+	var segSeen [4]bool
+	var segVirtualOff [4]bool
+	sampleFrame := func(frameNo int, sc, curDy float64) smoothFrameSample {
+		if !hasTurnUserY {
+			if r, ok := h.tester.Find(turnUser); ok {
+				turnUserY = float64(r.Y) + sc
+				hasTurnUserY = true
+			}
+		}
+		chars, lines, contentY, present, hasCopy, status := inspectGroupSegments(h.tester, m, prefixes, sc, turnUserY, hasTurnUserY)
+		var offscreen [4]bool
+		for k := range 4 {
+			if present[k] {
+				segSeen[k] = true
+				continue
+			}
+			// 仅当段 k 曾出现且其后继段顶边已滚出视口上方（整段 k 严格位于视口之上）时，视为虚拟列表 Overscan(2) 正常卸载。
+			if segSeen[k] {
+				aboveViewport := segVirtualOff[k]
+				if !aboveViewport && k+1 < 4 && present[k+1] && contentY[k+1]-sc < 0 {
+					aboveViewport = true
+				}
+				if aboveViewport {
+					segVirtualOff[k] = true
+					offscreen[k] = true
+				}
+			}
+		}
+		return smoothFrameSample{
+			frame: frameNo, tMs: frameNo * 16, scrollY: sc, dy: curDy,
+			segChars: chars, segLines: lines, segContentY: contentY,
+			segPresent: present, segOffscreen: offscreen, segHasCopy: hasCopy, segStatus: status,
+		}
+	}
 	for frame := 0; frame < 900; frame++ {
 		step := 6
 		if frame%5 == 0 || frame%5 == 2 {
@@ -944,21 +1078,16 @@ func runGroupSmoothScenario(t *testing.T, scripts, prefixes []string, dark, redu
 		}
 		h.tester.Frame()
 
-		scrollY := 0.0
-		if bgRect, ok := h.tester.Find(bgUser); ok {
-			scrollY = baseBgY - float64(bgRect.Y)
-		}
+		scrollY := botsGroupScrollY(gid) - baseScrollY
 		dy := scrollY - prevScroll
 		if frame == 0 {
 			// frame 0 前经过了 waitUI 跨帧等待，首样本只建立位移基线，不把发送滑行的累计位移计作单帧 dy。
 			dy = 0
 		}
 		prevScroll = scrollY
-		chars, lines, contentY, present, hasCopy, status := inspectGroupSegments(h.tester, m, prefixes, scrollY)
-		samples = append(samples, smoothFrameSample{
-			frame: frame, tMs: frame * 16, scrollY: scrollY, dy: dy,
-			segChars: chars, segLines: lines, segContentY: contentY, segPresent: present, segHasCopy: hasCopy, segStatus: status,
-		})
+		sm := sampleFrame(frame, scrollY, dy)
+		lines, contentY, present, status := sm.segLines, sm.segContentY, sm.segPresent, sm.segStatus
+		samples = append(samples, sm)
 		fin := rm.finishedCount()
 		for k := range 4 {
 			if modelDoneFrame[k] < 0 && fin >= k+1 {
@@ -1018,15 +1147,8 @@ func runGroupSmoothScenario(t *testing.T, scripts, prefixes []string, dark, redu
 		if rm.currentIdx() >= 4 && lines[3] >= 34 && !h.tester.HasText(m.BotsJobRunning()) && !h.tester.HasText(m.BotsWaitingToReply()) {
 			for k := 1; k <= 15; k++ {
 				h.tester.Frame()
-				sc := 0.0
-				if bgRect, ok := h.tester.Find(bgUser); ok {
-					sc = baseBgY - float64(bgRect.Y)
-				}
-				ch, ln, cy, pr, hc, st := inspectGroupSegments(h.tester, m, prefixes, sc)
-				samples = append(samples, smoothFrameSample{
-					frame: frame + k, tMs: (frame + k) * 16, scrollY: sc, dy: sc - prevScroll,
-					segChars: ch, segLines: ln, segContentY: cy, segPresent: pr, segHasCopy: hc, segStatus: st,
-				})
+				sc := botsGroupScrollY(gid) - baseScrollY
+				samples = append(samples, sampleFrame(frame+k, sc, sc-prevScroll))
 				prevScroll = sc
 			}
 			break
@@ -1322,12 +1444,45 @@ func TestBotsGroupSmoothSwitchSessionWhileStreaming(t *testing.T) {
 			break
 		}
 	}
-	allText := strings.Join(h.tester.Texts(), "\n")
 	if h.tester.HasText(m.BotsJobRunning()) || h.tester.HasText(m.BotsWaitingToReply()) {
 		t.Fatalf("切回后残留进行中或等待状态：running=%v waiting=%v", h.tester.HasText(m.BotsJobRunning()), h.tester.HasText(m.BotsWaitingToReply()))
 	}
+	// 真虚拟列表（Overscan=2）在停底时仅挂载可见窗口附近段落，自顶到底逐屏巡检确认 4 段全部 34 行正文完整且无残留状态。
+	st := viewsbots.GroupTimelineScroll(gid)
+	if st == nil {
+		t.Fatal("切回后未找到群聊时间线滚动状态")
+	}
+	var seenLines [4]map[int]bool
 	for i := range 4 {
-		if n := strings.Count(allText, "["+prefixes[i]+"-"); n < 34 {
+		seenLines[i] = map[int]bool{}
+	}
+	collectVisible := func() {
+		if h.tester.HasText(m.BotsJobRunning()) || h.tester.HasText(m.BotsWaitingToReply()) {
+			t.Fatalf("切回巡检期间残留进行中或等待状态：running=%v waiting=%v", h.tester.HasText(m.BotsJobRunning()), h.tester.HasText(m.BotsWaitingToReply()))
+		}
+		txt := strings.Join(h.tester.Texts(), "\n")
+		for i := range 4 {
+			for li := 1; li <= 34; li++ {
+				if strings.Contains(txt, fmt.Sprintf("[%s-%02d]", prefixes[i], li)) {
+					seenLines[i][li] = true
+				}
+			}
+		}
+	}
+	collectVisible()
+	maxY := kit.ScrollMaxY(st)
+	for y := float32(0); y <= maxY+400; y += 400 {
+		target := min(y, maxY)
+		st.ScrollTo(0, target)
+		h.tester.Frame()
+		h.tester.Frame()
+		collectVisible()
+		if target >= maxY {
+			break
+		}
+	}
+	for i := range 4 {
+		if n := len(seenLines[i]); n < 34 {
 			t.Fatalf("切回后段 %d 正文不完整：lines=%d (期望 34)", i, n)
 		}
 	}

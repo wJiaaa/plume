@@ -581,3 +581,65 @@ func (t *timeline) buildAnchoredTurn(anchorSegID uint64, anc *groupTurnAnchor, m
 		})
 	})
 }
+
+// releaseUnmountedItems 在流式段因上翻离开底部或卸载离屏时放行 settled/heightSettled，
+// 避免停表旧段占住 activeSpeakerID 阻塞后续成员；已落库项同步转静态防止重挂重放。
+func (c *groupConv) releaseUnmountedItems(items []uint64) {
+	released := false
+	for _, id := range items {
+		e, ok := c.rowEntryByID(id)
+		if !ok || !e.liveAtMount {
+			continue
+		}
+		changed := false
+		if e.settled != nil && !e.settled.Peek() {
+			e.settled.Set(true)
+			changed = true
+		}
+		if e.heightSettled != nil && !e.heightSettled.Peek() {
+			e.heightSettled.Set(true)
+			changed = true
+		}
+		if !e.displayStarted {
+			e.displayStarted = true
+			changed = true
+		}
+		if e.hasMsg && e.doneInDisplay() {
+			e.liveAtMount = false
+			changed = true
+		}
+		if changed {
+			released = true
+		}
+	}
+	if released {
+		c.invalidateSegs()
+	}
+}
+
+// releaseDetachedLiveItems 在群聊时间线整体卸载后释放遗留流式段状态，避免切回上滚残显「回复中」。
+func (c *groupConv) releaseDetachedLiveItems() {
+	if c.rows == nil || (c.anchor != nil && c.anchor.listEl != nil) {
+		return
+	}
+	ids := make([]uint64, 0, len(c.rows.entries))
+	for id, e := range c.rows.entries {
+		if e.liveAtMount {
+			ids = append(ids, id)
+		}
+	}
+	c.releaseUnmountedItems(ids)
+}
+
+// demoteDoneLiveSeg 将段内已完成展示的已落库项转为静态渲染态，避免虚拟列表重挂时重入流式节拍器。
+func (c *groupConv) demoteDoneLiveSeg(segID uint64) {
+	sg, _, ok := c.segByID(segID)
+	if !ok {
+		return
+	}
+	for _, id := range sg.items {
+		if e, exists := c.rowEntryByID(id); exists && e.liveAtMount && e.hasMsg && e.doneInDisplay() {
+			e.liveAtMount = false
+		}
+	}
+}

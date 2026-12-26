@@ -596,3 +596,17 @@ func (a *groupTurnAnchor) startForMessage(seq int64, hasPrevVisible, fromEdit, r
 		Ease:     theme.EasePlumeOut,
 	})
 }
+
+// GroupTimelineScroll 须在 MyGo UI 主线程调用：返回指定群组当前已挂载虚拟时间线的滚动状态（未挂载返回 nil）。
+func GroupTimelineScroll(gid string) *ui.ScrollState {
+	id := strings.TrimSpace(gid)
+	if id == "" {
+		return nil
+	}
+	for _, ws := range botsWorkspaces {
+		if c := ws.convs[id]; c != nil && c.anchor != nil && c.anchor.scroll != nil {
+			return c.anchor.scroll
+		}
+	}
+	return nil
+}

@@ -292,3 +292,167 @@ func TestGroupTimelineScrollOutAndBackDoesNotReplayEntrance(t *testing.T) {
 	}
 	e.assertClean()
 }
+
+// TestGroupTimelineUnmountedLiveReplyReleasesQueue 验证长群聊中用户上翻离开底部导致正在放字的流式段被虚拟列表卸载时，
+// 异步放行 settled/heightSettled，确保前一位落库后不永久占住 activeSpeakerID 阻塞后续排队成员。
+func TestGroupTimelineUnmountedLiveReplyReleasesQueue(t *testing.T) {
+	const (
+		gid  = "g000000000022"
+		botA = "b000000000001"
+		botB = "b000000000002"
+	)
+	bridge, host, lastSeq := seedAlternatingLongGroup(gid, 50)
+	e, rec, _ := mountVirtualTimelineEnv(t, bridge, host, ui.NewSignal(false))
+	e.click("长历史虚拟列表群")
+	e.settle()
+
+	c := e.workspace().conv(gid)
+	st := rec.back[len(rec.back)-1].Scroll
+	if got := GroupTimelineScroll(gid); got != st {
+		t.Fatalf("GroupTimelineScroll 应返回当前挂载的滚动状态：got=%p want=%p", got, st)
+	}
+
+	turnSeq := lastSeq + 1
+	turnAt := testNow.UnixMilli()
+	bridge.groups.msgs[gid] = append(bridge.groups.msgs[gid], groupMessage{
+		Seq: turnSeq, Author: authorUser, Text: "上翻卸载放行测试", At: turnAt,
+	})
+	bridge.groups.rounds[gid] = append(bridge.groups.rounds[gid], replyRound{
+		Seq: turnSeq, Goal: "上翻卸载放行测试", At: turnAt,
+		Jobs: []replyJob{
+			{ID: 201, Round: turnSeq, BotID: botA, SessionID: "gs-unmount-a", By: authorUser, State: jobRunning, StartedAt: turnAt + 50},
+			{ID: 202, Round: turnSeq, BotID: botB, SessionID: "gs-unmount-b", By: botA, State: jobQueued, StartedAt: turnAt + 60},
+		},
+	})
+	bridge.groups.active[gid] = true
+	host.setLive("gs-unmount-a", memberLive{Running: true, Text: "小狐正在输出中"})
+	bridge.emitActivity(gid)
+	e.settle()
+
+	segA := c.ensureRows().lookupJob(bridge.groups.rounds[gid][0].Jobs[0])
+	if segA == nil || segA.settled == nil {
+		t.Fatal("前置失败：未找到流式段 A 的行记录")
+	}
+	// 模拟真实宿主 Markdown 仍在放字积压（settled=false）。
+	segA.settled.Set(false)
+	e.tt.Frame()
+
+	// 用户滚到最顶部（离开底部），虚拟列表卸载底部的流式段 A，OnCleanup 应异步放行 settled/heightSettled。
+	e.tt.Scroll(ui.Point{X: 600, Y: 360}, 0, -240)
+	e.settle()
+	st.ScrollTo(0, 0)
+	e.settle()
+	if !segA.settled.Peek() || (segA.heightSettled != nil && !segA.heightSettled.Peek()) {
+		t.Fatalf("上翻卸载后应放行流式段 A 的 settled/heightSettled：settled=%v heightSettled=%v",
+			segA.settled.Peek(), segA.heightSettled != nil && segA.heightSettled.Peek())
+	}
+
+	// 段 A 后台完成落库且段 B 开跑，段 A 不得继续占住 activeSpeakerID。
+	replyASeq := turnSeq + 1
+	bridge.groups.msgs[gid] = append(bridge.groups.msgs[gid], groupMessage{
+		Seq: replyASeq, Author: botA, Text: "小狐已完成回复", At: turnAt + 1000,
+		Round: turnSeq, ReplyTo: turnSeq, By: authorUser, StartedAt: turnAt + 50,
+	})
+	bridge.groups.rounds[gid][0].Jobs[0].State = jobDone
+	bridge.groups.rounds[gid][0].Jobs[0].ReplySeq = replyASeq
+	bridge.groups.rounds[gid][0].Jobs[1].State = jobRunning
+	host.setLive("gs-unmount-a", memberLive{})
+	host.setLive("gs-unmount-b", memberLive{Running: true, Text: "小猫开始接力"})
+	bridge.emitActivity(gid)
+	e.settle()
+
+	if active := c.activeSpeakerID(e.workspace().deps); active == segA.id {
+		t.Fatalf("段 A 落库并已离屏放行后不应继续占住 activeSpeakerID=%d", active)
+	}
+	segB := c.ensureRows().lookupJob(bridge.groups.rounds[gid][0].Jobs[1])
+	if segB == nil {
+		t.Fatal("未找到后续排队成员段 B")
+	}
+	if ui.Untrack(func() bool { return c.isDisplayWaiting(segB.id, e.workspace().deps) }) {
+		t.Fatal("段 A 已落库放行后，后续成员段 B 不应继续被挡在「等着接话」")
+	}
+	e.assertClean()
+}
+
+// TestGroupTimelineSwitchAwayMidStreamDemotesCompletedSegOnReturn 验证流式回复半途切到别的群聊、
+// 后台全部写完后再切回并滚到顶段时，旧流式段已释放 settled 并降级为静态渲染，不残留回复中也不重入流式。
+func TestGroupTimelineSwitchAwayMidStreamDemotesCompletedSegOnReturn(t *testing.T) {
+	const (
+		gid1 = "g000000000023"
+		gid2 = "g000000000024"
+		botA = "b000000000001"
+		botB = "b000000000002"
+	)
+	bridge, host, lastSeq := seedAlternatingLongGroup(gid1, 20)
+	bridge.groups.groups = append(bridge.groups.groups, seedGroup(gid2, "临时切换群", botA, botB))
+	e, rec, _ := mountVirtualTimelineEnv(t, bridge, host, ui.NewSignal(false))
+	e.click("长历史虚拟列表群")
+	e.settle()
+
+	c := e.workspace().conv(gid1)
+	turnSeq := lastSeq + 1
+	turnAt := testNow.UnixMilli()
+	bridge.groups.msgs[gid1] = append(bridge.groups.msgs[gid1], groupMessage{
+		Seq: turnSeq, Author: authorUser, Text: "切走前发起接力", At: turnAt,
+	})
+	bridge.groups.rounds[gid1] = append(bridge.groups.rounds[gid1], replyRound{
+		Seq: turnSeq, Goal: "切走前发起接力", At: turnAt,
+		Jobs: []replyJob{{
+			ID: 301, Round: turnSeq, BotID: botA, SessionID: "gs-switch-a",
+			By: authorUser, State: jobRunning, StartedAt: turnAt + 50,
+		}},
+	})
+	bridge.groups.active[gid1] = true
+	host.setLive("gs-switch-a", memberLive{Running: true, Text: "切走前半截内容"})
+	bridge.emitActivity(gid1)
+	e.settle()
+
+	segA := c.ensureRows().lookupJob(bridge.groups.rounds[gid1][0].Jobs[0])
+	if segA == nil || segA.settled == nil {
+		t.Fatal("前置失败：未找到流式段 A")
+	}
+	segA.settled.Set(false)
+	e.tt.Frame()
+
+	// 切到另一个群卸载原群时间线，后台将段 A 写完落库并继续追加长历史将段 A 推离底端。
+	e.click("临时切换群")
+	e.settle()
+	if !segA.settled.Peek() {
+		t.Fatal("离开群聊卸载时间线后应释放流式段 A 的 settled")
+	}
+	replySeq := turnSeq + 1
+	bridge.groups.msgs[gid1] = append(bridge.groups.msgs[gid1], groupMessage{
+		Seq: replySeq, Author: botA, Text: "切走后后台写完的完整正文", At: turnAt + 1000,
+		Round: turnSeq, ReplyTo: turnSeq, By: authorUser, StartedAt: turnAt + 50,
+	})
+	bridge.groups.rounds[gid1][0].Jobs[0].State = jobDone
+	bridge.groups.rounds[gid1][0].Jobs[0].ReplySeq = replySeq
+	bridge.groups.active[gid1] = false
+	host.setLive("gs-switch-a", memberLive{})
+	for i := 1; i <= 15; i++ {
+		s := replySeq + int64(i)
+		bridge.groups.msgs[gid1] = append(bridge.groups.msgs[gid1], groupMessage{
+			Seq: s, Author: botB, Text: fmt.Sprintf("后续新增历史-%02d", i), At: turnAt + 1000 + int64(i)*1000,
+			Round: turnSeq, ReplyTo: turnSeq, By: botA,
+		})
+	}
+	bridge.emitActivity(gid1)
+	e.settle()
+
+	// 切回原群并滚回段 A，确认转为静态 Markdown（Stream == nil）且正文立即可见。
+	e.click("长历史虚拟列表群")
+	e.settle()
+	st := GroupTimelineScroll(gid1)
+	if st == nil {
+		t.Fatal("切回后未获取到群聊滚动状态")
+	}
+	st.ScrollTo(0, st.MaxY()/2)
+	e.settle()
+	if segA.liveAtMount {
+		t.Fatal("切回并挂载已完成旧流式段后应降级为静态渲染态（liveAtMount=false）")
+	}
+	if spec, ok := rec.md[segA.key+"-md"]; !ok || spec.Stream != nil || spec.Text != "切走后后台写完的完整正文" {
+		t.Fatalf("切回后段 A 应走静态 Markdown 渲染完整正文，实际=%+v ok=%v", spec, ok)
+	}
+	e.assertClean()
+}
