@@ -445,8 +445,7 @@ func BuildExtensionsOverlays(s *state.App, h *Host) {
 }
 
 func copyTextToClipboard(s *state.App, text string) {
-	// 仅由扩展中心页与记忆文件只读弹窗的 OnCopyText 按钮点击触发，始终处于活跃 UI 事件回调内。
-	if cur := ui.Current(); cur != nil {
+	if cur := theme.TryCurrentUI(); cur != nil {
 		cur.WriteClipboard(text)
 		return
 	}

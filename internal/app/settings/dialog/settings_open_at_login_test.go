@@ -10,6 +10,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 func scrollToOpenAtLoginSwitch(t *testing.T, h *settingsHarness) ui.AccessInfo {
@@ -47,7 +48,7 @@ func TestSettingsGeneralOpenAtLoginExternalDesyncResyncsWithTray(t *testing.T) {
 		if !h.app.Settings.OpenAtLoginLoaded {
 			val := h.app.Host.OpenAtLogin()
 			h.app.Settings.OpenAtLoginLoaded = true
-			if c := ui.Current(); c != nil {
+			if c := theme.TryCurrentUI(); c != nil {
 				h.app.Settings.OpenAtLoginState = val
 				c.Post(func() {
 					h.app.Settings.SetOpenAtLogin(h.app.Settings.OpenAtLoginState)

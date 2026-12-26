@@ -49,7 +49,7 @@ func (a *view) targetVersion(curVer string) string {
 }
 
 func (a *view) buildUpdateDialog() {
-	if ui.Current() == nil {
+	if theme.TryCurrentUI() == nil {
 		return
 	}
 	ui.Show(func() bool {

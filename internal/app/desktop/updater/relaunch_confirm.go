@@ -84,10 +84,10 @@ func (a *view) confirmRelaunchForUpdate() {
 }
 
 func (a *view) buildRelaunchConfirmDialog() {
-	if ui.Current() == nil {
+	c := theme.TryCurrentUI()
+	if c == nil {
 		return
 	}
-	c := ui.Current()
 	r := theme.Reader()
 	curVer := strings.TrimPrefix(strings.TrimSpace(a.appVersionString()), "v")
 	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }

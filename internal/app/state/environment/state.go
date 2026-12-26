@@ -477,7 +477,8 @@ func (s *State) ResetForSession(sessionID, cwd string) {
 	clearBranchQuery := func() {
 		s.BranchQuery = ""
 		if s.branchQuerySig != nil && s.branchQuerySig.Peek() != "" {
-			if c := ui.Current(); c != nil {
+			// ResetForSession 可能由窗口外切会话路径触发，须用 TryCurrentUI 区分窗内延迟写与窗外直写。
+			if c := theme.TryCurrentUI(); c != nil {
 				c.Post(func() { s.SetBranchQuery("") })
 			} else {
 				s.branchQuerySig.Set("")

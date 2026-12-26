@@ -10,6 +10,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform/ota"
+	"plume/internal/ui/tokens/theme"
 )
 
 // shutdownAndFlush 在应用退出时安全取消正在进行的 OTA 下载并限时等待 .part/.meta 刷盘落位。
@@ -115,9 +116,9 @@ func (a *view) isOpenAtLogin() bool {
 	if !a.app.Settings.OpenAtLoginLoaded {
 		val := a.app.Host.OpenAtLogin()
 		a.app.Settings.OpenAtLoginLoaded = true
-		if c := ui.Current(); c != nil {
-			// 因为 isOpenAtLogin 可能在常规页或预热的构建期被惰性调用，直接写信号会触发 OwnedWrites；
-			// 先同步明文缓存供当帧使用，再经 c.Post 对齐 openAtLoginSig，消除缓存与信号脱节。
+		if c := theme.TryCurrentUI(); c != nil {
+			// 因为 isOpenAtLogin 既可能在 Application.Ready 托盘冷启动（窗外）调用，也可能在常规页或预热的构建期（窗内）被惰性调用，
+			// 所以必须用主线程安全的 TryCurrentUI() 区分有窗/无窗，避免窗外调 ui.Current() 直接 panic，同时窗内经 c.Post 对齐 openAtLoginSig 避免 OwnedWrites。
 			a.app.Settings.OpenAtLoginState = val
 			c.Post(func() {
 				a.app.Settings.SetOpenAtLogin(a.app.Settings.OpenAtLoginState)

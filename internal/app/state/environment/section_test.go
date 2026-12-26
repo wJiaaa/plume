@@ -422,3 +422,11 @@ func TestCardBodyLastSectionVerticalSymmetry(t *testing.T) {
 		})
 	}
 }
+
+func TestResetForSessionOutsideWindowClearsBranchQueryWithoutPanic(t *testing.T) {
+	st := &State{ActiveSessionID: "s1", ActiveCWD: "/repo/a", BranchQuery: "feat", branchQuerySig: ui.NewSignal("feat")}
+	st.ResetForSession("s2", "/repo/b")
+	if st.BranchQuery != "" || st.branchQuerySig.Peek() != "" {
+		t.Fatalf("窗外切换会话应清空分支筛选且不 panic：plain=%q sig=%q", st.BranchQuery, st.branchQuerySig.Peek())
+	}
+}

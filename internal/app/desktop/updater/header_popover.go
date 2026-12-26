@@ -45,10 +45,10 @@ func (a *view) closeHeaderUpdatePopoverWithGuard(recordClosedAt bool) {
 }
 
 func (a *view) buildHeaderUpdatePopover() {
-	if ui.Current() == nil {
+	c := theme.TryCurrentUI()
+	if c == nil {
 		return
 	}
-	c := ui.Current()
 	r := theme.Reader()
 	curVer := a.appVersionString()
 	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }

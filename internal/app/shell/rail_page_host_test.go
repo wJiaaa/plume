@@ -331,3 +331,13 @@ func TestRailPageHostOpenSessionAndHotDisableFallback(t *testing.T) {
 		t.Fatalf("热重启并切暗黑主题后插件独立页应正常渲染：page=%q", h.app.MainWindow().ActivePluginRailPage)
 	}
 }
+
+func TestCloseCompactSidebarDrawerOutsideWindowDoesNotPanic(t *testing.T) {
+	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), nil)
+	t.Cleanup(a.close)
+	a.SidebarOpen = true
+	a.closeCompactSidebarDrawer()
+	if !a.SidebarOpen {
+		t.Fatal("窗外无主窗尺寸信息时应安全返回并保持 SidebarOpen")
+	}
+}

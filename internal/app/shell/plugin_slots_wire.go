@@ -394,7 +394,7 @@ func (a *app) closeCompactSidebarDrawer() {
 		return
 	}
 	var winW float32
-	if c := ui.Current(); c != nil {
+	if c := theme.TryCurrentUI(); c != nil {
 		winW = c.Size().Peek().Width
 	}
 	if winW <= 0 {

@@ -612,3 +612,13 @@ func TestArchiveSessionAsyncCleanupDoesNotBlockUI(t *testing.T) {
 	// 2. 等待后台异步归档清理协程收敛。
 	s.RT.WaitTurns()
 }
+
+func TestCopyTextToClipboardOutsideWindowFallsBackWithoutPanic(t *testing.T) {
+	var copied string
+	s := &state.App{}
+	s.Host.WriteClipboardText = func(text string) { copied = text }
+	copyTextToClipboard(s, "outside-window-copy")
+	if copied != "outside-window-copy" {
+		t.Fatalf("窗外调用 copyTextToClipboard 应回退 Host.WriteClipboardText，got=%q", copied)
+	}
+}
