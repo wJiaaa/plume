@@ -64,7 +64,6 @@ type SessionMenuState struct {
 	Mode               string // "" 主菜单 | "projects" 原地切换的项目页
 	OpenInSubmenu      bool
 	OpenInAnchorHandle ui.Element
-	OpenInLeaveAt      time.Time
 }
 
 type SessionRenameState struct {

@@ -202,10 +202,14 @@ func (a *view) computeSidebarTrailKey(
 		widgetTick: widgetTick,
 		locale:     locale,
 	}
-	if len(opts.children) > 0 && collapsed {
+	var children []session.Summary
+	if opts.childrenFn != nil {
+		children = opts.childrenFn()
+	}
+	if len(children) > 0 && collapsed {
 		h := uint64(14695981039346656037)
-		h = kit.FnvMixUint64(h, uint64(len(opts.children)))
-		for _, ch := range opts.children {
+		h = kit.FnvMixUint64(h, uint64(len(children)))
+		for _, ch := range children {
 			r := sidebarsess.SessionStatusRollup(a.app, a.host.Sessions, ch.ID)
 			h = kit.FnvMixString(h, string(r.Mark))
 			h = kit.FnvMixUint64(h, uint64(r.WaitingCount))
@@ -256,8 +260,10 @@ func (a *view) buildSidebarRowTrailing(
 	selected, collapsed bool, dec pluginsurface.SessionRowDecoration, reduced bool,
 	now time.Time, r ui.Reader[theme.Palette], m locales.Messages,
 ) {
-	if len(opts.children) > 0 && collapsed {
-		sidebarsess.BuildThreadFoldedBadge(a.app, a.host.Sessions, opts.children, reduced)
+	if opts.childrenFn != nil && collapsed {
+		if children := ui.Untrack(opts.childrenFn); len(children) > 0 {
+			sidebarsess.BuildThreadFoldedBadge(a.app, a.host.Sessions, children, reduced)
+		}
 	}
 	if dec.Active && dec.HasPill {
 		buildSidebarRowPill(rowKey, dec, r)

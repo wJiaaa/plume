@@ -1,6 +1,7 @@
 package projects
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -111,15 +112,19 @@ func TestSidebarProjectGroupDragReorderAndZeroPxClickCleanup(t *testing.T) {
 	}
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
-	now := time.Now()
 
 	tester := ui.NewTester(func() {
-		ui.Dynamic(func() {
+		projIDsMemo := ui.NewMemoFunc(func() []string {
 			_ = a.SidebarSignals().WatchProjects()
-			ui.Column().Style(s.Width(240)).Children(func() {
-				for idx, proj := range a.Projects {
-					BuildSidebarProjectGroup(a, nil, "test-", idx, proj, nil, nil, nil, now, ProjectStickyHooks{})
-				}
+			ids := make([]string, len(a.Projects))
+			for i, pr := range a.Projects {
+				ids[i] = pr.ID
+			}
+			return ids
+		}, slices.Equal)
+		ui.Column().Style(s.Width(240)).Children(func() {
+			ui.For(projIDsMemo, func(id string) string { return id }, func(projID string) {
+				BuildSidebarProjectGroup(a, nil, "test-", projID, ProjectStickyHooks{}, nil)
 			})
 		})
 		BuildSidebarCarriedPill(a)

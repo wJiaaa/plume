@@ -3,7 +3,6 @@ package sessions
 
 import (
 	"fmt"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -309,12 +308,13 @@ func (a *view) renderSidebarPluginMenuItems(keyPrefix string, items []stateplugi
 	}
 }
 
-// buildSessionOpenInSubmenu 渲染「打开方式 ›」右侧悬停子菜单，并经 onHover 协同 160ms 离开宽限计时。
+// buildSessionOpenInSubmenu 渲染「打开方式 ›」右侧悬停子菜单，并经 onHover 与 onCancelLeave 协同局部 160ms 离开宽限计时。
 func (a *view) buildSessionOpenInSubmenu(
 	menu *state.SessionMenuState,
 	summary session.Summary,
 	openInItems []stateplugins.SidebarMenuItem,
 	onHover func(bool),
+	onCancelLeave func(),
 ) {
 	if a.app.SessionList.Menu != menu || menu.Mode != "" || !menu.OpenInSubmenu {
 		return
@@ -329,8 +329,10 @@ func (a *view) buildSessionOpenInSubmenu(
 		Role:      ui.RoleMenu,
 		Label:     locales.SessionMenuOpenIn,
 		OnClose: func() {
+			if onCancelLeave != nil {
+				onCancelLeave()
+			}
 			menu.OpenInSubmenu = false
-			menu.OpenInLeaveAt = time.Time{}
 			a.app.SidebarSignals().BumpMenus()
 		},
 		OnCard: func(card ui.Element) {

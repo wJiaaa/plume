@@ -193,7 +193,7 @@ type stickyRegEntry struct {
 	headEl, wrapEl ui.Element
 	height         float32
 	isOpen         func() bool
-	hasNext        bool
+	hasNext        func() bool
 }
 
 // StickyPair 描述当前激活的一级与二级吸顶 ID 及其高度。
@@ -274,12 +274,6 @@ func (st *TwoLevelStickyController) AttachScroll(sc ui.Element) {
 	c.Post(st.Sync)
 }
 
-// ResetEntries 在列表树重建前清空旧分组注册项。
-func (st *TwoLevelStickyController) ResetEntries() {
-	st.l1Entries = st.l1Entries[:0]
-	st.l2Entries = st.l2Entries[:0]
-}
-
 // RegisterL1 登记一级大分区标题与容器；同 ID 重复登记时原地更新句柄，兼容 ui.For 保活复用。
 func (st *TwoLevelStickyController) RegisterL1(id string, headEl, wrapEl ui.Element, height float32, isOpen func() bool) {
 	entry := stickyRegEntry{id: id, headEl: headEl, wrapEl: wrapEl, height: height, isOpen: isOpen}
@@ -305,9 +299,32 @@ func (st *TwoLevelStickyController) UnregisterL1(id string, wrapEl ui.Element) {
 	}
 }
 
-// RegisterL2 登记二级子分组标题与容器。
-func (st *TwoLevelStickyController) RegisterL2(parentID, id string, headEl, wrapEl ui.Element, height float32, isOpen func() bool, hasNext bool) {
-	st.l2Entries = append(st.l2Entries, stickyRegEntry{id: id, parentID: parentID, headEl: headEl, wrapEl: wrapEl, height: height, isOpen: isOpen, hasNext: hasNext})
+// RegisterL2 登记二级子分组标题与容器；同 (parentID, id) 重复登记时原地更新句柄，并按 hasNext 动态读取是否存在后续兄弟组。
+func (st *TwoLevelStickyController) RegisterL2(parentID, id string, headEl, wrapEl ui.Element, height float32, isOpen, hasNext func() bool) {
+	entry := stickyRegEntry{
+		id: id, parentID: parentID, headEl: headEl, wrapEl: wrapEl,
+		height: height, isOpen: isOpen, hasNext: hasNext,
+	}
+	for i := range st.l2Entries {
+		if st.l2Entries[i].parentID == parentID && st.l2Entries[i].id == id {
+			st.l2Entries[i] = entry
+			return
+		}
+	}
+	st.l2Entries = append(st.l2Entries, entry)
+}
+
+// UnregisterL2 移除已卸载的二级子分组登记项；仅在当前句柄匹配 wrapEl 时移除，避免旧清理误删新挂载项。
+func (st *TwoLevelStickyController) UnregisterL2(parentID, id string, wrapEl ui.Element) {
+	for i := range st.l2Entries {
+		if st.l2Entries[i].parentID == parentID && st.l2Entries[i].id == id {
+			if st.l2Entries[i].wrapEl != wrapEl {
+				return
+			}
+			st.l2Entries = append(st.l2Entries[:i], st.l2Entries[i+1:]...)
+			return
+		}
+	}
 }
 
 // IsL1Captured 报告指定一级分区是否正由顶层吸顶槽接管。
@@ -328,10 +345,11 @@ func snapshotStickyEntries(entries []stickyRegEntry) []StickyBand {
 			continue
 		}
 		open := e.isOpen == nil || e.isOpen()
+		hasNext := e.hasNext != nil && e.hasNext()
 		out = append(out, StickyBand{
 			ID: e.id, ParentID: e.parentID, Open: open,
 			HeadY: hr.Y, HeadH: hr.H, WrapBottom: wr.Y + wr.H,
-			Height: e.height, HasNextL2: e.hasNext,
+			Height: e.height, HasNextL2: hasNext,
 		})
 	}
 	return out

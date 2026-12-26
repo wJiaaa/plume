@@ -2,9 +2,6 @@
 package projects
 
 import (
-	"math"
-	"time"
-
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -12,217 +9,246 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/session"
-	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-// bindProjectRowDrag 在 MyGo 1.0 OnPointer 事件流上绑定项目行拖拽排序与右键菜单：
+// bindProjectRowDrag 通过共享垂直拖拽 helper 在 MyGo 1.0 OnPointer 事件流上绑定项目行拖拽排序与右键菜单：
 // 依托挂载期登记的 ProjEls 活体元素实时计算落点，移动期仅更新 DragY 信号（零每像素 DragRev 广播）。
 func (a *view) bindProjectRowDrag(
 	btn ui.Element,
-	projIdx int,
-	proj project.Project,
-	canDrag bool,
+	projID string,
+	draggable bool,
 	onRightClick func(ui.Point),
 ) (consumeSuppressed func() bool) {
-	suppressClick := false
-	clearDrag := func(notify bool) {
-		if a.app.SessionList.ProjDrag.Active && a.app.SessionList.ProjDrag.ProjID == proj.ID {
-			dragY := a.app.SessionList.ProjDrag.DragY
-			a.app.SessionList.ProjDrag = state.SidebarProjectDragState{DragY: dragY}
-			if notify {
-				a.app.SidebarSignals().BumpDrag()
+	return sidebarsess.BindVerticalRowDrag(a.app, btn, sidebarsess.VerticalRowDragSpec{
+		ItemID: projID,
+		Title: func() string {
+			if proj, _ := a.app.FindProject(projID); proj != nil {
+				return proj.Name
 			}
-		}
-	}
-	btn.OnPointer(func(ev ui.PointerEvent) {
-		pd := &a.app.SessionList.ProjDrag
-		switch ev.Kind {
-		case ui.PointerPress:
-			if ev.Button == 1 {
-				if onRightClick != nil {
-					onRightClick(ev.Window)
-				}
-				return
+			return ""
+		},
+		CanDrag: func() bool {
+			return draggable && len(a.app.Projects) > 1
+		},
+		Index: func() int {
+			_, idx := a.app.FindProject(projID)
+			return idx
+		},
+		IDs: func() []string {
+			ids := make([]string, len(a.app.Projects))
+			for i, pr := range a.app.Projects {
+				ids[i] = pr.ID
 			}
-			if ev.Button != 0 {
-				return
+			return ids
+		},
+		Els: func() map[string]ui.Element {
+			return a.app.SessionList.ProjEls
+		},
+		FallbackRects: func() map[string]ui.Rect {
+			return a.app.SessionList.ProjRects
+		},
+		Read: func() sidebarsess.VerticalDragSnapshot {
+			pd := a.app.SessionList.ProjDrag
+			return sidebarsess.VerticalDragSnapshot{
+				Active:   pd.Active,
+				Started:  pd.Started,
+				ItemID:   pd.ProjID,
+				Title:    pd.Title,
+				From:     pd.From,
+				To:       pd.To,
+				StartX:   pd.StartX,
+				StartY:   pd.StartY,
+				DeltaX:   pd.DeltaX,
+				DeltaY:   pd.DeltaY,
+				PointerX: pd.PointerX,
+				PointerY: pd.PointerY,
+				DragY:    pd.DragY,
 			}
-			sidebarsess.PressSidebarHoverCard(a.app, a.host.Sessions, state.HoverCardProject, proj.ID, true, ev.Window)
-			if !canDrag {
-				return
+		},
+		Write: func(sn sidebarsess.VerticalDragSnapshot) {
+			a.app.SessionList.ProjDrag = state.SidebarProjectDragState{
+				Active:   sn.Active,
+				Started:  sn.Started,
+				ProjID:   sn.ItemID,
+				Title:    sn.Title,
+				From:     sn.From,
+				To:       sn.To,
+				StartX:   sn.StartX,
+				StartY:   sn.StartY,
+				DeltaX:   sn.DeltaX,
+				DeltaY:   sn.DeltaY,
+				PointerX: sn.PointerX,
+				PointerY: sn.PointerY,
+				DragY:    sn.DragY,
 			}
-			suppressClick = false
-			dragY := sidebarsess.EnsureDragY(&pd.DragY, ev.Window.Y)
-			*pd = state.SidebarProjectDragState{
-				Active: true, ProjID: proj.ID, Title: proj.Name, From: projIdx, To: projIdx,
-				StartX: ev.Window.X, StartY: ev.Window.Y, PointerX: ev.Window.X, PointerY: ev.Window.Y, DragY: dragY,
-			}
-		case ui.PointerMove:
-			if !canDrag || !pd.Active || pd.ProjID != proj.ID {
-				return
-			}
-			pd.DeltaX, pd.DeltaY = ev.Window.X-pd.StartX, ev.Window.Y-pd.StartY
-			pd.PointerX, pd.PointerY = ev.Window.X, ev.Window.Y
-			dragY := sidebarsess.EnsureDragY(&pd.DragY, ev.Window.Y)
-			if !pd.Started && float32(math.Abs(float64(pd.DeltaY))) >= state.SidebarDragThreshold {
-				pd.Started = true
-				dragY.Set(ev.Window.Y)
-				a.app.DismissSidebarHoverCard()
-				a.app.SidebarSignals().BumpDrag()
-			}
-			if pd.Started {
-				dragY.Set(ev.Window.Y)
-				projIDs := make([]string, len(a.app.Projects))
-				for i, pr := range a.app.Projects {
-					projIDs[i] = pr.ID
-				}
-				if nextTo := sidebarsess.ComputeDropTargetFromEls(projIDs, a.app.SessionList.ProjEls, a.app.SessionList.ProjRects, "", pd.From, pd.PointerY); nextTo != pd.To {
-					pd.To = nextTo
-					a.app.SidebarSignals().BumpDrag()
-				}
-			}
-		case ui.PointerRelease:
-			if !canDrag || !pd.Active || pd.ProjID != proj.ID {
-				return
-			}
-			snap, dragY := *pd, pd.DragY
-			*pd = state.SidebarProjectDragState{DragY: dragY}
-			if snap.Started {
-				suppressClick = true
-				if snap.From != snap.To {
-					a.moveProject(snap.From, snap.To)
-				}
-				a.app.SidebarSignals().BumpDrag()
-			}
-		case ui.PointerCancel:
-			suppressClick = false
-			clearDrag(pd.Started)
-		}
+		},
+		OnLeftPress: func(pt ui.Point) {
+			sidebarsess.PressSidebarHoverCard(a.app, a.host.Sessions, state.HoverCardProject, projID, true, pt)
+		},
+		OnRightClick: onRightClick,
+		OnMove:       a.moveProject,
 	})
-	ui.OnCleanup(func() {
-		suppressClick = false
-		clearDrag(false)
-	})
-	return func() bool {
-		if !suppressClick {
-			return false
-		}
-		suppressClick = false
-		return true
-	}
 }
 
-// buildSidebarProjectGroup 画侧栏里单个项目的折叠分组头与下属会话列表，支持项目拖拽排序与项目内会话拖拽排序。
+// buildSidebarProjectGroup 渲染侧栏单个常驻项目的折叠分组头与下属会话列表，支持项目拖拽排序与项目内会话拖拽排序。
 func (a *view) buildSidebarProjectGroup(
-	keyPrefix string, projIdx int, proj project.Project, sessions []session.Summary,
-	nodes []state.SessionTreeNode, rootIDs []string, now time.Time, sticky ProjectStickyHooks,
+	keyPrefix, projID string,
+	sticky ProjectStickyHooks,
+	renderTree func(keyPrefix string, limit func() int),
 ) {
 	r := theme.Reader()
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
-	secKey := state.ProjectKeyPrefix + proj.ID
+	reducedFn := func() bool { return a.app.ReduceMotion() || r.Get().Reduced }
+	secKey := state.ProjectKeyPrefix + projID
 	open := func() bool {
 		_ = a.app.SidebarSignals().WatchProjects()
 		return !sidebarsess.IsSectionCollapsed(a.app, secKey)
 	}
-	rowKey := keyPrefix + "proj-" + proj.ID
-	canDragProj := len(a.app.Projects) > 1
-	reduced := a.app.ReduceMotion() || r.Peek().Reduced
-
-	if canDragProj {
-		ui.Show(func() bool {
+	rowKey := keyPrefix + "proj-" + projID
+	dropAt := func(before bool) func() bool {
+		return func() bool {
 			_ = a.app.SidebarSignals().WatchDrag()
-			return a.app.SessionList.ProjDrag.Started && a.app.SessionList.ProjDrag.To == projIdx && a.app.SessionList.ProjDrag.From > projIdx
-		}, func() {
-			ui.Box().Key(rowKey+"-drop-before").Style(s.Width(s.Fill), s.Height(2), s.Radius(1), s.Background(accent))
-		})
+			d := a.app.SessionList.ProjDrag
+			if !d.Started {
+				return false
+			}
+			_, idx := a.app.FindProject(projID)
+			if idx < 0 || d.To != idx {
+				return false
+			}
+			if before {
+				return d.From > idx
+			}
+			return d.From < idx
+		}
 	}
 
-	wrapAttrs := []s.Attr{s.Width(s.Fill), s.Margin(0, 0, 8, 0)}
-	if canDragProj {
-		wrapAttrs = append(wrapAttrs, s.Opacity(func() float32 {
+	ui.Show(dropAt(true), func() {
+		ui.Box().Key(rowKey+"-drop-before").Style(s.Width(s.Fill), s.Height(2), s.Radius(1), s.Background(accent))
+	})
+
+	wrap := ui.Column().Key(rowKey+"-wrap").Style(
+		s.Width(s.Fill),
+		s.Margin(0, 0, 8, 0),
+		s.Opacity(func() float32 {
 			_ = a.app.SidebarSignals().WatchDrag()
-			if a.app.SessionList.ProjDrag.Started && a.app.SessionList.ProjDrag.ProjID == proj.ID {
+			d := a.app.SessionList.ProjDrag
+			if d.Started && d.ProjID == projID {
 				return 0.4
 			}
 			return 1
-		}))
+		}),
+	)
+	// 始终登记 ProjEls 句柄并在卸载时同步清理吸顶项，确保新增第二个项目后首项立即可拖拽且无死句柄。
+	if a.app.SessionList.ProjEls == nil {
+		a.app.SessionList.ProjEls = map[string]ui.Element{}
 	}
-	wrap := ui.Column().Key(rowKey + "-wrap").Style(wrapAttrs...)
-	if canDragProj {
-		if a.app.SessionList.ProjEls == nil {
-			a.app.SessionList.ProjEls = map[string]ui.Element{}
+	a.app.SessionList.ProjEls[projID] = wrap
+	ui.OnCleanup(func() {
+		if a.app.SessionList.ProjEls != nil && a.app.SessionList.ProjEls[projID] == wrap {
+			delete(a.app.SessionList.ProjEls, projID)
 		}
-		a.app.SessionList.ProjEls[proj.ID] = wrap
-		pid := proj.ID
-		ui.OnCleanup(func() {
-			if a.app.SessionList.ProjEls != nil && a.app.SessionList.ProjEls[pid] == wrap {
-				delete(a.app.SessionList.ProjEls, pid)
-			}
-		})
-	}
+		if sticky.Unregister != nil {
+			sticky.Unregister(projID, wrap)
+		}
+	})
+
+	hasSessions := ui.NewMemo(func() bool {
+		sb := a.app.SidebarSignals()
+		_, _, _ = sb.WatchSessions(), sb.WatchProjects(), sb.WatchGroups()
+		_ = a.app.WatchStageNav()
+		return len(sidebarsess.SidebarGroups(a.app, a.host.Sessions).ProjectTrees[projID]) > 0
+	})
 
 	wrap.Children(func() {
 		headWrap := ui.Box().Key(rowKey+"-head").Style(
 			s.Width(s.Fill), s.Height(32), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 		)
 		if sticky.Register != nil {
-			sticky.Register(proj.ID, headWrap, wrap, 32, func() bool {
-				return !ui.Untrack(func() bool { return sidebarsess.IsSectionCollapsed(a.app, secKey) })
-			}, projIdx < len(a.app.Projects)-1)
+			sticky.Register(
+				projID,
+				headWrap,
+				wrap,
+				32,
+				func() bool {
+					return !ui.Untrack(func() bool { return sidebarsess.IsSectionCollapsed(a.app, secKey) })
+				},
+				func() bool {
+					_, idx := a.app.FindProject(projID)
+					return idx >= 0 && idx < len(a.app.Projects)-1
+				},
+			)
 		}
 		showInline := func() bool {
-			return sticky.IsCaptured == nil || !sticky.IsCaptured(proj.ID)
+			return sticky.IsCaptured == nil || !sticky.IsCaptured(projID)
 		}
 		headWrap.Children(func() {
 			ui.Show(showInline, func() {
-				a.buildProjectHeaderShell(rowKey, secKey, projIdx, proj, sessions, open, canDragProj, nil)
+				a.buildProjectHeaderShell(rowKey, secKey, projID, open, true, nil)
 			})
 		})
 
 		// 没有会话时不挂子节点：不显示空状态文案，也避免上内边距让空项目展开时多出高度（对齐旧 Plume ProjectList.tsx）。
-		if len(sessions) > 0 {
-			anim.PlumeCollapse(rowKey+"-children", open, reduced, func() {
-				shown := a.projectShownCount(proj.ID)
-				visibleCount := min(len(nodes), shown)
-				visibleNodes, visibleRootIDs := nodes[:visibleCount], rootIDs[:min(len(rootIDs), visibleCount)]
-				hidden, canCollapse, pid := len(nodes)-visibleCount, visibleCount > sidebarSessionPage, proj.ID
+		ui.Show(hasSessions, func() {
+			anim.PlumeCollapseDynamic(rowKey+"-children", open, reducedFn, func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(4, 0, 0, 0), s.Gap(2)).Children(func() {
-					if a.host.BuildSessionTreeNodes != nil {
-						a.host.BuildSessionTreeNodes(keyPrefix+"psess-", proj.ID, visibleNodes, visibleRootIDs, true, now)
+					if renderTree != nil {
+						renderTree(keyPrefix+"psess-", func() int { return a.projectShownCount(projID) })
 					}
-					a.buildProjectShowMore(rowKey+"-showmore", hidden, canCollapse, reduced, func() { a.expandProjectSessions(pid) },
-						func() { a.collapseProjectSessions(pid) },
-					)
+					type projShowMoreKey struct {
+						hidden      int
+						canCollapse bool
+					}
+					ui.DynamicOn(func() projShowMoreKey {
+						sb := a.app.SidebarSignals()
+						_, _, _ = sb.WatchSessions(), sb.WatchProjects(), sb.WatchGroups()
+						_ = a.app.WatchStageNav()
+						total := len(sidebarsess.SidebarGroups(a.app, a.host.Sessions).ProjectTrees[projID])
+						visible := min(total, a.projectShownCount(projID))
+						return projShowMoreKey{
+							hidden:      total - visible,
+							canCollapse: visible > sidebarSessionPage,
+						}
+					}, func(sk projShowMoreKey) {
+						a.buildProjectShowMore(
+							rowKey+"-showmore", sk.hidden, sk.canCollapse, a.app.ReduceMotion() || r.Peek().Reduced,
+							func() { a.expandProjectSessions(projID) },
+							func() { a.collapseProjectSessions(projID) },
+						)
+					})
 				})
 			})
-		}
+		})
 	})
 
-	if canDragProj {
-		ui.Show(func() bool {
-			_ = a.app.SidebarSignals().WatchDrag()
-			return a.app.SessionList.ProjDrag.Started && a.app.SessionList.ProjDrag.To == projIdx && a.app.SessionList.ProjDrag.From < projIdx
-		}, func() {
-			ui.Box().Key(rowKey+"-drop-after").Style(s.Width(s.Fill), s.Height(2), s.Radius(1), s.Background(accent))
-		})
-	}
+	ui.Show(dropAt(false), func() {
+		ui.Box().Key(rowKey+"-drop-after").Style(s.Width(s.Fill), s.Height(2), s.Radius(1), s.Background(accent))
+	})
 }
 
 func (a *view) buildProjectHeaderShell(
-	rowKey, secKey string, projIdx int, proj project.Project, sessions []session.Summary,
-	open func() bool, canDragProj bool, onAfterToggle func(),
+	rowKey, secKey, pid string,
+	open func() bool,
+	draggable bool,
+	onAfterToggle func(),
 ) {
+	c := ui.Current()
 	r := theme.Reader()
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	reduced := a.app.ReduceMotion() || r.Peek().Reduced
 	hoveredSig, kbModeSig := ui.NewSignal(false), ui.NewSignal(false)
+	projName := func() string {
+		_ = a.app.SidebarSignals().WatchProjects()
+		if proj, _ := a.app.FindProject(pid); proj != nil {
+			return proj.Name
+		}
+		return ""
+	}
 	menuOpenRaw := func() bool {
-		return a.app.Workspace.ProjectMenu != nil && a.app.Workspace.ProjectMenu.ProjectID == proj.ID
+		return a.app.Workspace.ProjectMenu != nil && a.app.Workspace.ProjectMenu.ProjectID == pid
 	}
 	menuOpen := func() bool {
 		_ = a.app.SidebarSignals().WatchMenus()
@@ -233,7 +259,7 @@ func (a *view) buildProjectHeaderShell(
 
 	openMenuAtPoint := func(pt ui.Point) {
 		a.app.DismissSidebarHoverCard()
-		a.openProjectMenuAtPoint(proj.ID, pt)
+		a.openProjectMenuAtPoint(pid, pt)
 	}
 	openMenuFromEl := func(src ui.Element) {
 		b := src.Bounds()
@@ -262,18 +288,18 @@ func (a *view) buildProjectHeaderShell(
 		hoveredSig.Set(in)
 		if in {
 			if !menuOpenRaw() && !sidebarsess.IsSidebarDragging(a.app) {
-				sidebarsess.TrackSidebarHoverCard(a.app, a.host.Sessions, state.HoverCardProject, proj.ID, shell.Bounds())
+				sidebarsess.TrackSidebarHoverCard(a.app, a.host.Sessions, state.HoverCardProject, pid, shell.Bounds())
 			}
 			return
 		}
-		sidebarsess.LeaveSidebarHoverCard(a.app, a.host.Sessions, state.HoverCardProject, proj.ID)
+		sidebarsess.LeaveSidebarHoverCard(a.app, a.host.Sessions, state.HoverCardProject, pid)
 	})
 	shell.OnPointerMove(func(x, y float32) {
 		if !menuOpenRaw() && !sidebarsess.IsSidebarDragging(a.app) {
 			b := shell.Bounds()
 			sidebarsess.MoveSidebarHoverCard(
 				a.app, a.host.Sessions,
-				state.HoverCardProject, proj.ID, b, ui.Point{X: b.X + x, Y: b.Y + y},
+				state.HoverCardProject, pid, b, ui.Point{X: b.X + x, Y: b.Y + y},
 			)
 		}
 	})
@@ -281,10 +307,9 @@ func (a *view) buildProjectHeaderShell(
 
 	shell.Children(func() {
 		var consumeDrag func() bool
-		pid := proj.ID
 		btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key:        rowKey + "-btn",
-			Label:      func() string { return locales.SidebarProjectLabel(proj.Name) },
+			Label:      func() string { return locales.SidebarProjectLabel(projName()) },
 			Tone:       primitive.ToneBare,
 			Radius:     primitive.RadiusBtn,
 			FillWidth:  true,
@@ -295,7 +320,7 @@ func (a *view) buildProjectHeaderShell(
 				if consumeDrag != nil && consumeDrag() {
 					return
 				}
-				sidebarsess.PressSidebarHoverCard(a.app, a.host.Sessions, state.HoverCardProject, proj.ID, false, ui.Point{})
+				sidebarsess.PressSidebarHoverCard(a.app, a.host.Sessions, state.HoverCardProject, pid, false, ui.Point{})
 				sidebarsess.ToggleSectionCollapsed(a.app, secKey)
 				if onAfterToggle != nil {
 					onAfterToggle()
@@ -311,12 +336,24 @@ func (a *view) buildProjectHeaderShell(
 						ui.Icon(folderIcon).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 					})
 					anim.PlumeScrollTextWithClear(
-						rowKey+"-name", proj.Name, 14, theme.WeightRegular, inkMuted,
+						rowKey+"-name", projName, 14, theme.WeightRegular, inkMuted,
 						func() bool { return hoveredSig.Get() && !menuOpen() },
-						revealMemo, controlsReserve-8, reduced,
+						revealMemo, controlsReserve-8, false,
 					)
 					ui.Show(func() bool { return !open() && !revealMemo.Get() }, func() {
-						sidebarsess.BuildGroupActivity(a.app, a.host.Sessions, sessions, len(sessions), s.Color{})
+						type projSummaryKey struct {
+							mark          sidebarsess.GroupActivityMark
+							active, count int
+						}
+						ui.DynamicOn(func() projSummaryKey {
+							sb := a.app.SidebarSignals()
+							_, _, _ = sb.WatchSessions(), sb.WatchProjects(), sb.WatchGroups()
+							list := sidebarsess.SidebarGroups(a.app, a.host.Sessions).ByProject[pid]
+							mark, active := sidebarsess.GroupActivityOf(a.app, a.host.Sessions, list)
+							return projSummaryKey{mark: mark, active: active, count: len(list)}
+						}, func(sk projSummaryKey) {
+							sidebarsess.BuildGroupActivityResolved(a.app, sk.mark, sk.active, sk.count, s.Color{})
+						})
 					})
 				})
 			},
@@ -324,7 +361,7 @@ func (a *view) buildProjectHeaderShell(
 		btn.OnPress(func(down bool) {
 			if down {
 				kbModeSig.Set(false)
-				sidebarsess.PressSidebarHoverCard(a.app, a.host.Sessions, state.HoverCardProject, proj.ID, false, ui.Point{})
+				sidebarsess.PressSidebarHoverCard(a.app, a.host.Sessions, state.HoverCardProject, pid, false, ui.Point{})
 			}
 		})
 		btn.OnFocus(func(focused bool) {
@@ -332,7 +369,7 @@ func (a *view) buildProjectHeaderShell(
 				kbModeSig.Set(true)
 			}
 		})
-		consumeDrag = a.bindProjectRowDrag(btn, projIdx, proj, canDragProj, openMenuAtPoint)
+		consumeDrag = a.bindProjectRowDrag(btn, pid, draggable, openMenuAtPoint)
 
 		ui.Show(revealMemo, func() {
 			theme.ApplyMotion(
@@ -341,10 +378,9 @@ func (a *view) buildProjectHeaderShell(
 				),
 				anim.HoverRevealTransition(),
 			).Children(func() {
-				projName := proj.Name
 				newBtn := kit.SidebarSmallIconButton(
 					rowKey+"-new",
-					func() string { return locales.SidebarProjectNewSessionLabel(projName) },
+					func() string { return locales.SidebarProjectNewSessionLabel(projName()) },
 					locales.SidebarProjectNewSession,
 					icons.SquarePen,
 					false,
@@ -356,7 +392,7 @@ func (a *view) buildProjectHeaderShell(
 				var moreBtn ui.Element
 				moreBtn = kit.SidebarSmallMenuButton(
 					rowKey+"-more",
-					func() string { return locales.SidebarProjectActionsLabel(projName) },
+					func() string { return locales.SidebarProjectActionsLabel(projName()) },
 					locales.SidebarProjectActions,
 					icons.MoreHorizontal,
 					menuOpenRaw,
@@ -384,9 +420,17 @@ func (a *view) buildProjectHeaderShell(
 						}
 					})
 				}
-				if menuOpenRaw() && !a.app.Workspace.ProjectMenu.FromPoint {
-					a.app.Workspace.ProjectMenuAnchorHandle = moreBtn
-				}
+				ui.Effect(func() {
+					if menuOpen() && a.app.Workspace.ProjectMenu != nil && !a.app.Workspace.ProjectMenu.FromPoint && a.app.Workspace.ProjectMenuAnchorHandle != moreBtn {
+						a.app.Workspace.ProjectMenuAnchorHandle = moreBtn
+						c.Post(a.app.SidebarSignals().BumpMenus)
+					}
+				})
+				ui.OnCleanup(func() {
+					if a.app.Workspace.ProjectMenuAnchorHandle == moreBtn {
+						a.app.Workspace.ProjectMenuAnchorHandle = ui.Element{}
+					}
+				})
 			})
 		})
 	})

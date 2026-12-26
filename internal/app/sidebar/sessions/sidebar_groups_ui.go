@@ -3,8 +3,6 @@ package sessions
 
 import (
 	"fmt"
-	"math"
-	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -12,7 +10,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
@@ -21,9 +18,10 @@ import (
 
 const sidebarGroupSessionPage = 5
 
-// GroupStickyHooks 衔接侧栏两级透明吸顶槽：列表流内登记分组头、容器与展开/后续状态，被二级吸顶槽接管时隐藏原位。
+// GroupStickyHooks 衔接侧栏两级透明吸顶槽：列表流内登记与注销分组头、容器及动态展开/后续兄弟状态，被二级吸顶槽接管时隐藏原位。
 type GroupStickyHooks struct {
-	Register   func(groupID string, headEl, wrapEl ui.Element, height float32, isOpen func() bool, hasNext bool)
+	Register   func(groupID string, headEl, wrapEl ui.Element, height float32, isOpen, hasNext func() bool)
+	Unregister func(groupID string, wrapEl ui.Element)
 	IsCaptured func(groupID string) bool
 }
 
@@ -55,142 +53,142 @@ func (a *view) collapseGroupSessions(groupID string) {
 
 func (a *view) bindGroupRowDrag(
 	btn ui.Element,
-	grpIdx int,
-	grp session.Group,
-	canDrag bool,
+	groupID string,
+	draggable bool,
 	onRightClick func(ui.Point),
 ) (consumeSuppressed func() bool) {
-	suppressClick := false
-	clearDrag := func(notify bool) {
-		gd := &a.app.SessionList.Groups.Drag
-		if gd.Active && gd.GroupID == grp.ID {
-			dragY := gd.DragY
-			*gd = state.SidebarGroupDragState{DragY: dragY}
-			if notify {
-				a.app.SidebarSignals().BumpDrag()
+	return BindVerticalRowDrag(a.app, btn, VerticalRowDragSpec{
+		ItemID: groupID,
+		Title: func() string {
+			if grp, _ := a.app.FindGroup(groupID); grp != nil {
+				return grp.Name
 			}
-		}
-	}
-	btn.OnPointer(func(ev ui.PointerEvent) {
-		gd := &a.app.SessionList.Groups.Drag
-		switch ev.Kind {
-		case ui.PointerPress:
-			if ev.Button == 1 {
-				if onRightClick != nil {
-					onRightClick(ev.Window)
-				}
-				return
+			return ""
+		},
+		CanDrag: func() bool {
+			return draggable && len(a.app.SessionList.Groups.Items) > 1
+		},
+		Index: func() int {
+			_, idx := a.app.FindGroup(groupID)
+			return idx
+		},
+		IDs: func() []string {
+			ids := make([]string, len(a.app.SessionList.Groups.Items))
+			for i, g := range a.app.SessionList.Groups.Items {
+				ids[i] = g.ID
 			}
-			if ev.Button != 0 || !canDrag {
-				return
+			return ids
+		},
+		Els: func() map[string]ui.Element {
+			return a.app.SessionList.Groups.Els
+		},
+		Read: func() VerticalDragSnapshot {
+			gd := a.app.SessionList.Groups.Drag
+			return VerticalDragSnapshot{
+				Active:   gd.Active,
+				Started:  gd.Started,
+				ItemID:   gd.GroupID,
+				Title:    gd.Title,
+				From:     gd.From,
+				To:       gd.To,
+				StartX:   gd.StartX,
+				StartY:   gd.StartY,
+				DeltaX:   gd.DeltaX,
+				DeltaY:   gd.DeltaY,
+				PointerX: gd.PointerX,
+				PointerY: gd.PointerY,
+				DragY:    gd.DragY,
 			}
-			suppressClick = false
-			dragY := EnsureDragY(&gd.DragY, ev.Window.Y)
-			*gd = state.SidebarGroupDragState{
-				Active: true, GroupID: grp.ID, Title: grp.Name, From: grpIdx, To: grpIdx,
-				StartX: ev.Window.X, StartY: ev.Window.Y, PointerX: ev.Window.X, PointerY: ev.Window.Y, DragY: dragY,
+		},
+		Write: func(sn VerticalDragSnapshot) {
+			a.app.SessionList.Groups.Drag = state.SidebarGroupDragState{
+				Active:   sn.Active,
+				Started:  sn.Started,
+				GroupID:  sn.ItemID,
+				Title:    sn.Title,
+				From:     sn.From,
+				To:       sn.To,
+				StartX:   sn.StartX,
+				StartY:   sn.StartY,
+				DeltaX:   sn.DeltaX,
+				DeltaY:   sn.DeltaY,
+				PointerX: sn.PointerX,
+				PointerY: sn.PointerY,
+				DragY:    sn.DragY,
 			}
-		case ui.PointerMove:
-			if !canDrag || !gd.Active || gd.GroupID != grp.ID {
-				return
-			}
-			gd.DeltaX, gd.DeltaY = ev.Window.X-gd.StartX, ev.Window.Y-gd.StartY
-			gd.PointerX, gd.PointerY = ev.Window.X, ev.Window.Y
-			dragY := EnsureDragY(&gd.DragY, ev.Window.Y)
-			if !gd.Started && float32(math.Abs(float64(gd.DeltaY))) >= state.SidebarDragThreshold {
-				gd.Started = true
-				dragY.Set(ev.Window.Y)
-				a.app.DismissSidebarHoverCard()
-				a.app.SidebarSignals().BumpDrag()
-			}
-			if gd.Started {
-				dragY.Set(ev.Window.Y)
-				ids := make([]string, len(a.app.SessionList.Groups.Items))
-				for i, g := range a.app.SessionList.Groups.Items {
-					ids[i] = g.ID
-				}
-				if nextTo := ComputeDropTargetFromEls(ids, a.app.SessionList.Groups.Els, nil, "", gd.From, gd.PointerY); nextTo != gd.To {
-					gd.To = nextTo
-					a.app.SidebarSignals().BumpDrag()
-				}
-			}
-		case ui.PointerRelease:
-			if !canDrag || !gd.Active || gd.GroupID != grp.ID {
-				return
-			}
-			snap, dragY := *gd, gd.DragY
-			*gd = state.SidebarGroupDragState{DragY: dragY}
-			if snap.Started {
-				suppressClick = true
-				if snap.From != snap.To {
-					a.moveGroup(snap.From, snap.To)
-				}
-				a.app.SidebarSignals().BumpDrag()
-			}
-		case ui.PointerCancel:
-			suppressClick = false
-			clearDrag(gd.Started)
-		}
+		},
+		OnRightClick: onRightClick,
+		OnMove:       a.moveGroup,
 	})
-	ui.OnCleanup(func() {
-		suppressClick = false
-		clearDrag(false)
-	})
-	return func() bool {
-		if !suppressClick {
-			return false
-		}
-		suppressClick = false
-		return true
-	}
 }
 
 func (a *view) buildSidebarGroupBlock(
-	keyPrefix string, grpIdx int, grp session.Group, sessions []session.Summary,
-	nodes []state.SessionTreeNode, rootIDs []string, now time.Time, sticky GroupStickyHooks,
+	keyPrefix, groupID string,
+	sticky GroupStickyHooks,
+	renderTree func(keyPrefix string, limit func() int),
 ) {
 	r := theme.Reader()
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
-	secKey := state.GroupKeyPrefix + grp.ID
+	reducedFn := func() bool { return a.app.ReduceMotion() || r.Get().Reduced }
+	secKey := state.GroupKeyPrefix + groupID
 	open := func() bool {
 		_ = a.app.SidebarSignals().WatchGroups()
 		return !a.isSectionCollapsed(secKey)
 	}
-	rowKey := keyPrefix + "grp-" + grp.ID
-	canDragGrp := len(a.app.SessionList.Groups.Items) > 1
-	reduced := a.app.ReduceMotion() || r.Peek().Reduced
-
-	if canDragGrp {
-		ui.Show(func() bool {
+	rowKey := keyPrefix + "grp-" + groupID
+	dropAt := func(before bool) func() bool {
+		return func() bool {
 			_ = a.app.SidebarSignals().WatchDrag()
 			d := a.app.SessionList.Groups.Drag
-			return d.Started && d.To == grpIdx && d.From > grpIdx
-		}, func() {
-			ui.Box().Key(rowKey+"-drop-before").Style(s.Width(s.Fill), s.Height(2), s.Radius(1), s.Background(accent))
-		})
+			if !d.Started {
+				return false
+			}
+			_, idx := a.app.FindGroup(groupID)
+			if idx < 0 || d.To != idx {
+				return false
+			}
+			if before {
+				return d.From > idx
+			}
+			return d.From < idx
+		}
 	}
 
-	wrapAttrs := []s.Attr{s.Width(s.Fill), s.Margin(0, 0, 6, 0)}
-	if canDragGrp {
-		wrapAttrs = append(wrapAttrs, s.Opacity(func() float32 {
+	ui.Show(dropAt(true), func() {
+		ui.Box().Key(rowKey+"-drop-before").Style(s.Width(s.Fill), s.Height(2), s.Radius(1), s.Background(accent))
+	})
+
+	wrap := ui.Column().Key(rowKey+"-wrap").Style(
+		s.Width(s.Fill),
+		s.Margin(0, 0, 6, 0),
+		s.Opacity(func() float32 {
 			_ = a.app.SidebarSignals().WatchDrag()
-			if a.app.SessionList.Groups.Drag.Started && a.app.SessionList.Groups.Drag.GroupID == grp.ID {
+			d := a.app.SessionList.Groups.Drag
+			if d.Started && d.GroupID == groupID {
 				return 0.4
 			}
 			return 1
-		}))
-	}
-	wrap := ui.Column().Key(rowKey + "-wrap").Style(wrapAttrs...)
-	// 无论分组数量多少，挂载期始终登记活体容器句柄，供跨区拖拽会话入组做实时 Bounds 命中判定。
+		}),
+	)
+	// 无论分组数量多少，挂载期始终登记活体容器句柄，供跨区拖拽会话入组与重排做实时 Bounds 命中判定。
 	if a.app.SessionList.Groups.Els == nil {
 		a.app.SessionList.Groups.Els = map[string]ui.Element{}
 	}
-	a.app.SessionList.Groups.Els[grp.ID] = wrap
-	gid := grp.ID
+	a.app.SessionList.Groups.Els[groupID] = wrap
 	ui.OnCleanup(func() {
-		if a.app.SessionList.Groups.Els != nil && a.app.SessionList.Groups.Els[gid] == wrap {
-			delete(a.app.SessionList.Groups.Els, gid)
+		if a.app.SessionList.Groups.Els != nil && a.app.SessionList.Groups.Els[groupID] == wrap {
+			delete(a.app.SessionList.Groups.Els, groupID)
 		}
+		if sticky.Unregister != nil {
+			sticky.Unregister(groupID, wrap)
+		}
+	})
+
+	hasSessions := ui.NewMemo(func() bool {
+		sb := a.app.SidebarSignals()
+		_, _, _ = sb.WatchSessions(), sb.WatchProjects(), sb.WatchGroups()
+		_ = a.app.WatchStageNav()
+		return len(a.sidebarGroups().GroupTrees[groupID]) > 0
 	})
 
 	wrap.Children(func() {
@@ -198,60 +196,82 @@ func (a *view) buildSidebarGroupBlock(
 			s.Width(s.Fill), s.Height(32), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 		)
 		if sticky.Register != nil {
-			sticky.Register(grp.ID, headWrap, wrap, 32, func() bool {
-				return !ui.Untrack(func() bool { return a.isSectionCollapsed(secKey) })
-			}, grpIdx < len(a.app.SessionList.Groups.Items)-1)
+			sticky.Register(
+				groupID,
+				headWrap,
+				wrap,
+				32,
+				func() bool {
+					return !ui.Untrack(func() bool { return a.isSectionCollapsed(secKey) })
+				},
+				func() bool {
+					_, idx := a.app.FindGroup(groupID)
+					return idx >= 0 && idx < len(a.app.SessionList.Groups.Items)-1
+				},
+			)
 		}
 		showInline := func() bool {
-			return sticky.IsCaptured == nil || !sticky.IsCaptured(grp.ID)
+			return sticky.IsCaptured == nil || !sticky.IsCaptured(groupID)
 		}
 		headWrap.Children(func() {
 			ui.Show(showInline, func() {
-				a.buildGroupHeaderShell(rowKey, secKey, grpIdx, grp, sessions, open, canDragGrp, nil)
+				a.buildGroupHeaderShell(rowKey, secKey, groupID, open, true, nil)
 			})
 		})
 
-		if len(sessions) > 0 {
-			anim.PlumeCollapse(rowKey+"-children", open, reduced, func() {
-				shown := a.groupShownCount(grp.ID)
-				visibleCount := min(len(nodes), shown)
-				visibleNodes := nodes[:visibleCount]
-				visibleRootIDs := rootIDs[:min(len(rootIDs), visibleCount)]
-				hidden := len(nodes) - visibleCount
-				canCollapse := visibleCount > sidebarGroupSessionPage
+		ui.Show(hasSessions, func() {
+			anim.PlumeCollapseDynamic(rowKey+"-children", open, reducedFn, func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(4, 0, 0, 0), s.Gap(2)).Children(func() {
-					if a.host.BuildSessionTreeNodes != nil {
-						a.host.BuildSessionTreeNodes(keyPrefix+"gsess-", "group", gid, visibleNodes, visibleRootIDs, true, now)
+					if renderTree != nil {
+						renderTree(keyPrefix+"gsess-", func() int { return a.groupShownCount(groupID) })
 					}
-					a.buildGroupShowMore(
-						rowKey+"-showmore", hidden, canCollapse, reduced,
-						func() { a.expandGroupSessions(gid) },
-						func() { a.collapseGroupSessions(gid) },
-					)
+					type groupShowMoreKey struct {
+						hidden      int
+						canCollapse bool
+					}
+					ui.DynamicOn(func() groupShowMoreKey {
+						sb := a.app.SidebarSignals()
+						_, _, _ = sb.WatchSessions(), sb.WatchProjects(), sb.WatchGroups()
+						_ = a.app.WatchStageNav()
+						total := len(a.sidebarGroups().GroupTrees[groupID])
+						visible := min(total, a.groupShownCount(groupID))
+						return groupShowMoreKey{
+							hidden:      total - visible,
+							canCollapse: visible > sidebarGroupSessionPage,
+						}
+					}, func(sk groupShowMoreKey) {
+						a.buildGroupShowMore(
+							rowKey+"-showmore", sk.hidden, sk.canCollapse, a.app.ReduceMotion() || r.Peek().Reduced,
+							func() { a.expandGroupSessions(groupID) },
+							func() { a.collapseGroupSessions(groupID) },
+						)
+					})
 				})
 			})
-		}
+		})
 	})
 
-	if canDragGrp {
-		ui.Show(func() bool {
-			_ = a.app.SidebarSignals().WatchDrag()
-			d := a.app.SessionList.Groups.Drag
-			return d.Started && d.To == grpIdx && d.From < grpIdx
-		}, func() {
-			ui.Box().Key(rowKey+"-drop-after").Style(s.Width(s.Fill), s.Height(2), s.Radius(1), s.Background(accent))
-		})
-	}
+	ui.Show(dropAt(false), func() {
+		ui.Box().Key(rowKey+"-drop-after").Style(s.Width(s.Fill), s.Height(2), s.Radius(1), s.Background(accent))
+	})
 }
 
 func (a *view) buildGroupHeaderShell(
-	rowKey, secKey string, grpIdx int, grp session.Group, sessions []session.Summary,
-	open func() bool, canDragGrp bool, onAfterToggle func(),
+	rowKey, secKey, gid string,
+	open func() bool,
+	draggable bool,
+	onAfterToggle func(),
 ) {
+	c := ui.Current()
 	r := theme.Reader()
-	reduced := a.app.ReduceMotion() || r.Peek().Reduced
 	hoveredSig, kbModeSig := ui.NewSignal(false), ui.NewSignal(false)
-	gid := grp.ID
+	groupName := func() string {
+		_ = a.app.SidebarSignals().WatchGroups()
+		if grp, _ := a.app.FindGroup(gid); grp != nil {
+			return grp.Name
+		}
+		return ""
+	}
 	menuOpenRaw := func() bool {
 		return a.app.SessionList.Groups.Menu != nil && a.app.SessionList.Groups.Menu.GroupID == gid
 	}
@@ -319,7 +339,7 @@ func (a *view) buildGroupHeaderShell(
 		var consumeDrag func() bool
 		btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key:        rowKey + "-btn",
-			Label:      func() string { return locales.SidebarGroupLabel(grp.Name) },
+			Label:      func() string { return locales.SidebarGroupLabel(groupName()) },
 			Tone:       primitive.ToneBare,
 			Radius:     primitive.RadiusBtn,
 			FillWidth:  true,
@@ -339,9 +359,9 @@ func (a *view) buildGroupHeaderShell(
 				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 					ui.Icon(icons.Layers).Style(s.Width(16), s.Height(16), s.TextColor(iconAndTextCol), s.NoShrink(true))
 					anim.PlumeScrollTextWithClear(
-						rowKey+"-name", grp.Name, 14, theme.WeightRegular, iconAndTextCol,
+						rowKey+"-name", groupName, 14, theme.WeightRegular, iconAndTextCol,
 						func() bool { return hoveredSig.Get() && !menuOpen() && !dropTarget() },
-						revealMemo, controlsReserve-8, reduced,
+						revealMemo, controlsReserve-8, false,
 					)
 					ui.Show(dropTarget, func() {
 						ui.Text(locales.SidebarGroupDropMoveHint).Style(
@@ -356,7 +376,19 @@ func (a *view) buildGroupHeaderShell(
 						)
 					})
 					ui.Show(func() bool { return !dropTarget() && !open() && !revealMemo.Get() }, func() {
-						a.buildGroupActivity(sessions, len(sessions), s.Color{})
+						type groupSummaryKey struct {
+							mark          GroupActivityMark
+							active, count int
+						}
+						ui.DynamicOn(func() groupSummaryKey {
+							sb := a.app.SidebarSignals()
+							_, _, _ = sb.WatchSessions(), sb.WatchProjects(), sb.WatchGroups()
+							list := a.sidebarGroups().ByGroup[gid]
+							mark, active := a.groupActivityOf(list)
+							return groupSummaryKey{mark: mark, active: active, count: len(list)}
+						}, func(sk groupSummaryKey) {
+							a.buildGroupActivityResolved(sk.mark, sk.active, sk.count, s.Color{})
+						})
 					})
 				})
 			},
@@ -371,7 +403,7 @@ func (a *view) buildGroupHeaderShell(
 				kbModeSig.Set(true)
 			}
 		})
-		consumeDrag = a.bindGroupRowDrag(btn, grpIdx, grp, canDragGrp, openMenuAtPoint)
+		consumeDrag = a.bindGroupRowDrag(btn, gid, draggable, openMenuAtPoint)
 
 		ui.Show(revealMemo, func() {
 			theme.ApplyMotion(
@@ -380,11 +412,10 @@ func (a *view) buildGroupHeaderShell(
 				),
 				anim.HoverRevealTransition(),
 			).Children(func() {
-				grpName := grp.Name
 				var moreBtn ui.Element
 				moreBtn = kit.SidebarSmallMenuButton(
 					rowKey+"-more",
-					func() string { return locales.SidebarGroupActionsLabel(grpName) },
+					func() string { return locales.SidebarGroupActionsLabel(groupName()) },
 					locales.SidebarGroupActions,
 					icons.MoreHorizontal,
 					menuOpenRaw,
@@ -409,9 +440,17 @@ func (a *view) buildGroupHeaderShell(
 						kbModeSig.Set(false)
 					}
 				})
-				if menuOpenRaw() && !a.app.SessionList.Groups.Menu.FromPoint {
-					a.app.SessionList.Groups.MenuAnchor = moreBtn
-				}
+				ui.Effect(func() {
+					if menuOpen() && a.app.SessionList.Groups.Menu != nil && !a.app.SessionList.Groups.Menu.FromPoint && a.app.SessionList.Groups.MenuAnchor != moreBtn {
+						a.app.SessionList.Groups.MenuAnchor = moreBtn
+						c.Post(a.app.SidebarSignals().BumpMenus)
+					}
+				})
+				ui.OnCleanup(func() {
+					if a.app.SessionList.Groups.MenuAnchor == moreBtn {
+						a.app.SessionList.Groups.MenuAnchor = ui.Element{}
+					}
+				})
 			})
 		})
 	})

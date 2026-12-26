@@ -421,13 +421,13 @@ func (a *view) buildSidebarBodySlide(m locales.Messages, req sidebarBodySlideReq
 				}),
 			).IgnoreInput(isLeaving).Hidden(isHidden)
 			pane.Children(func() {
-				a.renderSidebarBodyTarget(m, req, sidebarBodyTarget{id: paneID})
+				a.renderSidebarBodyTarget(req, sidebarBodyTarget{id: paneID})
 			})
 		})
 	})
 }
 
-func (a *view) renderSidebarBodyTarget(m locales.Messages, req sidebarBodySlideReq, target sidebarBodyTarget) {
+func (a *view) renderSidebarBodyTarget(req sidebarBodySlideReq, target sidebarBodyTarget) {
 	if target.id != "" && a.host.BuildRailPageSidebar != nil {
 		w := float32(0)
 		if req.sidebarW != nil {
@@ -443,5 +443,5 @@ func (a *view) renderSidebarBodyTarget(m locales.Messages, req sidebarBodySlideR
 		})
 		return
 	}
-	a.buildSidebarDefaultChatBody(m, req.keyPrefix, req.scroll, req.stickyBg, req.vibrantOuter)
+	a.buildSidebarDefaultChatBody(req.keyPrefix, req.scroll, req.stickyBg, req.vibrantOuter)
 }

@@ -231,15 +231,9 @@ func (a *view) buildFooterNotifyButton(r ui.Reader[theme.Palette], keyPrefix str
 // L1（置顶/分组/项目/聊天）居顶，L2（具体展开逻辑分组或项目目录）紧贴 L1 下沿；零 Element.Mask，
 // 吸顶推挤顶缘通过纯 GPU 真 Alpha EdgeFade 着色器柔和消融，毛玻璃与实底双模式下均零色差、零白块。
 func (a *view) buildSidebarStickyOverlay(sticky *anim.TwoLevelStickyController, keyPrefix string) {
-	c := ui.Current()
 	type l2StickyKey struct {
 		l1ID   string
 		itemID string
-		name   string
-		count  int
-		mark   sidebarsess.GroupActivityMark
-		active int
-		locale string
 	}
 	ui.Show(func() bool { return sticky.Pair.Get().L1ID != "" }, func() {
 		outerH := func() float32 {
@@ -285,7 +279,7 @@ func (a *view) buildSidebarStickyOverlay(sticky *anim.TwoLevelStickyController, 
 						).Children(func() {
 							ui.DynamicOn(func() l2StickyKey {
 								sb := a.app.SidebarSignals()
-								_, _, _ = sb.WatchSessions(), sb.WatchProjects(), sb.WatchGroups()
+								_, _ = sb.WatchProjects(), sb.WatchGroups()
 								pr := sticky.Pair.Get()
 								if pr.L2ID == "" {
 									return l2StickyKey{}
@@ -294,47 +288,30 @@ func (a *view) buildSidebarStickyOverlay(sticky *anim.TwoLevelStickyController, 
 									if !a.app.IsSessionGroupsEnabled() {
 										return l2StickyKey{}
 									}
-									grp, _ := a.app.FindGroup(pr.L2ID)
-									if grp == nil {
+									if grp, _ := a.app.FindGroup(pr.L2ID); grp == nil {
 										return l2StickyKey{}
 									}
-									list := sidebarsess.SidebarGroups(a.app, a.host.Sessions).ByGroup[pr.L2ID]
-									mark, active := sidebarsess.GroupActivityOf(a.app, a.host.Sessions, list)
-									return l2StickyKey{l1ID: pr.L1ID, itemID: pr.L2ID, name: grp.Name, count: len(list), mark: mark, active: active, locale: c.Locale()}
+									return l2StickyKey{l1ID: pr.L1ID, itemID: pr.L2ID}
 								}
-								proj, _ := a.app.FindProject(pr.L2ID)
-								if proj == nil {
+								if proj, _ := a.app.FindProject(pr.L2ID); proj == nil {
 									return l2StickyKey{}
 								}
-								list := sidebarsess.SidebarGroups(a.app, a.host.Sessions).ByProject[pr.L2ID]
-								mark, active := sidebarsess.GroupActivityOf(a.app, a.host.Sessions, list)
-								return l2StickyKey{l1ID: pr.L1ID, itemID: pr.L2ID, name: proj.Name, count: len(list), mark: mark, active: active, locale: c.Locale()}
+								return l2StickyKey{l1ID: pr.L1ID, itemID: pr.L2ID}
 							}, func(k l2StickyKey) {
 								if k.itemID == "" {
 									return
 								}
-								groups := ui.Untrack(func() *state.SidebarGroupsCache {
-									return sidebarsess.SidebarGroups(a.app, a.host.Sessions)
-								})
 								if k.l1ID == state.SectionKeyGroups {
-									grp, _ := a.app.FindGroup(k.itemID)
-									if grp == nil {
-										return
-									}
-									gid := grp.ID
-									sidebarsess.BuildSidebarGroupStickyHeader(a.app, a.host.Sessions, keyPrefix, *grp, groups.ByGroup[gid], func() {
+									gid := k.itemID
+									sidebarsess.BuildSidebarGroupStickyHeader(a.app, a.host.Sessions, keyPrefix, gid, func() {
 										if sidebarsess.IsSectionCollapsed(a.app, state.GroupKeyPrefix+gid) {
 											sticky.RevealCollapsed(true, gid)
 										}
 									})
 									return
 								}
-								proj, _ := a.app.FindProject(k.itemID)
-								if proj == nil {
-									return
-								}
-								pid := proj.ID
-								sidebarproj.BuildSidebarProjectStickyHeader(a.app, a.host.Projects, keyPrefix, *proj, groups.ByProject[pid], func() {
+								pid := k.itemID
+								sidebarproj.BuildSidebarProjectStickyHeader(a.app, a.host.Projects, keyPrefix, pid, func() {
 									if sidebarsess.IsSectionCollapsed(a.app, state.ProjectKeyPrefix+pid) {
 										sticky.RevealCollapsed(true, pid)
 									}

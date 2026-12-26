@@ -177,7 +177,7 @@ func TestSidebarRowVerticalCenteringGeometry(t *testing.T) {
 				BuildSessionTreeNodes(a, h, "t-", "", []state.SessionTreeNode{{Summary: a.Sessions[2]}}, []string{"s-done"}, false, now)
 			})
 			ui.Box().Key("wrap-proj").Style(s.Width(s.Fill)).Ref(&projRowHost).Children(func() {
-				projects.BuildSidebarProjectStickyHeader(a, projHost, "tp-", a.Projects[0], a.Sessions[:1], nil)
+				projects.BuildSidebarProjectStickyHeader(a, projHost, "tp-", a.Projects[0].ID, nil)
 			})
 		})
 	}, 300, 320)

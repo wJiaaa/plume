@@ -2,8 +2,8 @@
 package projects
 
 import (
+	"slices"
 	"testing"
-	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -25,7 +25,6 @@ func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 	}
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
-	now := time.Now()
 	type dragSignalSnap struct {
 		drag     uint64
 		menus    uint64
@@ -55,14 +54,17 @@ func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 			}
 			signalNotifies++
 		})
-		ui.DynamicOn(func() int {
+		projIDsMemo := ui.NewMemoFunc(func() []string {
 			_ = sb.WatchProjects()
-			return len(a.Projects)
-		}, func(_ int) {
-			ui.Column().Style(s.Width(240)).Children(func() {
-				for idx, proj := range a.Projects {
-					BuildSidebarProjectGroup(a, nil, "proj-drag-", idx, proj, nil, nil, nil, now, ProjectStickyHooks{})
-				}
+			ids := make([]string, len(a.Projects))
+			for i, pr := range a.Projects {
+				ids[i] = pr.ID
+			}
+			return ids
+		}, slices.Equal)
+		ui.Column().Style(s.Width(240)).Children(func() {
+			ui.For(projIDsMemo, func(id string) string { return id }, func(projID string) {
+				BuildSidebarProjectGroup(a, nil, "proj-drag-", projID, ProjectStickyHooks{}, nil)
 			})
 		})
 		BuildSidebarCarriedPill(a)
@@ -118,6 +120,63 @@ func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 	tester.Frame()
 	if a.Projects[0].ID != "p2" || a.Projects[1].ID != "p1" {
 		t.Fatalf("基于 ProjEls.Bounds() 重排失败：got=[%s, %s]", a.Projects[0].ID, a.Projects[1].ID)
+	}
+	assertCleanProjectSignals(t, tester)
+}
+
+func TestProjectDragPointerCancelClearsState(t *testing.T) {
+	a := &state.App{
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+		Projects: []project.Project{
+			{ID: "p1", Name: "项目甲", Path: "/tmp/p1"},
+			{ID: "p2", Name: "项目乙", Path: "/tmp/p2"},
+		},
+	}
+	pal := theme.Compute(false, theme.AccentBlue, 0.5)
+	pal.Reduced = true
+
+	tester := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		projIDsMemo := ui.NewMemoFunc(func() []string {
+			_ = a.SidebarSignals().WatchProjects()
+			ids := make([]string, len(a.Projects))
+			for i, pr := range a.Projects {
+				ids[i] = pr.ID
+			}
+			return ids
+		}, slices.Equal)
+		ui.Column().Style(s.Width(240)).Children(func() {
+			ui.For(projIDsMemo, func(id string) string { return id }, func(projID string) {
+				BuildSidebarProjectGroup(a, nil, "proj-cancel-", projID, ProjectStickyHooks{}, nil)
+			})
+		})
+		BuildSidebarCarriedPill(a)
+	}, 320, 220)
+	defer tester.Close()
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	r1, ok := tester.Find(locales.In("zh-Hans").SidebarProjectLabel("项目甲"))
+	if !ok {
+		t.Fatalf("未找到项目甲，texts=%v", tester.Texts())
+	}
+
+	start := r1.Center()
+	tester.Press(start, 0)
+	tester.MoveTo(ui.Point{X: start.X, Y: start.Y + 12})
+	tester.Frame()
+	if !a.SessionList.ProjDrag.Active || !a.SessionList.ProjDrag.Started {
+		t.Fatalf("越过阈值后项目拖拽应启动：%+v", a.SessionList.ProjDrag)
+	}
+
+	tester.CancelPress()
+	tester.Frame()
+	if a.SessionList.ProjDrag.Active || a.SessionList.ProjDrag.Started {
+		t.Fatalf("PointerCancel 后项目拖拽态必须彻底清零防卡死：%+v", a.SessionList.ProjDrag)
+	}
+	if a.Projects[0].ID != "p1" || a.Projects[1].ID != "p2" {
+		t.Fatalf("PointerCancel 后项目顺序不得变动：got=[%s, %s]", a.Projects[0].ID, a.Projects[1].ID)
 	}
 	assertCleanProjectSignals(t, tester)
 }

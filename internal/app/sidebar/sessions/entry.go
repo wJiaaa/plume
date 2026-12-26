@@ -159,8 +159,8 @@ func BuildSidebarHoverCard(a *state.App, h *Host, topInset float32) {
 	newView(a, h).buildSidebarHoverCard(topInset)
 }
 
-func BuildThreadFoldButton(a *state.App, key, sessionID, title string, collapsed, reduced bool, onRightClick func(ui.Element)) ui.Element {
-	return newView(a, nil).buildThreadFoldButton(key, sessionID, title, collapsed, reduced, onRightClick)
+func BuildThreadFoldButton(a *state.App, key, sessionID string, titleFn func() string, collapsed, reduced bool, onRightClick func(ui.Element)) ui.Element {
+	return newView(a, nil).buildThreadFoldButton(key, sessionID, titleFn, collapsed, reduced, onRightClick)
 }
 
 func BuildThreadFoldedBadge(a *state.App, h *Host, children []session.Summary, reduced bool) {
@@ -337,50 +337,6 @@ func SidebarGroups(a *state.App, h *Host) *state.SidebarGroupsCache {
 	return newView(a, h).sidebarGroups()
 }
 
-// SidebarTreeStructuralSig 对实际进入侧栏展示的分组树计算结构签名（不混入 CurrentID、标题、运行态、相对时间 tick 或 UpdatedAt），
-// 避免点击切换会话、自动/手动改标题、每 30 秒时间跳动或会话时间戳刷新（未改变列表顺序时）销毁重建整棵侧栏树导致闪烁、打断标题动效与悬停态丢失。
-func SidebarTreeStructuralSig(a *state.App, groups *state.SidebarGroupsCache) uint64 {
-	h := uint64(14695981039346656037)
-	mixNodes := func(nodes []state.SessionTreeNode) {
-		h = kit.FnvMixUint64(h, uint64(len(nodes)))
-		for _, n := range nodes {
-			h = kit.FnvMixString(h, n.Summary.ID)
-			h = kit.FnvMixString(h, n.Summary.GroupID)
-			h = kit.FnvMixString(h, n.Summary.ProjectID)
-			h = kit.FnvMixBool(h, n.Summary.Pinned)
-			h = kit.FnvMixUint64(h, uint64(len(n.Children)))
-			for _, ch := range n.Children {
-				h = kit.FnvMixString(h, ch.ID)
-			}
-		}
-	}
-	mixNodes(groups.PinnedTree)
-	groupsEnabled := a.IsSessionGroupsEnabled()
-	h = kit.FnvMixBool(h, groupsEnabled)
-	if groupsEnabled {
-		h = kit.FnvMixUint64(h, uint64(len(a.SessionList.Groups.Items)))
-		for _, grp := range a.SessionList.Groups.Items {
-			h = kit.FnvMixString(h, grp.ID)
-			h = kit.FnvMixString(h, grp.Name)
-			if a.SessionList.ShownByProject != nil {
-				h = kit.FnvMixUint64(h, uint64(a.SessionList.ShownByProject[state.GroupKeyPrefix+grp.ID]))
-			}
-			mixNodes(groups.GroupTrees[grp.ID])
-		}
-	}
-	h = kit.FnvMixUint64(h, uint64(len(a.Projects)))
-	for _, proj := range a.Projects {
-		h = kit.FnvMixString(h, proj.ID)
-		h = kit.FnvMixString(h, proj.Name)
-		if a.SessionList.ShownByProject != nil {
-			h = kit.FnvMixUint64(h, uint64(a.SessionList.ShownByProject[proj.ID]))
-		}
-		mixNodes(groups.ProjectTrees[proj.ID])
-	}
-	mixNodes(groups.LooseTree)
-	return h
-}
-
 func ToggleParentSessionCollapsed(a *state.App, parentID string) {
 	newView(a, nil).toggleParentSessionCollapsed(parentID)
 }
@@ -464,31 +420,26 @@ func MoveSessionToGroup(a *state.App, h *Host, sessionID, groupID string) {
 	newView(a, h).moveSessionToGroup(sessionID, groupID)
 }
 
-// BuildSidebarGroupBlock 渲染侧栏中单个逻辑分组的折叠头、下属会话树与分页翻页行。
+// BuildSidebarGroupBlock 渲染侧栏中单个常驻逻辑分组的折叠头、下属会话树与分页翻页行。
 func BuildSidebarGroupBlock(
 	a *state.App,
 	h *Host,
-	keyPrefix string,
-	grpIdx int,
-	grp session.Group,
-	sessions []session.Summary,
-	nodes []state.SessionTreeNode,
-	rootIDs []string,
-	now time.Time,
+	keyPrefix, groupID string,
 	sticky GroupStickyHooks,
+	renderTree func(keyPrefix string, limit func() int),
 ) {
-	newView(a, h).buildSidebarGroupBlock(keyPrefix, grpIdx, grp, sessions, nodes, rootIDs, now, sticky)
+	newView(a, h).buildSidebarGroupBlock(keyPrefix, groupID, sticky, renderTree)
 }
 
 // BuildSidebarGroupStickyHeader 在侧栏顶层独立透明吸顶槽内渲染当前吸顶的逻辑分组头。
-func BuildSidebarGroupStickyHeader(a *state.App, h *Host, keyPrefix string, grp session.Group, sessions []session.Summary, onToggle func()) {
+func BuildSidebarGroupStickyHeader(a *state.App, h *Host, keyPrefix, groupID string, onToggle func()) {
 	v := newView(a, h)
-	secKey := state.GroupKeyPrefix + grp.ID
+	secKey := state.GroupKeyPrefix + groupID
 	open := func() bool {
 		_ = v.app.SidebarSignals().WatchGroups()
 		return !v.isSectionCollapsed(secKey)
 	}
-	v.buildGroupHeaderShell(keyPrefix+"sticky-grp-"+grp.ID, secKey, -1, grp, sessions, open, false, onToggle)
+	v.buildGroupHeaderShell(keyPrefix+"sticky-grp-"+groupID, secKey, groupID, open, false, onToggle)
 }
 
 // BuildGroupMenu 在主窗口挂载逻辑分组的右键与更多操作弹出菜单。

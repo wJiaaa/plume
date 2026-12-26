@@ -129,7 +129,7 @@ func (a *view) buildThreadFoldedBadge(children []session.Summary, reduced bool) 
 }
 
 // buildThreadFoldButton 画有后续会话的父行行首 20×20（size=xs）折叠箭头按钮，悬停或聚焦时盖在状态槽原位。
-func (a *view) buildThreadFoldButton(key, sessionID, title string, collapsed, reduced bool, onRightClick func(ui.Element)) ui.Element {
+func (a *view) buildThreadFoldButton(key, sessionID string, titleFn func() string, collapsed, reduced bool, onRightClick func(ui.Element)) ui.Element {
 	r := theme.Reader()
 	tip := func() string {
 		if collapsed {
@@ -139,9 +139,16 @@ func (a *view) buildThreadFoldButton(key, sessionID, title string, collapsed, re
 	}
 	ariaLabel := func() string {
 		_ = a.app.SidebarSignals().WatchSessions()
-		curTitle := title
-		if cur, ok := a.app.FindSession(sessionID); ok && cur.Title != "" {
-			curTitle = cur.Title
+		curTitle := ""
+		if titleFn != nil {
+			curTitle = titleFn()
+		}
+		if curTitle == "" {
+			if cur, ok := a.app.FindSession(sessionID); ok && cur.Title != "" {
+				curTitle = cur.Title
+			} else {
+				curTitle = locales.TrayNewSessionFallback()
+			}
 		}
 		if collapsed {
 			return locales.SidebarExpandFollowUpsOne(curTitle)

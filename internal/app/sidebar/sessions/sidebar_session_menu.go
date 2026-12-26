@@ -4,7 +4,6 @@ package sessions
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -88,9 +87,11 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 		disposed         bool
 		openInRowHovered bool
 		submenuHovered   bool
+		leaveGen         uint64
 		cancelLeave      func()
 	)
 	stopLeaveTimer := func() {
+		leaveGen++
 		if cancelLeave != nil {
 			cancelLeave()
 			cancelLeave = nil
@@ -106,15 +107,13 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 			return
 		}
 		stopLeaveTimer()
-		expectedLeave := c.Now()
-		menu.OpenInLeaveAt = expectedLeave
+		expectedGen := leaveGen
 		cancelLeave = c.After(sessionSubmenuLeaveDelay, func() {
 			cancelLeave = nil
-			if disposed || a.app.SessionList.Menu != menu || openInRowHovered || submenuHovered || !menu.OpenInLeaveAt.Equal(expectedLeave) {
+			if disposed || a.app.SessionList.Menu != menu || openInRowHovered || submenuHovered || leaveGen != expectedGen {
 				return
 			}
 			menu.OpenInSubmenu = false
-			menu.OpenInLeaveAt = time.Time{}
 			a.app.SidebarSignals().BumpMenus()
 		})
 	}
@@ -231,11 +230,10 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 			submenuHovered = in
 			if in {
 				stopLeaveTimer()
-				menu.OpenInLeaveAt = time.Time{}
 				return
 			}
 			scheduleSubmenuLeave()
-		})
+		}, stopLeaveTimer)
 	})
 }
 
@@ -337,7 +335,6 @@ func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx, groupsEnabled 
 		OnClick: func() {
 			stopLeaveTimer()
 			menu.OpenInSubmenu = true
-			menu.OpenInLeaveAt = time.Time{}
 			a.app.SidebarSignals().BumpMenus()
 		},
 	})
@@ -361,7 +358,6 @@ func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx, groupsEnabled 
 		*openInRowHovered = in
 		if in {
 			stopLeaveTimer()
-			menu.OpenInLeaveAt = time.Time{}
 			if !menu.OpenInSubmenu {
 				menu.OpenInSubmenu = true
 				a.app.SidebarSignals().BumpMenus()
