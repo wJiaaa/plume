@@ -10,7 +10,7 @@
 - `check-file-size.sh` 必须完整扫描检查目录并找到至少一个手写生产 Go 文件。目录遍历失败、文件读取失败或扫描结果为空时退出 `1`。
 - 测试文件建议控制在 **600 行以内**，按场景拆分独立测试文件。
 
-### 2. 六条 AST 反压行与测试命名红线（零豁免）
+### 2. 七条 AST 反压行、函数复杂度与测试命名红线（零豁免）
 
 以下规则豁免注释/URL、`> 32` 字符字符串/SVG/提示词字面量、多返回值 `v, ok, err := fn()` 与自动生成文件。
 
@@ -23,6 +23,12 @@
   - `*_test.go` 文件名按被测模块与长期行为语义命名，严禁包含机械碎拆后缀（`*_part*`/`*_extra`/`*_more`/`*_[0-9]+`）、计划/任务/阶段/波次/PR/序号标识（`plan*`/`task*`/`phase*`/`stage*`/`step*`/`wave*`/`round*`/`pr*`/`issue*`/`bug*`/`fix*`/`p[0-9]*`/`t[0-9]*`/`u[0-9]*`/`q[0-9]*`/`sd[0-9]*`/`0[0-9]{2,3}`）及临时回归动作词（`regression`/`mustfix`/`must_fix`/`hotfix`/`repro`/`polish`/`closure`/`hardening`/`acceptance`）；
   - 含 `e2e` 词元的 `*_e2e_test.go` 必须声明 `//go:build e2e`，常规无头集成测试改用 `_flow_test.go`、`_integration_test.go` 或直接按业务主题命名；
   - `Test*`/`Benchmark*` 函数名严禁携带过程/计划/阶段/波次/工单编号（如 `Plan08`、`Phase1`、`Stage1`、`Wave4B`、`Issue016`、`Requirement010`、`MustFix`、`TestT1...`、`TestP8...`、`TestU04...`）。
+- **R7 严禁超高复杂度与深嵌套生产函数（全仓硬顶 + Diff 增量严控，零按文件豁免表）**：
+  - 精确度量手写生产 `FuncDecl` 的 Go AST 圈复杂度（`CC`：`if`/`for`/`range`/`case`/`comm`/`&&`/`||`，含内联闭包分支）、最大控制流嵌套深度（`Depth`：`else if` 与声明式 UI `FuncLit` 不额外叠加层数）及有效代码行数（`EffLines`：剔除空行、注释与跨行字符串续行体）。
+  - **全仓绝对硬顶（零豁免）**：`CC ≤ 145`、`Depth ≤ 8`、`EffLines ≤ 500`（随极端存量长函数逐波拆解向下拧紧）。
+  - **Git Diff 增量严格红线**（在 Git 仓库根运行默认自动对比 `HEAD`，支持 `--diff-base <ref>` 指定基线）：
+    - 所有**新增函数**与**原本合规的修改函数**：强制 `CC ≤ 25`、`Depth ≤ 5`、`EffLines ≤ 150`；
+    - **已超标的存量函数**：严禁加深控制流嵌套（`Depth > base.Depth`），且拦截显著膨胀（`CC > base.CC + 3` 或 `EffLines > base.EffLines + 15`；容差内小幅增长输出 `WARN` 提示拆解）。
 
 ### 3. 膨胀时的正确解法、函数高内聚与命名
 

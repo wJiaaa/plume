@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""独立单责正反例夹具自测矩阵：验证 scripts/ci/check-code-readability.sh 的 R1–R6 AST 规则、
-零豁免严格检查、CLI 校验与共享构建器安全缓存/并发冷启动精确生效且零误报。"""
+"""独立单责正反例夹具自测矩阵：验证 scripts/ci/check-code-readability.sh 的 R1–R7 AST 规则、
+零豁免严格检查、R7 全仓硬顶与 Git Diff 增量门禁、CLI 校验与共享构建器安全缓存/并发冷启动精确生效且零误报。"""
 
 from __future__ import annotations
 
@@ -31,6 +31,7 @@ def run_gate(
     env = os.environ.copy()
     env["PLUME_CHECK_ROOT"] = check_root
     env.pop("PLUME_READABILITY_BASELINE", None)
+    env.pop("PLUME_READABILITY_DIFF_BASE", None)
     if extra_env:
         env.update(extra_env)
     cmd = ["bash", script] + (args or [])
@@ -138,6 +139,37 @@ func GoodExamples(p Palette) string {{
 	// 6. 合法行尾超长注释（剥离注释后仅 14 字符，豁免 R1）
 	_ = inlineSVG // https://example.com/inline/trailing/comment/very/long/url/should/be/removed/completely/from/effective/line/length/check/1234567890
 	return systemPrompt + multiLineSQL
+}}
+
+// 7. 合法 else-if 链与声明式 UI 风格多层闭包（不计为深控制流嵌套，豁免 R7 误报）
+func GoodElseIfAndBuilderClosures(v int, wrap func(func())) int {{
+	wrap(func() {{
+		wrap(func() {{
+			wrap(func() {{
+				wrap(func() {{
+					wrap(func() {{
+						wrap(func() {{
+							_ = v
+						}})
+					}})
+				}})
+			}})
+		}})
+	}})
+	if v == 1 {{
+		return 1
+	}} else if v == 2 {{
+		return 2
+	}} else if v == 3 {{
+		return 3
+	}} else if v == 4 {{
+		return 4
+	}} else if v == 5 {{
+		return 5
+	}} else if v == 6 {{
+		return 6
+	}}
+	return 0
 }}
 """,
     )
@@ -254,6 +286,8 @@ def main() -> int:
         ("CLI-retired-no-baseline", ["--no-baseline"], 2, "未知参数"),
         ("CLI-mutual-exclusive", ["--report", "--self-test"], 2, "选项互斥"),
         ("CLI-summary-without-report", ["--summary-only"], 2, "--summary-only 仅支持配合 --report"),
+        ("CLI-diff-base-missing-arg", ["--diff-base"], 2, "--diff-base 需要提供"),
+        ("CLI-diff-conflict", ["--no-diff", "--diff-base", "HEAD"], 2, "不能与 --diff-base 同时使用"),
     ]
     cli_tmp = tempfile.mkdtemp(prefix="plume-readability-cli-")
     try:
@@ -668,6 +702,38 @@ func badR4Case(v int) int {
             "internal/bad/clean_topic_ui_test.go:5",
             [],
         ),
+        (
+            "R7a-repo-cc-over",
+            "internal/bad/r7_cc.go",
+            "package bad\n\nfunc hugeCC(v int) int {\n"
+            + "".join(f"\tif v == {i} {{\n\t\treturn {i}\n\t}}\n" for i in range(146))
+            + "\treturn 0\n}\n",
+            "[R7]",
+            "internal/bad/r7_cc.go:3",
+            [],
+        ),
+        (
+            "R7b-repo-depth-over",
+            "internal/bad/r7_depth.go",
+            "package bad\n\nfunc tooDeep(v int) int {\n"
+            + "".join("\t" * (i + 1) + f"if v > {i} {{\n" for i in range(9))
+            + "\t" * 10 + "return v\n"
+            + "".join("\t" * (9 - i) + "}\n" for i in range(9))
+            + "\treturn 0\n}\n",
+            "[R7]",
+            "internal/bad/r7_depth.go:3",
+            [],
+        ),
+        (
+            "R7c-repo-eff-over",
+            "internal/bad/r7_eff.go",
+            "package bad\n\nfunc tooLongFunc(v int) int {\n\tx := v\n"
+            + "".join("\tx++\n" for _ in range(501))
+            + "\treturn x\n}\n",
+            "[R7]",
+            "internal/bad/r7_eff.go:3",
+            [],
+        ),
     ]
 
     for name, rel, content, expect_rule, expect_loc, forbid_substrs in neg_cases:
@@ -744,6 +810,178 @@ func twoBad() int {
     finally:
         shutil.rmtree(strict_tmp, ignore_errors=True)
 
+    # 7. R7 Git Diff 增量严格门禁与存量超标函数棘轮验证（独立临时 git 仓库）
+    def gen_branch_func(name: str, branches: int) -> str:
+        body = "".join(f"\tif v == {i} {{\n\t\treturn {i}\n\t}}\n" for i in range(branches))
+        return f"func {name}(v int) int {{\n{body}\treturn 0\n}}\n"
+
+    def gen_nested_func(name: str, depth: int) -> str:
+        opens = "".join("\t" * (i + 1) + f"if v > {i} {{\n" for i in range(depth))
+        closes = "".join("\t" * (depth - i) + "}\n" for i in range(depth))
+        return f"func {name}(v int) int {{\n{opens}" + ("\t" * (depth + 1)) + f"return v\n{closes}\treturn 0\n}}\n"
+
+    def gen_lines_func(name: str, stmts: int) -> str:
+        body = "".join("\tx++\n" for _ in range(stmts))
+        return f"func {name}(v int) int {{\n\tx := v\n{body}\treturn x\n}}\n"
+
+    def git_run(cwd: str, *args: str) -> None:
+        proc = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise RuntimeError(f"git {' '.join(args)} failed: {proc.stderr}")
+
+    r7_diff_passed = 0
+    git_tmp = tempfile.mkdtemp(prefix="plume-readability-r7-git-")
+    try:
+        make_clean_fixture(git_tmp)
+        base_pkg_src = (
+            "package sample\n\n"
+            + gen_branch_func("compliantBase", 5)
+            + "\n"
+            + gen_branch_func("legacyHeavyCC", 39)
+            + "\n"
+            + gen_nested_func("legacyDeep", 6)
+        )
+        write_file(git_tmp, "internal/sample/sample.go", base_pkg_src)
+        git_run(git_tmp, "init", "-q")
+        git_run(git_tmp, "add", ".")
+        git_run(
+            git_tmp,
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "init",
+        )
+
+        def check_r7_case(
+            label: str,
+            new_src: str,
+            expect_rc: int,
+            expect_sub: str,
+            extra_args: list[str] | None = None,
+            extra_rel: str = "internal/sample/sample.go",
+        ) -> None:
+            nonlocal r7_diff_passed
+            write_file(git_tmp, extra_rel, new_src)
+            rc, out, err = run_gate(repo_root, git_tmp, extra_args or [])
+            combined = out + err
+            if rc != expect_rc or (expect_sub and expect_sub not in combined):
+                failures.append(
+                    f"[{label}] 期望 rc={expect_rc} 且含 {expect_sub!r}，实际 rc={rc}\nout={out}\nerr={err}"
+                )
+            else:
+                record_pass(label)
+                r7_diff_passed += 1
+            if extra_rel == "internal/sample/sample.go":
+                write_file(git_tmp, extra_rel, base_pkg_src)
+            else:
+                os.remove(os.path.join(git_tmp, extra_rel))
+
+        # 7a. 未改动文件或仅新增简洁函数 -> 通过且自动启用 HEAD 增量基线
+        check_r7_case(
+            "R7-diff-new-clean",
+            base_pkg_src + "\n" + gen_branch_func("freshClean", 6),
+            0,
+            "R7 增量基线 HEAD",
+        )
+        # 7b. 未追踪新文件包含 CC=26 函数 -> 拦截
+        check_r7_case(
+            "R7-diff-untracked-new-cc",
+            "package sample\n\n" + gen_branch_func("untrackedOverCC", 25),
+            1,
+            "[R7]",
+            extra_rel="internal/sample/new_file.go",
+        )
+        # 7c. 新增函数控制流嵌套 6 (>5) -> 拦截
+        check_r7_case(
+            "R7-diff-new-depth",
+            base_pkg_src + "\n" + gen_nested_func("freshTooDeep", 6),
+            1,
+            "控制流嵌套 6 (>5)",
+        )
+        # 7d. 新增函数有效行数 >150 -> 拦截
+        check_r7_case(
+            "R7-diff-new-eff-lines",
+            base_pkg_src + "\n" + gen_lines_func("freshTooLong", 150),
+            1,
+            "有效函数行",
+        )
+        # 7e. 原本合规函数改后突破 CC>25 -> 拦截
+        check_r7_case(
+            "R7-diff-compliant-regressed",
+            "package sample\n\n"
+            + gen_branch_func("compliantBase", 25)
+            + "\n"
+            + gen_branch_func("legacyHeavyCC", 39)
+            + "\n"
+            + gen_nested_func("legacyDeep", 6),
+            1,
+            "突破复杂度红线",
+        )
+        # 7f. 存量超标函数小幅增长 (+2 <= +3 容差) -> 放行并输出 WARN
+        check_r7_case(
+            "R7-diff-legacy-small-warn",
+            "package sample\n\n"
+            + gen_branch_func("compliantBase", 5)
+            + "\n"
+            + gen_branch_func("legacyHeavyCC", 41)
+            + "\n"
+            + gen_nested_func("legacyDeep", 6),
+            0,
+            "WARN:",
+        )
+        # 7g. 存量超标函数显著膨胀 (+4 > +3 容差) -> 拦截
+        check_r7_case(
+            "R7-diff-legacy-cc-bloat",
+            "package sample\n\n"
+            + gen_branch_func("compliantBase", 5)
+            + "\n"
+            + gen_branch_func("legacyHeavyCC", 43)
+            + "\n"
+            + gen_nested_func("legacyDeep", 6),
+            1,
+            "持续膨胀",
+        )
+        # 7h. 存量深嵌套函数继续加深 (6 -> 7) -> 严格拦截
+        check_r7_case(
+            "R7-diff-legacy-depth-deeper",
+            "package sample\n\n"
+            + gen_branch_func("compliantBase", 5)
+            + "\n"
+            + gen_branch_func("legacyHeavyCC", 39)
+            + "\n"
+            + gen_nested_func("legacyDeep", 7),
+            1,
+            "嵌套加深 6→7",
+        )
+        # 7i. 存量超标函数收敛瘦身 (40 -> 35) -> 通过
+        check_r7_case(
+            "R7-diff-legacy-shrunk",
+            "package sample\n\n"
+            + gen_branch_func("compliantBase", 5)
+            + "\n"
+            + gen_branch_func("legacyHeavyCC", 34)
+            + "\n"
+            + gen_nested_func("legacyDeep", 6),
+            0,
+            "全部 0 违规",
+        )
+        # 7j. 显式 --no-diff 时仅保留全仓绝对硬顶，跳过增量红线
+        check_r7_case(
+            "R7-diff-disabled-no-diff",
+            base_pkg_src + "\n" + gen_branch_func("bypassedInNoDiff", 25),
+            0,
+            "全部 0 违规",
+            extra_args=["--no-diff"],
+        )
+    finally:
+        shutil.rmtree(git_tmp, ignore_errors=True)
+
     elapsed = time.monotonic() - t0
     if failures:
         for f in failures:
@@ -752,7 +990,8 @@ func twoBad() int {
 
     print(
         f"OK  check-code-readability --self-test: 2 正例 + {len(cli_cases)} 参数校验 + "
-        f"5 缓存安全/并发冷启动/失败清理 + 1 防空扫描守卫 + {len(neg_cases)} 独立单责反例 + 4 严格模式/语法错误用例"
+        f"5 缓存安全/并发冷启动/失败清理 + 1 防空扫描守卫 + {len(neg_cases)} 独立单责反例 + "
+        f"4 严格模式/语法错误用例 + {r7_diff_passed} 项 R7 Git 增量用例"
         f"（共 {passed} 项）全部精确通过（{elapsed:.2f}s）！"
     )
     return 0
