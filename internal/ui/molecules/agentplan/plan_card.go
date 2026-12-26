@@ -204,9 +204,9 @@ func Card(opts Options) ui.Element {
 							s.Width(s.Fill),
 							s.Dynamic(func() s.Attr {
 								if compactMemo.Get() {
-									return s.Of(s.Padding(2, 6, 6, 6), s.Gap(3))
+									return s.Of(s.Padding(0, 6, 6, 6), s.Gap(3))
 								}
-								return s.Of(s.Padding(2, 10, 8, 10), s.Gap(4))
+								return s.Of(s.Padding(0, 10, 8, 10), s.Gap(4))
 							}),
 						).Children(func() {
 							ui.ForStore(indexedStepsMemo, func(it indexedStep) string { return it.step.ID }, func(item *ui.Store[indexedStep]) {
@@ -262,17 +262,11 @@ func buildPlanHeader(
 	head := ui.Row().Key(key+"-hd-wrap").Style(
 		s.Width(s.Fill), s.Align(s.Center), s.Gap(8),
 		s.Dynamic(func() s.Attr {
-			open := openSig.Get()
+			// 因为折叠/展开瞬间切换顶栏底边距会快于主体弹簧起步，造成卡片底边下塌与步骤行下沉，所以顶栏始终保持对称固定内边距。
 			if compactMemo.Get() {
-				if !open {
-					return s.Padding(10, 12, 10, 12)
-				}
-				return s.Padding(10, 12, 8, 12)
+				return s.Padding(10, 12)
 			}
-			if !open {
-				return s.Padding(12, 16, 12, 16)
-			}
-			return s.Padding(12, 16, 8, 16)
+			return s.Padding(12, 16)
 		}),
 	)
 	head.OnHover(headHovered.Set)
