@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"strings"
 	"time"
 
@@ -490,8 +491,10 @@ func SaveNativeUIState(a *state.App, sessionID, blockKey string, stateJSON json.
 	key := strings.TrimSpace(blockKey)
 	copied := append(json.RawMessage(nil), stateJSON...)
 	task := func() {
-		// 后台落盘失败时保留内存状态，下次状态变更或重开会话自动重试。
-		_ = store.SaveNativeUIState(context.Background(), sid, key, copied)
+		// 后台落盘失败时记日志并保留内存状态，下次状态变更或重开会话自动重试。
+		if err := store.SaveNativeUIState(context.Background(), sid, key, copied); err != nil {
+			log.Printf("plume: save native ui state (session=%q, block=%q) failed: %v", sid, key, err)
+		}
 	}
 	if a.RT.Data.DBWriter != nil {
 		a.RT.Data.DBWriter.Submit(task)

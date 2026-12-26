@@ -185,9 +185,11 @@ func BuildPlanSessionLauncher(
 				Handoff:      true,
 				HandoffModel: chosenModelID,
 			}); handoffMeta != nil {
-				_ = store.UpdateContext(ctx, created.ID, func(cur *session.ContextRecord) {
+				if err := store.UpdateContext(ctx, created.ID, func(cur *session.ContextRecord) {
 					cur.PendingPlanHandoff = handoffMeta
-				})
+				}); err != nil {
+					log.Printf("plume: persist pending plan handoff (session=%q) failed: %v", created.ID, err)
+				}
 			}
 		}
 		// CallUI 保证排队期取消的回调永不执行，已经取得提交权的回调完成后再判断是否补偿。

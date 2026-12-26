@@ -67,11 +67,13 @@ func (h *DefaultHarness) saveStepContextEstimate(
 		measured = reply.Usage.Total
 	}
 	est := compaction.EstimateContext(buildContextBreakdownInput(prepared, toolDefs, measured, time.Now()))
-	// 上下文估算属展示元数据，落盘失败不影响已推送给前端的实时估算。
-	_ = store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
+	// 上下文估算属展示元数据，落盘失败记日志但不影响已推送给前端的实时估算。
+	if err := store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
 		cp := est
 		cur.Estimate = &cp
-	})
+	}); err != nil {
+		logPersistErr("save context estimate", sessionID, err)
+	}
 	if cb.OnContextEstimate != nil {
 		cb.OnContextEstimate(est)
 	}

@@ -275,10 +275,12 @@ func (h *DefaultHarness) persistCompactionResult(
 	}
 	if res.ViewsChanged {
 		viewsCopy, viewsAt := res.Record.Views, res.Record.ViewsAt
-		// 压缩尾部定向剪枝视图属缓存优化，落盘失败不影响已原子提交的压缩边界。
-		_ = store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
+		// 压缩尾部定向剪枝视图属缓存优化，落盘失败记日志但不回滚已原子提交的压缩边界。
+		if err := store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
 			cur.Views, cur.ViewsAt = viewsCopy, viewsAt
-		})
+		}); err != nil {
+			logPersistErr("save compaction views", sessionID, err)
+		}
 	}
 	return nil
 }
@@ -304,7 +306,9 @@ func (h *DefaultHarness) tryRecoverContextOverflow(
 		ctxRec.Withheld = compaction.RemoveWithheld(ctxRec.Withheld, undo)
 		if store != nil && req.SessionID != "" {
 			nextWithheld := append([]string(nil), ctxRec.Withheld...)
-			_ = store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) { cur.Withheld = nextWithheld })
+			if err := store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) { cur.Withheld = nextWithheld }); err != nil {
+				logPersistErr("undo overflow withheld", req.SessionID, err)
+			}
 		}
 		return false
 	}
@@ -313,7 +317,9 @@ func (h *DefaultHarness) tryRecoverContextOverflow(
 	}
 	resetStep := func(reason string) {
 		if store != nil && req.SessionID != "" {
-			_ = store.DropDraft(context.WithoutCancel(ctx), req.SessionID)
+			if err := store.DropDraft(context.WithoutCancel(ctx), req.SessionID); err != nil {
+				logPersistErr("drop draft on overflow reset", req.SessionID, err)
+			}
 		}
 		h.observeRetry(turn, step, llm.RetryNotice{Track: llm.FailureUpstream, Attempt: overflow.Stage, Reason: reason, Detail: modelErr.Error()})
 		if cb.OnReset != nil {
@@ -334,7 +340,9 @@ func (h *DefaultHarness) tryRecoverContextOverflow(
 	if added := compaction.PickWithholdCandidatesSinceModel(history, req.ProviderID, req.ModelID, ctxRec.Withheld); len(added) > 0 && store != nil {
 		ctxRec.Withheld = append(ctxRec.Withheld, added...)
 		nextWithheld := append([]string(nil), ctxRec.Withheld...)
-		_ = store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) { cur.Withheld = nextWithheld })
+		if err := store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) { cur.Withheld = nextWithheld }); err != nil {
+			logPersistErr("save overflow withheld", req.SessionID, err)
+		}
 		overflow.Stage, overflow.AddedWithheld = 2, added
 		resetStep("context_overflow_withheld")
 		return true

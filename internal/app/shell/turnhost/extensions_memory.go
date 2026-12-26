@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"log"
 	"strings"
 	"time"
 
@@ -250,7 +251,9 @@ func (sum *appMemorySummarizer) Summarize(ctx context.Context, req memory.Summar
 		reply, err = target.directModel.Stream(reqCtx, history, func(string) {})
 	}
 	if ag != nil && reply.Usage != nil && spendSID != "" {
-		_ = ag.RecordSpend(reqCtx, agent.SpendRecordFromReply(spendSID, target.cfg.ProviderID, target.cfg.ModelID, target.pricing, reply))
+		if spendErr := ag.RecordSpend(reqCtx, agent.SpendRecordFromReply(spendSID, target.cfg.ProviderID, target.cfg.ModelID, target.pricing, reply)); spendErr != nil {
+			log.Printf("plume: memory summarize record spend (session=%q) failed: %v", spendSID, spendErr)
+		}
 	}
 	if err != nil {
 		return memory.SummarizeResult{Incomplete: true}, err
@@ -308,7 +311,7 @@ func recordOneshotSpend(
 		return
 	}
 	nowMs, turns := time.Now().UnixMilli(), 1
-	_ = ag.RecordSpend(ctx, agent.TurnSpendInput{
+	if err := ag.RecordSpend(ctx, agent.TurnSpendInput{
 		Record: session.SpendRecord{
 			SessionID:  sessionID,
 			Timestamp:  nowMs,
@@ -323,7 +326,9 @@ func recordOneshotSpend(
 		StartedAt:  startedAt,
 		FinishedAt: nowMs,
 		Pricing:    pricing,
-	})
+	}); err != nil {
+		log.Printf("plume: memory oneshot record spend (session=%q) failed: %v", sessionID, err)
+	}
 }
 
 func resolveMemorySpendSessionID(sessionIDs []string, fallback string) string {

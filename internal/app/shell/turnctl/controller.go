@@ -271,7 +271,9 @@ func generateAutoTitle(
 			store = k.Store()
 		}
 		recordSpend = func(rctx context.Context, rsid, rprov, rmdl string, rpr *llm.ModelPricing, reply llm.Message) {
-			_ = k.RecordSpend(rctx, agent.SpendRecordFromReply(rsid, rprov, rmdl, rpr, reply))
+			if err := k.RecordSpend(rctx, agent.SpendRecordFromReply(rsid, rprov, rmdl, rpr, reply)); err != nil {
+				log.Printf("plume: record title spend (session=%q) failed: %v", rsid, err)
+			}
 		}
 	}
 	return workflow.GenerateTitleWithMeta(ctx, store, model, sid, firstText, providerID, modelID, pricing, recordSpend)

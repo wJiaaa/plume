@@ -549,8 +549,7 @@ func (h *DefaultHarness) consumeSteeredBoundary(ctx context.Context, req agent.T
 			req.RemoveQueueItem(item.ID)
 		} else if store != nil {
 			if rErr := store.RemoveQueueItem(context.WithoutCancel(ctx), req.SessionID, item.ID); rErr != nil {
-				// 兜底直删失败不阻断对话推进。
-				_ = rErr
+				logPersistErr("remove steered queue item", req.SessionID, rErr)
 			}
 		}
 	}

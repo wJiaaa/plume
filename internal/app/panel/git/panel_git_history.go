@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -454,7 +455,7 @@ func recordCommitOneshotSpend(
 		return
 	}
 	nowMs, turns := time.Now().UnixMilli(), 1
-	_ = ag.RecordSpend(ctx, agent.TurnSpendInput{
+	if err := ag.RecordSpend(ctx, agent.TurnSpendInput{
 		Record: session.SpendRecord{
 			SessionID:  sessionID,
 			Timestamp:  nowMs,
@@ -469,5 +470,7 @@ func recordCommitOneshotSpend(
 		StartedAt:  startedAt,
 		FinishedAt: nowMs,
 		Pricing:    pricing,
-	})
+	}); err != nil {
+		log.Printf("plume: git commit oneshot record spend (session=%q) failed: %v", sessionID, err)
+	}
 }

@@ -1,6 +1,6 @@
 # 后端内核、统一存储与单轨契约
 
-本规范覆盖 L0 `internal/infra/**`、L1 `internal/core/**`、内置插件内核与插件宿主的数据持久化、单轨结构与后台可靠性红线，由 `scripts/ci/check-backend-contracts.sh`（B1–B7 零豁免严格检查）机械强制。
+本规范覆盖 L0 `internal/infra/**`、L1 `internal/core/**`、内置插件内核与插件宿主的数据持久化、单轨结构与后台可靠性红线，由 `scripts/ci/check-backend-contracts.sh`（B1–B8 零豁免严格检查）机械强制。
 
 ## 开发准则
 
@@ -10,12 +10,13 @@
 - **独立数据目录**：统一使用 `~/.plume-mygo`（支持 `PLUME_MYGO_HOME` 覆盖），隔离 SQLite 会话库、0600 偏好队列、加密 Vault 密钥库、插件目录与运行日志；严禁在代码或默认发现路径中读写旧 Electron 版 `~/.plume`。
 - **运行日志规范**：持久化日志统一经 `internal/infra/storage/applog`（`<DataDir>/logs/plume.log`，超 5 MiB 原子轮转、拒符号链接目标、转义内部 `\r`/`\n` 防日志注入）。
 
-### 2. 后端与纯血单轨契约（B1–B4，零豁免）
+### 2. 后端与纯血单轨契约（B1–B4、B8，零豁免）
 
 - **B1 零双轨结构体**：禁止 `pkg/**`、`internal/**` 任意 `struct` 存在同名双轨字段对 `X` + `XFunc`/`XFn`/`XReader` 或 `X` + `XFor`（全仓零白名单）。持久化数据在读入边界单次归一化，内存全程保持单轨。
 - **B2 零裸持久化写盘**：禁止 `internal/{infra,core,plugin,app}/**` 裸调 `os.WriteFile(` 或 `os.Rename(`；所有配置、缓存与 JSON 持久化统一经 `internal/infra/storage/{atomicfile,jsonstore}` 原子落盘（精确白名单仅限 `atomicfile` 自身、用户工作区文件操作与 `documents/sqlite.go` 预览沙箱拷贝）。
 - **B3 SQLite 唯一引擎底座**：禁止 `internal/**` 散调 `sqlite.Open(` 或散写 `PRAGMA` SQL，统一收归 L0 `internal/infra/storage/sqlitedb`（精确白名单仅限 `infra/storage/sqlitedb/**`、`plugin/builtin/documents/sqlite.go`、`plugin/builtin/web/browser/chrome_sync_darwin.go`；会话存储复用 `sqlitedb`，保持 Schema v9 关系投影——含 `media_assets`、`media_lineage` 与 `trace_events`——与只读无锁并发读边界）。
 - **B4 零旧世代兼容符号与文件**：严禁回添 `IsLegacyPrimaryPane`、`MapLegacy`、`PlanReport`、`SynthesizePlanReport`、`DomainAll` 及 `*_legacy*.go` / `legacy_import*` 文件。
+- **B8 禁止静默丢弃存储写错误**：禁止 `internal/{infra,core,plugin,app}/**` 对持久化写入调用（`atomicfile`、`prefs.WriteRaw`、`sqlitedb`、`vault.PutSecrets`、`session.Store` 与 `agent.Kernel.RecordSpend`）使用 `_ =` 丢弃错误、裸调用忽略返回值或 `if err != nil { _ = err }` 空消费（全仓零白名单）；非阻断型后台写失败至少须经 `log.Printf` 记录诊断日志（`applog` 自身轮转失败回退 `os.Stderr` 防递归锁）。
 
 > 注：同脚本的 B5（纯净 `doc.go` 与包注释全覆盖）与 B6（L3 禁大 `Labels`/内联双语）见 [`../comments.md`](../comments.md)；B7（UI 构建函数零值传 `theme.Palette`）见 [`mygo-runtime.md`](./mygo-runtime.md)。
 

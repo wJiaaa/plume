@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"slices"
 	"strings"
@@ -317,9 +318,11 @@ func bindMemoryRevocationHooks(ag *agent.Kernel, b *Bundle) {
 			}
 			for _, sid := range targets {
 				if req.ClearMessages {
-					_, _ = st.TruncateFrom(ctx, sid, 0)
+					if _, err := st.TruncateFrom(ctx, sid, 0); err != nil {
+						log.Printf("plume: memory delete history truncate (session=%q) failed: %v", sid, err)
+					}
 				}
-				_ = st.UpdateContext(ctx, sid, func(rec *session.ContextRecord) {
+				if err := st.UpdateContext(ctx, sid, func(rec *session.ContextRecord) {
 					if req.ClearCompactions {
 						rec.Compactions, rec.Runs = nil, nil
 					}
@@ -327,7 +330,9 @@ func bindMemoryRevocationHooks(ag *agent.Kernel, b *Bundle) {
 						rec.Estimate, rec.Views, rec.Withheld = nil, nil, nil
 					}
 					rec.State.Epoch++
-				})
+				}); err != nil {
+					log.Printf("plume: memory delete history update context (session=%q) failed: %v", sid, err)
+				}
 			}
 			return nil
 		},

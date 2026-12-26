@@ -189,7 +189,9 @@ func (t *Controller) startTitleRefreshAsync(
 			var recordSpend workflow.TitleSpendRecorder
 			if turnAgent != nil {
 				recordSpend = func(rctx context.Context, rsid, rprov, rmdl string, rpr *llm.ModelPricing, reply llm.Message) {
-					_ = turnAgent.RecordSpend(rctx, agent.SpendRecordFromReply(rsid, rprov, rmdl, rpr, reply))
+					if err := turnAgent.RecordSpend(rctx, agent.SpendRecordFromReply(rsid, rprov, rmdl, rpr, reply)); err != nil {
+						log.Printf("plume: record refreshed title spend (session=%q) failed: %v", rsid, err)
+					}
 				}
 			}
 			proposed, err = workflow.ProposeRefreshedTitle(

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
 	"sync"
@@ -291,7 +292,9 @@ func (s *Store) scheduleOrFlushDraftLocked(ctx context.Context, sessionID string
 	if len(d.pending) > 0 && d.timer == nil {
 		sid := sessionID
 		d.timer = time.AfterFunc(DraftFlushInterval, func() {
-			_ = s.FlushDraft(context.Background(), sid)
+			if err := s.FlushDraft(context.Background(), sid); err != nil {
+				log.Printf("plume: session flush draft timer (session=%q) failed: %v", sid, err)
+			}
 		})
 	}
 	s.drafts.mu.Unlock()
@@ -476,8 +479,10 @@ func (s *Store) restorePending(sessionID string, target *sessionDraft, inflight 
 			sid := sessionID
 			delay := draftRetryDelay(cur.retryCount)
 			cur.timer = time.AfterFunc(delay, func() {
-				// 后台退避重试失败由下次退避或上限兜底收敛，避免无界错误刷屏。
-				_ = s.FlushDraft(context.Background(), sid)
+				// 后台退避重试次数受 DraftMaxFlushRetries 上限约束，记录诊断日志而不引发无界刷屏。
+				if err := s.FlushDraft(context.Background(), sid); err != nil {
+					log.Printf("plume: session flush draft retry (session=%q) failed: %v", sid, err)
+				}
 			})
 		}
 	}

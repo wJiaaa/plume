@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"math"
 	"strings"
 	"sync"
@@ -93,8 +94,10 @@ func (o *runtimeTelemetryObserver) Record(ev telemetry.Event) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if shouldPersist {
-		// 旁路轨迹持久化失败不阻断对话主链路与实时观察推送。
-		_, _, _ = store.AppendTraceEvent(context.Background(), toSessionTraceEvent(apiEv, ev.RecordSeq))
+		// 旁路轨迹持久化失败记录日志但不阻断对话主链路与实时观察推送。
+		if _, _, err := store.AppendTraceEvent(context.Background(), toSessionTraceEvent(apiEv, ev.RecordSeq)); err != nil {
+			log.Printf("plume: telemetry persist trace event (session=%q, source=%q) failed: %v", sid, src, err)
+		}
 	}
 	if !hasLive {
 		return

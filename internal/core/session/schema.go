@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"plume/internal/infra/locales"
 	"plume/internal/infra/storage/sqlitedb"
@@ -19,8 +20,8 @@ const CurrentSchemaVersion = 9
 // ErrSchemaTooNew 在磁盘上的 sessions.db 版本高于 CurrentSchemaVersion 时返回，提示用户升级而不修改数据库文件。
 var ErrSchemaTooNew = sqlitedb.ErrSchemaTooNew
 
-// sessionBaselineDDL 包含 Schema v8 的全部最新表与全部索引，保证新空库一步建齐、零历史迁移依赖（结清 SD-5）。
-var sessionBaselineDDL = []string{
+// sessionCoreDDL 定义 Schema v1–v7 核心表与基础索引（固定维持 0..15 位置索引以供历史迁移与测试夹具引用）。
+var sessionCoreDDL = []string{
 	`CREATE TABLE IF NOT EXISTS sessions (
 		id TEXT PRIMARY KEY,
 		updated_at INTEGER NOT NULL,
@@ -116,11 +117,17 @@ var sessionBaselineDDL = []string{
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_native_ui_states_session ON native_ui_states(session_id, updated_at DESC)`,
 	`CREATE INDEX IF NOT EXISTS idx_media_refs_scope_time ON media_refs(scope, created_at DESC, object_id ASC)`,
-	// 以下新增辅助索引固定追加在末尾，保持 0..15 历史迁移位置索引不变；
-	// idx_sessions_updated 升序建于 updated_at（隐含 rowid ASC），逆扫即可零临时排序满足 ORDER BY updated_at DESC, rowid DESC。
+}
+
+// sessionSecondaryIndexDDL 定义供存量库幂等补齐的辅助索引（idx_sessions_updated 升序建于 updated_at，
+// 隐含 rowid ASC，逆扫即可零临时排序满足 ORDER BY updated_at DESC, rowid DESC）。
+var sessionSecondaryIndexDDL = []string{
 	`CREATE INDEX IF NOT EXISTS idx_queue_session_seq ON queue(session_id, seq)`,
 	`CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at)`,
-	// 以下 v8 通用媒体元数据与血缘表及索引固定追加在末尾，保持 0..17 历史位置索引不变。
+}
+
+// sessionV8DDL 定义 Schema v8 独立新增的通用媒体元数据与血缘表及索引，供 migrateV7ToV8 与 BaselineDDL 共享。
+var sessionV8DDL = []string{
 	`CREATE TABLE IF NOT EXISTS media_assets (
 		object_id    TEXT PRIMARY KEY,
 		scope        TEXT NOT NULL DEFAULT '',
@@ -153,7 +160,11 @@ var sessionBaselineDDL = []string{
 		CHECK (parent_id != child_id)
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_media_lineage_child ON media_lineage(child_id)`,
-	// 以下 v9 运行遥测旁路元数据表及索引固定追加在末尾，保持 0..23 历史位置索引不变。
+}
+
+// sessionV9DDL 定义 Schema v9 独立新增的运行遥测旁路元数据表及索引，供 migrateV8ToV9 与 BaselineDDL 共享，
+// 与后续版本追加到 BaselineDDL 的表结构彻底解耦。
+var sessionV9DDL = []string{
 	`CREATE TABLE IF NOT EXISTS trace_events (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -173,7 +184,13 @@ var sessionBaselineDDL = []string{
 	`CREATE INDEX IF NOT EXISTS idx_trace_events_session_rec ON trace_events(session_id, record_seq)`,
 }
 
-var sessionSecondaryIndexDDL = sessionBaselineDDL[16:18]
+// sessionBaselineDDL 包含 Schema v9 的全部最新表与全部索引，保证新空库一步建齐、零历史迁移依赖。
+var sessionBaselineDDL = slices.Concat(
+	sessionCoreDDL,
+	sessionSecondaryIndexDDL,
+	sessionV8DDL,
+	sessionV9DDL,
+)
 
 func sessionSchemaSpec() sqlitedb.SchemaSpec {
 	return sqlitedb.SchemaSpec{
@@ -364,11 +381,11 @@ func migrateV6ToV7(ctx context.Context, rw *sqlitedb.DB) error {
 }
 
 func migrateV7ToV8(ctx context.Context, rw *sqlitedb.DB) error {
-	return execMigrationDDL(ctx, rw, sessionBaselineDDL[18:24])
+	return execMigrationDDL(ctx, rw, sessionV8DDL)
 }
 
 func migrateV8ToV9(ctx context.Context, rw *sqlitedb.DB) error {
-	return execMigrationDDL(ctx, rw, sessionBaselineDDL[24:])
+	return execMigrationDDL(ctx, rw, sessionV9DDL)
 }
 
 func backfillParentIDs(ctx context.Context, rw *sqlitedb.DB) error {

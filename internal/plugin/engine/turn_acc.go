@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -494,11 +495,13 @@ func (acc *TurnAcc) Finalize(ctx context.Context, result agent.TurnResult, engRe
 		acc.cb.OnStepSaved(stepIdx, savedSeq, usageCopy)
 	}
 	if lastEst != nil && acc.store != nil && acc.sessionID != "" {
-		// 上下文估算落盘为辅助遥测，失败不覆盖本轮主结果。
-		_ = acc.store.UpdateContext(context.WithoutCancel(ctx), acc.sessionID, func(cur *session.ContextRecord) {
+		// 上下文估算落盘为辅助遥测，失败记录日志但不覆盖本轮主结果。
+		if err := acc.store.UpdateContext(context.WithoutCancel(ctx), acc.sessionID, func(cur *session.ContextRecord) {
 			cp := *lastEst
 			cur.Estimate = &cp
-		})
+		}); err != nil {
+			log.Printf("plume: engine save context estimate (session=%q) failed: %v", acc.sessionID, err)
+		}
 	}
 	// 外部引擎仅在轮末按真实 Usage 记账一次，严禁使用 lastEstimate 伪造 InputTokens。
 	if acc.kernel != nil && usage != nil && acc.sessionID != "" {
@@ -518,13 +521,15 @@ func (acc *TurnAcc) Finalize(ctx context.Context, result agent.TurnResult, engRe
 			tc, te, tm := totalTools, toolErrors, toolMS
 			rec.Tools, rec.ToolErrors, rec.ToolMS = &tc, &te, &tm
 		}
-		_ = acc.kernel.RecordSpend(ctx, agent.TurnSpendInput{
+		if err := acc.kernel.RecordSpend(ctx, agent.TurnSpendInput{
 			Record:      rec,
 			StartedAt:   turnStartedAt,
 			FirstWordAt: turnFirstWordAt,
 			FinishedAt:  nowMs,
 			Pricing:     acc.pricing,
-		})
+		}); err != nil {
+			log.Printf("plume: engine record turn spend (session=%q) failed: %v", acc.sessionID, err)
+		}
 	}
 	result.Reply, result.ReplySeq, result.Steps = replyMsg, lastSeq, stepIdx+1
 	result.InteractionCard = acc.lastInteractionCard

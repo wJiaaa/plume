@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"time"
@@ -131,7 +132,9 @@ func (p *DefaultParentQueueOps) syncQueueAppendOrRollback(ctx context.Context, p
 	if err := p.cfg.SyncQueueAppend(ctx, parentID, saved); err != nil {
 		// UI 同步失败时立即回滚 SQLite 排队条目，防止磁盘与内存队列分裂。
 		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		_ = p.cfg.Store.RemoveQueueItem(cleanCtx, parentID, saved.ID)
+		if rbErr := p.cfg.Store.RemoveQueueItem(cleanCtx, parentID, saved.ID); rbErr != nil {
+			log.Printf("plume: capext rollback parent queue item (session=%q, item=%q) failed: %v", parentID, saved.ID, rbErr)
+		}
 		cancel()
 		return capimpl.MapErr(ctx, err)
 	}

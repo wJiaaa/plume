@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -478,7 +479,9 @@ func generateCommitMessageThreeTier(
 	case commitGenTierDirect:
 		msg, reply, err := llmops.GenerateCommitMessage(ctx, plan.directModel, sessionID, patch, source, locale)
 		if ag != nil && strings.TrimSpace(sessionID) != "" {
-			_ = ag.RecordSpend(ctx, agent.SpendRecordFromReply(sessionID, plan.modelCfg.ProviderID, plan.modelCfg.ModelID, plan.pricing, reply))
+			if spendErr := ag.RecordSpend(ctx, agent.SpendRecordFromReply(sessionID, plan.modelCfg.ProviderID, plan.modelCfg.ModelID, plan.pricing, reply)); spendErr != nil {
+				log.Printf("plume: git commit direct record spend (session=%q) failed: %v", sessionID, spendErr)
+			}
 		}
 		return msg, err
 	case commitGenTierOneshot:

@@ -238,12 +238,16 @@ func (t *Controller) ensureTurnSessionAndWorktree(
 			}
 		}
 		if snap.planModeSnap {
-			_ = store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
+			if err := store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
 				cur.PlanMode = true
-			})
+			}); err != nil {
+				log.Printf("plume: persist initial plan mode (session=%q) failed: %v", sessionID, err)
+			}
 		}
 		if snap.draftPermChoice != "" {
-			_ = store.SetSessionPermissionMode(context.WithoutCancel(ctx), sessionID, string(snap.draftPermChoice), false)
+			if err := store.SetSessionPermissionMode(context.WithoutCancel(ctx), sessionID, string(snap.draftPermChoice), false); err != nil {
+				log.Printf("plume: persist initial permission mode (session=%q) failed: %v", sessionID, err)
+			}
 		}
 		if !t.adoptDraftForTurn(ctx, snap, summary, curReply) {
 			return "", false

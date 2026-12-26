@@ -34,7 +34,22 @@ func (h *DefaultHarness) streamStep(
 		thinkingStartedAt time.Time
 		thinkingMS        int64
 		discardedOut      int
+		draftErrLogged    bool
 	)
+	recordDraftDeltaErr := func(kind string, err error) {
+		mu.Lock()
+		if err == nil {
+			draftErrLogged = false
+			mu.Unlock()
+			return
+		}
+		shouldLog := !draftErrLogged
+		draftErrLogged = true
+		mu.Unlock()
+		if shouldLog {
+			logPersistErr("append "+kind+" draft delta", sessionID, err)
+		}
+	}
 	closeThink := func() {
 		if !thinkingStartedAt.IsZero() && thinkingMS == 0 {
 			thinkingMS = max(int64(1), time.Since(thinkingStartedAt).Milliseconds())
@@ -53,8 +68,8 @@ func (h *DefaultHarness) streamStep(
 			cb.OnText(delta)
 		}
 		if delta != "" && store != nil {
-			// 草稿为崩溃恢复辅助，单次写入失败由下一次增量重试覆盖。
-			_ = store.AppendDraftDelta(context.WithoutCancel(ctx), sessionID, head, "text", delta)
+			// 草稿为崩溃恢复辅助，按步去重记录首次写入失败，避免流式逐块故障引发日志风暴。
+			recordDraftDeltaErr("text", store.AppendDraftDelta(context.WithoutCancel(ctx), sessionID, head, "text", delta))
 		}
 	}
 	onThinking := func(delta string) {
@@ -68,8 +83,7 @@ func (h *DefaultHarness) streamStep(
 			cb.OnThinking(delta)
 		}
 		if delta != "" && store != nil {
-			// 草稿为崩溃恢复辅助，单次写入失败由下一次增量重试覆盖。
-			_ = store.AppendDraftDelta(context.WithoutCancel(ctx), sessionID, head, "thinking", delta)
+			recordDraftDeltaErr("thinking", store.AppendDraftDelta(context.WithoutCancel(ctx), sessionID, head, "thinking", delta))
 		}
 	}
 	onReset := func() {
@@ -80,9 +94,12 @@ func (h *DefaultHarness) streamStep(
 		firstWordAt = 0
 		thinkingStartedAt = time.Time{}
 		thinkingMS = 0
+		draftErrLogged = false
 		mu.Unlock()
 		if store != nil {
-			_ = store.DropDraft(context.WithoutCancel(ctx), sessionID)
+			if err := store.DropDraft(context.WithoutCancel(ctx), sessionID); err != nil {
+				logPersistErr("drop draft on reset", sessionID, err)
+			}
 		}
 		if cb.OnReset != nil {
 			cb.OnReset()
@@ -242,15 +259,17 @@ func (h *DefaultHarness) recordStepSpend(
 		tc, te, tm := toolsCount, toolErrors, toolMS
 		tmp.Tools, tmp.ToolErrors, tmp.ToolMS = &tc, &te, &tm
 	}
-	// 账本落盘为辅助计量，不覆盖主对话返回错误。
-	_ = h.kernel.RecordSpend(ctx, agent.TurnSpendInput{
+	// 账本落盘为辅助计量，失败记录日志但不覆盖主对话返回错误。
+	if err := h.kernel.RecordSpend(ctx, agent.TurnSpendInput{
 		Record:      tmp,
 		StartedAt:   reply.StartedAt,
 		FirstWordAt: reply.FirstWordAt,
 		FinishedAt:  reply.FinishedAt,
 		Pricing:     effPricing,
 		HasParts:    true,
-	})
+	}); err != nil {
+		logPersistErr("record step spend", sessionID, err)
+	}
 }
 
 func (h *DefaultHarness) appendToolResults(ctx context.Context, sessionID string, results []llm.Content) error {

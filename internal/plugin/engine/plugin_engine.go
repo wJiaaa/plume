@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -312,8 +313,10 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 		if st, stErr := store.TurnStop(ctx, req.SessionID); stErr == nil {
 			prevStop = st
 		}
-		// 清除旧停机标记失败不阻断本轮启动，由轮末终态覆盖。
-		_ = store.SetTurnStop(context.WithoutCancel(ctx), req.SessionID, nil)
+		// 清除旧停机标记失败记日志但不阻断本轮启动，由轮末终态覆盖。
+		if err := store.SetTurnStop(context.WithoutCancel(ctx), req.SessionID, nil); err != nil {
+			log.Printf("plume: engine clear turn stop (session=%q) failed: %v", req.SessionID, err)
+		}
 		if !req.Continue && wakeCollab == nil {
 			if seq, err := appendEngineUserMessage(ctx, store, req); err != nil {
 				return fail(err)
@@ -350,9 +353,11 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 			// 因为 tc 被 mcpbridge 与 capimpl 并发读取，所以绝不在运行期原地修改 tc 字段；
 			// 仅同步持久化退出 PlanMode（兼容无 Kernel 单测场景）并转发上层回调。
 			if k == nil && store != nil && req.SessionID != "" {
-				_ = store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) {
+				if err := store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) {
 					cur.PlanMode = false
-				})
+				}); err != nil {
+					log.Printf("plume: engine clear plan mode (session=%q) failed: %v", req.SessionID, err)
+				}
 			}
 			if prevApproved != nil {
 				prevApproved(enableAuto)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""独立单责正反例夹具自测矩阵：验证 scripts/ci/check-backend-contracts.sh 的 B1–B7 Go AST 规则、
+"""独立单责正反例夹具自测矩阵：验证 scripts/ci/check-backend-contracts.sh 的 B1–B8 Go AST 规则、
 全部白名单、注释/测试/生成文件豁免、零豁免严格拦截、CLI 校验与 0700 安全缓存回退精确生效且零误报。"""
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ def run_gate(
 
 
 def make_clean_fixture(root: str) -> None:
-    """构造覆盖 B1–B7 全部合法惯用法、白名单路径与豁免机制的洁净正例仓库。"""
+    """构造覆盖 B1–B8 全部合法惯用法、白名单路径与豁免机制的洁净正例仓库。"""
     # 1. pkg/** 纯净包（B1/B4/B5 合规：单轨结构体、纯净 doc.go、非 os 写盘、命名边界）
     write_file(
         root,
@@ -310,6 +310,39 @@ func RenderClean(r ui.Reader[theme.Palette]) ui.Element {
 """,
     )
 
+    # 5b. B8 合规正例：显式检查并处理持久化写错误、以及非存储同名无返回值回调裸调用放行
+    write_file(
+        root,
+        "internal/plugin/cleanb8/persist.go",
+        """// Package cleanb8 验证 B8 合规持久化错误处理与无返回值回调裸调用放行。
+package cleanb8
+
+import (
+	"context"
+	"log"
+
+	"plume/internal/core/session"
+	"plume/internal/infra/storage/atomicfile"
+)
+
+type queueReq struct {
+	RemoveQueueItem func(string)
+}
+
+func PersistOK(ctx context.Context, store *session.Store, req queueReq, p string, data []byte) {
+	if err := atomicfile.WritePrivate(p, data); err != nil {
+		log.Printf("write failed: %v", err)
+	}
+	if err := store.UpdateContext(ctx, "s1", func(*session.ContextRecord) {}); err != nil {
+		log.Printf("update context failed: %v", err)
+	}
+	if req.RemoveQueueItem != nil {
+		req.RemoveQueueItem("q1")
+	}
+}
+""",
+    )
+
     # 6. 自动跳过的 *_test.go、testdata/、纯生成包（故意放全部违规验证不误报）
     write_file(
         root,
@@ -460,7 +493,7 @@ def main() -> int:
         finally:
             shutil.rmtree(empty_tmp, ignore_errors=True)
 
-    # 5. B1–B7 独立单责反例矩阵（每条规则单点触发并校验精准行号、规则编号与无误报串扰）
+    # 5. B1–B8 独立单责反例矩阵（每条规则单点触发并校验精准行号、规则编号与无误报串扰）
     # 元素格式：(name, rel_path, content, expect_rule, expect_loc, forbid_substrs)
     neg_cases: list[tuple[str, str, str, str, str, list[str]]] = [
         # --- B1 ---
@@ -838,6 +871,120 @@ func mountBadge(p theme.Palette) {
 """,
             "[B7]",
             "internal/ui/atoms/badb7d/node.go:9",
+            ["[B5]"],
+        ),
+        # --- B8 ---
+        (
+            "B8a-discard-session-update-context",
+            "internal/plugin/harness/badb8a.go",
+            """// Package harness 触发 B8 静默丢弃 store.UpdateContext 错误。
+package harness
+
+import (
+	"context"
+	"plume/internal/core/session"
+)
+
+func badUpdate(ctx context.Context, store *session.Store) {
+	_ = store.UpdateContext(ctx, "s1", func(*session.ContextRecord) {})
+}
+""",
+            "[B8]",
+            "internal/plugin/harness/badb8a.go:10",
+            ["[B2]", "[B5]"],
+        ),
+        (
+            "B8b-discard-atomicfile-writeprivate",
+            "internal/plugin/runtime/badb8b.go",
+            """// Package pluginruntime 触发 B8 静默丢弃 atomicfile.WritePrivate 错误。
+package pluginruntime
+
+import "plume/internal/infra/storage/atomicfile"
+
+func badSave(path string, raw []byte) {
+	_ = atomicfile.WritePrivate(path, raw)
+}
+""",
+            "[B8]",
+            "internal/plugin/runtime/badb8b.go:7",
+            ["[B2]", "[B5]"],
+        ),
+        (
+            "B8c-discard-multi-return-trace-event",
+            "internal/plugin/runtime/badb8c.go",
+            """// Package pluginruntime 触发 B8 多返回值末位 _ 丢弃 AppendTraceEvent 错误。
+package pluginruntime
+
+import (
+	"context"
+	"plume/internal/core/session"
+)
+
+func badTrace(ctx context.Context, store *session.Store, ev session.TraceEvent) {
+	_, _, _ = store.AppendTraceEvent(ctx, ev)
+}
+""",
+            "[B8]",
+            "internal/plugin/runtime/badb8c.go:10",
+            ["[B5]"],
+        ),
+        (
+            "B8d-discard-record-spend",
+            "internal/plugin/engine/badb8d.go",
+            """// Package engine 触发 B8 静默丢弃 kernel.RecordSpend 错误。
+package engine
+
+import (
+	"context"
+	"plume/internal/core/agent"
+)
+
+func badSpend(ctx context.Context, k *agent.Kernel, in agent.TurnSpendInput) {
+	_ = k.RecordSpend(ctx, in)
+}
+""",
+            "[B8]",
+            "internal/plugin/engine/badb8d.go:10",
+            ["[B5]"],
+        ),
+        (
+            "B8e-swallow-err-var-in-if-body",
+            "internal/plugin/harness/badb8e.go",
+            """// Package harness 触发 B8 if err != nil { _ = err } 空消费吞错。
+package harness
+
+import (
+	"context"
+	"plume/internal/core/session"
+)
+
+func badSwallow(ctx context.Context, store *session.Store) {
+	if rErr := store.RemoveQueueItem(ctx, "s1", "q1"); rErr != nil {
+		_ = rErr
+	}
+}
+""",
+            "[B8]",
+            "internal/plugin/harness/badb8e.go:11",
+            ["[B5]"],
+        ),
+        (
+            "B8f-bare-expr-drop-draft",
+            "internal/plugin/harness/badb8f.go",
+            """// Package harness 触发 B8 裸调用 store.DropDraft 忽略错误返回。
+package harness
+
+import (
+	"context"
+	"plume/internal/core/session"
+)
+
+func badBare(ctx context.Context, store *session.Store) {
+	store.DropDraft(ctx, "s1")
+}
+""",
+            "[B8]",
+            "internal/plugin/harness/badb8f.go:10",
             ["[B5]"],
         ),
     ]
