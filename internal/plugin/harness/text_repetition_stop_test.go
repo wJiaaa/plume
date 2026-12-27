@@ -376,3 +376,221 @@ func (m *repeatStreamModel) Stream(ctx context.Context, _ []llm.Message, onText 
 func (m *repeatStreamModel) StreamWithOptions(ctx context.Context, _ []llm.Message, _ llm.StreamOptions, cb llm.StreamCallbacks) (llm.Message, error) {
 	return m.run(ctx, cb)
 }
+
+func TestTextRepeatCancelRightAfterHitKeepsAbortedAndTruncatedPersist(t *testing.T) {
+	store := openGuardTestStore(t)
+	ag := agent.NewKernel(store, agent.NewRegistry())
+	h := NewDefaultHarness(ag)
+	sess, err := store.Create(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	const prefix = "这是一段正常开场说明，超过二十四个字符的完整句子。\n"
+	model := &repeatStreamModel{
+		run: func(sctx context.Context, cb llm.StreamCallbacks) (llm.Message, error) {
+			var b strings.Builder
+			b.WriteString(prefix)
+			if cb.OnText != nil {
+				cb.OnText(prefix)
+			}
+			for i := 0; i < 600; i++ {
+				if sctx.Err() != nil {
+					return llm.Message{
+						Role:       llm.RoleAssistant,
+						Content:    []llm.Content{{Type: "text", Text: b.String()}},
+						StopReason: llm.StopAborted,
+					}, nil
+				}
+				const seg = "好。\n"
+				b.WriteString(seg)
+				if cb.OnText != nil {
+					cb.OnText(seg)
+				}
+			}
+			return llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: b.String()}}, StopReason: llm.StopDone}, nil
+		},
+	}
+
+	var replacedText string
+	res, err := h.RunTurn(ctx, model, agent.TurnRequest{
+		SessionID: sess.ID,
+		Text:      "test cancel race",
+	}, agent.TurnCallbacks{
+		OnTextReplace: func(text string) {
+			replacedText = text
+			// 刚命中复读并通知界面截短，立刻取消父上下文模拟用户点停止。
+			cancel()
+		},
+	})
+	if err != nil {
+		t.Fatalf("命中后立刻取消父上下文不应返回错误: %v", err)
+	}
+	if replacedText == "" {
+		t.Fatal("应已触发 OnTextReplace")
+	}
+	if res.Stop.Reason != session.StopReasonAborted {
+		t.Fatalf("命中后用户点停止的停止原因应仍为 aborted，实际 %+v", res.Stop)
+	}
+	if res.Stop.Error != "" {
+		t.Fatalf("用户停止不应带复读错误提示，got=%q", res.Stop.Error)
+	}
+	if res.Reply.Text() != replacedText {
+		t.Fatalf("返回正文应与界面截短正文一致：\ngot =%q\nwant=%q", res.Reply.Text(), replacedText)
+	}
+	reloaded, err := store.Messages(context.Background(), sess.ID)
+	if err != nil || len(reloaded) < 2 {
+		t.Fatalf("重新读取存盘消息失败: len=%d err=%v", len(reloaded), err)
+	}
+	if got := reloaded[len(reloaded)-1].Text(); got != replacedText {
+		t.Fatalf("存盘正文应等于截短正文：\ngot =%q\nwant=%q", got, replacedText)
+	}
+}
+
+func TestTextRepeatUnclosedCodeFenceConsistentAcrossUIStoreAndNextRequest(t *testing.T) {
+	cmds := []string{"echo ok", "ls -la", "pwd", "whoami", "date", "id"}
+	const prefix = "先检查一下脚本环境：\n```bash\n"
+
+	var (
+		mu       sync.Mutex
+		reqCount atomic.Int32
+		req2Body string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		n := reqCount.Add(1)
+		if n == 2 {
+			mu.Lock()
+			req2Body = string(raw)
+			mu.Unlock()
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		writeSSE := func(payload map[string]any) bool {
+			b, _ := json.Marshal(payload)
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", b); err != nil {
+				return false
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+			return true
+		}
+
+		if n == 1 {
+			if !writeSSE(map[string]any{"choices": []map[string]any{{"index": 0, "delta": map[string]any{"content": prefix}}}}) {
+				return
+			}
+			rng := rand.New(rand.NewSource(17))
+			for i := 0; i < 1200; i++ {
+				select {
+				case <-r.Context().Done():
+					return
+				default:
+				}
+				chunk := cmds[rng.Intn(len(cmds))] + "\n"
+				if !writeSSE(map[string]any{"choices": []map[string]any{{"index": 0, "delta": map[string]any{"content": chunk}}}}) {
+					return
+				}
+			}
+			return
+		}
+		writeSSE(map[string]any{"choices": []map[string]any{{"index": 0, "delta": map[string]any{"content": "继续完成。"}}}})
+		writeSSE(map[string]any{"choices": []map[string]any{{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}})
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}))
+	defer srv.Close()
+
+	store := openGuardTestStore(t)
+	ag := agent.NewKernel(store, agent.NewRegistry())
+	h := NewDefaultHarness(ag)
+	ctx := context.Background()
+	sess, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := openai.NewOpenAIChat(openai.OpenAIChatConfig{
+		BaseURL: srv.URL,
+		APIKey:  "k",
+		Model:   "m",
+		Client:  srv.Client(),
+	})
+
+	var replacedText string
+	res1, err := h.RunTurn(ctx, client, agent.TurnRequest{
+		SessionID: sess.ID,
+		Text:      "检查环境",
+	}, agent.TurnCallbacks{
+		OnTextReplace: func(text string) { replacedText = text },
+	})
+	if err != nil {
+		t.Fatalf("第一轮复读停下不应报错: %v", err)
+	}
+	if res1.Stop.Reason != session.StopReasonStalled {
+		t.Fatalf("预期 stalled，实际 %+v", res1.Stop)
+	}
+	if strings.Count(replacedText, "```") != 2 {
+		t.Fatalf("界面截短正文的代码围栏应成对闭合，got=%q", replacedText)
+	}
+	if res1.Reply.Text() != replacedText {
+		t.Fatalf("返回正文与界面截短正文不一致：\nreply=%q\nui   =%q", res1.Reply.Text(), replacedText)
+	}
+	reloaded, err := store.Messages(ctx, sess.ID)
+	if err != nil || len(reloaded) < 2 {
+		t.Fatalf("读取存盘消息失败: len=%d err=%v", len(reloaded), err)
+	}
+	if saved := reloaded[len(reloaded)-1].Text(); saved != replacedText {
+		t.Fatalf("存盘正文与界面截短正文不一致：\nsaved=%q\nui   =%q", saved, replacedText)
+	}
+
+	res2, err := h.RunTurn(ctx, client, agent.TurnRequest{SessionID: sess.ID, Continue: true}, agent.TurnCallbacks{})
+	if err != nil || res2.Stop.Reason != session.StopReasonDone {
+		t.Fatalf("继续轮应成功完成，stop=%+v err=%v", res2.Stop, err)
+	}
+	var payload struct {
+		Messages []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	mu.Lock()
+	rawReq2 := req2Body
+	mu.Unlock()
+	if err := json.Unmarshal([]byte(rawReq2), &payload); err != nil {
+		t.Fatalf("解析第二次请求体失败: %v", err)
+	}
+	foundAssistant := ""
+	for _, m := range payload.Messages {
+		if m.Role != "assistant" {
+			continue
+		}
+		var str string
+		if err := json.Unmarshal(m.Content, &str); err == nil {
+			foundAssistant = str
+			break
+		}
+		var parts []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal(m.Content, &parts); err == nil {
+			var sb strings.Builder
+			for _, p := range parts {
+				if p.Type == "text" {
+					sb.WriteString(p.Text)
+				}
+			}
+			foundAssistant = sb.String()
+			break
+		}
+	}
+	if foundAssistant != replacedText {
+		t.Fatalf("下次请求的助手历史应与界面/存盘截短正文完全一致：\nreq2=%q\nui  =%q", foundAssistant, replacedText)
+	}
+}

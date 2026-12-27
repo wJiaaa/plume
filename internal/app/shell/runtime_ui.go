@@ -426,13 +426,13 @@ func (a *app) lastSessionFailureMessage(sid string) string {
 	if v == nil {
 		return ""
 	}
+	if v.LastStop != nil && strings.TrimSpace(v.LastStop.Error) != "" {
+		return redactFailureSummary(v.LastStop.Error)
+	}
 	for i := len(v.Messages) - 1; i >= 0; i-- {
 		if msg := v.Messages[i]; msg != nil && strings.TrimSpace(msg.Failed) != "" {
 			return redactFailureSummary(msg.Failed)
 		}
-	}
-	if v.LastStop != nil && strings.TrimSpace(v.LastStop.Error) != "" {
-		return redactFailureSummary(v.LastStop.Error)
 	}
 	return ""
 }

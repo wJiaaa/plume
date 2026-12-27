@@ -435,3 +435,34 @@ func TestBotsGroupMemberTextRepeatStallEndsWithoutWaitingLive(t *testing.T) {
 	t.Logf("BOTS_LIVE_METRICS member_status=%s member_reason=%s group_active=%v sent_segs=%d kept_text=%q",
 		finalCatMsg.Status, finalCatMsg.Reason, finalActive, gotSegs, finalCatMsg.Text)
 }
+
+func TestLastSessionFailureMessagePrefersCurrentTurnStopOverOlderFailedMessage(t *testing.T) {
+	h := newHarness(t)
+	h.tester.SetLocale("zh-Hans")
+
+	const sid = "s-old-failed-then-stalled"
+	v := &state.SessionView{
+		Id: sid,
+		Messages: []*state.ChatMessage{
+			{Id: 1, Mine: true, Text: "第一轮提问", Done: true},
+			{Id: 2, Mine: false, Failed: "旧轮次上游 502 错误", Done: true},
+			{Id: 3, Mine: true, Text: "第二轮提问", Done: true},
+			{Id: 4, Mine: false, Text: "好。\n执行。\n写。", Done: true},
+		},
+		LastStop: &session.TurnStop{
+			Reason: session.StopReasonStalled,
+			Error:  locales.LoopTextRepeated(),
+		},
+	}
+	h.app.AttachSessionView(sid, v)
+
+	if got := h.app.lastSessionFailureMessage(sid); got != locales.LoopTextRepeated() {
+		t.Fatalf("本轮复读停下应回报复读提示而非旧轮次错误：got=%q want=%q", got, locales.LoopTextRepeated())
+	}
+
+	// 若本轮 LastStop 无错误信息，仍应回退查找带 Failed 的历史消息。
+	v.LastStop = nil
+	if got := h.app.lastSessionFailureMessage(sid); got != "旧轮次上游 502 错误" {
+		t.Fatalf("LastStop 为空时应回退到最近 Failed 消息：got=%q", got)
+	}
+}

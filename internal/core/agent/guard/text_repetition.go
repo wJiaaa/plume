@@ -2,6 +2,7 @@
 package guard
 
 import (
+	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -18,6 +19,10 @@ const (
 	// TextRepeatRuleATailRefWindow 规则甲定位复读起点时用于提取复读词表的尾部段数（窗口后半 200 段），
 	// 用于将混入滑窗前端的正常短句、短代码或短清单排除在复读起点之外。
 	TextRepeatRuleATailRefWindow = TextRepeatSegmentWindow / 2
+	// ruleAStartProbeLen 与 ruleAStartProbeMinHits 构成规则甲起点正向探测窗：
+	// 允许复读中偶发夹杂孤立短语而不把起点拖后，同时避免正常前缀中偶合单句被误认为起点。
+	ruleAStartProbeLen     = 20
+	ruleAStartProbeMinHits = 18
 
 	// TextRepeatCycleWindow 规则乙结尾检测窗口字符数：4096 字符远超常规表格或分隔线长度，可避免误杀正常重复排版。
 	TextRepeatCycleWindow = 4096
@@ -115,7 +120,8 @@ func (d *TextRepeatDetector) Hit() (TextRepeatHit, bool) {
 	return d.hit, true
 }
 
-// Truncate 按命中策略截断完整正文，保留复读前内容及复读前 3 段（规则乙保留 1 个完整片段）。
+// Truncate 按命中策略截断完整正文，保留复读前内容及复读前 3 段（规则乙保留 1 个完整片段），
+// 若截断点落在未闭合代码围栏内则补齐闭合围栏，防止后续提示被渲染进代码块。
 func (d *TextRepeatDetector) Truncate(fullText string) string {
 	if d == nil || !d.hitOK {
 		return fullText
@@ -124,10 +130,68 @@ func (d *TextRepeatDetector) Truncate(fullText string) string {
 	if end < 0 {
 		return ""
 	}
-	if end >= len(fullText) {
-		return fullText
+	if end < len(fullText) {
+		fullText = fullText[:end]
 	}
-	return fullText[:end]
+	return closeUnclosedCodeFence(fullText)
+}
+
+func closeUnclosedCodeFence(text string) string {
+	var openChar byte
+	openLen := 0
+	for rest := text; ; {
+		nl := strings.IndexByte(rest, '\n')
+		var line string
+		if nl >= 0 {
+			line = rest[:nl]
+			rest = rest[nl+1:]
+		} else {
+			line = rest
+		}
+		line = strings.TrimSuffix(line, "\r")
+		if ch, n, trailing, ok := parseCodeFenceLine(line); ok {
+			if openChar == 0 {
+				// 反引号围栏的 info string 不能含反引号，避免把行内代码块误判为围栏起始。
+				if ch != '`' || !strings.ContainsRune(trailing, '`') {
+					openChar = ch
+					openLen = n
+				}
+			} else if ch == openChar && n >= openLen && strings.TrimSpace(trailing) == "" {
+				openChar = 0
+				openLen = 0
+			}
+		}
+		if nl < 0 {
+			break
+		}
+	}
+	if openChar == 0 {
+		return text
+	}
+	closing := strings.Repeat(string(openChar), openLen)
+	if text == "" || strings.HasSuffix(text, "\n") {
+		return text + closing
+	}
+	return text + "\n" + closing
+}
+
+func parseCodeFenceLine(line string) (ch byte, length int, trailing string, ok bool) {
+	i := 0
+	for i < len(line) && i < 3 && line[i] == ' ' {
+		i++
+	}
+	if i >= len(line) || (line[i] != '`' && line[i] != '~') {
+		return 0, 0, "", false
+	}
+	ch = line[i]
+	j := i
+	for j < len(line) && line[j] == ch {
+		j++
+	}
+	if j-i < 3 {
+		return 0, 0, "", false
+	}
+	return ch, j - i, line[j:], true
 }
 
 // Feed 喂入一段增量正文；若触发复读检测，返回命中定位与 true，后续继续喂入将幂等返回同一结果。
@@ -322,11 +386,24 @@ func (d *TextRepeatDetector) recordRuleAHit() {
 		seg := d.segRing[(d.segHead+offset)%TextRepeatSegmentWindow]
 		tailVocab[seg.text] = struct{}{}
 	}
-	startOffset := 0
-	for offset := tailStart - 1; offset >= 0; offset-- {
+	var inTail [TextRepeatSegmentWindow]bool
+	var prefixInTail [TextRepeatSegmentWindow + 1]int
+	for offset := 0; offset < TextRepeatSegmentWindow; offset++ {
 		seg := d.segRing[(d.segHead+offset)%TextRepeatSegmentWindow]
-		if _, ok := tailVocab[seg.text]; !ok {
-			startOffset = offset + 1
+		_, ok := tailVocab[seg.text]
+		inTail[offset] = ok
+		prefixInTail[offset+1] = prefixInTail[offset]
+		if ok {
+			prefixInTail[offset+1]++
+		}
+	}
+	startOffset := tailStart
+	for offset := 0; offset <= tailStart; offset++ {
+		if !inTail[offset] {
+			continue
+		}
+		if prefixInTail[offset+ruleAStartProbeLen]-prefixInTail[offset] >= ruleAStartProbeMinHits {
+			startOffset = offset
 			break
 		}
 	}

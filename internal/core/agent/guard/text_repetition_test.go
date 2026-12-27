@@ -432,3 +432,130 @@ func TestTextRepeatDetectorShortPrefixesPreserved(t *testing.T) {
 		})
 	}
 }
+
+func TestTextRepeatDetectorRuleARareNoiseAndUnclosedCodeFence(t *testing.T) {
+	t.Run("rare_noise_at_60_and_150_keeps_first_repeat_start", func(t *testing.T) {
+		phrases := []string{
+			"好。",
+			"执行。",
+			"写。",
+			"调用。",
+			"现在。",
+			"并行。",
+			"三个。",
+			"开始写三个文件改动。",
+		}
+		rng := rand.New(rand.NewSource(42))
+		var segs []string
+		var full strings.Builder
+		for i := 1; i <= 450; i++ {
+			var seg string
+			switch i {
+			case 60:
+				seg = "偶发插句甲。"
+			case 150:
+				seg = "偶发插句乙。"
+			default:
+				seg = phrases[rng.Intn(len(phrases))]
+			}
+			segs = append(segs, seg)
+			full.WriteString(seg)
+			full.WriteByte('\n')
+		}
+		input := full.String()
+		wantTruncated := segs[0] + "\n" + segs[1] + "\n" + segs[2]
+
+		run := func(chunkSize int) (TextRepeatHit, string) {
+			d := NewTextRepeatDetector()
+			if chunkSize <= 0 {
+				hit, ok := d.Feed(input)
+				if !ok {
+					t.Fatal("整块喂入未命中复读")
+				}
+				return hit, d.Truncate(input)
+			}
+			for off := 0; off < len(input); off += chunkSize {
+				end := min(off+chunkSize, len(input))
+				if hit, ok := d.Feed(input[off:end]); ok {
+					return hit, d.Truncate(input)
+				}
+			}
+			t.Fatalf("按 %d 字节喂入未命中复读", chunkSize)
+			return TextRepeatHit{}, ""
+		}
+
+		wholeHit, wholeTrunc := run(0)
+		if wholeHit.Rule != TextRepeatRuleSegments {
+			t.Fatalf("预期命中规则甲，实际 %s", wholeHit.Rule)
+		}
+		if wholeHit.StartByte != 0 {
+			t.Fatalf("第 60/150 段夹少见短语时起点仍应在第 1 段复读(0)，实际 StartByte=%d", wholeHit.StartByte)
+		}
+		if wholeTrunc != wantTruncated {
+			t.Fatalf("截短正文应只留前 3 段复读：\ngot =%q\nwant=%q", wholeTrunc, wantTruncated)
+		}
+		for _, sz := range []int{1, 7} {
+			hit, trunc := run(sz)
+			if hit != wholeHit || trunc != wholeTrunc {
+				t.Fatalf("按 %d 字节喂入与整块不一致：got=(%+v,%q) want=(%+v,%q)", sz, hit, trunc, wholeHit, wholeTrunc)
+			}
+		}
+	})
+
+	t.Run("unclosed_code_fence_closed_and_closed_or_plain_unchanged", func(t *testing.T) {
+		cmds := []string{"echo ok", "ls -la", "pwd", "whoami", "date", "id"}
+		rng := rand.New(rand.NewSource(11))
+		prefix := "先用命令核对环境状态：\n```bash\n"
+		var b strings.Builder
+		b.WriteString(prefix)
+		var firstThree []string
+		for i := 0; i < 450; i++ {
+			cmd := cmds[rng.Intn(len(cmds))]
+			if i < 3 {
+				firstThree = append(firstThree, cmd)
+			}
+			b.WriteString(cmd)
+			b.WriteByte('\n')
+		}
+		d := NewTextRepeatDetector()
+		hit, ok := d.Feed(b.String())
+		if !ok || hit.Rule != TextRepeatRuleSegments {
+			t.Fatalf("代码围栏内短命令复读应命中规则甲，got=(%+v, %v)", hit, ok)
+		}
+		got := d.Truncate(b.String())
+		if !strings.HasSuffix(got, "\n```") && !strings.HasSuffix(got, "```") {
+			t.Fatalf("未闭合代码围栏截短后应补齐 ```，got=%q", got)
+		}
+		if strings.Count(got, "```") != 2 {
+			t.Fatalf("截短后围栏应成对出现 2 次，got count=%d text=%q", strings.Count(got, "```"), got)
+		}
+		want := prefix + firstThree[0] + "\n" + firstThree[1] + "\n" + firstThree[2] + "\n```"
+		if got != want {
+			t.Fatalf("带未闭合代码围栏的截短正文不符：\ngot =%q\nwant=%q", got, want)
+		}
+
+		// 已闭合围栏之后进入复读：截短结果不应额外追加多余的 ```。
+		closedPrefix := "已完成的脚本示例：\n```bash\necho done\n```\n"
+		var bClosed strings.Builder
+		bClosed.WriteString(closedPrefix)
+		rng2 := rand.New(rand.NewSource(13))
+		var closedFirstThree []string
+		for i := 0; i < 450; i++ {
+			cmd := cmds[rng2.Intn(len(cmds))]
+			if i < 3 {
+				closedFirstThree = append(closedFirstThree, cmd)
+			}
+			bClosed.WriteString(cmd)
+			bClosed.WriteByte('\n')
+		}
+		dClosed := NewTextRepeatDetector()
+		if _, ok := dClosed.Feed(bClosed.String()); !ok {
+			t.Fatal("已闭合围栏后的复读应命中")
+		}
+		gotClosed := dClosed.Truncate(bClosed.String())
+		wantClosed := closedPrefix + closedFirstThree[0] + "\n" + closedFirstThree[1] + "\n" + closedFirstThree[2] + "\n"
+		if gotClosed != wantClosed {
+			t.Fatalf("已闭合围栏截短后不应改动围栏：\ngot =%q\nwant=%q", gotClosed, wantClosed)
+		}
+	})
+}
