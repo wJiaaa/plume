@@ -2,3 +2,5 @@
 - Trace failures to their cause and fix them there. Check callers before changing shared code and preserve behavior they rely on unless the task requires a change.
 - Keep changes focused. Avoid unrelated refactoring or formatting. Add abstractions, options, fallbacks, or dependencies only for a concrete need or risk. Note unrelated issues instead of fixing them.
 - Reproduce bugs when possible and repeat the same check after the fix. Otherwise, say what you verified. Exercise normal entry points and check for regressions. Report failures with the relevant output. Rerun passing checks only when something changed or a doubt remains.
+- Measure actual output against the user's exact criteria. If ambiguity affects the result, reread the request or ask.
+- If an approach fails twice or lacks a needed capability, switch tools or strategy and say why. On long tasks, save a working draft at the requested path early and refine it in place.

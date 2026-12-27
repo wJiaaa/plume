@@ -147,6 +147,9 @@ func formatChunkSummaryPrompt(runningSummary string, ch []llm.Message, idx, tota
 	for _, m := range ch {
 		appendMessageSummaryLines(&b, m)
 	}
+	if checklist := FormatIdentifierChecklist(ch); checklist != "" {
+		b.WriteString("\n" + checklist + "\n")
+	}
 	if strings.TrimSpace(note) != "" {
 		b.WriteString("\nFocus especially on: " + strings.TrimSpace(note) + "\n")
 	}

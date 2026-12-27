@@ -440,18 +440,22 @@ func renderThinIndexSection(refs []ThinIndexEntryRef, maxBytes int) string {
 	var b strings.Builder
 	b.WriteString("<memory mode=\"thin-index\">\n")
 	b.WriteString("Long-term memory is indexed below. Read full entries on demand via read/resources on `memory://user`, `memory://project`, `memory://role`, or `memory://<scope>/<id>[:start-end]`.\n\n")
-	omitted := 0
+	const notice = "\n(%d additional entries omitted above and available via `memory://`. This index is partial — do not assume a user preference, constraint, or past decision is absent; search or read `memory://` before guessing.)\n"
+	const end = "</memory>"
+	// 仅在完整索引超预算时回退到能容纳召回提示的最后一条，避免预留提示反而挤掉完整索引。
+	reserve := len(fmt.Sprintf(notice, len(refs))) + len(end)
+	cutoff := b.Len()
+	omitted := len(refs)
 	for i, r := range refs {
-		line := fmt.Sprintf("- `%s` (%s, %s): %s\n", r.URI, r.Kind, r.Ownership.String(), r.Preview)
-		if maxBytes > 0 && b.Len()+len(line)+64 > maxBytes {
-			omitted = len(refs) - i
-			break
+		fmt.Fprintf(&b, "- `%s` (%s, %s): %s\n", r.URI, r.Kind, r.Ownership.String(), r.Preview)
+		if maxBytes > 0 && b.Len()+len(end) > maxBytes {
+			return b.String()[:cutoff] + fmt.Sprintf(notice, omitted) + end
 		}
-		b.WriteString(line)
+		if b.Len()+reserve <= maxBytes {
+			cutoff = b.Len()
+			omitted = len(refs) - i - 1
+		}
 	}
-	if omitted > 0 {
-		fmt.Fprintf(&b, "\n(%d additional entries available via `memory://`)\n", omitted)
-	}
-	b.WriteString("</memory>")
-	return strings.TrimSpace(b.String())
+	b.WriteString(end)
+	return b.String()
 }
