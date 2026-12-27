@@ -52,6 +52,10 @@ func buildDraftFooterBar(
 
 	ui.Row().Key(key+"-ft-draft").Style(
 		s.Width(s.Fill), s.Align(s.Center), s.Gap(8),
+		s.BorderWidth(1, 0, 0, 0),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.065, 0.075, cur.DarkMix)))
+		}),
 		s.Dynamic(func() s.Attr {
 			if compactMemo.Get() {
 				return s.Padding(8, 12)
@@ -89,10 +93,10 @@ func buildDraftFooterBar(
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
 				Key:        key + "-ft-keep",
 				Label:      keepLabelFn,
-				Tone:       primitive.ToneCard,
+				Tone:       primitive.ToneBare,
 				Radius:     primitive.RadiusSM,
 				Height:     planDraftFooterBtnHeight,
-				Padding:    s.Padding(0, 12),
+				Padding:    s.Padding(0, 11),
 				Gap:        5,
 				Justify:    s.Center,
 				ShrinkZero: true,
@@ -101,20 +105,20 @@ func buildDraftFooterBar(
 				ExtraStyle: []s.Attr{
 					s.Dynamic(func() s.Attr {
 						cur := pal.Get()
-						secBg := cur.CardHover.MixOklab(cur.Elevated, theme.Lerp(0.35, 0.55, cur.DarkMix))
+						secBg := cur.Ink.Alpha(theme.Lerp(0.035, 0.06, cur.DarkMix))
+						secBorder := cur.Ink.Alpha(theme.Lerp(0.11, 0.12, cur.DarkMix))
 						if reviewingMemo.Get() {
 							return s.Of(
-								s.Background(secBg), s.BorderWidth(1), s.BorderColor(cur.LineSoft), s.TextColor(cur.Ink),
+								s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(cur.LineSoft), s.TextColor(cur.InkFaint),
 								s.Opacity(0.55),
 							)
 						}
-						secHover := cur.Elevated.MixOklab(cur.Ink, theme.Lerp(0.05, 0.08, cur.DarkMix))
-						secPress := cur.Elevated.MixOklab(cur.Ink, theme.Lerp(0.09, 0.14, cur.DarkMix))
 						return s.Of(
-							s.Background(secBg), s.BorderWidth(1), s.BorderColor(cur.LineSoft), s.TextColor(cur.Ink),
+							s.Background(secBg), s.BorderWidth(1), s.BorderColor(secBorder), s.TextColor(cur.Ink),
 							s.Opacity(1),
-							s.Hover(s.Background(secHover), s.BorderColor(cur.Line)),
-							s.Pressed(s.Background(secPress)),
+							s.Hover(s.Background(cur.Ink.Alpha(theme.Lerp(0.07, 0.11, cur.DarkMix))), s.BorderColor(cur.LineFloat)),
+							s.Pressed(s.Background(cur.Ink.Alpha(theme.Lerp(0.11, 0.16, cur.DarkMix)))),
+							theme.HoverAttr(cur.Animating),
 						)
 					}),
 				},
@@ -132,7 +136,7 @@ func buildDraftFooterBar(
 				Children: func(_ primitive.InteractiveState) {
 					ui.Icon(icons.Sparkles).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 					ui.Text(keepLabelFn).Style(
-						s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
+						s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
 					)
 				},
 			})
@@ -143,7 +147,7 @@ func buildDraftFooterBar(
 				Tone:       primitive.TonePrimary,
 				Radius:     primitive.RadiusSM,
 				Height:     planDraftFooterBtnHeight,
-				Padding:    s.Padding(0, 13),
+				Padding:    s.Padding(0, 12),
 				Gap:        5,
 				Justify:    s.Center,
 				ShrinkZero: true,
@@ -153,12 +157,13 @@ func buildDraftFooterBar(
 					s.Dynamic(func() s.Attr {
 						cur := pal.Get()
 						if !canApproveMemo.Get() {
-							return s.Of(s.Background(cur.Ink), s.TextColor(cur.Float), s.Opacity(0.42))
+							return s.Of(s.Background(cur.Ink), s.TextColor(cur.Shell), s.Opacity(0.42))
 						}
 						return s.Of(
-							s.Background(cur.Ink), s.TextColor(cur.Float), s.Opacity(1),
+							s.Background(cur.Ink), s.TextColor(cur.Shell), s.Opacity(1),
 							s.Hover(s.Background(cur.Ink.Alpha(0.86))),
 							s.Pressed(s.Background(cur.Ink.Alpha(0.76))),
+							theme.HoverAttr(cur.Animating),
 						)
 					}),
 				},
@@ -174,9 +179,9 @@ func buildDraftFooterBar(
 					}
 				},
 				Children: func(_ primitive.InteractiveState) {
-					ui.Icon(icons.Check).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Float })))
+					ui.Icon(icons.Check).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.Background))
 					labels.text(func(l Labels) string { return l.ApprovePlan }).Style(
-						s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
+						s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
 					)
 				},
 			})

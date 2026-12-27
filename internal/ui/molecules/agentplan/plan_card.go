@@ -30,6 +30,21 @@ func indexedStepsEqual(a, b []indexedStep) bool {
 	return slices.EqualFunc(a, b, func(x, y indexedStep) bool { return x.Equal(y) })
 }
 
+// cardSurfaceColor 返回计划卡表面底色：浮动态保持 Float，内联停靠态对齐细线轻阶净面语言（浅色净白、深色温和抬升一阶）。
+func cardSurfaceColor(cur theme.Palette, floating bool) s.Color {
+	if floating {
+		return cur.Float
+	}
+	return cur.Shell.MixOklab(cur.Ink, theme.Lerp(0, 0.036, cur.DarkMix))
+}
+
+func cardBorderColor(cur theme.Palette, floating bool) s.Color {
+	if floating {
+		return cur.LineFloat
+	}
+	return cur.Ink.Alpha(theme.Lerp(0.11, 0.11, cur.DarkMix))
+}
+
 // Card 渲染对齐 Arc Agent Plan 全生命周期规范的通用 L2 计划卡片（常驻挂载、同实例原地无缝变形，零整卡销毁重建）。
 func Card(opts Options) ui.Element {
 	pal := theme.Reader()
@@ -87,14 +102,9 @@ func Card(opts Options) ui.Element {
 	cardAttrs := []s.Attr{
 		s.Width(s.Fill),
 		s.Radius(func() float32 { return pal.Get().RCard }),
-		s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Float })),
+		s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cardSurfaceColor(cur, opts.Floating) })),
 		s.BorderWidth(1), s.Overflow(s.Clip),
-		s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
-			if opts.Floating {
-				return cur.LineFloat
-			}
-			return cur.LineSoft
-		})),
+		s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cardBorderColor(cur, opts.Floating) })),
 	}
 	if opts.Floating {
 		cardAttrs = append(cardAttrs, theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return theme.PopoverShadowAttr(cur.DarkMix) }))
@@ -161,7 +171,7 @@ func Card(opts Options) ui.Element {
 	})
 
 	shellBgFn := func(cur theme.Palette) s.Color { return cur.Shell }
-	floatBgFn := func(cur theme.Palette) s.Color { return cur.Float }
+	cardBgFn := func(cur theme.Palette) s.Color { return cardSurfaceColor(cur, opts.Floating) }
 	root := ui.Column().Key(key+"-root").Style(s.Width(s.Fill), s.Shrink(0))
 	root.Children(func() {
 		// #010-B：计划全部完成（StatusCompleted）后平滑收拢退场消失为 0 高度，不再常驻。
@@ -186,7 +196,7 @@ func Card(opts Options) ui.Element {
 
 				// 整张计划卡主体支持一键收起/展开（临界阻尼弹簧过渡，零 CPU ClipMask）；
 				// 展开态仍保持清爽单行步骤列表，不叠加行内二级抽屉。
-				springCollapse(key+"-body-collapse", pal, openSig.Get, readReduced, floatBgFn, func() {
+				springCollapse(key+"-body-collapse", pal, openSig.Get, readReduced, cardBgFn, func() {
 					maxHAttr := func() s.Attr {
 						if mh := snapMemo.Get().ListMaxHeight; mh > 0 {
 							return s.MaxHeight(mh)
@@ -271,11 +281,12 @@ func buildPlanHeader(
 	)
 	head.OnHover(headHovered.Set)
 	head.Children(func() {
-		// 左侧：可点击折叠/展开热区（16×16 品牌微标 + 标题 + 副标题，显式 Justify(Start) 保证展开/变形零亚像素位移）。
+		// 左侧：可点击折叠/展开热区（16×16 品牌微标 + 标题 + 副标题），施加克制外扩内边距让悬停底不紧切字边。
 		primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key:     key + "-hd-toggle",
 			Tone:    primitive.ToneGhost,
 			Radius:  primitive.RadiusSM,
+			Padding: s.Padding(3, 6),
 			Justify: s.Start,
 			Label: func() string {
 				return labels.read().ToggleLabel(snapMemo.Get(), openSig.Get())
@@ -284,6 +295,7 @@ func buildPlanHeader(
 			ExtraStyle: []s.Attr{
 				s.Grow(1),
 				s.MinWidth(0),
+				s.Margin(-3, -6),
 				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 					return s.Of(
 						s.Hover(s.Background(cur.CardHover.Alpha(0.55))),

@@ -1,4 +1,4 @@
-// chat_tools_approval_card.go 渲染两段式工具审批卡外壳、微亮头带、命令/Diff 正文与 600ms 弹出防误触键盘门控。
+// chat_tools_approval_card.go 渲染细线轻阶工具审批卡外壳、语义顶栏、内凹命令/Diff 预览槽与 600ms 防误触键盘门控。
 package tools
 
 import (
@@ -106,7 +106,7 @@ func (a *view) buildApprovalCard(
 	})
 
 	card.Children(func() {
-		a.buildApprovalCardHeader(cp, req, readSrc, readExtra, expiryReader, metaStyle, isNarrow, pal)
+		a.buildApprovalCardHeader(cp, pa, readSrc, readExtra, expiryReader, metaStyle, isNarrow, pal)
 		a.buildApprovalCardBody(
 			cp, pa, sid, pal, isNarrow, showKeysMemo,
 			feedbackOpen, feedbackText, feedbackFocused, feedbackFocusTarget, splitMenuOpen,
@@ -122,7 +122,7 @@ func (a *view) buildApprovalCard(
 
 func (a *view) buildApprovalCardHeader(
 	cp *state.ChatPane,
-	req agent.ApprovalRequest,
+	pa *state.PendingApproval,
 	readSrc func() string,
 	readExtra func() int,
 	expiryReader ui.Reader[string],
@@ -130,22 +130,31 @@ func (a *view) buildApprovalCardHeader(
 	isNarrow ui.Reader[bool],
 	pal ui.Reader[theme.Palette],
 ) {
+	req := pa.Req
+	protected := a.isProtectedRequestCard(pa)
+	leadIcon := ToolSemanticIcon(req.ToolName)
+	if protected {
+		leadIcon = icons.ShieldAlert
+	} else if pa.DiffDoc != nil {
+		leadIcon = icons.FileCode
+	}
+	iconColor := palIcon(pal)
+	if protected {
+		iconColor = theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })
+	}
 	ui.Row().Key(paneScopedKey(cp, "approval-head-"+req.ID)).Style(
 		s.Width(s.Fill),
 		s.NoShrink(true),
 		s.Gap(8),
 		s.Align(s.Center),
-		s.BorderWidth(0, 0, 1, 0),
 		s.Dynamic(func() s.Attr {
 			if isNarrow.Get() {
-				return s.Padding(10, 12)
+				return s.Padding(10, 12, 9, 12)
 			}
-			return s.Padding(11, 16)
-		}),
-		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Background(inlineHeaderTint(cur)), s.BorderColor(cur.LineSoft))
+			return s.Padding(12, 16, 10, 16)
 		}),
 	).Children(func() {
+		ui.Icon(leadIcon).Style(s.Width(14), s.Height(14), s.TextColor(iconColor), s.NoShrink(true))
 		ui.Text(req.Title).Style(
 			s.FontSize(theme.FontTitle),
 			s.FontWeight(theme.WeightMedium),
@@ -158,6 +167,12 @@ func (a *view) buildApprovalCardHeader(
 		buildApprovalSourceBadge(paneScopedKey(cp, "approval-src-"+req.ID), readSrc)
 		renderExpiryMetaText(expiryReader, metaStyle)
 		a.renderQueuedMoreMeta(paneScopedKey(cp, "approval-more-"+req.ID), readExtra, pal)
+	})
+	renderInlineHairlineDivider(pal, func() float32 {
+		if isNarrow.Get() {
+			return 12
+		}
+		return 16
 	})
 }
 
@@ -286,9 +301,9 @@ func (a *view) buildApprovalCardDetailContent(cp *state.ChatPane, pa *state.Pend
 			s.Width(s.Fill), s.Overflow(s.Clip), s.BorderWidth(1),
 			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 				return s.Of(
-					s.Radius(cur.RBtn),
-					s.BorderColor(cur.LineSoft),
-					s.Background(chatmd.PlumeEditorTheme(a.app, cur, cur.Shell).Background),
+					s.Radius(cur.RSM),
+					s.BorderColor(inlineWellBorder(cur)),
+					s.Background(chatmd.PlumeEditorTheme(a.app, cur, inlineWellSurface(cur)).Background),
 				)
 			}),
 		).Children(func() {
@@ -330,8 +345,8 @@ func (a *view) buildApprovalCardDetailContent(cp *state.ChatPane, pa *state.Pend
 					s.BorderWidth(1, 0, 0, 0),
 					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 						return s.Of(
-							s.BorderColor(cur.LineSoft),
-							s.Background(inlineHeaderTint(cur)),
+							s.BorderColor(inlineHairline(cur)),
+							s.Background(s.Transparent),
 							s.Hover(s.Background(cur.CardHover)),
 							theme.HoverAttr(cur.Animating),
 						)
@@ -365,7 +380,7 @@ func (a *view) buildApprovalCardDetailContent(cp *state.ChatPane, pa *state.Pend
 	ui.Box().Key(paneScopedKey(cp, "approval-detail-"+req.ID)).Style(
 		s.Width(s.Fill), s.MinWidth(0), s.Overflow(s.Clip), s.Padding(9, 12), s.BorderWidth(1),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RBtn), s.Background(cur.CodeBg), s.BorderColor(cur.LineSoft))
+			return s.Of(s.Radius(cur.RSM), s.Background(inlineWellSurface(cur)), s.BorderColor(inlineWellBorder(cur)))
 		}),
 	).Children(func() {
 		ui.Text(strings.TrimSpace(req.Detail)).Style(

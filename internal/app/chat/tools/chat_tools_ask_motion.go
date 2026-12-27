@@ -134,7 +134,7 @@ func renderAskKeycap(
 			isDown := pressed != nil && pressed.Get() && (reducedFn == nil || !reducedFn())
 			bg := cur.Ink.Alpha(theme.Lerp(0.05, 0.08, cur.DarkMix))
 			if sel {
-				bg = cur.Ink.Alpha(theme.Lerp(0.11, 0.16, cur.DarkMix))
+				bg = cur.Ink
 			}
 			if isDown {
 				bg = cur.Ink.Alpha(theme.Lerp(0.32, 0.38, cur.DarkMix))
@@ -162,7 +162,7 @@ func renderAskKeycap(
 			s.TextColor(func() s.Color {
 				cur := pal.Get()
 				if selected.Get() {
-					return cur.Ink
+					return cur.Shell
 				}
 				return cur.InkMuted
 			}),
@@ -225,13 +225,13 @@ func askChoiceAttr(p theme.Palette, selected, reduced bool) s.Attr {
 	d := p.DarkMix
 	if selected {
 		return s.Of(
-			s.Radius(p.RBtn),
+			s.Radius(p.RSM),
 			theme.HoverAttr(p.Animating || reduced),
 			s.Background(p.Ink.Alpha(theme.Lerp(0.06, 0.11, d))),
 		)
 	}
 	return s.Of(
-		s.Radius(p.RBtn),
+		s.Radius(p.RSM),
 		theme.HoverAttr(p.Animating || reduced),
 		s.Background(s.Transparent),
 		s.Hover(s.Background(p.Ink.Alpha(theme.Lerp(0.04, 0.07, d)))),

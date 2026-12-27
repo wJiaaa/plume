@@ -365,7 +365,7 @@ func (a *view) buildAskOptionRow(
 		Key:      paneScopedKey(cp, fmt.Sprintf("ask-opt-%s-%d-%d", reqID, stepIdx, optIdx)),
 		Label:    func() string { return o.Label },
 		Tone:     primitive.ToneBare,
-		Radius:   primitive.RadiusBtn,
+		Radius:   primitive.RadiusSM,
 		Padding:  s.Padding(7, 10),
 		Selected: pickedMemo.Get,
 		ExtraStyle: []s.Attr{
@@ -557,7 +557,10 @@ func (a *view) buildAskFooter(
 	})
 	isLastStep := stepIdx == len(st.steps)-1
 
-	ui.Row().Style(s.Width(s.Fill), s.Padding(2, 12, 10, 14), s.Gap(8), s.Align(s.Center)).Children(func() {
+	renderInlineHairlineDivider(pal, func() float32 { return 14 })
+	ui.Row().Style(
+		s.Width(s.Fill), s.Padding(9, 14), s.Gap(8), s.Align(s.Center),
+	).Children(func() {
 		if !instantSkipOnly {
 			statusText := func() string {
 				m := readMsgs()
@@ -584,29 +587,25 @@ func (a *view) buildAskFooter(
 			ui.Spacer()
 		}
 		if st.isWizard() && stepIdx > 0 {
-			action.Button(action.ButtonSpec{
-				Key:        paneScopedKey(cp, fmt.Sprintf("ask-prev-%s-%d", reqID, stepIdx)),
-				Label:      func() string { return readMsgs().AskUserPrevButton() },
-				Tone:       action.ToneGhost,
-				Size:       action.SizeMD,
-				FontWeight: theme.WeightMedium,
-				Disabled:   func() bool { return pa.Answering },
-				OnClick:    func() { st.goToStep(stepIdx - 1) },
+			buildRequestCardButton(pal, requestBtnSpec{
+				Key:      paneScopedKey(cp, fmt.Sprintf("ask-prev-%s-%d", reqID, stepIdx)),
+				Label:    func() string { return readMsgs().AskUserPrevButton() },
+				Role:     reqBtnGhost,
+				Disabled: func() bool { return pa.Answering },
+				OnClick:  func() { st.goToStep(stepIdx - 1) },
 			})
 		}
 		if q.AllowSkip {
-			action.Button(action.ButtonSpec{
-				Key:        paneScopedKey(cp, fmt.Sprintf("ask-skip-%s-%d", reqID, stepIdx)),
-				Label:      func() string { return readMsgs().AskUserSkipButton() },
-				Tone:       action.ToneGhost,
-				Size:       action.SizeMD,
-				FontWeight: theme.WeightMedium,
-				Disabled:   func() bool { return pa.Answering },
-				OnClick:    skipAction,
+			buildRequestCardButton(pal, requestBtnSpec{
+				Key:      paneScopedKey(cp, fmt.Sprintf("ask-skip-%s-%d", reqID, stepIdx)),
+				Label:    func() string { return readMsgs().AskUserSkipButton() },
+				Role:     reqBtnGhost,
+				Disabled: func() bool { return pa.Answering },
+				OnClick:  skipAction,
 			})
 		}
 		if !instantSkipOnly {
-			action.Button(action.ButtonSpec{
+			buildRequestCardButton(pal, requestBtnSpec{
 				Key: paneScopedKey(cp, fmt.Sprintf("ask-submit-%s-%d", reqID, stepIdx)),
 				Label: func() string {
 					m := readMsgs()
@@ -621,11 +620,9 @@ func (a *view) buildAskFooter(
 					}
 					return m.AskUserSubmitButton()
 				},
-				Tone:       action.TonePrimary,
-				Size:       action.SizeMD,
-				FontWeight: theme.WeightMedium,
-				Disabled:   func() bool { return pa.Answering || !canProceedMemo.Get() },
-				OnClick:    primaryAction,
+				Role:     reqBtnPrimary,
+				Disabled: func() bool { return pa.Answering || !canProceedMemo.Get() },
+				OnClick:  primaryAction,
 			})
 		}
 	})

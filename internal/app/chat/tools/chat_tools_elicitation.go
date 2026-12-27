@@ -18,6 +18,7 @@ import (
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -82,23 +83,30 @@ func (a *view) buildElicitationHeader(
 	c := ui.Current()
 	metaStyle := approvalCardMetaStyle(pal)
 	ui.Row().Key(paneScopedKey(cp, "elicit-head-"+reqID)).Style(
-		s.Width(s.Fill), s.NoShrink(true), s.Padding(11, 16), s.Gap(theme.Space8), s.Align(s.Center),
-		s.BorderWidth(0, 0, 1, 0),
-		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Background(inlineHeaderTint(cur)), s.BorderColor(cur.LineSoft))
-		}),
+		s.Width(s.Fill), s.NoShrink(true), s.Padding(12, 16, 10, 16), s.Gap(theme.Space8), s.Align(s.Center),
 	).Children(func() {
+		ui.Icon(icons.Plug).Style(s.Width(14), s.Height(14), s.TextColor(palIcon(pal)), s.NoShrink(true))
 		ui.Text(func() string { return locales.In(c.Locale()).ExtElicitCardTitle() }).Style(
 			s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium),
 			s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 		)
 		if serverName != "" {
-			ui.Text(func() string { return locales.In(c.Locale()).ExtElicitCardSource(serverName) }).Style(metaStyle)
+			ui.Box().Style(
+				s.Height(18), s.Padding(0, 6), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RXS), s.Background(cur.AccentDim))
+				}),
+			).Children(func() {
+				ui.Text(func() string { return locales.In(c.Locale()).ExtElicitCardSource(serverName) }).Style(
+					s.FontSize(11), s.FontWeight(theme.WeightMedium), s.TextColor(palAccent(pal)), s.SingleLine(true),
+				)
+			})
 		}
 		buildApprovalSourceBadge(paneScopedKey(cp, "elicit-src-"+reqID), readSrc)
 		renderExpiryMetaText(expiryReader, metaStyle)
 		a.renderQueuedMoreMeta(paneScopedKey(cp, "elicit-more-"+reqID), readExtra, pal)
 	})
+	renderInlineHairlineDivider(pal, nil)
 }
 
 func (a *view) buildElicitationBody(
@@ -174,28 +182,25 @@ func (a *view) buildElicitationBody(
 		scrollWrap.Style(s.MaxHeight(maxBodyLen))
 	}
 
+	renderInlineHairlineDivider(pal, nil)
 	ui.Row().Key(paneScopedKey(cp, "elicit-actions-"+reqID)).Style(
-		s.Width(s.Fill), s.NoShrink(true), s.Padding(2, 16, 14, 16), s.Gap(theme.Space8), s.Align(s.Center), s.Justify(s.End),
+		s.Width(s.Fill), s.NoShrink(true), s.Padding(10, 16), s.Gap(theme.Space8), s.Align(s.Center), s.Justify(s.End),
 	).Children(func() {
-		action.Button(action.ButtonSpec{
-			Key:        paneScopedKey(cp, "elicit-cancel-"+reqID),
-			Label:      func() string { return locales.In(c.Locale()).ExtElicitCancel() },
-			Tone:       action.ToneGhost,
-			Size:       action.SizeLG,
-			FontWeight: theme.WeightMedium,
-			Disabled:   submittingFn,
-			OnClick:    func() { settle(f.CancelAnswer()) },
+		buildRequestCardButton(pal, requestBtnSpec{
+			Key:      paneScopedKey(cp, "elicit-cancel-"+reqID),
+			Label:    func() string { return locales.In(c.Locale()).ExtElicitCancel() },
+			Role:     reqBtnGhost,
+			Disabled: submittingFn,
+			OnClick:  func() { settle(f.CancelAnswer()) },
 		})
-		action.Button(action.ButtonSpec{
-			Key:        paneScopedKey(cp, "elicit-decline-"+reqID),
-			Label:      func() string { return locales.In(c.Locale()).ExtElicitDecline() },
-			Tone:       action.ToneSoft,
-			Size:       action.SizeLG,
-			FontWeight: theme.WeightMedium,
-			Disabled:   submittingFn,
-			OnClick:    func() { settle(f.DeclineAnswer()) },
+		buildRequestCardButton(pal, requestBtnSpec{
+			Key:      paneScopedKey(cp, "elicit-decline-"+reqID),
+			Label:    func() string { return locales.In(c.Locale()).ExtElicitDecline() },
+			Role:     reqBtnSecondary,
+			Disabled: submittingFn,
+			OnClick:  func() { settle(f.DeclineAnswer()) },
 		})
-		action.Button(action.ButtonSpec{
+		buildRequestCardButton(pal, requestBtnSpec{
 			Key: paneScopedKey(cp, "elicit-accept-"+reqID),
 			Label: func() string {
 				m := locales.In(c.Locale())
@@ -204,10 +209,8 @@ func (a *view) buildElicitationBody(
 				}
 				return m.ExtElicitSubmit()
 			},
-			Tone:       action.TonePrimary,
-			Size:       action.SizeLG,
-			FontWeight: theme.WeightMedium,
-			Disabled:   submittingFn,
+			Role:     reqBtnPrimary,
+			Disabled: submittingFn,
 			OnClick: func() {
 				// 校验先在卡内完成：存在非法字段时保持卡片展开并红字内联报错，仅合法时才一次性结算队列项。
 				ans, ok := f.TryAccept()
@@ -338,12 +341,12 @@ func (a *view) buildElicitationTextInput(
 	ui.Row().Key(paneScopedKey(cp, "elicit-box-"+reqID+"-"+field.Name)).Style(
 		s.Width(s.Fill), s.Height(theme.HeightDefault), s.Padding(0, theme.Space8), s.Align(s.Center), s.BorderWidth(1),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			border := cur.Line
+			border := inlineWellBorder(cur)
 			if invalidFn() {
 				border = cur.Danger
 			}
 			return s.Of(
-				s.Background(cur.Input), s.BorderColor(border), s.Radius(cur.RBtn),
+				s.Background(inlineWellSurface(cur)), s.BorderColor(border), s.Radius(cur.RSM),
 				s.Hover(s.BorderColor(cur.InkFaint.Alpha(0.55))),
 				s.FocusWithin(s.BorderColor(cur.Accent.Alpha(0.55))),
 				theme.HoverAttr(cur.Animating),

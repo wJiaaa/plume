@@ -20,6 +20,7 @@ import (
 const (
 	// TodoFloatMinColumnWidth 对话列宽达到 772px（320+32+420）时旧待办卡片右上角悬浮，窄于此宽度回落至输入框上方。
 	TodoFloatMinColumnWidth float32 = 772
+	todoCardTranscriptMaxW  float32 = 512
 	todoCardTranscriptMaxH  float32 = 420
 	todoEnterOffsetY        float32 = 8
 )
@@ -356,11 +357,15 @@ func buildTodoSlot(
 		watchMount(func(bool) {})
 	}
 	ui.Show(mountedMemo, func() {
-		clip := ui.Box().Key(slotKey).Style(
+		clipAttrs := []s.Attr{
 			s.Width(s.Fill), s.Shrink(0),
 			ui.LiveOpacity(func() float32 { return todoExitOpacity(exitProg.Get()) }),
 			ui.LivePose(func() s.Transform { return s.Transform{Y: todoExitOffsetY(exitProg.Get())} }),
-		)
+		}
+		if isTranscriptSlot {
+			clipAttrs = append(clipAttrs, s.MaxWidth(todoCardTranscriptMaxW), s.AlignSelf(s.Start))
+		}
+		clip := ui.Box().Key(slotKey).Style(clipAttrs...)
 		var innerSize ui.Reader[ui.Size]
 		var lastInnerH float32
 		clip.Children(func() {

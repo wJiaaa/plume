@@ -217,40 +217,43 @@ func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView,
 		expandedSig.Set(next)
 	}
 
-	// 因为默认收起态为 38dp 单行紧凑条且展开后与同列代码/工具详情卡同属内联卡片族，
-	// 所以外框复用 primitive.Surface（SurfaceCard + RadiusBtn + BorderLine），避免 RCard 大圆角在矮条上造成左侧光学内缩。
-	primitive.Surface(primitive.SurfaceSpec{
-		Key:        "delivery-card-" + cacheKey,
-		Tone:       primitive.SurfaceCard,
-		Radius:     primitive.RadiusBtn,
-		Border:     primitive.BorderLine,
-		FillWidth:  true,
-		Clip:       true,
-		ExtraStyle: []s.Attr{s.NoShrink(true)},
-		Children: func() {
-			buildDeliveryHeader(ctx, sum, allCanUndo, undoableIDs, expandedSig, onToggle)
+	// 因为默认收起态为 36dp 单行紧凑条且展开后与同列代码/工具详情卡同属内联卡片族，
+	// 所以外框保持 RBtn(10px) 圆角避免左侧光学内缩，表面与描边对齐方案 A 细线轻阶卡片语言。
+	ui.Column().Key("delivery-card-"+cacheKey).Style(
+		s.Width(s.Fill),
+		s.NoShrink(true),
+		s.Overflow(s.Clip),
+		s.BorderWidth(1),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			bg := cur.Shell.MixOklab(cur.Ink, theme.Lerp(0, 0.036, cur.DarkMix))
+			border := cur.Ink.Alpha(theme.Lerp(0.11, 0.11, cur.DarkMix))
+			return s.Of(s.Radius(cur.RBtn), s.Background(bg), s.BorderColor(border))
+		}),
+	).Children(func() {
+		buildDeliveryHeader(ctx, sum, allCanUndo, undoableIDs, expandedSig, onToggle)
 
-			bodyShown = display.CollapseDynamic("delivery-body-"+cacheKey, expandedSig, ctx.readRed, func() {
-				// 分割线放在折叠列表顶缘，确保默认收起态呈现干净的单行摘要卡片且展开时随内容平滑露出。
-				ui.Column().Key("delivery-list-"+cacheKey).Style(
-					s.Width(s.Fill), s.Padding(theme.CardInset), s.BorderWidth(1, 0, 0, 0),
-					s.BorderColor(palLineSoft(pal)),
-				).Children(func() {
-					baseCount := min(len(sum.Files), deliveryDefaultRows)
-					for idx, item := range sum.Files[:baseCount] {
-						buildDeliveryFileRow(ctx, idx, item)
-					}
-					if len(sum.Files) > deliveryDefaultRows {
-						extraShown := display.CollapseDynamic("delivery-extra-"+cacheKey, showAllSig, ctx.readRed, func() {
-							for idx, item := range sum.Files[deliveryDefaultRows:] {
-								buildDeliveryFileRow(ctx, deliveryDefaultRows+idx, item)
-							}
-						})
-						buildDeliveryExpandFooter(ctx, showAllSig, len(sum.Files)-deliveryDefaultRows, extraShown)
-					}
-				})
+		bodyShown = display.CollapseDynamic("delivery-body-"+cacheKey, expandedSig, ctx.readRed, func() {
+			// 分割线放在折叠列表顶缘，确保默认收起态呈现干净的单行摘要卡片且展开时随内容平滑露出。
+			ui.Column().Key("delivery-list-"+cacheKey).Style(
+				s.Width(s.Fill), s.Padding(theme.CardInset), s.BorderWidth(1, 0, 0, 0),
+				s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
+					return cur.Ink.Alpha(theme.Lerp(0.065, 0.075, cur.DarkMix))
+				})),
+			).Children(func() {
+				baseCount := min(len(sum.Files), deliveryDefaultRows)
+				for idx, item := range sum.Files[:baseCount] {
+					buildDeliveryFileRow(ctx, idx, item)
+				}
+				if len(sum.Files) > deliveryDefaultRows {
+					extraShown := display.CollapseDynamic("delivery-extra-"+cacheKey, showAllSig, ctx.readRed, func() {
+						for idx, item := range sum.Files[deliveryDefaultRows:] {
+							buildDeliveryFileRow(ctx, deliveryDefaultRows+idx, item)
+						}
+					})
+					buildDeliveryExpandFooter(ctx, showAllSig, len(sum.Files)-deliveryDefaultRows, extraShown)
+				}
 			})
-		},
+		})
 	})
 
 	mountDeliveryRowContextMenu(ctx)
@@ -299,7 +302,7 @@ func buildDeliveryHeader(
 		toggle := primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key:        "delivery-toggle-" + ctx.cacheKey,
 			Label:      titleFn,
-			Tone:       primitive.ToneBare,
+			Tone:       primitive.ToneGhost,
 			Radius:     primitive.RadiusXS,
 			MinHeight:  theme.HeightCompact,
 			Padding:    s.Padding(0, theme.Space6),
@@ -309,7 +312,8 @@ func buildDeliveryHeader(
 			OnHover:    onHover,
 			OnClick:    onToggle,
 			Children: func(_ primitive.InteractiveState) {
-				ui.Row().Style(s.Align(s.Center), s.Gap(8), s.MinWidth(0), s.MaxWidth(s.Percent(100))).Children(func() {
+				ui.Row().Style(s.Align(s.Center), s.Gap(7), s.MinWidth(0), s.MaxWidth(s.Percent(100))).Children(func() {
+					ui.Icon(icons.Files).Style(s.Width(13), s.Height(13), s.Shrink(0), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.IconMuted })))
 					ui.Text(titleFn).Style(
 						s.FontSize(detailSize), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 						s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
@@ -374,15 +378,29 @@ type deliveryHeadBtnSpec struct {
 }
 
 // buildDeliveryHeadButton 渲染交付卡顶栏右侧紧凑操作钮（26px 高、与外框 RBtn 同心嵌套的 RXS 圆角），
-// 复用 ToneSubtle/ToneSecondary 确保在 SurfaceCard 明暗底色上均具备清晰层次。
+// 次操作钮采用微底细边，在明暗细线轻阶顶栏上均具备清晰层次。
 func buildDeliveryHeadButton(spec deliveryHeadBtnSpec) {
+	pal := theme.Reader()
 	tone := primitive.ToneSubtle
-	if spec.Soft {
-		tone = primitive.ToneSecondary
-	}
 	var extra []s.Attr
+	if spec.Soft {
+		tone = primitive.ToneBare
+		extra = append(extra, theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			bg := cur.Ink.Alpha(theme.Lerp(0.035, 0.065, cur.DarkMix))
+			border := cur.Ink.Alpha(theme.Lerp(0.11, 0.12, cur.DarkMix))
+			return s.Of(
+				s.Background(bg),
+				s.BorderWidth(1),
+				s.BorderColor(border),
+				s.TextColor(cur.Ink),
+				s.Hover(s.Background(cur.Ink.Alpha(theme.Lerp(0.07, 0.11, cur.DarkMix))), s.BorderColor(cur.LineFloat)),
+				s.Pressed(s.Background(cur.Ink.Alpha(theme.Lerp(0.11, 0.16, cur.DarkMix)))),
+				theme.HoverAttr(cur.Animating),
+			)
+		}))
+	}
 	if spec.Loading {
-		extra = []s.Attr{s.Opacity(0.6)}
+		extra = append(extra, s.Opacity(0.6))
 	}
 	boxSpec := primitive.ClickableBoxSpec{
 		Key:        spec.Key,
@@ -400,7 +418,7 @@ func buildDeliveryHeadButton(spec deliveryHeadBtnSpec) {
 				if spec.Icon != nil {
 					ui.Icon(spec.Icon).Style(s.Width(13), s.Height(13), s.Shrink(0))
 				}
-				ui.Text(spec.Label).Style(s.FontSize(spec.FontSize), s.SingleLine(true))
+				ui.Text(spec.Label).Style(s.FontSize(spec.FontSize), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
 			})
 		},
 	}

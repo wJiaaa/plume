@@ -27,8 +27,8 @@ import (
 )
 
 const (
-	planCardMaxWidth, planCardMaxHeight, planCardHideKeysWidth float32 = 600, 560, 520
-	planCardMainPadX, planCardViewportMargin                   float32 = 14, 224 // 对齐 Electron calc(100dvh - 14rem)
+	planCardMaxWidth, planCardMaxHeight, planCardHideKeysWidth float32 = 512, 560, 440
+	planCardMainPadX, planCardViewportMargin                   float32 = 16, 224 // 对齐 Electron calc(100dvh - 14rem)
 )
 
 type planMetrics struct {
@@ -136,7 +136,7 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 		compact, maxH, stageW := a.planCardViewportCompactAndHeight(cp, winSize.Get())
 		return planVP{compact, maxH, stageW}
 	})
-	// 与审批/提问/MCP 表单卡共享同一套消息流内联静默卡片语言（无毛玻璃与投影，左对齐，最宽 600px）。
+	// 与审批/提问/MCP 表单卡共享同一套细线轻阶内联卡片语言（净面底 + 细腻外环，左对齐，最宽 512px 与提问卡齐平）。
 	card := ui.Column().Key(paneScopedKey(cp, "plan-card-"+reqID)).Style(
 		s.Width(s.Fill),
 		s.MaxWidth(planCardMaxWidth),
@@ -145,11 +145,19 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 		s.BorderWidth(1),
 		s.Overflow(s.Clip),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RCard), s.BorderColor(cur.Line), s.Background(inlineRequestSurface(cur)))
+			return s.Of(s.Radius(cur.RCard), s.BorderColor(inlineRequestBorder(cur)), s.Background(inlineRequestSurface(cur)))
 		}),
 	).Focusable().Unselectable().Role(ui.RoleDialog).Label(func() string { return st.heading(readMsgs()) })
 	if cp != nil && a.inlineMode {
 		cp.InlineRequestHandle = card
+		if cp.PendingFocusInlineRequest {
+			cp.PendingFocusInlineRequest = false
+			c.Post(func() {
+				if card.Valid() {
+					card.Focus(ui.FocusOptions{FocusVisible: true})
+				}
+			})
+		}
 		ui.OnCleanup(func() {
 			if cp.InlineRequestHandle == card {
 				cp.InlineRequestHandle = ui.Element{}
@@ -166,28 +174,35 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 	})
 	card.Children(func() {
 		a.buildPlanCardHeader(st)
-		ui.Column().Key(paneScopedKey(cp, "plan-main-"+reqID)).Style(
-			s.Width(s.Fill), s.Shrink(1), s.MinHeight(0),
-			s.Padding(10, planCardMainPadX, 12, planCardMainPadX), s.Gap(10),
-		).Children(func() {
-			ui.Show(func() bool { return vpMemo.Get().compact }, func() {
-				layout.NativeScroll(paneScopedKey(cp, "plan-body-"+reqID), nil, layout.NativeScrollOptions{
-					MaxHeight: 260, Shrink: true, GuardNested: true, TopInset: 2, BottomInset: func() float32 { return 2 },
-				}, func() {
-					docDir := ""
-					if pp.File != "" {
-						docDir = filepath.Dir(pp.File)
-					}
-					chatmd.BuildDocumentMarkdown(a.app, a.host.Markdown, paneScopedKey(cp, "plan-md-"+reqID), pp.Plan, docDir)
-				})
-			})
-			ui.Show(func() bool {
-				_, _ = st.revTick.Get(), a.app.AgentRuntime.Workflow.WatchPlanModeRev()
-				return len(rev.Comments) > 0
-			}, func() { a.buildPlanCommentsList(st) })
-			ui.Show(func() bool { return st.revMemo.Get().editing }, func() { a.buildPlanReviseInput(st) })
-			a.buildPlanActions(st)
+		hasMainBody := ui.NewMemo(func() bool {
+			_, _ = st.revTick.Get(), a.app.AgentRuntime.Workflow.WatchPlanModeRev()
+			return vpMemo.Get().compact || len(rev.Comments) > 0 || st.revMemo.Get().editing
 		})
+		ui.Show(hasMainBody, func() {
+			ui.Column().Key(paneScopedKey(cp, "plan-main-"+reqID)).Style(
+				s.Width(s.Fill), s.Shrink(1), s.MinHeight(0),
+				s.Padding(12, planCardMainPadX), s.Gap(10),
+			).Children(func() {
+				ui.Show(func() bool { return vpMemo.Get().compact }, func() {
+					layout.NativeScroll(paneScopedKey(cp, "plan-body-"+reqID), nil, layout.NativeScrollOptions{
+						MaxHeight: 260, Shrink: true, GuardNested: true, TopInset: 2, BottomInset: func() float32 { return 2 },
+					}, func() {
+						docDir := ""
+						if pp.File != "" {
+							docDir = filepath.Dir(pp.File)
+						}
+						chatmd.BuildDocumentMarkdown(a.app, a.host.Markdown, paneScopedKey(cp, "plan-md-"+reqID), pp.Plan, docDir)
+					})
+				})
+				ui.Show(func() bool {
+					_, _ = st.revTick.Get(), a.app.AgentRuntime.Workflow.WatchPlanModeRev()
+					return len(rev.Comments) > 0
+				}, func() { a.buildPlanCommentsList(st) })
+				ui.Show(func() bool { return st.revMemo.Get().editing }, func() { a.buildPlanReviseInput(st) })
+			})
+			renderInlineHairlineDivider(st.pal, func() float32 { return planCardMainPadX })
+		})
+		a.buildPlanActions(st)
 		if len(a.app.Models) > 0 {
 			a.buildPlanHandoffModelMenu(st)
 		}
@@ -258,12 +273,9 @@ func (a *view) buildPlanCardHeader(st *planCardState) {
 	pp := st.pa.PlanPayload
 	meta := approvalCardMetaStyle(st.pal)
 	ui.Row().Key(paneScopedKey(st.cp, "plan-head-"+st.reqID)).Style(
-		s.Width(s.Fill), s.NoShrink(true), s.Padding(11, 14), s.Gap(8), s.Align(s.Center),
-		s.BorderWidth(0, 0, 1, 0),
-		theme.StyleOf(st.pal, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Background(inlineHeaderTint(cur)), s.BorderColor(cur.LineSoft))
-		}),
+		s.Width(s.Fill), s.NoShrink(true), s.Padding(12, planCardMainPadX, 10, planCardMainPadX), s.Gap(8), s.Align(s.Center),
 	).Children(func() {
+		ui.Icon(icons.FileText).Style(s.Width(14), s.Height(14), s.TextColor(palIcon(st.pal)), s.NoShrink(true))
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 			ui.Text(func() string { return st.heading(st.readMsgs()) }).Style(
 				s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium),
@@ -296,6 +308,7 @@ func (a *view) buildPlanCardHeader(st *planCardState) {
 			})
 		}
 	})
+	renderInlineHairlineDivider(st.pal, func() float32 { return planCardMainPadX })
 }
 
 func (a *view) buildPlanCommentsList(st *planCardState) {
@@ -316,8 +329,10 @@ func (a *view) buildPlanCommentsList(st *planCardState) {
 					return
 				}
 				delTip := func() string { return st.readMsgs().PlanDeleteCommentTip() }
-				ui.Row().Key(paneScopedKey(st.cp, "plan-cm-"+st.reqID+"-"+cmKey)).Style(s.Width(s.Fill), s.Padding(8, 6, 8, 10), s.Gap(10), s.Align(s.Start),
-					theme.StyleOf(st.pal, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card)) })).Children(func() {
+				ui.Row().Key(paneScopedKey(st.cp, "plan-cm-"+st.reqID+"-"+cmKey)).Style(s.Width(s.Fill), s.Padding(8, 6, 8, 10), s.Gap(10), s.Align(s.Start), s.BorderWidth(1),
+					theme.StyleOf(st.pal, func(cur theme.Palette) s.Attr {
+						return s.Of(s.Radius(cur.RSM), s.Background(inlineWellSurface(cur)), s.BorderColor(inlineWellBorder(cur)))
+					})).Children(func() {
 					ui.Box().Style(s.Padding(2, 0, 0, 0), s.NoShrink(true)).Children(func() { display.MarkNumber(initIdx + 1) })
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 						if q := strings.Join(strings.Fields(initCm.Quote), " "); q != "" {
@@ -356,8 +371,13 @@ func (a *view) buildPlanCommentsList(st *planCardState) {
 }
 
 func (a *view) buildPlanReviseInput(st *planCardState) {
-	ui.Box().Key(paneScopedKey(st.cp, "plan-fb-wrap-"+st.reqID)).Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(8, 12),
-		theme.StyleOf(st.pal, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card)) })).Children(func() {
+	ui.Box().Key(paneScopedKey(st.cp, "plan-fb-wrap-"+st.reqID)).Style(s.Width(s.Fill), s.NoShrink(true), s.Padding(8, 12), s.BorderWidth(1),
+		theme.StyleOf(st.pal, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RSM), s.Background(inlineWellSurface(cur)), s.BorderColor(inlineWellBorder(cur)),
+				s.FocusWithin(s.BorderColor(cur.Accent.Alpha(0.55))),
+			)
+		})).Children(func() {
 		ta := ui.TextAreaBase(st.fbSig).Lines(2, 6).Placeholder(func() string {
 			_, _ = st.revTick.Get(), a.app.AgentRuntime.Workflow.WatchPlanModeRev()
 			if len(st.rev.Comments) > 0 {
@@ -387,7 +407,7 @@ func (a *view) buildPlanReviseInput(st *planCardState) {
 
 type planActionBtnFunc func(
 	key, label, tip, keyKind string,
-	tone action.ButtonTone,
+	role requestBtnRole,
 	disabled bool,
 	onClick func(),
 ) ui.Element
@@ -410,30 +430,29 @@ func (a *view) buildPlanActions(st *planCardState) {
 	})
 	ui.Row().Key(paneScopedKey(st.cp, "plan-actions-"+st.reqID)).Style(
 		s.Width(s.Fill), s.NoShrink(true), s.Wrap(true), s.Gap(8), s.Align(s.Center), s.Justify(s.End),
+		s.Padding(10, planCardMainPadX),
 	).Children(func() {
 		ui.DynamicOn(actionsMemo.Get, func(ak planActionsKey) {
 			m, rs := locales.In(ak.locale), ak.rs
-			planBtn := func(key, label, tip, keyKind string, tone action.ButtonTone, disabled bool, onClick func()) ui.Element {
-				return action.Button(action.ButtonSpec{
-					Key:        paneScopedKey(st.cp, key),
-					Label:      func() string { return label },
-					Tooltip:    func() string { return tip },
-					Tone:       tone,
-					Size:       action.SizeLG,
-					FontWeight: theme.WeightMedium,
-					Keycaps:    kit.ShortcutKeycaps(ak.showKeys, keyKind),
-					Disabled:   func() bool { return disabled },
-					OnClick:    onClick,
+			planBtn := func(key, label, tip, keyKind string, role requestBtnRole, disabled bool, onClick func()) ui.Element {
+				return buildRequestCardButton(st.pal, requestBtnSpec{
+					Key:      paneScopedKey(st.cp, key),
+					Label:    func() string { return label },
+					Tooltip:  func() string { return tip },
+					Role:     role,
+					Keycaps:  kit.ShortcutKeycaps(ak.showKeys, keyKind),
+					Disabled: func() bool { return disabled },
+					OnClick:  onClick,
 				})
 			}
-			ui.Row().Style(s.NoShrink(true), s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.NoShrink(true), s.Gap(6), s.Align(s.Center)).Children(func() {
 				if rs.editing && ak.commentCount == 0 {
-					planBtn("plan-cancel-revise-"+st.reqID, m.CommonCancel(), "", "esc", action.ToneOutline, ak.answering, func() { a.setPlanRevising(st, false) })
+					planBtn("plan-cancel-revise-"+st.reqID, m.CommonCancel(), "", "esc", reqBtnGhost, ak.answering, func() { a.setPlanRevising(st, false) })
 				} else {
-					planBtn("plan-decline-"+st.reqID, m.PlanDeclineButton(), "", "", action.ToneOutline, ak.answering, func() { a.resolvePlan(st, statewf.PlanReply{Declined: true}) })
+					planBtn("plan-decline-"+st.reqID, m.PlanDeclineButton(), "", "", reqBtnGhost, ak.answering, func() { a.resolvePlan(st, statewf.PlanReply{Declined: true}) })
 				}
 				if !rs.editing {
-					planBtn("plan-revise-"+st.reqID, m.PlanReviseButton(), "", "esc", action.ToneOutline, ak.answering, func() { a.setPlanRevising(st, true) })
+					planBtn("plan-revise-"+st.reqID, m.PlanReviseButton(), "", "esc", reqBtnSecondary, ak.answering, func() { a.setPlanRevising(st, true) })
 				}
 			})
 			ui.Spacer().Style(s.MinWidth(0))
@@ -448,12 +467,12 @@ func (a *view) buildPlanActions(st *planCardState) {
 					}
 					planBtn(
 						"plan-accept-"+st.reqID, m.PlanAcceptButton(), notesTip, "",
-						action.ToneOutline, ak.answering,
+						reqBtnSecondary, ak.answering,
 						func() { a.acceptPlanApproval(st, false, false) },
 					)
 					planBtn(
 						"plan-send-revision-"+st.reqID, m.PlanSendRevisionButton(), "", "cmd-enter",
-						action.TonePrimary, ak.answering || !rs.hasFeedback,
+						reqBtnPrimary, ak.answering || !rs.hasFeedback,
 						func() { a.submitPlanRevision(st) },
 					)
 					return
@@ -461,13 +480,13 @@ func (a *view) buildPlanActions(st *planCardState) {
 				if ak.autoAllowed {
 					planBtn(
 						"plan-accept-auto-"+st.reqID, m.PlanAcceptAutoButton(), "", "shift-cmd-enter",
-						action.ToneOutline, ak.answering,
+						reqBtnSecondary, ak.answering,
 						func() { a.acceptPlanApproval(st, true, false) },
 					)
 				}
 				planBtn(
 					"plan-accept-"+st.reqID, m.PlanAcceptButton(), "", "cmd-enter",
-					action.TonePrimary, ak.answering,
+					reqBtnPrimary, ak.answering,
 					func() { a.acceptPlanApproval(st, false, false) },
 				)
 			})
@@ -485,58 +504,43 @@ func (a *view) buildPlanHandoffSplit(st *planCardState, m locales.Messages, plan
 			break
 		}
 	}
-	ui.Row().Key(paneScopedKey(st.cp, "plan-handoff-wrap-"+st.reqID)).Style(s.NoShrink(true), s.MaxWidth(s.Percent(100)), s.Gap(2), s.Align(s.Center)).Children(func() {
-		planBtn("plan-handoff-"+st.reqID, handoffLabel, m.PlanHandoffTip(), "", action.ToneOutline, st.pa.Answering, func() { a.acceptPlanApproval(st, false, true) }).Style(
-			s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip), s.Dynamic(func() s.Attr {
-				if aw := st.metricsMemo.Get().actionsW; aw > 0 {
-					return s.MaxWidth(max(float32(140), aw-34))
-				}
-				return s.Attr{}
-			}))
-		if len(models) == 0 {
-			return
-		}
-		if chosen != nil {
-			tip = chosen.Provider + " · " + chosen.Name
-		} else if def, ok := a.app.ActiveModel(); ok {
-			tip = def.Provider + " · " + def.Name + " · " + tip
-		}
-		primitive.ClickableBox(primitive.ClickableBoxSpec{
-			Key:        paneScopedKey(st.cp, "plan-model-btn-"+st.reqID),
-			Label:      func() string { return m.PlanHandoffModelAria() },
-			Tooltip:    func() string { return tip },
-			Tone:       primitive.ToneBare,
-			Radius:     primitive.RadiusBtn,
-			Height:     theme.HeightMD,
-			Padding:    s.Padding(0, 6),
-			Justify:    s.Center,
-			ShrinkZero: true,
-			Disabled:   func() bool { return st.pa.Answering },
-			Ref:        &st.rev.ModelBtnHandle,
-			ExtraStyle: []s.Attr{
-				s.Dynamic(func() s.Attr {
-					cur := st.pal.Get()
-					if st.pa.Answering {
-						return s.Of(s.Opacity(0.42), s.Background(cur.Card))
-					}
-					bg, hover := cur.Card, s.Hover(s.Background(cur.CardHover))
-					if st.mp.WatchOpen() {
-						bg, hover = cur.Elevated, s.Attr{}
-					}
-					return s.Of(theme.HoverAttr(cur.Animating), s.Background(bg), hover)
-				}),
-			},
-			OnClick: func() {
-				want := !st.rev.ModelMenuOpen
-				if want {
-					a.app.PaneScopeFor(st.cp).CloseTransientPopovers()
-				}
-				st.rev.ModelMenuOpen = want
-				st.mp.SetOpen(want)
-			},
-			Children: func(_ primitive.InteractiveState) {
-				ui.Icon(icons.ChevronDown).Style(s.Width(12), s.Height(12), s.TextColor(palFaint(st.pal)))
-			},
+	if len(models) == 0 {
+		planBtn("plan-handoff-"+st.reqID, handoffLabel, m.PlanHandoffTip(), "", reqBtnSecondary, st.pa.Answering, func() {
+			a.acceptPlanApproval(st, false, true)
 		})
+		return
+	}
+	if chosen != nil {
+		tip = chosen.Provider + " · " + chosen.Name
+	} else if def, ok := a.app.ActiveModel(); ok {
+		tip = def.Provider + " · " + def.Name + " · " + tip
+	}
+	buildRequestSplitButton(st.pal, requestSplitBtnSpec{
+		WrapKey:    paneScopedKey(st.cp, "plan-handoff-wrap-"+st.reqID),
+		MainKey:    paneScopedKey(st.cp, "plan-handoff-"+st.reqID),
+		CaretKey:   paneScopedKey(st.cp, "plan-model-btn-"+st.reqID),
+		MainLabel:  func() string { return handoffLabel },
+		MainTip:    func() string { return m.PlanHandoffTip() },
+		CaretLabel: func() string { return m.PlanHandoffModelAria() },
+		CaretTip:   func() string { return tip },
+		Primary:    false,
+		MenuOpen:   st.mp.WatchOpen,
+		Disabled:   func() bool { return st.pa.Answering },
+		MaxMainW: func() float32 {
+			if aw := st.metricsMemo.Get().actionsW; aw > 0 {
+				return max(float32(140), aw-34)
+			}
+			return 0
+		},
+		CaretRef: &st.rev.ModelBtnHandle,
+		OnMain:   func() { a.acceptPlanApproval(st, false, true) },
+		OnCaret: func() {
+			want := !st.rev.ModelMenuOpen
+			if want {
+				a.app.PaneScopeFor(st.cp).CloseTransientPopovers()
+			}
+			st.rev.ModelMenuOpen = want
+			st.mp.SetOpen(want)
+		},
 	})
 }

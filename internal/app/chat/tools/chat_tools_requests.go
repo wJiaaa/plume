@@ -202,18 +202,44 @@ func composerFrame[K comparable](a *view, opts composerFrameOptions[K], render f
 	return frame, body
 }
 
-// inlineRequestSurface 返回消息流底部内联静默卡片底色（无毛玻璃与投影，轻抬离画布）。
+// inlineRequestSurface 返回消息流内联卡片净面底色（浅色净白、深色相对画布温和抬升一阶，零毛玻璃与重投影）。
 func inlineRequestSurface(cur theme.Palette) s.Color {
-	return cur.Card
+	return cur.Shell.MixOklab(cur.Ink, theme.Lerp(0, 0.036, cur.DarkMix))
 }
 
-// inlineHeaderTint 返回两段式卡片顶部头带微亮色（与正文区形成约 3%–4% 柔和层次）。
-func inlineHeaderTint(cur theme.Palette) s.Color {
-	return cur.Ink.Alpha(theme.Lerp(0.032, 0.04, cur.DarkMix))
+// inlineRequestBorder 返回内联卡片细腻高对比外环边色，保证浅色纯白面与深色微抬面边界均清晰克制。
+func inlineRequestBorder(cur theme.Palette) s.Color {
+	return cur.Ink.Alpha(theme.Lerp(0.11, 0.11, cur.DarkMix))
+}
+
+// inlineHairline 返回卡片内部头/底区使用的极轻分隔细线色（替代沉重灰底头带）。
+func inlineHairline(cur theme.Palette) s.Color {
+	return cur.Ink.Alpha(theme.Lerp(0.065, 0.075, cur.DarkMix))
+}
+
+// renderInlineHairlineDivider 在请求卡片内部绘制与内容区左右齐平的 1px 内缩细线，保持外卡左右留白完整无横切。
+func renderInlineHairlineDivider(pal ui.Reader[theme.Palette], insetX func() float32) {
+	padAttr := s.Padding(0, 16)
+	if insetX != nil {
+		padAttr = s.Dynamic(func() s.Attr { return s.Padding(0, insetX()) })
+	}
+	ui.Box().Style(s.Width(s.Fill), s.NoShrink(true), padAttr).Children(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorOf(pal, inlineHairline)))
+	})
+}
+
+// inlineWellSurface 返回卡片内嵌代码/批注/输入槽的微凹底色，与外卡净面拉开稳定一阶层次防撞色。
+func inlineWellSurface(cur theme.Palette) s.Color {
+	return cur.CodeBg
+}
+
+// inlineWellBorder 返回卡片内嵌内容槽的细腻内描边色。
+func inlineWellBorder(cur theme.Palette) s.Color {
+	return cur.Ink.Alpha(theme.Lerp(0.075, 0.08, cur.DarkMix))
 }
 
 // styleRequestCard 按渲染位置统一配置请求卡外框与无障碍角色：
-// 消息流内联模式采用左对齐定宽静默卡（无毛玻璃/无投影）并登记 InlineRequestHandle 供回跳与键盘聚焦；
+// 消息流内联模式采用左对齐定宽静默净面卡片（无毛玻璃与重投影）并登记 InlineRequestHandle 供回跳与键盘聚焦；
 // 浮动模式沿用输入框上方浮卡容器（由 composerFrame 统一绘制外框）。
 func (a *view) styleRequestCard(card ui.Element, cp *state.ChatPane, maxWidth float32, label func() string) {
 	if a.inlineMode {
@@ -227,7 +253,7 @@ func (a *view) styleRequestCard(card ui.Element, cp *state.ChatPane, maxWidth fl
 				return s.Of(
 					s.Radius(cur.RCard),
 					s.Background(inlineRequestSurface(cur)),
-					s.BorderColor(cur.Line),
+					s.BorderColor(inlineRequestBorder(cur)),
 				)
 			}),
 		}

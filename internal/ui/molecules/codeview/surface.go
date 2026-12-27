@@ -110,7 +110,12 @@ func cardFrameStyle(r ui.Reader[theme.Palette], softFill bool) s.Attr {
 		s.Width(s.Fill), s.Overflow(s.Clip),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			if softFill {
-				return s.Of(s.Background(cur.Card), s.Radius(cur.RBtn))
+				return s.Of(
+					s.Background(cur.CodeBg),
+					s.BorderWidth(1),
+					s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.075, 0.08, cur.DarkMix))),
+					s.Radius(cur.RSM),
+				)
 			}
 			return s.Of(s.Background(CardSurface(cur)), s.BorderWidth(1), s.BorderColor(CardBorder(cur)), s.Radius(cur.RBtn))
 		}),

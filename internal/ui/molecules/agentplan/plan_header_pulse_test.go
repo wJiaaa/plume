@@ -213,9 +213,10 @@ func TestPlanCardHeaderVerticalCenterRadiusAndNoBottomBar(t *testing.T) {
 			hy1 := int(math.Round(float64((headRect.Y + headRect.H) * 2)))
 			headerCenterY := float64(hy0+hy1-1) * 0.5
 
-			brandMin, brandMax, brandMid, brandN := scanVerticalBounds2x(img, hx0+28, hy0+2, hx0+68, hy1-2, p.Float, 18)
-			textMin, textMax, textMid, textN := scanVerticalBounds2x(img, hx0+76, hy0+2, hx1-220, hy1-2, p.Float, 18)
-			countMin, countMax, countMid, countN := scanVerticalBounds2x(img, hx1-210, hy0+2, hx1-24, hy1-2, p.Float, 18)
+			cardBg := cardSurfaceColor(p, false)
+			brandMin, brandMax, brandMid, brandN := scanVerticalBounds2x(img, hx0+28, hy0+2, hx0+68, hy1-2, cardBg, 18)
+			textMin, textMax, textMid, textN := scanVerticalBounds2x(img, hx0+76, hy0+2, hx1-220, hy1-2, cardBg, 18)
+			countMin, countMax, countMid, countN := scanVerticalBounds2x(img, hx1-210, hy0+2, hx1-24, hy1-2, cardBg, 18)
 
 			t.Logf("[%s] headerY=[%d..%d] center=%.2f | brand=[%d..%d] mid=%.2f (d=%.2f,n=%d) | text=[%d..%d] mid=%.2f (d=%.2f,n=%d) | count=[%d..%d] mid=%.2f (d=%.2f,n=%d)",
 				sc.name, hy0, hy1-1, headerCenterY,
