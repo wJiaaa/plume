@@ -400,7 +400,7 @@ func TestWelcomeFoxPatrolAndPounceNoGreetingOverlap(t *testing.T) {
 							t.Fatalf("scale=%.0f width=%.0f act=%s frame=%d: 狐狸包围盒与问候语重叠: fox=%+v greet=%+v", sc, w, tc.name, f, foxRect, greet)
 						}
 					}
-					if f%4 == 0 && !raceDetectorEnabled {
+					if f%pixelSampleEvery == 0 && !raceDetectorEnabled {
 						if _, orange := findFoxOrangeBounds(h.tt.Image(), greet, sc); orange > 0 {
 							t.Fatalf("scale=%.0f width=%.0f act=%s frame=%d: 问候语区域内出现狐狸橙色像素: orange=%d greet=%+v", sc, w, tc.name, f, orange, greet)
 						}

@@ -202,7 +202,7 @@ func TestWelcomeFoxAllActionsInBoundsNoOverlapOrSink(t *testing.T) {
 					t.Fatalf("动作 %q 第 %d 帧 PixelBounds 压到问候语: fox=%+v greet=%+v", actName, f, foxRect, greet)
 				}
 			}
-			if f%3 == 0 && !raceDetectorEnabled {
+			if f%pixelSampleEvery == 0 && !raceDetectorEnabled {
 				img := h.tt.Image()
 				if diffCnt, maxCh := countDiffPixelsInRect(img, greet, scale, baseGreet); diffCnt != 0 {
 					t.Fatalf("动作 %q 第 %d 帧侵入问候语像素: diff=%d maxCh=%d", actName, f, diffCnt, maxCh)

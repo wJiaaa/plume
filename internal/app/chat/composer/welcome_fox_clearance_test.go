@@ -63,7 +63,11 @@ func countDiffPixelsInRect(img *image.RGBA, r ui.Rect, scale float32, baseline *
 	return diffCnt, maxChDiff
 }
 
-// greetingGuard 逐帧比对问候语矩形与没有狐狸时的基准图。
+// pixelSampleEvery 是整窗像素比对的抽帧间隔。拍一张 2 倍整窗图要几十毫秒，逐帧拍会让整包测试跑上几分钟；
+// 狐狸的边界框仍逐帧检查，抽帧只用来发现边界框没算进去的道具和粒子。
+const pixelSampleEvery = 16
+
+// greetingGuard 抽帧比对问候语矩形与没有狐狸时的基准图。
 type greetingGuard struct {
 	h       *welcomeFoxHarness
 	ctrl    *pixelfox.Controller
@@ -71,21 +75,23 @@ type greetingGuard struct {
 	scale   float32
 	base    *image.RGBA
 	lastSig uint64
-	settled bool
+	changed int
 }
 
-// diff 返回当前帧问候语内的差异像素数与最大通道差。狐狸画面连续两帧没变就不重复拍图；
-// 竞态检测构建只为查数据竞争，整窗拍图会慢几十倍，像素比对留给常规构建。
+// diff 返回当前帧问候语内的差异像素数与最大通道差，狐狸画面每变化 pixelSampleEvery 次才拍一张；
+// 竞态检测构建只为查数据竞争，像素比对留给常规构建。
 func (g *greetingGuard) diff() (int, int) {
 	if raceDetectorEnabled {
 		return 0, 0
 	}
 	sig := g.ctrl.VisualSignature()
-	same := sig == g.lastSig
-	if same && g.settled {
+	if sig == g.lastSig {
 		return 0, 0
 	}
-	g.lastSig, g.settled = sig, same
+	g.lastSig = sig
+	if g.changed++; g.changed%pixelSampleEvery != 1 {
+		return 0, 0
+	}
 	return countDiffPixelsInRect(g.h.tt.Image(), g.greet, g.scale, g.base)
 }
 
@@ -347,7 +353,6 @@ func TestWelcomeFoxEnglishRetinaIdle60s(t *testing.T) {
 	unique := map[string]int{}
 	var order []string
 	prevAct := ""
-	checkedFrames := 0
 
 	for h.tt.Now().Sub(startNow) < totalDur {
 		h.tt.Advance(step)
@@ -370,12 +375,9 @@ func TestWelcomeFoxEnglishRetinaIdle60s(t *testing.T) {
 				t.Fatalf("英文 2x 静置动作 %q 期间 PixelBounds 与问候语重叠: fox=%+v greet=%+v", act, foxRect, greet)
 			}
 		}
-		if checkedFrames%4 == 0 {
-			if diffCnt, maxCh := guard.diff(); diffCnt != 0 {
-				t.Fatalf("英文 2x 静置动作 %q 期间问候语出现像素侵入: diff=%d maxCh=%d", act, diffCnt, maxCh)
-			}
+		if diffCnt, maxCh := guard.diff(); diffCnt != 0 {
+			t.Fatalf("英文 2x 静置动作 %q 期间问候语出现像素侵入: diff=%d maxCh=%d", act, diffCnt, maxCh)
 		}
-		checkedFrames++
 	}
 
 	if len(unique) < 5 {

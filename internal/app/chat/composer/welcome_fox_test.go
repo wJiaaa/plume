@@ -605,15 +605,15 @@ func TestWelcomeFoxIdleZeroContinuousRepaint(t *testing.T) {
 		if ctrl == nil {
 			t.Fatalf("[%s] 未初始化狐狸", name)
 		}
-		// 先推进到静坐间歇期（确保无正在播放的动作或头滞后）。
-		for i := 0; i < 60 && ctrl.NeedsContinuousFrame(); i++ {
+		// 先推进到静坐间歇期：出场淡入、招呼动作和头部滞后都要播完。
+		busy := func() bool { return ctrl.NeedsContinuousFrame() || h.tt.FrameRequested() || h.tt.Animating() }
+		for i := 0; i < 600 && busy(); i++ {
 			h.tt.Advance(16 * time.Millisecond)
 			h.tt.Frame()
 		}
-		if ctrl.NeedsContinuousFrame() {
+		if busy() {
 			t.Fatalf("[%s] 初始未进入静止间歇期", name)
 		}
-		h.tt.Frame()
 
 		startNow := h.tt.Now()
 		idleChecks := 0
