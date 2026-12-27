@@ -667,9 +667,14 @@ func TestScrollBackToRunningToolGroupNoReenterAnimation(t *testing.T) {
 	// 3. 停稳后推进 25 帧（400ms）：严禁底部工具组从 0 高重新展开导致 MaxY 增长或哨兵文本继续上漂。
 	assertScrollBackStable := func(tag string) {
 		t.Helper()
-		vp.ListEl.HoldPlace()
-		vp.ListEl.ScrollTo(0, s.Start)
-		advanceFrames(tt, 6, 16*time.Millisecond)
+		for range 2 {
+			vp.ListEl.HoldPlace()
+			vp.ListEl.ScrollTo(0, s.Start)
+			advanceFrames(tt, 6, 16*time.Millisecond)
+			if vp.ScrollState.Y() <= 5 {
+				break
+			}
+		}
 		if vp.ScrollState.Y() > 5 {
 			t.Fatalf("[%s] 应已滚回列表顶部：y=%.1f", tag, vp.ScrollState.Y())
 		}

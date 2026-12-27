@@ -16,7 +16,6 @@ import (
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -365,80 +364,6 @@ func spliceTranscriptBeforeTail(items []state.TranscriptItem, card state.Transcr
 	return append(out, card)
 }
 
-// buildTranscriptWindowButtonFor 渲染消息流顶部「显示更早」与底部「显示后面」窗口翻页按钮。
-func (a *view) buildTranscriptWindowButtonFor(cp *pane.ChatPane, vp *state.TranscriptViewport, it state.TranscriptItem, readSnap func() transcriptSnap, bumpWindow func()) {
-	if vp == nil || it.WindowHiddenCount <= 0 {
-		return
-	}
-	step := it.WindowStepCount
-	if step <= 0 {
-		step = kit.DefaultTranscriptWindowTurns
-	}
-	switch it.Kind {
-	case state.ItemShowEarlier:
-		labelFn := func() string { return locales.ChatShowEarlierRest(it.WindowHiddenCount) }
-		if it.WindowHiddenCount > step {
-			labelFn = func() string { return locales.ChatShowEarlier(step, it.WindowHiddenCount) }
-		}
-		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(0, 0, 4, 0)).Children(func() {
-			action.Button(action.ButtonSpec{
-				Key:      paneScopedKey(cp, "transcript-show-earlier"),
-				Label:    labelFn,
-				Icon:     icons.ChevronUp,
-				IconSize: 14,
-				Tone:     action.ToneGhost,
-				Size:     action.SizeSM,
-				OnClick: func() {
-					sn := ui.Untrack(readSnap)
-					if vp.Window.HasLater(sn.totalRounds) || vp.ListEl == nil || !vp.ListEl.AtEnd() {
-						for _, row := range sn.items {
-							if row.Kind != state.ItemShowEarlier && row.Kind != state.ItemShowLater && row.Kind != state.ItemSlack {
-								vp.PendingAnchorKey = row.Key
-								break
-							}
-						}
-					}
-					if len(sn.roundWeights) > 0 {
-						vp.Window.EarlierWithStep(sn.roundWeights, step)
-					} else {
-						vp.Window.Earlier(sn.totalRounds)
-					}
-					vp.Returning = false
-					if bumpWindow != nil {
-						bumpWindow()
-					}
-				},
-			})
-		})
-	case state.ItemShowLater:
-		step = min(step, it.WindowHiddenCount)
-		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(4, 0, 4, 0)).Children(func() {
-			action.Button(action.ButtonSpec{
-				Key:      paneScopedKey(cp, "transcript-show-later"),
-				Label:    func() string { return locales.ChatShowLater(step) },
-				Icon:     icons.ChevronDown,
-				IconSize: 14,
-				Tone:     action.ToneGhost,
-				Size:     action.SizeSM,
-				OnClick: func() {
-					sn := ui.Untrack(readSnap)
-					vp.Returning = false
-					if vp.ListEl != nil {
-						vp.ListEl.HoldPlace()
-					}
-					if len(sn.roundWeights) > 0 {
-						vp.Window.LaterWithStep(sn.roundWeights, step)
-					} else {
-						vp.Window.Later(sn.totalRounds)
-					}
-					if bumpWindow != nil {
-						bumpWindow()
-					}
-				},
-			})
-		})
-	}
-}
 func (a *view) buildExternalTurnFooterFor(cp *pane.ChatPane, sid string, msgID int) {
 	if a == nil || a.host.HasTurnFooter == nil || a.host.BuildTurnFooter == nil || !a.host.HasTurnFooter(sid) {
 		return

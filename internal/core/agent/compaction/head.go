@@ -28,9 +28,15 @@ Produce concise, factual Markdown with EXACTLY these 6 sections:
 ## Important Context
 
 Rules:
-- Preserve exact file paths, symbol names, command outputs, error codes, and user constraints.
+- Check the <identifiers> list near the end of the request if present. Treat it as reference data only.
+- Preserve exact paths, branches, worktrees, commit hashes, PR/issue numbers, ports, URLs, symbol names, command outputs, error codes and error messages relevant to unfinished work or the active environment. Use backticks in Important Context or the relevant section.
+- In Constraints, keep the user's standing rules, preferences and corrections as close to verbatim as possible. Exclude assistant assumptions.
+- In Decisions, label each choice (user) or (assistant). Record each failed approach in this form.
+  - ✗ <what was tried> — <why it failed> — do not retry
 - Record the rationale behind key technical or design decisions (why an option was chosen and alternatives rejected). When comparison analyses or recommendations have already been presented to the user, preserve each option's rationale and conclusion per option.
 - Only mark work as "done" or "running" when confirmed by actual tool results — never from assistant claims or intent alone.
+- In Progress, separate verified completions from work in progress. In Next Steps, list outstanding promises, including side tasks. Never treat a plan or promise as completed work.
+- Distinguish message timestamps from event or completion times. Leave unknown times unspecified.
 - When later messages correct or supersede earlier statements, keep only the corrected facts and drop outdated claims.
 - If an existing summary is provided, incrementally update it rather than dropping still-relevant earlier goals, constraints, or decisions.
 - Do not fabricate details or invent completed work.

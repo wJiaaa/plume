@@ -170,6 +170,7 @@ func SwapInteractiveState(a, b *ComposerUIState) {
 // 多槽文件引用解析缓存与媒体垃圾回收协调态，避免被按窗格重复实例化。
 type SharedComposerCaches struct {
 	MediaBitmaps      MediaBitmapCache
+	VideoThumbs       VideoThumbCache
 	MarkdownImages    MarkdownImageCache
 	BaseMDTheme       *markdown.Theme
 	MdTheme           *markdown.Theme

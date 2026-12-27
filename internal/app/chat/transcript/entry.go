@@ -16,13 +16,37 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
 )
+
+type transcriptColMetrics struct{ padLeft, padRight, bubbleMaxW float32 }
+
+type transcriptRowCtx struct {
+	view              *state.SessionView
+	cp                *pane.ChatPane
+	vp                *state.TranscriptViewport
+	mdOpts            *markdown.Options
+	readSnap          func() transcriptSnap
+	readCols          func() transcriptColMetrics
+	readHoveredTurn   func() int
+	readFollow        func() bool
+	lastReplyRevealed *ui.Signal[bool]
+	initialMsgIDs     map[int]bool
+	arriveTracker     *anim.UserBubbleArriveTracker
+	replyTracker      *anim.ReplyEntranceTracker
+	turnTracker       *turnAnchorTracker
+	jumpFlash         *jumpFlashTracker
+	tailHandoff       *chatrun.HandoffState
+	mountedAtInit     bool
+	chips             *transcriptChipRegistry
+}
 
 // CardsHost 复用 cards.Host 契约（经 transcript 转发，满足 shell 导入白名单）。
 type CardsHost = cards.Host
@@ -446,4 +470,60 @@ func boolFloat(b bool) float32 {
 		return 1
 	}
 	return 0
+}
+
+func computeRoundBaseOptsSig(compactionRuns []session.CompactionRun, opts transcriptBuildOpts) uint64 {
+	h := uint64(14695981039346656037)
+	h = kit.FnvMixBool(h, opts.ShowThinking)
+	h = kit.FnvMixBool(h, opts.StripFollowup)
+	h = kit.FnvMixUint64(h, opts.ReplyTransformVer)
+	h = mixProviderPricingSig(h, opts.Providers, opts.PluginProviders)
+	h = kit.FnvMixUint64(h, uint64(len(compactionRuns)))
+	for _, r := range compactionRuns {
+		h = kit.FnvMixBool(kit.FnvMixString(kit.FnvMixString(kit.FnvMixString(kit.FnvMixString(kit.FnvMixString(h, r.ID), r.Status), r.Via), r.Note), r.Error), r.Manual)
+		h = kit.FnvMixUint64(kit.FnvMixUint64(kit.FnvMixUint64(kit.FnvMixUint64(h, uint64(r.Retries)), uint64(r.BeforeMsgs)), uint64(r.AfterMsgs)), uint64(r.AfterSeq))
+	}
+	return h
+}
+
+func computeRoundCacheSig(b *transcriptItemBuilder, baseOptsSig uint64, roundStart, roundEnd, roundIdx, turn int) uint64 {
+	h := kit.FnvMixUint64(kit.FnvMixUint64(baseOptsSig, uint64(roundIdx)), uint64(turn))
+	h = kit.FnvMixBool(h, len(b.items) > 0)
+	h = kit.FnvMixUint64(h, uint64(b.prevMsgTime.UnixNano()))
+	h = kit.FnvMixString(h, b.lastCompletedModel)
+	lastUserRel := -1
+	if b.lastUserIdx >= roundStart && b.lastUserIdx < roundEnd {
+		lastUserRel = b.lastUserIdx - roundStart
+	}
+	h = kit.FnvMixUint64(h, uint64(lastUserRel))
+	for _, em := range b.emittedRun {
+		h = kit.FnvMixBool(h, em)
+	}
+	h = kit.FnvMixUint64(h, uint64(roundEnd-roundStart))
+	for k := roundStart; k < roundEnd; k++ {
+		m := b.messages[k]
+		h = transcriptMessageSig(h, m)
+		for _, tc := range m.ToolCalls {
+			if tc == nil {
+				continue
+			}
+			args := tc.EnsureParsedArgs()
+			h = kit.FnvMixUint64(kit.FnvMixString(h, tc.StableKey()), uint64(tc.DurationMs))
+			h = kit.FnvMixBool(kit.FnvMixString(h, args.JobID), args.BashKill)
+			if tc.Name == "bash_output" && args.JobID != "" {
+				h = kit.FnvMixString(h, b.jobDescs[args.JobID])
+			}
+		}
+	}
+	return h
+}
+
+func diffEmittedRuns(before, after []bool) []int {
+	var out []int
+	for i := range after {
+		if after[i] && (i >= len(before) || !before[i]) {
+			out = append(out, i)
+		}
+	}
+	return out
 }

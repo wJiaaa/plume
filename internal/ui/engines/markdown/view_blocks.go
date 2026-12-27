@@ -101,7 +101,8 @@ func (st *viewState) keyOf(i, listDepth int) blockKey {
 	}
 	switch b.Kind {
 	case parser.Paragraph:
-		k.images = imagesOnly(st.doc.Inlines(i))
+		in := st.doc.Inlines(i)
+		k.images = imagesOnly(in) || (st.o.RenderVideo != nil && standaloneVideoLinkOnly(in))
 	case parser.List:
 		if b.Ordered {
 			k.marker = b.Marker

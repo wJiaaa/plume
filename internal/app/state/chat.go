@@ -39,6 +39,8 @@ type (
 	AttachmentChipSessionState = pane.AttachmentChipSessionState
 	MediaBitmapEntry           = pane.MediaBitmapEntry
 	MediaBitmapCache           = pane.MediaBitmapCache
+	VideoThumbMeta             = pane.VideoThumbMeta
+	VideoThumbCache            = pane.VideoThumbCache
 	MarkdownImageEntry         = pane.MarkdownImageEntry
 	MarkdownImageCache         = pane.MarkdownImageCache
 	DraftQuote                 = pane.DraftQuote

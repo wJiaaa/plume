@@ -394,6 +394,13 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
+    "plume/internal/ui/molecules/overlay/videoplayer": {
+        "plume/internal/ui/atoms/action",
+        "plume/internal/ui/atoms/primitive",
+        "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
+        "plume/internal/ui/tokens/theme",
+    },
     "plume/internal/ui/molecules/table": {
         "plume/internal/ui/atoms/layout",
         "plume/internal/ui/atoms/primitive",

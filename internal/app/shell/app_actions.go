@@ -63,6 +63,12 @@ func (a *app) openChatFilePreviewAtLine(path string, line int) {
 	panelpreview.OpenFilePreviewAtLine(&a.App, &a.panels.preview, path, line)
 }
 
+// openChatVideoPreviewAt 将对话内联或全屏视频无缝交接至右侧文件预览面板，在对应项目作用域下从 startPos 继续播放。
+func (a *app) openChatVideoPreviewAt(path string, startPos time.Duration, autoplay bool) {
+	a.followRailPanelToFile(path)
+	panelpreview.OpenFilePreviewAtTime(&a.App, &a.panels.preview, path, startPos, autoplay)
+}
+
 func (a *app) openPlanPanel(sid, reqID, title, filePath, md string) {
 	turnhost.OpenPlanPanel(&a.App, a.panelCtrl, &a.panels.plan, sid, reqID, title, filePath, md)
 }

@@ -80,8 +80,7 @@ type WindowScope struct {
 	onboardingOpen       bool
 	onboardingOpenSig    *ui.Signal[bool]
 
-	// 首次启动开场与首页像素狐狸的交接状态
-	Intro FoxIntroUIState
+	WelcomeFoxWindowState
 
 	// 窗口级几何尺寸、修饰键与当前锚定/渲染窗格引用
 	AnchorPaneID      string
@@ -99,12 +98,6 @@ type WindowScope struct {
 
 	// 本窗口内已挂载消息流的划词浮条观测项（按组件生命周期自动登记与注销）
 	selQuoteObservers []*selectionQuoteObserver
-
-	// 本窗口内已挂载的全局指针移动观测项（如首页像素狐狸眼神跟随，按组件生命周期自动登记与注销）
-	ptrMoveObservers []*pointerMoveObserver
-	lastPtrX         float32
-	lastPtrY         float32
-	hasLastPtr       bool
 
 	// 每窗口独立的细粒度布局响应式信号集
 	Layout *WindowLayoutSignals
@@ -635,4 +628,23 @@ func (w *WindowScope) CloseImageLightbox() {
 		return
 	}
 	w.Lightbox.SetActive(nil)
+}
+
+// OpenVideoLightbox 在本窗口内打开全屏视频灯箱并关闭本窗口内的临时弹层，不影响其他窗口。
+func (w *WindowScope) OpenVideoLightbox(paneID string, v VideoLightboxState) {
+	if w == nil || strings.TrimSpace(v.Path) == "" {
+		return
+	}
+	w.CloseTransientPopovers()
+	cp := v
+	cp.PaneID = paneID
+	w.Lightbox.SetVideo(&cp)
+}
+
+// CloseVideoLightbox 仅关闭本窗口的视频灯箱。
+func (w *WindowScope) CloseVideoLightbox() {
+	if w == nil {
+		return
+	}
+	w.Lightbox.SetVideo(nil)
 }

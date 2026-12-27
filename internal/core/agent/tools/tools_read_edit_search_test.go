@@ -23,33 +23,55 @@ func TestReadOutlineImageBMPLongLineAndPersistMtime(t *testing.T) {
 	dataDir := t.TempDir()
 	outside := t.TempDir()
 
-	// 1. ≥300 行源码自动触发大纲模式（partial=true）
-	var src strings.Builder
-	src.WriteString("package demo\n\n")
-	for i := 0; i < 40; i++ {
-		src.WriteString("func fn" + string(rune('A'+(i%26))) + "() {\n")
-		for k := 0; k < 8; k++ {
-			src.WriteString("        x := 1\n")
+	buildGoFile := func(funcs int, bodyLine string) string {
+		var sb strings.Builder
+		sb.WriteString("package demo\n\n")
+		for i := 0; i < funcs; i++ {
+			sb.WriteString("func fn" + string(rune('A'+(i%26))) + "() {\n")
+			for k := 0; k < 8; k++ {
+				sb.WriteString(bodyLine)
+			}
+			sb.WriteString("}\n")
 		}
-		src.WriteString("}\n")
+		return sb.String()
 	}
-	bigGo := filepath.Join(ws, "big.go")
-	_ = os.WriteFile(bigGo, []byte(src.String()), 0o644)
 
 	tc := &agent.ToolContext{
 		SessionID:  "s-read-p4",
 		Scope:      workspace.Scope{CWD: ws, DataDir: dataDir},
 		Permission: agent.PermissionAuto,
 	}
-	out := (readTool{}).Execute(context.Background(), tc, json.RawMessage(`{"path":"big.go"}`))
-	if out.IsError || !strings.Contains(out.Content, "结构大纲") || !strings.Contains(out.Content, "⋯") {
-		t.Fatalf("≥300 行源码应返回结构大纲：%+v", out)
+
+	// 1a. 常规 300–650 行且未超输出预算的源码应直出全文（不强制折叠大纲），支持后续整文件写回。
+	medGo := filepath.Join(ws, "medium.go")
+	_ = os.WriteFile(medGo, []byte(buildGoFile(40, "        x := 1\n")), 0o644)
+	medOut := (readTool{}).Execute(context.Background(), tc, json.RawMessage(`{"path":"medium.go"}`))
+	if medOut.IsError || strings.Contains(medOut.Content, "结构大纲") {
+		t.Fatalf("400 行未超字符预算源码应直接返回全文：%+v", medOut)
+	}
+	if wMed := (writeTool{}).Execute(context.Background(), tc, json.RawMessage(`{"path":"medium.go","content":"package demo\n"}`)); wMed.IsError {
+		t.Fatalf("完整读取 400 行源码后应允许整文件覆写：%+v", wMed)
 	}
 
-	// 仅读了大纲（partial）时直接整文件 write 覆写应报 partial 错。
+	// 1b. ≥800 行源码自动触发大纲模式（partial=true），且禁止未完整读回时直接整文件覆写。
+	bigGo := filepath.Join(ws, "big.go")
+	_ = os.WriteFile(bigGo, []byte(buildGoFile(90, "        x := 1\n")), 0o644)
+	out := (readTool{}).Execute(context.Background(), tc, json.RawMessage(`{"path":"big.go"}`))
+	if out.IsError || !strings.Contains(out.Content, "结构大纲") || !strings.Contains(out.Content, "⋯") {
+		t.Fatalf("≥800 行源码应返回结构大纲：%+v", out)
+	}
 	wPartial := (writeTool{}).Execute(context.Background(), tc, json.RawMessage(`{"path":"big.go","content":"package demo\n"}`))
 	if !wPartial.IsError || !strings.Contains(wPartial.Content, "partial") {
 		t.Fatalf("仅读大纲后整文件覆写应报 partial 错：%+v", wPartial)
+	}
+
+	// 1c. ≥300 行但正文已超单次输出字符预算（>35.4KB）的稠密源码同样触发结构大纲。
+	denseGo := filepath.Join(ws, "dense.go")
+	denseBody := "        value := \"" + strings.Repeat("d", 110) + "\"\n"
+	_ = os.WriteFile(denseGo, []byte(buildGoFile(35, denseBody)), 0o644)
+	denseOut := (readTool{}).Execute(context.Background(), tc, json.RawMessage(`{"path":"dense.go"}`))
+	if denseOut.IsError || !strings.Contains(denseOut.Content, "结构大纲") {
+		t.Fatalf("≥300 行且超字符预算的稠密源码应返回结构大纲：%+v", denseOut)
 	}
 
 	// 2. BMP 返回「不支持的图片格式」友好提示；PNG 返回多模态 Images。

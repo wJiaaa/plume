@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -330,6 +331,11 @@ func OpenFilePreview(a *state.App, h *Host, filePath string) {
 // OpenFilePreviewAtLine 打开或复用文件预览标签页并定位到指定行号。
 func OpenFilePreviewAtLine(a *state.App, h *Host, filePath string, line int) {
 	newView(a, h).openFilePreviewAtLine(filePath, line)
+}
+
+// OpenFilePreviewAtTime 打开或复用视频预览标签页并定位到指定播放进度（可选自动续播）。
+func OpenFilePreviewAtTime(a *state.App, h *Host, filePath string, startPos time.Duration, autoplay bool) {
+	newView(a, h).openFilePreviewAtTime(filePath, startPos, autoplay)
 }
 
 // OpenMemoryDocumentPreview 打开或复用来自 MCP 的内存只读文档预览标签页（严禁落盘原路径或允许写入）。

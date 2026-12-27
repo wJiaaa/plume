@@ -321,4 +321,11 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 	}
 	opts.LoadImage = a.app.Composer.LoadImageFn
 	opts.OnImageClick = nil
+	if kind != KindBubble {
+		opts.RenderVideo = func(info markdown.VideoBlockInfo) bool {
+			return a.renderMarkdownInlineVideo(info, paneID, cwd, sessionID, msgID)
+		}
+	} else {
+		opts.RenderVideo = nil
+	}
 }

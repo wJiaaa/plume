@@ -245,6 +245,40 @@ func TestThinIndexThresholdAndMarkPromptedOnlyOnAccept(t *testing.T) {
 	}
 }
 
+func TestBuildThinIndexOmittedShowsPartialRecallGuidance(t *testing.T) {
+	ctx := context.Background()
+	store := NewStore(t.TempDir(), time.Now)
+	for _, preference := range []string{"Prefer short answers.", "Use metric units.", "Keep all dates in UTC.", "Use Go for examples."} {
+		if _, err := store.AddUserEntry(preference); err != nil {
+			t.Fatal(err)
+		}
+	}
+	opts := ThinIndexOptions{MemoryAccess: "read", InlineThresholdBytes: 1, MaxIndexBytes: 512}
+	index, err := store.BuildThinIndex(ctx, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`mode="thin-index"`, "omitted", "This index is partial", "search or read `memory://` before guessing"} {
+		if !strings.Contains(index.Text, want) {
+			t.Fatalf("截断索引缺少 %q，got=%q", want, index.Text)
+		}
+	}
+	if len(index.Text) > opts.MaxIndexBytes || len(index.EntryIDs) != 4 {
+		t.Fatalf("截断索引超出预算或丢失引用，bytes=%d ids=%v", len(index.Text), index.EntryIDs)
+	}
+	for _, id := range index.EntryIDs {
+		entry, err := store.GetEntry(ctx, "", ScopeUser, "", id)
+		if err != nil || entry.LastPromptedAt != 0 {
+			t.Fatalf("预览后记忆状态异常，LastPromptedAt=%d err=%v", entry.LastPromptedAt, err)
+		}
+	}
+	opts.MaxIndexBytes = DefaultThinIndexMaxBytes
+	full, err := store.BuildThinIndex(ctx, opts)
+	if err != nil || strings.Contains(full.Text, "omitted") {
+		t.Fatalf("完整索引不应提示截断，got=%q err=%v", full.Text, err)
+	}
+}
+
 func TestThreeStateMemoryRevocationLifecycle(t *testing.T) {
 	ctx := context.Background()
 	repo := t.TempDir()

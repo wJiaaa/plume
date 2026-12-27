@@ -233,6 +233,9 @@ func normalizeSearchArgs(raw json.RawMessage) json.RawMessage {
 		"filePath":        "path",
 		"caseInsensitive": "case_insensitive",
 		"filesOnly":       "files_only",
+		"outputMode":      "output_mode",
+		"fileType":        "type",
+		"file_type":       "type",
 	})
 }
 

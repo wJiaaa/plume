@@ -19,44 +19,47 @@ import (
 
 // TranscriptViewport 封装单视口列表滚动、回合锚定、问题导航与划词引用态，供主窗与独立窗隔离滚动。
 type TranscriptViewport struct {
-	ListEl             *ui.ListElement[TranscriptItem, string]
-	ScrollState        *ui.ScrollState
-	Returning          bool
-	ReturnEndAt        time.Time
-	ReturnGoal         float32
-	HoldUntil          time.Time
-	SlackHoldUntil     time.Time
-	Slack              float32
-	TurnAnchor         TranscriptTurnAnchor
-	OnHold             func()
-	ContentBelowView   float32
-	ContentBottomY     float32 // 最后一条真实内容底边的窗口纵坐标，0 表示还没测到
-	UnreadWhileAway    int
-	unreadSig          *ui.Signal[int]
-	QnavHovered        int
-	QnavCenter         int
-	QnavEngaged        bool
-	QnavDismissed      bool
-	QnavKeyboard       bool
-	QnavLastCount      int
-	SelQuote           SelectionQuoteState
-	Window             kit.TranscriptWindow
-	WindowTotalTurns   int
-	WindowLeftBottom   bool
-	PendingJumpMsgID   int
-	JumpFlashMsgID     int
-	JumpFlashGen       uint64
-	OnJumpFlash        func(msgID int, gen uint64)
-	PendingAnchorKey   string
-	PendingScrollToEnd bool
-	LastFadeViewH      float32
-	WindowCacheValid   bool
-	WindowCacheSig     uint64
-	WindowCacheCount   int
-	WindowCacheStart   int
-	WindowCacheEnd     int
-	WindowCacheTotal   int
-	WindowCacheItems   []TranscriptItem
+	ListEl              *ui.ListElement[TranscriptItem, string]
+	ScrollState         *ui.ScrollState
+	Returning           bool
+	ReturnEndAt         time.Time
+	ReturnGoal          float32
+	HoldUntil           time.Time
+	SlackHoldUntil      time.Time
+	Slack               float32
+	TurnAnchor          TranscriptTurnAnchor
+	OnHold              func()
+	ContentBelowView    float32
+	ContentBottomY      float32 // 最后一条真实内容底边的窗口纵坐标，0 表示还没测到
+	UnreadWhileAway     int
+	unreadSig           *ui.Signal[int]
+	QnavHovered         int
+	QnavCenter          int
+	QnavEngaged         bool
+	QnavDismissed       bool
+	QnavKeyboard        bool
+	QnavLastCount       int
+	SelQuote            SelectionQuoteState
+	Window              kit.TranscriptWindow
+	WindowTotalTurns    int
+	WindowLeftBottom    bool
+	PendingJumpMsgID    int
+	JumpFlashMsgID      int
+	JumpFlashGen        uint64
+	OnJumpFlash         func(msgID int, gen uint64)
+	PendingAnchorKey    string
+	PendingScrollToEnd  bool
+	LastFadeViewH       float32
+	WindowCacheValid    bool
+	WindowCacheSig      uint64
+	WindowCacheCount    int
+	WindowCacheStart    int
+	WindowCacheEnd      int
+	WindowCacheTotal    int
+	WindowCacheItems    []TranscriptItem
+	WindowCacheStripped []TranscriptItem
+	WindowCacheGroups   map[string]TranscriptToolGroupMeta
+	WindowCacheTail     TranscriptTailMeta
 }
 
 type ChatMessage struct {
@@ -391,11 +394,12 @@ type SessionView struct {
 	LastToolFinishedAt time.Time
 	TurnRun            TurnRunMetrics
 	TouchedFiles       map[string]bool
-	// transcriptCache / RoundWeights 按轻量签名缓存虚拟列表与回合权重，避免每帧全量扫描。
+	// transcriptCache / RoundCache / RoundWeights 按轻量签名缓存虚拟列表、已结算回合条目与回合权重，避免每帧全量扫描。
 	TranscriptCacheValid bool
 	TranscriptCacheSig   uint64
 	TranscriptCacheCount int
 	TranscriptCacheItems []TranscriptItem
+	RoundCache           []TranscriptRoundCacheEntry
 	RoundWeights         struct {
 		Valid  bool
 		Sig    uint64
@@ -461,36 +465,32 @@ const (
 	ItemSlack
 	// ItemAnchoredTurn 将新发送后的活跃回合包成单一最小高行，使流式未满屏期间行高恒定、满屏后原生交还 FollowEnd。
 	ItemAnchoredTurn
-	ItemShowEarlier
-	ItemShowLater
 )
 
 type TranscriptItem struct {
-	Kind              TranscriptItemKind
-	Key               string
-	TopGap            float32
-	Turn              int
-	RoundIdx          int
-	WindowHiddenCount int
-	WindowStepCount   int
-	Msg               *ChatMessage
-	ReplyDoc          *markdown.PreparedDocument
-	ReplyChunkIdx     int
-	IsLastUser        bool
-	ShowTimeSep       bool
-	GroupKey          string
-	GroupMembers      []ToolGroupMember
-	IsTurnTail        bool
-	IsLastRound       bool
-	TurnStats         *TurnFooterStats
-	ThinkingLive      bool
-	HasTail           bool           // 将运行行/续写槽直接嵌在当前末尾内容行底部，确保 ui.List.glideToEnd 跟踪本行增长
-	TurnMessages      []*ChatMessage // 供末尾状态槽计算运行行与暂停/失败续写状态
-	LastReplyMsg      *ChatMessage   // 供末尾状态槽追踪流式进度与失败/停止状态
-	SessionActive     bool
-	Compaction        *session.CompactionRun
-	FromModel         string
-	ToModel           string
+	Kind          TranscriptItemKind
+	Key           string
+	TopGap        float32
+	Turn          int
+	RoundIdx      int
+	Msg           *ChatMessage
+	ReplyDoc      *markdown.PreparedDocument
+	ReplyChunkIdx int
+	IsLastUser    bool
+	ShowTimeSep   bool
+	GroupKey      string
+	GroupMembers  []ToolGroupMember
+	IsTurnTail    bool
+	IsLastRound   bool
+	TurnStats     *TurnFooterStats
+	ThinkingLive  bool
+	HasTail       bool           // 将运行行/续写槽直接嵌在当前末尾内容行底部，确保 ui.List.glideToEnd 跟踪本行增长
+	TurnMessages  []*ChatMessage // 供末尾状态槽计算运行行与暂停/失败续写状态
+	LastReplyMsg  *ChatMessage   // 供末尾状态槽追踪流式进度与失败/停止状态
+	SessionActive bool
+	Compaction    *session.CompactionRun
+	FromModel     string
+	ToModel       string
 }
 
 // 对话流重算会复制压缩快照，按地址判等会让内容未变的压缩行重新挂载。
@@ -505,7 +505,6 @@ func compactionSnapshotsEqual(a, b *session.CompactionRun) bool {
 func (a TranscriptItem) Equal(b TranscriptItem) bool {
 	return a.Kind == b.Kind && a.Key == b.Key && a.TopGap == b.TopGap &&
 		a.Turn == b.Turn && a.RoundIdx == b.RoundIdx &&
-		a.WindowHiddenCount == b.WindowHiddenCount && a.WindowStepCount == b.WindowStepCount &&
 		a.Msg == b.Msg && a.ReplyDoc == b.ReplyDoc && a.ReplyChunkIdx == b.ReplyChunkIdx &&
 		a.IsLastUser == b.IsLastUser && a.ShowTimeSep == b.ShowTimeSep && a.GroupKey == b.GroupKey &&
 		a.IsTurnTail == b.IsTurnTail && a.IsLastRound == b.IsLastRound &&

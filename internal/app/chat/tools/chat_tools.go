@@ -3,7 +3,6 @@ package tools
 
 import (
 	"cmp"
-	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
@@ -13,7 +12,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
-	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
@@ -101,37 +99,12 @@ func ToolSemanticIcon(name string) *ui.SVG {
 	return icons.Terminal
 }
 
-// ToolCategory 返回工具在对话流中的分组类别：连续 mcp__* 合为 mcp，后台/监视归入 terminal。
+// ToolCategory 返回工具在对话流中的分组类别（直接复用 ToolCallEntry.EnsureParsedArgs 缓存结果，零重复解析）。
 func ToolCategory(tc *state.ToolCallEntry) string {
 	if tc == nil {
 		return ""
 	}
-	return toolKindCategory(tc.Name, tc.EffectiveInput())
-}
-
-// toolKindCategory 对齐旧 Plume tool-category.ts 的归类。
-func toolKindCategory(name string, raw json.RawMessage) string {
-	canon := canonicalBuiltinToolName(name)
-	switch canon {
-	case "read", "ls", "glob", "grep", "recall":
-		return "explore"
-	case "write", "edit":
-		return "files"
-	case "bash", "bash_output", "monitor", "bg_delivery":
-		if canon == "bash" && agent.IsReadOnlyShellCommand(ExtractToolJSONString(raw, "command")) {
-			return "explore"
-		}
-		return "terminal"
-	case "web_search", "web_fetch":
-		return "web"
-	case "browser_open", "browser_read", "browser_act", "browser_tabs", "browser_viewport", "browser_screenshot":
-		return "browser"
-	default:
-		if strings.HasPrefix(canon, "mcp__") {
-			return "mcp"
-		}
-		return name
-	}
+	return tc.Category()
 }
 
 // ToolCategoryMerges 控制连续工具调用是否聚合为同一颗高质感工具胶囊。

@@ -543,7 +543,7 @@ func (t *turnHoverTracker) sync() {
 }
 
 func bindTranscriptRowFocusHover(rowEl ui.Element, it state.TranscriptItem, hover *turnHoverTracker, focusedFrom *ui.Signal[string], focusedRowRect *ui.Signal[ui.Rect]) {
-	if hover != nil && it.Kind != state.ItemUser && it.Kind != state.ItemShowEarlier && it.Kind != state.ItemShowLater && it.Turn >= 0 {
+	if hover != nil && it.Kind != state.ItemUser && it.Turn >= 0 {
 		c := ui.Current()
 		rowKey, turn := it.Key, it.Turn
 		var lastMods ui.Modifiers

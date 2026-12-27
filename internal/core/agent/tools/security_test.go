@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -322,7 +323,8 @@ func TestToolsSecurityReadEditAndOutputBounds(t *testing.T) {
 
 	// 3. read 单行超长被窗口截断时必须标 partial=true（防止随后 write 误判全文已读）。
 	longLine := filepath.Join(ws, "minified.js")
-	if err := os.WriteFile(longLine, []byte(strings.Repeat("a", readLongLineThreshold+500)), 0o644); err != nil {
+	rawLine := []byte(strings.Repeat("a", readLongLineThreshold+500))
+	if err := os.WriteFile(longLine, rawLine, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	inReadLong, _ := json.Marshal(map[string]any{"path": "minified.js"})
@@ -330,7 +332,7 @@ func TestToolsSecurityReadEditAndOutputBounds(t *testing.T) {
 	if outLong.IsError {
 		t.Fatalf("读取超长单行文件失败：%s", outLong.Content)
 	}
-	if msg := checkReadBeforeModify(dataDir, tcDeny.SessionID, longLine, "minified.js", true); msg == "" {
+	if msg := checkReadBeforeModify(dataDir, tcDeny.SessionID, longLine, "minified.js", true, sha256.Sum256(rawLine)).errMsg; msg == "" {
 		t.Fatal("单行超长截断后写整文件应被 checkReadBeforeModify 拦截（必须标 partial=true）")
 	}
 

@@ -1,17 +1,14 @@
-// panel_preview_video_stage.go 渲染视频播放器内联舞台、缓冲旋转圈、中央毛玻璃大播放键、双图标交叉微动效、HUD 与错误回退卡。
-package preview
+// stage.go 渲染 Satin 视频播放器主入口、内联舞台、缓冲旋转圈、大播放键、角落快捷图标、HUD 与错误回退页。
+package videoplayer
 
 import (
-	"fmt"
 	"math"
-	"path/filepath"
 	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
@@ -19,25 +16,25 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (ctrl *videoPlayerCtrl) clearHoverStates() {
+func (ctrl *Controller) clearHoverStates() {
 	ctrl.hoverCtrlSig.Set(false)
 	ctrl.hoverVolSig.Set(false)
 	ctrl.scrubHoverSig.Set(false)
 }
 
-func (ctrl *videoPlayerCtrl) wake() {
+func (ctrl *Controller) wake() {
 	if ctrl.idleSig.Peek() {
 		ctrl.idleSig.Set(false)
 	}
 	ctrl.scheduleIdle()
 }
 
-func (ctrl *videoPlayerCtrl) scheduleIdle() {
-	stopVideoTimer(&ctrl.cancelIdle)
+func (ctrl *Controller) scheduleIdle() {
+	stopTimer(&ctrl.cancelIdle)
 	if !ctrl.alive || ctrl.ctx == nil || !ctrl.playingSig.Peek() || ui.Untrack(ctrl.hasErrMemo.Get) {
 		return
 	}
-	ctrl.cancelIdle = ctrl.ctx.After(videoIdleDelay, func() {
+	ctrl.cancelIdle = ctrl.ctx.After(idleDelay, func() {
 		ctrl.cancelIdle = nil
 		if !ctrl.alive || !ctrl.playingSig.Peek() {
 			return
@@ -50,17 +47,17 @@ func (ctrl *videoPlayerCtrl) scheduleIdle() {
 	})
 }
 
-func (ctrl *videoPlayerCtrl) showHud(text string) {
+func (ctrl *Controller) showHud(text string) {
 	if text == "" {
 		return
 	}
 	ctrl.hudTextSig.Set(text)
 	ctrl.hudVisibleSig.Set(true)
-	stopVideoTimer(&ctrl.cancelHud)
+	stopTimer(&ctrl.cancelHud)
 	if !ctrl.alive || ctrl.ctx == nil {
 		return
 	}
-	ctrl.cancelHud = ctrl.ctx.After(videoHudDelay, func() {
+	ctrl.cancelHud = ctrl.ctx.After(hudDelay, func() {
 		ctrl.cancelHud = nil
 		if ctrl.alive {
 			ctrl.hudVisibleSig.Set(false)
@@ -68,12 +65,12 @@ func (ctrl *videoPlayerCtrl) showHud(text string) {
 	})
 }
 
-func (ctrl *videoPlayerCtrl) startBufferTimer() {
-	stopVideoTimer(&ctrl.cancelBuf)
+func (ctrl *Controller) startBufferTimer() {
+	stopTimer(&ctrl.cancelBuf)
 	if !ctrl.alive || ctrl.ctx == nil {
 		return
 	}
-	ctrl.cancelBuf = ctrl.ctx.After(videoBufferDelay, func() {
+	ctrl.cancelBuf = ctrl.ctx.After(bufferDelay, func() {
 		ctrl.cancelBuf = nil
 		if ctrl.alive && ui.Untrack(ctrl.loadingMemo.Get) {
 			ctrl.bufferingShownSig.Set(true)
@@ -81,9 +78,9 @@ func (ctrl *videoPlayerCtrl) startBufferTimer() {
 	})
 }
 
-func (ctrl *videoPlayerCtrl) syncBuffering(loading bool) {
+func (ctrl *Controller) syncBuffering(loading bool) {
 	if !loading {
-		stopVideoTimer(&ctrl.cancelBuf)
+		stopTimer(&ctrl.cancelBuf)
 		if ctrl.bufferingShownSig.Peek() {
 			ctrl.bufferingShownSig.Set(false)
 		}
@@ -97,85 +94,78 @@ func (ctrl *videoPlayerCtrl) syncBuffering(loading bool) {
 	}
 }
 
-func (ctrl *videoPlayerCtrl) handleKey(k ui.KeyEvent, allowEscape bool) bool {
+// HandleKey 处理无修饰键的视频播放器快捷键（Space/K、方向键、M、F、Esc）。
+func (ctrl *Controller) HandleKey(k ui.KeyEvent, allowEscape bool) bool {
 	if k.Mods != 0 {
 		return false
 	}
 	switch k.Key {
 	case ui.KeySpace, ui.KeyK:
-		ctrl.togglePlay()
+		ctrl.TogglePlay()
 		return true
 	case ui.KeyLeft:
-		ctrl.seekBy(-videoSeekStep)
+		ctrl.seekBy(-seekStep)
 		return true
 	case ui.KeyRight:
-		ctrl.seekBy(videoSeekStep)
+		ctrl.seekBy(seekStep)
 		return true
 	case ui.KeyUp:
-		ctrl.stepVolume(videoVolumeStep)
+		ctrl.stepVolume(volumeStep)
 		return true
 	case ui.KeyDown:
-		ctrl.stepVolume(-videoVolumeStep)
+		ctrl.stepVolume(-volumeStep)
 		return true
 	case ui.KeyM:
-		ctrl.toggleMute(true)
+		ctrl.ToggleMute(true)
 		return true
 	case ui.KeyF:
-		ctrl.toggleFullscreen()
+		if ctrl.fullscreenSig.Peek() && ctrl.lightboxMode {
+			ctrl.ToggleExpanded()
+			return true
+		}
+		ctrl.ToggleFullscreen()
 		return true
 	case ui.KeyEscape:
 		if allowEscape && ctrl.fullscreenSig.Peek() {
-			ctrl.exitFullscreen()
+			ctrl.handleOverlayEscape()
 			return true
 		}
 	}
 	return false
 }
 
-func (a *view) buildVideoPreviewPane(tabID int, st *TabState) {
+// View 渲染 Satin 视频播放器（包含内联舞台与自带的 FLIP 全屏层）。
+func View(opts Options) {
 	c := ui.Current()
 	pal := theme.Reader()
 	palReduced := theme.ReducedOf(pal)
 	readReduced := func() bool {
-		return (a != nil && a.app != nil && a.app.ReduceMotion()) || palReduced()
+		return (opts.Reduced != nil && opts.Reduced()) || palReduced()
 	}
-	onRetry := func() {
-		if a != nil && st != nil {
-			a.loadFilePreviewForTab(tabID, st, previewLoadOpts{})
-		}
-	}
-	onOpenExt := func() {
-		if a != nil && st != nil {
-			a.openPreviewExternally(st)
-		}
-	}
-
-	vp := st.VideoPlayer
-	if vp == nil {
-		errDetail := strings.TrimSpace(st.MediaErr)
-		buildVideoErrorPane(fmt.Sprintf("prev-video-err-%d", tabID), func() string { return errDetail }, onRetry, onOpenExt)
+	if opts.Player == nil {
+		buildErrorPane(opts.Key+"-err", opts.Text, opts.ErrorDetail, opts.OnRetry, opts.OnOpenExternal)
 		return
 	}
 
-	ctrl := newVideoPlayerCtrl(vp, filepath.Base(st.Path), readReduced, onRetry, onOpenExt)
-	ctrl.bind(c)
-	// 视图卸载时（折叠面板、切走标签页、切会话、关 Tab、弹出/收回）清理定时器并暂停播放，杜绝后台续播。
+	ctrl := NewController(opts)
+	ctrl.readReduced = readReduced
+	ctrl.Bind(c)
+	// 视图卸载时清理定时器并暂停播放，杜绝切标签、切会话或滚出视口后的后台幽灵声音。
 	ui.OnCleanup(func() {
-		ctrl.dispose()
-		vp.Pause()
+		ctrl.Dispose()
+		opts.Player.Pause()
 	})
 
-	keyBase := fmt.Sprintf("prev-video-%d", tabID)
-	buildVideoInlineStage(keyBase+"-inline", ctrl, pal, readReduced)
-	buildVideoFullscreenOverlay(keyBase+"-fs", ctrl, pal, readReduced)
+	buildInlineStage(opts.Key+"-inline", ctrl, pal, readReduced, opts.AutoFocusInline)
+	buildFullscreenOverlay(opts.Key+"-fs", ctrl, pal, readReduced)
 }
 
-func buildVideoInlineStage(key string, ctrl *videoPlayerCtrl, pal ui.Reader[theme.Palette], readReduced func() bool) {
+func buildInlineStage(key string, ctrl *Controller, pal ui.Reader[theme.Palette], readReduced func() bool, autoFocus bool) {
 	var stageEl ui.Element
 	stageEl = ui.Box().Key(key).Ref(&stageEl).Style(
 		s.Background(s.RGB(0, 0, 0)),
 		s.Overflow(s.Clip),
-		s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
+		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill),
 		s.Cursor(func() s.CursorShape {
 			if ctrl.idleSig.Get() && !ctrl.hasErrMemo.Get() && !ctrl.fsMountedSig.Get() {
 				return s.CursorNone
@@ -184,32 +174,33 @@ func buildVideoInlineStage(key string, ctrl *videoPlayerCtrl, pal ui.Reader[them
 		}),
 	).TabStop(true).
 		Role(ui.RoleRegion).
-		Label(locales.PreviewVideoPlayerLabel).
+		Label(ctrl.textReader(TextPlayerLabel)).
 		OnPointerMove(func(_, _ float32) { ctrl.wake() }).
-		OnKey(func(k ui.KeyEvent) bool { return ctrl.handleKey(k, false) })
+		OnKey(func(k ui.KeyEvent) bool { return ctrl.HandleKey(k, false) })
+	if autoFocus {
+		stageEl.AutoFocus()
+	}
 	ctrl.inlineRoot = stageEl
 
 	stageSize := stageEl.Size()
 	narrowMemo := ui.NewMemo(func() bool {
 		w := stageSize.Get().Width
-		return w > 0 && w < videoNarrowWidth
+		return w > 0 && w < narrowWidth
 	})
 	veryNarrowMemo := ui.NewMemo(func() bool {
 		w := stageSize.Get().Width
-		return w > 0 && w < videoVeryNarrowWidth
+		return w > 0 && w < veryNarrowWidth
 	})
 	videoLabel := func() string {
 		if ctrl.title != "" {
 			return ctrl.title
 		}
-		return locales.PreviewVideoPlayerLabel()
+		return ctrl.text(TextPlayerLabel)
 	}
 
-	// 进入全屏时内联控件 48ms 利落轻沉淡出（早于全屏控件在进度 0.70 处淡入，留出纯净空白期绝不同框重影），
-	// 退出落定归位后 140ms 轻盈上浮淡入。
 	const inlineChromeOutDur = 48 * time.Millisecond
 	inlineChromeAnim := ui.NewAnimated(float32(1), ui.Animation{Duration: motion.DurationSmallOut, Ease: motion.EaseOutStrong})
-	watchVideoAfterFirst(func() [2]bool {
+	watchAfterFirst(func() [2]bool {
 		return [2]bool{ctrl.fullscreenSig.Get(), ctrl.fsMountedSig.Get()}
 	}, func(st [2]bool) {
 		fs, mounted := st[0], st[1]
@@ -230,11 +221,11 @@ func buildVideoInlineStage(key string, ctrl *videoPlayerCtrl, pal ui.Reader[them
 		}
 	})
 	inlineChromeShown := ui.NewMemo(func() bool {
-		return !ctrl.hasErrMemo.Get() && (!ctrl.fsMountedSig.Get() || inlineChromeAnim.Get() > videoHideAlphaEps)
+		return !ctrl.hasErrMemo.Get() && (!ctrl.fsMountedSig.Get() || inlineChromeAnim.Get() > hideAlphaEps)
 	})
 
 	stageEl.Children(func() {
-		// 独立底层点击热区承载单击播放/暂停（按 Satin 规范不做双击全屏）；全屏飞行期间内联视频同帧隐身防双影。
+		// 独立底层点击热区承载单击播放/暂停；全屏飞行期间内联视频同帧隐身防双影。
 		ui.Box().Key(key+"-hit").Style(
 			s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
 			s.Align(s.Center), s.Justify(s.Center),
@@ -248,7 +239,7 @@ func buildVideoInlineStage(key string, ctrl *videoPlayerCtrl, pal ui.Reader[them
 			if ctrl.fsMountedSig.Peek() {
 				return
 			}
-			ctrl.togglePlay()
+			ctrl.TogglePlay()
 			if stageEl.Valid() {
 				stageEl.Focus()
 			}
@@ -264,15 +255,18 @@ func buildVideoInlineStage(key string, ctrl *videoPlayerCtrl, pal ui.Reader[them
 					return s.Transform{Y: 6 * (1 - inlineChromeAnim.Get())}
 				}),
 			).PassThrough(true).IgnoreInput(ctrl.fsMountedSig.Get).Children(func() {
-				buildVideoSpinner(key+"-spin", ctrl, readReduced)
-				buildVideoBigPlay(key+"-bigplay", ctrl, readReduced, func() {
-					ctrl.togglePlay()
+				if ctrl.mode == ModeInline && ctrl.onOpenPreview != nil {
+					buildCornerActionBar(key+"-corner", ctrl, readReduced)
+				}
+				buildSpinner(key+"-spin", ctrl, readReduced)
+				buildBigPlay(key+"-bigplay", ctrl, readReduced, func() {
+					ctrl.TogglePlay()
 					if stageEl.Valid() {
 						stageEl.Focus()
 					}
 				})
-				buildVideoHud(key+"-hud", ctrl, readReduced)
-				buildVideoControlBar(key+"-ctrl", ctrl, pal, readReduced, narrowMemo.Get, veryNarrowMemo.Get, false)
+				buildHud(key+"-hud", ctrl, readReduced)
+				buildControlBar(key+"-ctrl", ctrl, pal, readReduced, narrowMemo.Get, veryNarrowMemo.Get, false)
 			})
 		})
 
@@ -280,13 +274,65 @@ func buildVideoInlineStage(key string, ctrl *videoPlayerCtrl, pal ui.Reader[them
 			ui.Box().Key(key+"-err-wrap").Style(
 				s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
 			).Children(func() {
-				buildVideoErrorPane(key+"-err", ctrl.errTextMemo.Get, ctrl.onRetry, ctrl.onOpenExt)
+				buildErrorPane(key+"-err", ctrl.textFn, ctrl.errTextMemo.Get, ctrl.onRetry, ctrl.onOpenExt)
 			})
 		})
 	})
 }
 
-func buildVideoSpinner(key string, ctrl *videoPlayerCtrl, readReduced func() bool) {
+// buildCornerActionBar 在内联裸画布右上角呈现极简毛玻璃图标动作（转右侧预览）。
+func buildCornerActionBar(key string, ctrl *Controller, readReduced func() bool) {
+	alpha := theme.AnimateToOrJump(func() float32 {
+		if ctrl.idleSig.Get() {
+			return 0
+		}
+		return 1
+	}, ui.Animation{Duration: ctrlFadeDur, Ease: motion.EaseOut}, readReduced)
+
+	ui.Row().Key(key).Style(
+		s.Position(s.Absolute), s.Top(8), s.Right(8), s.Gap(6), s.Align(s.Center),
+		ui.LiveOpacity(alpha),
+	).IgnoreInput(ctrl.idleSig.Get).OnHover(func(in bool) {
+		ctrl.hoverCtrlSig.Set(in)
+		if in {
+			ctrl.wake()
+		}
+	}).Children(func() {
+		if ctrl.onOpenPreview != nil {
+			buildCornerGlassIcon(key+"-preview", icons.Columns, ctrl.textReader(TextOpenInPreview), ctrl.openPreviewWithCurrentPos)
+		}
+	})
+}
+
+func buildCornerGlassIcon(key string, icon *ui.SVG, label func() string, onClick func()) {
+	var btnEl ui.Element
+	btnEl = primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:          key,
+		Ref:          &btnEl,
+		Label:        label,
+		Tooltip:      label,
+		Tone:         primitive.ToneBare,
+		Width:        28,
+		Height:       28,
+		CustomRadius: 8,
+		Align:        s.Center,
+		Justify:      s.Center,
+		PressScale:   0.90,
+		ExtraStyle: []s.Attr{
+			s.Hover(s.Background(s.RGBA(255, 255, 255, 0.16))),
+			s.Pressed(s.Background(s.RGBA(255, 255, 255, 0.24))),
+		},
+		OnClick: onClick,
+		Children: func(primitive.InteractiveState) {
+			ui.Icon(icon).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.RGBA(255, 255, 255, 0.94)))
+		},
+	})
+	btnEl.Draw(func(painter *ui.Painter, r ui.Rect) {
+		theme.DrawGlassSurface(painter, r, glassSpec(8))
+	})
+}
+
+func buildSpinner(key string, ctrl *Controller, readReduced func() bool) {
 	ui.Show(ctrl.bufferingShownSig.Get, func() {
 		ui.Box().Key(key+"-layer").Style(
 			s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
@@ -294,7 +340,7 @@ func buildVideoSpinner(key string, ctrl *videoPlayerCtrl, readReduced func() boo
 		).IgnoreInput(true).Children(func() {
 			var ring ui.Element
 			ring = ui.Box().Key(key).Ref(&ring).Style(s.Width(28), s.Height(28), s.NoShrink(true)).IgnoreInput(true)
-			watchVideoAfterFirst(readReduced, func(bool) {
+			watchAfterFirst(readReduced, func(bool) {
 				if ring.Valid() {
 					ring.Repaint()
 				}
@@ -307,11 +353,11 @@ func buildVideoSpinner(key string, ctrl *videoPlayerCtrl, readReduced func() boo
 				progress := float32(0)
 				if !ui.Untrack(readReduced) {
 					painter.AnimationFrameRate(60)
-					ms := math.Mod(float64(painter.Now().UnixMilli()), videoSpinnerPeriodMS)
+					ms := math.Mod(float64(painter.Now().UnixMilli()), spinnerPeriodMS)
 					if ms < 0 {
-						ms += videoSpinnerPeriodMS
+						ms += spinnerPeriodMS
 					}
-					progress = float32(ms / videoSpinnerPeriodMS)
+					progress = float32(ms / spinnerPeriodMS)
 				}
 				circum := float32(2 * math.Pi * float64(rad))
 				arcLen := circum * 0.28
@@ -322,12 +368,12 @@ func buildVideoSpinner(key string, ctrl *videoPlayerCtrl, readReduced func() boo
 	})
 }
 
-func buildVideoBigPlay(key string, ctrl *videoPlayerCtrl, readReduced func() bool, onClick func()) {
+func buildBigPlay(key string, ctrl *Controller, readReduced func() bool, onClick func()) {
 	visibleMemo := ui.NewMemo(func() bool {
 		return !ctrl.isPlayingMemo.Get() && !ctrl.loadingMemo.Get() && !ctrl.hasErrMemo.Get() && !ctrl.hudVisibleSig.Get()
 	})
 	hoveredSig := ui.NewSignal(false)
-	fadeAnim := ui.Animation{Duration: videoBigPlayFadeDur, Ease: motion.EaseOutStrong}
+	fadeAnim := ui.Animation{Duration: bigPlayFadeDur, Ease: motion.EaseOutStrong}
 	alphaAnim := theme.AnimateToOrJump(func() float32 {
 		if visibleMemo.Get() {
 			return 1
@@ -336,7 +382,6 @@ func buildVideoBigPlay(key string, ctrl *videoPlayerCtrl, readReduced func() boo
 	}, fadeAnim, readReduced)
 	scaleAnim := theme.AnimateToOrJump(func() float32 {
 		if !visibleMemo.Get() {
-			// 暂停→播放时向外轻盈呼吸散开，其余隐藏（如 HUD 让位/缓冲）轻微收敛。
 			if ctrl.isPlayingMemo.Get() {
 				return 1.12
 			}
@@ -348,27 +393,33 @@ func buildVideoBigPlay(key string, ctrl *videoPlayerCtrl, readReduced func() boo
 		return 1
 	}, fadeAnim, readReduced)
 
-	// 外层居中盒承载显隐透明度与呼吸缩放，内层 ClickableBox 专注 PressScale 按压缩弹，避免两套姿态叠加冲突。
+	dim := float32(bigPlaySize)
+	icoSize := float32(26)
+	if ctrl.mode == ModeInline && !ctrl.fullscreenSig.Peek() {
+		dim = bigPlayInline
+		icoSize = 20
+	}
+
 	var btnEl ui.Element
 	ui.Box().Key(key+"-layer").Style(
 		s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
 		s.Align(s.Center), s.Justify(s.Center),
 	).PassThrough(true).Children(func() {
 		ui.Box().Key(key+"-pose").Style(
-			s.Width(videoBigPlaySize), s.Height(videoBigPlaySize),
+			s.Width(dim), s.Height(dim),
 			ui.LiveOpacity(alphaAnim),
 			ui.LivePose(func() s.Transform {
-				return s.Transform{Scale: max(float32(videoMinScale), scaleAnim.Get())}
+				return s.Transform{Scale: max(float32(minScale), scaleAnim.Get())}
 			}),
 		).IgnoreInput(func() bool { return !visibleMemo.Get() }).Children(func() {
 			btnEl = primitive.ClickableBox(primitive.ClickableBoxSpec{
 				Key:          key,
 				Ref:          &btnEl,
-				Label:        locales.PreviewMediaPlay,
+				Label:        ctrl.textReader(TextPlay),
 				Tone:         primitive.ToneBare,
-				Width:        videoBigPlaySize,
-				Height:       videoBigPlaySize,
-				CustomRadius: videoBigPlaySize / 2,
+				Width:        dim,
+				Height:       dim,
+				CustomRadius: dim / 2,
 				Align:        s.Center,
 				Justify:      s.Center,
 				PressScale:   0.92,
@@ -378,9 +429,9 @@ func buildVideoBigPlay(key string, ctrl *videoPlayerCtrl, readReduced func() boo
 					s.Shadow(s.BoxShadow{Y: 6, Blur: 24, Color: s.RGBA(0, 0, 0, 0.30)}),
 				},
 				Children: func(primitive.InteractiveState) {
-					// 播放三角形重心偏左，右移 2.5px 视觉居中。
+					// 播放三角形重心偏左，右移 2px 视觉居中。
 					ui.Icon(icons.Play).Style(
-						s.Width(26), s.Height(26), s.X(2.5), s.NoShrink(true),
+						s.Width(icoSize), s.Height(icoSize), s.X(2), s.NoShrink(true),
 						s.TextColor(s.RGBA(255, 255, 255, 0.94)),
 					)
 				},
@@ -388,9 +439,9 @@ func buildVideoBigPlay(key string, ctrl *videoPlayerCtrl, readReduced func() boo
 		})
 	})
 
-	wasShown := alphaAnim.Peek() > videoHideAlphaEps
-	watchVideoAfterFirst(alphaAnim.Get, func(a float32) {
-		shown := a > videoHideAlphaEps
+	wasShown := alphaAnim.Peek() > hideAlphaEps
+	watchAfterFirst(alphaAnim.Get, func(a float32) {
+		shown := a > hideAlphaEps
 		if shown != wasShown {
 			wasShown = shown
 			if btnEl.Valid() {
@@ -399,20 +450,20 @@ func buildVideoBigPlay(key string, ctrl *videoPlayerCtrl, readReduced func() boo
 		}
 	})
 	btnEl.Draw(func(painter *ui.Painter, r ui.Rect) {
-		if alphaAnim.Peek() <= videoHideAlphaEps {
+		if alphaAnim.Peek() <= hideAlphaEps {
 			return
 		}
-		theme.DrawGlassSurface(painter, r, videoGlassSpec(videoBigPlaySize/2))
+		theme.DrawGlassSurface(painter, r, glassSpec(dim/2))
 	})
 }
 
-func buildVideoHud(key string, ctrl *videoPlayerCtrl, readReduced func() bool) {
-	alphaAnim := ui.NewAnimated(float32(0), ui.Animation{Duration: videoHudInDur, Ease: motion.EaseOut})
-	watchVideoAfterFirst(ctrl.hudVisibleSig.Get, func(vis bool) {
-		dur := videoHudOutDur
+func buildHud(key string, ctrl *Controller, readReduced func() bool) {
+	alphaAnim := ui.NewAnimated(float32(0), ui.Animation{Duration: hudInDur, Ease: motion.EaseOut})
+	watchAfterFirst(ctrl.hudVisibleSig.Get, func(vis bool) {
+		dur := hudOutDur
 		target := float32(0)
 		if vis {
-			dur = videoHudInDur
+			dur = hudInDur
 			target = 1
 		}
 		theme.JumpOrAnimate(alphaAnim, target, ui.Animation{Duration: dur, Ease: motion.EaseOut}, ui.Untrack(readReduced))
@@ -427,7 +478,7 @@ func buildVideoHud(key string, ctrl *videoPlayerCtrl, readReduced func() bool) {
 			s.Background(s.RGBA(0, 0, 0, 0.58)),
 			ui.LiveOpacity(alphaAnim),
 			ui.LivePose(func() s.Transform {
-				return s.Transform{Scale: max(float32(videoMinScale), 0.96+0.04*alphaAnim.Get())}
+				return s.Transform{Scale: max(float32(minScale), 0.96+0.04*alphaAnim.Get())}
 			}),
 		).IgnoreInput(true).Children(func() {
 			ui.Text(ctrl.hudTextSig.Get).Style(
@@ -439,7 +490,17 @@ func buildVideoHud(key string, ctrl *videoPlayerCtrl, readReduced func() bool) {
 	})
 }
 
-func buildVideoErrorPane(key string, errDetail func() string, onRetry, onOpenExt func()) {
+func buildErrorPane(key string, textFn TextFunc, errDetail func() string, onRetry, onOpenExt func()) {
+	readText := func(k TextKey) func() string {
+		return func() string {
+			if textFn != nil {
+				if v := textFn(k); v != "" {
+					return v
+				}
+			}
+			return defaultText(k)
+		}
+	}
 	ui.Column().Key(key).Style(
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill),
 		s.Background(s.RGB(0, 0, 0)),
@@ -453,7 +514,7 @@ func buildVideoErrorPane(key string, errDetail func() string, onRetry, onOpenExt
 		).Children(func() {
 			ui.Icon(icons.Film).Style(s.Width(22), s.Height(22), s.TextColor(s.RGBA(255, 255, 255, 0.78)))
 		})
-		ui.Text(locales.PreviewVideoLoadFailed).Style(
+		ui.Text(readText(TextLoadFailed)).Style(
 			s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold),
 			s.TextAlign(s.Center), s.TextColor(s.RGB(255, 255, 255)),
 		)
@@ -463,41 +524,45 @@ func buildVideoErrorPane(key string, errDetail func() string, onRetry, onOpenExt
 				s.TextAlign(s.Center), s.TextColor(s.RGBA(255, 255, 255, 0.64)),
 			)
 		})
-		ui.Text(locales.PreviewMediaUnsupported).Style(
+		ui.Text(readText(TextUnsupported)).Style(
 			s.FontSize(theme.FontCaption), s.MaxWidth(360),
 			s.TextAlign(s.Center), s.TextColor(s.RGBA(255, 255, 255, 0.50)),
 		)
 		ui.Row().Style(s.Gap(theme.Space8), s.Margin(theme.Space4, 0, 0, 0)).Children(func() {
-			action.Button(action.ButtonSpec{
-				Key:     key + "-retry",
-				Icon:    icons.RotateCw,
-				Label:   locales.PreviewVideoRetry,
-				Tone:    action.ToneSecondary,
-				Size:    action.SizeMD,
-				OnClick: onRetry,
-			})
-			action.Button(action.ButtonSpec{
-				Key:     key + "-open",
-				Label:   locales.PreviewOpenDefault,
-				Tone:    action.ToneCard,
-				Size:    action.SizeMD,
-				OnClick: onOpenExt,
-			})
+			if onRetry != nil {
+				action.Button(action.ButtonSpec{
+					Key:     key + "-retry",
+					Icon:    icons.RotateCw,
+					Label:   readText(TextRetry),
+					Tone:    action.ToneSecondary,
+					Size:    action.SizeMD,
+					OnClick: onRetry,
+				})
+			}
+			if onOpenExt != nil {
+				action.Button(action.ButtonSpec{
+					Key:     key + "-open",
+					Label:   readText(TextOpenDefault),
+					Tone:    action.ToneCard,
+					Size:    action.SizeMD,
+					OnClick: onOpenExt,
+				})
+			}
 		})
 	})
 }
 
-func buildSwapIcon(key string, iconA, iconB *ui.SVG, showB func() bool, narrow func() bool, readReduced func() bool) {
+func buildSwapIcon(key string, iconA, iconB *ui.SVG, showB func() bool, narrow func() bool, compact bool, readReduced func() bool) {
 	prog := theme.AnimateToOrJump(func() float32 {
 		if showB() {
 			return 1
 		}
 		return 0
-	}, ui.Animation{Duration: videoSwapDur, Ease: motion.EaseOutStrong}, readReduced)
+	}, ui.Animation{Duration: swapDur, Ease: motion.EaseOutStrong}, readReduced)
 
 	ui.Box().Key(key).Style(
-		s.Width(func() s.Length { return s.Px(glassIconDim(narrow())) }),
-		s.Height(func() s.Length { return s.Px(glassIconDim(narrow())) }),
+		s.Width(func() s.Length { return s.Px(glassIconDim(narrow(), compact)) }),
+		s.Height(func() s.Length { return s.Px(glassIconDim(narrow(), compact)) }),
 		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 	).Children(func() {
 		ui.Icon(iconA).Style(
@@ -508,7 +573,7 @@ func buildSwapIcon(key string, iconA, iconB *ui.SVG, showB func() bool, narrow f
 			ui.LivePose(func() s.Transform {
 				t := 1 - prog.Get()
 				return s.Transform{
-					Scale:  max(float32(videoMinScale), 0.6+0.4*t),
+					Scale:  max(float32(minScale), 0.6+0.4*t),
 					Rotate: 12 * (1 - t),
 				}
 			}),
@@ -521,7 +586,7 @@ func buildSwapIcon(key string, iconA, iconB *ui.SVG, showB func() bool, narrow f
 			ui.LivePose(func() s.Transform {
 				t := prog.Get()
 				return s.Transform{
-					Scale:  max(float32(videoMinScale), 0.6+0.4*t),
+					Scale:  max(float32(minScale), 0.6+0.4*t),
 					Rotate: -12 * (1 - t),
 				}
 			}),
@@ -529,7 +594,7 @@ func buildSwapIcon(key string, iconA, iconB *ui.SVG, showB func() bool, narrow f
 	})
 }
 
-func videoGlassSpec(radius float32) theme.GlassSurfaceSpec {
+func glassSpec(radius float32) theme.GlassSurfaceSpec {
 	return theme.GlassSurfaceSpec{
 		Blur:       20,
 		Saturation: 1.6,

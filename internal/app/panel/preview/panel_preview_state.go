@@ -133,7 +133,9 @@ type TabState struct {
 	TextShownBytes         int64          // 大文本当前窗口实际载入的字节数
 	TextForceFull          bool           // 用户是否显式请求全量加载（仅 ≤ MaxPreviewForceFullTextBytes 生效）
 	VideoPlayer            *ui.VideoPlayer
-	MediaErr               string // 音视频同步打开失败时的错误摘要，随 ClearMediaResources 清零
+	MediaErr               string        // 音视频同步打开失败时的错误摘要，随 ClearMediaResources 清零
+	PendingVideoSeek       time.Duration // 从对话内联/全屏交接过来时待消费的起始进度
+	PendingVideoAutoplay   bool          // 从对话内联/全屏交接过来时就绪后是否自动播放
 	AudioPlayer            *audio.Player
 	AudioFile              *os.File
 	PdfWebView             *mygo.WebView

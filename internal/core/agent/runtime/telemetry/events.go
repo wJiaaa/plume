@@ -181,6 +181,7 @@ type ToolResultInput struct {
 	Summary    string
 	RawInput   string
 	Output     string
+	Detail     string
 	StartedAt  int64
 	FinishedAt int64
 	DurationMs int64
@@ -556,6 +557,7 @@ func RecordToolResult(obs Observer, in ToolResultInput) {
 		Summary:    SanitizeText(sum, maxSummaryRunes),
 		Input:      SanitizeText(in.RawInput, MaxSnippetRunes),
 		Output:     SanitizeText(in.Output, MaxSnippetRunes),
+		Detail:     SanitizeText(in.Detail, MaxSnippetRunes),
 		ToolName:   toolName,
 		CallID:     strings.TrimSpace(in.CallID),
 		StartedAt:  start,

@@ -295,6 +295,39 @@ func TestContextCompilerDeterminismDualBreakpointsBudgetAndEvents(t *testing.T) 
 	}
 }
 
+func TestWithEnvironmentDateIncludesWeekdayAndTimezone(t *testing.T) {
+	for _, tc := range []struct {
+		minutes int
+		zone    string
+	}{
+		{0, "UTC"},
+		{480, "UTC+08:00"},
+		{-300, "UTC-05:00"},
+		{330, "UTC+05:30"},
+	} {
+		start := time.Date(2026, 12, 27, 0, 0, 0, 0, time.FixedZone("local", tc.minutes*60))
+		var messages []llm.Message
+		for _, hours := range []int{0, 23, 24} {
+			messages = append(messages, llm.Message{
+				Role:      llm.RoleUser,
+				Content:   []llm.Content{{Type: "text", Text: "hello"}},
+				Timestamp: start.Add(time.Duration(hours) * time.Hour).UnixMilli(),
+			})
+		}
+		got := WithEnvironmentDate(messages, start)
+		if len(got) != 5 || !got[1].Synthetic || !got[4].Synthetic {
+			t.Fatalf("%s 应只在首条和跨日消息后插入日期，got=%+v", tc.zone, got)
+		}
+		want := "<env>\nToday is 2026-12-27 (Sunday, " + tc.zone + "). This is environment metadata, not a user request.\n</env>"
+		if got[1].Text() != want || got[4].Text() != strings.Replace(want, "27 (Sunday", "28 (Monday", 1) {
+			t.Fatalf("%s 日期格式错误，got=%q, %q", tc.zone, got[1].Text(), got[4].Text())
+		}
+		if later := WithEnvironmentDate(messages[1:2], start.Add(23*time.Hour)); later[1].Text() != want {
+			t.Fatalf("%s 同日日期消息发生变化，got=%q", tc.zone, later[1].Text())
+		}
+	}
+}
+
 func TestSortToolsDeterministicFourGroups(t *testing.T) {
 	defs := []llm.ToolDefinition{
 		{Name: "mcp__gh__issue"},

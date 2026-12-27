@@ -247,7 +247,8 @@ func (a *view) buildUserBubbleImagesFor(
 	pal ui.Reader[theme.Palette],
 	attCtxMenu *overlay.PointMenuController[userBubbleAttMenuPayload],
 ) {
-	if len(m.Images) == 0 {
+	videoFiles := collectBubbleVideoFiles(a, sentFiles)
+	if len(m.Images) == 0 && len(videoFiles) == 0 {
 		return
 	}
 	ui.Row().Style(s.Wrap(true), s.GapX(8), s.GapY(12), s.Justify(s.End), s.Padding(0, 0, 8, 0), s.MaxWidth(s.Percent(85))).Children(func() {
@@ -320,6 +321,9 @@ func (a *view) buildUserBubbleImagesFor(
 					attCtxMenu.Open(pt, sentImg.Label, userBubbleAttMenuPayload{target: sentImg, onPreviewImage: previewImg})
 				})
 			}
+		}
+		for idx, vf := range videoFiles {
+			a.buildUserBubbleVideoTile(cp, m.Id, idx, vf, pal, attCtxMenu)
 		}
 	})
 }

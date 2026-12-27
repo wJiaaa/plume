@@ -157,7 +157,7 @@ func TestTranscriptWindowLatestKeepLastAndReveal(t *testing.T) {
 }
 
 func TestTranscriptWindowWeightBudgetAndSteps(t *testing.T) {
-	// 1. 短对话（每轮 200 字）：10 轮共 2000 字 <= 6000，默认与步进均保持 10 轮。
+	// 1. 短对话（每轮 200 字）：10 轮共 2000 字 <= 24000，默认与步进均保持 10 轮。
 	shortWeights := make([]int, 25)
 	for i := range shortWeights {
 		shortWeights[i] = 200
@@ -170,44 +170,51 @@ func TestTranscriptWindowWeightBudgetAndSteps(t *testing.T) {
 		t.Fatalf("短对话向前步进应为 10，got %d", step)
 	}
 
-	// 2. 中等长文（每轮 1500 字）：4 轮恰好 6000 字，自动收紧为 4 轮。
+	// 2. 中等长文（每轮 6000 字）：4 轮恰好 24000 字，自动收紧为 4 轮。
 	medWeights := make([]int, 25)
 	for i := range medWeights {
-		medWeights[i] = 1500
+		medWeights[i] = 6000
 	}
 	if got := DefaultWindowSizeForWeights(medWeights); got != 4 {
-		t.Fatalf("每轮 1500 字默认应为 4 轮，got %d", got)
+		t.Fatalf("每轮 6000 字默认应为 4 轮，got %d", got)
 	}
 
-	// 3. 超长长文（每轮 5000 字）：按保底 1 轮自动收紧，翻页、跨窗跳与收回均遵守预算。
+	// 3. 3 轮超长回复会话：保底加载全部 3 轮，不再腰斩为 1 轮。
+	threeHuge := []int{12000, 12000, 12000}
+	var tw TranscriptWindow
+	if s, e := tw.BoundsForWeights(threeHuge); s != 0 || e != 3 {
+		t.Fatalf("3 轮超长对话应完整加载 (0,3)，got (%d,%d)", s, e)
+	}
+
+	// 4. 25 轮超长回复（每轮 12000 字）：按保底 3 轮收紧，翻页、跨窗跳与收回均遵守预算。
 	hugeWeights := make([]int, 25)
 	for i := range hugeWeights {
-		hugeWeights[i] = 5000
+		hugeWeights[i] = 12000
 	}
 	var hw TranscriptWindow
-	if s, e := hw.BoundsForWeights(hugeWeights); s != 24 || e != 25 {
-		t.Fatalf("超长回复会话默认应自动收紧至末尾 1 轮 (24,25)，got (%d,%d)", s, e)
+	if s, e := hw.BoundsForWeights(hugeWeights); s != 22 || e != 25 {
+		t.Fatalf("25 轮超长回复会话默认应自动收紧至末尾 3 轮 (22,25)，got (%d,%d)", s, e)
 	}
-	step := EarlierStepForWeights(hugeWeights, 24)
-	if step != 1 {
-		t.Fatalf("超长回复会话向前步进应为 1 轮，got %d", step)
+	step := EarlierStepForWeights(hugeWeights, 22)
+	if step != DefaultTranscriptWindowMinTurns {
+		t.Fatalf("超长回复会话向前步进应为保底 %d 轮，got %d", DefaultTranscriptWindowMinTurns, step)
 	}
 	hw.EarlierWithStep(hugeWeights, step)
-	if s, e := hw.BoundsForWeights(hugeWeights); s != 23 || e != 25 {
-		t.Fatalf("超长会话展开一次应为 (23,25)，got (%d,%d)", s, e)
+	if s, e := hw.BoundsForWeights(hugeWeights); s != 19 || e != 25 {
+		t.Fatalf("超长会话展开一次应为 (19,25)，got (%d,%d)", s, e)
 	}
 	hw.KeepLastWithMin(1, DefaultWindowSizeForWeights(hugeWeights))
-	if s, e := hw.BoundsForWeights(hugeWeights); s != 24 || e != 25 {
-		t.Fatalf("超长会话回底收回后应回到末尾 1 轮 (24,25)，got (%d,%d)", s, e)
+	if s, e := hw.BoundsForWeights(hugeWeights); s != 22 || e != 25 {
+		t.Fatalf("超长会话回底收回后应回到末尾 3 轮 (22,25)，got (%d,%d)", s, e)
 	}
 	if !hw.RevealForWeights(0, hugeWeights) {
 		t.Fatal("跨窗跳到第 0 轮应返回 true")
 	}
-	if s, e := hw.BoundsForWeights(hugeWeights); s != 0 || e != 1 {
-		t.Fatalf("超长会话 RevealForWeights(0) 应重定位为 (0,1)，got (%d,%d)", s, e)
+	if s, e := hw.BoundsForWeights(hugeWeights); s != 0 || e != 3 {
+		t.Fatalf("超长会话 RevealForWeights(0) 应重定位为 (0,3)，got (%d,%d)", s, e)
 	}
-	hw.LaterWithStep(hugeWeights, LaterStepForWeights(hugeWeights, 1))
-	if s, e := hw.BoundsForWeights(hugeWeights); s != 0 || e != 2 {
-		t.Fatalf("超长会话后翻一步应为 (0,2)，got (%d,%d)", s, e)
+	hw.LaterWithStep(hugeWeights, LaterStepForWeights(hugeWeights, 3))
+	if s, e := hw.BoundsForWeights(hugeWeights); s != 0 || e != 6 {
+		t.Fatalf("超长会话后翻一步应为 (0,6)，got (%d,%d)", s, e)
 	}
 }

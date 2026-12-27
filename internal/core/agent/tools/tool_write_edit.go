@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"plume/internal/core/agent"
@@ -17,6 +18,49 @@ import (
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
 )
+
+var reportMarkdown = regexp.MustCompile(`(?i)^(REPORT|SUMMARY|FINDINGS|ANALYSIS).*\.md$`)
+
+func rejectSubagentReportMarkdown(tc *agent.ToolContext, rawPath, absPath string) string {
+	if tc == nil || !tc.IsSubagent || strings.HasPrefix(strings.TrimSpace(rawPath), "scratch://") {
+		return ""
+	}
+	if reportMarkdown.MatchString(filepath.Base(absPath)) {
+		return "子代理不应在工作区写入临时报告 Markdown 文件，请直接将结论包含在最终回复正文中（如需中间草稿可写到 scratch://）。"
+	}
+	return ""
+}
+
+type writeSnapshot struct {
+	exists bool
+	hash   [32]byte
+	text   string
+	layout textLayout
+}
+
+// loadWriteSnapshot 用相同的常规文件检查保护审批预览和持锁后的写前复核。
+func loadWriteSnapshot(abs, shown string, preview *writeSnapshot) (*writeSnapshot, error) {
+	info, err := os.Stat(abs)
+	if os.IsNotExist(err) {
+		return &writeSnapshot{layout: textLayout{eol: "\n"}}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := validateReadFile(info, shown); err != nil {
+		return nil, err
+	}
+	raw, err := os.ReadFile(abs)
+	if err != nil {
+		return nil, err
+	}
+	hash := sha256.Sum256(raw)
+	if preview != nil && preview.exists && preview.hash == hash {
+		return preview, nil
+	}
+	text, layout := decodeTextLayout(raw)
+	return &writeSnapshot{exists: true, hash: hash, text: text, layout: layout}, nil
+}
 
 // --- write ---
 
@@ -64,26 +108,22 @@ func (writeTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.
 		return agent.ToolOutput{Content: msg, IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
 	}
 	abs := workspace.ExpandAndAbs(tc.Scope.CWD, resolvedArg)
+	if msg := rejectSubagentReportMarkdown(tc, args.Path, abs); msg != "" {
+		return agent.ToolOutput{Content: msg, IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
+	}
 	shown := workspace.DisplayPath(tc.Scope.CWD, abs)
 
-	// 审批前仅对已有读权限的目标预读旧文本供审批 Diff 展示，避免未经审批 os.Stat 探测外部路径存在性；
-	// 写前先读（checkReadBeforeModify）与 TOCTOU 校验统一在审批通过并持写锁后强制执行。
-	existed := false
-	checkedBefore := false
-	var oldText string
-	var beforeHash [32]byte
-	hasBeforeHash := false
-	layout := textLayout{eol: "\n"}
+	// 只有预先获得读权限的目标才可在审批卡上显示旧文本。
+	var preview *writeSnapshot
 	if workspace.CheckRead(tc.Scope, resolvedArg).Verdict == workspace.VerdictAllow {
-		checkedBefore = true
-		if info, statErr := os.Stat(abs); statErr == nil && !info.IsDir() {
-			existed = true
-			if oldBytes, rerr := os.ReadFile(abs); rerr == nil {
-				beforeHash = sha256.Sum256(oldBytes)
-				hasBeforeHash = true
-				oldText, layout = decodeTextLayout(oldBytes)
-			}
+		preview, err = loadWriteSnapshot(abs, shown, nil)
+		if err != nil {
+			return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
 		}
+	}
+	var oldText string
+	if preview != nil {
+		oldText = preview.text
 	}
 
 	// 审批前快照规范化路径，审批通过并持锁后实时比对防期间父目录/目标被软链替换（TOCTOU）。
@@ -97,20 +137,17 @@ func (writeTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.
 	if !verifyApprovedWriteTarget(tc.Scope, resolvedArg, approvedPath, canonBefore) {
 		return agent.ToolOutput{Content: locales.ToolEditConflictModified(), IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
 	}
-	if afterInfo, statErr := os.Stat(approvedPath); statErr == nil && !afterInfo.IsDir() {
-		if checkedBefore && !existed {
-			return agent.ToolOutput{Content: locales.ToolEditConflictModified(), IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
-		}
-		existed = true
-		if msg := checkReadBeforeModify(tc.Scope.DataDir, tc.SessionID, approvedPath, shown, true); msg != "" {
-			return agent.ToolOutput{Content: msg, IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
-		}
-		if hasBeforeHash {
-			if curBytes, rerr := os.ReadFile(approvedPath); rerr != nil || sha256.Sum256(curBytes) != beforeHash {
-				return agent.ToolOutput{Content: locales.ToolEditConflictModified(), IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
-			}
-		} else if curBytes, rerr := os.ReadFile(approvedPath); rerr == nil {
-			oldText, layout = decodeTextLayout(curBytes)
+	current, err := loadWriteSnapshot(approvedPath, shown, preview)
+	if err != nil {
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
+	}
+	if preview != nil && (preview.exists != current.exists || preview.hash != current.hash) {
+		return agent.ToolOutput{Content: locales.ToolEditConflictModified(), IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
+	}
+	if current.exists {
+		verdict := checkReadBeforeModify(tc.Scope.DataDir, tc.SessionID, approvedPath, shown, true, current.hash)
+		if verdict.errMsg != "" {
+			return agent.ToolOutput{Content: verdict.errMsg, IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
 		}
 	}
 	releaseFC, beforeSnap, beforeStat, preWarn, fcErr := tc.FileChanges.CaptureBeforeToolWrite(approvedPath, tc.Scope.DataDir)
@@ -126,26 +163,84 @@ func (writeTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.
 	if err := os.MkdirAll(filepath.Dir(approvedPath), 0o755); err != nil {
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryCreateDirFailed()}
 	}
-	encoded := encodeTextLayout(args.Content, layout)
+	encoded := encodeTextLayout(args.Content, current.layout)
 	if err := writeFileAtomic(approvedPath, encoded); err != nil {
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummarySaveFileFailed()}
 	}
 	changeRef := tc.FileChanges.RecordAfterToolWrite(tc.SessionID, tc.Scope.CWD, approvedPath, beforeSnap, beforeStat, string(encoded), preWarn)
-	MarkFileRead(tc.Scope.DataDir, tc.SessionID, approvedPath, false, true)
+	markFileRead(tc.Scope.DataDir, tc.SessionID, approvedPath, readFileRecord{IsText: true}, encoded)
 	shown = workspace.DisplayPath(tc.Scope.CWD, approvedPath)
 	lineCount := strings.Count(args.Content, "\n") + 1
 	verb := "Created"
-	if existed {
+	if current.exists {
 		verb = "Updated"
 	}
 	return agent.ToolOutput{
 		Content:  fmt.Sprintf("%s %s (%d lines, %d bytes).", verb, shown, lineCount, len(encoded)),
 		Summary:  locales.ToolSummaryWritePath(shown),
 		DiffPath: shown,
-		DiffOld:  oldText,
+		DiffOld:  current.text,
 		DiffNew:  args.Content,
 		Changes:  changeRef,
 	}
+}
+
+// edit 需在内存中同时保留原文、匹配位置和新文本，限制单次编辑的输入规模。
+const editMaxFileBytes = 10 * 1024 * 1024
+
+func statEditableFile(abs, shown string) error {
+	info, err := os.Stat(abs)
+	if err != nil {
+		return err
+	}
+	if info.Size() > editMaxFileBytes {
+		return fmt.Errorf("%s 文件大小超过 10 MiB 编辑上限，请改用脚本或分段处理。", shown)
+	}
+	return validateReadFile(info, shown)
+}
+
+type editOptions struct {
+	replaceAll bool
+	staleDisk  bool
+}
+
+func tryApplyEditText(oldText, normOld, normNew string, opts editOptions) (string, int, matchStrategy, string) {
+	if !opts.staleDisk {
+		return applyFuzzyEdit(oldText, normOld, normNew, opts.replaceAll)
+	}
+	// 外部修改后仅接受明确指定的精确替换，绝不尝试后续容错策略。
+	spans := findAllExactSpans(oldText, normOld)
+	if len(spans) == 0 || (!opts.replaceAll && len(spans) != 1) {
+		return "", 0, "", "该文件自上次读取后已被外部修改，请先重新 read 获取最新内容后再改。"
+	}
+	if normOld == normNew {
+		return "", 0, "", "old_string 与 new_string 完全相同，未产生任何改动。"
+	}
+	return commitSpans(oldText, spans, normOld, normNew, stratExact, opts.replaceAll)
+}
+
+func isFuzzyEditStrategy(strat matchStrategy) bool {
+	return strat == stratLineTrimmed || strat == stratIndentFlexible || strat == stratBlockAnchor
+}
+
+func buildEditDetails(strat matchStrategy, staleDisk bool) json.RawMessage {
+	det, _ := json.Marshal(map[string]any{
+		"kind":           "edit",
+		"matchStrategy":  string(strat),
+		"staleRecovered": staleDisk,
+	})
+	return det
+}
+
+func formatEditNotices(strat matchStrategy, staleDisk bool) string {
+	var b strings.Builder
+	if isFuzzyEditStrategy(strat) {
+		fmt.Fprintf(&b, "\n[提示] 本次编辑经 %s 容错匹配命中，请核对上方修改回显确认内容准确。", strat)
+	}
+	if staleDisk {
+		b.WriteString("\n[提示] 该文件自上次 read 后曾被外部修改，本次 edit 已按精确匹配安全应用；文件包含其他未在上下文中的改动，后续依赖周边内容的编辑请先重新 read。")
+	}
+	return b.String()
 }
 
 // --- edit ---
@@ -164,7 +259,7 @@ func (editTool) Meta() prompt.ToolMeta {
 func (editTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "edit",
-		Description: "Replace old_string with new_string in an existing file (supports scratch://, preserves BOM/CRLF, and tolerates minor whitespace/quote/indentation drift). Always read the file before editing.",
+		Description: "Replace old_string with new_string in an existing file (supports scratch://, preserves BOM/CRLF, and tolerates minor whitespace/quote/indentation drift). Always read the file before editing. Only UTF-8 files up to 10 MiB are editable. After external changes only exact matches are accepted.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -204,23 +299,31 @@ func (editTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 
 	shown := workspace.DisplayPath(tc.Scope.CWD, abs)
-	if msg := checkReadBeforeModify(tc.Scope.DataDir, tc.SessionID, abs, shown, false); msg != "" {
-		return agent.ToolOutput{Content: msg, IsError: true, Summary: locales.ToolSummaryEditConflict()}
+	if err := statEditableFile(abs, shown); err != nil {
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadTargetFailed()}
 	}
-
 	raw, err := os.ReadFile(abs)
 	if err != nil {
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadTargetFailed()}
 	}
+	if _, msg := classifyUnreadableBytes(raw); msg != "" {
+		return agent.ToolOutput{Content: msg, IsError: true, Summary: locales.ToolSummaryReadTargetFailed()}
+	}
 	beforeHash := sha256.Sum256(raw)
+	verdict := checkReadBeforeModify(tc.Scope.DataDir, tc.SessionID, abs, shown, false, beforeHash)
+	if verdict.errMsg != "" {
+		return agent.ToolOutput{Content: verdict.errMsg, IsError: true, Summary: locales.ToolSummaryEditConflict()}
+	}
 	oldText, layout := decodeTextLayout(raw)
 	normOld := strings.ReplaceAll(args.OldString, "\r\n", "\n")
 	normNew := strings.ReplaceAll(args.NewString, "\r\n", "\n")
 
-	newText, count, _, errMsg := applyFuzzyEdit(oldText, normOld, normNew, args.ReplaceAll)
+	newText, count, strat, errMsg := tryApplyEditText(oldText, normOld, normNew, editOptions{replaceAll: args.ReplaceAll, staleDisk: verdict.staleDisk})
 	if errMsg != "" {
 		summary := locales.ToolSummaryMatchNotFound()
-		if strings.Contains(errMsg, "次") || strings.Contains(errMsg, "歧义") {
+		if verdict.staleDisk {
+			summary = locales.ToolSummaryEditConflict()
+		} else if strings.Contains(errMsg, "次") || strings.Contains(errMsg, "歧义") {
 			summary = locales.ToolSummaryMatchNotUnique()
 		}
 		return agent.ToolOutput{Content: errMsg, IsError: true, Summary: summary}
@@ -236,6 +339,9 @@ func (editTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	if !verifyApprovedWriteTarget(tc.Scope, resolvedArg, approvedPath, canonBefore) {
 		return agent.ToolOutput{Content: locales.ToolEditConflictModified(), IsError: true, Summary: locales.ToolSummaryEditConflict()}
 	}
+	if err := statEditableFile(approvedPath, shown); err != nil {
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryEditConflict()}
+	}
 	if afterRaw, rerr := os.ReadFile(approvedPath); rerr != nil || sha256.Sum256(afterRaw) != beforeHash {
 		return agent.ToolOutput{Content: locales.ToolEditConflictModified(), IsError: true, Summary: locales.ToolSummaryEditConflict()}
 	}
@@ -250,13 +356,14 @@ func (editTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummarySaveFailed()}
 	}
 	changeRef := tc.FileChanges.RecordAfterToolWrite(tc.SessionID, tc.Scope.CWD, approvedPath, beforeSnap, beforeStat, string(encoded), preWarn)
-	MarkFileRead(tc.Scope.DataDir, tc.SessionID, approvedPath, false, true)
+	markFileRead(tc.Scope.DataDir, tc.SessionID, approvedPath, readFileRecord{IsText: true}, encoded)
 	shown = workspace.DisplayPath(tc.Scope.CWD, approvedPath)
 	echo := formatChangedEcho(oldText, newText)
 	msg := fmt.Sprintf("已更新 %s（替换 %d 处）。", shown, count)
 	if echo != "" {
 		msg += "\n" + echo
 	}
+	msg += formatEditNotices(strat, verdict.staleDisk)
 	return agent.ToolOutput{
 		Content:  msg,
 		Summary:  locales.ToolSummaryEditPath(shown),
@@ -264,6 +371,7 @@ func (editTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		DiffOld:  oldText,
 		DiffNew:  newText,
 		Changes:  changeRef,
+		Details:  buildEditDetails(strat, verdict.staleDisk),
 	}
 }
 

@@ -457,7 +457,7 @@ func shouldTrimSlackOnSettle(vp *state.TranscriptViewport, now time.Time, prev, 
 	if vp == nil || vp.Slack <= 0 || sn.holding || now.Before(vp.SlackHoldUntil) {
 		return false
 	}
-	settled := prev.tail.running && !sn.tail.running
+	settled := prev.tail.Running && !sn.tail.Running
 	deliveryAppeared := len(prev.items) > 0 && !snapHasKind(prev.items, state.ItemDelivery) && snapHasKind(sn.items, state.ItemDelivery)
 	return settled || deliveryAppeared
 }

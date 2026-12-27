@@ -19,7 +19,7 @@ import (
 func makeLongMarkdownReply(round int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## 第 %d 轮回复概览\n\n", round+1)
-	for sec := 1; sec <= 12; sec++ {
+	for sec := 1; sec <= 28; sec++ {
 		fmt.Fprintf(&b, "### 小节 %d.%d\n\n", round+1, sec)
 		b.WriteString("这是一段用于验证长助手回复块级虚拟化与窗外跳过 Markdown 拆块解析的详细说明段落，")
 		b.WriteString("包含足够多的字节数与独立段落块以超过 ReplyChunkMinBytes 与 ReplyChunkMinBlocks 阈值。\n\n")
@@ -103,31 +103,33 @@ func TestTranscriptCompactionRowsOnlyRemountOnSnapshotChange(t *testing.T) {
 }
 
 func TestTranscriptWindowDefault10RoundsAndSkipOffscreenParsing(t *testing.T) {
-	// 1. 短回复 25 轮会话：默认保留完整 10 轮 (15,25)。
+	// 1. 短回复 25 轮会话：默认保留完整 10 轮 (15,25)，且不再插入内联手动翻页按钮行。
 	shortSV := makeMultiRoundView("win-short-25", 25, false)
 	shortApp := &state.App{CurrentID: shortSV.Id, Views: map[string]*state.SessionView{shortSV.Id: shortSV}}
 	shortItems, ss, se, stotal, _ := sessionTranscriptItemsWindowedForApp(shortApp, shortSV, &shortSV.TranscriptViewport, false, false, false)
-	if ss != 15 || se != 25 || stotal != 25 || shortItems[0].Kind != state.ItemShowEarlier || shortItems[0].WindowHiddenCount != 15 || shortItems[0].WindowStepCount != 10 {
-		t.Fatalf("短回复 25 轮默认应展示 (15,25) 且步进 10 轮，got (%d,%d)/%d first=%+v", ss, se, stotal, shortItems[0])
+	if ss != 15 || se != 25 || stotal != 25 || len(shortItems) == 0 || shortItems[0].Kind != state.ItemUser || shortItems[0].RoundIdx != 15 {
+		t.Fatalf("短回复 25 轮默认应展示 (15,25) 且首项直接为第 15 轮用户消息，got (%d,%d)/%d first=%+v", ss, se, stotal, shortItems[0])
 	}
 
-	// 2. 长回复 25 轮会话：受内容量预算约束自动收紧至 < 10 轮且 >= 1 轮，窗外旧轮绝不触发 Markdown 拆块解析。
+	// 2. 3 轮长回复会话：保底加载全部 3 轮，不再被腰斩成 1 轮。
+	threeSV := makeMultiRoundView("win-long-3", 3, true)
+	threeApp := &state.App{CurrentID: threeSV.Id, Views: map[string]*state.SessionView{threeSV.Id: threeSV}}
+	_, s3, e3, t3, _ := sessionTranscriptItemsWindowedForApp(threeApp, threeSV, &threeSV.TranscriptViewport, false, false, false)
+	if s3 != 0 || e3 != 3 || t3 != 3 {
+		t.Fatalf("3 轮长回复会话应完整展示 (0,3)，got (%d,%d)/%d", s3, e3, t3)
+	}
+
+	// 3. 长回复 25 轮会话：受内容量预算约束自动收紧至 [3,10) 轮，窗外旧轮绝不触发 Markdown 拆块解析。
 	sv := makeMultiRoundView("win-25", 25, true)
 	a := &state.App{CurrentID: sv.Id, Views: map[string]*state.SessionView{sv.Id: sv}}
 	vp := &sv.TranscriptViewport
 
 	items, start, end, total, weights := sessionTranscriptItemsWindowedForApp(a, sv, vp, false, false, false)
 	if end != 25 || total != 25 || vp.WindowTotalTurns != 25 || end-start < kit.DefaultTranscriptWindowMinTurns || end-start >= kit.DefaultTranscriptWindowTurns {
-		t.Fatalf("长回复 25 轮默认窗口应按内容预算收紧到 [1,10) 轮，got (%d,%d)/%d", start, end, total)
-	}
-	if len(items) == 0 || items[0].Kind != state.ItemShowEarlier || items[0].WindowHiddenCount != start || items[0].WindowStepCount <= 0 || items[0].RoundIdx != -1 || items[0].Turn != -1 {
-		t.Fatalf("默认窗口首项应为 ItemShowEarlier(hidden=%d)，got %+v", start, items[0])
+		t.Fatalf("长回复 25 轮默认窗口应按内容预算收紧到 [3,10) 轮，got (%d,%d)/%d", start, end, total)
 	}
 	var userRounds []int
 	for _, it := range items {
-		if it.Kind == state.ItemShowLater {
-			t.Fatalf("默认末尾窗口不应出现 ItemShowLater")
-		}
 		if it.Kind == state.ItemUser {
 			userRounds = append(userRounds, it.RoundIdx)
 		}
@@ -153,11 +155,11 @@ func TestTranscriptWindowDefault10RoundsAndSkipOffscreenParsing(t *testing.T) {
 	}
 
 	// 向前按步进展开一次后，仅新进入窗口的轮次被解析，仍在窗外的轮次依旧跳过。
-	step := items[0].WindowStepCount
+	step := kit.EarlierStepForWeights(weights, start)
 	vp.Window.EarlierWithStep(weights, step)
-	items2, start2, end2, _, _ := sessionTranscriptItemsWindowedForApp(a, sv, vp, false, false, false)
-	if start2 != start-step || end2 != 25 || items2[0].Kind != state.ItemShowEarlier || items2[0].WindowHiddenCount != start2 {
-		t.Fatalf("展开一次后窗口应为 (%d,25)，got (%d,%d) first=%+v", start-step, start2, end2, items2[0])
+	_, start2, end2, _, _ := sessionTranscriptItemsWindowedForApp(a, sv, vp, false, false, false)
+	if start2 != start-step || end2 != 25 {
+		t.Fatalf("展开一次后窗口应为 (%d,25)，got (%d,%d)", start-step, start2, end2)
 	}
 	for r := 0; r < start2; r++ {
 		if sv.Messages[r*2+1].ReplyChunks != nil {
@@ -235,17 +237,13 @@ func TestTranscriptWindowCrossRoundBoundaries(t *testing.T) {
 		t.Fatalf("窗界压缩行与末尾压缩行应在末尾窗口展示：between=%v tail=%v", sawBetweenCmp, sawTailCmp)
 	}
 
-	// 跨窗跳回第 0 轮（hasLater=true）且 running=true：末尾挂 ItemShowLater，不挂 ItemTail/HasTail 与 cmp-tail。
+	// 跨窗跳回第 0 轮（hasLater=true）且 running=true：末尾不挂 ItemTail/HasTail 与 cmp-tail。
 	if !vp.Window.Reveal(0, total) {
 		t.Fatal("应成功重定位到前部窗口")
 	}
 	earlyItems, es, ee, _, _ := sessionTranscriptItemsWindowedForApp(a, sv, vp, true, false, false)
 	if es != 0 || ee != 10 {
 		t.Fatalf("重定位后窗口应为 (0,10)，got (%d,%d)", es, ee)
-	}
-	last := earlyItems[len(earlyItems)-1]
-	if last.Kind != state.ItemShowLater || last.WindowHiddenCount != 5 || last.RoundIdx != -1 || last.Turn != -1 {
-		t.Fatalf("hasLater 时末尾项应为 ItemShowLater(hidden=5)，got %+v", last)
 	}
 	for _, it := range earlyItems {
 		if it.Kind == state.ItemTail || it.HasTail {
@@ -255,12 +253,13 @@ func TestTranscriptWindowCrossRoundBoundaries(t *testing.T) {
 			t.Fatal("hasLater 时不应提前发射末尾未归属压缩行 cmp-tail")
 		}
 	}
-	// 验证 firstVisibleTranscriptRound：首行落在顶部按钮取首轮，落在末尾非回合项（ItemShowLater/ItemTail）应回扫取末轮而非 -1。
+	// 验证 firstVisibleTranscriptRound：首行取首轮，越界或落在末尾非回合项应回扫取末轮。
 	if got := firstVisibleTranscriptRound(earlyItems, 0); got != 0 {
 		t.Fatalf("firstVis=0 应命中第 0 轮，got %d", got)
 	}
-	if got := firstVisibleTranscriptRound(earlyItems, len(earlyItems)-1); got != 9 {
-		t.Fatalf("firstVis 落在末尾 ItemShowLater 时应回扫命中第 9 轮，got %d", got)
+	withSlack := append(append([]state.TranscriptItem(nil), earlyItems...), state.TranscriptItem{Kind: state.ItemSlack, Key: "slack", RoundIdx: -1})
+	if got := firstVisibleTranscriptRound(withSlack, len(withSlack)-1); got != 9 {
+		t.Fatalf("firstVis 落在末尾非回合项时应回扫命中第 9 轮，got %d", got)
 	}
 }
 
@@ -288,13 +287,13 @@ func TestTranscriptWindowViewportCacheIsolationAndReset(t *testing.T) {
 
 	popVP.Window.Reveal(0, total)
 	popItems, ps, pe, _, _ := sessionTranscriptItemsWindowedForApp(a, sv, popVP, false, false, false)
-	if ps != 0 || pe != 10 || popItems[len(popItems)-1].Kind != state.ItemShowLater {
-		t.Fatalf("独立窗切到旧轮应产出 (0,10) 与 ItemShowLater，got (%d,%d)", ps, pe)
+	if ps != 0 || pe != 10 || len(popItems) == 0 || !popVP.Window.HasLater(total) {
+		t.Fatalf("独立窗切到旧轮应产出 (0,10) 且 HasLater=true，got (%d,%d) len=%d", ps, pe, len(popItems))
 	}
 	// 主窗缓存未受独立窗影响。
 	mainAgain, ms2, me2, _, _ := sessionTranscriptItemsWindowedForApp(a, sv, mainVP, false, false, false)
-	if ms2 != 15 || me2 != 25 || mainAgain[0].Kind != state.ItemShowEarlier {
-		t.Fatalf("主窗视口与缓存不应受独立窗影响：(%d,%d)", ms2, me2)
+	if ms2 != 15 || me2 != 25 || mainAgain[0].RoundIdx != 15 {
+		t.Fatalf("主窗视口与缓存不应受独立窗影响：(%d,%d) first=%+v", ms2, me2, mainAgain[0])
 	}
 
 	// 独立窗停在旧窗（HasLater=true）时即使在底部，RecordUnreadIfAway 也要计未读。
@@ -396,13 +395,13 @@ func TestTranscriptWindowTrimBehind(t *testing.T) {
 	if vp2.Window.Size != 20 || vp2.WindowLeftBottom {
 		t.Fatalf("停在底部展开更早后不应被当场收回：win=%+v left=%v", vp2.Window, vp2.WindowLeftBottom)
 	}
-	// 滚到顶部（离底远超一屏 480px）：应标记 WindowLeftBottom=true 且保持已展开 20 轮。
+	// 滚到当前窗口顶部：触发自动按页续载前 10 轮，离底超一屏标记 WindowLeftBottom=true。
 	vp2.ListEl.HoldPlace()
 	vp2.ListEl.ScrollTo(0, s.Start)
 	tt.Frame()
 	tt.Frame()
-	if !vp2.WindowLeftBottom || vp2.Window.Size != 20 {
-		t.Fatalf("滚离底部超一屏应标记 WindowLeftBottom=true 且保留 20 轮：win=%+v left=%v", vp2.Window, vp2.WindowLeftBottom)
+	if !vp2.WindowLeftBottom || vp2.Window.Size < 20 {
+		t.Fatalf("滚离底部超一屏应标记 WindowLeftBottom=true 且保留/续载 >=20 轮：win=%+v left=%v", vp2.Window, vp2.WindowLeftBottom)
 	}
 	// 滚回底部并停稳：应自动收回视口上方多余旧轮并复位 WindowLeftBottom=false。
 	vp2.ListEl.ScrollToEnd()
@@ -419,7 +418,7 @@ func TestTranscriptWindowTrimBehind(t *testing.T) {
 }
 
 func TestTranscriptWindowHeadlessUIInteractions(t *testing.T) {
-	sv := makeMultiRoundView("win-ui-22", 22, false)
+	sv := makeMultiRoundView("win-ui-25", 25, false)
 	a := &state.App{CurrentID: sv.Id, Views: map[string]*state.SessionView{sv.Id: sv}}
 	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
@@ -432,46 +431,47 @@ func TestTranscriptWindowHeadlessUIInteractions(t *testing.T) {
 		theme.Bind(theme.StaticReader(p))
 		BuildTranscriptFor(a, nil, sv, cp)
 	}, 860, 560)
+	defer tt.Close()
 	tt.Frame()
 	tt.Frame()
 
-	// 初始处于末尾 10 轮（13..22），可见第 22 轮、不可见第 1 轮。
-	if !tt.HasText("第 22 轮提问") {
-		t.Fatalf("初始末尾窗口应展示第 22 轮，画面=%q", tt.Texts())
+	// 初始处于末尾 10 轮（16..25），可见第 25 轮、不可见第 1 轮，且页面不渲染手动翻页按钮。
+	if !tt.HasText("第 25 轮提问") {
+		t.Fatalf("初始末尾窗口应展示第 25 轮，画面=%q", tt.Texts())
 	}
 	if tt.HasText("第 1 轮提问") {
 		t.Fatalf("初始默认 10 轮窗口不应展示第 1 轮，画面=%q", tt.Texts())
 	}
 
-	// 滚到当前窗口顶部，应显示「显示更早的 10 轮（共 12 轮）」按钮。
+	// 向上滚至当前窗口顶部附近：自动续载上一页（单页步进 10 轮至 (5,25)，不一次性拉满），
+	// 保持视口锚定在原顶部内容（第 16 轮），并短时浮现「正在加载更早的消息…」提示胶囊。
 	vp.ListEl.HoldPlace()
 	vp.ListEl.ScrollTo(0, s.Start)
 	tt.Frame()
 	tt.Frame()
-	earlierLabel := msgs.ChatShowEarlier(kit.DefaultTranscriptWindowTurns, 12)
-	btnRect, ok := tt.Find(earlierLabel)
-	if !ok {
-		t.Fatalf("滚顶后应渲染 %q 按钮，画面=%q", earlierLabel, tt.Texts())
+	if st, ed := vp.Window.Bounds(25); st != 5 || ed != 25 {
+		t.Fatalf("上滚触顶应自动按页续载 10 轮至 (5,25)，got (%d,%d)", st, ed)
 	}
-	// 点击「显示更早」展开 10 轮，窗口从 (12,22) 变为 (2,22)，并锚定展开前的首条内容（第 13 轮）。
-	tt.ClickAt(btnRect.Center())
-	tt.Frame()
-	tt.Frame()
-	if st, ed := vp.Window.Bounds(22); st != 2 || ed != 22 {
-		t.Fatalf("点击显示更早后窗口应变为 (2,22)，got (%d,%d)", st, ed)
+	if !tt.HasText("第 16 轮提问") {
+		t.Fatalf("自动续载上一页后视口应锚定在原顶部内容（第 16 轮），画面=%q", tt.Texts())
 	}
-	if !tt.HasText("第 13 轮提问") {
-		t.Fatalf("点击显示更早后视口应锚定在原顶部内容（第 13 轮），画面=%q", tt.Texts())
+	if !tt.HasText(msgs.ChatLoadingEarlier()) {
+		t.Fatalf("自动续载上一页时应短时展示 %q 浮层胶囊，画面=%q", msgs.ChatLoadingEarlier(), tt.Texts())
+	}
+	// 等待 400ms 后加载胶囊自动收起，恢复稳态 0fps。
+	tt.Advance(400 * time.Millisecond)
+	if tt.HasText(msgs.ChatLoadingEarlier()) {
+		t.Fatalf("超过展示时长后加载胶囊应自动隐藏，画面=%q", tt.Texts())
 	}
 
-	// 通过左侧问题导航真实悬停、上翻并跨窗点击第 1 问：窗口切至 (0,10)，展示第 1 轮并亮出「回到最新」按钮；滚至窗底出现「显示后面的 10 轮」。
+	// 通过左侧问题导航跨窗点击第 1 问：窗口切至 (0,10)，展示第 1 轮并亮出「回到最新」按钮。
 	navRect, ok := tt.Find(msgs.ChatQuestionNavLabel())
 	if !ok {
 		t.Fatalf("找不到左侧问题导航，画面=%q", tt.Texts())
 	}
 	tt.MoveTo(navRect.Center())
 	tt.Frame()
-	for step := 0; step < 6; step++ {
+	for step := 0; step < 8; step++ {
 		if _, found := tt.Find(msgs.ChatQuestionNavJump(1, "第 1 轮提问")); found {
 			break
 		}
@@ -489,7 +489,7 @@ func TestTranscriptWindowHeadlessUIInteractions(t *testing.T) {
 	tt.ClickAt(mark1.Center())
 	tt.Frame()
 	tt.Frame()
-	if st, ed := vp.Window.Bounds(22); st != 0 || ed != 10 {
+	if st, ed := vp.Window.Bounds(25); st != 0 || ed != 10 {
 		t.Fatalf("点击第 1 问刻痕后窗口应跨窗切换为 (0,10)，got (%d,%d)", st, ed)
 	}
 	if !tt.HasText("第 1 轮提问") {
@@ -499,28 +499,21 @@ func TestTranscriptWindowHeadlessUIInteractions(t *testing.T) {
 		t.Fatalf("处于历史窗口（hasLater=true）时应始终显示「回到最新」按钮，画面=%q", tt.Texts())
 	}
 
-	// 滚到当前历史窗口底部，断言出现「显示后面的 10 轮」按钮并验证点击后翻 10 轮且留在原阅读位置。
+	// 推进时钟过跨窗跳转防误触期后，向下滚到当前历史窗口底部：自动续载后续 10 轮至 (0,20)。
+	tt.Advance(80 * time.Millisecond)
 	itemsNow, _, _, _, _ := sessionTranscriptItemsWindowedForApp(a, sv, vp, false, false, false)
 	vp.ListEl.HoldPlace()
 	vp.ListEl.ScrollTo(len(itemsNow)-1, s.End)
 	tt.Frame()
 	tt.Frame()
-	laterLabel := msgs.ChatShowLater(kit.DefaultTranscriptWindowTurns)
-	laterRect, ok := tt.Find(laterLabel)
-	if !ok {
-		t.Fatalf("历史窗口底部应渲染 %q 按钮，画面=%q", laterLabel, tt.Texts())
+	if st, ed := vp.Window.Bounds(25); st != 0 || ed != 20 {
+		t.Fatalf("历史窗口滚底应自动续载后续 10 轮至 (0,20)，got (%d,%d)", st, ed)
 	}
-	tt.ClickAt(laterRect.Center())
-	tt.Frame()
-	tt.Frame()
-	if st, ed := vp.Window.Bounds(22); st != 0 || ed != 20 {
-		t.Fatalf("点击显示后面后窗口应扩至 (0,20)，got (%d,%d)", st, ed)
-	}
-	if !vp.Window.HasLater(22) {
-		t.Fatalf("后翻至 (0,20) 后仍应有 2 轮待展开，win=%+v", vp.Window)
+	if !vp.Window.HasLater(25) {
+		t.Fatalf("后翻至 (0,20) 后仍应有 5 轮待展开，win=%+v", vp.Window)
 	}
 
-	// 点击「回到最新」按钮恢复末尾窗口并展示第 22 轮。
+	// 点击「回到最新」按钮恢复末尾窗口并展示第 25 轮。
 	backRect, ok := tt.Find(msgs.ChatScrollBottomLabel())
 	if !ok {
 		t.Fatalf("找不到「回到最新」按钮，画面=%q", tt.Texts())
@@ -528,12 +521,87 @@ func TestTranscriptWindowHeadlessUIInteractions(t *testing.T) {
 	tt.ClickAt(backRect.Center())
 	tt.Frame()
 	tt.Frame()
-	if vp.Window.HasLater(22) {
+	if vp.Window.HasLater(25) {
 		t.Fatalf("点击「回到最新」后应取消固定右边界，win=%+v", vp.Window)
 	}
-	if !tt.HasText("第 22 轮提问") {
-		t.Fatalf("点击「回到最新」后应恢复展示第 22 轮，画面=%q", tt.Texts())
+	if !tt.HasText("第 25 轮提问") {
+		t.Fatalf("点击「回到最新」后应恢复展示第 25 轮，画面=%q", tt.Texts())
 	}
+	assertCleanReactive(t, tt)
+}
+
+func TestTranscriptRoundCacheReuseAndInvalidation(t *testing.T) {
+	sv := makeMultiRoundView("round-cache", 6, false)
+	a := &state.App{CurrentID: sv.Id, Views: map[string]*state.SessionView{sv.Id: sv}}
+	vp := &sv.TranscriptViewport
+
+	items1, _, _, _, _ := sessionTranscriptItemsWindowedForApp(a, sv, vp, false, false, false)
+	if len(sv.RoundCache) < 5 || len(sv.RoundCache[0].Items) == 0 {
+		t.Fatalf("首次构建应缓存前 5 个已结算历史回合，got cacheLen=%d", len(sv.RoundCache))
+	}
+	cachedSig0 := sv.RoundCache[0].Sig
+	if len(vp.WindowCacheStripped) != len(items1) {
+		t.Fatalf("WindowCacheStripped 应与 WindowCacheItems 等长，got %d vs %d", len(vp.WindowCacheStripped), len(items1))
+	}
+
+	// 末尾回合新增工具调用触发全窗缓存失效，但历史第 0..4 回合必须命中 RoundCache（签名不变）。
+	lastAsst := sv.Messages[len(sv.Messages)-1]
+	lastAsst.ToolCalls = append(lastAsst.ToolCalls, &state.ToolCallEntry{
+		Id: "tc-live-1", Name: "bash", Input: []byte(`{"command":"git status"}`), Done: true,
+	})
+	_, _, _, _, _ = sessionTranscriptItemsWindowedForApp(a, sv, vp, true, false, false)
+	if sv.RoundCache[0].Sig != cachedSig0 {
+		t.Fatalf("仅末轮变化时第 0 轮缓存签名不应失效：%x -> %x", cachedSig0, sv.RoundCache[0].Sig)
+	}
+
+	// 修改历史第 0 轮消息文本（即使等长替换）必须使第 0 轮缓存失效并重算。
+	sv.Messages[0].Text = "修改后第1问"
+	_, _, _, _, _ = sessionTranscriptItemsWindowedForApp(a, sv, vp, false, false, false)
+	if sv.RoundCache[0].Sig == cachedSig0 {
+		t.Fatal("修改历史第 0 轮文本后 RoundCache[0] 必须失效重算")
+	}
+}
+
+func TestTranscriptWindowWheelScrollAutoLoadsPageByPage(t *testing.T) {
+	sv := makeMultiRoundView("win-wheel-30", 30, false)
+	a := &state.App{CurrentID: sv.Id, Views: map[string]*state.SessionView{sv.Id: sv}}
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
+	cp := a.EnsurePanes().Primary
+	cp.SessionID = sv.Id
+	cp.StageW = 860
+	vp := &sv.TranscriptViewport
+
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
+		BuildTranscriptFor(a, nil, sv, cp)
+	}, 860, 520)
+	defer tt.Close()
+	tt.Frame()
+	tt.Frame()
+
+	if st, ed := vp.Window.Bounds(30); st != 20 || ed != 30 {
+		t.Fatalf("初始窗口应为 (20,30)，got (%d,%d)", st, ed)
+	}
+	center := ui.Point{X: 430, Y: 260}
+	sawIntermediatePage := false
+	for range 80 {
+		tt.Scroll(center, 0, -240)
+		tt.Advance(64 * time.Millisecond)
+		st, _ := vp.Window.Bounds(30)
+		if st == 10 {
+			sawIntermediatePage = true
+		}
+		if st == 0 {
+			break
+		}
+	}
+	if !sawIntermediatePage {
+		t.Fatal("连续向上滚轮应逐页经过中间页 (10,30)，不能一次性全部拉满")
+	}
+	if st, ed := vp.Window.Bounds(30); st != 0 || ed != 30 {
+		t.Fatalf("持续向上滚轮后应自然加载到第 0 轮 (0,30)，got (%d,%d)", st, ed)
+	}
+	tt.Advance(400 * time.Millisecond)
 	assertCleanReactive(t, tt)
 }
 

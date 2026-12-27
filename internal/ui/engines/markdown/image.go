@@ -2,6 +2,7 @@
 package markdown
 
 import (
+	"path"
 	"slices"
 	"strings"
 
@@ -12,10 +13,58 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+// VideoBlockInfo 描述 Markdown 块级视频引用（来自 ![alt](dest) 或独立行 [label](dest)）。
+type VideoBlockInfo struct {
+	URL      string
+	Alt      string
+	Title    string
+	Pending  bool
+	FromLink bool
+}
+
 type imageRef struct {
 	dest, alt, title string
 	pending          bool
+	fromLink         bool
 	generation       uint64
+}
+
+func isVideoMediaDest(dest string) bool {
+	trimmed := strings.TrimSpace(dest)
+	if trimmed == "" {
+		return false
+	}
+	if i := strings.IndexAny(trimmed, "?#"); i >= 0 {
+		trimmed = trimmed[:i]
+	}
+	switch strings.ToLower(path.Ext(trimmed)) {
+	case ".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".flv", ".wmv", ".mpeg", ".mpg", ".3gp", ".m2ts":
+		return true
+	default:
+		return false
+	}
+}
+
+func standaloneVideoLinkOnly(in []parser.Inline) bool {
+	found := false
+	for k := 0; k < len(in); k = in[k].Next {
+		n := &in[k]
+		switch n.Kind {
+		case parser.Text:
+			if strings.TrimSpace(n.Text) != "" {
+				return false
+			}
+		case parser.SoftBreak, parser.LineBreak:
+		case parser.Link:
+			if found || !isVideoMediaDest(n.Dest) {
+				return false
+			}
+			found = true
+		default:
+			return false
+		}
+	}
+	return found
 }
 
 func imageLoaderFromPath(resolveFn func(string) (string, error)) func(string) (ui.ImageSource, error) {
@@ -48,6 +97,11 @@ func (st *viewState) syncImages(r *blockRow, j int) {
 			refs = append(refs, imageRef{
 				dest: n.Dest, alt: parser.PlainText(in[k+1 : n.Next]), title: n.Title,
 				pending: n.Pending, generation: generation,
+			})
+		} else if n.Kind == parser.Link && st.o.RenderVideo != nil && isVideoMediaDest(n.Dest) {
+			refs = append(refs, imageRef{
+				dest: n.Dest, alt: parser.PlainText(in[k+1 : n.Next]), title: n.Title,
+				pending: n.Pending, fromLink: true, generation: generation,
 			})
 		}
 	}
@@ -252,6 +306,19 @@ func (st *viewState) images(r *blockRow) {
 func (st *viewState) renderImageRef(th *Theme, ref imageRef) {
 	if ref.pending || ref.dest == "" {
 		st.imagePendingSkeleton(ref.alt)
+		return
+	}
+	if st.o.RenderVideo != nil && (ref.fromLink || isVideoMediaDest(ref.dest)) {
+		if st.o.RenderVideo(VideoBlockInfo{
+			URL:      ref.dest,
+			Alt:      ref.alt,
+			Title:    ref.title,
+			Pending:  ref.pending,
+			FromLink: ref.fromLink,
+		}) {
+			return
+		}
+		st.imageFallbackLink(ref.dest, ref.alt)
 		return
 	}
 	watched := st.watchImage(ref)

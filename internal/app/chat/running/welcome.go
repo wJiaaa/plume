@@ -223,10 +223,12 @@ func (a *view) buildWelcomeHero(
 		s.Width(s.Fill), s.MaxWidth(kit.WelcomeMaxWidth), s.NoShrink(true), s.Align(s.Center),
 		s.Gap(func() float32 { return layoutMemo.Get().heroGap }),
 	)
+	playEntrance := false
 	if !ui.Untrack(readRed) && !pal.Peek().Animating && draft.WelcomeAnimatedShown != welcomeShown+1 {
 		draft.WelcomeAnimatedShown = welcomeShown + 1
 		prof := motion.Peek()
 		if !prof.Reduced && !prof.Instant && prof.Content.Duration > 0 {
+			playEntrance = true
 			var fromTr s.Transform
 			if prof.Content.OffsetDIP > 0 {
 				fromTr.Y = prof.Content.OffsetDIP
@@ -240,7 +242,7 @@ func (a *view) buildWelcomeHero(
 		}
 	}
 	hero.Children(func() {
-		a.buildWelcomeBrandMark(cp, func() s.Length { return s.Px(layoutMemo.Get().logoSize) })
+		a.buildHeroBrandMark(cp, layoutMemo, playEntrance, readRed)
 		ui.Column().Key(paneScopedKey(cp, "welcome-copy")).Style(
 			s.Width(s.Fill), s.Align(s.Center),
 			s.Gap(func() float32 { return layoutMemo.Get().textGroupGap }),
@@ -269,6 +271,28 @@ func (a *view) buildWelcomeHero(
 			)
 		})
 	})
+}
+
+// buildHeroBrandMark 挂载首页羽毛标志，并登记它的位置供首次启动开场对齐。
+// 开场一开始就给首页截图，截图里的羽毛必须已经停稳，所以那时不播落羽入场。
+func (a *view) buildHeroBrandMark(cp *state.ChatPane, layoutMemo *ui.Memo[welcomeLayout], playEntrance bool, readRed func() bool) {
+	target := a.welcomeTargetPane(cp)
+	intro := &a.app.WindowForPane(target).Intro
+	mark := buildWelcomeBrandMark(welcomeBrandMarkSpec{
+		Pane:         cp,
+		Size:         func() s.Length { return s.Px(layoutMemo.Get().logoSize) },
+		PlayEntrance: playEntrance && !intro.FoxSuppressed(),
+		ReadReduced:  readRed,
+		Painted:      intro.WatchLogoPainted,
+	})
+	if ps := a.app.PaneScopeFor(target); ps != nil {
+		ps.WelcomeLogoEl = mark
+		ui.OnCleanup(func() {
+			if ps.WelcomeLogoEl == mark {
+				ps.WelcomeLogoEl = ui.Element{}
+			}
+		})
+	}
 }
 
 // buildPersistentComposerStage 在单一常驻容器内统一承载欢迎页 9:11 光学居中滚动与对话态底部停靠，

@@ -73,6 +73,8 @@ func (a *app) wireChatHosts() {
 		BuildCodeBlock:            func(req stateplugins.CodeBlockReq) bool { return a.extUI != nil && a.extUI.BuildCodeBlock(req) },
 		DismissChoiceCard:         bind2(s, turnhost.DismissChoiceCard),
 		OpenFilePreviewAtLine:     a.openChatFilePreviewAtLine,
+		OpenFilePreviewAtTime:     a.openChatVideoPreviewAt,
+		VideoThumbState:           bind2R2(s, deskmedia.VideoThumbState),
 		OnPluginCodeBlockRendered: a.actions.RecordVisiblePluginCodeBlock,
 		OpenMarkdownImageLightbox: func(sid, paneID, cwd string, msgID int, clickedDest, clickedAlt string) {
 			deskmedia.OpenMarkdownImageLightbox(s, sid, paneID, cwd, msgID, clickedDest, clickedAlt)
@@ -107,6 +109,10 @@ func (a *app) wireChatHosts() {
 		ContinueSession: a.turns.ContinueSession, MediaThumbBitmapState: mediaThumb,
 		MediaInlineThumbBitmapState: func(p, d, mt string, maxSide int) (ui.ImageSource, bool) {
 			return deskmedia.MediaInlineThumbBitmapState(s, p, d, mt, maxSide)
+		},
+		VideoThumbState: bind2R2(s, deskmedia.VideoThumbState),
+		BeforeOpenVideoLightbox: func(pid string) {
+			chatmd.ReleaseInlineVideosForPane(&a.chat.markdown, pid)
 		},
 		OpenFilePreview: a.openFilePreview, OpenPlanPanel: a.openPlanPanel,
 		OpenReviewPanel: func(sid, cwd, turnKey, title, singleFile string, sum filechanges.Summary) {

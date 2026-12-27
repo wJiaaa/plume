@@ -190,14 +190,27 @@ type RetryConfirmState struct {
 	SessionID string
 }
 
-// LightboxUIState 封装单个窗口的全屏图片看图器当前展示状态（主线程独占）。
+// LightboxUIState 封装单个窗口的全屏图片/视频看图器当前展示状态（主线程独占，两者互斥）。
 type LightboxUIState struct {
 	active    *ImageLightboxState
 	activeSig *ui.Signal[*ImageLightboxState]
+	video     *VideoLightboxState
+	videoSig  *ui.Signal[*VideoLightboxState]
 }
 
 // EnvCardUIState 封装单个窗口的环境卡片浮层状态，别名复用 envview.State 以零转换承接内部细粒度修订信号（主线程独占）。
 type EnvCardUIState = envview.State
+
+// VideoLightboxState 描述全屏视频灯箱的来源路径、初始进度与 FLIP 飞跃起点。
+type VideoLightboxState struct {
+	PaneID      string
+	Path        string
+	Title       string
+	StartPos    time.Duration
+	OriginRect  ui.Rect
+	OriginValid bool
+	OnClosePos  func(pos time.Duration)
+}
 
 // LightboxImage 是全屏看图器中的一张图片（Root 为 workspace 根目录，Data 为可选内联 base64，FromBubble 标明来源）。
 type LightboxImage struct {
@@ -519,50 +532,6 @@ func (w *WindowScope) RegisterSelectionQuoteObserver(q *SelectionQuoteState, scr
 			}
 		}
 	}
-}
-
-type pointerMoveObserver struct {
-	fn func(x, y float32)
-}
-
-// RegisterPointerMoveObserver 向当前窗口登记一个全局指针移动观测回调，返回幂等注销函数。
-func (w *WindowScope) RegisterPointerMoveObserver(fn func(x, y float32)) func() {
-	if w == nil || fn == nil {
-		return func() {}
-	}
-	obs := &pointerMoveObserver{fn: fn}
-	w.ptrMoveObservers = append(w.ptrMoveObservers, obs)
-	return func() {
-		for i, cur := range w.ptrMoveObservers {
-			if cur == obs {
-				w.ptrMoveObservers = append(w.ptrMoveObservers[:i], w.ptrMoveObservers[i+1:]...)
-				return
-			}
-		}
-	}
-}
-
-// NotifyPointerMove 将窗口坐标中的指针移动事件广播给本窗口内所有观测者（同帧重复坐标自动去重）。
-func (w *WindowScope) NotifyPointerMove(x, y float32) {
-	if w == nil {
-		return
-	}
-	if w.hasLastPtr && absFloat32(w.lastPtrX-x) < 0.25 && absFloat32(w.lastPtrY-y) < 0.25 {
-		return
-	}
-	w.lastPtrX, w.lastPtrY, w.hasLastPtr = x, y, true
-	for _, obs := range w.ptrMoveObservers {
-		if obs != nil && obs.fn != nil {
-			obs.fn(x, y)
-		}
-	}
-}
-
-func absFloat32(v float32) float32 {
-	if v < 0 {
-		return -v
-	}
-	return v
 }
 
 // ObserveRootInput 处理本窗口根节点捕获的输入事件：同步 Shift 键态并将指针按下/松手分发到本窗口内已挂载的划词观测项。

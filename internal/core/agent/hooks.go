@@ -359,6 +359,32 @@ func (k *Kernel) IsTopLevelSession(ctx context.Context, req TurnRequest) bool {
 	return true
 }
 
+// IsSubagentSession 判定当前请求是否来自子代理，侧聊即使带有父会话也单独处理。
+func (k *Kernel) IsSubagentSession(ctx context.Context, req TurnRequest) bool {
+	return IsSubagentTurn(ctx, k.Store(), req)
+}
+
+// IsSubagentTurn 供内核及仅持有会话库的外部引擎共用同一子代理判据。
+func IsSubagentTurn(ctx context.Context, store *session.Store, req TurnRequest) bool {
+	if req.Prompt.Control == ControlSidechat {
+		return false
+	}
+	if req.Prompt.Control == ControlChild {
+		return true
+	}
+	if store != nil && strings.TrimSpace(req.SessionID) != "" {
+		if sum, err := store.Get(ctx, req.SessionID); err == nil {
+			if strings.EqualFold(sum.Owner, "plume.side-chat") {
+				return false
+			}
+			if sum.SessionKind() == session.SessionKindChild {
+				return true
+			}
+		}
+	}
+	return strings.TrimSpace(req.Prompt.ParentID) != ""
+}
+
 // RunBeforePromptSubmit 按洋葱正序执行所有 prompt.submit 插件钩子，返回附加指令或阻断原因。
 // 在 req.Continue 续跑场景下统一回调所有 BeforePromptSubmit（允许追加上下文），但硬禁止改写 CWD 或阻断续跑。
 func (k *Kernel) RunBeforePromptSubmit(ctx context.Context, req *TurnRequest, perm PermissionMode) (appendCtx, blockReason string, blocked bool) {
