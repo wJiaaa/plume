@@ -107,6 +107,11 @@ func (a *view) createTurnModel(model state.ComposerModel) agent.Model {
 		APIKey:  model.ApiKey,
 		Route:   model.Route,
 		Enabled: true,
+		Models: []llm.ProviderModel{{
+			ModelID:         model.ModelID,
+			ContextWindow:   model.ContextTokens,
+			MaxOutputTokens: model.MaxOutputTokens,
+		}},
 	}
 	a.attachManagedTokenSource(&cfg, model.ManagedBy)
 	return ops.NewProviderClient(cfg, model.ModelID, model.MaxOutputTokens, a.app.ProviderHTTPClient)
