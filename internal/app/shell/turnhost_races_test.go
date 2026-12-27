@@ -194,6 +194,11 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 	h.applyUntil("等待会话 B 计划回合收尾", func() bool {
 		return h.app.Views[sB.ID].Cancel == nil
 	})
+	// 放宽权限要先写库、写成功才生效，会晚于回合收尾。
+	h.applyUntil("会话 B 的权限写库完成", func() bool {
+		entry, ok := h.app.AgentRuntime.Workflow.SessionPerm(sB.ID)
+		return ok && !entry.Saving
+	})
 
 	if h.app.Prefs.PermissionMode() != string(agent.PermissionAsk) {
 		t.Fatalf("批准后台会话 B 的计划严禁篡改全局 Prefs.PermissionMode：got=%q want=ask", h.app.Prefs.PermissionMode())

@@ -6,6 +6,7 @@ package shell
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -485,6 +486,12 @@ func TestPanelBrowserContextSendDraftAdoptAndSwitchedAway(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PrepareOpenTab promoted next: %v", err)
 	}
+	// 草稿页在后台加载，机器忙时会晚于首轮收尾。
+	h.applyUntil("草稿页加载完", func() bool {
+		return slices.ContainsFunc(mgr.ListTabs(newSID), func(tab deskweb.TabInfo) bool {
+			return tab.ID == draftTab.Info.ID && tab.Loaded && !tab.Loading
+		})
+	})
 	prompt2 := "转正后现在激活的是哪张网页"
 	call2 := sendAndWaitBuiltinTurn(t, h, capModel, h.app.Views[newSID], false, prompt2)
 	user2 := lastUserMessageText(call2.messages)
