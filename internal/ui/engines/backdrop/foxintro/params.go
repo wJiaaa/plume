@@ -1,10 +1,6 @@
 package foxintro
 
 import (
-	"bufio"
-	"encoding/json"
-	"fmt"
-	"io"
 	"math"
 
 	"github.com/egoist/mygo/ui"
@@ -59,15 +55,6 @@ type Params struct {
 	Leg  [4]float32
 	// Warp 是整只狐狸在画面内倾斜与拉伸的逆矩阵减单位阵，零值表示不变形。
 	Warp [4]float32
-}
-
-// FrameRecord 对应样片标准答案 uniforms.jsonl 中的单时刻记录。
-type FrameRecord struct {
-	Time   float64
-	HasFox bool
-	Fox    Params
-	HasPx  bool
-	Px     Params
 }
 
 // Scale 返回按比例缩放画布尺寸、投影中心、像素缩放与绘制框后的参数副本。
@@ -369,169 +356,6 @@ func gammaToByte(v float32) uint8 {
 		return 255
 	}
 	return uint8(n)
-}
-
-type rawJSONLLine struct {
-	T      float64       `json:"t"`
-	Passes []rawJSONPass `json:"passes"`
-}
-
-type rawJSONPass struct {
-	Pass string          `json:"pass"`
-	To   string          `json:"to"`
-	Size []int           `json:"size"`
-	Box  []float32       `json:"box"`
-	U    rawJSONUniforms `json:"u"`
-}
-
-type rawJSONUniforms struct {
-	UC     []float32 `json:"uC"`
-	US     float32   `json:"uS"`
-	UT     float32   `json:"uT"`
-	UFur   float32   `json:"uFur"`
-	UPix   float32   `json:"uPix"`
-	UHP    []float32 `json:"uHP"`
-	UHR    []float32 `json:"uHR"`
-	UGaze  []float32 `json:"uGaze"`
-	ULid   []float32 `json:"uLid"`
-	UEar   []float32 `json:"uEar"`
-	UMouth []float32 `json:"uMouth"`
-	USnif  float32   `json:"uSnif"`
-	UPP    []float32 `json:"uPP"`
-	UPR    []float32 `json:"uPR"`
-	USh    []float32 `json:"uSh"`
-	UEl    []float32 `json:"uEl"`
-	UToe   []float32 `json:"uToe"`
-	UUpA   []float32 `json:"uUpA"`
-	UKeyD  []float32 `json:"uKeyD"`
-	UKeyC  []float32 `json:"uKeyC"`
-	URimC  []float32 `json:"uRimC"`
-	URimL  []float32 `json:"uRimL"`
-	UAmbU  []float32 `json:"uAmbU"`
-	UAmbD  []float32 `json:"uAmbD"`
-	UUpC   []float32 `json:"uUpC"`
-	UUp    float32   `json:"uUp"`
-	UBody  float32   `json:"uBody"`
-	UBP    []float32 `json:"uBP"`
-	UBR    []float32 `json:"uBR"`
-	UTail  []float32 `json:"uTail"`
-	ULeg   []float32 `json:"uLeg"`
-}
-
-// ParseUniformsLine 解析 uniforms.jsonl 中的单行 JSON，提取 fox 与 px 两个狐狸渲染遍参数。
-func ParseUniformsLine(line []byte) (FrameRecord, error) {
-	var raw rawJSONLLine
-	if err := json.Unmarshal(line, &raw); err != nil {
-		return FrameRecord{}, fmt.Errorf("foxintro: parse uniforms line: %w", err)
-	}
-	rec := FrameRecord{Time: raw.T}
-	for _, pass := range raw.Passes {
-		if pass.Pass != "fox" {
-			continue
-		}
-		p := pass.toParams()
-		switch pass.To {
-		case "fox":
-			rec.HasFox = true
-			rec.Fox = p
-		case "px":
-			rec.HasPx = true
-			rec.Px = p
-		}
-	}
-	return rec, nil
-}
-
-// LoadUniformsJSONL 按行解析 uniforms.jsonl 流，返回全部时刻的狐狸参数记录。
-func LoadUniformsJSONL(r io.Reader) ([]FrameRecord, error) {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	var out []FrameRecord
-	lineNo := 0
-	for sc.Scan() {
-		lineNo++
-		b := sc.Bytes()
-		if len(b) == 0 {
-			continue
-		}
-		rec, err := ParseUniformsLine(b)
-		if err != nil {
-			return nil, fmt.Errorf("line %d: %w", lineNo, err)
-		}
-		out = append(out, rec)
-	}
-	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("foxintro: scan uniforms jsonl: %w", err)
-	}
-	return out, nil
-}
-
-func (r rawJSONPass) toParams() Params {
-	var p Params
-	if len(r.Size) >= 2 {
-		p.CanvasW = r.Size[0]
-		p.CanvasH = r.Size[1]
-	}
-	copy4(&p.Box, r.Box)
-	u := r.U
-	copy2(&p.C, u.UC)
-	p.S = u.US
-	p.T = u.UT
-	p.Fur = u.UFur
-	p.Pix = u.UPix
-	copy3(&p.HP, u.UHP)
-	copy9(&p.HR, u.UHR)
-	copy2(&p.Gaze, u.UGaze)
-	copy4(&p.Lid, u.ULid)
-	copy4(&p.Ear, u.UEar)
-	copy4(&p.Mouth, u.UMouth)
-	p.Snif = u.USnif
-
-	copy2x3(&p.PP, u.UPP)
-	copy2x9(&p.PR, u.UPR)
-	copy2x3(&p.Sh, u.USh)
-	copy2x3(&p.El, u.UEl)
-	copy2x3(&p.Toe, u.UToe)
-	copy2(&p.UpA, u.UUpA)
-
-	copy3(&p.KeyD, u.UKeyD)
-	copy3(&p.KeyC, u.UKeyC)
-	copy3(&p.RimC, u.URimC)
-	copy3(&p.RimL, u.URimL)
-	copy3(&p.AmbU, u.UAmbU)
-	copy3(&p.AmbD, u.UAmbD)
-	copy3(&p.UpC, u.UUpC)
-	p.Up = u.UUp
-
-	p.Body = u.UBody
-	copy3(&p.BP, u.UBP)
-	copy9(&p.BR, u.UBR)
-	copy3(&p.Tail, u.UTail)
-	copy4(&p.Leg, u.ULeg)
-	return p
-}
-
-func copy2(dst *[2]float32, src []float32) { copy(dst[:], src) }
-func copy3(dst *[3]float32, src []float32) { copy(dst[:], src) }
-func copy4(dst *[4]float32, src []float32) { copy(dst[:], src) }
-func copy9(dst *[9]float32, src []float32) { copy(dst[:], src) }
-
-func copy2x3(dst *[2][3]float32, src []float32) {
-	if len(src) >= 3 {
-		copy(dst[0][:], src[0:3])
-	}
-	if len(src) >= 6 {
-		copy(dst[1][:], src[3:6])
-	}
-}
-
-func copy2x9(dst *[2][9]float32, src []float32) {
-	if len(src) >= 9 {
-		copy(dst[0][:], src[0:9])
-	}
-	if len(src) >= 18 {
-		copy(dst[1][:], src[9:18])
-	}
 }
 
 func clampF32(v, lo, hi float32) float32 {

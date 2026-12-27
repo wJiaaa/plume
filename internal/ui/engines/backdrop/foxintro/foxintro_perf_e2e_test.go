@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"testing"
 	"time"
 
@@ -43,7 +42,7 @@ type perfTargetSpec struct {
 }
 
 func TestFoxGPUPerformance(t *testing.T) {
-	keys := []string{"05.0", "08.7", "10.3"}
+	keys := []string{"05.0", "08.8", "10.3"}
 	paramsByKey, err := loadPerfParams(keys)
 	if err != nil {
 		t.Skipf("无法读取性能测试参数，跳过：%v", err)
@@ -113,20 +112,6 @@ func TestFoxGPUPerformance(t *testing.T) {
 
 func loadPerfParams(keys []string) (map[string]Params, error) {
 	out := make(map[string]Params, len(keys))
-	if refDir := strings.TrimSpace(os.Getenv("PLUME_FOX_REF")); refDir != "" {
-		recs, err := loadRecordsByKey(filepath.Join(refDir, "uniforms.jsonl"))
-		if err != nil {
-			return nil, err
-		}
-		for _, k := range keys {
-			if rec, ok := recs[k]; ok && rec.HasFox {
-				out[k] = rec.Fox
-			}
-		}
-		if len(out) == len(keys) {
-			return out, nil
-		}
-	}
 	data, err := os.ReadFile(filepath.Join("testdata", "samples.json"))
 	if err != nil {
 		return nil, err

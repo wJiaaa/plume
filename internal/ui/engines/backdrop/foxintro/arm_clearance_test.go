@@ -29,14 +29,6 @@ func armTestSceneConfig(screen [2]float64) SceneConfig {
 	}
 }
 
-func cut10TestSceneConfig(winVisual bool) SceneConfig {
-	cfg := armTestSceneConfig(armTestScreens[0])
-	if !winVisual {
-		cfg.WindowVisual = WindowVisualConfig{}
-	}
-	return cfg
-}
-
 // armExtreme 记录某项指标最差的一帧。
 type armExtreme struct {
 	val  float64

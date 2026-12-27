@@ -1,4 +1,4 @@
-// quality_test.go 验证画质自动降档逻辑与降档前后画面逻辑位置尺寸不变性（任务 3 用例 3.1）。
+// quality_test.go 验证画质自动降档逻辑与降档前后画面逻辑位置尺寸不变性。
 package foxintro
 
 import (

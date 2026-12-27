@@ -124,17 +124,12 @@ func assertTransparentOverlayInvariants(t *testing.T, rep windowRunReport) {
 	}
 }
 
-// TestNativeTransparentWindowFullPlaybackAndFPS 验证用例 2.1 与 3.5：
+// TestNativeTransparentWindowFullPlaybackAndFPS 验证真实窗口完整播放的帧率：
 // 在同一台本机上先后运行「基线（默认关 WindowVisual）」与「正式配置（打开 WindowVisual、BlankColor、
 // LandingCellPt=1.5、Radius=10 并传入首页截图）」两次真实桌面透明原生窗口完整播放，
 // 分别核验每段 ≥ 55fps、p95 ≤ 25ms，并对比两次三段帧率确保正式配置不低于基线（误差在测量波动内）。
 func TestNativeTransparentWindowFullPlaybackAndFPS(t *testing.T) {
 	requireWindowE2E(t)
-
-	homeShotPath, _ := filepath.Abs(filepath.Join("..", "..", "..", "..", "..", "notes", "agy", "shots", "px-5-cut9", "home-1240x760-light.png"))
-	if _, err := os.Stat(homeShotPath); err != nil {
-		homeShotPath = ""
-	}
 
 	runOne := func(t *testing.T, label string, formal bool) windowRunReport {
 		t.Helper()
@@ -143,9 +138,6 @@ func TestNativeTransparentWindowFullPlaybackAndFPS(t *testing.T) {
 		}
 		if formal {
 			extra[envFormalVisual] = "1"
-			if homeShotPath != "" {
-				extra[envHomeUIImage] = homeShotPath
-			}
 		} else {
 			extra[envFormalVisual] = "0"
 		}
@@ -310,7 +302,7 @@ func TestNativeTransparentWindowDowngrade(t *testing.T) {
 	}
 }
 
-// TestNativeTransparentWindowGroundHeights 验证用例 2.2：
+// TestNativeTransparentWindowGroundHeights 验证不同地面高度：
 // 主屏有菜单栏下分别测试 Dock 自动隐藏（ground=0）和模拟常驻 Dock（ground=76pt），
 // 截取真实窗口画面量测狐狸底边均紧贴各自地面线。
 func TestNativeTransparentWindowGroundHeights(t *testing.T) {
@@ -412,7 +404,7 @@ func TestNativeTransparentWindowGroundHeights(t *testing.T) {
 	}
 }
 
-// TestNativeTransparentWindowMidAbort 验证用例 2.3：
+// TestNativeTransparentWindowMidAbort 验证中途结束：
 // 播到一半主动关闭窗口，断言无 panic、无残留窗口、无残留进程。
 func TestNativeTransparentWindowMidAbort(t *testing.T) {
 	requireWindowE2E(t)

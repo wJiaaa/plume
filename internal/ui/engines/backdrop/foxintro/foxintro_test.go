@@ -3,16 +3,12 @@ package foxintro
 import (
 	"image"
 	"math"
-	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/plugins/render"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
-
-// sampleFoxLine 截取自样片第 5.0 秒的真实狐狸参数，用于无外置依赖的常规单测（用例 1.1）。
-const sampleFoxLine = `{"t":5.0,"passes":[{"pass":"fox","to":"fox","size":[2940,1846],"box":[1014.3,167.2,1925.7,1255.1],"u":{"uC":[1470,631.9],"uS":353.3,"uFur":1,"uPix":0,"uHP":[0,0.031,0],"uHR":[0.996,-0.007,0.088,0.009,1,-0.025,-0.088,0.025,0.996],"uGaze":[0.064,0.024],"uLid":[1,1,0,0],"uEar":[0.06,0.04,0.06,0.04],"uMouth":[0.06,1,0,0.22],"uSnif":0,"uPP":[-0.78,-0.92,0.52,0.78,-0.92,0.52],"uPR":[0.951,0.309,0,-0.309,0.951,0,0,0,1,0.951,-0.309,0,0.309,0.951,0,0,0,1],"uSh":[-0.45,-1.05,0.1,0.45,-1.05,0.1],"uEl":[-0.65,-1.05,0.3,0.65,-1.05,0.3],"uToe":[0,0,0,0,0,0],"uUpA":[0,0],"uKeyD":[-0.514,0.685,0.514],"uKeyC":[1.3,1.15,1],"uRimC":[1.05,0.68,0.36],"uRimL":[0.5,0.7,1],"uAmbU":[0.4,0.44,0.56],"uAmbD":[0.3,0.2,0.16],"uUpC":[1,0.58,0.28],"uUp":0.25,"uBody":0,"uBP":[0,-1.18,-0.25],"uBR":[1,0,0,0,1,0,0,0,1],"uTail":[0,0,0],"uLeg":[0,0,0,0]}},{"pass":"fox","to":"px","size":[128,128],"box":[18,6,110,118],"u":{"uC":[64,54],"uS":34,"uFur":1,"uPix":1,"uHP":[0,0.031,0],"uHR":[0.996,-0.007,0.088,0.009,1,-0.025,-0.088,0.025,0.996],"uGaze":[0.064,0.024],"uLid":[1,1,0,0],"uEar":[0.06,0.04,0.06,0.04],"uMouth":[0.06,1,0,0.22],"uSnif":0,"uPP":[-0.78,-0.92,0.52,0.78,-0.92,0.52],"uPR":[0.951,0.309,0,-0.309,0.951,0,0,0,1,0.951,-0.309,0,0.309,0.951,0,0,0,1],"uSh":[-0.45,-1.05,0.1,0.45,-1.05,0.1],"uEl":[-0.65,-1.05,0.3,0.65,-1.05,0.3],"uToe":[0,0,0,0,0,0],"uUpA":[0,0],"uKeyD":[-0.514,0.685,0.514],"uKeyC":[1.3,1.15,1],"uRimC":[1.05,0.68,0.36],"uRimL":[0.5,0.7,1],"uAmbU":[0.4,0.44,0.56],"uAmbD":[0.3,0.2,0.16],"uUpC":[1,0.58,0.28],"uUp":0.25,"uBody":0,"uBP":[0,-1.18,-0.25],"uBR":[1,0,0,0,1,0,0,0,1],"uTail":[0,0,0],"uLeg":[0,0,0,0]}}]}`
 
 func TestNoiseAtlasTrilinearParity(t *testing.T) {
 	vol := BuildNoiseVolume()
@@ -132,15 +128,16 @@ func TestBoxRectAndHDRToneMap(t *testing.T) {
 }
 
 func TestDrawValidParamsAndZeroParams(t *testing.T) {
-	records, err := LoadUniformsJSONL(strings.NewReader(sampleFoxLine))
-	if err != nil {
-		t.Fatalf("解析样本 uniforms 行失败：%v", err)
+	sc := NewScene(armTestSceneConfig(armTestScreens[0]))
+	for sc.Time() < 9.5 {
+		sc.Step(1.0 / 60.0)
 	}
-	if len(records) != 1 || !records[0].HasFox || !records[0].HasPx {
-		t.Fatalf("样本行应同时包含 fox 与 px 参数：got=%+v", records)
+	frame := sc.Frame()
+	if !frame.HasFox || !frame.HasPx {
+		t.Fatalf("9.5 秒扒窗时应同时有毛绒与像素两遍参数：HasFox=%v HasPx=%v", frame.HasFox, frame.HasPx)
 	}
 
-	// 用例 1.2：参数全零（含空画布、nil painter/canvas）不得 panic。
+	// 参数全零（含空画布、nil painter/canvas）不得 panic。
 	Draw(nil, Params{})
 	DrawToCanvas(nil, nil, Params{})
 	zeroComp := render.Composition{
@@ -165,8 +162,8 @@ func TestDrawValidParamsAndZeroParams(t *testing.T) {
 		t.Fatalf("全零参数不应绘制任何可见像素")
 	}
 
-	// 用例 1.1：使用 uniforms.jsonl 中的真实参数（等比缩放到 32×32）调用 DrawToCanvas 画出狐狸，不报错不 panic。
-	p32 := records[0].Px.Scale(0.25)
+	// 用开场里的真实参数（等比缩放到 32×32）调用 DrawToCanvas 画出狐狸，不报错不 panic。
+	p32 := frame.Px.Scale(0.25)
 	cv := ui.NewCanvas(p32.CanvasW, p32.CanvasH)
 	foxComp := render.Composition{
 		Width:      p32.CanvasW,

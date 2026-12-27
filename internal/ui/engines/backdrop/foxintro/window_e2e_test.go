@@ -386,7 +386,7 @@ func runTransparentIntroWindow() int {
 			scaleFactor = 2.0
 		}
 
-		// 照 notes/agy/ref/src/foxnative/main.go.txt 计算窗口布局与菜单栏避让。
+		// 按工作区计算窗口布局并避让菜单栏。
 		winW := min(1180, wa.Width*88/100, wa.Height*88/100*1180/732)
 		winH := winW * 732 / 1180
 		winX := wa.X + (wa.Width-winW)/2
