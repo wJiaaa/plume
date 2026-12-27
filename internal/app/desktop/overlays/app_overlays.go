@@ -270,6 +270,9 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 	a.buildImageLightboxFor(win, func(lb *state.ImageLightboxState) bool {
 		return lb != nil && len(lb.Images) > 0 && !a.app.IsPopoutPaneID(lb.PaneID)
 	})
+	a.buildVideoLightboxFor(win, func(vlb *state.VideoLightboxState) bool {
+		return vlb != nil && !a.app.IsPopoutPaneID(vlb.PaneID)
+	})
 	if host.Annotate != nil {
 		deskannotate.BuildOverlay(host.Annotate)
 	}
@@ -369,5 +372,8 @@ func (a *view) buildSessionWindowOverlays(win *state.WindowScope, ps *state.Pane
 	}
 	a.buildImageLightboxFor(win, func(lb *state.ImageLightboxState) bool {
 		return lb != nil && len(lb.Images) > 0 && lb.PaneID == cp.ID
+	})
+	a.buildVideoLightboxFor(win, func(vlb *state.VideoLightboxState) bool {
+		return vlb != nil && vlb.PaneID == cp.ID
 	})
 }

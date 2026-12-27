@@ -3,6 +3,7 @@ package overlays
 
 import (
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -77,6 +78,7 @@ type OverlayCoreHost struct {
 	HasActiveStudioSkin         func() bool
 	NotifyPopoutWindows         func()
 	OpenFilePreview             func(filePath string)
+	OpenFilePreviewAtTime       func(filePath string, startPos time.Duration, autoplay bool)
 	OpenLightboxAnnotate        func(srcPath string, fromBubble bool, sessionID string)
 	OpenURL                     func(rawURL, sessionID string, forceExternal bool) error
 }

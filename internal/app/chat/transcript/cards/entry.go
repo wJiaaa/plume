@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
+	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/filechanges"
@@ -20,6 +21,8 @@ type Host struct {
 	ContinueSession             func(sessionID string)
 	MediaThumbBitmapState       func(relPath string, maxSide int) (bmp *ui.Bitmap, loading bool)
 	MediaInlineThumbBitmapState func(relOrAbsPath, dataB64, mediaType string, maxSide int) (ui.ImageSource, bool)
+	VideoThumbState             func(absPath string, maxSide int) (state.VideoThumbMeta, bool)
+	BeforeOpenVideoLightbox     func(paneID string)
 	OpenFilePreview             func(filePath string)
 	OpenPlanPanel               func(sessionID, reqID, title, filePath, md string)
 	OpenReviewPanel             func(sessionID, cwd, turnKey, title, singleFile string, sum filechanges.Summary)

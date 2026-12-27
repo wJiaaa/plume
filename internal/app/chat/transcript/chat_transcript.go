@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
+	chatmd "plume/internal/app/chat/markdown"
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
@@ -424,6 +425,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 			}
 			vp.ListEl = listEl
 			ui.OnCleanup(func() {
+				chatmd.ReleaseInlineVideosForPane(a.host.Markdown, paneID(cp))
 				if vp.ListEl == listEl {
 					vp.ListEl = nil
 					vp.OnHold = nil

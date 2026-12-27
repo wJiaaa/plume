@@ -3,6 +3,8 @@
 package shell
 
 import (
+	"time"
+
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskwin "plume/internal/app/desktop/windows"
 	panelpreview "plume/internal/app/panel/preview"
@@ -46,6 +48,12 @@ func (a *app) openFilePreviewAtLine(path string, line int) {
 func (a *app) openChatFilePreviewAtLine(path string, line int) {
 	a.followRailPanelToFile(path)
 	panelpreview.OpenFilePreviewAtLine(&a.App, &a.panels.preview, path, line)
+}
+
+// openChatVideoPreviewAt 将对话内联或全屏视频无缝交接至右侧文件预览面板，在对应项目作用域下从 startPos 继续播放。
+func (a *app) openChatVideoPreviewAt(path string, startPos time.Duration, autoplay bool) {
+	a.followRailPanelToFile(path)
+	panelpreview.OpenFilePreviewAtTime(&a.App, &a.panels.preview, path, startPos, autoplay)
 }
 
 func (a *app) openPlanPanel(sid, reqID, title, filePath, md string) {

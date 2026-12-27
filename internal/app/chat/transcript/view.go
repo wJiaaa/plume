@@ -3,21 +3,26 @@ package transcript
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	chatmd "plume/internal/app/chat/markdown"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/molecules/overlay"
+	"plume/internal/ui/molecules/overlay/videoplayer"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -517,4 +522,70 @@ func (a *view) buildChatPaneBanners(cp *pane.ChatPane, readMsgs func() locales.M
 		})
 		a.buildMemoryUpdateHintBanner(cp, readMsgs)
 	})
+}
+
+const userBubbleVideoThumbMaxSide = 256
+
+func collectBubbleVideoFiles(a *view, sentFiles []kit.SentAttachment) []kit.SentAttachment {
+	if a == nil || a.host == nil || a.host.Markdown == nil || a.host.Markdown.VideoThumbState == nil {
+		return nil
+	}
+	var out []kit.SentAttachment
+	for _, f := range sentFiles {
+		if f.IsImage || f.IsFolder || f.Kind != kit.AttachmentKindVideo || strings.TrimSpace(f.Path) == "" {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+func (a *view) buildUserBubbleVideoTile(
+	cp *pane.ChatPane,
+	msgID int,
+	idx int,
+	file kit.SentAttachment,
+	_ ui.Reader[theme.Palette],
+	attCtxMenu *overlay.PointMenuController[userBubbleAttMenuPayload],
+) {
+	if a == nil || a.host == nil || a.host.Markdown == nil || a.host.Markdown.VideoThumbState == nil {
+		return
+	}
+	title := strings.TrimSpace(file.Name)
+	if title == "" {
+		title = filepath.Base(file.Path)
+	}
+	var tileEl ui.Element
+	metaMemo := ui.NewMemo(func() state.VideoThumbMeta {
+		_ = a.app.Composer.VideoThumbs.EnsureVersion().Get()
+		m, _ := a.host.Markdown.VideoThumbState(file.Path, userBubbleVideoThumbMaxSide)
+		return m
+	})
+	tile := videoplayer.ThumbTile(videoplayer.ThumbTileSpec{
+		Key:      paneScopedKey(cp, fmt.Sprintf("uvid-%d-%d", msgID, idx)),
+		Size:     80,
+		Label:    func() string { return locales.PreviewVideoPlayerLabel() + " " + title },
+		Tooltip:  func() string { return title },
+		Bitmap:   func() *ui.Bitmap { return metaMemo.Get().Bitmap },
+		Duration: func() time.Duration { return metaMemo.Get().Duration },
+		Ref:      &tileEl,
+		OnClick: func() {
+			pid := paneID(cp)
+			chatmd.ReleaseInlineVideosForPane(a.host.Markdown, pid)
+			origin := ui.Rect{}
+			valid := false
+			if tileEl.Valid() {
+				origin = tileEl.Bounds()
+				valid = origin.W > 4 && origin.H > 4
+			}
+			a.app.OpenVideoLightboxFor(pid, state.VideoLightboxState{
+				Path: file.Path, Title: title, OriginRect: origin, OriginValid: valid,
+			})
+		},
+	})
+	if attCtxMenu != nil {
+		overlay.BindRightClick(tile, func(pt ui.Point) {
+			attCtxMenu.Open(pt, file.Label, userBubbleAttMenuPayload{target: file})
+		})
+	}
 }

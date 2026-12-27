@@ -625,3 +625,22 @@ func (w *WindowScope) CloseImageLightbox() {
 	}
 	w.Lightbox.SetActive(nil)
 }
+
+// OpenVideoLightbox 在本窗口内打开全屏视频灯箱并关闭本窗口内的临时弹层，不影响其他窗口。
+func (w *WindowScope) OpenVideoLightbox(paneID string, v VideoLightboxState) {
+	if w == nil || strings.TrimSpace(v.Path) == "" {
+		return
+	}
+	w.CloseTransientPopovers()
+	cp := v
+	cp.PaneID = paneID
+	w.Lightbox.SetVideo(&cp)
+}
+
+// CloseVideoLightbox 仅关闭本窗口的视频灯箱。
+func (w *WindowScope) CloseVideoLightbox() {
+	if w == nil {
+		return
+	}
+	w.Lightbox.SetVideo(nil)
+}

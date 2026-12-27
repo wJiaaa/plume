@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -112,9 +113,13 @@ func BuildSentAttachments(a *state.App, h *Host, key, sessionID string, paths []
 }
 
 func (a *view) buildSentFileChips(key, sessionID string, sent []kit.SentAttachment) {
+	hasVideoThumbs := a != nil && a.host != nil && a.host.Markdown != nil && a.host.Markdown.VideoThumbState != nil
 	segs := make([]display.InlineChipSegment, 0, len(sent))
 	for i, file := range sent {
 		if file.IsImage {
+			continue
+		}
+		if hasVideoThumbs && file.Kind == kit.AttachmentKindVideo && strings.TrimSpace(file.Path) != "" {
 			continue
 		}
 		ic, iconColFn := kit.AttachmentIconAndColor(file.Name, file.Kind)

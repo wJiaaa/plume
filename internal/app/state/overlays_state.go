@@ -11,9 +11,9 @@ func (l *LightboxUIState) PeekActive() *ImageLightboxState {
 	return l.active
 }
 
-// IsOpen 非追踪报告本窗口全屏图片灯箱是否处于打开态（零信号订阅）。
+// IsOpen 非追踪报告本窗口全屏图片或视频灯箱是否处于打开态（零信号订阅）。
 func (l *LightboxUIState) IsOpen() bool {
-	return l != nil && l.active != nil
+	return l != nil && (l.active != nil || l.video != nil)
 }
 
 // WatchActive 响应式订阅并返回本窗口当前图片灯箱状态（未打开时返回 nil）。
@@ -24,21 +24,53 @@ func (l *LightboxUIState) WatchActive() *ImageLightboxState {
 	return watchLazySignal(&l.activeSig, l.active)
 }
 
-// WatchOpen 响应式订阅并报告本窗口图片灯箱是否处于打开态。
-func (l *LightboxUIState) WatchOpen() bool {
-	return l.WatchActive() != nil
-}
-
-// SetActive 在主线程更新本窗口图片灯箱状态并同步原生信号。
-func (l *LightboxUIState) SetActive(lb *ImageLightboxState) {
-	if l != nil {
-		setLazySignal(&l.active, &l.activeSig, lb)
+// PeekVideo 非追踪读取本窗口全屏视频灯箱状态指针（未打开返回 nil）。
+func (l *LightboxUIState) PeekVideo() *VideoLightboxState {
+	if l == nil {
+		return nil
 	}
+	return l.video
 }
 
-// Reset 原地清空本窗口图片灯箱状态，保持底层信号指针稳定，严防结构体值覆写切断订阅。
+// WatchVideo 响应式订阅并返回本窗口当前视频灯箱状态（未打开时返回 nil）。
+func (l *LightboxUIState) WatchVideo() *VideoLightboxState {
+	if l == nil {
+		return nil
+	}
+	return watchLazySignal(&l.videoSig, l.video)
+}
+
+// WatchOpen 响应式订阅并报告本窗口图片或视频灯箱是否处于打开态。
+func (l *LightboxUIState) WatchOpen() bool {
+	return l.WatchActive() != nil || l.WatchVideo() != nil
+}
+
+// SetActive 在主线程更新本窗口图片灯箱状态并同步原生信号，打开图片灯箱时自动关闭互斥的视频灯箱。
+func (l *LightboxUIState) SetActive(lb *ImageLightboxState) {
+	if l == nil {
+		return
+	}
+	if lb != nil && l.video != nil {
+		setLazySignal(&l.video, &l.videoSig, nil)
+	}
+	setLazySignal(&l.active, &l.activeSig, lb)
+}
+
+// SetVideo 在主线程更新本窗口视频灯箱状态并同步原生信号，打开视频灯箱时自动关闭互斥的图片灯箱。
+func (l *LightboxUIState) SetVideo(vlb *VideoLightboxState) {
+	if l == nil {
+		return
+	}
+	if vlb != nil && l.active != nil {
+		setLazySignal(&l.active, &l.activeSig, nil)
+	}
+	setLazySignal(&l.video, &l.videoSig, vlb)
+}
+
+// Reset 原地清空本窗口图片与视频灯箱状态，保持底层信号指针稳定，严防结构体值覆写切断订阅。
 func (l *LightboxUIState) Reset() {
 	l.SetActive(nil)
+	l.SetVideo(nil)
 }
 
 // IsOnboardingOpen 非追踪报告本窗口是否正在展示首次欢迎引导页（零信号订阅）。
