@@ -55,6 +55,13 @@ func (b *liveTurnBridge) appendTextDelta(delta string) {
 	}
 }
 
+func (b *liveTurnBridge) replaceText(text string) {
+	b.stepReset()
+	if text != "" {
+		b.appendTextDelta(text)
+	}
+}
+
 func (b *liveTurnBridge) recordThinking(delta string) {
 	if delta == "" {
 		return

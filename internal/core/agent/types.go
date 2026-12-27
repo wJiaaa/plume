@@ -120,6 +120,7 @@ type TurnCallbacks struct {
 	OnCompactionProgress  func(ev compaction.ProgressEvent)
 	OnContextEstimate     func(est session.ContextEstimate)
 	OnText                func(string)
+	OnTextReplace         func(string)
 	OnThinking            func(string)
 	OnReset               func()
 	OnToolUseStart        func(id, name string)

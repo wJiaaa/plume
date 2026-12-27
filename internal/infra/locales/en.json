@@ -1649,6 +1649,7 @@
   "loopTruncatedCalls": "Tool call arguments were truncated by output limit repeatedly; ending turn",
   "loopArgumentsLost": "The model repeatedly omitted required tool arguments; ending turn",
   "loopStalled": "Detected repeated identical tool calls with no progress; stopping turn",
+  "loopTextRepeated": "The model kept repeating itself, so this reply was stopped",
   "loopContextOverflow": "Context exceeded model window; compacting automatically and retrying…",
   "loopRequestRejected": "Request rejected by provider; temporarily withholding large old tool results and retrying…",
   "resumeStoppedUser": "Paused",

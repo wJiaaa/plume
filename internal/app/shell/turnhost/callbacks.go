@@ -317,6 +317,7 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 			notifyStreamDelta(deps.App, deps.SessionID, deps.View, cur, firstWord || hadRetry, nowDelta, &streamCtx.lastTextNotify)
 		})
 	}
+	cb.OnTextReplace = makeTextReplaceCallback(d, live)
 	cb.OnThinking = func(delta string) {
 		live.recordThinking(delta)
 		runUpdate(func() {
@@ -605,4 +606,19 @@ func upsertCompactionRun(view *state.SessionView, run session.CompactionRun) {
 	}
 	view.CompactionRuns = append(view.CompactionRuns, run)
 	view.SyncEnvCompactionCount()
+}
+
+func makeTextReplaceCallback(d CallbackDeps, live *liveTurnBridge) func(string) {
+	return func(text string) {
+		live.replaceText(text)
+		d.UpdateAndNotify(func() {
+			cur := *d.CurReply
+			cur.Text = text
+			cur.ToolCalls = nil
+			cur.ResetStreamBuffers()
+			cur.SyncStream(true)
+			d.View.RebuildEnvProjection()
+			d.App.ViewSignal(d.SessionID, d.View).BumpMessages()
+		})
+	}
 }

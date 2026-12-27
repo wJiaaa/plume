@@ -19939,6 +19939,18 @@ func (msgs Messages) LoopStalled() string {
 	return Catalog.Format(msgs.locale, "loopStalled", nil)
 }
 
+// LoopTextRepeated says "模型在重复输出，已自动停下"
+// in the language the app shows.
+func LoopTextRepeated() string {
+	return Catalog.Say("loopTextRepeated", nil)
+}
+
+// LoopTextRepeated says "模型在重复输出，已自动停下"
+// in the language of msgs.
+func (msgs Messages) LoopTextRepeated() string {
+	return Catalog.Format(msgs.locale, "loopTextRepeated", nil)
+}
+
 // LoopContextOverflow says "上下文超出模型窗口上限，正在自动压缩后重试…"
 // in the language the app shows.
 func LoopContextOverflow() string {
