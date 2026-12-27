@@ -392,6 +392,58 @@ func TestRailMeterPopoverDelegatesToRenderPopover(t *testing.T) {
 	assertCleanRailSignals(t, tester)
 }
 
+func TestRailMeterPopoverClosesOnWindowBlur(t *testing.T) {
+	items := []stateplugins.RailMeterItem{
+		{
+			ID:        "ext:com.acme.tunnel:status",
+			PluginID:  "com.acme.tunnel",
+			SlotID:    "status",
+			Title:     "Tunnel",
+			Subtitle:  "Online",
+			Order:     10,
+			OnRefresh: func() {},
+		},
+	}
+
+	a := &state.App{}
+	h := &Host{
+		PluginSlotsHost:         PluginSlotsHost{RailMeters: func() []stateplugins.RailMeterItem { return items }},
+		UnreadNotificationCount: func() int { return 0 },
+	}
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p.Reduced = true
+
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
+		BuildTopRightMeters(a, h, 40, 16, 900, false)
+	}, 900, 560)
+	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
+	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tester.Frame()
+
+	btnRect, ok := tester.Find("Tunnel")
+	if !ok {
+		t.Fatal("未找到顶栏 Tunnel 状态按钮")
+	}
+	tester.MoveTo(ui.Point{X: btnRect.X + btnRect.W/2, Y: btnRect.Y + btnRect.H/2})
+	tester.Frame()
+	tester.Advance(140 * time.Millisecond)
+	tester.Frame()
+	if a.SessionList.RailMeter.ShownID == "" {
+		t.Fatal("悬停 140ms 后顶栏配额浮层应处于展开态")
+	}
+
+	// 窗口失焦时配额浮层必须立刻收起并清空 ShownID。
+	tester.SetWindowActive(false)
+	tester.Frame()
+	if a.SessionList.RailMeter.ShownID != "" {
+		t.Fatalf("窗口失焦后顶栏配额浮层应收起，got ShownID=%q", a.SessionList.RailMeter.ShownID)
+	}
+	assertCleanRailSignals(t, tester)
+}
+
 func rectHasColor(t *testing.T, tester *ui.Tester, rect ui.Rect, want s.Color, tol int) bool {
 	t.Helper()
 	img := tester.Image()

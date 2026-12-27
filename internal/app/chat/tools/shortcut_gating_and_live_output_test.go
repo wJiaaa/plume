@@ -358,3 +358,57 @@ func TestAskUserCustomRowVerticalAlignment(t *testing.T) {
 	}
 	assertNoReactiveDiagnostics(t, tt)
 }
+
+func TestAskUserShortcutUnmountedWhenApprovalExiting(t *testing.T) {
+	a := &state.App{}
+	a.Prefs.SetReduceMotion("on")
+	cp := state.NewChatPane("primary", state.ModeFull)
+	cp.SessionID = "s-ask-exiting"
+	a.Composer.Panes.Primary = cp
+	a.CurrentID = cp.SessionID
+
+	resolvedCount := 0
+	h := &Host{
+		ResolveAskUser: func(_ string, _ workflow.AskUserReply) {
+			resolvedCount++
+		},
+	}
+	pa := &state.PendingApproval{
+		Req:  agent.ApprovalRequest{ID: "req-ask-exiting", SessionID: cp.SessionID},
+		Kind: statewf.RequestKindQuestion,
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				ID:       "q1",
+				Question: "请选择操作",
+				Options:  []workflow.AskOption{{Label: "继续"}, {Label: "取消"}},
+			}},
+		},
+	}
+
+	sentinelEsc := 0
+	var neutralBtn ui.Element
+	tt := ui.NewTester(func() {
+		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+		theme.Bind(theme.StaticReader(p))
+		ui.Shortcut(0, ui.KeyEscape, func() { sentinelEsc++ })
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			neutralBtn = ui.ButtonBase().Key("exit-neutral-btn").Label("空白区域").Style(s.Width(80), s.Height(24)).Children(func() {
+				ui.Text("空白区域")
+			})
+			newView(a, h).buildAskUserCardFor(cp, pa, nil, nil)
+		})
+	}, 640, 480)
+	defer tt.Close()
+
+	neutralBtn.Focus()
+	tt.Frame()
+
+	// 仅推进 ApprovalExiting 退场信号（不改动焦点或舞台）：提问卡快捷键应即时卸载，Escape 穿透至外层哨兵。
+	cp.SetApprovalExiting(true)
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	if sentinelEsc != 1 || resolvedCount != 0 {
+		t.Fatalf("ApprovalExiting 置为 true 后提问卡应立即卸载快捷键，sentinelEsc=%d resolvedCount=%d", sentinelEsc, resolvedCount)
+	}
+	assertNoReactiveDiagnostics(t, tt)
+}

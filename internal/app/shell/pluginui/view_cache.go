@@ -232,8 +232,9 @@ func (a *ExternalUIAdapter) IsAnyPluginSurfaceAlive(owner, generation, surfaceID
 	return a.tsxHost != nil && a.tsxHost.IsSurfaceOpen(owner, generation, surfaceID)
 }
 
-// NativeSlotsHooks 定义壳层向 ExternalUIAdapter 注入的最小模态协同与遮挡检测回调。
+// NativeSlotsHooks 定义壳层向 ExternalUIAdapter 注入的最小目录订阅、模态协同与遮挡检测回调。
 type NativeSlotsHooks struct {
+	WatchCatalog           func() uint64
 	IsGenerationAlive      func(pluginID, generation string) bool
 	IsPopoverBlocked       func() bool
 	CloseTransientPopovers func()
@@ -249,7 +250,7 @@ func (a *ExternalUIAdapter) BindNativeSlots(hooks NativeSlotsHooks) {
 	}
 	a.nativeSlots = nativeslots.New(nativeslots.Host{
 		Surfaces:       a.cfg.Surfaces,
-		CatalogVersion: a.SlotSnapshotVersion,
+		CatalogVersion: hooks.WatchCatalog,
 		FooterSlots: func() []nativeslots.FooterSlotItem {
 			raw := a.FooterSlotEntries()
 			out := make([]nativeslots.FooterSlotItem, 0, len(raw))
@@ -407,6 +408,7 @@ func (a *ExternalUIAdapter) BindNativeSlotsForApp(
 		return
 	}
 	a.BindNativeSlots(NativeSlotsHooks{
+		WatchCatalog: appState.PluginsSignals().WatchCatalog,
 		IsGenerationAlive: func(pluginID, generation string) bool {
 			if pluginRT == nil || !pluginRT.IsPluginEnabled(pluginID) {
 				return false

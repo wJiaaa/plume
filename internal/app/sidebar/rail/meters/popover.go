@@ -68,9 +68,11 @@ func (a *view) attachRailMeterPreviewCard(
 
 func (a *view) attachMeterPreviewCard(r ui.Reader[theme.Palette], spec meterPreviewCardSpec) *ui.Signal[bool] {
 	rm := a.meter
+	winActive := ui.Current().WindowActive()
+	isInactive := func() bool { return !ui.Untrack(winActive.Get) }
 	openSig := spec.openSig
 	if openSig == nil {
-		openSig = ui.NewSignal(rm.ShownID == spec.id && !a.blocked())
+		openSig = ui.NewSignal(rm.ShownID == spec.id && !a.blocked() && !isInactive())
 	}
 
 	// opening 守卫防止本浮层调用 a.closePopovers() 清空 ShownID 时触发下方浮层监听把自身误关。
@@ -83,7 +85,7 @@ func (a *view) attachMeterPreviewCard(r ui.Reader[theme.Palette], spec meterPrev
 			return
 		}
 		if on {
-			if a.blocked() || rm.Suppressed == spec.id {
+			if a.blocked() || isInactive() || rm.Suppressed == spec.id {
 				openSig.Set(false)
 				return
 			}
@@ -100,16 +102,19 @@ func (a *view) attachMeterPreviewCard(r ui.Reader[theme.Palette], spec meterPrev
 		}
 	})
 
-	// 响应外部关闭互斥弹层（如打开 CmdK/设置/灯箱/更新弹窗或切换到其它配额环）同步收起本浮层。
+	// 响应外部关闭互斥弹层（如打开 CmdK/设置/灯箱/更新弹窗、窗口失焦或切换到其它配额环）同步收起本浮层。
+	// 因为宿主 IsWindowFocused 为无信号原子读，所以这里显式订阅 WindowActive() 确保切窗失焦立即收起。
 	firstOverlay := true
 	type overlayGuardKey struct {
-		meterRev uint64
-		blocked  bool
+		meterRev  uint64
+		blocked   bool
+		winActive bool
 	}
 	ui.Watch(func() overlayGuardKey {
 		return overlayGuardKey{
-			meterRev: a.watchMeterRev(),
-			blocked:  a.watchBlocked(),
+			meterRev:  a.watchMeterRev(),
+			blocked:   a.watchBlocked(),
+			winActive: winActive.Get(),
 		}
 	}, func(cur, _ overlayGuardKey) {
 		if firstOverlay {
@@ -119,7 +124,7 @@ func (a *view) attachMeterPreviewCard(r ui.Reader[theme.Palette], spec meterPrev
 		if opening || !openSig.Peek() {
 			return
 		}
-		if cur.blocked || rm.ShownID != spec.id {
+		if !cur.winActive || cur.blocked || rm.ShownID != spec.id {
 			openSig.Set(false)
 		}
 	})
@@ -136,7 +141,7 @@ func (a *view) attachMeterPreviewCard(r ui.Reader[theme.Palette], spec meterPrev
 	}
 
 	ui.PreviewCardBase(spec.trigger, func(panel ui.Element) {
-		if a.blocked() || rm.Suppressed == spec.id {
+		if a.blocked() || isInactive() || rm.Suppressed == spec.id {
 			return
 		}
 		a.renderMeterPreviewCardPanel(r, panel, spec)

@@ -521,3 +521,66 @@ func TestSidebarShortcutAddRemoveAndOverflowSmoothNoBounce(t *testing.T) {
 	}
 	assertCleanRailSignals(t, tester)
 }
+
+func TestSidebarDualNavUpdatesBadgesOnUIMountBump(t *testing.T) {
+	fx := newShortcutTestFixture()
+	for _, e := range fx.entries {
+		for i := range e.specs {
+			e.specs[i].BadgeCount = 0
+		}
+		for i := range e.enSpecs {
+			e.enSpecs[i].BadgeCount = 0
+		}
+	}
+
+	a := &state.App{SidebarOpen: true}
+	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutScheduled})
+	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutPullRequests})
+	h := &Host{
+		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
+		PluginSlotsHost: fx.pluginSlotsHost(),
+	}
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p.Reduced = true
+
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+			BuildSidebar(a, h, 248, 1, 40)
+		})
+	}, 420, 480)
+	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
+	tester.Frame()
+
+	topRect, ok := tester.Find("定时任务")
+	if !ok {
+		t.Fatal("未找到顶部导航项「定时任务」")
+	}
+	if rectHasColor(t, tester, topRect, p.Danger, 18) {
+		t.Fatal("初始 BadgeCount=0 时顶部导航项不应显示角标红点")
+	}
+	if tester.HasText("5") {
+		t.Fatal("初始 BadgeCount=0 时快捷列表不应显示角标数字 5")
+	}
+
+	// 模拟插件调用 SetSlotBadge：宿主 OnInvalidate 仅推进 PluginsSignals().BumpUIMount()。
+	for _, e := range fx.entries {
+		if e.id == "com.plumeai.scheduled" {
+			e.specs[0].BadgeCount = 3
+		}
+		if e.id == "plume.pr" {
+			e.specs[0].BadgeCount = 5
+		}
+	}
+	a.PluginsSignals().BumpUIMount()
+	tester.Frame()
+
+	if !tester.HasText("5") {
+		t.Fatalf("触发 BumpUIMount 后快捷列表应即时显示角标数字 5，texts=%q", tester.Texts())
+	}
+	if !rectHasColor(t, tester, topRect, p.Danger, 18) {
+		t.Fatal("触发 BumpUIMount 后顶部导航项「定时任务」应即时显示角标红点")
+	}
+	assertCleanRailSignals(t, tester)
+}

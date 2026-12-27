@@ -97,7 +97,9 @@ func (a *view) buildSidebarTopNavBar(r ui.Reader[theme.Palette], keyPrefix strin
 		_ = a.app.WatchStageNav()
 		_ = a.app.SidebarSignals().WatchShortcuts()
 		_ = a.app.Settings.WatchOpen()
-		_ = a.app.PluginsSignals().WatchCatalog()
+		ps := a.app.PluginsSignals()
+		// 因为 SetSlotBadge 仅经 OnInvalidate 推进 UIMount 而不推 Catalog，所以同时订阅以实时更新导航角标。
+		_, _ = ps.WatchCatalog(), ps.WatchUIMount()
 		w := float32(0)
 		if availW != nil {
 			w = availW()

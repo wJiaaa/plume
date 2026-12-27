@@ -715,3 +715,39 @@ func TestTSXModalChildOverlayProtectsEscapeAndBackdrop(t *testing.T) {
 		t.Fatal("TSX 子弹层关闭后按 Escape 应正常关闭父模态窗")
 	}
 }
+
+func TestFooterPopoverClosesOnWindowBlur(t *testing.T) {
+	const (
+		pid    = "com.plumeai.skin-studio"
+		gen    = "g1"
+		slotID = "footer"
+	)
+	h := newTestHarness(t, []FooterSlotItem{{
+		PluginID: pid, DisplayName: "换肤工坊", Generation: gen,
+		SlotID: slotID, Title: "换肤工坊", Icon: "palette", ModalSlotID: "studio",
+	}}, nil)
+	h.surfaces.SetSurfaces([]pluginsurface.Surface{makeFooterSurface(pid, gen, slotID, 1)})
+	h.tester.Frame()
+
+	btnRect, ok := h.tester.Find("换肤工坊")
+	if !ok {
+		t.Fatal("未找到静态底槽按钮「换肤工坊」")
+	}
+	h.tester.MoveTo(ui.Point{X: btnRect.X + btnRect.W/2, Y: btnRect.Y + btnRect.H/2})
+	h.tester.Advance(140 * time.Millisecond)
+	h.tester.Frame()
+	if !h.ctrl.HasPopoverOpen() {
+		t.Fatal("悬停 140ms 后侧栏底槽浮层应处于打开态")
+	}
+
+	// 窗口失焦（例如 Cmd+Tab 切换应用）必须立刻关闭底槽悬停浮层。
+	h.tester.SetWindowActive(false)
+	h.tester.Frame()
+	if h.ctrl.HasPopoverOpen() {
+		t.Fatal("窗口失焦后侧栏底槽悬停浮层应自动关闭")
+	}
+	if len(h.tester.Untracked()) != 0 || len(h.tester.StaticEffects()) != 0 || len(h.tester.OwnedWrites()) != 0 {
+		t.Fatalf("底槽浮层失焦监听响应式异常：untracked=%v static=%v writes=%v",
+			h.tester.Untracked(), h.tester.StaticEffects(), h.tester.OwnedWrites())
+	}
+}

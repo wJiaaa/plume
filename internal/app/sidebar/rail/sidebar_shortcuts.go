@@ -70,7 +70,9 @@ func (a *view) buildSidebarChatTopSubZone(keyPrefix string) {
 
 	snapMemo := ui.NewMemo(func() *shortcutListSnap {
 		_ = a.app.SidebarSignals().WatchShortcuts()
-		_ = a.app.PluginsSignals().WatchCatalog()
+		ps := a.app.PluginsSignals()
+		// 因为 SetSlotBadge 仅经 OnInvalidate 推进 UIMount，所以需与 Catalog 一并订阅。
+		_, _ = ps.WatchCatalog(), ps.WatchUIMount()
 		return a.computeShortcutListSnap(locales.In(c.Locale()))
 	})
 
