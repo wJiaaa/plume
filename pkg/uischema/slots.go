@@ -61,6 +61,7 @@ const (
 	SlotRailMeter       SlotKind = "rail_meter"
 	SlotStartPaneItem   SlotKind = "start_pane_item"
 	SlotSidebarFooter   SlotKind = "sidebar_footer_item"
+	SlotHomeBackdrop    SlotKind = "home_backdrop"
 )
 
 // TSX / 内置原生专属槽位（保留槽位枚举供宿主 TSX 路由与内置原生视图使用，不接受声明式 Document 发布）。
@@ -86,7 +87,7 @@ func (s SlotKind) IsNativeSlot() bool {
 	case SlotComposerItem, SlotComposerChip, SlotComposerAbove, SlotSessionToolbar,
 		SlotTurnFooter, SlotReplyAction, SlotEnvSection, SlotSessionMark,
 		SlotWelcomeLine, SlotComposerHint, SlotDeleteNote, SlotNativeSettings, SlotGeneralSettings,
-		SlotRailMeter, SlotStartPaneItem, SlotSidebarFooter:
+		SlotRailMeter, SlotStartPaneItem, SlotSidebarFooter, SlotHomeBackdrop:
 		return true
 	default:
 		return false

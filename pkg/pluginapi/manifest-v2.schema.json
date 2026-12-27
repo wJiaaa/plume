@@ -448,7 +448,7 @@
             "queue_action", "quote_action", "mentions", "tool_line", "skin",
             "reply_transform", "link_opener", "terminal_opener", "terminal_runner",
             "native_settings", "general_settings", "rail_meter", "page_sidebar", "start_pane_item",
-            "sidebar_footer_item", "modal"
+            "sidebar_footer_item", "home_backdrop", "modal"
           ]
         },
         "id": { "$ref": "#/$defs/tagName" },

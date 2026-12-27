@@ -40,6 +40,7 @@ func DecodeDocument(raw []byte) (Document, error) {
 		"sessionMark":   false,
 		"startPaneItem": false,
 		"footer":        false,
+		"homeBackdrop":  false,
 	}
 	for _, f := range root.Fields {
 		if _, ok := allowed[f.Key]; !ok {
@@ -105,6 +106,9 @@ func DecodeDocument(raw []byte) (Document, error) {
 			return Document{}, fmt.Errorf("footer: %w", err)
 		}
 		doc.Footer = f
+	}
+	if doc.HomeBackdrop, err = decodeHomeBackdrop(root.Get("homeBackdrop")); err != nil {
+		return Document{}, fmt.Errorf("homeBackdrop: %w", err)
 	}
 	if err := doc.Validate(); err != nil {
 		return Document{}, err
@@ -334,8 +338,8 @@ func (d Document) Validate() error {
 		return fmt.Errorf("general_settings document requires at least one node when enabled")
 	}
 	if d.Title == "" && d.Badge == "" && d.Icon == "" && len(d.Nodes) == 0 &&
-		d.SessionMark == nil && d.StartPaneItem == nil && d.Footer == nil {
-		return fmt.Errorf("document must provide at least title, badge, icon, nodes, sessionMark, startPaneItem, or footer")
+		d.SessionMark == nil && d.StartPaneItem == nil && d.Footer == nil && d.HomeBackdrop == nil {
+		return fmt.Errorf("document must provide at least title, badge, icon, nodes, sessionMark, startPaneItem, footer, or homeBackdrop")
 	}
 
 	st := &docValidateState{
@@ -349,5 +353,5 @@ func (d Document) Validate() error {
 			return err
 		}
 	}
-	return nil
+	return d.validateHomeBackdrop()
 }

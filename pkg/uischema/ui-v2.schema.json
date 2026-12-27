@@ -20,7 +20,8 @@
     "nodes": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/node"}},
     "sessionMark": {"$ref": "#/$defs/sessionMarkSpec"},
     "startPaneItem": {"$ref": "#/$defs/startPaneItem"},
-    "footer": {"$ref": "#/$defs/footerSpec"}
+    "footer": {"$ref": "#/$defs/footerSpec"},
+    "homeBackdrop": {"$ref": "#/$defs/homeBackdropSpec"}
   },
   "allOf": [
     {
@@ -31,7 +32,8 @@
         {"required": ["nodes"]},
         {"required": ["sessionMark"]},
         {"required": ["startPaneItem"]},
-        {"required": ["footer"]}
+        {"required": ["footer"]},
+        {"required": ["homeBackdrop"]}
       ]
     },
     {
@@ -64,6 +66,18 @@
     {
       "if": {"properties": {"slot": {"not": {"const": "sidebar_footer_item"}}}},
       "then": {"not": {"required": ["footer"]}}
+    },
+    {
+      "if": {
+        "required": ["slot"],
+        "properties": {"slot": {"const": "home_backdrop"}},
+        "not": {"required": ["disabled"], "properties": {"disabled": {"const": true}}}
+      },
+      "then": {"required": ["homeBackdrop"]}
+    },
+    {
+      "if": {"properties": {"slot": {"not": {"const": "home_backdrop"}}}},
+      "then": {"not": {"required": ["homeBackdrop"]}}
     }
   ],
   "$defs": {
@@ -90,7 +104,7 @@
         "composer_item", "composer_chip", "composer_above", "session_toolbar",
         "turn_footer", "reply_action", "environment_section", "session_mark",
         "welcome_line", "composer_hint", "delete_note", "native_settings", "general_settings",
-        "rail_meter", "start_pane_item", "sidebar_footer_item"
+        "rail_meter", "start_pane_item", "sidebar_footer_item", "home_backdrop"
       ]
     },
     "envPosition": {"enum": ["top", "before_tools", "after_tools", "footer", "inline"]},
@@ -110,6 +124,82 @@
         "hideUpdatedAt": {"type": "boolean"},
         "hideDefaultBadges": {"type": "boolean"},
         "refreshAfterMs": {"type": "integer", "minimum": 0, "maximum": 86400000}
+      }
+    },
+    "backdropInkKey": {"type": "string", "pattern": "^[A-Za-z0-9]$"},
+    "homeBackdropSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["inks", "sprites", "layers"],
+      "properties": {
+        "inks": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"$ref": "#/$defs/backdropInk"}},
+        "sprites": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"$ref": "#/$defs/backdropSprite"}},
+        "layers": {"type": "array", "minItems": 1, "maxItems": 6, "items": {"$ref": "#/$defs/backdropLayer"}}
+      }
+    },
+    "backdropInk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "light", "dark"],
+      "properties": {
+        "key": {"$ref": "#/$defs/backdropInkKey"},
+        "light": {"$ref": "#/$defs/hexColor"},
+        "dark": {"$ref": "#/$defs/hexColor"}
+      }
+    },
+    "backdropSprite": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "rows"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "rows": {
+          "type": "array", "minItems": 1, "maxItems": 24,
+          "items": {"type": "string", "pattern": "^[A-Za-z0-9.]{1,24}$"}
+        }
+      }
+    },
+    "backdropLayer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["motion", "sprites"],
+      "properties": {
+        "motion": {"enum": ["fall", "rise", "burst", "still"]},
+        "sprites": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"$ref": "#/$defs/id"}},
+        "count": {"type": "integer", "minimum": 1, "maximum": 60},
+        "minSpeed": {"type": "integer", "minimum": 1, "maximum": 120},
+        "maxSpeed": {"type": "integer", "minimum": 1, "maximum": 120},
+        "sway": {"type": "integer", "minimum": 0, "maximum": 24},
+        "minGapMs": {"type": "integer", "minimum": 1000, "maximum": 600000},
+        "maxGapMs": {"type": "integer", "minimum": 1000, "maximum": 600000},
+        "anchors": {"type": "array", "minItems": 1, "maxItems": 60, "items": {"$ref": "#/$defs/backdropAnchor"}},
+        "settleInk": {"$ref": "#/$defs/backdropInkKey"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"motion": {"enum": ["fall", "rise"]}}},
+          "then": {"required": ["count", "minSpeed", "maxSpeed"]},
+          "else": {"not": {"anyOf": [{"required": ["minSpeed"]}, {"required": ["maxSpeed"]}]}}
+        },
+        {
+          "if": {"properties": {"motion": {"const": "burst"}}},
+          "then": {"required": ["count", "minGapMs", "maxGapMs"]},
+          "else": {"not": {"anyOf": [{"required": ["minGapMs"]}, {"required": ["maxGapMs"]}]}}
+        },
+        {
+          "if": {"properties": {"motion": {"const": "still"}}},
+          "then": {"required": ["anchors"], "not": {"required": ["count"]}},
+          "else": {"not": {"required": ["anchors"]}}
+        }
+      ]
+    },
+    "backdropAnchor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y"],
+      "properties": {
+        "x": {"type": "integer", "minimum": -100, "maximum": 100},
+        "y": {"type": "integer", "minimum": 0, "maximum": 100}
       }
     },
     "startPaneItem": {

@@ -456,7 +456,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 
 	t.Run("W03_W04_CatalogCacheAndOriginIsolation", func(t *testing.T) {
 		env := newRoundTripEnv(t, nil)
-		// W03：真实目录含 11 份内置清单与 20 项静态原生键。
+		// W03：真实目录含 12 份内置清单与 20 项静态原生键。
 		cat := collectBuiltinSlotCatalog(env.pluginRT)
 		if err := env.h.app.pluginUIMgr.ValidateBuiltinViewBindings(cat); err != nil {
 			t.Fatalf("W03 ValidateBuiltinViewBindings 失败: %v", err)
@@ -1083,6 +1083,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		}{
 			{"plume.session-status-cards", pluginapi.UISlotSessionMark, "session-cards-mark"},
 			{"plume.session-status-cards", pluginapi.UISlotNativeSettings, "settings"},
+			{"plume.festival", pluginapi.UISlotHomeBackdrop, "festival"},
 			{"plume.sessions", pluginapi.UISlotNativeSettings, "settings"},
 			{"plume.spawn-session", pluginapi.UISlotNativeSettings, "settings"},
 			{"plume.spawn-session", pluginapi.UISlotGeneralSettings, "general-settings"},

@@ -64,6 +64,7 @@ type ExternalUIAdapter struct {
 	closeCheckSeq     uint64
 	pendingCloseCheck map[closeCheckKey]pendingCloseCheckEntry
 	nativeSlots       *nativeslots.Controller
+	homeBackdrop      nativeslots.HomeBackdropCompiler
 	tsxHost           *tsxhost.Controller
 	tsxKeepAlive      *tsxhost.PageKeepAlive
 	tsxMedia          TSXMediaHooks

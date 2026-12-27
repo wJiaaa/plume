@@ -38,6 +38,7 @@ import (
 	"plume/internal/core/workspace/approval"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/backdrop"
 )
 
 func (a *app) wireChatHosts() {
@@ -171,6 +172,7 @@ func (a *app) wireChatHosts() {
 		HasWelcomeLine:     func() bool { return a.extUI.HasWelcomeLine() },
 		CurrentWelcomeLine: func(locale string) (string, bool) { return a.extUI.CurrentWelcomeLine(locale) },
 		RefreshWelcomeLine: func(ctx context.Context, locale string) { a.extUI.RefreshWelcomeLine(ctx, locale) },
+		HomeBackdrop:       func() *backdrop.Scene { return a.extUI.CurrentHomeBackdrop() },
 	}
 	a.chat.composer = a.buildComposerHost(mediaThumb, paneSID)
 	a.chat.transcript = chattranscript.Host{

@@ -158,7 +158,7 @@ Go 原生插件同样支持通过隔离 WebView（`plume-plugin-ui://`）渲染�
    - HTML 视图必须使用 `:root` 实时主题 CSS 变量（`--plume-bg`、`--plume-card`、`--plume-ink`、`--plume-ink-muted`、`--plume-accent`、`--plume-line`、`--plume-dark`），禁止硬编码浅/暗固定背景色。
    - 所有跨边界交互通过 `window.plume` Bridge（`remote.call`、`settings`、`store`、`sessionStore`、`session`、`notify`、`openPanel`/`closePanel`、`openSession`、`openExternal`、`draftInSession`、`send`、`mediaUrl`、`resize`、`request.*`）；严禁引入外域 CDN 脚本（CSP 仅放行 `'self'`）。
 2. **第二层：原生轻槽位（零 WebView 开销）**
-   - 高频微控件一律使用零 WebView 原生轻槽位：零 IPC 声明（`tool_line`、`skin`、`reply_transform`）、菜单与接管者（`session_menu_item`、`queue_action`、`quote_action`、`mentions`、`link_opener`、`terminal_opener`、`terminal_runner`），以及 16 个声明式轻槽位（`composer_item`、`composer_chip`、`composer_above`、`session_toolbar`、`turn_footer`、`reply_action`、`environment_section`、`session_mark`、`welcome_line`、`composer_hint`、`delete_note`、`native_settings`、`rail_meter`、`sidebar_footer_item`、`sidebar_shortcut`、`start_pane_card`），统一走精简版 `pkg/uischema`（13 种轻量节点、64 KiB 预算）。
+   - 高频微控件一律使用零 WebView 原生轻槽位：零 IPC 声明（`tool_line`、`skin`、`reply_transform`）、菜单与接管者（`session_menu_item`、`queue_action`、`quote_action`、`mentions`、`link_opener`、`terminal_opener`、`terminal_runner`），以及 17 个声明式轻槽位（`composer_item`、`composer_chip`、`composer_above`、`session_toolbar`、`turn_footer`、`reply_action`、`environment_section`、`session_mark`、`welcome_line`、`composer_hint`、`delete_note`、`native_settings`、`rail_meter`、`sidebar_footer_item`、`sidebar_shortcut`、`start_pane_card`、`home_backdrop`（首页背景：只声明像素小图与运动方式，宿主负责绘制）），统一走精简版 `pkg/uischema`（13 种轻量节点、64 KiB 预算）。
 
 ---
 

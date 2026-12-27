@@ -20,6 +20,7 @@ import (
 	"plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/backdrop"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -347,6 +348,15 @@ func (a *ExternalUIAdapter) BuildConversationCard(req stateplugins.ConversationC
 		popout: req.Popout, windowID: winID, newWV: req.NewWebView, initCtx: ctxRaw,
 		width: req.Width, height: req.Height, fallbackH: defaultCardHeight, fallback: req.BuildFallback,
 	})
+}
+
+// CurrentHomeBackdrop 按需挂载声明了 home_backdrop 的插件，并返回当前该显示的首页背景，没有时为空。
+func (a *ExternalUIAdapter) CurrentHomeBackdrop() *backdrop.Scene {
+	if a == nil || a.cfg.Surfaces == nil {
+		return nil
+	}
+	a.ensureNativeSlotsMounted(a.slotsByKind(pluginapi.UISlotHomeBackdrop, ""), pluginapi.UISlotHomeBackdrop)
+	return a.homeBackdrop.Compile(a.cfg.Surfaces.HomeBackdrop())
 }
 
 // BuildNativeSlot 按原生轻槽位类型零 WebView 渲染已投影全局快照；无活跃快照时零输出返回 false。

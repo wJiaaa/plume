@@ -1,4 +1,4 @@
-// plugin_runtime_wire.go 负责 11 个纯契约内置插件的静态登记、UI 管理器装配、
+// plugin_runtime_wire.go 负责 12 个纯契约内置插件的静态登记、UI 管理器装配、
 // 单次提交的能力宿主绑定（capabilities.Bind）以及幂等 LIFO 反注册。
 package shell
 
@@ -35,6 +35,7 @@ import (
 	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
 	collabspawnsession "plume/internal/plugin/builtin/collab/spawnsession"
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
+	opsfestival "plume/internal/plugin/builtin/ops/festival"
 	opsimage "plume/internal/plugin/builtin/ops/image"
 	opsessioncards "plume/internal/plugin/builtin/ops/sessioncards"
 	opsusage "plume/internal/plugin/builtin/ops/usage"
@@ -47,7 +48,7 @@ import (
 	"plume/internal/ui/engines/pluginsurface"
 )
 
-// RegisterBuiltinContractPlugins 静态登记 11 个内置契约。桌面启动时先核对完整槽位集合，再一次发布。
+// RegisterBuiltinContractPlugins 静态登记 12 个内置契约。桌面启动时先核对完整槽位集合，再一次发布。
 // dataDir 为空时 Bots 不落智能体主目录，只能列出不能新建。
 func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui.Manager, dataDir string) error {
 	var specs []pluginruntime.BuiltinContractSpec
@@ -55,6 +56,7 @@ func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui
 		specs = append(specs, pluginruntime.BuiltinContractSpec{Manifest: manifest, RunStream: run})
 	}
 	register(opsessioncards.ContractSpec(pluginapi.Identity{ID: opsessioncards.PluginID, Version: "1.0.0"}))
+	register(opsfestival.ContractSpec(pluginapi.Identity{ID: opsfestival.PluginID, Version: "1.0.0"}))
 	register(opsusage.ContractSpec(pluginapi.Identity{ID: opsusage.PluginID, Version: "1.0.0"}))
 	register(collabsessions.ContractSpec(pluginapi.Identity{ID: collabsessions.PluginID, Version: "1.0.0"}))
 	register(vcsworktree.ContractSpec(pluginapi.Identity{ID: vcsworktree.PluginID, Version: vcsworktree.DefaultVersion}))

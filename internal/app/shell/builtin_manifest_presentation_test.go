@@ -1,4 +1,4 @@
-// builtin_manifest_presentation_test.go 锁定 11 个内置插件改由清单声明后的目录分类、图标与入口中英文文案，和改由清单声明前的展示一致。
+// builtin_manifest_presentation_test.go 锁定 12 个内置插件改由清单声明后的目录分类、图标与入口中英文文案，和改由清单声明前的展示一致。
 package shell
 
 import (
@@ -19,6 +19,7 @@ func TestBuiltinManifestPresentationMatchesCatalogAndEntries(t *testing.T) {
 		icon     string
 	}{
 		"plume.session-status-cards": {pluginapi.CategoryAppearance, "sparkles"},
+		"plume.festival":             {pluginapi.CategoryAppearance, "calendar"},
 		"plume.usage":                {pluginapi.CategoryWorkspace, "bar-chart-3"},
 		"plume.sessions":             {pluginapi.CategoryCollaboration, "messages-square"},
 		"plume.worktree":             {pluginapi.CategoryWorkspace, "git-fork"},

@@ -30,7 +30,7 @@
 | 轨道 | 适用槽位与预算 | 选型判断标准 |
 | --- | --- | --- |
 | **原生 TSX 轨道**<br>`presentation: "tsx"` | 覆盖 **10** 个视图槽位：`page`、`page_sidebar`、`panel`、`settings`、`modal`、`tool_card`、`request_card`、`code_block`、`agent_delivery`、`conversation_card`（单表面 JS 堆上限 32 MiB，`ui/` 脚本总计 ≤ 4 MiB） | **常规交互界面的默认首选**。直接编译为宿主原生 GPU 保留模式节点，零 WebView 进程开销，与主界面共享 Satin 主题动画、弹性滚动物理与原生浮层守卫。注意外置 `modal` 与 `page_sidebar` **仅支持** `"tsx"` |
-| **原生轻槽位**<br>`pkg/uischema` | 覆盖 **16** 个声明式轻槽位（`session_mark`、`rail_meter`、`sidebar_footer_item`、`composer_chip`、`native_settings` 等，单文档上限 64 KiB）及 `tool_line` / `skin` / `reply_transform` | **高频微控件首选**。状态指示灯、会话行徽标、输入框快捷胶囊、极简键值设置项直接由 Go 后端 `host.PublishDocument` 推送或静态清单求值，零前端脚本 |
+| **原生轻槽位**<br>`pkg/uischema` | 覆盖 **17** 个声明式轻槽位（`session_mark`、`rail_meter`、`sidebar_footer_item`、`composer_chip`、`native_settings` 等，单文档上限 64 KiB）及 `tool_line` / `skin` / `reply_transform` | **高频微控件首选**。状态指示灯、会话行徽标、输入框快捷胶囊、极简键值设置项直接由 Go 后端 `host.PublishDocument` 推送或静态清单求值，零前端脚本 |
 | **隔离 HTML 轨道**<br>`presentation: "html"` | 覆盖 **9** 个可挂载视图槽位（含 `document_viewer`，**不含** `modal` 与 `page_sidebar`，单窗对话流活跃 WebView 上限 4、面板/独立页全局 LRU 上限 6） | **仅用于两类场景**：① 依赖 `/__plume_file` 本地只读文件流的 `document_viewer`（该槽位仅支持 `"html"`）；② 强依赖现成重型 Web 生态库（复杂 Canvas 图表、WebGL 编辑器）且无法用原生组件组合实现的视图 |
 
 ---

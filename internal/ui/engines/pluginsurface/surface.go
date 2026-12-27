@@ -252,6 +252,19 @@ func (st *State) SurfacesForSlot(slot uischema.SlotKind) []Surface {
 	return cloneSurfaces(st.bySlot[slot])
 }
 
+// HomeBackdrop 返回优先级最高的已启用首页背景，没有时为空；返回值只读，调用方不得修改。
+func (st *State) HomeBackdrop() *uischema.HomeBackdropSpec {
+	if st == nil {
+		return nil
+	}
+	for _, surf := range st.bySlot[uischema.SlotHomeBackdrop] {
+		if !surf.Document.Disabled && surf.Document.HomeBackdrop != nil {
+			return surf.Document.HomeBackdrop
+		}
+	}
+	return nil
+}
+
 // EnvSectionsForPosition 返回挂载在指定会话环境卡片位置（EnvPosition）的 environment_section 快照副本。
 // 文档未显式指定 Position 时按 EffectivePosition() 归入 EnvPositionAfterTools。
 func (st *State) EnvSectionsForPosition(pos uischema.EnvPosition) []Surface {

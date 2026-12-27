@@ -833,6 +833,7 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 		"plume.spawn-session",
 		"plume.subagents",
 		"plume.session-status-cards",
+		"plume.festival",
 		"plume.browser",
 		"plume.preview",
 		"plume.bots",

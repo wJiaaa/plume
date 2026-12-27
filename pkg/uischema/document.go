@@ -183,6 +183,8 @@ type Document struct {
 	SessionMark   *SessionMarkSpec `json:"sessionMark,omitempty"`
 	StartPaneItem *StartPaneItem   `json:"startPaneItem,omitempty"`
 	Footer        *FooterSpec      `json:"footer,omitempty"`
+	// HomeBackdrop 仅用于 home_backdrop 槽位；停用的文档可以不带。
+	HomeBackdrop *HomeBackdropSpec `json:"homeBackdrop,omitempty"`
 }
 
 // EffectivePosition 返回 environment_section 文档的生效位置（缺省为 after_tools）。
@@ -339,6 +341,7 @@ func (d Document) Clone() Document {
 	if d.Footer != nil {
 		out.Footer = d.Footer.Clone()
 	}
+	out.HomeBackdrop = d.HomeBackdrop.Clone()
 	return out
 }
 

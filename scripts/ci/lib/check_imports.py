@@ -89,6 +89,7 @@ APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS: frozenset[str] = frozenset({
     "plume/internal/plugin/builtin/collab/sidechat",
     "plume/internal/plugin/builtin/collab/spawnsession",
     "plume/internal/plugin/builtin/collab/subagents",
+    "plume/internal/plugin/builtin/ops/festival",
     "plume/internal/plugin/builtin/ops/image",
     "plume/internal/plugin/builtin/ops/sessioncards",
     "plume/internal/plugin/builtin/ops/usage",

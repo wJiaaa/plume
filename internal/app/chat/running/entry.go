@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/ui/engines/backdrop"
 )
 
 // Host 定义欢迎页与运行指示行所需的最小跨大域回调契约。
@@ -14,6 +15,8 @@ type Host struct {
 	HasWelcomeLine     func() bool
 	CurrentWelcomeLine func(locale string) (string, bool)
 	RefreshWelcomeLine func(ctx context.Context, locale string)
+	// HomeBackdrop 响应式返回插件声明的首页背景，没有时为空。
+	HomeBackdrop func() *backdrop.Scene
 }
 
 func (h *Host) orEmpty() *Host {

@@ -2,7 +2,7 @@
 """Plume 内置插件原生视图机械门禁（T05）：
 1. 物理清旧校验（D01–D39 及后续外置剥离与 V05 退役已删文件/目录与退役符号零残留）；
 2. internal/app/pluginviews/... 9 叶子包直接依赖隔离、零锁与包级 GoDoc；
-3. 11 份内置契约清单槽位排他性、shell/*.go 全量 20 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
+3. 12 份内置契约清单槽位排他性、shell/*.go 全量 20 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
 4. 支持 --self-test（临时隔离目录全覆盖正反例自测，零 git 历史依赖）与 --root <dir>。
 """
 
@@ -133,13 +133,14 @@ EXPECTED_VIEW_LEAVES: tuple[str, ...] = (
     "web/preview",
 )
 
-# 11 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID。
+# 12 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID。
 BUILTIN_MANIFEST_PLUGINS: dict[str, str] = {
     "collab/bots": "plume.bots",
     "collab/sessions": "plume.sessions",
     "collab/sidechat": "plume.side-chat",
     "collab/spawnsession": "plume.spawn-session",
     "collab/subagents": "plume.subagents",
+    "ops/festival": "plume.festival",
     "ops/image": "plume.image",
     "ops/sessioncards": "plume.session-status-cards",
     "ops/usage": "plume.usage",
@@ -210,6 +211,7 @@ UISLOT_ENUM_MAP: dict[str, str] = {
     "UISlotPageSidebar": "page_sidebar",
     "UISlotStartPaneItem": "start_pane_item",
     "UISlotSidebarFooter": "sidebar_footer_item",
+    "UISlotHomeBackdrop": "home_backdrop",
     "UISlotModal": "modal",
 }
 
@@ -1268,13 +1270,14 @@ def _build_valid_synthetic_repo(root: Path) -> None:
             ),
         )
 
-    # 2. 12 份内置契约插件清单（含全部 25 个原生绑定对应槽位 + session-status-cards）。
+    # 2. 12 份内置契约插件清单（含全部原生绑定对应槽位 + session-status-cards + festival）。
     slots_by_pid: dict[str, list[tuple[str, str, str]]] = {pid: [] for pid in BUILTIN_MANIFEST_PLUGINS.values()}
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         slots_by_pid[pid].append((kind, sid, ""))
     slots_by_pid["plume.sessions"].append(("native_settings", "settings", ""))
     slots_by_pid["plume.session-status-cards"].append(("session_mark", "session-cards-mark", ""))
     slots_by_pid["plume.session-status-cards"].append(("native_settings", "settings", ""))
+    slots_by_pid["plume.festival"].append(("home_backdrop", "festival", ""))
 
     rev_enum = {v: k for k, v in UISLOT_ENUM_MAP.items()}
     for rel_pkg, pid in BUILTIN_MANIFEST_PLUGINS.items():

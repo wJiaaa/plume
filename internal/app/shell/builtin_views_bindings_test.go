@@ -1,5 +1,5 @@
 // builtin_views_bindings_test.go 验证 T03 内置插件原生视图静态绑定全集与负例拒载：
-// 经真实主壳装配（initPluginUIManager + RegisterBuiltinContractPlugins + CatalogSnapshot）核验全部 11 份内置清单
+// 经真实主壳装配（initPluginUIManager + RegisterBuiltinContractPlugins + CatalogSnapshot）核验全部 12 份内置清单
 // 与 20 项静态原生键一一对应，并逐项拒绝缺失、重复、错来源、未知槽位、孤儿键与双生产者。
 package shell
 
@@ -23,10 +23,11 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// expected11BuiltinPluginIDs 列出全部 11 个内置纯契约插件标识。
-var expected11BuiltinPluginIDs = []string{
+// expectedBuiltinPluginIDs 列出全部 12 个内置纯契约插件标识。
+var expectedBuiltinPluginIDs = []string{
 	"plume.bots",
 	"plume.browser",
+	"plume.festival",
 	"plume.image",
 	"plume.preview",
 	"plume.session-status-cards",
@@ -112,11 +113,11 @@ func newBuiltinPluginsHarness(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	return h, pluginRT
 }
 
-// TestBuiltinViewBindings 按 T03 验收规程对 11 个内置契约清单与 20 项静态原生视图绑定执行真实主壳装配及全套负例校验。
+// TestBuiltinViewBindings 按 T03 验收规程对 12 个内置契约清单与 20 项静态原生视图绑定执行真实主壳装配及全套负例校验。
 func TestBuiltinViewBindings(t *testing.T) {
 	h, pluginRT := newBuiltinPluginsHarness(t)
 
-	// 1. 核验真实 CatalogSnapshot 恰好发现 11 个 OriginBuiltin 契约插件且全部处于启用可发现状态。
+	// 1. 核验真实 CatalogSnapshot 恰好发现 12 个 OriginBuiltin 契约插件且全部处于启用可发现状态。
 	snap := pluginRT.CatalogSnapshot()
 	var builtinIDs []string
 	for _, entry := range snap {
@@ -129,8 +130,8 @@ func TestBuiltinViewBindings(t *testing.T) {
 		}
 	}
 	slices.Sort(builtinIDs)
-	if !slices.Equal(builtinIDs, expected11BuiltinPluginIDs) {
-		t.Fatalf("内置契约插件全集不符：\ngot (%d): %v\nwant(%d): %v", len(builtinIDs), builtinIDs, len(expected11BuiltinPluginIDs), expected11BuiltinPluginIDs)
+	if !slices.Equal(builtinIDs, expectedBuiltinPluginIDs) {
+		t.Fatalf("内置契约插件全集不符：\ngot (%d): %v\nwant(%d): %v", len(builtinIDs), builtinIDs, len(expectedBuiltinPluginIDs), expectedBuiltinPluginIDs)
 	}
 
 	// 2. 核验真实目录与 20 项静态原生键精确一一对应，ValidateBuiltinViewBindings 返回 nil。

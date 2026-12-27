@@ -29,6 +29,7 @@ import (
 
 var plan13BuiltinContractPluginIDs = []string{
 	"plume.session-status-cards",
+	"plume.festival",
 	"plume.usage",
 	"plume.sessions",
 	"plume.worktree",

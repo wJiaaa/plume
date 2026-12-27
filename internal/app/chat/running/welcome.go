@@ -436,6 +436,7 @@ func (a *view) buildPersistentComposerStage(cp *state.ChatPane, opts PersistentS
 				ui.Show(opts.Centered.Get, func() {
 					// 因为常驻宿主只在启动时挂载一次，所以须在每次真正进入欢迎页时采集当前时间以匹配当下时段问候。
 					enteredAt := c.Now()
+					a.buildHomeBackdrop(pal, cp, readRed)
 					// 上 9 / 下 11 光学居中，让品牌标志、问候语与极简输入框整体稳落画布视觉中心。
 					ui.Box().Style(s.Width(s.Fill), s.MinHeight(24), s.Grow(9))
 					a.buildWelcomeHero(pal, cp, draft, enteredAt, lineMemo, layoutMemo, readRed)
