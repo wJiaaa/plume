@@ -40,27 +40,62 @@ func CompileGrepRegexp(pattern string, caseInsensitive bool) (*regexp.Regexp, bo
 	return regexp.MustCompile(lit), true
 }
 
-// BuildRipgrepArgs 构造 ripgrep 命令行参数；当显式搜索被 .gitignore 忽略路径时自动追加 --no-ignore。
-func BuildRipgrepArgs(pattern, root, glob string, caseInsensitive, filesOnly, fixedStrings, noIgnore bool, limit int) []string {
-	rgArgs := []string{"--no-config", "--crlf", "--no-heading", "--color", "never"}
-	if filesOnly {
-		rgArgs = append(rgArgs, "--files-with-matches")
-	} else {
-		rgArgs = append(rgArgs, "--json", "--max-count", strconv.Itoa(limit))
+// RipgrepArgsSpec 描述单次 rg 搜索的筛选、分页与失败重试选项。
+type RipgrepArgsSpec struct {
+	Pattern         string
+	Root            string
+	Glob            string
+	OutputMode      string
+	FileType        string
+	CaseInsensitive bool
+	Multiline       bool
+	Limit           int
+	Offset          int
+	FixedStrings    bool
+	NoIgnore        bool
+	SingleThread    bool
+}
+
+// BuildRipgrepArgs 生成不读取用户配置的 rg 参数，模式与路径始终置于选项分隔符之后。
+func BuildRipgrepArgs(spec RipgrepArgsSpec) []string {
+	args := []string{"--no-config", "--crlf", "--no-heading", "--color", "never"}
+	switch spec.OutputMode {
+	case "files_with_matches":
+		args = append(args, "--files-with-matches")
+	case "count":
+		args = append(args, "--count", "--with-filename")
+	default:
+		args = append(args, "--json")
+		if spec.Offset == 0 && spec.Limit > 0 {
+			args = append(args, "--max-count", strconv.Itoa(spec.Limit))
+		}
 	}
-	if caseInsensitive {
-		rgArgs = append(rgArgs, "-i")
+	if spec.CaseInsensitive {
+		args = append(args, "-i")
 	}
-	if fixedStrings {
-		rgArgs = append(rgArgs, "--fixed-strings")
+	if spec.Multiline {
+		args = append(args, "-U", "--multiline-dotall")
 	}
-	if noIgnore {
-		rgArgs = append(rgArgs, "--no-ignore")
+	if spec.FileType != "" {
+		args = append(args, "--type", spec.FileType)
 	}
-	if strings.TrimSpace(glob) != "" {
-		rgArgs = append(rgArgs, "--glob", glob)
+	if spec.FixedStrings {
+		args = append(args, "--fixed-strings")
 	}
-	return append(rgArgs, "--glob", "!.git", "--", pattern, root)
+	if spec.NoIgnore {
+		args = append(args, "--no-ignore")
+	}
+	if spec.SingleThread {
+		args = append(args, "-j", "1")
+	}
+	if strings.TrimSpace(spec.Glob) != "" {
+		args = append(args, "--glob", spec.Glob)
+	}
+	// 显式分页时固定遍历顺序，避免并行输出让相邻两页重复或漏项。
+	if spec.Offset > 0 || spec.Limit < 200 {
+		args = append(args, "--sort", "path")
+	}
+	return append(args, "--glob", "!.git", "--", spec.Pattern, spec.Root)
 }
 
 // ParseRipgrepJSONMatch 解析 rg --json 的单行 match 事件，返回绝对路径、行号、行文本与命中字节区间。
@@ -85,6 +120,10 @@ func ParseRipgrepJSONMatch(raw, root string) (absPath string, lineNo int, lineTe
 		return "", 0, "", nil, false
 	}
 	abs := ev.Data.Path.Text
+	// rg 用 bytes 字段表示非 UTF-8 路径，不能把缺失的 text 当作已获批的根目录。
+	if abs == "" {
+		return "", 0, "", nil, false
+	}
 	if !filepath.IsAbs(abs) {
 		abs = filepath.Join(root, abs)
 	}

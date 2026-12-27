@@ -666,7 +666,7 @@ func TestDeliveryItemHiddenUntilLastReplyRevealedAndSettleHelpers(t *testing.T) 
 	// 回合刚结算且 SlackHoldUntil 已过期时应回收残留 Slack。
 	now := time.Now()
 	vp := &state.TranscriptViewport{Slack: 200, SlackHoldUntil: now.Add(-time.Second)}
-	if !shouldTrimSlackOnSettle(vp, now, transcriptSnap{tail: liveTailState{running: true}}, transcriptSnap{}) {
+	if !shouldTrimSlackOnSettle(vp, now, transcriptSnap{tail: liveTailState{Running: true}}, transcriptSnap{}) {
 		t.Fatal("回合结算且 Slack 已过期时应触发回收")
 	}
 }

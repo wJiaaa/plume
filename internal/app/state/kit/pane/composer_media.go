@@ -3,6 +3,7 @@ package pane
 
 import (
 	"container/list"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -257,4 +258,107 @@ type ModelMenuCache struct {
 	Houses   []kit.ModelBrand
 	ByHouse  map[kit.ModelBrand][]ModelGroup
 	IndexMap map[string]int
+}
+
+// VideoThumbMeta 保存单个本地视频抽帧得到的封面位图、自然像素尺寸与总时长。
+type VideoThumbMeta struct {
+	Bitmap   *ui.Bitmap
+	Width    int
+	Height   int
+	Duration time.Duration
+	Loading  bool
+	Failed   bool
+}
+
+type videoThumbEntry struct {
+	key  string
+	meta VideoThumbMeta
+}
+
+// VideoThumbCache 以有界 LRU 缓存本地视频首帧与尺寸时长，零互斥锁供主线程读写。
+type VideoThumbCache struct {
+	Order   *list.List
+	Entries map[string]*list.Element
+	Loading map[string]bool
+	Failed  map[string]bool
+	Version *ui.Signal[uint64]
+}
+
+// Init 惰性初始化视频封面缓存容器。
+func (c *VideoThumbCache) Init() {
+	if c.Order == nil {
+		c.Order = list.New()
+	}
+	if c.Entries == nil {
+		c.Entries = map[string]*list.Element{}
+	}
+	if c.Loading == nil {
+		c.Loading = map[string]bool{}
+	}
+	if c.Failed == nil {
+		c.Failed = map[string]bool{}
+	}
+}
+
+// EnsureVersion 惰性返回视频封面局部刷新版本号信号。
+func (c *VideoThumbCache) EnsureVersion() *ui.Signal[uint64] {
+	if c.Version == nil {
+		c.Version = ui.NewSignal[uint64](0)
+	}
+	return c.Version
+}
+
+// Bump 递增视频封面版本号信号，唤醒等待首帧的缩略图与内联视频海报。
+func (c *VideoThumbCache) Bump() {
+	if c.Version != nil {
+		c.Version.Set(c.Version.Peek() + 1)
+	}
+}
+
+// Get 查找已缓存视频封面并刷新 LRU 热度。
+func (c *VideoThumbCache) Get(key string) (VideoThumbMeta, bool) {
+	if c.Entries == nil {
+		return VideoThumbMeta{}, false
+	}
+	el, ok := c.Entries[key]
+	if !ok {
+		return VideoThumbMeta{}, false
+	}
+	c.Order.MoveToFront(el)
+	return el.Value.(*videoThumbEntry).meta, true
+}
+
+// Put 写入视频封面并在超过上限时按 LRU 淘汰最久未用条目。
+func (c *VideoThumbCache) Put(key string, meta VideoThumbMeta, maxCount int) {
+	c.Init()
+	delete(c.Loading, key)
+	delete(c.Failed, key)
+	meta.Loading = false
+	meta.Failed = false
+	if el, ok := c.Entries[key]; ok {
+		el.Value.(*videoThumbEntry).meta = meta
+		c.Order.MoveToFront(el)
+	} else {
+		el := c.Order.PushFront(&videoThumbEntry{key: key, meta: meta})
+		c.Entries[key] = el
+	}
+	if maxCount <= 0 {
+		maxCount = 96
+	}
+	for c.Order.Len() > maxCount {
+		tail := c.Order.Back()
+		if tail == nil {
+			break
+		}
+		ent := tail.Value.(*videoThumbEntry)
+		c.Order.Remove(tail)
+		delete(c.Entries, ent.key)
+	}
+}
+
+// MarkFailed 记录无法解码或抽帧失败的视频键，避免重复派发后台任务。
+func (c *VideoThumbCache) MarkFailed(key string) {
+	c.Init()
+	delete(c.Loading, key)
+	c.Failed[key] = true
 }

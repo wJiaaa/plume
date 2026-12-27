@@ -477,6 +477,7 @@ func (a *app) buildDesktopOverlaysHost() deskoverlays.Host {
 			HasActiveStudioSkin:         bind0R(s, appearancehost.HasActiveSkin),
 			NotifyPopoutWindows:         a.notifyPopoutWindows,
 			OpenFilePreview:             a.openFilePreview,
+			OpenFilePreviewAtTime:       a.openChatVideoPreviewAt,
 			OpenLightboxAnnotate: func(src string, fromBubble bool, sid string) {
 				deskannotate.Open(&a.desktop.annotate, src, fromBubble, sid)
 			},

@@ -108,12 +108,21 @@ func WithEnvironmentDate(messages []llm.Message, now time.Time) []llm.Message {
 			continue
 		}
 		lastDate = date
+		text := fmt.Sprintf("<env>\nToday is %s (%s, %s). This is environment metadata, not a user request.\n</env>",
+			date, ts.Weekday().String(), formatUTCOffset(ts))
 		out = append(out, llm.Message{
 			Role:      llm.RoleUser,
-			Content:   []llm.Content{{Type: "text", Text: fmt.Sprintf("<env>\nToday is %s. This is environment metadata, not a user request.\n</env>", date)}},
+			Content:   []llm.Content{{Type: "text", Text: text}},
 			Timestamp: m.Timestamp,
 			Synthetic: true,
 		})
 	}
 	return out
+}
+
+func formatUTCOffset(ts time.Time) string {
+	if _, offset := ts.Zone(); offset == 0 {
+		return "UTC"
+	}
+	return ts.Format("UTC-07:00")
 }

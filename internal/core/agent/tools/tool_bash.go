@@ -27,8 +27,23 @@ var bashAutoBackgroundDelay = toolsruntime.DefaultAutoBackgroundDelay
 
 type bashTool struct{}
 
-// ReadOnly 返回 false，Shell 命令执行可能修改文件系统或外部环境。
+var _ agent.InputAwareReadOnlyTool = bashTool{}
+
+// ReadOnly 返回 false，默认保守视为可能修改文件系统或外部环境；具体单次调用按 ReadOnlyForInput 细判。
 func (bashTool) ReadOnly() bool { return false }
+
+// ReadOnlyForInput 按入参判断单次 bash 调用是否纯只读且无提权/后台副作用，用于并发只读批次调度。
+func (bashTool) ReadOnlyForInput(input json.RawMessage) bool {
+	var args bashArgs
+	if err := json.Unmarshal(input, &args); err != nil {
+		return false
+	}
+	if args.Escalate || args.RunInBackground {
+		return false
+	}
+	// 因为空命令在 approval.IsReadOnlyCommand 中会放行，所以经 agent.IsReadOnlyShellCommand 拒绝空串与任何写/重定向/命令替换。
+	return agent.IsReadOnlyShellCommand(args.Command)
+}
 
 // Meta 返回 bash 命令工具的元数据。
 func (bashTool) Meta() prompt.ToolMeta {
@@ -77,6 +92,9 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		args.Reason = args.Justification
 	}
 
+	if msg := checkBlockingSleepCommand(tc, args); msg != "" {
+		return agent.ToolOutput{Content: msg, IsError: true, Summary: locales.ToolSummaryInvalidArgs("bash")}
+	}
 	// 两层改道在审批之前执行，避免对本应改用专用工具的命令弹出审批。
 	if rerouted, ok := tryBashReroute(ctx, tc, args); ok {
 		return rerouted
@@ -88,7 +106,7 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	}
 
 	rgDir := ""
-	if rgBin := findRipgrepBinary(); rgBin != "" {
+	if rgBin := findRipgrepBinary(tc.Scope); rgBin != "" {
 		rgDir = filepath.Dir(rgBin)
 	}
 	spec := toolsruntime.BashExecSpec{
@@ -101,6 +119,13 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		RipgrepDir:          rgDir,
 	}
 	if args.RunInBackground {
+		backgroundLaunchMu.Lock()
+		defer backgroundLaunchMu.Unlock()
+	}
+	if msg := checkDuplicateBackgroundCommand(tc, args); msg != "" {
+		return agent.ToolOutput{Content: msg, IsError: true, Summary: locales.ToolSummaryStartCmdFailed()}
+	}
+	if args.RunInBackground {
 		return toolsruntime.RunBashBackground(tc, spec)
 	}
 
@@ -110,7 +135,12 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		spec.LiveWriter = liveW
 		spec.FlushLive = liveW.Flush
 	}
-	return toolsruntime.RunBashForeground(ctx, tc, spec)
+	cmdStartedAt := time.Now()
+	out := toolsruntime.RunBashForeground(ctx, tc, spec)
+	if out.Status != "stopped" && !bytes.Contains(out.Details, []byte(`"backgrounded":true`)) && !approval.IsReadOnlyCommand(args.Command) {
+		out.Content += detectStaleReadFilesAfterBash(tc, cmdStartedAt)
+	}
+	return out
 }
 
 func tryBashReroute(ctx context.Context, tc *agent.ToolContext, args bashArgs) (agent.ToolOutput, bool) {

@@ -3,6 +3,7 @@ package markdown
 
 import (
 	"encoding/json"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -26,6 +27,8 @@ type Host struct {
 	MatchCodeBlock                    func(stateplugins.CodeBlockReq) bool
 	BuildCodeBlock                    func(stateplugins.CodeBlockReq) bool
 	OpenFilePreviewAtLine             func(filePath string, line int)
+	OpenFilePreviewAtTime             func(filePath string, startPos time.Duration, autoplay bool)
+	VideoThumbState                   func(absPath string, maxSide int) (state.VideoThumbMeta, bool)
 	OnPluginCodeBlockRendered         func(paneID, blockID string)
 	OpenMarkdownImageLightbox         func(sessionID, paneID, cwd string, msgID int, clickedDest, clickedAlt string)
 	OpenDocumentMarkdownImageLightbox func(root, docText, clickedDest, clickedAlt string)
@@ -39,6 +42,8 @@ type Host struct {
 	SaveNativeUIState                 func(sessionID, blockKey string, stateJSON json.RawMessage)
 	SendChoiceCardMessage             func(sessionID, cardKey, text string, reply workflow.OutcomeReply)
 	SendNativeUIMessage               func(sessionID, blockKey, displayText, modelText string, proposalEpoch uint64) bool
+
+	inlineVideos *InlineVideoManager
 }
 
 func (h *Host) orEmpty() *Host {

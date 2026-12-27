@@ -358,63 +358,21 @@ func extractJobIDFromToolCall(tc *state.ToolCallEntry) string {
 	if tc == nil {
 		return ""
 	}
-	for _, raw := range []json.RawMessage{tc.Details, tc.EffectiveInput()} {
-		if len(raw) == 0 {
-			continue
-		}
-		var m map[string]any
-		if json.Unmarshal(raw, &m) != nil {
-			continue
-		}
-		for _, k := range []string{"job_id", "jobId", "id"} {
-			if s, ok := m[k].(string); ok && strings.TrimSpace(s) != "" {
-				return strings.TrimSpace(s)
-			}
-		}
-	}
-	return ""
+	return tc.EnsureParsedArgs().JobID
 }
 
 func extractJobDescFromToolCall(tc *state.ToolCallEntry) string {
 	if tc == nil {
 		return ""
 	}
-	args := tc.EnsureParsedArgs()
-	if d := strings.TrimSpace(args.Description); d != "" {
-		return d
-	}
-	if cmd := strings.TrimSpace(args.Command); cmd != "" {
-		return truncateOneLine(cmd, 48)
-	}
-	if len(tc.Details) > 0 {
-		var m map[string]any
-		if json.Unmarshal(tc.Details, &m) == nil {
-			for _, k := range []string{"description", "command"} {
-				if s, ok := m[k].(string); ok && strings.TrimSpace(s) != "" {
-					return truncateOneLine(strings.TrimSpace(s), 48)
-				}
-			}
-		}
-	}
-	return ""
+	return tc.EnsureParsedArgs().JobDesc
 }
 
 func isBashOutputKill(tc *state.ToolCallEntry) bool {
 	if tc == nil {
 		return false
 	}
-	raw := tc.EffectiveInput()
-	if len(raw) == 0 {
-		return false
-	}
-	var m map[string]any
-	if json.Unmarshal(raw, &m) != nil {
-		return false
-	}
-	if b, ok := m["kill"].(bool); ok {
-		return b
-	}
-	return false
+	return tc.EnsureParsedArgs().BashKill
 }
 
 func mergeBashOutputDetails(orig json.RawMessage, jobID, desc string, count int) json.RawMessage {

@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/composer"
+	chatmd "plume/internal/app/chat/markdown"
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
@@ -17,6 +18,7 @@ import (
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -31,6 +33,13 @@ const (
 	selectionQuoteGap        float32 = 6
 	TranscriptHoldDuration           = 900 * time.Millisecond
 )
+
+func (a *view) buildTranscriptMarkdownOpts(cp *pane.ChatPane, pal ui.Reader[theme.Palette], cwd string, initRed bool) *markdown.Options {
+	mdOpts := chatmd.OptionsForPane(a.app, a.host.Markdown, cp, pal.Peek(), cwd, 0, chatmd.KindReply)
+	mdOpts.Reveal = replyReveal(a.app, initRed)
+	cp.EnsureComposer().Md = *mdOpts
+	return mdOpts
+}
 
 func (a *view) paneInitialWidth(cp *pane.ChatPane, fallback float32) float32 {
 	if cp.StageW > 0 {
@@ -358,4 +367,240 @@ func (a *view) syncReturnToBottom(vp *state.TranscriptViewport, now time.Time) {
 			scrollSt.ScrollTo(0, math.MaxFloat32, ui.Animation{Duration: rem, Ease: ui.EaseOut})
 		}
 	}
+}
+
+const (
+	autoPageMinTriggerPx        float32 = 220
+	autoPageLoadingPillDuration         = 360 * time.Millisecond
+	autoPageJumpSuppressWindow          = 64 * time.Millisecond
+	autoPageSettleCooldown              = 48 * time.Millisecond
+)
+
+func autoPageThreshold(viewH, maxY float32) float32 {
+	if maxY <= 1 {
+		return 0
+	}
+	return min(max(autoPageMinTriggerPx, viewH*0.6), maxY*0.35)
+}
+
+// transcriptAutoPager 负责滚顶/滚底接近边界时按页自动无缝续载历史对话，
+// 通过单页落地栅栏防止连续雪崩展开，并在向前翻页时短时驱动顶部居中加载胶囊。
+type transcriptAutoPager struct {
+	c               *ui.Context
+	vp              *state.TranscriptViewport
+	listEl          *ui.ListElement[state.TranscriptItem, string]
+	bumpWindow      func()
+	loadingEarlier  *ui.Signal[bool]
+	hideTimerCancel func()
+	pendingStart    int
+	pendingEnd      int
+	suppressUntil   time.Time
+}
+
+func newTranscriptAutoPager(
+	c *ui.Context,
+	vp *state.TranscriptViewport,
+	listEl *ui.ListElement[state.TranscriptItem, string],
+	bumpWindow func(),
+) *transcriptAutoPager {
+	p := &transcriptAutoPager{
+		c:              c,
+		vp:             vp,
+		listEl:         listEl,
+		bumpWindow:     bumpWindow,
+		loadingEarlier: ui.NewSignal(false),
+		pendingStart:   -1,
+		pendingEnd:     -1,
+	}
+	ui.OnCleanup(p.stopTimer)
+	return p
+}
+
+func (p *transcriptAutoPager) stopTimer() {
+	if p.hideTimerCancel != nil {
+		p.hideTimerCancel()
+		p.hideTimerCancel = nil
+	}
+}
+
+func (p *transcriptAutoPager) notePendingJumpIfAny() {
+	if p == nil || p.vp == nil || p.c == nil {
+		return
+	}
+	if p.vp.PendingJumpMsgID != 0 || p.vp.PendingAnchorKey != "" || p.vp.PendingScrollToEnd {
+		p.suppressUntil = p.c.Now().Add(autoPageJumpSuppressWindow)
+	}
+}
+
+func (p *transcriptAutoPager) afterFrame(rect ui.Rect, scrollSt *ui.ScrollState, snapMemo *ui.Memo[transcriptSnap]) {
+	if p == nil || rect.H <= 0 || ui.Untrack(scrollSt.MaxY) > 1 {
+		return
+	}
+	p.maybeFillShortViewport(ui.Untrack(snapMemo.Get))
+}
+
+func (p *transcriptAutoPager) onSnapApplied(sn transcriptSnap) {
+	if p == nil {
+		return
+	}
+	landed := false
+	if p.pendingStart >= 0 && (sn.startRound <= p.pendingStart || sn.startRound == 0) {
+		p.pendingStart = -1
+		landed = true
+	}
+	if p.pendingEnd >= 0 && (sn.endRound >= p.pendingEnd || !sn.hasLater) {
+		p.pendingEnd = -1
+		landed = true
+	}
+	if landed && p.c != nil {
+		p.suppressUntil = p.c.Now().Add(autoPageSettleCooldown)
+	}
+}
+
+func (p *transcriptAutoPager) flashLoadingEarlier() {
+	p.loadingEarlier.Set(true)
+	p.stopTimer()
+	if p.c == nil {
+		return
+	}
+	p.hideTimerCancel = p.c.After(autoPageLoadingPillDuration, func() {
+		p.hideTimerCancel = nil
+		p.loadingEarlier.Set(false)
+	})
+}
+
+func (p *transcriptAutoPager) canAutoPage() bool {
+	if p == nil || p.vp == nil || p.listEl == nil || !p.listEl.Valid() {
+		return false
+	}
+	if p.c != nil && !p.suppressUntil.IsZero() && p.c.Now().Before(p.suppressUntil) {
+		return false
+	}
+	return !p.vp.Returning && !p.vp.PendingScrollToEnd && p.vp.PendingJumpMsgID == 0 &&
+		p.vp.PendingAnchorKey == "" && !p.vp.TurnAnchor.PendingScroll && !p.vp.TurnAnchor.Gliding
+}
+
+func (p *transcriptAutoPager) loadEarlier(sn transcriptSnap, showPill bool) bool {
+	if sn.startRound <= 0 || p.pendingStart >= 0 {
+		return false
+	}
+	step := kit.EarlierStepForWeights(sn.roundWeights, sn.startRound)
+	if step <= 0 {
+		step = min(sn.startRound, kit.DefaultTranscriptWindowTurns)
+	}
+	p.pendingStart = max(0, sn.startRound-step)
+	p.listEl.HoldPlace()
+	p.vp.Window.EarlierWithStep(sn.roundWeights, step)
+	p.vp.Returning = false
+	if showPill {
+		p.flashLoadingEarlier()
+	}
+	if p.bumpWindow != nil {
+		if p.c != nil {
+			p.c.Post(p.bumpWindow)
+		} else {
+			p.bumpWindow()
+		}
+	}
+	return true
+}
+
+func (p *transcriptAutoPager) loadLater(sn transcriptSnap) bool {
+	if !sn.hasLater || p.pendingEnd >= 0 {
+		return false
+	}
+	step := kit.LaterStepForWeights(sn.roundWeights, sn.endRound)
+	if step <= 0 {
+		step = min(sn.totalRounds-sn.endRound, kit.DefaultTranscriptWindowTurns)
+	}
+	p.pendingEnd = min(sn.totalRounds, sn.endRound+step)
+	p.listEl.HoldPlace()
+	p.vp.Window.LaterWithStep(sn.roundWeights, step)
+	p.vp.Returning = false
+	if p.bumpWindow != nil {
+		if p.c != nil {
+			p.c.Post(p.bumpWindow)
+		} else {
+			p.bumpWindow()
+		}
+	}
+	return true
+}
+
+func (p *transcriptAutoPager) maybeFillShortViewport(sn transcriptSnap) {
+	if !p.canAutoPage() || sn.startRound <= 0 || sn.hasLater || len(sn.listItems) == 0 {
+		return
+	}
+	firstVis, lastVis := p.listEl.Visible()
+	if firstVis > 0 || lastVis < len(sn.listItems) {
+		return
+	}
+	p.loadEarlier(sn, false)
+}
+
+func (p *transcriptAutoPager) onScrollPosition(curY, prevY, maxY float32, sn transcriptSnap) {
+	if !p.canAutoPage() {
+		return
+	}
+	viewH := p.listEl.Bounds().H
+	thresh := autoPageThreshold(viewH, maxY)
+	if sn.startRound > 0 && curY < prevY-0.5 && curY <= thresh {
+		p.loadEarlier(sn, true)
+		return
+	}
+	if sn.hasLater && curY > prevY+0.5 && maxY-curY <= thresh {
+		p.loadLater(sn)
+	}
+}
+
+func (p *transcriptAutoPager) onWheel(ev ui.ScrollEvent, curY, maxY float32, sn transcriptSnap) {
+	if !p.canAutoPage() {
+		return
+	}
+	if ev.DY < 0 && sn.startRound > 0 && (curY <= 2 || maxY <= 1) {
+		p.loadEarlier(sn, true)
+		return
+	}
+	if ev.DY > 0 && sn.hasLater && (maxY-curY <= 2 || maxY <= 1) {
+		p.loadLater(sn)
+	}
+}
+
+// buildTranscriptLoadingEarlierPill 在滚顶自动续载历史页时于对话区顶部居中短时浮现轻量提示胶囊，零布局位移。
+func (a *view) buildTranscriptLoadingEarlierPill(
+	cp *pane.ChatPane,
+	loadingEarlier *ui.Signal[bool],
+	readRed func() bool,
+	pal ui.Reader[theme.Palette],
+	readDockW func() float32,
+) {
+	ui.Row().Key(paneScopedKey(cp, "transcript-loading-earlier-wrap")).Style(
+		s.Position(s.Absolute),
+		s.Left(0),
+		s.Right(func() s.Length { return s.Px(safeDockWidth(readDockW)) }),
+		s.Top(10),
+		s.Justify(s.Center),
+		s.ZIndex(30),
+	).PassThrough(true).Children(func() {
+		ui.Show(loadingEarlier.Get, func() {
+			ui.Row().Key(paneScopedKey(cp, "transcript-loading-earlier-pill")).Style(
+				s.Align(s.Center),
+				s.Gap(theme.Space6),
+				s.Padding(theme.Space4, theme.Space10),
+				s.BorderWidth(1),
+				s.Shadow(s.BoxShadow{Y: 6, Blur: 16, Spread: -4, Color: s.RGBA(0, 0, 0, 0.08)}),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RPill), s.Background(cur.Float), s.BorderColor(cur.LineSoft))
+				}),
+				theme.MotionAttr(anim.BackToLatestTransition()),
+			).IgnoreInput(true).Children(func() {
+				anim.DrawStatusSpinner(12, palMuted(pal), ui.Untrack(readRed))
+				ui.Text(locales.ChatLoadingEarlier).Style(
+					s.FontSize(theme.FontCaption),
+					s.TextColor(s.Palette.TextMuted),
+					s.SingleLine(true),
+				)
+			})
+		})
+	})
 }

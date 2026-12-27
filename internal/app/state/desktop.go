@@ -190,14 +190,27 @@ type RetryConfirmState struct {
 	SessionID string
 }
 
-// LightboxUIState 封装单个窗口的全屏图片看图器当前展示状态（主线程独占）。
+// LightboxUIState 封装单个窗口的全屏图片/视频看图器当前展示状态（主线程独占，两者互斥）。
 type LightboxUIState struct {
 	active    *ImageLightboxState
 	activeSig *ui.Signal[*ImageLightboxState]
+	video     *VideoLightboxState
+	videoSig  *ui.Signal[*VideoLightboxState]
 }
 
 // EnvCardUIState 封装单个窗口的环境卡片浮层状态，别名复用 envview.State 以零转换承接内部细粒度修订信号（主线程独占）。
 type EnvCardUIState = envview.State
+
+// VideoLightboxState 描述全屏视频灯箱的来源路径、初始进度与 FLIP 飞跃起点。
+type VideoLightboxState struct {
+	PaneID      string
+	Path        string
+	Title       string
+	StartPos    time.Duration
+	OriginRect  ui.Rect
+	OriginValid bool
+	OnClosePos  func(pos time.Duration)
+}
 
 // LightboxImage 是全屏看图器中的一张图片（Root 为 workspace 根目录，Data 为可选内联 base64，FromBubble 标明来源）。
 type LightboxImage struct {

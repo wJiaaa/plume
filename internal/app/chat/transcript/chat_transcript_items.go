@@ -33,10 +33,12 @@ func transcriptItemsEqual(left, right []state.TranscriptItem) bool {
 
 type transcriptBuildOpts struct {
 	Running, ShowThinking, HasStopTail, BlockingBg, HasIncompleteTodos, HideIncompleteTodos, StripFollowup bool
+	ReplyTransformVer                                                                                      uint64
 	ReplyTransform                                                                                         func(string) string
 	Providers, PluginProviders                                                                             []llm.ProviderConfig
 	WinStart, WinEnd                                                                                       int
 	RoundWeights                                                                                           []int
+	RoundCache                                                                                             *[]state.TranscriptRoundCacheEntry
 }
 
 func buildTranscriptItemsForViewEx(view *state.SessionView, opts transcriptBuildOpts) []state.TranscriptItem {
@@ -45,6 +47,7 @@ func buildTranscriptItemsForViewEx(view *state.SessionView, opts transcriptBuild
 	}
 	opts.HasStopTail = view.LastStop != nil && view.LastStop.Reason != "" && view.LastStop.Reason != "done"
 	opts.HasIncompleteTodos = !opts.Running && !opts.HideIncompleteTodos && cards.CountIncompleteTodos(view) > 0
+	opts.RoundCache = &view.RoundCache
 	return buildTranscriptItemsInternal(view.Messages, view.CompactionRuns, opts)
 }
 
@@ -358,6 +361,42 @@ func (b *transcriptItemBuilder) emitRound(roundStart, roundEnd, roundIdx, turn i
 	}
 }
 
+func (b *transcriptItemBuilder) emitRoundCached(roundStart, roundEnd, roundIdx, turn int, baseOptsSig uint64, cache *[]state.TranscriptRoundCacheEntry) {
+	if cache == nil || roundEnd == len(b.messages) {
+		b.emitRound(roundStart, roundEnd, roundIdx, turn)
+		return
+	}
+	sig := computeRoundCacheSig(b, baseOptsSig, roundStart, roundEnd, roundIdx, turn)
+	if roundIdx < len(*cache) && (*cache)[roundIdx].Sig == sig {
+		entry := (*cache)[roundIdx]
+		b.items = append(b.items, entry.Items...)
+		b.prevMsgTime = entry.EndTime
+		b.lastCompletedModel = entry.EndModel
+		for _, rIdx := range entry.EmittedRuns {
+			if rIdx >= 0 && rIdx < len(b.emittedRun) {
+				b.emittedRun[rIdx] = true
+			}
+		}
+		return
+	}
+	var emittedBefore []bool
+	if len(b.emittedRun) > 0 {
+		emittedBefore = slices.Clone(b.emittedRun)
+	}
+	itemsBefore := len(b.items)
+	b.emitRound(roundStart, roundEnd, roundIdx, turn)
+	if roundIdx >= len(*cache) {
+		*cache = slices.Grow(*cache, roundIdx+1-len(*cache))[:roundIdx+1]
+	}
+	(*cache)[roundIdx] = state.TranscriptRoundCacheEntry{
+		Sig:         sig,
+		EndTime:     b.prevMsgTime,
+		EndModel:    b.lastCompletedModel,
+		EmittedRuns: diffEmittedRuns(emittedBefore, b.emittedRun),
+		Items:       slices.Clone(b.items[itemsBefore:]),
+	}
+}
+
 func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns []session.CompactionRun, opts transcriptBuildOpts) []state.TranscriptItem {
 	windowed := opts.WinEnd >= 0
 	totalRounds := len(opts.RoundWeights)
@@ -371,29 +410,30 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 			break
 		}
 	}
+	estCap := max(32, len(messages)*3)
+	if windowed && opts.WinEnd > opts.WinStart {
+		estCap = max(32, (opts.WinEnd-opts.WinStart)*12)
+	}
 	b := &transcriptItemBuilder{
 		messages:       messages,
 		compactionRuns: compactionRuns,
 		opts:           opts,
 		jobDescs:       cards.CollectJobDescriptions(messages),
 		lastUserIdx:    lastUserIdx,
+		items:          make([]state.TranscriptItem, 0, estCap),
 		emittedRun:     make([]bool, len(compactionRuns)),
 	}
-	if windowed && opts.WinStart > 0 {
-		step := kit.EarlierStepForWeights(opts.RoundWeights, opts.WinStart)
-		if step <= 0 {
-			step = min(opts.WinStart, kit.DefaultTranscriptWindowTurns)
-		}
-		b.items = append(b.items, state.TranscriptItem{
-			Kind: state.ItemShowEarlier, Key: fmt.Sprintf("transcript-show-earlier-%d", opts.WinStart),
-			Turn: -1, RoundIdx: -1, WindowHiddenCount: opts.WinStart, WindowStepCount: step,
-		})
+	var baseOptsSig uint64
+	if opts.RoundCache != nil {
+		baseOptsSig = computeRoundBaseOptsSig(compactionRuns, opts)
 	}
 
 	// 按非插话的用户消息切分完整回合；Steered 插话留在当前回合内不递增 turn、不切碎回合统计与唯一页脚。
 	// 同时在相邻已完成助手回复切换模型时插入 ModelSwitchRow，并按 AfterSeq 挂载 CompactionRow。
 	turn := 0
+	emittedRounds := 0
 	for roundStart, roundIdx := 0, 0; roundStart < len(messages); roundIdx++ {
+		emittedRounds = roundIdx + 1
 		roundEnd := roundStart + 1
 		for roundEnd < len(messages) && !isRegularUserMsg(messages[roundEnd]) {
 			roundEnd++
@@ -409,18 +449,14 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 		if windowed && roundIdx >= opts.WinEnd {
 			break
 		}
-		b.emitRound(roundStart, roundEnd, roundIdx, turn)
+		b.emitRoundCached(roundStart, roundEnd, roundIdx, turn, baseOptsSig, opts.RoundCache)
 		roundStart = roundEnd
 	}
+	if opts.RoundCache != nil && (!windowed || opts.WinEnd >= totalRounds) && emittedRounds < len(*opts.RoundCache) {
+		clear((*opts.RoundCache)[emittedRounds:])
+		*opts.RoundCache = (*opts.RoundCache)[:emittedRounds]
+	}
 	if windowed && opts.WinEnd < totalRounds {
-		step := kit.LaterStepForWeights(opts.RoundWeights, opts.WinEnd)
-		if step <= 0 {
-			step = min(totalRounds-opts.WinEnd, kit.DefaultTranscriptWindowTurns)
-		}
-		b.items = append(b.items, state.TranscriptItem{
-			Kind: state.ItemShowLater, Key: fmt.Sprintf("transcript-show-later-%d", opts.WinEnd),
-			TopGap: 12, Turn: -1, RoundIdx: -1, WindowHiddenCount: totalRounds - opts.WinEnd, WindowStepCount: step,
-		})
 		return b.items
 	}
 	for rIdx := range compactionRuns {
@@ -455,7 +491,7 @@ func replyActionSigOf(rm footerRowMeta) replyActionSig {
 
 func snapFooterMeta(sn transcriptSnap, key string) footerRowMeta {
 	item, _ := snapItemByKey(sn, key)
-	return footerRowMeta{item.IsLastRound, sn.tail.running, item.TurnStats}
+	return footerRowMeta{item.IsLastRound, sn.tail.Running, item.TurnStats}
 }
 
 func snapItemByKey(sn transcriptSnap, key string) (state.TranscriptItem, bool) {

@@ -129,6 +129,7 @@ func TestRecordHelpersEmitRedactedEventsWithEngineID(t *testing.T) {
 		EngineID: eng, SessionID: "s1", Turn: 2, ToolName: "bash", CallID: "c1",
 		ResStatus: "denied", IsError: true, Summary: "denied",
 		RawInput: `{"token":"super_secret_input_12345"}`, Output: "Bearer out_secret_12345678",
+		Detail:    `{"matchStrategy":"block_anchor","auth":"Bearer detail_secret_12345678"}`,
 		StartedAt: 1700, FinishedAt: 1850,
 	})
 	RecordApproval(obs, ApprovalInput{
@@ -147,7 +148,7 @@ func TestRecordHelpersEmitRedactedEventsWithEngineID(t *testing.T) {
 		for _, leak := range []string{
 			"secret_sys_12345678", "think_secret_12345678", "replysecret1234567890",
 			"retry_secret_12345678", "notice_secret_12345678", "super_secret_input_12345",
-			"out_secret_12345678", "apr_secret_12345678",
+			"out_secret_12345678", "detail_secret_12345678", "apr_secret_12345678",
 		} {
 			if strings.Contains(joined, leak) {
 				t.Fatalf("event %s leaked %s: %+v", ev.Source, leak, ev)
@@ -193,7 +194,7 @@ func TestRecordHelpersEmitRedactedEventsWithEngineID(t *testing.T) {
 	}
 
 	toolRes := obs.events[8]
-	if toolRes.Status != StatusCancelled || toolRes.DurationMs != 150 {
+	if toolRes.Status != StatusCancelled || toolRes.DurationMs != 150 || !strings.Contains(toolRes.Detail, "block_anchor") {
 		t.Fatalf("unexpected ToolResult event: %+v", toolRes)
 	}
 	aprEv := obs.events[9]

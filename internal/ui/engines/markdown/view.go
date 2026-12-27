@@ -53,6 +53,10 @@ type Options struct {
 	OpenImage    func(info ImageInfo)
 	Images       *ImageCache // 可选共享图片解码缓存；nil 时在渲染或开启远程图前按需初始化
 
+	// 块级本地视频渲染钩子（命中 ![alt](video.mp4) 或独立行 [label](video.mp4)）；
+	// 返回 false 时自动回退为普通链接渲染。
+	RenderVideo func(info VideoBlockInfo) bool
+
 	// 代码块、数学公式、HTML 与通用块级接管钩子（代码块钩子每块仅运行一次）。
 	CodeBlock    func(b *CodeBlockView)
 	Code         map[string]func(b *CodeBlockView)

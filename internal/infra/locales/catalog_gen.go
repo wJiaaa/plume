@@ -7529,40 +7529,16 @@ func (msgs Messages) ChatScrollBottomLabel() string {
 	return Catalog.Format(msgs.locale, "chatScrollBottomLabel", nil)
 }
 
-// ChatShowEarlier says "显示更早的 {step} 轮（共 {total} 轮）"
+// ChatLoadingEarlier says "正在加载更早的消息…"
 // in the language the app shows.
-func ChatShowEarlier(step int, total int) string {
-	return Catalog.Say("chatShowEarlier", map[string]any{"step": step, "total": total})
+func ChatLoadingEarlier() string {
+	return Catalog.Say("chatLoadingEarlier", nil)
 }
 
-// ChatShowEarlier says "显示更早的 {step} 轮（共 {total} 轮）"
+// ChatLoadingEarlier says "正在加载更早的消息…"
 // in the language of msgs.
-func (msgs Messages) ChatShowEarlier(step int, total int) string {
-	return Catalog.Format(msgs.locale, "chatShowEarlier", map[string]any{"step": step, "total": total})
-}
-
-// ChatShowEarlierRest says "显示更早的 {count} 轮"
-// in the language the app shows.
-func ChatShowEarlierRest(count int) string {
-	return Catalog.Say("chatShowEarlierRest", map[string]any{"count": count})
-}
-
-// ChatShowEarlierRest says "显示更早的 {count} 轮"
-// in the language of msgs.
-func (msgs Messages) ChatShowEarlierRest(count int) string {
-	return Catalog.Format(msgs.locale, "chatShowEarlierRest", map[string]any{"count": count})
-}
-
-// ChatShowLater says "显示后面的 {count} 轮"
-// in the language the app shows.
-func ChatShowLater(count int) string {
-	return Catalog.Say("chatShowLater", map[string]any{"count": count})
-}
-
-// ChatShowLater says "显示后面的 {count} 轮"
-// in the language of msgs.
-func (msgs Messages) ChatShowLater(count int) string {
-	return Catalog.Format(msgs.locale, "chatShowLater", map[string]any{"count": count})
+func (msgs Messages) ChatLoadingEarlier() string {
+	return Catalog.Format(msgs.locale, "chatLoadingEarlier", nil)
 }
 
 // ChatQuoteSelectionLabel says "引用选中内容"

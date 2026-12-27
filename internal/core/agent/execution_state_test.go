@@ -220,6 +220,9 @@ func TestResolveControlStateDoesNotMisclassifyReadOnlySubagentAsSidechat(t *test
 	}
 
 	k := NewKernel(store, NewRegistry())
+	if !k.IsSubagentSession(ctx, TurnRequest{SessionID: roSubagent.ID}) || k.IsSubagentSession(ctx, TurnRequest{SessionID: sideChat.ID}) {
+		t.Fatal("持久化的子代理与侧聊会话应分别识别")
+	}
 	k.SetRoleResolver(func(sessionID string) *RoleBinding {
 		if sessionID == roSubagent.ID {
 			return &RoleBinding{ID: "explore", ReadOnly: true}

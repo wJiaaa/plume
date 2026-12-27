@@ -177,8 +177,26 @@ func TestGrepHelperGitIgnoreAndLsFiles(t *testing.T) {
 		t.Fatalf("ListGitSearchFiles 应只包含未忽略文件：%v", files)
 	}
 
-	argsWithNoIgnore := BuildRipgrepArgs("foo", ws, "", false, false, false, true, 50)
+	argsWithNoIgnore := BuildRipgrepArgs(RipgrepArgsSpec{Pattern: "foo", Root: ws, NoIgnore: true, Limit: 50})
 	if !strings.Contains(strings.Join(argsWithNoIgnore, " "), "--no-ignore") {
 		t.Fatalf("noIgnore=true 时应追加 --no-ignore：%v", argsWithNoIgnore)
+	}
+}
+
+func TestBuildRipgrepArgsSpec(t *testing.T) {
+	spec := RipgrepArgsSpec{Root: "src", Pattern: "-p", FileType: "go", Limit: 3, Multiline: true, SingleThread: true}
+	for mode, want := range map[string]string{"count": "--count --with-filename", "files_with_matches": "--files-with-matches", "content": "--json --max-count 3"} {
+		spec.OutputMode = mode
+		args := strings.Join(BuildRipgrepArgs(spec), " ")
+		for _, flag := range []string{"--no-config --crlf --no-heading --color never", want, "-j 1", "-U --multiline-dotall", "--type go", "--glob !.git -- -p src"} {
+			if !strings.Contains(args, flag) {
+				t.Errorf("%s 缺少 %q: %s", mode, flag, args)
+			}
+		}
+	}
+	spec.OutputMode = "content"
+	spec.Offset = 2
+	if args := strings.Join(BuildRipgrepArgs(spec), " "); strings.Contains(args, "--max-count") {
+		t.Fatal(args)
 	}
 }

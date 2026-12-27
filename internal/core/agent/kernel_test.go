@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
@@ -201,4 +203,38 @@ func TestKernelRunBeforePromptSubmitAndExecuteExternalTool(t *testing.T) {
 	var nilK *Kernel
 	nilK.ResetRepetitionWatch(sum.ID)
 	nilK.ForgetSession(sum.ID)
+}
+
+type spyTelemetryObserver struct {
+	events []telemetry.Event
+}
+
+func (s *spyTelemetryObserver) Enabled() bool                                         { return true }
+func (s *spyTelemetryObserver) Record(ev telemetry.Event)                             { s.events = append(s.events, ev) }
+func (s *spyTelemetryObserver) RecordHookTrace(_, _, _ string, _ telemetry.HookTrace) {}
+
+func TestObserveToolDoneForwardsRedactedDetails(t *testing.T) {
+	store, sum := openKernelTestStore(t)
+	k := NewKernel(store, NewRegistry())
+	obs := &spyTelemetryObserver{}
+	k.SetObserver(obs)
+
+	tc := &ToolContext{EngineID: "plume.default-harness", SessionID: sum.ID, TurnNo: 1}
+	call := llm.Content{ID: "tu-1", Name: "edit", Input: json.RawMessage(`{"path":"a.go"}`)}
+	res := llm.Content{
+		ToolUseID:  "tu-1",
+		Name:       "edit",
+		Summary:    "已编辑 a.go",
+		Result:     "ok",
+		Details:    json.RawMessage(`{"kind":"edit","matchStrategy":"block_anchor","token":"Bearer secret_edit_detail_987654"}`),
+		DurationMs: 12,
+	}
+	k.ObserveToolDone(tc, call, res, time.Now().Add(-12*time.Millisecond))
+	if len(obs.events) != 1 {
+		t.Fatalf("expected 1 telemetry event, got %d", len(obs.events))
+	}
+	got := obs.events[0].Detail
+	if !strings.Contains(got, `"matchStrategy":"block_anchor"`) || strings.Contains(got, "secret_edit_detail_987654") {
+		t.Fatalf("ObserveToolDone 应透传并脱敏 Details，got=%q", got)
+	}
 }

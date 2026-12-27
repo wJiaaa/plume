@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,14 +24,15 @@ import (
 )
 
 const (
-	readDefaultLines      = 2000
-	readOutputBudgetChars = 35_400
-	readLongLineThreshold = 2000
-	readDefaultCharLimit  = 2000
-	readMaxCharLimit      = 30_000
-	readMaxImageBytes     = 20 * 1024 * 1024
-	readStreamAboveBytes  = 8 * 1024 * 1024
-	readOutlineMinLines   = 300
+	readDefaultLines          = 2000
+	readOutputBudgetChars     = 35_400
+	readLongLineThreshold     = 2000
+	readDefaultCharLimit      = 2000
+	readMaxCharLimit          = 30_000
+	readMaxImageBytes         = 20 * 1024 * 1024
+	readStreamAboveBytes      = 8 * 1024 * 1024
+	readOutlineMinLines       = 800
+	readOutlineBudgetMinLines = 300
 )
 
 var outlineCodeExts = map[string]bool{
@@ -123,22 +125,9 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		}
 		return agent.ToolOutput{Content: msg, IsError: true, Summary: locales.ToolSummaryReadFailed(filepath.Base(abs))}
 	}
-	if info.IsDir() {
-		return agent.ToolOutput{
-			Content: fmt.Sprintf("%s 是一个目录，请改用 ls 或 glob 工具查看目录内容。", shown),
-			IsError: true,
-			Summary: locales.ToolSummaryReadFailed(filepath.Base(abs)),
-		}
+	if err := validateReadFile(info, shown); err != nil {
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadFailed(filepath.Base(abs))}
 	}
-	// 拒绝 FIFO、设备文件、Socket 等非常规文件，避免 os.ReadFile 永久阻塞挂死。
-	if !info.Mode().IsRegular() {
-		return agent.ToolOutput{
-			Content: fmt.Sprintf("%s 不是常规文件（%s），无法读取。", shown, info.Mode().Type()),
-			IsError: true,
-			Summary: locales.ToolSummaryReadFailed(filepath.Base(abs)),
-		}
-	}
-
 	ext := strings.ToLower(filepath.Ext(abs))
 
 	// 2. BMP 图片显式提示不支持的图片格式（避免多模态模型报 400 或被误报未知二进制）。
@@ -222,9 +211,9 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	if err != nil {
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadFailed(filepath.Base(abs))}
 	}
-	if doctext.LooksBinary(raw) || !utf8.Valid(raw) {
+	if _, msg := classifyUnreadableBytes(raw); msg != "" {
 		return agent.ToolOutput{
-			Content: fmt.Sprintf("二进制文件（%d 字节），无法按文本读取。", len(raw)),
+			Content: msg,
 			IsError: true,
 			Summary: locales.ToolSummaryBinaryUnreadable(filepath.Base(abs)),
 		}
@@ -232,11 +221,43 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	decoded, _ := decodeTextLayout(raw)
 	allowOutline := args.Offset == 0 && args.Limit == 0 && args.CharOffset == 0 && args.CharLimit == 0 && outlineCodeExts[ext]
 	text, lineCount, partial := formatReadContent(decoded, shown, args.Offset, args.Limit, args.CharOffset, args.CharLimit, allowOutline)
-	MarkFileRead(tc.Scope.DataDir, tc.SessionID, abs, partial || scratchRangeRead, true)
+	markFileRead(tc.Scope.DataDir, tc.SessionID, abs, readFileRecord{IsText: true, Partial: partial || scratchRangeRead}, raw)
 	return agent.ToolOutput{
 		Content: text,
 		Summary: locales.ToolSummaryReadPathLines(shown, lineCount),
 	}
+}
+
+func validateReadFile(info os.FileInfo, shown string) error {
+	if info.IsDir() {
+		return fmt.Errorf("%s 是一个目录，请改用 ls 或 glob 工具查看目录内容。", shown)
+	}
+	// FIFO、设备和云端占位文件都可能使读盘无限期阻塞。
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s 不是常规文件（%s），无法读取。", shown, info.Mode().Type())
+	}
+	if isCloudPlaceholderFile(info) {
+		return cloudPlaceholderError(shown)
+	}
+	return nil
+}
+
+func cloudPlaceholderError(shown string) error {
+	return fmt.Errorf("%s 是尚未下载到本地的云端占位文件（如 iCloud/OneDrive），请先在 Finder 中下载后再读取。", shown)
+}
+
+func classifyUnreadableBytes(raw []byte) (kind, msg string) {
+	switch {
+	case bytes.HasPrefix(raw, []byte{0xfe, 0xff}):
+		return "utf16be", "该文件为 UTF-16 Big-Endian 编码，当前文本工具仅支持 UTF-8，请先通过外部命令（如 iconv）转换或询问用户。"
+	case bytes.HasPrefix(raw, []byte{0xff, 0xfe}):
+		return "utf16le", "该文件为 UTF-16 Little-Endian 编码，当前文本工具仅支持 UTF-8，请先转换为 UTF-8 后再读写。"
+	case doctext.LooksBinary(raw):
+		return "binary", fmt.Sprintf("二进制文件（%d 字节），无法按文本读取。", len(raw))
+	case !utf8.Valid(raw):
+		return "legacy_encoding", "该文件不是有效的 UTF-8 文本（可能使用 GBK、Shift-JIS 或 Windows-1252 等传统编码），为避免破坏原有编码，read/edit 已拒绝处理；可用 iconv/python 按原编码读写或询问用户是否转为 UTF-8。"
+	}
+	return "", ""
 }
 
 func readLargeTextStreaming(tc *agent.ToolContext, abs, shown string, offset, limit, charOffset, charLimit int) agent.ToolOutput {
@@ -245,21 +266,20 @@ func readLargeTextStreaming(tc *agent.ToolContext, abs, shown string, offset, li
 		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadFailed(filepath.Base(abs))}
 	}
 	defer f.Close()
-	var head [8192]byte
-	n, _ := f.Read(head[:])
-	if doctext.LooksBinary(head[:n]) {
-		return agent.ToolOutput{
-			Content: fmt.Sprintf("二进制文件，无法按文本读取。"),
-			IsError: true,
-			Summary: locales.ToolSummaryBinaryUnreadable(filepath.Base(abs)),
-		}
-	}
-	_, _ = f.Seek(0, 0)
 	start := max(1, offset)
 	if limit <= 0 {
 		limit = readDefaultLines
 	}
-	scanner := bufio.NewScanner(f)
+	// 行长可能超过 Scanner 的 1 MiB 上限，先按文件头区分二进制与 UTF-16。
+	reader := bufio.NewReaderSize(f, 8192)
+	head, err := reader.Peek(8192)
+	if err != nil && err != io.EOF {
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadFailed(filepath.Base(abs))}
+	}
+	if kind, msg := classifyUnreadableBytes(head); msg != "" && kind != "legacy_encoding" {
+		return agent.ToolOutput{Content: msg, IsError: true, Summary: locales.ToolSummaryBinaryUnreadable(filepath.Base(abs))}
+	}
+	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 	var b strings.Builder
 	fmt.Fprintf(&b, "[%s]\n", shown)
@@ -267,6 +287,11 @@ func readLargeTextStreaming(tc *agent.ToolContext, abs, shown string, offset, li
 	totalChars := 0
 	for scanner.Scan() {
 		lineNo++
+		// 采样可能截断多字节字符，UTF-8 必须按完整行验证。
+		if !utf8.Valid(scanner.Bytes()) {
+			_, msg := classifyUnreadableBytes(scanner.Bytes())
+			return agent.ToolOutput{Content: msg, IsError: true, Summary: locales.ToolSummaryBinaryUnreadable(filepath.Base(abs))}
+		}
 		if lineNo < start {
 			continue
 		}
@@ -292,9 +317,15 @@ func readLargeTextStreaming(tc *agent.ToolContext, abs, shown string, offset, li
 	return agent.ToolOutput{Content: b.String(), Summary: locales.ToolSummaryReadPathLines(shown, shownLines)}
 }
 
+// shouldUseCodeOutline 仅在代码文件达到 ≥800 行，或 ≥300 行且正文已超出单次输出字符预算时启用结构大纲，
+// 因为常规 300–650 行模块化文件单次输出即可完整读完，不应被迫多走一轮大纲与分段重读。
+func shouldUseCodeOutline(lines []string, rawLen int) bool {
+	return len(lines) >= readOutlineMinLines || (len(lines) >= readOutlineBudgetMinLines && rawLen > readOutputBudgetChars)
+}
+
 func formatReadContent(raw, shown string, offset, limit, charOffset, charLimit int, allowOutline bool) (content string, lineCount int, partial bool) {
 	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
-	if allowOutline && len(lines) >= readOutlineMinLines {
+	if allowOutline && shouldUseCodeOutline(lines, len(raw)) {
 		if outline, ok := buildCodeOutline(lines, shown); ok {
 			return outline, len(lines), true
 		}

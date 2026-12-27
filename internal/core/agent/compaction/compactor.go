@@ -158,6 +158,10 @@ func Compact(ctx context.Context, req CompactRequest) (CompactResult, error) {
 	if err != nil {
 		return CompactResult{Compacted: false, Record: req.Record}, err
 	}
+	if via != "dropped" && via != "fallback" {
+		priorSummary, _ := extractPriorTaskContext(retired)
+		summary = FinalizeSummary(summary, priorSummary, retired)
+	}
 
 	nextRole := req.Messages[keptFrom].Role
 	summaryText := workflow.EscapePlanAndCompactionTags(summary)
@@ -245,6 +249,9 @@ func summarizeWithFallback(ctx context.Context, req CompactRequest, retired []ll
 	// L1：热缓存 4.5 分钟内优先通过 ForkSummarize 复用主对话冻结 System/Tools/前缀命中 Prompt Cache。
 	if hasModel && hot {
 		promptText := buildSummaryRequestText(req.Note)
+		if checklist := FormatIdentifierChecklist(retired); checklist != "" {
+			promptText += "\n\n" + checklist
+		}
 		var (
 			text string
 			err  error
@@ -334,7 +341,7 @@ func summarizeIndependentChunked(ctx context.Context, sumFn Summarizer, retired 
 		if err != nil || strings.TrimSpace(out) == "" {
 			return "", false
 		}
-		runningSummary = strings.TrimSpace(out)
+		runningSummary = FinalizeSummary(out, runningSummary, ch)
 	}
 	return runningSummary, runningSummary != ""
 }

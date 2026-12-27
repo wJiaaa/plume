@@ -218,10 +218,12 @@ func (a *view) buildWelcomeHero(
 		s.Width(s.Fill), s.MaxWidth(kit.WelcomeMaxWidth), s.NoShrink(true), s.Align(s.Center),
 		s.Gap(func() float32 { return layoutMemo.Get().heroGap }),
 	)
+	playEntrance := false
 	if !ui.Untrack(readRed) && !pal.Peek().Animating && draft.WelcomeAnimatedShown != welcomeShown+1 {
 		draft.WelcomeAnimatedShown = welcomeShown + 1
 		prof := motion.Peek()
 		if !prof.Reduced && !prof.Instant && prof.Content.Duration > 0 {
+			playEntrance = true
 			var fromTr s.Transform
 			if prof.Content.OffsetDIP > 0 {
 				fromTr.Y = prof.Content.OffsetDIP
@@ -235,7 +237,12 @@ func (a *view) buildWelcomeHero(
 		}
 	}
 	hero.Children(func() {
-		buildWelcomeBrandMark(cp, func() s.Length { return s.Px(layoutMemo.Get().logoSize) })
+		buildWelcomeBrandMark(welcomeBrandMarkSpec{
+			Pane:         cp,
+			Size:         func() s.Length { return s.Px(layoutMemo.Get().logoSize) },
+			PlayEntrance: playEntrance,
+			ReadReduced:  readRed,
+		})
 		ui.Column().Key(paneScopedKey(cp, "welcome-copy")).Style(
 			s.Width(s.Fill), s.Align(s.Center),
 			s.Gap(func() float32 { return layoutMemo.Get().textGroupGap }),

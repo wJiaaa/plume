@@ -228,6 +228,7 @@ type ToolContext struct {
 	AssistantRecordSeq     *int
 	CallID                 string
 	IsTopLevel             bool
+	IsSubagent             bool // 仅子代理，侧聊和独立插件会话不受报告文件限制。
 	ReadOnlyBatchScheduled bool // 为 true 表示本调用已被排入并行只读工具批次，禁止前置改参将其改为有副作用操作
 	Scope                  workspace.Scope
 	ScopeState             ExecutionScope // 四类解耦只读标记与权威策略边界（批准计划仅清除 PlanReadOnly）

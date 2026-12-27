@@ -492,6 +492,7 @@ func BuildToolContext(
 		tc.Role = req.Prompt.Role
 		if tc.Store == nil {
 			tc.Store = store
+			tc.IsSubagent = agent.IsSubagentTurn(ctx, store, req)
 		}
 		if tc.Scratch == nil && scratchMgr != nil {
 			tc.Scratch = scratchMgr
@@ -499,7 +500,8 @@ func BuildToolContext(
 		return tc
 	}
 	tc := &agent.ToolContext{
-		SessionID: req.SessionID, TurnID: turnID, CallID: turnID, IsTopLevel: isTopLevel,
+		IsSubagent: agent.IsSubagentTurn(ctx, store, req),
+		SessionID:  req.SessionID, TurnID: turnID, CallID: turnID, IsTopLevel: isTopLevel,
 		Scope: req.Scope, Permission: approval.NormalizeMode(req.Permission),
 		Attendance: req.Attendance, PermissionTightened: req.PermissionTightened,
 		EffectiveReadOnly: effReadOnly, DisableStandingGrants: req.DisableStandingGrants,

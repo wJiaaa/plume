@@ -613,3 +613,25 @@ func (tc *ToolCallEntry) BumpDelta() {
 		tc.deltaRev.Set(tc.deltaRev.Peek() + 1)
 	}
 }
+
+// TranscriptToolGroupMeta 保存剥离后工具组行对应的只读成员快照，供转录列表缓存直接复用。
+type TranscriptToolGroupMeta struct {
+	Members  []ToolGroupMember
+	TailLive bool
+}
+
+// TranscriptTailMeta 保存对话流末尾运行/续写尾槽的只读元数据快照。
+type TranscriptTailMeta struct {
+	TurnMsgs  []*ChatMessage
+	LastReply *ChatMessage
+	Running   bool
+}
+
+// TranscriptRoundCacheEntry 缓存单个已结算历史回合的渲染条目与跨轮衔接状态，避免尾轮工具变更时全量重算。
+type TranscriptRoundCacheEntry struct {
+	Sig         uint64
+	EndTime     time.Time
+	EndModel    string
+	EmittedRuns []int
+	Items       []TranscriptItem
+}

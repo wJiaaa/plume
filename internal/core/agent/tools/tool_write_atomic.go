@@ -63,6 +63,18 @@ func writeFileAtomic(target string, data []byte) error {
 		_ = os.Remove(tmpPath)
 		return err
 	}
+	return verifyWrittenSize(target, int64(len(data)))
+}
+
+func verifyWrittenSize(target string, expected int64) error {
+	// 重命名已经生效，云同步或网络盘异常时不能再把写入报告为成功。
+	st, err := os.Stat(target)
+	if err != nil {
+		return fmt.Errorf("写盘完整性校验失败：预期 %d 字节，无法读取磁盘大小：%w", expected, err)
+	}
+	if st.Size() != expected {
+		return fmt.Errorf("写盘完整性校验失败：磁盘实际 %d 字节，预期 %d 字节（可能被网络盘或云同步静默截断）", st.Size(), expected)
+	}
 	return nil
 }
 

@@ -43,12 +43,12 @@ func applyFuzzyEdit(text, oldStr, newStr string, replaceAll bool) (updated strin
 
 	// 1. 精确匹配。
 	if spans := findAllExactSpans(text, oldStr); len(spans) > 0 {
-		return commitSpans(text, spans, newStr, stratExact, replaceAll)
+		return commitSpans(text, spans, oldStr, newStr, stratExact, replaceAll)
 	}
 
 	// 2. 弯直引号规范化匹配。
 	if spans := findNormalizedSpans(text, oldStr, normalizeQuotes); len(spans) > 0 {
-		return commitSpans(text, spans, adaptQuotesToOriginal(text, spans[0], newStr), stratQuoteNormalized, replaceAll)
+		return commitSpans(text, spans, oldStr, adaptQuotesToOriginal(text, spans[0], newStr), stratQuoteNormalized, replaceAll)
 	}
 
 	// 3. 剥离 read 工具行号前缀（"12→" 或 "12: "）；若剥离后仍有缩进差异，交给后续 6–8 级继续匹配。
@@ -59,7 +59,7 @@ func applyFuzzyEdit(text, oldStr, newStr string, replaceAll bool) (updated strin
 			strippedNew = newStr
 		}
 		if spans := findAllExactSpans(text, strippedOld); len(spans) > 0 {
-			return commitSpans(text, spans, strippedNew, stratLineNumStripped, replaceAll)
+			return commitSpans(text, spans, oldStr, strippedNew, stratLineNumStripped, replaceAll)
 		}
 		effOld, effNew = strippedOld, strippedNew
 	}
@@ -67,15 +67,19 @@ func applyFuzzyEdit(text, oldStr, newStr string, replaceAll bool) (updated strin
 	// 4. 字面转义序列还原（old_string 经转义还原才命中时，同步还原 new_string 中的结构性转义，同时保护引号内源码字面量）。
 	if unescOld := unescapeBasicLiterals(effOld); unescOld != effOld {
 		if spans := findAllExactSpans(text, unescOld); len(spans) > 0 {
-			return commitSpans(text, spans, unescapeReplacementBasic(effOld, effNew), stratEscapeNormalized, replaceAll)
+			return commitSpans(text, spans, oldStr, unescapeReplacementBasic(effOld, effNew), stratEscapeNormalized, replaceAll)
 		}
 	}
 
 	// 5. \uXXXX Unicode 转义还原（old_string 命中时对 new_string 同步执行同规则还原）。
 	if uniOld := unescapeUnicodeLiterals(effOld); uniOld != effOld {
 		if spans := findAllExactSpans(text, uniOld); len(spans) > 0 {
-			return commitSpans(text, spans, unescapeUnicodeLiterals(effNew), stratUnicodeNormalized, replaceAll)
+			return commitSpans(text, spans, oldStr, unescapeUnicodeLiterals(effNew), stratUnicodeNormalized, replaceAll)
 		}
+	}
+
+	if spans := findUnicodeEscapedInFile(text, effOld); len(spans) > 0 {
+		return commitSpans(text, spans, oldStr, effNew, stratUnicodeNormalized, replaceAll)
 	}
 
 	// 以下 3 项仅在非 replace_all 模式下启用，避免全局误替换。
@@ -86,7 +90,7 @@ func applyFuzzyEdit(text, oldStr, newStr string, replaceAll bool) (updated strin
 				return "", 0, "", fmt.Sprintf("模糊匹配到 %d 处相似片段，存在歧义，请提供更多上下文使其唯一。", len(spans))
 			}
 			reind := reindentReplacement(text[spans[0].start:spans[0].end], effOld, effNew)
-			return commitSpans(text, spans, reind, stratLineTrimmed, false)
+			return commitSpans(text, spans, oldStr, reind, stratLineTrimmed, false)
 		}
 		// 7. 公共缩进无关匹配（≥2 行）。
 		if spans := findIndentFlexibleSpans(text, effOld); len(spans) > 0 {
@@ -94,7 +98,7 @@ func applyFuzzyEdit(text, oldStr, newStr string, replaceAll bool) (updated strin
 				return "", 0, "", fmt.Sprintf("按缩进无关规则匹配到 %d 处，存在歧义，请提供更多上下文。", len(spans))
 			}
 			reind := reindentReplacement(text[spans[0].start:spans[0].end], effOld, effNew)
-			return commitSpans(text, spans, reind, stratIndentFlexible, false)
+			return commitSpans(text, spans, oldStr, reind, stratIndentFlexible, false)
 		}
 		// 8. 首尾锚定 + 中间行 Levenshtein 均值相似度 ≥ 0.8（≥3 行）。
 		if spans := findBlockAnchorSpans(text, effOld); len(spans) > 0 {
@@ -102,26 +106,30 @@ func applyFuzzyEdit(text, oldStr, newStr string, replaceAll bool) (updated strin
 				return "", 0, "", fmt.Sprintf("块首尾锚定匹配到 %d 处，存在歧义，请提供更多精确上下文。", len(spans))
 			}
 			reind := reindentReplacement(text[spans[0].start:spans[0].end], effOld, effNew)
-			return commitSpans(text, spans, reind, stratBlockAnchor, false)
+			return commitSpans(text, spans, oldStr, reind, stratBlockAnchor, false)
 		}
 	}
 
 	return "", 0, "", "在文件中未找到匹配的 old_string（已尝试精确、引号、行号前缀、转义与缩进容错匹配）。"
 }
 
-func commitSpans(text string, spans []editMatchSpan, repl string, strat matchStrategy, replaceAll bool) (string, int, matchStrategy, string) {
+func commitSpans(text string, spans []editMatchSpan, oldStr, repl string, strat matchStrategy, replaceAll bool) (string, int, matchStrategy, string) {
 	if len(spans) > 1 && !replaceAll {
 		return "", 0, "", fmt.Sprintf("old_string 在文件中出现了 %d 次，请提供更多上下文使其唯一，或设置 replace_all=true。", len(spans))
-	}
-	if !replaceAll {
-		sp := spans[0]
-		return text[:sp.start] + repl + text[sp.end:], 1, strat, ""
 	}
 	var b strings.Builder
 	cursor := 0
 	for _, sp := range spans {
 		b.WriteString(text[cursor:sp.start])
-		b.WriteString(repl)
+		// 仅吞掉整行之后的一个换行，行内删除必须保留下一行的边界。
+		if repl == "" && !strings.HasSuffix(oldStr, "\n") && (sp.start == 0 || text[sp.start-1] == '\n') && sp.end < len(text) && text[sp.end] == '\n' {
+			sp.end++
+		}
+		if sp.strategy == stratUnicodeNormalized {
+			b.WriteString(escapeUnicodeLike(text[sp.start:sp.end], repl))
+		} else {
+			b.WriteString(repl)
+		}
 		cursor = sp.end
 	}
 	b.WriteString(text[cursor:])
@@ -257,6 +265,85 @@ func unescapeUnicodeLiterals(s string) string {
 	})
 }
 
+// 仅对码点的十六进制数字忽略大小写，保留相邻源码的大小写语义。
+func findUnicodeEscapedInFile(text, oldStr string) []editMatchSpan {
+	if !strings.Contains(text, `\u`) {
+		return nil
+	}
+	var pattern strings.Builder
+	var offsets []int
+	width := 0
+	for _, r := range oldStr {
+		if r >= 0x80 && r <= 0xffff {
+			offsets = append(offsets, width)
+			fmt.Fprintf(&pattern, `\\u(?i:%04x)`, r)
+			width += 6
+		} else {
+			pattern.WriteString(regexp.QuoteMeta(string(r)))
+			width += len(string(r))
+		}
+	}
+	if len(offsets) == 0 {
+		return nil
+	}
+	re, err := regexp.Compile(pattern.String())
+	if err != nil {
+		return nil
+	}
+	var spans []editMatchSpan
+	for _, loc := range re.FindAllStringIndex(text, -1) {
+		if validUnicodeEscapes(text, loc[0], offsets) {
+			spans = append(spans, editMatchSpan{start: loc[0], end: loc[1], strategy: stratUnicodeNormalized})
+		}
+	}
+	return spans
+}
+
+func validUnicodeEscapes(text string, start int, offsets []int) bool {
+	for _, offset := range offsets {
+		pos := start + offset
+		i := pos
+		for i > 0 && text[i-1] == '\\' {
+			i--
+		}
+		if (pos-i)%2 != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func escapeUnicodeLike(matched, repl string) string {
+	literals := map[rune]string{}
+	upper, lower := 0, 0
+	for _, literal := range unicodeEscRe.FindAllString(matched, -1) {
+		code, _ := strconv.ParseUint(literal[2:], 16, 16)
+		literals[rune(code)] = literal
+		for _, digit := range literal[2:] {
+			switch {
+			case digit >= 'A' && digit <= 'F':
+				upper++
+			case digit >= 'a' && digit <= 'f':
+				lower++
+			}
+		}
+	}
+	var out strings.Builder
+	for _, r := range repl {
+		switch {
+		case r < 0x80 || r > 0xffff:
+			out.WriteRune(r)
+		case literals[r] != "":
+			out.WriteString(literals[r])
+		case upper > lower:
+			fmt.Fprintf(&out, `\u%04X`, r)
+		default:
+			fmt.Fprintf(&out, `\u%04x`, r)
+		}
+	}
+	return out.String()
+}
+
 func lineByteRanges(text string) (lines []string, starts []int, ends []int) {
 	lines = strings.Split(text, "\n")
 	starts = make([]int, len(lines))
@@ -312,6 +399,11 @@ func findIndentFlexibleSpans(text, oldStr string) []editMatchSpan {
 	return spans
 }
 
+const (
+	blockAnchorMinLineSim = 0.65
+	blockAnchorMinMeanSim = 0.85
+)
+
 func findBlockAnchorSpans(text, oldStr string) []editMatchSpan {
 	oLines := strings.Split(oldStr, "\n")
 	if len(oLines) < 3 {
@@ -332,16 +424,28 @@ func findBlockAnchorSpans(text, oldStr string) []editMatchSpan {
 		if strings.TrimSpace(tLines[i]) != firstO || strings.TrimSpace(tLines[i+len(oLines)-1]) != lastO {
 			continue
 		}
-		simSum := 0.0
-		midCount := len(oLines) - 2
-		for j := 1; j < len(oLines)-1; j++ {
-			simSum += lineSimilarity(strings.TrimSpace(tLines[i+j]), strings.TrimSpace(oLines[j]))
-		}
-		if midCount == 0 || simSum/float64(midCount) >= 0.8 {
+		if blockAnchorMiddleMatch(tLines, oLines, i) {
 			spans = append(spans, editMatchSpan{start: starts[i], end: ends[i+len(oLines)-1], strategy: stratBlockAnchor})
 		}
 	}
 	return spans
+}
+
+func blockAnchorMiddleMatch(tLines, oLines []string, startIdx int) bool {
+	midCount := len(oLines) - 2
+	if midCount == 0 {
+		return true
+	}
+	simSum := 0.0
+	for j := 1; j < len(oLines)-1; j++ {
+		sim := lineSimilarity(strings.TrimSpace(tLines[startIdx+j]), strings.TrimSpace(oLines[j]))
+		// 因为长代码块均值容易被大量相同行稀释，所以单行低于下限时直接淘汰以防误替换。
+		if sim < blockAnchorMinLineSim {
+			return false
+		}
+		simSum += sim
+	}
+	return simSum/float64(midCount) >= blockAnchorMinMeanSim
 }
 
 func lineSimilarity(a, b string) float64 {

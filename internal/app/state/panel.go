@@ -296,6 +296,22 @@ func (a *App) OpenImageLightboxFor(paneID string, images []LightboxImage, index 
 	a.WindowForPaneID(paneID).OpenImageLightbox(paneID, images, index)
 }
 
+// OpenVideoLightboxFor 在指定窗格所属窗口的 WindowScope 中打开全屏视频灯箱并关闭临时弹层。
+func (a *App) OpenVideoLightboxFor(paneID string, v VideoLightboxState) {
+	if a == nil {
+		return
+	}
+	a.WindowForPaneID(paneID).OpenVideoLightbox(paneID, v)
+}
+
+// CloseVideoLightboxFor 关闭指定窗格所属窗口的视频灯箱。
+func (a *App) CloseVideoLightboxFor(paneID string) {
+	if a == nil {
+		return
+	}
+	a.WindowForPaneID(paneID).CloseVideoLightbox()
+}
+
 // PanelScope 是插件独立页借给右侧面板的作用域：面板按 Key 分开记住标签布局，文件、git 与预览以选中项目的目录为根。
 type PanelScope struct {
 	// Key 是 PanelScopeKey 合成的作用域键，在面板里代替会话 ID。

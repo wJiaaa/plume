@@ -184,7 +184,7 @@ func formatToolFileSize(n int64) string {
 }
 
 // findRipgrepBinary 按优先级查找 rg：PLUME_RIPGREP -> 随包二进制目录 -> 系统 PATH。
-func findRipgrepBinary() string {
+func findRipgrepBinary(scope workspace.Scope) string {
 	if envBin := strings.TrimSpace(os.Getenv("PLUME_RIPGREP")); envBin != "" {
 		if info, err := os.Stat(envBin); err == nil && !info.IsDir() {
 			return envBin
@@ -199,8 +199,20 @@ func findRipgrepBinary() string {
 			}
 		}
 	}
-	if found, err := exec.LookPath("rg"); err == nil {
-		return found
+	// PATH 中相对目录和工作区可控的可执行文件均不可信，软链按真实目标判定。
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		found, err := exec.LookPath(filepath.Join(dir, "rg"))
+		if err != nil {
+			continue
+		}
+		canon := workspace.Canonical(found)
+		if workspace.WithinOrIs(scope.CWD, canon) || workspace.IsAllowedReadPath(scope.AllowedPaths, canon) || workspace.IsScratchPath(scope.ScratchDirs, canon) {
+			continue
+		}
+		return canon
 	}
 	return ""
 }
@@ -218,8 +230,8 @@ func skipGrepPath(tc *agent.ToolContext, root, abs string) bool {
 	return false
 }
 
-// authorizeGrepFileHit 对命中密钥文件的 grep 结果按文件二次走审批，无批准或拒批时剔除并记录提示。
-func authorizeGrepFileHit(ctx context.Context, tc *agent.ToolContext, root, abs string, cache map[string]bool, deniedFiles *[]string) bool {
+// authorizeGrepFileHit 对命中密钥文件的 grep 结果按文件二次走审批，拒批的路径和命中数均不得进入输出。
+func authorizeGrepFileHit(ctx context.Context, tc *agent.ToolContext, root, abs string, cache map[string]bool) bool {
 	canon := workspace.Canonical(abs)
 	if ok, seen := cache[canon]; seen {
 		return ok
@@ -244,7 +256,6 @@ func authorizeGrepFileHit(ctx context.Context, tc *agent.ToolContext, root, abs 
 	_, denied := checkReadApproval(ctx, tc, "grep", canon)
 	if denied != nil {
 		cache[canon] = false
-		*deniedFiles = append(*deniedFiles, filepath.ToSlash(workspace.DisplayPath(tc.Scope.CWD, canon)))
 		return false
 	}
 	cache[canon] = true
@@ -276,12 +287,4 @@ func formatGrepLineWithWindows(disp string, lineNo int, line string, byteSpans [
 		windows = append(windows, fmt.Sprintf("[char_offset=%d] %s", start+1, string(runes[start:end])))
 	}
 	return fmt.Sprintf("%s:%d: %s", disp, lineNo, strings.Join(windows, " … "))
-}
-
-func trimLongContextLine(line string) string {
-	r := []rune(line)
-	if len(r) <= 300 {
-		return line
-	}
-	return string(r[:300]) + "…"
 }

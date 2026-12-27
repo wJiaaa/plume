@@ -14,6 +14,7 @@ import (
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/molecules/overlay/videoplayer"
 )
 
 const maxPreviewPDFBytes = 32 * 1024 * 1024 // PDF 首屏光栅化上限 32 MiB
@@ -21,6 +22,38 @@ const maxPreviewPDFBytes = 32 * 1024 * 1024 // PDF 首屏光栅化上限 32 MiB
 // openFilePreview 打开或复用指定路径的「文件预览」标签页。
 func (a *view) openFilePreview(filePath string) {
 	a.openFilePreviewAtLine(filePath, 0)
+}
+
+// openFilePreviewAtTime 打开或复用视频预览标签页，并在播放器就绪后定位到 startPos（可选自动续播）。
+func (a *view) openFilePreviewAtTime(filePath string, startPos time.Duration, autoplay bool) {
+	if strings.TrimSpace(filePath) == "" {
+		return
+	}
+	clean := filepath.Clean(filePath)
+	a.openFilePreviewAtLine(clean, 0)
+	var st *TabState
+	for _, id := range a.host.sortedTabIDs() {
+		cand := a.host.tabs[id]
+		if cand != nil && cand.Path != "" && filepath.Clean(cand.Path) == clean {
+			st = cand
+			break
+		}
+	}
+	if st == nil {
+		return
+	}
+	st.PendingVideoSeek = max(time.Duration(0), startPos)
+	st.PendingVideoAutoplay = autoplay
+	if st.Mode == ModeVideo && st.VideoPlayer != nil {
+		if st.PendingVideoSeek > 0 {
+			st.VideoPlayer.Seek(st.PendingVideoSeek)
+		}
+		if st.PendingVideoAutoplay && !st.VideoPlayer.Playing() {
+			st.VideoPlayer.Play()
+		}
+		st.ContentGen++
+	}
+	a.app.PanelSignals().BumpPreview()
 }
 
 // openFilePreviewAtLine 打开或复用文件预览标签页，并在 line > 0 时选中并滚动到目标行。
@@ -280,7 +313,7 @@ func (a *view) loadFilePreviewForTab(tabID int, st *TabState, opts previewLoadOp
 				if vpErr != nil {
 					st.MediaErr = vpErr.Error()
 				} else if vp != nil {
-					vp.SetVolume(defaultVideoVolume)
+					vp.SetVolume(videoplayer.DefaultVolume)
 					st.VideoPlayer = vp
 				}
 				st.Mode = ModeVideo

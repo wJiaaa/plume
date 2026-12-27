@@ -1638,33 +1638,7 @@
   "chatScrollLatest": "回到最新",
   "chatScrollNewContent": "有新内容",
   "chatScrollBottomLabel": "回到底部",
-  "chatShowEarlier": "显示更早的 {step} 轮（共 {total} 轮）",
-  "@chatShowEarlier": {
-    "placeholders": {
-      "step": {
-        "type": "int"
-      },
-      "total": {
-        "type": "int"
-      }
-    }
-  },
-  "chatShowEarlierRest": "显示更早的 {count} 轮",
-  "@chatShowEarlierRest": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "chatShowLater": "显示后面的 {count} 轮",
-  "@chatShowLater": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
+  "chatLoadingEarlier": "正在加载更早的消息…",
   "chatQuoteSelectionLabel": "引用选中内容",
   "chatTimeToday": "今天 {time}",
   "@chatTimeToday": {
