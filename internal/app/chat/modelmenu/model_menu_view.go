@@ -209,6 +209,7 @@ func (a *view) buildModelMenuCard(
 		return modelMenuChromeSpec{
 			searchable:      mode.searchable,
 			hasEffortFooter: a.paneHasAdjustableThinking(targetPane),
+			hasEffortHint:   a.isPaneSessionRunning(targetPane),
 			hasSpeedFooter:  a.paneSupportsFastMode(targetPane),
 		}
 	}

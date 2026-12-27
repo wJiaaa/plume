@@ -246,6 +246,7 @@ func modelMenuViewportHeight(cardH float32, searchable bool) float32 {
 type modelMenuChromeSpec struct {
 	searchable      bool
 	hasEffortFooter bool
+	hasEffortHint   bool
 	hasSpeedFooter  bool
 }
 
@@ -253,6 +254,9 @@ func modelMenuViewportHeightWithChrome(cardH float32, chrome modelMenuChromeSpec
 	extra := float32(0)
 	if chrome.hasEffortFooter {
 		extra += modelMenuEffortFootH
+		if chrome.hasEffortHint {
+			extra += modelMenuEffortHintH
+		}
 	}
 	if chrome.hasSpeedFooter {
 		extra += modelMenuSpeedFootH

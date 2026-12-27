@@ -3065,6 +3065,18 @@ func (msgs Messages) EffortSliderLabel() string {
 	return Catalog.Format(msgs.locale, "effortSliderLabel", nil)
 }
 
+// EffortNextTurnHint says "下一轮生效"
+// in the language the app shows.
+func EffortNextTurnHint() string {
+	return Catalog.Say("effortNextTurnHint", nil)
+}
+
+// EffortNextTurnHint says "下一轮生效"
+// in the language of msgs.
+func (msgs Messages) EffortNextTurnHint() string {
+	return Catalog.Format(msgs.locale, "effortNextTurnHint", nil)
+}
+
 // SidebarResizeLabel says "调整侧边栏宽度"
 // in the language the app shows.
 func SidebarResizeLabel() string {

@@ -29,6 +29,7 @@ const (
 	modelMenuInset               = overlay.PopoverMenuInset
 	modelMenuRowHeight           = overlay.PopoverMenuRowH
 	modelMenuEffortFootH         = overlay.EffortFootHeight
+	modelMenuEffortHintH         = overlay.EffortHintHeight
 	modelMenuSpeedFootH          = overlay.SpeedFootHeight
 )
 

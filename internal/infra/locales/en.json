@@ -246,6 +246,7 @@
   "effortTriggerTooltip": "Reasoning effort: {level}",
   "effortTitle": "Reasoning",
   "effortSliderLabel": "Adjust reasoning effort",
+  "effortNextTurnHint": "Applies from the next turn",
   "sidebarResizeLabel": "Resize sidebar",
   "railChat": "Chats",
   "railSearch": "Search",

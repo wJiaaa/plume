@@ -582,6 +582,7 @@
   },
   "effortTitle": "推理强度",
   "effortSliderLabel": "调整推理强度",
+  "effortNextTurnHint": "下一轮生效",
   "sidebarResizeLabel": "调整侧边栏宽度",
   "railChat": "对话",
   "railSearch": "搜索",

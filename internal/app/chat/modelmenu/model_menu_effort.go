@@ -62,6 +62,20 @@ func (a *view) stepThinkingEffortForPane(ps *state.PaneScope, cp *state.ChatPane
 	return true
 }
 
+func (a *view) isPaneSessionRunning(cp *state.ChatPane) bool {
+	sv := a.app.ViewForPane(cp)
+	return sv != nil && sv.Cancel != nil
+}
+
+func (a *view) paneSessionRunning(cp *state.ChatPane) bool {
+	_ = a.app.WatchStageNav()
+	_ = a.app.WatchViewsRev()
+	sid := a.paneSessionID(cp)
+	sv := a.app.ViewForPane(cp)
+	_ = a.app.ViewSignal(sid, sv).WatchRunning()
+	return sv != nil && sv.Cancel != nil
+}
+
 // buildModelMenuEffortFooter 在主会话模型弹层底部挂载共享推理强度点阵滑杆；不支持多档调节时自动折叠零占位。
 func (a *view) buildModelMenuEffortFooter(
 	ps *state.PaneScope,
@@ -114,6 +128,8 @@ func (a *view) buildModelMenuEffortFooter(
 			Key:         "model-menu-effort",
 			Title:       locales.EffortTitle,
 			SliderLabel: func() string { return readMsgs().EffortSliderLabel() },
+			ShowHint:    func() bool { return a.paneSessionRunning(targetPane) },
+			Hint:        locales.EffortNextTurnHint,
 			Stops:       stops,
 			CurrentIndex: func() int {
 				if targetPane != nil {
