@@ -326,8 +326,8 @@ func TestTextRepeatDetectorThroughput20MB(t *testing.T) {
 		}
 	}
 	elapsed := time.Since(start)
-	t.Logf("20MB (6B/chunk) 扫描耗时: %v", elapsed)
-	if elapsed > 2*time.Second {
+	t.Logf("20MB (6B/chunk) 扫描耗时: %v (race=%v)", elapsed, raceDetectorEnabled)
+	if !raceDetectorEnabled && elapsed > 2*time.Second {
 		t.Fatalf("20MB 正文扫描耗时 %v 超过 2s 上限", elapsed)
 	}
 }
