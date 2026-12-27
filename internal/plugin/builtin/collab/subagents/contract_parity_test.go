@@ -464,3 +464,64 @@ func TestEnvironmentSectionDeliverySlotAndCommands(t *testing.T) {
 		t.Fatalf("expected sa-slot-1 stopped by command, got %+v", snap)
 	}
 }
+
+func TestSubagentTextRepeatStallReportsToParent(t *testing.T) {
+	fake := newFakeSubsessionHost()
+	h, _ := newTestHarness(t, fake)
+
+	out, err := h.CallToolContext(t.Context(), pluginapi.ToolCall{
+		Tool:      ToolTask,
+		CallID:    "call-stall-1",
+		SessionID: "parent-stall",
+		Input:     json.RawMessage(`{"agent":"explore","description":"Check loop","prompt":"Inspect"}`),
+	})
+	if err != nil || out.Result.IsError {
+		t.Fatalf("dispatch failed: %+v err=%v", out, err)
+	}
+	var det TaskToolDetails
+	if err := json.Unmarshal(out.Result.Details, &det); err != nil {
+		t.Fatalf("unmarshal task details: %v", err)
+	}
+
+	const stallMsg = "模型在重复输出，已自动停下"
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnFinished,
+		EventID:   "ev-stall-1",
+		SessionID: det.ChildSessionID,
+		TurnID:    "turn-stall-1",
+		Outcome:   pluginapi.OutcomeFailed,
+		Error:     stallMsg,
+		Payload:   json.RawMessage(`{"stopReason":"stalled"}`),
+	}); err != nil {
+		t.Fatalf("emit stalled turn.finished failed: %v", err)
+	}
+
+	select {
+	case st := <-fake.startCh:
+		t.Fatalf("子智能体复读停下后不应续跑，got start=%+v", st)
+	default:
+	}
+
+	var finalUp pluginapi.SubsessionUpdateTaskRequest
+	for {
+		up := waitChan(t, fake.updateCh, "stalled task update")
+		if up.TaskID == det.TaskID && up.State == pluginapi.CollabTaskStateFailed {
+			finalUp = up
+			break
+		}
+	}
+	if finalUp.StopReason != "stalled" {
+		t.Fatalf("StopReason 应为 stalled，got %+v", finalUp)
+	}
+	if finalUp.Error == nil || !strings.Contains(*finalUp.Error, stallMsg) {
+		t.Fatalf("Error 应保留复读提示，got %+v", finalUp.Error)
+	}
+
+	enq := waitChan(t, fake.parentEnqCh, "parent enqueue after subagent stall")
+	if enq.ParentSessionID != "parent-stall" || enq.TaskID != det.TaskID || !enq.PumpIfIdle {
+		t.Fatalf("父对话应立刻收到回报并触发继续，got %+v", enq)
+	}
+	if !strings.Contains(enq.Text, stallMsg) {
+		t.Fatalf("回报文本应包含复读提示，got %q", enq.Text)
+	}
+}

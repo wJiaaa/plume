@@ -3065,6 +3065,18 @@ func (msgs Messages) EffortSliderLabel() string {
 	return Catalog.Format(msgs.locale, "effortSliderLabel", nil)
 }
 
+// EffortNextTurnHint says "下一轮生效"
+// in the language the app shows.
+func EffortNextTurnHint() string {
+	return Catalog.Say("effortNextTurnHint", nil)
+}
+
+// EffortNextTurnHint says "下一轮生效"
+// in the language of msgs.
+func (msgs Messages) EffortNextTurnHint() string {
+	return Catalog.Format(msgs.locale, "effortNextTurnHint", nil)
+}
+
 // SidebarResizeLabel says "调整侧边栏宽度"
 // in the language the app shows.
 func SidebarResizeLabel() string {
@@ -19913,6 +19925,18 @@ func LoopStalled() string {
 // in the language of msgs.
 func (msgs Messages) LoopStalled() string {
 	return Catalog.Format(msgs.locale, "loopStalled", nil)
+}
+
+// LoopTextRepeated says "模型在重复输出，已自动停下"
+// in the language the app shows.
+func LoopTextRepeated() string {
+	return Catalog.Say("loopTextRepeated", nil)
+}
+
+// LoopTextRepeated says "模型在重复输出，已自动停下"
+// in the language of msgs.
+func (msgs Messages) LoopTextRepeated() string {
+	return Catalog.Format(msgs.locale, "loopTextRepeated", nil)
 }
 
 // LoopContextOverflow says "上下文超出模型窗口上限，正在自动压缩后重试…"

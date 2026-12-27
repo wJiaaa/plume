@@ -2,6 +2,7 @@ package ops
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -336,5 +337,90 @@ func TestAnthropicProviderIDPropagated(t *testing.T) {
 	}
 	if msg.Provider != "my-relay" {
 		t.Fatalf("Anthropic 自定义中转商应保留真实 Provider ID，got=%q want=%q", msg.Provider, "my-relay")
+	}
+}
+
+func TestNewProviderClientCapsFullContextMaxOutputTokens(t *testing.T) {
+	protocols := []struct {
+		name  string
+		api   llm.APIFormat
+		field string
+		sse   string
+	}{
+		{
+			name:  "openai-chat",
+			api:   llm.APIOpenAIChat,
+			field: "max_tokens",
+			sse:   "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+		},
+		{
+			name:  "openai-responses",
+			api:   llm.APIOpenAIResponses,
+			field: "max_output_tokens",
+			sse:   "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\",\"output\":[]}}\n\n",
+		},
+		{
+			name:  "anthropic-messages",
+			api:   llm.APIAnthropicMessages,
+			field: "max_tokens",
+			sse: "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1}}}\n\n" +
+				"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\n" +
+				"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+		},
+	}
+	cases := []struct {
+		name          string
+		contextWindow int
+		maxOutput     int
+		wantSent      int
+	}{
+		{name: "full-context-500k-capped-to-128k", contextWindow: 500000, maxOutput: 500000, wantSent: 128000},
+		{name: "sub-context-200k-unchanged", contextWindow: 500000, maxOutput: 200000, wantSent: 200000},
+		{name: "small-context-8k-unchanged", contextWindow: 8192, maxOutput: 8192, wantSent: 8192},
+	}
+
+	for _, proto := range protocols {
+		for _, tc := range cases {
+			t.Run(proto.name+"/"+tc.name, func(t *testing.T) {
+				var gotBody map[string]any
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					defer r.Body.Close()
+					if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+						t.Errorf("decode request body: %v", err)
+					}
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprint(w, proto.sse)
+				}))
+				defer srv.Close()
+
+				cfg := llm.ProviderConfig{
+					ID:      "custom-relay",
+					API:     proto.api,
+					BaseURL: srv.URL,
+					APIKey:  "sk-test",
+					Enabled: true,
+					Models: []llm.ProviderModel{{
+						ModelID:         "grok-4.7",
+						ContextWindow:   tc.contextWindow,
+						MaxOutputTokens: tc.maxOutput,
+					}},
+				}
+				client := NewProviderClient(cfg, "grok-4.7", tc.maxOutput, srv.Client())
+				_, err := client.Stream(context.Background(), []llm.Message{{
+					Role:    llm.RoleUser,
+					Content: []llm.Content{{Type: "text", Text: "hi"}},
+				}}, func(string) {})
+				if err != nil {
+					t.Fatalf("Stream failed: %v", err)
+				}
+				gotVal, ok := gotBody[proto.field].(float64)
+				if !ok {
+					t.Fatalf("request body missing numeric %q: %+v", proto.field, gotBody)
+				}
+				if int(gotVal) != tc.wantSent {
+					t.Fatalf("%s = %d, want %d (ctx=%d maxOut=%d)", proto.field, int(gotVal), tc.wantSent, tc.contextWindow, tc.maxOutput)
+				}
+			})
+		}
 	}
 }

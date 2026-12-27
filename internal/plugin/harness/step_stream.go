@@ -3,6 +3,7 @@ package harness
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -15,118 +16,162 @@ import (
 	"plume/internal/core/session"
 )
 
-func (h *DefaultHarness) streamStep(
-	ctx context.Context,
-	model agent.Model,
-	sessionID string,
-	head session.DraftHead,
-	startedAt int64,
-	history []llm.Message,
-	opts llm.StreamOptions,
-	cb agent.TurnCallbacks,
-) (llm.Message, int64, int, error) {
-	store := h.kernel.Store()
-	var (
-		mu                sync.Mutex
-		partialText       strings.Builder
-		partialThink      strings.Builder
-		firstWordAt       int64
-		thinkingStartedAt time.Time
-		thinkingMS        int64
-		discardedOut      int
-		draftErrLogged    bool
-	)
-	recordDraftDeltaErr := func(kind string, err error) {
-		mu.Lock()
-		if err == nil {
-			draftErrLogged = false
-			mu.Unlock()
-			return
-		}
-		shouldLog := !draftErrLogged
-		draftErrLogged = true
-		mu.Unlock()
-		if shouldLog {
-			logPersistErr("append "+kind+" draft delta", sessionID, err)
-		}
-	}
-	closeThink := func() {
-		if !thinkingStartedAt.IsZero() && thinkingMS == 0 {
-			thinkingMS = max(int64(1), time.Since(thinkingStartedAt).Milliseconds())
-		}
-	}
+type stepStreamResult struct {
+	reply        llm.Message
+	thinkingMS   int64
+	discardedOut int
+	textRepeated bool
+	modelErr     error
+}
 
-	onText := func(delta string) {
-		mu.Lock()
-		closeThink()
-		if firstWordAt == 0 && delta != "" {
-			firstWordAt = time.Now().UnixMilli()
+type stepStreamCollector struct {
+	ctx               context.Context
+	cancel            context.CancelFunc
+	store             *session.Store
+	sessionID         string
+	head              session.DraftHead
+	startedAt         int64
+	cb                agent.TurnCallbacks
+	mu                sync.Mutex
+	partialText       strings.Builder
+	partialThink      strings.Builder
+	firstWordAt       int64
+	thinkingStartedAt time.Time
+	thinkingMS        int64
+	discardedOut      int
+	draftErrLogged    bool
+	repeatGuard       *stepTextRepeatGuard
+}
+
+func (c *stepStreamCollector) recordDraftDeltaErr(kind string, err error) {
+	c.mu.Lock()
+	if err == nil {
+		c.draftErrLogged = false
+		c.mu.Unlock()
+		return
+	}
+	shouldLog := !c.draftErrLogged
+	c.draftErrLogged = true
+	c.mu.Unlock()
+	if shouldLog {
+		logPersistErr("append "+kind+" draft delta", c.sessionID, err)
+	}
+}
+
+func (c *stepStreamCollector) closeThinkLocked() {
+	if !c.thinkingStartedAt.IsZero() && c.thinkingMS == 0 {
+		c.thinkingMS = max(int64(1), time.Since(c.thinkingStartedAt).Milliseconds())
+	}
+}
+
+func (c *stepStreamCollector) isRepeated() bool {
+	c.mu.Lock()
+	v := c.repeatGuard.repeated
+	c.mu.Unlock()
+	return v
+}
+
+func (c *stepStreamCollector) onText(delta string) {
+	c.mu.Lock()
+	if c.repeatGuard.repeated {
+		c.mu.Unlock()
+		return
+	}
+	c.closeThinkLocked()
+	if c.firstWordAt == 0 && delta != "" {
+		c.firstWordAt = time.Now().UnixMilli()
+	}
+	c.partialText.WriteString(delta)
+	truncated, hitNow := c.repeatGuard.feed(delta, c.partialText.String())
+	c.mu.Unlock()
+	if hitNow {
+		c.cancel()
+		if c.cb.OnTextReplace != nil {
+			c.cb.OnTextReplace(truncated)
 		}
-		partialText.WriteString(delta)
-		mu.Unlock()
-		if cb.OnText != nil {
-			cb.OnText(delta)
-		}
-		if delta != "" && store != nil {
-			// 草稿为崩溃恢复辅助，按步去重记录首次写入失败，避免流式逐块故障引发日志风暴。
-			recordDraftDeltaErr("text", store.AppendDraftDelta(context.WithoutCancel(ctx), sessionID, head, "text", delta))
+		return
+	}
+	if c.cb.OnText != nil {
+		c.cb.OnText(delta)
+	}
+	if delta != "" && c.store != nil {
+		// 草稿为崩溃恢复辅助，按步去重记录首次写入失败，避免流式逐块故障引发日志风暴。
+		c.recordDraftDeltaErr("text", c.store.AppendDraftDelta(context.WithoutCancel(c.ctx), c.sessionID, c.head, "text", delta))
+	}
+}
+
+func (c *stepStreamCollector) onThinking(delta string) {
+	c.mu.Lock()
+	if c.repeatGuard.repeated {
+		c.mu.Unlock()
+		return
+	}
+	if c.thinkingStartedAt.IsZero() && delta != "" {
+		c.thinkingStartedAt = time.Now()
+	}
+	c.partialThink.WriteString(delta)
+	c.mu.Unlock()
+	if c.cb.OnThinking != nil {
+		c.cb.OnThinking(delta)
+	}
+	if delta != "" && c.store != nil {
+		c.recordDraftDeltaErr("thinking", c.store.AppendDraftDelta(context.WithoutCancel(c.ctx), c.sessionID, c.head, "thinking", delta))
+	}
+}
+
+func (c *stepStreamCollector) onReset() {
+	c.mu.Lock()
+	c.discardedOut += compaction.EstimateTextTokens(c.partialText.String()) + compaction.EstimateTextTokens(c.partialThink.String())
+	c.partialText.Reset()
+	c.partialThink.Reset()
+	c.firstWordAt = 0
+	c.thinkingStartedAt = time.Time{}
+	c.thinkingMS = 0
+	c.draftErrLogged = false
+	c.repeatGuard.reset()
+	c.mu.Unlock()
+	if c.store != nil {
+		if err := c.store.DropDraft(context.WithoutCancel(c.ctx), c.sessionID); err != nil {
+			logPersistErr("drop draft on reset", c.sessionID, err)
 		}
 	}
-	onThinking := func(delta string) {
-		mu.Lock()
-		if thinkingStartedAt.IsZero() && delta != "" {
-			thinkingStartedAt = time.Now()
-		}
-		partialThink.WriteString(delta)
-		mu.Unlock()
-		if cb.OnThinking != nil {
-			cb.OnThinking(delta)
-		}
-		if delta != "" && store != nil {
-			recordDraftDeltaErr("thinking", store.AppendDraftDelta(context.WithoutCancel(ctx), sessionID, head, "thinking", delta))
-		}
+	if c.cb.OnReset != nil {
+		c.cb.OnReset()
 	}
-	onReset := func() {
-		mu.Lock()
-		discardedOut += compaction.EstimateTextTokens(partialText.String()) + compaction.EstimateTextTokens(partialThink.String())
-		partialText.Reset()
-		partialThink.Reset()
-		firstWordAt = 0
-		thinkingStartedAt = time.Time{}
-		thinkingMS = 0
-		draftErrLogged = false
-		mu.Unlock()
-		if store != nil {
-			if err := store.DropDraft(context.WithoutCancel(ctx), sessionID); err != nil {
-				logPersistErr("drop draft on reset", sessionID, err)
+}
+
+func (c *stepStreamCollector) streamCallbacks() llm.StreamCallbacks {
+	return llm.StreamCallbacks{
+		OnText:     c.onText,
+		OnThinking: c.onThinking,
+		OnToolUseStart: func(id, name string) {
+			if !c.isRepeated() && c.cb.OnToolUseStart != nil {
+				c.cb.OnToolUseStart(id, name)
 			}
-		}
-		if cb.OnReset != nil {
-			cb.OnReset()
-		}
+		},
+		OnToolUseDelta: func(id, partial string) {
+			if !c.isRepeated() && c.cb.OnToolUseDelta != nil {
+				c.cb.OnToolUseDelta(id, partial)
+			}
+		},
+		OnToolUse: func(call llm.Content) {
+			if !c.isRepeated() && c.cb.OnToolUse != nil {
+				c.cb.OnToolUse(call)
+			}
+		},
+		OnRetry: c.cb.OnRetry,
+		OnReset: c.onReset,
 	}
+}
 
-	var reply llm.Message
-	var modelErr error
-	if rich, ok := model.(agent.RichModel); ok {
-		reply, modelErr = rich.StreamWithOptions(ctx, history, opts, llm.StreamCallbacks{
-			OnText:         onText,
-			OnThinking:     onThinking,
-			OnToolUseStart: cb.OnToolUseStart,
-			OnToolUseDelta: cb.OnToolUseDelta,
-			OnToolUse:      cb.OnToolUse,
-			OnRetry:        cb.OnRetry,
-			OnReset:        onReset,
-		})
-	} else {
-		reply, modelErr = model.Stream(ctx, history, onText)
-	}
-	mu.Lock()
-	closeThink()
-	finalThinkingMS, finalFirstWord, finalDiscarded := thinkingMS, firstWordAt, discardedOut
-	mu.Unlock()
+func (c *stepStreamCollector) finish(reply llm.Message, modelErr error) stepStreamResult {
+	c.mu.Lock()
+	c.closeThinkLocked()
+	finalThinkingMS, finalFirstWord, finalDiscarded := c.thinkingMS, c.firstWordAt, c.discardedOut
+	hitRepeated, finalTruncated := c.repeatGuard.repeated, c.repeatGuard.truncated
+	c.mu.Unlock()
 	if reply.StartedAt == 0 {
-		reply.StartedAt = startedAt
+		reply.StartedAt = c.startedAt
 	}
 	if reply.FirstWordAt == 0 && finalFirstWord != 0 {
 		reply.FirstWordAt = finalFirstWord
@@ -137,7 +182,60 @@ func (h *DefaultHarness) streamStep(
 	if reply.Timestamp == 0 {
 		reply.Timestamp = reply.FinishedAt
 	}
-	return reply, finalThinkingMS, finalDiscarded, modelErr
+	// 仅在父上下文未被用户主动取消时才将主动截停归因为正文复读，确保用户手动停止优先级更高；
+	// 但只要已触发复读截停，界面已替换为截短正文，存盘也必须同步截短保持一致。
+	textRepeated := hitRepeated && c.ctx.Err() == nil
+	if hitRepeated {
+		applyTruncatedReplyText(&reply, finalTruncated)
+		if textRepeated {
+			modelErr = nil
+		} else {
+			reply.StopReason = llm.StopAborted
+			reply.ErrorMessage = ""
+			if errors.Is(modelErr, context.Canceled) {
+				modelErr = nil
+			}
+		}
+	}
+	return stepStreamResult{
+		reply:        reply,
+		thinkingMS:   finalThinkingMS,
+		discardedOut: finalDiscarded,
+		textRepeated: textRepeated,
+		modelErr:     modelErr,
+	}
+}
+
+func (h *DefaultHarness) streamStep(
+	ctx context.Context,
+	model agent.Model,
+	sessionID string,
+	head session.DraftHead,
+	startedAt int64,
+	history []llm.Message,
+	opts llm.StreamOptions,
+	cb agent.TurnCallbacks,
+) stepStreamResult {
+	stepCtx, cancelStep := context.WithCancel(ctx)
+	defer cancelStep()
+	col := &stepStreamCollector{
+		ctx:         ctx,
+		cancel:      cancelStep,
+		store:       h.kernel.Store(),
+		sessionID:   sessionID,
+		head:        head,
+		startedAt:   startedAt,
+		cb:          cb,
+		repeatGuard: newStepTextRepeatGuard(),
+	}
+	var reply llm.Message
+	var modelErr error
+	if rich, ok := model.(agent.RichModel); ok {
+		reply, modelErr = rich.StreamWithOptions(stepCtx, history, opts, col.streamCallbacks())
+	} else {
+		reply, modelErr = model.Stream(stepCtx, history, col.onText)
+	}
+	return col.finish(reply, modelErr)
 }
 
 // handleAbnormalReply 处理输出截断（纯文本续写/纯思考收敛降档/工具调用截断拆小）与完全空回复自愈。

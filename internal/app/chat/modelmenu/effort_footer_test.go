@@ -2,7 +2,11 @@
 package modelmenu
 
 import (
+	"image/png"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +15,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -296,4 +301,219 @@ func TestModelMenuEffortFooterPersistentSevenStops(t *testing.T) {
 		t.Fatalf("点击「持久」后档位应为 persistent，got=%q", got)
 	}
 	assertModelMenuReactiveClean(t, tt)
+}
+
+func TestModelMenuEffortNextTurnHintLifecycleAndSplitIsolation(t *testing.T) {
+	fiveOpts := []llm.ThinkingOption{
+		{ID: llm.ThinkingLow},
+		{ID: llm.ThinkingMedium},
+		{ID: llm.ThinkingHigh, IsDefault: true},
+		{ID: llm.ThinkingXHigh},
+		{ID: llm.ThinkingMax},
+	}
+	a := &state.App{
+		Models: []state.ComposerModel{
+			{
+				Id:               "anthropic/claude-opus-4-7",
+				ProviderID:       "anthropic",
+				Provider:         "Anthropic",
+				ModelID:          "claude-opus-4-7",
+				Name:             "Claude Opus 4.7",
+				SupportsThinking: true,
+				ThinkingOptions:  fiveOpts,
+			},
+		},
+		CurrentID: "s-main",
+		ModelIdx:  0,
+	}
+	a.Prefs.SetReduceMotion("on")
+	a.ReplaceSessionList([]session.Summary{
+		{ID: "s-main", Model: "anthropic/claude-opus-4-7"},
+		{ID: "s-split", Model: "anthropic/claude-opus-4-7"},
+	})
+	mainView := &state.SessionView{Id: "s-main"}
+	splitView := &state.SessionView{Id: "s-split", Cancel: func() {}}
+	a.AttachSessionView("s-main", mainView)
+	a.AttachSessionView("s-split", splitView)
+
+	panes := a.EnsurePanes()
+	panes.Primary.SessionID = "s-main"
+	secondary, _ := panes.OpenSecondary("s-split")
+
+	mainScope := a.MainWindow().EnsurePane(panes.Primary)
+	splitScope := a.MainWindow().EnsurePane(secondary)
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	p.Reduced = true
+
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Gap(24), s.Align(s.End)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.Align(s.Start)).Children(func() {
+				BuildModelTriggerFor(a, nil, false, panes.Primary)
+			})
+			ui.Column().Style(s.Grow(1), s.Align(s.Start)).Children(func() {
+				BuildModelTriggerFor(a, nil, false, secondary)
+			})
+		})
+		BuildModelMenuFor(a, nil, a.MainWindow(), mainScope)
+		BuildModelMenuFor(a, nil, a.MainWindow(), splitScope)
+	}, 760, 480)
+	defer tt.Close()
+
+	// 4.1 + 4.3：当前主会话空闲，而分屏中另一个会话 s-split 正在运行 -> 主会话打开菜单不应显示提示。
+	tt.Frame()
+	mainScope.ModelMenu.SetOpen(true)
+	tt.Frame()
+	if tt.HasText("下一轮生效") {
+		t.Fatalf("空闲会话打开菜单不应显示「下一轮生效」（分屏另一会话运行不应串扰），texts=%q", tt.Texts())
+	}
+	idleCard, ok := tt.Find("选择模型")
+	if !ok {
+		t.Fatalf("空闲态未找到模型菜单卡片，texts=%q", tt.Texts())
+	}
+
+	// 4.1：主会话开始运行 -> 菜单中出现「下一轮生效」，卡片高度增加。
+	mainView.Cancel = func() {}
+	a.ViewSignal("s-main", mainView).BumpRunning()
+	tt.Frame()
+	if !tt.HasText("下一轮生效") {
+		t.Fatalf("运行中打开菜单应显示「下一轮生效」，texts=%q", tt.Texts())
+	}
+	runningCard, ok := tt.Find("选择模型")
+	if !ok {
+		t.Fatalf("运行态未找到模型菜单卡片，texts=%q", tt.Texts())
+	}
+	if runningCard.H <= idleCard.H+4 {
+		t.Fatalf("运行态底部多出一行提示后卡片高度应高于空闲态：idleH=%.1f runningH=%.1f", idleCard.H, runningCard.H)
+	}
+
+	// 验证英文 locale 文案。
+	tt.SetLocale("en")
+	tt.Frame()
+	if !tt.HasText("Applies from the next turn") {
+		t.Fatalf("英文界面运行中应显示「Applies from the next turn」，texts=%q", tt.Texts())
+	}
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	// 4.2：菜单保持打开时这一轮结束 -> 提示消失且恢复空闲高度（不占位置）。
+	mainView.Cancel = nil
+	a.ViewSignal("s-main", mainView).BumpRunning()
+	tt.Frame()
+	if tt.HasText("下一轮生效") {
+		t.Fatalf("运行结束后菜单内的「下一轮生效」应立即消失，texts=%q", tt.Texts())
+	}
+	afterEndCard, ok := tt.Find("选择模型")
+	if !ok {
+		t.Fatalf("结束后未找到模型菜单卡片，texts=%q", tt.Texts())
+	}
+	if afterEndCard.H != idleCard.H {
+		t.Fatalf("提示隐藏后不应占位置：idleH=%.1f afterEndH=%.1f", idleCard.H, afterEndCard.H)
+	}
+
+	// 隐藏后再次开始运行应恢复显示。
+	mainView.Cancel = func() {}
+	a.ViewSignal("s-main", mainView).BumpRunning()
+	tt.Frame()
+	if !tt.HasText("下一轮生效") {
+		t.Fatalf("再次开始运行后「下一轮生效」应恢复显示，texts=%q", tt.Texts())
+	}
+
+	// 4.3 反向核对：关闭主窗格菜单、打开运行中的分屏次窗格菜单 -> 显示提示；次窗格结束 -> 消失。
+	mainScope.ModelMenu.SetOpen(false)
+	splitScope.ModelMenu.SetOpen(true)
+	tt.Frame()
+	if !tt.HasText("下一轮生效") {
+		t.Fatalf("分屏运行中会话打开菜单应显示「下一轮生效」，texts=%q", tt.Texts())
+	}
+	splitView.Cancel = nil
+	a.ViewSignal("s-split", splitView).BumpRunning()
+	tt.Frame()
+	if tt.HasText("下一轮生效") {
+		t.Fatalf("分屏会话运行结束后提示应消失，texts=%q", tt.Texts())
+	}
+	assertModelMenuReactiveClean(t, tt)
+}
+
+func TestModelMenuEffortHintVisualShots(t *testing.T) {
+	fiveOpts := []llm.ThinkingOption{
+		{ID: llm.ThinkingLow},
+		{ID: llm.ThinkingMedium},
+		{ID: llm.ThinkingHigh, IsDefault: true},
+		{ID: llm.ThinkingXHigh},
+		{ID: llm.ThinkingMax},
+	}
+	shotDir := strings.TrimSpace(os.Getenv("PLUME_EFFORT_HINT_SHOT_DIR"))
+	cases := []struct {
+		name    string
+		dark    bool
+		running bool
+	}{
+		{name: "model-menu-effort-idle-light", dark: false, running: false},
+		{name: "model-menu-effort-running-light", dark: false, running: true},
+		{name: "model-menu-effort-idle-dark", dark: true, running: false},
+		{name: "model-menu-effort-running-dark", dark: true, running: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &state.App{
+				Models: []state.ComposerModel{
+					{Id: "openai/gpt-5.4", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-5.4", Name: "GPT-5.4", ContextTokens: 400_000, SupportsThinking: true, ThinkingOptions: fiveOpts},
+					{Id: "anthropic/claude-opus-4-7", ProviderID: "anthropic", Provider: "Anthropic", ModelID: "claude-opus-4-7", Name: "Claude Opus 4.7", ContextTokens: 200_000, SupportsThinking: true, ThinkingOptions: fiveOpts},
+					{Id: "anthropic/claude-sonnet-4-6", ProviderID: "anthropic", Provider: "Anthropic", ModelID: "claude-sonnet-4-6", Name: "Claude Sonnet 4.6", ContextTokens: 200_000, SupportsThinking: true, ThinkingOptions: fiveOpts},
+				},
+				CurrentID: "s-shot",
+				ModelIdx:  0,
+			}
+			a.Prefs.SetReduceMotion("on")
+			a.ReplaceSessionList([]session.Summary{{ID: "s-shot", Model: "openai/gpt-5.4"}})
+			sv := &state.SessionView{Id: "s-shot"}
+			if tc.running {
+				sv.Cancel = func() {}
+			}
+			a.AttachSessionView("s-shot", sv)
+			cp := a.EnsurePanes().Primary
+			cp.SessionID = "s-shot"
+			ps := a.ActivePaneScope()
+			p := theme.Compute(tc.dark, s.Hex("#339cff"), 0.5)
+			p.Reduced = true
+
+			tt := ui.NewTester(func() {
+				theme.Bind(theme.StaticReader(p))
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(24), s.Justify(s.End)).Children(func() {
+					BuildModelTriggerFor(a, nil, false, cp)
+				})
+				BuildModelMenuFor(a, nil, a.MainWindow(), ps)
+			}, 440, 420)
+			defer tt.Close()
+
+			tt.Frame()
+			ps.ModelMenu.SetOpen(true)
+			tt.Frame()
+			tt.Advance(20 * time.Millisecond)
+			tt.Frame()
+
+			if got := tt.HasText("下一轮生效"); got != tc.running {
+				t.Fatalf("%s: HasText(下一轮生效) = %v, want %v", tc.name, got, tc.running)
+			}
+			if shotDir != "" {
+				if err := os.MkdirAll(shotDir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				f, err := os.Create(filepath.Join(shotDir, tc.name+".png"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := png.Encode(f, tt.Image()); err != nil {
+					_ = f.Close()
+					t.Fatal(err)
+				}
+				if err := f.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			assertModelMenuReactiveClean(t, tt)
+		})
+	}
 }

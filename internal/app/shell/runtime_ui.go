@@ -426,15 +426,22 @@ func (a *app) lastSessionFailureMessage(sid string) string {
 	if v == nil {
 		return ""
 	}
+	if v.LastStop != nil && strings.TrimSpace(v.LastStop.Error) != "" {
+		return redactFailureSummary(v.LastStop.Error)
+	}
 	for i := len(v.Messages) - 1; i >= 0; i-- {
 		if msg := v.Messages[i]; msg != nil && strings.TrimSpace(msg.Failed) != "" {
-			// 先经 redact.Text 脱敏再按 1024 runes 截断，防止模型报错中的凭据或令牌透出到插件事件。
-			runes := []rune(redact.Text(strings.TrimSpace(msg.Failed)))
-			if len(runes) > 1024 {
-				runes = runes[:1024]
-			}
-			return string(runes)
+			return redactFailureSummary(msg.Failed)
 		}
 	}
 	return ""
+}
+
+func redactFailureSummary(raw string) string {
+	// 先经 redact.Text 脱敏再按 1024 runes 截断，防止模型报错中的凭据或令牌透出到插件事件。
+	runes := []rune(redact.Text(strings.TrimSpace(raw)))
+	if len(runes) > 1024 {
+		runes = runes[:1024]
+	}
+	return string(runes)
 }

@@ -16,6 +16,7 @@ import (
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 )
 
 type stepAction uint8
@@ -45,6 +46,7 @@ type stepState struct {
 	thinkingMS   int64
 	stepSpend    *compaction.SpendStepContext
 	modelErr     error
+	textRepeated bool
 	stepAccepted bool
 }
 
@@ -179,11 +181,14 @@ func (r *turnRunner) executeModelStep(ctx context.Context, st *stepState) stepOu
 		TurnID: r.req.TurnID, CWD: r.req.Scope.CWD, Permission: string(r.perm),
 	}
 	stepCB := r.h.wrapStepCallbacks(r.turn, st.step, r.cb)
-	var discardedOut int
-	st.reply, st.thinkingMS, discardedOut, st.modelErr = r.h.streamStep(
+	streamRes := r.h.streamStep(
 		ctx, r.model, r.req.SessionID, head, st.startedAt, st.prepared.Messages, st.opts, stepCB,
 	)
-	st.stepSpend = buildStepSpendContext(st.prepared, st.ctxRec, discardedOut)
+	st.reply = streamRes.reply
+	st.thinkingMS = streamRes.thinkingMS
+	st.textRepeated = streamRes.textRepeated
+	st.modelErr = streamRes.modelErr
+	st.stepSpend = buildStepSpendContext(st.prepared, st.ctxRec, streamRes.discardedOut)
 	if r.h.tryRecoverContextOverflow(ctx, r.model, r.req, r.cb, r.turn, st.step, st.history, &st.ctxRec, st.modelErr, &r.overflow) {
 		r.h.observeModelStep(&r.turn, st.step, st.startedAt, r.req, st.prepared, st.reply, st.modelErr, ctx.Err(), nil)
 		r.retryingStep = true
@@ -274,11 +279,15 @@ func (r *turnRunner) persistAndFinalizeReply(ctx context.Context, st *stepState)
 	if st.modelErr != nil || ctx.Err() != nil {
 		return r.stopOnModelOrCancelError(ctx, st)
 	}
+	if st.textRepeated {
+		r.h.recordStepSpend(ctx, r.req.SessionID, r.req.ProviderID, r.req.ModelID, r.req.Pricing, st.reply, st.thinkingMS, 0, 0, 0, st.stepSpend)
+		return stepOutcome{action: stepStop, stopReason: session.StopReasonStalled, stopErr: locales.LoopTextRepeated()}
+	}
 	return stepOutcome{action: stepContinue}
 }
 
 func buildReplyInteractionCard(sessionID string, st *stepState) *session.RecordInteractionCard {
-	if !st.stepAccepted || len(st.reply.ToolUses()) > 0 {
+	if !st.stepAccepted || st.textRepeated || len(st.reply.ToolUses()) > 0 {
 		return nil
 	}
 	if !st.prepared.State.Control.AllowChoices || st.prepared.State.Scope.EffectiveReadOnly() {

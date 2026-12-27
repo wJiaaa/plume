@@ -288,10 +288,11 @@ func TestHarnessPersistenceFailuresAreLoggedAndDeduplicated(t *testing.T) {
 			}, nil
 		},
 	}
-	reply, _, _, err := h.streamStep(ctx, model, "missing-session-for-draft-err", session.DraftHead{}, 1000, nil, llm.StreamOptions{}, agent.TurnCallbacks{})
-	if err != nil {
-		t.Fatalf("streamStep unexpected error: %v", err)
+	streamRes := h.streamStep(ctx, model, "missing-session-for-draft-err", session.DraftHead{}, 1000, nil, llm.StreamOptions{}, agent.TurnCallbacks{})
+	if streamRes.modelErr != nil {
+		t.Fatalf("streamStep unexpected error: %v", streamRes.modelErr)
 	}
+	reply := streamRes.reply
 
 	// 2. 关闭存储后，账本写入与上下文估算持久化失败均须记录诊断日志而非静默吞错。
 	if err := store.Close(); err != nil {
