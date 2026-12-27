@@ -331,3 +331,104 @@ func TestTextRepeatDetectorThroughput20MB(t *testing.T) {
 		t.Fatalf("20MB 正文扫描耗时 %v 超过 2s 上限", elapsed)
 	}
 }
+
+func TestTextRepeatDetectorShortPrefixesPreserved(t *testing.T) {
+	phrases := []string{
+		"好。",
+		"执行。",
+		"写。",
+		"调用。",
+		"现在。",
+		"并行。",
+		"三个。",
+		"开始写三个文件改动。",
+	}
+	cases := []struct {
+		name   string
+		prefix string
+	}{
+		{
+			name:   "six_short_sentences",
+			prefix: "我先看一下代码。发现三处问题。第一处在登录页。第二处在设置页。第三处在导出。下面开始改。\n",
+		},
+		{
+			name: "ten_short_code_lines",
+			prefix: "func run() {\n" +
+				"\ta := 1\n" +
+				"\tb := 2\n" +
+				"\tc := a + b\n" +
+				"\td := c * 2\n" +
+				"\te := d - 1\n" +
+				"\tf := e + 3\n" +
+				"\tlog(f)\n" +
+				"\tsave(f)\n" +
+				"}\n",
+		},
+		{
+			name: "five_short_list_items",
+			prefix: "- 检查登录入口\n" +
+				"- 核对超时设置\n" +
+				"- 补齐导出字段\n" +
+				"- 更新单测断言\n" +
+				"- 输出验证结论\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rng := rand.New(rand.NewSource(99))
+			var repeatSegs []string
+			var full strings.Builder
+			full.WriteString(tc.prefix)
+			for range 450 {
+				seg := phrases[rng.Intn(len(phrases))]
+				repeatSegs = append(repeatSegs, seg)
+				full.WriteString(seg)
+				full.WriteByte('\n')
+			}
+			input := full.String()
+			// 复读前 3 段：第 3 段句末标点「。」被 finishSegment 作为 runeEnd（不含其后的换行）。
+			wantTail := repeatSegs[0] + "\n" + repeatSegs[1] + "\n" + repeatSegs[2]
+			wantTruncated := tc.prefix + wantTail
+
+			feedWithChunk := func(chunkSize int) (TextRepeatHit, string) {
+				d := NewTextRepeatDetector()
+				if chunkSize <= 0 {
+					hit, ok := d.Feed(input)
+					if !ok {
+						t.Fatalf("整块喂入未命中复读")
+					}
+					return hit, d.Truncate(input)
+				}
+				for off := 0; off < len(input); off += chunkSize {
+					end := min(off+chunkSize, len(input))
+					if hit, ok := d.Feed(input[off:end]); ok {
+						return hit, d.Truncate(input)
+					}
+				}
+				t.Fatalf("按 %d 字节喂入未命中复读", chunkSize)
+				return TextRepeatHit{}, ""
+			}
+
+			wholeHit, wholeTrunc := feedWithChunk(0)
+			if wholeHit.Rule != TextRepeatRuleSegments {
+				t.Fatalf("预期命中规则甲，实际 %s", wholeHit.Rule)
+			}
+			if wholeHit.StartByte != len(tc.prefix) {
+				t.Fatalf("复读起点应位于短前缀之后(%d)，实际 %d（起点后文本=%q）",
+					len(tc.prefix), wholeHit.StartByte, input[wholeHit.StartByte:min(len(input), wholeHit.StartByte+40)])
+			}
+			if wholeTrunc != wantTruncated {
+				t.Fatalf("截断结果应逐字节保留前缀并恰留 3 段复读：\ngot =%q\nwant=%q", wholeTrunc, wantTruncated)
+			}
+
+			for _, sz := range []int{1, 7} {
+				hit, trunc := feedWithChunk(sz)
+				if hit != wholeHit || trunc != wholeTrunc {
+					t.Fatalf("按 %d 字节喂入结果与整块不一致：got=(%+v, %q) want=(%+v, %q)",
+						sz, hit, trunc, wholeHit, wholeTrunc)
+				}
+			}
+		})
+	}
+}

@@ -15,6 +15,9 @@ const (
 	TextRepeatSegmentMaxUnique = 24
 	// TextRepeatRuleAKeepSegments 规则甲命中后在截断正文中保留的复读段数，便于用户看清异常复读现场。
 	TextRepeatRuleAKeepSegments = 3
+	// TextRepeatRuleATailRefWindow 规则甲定位复读起点时用于提取复读词表的尾部段数（窗口后半 200 段），
+	// 用于将混入滑窗前端的正常短句、短代码或短清单排除在复读起点之外。
+	TextRepeatRuleATailRefWindow = TextRepeatSegmentWindow / 2
 
 	// TextRepeatCycleWindow 规则乙结尾检测窗口字符数：4096 字符远超常规表格或分隔线长度，可避免误杀正常重复排版。
 	TextRepeatCycleWindow = 4096
@@ -306,18 +309,36 @@ func (d *TextRepeatDetector) finishSegment(runeEnd int) bool {
 	d.segCounts[text]++
 
 	if d.segCount == TextRepeatSegmentWindow && len(d.segCounts) <= TextRepeatSegmentMaxUnique {
-		first := d.segRing[d.segHead]
-		keepIdx := (d.segHead + TextRepeatRuleAKeepSegments - 1) % TextRepeatSegmentWindow
-		keep := d.segRing[keepIdx]
-		d.hitOK = true
-		d.hit = TextRepeatHit{
-			Rule:        TextRepeatRuleSegments,
-			StartByte:   first.startByte,
-			KeepEndByte: keep.endByte,
-		}
+		d.recordRuleAHit()
 		return true
 	}
 	return false
+}
+
+func (d *TextRepeatDetector) recordRuleAHit() {
+	tailStart := TextRepeatSegmentWindow - TextRepeatRuleATailRefWindow
+	tailVocab := make(map[string]struct{}, TextRepeatSegmentMaxUnique)
+	for offset := tailStart; offset < TextRepeatSegmentWindow; offset++ {
+		seg := d.segRing[(d.segHead+offset)%TextRepeatSegmentWindow]
+		tailVocab[seg.text] = struct{}{}
+	}
+	startOffset := 0
+	for offset := tailStart - 1; offset >= 0; offset-- {
+		seg := d.segRing[(d.segHead+offset)%TextRepeatSegmentWindow]
+		if _, ok := tailVocab[seg.text]; !ok {
+			startOffset = offset + 1
+			break
+		}
+	}
+	first := d.segRing[(d.segHead+startOffset)%TextRepeatSegmentWindow]
+	keepOffset := min(startOffset+TextRepeatRuleAKeepSegments-1, TextRepeatSegmentWindow-1)
+	keep := d.segRing[(d.segHead+keepOffset)%TextRepeatSegmentWindow]
+	d.hitOK = true
+	d.hit = TextRepeatHit{
+		Rule:        TextRepeatRuleSegments,
+		StartByte:   first.startByte,
+		KeepEndByte: keep.endByte,
+	}
 }
 
 func (d *TextRepeatDetector) resetRuleAWindow() {

@@ -1,4 +1,4 @@
-// text_repetition_live_flow_test.go 通过本地 OpenAI Chat 模拟服务与无头真实界面验证正文复读自动截停、重载一致与点击继续完整闭环。
+// text_repetition_live_flow_test.go 通过本地 OpenAI Chat 模拟服务与无头真实界面验证正文复读自动截停、短句前缀保留、重载一致与点击继续完整闭环。
 package shell
 
 import (
@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -63,12 +62,27 @@ func writeOpenAISSEChunk(w http.ResponseWriter, flusher http.Flusher, content, f
 }
 
 func TestTextRepeatAutoStopAndContinueLiveFlow(t *testing.T) {
+	t.Run("long_prefix", func(t *testing.T) {
+		runTextRepeatLiveFlowCase(t,
+			"开始整理三个文件的改动清单，先核对受影响模块与接口边界：\n",
+			true,
+		)
+	})
+	t.Run("short_sentences_prefix", func(t *testing.T) {
+		runTextRepeatLiveFlowCase(t,
+			"我先看一下代码。发现三处问题。第一处在登录页。第二处在设置页。第三处在导出。下面开始改。\n",
+			false,
+		)
+	})
+}
+
+func runTextRepeatLiveFlowCase(t *testing.T, normalPrefix string, captureShots bool) {
+	t.Helper()
 	phrases := []string{
 		"好。", "执行。", "写。", "调用。",
 		"现在。", "并行。", "三个。", "开始写三个文件改动。",
 	}
 	const userPrompt = "请帮我修改三个文件并整理说明"
-	const normalPrefix = "开始整理三个文件的改动清单，先核对受影响模块与接口边界：\n"
 	const secondReply = "已继续完成三个文件的改动说明与验证清单。"
 
 	var (
@@ -76,6 +90,7 @@ func TestTextRepeatAutoStopAndContinueLiveFlow(t *testing.T) {
 		reqCount           int
 		titleReqCount      int
 		reqBodies          [][]byte
+		firstThreeRepeat   []string
 		repeatSegmentsSent int
 		repeatElapsed      time.Duration
 		disconnectDelay    time.Duration
@@ -135,8 +150,13 @@ func TestTextRepeatAutoStopAndContinueLiveFlow(t *testing.T) {
 					mu.Unlock()
 					return
 				case <-ticker.C:
-					seg := phrases[rng.Intn(len(phrases))] + "\n"
-					if !writeOpenAISSEChunk(w, flusher, seg, "") {
+					phrase := phrases[rng.Intn(len(phrases))]
+					if sent < 3 {
+						mu.Lock()
+						firstThreeRepeat = append(firstThreeRepeat, phrase)
+						mu.Unlock()
+					}
+					if !writeOpenAISSEChunk(w, flusher, phrase+"\n", "") {
 						mu.Lock()
 						repeatSegmentsSent = sent
 						repeatElapsed = time.Since(repeatStart)
@@ -212,19 +232,23 @@ func TestTextRepeatAutoStopAndContinueLiveFlow(t *testing.T) {
 	if len(view.Messages) < 2 {
 		t.Fatalf("消息数量不足，got=%d", len(view.Messages))
 	}
-	stoppedText := view.Messages[len(view.Messages)-1].Text
-	if !strings.HasPrefix(stoppedText, normalPrefix) {
-		t.Fatalf("截短正文丢失复读前正常内容：got=%q", stoppedText)
-	}
-	if len(stoppedText) > len(normalPrefix)+120 {
-		t.Fatalf("截短正文过长（应仅留正常正文加复读前 3 段）：len=%d text=%q", len(stoppedText), stoppedText)
-	}
 
 	mu.Lock()
+	gotFirstThree := append([]string(nil), firstThreeRepeat...)
 	gotSent := repeatSegmentsSent
 	gotElapsed := repeatElapsed
 	gotDisconnect := disconnectDelay
 	mu.Unlock()
+
+	if len(gotFirstThree) != 3 {
+		t.Fatalf("应记录前 3 段复读，got=%v", gotFirstThree)
+	}
+	wantTruncated := normalPrefix + gotFirstThree[0] + "\n" + gotFirstThree[1] + "\n" + gotFirstThree[2]
+	stoppedText := view.Messages[len(view.Messages)-1].Text
+	if stoppedText != wantTruncated {
+		t.Fatalf("刚停下时界面正文应逐字节保留前缀并恰留 3 段复读：\ngot =%q\nwant=%q", stoppedText, wantTruncated)
+	}
+
 	t.Logf("LIVE_METRICS repeat_segments_sent=%d repeat_elapsed_ms=%d disconnect_after_400_ms=%d truncated_bytes=%d",
 		gotSent, gotElapsed.Milliseconds(), gotDisconnect.Milliseconds(), len(stoppedText))
 	if gotSent == 0 || gotSent > 600 {
@@ -235,20 +259,22 @@ func TestTextRepeatAutoStopAndContinueLiveFlow(t *testing.T) {
 	}
 
 	// 可选导出浅色与深色两张「自动停下后的消息（提示+继续）」无头截图供核验。
-	if shotDir := os.Getenv("PLUME_TEXT_LOOP_SHOTS_DIR"); shotDir != "" {
-		h.settle()
-		saveTesterPNG(t, shotDir, "text-loop-stopped-light.png", h.tester)
+	if captureShots {
+		if shotDir := os.Getenv("PLUME_TEXT_LOOP_SHOTS_DIR"); shotDir != "" {
+			h.settle()
+			saveTesterPNG(t, shotDir, "text-loop-stopped-light.png", h.tester)
 
-		h.app.Prefs.SetTheme("dark")
-		h.tester.SetDark(true)
-		h.notifyAll()
-		h.settle()
-		saveTesterPNG(t, shotDir, "text-loop-stopped-dark.png", h.tester)
+			h.app.Prefs.SetTheme("dark")
+			h.tester.SetDark(true)
+			h.notifyAll()
+			h.settle()
+			saveTesterPNG(t, shotDir, "text-loop-stopped-dark.png", h.tester)
 
-		h.app.Prefs.SetTheme("light")
-		h.tester.SetDark(false)
-		h.notifyAll()
-		h.settle()
+			h.app.Prefs.SetTheme("light")
+			h.tester.SetDark(false)
+			h.notifyAll()
+			h.settle()
+		}
 	}
 
 	// ③ 重新加载会话，核对落盘正文与刚停下时界面完全一致。
