@@ -207,7 +207,10 @@ gotAsync:
 	if len(m) != 2 {
 		t.Fatalf("RunAsyncWithExit 未注入退出码哨兵：%q", sent)
 	}
-	asyncTerm.AppendOutput("__PLUME_EXIT_"+m[1]+"__:7\n", "")
+	asyncTerm.SetViewportRows(
+		terminal.Viewport{Rows: 2, Cols: 80, Total: 2, AtBottom: true},
+		[]string{"__PLUME_EXIT_" + m[1] + "__:7", ""},
+	)
 	select {
 	case er := <-asyncRes.Completion:
 		if !er.HasCode || er.ExitCode != 7 {
@@ -262,7 +265,7 @@ gotSentinelExit:
 		t.Fatalf("已取消的 runOnUI 闭包事后执行不得创建孤儿终端：before=%d after=%d", tabsBeforeCancel, len(s1.tabIDs))
 	}
 
-	// 4. 验证自然退出（底层 PTY Close）自动触发单次退出回调。
+	// 4. 验证自然退出（底层 PTY Done）自动触发单次退出回调。
 	resNat, err := exec.RunFromUIWithExit(context.Background(), bgjobs.TerminalRunOptions{
 		SessionID: "s1",
 		CWD:       "/repo/natural",
@@ -276,7 +279,7 @@ gotSentinelExit:
 	mu.Lock()
 	natTerm := terms["/repo/natural"]
 	mu.Unlock()
-	_ = natTerm.Close()
+	natTerm.finish()
 	for {
 		select {
 		case <-sentinelExitCh:

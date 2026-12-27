@@ -29,18 +29,14 @@ var _ bgjobs.TerminalExecutor = (*Executor)(nil)
 type ptyTerm interface {
 	Paste(text string)
 	Send(data []byte)
-	History() []byte
+	Viewport() terminal.Viewport
+	RowText(y int) string
+	CursorRow() (int, bool)
 	Text() string
 	Title() string
 	ShellStatus() terminal.ShellStatus
 	Close() error
 	Done() <-chan struct{}
-}
-
-// viewportPTYTerm 抽象真实终端支持的视口行读取能力，热轮询退出码哨兵时只扫可见行而不导出整段 scrollback。
-type viewportPTYTerm interface {
-	Viewport() terminal.Viewport
-	RowText(y int) string
 }
 
 // ExecutorOptions 允许测试自定义哨兵轮询周期、Shell 方言探测与终端实例构造器。
@@ -226,49 +222,66 @@ func (e *Executor) runInternal(ctx context.Context, opts bgjobs.TerminalRunOptio
 	}, nil
 }
 
-func checkViewportExitSentinel(vr viewportPTYTerm, token, needle string) (int, bool, terminal.Viewport) {
-	vp := vr.Viewport()
+func checkViewportExitSentinel(term ptyTerm, token, needle string) (int, bool, terminal.Viewport) {
+	vp := term.Viewport()
 	if !vp.AtBottom || vp.Alt || vp.Rows <= 0 {
 		return 0, false, vp
 	}
-	checkWrap := vp.Cols > 0 && vp.Cols < len(needle)+16
+	// 哨兵总以换行结束，光标所在行可能只收到退出码的前几位。
+	cursor, alt := term.CursorRow()
+	if alt {
+		return 0, false, vp
+	}
 	nextRow := ""
-	for y := vp.Rows - 1; y >= 0; y-- {
-		row := vr.RowText(y)
-		if strings.Contains(row, needle) {
-			if code, ok := bgjobs.ParseExitSentinel(row, token); ok {
-				return code, true, vp
-			}
-		}
-		// 窄终端下哨兵可能软折行到相邻两行，将当前行与下一行拼接后再匹配。
-		if checkWrap && nextRow != "" {
-			joined := row + nextRow
-			if strings.Contains(joined, needle) {
-				if code, ok := bgjobs.ParseExitSentinel(joined, token); ok {
-					return code, true, vp
-				}
-			}
+	for y := min(vp.Rows, cursor-vp.Top) - 1; y >= 0; y-- {
+		row := term.RowText(y)
+		line := row
+		if vp.Cols < len(needle) {
+			line += nextRow
 		}
 		nextRow = row
+		if !strings.Contains(line, needle) {
+			continue
+		}
+		// RowText 保留末尾空格。哨兵顶到右边界时，只有 Text 能区分软折行和另起一行的数字。
+		if !strings.HasSuffix(line, " ") {
+			code, ok := checkFullExitSentinel(term, token, needle)
+			return code, ok, vp
+		}
+		if code, ok := bgjobs.ParseExitSentinel(line, token); ok {
+			return code, true, vp
+		}
 	}
 	return 0, false, vp
 }
 
-func checkFullExitSentinel(term ptyTerm, hasViewport bool, token string) (int, bool) {
-	if term == nil {
+func checkFullExitSentinel(term ptyTerm, token, needle string) (int, bool) {
+	select {
+	case <-term.Done():
+		// 自然退出后不会再追加输出，Close 已释放底层缓冲时 Text 返回空串。
+		return bgjobs.ParseExitSentinel(term.Text(), token)
+	default:
+	}
+	// 先记光标，避免把读完 Text 后才发生的换行当作旧片段已经写完。
+	cursor, alt := term.CursorRow()
+	text := term.Text()
+	start := strings.LastIndex(text, needle)
+	if start < 0 {
 		return 0, false
 	}
-	if code, ok := bgjobs.ParseExitSentinel(term.Text(), token); ok {
-		return code, true
+	// Text 会裁掉末尾空行。若哨兵仍在最后一行，原光标所在行必须已是空行。
+	if !strings.Contains(text[start:], "\n") {
+		vp := term.Viewport()
+		if alt || vp.Alt || cursor < vp.Top || cursor >= vp.Total {
+			return 0, false
+		}
+		// MyGo internal/vt.CellAt 从视口顶端寻址，允许读取下方未显示的行。空串表示读不到，空白行保留空格。
+		row := term.RowText(cursor - vp.Top)
+		if row == "" || strings.TrimSpace(row) != "" || term.Viewport() != vp {
+			return 0, false
+		}
 	}
-	// 真实终端的 Text() 已完整包含 scrollback 与当前屏，严禁重复导出带 VT 序列的 History()。
-	if hasViewport {
-		return 0, false
-	}
-	if hist := term.History(); len(hist) > 0 {
-		return bgjobs.ParseExitSentinel(string(hist), token)
-	}
-	return 0, false
+	return bgjobs.ParseExitSentinel(text, token)
 }
 
 func (e *Executor) watchExitSentinel(ctx context.Context, mt *managedTermTab, token string, onExit func(tabID string, exitCode int), out chan<- bgjobs.TerminalExitResult) {
@@ -282,7 +295,6 @@ func (e *Executor) watchExitSentinel(ctx context.Context, mt *managedTermTab, to
 	}()
 
 	needle := "__PLUME_EXIT_" + token + "__:"
-	vr, hasViewport := mt.term.(viewportPTYTerm)
 	atBottomFallbackEvery := max(1, int(2*time.Second/e.pollInterval))
 	scrolledFallbackEvery := max(1, int(time.Second/e.pollInterval))
 	prevTotal := 0
@@ -293,10 +305,7 @@ func (e *Executor) watchExitSentinel(ctx context.Context, mt *managedTermTab, to
 		if mt.term == nil {
 			return 0, false
 		}
-		if !hasViewport {
-			return checkFullExitSentinel(mt.term, false, token)
-		}
-		if code, ok, vp := checkViewportExitSentinel(vr, token, needle); ok {
+		if code, ok, vp := checkViewportExitSentinel(mt.term, token, needle); ok {
 			return code, true
 		} else {
 			ticksSinceFull++
@@ -316,7 +325,7 @@ func (e *Executor) watchExitSentinel(ctx context.Context, mt *managedTermTab, to
 			}
 			if needFull {
 				ticksSinceFull = 0
-				return checkFullExitSentinel(mt.term, true, token)
+				return checkFullExitSentinel(mt.term, token, needle)
 			}
 			return 0, false
 		}
@@ -345,7 +354,7 @@ func (e *Executor) watchExitSentinel(ctx context.Context, mt *managedTermTab, to
 			out <- bgjobs.TerminalExitResult{HasCode: false, Err: e.lifeErr()}
 			return
 		case <-doneCh:
-			if code, ok := checkFullExitSentinel(mt.term, hasViewport, token); ok {
+			if code, ok := checkFullExitSentinel(mt.term, token, needle); ok {
 				exitCode = code
 				out <- bgjobs.TerminalExitResult{ExitCode: code, HasCode: true}
 			} else {
