@@ -73,8 +73,9 @@ func (c *Controller) singleStackedPanelHeight(stageH float32) float32 {
 }
 
 func (c *Controller) computeStackedStageSnap(cfg MainStageLayout) stackedStageSnap {
-	_ = c.app.Signals.Watch(kit.DomainPanel)
-	_ = c.app.Signals.Watch(kit.DomainLayout)
+	_ = c.app.PanelSignals().WatchFrame()
+	_ = c.app.WatchStageNav()
+	_ = c.app.WatchPanelGeomRev()
 	var snap stackedStageSnap
 	if cfg.StageH != nil {
 		snap.stageH = cfg.StageH()
@@ -98,7 +99,7 @@ func (c *Controller) computeStackedStageSnap(cfg MainStageLayout) stackedStageSn
 	if snap.stacked {
 		snap.panelH = c.singleStackedPanelHeight(snap.stageH)
 		fullH := max(snap.panelH, snap.stageH)
-		snap.targetH = kit.LerpFloat32(snap.panelH, fullH, snap.maxProgress)
+		snap.targetH = theme.Lerp(snap.panelH, fullH, snap.maxProgress)
 		if snap.maxProgress > 0 && snap.maxProgress < 1 {
 			snap.targetH = float32(math.Round(float64(snap.targetH)))
 		}
@@ -239,10 +240,9 @@ func BuildMainStageLayout(a *state.App, h *Host, cfg MainStageLayout, chatConten
 
 func (c *Controller) buildStackedBottomPanel(snapMemo *ui.Memo[stackedStageSnap]) {
 	pal := theme.Reader()
-	shellBg := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })
 	shell := ui.Column().Key("panel-shell").Ref(&c.panelHandle).Style(
 		s.Height(func() s.Length { return s.Px(snapMemo.Get().shownH) }),
-		s.NoShrink(true), s.Width(s.Fill), s.Background(shellBg),
+		s.NoShrink(true), s.Width(s.Fill), s.Background(s.Palette.Background),
 		s.BorderWidth(kit.MainFrameBorder, 0, 0, 0),
 		s.BorderColor(func() s.Color {
 			return pal.Get().LineFloat.Alpha(0.68 * max(float32(0), 1-snapMemo.Get().maxProgress))
@@ -254,7 +254,7 @@ func (c *Controller) buildStackedBottomPanel(snapMemo *ui.Memo[stackedStageSnap]
 		// 内部保持目标定高并由外层按 shownH 裁切，避免开合滑行期间开始页居中抖动或终端逐帧触发 SIGWINCH。
 		body := ui.Column().Key("panel-body").Style(
 			s.Height(func() s.Length { return s.Px(snapMemo.Get().bodyH) }),
-			s.NoShrink(true), s.Width(s.Fill), s.Background(shellBg),
+			s.NoShrink(true), s.Width(s.Fill), s.Background(s.Palette.Background),
 		).IgnoreInput(func() bool { return !snapMemo.Get().panelOpen }).OnFileDrop(c.handlePanelChromeDrop)
 		body.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 			if prog := snapMemo.Peek().panelProgress; prog < 0.999 {
@@ -274,7 +274,7 @@ func (c *Controller) buildStackedBottomPanel(snapMemo *ui.Memo[stackedStageSnap]
 			header := ui.Row().Key("panel-stacked-header").Style(
 				s.Height(kit.MainToolbarHeight), s.NoShrink(true), s.Width(s.Fill),
 				s.Align(s.Center), s.Padding(0, 8, 0, 10),
-				s.BorderWidth(0, 0, kit.MainFrameBorder, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat.Alpha(0.65) })),
+				s.BorderWidth(0, 0, kit.MainFrameBorder, 0), s.BorderColor(s.Palette.BorderStrong.Alpha(0.65)),
 			)
 			headerSize := header.Size()
 			clipWFn := func() float32 {
@@ -300,16 +300,9 @@ func (c *Controller) buildStackedBottomPanel(snapMemo *ui.Memo[stackedStageSnap]
 }
 
 func (c *Controller) buildStackedVertResizer(snapMemo *ui.Memo[stackedStageSnap]) {
-	uiCtx := currentUIContext()
-	labelFn := func() string {
-		if uiCtx != nil {
-			return locales.PanelResizeLabel()
-		}
-		return locales.In("").PanelResizeLabel()
-	}
 	var dragStartWinY float32
 	var dragLayout *scopeLayout
-	hit := ui.Box().Key("single-panel-vert-resizer").Role(ui.RoleSplitter).Label(labelFn).Style(
+	hit := ui.Box().Key("single-panel-vert-resizer").Role(ui.RoleSplitter).Label(locales.PanelResizeLabel).Style(
 		s.Position(s.Absolute), s.Left(0), s.Right(0),
 		s.Top(func() s.Length { return s.Px(max(float32(0), snapMemo.Get().chatH-2)) }),
 		s.Height(paneSplitterHit), s.ZIndex(20), s.Cursor(s.CursorResizeRow),
@@ -326,7 +319,7 @@ func (c *Controller) buildStackedVertResizer(snapMemo *ui.Memo[stackedStageSnap]
 				st.VertDragDeltaY = 0
 				st.VerticalShare = paneDefaultShare
 				dragLayout = nil
-				c.app.Signals.Notify(kit.DomainLayout)
+				c.app.BumpPanelGeom()
 				return
 			}
 			dragLayout = st
@@ -345,7 +338,7 @@ func (c *Controller) buildStackedVertResizer(snapMemo *ui.Memo[stackedStageSnap]
 				maxH := max(paneStackedPanelMin, stageH-paneStackedChatMin-paneStackedGap)
 				nextH := min(maxH, max(paneStackedPanelMin, st.VertDragStartH-st.VertDragDeltaY))
 				st.VerticalShare = min(paneMaxShare, max(paneMinShare, nextH/stageH))
-				c.app.Signals.Notify(kit.DomainLayout)
+				c.app.BumpPanelGeom()
 			}
 		case ui.PointerRelease, ui.PointerCancel:
 			if dragLayout != nil && dragLayout.VertDragActive {

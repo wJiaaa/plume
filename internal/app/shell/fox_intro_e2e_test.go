@@ -301,8 +301,8 @@ func runFoxIntroChild(mode, shotsDir string) foxIntroChildReport {
 		}
 
 		mwInit := a.MainWindow()
-		mwInit.IntroSuppressWelcomeFox = true
-		mwInit.IntroSuppressOuterVibrancy = true
+		mwInit.Intro.SetFoxSuppressed(true)
+		mwInit.Intro.SetOuterOpaque(true)
 		opts := mygo.WindowOptions{
 			Title:          "Plume",
 			Width:          winW,
@@ -347,30 +347,27 @@ func runFoxIntroChild(mode, shotsDir string) foxIntroChildReport {
 			CaptureSeat: a.captureFoxIntroSeat,
 			SuppressHomeFox: func(suppress bool) {
 				mw := a.MainWindow()
-				mw.IntroSuppressWelcomeFox = suppress
-				a.Signals.Notify(kit.DomainOverlays)
+				mw.Intro.SetFoxSuppressed(suppress)
 			},
 			OnHandoff: func() {
 				mw := a.MainWindow()
-				mw.IntroSuppressWelcomeFox = false
-				mw.IntroLandingGen++
+				mw.Intro.SetFoxSuppressed(false)
+				mw.Intro.BumpLanding()
 				if cp := a.ActivePane(); cp != nil {
 					cp.EnsureComposer().PendingFocus = true
 					if cp.Composer.InputHandle.Valid() {
 						cp.Composer.InputHandle.Focus()
 					}
 				}
-				a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 			},
 			OnRegisterHomeFoxPainted: func(cb func()) {
-				a.MainWindow().OnIntroHomeFoxPainted = cb
+				a.MainWindow().Intro.OnHomeFoxPainted = cb
 			},
 			OnFadeDone: func() {
 				mw := a.MainWindow()
-				mw.OnIntroHomeFoxPainted = nil
-				mw.IntroSuppressOuterVibrancy = false
-				mw.IntroFadeDoneGen++
-				a.Signals.Notify(kit.DomainOverlays)
+				mw.Intro.OnHomeFoxPainted = nil
+				mw.Intro.SetOuterOpaque(false)
+				mw.Intro.BumpFadeDone()
 			},
 			OnOverlayCreated: func(ov *mygo.Window) {
 				mu.Lock()

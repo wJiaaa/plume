@@ -74,6 +74,7 @@ const (
 	MaxBinariesPerCap               = manifestcheck.MaxBinariesPerCap
 	MaxSearchHintsPerCap            = manifestcheck.MaxSearchHintsPerCap
 	MaxEngineSystemPromptBytes      = 64 * 1024
+	MaxEngineTurnContextBytes       = 64 * 1024
 	MaxEngineBriefingBytes          = 128 * 1024
 	MaxEngineMCPServers             = 16
 	MaxEngineMCPHeaders             = 16

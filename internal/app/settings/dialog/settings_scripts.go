@@ -9,7 +9,6 @@ import (
 	scriptssettings "plume/internal/app/settings/dialog/scripts"
 	"plume/internal/app/state"
 	statediag "plume/internal/app/state/diagnostics"
-	"plume/internal/app/state/kit"
 	corescripts "plume/internal/core/workspace/project/scripts"
 )
 
@@ -64,7 +63,6 @@ func (a *view) openScriptEditor(projectID, scriptID string) {
 		if sc.ID == sid {
 			a.app.AgentRuntime.ScriptsSettings.Editor.OpenEdit(sc)
 			scriptssettings.Notify(&a.app.AgentRuntime.ScriptsSettings)
-			a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 			return
 		}
 	}
@@ -84,7 +82,7 @@ func (a *view) scriptsSettingsHost() scriptssettings.Host {
 		Projects: choices,
 		Reduced:  a.app.ReduceMotion(),
 		OnChanged: func() {
-			a.app.Signals.Notify(kit.DomainSettings)
+			a.app.BumpScriptsRev()
 		},
 	}
 }
@@ -95,9 +93,7 @@ func (a *view) buildScriptsSettingsPage() {
 
 func (a *view) buildScriptsSettingsOverlays() {
 	active := ui.NewMemo(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		return a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == state.SecScripts
+		return a.app.Settings.WatchOpen() && a.app.Settings.WatchSection() == state.SecScripts
 	})
 	ui.DynamicOn(active.Get, func(on bool) {
 		if !on {
@@ -118,10 +114,9 @@ func (a *view) buildSetupStatusBar() {
 		hasOpen    bool
 	}
 	ui.DynamicOn(func() setupBarKey {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainComposer)
 		bar := &a.app.AgentRuntime.SetupBar
+		_ = bar.WatchRev()
+		_ = a.app.WatchStageNav()
 		if !bar.Active || (bar.SessionID != "" && bar.SessionID != a.app.CurrentID) {
 			return setupBarKey{}
 		}

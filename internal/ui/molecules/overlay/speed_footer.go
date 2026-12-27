@@ -31,10 +31,9 @@ func InlineFastBolt(pal ui.Reader[theme.Palette], size float32) {
 	if size <= 0 {
 		size = 11.5
 	}
-	warnCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })
 	ui.Icon(icons.Zap).Style(
 		s.Width(size), s.Height(size),
-		s.TextColor(warnCol),
+		s.TextColor(s.Palette.Warning),
 		s.NoShrink(true),
 	)
 }
@@ -47,8 +46,6 @@ func BuildSpeedFooter(spec SpeedFooterSpec) {
 		keyPrefix = "menu-speed"
 	}
 
-	lineFloat := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat })
-	inkMutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	isFastMemo := ui.NewMemo(func() bool {
@@ -68,13 +65,13 @@ func BuildSpeedFooter(spec SpeedFooterSpec) {
 		s.Align(s.Center),
 		s.Justify(s.SpaceBetween),
 		s.BorderWidth(1, 0, 0, 0),
-		s.BorderColor(lineFloat),
+		s.BorderColor(s.Palette.BorderStrong),
 	).Children(func() {
 		ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 			if spec.Title != nil {
 				ui.Text(spec.Title).Style(
 					s.FontSize(theme.FontCaption),
-					s.TextColor(inkMutedCol),
+					s.TextColor(s.Palette.TextMuted),
 					s.SingleLine(true),
 				)
 			}

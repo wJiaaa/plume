@@ -18,50 +18,48 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
-	storageprefs "plume/internal/infra/storage/prefs"
 	pluginrules "plume/internal/plugin/runtime/rules"
 	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/tokens/theme"
 )
 
 // App 是主线程独占的窗口与界面状态内核（零互斥锁）；
 // 所有后台持久化、Agent 与并发运行时服务统一收敛在不可变指针 RT (*Runtime) 中，后台通过 RT.Dispatch 回流主线程。
 type App struct {
 	// 后台并发运行时唯一入口（构造期一次建齐）
-	RT      *Runtime
-	Signals kit.UISignals
+	RT *Runtime
 
 	// 数据目录、偏好与模型供应商（主线程独占）
 	DataDir, ErrorText         string
 	AgentRuntime               AgentRuntimeState
 	PendingToasts              []ui.Toast
-	Prefs                      Preferences
+	Prefs                      PrefsStore
 	Providers, PluginProviders []llm.ProviderConfig
 	ProviderRegistry           *providers.Registry
 	ProviderStore              *providers.Store
 	ProviderHTTPClient         *http.Client
 	NewProviderModel           func(ComposerModel) agent.Model
 	Models                     []ComposerModel
-	ModelCatalogGen            uint64
+	modelCatalogRev            *ui.Signal[uint64]
 	ProjectModelOverrideFor    func(cwd string) ProjectModelOverride
 	ModelIdx                   int
 
 	// 会话摘要、正式视图登记、草稿归属和导航历史由 session_collections.go 在主线程统一变更。
-	Sessions              []session.Summary
-	sessionListRevision   uint64
-	Projects              []project.Project
-	Views                 map[string]*SessionView
-	Draft                 *SessionView
-	drafts                map[DraftTarget]SessionDraft
-	CurrentID             string
-	History               []string
-	HistoryIdx, NextMsgID int
+	Sessions   []session.Summary
+	Projects   []project.Project
+	Views      map[string]*SessionView
+	draft      *SessionView
+	drafts     map[DraftTarget]SessionDraft
+	CurrentID  string
+	history    []string
+	historyIdx int
+	NextMsgID  int
 
 	// panelScope 是插件独立页借给右侧面板的作用域：非 nil 时面板跟随它而不是 CurrentID，见 PanelSessionID。
 	panelScope *PanelScope
 
 	// 侧栏与主内容列宽布局
 	SidebarOpen                                  bool
-	SidebarResizer                               kit.EdgeResizerState
 	SidebarScroll, SidebarDrawerScroll           *ui.ScrollState
 	SessionList                                  SessionListState
 	SessionMenuAnchorHandle, ChatTitleMenuHandle ui.Element
@@ -108,6 +106,7 @@ type WorkspaceCacheEntry struct {
 	GitFiles        []string
 	GitFilesLoaded  bool
 	GitFilesLoading bool
+	gitRev          *ui.Signal[uint64]
 }
 
 // HostBridgeState 封装主线程调用的宿主原生桌面回调与接口（零可变运行态、零并发原语）。
@@ -145,14 +144,59 @@ type HostBridgeState struct {
 	HasActiveTerminals                         func() bool
 }
 
-// HostRuntimeState 封装主线程独占的宿主桌面可变运行态（更新进度、通知去重与防休眠状态，零并发原语）。
+// HostRuntimeState 封装主线程独占的宿主桌面可变运行态（更新进度、通知去重、防休眠、窗口材质能力与编辑器探测信号，零并发原语）。
 type HostRuntimeState struct {
-	Upd                    UpdateState
-	notifiedApprovalKeys   map[string]bool
-	notifiedApprovalOrder  []string
-	pendingDoneNotify      map[string]bool
-	keepAwakeActive        bool
-	keepAwakeDisplayActive bool
+	Upd                     UpdateState
+	notifiedApprovalKeys    map[string]bool
+	notifiedApprovalOrder   []string
+	pendingDoneNotify       map[string]bool
+	keepAwakeActive         bool
+	keepAwakeDisplayActive  bool
+	windowVibrancySupported bool
+	vibrancySupportedSig    *ui.Signal[bool]
+	editorsRev              *ui.Signal[uint64]
+	updRev                  *ui.Signal[uint64]
+	toastRev                *ui.Signal[uint64]
+}
+
+// WatchToastRev 响应式订阅待展示 Toast 队列的入队与迁移修订号。
+func (a *App) WatchToastRev() uint64 {
+	if a == nil {
+		return 0
+	}
+	return ensureRevSignal(&a.HostRuntime.toastRev).Get()
+}
+
+// BumpToastRev 递增待展示 Toast 队列修订号，唤醒窗口根 Toast 消费者。
+func (a *App) BumpToastRev() {
+	if a != nil {
+		bumpRevSignal(&a.HostRuntime.toastRev)
+	}
+}
+
+// WindowVibrancySupported 返回当前主窗口是否具备系统材质（macOS 毛玻璃 / Windows 11 Mica Alt）能力（非追踪读）。
+// 该能力态与用户意图 Prefs.VibrancyEnabled()、实时生效态 ui.Context.Vibrancy() 严格分离，仅控制设置开关显隐与宿主切换门控。
+func (a *App) WindowVibrancySupported() bool {
+	if a == nil {
+		return false
+	}
+	return a.HostRuntime.windowVibrancySupported
+}
+
+// WatchWindowVibrancySupported 响应式订阅当前主窗口的系统材质能力态。
+func (a *App) WatchWindowVibrancySupported() bool {
+	if a == nil {
+		return false
+	}
+	return watchLazySignal(&a.HostRuntime.vibrancySupportedSig, a.HostRuntime.windowVibrancySupported)
+}
+
+// SetWindowVibrancySupported 记录当前主窗口的系统材质能力态并差量同步响应式信号。
+func (a *App) SetWindowVibrancySupported(supported bool) {
+	if a == nil {
+		return
+	}
+	setLazySignal(&a.HostRuntime.windowVibrancySupported, &a.HostRuntime.vibrancySupportedSig, supported)
 }
 
 // WorkspaceUIState 封装项目菜单、多源目录、分支菜单与按目录索引的唯一缓存 WorkspaceCache。
@@ -168,9 +212,13 @@ type WorkspaceUIState struct {
 	ProjectRemoveConfirm                         *ProjectRemoveState
 	ProjectCreate                                *ProjectCreateState
 	BranchMenuOpen, BranchSwitching              bool
+	branchSwitchingSig                           *ui.Signal[bool]
 	BranchChipHandle, BranchSearchHandle         ui.Element
 	BranchMenuQuery                              string
 	WorkspaceCache                               map[string]*WorkspaceCacheEntry
+	projectPickerRev                             *ui.Signal[uint64]
+	branchMenuRev                                *ui.Signal[uint64]
+	workspaceRev                                 *ui.Signal[uint64]
 }
 
 // CommitActiveSession 在主线程发布当前会话，通知宿主前先同步后台读取的快照。
@@ -228,17 +276,16 @@ func (c RuntimeConfig) IsPluginExternalMCPGranted(id string) bool {
 // SyncRuntimeConfig 将主线程当前偏好单向同步发布为后台协程可读的只读运行时配置快照。
 func (a *App) SyncRuntimeConfig() {
 	if a != nil && a.RT != nil {
-		a.RT.PublishConfig(BuildRuntimeConfig(a.Prefs))
+		a.RT.PublishConfig(BuildRuntimeConfig(a.Prefs.Snapshot()))
 	}
 }
 
 // SavePreferences 在主线程上同步只读配置快照并拍下当前偏好 JSON，交由后台顺序写入器落盘。
 func (a *App) SavePreferences() {
 	a.SyncRuntimeConfig()
-	a.SyncSettingsSignals()
-	body, err := json.MarshalIndent(a.Prefs, "", "  ")
+	body, err := json.MarshalIndent(a.Prefs.Snapshot(), "", "  ")
 	if err != nil {
-		a.ErrorText = err.Error()
+		a.SetErrorText(err.Error())
 		return
 	}
 	if a.RT != nil && a.RT.Data != nil && a.RT.Data.PrefsWriter != nil {
@@ -246,45 +293,10 @@ func (a *App) SavePreferences() {
 	}
 }
 
-// SavePreferencesSync 在主线程上同步只读配置快照并将当前偏好原子直写磁盘。
-// 用于开场首播前落盘完成标记等容忍进程强退（SIGKILL）的强一致边界，避免后台写队列尚未刷盘导致重播。
-func (a *App) SavePreferencesSync() error {
-	a.SyncRuntimeConfig()
-	a.SyncSettingsSignals()
-	body, err := json.MarshalIndent(a.Prefs, "", "  ")
-	if err != nil {
-		a.ErrorText = err.Error()
-		return err
-	}
-	if strings.TrimSpace(a.DataDir) == "" {
-		return nil
-	}
-	if err := storageprefs.WriteRaw(a.DataDir, body); err != nil {
-		a.ErrorText = err.Error()
-		return err
-	}
-	return nil
-}
-
 // AppearanceColorsSnap、AppearanceModeSnap 与 CodeAppearanceSnap 供设置子域消费细粒度外观快照，避免直引 state/prefs。
 type AppearanceColorsSnap = prefs.AppearanceColorsSnap
 type AppearanceModeSnap = prefs.AppearanceModeSnap
 type CodeAppearanceSnap = prefs.CodeAppearanceSnap
-
-// WatchSettingsDomainBridge 挂载粗粒度 DomainSettings/DomainOverlays 到细粒度信号的唯一差量桥接。
-func (a *App) WatchSettingsDomainBridge() {
-	_ = a.SettingsSignals()
-	firstSync := true
-	ui.Watch(func() [2]uint64 {
-		return [2]uint64{a.Signals.Watch(kit.DomainSettings), a.Signals.Watch(kit.DomainOverlays)}
-	}, func(_, _ [2]uint64) {
-		if firstSync {
-			firstSync = false
-			return
-		}
-		a.SyncSettingsSignals()
-	})
-}
 
 type toastWindowOwner struct {
 	mounted   bool
@@ -405,14 +417,14 @@ func (a *App) enqueueToastInto(queue *[]ui.Toast, owner *toastWindowOwner, t ui.
 				(*queue)[i] = t
 				tickets[i] = tk
 				a.toastOwners.pending[queue] = tickets
-				a.Signals.Notify(kit.DomainOverlays)
+				a.BumpToastRev()
 				return
 			}
 		}
 	}
 	*queue = append(*queue, t)
 	a.toastOwners.pending[queue] = append(tickets, tk)
-	a.Signals.Notify(kit.DomainOverlays)
+	a.BumpToastRev()
 }
 
 // PushToast 将提示定向推送至当前聚焦的未关闭独立子窗口，否则入队到主窗口待展示列表。
@@ -503,14 +515,15 @@ func (a *App) MountPendingToastConsumer(c *ui.Context, ownerKey any, pending *[]
 		return owner.canConsume() && (allow == nil || allow()) && len(*pending) > 0
 	}
 	ui.Effect(func() {
-		_ = a.Signals.Watch(kit.DomainOverlays)
-		if scheduled || !canRun() {
+		_ = a.WatchToastRev()
+		allowed := allow == nil || allow()
+		if scheduled || !owner.canConsume() || !allowed || len(*pending) == 0 {
 			return
 		}
 		scheduled = true
 		c.Post(func() {
 			scheduled = false
-			if !canRun() {
+			if !ui.Untrack(canRun) {
 				return
 			}
 			items := append([]ui.Toast(nil), (*pending)...)
@@ -525,32 +538,24 @@ func (a *App) MountPendingToastConsumer(c *ui.Context, ownerKey any, pending *[]
 	})
 }
 
-// currentUIContext 返回当前渲染/事件回调绑定的窗口上下文，在无头纯逻辑调用中无活跃窗口时安全返回 nil。
-func currentUIContext() (c *ui.Context) {
-	defer func() { _ = recover() }()
-	return ui.Current()
-}
-
-// ReduceMotion 返回三态「减少动态效果」瞬时快照（视图构建体零 UntrackedRead）；
-// WatchReduceMotion 在跟随系统时订阅窗口偏好变更，供 theme.NewResolver/ui.NewMemo 等追踪闭包调用。
+// ReduceMotion 返回当前窗口的减弱动效瞬时快照（视图构建体零 UntrackedRead）；
+// WatchReduceMotion 订阅当前窗口的 c.Preferences().ReduceMotion（由窗口装配期 BindWindowMotion 经 c.SetMotion 同步三态偏好）。
+// 仅在无活跃窗口上下文的离线/纯逻辑路径中回退到持久化偏好（"on"）。
 func (a *App) ReduceMotion() bool      { return a.reduceMotion(false) }
 func (a *App) WatchReduceMotion() bool { return a.reduceMotion(true) }
 func (a *App) reduceMotion(track bool) bool {
-	if m := a.Prefs.ReduceMotionMode(); m != "system" {
-		return m == "on"
-	}
-	if c := currentUIContext(); c != nil {
+	if c := theme.TryCurrentUI(); c != nil {
 		if track {
 			return c.Preferences().ReduceMotion
 		}
 		return ui.Untrack(c.Preferences).ReduceMotion
 	}
-	return false
+	return a.Prefs.ReduceMotionMode() == "on"
 }
 
 // ChatMaxWidth 返回当前对话主栏内容最大宽度。
 func (a *App) ChatMaxWidth() float32 {
-	if a.Prefs.WideChat {
+	if a.Prefs.WideChat() {
 		return kit.ContentWideMaxWidth
 	}
 	return kit.ContentMaxWidth
@@ -604,7 +609,7 @@ func (a *App) WindowPopout() *SessionPopoutWindow {
 	if a == nil || len(a.SessionWindows) == 0 {
 		return nil
 	}
-	c := currentUIContext()
+	c := theme.TryCurrentUI()
 	if c == nil {
 		return nil
 	}

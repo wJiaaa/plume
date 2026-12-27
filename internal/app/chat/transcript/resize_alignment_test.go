@@ -32,10 +32,10 @@ func assertRectAligned(t *testing.T, label string, got, want ui.Rect, tol float3
 func TestFloatingApprovalCardMatchesComposerOnWideChatToggleAndZoom(t *testing.T) {
 	sv := makeMultiRoundView("sess-wide-align", 4, false)
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "on"
-	a.Prefs.WideChat = false
+	a.Prefs.SetReduceMotion("on")
+	a.Prefs.SetWideChat(false)
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "宽屏对齐回归", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "宽屏对齐回归", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	cp := a.PrimaryPane()
@@ -55,7 +55,7 @@ func TestFloatingApprovalCardMatchesComposerOnWideChatToggleAndZoom(t *testing.T
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		BuildChatPaneFor(a, host, cp)
 	}, 1280, 720)
 	defer tt.Close()
@@ -71,8 +71,7 @@ func TestFloatingApprovalCardMatchesComposerOnWideChatToggleAndZoom(t *testing.T
 	assertRectAligned(t, "初始常规宽度下内联审批卡与正文左缘", cardBefore.Bounds, ui.Rect{X: compBefore.X, W: 480}, 1.5)
 
 	// 切换至宽屏对话宽度并模拟双击放大窗口至 1440×900。
-	a.Prefs.WideChat = true
-	a.Signals.Notify(kit.DomainSettings, kit.DomainLayout)
+	a.Prefs.SetWideChat(true)
 	tt.Resize(1440, 900)
 	advanceFrames(tt, 6, 16*time.Millisecond)
 
@@ -95,13 +94,13 @@ func TestComposerMatchesTranscriptWithRightDockAndStaleStageW(t *testing.T) {
 	sv.Messages[len(sv.Messages)-1].Text = replySentinel
 
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "on"
-	a.Prefs.WideChat = false
+	a.Prefs.SetReduceMotion("on")
+	a.Prefs.SetWideChat(false)
 	envPrefs := a.Prefs.EnvironmentCardPrefs()
 	envPrefs.Open = true
-	a.Prefs.EnvironmentCard = &envPrefs
+	a.Prefs.SetEnvironmentCard(&envPrefs)
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "右停靠对齐回归", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "右停靠对齐回归", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	// 分屏激活窗格（cp.StageW=1120 为整窗格宽）在右侧环境停靠栏（292px）展开后，主列实际宽度为 828px：
@@ -124,14 +123,14 @@ func TestComposerMatchesTranscriptWithRightDockAndStaleStageW(t *testing.T) {
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		BuildChatPaneFor(a, host, cp)
 	}, stageW, 720)
 	defer tt.Close()
 	tt.SetLocale("zh-Hans")
 	advanceFrames(tt, 6, 16*time.Millisecond)
 
-	if !a.MainWindow().EnvCard.DockedActive {
+	if !a.MainWindow().EnvCard.PeekDockedActive() {
 		t.Fatalf("1120px 下打开环境卡应进入右侧并排停靠态")
 	}
 	compRect := cp.EnsureComposer().ComposerHandle.Bounds()
@@ -150,10 +149,10 @@ func TestNarrowResizeAcross520Keeps24pxInsetsContinuous(t *testing.T) {
 	sv.Messages[len(sv.Messages)-1].Text = replySentinel
 
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "on"
-	a.Prefs.WideChat = false
+	a.Prefs.SetReduceMotion("on")
+	a.Prefs.SetWideChat(false)
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "窄屏连续缩放回归", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "窄屏连续缩放回归", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	cp := a.PrimaryPane()
@@ -164,7 +163,7 @@ func TestNarrowResizeAcross520Keeps24pxInsetsContinuous(t *testing.T) {
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		BuildChatPaneFor(a, host, cp)
 	}, 524, 720)
 	defer tt.Close()
@@ -174,7 +173,6 @@ func TestNarrowResizeAcross520Keeps24pxInsetsContinuous(t *testing.T) {
 		cp.SetStageW(w)
 		a.ChatSplit.StageW = w
 		tt.Resize(w, 720)
-		a.Signals.Notify(kit.DomainLayout)
 		advanceFrames(tt, 4, 16*time.Millisecond)
 
 		compRect := cp.EnsureComposer().ComposerHandle.Bounds()

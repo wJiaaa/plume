@@ -6,15 +6,13 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
 // Host 定义外观设置页所需的跨大域回调契约，取代对全局 state.Bus 的依赖。
 type Host struct {
 	ActiveSkinOverride         func() *theme.SkinOverride
-	ActiveStudioSkinInfo       func(m locales.Messages) (name, base string, ok bool)
+	ActiveStudioSkinInfo       func() (name, base string, ok bool)
 	ApplySkinStudioID          func(id *string) bool
 	NotifyPopoutWindows        func()
 	ResolvedDarkTarget         func() bool
@@ -39,28 +37,11 @@ func newView(a *state.App, h *Host) *view {
 	return &view{app: a, host: h.orEmpty()}
 }
 
-// watchFineSignal 仅订阅单一细粒度来源信号，值变化时才差量同步派生控件信号，避免跨控件串扰。
-func watchFineSignal[S comparable, T comparable](src ui.Reader[S], read func() T) *ui.Signal[T] {
-	sig := ui.NewSignal(read())
-	firstSync := true
-	ui.Watch(src.Get, func(_, _ S) {
-		if firstSync {
-			firstSync = false
-			return
-		}
-		if next := read(); sig.Peek() != next {
-			sig.Set(next)
-		}
-	})
-	return sig
-}
-
 func (a *view) newDarkModeMemo() *ui.Memo[bool] {
 	r := theme.Reader()
-	ss := a.app.SettingsSignals()
 	return ui.NewMemo(func() bool {
-		themePref := ss.Theme.Get()
-		_ = a.app.Signals.Watch(kit.DomainTheme)
+		themePref := a.app.Prefs.Theme()
+		_ = a.app.Appearance.SkinRev()
 		palDark := r.Get().Dark
 		if a.host.ActiveSkinOverride != nil {
 			if skin := a.host.ActiveSkinOverride(); skin != nil {
@@ -84,11 +65,11 @@ func (a *view) newDarkModeMemo() *ui.Memo[bool] {
 	})
 }
 
-func (a *view) activeStudioSkinInfo(m locales.Messages) (string, string, bool) {
+func (a *view) activeStudioSkinInfo() (string, string, bool) {
 	if a.host.ActiveStudioSkinInfo == nil {
 		return "", "", false
 	}
-	return a.host.ActiveStudioSkinInfo(m)
+	return a.host.ActiveStudioSkinInfo()
 }
 
 func (a *view) applySkinStudioID(id *string) bool {
@@ -110,18 +91,12 @@ func (a *view) setThemeSource(source mygo.ThemeSource) {
 	}
 }
 
-func (a *view) saveAndNotify(domains ...kit.UIDomain) {
+func (a *view) savePreferences() {
 	a.app.SavePreferences()
 	a.notifyPopoutWindows()
-	if len(domains) == 0 {
-		a.app.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
-		return
-	}
-	a.app.Signals.Notify(domains...)
 }
 
 // BuildAppearancePage 渲染「设置 › 外观」页面。
-func BuildAppearancePage(a *state.App, h *Host, m locales.Messages) {
-	a.WatchSettingsDomainBridge()
-	newView(a, h).buildAppearancePage(m)
+func BuildAppearancePage(a *state.App, h *Host) {
+	newView(a, h).buildAppearancePage()
 }

@@ -3,6 +3,7 @@ package shell
 
 import (
 	"context"
+	"image"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +14,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/commands"
@@ -22,6 +22,57 @@ import (
 	"plume/internal/infra/locales"
 	subagentsdomain "plume/internal/plugin/builtin/collab/subagents"
 )
+
+func TestSideChatOpenKeepsWelcomePosition(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	h := newSplitE2EHarness(t)
+	attachContractPluginsForCollabE2E(t, h)
+	h.tester.SetLocale("zh-Hans")
+	h.tester.Resize(1440, 880)
+	mainSession := seedTestSession(t, h, "主会话", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "测试"}}, Timestamp: time.Now().UnixMilli()},
+	})
+	h.app.sessions.OpenSession(mainSession.ID)
+	waitSessionLoaded(t, h, mainSession.ID)
+	h.settle()
+	if err := h.tester.Click("打开面板"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if err := h.tester.Click("侧边聊天"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 先不消费插件回调，保留点击后尚未绑定子会话的首帧。
+	const subtitle = "围绕当前对话聊一聊"
+	h.tester.Frame()
+	initial, ok := h.tester.Find(subtitle)
+	if !ok || len(h.app.Composer.VisibleChildPanes) != 0 {
+		t.Fatal("首帧应显示欢迎提示，且不能提前挂载可写子窗格")
+	}
+	first := h.tester.Image()
+	h.applyUntil("侧聊子窗格就绪", func() bool {
+		h.tester.Frame()
+		current, visible := h.tester.Find(subtitle)
+		if !visible || absDiffF(initial.Y, current.Y) > 0.5 {
+			t.Fatalf("侧聊欢迎提示在绑定过程中消失或跳动：首帧=%v，当前=%v", initial, current)
+		}
+		return len(h.app.Composer.VisibleChildPanes) == 1
+	})
+	h.settle()
+	ready, ok := h.tester.Find(subtitle)
+	panes := h.app.Composer.VisibleChildPanes
+	if !ok || len(panes) != 1 || !panes[0].Composer.InputHandle.Valid() {
+		t.Fatal("绑定后应同时显示欢迎提示和输入框")
+	}
+	if absDiffF(initial.Y, ready.Y) > 0.5 {
+		t.Fatalf("侧聊输入框挂载时欢迎提示跳动：首帧 y=%.2f，绑定后 y=%.2f", initial.Y, ready.Y)
+	}
+	area := image.Rect(int(ready.X), int(ready.Y), int(ready.X+ready.W), int(ready.Y+ready.H))
+	if changed := slotDiff(first, h.tester.Image(), area); changed != 0 {
+		t.Fatalf("侧聊欢迎提示在绑定前后有 %d 个像素变化", changed)
+	}
+}
 
 func TestSideChatSelectionQuotePopoverAndIsolation(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
@@ -65,7 +116,8 @@ func TestSideChatSelectionQuotePopoverAndIsolation(t *testing.T) {
 		{Id: 1, Seq: 0, Mine: true, Text: sideUserLine, CreatedAt: time.Now().Add(-2 * time.Second)},
 		{Id: 2, Seq: 1, Mine: false, Text: sideReplyLine, Done: true, CreatedAt: time.Now().Add(-time.Second)},
 	}
-	h.app.Signals.Notify(kit.DomainChat, kit.DomainPanel)
+	h.app.PanelSignals().BumpFrame()
+	h.app.SessionSignal(sideSID).BumpLifecycle()
 	h.settle()
 
 	// 1. 拖选侧边聊天助手回复文字：松手后必须弹出「引用到输入框」，且不得出现套娃按钮「在侧边聊天中提问」。
@@ -347,13 +399,13 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建子智能体会话失败: %v", err)
 	}
-	h.app.Sessions = append(h.app.Sessions, childSess)
-	h.app.Views[childSess.ID] = &state.SessionView{
+	h.app.ReplaceSessionList(append(h.app.Sessions, childSess))
+	attachTestSessionView(&h.app.App, childSess.ID, &state.SessionView{
 		Id: childSess.ID,
 		Messages: []*state.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "请分析附件", Done: true},
 		},
-	}
+	})
 
 	task := delivery.TaskRecord{
 		ID:              "sa-attach-1",
@@ -380,7 +432,8 @@ func TestSidePanelAttachmentsSubagentsActiveAndReadOnly(t *testing.T) {
 	// 活跃子任务 0→1 自动展板后，先收起再验证全局快捷键 ⌥⌘U 打开右侧纯契约「子智能体」面板。
 	if h.app.panelCtrl.IsPanelOpen() {
 		h.setPanelOpen(false)
-		h.app.Signals.Notify()
+		notifyTestChatSignals(&h.app.App)
+		h.notifyAll()
 		h.settle()
 	}
 	h.tester.Key(ui.Cmd|ui.Alt, ui.KeyU)

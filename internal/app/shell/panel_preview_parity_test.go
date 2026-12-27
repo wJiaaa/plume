@@ -93,8 +93,8 @@ func assertCheckerboardAlternates(t *testing.T, img *image.RGBA, x0, y0 int) {
 func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
-	h.app.Prefs.PanelWidth = 640
+	h.app.SetSidebarOpen(false)
+	h.app.Prefs.SetPanelWidth(640)
 	h.tester.Resize(1200, 760)
 
 	root := t.TempDir()
@@ -108,11 +108,12 @@ func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 	writeCenterBoxTransparentPNG(t, iconPath, 32, 32)
 
 	h.app.Projects = []project.Project{{ID: "p-img", Name: "demo", Path: root}}
-	h.app.Sessions = []session.Summary{{ID: "s-img", ProjectID: "p-img", CWD: root, Title: "img-test"}}
-	h.app.CurrentID = "s-img"
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s-img", ProjectID: "p-img", CWD: root, Title: "img-test"}})
+	h.app.CommitActiveSession("s-img")
+	h.app.SyncStageNav()
 
 	// 1. 深色主题打开 1600x900 透明图，验证顶栏面包屑、访达按钮、底栏控制条与真像素棋盘格。
-	h.app.Prefs.Theme = string(mygo.ThemeDark)
+	h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 	h.notifyAll()
 	h.tester.SetDark(true)
 	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, bannerPath)
@@ -210,7 +211,7 @@ func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 	}
 
 	// 5. 滚轮放大与「适应窗口」复位，以及 ReduceMotion 瞬切。
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.notifyAll()
 	h.tester.Frame()
 	beforeSnap, _ := panelpreview.InspectTab(&h.app.panels.preview, bannerTab.ID)
@@ -309,8 +310,8 @@ func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 func TestPreviewHeaderDropdownFileTreePopoverAndShortWindow(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
-	h.app.Prefs.PanelWidth = 520
+	h.app.SetSidebarOpen(false)
+	h.app.Prefs.SetPanelWidth(520)
 
 	root := t.TempDir()
 	nested := filepath.Join(root, "docs", "guide")
@@ -327,8 +328,9 @@ func TestPreviewHeaderDropdownFileTreePopoverAndShortWindow(t *testing.T) {
 	}
 
 	h.app.Projects = []project.Project{{ID: "p-tree", Name: "demo", Path: root}}
-	h.app.Sessions = []session.Summary{{ID: "s-tree", ProjectID: "p-tree", CWD: root, Title: "tree-test"}}
-	h.app.CurrentID = "s-tree"
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s-tree", ProjectID: "p-tree", CWD: root, Title: "tree-test"}})
+	h.app.CommitActiveSession("s-tree")
+	h.app.SyncStageNav()
 	h.notifyAll()
 
 	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, fileA)
@@ -423,8 +425,8 @@ func TestPreviewHeaderDropdownFileTreePopoverAndShortWindow(t *testing.T) {
 func TestPreviewCodeRevealLineHighlightFadeAndReduceMotion(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
-	h.app.Prefs.PanelWidth = 560
+	h.app.SetSidebarOpen(false)
+	h.app.Prefs.SetPanelWidth(560)
 	h.tester.Resize(1200, 760)
 
 	root := t.TempDir()
@@ -439,8 +441,9 @@ func TestPreviewCodeRevealLineHighlightFadeAndReduceMotion(t *testing.T) {
 	}
 
 	h.app.Projects = []project.Project{{ID: "p-rev", Name: "demo", Path: root}}
-	h.app.Sessions = []session.Summary{{ID: "s-rev", ProjectID: "p-rev", CWD: root, Title: "rev-test"}}
-	h.app.CurrentID = "s-rev"
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s-rev", ProjectID: "p-rev", CWD: root, Title: "rev-test"}})
+	h.app.CommitActiveSession("s-rev")
+	h.app.SyncStageNav()
 	h.notifyAll()
 
 	// 1. 跳行打开第 6 行：首帧应立即挂上 Accent 行高亮（alpha≈0.18）。
@@ -500,7 +503,7 @@ func TestPreviewCodeRevealLineHighlightFadeAndReduceMotion(t *testing.T) {
 	}
 
 	// 6. 减弱动效模式下：停留 1400ms 后直接瞬清，不进入渐隐淡出。
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.notifyAll()
 	panelpreview.OpenFilePreviewAtLine(&h.app.App, &h.app.panels.preview, goPath, 10)
 	h.tester.Frame()
@@ -519,8 +522,8 @@ func TestPreviewCodeRevealLineHighlightFadeAndReduceMotion(t *testing.T) {
 func TestPreviewZeroFDAutoRefreshOnDiskChange(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
-	h.app.Prefs.PanelWidth = 560
+	h.app.SetSidebarOpen(false)
+	h.app.Prefs.SetPanelWidth(560)
 	h.tester.Resize(1200, 760)
 
 	root := t.TempDir()
@@ -538,8 +541,9 @@ func TestPreviewZeroFDAutoRefreshOnDiskChange(t *testing.T) {
 	missingPath := filepath.Join(root, "later.txt")
 
 	h.app.Projects = []project.Project{{ID: "p-ref", Name: "demo", Path: root}}
-	h.app.Sessions = []session.Summary{{ID: "s-ref", ProjectID: "p-ref", CWD: root, Title: "ref-test"}}
-	h.app.CurrentID = "s-ref"
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s-ref", ProjectID: "p-ref", CWD: root, Title: "ref-test"}})
+	h.app.CommitActiveSession("s-ref")
+	h.app.SyncStageNav()
 	h.notifyAll()
 
 	// 1. 打开代码文件并设定滚动位，验证磁盘未改动时不触发误刷新。

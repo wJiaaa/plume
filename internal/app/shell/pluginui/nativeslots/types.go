@@ -67,7 +67,9 @@ func SurfaceKey(pluginID, slotID string) string {
 
 // Host 封装 nativeslots 依赖的最小宿主窄回调集合（主 UI 线程独占，零互斥锁、零循环导入）。
 type Host struct {
-	Surfaces               *pluginsurface.State
+	Surfaces *pluginsurface.State
+	// 因为 BuildFooterButtons 在 ui.NewMemoFunc 内仅借此建立目录变更订阅，
+	// 所以必须传入响应式目录信号读函数（如 PluginsSignals().WatchCatalog），不可传无信号的快照计数。
 	CatalogVersion         func() uint64
 	FooterSlots            func() []FooterSlotItem
 	ModalSlots             func() []ModalSlotItem
@@ -75,7 +77,6 @@ type Host struct {
 	UnmountSlot            func(pluginID, surfaceID, reason string)
 	IsGenerationAlive      func(pluginID, generation string) bool
 	IsPopoverBlocked       func() bool
-	WatchOverlayVersion    func() uint64
 	CloseTransientPopovers func()
 	PrepareOpenModal       func()
 	ReduceMotion           func() bool
@@ -425,7 +426,7 @@ func (c *Controller) isGenerationAlive(pluginID, generation string) bool {
 	return c.host.IsGenerationAlive(pluginID, generation)
 }
 
-func (c *Controller) isPopoverBlocked() bool {
+func (c *Controller) watchPopoverBlocked() bool {
 	if c == nil {
 		return true
 	}
@@ -433,6 +434,10 @@ func (c *Controller) isPopoverBlocked() bool {
 		return true
 	}
 	return c.host.IsPopoverBlocked != nil && c.host.IsPopoverBlocked()
+}
+
+func (c *Controller) isPopoverBlocked() bool {
+	return ui.Untrack(c.watchPopoverBlocked)
 }
 
 func firstNonEmpty(vals ...string) string {

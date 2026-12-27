@@ -169,10 +169,10 @@ func (a *view) buildQuestionNavFor(
 	scrollSt *ui.ScrollState,
 	bumpWindow func(), bottomInset func() float32,
 ) {
-	c, pal := ui.Current(), theme.Reader()
+	pal := theme.Reader()
 	vp := a.app.TranscriptViewportFor(cp, view)
 	readRed := a.reducedReader(pal)
-	readMsgs := localeMsgsReader(c)
+	readMsgs := localeMsgsReader()
 	questionsMemo := ui.NewMemoFunc(func() []navQuestion {
 		sn := readSnap()
 		userCount := 0
@@ -255,11 +255,11 @@ func (a *view) buildQuestionNavFor(
 		nav.Children(func() {
 			var rail ui.Element
 			railVis := func() bool { return railHovered.Get() || (qnavKeyboard.Get() && rail.Valid() && rail.FocusWithin()) }
-			railAlpha := anim.AnimateToOrJump(func() float32 {
+			railAlpha := theme.AnimateToOrJump(func() float32 {
 				hov := railHovered.Get()
 				kb := qnavKeyboard.Get() && rail.Valid() && rail.FocusWithin()
 				return anim.FadeRevealOpacity(hov || kb)
-			}, anim.HoverFadeAnimation(), readRed)
+			}, theme.HoverFadeAnimation(), readRed)
 			rail = ui.Column().Key(paneScopedKey(cp, "qnav-rail")).Style(
 				s.Width(s.Fill), s.Align(s.Start), ui.LiveOpacity(railAlpha),
 			).OnHover(func(in bool) {
@@ -320,7 +320,7 @@ func (a *view) buildQuestionNavFor(
 					for slot := 0; slot < rk.end-rk.start && rk.start+slot < len(qs); slot++ {
 						at := rk.start + slot
 						q := qs[at]
-						barW := anim.AnimateToOrJump(func() float32 {
+						barW := theme.AnimateToOrJump(func() float32 {
 							hov := qnavHovered.Get()
 							if hov >= 0 {
 								if d := max(at-hov, hov-at); d < 4 {
@@ -416,11 +416,11 @@ func (a *view) buildQuestionNavFor(
 							s.FontSize(13.5),
 							s.FontWeight(theme.WeightMedium),
 							s.LineHeight(1.45),
-							s.TextColor(palInk(pal)),
+							s.TextColor(s.Palette.Text),
 							s.MaxLines(2),
 						)
 						ui.Show(func() bool { return previewMemo.Get().excerpt != "" }, func() {
-							ui.Text(func() string { return previewMemo.Get().excerpt }).Style(s.FontSize(13), s.LineHeight(1.5), s.TextColor(palMuted(pal)), s.MaxLines(3))
+							ui.Text(func() string { return previewMemo.Get().excerpt }).Style(s.FontSize(13), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted), s.MaxLines(3))
 						})
 					})
 				})
@@ -446,7 +446,7 @@ func (a *view) buildBackToLatestButton(
 	c := ui.Current()
 	boundSID := paneSessionID(cp, nil)
 	modeMemo := ui.NewMemo(func() uint8 {
-		a.watchDomains(kit.DomainOverlays, kit.DomainPlugins, kit.DomainChat)
+		_, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav()
 		if paneSessionID(cp, nil) != boundSID {
 			return 0
 		}
@@ -472,7 +472,7 @@ func (a *view) buildBackToLatestButton(
 		if ui.Untrack(readSnap).hasLater {
 			vp.ResetToLatest()
 		} else {
-			vp.UnreadWhileAway = 0
+			vp.SetUnreadWhileAway(0)
 			vp.PendingJumpMsgID = 0
 			vp.PendingAnchorKey = ""
 			vp.Window.Latest()
@@ -523,8 +523,7 @@ func (a *view) buildBackToLatestButton(
 				inlineRequestAwayPill(paneScopedKey(cp, "scroll-away-pill"), pal, labelFn, func() { goToLatest(true) })
 			case 1:
 				hasUnread := func() bool {
-					a.watchDomains(kit.DomainChat)
-					return vp.UnreadWhileAway > 0
+					return vp.WatchUnreadWhileAway() > 0
 				}
 				backToBottomButton(paneScopedKey(cp, "scroll-bottom"), pal, readMsgs, hasUnread, func() { goToLatest(false) })
 			}
@@ -594,7 +593,7 @@ func BuildBackToBottom(a *state.App, key string, scroll *ui.ScrollState, unread 
 		if a != nil && a.ReduceMotion() {
 			scroll.ScrollTo(0, math.MaxFloat32)
 		} else {
-			scroll.ScrollTo(0, math.MaxFloat32, ui.Animation{Duration: anim.ReturnGlideDuration, Ease: anim.EaseOutCubic})
+			scroll.ScrollTo(0, math.MaxFloat32, ui.Animation{Duration: anim.ReturnGlideDuration, Ease: ui.EaseOut})
 		}
 		if onReturn != nil {
 			onReturn()

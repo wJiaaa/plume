@@ -17,14 +17,13 @@ import (
 func TestPointerPreferenceSwitchAndResetUpdateMountedApplication(t *testing.T) {
 	h := newHarness(t)
 	h.setPanelOpen(true)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	rootRuns := h.viewRuns
 
 	setAppearance := func() {
-		h.app.Settings.SettingsOpen = true
-		h.app.Settings.SettingsSection = state.SecAppearance
-		h.app.Signals.Notify()
+		h.app.OpenSettings(state.SecAppearance)
+		h.notifyAll()
 		h.settle()
 	}
 	findByRole := func(role ui.AccessRole, name string) (ui.Rect, bool) {
@@ -64,8 +63,8 @@ func TestPointerPreferenceSwitchAndResetUpdateMountedApplication(t *testing.T) {
 		h.settle()
 	}
 	assertMain := func(on bool) {
-		h.app.Settings.SettingsOpen = false
-		h.app.Signals.Notify()
+		h.app.CloseSettings()
+		h.notifyAll()
 		h.settle()
 		wantControl := s.CursorDefault
 		if on {
@@ -153,7 +152,7 @@ func TestPointerPreferenceMarkdownControlsAndLinks(t *testing.T) {
 		LoadImage:    func(string) (ui.ImageSource, error) { return bmp, nil },
 	}
 	tt := ui.NewTester(func() {
-		theme.BindPointerCursor(enabled)
+		theme.BindNative(theme.AttachPointerCursor(enabled))
 		markdown.View(src, opts)
 	}, 480, 420)
 	defer tt.Close()

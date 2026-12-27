@@ -127,17 +127,14 @@ func (st *browserSettingsState) buildSettingsCard(r ui.Reader[theme.Palette], ke
 }
 
 func (st *browserSettingsState) buildRoutingCard(r ui.Reader[theme.Palette]) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-
 	st.buildSettingsCard(r, "browser-set-routing", func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 				ui.Text(locales.BrowserSettingsDefaultOpenTitle).Style(
-					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink),
+					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 				)
 				ui.Text(locales.BrowserSettingsDefaultOpenDesc).Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted),
+					s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted),
 				)
 			})
 			form.Switch("browser-set-default-open", locales.BrowserSettingsDefaultOpenTitle, st.defaultOpenSig, func(on bool) {
@@ -148,18 +145,14 @@ func (st *browserSettingsState) buildRoutingCard(r ui.Reader[theme.Palette]) {
 }
 
 func (st *browserSettingsState) buildSearchCard(r ui.Reader[theme.Palette]) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
-
 	st.buildSettingsCard(r, "browser-set-search", func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 				ui.Text(locales.BrowserSettingsSearchEngineTitle).Style(
-					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink),
+					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 				)
 				ui.Text(locales.BrowserSettingsSearchEngineDesc).Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted),
+					s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted),
 				)
 			})
 			form.SelectMenu(form.SelectMenuSpec{
@@ -226,24 +219,21 @@ func (st *browserSettingsState) buildSearchCard(r ui.Reader[theme.Palette]) {
 				}
 			})
 			ui.Show(func() bool { return st.customErrSig.Get() != "" }, func() {
-				ui.Text(st.customErrSig.Get).Style(s.FontSize(theme.FontCaption), s.TextColor(danger))
+				ui.Text(st.customErrSig.Get).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Danger))
 			})
 		})
 	})
 }
 
 func (st *browserSettingsState) buildZoomCard(r ui.Reader[theme.Palette]) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-
 	st.buildSettingsCard(r, "browser-set-zoom", func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 				ui.Text(locales.BrowserSettingsDefaultZoom).Style(
-					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink),
+					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 				)
 				ui.Text(locales.BrowserSettingsDefaultZoomDesc).Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted),
+					s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted),
 				)
 			})
 			form.SelectMenu(form.SelectMenuSpec{
@@ -275,19 +265,16 @@ func (st *browserSettingsState) buildZoomCard(r ui.Reader[theme.Palette]) {
 }
 
 func (st *browserSettingsState) buildBookmarksCard(r ui.Reader[theme.Palette]) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 	lineSoft := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
 
 	st.buildSettingsCard(r, "browser-set-bookmarks", func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
 			ui.Text(locales.BrowserSettingsBookmarksTitle).Style(
-				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink),
+				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 			)
 			ui.Text(locales.BrowserSettingsBookmarksDesc).Style(
-				s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted),
+				s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted),
 			)
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
@@ -331,7 +318,7 @@ func (st *browserSettingsState) buildBookmarksCard(r ui.Reader[theme.Palette]) {
 			})
 		})
 		ui.Show(func() bool { return st.bookmarkErrSig.Get() != "" }, func() {
-			ui.Text(st.bookmarkErrSig.Get).Style(s.FontSize(theme.FontCaption), s.TextColor(danger))
+			ui.Text(st.bookmarkErrSig.Get).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Danger))
 		})
 
 		bmListMemo := ui.NewMemoFunc(func() []browserBookmark {
@@ -366,8 +353,8 @@ func (st *browserSettingsState) buildBookmarksCard(r ui.Reader[theme.Palette]) {
 					ExtraStyle: []s.Attr{s.Grow(1), s.MinWidth(0)},
 					OnClick:    func() { st.openBookmark(bmURL) },
 					Children: func(_ primitive.InteractiveState) {
-						ui.Icon(icons.Globe).Style(s.Width(13), s.Height(13), s.TextColor(inkMuted), s.NoShrink(true))
-						ui.Text(bmTitle).Style(s.FontSize(theme.FontSmall), s.TextColor(ink), s.SingleLine(true), s.NoShrink(true))
+						ui.Icon(icons.Globe).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+						ui.Text(bmTitle).Style(s.FontSize(theme.FontSmall), s.TextColor(s.Palette.Text), s.SingleLine(true), s.NoShrink(true))
 						ui.Text(bmURL).Style(
 							s.FontSize(theme.FontCaption), s.TextColor(inkFaint),
 							s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
@@ -390,20 +377,17 @@ func (st *browserSettingsState) buildBookmarksCard(r ui.Reader[theme.Palette]) {
 }
 
 func (st *browserSettingsState) buildChromeSyncCard(r ui.Reader[theme.Palette]) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	warn := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })
 	lineSoft := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
 
 	st.buildSettingsCard(r, "browser-set-chrome-sync", func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 				ui.Text(locales.BrowserSettingsChromeSyncTitle).Style(
-					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink),
+					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 				)
 				ui.Text(locales.BrowserSettingsChromeSyncDesc).Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted),
+					s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted),
 				)
 			})
 			ui.DynamicOn(func() bool {
@@ -438,7 +422,7 @@ func (st *browserSettingsState) buildChromeSyncCard(r ui.Reader[theme.Palette]) 
 				s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8),
 			).Children(func() {
 				ui.Text(locales.BrowserSettingsChromeProfileTitle).Style(
-					s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0),
+					s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0),
 				)
 				st.buildProfileSelect()
 				action.IconButton(action.IconSpec{
@@ -480,9 +464,9 @@ func (st *browserSettingsState) buildChromeSyncCard(r ui.Reader[theme.Palette]) 
 			if !sk.enabled {
 				if sk.cleanupFailed {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-						ui.Icon(icons.ShieldAlert).Style(s.Width(14), s.Height(14), s.TextColor(warn), s.NoShrink(true))
+						ui.Icon(icons.ShieldAlert).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.Warning), s.NoShrink(true))
 						ui.Text(locales.BrowserSettingsChromeCleanupFailed).Style(
-							s.FontSize(theme.FontCaption), s.TextColor(warn), s.Grow(1), s.MinWidth(0),
+							s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Warning), s.Grow(1), s.MinWidth(0),
 						)
 						action.Button(action.ButtonSpec{
 							Key:     "browser-retry-cleanup",
@@ -498,9 +482,9 @@ func (st *browserSettingsState) buildChromeSyncCard(r ui.Reader[theme.Palette]) 
 			}
 			if sk.fda {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-					ui.Icon(icons.ShieldAlert).Style(s.Width(14), s.Height(14), s.TextColor(warn), s.NoShrink(true))
+					ui.Icon(icons.ShieldAlert).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.Warning), s.NoShrink(true))
 					ui.Text(locales.BrowserSettingsChromeFdaNeeded).Style(
-						s.FontSize(theme.FontCaption), s.TextColor(warn), s.Grow(1), s.MinWidth(0),
+						s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Warning), s.Grow(1), s.MinWidth(0),
 					)
 					action.Button(action.ButtonSpec{
 						Key:     "browser-fda-guide-btn",
@@ -514,13 +498,13 @@ func (st *browserSettingsState) buildChromeSyncCard(r ui.Reader[theme.Palette]) 
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 				if sk.paused {
 					ui.Text(locales.BrowserSettingsChromePaused).Style(
-						s.FontSize(theme.FontCaption), s.TextColor(warn), s.Grow(1), s.MinWidth(0),
+						s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Warning), s.Grow(1), s.MinWidth(0),
 					)
 				} else {
 					count := sk.count
 					ui.Text(func() string {
 						return locales.BrowserSettingsChromeCount(count)
-					}).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.Grow(1))
+					}).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.Grow(1))
 				}
 				btnLabel := locales.BrowserSettingsChromeSyncNow
 				if sk.paused {

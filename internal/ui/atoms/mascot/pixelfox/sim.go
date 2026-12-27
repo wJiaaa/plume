@@ -345,20 +345,8 @@ func (c *Controller) Step(dt float64) {
 	if dt <= 0 {
 		return
 	}
-	if c.reducedMotion {
-		c.foxX = c.layout.SeatX()
-		c.foxY = c.layout.CompY
-		c.foxH = 0
-		c.parts = c.parts[:0]
-		return
-	}
-	if c.introHold {
-		c.pose = RestPose()
-		c.foxX = c.layout.SeatX()
-		c.foxY = c.GroundY()
-		c.foxH = 0
-		c.parts = c.parts[:0]
-		c.syncGrid()
+	if c.reducedMotion || c.introHold {
+		c.stepStill()
 		return
 	}
 	c.enforceClearance()
@@ -366,7 +354,55 @@ func (c *Controller) Step(dt float64) {
 	c.dip.to(0, dt)
 	c.typing = math.Max(0, c.typing-dt)
 	c.caretT += dt
+	c.stepParts(dt)
+	if c.show == sendStageGone {
+		c.stepSendGone()
+		return
+	}
 
+	st := RestPose()
+	if int(math.Floor(c.clock/0.62))%3 == 2 {
+		st.HY = 1
+	}
+	st.Tail = pickInt(c.clock, 0.17, []int{0, 0, 0, 1, 2, 2, 1, 0, 0, -1, -1, 0, 0, 0})
+	c.twitchEars(&st)
+	c.stepPendingGreet(dt)
+	res, finished := c.stepBehavior(dt, &st)
+	c.blink(&st)
+
+	c.pose = st
+	c.foxH = c.applyHeightBlend(res.h, dt)
+	switch {
+	case res.hasX:
+		c.foxX = res.x
+		c.hasAnchor = false
+	case c.hasAnchor:
+		c.foxX = c.anchorX
+	default:
+		c.foxX = c.layout.SeatX()
+	}
+	if finished && math.Abs(c.foxX-c.layout.SeatX()) > 0.5 {
+		c.startReturnToSeat()
+	}
+	c.foxY = c.GroundY()
+	c.syncGrid()
+}
+
+// stepStill 让狐狸静坐在座位上：减弱动态效果时保留换好的表情，开场交接时锁定为默认坐姿。
+func (c *Controller) stepStill() {
+	c.foxX = c.layout.SeatX()
+	c.foxH = 0
+	c.parts = c.parts[:0]
+	if c.reducedMotion {
+		c.foxY = c.layout.CompY
+		return
+	}
+	c.pose = RestPose()
+	c.foxY = c.GroundY()
+	c.syncGrid()
+}
+
+func (c *Controller) stepParts(dt float64) {
 	kept := c.parts[:0]
 	for i := range c.parts {
 		p := c.parts[i]
@@ -387,172 +423,182 @@ func (c *Controller) Step(dt float64) {
 		}
 	}
 	c.parts = kept
-	if c.show == sendStageGone {
-		c.stepSendGone()
-		return
-	}
+}
 
-	st := RestPose()
+func (c *Controller) twitchEars(st *Pose) {
 	t := c.clock
-	sc := c.sizeScale()
-	still := t - c.mouseAt
-	near := math.Hypot(c.mouseX-c.foxX, c.mouseY-(c.GroundY()-c.HeadCenterY()))
-
-	if int(math.Floor(t/0.62))%3 == 2 {
-		st.HY = 1
-	}
-	st.Tail = pickInt(t, 0.17, []int{0, 0, 0, 1, 2, 2, 1, 0, 0, -1, -1, 0, 0, 0})
-
 	if t > c.earAt {
+		c.earSide = "eR"
 		if c.nextRand() < 0.5 {
 			c.earSide = "eL"
-		} else {
-			c.earSide = "eR"
 		}
 		c.earEnd = t + 0.22
 		c.earAt = t + 2 + c.nextRand()*3
 	}
-	if t < c.earEnd {
-		earPose := "half"
-		if int(math.Floor(t/0.07))%2 != 0 {
-			earPose = "out"
-		}
-		if c.earSide == "eL" {
-			st.EarL = earPose
-		} else {
-			st.EarR = earPose
-		}
+	if t >= c.earEnd {
+		return
 	}
+	pose := "half"
+	if int(math.Floor(t/0.07))%2 != 0 {
+		pose = "out"
+	}
+	if c.earSide == "eL" {
+		st.EarL = pose
+	} else {
+		st.EarR = pose
+	}
+}
 
+func (c *Controller) stepPendingGreet(dt float64) {
+	if c.pendingGreetDelay <= 0 {
+		return
+	}
+	c.pendingGreetDelay -= dt
 	if c.pendingGreetDelay > 0 {
-		c.pendingGreetDelay -= dt
-		if c.pendingGreetDelay <= 0 {
-			c.pendingGreetDelay = 0
-			if c.act == nil && !c.returning && c.typing <= 0 {
-				if !c.Play("greet") {
-					c.Play("nod")
-				}
-			}
-		}
+		return
 	}
+	c.pendingGreetDelay = 0
+	if c.act == nil && !c.returning && c.typing <= 0 && !c.Play("greet") {
+		c.Play("nod")
+	}
+}
 
-	var res actionResult
-	finishedOffSeat := false
-	if c.act != nil {
-		a := c.act
-		a.t += dt
-		def := actionTable[a.name]
-		st.HY = 0
-		res = def.fn(c, a.t, &st, a)
-		if a.t >= def.dur || (a.name == "doze" && a.t > 1.5 && a.t < 5.3 && still < 0.05 && near < 170*sc) {
-			if a.name == "doze" && a.t < 5.3 {
-				a.t = 5.3
-			} else if a.name == introSettleActionName && c.introSettleHold {
-				c.act = nil
-				c.introSettleHold = false
-				c.introHold = true
-				c.parts = c.parts[:0]
-				st = RestPose()
-			} else if c.show != sendStageNone {
-				endX := c.layout.SeatX()
-				if res.hasX {
-					endX = res.x
-				} else if c.hasAnchor {
-					endX = c.anchorX
-				}
-				c.advanceSendShow(endX)
-			} else {
-				c.act = nil
-				c.nextAct = 1.8 + c.nextRand()*3
-				c.hasGlance = false
-				finishedOffSeat = true
-			}
-		}
-	} else if c.returning {
-		res = c.stepReturnToSeat(dt, &st)
-	} else if c.typing > 0 {
+// stepBehavior 决定这一帧在做什么：演动作、走回座位、盯着打字、被摸头，或者闲着看鼠标。
+// 返回动作给出的位移；finished 表示有动作刚演完，可能停在座位以外的地方。
+func (c *Controller) stepBehavior(dt float64, st *Pose) (res actionResult, finished bool) {
+	sc := c.sizeScale()
+	near := math.Hypot(c.mouseX-c.foxX, c.mouseY-(c.GroundY()-c.HeadCenterY()))
+	switch {
+	case c.act != nil:
+		return c.stepAction(dt, st, near < 170*sc)
+	case c.returning:
+		return c.stepReturnToSeat(dt, st), false
+	case c.typing > 0:
 		caretX := c.layout.CompX + 24 + math.Min(c.typingW, math.Max(0, c.layout.CompW-60))
 		gx, gy := c.gazeTo(caretX, c.layout.CompY+34)
-		c.applyLook(&st, gx, gy)
+		c.applyLook(st, gx, gy)
 		st.EarL = "perk"
 		st.FY = 1
-	} else if near < 46*sc {
-		c.pet += dt
-		c.applyLook(&st, 0, 0)
-		if c.pet > 0.3 {
-			st.Eyes = "happy"
-			st.Mouth = 1
-			st.EarL = "half"
-			st.EarR = "half"
-			st.HX = float64(clampInt(jsRound((c.mouseX-c.foxX)/(14.0*sc)), -1, 1))
-			st.HY = float64(pickInt(t, 0.2, []int{0, 1}))
-			st.Tail = pickInt(t, 0.1, []int{0, 1, 2, 1})
-		}
-	} else {
-		c.pet = 0
-		gx, gy := c.gazeTo(c.mouseX, c.mouseY)
-		c.nextGlance -= dt
-		if still < 0.2 {
-			c.hasGlance = false
-		} else if still > 1.4 && c.nextGlance < 0 {
-			if c.hasGlance {
-				c.hasGlance = false
-				c.nextGlance = 1.2 + c.nextRand()*1.8
-			} else {
-				idx := int(math.Floor(c.nextRand() * float64(len(glanceDirections))))
-				if idx >= len(glanceDirections) {
-					idx = len(glanceDirections) - 1
-				}
-				c.glance = glanceDirections[idx]
-				c.hasGlance = true
-				c.nextGlance = 0.6 + c.nextRand()*0.7
-			}
-		}
-		if c.hasGlance {
-			gx, gy = c.glance[0], c.glance[1]
-		}
-		c.applyLook(&st, gx, gy)
-		if near < 150*sc && still < 1.5 {
-			st.EarL = "perk"
-			st.EarR = "perk"
-		}
-		c.nextAct -= dt
-		if c.nextAct < 0 && near > 80*sc {
-			if nextName, ok := c.pickFittingAction(idleActionPool, c.lastAct); ok {
-				c.Play(nextName)
-			} else {
-				c.nextAct = 1.8 + c.nextRand()*3
-			}
-		}
+	case near < 46*sc:
+		c.stepPetting(dt, st)
+	default:
+		c.stepIdle(dt, st, near)
 	}
+	return actionResult{}, false
+}
 
-	if st.Eyes == "open" {
-		if t > c.blinkAt {
-			c.blinkEnd = t + 0.13
-			if c.nextRand() < 0.22 {
-				c.blinkAt = t + 0.3
-			} else {
-				c.blinkAt = t + 1.8 + c.nextRand()*2.4
-			}
-		}
-		if t < c.blinkEnd {
-			st.Eyes = "blink"
-		}
+func (c *Controller) stepAction(dt float64, st *Pose, mouseNear bool) (res actionResult, finished bool) {
+	a := c.act
+	a.t += dt
+	def := actionTable[a.name]
+	st.HY = 0
+	res = def.fn(c, a.t, st, a)
+	dozing := a.name == "doze" && a.t < 5.3
+	woken := dozing && a.t > 1.5 && mouseNear && c.clock-c.mouseAt < 0.05
+	if a.t < def.dur && !woken {
+		return res, false
 	}
+	switch {
+	case dozing:
+		// 打瞌睡被鼠标吵醒时直接跳到醒来那一段。
+		a.t = 5.3
+	case a.name == introSettleActionName && c.introSettleHold:
+		c.act = nil
+		c.introSettleHold = false
+		c.introHold = true
+		c.parts = c.parts[:0]
+		*st = RestPose()
+	case c.show != sendStageNone:
+		endX := c.layout.SeatX()
+		if res.hasX {
+			endX = res.x
+		} else if c.hasAnchor {
+			endX = c.anchorX
+		}
+		c.advanceSendShow(endX)
+	default:
+		c.act = nil
+		c.nextAct = 1.8 + c.nextRand()*3
+		c.hasGlance = false
+		return res, true
+	}
+	return res, false
+}
 
-	c.pose = st
-	c.foxH = c.applyHeightBlend(res.h, dt)
-	if res.hasX {
-		c.foxX = res.x
-		c.hasAnchor = false
-	} else if c.hasAnchor {
-		c.foxX = c.anchorX
+func (c *Controller) stepPetting(dt float64, st *Pose) {
+	c.pet += dt
+	c.applyLook(st, 0, 0)
+	if c.pet <= 0.3 {
+		return
+	}
+	st.Eyes = "happy"
+	st.Mouth = 1
+	st.EarL = "half"
+	st.EarR = "half"
+	st.HX = float64(clampInt(jsRound((c.mouseX-c.foxX)/(14.0*c.sizeScale())), -1, 1))
+	st.HY = float64(pickInt(c.clock, 0.2, []int{0, 1}))
+	st.Tail = pickInt(c.clock, 0.1, []int{0, 1, 2, 1})
+}
+
+func (c *Controller) stepIdle(dt float64, st *Pose, near float64) {
+	c.pet = 0
+	sc, still := c.sizeScale(), c.clock-c.mouseAt
+	gx, gy := c.gazeTo(c.mouseX, c.mouseY)
+	c.stepGlance(dt, still)
+	if c.hasGlance {
+		gx, gy = c.glance[0], c.glance[1]
+	}
+	c.applyLook(st, gx, gy)
+	if near < 150*sc && still < 1.5 {
+		st.EarL = "perk"
+		st.EarR = "perk"
+	}
+	c.nextAct -= dt
+	if c.nextAct >= 0 || near <= 80*sc {
+		return
+	}
+	if nextName, ok := c.pickFittingAction(idleActionPool, c.lastAct); ok {
+		c.Play(nextName)
 	} else {
-		c.foxX = c.layout.SeatX()
+		c.nextAct = 1.8 + c.nextRand()*3
 	}
-	if finishedOffSeat && math.Abs(c.foxX-c.layout.SeatX()) > 0.5 {
-		c.startReturnToSeat()
+}
+
+// stepGlance 在鼠标停下一会儿后让狐狸自己左右张望，鼠标一动就收回目光。
+func (c *Controller) stepGlance(dt, still float64) {
+	c.nextGlance -= dt
+	if still < 0.2 {
+		c.hasGlance = false
+		return
 	}
-	c.foxY = c.GroundY()
-	c.syncGrid()
+	if still <= 1.4 || c.nextGlance >= 0 {
+		return
+	}
+	if c.hasGlance {
+		c.hasGlance = false
+		c.nextGlance = 1.2 + c.nextRand()*1.8
+		return
+	}
+	idx := int(math.Floor(c.nextRand() * float64(len(glanceDirections))))
+	c.glance = glanceDirections[min(idx, len(glanceDirections)-1)]
+	c.hasGlance = true
+	c.nextGlance = 0.6 + c.nextRand()*0.7
+}
+
+func (c *Controller) blink(st *Pose) {
+	if st.Eyes != "open" {
+		return
+	}
+	t := c.clock
+	if t > c.blinkAt {
+		c.blinkEnd = t + 0.13
+		if c.nextRand() < 0.22 {
+			c.blinkAt = t + 0.3
+		} else {
+			c.blinkAt = t + 1.8 + c.nextRand()*2.4
+		}
+	}
+	if t < c.blinkEnd {
+		st.Eyes = "blink"
+	}
 }

@@ -258,12 +258,12 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 	}
 
 	// 2. 模拟该 owned 会话轮次失败 -> publishTurnFinished 提取错误摘要并唤醒归属插件发布顶栏失败通知。
-	h.app.Views[createdSID] = &state.SessionView{
+	attachTestSessionView(&h.app.App, createdSID, &state.SessionView{
 		Id: createdSID,
 		Messages: []*state.ChatMessage{
 			{Failed: "provider 503 unavailable"},
 		},
-	}
+	})
 	h.app.publishTurnFinished(createdSID, "failed")
 
 	var gotErrSummary string
@@ -304,13 +304,13 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 	}
 
 	// 4. 点击 AutoReadOnPage=true 通知：即使携带 SessionID，仍优先跳转对应独立页并在该页自动静音红点。
-	h.app.MainWindow().NotifyOpen = true
+	h.app.MainWindow().SetNotifyOpen(true)
 	items[0].OnClick()
 	drainHarnessUpdates(h)
 	if h.app.MainWindow().ActivePluginRailPage != "ext:plume.bots:bots" {
 		t.Fatalf("AutoReadOnPage 通知应优先跳转到对应独立页，got=%q", h.app.MainWindow().ActivePluginRailPage)
 	}
-	if h.app.MainWindow().NotifyOpen {
+	if h.app.MainWindow().IsNotifyOpen() {
 		t.Fatal("点击通知后应关闭通知浮层")
 	}
 	itemsOnPage := h.app.actions.NotificationItems(locales.In("zh-Hans"))
@@ -319,7 +319,7 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 	}
 
 	// 5. 点击通用插件失败通知（AutoReadOnPage=false）：打开目标会话并派发 notification.clicked 供插件清除通知。
-	h.app.MainWindow().NotifyOpen = true
+	h.app.MainWindow().SetNotifyOpen(true)
 	items[1].OnClick()
 	drainHarnessUpdates(h)
 	if h.app.ActiveSessionID() != createdSID {

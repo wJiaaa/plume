@@ -30,6 +30,7 @@ type Host struct {
 	SaveReduceMotion func(string)
 	EffectiveReduced func() bool
 	ReadSkinView     func() appearance.View
+	WatchSkinRev     func() uint64 // 可选响应式皮肤/插件修订号读取器，外部换肤或插件更新时驱动本页热刷新
 	SetDraft         func(prefs.MotionDraftSnap)
 	PushToast        func(ui.Toast)
 }
@@ -98,18 +99,31 @@ func (st *State) readReduceMode() string {
 	return "system"
 }
 
+func (st *State) ensureOverlaySignals() {
+	if st == nil {
+		return
+	}
+	if st.previewMenuOpenSig == nil {
+		st.previewMenuOpenSig = ui.NewSignal(false)
+	}
+	if st.previewConfirmOpenSig == nil {
+		st.previewConfirmOpenSig = ui.NewSignal(false)
+	}
+}
+
 func (st *State) mount(host Host) uint64 {
 	st.host = host
-	pref := st.readPref()
+	st.ensureOverlaySignals()
+	pref := ui.Untrack(st.readPref)
 	snap := pref.Snapshot()
-	red := st.readEffectiveReduced()
+	red := ui.Untrack(st.readEffectiveReduced)
 	prof, meta := prefs.ResolveMotionSnapshot(snap, st.readSkinView(), red)
 
 	if st.prefSig == nil {
 		st.prefSig = ui.NewSignal(snap)
 		st.paramsSig = ui.NewSignal(meta.Params)
 		st.previewProfSig = ui.NewSignal(prof)
-		st.reduceModeSig = ui.NewSignal(st.readReduceMode())
+		st.reduceModeSig = ui.NewSignal(ui.Untrack(st.readReduceMode))
 		st.reducedSig = ui.NewSignal(red)
 		st.skinRevSig = ui.NewSignal(uint64(0))
 		st.resetGenSig = ui.NewSignal(uint64(0))
@@ -118,14 +132,71 @@ func (st *State) mount(host Host) uint64 {
 		st.previewItemSig = ui.NewSignal(previewAppearance)
 		st.previewTabSig = ui.NewSignal("overview")
 		st.previewToggleSig = ui.NewSignal(true)
-		st.previewMenuOpenSig = ui.NewSignal(false)
-		st.previewConfirmOpenSig = ui.NewSignal(false)
 		st.previewPinnedSig = ui.NewSignal(false)
 
 		st.lastSavedSnap = snap
 		st.hasSavedSnap = true
 		st.pendingSave = false
 	}
+
+	// 直接响应式订阅 Host 偏好、减少动态与皮肤修订号，外部重置/换肤热刷新且拖动草稿期不覆盖调参。
+	type motionHostSyncKey struct {
+		snap    prefs.MotionSnapshot
+		mode    string
+		reduced bool
+		skinRev uint64
+		reset   uint64
+	}
+	firstHostSync := true
+	ui.Watch(func() motionHostSyncKey {
+		var skinRev uint64
+		if st.host.WatchSkinRev != nil {
+			skinRev = st.host.WatchSkinRev()
+		}
+		return motionHostSyncKey{
+			snap:    st.readPref().Snapshot(),
+			mode:    st.readReduceMode(),
+			reduced: st.readEffectiveReduced(),
+			skinRev: skinRev,
+			reset:   st.resetGenSig.Get(),
+		}
+	}, func(next, prev motionHostSyncKey) {
+		if firstHostSync {
+			firstHostSync = false
+			return
+		}
+		if st.prefSig == nil {
+			return
+		}
+		if st.reduceModeSig != nil && st.reduceModeSig.Peek() != next.mode {
+			st.reduceModeSig.Set(next.mode)
+		}
+		if st.reducedSig != nil && st.reducedSig.Peek() != next.reduced {
+			st.reducedSig.Set(next.reduced)
+		}
+		if next.skinRev != prev.skinRev && st.skinRevSig != nil {
+			st.skinRevSig.Set(st.skinRevSig.Peek() + 1)
+		}
+		if st.pendingSave {
+			// 拖动草稿期仅刷新减少动态效果对预览 Profile 的约束，不覆盖进行中的调参。
+			if nextProf := motion.Resolve(st.paramsSig.Peek(), next.reduced); st.previewProfSig.Peek() != nextProf {
+				st.previewProfSig.Set(nextProf)
+			}
+			return
+		}
+		st.lastSavedSnap = next.snap
+		st.hasSavedSnap = true
+		nextProf, nextMeta := prefs.ResolveMotionSnapshot(next.snap, st.readSkinView(), next.reduced)
+		if st.prefSig.Peek() != next.snap {
+			st.prefSig.Set(next.snap)
+		}
+		if st.paramsSig.Peek() != nextMeta.Params {
+			st.paramsSig.Set(nextMeta.Params)
+		}
+		if st.previewProfSig.Peek() != nextProf {
+			st.previewProfSig.Set(nextProf)
+		}
+	})
 
 	st.activeViews++
 	st.mountGen++
@@ -147,55 +218,13 @@ func (st *State) mount(host Host) uint64 {
 			st.previewItemSig = nil
 			st.previewTabSig = nil
 			st.previewToggleSig = nil
-			st.previewMenuOpenSig = nil
-			st.previewConfirmOpenSig = nil
+			// 因为外层模态聚合会在页面卸载重挂间持续订阅预览浮层信号，这里仅由 Deactivate 置 false，不置 nil 防脱钩。
 			st.previewPinnedSig = nil
 		} else if st.mountGen == gen {
 			st.Deactivate()
 		}
 	})
 	return gen
-}
-
-// SyncHost 在外部偏好、系统减少动态或皮肤插件变更时同步最新状态（拖动草稿期不覆盖用户进行中的调参）。
-func (st *State) SyncHost(host Host) {
-	if st == nil {
-		return
-	}
-	st.host = host
-	if st.prefSig == nil {
-		return
-	}
-	red := st.readEffectiveReduced()
-	mode := st.readReduceMode()
-	if st.reduceModeSig != nil && st.reduceModeSig.Peek() != mode {
-		st.reduceModeSig.Set(mode)
-	}
-	if st.reducedSig != nil && st.reducedSig.Peek() != red {
-		st.reducedSig.Set(red)
-	}
-	if st.skinRevSig != nil {
-		st.skinRevSig.Set(st.skinRevSig.Peek() + 1)
-	}
-	if st.pendingSave {
-		// 拖动草稿期仅刷新减少动态效果对预览 Profile 的约束。
-		st.previewProfSig.Set(motion.Resolve(st.paramsSig.Peek(), red))
-		return
-	}
-	pref := st.readPref()
-	snap := pref.Snapshot()
-	st.lastSavedSnap = snap
-	st.hasSavedSnap = true
-	prof, meta := prefs.ResolveMotionSnapshot(snap, st.readSkinView(), red)
-	if st.prefSig.Peek() != snap {
-		st.prefSig.Set(snap)
-	}
-	if st.paramsSig.Peek() != meta.Params {
-		st.paramsSig.Set(meta.Params)
-	}
-	if st.previewProfSig.Peek() != prof {
-		st.previewProfSig.Set(prof)
-	}
 }
 
 // FlushPendingSave 在离页、关窗或切换方案前立即收束未落盘的拖动草稿，确保不丢最后一次修改。
@@ -233,13 +262,14 @@ func (st *State) Deactivate() {
 	st.mountGen++
 }
 
-// HasInternalOverlay 报告微型工作台当前是否打开了内部局部菜单或确认卡（供外层设置窗 Esc 让位判定）。
+// HasInternalOverlay 响应式报告微型工作台当前是否打开了内部局部菜单或确认卡（供外层设置窗 Esc 与模态聚合判定）。
 func (st *State) HasInternalOverlay() bool {
 	if st == nil {
 		return false
 	}
-	menuOpen := st.previewMenuOpenSig != nil && st.previewMenuOpenSig.Peek()
-	confirmOpen := st.previewConfirmOpenSig != nil && st.previewConfirmOpenSig.Peek()
+	st.ensureOverlaySignals()
+	menuOpen := st.previewMenuOpenSig.Get()
+	confirmOpen := st.previewConfirmOpenSig.Get()
 	return menuOpen || confirmOpen
 }
 
@@ -361,7 +391,7 @@ func (st *State) PreviewParam(mutate func(*motion.Parameters)) {
 	st.pendingPref = cur
 	st.prefSig.Set(cur.Snapshot())
 	st.paramsSig.Set(nextParams)
-	st.previewProfSig.Set(motion.Resolve(nextParams, st.readEffectiveReduced()))
+	st.previewProfSig.Set(motion.Resolve(nextParams, ui.Untrack(st.readEffectiveReduced)))
 	st.setHostDraft(nextParams)
 }
 
@@ -392,7 +422,7 @@ func (st *State) SetReduceMotion(mode string) {
 	if st.host.SaveReduceMotion != nil {
 		st.host.SaveReduceMotion(mode)
 	}
-	red := st.readEffectiveReduced()
+	red := ui.Untrack(st.readEffectiveReduced)
 	if st.reduceModeSig != nil {
 		st.reduceModeSig.Set(mode)
 	}
@@ -404,7 +434,7 @@ func (st *State) SetReduceMotion(mode string) {
 }
 
 // ResetAll 恢复默认「清透」方案并清除自定义覆盖与插件关联（保留独立辅助功能 ReduceMotion）。
-func (st *State) ResetAll(m locales.Messages) {
+func (st *State) ResetAll() {
 	if st == nil || st.prefSig == nil {
 		return
 	}
@@ -419,7 +449,7 @@ func (st *State) ResetAll(m locales.Messages) {
 	snap := def.Snapshot()
 	st.lastSavedSnap = snap
 	st.hasSavedSnap = true
-	prof, meta := prefs.ResolveMotionSnapshot(snap, st.readSkinView(), st.readEffectiveReduced())
+	prof, meta := prefs.ResolveMotionSnapshot(snap, st.readSkinView(), ui.Untrack(st.readEffectiveReduced))
 	st.prefSig.Set(snap)
 	st.paramsSig.Set(meta.Params)
 	st.previewProfSig.Set(prof)
@@ -428,7 +458,7 @@ func (st *State) ResetAll(m locales.Messages) {
 	}
 	st.triggerDemoSwitch()
 	if st.host.PushToast != nil {
-		st.host.PushToast(ui.Toast{Title: m.SettingsMotionResetToast(), Type: "info"})
+		st.host.PushToast(ui.Toast{Title: locales.SettingsMotionResetToast(), Type: "info"})
 	}
 }
 
@@ -441,7 +471,7 @@ func (st *State) commitPreference(pref prefs.InteractionMotionPref, demo bool) {
 	st.lastSavedSnap = snap
 	st.hasSavedSnap = true
 
-	prof, meta := prefs.ResolveMotionSnapshot(snap, st.readSkinView(), st.readEffectiveReduced())
+	prof, meta := prefs.ResolveMotionSnapshot(snap, st.readSkinView(), ui.Untrack(st.readEffectiveReduced))
 	st.prefSig.Set(snap)
 	st.paramsSig.Set(meta.Params)
 	st.previewProfSig.Set(prof)
@@ -455,7 +485,7 @@ func (st *State) commitPreference(pref prefs.InteractionMotionPref, demo bool) {
 
 // triggerDemoSwitch 在微型工作台没有弹出模拟浮层时做一次柔和的页面切换示范，帮助用户直觉感受方案变化。
 func (st *State) triggerDemoSwitch() {
-	if st.previewItemSig == nil || st.HasInternalOverlay() {
+	if st.previewItemSig == nil || ui.Untrack(st.HasInternalOverlay) {
 		return
 	}
 	switch st.previewItemSig.Peek() {
@@ -471,15 +501,15 @@ func (st *State) triggerDemoSwitch() {
 }
 
 // PresetDisplayName 返回指定内置方案的本地化名称。
-func PresetDisplayName(m locales.Messages, id motion.PresetID) string {
+func PresetDisplayName(id motion.PresetID) string {
 	switch id {
 	case motion.PresetBreathe:
-		return m.SettingsMotionPresetBreathe()
+		return locales.SettingsMotionPresetBreathe()
 	case motion.PresetFocus:
-		return m.SettingsMotionPresetFocus()
+		return locales.SettingsMotionPresetFocus()
 	case motion.PresetInstant:
-		return m.SettingsMotionPresetInstant()
+		return locales.SettingsMotionPresetInstant()
 	default:
-		return m.SettingsMotionPresetClear()
+		return locales.SettingsMotionPresetClear()
 	}
 }

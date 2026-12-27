@@ -12,7 +12,6 @@ import (
 	"plume/internal/app/shell/appearancehost"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	corewf "plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
@@ -47,9 +46,8 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 		{
 			name: "设置通用页",
 			open: func(t *testing.T, h *harness, _ string) {
-				h.app.Settings.SettingsOpen = true
-				h.app.Settings.SettingsSection = state.SecGeneral
-				h.app.Signals.Notify()
+				h.app.OpenSettings(state.SecGeneral)
+				h.notifyAll()
 				h.settle()
 			},
 		},
@@ -60,7 +58,7 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 					SessionID: sessionID, Title: "locale probe", HasWorktree: true,
 					WorktreeBranch: "feat/x", WorktreeUncommitted: []string{"a.go"},
 				}
-				h.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+				h.app.SidebarSignals().BumpMenus()
 				h.settle()
 			},
 			wants: []string{en.SessionDeleteTitle()},
@@ -68,7 +66,8 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 		{
 			name: "当前会话审批卡",
 			open: func(t *testing.T, h *harness, sessionID string) {
-				h.app.CurrentID = sessionID
+				h.app.CommitActiveSession(sessionID)
+				h.app.SyncStageNav()
 				h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
 					AllowFeedback: true,
 					Req: agent.ApprovalRequest{
@@ -78,7 +77,7 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 					RespCh:    make(chan agent.ApprovalDecision, 1),
 					ExpiresAt: h.now().Add(3 * time.Minute),
 				}}
-				h.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+				h.app.BumpApprovals()
 				h.settle()
 				// 同步展开分体下拉，一并校验“以后不再问”在语言切换时不关闭且原地翻成英文。
 				clickOrFatal(t, h, locales.In("zh-Hans").ApprovalMoreOptionsAria())
@@ -94,7 +93,8 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 		{
 			name: "他话待审横幅",
 			open: func(t *testing.T, h *harness, sessionID string) {
-				h.app.CurrentID = sessionID
+				h.app.CommitActiveSession(sessionID)
+				h.app.SyncStageNav()
 				h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
 					Req: agent.ApprovalRequest{
 						ID: "ap-locale-other", SessionID: "s-other", ToolName: "bash",
@@ -102,7 +102,7 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 					},
 					RespCh: make(chan agent.ApprovalDecision, 1),
 				}}
-				h.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+				h.app.BumpApprovals()
 				h.settle()
 			},
 			wants: []string{en.ApprovalJumpButton()},
@@ -111,8 +111,9 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 			name: "压缩与模型切换分隔行",
 			open: func(t *testing.T, h *harness, sessionID string) {
 				now := h.now()
-				h.app.CurrentID = sessionID
-				h.app.Views[sessionID] = &state.SessionView{
+				h.app.CommitActiveSession(sessionID)
+				h.app.SyncStageNav()
+				attachTestSessionView(&h.app.App, sessionID, &state.SessionView{
 					Messages: []*state.ChatMessage{
 						{Id: 1, Seq: 0, Mine: true, Text: "q1", Done: true, CreatedAt: now},
 						{Id: 2, Seq: 1, Mine: false, ModelID: "m1", Text: "a1", Done: true, CreatedAt: now, FinishedAt: now},
@@ -121,8 +122,7 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 					CompactionRuns: []session.CompactionRun{
 						{ID: "cmp-locale", Status: "done", Via: "fork", BeforeMsgs: 12, AfterMsgs: 4, AfterSeq: 1},
 					},
-				}
-				h.app.Signals.Notify(kit.DomainChat)
+				})
 				h.settle()
 			},
 			wants: []string{en.CompactDoneSummary(12, 4), en.ModelSwitchDivider("m1", "m2")},
@@ -131,13 +131,14 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 			name: "统一计划草案卡与右侧总览",
 			open: func(t *testing.T, h *harness, sessionID string) {
 				now := h.now()
-				h.app.CurrentID = sessionID
-				h.app.Views[sessionID] = &state.SessionView{
+				h.app.CommitActiveSession(sessionID)
+				h.app.SyncStageNav()
+				attachTestSessionView(&h.app.App, sessionID, &state.SessionView{
 					Id: sessionID,
 					Messages: []*state.ChatMessage{
 						{Id: 1, Seq: 0, Mine: true, Text: "make a plan", Done: true, CreatedAt: now},
 					},
-				}
+				})
 				h.app.AgentRuntime.Workflow.EnsureInit()
 				h.app.AgentRuntime.Workflow.Plans.LoadDraft(sessionID, "req-locale-plan", &corewf.UnifiedPlan{
 					PlanID:    "plan-locale",
@@ -159,7 +160,9 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 				})
 				h.app.AgentRuntime.Workflow.Plans.OpenOverviewView(sessionID)
 				turnhost.OpenPlanPanel(&h.app.App, h.app.panelCtrl, &h.app.panels.plan, sessionID, "req-locale-plan", "Locale Switch Plan", "", "")
-				h.app.Signals.Notify(kit.DomainChat, kit.DomainPanel, kit.DomainOverlays)
+				h.app.PanelSignals().BumpFrame()
+				h.app.PanelSignals().BumpPlan()
+				h.app.SessionSignal(sessionID).BumpMessages()
 				h.settle()
 			},
 			wants: []string{
@@ -179,9 +182,11 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 			name: "关联会话投递行与代管横幅",
 			open: func(t *testing.T, h *harness, sessionID string) {
 				now := h.now()
-				h.app.CurrentID = sessionID
-				h.app.AgentRuntime.Steward = state.StewardBannerState{Active: true, DisplayName: "Keeper"}
-				h.app.Views[sessionID] = &state.SessionView{
+				h.app.CommitActiveSession(sessionID)
+				h.app.SyncStageNav()
+				h.app.SetStewardBanner(state.StewardBannerState{Active: true, DisplayName: "Keeper"})
+				h.app.BumpChatBanner()
+				attachTestSessionView(&h.app.App, sessionID, &state.SessionView{
 					Id: sessionID,
 					Messages: []*state.ChatMessage{
 						{Id: 1, Seq: 0, Mine: true, Text: "start", Done: true, CreatedAt: now},
@@ -194,8 +199,7 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 							Delivery: &session.RecordDeliveryMeta{Kind: "report", SourceSession: "s-child", Summary: "Audit done", Status: "incomplete"},
 						},
 					},
-				}
-				h.app.Signals.Notify(kit.DomainChat, kit.DomainPlugins)
+				})
 				h.settle()
 			},
 			wants: []string{
@@ -214,8 +218,9 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 			h.tester.SetLocale("zh-Hans")
 			t.Cleanup(func() { h.tester.SetLocale("") })
 			sum := session.Summary{ID: "s-locale", Title: "locale probe", UpdatedAt: time.Now().UnixMilli()}
-			h.app.Sessions = []session.Summary{sum}
-			h.app.Signals.Notify()
+			h.app.ReplaceSessionList([]session.Summary{sum})
+			notifyTestChatSignals(&h.app.App)
+			h.notifyAll()
 			h.settle()
 
 			tc.open(t, h, sum.ID)
@@ -278,9 +283,8 @@ func seedZeroRebuildLongSession(t testing.TB, h *harness) string {
 func TestRootZeroRebuildPreservesFocusMenuAndScrollAcrossThemeAndLocale(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.Theme = string(mygo.ThemeLight)
-	h.app.Prefs.ReduceMotion = "off"
-	h.app.Signals.Notify(kit.DomainTheme, kit.DomainSettings)
+	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.Resize(1280, 780)
 	h.settle()
 
@@ -314,8 +318,7 @@ func TestRootZeroRebuildPreservesFocusMenuAndScrollAcrossThemeAndLocale(t *testi
 	if !h.app.Composer.InputHandle.Focused() {
 		t.Fatal("前置条件失败：主输入框未能获得焦点")
 	}
-	h.app.ActivePaneScope().PermOpen = true
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.ActivePaneScope().SetPermOpen(true)
 	h.settle()
 
 	initListEl := vp.ListEl
@@ -379,9 +382,8 @@ func TestRootZeroRebuildPreservesFocusMenuAndScrollAcrossThemeAndLocale(t *testi
 func runThemeTransition190msZeroRebuild(tb testing.TB) frameLatencyStats {
 	tb.Helper()
 	h := newPerfHarness(tb, 1280, 780)
-	h.app.Prefs.Theme = string(mygo.ThemeLight)
-	h.app.Prefs.ReduceMotion = "off"
-	h.app.Signals.Notify(kit.DomainTheme, kit.DomainSettings)
+	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
+	h.app.Prefs.SetReduceMotion("off")
 	h.settle()
 
 	now := time.Now().UnixMilli()

@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -287,12 +286,12 @@ func (d *pickerDragController) commitDrop(sn pickerDragSnap) {
 	case navZoneTop:
 		// 因为跨区迁出若直接触发 prefs 从 nil 固化，可能丢失经 DefaultNavSlot 自动落位的插件，
 		// 所以先用当前完整可见列表固化源分区，再执行目标分区按位插入与全局互斥。
-		if sn.FromZone == navZoneList && a.app.Prefs.SidebarShortcuts == nil {
+		if sn.FromZone == navZoneList && a.app.Prefs.SidebarShortcuts() == nil {
 			a.app.Prefs.SetSidebarShortcuts(d.listIDs)
 		}
 		changed = a.app.Prefs.PlaceSidebarTopNavAt(d.topIDs, sn.ItemID, sn.InsertIdx)
 	case navZoneList:
-		if sn.FromZone == navZoneTop && a.app.Prefs.SidebarTopNav == nil {
+		if sn.FromZone == navZoneTop && a.app.Prefs.SidebarTopNav() == nil {
 			a.app.Prefs.SetSidebarTopNav(d.topIDs)
 		}
 		changed = a.app.Prefs.PlaceSidebarShortcutAt(d.listIDs, sn.ItemID, sn.InsertIdx)
@@ -304,7 +303,7 @@ func (d *pickerDragController) commitDrop(sn pickerDragSnap) {
 	}
 	if changed {
 		a.app.SavePreferences()
-		a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+		a.app.SidebarSignals().BumpShortcuts()
 	}
 }
 
@@ -353,7 +352,7 @@ func (d *pickerDragController) buildGhostOverlay(r ui.Reader[theme.Palette]) {
 				}),
 			// 因为 Overlay 幽灵浮卡在拖拽帧频更新，使用 HitTest 返回 false 彻底透传输入且避免 IgnoreInput 同步触发 rehover。
 			).HitTest(func(_, _ float32, _ ui.Rect) bool { return false })
-			kit.ApplyPopoverShadow(pill)
+			pill.Style(theme.LivePopoverShadow())
 			pill.Children(func() {
 				sn := d.active.Peek()
 				ui.Icon(icons.GripVertical).Style(
@@ -363,12 +362,12 @@ func (d *pickerDragController) buildGhostOverlay(r ui.Reader[theme.Palette]) {
 				if sn.Icon != nil {
 					ui.Icon(sn.Icon).Style(
 						s.Width(14), s.Height(14), s.NoShrink(true),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+						s.TextColor(s.Palette.Text),
 					)
 				}
 				ui.Text(func() string { return d.active.Get().Title }).Style(
 					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 				)
 			})
 		})

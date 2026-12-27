@@ -510,19 +510,10 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-func currentUIContext() (c *ui.Context) {
-	defer func() {
-		if recover() != nil {
-			c = nil
-		}
-	}()
-	return ui.Current()
-}
-
-// currentWallTime 用于校验后端 Unix 毫秒时间戳（如提案 7 天 TTL）；
+// wallTimeFor 用于校验后端 Unix 毫秒时间戳（如提案 7 天 TTL）；
 // 当无头测试虚拟时钟处于零纪元（早于 2020 年）时回退真实挂钟，避免误判永不过期。
-func currentWallTime() time.Time {
-	if c := currentUIContext(); c != nil {
+func wallTimeFor(c *ui.Context) time.Time {
+	if c != nil {
 		if now := c.Now(); now.Year() >= 2020 {
 			return now
 		}

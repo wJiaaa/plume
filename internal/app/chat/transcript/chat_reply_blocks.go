@@ -19,6 +19,7 @@ import (
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/nativeui"
@@ -67,7 +68,7 @@ func (a *view) buildReplySegmentWithHandoffFor(
 	mountedAtInit bool,
 ) {
 	col := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msg-%d", m.Id))).Style(s.Width(s.Fill))
-	cwd, hideFollowup := a.paneCWD(cp, view), a.shouldHideFollowupFor(view, cp, m)
+	cwd, hideFollowup := a.paneCWD(cp, view), ui.Untrack(func() bool { return a.shouldHideFollowupFor(view, cp, m) })
 	if m.Done && m.Pace == nil {
 		m.RevealedPrefix = max(m.RevealedPrefix, len(m.Text))
 		c := ui.Current()
@@ -78,7 +79,7 @@ func (a *view) buildReplySegmentWithHandoffFor(
 		if m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes && !containsUIFence(m.Text) {
 			if vp := a.app.TranscriptViewportFor(cp, view); vp == nil || transcriptAtEnd(vp) {
 				m.ReplyRevealedOnce = true
-				c.Post(func() { a.app.Signals.Notify(kit.DomainChat) })
+				c.Post(func() { a.app.ViewSignal("", view).BumpMessages() })
 			}
 		}
 		suppressed := cp != nil && cp.Child.FilterReplyText != nil && strings.TrimSpace(cp.Child.FilterReplyText(m.Id, isLastAssistantMsg(view, m.Id), m.Text)) == ""
@@ -131,9 +132,10 @@ func (a *view) buildReplySegmentWithHandoffFor(
 		if done && cp != nil && cp.Child.FilterReplyText != nil && strings.TrimSpace(cp.Child.FilterReplyText(m.Id, isLastAssistantMsg(view, m.Id), raw)) == "" {
 			return "", true, false, true, time.Time{}
 		}
-		cfg := a.app.Prefs.ResolvedStreamText()
-		// 活流式消息若在首帧挂载前就已进入工具调用或快收尾，先建 StreamPace 避免被当成静态历史短路跳过动画。
-		if m.Pace == nil && !m.Done && raw != "" && !ui.Untrack(isReduced) {
+		cfg := ui.Untrack(a.app.Prefs.ResolvedStreamText)
+		// 因为首帧挂载前就已进入工具调用或快收尾的活流式消息尚未播过前缀，所以仅在未显影且未落定时先建 StreamPace 避免跳过动画；
+		// 一旦已放出过可见前缀或已落定（如首段播完后又追加并发工具或开启 FastTail），禁止重建空 StreamPace 导致正文清空重播。
+		if m.Pace == nil && !m.Done && raw != "" && m.RevealedPrefix == 0 && !m.RevealGate.Settled && !ui.Untrack(isReduced) {
 			m.Pace = &anim.StreamPace{}
 		}
 		if m.RevealGate.FastTail && m.Pace != nil {
@@ -173,24 +175,27 @@ func (a *view) buildReplySegmentWithHandoffFor(
 	advancePace = func(now time.Time) {
 		stopWake()
 		txt, done, live, sup, wake := evalPace(now)
-		kit.SetSignalIfChanged(suppressedSig, sup)
+		suppressedSig.Set(sup)
 		if sup {
-			kit.SetSignalIfChanged(renderedSig, "")
+			renderedSig.Set("")
 		} else {
 			m.RevealedPrefix = max(m.RevealedPrefix, len(txt))
-			kit.SetSignalIfChanged(renderedSig, txt)
+			renderedSig.Set(txt)
 		}
-		kit.SetSignalIfChanged(streamDoneSig, done)
-		kit.SetSignalIfChanged(liveGrowthSig, live)
+		streamDoneSig.Set(done)
+		liveGrowthSig.Set(live)
 		scheduleWake(now, wake)
 	}
 	scheduleWake(c.Now(), initWake)
 	ui.Watch(func() uint64 {
-		a.watchDomains(kit.DomainChat, kit.DomainSettings)
+		_ = a.app.ViewSignal("", view).WatchMessages()
+		cfg := a.app.Prefs.ResolvedStreamText()
 		flags := kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(0, m.Done), m.RevealGate.FastTail), isReduced())
 		h := kit.FnvMixUint64(kit.FnvMixUint64(flags, uint64(len(m.Text))), uint64(len(m.ToolCalls)))
+		h = kit.FnvMixUint64(kit.FnvMixString(kit.FnvMixString(h, string(cfg.Effect)), string(cfg.ActiveUnit())), uint64(cfg.ActiveSpeed()))
+		h = kit.FnvMixUint64(h, a.app.PluginsSignals().WatchRules())
 		if cp != nil && cp.Child.FilterReplyText != nil {
-			h = kit.FnvMixUint64(h, a.app.Signals.Watch(kit.DomainPlugins))
+			h = kit.FnvMixUint64(h, a.app.PluginsSignals().WatchUIMount()+a.app.PluginsSignals().WatchCatalog())
 		}
 		if ss == nil {
 			return h
@@ -269,7 +274,7 @@ func (a *view) buildReplySegmentWithHandoffFor(
 					c.Post(func() {
 						if !m.ReplyRevealedOnce && !containsUIFence(m.Text) && ui.Untrack(readPromote).atEnd && (readFollow == nil || ui.Untrack(readFollow)) {
 							m.ReplyRevealedOnce = true
-							a.app.Signals.Notify(kit.DomainChat)
+							a.app.ViewSignal("", view).BumpMessages()
 						}
 					})
 				}
@@ -297,17 +302,17 @@ func (a *view) buildThinkingBlockFor(view *state.SessionView, cp *pane.ChatPane,
 func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, readLive func() bool) {
 	c, pal, cwd := ui.Current(), theme.Reader(), a.paneCWD(cp, view)
 	readRed := a.reducedReader(pal)
-	readMsgs := localeMsgsReader(c)
+	readMsgs := localeMsgsReader()
 	stateKey, ss := fmt.Sprintf("think-%d", m.Id), m.EnsureStream()
 	liveMemo := ui.NewMemo(func() bool { return readLive != nil && readLive() })
 	openSig, nowSig := ui.NewSignal(view.IsGroupOpen(stateKey) || m.ThinkingOpen), ui.NewSignal(c.Now())
 	timerActiveMemo := ui.NewMemo(func() bool {
-		a.watchDomains(kit.DomainChat)
+		_, _, _ = a.app.ViewSignal("", view).WatchMessages(), ss.HasThinking.Get(), ss.Done.Get()
 		return liveMemo.Get() && !m.Done && !m.ThinkingStartedAt.IsZero()
 	})
 	cards.WatchIntervalTicker(c, 250*time.Millisecond, timerActiveMemo.Get, func() bool { return liveMemo.Peek() && !m.Done && !m.ThinkingStartedAt.IsZero() }, nowSig.Set)
 	summaryMemo := ui.NewMemo(func() [2]string {
-		a.watchDomains(kit.DomainChat)
+		_, _, _ = a.app.ViewSignal("", view).WatchMessages(), ss.HasThinking.Get(), ss.Done.Get()
 		msgs := readMsgs()
 		if !liveMemo.Get() {
 			return [2]string{thoughtDurationLabelFor(msgs, m.ThinkingDurationMs), ""}
@@ -347,7 +352,7 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 			s.Gap(4),
 			s.Align(s.Center),
 		).OnHover(headHovered.Set).Children(func() {
-			modelID, modelName := a.app.ResolveMessageModel(cp, view, m)
+			modelID, modelName := a.resolveMessageModelUntracked(cp, view, m)
 			kit.DrawModelBrandMark(paneScopedKey(cp, "think-brand-"+stateKey), modelID, modelName, 20, liveMemo, headHovered, ui.Untrack(readRed))
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
 				Key:        paneScopedKey(cp, "think-hdr-"+stateKey),
@@ -405,12 +410,12 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 				},
 			})
 		})
-		bodyShown = anim.PlumeCollapseDynamic(paneScopedKey(cp, "think-body-"+stateKey), openSig, readRed, func() {
+		bodyShown = display.CollapseDynamic(paneScopedKey(cp, "think-body-"+stateKey), openSig, readRed, func() {
 			bodyBoxEl = ui.Box().Style(
 				s.Width(s.Fill),
 				s.Margin(4, 0, 2, 0),
 				s.BorderWidth(0, 0, 0, 1.5),
-				s.BorderColor(palLine(pal)),
+				s.BorderColor(s.Palette.Border),
 				s.Padding(2, 0, 2, 12),
 			)
 			bodyBoxEl.Children(func() {
@@ -419,7 +424,7 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 						shown   string
 						omitted int
 					} {
-						a.watchDomains(kit.DomainChat)
+						_, _ = a.app.ViewSignal("", view).WatchMessages(), ss.Done.Get()
 						raw := m.Thinking
 						totalRunes := -1
 						if ss != nil {
@@ -441,7 +446,7 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 							ui.Text(func() string { return readMsgs().ChatThinkingOmitted(tailMemo.Get().omitted) }).Style(s.FontSize(12), s.Italic(true), s.TextColor(palFaint(pal)))
 						})
 						ui.Text(func() string { return tailMemo.Get().shown }).Style(
-							s.FontSize(max(float32(12), a.app.Prefs.FontSizeValue()-1)),
+							s.FontSize(func() float32 { return max(float32(12), a.app.Prefs.FontSizeValue()-1) }),
 							s.LineHeight(1.5),
 							s.TextColor(palFaint(pal)),
 						).Selectable()
@@ -585,6 +590,7 @@ func runeByteOffset(s string, targetRune int) int {
 func (a *view) buildRetryRowFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage) {
 	cards.BuildRetryRowForLive(
 		a.app,
+		view,
 		func(k string) string { return paneScopedKey(cp, k) },
 		ui.Untrack(a.reducedReader(theme.Reader())),
 		m,
@@ -618,28 +624,4 @@ func containsUIFence(text string) bool {
 		}
 	}
 	return false
-}
-
-// specialToolGroupSig 计算含插件工具卡/AnsweredBy 成员组的无分配结构签名，
-// 排除易变的容器宽度，避免后台广播或拖拽缩放导致插件卡片卸载重建。
-func (a *view) specialToolGroupSig(cp *pane.ChatPane, sid string, view *state.SessionView, members []state.ToolGroupMember, tailLive bool) uint64 {
-	h := kit.FnvMixBool(kit.FnvMixUint64(14695981039346656037, uint64(len(members))), tailLive)
-	for _, mb := range members {
-		if mb.ThinkingMsg != nil {
-			h = kit.FnvMixBool(kit.FnvMixUint64(h, uint64(mb.ThinkingMsg.Id)<<32|uint64(len(mb.ThinkingMsg.Thinking))), mb.ThinkingLive)
-		}
-		tc := mb.Call
-		if tc == nil {
-			continue
-		}
-		for _, sv := range [5]string{tc.Id, tc.Name, tc.Status, tc.Summary, tc.AnsweredBy} {
-			h = kit.FnvMixString(h, sv)
-		}
-		hasPluginCard := a.matchToolCard(a.buildToolCardReqFor(cp, sid, tc, 0))
-		h = kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(h, tc.Pending), tc.Done), tc.IsError), hasPluginCard)
-		h = kit.FnvMixUint64(h, uint64(len(tc.Input))<<32|uint64(len(tc.PartialInput)))
-		h = kit.FnvMixUint64(h, uint64(len(tc.Result))<<32|uint64(len(tc.LiveOutput)))
-		h = kit.FnvMixUint64(h, uint64(len(tc.Details)))
-	}
-	return kit.FnvMixString(h, cards.ToolMediaStripSignature(view, members, nil))
 }

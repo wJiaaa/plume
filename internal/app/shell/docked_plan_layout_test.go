@@ -63,7 +63,7 @@ func seedMultiRoundPlanSession(t *testing.T, h *harness) (*session.Summary, *sta
 		t.Fatalf("create session: %v", err)
 	}
 	sess.Title = "多回合布局与停靠计划核验"
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 
 	ledger := h.app.RT.Collab.Tasks()
 	if ledger == nil {
@@ -96,7 +96,7 @@ func seedMultiRoundPlanSession(t *testing.T, h *harness) (*session.Summary, *sta
 			CreatedAt: now.Add(-4 * time.Minute).UnixMilli(), StartedAt: now.Add(-4 * time.Minute).UnixMilli(),
 			FinishedAt: now.Add(-3*time.Minute + time.Duration(i)*time.Second).UnixMilli(),
 		})
-		h.app.Views[childSess] = &state.SessionView{Id: childSess}
+		attachTestSessionView(&h.app.App, childSess, &state.SessionView{Id: childSess})
 	}
 
 	// 第 2 回合 2 只子智能体（用于检验第 2 轮胶囊位于第 2 轮正文之下、第 2 轮操作栏之上）。
@@ -113,8 +113,8 @@ func seedMultiRoundPlanSession(t *testing.T, h *harness) (*session.Summary, *sta
 		Agent: "general", Description: "复核底部停靠计划卡默认收起与零压盖留白", State: delivery.TaskDone,
 		CreatedAt: now.Add(-28 * time.Second).UnixMilli(), StartedAt: now.Add(-28 * time.Second).UnixMilli(), FinishedAt: now.Add(-10 * time.Second).UnixMilli(),
 	})
-	h.app.Views["child-r2-sa-1"] = &state.SessionView{Id: "child-r2-sa-1"}
-	h.app.Views["child-r2-sa-2"] = &state.SessionView{Id: "child-r2-sa-2"}
+	attachTestSessionView(&h.app.App, "child-r2-sa-1", &state.SessionView{Id: "child-r2-sa-1"})
+	attachTestSessionView(&h.app.App, "child-r2-sa-2", &state.SessionView{Id: "child-r2-sa-2"})
 
 	// 第 1 轮旧计划（跨回合前），随后在第 2 轮创建完全不同的新计划（检验 Goal 重置与 0 误标「由 Agent 新增」）。
 	r1TodoRaw, _ := json.Marshal(workflow.TodoDetails{
@@ -162,22 +162,24 @@ func seedMultiRoundPlanSession(t *testing.T, h *harness) (*session.Summary, *sta
 			},
 		},
 	}
-	h.app.Views[sess.ID] = view
-	h.app.CurrentID = sess.ID
+	attachTestSessionView(&h.app.App, sess.ID, view)
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 	h.setPanelOpen(false)
 	h.app.AgentRuntime.Workflow.EnsureInit()
 	// 模拟真实多轮过程：第 1 轮先同步了旧计划，第 2 轮再同步新计划（旧实现会残留旧 Goal 并把新步骤全标 AddedByAgent）。
 	h.app.AgentRuntime.Workflow.Plans.SyncFromToolDone(sess.ID, "第一轮旧计划：初始化工程脚手架", "todo_write", r1TodoRaw, nil)
 	h.app.AgentRuntime.Workflow.Plans.SyncFromToolDone(sess.ID, "第二轮：极简排版收紧与性能压测", "todo_write", r2TodoRaw, nil)
-	h.app.Signals.Notify()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 	return &sess, view, ledger
 }
 
 func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 	h := newSplitE2EHarness(t)
-	h.app.Prefs.WideChat = false
-	h.app.Prefs.Theme = "light"
+	h.app.Prefs.SetWideChat(false)
+	h.app.Prefs.SetTheme("light")
 	h.tester.Resize(1440, 1080)
 	h.settle()
 
@@ -269,12 +271,12 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 
 	// 导出浅/深双主题 2× 默认态整屏截图（默认收起态停靠计划卡 + 7 只正文单行 + 双回合正确顺序 + 0px 压盖）。
 	dumpLayoutRetinaPNG(t, h, dumpDir, "light-collapsed.png")
-	h.app.Prefs.Theme = "dark"
-	h.app.Signals.Notify()
+	h.app.Prefs.SetTheme("dark")
+	h.notifyAll()
 	h.settle()
 	dumpLayoutRetinaPNG(t, h, dumpDir, "dark-collapsed.png")
-	h.app.Prefs.Theme = "light"
-	h.app.Signals.Notify()
+	h.app.Prefs.SetTheme("light")
+	h.notifyAll()
 	h.settle()
 
 	// 5. 第 2 轮无折叠停靠计划卡：验证 0 步误标「由 Agent 新增」，并切入流式运行态核验 0 压盖与 0 空白文案帧。
@@ -293,7 +295,8 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 	})
 	view.Cancel = func() {}
 	view.Messages[len(view.Messages)-1].Done = false
-	h.app.Signals.Notify()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.applyUntil("活跃子智能体由 0 → 1 时自动展开右侧子 Agent 面板", func() bool {
 		_, ok := h.findPanelTab(state.PanelTabKind(prefs.CanonicalPanelKindSubagents))
 		return h.app.panelCtrl.IsPanelOpen() && ok
@@ -326,17 +329,17 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 	}
 
 	dumpLayoutRetinaPNG(t, h, dumpDir, "light-plan-expanded-and-streaming.png")
-	h.app.Prefs.Theme = "dark"
-	h.app.Signals.Notify()
+	h.app.Prefs.SetTheme("dark")
+	h.notifyAll()
 	h.tester.Advance(160 * time.Millisecond)
 	h.tester.Frame()
 	dumpLayoutRetinaPNG(t, h, dumpDir, "dark-plan-expanded-and-streaming.png")
 
 	// 6. 验证关闭右侧面板并缩窄至 920px 时计划卡依然稳居输入框正上方且与底部活跃胶囊零压盖。
 	h.setPanelOpen(false)
-	h.app.Prefs.Theme = "light"
+	h.app.Prefs.SetTheme("light")
 	h.tester.Resize(920, 1080)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	narrowPlanHead, ok := h.tester.Find("第二轮：极简排版收紧与性能压测")
 	if !ok {
@@ -361,9 +364,10 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 	view.Cancel = nil
 	view.Messages[len(view.Messages)-1].Done = true
 	h.setPanelOpen(false)
-	h.app.Prefs.Theme = "light"
-	h.app.Prefs.WideChat = true
-	h.app.Signals.Notify()
+	h.app.Prefs.SetTheme("light")
+	h.app.Prefs.SetWideChat(true)
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 	wideCompRect := h.app.ActivePane().Composer.ComposerHandle.Bounds()
 	if math.Abs(float64(wideCompRect.W-kit.ContentWideMaxWidth)) > 2 {
@@ -414,11 +418,11 @@ func TestOverviewCardAndWideTaskPlanFullInteractionAnd2xVisuals(t *testing.T) {
 			if outDir != "" {
 				h.tester.SetScale(2)
 			}
-			h.app.SidebarOpen = true
-			h.app.Prefs.SidebarWidth = 220
-			h.app.Prefs.AutoTitle = state.BoolPtr(false)
-			h.app.Prefs.ReduceMotion = "on"
-			h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
+			h.app.SetSidebarOpen(true)
+			h.app.Prefs.SetSidebarWidth(220)
+			h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+			h.app.Prefs.SetReduceMotion("on")
+			h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 			appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, tc.theme)
 			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
@@ -491,11 +495,9 @@ func TestOverviewCardAndWideTaskPlanFullInteractionAnd2xVisuals(t *testing.T) {
 					Timestamp:  now - 10000,
 				},
 			})
-			for i := range h.app.Sessions {
-				if h.app.Sessions[i].ID == seeded.ID {
-					h.app.Sessions[i].CWD = cwd
-				}
-			}
+			h.app.PatchSessionSummary(seeded.ID, func(s *session.Summary) {
+				s.CWD = cwd
+			})
 			h.app.sessions.OpenSession(seeded.ID)
 			h.applyUntil("加载概览与计划综合测试会话", func() bool {
 				v := h.app.CurrentView()
@@ -504,10 +506,10 @@ func TestOverviewCardAndWideTaskPlanFullInteractionAnd2xVisuals(t *testing.T) {
 			h.settle()
 			sid := h.app.CurrentID
 			// 注入真实的侧边提问子会话、子代理子会话与后台任务快照。
-			h.app.Sessions = append(h.app.Sessions,
+			h.app.ReplaceSessionList(append(h.app.Sessions,
 				session.Summary{ID: "side-q-1", Title: "预计完成时间咨询", ParentSessionID: sid, Owner: "plume.side-chat"},
 				session.Summary{ID: "sub-a-1", Title: "校对前五章人物称谓一致性", ParentSessionID: sid, Owner: "plume.subagents"},
-			)
+			))
 			if h.app.RT != nil && h.app.RT.Ext != nil && h.app.RT.Ext.BgJobs != nil {
 				_, _ = h.app.RT.Ext.BgJobs.Launch(bgjobs.LaunchRequest{
 					SessionID:   sid,
@@ -550,9 +552,9 @@ func TestOverviewCardAndWideTaskPlanFullInteractionAnd2xVisuals(t *testing.T) {
 			}
 
 			// 2. 核验宽屏下 Task Plan 自动停靠在右上角概览卡正下方对齐，且不占底部输入框空间。
-			if !h.app.MainWindow().EnvCard.DockedActive || !h.app.MainWindow().EnvCard.RightPlanDocked {
+			if !h.app.MainWindow().EnvCard.PeekDockedActive() || !h.app.MainWindow().EnvCard.PeekRightPlanDocked() {
 				t.Fatalf("[%s] 宽屏下应同时激活环境卡并排与右上角计划卡停靠: docked=%v planDocked=%v",
-					tc.name, h.app.MainWindow().EnvCard.DockedActive, h.app.MainWindow().EnvCard.RightPlanDocked)
+					tc.name, h.app.MainWindow().EnvCard.PeekDockedActive(), h.app.MainWindow().EnvCard.PeekRightPlanDocked())
 			}
 			overviewRect, okOv := h.tester.Find("概览")
 			planRect, okPl := h.tester.Find("第 06 章 夜市")
@@ -585,7 +587,7 @@ func TestOverviewCardAndWideTaskPlanFullInteractionAnd2xVisuals(t *testing.T) {
 				if h.app.MainWindow().EnvRuntime.PluginsMenuOpen {
 					t.Fatal("按 Esc 应关闭插件子菜单")
 				}
-				if !h.app.MainWindow().EnvCard.DockedActive {
+				if !h.app.MainWindow().EnvCard.PeekDockedActive() {
 					t.Fatal("关闭插件子菜单不得误关宽屏概览卡")
 				}
 			}
@@ -615,7 +617,7 @@ func TestOverviewCardAndWideTaskPlanFullInteractionAnd2xVisuals(t *testing.T) {
 			if !h.app.panelCtrl.IsPanelOpen() {
 				t.Fatalf("[%s] 点击「详情」应打开右侧计划详情面板", tc.name)
 			}
-			if h.app.MainWindow().EnvCard.RightPlanDocked {
+			if h.app.MainWindow().EnvCard.PeekRightPlanDocked() {
 				t.Fatalf("[%s] 打开右侧面板后对话区变窄，Task Plan 应自动退回输入框上方停靠区而非停在右栏", tc.name)
 			}
 			for _, want := range []string{"已完成 6 / 8 步", "执行摘要", "执行记录", "06-夜市.md", "全部步骤", "世界观设定与 20 章总大纲"} {

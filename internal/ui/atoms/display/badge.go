@@ -68,6 +68,8 @@ func Badge(spec BadgeSpec) ui.Element {
 		txtAttrs := []s.Attr{
 			s.FontSize(fontSize),
 			s.FontWeight(theme.WeightMedium),
+			s.TextBoxTrim(s.TrimBoth),
+			s.TextBoxEdge(s.EdgeIdeographic),
 			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
 				_, _, fg := badgeResolvedColors(cur, spec)
 				return fg

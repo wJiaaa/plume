@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/motion"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestSessionSwitchDirOrder(t *testing.T) {
@@ -54,7 +55,7 @@ func TestSetupTranscriptRevealDirectionDraftAndReduceMotion(t *testing.T) {
 	var reveal *motion.ContentReveal
 
 	tt := ui.NewTester(func() {
-		motion.Bind(profSig)
+		theme.BindNative(motion.Attach(profSig))
 		reveal = setupTranscriptReveal(cp, false, func() (string, *state.SessionView) {
 			cur := curSig.Get()
 			return cur.sid, cur.sv

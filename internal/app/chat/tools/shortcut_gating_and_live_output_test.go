@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -33,7 +32,7 @@ func assertNoReactiveDiagnostics(t *testing.T, tt *ui.Tester) {
 
 func TestAskUserShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 	a := &state.App{}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	cp := state.NewChatPane("primary", state.ModeFull)
 	cp.SessionID = "s-ask-p4"
 	a.Composer.Panes.Primary = cp
@@ -73,16 +72,15 @@ func TestAskUserShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 	var neutralBtn ui.Element
 	tt := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+		theme.Bind(theme.StaticReader(p))
 		ui.Shortcut(0, ui.Key1, func() { sentinelKey1++ })
 		ui.Shortcut(0, ui.KeyEscape, func() { sentinelEsc++ })
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-				neutralBtn = ui.ButtonBase().Key("neutral-btn").Label("空白区域").Style(s.Width(80), s.Height(24)).Children(func() {
-					ui.Text("空白区域")
-				})
-				ui.TextInputBase(extVal).Placeholder("主输入框").Ref(&cp.Composer.InputHandle).Style(s.Width(200), s.Height(24))
-				newView(a, h).buildAskUserCardFor(cp, pa, nil, nil)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			neutralBtn = ui.ButtonBase().Key("neutral-btn").Label("空白区域").Style(s.Width(80), s.Height(24)).Children(func() {
+				ui.Text("空白区域")
 			})
+			ui.TextInputBase(extVal).Placeholder("主输入框").Ref(&cp.Composer.InputHandle).Style(s.Width(200), s.Height(24))
+			newView(a, h).buildAskUserCardFor(cp, pa, nil, nil)
 		})
 	}, 640, 480)
 	defer tt.Close()
@@ -140,7 +138,7 @@ func TestAskUserShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 
 func TestPlanApprovalShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 	a := &state.App{}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	cp := state.NewChatPane("primary", state.ModeFull)
 	cp.SessionID = "s-plan-p4"
 	a.Composer.Panes.Primary = cp
@@ -168,15 +166,14 @@ func TestPlanApprovalShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 	var neutralBtn ui.Element
 	tt := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+		theme.Bind(theme.StaticReader(p))
 		ui.Shortcut(ui.Cmd, ui.KeyEnter, func() { sentinelCmdEnter++ })
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-				neutralBtn = ui.ButtonBase().Key("plan-neutral").Label("非输入区").Style(s.Width(80), s.Height(24)).Children(func() {
-					ui.Text("非输入区")
-				})
-				ui.TextInputBase(extVal).Placeholder("主输入框").Ref(&cp.Composer.InputHandle).Style(s.Width(200), s.Height(24))
-				BuildPlanApprovalCardFor(a, h, cp, pa, 0)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			neutralBtn = ui.ButtonBase().Key("plan-neutral").Label("非输入区").Style(s.Width(80), s.Height(24)).Children(func() {
+				ui.Text("非输入区")
 			})
+			ui.TextInputBase(extVal).Placeholder("主输入框").Ref(&cp.Composer.InputHandle).Style(s.Width(200), s.Height(24))
+			BuildPlanApprovalCardFor(a, h, cp, pa, 0)
 		})
 	}, 720, 520)
 	defer tt.Close()
@@ -210,7 +207,7 @@ func TestPlanApprovalShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 
 func TestToolCallDetailLiveOutputUpdatesInPlaceWithoutRebuild(t *testing.T) {
 	a := &state.App{}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	bashIn, _ := json.Marshal(map[string]any{"command": "echo stream"})
 	tc := &state.ToolCallEntry{
 		Id:         "tc-live-p4",
@@ -223,10 +220,9 @@ func TestToolCallDetailLiveOutputUpdatesInPlaceWithoutRebuild(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill)).Children(func() {
-				newView(a, &Host{}).buildToolCallDetail("s-live-p4", "item-live-p4", tc, "")
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill)).Children(func() {
+			newView(a, &Host{}).buildToolCallDetail(nil, "s-live-p4", "item-live-p4", tc, "")
 		})
 	}, 640, 360)
 	defer tt.Close()
@@ -236,9 +232,9 @@ func TestToolCallDetailLiveOutputUpdatesInPlaceWithoutRebuild(t *testing.T) {
 	}
 	firstStats := tt.Stats()
 
-	// 连续追加实时输出并通知 DomainChat：正文应原地更新且不重建整卡。
+	// 连续追加实时输出并推送工具增量信号：正文应原地更新且不重建整卡。
 	tc.LiveOutput = "line-1\nline-2\nline-3\n"
-	a.Signals.Notify(kit.DomainChat)
+	tc.BumpDelta()
 	tt.Frame()
 
 	if !tt.HasText("line-3") {
@@ -253,7 +249,7 @@ func TestToolCallDetailLiveOutputUpdatesInPlaceWithoutRebuild(t *testing.T) {
 
 func TestAskUserCustomRowVerticalAlignment(t *testing.T) {
 	a := &state.App{}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	cp := state.NewChatPane("primary", state.ModeFull)
 	cp.SessionID = "s-ask-align"
 	a.Composer.Panes.Primary = cp
@@ -278,10 +274,9 @@ func TestAskUserCustomRowVerticalAlignment(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		p := theme.Compute(true, s.Hex("#339cff"), 0.5)
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Background(p.Shell)).Children(func() {
-				newView(a, &Host{}).buildAskUserCardFor(cp, pa, nil, nil)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Background(p.Shell)).Children(func() {
+			newView(a, &Host{}).buildAskUserCardFor(cp, pa, nil, nil)
 		})
 	}, 520, 360)
 	defer tt.Close()
@@ -360,6 +355,60 @@ func TestAskUserCustomRowVerticalAlignment(t *testing.T) {
 	if diff := math.Abs(float64(typedMid - otherMid)); diff > 0.5 {
 		t.Fatalf("输入正文后光标未垂直对齐: otherMid=%.2f typedMid=%.2f diff=%.2fpt",
 			otherMid, typedMid, diff)
+	}
+	assertNoReactiveDiagnostics(t, tt)
+}
+
+func TestAskUserShortcutUnmountedWhenApprovalExiting(t *testing.T) {
+	a := &state.App{}
+	a.Prefs.SetReduceMotion("on")
+	cp := state.NewChatPane("primary", state.ModeFull)
+	cp.SessionID = "s-ask-exiting"
+	a.Composer.Panes.Primary = cp
+	a.CurrentID = cp.SessionID
+
+	resolvedCount := 0
+	h := &Host{
+		ResolveAskUser: func(_ string, _ workflow.AskUserReply) {
+			resolvedCount++
+		},
+	}
+	pa := &state.PendingApproval{
+		Req:  agent.ApprovalRequest{ID: "req-ask-exiting", SessionID: cp.SessionID},
+		Kind: statewf.RequestKindQuestion,
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				ID:       "q1",
+				Question: "请选择操作",
+				Options:  []workflow.AskOption{{Label: "继续"}, {Label: "取消"}},
+			}},
+		},
+	}
+
+	sentinelEsc := 0
+	var neutralBtn ui.Element
+	tt := ui.NewTester(func() {
+		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+		theme.Bind(theme.StaticReader(p))
+		ui.Shortcut(0, ui.KeyEscape, func() { sentinelEsc++ })
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			neutralBtn = ui.ButtonBase().Key("exit-neutral-btn").Label("空白区域").Style(s.Width(80), s.Height(24)).Children(func() {
+				ui.Text("空白区域")
+			})
+			newView(a, h).buildAskUserCardFor(cp, pa, nil, nil)
+		})
+	}, 640, 480)
+	defer tt.Close()
+
+	neutralBtn.Focus()
+	tt.Frame()
+
+	// 仅推进 ApprovalExiting 退场信号（不改动焦点或舞台）：提问卡快捷键应即时卸载，Escape 穿透至外层哨兵。
+	cp.SetApprovalExiting(true)
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	if sentinelEsc != 1 || resolvedCount != 0 {
+		t.Fatalf("ApprovalExiting 置为 true 后提问卡应立即卸载快捷键，sentinelEsc=%d resolvedCount=%d", sentinelEsc, resolvedCount)
 	}
 	assertNoReactiveDiagnostics(t, tt)
 }

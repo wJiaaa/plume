@@ -47,30 +47,30 @@ func uniqueDiagPaths(items []commands.Diagnostic) int {
 	return len(seen)
 }
 
-func problemText(diag commands.Diagnostic, m locales.Messages) string {
+func problemText(diag commands.Diagnostic) string {
 	switch diag.Problem {
 	case commands.ProblemUnclosed:
-		return m.CmdDiagUnclosed()
+		return locales.CmdDiagUnclosed()
 	case commands.ProblemBadName:
-		return m.CmdDiagBadName(diag.Detail)
+		return locales.CmdDiagBadName(diag.Detail)
 	case commands.ProblemShadowed:
-		return m.CmdDiagShadowed(diag.Detail)
+		return locales.CmdDiagShadowed(diag.Detail)
 	case commands.ProblemBadDeliver:
-		return m.CmdDiagBadDeliver(diag.Detail)
+		return locales.CmdDiagBadDeliver(diag.Detail)
 	default:
-		return m.CmdDiagUnreadable()
+		return locales.CmdDiagUnreadable()
 	}
 }
 
-func originText(cmd commands.DiskCommand, m locales.Messages) string {
+func originText(cmd commands.DiskCommand) string {
 	if cmd.Origin == commands.OriginClaude {
 		if cmd.Scope == commands.ScopeWorkspace {
-			return m.CmdSourceClaudeProject()
+			return locales.CmdSourceClaudeProject()
 		}
-		return m.CmdSourceClaudePersonal()
+		return locales.CmdSourceClaudePersonal()
 	}
 	if cmd.Scope == commands.ScopeWorkspace {
-		return m.CmdSourceProject()
+		return locales.CmdSourceProject()
 	}
-	return m.CmdSourcePersonal()
+	return locales.CmdSourcePersonal()
 }

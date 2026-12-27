@@ -17,7 +17,7 @@ func TestBotsConfigDialogsShowEffectivePermission(t *testing.T) {
 	g := openApprovalGroup(t)
 	h, m := g.h, g.m
 	// 全局是帮我批准；小猫自己收紧成请求批准，小狐跟随全局。
-	h.app.Prefs.PermissionMode = string(agent.PermissionAuto)
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionAuto))
 	g.call("bots.update", map[string]any{"id": g.catID, "permission": "ask", "memoryOff": false}, nil)
 	// 小猫记着一件事、有一个自己的技能，拍档配置里的记忆和技能都有内容。
 	g.call("bots.memory.set", map[string]any{"id": g.catID, "op": "add", "text": "用户习惯先看结论再看细节"}, nil)

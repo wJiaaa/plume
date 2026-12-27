@@ -13,7 +13,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
@@ -288,7 +287,9 @@ func (a *view) syncAfterEnvOrPanelGitMutation(cwd string) {
 		sameGitScope(a.host.envCommit.Cwd, a.host.envCommit.Status.Root, cwd, root) {
 		a.refreshGitPanel(a.host.envCommit)
 	}
-	a.app.Signals.Notify(kit.DomainPanel, kit.DomainOverlays)
+	a.app.PanelSignals().BumpGit()
+	a.app.PanelSignals().BumpTabMeta()
+	a.app.PanelSignals().BumpPanelModal()
 	a.notifyPopoutWindows()
 }
 

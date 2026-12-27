@@ -6,12 +6,10 @@ import (
 	"testing"
 
 	"plume/internal/core/agent"
-	"plume/internal/infra/locales"
 )
 
 // 浏览器插件、MCP 实际记下的授权主题，都要翻成认得出的人话；悬停全文只在省略或拆名可能出错时给。
 func TestDescribeGrantRealSubjects(t *testing.T) {
-	m := locales.In("zh-Hans")
 	longOther := "custom:" + strings.Repeat("x", alwaysAllowPathRunes)
 	for _, tc := range []struct {
 		subject             string
@@ -32,7 +30,7 @@ func TestDescribeGrantRealSubjects(t *testing.T) {
 		{"custom:thing", grantOther, "custom:thing", "", ""},
 		{longOther, grantOther, longOther, "", longOther},
 	} {
-		v := describeGrant(m, agent.AlwaysAllowGrant{Subject: tc.subject}, "Plume")
+		v := describeGrant("zh-Hans", agent.AlwaysAllowGrant{Subject: tc.subject}, "Plume")
 		full := tc.full
 		if tc.kind == grantFile {
 			full = filepath.FromSlash(full)

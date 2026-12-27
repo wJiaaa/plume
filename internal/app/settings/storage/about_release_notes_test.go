@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -31,7 +30,7 @@ func assertCleanSignals(t *testing.T, tester *ui.Tester) {
 func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 	a := &state.App{
 		DataDir: t.TempDir(),
-		Prefs:   state.DefaultPreferences(),
+		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 	}
 	a.HostRuntime.Upd.Status = state.UpdateIdle // 无待安装新版本时也必须常驻展示当前版本更新日志
 	host := &Host{
@@ -48,7 +47,7 @@ func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.ScrollView().Key("about-zh-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16)).Children(func() {
-				BuildAboutPage(a, host, locales.In("zh-Hans"))
+				BuildAboutPage(a, host)
 			})
 		})
 	}, 920, 1400)
@@ -112,6 +111,13 @@ func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 	if !strings.Contains(zh0310, "液态分段切换") || strings.Contains(zh0310, "Liquid segmented controls") || !strings.Contains(en0310, "Liquid segmented controls") || strings.Contains(en0310, "定高预览舞台") {
 		t.Fatalf("v0.3.10 关于页双语更新日志切分异常：zh=%q en=%q", zh0310, en0310)
 	}
+	zh0317 := CurrentVersionAboutNotes("0.3.17", "zh-Hans")
+	en0317 := CurrentVersionAboutNotes("0.3.17", "en")
+	if !strings.Contains(zh0317, "MyGo v1.0.0-beta.16") || !strings.Contains(zh0317, "拍档群聊升级为原生真虚拟列表") ||
+		strings.Contains(zh0317, "Native virtualized Partners group chats") || !strings.Contains(en0317, "Native virtualized Partners group chats") ||
+		!strings.Contains(en0317, "TurnContext") || strings.Contains(en0317, "拍档群聊升级为原生真虚拟列表") {
+		t.Fatalf("v0.3.17 关于页双语更新日志切分异常：zh=%q en=%q", zh0317, en0317)
+	}
 	zh0316 := CurrentVersionAboutNotes("0.3.16", "zh-Hans")
 	en0316 := CurrentVersionAboutNotes("0.3.16", "en")
 	if !strings.Contains(zh0316, "顶部合成一条") || !strings.Contains(zh0316, "群聊记录不再丢前文") ||
@@ -160,7 +166,7 @@ func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 func TestStoragePageAndConfirmDialogSignalsClean(t *testing.T) {
 	a := &state.App{
 		DataDir: t.TempDir(),
-		Prefs:   state.DefaultPreferences(),
+		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 	}
 	a.Settings.StorageLoaded = true
 	a.Settings.StorageStats = session.StorageStats{
@@ -179,16 +185,15 @@ func TestStoragePageAndConfirmDialogSignalsClean(t *testing.T) {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.ScrollView().Key("storage-test-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16)).Children(func() {
-				BuildStoragePage(a, host, m)
+				BuildStoragePage(a, host)
 			})
 		})
 		BuildStorageAndArchiveConfirmDialogs(a, host)
 	}, 920, 1200)
 	tester.Frame()
 
-	// 模拟打开存储清理确认弹窗并点击取消，验证响应式挂载卸载与信号干净度。
-	a.MainWindow().Confirms.StoragePurge = &state.StoragePurgeConfirmState{Days: 30}
-	a.Signals.Notify(kit.DomainOverlays)
+	// 模拟打开存储清理确认弹窗并点击取消，验证原生信号挂载卸载与信号干净度。
+	a.MainWindow().Confirms.SetStoragePurge(&state.StoragePurgeConfirmState{Days: 30})
 	tester.Frame()
 	if _, ok := tester.Find(m.SettingsStoragePurgeConfirmTitle()); !ok {
 		t.Fatalf("确认弹窗未渲染：%v", tester.Texts())
@@ -197,7 +202,7 @@ func TestStoragePageAndConfirmDialogSignalsClean(t *testing.T) {
 		t.Fatalf("点击确认弹窗取消失败：%v", err)
 	}
 	tester.Frame()
-	if a.MainWindow().Confirms.StoragePurge != nil {
+	if a.MainWindow().Confirms.PeekStoragePurge() != nil {
 		t.Fatalf("取消后应清空 StoragePurgeConfirm")
 	}
 	assertCleanSignals(t, tester)

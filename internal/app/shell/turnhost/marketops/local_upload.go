@@ -48,14 +48,14 @@ type LocalUploadApproval struct {
 }
 
 // PickLocalPluginDirAsync 通过宿主原生目录选择器异步选取本地 v2 插件目录并回主线程回调。
-func PickLocalPluginDirAsync(s *state.App, onPicked func(dir string)) {
+func PickLocalPluginDirAsync(s *state.App, onPicked func(dir string), syncHub func()) {
 	if s == nil || onPicked == nil {
 		return
 	}
 	dlg := s.Host.OpenDirDialog
 	if dlg == nil {
 		s.AgentRuntime.ExtensionsHub.ActionError = "当前环境不支持目录选择对话框"
-		notifyAppSignals(s)
+		notifyExtHub(s, syncHub)
 		return
 	}
 	spawnBG(s, func() {

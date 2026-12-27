@@ -14,7 +14,7 @@ import (
 
 func (a *view) sessionViewFor(sessionID string) *state.SessionView {
 	if sessionID == "" {
-		return a.app.Draft
+		return a.app.DraftView()
 	}
 	return a.app.Views[sessionID]
 }

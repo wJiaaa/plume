@@ -65,7 +65,7 @@ func TestComposerFitSettleLevels(t *testing.T) {
 func TestComposerToolbarFitPreventsSendOverflow(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.PermissionMode = string(agent.PermissionBypass)
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionBypass))
 	h.app.Models = []state.ComposerModel{
 		{
 			Id:               "deepseek/deepseek-reasoner",
@@ -78,7 +78,7 @@ func TestComposerToolbarFitPreventsSendOverflow(t *testing.T) {
 		},
 	}
 	h.app.ModelIdx = 0
-	h.app.Prefs.ThinkingEffort = string(llm.ThinkingHigh)
+	h.app.Prefs.SetThinkingEffort(string(llm.ThinkingHigh))
 
 	// 造一条带 usage 的已完成会话，确保上下文圆环渲染出来（复现截图完整控件集合）。
 	s := seedTestSession(t, h, "窄栏工具栏回归", []llm.Message{
@@ -95,9 +95,9 @@ func TestComposerToolbarFitPreventsSendOverflow(t *testing.T) {
 
 	// 场景 1：打开侧栏 + 右侧面板，窗口 980px（并排下对话列压至最小宽 ~424px），触发 Level 1 退让：
 	// 权限签收起文字仅留 28×28 图标按钮、模型名保有可读宽度、发送按钮绝不溢出卡片右边界。
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.setPanelOpen(true)
-	h.app.Prefs.PanelWidth = 300
+	h.app.Prefs.SetPanelWidth(300)
 	h.tester.Resize(980, 760)
 	h.settle()
 
@@ -133,7 +133,7 @@ func TestComposerToolbarFitPreventsSendOverflow(t *testing.T) {
 	}
 
 	// 场景 2：极窄单列 350px 下触发 Level 2 退让：收起上下文圆环，权限保持纯图标，发送按钮绝不越界。
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.setPanelOpen(false)
 	h.tester.Resize(350, 760)
 	h.settle()

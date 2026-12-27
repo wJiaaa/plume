@@ -10,12 +10,13 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	chatrun "plume/internal/app/chat/running"
 	chattools "plume/internal/app/chat/tools"
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/tokens/theme"
 )
 
 // TestReadPendingNoDimAndNoDuplicateInRunningRow 对齐旧版 Electron：
@@ -57,7 +58,7 @@ func TestReadPendingNoDimAndNoDuplicateInRunningRow(t *testing.T) {
 	}
 	msg := &state.ChatMessage{Id: 1, Done: false, ToolCalls: []*state.ToolCallEntry{pendingRead}}
 	v := &state.SessionView{Messages: []*state.ChatMessage{msg}, Cancel: func() {}}
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 
 	var c *ui.Context
 	tt := ui.NewTester(func() {
@@ -68,9 +69,9 @@ func TestReadPendingNoDimAndNoDuplicateInRunningRow(t *testing.T) {
 	}, 720, 220)
 	// 等待入场淡入结束并落到扫光安静相位（Phase=0.25，全行稳定在 inkFaint）。
 	tt.Advance(400 * time.Millisecond)
-	delta := 0.25*primitive.GlidePeriodMs - math.Mod(float64(c.Now().UnixMilli()), primitive.GlidePeriodMs)
+	delta := primitive.GlideQuietCycleFrac*toolGlidePeriodMs - math.Mod(float64(c.Now().UnixMilli()), toolGlidePeriodMs)
 	if delta <= 0 {
-		delta += primitive.GlidePeriodMs
+		delta += toolGlidePeriodMs
 	}
 	tt.Advance(time.Duration(math.Round(delta)) * time.Millisecond)
 
@@ -126,7 +127,7 @@ func TestRunningRowContinuityAcrossStepsAndToolHold(t *testing.T) {
 	a := &state.App{}
 	m1 := &state.ChatMessage{Id: 10, Done: false}
 	v := &state.SessionView{Messages: []*state.ChatMessage{m1}, Cancel: func() {}}
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 
 	var c *ui.Context
 	tt := ui.NewTester(func() {
@@ -140,7 +141,7 @@ func TestRunningRowContinuityAcrossStepsAndToolHold(t *testing.T) {
 	for range 4 {
 		m1.Thinking += "分析代码结构与状态机迁移条件，准备读取目标文件。"
 		m1.SyncStream(true)
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(v.Id, v).BumpMessages()
 		tt.Frame()
 		tt.Advance(450 * time.Millisecond)
 	}
@@ -163,7 +164,7 @@ func TestRunningRowContinuityAcrossStepsAndToolHold(t *testing.T) {
 	}
 	m1.ToolCalls = []*state.ToolCallEntry{tc}
 	m1.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(v.Id, v).BumpMessages()
 	tt.Frame()
 
 	const runningLabel = "正在查看 agent.go (250–319)"
@@ -190,7 +191,7 @@ func TestRunningRowContinuityAcrossStepsAndToolHold(t *testing.T) {
 	m1.SyncStream(true)
 	m2 := &state.ChatMessage{Id: 11, Done: false}
 	v.Messages = append(v.Messages, m2)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(v.Id, v).BumpMessages()
 	tt.Frame()
 	tt.Advance(200 * time.Millisecond)
 
@@ -328,7 +329,7 @@ func TestRunningIndicatorStaysBelowSkillToolAndPreservesTailSplice(t *testing.T)
 	}
 	// 默认关闭 ShowThinking：本轮无顶层 ItemThinking 与 ItemReply，运行行仍必须排在工具胶囊下方。
 	a := &state.App{CurrentID: v.Id, Views: map[string]*state.SessionView{v.Id: v}}
-	p := kit.PlumePalette(true, s.Hex("#339cff"), 0)
+	p := theme.Compute(true, s.Hex("#339cff"), 0)
 	tt := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 			chattranscript.BuildTranscript(a, &chattranscript.Host{}, v)
@@ -338,7 +339,7 @@ func TestRunningIndicatorStaysBelowSkillToolAndPreservesTailSplice(t *testing.T)
 	for range 5 {
 		step2.Thinking += "继续分析渲染链路和状态机。"
 		step2.SyncStream(true)
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(v.Id, v).BumpMessages()
 		tt.Frame()
 		tt.Advance(400 * time.Millisecond)
 	}
@@ -405,7 +406,7 @@ func TestToolGroupIdentityStableWhenLeadingPendingBashClassifies(t *testing.T) {
 	}
 	v.AnchorSentMessage(userMsg.Id)
 	a := &state.App{CurrentID: v.Id, Views: map[string]*state.SessionView{v.Id: v}}
-	p := kit.PlumePalette(true, s.Hex("#339cff"), 0)
+	p := theme.Compute(true, s.Hex("#339cff"), 0)
 
 	findGroupItem := func(msgs []*state.ChatMessage) (state.TranscriptItem, bool) {
 		for _, it := range chattranscript.BuildTranscriptItems(msgs, true, false) {
@@ -472,7 +473,7 @@ func TestToolGroupIdentityStableWhenLeadingPendingBashClassifies(t *testing.T) {
 			beforeItem.Key, beforeItem.GroupKey, afterItem.Key, afterItem.GroupKey)
 	}
 
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(v.Id, v).BumpMessages()
 	tt.Frame()
 	for step := range 15 {
 		pillNow, hasPill := findToolPill()
@@ -496,7 +497,7 @@ func TestToolGroupIdentityStableWhenLeadingPendingBashClassifies(t *testing.T) {
 		t.Fatalf("ReconcileID 后 ItemToolGroup 键发生变化：before=(%q,%q) after=(%q,%q)",
 			beforeItem.Key, beforeItem.GroupKey, reconciledItem.Key, reconciledItem.GroupKey)
 	}
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(v.Id, v).BumpMessages()
 	tt.Frame()
 	for step := range 8 {
 		pillNow, hasPill := findToolPill()

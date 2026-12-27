@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -91,6 +92,7 @@ type workspaceSnapshot struct {
 type mountedView struct {
 	token uint64
 	view  pluginsurface.View
+	pal   ui.Reader[theme.Palette]
 	unsub func()
 }
 
@@ -210,7 +212,7 @@ func acquireWorkspace(v pluginsurface.View, deps hostKit) (*botsWorkspace, func(
 	ws.deps = deps
 	ws.refs++
 	ws.nextToken++
-	mv := mountedView{token: ws.nextToken, view: v}
+	mv := mountedView{token: ws.nextToken, view: v, pal: theme.Reader()}
 	if v.Subscribe != nil {
 		mv.unsub = v.Subscribe(func(topic string, payload json.RawMessage) {
 			if botsWorkspaces[key] != ws {
@@ -293,6 +295,16 @@ func (ws *botsWorkspace) rpcView() pluginsurface.View {
 		}
 	}
 	return pluginsurface.View{}
+}
+
+// isReduced 读取最近挂载视图捕获的主题读取器中的减弱动效状态，供异步 RPC 回调安全访问，避免在窗外调用 theme.Peek()。
+func (ws *botsWorkspace) isReduced() bool {
+	for i := len(ws.views) - 1; i >= 0; i-- {
+		if ws.views[i].pal != nil {
+			return ws.views[i].pal.Peek().Reduced
+		}
+	}
+	return false
 }
 
 // requestLoad 拉取拍档列表；拉取中再次请求时合并为结束后补拉一次。

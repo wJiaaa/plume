@@ -27,7 +27,7 @@ func TestTodoCardSmoothCollapseExpandAndReduceMotion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 
 	todoDet, _ := json.Marshal(workflow.TodoDetails{
 		Todos: []workflow.TodoItem{
@@ -35,7 +35,7 @@ func TestTodoCardSmoothCollapseExpandAndReduceMotion(t *testing.T) {
 			{ID: "2", Content: "实现核心逻辑", Status: workflow.TodoInProgress},
 		},
 	})
-	h.app.Views[sess.ID] = &state.SessionView{
+	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{
 		Id: sess.ID,
 		Messages: []*state.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "帮我规划任务", Done: true},
@@ -46,8 +46,9 @@ func TestTodoCardSmoothCollapseExpandAndReduceMotion(t *testing.T) {
 				},
 			},
 		},
-	}
-	h.app.CurrentID = sess.ID
+	})
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 	h.notifyAll()
 	h.settle()
 
@@ -105,7 +106,7 @@ func TestTodoCardSmoothCollapseExpandAndReduceMotion(t *testing.T) {
 	}
 
 	// ReduceMotion=on 时：重开待办单帧直呈、用户主动点击顶栏「详情」打开右侧计划面板、再完结单帧消失。
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.app.Views[sess.ID].Messages[1].ToolCalls[0].Details = todoDet
 	h.notifyAll()
 	h.tester.Frame()
@@ -143,7 +144,7 @@ func TestDeliveryCardExpandFooterSmoothCollapseAndInertOnClose(t *testing.T) {
 	}
 	sess.CWD = cwd
 	sess.Title = "多文件交付测试"
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 
 	mgr := h.app.AgentRuntime.Workflow.FileChanges
 	toolCalls := make([]*state.ToolCallEntry, 0, 7)
@@ -180,8 +181,9 @@ func TestDeliveryCardExpandFooterSmoothCollapseAndInertOnClose(t *testing.T) {
 			{Id: 3, Seq: 2, Text: "已修改 7 个文件。", Done: true},
 		},
 	}
-	h.app.Views[sess.ID] = view
-	h.app.CurrentID = sess.ID
+	attachTestSessionView(&h.app.App, sess.ID, view)
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 	h.notifyAll()
 	h.settle()
 	h.applyUntil("等待 7 文件交付卡异步摘要加载", func() bool {
@@ -356,7 +358,7 @@ func TestDeliveryCardExpandFooterSmoothCollapseAndInertOnClose(t *testing.T) {
 	}
 
 	// 4. ReduceMotion=on 时点击顶栏与二级展开均单帧瞬开与单帧瞬收。
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.notifyAll()
 	h.tester.Frame()
 	if err := h.tester.Click(titleText); err != nil {
@@ -409,15 +411,16 @@ func TestContextPopoverHoverSpotlightCrossHighlight(t *testing.T) {
 			SystemPrompt: 3600,
 		},
 	}
-	h.app.Views[s.ID] = view
-	h.app.CurrentID = s.ID
+	attachTestSessionView(&h.app.App, s.ID, view)
+	h.app.CommitActiveSession(s.ID)
+	h.app.SyncStageNav()
 	h.app.Models = []state.ComposerModel{
 		{Id: "magpie/big", ProviderID: "magpie", ModelID: "big", Name: "Big", ContextTokens: 512_000},
 	}
 	h.app.ModelIdx = 0
 	h.notifyAll()
 	h.settle()
-	h.app.ActivePaneScope().ContextOpen = true
+	h.app.ActivePaneScope().SetContextOpen(true)
 	h.notifyAll()
 	for range 25 {
 		h.tester.Advance(20 * time.Millisecond)
@@ -521,8 +524,9 @@ func TestContextPopoverMemoryFilesLongPathNoOverlap(t *testing.T) {
 			},
 		},
 	}
-	h.app.Views[s.ID] = view
-	h.app.CurrentID = s.ID
+	attachTestSessionView(&h.app.App, s.ID, view)
+	h.app.CommitActiveSession(s.ID)
+	h.app.SyncStageNav()
 	h.app.Models = []state.ComposerModel{
 		{Id: "magpie/big", ProviderID: "magpie", ModelID: "big", Name: "Big", ContextTokens: 512_000},
 	}
@@ -530,7 +534,7 @@ func TestContextPopoverMemoryFilesLongPathNoOverlap(t *testing.T) {
 	h.notifyAll()
 	h.settle()
 
-	h.app.ActivePaneScope().ContextOpen = true
+	h.app.ActivePaneScope().SetContextOpen(true)
 	h.notifyAll()
 	for range 25 {
 		h.tester.Advance(20 * time.Millisecond)

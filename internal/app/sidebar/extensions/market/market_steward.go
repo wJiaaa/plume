@@ -42,10 +42,7 @@ type stewardViewSnap struct {
 
 func buildDetailStewardSection(st *stateext.HubState, sig *HubSignals, entry coremarket.Entry, installedFn func() bool, cb DetailCallbacks) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkFaint })
-	warnCol := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Warning })
 
 	snapMemo := ui.NewMemo(func() stewardViewSnap {
 		_ = sig.Rev.Get()
@@ -89,10 +86,12 @@ func buildDetailStewardSection(st *stateext.HubState, sig *HubSignals, entry cor
 			return style.Of(style.Radius(cur.RCard), style.Background(cur.SettingsCard), style.BorderColor(cur.SettingsCardBorder))
 		}),
 	).Children(func() {
-		ui.Icon(icons.ShieldAlert).Style(style.Width(18), style.Height(18), style.TextColor(warnCol), style.NoShrink(true))
+		ui.Icon(icons.ShieldAlert).Style(style.Width(18), style.Height(18), style.TextColor(style.Palette.Warning), style.NoShrink(true))
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(theme.Space4)).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(theme.Space6)).Children(func() {
-				ui.Text(locales.ExtStewardSectionTitle).Style(style.FontSize(marketFontLabel), style.FontWeight(style.Weight(theme.WeightSemibold)), style.TextColor(ink))
+				ui.Text(locales.ExtStewardSectionTitle).Style(
+					style.FontSize(marketFontLabel), style.FontWeight(style.Weight(theme.WeightSemibold)), style.TextColor(style.Palette.Text),
+				)
 				ui.DynamicOn(func() display.BadgeTone {
 					return snapMemo.Get().statusTone
 				}, func(tone display.BadgeTone) {
@@ -114,7 +113,7 @@ func buildDetailStewardSection(st *stateext.HubState, sig *HubSignals, entry cor
 				})
 			})
 			ui.Text(locales.ExtStewardSecurityNotice).
-				Style(style.FontSize(theme.FontCaption), style.LineHeight(1.45), style.TextColor(inkMuted))
+				Style(style.FontSize(theme.FontCaption), style.LineHeight(1.45), style.TextColor(style.Palette.TextMuted))
 			ui.Show(func() bool {
 				s := snapMemo.Get()
 				return !s.installed && !s.isCurrent
@@ -194,7 +193,7 @@ func buildStewardSwitch(key string, labelFn func() string, checkedFn, disabledFn
 			).Children(func() {
 				ui.Box().Style(
 					style.Width(16), style.Height(16), style.Radius(8),
-					style.Background(theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Shell })),
+					style.Background(style.Palette.Background),
 				)
 			})
 		},
@@ -303,10 +302,7 @@ type externalMCPViewSnap struct {
 
 func buildDetailExternalMCPSection(st *stateext.HubState, sig *HubSignals, entry coremarket.Entry, installedFn func() bool, cb DetailCallbacks) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkFaint })
-	warnCol := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Warning })
 
 	snapMemo := ui.NewMemo(func() externalMCPViewSnap {
 		_ = sig.Rev.Get()
@@ -333,10 +329,12 @@ func buildDetailExternalMCPSection(st *stateext.HubState, sig *HubSignals, entry
 			return style.Of(style.Radius(cur.RCard), style.Background(cur.SettingsCard), style.BorderColor(cur.SettingsCardBorder))
 		}),
 	).Children(func() {
-		ui.Icon(icons.ShieldAlert).Style(style.Width(18), style.Height(18), style.TextColor(warnCol), style.NoShrink(true))
+		ui.Icon(icons.ShieldAlert).Style(style.Width(18), style.Height(18), style.TextColor(style.Palette.Warning), style.NoShrink(true))
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(theme.Space4)).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(theme.Space6)).Children(func() {
-				ui.Text(locales.ExtExternalMCPSectionTitle).Style(style.FontSize(marketFontLabel), style.FontWeight(style.Weight(theme.WeightSemibold)), style.TextColor(ink))
+				ui.Text(locales.ExtExternalMCPSectionTitle).Style(
+					style.FontSize(marketFontLabel), style.FontWeight(style.Weight(theme.WeightSemibold)), style.TextColor(style.Palette.Text),
+				)
 				ui.DynamicOn(func() display.BadgeTone {
 					if snapMemo.Get().granted {
 						return display.BadgeWarning
@@ -357,7 +355,7 @@ func buildDetailExternalMCPSection(st *stateext.HubState, sig *HubSignals, entry
 				})
 			})
 			ui.Text(locales.ExtExternalMCPSecurityNotice).
-				Style(style.FontSize(theme.FontCaption), style.LineHeight(1.45), style.TextColor(inkMuted))
+				Style(style.FontSize(theme.FontCaption), style.LineHeight(1.45), style.TextColor(style.Palette.TextMuted))
 			ui.Show(func() bool {
 				s := snapMemo.Get()
 				return !s.installed && !s.granted
@@ -482,11 +480,11 @@ func SafeReadmeImageLoader(pluginDir string) func(rawURL string) (ui.ImageSource
 
 func buildDetailPromptsSection(entry coremarket.Entry, onTry func(string)) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkMuted })
 	accent := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Accent })
 	ui.Column().Key("market-detail-prompts").Style(style.Width(style.Fill), style.Gap(theme.Space8)).Children(func() {
-		ui.Text(locales.ExtMarketTryPromptsTitle).Style(style.FontSize(marketFontDetail), style.FontWeight(style.Weight(theme.WeightMedium)), style.TextColor(inkMuted))
+		ui.Text(locales.ExtMarketTryPromptsTitle).Style(
+			style.FontSize(marketFontDetail), style.FontWeight(style.Weight(theme.WeightMedium)), style.TextColor(style.Palette.TextMuted),
+		)
 		for i, pr := range entry.Prompts {
 			promptText := strings.TrimSpace(pr)
 			if promptText == "" {
@@ -509,7 +507,7 @@ func buildDetailPromptsSection(entry coremarket.Entry, onTry func(string)) {
 				Children: func(_ primitive.InteractiveState) {
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space8)).Children(func() {
 						ui.Icon(icons.Sparkles).Style(style.Width(14), style.Height(14), style.TextColor(accent), style.NoShrink(true))
-						ui.Text(promptText).Style(style.FontSize(marketFontLabel), style.TextColor(ink), style.Grow(1), style.MinWidth(0))
+						ui.Text(promptText).Style(style.FontSize(marketFontLabel), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0))
 					})
 				},
 			})

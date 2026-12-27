@@ -13,7 +13,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
@@ -49,6 +48,7 @@ type TabState struct {
 	TermFontFamily     string
 	TermFontSize       float32
 	Handle             ui.Element
+	uiCtx              *ui.Context
 	Visible            bool
 }
 
@@ -155,6 +155,7 @@ func (l *Leaf) Dispose(tabID int) {
 		st.SearchFocusPending = false
 		st.Visible = false
 		delete(l.h.tabs, tabID)
+		l.v.notifyTerminalMetaAndFrame()
 	}
 	l.h.notifyDisposed(tabID)
 }
@@ -327,8 +328,8 @@ func (a *view) openInDir(dir string) {
 		cdCmd := formatShellCDCommand(cleanDir, detectShellKindForState(existing))
 		sendTerminalCD(existing, cdCmd)
 		a.notifyPersist(existing.ID)
-		a.notifyPanel()
-		a.focusElementDeferred(&existing.Handle)
+		a.notifyTerminalMetaAndFrame()
+		a.focusElementDeferred(existing, &existing.Handle)
 		return
 	}
 
@@ -352,9 +353,9 @@ func (a *view) openInDir(dir string) {
 		st = a.host.tab(ref.ID)
 	}
 	a.notifyPersist(ref.ID)
-	a.notifyPanel()
+	a.notifyTerminalMetaAndFrame()
 	if st != nil && st.Term != nil {
-		a.focusElementDeferred(&st.Handle)
+		a.focusElementDeferred(st, &st.Handle)
 	}
 }
 
@@ -432,5 +433,16 @@ func (a *view) notifyPersist(tabID int) {
 }
 
 func (a *view) notifyPanel() {
-	a.app.Signals.Notify(kit.DomainPanel)
+	if a != nil && a.app != nil {
+		a.app.PanelSignals().BumpTerminal()
+	}
+}
+
+func (a *view) notifyTerminalMetaAndFrame() {
+	if a != nil && a.app != nil {
+		ps := a.app.PanelSignals()
+		ps.BumpTerminal()
+		ps.BumpTabMeta()
+		ps.BumpFrame()
+	}
 }

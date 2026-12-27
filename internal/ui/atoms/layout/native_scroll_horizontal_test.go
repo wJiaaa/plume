@@ -6,6 +6,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestNativeScrollSmoothMouseZeroBounceVerticalAndHorizontal(t *testing.T) {
@@ -174,6 +176,109 @@ func TestNativeScrollHorizontalTrackpadBounceAndMouseZeroBounceEndToEnd(t *testi
 	tester.Advance(48 * time.Millisecond)
 	if overX.Peek() != 0 {
 		t.Fatalf("鼠标横向滚动在右端抵边绝不可产生回弹，got=%.2f", overX.Peek())
+	}
+	assertCleanReactive(t, tester)
+}
+
+func TestNativeScrollWindowReduceMotionInsideStaticThemedBoxAndLiveToggle(t *testing.T) {
+	vst := ui.NewScrollState()
+	hst := ui.NewScrollState()
+	getVDrv := captureScrollDriver(t, "themed-vscroll")
+	var overX ui.Reader[float32]
+	var winCtx *ui.Context
+
+	// 静态色板刻意设置 Reduced=false，验证静态 ThemedBox 预览不会绕过窗口 ReduceMotion。
+	staticPal := theme.Compute(true, theme.AccentBlue, 0.5)
+	staticPal.Reduced = false
+
+	tester := ui.NewTester(func() {
+		winCtx = ui.Current()
+		winCtx.SetMotion(ui.MotionReduced)
+		theme.Bind(theme.StaticReader(staticPal))
+		winCtx.Root().Style(s.Background(staticPal.Shell))
+		theme.ThemedBox(staticPal, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				NativeScroll("themed-vscroll", vst, NativeScrollOptions{Height: 160}, func() {
+					for range 20 {
+						ui.Box().Style(s.Width(s.Fill), s.Height(40))
+					}
+				})
+				sc := ui.ScrollView().Style(
+					s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill), s.Height(80),
+				).Key("themed-hscroll").TrackScroll(hst).Scrollbars(false)
+				overX = AttachNativeHorizontalPhysics(sc, hst, NativeScrollHorizontalOptions{})
+				sc.Children(func() {
+					ui.Row().Style(s.NoShrink(true)).Children(func() {
+						ui.Box().Style(s.Width(1200), s.Height(60))
+					})
+				})
+			})
+		})
+	}, 400, 260)
+	defer tester.Close()
+	tester.Frame()
+
+	vDrv := getVDrv()
+	if vDrv == nil {
+		t.Fatal("未捕获到竖向物理驱动器")
+	}
+
+	// 1. 窗口 MotionReduced + 静态 ThemedBox(pal.Reduced=false)：竖向与横向触控板越界均必须零回弹，且滚轮 1 帧直达。
+	for range 3 {
+		tester.SendScroll(ui.Point{X: 200, Y: 80}, ui.ScrollEvent{DY: -40, Precise: true, Phase: ui.ScrollMoved})
+		tester.Advance(16 * time.Millisecond)
+	}
+	if vDrv.overSig.Peek() != 0 || vDrv.ph.bouncing {
+		t.Fatalf("静态 ThemedBox 内竖向触控板越界应遵循窗口 MotionReduced 零回弹：over=%.2f bouncing=%v", vDrv.overSig.Peek(), vDrv.ph.bouncing)
+	}
+	for range 3 {
+		tester.SendScroll(ui.Point{X: 200, Y: 200}, ui.ScrollEvent{DX: -40, Precise: true, Phase: ui.ScrollMoved})
+		tester.Advance(16 * time.Millisecond)
+	}
+	if overX.Peek() != 0 {
+		t.Fatalf("静态 ThemedBox 内横向触控板越界应遵循窗口 MotionReduced 零回弹：overX=%.2f", overX.Peek())
+	}
+	tester.Wheel(ui.Point{X: 200, Y: 80}, 0, 80, false, 0)
+	tester.Frame()
+	if abs32(vst.Y()-80) > 1.5 {
+		t.Fatalf("MotionReduced 下竖向滚轮应 1 帧直达 80，got=%.2f", vst.Y())
+	}
+	vst.ScrollTo(0, 0)
+	tester.Frame()
+
+	// 2. 热切窗口动效至 MotionFull：不重建子树，竖向与横向触控板越界立即恢复橡皮筋回弹。
+	winCtx.SetMotion(ui.MotionFull)
+	tester.Frame()
+	for range 3 {
+		tester.SendScroll(ui.Point{X: 200, Y: 80}, ui.ScrollEvent{DY: -40, Precise: true, Phase: ui.ScrollMoved})
+		tester.Advance(16 * time.Millisecond)
+	}
+	if vDrv.overSig.Peek() >= -5 {
+		t.Fatalf("热切 MotionFull 后竖向触控板越界应立即恢复橡皮筋拉伸，got=%.2f", vDrv.overSig.Peek())
+	}
+	tester.SendScroll(ui.Point{X: 200, Y: 80}, ui.ScrollEvent{Precise: true, Phase: ui.ScrollEnded})
+	tester.Advance(500 * time.Millisecond)
+
+	for range 3 {
+		tester.SendScroll(ui.Point{X: 200, Y: 200}, ui.ScrollEvent{DX: -40, Precise: true, Phase: ui.ScrollMoved})
+		tester.Advance(16 * time.Millisecond)
+	}
+	if overX.Peek() >= -5 {
+		t.Fatalf("热切 MotionFull 后横向触控板越界应立即恢复橡皮筋拉伸，got=%.2f", overX.Peek())
+	}
+	tester.SendScroll(ui.Point{X: 200, Y: 200}, ui.ScrollEvent{Precise: true, Phase: ui.ScrollEnded})
+	tester.Advance(500 * time.Millisecond)
+
+	// 3. 再次热切回 MotionReduced：横竖双向越界回弹立即重新关闭。
+	winCtx.SetMotion(ui.MotionReduced)
+	tester.Frame()
+	for range 3 {
+		tester.SendScroll(ui.Point{X: 200, Y: 80}, ui.ScrollEvent{DY: -40, Precise: true, Phase: ui.ScrollMoved})
+		tester.SendScroll(ui.Point{X: 200, Y: 200}, ui.ScrollEvent{DX: -40, Precise: true, Phase: ui.ScrollMoved})
+		tester.Advance(16 * time.Millisecond)
+	}
+	if vDrv.overSig.Peek() != 0 || overX.Peek() != 0 {
+		t.Fatalf("再次热切回 MotionReduced 后横竖均应立即停止回弹：overY=%.2f overX=%.2f", vDrv.overSig.Peek(), overX.Peek())
 	}
 	assertCleanReactive(t, tester)
 }

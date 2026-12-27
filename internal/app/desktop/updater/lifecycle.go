@@ -8,9 +8,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform/ota"
+	"plume/internal/ui/tokens/theme"
 )
 
 // shutdownAndFlush 在应用退出时安全取消正在进行的 OTA 下载并限时等待 .part/.meta 刷盘落位。
@@ -101,10 +101,10 @@ func (a *view) startAutoUpdateLoop(stopCh <-chan struct{}) {
 // refreshOpenAtLogin 同步查询一次系统开机启动状态并更新缓存，避免每帧渲染重复阻塞主线程。
 func (a *view) refreshOpenAtLogin() bool {
 	if a.app.Host.OpenAtLogin == nil {
-		a.app.Settings.OpenAtLoginState = false
+		a.app.Settings.SetOpenAtLogin(false)
 		return false
 	}
-	a.app.Settings.OpenAtLoginState = a.app.Host.OpenAtLogin()
+	a.app.Settings.SetOpenAtLogin(a.app.Host.OpenAtLogin())
 	a.app.Settings.OpenAtLoginLoaded = true
 	return a.app.Settings.OpenAtLoginState
 }
@@ -114,7 +114,18 @@ func (a *view) isOpenAtLogin() bool {
 		return false
 	}
 	if !a.app.Settings.OpenAtLoginLoaded {
-		return a.refreshOpenAtLogin()
+		val := a.app.Host.OpenAtLogin()
+		a.app.Settings.OpenAtLoginLoaded = true
+		if c := theme.TryCurrentUI(); c != nil {
+			// 因为 isOpenAtLogin 既可能在 Application.Ready 托盘冷启动（窗外）调用，也可能在常规页或预热的构建期（窗内）被惰性调用，
+			// 所以必须用主线程安全的 TryCurrentUI() 区分有窗/无窗，避免窗外调 ui.Current() 直接 panic，同时窗内经 c.Post 对齐 openAtLoginSig 避免 OwnedWrites。
+			a.app.Settings.OpenAtLoginState = val
+			c.Post(func() {
+				a.app.Settings.SetOpenAtLogin(a.app.Settings.OpenAtLoginState)
+			})
+		} else {
+			a.app.Settings.SetOpenAtLogin(val)
+		}
 	}
 	return a.app.Settings.OpenAtLoginState
 }
@@ -128,7 +139,11 @@ func (a *view) toggleOpenAtLogin(enabled bool) {
 		a.app.PushToast(ui.Toast{Title: locales.UpdaterLaunchAtLoginFailedToast(err.Error()), Type: "error"})
 		return
 	}
-	a.app.Settings.OpenAtLoginState = enabled
+	// 因为构建期惰性查询的 c.Post 可能尚未落位，若明文缓存与目标值不同，先对齐旧信号再切新值，
+	// 避免 openAtLoginSig 仍停留在 enabled 导致本次 SetOpenAtLogin 被等值去重吞掉。
+	if a.app.Settings.OpenAtLoginState != enabled {
+		a.app.Settings.SetOpenAtLogin(a.app.Settings.OpenAtLoginState)
+	}
+	a.app.Settings.SetOpenAtLogin(enabled)
 	a.app.Settings.OpenAtLoginLoaded = true
-	a.app.Signals.Notify(kit.DomainSettings)
 }

@@ -249,11 +249,6 @@ func (c *Client) Close() error {
 	return c.session.Close()
 }
 
-// ParseRawJSON 辅助解码任意 JSON 对象（便于扩展测试与调用方解构）。
-func ParseRawJSON(raw json.RawMessage, dst any) error {
-	return json.Unmarshal(raw, dst)
-}
-
 func canonicalIDKey(raw json.RawMessage) string {
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {

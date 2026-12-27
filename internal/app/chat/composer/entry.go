@@ -24,7 +24,6 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/mascot/pixelfox"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -99,7 +98,7 @@ type PluginSlotsHost struct {
 	ExecuteSlashCommand    func(sessionID, name, args string) stateplugins.CommandExecOutcome
 	DollarCommands         func(locales.Messages) []commands.Entry
 	ExecuteDollarCommand   func(sessionID, name, args string) bool
-	QueueActions           func(stateplugins.QueueActionReq, locales.Messages) []stateplugins.QueueActionItem
+	QueueActions           func(stateplugins.QueueActionReq) []stateplugins.QueueActionItem
 }
 
 // Host 组合 composer 包所需的正交跨业务域子契约与插件窄槽位契约。
@@ -127,15 +126,11 @@ func (a *view) syncDraftCrossWindow(pc paneComposer) {
 	if pc.cp.IsPopout() {
 		if a.host.SyncSessionWindowDraft != nil {
 			a.host.SyncSessionWindowDraft(sid)
-			a.app.Signals.Notify(kit.DomainComposer)
 		}
 		return
 	}
 	if a.host.PushDraftToSessionWindow != nil {
 		a.host.PushDraftToSessionWindow(sid, pc.draft.Input)
-		if sw := a.app.SessionWindows[sid]; sw != nil && !sw.Closing {
-			a.app.Signals.Notify(kit.DomainComposer)
-		}
 	}
 }
 func (a *view) openAttachmentsDialogFor(pc paneComposer) {
@@ -175,23 +170,13 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 			a.host.FocusPane(pc.cp)
 		}
 		if a.host.SubmitComposer != nil {
-			wasCentered := pc.draft.ComposerLastCentered
-			trimmed := strings.TrimSpace(pc.draft.Input)
-			hasPayload := trimmed != "" || len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0
-			var sendIn pixelfox.SendInput
-			prevInput := pc.draft.Input
-			prevAttCount := len(pc.draft.Attachments)
-			if wasCentered && hasPayload {
+			hasPayload := strings.TrimSpace(pc.draft.Input) != "" || len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0
+			if pc.draft.ComposerLastCentered && hasPayload {
 				pc.draft.ComposerFlightPending = true
-				sendIn = buildWelcomeFoxSendInput(pc)
-			} else if hasPayload {
-				dismissWelcomeFoxSendShow(a.app, pc.cp)
 			}
+			react := prepareWelcomeFoxSend(a.app, pc, hasPayload)
 			a.host.SubmitComposer(pc.draft.Input, later, func(s string) { pc.draft.ComposerField.SetMarkdown(s, &pc.draft.Input) })
-			if wasCentered && hasPayload && !isWelcomeFoxLocalSlashCommand(trimmed) &&
-				(pc.draft.ComposerFlightPending || pc.draft.Input != prevInput || len(pc.draft.Attachments) < prevAttCount) {
-				triggerWelcomeFoxSendReaction(a.app, pc.cp, sendIn)
-			}
+			react()
 		}
 		return
 	}
@@ -202,7 +187,9 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 	clearDraft := func() {
 		pc.draft.ClearMedia()
 		pc.cp.EnsureComposer().ClearText(func(s string) { pc.draft.ComposerField.SetMarkdown(s, &pc.draft.Input) })
-		a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+		if ps := a.app.PaneScopeFor(pc.cp); ps != nil {
+			ps.SyncTransientComposerPopovers()
+		}
 	}
 	if inv, ok := commands.ParseInvocation(strings.TrimSpace(raw)); ok {
 		if inv.Trigger == '/' && a.host.ExecuteSlashCommand != nil {
@@ -250,18 +237,20 @@ func BuildAutocompleteItems(a *state.App, h *Host, m locales.Messages, trig stat
 	v := newView(a, h)
 	return v.buildAutocompleteItemsFor(v.composerBinding(a.ActivePane()), m, trig, now)
 }
-func BuildComposer(a *state.App, h *Host, centered bool) {
-	newView(a, h).buildComposerFor(centered, a.ActivePane())
+
+// PersistentOptions 配置每窗格唯一常驻输入框的响应式布局模式。
+type PersistentOptions struct {
+	Centered func() bool
 }
 
 // BuildComposerFor 为指定 ChatPane 渲染会话与键隔离的底部输入框卡片（含插件扩展槽与子窗格精简）。
 func BuildComposerFor(a *state.App, h *Host, cp *pane.ChatPane) {
-	newView(a, h).buildComposerFor(false, cp)
+	newView(a, h).buildComposerFor(PersistentOptions{}, cp)
 }
 
-// BuildComposerCenteredFor 为指定 ChatPane 渲染居中欢迎页或底部停靠形态的输入框卡片。
-func BuildComposerCenteredFor(a *state.App, h *Host, centered bool, cp *pane.ChatPane) {
-	newView(a, h).buildComposerFor(centered, cp)
+// BuildComposerPersistentFor 为指定 ChatPane 挂载唯一常驻输入框，居中/停靠与审批宿主均随派生状态实时切换。
+func BuildComposerPersistentFor(a *state.App, h *Host, cp *pane.ChatPane, opts PersistentOptions) {
+	newView(a, h).buildComposerFor(opts, cp)
 }
 
 // BuildComposerAutocompletePopover 在主窗口当前激活窗格挂载输入框自动补全浮层（委托至 BuildComposerAutocompletePopoverFor）。
@@ -310,11 +299,6 @@ func ActiveCommandArgHint(a *state.App, h *Host, m locales.Messages) (string, st
 }
 func InvalidateAutocompleteCaches(a *state.App) {
 	newView(a, nil).invalidateAutocompleteCaches()
-}
-
-// ApplyCompletionInsert 替换输入框中的补全区间并返回新文本与光标位置。
-func ApplyCompletionInsert(text string, startRune, endRune int, baseInsert string) (next string, cursorRunes int) {
-	return applyCompletionInsert(text, startRune, endRune, baseInsert)
 }
 
 // AttachPendingAttachmentsFor 为指定 ChatPane 追加附件编号并在光标处落下内联芯片。
@@ -380,36 +364,33 @@ const (
 func (a *view) buildComposerAuxSlot(
 	pc paneComposer,
 	pal ui.Reader[theme.Palette],
-	centered, isChild bool,
+	reactiveCentered func() bool,
+	isChild bool,
 	currentView func() *state.SessionView,
 	resolveOuterW func() float32,
 ) ui.Reader[ui.Size] {
 	c := ui.Current()
 	readRed := a.reducedReader(pal)
 	auxSpring := ui.Animation{
-		Spring:    ui.SpringOptions{Duration: composerAuxSpringDur, Bounce: 0},
-		NonMotion: true,
+		Spring: ui.SpringOptions{Duration: composerAuxSpringDur, Bounce: 0},
 	}
 	fadeSpec := ui.Animation{Duration: composerAuxFadeInDur, Ease: anim.EasePlumeOut, NonMotion: true}
 
-	type auxSessKey struct {
-		sv  *state.SessionView
-		sid string
-	}
 	viewKeyMemo := ui.NewMemo(func() auxSessKey {
-		a.watchDomains(kit.DomainChat, kit.DomainLayout)
+		_, _ = a.app.WatchStageNav(), a.app.WatchViewsRev()
 		if sv := currentView(); sv != nil {
 			return auxSessKey{sv: sv, sid: pc.sid()}
 		}
 		return auxSessKey{}
 	})
 	queueViewMemo := ui.NewMemo(func() *state.SessionView {
-		a.watchDomains(kit.DomainChat, kit.DomainLayout)
+		_, _ = a.app.WatchStageNav(), a.app.WatchViewsRev()
 		return currentView()
 	})
 	suppressTodo := func() bool { return chattools.ApprovalBannerSuppressesInlineCard(a.app, pc.cp) }
 	type auxFlags struct{ planOrTodo, queue bool }
 	auxFlagsMemo := ui.NewMemo(func() auxFlags {
+		centered := reactiveCentered != nil && reactiveCentered()
 		pt, q := a.composerAuxFlags(pc, centered, isChild, currentView, suppressTodo)
 		return auxFlags{pt, q}
 	})
@@ -537,30 +518,12 @@ func (a *view) buildComposerAuxSlot(
 		)
 		innerSize = inner.Size()
 		inner.Children(func() {
-			if !centered {
-				ui.DynamicOn(viewKeyMemo.Get, func(k auxSessKey) {
-					if k.sv == nil {
-						return
-					}
-					if !isChild {
-						anim.InlineRelayFade(
-							pc.scoped("plan-dock-relay"),
-							suppressTodo,
-							func() bool { return a.hasDockedPlanForPane(pc.cp, k.sv) },
-							readRed,
-							func() { cards.BuildDockedComposerPlanLive(a.app, a.host.Cards, k.sv, suppressTodo) },
-						)
-					}
-					anim.InlineRelayFade(
-						pc.scoped("todo-inline-relay"),
-						suppressTodo,
-						func() bool { return cards.HasOpenSessionTodos(a.app, k.sv) },
-						readRed,
-						func() {
-							cards.BuildInlineTodoCardLive(a.app, a.host.Cards, k.sv, colWFn, suppressTodo)
-						},
-					)
+			if reactiveCentered != nil {
+				ui.Show(func() bool { return !reactiveCentered() }, func() {
+					a.buildComposerAuxCards(pc, viewKeyMemo, isChild, suppressTodo, colWFn, readRed)
 				})
+			} else {
+				a.buildComposerAuxCards(pc, viewKeyMemo, isChild, suppressTodo, colWFn, readRed)
 			}
 			ui.Box().Key(pc.scoped("queue-slot-wrap")).Style(s.Width(s.Fill), s.Shrink(0), s.Dynamic(func() s.Attr {
 				if f := auxFlagsMemo.Get(); f.queue && f.planOrTodo {

@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -30,7 +31,6 @@ func (a *view) buildPlanToolbar(
 	c := ui.Current()
 	pal := theme.Reader()
 	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
-	ink := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	type toolbarSnap struct {
@@ -63,7 +63,7 @@ func (a *view) buildPlanToolbar(
 			showSource:  st.ShowSource,
 			label:       label,
 			filePath:    st.FilePath,
-			shortPath:   kit.ShortenHomePath(st.FilePath),
+			shortPath:   display.ShortPath(st.FilePath, 0),
 		}
 	})
 	labelFn := func() string { return snapMemo.Get().label }
@@ -75,7 +75,7 @@ func (a *view) buildPlanToolbar(
 	ui.Row().Key(fmt.Sprintf("plan-bar-%d", tabID)).Style(
 		s.NoShrink(true), s.Width(s.Fill), s.Height(36),
 		s.Padding(0, 10, 0, 12), s.Gap(6), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
-		s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })),
+		s.Background(s.Palette.Background),
 		s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
 		ui.Show(func() bool { return snapMemo.Get().hasPlan }, func() {
@@ -117,14 +117,14 @@ func (a *view) buildPlanToolbar(
 					},
 					Children: func(primitive.InteractiveState) {
 						ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-							ui.Text(labelFn).Style(s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true))
+							ui.Text(labelFn).Style(s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.SingleLine(true))
 							action.DropdownChevron(fmt.Sprintf("plan-picker-chev-%d", tabID), func() bool { return snapMemo.Get().pickerOpen }, 11, inkFaint)
 						})
 					},
 				})
 			}, func() {
 				ui.Text(labelFn).Tooltip(pathFn).Style(
-					s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.NoShrink(true),
+					s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.SingleLine(true), s.NoShrink(true),
 				)
 			})
 
@@ -138,10 +138,9 @@ func (a *view) buildPlanToolbar(
 
 			ui.Show(hasPath, func() {
 				openTipFn := func() string {
-					_ = a.app.Signals.Watch(kit.DomainSettings)
-					_ = a.app.Signals.Watch(kit.DomainEditors)
+					_ = a.app.EditorsRev()
 					m := msgsFn()
-					if ed, ok := kit.PreferredEditorCachedFor(a.app.Prefs.PreferredEditor); ok {
+					if ed, ok := kit.PreferredEditorCachedFor(a.app.Prefs.PreferredEditor()); ok {
 						return m.MdContextOpenInEditor(ed.Name)
 					}
 					return m.PlanOpenExternalTip()
@@ -339,7 +338,7 @@ func (a *view) openPlanFileExternal(path string) {
 	if strings.TrimSpace(path) == "" {
 		return
 	}
-	if ed, ok := kit.PreferredEditorFor(a.app.Prefs.PreferredEditor); ok {
+	if ed, ok := kit.PreferredEditorFor(a.app.Prefs.PreferredEditor()); ok {
 		if err := kit.OpenPathInEditor(ed, path, 0); err != nil {
 			a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 		}
@@ -369,20 +368,19 @@ func (a *view) buildPlanExternalAppMenu(
 		OnClose:   func() { open.Set(false) },
 		Body: func(_ ui.Element) {
 			ui.DynamicOn(func() uint64 {
-				return a.app.Signals.Watch(kit.DomainEditors)
+				return a.app.EditorsRev()
 			}, func(uint64) {
 				editors, _ := kit.CachedInstalledEditors()
-				pref := strings.TrimSpace(a.app.Prefs.PreferredEditor)
 				for _, item := range editors {
 					ed := item
 					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:      fmt.Sprintf("plan-ext-ed-%d-%s", tabID, ed.ID),
 						Icon:     icons.ExternalLink,
 						Title:    func() string { return ed.Name },
-						Selected: func() bool { return pref == ed.ID },
+						Selected: func() bool { return strings.TrimSpace(a.app.Prefs.PreferredEditor()) == ed.ID },
 						OnClick: func() {
 							open.Set(false)
-							a.app.Prefs.PreferredEditor = ed.ID
+							a.app.Prefs.SetPreferredEditor(ed.ID)
 							a.app.SavePreferences()
 							if err := kit.OpenPathInEditor(ed, filePath, 0); err != nil {
 								a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
@@ -394,7 +392,7 @@ func (a *view) buildPlanExternalAppMenu(
 					Key:      fmt.Sprintf("plan-ext-sys-%d", tabID),
 					Icon:     icons.FileText,
 					Title:    locales.PreviewOpenDefault,
-					Selected: func() bool { return pref == "" },
+					Selected: func() bool { return strings.TrimSpace(a.app.Prefs.PreferredEditor()) == "" },
 					OnClick: func() {
 						open.Set(false)
 						a.app.OpenLocalPath(filePath)

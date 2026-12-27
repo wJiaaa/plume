@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/overlay"
 )
 
 func (a *view) loadPurgePreviewAsync(req *state.StoragePurgeConfirmState, cutoffMs, startMs, endMs int64) {
@@ -39,7 +40,7 @@ func (a *view) loadPurgePreviewAsync(req *state.StoragePurgeConfirmState, cutoff
 		}
 		update(func() {
 			// 通过指针身份校验忽略已关闭或被新弹窗覆盖的过期预览回调。
-			if a.app.MainWindow().Confirms.StoragePurge != req {
+			if a.app.MainWindow().Confirms.PeekStoragePurge() != req {
 				return
 			}
 			req.Loading = false
@@ -52,7 +53,7 @@ func (a *view) loadPurgePreviewAsync(req *state.StoragePurgeConfirmState, cutoff
 				req.RootCount = rootCount
 				req.ChildCount = childCount
 			}
-			a.app.Signals.Notify(kit.DomainOverlays)
+			a.app.MainWindow().Confirms.NotifyStoragePurgeUpdated()
 		})
 	}()
 }
@@ -67,10 +68,8 @@ func (a *view) requestPurgeSessionsOlderThan(days int) {
 		CutoffMs: cutoffMs,
 	}
 	win := a.app.MainWindow()
-	win.Confirms.StoragePurge = req
-	win.SyncConfirmDialogSignals()
+	win.Confirms.SetStoragePurge(req)
 	a.loadPurgePreviewAsync(req, cutoffMs, 0, 0)
-	a.app.Signals.Notify(kit.DomainOverlays)
 }
 
 func (a *view) requestPurgeSessionsInDateRange() {
@@ -80,10 +79,11 @@ func (a *view) requestPurgeSessionsInDateRange() {
 	startMs, endMs, ok := form.ParseDateRange(a.app.Settings.StorageDateStart, a.app.Settings.StorageDateEnd)
 	if !ok {
 		a.app.Settings.StorageDateErr = locales.SettingsStorageDateInvalid()
-		a.app.Signals.Notify(kit.DomainSettings)
+		a.app.Settings.BumpStorageRev()
 		return
 	}
 	a.app.Settings.StorageDateErr = ""
+	a.app.Settings.BumpStorageRev()
 	req := &state.StoragePurgeConfirmState{
 		Start:   a.app.Settings.StorageDateStart,
 		End:     a.app.Settings.StorageDateEnd,
@@ -91,10 +91,8 @@ func (a *view) requestPurgeSessionsInDateRange() {
 		EndMs:   endMs,
 	}
 	win := a.app.MainWindow()
-	win.Confirms.StoragePurge = req
-	win.SyncConfirmDialogSignals()
+	win.Confirms.SetStoragePurge(req)
 	a.loadPurgePreviewAsync(req, 0, startMs, endMs)
-	a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 }
 
 func (a *view) confirmBatchDeleteArchivedSessions(ids []string) {
@@ -124,7 +122,7 @@ func (a *view) confirmBatchDeleteArchivedSessions(ids []string) {
 		return
 	}
 	a.app.Settings.ArchivedClearBusy = true
-	a.app.Signals.Notify(kit.DomainSettings)
+	a.app.Settings.BumpArchivedRev()
 	cancelIDs := append([]string(nil), copied...)
 	for _, item := range a.app.Sessions {
 		if !selectedSet[item.ID] && (selectedSet[item.ParentSessionID] || (item.IsChild() && selectedSet[item.ParentID()])) {
@@ -158,7 +156,7 @@ func (a *view) confirmBatchDeleteArchivedSessions(ids []string) {
 		if a.host.ReloadSessions != nil {
 			a.host.ReloadSessions()
 		}
-		a.app.Signals.Notify(kit.DomainSettings)
+		a.app.Settings.BumpArchivedRev()
 		a.refreshStorageInfo()
 	}
 	accepted := state.SubmitSessionWrite(a.app.RT, func() ([]string, error) {
@@ -185,11 +183,12 @@ func (a *view) confirmBatchDeleteArchivedSessions(ids []string) {
 	if !accepted {
 		a.app.Settings.ArchivedClearBusy = false
 		a.app.PushToast(ui.Toast{Title: locales.SettingsStoragePurgeFailed(context.Canceled.Error()), Type: "error"})
-		a.app.Signals.Notify(kit.DomainSettings)
+		a.app.Settings.BumpArchivedRev()
 	}
 }
 
-func formatPurgeConfirmDetail(m locales.Messages, pc *state.StoragePurgeConfirmState) string {
+func formatPurgeConfirmDetail(locale string, pc *state.StoragePurgeConfirmState) string {
+	m := locales.In(locale)
 	detail := m.SettingsStoragePurgeRangeConfirmDetail(pc.Start, pc.End)
 	if pc.Days > 0 {
 		detail = m.SettingsStoragePurgeDaysConfirmDetail(pc.Days)
@@ -224,8 +223,7 @@ func (a *view) buildStorageAndArchiveConfirmDialogs(win *state.WindowScope) {
 		previewErr   string
 	}
 	ui.DynamicOn(func() purgeKey {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		pc := win.Confirms.StoragePurge
+		pc := win.Confirms.WatchStoragePurge()
 		if pc == nil {
 			return purgeKey{}
 		}
@@ -248,21 +246,17 @@ func (a *view) buildStorageAndArchiveConfirmDialogs(win *state.WindowScope) {
 			Width:        420,
 			EstHeight:    196,
 			Title:        locales.SettingsStoragePurgeConfirmTitle,
-			Detail:       func() string { return formatPurgeConfirmDetail(locales.In(c.Locale()), pc) },
+			Detail:       func() string { return formatPurgeConfirmDetail(c.Locale(), pc) },
 			CancelKey:    "storage-purge-cancel",
 			ConfirmKey:   "storage-purge-ok",
 			ConfirmLabel: locales.SettingsStoragePurgeConfirmAction,
-			ConfirmTone:  kit.DialogToneDanger,
+			ConfirmTone:  overlay.DialogToneDanger,
 			OnCancel: func() {
-				win.Confirms.StoragePurge = nil
-				win.SyncConfirmDialogSignals()
-				a.app.Signals.Notify(kit.DomainOverlays)
+				win.Confirms.SetStoragePurge(nil)
 			},
 			OnConfirm: func() {
-				req := win.Confirms.StoragePurge
-				win.Confirms.StoragePurge = nil
-				win.SyncConfirmDialogSignals()
-				a.app.Signals.Notify(kit.DomainOverlays)
+				req := win.Confirms.PeekStoragePurge()
+				win.Confirms.SetStoragePurge(nil)
 				if req == nil {
 					return
 				}
@@ -275,10 +269,7 @@ func (a *view) buildStorageAndArchiveConfirmDialogs(win *state.WindowScope) {
 		})
 	})
 
-	ui.DynamicOn(func() int {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		return len(win.Confirms.ArchivedBatchDeleteIDs)
-	}, func(count int) {
+	ui.DynamicOn(win.Confirms.WatchArchivedBatchDeleteCount, func(count int) {
 		if count == 0 {
 			return
 		}
@@ -292,17 +283,13 @@ func (a *view) buildStorageAndArchiveConfirmDialogs(win *state.WindowScope) {
 			CancelKey:    "arch-bdel-cancel",
 			ConfirmKey:   "arch-bdel-ok",
 			ConfirmLabel: locales.CommonDelete,
-			ConfirmTone:  kit.DialogToneDanger,
+			ConfirmTone:  overlay.DialogToneDanger,
 			OnCancel: func() {
-				win.Confirms.ArchivedBatchDeleteIDs = nil
-				win.SyncConfirmDialogSignals()
-				a.app.Signals.Notify(kit.DomainOverlays)
+				win.Confirms.SetArchivedBatchDeleteIDs(nil)
 			},
 			OnConfirm: func() {
 				pending := win.Confirms.ArchivedBatchDeleteIDs
-				win.Confirms.ArchivedBatchDeleteIDs = nil
-				win.SyncConfirmDialogSignals()
-				a.app.Signals.Notify(kit.DomainOverlays)
+				win.Confirms.SetArchivedBatchDeleteIDs(nil)
 				a.confirmBatchDeleteArchivedSessions(pending)
 			},
 		})

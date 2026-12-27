@@ -19,26 +19,26 @@ func TestTranscriptWindowBoundsAndHideCounts(t *testing.T) {
 	if s, e := zero.Bounds(25); s != 15 || e != 25 {
 		t.Fatalf("total=25 默认应展示末尾 10 轮 (15,25)，got (%d,%d)", s, e)
 	}
-	if zero.HiddenEarlier(25) != 15 || zero.HiddenLater(25) != 0 || zero.HasLater(25) {
-		t.Fatalf("默认末尾窗口隐藏计数异常：earlier=%d later=%d hasLater=%v",
-			zero.HiddenEarlier(25), zero.HiddenLater(25), zero.HasLater(25))
+	if zero.HiddenLater(25) != 0 || zero.HasLater(25) {
+		t.Fatalf("默认末尾窗口隐藏计数异常：later=%d hasLater=%v",
+			zero.HiddenLater(25), zero.HasLater(25))
 	}
 
 	pinned := TranscriptWindow{Size: 10, End: 14}
 	if s, e := pinned.Bounds(25); s != 4 || e != 14 {
 		t.Fatalf("固定右边界 End=14 应返回 (4,14)，got (%d,%d)", s, e)
 	}
-	if pinned.HiddenEarlier(25) != 4 || pinned.HiddenLater(25) != 11 || !pinned.HasLater(25) {
-		t.Fatalf("固定右边界隐藏计数异常：earlier=%d later=%d hasLater=%v",
-			pinned.HiddenEarlier(25), pinned.HiddenLater(25), pinned.HasLater(25))
+	if pinned.HiddenLater(25) != 11 || !pinned.HasLater(25) {
+		t.Fatalf("固定右边界隐藏计数异常：later=%d hasLater=%v",
+			pinned.HiddenLater(25), pinned.HasLater(25))
 	}
 
 	// 撤回缩容边界：总轮数缩到小于 End 与 Size 时自动夹紧且不越界。
 	if s, e := pinned.Bounds(8); s != 0 || e != 8 {
 		t.Fatalf("撤回缩容到 8 轮应夹紧为 (0,8)，got (%d,%d)", s, e)
 	}
-	if pinned.HasLater(8) || pinned.HiddenEarlier(8) != 0 || pinned.HiddenLater(8) != 0 {
-		t.Fatalf("撤回缩容后不应残留前后隐藏计数")
+	if pinned.HasLater(8) || pinned.HiddenLater(8) != 0 {
+		t.Fatalf("撤回缩容后不应残留后向隐藏计数")
 	}
 }
 
@@ -107,15 +107,15 @@ func TestTranscriptWindowLatestKeepLastAndReveal(t *testing.T) {
 		t.Fatalf("Latest 应将低于默认值的 Size 恢复为 %d，got %+v", DefaultTranscriptWindowTurns, small)
 	}
 
-	// KeepLast 按下限 10 收回容量并清零 End。
+	// KeepLastWithMin 传 <=0 下限时按下限 10 收回容量并清零 End。
 	w.End = 18
-	w.KeepLast(14)
+	w.KeepLastWithMin(14, 0)
 	if w.End != 0 || w.Size != 14 {
-		t.Fatalf("KeepLast(14) 结果异常：%+v", w)
+		t.Fatalf("KeepLastWithMin(14, 0) 结果异常：%+v", w)
 	}
-	w.KeepLast(4)
+	w.KeepLastWithMin(4, 0)
 	if w.End != 0 || w.Size != DefaultTranscriptWindowTurns {
-		t.Fatalf("KeepLast(4) 应夹紧到 %d，got %+v", DefaultTranscriptWindowTurns, w)
+		t.Fatalf("KeepLastWithMin(4, 0) 应夹紧到 %d，got %+v", DefaultTranscriptWindowTurns, w)
 	}
 
 	// Reveal：空会话或已在窗内返回 false。

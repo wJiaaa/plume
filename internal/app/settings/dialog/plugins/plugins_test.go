@@ -46,7 +46,7 @@ func TestPluginsSettingsPageRenderToggleSettingsAndThemes(t *testing.T) {
 
 	host := Host{
 		Reduced: true,
-		Catalog: func(locales.Messages) []stateplugins.PluginOverview {
+		Catalog: func(string) []stateplugins.PluginOverview {
 			splitStatus := stateplugins.StatusDisabled
 			splitPhase := "stopped"
 			if splitEnabled {
@@ -142,7 +142,7 @@ func TestPluginsSettingsPageRenderToggleSettingsAndThemes(t *testing.T) {
 				return errors.New("plugin not found")
 			}
 		},
-		BuildSettingsBody: func(pluginID string, _ locales.Messages) bool {
+		BuildSettingsBody: func(pluginID string) bool {
 			if pluginID != "plume.sample-workspace" {
 				return false
 			}
@@ -158,15 +158,16 @@ func TestPluginsSettingsPageRenderToggleSettingsAndThemes(t *testing.T) {
 	}
 
 	tester := ui.NewTester(func() {
-		ui.DynamicOn(dark.Get, func(isDark bool) {
-			p := theme.Compute(isDark, s.Hex("#3B82F6"), 0)
-			theme.With(p, func() {
-				ui.ScrollView().Key("test-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-					BuildPage(m, st, host)
-				})
-			})
+		pal := ui.NewMemo(func() theme.Palette {
+			return theme.Compute(dark.Get(), s.Hex("#3B82F6"), 0)
+		})
+		theme.Bind(pal)
+		ui.ScrollView().Key("test-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPage(st, host)
 		})
 	}, 760, 860)
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
 
 	// 1. 首帧验证内置+外部列表、状态、运行时/来源/权限摘要徽标与 isolation_unavailable 原因徽标，且不再展示只读硬编码。
 	tester.Frame()
@@ -329,7 +330,7 @@ func TestPluginsSettingsExternalDiagnosticsAndInlineSettings(t *testing.T) {
 	var toggledVal bool
 	host := Host{
 		Reduced: true,
-		Catalog: func(locales.Messages) []stateplugins.PluginOverview {
+		Catalog: func(string) []stateplugins.PluginOverview {
 			return []stateplugins.PluginOverview{
 				{
 					ID:           "vendor.dep-missing",
@@ -362,7 +363,7 @@ func TestPluginsSettingsExternalDiagnosticsAndInlineSettings(t *testing.T) {
 			toggledVal = enabled
 			return nil
 		},
-		BuildSettingsBody: func(pluginID string, _ locales.Messages) bool {
+		BuildSettingsBody: func(pluginID string) bool {
 			ui.Text("外部插件内联设置表单").Key("ext-settings-body-"+pluginID).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.Peek().Ink))
 			return true
 		},
@@ -370,12 +371,13 @@ func TestPluginsSettingsExternalDiagnosticsAndInlineSettings(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#3B82F6"), 0)
-		theme.With(p, func() {
-			ui.ScrollView().Key("ext-diag-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildPage(m, st, host)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.ScrollView().Key("ext-diag-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPage(st, host)
 		})
 	}, 780, 960)
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
 
 	tester.Frame()
 	for _, want := range []string{
@@ -437,14 +439,15 @@ func TestPluginsSettingsPageEmptyExternalAndEnglish(t *testing.T) {
 	m := locales.In("en")
 	host := Host{
 		Reduced: true,
-		Catalog: func(locales.Messages) []stateplugins.PluginOverview { return nil },
+		Catalog: func(string) []stateplugins.PluginOverview { return nil },
 	}
 	tester := ui.NewTester(func() {
 		p := theme.Compute(true, s.Hex("#3B82F6"), 0)
-		theme.With(p, func() {
-			BuildPage(m, st, host)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildPage(st, host)
 	}, 720, 600)
+	defer tester.SetLocale("")
+	tester.SetLocale("en")
 
 	tester.Frame()
 	for _, want := range []string{
@@ -477,7 +480,7 @@ func TestPluginsSettingsExternalEngineProbeRowDetailAndErrors(t *testing.T) {
 
 	host := Host{
 		Reduced: true,
-		Catalog: func(locales.Messages) []stateplugins.PluginOverview {
+		Catalog: func(string) []stateplugins.PluginOverview {
 			return []stateplugins.PluginOverview{{
 				ID:             "com.plume.codex",
 				Name:           "Codex Plugin",
@@ -524,22 +527,23 @@ func TestPluginsSettingsExternalEngineProbeRowDetailAndErrors(t *testing.T) {
 				}},
 			}}
 		},
-		BuildSettingsBody: func(pluginID string, _ locales.Messages) bool {
+		BuildSettingsBody: func(pluginID string) bool {
 			ui.Text("Codex 插件配置区").Key("codex-cfg-"+pluginID).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.Peek().Ink))
 			return true
 		},
 	}
 
 	tester := ui.NewTester(func() {
-		ui.DynamicOn(dark.Get, func(isDark bool) {
-			p := theme.Compute(isDark, s.Hex("#3B82F6"), 0)
-			theme.With(p, func() {
-				ui.ScrollView().Key("engine-probe-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-					BuildPage(m, st, host)
-				})
-			})
+		pal := ui.NewMemo(func() theme.Palette {
+			return theme.Compute(dark.Get(), s.Hex("#3B82F6"), 0)
+		})
+		theme.Bind(pal)
+		ui.ScrollView().Key("engine-probe-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPage(st, host)
 		})
 	}, 780, 860)
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
 
 	// 1. 列表页首帧渲染引擎摘要与「重新探测 CLI 与模型」按钮。
 	tester.Frame()
@@ -638,7 +642,7 @@ func TestPluginsSettingsMarketAutoUpdateSwitch(t *testing.T) {
 	st := &State{}
 	host := Host{
 		Reduced: true,
-		Catalog: func(locales.Messages) []stateplugins.PluginOverview { return nil },
+		Catalog: func(string) []stateplugins.PluginOverview { return nil },
 		MarketAutoUpdateEnabled: func() bool {
 			return autoUpdate
 		},
@@ -650,9 +654,11 @@ func TestPluginsSettingsMarketAutoUpdateSwitch(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
-			BuildPage(m, st, host)
+			BuildPage(st, host)
 		})
 	}, 900, 600)
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
 	if !tester.HasText(m.SettingsPluginsAutoUpdateTitle()) || !tester.HasText(m.SettingsPluginsAutoUpdateDetail()) {
@@ -684,21 +690,23 @@ func TestPluginsSettingsDesiredEnabledFaultedSwitchStaysOn(t *testing.T) {
 	m := locales.In("zh-Hans")
 
 	// 1. 验证全部 5 个运行阶段的徽章文案与语义色映射。
+	active := locales.In(locales.ActiveLocale())
 	badgeCases := []struct {
 		name     string
 		item     stateplugins.PluginOverview
 		wantText string
 		wantTone display.BadgeTone
 	}{
-		{"ready", stateplugins.PluginOverview{DesiredEnabled: true, Phase: "ready"}, m.SettingsPluginsStatusEnabled(), display.BadgeSuccess},
-		{"starting", stateplugins.PluginOverview{DesiredEnabled: true, Phase: "starting"}, m.ExtStateConnecting(), display.BadgeInfo},
-		{"stopped-desired-on", stateplugins.PluginOverview{DesiredEnabled: true, Phase: "stopped"}, m.ToolStatusStopped(), display.BadgeNeutral},
-		{"stopped-desired-off", stateplugins.PluginOverview{DesiredEnabled: false, Phase: "stopped"}, m.SettingsPluginsStatusDisabled(), display.BadgeNeutral},
-		{"degraded", stateplugins.PluginOverview{DesiredEnabled: true, Phase: "degraded"}, m.SettingsPluginsStatusUnavailable(), display.BadgeWarning},
-		{"faulted", stateplugins.PluginOverview{DesiredEnabled: true, Phase: "faulted"}, m.ExtMarketStatusLoadFailed(), display.BadgeDanger},
+		{"ready", stateplugins.PluginOverview{DesiredEnabled: true, Phase: "ready"}, active.SettingsPluginsStatusEnabled(), display.BadgeSuccess},
+		{"starting", stateplugins.PluginOverview{DesiredEnabled: true, Phase: "starting"}, active.ExtStateConnecting(), display.BadgeInfo},
+		{"stopped-desired-on", stateplugins.PluginOverview{DesiredEnabled: true, Phase: "stopped"}, active.ToolStatusStopped(), display.BadgeNeutral},
+		{"stopped-desired-off", stateplugins.PluginOverview{DesiredEnabled: false, Phase: "stopped"}, active.SettingsPluginsStatusDisabled(), display.BadgeNeutral},
+		{"degraded", stateplugins.PluginOverview{DesiredEnabled: true, Phase: "degraded"}, active.SettingsPluginsStatusUnavailable(), display.BadgeWarning},
+		{"faulted", stateplugins.PluginOverview{DesiredEnabled: true, Phase: "faulted"}, active.ExtMarketStatusLoadFailed(), display.BadgeDanger},
 	}
 	for _, tc := range badgeCases {
-		gotText, gotTone := pluginPhaseBadge(tc.item, m)
+		gotTextFn, gotTone := pluginPhaseBadge(tc.item)
+		gotText := gotTextFn()
 		if gotText != tc.wantText || gotTone != tc.wantTone {
 			t.Fatalf("pluginPhaseBadge(%s) = (%q, %v), want (%q, %v)", tc.name, gotText, gotTone, tc.wantText, tc.wantTone)
 		}
@@ -712,7 +720,7 @@ func TestPluginsSettingsDesiredEnabledFaultedSwitchStaysOn(t *testing.T) {
 	var toggleEvents []bool
 	host := Host{
 		Reduced: true,
-		Catalog: func(locales.Messages) []stateplugins.PluginOverview {
+		Catalog: func(string) []stateplugins.PluginOverview {
 			return []stateplugins.PluginOverview{{
 				ID:             "vendor.faulty",
 				Name:           "Faulty Worker",
@@ -736,12 +744,13 @@ func TestPluginsSettingsDesiredEnabledFaultedSwitchStaysOn(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#3B82F6"), 0)
-		theme.With(p, func() {
-			ui.ScrollView().Key("faulted-phase-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildPage(m, st, host)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.ScrollView().Key("faulted-phase-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPage(st, host)
 		})
 	}, 780, 720)
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
 
 	tester.Frame()
 	if !tester.HasText(m.ExtStateConnecting()) {
@@ -771,7 +780,6 @@ func TestPluginsSettingsDesiredEnabledFaultedSwitchStaysOn(t *testing.T) {
 }
 
 func TestBuildPageSharesCatalogSnapshotPerPageRev(t *testing.T) {
-	m := locales.In("zh-Hans")
 	st := NewState()
 	catalogCalls := 0
 	items := []stateplugins.PluginOverview{
@@ -814,7 +822,7 @@ func TestBuildPageSharesCatalogSnapshotPerPageRev(t *testing.T) {
 
 	host := Host{
 		Reduced: true,
-		Catalog: func(locales.Messages) []stateplugins.PluginOverview {
+		Catalog: func(string) []stateplugins.PluginOverview {
 			catalogCalls++
 			return items
 		},
@@ -822,10 +830,9 @@ func TestBuildPageSharesCatalogSnapshotPerPageRev(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#3B82F6"), 0)
-		theme.With(p, func() {
-			ui.ScrollView().Key("plugins-cache-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildPage(m, st, host)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.ScrollView().Key("plugins-cache-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPage(st, host)
 		})
 	}, 820, 860)
 
@@ -846,7 +853,6 @@ func TestBuildPageSharesCatalogSnapshotPerPageRev(t *testing.T) {
 }
 
 func TestPluginsSettingsDetailActivatesSettingsAndEnginesWhenEnabled(t *testing.T) {
-	m := locales.In("zh-Hans")
 	st := NewState()
 	st.SelectedPluginID = "com.plumeai.acp"
 
@@ -854,7 +860,7 @@ func TestPluginsSettingsDetailActivatesSettingsAndEnginesWhenEnabled(t *testing.
 	buildBodyCalls := 0
 	host := Host{
 		Reduced: true,
-		Catalog: func(locales.Messages) []stateplugins.PluginOverview {
+		Catalog: func(string) []stateplugins.PluginOverview {
 			status := stateplugins.StatusUnavailable
 			phase := "degraded"
 			var engines []stateplugins.PluginEngineOverview
@@ -881,7 +887,7 @@ func TestPluginsSettingsDetailActivatesSettingsAndEnginesWhenEnabled(t *testing.
 				Engines:        engines,
 			}}
 		},
-		BuildSettingsBody: func(pluginID string, _ locales.Messages) bool {
+		BuildSettingsBody: func(pluginID string) bool {
 			buildBodyCalls++
 			// 镜像真实 extUI：外部插件未处于 enabled 态时不暴露配置槽位。
 			if !enabled {
@@ -894,12 +900,13 @@ func TestPluginsSettingsDetailActivatesSettingsAndEnginesWhenEnabled(t *testing.
 
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#3B82F6"), 0)
-		theme.With(p, func() {
-			ui.ScrollView().Key("detail-enable-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildPage(m, st, host)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.ScrollView().Key("detail-enable-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPage(st, host)
 		})
 	}, 820, 860)
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
 
 	// 1. 不可用态：尚未出现外部表单与引擎列表。
 	tester.Frame()
@@ -933,7 +940,7 @@ func TestPluginsSettingsDetailHidesConfigSectionWhenUnusable(t *testing.T) {
 	buildBodyCalls := 0
 	host := Host{
 		Reduced: true,
-		Catalog: func(locales.Messages) []stateplugins.PluginOverview {
+		Catalog: func(string) []stateplugins.PluginOverview {
 			return []stateplugins.PluginOverview{{
 				ID:             "com.plumeai.antigravity",
 				Name:           "Antigravity (ACP)",
@@ -949,7 +956,7 @@ func TestPluginsSettingsDetailHidesConfigSectionWhenUnusable(t *testing.T) {
 			}}
 		},
 		CanRenderSettings: func(string) bool { return canRender },
-		BuildSettingsBody: func(pluginID string, _ locales.Messages) bool {
+		BuildSettingsBody: func(pluginID string) bool {
 			buildBodyCalls++
 			ui.Text("Antigravity 配置主体-"+pluginID).Key("agy-body-"+pluginID).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.Peek().Ink))
 			return true
@@ -958,12 +965,13 @@ func TestPluginsSettingsDetailHidesConfigSectionWhenUnusable(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#3B82F6"), 0)
-		theme.With(p, func() {
-			ui.ScrollView().Key("detail-hide-unusable-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildPage(m, st, host)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.ScrollView().Key("detail-hide-unusable-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPage(st, host)
 		})
 	}, 820, 860)
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
 
 	// 1. 初始可用：渲染「插件配置」小节标题与主体。
 	tester.Frame()

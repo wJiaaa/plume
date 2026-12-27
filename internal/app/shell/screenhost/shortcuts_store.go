@@ -4,6 +4,7 @@ package screenhost
 import (
 	"cmp"
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -183,7 +184,9 @@ func (s *Service) persistShortcutsSnapshot() {
 		return
 	}
 	s.exportMu.Lock()
-	// 快捷键快照落盘失败不影响内存热键生效，下次状态更新将重新原子写入。
-	_ = atomicfile.WritePrivate(path, append(raw, '\n'))
+	// 快捷键快照落盘失败记日志但不影响内存热键生效，下次状态更新将重新原子写入。
+	if wErr := atomicfile.WritePrivate(path, append(raw, '\n')); wErr != nil {
+		log.Printf("plume: screenhost persist shortcuts %q failed: %v", path, wErr)
+	}
 	s.exportMu.Unlock()
 }

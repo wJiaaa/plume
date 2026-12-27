@@ -39,7 +39,7 @@ func TestTurnChatWorkspacePreparePersistAndEmptyCleanup(t *testing.T) {
 	}
 	a := &state.App{
 		DataDir:  dataDir,
-		Prefs:    state.Preferences{ChatWorkspaceRoot: chatRoot},
+		Prefs:    state.NewPrefsStore(state.Preferences{ChatWorkspaceRoot: chatRoot}),
 		Sessions: []session.Summary{s1},
 	}
 	scope1 := workspace.Scope{DataDir: dataDir}
@@ -117,7 +117,7 @@ func TestChatWorkspaceConditionalPersistAndWorktreeStaleReject(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = store.Close() })
-		a := &state.App{DataDir: dataDir, Prefs: state.Preferences{ChatWorkspaceRoot: chatRoot}}
+		a := &state.App{DataDir: dataDir, Prefs: state.NewPrefsStore(state.Preferences{ChatWorkspaceRoot: chatRoot})}
 
 		// 1. 回合执行期间会话被移入项目：SetChatWorkspaceIfEmpty 条件拒绝，不覆盖项目归属与目录。
 		sMoved, err := store.CreateInProject(ctx, "", "")
@@ -206,7 +206,7 @@ func TestChatWorkspaceConditionalPersistAndWorktreeStaleReject(t *testing.T) {
 			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 		}
 		tc, _, appTurn, stTurn, updates, engModel := newEngineTestHarness(t, runner)
-		appTurn.Prefs.ChatWorkspaceRoot = filepath.Join(t.TempDir(), "chat-ws")
+		appTurn.Prefs.SetChatWorkspaceRoot(filepath.Join(t.TempDir(), "chat-ws"))
 		tc.OnTurnFinished = func(string, string) { finishCalls.Add(1) }
 		sFail, err := stTurn.CreateWithOptions(ctx, session.CreateOptions{Model: engModel.Id, HarnessID: engModel.EngineMeta().HarnessID()})
 		if err != nil {

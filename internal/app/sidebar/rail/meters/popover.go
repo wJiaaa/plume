@@ -16,7 +16,6 @@ import (
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -69,12 +68,14 @@ func (a *view) attachRailMeterPreviewCard(
 
 func (a *view) attachMeterPreviewCard(r ui.Reader[theme.Palette], spec meterPreviewCardSpec) *ui.Signal[bool] {
 	rm := a.meter
+	winActive := ui.Current().WindowActive()
+	isInactive := func() bool { return !ui.Untrack(winActive.Get) }
 	openSig := spec.openSig
 	if openSig == nil {
-		openSig = ui.NewSignal(rm.ShownID == spec.id && !a.blocked())
+		openSig = ui.NewSignal(rm.ShownID == spec.id && !a.blocked() && !isInactive())
 	}
 
-	// opening 守卫防止本浮层调用 a.closePopovers() 清空 ShownID 时触发下方 DomainOverlays 监听把自身误关。
+	// opening 守卫防止本浮层调用 a.closePopovers() 清空 ShownID 时触发下方浮层监听把自身误关。
 	opening := false
 	// 因为 ui.Watch 挂载期会同步触发首帧，所以用 firstOpen 跳过以免初始化阶段重复写状态或关闭其它弹层。
 	firstOpen := true
@@ -84,28 +85,38 @@ func (a *view) attachMeterPreviewCard(r ui.Reader[theme.Palette], spec meterPrev
 			return
 		}
 		if on {
-			if a.blocked() || rm.Suppressed == spec.id {
+			if a.blocked() || isInactive() || rm.Suppressed == spec.id {
 				openSig.Set(false)
 				return
 			}
 			opening = true
 			a.closePopovers()
 			rm.ShownID = spec.id
-			a.signals.Notify(kit.DomainOverlays)
+			a.bumpMeterRev()
 			opening = false
 			return
 		}
 		if rm.ShownID == spec.id {
 			rm.ShownID = ""
-			a.signals.Notify(kit.DomainOverlays)
+			a.bumpMeterRev()
 		}
 	})
 
-	// 响应外部关闭互斥弹层（如打开 CmdK/设置/切换到其它配额环或点击卡片内设置按钮）同步收起本浮层。
+	// 响应外部关闭互斥弹层（如打开 CmdK/设置/灯箱/更新弹窗、窗口失焦或切换到其它配额环）同步收起本浮层。
+	// 因为宿主 IsWindowFocused 为无信号原子读，所以这里显式订阅 WindowActive() 确保切窗失焦立即收起。
 	firstOverlay := true
-	ui.Watch(func() uint64 {
-		return a.signals.Watch(kit.DomainOverlays)
-	}, func(_, _ uint64) {
+	type overlayGuardKey struct {
+		meterRev  uint64
+		blocked   bool
+		winActive bool
+	}
+	ui.Watch(func() overlayGuardKey {
+		return overlayGuardKey{
+			meterRev:  a.watchMeterRev(),
+			blocked:   a.watchBlocked(),
+			winActive: winActive.Get(),
+		}
+	}, func(cur, _ overlayGuardKey) {
 		if firstOverlay {
 			firstOverlay = false
 			return
@@ -113,14 +124,14 @@ func (a *view) attachMeterPreviewCard(r ui.Reader[theme.Palette], spec meterPrev
 		if opening || !openSig.Peek() {
 			return
 		}
-		if a.blocked() || rm.ShownID != spec.id {
+		if !cur.winActive || cur.blocked || rm.ShownID != spec.id {
 			openSig.Set(false)
 		}
 	})
 
-	side, anchor := ui.SideRight, motion.AnchorRight
+	side := ui.SideRight
 	if spec.topRight {
-		side, anchor = ui.SideBottom, motion.AnchorBottom
+		side = ui.SideBottom
 	}
 	place := ui.Placement{
 		Side:       side,
@@ -130,10 +141,10 @@ func (a *view) attachMeterPreviewCard(r ui.Reader[theme.Palette], spec meterPrev
 	}
 
 	ui.PreviewCardBase(spec.trigger, func(panel ui.Element) {
-		if a.blocked() || rm.Suppressed == spec.id {
+		if a.blocked() || isInactive() || rm.Suppressed == spec.id {
 			return
 		}
-		a.renderMeterPreviewCardPanel(r, panel, spec, anchor)
+		a.renderMeterPreviewCardPanel(r, panel, spec)
 	}, ui.PreviewCardOptions{
 		Placement:  place,
 		Delay:      railMeterPopoverOpenDelay,
@@ -147,32 +158,12 @@ func (a *view) renderMeterPreviewCardPanel(
 	r ui.Reader[theme.Palette],
 	panel ui.Element,
 	spec meterPreviewCardSpec,
-	anchor motion.OverlayAnchor,
 ) {
 	c := ui.Current()
 	winSize := c.Size()
-	reducedFn := theme.ReducedOf(r)
 
 	// PreviewCardBase 默认对面板标记 AccessHidden(true)；配额卡包含可点击的刷新/设置/插件按钮，须恢复无障碍树可见。
 	panel.AccessHidden(false)
-
-	enterSpec := motion.OverlayMenu(anchor)
-	enterSpec.HasBase = false
-	enterSpec.HasExit = false
-	enterSpec.Exit = s.Attr{}
-	enterSpec.Transition.ExitDuration = -1
-
-	ox, oy := motion.AnchorOriginAligned(anchor, 1)
-	exitSpec := motion.OverlayMenu(anchor)
-	exitSpec.Base = s.Origin(ox, oy)
-	exitSpec.HasBase = true
-	exitSpec.HasEnter = false
-	exitSpec.Enter = s.Attr{}
-	exitSpec.Transition.Animation = ui.Animation{
-		Duration: exitSpec.Transition.ExitDuration,
-		Ease:     exitSpec.Transition.ExitEase,
-	}
-	exitSpec.Exit = s.Of(s.Origin(ox, oy), s.Scale(motion.OverlayMenuScaleOut), s.Opacity(0))
 
 	widthFn := func() s.Length {
 		availW := max(float32(160), winSize.Get().Width-overlay.PopoverEdgeMargin*2)
@@ -183,74 +174,48 @@ func (a *view) renderMeterPreviewCardPanel(
 		return s.Px(min(float32(420), availH))
 	}
 
-	// 三层零 ClipMask 结构：panel 承接入场，motionWrap 承接退场（保留完整卡片零空壳），card 承载圆角描边阴影与内容。
-	panelAttrs := []s.Attr{s.Direction(s.Vertical), s.Align(s.Stretch), s.Overflow(s.Visible)}
-	wrapAttrs := []s.Attr{
-		s.Direction(s.Vertical), s.Align(s.Stretch), s.Shrink(1), s.MinHeight(0),
-		s.Overflow(s.Visible), s.Width(widthFn), s.MaxHeight(maxHFn),
+	// 两层零 ClipMask 结构：panel 承定位/尺寸/入退场（无 Radius/Clip），card 承载圆角描边阴影与内容。
+	panel.Key(spec.key+"-layer").FocusRing(false).Style(
+		s.Direction(s.Vertical), s.Align(s.Stretch), s.Overflow(s.Visible),
+		s.Width(widthFn), s.MaxHeight(maxHFn),
+		overlay.PopoverMotionAttr(overlay.MotionStandard),
+	)
+	card := ui.Box().Key(spec.key).Role(ui.RoleDialog).Style(
+		s.Direction(s.Vertical), s.Align(s.Stretch), s.Width(s.Fill),
+		s.Shrink(1), s.MinHeight(0), s.MaxHeight(maxHFn),
+		s.Overflow(s.Clip), s.BorderWidth(1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RCard),
+				s.Background(cur.Float),
+				s.BorderColor(cur.LineFloat),
+				theme.PopoverShadowAttr(cur.DarkMix),
+			)
+		}),
+	)
+	if spec.label != nil {
+		card.Label(spec.label)
+	} else {
+		card.Label("")
 	}
-	_, isStaticScope := theme.Scoped()
-	if !isStaticScope && theme.IsBound() {
-		panelAttrs = append(panelAttrs, s.Dynamic(func() s.Attr {
-			if reducedFn() {
-				return ui.Animate(nil)
-			}
-			return theme.MotionAttr(enterSpec)
-		}))
-		wrapAttrs = append(wrapAttrs, s.Dynamic(func() s.Attr {
-			if reducedFn() {
-				return ui.Animate(nil)
-			}
-			return theme.MotionAttr(exitSpec)
-		}))
-	} else if !ui.Untrack(reducedFn) {
-		panelAttrs = append(panelAttrs, theme.MotionAttr(enterSpec))
-		wrapAttrs = append(wrapAttrs, theme.MotionAttr(exitSpec))
-	}
-
-	panel.Key(spec.key + "-layer").Style(panelAttrs...)
-	lineFloat := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })
-	motionWrap := ui.Column().Key(spec.key + "-motion").Style(wrapAttrs...)
-	motionWrap.Children(func() {
-		card := ui.Box().Key(spec.key).Role(ui.RoleDialog).Style(
-			s.Direction(s.Vertical), s.Align(s.Stretch), s.Width(s.Fill),
-			s.Shrink(1), s.MinHeight(0), s.MaxHeight(maxHFn),
-			s.Overflow(s.Clip), s.BorderWidth(1),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(
-					s.Radius(cur.RCard),
-					s.Background(cur.Float),
-					s.BorderColor(cur.LineFloat),
-					theme.PopoverShadowAttr(cur.DarkMix),
-				)
-			}),
-		)
-		if spec.label != nil {
-			card.Label(spec.label)
-		} else {
-			card.Label("")
+	card.Children(func() {
+		if spec.header != nil {
+			ui.Column().Key(spec.key+"-header").Style(
+				s.Width(s.Fill), s.NoShrink(true),
+				s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.BorderStrong),
+			).Children(spec.header)
 		}
-		card.Children(func() {
-			if spec.header != nil {
-				ui.Column().Key(spec.key+"-header").Style(
-					s.Width(s.Fill), s.NoShrink(true),
-					s.BorderWidth(0, 0, 1, 0), s.BorderColor(lineFloat),
-				).Children(spec.header)
+		ui.Column().Key(spec.key+"-body").Style(
+			s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.MinHeight(0),
+		).Children(func() {
+			if spec.body != nil {
+				spec.body()
 			}
-			ui.Column().Key(spec.key+"-body").Style(
-				s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.MinHeight(0),
-			).Children(func() {
-				if spec.body != nil {
-					spec.body()
-				}
-			})
 		})
 	})
 }
 
 func (a *view) buildRailMeterPopoverHeader(r ui.Reader[theme.Palette], item stateplugins.RailMeterItem) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Row().Key("rail-meter-pop-hdr").Style(
 		s.Width(s.Fill), s.Padding(10, 10, 8, 12), s.Align(s.Center), s.Gap(6),
 	).Children(func() {
@@ -258,13 +223,13 @@ func (a *view) buildRailMeterPopoverHeader(r ui.Reader[theme.Palette], item stat
 		if svg != nil {
 			attrs := []s.Attr{s.Width(14), s.Height(14), s.NoShrink(true)}
 			if mono {
-				attrs = append(attrs, s.TextColor(ink))
+				attrs = append(attrs, s.TextColor(s.Palette.Text))
 			}
 			ui.Image(svg).Fit(ui.Contain).Style(attrs...)
 		}
 		ui.Text(item.Title).Style(
 			s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold),
-			s.TextColor(ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+			s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 		)
 		if sub := strings.TrimSpace(item.Subtitle); sub != "" {
 			ui.Box().Style(
@@ -273,7 +238,7 @@ func (a *view) buildRailMeterPopoverHeader(r ui.Reader[theme.Palette], item stat
 					return s.Of(s.Radius(cur.RSM), s.Background(cur.Sidebar), s.BorderColor(cur.LineSoft))
 				}),
 			).Children(func() {
-				ui.Text(sub).Style(s.FontSize(theme.FontMicro), s.TextColor(inkMuted), s.SingleLine(true))
+				ui.Text(sub).Style(s.FontSize(theme.FontMicro), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 			})
 		}
 		ui.Spacer()
@@ -334,8 +299,6 @@ func buildRailMeterPopoverBody(r ui.Reader[theme.Palette], item stateplugins.Rai
 func buildRailMeterRingRow(r ui.Reader[theme.Palette], key string, ring stateplugins.RailMeterRing) {
 	pct := int(math.Round(math.Min(100, math.Max(0, ring.RemainingPercent))))
 	ratio := math.Min(1, math.Max(0, ring.RemainingPercent/100))
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	colFn := theme.ColorOf(r, func(cur theme.Palette) s.Color { return railMeterColor(ring.RemainingPercent, cur) })
 	trackFn := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink.Alpha(theme.Lerp(0.10, 0.15, cur.DarkMix)) })
 
@@ -349,7 +312,7 @@ func buildRailMeterRingRow(r ui.Reader[theme.Palette], key string, ring stateplu
 				return locales.RailMeterMetricFallback()
 			}).Style(
 				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
-				s.TextColor(ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+				s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 			)
 			ui.Text(fmt.Sprintf("%d%%", pct)).Style(
 				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightSemibold),
@@ -361,7 +324,7 @@ func buildRailMeterRingRow(r ui.Reader[theme.Palette], key string, ring stateplu
 			s.Background(trackFn), s.TextColor(colFn),
 		)
 		if reset := strings.TrimSpace(ring.ResetText); reset != "" {
-			ui.Text(reset).Style(s.FontSize(theme.FontMicro), s.TextColor(inkMuted), s.SingleLine(true))
+			ui.Text(reset).Style(s.FontSize(theme.FontMicro), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 		}
 	})
 }
@@ -384,19 +347,17 @@ func buildRailMeterNotice(r ui.Reader[theme.Palette], text, tone string) {
 			return s.Of(s.Radius(cur.RSM), s.Background(accent.Alpha(0.12)), s.BorderColor(accent.Alpha(0.32)))
 		}),
 	).Children(func() {
-		ui.Text(text).Style(s.FontSize(theme.FontMicro), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
+		ui.Text(text).Style(s.FontSize(theme.FontMicro), s.TextColor(s.Palette.Text))
 	})
 }
 
-func buildRailMeterKVRow(r ui.Reader[theme.Palette], kv stateplugins.RailMeterKV) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+func buildRailMeterKVRow(_ ui.Reader[theme.Palette], kv stateplugins.RailMeterKV) {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 		if kv.Key != "" {
-			ui.Text(kv.Key).Style(s.FontSize(theme.FontMicro), s.TextColor(inkMuted), s.SingleLine(true), s.NoShrink(true))
+			ui.Text(kv.Key).Style(s.FontSize(theme.FontMicro), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.NoShrink(true))
 			ui.Spacer()
 		}
-		ui.Text(kv.Value).Style(s.FontSize(theme.FontMicro), s.TextColor(ink), s.SingleLine(true))
+		ui.Text(kv.Value).Style(s.FontSize(theme.FontMicro), s.TextColor(s.Palette.Text), s.SingleLine(true))
 	})
 }
 

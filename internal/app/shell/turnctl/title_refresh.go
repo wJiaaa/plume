@@ -11,7 +11,6 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/workflow"
@@ -98,7 +97,7 @@ func (t *Controller) ScheduleTitleRefreshForView(view *state.SessionView) {
 
 func (t *Controller) resolveTitleRefreshTarget(mainModel state.ComposerModel) (titleRefreshTarget, bool) {
 	a := t.App
-	if prefID := strings.TrimSpace(a.Prefs.TitleModel); prefID != "" {
+	if prefID := strings.TrimSpace(a.Prefs.TitleModel()); prefID != "" {
 		idx := a.ModelIndexByID(prefID)
 		if idx < 0 {
 			log.Printf("plume: configured titleModel %q is unavailable; skipping title refresh without fallback", prefID)
@@ -190,7 +189,9 @@ func (t *Controller) startTitleRefreshAsync(
 			var recordSpend workflow.TitleSpendRecorder
 			if turnAgent != nil {
 				recordSpend = func(rctx context.Context, rsid, rprov, rmdl string, rpr *llm.ModelPricing, reply llm.Message) {
-					_ = turnAgent.RecordSpend(rctx, agent.SpendRecordFromReply(rsid, rprov, rmdl, rpr, reply))
+					if err := turnAgent.RecordSpend(rctx, agent.SpendRecordFromReply(rsid, rprov, rmdl, rpr, reply)); err != nil {
+						log.Printf("plume: record refreshed title spend (session=%q) failed: %v", rsid, err)
+					}
 				}
 			}
 			proposed, err = workflow.ProposeRefreshedTitle(
@@ -270,7 +271,8 @@ func (t *Controller) commitTitleOfferOnUI(
 			}
 			target.TitleRefresh = updated.TitleRefresh.Clone()
 		}) {
-			a.Signals.Notify(kit.DomainSidebar, kit.DomainChat)
+			a.SidebarSignals().BumpSessions()
+			a.ViewSignal(sid, view).BumpMeta()
 		}
 	})
 	if !accepted {

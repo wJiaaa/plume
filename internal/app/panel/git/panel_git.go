@@ -11,7 +11,6 @@ import (
 
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
@@ -62,7 +61,9 @@ func (a *view) openGitPanelFor(cwd string) {
 			a.refreshGitPanel(st)
 		}
 		a.notifyPersistNeeded(ref.ID)
-		a.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+		a.app.PanelSignals().BumpGit()
+		a.app.PanelSignals().BumpTabMeta()
+		a.app.PanelSignals().BumpFrame()
 		return
 	}
 	st := &TabState{
@@ -74,7 +75,9 @@ func (a *view) openGitPanelFor(cwd string) {
 	a.host.setTabState(ref.ID, st)
 	a.refreshGitPanel(st)
 	a.notifyPersistNeeded(ref.ID)
-	a.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	a.app.PanelSignals().BumpGit()
+	a.app.PanelSignals().BumpTabMeta()
+	a.app.PanelSignals().BumpFrame()
 }
 
 func (a *view) switchGitPanelCWD(st *TabState, cwd string) {
@@ -114,7 +117,9 @@ func (a *view) switchGitPanelCWD(st *TabState, cwd string) {
 	st.DiscardConfirm = nil
 	st.DeleteBranchConfirm = ""
 	a.refreshGitPanel(st)
-	a.app.Signals.Notify(kit.DomainPanel)
+	a.app.PanelSignals().BumpGit()
+	a.app.PanelSignals().BumpTabMeta()
+	a.app.PanelSignals().BumpPanelModal()
 }
 
 func (a *view) refreshGitPanel(st *TabState) {
@@ -131,7 +136,8 @@ func (a *view) refreshGitPanel(st *TabState) {
 		st.StatusRev++
 		st.Worktrees = nil
 		st.SubRepos = nil
-		a.app.Signals.Notify(kit.DomainPanel)
+		a.app.PanelSignals().BumpGit()
+		a.app.PanelSignals().BumpTabMeta()
 		return
 	}
 	st.ErrText = ""
@@ -165,14 +171,17 @@ func (a *view) refreshGitPanel(st *TabState) {
 			if st.disposed || st.Gen != gen {
 				// 因为本次探测可能覆盖了更早的在途刷新代际，所以提前退出时须按代际释放 GitStatusBusy，防止忙碌态永久滞留。
 				if a.app.AbandonGitStatusProbe(cwd, cacheGen) {
-					a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+					a.app.Workspace.BumpWorkspace()
+					a.app.PanelSignals().BumpPanelModal()
+					a.app.PanelSignals().BumpGit()
 				}
 				return
 			}
 			st.Loading = false
 			if err != nil {
 				if a.app.AbandonGitStatusProbe(cwd, cacheGen) {
-					a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+					a.app.Workspace.BumpWorkspace()
+					a.app.PanelSignals().BumpPanelModal()
 				}
 				st.ErrText = err.Error()
 				st.BrokenRepo = !res.IsRepo
@@ -181,7 +190,8 @@ func (a *view) refreshGitPanel(st *TabState) {
 					st.Status = res
 					st.StatusRev++
 				}
-				a.app.Signals.Notify(kit.DomainPanel)
+				a.app.PanelSignals().BumpGit()
+				a.app.PanelSignals().BumpTabMeta()
 				a.notifyPopoutWindows()
 				return
 			}
@@ -200,10 +210,11 @@ func (a *view) refreshGitPanel(st *TabState) {
 			if risky == gitutil.RiskyRepoNone && res.IsRepo && res.Root != "" && res.RemoteState != gitutil.RemoteNone && res.RemoteState != "" {
 				a.triggerSilentGitFetch(st, res.Root)
 			}
+			a.app.PanelSignals().BumpGit()
+			a.app.PanelSignals().BumpTabMeta()
 			if committed {
-				a.app.Signals.Notify(kit.DomainPanel, kit.DomainComposer, kit.DomainOverlays)
-			} else {
-				a.app.Signals.Notify(kit.DomainPanel)
+				a.app.Workspace.BumpWorkspace()
+				a.app.PanelSignals().BumpPanelModal()
 			}
 			a.notifyPopoutWindows()
 		})
@@ -334,8 +345,8 @@ func (a *view) openEnvCommitDialog(cwd string) {
 // buildEnvCommitDialogOverlay 在未打开右侧 Git 面板时，经主窗口全局浮层独立挂载提交与推送弹窗。
 func (a *view) buildEnvCommitDialogOverlay() {
 	ui.Show(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainPanel)
+		_ = a.app.PanelSignals().WatchPanelModal()
+		_ = a.app.PanelSignals().WatchGit()
 		st := a.host.envCommit
 		return st != nil && st.CommitDialogOpen
 	}, func() {
@@ -357,8 +368,8 @@ func (a *view) setEnvGitInlineSuccessFor(win *state.WindowScope, cwd, label stri
 	if win.EnvCard.ActiveCWD == cwd {
 		win.EnvCard.GitWork.InlineSuccess = label
 		win.EnvCard.GitWork.SuccessUntil = time.Time{}
-		win.NotifyEnvCardChanged()
-		a.app.Signals.Notify(kit.DomainOverlays)
+		win.EnvCard.Touch()
+		a.app.PanelSignals().BumpPanelModal()
 	}
 }
 
@@ -390,8 +401,8 @@ func (a *view) runEnvGitQuickAction(cwd string, action envview.GitActionKind) {
 		return
 	}
 	win.EnvCard.GitWork.ProgressLabel = progress
-	win.NotifyEnvCardChanged()
-	a.app.Signals.Notify(kit.DomainOverlays)
+	win.EnvCard.Touch()
+	a.app.PanelSignals().BumpPanelModal()
 	lifeCtx := a.appLifeCtx()
 	go func() {
 		st, err := gitutil.Inspect(lifeCtx, cwd)
@@ -406,8 +417,8 @@ func (a *view) runEnvGitQuickAction(cwd string, action envview.GitActionKind) {
 			if err != nil {
 				a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opLabel, err.Error()), Type: "error"})
 				a.syncAfterEnvOrPanelGitMutation(cwd)
-				win.NotifyEnvCardChanged()
-				a.app.Signals.Notify(kit.DomainOverlays)
+				win.EnvCard.Touch()
+				a.app.PanelSignals().BumpPanelModal()
 				return
 			}
 			a.syncAfterEnvOrPanelGitMutation(cwd)

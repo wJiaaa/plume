@@ -26,7 +26,6 @@ import (
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -207,7 +206,7 @@ func TestCollabSpawnSessionApproveWorktreeAndReportBack(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("写入源会话消息失败: %v", err)
 	}
-	h.app.Sessions = []session.Summary{originSum}
+	h.app.ReplaceSessionList([]session.Summary{originSum})
 	h.app.sessions.OpenSession(originSum.ID)
 	waitSessionLoaded(t, h, originSum.ID)
 	h.settle()
@@ -298,7 +297,7 @@ func TestCollabSpawnSessionApproveWorktreeAndReportBack(t *testing.T) {
 			Status:  "done",
 		}},
 	})
-	h.app.Signals.Notify(kit.DomainChat)
+	h.app.SessionSignal(originView.Id).BumpMessages()
 	pumpPlan10Until(t, h, "真实对话流 BuildToolCard 渲染提案卡与开始按钮", func() bool {
 		return h.tester.HasText("工作树隔离重构") && h.tester.HasText("开始")
 	})
@@ -547,17 +546,17 @@ func TestCollabSideChatQuotePanelAndDispatchToParentQueue(t *testing.T) {
 	waitSessionLoaded(t, h, parentSum.ID)
 	// 保持父会话处于运行态，确保派单稳定停留在父会话队列条供验证。
 	h.app.Views[parentSum.ID].Cancel = func() {}
-	h.app.Signals.Notify()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 
 	// 1. 经真实 ExternalUIAdapter.SelectionActions(...).OnClick() 触发划选提问（零手填 gestureToken，完全依赖宿主自动签发）。
 	quoteText := "主线程单写与后台异步任务分离策略"
-	zhLoc := locales.In("zh-Hans")
 	selActions := h.app.extUI.SelectionActions(stateplugins.SelectionActionReq{
 		SessionID:    parentSum.ID,
 		SelectedText: quoteText,
 		FromLabel:    "assistant",
-	}, zhLoc)
+	})
 	var sideQuoteClick func()
 	for _, it := range selActions {
 		if strings.Contains(it.Key, collabsidechat.PluginID) {
@@ -659,14 +658,16 @@ func TestCollabSideChatQuotePanelAndDispatchToParentQueue(t *testing.T) {
 		// 标记侧聊处于运行态，确保转发消息入侧聊队列而不触发外部网关网络请求。
 		sv.Cancel = func() {}
 	}
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainChat)
+	h.app.PanelSignals().BumpFrame()
+	h.app.SessionSignal(sideSum.ID).BumpRunning()
+	h.app.SyncAnyRunning()
 	h.settle()
 
 	queueActions := h.app.extUI.QueueActions(stateplugins.QueueActionReq{
 		SessionID: parentSum.ID,
 		ItemID:    qItems[0].ID,
 		ItemText:  qItems[0].Text,
-	}, zhLoc)
+	})
 	var sideQueueClick func()
 	for _, it := range queueActions {
 		if strings.Contains(it.Key, collabsidechat.PluginID) {
@@ -729,14 +730,14 @@ func TestCollabSubagentsLocalAndProviderNativeCapsuleAndDetailJump(t *testing.T)
 		t.Fatal(err)
 	}
 
-	h.app.Sessions = []session.Summary{parentSum, localChild}
-	h.app.Views[localChild.ID] = &state.SessionView{
+	h.app.ReplaceSessionList([]session.Summary{parentSum, localChild})
+	attachTestSessionView(&h.app.App, localChild.ID, &state.SessionView{
 		Id: localChild.ID,
 		Messages: []*state.ChatMessage{
 			{Id: 1, Seq: 0, Text: localChildReply, Done: true},
 		},
-	}
-	h.app.Views[parentSum.ID] = &state.SessionView{
+	})
+	attachTestSessionView(&h.app.App, parentSum.ID, &state.SessionView{
 		Id: parentSum.ID,
 		Messages: []*state.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Done: true, CreatedAt: now.Add(-120 * time.Second), Text: "第 1 轮：请派发本地探索子智能体"},
@@ -746,8 +747,9 @@ func TestCollabSubagentsLocalAndProviderNativeCapsuleAndDetailJump(t *testing.T)
 			{Id: 3, Seq: 2, Mine: true, Done: true, CreatedAt: now.Add(-50 * time.Second), Text: "第 2 轮：请通过外部执行引擎派发原生子智能体"},
 			{Id: 4, Seq: 3, Done: true, CreatedAt: now.Add(-40 * time.Second), Text: "外部引擎原生子智能体审计已完成。"},
 		},
-	}
-	h.app.CurrentID = parentSum.ID
+	})
+	h.app.CommitActiveSession(parentSum.ID)
+	h.app.SyncStageNav()
 	h.setPanelOpen(false)
 
 	// 1. 写入本地子智能体任务（带 ChildSessionID）与外部引擎原生子智能体任务（ChildSessionID == ""，经 engine.TaskEventSink 接口上报）。
@@ -798,7 +800,7 @@ func TestCollabSubagentsLocalAndProviderNativeCapsuleAndDetailJump(t *testing.T)
 	if !applied || nativeRec.State != delivery.TaskDone || nativeRec.ChildSessionID != "" {
 		t.Fatalf("engine.TaskEventSink done 未正确收敛: applied=%v rec=%+v", applied, nativeRec)
 	}
-	h.app.Signals.Notify()
+	h.notifyAll()
 
 	// 2. 验证两回合各自渲染独立的状态胶囊。
 	var capsuleRects []ui.Rect
@@ -883,7 +885,7 @@ func TestCollabSubagentsLocalAndProviderNativeCapsuleAndDetailJump(t *testing.T)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = append(h.app.Sessions, parentSumB)
+	h.app.ReplaceSessionList(append(h.app.Sessions, parentSumB))
 	sessionBResult := "会话 B 专属结论：跨会话面板切换无残留"
 	sessionBIn, _ := json.Marshal(map[string]any{
 		"provider":    "codex",
@@ -969,13 +971,13 @@ func TestCollabParentTruncateCascadeClearsSubtasksAndQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = append(h.app.Sessions, childA, childB)
+	h.app.ReplaceSessionList(append(h.app.Sessions, childA, childB))
 	h.app.sessions.OpenSession(parentSum.ID)
 	waitSessionLoaded(t, h, parentSum.ID)
 
 	var stoppedCount atomic.Int32
-	h.app.Views[childA.ID] = &state.SessionView{Id: childA.ID, Cancel: func() { stoppedCount.Add(1) }}
-	h.app.Views[childB.ID] = &state.SessionView{Id: childB.ID, Cancel: func() { stoppedCount.Add(1) }}
+	attachTestSessionView(&h.app.App, childA.ID, &state.SessionView{Id: childA.ID, Cancel: func() { stoppedCount.Add(1) }})
+	attachTestSessionView(&h.app.App, childB.ID, &state.SessionView{Id: childB.ID, Cancel: func() { stoppedCount.Add(1) }})
 
 	ledger := h.app.RT.Collab.Tasks()
 	for idx, ch := range []session.Summary{childA, childB} {
@@ -1016,7 +1018,8 @@ func TestCollabParentTruncateCascadeClearsSubtasksAndQueue(t *testing.T) {
 	}
 	pv := h.app.Views[parentSum.ID]
 	pv.Queue = []session.QueueItem{qCollab1, qCollab2, qUser}
-	h.app.Signals.Notify()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 
 	// 触发父会话截断（从 seq 1 起截断），驱动 store.OnTruncated → CascadeParentTruncated 级联清理。
@@ -1135,11 +1138,13 @@ func TestSubtasksThousandPartialRefresh120FPS(t *testing.T) {
 	}
 
 	view := &state.SessionView{Id: sess.ID, Messages: msgs}
-	h.app.Sessions = []session.Summary{sess}
-	h.app.Views[sess.ID] = view
-	h.app.CurrentID = sess.ID
+	h.app.ReplaceSessionList([]session.Summary{sess})
+	attachTestSessionView(&h.app.App, sess.ID, view)
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 	h.setPanelOpen(false)
-	h.app.Signals.Notify()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 
 	// 1. 局部刷新验证：对最新回合连续写入 20 次流式增量，断言 20 个历史回合分组 0 变化（历史回合 0 重建），仅最新回合更新。

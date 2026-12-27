@@ -111,14 +111,8 @@ func orbFrameWeb(size, t float64, o orbOpts, pre *orbPrecomputed, scratch *orbRe
 	return scratch.finalize(dots, lines, o.rMin)
 }
 
-// buildThinkingOrbFrame 计算指定 mood、尺寸和时刻（已乘或未乘 speed 的引擎时间 t）的几何帧。
-func buildThinkingOrbFrame(mood string, size, t float64) orbFrame {
-	resolved := resolveOrbPreset(mood, size)
-	return buildThinkingOrbFrameInto(&resolved, size, t, nil)
-}
-
-// buildThinkingOrbFrameInto 复用调用方 scratch 缓冲计算一帧思考球几何体，运行时热路径零堆分配。
-func buildThinkingOrbFrameInto(resolved *orbResolved, size, t float64, scratch *orbRenderScratch) orbFrame {
+// BuildFrameInto 复用调用方 scratch 缓冲计算指定时刻的思考球几何帧，运行时热路径零堆分配。
+func BuildFrameInto(resolved *Resolved, size, t float64, scratch *RenderScratch) Frame {
 	switch resolved.mode {
 	case "orbits":
 		return orbFrameOrbits(size, t, resolved.opts, &resolved.pre, scratch)
@@ -141,15 +135,9 @@ func buildThinkingOrbFrameInto(resolved *orbResolved, size, t float64, scratch *
 	}
 }
 
-// paintThinkingOrbFrame 把一帧 thinking-orbs 几何体以纯单色灰白抗锯齿绘制到指定矩形区域，
-// 灰阶随连续 darkMix（0=浅色，1=深色）平滑插值。
-func paintThinkingOrbFrame(painter *ui.Painter, box ui.Rect, frame orbFrame, darkMix float32) {
-	paintThinkingOrbFrameWithScratch(painter, box, frame, darkMix, nil)
-}
-
-// paintThinkingOrbFrameWithScratch 在 GPU 路径走零分配实例化 SDF 着色器（无连线时走无分支 5-float 圆点着色器），
+// PaintFrameWithScratch 在 GPU 路径走零分配实例化 SDF 着色器（无连线时走无分支 5-float 圆点着色器），
 // 在软件后端走等价解析 SDF 原生 Go 光栅化，彻底避开 Kage CPU 字节码解释器开销。
-func paintThinkingOrbFrameWithScratch(painter *ui.Painter, box ui.Rect, frame orbFrame, darkMix float32, scratch *orbRenderScratch) {
+func PaintFrameWithScratch(painter *ui.Painter, box ui.Rect, frame Frame, darkMix float32, scratch *RenderScratch) {
 	total := len(frame.lines) + len(frame.dots)
 	if total == 0 {
 		return

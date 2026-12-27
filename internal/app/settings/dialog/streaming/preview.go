@@ -18,8 +18,7 @@ import (
 
 const streamPreviewCardHeight float32 = 228
 
-func buildPreviewStage(m locales.Messages, st *State, host Host) {
-	c := ui.Current()
+func buildPreviewStage(st *State, host Host) {
 	r := theme.Reader()
 
 	ui.Box().Key("stream-preview-stage").Style(
@@ -34,7 +33,7 @@ func buildPreviewStage(m locales.Messages, st *State, host Host) {
 				return s.Of(s.Background(cardBg), s.BorderColor(cur.SettingsCardBorder), theme.CardShadowAttr(cur.DarkMix))
 			}),
 		).Children(func() {
-			buildPreviewLangBar(c, m, st)
+			buildPreviewLangBar(st)
 			layout.NativeScroll("stream-preview-scroll", st.previewScroll, layout.NativeScrollOptions{
 				GuardNested:    true,
 				ShowBarOnHover: true,
@@ -43,15 +42,16 @@ func buildPreviewStage(m locales.Messages, st *State, host Host) {
 				RightInset:     2,
 			}, func() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					buildPreviewTranscript(m, st, host)
+					buildPreviewTranscript(st, host)
 				})
 			})
-			buildPreviewInputBar(c, m, st)
+			buildPreviewInputBar(st)
 		})
 	})
 }
 
-func buildPreviewLangBar(c *ui.Context, m locales.Messages, st *State) {
+func buildPreviewLangBar(st *State) {
+	c := ui.Current()
 	ui.Row().Key("stream-preview-topbar").Style(
 		s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center), s.NoShrink(true),
 	).Children(func() {
@@ -74,13 +74,13 @@ func buildPreviewLangBar(c *ui.Context, m locales.Messages, st *State) {
 				if st.previewScroll != nil {
 					st.previewScroll.ScrollTo(0, 0)
 				}
-				st.SetPreviewEnglish(c, m, idx == 0)
+				st.SetPreviewEnglish(c, idx == 0)
 			},
 		})
 	})
 }
 
-func buildPreviewTranscript(m locales.Messages, st *State, host Host) {
+func buildPreviewTranscript(st *State, host Host) {
 	r := theme.Reader()
 
 	zhMsg := locales.In("zh-Hans")
@@ -112,7 +112,7 @@ func buildPreviewTranscript(m locales.Messages, st *State, host Host) {
 		).Children(func() {
 			ui.Text(promptText).Style(
 				s.FontSize(13.5), s.LineHeight(1.45),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			)
 		})
 	})
@@ -122,17 +122,21 @@ func buildPreviewTranscript(m locales.Messages, st *State, host Host) {
 		s.Width(s.Fill), s.MinHeight(68), s.Padding(2, 2, 2, 2),
 	).Children(func() {
 		type waitViewKey struct {
-			waiting bool
-			style   string
+			waiting   bool
+			style     string
+			modelID   string
+			modelName string
 		}
 		waitKeyFn := func() waitViewKey {
 			if st.phaseSig.Get() != phaseWaiting {
 				return waitViewKey{}
 			}
-			return waitViewKey{
-				waiting: true,
-				style:   markdown.NormalizeWaitIndicator(st.cfgSig.Get().WaitIndicator),
+			style := markdown.NormalizeWaitIndicator(st.cfgSig.Get().WaitIndicator)
+			k := waitViewKey{waiting: true, style: style}
+			if style == markdown.StreamWaitBrand {
+				k.modelID, k.modelName = host.activeModel()
 			}
+			return k
 		}
 		ui.DynamicOn(waitKeyFn, func(wk waitViewKey) {
 			if wk.waiting {
@@ -141,9 +145,8 @@ func buildPreviewTranscript(m locales.Messages, st *State, host Host) {
 				darkMixFn := func() float32 { return r.Get().DarkMix }
 				reducedFn := func() bool { return host.ReduceMotion != nil && host.ReduceMotion() }
 				if wk.style == markdown.StreamWaitBrand {
-					modelID, modelName := host.activeModel()
 					ui.Row().Key("stream-preview-wait-brand").Style(s.Align(s.Center), s.Gap(6), s.Height(21), s.NoShrink(true)).Children(func() {
-						kit.DrawModelBrandMark("stream-preview-brand-mark", modelID, modelName, 20, true, false, reducedFn())
+						kit.DrawModelBrandMark("stream-preview-brand-mark", wk.modelID, wk.modelName, 20, true, false, reducedFn())
 						thinking.DrawShimmerLabel("stream-preview-brand-label", thinkingLabel, 13.5, 21, inkFn, mutedFn, reducedFn)
 					})
 					return
@@ -196,7 +199,8 @@ func buildPreviewMarkdownOptions(st *State, r ui.Reader[theme.Palette]) *markdow
 	}
 }
 
-func buildPreviewInputBar(c *ui.Context, m locales.Messages, st *State) {
+func buildPreviewInputBar(st *State) {
+	c := ui.Current()
 	r := theme.Reader()
 	zhMsg := locales.In("zh-Hans")
 	enMsg := locales.In("en")
@@ -233,9 +237,9 @@ func buildPreviewInputBar(c *ui.Context, m locales.Messages, st *State) {
 			Key: "stream-preview-action-btn",
 			Label: func() string {
 				if isPlaying() {
-					return m.SettingsStreamingPreviewStopLabel()
+					return locales.SettingsStreamingPreviewStopLabel()
 				}
-				return m.SettingsStreamingPreviewSendLabel()
+				return locales.SettingsStreamingPreviewSendLabel()
 			},
 			TooltipFallbackLabel: true,
 			Tone:                 primitive.ToneBare,
@@ -263,20 +267,20 @@ func buildPreviewInputBar(c *ui.Context, m locales.Messages, st *State) {
 					st.StopPreview()
 					return
 				}
-				st.StartReplay(c, m, true)
+				st.StartReplay(c, true)
 			},
 			Children: func(_ primitive.InteractiveState) {
 				ui.DynamicOn(isPlaying, func(playing bool) {
 					if playing {
 						ui.Icon(icons.Stop).Style(
 							s.Width(10), s.Height(10),
-							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })),
+							s.TextColor(s.Palette.Background),
 						)
 						return
 					}
 					ui.Icon(icons.Send).Style(
 						s.Width(13), s.Height(13),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 					)
 				})
 			},

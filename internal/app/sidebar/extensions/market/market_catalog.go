@@ -345,8 +345,6 @@ func buildCatalogCardFrame(
 	r ui.Reader[theme.Palette], item coremarket.Entry,
 	renderIcon func(), otherLabel string, cb CatalogCallbacks, renderAction func(),
 ) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	itemKey := item.EntryKey()
 	card := ui.Row().Key("market-card-"+itemKey).Style(
 		s.Width(s.Fill), s.Height(defaultMarketGridRowH),
@@ -371,7 +369,7 @@ func buildCatalogCardFrame(
 						}
 					},
 					Children: func(_ primitive.InteractiveState) {
-						ui.Text(item.Name).Style(s.FontSize(marketFontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.Width(s.Fill))
+						ui.Text(item.Name).Style(s.FontSize(marketFontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Width(s.Fill))
 					},
 				})
 				renderAction()
@@ -389,7 +387,7 @@ func buildCatalogCardFrame(
 					}
 				},
 				Children: func(_ primitive.InteractiveState) {
-					descStyle := []s.Attr{s.FontSize(marketFontDetail), s.LineHeight(1.48), s.TextColor(inkMuted), s.MaxLines(2), s.Width(s.Fill)}
+					descStyle := []s.Attr{s.FontSize(marketFontDetail), s.LineHeight(1.48), s.TextColor(s.Palette.TextMuted), s.MaxLines(2), s.Width(s.Fill)}
 					if rawDesc != "" {
 						ui.Text(rawDesc).Style(descStyle...)
 					} else {

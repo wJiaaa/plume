@@ -128,24 +128,21 @@ func buildSwitchesCard(r ui.Reader[theme.Palette], st *State, host Host) {
 
 func buildSwitchRow(r ui.Reader[theme.Palette], key string, title, detail func() string, disabledReason string, checked *ui.Signal[bool], topDivider bool, onChange func(bool)) {
 	disabled := strings.TrimSpace(disabledReason) != ""
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	warning := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })
 	rowAttrs := []s.Attr{s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Align(s.Center), s.Gap(theme.Space12)}
 	if topDivider {
 		rowAttrs = append(rowAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })))
 	}
-	titleCol := ink
+	titleCol := s.Palette.Text
 	if disabled {
-		titleCol = inkMuted
+		titleCol = s.Palette.TextMuted
 	}
 	ui.Row().Key(key + "-row").Style(rowAttrs...).Children(func() {
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 			ui.Text(title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(titleCol))
-			ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(inkMuted))
+			ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted))
 			if disabled {
 				ui.Text(disabledReason).Key(key+"-disabled-reason").Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(warning),
+					s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.Warning),
 				)
 			}
 		})
@@ -209,7 +206,6 @@ func buildUserMemorySection(r ui.Reader[theme.Palette], st *State, host Host, ic
 }
 
 func buildAddUserMemoryBar(r ui.Reader[theme.Palette], st *State, host Host, ic Icons) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Row().Key("memory-add-user-bar").Style(s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 		ui.Row().Key("memory-add-user-box").Style(
@@ -249,7 +245,7 @@ func buildAddUserMemoryBar(r ui.Reader[theme.Palette], st *State, host Host, ic 
 				Ref(&st.NewUserHandle).
 				FocusBind(st.focusSig, "new-user-memory").
 				Label(locales.MemAddUserAction).
-				Style(s.PlaceholderColor(inkFaint), s.FontSize(theme.FontControl), s.TextColor(ink), s.Grow(1), s.MinWidth(0)).
+				Style(s.PlaceholderColor(inkFaint), s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0)).
 				ContextMenu(theme.EditContextMenu)
 		})
 

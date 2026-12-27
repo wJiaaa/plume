@@ -10,7 +10,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 )
 
@@ -34,10 +33,9 @@ func sendFromHomeForFox(t *testing.T, height float32, text string) *harness {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/a")
 	h.replaceTester(func() *ui.Tester { return ui.NewTester(h.app.view, 1240, height) })
-	h.app.Signals.Notify(kit.DomainSettings)
 	h.settle()
 	h.app.ActivePane().EnsureComposer().Input = text
-	h.app.Signals.Notify(kit.DomainComposer)
+	h.app.ActivePane().EnsureComposer().ComposerSignals().BumpDraft()
 	h.tester.Frame()
 	h.tester.Frame()
 	h.model.next = make(chan string)

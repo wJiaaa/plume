@@ -70,7 +70,7 @@ func TestSettingsModelHelpers(t *testing.T) {
 		epKey := draftFieldKey{id: "endpoint", kind: uischema.NodeInput}
 		stKey := draftFieldKey{id: "stream", kind: uischema.NodeToggle}
 		efKey := draftFieldKey{id: "effort", kind: uischema.NodeSelect}
-		draft.setFieldError(epKey, "必填")
+		draft.setFieldErrorKey(epKey, TextValidationRequired)
 		if draftIsDirty(nodes, draft) {
 			t.Fatal("freshly initialized draft must not be dirty")
 		}
@@ -82,7 +82,7 @@ func TestSettingsModelHelpers(t *testing.T) {
 		draft.markFieldEdited(stKey)
 		draft.fields[efKey].textSig.Set("high")
 		draft.markFieldEdited(efKey)
-		draft.validationError.Set("err")
+		draft.setValidationErrorKey(TextValidationSummary)
 		if !draftIsDirty(nodes, draft) {
 			t.Fatal("mutated draft must report dirty")
 		}
@@ -97,7 +97,7 @@ func TestSettingsModelHelpers(t *testing.T) {
 		if !draft.fields[stKey].boolSig.Peek() || draft.fields[efKey].textSig.Peek() != "medium" {
 			t.Fatalf("reset did not restore toggle/select: bool=%v select=%q", draft.fields[stKey].boolSig.Peek(), draft.fields[efKey].textSig.Peek())
 		}
-		if draft.fields[epKey].errSig.Peek() != "" || draft.validationError.Peek() != "" {
+		if draft.fields[epKey].errKey.Peek() != 0 || draft.validationErrorKey.Peek() != 0 {
 			t.Fatal("reset must clear validation errors")
 		}
 	})

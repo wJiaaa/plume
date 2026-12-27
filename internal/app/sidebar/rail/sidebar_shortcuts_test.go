@@ -14,9 +14,9 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
 )
 
 type testRailPageEntry struct {
@@ -128,7 +128,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 		PluginSlotsHost: fx.pluginSlotsHost(),
 		OpenSession:     func(string) { openNewCount++ },
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -228,7 +228,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	// 5. 右键「画廊」弹出上下文菜单，点击「从侧栏移出」；右键「新对话」弹出上下文菜单进入统一浮层。
 	a.Prefs.ResetAllSidebarNav()
 	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutGallery})
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 	if err := tester.RightClick("画廊"); err != nil {
 		t.Fatalf("右键「画廊」失败: %v", err)
@@ -275,7 +275,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	a.Prefs.ResetAllSidebarNav()
 	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutPullRequests})
 	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutGallery, testSidebarShortcutScheduled})
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 
 	// 7. 静息态短按直接切页、再点切回；按住拖动直接重排且不误触发长按或切页。
@@ -315,13 +315,15 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 
 	// 8. 插件热停用自动隐藏，热重启后自动恢复。
 	fx.setEnabled("plume.image", false)
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainPlugins)
+	a.PluginsSignals().BumpCatalog()
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 	if _, ok := tester.Find("画廊"); ok {
 		t.Fatal("停用插件后快捷项应自动隐藏")
 	}
 	fx.setEnabled("plume.image", true)
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainPlugins)
+	a.PluginsSignals().BumpCatalog()
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 	if _, ok := tester.Find("画廊"); !ok {
 		t.Fatal("重新启用插件后应自动恢复先前固定项")
@@ -340,7 +342,7 @@ func TestSidebarShortcutsEnterExitCollapseAnimation(t *testing.T) {
 		PluginSlotsHost: fx.pluginSlotsHost(),
 	}
 	// 非减弱动效：验证新增项自 0 平滑展开、移出项原地平滑收拢，而非硬闪现/硬蒸发。
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 
 	tester := ui.NewTester(func() {
@@ -356,7 +358,7 @@ func TestSidebarShortcutsEnterExitCollapseAnimation(t *testing.T) {
 
 	// 新增「拉取请求」：100ms 时下方「项目」应处于平滑过渡中间位，400ms 后稳定落位（+32px）。
 	a.Prefs.ToggleSidebarShortcut(testSidebarShortcutPullRequests)
-	a.Signals.Notify(kit.DomainSidebar)
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 	tester.Advance(90 * time.Millisecond)
 	tester.Frame()
@@ -370,7 +372,7 @@ func TestSidebarShortcutsEnterExitCollapseAnimation(t *testing.T) {
 
 	// 移出「画廊」：90ms 时应处于收拢中段（仍在原地保活 LeavingCollapses），400ms 后彻底收拢消失。
 	a.Prefs.ToggleSidebarShortcut(testSidebarShortcutGallery)
-	a.Signals.Notify(kit.DomainSidebar)
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 	tester.Advance(90 * time.Millisecond)
 	tester.Frame()
@@ -400,7 +402,7 @@ func TestSidebarShortcutsNarrowWindowAutoClosesDrawer(t *testing.T) {
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -436,7 +438,7 @@ func TestSidebarFooterToolsNotifyPluginSlotAndNoDuplicateUpdate(t *testing.T) {
 		},
 		UnreadNotificationCount: func() int { return 2 },
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -464,14 +466,14 @@ func TestSidebarFooterToolsNotifyPluginSlotAndNoDuplicateUpdate(t *testing.T) {
 		t.Fatalf("点击左下角通知按钮失败: %v", err)
 	}
 	tester.Frame()
-	if !a.MainWindow().NotifyOpen {
+	if !a.MainWindow().IsNotifyOpen() {
 		t.Fatal("点击左下角通知按钮应打开通知中心浮层")
 	}
 	if err := tester.Click(m.RailNotifications()); err != nil {
 		t.Fatalf("再次点击左下角通知按钮失败: %v", err)
 	}
 	tester.Frame()
-	if a.MainWindow().NotifyOpen {
+	if a.MainWindow().IsNotifyOpen() {
 		t.Fatal("再次点击通知按钮应关闭通知中心浮层")
 	}
 
@@ -493,7 +495,7 @@ func TestSidebarShortcutsPickerMinimalSingleLineStyle(t *testing.T) {
 	}
 
 	for _, dark := range []bool{false, true} {
-		p := kit.PlumePalette(dark, state.AccentPresets[0].Color, 0.5)
+		p := theme.Compute(dark, state.AccentPresets[0].Color, 0.5)
 		p.Reduced = true
 
 		tester := ui.NewTester(func() {

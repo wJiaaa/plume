@@ -31,9 +31,9 @@ func seedLongHistoryGroup(t *testing.T, groupName string, dark, reduced bool, ro
 	h, m, call, _, foxID, catID, waitUI := openScriptedBotsGroup(t, groupName+"-引导")
 	h.tester.Resize(1080, 760)
 	if reduced {
-		h.app.Prefs.ReduceMotion = "on"
+		h.app.Prefs.SetReduceMotion("on")
 	} else {
-		h.app.Prefs.ReduceMotion = "off"
+		h.app.Prefs.SetReduceMotion("off")
 	}
 	src := mygo.ThemeLight
 	if dark {
@@ -99,7 +99,7 @@ func measureMainSendCurve(t *testing.T, shotDir string) []smoothFrameSample {
 	t.Helper()
 	h := newHarness(t)
 	h.tester.Resize(1080, 760)
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.notifyAll()
 	h.settle()
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
@@ -257,8 +257,8 @@ func groupScrollOffset(t *testing.T, h *harness, anchorText string, baseAnchorY 
 func measureGroupSendScenario(t *testing.T, dark bool, shotDir string) ([]smoothFrameSample, float64) {
 	t.Helper()
 	h, m, call, gid, _, _, _, _ := seedLongHistoryGroup(t, "发送滑行群", dark, false, 10)
-	// 用第 08 轮作为锚点，滑行后仍留在视口附近，同时主测通过最后一个可见历史句反算偏移。
-	trackText := "历史上第 08 轮提问记录"
+	// 用第 10 轮作为锚点，发送前已在视口内，滑行到位后仍保留在真虚拟列表 Overscan(2) 窗口内。
+	trackText := "历史上第 10 轮提问记录"
 	baseR, ok := h.tester.Find(trackText)
 	if !ok {
 		t.Fatalf("找不到追踪历史文本 %q", trackText)
@@ -447,7 +447,7 @@ func TestBotsGroupSmoothResendGlideAndVisible(t *testing.T) {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
 	}
-	trackText := "历史上第 08 轮提问记录"
+	trackText := "历史上第 10 轮提问记录"
 	baseR, ok := h.tester.Find(trackText)
 	if !ok {
 		t.Fatal("找不到追踪历史文本")
@@ -498,7 +498,7 @@ func TestBotsGroupSmoothResendGlideAndVisible(t *testing.T) {
 func TestBotsGroupSmoothSendInterruptSecondAndReduced(t *testing.T) {
 	t.Run("interrupt_by_scroll", func(t *testing.T) {
 		h, _, call, gid, _, _, waitUI, _ := seedLongHistoryGroup(t, "打断滑行群", false, false, 10)
-		trackText := "历史上第 08 轮提问记录"
+		trackText := "历史上第 10 轮提问记录"
 		baseR, _ := h.tester.Find(trackText)
 		baseAnchorY := float64(baseR.Y)
 		rm := newPacedRelayModel([]string{"打断测试回复。"})
@@ -526,7 +526,7 @@ func TestBotsGroupSmoothSendInterruptSecondAndReduced(t *testing.T) {
 
 	t.Run("second_send_during_glide", func(t *testing.T) {
 		h, _, call, gid, _, _, _, _ := seedLongHistoryGroup(t, "滑行期连发群", false, false, 10)
-		trackText := "历史上第 08 轮提问记录"
+		trackText := "历史上第 10 轮提问记录"
 		baseR, ok := h.tester.Find(trackText)
 		if !ok {
 			t.Fatalf("找不到追踪历史文本 %q", trackText)
@@ -592,7 +592,7 @@ func TestBotsGroupSmoothSendInterruptSecondAndReduced(t *testing.T) {
 
 	t.Run("reduced_motion_instant", func(t *testing.T) {
 		h, _, call, gid, _, _, waitUI, _ := seedLongHistoryGroup(t, "减少动效发送群", false, true, 10)
-		trackText := "历史上第 08 轮提问记录"
+		trackText := "历史上第 10 轮提问记录"
 		baseR, _ := h.tester.Find(trackText)
 		baseAnchorY := float64(baseR.Y)
 		rm := newPacedRelayModel([]string{"减少动效回复。"})

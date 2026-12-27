@@ -21,7 +21,6 @@ const (
 	PlumeDurationBase   = 200 * time.Millisecond // --plume-t-base
 	PlumeDurationReveal = 260 * time.Millisecond // --plume-t-reveal
 	PlumeDurationSlow   = 300 * time.Millisecond // --plume-t-slow
-	PlumeDurationArrive = motion.UserBubbleArriveDuration
 
 	// userBubbleSentWindow 对齐旧 Plume UserBubble.tsx 的 SENT_JUST_NOW（3000ms）。
 	userBubbleSentWindow = 3 * time.Second
@@ -38,21 +37,6 @@ var (
 	EasePlumeSoft = ui.CubicBezier(0.4, 0, 0.2, 1)
 )
 
-// AnimateToOrJump 透传 theme.AnimateToOrJump，构造尊重 reduced 的 1.0 响应式动画数值。
-func AnimateToOrJump(target func() float32, anim ui.Animation, reduced func() bool) *ui.Animated {
-	return theme.AnimateToOrJump(target, anim, reduced)
-}
-
-// JumpOrAnimate 透传 theme.JumpOrAnimate，在已有 *ui.Animated 上按 instant 瞬切或动画推进。
-func JumpOrAnimate(a *ui.Animated, target float32, anim ui.Animation, instant bool) {
-	theme.JumpOrAnimate(a, target, anim, instant)
-}
-
-// HoverFadeAnimation 转发 theme.HoverFadeAnimation，返回悬停显隐标准 120ms 动画。
-func HoverFadeAnimation() ui.Animation {
-	return theme.HoverFadeAnimation()
-}
-
 // NavStartXAnimation 是更新按钮占位过渡、Mac 进出全屏左上按钮与副窗口标题起点共用的 180ms smoothstep 曲线（峰值斜率 1.5、单帧 <= 24%、零过冲）。
 func NavStartXAnimation() ui.Animation {
 	return ui.Animation{Duration: 180 * time.Millisecond, Ease: func(t float32) float32 { return t * t * (3 - 2*t) }}
@@ -60,7 +44,7 @@ func NavStartXAnimation() ui.Animation {
 
 // NewNavStartXAnimated 创建跟踪窗口左上按钮起点 X 的响应式动画值；首帧与减弱动效时直达目标。
 func NewNavStartXAnimated(target func() float32, reduced func() bool) *ui.Animated {
-	return AnimateToOrJump(target, NavStartXAnimation(), reduced)
+	return theme.AnimateToOrJump(target, NavStartXAnimation(), reduced)
 }
 
 // FadeRevealOpacity 返回常驻占位元素的悬停显隐目标透明度（visible=true 为 1，否则 0）。
@@ -69,11 +53,6 @@ func FadeRevealOpacity(visible bool) float32 {
 		return 1
 	}
 	return 0
-}
-
-// EaseOutCubic 对齐旧 Plume useFollowBottom.ts 的 1 - (1 - progress)^3，直接委托 ui.EaseOut。
-func EaseOutCubic(t float32) float32 {
-	return ui.EaseOut(t)
 }
 
 // VerticalRollTransition 返回换项先快退再接力落入的过渡规格（旧项 75ms 下落淡出，新项 170ms 从 Y:-9 滑入）。
@@ -268,14 +247,14 @@ func AnimateFrom(el ui.Element, from, to s.Transform, fromOpacity, toOpacity flo
 	}
 }
 
-// FreshMountTracker 追踪容器是否处于首次挂载窗口（首帧内已有历史消息不播到达动画，首帧后转为实时模式）。
-type FreshMountTracker struct {
+// freshMountTracker 追踪容器是否处于首次挂载窗口（首帧内已有历史消息不播到达动画，首帧后转为实时模式）。
+type freshMountTracker struct {
 	settled bool
 }
 
-// NewFreshMountTracker 在当前组件作用域创建一个首帧挂载追踪器，首帧过后自动切为非 fresh。
-func NewFreshMountTracker() *FreshMountTracker {
-	tr := &FreshMountTracker{}
+// newFreshMountTracker 在当前组件作用域创建一个首帧挂载追踪器，首帧过后自动切为非 fresh。
+func newFreshMountTracker() *freshMountTracker {
+	tr := &freshMountTracker{}
 	loop := ui.OnFrame(func(ui.Frame) bool {
 		tr.settled = true
 		return false
@@ -285,7 +264,7 @@ func NewFreshMountTracker() *FreshMountTracker {
 }
 
 // IsFresh 返回当前是否仍在首次挂载阶段。
-func (t *FreshMountTracker) IsFresh() bool {
+func (t *freshMountTracker) IsFresh() bool {
 	if t == nil {
 		return false
 	}
@@ -305,11 +284,6 @@ type UserBubbleArriveTracker struct {
 // NewUserBubbleArriveTracker 创建一个用户消息到达动效追踪器。
 func NewUserBubbleArriveTracker() *UserBubbleArriveTracker {
 	return &UserBubbleArriveTracker{items: map[int]*userBubbleArriveState{}}
-}
-
-// UserBubbleArriveTransform 委托 motion.UserBubbleArriveTransform，计算用户消息气泡弹出微弹。
-func UserBubbleArriveTransform(elapsed time.Duration) (y, scale float32, done bool) {
-	return motion.UserBubbleArriveTransform(elapsed)
 }
 
 // ApplyUserBubbleArrive 为新发送的用户消息气泡施加 450ms 原位微弹（变换原点 1, 0.5），
@@ -338,13 +312,13 @@ func ApplyUserBubbleArrive(tracker *UserBubbleArriveTracker, row ui.Element, msg
 	st := &userBubbleArriveState{sentAt: sentAt}
 	tracker.items[msgID] = st
 	startAt := ui.Current().Now()
-	y0, s0, _ := UserBubbleArriveTransform(0)
+	y0, s0, _ := motion.UserBubbleArriveTransform(0)
 	poseSig := ui.NewSignal(s.Transform{
 		Y: y0, Scale: s0, OriginX: s.Frac(1), OriginY: s.Frac(0.5),
 	})
 	row.Style(ui.LivePose(poseSig))
 	loop := ui.OnFrame(func(f ui.Frame) bool {
-		y, scale, done := UserBubbleArriveTransform(f.Now.Sub(startAt))
+		y, scale, done := motion.UserBubbleArriveTransform(f.Now.Sub(startAt))
 		if done || theme.Peek().Reduced {
 			st.done = true
 			poseSig.Set(s.Transform{})

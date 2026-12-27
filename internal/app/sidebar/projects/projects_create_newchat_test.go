@@ -16,7 +16,7 @@ func TestSubmitProjectCreateOpensNewChatInCreatedProject(t *testing.T) {
 	appDir := t.TempDir()
 
 	a := &state.App{
-		Prefs: state.DefaultPreferences(),
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
 		Projects: []project.Project{
 			{ID: "p-old", Name: "OldProj", Path: appDir, Folders: []string{appDir}},
 		},
@@ -51,8 +51,8 @@ func TestSubmitProjectCreateOpensNewChatInCreatedProject(t *testing.T) {
 	if created.Name != "FreshProj" || created.Path != realProjDir {
 		t.Fatalf("新项目登记不符：got=%+v", created)
 	}
-	if a.Prefs.SelectedProjectID != created.ID {
-		t.Fatalf("新对话项目应切到新建项目，got=%q want=%q", a.Prefs.SelectedProjectID, created.ID)
+	if a.Prefs.SelectedProjectID() != created.ID {
+		t.Fatalf("新对话项目应切到新建项目，got=%q want=%q", a.Prefs.SelectedProjectID(), created.ID)
 	}
 	if len(opened) != 1 || opened[0] != "" {
 		t.Fatalf("创建完成后应打开一次新对话，got=%v", opened)

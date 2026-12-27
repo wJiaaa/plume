@@ -20,7 +20,7 @@ import (
 func TestLightboxChromeBarsAndPagerClickDoesNotCloseBackdropCloses(t *testing.T) {
 	dir := t.TempDir()
 	a := &state.App{DataDir: dir}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	mediaPath := saveGreenTestMedia(t, a, 640, 400)
 
 	darkSig := ui.NewSignal(false)
@@ -73,7 +73,7 @@ func TestLightboxChromeBarsAndPagerClickDoesNotCloseBackdropCloses(t *testing.T)
 		t.Helper()
 		tester.ClickAt(pt)
 		tester.Frame()
-		if a.MainWindow().Lightbox.Active == nil {
+		if a.MainWindow().Lightbox.PeekActive() == nil {
 			t.Fatalf("点击%s（%v）不应穿透关闭看图器", what, pt)
 		}
 	}
@@ -126,14 +126,14 @@ func TestLightboxChromeBarsAndPagerClickDoesNotCloseBackdropCloses(t *testing.T)
 	// 4. 点击暗幕空白区应正常关闭看图器。
 	tester.ClickAt(ui.Point{X: 40, Y: 40})
 	tester.Frame()
-	if a.MainWindow().Lightbox.Active != nil {
+	if a.MainWindow().Lightbox.PeekActive() != nil {
 		t.Fatal("点击看图器外部暗幕空白处应关闭看图器")
 	}
 	assertReactiveClean(t, tester)
 }
 
 func TestToastCardAboveModalDialogDoesNotPenetrateBackdrop(t *testing.T) {
-	a := &state.App{Prefs: state.Preferences{ReduceMotion: "on"}}
+	a := &state.App{Prefs: state.NewPrefsStore(state.Preferences{ReduceMotion: "on"})}
 	modalOpen := ui.NewSignal(true)
 	darkSig := ui.NewSignal(false)
 	modalClosed := 0
@@ -222,13 +222,12 @@ func TestToastCardAboveModalDialogDoesNotPenetrateBackdrop(t *testing.T) {
 func TestLightboxToAnnotateHandoffKeepsDarkroomScrimWithoutBrightFlash(t *testing.T) {
 	dir := t.TempDir()
 	a := &state.App{DataDir: dir}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	mediaPath := saveGreenTestMedia(t, a, 640, 400)
 
 	annHost := &deskannotate.Host{
-		Signals: &a.Signals,
 		CloseLightbox: func() bool {
-			if a.MainWindow().Lightbox.Active == nil {
+			if a.MainWindow().Lightbox.PeekActive() == nil {
 				return false
 			}
 			a.CloseImageLightbox()

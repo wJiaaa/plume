@@ -68,9 +68,7 @@ export default function TermView() {
 
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
-		theme.Bind(pal)
-		theme.BindPointerCursor(ui.NewSignal(true))
-		theme.ApplyContext(pal.Peek())
+		theme.Bind(pal, theme.AttachPointerCursor(ui.NewSignal(true)))
 		ctrl.Render(spec, true)
 	}, 640, 360)
 	defer tt.Close()
@@ -152,9 +150,7 @@ export default function TermFontView() {
 
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
-		theme.Bind(pal)
-		theme.BindPointerCursor(ui.NewSignal(true))
-		theme.ApplyContext(pal.Peek())
+		theme.Bind(pal, theme.AttachPointerCursor(ui.NewSignal(true)))
 		ctrl.Render(spec, true)
 	}, 640, 360)
 	defer tt.Close()
@@ -184,13 +180,13 @@ export default function TermFontView() {
 
 func TestTerminalWidgetThemeHotReloadAndApplyJSON(t *testing.T) {
 	base := theme.ResolveTerminalColors(theme.Compute(false, theme.AccentBlue, 0.5))
-	if got := ApplyTerminalThemeJSON(base, ""); got != base {
+	if got := theme.ApplyTerminalThemeJSON(base, ""); got != base {
 		t.Fatal("empty theme json should preserve host baseline")
 	}
-	if got := ApplyTerminalThemeJSON(base, "{bad"); got != base {
+	if got := theme.ApplyTerminalThemeJSON(base, "{bad"); got != base {
 		t.Fatal("invalid theme json should preserve host baseline")
 	}
-	applied := ApplyTerminalThemeJSON(base, `{"background":"#141729","foreground":"#10c96f","cursor":"#1de982","palette":["#1c2138","#ff5c7c"]}`)
+	applied := theme.ApplyTerminalThemeJSON(base, `{"background":"#141729","foreground":"#10c96f","cursor":"#1de982","palette":["#1c2138","#ff5c7c"]}`)
 	if wantBg, _ := theme.ParseHex("#141729"); applied.Background != wantBg || applied.CursorText != wantBg {
 		t.Fatalf("unexpected background/cursorText: %+v", applied)
 	}
@@ -257,9 +253,7 @@ export default function TermThemeView() {
 
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
-		theme.Bind(pal)
-		theme.BindPointerCursor(ui.NewSignal(true))
-		theme.ApplyContext(pal.Peek())
+		theme.Bind(pal, theme.AttachPointerCursor(ui.NewSignal(true)))
 		ctrl.Render(spec, true)
 	}, 640, 360)
 	defer tt.Close()

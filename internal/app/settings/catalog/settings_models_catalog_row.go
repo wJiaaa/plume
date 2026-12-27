@@ -22,14 +22,17 @@ func (a *view) buildProviderModelRow(
 	prov llm.ProviderConfig,
 	mod llm.ProviderModel,
 	topDivider, managed bool,
-	m locales.Messages,
 ) {
 	st := &a.app.Settings.SettingsModels
 	fullID := prov.ID + "/" + mod.ModelID
-	activeModel, hasActive := a.app.ActiveModel()
 	isImage := llm.IsImageModel(mod)
-	isDefault := (isImage && setproviders.EffectiveImageModelID(a.app, a.host.Providers) == fullID) || (!isImage && hasActive && activeModel.Id == fullID)
-	isStarred := a.app.IsModelStarred(fullID)
+	isDefaultMemo := ui.NewMemo(func() bool {
+		if isImage {
+			return setproviders.EffectiveImageModelID(a.app, a.host.Providers) == fullID
+		}
+		activeModel, hasActive := a.app.ActiveModel()
+		return hasActive && activeModel.Id == fullID
+	})
 	brand := kit.BrandOfModel(mod.ModelID, mod.Name)
 	alias := ""
 	if mod.Name != "" && mod.Name != mod.ModelID {
@@ -41,40 +44,37 @@ func (a *view) buildProviderModelRow(
 	checked := st.SelectedModels[mod.ModelID]
 	rowKey := "pmrow-" + prov.ID + "-" + mod.ModelID
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 
 	wrapAttrs := []s.Attr{s.Width(s.Fill)}
 	if topDivider {
 		wrapAttrs = append(wrapAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.SettingsCardBorder })))
 	}
 	ui.Column().Key(rowKey + "-wrap").Style(wrapAttrs...).Children(func() {
-		highlightDefault := isDefault && !selecting
 		ui.Row().Key(rowKey).Style(
 			s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10, theme.Space8, theme.Space12),
 			s.Gap(theme.Space8), s.Align(s.Center),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 				bg, hoverBg := s.Transparent, cur.CardHover
-				if highlightDefault {
+				if isDefaultMemo.Get() && !selecting {
 					bg, hoverBg = cur.Accent.Alpha(0.06), cur.Accent.Alpha(0.11)
 				}
 				return s.Of(s.Background(bg), s.Hover(s.Background(hoverBg)), theme.HoverAttr(cur.Animating))
 			}),
 		).Children(func() {
-			rowLabel := mod.ModelID
-			if selecting {
-				rowLabel = m.SettingsArchivedSelectItemLabel(mod.ModelID)
-			} else if !managed {
-				rowLabel = m.ProviderModelsEdit() + " " + mod.ModelID
-			} else {
-				rowLabel = m.SettingsModelsSelectRowLabel(mod.ModelID)
+			rowLabel := func() string {
+				if selecting {
+					return locales.SettingsArchivedSelectItemLabel(mod.ModelID)
+				}
+				if !managed {
+					return locales.ProviderModelsEdit() + " " + mod.ModelID
+				}
+				return locales.SettingsModelsSelectRowLabel(mod.ModelID)
 			}
 			disabled := managed && !prov.Enabled
 			modSnap := mod
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
 				Key:      rowKey + "-main",
-				Label:    func() string { return rowLabel },
+				Label:    rowLabel,
 				Tooltip:  func() string { return mod.ModelID },
 				Tone:     primitive.ToneBare,
 				Padding:  s.Padding(theme.Space2, 0),
@@ -95,7 +95,7 @@ func (a *view) buildProviderModelRow(
 						} else {
 							st.SelectedModels[modSnap.ModelID] = true
 						}
-						a.app.Signals.Notify(kit.DomainSettings)
+						st.BumpPageRev()
 						return
 					}
 					if managed {
@@ -110,7 +110,6 @@ func (a *view) buildProviderModelRow(
 						return
 					}
 					st.OpenModelModal(prov, &modSnap)
-					a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 				},
 				Children: func(_ primitive.InteractiveState) {
 					if selecting {
@@ -136,32 +135,35 @@ func (a *view) buildProviderModelRow(
 					})
 					ui.Text(mod.ModelID).Style(
 						s.Font("monospace"), s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium),
-						s.TextColor(ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+						s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 					)
 					if alias != "" {
 						ui.Text(alias).Style(
-							s.FontSize(theme.FontCaption), s.TextColor(inkMuted),
+							s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted),
 							s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 						)
 					}
-					if isDefault {
+					ui.Show(isDefaultMemo.Get, func() {
 						display.Badge(display.BadgeSpec{
-							Text:     func() string { return m.ProviderModelsDefaultBadge() },
+							Text:     locales.ProviderModelsDefaultBadge,
 							Tone:     display.BadgeInfo,
 							FontSize: theme.FontMicro,
 						})
-					}
+					})
 				},
 			})
 
 			// 右侧对齐列：单模型测速结果 + 能力微图标 + 上下文窗口 + 测速钮 + 更多菜单
 			ui.Row().Style(s.NoShrink(true), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 				if hasRes && !testing {
-					txt := m.ProviderTestPassed()
-					if testRes.OK && testRes.LatencyMs > 0 {
-						txt = fmt.Sprintf("%dms", testRes.LatencyMs)
-					} else if !testRes.OK {
-						txt = m.ProviderTestFailed()
+					txtFn := func() string {
+						if testRes.OK && testRes.LatencyMs > 0 {
+							return fmt.Sprintf("%dms", testRes.LatencyMs)
+						}
+						if !testRes.OK {
+							return locales.ProviderTestFailed()
+						}
+						return locales.ProviderTestPassed()
 					}
 					okRes := testRes.OK
 					txtCol := func() s.Color {
@@ -171,7 +173,7 @@ func (a *view) buildProviderModelRow(
 						return r.Get().Danger
 					}
 					ui.Row().Style(s.NoShrink(true), s.Align(s.Center)).Tooltip(testRes.Message).Children(func() {
-						ui.Text(txt).Style(
+						ui.Text(txtFn).Style(
 							s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontMicro),
 							s.TextColor(txtCol), s.SingleLine(true),
 						)
@@ -190,16 +192,16 @@ func (a *view) buildProviderModelRow(
 					}, s.Width(88)),
 				).Children(func() {
 					if isImage {
-						buildCapabilityPip(icons.Image, m.ModelCapImageOutput(), accent)
+						buildCapabilityPip(icons.Image, locales.ModelCapImageOutput, accent)
 					}
 					if mod.SupportsImages {
-						buildCapabilityPip(icons.Eye, m.ModelCapImages(), accent)
+						buildCapabilityPip(icons.Eye, locales.ModelCapImages, accent)
 					}
 					if mod.SupportsThinking && !isImage {
-						buildCapabilityPip(icons.Brain, m.ModelCapThinking(), violet)
+						buildCapabilityPip(icons.Brain, locales.ModelCapThinking, violet)
 					}
 					if mod.SupportsTools && !isImage {
-						buildCapabilityPip(icons.Wrench, m.ModelCapTools(), accent)
+						buildCapabilityPip(icons.Wrench, locales.ModelCapTools, accent)
 					}
 				})
 
@@ -217,24 +219,24 @@ func (a *view) buildProviderModelRow(
 						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 							return s.Of(s.Radius(cur.RXS), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 						}),
-					).Tooltip(m.SettingsModelsContextSuffix(winText)).Children(func() {
+					).Tooltip(func() string { return locales.SettingsModelsContextSuffix(winText) }).Children(func() {
 						ui.Text(winText).Style(
 							s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontMicro),
-							s.TextColor(inkMuted), s.SingleLine(true),
+							s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 						)
 					})
 				}
 
 				if !selecting {
-					a.buildProviderModelRowActions(prov, modSnap, rowKey, fullID, isImage, isStarred, testing, managed, m)
+					a.buildProviderModelRowActions(prov, modSnap, rowKey, fullID, isImage, testing, managed)
 				}
 			})
 		})
 
 		if hasRes && !testRes.OK && !testing {
 			ui.Row().Style(s.Width(s.Fill), s.Padding(0, theme.Space12, theme.Space8, 46)).Children(func() {
-				ui.Text(m.ProviderModelsConnectFailed()+testRes.Message).Style(
-					s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(danger), s.MinWidth(0),
+				ui.Text(func() string { return locales.ProviderModelsConnectFailed() + testRes.Message }).Style(
+					s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(s.Palette.Danger), s.MinWidth(0),
 				)
 			})
 		}
@@ -245,44 +247,46 @@ func (a *view) buildProviderModelRowActions(
 	prov llm.ProviderConfig,
 	mod llm.ProviderModel,
 	rowKey, fullID string,
-	isImage, isStarred, testing, managed bool,
-	m locales.Messages,
+	isImage, testing, managed bool,
 ) {
 	st := &a.app.Settings.SettingsModels
 	if managed {
-		starTip, starIc, starTone := m.ModelMenuFavoriteTooltip(), icons.Star, action.IconToneGhost
-		if isStarred {
-			starTip, starIc, starTone = m.ModelMenuUnfavoriteTooltip(), icons.StarFilled, action.IconToneActiveAccent
-		}
-		action.IconButton(action.IconSpec{
-			Key:      rowKey + "-star",
-			Icon:     starIc,
-			Label:    func() string { return starTip + " " + mod.ModelID },
-			Tooltip:  func() string { return starTip },
-			Size:     theme.HeightCompact,
-			IconSize: 13,
-			Tone:     starTone,
-			Active:   func() bool { return isStarred },
-			OnClick: func() {
-				if a.host.ToggleModelStar != nil {
-					a.host.ToggleModelStar(fullID)
-				}
-				a.app.Signals.Notify(kit.DomainSettings)
-			},
+		isStarredMemo := ui.NewMemo(func() bool { return a.app.IsModelStarred(fullID) })
+		ui.DynamicOn(isStarredMemo.Get, func(isStarred bool) {
+			starTipFn, starIc, starTone := locales.ModelMenuFavoriteTooltip, icons.Star, action.IconToneGhost
+			if isStarred {
+				starTipFn, starIc, starTone = locales.ModelMenuUnfavoriteTooltip, icons.StarFilled, action.IconToneActiveAccent
+			}
+			action.IconButton(action.IconSpec{
+				Key:      rowKey + "-star",
+				Icon:     starIc,
+				Label:    func() string { return starTipFn() + " " + mod.ModelID },
+				Tooltip:  starTipFn,
+				Size:     theme.HeightCompact,
+				IconSize: 13,
+				Tone:     starTone,
+				Active:   func() bool { return isStarred },
+				OnClick: func() {
+					if a.host.ToggleModelStar != nil {
+						a.host.ToggleModelStar(fullID)
+					}
+					st.BumpPageRev()
+				},
+			})
 		})
 		return
 	}
 	ui.Row().Style(s.NoShrink(true), s.Gap(theme.Space2), s.Align(s.Center)).Children(func() {
-		setproviders.BuildModelTestButton(a.app, a.host.Providers, rowKey+"-test", prov.ID, mod.ModelID, isImage, testing, m)
+		setproviders.BuildModelTestButton(a.app, a.host.Providers, rowKey+"-test", prov.ID, mod.ModelID, isImage, testing)
+		menuKey := prov.ID + "/" + mod.ModelID
 		menuOpenFn := func() bool {
-			_ = a.app.Signals.Watch(kit.DomainOverlays)
-			return st.RowMenuProviderID == prov.ID && st.RowMenuModelID == mod.ModelID
+			return st.WatchRowMenuKey() == menuKey
 		}
 		action.IconButton(action.IconSpec{
 			Key:         rowKey + "-more",
 			Icon:        icons.MoreHorizontal,
-			Label:       func() string { return m.CommonMore() + " " + mod.ModelID },
-			Tooltip:     func() string { return m.CommonMore() },
+			Label:       func() string { return locales.CommonMore() + " " + mod.ModelID },
+			Tooltip:     locales.CommonMore,
 			Size:        theme.HeightCompact,
 			IconSize:    14,
 			Tone:        action.IconToneGhost,
@@ -292,19 +296,16 @@ func (a *view) buildProviderModelRowActions(
 			Ref:         st.RowMenuHandleFor(prov.ID, mod.ModelID),
 			OnClick: func() {
 				if st.RowMenuProviderID == prov.ID && st.RowMenuModelID == mod.ModelID {
-					st.RowMenuModelID = ""
-					st.RowMenuProviderID = ""
+					st.SetRowMenu("", "")
 				} else {
-					st.RowMenuProviderID = prov.ID
-					st.RowMenuModelID = mod.ModelID
+					st.SetRowMenu(prov.ID, mod.ModelID)
 				}
-				a.app.Signals.Notify(kit.DomainOverlays)
 			},
 		})
 	})
 }
 
-func buildCapabilityPip(ic *ui.SVG, tip string, col func() s.Color) {
+func buildCapabilityPip(ic *ui.SVG, tip func() string, col func() s.Color) {
 	ui.Box().Style(
 		s.Width(20), s.Height(20), s.Radius(4),
 		s.Background(func() s.Color { return col().Alpha(0.12) }),

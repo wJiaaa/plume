@@ -60,7 +60,7 @@ func TestTurnCtlPrepareWorktreeCreateAndPermissionRecompute(t *testing.T) {
 	coord := wt.NewCoordinator(a.DataDir)
 	tc.Worktree = coord
 	a.Projects = []project.Project{{ID: "proj-wt", Name: "Repo", Path: repo}}
-	a.Prefs.SelectedProjectID = "proj-wt"
+	a.Prefs.SetSelectedProjectID("proj-wt")
 
 	var cwdChangedTo string
 	tc.OnWorktreeCWDChanged = func(_, _, newCWD string) { cwdChangedTo = newCWD }
@@ -79,7 +79,7 @@ func TestTurnCtlPrepareWorktreeCreateAndPermissionRecompute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.Sessions = []session.Summary{sum}
+	a.ReplaceSessionList([]session.Summary{sum})
 	view := &state.SessionView{Id: sum.ID}
 	reply := tc.NewMessage(false, "", time.Now())
 	snap := turnLaunchSnapshot{
@@ -233,7 +233,7 @@ func TestTurnCtlPrepareWorktreeAbortsOnInitCreateOrCancel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.Sessions = []session.Summary{sum4}
+	a.ReplaceSessionList([]session.Summary{sum4})
 	execQueueTriggerSQL(t, st.Path(), `
 		CREATE TRIGGER fail_session_cwd_update
 		BEFORE UPDATE ON sessions

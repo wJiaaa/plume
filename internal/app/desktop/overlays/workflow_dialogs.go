@@ -15,6 +15,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/diffstream"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -25,10 +26,9 @@ func (a *view) buildRevertWithFilesDialog(win *state.WindowScope) {
 		win = a.app.MainWindow()
 	}
 	r := theme.Reader()
-	ovSig := win.OverlaySignals()
-	ui.DynamicOn(ovSig.WorkflowRevertKey.Get, func(key uint64) {
+	ui.DynamicOn(a.app.AgentRuntime.Workflow.WatchRevertModalRev, func(uint64) {
 		rm := a.app.AgentRuntime.Workflow.RevertModal
-		if key == 0 || rm == nil || !win.OwnsSharedConfirm(rm.WindowID) {
+		if rm == nil || !win.OwnsSharedConfirm(rm.WindowID) {
 			return
 		}
 		a.renderRevertWithFilesDialog(win, r)
@@ -75,8 +75,8 @@ func (a *view) renderRevertWithFilesDialog(win *state.WindowScope, r ui.Reader[t
 		OnCancel: func() {
 			if !st.Submitting {
 				a.app.AgentRuntime.Workflow.RevertModal = nil
+				a.app.AgentRuntime.Workflow.BumpRevertModal()
 				win.ClearConfirmTarget()
-				win.SyncConfirmDialogSignals()
 			}
 		},
 		Body: func() {
@@ -87,35 +87,32 @@ func (a *view) renderRevertWithFilesDialog(win *state.WindowScope, r ui.Reader[t
 	if allSafe {
 		spec.AlternateKey = "revert-files-only-chat"
 		spec.AlternateLabel = onlyChatLabel
-		spec.AlternateTone = kit.DialogToneSecondary
+		spec.AlternateTone = overlay.DialogToneSecondary
 		spec.AlternateDisabled = st.Checking || st.Submitting
 		spec.OnAlternate = func() {
 			if !st.Submitting && a.host.ExecuteRevertWithFiles != nil {
 				win.ClearConfirmTarget()
-				win.SyncConfirmDialogSignals()
 				a.host.ExecuteRevertWithFiles(false)
 			}
 		}
 		spec.ConfirmKey = "revert-files-with-disk"
 		spec.ConfirmLabel = withFilesLabel
-		spec.ConfirmTone = kit.DialogToneDanger
+		spec.ConfirmTone = overlay.DialogToneDanger
 		spec.ConfirmDisabled = st.Checking || st.Submitting
 		spec.OnConfirm = func() {
 			if !st.Submitting && a.host.ExecuteRevertWithFiles != nil {
 				win.ClearConfirmTarget()
-				win.SyncConfirmDialogSignals()
 				a.host.ExecuteRevertWithFiles(true)
 			}
 		}
 	} else {
 		spec.ConfirmKey = "revert-files-only-chat"
 		spec.ConfirmLabel = onlyChatLabel
-		spec.ConfirmTone = kit.DialogToneDanger
+		spec.ConfirmTone = overlay.DialogToneDanger
 		spec.ConfirmDisabled = st.Checking || st.Submitting
 		spec.OnConfirm = func() {
 			if !st.Checking && !st.Submitting && a.host.ExecuteRevertWithFiles != nil {
 				win.ClearConfirmTarget()
-				win.SyncConfirmDialogSignals()
 				a.host.ExecuteRevertWithFiles(false)
 			}
 		}
@@ -158,7 +155,7 @@ func buildRevertPlanBody(checking bool, plan filechanges.RevertPlan, r ui.Reader
 		).Children(func() {
 			ui.Icon(icons.TriangleAlert).Style(
 				s.Width(13), s.Height(13), s.NoShrink(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })),
+				s.TextColor(s.Palette.Warning),
 			)
 			ui.Text(func() string {
 				if len(plan.Warnings) > 0 {
@@ -167,7 +164,7 @@ func buildRevertPlanBody(checking bool, plan filechanges.RevertPlan, r ui.Reader
 				return locales.RevertFilesUnrecordedHint()
 			}).Style(
 				s.FontSize(12), s.Grow(1), s.MinWidth(0),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 			)
 		})
 	}
@@ -185,7 +182,7 @@ func buildRevertPlanFileRow(idx int, f filechanges.RevertFile, r ui.Reader[theme
 		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.Text(name).Style(
 				s.FontSize(12.5), s.FontWeight(500),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 				s.SingleLine(true), s.NoShrink(true),
 			)
 			if dir != "" {
@@ -202,7 +199,7 @@ func buildRevertPlanFileRow(idx int, f filechanges.RevertFile, r ui.Reader[theme
 		if f.Problem != filechanges.ProblemNone && f.Reason != "" {
 			ui.Text(f.Reason).Style(
 				s.FontSize(11.5), s.LineHeight(1.35),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+				s.TextColor(s.Palette.Danger),
 			)
 		}
 	})
@@ -231,15 +228,14 @@ func (a *view) buildDeliveryUndoConfirmDialog(win *state.WindowScope) {
 		CancelLabel:  locales.CommonCancel,
 		ConfirmKey:   "delivery-undo-ok",
 		ConfirmLabel: locales.DeliveryUndoConfirmButton,
-		ConfirmTone:  kit.DialogToneDanger,
+		ConfirmTone:  overlay.DialogToneDanger,
 		OnCancel: func() {
 			a.app.AgentRuntime.Workflow.UndoConfirm = nil
+			a.app.AgentRuntime.Workflow.BumpUndoConfirm()
 			win.ClearConfirmTarget()
-			win.SyncConfirmDialogSignals()
 		},
 		OnConfirm: func() {
 			win.ClearConfirmTarget()
-			win.SyncConfirmDialogSignals()
 			if a.host.ExecuteDeliveryUndo != nil {
 				a.host.ExecuteDeliveryUndo()
 			}
@@ -251,21 +247,19 @@ func (a *view) buildRevertConfirmDialog(win *state.WindowScope) {
 	if win == nil {
 		win = a.app.MainWindow()
 	}
-	if win.Confirms.Revert == nil {
+	if win.Confirms.PeekRevert() == nil {
 		return
 	}
 	kit.ConfirmDialog(kit.ConfirmDialogSpec{
 		BackdropKey: "revert-backdrop", DialogKey: "revert-dialog", Width: 400, EstHeight: 168,
 		Title: locales.RevertConfirmTitle, Detail: locales.RevertConfirmDetail,
-		CancelKey: "revert-cancel", ConfirmKey: "revert-ok", ConfirmLabel: locales.RevertConfirmButton, ConfirmTone: kit.DialogToneDanger,
+		CancelKey: "revert-cancel", ConfirmKey: "revert-ok", ConfirmLabel: locales.RevertConfirmButton, ConfirmTone: overlay.DialogToneDanger,
 		OnCancel: func() {
-			win.Confirms.Revert = nil
+			win.Confirms.SetRevert(nil)
 			win.ClearConfirmTarget()
-			win.SyncConfirmDialogSignals()
 		},
 		OnConfirm: func() {
 			win.ClearConfirmTarget()
-			win.SyncConfirmDialogSignals()
 			if a.host.ConfirmRevertMessage != nil {
 				a.host.ConfirmRevertMessage()
 			}
@@ -278,16 +272,16 @@ func (a *view) buildRetryConfirmDialog(win *state.WindowScope) {
 	if win == nil {
 		win = a.app.MainWindow()
 	}
-	if win.Confirms.Retry == nil {
+	if win.Confirms.PeekRetry() == nil {
 		return
 	}
 	kit.ConfirmDialog(kit.ConfirmDialogSpec{
 		BackdropKey: "retry-backdrop", DialogKey: "retry-dialog", Width: 420, EstHeight: 190,
 		Title: locales.RetryConfirmTitle, Detail: locales.RetryConfirmDetail,
-		CancelKey: "retry-cancel", ConfirmKey: "retry-ok", ConfirmLabel: locales.RetryConfirmButton, ConfirmTone: kit.DialogToneDanger,
+		CancelKey: "retry-cancel", ConfirmKey: "retry-ok", ConfirmLabel: locales.RetryConfirmButton, ConfirmTone: overlay.DialogToneDanger,
 		OnCancel: func() { a.app.CloseRetryConfirmation(win) },
 		OnConfirm: func() {
-			request := win.Confirms.Retry
+			request := win.Confirms.PeekRetry()
 			if request == nil {
 				return
 			}
@@ -301,20 +295,18 @@ func (a *view) buildRetryConfirmDialog(win *state.WindowScope) {
 }
 
 func (a *view) buildArchivedClearDialog() {
-	if !a.app.Settings.ArchivedClearConfirm {
+	if !a.app.Settings.IsArchivedClearConfirm() {
 		return
 	}
 	kit.ConfirmDialog(kit.ConfirmDialogSpec{
 		BackdropKey: "arch-clear-backdrop", DialogKey: "arch-clear-dialog", Width: 400, EstHeight: 168,
 		Title: locales.ArchivedClearConfirmTitle, Detail: locales.ArchivedClearConfirmDetail,
-		CancelKey: "arch-clear-cancel", ConfirmKey: "arch-clear-ok", ConfirmLabel: locales.ArchivedClearConfirmButton, ConfirmTone: kit.DialogToneDanger,
+		CancelKey: "arch-clear-cancel", ConfirmKey: "arch-clear-ok", ConfirmLabel: locales.ArchivedClearConfirmButton, ConfirmTone: overlay.DialogToneDanger,
 		OnCancel: func() {
-			a.app.Settings.ArchivedClearConfirm = false
-			a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+			a.app.Settings.SetArchivedClearConfirm(false)
 		},
 		OnConfirm: func() {
-			a.app.Settings.ArchivedClearConfirm = false
-			a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+			a.app.Settings.SetArchivedClearConfirm(false)
 			if a.host.DeleteAllArchivedSessions != nil {
 				a.host.DeleteAllArchivedSessions()
 			}

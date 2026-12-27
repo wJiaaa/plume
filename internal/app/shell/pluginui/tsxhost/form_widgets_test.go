@@ -130,7 +130,6 @@ export default function FormShowcase() {
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
-		theme.ApplyContext(pal.Peek())
 		ctrl.Render(spec, true)
 	}, 640, 480)
 	defer tt.Close()
@@ -275,7 +274,6 @@ export default function DialogAndCardDemo() {
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
-		theme.ApplyContext(pal.Peek())
 		ctrl.Render(spec, true)
 	}, 640, 480)
 	defer tt.Close()
@@ -399,7 +397,6 @@ export default function FormDialogDemo() {
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
-		theme.ApplyContext(pal.Peek())
 		ctrl.Render(spec, true)
 	}, 640, 480)
 	defer tt.Close()
@@ -512,7 +509,6 @@ export default function MonoFieldsDemo() {
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
-		theme.ApplyContext(pal.Peek())
 		ctrl.Render(spec, true)
 	}, 640, 480)
 	defer tt.Close()
@@ -612,7 +608,6 @@ export default function SelectOverlayDemo() {
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
-		theme.ApplyContext(pal.Peek())
 		ctrl.Render(spec, true)
 	}, 640, 480)
 	defer tt.Close()
@@ -698,7 +693,6 @@ export default function HooksModeDemo() {
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(true, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
-		theme.ApplyContext(pal.Peek())
 		ctrl.Render(spec, true)
 	}, 600, 320)
 	defer tt.Close()

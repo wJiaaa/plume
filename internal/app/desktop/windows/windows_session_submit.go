@@ -149,8 +149,7 @@ func (a *view) submitSessionWindowComposer(sw *state.SessionPopoutWindow, raw st
 	}
 
 	initialInput := draft.Input
-	initialPendingSet := draft.PendingDraftSet
-	initialPending := draft.PendingDraft
+	initialSyncSeq := draft.ComposerSignals().DraftSyncSeq()
 	sw.Expanding = true
 	syncText, syncDeliver, syncErr, async := a.host.ExpandComposerForSessionAsync(sw.SessionID, raw, func(text string, deliver commands.Delivery, errMsg string) {
 		sw.Expanding = false
@@ -161,8 +160,8 @@ func (a *view) submitSessionWindowComposer(sw *state.SessionPopoutWindow, raw st
 			a.app.EnqueueSessionWindowToast(sw, ui.Toast{Title: errMsg, Type: "error"})
 			return
 		}
-		pendingChanged := draft.PendingDraftSet && (!initialPendingSet || draft.PendingDraft != initialPending)
-		if draft.Input != initialInput || pendingChanged || !slices.Equal(draft.Attachments, atts) || !state.DraftQuotesEqual(draft.Quotes, qs) {
+		syncChanged := draft.ComposerSignals().DraftSyncSeq() != initialSyncSeq
+		if draft.Input != initialInput || syncChanged || !slices.Equal(draft.Attachments, atts) || !state.DraftQuotesEqual(draft.Quotes, qs) {
 			return
 		}
 		v := a.app.Views[sw.SessionID]

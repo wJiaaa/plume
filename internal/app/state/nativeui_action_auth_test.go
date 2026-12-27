@@ -31,7 +31,7 @@ func TestNativeActionClickAuthMatrixAndIdempotency(t *testing.T) {
 
 	app := &App{
 		RT:        rt,
-		Prefs:     DefaultPreferences(),
+		Prefs:     NewPrefsStore(DefaultPreferences()),
 		CurrentID: sum.ID,
 		Sessions:  []session.Summary{sum},
 	}
@@ -176,7 +176,7 @@ func TestNativeActionRequiresTopLevelAndNonSteward(t *testing.T) {
 
 	app := &App{
 		RT:        rt,
-		Prefs:     DefaultPreferences(),
+		Prefs:     NewPrefsStore(DefaultPreferences()),
 		CurrentID: "sess-top",
 		Sessions: []session.Summary{
 			{ID: "sess-top"},

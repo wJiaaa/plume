@@ -189,7 +189,7 @@ func (a *view) activeDraftMediaKeepSet() map[string]bool {
 		}
 	}
 	a.app.VisitDraftMediaPaths(addPath)
-	addView(a.app.Draft)
+	addView(a.app.DraftView())
 	for _, v := range a.app.Views {
 		addView(v)
 	}

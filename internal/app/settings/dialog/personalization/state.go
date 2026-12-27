@@ -4,7 +4,6 @@ package personalization
 import (
 	"time"
 
-	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/agent/prompt"
@@ -21,7 +20,7 @@ type State struct {
 
 	PresetsLoaded bool
 	PresetsView   prompt.PresetsView
-	PresetsError  string
+	PresetsError  string // 仅存原始错误原因（err.Error()），渲染期惰性格式化以支持切语言原位刷新
 
 	ToneMenuOpen bool
 
@@ -33,14 +32,11 @@ type State struct {
 	// 内部 MyGo 1.0 细粒度响应式信号（随视图挂载惰性初始化，全部卸载后回收）。
 	activeViews      int
 	instDraftSig     *ui.Signal[string]
-	instCommittedSig *ui.Signal[string]
 	instSavedSig     *ui.Signal[bool]
 	instErrSig       *ui.Signal[string]
 	cancelSavedTimer func()
 
 	presetsRev      *ui.Signal[uint64]
-	presetsLocale   string
-	toneSig         *ui.Signal[prompt.Tone]
 	toneMenuOpenSig *ui.Signal[bool]
 
 	editorOpenSig *ui.Signal[bool]
@@ -51,18 +47,34 @@ type State struct {
 	deleteRev     *ui.Signal[uint64]
 }
 
-// Host 由 settings/dialog 注入的宿主数据与持久化回调，彻底解耦 *state.App。
+// Host 由 settings/dialog 注入的宿主响应式读取与持久化回调，彻底解耦 *state.App。
 type Host struct {
-	GlobalInstructions string
-	Tone               prompt.Tone
-	Reduced            bool
-	LoadPresets        func() prompt.PresetsView
-	SaveInstructions   func(text string) error
-	SelectTone         func(tone prompt.Tone)
-	SelectPreset       func(id string) error
-	SavePreset         func(in prompt.SavePresetInput) (prompt.PresetItem, error)
-	ResetPreset        func(id string) error
-	RemovePreset       func(id string) error
+	ReadGlobalInstructions func() string
+	ReadTone               func() prompt.Tone
+	Reduced                bool
+	LoadPresets            func() prompt.PresetsView
+	SaveInstructions       func(text string) error
+	SelectTone             func(tone prompt.Tone)
+	SelectPreset           func(id string) error
+	SavePreset             func(in prompt.SavePresetInput) (prompt.PresetItem, error)
+	ResetPreset            func(id string) error
+	RemovePreset           func(id string) error
+}
+
+func (h Host) readGlobalInstructions() string {
+	if h.ReadGlobalInstructions != nil {
+		return h.ReadGlobalInstructions()
+	}
+	return ""
+}
+
+func (h Host) readTone() prompt.Tone {
+	if h.ReadTone != nil {
+		if t := h.ReadTone(); t != "" {
+			return t
+		}
+	}
+	return prompt.ToneFriendly
 }
 
 func (s *State) ensureLoaded(host Host) {
@@ -70,11 +82,11 @@ func (s *State) ensureLoaded(host Host) {
 		return
 	}
 	if !s.InstructionsLoaded {
-		s.InstructionsDraft = host.GlobalInstructions
+		s.InstructionsDraft = ui.Untrack(host.readGlobalInstructions)
 		s.InstructionsLoaded = true
 	}
 	if !s.PresetsLoaded && host.LoadPresets != nil {
-		s.PresetsView = host.LoadPresets()
+		s.PresetsView = ui.Untrack(host.LoadPresets)
 		s.PresetsLoaded = true
 	}
 }
@@ -83,19 +95,8 @@ func (s *State) mount(host Host) {
 	if s == nil {
 		return
 	}
-	// 内置预设名由 prompt 包按应用语言本地化：放进语言 Watch 加载（apply 不计入构建体读取），
-	// 避免构建体读语言触发整窗重建，并让切语言后预设名随之刷新。
-	ui.Watch(i18n.Locale, func(loc, _ string) {
-		if host.LoadPresets == nil || (s.PresetsLoaded && loc == s.presetsLocale) {
-			return
-		}
-		s.PresetsView, s.PresetsLoaded, s.presetsLocale = host.LoadPresets(), true, loc
-		if s.presetsRev != nil {
-			s.presetsRev.Set(s.presetsRev.Peek() + 1)
-		}
-	})
 	s.ensureLoaded(host)
-	s.ensureSignals(host)
+	s.ensureSignals()
 	s.activeViews++
 	ui.OnCleanup(func() {
 		if s.activeViews > 0 {
@@ -103,74 +104,65 @@ func (s *State) mount(host Host) {
 		}
 		if s.activeViews == 0 {
 			s.instDraftSig = nil
-			s.instCommittedSig = nil
 			s.instSavedSig = nil
 			s.instErrSig = nil
 			s.presetsRev = nil
-			s.toneSig = nil
-			s.toneMenuOpenSig = nil
-			s.editorOpenSig = nil
+			// 因为外层模态聚合会在页面卸载重挂间持续订阅四枚子浮层开关信号，这里保留实例防订阅脱钩。
 			s.editorRev = nil
-			s.resetOpenSig = nil
 			s.resetRev = nil
-			s.deleteOpenSig = nil
 			s.deleteRev = nil
 		}
 	})
 }
 
-// SyncHost 在宿主配置或预设缓存刷新时同步已挂载视图的 1.0 信号（请在事件或 Watch 回调中调用）。
-func (s *State) SyncHost(host Host) {
+func (s *State) ensureOverlaySignals() {
 	if s == nil {
 		return
 	}
-	reloadedInst := !s.InstructionsLoaded
-	reloadedPresets := !s.PresetsLoaded
-	s.ensureLoaded(host)
-	if s.presetsRev == nil {
-		return
+	if s.toneMenuOpenSig == nil {
+		s.toneMenuOpenSig = ui.NewSignal(s.ToneMenuOpen)
 	}
-	if reloadedInst && s.instDraftSig.Peek() != s.InstructionsDraft {
-		s.instDraftSig.Set(s.InstructionsDraft)
+	if s.editorOpenSig == nil {
+		s.editorOpenSig = ui.NewSignal(s.Editor != nil)
 	}
-	if s.instCommittedSig.Peek() != host.GlobalInstructions {
-		s.instCommittedSig.Set(host.GlobalInstructions)
+	if s.resetOpenSig == nil {
+		s.resetOpenSig = ui.NewSignal(s.ResetTarget != nil)
 	}
-	curTone := host.Tone
-	if curTone == "" {
-		curTone = prompt.ToneFriendly
-	}
-	if s.toneSig.Peek() != curTone {
-		s.toneSig.Set(curTone)
-	}
-	if reloadedPresets {
-		s.presetsRev.Set(s.presetsRev.Peek() + 1)
+	if s.deleteOpenSig == nil {
+		s.deleteOpenSig = ui.NewSignal(s.DeleteTarget != nil)
 	}
 }
 
-func (s *State) ensureSignals(host Host) {
+// ReloadPresets 失效预设缓存；若页面已挂载则立即重读磁盘并刷新列表。
+func (s *State) ReloadPresets(load func() prompt.PresetsView) {
 	if s == nil {
 		return
 	}
+	s.PresetsLoaded = false
+	if s.presetsRev == nil {
+		return
+	}
+	if load != nil {
+		s.PresetsView = load()
+		s.PresetsLoaded = true
+	}
+	s.presetsRev.Set(s.presetsRev.Peek() + 1)
+}
+
+func (s *State) ensureSignals() {
+	if s == nil {
+		return
+	}
+	s.ensureOverlaySignals()
 	if s.presetsRev != nil {
 		return
 	}
-	curTone := host.Tone
-	if curTone == "" {
-		curTone = prompt.ToneFriendly
-	}
 	s.instDraftSig = ui.NewSignal(s.InstructionsDraft)
-	s.instCommittedSig = ui.NewSignal(host.GlobalInstructions)
 	s.instSavedSig = ui.NewSignal(false)
 	s.instErrSig = ui.NewSignal(s.InstructionsError)
 	s.presetsRev = ui.NewSignal(uint64(0))
-	s.toneSig = ui.NewSignal(curTone)
-	s.toneMenuOpenSig = ui.NewSignal(s.ToneMenuOpen)
-	s.editorOpenSig = ui.NewSignal(s.Editor != nil)
 	s.editorRev = ui.NewSignal(uint64(0))
-	s.resetOpenSig = ui.NewSignal(s.ResetTarget != nil)
 	s.resetRev = ui.NewSignal(uint64(0))
-	s.deleteOpenSig = ui.NewSignal(s.DeleteTarget != nil)
 	s.deleteRev = ui.NewSignal(uint64(0))
 }
 
@@ -189,7 +181,31 @@ func (s *State) cancelSavedFeedback() {
 
 // Notify 将导出字段的最新变更同步到内部响应式信号并触发增量刷新。
 func (s *State) Notify() {
-	if s == nil || s.presetsRev == nil {
+	if s == nil {
+		return
+	}
+	if s.toneMenuOpenSig != nil {
+		s.toneMenuOpenSig.Set(s.ToneMenuOpen)
+	}
+	if s.editorOpenSig != nil {
+		if s.Editor != nil && s.editorRev != nil {
+			s.editorRev.Set(s.editorRev.Peek() + 1)
+		}
+		s.editorOpenSig.Set(s.Editor != nil)
+	}
+	if s.resetOpenSig != nil {
+		if s.ResetTarget != nil && s.resetRev != nil {
+			s.resetRev.Set(s.resetRev.Peek() + 1)
+		}
+		s.resetOpenSig.Set(s.ResetTarget != nil)
+	}
+	if s.deleteOpenSig != nil {
+		if s.DeleteTarget != nil && s.deleteRev != nil {
+			s.deleteRev.Set(s.deleteRev.Peek() + 1)
+		}
+		s.deleteOpenSig.Set(s.DeleteTarget != nil)
+	}
+	if s.presetsRev == nil {
 		return
 	}
 	if s.instDraftSig.Peek() != s.InstructionsDraft {
@@ -197,19 +213,6 @@ func (s *State) Notify() {
 	}
 	if s.instErrSig.Peek() != s.InstructionsError {
 		s.instErrSig.Set(s.InstructionsError)
-	}
-	s.toneMenuOpenSig.Set(s.ToneMenuOpen)
-	s.editorOpenSig.Set(s.Editor != nil)
-	if s.Editor != nil {
-		s.editorRev.Set(s.editorRev.Peek() + 1)
-	}
-	s.resetOpenSig.Set(s.ResetTarget != nil)
-	if s.ResetTarget != nil {
-		s.resetRev.Set(s.resetRev.Peek() + 1)
-	}
-	s.deleteOpenSig.Set(s.DeleteTarget != nil)
-	if s.DeleteTarget != nil {
-		s.deleteRev.Set(s.deleteRev.Peek() + 1)
 	}
 	s.presetsRev.Set(s.presetsRev.Peek() + 1)
 }
@@ -230,10 +233,10 @@ func (s *State) setResetTarget(target *prompt.PresetItem) {
 	}
 	s.ResetTarget = target
 	if s.resetOpenSig != nil {
-		s.resetOpenSig.Set(target != nil)
-		if target != nil {
+		if target != nil && s.resetRev != nil {
 			s.resetRev.Set(s.resetRev.Peek() + 1)
 		}
+		s.resetOpenSig.Set(target != nil)
 	}
 }
 
@@ -243,10 +246,10 @@ func (s *State) setDeleteTarget(target *prompt.PresetItem) {
 	}
 	s.DeleteTarget = target
 	if s.deleteOpenSig != nil {
-		s.deleteOpenSig.Set(target != nil)
-		if target != nil {
+		if target != nil && s.deleteRev != nil {
 			s.deleteRev.Set(s.deleteRev.Peek() + 1)
 		}
+		s.deleteOpenSig.Set(target != nil)
 	}
 }
 
@@ -261,12 +264,18 @@ func NewState() *State {
 	return &State{Drafts: map[string]PresetDraft{}}
 }
 
-// HasChildOverlay 报告当前是否打开了语气菜单、预设编辑弹窗或删除/恢复默认确认框。
+// HasChildOverlay 响应式报告当前是否打开了语气菜单、预设编辑弹窗或删除/恢复默认确认框。
 func (s *State) HasChildOverlay() bool {
 	if s == nil {
 		return false
 	}
-	return s.ToneMenuOpen || s.Editor != nil || s.DeleteTarget != nil || s.ResetTarget != nil
+	s.ensureOverlaySignals()
+	toneOpen := s.toneMenuOpenSig.Get()
+	editorOpen := s.editorOpenSig.Get()
+	resetOpen := s.resetOpenSig.Get()
+	deleteOpen := s.deleteOpenSig.Get()
+	return toneOpen || editorOpen || resetOpen || deleteOpen ||
+		s.ToneMenuOpen || s.Editor != nil || s.DeleteTarget != nil || s.ResetTarget != nil
 }
 
 // ResetOverlays 在关闭设置弹窗或切换至其他设置章节时清理全部子浮层与未保存指令草稿（保留预设编辑弹窗草稿字典）。
@@ -286,11 +295,19 @@ func (s *State) ResetOverlays() {
 	s.InstructionsError = ""
 	s.PresetsLoaded = false
 	s.cancelSavedFeedback()
-	if s.presetsRev != nil {
+	if s.toneMenuOpenSig != nil {
 		s.toneMenuOpenSig.Set(false)
+	}
+	if s.editorOpenSig != nil {
 		s.editorOpenSig.Set(false)
+	}
+	if s.deleteOpenSig != nil {
 		s.deleteOpenSig.Set(false)
+	}
+	if s.resetOpenSig != nil {
 		s.resetOpenSig.Set(false)
+	}
+	if s.presetsRev != nil {
 		if s.instDraftSig != nil && s.instDraftSig.Peek() != "" {
 			s.instDraftSig.Set("")
 		}

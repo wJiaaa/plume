@@ -88,7 +88,7 @@ func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 				})
 				_, copiedSig = CopyButton(CopySpec{
 					Key:     "btn-copy",
-					Label:   "复制文本",
+					Label:   func() string { return "复制文本" },
 					Text:    func() string { return "hello plume" },
 					OnWrite: func(text string) { written = text },
 				})
@@ -360,6 +360,86 @@ func TestActionReactiveLabelAndTooltipFuncs(t *testing.T) {
 	}
 	if _, ok := tt.AccessByRole(ui.RoleButton, "Copy output"); !ok {
 		t.Fatalf("切换后 CopyPillButton 无障碍标签未原地更新")
+	}
+	assertCleanReactive(t, tt)
+}
+
+func TestIconButtonRightClickMutesTooltipAndFiresOnce(t *testing.T) {
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	tipSig := ui.NewSignal("打开操作菜单")
+	rightClicks := 0
+	disabledRightClicks := 0
+	var gotEl ui.Element
+
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(40), s.Gap(24)).Children(func() {
+			IconButton(IconSpec{
+				Key:     "ic-rc-ok",
+				Icon:    icons.Settings,
+				Label:   func() string { return "菜单图标" },
+				Tooltip: tipSig.Get,
+				OnRightClick: func(el ui.Element) {
+					rightClicks++
+					gotEl = el
+				},
+			})
+			IconButton(IconSpec{
+				Key:      "ic-rc-dis",
+				Icon:     icons.Trash2,
+				Label:    func() string { return "禁用右键图标" },
+				Tooltip:  func() string { return "不可用" },
+				Disabled: func() bool { return true },
+				OnRightClick: func(ui.Element) {
+					disabledRightClicks++
+				},
+			})
+		})
+	}, 320, 180)
+	defer tt.Close()
+	tt.Frame()
+
+	btn, ok := tt.AccessNamed("菜单图标")
+	if !ok {
+		t.Fatal("未找到菜单图标按钮")
+	}
+	center := ui.Point{X: btn.Bounds.X + btn.Bounds.W/2, Y: btn.Bounds.Y + btn.Bounds.H/2}
+
+	// 1. 先悬停确认 Tooltip 正常弹出。
+	tt.MoveTo(center)
+	for range 8 {
+		tt.Advance(100 * time.Millisecond)
+	}
+	if _, shown := tt.AccessByRole(ui.RoleTooltip, ""); !shown {
+		t.Fatalf("右键前悬停应正常显示 Tooltip，texts=%q", tt.Texts())
+	}
+
+	// 2. 右键触发原生 ContextMenu 通道：单次右键仅回调一次，且 Tooltip 立即静音隐藏。
+	if err := tt.RightClick("菜单图标"); err != nil {
+		t.Fatalf("右键点击菜单图标失败：%v", err)
+	}
+	if rightClicks != 1 || !gotEl.Valid() {
+		t.Fatalf("单次右键应恰好触发 1 次有效回调：rightClicks=%d valid=%v", rightClicks, gotEl.Valid())
+	}
+
+	// 3. 指针停留在原地轻微抖动（< pressSlop=4px）并等待超过 Tooltip 延迟，确认 #4554 静音持续生效。
+	tipSig.Set("刷新后的菜单提示")
+	tt.MoveTo(ui.Point{X: center.X + 1, Y: center.Y})
+	for range 10 {
+		tt.Advance(100 * time.Millisecond)
+	}
+	if tip, shown := tt.AccessByRole(ui.RoleTooltip, ""); shown {
+		t.Fatalf("右键打开菜单后悬停 Tooltip 应保持静音隐藏，got=%+v", tip)
+	}
+
+	// 4. 禁用按钮右键不触发回调。
+	disBtn, ok := tt.AccessNamed("禁用右键图标")
+	if !ok {
+		t.Fatal("未找到禁用右键图标按钮")
+	}
+	tt.RightClickAt(ui.Point{X: disBtn.Bounds.X + disBtn.Bounds.W/2, Y: disBtn.Bounds.Y + disBtn.Bounds.H/2})
+	if disabledRightClicks != 0 {
+		t.Fatalf("禁用 IconButton 右键不应触发回调，got=%d", disabledRightClicks)
 	}
 	assertCleanReactive(t, tt)
 }

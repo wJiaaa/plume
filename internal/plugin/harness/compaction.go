@@ -77,7 +77,7 @@ func (h *DefaultHarness) Compact(ctx context.Context, model agent.Model, opt Com
 	hooks := h.kernel.EnabledHooks()
 	res, fromHook := h.tryHookCompaction(ctx, opt, history, recordSeqs, rec, hooks)
 	if !fromHook {
-		sumFn, forkFn := h.buildCompactionSummarizers(model, opt, history, rec)
+		sumFn, forkFn := h.buildCompactionSummarizers(ctx, model, opt, records, rec)
 		endpointURL := ""
 		if epModel, ok := model.(interface{ EndpointURL() string }); ok {
 			endpointURL = epModel.EndpointURL()
@@ -144,9 +144,10 @@ func (h *DefaultHarness) compactTurnSession(
 }
 
 func (h *DefaultHarness) buildCompactionSummarizers(
+	ctx context.Context,
 	model agent.Model,
 	opt CompactOptions,
-	rawHistory []llm.Message,
+	records []session.Record,
 	rec session.ContextRecord,
 ) (compaction.Summarizer, compaction.ForkSummarizer) {
 	if model == nil {
@@ -156,60 +157,70 @@ func (h *DefaultHarness) buildCompactionSummarizers(
 		return h.callCompactionModel(sctx, model, opt, llm.SingleSystemSegment("compaction", system), nil, msgs, maxTok)
 	}
 	var forkFn compaction.ForkSummarizer
-	if _, isRich := model.(agent.RichModel); isRich && len(rawHistory) > 0 {
+	if _, isRich := model.(agent.RichModel); isRich && len(records) > 0 {
+		forkSystem, forkTools, forkHistory, forkVer := h.buildForkCompactionPrefix(ctx, opt, records, rec)
 		k := h.kernel
-		eff := compaction.DropUneventful(compaction.EffectiveMessages(rawHistory, rec))
-		pruned := compaction.ApplyWithheld(compaction.ApplyViews(eff, rec.Views), rec.Withheld)
-		req := agent.TurnRequest{SessionID: opt.SessionID, ProviderID: opt.ProviderID, ModelID: opt.ModelID, WindowTokens: opt.WindowTokens}
-		if store := k.Store(); store != nil && opt.SessionID != "" {
-			if sum, err := store.Get(context.Background(), opt.SessionID); err == nil {
-				req.Scope.CWD = sum.CWD
-			}
-		}
-		isTop := k.IsTopLevelSession(context.Background(), req)
-		toolDefs, toolMetas, hooks := k.ResolveTurnTools(req, isTop)
-		execState, _ := k.ContextResolver().Resolve(context.Background(), agent.ResolveInput{
-			SessionID: opt.SessionID,
-			Purpose:   agent.PurposeCompaction,
-			Request:   req,
-			Hooks:     hooks,
-		})
-		var roleInput *prompt.RoleSectionInput
-		if execState.Role != nil {
-			roleInput = &prompt.RoleSectionInput{
-				ID:            execState.Role.ID,
-				Duty:          execState.Role.Duty,
-				ExtraRules:    execState.Role.ExtraRules,
-				PluginID:      execState.Role.PluginID,
-				Origin:        execState.Role.Origin,
-				PersonaPolicy: execState.Role.PersonaPolicy,
-			}
-		}
-		now := time.Now()
-		plan := prompt.NewContextCompiler().Compile(prompt.CompileInput{
-			SessionID:          opt.SessionID,
-			TurnID:             execState.TurnID,
-			Version:            execState.Version,
-			CWD:                req.Scope.CWD,
-			IsGitRepo:          prompt.FindRepoRoot(req.Scope.CWD) != "",
-			IsolatedWorktree:   execState.Scope.IsolatedWorktree,
-			IsolatedContext:    execState.Scope.IsolatedContext,
-			Persona:            execState.Persona.Persona,
-			PersonaPresetID:    execState.Persona.PresetID,
-			Tone:               execState.Persona.Tone,
-			CustomInstructions: execState.Persona.CustomInstructions,
-			Role:               roleInput,
-			History:            pruned,
-			Now:                now,
-			DirectTools:        toolDefs,
-			ToolMetas:          toolMetas,
-		})
 		forkFn = func(sctx context.Context, appendPrompt string, maxTok int) (string, error) {
-			reqMsgs := append(append([]llm.Message(nil), plan.History...), compaction.BuildForkUserMessage(appendPrompt, time.Now()))
-			return h.callCompactionModel(sctx, model, opt, plan.RenderedSystem, plan.DirectTools, reqMsgs, maxTok)
+			releaseGate, gateErr := k.RequestGate().Admit(sctx, opt.SessionID, forkVer)
+			if gateErr != nil {
+				return "", gateErr
+			}
+			releaseGate()
+			reqMsgs := append(append([]llm.Message(nil), forkHistory...), compaction.BuildForkUserMessage(appendPrompt, time.Now()))
+			return h.callCompactionModel(sctx, model, opt, forkSystem, forkTools, reqMsgs, maxTok)
 		}
 	}
 	return sumFn, forkFn
+}
+
+// buildForkCompactionPrefix 构造与主对话逐字节对齐的 L1 热缓存分叉前缀（SystemSegments、DirectTools 与投影历史）：
+// 优先复用当前世代未失效的已受理主对话前缀快照，若快照缺失或已因隐私撤销/策略收紧失效则走与主循环同源的完整编译管线。
+func (h *DefaultHarness) buildForkCompactionPrefix(
+	ctx context.Context,
+	opt CompactOptions,
+	records []session.Record,
+	rec session.ContextRecord,
+) ([]llm.SystemSegment, []llm.ToolDefinition, []llm.Message, agent.ContextVersion) {
+	k := h.kernel
+	now := time.Now()
+	pruned, liveRec := h.projectRequestRecords(ctx, opt.SessionID, records)
+	if liveRec.State.Epoch > 0 || liveRec.State.RevocationGen > 0 || liveRec.State.PolicyRevision > 0 || liveRec.State.HistoryRevision > 0 {
+		rec = liveRec
+	}
+	liveVer := agent.ContextVersion{
+		Epoch:           rec.State.Epoch,
+		HistoryRevision: rec.State.HistoryRevision,
+		PolicyRevision:  rec.State.PolicyRevision,
+		RevocationGen:   rec.State.RevocationGen,
+	}
+
+	if snap, ok := k.AcceptedPrefix(opt.SessionID); ok && len(snap.SystemSegments) > 0 &&
+		snap.Version.Epoch == liveVer.Epoch &&
+		snap.Version.PolicyRevision == liveVer.PolicyRevision &&
+		snap.Version.RevocationGen == liveVer.RevocationGen {
+		return snap.SystemSegments, snap.DirectTools, prompt.WithEnvironmentDate(slices.Clone(pruned), now), liveVer
+	}
+
+	req := agent.TurnRequest{
+		SessionID:    opt.SessionID,
+		ProviderID:   opt.ProviderID,
+		ModelID:      opt.ModelID,
+		WindowTokens: opt.WindowTokens,
+	}
+	if store := k.Store(); store != nil && opt.SessionID != "" {
+		if sum, err := store.Get(ctx, opt.SessionID); err == nil {
+			req.Scope.CWD = sum.CWD
+		}
+	}
+	if sm := k.ScratchManager(); sm != nil && opt.SessionID != "" {
+		if sdir, err := sm.SessionDir(opt.SessionID); err == nil {
+			req.Prompt.ScratchDir = sdir
+		}
+	}
+	isTop := k.IsTopLevelSession(ctx, req)
+	toolDefs, toolMetas, hooks := k.ResolveTurnTools(req, isTop)
+	prepared := h.prepareStepContextWithEvents(ctx, req, agent.PermissionAsk, true, pruned, toolDefs, toolMetas, hooks, "", nil, 0, now)
+	return prepared.SystemSegments, prepared.Tools, prepared.Messages, prepared.State.Version
 }
 
 func (h *DefaultHarness) callCompactionModel(
@@ -264,10 +275,12 @@ func (h *DefaultHarness) persistCompactionResult(
 	}
 	if res.ViewsChanged {
 		viewsCopy, viewsAt := res.Record.Views, res.Record.ViewsAt
-		// 压缩尾部定向剪枝视图属缓存优化，落盘失败不影响已原子提交的压缩边界。
-		_ = store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
+		// 压缩尾部定向剪枝视图属缓存优化，落盘失败记日志但不回滚已原子提交的压缩边界。
+		if err := store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
 			cur.Views, cur.ViewsAt = viewsCopy, viewsAt
-		})
+		}); err != nil {
+			logPersistErr("save compaction views", sessionID, err)
+		}
 	}
 	return nil
 }
@@ -293,7 +306,9 @@ func (h *DefaultHarness) tryRecoverContextOverflow(
 		ctxRec.Withheld = compaction.RemoveWithheld(ctxRec.Withheld, undo)
 		if store != nil && req.SessionID != "" {
 			nextWithheld := append([]string(nil), ctxRec.Withheld...)
-			_ = store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) { cur.Withheld = nextWithheld })
+			if err := store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) { cur.Withheld = nextWithheld }); err != nil {
+				logPersistErr("undo overflow withheld", req.SessionID, err)
+			}
 		}
 		return false
 	}
@@ -302,7 +317,9 @@ func (h *DefaultHarness) tryRecoverContextOverflow(
 	}
 	resetStep := func(reason string) {
 		if store != nil && req.SessionID != "" {
-			_ = store.DropDraft(context.WithoutCancel(ctx), req.SessionID)
+			if err := store.DropDraft(context.WithoutCancel(ctx), req.SessionID); err != nil {
+				logPersistErr("drop draft on overflow reset", req.SessionID, err)
+			}
 		}
 		h.observeRetry(turn, step, llm.RetryNotice{Track: llm.FailureUpstream, Attempt: overflow.Stage, Reason: reason, Detail: modelErr.Error()})
 		if cb.OnReset != nil {
@@ -323,7 +340,9 @@ func (h *DefaultHarness) tryRecoverContextOverflow(
 	if added := compaction.PickWithholdCandidatesSinceModel(history, req.ProviderID, req.ModelID, ctxRec.Withheld); len(added) > 0 && store != nil {
 		ctxRec.Withheld = append(ctxRec.Withheld, added...)
 		nextWithheld := append([]string(nil), ctxRec.Withheld...)
-		_ = store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) { cur.Withheld = nextWithheld })
+		if err := store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) { cur.Withheld = nextWithheld }); err != nil {
+			logPersistErr("save overflow withheld", req.SessionID, err)
+		}
 		overflow.Stage, overflow.AddedWithheld = 2, added
 		resetStep("context_overflow_withheld")
 		return true

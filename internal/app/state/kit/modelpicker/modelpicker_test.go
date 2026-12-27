@@ -85,7 +85,7 @@ func TestModelPickerSearchRailGroupingAndSelection(t *testing.T) {
 	tester.Frame()
 	tester.Advance(250 * time.Millisecond)
 	tester.Frame()
-	if !st.Open {
+	if !st.IsOpen() {
 		t.Fatal("点击触发器后弹层应打开")
 	}
 
@@ -120,8 +120,8 @@ func TestModelPickerSearchRailGroupingAndSelection(t *testing.T) {
 		t.Fatalf("点击左侧 OpenAI 品牌轨失败：%v", err)
 	}
 	tester.Frame()
-	if st.Pick != "openai" {
-		t.Fatalf("点击 OpenAI 品牌轨后 Pick 应为 openai，got=%q", st.Pick)
+	if st.Pick() != "openai" {
+		t.Fatalf("点击 OpenAI 品牌轨后 Pick 应为 openai，got=%q", st.Pick())
 	}
 	if _, ok := tester.Find("claude-haiku-5-5"); ok {
 		t.Fatal("筛选 OpenAI 后不应展示 Claude 模型")
@@ -135,8 +135,8 @@ func TestModelPickerSearchRailGroupingAndSelection(t *testing.T) {
 		t.Fatalf("点击选中 GPT-5.6 Sol 失败：%v", err)
 	}
 	tester.Frame()
-	if st.Open || selectedSig.Peek() != "magpie/gpt-5.6-sol" {
-		t.Fatalf("选中后应关闭弹层并更新 selected：open=%v selected=%q", st.Open, selectedSig.Peek())
+	if st.IsOpen() || selectedSig.Peek() != "magpie/gpt-5.6-sol" {
+		t.Fatalf("选中后应关闭弹层并更新 selected：open=%v selected=%q", st.IsOpen(), selectedSig.Peek())
 	}
 
 	// 再次打开并测试搜索过滤 + 切回跟随默认模型。
@@ -159,8 +159,8 @@ func TestModelPickerSearchRailGroupingAndSelection(t *testing.T) {
 		t.Fatalf("切回跟随默认模型失败：%v", err)
 	}
 	tester.Frame()
-	if selectedSig.Peek() != "" || st.Open {
-		t.Fatalf("切回跟随默认模型后 selected 应为空且弹层关闭：selected=%q open=%v", selectedSig.Peek(), st.Open)
+	if selectedSig.Peek() != "" || st.IsOpen() {
+		t.Fatalf("切回跟随默认模型后 selected 应为空且弹层关闭：selected=%q open=%v", selectedSig.Peek(), st.IsOpen())
 	}
 
 	assertCleanReactive(t, tester)
@@ -229,13 +229,13 @@ func TestModelPickerKeyboardNavEscapeAndCollapse(t *testing.T) {
 	// 按 Down 移动高亮到第一条真实模型（index 0 为跟随默认，index 1 为 claude-haiku-5-5），按 Enter 选中。
 	tester.Key(0, ui.KeyDown)
 	tester.Frame()
-	if st.Active != 1 || !st.Keyed {
-		t.Fatalf("按 Down 后 Active 应为 1 且 Keyed=true，got active=%d keyed=%v", st.Active, st.Keyed)
+	if st.Active() != 1 || !st.Keyed() {
+		t.Fatalf("按 Down 后 Active 应为 1 且 Keyed=true，got active=%d keyed=%v", st.Active(), st.Keyed())
 	}
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
-	if st.Open || selectedSig.Peek() != "magpie/claude-haiku-5-5" {
-		t.Fatalf("键盘 Enter 应选中 claude-haiku-5-5 并关闭弹层：open=%v selected=%q", st.Open, selectedSig.Peek())
+	if st.IsOpen() || selectedSig.Peek() != "magpie/claude-haiku-5-5" {
+		t.Fatalf("键盘 Enter 应选中 claude-haiku-5-5 并关闭弹层：open=%v selected=%q", st.IsOpen(), selectedSig.Peek())
 	}
 
 	// 重新打开、写入搜索词，第一次 Esc 仅清空搜索词不关弹层，第二次 Esc 关闭弹层。
@@ -247,12 +247,12 @@ func TestModelPickerKeyboardNavEscapeAndCollapse(t *testing.T) {
 	tester.Frame()
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
-	if !st.Open || st.Query != "" {
-		t.Fatalf("搜索非空时首次 Esc 应仅清空搜索并保持弹层打开：open=%v query=%q", st.Open, st.Query)
+	if !st.IsOpen() || st.Query() != "" {
+		t.Fatalf("搜索非空时首次 Esc 应仅清空搜索并保持弹层打开：open=%v query=%q", st.IsOpen(), st.Query())
 	}
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
-	if st.Open {
+	if st.IsOpen() {
 		t.Fatal("搜索为空时再次按 Esc 应关闭弹层")
 	}
 
@@ -318,8 +318,8 @@ func TestModelPickerCompactAndDynamicOptionsWithOrphan(t *testing.T) {
 		t.Fatalf("点击选中 GPT-5 Mini 失败：%v", err)
 	}
 	tester.Frame()
-	if st.Open || selectedSig.Peek() != "openai/gpt-5-mini" {
-		t.Fatalf("选中 GPT-5 Mini 后应关闭弹层并写回 ID：open=%v selected=%q", st.Open, selectedSig.Peek())
+	if st.IsOpen() || selectedSig.Peek() != "openai/gpt-5-mini" {
+		t.Fatalf("选中 GPT-5 Mini 后应关闭弹层并写回 ID：open=%v selected=%q", st.IsOpen(), selectedSig.Peek())
 	}
 
 	assertCleanReactive(t, tester)
@@ -343,7 +343,8 @@ func TestModelPickerReactiveHeightAndThemeZeroRebuild(t *testing.T) {
 		})
 	}
 
-	st := &State{Open: true}
+	st := &State{}
+	st.SetOpen(true)
 	var mounts int
 	tester := ui.NewTester(func() {
 		r := theme.NewResolver(func() theme.Target {
@@ -390,8 +391,8 @@ func TestModelPickerReactiveHeightAndThemeZeroRebuild(t *testing.T) {
 		tester.Key(0, ui.KeyDown)
 		tester.Frame()
 	}
-	if st.Active == 0 {
-		t.Fatalf("键盘下移后高亮项索引应前进，got=%d", st.Active)
+	if st.Active() == 0 {
+		t.Fatalf("键盘下移后高亮项索引应前进，got=%d", st.Active())
 	}
 	assertCleanReactive(t, tester)
 }

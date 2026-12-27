@@ -34,17 +34,16 @@ func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
 func newViewTester(st *State, host *Host, dark bool) *ui.Tester {
 	p := theme.Compute(dark, s.Hex("#339cff"), 0.5)
 	p.Reduced = true
-	m := testMessages()
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		ui.ScrollView().Key("test-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Key("test-root").Style(s.Width(s.Fill), s.Padding(24)).Children(func() {
-				BuildPage(m, st, *host)
+				BuildPage(st, *host)
 			})
 		})
 		ui.Overlay(func() {})
-		BuildOverlays(m, st, *host)
+		BuildOverlays(st, *host)
 	}, 900, 760)
 	tester.SetDark(dark)
 	return tester
@@ -419,8 +418,8 @@ func TestInstalledListOriginsActionsDiagnosticsAndBuiltins(t *testing.T) {
 	host := &Host{
 		Projects: func() []ProjectChoice { return []ProjectChoice{{Path: "/work/app", Name: "App"}} },
 		Builtins: []BuiltinItem{
-			{Name: "clear", Description: m.CmdClearDesc()},
-			{Name: "commands", Description: m.CmdManageDesc()},
+			{Name: "clear", Description: locales.CmdClearDesc},
+			{Name: "commands", Description: locales.CmdManageDesc},
 		},
 		Reduced: true,
 		OnRefresh: func() {
@@ -522,7 +521,7 @@ func TestInstalledListOriginsActionsDiagnosticsAndBuiltins(t *testing.T) {
 	if st.DeleteTarget == nil || st.DeleteTarget.Name != "daily" {
 		t.Fatalf("DeleteTarget 异常：%#v", st.DeleteTarget)
 	}
-	wantDetail := deleteDetailText(m)
+	wantDetail := deleteDetailText()
 	if !tester.HasText(m.CmdDeleteConfirm("daily")) || !tester.HasText(wantDetail) {
 		t.Fatalf("删除确认弹窗缺少标题或系统说明（os=%s）：%q", runtime.GOOS, tester.Texts())
 	}

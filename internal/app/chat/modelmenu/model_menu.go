@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
@@ -39,39 +40,20 @@ type modelMenuSection struct {
 	foldable bool  // 收藏列表不能折：它已经是短的那版了
 }
 
-// syncAllModelMenuSignals 差量同步主窗口与所有独立会话副窗已注册窗格的模型目录信号，避免广播粗粒度 DomainOverlays。
-func (a *view) syncAllModelMenuSignals() {
-	syncWin := func(w *state.WindowScope) {
-		if w == nil {
-			return
-		}
-		for _, id := range w.ActiveOverlayPaneIDs() {
-			if ps := w.Pane(id); ps != nil {
-				ps.SyncModelMenuSignals()
-			}
-		}
-	}
-	syncWin(a.app.MainWindow())
-	for _, sw := range a.app.SessionWindows {
-		if sw != nil && sw.Scope != nil {
-			syncWin(sw.Scope)
-		}
-	}
-}
-
 // toggleModelStar 对齐 Plume toggleFavourite：加在末尾、取消保序，避免重排常用列表。
 func (a *view) toggleModelStar(id string) {
-	for i, st := range a.app.Prefs.StarredModels {
+	starred := a.app.Prefs.StarredModels()
+	for i, st := range starred {
 		if st == id {
-			a.app.Prefs.StarredModels = append(a.app.Prefs.StarredModels[:i], a.app.Prefs.StarredModels[i+1:]...)
+			a.app.Prefs.SetStarredModels(append(starred[:i], starred[i+1:]...))
 			a.app.SavePreferences()
-			a.syncAllModelMenuSignals()
+			a.app.BumpModelCatalogRev()
 			return
 		}
 	}
-	a.app.Prefs.StarredModels = append(a.app.Prefs.StarredModels, id)
+	a.app.Prefs.SetStarredModels(append(starred, id))
 	a.app.SavePreferences()
-	a.syncAllModelMenuSignals()
+	a.app.BumpModelCatalogRev()
 }
 
 // filterModelGroupsFor 对齐 Plume model-grouping.ts filterGroups：
@@ -134,32 +116,24 @@ func (a *view) openModelMenuFor(cp *state.ChatPane) {
 	}
 	// 因为左右分屏与独立副窗模型菜单相互独立，所以这里仅关闭本窗格自身的旧弹层，绝不误关兄弟分屏或他窗。
 	ps.CloseTransientPopovers()
-	ps.ModelMenu.Open = true
+	ps.ModelMenu.Reset()
 	win.SetAnchorPane(cp)
 	if a.paneHasAdjustableThinking(cp) {
 		_, _, idx := a.thinkingModelAndOptionsForPane(cp)
 		ps.ThinkingSliderVal = float64(idx)
 	}
-	ps.ModelMenu.Query = ""
-	ps.ModelMenu.PrevQuery = ""
-	ps.ModelMenu.Pick = state.RailPickAll
-	ps.ModelMenu.Active = 0
-	ps.ModelMenu.Keyed = false
 	kit.EnsureScroll(&ps.ModelMenu.Scroll).ScrollTo(0, 0)
-	ps.ModelMenu.PtrInit = false
-	ps.ModelMenu.LastPtr = ui.Point{X: -1, Y: -1}
-	ps.SyncModelMenuSignals()
+	ps.ModelMenu.SetOpen(true)
 }
 
 func (a *view) closeModelMenuFor(ps *state.PaneScope) {
-	if ps == nil || !ps.ModelMenu.Open {
+	if ps == nil || !ps.ModelMenu.IsOpen() {
 		return
 	}
-	ps.ModelMenu.Open = false
 	if win := ps.Window(); win != nil && win.AnchorPaneID == ps.PaneID {
 		win.ClearAnchorPane()
 	}
-	ps.SyncModelMenuSignals()
+	ps.ModelMenu.SetOpen(false)
 }
 
 // composerModelTriggerLabelFor 返回目标 ChatPane 生效模型及其展示名称（重名时带供应商前缀）。
@@ -192,7 +166,7 @@ func (a *view) sessionMotionScopeFor(cp *state.ChatPane) string {
 	if sid := a.paneSessionID(cp); sid != "" {
 		return sid
 	}
-	return "blank:" + a.app.Prefs.SelectedProjectID
+	return "blank:" + a.app.Prefs.SelectedProjectID()
 }
 
 func paneScopedKey(cp *state.ChatPane, name string) string {
@@ -224,24 +198,44 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 	palRed := theme.ReducedOf(pal)
 	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
 
+	draftPane := cp
+	if draftPane == nil {
+		draftPane = a.app.ActivePane()
+	}
+	watchPaneDraft := func() uint64 {
+		if draftPane == nil {
+			return 0
+		}
+		return draftPane.EnsureComposer().ComposerSignals().WatchDraftRev()
+	}
+
+	watchPaneMeta := func() {
+		_ = a.app.SidebarSignals().WatchSessions()
+		_ = a.app.ViewSignal(a.paneSessionID(cp), a.app.ViewForPane(cp)).WatchMeta()
+	}
+
 	scopeMemo := ui.NewMemo(func() string {
-		_ = a.app.Signals.Watch(kit.DomainComposer)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainChat)
-		_ = a.app.Signals.Watch(kit.DomainSettings)
+		_ = watchPaneDraft()
+		_ = a.app.WatchStageNav()
+		_ = a.app.Workspace.WatchWorkspaceRev()
+		_ = a.app.SidebarSignals().WatchSessions()
 		return a.sessionMotionScopeFor(cp)
 	})
 	modelSnapMemo := ui.NewMemo(func() triggerModelSnap {
-		_ = a.app.Signals.Watch(kit.DomainComposer)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = watchPaneDraft()
+		_ = a.app.ModelCatalogRev()
+		_ = a.app.WatchStageNav()
+		_ = a.app.Workspace.WatchWorkspaceRev()
+		watchPaneMeta()
 		model, label := a.composerModelTriggerLabelFor(cp)
 		return triggerModelSnap{id: model.Id, label: label, brand: kit.BrandOfModel(model.ModelID, model.Name)}
 	})
 	effortSnapMemo := ui.NewMemo(func() triggerEffortSnap {
-		_ = a.app.Signals.Watch(kit.DomainComposer)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSettings)
-		_ = a.app.Signals.Watch(kit.DomainChat)
+		_ = watchPaneDraft()
+		_ = a.app.ModelCatalogRev()
+		_ = a.app.WatchStageNav()
+		_ = a.app.Workspace.WatchWorkspaceRev()
+		watchPaneMeta()
 		if !a.paneHasAdjustableThinking(cp) {
 			return triggerEffortSnap{}
 		}
@@ -259,15 +253,15 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 		}
 	})
 	fastOnMemo := ui.NewMemo(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainComposer)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSettings)
-		_ = a.app.Signals.Watch(kit.DomainChat)
+		_ = watchPaneDraft()
+		_ = a.app.ModelCatalogRev()
+		_ = a.app.WatchStageNav()
+		_ = a.app.Workspace.WatchWorkspaceRev()
+		watchPaneMeta()
 		return a.paneFastModeActive(cp)
 	})
 	tipMemo := ui.NewMemo(func() string {
-		_ = a.app.Signals.Watch(kit.DomainComposer)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = modelSnapMemo.Get()
 		model, _ := a.composerModelTriggerLabelFor(cp)
 		m := readMsgs()
 		base := modelTriggerTooltip(m, model)
@@ -279,16 +273,13 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 		}
 		return base
 	})
-	// 因为 openModelMenuFor/closeModelMenuFor 仅差量同步本窗格 PaneSignals，所以直接订阅窗格信号，避免跨分屏争抢全局锚点。
+	// 因为每个窗格持有独立的 ModelMenu 单源信号，所以直接订阅本窗格 WatchOpen，避免跨分屏争抢全局锚点。
 	ps := a.app.PaneScopeFor(cp)
-	paneSig := ps.PaneSignals()
 	openHereMemo := ui.NewMemo(func() bool {
-		return paneSig != nil && paneSig.ModelMenuOpen.Get()
+		return ps != nil && ps.ModelMenu.WatchOpen()
 	})
 	isReduced := func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainComposer)
-		return a.app.ReduceMotion() || palRed()
+		return a.app.WatchReduceMotion() || palRed()
 	}
 
 	padEdges := s.Edges{Left: 7, Right: 6}
@@ -312,7 +303,6 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 	if cp != nil && cp.ID != "" {
 		chevKey = cp.ID + ":" + chevKey
 	}
-	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 	iconMutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.IconMuted })
 
 	lastScope := ui.Untrack(scopeMemo.Get)
@@ -355,7 +345,7 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 				curLabel := ui.Untrack(modelSnapMemo.Get).label
 				fadeCross := slotMounted && scope != lastScope && curLabel != lastModelLabel && !ui.Untrack(isReduced)
 				slotMounted, lastScope, lastModelLabel = true, scope, curLabel
-				animW := anim.AnimateToOrJump(targetSlotWMemo.Get, ui.Animation{
+				animW := theme.AnimateToOrJump(targetSlotWMemo.Get, ui.Animation{
 					Spring: ui.SpringOptions{Duration: 240 * time.Millisecond, Bounce: 0},
 				}, isReduced)
 				slot := ui.Box().Key(paneScopedKey(cp, "composer-model-slot:"+scope)).Style(
@@ -381,7 +371,7 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 						row.Children(func() {
 							kit.BuildModelBrandIcon(ms.brand, 14)
 							ui.Text(ms.label).Style(
-								s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol),
+								s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 								s.Dynamic(func() s.Attr {
 									movingW := !isReduced() && math.Abs(float64(animW.Get()-targetSlotWMemo.Get())) > 0.5
 									if movingW {
@@ -455,7 +445,7 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 			ui.Show(fastOnMemo.Get, func() {
 				overlay.InlineFastBolt(pal, 11.5)
 			})
-			kit.DropdownChevron(chevKey, openHereMemo, 12, iconMutedCol)
+			action.DropdownChevron(chevKey, openHereMemo, 12, iconMutedCol)
 		},
 	})
 	if cp != nil {
@@ -482,8 +472,14 @@ func (a *view) buildReadOnlyModelBadgeFor(cp *state.ChatPane, tip string) {
 	inkMutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	badgeMemo := ui.NewMemo(func() readOnlyBadgeSnap {
-		_ = a.app.Signals.Watch(kit.DomainComposer)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		if cp != nil {
+			_ = cp.EnsureComposer().ComposerSignals().WatchDraftRev()
+		}
+		_ = a.app.ModelCatalogRev()
+		_ = a.app.WatchStageNav()
+		_ = a.app.Workspace.WatchWorkspaceRev()
+		_ = a.app.SidebarSignals().WatchSessions()
+		_ = a.app.ViewSignal(a.paneSessionID(cp), a.app.ViewForPane(cp)).WatchMeta()
 		m := readMsgs()
 		model, label := a.composerModelTriggerLabelFor(cp)
 		if strings.TrimSpace(label) == "" {

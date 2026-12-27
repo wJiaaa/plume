@@ -9,7 +9,6 @@ import (
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
@@ -33,7 +32,7 @@ func (a *view) expandProjectSessions(projectID string) {
 		a.app.SessionList.ShownByProject = map[string]int{}
 	}
 	a.app.SessionList.ShownByProject[projectID] = a.projectShownCount(projectID) + sidebarSessionPage
-	a.app.Signals.Notify(kit.DomainSidebar)
+	a.app.SidebarSignals().BumpProjects()
 }
 
 func (a *view) collapseProjectSessions(projectID string) {
@@ -41,7 +40,7 @@ func (a *view) collapseProjectSessions(projectID string) {
 		return
 	}
 	a.app.SessionList.ShownByProject[projectID] = sidebarSessionPage
-	a.app.Signals.Notify(kit.DomainSidebar)
+	a.app.SidebarSignals().BumpProjects()
 }
 
 // buildProjectShowMore 对齐旧版 ProjectList.tsx 的 ShowMore：
@@ -152,10 +151,11 @@ func (a *view) buildProjectShowMore(
 }
 
 type carriedPillKey struct {
-	active     bool
-	kind       string // "project" | "group" | "session"
-	title      string
-	targetHint string
+	active       bool
+	kind         string // "project" | "group" | "session"
+	title        string
+	targetHint   string
+	hoverUngroup bool
 }
 
 // buildSidebarCarriedPill 在拖拽侧栏项目、逻辑分组或会话时挂载单次 Overlay，并经独立 DragY 信号实时平滑跟随指针。
@@ -164,14 +164,12 @@ func (a *view) buildSidebarCarriedPill() {
 	r := theme.Reader()
 	winSize := c.Size()
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	projDragY := sidebarsess.EnsureDragY(&a.app.SessionList.ProjDrag.DragY, 0)
 	grpDragY := sidebarsess.EnsureDragY(&a.app.SessionList.Groups.Drag.DragY, 0)
 	sessDragY := sidebarsess.EnsureDragY(&a.app.SessionList.SessDrag.DragY, 0)
 
 	ui.DynamicOn(func() carriedPillKey {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchDrag()
 		switch {
 		case a.app.SessionList.ProjDrag.Started && a.app.SessionList.ProjDrag.Title != "":
 			return carriedPillKey{active: true, kind: "project", title: a.app.SessionList.ProjDrag.Title}
@@ -180,14 +178,15 @@ func (a *view) buildSidebarCarriedPill() {
 		case a.app.SessionList.SessDrag.Started && a.app.SessionList.SessDrag.Title != "":
 			sd := a.app.SessionList.SessDrag
 			hint := ""
+			hoverUngroup := false
 			if sd.HoverGroupID != "" {
 				if grp, _ := a.app.FindGroup(sd.HoverGroupID); grp != nil {
 					hint = "→ " + grp.Name
 				}
 			} else if sd.HoverUngroup != "" {
-				hint = locales.In(c.Locale()).SidebarGroupDragUngroupPill()
+				hoverUngroup = true
 			}
-			return carriedPillKey{active: true, kind: "session", title: sd.Title, targetHint: hint}
+			return carriedPillKey{active: true, kind: "session", title: sd.Title, targetHint: hint, hoverUngroup: hoverUngroup}
 		default:
 			return carriedPillKey{}
 		}
@@ -240,12 +239,14 @@ func (a *view) buildSidebarCarriedPill() {
 					return s.Of(s.Radius(cur.RBtn), s.Background(cur.Float), s.BorderColor(cur.LineSoft))
 				}),
 			).IgnoreInput(true)
-			kit.ApplyPopoverShadow(pill)
+			pill.Style(theme.LivePopoverShadow())
 			pill.Children(func() {
 				ui.Icon(ic).Style(s.Width(14), s.Height(14), s.TextColor(accent), s.NoShrink(true))
-				ui.Text(k.title).Style(s.FontSize(13), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+				ui.Text(k.title).Style(s.FontSize(13), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 				if k.targetHint != "" {
 					ui.Text(k.targetHint).Style(s.FontSize(11.5), s.FontWeight(theme.WeightMedium), s.TextColor(accent), s.SingleLine(true), s.NoShrink(true))
+				} else if k.hoverUngroup {
+					ui.Text(locales.SidebarGroupDragUngroupPill).Style(s.FontSize(11.5), s.FontWeight(theme.WeightMedium), s.TextColor(accent), s.SingleLine(true), s.NoShrink(true))
 				}
 			})
 		})

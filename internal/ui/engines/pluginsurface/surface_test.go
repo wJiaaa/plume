@@ -239,7 +239,11 @@ func TestNativeSlotsLightDarkDraftValidationAndActions(t *testing.T) {
 					Owner: "fixture.ui", OwnerName: "示例插件", Generation: "g1", Revision: 1,
 					Document: uischema.Document{
 						SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotSessionMark, ID: "mark_1",
-						Title: "已同步", Tooltip: "会话同步标记",
+						SessionMark: &uischema.SessionMarkSpec{
+							Tone:        uischema.ToneInfo,
+							PillText:    "已同步",
+							PillTooltip: "会话同步标记",
+						},
 					},
 				},
 				{

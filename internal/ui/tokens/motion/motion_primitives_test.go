@@ -5,6 +5,8 @@ import (
 	"math"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestSatinCurvesBoundsMonotonicityAndAsymmetry(t *testing.T) {
@@ -82,11 +84,20 @@ func TestOverlayMenuSpecsAndReducedInstant(t *testing.T) {
 		t.Fatalf("AnchorBottom+End 基准点应为 (1,0), got (%.2f,%.2f)", ox, oy)
 	}
 
-	if anim := OverlayAnim(true, true); anim.Duration >= 0 {
-		t.Fatalf("减弱动效必须返回负时长瞬切，禁止零值退化 500ms 弹簧: %+v", anim)
+	if anim := OverlayAnim(true); anim.Duration != DurationOverlayIn {
+		t.Fatalf("OverlayAnim(enter) 时长应为 %v, got %v", DurationOverlayIn, anim.Duration)
 	}
-	if anim := OverlayAnim(false, false); anim.Duration != DurationOverlayOut {
+	if anim := OverlayAnim(false); anim.Duration != DurationOverlayOut {
 		t.Fatalf("OverlayAnim(exit) 时长应为 %v, got %v", DurationOverlayOut, anim.Duration)
+	}
+
+	chrome := LightboxChromeTransition(false)
+	if chrome.Transition.Animation.Duration != DurationLightboxBackdrop || !chrome.HasEnter || !chrome.HasExit {
+		t.Fatalf("LightboxChromeTransition(false) 规格不符: %+v", chrome)
+	}
+	chromeReduced := LightboxChromeTransition(true)
+	if chromeReduced.Transition.Animation.Duration >= 0 || chromeReduced.Transition.ExitDuration >= 0 || chromeReduced.HasEnter || chromeReduced.HasExit {
+		t.Fatalf("LightboxChromeTransition(true) 应通过 ui.Transition 负时长短路关闭过渡: %+v", chromeReduced)
 	}
 }
 
@@ -127,17 +138,30 @@ func TestFlightSeenPartFitAndInterpolation(t *testing.T) {
 		t.Fatalf("InterpolateFlightPose 中点偏差: %+v", mid)
 	}
 
-	// 5. 灯箱时长与减弱动效瞬切契约。
-	if FlightOpenAnim(false).Duration != 320*time.Millisecond {
-		t.Fatalf("FlightOpenAnim 应为 320ms")
+	// 5. 灯箱与浮层动画工厂必须永返有效正时长，可直接传入 ui.NewAnimated / Animate 不触发 panic。
+	factories := []struct {
+		name string
+		anim ui.Animation
+		want time.Duration
+	}{
+		{"FlightOpenAnim", FlightOpenAnim(), 320 * time.Millisecond},
+		{"FlightBackAnim", FlightBackAnim(), 260 * time.Millisecond},
+		{"FlightBackdropAnim(open)", FlightBackdropAnim(true), 260 * time.Millisecond},
+		{"FlightBackdropAnim(close)", FlightBackdropAnim(false), 260 * time.Millisecond},
+		{"OverlayAnim(enter)", OverlayAnim(true), DurationOverlayIn},
+		{"OverlayAnim(exit)", OverlayAnim(false), DurationOverlayOut},
 	}
-	if FlightBackAnim(false).Duration != 260*time.Millisecond {
-		t.Fatalf("FlightBackAnim 应为 260ms")
+	for _, tc := range factories {
+		if tc.anim.Duration != tc.want || tc.anim.Duration <= 0 {
+			t.Fatalf("%s 应返回有效正时长 %v, got %+v", tc.name, tc.want, tc.anim)
+		}
 	}
-	if FlightResetAnim(false).Duration != 220*time.Millisecond {
-		t.Fatalf("FlightResetAnim 应为 220ms")
-	}
-	if FlightOpenAnim(true).Duration >= 0 || FlightBackAnim(true).Duration >= 0 || FlightResetAnim(true).Duration >= 0 || FlightBackdropAnim(true, true).Duration >= 0 {
-		t.Fatalf("灯箱减弱动效全部应返回负时长瞬切")
-	}
+	tt := ui.NewTester(func() {
+		for _, tc := range factories {
+			a := ui.NewAnimated(float32(0), tc.anim)
+			a.Animate(1, tc.anim)
+		}
+	}, 64, 64)
+	defer tt.Close()
+	tt.Frame()
 }

@@ -13,7 +13,7 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
@@ -26,9 +26,9 @@ func newComposerTestApp() *state.App {
 	return &state.App{Views: map[string]*state.SessionView{}}
 }
 
-func TestQueueStripStreamDomainChatDoesNotBreakDragOrRebuild(t *testing.T) {
+func TestQueueStripStreamMessagesSignalDoesNotBreakDragOrRebuild(t *testing.T) {
 	a := newComposerTestApp()
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	sv := &state.SessionView{
 		Id:     "sess-queue-p4",
 		Cancel: func() {},
@@ -63,12 +63,12 @@ func TestQueueStripStreamDomainChatDoesNotBreakDragOrRebuild(t *testing.T) {
 	before := tt.Stats()
 	for i := range 6 {
 		sv.Messages = append(sv.Messages, &state.ChatMessage{Id: i + 1, Text: "流式输出中"})
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
 		tt.Frame()
 	}
 	after := tt.Stats()
 	if !sv.QueueDragging || sv.QueueDragID != "q1" {
-		t.Fatalf("流式期间 DomainChat 变更不应触发 OnCleanup 断开拖拽：dragging=%v id=%q", sv.QueueDragging, sv.QueueDragID)
+		t.Fatalf("流式期间消息信号变更不应触发 OnCleanup 断开拖拽：dragging=%v id=%q", sv.QueueDragging, sv.QueueDragID)
 	}
 	if after.Made != before.Made {
 		t.Fatalf("流式期间排队列表 ID 未变时应零节点重建：before=%d after=%d", before.Made, after.Made)
@@ -78,7 +78,7 @@ func TestQueueStripStreamDomainChatDoesNotBreakDragOrRebuild(t *testing.T) {
 
 func TestAttachmentStripTypingAndStreamZeroRebuild(t *testing.T) {
 	a := newComposerTestApp()
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	cp := a.ActivePane()
 	a.Composer.Attachments = []state.PendingAttachment{
 		{Id: "att-1", Name: "shot-1.png", IsImage: true, MediaPath: "/tmp/shot-1.png"},
@@ -103,8 +103,8 @@ func TestAttachmentStripTypingAndStreamZeroRebuild(t *testing.T) {
 	before := tt.Stats()
 	for _, ch := range []string{"h", "he", "hel", "hell", "hello"} {
 		pc.draft.Input = ch
-		a.Signals.Notify(kit.DomainComposer)
-		a.Signals.Notify(kit.DomainChat)
+		pc.cp.EnsureComposer().ComposerSignals().BumpDraft()
+		a.SessionSignal("sess-att-stream").BumpMessages()
 		tt.Frame()
 	}
 	after := tt.Stats()
@@ -141,7 +141,7 @@ func TestAutocompleteMenuArrowKeysZeroRebuild(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newComposerTestApp()
-			a.Prefs.ReduceMotion = "on"
+			a.Prefs.SetReduceMotion("on")
 			a.Composer.Ac.Open = true
 			a.Composer.Ac.Trigger = state.ComposerTrigger{Kind: tc.kind}
 			a.Composer.Ac.Items = tc.items
@@ -299,4 +299,58 @@ func TestAtAutocompleteFileCachePreservedWithDynamicMentionProvider(t *testing.T
 	if len(first) != len(second) {
 		t.Fatalf("两次补全结果长度不一致：first=%d second=%d", len(first), len(second))
 	}
+}
+
+func TestDisabledChildComposerPlaceholderFollowsLiveLocale(t *testing.T) {
+	a := newComposerTestApp()
+	a.Prefs.SetReduceMotion("on")
+	sv := &state.SessionView{Id: "child-ro"}
+	a.Views[sv.Id] = sv
+	cp := &pane.ChatPane{
+		ID:        "child-pane-ro",
+		Mode:      pane.ModeChild,
+		SessionID: sv.Id,
+	}
+	cp.Child.ComposerDisabled = true
+
+	pal := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	pal.Reduced = true
+	v := newView(a, &Host{})
+	rootBuilds := 0
+	tt := ui.NewTester(func() {
+		rootBuilds++
+		theme.Bind(theme.StaticReader(pal))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			v.buildComposerFor(PersistentOptions{}, cp)
+		})
+	}, 640, 260)
+	defer tt.Close()
+	defer tt.SetLocale("")
+
+	zhWant := locales.In("zh-Hans").ChatComposerPlaceholder()
+	enWant := locales.In("en").ChatComposerPlaceholder()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	if !tt.HasText(zhWant) {
+		t.Fatalf("中文态只读子会话占位文案缺失 %q，texts=%v", zhWant, tt.Texts())
+	}
+
+	tt.SetLocale("en")
+	tt.Frame()
+	if !tt.HasText(enWant) {
+		t.Fatalf("切至英文后只读子会话占位文案未更新为 %q，texts=%v", enWant, tt.Texts())
+	}
+	if tt.HasText(zhWant) {
+		t.Fatalf("切至英文后只读子会话占位文案仍残留中文 %q", zhWant)
+	}
+
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	if !tt.HasText(zhWant) {
+		t.Fatalf("切回中文后只读子会话占位文案未恢复 %q，texts=%v", zhWant, tt.Texts())
+	}
+	if rootBuilds != 1 {
+		t.Fatalf("切换语言不应触发只读子会话输入框根重建，rootBuilds=%d", rootBuilds)
+	}
+	assertComposerReactiveClean(t, tt)
 }

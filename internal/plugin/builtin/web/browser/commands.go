@@ -20,7 +20,7 @@ func (p *browserPlugin) handleCommandList(ctx context.Context, host *pluginsdk.H
 	if err := p.waitReady(ctx); err != nil {
 		return nil, err
 	}
-	return buildCommandDecls(p.currentLocale(host)), nil
+	return buildCommandDecls(p.resolveHost(host).Locale()), nil
 }
 
 func (p *browserPlugin) handleOpenCommand(
@@ -48,7 +48,7 @@ func (p *browserPlugin) handleDevToolsCommand(
 		return pluginapi.CommandExecResponse{}, err
 	}
 	targetHost := p.resolveHost(host)
-	txt := textsForLocale(p.currentLocale(targetHost))
+	txt := textsForLocale(targetHost.Locale())
 	_ = p.publishPanelEvent(ctx, targetHost, eventSurfaceOpenDevTools, map[string]any{
 		"sessionId": strings.TrimSpace(req.SessionID),
 	})
@@ -64,7 +64,7 @@ func (p *browserPlugin) handleSettingsCommand(
 		return pluginapi.CommandExecResponse{}, err
 	}
 	targetHost := p.resolveHost(host)
-	txt := textsForLocale(p.currentLocale(targetHost))
+	txt := textsForLocale(targetHost.Locale())
 	p.refreshSettingsCache(ctx, targetHost, false)
 	_ = p.publishPanelEvent(ctx, targetHost, eventSurfaceOpenSettings, map[string]any{
 		"section": "browser",
@@ -84,7 +84,7 @@ func (p *browserPlugin) runBrowserCommand(
 	targetHost := p.resolveHost(host)
 	sid := strings.TrimSpace(req.SessionID)
 	rawArgs := strings.TrimSpace(req.Args)
-	txt := textsForLocale(p.currentLocale(targetHost))
+	txt := textsForLocale(targetHost.Locale())
 
 	if rawArgs != "" {
 		cli := targetHost.WebBrowser().WithSession(sid)
@@ -151,7 +151,6 @@ func (p *browserPlugin) syncSessionStartPaneItem(
 	st := p.getOrCreateSessionLocked(sid)
 	st.lastTabs = append([]pluginapi.BrowserTabView(nil), validTabs...)
 	prevID := st.publishedStartID
-	loc := p.locale
 	p.mu.Unlock()
 
 	if len(validTabs) == 0 {
@@ -174,7 +173,7 @@ func (p *browserPlugin) syncSessionStartPaneItem(
 			break
 		}
 	}
-	txt := textsForLocale(loc)
+	txt := textsForLocale(host.Locale())
 	title := sanitizeSingleLine(firstNonEmpty(active.Title, active.URL, txt.panelTitle), uischema.MaxLabelRunes)
 	subtitle := sanitizeSingleLine(active.URL, uischema.MaxTooltipRunes)
 	badge := fmt.Sprintf("%d", len(validTabs))
@@ -228,7 +227,7 @@ func (p *browserPlugin) clearSessionStartPaneItem(
 	if id == "" {
 		id = startPaneItemID(sessionID)
 	}
-	txt := textsForLocale(p.currentLocale(host))
+	txt := textsForLocale(host.Locale())
 	// 遵循宿主 uibatch 会话清理契约：携带最小合法 StartPaneItem 并置 Disabled=true 以立即移除条目。
 	doc := uischema.Document{
 		SchemaVersion: uischema.SchemaVersion,

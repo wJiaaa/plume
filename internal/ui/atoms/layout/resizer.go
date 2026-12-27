@@ -66,6 +66,7 @@ type EdgeResizerSpec struct {
 	DefaultWidth  float32
 	Width         *ui.Signal[float32]                     // 可选响应式宽度信号（与 PrefWidth 二选一或同时提供）
 	PrefWidth     *float32                                // 可选宽度指针，拖拽或双击复位时同步写入
+	ReadPrefWidth func() float32                          // 可选持久化偏好宽度读取回调（配合 Width + OnChange 保留窄窗双击复位与拖拽基准）
 	Active        *ui.Signal[bool]                        // 可选活跃信号（悬停或拖拽中为 true）
 	InvertDelta   bool                                    // 右侧面板向左拖（dx < 0）变宽时设为 true
 	DynamicBounds func() (curW, minW, maxW, defW float32) // 可选响应式边界解析，避免父级在拖拽/缩放期间重建热区
@@ -74,12 +75,34 @@ type EdgeResizerSpec struct {
 	OnChange      func(width float32)
 	OnReset       func()
 	OnCommit      func()
+	OnDragState   func(dragging bool) // 可选拖拽态变化回调（按下置 true，松手/取消/卸载置 false）
 }
 
 // EdgeResizer 渲染可悬停变光标、拖动调宽与双击复位的分栏拖拽热区。
 func EdgeResizer(st *EdgeResizerState, spec EdgeResizerSpec) ui.Element {
-	if !spec.Enabled || (spec.Width == nil && spec.PrefWidth == nil) {
+	setDrag := func(v bool) {
+		prev := st != nil && st.Dragging
+		st.setDragging(v)
+		if prev != v && spec.OnDragState != nil {
+			spec.OnDragState(v)
+		}
+	}
+	resetDrag := func() {
+		prev := st != nil && st.Dragging
+		st.Reset()
+		if prev && spec.OnDragState != nil {
+			spec.OnDragState(false)
+		}
+	}
+	finishDrag := func() {
+		prev := st != nil && st.Dragging
 		st.Finish(spec.OnCommit)
+		if prev && !st.Dragging && spec.OnDragState != nil {
+			spec.OnDragState(false)
+		}
+	}
+	if !spec.Enabled || (spec.Width == nil && spec.PrefWidth == nil && spec.ReadPrefWidth == nil) {
+		finishDrag()
 		return ui.Element{}
 	}
 	bottomInset := spec.BottomInset
@@ -94,12 +117,24 @@ func EdgeResizer(st *EdgeResizerState, spec EdgeResizerSpec) ui.Element {
 		}
 		return [4]float32{spec.CurWidth, spec.MinWidth, spec.MaxWidth, spec.DefaultWidth}
 	}
+	readPref := func() (float32, bool) {
+		if spec.PrefWidth != nil {
+			return *spec.PrefWidth, true
+		}
+		if spec.ReadPrefWidth != nil {
+			// ReadPrefWidth 可能读取响应式偏好信号，构建期与事件内均须 Untrack 避免泄漏追踪依赖。
+			return ui.Untrack(spec.ReadPrefWidth), true
+		}
+		return 0, false
+	}
 	initW := ui.Untrack(resolveBounds)[0]
 	if initW <= 0 && spec.Width != nil {
 		initW = spec.Width.Peek()
 	}
-	if initW <= 0 && spec.PrefWidth != nil {
-		initW = *spec.PrefWidth
+	if initW <= 0 {
+		if pw, ok := readPref(); ok {
+			initW = pw
+		}
 	}
 	widthSig := spec.Width
 	if widthSig == nil {
@@ -165,13 +200,13 @@ func EdgeResizer(st *EdgeResizerState, spec EdgeResizerSpec) ui.Element {
 			b := ui.Untrack(resolveBounds)
 			curW, defW := b[0], b[3]
 			if ev.Clicks == 2 {
-				st.Reset()
+				resetDrag()
 				cur := curW
 				if cur <= 0 {
 					cur = widthSig.Peek()
 				}
-				if spec.PrefWidth != nil {
-					cur = *spec.PrefWidth
+				if pw, ok := readPref(); ok {
+					cur = pw
 				}
 				if cur != defW {
 					if spec.PrefWidth != nil {
@@ -187,7 +222,7 @@ func EdgeResizer(st *EdgeResizerState, spec EdgeResizerSpec) ui.Element {
 				updateActive()
 				return
 			}
-			st.setDragging(true)
+			setDrag(true)
 			st.Dirty = false
 			st.Overshoot = 0
 			dragStartWinX = ev.Window.X
@@ -210,8 +245,8 @@ func EdgeResizer(st *EdgeResizerState, spec EdgeResizerSpec) ui.Element {
 			clamped := min(max(want, minW), maxW)
 			st.Overshoot = want - clamped
 			prev := widthSig.Peek()
-			if spec.PrefWidth != nil {
-				prev = *spec.PrefWidth
+			if pw, ok := readPref(); ok {
+				prev = pw
 			}
 			if clamped != prev {
 				st.Dirty = true
@@ -219,14 +254,14 @@ func EdgeResizer(st *EdgeResizerState, spec EdgeResizerSpec) ui.Element {
 			}
 		case ui.PointerRelease, ui.PointerCancel:
 			if st.Dragging {
-				st.Finish(spec.OnCommit)
+				finishDrag()
 				updateActive()
 			}
 		}
 	})
 	ui.OnCleanup(func() {
 		hovered = false
-		st.Finish(spec.OnCommit)
+		finishDrag()
 		if spec.Active != nil && spec.Active.Peek() {
 			spec.Active.Set(false)
 		}

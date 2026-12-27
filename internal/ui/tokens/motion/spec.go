@@ -67,13 +67,17 @@ func (sp Spec) WithoutColorLag() Spec {
 }
 
 // SanitizeSpec 按需剥离 Colors/Shadow 滞后并生成最终 style.Attr。
-// 当 stripColorLag 为 true 且该规格不含任何非颜色动画或出入场样式时，返回 ui.Animate(nil) 关闭过渡。
+// 因为 MyGo 会把所有绘制/布局开关全空的 ui.Transition 解释为“启用全部绘制属性（含 Colors）”，
+// 所以当 stripColorLag 为 true 且剥离后不含任何非颜色绘制/布局开关时，必须直接返回 ui.Animate(nil) 关闭过渡。
 func SanitizeSpec(sp Spec, stripColorLag bool) s.Attr {
 	if !stripColorLag {
 		return sp.Attr()
 	}
 	cleaned := sp.WithoutColorLag()
-	if !HasNonColorMotion(cleaned.Transition) && !cleaned.HasEnter && !cleaned.HasExit {
+	if !HasNonColorMotion(cleaned.Transition) {
+		if cleaned.HasBase {
+			return s.Of(cleaned.Base, ui.Animate(nil))
+		}
 		return ui.Animate(nil)
 	}
 	return cleaned.Attr()
@@ -159,24 +163,6 @@ func BackdropFadeSpec() Spec {
 	}
 }
 
-// SmallFadeSpec 返回轻量出现/消失规格（徽标、通知卡、空状态元素）。
-func SmallFadeSpec() Spec {
-	return Spec{
-		Transition: ui.Transition{
-			Animation:    ui.Animation{Duration: DurationSmall, Ease: EaseOutStrong},
-			Colors:       true,
-			Opacity:      true,
-			Pose:         true,
-			ExitDuration: DurationSmallOut,
-			ExitEase:     EaseIn,
-		},
-		Enter:    s.Of(s.Y(6), s.Opacity(0)),
-		Exit:     s.Of(s.Y(4), s.Opacity(0)),
-		HasEnter: true,
-		HasExit:  true,
-	}
-}
-
 // ToastSpec 返回轻提示胶囊出入动画规格（380ms EaseOvershoot 入 / 200ms EaseIn 出）。
 func ToastSpec() Spec {
 	return Spec{
@@ -210,42 +196,6 @@ func PopoverSpec() Spec {
 		},
 		Enter:    s.Of(s.Y(-6), s.Scale(0.96), s.Opacity(0)),
 		Exit:     s.Of(s.Y(-6), s.Scale(0.96), s.Opacity(0)),
-		HasEnter: true,
-		HasExit:  true,
-	}
-}
-
-// DialogSpec 返回对话框出入动画规格（260ms EaseOutStrong 入 / 180ms EaseIn 出）。
-func DialogSpec() Spec {
-	return Spec{
-		Transition: ui.Transition{
-			Animation:    ui.Animation{Duration: 260 * time.Millisecond, Ease: EaseOutStrong},
-			Colors:       true,
-			Opacity:      true,
-			Pose:         true,
-			ExitDuration: 180 * time.Millisecond,
-			ExitEase:     EaseIn,
-		},
-		Enter:    s.Of(s.Y(8), s.Scale(0.96), s.Opacity(0.15)),
-		Exit:     s.Of(s.Y(5), s.Scale(0.97), s.Opacity(0)),
-		HasEnter: true,
-		HasExit:  true,
-	}
-}
-
-// CmdKSpec 返回命令面板出入动画规格（240ms EaseOutStrong 入 / 120ms EaseIn 出）。
-func CmdKSpec() Spec {
-	return Spec{
-		Transition: ui.Transition{
-			Animation:    ui.Animation{Duration: 240 * time.Millisecond, Ease: EaseOutStrong},
-			Colors:       true,
-			Opacity:      true,
-			Pose:         true,
-			ExitDuration: 120 * time.Millisecond,
-			ExitEase:     EaseIn,
-		},
-		Enter:    s.Of(s.Y(-6), s.Scale(0.98), s.Opacity(0)),
-		Exit:     s.Of(s.Y(-4), s.Scale(0.98), s.Opacity(0)),
 		HasEnter: true,
 		HasExit:  true,
 	}
@@ -287,24 +237,6 @@ func CollapseSpec() Spec {
 		},
 		Enter:    s.Of(s.Collapse(true), s.Opacity(0)),
 		Exit:     s.Of(s.Collapse(true), s.Opacity(0)),
-		HasEnter: true,
-		HasExit:  true,
-	}
-}
-
-// TagPopSpec 返回标签新增弹入与移除缩隐规格（260ms EaseOvershoot 入 / 160ms EaseIn 出）。
-func TagPopSpec() Spec {
-	return Spec{
-		Transition: ui.Transition{
-			Animation:    ui.Animation{Duration: 260 * time.Millisecond, Ease: EaseOvershoot},
-			Colors:       true,
-			Opacity:      true,
-			Pose:         true,
-			ExitDuration: 160 * time.Millisecond,
-			ExitEase:     EaseIn,
-		},
-		Enter:    s.Of(s.Scale(0.8), s.Opacity(0)),
-		Exit:     s.Of(s.Scale(0.82), s.Opacity(0)),
 		HasEnter: true,
 		HasExit:  true,
 	}

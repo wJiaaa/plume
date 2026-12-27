@@ -11,29 +11,31 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func commandMenuIconColorAttr(r ui.Reader[theme.Palette], customFn func() s.Color, activeMemo *ui.Memo[bool]) s.Attr {
-	if customFn != nil {
-		return s.TextColor(func() s.Color {
+type commandMenuNameKey struct {
+	prefix  string
+	name    string
+	query   string
+	hasDesc bool
+}
+
+type commandMenuDescKey struct {
+	desc  string
+	query string
+}
+
+func commandMenuIconColorAttr(r ui.Reader[theme.Palette], rowStore *ui.Store[commandMenuRow], activeMemo *ui.Memo[bool]) s.Attr {
+	return s.TextColor(func() s.Color {
+		if customFn := rowStore.Get().item.IconColor; customFn != nil {
 			if col := customFn(); col.IsSet() {
 				return col
 			}
-			cur := r.Get()
-			if activeMemo != nil && activeMemo.Get() {
-				return cur.Ink
-			}
-			return cur.IconMuted
-		})
-	}
-	if activeMemo != nil {
-		return s.TextColor(func() s.Color {
-			cur := r.Get()
-			if activeMemo.Get() {
-				return cur.Ink
-			}
-			return cur.IconMuted
-		})
-	}
-	return s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted }))
+		}
+		cur := r.Get()
+		if activeMemo != nil && activeMemo.Get() {
+			return cur.Ink
+		}
+		return cur.IconMuted
+	})
 }
 
 func commandMenuDescColorAttr(r ui.Reader[theme.Palette], activeMemo *ui.Memo[bool]) s.Attr {
@@ -49,32 +51,31 @@ func commandMenuDescColorAttr(r ui.Reader[theme.Palette], activeMemo *ui.Memo[bo
 	return s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint }))
 }
 
-func renderCommandMenuName(r ui.Reader[theme.Palette], item CommandMenuItem, query string) {
+func renderCommandMenuName(r ui.Reader[theme.Palette], k commandMenuNameKey) {
 	boxAttrs := []s.Attr{s.NoShrink(true), s.Overflow(s.Clip), s.Align(s.Center)}
-	if item.Description != "" {
+	if k.hasDesc {
 		boxAttrs = append(boxAttrs, s.MaxWidth(commandMenuNameMaxWithSub))
 	} else {
 		// 没有说明时名字独占剩余宽度且靠左；这里不能再居中，否则名字会漂到行中间。
 		boxAttrs = []s.Attr{s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)}
 	}
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	accentCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 	ui.Box().Style(boxAttrs...).Children(func() {
-		segs, _ := matchHighlightSegments(item.Name, query)
+		segs, _ := matchHighlightSegments(k.name, k.query)
 		ui.RichText(func() {
-			if item.Prefix != "" {
-				ui.Text(item.Prefix).Style(
+			if k.prefix != "" {
+				ui.Text(k.prefix).Style(
 					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(inkFaint),
 				)
 			}
 			for _, seg := range segs {
-				col := inkCol
+				colAttr := s.TextColor(s.Palette.Text)
 				if seg.matched {
-					col = accentCol
+					colAttr = s.TextColor(accentCol)
 				}
 				ui.Text(seg.text).Style(
-					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.TextColor(col),
+					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), colAttr,
 				)
 			}
 		}).Style(s.SingleLine(true), s.Ellipsis("…"))

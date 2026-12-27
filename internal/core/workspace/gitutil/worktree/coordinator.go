@@ -5,6 +5,7 @@ package worktree
 import (
 	"context"
 	"errors"
+	"log"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -190,7 +191,9 @@ func (c *Coordinator) prepareNewSessionWorkspace(ctx context.Context, req TurnWo
 	if err != nil {
 		if isContextCanceled(err, ctx) {
 			// 用户主动中止建树时清理可能落盘的失败记录与内存快照，不残留告警。
-			_ = c.engine.Store().DeleteSession(sid) // 清理取消阶段落盘的失败记录
+			if delErr := c.engine.Store().DeleteSession(sid); delErr != nil {
+				log.Printf("worktree: delete canceled session=%s: %v", sid, delErr)
+			}
 			c.RemoveSnapshot(sid)
 			return TurnWorkspaceResult{}, context.Canceled
 		}

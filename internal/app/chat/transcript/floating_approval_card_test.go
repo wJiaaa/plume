@@ -15,7 +15,6 @@ import (
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -106,9 +105,9 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 	sv.Messages[len(sv.Messages)-1].Text = lastSentinel
 
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "浮动卡回归会话", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "浮动卡回归会话", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
@@ -125,7 +124,8 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		a.BindWindowMotion(ui.Current())
+		theme.Bind(theme.StaticReader(p))
 		BuildChatPaneFor(a, host, cp)
 	}, 860, 720)
 	tt.SetLocale("zh-Hans")
@@ -156,7 +156,7 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 		RespCh:    make(chan agent.ApprovalDecision, 1),
 		ExpiresAt: time.Now().Add(5 * time.Minute),
 	}}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	tt.Frame()
 	earlyImg := tt.Image()
 	earlyPix := cloneRGBA(earlyImg)
@@ -228,7 +228,7 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 
 	// 4. 移除审批卡，验证播放多帧退场过渡（非 1 帧蒸发），结束后彻底卸载并恢复底部位置。
 	a.AgentRuntime.Approvals = nil
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	tt.Frame()
 	tt.Advance(45 * time.Millisecond)
 	tt.Frame()
@@ -260,7 +260,7 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 	_ = beforePopupScrollY
 
 	// 6. 验证 ReduceMotion 瞬切规范：关闭动效时弹出/关闭即时完成，不滞留动画。
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	pReduced := p
 	pReduced.Reduced = true
 	a.AgentRuntime.Approvals = []*state.PendingApproval{{
@@ -268,14 +268,14 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 		RespCh:    make(chan agent.ApprovalDecision, 1),
 		ExpiresAt: time.Now().Add(5 * time.Minute),
 	}}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("减弱动效瞬切校验") {
 		t.Fatalf("ReduceMotion 下审批卡应立即可见")
 	}
 	a.AgentRuntime.Approvals = nil
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	tt.Frame()
 	tt.Frame()
 	if tt.HasText("减弱动效瞬切校验") {
@@ -286,16 +286,16 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 }
 
 // TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount 验证：
-// 稳态展示期间高频触发 kit.DomainPlugins 或排队数 extraCount 变化时，
+// 稳态展示期间高频触发插件细粒度信号或排队数 extraCount 变化时，
 // 提问卡/审批卡/插件询问卡零销毁、零重建、零原地白闪，保留输入焦点并实时刷新排队角标。
 func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	stubPlug := &stubCountingRequestCard{}
 
 	sv := makeMultiRoundView("sess-stable-003", 6, false)
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "稳态零重建会话", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "稳态零重建会话", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
@@ -330,7 +330,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(ui.NewSignal(p))
 		BuildChatPaneFor(a, host, cp)
 	}, 860, 720)
 	tt.SetLocale("zh-Hans")
@@ -352,16 +352,20 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 		t.Fatalf("未找到提问卡选项「方案甲」")
 	}
 
-	// 1. 连续触发多次 kit.DomainPlugins 与 extraCount 增减：卡片零重建、零动画闪动、焦点不丢、排队数实时变「还有 1 条」→「还有 2 条」→「还有 1 条」。
+	// 1. 连续触发多次插件细粒度信号与 extraCount 增减：卡片零重建、零动画闪动、焦点不丢、排队数实时变「还有 1 条」→「还有 2 条」→「还有 1 条」。
 	for range 3 {
-		a.Signals.Notify(kit.DomainPlugins)
+		ps := a.PluginsSignals()
+		ps.BumpCatalog()
+		ps.BumpUIMount()
+		ps.BumpLightSlots()
+		ps.BumpSteward()
 		tt.Frame()
 		afterPlugPix := cloneRGBA(tt.Image())
 		if d := countRectPixelDiff(steadyPix, afterPlugPix, steadyImg.Stride, optRect, 12); d > 0 {
-			t.Fatalf("触发 DomainPlugins 不得引发提问卡原地重建白闪：optRect diff=%d", d)
+			t.Fatalf("触发插件细粒度信号不得引发提问卡原地重建白闪：optRect diff=%d", d)
 		}
 		if active, _ := tt.TextInputActive(); !active {
-			t.Fatalf("触发 DomainPlugins 后自定义输入框不应丢失焦点")
+			t.Fatalf("触发插件细粒度信号后自定义输入框不应丢失焦点")
 		}
 	}
 
@@ -369,7 +373,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
 		Req: agent.ApprovalRequest{ID: "apr-q-2", SessionID: sv.Id, ToolName: "bash", Title: "排队项2"},
 	})
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	tt.Frame()
 	if !queuedMoreShown(tt.Texts(), locales.ApprovalQueuedMore(1)) {
 		t.Fatalf("追加第 2 条排队审批后提问卡应和批准卡一样实时显示「还有 1 条」，texts=%q", tt.Texts())
@@ -384,7 +388,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
 		Req: agent.ApprovalRequest{ID: "apr-q-3", SessionID: sv.Id, ToolName: "bash", Title: "排队项3"},
 	})
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	tt.Frame()
 	if !queuedMoreShown(tt.Texts(), locales.ApprovalQueuedMore(2)) {
 		t.Fatalf("追加第 3 条排队审批后提问卡应实时显示「还有 2 条」，texts=%q", tt.Texts())
@@ -393,7 +397,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 		t.Fatalf("提问卡草稿输入不应因排队数变更丢失，got=%q", got)
 	}
 
-	// 2. 切换为带长 DiffView 的普通工具审批卡，验证 DomainPlugins 与 extraCount 变更期间零重建、Diff 像素稳定不归零且实时更新「还有 1 条」。
+	// 2. 切换为带长 DiffView 的普通工具审批卡，验证插件细粒度信号与 extraCount 变更期间零重建、Diff 像素稳定不归零且实时更新「还有 1 条」。
 	var oldLines, newLines strings.Builder
 	for i := 1; i <= 40; i++ {
 		oldLines.WriteString("old line content before edit\n")
@@ -409,7 +413,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	}, make(chan agent.ApprovalDecision, 1), time.Now().Add(5*time.Minute))
 	// 将 Diff 审批卡置为队首。
 	a.AgentRuntime.Approvals = []*state.PendingApproval{a.AgentRuntime.Approvals[len(a.AgentRuntime.Approvals)-1]}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	advanceFrames(tt, 14, 24*time.Millisecond)
 	diffCardInfo, ok := tt.AccessByRole(ui.RoleDialog, "操作审批：编辑多行文件 Diff 稳定性")
 	if !ok {
@@ -422,44 +426,52 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	diffRegion := ui.Rect{X: diffCardInfo.Bounds.X + 16, Y: diffCardInfo.Bounds.Y + 48, W: diffCardInfo.Bounds.W - 32, H: diffCardInfo.Bounds.H - 96}
 	diffBeforePix := cloneRGBA(tt.Image())
 
-	// 高频触发 DomainPlugins + 新增排队项使 extraCount 0 -> 1：验证「还有 1 条」刷新且 Diff 区域像素 0 跳动（未重建复位滚动位）。
+	// 高频触发插件细粒度信号 + 新增排队项使 extraCount 0 -> 1：验证「还有 1 条」刷新且 Diff 区域像素 0 跳动（未重建复位滚动位）。
 	for range 3 {
-		a.Signals.Notify(kit.DomainPlugins)
+		ps := a.PluginsSignals()
+		ps.BumpCatalog()
+		ps.BumpUIMount()
+		ps.BumpLightSlots()
+		ps.BumpSteward()
 		tt.Frame()
 	}
 	a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
 		Req: agent.ApprovalRequest{ID: "apr-diff-q2", SessionID: sv.Id, ToolName: "bash", Title: "后续审批"},
 	})
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	tt.Frame()
 	if !queuedMoreShown(tt.Texts(), locales.ApprovalQueuedMore(1)) {
 		t.Fatalf("工具审批卡应响应式刷新「还有 1 条」排队角标，texts=%q", tt.Texts())
 	}
 	if d := countRectPixelDiff(diffBeforePix, cloneRGBA(tt.Image()), tt.Image().Stride, diffRegion, 10); d > 0 {
-		t.Fatalf("DomainPlugins 与 extraCount 变化不得重建 Diff 审批卡或重置滚动位：diffPixels=%d", d)
+		t.Fatalf("插件细粒度信号与 extraCount 变化不得重建 Diff 审批卡或重置滚动位：diffPixels=%d", d)
 	}
 
-	// 3. 切换为插件询问卡，验证 DomainPlugins 与 extraCount 变更期间插件卡 BuildRequestCard 仅被调用 1 次（0 重建）。
+	// 3. 切换为插件询问卡，验证插件细粒度信号与 extraCount 变更期间插件卡 BuildRequestCard 仅被调用 1 次（0 重建）。
 	a.AgentRuntime.Approvals = []*state.PendingApproval{{
 		Kind: statewf.RequestKindOffer,
 		Req:  agent.ApprovalRequest{ID: "offer-stable-1", SessionID: sv.Id, Title: "独立新会话"},
 	}}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	advanceFrames(tt, 14, 24*time.Millisecond)
 	if stubPlug.buildCalls != 1 {
 		t.Fatalf("插件询问卡首次挂载应构建 1 次，got=%d", stubPlug.buildCalls)
 	}
 	for range 4 {
-		a.Signals.Notify(kit.DomainPlugins)
+		ps := a.PluginsSignals()
+		ps.BumpCatalog()
+		ps.BumpUIMount()
+		ps.BumpLightSlots()
+		ps.BumpSteward()
 		tt.Frame()
 	}
 	a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
 		Req: agent.ApprovalRequest{ID: "apr-after-offer", SessionID: sv.Id, ToolName: "bash", Title: "后续审批"},
 	})
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	tt.Frame()
 	if stubPlug.buildCalls != 1 {
-		t.Fatalf("插件询问卡在 DomainPlugins 与 extraCount 变更期间不得重建，buildCalls=%d", stubPlug.buildCalls)
+		t.Fatalf("插件询问卡在插件细粒度信号与 extraCount 变更期间不得重建，buildCalls=%d", stubPlug.buildCalls)
 	}
 	if !tt.HasText("排队+1") {
 		t.Fatalf("插件询问卡应通过 ExtraCount 响应式更新排队角标，texts=%q", tt.Texts())
@@ -468,27 +480,27 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 }
 
 // TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade 验证：
-// 1. !FloatingApprovalHost 回退挂载点（composer-stack）中计划审批卡浮动分支具备多帧入退场过渡与稳态零重建；
+// 1. 非悬浮宿主回退挂载点（composer-stack）中计划审批卡浮动分支具备多帧入退场过渡与稳态零重建；
 // 2. 深色模式下毛玻璃浮动审批卡折叠途中底边柔化渐隐使用 p.Float 而非发黑的 p.Shell。
 func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	sv := &state.SessionView{Id: "sess-empty-plan"}
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "空会话计划卡", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "空会话计划卡", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	cp.SessionID = sv.Id
 	cp.StageW = 820
-	cp.FloatingApprovalHost = false
+	cp.InitApprovalHost(false, false)
 	a.Composer.Panes.Primary = cp
 	a.Composer.Panes.ActiveID = cp.ID
 
 	pDark := theme.Compute(true, s.RGB(59, 130, 246), 0.6)
 	compHost := &composer.Host{Tools: &chattools.Host{}}
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(pDark, "")
+		theme.Bind(theme.StaticReader(pDark))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End), s.Background(pDark.Shell)).Children(func() {
 			composer.BuildComposerFor(a, compHost, cp)
 		})
@@ -506,7 +518,7 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(10 * time.Minute),
 	}}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	advanceFrames(tt, 6, 16*time.Millisecond)
 	if tt.HasText("重构方案计划") {
 		t.Fatalf("#006 计划草案严禁浮于输入框上方，texts=%q", tt.Texts())
@@ -525,10 +537,10 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(10 * time.Minute),
 	}}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	tt.Frame()
 	if !tt.Animating() {
-		t.Fatalf("!FloatingApprovalHost 回退挂载点弹出问答卡应触发入场过渡")
+		t.Fatalf("非悬浮宿主回退挂载点弹出问答卡应触发入场过渡")
 	}
 	advanceFrames(tt, 14, 24*time.Millisecond)
 	if !tt.HasText("请选择部署方案") {
@@ -539,7 +551,8 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 	a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
 		Req: agent.ApprovalRequest{ID: "apr-plan-q2", SessionID: sv.Id, ToolName: "bash", Title: "计划后审批"},
 	})
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat, kit.DomainPlugins)
+	a.PluginsSignals().BumpCatalog()
+	a.BumpApprovals()
 	tt.Frame()
 	if !queuedMoreShown(tt.Texts(), locales.ApprovalQueuedMore(1)) {
 		t.Fatalf("问答卡应响应式显示「还有 1 条」，texts=%q", tt.Texts())
@@ -547,7 +560,7 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 
 	// 清空审批：验证问答卡播放多帧退场动画。
 	a.AgentRuntime.Approvals = nil
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	tt.Frame()
 	tt.Advance(45 * time.Millisecond)
 	tt.Frame()
@@ -568,7 +581,7 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 		RespCh:    make(chan agent.ApprovalDecision, 1),
 		ExpiresAt: time.Now().Add(5 * time.Minute),
 	}}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	advanceFrames(tt, 14, 24*time.Millisecond)
 
 	cardInfo, ok := tt.AccessByRole(ui.RoleDialog, "操作审批：深色毛玻璃折叠校验")
@@ -608,9 +621,9 @@ func TestScrollBackToRunningToolGroupNoReenterAnimation(t *testing.T) {
 	sv.Cancel = func() {}
 
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "工具组滚回重挂回归", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "工具组滚回重挂回归", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 	a.AgentRuntime.Approvals = []*state.PendingApproval{{
 		Kind: statewf.RequestKindQuestion,
@@ -635,7 +648,8 @@ func TestScrollBackToRunningToolGroupNoReenterAnimation(t *testing.T) {
 	p := theme.Compute(true, s.RGB(59, 130, 246), 0.6)
 
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		a.BindWindowMotion(ui.Current())
+		theme.Bind(theme.StaticReader(p))
 		BuildChatPaneFor(a, host, cp)
 	}, 860, 720)
 	tt.SetLocale("zh-Hans")
@@ -711,7 +725,7 @@ func TestScrollBackToRunningToolGroupNoReenterAnimation(t *testing.T) {
 			Done: false,
 		}},
 	})
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	advanceFrames(tt, 30, 20*time.Millisecond)
 	assertScrollBackStable("newly_streamed_live_group")
 	assertCleanReactive(t, tt)
@@ -731,15 +745,15 @@ func queuedMoreShown(texts []string, want string) bool {
 }
 
 // TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner 验证：
-// 从对话态（mode==2，FloatingApprovalHost==true）直接切回欢迎页（mode==1）或加载态（mode==0）时，
-// stageMemo 须在构造新分支前将 cp.FloatingApprovalHost 置为 false，防止 MyGo ui.DynamicOn
+// 从对话态（mode==2，悬浮审批宿主激活）直接切回欢迎页（mode==1）或加载态（mode==0）时，
+// stageMemo 须在构造新分支前将 ApprovalHostSig.Floating 置为 false，防止 MyGo ui.DynamicOn
 // 先建新分支再清理旧分支的时序导致 Welcome 页永久漏挂 BuildApprovalBannerFor。
 func TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner(t *testing.T) {
 	sv := makeMultiRoundView("sess-chat-to-welcome", 4, false)
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "切欢迎页回归会话", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "切欢迎页回归会话", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
@@ -756,23 +770,24 @@ func TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner(t *testing.T)
 
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		a.BindWindowMotion(ui.Current())
+		theme.Bind(theme.StaticReader(p))
 		BuildChatPaneFor(a, host, cp)
 	}, 860, 720)
 	tt.SetLocale("zh-Hans")
 
 	advanceFrames(tt, 4, 16*time.Millisecond)
-	if !cp.FloatingApprovalHost {
-		t.Fatalf("对话态（mode==2）挂载后 cp.FloatingApprovalHost 应为 true")
+	if !cp.PeekApprovalHost().Floating {
+		t.Fatalf("对话态（mode==2）挂载后 cp.PeekApprovalHost().Floating 应为 true")
 	}
 
 	// 直接从对话态切到空新对话欢迎页（mode==2 -> mode==1）。
-	a.CurrentID = ""
+	a.CommitActiveSession("")
 	cp.SessionID = ""
-	a.Signals.Notify(kit.DomainChat, kit.DomainLayout)
+	a.SyncStageNav()
 	advanceFrames(tt, 4, 16*time.Millisecond)
-	if cp.FloatingApprovalHost {
-		t.Fatalf("切回欢迎页（mode==1）后 cp.FloatingApprovalHost 应立即为 false")
+	if cp.PeekApprovalHost().Floating {
+		t.Fatalf("切回欢迎页（mode==1）后 cp.PeekApprovalHost().Floating 应立即为 false")
 	}
 
 	// 在欢迎页压入全局 Elicitation 表单（SessionID 为空），必须通过 BuildApprovalBannerFor 渲染可见。
@@ -792,20 +807,21 @@ func TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner(t *testing.T)
 		Req:    agent.ApprovalRequest{ID: "elicit-welcome-1", SessionID: "", Title: "MCP 凭据"},
 		Elicit: form,
 	}}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.BumpApprovals()
 	advanceFrames(tt, 4, 16*time.Millisecond)
 	if _, ok := tt.Find("请在欢迎页填写连接地址"); !ok {
 		t.Fatalf("切回欢迎页后 Elicitation 表单横幅未挂载渲染；texts=%v", tt.Texts())
 	}
 
-	// 切回对话态（mode==1 -> mode==2），FloatingApprovalHost 应恢复 true 且卡片仅挂载一份（不双影）。
-	a.CurrentID = sv.Id
+	// 切回对话态（mode==1 -> mode==2），悬浮审批宿主应恢复 true 且卡片仅挂载一份（不双影）。
+	a.CommitActiveSession(sv.Id)
 	cp.SessionID = sv.Id
 	a.AgentRuntime.Approvals[0].Req.SessionID = sv.Id
-	a.Signals.Notify(kit.DomainChat, kit.DomainLayout, kit.DomainOverlays)
+	a.SyncStageNav()
+	a.BumpApprovals()
 	advanceFrames(tt, 4, 16*time.Millisecond)
-	if !cp.FloatingApprovalHost {
-		t.Fatalf("切回对话态（mode==2）后 cp.FloatingApprovalHost 应恢复 true")
+	if !cp.PeekApprovalHost().Floating {
+		t.Fatalf("切回对话态（mode==2）后 cp.PeekApprovalHost().Floating 应恢复 true")
 	}
 	count := 0
 	for _, txt := range tt.Texts() {
@@ -817,12 +833,14 @@ func TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner(t *testing.T)
 		t.Fatalf("切回对话态后 Elicitation 横幅应仅渲染 1 份，实际=%d", count)
 	}
 
-	// 对话态切加载态（mode==2 -> mode==0），同样必须即时复位 FloatingApprovalHost 并保留横幅可见。
+	// 对话态切加载态（mode==2 -> mode==0），同样必须即时复位悬浮审批宿主并保留横幅可见。
 	sv.Loading = true
-	a.Signals.Notify(kit.DomainChat, kit.DomainLayout, kit.DomainOverlays)
+	a.SyncStageNav()
+	a.ViewSignal(sv.Id, sv).BumpMessages()
+	a.BumpApprovals()
 	advanceFrames(tt, 4, 16*time.Millisecond)
-	if cp.FloatingApprovalHost {
-		t.Fatalf("切到加载态（mode==0）后 cp.FloatingApprovalHost 应为 false")
+	if cp.PeekApprovalHost().Floating {
+		t.Fatalf("切到加载态（mode==0）后 cp.PeekApprovalHost().Floating 应为 false")
 	}
 	if _, ok := tt.Find("请在欢迎页填写连接地址"); !ok {
 		t.Fatalf("加载态下审批/Elicitation 横幅应保持可见；texts=%v", tt.Texts())

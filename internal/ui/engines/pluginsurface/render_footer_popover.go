@@ -36,7 +36,7 @@ func (st *State) buildFooterPopoverBodyReactive(ms *mountedSurface, _ func()) {
 	)
 	root.Children(func() {
 		st.buildFooterPopoverHeader(kp, pal, ms)
-		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorOf(pal, colorLine)))
+		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
 		ui.Column().Key(kp+"-footer-body").Style(s.Width(s.Fill), s.Padding(10), s.Gap(10)).Children(func() {
 			st.buildNodesReactive(kp, ms, func() []uischema.Node { return ms.surf().Document.Nodes }, nodeRenderMode{popover: true})
 			st.buildValidationSummary(ms)
@@ -71,19 +71,21 @@ func (st *State) buildFooterPopoverHeader(kp string, pal ui.Reader[theme.Palette
 	ui.Row().Key(kp+"-footer-hd").Style(
 		s.Width(s.Fill), s.Padding(8, 8, 8, 12), s.Align(s.Center), s.Gap(6),
 	).Children(func() {
-		ui.DynamicOn(iconMemo.Get, func(iconName string) {
-			if iconName == "" {
-				return
-			}
-			ui.Icon(icons.ByName(iconName)).Style(
+		ui.Show(func() bool { return iconMemo.Get() != "" }, func() {
+			ui.Icon(func() *ui.SVG {
+				if name := iconMemo.Get(); name != "" {
+					return icons.ByName(name)
+				}
+				return nil
+			}).Style(
 				s.Width(14), s.Height(14),
-				s.TextColor(theme.ColorOf(pal, colorInkMuted)),
+				s.TextColor(s.Palette.TextMuted),
 				s.NoShrink(true),
 			)
 		})
 		ui.Text(titleFn).Style(
 			s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold),
-			s.TextColor(theme.ColorOf(pal, colorInk)),
+			s.TextColor(s.Palette.Text),
 			s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 		)
 		ui.Show(hasHeaderAct, func() {

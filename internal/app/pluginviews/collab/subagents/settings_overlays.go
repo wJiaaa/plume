@@ -213,7 +213,6 @@ func (st *settingsState) bindScopeMenu(
 	readSM func() settingsTextSet,
 ) {
 	st.trackMenuOpen(openSig)
-	scopedPal, hasScoped := theme.Scoped()
 
 	m := anchor.MenuBase(openSig)
 	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
@@ -293,14 +292,7 @@ func (st *settingsState) bindScopeMenu(
 		})
 	}
 
-	m.Popup(func(panel ui.Element) {
-		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
-		if hasScoped {
-			theme.With(scopedPal, func() { renderPopup(panel) })
-			return
-		}
-		renderPopup(panel)
-	}, overlay.MenuPopupPlacement(overlay.AlignStart, false))
+	m.Popup(renderPopup, overlay.MenuPopupPlacement(overlay.AlignStart, false))
 }
 
 func (st *settingsState) roleByName(name string) settingsRoleSpec {
@@ -314,7 +306,6 @@ func (st *settingsState) roleByName(name string) settingsRoleSpec {
 
 func (st *settingsState) bindFallbackModelMenu(anchor ui.Element, openSig *ui.Signal[bool], name string) {
 	st.trackMenuOpen(openSig)
-	scopedPal, hasScoped := theme.Scoped()
 
 	m := anchor.MenuBase(openSig)
 	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
@@ -393,14 +384,7 @@ func (st *settingsState) bindFallbackModelMenu(anchor ui.Element, openSig *ui.Si
 		})
 	}
 
-	m.Popup(func(panel ui.Element) {
-		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
-		if hasScoped {
-			theme.With(scopedPal, func() { renderPopup(panel) })
-			return
-		}
-		renderPopup(panel)
-	}, overlay.MenuPopupPlacement(overlay.AlignEnd, false))
+	m.Popup(renderPopup, overlay.MenuPopupPlacement(overlay.AlignEnd, false))
 }
 
 func (st *settingsState) buildFallbackEffortFooter(name string) {

@@ -247,6 +247,7 @@ ALLOWED_MATRIX = {
     "plume/internal/ui/atoms/action": {
         "plume/internal/ui/atoms/primitive",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/atoms/display": {
@@ -285,9 +286,6 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/engines/backdrop/foxintro/shaders",
     },
     "plume/internal/ui/engines/backdrop/foxintro/shaders": set(),
-    "plume/internal/ui/engines/backdrop/liquidglass": {
-        "plume/internal/ui/tokens/theme",
-    },
     "plume/internal/ui/engines/markdown": {
         "plume/internal/ui/atoms/layout",
         "plume/internal/ui/engines/markdown/spans",
@@ -489,9 +487,7 @@ TIER_B_EXACT_CROSS_DOMAIN_ALLOW: frozenset[tuple[str, str]] = frozenset({
     ("plume/internal/core/appearance", f"{P}/uischema"),
     ("plume/internal/plugin/cli", "plume/internal/plugin/host/trust"),
     ("plume/internal/plugin/runtime", "plume/internal/ui/engines/pluginsurface"),
-    ("plume/internal/app/shell", "plume/internal/plugin/runtime/rules"),
     ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/bots"),
-    ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/sessions"),
     ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/sidechat"),
     ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/spawnsession"),
     ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/subagents"),
@@ -560,12 +556,10 @@ PLUGINOPS_EXACT_CROSS_DOMAIN_ALLOW: dict[str, frozenset[str]] = {
     }),
     "pluginops/collab": frozenset({
         "plume/internal/app/chat/transcript",
-        "plume/internal/app/pluginviews/collab/sessions",
         "plume/internal/app/pluginviews/collab/sidechat",
         "plume/internal/app/pluginviews/collab/spawnsession",
         "plume/internal/app/pluginviews/collab/subagents",
         "plume/internal/plugin/engine",
-        "plume/internal/plugin/builtin/collab/sessions",
         "plume/internal/plugin/builtin/collab/sidechat",
         "plume/internal/plugin/builtin/collab/spawnsession",
         "plume/internal/plugin/builtin/collab/subagents",

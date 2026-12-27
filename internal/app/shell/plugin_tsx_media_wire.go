@@ -17,7 +17,6 @@ import (
 	"plume/internal/app/shell/appearancehost"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost/sessionops"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 )
 
@@ -71,20 +70,20 @@ func (a *app) bindTSXMedia(extUI *pluginui.ExternalUIAdapter, store *session.Sto
 
 	var pendingAnnotate atomic.Pointer[pendingTSXAnnotate]
 	var annotateWatchDisposed atomic.Bool
-	firstOverlayRev := true
-	ui.Watch(func() uint64 {
+	firstAnnotateSess := true
+	ui.Watch(func() *deskannotate.Session {
 		if annotateWatchDisposed.Load() {
-			return 0
+			return nil
 		}
-		return a.Signals.Watch(kit.DomainOverlays)
-	}, func(_, _ uint64) {
-		// 因为 ui.Watch 首次挂载会同步执行 apply，所以跳过首帧并在后续浮层关闭时回报 canceled。
-		if annotateWatchDisposed.Load() || firstOverlayRev {
-			firstOverlayRev = false
+		return deskannotate.WatchActive(&a.desktop.annotate)
+	}, func(active, _ *deskannotate.Session) {
+		// 因为 ui.Watch 首次挂载会同步执行 apply，所以跳过首帧并在后续批注会话关闭或切换时回报 canceled。
+		if annotateWatchDisposed.Load() || firstAnnotateSess {
+			firstAnnotateSess = false
 			return
 		}
 		cur := pendingAnnotate.Load()
-		if cur == nil || deskannotate.Active(&a.desktop.annotate) == cur.sess {
+		if cur == nil || active == cur.sess {
 			return
 		}
 		if pendingAnnotate.CompareAndSwap(cur, nil) && !cur.savedTriggered.Load() {

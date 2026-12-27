@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/markdown/diagram"
@@ -100,9 +99,9 @@ func (a *view) buildMermaidBlock(cb *markdown.CodeBlockView, pal ui.Reader[theme
 			cur := pal.Get()
 			mk := mermaidBlockKey{
 				code:      cb.Code(),
-				pluginRev: a.app.Signals.Watch(kit.DomainPlugins),
+				pluginRev: a.app.PluginsSignals().WatchCatalog(),
 				animating: cur.Animating,
-				darkMixQ:  uint8(kit.QuantizedDarkMix(cur.DarkMix)*4 + 0.5),
+				darkMixQ:  uint8(theme.QuantizedDarkMix(cur.DarkMix)*4 + 0.5),
 			}
 			// 主题明暗渐变期省略逐帧插值色，仅按 4 阶 darkMixQ 重建；落定后恢复精确色板，避免 60fps 重复渲染 SVG。
 			if !cur.Animating {
@@ -116,7 +115,7 @@ func (a *view) buildMermaidBlock(cb *markdown.CodeBlockView, pal ui.Reader[theme
 		ui.DynamicOn(keyMemo.Get, func(mk mermaidBlockKey) {
 			curP := pal.Peek()
 			if mk.animating {
-				curP = a.quantizedAnimPalette(curP)
+				curP = ui.Untrack(func() theme.Palette { return a.quantizedAnimPalette(curP) })
 			}
 			if a.renderPluginCodeBlock(cb, msgID, sessionID, paneID, strings.TrimSuffix(mk.code, "\n")) {
 				return
@@ -155,8 +154,8 @@ func (a *view) buildNativeUIBlock(
 	srcLine := cb.SourceLine()
 	c := ui.Current()
 	readLocale := func() string {
-		if cur := activeUICtx(c); cur != nil {
-			return cur.Locale()
+		if c != nil {
+			return c.Locale()
 		}
 		return ""
 	}
@@ -191,8 +190,6 @@ func (a *view) buildNativeUIBlock(
 
 	// 外层仅按「是否启用、语言」重建；流式写作中、闭合、拿到落库序号与存档恢复全程复用同一 RenderLive 与 BlockState。
 	outerMemo := ui.NewMemo(func() nativeUIOuterKey {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
 		return nativeUIOuterKey{
 			enabled: a.app.NativeUIEnabled() && kind != KindThinking,
 			locale:  readLocale(),
@@ -232,12 +229,19 @@ func (a *view) buildNativeUIBlock(
 			persistKey  string
 			open        bool
 		} {
-			_ = a.app.Signals.Watch(kit.DomainPlugins)
+			_ = a.app.PluginsSignals().WatchSteward()
+			_ = a.app.SidebarSignals().WatchSessions()
 			svCur := a.resolveSessionView(sessionID)
 			ownerCur := findOwnerMessage(svCur, msgID)
 			needLoad := svCur != nil && !svCur.NativeUI.Loaded && hasStore
 			if ownerCur == nil || !ownerCur.Done || (ownerCur.Seq < 0 && msgID > 0) || needLoad {
-				_ = a.app.Signals.Watch(kit.DomainChat)
+				_ = a.app.WatchViewsRev()
+				if sig := a.app.ViewSignal(resolvedSID, svCur); sig != nil {
+					_, _ = sig.WatchMessages(), sig.WatchMeta()
+				}
+				if ownerCur != nil && !ownerCur.Done {
+					_ = ownerCur.EnsureStream().Done.Get()
+				}
 				svCur = a.resolveSessionView(sessionID)
 				ownerCur = findOwnerMessage(svCur, msgID)
 			}
@@ -499,7 +503,7 @@ func (a *view) ensureSessionNativeUIStatesLoaded(view *state.SessionView, sessio
 			}
 		}
 		if notify {
-			a.app.Signals.Notify(kit.DomainChat)
+			a.app.ViewSignal(sessionID, view).BumpMeta()
 		}
 	}
 	if update == nil {

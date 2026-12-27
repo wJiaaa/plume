@@ -12,6 +12,7 @@ import (
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	chattools "plume/internal/app/chat/tools"
 	chattranscript "plume/internal/app/chat/transcript"
+	chatcards "plume/internal/app/chat/transcript/cards"
 	deskannotate "plume/internal/app/desktop/annotate"
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskmedia "plume/internal/app/desktop/media"
@@ -39,7 +40,6 @@ import (
 	sidebarrail "plume/internal/app/sidebar/rail"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
 	"plume/internal/core/workspace/filechanges"
@@ -113,6 +113,7 @@ func (a *app) wireHosts() {
 	s.Host.ClosePluginFooterPopover = func() { a.extUI.DismissFooterPopover() }
 	a.wireSettingsHosts()
 	a.wirePanelHosts()
+	a.bindRailPanelScopeHooks()
 	a.wireWebHost()
 	a.wireSidebarHosts()
 	a.turns.BindSessionSync()
@@ -177,9 +178,9 @@ func (a *app) wireControllerDeps() {
 		IsPanelOpen:       func() bool { return a.panelCtrl.IsPanelOpen() },
 		PersistPanelScope: func(sid string) { a.panelCtrl.PersistScope(sid) },
 		ActivatePanelScope: func(sid string) {
-			a.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid})
+			a.panelCtrl.ActivateScopeQuiet(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid})
 		},
-		PreserveSplitPanelOpenState: func(p, e bool) { a.panelCtrl.PreserveSplitOpenState(p, e) },
+		PreserveSplitPanelOpenState: func(p, e bool) { a.panelCtrl.PreserveSplitOpenStateQuiet(p, e) },
 		SyncOpenPanels:              func(force bool) { a.panelCtrl.SyncOpenPanelsWorkspace(force) },
 		SyncStageGeometry:           a.syncStageGeometryForCurrentSession,
 		OnSplitPaneFocusChanged:     a.stage.OnPaneFocusChanged,
@@ -272,7 +273,7 @@ func (a *app) buildTurnHost() turnhost.Host {
 	return turnhost.Host{
 		SessionOps: turnhost.SessionOps{
 			FileLink:                     &a.chat.filelink,
-			ApplyCompactionProgress:      chattranscript.ApplyCompactionProgressToView,
+			ApplyCompactionProgress:      chatcards.ApplyCompactionProgressToView,
 			InvalidateAutocompleteCaches: bind0(s, chatcomposer.InvalidateAutocompleteCaches),
 			OpenMemoryDocumentPreview: func(sessionID, docID, name string, raw []byte) error {
 				return panelpreview.OpenMemoryDocumentPreview(s, &a.panels.preview, sessionID, docID, name, raw)
@@ -345,7 +346,6 @@ func (a *app) wireDesktopHosts() {
 		saveDlg = mygo.Dialog.Save
 	}
 	a.desktop.annotate = deskannotate.Host{
-		Signals:            &s.Signals,
 		ApplyComposerDraft: a.sessions.ApplyComposerDraft,
 		AttachFallbackPNG: func(sessionID, outName string, raw []byte) error {
 			att, err := deskmedia.SaveImageAttachment(s, outName, raw, "image/png")
@@ -363,7 +363,7 @@ func (a *app) wireDesktopHosts() {
 		},
 		PushToast: s.PushToast,
 		CloseLightbox: func() bool {
-			if s.MainWindow().Lightbox.Active == nil {
+			if !s.MainWindow().Lightbox.IsOpen() {
 				return false
 			}
 			s.CloseImageLightbox()
@@ -378,7 +378,6 @@ func (a *app) wireDesktopHosts() {
 		},
 	}
 	a.desktop.onboarding = deskonboarding.Host{
-		Signals: &s.Signals,
 		SetGlobalShortcutsSuspended: func(suspended bool) {
 			if a.screenHost != nil {
 				a.screenHost.SetShortcutsSuspended(suspended)
@@ -386,18 +385,18 @@ func (a *app) wireDesktopHosts() {
 		},
 		BuildWindowsCaptionButtons: bind1H(s, &a.desktop.bridge, deskbridge.BuildWindowsCaptionButtons),
 		WatchReduceMotion:          s.WatchReduceMotion,
-		IsOpen:                     func() bool { return s.MainWindow().OnboardingOpen },
-		SetOpen:                    func(open bool) { s.MainWindow().OnboardingOpen = open },
+		IsOpen:                     func() bool { return s.MainWindow().IsOnboardingOpen() },
+		WatchOpen:                  func() bool { return s.MainWindow().WatchOnboardingOpen() },
+		SetOpen:                    func(open bool) { s.MainWindow().SetOnboardingOpen(open) },
 		PrepareOpen: func() {
 			mainWin := s.MainWindow()
 			mainWin.CloseTransientPopovers()
 			s.CloseSettings()
-			mainWin.CmdK.Open = false
-			mainWin.SyncCmdKSignals()
+			mainWin.CmdK.Close()
 		},
 		CompleteOnboarding: func() {
-			if !s.Prefs.OnboardingCompleted {
-				s.Prefs.OnboardingCompleted = true
+			if !s.Prefs.OnboardingCompleted() {
+				s.Prefs.SetOnboardingCompleted(true)
 				s.SavePreferences()
 			}
 		},
@@ -413,14 +412,15 @@ func (a *app) wireDesktopHosts() {
 		IsPanelOpen:                 func() bool { return a.panelCtrl.IsPanelOpen() },
 		OnPaneFocusChanged:          a.sessions.PublishPaneFocusChanged,
 		OnWorkspaceChanged:          func() { sidebarproj.OnWorkspaceChanged(s, &a.sidebar.projects) },
-		PreserveSplitPanelOpenState: func(prevOpen, enteredSplit bool) { a.panelCtrl.PreserveSplitOpenState(prevOpen, enteredSplit) },
+		PreserveSplitPanelOpenState: func(prevOpen, enteredSplit bool) { a.panelCtrl.PreserveSplitOpenStateQuiet(prevOpen, enteredSplit) },
 		RestoreSessionPanelState: func(sid string) {
-			a.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid})
+			a.panelCtrl.ActivateScopeQuiet(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid})
 		},
 		SaveCurrentSessionPanelState: func() { a.panelCtrl.PersistScope(s.CurrentID) },
 		SessionActions:               a.sessions,
 		SetSessionActivity:           bind2(s, sidebarsess.SetSessionActivity),
 		SyncOpenPanelsWorkspace:      a.sidebar.projects.SyncOpenPanelsWorkspace,
+		SyncStageGeometry:            a.syncStageGeometryForCurrentSession,
 	}
 	a.stage = deskstage.New(s, &a.desktop.stage)
 	a.stage.Mount()
@@ -434,7 +434,7 @@ func (a *app) handleRootFileDrop(files []string) {
 	if target != nil && !target.IsChild() && !target.IsPopout() {
 		a.MainWindow().SetConfirmTarget(target.ID, target.SessionID)
 		a.sessions.FocusPane(target)
-		a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+		target.EnsureComposer().ComposerSignals().BumpDraft()
 	}
 	a.sessions.AttachFilePathsFor(target, files)
 }
@@ -444,6 +444,7 @@ func (a *app) buildDesktopBridgeHost() deskbridge.Host {
 	return deskbridge.Host{
 		AbortIntroOverlay:        a.abortFoxIntro,
 		CloseAllSessionTerminals: func() { deskwin.CloseAllSessionTerminals(s, &a.desktop.windows) },
+		HasAnnotateModalOpen:     func() bool { return deskannotate.WatchActive(&a.desktop.annotate) != nil },
 		HasDiagnosticsModalOpen:  bind0R(s, panelframe.HasDiagnosticsModalOpen),
 		HasExtensionsModalOpen:   bind0R(s, turnhost.HasExtensionsModalOpen),
 		HasFocusedPopoutWindow:   s.HasFocusedPopoutAtomic,
@@ -452,7 +453,7 @@ func (a *app) buildDesktopBridgeHost() deskbridge.Host {
 		},
 		HasPluginModalOpen:           func() bool { return a.extUI != nil && a.extUI.HasNativeModalOpen() },
 		HasSettingsChildOverlay:      func() bool { return setdialog.HasSettingsChildOverlay(s, &a.settings.dialog) },
-		HasSettingsCommandsOverlay:   bind0HR(s, &a.settings.dialog, setdialog.HasSettingsCommandsOverlay),
+		HasSettingsModalOverlay:      func() bool { return setdialog.HasSettingsModalOverlay(s, &a.settings.dialog) },
 		IsFoxIntroActive:             func() bool { return a.foxIntro != nil && a.foxIntro.IsActive() },
 		IsOpenAtLogin:                bind0R(s, deskupdater.IsOpenAtLogin),
 		NotifyPopoutWindows:          a.notifyPopoutWindows,
@@ -460,6 +461,7 @@ func (a *app) buildDesktopBridgeHost() deskbridge.Host {
 		OpenAboutAndCheckUpdates:     bind0(s, deskupdater.OpenAboutAndCheckUpdates),
 		OpenLooseNewChat:             a.sessions.OpenLooseNewChat,
 		OpenSession:                  a.sessions.OpenSession,
+		RefreshPopoutTitles:          func(locale string) { deskwin.RefreshPopoutWindowTitles(s, &a.desktop.windows, locale) },
 		SaveCurrentSessionPanelState: func() { a.panelCtrl.PersistScope(s.CurrentID) },
 		StartAutoUpdateLoop:          bind1(s, deskupdater.StartAutoUpdateLoop),
 		ToggleOpenAtLogin:            bind1(s, deskupdater.ToggleOpenAtLogin),

@@ -140,7 +140,6 @@ export default function LightboxDemo() {
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
-		theme.ApplyContext(pal.Peek())
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255))).Children(func() {
 			ui.Box().Key("fake-sidebar").Style(s.Width(180), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255)))
 			ui.Column().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {

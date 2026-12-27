@@ -2,14 +2,17 @@
 package harness
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/compaction"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -247,9 +250,64 @@ func TestAgentComputeSpendCostTierCacheFallbackParity(t *testing.T) {
 			// CacheRead / CacheWrite 留空应回落到外层 pricing.CacheRead / CacheWrite（与 session_cost.go 一致）。
 		}},
 	}
-	cost, priced := agent.ComputeSpendCost(llm.Usage{Input: 150_000, CacheRead: 100_000, Output: 20_000}, pricing)
+	cost, priced := compaction.ComputeSpendCost(llm.Usage{Input: 150_000, CacheRead: 100_000, Output: 20_000}, pricing)
 	// 150k*6/1e6 + 100k*0.3/1e6 + 20k*22.5/1e6 = 0.9 + 0.03 + 0.45 = 1.38
 	if !priced || cost < 1.379 || cost > 1.381 {
 		t.Fatalf("长上下文阶梯缓存回落口径应与 session_cost 一致 (1.38)，got=(%.4f, %v)", cost, priced)
+	}
+}
+
+func TestHarnessPersistenceFailuresAreLoggedAndDeduplicated(t *testing.T) {
+	ctx := context.Background()
+	store, sum := openStore(t)
+	h := NewDefaultHarness(agent.NewKernel(store, nil))
+
+	var logBuf bytes.Buffer
+	origOut := log.Writer()
+	origFlags := log.Flags()
+	log.SetOutput(&logBuf)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(origOut)
+		log.SetFlags(origFlags)
+	})
+
+	// 1. 对不存在会话触发真实 SQLite 外键写错，验证流式草稿连续 3 次失败均被记录且按单步去重仅输出 1 条日志。
+	model := &richFakeModel{
+		fn: func(_ context.Context, _ []llm.Message, _ llm.StreamOptions, cb llm.StreamCallbacks) (llm.Message, error) {
+			cb.OnText("chunk-1")
+			cb.OnText("chunk-2")
+			cb.OnText("chunk-3")
+			return llm.Message{
+				Role:       llm.RoleAssistant,
+				Provider:   "anthropic",
+				Model:      "claude-test",
+				Content:    []llm.Content{{Type: "text", Text: "chunk-1chunk-2chunk-3"}},
+				StopReason: llm.StopDone,
+				Usage:      &llm.Usage{Input: 100, Output: 20},
+			}, nil
+		},
+	}
+	reply, _, _, err := h.streamStep(ctx, model, "missing-session-for-draft-err", session.DraftHead{}, 1000, nil, llm.StreamOptions{}, agent.TurnCallbacks{})
+	if err != nil {
+		t.Fatalf("streamStep unexpected error: %v", err)
+	}
+
+	// 2. 关闭存储后，账本写入与上下文估算持久化失败均须记录诊断日志而非静默吞错。
+	if err := store.Close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
+	h.recordStepSpend(ctx, sum.ID, "anthropic", "claude-test", llm.ZeroPricing(), reply, 0, 0, 0, 0, nil)
+	h.saveStepContextEstimate(ctx, sum.ID, preparedStepContext{}, nil, reply, agent.TurnCallbacks{})
+
+	out := logBuf.String()
+	if got := strings.Count(out, "plume: harness append text draft delta"); got != 1 {
+		t.Fatalf("expected deduplicated text draft error log count=1, got=%d\nlogs:\n%s", got, out)
+	}
+	if !strings.Contains(out, "plume: harness record step spend") {
+		t.Fatalf("expected spend persistence failure log, got:\n%s", out)
+	}
+	if !strings.Contains(out, "plume: harness save context estimate") {
+		t.Fatalf("expected context estimate persistence failure log, got:\n%s", out)
 	}
 }

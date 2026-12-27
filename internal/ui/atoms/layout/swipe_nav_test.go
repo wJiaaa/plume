@@ -268,25 +268,24 @@ func TestSwipeNavControllerHeadlessOverlayAndHorizontalYield(t *testing.T) {
 	tt := ui.NewTester(func() {
 		c := ui.Current()
 		BindWindowScrollClaim(c)
-		theme.With(pal, func() {
-			ctrl := NewSwipeNavController(SwipeNavOptions{
-				CanStep: func(delta int) bool { return true },
-				OnNavigate: func(delta int) {
-					navigated = append(navigated, delta)
-				},
+		theme.Bind(theme.StaticReader(pal))
+		ctrl := NewSwipeNavController(SwipeNavOptions{
+			CanStep: func(delta int) bool { return true },
+			OnNavigate: func(delta int) {
+				navigated = append(navigated, delta)
+			},
+		})
+		root := ui.Column().Key("swipe-test-root").Style(
+			s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell),
+		).OnScroll(ctrl.HandleScroll)
+		root.Children(func() {
+			ui.Box().Key("swipe-free-area").Style(s.Width(s.Fill), s.Height(220))
+			NativeScrollHorizontal("swipe-inner-hscroll", hst, NativeScrollHorizontalOptions{}, func(sc ui.Element) {
+				sc.Style(s.Width(s.Fill), s.Height(80))
+			}, func() {
+				ui.Text(strings.Repeat("WIDE_CODE_SEGMENT_", 40)).Style(s.NoWrap(true), s.TextColor(pal.Ink))
 			})
-			root := ui.Column().Key("swipe-test-root").Style(
-				s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell),
-			).OnScroll(ctrl.HandleScroll)
-			root.Children(func() {
-				ui.Box().Key("swipe-free-area").Style(s.Width(s.Fill), s.Height(220))
-				NativeScrollHorizontal("swipe-inner-hscroll", hst, NativeScrollHorizontalOptions{}, func(sc ui.Element) {
-					sc.Style(s.Width(s.Fill), s.Height(80))
-				}, func() {
-					ui.Text(strings.Repeat("WIDE_CODE_SEGMENT_", 40)).Style(s.NoWrap(true), s.TextColor(pal.Ink))
-				})
-				ctrl.BuildOverlay(backIcon, fwdIcon)
-			})
+			ctrl.BuildOverlay(backIcon, fwdIcon)
 		})
 	}, 480, 340)
 

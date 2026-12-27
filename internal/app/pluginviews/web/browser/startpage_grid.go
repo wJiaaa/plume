@@ -383,7 +383,7 @@ func (c *startPageController) buildAppTile(
 			ui.Text(app.Name).Style(
 				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
 				s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(spAppTileWidth-2), s.TextAlign(s.Center),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			).IgnoreInput(true)
 		})
 	})

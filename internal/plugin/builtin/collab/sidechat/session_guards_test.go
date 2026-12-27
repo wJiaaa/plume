@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -705,5 +706,71 @@ func TestPeersTurnSettleModelGuardPaginationTruncationAndSenderLabel(t *testing.
 	wantSender := FormatSideChatSenderLabel("Main Architecture", "parent-1")
 	if wantSender != "Main Architecture（侧边聊天）" || !strings.Contains(sendOut.Result.Content, wantSender) || !strings.Contains(string(sendOut.Result.Details), wantSender) {
 		t.Fatalf("send_to_session must include formatted sender label %q, content=%q details=%s", wantSender, sendOut.Result.Content, string(sendOut.Result.Details))
+	}
+}
+
+func TestSideChatBeforeClosePreservesConfirmWhenMessageProbeFails(t *testing.T) {
+	t.Parallel()
+
+	env := newSideChatTestEnv()
+	env.sessions["parent-1"] = sessionMeta{ID: "parent-1", Title: "Main", Model: "gpt-5"}
+
+	var failProbe atomic.Bool
+	var notFoundProbe atomic.Bool
+	srv, _ := NewServer(pluginapi.Identity{})
+	h := plugintest.New(t, srv, env.harnessOpts(
+		plugintest.WithSessionID("parent-1"),
+		plugintest.WithCapabilityHandler(pluginapi.CapSessionsRead, func(ctx context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+			if req.Action == "get" || req.Action == "messages" {
+				if notFoundProbe.Load() {
+					return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeNotFound, "session gone")
+				}
+				if failProbe.Load() {
+					return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "sqlite busy")
+				}
+			}
+			return env.handleSessionsRead(ctx, req)
+		}),
+	)...)
+
+	const surf = "ext:plume.side-chat:side-chat:1"
+	if err := h.MountUI(pluginapi.UIMountRequest{
+		SurfaceID: surf, SlotID: PanelSlotID, Kind: pluginapi.UISlotPanel, SessionID: "parent-1", MountSeq: 1,
+	}); err != nil {
+		t.Fatalf("MountUI failed: %v", err)
+	}
+
+	// 两条消息查询均因瞬态异常失败时，必须保守保留关闭确认（preventClose=true），绝不误判为空会话。
+	failProbe.Store(true)
+	checkArgs, _ := json.Marshal(map[string]any{"tabId": 1, "surfaceId": surf, "phase": "check"})
+	resp, err := h.CallUIRPC(pluginapi.UIRPCRequest{
+		SurfaceID: surf, Method: rpcMethodPanelBeforeClose, SessionID: "parent-1", Args: checkArgs,
+	})
+	if err != nil {
+		t.Fatalf("panel.beforeClose(check) failed: %v", err)
+	}
+	var chk map[string]any
+	if err := json.Unmarshal(resp.Result, &chk); err != nil {
+		t.Fatalf("unmarshal check response: %v", err)
+	}
+	if chk["preventClose"] != true || chk["allow"] != false {
+		t.Fatalf("消息查询失败时必须保守拦截关闭以防误删子会话，got=%s", string(resp.Result))
+	}
+
+	// 会话明确不存在（CodeNotFound）时，应允许关闭。
+	failProbe.Store(false)
+	notFoundProbe.Store(true)
+	resp2, err := h.CallUIRPC(pluginapi.UIRPCRequest{
+		SurfaceID: surf, Method: rpcMethodPanelBeforeClose, SessionID: "parent-1", Args: checkArgs,
+	})
+	if err != nil {
+		t.Fatalf("panel.beforeClose(notfound) failed: %v", err)
+	}
+	var chk2 map[string]any
+	if err := json.Unmarshal(resp2.Result, &chk2); err != nil {
+		t.Fatalf("unmarshal notfound response: %v", err)
+	}
+	if chk2["preventClose"] != false || chk2["allow"] != true {
+		t.Fatalf("子会话明确不存在时应允许关闭，got=%s", string(resp2.Result))
 	}
 }

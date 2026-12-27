@@ -1,10 +1,9 @@
-// context.go 提供当前窗口原生 ui.Theme 语义色映射、双缓冲增量同步器与全局 UI 字体同步模型。
-// 通过交替传递不同 *ui.Theme 指针确保 MyGo 1.0 e.setTheme 准确标脏 dirtyPaint/dirtyText，驱动全站 s.Palette.* 与字体零重建更新。
+// context.go 提供当前窗口原生 ui.Theme 语义色映射、统一默认焦点环配置与双缓冲增量同步器。
+// 每次双缓冲更新均从当前 *ui.Theme 派生以保留已附着的 ui.ThemeKey 扩展（palette / font / motion / markdownstyle / pointer），
+// 并交替传递不同 *ui.Theme 指针驱动 MyGo 1.0 零重建更新全站 s.Palette.* 与字体。
 package theme
 
 import (
-	"sync"
-
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -12,24 +11,41 @@ import (
 var (
 	nativeLightTheme = ui.LightTheme()
 	nativeDarkTheme  = ui.DarkTheme()
-
-	syncersMu     sync.Mutex
-	windowSyncers = map[*ui.Context]*contextThemeSyncer{}
 )
 
-// BuildUITheme 将 Plume 语义色板完整映射为 MyGo 原生 ui.Theme（覆盖全部 22 个 s.Palette 令牌），
+// BuildUITheme 将 Plume 语义色板完整映射为 MyGo 原生 ui.Theme（覆盖全部 22 个 s.Palette 令牌与默认焦点环），
 // 并由调用方显式指定 dark 标记（窗口级 SetThemes 保持 lt.Dark=false / dt.Dark=true 以保留系统外观检测）。
 func BuildUITheme(p Palette, dark bool, uiFont string) ui.Theme {
+	return buildUIThemeFrom(nil, p, dark, uiFont)
+}
+
+// buildUIThemeFrom 从可选 base 派生 ui.Theme：结构体浅拷贝保留 base 附着的全部 ui.ThemeKey 扩展，
+// 再以 Plume 语义色与统一基准指标完整覆写全部导出字段，确保 190ms 过渡与切肤期间不丢失 motion/markdownstyle/pointer 读取器。
+func buildUIThemeFrom(base *ui.Theme, p Palette, dark bool, uiFont string) ui.Theme {
 	var th ui.Theme
+	if base != nil {
+		th = *base
+	}
+	native := nativeLightTheme
 	if dark {
-		th = *nativeDarkTheme
-	} else {
-		th = *nativeLightTheme
+		native = nativeDarkTheme
 	}
 	th.Dark = dark
+	th.DisableAutoDimming = native.DisableAutoDimming
+	th.DisabledOpacity = native.DisabledOpacity
+	th.InactiveAccent = native.InactiveAccent
+	th.FocusRingWidth = native.FocusRingWidth
+	th.FocusRingOffset = 1.5
+	th.ScrollbarWidth = native.ScrollbarWidth
+	th.ScrollbarStyle = native.ScrollbarStyle
 	th.ScrollbarStyle.TrackWidth = 8
 	th.ScrollbarStyle.ThumbWidth = 4
+	th.Radius = native.Radius
+	th.FontSize = native.FontSize
 	th.Font = uiFont
+	th.Spacing = native.Spacing
+	th.TooltipDelay = native.TooltipDelay
+	th.TooltipWarm = native.TooltipWarm
 
 	th.Background = p.Shell
 	th.Surface = p.Card
@@ -47,7 +63,7 @@ func BuildUITheme(p Palette, dark bool, uiFont string) ui.Theme {
 	th.Warning = p.Warning
 	th.Success = p.Ok
 	th.Selection = p.Accent.Alpha(Lerp(0.22, 0.34, p.DarkMix))
-	th.Focus = p.Accent.Alpha(Lerp(0.50, 0.62, p.DarkMix))
+	th.Focus = p.Accent.Alpha(Lerp(0.45, 0.58, p.DarkMix))
 	th.Scrollbar = p.Ink.Alpha(Lerp(0.24, 0.30, p.DarkMix))
 	th.Inverse = p.Ink
 	th.InverseText = p.Shell
@@ -58,6 +74,32 @@ func BuildUITheme(p Palette, dark bool, uiFont string) ui.Theme {
 	th.MenuHighlight = p.CardHover.Over(p.Shell)
 	th.MenuHighlightText = p.Ink
 	return th
+}
+
+func applyThemeDecorators(base *ui.Theme, decorate []func(*ui.Theme) *ui.Theme) *ui.Theme {
+	cur := base
+	for _, fn := range decorate {
+		if fn == nil {
+			continue
+		}
+		if next := fn(cur); next != nil {
+			cur = next
+		}
+	}
+	return cur
+}
+
+// bindNativeThemes 为不接入 Plume 色板的原生外观窗口一次性挂载 ThemeKey 扩展，
+// 直接基于 MyGo 原生浅/深主题副本构建并单次调用 c.SetThemes，保持 lt.Dark=false / dt.Dark=true 跟随系统外观。
+func bindNativeThemes(c *ui.Context, decorate []func(*ui.Theme) *ui.Theme) {
+	if c == nil {
+		return
+	}
+	lt := *nativeLightTheme
+	dt := *nativeDarkTheme
+	lt.Dark = false
+	dt.Dark = true
+	c.SetThemes(applyThemeDecorators(&lt, decorate), applyThemeDecorators(&dt, decorate))
 }
 
 type themeSyncKey struct {
@@ -102,6 +144,12 @@ func makeThemeSyncKey(p Palette, uiFont string) themeSyncKey {
 	}
 }
 
+func sameThemeColors(a, b themeSyncKey) bool {
+	a.uiFont = ""
+	b.uiFont = ""
+	return a == b
+}
+
 type contextThemeSyncer struct {
 	valid    bool
 	lastKey  themeSyncKey
@@ -110,72 +158,42 @@ type contextThemeSyncer struct {
 	darkBuf  [2]ui.Theme
 }
 
-func (cache *contextThemeSyncer) apply(c *ui.Context, p Palette, uiFont string) {
+func (cache *contextThemeSyncer) apply(c *ui.Context, p Palette, uiFont string, decorate []func(*ui.Theme) *ui.Theme) {
 	if c == nil {
 		return
 	}
 	key := makeThemeSyncKey(p, uiFont)
-	cur := ui.Untrack(c.Theme)
 	if cache.valid && key == cache.lastKey {
-		if cur == &cache.lightBuf[cache.slot] || cur == &cache.darkBuf[cache.slot] {
-			return
-		}
-		if p.Animating {
-			c.DisableAnimations()
-		}
-		c.SetThemes(&cache.lightBuf[cache.slot], &cache.darkBuf[cache.slot])
 		return
 	}
+	cur := ui.Untrack(c.Theme)
 	wasValid := cache.valid
+	colorsChanged := !wasValid || !sameThemeColors(cache.lastKey, key)
 	nextSlot := 1 - cache.slot
-	cache.lightBuf[nextSlot] = BuildUITheme(p, false, uiFont)
-	cache.darkBuf[nextSlot] = BuildUITheme(p, true, uiFont)
+	cache.lightBuf[nextSlot] = buildUIThemeFrom(cur, p, false, uiFont)
+	cache.darkBuf[nextSlot] = buildUIThemeFrom(cur, p, true, uiFont)
+	// 首帧或外部尚未附着 paletteKey 时一次性应用全部 ThemeKey 装饰器；
+	// 后续过渡帧已由 buildUIThemeFrom 继承 cur.extensions，避免重复拷贝 map。
+	if len(decorate) > 0 {
+		if _, hasPal := paletteKey.Lookup(cur); !wasValid || !hasPal {
+			if next := applyThemeDecorators(&cache.lightBuf[nextSlot], decorate); next != nil {
+				cache.lightBuf[nextSlot] = *next
+			}
+			if next := applyThemeDecorators(&cache.darkBuf[nextSlot], decorate); next != nil {
+				cache.darkBuf[nextSlot] = *next
+			}
+		}
+	}
 	cache.slot = nextSlot
 	cache.lastKey = key
 	cache.valid = true
-	// 任意已挂载后的主题色板变更帧（含过渡中帧、190ms 落定末帧与 ReduceMotion 瞬切帧）均抑制当帧
-	// 元素级 Colors 过渡，避免 HoverAttr/HoverWithAttr 恢复瞬间对背景色起 120–180ms 滞后拖尾。
-	if p.Animating || wasValid {
+	// 仅在实际发生色板变更的已挂载帧（含 190ms 渐变帧、落定末帧与瞬切帧）抑制元素级 Colors 过渡，
+	// 避免 HoverAttr/ThemedBox 触发 120–180ms 颜色滞后；纯字体切换（colorsChanged==false）严禁调用
+	// c.DisableAnimations()，防止窗口全局 e.instant 误杀并发无关动画。
+	if colorsChanged && (p.Animating || wasValid) {
 		c.DisableAnimations()
 	}
 	c.SetThemes(&cache.lightBuf[nextSlot], &cache.darkBuf[nextSlot])
 	c.SetTooltipStyle(tooltipCardStyle(p))
 	c.SetMenuPresentation(ui.PopoverMenus)
-}
-
-// windowSyncerFor 返回当前窗口上下文复用的双缓冲主题/字体同步器，并在作用域卸载时注销。
-func windowSyncerFor(c *ui.Context) *contextThemeSyncer {
-	if c == nil {
-		return nil
-	}
-	syncersMu.Lock()
-	syncer, ok := windowSyncers[c]
-	if !ok {
-		syncer = &contextThemeSyncer{}
-		windowSyncers[c] = syncer
-		syncersMu.Unlock()
-		ui.OnCleanup(func() {
-			syncersMu.Lock()
-			if windowSyncers[c] == syncer {
-				delete(windowSyncers, c)
-			}
-			syncersMu.Unlock()
-		})
-		return syncer
-	}
-	syncersMu.Unlock()
-	return syncer
-}
-
-// ApplyContext 在当前窗口同步原生 ui.Theme 语义色与滚动条宽度（不改动 UI 字体）。
-func ApplyContext(p Palette) {
-	ApplyContextWithFont(p, "")
-}
-
-// ApplyContextWithFont 在当前窗口复用窗口级双缓冲同步器，同步全局 UI 字体栈与自定义皮肤/基底色的原生控件色板。
-func ApplyContextWithFont(p Palette, uiFont string) {
-	c := safeCurrentContext()
-	if syncer := windowSyncerFor(c); syncer != nil {
-		syncer.apply(c, p, uiFont)
-	}
 }

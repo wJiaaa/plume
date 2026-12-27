@@ -12,7 +12,6 @@ import (
 	"plume/internal/app/chat/composer"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
@@ -102,9 +101,9 @@ func TestThinkingBlockTimerStartsDynamicallyWhenThinkingBegins(t *testing.T) {
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
 
-	// 挂载之后思考时间戳才落定并通知 DomainChat：计时器必须动态启动！
+	// 挂载之后思考时间戳才落定并通知会话消息信号：计时器必须动态启动！
 	msg.ThinkingStartedAt = mountNow
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	tt.Advance(2200 * time.Millisecond)
 	tt.Frame()
@@ -116,7 +115,7 @@ func TestThinkingBlockTimerStartsDynamicallyWhenThinkingBegins(t *testing.T) {
 	msg.Done = true
 	msg.ThinkingDurationMs = 3000
 	liveSig.Set(false)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	tt.Advance(1500 * time.Millisecond)
 	tt.Frame()
@@ -162,9 +161,9 @@ func setupDragSelectionScrollChatPane(t *testing.T, id string) (*pane.ChatPane, 
 		sv.Messages[1].Text
 
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "划选滚动测试", CWD: "/tmp/drag-select"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "划选滚动测试", CWD: "/tmp/drag-select"}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
@@ -181,7 +180,6 @@ func setupDragSelectionScrollChatPane(t *testing.T, id string) (*pane.ChatPane, 
 		c.Root().ObserveInput(func(ev ui.InputEvent) {
 			mainWin.ObserveRootInput(ev, c.Now())
 		})
-		theme.ApplyContextWithFont(p, "")
 		theme.Bind(ui.NewSignal(p))
 		BuildChatPaneFor(a, host, cp)
 	}, 900, 720)

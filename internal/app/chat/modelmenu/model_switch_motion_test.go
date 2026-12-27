@@ -47,14 +47,15 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 		CurrentID: "s-model-switch",
 		ModelIdx:  0,
 	}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.EnsurePanes()
 	a.Composer.Panes.Primary.SessionID = "s-model-switch"
 
 	tester := ui.NewTester(func() {
+		a.BindWindowMotion(ui.Current())
 		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 		p.Reduced = a.ReduceMotion()
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(24), s.Justify(s.End)).Children(func() {
 			// 模拟输入框卡片（含上方占位文字 + 模型触发器 + 右侧思考档位哨兵），验证宽度弹簧平滑推动与零重影接力翻落。
 			ui.Column().Key("mock-composer").Style(
@@ -68,7 +69,7 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 				})
 			})
 		})
-		BuildModelMenu(a, nil)
+		BuildModelMenuFor(a, nil, a.MainWindow(), a.ActivePaneScope())
 	}, 520, 340)
 
 	tester.Frame()
@@ -106,8 +107,8 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 		t.Fatalf("点击 qwen4 打开模型菜单失败：%v", err)
 	}
 	tester.Advance(240 * time.Millisecond)
-	if !ps.ModelMenu.Open || !tester.HasText("gpt-6-astra") {
-		t.Fatalf("模型菜单应打开并展示 gpt-6-astra，open=%v texts=%q", ps.ModelMenu.Open, tester.Texts())
+	if !ps.ModelMenu.IsOpen() || !tester.HasText("gpt-6-astra") {
+		t.Fatalf("模型菜单应打开并展示 gpt-6-astra，open=%v texts=%q", ps.ModelMenu.IsOpen(), tester.Texts())
 	}
 	saveModelSwitchPNG(t, "02_menu_open", tester)
 
@@ -120,7 +121,7 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 	}
 	tester.Frame()
 	saveModelSwitchPNG(t, "03_switch_0ms_exit_start", tester)
-	if ps.ModelMenu.Open {
+	if ps.ModelMenu.IsOpen() {
 		t.Fatal("选中模型后菜单应关闭")
 	}
 
@@ -154,7 +155,7 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 	}
 
 	// 3. 验证 ReduceMotion 下瞬时切换无等待（菜单亦 0 帧瞬消、占位区当帧即 100% 干净）。
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	if err := tester.Click("gpt-6-astra"); err != nil {
 		t.Fatalf("ReduceMotion 下打开菜单失败：%v", err)
 	}
@@ -195,19 +196,20 @@ func TestModelSwitchSessionChangeUpdatesInstantlyWithoutMotion(t *testing.T) {
 		CurrentID: "s-short",
 		ModelIdx:  0,
 	}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.EnsurePanes()
 	a.Composer.Panes.Primary.SessionID = "s-short"
 
 	tester := ui.NewTester(func() {
+		a.BindWindowMotion(ui.Current())
 		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 		p.Reduced = a.ReduceMotion()
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Align(s.Center), s.Gap(8)).Children(func() {
 			BuildModelTriggerFor(a, nil, false, a.Composer.Panes.Primary)
 			ui.Text("高").Style(s.FontSize(13), s.TextColor(p.InkMuted), s.SingleLine(true), s.NoShrink(true))
 		})
-		BuildModelMenu(a, nil)
+		BuildModelMenuFor(a, nil, a.MainWindow(), a.ActivePaneScope())
 	}, 480, 120)
 
 	tester.Frame()
@@ -219,8 +221,9 @@ func TestModelSwitchSessionChangeUpdatesInstantlyWithoutMotion(t *testing.T) {
 	}
 
 	// 1. 切换到使用不同模型的另一会话：当帧必须直接落到目标模型与目标宽度，不播放退旧翻落与宽度弹簧。
-	a.CurrentID = "s-long"
+	a.CommitActiveSession("s-long")
 	a.Composer.Panes.Primary.SessionID = "s-long"
+	a.SyncStageNav()
 	a.SyncSessionModelAndEffortOnSwitch()
 	tester.Frame()
 

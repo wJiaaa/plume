@@ -28,7 +28,7 @@ var allToneChoices = []prompt.Tone{
 }
 
 // BuildPage 渲染「设置 › 个性化」主内容区（模态弹窗由 BuildOverlays 挂载）。
-func BuildPage(m locales.Messages, st *State, host Host) {
+func BuildPage(st *State, host Host) {
 	if st == nil {
 		return
 	}
@@ -42,23 +42,21 @@ func BuildPage(m locales.Messages, st *State, host Host) {
 		table.PageHeader(table.PageHeaderSpec{
 			Key:      "pers-header",
 			Icon:     icons.Sparkles,
-			Title:    func() string { return m.SettingsNavPersonalization() },
-			Subtitle: func() string { return m.SettingsPersonalizationSubtitle() },
+			Title:    locales.SettingsNavPersonalization,
+			Subtitle: locales.SettingsPersonalizationSubtitle,
 		})
-		buildInstructionsSection(m, st, host)
-		buildPresetsSection(m, st, host)
-		buildToneSection(m, st, host)
+		buildInstructionsSection(st, host)
+		buildPresetsSection(st, host)
+		buildToneSection(st, host)
 	})
 }
 
-func buildInstructionsSection(m locales.Messages, st *State, host Host) {
+func buildInstructionsSection(st *State, host Host) {
 	c := ui.Current()
 	r := theme.Reader()
-	okColor := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })
-	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 
 	dirtyMemo := ui.NewMemo(func() bool {
-		return st.instDraftSig.Get() != st.instCommittedSig.Get()
+		return st.instDraftSig.Get() != host.readGlobalInstructions()
 	})
 	showSavedMemo := ui.NewMemo(func() bool {
 		return !dirtyMemo.Get() && st.instSavedSig.Get()
@@ -73,7 +71,7 @@ func buildInstructionsSection(m locales.Messages, st *State, host Host) {
 	})
 
 	ui.Column().Key("pers-inst-sec").Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
-		table.SectionHeader(func() string { return m.PersonalizationInstructionsTitle() }, func() {
+		table.SectionHeader(locales.PersonalizationInstructionsTitle, func() {
 			ui.DynamicOn(headerState.Get, func(hs headerBtnState) {
 				if hs.showSaved {
 					ui.Row().Key("pers-inst-saved").Style(
@@ -83,14 +81,14 @@ func buildInstructionsSection(m locales.Messages, st *State, host Host) {
 							return s.Of(s.Radius(cur.RBtn), s.Background(cur.Ok.Alpha(0.12)))
 						}),
 					).Children(func() {
-						ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(okColor))
-						ui.Text(m.CommonSaved()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(okColor))
+						ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Success))
+						ui.Text(locales.CommonSaved).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Success))
 					})
 					return
 				}
 				action.Button(action.ButtonSpec{
 					Key:      "pers-inst-save",
-					Label:    func() string { return m.CommonSave() },
+					Label:    locales.CommonSave,
 					Tone:     action.TonePrimary,
 					Size:     action.SizeMD,
 					Disabled: func() bool { return !hs.dirty },
@@ -107,7 +105,6 @@ func buildInstructionsSection(m locales.Messages, st *State, host Host) {
 							}
 						}
 						st.InstructionsSavedAt = c.Now()
-						st.instCommittedSig.Set(draft)
 						st.cancelSavedFeedback()
 						st.instSavedSig.Set(true)
 						st.cancelSavedTimer = c.After(savedFeedbackDuration, func() {
@@ -124,7 +121,7 @@ func buildInstructionsSection(m locales.Messages, st *State, host Host) {
 			BoxKey:      "pers-inst-box",
 			InputKey:    "pers-inst-input",
 			Value:       st.instDraftSig,
-			Placeholder: func() string { return m.PersonalizationSampleRules() },
+			Placeholder: locales.PersonalizationSampleRules,
 			MinLines:    6,
 			MaxLines:    14,
 			FontSize:    theme.FontControl,
@@ -148,18 +145,16 @@ func buildInstructionsSection(m locales.Messages, st *State, host Host) {
 		input.Style(s.MinHeight(140), s.MaxHeight(280), s.Font("monospace"))
 
 		ui.Show(hasErr, func() {
-			ui.Text(st.instErrSig).Style(s.FontSize(theme.FontCaption), s.TextColor(danger))
+			ui.Text(st.instErrSig).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Danger))
 		})
 	})
 }
 
-func buildToneSection(m locales.Messages, st *State, host Host) {
+func buildToneSection(st *State, host Host) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 	ui.Column().Key("pers-tone-sec").Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
-		table.SectionHeader(func() string { return m.PersonalizationToneSection() }, nil)
+		table.SectionHeader(locales.PersonalizationToneSection, nil)
 
 		ui.Row().Key("pers-tone-card").Style(
 			s.Width(s.Fill), s.Wrap(true), s.Padding(theme.Space12, theme.Space16),
@@ -167,33 +162,28 @@ func buildToneSection(m locales.Messages, st *State, host Host) {
 			table.SectionCardStyle(r),
 		).Children(func() {
 			ui.Column().Style(s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Gap(2)).Children(func() {
-				ui.Text(m.PersonalizationToneTitle()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-				ui.Text(m.PersonalizationToneDetail()).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted))
+				ui.Text(locales.PersonalizationToneTitle).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
+				ui.Text(locales.PersonalizationToneDetail).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
 			})
 			form.SelectMenu(form.SelectMenuSpec{
 				Select: form.SelectSpec{
 					Key:   "pers-tone-select",
-					Label: m.PersonalizationToneTitle(),
-					Value: func() string { return toneLabel(st.toneSig.Get(), m) },
+					Value: func() string { return toneLabel(host.readTone()) },
 					Width: 210,
 				},
 				Open:      st.toneMenuOpenSig,
 				MenuWidth: 220,
 				Align:     overlay.AlignEnd,
 				Options: func() []form.SelectOption {
-					cur := st.toneSig.Peek()
-					if cur == "" {
-						cur = prompt.ToneFriendly
-					}
+					cur := ui.Untrack(host.readTone)
 					opts := make([]form.SelectOption, 0, len(allToneChoices))
 					for _, tc := range allToneChoices {
 						tone := tc
 						opts = append(opts, form.SelectOption{
 							Key:      "pers-tone-opt-" + string(tone),
-							Title:    toneLabel(tone, m),
+							Title:    toneLabel(tone),
 							Selected: cur == tone,
 							OnClick: func() {
-								st.toneSig.Set(tone)
 								st.ToneMenuOpen = false
 								if host.SelectTone != nil {
 									host.SelectTone(tone)
@@ -203,7 +193,7 @@ func buildToneSection(m locales.Messages, st *State, host Host) {
 					}
 					return opts
 				},
-			})
+			}).Label(locales.PersonalizationToneTitle)
 		})
 	})
 }

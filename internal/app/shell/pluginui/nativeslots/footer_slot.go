@@ -23,9 +23,6 @@ func (c *Controller) BuildFooterButtons(keyPrefix string) {
 		if c.host.CatalogVersion != nil {
 			_ = c.host.CatalogVersion()
 		}
-		if c.host.WatchOverlayVersion != nil {
-			_ = c.host.WatchOverlayVersion()
-		}
 		_ = c.rev.Get()
 		raw := c.host.FooterSlots()
 		if len(raw) > MaxFooterItems {
@@ -307,7 +304,8 @@ func (c *Controller) onFooterButtonClick(item FooterSlotItem, surfID string) {
 }
 
 func (c *Controller) tryOpenPopoverAfterDelay(item FooterSlotItem, surfID string) {
-	if c.hoveredKey != surfID || c.popoverSuppressedKey == surfID || c.isPopoverBlocked() || !c.hasValidAnchor(surfID) {
+	winInactive := c.popoverCtx != nil && !ui.Untrack(c.popoverCtx.WindowActive().Get)
+	if c.hoveredKey != surfID || c.popoverSuppressedKey == surfID || winInactive || c.isPopoverBlocked() || !c.hasValidAnchor(surfID) {
 		return
 	}
 	if !c.isGenerationAlive(item.PluginID, item.Generation) {
@@ -374,6 +372,25 @@ func (c *Controller) closePopoverNow(suppressIfHovered bool) {
 	}
 }
 
+func (c *Controller) handleFooterPopoverWatch(blocked bool) {
+	if c.popoverOpenKey != "" && (blocked || !c.hasValidAnchor(c.popoverOpenKey)) {
+		c.closePopoverNow(false)
+		c.bump()
+		return
+	}
+	wk := c.waitingDocKey
+	if wk == "" {
+		return
+	}
+	if c.hoveredKey != wk || blocked || !c.hasValidAnchor(wk) || !c.isGenerationAlive(c.waitingDocItem.PluginID, c.waitingDocItem.Generation) {
+		c.waitingDocKey = ""
+		return
+	}
+	if _, ok := c.host.Surfaces.FooterSurface(c.waitingDocItem.PluginID, c.waitingDocItem.SlotID); ok {
+		c.openPopoverImmediate(c.waitingDocItem, wk)
+	}
+}
+
 // BuildFooterPopover 在顶层浮层宿主挂载侧栏底槽的 120ms 悬停快捷浮层，支持 200ms 跨隙保活与零重建皮肤切换。
 func (c *Controller) BuildFooterPopover() {
 	if c == nil || c.host.Surfaces == nil {
@@ -383,44 +400,40 @@ func (c *Controller) BuildFooterPopover() {
 	c.popoverCtx = ctx
 	pal := theme.Reader()
 	winSize := ctx.Size()
+	winActive := ctx.WindowActive()
 	ui.OnCleanup(func() {
 		c.stopOpenTimer()
 		c.stopCloseTimer()
 	})
 
-	// 监听表面快照与遮挡状态变化：满足等待首帧条件时自动弹出，出现遮挡或失焦时立刻关闭。
+	// 因为宿主 IsWindowFocused 是无信号原子读，所以合并订阅 WindowActive() 保证切窗失焦立即唤醒关闭。
+	watchBlocked := func() bool {
+		return !winActive.Get() || c.watchPopoverBlocked()
+	}
+
+	// 监听表面快照、窗口激活态与遮挡状态变化：满足等待首帧条件时自动弹出，出现遮挡或失焦时立刻关闭。
 	firstSurfWatch := true
-	ui.Watch(func() [2]uint64 {
-		ov := uint64(0)
-		if c.host.WatchOverlayVersion != nil {
-			ov = c.host.WatchOverlayVersion()
+	type surfWatchKey struct {
+		surfRev uint64
+		blocked bool
+	}
+	ui.Watch(func() surfWatchKey {
+		return surfWatchKey{
+			surfRev: c.host.Surfaces.Rev(),
+			blocked: watchBlocked(),
 		}
-		return [2]uint64{c.host.Surfaces.Rev(), ov}
-	}, func(_, _ [2]uint64) {
+	}, func(cur, _ surfWatchKey) {
 		if firstSurfWatch {
 			firstSurfWatch = false
 			return
 		}
-		if c.popoverOpenKey != "" && (c.isPopoverBlocked() || !c.hasValidAnchor(c.popoverOpenKey)) {
-			c.closePopoverNow(false)
-			c.bump()
-			return
-		}
-		if wk := c.waitingDocKey; wk != "" {
-			if c.hoveredKey != wk || c.isPopoverBlocked() || !c.hasValidAnchor(wk) || !c.isGenerationAlive(c.waitingDocItem.PluginID, c.waitingDocItem.Generation) {
-				c.waitingDocKey = ""
-				return
-			}
-			if _, ok := c.host.Surfaces.FooterSurface(c.waitingDocItem.PluginID, c.waitingDocItem.SlotID); ok {
-				c.openPopoverImmediate(c.waitingDocItem, wk)
-			}
-		}
+		c.handleFooterPopoverWatch(cur.blocked)
 	})
 
 	openFn := func() bool {
 		_ = c.rev.Get()
 		_ = c.host.Surfaces.Rev()
-		if c.popoverOpenKey == "" || c.isPopoverBlocked() {
+		if c.popoverOpenKey == "" || watchBlocked() {
 			return false
 		}
 		_, ok := c.host.Surfaces.FooterSurface(c.popoverOpenItem.PluginID, c.popoverOpenItem.SlotID)
@@ -441,7 +454,7 @@ func (c *Controller) BuildFooterPopover() {
 		return c.lastAnchorRect[k]
 	}
 
-	overlay.PopoverHost(openFn, overlay.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(openFn, func() {
 		item := c.popoverOpenItem
 		surf, ok := c.host.Surfaces.FooterSurface(item.PluginID, item.SlotID)
 		if !ok {

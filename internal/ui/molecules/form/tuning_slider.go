@@ -51,7 +51,7 @@ type TuningSliderSpec struct {
 // TuningSegmentItem 描述调参面板内分段切换器的单个选项。
 type TuningSegmentItem struct {
 	Key   string
-	Label string
+	Label func() string
 }
 
 // TuningSegmentSpec 描述调参面板内左标签 + 右胶囊分段选择器的整行配置。
@@ -59,7 +59,7 @@ type TuningSegmentSpec struct {
 	Key        string
 	RowKey     string
 	ItemPrefix string
-	Label      string
+	Label      func() string
 	LabelWidth float32
 	Items      []TuningSegmentItem
 	ReadIndex  func() int
@@ -119,7 +119,7 @@ func TuningSliderRow(spec TuningSliderSpec) *SliderInteraction {
 		ui.Text(spec.Label).Style(
 			s.Width(labelW), s.NoShrink(true), s.SingleLine(true), s.Ellipsis("…"),
 			s.FontSize(12), s.FontWeight(theme.WeightRegular),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.TextColor(s.Palette.TextMuted),
 		)
 
 		var opts []ui.SliderOptions
@@ -243,7 +243,7 @@ func TuningSliderRow(spec TuningSliderSpec) *SliderInteraction {
 		ui.Text(valText).Style(
 			s.Width(valueW), s.NoShrink(true), s.SingleLine(true), s.TextAlign(s.End),
 			s.FontSize(12), s.FontWeight(theme.WeightMedium), s.FontFeatures("tnum"),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+			s.TextColor(s.Palette.Text),
 		)
 	})
 
@@ -252,7 +252,6 @@ func TuningSliderRow(spec TuningSliderSpec) *SliderInteraction {
 
 // TuningSegmentRow 渲染调参面板内左标签 + 右统一液态滑块分段选择器的交互行。
 func TuningSegmentRow(spec TuningSegmentSpec) {
-	r := theme.Reader()
 	labelW := spec.LabelWidth
 	if labelW <= 0 {
 		labelW = tuningDefaultLabelW
@@ -267,13 +266,15 @@ func TuningSegmentRow(spec TuningSegmentSpec) {
 	}
 	opts := make([]SegmentedOption, len(spec.Items))
 	for i, item := range spec.Items {
-		lbl := item.Label
 		opts[i] = SegmentedOption{
 			Key:   item.Key,
-			Label: func() string { return lbl },
+			Label: item.Label,
 		}
 	}
 	rowLabel := spec.Label
+	if rowLabel == nil {
+		rowLabel = func() string { return "" }
+	}
 
 	ui.Row().Key(rowKey).Style(
 		s.Width(s.Fill), s.Height(28), s.Align(s.Center), s.Gap(10),
@@ -281,11 +282,11 @@ func TuningSegmentRow(spec TuningSegmentSpec) {
 		ui.Text(rowLabel).Style(
 			s.Width(labelW), s.NoShrink(true), s.SingleLine(true), s.Ellipsis("…"),
 			s.FontSize(12), s.FontWeight(theme.WeightRegular),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.TextColor(s.Palette.TextMuted),
 		)
 		SegmentedWithSpec(SegmentedSpec{
 			Key:           rowKey + "-seg",
-			Label:         func() string { return rowLabel },
+			Label:         rowLabel,
 			ItemKeyPrefix: itemPrefix,
 			ReadIndex:     spec.ReadIndex,
 			Options:       opts,

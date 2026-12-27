@@ -9,15 +9,11 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/richinput"
-	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
 // BuiltinCommandEntries 返回应用内置的斜杠命令条目清单（唯一事实源）。
@@ -174,15 +170,6 @@ func ResolveCommandArgHint(m locales.Messages, raw string, cmds []commands.DiskC
 	return inv.Name, entry.Name, entry.ArgumentHint, entry.ArgumentHint != ""
 }
 
-// BuildCommandArgHintRow 渲染输入框上方轻提示行（/命令 + argument-hint）。
-func BuildCommandArgHintRow(key string, padX float32, name, hint string) {
-	inkFaint := theme.Color(func(cur theme.Palette) s.Color { return cur.InkFaint })
-	ui.Row().Key(key).Style(s.Width(s.Fill), s.Padding(0, padX, 6, padX), s.Gap(6), s.Align(s.Center)).Children(func() {
-		ui.Icon(icons.SquareTerminal).Style(s.Width(12), s.Height(12), s.TextColor(inkFaint), s.NoShrink(true))
-		ui.Text("/"+name+" "+hint).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(inkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-	})
-}
-
 func isComposerTokenNameByte(b byte) bool {
 	return (b >= 'a' && b <= 'z') ||
 		(b >= 'A' && b <= 'Z') ||
@@ -333,11 +320,6 @@ func hasSlashCommandName(names []string, query string) bool {
 		}
 	}
 	return suffixHits == 1
-}
-
-// ContextSegmentColor 返回上下文用量多色分段条、图例与缓存复用条共享的主题语义色（委托给 theme 唯一事实源）。
-func ContextSegmentColor(key string, p theme.Palette) s.Color {
-	return theme.ContextSegmentColor(key, p)
 }
 
 // ExtractStreamedJSONString 在不完整流式 JSON 中轻量提取指定 key 的已闭合字符串值，正确解码 \uXXXX（含代理对）并安全裁掉尾部残缺转义。

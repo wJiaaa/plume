@@ -1,4 +1,4 @@
-// scroll.go 提供全站统一滚动条样式、兼容委托竖向滑块入口以及滚动区上下/横向边缘渐隐原语。
+// scroll.go 提供全站统一滚动条样式、滚动区上下边缘渐隐原语与 Overlay 滚动条几何计算。
 package layout
 
 import (
@@ -24,33 +24,6 @@ func ScrollbarStyle(p theme.Palette) ui.ScrollbarStyle {
 		Hover:      p.InkFaint.Alpha(0.85),
 		Active:     p.InkFaint.Alpha(0.85),
 	}
-}
-
-// SubtleScrollbarStyle 返回更克制的细滚动条样式，供浮层列表、侧栏与横向滚动区域复用。
-func SubtleScrollbarStyle(p theme.Palette, trackWidth float32) ui.ScrollbarStyle {
-	if trackWidth <= 0 {
-		trackWidth = 8
-	}
-	return ui.ScrollbarStyle{
-		TrackWidth: trackWidth,
-		ThumbWidth: 4,
-		MinLength:  24,
-		Thumb:      p.Ink.Alpha(0.18),
-		Hover:      p.Ink.Alpha(0.36),
-		Active:     p.Ink.Alpha(0.50),
-	}
-}
-
-// VerticalScrollThumb 委托独立 OverlayScrollbar 组件绘制 4px→6px 悬停加宽、滚时淡入淡出的统一竖向滑块。
-func VerticalScrollThumb[V motion.Float32Value, H ui.BoolValue](key string, st *ui.ScrollState, viewH V, hostHovered H) {
-	readVH, _, _ := motion.Float32ValueReader(viewH)
-	readHov, _, _ := motion.BoolValueReader(hostHovered)
-	OverlayScrollbar(OverlayScrollbarSpec{
-		Key:         key,
-		State:       st,
-		ViewHeight:  readVH,
-		HostHovered: readHov,
-	})
 }
 
 // EdgeFadeGradient 返回 8 段 ease-out 边缘渐隐梯度（angle=180 顶缘向下、0 底缘向上、90 左缘向右、270 右缘向左）。
@@ -126,15 +99,6 @@ func renderEdgeFadeStrip[V ui.BoolValue, H motion.Float32Value](key string, bgFn
 		).IgnoreInput(true)
 		paintFade(el)
 	})
-}
-
-// VerticalEdgeFade 在滚动容器上下边界绘制纯 GPU 8 段 ease-out 虚化渐隐遮罩，
-// 通过 140ms 平滑淡入淡出避免刚滚动 1px 时突兀闪现，全程 IgnoreInput(true) 零输入拦截。
-func VerticalEdgeFade[T, B ui.BoolValue](key string, bg s.Color, fadeH float32, showTop T, showBottom B) {
-	if !bg.IsSet() || bg.A == 0 {
-		return
-	}
-	VerticalEdgeFadeDynamic(key, func() s.Color { return bg }, fadeH, showTop, showBottom)
 }
 
 // VerticalEdgeFadeDynamic 支持响应式渐隐底色、动态高度与动态减弱动效判定，避免首帧高度或主题色冻结。
@@ -286,44 +250,6 @@ func BuildScrollEdgeFades(spec ScrollEdgeFadeSpec) {
 		ui.Watch(bottom.Get, func(_, _ ScrollEdgeFadeMetrics) { bottomBox.Repaint() })
 		theme.RepaintOn(bottomBox, pal)
 	})
-}
-
-// HorizontalEdgeFade 在不透明背景横向滚动容器左右边界绘制纯 GPU 8 段 ease-out 渐隐条，
-// 零 Element.Mask（杜绝 CPU ClipMask 与 Metal waitLast() 停顿），全程 IgnoreInput(true)。
-func HorizontalEdgeFade[L, R motion.Float32Value](key string, bg s.Color, leftW L, rightW R) {
-	if !bg.IsSet() || bg.A == 0 {
-		return
-	}
-	readL, staticL, lStatic := motion.Float32ValueReader(leftW)
-	readR, staticR, rStatic := motion.Float32ValueReader(rightW)
-	paintSide := func(sideKey string, angle float32, atLeft bool, read func() float32, staticV float32, isStatic bool) {
-		grad := EdgeFadeGradient(bg, angle)
-		posAttr := s.Right(0)
-		if atLeft {
-			posAttr = s.Left(0)
-		}
-		if isStatic {
-			if staticV <= 0.5 {
-				return
-			}
-			ui.Box().Key(sideKey).Style(
-				s.Position(s.Absolute), posAttr, s.Top(0), s.Bottom(0), s.Width(staticV), s.ZIndex(10),
-			).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
-				painter.FillGradient(r, grad, 0)
-			})
-			return
-		}
-		ui.Show(func() bool { return read() > 0.5 }, func() {
-			ui.Box().Key(sideKey).Style(
-				s.Position(s.Absolute), posAttr, s.Top(0), s.Bottom(0),
-				s.Width(func() s.Length { return s.Px(max(float32(0), read())) }), s.ZIndex(10),
-			).IgnoreInput(true).Draw(func(painter *ui.Painter, r ui.Rect) {
-				painter.FillGradient(r, grad, 0)
-			})
-		})
-	}
-	paintSide(key+"-fade-left", 90, true, readL, staticL, lStatic)
-	paintSide(key+"-fade-right", 270, false, readR, staticR, rStatic)
 }
 
 type overlayBarMetrics struct {

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
@@ -43,13 +42,28 @@ func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Sto
 	}
 
 	parentQ := h.NewParentQueueOps(store, nil)
-	runCascade := func(op, sid string, fn func(context.Context) error, domains ...kit.UIDomain) {
+	runCascade := func(op, sid string, isDelete bool, fn func(context.Context) error) {
 		// 因为 store 回调可能在主线程或后台触发，所以将含 CallUI 的级联停跑与清队交由受管后台任务执行，避免主线程自锁。
 		h.spawnOp(10*time.Second, func(ctx context.Context, r *state.Runtime) {
 			logCollabErr(op, sid, fn(ctx))
 			r.Dispatch(func() {
 				if h.app != nil {
-					h.app.Signals.Notify(domains...)
+					h.app.PanelSignals().BumpFrame()
+					if isDelete {
+						h.app.SidebarSignals().BumpSessions()
+						h.app.ForgetSessionSignal(sid)
+						h.app.BumpViewsRev()
+					} else if sig := h.app.SessionSignal(sid); sig != nil {
+						sig.BumpMessages()
+						sig.BumpRunning()
+						sig.BumpQueue()
+					}
+					h.app.SyncAnyRunning()
+					for _, cp := range h.app.DraftPanes() {
+						if cp != nil {
+							cp.EnsureComposer().ComposerSignals().BumpDraft()
+						}
+					}
 				}
 			})
 		})
@@ -63,7 +77,7 @@ func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Sto
 				return
 			}
 			copiedIDs := slices.Clone(removedToolCallIDs)
-			runCascade("collab truncate cascade", sid, func(ctx context.Context) error {
+			runCascade("collab truncate cascade", sid, false, func(ctx context.Context) error {
 				sum, sErr := store.Get(ctx, sid)
 				isSide := sErr == nil && sum.IsChild() && strings.EqualFold(strings.TrimSpace(sum.Owner), collabsidechat.PluginID)
 				var err error
@@ -84,7 +98,7 @@ func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Sto
 					"removedToolCallIds": copiedIDs,
 				})
 				return err
-			}, kit.DomainChat, kit.DomainComposer, kit.DomainPanel)
+			})
 		})
 		unsubDel = store.OnDeleted(func(sessionID string) {
 			sid := strings.TrimSpace(sessionID)
@@ -95,10 +109,10 @@ func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Sto
 			if rt.Collab != nil && rt.Collab.SpawnedReports() != nil {
 				rt.Collab.SpawnedReports().ForgetSession(sid)
 			}
-			runCascade("collab delete cascade", sid, func(ctx context.Context) error {
+			runCascade("collab delete cascade", sid, true, func(ctx context.Context) error {
 				_, err := parentQ.CascadeParentDeleted(ctx, sid)
 				return err
-			}, kit.DomainChat, kit.DomainComposer, kit.DomainPanel, kit.DomainSidebar)
+			})
 		})
 	}
 

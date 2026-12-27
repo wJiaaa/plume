@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	uimd "plume/internal/ui/engines/markdown"
@@ -89,18 +88,17 @@ func TestMarkdownTableHorizontalScrollThumbWrapModeAndDrag(t *testing.T) {
 	}
 	cp := app.EnsurePanes().Primary
 	cp.SessionID = "sess-tbl-thumb"
-	pal := kit.PlumePalette(true, s.RGB(51, 156, 255), 0.5)
+	pal := theme.Compute(true, s.RGB(51, 156, 255), 0.5)
 
 	var opts *uimd.Options
 	var hostEl ui.Element
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Current().Root().Style(s.Background(pal.Shell))
-			opts = OptionsForPane(app, nil, cp, pal, "/tmp/proj", 101, KindReply)
-			hostEl = ui.Column().Style(s.Width(520), s.Padding(16)).Selectable()
-			hostEl.Children(func() {
-				uimd.View(tblMD, opts).Key("tbl-thumb-md")
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Current().Root().Style(s.Background(pal.Shell))
+		opts = OptionsForPane(app, nil, cp, pal, "/tmp/proj", 101, KindReply)
+		hostEl = ui.Column().Style(s.Width(520), s.Padding(16)).Selectable()
+		hostEl.Children(func() {
+			uimd.View(tblMD, opts).Key("tbl-thumb-md")
 		})
 	}, 600, 420)
 	tt.Frame()
@@ -243,18 +241,17 @@ func TestMarkdownTableInitialWrapModeHasNoPhantomScrollbar(t *testing.T) {
 			cp.SessionID = sessionID
 			tableKey := formatTableKey(cp.ID, sessionID, tc.msgID, 0)
 			app.Composer.MdTableWrap = map[string]bool{tableKey: true}
-			pal := kit.PlumePalette(true, s.RGB(51, 156, 255), 0.5)
+			pal := theme.Compute(true, s.RGB(51, 156, 255), 0.5)
 
 			var opts *uimd.Options
 			var hostEl ui.Element
 			tt := ui.NewTester(func() {
-				theme.With(pal, func() {
-					ui.Current().Root().Style(s.Background(pal.Shell))
-					opts = OptionsForPane(app, nil, cp, pal, "/tmp/proj", tc.msgID, KindReply)
-					hostEl = ui.Column().Style(s.Width(tc.width), s.Padding(16)).Selectable()
-					hostEl.Children(func() {
-						uimd.View(tblMD, opts).Key("tbl-init-wrap-" + tc.name)
-					})
+				theme.Bind(theme.StaticReader(pal))
+				ui.Current().Root().Style(s.Background(pal.Shell))
+				opts = OptionsForPane(app, nil, cp, pal, "/tmp/proj", tc.msgID, KindReply)
+				hostEl = ui.Column().Style(s.Width(tc.width), s.Padding(16)).Selectable()
+				hostEl.Children(func() {
+					uimd.View(tblMD, opts).Key("tbl-init-wrap-" + tc.name)
 				})
 			}, tc.width+80, 360)
 			tt.Frame()

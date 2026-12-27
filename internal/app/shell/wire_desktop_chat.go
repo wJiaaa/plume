@@ -4,8 +4,6 @@ package shell
 import (
 	"cmp"
 	"context"
-	"errors"
-	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/transfer"
@@ -34,10 +32,8 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
-	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/approval"
 	"plume/internal/core/workspace/filechanges"
@@ -84,6 +80,8 @@ func (a *app) wireChatHosts() {
 		OpenDocumentMarkdownImageLightbox: bind4(s, deskoverlays.OpenDocumentMarkdownImageLightbox),
 		OpenSingleMarkdownImageLightbox:   bind3(s, deskoverlays.OpenSingleMarkdownImageLightbox),
 		OpenMediaRef:                      a.actions.OpenAuthorizedMediaLightbox,
+		OpenSession:                       a.sessions.OpenSession,
+		OpenSplitSession:                  func(sid string) bool { return a.stage != nil && a.stage.OpenSplit(sid) },
 		OpenURL:                           a.actions.OpenURL, RecordNativeUIDiagnostic: s.RecordNativeUIDiagnostic,
 		RunCommandInTerminal: bind1H(s, &a.panels.terminal, panelterminal.RunCommandInTerminal),
 		SaveNativeUIState:    bind3(s, turnhost.SaveNativeUIState),
@@ -130,8 +128,8 @@ func (a *app) wireChatHosts() {
 	}
 	a.chat.tools = chattools.Host{
 		Markdown: &a.chat.markdown, BuildThinkingBlock: bind3H(s, &a.chat.transcript, chattranscript.BuildThinkingBlock),
-		EffectivePermission: a.turns.EffectivePermissionForSession, HasAnyOverlayOpen: a.hasAnyOverlayOpen,
-		HasModalBackdropOpen: a.hasModalBackdropOpen, OpenBrowserPanel: a.web.OpenBrowserPanel,
+		EffectivePermission: a.turns.EffectivePermissionForSession, HasAnyOverlayOpen: a.watchAnyOverlayOpen,
+		HasModalBackdropOpen: a.watchModalBackdropOpen, OpenBrowserPanel: a.web.OpenBrowserPanel,
 		OpenFilePreview: a.openFilePreview, OpenPlanPanel: a.openPlanPanel,
 		OpenTasksPanel:          func(id string) { panelframe.OpenTasksPanel(&a.panels.frame, id) },
 		OpenURL:                 a.actions.OpenURL,
@@ -164,7 +162,6 @@ func (a *app) wireChatHosts() {
 		CleanupRequestCard: func(id string) { a.extUI.CleanupRequestCard(id) },
 	}
 	a.chat.running = chatrun.Host{
-		BuildComposer:      bind1H(s, &a.chat.composer, chatcomposer.BuildComposer),
 		HasWelcomeLine:     func() bool { return a.extUI.HasWelcomeLine() },
 		CurrentWelcomeLine: func(locale string) (string, bool) { return a.extUI.CurrentWelcomeLine(locale) },
 		RefreshWelcomeLine: func(ctx context.Context, locale string) { a.extUI.RefreshWelcomeLine(ctx, locale) },
@@ -177,7 +174,7 @@ func (a *app) wireChatHosts() {
 		ExportSessionDiagnostic: a.sessions.ExportSessionDiagnostic,
 		BuildBackdropLayer:      bind1H(s, &a.appearanceHost, appearancehost.BuildBackdropLayer),
 		SyncSessionWindowDraft:  bind1(s, deskwin.SyncSessionWindowDraftByID),
-		HasModalBackdropOpen:    a.hasModalBackdropOpen, HasAnyOverlayOpen: a.hasAnyOverlayOpen,
+		HasModalBackdropOpen:    a.hasModalBackdropOpen, HasAnyOverlayOpen: a.watchAnyOverlayOpen,
 		AttachFilePaths:      a.sessions.AttachFilePathsFor,
 		BuildEnvironmentCard: bind2H(s, &a.desktop.overlays, deskoverlays.BuildEnvironmentCard),
 		OpenSession:          a.sessions.OpenSession, ContinueSession: a.turns.ContinueSession, ContinueCurrent: a.turns.ContinueCurrent,
@@ -194,48 +191,10 @@ func (a *app) wireChatHosts() {
 		},
 		OpenMemoryPreview:     bind2(s, turnhost.OpenMemoryFilePreview),
 		MediaThumbBitmapState: mediaThumb,
-		SubmitInlineEdit: func(cp *state.ChatPane, msg *state.ChatMessage) {
-			sid := paneSID(cp)
-			if msg == nil {
-				return
-			}
-			rawEdited := strings.TrimSpace(msg.InlineEditDraft)
-			dispatchSubmit := func(expanded string) {
-				msg.InlineEditDraft = expanded
-				if rawEdited != "" && strings.Contains(rawEdited, "@session:") {
-					a.turns.GrantPeerSessionsFromRaw(sid, rawEdited)
-				}
-				sessionops.SubmitInlineEditFor(s, sid, msg, func(app *state.App, targetSID string, m *state.ChatMessage, edited string, fb sessionops.TruncateAndRunFn) {
-					turnhost.RequestEditResendWithFilesFor(app, &a.turnHost, targetSID, m, edited, fb)
-				}, a.turns.TruncateAndRunTurn)
-			}
-			if rawEdited == "" {
-				dispatchSubmit("")
-				return
-			}
-			// 提交前退出原地编辑态，避免异步读取磁盘技能或引用会话期间重复触发提交。
-			msg.InlineEditing = false
-			msg.InlineEditDraft = ""
-			s.Signals.Notify(kit.DomainChat)
-			syncText, _, syncErr, async := chatcomposer.ExpandComposerForSessionAsync(s, sid, rawEdited, func(text string, _ commands.Delivery, errMsg string) {
-				if errMsg != "" {
-					s.PushToast(ui.Toast{Title: errMsg, Type: "error"})
-					return
-				}
-				dispatchSubmit(text)
-			})
-			if async {
-				return
-			}
-			if syncErr != "" {
-				s.PushToast(ui.Toast{Title: syncErr, Type: "error"})
-				return
-			}
-			dispatchSubmit(syncText)
-		},
-		CancelInlineEdit:   sessionops.CancelInlineEdit,
-		StopSessionSteward: bind1H(s, &a.sidebar.sessions, sidebarsess.StopSessionSteward),
-		StopSteward:        a.steward.Stop,
+		SubmitInlineEdit:      a.turns.SubmitInlineEdit,
+		CancelInlineEdit:      sessionops.CancelInlineEdit,
+		StopSessionSteward:    bind1H(s, &a.sidebar.sessions, sidebarsess.StopSessionSteward),
+		StopSteward:           a.steward.Stop,
 		SyncVisiblePluginCards: func(paneID, sessionID string, visible chattranscript.VisiblePluginCards) {
 			a.actions.SyncVisiblePluginCards(paneID, sessionID, actions.VisibleCards{
 				CallIDs:             visible.CallIDs,
@@ -273,25 +232,12 @@ func (a *app) buildComposerHost(
 			RemoveQuote:              a.sessions.RemoveQuote, MediaThumbBitmapState: mediaThumb,
 			OpenFilePreview: a.openFilePreview,
 			CopyImageToClipboard: func(relPath string) error {
-				c := currentUIContext()
-				if c == nil {
-					return errors.New("clipboard unavailable")
-				}
-				return deskmedia.CopyMediaImageToClipboard(s, c.Clipboard(), relPath)
+				return deskmedia.CopyMediaImageToClipboard(s, ui.Current().Clipboard(), relPath)
 			},
 			BuildMessageClipboardData: func(spoken string, images []llm.Content, fileRefs []llm.FileAttachment, rawText string, msgs locales.Messages) (transfer.Data, bool) {
 				return deskmedia.BuildMessageClipboardData(s, spoken, images, fileRefs, rawText, msgs)
 			},
-			CurrentScopeRoots: func() []string {
-				scope := sidebarproj.CurrentScope(s)
-				roots := make([]string, 0, 1+len(scope.ExtraRoots))
-				for _, p := range append([]string{scope.CWD}, scope.ExtraRoots...) {
-					if p != "" && !slices.Contains(roots, p) {
-						roots = append(roots, p)
-					}
-				}
-				return roots
-			},
+			CurrentScopeRoots:   bind0R(s, sidebarproj.CurrentScopeRoots),
 			EngineSlashCommands: a.actions.Commands().EngineSlashCommands,
 		},
 		SessionSyncHost: chatcomposer.SessionSyncHost{
@@ -336,15 +282,14 @@ func (a *app) isProtectedPendingRequest(requestID string) bool {
 func (a *app) setDefaultPermission(mode agent.PermissionMode) {
 	s := &a.App
 	norm := approval.NormalizeMode(mode)
-	s.Prefs.PermissionMode = string(norm)
+	s.Prefs.SetPermissionMode(string(norm))
 	s.SavePreferences()
 	if cwd := s.CurrentSessionCWD(); cwd != "" {
 		sidebarproj.RefreshProjectConfigFor(s, &a.sidebar.projects, cwd)
 	}
 	a.turns.ApplyDefaultPermissionChange()
 	a.collab.RejudgeAllAwaitingOnUI()
-	s.SyncSettingsSignals()
-	s.Signals.Notify(kit.DomainSettings, kit.DomainOverlays, kit.DomainComposer)
+	s.Workspace.BumpWorkspace()
 }
 
 func (a *app) onActiveSessionChanged(sessionID string) {
@@ -354,13 +299,4 @@ func (a *app) onActiveSessionChanged(sessionID string) {
 	if a.pluginUIMgr != nil {
 		a.pluginUIMgr.NotifySessionChanged(sessionID)
 	}
-}
-
-func currentUIContext() (c *ui.Context) {
-	defer func() {
-		if recover() != nil {
-			c = nil
-		}
-	}()
-	return ui.Current()
 }

@@ -1,4 +1,4 @@
-// prompt.go 构建 InterceptModelContext v2.13 命名空间贡献补丁：静态 ORIGIN 与零动态运行态、缓存安全的 ROSTER。
+// prompt.go 构建 InterceptModelContext v2.13 命名空间贡献补丁：静态 COLLAB、静态 ORIGIN 与零动态运行态、缓存安全的 ROSTER。
 package sessions
 
 import (
@@ -8,6 +8,13 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
+
+const collabGuidanceText = `## Session collaboration
+You can inspect and coordinate with visible top-level peer sessions in the same project or Git repository:
+- Before messaging a peer session, use ` + "`list_sessions`" + ` (if you do not yet have the exact session ID) and ` + "`read_session`" + ` to inspect its latest context and avoid redundant or conflicting instructions.
+- Send concise, self-contained instructions with ` + "`send_message`" + `.
+- Whenever you refer to a peer session in a user-facing reply, format it as ` + "`[Session Title](session://<session-id>)`" + ` using the exact title and session ID so the user can jump directly to it.
+- If ` + "`send_message`" + ` returns ` + "`awaiting`" + ` (held for approval) or ` + "`refused`" + `, state that clearly in your reply alongside the ` + "`[Session Title](session://<session-id>)`" + ` link so the user can inspect or act on it.`
 
 func clipContributionUTF8(s string, maxBytes int) string {
 	trimmed := strings.TrimSpace(s)
@@ -19,6 +26,19 @@ func clipContributionUTF8(s string, maxBytes int) string {
 		cut--
 	}
 	return strings.TrimSpace(trimmed[:cut])
+}
+
+// BuildCollabContribution 为具备跨会话协作资格的顶层会话构造纯静态 COLLAB 指引贡献。
+// 全文不含任何会话名册、实时状态或时间戳，确保不同回合间字节级恒定、不破坏大模型 KV Prompt Cache。
+func BuildCollabContribution(self pluginapi.PeerSelfContext) (pluginapi.ContextContribution, bool) {
+	if strings.TrimSpace(self.SessionID) == "" {
+		return pluginapi.ContextContribution{}, false
+	}
+	return pluginapi.ContextContribution{
+		Key:      CollabSectionID,
+		Lifetime: pluginapi.ContextLifetimeEpoch,
+		Text:     clipContributionUTF8(collabGuidanceText, pluginapi.MaxContextContributionBytes),
+	}, true
 }
 
 // BuildOriginContribution 为存在可见来源会话的顶层派生会话构造静态 ORIGIN 贡献（先读后问与 reportBack 收尾答复指引）。
@@ -105,6 +125,11 @@ func BuildRosterContribution(self pluginapi.PeerSelfContext, peers []pluginapi.P
 func buildModelContextPatch(resp pluginapi.PeerListResponse, own []pluginapi.ContextSectionView) (pluginapi.ModelContextPatch, bool) {
 	var upsert []pluginapi.ContextContribution
 	var remove []string
+	if sec, ok := BuildCollabContribution(resp.Self); ok {
+		upsert = append(upsert, sec)
+	} else {
+		remove = append(remove, CollabSectionID)
+	}
 	if sec, ok := BuildOriginContribution(resp.Self); ok {
 		upsert = append(upsert, sec)
 	} else {
@@ -118,7 +143,7 @@ func buildModelContextPatch(resp pluginapi.PeerListResponse, own []pluginapi.Con
 
 	hasManaged := false
 	for _, sec := range own {
-		if sec.Key == OriginSectionID || sec.Key == RosterSectionID {
+		if sec.Key == CollabSectionID || sec.Key == OriginSectionID || sec.Key == RosterSectionID {
 			hasManaged = true
 			break
 		}
@@ -129,7 +154,7 @@ func buildModelContextPatch(resp pluginapi.PeerListResponse, own []pluginapi.Con
 			return pluginapi.ModelContextPatch{}, false
 		}
 		return pluginapi.ModelContextPatch{
-			Remove: []string{OriginSectionID, RosterSectionID},
+			Remove: []string{CollabSectionID, OriginSectionID, RosterSectionID},
 		}, true
 	}
 

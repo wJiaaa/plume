@@ -134,14 +134,13 @@ func TestIUITrendSampleSelectionAndReopen(t *testing.T) {
 	pal := testPalette(false)
 	render := func(state *BlockState) *ui.Tester {
 		tt := ui.NewTester(func() {
-			theme.With(pal, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Background(pal.Shell)).Children(func() {
-					RenderLive(func() string { return src }, nil, state, RenderOptions{
-						Key:           "trend-qa",
-						PaneKey:       "pane-trend-qa",
-						Interactive:   func() bool { return true },
-						ReducedMotion: true,
-					})
+			theme.Bind(theme.StaticReader(pal))
+			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Background(pal.Shell)).Children(func() {
+				RenderLive(func() string { return src }, nil, state, RenderOptions{
+					Key:           "trend-qa",
+					PaneKey:       "pane-trend-qa",
+					Interactive:   func() bool { return true },
+					ReducedMotion: true,
 				})
 			})
 		}, 760, 620)
@@ -220,14 +219,13 @@ func TestIUISimulatorSlider60Frames(t *testing.T) {
 	st := NewBlockState()
 	pal := testPalette(false)
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
-				RenderLive(func() string { return src }, nil, st, RenderOptions{
-					Key:           "sim-60",
-					PaneKey:       "pane-sim-60",
-					Interactive:   func() bool { return true },
-					ReducedMotion: true,
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
+			RenderLive(func() string { return src }, nil, st, RenderOptions{
+				Key:           "sim-60",
+				PaneKey:       "pane-sim-60",
+				Interactive:   func() bool { return true },
+				ReducedMotion: true,
 			})
 		})
 	}, 760, 960)
@@ -350,20 +348,19 @@ func TestIUIQuizZeroSendAndScoring(t *testing.T) {
 	pal := testPalette(false)
 	sendCount := 0
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
-				RenderLive(func() string { return src }, nil, st, RenderOptions{
-					Key:           "quiz-qa",
-					PaneKey:       "pane-quiz-qa",
-					Interactive:   func() bool { return true },
-					CanSend:       func() bool { return true },
-					ReducedMotion: true,
-					OnSend: func(display, model string) bool {
-						sendCount++
-						t.Fatalf("quiz must not call OnSend, got %q", display)
-						return false
-					},
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
+			RenderLive(func() string { return src }, nil, st, RenderOptions{
+				Key:           "quiz-qa",
+				PaneKey:       "pane-quiz-qa",
+				Interactive:   func() bool { return true },
+				CanSend:       func() bool { return true },
+				ReducedMotion: true,
+				OnSend: func(display, model string) bool {
+					sendCount++
+					t.Fatalf("quiz must not call OnSend, got %q", display)
+					return false
+				},
 			})
 		})
 	}, 760, 1080)
@@ -417,14 +414,13 @@ func TestIUITimezoneWrapSegmentsAndOverlap(t *testing.T) {
 	st := NewBlockState()
 	pal := testPalette(false)
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Background(pal.Shell)).Children(func() {
-				RenderLive(func() string { return src }, nil, st, RenderOptions{
-					Key:           "tz-qa",
-					PaneKey:       "pane-tz-qa",
-					Interactive:   func() bool { return true },
-					ReducedMotion: true,
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Background(pal.Shell)).Children(func() {
+			RenderLive(func() string { return src }, nil, st, RenderOptions{
+				Key:           "tz-qa",
+				PaneKey:       "pane-tz-qa",
+				Interactive:   func() bool { return true },
+				ReducedMotion: true,
 			})
 		})
 	}, 760, 880)
@@ -500,14 +496,13 @@ func TestIUINarrow320ThirtyPointsAndRectBounds(t *testing.T) {
 	st := NewBlockState()
 	pal := testPalette(false)
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
-				RenderLive(func() string { return src }, nil, st, RenderOptions{
-					Key:           "n30",
-					PaneKey:       "pane-n30",
-					Interactive:   func() bool { return true },
-					ReducedMotion: true,
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
+			RenderLive(func() string { return src }, nil, st, RenderOptions{
+				Key:           "n30",
+				PaneKey:       "pane-n30",
+				Interactive:   func() bool { return true },
+				ReducedMotion: true,
 			})
 		})
 	}, 320, 420)
@@ -549,14 +544,13 @@ func TestIUINarrow320ThirtyPointsAndRectBounds(t *testing.T) {
 		sample := loadIntelligentSample(t, name)
 		st2 := NewBlockState()
 		tt2 := ui.NewTester(func() {
-			theme.With(pal, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
-					RenderLive(func() string { return sample }, nil, st2, RenderOptions{
-						Key:           "bound-" + name,
-						PaneKey:       "pane-bound-" + name,
-						Interactive:   func() bool { return true },
-						ReducedMotion: true,
-					})
+			theme.Bind(theme.StaticReader(pal))
+			ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
+				RenderLive(func() string { return sample }, nil, st2, RenderOptions{
+					Key:           "bound-" + name,
+					PaneKey:       "pane-bound-" + name,
+					Interactive:   func() bool { return true },
+					ReducedMotion: true,
 				})
 			})
 		}, 320, 1280)
@@ -650,14 +644,13 @@ func TestIUIDump48Screenshots(t *testing.T) {
 					pad = 8
 				}
 				tt := ui.NewTester(func() {
-					theme.With(pal, func() {
-						ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(pad), s.Background(pal.Shell)).Children(func() {
-							RenderLive(func() string { return src }, nil, st, RenderOptions{
-								Key:           fmt.Sprintf("shot-%s-%d-%s", name, sz.w, th.name),
-								PaneKey:       fmt.Sprintf("pane-shot-%s-%d-%s", name, sz.w, th.name),
-								Interactive:   func() bool { return true },
-								ReducedMotion: true,
-							})
+					theme.Bind(theme.StaticReader(pal))
+					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(pad), s.Background(pal.Shell)).Children(func() {
+						RenderLive(func() string { return src }, nil, st, RenderOptions{
+							Key:           fmt.Sprintf("shot-%s-%d-%s", name, sz.w, th.name),
+							PaneKey:       fmt.Sprintf("pane-shot-%s-%d-%s", name, sz.w, th.name),
+							Interactive:   func() bool { return true },
+							ReducedMotion: true,
 						})
 					})
 				}, float32(sz.w), float32(sz.h))
@@ -675,12 +668,11 @@ func TestIUIDump48Screenshots(t *testing.T) {
 		st := NewBlockState()
 		src := loadIntelligentSample(t, "checklist")
 		tt := ui.NewTester(func() {
-			theme.With(pal, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(pal.Shell)).Children(func() {
-					RenderLive(func() string { return src }, nil, st, RenderOptions{
-						Key: "shot-cl-half-" + th.name, PaneKey: "pane-cl-half-" + th.name,
-						Interactive: func() bool { return true }, ReducedMotion: true,
-					})
+			theme.Bind(theme.StaticReader(pal))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(pal.Shell)).Children(func() {
+				RenderLive(func() string { return src }, nil, st, RenderOptions{
+					Key: "shot-cl-half-" + th.name, PaneKey: "pane-cl-half-" + th.name,
+					Interactive: func() bool { return true }, ReducedMotion: true,
 				})
 			})
 		}, 760, 1020)
@@ -696,12 +688,11 @@ func TestIUIDump48Screenshots(t *testing.T) {
 		st := NewBlockState()
 		src := loadIntelligentSample(t, "quiz")
 		tt := ui.NewTester(func() {
-			theme.With(pal, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(pal.Shell)).Children(func() {
-					RenderLive(func() string { return src }, nil, st, RenderOptions{
-						Key: "shot-quiz-sub", PaneKey: "pane-quiz-sub",
-						Interactive: func() bool { return true }, ReducedMotion: true,
-					})
+			theme.Bind(theme.StaticReader(pal))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(pal.Shell)).Children(func() {
+				RenderLive(func() string { return src }, nil, st, RenderOptions{
+					Key: "shot-quiz-sub", PaneKey: "pane-quiz-sub",
+					Interactive: func() bool { return true }, ReducedMotion: true,
 				})
 			})
 		}, 760, 1080)

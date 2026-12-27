@@ -19,6 +19,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
 )
@@ -49,14 +50,14 @@ type transcriptRowCtx struct {
 func (a *view) buildTranscriptMarkdownOpts(cp *pane.ChatPane, pal ui.Reader[theme.Palette], cwd string, initRed bool) *markdown.Options {
 	mdOpts := chatmd.OptionsForPane(a.app, a.host.Markdown, cp, pal.Peek(), cwd, 0, chatmd.KindReply)
 	mdOpts.Reveal = replyReveal(a.app, initRed)
-	syncPaneMarkdownOptions(&cp.EnsureComposer().Md, mdOpts)
+	cp.EnsureComposer().Md = *mdOpts
 	return mdOpts
 }
 
 func (a *view) bindTranscriptScrollAndMenu(
 	c *ui.Context, view *state.SessionView, cp *pane.ChatPane, vp *state.TranscriptViewport,
 	wrap, selectHost ui.Element, listEl *ui.ListElement[state.TranscriptItem, string], scrollSt *ui.ScrollState,
-	snapMemo *ui.Memo[transcriptSnap], resizeAnchor *anim.ResizeScrollAnchor,
+	snapMemo *ui.Memo[transcriptSnap], resizeAnchor *layout.ResizeScrollAnchor,
 	userDragging, followReleasedSig *ui.Signal[bool], focusedFrom *ui.Signal[string], quoteTick *ui.Signal[uint64],
 	chips *transcriptChipRegistry, readRed func() bool, readMsgs func() locales.Messages,
 	bumpWindow func(), stopHoldTimer func(), setHoldTimer func(time.Duration),
@@ -81,7 +82,7 @@ func (a *view) bindTranscriptScrollAndMenu(
 			listEl.HoldPlace()
 		}
 		if vp.PendingScrollToEnd || vp.TurnAnchor.PendingScroll {
-			kit.SetSignalIfChanged(followReleasedSig, false)
+			followReleasedSig.Set(false)
 		}
 		a.applyTurnAnchorSnapEffects(
 			c, vp, listEl, scrollSt, sn, followReleasedSig,
@@ -164,7 +165,7 @@ func (a *view) bindTranscriptScrollAndMenu(
 			followReleasedSig.Set(false)
 		}
 		if !sn.hasLater && listEl.AtEnd() {
-			vp.UnreadWhileAway = 0
+			vp.SetUnreadWhileAway(0)
 		}
 		if syncTranscriptWindowTrim(vp, sn.items, sn.startRound, sn.endRound, sn.totalRounds, sn.roundWeights, listEl.Bounds().H, dist, sn.holding) {
 			c.Post(bumpWindow)
@@ -180,17 +181,15 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	}
 	c := ui.Current()
 	pal := theme.Reader()
-	inScope := theme.CaptureScope()
 	isChild := cp.Mode == pane.ModeChild
 
 	readRed := a.reducedReader(pal)
-	readMsgs := localeMsgsReader(c)
+	readMsgs := localeMsgsReader()
 	sid := paneSessionID(cp, view)
 	sessionKey := view.UiKey()
 	initRed := ui.Untrack(readRed)
 
 	maxWMemo := ui.NewMemo(func() float32 {
-		a.watchDomains(kit.DomainSettings, kit.DomainLayout)
 		return a.app.ChatMaxWidth()
 	})
 	mdOpts := a.buildTranscriptMarkdownOpts(cp, pal, a.paneCWD(cp, view), initRed)
@@ -244,7 +243,19 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	dockHSig := cp.EnsureComposerDockH()
 	effDockH := a.smoothDockHeightFor(cp, floatingComposer, readRed)
 	snapMemo := ui.NewMemoFunc(func() transcriptSnap {
-		a.watchDomains(kit.DomainChat, kit.DomainSettings, kit.DomainOverlays, kit.DomainPlugins)
+		if sig := a.app.ViewSignal(sid, view); sig != nil {
+			_, _, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchMeta(), sig.WatchTodo()
+		}
+		_, _, _ = a.app.WatchApprovalsRev(), a.app.AgentRuntime.Workflow.WatchPlanModeRev(), a.app.BgJobsAndWakeupsRev()
+		_ = a.app.ModelCatalogRev()
+		ps := a.app.PluginsSignals()
+		_, _, _ = ps.WatchRules(), ps.WatchCatalog(), ps.WatchLightSlots()
+		if isChild && cp != nil && cp.Child.FilterReplyText != nil {
+			_ = ps.WatchUIMount()
+		}
+		if a.app.PluginSurfaces != nil {
+			_ = a.app.PluginSurfaces.Rev()
+		}
 		_, _ = vpTick.Get(), planSig.Get()
 		if taskProjVerSig != nil {
 			_ = taskProjVerSig.Get()
@@ -291,7 +302,9 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 		cp.SetEffDockH(v)
 	})
 	colMetrics := ui.NewMemo(func() transcriptColMetrics {
-		a.watchDomains(kit.DomainLayout, kit.DomainPanel)
+		_ = a.app.WatchStageNav()
+		_ = a.app.WatchPanelGeomRev()
+		_ = a.app.PanelSignals().WatchFrame()
 		_ = stageWSig.Get()
 		w := a.paneInitialWidth(cp, 0)
 		if isChild || w <= 0 {
@@ -323,7 +336,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 		sessionHost.Children(func() {
 			var listEl *ui.ListElement[state.TranscriptItem, string]
 			followReleasedSig := ui.NewSignal(false)
-			resizeAnchor := anim.NewResizeScrollAnchor()
+			resizeAnchor := layout.NewResizeScrollAnchor()
 			userDragging := ui.NewSignal(false)
 			overflowMemo := ui.NewMemo(func() bool { return scrollSt.MaxY() > 1 })
 			followMemo := ui.NewMemo(func() bool {
@@ -373,7 +386,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 					contentCol := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Padding(rowTopGap, 0, 0, 0), s.MaxWidth(func() s.Length { return s.Px(maxWMemo.Get()) }))
 					bindTranscriptRowFocusHover(contentCol, it, hoveredTurn, focusedFrom, focusedRowRect)
 					contentCol.Children(func() {
-						inScope(func() { a.renderTranscriptRow(rowCtx, it, topGap, enterToolGroup) })
+						a.renderTranscriptRow(rowCtx, it, topGap, enterToolGroup)
 					})
 				})
 			}
@@ -403,7 +416,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 			}).RowStyle(s.Of(s.Radius(0), s.Padding(0))).Overscan(2).FollowEnd().OnWidth(func(w float32) {
 				if w > 0 {
 					resizeAnchor.OnWidth(w)
-					kit.SetSignalIfChanged(listW, w)
+					listW.Set(w)
 				}
 			})
 			// 因为 MyGo 划选边缘自动滚从选区宿主出发沿滚动容器查找，直接将 Selectable 挂在 listEl 上消除多余外层壳。
@@ -597,7 +610,7 @@ func (a *view) renderTranscriptRow(rc *transcriptRowCtx, it state.TranscriptItem
 						return
 					}
 					rm := ui.Untrack(func() footerRowMeta { return snapFooterMeta(readSnap(), rowKey) })
-					a.buildReplyActionsFor(view, cp, it.Msg, footer, footerHovered.Get, rm.userSeq, rm.isLastRound, func() bool { return readHoveredTurn() == turn }, rm.stats, rm.running)
+					a.buildReplyActionsFor(view, cp, it.Msg, footer, footerHovered.Get, rm.isLastRound, func() bool { return readHoveredTurn() == turn }, rm.stats, rm.running)
 				})
 			})
 		}

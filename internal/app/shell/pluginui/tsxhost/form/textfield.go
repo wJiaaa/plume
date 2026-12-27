@@ -267,7 +267,7 @@ func mountPlumeInlineTextField(
 				if trimmed := strings.TrimSpace(iconName); trimmed != "" {
 					ui.Icon(icons.ByName(trimmed)).Style(
 						s.Width(14), s.Height(14), s.NoShrink(true),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 					)
 				}
 			})

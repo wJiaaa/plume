@@ -333,6 +333,10 @@ func titleRevealInTotalDuration(unitCount int) time.Duration {
 	return time.Duration(unitCount-1)*TitleRevealCharStagger + TitleRevealCharDuration
 }
 
+func clamp01(v float32) float32 {
+	return min(float32(1), max(float32(0), v))
+}
+
 func titleRevealOutProgress(elapsed time.Duration) float32 {
 	if elapsed <= 0 {
 		return 0

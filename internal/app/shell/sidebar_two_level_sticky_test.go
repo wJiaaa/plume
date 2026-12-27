@@ -63,8 +63,8 @@ func refreshHarnessSessions(t *testing.T, h *harness) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = list
-	h.app.Signals.Notify()
+	h.app.ReplaceSessionList(list)
+	h.notifyAll()
 	h.settle()
 }
 
@@ -457,7 +457,7 @@ func TestSidebarTwoLevelStickyActionsAnchorsAndViewportModes(t *testing.T) {
 	h.settle()
 
 	// 3. 切换「减弱动态效果=on」+ 关闭毛玻璃 + 窗口高度缩放（760 -> 520）：验证两级吸顶依然严丝合缝无叠字。
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.tester.SetVibrancy(false)
 	h.tester.Resize(1080, 520)
 	h.settle()
@@ -474,8 +474,8 @@ func TestSidebarTwoLevelStickyActionsAnchorsAndViewportModes(t *testing.T) {
 
 	// 4. 窄窗抽屉态（width=720）：打开侧栏抽屉并滚动验证抽屉内两级吸顶正常零压字。
 	h.tester.Resize(720, 560)
-	h.app.SidebarOpen = true
-	h.app.Signals.Notify()
+	h.app.SetSidebarOpen(true)
+	h.notifyAll()
 	h.settle()
 	h.tester.Scroll(ui.Point{X: 120, Y: 300}, 0, 72)
 	h.settle()

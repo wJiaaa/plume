@@ -7,11 +7,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/chat/composer"
-	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/ui/atoms/layout"
@@ -102,25 +99,6 @@ func setupTranscriptReveal(
 	return reveal
 }
 
-func (a *view) buildWelcomeWithReveal(cp *pane.ChatPane, animate bool, pal ui.Reader[theme.Palette]) {
-	var revealAttr s.Attr
-	if animate {
-		// 欢迎页内部 welcome-hero 已自带微升缩放动效，而居中输入框要求首帧垂直位置零跳变，
-		// 因此外层仅施加纯 GPU Opacity 显影，既柔和过渡又保持输入框稳落靶心。
-		reveal := motion.NewContentRevealEntering(motion.RevealContent, -1, ui.Untrack(a.reducedReader(pal)))
-		revealAttr = reveal.OpacityAttr()
-	}
-	ui.Column().Key(paneScopedKey(cp, "welcome-reveal-clip")).Style(
-		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip),
-	).Children(func() {
-		ui.Column().Key(paneScopedKey(cp, "welcome-reveal-host")).Style(
-			s.Grow(1), s.MinHeight(0), s.Width(s.Fill), revealAttr,
-		).Children(func() {
-			chatrun.BuildWelcomeFor(a.app, a.host.Running, cp, func() { composer.BuildComposerCenteredFor(a.app, a.host.Composer, true, cp) })
-		})
-	})
-}
-
 type transcriptContentEndState struct {
 	tracked        bool
 	unmountedBelow bool
@@ -186,18 +164,18 @@ func (t *transcriptContentBottomTracker) bind(
 			slackPx = 0
 		}
 		if !listEl.Valid() {
-			kit.SetSignalIfChanged(t.stateSig, transcriptContentEndState{slackPx: slackPx})
+			t.stateSig.Set(transcriptContentEndState{slackPx: slackPx})
 			return
 		}
 		listRect := listEl.Bounds()
 		if listRect.H <= 0.5 {
-			kit.SetSignalIfChanged(t.stateSig, transcriptContentEndState{slackPx: slackPx})
+			t.stateSig.Set(transcriptContentEndState{slackPx: slackPx})
 			return
 		}
 		items := ui.Untrack(listItemsMemo.Get)
 		lastRealIdx := lastRealTranscriptItemIndex(items)
 		if lastRealIdx < 0 {
-			kit.SetSignalIfChanged(t.stateSig, transcriptContentEndState{slackPx: slackPx})
+			t.stateSig.Set(transcriptContentEndState{slackPx: slackPx})
 			return
 		}
 		if el, ok := t.rows[items[lastRealIdx].Key]; ok && el.Valid() {
@@ -210,7 +188,7 @@ func (t *transcriptContentBottomTracker) bind(
 				if below < 0.5 {
 					below = 0
 				}
-				kit.SetSignalIfChanged(t.stateSig, transcriptContentEndState{
+				t.stateSig.Set(transcriptContentEndState{
 					tracked: true,
 					belowPx: below,
 					slackPx: slackPx,
@@ -219,7 +197,7 @@ func (t *transcriptContentBottomTracker) bind(
 			}
 		}
 		_, lastVis := listEl.Visible()
-		kit.SetSignalIfChanged(t.stateSig, transcriptContentEndState{
+		t.stateSig.Set(transcriptContentEndState{
 			unmountedBelow: lastVis <= lastRealIdx,
 			slackPx:        slackPx,
 		})
@@ -242,7 +220,7 @@ func (t *transcriptContentBottomTracker) bind(
 		if vp != nil {
 			vp.ContentBelowView = v
 			if !isFirst && !ui.Untrack(snapMemo.Get).hasLater && (ui.Untrack(listEl.AtEnd) || v <= 8) {
-				vp.UnreadWhileAway = 0
+				vp.SetUnreadWhileAway(0)
 			}
 		}
 	})
@@ -364,7 +342,7 @@ func applyTurnAnchorBubbleArrive(
 	}
 	tracker.arrivedBubbles[msgID] = true
 	mountAt := ui.Current().Now()
-	y0, s0, _ := anim.UserBubbleArriveTransform(0)
+	y0, s0, _ := motion.UserBubbleArriveTransform(0)
 	alphaSig := ui.NewSignal(float32(0))
 	poseSig := ui.NewSignal(s.Transform{Y: y0, Scale: s0, OriginX: s.Frac(1), OriginY: s.Frac(0.5)})
 	row.Style(ui.LiveOpacity(alphaSig), ui.LivePose(poseSig))
@@ -383,7 +361,7 @@ func applyTurnAnchorBubbleArrive(
 			popped, popStartAt = true, f.Now
 			alphaSig.Set(1)
 		}
-		y, sc, done := anim.UserBubbleArriveTransform(f.Now.Sub(popStartAt))
+		y, sc, done := motion.UserBubbleArriveTransform(f.Now.Sub(popStartAt))
 		if done {
 			poseSig.Set(s.Transform{})
 			return false

@@ -12,7 +12,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
@@ -75,6 +74,9 @@ func (a *view) setSessionActivity(id string, mark state.SessionActivity) {
 	if id == "" {
 		return
 	}
+	if a.app.SessionList.Activity[id] == mark {
+		return
+	}
 	if a.app.SessionList.Activity == nil {
 		a.app.SessionList.Activity = map[string]state.SessionActivity{}
 	}
@@ -83,7 +85,7 @@ func (a *view) setSessionActivity(id string, mark state.SessionActivity) {
 	} else {
 		a.app.SessionList.Activity[id] = mark
 	}
-	a.app.Signals.Notify(kit.DomainSidebar)
+	a.app.SidebarSignals().BumpSessions()
 }
 
 // markSessionViewed 在用户主动打开某个会话时清除未查看记号与手动未读标记（对齐旧 Plume sessions.ts:select）。
@@ -98,18 +100,28 @@ func (a *view) markSessionViewed(id string) {
 }
 
 func (a *view) isSectionCollapsed(key string) bool {
-	return slices.Contains(a.app.Prefs.CollapsedSections, key)
+	return slices.Contains(a.app.Prefs.CollapsedSections(), key)
 }
 
 func (a *view) toggleSectionCollapsed(key string) {
-	idx := slices.Index(a.app.Prefs.CollapsedSections, key)
+	collapsed := a.app.Prefs.CollapsedSections()
+	idx := slices.Index(collapsed, key)
 	if idx >= 0 {
-		a.app.Prefs.CollapsedSections = append(a.app.Prefs.CollapsedSections[:idx], a.app.Prefs.CollapsedSections[idx+1:]...)
+		collapsed = append(collapsed[:idx], collapsed[idx+1:]...)
 	} else {
-		a.app.Prefs.CollapsedSections = append(a.app.Prefs.CollapsedSections, key)
+		collapsed = append(collapsed, key)
 	}
+	a.app.Prefs.SetCollapsedSections(collapsed)
 	a.app.SavePreferences()
-	a.app.Signals.Notify(kit.DomainSidebar)
+	sb := a.app.SidebarSignals()
+	switch {
+	case key == state.SectionKeyProjects || strings.HasPrefix(key, state.ProjectKeyPrefix):
+		sb.BumpProjects()
+	case key == state.SectionKeyGroups || strings.HasPrefix(key, state.GroupKeyPrefix):
+		sb.BumpGroups()
+	default:
+		sb.BumpSessions()
+	}
 }
 
 // IsHiddenSubsession 判断会话是否为应从主侧栏隐藏的插件归属会话（真子会话或独立插件会话），
@@ -281,11 +293,11 @@ func (a *view) notifySessionArchivedOrDeleted(id string, deleted, wasArchived bo
 	a.setSessionActivity(id, state.ActivityNone)
 	if menu := a.app.SessionList.Menu; menu != nil && menu.SessionID == id {
 		a.app.CloseSessionMenu()
+		a.app.SidebarSignals().BumpMenus()
 	}
 	clearRevert := func(w *state.WindowScope) {
-		if w != nil && w.Confirms.Revert != nil && w.Confirms.Revert.SessionID == id {
-			w.Confirms.Revert = nil
-			w.SyncConfirmDialogSignals()
+		if w != nil && w.Confirms.PeekRevert() != nil && w.Confirms.PeekRevert().SessionID == id {
+			w.Confirms.SetRevert(nil)
 		}
 	}
 	clearRevert(a.app.MainWindow())
@@ -308,11 +320,12 @@ func (a *view) notifySessionUnarchivedIfUnwired(id string) {
 	a.publishSessionLifecycleEvent(sessionLifecycleArchived, id, false, false)
 }
 
-func (a *view) clearActivePaneIfMatch(id string) {
-	if ap := a.app.Composer.Panes.Active(); ap != nil && ap.SessionID == id {
+func (a *view) clearActivePaneQuiet(id string) *state.ChatPane {
+	if ap := a.app.Composer.Panes.Active(); ap != nil && (ap.SessionID == id || (id != "" && ap.SessionID == "")) {
 		ap.SessionID = ""
-		ap.BumpSessionEpoch()
+		return ap
 	}
+	return nil
 }
 
 // BuildSidebarBadges 在侧栏会话行右侧渲染插件贡献的紧凑语义角标；无角标时零额外节点。

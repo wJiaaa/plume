@@ -147,7 +147,7 @@ type Hooks struct {
 
 // Callbacks 汇总卡片交互回调（失败步骤内联控制、Draft 编辑审核与用户主动打开右侧详情）。
 type Callbacks struct {
-	OnToggleOpen func(open bool) // 兼容保留字段；极简无折叠计划卡始终完整展示步骤列表
+	OnToggleOpen func(open bool) // 用户切换计划卡片展开/收起状态时触发，回调传入切换后的展开态
 	OnRetryStep  func(stepID string)
 	OnSkipStep   func(stepID string)
 
@@ -175,7 +175,6 @@ type Options struct {
 	Labels            func() Labels    // 可选本地化文案源（nil 时回退英文默认；语言切换原地刷新零重建）
 	Hooks             Hooks
 	Callbacks         Callbacks
-	DraftMode         bool        // 兼容标记：StatusIdle 且 DraftMode=true 时按草案态处理
 	HoldCompleted     bool        // true 时由外层槽位托管 StatusCompleted 停留与退场，避免与内层 springCollapse 双重折叠打架
 	HideFooterActions func() bool // 可选响应式开关：右侧详情面板已展示同会话 Draft 操作栏时收起重复底栏
 	CompactWidth      float32

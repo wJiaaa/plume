@@ -2,6 +2,7 @@
 package bridge
 
 import (
+	"log"
 	"net/url"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -95,7 +96,6 @@ func (b *DeepLinkBuffer) Close() {
 type DesktopBridge struct {
 	window           *mygo.Window
 	appHost          *state.HostBridgeState
-	signals          *kit.UISignals
 	mainWindow       func() *state.WindowScope
 	sessions         func() []session.Summary
 	openSettings     func(state.SettingsSectionID)
@@ -129,7 +129,6 @@ func NewDesktopBridge(window *mygo.Window, a *state.App, h *Host) *DesktopBridge
 	}
 	if a != nil {
 		b.appHost = &a.Host
-		b.signals = &a.Signals
 		b.mainWindow = a.MainWindow
 		b.sessions = func() []session.Summary { return a.Sessions }
 		b.openSettings = a.OpenSettings
@@ -181,7 +180,6 @@ func bindMainWindowFocusBridge(a *state.App, h *Host, win windowFocusTarget) (of
 			if host.NotifyPopoutWindows != nil {
 				host.NotifyPopoutWindows()
 			}
-			a.Signals.Notify(kit.DomainOverlays)
 		})
 	})
 	offBlur = win.OnBlur(func() {
@@ -191,7 +189,6 @@ func bindMainWindowFocusBridge(a *state.App, h *Host, win windowFocusTarget) (of
 			if host.NotifyPopoutWindows != nil {
 				host.NotifyPopoutWindows()
 			}
-			a.Signals.Notify(kit.DomainOverlays)
 		})
 	})
 	return offFocus, offBlur
@@ -240,7 +237,7 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 		default:
 		}
 		window.Update(func() {
-			a.Signals.Notify(kit.DomainEditors)
+			a.NotifyEditorsProbed()
 			if host.NotifyPopoutWindows != nil {
 				host.NotifyPopoutWindows()
 			}
@@ -249,21 +246,9 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 	a.Host.OpenAtLogin = mygo.App.OpenAtLogin
 	a.Host.SetOpenAtLogin = mygo.App.SetOpenAtLogin
 	a.Host.ChosenLocale = mygo.App.ChosenLocale
-	resolvePluginLocale := func(chosen string) string {
-		if t := strings.TrimSpace(chosen); t != "" {
-			return t
-		}
-		return locales.ActiveLocale()
-	}
-	if pluginRT != nil {
-		pluginRT.SetLocale(resolvePluginLocale(mygo.App.ChosenLocale()))
-	}
-	a.Host.SetLocale = func(tag string) {
-		mygo.App.SetLocale(tag)
-		if pluginRT != nil {
-			pluginRT.SetLocale(resolvePluginLocale(tag))
-		}
-	}
+	a.Host.SetLocale = mygo.App.SetLocale
+	// 跟随系统或所选语言缺少译文时，插件与窗口都应使用实际显示语言。
+	pluginRT.SetLocale(mygo.App.Locale())
 
 	openDeepLink := func(raw string) {
 		if sid, ok := ParseDeepLinkSessionID(raw); ok {
@@ -271,16 +256,14 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 				if _, exists := a.FindSession(sid); !exists {
 					return
 				}
-				if v.hasBlockingNavModal(true, true) {
+				if v.mainModalState().BlocksNav(true, true) {
 					showMain()
 					return
 				}
 				a.CloseSettings()
 				mainWin := a.MainWindow()
-				mainWin.CmdK.Open = false
-				mainWin.SyncCmdKSignals()
+				mainWin.CmdK.Close()
 				mainWin.CloseTransientPopovers()
-				a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 				host.OpenSession(sid)
 				showMain()
 			})
@@ -292,7 +275,7 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 
 	// 2. 系统通知钩子：遵循用户通知开关，且所有 Plume 窗口均不在前台时发送桌面通知，点击拉起窗口并跳转会话。
 	a.Host.NotifyDesktop = func(sessionID, title, body string) {
-		if !a.Prefs.NotificationsEnabled() || window.IsFocused() || callBool(host.HasFocusedPopoutWindow) || !mygo.NotificationsSupported() {
+		if !a.Prefs.NotificationsEnabled() || a.Host.IsWindowFocused() || callBool(host.HasFocusedPopoutWindow) || !mygo.NotificationsSupported() {
 			return
 		}
 		n := mygo.NewNotification(mygo.NotificationOptions{
@@ -303,21 +286,23 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 		})
 		n.OnClick(func() {
 			window.Update(func() {
-				if v.hasBlockingNavModal(true, true) {
+				if v.mainModalState().BlocksNav(true, true) {
 					showMain()
 					return
 				}
 				a.CloseSettings()
 				mainWin := a.MainWindow()
-				mainWin.CmdK.Open = false
-				mainWin.SyncCmdKSignals()
+				mainWin.CmdK.Close()
 				mainWin.CloseTransientPopovers()
-				a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 				host.OpenSession(sessionID)
 				showMain()
 			})
 		})
-		go func() { _ = n.Show() }()
+		go func() {
+			if err := n.Show(); err != nil {
+				log.Printf("plume: 显示系统通知失败（%T）", err)
+			}
+		}()
 	}
 
 	// 3. 防休眠钩子：按策略档位（仅防系统休眠 / 防休眠且保持亮屏）持有或切换 KeepAwake，全部结束后释放。
@@ -350,7 +335,7 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 		window.SetAutoHideMenuBar(true)
 	}
 
-	// 5. 系统托盘（左键显隐 + 右键完整菜单）与关窗隐藏到托盘（macOS 与 Windows 统一保留后台任务与终端）。
+	// 5. 系统托盘（已挂 Menu 时不注册 OnClick，由托盘菜单项触发主窗显隐）与关窗隐藏到托盘（macOS 与 Windows 统一保留后台任务与终端）。
 	b.setupTray(showMain)
 	b.offMaximize, b.offUnmaximize = bindMainWindowMaximizeState(window, a, window.Update)
 	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
@@ -382,8 +367,9 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 		}
 	}
 
-	// 6. 语言变化时重建自定义标签的原生菜单栏与系统托盘菜单。
+	// 6. 语言变化时重建自定义标签的原生菜单栏、系统托盘菜单，并刷新已打开弹出窗的原生窗口标题。
 	b.offLocaleChanged = mygo.App.OnLocaleChanged(func(locale string) {
+		pluginRT.SetLocale(locale)
 		m := locales.In(locale)
 		if runtime.GOOS != "windows" {
 			mygo.App.SetMenu(BuildApplicationMenuFor(m, window, a, host, showMain))
@@ -391,8 +377,12 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 		if b.tray != nil {
 			b.tray.SetMenu(b.BuildTrayMenuFor(m, showMain))
 		}
-		window.Update(func() { a.Signals.Notify() })
-		host.NotifyPopoutWindows()
+		if host.RefreshPopoutTitles != nil {
+			window.Update(func() { host.RefreshPopoutTitles(locale) })
+		}
+		if host.NotifyPopoutWindows != nil {
+			host.NotifyPopoutWindows()
+		}
 	})
 
 	// 7. 深链与二次启动唤醒。
@@ -465,13 +455,9 @@ func bindMainWindowMaximizeState(win maximizeStateWindow, a *state.App, dispatch
 		return nil, nil
 	}
 	mainWin := a.MainWindow()
-	mainWin.Maximized = win.IsMaximized()
+	mainWin.SetMaximized(win.IsMaximized())
 	return bindMaximizeState(win, func(maximized bool) {
-		if mainWin.Maximized == maximized {
-			return
-		}
-		mainWin.Maximized = maximized
-		a.Signals.Notify(kit.DomainOverlays)
+		mainWin.SetMaximized(maximized)
 	}, dispatch)
 }
 

@@ -163,7 +163,7 @@ func buildSectionsPopover(m locales.Messages, st *State, host Host, sections []S
 			).Children(func() {
 				ui.Text(m.EnvSectionsTitle()).Style(
 					s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					s.TextColor(s.Palette.TextMuted),
 					s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 				)
 				ui.Show(func() bool {
@@ -242,7 +242,7 @@ func buildBitmapMenuItem(key, title string, bmp *ui.Bitmap, selected bool, onCli
 				})
 				ui.Text(title).Style(
 					s.FontSize(theme.FontTitle),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 					s.SingleLine(true),
 					s.Grow(1),
 					s.MinWidth(0),

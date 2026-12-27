@@ -42,7 +42,7 @@ type stubPopoutSlots struct {
 	shortcutSID  string
 }
 
-func (p *stubPopoutSlots) buildPanelOverlays(locales.Messages) {
+func (p *stubPopoutSlots) buildPanelOverlays() {
 	p.overlayBuilt++
 }
 
@@ -215,7 +215,7 @@ func TestPanelPopoutWindowOwnsMarkdownImageLightboxAndCleansUpOnClose(t *testing
 	}
 
 	a := &state.App{
-		Prefs: state.Preferences{ReduceMotion: "on"},
+		Prefs: state.NewPrefsStore(state.Preferences{ReduceMotion: "on"}),
 	}
 	pw := &PanelPopoutWindow{
 		ID:       7,
@@ -258,14 +258,14 @@ func TestPanelPopoutWindowOwnsMarkdownImageLightboxAndCleansUpOnClose(t *testing
 	tester.Frame()
 	assertReactiveClean(t, tester)
 	pwWin := pw.EnsureScope(a)
-	if pwWin.Lightbox.Active == nil {
+	if pwWin.Lightbox.PeekActive() == nil {
 		t.Fatal("独立面板窗点击图片应打开灯箱")
 	}
-	if pwWin.Lightbox.Active.PaneID != "popout:panel:7" {
-		t.Fatalf("独立面板窗灯箱 PaneID 归属错误：got=%q want=%q", pwWin.Lightbox.Active.PaneID, "popout:panel:7")
+	if pwWin.Lightbox.PeekActive().PaneID != "popout:panel:7" {
+		t.Fatalf("独立面板窗灯箱 PaneID 归属错误：got=%q want=%q", pwWin.Lightbox.PeekActive().PaneID, "popout:panel:7")
 	}
-	if !a.IsPopoutPaneID(pwWin.Lightbox.Active.PaneID) {
-		t.Fatalf("面板独立窗灯箱 PaneID 应被主窗识别为独立窗以防错渲染到主窗：%q", pwWin.Lightbox.Active.PaneID)
+	if !a.IsPopoutPaneID(pwWin.Lightbox.PeekActive().PaneID) {
+		t.Fatalf("面板独立窗灯箱 PaneID 应被主窗识别为独立窗以防错渲染到主窗：%q", pwWin.Lightbox.PeekActive().PaneID)
 	}
 	if _, ok := tester.Find(locales.In("zh-Hans").LightboxCloseLabel()); !ok {
 		t.Fatalf("独立面板窗内应实际挂载灯箱关闭按钮，all=%+v", tester.AccessAll())
@@ -273,8 +273,8 @@ func TestPanelPopoutWindowOwnsMarkdownImageLightboxAndCleansUpOnClose(t *testing
 
 	// 2. 关闭独立面板窗时应顺带清理归属该窗的灯箱与 WindowScope。
 	ClosePanelWindow(a, h, pw, true)
-	if pwWin.Lightbox.Active != nil || a.Window(state.PanelWindowID(pw.ID)) != nil {
-		t.Fatalf("关闭独立面板窗后不应残留归属该窗的灯箱或作用域：got=%+v win=%v", pwWin.Lightbox.Active, a.Window(state.PanelWindowID(pw.ID)))
+	if pwWin.Lightbox.PeekActive() != nil || a.Window(state.PanelWindowID(pw.ID)) != nil {
+		t.Fatalf("关闭独立面板窗后不应残留归属该窗的灯箱或作用域：got=%+v win=%v", pwWin.Lightbox.PeekActive(), a.Window(state.PanelWindowID(pw.ID)))
 	}
 }
 
@@ -372,7 +372,7 @@ func TestSessionPopoutReopenLateOnClosedDoesNotKillNewWindowScope(t *testing.T) 
 	if sw2 == nil || sw2 == sw1 || sw2.Scope == nil || sw2.Scope == sw1.Scope {
 		t.Fatal("重开同会话独立窗应分配全新的 SessionPopoutWindow 与 WindowScope")
 	}
-	sw2.Scope.CmdK.Open = true
+	sw2.Scope.CmdK.SetOpen(true)
 	sw2.Scope.OpenImageLightbox(winID, []state.LightboxImage{{Title: "new.png", Path: "new.png"}}, 0)
 
 	// 回放旧窗 sw1 晚到的 OnClosed PostUI 回调：绝不得误杀或清空新窗 sw2 的 WindowScope。
@@ -385,10 +385,148 @@ func TestSessionPopoutReopenLateOnClosedDoesNotKillNewWindowScope(t *testing.T) 
 	if got := a.Window(winID); got != sw2.Scope {
 		t.Fatalf("旧窗晚到 OnClosed 不得销毁重开的新 WindowScope：got=%p want=%p", got, sw2.Scope)
 	}
-	if !sw2.Scope.CmdK.Open || sw2.Scope.Lightbox.Active == nil {
-		t.Fatalf("旧窗晚到 OnClosed 不得误关新窗浮层或灯箱：cmdk=%v lb=%v", sw2.Scope.CmdK.Open, sw2.Scope.Lightbox.Active)
+	if !sw2.Scope.CmdK.IsOpen() || sw2.Scope.Lightbox.PeekActive() == nil {
+		t.Fatalf("旧窗晚到 OnClosed 不得误关新窗浮层或灯箱：cmdk=%v lb=%v", sw2.Scope.CmdK.IsOpen(), sw2.Scope.Lightbox.PeekActive())
 	}
 	if a.SessionWindows[sid] != sw2 {
 		t.Fatal("旧窗晚到 OnClosed 不得删除新窗表项")
+	}
+}
+
+func TestPopoutCaptionDimmingTracksWindowModalSources(t *testing.T) {
+	a := &state.App{Prefs: state.NewPrefsStore(state.Preferences{ReduceMotion: "on"})}
+	zh := locales.In("zh-Hans")
+	cropRect := func(tt *ui.Tester, rect ui.Rect) []byte {
+		t.Helper()
+		img := tt.Image()
+		out := make([]byte, 0, int(rect.W*rect.H)*4)
+		for y := int(rect.Y); y < int(rect.Y+rect.H); y++ {
+			for x := int(rect.X); x < int(rect.X+rect.W); x++ {
+				c := img.RGBAAt(x, y)
+				out = append(out, c.R, c.G, c.B, c.A)
+			}
+		}
+		return out
+	}
+	findBtnRect := func(tt *ui.Tester, label string) ui.Rect {
+		t.Helper()
+		btn, ok := tt.AccessByRole(ui.RoleButton, label)
+		if !ok {
+			t.Fatalf("未找到 Windows 标题栏按钮 %q", label)
+		}
+		return btn.Bounds
+	}
+
+	// 1. 独立会话弹出窗在 Windows 自绘标题栏下：主窗设置不误压暗副窗，副窗自身灯箱开启时同步压暗并在关闭后恢复。
+	sw := &state.SessionPopoutWindow{SessionID: "sess-dim"}
+	swScope := sw.EnsureScope(a)
+	var swCtx *ui.Context
+	swHost := &Host{
+		WindowChromeHost: WindowChromeHost{
+			PlatformOS: "windows",
+		},
+	}
+	swTester := ui.NewTester(func() {
+		swCtx = ui.Current()
+		newView(a, swHost).buildSessionWindowView(sw)
+	}, 640, 420)
+	t.Cleanup(swTester.Close)
+	swTester.SetLocale("zh-Hans")
+	swTester.Frame()
+
+	swMinRect := findBtnRect(swTester, zh.WindowMinimizeLabel())
+	swBase := cropRect(swTester, swMinRect)
+	swCtx.Post(func() { a.OpenSettings("") })
+	swTester.Frame()
+	if !bytes.Equal(swBase, cropRect(swTester, swMinRect)) {
+		t.Fatal("主窗设置打开不应压暗独立会话弹出窗标题栏按钮")
+	}
+	swCtx.Post(func() {
+		swScope.OpenImageLightbox(swScope.WindowID, []state.LightboxImage{{Title: "x.png", Path: "x.png"}}, 0)
+	})
+	swTester.Frame()
+	if bytes.Equal(swBase, cropRect(swTester, swMinRect)) {
+		t.Fatal("独立会话弹出窗打开灯箱后标题栏按钮必须同步压暗")
+	}
+	swCtx.Post(func() { swScope.CloseImageLightbox() })
+	swTester.Frame()
+	if !bytes.Equal(swBase, cropRect(swTester, swMinRect)) {
+		t.Fatal("独立会话弹出窗关闭灯箱后标题栏按钮应恢复原亮度")
+	}
+	if got := swTester.Untracked(); len(got) != 0 {
+		t.Fatalf("会话弹出窗存在未跟踪读取：%v", got)
+	}
+	if got := swTester.OwnedWrites(); len(got) != 0 {
+		t.Fatalf("会话弹出窗存在构建期写入：%v", got)
+	}
+	if got := swTester.StaticEffects(); len(got) != 0 {
+		t.Fatalf("会话弹出窗存在静态 Effect：%v", got)
+	}
+
+	// 2. 独立面板弹出窗在 Windows 自绘标题栏下：同时响应自身灯箱与 Git 弹窗模态并准确恢复。
+	gitDialogOpen := false
+	pw := &PanelPopoutWindow{
+		ID:       9,
+		WindowID: state.PanelWindowID(9),
+		TabRef: statewf.PanelTabRef{
+			ID:    9,
+			Kind:  string(state.PanelGit),
+			Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(9), SessionID: "sess-dim"},
+		},
+	}
+	pwScope := pw.EnsureScope(a)
+	var pwCtx *ui.Context
+	pwHost := &Host{
+		WindowChromeHost: WindowChromeHost{
+			PlatformOS: "windows",
+		},
+		PanelPopoutMetaHost: PanelPopoutMetaHost{
+			PanelTabIcon:         func(statewf.PanelTabRef) *ui.SVG { return icons.FileText },
+			PanelTabLabel:        func(statewf.PanelTabRef, locales.Messages) string { return "Git" },
+			PanelTabHasGitDialog: func(int) bool { return gitDialogOpen },
+		},
+	}
+	pwTester := ui.NewTester(func() {
+		pwCtx = ui.Current()
+		newView(a, pwHost).buildPanelWindowView(pw)
+	}, 640, 420)
+	t.Cleanup(pwTester.Close)
+	pwTester.SetLocale("zh-Hans")
+	pwTester.Frame()
+
+	pwMinRect := findBtnRect(pwTester, zh.WindowMinimizeLabel())
+	pwBase := cropRect(pwTester, pwMinRect)
+	pwCtx.Post(func() {
+		pwScope.OpenImageLightbox(pwScope.WindowID, []state.LightboxImage{{Title: "p.png", Path: "p.png"}}, 0)
+	})
+	pwTester.Frame()
+	if bytes.Equal(pwBase, cropRect(pwTester, pwMinRect)) {
+		t.Fatal("独立面板弹出窗打开灯箱后标题栏按钮必须同步压暗")
+	}
+	pwCtx.Post(func() {
+		pwScope.CloseImageLightbox()
+		gitDialogOpen = true
+		a.PanelSignals().BumpPanelModal()
+	})
+	pwTester.Frame()
+	if bytes.Equal(pwBase, cropRect(pwTester, pwMinRect)) {
+		t.Fatal("独立面板弹出窗打开 Git 子弹窗后标题栏按钮必须同步压暗")
+	}
+	pwCtx.Post(func() {
+		gitDialogOpen = false
+		a.PanelSignals().BumpPanelModal()
+	})
+	pwTester.Frame()
+	if !bytes.Equal(pwBase, cropRect(pwTester, pwMinRect)) {
+		t.Fatal("独立面板弹出窗关闭全部模态后标题栏按钮应恢复原亮度")
+	}
+	if got := pwTester.Untracked(); len(got) != 0 {
+		t.Fatalf("面板弹出窗存在未跟踪读取：%v", got)
+	}
+	if got := pwTester.OwnedWrites(); len(got) != 0 {
+		t.Fatalf("面板弹出窗存在构建期写入：%v", got)
+	}
+	if got := pwTester.StaticEffects(); len(got) != 0 {
+		t.Fatalf("面板弹出窗存在静态 Effect：%v", got)
 	}
 }

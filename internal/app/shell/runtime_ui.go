@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskupdater "plume/internal/app/desktop/updater"
 	deskwin "plume/internal/app/desktop/windows"
-	panelframe "plume/internal/app/panel/frame"
 	panelpreview "plume/internal/app/panel/preview"
 	setdialog "plume/internal/app/settings/dialog"
 	"plume/internal/app/shell/pluginops/capabilities"
@@ -22,42 +22,78 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/redact"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
-func (a *app) syncPluginUIFrame() {
+func (a *app) syncPluginUIFrame(modals deskbridge.MainModalState) {
 	if a.pluginUIMgr == nil {
 		return
 	}
 	a.pluginUIMgr.SyncTheme()
-	settingsOpen := a.Settings.SettingsOpen
-	secondaryAboveSettings := deskbridge.HasBlockingNavModal(&a.App, &a.desktop.bridge, true, false) ||
-		deskupdater.IsUpdateDialogOpen(&a.App) ||
-		(settingsOpen && setdialog.HasSettingsChildOverlay(&a.App, &a.settings.dialog))
-	mainModalOpen := secondaryAboveSettings || a.hasMainNonSettingsOverlayOpen()
-	a.pluginUIMgr.SetOcclusionState(mainModalOpen, settingsOpen, secondaryAboveSettings)
+	// 仅在真正阻塞键盘焦点的模态（HasBackdrop）打开时让外部 HTML 插件页/面板退出 placement；
+	// 侧栏右键菜单、下拉菜单与自动补全不再触发插件网页闪白，且 SlotSettings 继续豁免自身设置弹窗遮挡。
+	secondaryAboveSettings := modals.OccludesSettingsWebView()
+	a.pluginUIMgr.SetOcclusionState(secondaryAboveSettings, modals.Settings, secondaryAboveSettings)
 }
 
-func (a *app) hasMainNonSettingsOverlayOpen() bool {
+func (a *app) watchMainNonSettingsOverlayOpen() bool {
 	mainWin := a.MainWindow()
+	if mainWin.WatchAnyPanePopoverOpen() || mainWin.WatchNotifyOpen() {
+		return true
+	}
+	_ = a.UpdRev()
+	if deskupdater.IsHeaderUpdatePopoverOpen(&a.App) {
+		return true
+	}
+	sb := a.SidebarSignals()
+	if _ = sb.WatchMenus(); a.hasMainSidebarMenuOpen() {
+		return true
+	}
+	if _ = sb.WatchShortcuts(); a.SessionList.Shortcuts.HasOverlay() {
+		return true
+	}
+	_ = a.Workspace.WatchProjectPickerRev()
+	if a.Workspace.ProjectPickerOpen && (a.Workspace.ProjectPickerWindowID == "" || a.Workspace.ProjectPickerWindowID == state.MainWindowID) {
+		return true
+	}
+	_ = a.Workspace.WatchBranchMenuRev()
+	if a.Workspace.BranchMenuOpen && (a.Workspace.BranchMenuWindowID == "" || a.Workspace.BranchMenuWindowID == state.MainWindowID) {
+		return true
+	}
+	_ = a.PluginsSignals().WatchUIMount()
+	if a.extUI.HasFooterPopoverOpen() || (mainWin.ActivePluginRailPage != "" && a.extUI.HasRailPageOverlay(mainWin.ActivePluginRailPage)) {
+		return true
+	}
+	pSig := a.PanelSignals()
+	_ = pSig.WatchPanelModal()
+	_ = pSig.WatchFrame()
+	if a.panelCtrl.HasAddMenuOpen() || a.panelCtrl.HasStartPaneMenuOpen() || a.hasOpenPreviewTreePopover() {
+		return true
+	}
+	cs := a.Composer.ComposerSignals()
+	if _ = cs.WatchDraftRev(); a.Composer.QuotePreviewID != "" {
+		return true
+	}
+	if _ = cs.WatchAutocompleteRev(); a.Composer.Ac.Open {
+		return true
+	}
+	if _ = mainWin.EnvCard.Version(); mainWin.EnvCard.HasOpenMenu() || mainWin.EnvCard.OverlayOpen {
+		return true
+	}
+	if _ = mainWin.EnvRuntime.Version(); mainWin.EnvRuntime.HasOpenMenu() {
+		return true
+	}
+	if _ = a.AgentRuntime.Workflow.WatchPlanModeRev(); a.AgentRuntime.Workflow.HasOpenPopover() {
+		return true
+	}
+	return false
+}
+
+func (a *app) hasMainSidebarMenuOpen() bool {
 	menuInMain := a.SessionList.Menu != nil && (a.SessionList.Menu.WindowID == "" || a.SessionList.Menu.WindowID == state.MainWindowID)
-	pickerInMain := a.Workspace.ProjectPickerOpen && (a.Workspace.ProjectPickerWindowID == "" || a.Workspace.ProjectPickerWindowID == state.MainWindowID)
-	branchInMain := a.Workspace.BranchMenuOpen && (a.Workspace.BranchMenuWindowID == "" || a.Workspace.BranchMenuWindowID == state.MainWindowID)
-	return menuInMain || mainWin.HasSessionDialog() || a.Workspace.ProjectMenu != nil ||
-		a.SessionList.Groups.Menu != nil || a.SessionList.ProjectSortMenuOpen || a.SessionList.Shortcuts.HasOverlay() ||
-		pickerInMain || branchInMain ||
-		mainWin.HasAnyPanePopoverOpen() ||
-		mainWin.NotifyOpen || a.extUI.HasFooterPopoverOpen() ||
-		a.panelCtrl.HasAddMenuOpen() ||
-		a.Composer.QuotePreviewID != "" || a.Composer.Ac.Open ||
-		mainWin.EnvCard.HasOpenMenu() || mainWin.EnvCard.OverlayOpen ||
-		a.AgentRuntime.Workflow.HasOpenPopover() ||
-		a.hasOpenPreviewTreePopover() || mainWin.EnvRuntime.HasOpenMenu() ||
-		(mainWin.ActivePluginRailPage != "" && a.extUI.HasRailPageOverlay(mainWin.ActivePluginRailPage)) ||
-		panelframe.HasDiagnosticsModalOpen(&a.App)
+	return menuInMain || a.Workspace.ProjectMenu != nil || a.SessionList.Groups.Menu != nil || a.SessionList.ProjectSortMenuOpen
 }
 
 func (a *app) hasOpenPreviewTreePopover() bool {
@@ -68,8 +104,12 @@ func (a *app) hasOpenPreviewTreePopover() bool {
 	return ok && ref.Kind == string(state.PanelPreview) && panelpreview.HasOpenTreePopover(&a.panels.preview, ref.ID)
 }
 
+func (a *app) watchAnyOverlayOpen() bool {
+	return a.watchModalBackdropOpen() || a.watchMainNonSettingsOverlayOpen()
+}
+
 func (a *app) hasAnyOverlayOpen() bool {
-	return a.hasModalBackdropOpen() || a.hasMainNonSettingsOverlayOpen()
+	return ui.Untrack(a.watchAnyOverlayOpen)
 }
 
 // onMainWindowFocused 在主窗口重获焦点时失效外部命令缓存、刷新当前项目配置，并在命令/常规设置页打开时立即重扫磁盘。
@@ -89,6 +129,7 @@ func (a *app) onMainWindowFocused() {
 			setdialog.RefreshSettingsCommands(&a.App, &a.settings.dialog, true)
 		case state.SecGeneral:
 			a.Settings.ProjectLayers.Loaded = false
+			a.Settings.ProjectLayers.BumpRev()
 		case state.SecPersonalization:
 			setdialog.RefreshSettingsPersonalization(&a.App, &a.settings.dialog)
 		}
@@ -105,7 +146,7 @@ func (a *app) onMainWindowFocused() {
 		a.pluginUIMgr.DispatchHostEventToSlot(pluginapi.UISlotPage, "", "host.window_focused", nil)
 		a.pluginUIMgr.DispatchHostEventToSlot(pluginapi.UISlotPageSidebar, "", "host.window_focused", nil)
 	}
-	a.Signals.Notify(kit.DomainPlugins)
+	a.PluginsSignals().BumpUIMount()
 }
 
 func (a *app) onPanelTabMountSeq(tabID int, kind, windowID string, popout bool, mountSeq uint64) {
@@ -122,12 +163,6 @@ func (a *app) onPanelTabMountSeq(tabID int, kind, windowID string, popout bool, 
 
 func (a *app) hasAnyWindowFocused() bool {
 	return (a.Host.IsWindowFocused != nil && a.Host.IsWindowFocused()) || a.HasFocusedPopoutAtomic()
-}
-
-func (a *app) watchDomains(domains ...kit.UIDomain) {
-	for _, d := range domains {
-		_ = a.Signals.Watch(d)
-	}
 }
 
 func boolToFloat32(b bool) float32 {
@@ -156,11 +191,8 @@ func saveScreenCaptureMedia(ctx context.Context, mediaStore sessionops.PluginMed
 func (a *app) initScreenHost(pluginRT *pluginruntime.Runtime, dataDir string) {
 	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir, Store: a.RT.Data.Store}
 	a.screenHost = screenhost.New(screenhost.Config{
-		UsePointerCursor: func() bool {
-			a.Signals.Watch(kit.DomainSettings)
-			return a.Prefs.UsePointerCursorEnabled()
-		},
-		DataDir: dataDir, LifeCtx: func() context.Context { return a.RT.LifeCtx }, PostUI: a.RT.PostUI, ReduceMotion: a.WatchReduceMotion,
+		UsePointerCursor: a.Prefs.UsePointerCursorEnabled,
+		DataDir:          dataDir, LifeCtx: func() context.Context { return a.RT.LifeCtx }, PostUI: a.RT.PostUI, BindMotion: a.BindWindowMotion, ReduceMotion: a.WatchReduceMotion,
 		SaveMedia: func(ctx context.Context, mime string, data []byte) (string, error) {
 			return saveScreenCaptureMedia(ctx, mediaStore, mime, data)
 		},
@@ -188,7 +220,7 @@ func (a *app) initScreenHost(pluginRT *pluginruntime.Runtime, dataDir string) {
 		ResolvePluginOwnedRoots: pluginRT.PluginOwnedRoots,
 	})
 	pluginRT.SetShortcutGestureIssuer(a.pluginUIMgr.NewActivePluginGestureIssuer(pluginRT.InstanceGeneration))
-	if a.MainWindow().OnboardingOpen {
+	if a.MainWindow().IsOnboardingOpen() {
 		a.screenHost.SetShortcutsSuspended(true)
 	}
 }
@@ -366,7 +398,8 @@ func (a *app) publishTurnFinished(sessionID, outcome string) {
 	})
 	a.sessions.OnWorktreeTurnFinished(sid)
 	a.web.OnTurnFinished(sid)
-	a.Signals.Notify(kit.DomainPlugins, kit.DomainOverlays, kit.DomainSidebar)
+	a.PluginsSignals().BumpLightSlots()
+	a.SidebarSignals().BumpSessions()
 }
 
 func canonicalTurnStopReason(outcome string) string {

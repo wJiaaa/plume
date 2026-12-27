@@ -16,8 +16,8 @@ type SearchBoxSpec struct {
 	InputKey    string
 	ClearKey    string
 	Query       *ui.Signal[string]
-	Label       string
-	Placeholder string
+	Label       func() string // 可选无障碍标签读取器（nil 或返回空串时回退 Placeholder）
+	Placeholder func() string // 可选占位文案读取器（nil 视为空串）
 	ClearLabel  func() string // 可选清除按钮文案读取器（nil 或返回空串时默认 "Clear search"）
 	Height      float32
 	FontSize    float32
@@ -59,25 +59,47 @@ func SearchBox(spec SearchBoxSpec) ui.Element {
 		query = ui.NewSignal("")
 	}
 
+	var labelFn func() string
+	if spec.Label != nil || spec.Placeholder != nil {
+		labelFn = func() string {
+			if spec.Label != nil {
+				if v := spec.Label(); v != "" {
+					return v
+				}
+			}
+			if spec.Placeholder != nil {
+				return spec.Placeholder()
+			}
+			return ""
+		}
+	}
 	field := ui.Row().Key(spec.BoxKey).Style(buildInputFrameAttrs(r, inputFrameSpec{
 		height: h,
 		padX:   padX,
 	})...)
 	field.Children(func() {
 		ui.Icon(icons.Search).Style(s.Width(iconSize), s.Height(iconSize), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))
-		ti := ui.TextInputBase(query).Placeholder(spec.Placeholder)
+		ti := ui.TextInputBase(query).Search()
+		if spec.Placeholder != nil {
+			ti.Placeholder(spec.Placeholder)
+		} else {
+			ti.Placeholder("")
+		}
 		if spec.OnChange != nil {
 			ti.OnChange(func() { spec.OnChange(query.Peek()) })
 		}
-		in := ti.Key(spec.InputKey).
-			Label(spec.Label).
-			Style(
-				s.FontSize(fontSize), s.Grow(1), s.MinWidth(0),
-				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-					return s.Of(s.PlaceholderColor(cur.InkFaint), s.TextColor(cur.Ink))
-				}),
-			).
-			ContextMenu(theme.EditContextMenu)
+		in := ti.Key(spec.InputKey)
+		if labelFn != nil {
+			in.Label(labelFn)
+		} else {
+			in.Label("")
+		}
+		in.Style(
+			s.FontSize(fontSize), s.Grow(1), s.MinWidth(0),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.PlaceholderColor(cur.InkFaint), s.TextColor(cur.Ink))
+			}),
+		).ContextMenu(theme.EditContextMenu)
 		if spec.Ref != nil {
 			in.Ref(spec.Ref)
 		}
@@ -127,7 +149,7 @@ func PopoverSearchBar(spec PopoverSearchSpec) {
 		s.Padding(0, theme.Space12), s.Gap(theme.Space8), s.Align(s.Center),
 	).Children(func() {
 		ui.Icon(icons.Search).Style(s.Width(13), s.Height(13), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))
-		ti := ui.TextInputBase(query)
+		ti := ui.TextInputBase(query).Search()
 		if spec.Placeholder != nil {
 			ti.Placeholder(spec.Placeholder).Label(spec.Placeholder)
 		} else {
@@ -142,8 +164,8 @@ func PopoverSearchBar(spec PopoverSearchSpec) {
 			}
 			if k.Mods == 0 && k.Key == ui.KeyEscape {
 				if query.Peek() != "" {
+					// TextKey.SetText 已同步清空输入法组合态与绑定信号 query，此处无需再重复 query.Set("")。
 					k.SetText("")
-					query.Set("")
 					if spec.OnChange != nil {
 						spec.OnChange("")
 					}

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -256,7 +257,9 @@ func atomicSwapDirWithRetry(staging, dest string) error {
 	}
 	if err := atomicfile.RenameWithRetry(staging, dest); err != nil {
 		if hasOld {
-			_ = atomicfile.RenameWithRetry(backup, dest)
+			if rbErr := atomicfile.RenameWithRetry(backup, dest); rbErr != nil {
+				log.Printf("plume: market rollback plugin dir %q failed: %v", dest, rbErr)
+			}
 		}
 		return err
 	}

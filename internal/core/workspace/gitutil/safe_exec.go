@@ -22,16 +22,11 @@ const (
 
 // runGitSafe 以强隔离配置运行只读 Git 命令（用于自动刷新、状态检查、分支查询与 Diff 读取）。
 func runGitSafe(ctx context.Context, dir string, args ...string) (string, error) {
-	return runGitSafeLimited(ctx, dir, 0, args...)
+	return RunSafeReadLimited(ctx, dir, 0, args...)
 }
 
-// RunSafeReadLimited 以强隔离配置运行只读 Git 命令并限制输出大小（供 filechanges 等同域包复用，防恶意仓库 config 注入）。
+// RunSafeReadLimited 以强隔离配置运行只读 Git 命令，并可选限制标准输出上限（供 filechanges 等同域包复用，防恶意仓库 config 注入）。
 func RunSafeReadLimited(ctx context.Context, dir string, maxStdout int64, args ...string) (string, error) {
-	return runGitSafeLimited(ctx, dir, maxStdout, args...)
-}
-
-// runGitSafeLimited 以强隔离配置运行只读 Git 命令，并可选限制标准输出上限。
-func runGitSafeLimited(ctx context.Context, dir string, maxStdout int64, args ...string) (string, error) {
 	prefix := append([]string{"--no-pager"}, safeReadConfigArgs...)
 	dyn, err := dynamicDriverDisableArgs(ctx, dir)
 	if err != nil {

@@ -67,7 +67,7 @@ type cachedRunningLabelWidth struct {
 	valid bool
 }
 
-func (w *cachedRunningLabelWidth) measure(c *ui.Context, text string) float32 {
+func (w *cachedRunningLabelWidth) measure(text string) float32 {
 	if text == "" {
 		w.text, w.width, w.valid = "", 0, true
 		return 0
@@ -75,7 +75,7 @@ func (w *cachedRunningLabelWidth) measure(c *ui.Context, text string) float32 {
 	if w.valid && w.text == text {
 		return w.width
 	}
-	measured := measureRunningLabelW(c, text)
+	measured := measureRunningLabelW(text)
 	w.text, w.width, w.valid = text, measured, true
 	return measured
 }
@@ -219,8 +219,8 @@ func renderRunningPhraseSwap(
 	c := ui.Current()
 	fontStyle := s.Of(s.FontSize(13), s.FontFeatures("tnum"))
 	initStr := ui.Untrack(readText)
-	boxH := anim.OpticalSingleLineBoxHeight(c, 13, initStr)
-	opticalMargin := anim.OpticalSingleLineMarginAttr(c, 13)
+	boxH := anim.OpticalSingleLineBoxHeight(13, initStr)
+	opticalMargin := anim.OpticalSingleLineMarginAttr(13)
 	lastText := initStr
 	readSafeText := func() string {
 		if txt := readText(); txt != "" {

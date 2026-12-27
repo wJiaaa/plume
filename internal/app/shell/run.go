@@ -36,7 +36,6 @@ import (
 	"plume/internal/core/workspace/sandbox"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform"
-	"plume/internal/infra/platform/ota"
 	"plume/internal/infra/storage/applog"
 	pluginruntime "plume/internal/plugin/runtime"
 )
@@ -95,16 +94,7 @@ func Run() {
 	// 必须在 mygo 初始化 CoreText 引擎之前写入应用域 AppleFontSmoothing，重启后的新偏好才能在首帧生效。
 	platform.ApplyMacFontSmoothing(prefs.FontSmoothingEnabled())
 	mygo.Theme.SetSource(mygo.ThemeSource(prefs.Theme))
-	forceIntro, skipIntro, hiddenIntro := deskonboarding.FoxIntroEnvFlags()
-	deskonboarding.PrewarmFoxIntro(deskonboarding.FoxIntroLaunchInput{
-		FoxIntroCompleted:   prefs.FoxIntroCompleted,
-		OnboardingCompleted: prefs.OnboardingCompleted,
-		ForceShowEnv:        forceIntro,
-		SkipEnv:             skipIntro,
-		E2EHiddenEnv:        hiddenIntro,
-		HasDeepLink:         deskonboarding.HasDeepLinkArg(os.Args[1:]),
-		GPUAccelerated:      true,
-	})
+	prewarmFoxIntro(prefs)
 
 	store, storeErr := openStore(dataDir)
 	if storeErr != nil {
@@ -146,7 +136,7 @@ func Run() {
 	if builtinInitErr != nil {
 		// 插件装配失败时撤销该实例，桌面主窗仍可显示错误并处理普通会话。
 		log.Printf("builtin plugins init error: %v", builtinInitErr)
-		a.ErrorText = cmp.Or(a.ErrorText, builtinInitErr.Error())
+		a.SetErrorText(cmp.Or(a.ErrorText, builtinInitErr.Error()))
 		a.pluginRT.Store(nil)
 		a.PluginSurfaces.SetActionCallback(nil)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -160,21 +150,21 @@ func Run() {
 	}
 	linkBundledPluginCLI(dataDir)
 	if projects, projErr := project.Load(dataDir); projErr != nil {
-		a.ErrorText = projErr.Error()
+		a.SetErrorText(projErr.Error())
 	} else {
 		a.Projects = projects
 	}
 	if groups, grpErr := session.LoadGroups(dataDir); grpErr != nil && a.ErrorText == "" {
-		a.ErrorText = grpErr.Error()
+		a.SetErrorText(grpErr.Error())
 	} else if grpErr == nil {
 		a.SessionList.Groups.Items = groups
 	}
 	if provErr := setproviders.LoadProviders(&a.App, &a.settings.providers); provErr != nil && a.ErrorText == "" {
-		a.ErrorText = provErr.Error()
+		a.SetErrorText(provErr.Error())
 	}
 	a.wirePluginProviders(pluginRT)
 	if prefsErr != nil {
-		a.ErrorText = prefsErr.Error()
+		a.SetErrorText(prefsErr.Error())
 	}
 	if err := store.SettleStaleCompactionRuns(context.Background()); err != nil {
 		log.Printf("settle stale compaction runs warning: %v", err)
@@ -184,7 +174,7 @@ func Run() {
 	}
 	sessions, err := store.List(context.Background())
 	if err != nil {
-		a.ErrorText = err.Error()
+		a.SetErrorText(err.Error())
 	} else {
 		a.ReplaceSessionList(sessions)
 		turnhost.PruneStartupPresetsAsync(a.RT, sessions)
@@ -198,36 +188,10 @@ func Run() {
 		// 因为 mygo.App.Run 内部会调用 logCrashes 覆盖 debug.SetCrashOutput 到系统默认 PathLogs/crash.log，
 		// 所以这里在 WhenReady 开头重新绑定回 <dataDir>/logs/crash.log 并释放早期句柄。
 		rebindCrashOutput()
-		forceShow, skipEnv, e2eHidden := deskonboarding.FoxIntroEnvFlags()
-		otaRelaunch := ota.ConsumeRelaunchMarker(filepath.Join(dataDir, "ota-cache"), time.Now())
-		hasDeepLink := deskonboarding.HasDeepLinkArg(os.Args[1:]) || deepLinks.HasPending()
-		introDecision := deskonboarding.DecideFoxIntroLaunch(deskonboarding.FoxIntroLaunchInput{
-			FoxIntroCompleted:   a.Prefs.FoxIntroCompleted,
-			OnboardingCompleted: a.Prefs.OnboardingCompleted,
-			ForceShowEnv:        forceShow,
-			SkipEnv:             skipEnv,
-			E2EHiddenEnv:        e2eHidden,
-			HasDeepLink:         hasDeepLink,
-			IsOTARelaunch:       otaRelaunch,
-			OpenedAtLogin:       mygo.App.WasOpenedAtLogin(),
-			ReduceMotion:        a.isReduceMotionActive(),
-			GPUAccelerated:      true,
-		})
-		if introDecision.ShouldMarkCompleted {
-			// 开播前或因减弱动效跳过时先同步原子落盘，保证中途强退下次直接进首页不再重播。
-			a.markFoxIntroCompletedSync()
-		}
-		if introDecision.ShouldPlay {
-			// 隐藏主窗口首帧先抑制首页像素狐狸与外圈毛玻璃，使截出的首页图与换窗时真窗口外圈同为不透明 WindowBg。
-			mw := a.MainWindow()
-			mw.IntroSuppressWelcomeFox = true
-			mw.IntroSuppressOuterVibrancy = true
-		}
-		defaultMainBounds := deskonboarding.ComputeDefaultMainWindowBounds(
-			deskonboarding.DefaultMainWindowWidth,
-			deskonboarding.DefaultMainWindowHeight,
-			deskonboarding.CollectDisplaySpecs(),
-		)
+		e2eHidden := os.Getenv("PLUME_E2E_HIDDEN") == "1"
+		playIntro := a.decideFoxIntro(deepLinks.HasPending())
+		// 开场期间主窗口先藏着，由开场在合适的时机显示。
+		keepHidden := e2eHidden || playIntro
 		options := mygo.WindowOptions{
 			Title:          "Plume",
 			Width:          deskonboarding.DefaultMainWindowWidth,
@@ -236,44 +200,24 @@ func Run() {
 			MinHeight:      500,
 			TitleBarStyle:  mygo.TitleBarHidden,
 			TitleBarHeight: int(kit.MainToolbarHeight),
-			// 打开在上次关掉的位置；无历史记录时使用上方算好的整屏居中位置。
+			// 打开在上次关掉的位置；无历史记录时居中。
 			StateKey: "main",
-			Hidden:   e2eHidden || introDecision.ShouldPlay,
+			Hidden:   keepHidden,
 			Content:  ui.View(a.view),
 		}
-		if !defaultMainBounds.Empty() {
-			options.Width = defaultMainBounds.Dx()
-			options.Height = defaultMainBounds.Dy()
-			options.Position = &mygo.Point{
-				X: defaultMainBounds.Min.X,
-				Y: defaultMainBounds.Min.Y,
-			}
-		}
+		placeMain := prepareMainWindowPlacement(&options, playIntro)
+		// Linux 沿用 TitleBarHidden；MyGo beta.17（#4684）起隐藏标题栏在 Linux 同样按 TitleBarHeight 居中并自动缩放窗口控制按钮图标。
 		if runtime.GOOS == "darwin" {
 			// MyGo beta.14 起隐藏标题栏会在 macOS 自动按 TitleBarHeight 垂直居中红绿灯并沿用原生水平缩进。
 			options.TitleBarStyle = mygo.TitleBarHiddenInset
-			if prefs.VibrancyEnabled() {
-				options.Vibrancy = mygo.VibrancyHUD
-			}
 		} else if runtime.GOOS == "windows" {
-			// Windows 使用自绘三枚原生风控制钮，支持设置/弹窗遮罩打开时同步压暗按钮。
+			// Windows 使用自绘三枚原生风控制钮，保留 TitleBarHidden + HideWindowButtons（严禁改为 Frameless）。
 			options.HideWindowButtons = true
 		}
-		mainOrigin, hasMainOrigin := savedWindowOrigin("main")
-		if !hasMainOrigin && !defaultMainBounds.Empty() {
-			mainOrigin, hasMainOrigin = mygo.Point{X: defaultMainBounds.Min.X, Y: defaultMainBounds.Min.Y}, true
-		}
+		vibrancyPlan := deskbridge.PrepareMainWindowVibrancy(&options, prefs.VibrancyEnabled(), keepHidden)
 		deskweb.RegisterProtocols()
 		win := mygo.NewWindow(options)
-		if introDecision.ShouldPlay {
-			// 开场的小窗口从正中放大成主窗口，所以不沿用上次的位置，只保留上次的大小。
-			if at, ok := centerMainWindow(win); ok {
-				mainOrigin, hasMainOrigin = at, true
-			}
-		}
-		if hasMainOrigin {
-			pinMainWindowOrigin(win, mainOrigin)
-		}
+		placeMain(win)
 		a.mainWin.Store(win)
 		a.RT.BindDispatch(win.Update)
 		if builtinInitErr != nil {
@@ -284,18 +228,10 @@ func Run() {
 		}
 		// 窗口就绪后立即拉取一次 Steward 状态，防止窗口创建前发生的代管切换丢失。
 		a.steward.SyncBannerFromRuntime()
-		if runtime.GOOS == "darwin" {
-			a.Host.SetVibrancy = func(on bool) {
-				if on {
-					win.SetVibrancy(mygo.VibrancyHUD)
-					return
-				}
-				win.SetVibrancy(mygo.VibrancyNone)
-			}
-		}
 		a.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID})
 		_ = deskbridge.SetupDesktopBridge(win, &a.App, &a.desktop.bridge, pluginRT, deepLinks)
-		if introDecision.ShouldPlay {
+		deskbridge.BindMainWindowVibrancy(win, &a.App, vibrancyPlan)
+		if playIntro {
 			a.startFoxIntro(win, false, introQuiet || e2eHidden)
 		}
 		deskmedia.GarbageCollectMediaAsync(&a.App)

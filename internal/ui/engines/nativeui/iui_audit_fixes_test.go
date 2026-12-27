@@ -110,7 +110,7 @@ func TestIUINodeErrorLocalizedNotInternalEnglish(t *testing.T) {
 	}
 }
 
-func TestIUILegacyArchiveInactiveTabSentPreserved(t *testing.T) {
+func TestIUIValuesFingerprintIncludesInactiveTabDefaults(t *testing.T) {
 	src := `<Stack>
   <Tabs id="t1" default="a">
     <Tab id="a" label="基础"><Input name="host" label="主机" default="localhost" /></Tab>
@@ -118,25 +118,85 @@ func TestIUILegacyArchiveInactiveTabSentPreserved(t *testing.T) {
   </Tabs>
   <Button id="submit" label="提交" send="提交配置" />
 </Stack>`
-	// 构造旧版存档：用户从未打开高级页签，当时只在默认值里记录了激活页签的 host="localhost"。
-	oldState := NewBlockState()
-	oldState.SetDefaults(map[string]any{"host": "localhost"})
-	oldState.MarkButtonSent("submit")
-	raw := oldState.MarshalState()
-	// 重新加载旧存档并走宽容渲染路径。
-	reloaded := UnmarshalState(json.RawMessage(raw))
+
+	st := NewBlockState()
+	sendCount := 0
 	tt := ui.NewTester(func() {
+		RenderLive(func() string { return src }, func() bool { return false }, st, RenderOptions{
+			Key:         "tab-fp",
+			Interactive: func() bool { return true },
+			Labels:      Labels{Sent: "已发送"},
+			OnSend: func(_, _ string) bool {
+				sendCount++
+				return true
+			},
+		})
+	}, 720, 600)
+	defer tt.Close()
+	tt.Frame()
+
+	// 指纹必须覆盖所有实际参与发送的有效默认值（含非默认页签中的 token）。
+	expected := NewBlockState()
+	expected.SetDefaults(map[string]any{"host": "localhost", "token": "secret-default"})
+	if got, want := st.ValuesFingerprint(), expected.ValuesFingerprint(); got != want {
+		t.Fatalf("fingerprint should cover all effective defaults: got=%s want=%s defaults=%v", got, want, st.defaults)
+	}
+
+	// 当前会话发送后锁定，避免重复发送；持久化并重新加载同一块后保持锁定。
+	clickByText(t, tt, "提交")
+	tt.Frame()
+	if sendCount != 1 || !st.IsButtonSent("submit") {
+		t.Fatalf("expected button sent and locked once, sendCount=%d sent=%v", sendCount, st.Sent)
+	}
+	clickByText(t, tt, "已发送")
+	tt.Frame()
+	if sendCount != 1 {
+		t.Fatalf("locked button must prevent duplicate send, got sendCount=%d", sendCount)
+	}
+
+	reloaded := UnmarshalState(json.RawMessage(st.MarshalState()))
+	ttReload := ui.NewTester(func() {
 		RenderLive(func() string { return src }, func() bool { return false }, reloaded, RenderOptions{
-			Key:         "legacy-tab",
+			Key:         "tab-fp-reload",
 			Interactive: func() bool { return true },
 			Labels:      Labels{Sent: "已发送"},
 		})
 	}, 720, 600)
-	_ = tt
+	defer ttReload.Close()
+	ttReload.Frame()
 	if !reloaded.IsButtonSent("submit") {
-		t.Fatalf("legacy archive lost sent status because inactive tab defaults were collected: defaults=%v values=%v sent=%v curFP=%s",
-			reloaded.defaults, reloaded.Values, reloaded.Sent, reloaded.ValuesFingerprint())
+		t.Fatalf("reloaded state with matching effective defaults should stay sent: defaults=%v sent=%v curFP=%s",
+			reloaded.defaults, reloaded.Sent, reloaded.ValuesFingerprint())
 	}
+
+	// 修改非默认页签字段后指纹立即改变并解锁。
+	reloaded.SetValue("token", "rotated")
+	ttReload.Frame()
+	if reloaded.IsButtonSent("submit") {
+		t.Fatalf("editing inactive-tab field must unlock sent button")
+	}
+
+	// 仅包含激活页签默认值的旧指纹不再被兼容保留。
+	partialOnly := NewBlockState()
+	partialOnly.SetDefaults(map[string]any{"host": "localhost"})
+	partialOnly.MarkButtonSent("submit")
+	partialReloaded := UnmarshalState(json.RawMessage(partialOnly.MarshalState()))
+	ttPartial := ui.NewTester(func() {
+		RenderLive(func() string { return src }, func() bool { return false }, partialReloaded, RenderOptions{
+			Key:         "tab-fp-partial",
+			Interactive: func() bool { return true },
+			Labels:      Labels{Sent: "已发送"},
+		})
+	}, 720, 600)
+	defer ttPartial.Close()
+	ttPartial.Frame()
+	if partialReloaded.IsButtonSent("submit") {
+		t.Fatalf("fingerprint without inactive-tab default must not match full effective defaults")
+	}
+
+	assertCleanReactive(t, tt)
+	assertCleanReactive(t, ttReload)
+	assertCleanReactive(t, ttPartial)
 }
 
 func TestIUIInactiveTabDefaultsComputeAndSend(t *testing.T) {

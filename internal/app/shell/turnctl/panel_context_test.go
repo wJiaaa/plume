@@ -152,8 +152,7 @@ func TestCaptureWorkspacePanelContextCoversAllPanelKindsStatesAndIsolation(t *te
 
 func TestAdoptDraftMigratesPanelEvenWhenSwitchedAway(t *testing.T) {
 	ctrl, a, _ := newTestTurnController(t)
-	draftView := &state.SessionView{Id: ""}
-	a.Draft = draftView
+	draftView := a.CreateDraftView()
 	a.Views["sess-other"] = &state.SessionView{Id: "sess-other"}
 	a.CurrentID = "sess-other"
 	a.ActivePane().SessionID = "sess-other"

@@ -18,10 +18,14 @@ func (c *Controller) BuildStageTopRow(
 	width, stageH, leftPad, rightPad float32,
 	renderTitle func(req StagePaneTopRowReq),
 ) bool {
-	if !c.IsStageActive() {
+	// 外层与下方 ui.Show 已响应式追踪 IsStageActive，此处仅为构建体同步入口门控。
+	if !ui.Untrack(c.IsStageActive) {
 		return false
 	}
-	winW := c.windowWidth()
+	winW := ui.Untrack(ui.Current().Size().Get).Width
+	if winW <= 0 {
+		winW = c.windowWidth()
+	}
 	if winW <= 0 {
 		winW = width
 	}
@@ -32,10 +36,10 @@ func (c *Controller) BuildStageTopRow(
 	}
 	r := theme.Reader()
 	readMsgs := c.messagesReader()
-	lineFloatCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })
 	rev := c.ensureRev()
 	layMemo := ui.NewMemoFunc(func() pane.SplitLayout {
 		rev.Get()
+		_ = c.app.WatchStageNav()
 		ww := c.reactiveWindowWidth(width)
 		w := width
 		if ww > 0 && ww < w {
@@ -54,7 +58,7 @@ func (c *Controller) BuildStageTopRow(
 				s.Width(pane.SplitDividerWidth), s.NoShrink(true), s.Height(s.Fill),
 				s.Align(s.Center), s.Justify(s.Center),
 			).Children(func() {
-				ui.Box().Style(s.Width(pane.SplitDividerWidth), s.Height(splitTopDividerHeight), s.Background(lineFloatCol))
+				ui.Box().Style(s.Width(pane.SplitDividerWidth), s.Height(splitTopDividerHeight), s.Background(s.Palette.BorderStrong))
 			})
 			c.buildTopRowPane(r, readMsgs, pane.SplitSideRight, layMemo, stageH, 10, rightPad, renderTitle)
 		})
@@ -156,7 +160,7 @@ func (c *Controller) buildFallbackTopTitle(
 		return c.resolveSessionTitle(slot.SessionID, readMsgs())
 	}).Style(
 		s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium),
-		s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+		s.TextColor(s.Palette.Text),
 		s.MaxLines(1), s.Shrink(1), s.MinWidth(0),
 	)
 	ui.Spacer().Style(s.MinWidth(4))

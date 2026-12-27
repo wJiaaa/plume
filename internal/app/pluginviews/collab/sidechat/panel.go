@@ -139,22 +139,20 @@ func BuildPanel(v pluginsurface.View, deps Deps) {
 		unsub()
 	})
 
-	// 因为构建期内直接写信号（含宿主 AddChildQuote）会触发 OwnedWrites，所以挂载后经 uiCtx.Post 异步投递并拉取权威状态。
-	if uiCtx := ui.Current(); uiCtx != nil {
-		uiCtx.Post(func() {
-			if !ctrl.mounted {
-				return
+	// 因为构建期内直接写信号（含宿主 AddChildQuote）会触发 OwnedWrites，所以挂载后经 ui.Current().Post 异步投递并拉取权威状态。
+	ui.Current().Post(func() {
+		if !ctrl.mounted {
+			return
+		}
+		if hasInitQuote && deps.AddChildQuote != nil {
+			if initDraft.Quote != "" {
+				targetSID := firstNonEmpty(initDraft.SessionID, initDraft.SideID, initChildID)
+				ctrl.applyStructuredQuote(targetSID, initDraft.QuoteID, initDraft.Quote, firstNonEmpty(initDraft.FromLabel, initDraft.From))
 			}
-			if hasInitQuote && deps.AddChildQuote != nil {
-				if initDraft.Quote != "" {
-					targetSID := firstNonEmpty(initDraft.SessionID, initDraft.SideID, initChildID)
-					ctrl.applyStructuredQuote(targetSID, initDraft.QuoteID, initDraft.Quote, firstNonEmpty(initDraft.FromLabel, initDraft.From))
-				}
-				ctrl.applyPendingQuotes(initChildID, initPendingQuotes)
-			}
-			ctrl.fetchInitialState()
-		})
-	}
+			ctrl.applyPendingQuotes(initChildID, initPendingQuotes)
+		}
+		ctrl.fetchInitialState()
+	})
 
 	ctrl.buildRoot()
 }
@@ -353,7 +351,7 @@ func (c *panelController) buildRoot() {
 	// 始终保持 Width(Fill)/Grow(1)/MinHeight(0) 自然贴合宿主面板容器，严禁用固定像素宽高覆写，避免面板展开/收起动画帧滞后。
 	ui.Column().Key(c.viewKey).Style(
 		s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip),
-		s.Background(theme.ColorOf(c.r, palShell)),
+		s.Background(s.Palette.Background),
 	).Children(func() {
 		c.buildScopedShortcuts()
 		c.buildErrorBanner()
@@ -386,7 +384,13 @@ func (c *panelController) buildMainBody() {
 	).Children(func() {
 		ui.DynamicOn(c.boundChildSig.Get, func(childSessionID string) {
 			if childSessionID == "" {
-				c.buildEmptyBody()
+				// 首次同步期间沿用子窗格的欢迎布局，避免输入框挂载时重新居中。
+				ui.Show(c.initDoneSig, c.buildEmptyBody, func() {
+					BuildEmptyState(c.viewKey + "-empty")
+					if c.deps.BuildPendingComposer != nil {
+						c.deps.BuildPendingComposer()
+					}
+				})
 				c.buildTaskStrip()
 				return
 			}
@@ -434,7 +438,7 @@ func (c *panelController) buildEmptyBody() {
 			PadBottom: 8,
 		})
 		ui.Show(func() bool {
-			return c.initDoneSig.Get() && c.view.Call != nil && firstNonEmpty(c.stateSig.Get().ParentSessionID, c.view.OwnerSessionID, c.view.SessionID) != ""
+			return c.view.Call != nil && firstNonEmpty(c.stateSig.Get().ParentSessionID, c.view.OwnerSessionID, c.view.SessionID) != ""
 		}, func() {
 			action.Button(action.ButtonSpec{
 				Key:      c.viewKey + "-empty-start",

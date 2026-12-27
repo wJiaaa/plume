@@ -2,6 +2,7 @@
 package diagnostics
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -102,12 +103,14 @@ type JobsPanelState struct {
 	Endpoints          map[string][]bgjobs.ServiceEndpoint
 	EndpointsSessionID string
 	EndpointsLoaded    bool
+	endpointsRev       *ui.Signal[uint64]
 	DiscoveryError     string
 	LastDiscoveredAt   time.Time
 
 	BusyJobID        string
 	ConfirmForceKill *ForceKillConfirm
 	ActionError      string
+	modalRev         *ui.Signal[uint64]
 
 	LocateJobID    string
 	HighlightJobID string
@@ -141,6 +144,11 @@ func (s *JobsPanelState) EnsureInit() {
 
 // ResetForSession 在切换会话时幂等清理失效的展开态、端口发现缓存、完整日志抽屉与强停确认框。
 func (s *JobsPanelState) ResetForSession(sessionID string) {
+	s.ResetForSessionDeferred(sessionID, nil)
+}
+
+// ResetForSessionDeferred 与 ResetForSession 语义相同；当在视图构建体内调用时由调用方显式传入 c.Post 延迟写信号防 OwnedWrites。
+func (s *JobsPanelState) ResetForSessionDeferred(sessionID string, post func(func())) {
 	if s == nil {
 		return
 	}
@@ -154,14 +162,30 @@ func (s *JobsPanelState) ResetForSession(sessionID string) {
 	s.ExpandedJobs = map[string]bool{}
 	s.TermOpen = nil
 	s.Outputs = map[string]*JobOutputCache{}
-	s.CloseFullLog()
+	hadModal := s.FullLogDrawerOpen || s.ConfirmForceKill != nil
+	s.closeFullLogState()
+	hadEndpoints := len(s.Endpoints) > 0
 	s.Endpoints = map[string][]bgjobs.ServiceEndpoint{}
 	s.EndpointsSessionID = ""
 	s.EndpointsLoaded = false
+	if hadEndpoints {
+		if post != nil {
+			post(s.bumpEndpointsRev)
+		} else {
+			s.bumpEndpointsRev()
+		}
+	}
 	s.DiscoveryError = ""
 	s.LastDiscoveredAt = time.Time{}
 	s.BusyJobID = ""
 	s.ConfirmForceKill = nil
+	if hadModal {
+		if post != nil {
+			post(s.bumpModalRev)
+		} else {
+			s.bumpModalRev()
+		}
+	}
 	s.ActionError = ""
 	s.LocateJobID = ""
 	s.HighlightJobID = ""
@@ -306,6 +330,7 @@ func (s *JobsPanelState) OpenFullLog(job bgjobs.JobSnapshot) {
 	s.FullLogError = ""
 	s.FullLogLoading = true
 	resetScroll(&s.FullLogScroll)
+	s.bumpModalRev()
 }
 
 // SetFullLogResult 写入 ≤2MiB 完整日志读取结果。
@@ -319,11 +344,7 @@ func (s *JobsPanelState) SetFullLogResult(jobID, text string, truncated bool, er
 	s.FullLogError = errText
 }
 
-// CloseFullLog 关闭完整日志抽屉。
-func (s *JobsPanelState) CloseFullLog() {
-	if s == nil {
-		return
-	}
+func (s *JobsPanelState) closeFullLogState() {
 	s.FullLogDrawerOpen = false
 	s.FullLogJobID = ""
 	s.FullLogCommand = ""
@@ -333,6 +354,18 @@ func (s *JobsPanelState) CloseFullLog() {
 	s.FullLogError = ""
 	s.FullLogLoading = false
 	resetScroll(&s.FullLogScroll)
+}
+
+// CloseFullLog 关闭完整日志抽屉。
+func (s *JobsPanelState) CloseFullLog() {
+	if s == nil {
+		return
+	}
+	wasOpen := s.FullLogDrawerOpen
+	s.closeFullLogState()
+	if wasOpen {
+		s.bumpModalRev()
+	}
 }
 
 // RequestForceKill 在任务处于 StatusStopping 时进入强停二次确认态；非停止中任务拒绝直接弹窗。
@@ -345,6 +378,7 @@ func (s *JobsPanelState) RequestForceKill(job bgjobs.JobSnapshot) bool {
 		Command:     job.Command,
 		Description: job.Description,
 	}
+	s.bumpModalRev()
 	return true
 }
 
@@ -353,10 +387,69 @@ func (s *JobsPanelState) CancelForceKill() {
 	if s == nil {
 		return
 	}
+	hadConfirm := s.ConfirmForceKill != nil
 	s.ConfirmForceKill = nil
+	if hadConfirm {
+		s.bumpModalRev()
+	}
 }
 
-// SetEndpoints 更新按需发现的端口列表快照。
+// WatchModalRev 响应式读取并订阅后台任务面板强停确认框与完整日志抽屉的开关修订号。
+func (s *JobsPanelState) WatchModalRev() uint64 {
+	if s == nil {
+		return 0
+	}
+	if s.modalRev == nil {
+		s.modalRev = ui.NewSignal(uint64(0))
+	}
+	return s.modalRev.Get()
+}
+
+func (s *JobsPanelState) bumpModalRev() {
+	if s == nil {
+		return
+	}
+	if s.modalRev == nil {
+		s.modalRev = ui.NewSignal(uint64(0))
+	}
+	s.modalRev.Set(s.modalRev.Peek() + 1)
+}
+
+// EndpointsRev 响应式读取并订阅已发现端口快照的修订号。
+func (s *JobsPanelState) EndpointsRev() uint64 {
+	if s == nil {
+		return 0
+	}
+	if s.endpointsRev == nil {
+		s.endpointsRev = ui.NewSignal(uint64(0))
+	}
+	return s.endpointsRev.Get()
+}
+
+func (s *JobsPanelState) bumpEndpointsRev() {
+	if s == nil {
+		return
+	}
+	if s.endpointsRev == nil {
+		s.endpointsRev = ui.NewSignal(uint64(0))
+	}
+	s.endpointsRev.Set(s.endpointsRev.Peek() + 1)
+}
+
+func endpointsMapEqual(a, b map[string][]bgjobs.ServiceEndpoint) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for id, listA := range a {
+		listB, ok := b[id]
+		if !ok || !slices.Equal(listA, listB) {
+			return false
+		}
+	}
+	return true
+}
+
+// SetEndpoints 更新按需发现的端口列表快照，仅在端口映射实际变化时推进 EndpointsRev。
 func (s *JobsPanelState) SetEndpoints(sessionID string, eps map[string][]bgjobs.ServiceEndpoint, errText string, now time.Time) {
 	if s == nil {
 		return
@@ -368,11 +461,15 @@ func (s *JobsPanelState) SetEndpoints(sessionID string, eps map[string][]bgjobs.
 			copied[id] = append([]bgjobs.ServiceEndpoint(nil), list...)
 		}
 	}
+	changed := !endpointsMapEqual(s.Endpoints, copied)
 	s.Endpoints = copied
 	s.EndpointsSessionID = sessionID
 	s.EndpointsLoaded = true
 	s.DiscoveryError = strings.TrimSpace(errText)
 	s.LastDiscoveredAt = now
+	if changed {
+		s.bumpEndpointsRev()
+	}
 }
 
 // EndpointsFor 返回某条任务已发现的监听端口列表（优先取按需发现结果，回落任务自身声明的 Advertised URL）。

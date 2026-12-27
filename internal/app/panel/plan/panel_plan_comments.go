@@ -1,8 +1,7 @@
-// panel_plan_comments.go 承载计划面板等批态序号评论区、选区引文提取与已批计划收集逻辑。
+// panel_plan_comments.go 承载计划面板等批态序号评论区、选区引文提取与待批计划匹配逻辑。
 package plan
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -13,7 +12,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
-	"plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
@@ -28,8 +26,6 @@ func (a *view) buildPlanReviewCommentBar(
 	bump func(),
 ) {
 	pal := theme.Reader()
-	ink := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	cmScroll := ui.NewScrollState()
 
@@ -63,8 +59,8 @@ func (a *view) buildPlanReviewCommentBar(
 
 	ui.Column().Key(fmt.Sprintf("plan-review-bar-%d", tabID)).Style(
 		s.NoShrink(true), s.Width(s.Fill), s.Padding(10, 12), s.Gap(8), s.BorderWidth(1, 0, 0, 0),
-		s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Card })),
-		s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Line })),
+		s.Background(s.Palette.Surface),
+		s.BorderColor(s.Palette.Border),
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.Text(func() string {
@@ -75,7 +71,7 @@ func (a *view) buildPlanReviewCommentBar(
 					cnt = len(rev.Comments)
 				}
 				return locales.PlanReviewCommentsCount(cnt)
-			}).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.Grow(1), s.MinWidth(0))
+			}).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0))
 			ui.Show(func() bool { return selectedQuote.Get() != "" }, func() {
 				kit.SmallPillButton(fmt.Sprintf("plan-use-sel-%d", tabID), locales.PlanUseSelectionButton, false, func() {
 					if sel := selectedQuote.Peek(); sel != "" {
@@ -154,7 +150,7 @@ func (a *view) buildPlanReviewCommentBar(
 								desc = fmt.Sprintf("「%s」 %s", it.quote, it.note)
 							}
 							ui.Text(desc).Tooltip(desc).Style(
-								s.FontSize(12), s.TextColor(ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+								s.FontSize(12), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 							)
 							action.IconButton(action.IconSpec{
 								Key:      it.rowKey + "-rm",
@@ -179,7 +175,7 @@ func (a *view) buildPlanReviewCommentBar(
 			ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Text(func() string {
 					return "“" + strings.TrimSpace(quoteInput.Get()) + "”"
-				}).Style(s.FontSize(11.5), s.TextColor(inkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+				}).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 				action.IconButton(action.IconSpec{
 					Key:      fmt.Sprintf("plan-clear-q-%d", tabID),
 					Icon:     icons.Close,
@@ -210,7 +206,7 @@ func (a *view) buildPlanReviewCommentBar(
 					})
 				inp := ti.Key(fmt.Sprintf("plan-cm-in-%d", tabID)).
 					Label(ph).
-					Style(s.Width(s.Fill), s.FontSize(12), s.TextColor(ink), s.PlaceholderColor(inkFaint)).
+					Style(s.Width(s.Fill), s.FontSize(12), s.TextColor(s.Palette.Text), s.PlaceholderColor(inkFaint)).
 					ContextMenu(theme.EditContextMenu)
 				if st := a.host.tabState(tabID); st != nil {
 					inp.Ref(&st.CommentInputHandle)
@@ -241,70 +237,6 @@ func pendingPlanForSession(ar *state.AgentRuntimeState, sessionID string) *state
 		}
 	}
 	return nil
-}
-
-func collectApprovedPlansCached(ar *state.AgentRuntimeState, view *state.SessionView) []statewf.ApprovedPlanEntry {
-	if view == nil {
-		return nil
-	}
-	var sigBuf strings.Builder
-	fmt.Fprintf(&sigBuf, "m:%d", len(view.Messages))
-	for i, m := range view.Messages {
-		if m == nil || m.Mine {
-			continue
-		}
-		for j, tc := range m.ToolCalls {
-			if tc != nil && tc.Name == "submit_plan" && !tc.IsError && len(tc.Details) > 0 {
-				fmt.Fprintf(&sigBuf, "|%d:%d:%s:%d", i, j, tc.Id, len(tc.Details))
-			}
-		}
-	}
-	sig := sigBuf.String()
-	sid := view.UiKey()
-	if ar != nil {
-		ar.Workflow.EnsureInit()
-		if cached, ok := ar.Workflow.ApprovedPlansCache[sid]; ok && cached.Signature == sig {
-			return cached.Items
-		}
-	}
-	out := collectApprovedPlans(view)
-	if ar != nil {
-		ar.Workflow.ApprovedPlansCache[sid] = statewf.ApprovedPlansCacheEntry{
-			Signature: sig,
-			Items:     out,
-		}
-	}
-	return out
-}
-
-func collectApprovedPlans(view *state.SessionView) []statewf.ApprovedPlanEntry {
-	if view == nil {
-		return nil
-	}
-	var out []statewf.ApprovedPlanEntry
-	for _, m := range view.Messages {
-		if m == nil || m.Mine {
-			continue
-		}
-		for _, tc := range m.ToolCalls {
-			if tc == nil || tc.Name != "submit_plan" || tc.IsError || len(tc.Details) == 0 {
-				continue
-			}
-			var det workflow.PlanDetails
-			if json.Unmarshal(tc.Details, &det) == nil && det.Status == "approved" {
-				out = append(out, statewf.ApprovedPlanEntry{
-					ToolCallID: tc.Id,
-					Title:      det.Title,
-					Plan:       det.Plan,
-					File:       det.File,
-					Notes:      det.Notes,
-					Handoff:    det.Handoff,
-					Model:      det.HandoffModel,
-				})
-			}
-		}
-	}
-	return out
 }
 
 func extractSelectedPlanQuote(docEl ui.Element) string {

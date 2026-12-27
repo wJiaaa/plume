@@ -253,7 +253,7 @@ jobs:
             ~/.cache/plume-build-downloads
             ~/Library/Caches/mygo
             ~/.cache/plume-mygo-patched
-          key: plume-build-darwin-${{ matrix.arch }}-${{ hashFiles('go.sum', 'scripts/build/bundle_tools.py', 'scripts/build/mygo-*.patch') }}
+          key: plume-build-darwin-${{ matrix.arch }}-${{ hashFiles('go.sum', 'scripts/build/bundle_tools.py', 'scripts/build/mygo-*.patch', 'scripts/build/mygo_locale.py') }}
           restore-keys: |
             plume-build-darwin-${{ matrix.arch }}-
 
@@ -455,7 +455,7 @@ jobs:
             ~/AppData/Local/plume-build-downloads
             ~/AppData/Local/mygo
             ~/.cache/plume-mygo-patched
-          key: plume-build-windows-${{ matrix.arch }}-${{ hashFiles('go.sum', 'scripts/build/bundle_tools.py', 'scripts/build/mygo-*.patch') }}
+          key: plume-build-windows-${{ matrix.arch }}-${{ hashFiles('go.sum', 'scripts/build/bundle_tools.py', 'scripts/build/mygo-*.patch', 'scripts/build/mygo_locale.py') }}
           restore-keys: |
             plume-build-windows-${{ matrix.arch }}-
 
@@ -651,7 +651,7 @@ jobs:
             ~/.cache/plume-build-downloads
             ~/.cache/mygo
             ~/.cache/plume-mygo-patched
-          key: plume-build-linux-${{ matrix.arch }}-${{ hashFiles('go.sum', 'scripts/build/bundle_tools.py', 'scripts/build/mygo-*.patch') }}
+          key: plume-build-linux-${{ matrix.arch }}-${{ hashFiles('go.sum', 'scripts/build/bundle_tools.py', 'scripts/build/mygo-*.patch', 'scripts/build/mygo_locale.py') }}
           restore-keys: |
             plume-build-linux-${{ matrix.arch }}-
 

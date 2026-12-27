@@ -183,9 +183,14 @@ func (s *WebSearchState) Invalidate() {
 	}
 }
 
-// HasChildOverlay 报告当前是否打开了密钥清除确认弹窗。
+// HasChildOverlay 响应式报告当前是否打开了密钥清除确认弹窗。
 func (s *WebSearchState) HasChildOverlay() bool {
-	return s != nil && s.ConfirmClearKey != ""
+	if s == nil {
+		return false
+	}
+	s.ensureSignals()
+	_ = s.confirmSig.Get()
+	return s.ConfirmClearKey != ""
 }
 
 // ResetOverlays 清理弹窗与输入框焦点状态。

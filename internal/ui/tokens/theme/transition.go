@@ -8,20 +8,11 @@ import (
 	"plume/internal/ui/tokens/motion"
 )
 
-// StripColorLag 剥离 Transition 上的 Colors 与 Shadow 颜色滞后，
-// 防止 mygo/ui 在主题逐帧 Oklab 渐变期间不断重置计时器导致拖尾撕裂。
-func StripColorLag(tr ui.Transition) ui.Transition {
-	return motion.StripColorLag(tr)
-}
-
-// SanitizeMotion 清洗结构性出入场过渡规格：剥离颜色与阴影滞后，保留位移、缩放、折叠与淡入淡出。
-func SanitizeMotion(sp motion.Spec) motion.Spec {
-	return sp.WithoutColorLag()
-}
-
-// MotionAttr 返回已剥离颜色/阴影滞后的结构性过渡 style.Attr，可直接传入 el.Style(...)。
+// MotionAttr 是剥离颜色/阴影滞后并生成最终结构性过渡 style.Attr 的唯一入口，可直接传入 el.Style(...)。
+// 因为 MyGo 会把所有绘制/布局开关均为 false 的 ui.Transition 解释为“启用全部绘制属性（含 Colors）”，
+// 所以剥离 Colors/Shadow 后若剩余开关全空，此处经 motion.SanitizeSpec 直接返回 ui.Animate(nil) 彻底关闭过渡。
 func MotionAttr(sp motion.Spec) s.Attr {
-	return SanitizeMotion(sp).Attr()
+	return motion.SanitizeSpec(sp, true)
 }
 
 // ApplyMotion 是全站所有结构性过渡（弹窗、浮层、抽屉、遮罩、折叠、标签弹入、Toast、换词滚动）的统一安全入口。
@@ -52,6 +43,9 @@ func HoverWithAttr(sp motion.Spec, animating bool) s.Attr {
 // 在全局主题渐变期、减少动态效果或主题 Epoch 世代切换时直接 Jump 到目标色（零滞后、零旧色回闪）；
 // 稳态交互下按 anim 平滑过渡。
 func AnimateColorTo(pal ui.Reader[Palette], target func() s.Color, anim ui.Animation) *ui.AnimatedColor {
+	if pal == nil {
+		return ui.AnimateColorTo(target, anim)
+	}
 	initP := pal.Peek()
 	initC := ui.Untrack(target)
 	ac := ui.NewAnimatedColor(initC, anim)

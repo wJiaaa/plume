@@ -24,7 +24,8 @@ func TestTranscriptScrollbarDoesNotWakeBelowComposer(t *testing.T) {
 	for _, draft := range []string{"", "第一行\n第二行\n第三行\n第四行\n第五行\n第六行"} {
 		cp := h.app.ActivePane()
 		cp.EnsureComposer().Input = draft
-		h.app.Signals.Notify()
+		cp.EnsureComposer().ComposerSignals().BumpDraft()
+		h.notifyAll()
 		h.settle()
 		vp := h.app.TranscriptViewportFor(cp, h.app.CurrentView())
 		if vp.ListEl == nil {

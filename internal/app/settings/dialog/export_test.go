@@ -5,6 +5,7 @@ import (
 	"plume/internal/app/settings/dialog/defaultmodels"
 	memset "plume/internal/app/settings/dialog/memory"
 	persview "plume/internal/app/settings/dialog/personalization"
+	searchset "plume/internal/app/settings/dialog/searchindex"
 )
 
 // DefaultModelsStateForTest 返回绑定在 h 上的默认模型页强类型状态，仅供同域测试使用。
@@ -20,4 +21,9 @@ func PersonalizationStateForTest(h *Host) *persview.State {
 // MemoryStateForTest 返回绑定在 h 上的记忆页强类型状态，仅供同域测试使用。
 func MemoryStateForTest(h *Host) *memset.State {
 	return h.memoryState()
+}
+
+// WebSearchStateForTest 返回绑定在 h 上的网页搜索页强类型状态，仅供同域测试使用。
+func WebSearchStateForTest(h *Host) *searchset.WebSearchState {
+	return h.webSearchState()
 }

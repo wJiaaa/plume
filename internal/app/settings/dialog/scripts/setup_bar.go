@@ -51,7 +51,6 @@ func BuildSetupStatusBar(bar *statediag.SetupStatusBar, ic Icons, now time.Time)
 	})
 
 	r := theme.Reader()
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 	ui.Row().Key("scripts-setup-status-bar").Style(
@@ -63,7 +62,7 @@ func BuildSetupStatusBar(bar *statediag.SetupStatusBar, ic Icons, now time.Time)
 	).Children(func() {
 		ui.Icon(icons.RefreshCw).Style(s.Width(13), s.Height(13), s.TextColor(accent), s.NoShrink(true))
 		ui.Text(func() string { return locales.ScriptsSetupRunning(bar.ScriptName) }).Style(
-			s.FontSize(theme.FontCaption), s.TextColor(inkMuted),
+			s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted),
 			s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 		)
 		ui.Text(func() string {

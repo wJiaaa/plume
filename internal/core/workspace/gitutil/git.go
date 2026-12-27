@@ -63,13 +63,9 @@ type BranchList struct {
 	Remote  []string
 }
 
-// runGit 与 runGitLimited 统一委托给只读强隔离执行器（同时剥离 GIT_* 仓库绑定变量并禁用危险配置键）。
+// runGit 统一委托给只读强隔离执行器（同时剥离 GIT_* 仓库绑定变量并禁用危险配置键）。
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	return runGitSafe(ctx, dir, args...)
-}
-
-func runGitLimited(ctx context.Context, dir string, maxStdout int64, args ...string) (string, error) {
-	return runGitSafeLimited(ctx, dir, maxStdout, args...)
 }
 
 // Inspect 读取 dir 所属 Git 仓库的根路径、当前分支、改动文件列表、单文件与总增删行数及远端同步状态。

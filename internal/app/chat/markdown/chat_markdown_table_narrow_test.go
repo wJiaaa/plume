@@ -3,16 +3,17 @@ package markdown
 
 import (
 	"fmt"
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
-	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
-	"plume/internal/core/session"
-	uimd "plume/internal/ui/engines/markdown"
-	"plume/internal/ui/tokens/theme"
 	"strings"
 	"testing"
 	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	"plume/internal/core/session"
+	uimd "plume/internal/ui/engines/markdown"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestMarkdownTableWrappedNineColumnsScrollsRealOverflow(t *testing.T) {
@@ -30,20 +31,19 @@ func TestMarkdownTableWrappedNineColumnsScrollsRealOverflow(t *testing.T) {
 			cp.SessionID = sid
 			key := formatTableKey(cp.ID, sid, 401, 0)
 			app.Composer.MdTableWrap = map[string]bool{key: true}
-			pal := kit.PlumePalette(true, s.RGB(51, 156, 255), 0.5)
+			pal := theme.Compute(true, s.RGB(51, 156, 255), 0.5)
 			var opts *uimd.Options
 			var host ui.Element
 			tt := ui.NewTester(func() {
-				theme.With(pal, func() {
-					ui.Current().Root().Style(s.Background(pal.Shell))
-					opts = OptionsForPane(app, nil, cp, pal, "", 401, KindReply)
-					width := float32(260)
-					if ncols == 9 {
-						width = 380
-					}
-					host = ui.Column().Style(s.Width(width), s.Padding(16))
-					host.Children(func() { uimd.View(md, opts) })
-				})
+				theme.Bind(theme.StaticReader(pal))
+				ui.Current().Root().Style(s.Background(pal.Shell))
+				opts = OptionsForPane(app, nil, cp, pal, "", 401, KindReply)
+				width := float32(260)
+				if ncols == 9 {
+					width = 380
+				}
+				host = ui.Column().Style(s.Width(width), s.Padding(16))
+				host.Children(func() { uimd.View(md, opts) })
 			}, 460, 460)
 			defer tt.Close()
 			tt.Frame()

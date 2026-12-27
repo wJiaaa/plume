@@ -13,7 +13,7 @@ import (
 // 用的时候才按会话列表只认插件自己的：刚开、还没进列表的会话进了列表就出现，不用等页面重新声明。
 func TestPanelScopeKeepsDeclaredSessionsAndChecksOwnershipAtUse(t *testing.T) {
 	a, _, _ := newCollabTestState(t, newCollabTestStore(t))
-	a.Sessions = []session.Summary{{ID: "gs-fox", Owner: "plume.bots"}, {ID: "user-chat"}}
+	a.ReplaceSessionList([]session.Summary{{ID: "gs-fox", Owner: "plume.bots"}, {ID: "user-chat"}})
 	var declared []state.PanelScope
 	h := New(Deps{App: a, Panels: PanelBridge{DeclarePageScope: func(_ string, sc state.PanelScope) { declared = append(declared, sc) }}})
 	t.Cleanup(h.Close)

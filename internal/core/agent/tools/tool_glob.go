@@ -41,14 +41,14 @@ func (globTool) Meta() prompt.ToolMeta {
 func (globTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "glob",
-		Description: "按通配符（支持 *、?、**、{a,b}、[abc]）查找匹配文件，优先用 git ls-files 遵循 .gitignore，按修改时间倒序排列并返回相对工作区路径。",
+		Description: "Find files matching a glob pattern (*, ?, **, {a,b}, [abc]). Respects .gitignore via git ls-files when available, sorted by modification time descending.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"pattern":     map[string]any{"type": "string", "description": "通配模式，如 **/*.{go,ts} 或 src/*.go"},
-				"path":        map[string]any{"type": "string", "description": "搜索根目录（默认当前工作目录，支持所有已注册 scheme:// 资源协议）"},
-				"limit":       map[string]any{"type": "integer", "description": "最多返回文件数（默认并上限 500）"},
-				"description": map[string]any{"type": "string", "description": "可选简短说明"},
+				"pattern":     map[string]any{"type": "string", "description": "Glob pattern such as **/*.{go,ts} or src/*.go"},
+				"path":        map[string]any{"type": "string", "description": "Search root directory or registered scheme:// URI (defaults to current working directory)"},
+				"limit":       map[string]any{"type": "integer", "description": "Maximum number of files to return (default and max 500)"},
+				"description": map[string]any{"type": "string", "description": "Optional brief description"},
 			},
 			"required": []string{"pattern"},
 		},

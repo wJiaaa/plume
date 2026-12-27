@@ -20,7 +20,8 @@ const (
 
 // buildKPIGridSection 仅单次挂载 5 张等宽 KPI 卡片，后续数据刷新全部原地更新文案，
 // 彻底杜绝销毁重建与延迟渐显造成的白洞闪烁。
-func buildKPIGridSection(st *usageViewState, c *ui.Context) {
+func buildKPIGridSection(st *usageViewState) {
+	c := ui.Current()
 	r := theme.Reader()
 	inkOf := func(cur theme.Palette) s.Color { return cur.Ink }
 	okOf := func(cur theme.Palette) s.Color { return usageToneSuccess(cur) }
@@ -141,7 +142,7 @@ func buildKPIGridSection(st *usageViewState, c *ui.Context) {
 			}).Children(func() {
 				ui.Text(card.titleFn).Style(
 					s.FontSize(theme.FontLabel), s.SingleLine(true),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					s.TextColor(s.Palette.TextMuted),
 				)
 				ui.Text(card.valueFn).Style(
 					s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold),
@@ -158,7 +159,8 @@ func buildKPIGridSection(st *usageViewState, c *ui.Context) {
 	})
 }
 
-func buildCacheMissCard(st *usageViewState, c *ui.Context) {
+func buildCacheMissCard(st *usageViewState) {
+	c := ui.Current()
 	r := theme.Reader()
 	ui.Column().Key("usage-miss-card").Style(
 		s.Width(s.Fill), s.Padding(14, 16), s.Gap(theme.Space12), s.BorderWidth(1),
@@ -172,7 +174,7 @@ func buildCacheMissCard(st *usageViewState, c *ui.Context) {
 			).Children(func() {
 				ui.Text(func() string { return liveMsgs(c).UsageMissTitle() }).Style(
 					s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 					s.Grow(1), s.MinWidth(0),
 				)
 				if cm.MissCount > 0 {
@@ -188,7 +190,7 @@ func buildCacheMissCard(st *usageViewState, c *ui.Context) {
 			if cm.MissCount == 0 {
 				ui.Text(func() string { return liveMsgs(c).UsageMissEmpty() }).Style(
 					s.FontSize(theme.FontSmall),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					s.TextColor(s.Palette.TextMuted),
 				)
 				return
 			}
@@ -199,7 +201,7 @@ func buildCacheMissCard(st *usageViewState, c *ui.Context) {
 					if rowStat.Count == 0 {
 						continue
 					}
-					buildCacheMissRow(r, c, i, rowIdx, rowStat, instant)
+					buildCacheMissRow(r, i, rowIdx, rowStat, instant)
 					rowIdx++
 				}
 			})
@@ -209,11 +211,11 @@ func buildCacheMissCard(st *usageViewState, c *ui.Context) {
 
 func buildCacheMissRow(
 	r ui.Reader[theme.Palette],
-	c *ui.Context,
 	origIdx, rowIdx int,
 	rowStat cacheMissCauseStat,
 	instant bool,
 ) {
+	c := ui.Current()
 	cause := rowStat.Cause
 	frac := max(float32(0.02), min(float32(1), float32(rowStat.Share)))
 	hovered := ui.NewSignal(false)
@@ -237,14 +239,14 @@ func buildCacheMissRow(
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 			ui.Text(func() string { return missCauseLabel(liveMsgs(c), cause) }).Style(
 				s.FontSize(theme.FontSmall),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 				s.Grow(1), s.MinWidth(0), s.SingleLine(true),
 			)
 			ui.Text(fmt.Sprintf("%dx · %s (%.1f%%) · +%s",
 				rowStat.Count, formatCompactInt(rowStat.MissTokens), rowStat.Share*100, formatCost(rowStat.MissCost, false),
 			)).Style(
 				s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 				s.NoWrap(true), s.NoShrink(true),
 			)
 		})

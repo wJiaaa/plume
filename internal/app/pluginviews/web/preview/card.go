@@ -94,8 +94,6 @@ func buildStreamingDraftCard(cardKey string, initCtx cardInitContext) {
 	}
 	safeText := stripScriptsForDraft(htmlFrag, 320)
 
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 
 	ui.Column().Key(cardKey+"-draft").Style(
@@ -111,7 +109,7 @@ func buildStreamingDraftCard(cardKey string, initCtx cardInitContext) {
 				return locales.PreviewWebPanelTitle()
 			}).Style(
 				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium),
-				s.TextColor(ink), s.Grow(1), s.MinWidth(0),
+				s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0),
 			)
 			display.Badge(display.BadgeSpec{
 				Key:  cardKey + "-draft-badge",
@@ -121,7 +119,7 @@ func buildStreamingDraftCard(cardKey string, initCtx cardInitContext) {
 			})
 		})
 		if safeText != "" {
-			ui.Text(safeText).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
+			ui.Text(safeText).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted))
 		}
 	})
 }
@@ -136,16 +134,12 @@ func buildCheckDiagnosticCard(cardKey string, initCtx cardInitContext) {
 		badgeTextFn = locales.PreviewWebCheckFailed
 	}
 
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
-
 	ui.Column().Key(cardKey+"-check").Style(
 		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space6),
 		s.BorderWidth(1), cardChromeAttr(r),
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-			ui.Icon(icons.LayoutGrid).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(inkMuted))
+			ui.Icon(icons.LayoutGrid).Style(s.Width(14), s.Height(14), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 			title := firstNonEmpty(details.Title, details.SnapshotID)
 			ui.Text(func() string {
 				if title != "" {
@@ -154,7 +148,7 @@ func buildCheckDiagnosticCard(cardKey string, initCtx cardInitContext) {
 				return locales.PreviewWebPanelTitle()
 			}).Style(
 				s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
-				s.TextColor(ink), s.Grow(1), s.MinWidth(0),
+				s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0),
 			)
 			display.Badge(display.BadgeSpec{
 				Key:  cardKey + "-chk-badge",
@@ -170,7 +164,7 @@ func buildCheckDiagnosticCard(cardKey string, initCtx cardInitContext) {
 			if i >= 4 {
 				break
 			}
-			ui.Text("• "+errMsg).Style(s.FontSize(theme.FontCaption), s.TextColor(danger))
+			ui.Text("• "+errMsg).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Danger))
 		}
 	})
 }
@@ -191,7 +185,7 @@ func buildFallbackSummaryCard(cardKey, title, summary string, isErr bool) {
 			return locales.PreviewWebPanelTitle()
 		}).Style(
 			s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+			s.TextColor(s.Palette.Text),
 		)
 		if trimmedSummary != "" {
 			ui.Text(trimmedSummary).Style(
@@ -209,7 +203,6 @@ func buildFallbackSummaryCard(cardKey, title, summary string, isErr bool) {
 
 func buildPublishedCard(sc *surfaceController, cardKey, snapID string) {
 	r := sc.r
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 	lineSoft := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
 
@@ -263,7 +256,7 @@ func buildPublishedCard(sc *surfaceController, cardKey, snapID string) {
 				return locales.PreviewWebPanelTitle()
 			}).Style(
 				s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
-				s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
+				s.TextColor(s.Palette.Text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 			)
 
 			ui.Show(func() bool {
@@ -342,8 +335,6 @@ func buildPublishedCard(sc *surfaceController, cardKey, snapID string) {
 
 func buildCardStage(sc *surfaceController, cardKey string, sk cardStageKey) {
 	r := sc.r
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 	sidebarBg := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Sidebar })
 
@@ -354,7 +345,7 @@ func buildCardStage(sc *surfaceController, cardKey string, sk cardStageKey) {
 		).Children(func() {
 			ui.Icon(icons.Columns).Style(s.Width(16), s.Height(16), s.TextColor(accent), s.NoShrink(true))
 			ui.Text(locales.PreviewWebMovedToPanelNotice).Style(
-				s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0),
+				s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0),
 			)
 			action.Button(action.ButtonSpec{
 				Key:   cardKey + "-return",
@@ -448,7 +439,7 @@ func buildCardStage(sc *surfaceController, cardKey string, sk cardStageKey) {
 				ui.Icon(icons.Play).Style(s.Width(12), s.Height(12), s.TextColor(accent), s.NoShrink(true))
 				ui.Text(labelFn).Style(
 					s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
-					s.TextColor(ink), s.SingleLine(true),
+					s.TextColor(s.Palette.Text), s.SingleLine(true),
 				)
 			})
 		},

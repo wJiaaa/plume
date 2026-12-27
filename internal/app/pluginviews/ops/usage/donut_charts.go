@@ -30,16 +30,17 @@ type donutSliceSpec struct {
 	colorFn      func(theme.Palette) s.Color
 }
 
-func buildDonutChartsRow(st *usageViewState, c *ui.Context) {
+func buildDonutChartsRow(st *usageViewState) {
 	ui.Row().Key("usage-donuts-row").Style(
 		s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space12), s.Align(s.Stretch),
 	).Children(func() {
-		buildTokenPartsDonut(st, c)
-		buildTimingDonut(st, c)
+		buildTokenPartsDonut(st)
+		buildTimingDonut(st)
 	})
 }
 
-func buildTokenPartsDonut(st *usageViewState, c *ui.Context) {
+func buildTokenPartsDonut(st *usageViewState) {
+	c := ui.Current()
 	r := theme.Reader()
 	ui.Column().Key("usage-token-donut-card").Style(
 		s.Grow(1), s.Basis(280), s.MinWidth(280),
@@ -51,7 +52,7 @@ func buildTokenPartsDonut(st *usageViewState, c *ui.Context) {
 		).Children(func() {
 			ui.Text(func() string { return liveMsgs(c).UsageTokenPartsTitle() }).Style(
 				s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 				s.Grow(1), s.MinWidth(0),
 			)
 			ui.Row().Key("usage-input-cache-shares").Style(s.Wrap(true), s.Align(s.Center), s.Gap(5)).Children(func() {
@@ -94,7 +95,7 @@ func buildTokenPartsDonut(st *usageViewState, c *ui.Context) {
 				s.Width(s.Fill), s.Gap(14), s.Align(s.Center),
 			).Children(func() {
 				drawInteractiveDonut(
-					r, c, "usage-token-ring", active,
+					r, "usage-token-ring", active,
 					formatCompactFloat(visibleTotal),
 					st.hoveredTokenKeySig,
 					st.lastRevealInstant,
@@ -137,7 +138,8 @@ func buildTokenPartsDonut(st *usageViewState, c *ui.Context) {
 	})
 }
 
-func buildTimingDonut(st *usageViewState, c *ui.Context) {
+func buildTimingDonut(st *usageViewState) {
+	c := ui.Current()
 	r := theme.Reader()
 
 	ui.Column().Key("usage-timing-donut-card").Style(
@@ -147,7 +149,7 @@ func buildTimingDonut(st *usageViewState, c *ui.Context) {
 	).Children(func() {
 		ui.Text(func() string { return liveMsgs(c).UsageTimingTitle() }).Style(
 			s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+			s.TextColor(s.Palette.Text),
 		)
 
 		ui.DynamicOn(st.timingLegendRevSig.Get, func(uint64) {
@@ -174,7 +176,7 @@ func buildTimingDonut(st *usageViewState, c *ui.Context) {
 				s.Width(s.Fill), s.Gap(14), s.Align(s.Center),
 			).Children(func() {
 				drawInteractiveDonut(
-					r, c, "usage-timing-ring", active,
+					r, "usage-timing-ring", active,
 					formatDurationMS(int64(math.Round(visibleTotal))),
 					st.hoveredTimingKeySig,
 					st.lastRevealInstant,
@@ -238,13 +240,13 @@ func buildTimingDonut(st *usageViewState, c *ui.Context) {
 
 func drawInteractiveDonut(
 	r ui.Reader[theme.Palette],
-	c *ui.Context,
 	key string,
 	specs []donutSliceSpec,
 	defaultVal string,
 	hoveredKeySig *ui.Signal[string],
 	instant bool,
 ) {
+	c := ui.Current()
 	values := make([]float64, len(specs))
 	specByKey := make(map[string]donutSliceSpec, len(specs))
 	total := 0.0
@@ -356,7 +358,7 @@ func drawInteractiveDonut(
 			}).Style(
 				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold),
 				s.FontFeatures("tnum"), s.NoWrap(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			)
 			ui.Text(func() string {
 				if k := hoveredKeySig.Get(); k != "" {
@@ -371,7 +373,7 @@ func drawInteractiveDonut(
 				return liveMsgs(c).UsageDonutTotal()
 			}).Style(
 				s.FontSize(9.5), s.FontWeight(theme.WeightMedium), s.FontFeatures("tnum"), s.NoWrap(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 			)
 		})
 	})

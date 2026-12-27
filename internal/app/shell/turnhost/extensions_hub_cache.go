@@ -53,8 +53,7 @@ func InvalidateExtensionsHubCache(s *state.App) {
 	}
 	// 因为全仓各处失效调用方仅持有 *state.App，所以通过递增 ExtHubCacheGen 驱动 turnhost.Host.extHubCache 失效。
 	s.AgentRuntime.ExtHubCacheGen++
-	marketops.ClearIconNegativeCache(s, true)
-	syncExtensionsHub(s)
+	marketops.ClearIconNegativeCache(s, true, func() { syncExtensionsHub(s) })
 }
 
 func loadExtensionsHubSnapshot(s *state.App, th *Host, cwd string) *extensionsHubSnapshot {

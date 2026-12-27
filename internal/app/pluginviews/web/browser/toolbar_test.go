@@ -141,7 +141,8 @@ func TestToolbarNewTabShortcutFocusesAddressBarAndOpensNewTabOnEnter(t *testing.
 	pal.Reduced = true
 	mZH := locales.In("zh-Hans")
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() { BuildPanel(v, deps) })
+		theme.Bind(theme.StaticReader(pal))
+		BuildPanel(v, deps)
 	}, 680, 720)
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
@@ -207,7 +208,8 @@ func TestToolbarViewportCustomSizeZoomAndSuggestions(t *testing.T) {
 	pal.Reduced = true
 	mZH := locales.In("zh-Hans")
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() { BuildPanel(v, deps) })
+		theme.Bind(theme.StaticReader(pal))
+		BuildPanel(v, deps)
 	}, 720, 760)
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
@@ -345,7 +347,8 @@ func TestToolbarAddressBarSuggestHiddenOnLoadRedirectAndDedupsCanonicalHistory(t
 	pal.Reduced = true
 	mZH := locales.In("zh-Hans")
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() { BuildPanel(v, deps) })
+		theme.Bind(theme.StaticReader(pal))
+		BuildPanel(v, deps)
 	}, 720, 760)
 	tt.SetLocale("zh-Hans")
 	tt.Frame()

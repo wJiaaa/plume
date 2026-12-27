@@ -2,8 +2,6 @@
 // 本包仅依赖 mygo/ui 与 mygo/ui/shader，零业务依赖，可供主壳与任意动效视图直接复用。
 package thinking
 
-import "github.com/egoist/mygo/ui"
-
 const (
 	// FrameRate 是思考球与配套微动效复用的目标帧率（30fps）。
 	FrameRate = thinkingOrbFrameRate
@@ -26,19 +24,4 @@ func (r *Resolved) Speed() float64 {
 		return 1
 	}
 	return r.speed
-}
-
-// ResolvePreset 按情绪名与像素尺寸解析思考球预设并一次性预计算静态几何表。
-func ResolvePreset(mood string, size float64) Resolved {
-	return resolveOrbPreset(mood, size)
-}
-
-// BuildFrameInto 复用调用方 scratch 缓冲计算指定时刻的思考球几何帧。
-func BuildFrameInto(resolved *Resolved, size, t float64, scratch *RenderScratch) Frame {
-	return buildThinkingOrbFrameInto(resolved, size, t, scratch)
-}
-
-// PaintFrameWithScratch 在 GPU 路径走零分配实例化 SDF 着色器，在软件后端走解析 SDF 光栅化。
-func PaintFrameWithScratch(painter *ui.Painter, box ui.Rect, frame Frame, darkMix float32, scratch *RenderScratch) {
-	paintThinkingOrbFrameWithScratch(painter, box, frame, darkMix, scratch)
 }

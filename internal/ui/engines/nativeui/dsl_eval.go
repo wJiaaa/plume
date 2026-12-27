@@ -7,21 +7,17 @@ import (
 )
 
 type evalContext struct {
-	budget           *evalBudget
-	lenient          bool
-	open             bool
-	diags            []Diagnostic
-	defaults         map[string]any
-	values           map[string]any
-	stateVars        map[string]bool // 记录由 <State> 声明的变量名，防止未写 default 的同名控件覆盖初始值
-	activeDefs       map[string]bool // 在激活页签或页签外出现过默认值的变量名（含 <State>）
-	inactiveDefs     map[string]bool // 在非默认页签控件上出现过默认值的变量名
-	addedDef         bool
-	calcNames        map[string]bool // 按变量名去重统计 <Calc> 声明，避免 <Each> 循环行重复计数
-	chartNames       map[string]bool // 记录已求值的命名图表，仅补进按钮 CalcScope，不写入表单值
-	selectedPoints   map[string]int
-	inactiveTabDepth int
-	pendingTabFrame  *tabDefaultFrame
+	budget         *evalBudget
+	lenient        bool
+	open           bool
+	diags          []Diagnostic
+	defaults       map[string]any
+	values         map[string]any
+	stateVars      map[string]bool // 记录由 <State> 声明的变量名，防止未写 default 的同名控件覆盖初始值
+	addedDef       bool
+	calcNames      map[string]bool // 按变量名去重统计 <Calc> 声明，避免 <Each> 循环行重复计数
+	chartNames     map[string]bool // 记录已求值的命名图表，仅补进按钮 CalcScope，不写入表单值
+	selectedPoints map[string]int
 }
 
 // ResolveAndValidate 解析源码并基于当前表单值完成严格安全求值、Each/If 展开与门限全量校验；
@@ -81,18 +77,11 @@ func ResolveBlockLenient(blk *Block, values map[string]any, open bool) ([]*Resol
 
 // ResolveBlockLenientSelected 与 ResolveBlockLenient 相同，并向命名图表表达式注入已选点位置。
 func ResolveBlockLenientSelected(blk *Block, values map[string]any, selected map[string]int, open bool) ([]*ResolvedNode, map[string]any, []Diagnostic, error) {
-	roots, defs, _, diags, err := resolveBlockLenientWithMeta(blk, values, selected, open)
-	return roots, defs, diags, err
-}
-
-func resolveBlockLenientWithMeta(blk *Block, values map[string]any, selected map[string]int, open bool) ([]*ResolvedNode, map[string]any, map[string]bool, []Diagnostic, error) {
 	if blk == nil {
-		return nil, map[string]any{}, nil, nil, nil
+		return nil, map[string]any{}, nil, nil
 	}
 	defaults := map[string]any{}
 	stateVars := map[string]bool{}
-	activeDefs := map[string]bool{}
-	inactiveDefs := map[string]bool{}
 	var roots []*ResolvedNode
 	var diags []Diagnostic
 	for pass := 0; pass < 2; pass++ {
@@ -103,8 +92,6 @@ func resolveBlockLenientWithMeta(blk *Block, values map[string]any, selected map
 			defaults:       defaults,
 			values:         values,
 			stateVars:      stateVars,
-			activeDefs:     activeDefs,
-			inactiveDefs:   inactiveDefs,
 			calcNames:      map[string]bool{},
 			chartNames:     map[string]bool{},
 			selectedPoints: selected,
@@ -113,10 +100,10 @@ func resolveBlockLenientWithMeta(blk *Block, values map[string]any, selected map
 		nodeCount := 0
 		r, err := ec.expandNodes(blk.Roots, scope, blk.Data, nil, nil, &nodeCount, 0, "", "")
 		if err != nil {
-			return nil, defaults, nil, ec.diags, err
+			return nil, defaults, ec.diags, err
 		}
 		if err := checkStateVarLimit(defaults, values, ec.calcNames); err != nil {
-			return nil, defaults, nil, ec.diags, err
+			return nil, defaults, ec.diags, err
 		}
 		roots = r
 		diags = ec.diags
@@ -124,16 +111,7 @@ func resolveBlockLenientWithMeta(blk *Block, values map[string]any, selected map
 			break
 		}
 	}
-	var inactiveOnly map[string]bool
-	for k := range inactiveDefs {
-		if !activeDefs[k] {
-			if inactiveOnly == nil {
-				inactiveOnly = map[string]bool{}
-			}
-			inactiveOnly[k] = true
-		}
-	}
-	return roots, defaults, inactiveOnly, diags, nil
+	return roots, defaults, diags, nil
 }
 
 func checkStateVarLimit(defaults, values map[string]any, calcNames map[string]bool) error {
@@ -187,13 +165,6 @@ func (ec *evalContext) recordDefault(name string, val any) {
 	// 因为第一遍开始时 defaults 必为空，且第二遍结束后不再读取 addedDef，
 	// 直接写入并在用户未覆盖时置位即可，避免每次用 equalAny 整棵遍历大值。
 	ec.defaults[name] = val
-	if ec.inactiveTabDepth > 0 {
-		if ec.inactiveDefs != nil {
-			ec.inactiveDefs[name] = true
-		}
-	} else if ec.activeDefs != nil {
-		ec.activeDefs[name] = true
-	}
 	if _, userSet := ec.values[name]; !userSet {
 		ec.addedDef = true
 	}
@@ -235,11 +206,6 @@ func (ec *evalContext) expandNodes(
 ) ([]*ResolvedNode, error) {
 	if depth > MaxNestDepth {
 		return nil, fmt.Errorf("max_depth: nesting exceeds %d", MaxNestDepth)
-	}
-	var tabFrame *tabDefaultFrame
-	if ec.pendingTabFrame != nil {
-		tabFrame = ec.pendingTabFrame
-		ec.pendingTabFrame = nil
 	}
 	out := make([]*ResolvedNode, 0, len(nodes))
 	seqIdx, synthIdx := 0, 0
@@ -297,11 +263,6 @@ func (ec *evalContext) expandNodes(
 		if err := validateComponentLimits(rn); err != nil {
 			return nil, err
 		}
-		inactiveTab := false
-		if tabFrame != nil && n.Type == CompTab {
-			inactiveTab = tabFrame.cur != tabFrame.active
-			tabFrame.cur++
-		}
 		ec.collectControlDefault(rn)
 		if rn.Type == CompChart {
 			if name := propString(rn.Props, "name"); name != "" && !isForbiddenPropName(name) {
@@ -313,17 +274,7 @@ func (ec *evalContext) expandNodes(
 			}
 		}
 		if len(n.Children) > 0 {
-			if inactiveTab {
-				ec.inactiveTabDepth++
-			}
-			if ec.lenient && n.Type == CompTabs {
-				ec.pendingTabFrame = newTabDefaultFrame(rn, n.Children)
-			}
 			kids, err := ec.expandNodes(n.Children, scope, dataScope, localScope, calcScope, count, depth+1, nodePath, eachPath)
-			ec.pendingTabFrame = nil
-			if inactiveTab {
-				ec.inactiveTabDepth--
-			}
 			if err != nil {
 				return nil, err
 			}
@@ -422,10 +373,6 @@ func (ec *evalContext) evalStateDecl(n *Node, scope map[string]any) error {
 			ec.stateVars[k] = true
 		}
 		ec.recordDefault(k, val)
-		// <State> 在旧版中无论处于哪个页签都会参与收集与指纹，始终视为常规默认值。
-		if ec.activeDefs != nil {
-			ec.activeDefs[k] = true
-		}
 		if _, userSet := ec.values[k]; !userSet {
 			scope[k] = val
 		}

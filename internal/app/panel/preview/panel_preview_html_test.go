@@ -61,8 +61,8 @@ func TestPreviewHTMLModeTogglePersistenceAndFallback(t *testing.T) {
 	tabID := ids[0]
 	st := h.tabState(tabID)
 	drainPreviewQueueUntil(t, uiQueue, func() bool { return !st.Loading })
-	if st.Mode != ModeHTML || st.ShowSource || st.Ed == nil {
-		t.Fatalf(".html 应默认加载为 ModeHTML 预览态且备好源码缓冲区：mode=%v showSource=%v ed=%v", st.Mode, st.ShowSource, st.Ed != nil)
+	if st.Mode != ModeHTML || st.ShowSource || st.Buf == nil {
+		t.Fatalf(".html 应默认加载为 ModeHTML 预览态且备好源码缓冲区：mode=%v showSource=%v buf=%v", st.Mode, st.ShowSource, st.Buf != nil)
 	}
 	if _, modeName, ok := InspectContext(h, tabID); !ok || modeName != "html" {
 		t.Fatalf("InspectContext 应返回 mode=html，got=(%q, %v)", modeName, ok)
@@ -129,7 +129,11 @@ func TestPreviewHTMLModeTogglePersistenceAndFallback(t *testing.T) {
 	}
 
 	// 4. Snapshot 与 Restore 往返保留 showSource 与源码滚动偏移。
-	st.Ed.SetScrollY(196)
+	activeEd := st.activeEditor()
+	if activeEd == nil {
+		t.Fatal("切到 HTML 源码模式后应挂载活跃窗格编辑器")
+	}
+	activeEd.SetScrollY(196)
 	tt.Frame()
 	leaf := NewLeaf(a, h)
 	snap, ok := leaf.Snapshot(tabID)
@@ -355,11 +359,18 @@ func TestPreviewHTMLLargeFileJumpToLineAndExternalOpen(t *testing.T) {
 	}
 
 	OpenFilePreviewAtLine(a, h, smallHTML, 3)
-	if !smallSt.ShowSource || smallSt.RevealLine != 3 {
-		t.Fatalf("对已打开的 HTML 跳行应自动切到源码并记录 RevealLine=3：showSource=%v reveal=%d", smallSt.ShowSource, smallSt.RevealLine)
+	if !smallSt.ShowSource || smallSt.RevealLine != 3 || smallSt.TargetLine != 3 {
+		t.Fatalf("对已打开的 HTML 跳行应自动切到源码并记录 RevealLine/TargetLine=3：showSource=%v reveal=%d target=%d",
+			smallSt.ShowSource, smallSt.RevealLine, smallSt.TargetLine)
 	}
-	if got := smallSt.Ed.SelectedText(); got != "<body><h1>Line3</h1></body>" {
-		t.Fatalf("跳行应选中第 3 行内容，got=%q", got)
+	smallRef := statewf.PanelTabRef{ID: smallID, Kind: string(state.PanelPreview), Owner: smallSt.Owner}
+	smallTT := ui.NewTester(func() {
+		BuildPreviewPane(a, h, smallRef)
+	}, 640, 320)
+	defer smallTT.Close()
+	smallTT.Frame()
+	if ed := smallSt.activeEditor(); ed == nil || ed.SelectedText() != "<body><h1>Line3</h1></body>" {
+		t.Fatalf("跳行挂载后应选中第 3 行内容，ed=%v", ed)
 	}
 
 	// 3. HTML 预览态默认应用打开（浏览器），源码态优先代码编辑器。
@@ -435,4 +446,71 @@ func TestPreviewHTMLHotReloadPopoutResetAndRepath(t *testing.T) {
 	if st.Path != renamed || st.RelPath != "renamed.html" {
 		t.Fatalf("RepathTabs 未同步 HTML 重命名路径：path=%q rel=%q", st.Path, st.RelPath)
 	}
+}
+
+func TestPreviewWebViewSlotModalBackdropPlacementGate(t *testing.T) {
+	a := &state.App{}
+	anyOverlaySig := ui.NewSignal(false)
+	modalBackdropSig := ui.NewSignal(false)
+	h := &Host{
+		HasAnyOverlayOpen:    anyOverlaySig.Get,
+		HasModalBackdropOpen: modalBackdropSig.Get,
+	}
+	v := newView(a, h)
+
+	mainSt := &TabState{Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s1"}}
+	popSt := &TabState{Owner: statewf.PanelOwnerKey{WindowID: "panel-pop-9", SessionID: "s1"}}
+	mainWV := &ui.TestWebView{}
+	popWV := &ui.TestWebView{}
+
+	tt := ui.NewTester(func() {
+		palSig := ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0.5))
+		theme.Bind(palSig)
+		ui.Row().Style(s.Width(400), s.Height(200)).Children(func() {
+			ui.Column().Style(s.Width(200), s.Height(200), s.Overflow(s.Clip)).Children(func() {
+				v.buildPreviewWebViewSlot(mainSt, mainWV, "prev-main-wv")
+			})
+			ui.Column().Style(s.Width(200), s.Height(200), s.Overflow(s.Clip)).Children(func() {
+				v.buildPreviewWebViewSlot(popSt, popWV, "prev-pop-wv")
+			})
+		})
+	}, 400, 200)
+	defer tt.Close()
+	tt.Frame()
+
+	ptMain := ui.Point{X: 100, Y: 100}
+	ptPop := ui.Point{X: 300, Y: 100}
+
+	// 1. 初始无模态：主窗与弹出窗预览 WebView 均正常进入 placement。
+	if tt.WebViewAt(ptMain) != mainWV || tt.WebViewAt(ptPop) != popWV {
+		t.Fatalf("初始无模态时主窗与弹出窗预览 WebView 均应进入 placement：main=%v pop=%v", tt.WebViewAt(ptMain), tt.WebViewAt(ptPop))
+	}
+
+	// 2. 非模态浮层（侧栏右键菜单/自动补全：HasAnyOverlayOpen=true、HasModalBackdropOpen=false）绝不得令预览 WebView 退出 placement。
+	anyOverlaySig.Set(true)
+	tt.Frame()
+	if tt.WebViewAt(ptMain) != mainWV || tt.WebViewAt(ptPop) != popWV {
+		t.Fatalf("非模态浮层打开时预览 WebView 必须保持原实例在 placement：main=%v pop=%v", tt.WebViewAt(ptMain), tt.WebViewAt(ptPop))
+	}
+
+	// 3. 主窗键盘阻塞模态（HasModalBackdropOpen=true）：仅主窗退出 placement 回收焦点，弹出窗不受影响。
+	modalBackdropSig.Set(true)
+	tt.Frame()
+	if tt.WebViewAt(ptMain) != nil || tt.WebViewAt(ptPop) != popWV {
+		t.Fatalf("主窗模态暗幕打开时仅主窗预览 WebView 应退出 placement：main=%v pop=%v", tt.WebViewAt(ptMain), tt.WebViewAt(ptPop))
+	}
+
+	// 4. 模态暗幕关闭后（即使非模态浮层仍为 true），主窗预览 WebView 应原地恢复同一实例。
+	modalBackdropSig.Set(false)
+	tt.Frame()
+	if tt.WebViewAt(ptMain) != mainWV || tt.WebViewAt(ptPop) != popWV {
+		t.Fatalf("模态暗幕关闭后主窗预览 WebView 应原地恢复同一实例：main=%v pop=%v", tt.WebViewAt(ptMain), tt.WebViewAt(ptPop))
+	}
+
+	anyOverlaySig.Set(false)
+	tt.Frame()
+	if tt.WebViewAt(ptMain) != mainWV {
+		t.Fatalf("清空全部浮层后主窗预览 WebView 应保持挂载，got=%v", tt.WebViewAt(ptMain))
+	}
+	assertPreviewSignalHygiene(t, tt)
 }

@@ -54,10 +54,9 @@ func TestBuildChipRunningMountUnlocksOnTurnFinished(t *testing.T) {
 	var c *ui.Context
 	tester := ui.NewTester(func() {
 		c = ui.Current()
-		theme.With(pal, func() {
-			ui.Box().Style(s.Y(360)).Children(func() {
-				BuildChip(view, Deps{ArchiveSession: func(string) error { return nil }})
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Box().Style(s.Y(360)).Children(func() {
+			BuildChip(view, Deps{ArchiveSession: func(string) error { return nil }})
 		})
 	}, 720, 520)
 	t.Cleanup(tester.Close)
@@ -187,10 +186,9 @@ func TestBuildChipStatusResponseDrivesRunningArchivedAndFormatRefusal(t *testing
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
 	tester := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Box().Style(s.Y(360)).Children(func() {
-				BuildChip(view, Deps{ArchiveSession: func(string) error { return nil }})
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Box().Style(s.Y(360)).Children(func() {
+			BuildChip(view, Deps{ArchiveSession: func(string) error { return nil }})
 		})
 	}, 720, 520)
 	t.Cleanup(tester.Close)

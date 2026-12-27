@@ -117,7 +117,7 @@ func TestSettingsOverlayReduceMotionThreeStates(t *testing.T) {
 	// 1. 应用内 ReduceMotion="on"（系统未开启）：打开与关闭均单帧瞬时落定。
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: false})
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.settle()
 	beforeCard := regionPix(h.tester.Image(), cardRect)
 
@@ -142,7 +142,7 @@ func TestSettingsOverlayReduceMotionThreeStates(t *testing.T) {
 
 	// 2. 应用内 ReduceMotion="off"（即便系统开启了 ReduceMotion）：仍完整播放 200ms 入场动画。
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.settle()
 	beforeOffCard := regionPix(h.tester.Image(), cardRect)
 
@@ -163,7 +163,7 @@ func TestSettingsOverlayReduceMotionThreeStates(t *testing.T) {
 
 func TestSettingsNavDefaultAndRowSpacing(t *testing.T) {
 	h := newHarness(t)
-	h.app.Settings.SettingsOpen = true
+	h.app.OpenSettings("")
 	h.settle()
 	if h.app.Settings.SettingsSection != state.SecGeneral || !h.tester.Focused("常规") {
 		t.Fatalf("首次打开设置应选中并聚焦常规，实际章节 %q", h.app.Settings.SettingsSection)
@@ -197,8 +197,7 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	if !h.tester.Focused("消息") {
 		t.Fatal("打开设置前消息输入框应处于聚焦态")
 	}
-	h.app.Settings.SettingsSection = state.SecModels
-	h.app.Settings.SettingsOpen = true
+	h.app.OpenSettings(state.SecModels)
 	h.notifyAll()
 	h.settle()
 	if !h.tester.Focused("模型设置") {
@@ -210,8 +209,7 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 		t.Fatal("关闭设置后焦点应自动归还给打开前聚焦的消息输入框")
 	}
 	// 重新打开模型设置，继续验证其余交互。
-	h.app.Settings.SettingsSection = state.SecModels
-	h.app.Settings.SettingsOpen = true
+	h.app.OpenSettings(state.SecModels)
 	h.notifyAll()
 	h.settle()
 
@@ -250,7 +248,7 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	}
 	h.tester.Release(ui.Point{X: clickX, Y: clickY})
 	h.tester.Frame()
-	if h.app.MainWindow().CmdK.Open {
+	if h.app.MainWindow().CmdK.IsOpen() {
 		t.Fatal("点击设置磨砂遮罩关闭时不得穿透触发底层搜索按钮")
 	}
 
@@ -260,16 +258,16 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	if err := h.tester.Click("搜索"); err != nil {
 		t.Fatalf("退场动画期间应能立即点击底层顶栏按钮：%v", err)
 	}
-	if !h.app.MainWindow().CmdK.Open {
+	if !h.app.MainWindow().CmdK.IsOpen() {
 		t.Fatal("退场动画期间点击底层搜索按钮应立即打开命令面板")
 	}
-	h.app.MainWindow().CmdK.Open = false
+	h.app.MainWindow().CmdK.SetOpen(false)
 	h.notifyAll()
 	h.settle()
 
 	// 6. 紧凑导航断点对齐 compactWindowWidth (760px)，且窄屏打开设置自动收起侧栏抽屉。
 	h.tester.Resize(780, 760)
-	h.app.Settings.SettingsOpen = true
+	h.app.OpenSettings("")
 	h.notifyAll()
 	h.settle()
 	navWide, ok := h.tester.Find("外观")
@@ -280,14 +278,14 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 		t.Fatalf("780px(>=760) 窗口下设置导航应保持展开态，实际按钮宽=%.1f", navWide.W)
 	}
 
-	h.app.Settings.SettingsOpen = false
+	h.app.CloseSettings()
 	h.notifyAll()
 	h.settle()
 	h.tester.Resize(700, 760)
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.notifyAll()
 	h.settle()
-	h.app.Settings.SettingsOpen = true
+	h.app.OpenSettings("")
 	h.notifyAll()
 	h.settle()
 	if h.app.SidebarOpen {
@@ -304,8 +302,7 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 	// 7. 切换设置章节：普通模式下执行 Arc UI 微升显影并在 350ms 内完全收敛停钟；
 	//    ReduceMotion="on" 模式下首帧立即到位（首帧像素与 300ms 后完全一致）。
 	h.tester.Resize(1240, 760)
-	h.app.Settings.SettingsSection = state.SecAppearance
-	h.app.Settings.SettingsOpen = true
+	h.app.OpenSettings(state.SecAppearance)
 	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click("常规"); err != nil {
@@ -327,7 +324,7 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 		t.Fatal("切换设置章节在 384ms 后应已完全收敛，不得继续漂移")
 	}
 
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click("外观"); err != nil {
@@ -366,7 +363,7 @@ func TestCmdKOverlayMatchesLegacyPlumeMotionAndFocusReturn(t *testing.T) {
 
 	// 1. 按 Cmd+K 打开：首帧轻柔起步，40ms 处于 200ms 入场中段，240ms 落定并聚焦搜索框。
 	h.tester.Key(ui.Cmd, ui.KeyK)
-	if !h.app.MainWindow().CmdK.Open {
+	if !h.app.MainWindow().CmdK.IsOpen() {
 		t.Fatal("按 Cmd+K 应打开命令面板")
 	}
 	firstCmdK := regionPix(h.tester.Image(), cmdKTopRect)
@@ -391,7 +388,7 @@ func TestCmdKOverlayMatchesLegacyPlumeMotionAndFocusReturn(t *testing.T) {
 
 	// 2. 按 Esc 关闭：按 120ms 退场，完成后彻底卸载且焦点自动归还消息输入框。
 	h.tester.Key(0, ui.KeyEscape)
-	if h.app.MainWindow().CmdK.Open {
+	if h.app.MainWindow().CmdK.IsOpen() {
 		t.Fatal("按 Esc 应立即关闭 Cmd+K")
 	}
 	h.tester.Advance(50 * time.Millisecond)
@@ -414,7 +411,7 @@ func TestCmdKOverlayMatchesLegacyPlumeMotionAndFocusReturn(t *testing.T) {
 	cx, cy := settingsBtnRect.X+settingsBtnRect.W/2, settingsBtnRect.Y+settingsBtnRect.H/2
 	h.tester.Press(ui.Point{X: cx, Y: cy}, 0)
 	h.tester.Frame()
-	if h.app.MainWindow().CmdK.Open {
+	if h.app.MainWindow().CmdK.IsOpen() {
 		t.Fatal("按下 Cmd+K 暗幕（mousedown）应立即关闭命令面板")
 	}
 	h.tester.Release(ui.Point{X: cx, Y: cy})
@@ -430,12 +427,12 @@ func TestCmdKOverlayMatchesLegacyPlumeMotionAndFocusReturn(t *testing.T) {
 	if !h.app.Settings.SettingsOpen {
 		t.Fatal("Cmd+K 退场途中点击底层设置按钮应打开设置弹窗")
 	}
-	h.app.Settings.SettingsOpen = false
+	h.app.CloseSettings()
 	h.notifyAll()
 	h.settle()
 
 	// 4. 应用内 ReduceMotion="on"：打开与关闭单帧瞬时落定。
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.settle()
 	beforeReduced := regionPix(h.tester.Image(), cmdKTopRect)
 	h.tester.Key(ui.Cmd, ui.KeyK)
@@ -490,9 +487,9 @@ func diffBounds(img *image.RGBA, r image.Rectangle, before []byte) (minX, minY, 
 // 避免外框比左侧导航底色更亮而泛出一圈明显灰边（对齐旧版 controls.css 的 plume-page-surface 覆写）。
 func TestSettingsOverlayDarkBorderUsesLineSoft(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.Theme = string(mygo.ThemeDark)
+	h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 	h.tester.SetDark(true)
-	h.app.Settings.SettingsOpen = true
+	h.app.OpenSettings("")
 	h.settle()
 
 	img := h.tester.Image()
@@ -527,8 +524,7 @@ func TestSettingsNavLucideAnimatedHoverAndUnifiedLinearIcons(t *testing.T) {
 
 	h := newHarness(t)
 	h.tester.SetDark(false)
-	h.app.Settings.SettingsSection = state.SecModels
-	h.app.Settings.SettingsOpen = true
+	h.app.OpenSettings(state.SecModels)
 	h.settle()
 
 	if dir := os.Getenv("PLUME_SETTINGS_VISUAL_DIR"); dir != "" {
@@ -607,10 +603,9 @@ func TestModelMenuProviderEntryClearsPreviousSettings(t *testing.T) {
 	h.settle()
 	ps := h.app.ActivePaneScope()
 	h.app.Models = nil
-	ps.ModelMenu.Gen++
-	h.app.Settings.ColorPickerKey = "accent"
-	h.app.Settings.StorageDatePickerOpen = true
-	ps.SyncModelMenuSignals()
+	h.app.BumpModelCatalogRev()
+	h.app.Settings.SetColorPickerKey("accent")
+	h.app.Settings.SetStorageDatePickerOpen(true)
 	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click("添加供应商"); err != nil {
@@ -618,10 +613,10 @@ func TestModelMenuProviderEntryClearsPreviousSettings(t *testing.T) {
 	}
 	h.settle()
 	st := &h.app.Settings
-	if ps.ModelMenu.Open || !st.SettingsOpen || st.SettingsSection != state.SecModels || st.SettingsModels.AddModal == nil {
+	if ps.ModelMenu.IsOpen() || !st.SettingsOpen || st.SettingsSection != state.SecModels || st.SettingsModels.AddModal == nil {
 		t.Fatal("菜单未打开模型设置和添加弹窗")
 	}
-	if st.ColorPickerKey != "" || st.StorageDatePickerOpen {
+	if st.PeekColorPickerKey() != "" || st.IsStorageDatePickerOpen() {
 		t.Error("上个设置页的子浮层未清理")
 	}
 	h.tester.Key(0, ui.KeyEscape)
@@ -639,8 +634,7 @@ func TestModelMenuProviderEntryClearsPreviousSettings(t *testing.T) {
 func TestSettingsMotionPreviewEscapeLayeredDismiss(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetDark(false)
-	h.app.Settings.SettingsSection = state.SecMotion
-	h.app.Settings.SettingsOpen = true
+	h.app.OpenSettings(state.SecMotion)
 	h.settle()
 
 	if err := h.tester.Click("更多选项"); err != nil {
@@ -687,8 +681,7 @@ func TestSettingsMotionPreviewEscapeLayeredDismiss(t *testing.T) {
 func TestSettingsNavActiveHighlightTracksSectionSwitch(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetDark(true)
-	h.app.Settings.SettingsSection = state.SecStreaming
-	h.app.Settings.SettingsOpen = true
+	h.app.OpenSettings(state.SecStreaming)
 	h.settle()
 
 	blueScore := func(label string) int {
@@ -720,7 +713,7 @@ func TestSettingsNavActiveHighlightTracksSectionSwitch(t *testing.T) {
 	h.settle()
 	motionBlue := blueScore("交互动效")
 	streamBlue := blueScore("流式对话")
-	t.Logf("切至交互动效后: sec=%s sig=%s motionBlue=%d streamBlue=%d", h.app.Settings.SettingsSection, h.app.SettingsSignals().Section.Peek(), motionBlue, streamBlue)
+	t.Logf("切至交互动效后: sec=%s motionBlue=%d streamBlue=%d", h.app.Settings.SettingsSection, motionBlue, streamBlue)
 	if motionBlue == 0 || streamBlue > 0 {
 		t.Fatalf("切至交互动效后左侧导航选中态未同步: motionBlue=%d streamBlue=%d", motionBlue, streamBlue)
 	}

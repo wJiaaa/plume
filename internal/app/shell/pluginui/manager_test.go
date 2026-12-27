@@ -17,6 +17,7 @@ import (
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
@@ -30,6 +31,7 @@ import (
 type fakeWebView struct {
 	mu          sync.Mutex
 	pg          *mygo.Page
+	testWV      *ui.TestWebView
 	opts        mygo.WebViewOptions
 	loadedURLs  []string
 	evalScripts []string
@@ -41,9 +43,15 @@ func newFakeWebView(opts mygo.WebViewOptions) *fakeWebView {
 }
 
 func (f *fakeWebView) WebView() *mygo.WebView { return nil }
-func (f *fakeWebView) Page() *mygo.Page       { return f.pg }
-func (f *fakeWebView) IsDestroyed() bool      { return f.destroyed.Load() }
-func (f *fakeWebView) Destroy()               { f.destroyed.Store(true) }
+func (f *fakeWebView) NativeWebView() ui.NativeWebView {
+	if f == nil || f.testWV == nil {
+		return nil
+	}
+	return f.testWV
+}
+func (f *fakeWebView) Page() *mygo.Page  { return f.pg }
+func (f *fakeWebView) IsDestroyed() bool { return f.destroyed.Load() }
+func (f *fakeWebView) Destroy()          { f.destroyed.Store(true) }
 
 func (f *fakeWebView) LoadURL(rawURL string) error {
 	f.mu.Lock()
@@ -424,6 +432,24 @@ func TestModalOccludedAndSyncThemeDedup(t *testing.T) {
 		t.Fatal("all slots must recover after occlusion clears")
 	}
 
+	// T16：HasModalBackdrop 仅对主窗键盘阻塞模态（设置主弹窗或阻断模态）返回 true，轻量非模态浮层不误报。
+	mgr.SetOcclusionState(true, false, false)
+	if mgr.HasModalBackdrop() {
+		t.Fatal("non-modal main overlay alone must not set HasModalBackdrop")
+	}
+	mgr.SetOcclusionState(false, true, false)
+	if !mgr.HasModalBackdrop() {
+		t.Fatal("settingsModalOpen must set HasModalBackdrop")
+	}
+	mgr.SetOcclusionState(false, false, true)
+	if !mgr.HasModalBackdrop() {
+		t.Fatal("secondaryAboveSettings must set HasModalBackdrop")
+	}
+	mgr.SetOcclusionState(false, false, false)
+	if mgr.HasModalBackdrop() {
+		t.Fatal("HasModalBackdrop must clear when all modals close")
+	}
+
 	lightCSS := BuildPaletteCSS(theme.Compute(false, s.Color{}, 0.5))
 	dark := theme.Compute(true, s.Color{}, 0.5)
 	darkCSS := BuildPaletteCSS(dark)
@@ -431,10 +457,12 @@ func TestModalOccludedAndSyncThemeDedup(t *testing.T) {
 		!strings.Contains(darkCSS, "--plume-success:") || !strings.Contains(darkCSS, "--plume-radius-card:") {
 		t.Fatalf("BuildPaletteCSS missing required tokens")
 	}
-	theme.With(dark, func() {
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(dark))
 		mgr.SyncTheme()
 		mgr.SyncTheme()
-	})
+	}, 100, 100)
+	tt.Close()
 	if (*created)[0].evalCount() != 1 || (*created)[1].evalCount() != 1 {
 		t.Fatalf("expected deduplicated single theme eval, got %d/%d", (*created)[0].evalCount(), (*created)[1].evalCount())
 	}
@@ -693,9 +721,11 @@ func TestExternalUIAdapterZeroOutputAndDualLayerSlots(t *testing.T) {
 func TestCreateIsolatedWebViewOmitsAboutBlankAndLocksNavigation(t *testing.T) {
 	mgr, _, created := newTestHarness(t)
 	darkPal := theme.Compute(true, s.Color{}, 0.5)
-	theme.With(darkPal, func() {
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(darkPal))
 		mgr.SyncTheme()
-	})
+	}, 100, 100)
+	tt.Close()
 
 	_, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
 		PluginID: "com.plumeai.codex", SurfaceID: "ext:com.plumeai.codex:codex-settings",

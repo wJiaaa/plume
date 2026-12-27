@@ -21,14 +21,13 @@ const alwaysAllowSearchLabel = "搜索网站、文件或命令"
 func openAlwaysAllowDialog(t *testing.T, subjects ...string) *settingsHarness {
 	t.Helper()
 	h := newSettingsHarness(t)
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecGeneral
+	h.app.Settings.SetOpen(true)
+	h.app.Settings.SetSection(state.SecGeneral)
 	for _, subject := range subjects {
 		if err := h.app.RT.Data.AlwaysAllow.Grant(agent.AlwaysAllowGrant{Subject: subject}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	h.app.SyncSettingsSignals()
 	h.settle()
 	clickInSettingsPage(t, h, "管理")
 	return h
@@ -140,7 +139,6 @@ func TestAlwaysAllowConfirmFollowsExternalClear(t *testing.T) {
 	if err := h.app.RT.Data.AlwaysAllow.Clear(); err != nil {
 		t.Fatal(err)
 	}
-	h.app.SyncSettingsSignals()
 	h.settle()
 	for _, stale := range []string{"撤销全部 2 项授权？", "撤销全部 0 项授权？"} {
 		if h.tester.HasText(stale) {

@@ -44,13 +44,13 @@ func TestReadingPagePresetsDraftAndPreview(t *testing.T) {
 	tt := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.55)
 		pal.Reduced = true
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell), s.Padding(16)).Children(func() {
-				BuildPage(m, st, host)
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell), s.Padding(16)).Children(func() {
+			BuildPage(st, host)
 		})
 	}, 920, 1200)
 	defer tt.Close()
+	defer tt.SetLocale("")
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
 
@@ -183,10 +183,9 @@ func TestReadingPageDumpQASnapshots(t *testing.T) {
 	if dir == "" {
 		t.Skip("set PLUME_DUMP_QA_DIR to export QA PNGs")
 	}
-	renderWithPalette := func(pal theme.Palette, h int, fn func(*ui.Tester, *State, locales.Messages)) {
+	renderWithPalette := func(pal theme.Palette, h int, fn func(*ui.Tester, *State)) {
 		saved := prefs.DefaultMarkdownStyle()
 		st := NewState()
-		m := locales.In("zh-Hans")
 		host := Host{
 			ReadPref:    func() prefs.MarkdownStylePref { return saved },
 			SavePref:    func(p prefs.MarkdownStylePref) { saved = p },
@@ -203,21 +202,21 @@ func TestReadingPageDumpQASnapshots(t *testing.T) {
 			},
 		}
 		tt := ui.NewTester(func() {
-			theme.With(pal, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell), s.Padding(20)).Children(func() {
-					BuildPage(m, st, host)
-				})
+			theme.Bind(theme.StaticReader(pal))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell), s.Padding(20)).Children(func() {
+				BuildPage(st, host)
 			})
 		}, 920, float32(h))
 		defer tt.Close()
+		defer tt.SetLocale("")
 		tt.SetLocale("zh-Hans")
 		tt.Frame()
-		fn(tt, st, m)
+		fn(tt, st)
 	}
 
 	light := theme.Compute(false, theme.AccentBlue, 0.55)
 	light.Reduced = true
-	renderWithPalette(light, 780, func(tt *ui.Tester, st *State, m locales.Messages) {
+	renderWithPalette(light, 780, func(tt *ui.Tester, st *State) {
 		dumpTesterPNG(t, dir, "01_reading_airy_light.png", tt)
 
 		st.SelectPreset(markdownstyle.PresetCodex)
@@ -253,7 +252,7 @@ func TestReadingPageDumpQASnapshots(t *testing.T) {
 		dumpTesterPNG(t, dir, "08_reading_code_borderless_light.png", tt)
 	})
 
-	renderWithPalette(light, 1960, func(tt *ui.Tester, st *State, m locales.Messages) {
+	renderWithPalette(light, 1960, func(tt *ui.Tester, st *State) {
 		st.moreOpenSig.Set(true)
 		st.CommitParam(func(p *markdownstyle.Parameters) { p.InlineColorMode = markdownstyle.ColorCustom })
 		tt.Frame()
@@ -267,7 +266,7 @@ func TestReadingPageDumpQASnapshots(t *testing.T) {
 		{"light-peach", "11_reading_peach_light.png"},
 		{"dark-clawd", "12_reading_clawd_dark.png"},
 	} {
-		renderWithPalette(paletteForBuiltinSkin(tc.id), 780, func(tt *ui.Tester, st *State, m locales.Messages) {
+		renderWithPalette(paletteForBuiltinSkin(tc.id), 780, func(tt *ui.Tester, st *State) {
 			dumpTesterPNG(t, dir, tc.file, tt)
 		})
 	}
@@ -276,7 +275,6 @@ func TestReadingPageDumpQASnapshots(t *testing.T) {
 func TestReadingPreviewCardFixedHeightAndNativeScroll(t *testing.T) {
 	saved := prefs.DefaultMarkdownStyle()
 	st := NewState()
-	m := locales.In("zh-Hans")
 	host := Host{
 		ReadPref:  func() prefs.MarkdownStylePref { return saved },
 		SavePref:  func(p prefs.MarkdownStylePref) { saved = p },
@@ -296,10 +294,11 @@ func TestReadingPreviewCardFixedHeightAndNativeScroll(t *testing.T) {
 		palMemo := ui.NewMemo(func() theme.Palette { return pal })
 		theme.Bind(palMemo)
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.SettingsBg), s.Padding(20)).Children(func() {
-			BuildPage(m, st, host)
+			BuildPage(st, host)
 		})
 	}, 920, 780)
 	defer tt.Close()
+	defer tt.SetLocale("")
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
 

@@ -13,7 +13,10 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/edgefade"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -40,12 +43,13 @@ func (a *view) archivedGroupStateReaders(
 	querySig *ui.Signal[string],
 	resolveData func(bool) archivedViewData,
 ) (isForced, isExpanded func() bool, labelFn, countFn func() string) {
+	c := ui.Current()
 	isForced = func() bool {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
+		_ = a.app.Settings.WatchArchivedRev()
 		return strings.TrimSpace(querySig.Get()) != "" || a.app.Settings.ArchivedProjectFilter != "" || a.app.Settings.ArchivedSelectMode
 	}
 	isExpanded = func() bool {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
+		_ = a.app.Settings.WatchArchivedRev()
 		return isForced() || a.app.Settings.ArchivedExpandedGroups[gKey]
 	}
 
@@ -53,7 +57,9 @@ func (a *view) archivedGroupStateReaders(
 	var lastLabel string
 	var lastCount int
 	readHeaderMeta := func() (string, int) {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
+		_ = a.app.Settings.WatchArchivedRev()
+		sb := a.app.SidebarSignals()
+		_, _ = sb.WatchSessions(), sb.WatchProjects()
 		for _, g := range resolveData(false).groups {
 			if g.key == gKey {
 				lastLabel = g.label
@@ -64,6 +70,9 @@ func (a *view) archivedGroupStateReaders(
 		return lastLabel, lastCount
 	}
 	labelFn = func() string {
+		if gKey == archivedLooseGroupKey {
+			return locales.In(c.Locale()).SettingsArchivedLooseGroup()
+		}
 		label, _ := readHeaderMeta()
 		return label
 	}
@@ -80,9 +89,8 @@ func (a *view) buildArchivedGroupSection(
 	querySig *ui.Signal[string],
 	resolveData func(bool) archivedViewData,
 	reducedFn func() bool,
-	sticky *anim.TwoLevelStickyController,
+	sticky *layout.TwoLevelStickyController,
 	ap archivedPalette,
-	m locales.Messages,
 ) {
 	c := ui.Current()
 	isForced, isExpanded, labelFn, countFn := a.archivedGroupStateReaders(gKey, querySig, resolveData)
@@ -92,7 +100,9 @@ func (a *view) buildArchivedGroupSection(
 	}
 
 	sessionsMemo := ui.NewMemoFunc(func() []session.Summary {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
+		_ = a.app.Settings.WatchArchivedRev()
+		sb := a.app.SidebarSignals()
+		_, _ = sb.WatchSessions(), sb.WatchProjects()
 		for _, g := range resolveData(false).groups {
 			if g.key == gKey {
 				return g.sessions
@@ -121,10 +131,10 @@ func (a *view) buildArchivedGroupSection(
 				}, ap)
 			})
 		})
-		anim.PlumeCollapseDynamic("arch-grp-body-"+gKey, isExpanded, reducedFn, func() {
+		display.CollapseDynamic("arch-grp-body-"+gKey, isExpanded, reducedFn, func() {
 			ui.Column().Style(s.Width(s.Fill)).Children(func() {
 				ui.For(sessionsMemo, func(sess session.Summary) string { return sess.ID }, func(sess session.Summary) {
-					a.buildArchivedSessionRow(sess, ap, m)
+					a.buildArchivedSessionRow(sess, ap)
 				})
 			})
 		})
@@ -141,7 +151,7 @@ func (a *view) buildArchivedGroupSection(
 }
 
 func (a *view) buildArchivedStickyOverlay(
-	sticky *anim.TwoLevelStickyController,
+	sticky *layout.TwoLevelStickyController,
 	scrollSt *ui.ScrollState,
 	querySig *ui.Signal[string],
 	resolveData func(bool) archivedViewData,
@@ -236,7 +246,7 @@ func (a *view) buildArchivedGroupHeaderRow(spec archivedGroupHeaderSpec, ap arch
 			return s.Of(attrs...)
 		}),
 	}
-	arrowCol := ui.AnimateColorTo(func() s.Color {
+	arrowCol := theme.AnimateColorTo(ap.r, func() s.Color {
 		if hovered.Get() {
 			return ap.r.Get().InkMuted
 		}
@@ -264,7 +274,7 @@ func (a *view) buildArchivedGroupHeaderRow(spec archivedGroupHeaderSpec, ap arch
 			if !ui.Untrack(spec.isForced) {
 				next := !a.app.Settings.ArchivedExpandedGroups[gKey]
 				a.app.Settings.ArchivedExpandedGroups[gKey] = next
-				a.app.Signals.Notify(kit.DomainSettings)
+				a.app.Settings.BumpArchivedRev()
 				if spec.onAfterToggle != nil {
 					spec.onAfterToggle(next)
 				}
@@ -279,33 +289,38 @@ func (a *view) buildArchivedGroupHeaderRow(spec archivedGroupHeaderSpec, ap arch
 						ui.LivePose(func() s.Transform { return s.Transform{Rotate: rot.Get()} }),
 					)
 				})
-				ui.Icon(icons.Folder).Style(s.Width(14), s.Height(14), s.TextColor(ap.inkMuted), s.NoShrink(true))
-				ui.Text(spec.label).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(ap.ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+				ui.Icon(icons.Folder).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+				ui.Text(spec.label).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 				ui.Text(spec.count).Style(s.FontSize(11.5), s.TextColor(ap.inkFaint), s.FontFeatures("tnum"), s.NoShrink(true))
 			})
 		},
 	})
 }
 
-func (a *view) buildArchivedSessionRow(sess session.Summary, ap archivedPalette, m locales.Messages) {
+func (a *view) buildArchivedSessionRow(sess session.Summary, ap archivedPalette) {
 	c := ui.Current()
-	title := sess.Title
-	if title == "" {
-		title = m.TrayNewSessionFallback()
+	titleFor := func(locale string) string {
+		if sess.Title != "" {
+			return sess.Title
+		}
+		return locales.In(locale).TrayNewSessionFallback()
 	}
-	watchSettingsBool := func(read func() bool) func() bool {
+	watchArchivedBool := func(read func() bool) func() bool {
 		return func() bool {
-			_ = a.app.Signals.Watch(kit.DomainSettings)
+			_ = a.app.Settings.WatchArchivedRev()
 			return read()
 		}
 	}
 	ui.Row().Key("arch-"+sess.ID).Style(
 		s.Width(s.Fill), s.Padding(10, 16, 10, 32), s.Gap(12), s.Align(s.Center), s.BorderWidth(1, 0, 0, 0), s.BorderColor(ap.lineSoft),
 	).Children(func() {
-		ui.Show(watchSettingsBool(func() bool { return a.app.Settings.ArchivedSelectMode }), func() {
+		ui.Show(watchArchivedBool(func() bool { return a.app.Settings.ArchivedSelectMode }), func() {
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
-				Key:     "arch-cb-" + sess.ID,
-				Label:   func() string { return m.SettingsArchivedSelectItemLabel(title) },
+				Key: "arch-cb-" + sess.ID,
+				Label: func() string {
+					loc := c.Locale()
+					return locales.In(loc).SettingsArchivedSelectItemLabel(titleFor(loc))
+				},
 				Tone:    primitive.ToneBare,
 				Radius:  primitive.RadiusSM,
 				Width:   22,
@@ -314,7 +329,7 @@ func (a *view) buildArchivedSessionRow(sess session.Summary, ap archivedPalette,
 				Justify: s.Center,
 				OnClick: func() { a.toggleArchivedSelected(sess.ID) },
 				Children: func(_ primitive.InteractiveState) {
-					ui.DynamicOn(watchSettingsBool(func() bool { return a.app.Settings.ArchivedSelected[sess.ID] }), func(checked bool) {
+					ui.DynamicOn(watchArchivedBool(func() bool { return a.app.Settings.ArchivedSelected[sess.ID] }), func(checked bool) {
 						ic, col := icons.Square, ap.inkFaint
 						if checked {
 							ic, col = icons.CheckSquare, ap.accent
@@ -325,8 +340,11 @@ func (a *view) buildArchivedSessionRow(sess session.Summary, ap archivedPalette,
 			})
 		})
 		primitive.ClickableBox(primitive.ClickableBoxSpec{
-			Key:     "arch-open-" + sess.ID,
-			Label:   func() string { return m.SettingsArchivedOpenItemLabel(title) },
+			Key: "arch-open-" + sess.ID,
+			Label: func() string {
+				loc := c.Locale()
+				return locales.In(loc).SettingsArchivedOpenItemLabel(titleFor(loc))
+			},
 			Tone:    primitive.ToneGhost,
 			Radius:  primitive.RadiusSM,
 			Padding: s.Padding(4, 6),
@@ -349,28 +367,43 @@ func (a *view) buildArchivedSessionRow(sess session.Summary, ap archivedPalette,
 						if sess.Pinned {
 							ui.Icon(icons.Pin).Style(s.Width(12), s.Height(12), s.TextColor(ap.accent), s.NoShrink(true))
 						}
-						ui.Text(title).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(ap.ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+						ui.Text(func() string {
+							return titleFor(c.Locale())
+						}).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 					})
 					ui.Text(func() string {
-						_ = a.app.Signals.Watch(kit.DomainSettings)
-						return m.SettingsArchivedItemDetail(sess.MessageCount, kit.SessionAgeIfValid(m, sess.UpdatedAt, kit.WallNow(c)))
+						_ = a.app.Settings.WatchArchivedRev()
+						loc := locales.In(c.Locale())
+						return loc.SettingsArchivedItemDetail(sess.MessageCount, kit.SessionAgeIfValid(loc, sess.UpdatedAt, kit.WallNow(c)))
 					}).Style(s.FontSize(12), s.TextColor(ap.inkFaint), s.SingleLine(true))
 				})
 			},
 		})
-		ui.Show(watchSettingsBool(func() bool { return !a.app.Settings.ArchivedSelectMode }), func() {
+		ui.Show(watchArchivedBool(func() bool { return !a.app.Settings.ArchivedSelectMode }), func() {
 			ui.Row().Style(s.NoShrink(true), s.Gap(6), s.Align(s.Center)).Children(func() {
-				kit.SettingsButton("arch-restore-"+sess.ID, m.SettingsArchivedRestore(), func() {
-					if a.host.SetSessionArchived != nil {
-						a.host.SetSessionArchived(sess.ID, false)
-					}
-					a.app.Signals.Notify(kit.DomainSettings)
+				action.Button(action.ButtonSpec{
+					Key:   "arch-restore-" + sess.ID,
+					Label: locales.SettingsArchivedRestore,
+					Tone:  action.ToneOutline,
+					Size:  action.SizeMD,
+					OnClick: func() {
+						if a.host.SetSessionArchived != nil {
+							a.host.SetSessionArchived(sess.ID, false)
+						}
+						a.app.Settings.BumpArchivedRev()
+					},
 				})
-				kit.SettingsDangerButton("arch-del-"+sess.ID, m.SettingsArchivedDelete(), func() {
-					if a.host.OpenSessionDeleteConfirm != nil {
-						a.host.OpenSessionDeleteConfirm(sess)
-					}
-					a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+				action.Button(action.ButtonSpec{
+					Key:   "arch-del-" + sess.ID,
+					Label: locales.SettingsArchivedDelete,
+					Tone:  action.ToneDangerOutline,
+					Size:  action.SizeMD,
+					OnClick: func() {
+						if a.host.OpenSessionDeleteConfirm != nil {
+							a.host.OpenSessionDeleteConfirm(sess)
+						}
+						a.app.SidebarSignals().BumpMenus()
+					},
 				})
 			})
 		})

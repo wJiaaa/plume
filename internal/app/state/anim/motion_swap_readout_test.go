@@ -154,7 +154,7 @@ func TestPlumeSwapTextZeroOverlapAndSnapshotIsolation(t *testing.T) {
 	keySig := ui.NewSignal("mood:old")
 	textSig := ui.NewSignal("Nearly there…")
 	ttSnap := ui.NewTester(func() {
-		ApplyPlumeThemeContextWithFont(pSnap, "")
+		theme.Bind(theme.StaticReader(pSnap))
 		ui.Row().Style(s.Width(360), s.Height(32), s.Padding(0, 8), s.Align(s.Center), s.Background(pSnap.Shell)).Children(func() {
 			PlumeSwapText("swap-snap", keySig, textSig, 13, redInk, redLit, true, false)
 		})
@@ -279,15 +279,14 @@ func TestPlumeReadoutNoHardClipOnFirstAppearAndClose(t *testing.T) {
 
 	openSig := ui.NewSignal(false)
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			sep := PlumeReadoutSeparator()
-			ui.Row().Style(s.Width(420), s.Height(28), s.Padding(0, 8), s.Align(s.Center), s.Background(bg)).Children(func() {
-				ui.Text("HEAD").Style(s.FontSize(13), s.TextColor(otherCol), s.NoShrink(true))
-				PlumeReadout("rate-clip", openSig, true, sep, false, func() {
-					ui.Text("6.3 tok/s").Style(s.FontSize(13), s.TextColor(rateCol), s.FontFeatures("tnum"), s.NoShrink(true))
-				})
-				ui.Text("TAIL").Style(s.FontSize(13), s.TextColor(otherCol), s.NoShrink(true))
+		theme.Bind(theme.StaticReader(p))
+		sep := PlumeReadoutSeparator()
+		ui.Row().Style(s.Width(420), s.Height(28), s.Padding(0, 8), s.Align(s.Center), s.Background(bg)).Children(func() {
+			ui.Text("HEAD").Style(s.FontSize(13), s.TextColor(otherCol), s.NoShrink(true))
+			PlumeReadout("rate-clip", openSig, true, sep, false, func() {
+				ui.Text("6.3 tok/s").Style(s.FontSize(13), s.TextColor(rateCol), s.FontFeatures("tnum"), s.NoShrink(true))
 			})
+			ui.Text("TAIL").Style(s.FontSize(13), s.TextColor(otherCol), s.NoShrink(true))
 		})
 	}, 420, 28)
 	tt.Frame()
@@ -298,15 +297,14 @@ func TestPlumeReadoutNoHardClipOnFirstAppearAndClose(t *testing.T) {
 
 	// 先在静态全开参照中定位 "6.3 tok/s" 的精确位置，切分前段（"6.3 "）与末尾字符（"s"）像素区。
 	ref := ui.NewTester(func() {
-		theme.With(p, func() {
-			sep := PlumeReadoutSeparator()
-			ui.Row().Style(s.Width(420), s.Height(28), s.Padding(0, 8), s.Align(s.Center), s.Background(bg)).Children(func() {
-				ui.Text("HEAD").Style(s.FontSize(13), s.TextColor(otherCol), s.NoShrink(true))
-				PlumeReadout("rate-ref", true, true, sep, true, func() {
-					ui.Text("6.3 tok/s").Style(s.FontSize(13), s.TextColor(rateCol), s.FontFeatures("tnum"), s.NoShrink(true))
-				})
-				ui.Text("TAIL").Style(s.FontSize(13), s.TextColor(otherCol), s.NoShrink(true))
+		theme.Bind(theme.StaticReader(p))
+		sep := PlumeReadoutSeparator()
+		ui.Row().Style(s.Width(420), s.Height(28), s.Padding(0, 8), s.Align(s.Center), s.Background(bg)).Children(func() {
+			ui.Text("HEAD").Style(s.FontSize(13), s.TextColor(otherCol), s.NoShrink(true))
+			PlumeReadout("rate-ref", true, true, sep, true, func() {
+				ui.Text("6.3 tok/s").Style(s.FontSize(13), s.TextColor(rateCol), s.FontFeatures("tnum"), s.NoShrink(true))
 			})
+			ui.Text("TAIL").Style(s.FontSize(13), s.TextColor(otherCol), s.NoShrink(true))
 		})
 	}, 420, 28)
 	rateRect, ok := ref.Find("6.3 tok/s")
@@ -377,13 +375,12 @@ func TestPlumeReadoutNoHardClipOnFirstAppearAndClose(t *testing.T) {
 	// 3. ReduceMotion 首帧即完整可见零硬裁。
 	redOpen := ui.NewSignal(false)
 	ttRed := ui.NewTester(func() {
-		theme.With(p, func() {
-			sep := PlumeReadoutSeparator()
-			ui.Row().Style(s.Width(420), s.Height(28), s.Padding(0, 8), s.Align(s.Center), s.Background(bg)).Children(func() {
-				ui.Text("HEAD").Style(s.FontSize(13), s.TextColor(otherCol), s.NoShrink(true))
-				PlumeReadout("rate-red", redOpen, true, sep, true, func() {
-					ui.Text("6.3 tok/s").Style(s.FontSize(13), s.TextColor(rateCol), s.FontFeatures("tnum"), s.NoShrink(true))
-				})
+		theme.Bind(theme.StaticReader(p))
+		sep := PlumeReadoutSeparator()
+		ui.Row().Style(s.Width(420), s.Height(28), s.Padding(0, 8), s.Align(s.Center), s.Background(bg)).Children(func() {
+			ui.Text("HEAD").Style(s.FontSize(13), s.TextColor(otherCol), s.NoShrink(true))
+			PlumeReadout("rate-red", redOpen, true, sep, true, func() {
+				ui.Text("6.3 tok/s").Style(s.FontSize(13), s.TextColor(rateCol), s.FontFeatures("tnum"), s.NoShrink(true))
 			})
 		})
 	}, 420, 28)
@@ -394,4 +391,46 @@ func TestPlumeReadoutNoHardClipOnFirstAppearAndClose(t *testing.T) {
 		t.Fatalf("ReduceMotion 首帧应完整呈现 6.3 tok/s：headInk=%d tailInk=%d", hInk, tInk)
 	}
 	assertAnimCleanReactive(t, ttRed)
+}
+
+func TestAnimReadersNamedStringAndNilInputs(t *testing.T) {
+	type customText string
+
+	bg := s.Hex("#ffffff")
+	ink := s.Hex("#111111")
+	lit := s.Hex("#000000")
+
+	var (
+		heldNamed ui.Reader[string]
+		heldNil   ui.Reader[string]
+		nilFn     func() string
+		nilSig    *ui.Signal[string]
+	)
+
+	tt := ui.NewTester(func() {
+		heldNamed = PlumeHeldKey(customText("running"), 650*time.Millisecond, false)
+		heldNil = PlumeHeldKey(nilSig, 650*time.Millisecond, false)
+		ui.Column().Style(s.Width(280), s.Padding(8), s.Gap(6), s.Background(bg)).Children(func() {
+			PlumeSwapText("swap-named", customText("k-alpha"), customText("alpha-status"), 13, ink, lit, false, true)
+			PlumeSwapText("swap-nil", nilFn, nilSig, 13, ink, lit, false, true)
+			PlumeScrollText("scroll-named", customText("beta-title"), 13, 500, ink, false, true)
+			PlumeScrollText("scroll-nil", nilSig, 13, 500, ink, false, true)
+		})
+	}, 280, 120)
+	defer tt.Close()
+	tt.Frame()
+
+	if got := heldNamed.Peek(); got != "running" {
+		t.Fatalf("PlumeHeldKey 传入具名 customText 期望 running，实际 %q", got)
+	}
+	if got := heldNil.Peek(); got != "" {
+		t.Fatalf("PlumeHeldKey 传入 nil *ui.Signal[string] 期望空串，实际 %q", got)
+	}
+	if !tt.HasText("alpha-status") {
+		t.Fatalf("PlumeSwapText 传入具名 customText 未渲染真实文案，texts=%v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleText, "beta-title"); !ok {
+		t.Fatalf("PlumeScrollText 传入具名 customText 未写入真实文本标签")
+	}
+	assertAnimCleanReactive(t, tt)
 }

@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
@@ -137,13 +136,12 @@ func TestTodoCardParallelSevenSubagentsFullTraceHistoryAndFooterPause(t *testing
 			openPanelCalls++
 		},
 	}
-	a.Prefs.TodoPosition = "transcript"
+	a.Prefs.SetTodoPosition("transcript")
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(12)).Children(func() {
-				BuildTranscriptTodoCard(a, host, view)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(12)).Children(func() {
+			BuildTranscriptTodoCard(a, host, view)
 		})
 	}, 620, 760)
 	tt.Frame()
@@ -183,7 +181,8 @@ func TestTodoCardParallelSevenSubagentsFullTraceHistoryAndFooterPause(t *testing
 
 	view.Cancel = nil
 	view.LastStop = &session.TurnStop{Reason: session.StopReasonAborted}
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(view.Id, view).BumpRunning()
+	a.ViewSignal(view.Id, view).BumpMessages()
 	tt.Frame()
 	if cnt := countAccessButtonsByLabel(tt, "继续"); cnt != 0 {
 		t.Fatalf("暂停态计划卡不应渲染底栏继续按钮，实际=%d", cnt)

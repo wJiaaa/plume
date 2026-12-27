@@ -7,7 +7,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/ops"
@@ -66,23 +65,29 @@ func (a *view) rebuildModels() {
 	appendAll(extModels)
 	providerPending := a.app.ProviderRegistry != nil && a.app.ProviderRegistry.HasFailedSources()
 
-	a.app.ModelIdx = a.app.ModelIndexByID(a.app.Prefs.Model)
+	curModel := a.app.Prefs.Model()
+	a.app.ModelIdx = a.app.ModelIndexByID(curModel)
 	if a.app.ModelIdx < 0 {
 		a.app.ModelIdx = 0
 	}
 	// 当外部引擎或外部插件供应商源尚未完成冷启动或暂处于拉取失败态时，仅临时回落展示下标，
 	// 严禁覆写用户持久化的默认模型偏好，待插件恢复上报后自动重新命中。
-	if !extPending && !providerPending && len(a.app.Models) > 0 && a.app.Prefs.Model != "" && a.app.Prefs.Model != a.app.Models[a.app.ModelIdx].Id {
-		a.app.Prefs.Model = a.app.Models[a.app.ModelIdx].Id
+	if !extPending && !providerPending && len(a.app.Models) > 0 && curModel != "" && curModel != a.app.Models[a.app.ModelIdx].Id {
+		a.app.Prefs.SetModel(a.app.Models[a.app.ModelIdx].Id)
 	}
 	if explicit := a.app.ExplicitSessionModelIDFor(a.app.CurrentID); explicit != "" {
 		if idx := a.app.ModelIndexByID(explicit); idx >= 0 {
 			a.app.ModelIdx = idx
 		}
 	}
-	a.app.ModelCatalogGen++
+	a.app.BumpModelCatalogRev()
+	a.app.Settings.SettingsModels.BumpPageRev()
+	for _, cp := range a.app.DraftPanes() {
+		if cp != nil {
+			cp.EnsureComposer().ComposerSignals().BumpDraft()
+		}
+	}
 	a.notifyPopoutWindows()
-	a.app.Signals.Notify(kit.DomainSettings, kit.DomainComposer)
 }
 
 // createTurnModel 根据当前模型所属供应商与协议构造对应的直连真 API agent.Model 客户端。
@@ -165,12 +170,14 @@ func (a *view) updateProvider(id string, mutate func(*llm.ProviderConfig)) {
 	clean, err := llm.ValidateProvider(cand)
 	if err != nil {
 		a.app.Settings.SettingsModels.SaveError = err.Error()
+		a.app.Settings.SettingsModels.BumpPageRev()
 		return
 	}
 	providers := append([]llm.ProviderConfig(nil), a.app.Providers...)
 	providers[idx] = clean
 	if err := a.persistProviders(providers); err != nil {
 		a.app.Settings.SettingsModels.SaveError = err.Error()
+		a.app.Settings.SettingsModels.BumpPageRev()
 		return
 	}
 	a.app.Providers = providers
@@ -191,6 +198,7 @@ func (a *view) deleteProvider(id string) {
 	providers = append(providers, a.app.Providers[idx+1:]...)
 	if err := a.persistProviders(providers); err != nil {
 		a.app.Settings.SettingsModels.SaveError = err.Error()
+		a.app.Settings.SettingsModels.BumpPageRev()
 		return
 	}
 	a.app.Providers = providers
@@ -237,18 +245,20 @@ func (a *view) saveProviderModel(providerID string, next llm.ProviderModel, orig
 	if origModelID != "" && origModelID != next.ModelID {
 		oldFull, newFull := providerID+"/"+origModelID, providerID+"/"+next.ModelID
 		changedPref := false
-		if a.app.Prefs.Model == oldFull {
-			a.app.Prefs.Model, changedPref = newFull, true
+		if a.app.Prefs.Model() == oldFull {
+			a.app.Prefs.SetModel(newFull)
+			changedPref = true
 		}
-		if a.app.Prefs.ImageModel == oldFull {
-			a.app.Prefs.ImageModel, changedPref = newFull, true
+		if a.app.Prefs.ImageModel() == oldFull {
+			a.app.Prefs.SetImageModel(newFull)
+			changedPref = true
 		}
 		if changedPref {
 			a.app.SavePreferences()
 		}
 	}
 	a.rebuildModels()
-	if a.app.Prefs.Model == "" && len(a.app.Models) > 0 {
+	if a.app.Prefs.Model() == "" && len(a.app.Models) > 0 {
 		a.setDefaultModelID(providerID + "/" + next.ModelID)
 	}
 	return ""
@@ -285,4 +295,5 @@ func (a *view) deleteProviderModels(providerID string, modelIDs []string) {
 		}
 	}
 	a.app.Settings.SettingsModels.SaveError = err.Error()
+	a.app.Settings.SettingsModels.BumpPageRev()
 }

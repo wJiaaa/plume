@@ -65,17 +65,17 @@ type ChatPane struct {
 	BranchChipHandle          ui.Element
 	MainColWidthSig           *ui.Signal[float32]
 	StageWSig                 *ui.Signal[float32]
+	StageHSig                 *ui.Signal[float32]
 	PanelHandoverSig          *ui.Signal[PanelHandoverState]
 	ComposerDockHSig          *ui.Signal[float32]
 	ComposerCardHSig          *ui.Signal[float32]
 	EffDockHSig               *ui.Signal[float32]
 	ApprovalFloatHSig         *ui.Signal[float32]
 	ApprovalExitingSig        *ui.Signal[bool]
+	ApprovalHostSig           *ui.Signal[ApprovalHostState]
 	SessionEpochSig           *ui.Signal[uint64]
 	DockSnapDoneSig           *ui.Signal[uint64]
 	DockSnapPending           bool
-	FloatingApprovalHost      bool
-	InlineRequestHost         bool
 	InlineRequestHandle       ui.Element
 	PendingFocusInlineRequest bool
 	RightPlanHandle           ui.Element

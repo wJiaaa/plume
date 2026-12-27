@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -63,8 +62,16 @@ func (a *view) shouldHideBranchChipForWorktree(sid string, gitSt *gitutil.Status
 	return false
 }
 
-func (a *view) buildWorkspaceWorktreeControl(cp *state.ChatPane, paneID, windowID, sid string, curProj *project.Project, gitSt *gitutil.Status, m locales.Messages) {
-	if !a.isWorktreePluginEnabled() {
+func (a *view) buildWorkspaceWorktreeControl(
+	cp *state.ChatPane,
+	paneID, windowID, sid string,
+	curProj *project.Project,
+	gitSt *gitutil.Status,
+	wtPluginOn, enabled bool,
+	uiSize float32,
+	m locales.Messages,
+) {
+	if !wtPluginOn {
 		return
 	}
 
@@ -77,12 +84,10 @@ func (a *view) buildWorkspaceWorktreeControl(cp *state.ChatPane, paneID, windowI
 			return
 		}
 		r := theme.Reader()
-		enabled := a.worktreePickForProject(curProj.ID)
 		tip := m.WtToggleTipOff()
 		if enabled {
 			tip = m.WtToggleTipOn()
 		}
-		uiSize := max(float32(12), a.app.Prefs.FontSizeValue()-1)
 
 		projID := curProj.ID
 		primitive.ClickableBox(primitive.ClickableBoxSpec{
@@ -116,7 +121,7 @@ func (a *view) buildWorkspaceWorktreeControl(cp *state.ChatPane, paneID, windowI
 			},
 			OnClick: func() {
 				a.setWorktreePickForProject(projID, !enabled)
-				a.app.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
+				a.app.Workspace.BumpWorkspace()
 			},
 			Children: func(_ primitive.InteractiveState) {
 				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {

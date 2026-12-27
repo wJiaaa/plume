@@ -20,6 +20,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/ui/tokens/theme"
 )
@@ -36,7 +37,7 @@ func TestBackdropLayerPrecedesForegroundAndSplitsPerPane(t *testing.T) {
 	// 1. 像素级真渲染验证：启用外圈磨砂层走真实 appearancehost.BuildBackdropLayer("outer")，
 	// 并将 new_chat 背景层涂成纯红；若背景层错挂在前景之后会盖住欢迎页控件，
 	// 正确前置到底层后，输入框卡片中心像素保持卡片色而非被纯红盖掉。
-	h.app.Prefs.Grain = "grain"
+	h.app.Prefs.SetGrain("grain")
 	var scopes []string
 	h.app.chat.transcript.BuildBackdropLayer = func(scope string) {
 		scopes = append(scopes, scope)
@@ -75,12 +76,13 @@ func TestBackdropLayerPrecedesForegroundAndSplitsPerPane(t *testing.T) {
 		scopes = append(scopes, scope)
 		appearancehost.BuildBackdropLayer(&h.app.App, &h.app.appearanceHost, scope)
 	}
-	h.app.CurrentID = "empty-sess"
-	h.app.Views["empty-sess"] = &state.SessionView{Id: "empty-sess"}
-	h.app.Views["busy-sess"] = &state.SessionView{
+	h.app.CommitActiveSession("empty-sess")
+	h.app.SyncStageNav()
+	attachTestSessionView(&h.app.App, "empty-sess", &state.SessionView{Id: "empty-sess"})
+	attachTestSessionView(&h.app.App, "busy-sess", &state.SessionView{
 		Id:       "busy-sess",
 		Messages: []*state.ChatMessage{{Id: 1, Mine: true, Text: "hello", Done: true}},
-	}
+	})
 	if !h.app.stage.OpenSplit("busy-sess") {
 		t.Fatal("未能打开内建双分屏")
 	}
@@ -130,8 +132,8 @@ func TestMotionFramesThemeTransitionMonotonic(t *testing.T) {
 	skipVisualRasterTestUnderRace(t, "主题过渡逐帧亮度单调性像素断言")
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = true
-	h.app.Prefs.Theme = string(mygo.ThemeLight)
+	h.app.SetSidebarOpen(true)
+	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
 	h.notifyAll()
 	h.tester.SetDark(false)
 	// 先收敛在纯浅色稳态。
@@ -192,7 +194,7 @@ func TestMotionFramesThemeTransitionMonotonic(t *testing.T) {
 func TestMotionFramesSidebarStickyAndToastStability(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 
 	projDir := t.TempDir()
 	proj := project.Project{ID: "p-sticky", Name: "StickyProj", Path: projDir, Folders: []string{projDir}}
@@ -201,14 +203,14 @@ func TestMotionFramesSidebarStickyAndToastStability(t *testing.T) {
 		s := seedTestSession(t, h, "滚动会话条目", []llm.Message{
 			{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hello"}}},
 		})
-		for idx := range h.app.Sessions {
-			if h.app.Sessions[idx].ID == s.ID {
-				h.app.Sessions[idx].ProjectID = proj.ID
-				if i == 0 {
-					h.app.Sessions[idx].Title = "进行中任务"
-					h.app.Views[s.ID] = &state.SessionView{Id: s.ID, Cancel: func() {}}
-				}
+		h.app.PatchSessionSummary(s.ID, func(sum *session.Summary) {
+			sum.ProjectID = proj.ID
+			if i == 0 {
+				sum.Title = "进行中任务"
 			}
+		})
+		if i == 0 {
+			attachTestSessionView(&h.app.App, s.ID, &state.SessionView{Id: s.ID, Cancel: func() {}})
 		}
 	}
 	h.notifyAll()
@@ -250,11 +252,10 @@ func TestMotionFramesTerminalSyncWithTheme(t *testing.T) {
 	// 2. 在打开设置外观页 + 侧栏 + 右侧面板的完整窗口上推进 60fps 浅→深过渡，采样左/中/右三区亮度同步单调平滑。
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.setPanelOpen(true)
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecAppearance
-	h.app.Prefs.Theme = string(mygo.ThemeLight)
+	h.app.OpenSettings(state.SecAppearance)
+	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
 	// 外观页的着色器在无头截图里由 CPU 逐像素解释，整幅很慢；这里只比区域平均亮度，半分辨率取图结果一致。
 	h.tester.SetScale(0.5)
 	h.notifyAll()

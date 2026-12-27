@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -30,14 +29,13 @@ func TestSessionMenuPopoverHostInPlaceProjectsSwitchAndSortMenu(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(32), s.Gap(16), s.Align(s.Start)).Children(func() {
-				ui.ButtonBase().Key("sess-anchor").Style(s.Width(28), s.Height(28)).Label("会话更多").Ref(&a.SessionMenuAnchorHandle)
-				ui.ButtonBase().Key("sort-anchor").Style(s.Width(28), s.Height(28)).Label("项目排序").Ref(&a.SessionList.ProjectSortBtnHandle)
-			})
-			BuildSessionMenu(a, nil)
-			BuildProjectSortMenu(a, nil)
+		theme.Bind(theme.StaticReader(pal))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(32), s.Gap(16), s.Align(s.Start)).Children(func() {
+			ui.ButtonBase().Key("sess-anchor").Style(s.Width(28), s.Height(28)).Label("会话更多").Ref(&a.SessionMenuAnchorHandle)
+			ui.ButtonBase().Key("sort-anchor").Style(s.Width(28), s.Height(28)).Label("项目排序").Ref(&a.SessionList.ProjectSortBtnHandle)
 		})
+		BuildSessionMenu(a, nil)
+		BuildProjectSortMenu(a, nil)
 	}, 640, 480)
 	defer tt.Close()
 	tt.SetLocale("zh-Hans")
@@ -74,12 +72,12 @@ func TestSessionMenuPopoverHostInPlaceProjectsSwitchAndSortMenu(t *testing.T) {
 
 	// 2. 关闭会话菜单并验证项目排序菜单通过统一 PopoverHost 正常打开与关闭。
 	a.CloseSessionMenu()
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	a.SidebarSignals().BumpMenus()
 	tt.Advance(160 * time.Millisecond)
 	tt.Frame()
 
 	a.SessionList.ProjectSortMenuOpen = true
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	a.SidebarSignals().BumpMenus()
 	tt.Frame()
 	tt.Advance(180 * time.Millisecond)
 	tt.Frame()
@@ -87,7 +85,7 @@ func TestSessionMenuPopoverHostInPlaceProjectsSwitchAndSortMenu(t *testing.T) {
 		t.Fatalf("打开项目排序菜单后应展示排序项 %q，texts=%v", mZh.ProjectSortManual(), tt.Texts())
 	}
 	a.SessionList.ProjectSortMenuOpen = false
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	a.SidebarSignals().BumpMenus()
 	tt.Advance(160 * time.Millisecond)
 	tt.Frame()
 	if tt.HasText(mZh.ProjectSortManual()) {

@@ -7,9 +7,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
-	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 )
@@ -67,6 +66,12 @@ func (a *view) loadGitDiffCacheEntry(
 	root := st.Status.Root
 	entry := st.DiffCache[key]
 	if entry != nil && entry.Loading && entry.LoadingRoot == root {
+		if st.StatusRev > entry.LoadingStatusRev {
+			// 在途加载期间仓库状态推进时标记合并重读并保存最新 loader，待本轮结束后补发单次最新读取。
+			entry.NeedsReload = true
+			entry.reloadDisplay = displayPath
+			entry.reloadLoader = loader
+		}
 		st.touchDiffEntry(entry)
 		return
 	}
@@ -82,11 +87,19 @@ func (a *view) loadGitDiffCacheEntry(
 	if update == nil {
 		entry.Loading = false
 		entry.LoadingRoot = ""
+		entry.LoadingStatusRev = 0
+		entry.NeedsReload = false
+		entry.reloadDisplay = ""
+		entry.reloadLoader = nil
 		return
 	}
 	tabCtx := a.tabLifeCtx(st)
 	entry.Loading = true
 	entry.LoadingRoot = root
+	entry.LoadingStatusRev = st.StatusRev
+	entry.NeedsReload = false
+	entry.reloadDisplay = ""
+	entry.reloadLoader = nil
 	st.evictDiffCache(key)
 	clearLoading := func() {
 		update(func() {
@@ -95,6 +108,10 @@ func (a *view) loadGitDiffCacheEntry(
 			}
 			entry.Loading = false
 			entry.LoadingRoot = ""
+			entry.LoadingStatusRev = 0
+			entry.NeedsReload = false
+			entry.reloadDisplay = ""
+			entry.reloadLoader = nil
 		})
 	}
 	go func() {
@@ -132,16 +149,31 @@ func (a *view) loadGitDiffCacheEntry(
 			}
 			entry.Loading = false
 			entry.LoadingRoot = ""
+			entry.LoadingStatusRev = 0
+			scheduleCoalescedReload := func() {
+				if !entry.NeedsReload {
+					return
+				}
+				nextDisplay := entry.reloadDisplay
+				nextLoader := entry.reloadLoader
+				entry.NeedsReload = false
+				entry.reloadDisplay = ""
+				entry.reloadLoader = nil
+				if nextLoader != nil && st.DiffCache[key] == entry && st.Status.Root == root {
+					a.loadGitDiffCacheEntry(st, key, nextDisplay, nextLoader)
+				}
+			}
 			if err != nil {
 				entry.ErrText = err.Error()
-				entry.DiffState = nil
-				a.app.Signals.Notify(kit.DomainPanel)
+				entry.DiffDoc = nil
+				scheduleCoalescedReload()
+				a.app.PanelSignals().BumpGit()
 				return
 			}
-			var ds *editor.DiffState
+			var doc *statewf.DiffDocument
 			fit := true
 			if !detail.IsImage {
-				ds, fit = buildGitEditorDiff(displayPath, detail)
+				doc, fit = buildGitDiffDoc(displayPath, detail)
 			}
 			entry.Binary, entry.SizeBytes, entry.IsDir = detail.Binary, detail.SizeBytes, detail.IsDir
 			entry.IsImage, entry.ImageTooLarge = detail.IsImage, imgTooLarge
@@ -155,7 +187,7 @@ func (a *view) loadGitDiffCacheEntry(
 			entry.NewSizeBytes = newSz
 			entry.OldText, entry.NewText = detail.OldText, detail.NewText
 			entry.OldEmpty, entry.NewEmpty = detail.OldText == "", detail.NewText == ""
-			entry.DiffState, entry.Fit = ds, fit
+			entry.DiffDoc, entry.Fit = doc, fit
 			st.touchDiffEntry(entry)
 			st.evictDiffCache(key)
 			if !detail.IsImage && !detail.Binary && (strings.HasPrefix(key, "s:") || strings.HasPrefix(key, "u:")) {
@@ -166,7 +198,8 @@ func (a *view) loadGitDiffCacheEntry(
 					gitDiffComments.ReconcileFile(root, displayPath, oldLines, newLines)
 				}
 			}
-			a.app.Signals.Notify(kit.DomainPanel)
+			scheduleCoalescedReload()
+			a.app.PanelSignals().BumpGit()
 			a.notifyPopoutWindows()
 		})
 	}()
@@ -178,7 +211,8 @@ func (a *view) finishCommitGenIntoDialog(st *TabState, startRepoGen uint64, msg 
 	}
 	st.Busy, st.CommitAction = false, ""
 	if errors.Is(err, context.Canceled) {
-		a.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
+		a.app.PanelSignals().BumpPanelModal()
+		a.app.PanelSignals().BumpGit()
 		return
 	}
 	if err != nil || strings.TrimSpace(msg) == "" {
@@ -190,5 +224,6 @@ func (a *view) finishCommitGenIntoDialog(st *TabState, startRepoGen uint64, msg 
 	} else {
 		st.CommitMsg = strings.TrimSpace(msg)
 	}
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
+	a.app.PanelSignals().BumpPanelModal()
+	a.app.PanelSignals().BumpGit()
 }

@@ -275,13 +275,13 @@ func (a *view) renderToolMetaKVCard(itemKey string, rows []detailKVRow) {
 			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Shell), s.BorderColor(cur.LineSoft))
 		}),
 	).Children(func() {
-		faintCol, inkCol := palFaint(pal), palInk(pal)
+		faintCol := palFaint(pal)
 		for _, r := range rows {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start)).Children(func() {
 				ui.Text(r.label).Style(s.FontSize(12), s.TextColor(faintCol), s.Width(68), s.NoShrink(true))
-				attrs := []s.Attr{s.FontSize(12), s.LineHeight(1.45), s.TextColor(inkCol), s.Grow(1), s.MinWidth(0)}
+				attrs := []s.Attr{s.FontSize(12), s.LineHeight(1.45), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0)}
 				if r.kind == "code" || r.kind == "path" {
-					attrs = append(attrs, s.Font(a.app.ResolvedCodeFont()))
+					attrs = append(attrs, s.Dynamic(func() s.Attr { return s.Font(a.app.ResolvedCodeFont()) }))
 				}
 				ui.Text(r.value).Style(attrs...).Selectable()
 			})
@@ -330,7 +330,7 @@ func (a *view) hasPluginRequestCardMatch(cp *state.ChatPane, pa *state.PendingAp
 	if a.host.MatchRequestCard == nil || a.isProtectedRequestCard(pa) {
 		return false
 	}
-	_ = a.app.Signals.Watch(kit.DomainPlugins)
+	_ = a.app.PluginsSignals().WatchCatalog()
 	return a.host.MatchRequestCard(a.baseRequestCardReq(cp, pa))
 }
 

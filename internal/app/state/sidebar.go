@@ -54,18 +54,15 @@ const (
 )
 
 type SessionMenuState struct {
-	SessionID           string
-	AnchorKey           string
-	FromPoint           bool
-	BelowAnchor         bool
-	Point               ui.Point
-	WindowID            string // 归属窗口 ID（空串默认主窗口），用于隔离主窗与独立副窗会话菜单
-	Mode                string // "" 主菜单 | "projects" 原地切换的项目页
-	OpenInSubmenu       bool
-	OpenInAnchorHandle  ui.Element
-	OpenInLeaveAt       time.Time
-	OpenInPointerInside bool
-	OpenInRowWasHovered bool
+	SessionID          string
+	AnchorKey          string
+	FromPoint          bool
+	BelowAnchor        bool
+	Point              ui.Point
+	WindowID           string // 归属窗口 ID（空串默认主窗口），用于隔离主窗与独立副窗会话菜单
+	Mode               string // "" 主菜单 | "projects" 原地切换的项目页
+	OpenInSubmenu      bool
+	OpenInAnchorHandle ui.Element
 }
 
 type SessionRenameState struct {
@@ -97,9 +94,10 @@ type SessionDeleteState struct {
 	RiskRev uint64
 }
 
-type SidebarProjectDragState struct {
+// SidebarVerticalDragState 追踪侧栏项目行与逻辑分组头共用的垂直拖拽排序态。
+type SidebarVerticalDragState struct {
 	Active, Started                bool
-	ProjID, Title                  string
+	ItemID, Title                  string
 	From, To                       int
 	StartX, StartY, DeltaX, DeltaY float32
 	PointerX, PointerY             float32
@@ -130,7 +128,7 @@ type SessionListState struct {
 	ProjectSortBtnHandle ui.Element
 	ShownByProject       map[string]int
 
-	ProjDrag         SidebarProjectDragState
+	ProjDrag         SidebarVerticalDragState
 	SessDrag         SidebarSessionDragState
 	ProjRects        map[string]ui.Rect
 	SessRects        map[string]ui.Rect
@@ -143,6 +141,7 @@ type SessionListState struct {
 	GroupsCache SidebarGroupsCache
 	// TimeTickSig 由侧栏相对时间定时器每 30s 递增，仅由各会话行尾细粒度 DynamicOn 订阅，避免整棵侧栏树周期性重建闪烁。
 	TimeTickSig *ui.Signal[uint64]
+	Reactive    *SidebarReactiveSignals
 	sessionIdx  sessionIndexCache
 }
 
@@ -204,16 +203,6 @@ func (s *SidebarShortcutsUIState) ExitAllEditModes() {
 	s.Drag, s.TopNavDrag = SidebarShortcutDragState{}, SidebarShortcutDragState{}
 }
 
-type SidebarHoverCardKind int
-
-const (
-	HoverCardNone SidebarHoverCardKind = iota
-	HoverCardSession
-	HoverCardProject
-	// HoverCardRow 是插件侧栏行（如拍档、群组）的悬停卡片，ID 是行的 Key。
-	HoverCardRow
-)
-
 type CachedSessionStats struct {
 	UpdatedAt int64
 	Stats     session.Stats
@@ -271,7 +260,7 @@ func (hc *SidebarHoverCardState) CancelLoad() {
 }
 
 // DismissSidebarHoverCard 安全收起侧栏会话/项目悬停预览卡（用于失焦、滚动、弹窗/菜单打开与拖拽打断等场景）。
-// 仅清空展示与待打开身份并同步通知 DomainOverlays 卸载卡片节点；
+// 仅清空展示与待打开身份并通过 SidebarSignals 卸载卡片节点；
 // 严禁清零 ShownRect、严禁重置 MeasuredHSig 为 0、严禁将 LeavingSig 反转回 false，
 // 避免节点尚未卸载前坐标跳回左上角 (0,0) 或已淡出旧卡复活闪现。
 func (a *App) DismissSidebarHoverCard() {
@@ -296,21 +285,17 @@ func (a *App) DismissSidebarHoverCard() {
 	rm.ShownID = ""
 
 	if hadHover {
-		if mainWin := a.MainWindow(); mainWin != nil && mainWin.Reactive != nil {
-			mainWin.SyncHoverCardSignals()
-		} else {
-			a.Signals.Notify(kit.DomainOverlays)
-		}
+		a.SidebarSignals().ApplyHoverCard(hc.ShownKind, hc.ShownID, hc.ShownRect)
 	}
 	if hadRail {
-		a.Signals.Notify(kit.DomainOverlays)
+		a.SidebarSignals().BumpRailMeter()
 	}
 }
 
 // CloseSessionMenu 关闭侧栏会话右键菜单。
 func (a *App) CloseSessionMenu() {
 	a.SessionList.Menu = nil
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	a.SidebarSignals().BumpMenus()
 }
 
 // HasSessionDialog 判断是否存在打开中的会话重命名或删除确认框。
@@ -322,7 +307,7 @@ func (a *App) HasProjectDialog() bool {
 }
 func (a *App) CurrentView() *SessionView {
 	if a.CurrentID == "" {
-		return a.Draft
+		return a.draft
 	}
 	return a.Views[a.CurrentID]
 }
@@ -393,8 +378,8 @@ func (a *App) ProjectForSession(sessionID string) *project.Project {
 			return nil
 		}
 	}
-	if a.Prefs.SelectedProjectID != "" {
-		if p, _ := a.FindProject(a.Prefs.SelectedProjectID); p != nil {
+	if pid := a.Prefs.SelectedProjectID(); pid != "" {
+		if p, _ := a.FindProject(pid); p != nil {
 			return p
 		}
 	}
@@ -433,6 +418,8 @@ func (a *App) CurrentSessionCWD() string { return a.SessionCWD(a.CurrentID) }
 func (a *App) OpenPluginMarket() {
 	if a != nil {
 		a.AgentRuntime.SidebarNav.OpenExtensions(&a.AgentRuntime.ExtensionsHub, stateext.TabPlugins)
+		a.PluginsSignals().BumpExtHub()
+		a.SyncStageNav()
 	}
 }
 
@@ -583,9 +570,13 @@ func (a *App) CommitGitStatus(cwd string, gen int, st gitutil.Status) bool {
 	if e.GitStatusGen != gen {
 		return false
 	}
+	changed := !e.HasGit || !gitStatusEqual(e.GitStatus, st)
 	e.GitStatusBusy = false
 	e.GitStatus = st
 	e.HasGit = true
+	if changed {
+		e.bumpGitRev()
+	}
 	return true
 }
 
@@ -595,10 +586,14 @@ func (a *App) SetGitStatusSnapshot(cwd string, st gitutil.Status) {
 	if e == nil {
 		return
 	}
+	changed := !e.HasGit || !gitStatusEqual(e.GitStatus, st)
 	e.GitStatusGen++
 	e.GitStatusBusy = false
 	e.GitStatus = st
 	e.HasGit = true
+	if changed {
+		e.bumpGitRev()
+	}
 }
 
 // InvalidateGitStatus 在刷新报错且无错误原因时清空有效标记并归零 GitStatus，杜绝下游误读过期 IsRepo。
@@ -610,9 +605,13 @@ func (a *App) InvalidateGitStatus(cwd string, gen int) bool {
 	if e.GitStatusGen != gen {
 		return false
 	}
+	changed := e.HasGit
 	e.GitStatusBusy = false
 	e.HasGit = false
 	e.GitStatus = gitutil.Status{}
+	if changed {
+		e.bumpGitRev()
+	}
 	return true
 }
 

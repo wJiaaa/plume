@@ -22,6 +22,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/molecules/overlay"
 )
@@ -55,11 +56,9 @@ func TestMarkdownBlockImageClickUsesOwnMsgID(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "![首条图甲](m1a.png)\n\n![首条图乙](m1b.png)"}}, Timestamp: time.Now().UnixMilli() - 2000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "![次条图丙](m2.png)"}}, Timestamp: time.Now().UnixMilli() - 1000},
 	})
-	for i := range h.app.Sessions {
-		if h.app.Sessions[i].ID == s.ID {
-			h.app.Sessions[i].CWD = cwd
-		}
-	}
+	h.app.PatchSessionSummary(s.ID, func(sum *session.Summary) {
+		sum.CWD = cwd
+	})
 	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载图片测试会话", func() bool { return !h.app.CurrentView().Loading })
 
@@ -67,7 +66,7 @@ func TestMarkdownBlockImageClickUsesOwnMsgID(t *testing.T) {
 	if !waitCondition(3*time.Second, 15*time.Millisecond, func() bool {
 		h.tester.Frame()
 		if _, ok := h.tester.Find("首条图甲"); ok {
-			if err := h.tester.Click("首条图甲"); err == nil && h.app.MainWindow().Lightbox.Active != nil {
+			if err := h.tester.Click("首条图甲"); err == nil && h.app.MainWindow().Lightbox.PeekActive() != nil {
 				return true
 			}
 		}
@@ -76,11 +75,11 @@ func TestMarkdownBlockImageClickUsesOwnMsgID(t *testing.T) {
 		t.Fatal("点击第一条消息的块级图片后未打开灯箱")
 	}
 	// 第一条消息有 2 张图（m1a.png、m1b.png）；若误串读第二条消息的 msgID，则只会收集 1 张（或 m2.png）。
-	if len(h.app.MainWindow().Lightbox.Active.Images) != 2 {
-		t.Fatalf("点击第一条消息块级图片应收集第一条消息的 2 张图，而非串读后续消息：got=%+v", h.app.MainWindow().Lightbox.Active.Images)
+	if len(h.app.MainWindow().Lightbox.PeekActive().Images) != 2 {
+		t.Fatalf("点击第一条消息块级图片应收集第一条消息的 2 张图，而非串读后续消息：got=%+v", h.app.MainWindow().Lightbox.PeekActive().Images)
 	}
-	if filepath.Base(h.app.MainWindow().Lightbox.Active.Images[0].Path) != "m1a.png" || filepath.Base(h.app.MainWindow().Lightbox.Active.Images[1].Path) != "m1b.png" {
-		t.Fatalf("灯箱图片归属错误：got=%+v", h.app.MainWindow().Lightbox.Active.Images)
+	if filepath.Base(h.app.MainWindow().Lightbox.PeekActive().Images[0].Path) != "m1a.png" || filepath.Base(h.app.MainWindow().Lightbox.PeekActive().Images[1].Path) != "m1b.png" {
+		t.Fatalf("灯箱图片归属错误：got=%+v", h.app.MainWindow().Lightbox.PeekActive().Images)
 	}
 }
 
@@ -99,16 +98,9 @@ func TestAutocompleteCacheInvalidatesOnSameLengthAndEmptyWorkspace(t *testing.T)
 	sA := seedTestSession(t, h, "会话A", nil)
 	sB := seedTestSession(t, h, "会话B", nil)
 	sEmpty := seedTestSession(t, h, "无目录会话", nil)
-	for i := range h.app.Sessions {
-		switch h.app.Sessions[i].ID {
-		case sA.ID:
-			h.app.Sessions[i].CWD = dirA
-		case sB.ID:
-			h.app.Sessions[i].CWD = dirB
-		case sEmpty.ID:
-			h.app.Sessions[i].CWD = ""
-		}
-	}
+	h.app.PatchSessionSummary(sA.ID, func(s *session.Summary) { s.CWD = dirA })
+	h.app.PatchSessionSummary(sB.ID, func(s *session.Summary) { s.CWD = dirB })
+	h.app.PatchSessionSummary(sEmpty.ID, func(s *session.Summary) { s.CWD = "" })
 
 	h.app.sessions.OpenSession(sA.ID)
 	chatcomposer.EnsureWorkspaceFilesLoaded(&h.app.App, &h.app.chat.composer)
@@ -162,7 +154,7 @@ func TestComposerToolbarMinThreeColumn760pxNoOverflow(t *testing.T) {
 
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.PermissionMode = string(agent.PermissionBypass)
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionBypass))
 	h.app.Models = []state.ComposerModel{{
 		Id:               "deepseek/deepseek-reasoner-extremely-long",
 		Name:             "deepseek-reasoner-extremely-long-v3",
@@ -173,17 +165,19 @@ func TestComposerToolbarMinThreeColumn760pxNoOverflow(t *testing.T) {
 		SupportsThinking: true,
 	}}
 	h.app.ModelIdx = 0
-	h.app.Prefs.ThinkingEffort = string(llm.ThinkingHigh)
-	h.app.SidebarOpen = true
+	h.app.Prefs.SetThinkingEffort(string(llm.ThinkingHigh))
+	h.app.SetSidebarOpen(true)
 	h.setPanelOpen(true)
-	h.app.Prefs.PanelWidth = 260
+	h.app.Prefs.SetPanelWidth(260)
 	// 使用已建会话并设为 760×450（工作区净高 < 单屏上下排 414px 门限），验证 760px 最小三栏横排下推理强度钮退让为 28×28 纯图标且发送不溢出。
-	h.app.Views["s-narrow-3col"] = &state.SessionView{
+	attachTestSessionView(&h.app.App, "s-narrow-3col", &state.SessionView{
 		Id:       "s-narrow-3col",
 		Messages: []*state.ChatMessage{{Id: 1, Seq: 0, Mine: true, Text: "hi", Done: true}},
-	}
-	h.app.CurrentID = "s-narrow-3col"
-	h.app.Signals.Notify()
+	})
+	h.app.CommitActiveSession("s-narrow-3col")
+	h.app.SyncStageNav()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.tester.Resize(760, 450)
 	h.settle()
 
@@ -295,10 +289,9 @@ func TestPopoverEscapeClosesContextMenuAndSettingsPopovers(t *testing.T) {
 	}
 
 	h := newHarness(t)
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecModels
-	h.app.Settings.SettingsModels.TransferMenuOpen = true
-	h.app.Signals.Notify()
+	h.app.OpenSettings(state.SecModels)
+	h.app.Settings.SettingsModels.SetTransferMenuOpen(true)
+	h.notifyAll()
 	h.tester.Frame()
 	h.tester.Key(0, ui.KeyEscape)
 	h.tester.Frame()

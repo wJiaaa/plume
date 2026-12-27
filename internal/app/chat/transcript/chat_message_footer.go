@@ -63,10 +63,20 @@ func (a *view) buildTranscriptTailLiveWithHandoffFor(
 	readRunning, readRevealed func() bool,
 	handoff *chatrun.HandoffState,
 ) {
-	c, pal, sid := ui.Current(), theme.Reader(), paneSessionID(cp, view)
-	readMsgs := localeMsgsReader(c)
+	pal, sid := theme.Reader(), paneSessionID(cp, view)
+	readMsgs := localeMsgsReader()
 	modeMemo := ui.NewMemo(func() tailRenderKey {
-		a.watchDomains(kit.DomainChat, kit.DomainOverlays)
+		if sig := a.app.ViewSignal(sid, view); sig != nil {
+			_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchTodo()
+		}
+		_, _ = a.app.AgentRuntime.Workflow.WatchPlanModeRev(), a.app.BgJobsAndWakeupsRev()
+		if pk := sid; pk != "" || view != nil {
+			if pk == "" {
+				pk = view.UiKey()
+			}
+			a.app.AgentRuntime.Workflow.EnsureInit()
+			_ = a.app.AgentRuntime.Workflow.Plans.SessionSignal(pk).Get()
+		}
 		m := readMsgs()
 		last, running, revealed := readLast(), readRunning != nil && readRunning(), readRevealed == nil || readRevealed()
 		hideTodoNote := (cp == nil || !cp.IsChild()) && cards.HasVisiblePlanCard(a.app, view, sid)
@@ -133,8 +143,8 @@ func (a *view) buildTranscriptTailLiveWithHandoffFor(
 				}),
 			).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
-					ui.Icon(icons.CircleAlert).Style(s.Width(15), s.Height(15), s.TextColor(palDanger(pal)), s.NoShrink(true))
-					ui.Text(tk.text).Style(s.FontSize(13.5), s.LineHeight(1.45), s.TextColor(palInk(pal)), s.Grow(1), s.MinWidth(0)).Selectable()
+					ui.Icon(icons.CircleAlert).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.Danger), s.NoShrink(true))
+					ui.Text(tk.text).Style(s.FontSize(13.5), s.LineHeight(1.45), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0)).Selectable()
 					if tk.hint == "check-key" || tk.hint == "check-model" {
 						tipFn := func() string {
 							if tk.hint == "check-model" {
@@ -312,7 +322,7 @@ func (a *view) buildResumeRowFor(
 					ui.Box().Style(
 						s.Width(5), s.Height(5), s.Radius(3), s.NoShrink(true),
 						s.Margin(7, 0, 0, 0),
-						s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })),
+						s.Background(s.Palette.Warning),
 					)
 				} else {
 					buildResumePauseMark(pal)
@@ -437,7 +447,7 @@ func (a *view) buildUserMessageActionsFor(
 	targetHovered, readLastUser, readRunning func() bool,
 ) {
 	c, pal := ui.Current(), theme.Reader()
-	readMsgs := localeMsgsReader(c)
+	readMsgs := localeMsgsReader()
 	readRed := a.reducedReader(pal)
 	sid := paneSessionID(cp, view)
 	copiedSig := ui.NewSignal(false)
@@ -462,7 +472,7 @@ func (a *view) buildUserMessageActionsFor(
 			a.copyMiniButtonFor(view, cp, m, copiedSig)
 			// 新发乐观消息落盘前 Seq 为 -1，回填 UserSeq 后仅响应式挂载操作钮，不重建整颗用户气泡。
 			ui.Show(func() bool {
-				a.watchDomains(kit.DomainChat)
+				_ = a.app.ViewSignal(sid, view).WatchMessages()
 				return m.Seq >= 0
 			}, func() {
 				ui.DynamicOn(func() [2]bool {
@@ -513,7 +523,7 @@ func (a *view) buildUserMessageActionsFor(
 							if a.host.BeginInlineEdit != nil {
 								a.host.BeginInlineEdit(cp, m)
 							}
-							a.app.Signals.Notify(kit.DomainChat)
+							a.app.ViewSignal(sid, view).BumpMeta()
 						},
 					})
 				})
@@ -539,37 +549,28 @@ func (a *view) buildUserMessageActionsFor(
 	})
 }
 
-// buildReplyActionsFor 渲染回复底栏：多版本回复常显，单版本回复悬停/聚焦平滑淡入，
-// 左侧放置操作图标按钮（版本切换 / 复制 / 重试 / 分叉与插件槽位），右侧内联展示相对时间与轮次统计摘要。
+// buildReplyActionsFor 渲染回复底栏：悬停或聚焦时平滑淡入，
+// 左侧放置操作图标按钮（复制 / 重试 / 分叉与插件槽位），右侧内联展示相对时间与轮次统计摘要。
 func (a *view) buildReplyActionsFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
 	m *state.ChatMessage,
 	hoverTarget ui.Element,
 	targetHovered func() bool,
-	userSeq int,
 	isLastRound bool,
 	turnHovered func() bool,
 	stats *state.TurnFooterStats,
 	sessionRunning bool,
 ) {
-	c, pal := ui.Current(), theme.Reader()
-	readMsgs := localeMsgsReader(c)
+	pal := theme.Reader()
+	readMsgs := localeMsgsReader()
 	readRed := a.reducedReader(pal)
 	sid := paneSessionID(cp, view)
-	_, verTotal := view.TurnVersionInfo(userSeq)
 	copiedSig := ui.NewSignal(false)
-	alwaysStatic := verTotal >= 2
-
-	leftOffset := action.ActionRowReplyOffsetX
-	if verTotal >= 2 {
-		leftOffset = -7
-	}
 	action.ActionRow(action.ActionRowSpec{
 		Key:             paneScopedKey(cp, fmt.Sprintf("actions-%d", m.Id)),
 		Gap:             action.ActionRowReplyGap,
-		OffsetX:         leftOffset,
-		AlwaysStatic:    alwaysStatic,
+		OffsetX:         action.ActionRowReplyOffsetX,
 		Hovered:         targetHovered,
 		ExternalHovered: turnHovered,
 		FocusTarget:     hoverTarget,
@@ -577,7 +578,7 @@ func (a *view) buildReplyActionsFor(
 		Reduced:         readRed,
 		Children: func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(action.ActionRowReplyGap), s.NoShrink(true)).Children(func() {
-				a.buildArcReplyCoreControlsFor(view, cp, m, sid, userSeq, isLastRound, sessionRunning, copiedSig)
+				a.buildArcReplyCoreControlsFor(view, cp, m, sid, isLastRound, sessionRunning, copiedSig)
 				replySID := sid
 				if replySID == "" {
 					replySID = a.app.CurrentID
@@ -593,11 +594,11 @@ func (a *view) buildReplyActionsFor(
 }
 
 func (a *view) copyMiniButtonFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, copiedSig *ui.Signal[bool]) {
-	readMsgs := localeMsgsReader(ui.Current())
+	readMsgs := localeMsgsReader()
 	spec := kit.CopyButtonSpec{
 		Key:      paneScopedKey(cp, fmt.Sprintf("copy-%d", m.Id)),
-		Label:    ui.Untrack(readMsgs).CommonCopy(),
-		Tooltip:  ui.Untrack(readMsgs).ChatCopyMessageTooltip(),
+		Label:    locales.CommonCopy,
+		Tooltip:  locales.ChatCopyMessageTooltip,
 		Text:     func() string { return a.formatMessageForCopy(view, cp, m) },
 		Copied:   copiedSig,
 		Size:     30,
@@ -615,6 +616,5 @@ func (a *view) copyMiniButtonFor(view *state.SessionView, cp *pane.ChatPane, m *
 			c.WriteClipboard(fallbackText)
 		}
 	}
-	btn, _ := kit.CopyIconButton(spec)
-	btn.Label(locales.CommonCopy).Tooltip(locales.ChatCopyMessageTooltip)
+	kit.CopyIconButton(spec)
 }

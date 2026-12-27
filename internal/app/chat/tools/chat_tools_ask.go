@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -185,7 +184,7 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 		})
 		// MyGo 1.0 ui.Shortcut 命中即消费按键截断 IME：必须通过响应式门控在任意输入框获焦或弹层开启时整组卸载。
 		canConsumeMemo := ui.NewMemo(func() bool {
-			_, _ = a.app.Signals.Watch(kit.DomainLayout), a.app.Signals.Watch(kit.DomainOverlays)
+			_ = a.app.WatchStageNav()
 			_, _ = card.FocusWithin(), c.Root().FocusWithin()
 			inputFocused := st.customFocused.Get() || st.focusTarget.Get() != "" || (st.customInput != (ui.Element{}) && st.customInput.Focused())
 			return !inputFocused && (blocked == nil || !blocked.Get()) && a.canConsumeHumanCardShortcutForPane(cp) && !c.FocusTakesText()
@@ -317,7 +316,6 @@ func (a *view) buildAskNumberKindBody(
 	pal ui.Reader[theme.Palette],
 	primaryAction func(),
 ) {
-	c := ui.Current()
 	q := stepSt.question
 	minV, maxV, stepV := askNumberBounds(q)
 	initVal := defaultAskNumber(q)
@@ -327,9 +325,10 @@ func (a *view) buildAskNumberKindBody(
 	numSig := ui.NewSignal(initVal)
 	ui.Column().Style(s.Width(s.Fill), s.Padding(4, 16, 8, 16), s.Gap(6)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10), s.Wrap(true)).Children(func() {
+			askLabel := cmp.Or(strings.TrimSpace(q.Placeholder), strings.TrimSpace(q.Header), q.Question)
 			form.NumberField(form.NumberFieldSpec{
 				Key:   paneScopedKey(cp, fmt.Sprintf("ask-num-%s-%d", reqID, stepIdx)),
-				Label: cmp.Or(strings.TrimSpace(q.Placeholder), strings.TrimSpace(q.Header), q.Question),
+				Label: func() string { return askLabel },
 				Value: numSig,
 				Min:   minV,
 				Max:   maxV,
@@ -340,7 +339,7 @@ func (a *view) buildAskNumberKindBody(
 					st.setNumber(stepIdx, next)
 				},
 			})
-			if hintFn := askNumberRangeHintFn(c, q); hintFn != nil {
+			if hintFn := askNumberRangeHintFn(q); hintFn != nil {
 				ui.Text(hintFn).Style(s.FontSize(theme.FontLabel), s.TextColor(palFaint(pal)))
 			}
 		})
@@ -366,7 +365,7 @@ func (a *view) buildAskOptionRow(
 		Key:      paneScopedKey(cp, fmt.Sprintf("ask-opt-%s-%d-%d", reqID, stepIdx, optIdx)),
 		Label:    func() string { return o.Label },
 		Tone:     primitive.ToneBare,
-		Radius:   primitive.RadiusBtn,
+		Radius:   primitive.RadiusSM,
 		Padding:  s.Padding(7, 10),
 		Selected: pickedMemo.Get,
 		ExtraStyle: []s.Attr{
@@ -394,7 +393,7 @@ func (a *view) buildAskOptionRow(
 				)
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
-						ui.Text(o.Label).Style(s.FontSize(theme.FontBody), s.LineHeight(1.38), s.TextColor(palInk(pal)), s.Dynamic(func() s.Attr {
+						ui.Text(o.Label).Style(s.FontSize(theme.FontBody), s.LineHeight(1.38), s.TextColor(s.Palette.Text), s.Dynamic(func() s.Attr {
 							if pickedMemo.Get() {
 								return s.FontWeight(theme.WeightMedium)
 							}
@@ -526,7 +525,7 @@ func (a *view) buildAskCustomRow(
 					Children: func(_ primitive.InteractiveState) {
 						ui.Icon(icons.CornerDownLeft).Style(
 							s.Width(13), s.Height(13),
-							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })),
+							s.TextColor(s.Palette.Background),
 						)
 					},
 				})
@@ -558,7 +557,10 @@ func (a *view) buildAskFooter(
 	})
 	isLastStep := stepIdx == len(st.steps)-1
 
-	ui.Row().Style(s.Width(s.Fill), s.Padding(2, 12, 10, 14), s.Gap(8), s.Align(s.Center)).Children(func() {
+	renderInlineHairlineDivider(pal, func() float32 { return 14 })
+	ui.Row().Style(
+		s.Width(s.Fill), s.Padding(9, 14), s.Gap(8), s.Align(s.Center),
+	).Children(func() {
 		if !instantSkipOnly {
 			statusText := func() string {
 				m := readMsgs()
@@ -585,29 +587,25 @@ func (a *view) buildAskFooter(
 			ui.Spacer()
 		}
 		if st.isWizard() && stepIdx > 0 {
-			action.Button(action.ButtonSpec{
-				Key:        paneScopedKey(cp, fmt.Sprintf("ask-prev-%s-%d", reqID, stepIdx)),
-				Label:      func() string { return readMsgs().AskUserPrevButton() },
-				Tone:       action.ToneGhost,
-				Size:       action.SizeMD,
-				FontWeight: theme.WeightMedium,
-				Disabled:   func() bool { return pa.Answering },
-				OnClick:    func() { st.goToStep(stepIdx - 1) },
+			buildRequestCardButton(pal, requestBtnSpec{
+				Key:      paneScopedKey(cp, fmt.Sprintf("ask-prev-%s-%d", reqID, stepIdx)),
+				Label:    func() string { return readMsgs().AskUserPrevButton() },
+				Role:     reqBtnGhost,
+				Disabled: func() bool { return pa.Answering },
+				OnClick:  func() { st.goToStep(stepIdx - 1) },
 			})
 		}
 		if q.AllowSkip {
-			action.Button(action.ButtonSpec{
-				Key:        paneScopedKey(cp, fmt.Sprintf("ask-skip-%s-%d", reqID, stepIdx)),
-				Label:      func() string { return readMsgs().AskUserSkipButton() },
-				Tone:       action.ToneGhost,
-				Size:       action.SizeMD,
-				FontWeight: theme.WeightMedium,
-				Disabled:   func() bool { return pa.Answering },
-				OnClick:    skipAction,
+			buildRequestCardButton(pal, requestBtnSpec{
+				Key:      paneScopedKey(cp, fmt.Sprintf("ask-skip-%s-%d", reqID, stepIdx)),
+				Label:    func() string { return readMsgs().AskUserSkipButton() },
+				Role:     reqBtnGhost,
+				Disabled: func() bool { return pa.Answering },
+				OnClick:  skipAction,
 			})
 		}
 		if !instantSkipOnly {
-			action.Button(action.ButtonSpec{
+			buildRequestCardButton(pal, requestBtnSpec{
 				Key: paneScopedKey(cp, fmt.Sprintf("ask-submit-%s-%d", reqID, stepIdx)),
 				Label: func() string {
 					m := readMsgs()
@@ -622,11 +620,9 @@ func (a *view) buildAskFooter(
 					}
 					return m.AskUserSubmitButton()
 				},
-				Tone:       action.TonePrimary,
-				Size:       action.SizeMD,
-				FontWeight: theme.WeightMedium,
-				Disabled:   func() bool { return pa.Answering || !canProceedMemo.Get() },
-				OnClick:    primaryAction,
+				Role:     reqBtnPrimary,
+				Disabled: func() bool { return pa.Answering || !canProceedMemo.Get() },
+				OnClick:  primaryAction,
 			})
 		}
 	})

@@ -13,8 +13,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -144,7 +144,7 @@ func runAutocompleteHoverScenario(t *testing.T, kind state.ComposerTriggerKind, 
 	if a.Composer.Ac.Active != 2 {
 		t.Fatalf("按 ↓ 后 Ac.Active 应为 2，got=%d", a.Composer.Ac.Active)
 	}
-	a.Signals.Notify(kit.DomainOverlays)
+	cp.EnsureComposer().ComposerSignals().BumpAutocomplete()
 	tt.Frame()
 	tt.MoveTo(ui.Point{X: pt1.X + 1, Y: pt1.Y})
 	tt.Frame()
@@ -259,13 +259,12 @@ func TestComposerAutocompleteScrollStableAndMatchWidth(t *testing.T) {
 			p.Reduced = true
 
 			tt := ui.NewTester(func() {
+				theme.Bind(theme.StaticReader(p))
 				ui.Current().Root().Style(s.Background(p.Shell))
 				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Justify(s.End)).Children(func() {
 					ui.Box().Key("mock-composer").Style(s.Width(s.Fill), s.Height(48), s.Background(p.Float)).Ref(&a.Composer.ComposerHandle)
 				})
-				theme.With(p, func() {
-					v.buildComposerAutocompletePopoverFor(a.MainWindow(), a.ActivePaneScope())
-				})
+				v.buildComposerAutocompletePopoverFor(a.MainWindow(), a.ActivePaneScope())
 			}, 720, 520)
 
 			tt.Frame()
@@ -301,8 +300,8 @@ func TestComposerAutocompleteScrollStableAndMatchWidth(t *testing.T) {
 				if !ok {
 					t.Fatalf("%s 滚动后找不到项 %q", tc.name, items[idx].Title)
 				}
-				if math.Abs(float64(info.Bounds.H-kit.CommandMenuSingleRowH)) > 1.5 {
-					t.Fatalf("%s 补全菜单项高度应统一为 %.0f，got=%.1f", tc.name, kit.CommandMenuSingleRowH, info.Bounds.H)
+				if math.Abs(float64(info.Bounds.H-overlay.CommandMenuSingleRowH)) > 1.5 {
+					t.Fatalf("%s 补全菜单项高度应统一为 %.0f，got=%.1f", tc.name, overlay.CommandMenuSingleRowH, info.Bounds.H)
 				}
 				rects[idx] = info.Bounds
 			}
@@ -355,13 +354,12 @@ func TestComposerIMECompositionSlashFilterKeyYieldAndCleanInput(t *testing.T) {
 	p.Reduced = true
 
 	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
 		ui.Current().Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End)).Children(func() {
-				v.buildComposerFor(false, cp)
-			})
-			v.buildComposerAutocompletePopoverFor(a.MainWindow(), a.ActivePaneScope())
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End)).Children(func() {
+			v.buildComposerFor(PersistentOptions{}, cp)
 		})
+		v.buildComposerAutocompletePopoverFor(a.MainWindow(), a.ActivePaneScope())
 	}, 760, 540)
 
 	tt.Frame()

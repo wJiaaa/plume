@@ -12,6 +12,7 @@ import (
 	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/ui/tokens/theme"
 )
 
 // MainWindowID 是主窗口作用域的固定标识，进程生命周期内始终存活且不可 Dispose。
@@ -43,18 +44,12 @@ type PaneScope struct {
 	// 窗格级输入框焦点记忆
 	ComposerFocusedLast bool
 
-	// 窗格级首页像素狐狸持久实例、真实座位快照与问候语避让引用（按窗格生命周期留存，切会话再切回保持原态）
-	WelcomeFox          any
-	WelcomeFoxSeatX     float64
-	WelcomeFoxSeatY     float64
-	WelcomeFoxCellSize  float64
-	WelcomeFoxSeatValid bool
-	WelcomeLogoEl       ui.Element
-	WelcomeGreetingEl   ui.Element
-	WelcomeSublineEl    ui.Element
+	WelcomeFoxPaneState
 
 	// 窗格专属细粒度响应式信号
-	Reactive *PaneReactiveSignals
+	contextOpenSig      *ui.Signal[bool]
+	permOpenSig         *ui.Signal[bool]
+	transientPopoverSig *ui.Signal[bool]
 
 	win *WindowScope
 }
@@ -68,32 +63,36 @@ type WindowScope struct {
 	UICtx    *ui.Context
 
 	// 窗口级模态与浮层（单一真实所有者，绝不与 PaneScope 重复）
-	CmdK                       CmdKUIState
-	Confirms                   ConfirmDialogsUIState
-	Lightbox                   LightboxUIState
-	EnvCard                    EnvCardUIState
-	EnvRuntime                 envview.RuntimeState
-	NotifyOpen                 bool
-	NotifyClosedAt             time.Time
-	NotifyBtnHandle            ui.Element
-	FileCandidates             *FileCandidatesMenuState
-	ActivePluginRailPage       string
-	OnRailPageChange           func(pageID string)
-	OnboardingOpen             bool
-	IntroSuppressWelcomeFox    bool
-	IntroSuppressOuterVibrancy bool
-	IntroLogoPainted           bool // 开场里羽毛被狐狸染回颜色后，本次运行首页沿用彩色羽毛
-	IntroLandingGen            uint64
-	IntroFadeDoneGen           uint64
-	OnIntroHomeFoxPainted      func()
+	CmdK                 CmdKUIState
+	Confirms             ConfirmDialogsUIState
+	Lightbox             LightboxUIState
+	EnvCard              EnvCardUIState
+	EnvRuntime           envview.RuntimeState
+	notifyOpen           bool
+	notifyOpenSig        *ui.Signal[bool]
+	NotifyClosedAt       time.Time
+	NotifyBtnHandle      ui.Element
+	fileCandidates       *FileCandidatesMenuState
+	fileCandidatesSig    *ui.Signal[*FileCandidatesMenuState]
+	ActivePluginRailPage string
+	OnRailPageChange     func(pageID string)
+	OnRailPageResetQuiet func()
+	onboardingOpen       bool
+	onboardingOpenSig    *ui.Signal[bool]
+
+	// 首次启动开场与首页像素狐狸的交接状态
+	Intro FoxIntroUIState
 
 	// 窗口级几何尺寸、修饰键与当前锚定/渲染窗格引用
-	AnchorPaneID  string
-	AnchorPaneRef *ChatPane
-	RenderPane    *ChatPane
-	LastWinW      float32
-	ShiftHeld     bool
-	Maximized     bool
+	AnchorPaneID      string
+	AnchorPaneRef     *ChatPane
+	RenderPane        *ChatPane
+	LastWinW          float32
+	ShiftHeld         bool
+	Maximized         bool
+	maximizedSig      *ui.Signal[bool]
+	anyPanePopoverSig *ui.Signal[bool]
+	activePanesRev    *ui.Signal[uint64]
 
 	// 本窗口持有的持久窗格作用域表（按 paneID 持久存活，绝不每帧新建）
 	panes map[string]*PaneScope
@@ -107,9 +106,8 @@ type WindowScope struct {
 	lastPtrY         float32
 	hasLastPtr       bool
 
-	// 每窗口独立的细粒度响应式信号集与域桥接上下文
-	Reactive          *OverlayReactiveSignals
-	domainBridgeOwner *ui.Context
+	// 每窗口独立的细粒度布局响应式信号集
+	Layout *WindowLayoutSignals
 
 	app *App
 }
@@ -180,24 +178,30 @@ func (a *App) DisposeWindowIf(windowID string, expected *WindowScope) {
 		return
 	}
 	w.CloseTransientPopovers()
-	w.CmdK = CmdKUIState{}
-	w.Confirms = ConfirmDialogsUIState{}
-	w.Lightbox = LightboxUIState{}
+	w.CmdK.Reset()
+	w.Confirms.Reset()
+	w.Lightbox.Reset()
 	w.EnvCard.CloseTransient()
 	w.EnvRuntime.CloseMenus()
-	w.FileCandidates = nil
+	w.SetNotifyOpen(false)
+	w.SetMaximized(false)
+	w.SetFileCandidates(nil)
 	w.ActivePluginRailPage = ""
 	w.OnRailPageChange = nil
-	w.OnboardingOpen = false
+	w.OnRailPageResetQuiet = nil
+	w.SetOnboardingOpen(false)
 	w.AnchorPaneID = ""
 	w.AnchorPaneRef = nil
 	w.RenderPane = nil
 	w.ShiftHeld = false
 	w.Win = nil
 	w.UICtx = nil
-	w.domainBridgeOwner = nil
-	w.SyncOverlaySignals()
+	w.RefreshPanePopoverState()
 	w.selQuoteObservers = nil
+	for pid := range w.panes {
+		a.ForgetPlanCardState(pid)
+	}
+	a.ForgetPlanCardState(windowID)
 	clear(w.panes)
 	delete(a.windows, windowID)
 }
@@ -209,7 +213,7 @@ func (a *App) ResolveConfirmWindowID(sessionID string) string {
 	if a == nil {
 		return MainWindowID
 	}
-	if c := currentUIContext(); c != nil {
+	if c := theme.TryCurrentUI(); c != nil {
 		cur := a.WindowForContext(c)
 		if cur != nil && cur.Popout && !strings.HasPrefix(cur.WindowID, "popout:panel:") {
 			return cur.WindowID
@@ -222,19 +226,6 @@ func (a *App) ResolveConfirmWindowID(sessionID string) string {
 		}
 	}
 	return MainWindowID
-}
-
-// NotifyAllEnvCardsChanged 刷新主窗与全部已打开独立副窗的环境卡片修订信号（供进程共享缓存回流时调用）。
-func (a *App) NotifyAllEnvCardsChanged() {
-	if a == nil {
-		return
-	}
-	a.MainWindow().NotifyEnvCardChanged()
-	for id, w := range a.windows {
-		if id != MainWindowID && w != nil {
-			w.NotifyEnvCardChanged()
-		}
-	}
 }
 
 // WindowForContext 返回与给定 ui.Context 绑定的 WindowScope；未命中时回退至主窗口作用域。
@@ -257,7 +248,7 @@ func (a *App) CurrentWindow() *WindowScope {
 	if a == nil {
 		return nil
 	}
-	return a.WindowForContext(currentUIContext())
+	return a.WindowForContext(theme.TryCurrentUI())
 }
 
 // WindowForPaneID 按窗格或窗口 ID 解析所属 WindowScope（独立会话窗、独立面板窗或主窗口）。
@@ -363,6 +354,7 @@ func (w *WindowScope) EnsurePane(cp *ChatPane) *PaneScope {
 			existing.Pane = cp
 		}
 		existing.win = w
+		existing.ModelMenu.win = w
 		existing.WindowID = w.WindowID
 		return existing
 	}
@@ -372,6 +364,7 @@ func (w *WindowScope) EnsurePane(cp *ChatPane) *PaneScope {
 		Pane:     cp,
 		win:      w,
 	}
+	ps.ModelMenu.win = w
 	w.panes[id] = ps
 	return ps
 }
@@ -415,6 +408,7 @@ func (w *WindowScope) DisposePane(paneID string) {
 	}
 	if ps := w.panes[paneID]; ps != nil {
 		ps.CloseTransientPopovers()
+		ps.ModelMenu.Reset()
 		delete(w.panes, paneID)
 	}
 	if w.AnchorPaneID == paneID {
@@ -423,7 +417,7 @@ func (w *WindowScope) DisposePane(paneID string) {
 	if w.RenderPane != nil && w.RenderPane.ID == paneID {
 		w.RenderPane = nil
 	}
-	w.SyncAnyPanePopoverSignal()
+	w.RefreshPanePopoverState()
 }
 
 // ActiveOverlayPaneIDs 返回本窗口当前应挂载独立弹层宿主的稳定有序窗格 ID 列表。
@@ -472,13 +466,16 @@ func (w *WindowScope) SetAnchorPane(cp *ChatPane) {
 		return
 	}
 	if cp == nil {
-		w.AnchorPaneID = ""
-		w.AnchorPaneRef = nil
+		w.ClearAnchorPane()
 		return
 	}
+	changed := w.AnchorPaneID != cp.ID || w.AnchorPaneRef != cp
 	w.AnchorPaneID = cp.ID
 	w.AnchorPaneRef = cp
 	w.EnsurePane(cp)
+	if changed {
+		bumpExistingRev(w.activePanesRev)
+	}
 }
 
 // ClearAnchorPane 清空本窗口的锚定弹层来源窗格记录。
@@ -486,8 +483,12 @@ func (w *WindowScope) ClearAnchorPane() {
 	if w == nil {
 		return
 	}
+	changed := w.AnchorPaneID != "" || w.AnchorPaneRef != nil
 	w.AnchorPaneID = ""
 	w.AnchorPaneRef = nil
+	if changed {
+		bumpExistingRev(w.activePanesRev)
+	}
 }
 
 // AnchorPane 返回本窗口当前锚定弹层的来源窗格；未显式记录时回退本窗口默认窗格。
@@ -625,10 +626,7 @@ func (w *WindowScope) OpenImageLightbox(paneID string, images []LightboxImage, i
 	w.CloseTransientPopovers()
 	cp := make([]LightboxImage, len(images))
 	copy(cp, images)
-	w.Lightbox.Active = &ImageLightboxState{PaneID: paneID, Images: cp, Index: index, Scale: 1}
-	if w.app != nil {
-		w.app.Signals.Notify(kit.DomainOverlays)
-	}
+	w.Lightbox.SetActive(&ImageLightboxState{PaneID: paneID, Images: cp, Index: index, Scale: 1})
 }
 
 // CloseImageLightbox 仅关闭本窗口的图片灯箱，不影响其他窗口已打开的灯箱。
@@ -636,8 +634,5 @@ func (w *WindowScope) CloseImageLightbox() {
 	if w == nil {
 		return
 	}
-	w.Lightbox.Active = nil
-	if w.app != nil {
-		w.app.Signals.Notify(kit.DomainOverlays)
-	}
+	w.Lightbox.SetActive(nil)
 }

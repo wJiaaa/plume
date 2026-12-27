@@ -44,10 +44,11 @@ func setupParityMainChat(t *testing.T, dark bool) (*harness, session.Summary, lo
 			{Id: 5, Seq: 4, Mine: false, Text: botsShotReply, Done: true, CreatedAt: base.Add(4 * time.Second)},
 		},
 	}
-	h.app.Sessions = []session.Summary{sess}
-	h.app.Views[sess.ID] = v
+	h.app.ReplaceSessionList([]session.Summary{sess})
+	attachTestSessionView(&h.app.App, sess.ID, v)
 	h.app.CommitActiveSession(sess.ID)
-	h.app.Signals.Notify()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	for range 12 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -102,7 +103,7 @@ func TestMainChatActionRowPixelParity(t *testing.T) {
 				}
 			}
 
-			// 默认态（最新单版本回复操作行占位隐藏）。
+			// 默认态（最新回复操作行占位隐藏）。
 			check("main-default")
 			if mode == "compare-after" {
 				dumpMenuShot(t, dir, "a2-after-main-default-"+tc.name, h.tester)
@@ -175,10 +176,11 @@ func TestMainChatBottomGapMeasured(t *testing.T) {
 			Id: i + 1, Seq: i, Mine: mine, Text: text, Done: true, CreatedAt: base.Add(time.Duration(i) * time.Second),
 		})
 	}
-	h.app.Sessions = []session.Summary{sess}
-	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID, Messages: msgs}
+	h.app.ReplaceSessionList([]session.Summary{sess})
+	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{Id: sess.ID, Messages: msgs})
 	h.app.CommitActiveSession(sess.ID)
-	h.app.Signals.Notify()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	for range 20 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -224,7 +226,8 @@ func TestMainChatBottomGapMeasured(t *testing.T) {
 	// 输入框换行变高
 	h.tester.Resize(1280, 760)
 	h.app.ActivePane().EnsureComposer().Input = "第一行\n第二行\n第三行\n第四行"
-	h.app.Signals.Notify()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	for range 15 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()

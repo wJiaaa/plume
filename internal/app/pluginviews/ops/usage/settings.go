@@ -550,7 +550,7 @@ func BuildSettings(v pluginsurface.View, deps Deps) {
 	})
 
 	ui.Column().Key("usage-settings-body").Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
-		buildToolbar(st, c)
+		buildToolbar(st)
 
 		ui.Show(func() bool { return st.errorSig.Get() != "" }, func() {
 			feedback.NoticeBar(feedback.NoticeBarSpec{
@@ -593,11 +593,11 @@ func BuildSettings(v pluginsurface.View, deps Deps) {
 					})
 				case modeData:
 					ui.Column().Key("usage-content-panels").Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
-						buildKPIGridSection(st, c)
-						buildStackedChartCard(st, c)
-						buildDonutChartsRow(st, c)
-						buildCacheMissCard(st, c)
-						buildHeatmapCard(st, c)
+						buildKPIGridSection(st)
+						buildStackedChartCard(st)
+						buildDonutChartsRow(st)
+						buildCacheMissCard(st)
+						buildHeatmapCard(st)
 					})
 				}
 			})

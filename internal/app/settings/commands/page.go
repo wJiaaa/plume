@@ -20,7 +20,7 @@ import (
 )
 
 // BuildPage 渲染设置页「命令」完整主体内容（不含浮层与模态弹窗，弹窗由 BuildOverlays 挂载）。
-func BuildPage(m locales.Messages, st *State, host Host) {
+func BuildPage(st *State, host Host) {
 	if st == nil {
 		return
 	}
@@ -33,10 +33,10 @@ func BuildPage(m locales.Messages, st *State, host Host) {
 		table.PageHeader(table.PageHeaderSpec{
 			Key:      "cmd-header",
 			Icon:     icons.SquareTerminal,
-			Title:    func() string { return m.SettingsNavCommands() },
-			Subtitle: func() string { return m.SettingsCommandsSubtitle() },
+			Title:    locales.SettingsNavCommands,
+			Subtitle: locales.SettingsCommandsSubtitle,
 			Actions: func() {
-				buildScopeButton(r, m, st, host, reducedFn)
+				buildScopeButton(r, st, host, reducedFn)
 			},
 		})
 
@@ -44,28 +44,29 @@ func BuildPage(m locales.Messages, st *State, host Host) {
 		// 避免切换项目时反复重建按钮和 Tooltip，且在异步扫盘落地前保留旧列表防高度塌陷闪烁。
 		ui.DynamicOn(st.pageRev.Get, func(uint64) {
 			failed, warned := partitionDiagnostics(st.Result)
-			buildProblemsBox(r, m, "cmd-problems-failed", m.CmdFailedToLoad(uniqueDiagPaths(failed)), failed)
-			buildProblemsBox(r, m, "cmd-problems-warned", m.CmdWarnings(uniqueDiagPaths(warned)), warned)
+			failedCount := uniqueDiagPaths(failed)
+			warnedCount := uniqueDiagPaths(warned)
+			buildProblemsBox(r, "cmd-problems-failed", func() string { return locales.CmdFailedToLoad(failedCount) }, failed)
+			buildProblemsBox(r, "cmd-problems-warned", func() string { return locales.CmdWarnings(warnedCount) }, warned)
 		})
 
 		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
-			buildInstalledHeader(r, m, st, host)
+			buildInstalledHeader(r, st, host)
 
 			ui.DynamicOn(st.pageRev.Get, func(uint64) {
 				activeScope := st.ActiveScope(DeduplicateProjects(host.currentProjects()))
 				scopedCmds := filterCommandsByScope(st.Result.Commands, activeScope)
-				buildInstalledBody(r, m, st, host, scopedCmds)
+				buildInstalledBody(r, st, host, scopedCmds)
 			})
 		})
 
 		if len(host.Builtins) > 0 {
-			buildBuiltinsSection(r, m, host.Builtins)
+			buildBuiltinsSection(r, host.Builtins)
 		}
 	})
 }
 
-func buildScopeButton(r ui.Reader[theme.Palette], m locales.Messages, st *State, host Host, reducedFn func() bool) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+func buildScopeButton(r ui.Reader[theme.Palette], st *State, host Host, reducedFn func() bool) {
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	openSig := st.scopeMenuSig
 	caretDeg := theme.AnimateToOrJump(func() float32 {
@@ -77,7 +78,7 @@ func buildScopeButton(r ui.Reader[theme.Palette], m locales.Messages, st *State,
 
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:      "cmd-scope-btn",
-		Label:    func() string { return m.CmdProjectScope() },
+		Label:    locales.CmdProjectScope,
 		Tone:     primitive.ToneOutline,
 		Radius:   primitive.RadiusBtn,
 		Height:   theme.HeightLG,
@@ -98,15 +99,15 @@ func buildScopeButton(r ui.Reader[theme.Palette], m locales.Messages, st *State,
 						return icons.Folder
 					}
 					return icons.Monitor
-				}).Style(s.Width(14), s.Height(14), s.TextColor(ink), s.NoShrink(true))
+				}).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.Text), s.NoShrink(true))
 
 				ui.Text(func() string {
 					_ = st.scopeRev.Get()
 					if proj := st.ActiveProject(DeduplicateProjects(host.currentProjects())); proj != nil {
 						return proj.Name
 					}
-					return m.CmdSourcePersonal()
-				}).Style(s.FontSize(theme.FontControl), s.TextColor(ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+					return locales.CmdSourcePersonal()
+				}).Style(s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 
 				ui.Icon(icons.ChevronDown).Style(
 					s.Width(13), s.Height(13), s.TextColor(inkFaint), s.NoShrink(true),
@@ -117,12 +118,10 @@ func buildScopeButton(r ui.Reader[theme.Palette], m locales.Messages, st *State,
 	})
 }
 
-func buildProblemsBox(r ui.Reader[theme.Palette], m locales.Messages, key, title string, items []commands.Diagnostic) {
+func buildProblemsBox(r ui.Reader[theme.Palette], key string, title func() string, items []commands.Diagnostic) {
 	if len(items) == 0 {
 		return
 	}
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 	ui.Column().Key(key).Style(
 		s.Width(s.Fill), s.Margin(theme.Space16, 0, 0, 0), s.Padding(theme.Space12, 14),
 		s.Gap(theme.Space4), s.BorderWidth(1),
@@ -130,26 +129,26 @@ func buildProblemsBox(r ui.Reader[theme.Palette], m locales.Messages, key, title
 			return s.Of(s.Radius(cur.RBtn), s.BorderColor(cur.LineSoft))
 		}),
 	).Children(func() {
-		ui.Text(title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(danger))
-		for idx, item := range items {
+		ui.Text(title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Danger))
+		for idx, rawItem := range items {
+			item := rawItem
 			ui.RichText(func() {
-				ui.Text(item.Path).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(inkMuted))
-				ui.Text(" — "+problemText(item, m)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted))
+				ui.Text(item.Path).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
+				ui.Text(func() string { return " — " + problemText(item) }).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
 			}).Key(fmt.Sprintf("%s-%d", key, idx)).
 				Style(s.LineHeight(1.45))
 		}
 	})
 }
 
-func buildInstalledHeader(r ui.Reader[theme.Palette], m locales.Messages, st *State, host Host) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+func buildInstalledHeader(r ui.Reader[theme.Palette], st *State, host Host) {
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	openDirLabel := func() string {
 		_ = st.scopeRev.Get()
 		if st.ActiveScope(DeduplicateProjects(host.currentProjects())) == commands.ScopeWorkspace {
-			return m.CmdOpenProjectDir()
+			return locales.CmdOpenProjectDir()
 		}
-		return m.CmdOpenPersonalDir()
+		return locales.CmdOpenPersonalDir()
 	}
 
 	ui.Row().Key("cmd-installed-head").Style(
@@ -157,7 +156,7 @@ func buildInstalledHeader(r ui.Reader[theme.Palette], m locales.Messages, st *St
 		s.Margin(theme.Space32, 0, theme.Space10, 0),
 	).Children(func() {
 		ui.Row().Style(s.Align(s.Baseline), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(m.CmdInstalled()).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+			ui.Text(locales.CmdInstalled).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 			ui.Text(func() string {
 				_ = st.pageRev.Get()
 				activeScope := st.ActiveScope(DeduplicateProjects(host.currentProjects()))
@@ -184,8 +183,8 @@ func buildInstalledHeader(r ui.Reader[theme.Palette], m locales.Messages, st *St
 			action.IconButton(action.IconSpec{
 				Key:      "cmd-refresh",
 				Icon:     icons.RefreshCw,
-				Label:    func() string { return m.CmdRefresh() },
-				Tooltip:  func() string { return m.CmdRefresh() },
+				Label:    locales.CmdRefresh,
+				Tooltip:  locales.CmdRefresh,
 				Size:     theme.HeightMD,
 				IconSize: 13.5,
 				Tone:     action.IconToneMuted,
@@ -197,7 +196,7 @@ func buildInstalledHeader(r ui.Reader[theme.Palette], m locales.Messages, st *St
 			})
 			action.Button(action.ButtonSpec{
 				Key:      "cmd-new",
-				Label:    func() string { return m.CmdNewCommand() },
+				Label:    locales.CmdNewCommand,
 				Icon:     icons.Plus,
 				IconSize: 13,
 				Tone:     action.ToneOutline,
@@ -210,7 +209,7 @@ func buildInstalledHeader(r ui.Reader[theme.Palette], m locales.Messages, st *St
 	})
 }
 
-func buildInstalledBody(r ui.Reader[theme.Palette], m locales.Messages, st *State, host Host, scopedCmds []commands.DiskCommand) {
+func buildInstalledBody(r ui.Reader[theme.Palette], st *State, host Host, scopedCmds []commands.DiskCommand) {
 	if st.Loaded && len(scopedCmds) == 0 {
 		ui.Column().Key("cmd-empty-card").Style(
 			s.Width(s.Fill), s.Padding(40, theme.Space24), s.Gap(theme.Space8), s.BorderWidth(1),
@@ -218,15 +217,15 @@ func buildInstalledBody(r ui.Reader[theme.Palette], m locales.Messages, st *Stat
 		).Children(func() {
 			feedback.EmptyState(feedback.EmptySpec{
 				Key:      "cmd-empty-state",
-				Title:    func() string { return m.CmdEmptyTitle() },
-				Subtitle: func() string { return m.CmdWhatIsIt() },
+				Title:    locales.CmdEmptyTitle,
+				Subtitle: locales.CmdWhatIsIt,
 				SubColor: r.Peek().InkFaint,
 				SubSize:  theme.FontCaption,
 				Gap:      theme.Space8,
 				Actions: func() {
 					action.Button(action.ButtonSpec{
 						Key:      "cmd-empty-new",
-						Label:    func() string { return m.CmdNewCommand() },
+						Label:    locales.CmdNewCommand,
 						Icon:     icons.Plus,
 						IconSize: 13,
 						Tone:     action.TonePrimary,
@@ -249,12 +248,12 @@ func buildInstalledBody(r ui.Reader[theme.Palette], m locales.Messages, st *Stat
 		table.SectionCardStyle(r),
 	).Children(func() {
 		for _, item := range scopedCmds {
-			buildInstalledRow(r, m, st, host, item)
+			buildInstalledRow(r, st, host, item)
 		}
 	})
 }
 
-func buildInstalledRow(r ui.Reader[theme.Palette], m locales.Messages, st *State, host Host, cmd commands.DiskCommand) {
+func buildInstalledRow(r ui.Reader[theme.Palette], st *State, host Host, cmd commands.DiskCommand) {
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	editHovered := ui.NewSignal(false)
 	row := ui.Row().Key("cmd-row-"+cmd.Path).Style(
@@ -268,7 +267,7 @@ func buildInstalledRow(r ui.Reader[theme.Palette], m locales.Messages, st *State
 	row.Children(func() {
 		primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key:     "cmd-edit-" + cmd.Path,
-			Label:   func() string { return m.CmdEditNamed(cmd.Name) },
+			Label:   func() string { return locales.CmdEditNamed(cmd.Name) },
 			Tone:    primitive.ToneBare,
 			Padding: s.Padding(theme.Space12, theme.Space12, theme.Space12, theme.Space16),
 			ExtraStyle: []s.Attr{
@@ -287,18 +286,18 @@ func buildInstalledRow(r ui.Reader[theme.Palette], m locales.Messages, st *State
 				}
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12), s.MinWidth(0)).Children(func() {
 					buildCommandMark(r)
-					buildCommandBody(r, cmd.Name, cmd.ArgumentHint, desc)
+					buildCommandBody(r, cmd.Name, cmd.ArgumentHint, func() string { return desc })
 				})
 			},
 		})
 
 		ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space8), s.Padding(0, theme.Space16, 0, theme.Space4)).Children(func() {
-			ui.Text(originText(cmd, m)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true))
+			ui.Text(func() string { return originText(cmd) }).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true))
 			action.IconButton(action.IconSpec{
 				Key:      "cmd-del-" + cmd.Path,
 				Icon:     icons.Trash2,
-				Label:    func() string { return m.CmdDeleteNamed(cmd.Name) },
-				Tooltip:  func() string { return m.CmdDeleteNamed(cmd.Name) },
+				Label:    func() string { return locales.CmdDeleteNamed(cmd.Name) },
+				Tooltip:  func() string { return locales.CmdDeleteNamed(cmd.Name) },
 				Size:     theme.HeightMD,
 				IconSize: 14,
 				Tone:     action.IconToneDangerHover,
@@ -312,14 +311,13 @@ func buildInstalledRow(r ui.Reader[theme.Palette], m locales.Messages, st *State
 	})
 }
 
-func buildBuiltinsSection(r ui.Reader[theme.Palette], m locales.Messages, builtins []BuiltinItem) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+func buildBuiltinsSection(r ui.Reader[theme.Palette], builtins []BuiltinItem) {
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Row().Key("cmd-builtin-head").Style(
 		s.Width(s.Fill), s.Align(s.Baseline), s.Gap(theme.Space6),
 		s.Margin(theme.Space32, 0, theme.Space10, 0),
 	).Children(func() {
-		ui.Text(m.CmdBuiltin()).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+		ui.Text(locales.CmdBuiltin).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 		ui.Text(strconv.Itoa(len(builtins))).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 	})
 
@@ -340,7 +338,6 @@ func buildBuiltinsSection(r ui.Reader[theme.Palette], m locales.Messages, builti
 }
 
 func buildCommandMark(r ui.Reader[theme.Palette]) {
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Box().Style(
 		s.Width(32), s.Height(32), s.NoShrink(true),
 		s.BorderWidth(1), s.Align(s.Center), s.Justify(s.Center),
@@ -348,24 +345,22 @@ func buildCommandMark(r ui.Reader[theme.Palette]) {
 			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Shell), s.BorderColor(cur.LineSoft))
 		}),
 	).Children(func() {
-		ui.Icon(icons.SquareTerminal).Style(s.Width(16), s.Height(16), s.TextColor(inkMuted))
+		ui.Icon(icons.SquareTerminal).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted))
 	})
 }
 
-func buildCommandBody(r ui.Reader[theme.Palette], name, argHint, desc string) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+func buildCommandBody(r ui.Reader[theme.Palette], name, argHint string, desc func() string) {
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 		ui.RichText(func() {
 			ui.Text("/").Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(inkFaint))
-			ui.Text(name).Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(ink))
+			ui.Text(name).Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text))
 			if argHint != "" {
 				ui.Text(" "+argHint).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 			}
 		}).Style(s.SingleLine(true))
-		if desc != "" {
-			ui.Text(desc).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.SingleLine(true))
+		if desc != nil {
+			ui.Text(desc).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 		}
 	})
 }

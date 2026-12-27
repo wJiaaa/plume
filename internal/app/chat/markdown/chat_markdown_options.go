@@ -11,8 +11,6 @@ import (
 
 	"plume/internal/app/chat/filelink"
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
@@ -33,7 +31,7 @@ const (
 )
 
 var mdLinkHoverTransition = ui.Transition{
-	Animation: anim.HoverFadeAnimation(),
+	Animation: theme.HoverFadeAnimation(),
 	Colors:    true,
 }
 
@@ -56,28 +54,25 @@ func (a *view) themeForKind(p theme.Palette, kind OptionKind) *markdown.Theme {
 	}
 }
 
-func (a *view) sharedImageCacheFor(target *state.ChatPane, kind OptionKind) *markdown.Options {
+func (a *view) sharedImageCacheFor(target *state.ChatPane, kind OptionKind) *markdown.ImageCache {
 	if target == nil {
 		target = a.app.PrimaryPane()
 	}
-	if target == nil {
-		switch kind {
-		case KindBubble:
-			return &a.app.Composer.BubbleMD
-		case KindThinking:
-			return &a.app.Composer.ThinkingMD
-		default:
-			return &a.app.Composer.Md
-		}
+	comp := &a.app.Composer.ComposerUIState
+	if target != nil {
+		comp = target.EnsureComposer()
 	}
-	comp := target.EnsureComposer()
+	// 同步绑定窗格槽位 Options.Images，保证外部按窗格调用 ClearImages 时精准清空对应共享缓存。
 	switch kind {
 	case KindBubble:
-		return &comp.BubbleMD
+		comp.BubbleMD.Images = &comp.BubbleMDCache
+		return &comp.BubbleMDCache
 	case KindThinking:
-		return &comp.ThinkingMD
+		comp.ThinkingMD.Images = &comp.ThinkingMDCache
+		return &comp.ThinkingMDCache
 	default:
-		return &comp.Md
+		comp.Md.Images = &comp.MdCache
+		return &comp.MdCache
 	}
 }
 
@@ -90,13 +85,13 @@ func (a *view) optionsForPane(target *state.ChatPane, p theme.Palette, cwd strin
 	if target == nil {
 		return a.optionsForSession(p, cwd, a.app.ActiveSessionID(), msgID, kind)
 	}
-	initTheme := a.themeForKind(p, kind)
+	initTheme := ui.Untrack(func() *markdown.Theme { return a.themeForKind(p, kind) })
 	opts := &markdown.Options{
 		Theme:          func() *markdown.Theme { return initTheme },
 		WrapCode:       a.resolvedMarkdownProfile().Params.CodeWrap,
 		ShareSelection: true,
+		Images:         a.sharedImageCacheFor(target, kind),
 	}
-	opts.ShareImageCache(a.sharedImageCacheFor(target, kind))
 	a.bindMarkdownOptions(opts, cwd, target.SessionID, target.ID, target.IsChild(), msgID, kind)
 	return opts
 }
@@ -104,13 +99,13 @@ func (a *view) optionsForPane(target *state.ChatPane, p theme.Palette, cwd strin
 // optionsForSession 按显式 (cwd, sessionID, msgID, kind) 分配完全独立的 *markdown.Options 与回调绑定，
 // 保证同帧交替渲染多会话时各回调目标 100% 隔离、永不串位。
 func (a *view) optionsForSession(p theme.Palette, cwd, sessionID string, msgID int, kind OptionKind) *markdown.Options {
-	initTheme := a.themeForKind(p, kind)
+	initTheme := ui.Untrack(func() *markdown.Theme { return a.themeForKind(p, kind) })
 	opts := &markdown.Options{
 		Theme:          func() *markdown.Theme { return initTheme },
 		WrapCode:       a.resolvedMarkdownProfile().Params.CodeWrap,
 		ShareSelection: true,
+		Images:         a.sharedImageCacheFor(nil, kind),
 	}
-	opts.ShareImageCache(a.sharedImageCacheFor(nil, kind))
 	a.bindMarkdownOptions(opts, cwd, sessionID, "", false, msgID, kind)
 	return opts
 }
@@ -124,13 +119,11 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		}
 		return locales.In("")
 	}
-	msgs := ui.Untrack(readMsgs)
 
 	opts.StripEmoji = kind == KindReply || kind == KindThinking
 	opts.HardBreaks = true
 	if theme.IsBound() || markdownstyle.IsBound() {
 		opts.Theme = func() *markdown.Theme {
-			_ = a.app.Signals.Watch(kit.DomainSettings)
 			_ = a.watchMarkdownProfile()
 			return a.themeForKind(pal.Get(), kind)
 		}
@@ -147,9 +140,9 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		}
 		return filelink.MarkdownWorkspaceIndexes.PeekRevision()
 	}
-	opts.LinkIconRevision = readIndexRev
+	opts.LinkIconRevision = func() uint64 { return a.combineSessionRevision(readIndexRev()) }
 	opts.ResolveRevision = func() uint64 {
-		return filelink.CombineResolveRevision(a.app, sessionID, readIndexRev())
+		return a.combineSessionRevision(filelink.CombineResolveRevision(a.app, sessionID, readIndexRev()))
 	}
 	opts.ResolveScope = func() string {
 		if sessionID != "" {
@@ -201,6 +194,9 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		return "", false
 	}
 	opts.LinkIcon = func(dest string, size float32) (markdown.InlineObject, bool) {
+		if obj, ok, handled := a.sessionLinkIconFor(dest, pal, size); handled {
+			return obj, ok
+		}
 		var iconPath string
 		var isDir bool
 		if _, _, cands, ok := filelink.DecodeCandidatesLinkDest(dest); ok && len(cands) > 0 {
@@ -240,19 +236,20 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		}, true
 	}
 	opts.FileLink = func(dest, label string) (markdown.FileLink, bool) {
+		popoutPaneID := a.app.WindowPopoutPaneID()
+		if a.app.IsPopoutPaneID(paneID) {
+			popoutPaneID = paneID
+		}
+		fromPopout := popoutPaneID != ""
+		if fl, ok, handled := a.sessionFileLinkFor(dest, label, c, fromPopout); handled {
+			return fl, ok
+		}
 		ref := filelink.ResolveWorkspaceFileRefFor(a.app, cwd, sessionID, dest, c)
 		if !ref.Ok {
 			return markdown.FileLink{}, false
 		}
 		caption, line := filelink.MarkdownFileLinkCaption(ref, label)
 		file := markdown.FileLink{Label: caption, Line: line, Tooltip: filelink.MarkdownFileRefTooltip(ref)}
-		popoutPaneID := ""
-		if a.app.IsPopoutPaneID(paneID) {
-			popoutPaneID = paneID
-		} else {
-			popoutPaneID = a.app.WindowPopoutPaneID()
-		}
-		fromPopout := popoutPaneID != ""
 		if len(ref.Choices) > 1 {
 			file.Choices = make([]markdown.FileLinkChoice, 0, len(ref.Choices))
 			for _, choice := range ref.Choices {
@@ -310,7 +307,7 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		}
 	}
 
-	a.bindMarkdownLinkHandlers(opts, cwd, sessionID, paneID, msgs, c)
+	a.bindMarkdownLinkHandlers(opts, cwd, sessionID, paneID, readMsgs)
 
 	opts.SetAllowRemoteImages(false)
 	opts.ImageScope = "local"
@@ -318,10 +315,10 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		opts.ImageScope = filepath.Clean(cwd)
 	}
 	// 对话回复支持相对路径、本机绝对路径与本机软链（统一受 workspace.IsSafeLocalPreviewPath 校验），远程图维持链接胶囊。
-	if a.app.Composer.MdBind.LoadImageFn == nil || a.app.Composer.MdBind.LoadImageDir != cwd {
-		a.app.Composer.MdBind.LoadImageDir = cwd
-		a.app.Composer.MdBind.LoadImageFn = a.replyImageLoader(cwd)
+	if a.app.Composer.LoadImageFn == nil || a.app.Composer.LoadImageDir != cwd {
+		a.app.Composer.LoadImageDir = cwd
+		a.app.Composer.LoadImageFn = a.replyImageLoader(cwd)
 	}
-	opts.LoadImage = a.app.Composer.MdBind.LoadImageFn
+	opts.LoadImage = a.app.Composer.LoadImageFn
 	opts.OnImageClick = nil
 }

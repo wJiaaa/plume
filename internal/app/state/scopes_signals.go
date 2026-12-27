@@ -1,42 +1,26 @@
-// scopes_signals.go 承载 WindowScope 与 PaneScope 的窗口/窗格级瞬态关闭、细粒度响应式信号与域桥接逻辑。
+// scopes_signals.go 承载 WindowScope 与 PaneScope 的窗口/窗格级瞬态关闭与原生响应式信号逻辑。
 package state
 
 import (
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 )
 
-// PaneReactiveSignals 封装单个持久聊天窗格独占的细粒度响应式信号（模型菜单与上下文/思考/权限弹层），
-// 确保同一窗口左右双分屏及独立会话副窗各自独立响应、零跨屏串扰。
-type PaneReactiveSignals struct {
-	ModelMenuOpen       *ui.Signal[bool]
-	ModelMenuQuery      *ui.Signal[string]
-	ModelMenuPick       *ui.Signal[ModelRailPick]
-	ModelMenuActive     *ui.Signal[int]
-	ModelMenuKeyed      *ui.Signal[bool]
-	ModelMenuCatalogRev *ui.Signal[uint64]
-	ContextMenuOpen     *ui.Signal[bool]
-	PermOpen            *ui.Signal[bool]
-
-	modelCatalogHash uint64
-}
-
-// CloseAllModelMenus 关闭本窗口全部窗格的模型选择菜单并差量同步对应窗格信号。
+// CloseAllModelMenus 关闭本窗口全部窗格的模型选择菜单并同步窗口聚合遮挡信号。
 func (w *WindowScope) CloseAllModelMenus() {
 	if w == nil {
 		return
 	}
 	for _, ps := range w.panes {
-		if ps != nil && ps.ModelMenu.Open {
-			ps.ModelMenu.Open = false
-			ps.SyncModelMenuSignals()
+		if ps != nil && ps.ModelMenu.IsOpen() {
+			ps.ModelMenu.SetOpen(false)
 		}
 	}
-	w.SyncAnyPanePopoverSignal()
+	w.RefreshPanePopoverState()
 }
 
 // HasAnyPaneModelMenuOpen 报告本窗口内是否存在任一窗格打开了模型选择菜单。
@@ -45,7 +29,7 @@ func (w *WindowScope) HasAnyPaneModelMenuOpen() bool {
 		return false
 	}
 	for _, ps := range w.panes {
-		if ps != nil && ps.ModelMenu.Open {
+		if ps != nil && ps.ModelMenu.IsOpen() {
 			return true
 		}
 	}
@@ -71,18 +55,16 @@ func (w *WindowScope) CloseTransientPopovers() {
 		return
 	}
 	a := w.app
-	hadOther := w.NotifyOpen || w.FileCandidates != nil || w.EnvCard.HasOpenOverlay() || w.EnvRuntime.HasOpenMenu()
+	hadNotify := w.notifyOpen
+	hadSidebarMenu := false
+	hadShortcuts := false
 	if !w.Popout && a != nil {
 		ownsMain := func(winID string) bool { return winID == "" || winID == MainWindowID }
 		menuOwned := a.SessionList.Menu != nil && ownsMain(a.SessionList.Menu.WindowID)
 		pickerOwned := a.Workspace.ProjectPickerOpen && ownsMain(a.Workspace.ProjectPickerWindowID)
 		branchOwned := a.Workspace.BranchMenuOpen && ownsMain(a.Workspace.BranchMenuWindowID)
-		hadOther = hadOther ||
-			menuOwned || a.Workspace.ProjectMenu != nil || a.SessionList.Groups.Menu != nil ||
-			a.SessionList.ProjectSortMenuOpen || pickerOwned || branchOwned ||
-			a.SessionList.Shortcuts.HasOverlay() || a.HostRuntime.Upd.HeaderPopoverOpen ||
-			(a.Host.IsPluginFooterPopoverOpen != nil && a.Host.IsPluginFooterPopoverOpen()) ||
-			(a.Host.IsPanelAddMenuOpen != nil && a.Host.IsPanelAddMenuOpen()) || a.Composer.QuotePreviewID != "" || a.Composer.Ac.Open
+		hadSidebarMenu = a.Workspace.ProjectMenu != nil || a.SessionList.ProjectSortMenuOpen || a.SessionList.Groups.Menu != nil
+		hadShortcuts = a.SessionList.Shortcuts.HasOverlay()
 		a.DismissSidebarHoverCard()
 		if menuOwned {
 			a.CloseSessionMenu()
@@ -91,13 +73,16 @@ func (w *WindowScope) CloseTransientPopovers() {
 		a.SessionList.Groups.Menu = nil
 		if pickerOwned {
 			a.Workspace.ProjectPickerOpen, a.Workspace.ProjectPickerWindowID = false, ""
+			a.Workspace.BumpProjectPicker()
 		}
 		if branchOwned {
 			a.Workspace.BranchMenuOpen, a.Workspace.BranchMenuWindowID = false, ""
+			a.Workspace.BumpBranchMenu()
 		}
 		a.SessionList.Shortcuts.CloseTransient()
 		if a.HostRuntime.Upd.HeaderPopoverOpen {
 			a.HostRuntime.Upd.HeaderPopoverOpen, a.HostRuntime.Upd.HeaderPopoverClosedAt = false, time.Now()
+			a.BumpUpd()
 		}
 		if a.Host.ClosePanelAddMenu != nil {
 			a.Host.ClosePanelAddMenu()
@@ -105,16 +90,28 @@ func (w *WindowScope) CloseTransientPopovers() {
 		if a.Host.ClosePluginFooterPopover != nil {
 			a.Host.ClosePluginFooterPopover()
 		}
-		a.Composer.QuotePreviewID = ""
-		a.Composer.Ac.Open = false
+		if a.Composer.QuotePreviewID != "" {
+			a.Composer.QuotePreviewID = ""
+			a.Composer.ComposerSignals().BumpDraft()
+		}
+		if a.Composer.Ac.Open {
+			a.Composer.Ac.Open = false
+			a.Composer.ComposerSignals().BumpAutocomplete()
+		}
 		a.AgentRuntime.Workflow.ClosePopovers()
 		for _, cp := range a.VisiblePanes() {
 			if cp == nil {
 				continue
 			}
 			if cp.Composer != nil {
-				cp.Composer.QuotePreviewID = ""
-				cp.Composer.Ac.Open = false
+				if cp.Composer.QuotePreviewID != "" {
+					cp.Composer.QuotePreviewID = ""
+					cp.Composer.ComposerSignals().BumpDraft()
+				}
+				if cp.Composer.Ac.Open {
+					cp.Composer.Ac.Open = false
+					cp.Composer.ComposerSignals().BumpAutocomplete()
+				}
 			}
 			if v := a.ViewForPane(cp); v != nil {
 				v.SelQuote.Dismiss()
@@ -127,50 +124,54 @@ func (w *WindowScope) CloseTransientPopovers() {
 		if a.SessionList.Menu != nil && (a.SessionList.Menu.WindowID == w.WindowID ||
 			(a.SessionList.Menu.WindowID == "" && a.SessionList.Menu.BelowAnchor && w.ownsPaneID(w.AnchorPaneID))) {
 			a.CloseSessionMenu()
-			hadOther = true
 		}
 		if a.Workspace.ProjectPickerOpen && (a.Workspace.ProjectPickerWindowID == w.WindowID ||
 			(a.Workspace.ProjectPickerWindowID == "" && w.ownsPaneID(w.AnchorPaneID))) {
 			a.Workspace.ProjectPickerOpen = false
 			a.Workspace.ProjectPickerWindowID = ""
-			hadOther = true
+			a.Workspace.BumpProjectPicker()
 		}
 		if a.Workspace.BranchMenuOpen && (a.Workspace.BranchMenuWindowID == w.WindowID ||
 			(a.Workspace.BranchMenuWindowID == "" && w.ownsPaneID(w.AnchorPaneID))) {
 			a.Workspace.BranchMenuOpen = false
 			a.Workspace.BranchMenuWindowID = ""
-			hadOther = true
+			a.Workspace.BumpBranchMenu()
 		}
 		if sw := a.PopoutWindowForPane(w.WindowID); sw != nil {
 			sw.Viewport.SelQuote.Dismiss()
 			if sw.Pane != nil && sw.Pane.Composer != nil {
-				if sw.Pane.Composer.Ac.Open || sw.Pane.Composer.QuotePreviewID != "" {
-					hadOther = true
+				if sw.Pane.Composer.Ac.Open {
+					sw.Pane.Composer.Ac.Open = false
+					sw.Pane.Composer.ComposerSignals().BumpAutocomplete()
 				}
-				sw.Pane.Composer.Ac.Open = false
-				sw.Pane.Composer.QuotePreviewID = ""
+				if sw.Pane.Composer.QuotePreviewID != "" {
+					sw.Pane.Composer.QuotePreviewID = ""
+					sw.Pane.Composer.ComposerSignals().BumpDraft()
+				}
 			}
 		}
 	}
 
 	w.dismissSelectionQuoteObservers()
-	w.NotifyOpen = false
-	w.FileCandidates = nil
+	w.SetNotifyOpen(false)
+	w.SetFileCandidates(nil)
 	w.EnvCard.CloseTransient()
 	w.EnvRuntime.CloseMenus()
 	for _, ps := range w.panes {
 		if ps == nil {
 			continue
 		}
-		if ps.HasTransientPopoverOpen() {
-			hadOther = true
-		}
 		ps.CloseTransientPopovers()
 	}
 	w.ClearAnchorPane()
-	w.SyncOverlaySignals()
-	if a != nil && (hadOther || w.Reactive == nil) {
-		a.Signals.Notify(kit.DomainOverlays)
+	w.RefreshPanePopoverState()
+	if a != nil {
+		if hadSidebarMenu || hadNotify {
+			a.SidebarSignals().BumpMenus()
+		}
+		if hadShortcuts {
+			a.SidebarSignals().BumpShortcuts()
+		}
 	}
 }
 
@@ -241,7 +242,7 @@ func (ps *PaneScope) HasTransientPopoverOpen() bool {
 	if ps == nil {
 		return false
 	}
-	if ps.ModelMenu.Open || ps.PermOpen || ps.ContextOpen {
+	if ps.ModelMenu.IsOpen() || ps.PermOpen || ps.ContextOpen {
 		return true
 	}
 	if ps.Pane != nil && ps.Pane.Composer != nil {
@@ -255,12 +256,20 @@ func (ps *PaneScope) CloseTransientPopovers() {
 	if ps == nil {
 		return
 	}
-	ps.ModelMenu.Open = false
-	ps.PermOpen = false
-	ps.ContextOpen = false
+	ps.ModelMenu.SetOpen(false)
+	ps.SetPermOpen(false)
+	ps.SetContextOpen(false)
 	if ps.Pane != nil && ps.Pane.Composer != nil {
+		hadAc := ps.Pane.Composer.Ac.Open
+		hadQuote := ps.Pane.Composer.QuotePreviewID != ""
 		ps.Pane.Composer.Ac.Open = false
 		ps.Pane.Composer.QuotePreviewID = ""
+		if hadAc {
+			ps.Pane.Composer.ComposerSignals().BumpAutocomplete()
+		}
+		if hadQuote {
+			ps.Pane.Composer.ComposerSignals().BumpDraft()
+		}
 	}
 	if ps.win != nil && ps.win.app != nil && ps.Pane != nil {
 		if ps.Pane.IsPopout() {
@@ -274,373 +283,118 @@ func (ps *PaneScope) CloseTransientPopovers() {
 	if ps.win != nil && ps.win.AnchorPaneID == ps.PaneID {
 		ps.win.ClearAnchorPane()
 	}
-	ps.SyncSignals()
+	ps.SyncTransientComposerPopovers()
 }
 
-// PaneSignals 惰性创建并返回本窗格专属的细粒度响应式信号集合（构建期纯新建，零 Set 写入）。
-func (ps *PaneScope) PaneSignals() *PaneReactiveSignals {
-	if ps == nil {
+// WatchApprovalsRev 响应式订阅待审批/提问/计划/表单请求队列变更修订号。
+func (a *App) WatchApprovalsRev() uint64 {
+	if a == nil {
+		return 0
+	}
+	return ensureRevSignal(&a.AgentRuntime.approvalsRev).Get()
+}
+
+// BumpApprovals 递增待审批/提问/计划/表单请求队列变更修订号。
+func (a *App) BumpApprovals() {
+	if a != nil {
+		bumpRevSignal(&a.AgentRuntime.approvalsRev)
+	}
+}
+
+// WatchErrorText 响应式订阅应用顶部错误横幅文本。
+func (a *App) WatchErrorText() string {
+	if a == nil {
+		return ""
+	}
+	return watchLazySignal(&a.AgentRuntime.errorTextSig, a.ErrorText)
+}
+
+// SetErrorText 在主线程更新应用顶部错误横幅文本并同步原生信号。
+func (a *App) SetErrorText(text string) {
+	if a != nil {
+		setLazySignal(&a.ErrorText, &a.AgentRuntime.errorTextSig, text)
+	}
+}
+
+// WatchAnyRunning 响应式订阅全应用是否存在任意运行中的对话轮次。
+func (a *App) WatchAnyRunning() bool {
+	if a == nil {
+		return false
+	}
+	if a.AgentRuntime.anyRunningSig == nil {
+		a.AgentRuntime.anyRunningSig = ui.NewSignal(a.AnyRunning())
+	}
+	return a.AgentRuntime.anyRunningSig.Get()
+}
+
+// SyncAnyRunning 在主线程同步全应用运行态布尔信号（仅 false<->true 翻转时通知订阅者）。
+func (a *App) SyncAnyRunning() {
+	if a == nil || a.AgentRuntime.anyRunningSig == nil {
+		return
+	}
+	next := a.AnyRunning()
+	if a.AgentRuntime.anyRunningSig.Peek() != next {
+		a.AgentRuntime.anyRunningSig.Set(next)
+	}
+}
+
+// WatchChatBannerRev 响应式订阅对话页顶部横幅（错误提示/插件提醒等）修订号。
+func (a *App) WatchChatBannerRev() uint64 {
+	if a == nil {
+		return 0
+	}
+	return ensureRevSignal(&a.AgentRuntime.chatBannerRev).Get()
+}
+
+// BumpChatBanner 递增对话页顶部横幅修订号。
+func (a *App) BumpChatBanner() {
+	if a != nil {
+		bumpRevSignal(&a.AgentRuntime.chatBannerRev)
+	}
+}
+
+// WatchViewsRev 响应式订阅正式与草稿会话视图集合的增删登记修订号。
+func (a *App) WatchViewsRev() uint64 {
+	if a == nil {
+		return 0
+	}
+	return ensureRevSignal(&a.AgentRuntime.viewsRev).Get()
+}
+
+// BumpViewsRev 递增会话视图集合登记修订号。
+func (a *App) BumpViewsRev() {
+	if a != nil {
+		bumpRevSignal(&a.AgentRuntime.viewsRev)
+	}
+}
+
+// DraftView 返回当前尚未落库的首轮草稿会话视图（只读访问器，变更统一走 CreateDraftView/DetachDraftView/DiscardDraftView）。
+func (a *App) DraftView() *SessionView {
+	if a == nil {
 		return nil
 	}
-	if ps.Reactive != nil {
-		return ps.Reactive
-	}
-	mm := &ps.ModelMenu
-	s := &PaneReactiveSignals{
-		ModelMenuOpen:       ui.NewSignal(mm.Open),
-		ModelMenuQuery:      ui.NewSignal(mm.Query),
-		ModelMenuPick:       ui.NewSignal(mm.Pick),
-		ModelMenuActive:     ui.NewSignal(mm.Active),
-		ModelMenuKeyed:      ui.NewSignal(mm.Keyed),
-		ModelMenuCatalogRev: ui.NewSignal(uint64(0)),
-		ContextMenuOpen:     ui.NewSignal(ps.ContextOpen),
-		PermOpen:            ui.NewSignal(ps.PermOpen),
-		modelCatalogHash:    ps.modelMenuCatalogHash(),
-	}
-	ps.Reactive = s
-	return s
+	return a.draft
 }
 
-func (ps *PaneScope) modelMenuCatalogHash() uint64 {
-	if ps == nil {
-		return 0
+// HistorySnapshot 返回当前导航历史栈的深拷贝快照与游标下标（只读访问器，变更统一走 PushHistory/StepHistory/ReplaceCurrentHistory/RemoveHistorySessions）。
+func (a *App) HistorySnapshot() ([]string, int) {
+	if a == nil {
+		return nil, 0
 	}
-	var appGen uint64
-	var modelsLen int
-	var starred []string
-	if ps.win != nil && ps.win.app != nil {
-		appGen = ps.win.app.ModelCatalogGen
-		modelsLen = len(ps.win.app.Models)
-		starred = ps.win.app.Prefs.StarredModels
-	}
-	h := kit.FnvMixUint64(14695981039346656037, ps.ModelMenu.Gen)
-	h = kit.FnvMixUint64(h, appGen)
-	h = kit.FnvMixUint64(h, uint64(modelsLen))
-	h = kit.FnvMixUint64(h, uint64(len(starred)))
-	for _, id := range starred {
-		h = kit.FnvMixString(h, id)
-	}
-	return h
+	return slices.Clone(a.history), a.historyIdx
 }
 
-// SyncSignals 差量同步本窗格的全部细粒度信号并同步所属窗口的聚合遮挡信号。
-func (ps *PaneScope) SyncSignals() {
-	if ps == nil {
-		return
+// IsSidebarResizerDragging 响应式返回侧栏边缘分隔条是否正处于拖拽调宽态。
+func (a *App) IsSidebarResizerDragging() bool {
+	if l := a.LayoutSignals(); l != nil {
+		return l.IsSidebarResizerDragging()
 	}
-	ps.SyncModelMenuSignals()
-	ps.SyncContextPopoverSignals()
-	ps.SyncPermSignals()
+	return false
 }
 
-// SyncModelMenuSignals 仅差量同步本窗格的模型菜单细粒度信号，不惊动兄弟窗格或其他浮层。
-func (ps *PaneScope) SyncModelMenuSignals() {
-	if ps == nil {
-		return
+// SetSidebarResizerDragging 更新侧栏边缘分隔条拖拽态信号（仅由侧栏所有者调用）。
+func (a *App) SetSidebarResizerDragging(dragging bool) {
+	if l := a.LayoutSignals(); l != nil {
+		l.SetSidebarResizerDragging(dragging)
 	}
-	if s := ps.Reactive; s != nil {
-		mm := &ps.ModelMenu
-		if !mm.Open {
-			syncOverlaySignal(s.ModelMenuOpen, false)
-		}
-		syncOverlaySignal(s.ModelMenuQuery, mm.Query)
-		syncOverlaySignal(s.ModelMenuPick, mm.Pick)
-		syncOverlaySignal(s.ModelMenuActive, mm.Active)
-		syncOverlaySignal(s.ModelMenuKeyed, mm.Keyed)
-		if nextH := ps.modelMenuCatalogHash(); nextH != s.modelCatalogHash {
-			s.modelCatalogHash = nextH
-			bumpOverlayRev(s.ModelMenuCatalogRev)
-		}
-		if mm.Open {
-			syncOverlaySignal(s.ModelMenuOpen, true)
-		}
-	}
-	if ps.win != nil {
-		ps.win.SyncAnyPanePopoverSignal()
-	}
-}
-
-// SyncContextPopoverSignals 仅差量同步本窗格的上下文用量弹层开关信号。
-func (ps *PaneScope) SyncContextPopoverSignals() {
-	if ps == nil {
-		return
-	}
-	if s := ps.Reactive; s != nil {
-		syncOverlaySignal(s.ContextMenuOpen, ps.ContextOpen)
-	}
-	if ps.win != nil {
-		ps.win.SyncAnyPanePopoverSignal()
-	}
-}
-
-// SyncPermSignals 仅差量同步本窗格的权限菜单开关信号。
-func (ps *PaneScope) SyncPermSignals() {
-	if ps == nil {
-		return
-	}
-	if s := ps.Reactive; s != nil {
-		syncOverlaySignal(s.PermOpen, ps.PermOpen)
-	}
-	if ps.win != nil {
-		ps.win.SyncAnyPanePopoverSignal()
-	}
-}
-
-func (w *WindowScope) workflowRevertModalHash() uint64 {
-	if w == nil || w.app == nil {
-		return 0
-	}
-	st := w.app.AgentRuntime.Workflow.RevertModal
-	if st == nil || !w.OwnsSharedConfirm(st.WindowID) {
-		return 0
-	}
-	allSafe := !st.Checking && len(st.Plan.Files) > 0 && st.Plan.AllSafe()
-	h := uint64(14695981039346656037)
-	h = kit.FnvMixBool(h, st.Checking)
-	h = kit.FnvMixBool(h, st.Submitting)
-	h = kit.FnvMixBool(h, st.IsEditResend)
-	h = kit.FnvMixBool(h, allSafe)
-	h = kit.FnvMixBool(h, st.Plan.Unrecorded)
-	h = kit.FnvMixUint64(h, uint64(len(st.Plan.Files)))
-	h = kit.FnvMixUint64(h, uint64(len(st.Plan.Warnings)))
-	return h
-}
-
-func (w *WindowScope) envCardMetaHash() uint64 {
-	if w == nil || w.app == nil {
-		return 0
-	}
-	p := w.app.Prefs.EnvironmentCardPrefs()
-	h := uint64(14695981039346656037)
-	h = kit.FnvMixBool(h, p.Open)
-	h = kit.FnvMixUint64(h, uint64(len(p.Collapsed)))
-	h = kit.FnvMixUint64(h, uint64(len(p.Hidden)))
-	h = kit.FnvMixUint64(h, w.app.AgentRuntime.RepoScriptsCache.Gen)
-	h = kit.FnvMixBool(h, w.app.AgentRuntime.RepoScriptsCache.Loading)
-	h = kit.FnvMixUint64(h, uint64(len(w.app.AgentRuntime.RepoScriptsCache.Scripts)))
-	return h
-}
-
-func (w *WindowScope) storageConfirmOpen() bool {
-	return w != nil && (w.Confirms.StoragePurge != nil || len(w.Confirms.ArchivedBatchDeleteIDs) > 0)
-}
-
-func (w *WindowScope) filesConfirmOpen() bool {
-	return w != nil && ((w.Confirms.FileDelete != nil && len(w.Confirms.FileDelete.Paths) > 0) ||
-		w.Confirms.FileConflict != nil)
-}
-
-func (w *WindowScope) envCardOverlayOpen() bool {
-	return w != nil && (w.EnvCard.HasOpenOverlay() || w.EnvRuntime.HasOpenMenu())
-}
-
-// OverlaySignals 惰性创建并返回本窗口专属的窗口级细粒度响应式信号集合（构建期零 Set 写入）。
-func (w *WindowScope) OverlaySignals() *OverlayReactiveSignals {
-	if w == nil {
-		return nil
-	}
-	if w.Reactive != nil {
-		return w.Reactive
-	}
-	ck := &w.CmdK
-	cf := &w.Confirms
-	var hc SidebarHoverCardState
-	var wfRevert, wfUndo bool
-	if w.app != nil {
-		hc = w.app.SessionList.HoverCard
-		if rm := w.app.AgentRuntime.Workflow.RevertModal; rm != nil && w.OwnsSharedConfirm(rm.WindowID) {
-			wfRevert = true
-		}
-		if uc := w.app.AgentRuntime.Workflow.UndoConfirm; uc != nil && w.OwnsSharedConfirm(uc.WindowID) {
-			wfUndo = true
-		}
-	}
-	s := &OverlayReactiveSignals{
-		CmdKOpen:             ui.NewSignal(ck.Open),
-		CmdKQuery:            ui.NewSignal(ck.Query),
-		CmdKActive:           ui.NewSignal(ck.Active),
-		ConfirmTargetPane:    ui.NewSignal(cf.TargetPaneID),
-		BypassConfirm:        ui.NewSignal(cf.Bypass),
-		RevertConfirm:        ui.NewSignal(cf.Revert),
-		RetryConfirm:         ui.NewSignal(cf.Retry),
-		StorageConfirmOpen:   ui.NewSignal(w.storageConfirmOpen()),
-		TerminalCloseConfirm: ui.NewSignal(cf.TerminalClose),
-		TerminalRename:       ui.NewSignal(cf.TerminalRename),
-		FilesConfirmOpen:     ui.NewSignal(w.filesConfirmOpen()),
-		ModelSwitchConfirm:   ui.NewSignal(cf.ModelSwitch),
-		WorkflowRevertOpen:   ui.NewSignal(wfRevert),
-		WorkflowRevertKey:    ui.NewSignal(w.workflowRevertModalHash()),
-		WorkflowUndoOpen:     ui.NewSignal(wfUndo),
-		EnvCardOverlayOpen:   ui.NewSignal(w.envCardOverlayOpen()),
-		EnvCardRev:           ui.NewSignal(uint64(0)),
-		HoverCardKind:        ui.NewSignal(hc.ShownKind),
-		HoverCardID:          ui.NewSignal(hc.ShownID),
-		HoverCardRect:        ui.NewSignal(hc.ShownRect),
-		HoverCardStatsRev:    ui.NewSignal(uint64(0)),
-		AnyPanePopoverOpen:   ui.NewSignal(w.HasAnyPanePopoverOpen()),
-		envCardHash:          w.envCardMetaHash(),
-	}
-	w.Reactive = s
-	return s
-}
-
-// SyncAnyPanePopoverSignal 差量更新本窗口的窗格弹层汇总信号，驱动插件遮挡与主窗状态同步而不惊动无关浮层。
-func (w *WindowScope) SyncAnyPanePopoverSignal() {
-	if w == nil || w.Reactive == nil {
-		return
-	}
-	syncOverlaySignal(w.Reactive.AnyPanePopoverOpen, w.HasAnyPanePopoverOpen())
-}
-
-// SyncOverlaySignals 差量同步本窗口的全部窗口级信号与本窗口下属窗格信号，绝不惊动其他窗口。
-func (w *WindowScope) SyncOverlaySignals() {
-	if w == nil {
-		return
-	}
-	if w.Reactive != nil {
-		w.SyncCmdKSignals()
-		w.SyncConfirmDialogSignals()
-		w.SyncEnvCardSignals()
-		w.SyncHoverCardSignals()
-		w.SyncAnyPanePopoverSignal()
-	}
-	for _, ps := range w.panes {
-		if ps != nil {
-			ps.SyncSignals()
-		}
-	}
-}
-
-// SyncCmdKSignals 仅差量同步本窗口的 Cmd+K 快速命令面板细粒度信号。
-func (w *WindowScope) SyncCmdKSignals() {
-	if w == nil || w.Reactive == nil {
-		return
-	}
-	s, ck := w.Reactive, &w.CmdK
-	if !ck.Open {
-		syncOverlaySignal(s.CmdKOpen, false)
-	}
-	syncOverlaySignal(s.CmdKQuery, ck.Query)
-	syncOverlaySignal(s.CmdKActive, ck.Active)
-	if ck.Open {
-		syncOverlaySignal(s.CmdKOpen, true)
-	}
-}
-
-// SyncConfirmDialogSignals 仅差量同步本窗口的各类二次确认弹窗信号。
-func (w *WindowScope) SyncConfirmDialogSignals() {
-	if w == nil || w.Reactive == nil {
-		return
-	}
-	s, cf := w.Reactive, &w.Confirms
-	syncOverlaySignal(s.ConfirmTargetPane, cf.TargetPaneID)
-	syncOverlaySignal(s.BypassConfirm, cf.Bypass)
-	syncOverlaySignal(s.RevertConfirm, cf.Revert)
-	syncOverlaySignal(s.RetryConfirm, cf.Retry)
-	syncOverlaySignal(s.StorageConfirmOpen, w.storageConfirmOpen())
-	syncOverlaySignal(s.TerminalCloseConfirm, cf.TerminalClose)
-	syncOverlaySignal(s.TerminalRename, cf.TerminalRename)
-	syncOverlaySignal(s.FilesConfirmOpen, w.filesConfirmOpen())
-	syncOverlaySignal(s.ModelSwitchConfirm, cf.ModelSwitch)
-	syncOverlaySignal(s.WorkflowRevertKey, w.workflowRevertModalHash())
-	if w.app != nil {
-		rm := w.app.AgentRuntime.Workflow.RevertModal
-		uc := w.app.AgentRuntime.Workflow.UndoConfirm
-		syncOverlaySignal(s.WorkflowRevertOpen, rm != nil && w.OwnsSharedConfirm(rm.WindowID))
-		syncOverlaySignal(s.WorkflowUndoOpen, uc != nil && w.OwnsSharedConfirm(uc.WindowID))
-	}
-}
-
-// SyncEnvCardSignals 仅差量同步本窗口的环境卡片浮层开关与元数据修订信号。
-func (w *WindowScope) SyncEnvCardSignals() {
-	if w == nil || w.Reactive == nil {
-		return
-	}
-	s := w.Reactive
-	syncOverlaySignal(s.EnvCardOverlayOpen, w.envCardOverlayOpen())
-	if nextH := w.envCardMetaHash(); nextH != s.envCardHash {
-		s.envCardHash = nextH
-		bumpOverlayRev(s.EnvCardRev)
-	}
-}
-
-// SyncHoverCardSignals 仅差量同步侧栏会话/项目悬停卡片的展示身份与锚点矩形信号（主窗使用）。
-func (w *WindowScope) SyncHoverCardSignals() {
-	if w == nil || w.Reactive == nil || w.app == nil {
-		return
-	}
-	s, hc := w.Reactive, &w.app.SessionList.HoverCard
-	if hc.ShownKind == HoverCardNone {
-		syncOverlaySignal(s.HoverCardKind, HoverCardNone)
-	}
-	syncOverlaySignal(s.HoverCardID, hc.ShownID)
-	syncOverlaySignal(s.HoverCardRect, hc.ShownRect)
-	if hc.ShownKind != HoverCardNone {
-		syncOverlaySignal(s.HoverCardKind, hc.ShownKind)
-	}
-}
-
-// NotifyHoverCardStats 递增本窗口悬停卡统计修订号，仅唤醒已挂载悬停卡内容区。
-func (w *WindowScope) NotifyHoverCardStats() {
-	if w != nil && w.Reactive != nil {
-		bumpOverlayRev(w.Reactive.HoverCardStatsRev)
-	}
-}
-
-// NotifyEnvCardChanged 递增本窗口环境卡局部修订号并同步浮层开关，不广播粗粒度 DomainOverlays。
-func (w *WindowScope) NotifyEnvCardChanged() {
-	if w == nil || w.Reactive == nil {
-		return
-	}
-	w.SyncEnvCardSignals()
-	bumpOverlayRev(w.Reactive.EnvCardRev)
-}
-
-// BindOverlaysDomainBridge 在本窗口常驻根作用域绑定专属粗→细差量桥接，并在卸载时自动释放。
-func (w *WindowScope) BindOverlaysDomainBridge() {
-	if w == nil || w.app == nil {
-		return
-	}
-	c := ui.Current()
-	w.BindContext(c)
-	if w.domainBridgeOwner == c {
-		return
-	}
-	w.domainBridgeOwner = c
-	ui.OnCleanup(func() {
-		if w.domainBridgeOwner == c {
-			w.domainBridgeOwner = nil
-		}
-	})
-	w.watchOverlaysDomainBridge()
-}
-
-// WatchOverlaysDomainBridge 在独立挂载测试/子视图未走窗口根桥接时，为本窗口建立随组件释放的差量桥。
-func (w *WindowScope) WatchOverlaysDomainBridge() {
-	if w == nil || w.app == nil {
-		return
-	}
-	if w.domainBridgeOwner != ui.Current() {
-		w.watchOverlaysDomainBridge()
-	}
-}
-
-func (w *WindowScope) watchOverlaysDomainBridge() {
-	_ = w.OverlaySignals()
-	a := w.app
-	firstSync := true
-	ui.Watch(func() [3]uint64 {
-		return [3]uint64{
-			a.Signals.Watch(kit.DomainOverlays),
-			a.Signals.Watch(kit.DomainSettings),
-			a.Signals.Watch(kit.DomainPanel),
-		}
-	}, func(_, _ [3]uint64) {
-		// 因为 ui.Watch 挂载时同步执行 apply，初值已由 OverlaySignals 创建，所以跳过首帧写入。
-		if firstSync {
-			firstSync = false
-			return
-		}
-		w.SyncOverlaySignals()
-	})
 }

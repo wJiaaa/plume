@@ -31,17 +31,18 @@ type Deps struct {
 	SyncHubState                 func()
 }
 
-func notifyAppSignals(s *state.App) {
-	if s != nil {
-		s.Signals.Notify()
+func notifyExtHub(s *state.App, syncHub func()) {
+	if syncHub != nil {
+		syncHub()
 	}
+	if s == nil {
+		return
+	}
+	s.PluginsSignals().BumpExtHub()
 }
 
 func notifyMarketUI(s *state.App, deps Deps) {
-	if deps.SyncHubState != nil {
-		deps.SyncHubState()
-	}
-	notifyAppSignals(s)
+	notifyExtHub(s, deps.SyncHubState)
 }
 
 func postUI(s *state.App, fn func()) {
@@ -140,11 +141,20 @@ func StartPromptInNewChat(s *state.App, deps Deps, promptText string) {
 	s.Composer.PendingDraftSet = true
 	s.Composer.PendingFocus = true
 	s.Composer.PendingFocusEnd = true
-	notifyMarketUI(s, deps)
+	cs := s.Composer.ComposerSignals()
+	cs.PushDraftSync(promptText, false, false, true)
+	cs.BumpDraft()
+	s.SyncStageNav()
+	sb := s.SidebarSignals()
+	sb.BumpSessions()
+	sb.BumpShortcuts()
+	if deps.SyncHubState != nil {
+		deps.SyncHubState()
+	}
 }
 
 // ClearIconNegativeCache 清理图标加载失败负缓存，并按需清除本地 file: 图标缓存。
-func ClearIconNegativeCache(s *state.App, clearLocalFiles bool) {
+func ClearIconNegativeCache(s *state.App, clearLocalFiles bool, syncHub func()) {
 	if s == nil {
 		return
 	}
@@ -166,7 +176,7 @@ func ClearIconNegativeCache(s *state.App, clearLocalFiles bool) {
 			}
 		}
 	}
-	notifyAppSignals(s)
+	notifyExtHub(s, syncHub)
 }
 
 func refreshAfterMutation(s *state.App, deps Deps, toast string) {
@@ -176,8 +186,20 @@ func refreshAfterMutation(s *state.App, deps Deps, toast string) {
 	if deps.InvalidateAutocompleteCaches != nil {
 		deps.InvalidateAutocompleteCaches()
 	}
-	notifyMarketUI(s, deps)
+	bumpMarketAutocomplete(s)
+	notifyExtHub(s, deps.SyncHubState)
 	s.PushToast(ui.Toast{Title: toast, Type: "info"})
+}
+
+func bumpMarketAutocomplete(s *state.App) {
+	if s == nil {
+		return
+	}
+	for _, cp := range s.DraftPanes() {
+		if cp != nil {
+			cp.EnsureComposer().ComposerSignals().BumpAutocomplete()
+		}
+	}
 }
 
 // SyncAutoUpdateResult 在主线程同步用户显式触发的批量市场更新结果（包含连接器 MCP 配置同步与缓存失效）。
@@ -197,7 +219,8 @@ func SyncAutoUpdateResult(s *state.App, deps Deps, sum coremarket.UpdateAllSumma
 		refreshAfterMutation(s, deps, locales.ExtMarketUpdatedToast(len(sum.Updated)))
 		return
 	}
-	notifyMarketUI(s, deps)
+	bumpMarketAutocomplete(s)
+	notifyExtHub(s, deps.SyncHubState)
 }
 
 // SyncUpdateCheckResult 在主线程同步后台只检更新得到的目录快照，用于点亮可更新角标与全部更新按钮。
@@ -275,7 +298,7 @@ func EnsureCatalogAsync(s *state.App, force bool, syncHub func()) {
 				}
 				snap.Installed = installed
 				s.AgentRuntime.ExtensionsHub.Market.Catalog = snap
-				notifyAppSignals(s)
+				notifyExtHub(s, syncHub)
 				EnsureMissingIconsAsync(s, snap.Entries, syncHub)
 			})
 		})
@@ -287,15 +310,15 @@ func EnsureCatalogAsync(s *state.App, force bool, syncHub func()) {
 			snap.Installed = mktStore.ListInstalled()
 		}
 		s.AgentRuntime.ExtensionsHub.Market.Catalog = snap
-		notifyAppSignals(s)
+		notifyExtHub(s, syncHub)
 		EnsureMissingIconsAsync(s, snap.Entries, syncHub)
 		return
 	}
 	if force {
-		ClearIconNegativeCache(s, true)
+		ClearIconNegativeCache(s, true, syncHub)
 	}
 	s.AgentRuntime.ExtensionsHub.Market.CatalogLoading = true
-	notifyAppSignals(s)
+	notifyExtHub(s, syncHub)
 	spawnBG(s, func() {
 		snap, _ := mgr.FetchAll(pctx, force)
 		if mktStore != nil {
@@ -304,14 +327,14 @@ func EnsureCatalogAsync(s *state.App, force bool, syncHub func()) {
 		postUI(s, func() {
 			s.AgentRuntime.ExtensionsHub.Market.CatalogLoading = false
 			s.AgentRuntime.ExtensionsHub.Market.Catalog = snap
-			notifyAppSignals(s)
+			notifyExtHub(s, syncHub)
 			EnsureMissingIconsAsync(s, snap.Entries, syncHub)
 		})
 	})
 }
 
 // LoadReadmeAsync 异步按条目所属源加载 README 详情并写入缓存。
-func LoadReadmeAsync(s *state.App, entry coremarket.Entry) {
+func LoadReadmeAsync(s *state.App, entry coremarket.Entry, syncHub func()) {
 	if s == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.MarketManager == nil || strings.TrimSpace(entry.ReadmeURL) == "" {
 		return
 	}
@@ -321,7 +344,7 @@ func LoadReadmeAsync(s *state.App, entry coremarket.Entry) {
 	}
 	s.AgentRuntime.ExtensionsHub.Market.ReadmeLoading = entry.ID
 	s.AgentRuntime.ExtensionsHub.Market.ReadmeError = ""
-	notifyAppSignals(s)
+	notifyExtHub(s, syncHub)
 	mgr, pctx := s.RT.Ext.MarketManager, lifeCtxOrBg(s)
 	spawnBG(s, func() {
 		text, err := mgr.FetchReadme(pctx, entry)
@@ -331,12 +354,12 @@ func LoadReadmeAsync(s *state.App, entry coremarket.Entry) {
 			}
 			if err != nil {
 				s.AgentRuntime.ExtensionsHub.Market.ReadmeError = err.Error()
-				notifyAppSignals(s)
+				notifyExtHub(s, syncHub)
 				return
 			}
 			s.AgentRuntime.ExtensionsHub.Market.EnsureInit()
 			s.AgentRuntime.ExtensionsHub.Market.Readmes[key] = text
-			notifyAppSignals(s)
+			notifyExtHub(s, syncHub)
 		})
 	})
 }

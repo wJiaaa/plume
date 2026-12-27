@@ -2,6 +2,8 @@
 package tools
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
@@ -18,7 +19,7 @@ import (
 
 func TestPeerInboxProtectedApprovalHidesFeedbackBox(t *testing.T) {
 	a := &state.App{CurrentID: "s-peer-inbox"}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-peer-inbox"
 	respCh := make(chan agent.ApprovalDecision, 1)
@@ -38,14 +39,13 @@ func TestPeerInboxProtectedApprovalHidesFeedbackBox(t *testing.T) {
 		RespCh:        respCh,
 		AllowFeedback: false,
 	}}
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 	v := newView(a, &Host{})
 	msgs := locales.In("zh-Hans")
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			v.buildApprovalBannerFor(cp)
-		})
+		theme.Bind(theme.StaticReader(p))
+		v.buildApprovalBannerFor(cp)
 	}, 720, 420)
 	defer tt.Close()
 	tt.SetLocale("zh-Hans")
@@ -85,7 +85,7 @@ func TestApprovalCardFourExitButtonsAllowAlwaysAndFeedbackSubmit(t *testing.T) {
 	msgs := locales.In("zh-Hans")
 	t.Run("four_exits_and_feedback_deny_without_inline_scope_row", func(t *testing.T) {
 		a := &state.App{CurrentID: "s-four-exit"}
-		a.Prefs.ReduceMotion = "on"
+		a.Prefs.SetReduceMotion("on")
 		cp := a.EnsurePanes().Primary
 		cp.SessionID = "s-four-exit"
 		respCh := make(chan agent.ApprovalDecision, 1)
@@ -98,13 +98,12 @@ func TestApprovalCardFourExitButtonsAllowAlwaysAndFeedbackSubmit(t *testing.T) {
 			Subject:     "write:/tmp/scope-only-dir",
 			AllowAlways: true,
 		}, respCh, time.Time{})
-		p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+		p := theme.Compute(false, s.Hex("#339cff"), 0)
 		v := newView(a, &Host{})
 
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				v.buildApprovalBannerFor(cp)
-			})
+			theme.Bind(theme.StaticReader(p))
+			v.buildApprovalBannerFor(cp)
 		}, 780, 440)
 		defer tt.Close()
 		tt.SetLocale("zh-Hans")
@@ -158,7 +157,7 @@ func TestApprovalCardFourExitButtonsAllowAlwaysAndFeedbackSubmit(t *testing.T) {
 
 	t.Run("allow_once_only_trims_always_button_and_denies_cleanly", func(t *testing.T) {
 		a := &state.App{CurrentID: "s-once-only"}
-		a.Prefs.ReduceMotion = "on"
+		a.Prefs.SetReduceMotion("on")
 		cp := a.EnsurePanes().Primary
 		cp.SessionID = "s-once-only"
 		respCh := make(chan agent.ApprovalDecision, 1)
@@ -171,13 +170,12 @@ func TestApprovalCardFourExitButtonsAllowAlwaysAndFeedbackSubmit(t *testing.T) {
 			Subject:     "bash:/tmp/ws:go test ./...",
 			AllowAlways: false,
 		}, respCh, time.Time{})
-		p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+		p := theme.Compute(false, s.Hex("#339cff"), 0)
 		v := newView(a, &Host{})
 
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				v.buildApprovalBannerFor(cp)
-			})
+			theme.Bind(theme.StaticReader(p))
+			v.buildApprovalBannerFor(cp)
 		}, 760, 420)
 		defer tt.Close()
 		tt.SetLocale("zh-Hans")
@@ -207,7 +205,7 @@ func TestApprovalCardFourExitButtonsAllowAlwaysAndFeedbackSubmit(t *testing.T) {
 func TestApprovalCardPopupCooldownAndProtectedEnterFocusGuard(t *testing.T) {
 	t.Run("normal_card_enforces_popup_cooldown", func(t *testing.T) {
 		a := &state.App{CurrentID: "s-cool-1"}
-		a.Prefs.ReduceMotion = "on"
+		a.Prefs.SetReduceMotion("on")
 		cp := a.EnsurePanes().Primary
 		cp.SessionID = "s-cool-1"
 		respCh := make(chan agent.ApprovalDecision, 1)
@@ -218,18 +216,17 @@ func TestApprovalCardPopupCooldownAndProtectedEnterFocusGuard(t *testing.T) {
 			Title:     "允许运行测试？",
 			Detail:    "go test ./...",
 		}, respCh, time.Time{})
-		p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+		p := theme.Compute(false, s.Hex("#339cff"), 0)
 		v := newView(a, &Host{})
 		var neutralBtn ui.Element
 
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					neutralBtn = ui.ButtonBase().Key("cool-neutral").Label("空白区").Style(s.Width(60), s.Height(24)).Children(func() {
-						ui.Text("空白区")
-					})
-					v.buildApprovalBannerFor(cp)
+			theme.Bind(theme.StaticReader(p))
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				neutralBtn = ui.ButtonBase().Key("cool-neutral").Label("空白区").Style(s.Width(60), s.Height(24)).Children(func() {
+					ui.Text("空白区")
 				})
+				v.buildApprovalBannerFor(cp)
 			})
 		}, 760, 420)
 		defer tt.Close()
@@ -273,7 +270,7 @@ func TestApprovalCardPopupCooldownAndProtectedEnterFocusGuard(t *testing.T) {
 
 	t.Run("protected_card_forbids_unfocused_single_enter_allow", func(t *testing.T) {
 		a := &state.App{CurrentID: "s-prot-1"}
-		a.Prefs.ReduceMotion = "on"
+		a.Prefs.SetReduceMotion("on")
 		cp := a.EnsurePanes().Primary
 		cp.SessionID = "s-prot-1"
 		respCh := make(chan agent.ApprovalDecision, 1)
@@ -286,18 +283,17 @@ func TestApprovalCardPopupCooldownAndProtectedEnterFocusGuard(t *testing.T) {
 			BypassNonExempt: true,
 			AllowAlways:     false,
 		}, respCh, time.Time{})
-		p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+		p := theme.Compute(false, s.Hex("#339cff"), 0)
 		v := newView(a, &Host{})
 		var neutralBtn ui.Element
 
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					neutralBtn = ui.ButtonBase().Key("prot-neutral").Label("外部按钮").Style(s.Width(80), s.Height(24)).Children(func() {
-						ui.Text("外部按钮")
-					})
-					v.buildApprovalBannerFor(cp)
+			theme.Bind(theme.StaticReader(p))
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				neutralBtn = ui.ButtonBase().Key("prot-neutral").Label("外部按钮").Style(s.Width(80), s.Height(24)).Children(func() {
+					ui.Text("外部按钮")
 				})
+				v.buildApprovalBannerFor(cp)
 			})
 		}, 760, 440)
 		defer tt.Close()
@@ -336,4 +332,52 @@ func TestApprovalCardPopupCooldownAndProtectedEnterFocusGuard(t *testing.T) {
 		}
 		assertCleanReactive(t, tt)
 	})
+}
+
+func TestApprovalSnippetCodeBoxFollowsLiveLocale(t *testing.T) {
+	a := &state.App{CurrentID: "s-ap-loc"}
+	a.Prefs.SetReduceMotion("on")
+	cp := a.EnsurePanes().Primary
+	cp.SessionID = "s-ap-loc"
+	respCh := make(chan agent.ApprovalDecision, 1)
+	EnqueueApproval(a, agent.ApprovalRequest{
+		ID:        "ap-loc-bash",
+		SessionID: cp.SessionID,
+		ToolName:  "bash",
+		Title:     "Run command?",
+		Detail:    strings.Repeat("echo hello\n", 14),
+	}, respCh, time.Time{})
+
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
+	p.Reduced = true
+	v := newView(a, &Host{})
+	rootBuilds := 0
+	tt := ui.NewTester(func() {
+		rootBuilds++
+		theme.Bind(theme.StaticReader(p))
+		v.buildApprovalBannerFor(cp)
+	}, 760, 440)
+	defer tt.Close()
+	defer tt.SetLocale("")
+
+	zhExpand := fmt.Sprintf(codeviewLabelsForLocale("zh-Hans").ExpandAllFmt, 14)
+	enExpand := fmt.Sprintf(codeviewLabelsForLocale("en").ExpandAllFmt, 14)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	if !tt.HasText(zhExpand) {
+		t.Fatalf("中文态审批卡命令代码框缺少展开按钮 %q，texts=%v", zhExpand, tt.Texts())
+	}
+
+	tt.SetLocale("en")
+	tt.Frame()
+	if !tt.HasText(enExpand) {
+		t.Fatalf("切至英文后审批卡命令代码框展开按钮未更新为 %q，texts=%v", enExpand, tt.Texts())
+	}
+	if tt.HasText(zhExpand) {
+		t.Fatalf("切至英文后审批卡命令代码框仍残留中文按钮 %q，texts=%v", zhExpand, tt.Texts())
+	}
+	if rootBuilds != 1 {
+		t.Fatalf("切语言不应触发审批卡根重建，rootBuilds=%d", rootBuilds)
+	}
+	assertCleanReactive(t, tt)
 }

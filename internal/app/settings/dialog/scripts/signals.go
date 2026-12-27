@@ -26,32 +26,49 @@ type stateSignals struct {
 
 var signalsMap sync.Map // map[*statediag.ScriptsSettingsState]*stateSignals（主线程按状态指针共享信号，零互斥锁）
 
-func bindSignals(st *statediag.ScriptsSettingsState) *stateSignals {
-	var sig *stateSignals
+func ensureSignals(st *statediag.ScriptsSettingsState) *stateSignals {
 	if raw, ok := signalsMap.Load(st); ok {
-		sig = raw.(*stateSignals)
-	} else {
-		cand := &stateSignals{
-			pageRev:       ui.NewSignal(uint64(0)),
-			scopeMenuSig:  ui.NewSignal(st.ScopeMenuOpen),
-			editorOpenSig: ui.NewSignal(st.Editor.Open),
-			editorRev:     ui.NewSignal(uint64(0)),
-			resetOpenSig:  ui.NewSignal(st.ConfirmReset),
-			deleteOpenSig: ui.NewSignal(st.DeleteTarget != nil),
-			deleteRev:     ui.NewSignal(uint64(0)),
-		}
-		actual, _ := signalsMap.LoadOrStore(st, cand)
-		sig = actual.(*stateSignals)
+		return raw.(*stateSignals)
 	}
+	cand := &stateSignals{
+		pageRev:       ui.NewSignal(uint64(0)),
+		scopeMenuSig:  ui.NewSignal(st.ScopeMenuOpen),
+		editorOpenSig: ui.NewSignal(st.Editor.Open),
+		editorRev:     ui.NewSignal(uint64(0)),
+		resetOpenSig:  ui.NewSignal(st.ConfirmReset),
+		deleteOpenSig: ui.NewSignal(st.DeleteTarget != nil),
+		deleteRev:     ui.NewSignal(uint64(0)),
+	}
+	actual, _ := signalsMap.LoadOrStore(st, cand)
+	return actual.(*stateSignals)
+}
+
+func bindSignals(st *statediag.ScriptsSettingsState) *stateSignals {
+	sig := ensureSignals(st)
 	sig.refs++
 
 	ui.OnCleanup(func() {
 		sig.refs--
 		if sig.refs <= 0 {
-			signalsMap.CompareAndDelete(st, sig)
+			sig.refs = 0
+			// 因为外层模态聚合会在脚本页卸载重挂间持续订阅子浮层开关信号，这里保留 signalsMap 项仅清理编辑回调防脱钩。
+			sig.syncEditor = nil
 		}
 	})
 	return sig
+}
+
+// WatchHasChildOverlay 响应式订阅并返回项目脚本设置页当前是否打开了作用域下拉、编辑弹窗或二次确认弹窗。
+func WatchHasChildOverlay(st *statediag.ScriptsSettingsState) bool {
+	if st == nil {
+		return false
+	}
+	sig := ensureSignals(st)
+	scopeOpen := sig.scopeMenuSig.Get()
+	editorOpen := sig.editorOpenSig.Get()
+	resetOpen := sig.resetOpenSig.Get()
+	deleteOpen := sig.deleteOpenSig.Get()
+	return scopeOpen || editorOpen || resetOpen || deleteOpen || st.HasChildOverlay()
 }
 
 func lookupSignals(st *statediag.ScriptsSettingsState) *stateSignals {

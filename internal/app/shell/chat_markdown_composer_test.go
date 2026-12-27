@@ -22,11 +22,12 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/ui/tokens/markdownstyle"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestBodyMarkdownFontSizeIsInterfacePlusOneAndWideChatScalesWithWindow(t *testing.T) {
 	h := newHarness(t)
-	p := kit.PlumePalette(false, setdialog.AccentPresets[0].Color, 0.6)
+	p := theme.Compute(false, setdialog.AccentPresets[0].Color, 0.6)
 
 	// 默认界面字号 14 -> 正文阅读字号 14，行高与间距遵循默认「通透」阅读排版预设。
 	defProf := markdownstyle.DefaultProfile()
@@ -46,30 +47,30 @@ func TestBodyMarkdownFontSizeIsInterfacePlusOneAndWideChatScalesWithWindow(t *te
 		t.Fatalf("助手回复与用户气泡的行内代码样式应统一遵循阅读排版：%v %v", th.CodeBackground, bth.CodeBackground)
 	}
 
-	h.app.Prefs.FontSize = 16
+	h.app.Prefs.SetFontSize(16)
 	th16 := chatmd.ReplyMarkdownTheme(&h.app.App, p)
 	if th16.FontSize != 16 || th16.CodeSize != th.CodeSize || th16.BlockSpacing != th.BlockSpacing {
 		t.Fatalf("正文调至 16 时行内代码和段距应同比缩放：%v %v %v", th16.FontSize, th16.CodeSize, th16.BlockSpacing)
 	}
-	h.app.Prefs.CodeFontSize = 13
+	h.app.Prefs.SetCodeFontSize(13)
 	custom := chatmd.ReplyMarkdownTheme(&h.app.App, p)
 	if custom.Em(custom.CodeSize) != 13 {
 		t.Fatalf("显式选择代码字号 13 应覆盖随正文缩放的默认值，实际 %v", custom.Em(custom.CodeSize))
 	}
 
 	// 宽档固定为 1120px（与 95f1c993 基线一致），且侧栏开合不改目标列宽。
-	h.app.Prefs.WideChat = false
+	h.app.Prefs.SetWideChat(false)
 	h.app.MainWindow().LastWinW = 1600
 	if got := h.app.ChatMaxWidth(); got != kit.ContentMaxWidth {
 		t.Fatalf("标准档应固定 864，got=%v", got)
 	}
-	h.app.Prefs.WideChat = true
+	h.app.Prefs.SetWideChat(true)
 	if got := h.app.ChatMaxWidth(); got != kit.ContentWideMaxWidth {
 		t.Fatalf("宽档应固定 1120，got=%v", got)
 	}
 	h.app.MainWindow().LastWinW = 1320
 	wOpen := h.app.ChatMaxWidth()
-	h.app.SidebarOpen = !h.app.SidebarOpen
+	h.app.SetSidebarOpen(!h.app.SidebarOpen)
 	wToggled := h.app.ChatMaxWidth()
 	if wOpen != wToggled {
 		t.Fatalf("切换侧栏开合不应改变对话目标宽档：%v vs %v", wOpen, wToggled)
@@ -149,20 +150,21 @@ func TestFileChipAbsolutePathGitFuzzyCandidatesAndStreamingQuietWindow(t *testin
 		t.Fatalf("候选链接编解码不符：ok=%v raw=%q line=%d cands=%v", ok, raw, line, cands)
 	}
 	chatfilelink.HandleMarkdownLinkClick(&h.app.App, &h.app.chat.filelink, dest, repo)
-	if h.app.MainWindow().FileCandidates == nil || len(h.app.MainWindow().FileCandidates.Candidates) != 2 {
-		t.Fatalf("点击同名候选签应打开候选选单，got=%+v", h.app.MainWindow().FileCandidates)
+	if h.app.MainWindow().PeekFileCandidates() == nil || len(h.app.MainWindow().PeekFileCandidates().Candidates) != 2 {
+		t.Fatalf("点击同名候选签应打开候选选单，got=%+v", h.app.MainWindow().PeekFileCandidates())
 	}
 
 	// 3. 流式 300ms 停等判断
 	now := time.Now()
-	h.app.Draft = &state.SessionView{
-		Messages: []*state.ChatMessage{
-			{Id: 10, Done: false, ProgressAt: now.Add(-100 * time.Millisecond)},
-			{Id: 11, Done: false, ProgressAt: now.Add(-450 * time.Millisecond)},
-			{Id: 12, Done: true, ProgressAt: now},
-		},
+	h.app.DiscardDraftView(nil)
+	draft := h.app.CreateDraftView()
+	draft.Messages = []*state.ChatMessage{
+		{Id: 10, Done: false, ProgressAt: now.Add(-100 * time.Millisecond)},
+		{Id: 11, Done: false, ProgressAt: now.Add(-450 * time.Millisecond)},
+		{Id: 12, Done: true, ProgressAt: now},
 	}
-	h.app.CurrentID = ""
+	h.app.CommitActiveSession("")
+	h.app.SyncStageNav()
 	if chatfilelink.IsMessageQuietForFuzzyFileRef(&h.app.App, 10, now) {
 		t.Fatal("流式更新后不足 300ms 时不应放行模糊查找")
 	}
@@ -193,7 +195,7 @@ func TestSwitchToExistingSessionDoesNotStealFocusAndAttachmentOpensPreview(t *te
 		Role:    llm.RoleUser,
 		Content: []llm.Content{{Type: "text", Text: "历史会话二"}},
 	})
-	h.app.Sessions = []session.Summary{s1, s2}
+	h.app.ReplaceSessionList([]session.Summary{s1, s2})
 
 	// 焦点不在输入框时切到已有会话，不应设置 pendingFocus（不抢焦点）。
 	h.app.ActivePaneScope().ComposerFocusedLast = false

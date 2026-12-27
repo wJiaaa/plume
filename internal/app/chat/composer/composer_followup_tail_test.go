@@ -12,7 +12,7 @@ import (
 func TestComposerFollowupSuppressedByChoicesCard(t *testing.T) {
 	app := &state.App{
 		CurrentID: "sess-tail",
-		Prefs:     state.DefaultPreferences(),
+		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
 		Sessions:  []session.Summary{{ID: "sess-tail"}},
 	}
 	v := newView(app, nil)

@@ -12,11 +12,11 @@ import (
 
 	"plume/internal/app/chat/filelink"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	uimd "plume/internal/ui/engines/markdown"
+	"plume/internal/ui/tokens/theme"
 )
 
 func waitIndexed(t *testing.T, app *state.App, cwd, sid, file string) {
@@ -133,7 +133,7 @@ func TestDualPaneSameFrameMarkdownChoicesAndCallbacksIsolation(t *testing.T) {
 	waitIndexed(t, app, dirA, "sess-A", "readme.go")
 	waitIndexed(t, app, dirB, "sess-B", "readme.go")
 
-	pal := kit.PlumePalette(false, s.RGB(37, 99, 235), 0)
+	pal := theme.Compute(false, s.RGB(37, 99, 235), 0)
 	var optsA, optsB, sessOptsA, sessOptsB *uimd.Options
 
 	tester := ui.NewTester(func() {

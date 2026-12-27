@@ -1,6 +1,7 @@
 package projects
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 func assertCleanProjectSignals(t *testing.T, tester *ui.Tester) {
@@ -79,7 +81,7 @@ func TestWorkspaceBarGitShortcutTooltipUsesR(t *testing.T) {
 	}
 	h := &Host{OpenGitPanel: func(string) {}}
 
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(600), s.Height(60)).Children(func() {
@@ -109,17 +111,21 @@ func TestSidebarProjectGroupDragReorderAndZeroPxClickCleanup(t *testing.T) {
 			{ID: "p2", Name: "项目二", Path: "/tmp/p2"},
 		},
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
-	now := time.Now()
 
 	tester := ui.NewTester(func() {
-		ui.Dynamic(func() {
-			_ = a.Signals.Watch(kit.DomainSidebar)
-			ui.Column().Style(s.Width(240)).Children(func() {
-				for idx, proj := range a.Projects {
-					BuildSidebarProjectGroup(a, nil, "test-", idx, proj, nil, nil, nil, now, ProjectStickyHooks{})
-				}
+		projIDsMemo := ui.NewMemoFunc(func() []string {
+			_ = a.SidebarSignals().WatchProjects()
+			ids := make([]string, len(a.Projects))
+			for i, pr := range a.Projects {
+				ids[i] = pr.ID
+			}
+			return ids
+		}, slices.Equal)
+		ui.Column().Style(s.Width(240)).Children(func() {
+			ui.For(projIDsMemo, func(id string) string { return id }, func(projID string) {
+				BuildSidebarProjectGroup(a, nil, "test-", projID, ProjectStickyHooks{}, nil)
 			})
 		})
 		BuildSidebarCarriedPill(a)

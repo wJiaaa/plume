@@ -84,16 +84,15 @@ func (t *PaneTransient) SetOpenSelect(key string) {
 // 组件与 <State> 声明的默认值仅保存在内存 defaults 中，防止流式后续内容覆盖用户操作；
 // 内部响应式版本号信号驱动 Retained 控件、Tab 面板、活节点树与按钮锁定状态增量更新。
 type BlockState struct {
-	Values           map[string]any    `json:"values,omitempty"`
-	Tabs             map[string]string `json:"tabs,omitempty"`
-	Sent             map[string]string `json:"sent,omitempty"`           // btnKey -> 发送时的 ValuesFingerprint
-	SelectedPoints   map[string]int    `json:"selectedPoints,omitempty"` // chartKey -> 选中点索引，不进发送内容和指纹
-	Dirty            bool              `json:"-"`                        // 是否已发生用户真实交互（区分默认值填充）
-	defaults         map[string]any    // 仅驻留内存，不写入 SQLite；与 Values 合并后用于求值、指纹和发送
-	inactiveDefaults map[string]bool   // 仅出现在非默认页签中的变量名；用于兼容旧存档指纹，不影响求值与发送
-	mu               sync.Mutex
-	panes            map[string]*PaneTransient // 按 RenderOptions.PaneKey 隔离的瞬态状态，不落盘
-	rev              *ui.Signal[uint64]
+	Values         map[string]any    `json:"values,omitempty"`
+	Tabs           map[string]string `json:"tabs,omitempty"`
+	Sent           map[string]string `json:"sent,omitempty"`           // btnKey -> 发送时的 ValuesFingerprint
+	SelectedPoints map[string]int    `json:"selectedPoints,omitempty"` // chartKey -> 选中点索引，不进发送内容和指纹
+	Dirty          bool              `json:"-"`                        // 是否已发生用户真实交互（区分默认值填充）
+	defaults       map[string]any    // 仅驻留内存，不写入 SQLite；与 Values 合并后用于求值、指纹和发送
+	mu             sync.Mutex
+	panes          map[string]*PaneTransient // 按 RenderOptions.PaneKey 隔离的瞬态状态，不落盘
+	rev            *ui.Signal[uint64]
 }
 
 // Transient 返回指定窗格（paneKey）对应的隔离瞬态状态，避免主窗与分屏/独立窗互串。
@@ -253,24 +252,6 @@ func (s *BlockState) SetDefaults(defs map[string]any) {
 	s.defaults = next
 }
 
-func (s *BlockState) setDefaultsWithInactive(defs map[string]any, inactiveOnly map[string]bool) {
-	if s == nil {
-		return
-	}
-	s.SetDefaults(defs)
-	if len(inactiveOnly) == 0 {
-		s.inactiveDefaults = nil
-		return
-	}
-	next := make(map[string]bool, len(inactiveOnly))
-	for k, v := range inactiveOnly {
-		if v {
-			next[k] = true
-		}
-	}
-	s.inactiveDefaults = next
-}
-
 // Value 按「用户写入 Values 优先、内存默认值 defaults 兜底」读取当前字段值。
 func (s *BlockState) Value(name string) any {
 	if s == nil || name == "" {
@@ -341,16 +322,7 @@ func (s *BlockState) ValuesFingerprint() string {
 	}
 	keys := make([]string, 0, len(merged))
 	for k := range merged {
-		// 仅排除「只出现在非默认页签、且用户尚未显式写入」的默认值，保住旧存档的已发送指纹。
-		if s.inactiveDefaults[k] {
-			if _, userSet := s.Values[k]; !userSet {
-				continue
-			}
-		}
 		keys = append(keys, k)
-	}
-	if len(keys) == 0 {
-		return "empty"
 	}
 	sort.Strings(keys)
 	h := sha256.New()

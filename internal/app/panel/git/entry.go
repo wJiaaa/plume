@@ -16,7 +16,6 @@ import (
 
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -159,14 +158,14 @@ func watchRev[T any](sig ui.Reader[uint64], read func() T) func() T {
 }
 
 func (a *view) gitBusyReader(st *TabState) func() bool {
-	return watchRev(a.app.Signals.Signal(kit.DomainPanel), func() bool {
+	return watchRev(a.app.PanelSignals().GitRev, func() bool {
 		return st.Busy
 	})
 }
 
 func (a *view) watchOverlayBool(read func() bool) func() bool {
 	return func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.PanelSignals().WatchPanelModal()
 		return read()
 	}
 }
@@ -174,7 +173,7 @@ func (a *view) watchOverlayBool(read func() bool) func() bool {
 func (a *view) onOverlayAction(mutate func()) func() {
 	return func() {
 		mutate()
-		a.app.Signals.Notify(kit.DomainOverlays)
+		a.app.PanelSignals().BumpPanelModal()
 	}
 }
 
@@ -432,13 +431,22 @@ func (a *view) wireGitDiffComments(tabID int, st *TabState, item gitutil.DiffIte
 		return
 	}
 	clearSel := func() {
-		ds.SetSelectedLines(editor.DiffLineRange{}, false)
-		if entry != nil && entry.DiffState != nil && entry.DiffState != ds {
-			entry.DiffState.SetSelectedLines(editor.DiffLineRange{}, false)
+		clearedSelf := false
+		if entry != nil {
+			for _, mounted := range entry.mountedDiffs {
+				if mounted == nil {
+					continue
+				}
+				if mounted == ds {
+					clearedSelf = true
+				}
+				mounted.SetSelectedLines(editor.DiffLineRange{}, false)
+				mounted.Refresh()
+			}
 		}
-		ds.Refresh()
-		if entry != nil && entry.DiffState != nil {
-			kit.SyncDiffClones(entry.DiffState)
+		if !clearedSelf {
+			ds.SetSelectedLines(editor.DiffLineRange{}, false)
+			ds.Refresh()
 		}
 	}
 	openDraft := func(r editor.DiffLineRange) {
@@ -448,7 +456,7 @@ func (a *view) wireGitDiffComments(tabID int, st *TabState, item gitutil.DiffIte
 			side: toCommentSide(r.Side), startLine: lo + 1, endLine: hi + 1,
 			textSig: ui.NewSignal(""), needsFocus: true,
 		})
-		a.app.Signals.Notify(kit.DomainPanel)
+		a.app.PanelSignals().BumpGit()
 	}
 	ds.LineSelection, ds.OnLineSelection = true, openDraft
 	ds.OnGutterButton = func(r editor.DiffLineRange) {
@@ -485,7 +493,7 @@ func (a *view) wireGitDiffComments(tabID int, st *TabState, item gitutil.DiffIte
 		})
 	}
 	ds.Annotations = anns
-	renderAnnotation := func(ann editor.DiffAnnotation, m locales.Messages) {
+	ds.RenderAnnotation = func(ann editor.DiffAnnotation) {
 		keyStr, _ := ann.Key.(string)
 		if strings.HasPrefix(keyStr, "draft:") && hasDraft {
 			sig := draft.ensureTextSig("")
@@ -493,11 +501,11 @@ func (a *view) wireGitDiffComments(tabID int, st *TabState, item gitutil.DiffIte
 			diffstream.CommentComposer(diffstream.CommentComposerSpec{
 				Key: fmt.Sprintf("git-dc-ed-%d-%s", tabID, item.Key), RangeLabel: rng,
 				Draft: sig, InputRef: &draft.input,
-				Placeholder: m.GitP8CommentPlaceholder(), CancelLabel: m.GitP8CommentCancel(), SaveLabel: m.GitP8CommentSave(),
+				Placeholder: locales.GitP8CommentPlaceholder, CancelLabel: locales.GitP8CommentCancel, SaveLabel: locales.GitP8CommentSave,
 				OnCancel: func() {
 					a.setDiffDraftFor(root, nil)
 					clearSel()
-					a.app.Signals.Notify(kit.DomainPanel)
+					a.app.PanelSignals().BumpGit()
 				},
 				OnSave: func() {
 					body := strings.TrimSpace(sig.Peek())
@@ -517,7 +525,7 @@ func (a *view) wireGitDiffComments(tabID int, st *TabState, item gitutil.DiffIte
 					}
 					a.setDiffDraftFor(root, nil)
 					clearSel()
-					a.app.Signals.Notify(kit.DomainPanel)
+					a.app.PanelSignals().BumpGit()
 				},
 			})
 			if draft.needsFocus {
@@ -537,25 +545,21 @@ func (a *view) wireGitDiffComments(tabID int, st *TabState, item gitutil.DiffIte
 			}
 			diffstream.CommentCard(diffstream.CommentCardSpec{
 				Key: fmt.Sprintf("git-dc-card-%d-%s", tabID, cm.ID), RangeLabel: cm.LineRangeLabel(),
-				Body: cm.Body, Stale: cm.Stale, StaleLabel: m.GitP8CommentStale(),
-				EditTip: m.GitP8CommentEdit(), DeleteTip: m.GitP8CommentDelete(),
+				Body: cm.Body, Stale: cm.Stale, StaleLabel: locales.GitP8CommentStale,
+				EditTip: locales.GitP8CommentEdit, DeleteTip: locales.GitP8CommentDelete,
 				OnEdit: func() {
 					a.setDiffDraftFor(root, &diffCommentDraft{
 						repoRoot: root, itemKey: item.Key, path: cleanDiffCommentPath(cm.Path),
 						side: cm.Side, startLine: cm.StartLine, endLine: cm.EndLine,
 						editingID: cm.ID, textSig: ui.NewSignal(cm.Body), needsFocus: true,
 					})
-					a.app.Signals.Notify(kit.DomainPanel)
+					a.app.PanelSignals().BumpGit()
 				},
 				OnDelete: func() {
 					gitDiffComments.Delete(root, cm.ID)
-					a.app.Signals.Notify(kit.DomainPanel)
+					a.app.PanelSignals().BumpGit()
 				},
 			})
 		}
-	}
-	ds.RenderAnnotation = func(ann editor.DiffAnnotation) {
-		// 批注文案经 diffstream 组件转进子体，无法被认领为绑定：以语言为键只重建这一条批注。
-		ui.DynamicOn(ui.Current().Locale, func(loc string) { renderAnnotation(ann, locales.In(loc)) })
 	}
 }

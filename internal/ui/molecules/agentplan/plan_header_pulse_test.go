@@ -86,13 +86,12 @@ func TestPlanCardHeaderVerticalCenterRadiusAndNoBottomBar(t *testing.T) {
 		}
 		const pad = 20
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(pad)).Children(func() {
-					Card(Options{
-						Key:      "radius-check",
-						Open:     openSig,
-						Snapshot: func() Snapshot { return snap },
-					})
+			theme.Bind(theme.StaticReader(p))
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(pad)).Children(func() {
+				Card(Options{
+					Key:      "radius-check",
+					Open:     openSig,
+					Snapshot: func() Snapshot { return snap },
 				})
 			})
 		}, 480, 160)
@@ -142,7 +141,6 @@ func TestPlanCardHeaderVerticalCenterRadiusAndNoBottomBar(t *testing.T) {
 		name      string
 		dark      bool
 		open      bool
-		draftMode bool
 		goal      string
 		modelName string
 		status    PlanStatus
@@ -152,7 +150,7 @@ func TestPlanCardHeaderVerticalCenterRadiusAndNoBottomBar(t *testing.T) {
 		{name: "light_expanded_two_line", dark: false, open: true, goal: "Add distributed rate limiting to public API", status: StatusRunning},
 		{name: "dark_expanded_two_line", dark: true, open: true, goal: "Add distributed rate limiting to public API", status: StatusRunning},
 		{name: "light_collapsed_single_line", dark: false, open: false, goal: "", status: StatusRunning},
-		{name: "light_draft_model_two_line", dark: false, open: true, draftMode: true, goal: "Review steps before execution", modelName: "Claude Sonnet 4", status: StatusDraft},
+		{name: "light_draft_model_two_line", dark: false, open: true, goal: "Review steps before execution", modelName: "Claude Sonnet 4", status: StatusDraft},
 	}
 
 	for _, sc := range scenarios {
@@ -175,14 +173,12 @@ func TestPlanCardHeaderVerticalCenterRadiusAndNoBottomBar(t *testing.T) {
 
 			const pad = 20
 			tt := ui.NewTester(func() {
-				theme.With(p, func() {
-					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(pad)).Children(func() {
-						Card(Options{
-							Key:       "hdr-align-" + sc.name,
-							Open:      openSig,
-							DraftMode: sc.draftMode,
-							Snapshot:  func() Snapshot { return snap },
-						})
+				theme.Bind(theme.StaticReader(p))
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(pad)).Children(func() {
+					Card(Options{
+						Key:      "hdr-align-" + sc.name,
+						Open:     openSig,
+						Snapshot: func() Snapshot { return snap },
 					})
 				})
 			}, 540, 320)
@@ -217,9 +213,10 @@ func TestPlanCardHeaderVerticalCenterRadiusAndNoBottomBar(t *testing.T) {
 			hy1 := int(math.Round(float64((headRect.Y + headRect.H) * 2)))
 			headerCenterY := float64(hy0+hy1-1) * 0.5
 
-			brandMin, brandMax, brandMid, brandN := scanVerticalBounds2x(img, hx0+28, hy0+2, hx0+68, hy1-2, p.Float, 18)
-			textMin, textMax, textMid, textN := scanVerticalBounds2x(img, hx0+76, hy0+2, hx1-220, hy1-2, p.Float, 18)
-			countMin, countMax, countMid, countN := scanVerticalBounds2x(img, hx1-210, hy0+2, hx1-24, hy1-2, p.Float, 18)
+			cardBg := cardSurfaceColor(p, false)
+			brandMin, brandMax, brandMid, brandN := scanVerticalBounds2x(img, hx0+28, hy0+2, hx0+68, hy1-2, cardBg, 18)
+			textMin, textMax, textMid, textN := scanVerticalBounds2x(img, hx0+76, hy0+2, hx1-220, hy1-2, cardBg, 18)
+			countMin, countMax, countMid, countN := scanVerticalBounds2x(img, hx1-210, hy0+2, hx1-24, hy1-2, cardBg, 18)
 
 			t.Logf("[%s] headerY=[%d..%d] center=%.2f | brand=[%d..%d] mid=%.2f (d=%.2f,n=%d) | text=[%d..%d] mid=%.2f (d=%.2f,n=%d) | count=[%d..%d] mid=%.2f (d=%.2f,n=%d)",
 				sc.name, hy0, hy1-1, headerCenterY,
@@ -255,14 +252,13 @@ func TestPlanActivePulseMatrixTopologyClockwiseWaveAndClockStop(t *testing.T) {
 
 			const canvas = 40
 			tt := ui.NewTester(func() {
-				theme.With(p, func() {
-					pal := theme.Reader()
-					ui.Box().Style(
-						s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Float),
-						s.Align(s.Center), s.Justify(s.Center),
-					).Children(func() {
-						buildStepGlyph("pulse-test", pal, stateSig.Get, openSig.Get, reducedSig.Get, newLabelSource(Options{}))
-					})
+				theme.Bind(theme.StaticReader(p))
+				pal := theme.Reader()
+				ui.Box().Style(
+					s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Float),
+					s.Align(s.Center), s.Justify(s.Center),
+				).Children(func() {
+					buildStepGlyph("pulse-test", pal, stateSig.Get, openSig.Get, reducedSig.Get, newLabelSource(Options{}))
 				})
 			}, canvas, canvas)
 			tt.SetScale(2)

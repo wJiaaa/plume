@@ -236,9 +236,10 @@ type Host struct {
 	onDiagnostic               func(op, pluginID string, err error)
 	sessionOwnerLookup         func(ctx context.Context, sessionID string) string
 
-	closed   atomic.Bool
-	draining atomic.Bool
-	locale   atomic.Value
+	closed        atomic.Bool
+	draining      atomic.Bool
+	locale        atomic.Pointer[string]
+	localeSending bool // 由 mu 保护，退出时与后台唤醒任务一同排空。
 
 	hookWakeOnce sync.Once
 	hookWakeCh   chan hookWakeTask

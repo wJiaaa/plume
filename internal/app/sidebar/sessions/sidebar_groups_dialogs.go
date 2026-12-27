@@ -22,8 +22,7 @@ import (
 // buildGroupMenu 渲染逻辑分组行的右键与「···」弹出操作菜单。
 func (a *view) buildGroupMenu() {
 	ui.DynamicOn(func() *state.SessionGroupMenuState {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchMenus()
 		return a.app.SessionList.Groups.Menu
 	}, func(menu *state.SessionGroupMenuState) {
 		if menu == nil {
@@ -37,7 +36,7 @@ func (a *view) buildGroupMenu() {
 		gid := grp.ID
 		closeMenu := func() {
 			a.app.SessionList.Groups.Menu = nil
-			a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+			a.app.SidebarSignals().BumpMenus()
 		}
 		spec := overlay.PopoverSpec{
 			Key:       "group-menu-" + gid,
@@ -72,12 +71,10 @@ func (a *view) buildGroupMenu() {
 func (a *view) buildGroupDialog() {
 	c := ui.Current()
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	ui.DynamicOn(func() *state.SessionGroupDialogState {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchGroups()
 		return a.app.SessionList.Groups.Dialog
 	}, func(st *state.SessionGroupDialogState) {
 		if st == nil {
@@ -106,10 +103,10 @@ func (a *view) buildGroupDialog() {
 		}
 		closeDialog := func() {
 			a.app.SessionList.Groups.Dialog = nil
-			a.app.Signals.Notify(kit.DomainOverlays)
+			a.app.SidebarSignals().BumpGroups()
 		}
 
-		kit.ModalDialog(kit.ModalDialogSpec{
+		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: "group-dialog-backdrop",
 			DialogKey:   "group-dialog",
 			Label:       titleFn,
@@ -118,10 +115,10 @@ func (a *view) buildGroupDialog() {
 			OnClose:     closeDialog,
 			Body: func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(20, 20, 0, 20), s.Gap(6)).Children(func() {
-					ui.Text(titleFn).Style(s.FontSize(14), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+					ui.Text(titleFn).Style(s.FontSize(14), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 					if attachTitle != "" {
 						ui.Text(func() string { return locales.In(c.Locale()).GroupCreateAttachDesc(attachTitle) }).
-							Style(s.FontSize(12.5), s.LineHeight(1.5), s.TextColor(inkMuted))
+							Style(s.FontSize(12.5), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
 					}
 				})
 				ui.Column().Style(s.Width(s.Fill), s.Padding(16, 20, 0, 20)).Children(func() {
@@ -160,7 +157,7 @@ func (a *view) buildGroupDialog() {
 								ti.SetTextSelection(0, utf8.RuneCountInString(st.Draft))
 							}
 							ti.Key("group-name-input").Label(locales.GroupNameFieldLabel).
-								Style(s.PlaceholderColor(inkFaint), s.FontSize(theme.FontTitle), s.TextColor(ink), s.Grow(1), s.MinWidth(0)).
+								Style(s.PlaceholderColor(inkFaint), s.FontSize(theme.FontTitle), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0)).
 								ContextMenu(theme.EditContextMenu).
 								Ref(&st.Input).AutoFocus()
 						})
@@ -194,7 +191,7 @@ func (a *view) buildGroupDialog() {
 // buildGroupDeleteDialog 渲染安全删除逻辑分组的二次确认弹窗。
 func (a *view) buildGroupDeleteDialog() {
 	ui.DynamicOn(func() *state.SessionGroupDeleteState {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchGroups()
 		return a.app.SessionList.Groups.DeleteConfirm
 	}, func(st *state.SessionGroupDeleteState) {
 		if st == nil {
@@ -207,7 +204,7 @@ func (a *view) buildGroupDeleteDialog() {
 		}
 		closeDialog := func() {
 			a.app.SessionList.Groups.DeleteConfirm = nil
-			a.app.Signals.Notify(kit.DomainOverlays)
+			a.app.SidebarSignals().BumpGroups()
 		}
 		kit.ConfirmDialog(kit.ConfirmDialogSpec{
 			BackdropKey:  "gdelete-backdrop",
@@ -220,7 +217,7 @@ func (a *view) buildGroupDeleteDialog() {
 			CancelKey:    "gdelete-cancel",
 			ConfirmKey:   "gdelete-confirm",
 			ConfirmLabel: locales.GroupMenuDelete,
-			ConfirmTone:  kit.DialogToneDanger,
+			ConfirmTone:  overlay.DialogToneDanger,
 			OnCancel:     closeDialog,
 			OnConfirm: func() {
 				closeDialog()

@@ -59,6 +59,7 @@ func (a *view) openFilesPanelFor(cwd string, extra []string) {
 	a.rebindFilesPanel(st, cwd, extra, created)
 	a.notifyPersist(ref.ID)
 	a.notifyPanel()
+	a.notifyTabMetaAndFrame()
 }
 
 func (a *view) rebindFilesPanel(st *TabState, cwd string, extra []string, force bool) {
@@ -80,31 +81,37 @@ func (a *view) rebindFilesPanel(st *TabState, cwd string, extra []string, force 
 		return
 	}
 
-	// 保留已展开目录的展开态，避免刷新或新增文件后树全部折回。
-	openPaths := map[string]bool{}
-	var collectOpen func(nodes []*FileTreeNode)
-	collectOpen = func(nodes []*FileTreeNode) {
-		for _, n := range nodes {
-			if n.IsDir && n.Open {
-				openPaths[n.Path] = true
-			}
-			if len(n.Children) > 0 {
-				collectOpen(n.Children)
-			}
-		}
+	// 同工作区刷新保留已展开目录的展开态；切换工作区时仅保留新根节点展开并清理旧选择。
+	var openPaths map[string]bool
+	if same {
+		openPaths = st.expandedPathMap()
+	} else {
+		openPaths = map[string]bool{}
+		st.SetSelectedPath("")
 	}
-	collectOpen(st.Roots)
 
 	st.TreeGen++
 	st.RootPath = cleanCWD
 	st.ExtraRoots = cleanExtra
 	st.Roots = nil
-	for _, r := range st.AllRoots() {
+	allRoots := st.AllRoots()
+	if !same {
+		rootKeys := make([]string, 0, len(allRoots))
+		for _, r := range allRoots {
+			rootKeys = append(rootKeys, treeNodeKey(r))
+			openPaths[r] = true
+		}
+		st.expandedSet().Replace(rootKeys...)
+	}
+	for _, r := range allRoots {
+		if same {
+			st.setDirExpanded(r, true)
+			openPaths[r] = true
+		}
 		node := &FileTreeNode{
 			Name:  filepath.Base(r),
 			Path:  r,
 			IsDir: true,
-			Open:  true,
 		}
 		st.Roots = append(st.Roots, node)
 		a.loadFileTreeDir(st, node, openPaths)
@@ -119,6 +126,9 @@ func (a *view) rebindFilesPanel(st *TabState, cwd string, extra []string, force 
 	}
 	if strings.TrimSpace(st.Query) != "" {
 		a.runFilesSearch(st)
+	}
+	if !same && a.app != nil {
+		a.app.PanelSignals().BumpTabMeta()
 	}
 	a.notifyPanel()
 }
@@ -218,20 +228,10 @@ func (a *view) refreshFilesPanel(st *TabState) {
 		return
 	}
 	st.TreeGen++
-	openPaths := map[string]bool{}
-	var collect func(nodes []*FileTreeNode)
-	collect = func(nodes []*FileTreeNode) {
-		for _, n := range nodes {
-			if n.IsDir && n.Open {
-				openPaths[n.Path] = true
-			}
-			if len(n.Children) > 0 {
-				collect(n.Children)
-			}
-		}
-	}
-	collect(st.Roots)
+	openPaths := st.expandedPathMap()
 	for _, root := range st.Roots {
+		// 因为递增 TreeGen 会淘汰所有旧代次在途目录加载回调，所以先清除整棵树上的旧代次滞留 Loading。
+		clearStaleLoading(root, st.TreeGen)
 		a.loadFileTreeDir(st, root, openPaths)
 	}
 	if strings.TrimSpace(st.Query) != "" {
@@ -240,16 +240,49 @@ func (a *view) refreshFilesPanel(st *TabState) {
 	a.notifyPanel()
 }
 
-func (a *view) loadFileTreeDir(st *TabState, node *FileTreeNode, openPaths map[string]bool) {
-	if st == nil || node == nil || !node.IsDir || a.app.RT == nil {
+func (a *view) setFileTreeDirOpen(st *TabState, node *FileTreeNode, open bool) {
+	if st == nil || node == nil || !node.IsDir {
 		return
+	}
+	st.setDirExpanded(node.Path, open)
+	if open && !node.Loaded && !node.Loading {
+		if a.loadFileTreeDir(st, node, nil) {
+			a.notifyForState(st)
+		}
+	}
+}
+
+// clearStaleLoading 递归清理归属非当前有效代次的滞留 Loading 标记，避免旧任务早退后复用节点永久卡死。
+func clearStaleLoading(node *FileTreeNode, activeGen int) {
+	if node == nil {
+		return
+	}
+	if node.Loading && node.loadingGen != activeGen {
+		node.Loading = false
+		node.loadingGen = 0
+	}
+	for _, child := range node.Children {
+		clearStaleLoading(child, activeGen)
+	}
+}
+
+func (a *view) loadFileTreeDir(st *TabState, node *FileTreeNode, openPaths map[string]bool) bool {
+	if st == nil || node == nil || !node.IsDir || a.app.RT == nil {
+		return false
 	}
 	update := a.app.RT.DispatchFn()
 	if update == nil {
-		return
+		return false
 	}
 	gen := st.TreeGen
+	// 同一 TreeGen 内节点已有在途加载时直接拒收重复请求，避免并发重拉同一目录并交叉覆盖状态。
+	if node.Loading && node.loadingGen == gen {
+		return false
+	}
 	node.Loading = true
+	node.loadingGen = gen
+	node.loadSeq++
+	loadSeq := node.loadSeq
 	node.LoadErr = ""
 	dirPath := node.Path
 	go func() {
@@ -272,7 +305,6 @@ func (a *view) loadFileTreeDir(st *TabState, node *FileTreeNode, openPaths map[s
 					Name:  name,
 					Path:  full,
 					IsDir: isDir,
-					Open:  openPaths != nil && openPaths[full],
 				})
 			}
 			sort.Slice(kids, func(i, j int) bool {
@@ -283,14 +315,25 @@ func (a *view) loadFileTreeDir(st *TabState, node *FileTreeNode, openPaths map[s
 			})
 		}
 		update(func() {
+			if node.loadSeq != loadSeq {
+				// 已被同节点更新一次加载接管时直接丢弃过期响应，绝不误清 Loading 或覆盖较新的 Children。
+				return
+			}
 			if st.TreeGen != gen {
+				// 因为旧代次早退不会再写回目录内容，所以仅当节点当前 Loading 仍归属本次加载时清除，
+				// 既防止折叠节点永久卡死，也不误清已接管的新代次在途加载。
+				if node.Loading && node.loadingGen == gen {
+					node.Loading = false
+					node.loadingGen = 0
+				}
 				return
 			}
 			node.Loading = false
+			node.loadingGen = 0
 			node.Loaded = true
 			if err != nil {
 				node.LoadErr = err.Error()
-				a.notifyPanel()
+				a.notifyForState(st)
 				return
 			}
 			// 按路径复用已有节点指针并保留目录折叠/已加载态，防止后台刷新重建正在重命名或拖拽的列表行。
@@ -304,6 +347,8 @@ func (a *view) loadFileTreeDir(st *TabState, node *FileTreeNode, openPaths map[s
 				for i, child := range kids {
 					if old, ok := prevByPath[child.Path]; ok && old.IsDir == child.IsDir {
 						old.Name = child.Name
+						// 外部递增 TreeGen 后复用折叠节点或子树时，递归清除归属旧代次的滞留 Loading。
+						clearStaleLoading(old, gen)
 						kids[i] = old
 					}
 				}
@@ -311,15 +356,16 @@ func (a *view) loadFileTreeDir(st *TabState, node *FileTreeNode, openPaths map[s
 			node.Children = kids
 			if openPaths != nil {
 				for _, child := range kids {
-					if child.IsDir && child.Open {
+					if child.IsDir && openPaths[child.Path] {
 						a.loadFileTreeDir(st, child, openPaths)
 					}
 				}
 			}
-			a.notifyPanel()
+			a.notifyForState(st)
 			a.notifyPopoutWindows()
 		})
 	}()
+	return true
 }
 
 // allowedFilesRoots 返回文件树可操作白名单根目录：项目根、额外源目录与归属会话同脉 scratch 目录。

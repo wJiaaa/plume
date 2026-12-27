@@ -306,6 +306,8 @@ func (d Document) Validate() error {
 		if err := d.SessionMark.Validate(); err != nil {
 			return err
 		}
+	} else if d.Slot == SlotSessionMark {
+		return fmt.Errorf("session_mark document requires sessionMark")
 	}
 	if d.StartPaneItem != nil {
 		if d.Slot != SlotStartPaneItem {

@@ -397,11 +397,10 @@ func BuildTintMark(name string, size, radius float32, dimmed bool) {
 // BuildShelfHeader 绘制 Electron 风格无外框分组头（语义标题 + 淡色数字 + 可选截断路径/说明 + 右侧轻动作）。
 func BuildShelfHeader[T ui.StringValue](key string, title T, count int, meta string, monoMeta bool, actions func()) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Row().Key(key).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12), s.Padding(0, 0, theme.Space12, 0)).Children(func() {
 		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-			ui.Text(title).Style(s.FontSize(marketFontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.NoShrink(true))
+			ui.Text(title).Style(s.FontSize(marketFontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.SingleLine(true), s.NoShrink(true))
 			ui.Textf("%d", count).Style(s.FontSize(marketFontDetail), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))
 			if m := strings.TrimSpace(meta); m != "" {
 				metaAttrs := []s.Attr{s.FontSize(marketFontDetail), s.TextColor(inkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0)}

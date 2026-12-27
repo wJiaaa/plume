@@ -64,7 +64,6 @@ func (st *State) BuildEnvSectionBody(surf Surface) {
 }
 
 func (st *State) buildEnvSectionBodyReactive(ms *mountedSurface) {
-	r := theme.Reader()
 	initSurf := ms.surfPeek()
 	kp := surfaceKeyPrefix(initSurf)
 
@@ -121,7 +120,7 @@ func (st *State) buildEnvSectionBodyReactive(ms *mountedSurface) {
 			).Children(func() {
 				ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Subtitle) != "" }, func() {
 					ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Subtitle) }).Style(
-						s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, colorInkMuted)),
+						s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted),
 					)
 				})
 				st.buildNodesReactive(kp, ms, func() []uischema.Node { return ms.surf().Document.Nodes }, nodeRenderMode{compact: true})
@@ -176,15 +175,13 @@ func (st *State) renderCompactEnvRow(key string, ms *mountedSurface, actionID st
 		Children: func(_ primitive.InteractiveState) {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10), s.MinWidth(0)).Children(func() {
 				ui.Box().Style(s.Width(16), s.Height(16), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.DynamicOn(iconNameMemo.Get, func(iconName string) {
-						ui.Icon(icons.ByName(iconName)).Style(
-							s.Width(envCompactRowIcon), s.Height(envCompactRowIcon),
-							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-								base := envRowIconColor(cur, rowFn().tone)
-								return s.Of(s.TextColor(base), s.GroupHover(s.TextColor(cur.InkMuted)), theme.HoverAttr(cur.Animating))
-							}),
-						)
-					})
+					ui.Icon(func() *ui.SVG { return icons.ByName(iconNameMemo.Get()) }).Style(
+						s.Width(envCompactRowIcon), s.Height(envCompactRowIcon),
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							base := envRowIconColor(cur, rowFn().tone)
+							return s.Of(s.TextColor(base), s.GroupHover(s.TextColor(cur.InkMuted)), theme.HoverAttr(cur.Animating))
+						}),
+					)
 				})
 				ui.Text(titleFn).Style(
 					s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
@@ -201,7 +198,7 @@ func (st *State) renderCompactEnvRow(key string, ms *mountedSurface, actionID st
 					ui.Box().Style(
 						s.Width(envCompactRunningDot), s.Height(envCompactRunningDot),
 						s.Radius(envCompactRunningDot/2), s.NoShrink(true),
-						s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })),
+						s.Background(s.Palette.Success),
 					).IgnoreInput(true)
 				})
 				ui.Show(func() bool { return rowFn().fact != "" }, func() {

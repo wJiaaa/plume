@@ -26,8 +26,8 @@ func TestShellFoxIntroSyncCompletionAndZeroCacheWhenSkipped(t *testing.T) {
 	}
 
 	// 1.1 / 1.3 开播前同步落盘：立即重读磁盘即可看到两个完成标记，容忍 SIGKILL。
-	if h.app.Prefs.FoxIntroCompleted || h.app.Prefs.OnboardingCompleted {
-		t.Fatalf("初始新目录不应已标记完成: fox=%v old=%v", h.app.Prefs.FoxIntroCompleted, h.app.Prefs.OnboardingCompleted)
+	if h.app.Prefs.FoxIntroCompleted() || h.app.Prefs.OnboardingCompleted() {
+		t.Fatalf("初始新目录不应已标记完成: fox=%v old=%v", h.app.Prefs.FoxIntroCompleted(), h.app.Prefs.OnboardingCompleted())
 	}
 	h.app.markFoxIntroCompletedSync()
 	reloaded, err := state.LoadPreferences(h.app.DataDir)
@@ -54,7 +54,7 @@ func TestShellFoxIntroHandoffSeatAlignmentAndComposerFocus(t *testing.T) {
 	h.tester.Frame()
 
 	// 隐藏主窗口阶段先抑制首页像素狐狸（避免拍进 uUI 重影），同时应已计算出精确座位坐标。
-	h.app.MainWindow().IntroSuppressWelcomeFox = true
+	h.app.MainWindow().Intro.SetFoxSuppressed(true)
 	h.tester.Frame()
 
 	ps := h.app.PaneScopeFor(h.app.ActivePane())
@@ -88,10 +88,10 @@ func TestShellFoxIntroHandoffSeatAlignmentAndComposerFocus(t *testing.T) {
 			gotSeatWinX, gotSeatWinY, ps.WelcomeFoxSeatX, ps.WelcomeFoxSeatY)
 	}
 
-	// 模拟落地交接回调：解除抑制、递增 IntroLandingGen 并聚焦输入框。
+	// 模拟落地交接回调：解除抑制、通知落地并聚焦输入框。
 	mw := h.app.MainWindow()
-	mw.IntroSuppressWelcomeFox = false
-	mw.IntroLandingGen++
+	mw.Intro.SetFoxSuppressed(false)
+	mw.Intro.BumpLanding()
 	cp := h.app.ActivePane()
 	cp.EnsureComposer().PendingFocus = true
 	if cp.Composer.InputHandle.Valid() {
@@ -99,7 +99,7 @@ func TestShellFoxIntroHandoffSeatAlignmentAndComposerFocus(t *testing.T) {
 	}
 	h.tester.Frame()
 
-	if mw.IntroSuppressWelcomeFox {
+	if mw.Intro.FoxSuppressed() {
 		t.Fatal("交接后首页狐狸抑制标志必须解除")
 	}
 	if !cp.Composer.PendingFocus && !(cp.Composer.InputHandle.Valid() && cp.Composer.InputHandle.Focused()) {
@@ -143,8 +143,8 @@ func TestShellFoxIntroReduceMotionBlocksReplayAndStartup(t *testing.T) {
 	t.Run("pref_on_blocks_replay_without_overlay", func(t *testing.T) {
 		readSystemReduceMotion = func() bool { return false }
 		h := newHarness(t)
-		h.app.Prefs.ReduceMotion = "on"
-		h.app.Settings.SettingsOpen = true
+		h.app.Prefs.SetReduceMotion("on")
+		h.app.OpenSettings("")
 		h.tester.Frame()
 
 		// 传入非 nil 哨兵窗口：若未在入口拦截，startFoxIntro 会尝试读取窗口属性或启动控制器。
@@ -166,8 +166,8 @@ func TestShellFoxIntroReduceMotionBlocksReplayAndStartup(t *testing.T) {
 	t.Run("system_reduce_motion_blocks_replay_and_startup", func(t *testing.T) {
 		readSystemReduceMotion = func() bool { return true }
 		h := newHarness(t)
-		h.app.Prefs.ReduceMotion = "system"
-		h.app.Settings.SettingsOpen = true
+		h.app.Prefs.SetReduceMotion("system")
+		h.app.OpenSettings("")
 		h.tester.Frame()
 
 		if !h.app.isReduceMotionActive() {
@@ -196,7 +196,7 @@ func TestShellFoxIntroReduceMotionBlocksReplayAndStartup(t *testing.T) {
 	t.Run("pref_off_overrides_system_reduce_motion", func(t *testing.T) {
 		readSystemReduceMotion = func() bool { return true }
 		h := newHarness(t)
-		h.app.Prefs.ReduceMotion = "off"
+		h.app.Prefs.SetReduceMotion("off")
 		if h.app.isReduceMotionActive() {
 			t.Fatal("应用内明确设为关时不应受系统减弱动效阻断")
 		}

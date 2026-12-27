@@ -9,7 +9,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
-	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/codetheme"
 	"plume/internal/ui/tokens/markdownstyle"
 	"plume/internal/ui/tokens/theme"
@@ -46,7 +45,7 @@ func TestReadableInkWCAGAndInlineCodeModes(t *testing.T) {
 	samples := []string{"#FFFFFF", "#000000", "#F4F4F5", "#242424", "#339CFF", "#E6B800", "#6B21A8", "#10B981"}
 	for _, bgHex := range samples {
 		fgHex := codetheme.ReadableInk(bgHex)
-		if _, ok := form.CanonicalHex(fgHex); !ok {
+		if _, ok := theme.CanonicalHex(fgHex); !ok {
 			t.Fatalf("ReadableInk(%s) 返回非法色值 %q", bgHex, fgHex)
 		}
 		ratio, ok := codetheme.ContrastRatioHex(bgHex, fgHex)
@@ -96,8 +95,8 @@ func TestPreferencesBatch1BoundsAndDiffIndicators(t *testing.T) {
 
 func TestSettingsBatch1HeadlessRenderAndPreferredEditorReveal(t *testing.T) {
 	h := newSettingsHarness(t)
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecAppearance
+	h.app.Settings.SetOpen(true)
+	h.app.Settings.SetSection(state.SecAppearance)
 	customParams := markdownstyle.Preset(markdownstyle.PresetAiry)
 	customParams.InlineColorMode = markdownstyle.ColorCustom
 	h.app.Prefs.SetMarkdownStyle(stateprefs.MarkdownStylePref{
@@ -106,9 +105,9 @@ func TestSettingsBatch1HeadlessRenderAndPreferredEditorReveal(t *testing.T) {
 		Custom:      &customParams,
 		LocalSource: stateprefs.MarkdownCustom,
 	})
-	h.app.Prefs.DiffMarkers = "symbols"
-	h.app.Prefs.CodeLightTheme = "solarized-light"
-	h.app.Prefs.CodeDarkTheme = "dracula"
+	h.app.Prefs.SetDiffMarkers("symbols")
+	h.app.Prefs.SetCodeLightTheme("solarized-light")
+	h.app.Prefs.SetCodeDarkTheme("dracula")
 	h.settle()
 
 	for _, want := range []string{"代码外观", "Solarized Light", "Dracula", "差异标记", "代码行高", "浅色预览", "深色预览"} {
@@ -119,9 +118,9 @@ func TestSettingsBatch1HeadlessRenderAndPreferredEditorReveal(t *testing.T) {
 
 	// 切换到常规页验证默认权限模式、平台展示，且不可配置的“默认权限 / 始终开启”行已移除，同时未安装外部编辑器/reveal 目标保留。
 	t.Cleanup(kit.SetEditorsCacheForTest([]kit.DetectedEditor{{ID: "zed", Name: "Zed"}}))
-	h.app.Settings.SettingsSection = state.SecGeneral
-	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
-	if _, ok := kit.PreferredEditorFor(h.app.Prefs.PreferredEditor); ok {
+	h.app.Settings.SetSection(state.SecGeneral)
+	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
+	if _, ok := kit.PreferredEditorFor(h.app.Prefs.PreferredEditor()); ok {
 		t.Fatal("PreferredEditor=reveal 时 preferredEditor 不应回退到已安装编辑器")
 	}
 	h.settle()
@@ -134,7 +133,7 @@ func TestSettingsBatch1HeadlessRenderAndPreferredEditorReveal(t *testing.T) {
 		t.Fatalf("常规页不应再展示不可配置的“默认权限 / 始终开启”只读项")
 	}
 
-	h.app.Prefs.PreferredEditor = "cursor-missing-custom"
+	h.app.Prefs.SetPreferredEditor("cursor-missing-custom")
 	h.settle()
 	if !h.tester.HasText("cursor-missing-custom（未安装）") {
 		t.Fatalf("未安装的外部编辑器应保留展示，实际未找到预期文案")

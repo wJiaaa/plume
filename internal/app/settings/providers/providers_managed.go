@@ -12,6 +12,7 @@ import (
 	"plume/internal/core/providers"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -81,7 +82,7 @@ func (a *view) updateManagedProvider(id string, mutate func(*llm.ProviderConfig)
 	clean, err := llm.ValidateProvider(cand)
 	if err != nil {
 		a.app.Settings.SettingsModels.SaveError = err.Error()
-		a.app.Signals.Notify(kit.DomainSettings)
+		a.app.Settings.SettingsModels.BumpPageRev()
 		return
 	}
 	a.persistManagedProvider(clean, nil)
@@ -123,19 +124,19 @@ func (a *view) saveManagedProviderModel(providerID string, next llm.ProviderMode
 			oldFull := providerID + "/" + origModelID
 			newFull := providerID + "/" + next.ModelID
 			changedPref := false
-			if a.app.Prefs.Model == oldFull {
-				a.app.Prefs.Model = newFull
+			if a.app.Prefs.Model() == oldFull {
+				a.app.Prefs.SetModel(newFull)
 				changedPref = true
 			}
-			if a.app.Prefs.ImageModel == oldFull {
-				a.app.Prefs.ImageModel = newFull
+			if a.app.Prefs.ImageModel() == oldFull {
+				a.app.Prefs.SetImageModel(newFull)
 				changedPref = true
 			}
 			if changedPref {
 				a.app.SavePreferences()
 			}
 		}
-		if a.app.Prefs.Model == "" && len(a.app.Models) > 0 {
+		if a.app.Prefs.Model() == "" && len(a.app.Models) > 0 {
 			a.setDefaultModelID(providerID + "/" + next.ModelID)
 		}
 	}
@@ -168,7 +169,7 @@ func (a *view) deleteManagedProviderModels(providerID string, modelIDs []string)
 	clean, err := llm.ValidateProvider(cand)
 	if err != nil {
 		a.app.Settings.SettingsModels.SaveError = err.Error()
-		a.app.Signals.Notify(kit.DomainSettings)
+		a.app.Settings.SettingsModels.BumpPageRev()
 		return
 	}
 	_ = a.persistManagedProvider(clean, nil)
@@ -182,13 +183,13 @@ func (a *view) persistManagedProvider(clean llm.ProviderConfig, onSuccess func()
 	id := clean.ID
 	a.setManagedProviderBusy(id, true)
 	a.app.Settings.SettingsModels.SaveError = ""
-	a.app.Signals.Notify(kit.DomainSettings)
+	a.app.Settings.SettingsModels.BumpPageRev()
 
 	applyResult := func(err error) {
 		a.setManagedProviderBusy(id, false)
 		if err != nil {
 			a.app.Settings.SettingsModels.SaveError = err.Error()
-			a.app.Signals.Notify(kit.DomainSettings)
+			a.app.Settings.SettingsModels.BumpPageRev()
 			return
 		}
 		a.app.Settings.SettingsModels.SaveError = ""
@@ -197,7 +198,7 @@ func (a *view) persistManagedProvider(clean llm.ProviderConfig, onSuccess func()
 			onSuccess()
 		}
 		a.notifyPopoutWindows()
-		a.app.Signals.Notify(kit.DomainSettings)
+		a.app.Settings.SettingsModels.BumpPageRev()
 	}
 
 	var update func(func())
@@ -227,13 +228,13 @@ func (a *view) deleteManagedProvider(id string) {
 	}
 	a.setManagedProviderBusy(id, true)
 	a.app.Settings.SettingsModels.SaveError = ""
-	a.app.Signals.Notify(kit.DomainSettings)
+	a.app.Settings.SettingsModels.BumpPageRev()
 
 	applyResult := func(err error) {
 		a.setManagedProviderBusy(id, false)
 		if err != nil {
 			a.app.Settings.SettingsModels.SaveError = err.Error()
-			a.app.Signals.Notify(kit.DomainSettings)
+			a.app.Settings.SettingsModels.BumpPageRev()
 			return
 		}
 		a.clearProviderTestResult(id)
@@ -246,7 +247,7 @@ func (a *view) deleteManagedProvider(id string) {
 			a.selectSettingsProvider(next)
 		}
 		a.notifyPopoutWindows()
-		a.app.Signals.Notify(kit.DomainSettings)
+		a.app.Settings.SettingsModels.BumpPageRev()
 	}
 
 	var update func(func())
@@ -297,17 +298,15 @@ func (a *view) buildReadOnlyProviderConnectionCard(
 	prov llm.ProviderConfig,
 	testing, hasTestRes bool,
 	testRes llm.ProviderTestResult,
-	m locales.Messages,
 ) {
 	r := theme.Reader()
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
-	kit.SettingsSectionBlock(m.ProviderConnectionSection(), func() {
+	table.SectionBlock(locales.ProviderConnectionSection, nil, func() {
 		kit.BuildProviderFieldRow("Base URL", "", func() {
 			buildLockedFieldBox("readonly-url-box-"+prov.ID, r, func() {
 				ui.Text(prov.BaseURL).Style(
-					s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(inkMuted),
+					s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(s.Palette.TextMuted),
 					s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 				).Selectable()
 				ui.Icon(icons.Lock).Style(s.Width(13), s.Height(13), s.TextColor(inkFaint), s.NoShrink(true))
@@ -315,7 +314,7 @@ func (a *view) buildReadOnlyProviderConnectionCard(
 		})
 
 		winSize := ui.Current().Size()
-		kit.BuildProviderFieldRow(m.ProviderApiFormat(), "", func() {
+		buildReadOnlyFieldRow(locales.ProviderApiFormat, func() {
 			ui.DynamicOn(func() bool {
 				_, detailW, _ := kit.SettingsModelsLayoutWidths(winSize.Get().Width)
 				return detailW < 440
@@ -331,7 +330,7 @@ func (a *view) buildReadOnlyProviderConnectionCard(
 				).Children(func() {
 					buildLockedFieldBox("readonly-key-box-"+prov.ID, r, func() {
 						ui.Text("••••••••••••").Style(
-							s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(inkMuted),
+							s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(s.Palette.TextMuted),
 							s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 						)
 						ui.Icon(icons.Lock).Style(s.Width(13), s.Height(13), s.TextColor(inkFaint), s.NoShrink(true))
@@ -340,12 +339,26 @@ func (a *view) buildReadOnlyProviderConnectionCard(
 				ui.Row().Key("readonly-key-actions-"+prov.ID).Style(
 					s.Wrap(true), s.Gap(theme.Space8), s.Align(s.Center), s.NoShrink(true), s.MaxWidth(s.Percent(100)),
 				).Children(func() {
-					a.buildProviderTestButton(prov.ID, testing, hasTestRes, testRes, m, nil)
+					a.buildProviderTestButton(prov.ID, testing, hasTestRes, testRes, nil)
 				})
 			})
 		})
 
-		a.buildProviderTestFeedback(prov.ID, testing, hasTestRes, testRes, m)
+		a.buildProviderTestFeedback(prov.ID, testing, hasTestRes, testRes)
+	})
+}
+
+func buildReadOnlyFieldRow(labelFn func() string, control func()) {
+	ui.Row().Style(
+		s.Width(s.Fill), s.Wrap(true), s.Padding(theme.Space12, theme.Space16),
+		s.GapX(theme.Space12), s.GapY(theme.Space6), s.Align(s.Start),
+	).Children(func() {
+		ui.Row().Style(s.Width(84), s.MinHeight(theme.HeightForm), s.NoShrink(true), s.Align(s.Center)).Children(func() {
+			ui.Text(labelFn).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
+		})
+		ui.Column().Style(s.Grow(1), s.Basis(320), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Gap(theme.Space6)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.MinHeight(theme.HeightForm), s.MinWidth(0), s.Align(s.Center)).Children(control)
+		})
 	})
 }
 

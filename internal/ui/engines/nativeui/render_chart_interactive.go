@@ -467,8 +467,6 @@ func renderPieChartNative(
 	safeVals, total, displayTotal := pieTotals(initModel.data.seriesVals[0])
 	slices := chart.Pie(safeVals, 0.022)
 	ringDim := min(height, 184)
-	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
-	mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	activeIdx := ui.Untrack(selDisplayIdx)
 	toggleCommit := func(idx int) {
 		hoverSelIdx.Set(-1)
@@ -638,9 +636,9 @@ func renderPieChartNative(
 				}).OnClick(func() { toggleCommit(idx) })
 				row.Children(func() {
 					ui.Box().Style(s.Width(9), s.Height(9), s.Radius(4.5), s.Background(chartSeriesColorOf(pal, idx)), s.NoShrink(true))
-					ui.Text(lbl).Style(s.FontSize(theme.FontSmall), s.TextColor(inkCol), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
+					ui.Text(lbl).Style(s.FontSize(theme.FontSmall), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
 					ui.Text(fmt.Sprintf("%s (%d%%)", formatUnitValue(formatGroupedNumber(safeVals[idx], 0, false), unit), pct)).Style(
-						s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(mutedCol), s.SingleLine(true),
+						s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 					)
 				})
 			}

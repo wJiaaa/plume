@@ -8,11 +8,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/workspace/approval"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -64,13 +64,13 @@ func (a *view) buildPermissionTriggerFor(iconOnly bool, cp *state.ChatPane) {
 	}
 	win := a.app.WindowForPane(cp)
 	ps := win.EnsurePane(cp)
-	paneSig := ps.PaneSignals()
 	snapMemo := ui.NewMemo(func() permSnap {
-		_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainSettings)
-		_, _ = a.app.Signals.Watch(kit.DomainChat), a.app.Signals.Watch(kit.DomainComposer)
+		_ = a.app.AgentRuntime.Workflow.WatchPermRev()
+		_ = a.app.Workspace.WatchWorkspaceRev()
+		_ = a.app.WatchStageNav()
 		sid := a.paneSessionID(cp)
 		eff, tightened, _ := a.effectivePermissionForSession(sid)
-		menuOpen := paneSig != nil && paneSig.PermOpen.Get()
+		menuOpen := ps != nil && ps.WatchPermOpen()
 		return permSnap{eff: eff, tightened: tightened, menuOpen: menuOpen, saving: a.sessionPermEntry(sid).Saving}
 	})
 	activeHover := ui.NewMemo(func() bool { return snapMemo.Get().menuOpen || hoveredSig.Get() })
@@ -130,18 +130,17 @@ func (a *view) buildPermissionTriggerFor(iconOnly bool, cp *state.ChatPane) {
 			open := !snapMemo.Peek().menuOpen
 			// 因为左右分屏与独立副窗权限菜单按窗格隔离，所以仅关闭本窗格旧弹层，绝不误关兄弟窗格或他窗。
 			ps.CloseTransientPopovers()
-			ps.PermOpen = open
 			if open {
 				win.SetAnchorPane(cp)
 			} else if win != nil && win.AnchorPaneID == ps.PaneID {
 				win.ClearAnchorPane()
 			}
-			ps.SyncPermSignals()
+			ps.SetPermOpen(open)
 		},
 		Children: func(_ primitive.InteractiveState) {
 			ui.Box().Style(s.TextColor(permFg(true, func(cur theme.Palette) s.Color { return cur.Icon })), s.NoShrink(true)).Children(func() {
 				ui.DynamicOn(iconKindMemo.Get, func(icon *ui.SVG) {
-					kit.AnimatedIcon(paneScopedKey(cp, "composer-perm-ico"), icon, 14, s.Color{}, activeHover)
+					action.AnimatedIcon(paneScopedKey(cp, "composer-perm-ico"), icon, 14, s.Color{}, activeHover)
 				})
 			})
 			if !iconOnly {
@@ -156,7 +155,7 @@ func (a *view) buildPermissionTriggerFor(iconOnly bool, cp *state.ChatPane) {
 					s.TextColor(permFg(true, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 					s.SingleLine(true),
 				)
-				kit.DropdownChevron(
+				action.DropdownChevron(
 					paneScopedKey(cp, "composer-perm-chev"),
 					func() bool { return snapMemo.Get().menuOpen },
 					12,
@@ -188,9 +187,8 @@ func (a *view) buildPermissionMenuFor(win *state.WindowScope, ps *state.PaneScop
 	if win == nil || ps == nil {
 		return
 	}
-	pal, paneSig := theme.Reader(), ps.PaneSignals()
-	win.WatchOverlaysDomainBridge()
-	overlay.PopoverHost(paneSig.PermOpen.Get, overlay.PopoverHostOptions{}, func() {
+	pal := theme.Reader()
+	overlay.PopoverHost(ps.WatchPermOpen, func() {
 		c := ui.Current()
 		targetPane := ps.Pane
 		if targetPane == nil {
@@ -198,17 +196,29 @@ func (a *view) buildPermissionMenuFor(win *state.WindowScope, ps *state.PaneScop
 		}
 		sid := a.paneSessionID(targetPane)
 		closeMenu := func() {
-			ps.PermOpen = false
 			if win.AnchorPaneID == ps.PaneID {
 				win.ClearAnchorPane()
 			}
-			ps.SyncPermSignals()
+			ps.SetPermOpen(false)
 		}
-		eff, tightened, warnings := a.effectivePermissionForSession(sid)
-		selectedSessionMode := a.sessionPermEntry(sid).Choice
-		if selectedSessionMode == "" {
-			selectedSessionMode = eff
+		readPerm := func() (eff, selected agent.PermissionMode, tightened bool, warnings []string) {
+			_ = a.app.AgentRuntime.Workflow.WatchPermRev()
+			_ = a.app.Workspace.WatchWorkspaceRev()
+			eff, tightened, warnings = a.effectivePermissionForSession(sid)
+			selected = a.sessionPermEntry(sid).Choice
+			if selected == "" {
+				selected = eff
+			}
+			return eff, selected, tightened, warnings
 		}
+		type permInitSnap struct {
+			tightened bool
+			warnings  []string
+		}
+		initPerm := ui.Untrack(func() permInitSnap {
+			_, _, t, w := readPerm()
+			return permInitSnap{tightened: t, warnings: w}
+		})
 		opts := []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionBypass}
 		anchorBtn := ps.AnchorButtonHandle(func(cp *state.ChatPane) ui.Element { return cp.PermBtnHandle })
 		overlay.Popover(overlay.PopoverSpec{
@@ -218,18 +228,18 @@ func (a *view) buildPermissionMenuFor(win *state.WindowScope, ps *state.PaneScop
 			Body: func(_ ui.Element) {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 					overlay.MenuSection("", locales.PermSectionTitle, 4)
-					if tightened {
+					if initPerm.tightened {
 						ui.Row().Style(
 							s.Width(s.Fill), s.Padding(6, 10), s.Gap(6), s.Align(s.Start),
 							s.Radius(overlay.PopoverRowRadius()),
-							s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Card })),
+							s.Background(s.Palette.Surface),
 						).Children(func() {
-							muted := palMuted(pal)
-							ui.Icon(icons.FolderLock).Style(s.Width(13), s.Height(13), s.TextColor(muted), s.NoShrink(true))
+							ui.Icon(icons.FolderLock).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 							ui.Text(func() string {
 								m := locales.In(c.Locale())
+								eff, _, _, _ := readPerm()
 								return m.PermProjectConstraintNote(PermissionModeLabelFor(m, eff))
-							}).Style(s.FontSize(12), s.LineHeight(1.4), s.TextColor(muted), s.Grow(1), s.MinWidth(0))
+							}).Style(s.FontSize(12), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
 						})
 					}
 					for _, opt := range opts {
@@ -239,16 +249,19 @@ func (a *view) buildPermissionMenuFor(win *state.WindowScope, ps *state.PaneScop
 							Title:             func() string { return PermissionModeLabelFor(locales.In(c.Locale()), mode) },
 							Subtitle:          func() string { return permissionModeDescFor(locales.In(c.Locale()), mode) },
 							MultilineSubtitle: true, TitleSize: 13.5, ReserveCheckSlot: true, Danger: mode == agent.PermissionBypass,
-							Selected: func() bool { return mode == selectedSessionMode },
+							Selected: func() bool {
+								_, sel, _, _ := readPerm()
+								return mode == sel
+							},
 							OnClick: func() {
 								closeMenu()
 								a.requestSessionPermissionChangeFor(win, ps.PaneID, sid, mode)
 							},
 						})
 					}
-					if len(warnings) > 0 {
+					if len(initPerm.warnings) > 0 {
 						ui.Column().Style(s.Width(s.Fill), s.Padding(6, 10, 4, 10), s.Gap(2), s.BorderWidth(1, 0, 0, 0), s.BorderColor(palLineSoft(pal))).Children(func() {
-							ui.Text(warnings[0]).Style(s.FontSize(11.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })))
+							ui.Text(initPerm.warnings[0]).Style(s.FontSize(11.5), s.TextColor(s.Palette.Warning))
 						})
 					}
 				})
@@ -280,7 +293,6 @@ func (a *view) requestSessionPermissionChangeFor(win *state.WindowScope, paneID,
 			win = a.app.MainWindow()
 		}
 		win.OpenSessionBypassConfirm(paneID, sid)
-		a.app.Signals.Notify(kit.DomainOverlays)
 		return
 	}
 	a.applySessionPermission(sid, mode)
@@ -297,7 +309,6 @@ func (a *view) confirmEnableBypassFor(win *state.WindowScope, expectedGen uint64
 	if !ok || claimed == nil {
 		return
 	}
-	a.app.Signals.Notify(kit.DomainOverlays)
 	if claimed.IsGlobal {
 		a.applyDefaultPermission(agent.PermissionBypass)
 		a.app.PushToast(ui.Toast{Title: locales.PermBypassGlobalEnabledToast()})
@@ -328,7 +339,6 @@ func (a *view) applySessionPermission(sid string, choice agent.PermissionMode) {
 	if cwd := a.app.SessionCWD(sid); cwd != "" && a.host.RefreshProjectConfigFor != nil {
 		a.host.RefreshProjectConfigFor(cwd)
 	}
-	a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays, kit.DomainComposer)
 }
 
 func (a *view) applyDefaultPermission(mode agent.PermissionMode) {
@@ -337,14 +347,14 @@ func (a *view) applyDefaultPermission(mode agent.PermissionMode) {
 		a.host.SetDefaultPermission(mode)
 		return
 	}
-	a.app.Prefs.PermissionMode = string(mode)
+	a.app.Prefs.SetPermissionMode(string(mode))
 	a.app.SavePreferences()
 	if sid := a.app.ActiveSessionID(); sid != "" {
 		if cwd := a.app.SessionCWD(sid); cwd != "" && a.host.RefreshProjectConfigFor != nil {
 			a.host.RefreshProjectConfigFor(cwd)
 		}
 	}
-	a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays, kit.DomainComposer)
+	a.app.Workspace.BumpWorkspace()
 }
 
 func (a *view) sessionPermEntry(sid string) statewf.SessionPermEntry {

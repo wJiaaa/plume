@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"plume/internal/ui/tokens/theme"
 	"slices"
 	"strings"
 	"sync"
@@ -34,6 +33,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	pluginruntime "plume/internal/plugin/runtime"
+	"plume/internal/ui/tokens/theme"
 )
 
 type m2ScopeProbeTool struct {
@@ -168,7 +168,7 @@ func TestCollabM2LineageScratchDirsTurnCauseWaitersAndStop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = []session.Summary{parent, child, spawned, unrelated}
+	h.app.ReplaceSessionList([]session.Summary{parent, child, spawned, unrelated})
 
 	probe := &m2ScopeProbeTool{}
 	var seenCause delivery.TurnCause
@@ -344,13 +344,13 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = append(h.app.Sessions, archParent, archChild)
+	h.app.ReplaceSessionList(append(h.app.Sessions, archParent, archChild))
 
 	archTurnKilled := false
-	h.app.Views[archParent.ID] = &state.SessionView{
+	attachTestSessionView(&h.app.App, archParent.ID, &state.SessionView{
 		Id:     archParent.ID,
 		Cancel: func() { archTurnKilled = true },
-	}
+	})
 	lArchP := delivery.PeerLetter{ID: "let-arch-p", FromSessionID: "peer-x", ToSessionID: archParent.ID, Text: "归档前来信 P"}
 	lArchC := delivery.PeerLetter{ID: "let-arch-c", FromSessionID: "peer-x", ToSessionID: archChild.ID, Text: "归档前来信 C"}
 	if _, err := h.app.RT.Collab.Ledger().Record(lArchP, delivery.LetterQueued, ""); err != nil {
@@ -402,13 +402,13 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 仅把 parent 与 childA 放入内存 a.Sessions，刻意让 childB 仅存在于 SQLite，验证 Store.ListWithChildren 补齐清理！
-	h.app.Sessions = append(h.app.Sessions, parent, childA)
+	h.app.ReplaceSessionList(append(h.app.Sessions, parent, childA))
 
 	childACanceled := false
-	h.app.Views[childA.ID] = &state.SessionView{
+	attachTestSessionView(&h.app.App, childA.ID, &state.SessionView{
 		Id:     childA.ID,
 		Cancel: func() { childACanceled = true },
-	}
+	})
 	if _, err := h.store.RecordSpend(ctx, session.SpendRecord{SessionID: parent.ID, Provider: "magpie", Model: "m", Input: 100, Output: 50, Cost: 0.12, Priced: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -565,33 +565,34 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 	showChildSig := ui.NewSignal(false)
 	revSig := ui.NewSignal(0)
 	var parentAreaText, childAreaText bool
-	pLight := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
-	pDark := kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5)
+	pLight := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	pDark := theme.Compute(true, state.AccentPresets[0].Color, 0.5)
 	darkSig := ui.NewSignal(false)
 
 	tester := ui.NewTester(func() {
+		palMemo := ui.NewMemo(func() theme.Palette {
+			if darkSig.Get() {
+				return pDark
+			}
+			return pLight
+		})
+		theme.Bind(palMemo)
 		ui.Dynamic(func() {
 			_ = revSig.Get()
-			pal := pLight
-			if darkSig.Get() {
-				pal = pDark
-			}
-			theme.With(pal, func() {
-				showChild := showChildSig.Get()
-				ui.Row().Key("m2-approval-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
-					ui.Column().Key("m2-parent-col").Style(s.Width(480), s.Height(s.Fill)).Children(func() {
-						chattools.BuildApprovalBannerFor(a, toolsHost, a.Composer.Panes.Primary)
-					})
-					if showChild {
-						cpChild.Build(a, chattranscript.ChildPaneOptions{
-							PaneID:         "subagents-panel",
-							SessionID:      "sess-child",
-							Width:          360,
-							Height:         600,
-							ClaimApprovals: true,
-						})
-					}
+			showChild := showChildSig.Get()
+			ui.Row().Key("m2-approval-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
+				ui.Column().Key("m2-parent-col").Style(s.Width(480), s.Height(s.Fill)).Children(func() {
+					chattools.BuildApprovalBannerFor(a, toolsHost, a.Composer.Panes.Primary)
 				})
+				if showChild {
+					cpChild.Build(a, chattranscript.ChildPaneOptions{
+						PaneID:         "subagents-panel",
+						SessionID:      "sess-child",
+						Width:          360,
+						Height:         600,
+						ClaimApprovals: true,
+					})
+				}
 			})
 		})
 	}, 900, 640)
@@ -609,7 +610,7 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 	// 2. 认领态：ChildPane 认领后审批从父会话撤离至子面板，且父会话不误报「其他会话等待批准」。
 	showChildSig.Set(true)
 	tester.Frame()
-	a.Signals.Notify(kit.DomainOverlays)
+	a.BumpApprovals()
 	tester.Frame()
 	if !a.RT.Collab.ApprovalClaims.IsClaimed("sess-child") {
 		t.Fatal("ChildPane 开启 ClaimApprovals 后必须登记 ApprovalClaims")
@@ -631,7 +632,7 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 	darkSig.Set(true)
 	cpChild.Release("subagents-panel")
 	revSig.Set(revSig.Peek() + 1)
-	a.Signals.Notify(kit.DomainOverlays)
+	a.BumpApprovals()
 	tester.SetDark(true)
 	tester.Frame()
 	if a.RT.Collab.ApprovalClaims.IsClaimed("sess-child") {
@@ -751,11 +752,12 @@ func TestCollabM2ChatCardSlotsAndCollabRowsHeadless(t *testing.T) {
 			},
 		},
 	}
-	a.Views["sess-main"] = sv
+	attachTestSessionView(a, "sess-main", sv)
 
 	tester := ui.NewTester(func() {
 		ui.Dynamic(func() {
-			a.Signals.Watch(kit.DomainChat)
+			_ = a.SessionSignal("sess-main").WatchMessages()
+			_ = a.PluginsSignals().WatchCatalog()
 			ui.Column().Key("m2-transcript-host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 				chattranscript.BuildTranscriptFor(a, trHost, sv, a.Composer.Panes.Primary)
 			})
@@ -788,7 +790,8 @@ func TestCollabM2ChatCardSlotsAndCollabRowsHeadless(t *testing.T) {
 
 	// 热停用插件后，工具卡片与投递行均优雅回落宿主默认样式，且仍保留 AnsweredBy 注脚。
 	probe.enabled = false
-	a.Signals.Notify()
+	a.PluginsSignals().BumpCatalog()
+	a.SessionSignal("sess-main").BumpMessages()
 	tester.Frame()
 	if tester.HasText("插件自绘工具卡:subagent_spawn") || tester.HasText("插件自绘投递行:子代理汇报") {
 		t.Fatalf("插件停用后应退回宿主默认卡片渲染，实际=%q", tester.Texts())
@@ -893,11 +896,11 @@ func TestPeerLetterSkipsAutoTitleAndRendersRow(t *testing.T) {
 			},
 		},
 	}
-	a.Views["sess-target"] = sv
+	attachTestSessionView(a, "sess-target", sv)
 
 	tester := ui.NewTester(func() {
 		ui.Dynamic(func() {
-			a.Signals.Watch(kit.DomainChat)
+			_ = a.SessionSignal("sess-target").WatchMessages()
 			ui.Column().Key("peer-multi-host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 				chattranscript.BuildTranscriptFor(a, trHost, sv, a.Composer.Panes.Primary)
 			})
@@ -987,7 +990,7 @@ func TestComposerMentionSkipsCodeBlocksAndGrantsOneHopOnly(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = []session.Summary{sessA, peerB, peerC, peerD, childPriv}
+	h.app.ReplaceSessionList([]session.Summary{sessA, peerB, peerC, peerD, childPriv})
 	h.app.sessions.OpenSession(sessA.ID)
 	h.applyUntil("等待打开 sessA", func() bool {
 		v := h.app.Views[sessA.ID]
@@ -1006,7 +1009,7 @@ func TestComposerMentionSkipsCodeBlocksAndGrantsOneHopOnly(t *testing.T) {
 		"忽略转义 \\@session:" + peerD.ID + " 与邮箱 foo@session:" + peerC.ID,
 		"请参考 @session:" + peerB.ID + " 与重复的 @session:" + peerB.ID + "（同时屏蔽私有子代理 @session:" + childPriv.ID + "）",
 	}, "\n")
-	gotIDs := chatcomposer.ExtractSessionMentionIDs(raw)
+	gotIDs := kit.ExtractSessionMentionIDs(raw)
 	if !slices.Equal(gotIDs, []string{peerB.ID, childPriv.ID}) {
 		t.Fatalf("ExtractSessionMentionIDs 未正确跳过代码块/转义或未去重: got=%v", gotIDs)
 	}
@@ -1075,7 +1078,7 @@ func TestComposerMentionSkipsCodeBlocksAndGrantsOneHopOnly(t *testing.T) {
 	extraIDs := make([]string, 0, session.MaxSessionPeerGrants+5)
 	for i := range session.MaxSessionPeerGrants + 5 {
 		sExtra := session.Summary{ID: fmt.Sprintf("peer-cap-%02d", i), Title: fmt.Sprintf("Cap %02d", i)}
-		h.app.Sessions = append(h.app.Sessions, sExtra)
+		h.app.ReplaceSessionList(append(h.app.Sessions, sExtra))
 		extraIDs = append(extraIDs, sExtra.ID)
 	}
 	h.app.turns.GrantPeerSessionsOnUI(sessA.ID, extraIDs)
@@ -1097,7 +1100,7 @@ func TestOpenBotStandaloneSessionRoutesToRailWithoutBreakingHiddenSubsession(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = append(h.app.Sessions, botSum)
+	h.app.ReplaceSessionList(append(h.app.Sessions, botSum))
 
 	if !sessionops.IsHiddenSubsession(botSum) {
 		t.Fatalf("plume.bots 独立会话必须继续满足 IsHiddenSubsession == true: %+v", botSum)

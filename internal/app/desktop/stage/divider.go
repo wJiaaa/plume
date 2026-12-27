@@ -7,7 +7,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -155,7 +154,7 @@ func (c *Controller) buildDividerHitZone(
 			return 1
 		}
 		return 0
-	}, anim.HoverFadeAnimation(), reducedFn)
+	}, theme.HoverFadeAnimation(), reducedFn)
 	ui.Watch(gripAlpha.Get, func(_, _ float32) {
 		hit.Repaint()
 	})

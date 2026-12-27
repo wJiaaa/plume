@@ -15,7 +15,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 	"plume/internal/plugin/runtime/extproviders"
@@ -231,7 +230,8 @@ func (c *Commands) listCommands() []extproviders.CommandEntry {
 						if c.closed.Load() {
 							return
 						}
-						app.Signals.Notify(kit.DomainComposer, kit.DomainPlugins)
+						app.PluginsSignals().BumpRules()
+						bumpComposerAutocomplete(app)
 					})
 				}
 			})
@@ -297,7 +297,7 @@ func MapEngineSlashCommands(raw []pluginapi.EngineSlashCommand) []commands.Entry
 }
 
 // CmdKEntries 将当前缓存的外部命令投影为 Cmd+K 命令面板条目（须在 UI 主线程调用）。
-func (c *Commands) CmdKEntries(sessionID string, _ locales.Messages) (out []stateplugins.PluginCmdKEntry) {
+func (c *Commands) CmdKEntries(sessionID string) (out []stateplugins.PluginCmdKEntry) {
 	if c == nil || c.host == nil || c.closed.Load() {
 		return nil
 	}
@@ -588,7 +588,8 @@ func (c *Commands) MentionItems(req stateplugins.MentionQuery, _ locales.Message
 						if c.closed.Load() {
 							return
 						}
-						app.Signals.Notify(kit.DomainComposer)
+						app.PluginsSignals().BumpRules()
+						bumpComposerAutocomplete(app)
 					})
 				}
 			}
@@ -598,6 +599,17 @@ func (c *Commands) MentionItems(req stateplugins.MentionQuery, _ locales.Message
 		return snap.items
 	}
 	return nil
+}
+
+func bumpComposerAutocomplete(app *state.App) {
+	if app == nil {
+		return
+	}
+	for _, cp := range app.DraftPanes() {
+		if cp != nil {
+			cp.EnsureComposer().ComposerSignals().BumpAutocomplete()
+		}
+	}
 }
 
 // buildExternalCmdKEntry 把插件命令投影成 Cmd+K 条目；插件清单声明了图标就用它，否则用终端图标。

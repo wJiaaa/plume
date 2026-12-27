@@ -12,7 +12,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
@@ -26,7 +25,7 @@ type stubQueueActions struct {
 	clicks []string
 }
 
-func (p *stubQueueActions) QueueActions(req stateplugins.QueueActionReq, _ locales.Messages) []stateplugins.QueueActionItem {
+func (p *stubQueueActions) QueueActions(req stateplugins.QueueActionReq) []stateplugins.QueueActionItem {
 	return []stateplugins.QueueActionItem{
 		{
 			Key:   "side-" + req.ItemID,
@@ -40,7 +39,7 @@ func (p *stubQueueActions) QueueActions(req stateplugins.QueueActionReq, _ local
 
 func TestComposerBusyPlaceholderAndBlankDraftProjectIsolation(t *testing.T) {
 	a := &state.App{
-		Prefs: state.Preferences{SelectedProjectID: "proj-a"},
+		Prefs: state.NewPrefsStore(state.Preferences{SelectedProjectID: "proj-a"}),
 		Views: map[string]*state.SessionView{
 			"s1": {Id: "s1", Cancel: func() {}},
 		},
@@ -52,13 +51,13 @@ func TestComposerBusyPlaceholderAndBlankDraftProjectIsolation(t *testing.T) {
 	a.SaveDraft(other, state.SessionDraft{Text: "B 草稿"})
 	a.SelectDraftProject("proj-a")
 	v := newView(a, nil)
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
 
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(p))
-		v.buildComposerFor(false, cp)
+		v.buildComposerFor(PersistentOptions{}, cp)
 	}, 900, 320)
 	tt.Frame()
 	assertCleanReactive(t, tt)
@@ -92,16 +91,15 @@ func TestQueueStripCollapsesEditAndPluginActionsIntoMoreMenu(t *testing.T) {
 		},
 	}
 	v := newView(a, nil)
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
 	pc := v.composerBinding(cp)
 
 	// 无插件动作时直接展示编辑按钮，不显示「更多操作」。
 	tNoPlug := ui.NewTester(func() {
-		theme.With(p, func() {
-			v.buildQueueStripFor(a.Views["s1"], pc)
-		})
+		theme.Bind(theme.StaticReader(p))
+		v.buildQueueStripFor(a.Views["s1"], pc)
 	}, 800, 240)
 	tNoPlug.Frame()
 	if tNoPlug.HasText("更多操作") {
@@ -123,9 +121,8 @@ func TestQueueStripCollapsesEditAndPluginActionsIntoMoreMenu(t *testing.T) {
 	}
 
 	tPlug := ui.NewTester(func() {
-		theme.With(p, func() {
-			v.buildQueueStripFor(a.Views["s1"], pc)
-		})
+		theme.Bind(theme.StaticReader(p))
+		v.buildQueueStripFor(a.Views["s1"], pc)
 	}, 800, 280)
 	tPlug.Frame()
 	if !tPlug.HasText("更多操作") {
@@ -416,7 +413,7 @@ func TestChildSteerModeComposerGuardsAndForcesSteer(t *testing.T) {
 func TestComposerZeroRebuildAndFocusAcrossToolbarAndQueueMutations(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s1",
-		Prefs:     state.DefaultPreferences(),
+		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
 		Models: []state.ComposerModel{
 			{Id: "m1", Name: "Model One", SupportsThinking: true},
 			{Id: "m2", Name: "Model Two", SupportsThinking: true},
@@ -427,12 +424,12 @@ func TestComposerZeroRebuildAndFocusAcrossToolbarAndQueueMutations(t *testing.T)
 	}
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	v := newView(a, nil)
 
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(p))
-		v.buildComposerFor(false, cp)
+		v.buildComposerFor(PersistentOptions{}, cp)
 	}, 920, 360)
 	tt.Frame()
 
@@ -460,7 +457,9 @@ func TestComposerZeroRebuildAndFocusAcrossToolbarAndQueueMutations(t *testing.T)
 	}
 	a.Composer.Quotes = []state.DraftQuote{{Id: "qt1", Text: "引用片段", PendingInsert: true}}
 	a.Composer.Attachments = []state.PendingAttachment{{Id: "att1", Name: "spec.md", SourcePath: "/tmp/spec.md", Kind: "file"}}
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSettings)
+	a.BumpModelCatalogRev()
+	cp.EnsureComposer().ComposerSignals().BumpDraft()
+	a.ViewSignal("s1", a.Views["s1"]).BumpQueue()
 	tt.Frame()
 	tt.Frame()
 
@@ -500,12 +499,11 @@ func TestQueueStripPointerDragSortAndZeroPxClickCleanup(t *testing.T) {
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
 	pc := v.composerBinding(cp)
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			v.buildQueueStripFor(sv, pc)
-		})
+		theme.Bind(theme.StaticReader(p))
+		v.buildQueueStripFor(sv, pc)
 	}, 760, 220)
 	tt.Frame()
 
@@ -536,7 +534,7 @@ func TestDisabledChildComposerHidesContextRingAndRendersMutedModelBadge(t *testi
 	makeTester := func(disabled bool) (*pane.ChatPane, *ui.Tester) {
 		a := &state.App{
 			CurrentID: "child-done",
-			Prefs:     state.DefaultPreferences(),
+			Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
 			Models:    []state.ComposerModel{{Id: "gemini-2.5-pro", Name: "Gemini 2.5 Pro", Provider: "Google", ContextTokens: 1000000}},
 			Views: map[string]*state.SessionView{
 				"child-done": {
@@ -554,14 +552,14 @@ func TestDisabledChildComposerHidesContextRingAndRendersMutedModelBadge(t *testi
 		cp.Child.ComposerDisabled = disabled
 		cp.Child.ReadOnlyModelBadge = true
 		cp.Child.ModelBadgeTip = "子智能体已结束"
-		p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+		p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 		p.Reduced = true
 		v := newView(a, nil)
 
 		tt := ui.NewTester(func() {
 			theme.Bind(ui.NewSignal(p))
 			ui.Column().Style(s.Width(340), s.Background(p.Shell)).Children(func() {
-				v.buildComposerFor(false, cp)
+				v.buildComposerFor(PersistentOptions{}, cp)
 			})
 		}, 360, 220)
 		tt.SetLocale("zh-Hans")
@@ -603,7 +601,8 @@ func TestDisabledChildComposerHidesContextRingAndRendersMutedModelBadge(t *testi
 	assertCleanReactive(t, tt)
 }
 
-func bilingualQueueActions(_ stateplugins.QueueActionReq, m locales.Messages) []stateplugins.QueueActionItem {
+func bilingualQueueActions(_ stateplugins.QueueActionReq) []stateplugins.QueueActionItem {
+	m := locales.In(locales.ActiveLocale())
 	label := "在侧边聊天中打开"
 	if m.ChatEditMessageLabel() == locales.In("en").ChatEditMessageLabel() {
 		label = "Open in side chat"
@@ -647,7 +646,7 @@ func TestQueueStripMoreMenuRendersVisibleTitlesAndHotSwitchesLocale(t *testing.T
 			QueueActions: bilingualQueueActions,
 		},
 	})
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	p.Reduced = true
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"

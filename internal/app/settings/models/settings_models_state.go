@@ -99,7 +99,7 @@ func buildPasswordTextField(spec passwordFieldSpec) {
 				s.PlaceholderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 				s.Font("monospace"),
 				s.FontSize(theme.FontControl),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 				s.Grow(1), s.MinWidth(0),
 			).
 			ContextMenu(theme.EditContextMenu)

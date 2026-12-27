@@ -8,10 +8,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	uimd "plume/internal/ui/engines/markdown"
+	"plume/internal/ui/tokens/theme"
 )
 
 func assertCleanReactive(t *testing.T, tt *ui.Tester) {
@@ -70,7 +70,7 @@ func TestChoiceCardMatchesElectronLayoutAndLifecycle(t *testing.T) {
 		},
 		DismissChoiceCard: func(_ string, _ string) {},
 	}
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.6)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.6)
 
 	tester := ui.NewTester(func() {
 		opts := OptionsForSession(app, host, pal, "", "sess-choice", 10, KindReply)
@@ -136,7 +136,7 @@ func TestChoiceCardMatchesElectronLayoutAndLifecycle(t *testing.T) {
 		Text:         "改写后的排队确认文本",
 		OutcomeReply: &session.RecordOutcomeReply{CardID: "choice:sess-choice:1", OptionID: "opt-0"},
 	}}
-	app.Signals.Notify(kit.DomainChat)
+	app.ViewSignal(view.Id, view).BumpQueue()
 	tester.Frame()
 	if !tester.HasText("方案 B") || tester.HasText("方案 A") {
 		t.Fatalf("排队消息携带结构化 OutcomeReply 命中选项后卡片应进入已选态，texts=%q", tester.Texts())
@@ -151,7 +151,7 @@ func TestChoiceCardMatchesElectronLayoutAndLifecycle(t *testing.T) {
 		Text: "用方案 B，改解析器。",
 		Done: true,
 	})
-	app.Signals.Notify(kit.DomainChat)
+	app.ViewSignal(view.Id, view).BumpMessages()
 	tester.Frame()
 	if tester.HasText("这次走哪一条？") || tester.HasText("方案 B") {
 		t.Fatalf("不带结构化 OutcomeReply 的纯文本回复不应仿冒命中选项而应静默移除卡片，texts=%q", tester.Texts())
@@ -190,7 +190,7 @@ func TestChoiceCardPersistedInteractionCardAndStructuredOutcome(t *testing.T) {
 		},
 		DismissChoiceCard: func(string, string) {},
 	}
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.6)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.6)
 	tester := ui.NewTester(func() {
 		opts := OptionsForSession(app, host, pal, "", "sess-card", 30, KindReply)
 		ui.Column().Style(s.Width(760), s.Padding(20)).Children(func() {
@@ -221,7 +221,7 @@ func TestChoiceCardPersistedInteractionCardAndStructuredOutcome(t *testing.T) {
 		OutcomeReply: &session.RecordOutcomeReply{CardID: "choice:other:99", OptionID: "beta"},
 		Done:         true,
 	})
-	app.Signals.Notify(kit.DomainChat)
+	app.ViewSignal(view.Id, view).BumpMessages()
 	tester.Frame()
 	if tester.HasText("确认持久化卡片？") {
 		t.Fatalf("不匹配 CardID 的 OutcomeReply 应静默取代当前卡片，texts=%q", tester.Texts())
@@ -251,7 +251,7 @@ func TestChoiceCardHiddenUnderStewardAndRestoresOnStop(t *testing.T) {
 		SendChoiceCardMessage: func(string, string, string, workflow.OutcomeReply) {},
 		DismissChoiceCard:     func(string, string) {},
 	}
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.6)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.6)
 
 	tester := ui.NewTester(func() {
 		opts := OptionsForSession(app, host, pal, "", "sess-steward-choice", 20, KindReply)
@@ -268,17 +268,21 @@ func TestChoiceCardHiddenUnderStewardAndRestoresOnStop(t *testing.T) {
 	}
 
 	// 单会话代管开启：隐藏选择卡且不回退暴露 JSON。
-	app.Sessions[0].Steward = "plume.steward-demo"
-	app.Signals.Notify(kit.DomainPlugins)
+	app.PatchSessionSummary(app.Sessions[0].ID, func(s *session.Summary) {
+		s.Steward = "plume.steward-demo"
+	})
+	app.PluginsSignals().BumpSteward()
 	tester.Frame()
 	if tester.HasText("蓝绿发布") || tester.HasText("采用哪种发布方式？") || tester.HasText("复制代码") {
 		t.Fatalf("单会话代管期间应隐藏选择卡，texts=%q", tester.Texts())
 	}
 
 	// 解除单会话代管但开启全局代管：继续保持隐藏。
-	app.Sessions[0].Steward = ""
+	app.PatchSessionSummary(app.Sessions[0].ID, func(s *session.Summary) {
+		s.Steward = ""
+	})
 	app.AgentRuntime.Steward = state.StewardBannerState{Active: true, PluginID: "plume.steward-demo", DisplayName: "Steward"}
-	app.Signals.Notify(kit.DomainPlugins)
+	app.PluginsSignals().BumpSteward()
 	tester.Frame()
 	if tester.HasText("蓝绿发布") || tester.HasText("采用哪种发布方式？") {
 		t.Fatalf("全局代管期间应隐藏选择卡，texts=%q", tester.Texts())
@@ -286,7 +290,7 @@ func TestChoiceCardHiddenUnderStewardAndRestoresOnStop(t *testing.T) {
 
 	// 解除全部代管：响应式恢复渲染。
 	app.AgentRuntime.Steward = state.StewardBannerState{}
-	app.Signals.Notify(kit.DomainPlugins)
+	app.PluginsSignals().BumpSteward()
 	tester.Frame()
 	if !tester.HasText("蓝绿发布") || !tester.HasText("采用哪种发布方式？") {
 		t.Fatalf("解除代管后选择卡应自动恢复渲染，texts=%q", tester.Texts())

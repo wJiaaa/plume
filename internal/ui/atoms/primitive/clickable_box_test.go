@@ -262,13 +262,14 @@ func TestClickableBoxHostElementReusesNodeAndPreservesHostBehavior(t *testing.T)
 		t.Fatalf("HostElement 应正确应用 ClickableBox 尺寸样式: bounds=%+v", b)
 	}
 
-	// 悬停 800ms 确认未挂 Tooltip，且无子内容/无外部 OnHover 时保留宿主原有 OnHover。
+	// 悬停 800ms 确认未挂 Tooltip；MyGo beta.17（#4677）已将 Element.OnHover 改为链式叠加，
+	// 无论是否附加外层悬停逻辑均保留宿主原有 OnHover。
 	center := ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2}
 	tt.MoveTo(center)
 	tt.Advance(800 * time.Millisecond)
 	tt.Frame()
 	if hostHoverCount == 0 {
-		t.Fatal("未传 Children/OnHover/Tooltip 时应保留宿主按钮的 OnHover")
+		t.Fatal("悬停宿主按钮时应触发宿主原有的 OnHover 链")
 	}
 	info, ok := tt.AccessNamed("宿主操作")
 	if !ok {
@@ -529,12 +530,11 @@ func TestClickableBoxExpandedAnchorAndFeedbackProfileGuardPressScale(t *testing.
 	var hasExpandedInner, expandedInner ui.Element
 
 	tt := ui.NewTester(func() {
-		theme.Bind(palSig)
-		motion.Bind(ui.NewMemo(func() motion.Profile {
+		theme.Bind(palSig, motion.Attach(ui.NewMemo(func() motion.Profile {
 			params := motion.Preset(motion.PresetClear)
 			params.Feedback = feedbackSig.Get()
 			return motion.Resolve(params, false)
-		}))
+		})))
 		ui.Row().Style(s.Padding(20), s.Gap(16)).Children(func() {
 			plainEl = ClickableBox(ClickableBoxSpec{
 				Key:        "plain-press",

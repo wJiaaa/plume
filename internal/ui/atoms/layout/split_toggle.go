@@ -10,25 +10,9 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func stringValueReader[L ui.StringValue](v L) func() string {
-	switch val := any(v).(type) {
-	case string:
-		return func() string { return val }
-	case func() string:
-		return val
-	case ui.Reader[string]:
-		return val.Get
-	default:
-		return func() string { return "" }
-	}
-}
-
 // SplitPaneToggle 绘制 28×28 分栏开关图标按钮：
 // rightSide=false 时填充左侧格（侧边栏），rightSide=true 时填充右侧格（右侧面板）。
-func SplitPaneToggle[V ui.BoolValue, L ui.StringValue](key string, label, tip L, open V, rightSide bool, onClick func()) ui.Element {
-	if sTip, ok := any(tip).(string); ok && sTip == "" {
-		tip = label
-	}
+func SplitPaneToggle[V ui.BoolValue](key string, label, tip func() string, open V, rightSide bool, onClick func()) ui.Element {
 	palReader := theme.Reader()
 	reducedFn := theme.ReducedOf(palReader)
 	isOpen, staticOpen, isStatic := motion.BoolValueReader(open)
@@ -71,8 +55,8 @@ func SplitPaneToggle[V ui.BoolValue, L ui.StringValue](key string, label, tip L,
 		Ease:     motion.EaseOut,
 	}, reducedFn)
 
-	labelFn := stringValueReader(label)
-	tipFn := stringValueReader(tip)
+	labelFn := label
+	tipFn := tip
 	if tipFn == nil {
 		tipFn = labelFn
 	}
@@ -90,7 +74,11 @@ func SplitPaneToggle[V ui.BoolValue, L ui.StringValue](key string, label, tip L,
 		OnHover:          hovered.Set,
 		OnClick:          onClick,
 	})
-	toggle.Expanded(open)
+	if isStatic {
+		toggle.Expanded(staticOpen)
+	} else {
+		toggle.Expanded(isOpen)
+	}
 	toggle.OnPress(pressed.Set)
 
 	ui.Effect(func() {

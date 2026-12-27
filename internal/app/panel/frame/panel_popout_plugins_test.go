@@ -11,7 +11,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -27,7 +26,7 @@ func TestPluginPanelBodyReqForwardsNewWebViewAndOwnerSessionID(t *testing.T) {
 			HasPluginPanelKind: func(kind string) bool {
 				return kind == "test-wv-kind"
 			},
-			BuildPluginPanelBody: func(_ locales.Messages, req stateplugins.PanelBodyReq) {
+			BuildPluginPanelBody: func(req stateplugins.PanelBodyReq) {
 				lastReq = req
 				ui.Box().Key("wv-body").Style(s.Width(s.Fill), s.Height(s.Fill))
 			},
@@ -47,7 +46,7 @@ func TestPluginPanelBodyReqForwardsNewWebViewAndOwnerSessionID(t *testing.T) {
 	}
 	ctrl := NewController(a, h)
 
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 
 	// 1. 主窗渲染：透传主窗 NewWebView、当前会话 ID 与稳定 TabKey。
 	mainRef, ok := ctrl.Open(OpenRequest{Kind: "test-wv-kind", Key: "test-wv-kind:side-1", Multiple: true, OpenPanel: true})

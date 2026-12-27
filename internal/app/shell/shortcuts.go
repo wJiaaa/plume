@@ -20,7 +20,6 @@ import (
 	sidebarrail "plume/internal/app/sidebar/rail"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
@@ -34,52 +33,50 @@ func (a *app) resolvePageToolbarFn(_ ui.Reader[theme.Palette]) func() {
 	return nil
 }
 
-func (a *app) buildMainSessionToolbar(palRes ui.Reader[theme.Palette], stageW float32) {
+func (a *app) buildMainSessionToolbar(palRes ui.Reader[theme.Palette], isWS bool, chatCWD string, stageW float32) {
 	// 新对话（CurrentID 为空）同样要挂载 session_toolbar 槽位：外部插件可发布 SessionID="" 的全局文档，使顶栏工具栏在草稿阶段即可用。
 	if a.extUI != nil {
 		a.extUI.BuildSessionToolbar(a.CurrentID)
 	}
-	if a.CurrentID != "" && a.CurrentProject() == nil {
-		if chatCWD := a.CurrentSessionCWD(); a.IsChatWorkspacePath(chatCWD) {
-			primitive.ClickableBox(primitive.ClickableBoxSpec{
-				Key:              "chat-ws-top-btn",
-				Label:            locales.ChatWorkspaceTempLabel,
-				Tooltip:          func() string { return locales.ChatWorkspaceTempTooltip(chatCWD) },
-				TooltipPlacement: theme.TooltipBottom,
-				Tone:             primitive.ToneBare,
-				Radius:           primitive.RadiusBtn,
-				Height:           24,
-				Padding:          s.Padding(0, 8),
-				Align:            s.Center,
-				ExtraStyle: []s.Attr{
-					theme.StyleOf(palRes, func(cur theme.Palette) s.Attr {
-						return s.Of(
-							s.Background(cur.Ink.Alpha(theme.Lerp(0.04, 0.06, cur.DarkMix))),
-							s.Hover(s.Background(cur.CardHover)),
-							s.Pressed(s.Background(cur.Elevated)),
-							theme.HoverAttr(cur.Animating),
-						)
-					}),
-				},
-				OnClick: func() { panelfiles.OpenFilesPanel(&a.App, &a.panels.files) },
-				Children: func(_ primitive.InteractiveState) {
-					ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-						ui.Icon(icons.FolderOpen).Style(
-							s.Width(12.5),
-							s.Height(12.5),
-							s.TextColor(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Icon })),
-							s.NoShrink(true),
-						)
-						ui.Text(locales.ChatWorkspaceTempLabel).Style(
-							s.FontSize(11.5),
-							s.FontWeight(theme.WeightMedium),
-							s.TextColor(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.InkMuted })),
-							s.SingleLine(true),
-						)
-					})
-				},
-			})
-		}
+	if isWS && chatCWD != "" {
+		primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key:              "chat-ws-top-btn",
+			Label:            locales.ChatWorkspaceTempLabel,
+			Tooltip:          func() string { return locales.ChatWorkspaceTempTooltip(chatCWD) },
+			TooltipPlacement: theme.TooltipBottom,
+			Tone:             primitive.ToneBare,
+			Radius:           primitive.RadiusBtn,
+			Height:           24,
+			Padding:          s.Padding(0, 8),
+			Align:            s.Center,
+			ExtraStyle: []s.Attr{
+				theme.StyleOf(palRes, func(cur theme.Palette) s.Attr {
+					return s.Of(
+						s.Background(cur.Ink.Alpha(theme.Lerp(0.04, 0.06, cur.DarkMix))),
+						s.Hover(s.Background(cur.CardHover)),
+						s.Pressed(s.Background(cur.Elevated)),
+						theme.HoverAttr(cur.Animating),
+					)
+				}),
+			},
+			OnClick: func() { panelfiles.OpenFilesPanel(&a.App, &a.panels.files) },
+			Children: func(_ primitive.InteractiveState) {
+				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+					ui.Icon(icons.FolderOpen).Style(
+						s.Width(12.5),
+						s.Height(12.5),
+						s.TextColor(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Icon })),
+						s.NoShrink(true),
+					)
+					ui.Text(locales.ChatWorkspaceTempLabel).Style(
+						s.FontSize(11.5),
+						s.FontWeight(theme.WeightMedium),
+						s.TextColor(s.Palette.TextMuted),
+						s.SingleLine(true),
+					)
+				})
+			},
+		})
 	}
 	sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, stageW, false)
 	deskoverlays.BuildEnvironmentToggle(&a.App, &a.desktop.overlays)
@@ -92,14 +89,12 @@ func (a *app) registerGlobalShortcuts() {
 	leaveStandalonePages := func() {
 		a.AgentRuntime.LeaveExtensions()
 		a.LeavePluginRailPage()
-		a.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+		a.SyncStageNav()
+		a.SidebarSignals().BumpShortcuts()
 	}
 	modalOpen := a.hasModalBackdropOpen
-	canLeaveSettingsModal := func() bool {
-		return a.Settings.SettingsOpen && !deskbridge.HasBlockingNavModal(&a.App, &a.desktop.bridge, true, true)
-	}
 	runPanelAction := func(fn func()) {
-		if modalOpen() || mainWin.CmdK.Open {
+		if modalOpen() {
 			return
 		}
 		mainWin.CloseTransientPopovers()
@@ -111,11 +106,11 @@ func (a *app) registerGlobalShortcuts() {
 	}
 
 	ui.Show(func() bool {
-		a.watchDomains(kit.DomainOverlays, kit.DomainLayout, kit.DomainSettings)
-		mainWin.OverlaySignals().WatchModalSignals()
-		return !modalOpen() && mainWin.ActivePluginRailPage == ""
+		modal := a.watchModalBackdropOpen()
+		_ = a.WatchStageNav()
+		return !modal && mainWin.ActivePluginRailPage == ""
 	}, func() {
-		ui.DynamicOn(a.Signals.Signal(kit.DomainPlugins).Get, func(uint64) {
+		ui.DynamicOn(a.PluginsSignals().WatchCatalog, func(uint64) {
 			if a.desktop.windows.HandlePluginGlobalShortcut != nil {
 				a.desktop.windows.HandlePluginGlobalShortcut(a.ActiveSessionID())
 			}
@@ -130,21 +125,19 @@ func (a *app) registerGlobalShortcuts() {
 
 	ui.Shortcut(ui.Cmd, ui.KeyK, a.triggerCmdKShortcut)
 	ui.Shortcut(ui.Cmd, ui.KeyN, func() {
-		if modalOpen() {
-			if canLeaveSettingsModal() {
+		modals := a.mainModalState()
+		if modals.HasBackdrop() {
+			if modals.CanLeaveSettings() {
 				a.CloseSettings()
-				mainWin.CmdK.Open = false
+				mainWin.CmdK.Close()
 				mainWin.CloseTransientPopovers()
 				leaveStandalonePages()
 				a.sessions.OpenLooseNewChat()
-				a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 			}
 			return
 		}
-		if !mainWin.CmdK.Open {
-			leaveStandalonePages()
-			a.sessions.OpenLooseNewChat()
-		}
+		leaveStandalonePages()
+		a.sessions.OpenLooseNewChat()
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyComma, func() {
 		if !modalOpen() {
@@ -162,8 +155,11 @@ func (a *app) registerGlobalShortcuts() {
 
 	// 终端搜索：仅当终端面板打开且当前标签页为终端、无遮罩时挂载，避免抢占编辑器/网页查找。
 	ui.Show(func() bool {
-		a.watchDomains(kit.DomainPanel, kit.DomainOverlays, kit.DomainLayout)
-		if modalOpen() || mainWin.CmdK.Open || a.AgentRuntime.SidebarNav.IsExtensions() || mainWin.ActivePluginRailPage != "" || !a.panelCtrl.IsPanelOpen() {
+		modal := a.watchModalBackdropOpen()
+		_ = a.WatchStageNav()
+		pSig := a.PanelSignals()
+		_, _ = pSig.WatchFrame(), pSig.WatchTerminal()
+		if modal || a.AgentRuntime.SidebarNav.IsExtensions() || mainWin.ActivePluginRailPage != "" || !a.panelCtrl.IsPanelOpen() {
 			return false
 		}
 		ref, ok := a.panelCtrl.ActiveTab()
@@ -191,7 +187,7 @@ func (a *app) registerGlobalShortcuts() {
 		if mainWin.ActivePluginRailPage != "" {
 			if a.extUI == nil || !a.extUI.RailPageConsumesEscape(mainWin.ActivePluginRailPage) {
 				a.LeavePluginRailPage()
-				a.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+				a.SidebarSignals().BumpShortcuts()
 			}
 			return
 		}
@@ -199,18 +195,21 @@ func (a *app) registerGlobalShortcuts() {
 			if strings.TrimSpace(a.AgentRuntime.ExtensionsHub.Market.FocusedEntryID) != "" {
 				a.AgentRuntime.ExtensionsHub.Market.CloseDetail()
 				sidebarext.SyncHubState(&a.AgentRuntime.ExtensionsHub)
-				a.Signals.Notify(kit.DomainPlugins, kit.DomainLayout)
+				a.SyncStageNav()
+				a.PluginsSignals().BumpExtHub()
 				return
 			}
 			a.AgentRuntime.LeaveExtensions()
-			a.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+			a.SyncStageNav()
+			a.SidebarSignals().BumpShortcuts()
 		}
 	}
 
 	// 会话前后历史导航与独立页/市场页后退返航：无浮层遮罩时挂载。
 	ui.Show(func() bool {
-		a.watchDomains(kit.DomainOverlays, kit.DomainLayout)
-		return !a.hasAnyOverlayOpen()
+		overlayOpen := a.watchAnyOverlayOpen()
+		_ = a.WatchStageNav()
+		return !overlayOpen
 	}, func() {
 		step := func(delta int) {
 			if a.hasAnyOverlayOpen() {
@@ -239,9 +238,18 @@ func (a *app) registerGlobalShortcuts() {
 
 	// 全局 Escape 仲裁：按 编辑态退出 → 退出插件独立页 → 退出插件市场（先详情后列表）→ 取消面板全屏 → 停止当前对话 依次生效；无处理目标时不挂载。
 	ui.Show(func() bool {
-		a.watchDomains(kit.DomainOverlays, kit.DomainLayout, kit.DomainPanel, kit.DomainSidebar, kit.DomainChat, kit.DomainPlugins)
-		_ = mainWin.EnvCard.Version()
-		if a.hasAnyOverlayOpen() {
+		overlayOpen := a.watchAnyOverlayOpen()
+		_ = a.WatchStageNav()
+		ps := a.PluginsSignals()
+		_, _ = ps.WatchCatalog(), ps.WatchUIMount()
+		_ = a.PanelSignals().WatchFrame()
+		_ = a.SidebarSignals().WatchShortcuts()
+		_ = a.WatchApprovalsRev()
+		_ = a.Composer.ComposerSignals().WatchDraftRev()
+		if cp := a.ActivePane(); cp != nil {
+			_ = cp.EnsureComposer().ComposerSignals().WatchDraftRev()
+		}
+		if overlayOpen {
 			return false
 		}
 		inExt, inPlugin := a.AgentRuntime.SidebarNav.IsExtensions(), mainWin.ActivePluginRailPage != ""
@@ -258,11 +266,11 @@ func (a *app) registerGlobalShortcuts() {
 			switch {
 			case a.SessionList.Shortcuts.HasAnyEditMode():
 				a.SessionList.Shortcuts.ExitAllEditModes()
-				a.Signals.Notify(kit.DomainSidebar)
+				a.SidebarSignals().BumpShortcuts()
 			case inPlugin:
 				if a.extUI == nil || !a.extUI.RailPageConsumesEscape(mainWin.ActivePluginRailPage) {
 					a.LeavePluginRailPage()
-					a.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+					a.SidebarSignals().BumpShortcuts()
 				}
 			case inExt:
 				if extSearchFocused() {
@@ -287,11 +295,11 @@ func registerGitPanelToggleShortcut(goos string, onTrigger func()) {
 }
 
 func (a *app) triggerCmdKShortcut() {
-	mainWin := a.MainWindow()
-	if a.hasModalBackdropOpen() {
-		if mainWin.CmdK.Open {
+	modals := a.mainModalState()
+	if modals.HasBackdrop() {
+		if modals.CmdK {
 			deskoverlays.ToggleCmdK(&a.App)
-		} else if a.Settings.SettingsOpen && !deskbridge.HasBlockingNavModal(&a.App, &a.desktop.bridge, true, true) {
+		} else if modals.CanLeaveSettings() {
 			a.CloseSettings()
 			deskoverlays.ToggleCmdK(&a.App)
 		}
@@ -301,7 +309,7 @@ func (a *app) triggerCmdKShortcut() {
 }
 
 func (a *app) triggerToggleSidebarShortcut() {
-	if !a.hasModalBackdropOpen() && !a.MainWindow().CmdK.Open && !a.Settings.SettingsOpen {
+	if !a.mainModalState().HasBackdrop() {
 		deskbridge.ToggleSidebarClean(&a.App)
 	}
 }
@@ -425,11 +433,12 @@ func (a *app) handleRichInputConflictShortcut(mods ui.Modifiers, key ui.Key) boo
 		return false
 	}
 	if kind, ok := a.findApprovedExternalPanelShortcut(mods, key); ok {
-		if !a.hasModalBackdropOpen() && !mainWin.CmdK.Open && mainWin.ActivePluginRailPage == "" {
+		if !a.hasModalBackdropOpen() && mainWin.ActivePluginRailPage == "" {
 			mainWin.CloseTransientPopovers()
 			a.AgentRuntime.LeaveExtensions()
 			a.LeavePluginRailPage()
-			a.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+			a.SyncStageNav()
+			a.SidebarSignals().BumpShortcuts()
 			panelframe.TogglePanelKindShortcut(&a.panels.frame, kind)
 			return true
 		}

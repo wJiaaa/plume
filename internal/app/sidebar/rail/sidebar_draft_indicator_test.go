@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 func assertDraftInRowRight(t *testing.T, tester *ui.Tester, draftLabel, rowTitle string) {
@@ -67,13 +68,12 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 		{Summary: a.Sessions[0]},
 		{Summary: a.Sessions[1]},
 	}
-	rootIDs := []string{"s-a", "s-b"}
-	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(280), s.Height(220), s.Padding(8)).Children(func() {
-			BuildSessionTreeNodes(a, h, "sess-", "", nodes, rootIDs, false, now)
+			buildStaticSessionTreeNodes(a, h, "sess-", "", nodes, false, now)
 		})
 	}, 320, 260)
 	tester.SetLocale("zh-Hans")
@@ -93,7 +93,8 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 
 	// 2. 仅空白字符草稿不展示图标，保留相对时间。
 	a.SaveSessionDraft("s-b", state.SessionDraft{Text: "  \t\n "})
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
+	a.SidebarSignals().BumpSessions()
+	a.Composer.ComposerSignals().BumpDraft()
 	tester.Frame()
 	if _, ok := tester.Find(draftLabel); ok {
 		t.Fatal("仅空白字符的草稿不应渲染草稿图标")
@@ -112,7 +113,8 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 		{"文本草稿", state.SessionDraft{Text: "未发送文本"}},
 	} {
 		a.SaveSessionDraft("s-b", tc.draft)
-		a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
+		a.SidebarSignals().BumpSessions()
+		a.Composer.ComposerSignals().BumpDraft()
 		tester.Frame()
 		assertDraftInRowRight(t, tester, draftLabel, "会话 B")
 		if tester.HasText(ageB) {
@@ -165,7 +167,8 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 
 	// 6. 清空会话 A 草稿后，草稿图标消失并恢复相对时间。
 	a.SaveSessionDraft("s-a", state.SessionDraft{})
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
+	a.SidebarSignals().BumpSessions()
+	a.Composer.ComposerSignals().BumpDraft()
 	tester.Frame()
 	if _, ok := tester.Find(draftLabel); ok {
 		t.Fatal("清空草稿后不应再显示草稿图标")

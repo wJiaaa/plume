@@ -16,6 +16,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -27,12 +28,10 @@ func (a *view) buildSessionRenameDialog(win *state.WindowScope) {
 		win = a.app.MainWindow()
 	}
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	ui.DynamicOn(func() *state.SessionRenameState {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchMenus()
 		return a.app.SessionList.Rename
 	}, func(st *state.SessionRenameState) {
 		if st == nil {
@@ -40,11 +39,11 @@ func (a *view) buildSessionRenameDialog(win *state.WindowScope) {
 		}
 		draftSig := ui.NewSignal(st.Draft)
 		savingFn := func() bool {
-			_ = a.app.Signals.Watch(kit.DomainOverlays)
+			_ = a.app.SidebarSignals().WatchMenus()
 			return st.Saving
 		}
 		errFn := func() string {
-			_ = a.app.Signals.Watch(kit.DomainOverlays)
+			_ = a.app.SidebarSignals().WatchMenus()
 			return st.ErrText
 		}
 		closeDialog := func() {
@@ -53,10 +52,10 @@ func (a *view) buildSessionRenameDialog(win *state.WindowScope) {
 			}
 			a.app.SessionList.Rename = nil
 			a.clearSessionConfirmTarget(win)
-			a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+			a.app.SidebarSignals().BumpMenus()
 		}
 
-		kit.ModalDialog(kit.ModalDialogSpec{
+		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: "rename-backdrop",
 			DialogKey:   "rename-dialog",
 			Label:       locales.SessionRenameTitle,
@@ -67,7 +66,7 @@ func (a *view) buildSessionRenameDialog(win *state.WindowScope) {
 			Body: func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(20, 20, 0, 20)).Children(func() {
 					ui.Text(locales.SessionRenameTitle).
-						Style(s.FontSize(14), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+						Style(s.FontSize(14), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 				})
 				ui.Column().Style(s.Width(s.Fill), s.Padding(16, 20, 0, 20)).Children(func() {
 					form.Field(form.FieldSpec{
@@ -106,7 +105,7 @@ func (a *view) buildSessionRenameDialog(win *state.WindowScope) {
 									st.Draft = draftSig.Peek()
 									if st.ErrText != "" {
 										st.ErrText = ""
-										a.app.Signals.Notify(kit.DomainOverlays)
+										a.app.SidebarSignals().BumpMenus()
 									}
 								}).
 								OnSubmit(func() { a.submitSessionRenameFor(win) }).
@@ -123,7 +122,7 @@ func (a *view) buildSessionRenameDialog(win *state.WindowScope) {
 								})
 							ti.SetTextSelection(0, utf8.RuneCountInString(st.Draft))
 							ti.Key("rename-input").Label(locales.SessionRenameFieldLabel).
-								Style(s.PlaceholderColor(inkFaint), s.FontSize(theme.FontTitle), s.TextColor(ink), s.Grow(1), s.MinWidth(0)).
+								Style(s.PlaceholderColor(inkFaint), s.FontSize(theme.FontTitle), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0)).
 								Disabled(savingFn).ContextMenu(theme.EditContextMenu).
 								Ref(&st.Input).AutoFocus()
 						})
@@ -163,13 +162,9 @@ func (a *view) buildSessionDeleteDialog(win *state.WindowScope) {
 	}
 	c := ui.Current()
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 
 	ui.DynamicOn(func() *state.SessionDeleteState {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchMenus()
 		return a.app.SessionList.ConfirmDelete
 	}, func(st *state.SessionDeleteState) {
 		if st == nil {
@@ -180,7 +175,7 @@ func (a *view) buildSessionDeleteDialog(win *state.WindowScope) {
 		closeDialog := func() {
 			a.app.SessionList.ConfirmDelete = nil
 			a.clearSessionConfirmTarget(win)
-			a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+			a.app.SidebarSignals().BumpMenus()
 		}
 		confirm := func(includeDescendants bool) {
 			approvedDir := ""
@@ -202,7 +197,7 @@ func (a *view) buildSessionDeleteDialog(win *state.WindowScope) {
 		}
 		hasActiveWT := a.host.Worktree != nil && a.host.Worktree.HasActiveWorktree(sessionID)
 		hasChatWSPath := false
-		if sum, ok := a.app.FindSession(sessionID); ok && sum.ProjectID == "" && a.app.IsChatWorkspacePath(sum.CWD) {
+		if sum, ok := a.app.FindSession(sessionID); ok && sum.ProjectID == "" && ui.Untrack(func() bool { return a.app.IsChatWorkspacePath(sum.CWD) }) {
 			hasChatWSPath = true
 		}
 		width := SessionDeleteDialogW
@@ -214,7 +209,7 @@ func (a *view) buildSessionDeleteDialog(win *state.WindowScope) {
 				estH = 290
 			}
 		}
-		kit.ModalDialog(kit.ModalDialogSpec{
+		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: "delete-backdrop",
 			DialogKey:   "delete-dialog",
 			Label:       locales.SessionDeleteTitle,
@@ -225,19 +220,19 @@ func (a *view) buildSessionDeleteDialog(win *state.WindowScope) {
 			Body: func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(20, 20, 12, 20), s.Gap(8)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-						ui.Icon(icons.TriangleAlert).Style(s.Width(20), s.Height(20), s.TextColor(danger), s.NoShrink(true))
+						ui.Icon(icons.TriangleAlert).Style(s.Width(20), s.Height(20), s.TextColor(s.Palette.Danger), s.NoShrink(true))
 						ui.Text(locales.SessionDeleteTitle).
-							Style(s.FontSize(15), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+							Style(s.FontSize(15), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 					})
 					ui.Text(func() string { return locales.In(c.Locale()).SessionDeleteDetail(st.Title, st.Messages) }).
-						Style(s.FontSize(13.5), s.LineHeight(1.55), s.TextColor(inkMuted))
+						Style(s.FontSize(13.5), s.LineHeight(1.55), s.TextColor(s.Palette.TextMuted))
 					if len(descendants) > 0 {
 						ui.Text(func() string { return locales.In(c.Locale()).SessionDeleteNested(len(descendants)) }).
-							Style(s.FontSize(13.5), s.LineHeight(1.55), s.TextColor(inkMuted))
+							Style(s.FontSize(13.5), s.LineHeight(1.55), s.TextColor(s.Palette.TextMuted))
 					}
 					// 仅订阅 RiskRev 原位刷新风险区，避免后台回填或语言切换重建外层 ModalDialog 导致焦点与开关态丢失。
 					ui.DynamicOn(func() uint64 {
-						_ = a.app.Signals.Watch(kit.DomainOverlays)
+						_ = a.app.SidebarSignals().WatchMenus()
 						return st.RiskRev
 					}, func(_ uint64) {
 						if st.HasWorktree {
@@ -258,18 +253,18 @@ func (a *view) buildSessionDeleteDialog(win *state.WindowScope) {
 						OnClick: closeDialog,
 					}).AutoFocus()
 					if len(descendants) == 0 {
-						kit.DialogActionButton("delete-confirm", locales.CommonDelete, kit.DialogToneDanger, false, func() {
+						overlay.DialogActionButton("delete-confirm", locales.CommonDelete, overlay.DialogToneDanger, false, func() {
 							confirm(false)
 						})
 						return
 					}
-					kit.DialogActionButton("delete-confirm", locales.SessionDeleteOnlyThis, kit.DialogToneSecondary, false, func() {
+					overlay.DialogActionButton("delete-confirm", locales.SessionDeleteOnlyThis, overlay.DialogToneSecondary, false, func() {
 						confirm(false)
 					})
-					kit.DialogActionButton(
+					overlay.DialogActionButton(
 						"delete-with-children",
 						func() string { return locales.In(c.Locale()).SessionDeleteWithNested(len(descendants) + 1) },
-						kit.DialogToneDanger,
+						overlay.DialogToneDanger,
 						false,
 						func() {
 							confirm(true)
@@ -286,8 +281,6 @@ func (a *view) buildDeleteChatWorkspaceBox(st *state.SessionDeleteState, r ui.Re
 	wsPath := st.ChatWorkspacePath
 	fileCount := st.ChatWorkspaceFileCount
 	removeSig := ui.NewSignal(st.DeleteChatWorkspace)
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	isEN := func() bool {
 		return strings.EqualFold(strings.TrimSpace(locales.In(c.Locale()).SettingsTitle()), "Settings")
@@ -317,9 +310,9 @@ func (a *view) buildDeleteChatWorkspaceBox(st *state.SessionDeleteState, r ui.Re
 		}),
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-			ui.Icon(icons.FolderOpen).Style(s.Width(13), s.Height(13), s.TextColor(inkMuted), s.NoShrink(true))
+			ui.Icon(icons.FolderOpen).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 			ui.Text(wsTitle).Style(
-				s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.Grow(1), s.MinWidth(0),
+				s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0),
 			)
 			kit.MiniActionButton("delete-chat-ws-reveal", icons.ExternalLink, locales.SettingsRevealInFinder, func() {
 				mygo.Shell.ShowItemInFolder(wsPath)
@@ -327,8 +320,8 @@ func (a *view) buildDeleteChatWorkspaceBox(st *state.SessionDeleteState, r ui.Re
 		})
 		ui.Text(wsPath).Style(s.Font("monospace"), s.FontSize(11), s.TextColor(inkFaint), s.SingleLine(true))
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Text(wsToggleText).Style(s.FontSize(12), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0))
-			kit.SettingsSwitch("delete-chat-ws-toggle", wsToggleLabel, removeSig, func(on bool) {
+			ui.Text(wsToggleText).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
+			form.Switch("delete-chat-ws-toggle", wsToggleLabel, removeSig, func(on bool) {
 				st.DeleteChatWorkspace = on
 			})
 		})
@@ -336,11 +329,7 @@ func (a *view) buildDeleteChatWorkspaceBox(st *state.SessionDeleteState, r ui.Re
 }
 
 func buildDeleteWorktreeWarningBox(st *state.SessionDeleteState, r ui.Reader[theme.Palette]) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
-	warning := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })
 	ui.Column().Key("delete-wt-warn").Style(
 		s.Width(s.Fill), s.Padding(10, 12), s.Gap(5), s.BorderWidth(1),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -352,16 +341,16 @@ func buildDeleteWorktreeWarningBox(st *state.SessionDeleteState, r ui.Reader[the
 		}),
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-			ui.Icon(icons.GitFork).Style(s.Width(13), s.Height(13), s.TextColor(danger), s.NoShrink(true))
+			ui.Icon(icons.GitFork).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Danger), s.NoShrink(true))
 			ui.Text(func() string { return locales.WtDeleteWarnTitle(st.WorktreeBranch) }).
-				Style(s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(danger), s.Grow(1), s.MinWidth(0))
+				Style(s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Danger), s.Grow(1), s.MinWidth(0))
 		})
 		if len(st.WorktreeUncommitted) > 0 {
 			ui.Text(func() string { return locales.WtDeleteWarnUncommitted(len(st.WorktreeUncommitted)) }).
-				Style(s.FontSize(12), s.TextColor(ink))
+				Style(s.FontSize(12), s.TextColor(s.Palette.Text))
 			limit := min(5, len(st.WorktreeUncommitted))
 			for i := 0; i < limit; i++ {
-				ui.Text("· "+st.WorktreeUncommitted[i]).Style(s.Font("monospace"), s.FontSize(11.5), s.TextColor(inkMuted), s.SingleLine(true))
+				ui.Text("· "+st.WorktreeUncommitted[i]).Style(s.Font("monospace"), s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 			}
 			if extra := len(st.WorktreeUncommitted) - limit; extra > 0 {
 				ui.Text(func() string { return locales.WtDeleteWarnMore(extra) }).
@@ -372,7 +361,7 @@ func buildDeleteWorktreeWarningBox(st *state.SessionDeleteState, r ui.Reader[the
 			ui.Text(func() string {
 				return locales.WtDeleteWarnUnmerged(st.WorktreeBranch, st.WorktreeUnmerged)
 			}).
-				Style(s.FontSize(12), s.LineHeight(1.4), s.TextColor(warning))
+				Style(s.FontSize(12), s.LineHeight(1.4), s.TextColor(s.Palette.Warning))
 		}
 	})
 }

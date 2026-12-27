@@ -1,4 +1,4 @@
-// sidebar_rows.go 渲染侧栏会话树节点、活动状态点、1.0 拖拽排序绑定（SessEls 活体元素）与单条会话行。
+// sidebar_rows.go 渲染侧栏单条会话行的主体按钮、前导状态点、悬停操作栏与实时拖拽绑定。
 package rail
 
 import (
@@ -20,77 +20,14 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func sessionDropLine(key string, r ui.Reader[theme.Palette]) {
-	ui.Box().Key(key).Style(s.Width(s.Fill), s.Height(2), s.Radius(1), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })))
-}
-
-// buildSessionTreeNodes 按已缓存的父子嵌套树渲染一组会话，支持组内拖拽排序与跨区拖拽入组/移出。
-func (a *view) buildSessionTreeNodes(keyPrefix, sourceKind, containerID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time) {
-	r := theme.Reader()
-	hasGroups := a.app.IsSessionGroupsEnabled() && len(a.app.SessionList.Groups.Items) > 0
-	var canDrag, canReorder bool
-	switch sourceKind {
-	case "group":
-		canDrag = draggable && containerID != ""
-		canReorder = canDrag && len(nodes) > 1
-	case "project":
-		canReorder = draggable && containerID != "" && len(nodes) > 1
-		canDrag = draggable && containerID != "" && (len(nodes) > 1 || hasGroups)
-	case "loose":
-		canDrag = draggable && hasGroups
-	}
-	reducedFn := func() bool { return a.app.ReduceMotion() || r.Get().Reduced }
-	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-		for idx, node := range nodes {
-			n, i := node, idx
-			if canReorder {
-				ui.Show(func() bool {
-					_ = a.app.Signals.Watch(kit.DomainSidebar)
-					d := a.app.SessionList.SessDrag
-					return d.Started && d.HoverGroupID == "" && d.HoverUngroup == "" &&
-						d.SourceKind == sourceKind && d.ProjectID == containerID && d.To == i && d.From > i
-				}, func() { sessionDropLine(keyPrefix+"drop-before-"+n.Summary.ID, r) })
-			}
-			nodeWrap := ui.Column().Key(keyPrefix + "node-" + n.Summary.ID).Style(s.Width(s.Fill))
-			nodeWrap.Children(func() {
-				a.sessionRow(keyPrefix, n.Summary, now, sessionRowOpts{
-					children: n.Children, sourceKind: sourceKind, projectID: containerID,
-					dragIndex: i, canDrag: canDrag, rootIDs: rootIDs, dragHost: nodeWrap,
-				})
-				if len(n.Children) > 0 {
-					anim.PlumeCollapseDynamic(keyPrefix+"children-"+n.Summary.ID, func() bool {
-						_ = a.app.Signals.Watch(kit.DomainSidebar)
-						return !sidebarsess.IsParentSessionCollapsed(a.app, n.Summary.ID)
-					}, reducedFn, func() {
-						ui.Column().Style(s.Width(s.Fill), s.Padding(2, 0, 0, 0), s.Gap(2)).Children(func() {
-							for _, child := range n.Children {
-								a.sessionRow(keyPrefix+"child-", child, now, sessionRowOpts{nested: true, sourceKind: sourceKind})
-							}
-						})
-					})
-				}
-			})
-
-			if canReorder {
-				ui.Show(func() bool {
-					_ = a.app.Signals.Watch(kit.DomainSidebar)
-					d := a.app.SessionList.SessDrag
-					return d.Started && d.HoverGroupID == "" && d.HoverUngroup == "" &&
-						d.SourceKind == sourceKind && d.ProjectID == containerID && d.To == i && d.From < i
-				}, func() { sessionDropLine(keyPrefix+"drop-after-"+n.Summary.ID, r) })
-			}
-		}
-	})
-}
-
 type sessionRowOpts struct {
 	nested     bool
-	children   []session.Summary
+	childrenFn func() []session.Summary
+	hasKidsFn  func() bool
 	sourceKind string
 	projectID  string
-	dragIndex  int
 	canDrag    bool
-	rootIDs    []string
+	liveDrag   func() (int, []string)
 	dragHost   ui.Element
 }
 
@@ -117,7 +54,7 @@ type sessionRowViewCtx struct {
 	summary    session.Summary
 	now        time.Time
 	opts       sessionRowOpts
-	hasKids    bool
+	hasKids    func() bool
 	reducedFn  func() bool
 	hoveredSig *ui.Signal[bool]
 	pressedSig *ui.Signal[bool]
@@ -176,15 +113,11 @@ func (a *view) latestSessionSummary(fallback session.Summary) session.Summary {
 	return fallback
 }
 
-func (a *view) sessionAgeNow(c *ui.Context, fixedNow time.Time, track bool) time.Time {
+func (a *view) sessionAgeNow(c *ui.Context, fixedNow time.Time) time.Time {
 	tickSig := a.app.SessionList.TimeTickSig
 	var tick uint64
 	if tickSig != nil {
-		if track {
-			tick = tickSig.Get()
-		} else {
-			tick = tickSig.Peek()
-		}
+		tick = tickSig.Get()
 	}
 	if !fixedNow.IsZero() && (tickSig == nil || tick == 0) {
 		return fixedNow
@@ -217,7 +150,9 @@ func (a *view) buildSessionRowMainButton(ctx *sessionRowViewCtx) {
 					a.host.OpenSession(ctx.sessionID)
 				}
 			}
-			a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+			sb := a.app.SidebarSignals()
+			sb.BumpSessions()
+			sb.BumpShortcuts()
 		},
 		Children: func(_ primitive.InteractiveState) {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
@@ -245,27 +180,30 @@ func (a *view) buildSessionRowMainButton(ctx *sessionRowViewCtx) {
 				})
 				ui.Show(func() bool { return !ctx.revealMemo.Get() }, func() {
 					ui.DynamicOn(func() sidebarTrailKey {
-						_ = a.app.Signals.Watch(kit.DomainSidebar)
-						_ = a.app.Signals.Watch(kit.DomainComposer)
-						_ = a.app.Signals.Watch(kit.DomainPlugins)
+						sb := a.app.SidebarSignals()
+						_, _ = sb.WatchSessions(), sb.WatchProjects()
+						_ = a.app.Composer.ComposerSignals().WatchDraftRev()
+						if sec := a.app.Composer.Panes.Secondary; sec != nil {
+							_ = sec.EnsureComposer().ComposerSignals().WatchDraftRev()
+						}
+						ps := a.app.PluginsSignals()
+						_, _, _ = ps.WatchSessionMark(), ps.WatchLightSlots(), ps.WatchCatalog()
 						dec := ctx.decMemo.Get()
 						var widgetTick uint64
 						if dec.Active && dec.RefreshAfterMs > 0 {
 							widgetTick = ctx.refreshTk.Get()
 						}
 						curSummary := a.latestSessionSummary(ctx.summary)
-						curNow := a.sessionAgeNow(ctx.c, ctx.now, true)
 						return a.computeSidebarTrailKey(
 							curSummary, ctx.opts, ctx.selected(), ctx.collapsed(),
 							dec, a.app.ReduceMotion() || palRed(),
-							widgetTick, curNow, ctx.c.Locale(),
+							widgetTick, ctx.c.Locale(),
 						)
 					}, func(tk sidebarTrailKey) {
 						curSummary := a.latestSessionSummary(ctx.summary)
-						curNow := a.sessionAgeNow(ctx.c, ctx.now, false)
 						a.buildSidebarRowTrailing(
-							ctx.rowKey, curSummary, ctx.opts, tk.sel, tk.col, ctx.decMemo.Peek(),
-							tk.reduced, curNow, ctx.r, locales.In(tk.locale),
+							ctx.c, ctx.rowKey, curSummary, ctx.opts, tk.sel, tk.col, ctx.decMemo.Peek(),
+							tk.reduced, ctx.now, ctx.r, locales.In(tk.locale),
 						)
 					})
 				})
@@ -305,8 +243,7 @@ func (a *view) buildSessionRowMainButton(ctx *sessionRowViewCtx) {
 			ProjectID:  ctx.opts.projectID,
 			SessionID:  ctx.sessionID,
 			Title:      ui.Untrack(ctx.titleFn),
-			Index:      ctx.opts.dragIndex,
-			RootIDs:    ctx.opts.rootIDs,
+			Live:       ctx.opts.liveDrag,
 			Shell:      func() ui.Element { return dragEl },
 			OnReorder: func(cid string, rids []string, from, to int) {
 				if srcKind == "group" {
@@ -340,27 +277,26 @@ func (a *view) buildSessionRowMainButton(ctx *sessionRowViewCtx) {
 func (a *view) buildSessionRowLeadingStatus(ctx *sessionRowViewCtx) {
 	ui.Show(func() bool {
 		d := ctx.decMemo.Get()
-		return !d.Active || !d.HideLeadingStatus || ctx.hasKids
+		return !d.Active || !d.HideLeadingStatus || ctx.hasKids()
 	}, func() {
 		statusWrap := ui.Box().Key(ctx.rowKey+"-status-wrap").Style(
 			s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
 		)
-		if ctx.hasKids {
-			alpha := anim.AnimateToOrJump(func() float32 {
-				if ctx.showFold.Get() {
-					return 0
-				}
-				return 1
-			}, anim.HoverFadeAnimation(), ctx.reducedFn)
-			statusWrap.Style(ui.LiveOpacity(alpha))
-		}
+		alpha := theme.AnimateToOrJump(func() float32 {
+			if ctx.showFold.Get() {
+				return 0
+			}
+			return 1
+		}, theme.HoverFadeAnimation(), ctx.reducedFn)
+		statusWrap.Style(ui.LiveOpacity(alpha))
 		statusWrap.Children(func() {
 			ui.DynamicOn(func() statusMarkKey {
-				_ = a.app.Signals.Watch(kit.DomainSidebar)
-				_ = a.app.Signals.Watch(kit.DomainSettings)
+				sb := a.app.SidebarSignals()
+				_, _ = sb.WatchSessions(), sb.WatchProjects()
+				_ = a.app.WatchStageNav()
 				return a.computeStatusMarkKey(a.latestSessionSummary(ctx.summary), ctx.c.Locale())
-			}, func(_ statusMarkKey) {
-				a.sessionStatusMark(a.latestSessionSummary(ctx.summary), ctx.r)
+			}, func(sk statusMarkKey) {
+				a.sessionStatusMark(a.latestSessionSummary(ctx.summary), sk, ctx.r)
 			})
 		})
 	})
@@ -373,17 +309,24 @@ func (a *view) buildSessionRowHoverActions(ctx *sessionRowViewCtx) {
 		),
 		anim.HoverRevealTransition(),
 	).Children(func() {
-		pinIcon := icons.Pin
-		pinTip := locales.SidebarPinSession
-		pinLabel := func() string { return locales.SidebarPinSessionLabel(ctx.titleFn()) }
-		if ctx.summary.Pinned {
-			pinIcon = icons.PinOff
-			pinTip = locales.SessionMenuUnpin
-			pinLabel = func() string { return locales.SidebarUnpinSessionLabel(ctx.titleFn()) }
+		curPinned := func() bool {
+			_ = a.app.SidebarSignals().WatchSessions()
+			return a.latestSessionSummary(ctx.summary).Pinned
 		}
-		pinBtn := kit.SidebarSmallIconButton(ctx.rowKey+"-pin", pinLabel, pinTip, pinIcon, false, func() {
-			sidebarsess.SetSessionPinned(a.app, a.host.Sessions, ctx.sessionID, !ctx.summary.Pinned)
-		}, ctx.openMenuEl)
+		ui.DynamicOn(curPinned, func(pinned bool) {
+			pinIcon := icons.Pin
+			pinTip := locales.SidebarPinSession
+			pinLabel := func() string { return locales.SidebarPinSessionLabel(ctx.titleFn()) }
+			if pinned {
+				pinIcon = icons.PinOff
+				pinTip = locales.SessionMenuUnpin
+				pinLabel = func() string { return locales.SidebarUnpinSessionLabel(ctx.titleFn()) }
+			}
+			pinBtn := kit.SidebarSmallIconButton(ctx.rowKey+"-pin", pinLabel, pinTip, pinIcon, false, func() {
+				sidebarsess.SetSessionPinned(a.app, a.host.Sessions, ctx.sessionID, !pinned)
+			}, ctx.openMenuEl)
+			bindSessionRowKbFocus(pinBtn, ctx.kbModeSig)
+		})
 		archiveBtn := kit.SidebarSmallIconButton(
 			ctx.rowKey+"-archive",
 			func() string { return locales.SidebarArchiveSessionLabel(ctx.titleFn()) },
@@ -406,7 +349,7 @@ func (a *view) buildSessionRowHoverActions(ctx *sessionRowViewCtx) {
 				mn := a.app.SessionList.Menu
 				if mn != nil && mn.SessionID == ctx.sessionID && mn.AnchorKey == ctx.rowKey && !mn.BelowAnchor && !mn.FromPoint {
 					a.app.CloseSessionMenu()
-					a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+					a.app.SidebarSignals().BumpMenus()
 					return
 				}
 				a.app.SessionMenuAnchorHandle = moreBtn
@@ -414,13 +357,12 @@ func (a *view) buildSessionRowHoverActions(ctx *sessionRowViewCtx) {
 			},
 			ctx.openMenuEl,
 		)
-		bindSessionRowKbFocus(pinBtn, ctx.kbModeSig)
 		bindSessionRowKbFocus(archiveBtn, ctx.kbModeSig)
 		bindSessionRowKbFocus(moreBtn, ctx.kbModeSig)
 		ui.Effect(func() {
 			if ctx.menuOpenFn() && a.app.SessionList.Menu != nil && !a.app.SessionList.Menu.FromPoint && a.app.SessionMenuAnchorHandle != moreBtn {
 				a.app.SessionMenuAnchorHandle = moreBtn
-				ctx.c.Post(func() { a.app.Signals.Notify(kit.DomainOverlays) })
+				ctx.c.Post(a.app.SidebarSignals().BumpMenus)
 			}
 		})
 		ui.OnCleanup(func() {
@@ -436,12 +378,8 @@ func (a *view) buildSessionRowHoverActions(ctx *sessionRowViewCtx) {
 func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Time, opts sessionRowOpts) {
 	c := ui.Current()
 	r := theme.Reader()
-	title := summary.Title
-	if title == "" {
-		title = ui.Untrack(locales.TrayNewSessionFallback)
-	}
 	rawTitleFn := func() string {
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchSessions()
 		return a.latestSessionSummary(summary).Title
 	}
 	titleFn := func() string {
@@ -451,7 +389,10 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 		return locales.In(c.Locale()).TrayNewSessionFallback()
 	}
 	rowKey, sessionID := keyPrefix+summary.ID, summary.ID
-	hasChildren := len(opts.children) > 0
+	hasChildren := opts.hasKidsFn
+	if hasChildren == nil {
+		hasChildren = func() bool { return false }
+	}
 	reducedFn := func() bool { return a.app.ReduceMotion() || r.Get().Reduced }
 
 	hoveredSig := ui.NewSignal(false)
@@ -464,15 +405,16 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 		return mn != nil && mn.SessionID == sessionID && !mn.BelowAnchor && (mn.AnchorKey == "" || mn.AnchorKey == rowKey)
 	}
 	menuOpen := func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchMenus()
 		return menuOpenRaw()
 	}
 	collapsed := func() bool {
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
-		return hasChildren && sidebarsess.IsParentSessionCollapsed(a.app, sessionID)
+		_ = a.app.SidebarSignals().WatchSessions()
+		return hasChildren() && sidebarsess.IsParentSessionCollapsed(a.app, sessionID)
 	}
 	selected := func() bool {
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.WatchStageNav()
+		_ = a.app.SidebarSignals().WatchSessions()
 		return a.isSessionHighlighted(sessionID)
 	}
 	openContextMenuAt := func(pt ui.Point) {
@@ -487,12 +429,12 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 	var shell ui.Element
 	kbFocused := ui.NewMemo(func() bool { return kbModeSig.Get() && shell != (ui.Element{}) && shell.FocusWithin() })
 	revealMemo := ui.NewMemo(func() bool { return hoveredSig.Get() || kbFocused.Get() || menuOpen() })
-	showFoldMemo := ui.NewMemo(func() bool { return hasChildren && (hoveredSig.Get() || kbFocused.Get()) })
+	showFoldMemo := ui.NewMemo(func() bool { return hasChildren() && (hoveredSig.Get() || kbFocused.Get()) })
 
 	decMemo := ui.NewMemo(func() pluginsurface.SessionRowDecoration {
 		_ = refreshTick.Get()
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		_ = a.app.SidebarSignals().WatchSessions()
+		_ = a.app.PluginsSignals().WatchSessionMark()
 		if a.app.PluginSurfaces == nil {
 			return pluginsurface.SessionRowDecoration{}
 		}
@@ -510,7 +452,7 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 	}
 	if opts.canDrag {
 		shellAttrs = append(shellAttrs, s.Opacity(func() float32 {
-			_ = a.app.Signals.Watch(kit.DomainSidebar)
+			_ = a.app.SidebarSignals().WatchDrag()
 			if a.app.SessionList.SessDrag.Started && a.app.SessionList.SessDrag.SessionID == sessionID {
 				return 0.4
 			}
@@ -550,7 +492,7 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 		ui.Show(showFoldMemo, func() {
 			ui.DynamicOn(collapsed, func(isCollapsed bool) {
 				foldBtn := sidebarsess.BuildThreadFoldButton(
-					a.app, rowKey+"-fold", sessionID, title, isCollapsed,
+					a.app, rowKey+"-fold", sessionID, titleFn, isCollapsed,
 					a.app.ReduceMotion() || r.Peek().Reduced, openContextMenuFromEl,
 				)
 				bindSessionRowKbFocus(foldBtn, kbModeSig)

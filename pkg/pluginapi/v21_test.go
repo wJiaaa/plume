@@ -447,6 +447,7 @@ func TestV21EngineTurnRequestContextFieldsAndMediaURI(t *testing.T) {
 		"text":"inspect shot",
 		"attachments":[{"uri":"/tmp/shot.png","mediaUri":"media://_session/shot.png","mimeType":"image/png","alt":"shot.png"}],
 		"systemPromptAppend":"Always answer concisely.",
+		"turnContext":"<workspace_panel_state>preview</workspace_panel_state>",
 		"briefing":"Prior session summary.",
 		"mcpServers":[{"name":"plume","url":"http://127.0.0.1:41234/mcp/r1","headers":{"Authorization":"Bearer tok123"}}]
 	}`)
@@ -454,8 +455,8 @@ func TestV21EngineTurnRequestContextFieldsAndMediaURI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecodeEngineTurnRequest with context fields failed: %v", err)
 	}
-	if tr.SystemPromptAppend != "Always answer concisely." || tr.Briefing != "Prior session summary." {
-		t.Fatalf("unexpected prompt/briefing: %+v", tr)
+	if tr.SystemPromptAppend != "Always answer concisely." || tr.TurnContext != "<workspace_panel_state>preview</workspace_panel_state>" || tr.Briefing != "Prior session summary." {
+		t.Fatalf("unexpected prompt/turnContext/briefing: %+v", tr)
 	}
 	if len(tr.Attachments) != 1 || tr.Attachments[0].MediaURI != "media://_session/shot.png" {
 		t.Fatalf("unexpected attachments: %+v", tr.Attachments)
@@ -468,6 +469,7 @@ func TestV21EngineTurnRequestContextFieldsAndMediaURI(t *testing.T) {
 		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo","attachments":[{"uri":"/a.png","mediaUri":"file:///etc/passwd"}]}`,
 		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo","attachments":[{"uri":"/a.png","mediaUri":"media://../etc/passwd"}]}`,
 		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo","systemPromptAppend":"` + strings.Repeat("a", MaxEngineSystemPromptBytes+1) + `"}`,
+		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo","turnContext":"` + strings.Repeat("c", MaxEngineTurnContextBytes+1) + `"}`,
 		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo","briefing":"` + strings.Repeat("b", MaxEngineBriefingBytes+1) + `"}`,
 		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo","mcpServers":[{"name":"BadName","url":"http://127.0.0.1:1/mcp"}]}`,
 		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo","mcpServers":[{"name":"plume","url":"http://:8080/mcp"}]}`,

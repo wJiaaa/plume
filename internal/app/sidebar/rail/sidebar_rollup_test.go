@@ -9,7 +9,6 @@ import (
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/session"
@@ -60,7 +59,8 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 		Sessions: sessHost,
 		OpenSession: func(sid string) {
 			opened = append(opened, sid)
-			a.CurrentID = sid
+			a.CommitActiveSession(sid)
+			a.SyncStageNav()
 			sidebarsess.MarkSessionViewed(a, sessHost, sid)
 		},
 		IsSessionHighlightedInSidebar: func(sid string) bool { return sid == a.CurrentID },
@@ -121,7 +121,7 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 	a.AgentRuntime.Approvals = []*state.PendingApproval{
 		{Req: agent.ApprovalRequest{ID: "ap-sub", SessionID: "sub-side", ToolName: "bash"}},
 	}
-	a.Prefs.CollapsedSections = []string{state.SectionKeyRecent}
+	a.Prefs.SetCollapsedSections([]string{state.SectionKeyRecent})
 
 	tester := ui.NewTester(func() {
 		ui.Box().Style(s.Width(260), s.Height(540)).Children(func() {
@@ -144,8 +144,8 @@ func TestSidebarSubsessionFilterSpawnedNestingAndStatusRollup(t *testing.T) {
 	}
 
 	// 展开「聊天」分组，推进折叠展开动效并验证嵌套顶层 SpawnedFrom 会话可见且点击父会话正常跳转。
-	a.Prefs.CollapsedSections = nil
-	a.Signals.Notify(kit.DomainSidebar)
+	a.Prefs.SetCollapsedSections(nil)
+	a.SidebarSignals().BumpSessions()
 	tester.Frame()
 	tester.Advance(400 * time.Millisecond)
 	tester.Frame()
@@ -215,13 +215,12 @@ func TestSidebarExitsBreathingAndShowsDoneWhenTurnFinishesWithLingeringBgJob(t *
 	}
 
 	// 注意此处刻意开启 Reduced=false，以真实校验运行中开钟与结束后严格停钟（NeedsFrame 归零）。
-	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	pal.Reduced = false
 	tester := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Box().Style(s.Width(260), s.Height(320)).Children(func() {
-				BuildSidebar(a, h, 260, 1, 0)
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Box().Style(s.Width(260), s.Height(320)).Children(func() {
+			BuildSidebar(a, h, 260, 1, 0)
 		})
 	}, 280, 360)
 	defer tester.Close()
@@ -238,7 +237,7 @@ func TestSidebarExitsBreathingAndShowsDoneWhenTurnFinishesWithLingeringBgJob(t *
 	a.Views["s-visible-done"].Cancel = nil
 	a.Views["s-bg-done"].Cancel = nil
 	sidebarsess.SetSessionActivity(a, "s-bg-done", state.ActivityDone)
-	a.Signals.Notify(kit.DomainSidebar)
+	a.SidebarSignals().BumpSessions()
 	tester.Frame()
 	tester.Frame()
 

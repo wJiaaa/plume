@@ -107,6 +107,33 @@ type MemoryPreviewState struct {
 	LastUsage          pluginapi.EngineTurnUsage
 	LastSummarizeError string
 	SessionHints       map[string]MemoryUpdateHint
+	hintRev            *ui.Signal[uint64]
+}
+
+// HintRevSignal 惰性初始化并返回项目记忆更新轻提示与预览弹窗共用的单一修订号信号。
+func (s *MemoryPreviewState) HintRevSignal() *ui.Signal[uint64] {
+	if s == nil {
+		return nil
+	}
+	if s.hintRev == nil {
+		s.hintRev = ui.NewSignal(uint64(0))
+	}
+	return s.hintRev
+}
+
+// WatchHintRev 响应式订阅项目记忆更新轻提示与预览弹窗变更修订号。
+func (s *MemoryPreviewState) WatchHintRev() uint64 {
+	if sig := s.HintRevSignal(); sig != nil {
+		return sig.Get()
+	}
+	return 0
+}
+
+// BumpHintRev 在主线程递增项目记忆更新轻提示与预览弹窗修订号。
+func (s *MemoryPreviewState) BumpHintRev() {
+	if sig := s.HintRevSignal(); sig != nil {
+		sig.Set(sig.Peek() + 1)
+	}
 }
 
 // SetSessionHint 记录某会话对应的最新项目记忆更新轻提示。
@@ -118,6 +145,7 @@ func (s *MemoryPreviewState) SetSessionHint(sessionID string, hint MemoryUpdateH
 		s.SessionHints = map[string]MemoryUpdateHint{}
 	}
 	s.SessionHints[sessionID] = hint
+	s.BumpHintRev()
 }
 
 // SessionHint 读取指定会话待展示的项目记忆更新轻提示。
@@ -134,7 +162,11 @@ func (s *MemoryPreviewState) DismissSessionHint(sessionID string) {
 	if s == nil || sessionID == "" || len(s.SessionHints) == 0 {
 		return
 	}
+	if _, ok := s.SessionHints[sessionID]; !ok {
+		return
+	}
 	delete(s.SessionHints, sessionID)
+	s.BumpHintRev()
 }
 
 // SyncSummarizeCapability 同步最新的 MEMORY.md 三级整理能力快照到预览状态。
@@ -202,6 +234,20 @@ func (s *MemoryPreviewState) Show(ref memory.MemoryFileRef, title, content strin
 	if s == nil {
 		return
 	}
+	s.applyShow(ref, title, content, "")
+	s.BumpHintRev()
+}
+
+// ShowError 打开记忆文件预览弹窗并展示只读读取错误。
+func (s *MemoryPreviewState) ShowError(ref memory.MemoryFileRef, title, errText string) {
+	if s == nil {
+		return
+	}
+	s.applyShow(ref, title, "", strings.TrimSpace(errText))
+	s.BumpHintRev()
+}
+
+func (s *MemoryPreviewState) applyShow(ref memory.MemoryFileRef, title, content, errText string) {
 	resolvedTitle := strings.TrimSpace(title)
 	if resolvedTitle == "" {
 		resolvedTitle = defaultMemoryTitle(ref.Kind, ref.Path)
@@ -217,17 +263,8 @@ func (s *MemoryPreviewState) Show(ref memory.MemoryFileRef, title, content strin
 	s.Content = content
 	s.Chars = chars
 	s.LastPromptedAt = ref.LastPromptedAt
-	s.LoadError = ""
+	s.LoadError = errText
 	resetScroll(&s.Scroll)
-}
-
-// ShowError 打开记忆文件预览弹窗并展示只读读取错误。
-func (s *MemoryPreviewState) ShowError(ref memory.MemoryFileRef, title, errText string) {
-	if s == nil {
-		return
-	}
-	s.Show(ref, title, "")
-	s.LoadError = strings.TrimSpace(errText)
 }
 
 // Close 关闭只读预览弹窗并重置滚动位置。
@@ -238,6 +275,7 @@ func (s *MemoryPreviewState) Close() {
 	s.Open = false
 	s.LoadError = ""
 	resetScroll(&s.Scroll)
+	s.BumpHintRev()
 }
 
 // LastPromptedTime 将 LastPromptedAt（兼容 Unix 秒或毫秒时间戳）转换为 time.Time；<=0 时返回零值。

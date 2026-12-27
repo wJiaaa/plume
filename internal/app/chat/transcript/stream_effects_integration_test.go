@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
 )
@@ -25,7 +24,7 @@ func TestTranscriptLiveStreamAppliesAllFiveEffectsAndWaitIndicators(t *testing.T
 			cfg.Effect = eff
 			cfg.WaitIndicator = markdown.StreamWaitRose
 			a.Prefs.SetStreamText(cfg)
-			a.Prefs.ReduceMotion = "off"
+			a.Prefs.SetReduceMotion("off")
 
 			now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.Local)
 			user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "写一段关于灯塔的开头。", CreatedAt: now}
@@ -37,11 +36,10 @@ func TestTranscriptLiveStreamAppliesAllFiveEffectsAndWaitIndicators(t *testing.T
 			p := theme.Compute(false, s.RGB(59, 130, 246), 0)
 			tt := ui.NewTester(func() {
 				c := ui.Current()
-				theme.With(p, func() {
-					c.Root().Style(s.Background(p.Shell))
-					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-						BuildTranscript(a, &Host{}, sv)
-					})
+				theme.Bind(theme.StaticReader(p))
+				c.Root().Style(s.Background(p.Shell))
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					BuildTranscript(a, &Host{}, sv)
 				})
 			}, 720, 420)
 			tt.SetLocale("zh-Hans")
@@ -52,7 +50,6 @@ func TestTranscriptLiveStreamAppliesAllFiveEffectsAndWaitIndicators(t *testing.T
 			for _, ws := range markdown.AllStreamWaitIndicators {
 				cfg.WaitIndicator = ws
 				a.Prefs.SetStreamText(cfg)
-				a.Signals.Notify(kit.DomainSettings)
 				tt.Frame()
 				tt.Advance(40 * time.Millisecond)
 				if _, ok := findAccessRectContaining(tt, "DeepSeek"); !ok {
@@ -69,7 +66,7 @@ func TestTranscriptLiveStreamAppliesAllFiveEffectsAndWaitIndicators(t *testing.T
 			for _, ch := range chunks {
 				reply.Text += ch
 				reply.SyncStream(true)
-				a.Signals.Notify(kit.DomainChat)
+				a.ViewSignal(sv.Id, sv).BumpMessages()
 				for range 6 {
 					tt.Advance(32 * time.Millisecond)
 					tt.Frame()
@@ -78,8 +75,9 @@ func TestTranscriptLiveStreamAppliesAllFiveEffectsAndWaitIndicators(t *testing.T
 			reply.Done = true
 			reply.FinishedAt = now.Add(2 * time.Second)
 			sv.Cancel = nil
+			a.ViewSignal(sv.Id, sv).BumpRunning()
 			reply.SyncStream(false)
-			a.Signals.Notify(kit.DomainChat)
+			a.ViewSignal(sv.Id, sv).BumpMessages()
 			for range 25 {
 				tt.Advance(32 * time.Millisecond)
 				tt.Frame()
@@ -115,7 +113,7 @@ func TestTranscriptNarrationSettlesCleanlyWhenToolStartsWhileMessageNotDone(t *t
 			cfg.Effect = eff
 			cfg.WaitIndicator = markdown.StreamWaitRose
 			a.Prefs.SetStreamText(cfg)
-			a.Prefs.ReduceMotion = "off"
+			a.Prefs.SetReduceMotion("off")
 
 			now := time.Date(2026, 12, 14, 19, 50, 0, 0, time.Local)
 			user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "重新给我写个", CreatedAt: now}
@@ -127,11 +125,10 @@ func TestTranscriptNarrationSettlesCleanlyWhenToolStartsWhileMessageNotDone(t *t
 			p := theme.Compute(false, s.RGB(59, 130, 246), 0)
 			tt := ui.NewTester(func() {
 				c := ui.Current()
-				theme.With(p, func() {
-					c.Root().Style(s.Background(p.Shell))
-					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-						BuildTranscript(a, &Host{}, sv)
-					})
+				theme.Bind(theme.StaticReader(p))
+				c.Root().Style(s.Background(p.Shell))
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					BuildTranscript(a, &Host{}, sv)
 				})
 			}, 740, 360)
 			tt.SetLocale("zh-Hans")
@@ -139,14 +136,14 @@ func TestTranscriptNarrationSettlesCleanlyWhenToolStartsWhileMessageNotDone(t *t
 			// 1. 旁白分片流入（此时工具尚未开始）。
 			reply.Text = narration[:len("行，换一篇。这次不写司机了，")]
 			reply.SyncStream(true)
-			a.Signals.Notify(kit.DomainChat)
+			a.ViewSignal(sv.Id, sv).BumpMessages()
 			for range 4 {
 				tt.Advance(32 * time.Millisecond)
 				tt.Frame()
 			}
 			reply.Text = narration
 			reply.SyncStream(true)
-			a.Signals.Notify(kit.DomainChat)
+			a.ViewSignal(sv.Id, sv).BumpMessages()
 			tt.Advance(32 * time.Millisecond)
 			tt.Frame()
 
@@ -160,7 +157,7 @@ func TestTranscriptNarrationSettlesCleanlyWhenToolStartsWhileMessageNotDone(t *t
 				StartedAt: now.Add(300 * time.Millisecond),
 			}}
 			reply.SyncStream(true)
-			a.Signals.Notify(kit.DomainChat)
+			a.ViewSignal(sv.Id, sv).BumpMessages()
 
 			// 推进 600ms，旁白必须已完全清尾落定为高对比纯黑实字。
 			for range 20 {
@@ -221,7 +218,7 @@ func TestTranscriptHighSpeedStreamFollowsBottomAndPreservesVisualEffect(t *testi
 	cfg.Effect = markdown.StreamEffectSoftEdge
 	cfg.SoftEdge.Speed = 110
 	a.Prefs.SetStreamText(cfg)
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 
 	now := time.Date(2026, 12, 14, 20, 15, 0, 0, time.Local)
 	user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "给我写个悬疑温情小说吧", CreatedAt: now}
@@ -236,7 +233,6 @@ func TestTranscriptHighSpeedStreamFollowsBottomAndPreservesVisualEffect(t *testi
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0)
 	tt := ui.NewTester(func() {
 		c := ui.Current()
-		theme.ApplyContextWithFont(p, "")
 		theme.Bind(ui.NewSignal(p))
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
@@ -267,7 +263,7 @@ func TestTranscriptHighSpeedStreamFollowsBottomAndPreservesVisualEffect(t *testi
 		}
 		reply.Text += string(chunk)
 		reply.SyncStream(true)
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 
@@ -304,8 +300,9 @@ func TestTranscriptHighSpeedStreamFollowsBottomAndPreservesVisualEffect(t *testi
 	reply.Done = true
 	reply.FinishedAt = now.Add(2 * time.Second)
 	sv.Cancel = nil
+	a.ViewSignal(sv.Id, sv).BumpRunning()
 	reply.SyncStream(false)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	dumpedIn100ms := false
 	for step := 1; step <= 180; step++ {
 		tt.Advance(25 * time.Millisecond)

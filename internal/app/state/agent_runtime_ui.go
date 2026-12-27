@@ -68,6 +68,18 @@ type AgentRuntimeState struct {
 	ExtensionsHub         stateext.HubState
 	MemoryPreview         stateext.MemoryPreviewState
 	SettingsPluginsActive bool
+	PluginsReactive       *PluginsReactiveSignals
+	PanelReactive         *PanelReactiveSignals
+	sessionSignals        map[string]*SessionReactiveSignals
+	approvalsRev          *ui.Signal[uint64]
+	errorTextSig          *ui.Signal[string]
+	anyRunningSig         *ui.Signal[bool]
+	chatBannerRev         *ui.Signal[uint64]
+	viewsRev              *ui.Signal[uint64]
+	bgJobsAndWakeupsRev   *ui.Signal[uint64]
+	scriptsRev            *ui.Signal[uint64]
+	runningScriptsRev     *ui.Signal[uint64]
+	repoScriptsRev        *ui.Signal[uint64]
 }
 
 // LeaveExtensions 若当前处于活动栏「扩展」页则切回「对话」页。
@@ -90,12 +102,7 @@ func (a *App) IsStewardActiveNow() bool {
 
 // GlobalProjectSnapshot 将应用全局偏好转换为供 project.LoadProjectConfigWithGlobal 对比的纯值快照。
 func (a *App) GlobalProjectSnapshot() project.GlobalSnapshot {
-	return prefs.GlobalProjectSnapshot(a.Prefs)
-}
-
-// ApplyProjectRetryPolicy 将项目级重试策略覆写片段深合并至全局重试策略并做合法性归一化。
-func ApplyProjectRetryPolicy(base llm.RetryPolicy, ov *project.RetryPolicyConfig) llm.RetryPolicy {
-	return prefs.ApplyProjectRetryPolicy(base, ov)
+	return prefs.GlobalProjectSnapshot(a.Prefs.Snapshot())
 }
 
 // ExpectAsyncDispatch 委托至 UI 派发子句柄，声明生产异步 UI 生命周期。

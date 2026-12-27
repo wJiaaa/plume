@@ -282,7 +282,8 @@ func TestPlanMinimalRowNoBlueBoxNoTrailingChevronAndFlatList(t *testing.T) {
 				t.Fatalf("[%s] 点击步骤行应触发 OnSelectStep 右侧联动回调，got=%d", tc.name, selectedEvents)
 			}
 			img := tt.Image()
-			bgRGBA := asRGBA(p.Float)
+			cardBg := cardSurfaceColor(p, false)
+			bgRGBA := asRGBA(cardBg)
 			b := step2Btn.Bounds
 			bluePixels := 0
 			topY := int((b.Y - 1) * 2)
@@ -304,7 +305,7 @@ func TestPlanMinimalRowNoBlueBoxNoTrailingChevronAndFlatList(t *testing.T) {
 			trailX1 := int((b.X + b.W - 4) * 2)
 			trailY0 := int(s5Title.Y * 2)
 			trailY1 := int((s5Title.Y + s5Title.H) * 2)
-			_, _, _, trailCount := scanVerticalBounds2x(img, trailX0, trailY0, trailX1, trailY1, p.Float, 18)
+			_, _, _, trailCount := scanVerticalBounds2x(img, trailX0, trailY0, trailX1, trailY1, cardBg, 18)
 			if trailCount > 0 {
 				t.Fatalf("[%s] 非悬停未选中步骤 s5 行尾应保持隐形（悬停才柔和淡入），实际检出 %d 像素", tc.name, trailCount)
 			}

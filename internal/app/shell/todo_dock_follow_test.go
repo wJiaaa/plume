@@ -25,10 +25,10 @@ import (
 func TestDockedTodoLiveProgressAndTranscriptInsertStaysAtEnd(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.Theme = string(mygo.ThemeLight)
+	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
 	h.tester.SetDark(false)
 	h.tester.Resize(1360, 580)
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.setPanelOpen(false)
 
 	sess, err := h.app.RT.Data.Store.Create(context.Background())
@@ -36,7 +36,7 @@ func TestDockedTodoLiveProgressAndTranscriptInsertStaysAtEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess.Title = "随机生成待办清单测试"
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 
 	t0 := time.Now().Add(-90 * time.Second)
 	d1, _ := json.Marshal(workflow.TodoDetails{Todos: []workflow.TodoItem{
@@ -58,8 +58,9 @@ func TestDockedTodoLiveProgressAndTranscriptInsertStaysAtEnd(t *testing.T) {
 			},
 		},
 	}
-	h.app.Views[sess.ID] = view
-	h.app.CurrentID = sess.ID
+	attachTestSessionView(&h.app.App, sess.ID, view)
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 	h.notifyAll()
 	h.settle()
 

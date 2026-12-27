@@ -396,7 +396,7 @@ func TestBuildRuntimeConfigPluginEnabledSnapshot(t *testing.T) {
 	}
 
 	// SyncRuntimeConfig 发布新快照后，后台可读到最新偏好。
-	a := &App{RT: rt, Prefs: p}
+	a := &App{RT: rt, Prefs: NewPrefsStore(p)}
 	a.SyncRuntimeConfig()
 	synced := rt.Config()
 	if !synced.IsPluginEnabled("plume.beta", false) || !synced.IsPluginEnabled("plume.added", false) {

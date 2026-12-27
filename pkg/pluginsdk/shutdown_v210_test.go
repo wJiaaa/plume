@@ -2,9 +2,11 @@ package pluginsdk
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -282,5 +284,31 @@ func TestServerOnShutdownSurvivesImmediateStdinEOF(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("Serve did not finish after OpShutdown + EOF")
+	}
+}
+
+func TestRecoveredPanicReportsDiagnosticWithoutTouchingStdout(t *testing.T) {
+	var diagBuf bytes.Buffer
+	var stdoutBuf bytes.Buffer
+	srv := New(pluginapi.Identity{
+		ID:      "com.example.panicdiag",
+		Version: "1.0.0",
+		API:     pluginapi.V2_13Range,
+	})
+	p := newPeer(context.Background(), srv, &stdoutBuf)
+	p.panicOut = &diagBuf
+	p.v21.panicOut = &diagBuf
+
+	func() {
+		defer p.recoverPanic("onStarted")
+		panic("boom-callback")
+	}()
+
+	if stdoutBuf.Len() != 0 {
+		t.Fatalf("expected panic diagnostics never to write stdout, got %q", stdoutBuf.String())
+	}
+	got := diagBuf.String()
+	if !strings.Contains(got, "[plume-pluginsdk] panic recovered in onStarted: boom-callback") || !strings.Contains(got, "TestRecoveredPanicReportsDiagnosticWithoutTouchingStdout") {
+		t.Fatalf("expected panic message and stack trace in diagnostic writer, got %q", got)
 	}
 }

@@ -14,22 +14,10 @@ import (
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
-
-// currentUIContext 返回当前渲染/事件回调绑定的窗口上下文，在无头纯逻辑或外部快捷键调用中无活跃窗口时安全返回 nil。
-func currentUIContext() (c *ui.Context) {
-	defer func() { _ = recover() }()
-	return ui.Current()
-}
-
-func currentLocale() string {
-	if uiCtx := currentUIContext(); uiCtx != nil {
-		return uiCtx.Locale()
-	}
-	return ""
-}
 
 func isElementFocused(el ui.Element) bool {
 	if !el.Valid() {
@@ -45,7 +33,7 @@ func isElementFocusWithin(el ui.Element) bool {
 	return ui.Untrack(el.FocusWithin)
 }
 
-func focusElementDeferred(ref *ui.Element) {
+func (c *Controller) focusElementDeferred(ref *ui.Element) {
 	if ref == nil {
 		return
 	}
@@ -53,7 +41,7 @@ func focusElementDeferred(ref *ui.Element) {
 		ref.Focus()
 		return
 	}
-	if uiCtx := currentUIContext(); uiCtx != nil {
+	if uiCtx := c.activePanelUICtx(); uiCtx != nil {
 		uiCtx.Post(func() {
 			if ref.Valid() {
 				ref.Focus()
@@ -123,7 +111,7 @@ func (c *Controller) panelAvailabilityContextFor(sid string) stateplugins.PanelA
 	page := state.IsPanelScopeKey(cleanID)
 	cwd, scopeSessions := "", false
 	if c != nil {
-		cwd = strings.TrimSpace(c.app.SessionCWD(cleanID))
+		cwd = strings.TrimSpace(ui.Untrack(func() string { return c.app.SessionCWD(cleanID) }))
 		sc := c.app.PanelScope()
 		scopeSessions = page && sc != nil && sc.Key == cleanID && len(sc.Sessions) > 0
 	}
@@ -177,7 +165,7 @@ func (c *Controller) canOpenPanelKind(kind state.PanelTabKind) bool {
 	if c.hasDockedTabOfKind(kind) {
 		return true
 	}
-	return c.isPanelKindAvailable(c.currentPanelSessionID(), kind, locales.In(currentLocale()))
+	return c.isPanelKindAvailable(c.currentPanelSessionID(), kind, locales.In(locales.ActiveLocale()))
 }
 
 func (c *Controller) rememberPluginPanelMeta(spec stateplugins.PluginPanelSpec) {
@@ -362,7 +350,7 @@ func (c *Controller) buildPanelTabIconWithBadge(ref statewf.PanelTabRef, fg s.Co
 	icon := c.TabIconFor(ref)
 	icoKey := fmt.Sprintf("panel-tab-ico-%d", ref.ID)
 	ui.Box().Style(s.Width(13), s.Height(13), s.NoShrink(true)).Children(func() {
-		kit.AnimatedIcon(icoKey, icon, 13, fg, hovered)
+		action.AnimatedIcon(icoKey, icon, 13, fg, hovered)
 		if unreadFn != nil {
 			ui.Show(unreadFn, func() {
 				ui.Box().Style(
@@ -382,10 +370,14 @@ func (c *Controller) interceptPluginPanelClose(ref statewf.PanelTabRef) bool {
 	tabID := ref.ID
 	intercepted := c.host.InterceptClosePanelTab(tabID, ref.Kind, func() {
 		c.Close(tabID, true)
-		c.notifyPlugins()
+		if ps := c.app.PluginsSignals(); ps != nil {
+			ps.BumpUIMount()
+		}
 	})
 	if intercepted {
-		c.notifyPlugins()
+		if ps := c.app.PluginsSignals(); ps != nil {
+			ps.BumpUIMount()
+		}
 	}
 	return intercepted
 }
@@ -394,17 +386,10 @@ func (c *Controller) buildPluginPanelOverlays() {
 	if c == nil || c.host == nil || c.host.BuildPluginPanelOverlays == nil {
 		return
 	}
-	type overlayKey struct {
-		pluginVer uint64
-		locale    string
-	}
-	ui.DynamicOn(func() overlayKey {
-		return overlayKey{
-			pluginVer: c.app.Signals.Watch(kit.DomainPlugins),
-			locale:    locales.ActiveLocale(),
-		}
-	}, func(k overlayKey) {
-		c.host.BuildPluginPanelOverlays(locales.In(k.locale))
+	ui.DynamicOn(func() uint64 {
+		return c.app.PluginsSignals().WatchUIMount()
+	}, func(uint64) {
+		c.host.BuildPluginPanelOverlays()
 	})
 }
 
@@ -449,7 +434,7 @@ func (c *Controller) resolvePanelSessionContext(ref statewf.PanelTabRef) (
 }
 
 func (c *Controller) launchPluginPanelKind(kind state.PanelTabKind) {
-	m := locales.In(currentLocale())
+	m := locales.In(locales.ActiveLocale())
 	spec, ok := c.findPluginPanelSpec(string(kind), m)
 	if !ok {
 		return
@@ -468,20 +453,37 @@ func (c *Controller) launchPluginPanelKind(kind state.PanelTabKind) {
 }
 
 func (c *Controller) buildPluginPanelTabContent(ref statewf.PanelTabRef, bodyW func() float32) {
-	sessionID, ownerSessionID, popout, windowID, newWebView := c.resolvePanelSessionContext(ref)
-	cwd := c.app.SessionCWD(sessionID)
+	type pluginCtxSnap struct {
+		sessionID      string
+		ownerSessionID string
+		popout         bool
+		windowID       string
+		newWebView     func(mygo.WebViewOptions) *mygo.WebView
+		cwd            string
+	}
+	ctxSnap := ui.Untrack(func() pluginCtxSnap {
+		sid, ownerSID, pop, winID, wv := c.resolvePanelSessionContext(ref)
+		return pluginCtxSnap{
+			sessionID:      sid,
+			ownerSessionID: ownerSID,
+			popout:         pop,
+			windowID:       winID,
+			newWebView:     wv,
+			cwd:            c.app.SessionCWD(sid),
+		}
+	})
+	sessionID, ownerSessionID := ctxSnap.sessionID, ctxSnap.ownerSessionID
+	popout, windowID := ctxSnap.popout, ctxSnap.windowID
+	newWebView, cwd := ctxSnap.newWebView, ctxSnap.cwd
 
 	host := ui.Column().Key(fmt.Sprintf("panel-plugin-host-%d", ref.ID)).Style(
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.MinWidth(0),
 	)
 	hostSize := host.Size()
-	readWinSize := func() (float32, float32) { return 0, 0 }
-	if uiCtx := currentUIContext(); uiCtx != nil {
-		winSizeSig := uiCtx.Size()
-		readWinSize = func() (float32, float32) {
-			sz := winSizeSig.Get()
-			return sz.Width, sz.Height
-		}
+	winSizeSig := ui.Current().Size()
+	readWinSize := func() (float32, float32) {
+		sz := winSizeSig.Get()
+		return sz.Width, sz.Height
 	}
 	fallbackSize := func() (float32, float32) {
 		winW, winH := readWinSize()
@@ -497,7 +499,7 @@ func (c *Controller) buildPluginPanelTabContent(ref statewf.PanelTabRef, bodyW f
 			} else if c.panelHandle.Valid() && c.panelHandle.Bounds().W > 0 {
 				panelW = max(float32(0), c.panelHandle.Bounds().W-1)
 			} else {
-				panelW = state.NormalizePanelWidth(c.app.Prefs.PanelWidth)
+				panelW = state.NormalizePanelWidth(c.app.Prefs.PanelWidth())
 			}
 		}
 		if popout {
@@ -521,37 +523,30 @@ func (c *Controller) buildPluginPanelTabContent(ref statewf.PanelTabRef, bodyW f
 		return sz
 	})
 	host.Children(func() {
-		// 插件面板体接口接收 locales.Messages，语言作为 DynamicOn 键传入，避免构建体直接读语言。
-		ui.DynamicOn(locales.ActiveLocale, func(locale string) {
-			m := locales.In(locale)
-			spec, specOK := c.findPluginPanelSpec(ref.Kind, m)
-			hasKind := specOK || c.hasPluginPanelKind(ref.Kind)
-			initSize := liveSize.Peek()
-			if !hasKind || c.host == nil || c.host.BuildPluginPanelBody == nil {
-				ui.Box().Key(fmt.Sprintf("panel-plugin-disabled-%d", ref.ID)).Style(
-					s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
-				)
-				return
-			}
-			if title := strings.TrimSpace(spec.Title); title != "" {
-				c.updateTabShellMeta(ref.ID, title, nil)
-			}
-			curWin := c.app.CurrentWindow()
-			req := stateplugins.PanelBodyReq{
-				TabID:          ref.ID,
-				TabKey:         ref.Key,
-				Kind:           ref.Kind,
-				SessionID:      sessionID,
-				OwnerSessionID: ownerSessionID,
-				CWD:            cwd,
-				PanelW:         initSize.Width,
-				PanelH:         initSize.Height,
-				Popout:         popout,
-				Shown:          popout || c.IsPanelOpen() || (curWin != nil && curWin.RenderPane != nil),
-				WindowID:       windowID,
-				NewWebView:     newWebView,
-			}
-			c.host.BuildPluginPanelBody(m, req)
-		})
+		// 面板主体不再包裹语言 DynamicOn，避免切语言重建插件面板；标签标题统一由 pluginTabLabelFor 响应式维护。
+		hasKind := c.hasPluginPanelKind(ref.Kind)
+		initSize := liveSize.Peek()
+		if !hasKind || c.host == nil || c.host.BuildPluginPanelBody == nil {
+			ui.Box().Key(fmt.Sprintf("panel-plugin-disabled-%d", ref.ID)).Style(
+				s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
+			)
+			return
+		}
+		curWin := c.app.CurrentWindow()
+		req := stateplugins.PanelBodyReq{
+			TabID:          ref.ID,
+			TabKey:         ref.Key,
+			Kind:           ref.Kind,
+			SessionID:      sessionID,
+			OwnerSessionID: ownerSessionID,
+			CWD:            cwd,
+			PanelW:         initSize.Width,
+			PanelH:         initSize.Height,
+			Popout:         popout,
+			Shown:          popout || c.IsPanelOpen() || (curWin != nil && curWin.RenderPane != nil),
+			WindowID:       windowID,
+			NewWebView:     newWebView,
+		}
+		c.host.BuildPluginPanelBody(req)
 	})
 }

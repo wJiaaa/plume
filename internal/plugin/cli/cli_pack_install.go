@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -370,7 +371,9 @@ func atomicReplaceDir(staging, dest string) error {
 	}
 	if err := atomicfile.RenameWithRetry(staging, dest); err != nil {
 		if hasOld {
-			_ = atomicfile.RenameWithRetry(backup, dest) // 尽力回滚旧目录
+			if rbErr := atomicfile.RenameWithRetry(backup, dest); rbErr != nil {
+				log.Printf("plume: plugincli rollback dir %q failed: %v", dest, rbErr)
+			}
 		}
 		return err
 	}

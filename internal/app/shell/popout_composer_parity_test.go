@@ -70,15 +70,15 @@ func TestPopoutComposerFullToolbarAndNarrowDegradation(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	h.app.Sessions = []session.Summary{s}
-	h.app.Views[s.ID] = &state.SessionView{
+	h.app.ReplaceSessionList([]session.Summary{s})
+	attachTestSessionView(&h.app.App, s.ID, &state.SessionView{
 		Id:            s.ID,
 		GroupExpanded: map[string]bool{},
 		Messages: []*state.ChatMessage{
 			{Id: 1, Seq: 0, Mine: true, Text: "你好", Done: true, CreatedAt: now},
 			{Id: 2, Seq: 1, Mine: false, Text: "收到", Done: true, ModelID: "magpie/m1", Usage: &llm.Usage{Input: 4000, Output: 1000, Total: 5000}, CreatedAt: now, FinishedAt: now},
 		},
-	}
+	})
 	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, s.ID)
 	sw := h.app.SessionWindows[s.ID]
 	if sw == nil {
@@ -143,7 +143,7 @@ func TestPopoutComposerPopoversIsolatedFromMainWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = []session.Summary{sB, sA}
+	h.app.ReplaceSessionList([]session.Summary{sB, sA})
 	h.app.sessions.OpenSession(sA.ID)
 	h.applyUntil("加载 sA", func() bool { return h.app.Views[sA.ID] != nil && !h.app.Views[sA.ID].Loading })
 
@@ -247,7 +247,7 @@ func TestPopoutComposerAttachmentsPasteApprovalAndCloseCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = []session.Summary{sB, sA}
+	h.app.ReplaceSessionList([]session.Summary{sB, sA})
 	h.app.sessions.OpenSession(sA.ID)
 	h.applyUntil("加载 sA", func() bool { return h.app.Views[sA.ID] != nil && !h.app.Views[sA.ID].Loading })
 	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, sB.ID)
@@ -317,8 +317,7 @@ func TestPopoutComposerAttachmentsPasteApprovalAndCloseCleanup(t *testing.T) {
 	// 3. 展开模型菜单与完全访问确认框期间关闭独立窗，必须清理独立窗作用域避免泄漏与锁死主窗。
 	swWin := sw.EnsureScope(&h.app.App)
 	swPS := swWin.EnsurePane(sw.Pane)
-	swPS.ModelMenu.Open = true
-	swPS.SyncModelMenuSignals()
+	swPS.ModelMenu.SetOpen(true)
 	swWin.SetAnchorPane(sw.Pane)
 	swWin.OpenSessionBypassConfirm(sw.Pane.ID, sB.ID)
 	h.notifyAll()
@@ -332,8 +331,8 @@ func TestPopoutComposerAttachmentsPasteApprovalAndCloseCleanup(t *testing.T) {
 		t.Fatalf("独立窗触发的完全访问确认框不得同时渲染在主窗，main texts=%v", h.tester.Texts())
 	}
 	deskwin.CloseSessionWindow(&h.app.App, sB.ID)
-	if h.app.Window(swWin.WindowID) != nil || swPS.ModelMenu.Open || swWin.AnchorPaneID != "" || swWin.Confirms.Bypass != nil || swWin.Confirms.TargetPaneID != "" {
+	if h.app.Window(swWin.WindowID) != nil || swPS.ModelMenu.IsOpen() || swWin.AnchorPaneID != "" || swWin.Confirms.PeekBypass() != nil || swWin.Confirms.TargetPaneID != "" {
 		t.Fatalf("关闭独立窗应清空归属该窗的弹层与确认框态：winAlive=%v model=%v anchor=%q bypass=%+v target=%q",
-			h.app.Window(swWin.WindowID) != nil, swPS.ModelMenu.Open, swWin.AnchorPaneID, swWin.Confirms.Bypass, swWin.Confirms.TargetPaneID)
+			h.app.Window(swWin.WindowID) != nil, swPS.ModelMenu.IsOpen(), swWin.AnchorPaneID, swWin.Confirms.PeekBypass(), swWin.Confirms.TargetPaneID)
 	}
 }

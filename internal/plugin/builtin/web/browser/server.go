@@ -81,7 +81,6 @@ type browserPlugin struct {
 	// mu 仅保护内存状态快照，严禁在持锁期间调用 host.WebBrowser() / host.PublishUI() / host.HostAction()。
 	mu              sync.Mutex
 	host            *pluginsdk.Host
-	locale          string
 	sessions        map[string]*sessionState
 	mountedPanels   map[string]surfaceMountState
 	mountedSettings map[string]surfaceMountState
@@ -111,7 +110,6 @@ func NewServer(id pluginapi.Identity) (*pluginsdk.Server, pluginapi.Manifest) {
 
 	p := &browserPlugin{
 		readyCh:         make(chan struct{}),
-		locale:          srv.Locale(),
 		sessions:        make(map[string]*sessionState),
 		mountedPanels:   make(map[string]surfaceMountState),
 		mountedSettings: make(map[string]surfaceMountState),
@@ -164,9 +162,6 @@ func (p *browserPlugin) handleStarted(ctx context.Context, host *pluginsdk.Host)
 
 		p.mu.Lock()
 		p.host = host
-		if host != nil {
-			p.locale = host.Locale()
-		}
 		p.mu.Unlock()
 
 		// 启动期尽力预热持久化浏览器设置与插件私有书签缓存；若宿主尚未就绪则在后续 RPC 重试。
@@ -198,16 +193,6 @@ func (p *browserPlugin) resolveHost(host *pluginsdk.Host) *pluginsdk.Host {
 	h := p.host
 	p.mu.Unlock()
 	return h
-}
-
-func (p *browserPlugin) currentLocale(host *pluginsdk.Host) string {
-	p.mu.Lock()
-	loc := p.locale
-	p.mu.Unlock()
-	if loc == "" && host != nil {
-		loc = host.Locale()
-	}
-	return loc
 }
 
 func (p *browserPlugin) getOrCreateSessionLocked(sessionID string) *sessionState {
@@ -288,14 +273,13 @@ func (p *browserPlugin) handleUIUnmount(ctx context.Context, body pluginapi.UIUn
 	return nil
 }
 
-func (p *browserPlugin) handleLocaleChanged(ctx context.Context, locale string, host *pluginsdk.Host) error {
+func (p *browserPlugin) handleLocaleChanged(ctx context.Context, _ string, host *pluginsdk.Host) error {
 	if err := p.waitReady(ctx); err != nil {
 		return err
 	}
 	targetHost := p.resolveHost(host)
 
 	p.mu.Lock()
-	p.locale = locale
 	type sessTabs struct {
 		sid  string
 		tabs []pluginapi.BrowserTabView

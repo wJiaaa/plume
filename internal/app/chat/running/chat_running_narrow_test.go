@@ -17,7 +17,6 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/tokens/theme"
 )
@@ -51,7 +50,7 @@ func TestNarrowRunningRowSingleLine28pxAndPriorityCollapse(t *testing.T) {
 		CurrentID: sv.Id,
 		Views:     map[string]*state.SessionView{sv.Id: sv},
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeChild)
 	cp.SessionID = sv.Id
@@ -60,13 +59,12 @@ func TestNarrowRunningRowSingleLine28pxAndPriorityCollapse(t *testing.T) {
 		w := width
 		var wrapSize ui.Reader[ui.Size]
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Column().Style(s.Width(w), s.Padding(8)).Children(func() {
-					wrap := ui.Box().Style(s.Width(s.Fill))
-					wrapSize = wrap.Size()
-					wrap.Children(func() {
-						BuildRunningIndicatorFor(a, sv, cp, []*state.ChatMessage{reply}, reply)
-					})
+			theme.Bind(theme.StaticReader(p))
+			ui.Column().Style(s.Width(w), s.Padding(8)).Children(func() {
+				wrap := ui.Box().Style(s.Width(s.Fill))
+				wrapSize = wrap.Size()
+				wrap.Children(func() {
+					BuildRunningIndicatorFor(a, sv, cp, []*state.ChatMessage{reply}, reply)
 				})
 			})
 		}, w, 120)
@@ -126,7 +124,7 @@ func TestNarrowRunningRowSingleLine28pxAndPriorityCollapse(t *testing.T) {
 }
 
 func TestRunningHandoffOverlayStaysSingleLine28pxInNarrowPane(t *testing.T) {
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeChild)
 	cp.SessionID = "sess-handoff-narrow"
@@ -147,10 +145,9 @@ func TestRunningHandoffOverlayStaysSingleLine28pxInNarrowPane(t *testing.T) {
 	visibleSig := ui.NewSignal(false)
 	var motion HandoffMotion
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Box().Style(s.Width(narrowW), s.Height(80), s.Padding(8)).Children(func() {
-				motion = BuildHandoffOverlay(cp, 99, snap, visibleSig.Get, func() bool { return false })
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Box().Style(s.Width(narrowW), s.Height(80), s.Padding(8)).Children(func() {
+			motion = BuildHandoffOverlay(cp, 99, snap, visibleSig.Get, func() bool { return false })
 		})
 	}, narrowW, 80)
 	tt.Frame()
@@ -185,7 +182,7 @@ func TestRunningHandoffOverlayStaysSingleLine28pxInNarrowPane(t *testing.T) {
 }
 
 func TestHandoffOverlayReplySpringAndReducedMotion(t *testing.T) {
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeChild)
 	cp.SessionID = "sess-handoff-spring"
@@ -199,10 +196,9 @@ func TestHandoffOverlayReplySpringAndReducedMotion(t *testing.T) {
 	reducedSig := ui.NewSignal(false)
 	var hm HandoffMotion
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Box().Style(s.Width(420), s.Height(80)).Children(func() {
-				hm = BuildHandoffOverlay(cp, 101, snap, visibleSig.Get, reducedSig.Get)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Box().Style(s.Width(420), s.Height(80)).Children(func() {
+			hm = BuildHandoffOverlay(cp, 101, snap, visibleSig.Get, reducedSig.Get)
 		})
 	}, 420, 80)
 	tt.Frame()
@@ -232,10 +228,9 @@ func TestHandoffOverlayReplySpringAndReducedMotion(t *testing.T) {
 	reducedSig2 := ui.NewSignal(false)
 	var hm2 HandoffMotion
 	tt2 := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Box().Style(s.Width(420), s.Height(80)).Children(func() {
-				hm2 = BuildHandoffOverlay(cp, 102, snap, visibleSig2.Get, reducedSig2.Get)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Box().Style(s.Width(420), s.Height(80)).Children(func() {
+			hm2 = BuildHandoffOverlay(cp, 102, snap, visibleSig2.Get, reducedSig2.Get)
 		})
 	}, 420, 80)
 	tt2.Frame()
@@ -253,7 +248,7 @@ func TestHandoffOverlayReplySpringAndReducedMotion(t *testing.T) {
 }
 
 func TestRunningRowMotionActiveHeightAndSignalsClean(t *testing.T) {
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 	now := time.Now()
 	reply := &state.ChatMessage{
@@ -281,13 +276,12 @@ func TestRunningRowMotionActiveHeightAndSignalsClean(t *testing.T) {
 	var wrapSize ui.Reader[ui.Size]
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(func() s.Length { return s.Px(widthSig.Get()) }), s.Padding(8)).Children(func() {
-				wrap := ui.Box().Style(s.Width(s.Fill))
-				wrapSize = wrap.Size()
-				wrap.Children(func() {
-					BuildRunningIndicatorFor(a, sv, cp, []*state.ChatMessage{reply}, reply)
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(func() s.Length { return s.Px(widthSig.Get()) }), s.Padding(8)).Children(func() {
+			wrap := ui.Box().Style(s.Width(s.Fill))
+			wrapSize = wrap.Size()
+			wrap.Children(func() {
+				BuildRunningIndicatorFor(a, sv, cp, []*state.ChatMessage{reply}, reply)
 			})
 		})
 	}, 540, 100)

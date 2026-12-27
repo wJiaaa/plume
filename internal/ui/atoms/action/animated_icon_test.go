@@ -245,10 +245,9 @@ func TestAnimatedIconHoverMotionAndReducedMode(t *testing.T) {
 			hoveredRed := ui.NewSignal(false)
 			ttReduced := ui.NewTester(func() {
 				c := ui.Current()
+				theme.Bind(theme.StaticReader(pRed))
 				c.Root().Style(s.Background(pRed.Shell), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					theme.With(pRed, func() {
-						AnimatedIcon("anim-red-"+tc.name, tc.icon, 24, pRed.Ink, hoveredRed)
-					})
+					AnimatedIcon("anim-red-"+tc.name, tc.icon, 24, pRed.Ink, hoveredRed)
 				})
 			}, 64, 64)
 			ttReduced.Frame()
@@ -271,7 +270,7 @@ func TestActionControlsDefaultEnableLucideAnimated(t *testing.T) {
 		c.Root().Style(s.Background(p.Shell), s.Padding(16), s.Gap(12), s.Align(s.Center)).Children(func() {
 			ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
 				IconButton(IconSpec{Key: "def-trash", Icon: icons.Trash2, Label: func() string { return "删除" }})
-				CopyButton(CopySpec{Key: "def-copy", Label: "复制", Text: func() string { return "hello" }})
+				CopyButton(CopySpec{Key: "def-copy", Label: func() string { return "复制" }, Text: func() string { return "hello" }})
 				Button(ButtonSpec{
 					Key:   "def-allow",
 					Label: func() string { return "允许一次" },
@@ -395,5 +394,61 @@ func TestActionControlsDefaultEnableLucideAnimated(t *testing.T) {
 		}
 		_ = png.Encode(sf, sst.Image())
 		_ = sf.Close()
+	}
+}
+
+func TestAnimatedIconNamedBoolAndNilReaders(t *testing.T) {
+	type customBool bool
+
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	renderOne := func(build func()) *image.RGBA {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			theme.Bind(theme.StaticReader(p))
+			c.Root().Style(s.Background(p.Shell))
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(build)
+		}, 64, 64)
+		defer tt.Close()
+		tt.Frame()
+		if u := tt.Untracked(); len(u) > 0 {
+			t.Fatalf("Untracked: %v", u)
+		}
+		if w := tt.OwnedWrites(); len(w) > 0 {
+			t.Fatalf("OwnedWrites: %v", w)
+		}
+		if se := tt.StaticEffects(); len(se) > 0 {
+			t.Fatalf("StaticEffects: %v", se)
+		}
+		return cloneRGBA(tt.Image())
+	}
+
+	plainIdle := renderOne(func() { AnimatedIcon("ai-plain-idle", icons.ArrowRight, 20, p.Ink, false) })
+	plainHover := renderOne(func() { AnimatedIcon("ai-plain-hover", icons.ArrowRight, 20, p.Ink, true) })
+	namedIdle := renderOne(func() { AnimatedIcon("ai-named-idle", icons.ArrowRight, 20, p.Ink, customBool(false)) })
+	namedHover := renderOne(func() { AnimatedIcon("ai-named-hover", icons.ArrowRight, 20, p.Ink, customBool(true)) })
+
+	if diffPixels(namedIdle, namedHover) == 0 {
+		t.Fatal("AnimatedIcon 传入具名 customBool(true) 不应退化为静息态")
+	}
+	if diffPixels(namedHover, plainHover) != 0 {
+		t.Fatal("AnimatedIcon 传入具名 customBool(true) 渲染像素应与 bool(true) 一致")
+	}
+	if diffPixels(namedIdle, plainIdle) != 0 {
+		t.Fatal("AnimatedIcon 传入具名 customBool(false) 渲染像素应与 bool(false) 一致")
+	}
+
+	var (
+		nilFn    func() bool
+		nilSig   *ui.Signal[bool]
+		nilAsync *ui.Async[bool]
+	)
+	if diffPixels(renderOne(func() { AnimatedIcon("ai-nil-fn", icons.ArrowRight, 20, p.Ink, nilFn) }), plainIdle) != 0 {
+		t.Fatal("AnimatedIcon 传入 nil func() bool 应安全退化为静息态")
+	}
+	if diffPixels(renderOne(func() { AnimatedIcon("ai-nil-sig", icons.ArrowRight, 20, p.Ink, nilSig) }), plainIdle) != 0 {
+		t.Fatal("AnimatedIcon 传入 nil *ui.Signal[bool] 应安全退化为静息态")
+	}
+	if diffPixels(renderOne(func() { AnimatedIcon("ai-nil-async", icons.ArrowRight, 20, p.Ink, nilAsync) }), plainIdle) != 0 {
+		t.Fatal("AnimatedIcon 传入 nil *ui.Async[bool] 应安全退化为静息态")
 	}
 }

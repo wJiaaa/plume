@@ -51,8 +51,7 @@ func (a *view) isSessionVisibleOnScreen(sid string) bool {
 	return !a.app.IsCompactWindow() && a.app.Composer.Panes.HasSession(sid)
 }
 
-func (a *view) notificationEntries(m locales.Messages) []NotificationEntry {
-	p := theme.Reader().Get()
+func (a *view) notificationEntries(m locales.Messages, p theme.Palette) []NotificationEntry {
 	var out []NotificationEntry
 	bySession := map[string]int{}
 	for _, sess := range a.app.Sessions {
@@ -145,12 +144,8 @@ func (a *view) unreadNotificationCount() int {
 	}
 	n := len(seenSessions)
 	if a.host.NotificationItems != nil {
-		loc := ""
-		if a.app.Host.ChosenLocale != nil {
-			loc = a.app.Host.ChosenLocale()
-		}
 		seenPlugin := map[string]bool{}
-		for i, item := range a.host.NotificationItems(locales.In(loc)) {
+		for i, item := range a.host.NotificationItems(locales.In(locales.ActiveLocale())) {
 			if !item.Unread {
 				continue
 			}
@@ -304,23 +299,23 @@ func (a *view) openToastTroubleshootDraft(t ui.Toast) {
 	}
 	draft := "请帮我排查以下错误：\n\n" + summary
 	if proj := a.app.CurrentProject(); proj != nil && proj.ID != "" {
-		if a.app.Prefs.SelectedProjectID != proj.ID {
+		if a.app.Prefs.SelectedProjectID() != proj.ID {
 			a.app.SelectDraftProject(proj.ID)
 			a.app.SavePreferences()
 		}
 	}
 	a.app.CloseSettings()
 	mainWin := a.app.MainWindow()
-	mainWin.CmdK.Open = false
-	mainWin.SyncCmdKSignals()
+	mainWin.CmdK.Close()
 	mainWin.CloseTransientPopovers()
-	a.app.LeavePluginRailPage()
-	a.app.AgentRuntime.LeaveExtensions()
 	if a.host.OpenSession != nil {
 		a.host.OpenSession("")
 	} else {
+		a.app.LeavePluginRailPage()
+		a.app.AgentRuntime.LeaveExtensions()
 		a.app.ActivePane().SessionID = ""
 		a.app.CommitActiveSession("")
+		a.app.SyncStageNav()
 	}
 	active := a.app.ActivePane()
 	composer := active.EnsureComposer()
@@ -329,7 +324,9 @@ func (a *view) openToastTroubleshootDraft(t ui.Toast) {
 	if composer.InputHandle.Valid() {
 		composer.InputHandle.Focus()
 	}
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings, kit.DomainComposer, kit.DomainLayout)
+	compSig := composer.ComposerSignals()
+	compSig.PushDraftSync(draft, false, false, true)
+	compSig.BumpDraft()
 	if a.app.Host.FocusMainWindow != nil {
 		a.app.Host.FocusMainWindow()
 	}

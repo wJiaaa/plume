@@ -4,7 +4,6 @@ package diagnostics
 import (
 	"os"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -27,11 +26,7 @@ func BuildTasksOverlays(st *statediag.JobsPanelState, host TasksHost) {
 	ic := host.Icons.Resolve()
 	initNow := host.Now
 	if initNow.IsZero() {
-		if c := ui.Current(); c != nil {
-			initNow = c.Now()
-		} else {
-			initNow = time.Now()
-		}
+		initNow = ui.Current().Now()
 	}
 	bridge, _ := acquireTasksBridge(st, initNow)
 	watchExternalRevision(host.Revision, bridge.syncFromState)
@@ -101,10 +96,10 @@ func buildFullLogModal(st *statediag.JobsPanelState, host TasksHost, bridge *tas
 				s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(theme.Space16), s.Gap(theme.Space10),
 			).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-					ui.Icon(ic.Terminal).Style(s.Width(15), s.Height(15), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.NoShrink(true))
+					ui.Icon(ic.Terminal).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 					ui.Text(locales.DiagFullLogTitle).Style(
 						s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold),
-						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.Grow(1), s.MinWidth(0),
+						s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0),
 					)
 					ui.Show(func() bool {
 						_ = bridge.rev.Get()

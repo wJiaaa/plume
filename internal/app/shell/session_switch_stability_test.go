@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
@@ -107,7 +106,7 @@ func assertZeroCreep(t *testing.T, label string, frameIdx int, base, cur switchF
 func TestSessionSwitchZeroGhostingAndZeroFrameCreep(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.Resize(1400, 860)
 	h.settle()
 
@@ -122,11 +121,11 @@ func TestSessionSwitchZeroGhostingAndZeroFrameCreep(t *testing.T) {
 	)
 
 	now := time.Now().UnixMilli()
-	h.app.Sessions = []session.Summary{
+	h.app.ReplaceSessionList([]session.Summary{
 		{ID: sidA, Title: "会话A-运行中宽面板", MessageCount: 2, UpdatedAt: now},
 		{ID: sidB, Title: "会话B-无面板幽灵词", MessageCount: 2, UpdatedAt: now - 1000},
 		{ID: sidC, Title: "会话C-窄右侧面板", MessageCount: 2, UpdatedAt: now - 2000},
-	}
+	})
 
 	viewA := make031SessionView(sidA, "帮我重构会话切换管线", "正在执行计划步骤…", true)
 	viewA.Queue = []session.QueueItem{
@@ -135,9 +134,9 @@ func TestSessionSwitchZeroGhostingAndZeroFrameCreep(t *testing.T) {
 	viewB := make031SessionView(sidB, "检查一下测试覆盖率", "核心单测已就绪。\n\n:followup["+followupBText+"]", false)
 	viewC := make031SessionView(sidC, "看一下窄面板排版", "窄面板会话回复完成。", false)
 
-	h.app.Views[sidA] = viewA
-	h.app.Views[sidB] = viewB
-	h.app.Views[sidC] = viewC
+	attachTestSessionView(&h.app.App, sidA, viewA)
+	attachTestSessionView(&h.app.App, sidB, viewB)
+	attachTestSessionView(&h.app.App, sidC, viewC)
 
 	// 为会话 A 注册运行态统一计划（停靠在输入框正上方）。
 	h.app.AgentRuntime.Workflow.EnsureInit()
@@ -147,7 +146,7 @@ func TestSessionSwitchZeroGhostingAndZeroFrameCreep(t *testing.T) {
 	})
 
 	// 为会话 A / B / C 预设差异化右侧面板状态：A 宽面板 460px、B 关闭面板、C 窄面板 300px。
-	h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{
+	h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{
 		sidA: {
 			Open:  true,
 			Width: 460,
@@ -162,7 +161,7 @@ func TestSessionSwitchZeroGhostingAndZeroFrameCreep(t *testing.T) {
 			Width: 300,
 			Tabs:  []state.SavedPanelTab{{Kind: string(state.PanelFiles)}},
 		},
-	}
+	})
 
 	// 进入会话 A 并稳定。
 	h.app.sessions.OpenSession(sidA)
@@ -299,8 +298,7 @@ func TestSessionSwitchZeroGhostingAndZeroFrameCreep(t *testing.T) {
 	}
 
 	// 4. ReduceMotion="on" 时，全量维度（含 dockH/effDockH/composer-card.Y,H）必须第 1 帧单帧 0.0px 瞬切到位。
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.Prefs.SetReduceMotion("on")
 	h.settle()
 	h.app.sessions.OpenSession(sidA)
 	h.settle()
@@ -322,7 +320,7 @@ func TestSessionSwitchZeroGhostingAndZeroFrameCreep(t *testing.T) {
 func TestSessionSwitchSameSessionAnimationsIntact(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.Resize(1360, 820)
 	h.settle()
 
@@ -332,15 +330,15 @@ func TestSessionSwitchSameSessionAnimationsIntact(t *testing.T) {
 		aprTitle  = "同会话审批退场校验命令"
 	)
 	now := time.Now().UnixMilli()
-	h.app.Sessions = []session.Summary{{ID: sid, Title: "同会话动效校验", MessageCount: 2, UpdatedAt: now}}
-	h.app.Views[sid] = make031SessionView(sid, "请检查同会话动效", "正在处理同会话动效检查。", false)
-	h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{
+	h.app.ReplaceSessionList([]session.Summary{{ID: sid, Title: "同会话动效校验", MessageCount: 2, UpdatedAt: now}})
+	attachTestSessionView(&h.app.App, sid, make031SessionView(sid, "请检查同会话动效", "正在处理同会话动效检查。", false))
+	h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{
 		sid: {
 			Open:  true,
 			Width: 400,
 			Tabs:  []state.SavedPanelTab{{Kind: string(state.PanelFiles)}},
 		},
-	}
+	})
 	h.app.AgentRuntime.Workflow.EnsureInit()
 	h.app.AgentRuntime.Workflow.Plans.SyncTodos(sid, planTitle, []workflow.TodoItem{
 		{ID: "st-1", Content: "同会话唯一计划步骤", Status: workflow.TodoInProgress},
@@ -354,7 +352,7 @@ func TestSessionSwitchSameSessionAnimationsIntact(t *testing.T) {
 		t.Fatalf("初始右侧面板应展开至 ~400px，实际=%.1f", fullPanelW)
 	}
 	h.setPanelOpen(false)
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	h.syncLayoutSignals()
 	for range 5 {
 		h.tester.Frame()
 	}
@@ -377,13 +375,13 @@ func TestSessionSwitchSameSessionAnimationsIntact(t *testing.T) {
 		RespCh:    make(chan agent.ApprovalDecision, 1),
 		ExpiresAt: time.Now().Add(5 * time.Minute),
 	}}
-	h.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	h.app.BumpApprovals()
 	h.settle()
 	if !h.tester.HasText(aprTitle) {
 		t.Fatalf("同一会话内审批卡应正常弹出显示，画面=%q", h.tester.Texts())
 	}
 	h.app.AgentRuntime.Approvals = nil
-	h.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	h.app.BumpApprovals()
 	h.tester.Frame()
 	h.tester.Frame()
 	if !cp.EnsureApprovalExiting().Peek() {
@@ -401,7 +399,8 @@ func TestSessionSwitchSameSessionAnimationsIntact(t *testing.T) {
 	h.app.AgentRuntime.Workflow.Plans.SyncTodos(sid, planTitle, []workflow.TodoItem{
 		{ID: "st-1", Content: "同会话唯一计划步骤", Status: workflow.TodoCompleted},
 	})
-	h.app.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
+	h.app.SessionSignal(sid).BumpTodo()
+	h.app.SessionSignal(sid).BumpMessages()
 	h.tester.Frame()
 	h.tester.Frame()
 	h.tester.Frame()

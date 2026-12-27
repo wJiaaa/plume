@@ -77,7 +77,7 @@ func TestStewardBoundariesClaimStopAndRequestResolution(t *testing.T) {
 	if err := steward.Claim("com.example.st"); err == nil {
 		t.Fatal("Claim before AttachRuntime must fail")
 	}
-	app.AgentRuntime.Steward = state.StewardBannerState{Active: true, PluginID: "com.example.st"}
+	app.SetStewardBanner(state.StewardBannerState{Active: true, PluginID: "com.example.st"})
 	steward.Stop()
 	if app.AgentRuntime.Steward.Active {
 		t.Fatal("Stop without pluginRT must clear Steward banner state")
@@ -235,7 +235,7 @@ func TestStewardBoundariesClaimStopAndRequestResolution(t *testing.T) {
 	}
 
 	// 7. ResolvePluginUIRequest 在 Steward 激活时阻止 plan allowAuto；无调度器或取消 ctx 均拒绝。
-	app.AgentRuntime.Steward = state.StewardBannerState{Active: true, PluginID: "com.example.st"}
+	app.SetStewardBanner(state.StewardBannerState{Active: true, PluginID: "com.example.st"})
 	planCh2 := make(chan workflow.HumanResponse, 1)
 	app.AgentRuntime.Approvals = append(app.AgentRuntime.Approvals, &state.PendingApproval{
 		Kind:        statewf.RequestKindPlan,

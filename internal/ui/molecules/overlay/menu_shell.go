@@ -1,5 +1,5 @@
 // menu_shell.go 提供可供业务自由定制内部排布的统一菜单行壳层（MenuItemShell）与 MyGo MenuBase 弹层壳层（RenderMenuPopup），
-// 统一封装同心圆角、五态反馈、透明选中底、三层零 ClipMask 菜单动效、PointerHoverGate 防抢焦与固定右勾占位槽。
+// 复用 popover.go 的两层零 ClipMask 视觉底座，统一封装同心圆角、五态反馈、PointerHoverGate 防抢焦与固定右勾占位槽。
 package overlay
 
 import (
@@ -8,7 +8,6 @@ import (
 
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -258,77 +257,31 @@ func MenuPopupPlacement(align PopoverAlign, matchWidth bool) ui.Placement {
 	return place
 }
 
-// RenderMenuPopup 将 MyGo MenuBase 的弹层根 panel 装配为 Plume 标准 SurfaceMenu 三层零 ClipMask 卡片，
-// 复用统一入退场动效、零重建明暗色板、NativeScroll 与上下纯 GPU 渐隐边。
+// RenderMenuPopup 将 MyGo MenuBase 的弹层根 panel 装配为 Plume 标准 SurfaceMenu 两层零 ClipMask 卡片，
+// 复用 popover.go 唯一两层视觉底座、零重建明暗色板、NativeScroll 与上下纯 GPU 渐隐边。
 func RenderMenuPopup(panel ui.Element, spec MenuPopupSpec, body func()) {
-	c := ui.Current()
-	pal := theme.Reader()
-	winSize := c.Size()
-	reducedFn := theme.ReducedOf(pal)
-	initCfg := ResolveMotionConfigWithProfile(MotionStandard, nil, false, ui.Untrack(reducedFn), motion.Peek())
-
+	winSize := ui.Current().Size()
 	maxH := spec.MaxHeight
 	if maxH <= 0 {
 		maxH = PopoverMaxHeight
 	}
-
-	_, isStaticScope := theme.Scoped()
-	type menuMotionSnap struct {
-		reduced bool
-		prof    motion.Profile
-	}
-	mr := motion.Reader()
-	var motionMemo *ui.Memo[menuMotionSnap]
-	if !isStaticScope && theme.IsBound() {
-		motionMemo = ui.NewMemo(func() menuMotionSnap {
-			return menuMotionSnap{
-				reduced: reducedFn(),
-				prof:    mr.Get(),
-			}
-		})
-	}
-
-	panelAttrs := []s.Attr{
-		s.Direction(s.Vertical),
-		s.Align(s.Stretch),
-		s.Overflow(s.Visible),
-	}
-	if motionMemo != nil {
-		panelAttrs = append(panelAttrs, s.Dynamic(func() s.Attr {
-			snap := motionMemo.Get()
-			cfg := ResolveMotionConfigWithProfile(MotionStandard, nil, false, snap.reduced, snap.prof)
-			if cfg.Instant || cfg.EnterDuration <= 0 {
-				return ui.Animate(nil)
-			}
-			return theme.MotionAttr(popoverPanelEnterSpec(cfg))
-		}))
-	} else if !initCfg.Instant && initCfg.EnterDuration > 0 {
-		panelAttrs = append(panelAttrs, theme.MotionAttr(popoverPanelEnterSpec(initCfg)))
-	}
-	panel.Key(spec.Key + "-layer").FocusRing(false).Style(panelAttrs...)
-
-	maxHFn := func() s.Length {
-		availH := max(float32(120), winSize.Get().Height-PopoverEdgeMargin*2)
-		return s.Px(min(maxH, availH))
-	}
-	wrapAttrs := []s.Attr{
-		s.Direction(s.Vertical),
-		s.Align(s.Stretch),
-		s.Shrink(1),
-		s.MinHeight(0),
-		s.Overflow(s.Visible),
-		s.MaxHeight(maxHFn),
+	surf := popoverSurfaceSpec{
+		key:        spec.Key,
+		preset:     MotionStandard,
+		matchWidth: spec.MatchWidth,
+		maxHeightFn: func() s.Length {
+			availH := max(float32(120), winSize.Get().Height-PopoverEdgeMargin*2)
+			return s.Px(min(maxH, availH))
+		},
 	}
 	switch {
 	case spec.Width > 0:
-		wrapAttrs = append(wrapAttrs, s.Width(func() s.Length {
+		surf.widthFn = func() s.Length {
 			availW := max(float32(160), winSize.Get().Width-PopoverEdgeMargin*2)
 			return s.Px(min(spec.Width, availW))
-		}))
-	case spec.MatchWidth:
-		wrapAttrs = append(wrapAttrs, s.Width(s.Fill))
-	default:
-		wrapAttrs = append(wrapAttrs, s.Width(func() s.Length {
+		}
+	case !spec.MatchWidth:
+		surf.widthFn = func() s.Length {
 			availW := max(float32(160), winSize.Get().Width-PopoverEdgeMargin*2)
 			var w float32
 			if spec.AnchorSize != nil {
@@ -344,52 +297,20 @@ func RenderMenuPopup(panel ui.Element, spec MenuPopupSpec, body func()) {
 				w = PopoverWidthCompact
 			}
 			return s.Px(min(w, availW))
-		}))
+		}
 	}
 
-	motionWrap := ui.Column().Key(spec.Key + "-motion").Style(wrapAttrs...)
-	if motionMemo != nil {
-		motionWrap.Style(s.Dynamic(func() s.Attr {
-			snap := motionMemo.Get()
-			cfg := ResolveMotionConfigWithProfile(MotionStandard, nil, false, snap.reduced, snap.prof)
-			if cfg.Instant || cfg.ExitDuration <= 0 {
-				return ui.Animate(nil)
-			}
-			return theme.MotionAttr(popoverWrapExitSpec(cfg, ui.SideBottom, spec.Align))
-		}))
-	} else if !initCfg.Instant && initCfg.ExitDuration > 0 {
-		motionWrap.Style(theme.MotionAttr(popoverWrapExitSpec(initCfg, ui.SideBottom, spec.Align)))
-	}
-
-	cardAttrs := []s.Attr{
-		s.Direction(s.Vertical),
-		s.Align(s.Stretch),
-		s.Shrink(1),
-		s.MinHeight(0),
-		s.Width(s.Fill),
-		s.MaxHeight(maxHFn),
-		s.Radius(func() float32 { return pal.Get().RCard }),
-		s.Background(func() s.Color { return pal.Get().Float }),
-		s.Overflow(s.Clip),
-		s.BorderWidth(1),
-		s.BorderColor(func() s.Color { return pal.Get().LineFloat }),
-		s.Dynamic(func() s.Attr { return theme.PopoverShadowAttr(pal.Get().DarkMix) }),
-	}
-
-	motionWrap.Children(func() {
-		card := ui.Box().Key(spec.Key).Style(cardAttrs...)
-		card.Children(func() {
-			buildPopoverContent(PopoverSpec{
-				Key:             spec.Key,
-				Surface:         SurfaceMenu,
-				NoFooterDivider: spec.NoFooterDivider,
-				Footer:          spec.Footer,
-				Body: func(ui.Element) {
-					if body != nil {
-						body()
-					}
-				},
-			}, card)
-		})
+	mountPopoverSurface(panel, surf, nil, func(card ui.Element) {
+		buildPopoverContent(PopoverSpec{
+			Key:             spec.Key,
+			Surface:         SurfaceMenu,
+			NoFooterDivider: spec.NoFooterDivider,
+			Footer:          spec.Footer,
+			Body: func(ui.Element) {
+				if body != nil {
+					body()
+				}
+			},
+		}, card)
 	})
 }

@@ -27,7 +27,7 @@ func TestResolvePlanApprovalHandoffEnableAutoEmptyCWDAndProjectLock(t *testing.T
 	t.Run("empty_cwd_no_panic_and_applies_auto_override", func(t *testing.T) {
 		a := &state.App{
 			CurrentID: "sess-empty-cwd",
-			Prefs:     state.Preferences{PermissionMode: string(agent.PermissionAsk)},
+			Prefs:     state.NewPrefsStore(state.Preferences{PermissionMode: string(agent.PermissionAsk)}),
 			Sessions:  []session.Summary{{ID: "sess-empty-cwd", CWD: ""}},
 			Views:     map[string]*state.SessionView{"sess-empty-cwd": {Id: "sess-empty-cwd"}},
 		}
@@ -61,7 +61,7 @@ func TestResolvePlanApprovalHandoffEnableAutoEmptyCWDAndProjectLock(t *testing.T
 		cwd := t.TempDir()
 		a := &state.App{
 			CurrentID: "sess-locked",
-			Prefs:     state.Preferences{PermissionMode: string(agent.PermissionAsk)},
+			Prefs:     state.NewPrefsStore(state.Preferences{PermissionMode: string(agent.PermissionAsk)}),
 			Sessions:  []session.Summary{{ID: "sess-locked", CWD: cwd}},
 			Views:     map[string]*state.SessionView{"sess-locked": {Id: "sess-locked"}},
 		}
@@ -158,7 +158,7 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 		a := &state.App{
 			RT:        rt,
 			CurrentID: sid,
-			Prefs:     prefs,
+			Prefs:     state.NewPrefsStore(prefs),
 			Views:     map[string]*state.SessionView{sid: view},
 		}
 		return a, view, reply, uiCh
@@ -549,7 +549,7 @@ func TestAskUserUnifiedTimeoutAutoExpires(t *testing.T) {
 		a := &state.App{
 			RT:        rt,
 			CurrentID: sid,
-			Prefs:     state.Preferences{PermissionMode: string(mode)},
+			Prefs:     state.NewPrefsStore(state.Preferences{PermissionMode: string(mode)}),
 			Views:     map[string]*state.SessionView{sid: {Id: sid}},
 		}
 		a.Host.NotifyDesktop = func(_, _, _ string) {

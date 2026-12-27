@@ -14,11 +14,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	corewf "plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -36,6 +36,7 @@ type execStepSnap struct {
 	index, total int
 	phase        corewf.PlanPhase
 	docDir       string
+	cwd          string
 	fullGoal     string
 	doneCount    int
 	failedCount  int
@@ -48,7 +49,7 @@ type execStepSnap struct {
 }
 
 func execSnapEqual(a, b execStepSnap) bool {
-	return a.found == b.found && a.index == b.index && a.total == b.total && a.phase == b.phase && a.docDir == b.docDir &&
+	return a.found == b.found && a.index == b.index && a.total == b.total && a.phase == b.phase && a.docDir == b.docDir && a.cwd == b.cwd &&
 		a.fullGoal == b.fullGoal && a.doneCount == b.doneCount && a.failedCount == b.failedCount &&
 		a.skippedCount == b.skippedCount && a.totalDoneSec == b.totalDoneSec && a.summary == b.summary &&
 		a.step.ID == b.step.ID && a.step.Title == b.step.Title && a.step.State == b.step.State &&
@@ -135,7 +136,11 @@ func computeSessionStepDurations(sv *state.SessionView) map[string]int {
 
 func (a *view) readExecStepSnap(sid, stepID string, planRev func() uint64) execStepSnap {
 	_ = planRev()
-	_ = a.app.Signals.Watch(kit.DomainChat)
+	_ = a.app.WatchViewsRev()
+	_ = a.app.AgentRuntime.Workflow.WatchPlanModeRev()
+	if sig := a.app.SessionSignal(sid); sig != nil {
+		_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchTodo()
+	}
 	plans := a.app.AgentRuntime.Workflow.Plans
 	if plans == nil {
 		return execStepSnap{}
@@ -235,7 +240,7 @@ func (a *view) readExecStepSnap(sid, stepID string, planRev func() uint64) execS
 	}
 	return execStepSnap{
 		found: true, step: selStep, index: selIdx, total: len(up.Steps), phase: up.Phase, docDir: docDir,
-		fullGoal: fullGoal, doneCount: doneCnt, failedCount: failCnt, skippedCount: skipCnt, totalDoneSec: totalSec,
+		cwd: a.app.SessionCWD(sid), fullGoal: fullGoal, doneCount: doneCnt, failedCount: failCnt, skippedCount: skipCnt, totalDoneSec: totalSec,
 		summary: strings.TrimSpace(selMeta.Summary), substeps: subs,
 		mergedFiles: mergeUniquePlanFiles(selStep.Files, selMeta.Files), outline: outline,
 	}
@@ -253,7 +258,7 @@ func (a *view) buildExecStepHeadCard(keyPrefix string, rc planReactiveColors, sn
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(6)).Children(func() {
 				ui.Text(func() string { return snapMemo.Get().step.Title }).Style(
 					s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.LineHeight(1.35),
-					s.TextColor(rc.ink), s.Width(s.Fill), s.MinWidth(0),
+					s.TextColor(s.Palette.Text), s.Width(s.Fill), s.MinWidth(0),
 				)
 				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(6)).Children(func() {
 					planPillBadge(keyPrefix+"-pos", func() string {
@@ -271,7 +276,7 @@ func (a *view) buildExecStepHeadCard(keyPrefix string, rc planReactiveColors, sn
 						ui.Row().Style(s.Height(theme.HeightXS), s.Padding(0, 4), s.Gap(4), s.Align(s.Center)).Children(func() {
 							ui.Icon(icons.Clock).Style(s.Width(11), s.Height(11), s.TextColor(rc.inkFaint), s.NoShrink(true))
 							ui.Text(func() string { return formatPlanDuration(snapMemo.Get().step.DurationSec) }).Style(
-								s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(rc.inkMuted), s.SingleLine(true),
+								s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 							)
 						})
 					})
@@ -293,14 +298,14 @@ func (a *view) buildExecStepErrorCard(keyPrefix, stepID string, rc planReactiveC
 		}),
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-			ui.Icon(icons.CircleAlert).Style(s.Width(14), s.Height(14), s.TextColor(rc.danger), s.NoShrink(true))
+			ui.Icon(icons.CircleAlert).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.Danger), s.NoShrink(true))
 			ui.Text(func() string { return msgsFn().PlanNodeErrorHeading() }).Style(
-				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightSemibold), s.TextColor(rc.danger), s.SingleLine(true),
+				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Danger), s.SingleLine(true),
 			)
 		})
 		ui.Show(func() bool { return strings.TrimSpace(snapMemo.Get().step.Error) != "" }, func() {
 			ui.Text(func() string { return snapMemo.Get().step.Error }).Style(
-				s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(rc.ink), s.Width(s.Fill), s.MinWidth(0),
+				s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(s.Palette.Text), s.Width(s.Fill), s.MinWidth(0),
 			)
 		})
 		if a.host.OnRetryStep != nil || a.host.OnSkipStep != nil {
@@ -347,15 +352,15 @@ func (a *view) buildExecStepDesignCard(
 		ui.DynamicOn(notesKey.Get, func(_ string) {
 			sn := ui.Untrack(snapMemo.Get)
 			if strings.TrimSpace(sn.step.Note) != "" {
-				ui.Text(sn.step.Note).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.5), s.TextColor(rc.inkMuted), s.Width(s.Fill))
+				ui.Text(sn.step.Note).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted), s.Width(s.Fill))
 			}
 			if strings.TrimSpace(sn.step.DetailMarkdown) == "" && sn.summary != "" && sn.summary != strings.TrimSpace(sn.step.Note) {
-				ui.Text(sn.summary).Style(s.FontSize(theme.FontBody), s.LineHeight(1.55), s.TextColor(rc.ink), s.Width(s.Fill))
+				ui.Text(sn.summary).Style(s.FontSize(theme.FontBody), s.LineHeight(1.55), s.TextColor(s.Palette.Text), s.Width(s.Fill))
 			}
 			for idx, cm := range sn.step.Comments {
 				ui.Row().Style(s.Width(s.Fill), s.Padding(5, 6), s.Gap(6), s.Align(s.Start)).Children(func() {
 					ui.Text(fmt.Sprintf("#%d", idx+1)).Style(s.FontSize(theme.FontMicro), s.FontFeatures("tnum"), s.TextColor(rc.inkFaint), s.NoShrink(true))
-					ui.Text(cm).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(rc.inkMuted), s.Grow(1), s.MinWidth(0))
+					ui.Text(cm).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
 				})
 			}
 		})
@@ -375,7 +380,7 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 
 	initSnap := ui.Untrack(readSnap)
 	if !initSnap.found {
-		kit.PanelPlaceholder(kit.PlaceholderSpec{
+		feedback.EmptyState(feedback.EmptySpec{
 			Key: fmt.Sprintf("plan-exec-empty-%d", tabID), Icon: icons.ListChecks, IconSize: 26,
 			Title: locales.PlanDetailNoStepSelected, PadBottom: 20,
 		})
@@ -399,7 +404,10 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 		sn := snapMemo.Get()
 		return sn.step.Note + "\x1f" + sn.summary + "\x1f" + strings.Join(sn.step.Comments, "\x00")
 	})
-	filesKey := ui.NewMemo(func() string { return strings.Join(snapMemo.Get().mergedFiles, "\x00") })
+	filesKey := ui.NewMemo(func() string {
+		sn := snapMemo.Get()
+		return sn.cwd + "\x1f" + strings.Join(sn.mergedFiles, "\x00")
+	})
 	showAllSubs := ui.NewSignal(false)
 	subsKey := ui.NewMemo(func() string {
 		sn := snapMemo.Get()
@@ -457,10 +465,10 @@ func (a *view) buildExecNodeDetail(tabID int, sid, stepID string, planRev func()
 			planLineDivider()
 			planSectionCard(keyPrefix+"-files-card", func() {
 				ui.DynamicOn(filesKey.Get, func(_ string) {
-					files := ui.Untrack(snapMemo.Get).mergedFiles
+					sn := ui.Untrack(snapMemo.Get)
+					files, cwd := sn.mergedFiles, sn.cwd
 					planSectionHeading(func() string { return msgsFn().PlanNodeFilesHeading() }, fmt.Sprintf("%d", len(files)), nil)
 					ui.Column().Style(s.Width(s.Fill), s.Gap(0)).Children(func() {
-						cwd := a.app.SessionCWD(sid)
 						for idx, fp := range files {
 							if idx > 0 {
 								planLineDivider()

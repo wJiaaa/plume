@@ -10,7 +10,6 @@ import (
 	"plume/internal/app/panel/frame/startpane"
 	"plume/internal/app/panel/git"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
@@ -33,7 +32,8 @@ func isCoreFlatPanelKind(kind state.PanelTabKind) bool {
 }
 
 func (c *Controller) buildPanelStartPane(ref statewf.PanelTabRef) {
-	c.buildPanelStartPaneScoped(ref, c.currentPanelSessionID(), "", nil)
+	// 上游 buildPanelPane 的 keyFn 已追踪会话与目录切换，此处构建体读取当前会话 ID 显式 Untrack。
+	c.buildPanelStartPaneScoped(ref, ui.Untrack(c.currentPanelSessionID), "", nil)
 }
 
 func (c *Controller) buildPanelStartPaneScoped(
@@ -43,9 +43,19 @@ func (c *Controller) buildPanelStartPaneScoped(
 ) {
 	c.startPane.SyncSession(sid)
 	// 不把整个开始页套进语言 DynamicOn，保证顶部搜索框在语言切换时零重建、不丢焦点与搜索词；
-	// 快捷入口与动态分区通过 DataForLocale 按当前窗口语言实时求值。
-	baseData, host := c.prepareStartPaneView(ref, sid, keyPrefix, onLaunch, locales.In(""))
+	// 快捷入口与动态分区通过 DataForLocale 在响应式键函数内实时求值，首帧基准快照显式 Untrack。
+	type startInitSnap struct {
+		data startpane.ViewData
+		host startpane.Host
+	}
+	initSnap := ui.Untrack(func() startInitSnap {
+		d, h := c.prepareStartPaneView(ref, sid, keyPrefix, onLaunch, locales.In(""))
+		return startInitSnap{data: d, host: h}
+	})
+	baseData, host := initSnap.data, initSnap.host
 	baseData.DataForLocale = func(locale string) startpane.ViewData {
+		ps := c.app.PluginsSignals()
+		_, _ = ps.WatchStartPane(), ps.WatchCatalog()
 		d, _ := c.prepareStartPaneView(ref, sid, keyPrefix, onLaunch, locales.In(locale))
 		return d
 	}
@@ -61,7 +71,8 @@ type startOverlayKey struct {
 
 func (c *Controller) buildStartPaneOverlays() {
 	ui.DynamicOn(func() startOverlayKey {
-		_ = c.app.Signals.Watch(kit.DomainOverlays)
+		pSig := c.app.PanelSignals()
+		_, _, _ = pSig.WatchPanelModal(), pSig.WatchFrame(), c.app.PluginsSignals().WatchCatalog()
 		if !c.startPane.HasOpenMenu() || !c.IsPanelOpen() {
 			return startOverlayKey{}
 		}
@@ -86,9 +97,16 @@ func (c *Controller) buildStartPaneOverlays() {
 			return
 		}
 		tab, _ := c.ActiveTab()
-		sid := c.currentPanelSessionID()
-		data, host := c.prepareStartPaneView(tab, sid, "", nil, locales.In(k.locale))
-		startpane.BuildOverlays(&c.startPane, data, host)
+		type startOverlaySnap struct {
+			data startpane.ViewData
+			host startpane.Host
+		}
+		snap := ui.Untrack(func() startOverlaySnap {
+			sid := c.currentPanelSessionID()
+			d, h := c.prepareStartPaneView(tab, sid, "", nil, locales.In(k.locale))
+			return startOverlaySnap{data: d, host: h}
+		})
+		startpane.BuildOverlays(&c.startPane, snap.data, snap.host)
 	})
 }
 
@@ -252,15 +270,16 @@ func (c *Controller) prepareStartPaneView(
 		Sections:    sections,
 		Reduced:     c.app.ReduceMotion(),
 	}
+	uiCtx := ui.Current()
 	host := startpane.Host{
-		Revision: c.app.Signals.Signal(kit.DomainPanel),
+		Revision: c.app.PanelSignals().FrameRev,
 		OnNotify: func() {
-			c.app.Signals.Notify(kit.DomainPanel)
-			// 延后到同帧 Post 通知浮层域，确保 startpane 内按钮因 active 态重建写回新 Ref 后再挂载 Popover 锚点。
-			if uiCtx := currentUIContext(); uiCtx != nil {
-				uiCtx.Post(func() { c.app.Signals.Notify(kit.DomainOverlays) })
+			c.app.PanelSignals().BumpFrame()
+			// 延后到同帧 Post 通知面板浮层信号，确保 startpane 内按钮因 active 态重建写回新 Ref 后再挂载 Popover 锚点。
+			if uiCtx != nil {
+				uiCtx.Post(func() { c.app.PanelSignals().BumpPanelModal() })
 			} else {
-				c.app.Signals.Notify(kit.DomainOverlays)
+				c.app.PanelSignals().BumpPanelModal()
 			}
 		},
 		IsSectionHidden: func(id startpane.SectionID) bool {
@@ -268,15 +287,15 @@ func (c *Controller) prepareStartPaneView(
 		},
 		ToggleSectionHidden: func(id startpane.SectionID) {
 			next := c.app.Prefs.StartPanePrefs().ToggleSectionHidden(string(id))
-			c.app.Prefs.StartPane = &next
+			c.app.Prefs.SetStartPane(&next)
 			c.app.SavePreferences()
-			c.app.Signals.Notify(kit.DomainPanel)
+			c.app.PanelSignals().BumpFrame()
 		},
 		ShowAllSections: func() {
 			next := c.app.Prefs.StartPanePrefs().ShowAllSections()
-			c.app.Prefs.StartPane = &next
+			c.app.Prefs.SetStartPane(&next)
 			c.app.SavePreferences()
-			c.app.Signals.Notify(kit.DomainPanel)
+			c.app.PanelSignals().BumpFrame()
 		},
 		HiddenCount: func() int {
 			return c.app.Prefs.StartPanePrefs().HiddenCount()

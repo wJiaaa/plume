@@ -1,5 +1,5 @@
 // native_views_test.go 全面验证 I02–I05 与 I32 最终态契约：
-// RegisterNativeView / LookupNativeView（严禁外置同名命中）/ ValidateBuiltinViewBindings（21 项全集 + 保留声明式 + 双生产者/缺绑/错类拒载）、
+// RegisterNativeView / LookupNativeView（严禁外置同名命中）/ ValidateBuiltinViewBindings（20 项全集 + 保留声明式 + 双生产者/缺绑/错类拒载）、
 // pluginsurface.View 装配（Call/Subscribe/Gesture/卸载取消与迟到丢弃）、DispatchHostNativeViewEvent 与 ActiveNativeSurfaces，
 // 以及 ExternalUIAdapter 全槽位单生产者排他路由。
 package pluginui
@@ -25,7 +25,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildFull21BuiltinCatalogAndKeys() ([]ExternalSlotEntry, []NativeViewKey) {
+func buildFull20BuiltinCatalogAndKeys() ([]ExternalSlotEntry, []NativeViewKey) {
 	type slotDef struct {
 		pid, id, pageID string
 		kind            pluginapi.UISlotKind
@@ -33,10 +33,9 @@ func buildFull21BuiltinCatalogAndKeys() ([]ExternalSlotEntry, []NativeViewKey) {
 		native          bool
 	}
 	defs := []slotDef{
-		// 21 项内置原生视图（对齐 wire_builtin_views.go，不含已外置至市场插件的 scheduled、ssh、review、pull-requests 与 gallery）
+		// 20 项内置原生视图（对齐 wire_builtin_views.go，不含已退役 V05 sessions 与已外置至市场插件的 scheduled、ssh、review、pull-requests 与 gallery）
 		{pid: "plume.worktree", kind: pluginapi.UISlotComposerChip, id: "worktree_chip", native: true},
 		{pid: "plume.worktree", kind: pluginapi.UISlotNativeSettings, id: "settings", native: true},
-		{pid: "plume.sessions", kind: pluginapi.UISlotToolCard, id: "send-message-card", tools: []string{"send_message"}, native: true},
 		{pid: "plume.spawn-session", kind: pluginapi.UISlotRequestCard, id: "offer-request", tools: []string{"spawn_session"}, native: true},
 		{pid: "plume.spawn-session", kind: pluginapi.UISlotToolCard, id: "spawn-tool-card", tools: []string{"spawn_session", "hand_off_to_session"}, native: true},
 		{pid: "plume.spawn-session", kind: pluginapi.UISlotComposerAbove, id: "spawn-composer-above", native: true},
@@ -108,10 +107,10 @@ func TestRegisterLookupAndValidateBuiltinViewBindings(t *testing.T) {
 		t.Fatal("RegisterNativeView with nil renderer must fail")
 	}
 
-	// 2. 全量 21 项内置绑定 + 全部保留声明式槽位 + 同名外置条目共存，ValidateBuiltinViewBindings 必须通过。
-	catalog, keys := buildFull21BuiltinCatalogAndKeys()
-	if len(keys) != 21 {
-		t.Fatalf("expected 21 builtin native view keys, got %d", len(keys))
+	// 2. 全量 20 项内置绑定 + 全部保留声明式槽位 + 同名外置条目共存，ValidateBuiltinViewBindings 必须通过。
+	catalog, keys := buildFull20BuiltinCatalogAndKeys()
+	if len(keys) != 20 {
+		t.Fatalf("expected 20 builtin native view keys, got %d", len(keys))
 	}
 	for _, k := range keys {
 		if err := mgr.RegisterNativeView(k, noop); err != nil {
@@ -197,7 +196,7 @@ func TestRegisterLookupAndValidateBuiltinViewBindings(t *testing.T) {
 
 		catDualTool := append(slices.Clone(catalog), ExternalSlotEntry{
 			PluginID: "plume.extra", Origin: "builtin",
-			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotToolCard, ID: "dup-card", Tools: []string{"send_message"}},
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotToolCard, ID: "dup-card", Tools: []string{"image_generate"}},
 		})
 		if err := mgr.ValidateBuiltinViewBindings(catDualTool); err == nil || !strings.Contains(err.Error(), "dual builtin tool_card producer") {
 			t.Fatalf("expected dual tool_card producer error, got %v", err)
@@ -438,7 +437,7 @@ func TestAdapterRoutesBuiltinNativeSlotsExclusivelyWithoutDualProducer(t *testin
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(pal))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			adapter.BuildRailPageSidebar(locales.Messages{}, stateplugins.PageSidebarReq{
+			adapter.BuildRailPageSidebar(stateplugins.PageSidebarReq{
 				PageID: "ext:plume.bots:bots", KeyPrefix: "drawer-", Width: 260, VibrantOuter: true, ReducedMotion: true,
 			})
 			adapter.BuildPluginSettingsBody("")
@@ -555,7 +554,7 @@ func TestNativeViewUIThreadPostReactiveCleanAndExternalSameIDRejected(t *testing
 	pal.Reduced = true
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(pal))
-		adapter.BuildRailPage(locales.Messages{}, "ext:plume.image:gallery", 800, 600)
+		adapter.BuildRailPage("ext:plume.image:gallery", 800, 600)
 	}, 800, 600)
 	tt.Frame()
 	tt.Frame()
@@ -606,7 +605,7 @@ waitRPC:
 	hitsBefore := builtinHits.Load()
 	ttExt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(pal))
-		adapter.BuildRailPage(locales.Messages{}, "ext:plume.image:gallery", 800, 600)
+		adapter.BuildRailPage("ext:plume.image:gallery", 800, 600)
 	}, 800, 600)
 	ttExt.Frame()
 	ttExt.Close()
@@ -857,7 +856,7 @@ func TestNativeViewColdStartGestureFallbackPanelContextAndBuiltinSidebarGuard(t 
 		pal.Reduced = true
 		tt := ui.NewTester(func() {
 			theme.Bind(ui.NewSignal(pal))
-			adapter.BuildPanelBody(locales.Messages{}, stateplugins.PanelBodyReq{
+			adapter.BuildPanelBody(stateplugins.PanelBodyReq{
 				TabID:     7,
 				TabKey:    "ext:plume.side-chat:side-chat:side-42",
 				Kind:      kind,
@@ -919,7 +918,7 @@ func TestNativeViewColdStartGestureFallbackPanelContextAndBuiltinSidebarGuard(t 
 		pal.Reduced = true
 		tt := ui.NewTester(func() {
 			theme.Bind(ui.NewSignal(pal))
-			adapter.BuildRailPageSidebar(locales.Messages{}, stateplugins.PageSidebarReq{
+			adapter.BuildRailPageSidebar(stateplugins.PageSidebarReq{
 				PageID: "ext:plume.ops:ops", Width: 240,
 			})
 		}, 240, 400)
@@ -970,7 +969,7 @@ func TestNativeViewColdStartGestureFallbackPanelContextAndBuiltinSidebarGuard(t 
 		pal.Reduced = true
 		tt := ui.NewTester(func() {
 			theme.Bind(ui.NewSignal(pal))
-			adapter.BuildRailPage(locales.Messages{}, "ext:plume.ops:ops", 1200, 720)
+			adapter.BuildRailPage("ext:plume.ops:ops", 1200, 720)
 		}, 1200, 720)
 		defer tt.Close()
 		tt.Frame()

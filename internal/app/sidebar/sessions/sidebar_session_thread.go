@@ -13,7 +13,6 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
@@ -24,30 +23,33 @@ import (
 )
 
 func (a *view) isParentSessionCollapsed(parentID string) bool {
-	return slices.Contains(a.app.Prefs.CollapsedThreads, parentID)
+	return slices.Contains(a.app.Prefs.CollapsedThreads(), parentID)
 }
 
 func (a *view) toggleParentSessionCollapsed(parentID string) {
 	if parentID == "" {
 		return
 	}
-	idx := slices.Index(a.app.Prefs.CollapsedThreads, parentID)
+	collapsed := a.app.Prefs.CollapsedThreads()
+	idx := slices.Index(collapsed, parentID)
 	if idx >= 0 {
-		a.app.Prefs.CollapsedThreads = append(a.app.Prefs.CollapsedThreads[:idx], a.app.Prefs.CollapsedThreads[idx+1:]...)
+		collapsed = append(collapsed[:idx], collapsed[idx+1:]...)
 	} else {
-		a.app.Prefs.CollapsedThreads = append(a.app.Prefs.CollapsedThreads, parentID)
+		collapsed = append(collapsed, parentID)
 	}
+	a.app.Prefs.SetCollapsedThreads(collapsed)
 	a.app.SavePreferences()
-	a.app.Signals.Notify(kit.DomainSidebar)
+	a.app.SidebarSignals().BumpSessions()
 }
 
 func (a *view) removeCollapsedThread(ids ...string) {
-	if len(ids) == 0 || len(a.app.Prefs.CollapsedThreads) == 0 {
+	collapsed := a.app.Prefs.CollapsedThreads()
+	if len(ids) == 0 || len(collapsed) == 0 {
 		return
 	}
 	changed := false
-	kept := a.app.Prefs.CollapsedThreads[:0]
-	for _, existing := range a.app.Prefs.CollapsedThreads {
+	kept := collapsed[:0]
+	for _, existing := range collapsed {
 		if slices.Contains(ids, existing) {
 			changed = true
 			continue
@@ -57,13 +59,14 @@ func (a *view) removeCollapsedThread(ids ...string) {
 	if !changed {
 		return
 	}
-	a.app.Prefs.CollapsedThreads = kept
+	a.app.Prefs.SetCollapsedThreads(kept)
 	a.app.SavePreferences()
-	a.app.Signals.Notify(kit.DomainSidebar)
+	a.app.SidebarSignals().BumpSessions()
 }
 
 func (a *view) expandParentForSession(sessionID string) {
-	if sessionID == "" || len(a.app.Prefs.CollapsedThreads) == 0 {
+	collapsed := a.app.Prefs.CollapsedThreads()
+	if sessionID == "" || len(collapsed) == 0 {
 		return
 	}
 	cur := sessionID
@@ -78,7 +81,7 @@ func (a *view) expandParentForSession(sessionID string) {
 		if pid == "" || visited[pid] {
 			break
 		}
-		if slices.Contains(a.app.Prefs.CollapsedThreads, pid) {
+		if slices.Contains(collapsed, pid) {
 			toExpand = append(toExpand, pid)
 		}
 		visited[pid] = true
@@ -117,16 +120,16 @@ func (a *view) buildThreadFoldedBadge(children []session.Summary, reduced bool) 
 	ui.Box().Style(
 		s.Height(16), s.MinWidth(18), s.Padding(0, 6), s.Radius(8), s.NoShrink(true),
 		s.Justify(s.Center), s.Align(s.Center),
-		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink.Alpha(0.10) })),
+		s.Background(s.Palette.Text.Alpha(0.10)),
 	).Children(func() {
 		ui.Text(fmt.Sprintf("%d", len(children))).Style(
-			s.FontSize(12), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true),
+			s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 		)
 	})
 }
 
 // buildThreadFoldButton 画有后续会话的父行行首 20×20（size=xs）折叠箭头按钮，悬停或聚焦时盖在状态槽原位。
-func (a *view) buildThreadFoldButton(key, sessionID, title string, collapsed, reduced bool, onRightClick func(ui.Element)) ui.Element {
+func (a *view) buildThreadFoldButton(key, sessionID string, titleFn func() string, collapsed, reduced bool, onRightClick func(ui.Element)) ui.Element {
 	r := theme.Reader()
 	tip := func() string {
 		if collapsed {
@@ -135,10 +138,17 @@ func (a *view) buildThreadFoldButton(key, sessionID, title string, collapsed, re
 		return locales.SidebarCollapseFollowUps()
 	}
 	ariaLabel := func() string {
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
-		curTitle := title
-		if cur, ok := a.app.FindSession(sessionID); ok && cur.Title != "" {
-			curTitle = cur.Title
+		_ = a.app.SidebarSignals().WatchSessions()
+		curTitle := ""
+		if titleFn != nil {
+			curTitle = titleFn()
+		}
+		if curTitle == "" {
+			if cur, ok := a.app.FindSession(sessionID); ok && cur.Title != "" {
+				curTitle = cur.Title
+			} else {
+				curTitle = locales.TrayNewSessionFallback()
+			}
 		}
 		if collapsed {
 			return locales.SidebarExpandFollowUpsOne(curTitle)
@@ -226,10 +236,12 @@ func (a *view) cleanupDeletedSessions(ids []string, settled map[string]bool) {
 	removed := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		removed[id] = true
+		a.app.HandleSplitSessionRemovalQuiet(id, false)
 		a.notifySessionArchivedOrDeleted(id, true, false)
 		a.app.SaveSessionDraft(id, state.SessionDraft{})
 	}
 	a.removeDeletedSessions(ids, removed)
+	a.app.SyncStageNav()
 }
 
 func (a *view) removeDeletedSessions(ids []string, removed map[string]bool) {
@@ -273,7 +285,7 @@ func (a *view) deleteSession(id, approvedDir string) {
 		}
 		return
 	}
-	spec := deleteWorkspaceSpec{dirs: dirs, approvedDir: approvedDir, root: a.app.Prefs.ChatWorkspaceRoot, dataDir: a.app.DataDir}
+	spec := deleteWorkspaceSpec{dirs: dirs, approvedDir: approvedDir, root: a.app.Prefs.ChatWorkspaceRoot(), dataDir: a.app.DataDir}
 	if a.app.RT == nil || a.app.RT.Data == nil || a.app.RT.Data.Store == nil {
 		a.cleanupDeletedSessions(ids, nil)
 		if a.host.ForgetSessionScratchAsync != nil {
@@ -284,7 +296,7 @@ func (a *view) deleteSession(id, approvedDir string) {
 			kept = append(kept, row.CWD)
 		}
 		if err := spec.cleanup(ids, kept); err != nil {
-			a.reportSessionWriteErr(err.Error(), false, kit.DomainOverlays)
+			a.reportSessionWriteErr(err.Error(), false)
 		}
 		return
 	}
@@ -330,12 +342,13 @@ func (a *view) deleteSessionTreeAsync(id string, ids []string, spec deleteWorksp
 	finish := func(deleted []string, deleteErr error) {
 		clearPending()
 		if deleteErr != nil {
-			a.reportSessionWriteErr(deleteErr.Error(), true, kit.DomainSidebar, kit.DomainOverlays)
+			a.app.SidebarSignals().BumpSessions()
+			a.reportSessionWriteErr(deleteErr.Error(), true)
 			return
 		}
 		a.finishDeletedTree(ids, deleted)
 		if cleanupErr != nil {
-			a.reportSessionWriteErr(cleanupErr.Error(), false, kit.DomainOverlays)
+			a.reportSessionWriteErr(cleanupErr.Error(), false)
 		}
 	}
 	accepted := state.SubmitSessionWrite(rt, func() ([]string, error) {
@@ -348,7 +361,7 @@ func (a *view) deleteSessionTreeAsync(id string, ids []string, spec deleteWorksp
 	}, finish)
 	if !accepted {
 		clearPending()
-		a.reportSessionWriteErr(context.Canceled.Error(), false, kit.DomainOverlays)
+		a.reportSessionWriteErr(context.Canceled.Error(), false)
 		return
 	}
 	if !a.app.SessionList.PendingDeletes[id] {
@@ -360,7 +373,12 @@ func (a *view) deleteSessionTreeAsync(id string, ids []string, spec deleteWorksp
 		}
 	}
 	a.app.SessionList.GroupsCache.Valid = false
-	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
+	a.app.SidebarSignals().BumpSessions()
+	for _, cp := range a.app.DraftPanes() {
+		if cp != nil {
+			cp.EnsureComposer().ComposerSignals().BumpDraft()
+		}
+	}
 }
 
 func (a *view) finishDeletedTree(ids, deleted []string) {
@@ -392,5 +410,10 @@ func (a *view) finishDeletedTree(ids, deleted []string) {
 	if a.host.ReloadSessions != nil {
 		a.host.ReloadSessions()
 	}
-	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
+	a.app.SidebarSignals().BumpSessions()
+	for _, cp := range a.app.DraftPanes() {
+		if cp != nil {
+			cp.EnsureComposer().ComposerSignals().BumpDraft()
+		}
+	}
 }

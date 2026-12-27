@@ -2,6 +2,7 @@
 package markdown
 
 import (
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -65,7 +66,8 @@ func (st *viewState) syncList(r *blockRow, j, listDepth int, base spanStyle) {
 		n++
 	}
 	st.setKids(r, &items)
-	if b.Ordered && (r.listOrderedCount != items.n || r.listOrderedStart != b.Number || r.listOrderedMarker != b.Marker || r.themeRev != st.themeRev) {
+	curThemeRev := st.themeRev()
+	if b.Ordered && (r.listOrderedCount != items.n || r.listOrderedStart != b.Number || r.listOrderedMarker != b.Marker || r.themeRev != curThemeRev) {
 		r.listOrderedCount, r.listOrderedStart, r.listOrderedMarker = items.n, b.Number, b.Marker
 		widest := orderedMarker(b.Number, listDepth, b.Marker)
 		if items.n > 1 {
@@ -83,7 +85,7 @@ func (st *viewState) syncList(r *blockRow, j, listDepth int, base spanStyle) {
 		l := st.c.ShapeText(widest, style.Of(style.Font(th.Font), style.FontSize(th.FontSize), style.FontFeatures("tnum")), 0)
 		r.width.Set(max(th.Em(th.ListIndent), l.Width+th.Em(0.5)))
 	}
-	r.themeRev = st.themeRev
+	r.themeRev = curThemeRev
 }
 
 func (st *viewState) taskName(j int) string {
@@ -265,7 +267,7 @@ func (st *viewState) checkBox(item *blockRow) {
 func orderedMarker(n, depth int, marker byte) string {
 	switch depth {
 	case 0:
-		return itoa(n) + string(marker)
+		return strconv.Itoa(n) + string(marker)
 	case 1:
 		return lowerAlpha(n) + string(marker)
 	default:
@@ -275,7 +277,7 @@ func orderedMarker(n, depth int, marker byte) string {
 
 func lowerAlpha(n int) string {
 	if n <= 0 {
-		return itoa(n)
+		return strconv.Itoa(n)
 	}
 	var buf [16]byte
 	i := len(buf)
@@ -290,7 +292,7 @@ func lowerAlpha(n int) string {
 
 func lowerRoman(n int) string {
 	if n <= 0 || n >= 4000 {
-		return itoa(n)
+		return strconv.Itoa(n)
 	}
 	vals := [...]struct {
 		v int
@@ -411,13 +413,24 @@ func (st *viewState) anchorNamed(name string) int {
 	d := st.doc
 	if find := st.o.AnchorBlock; find != nil {
 		if i := find(d, name); i > 0 && i < d.Len() {
-			for k := d.Block(i).Kind; k == parser.TableRow || k == parser.TableCell; k = d.Block(i).Kind {
-				i = d.Block(i).Parent
-			}
-			return i
+			return st.anchorBlockTarget(i)
 		}
 	}
-	return st.headingNamed(name)
+	if i := st.headingNamed(name); i >= 0 {
+		return i
+	}
+	if i := st.htmlAnchorNamed(name); i > 0 && i < d.Len() {
+		return st.anchorBlockTarget(i)
+	}
+	return -1
+}
+
+func (st *viewState) anchorBlockTarget(i int) int {
+	d := st.doc
+	for k := d.Block(i).Kind; k == parser.TableRow || k == parser.TableCell; k = d.Block(i).Kind {
+		i = d.Block(i).Parent
+	}
+	return i
 }
 
 func (st *viewState) headingNamed(name string) int {
@@ -428,11 +441,11 @@ func (st *viewState) headingNamed(name string) int {
 		if d.Block(i).Kind != parser.Heading {
 			continue
 		}
-		slug := Slug(parser.PlainText(d.Inlines(i)))
+		slug := Slug(headingText(d.Inlines(i)))
 		anchor := slug
 		for _, taken := seen[anchor]; taken; _, taken = seen[anchor] {
 			seen[slug]++
-			anchor = slug + "-" + itoa(seen[slug])
+			anchor = slug + "-" + strconv.Itoa(seen[slug])
 		}
 		seen[anchor] = 0
 		if anchor == name {

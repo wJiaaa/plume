@@ -92,6 +92,12 @@ func TestSelectReleaseNotesForLocaleAndCurrentVersion(t *testing.T) {
 	if !strings.Contains(zh0310, "液态分段切换") || !strings.Contains(zh0310, "定高预览舞台") || !strings.Contains(en0310, "Liquid segmented controls") || !strings.Contains(en0310, "Fixed-height preview stages") || zh0310 == en0310 {
 		t.Fatalf("v0.3.10 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0310, en0310)
 	}
+	zh0317 := CurrentVersionReleaseNotes("0.3.17", "zh-Hans")
+	en0317 := CurrentVersionReleaseNotes("0.3.17", "en")
+	if !strings.Contains(zh0317, "MyGo v1.0.0-beta.16") || !strings.Contains(zh0317, "Prompt Cache") ||
+		!strings.Contains(en0317, "MyGo v1.0.0-beta.16") || !strings.Contains(en0317, "TurnContext") || zh0317 == en0317 {
+		t.Fatalf("v0.3.17 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0317, en0317)
+	}
 	zh0316 := CurrentVersionReleaseNotes("0.3.16", "zh-Hans")
 	en0316 := CurrentVersionReleaseNotes("0.3.16", "en")
 	if !strings.Contains(zh0316, "顶部合成一条") || !strings.Contains(zh0316, "群聊记录不再丢前文") ||
@@ -210,7 +216,7 @@ func TestUpdateDialogDownloadCancelRetryAndRelaunch(t *testing.T) {
 				mu.Unlock()
 			},
 		}),
-		Prefs: state.DefaultPreferences(),
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
 	}
 	t.Cleanup(func() { a.RT.Close(time.Second, nil, nil) })
 	a.Host.Updater = upd
@@ -326,7 +332,7 @@ func TestUpdateDialogDownloadCancelRetryAndRelaunch(t *testing.T) {
 }
 
 func TestUpdateDialogPausedStateRendersResumeAndCancel(t *testing.T) {
-	a := &state.App{Prefs: state.DefaultPreferences()}
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
 	a.HostRuntime.Upd = state.UpdateState{
 		Status:     state.UpdatePaused,
 		Version:    "0.3.0",

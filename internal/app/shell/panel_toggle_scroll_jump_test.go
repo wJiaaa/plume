@@ -43,8 +43,8 @@ func TestBotsGroupPanelToggleKeepsBottomSteady(t *testing.T) {
 	shotDir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS"))
 	m := locales.In("zh-Hans")
 	h := newHarness(t)
-	h.app.Prefs.ReduceMotion = "off"
-	h.app.Prefs.PanelWidth = 420
+	h.app.Prefs.SetReduceMotion("off")
+	h.app.Prefs.SetPanelWidth(420)
 	pluginRT := attachContractPluginsForCollabE2E(t, h)
 	h.applyUntil("拍档插件就绪", func() bool {
 		for _, e := range pluginRT.CatalogSnapshot() {
@@ -301,8 +301,8 @@ func TestBotsGroupPanelToggleKeepsBottomSteady(t *testing.T) {
 	}
 
 	// 5. 减少动效时首帧一步到位。
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Signals.Notify()
+	h.app.Prefs.SetReduceMotion("on")
+	h.notifyAll()
 	h.settle()
 	openBtn, _ = h.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen())
 	h.tester.ClickAt(openBtn.Bounds.Center())
@@ -333,8 +333,8 @@ func TestBotsGroupPanelToggleKeepsBottomSteady(t *testing.T) {
 
 func TestMainChatPanelToggleKeepsBottomSteady(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.ReduceMotion = "off"
-	h.app.Prefs.PanelWidth = 420
+	h.app.Prefs.SetReduceMotion("off")
+	h.app.Prefs.SetPanelWidth(420)
 	m := locales.In("zh-Hans")
 	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
@@ -353,10 +353,11 @@ func TestMainChatPanelToggleKeepsBottomSteady(t *testing.T) {
 		})
 		id++
 	}
-	h.app.Sessions = []session.Summary{sess}
-	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID, Messages: msgs}
+	h.app.ReplaceSessionList([]session.Summary{sess})
+	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{Id: sess.ID, Messages: msgs})
 	h.app.CommitActiveSession(sess.ID)
-	h.app.Signals.Notify()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	for range 20 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -481,8 +482,8 @@ func TestMainChatPanelToggleKeepsBottomSteady(t *testing.T) {
 	}
 
 	// 减少动效时首帧一步到位。
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Signals.Notify()
+	h.app.Prefs.SetReduceMotion("on")
+	h.notifyAll()
 	h.settle()
 	openBtn, _ = h.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen())
 	h.tester.ClickAt(openBtn.Bounds.Center())

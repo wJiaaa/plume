@@ -31,7 +31,7 @@ func TestWorkspaceCacheIsolatesDualPaneGitAndConfig(t *testing.T) {
 	}
 
 	a := &state.App{
-		Prefs: state.DefaultPreferences(),
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
 		Projects: []project.Project{
 			{ID: "p-a", Name: "AlphaRepo", Path: dirA, Folders: []string{dirA}},
 			{ID: "p-b", Name: "BetaRepo", Path: dirB, Folders: []string{dirB}},
@@ -57,11 +57,10 @@ func TestWorkspaceCacheIsolatesDualPaneGitAndConfig(t *testing.T) {
 
 	p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Row().Style(s.Width(s.Fill)).Children(func() {
-				ui.Column().Style(s.Grow(1)).Children(func() { BuildComposerWorkspaceBarFor(a, nil, left) })
-				ui.Column().Style(s.Grow(1)).Children(func() { BuildComposerWorkspaceBarFor(a, nil, right) })
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Row().Style(s.Width(s.Fill)).Children(func() {
+			ui.Column().Style(s.Grow(1)).Children(func() { BuildComposerWorkspaceBarFor(a, nil, left) })
+			ui.Column().Style(s.Grow(1)).Children(func() { BuildComposerWorkspaceBarFor(a, nil, right) })
 		})
 	}, 1000, 120)
 	tester.Frame()
@@ -339,5 +338,31 @@ func TestInvalidateGitStatusPreservesProjectCfgAndGitFiles(t *testing.T) {
 	}
 	if list, ok := a.BranchesFor(repo); !ok || list.Current != "main" {
 		t.Fatalf("InvalidateGitStatus 不得抹除 Branches：ok=%v list=%+v", ok, list)
+	}
+}
+
+func TestCurrentScopeRootsPrimaryFirstSkipsEmptyAndDedups(t *testing.T) {
+	mainDir := t.TempDir()
+	extraA := t.TempDir()
+	extraB := t.TempDir()
+	a := &state.App{
+		Projects: []project.Project{
+			{
+				ID:      "p-multi",
+				Name:    "MultiRoot",
+				Path:    mainDir,
+				Folders: []string{mainDir, "", extraA, mainDir, extraB, extraA},
+			},
+		},
+		Sessions: []session.Summary{
+			{ID: "sess-1", ProjectID: "p-multi", CWD: mainDir},
+		},
+		CurrentID: "sess-1",
+	}
+
+	got := CurrentScopeRoots(a)
+	want := []string{mainDir, extraA, extraB}
+	if !slices.Equal(got, want) {
+		t.Fatalf("CurrentScopeRoots 应主目录优先、去空并保序去重：got=%v want=%v", got, want)
 	}
 }

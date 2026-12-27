@@ -44,7 +44,7 @@ func TestReplyActionsLastRoundHoverAndShots(t *testing.T) {
 
 	t.Run("main-chat-light", func(t *testing.T) {
 		h, _, m := setupParityMainChat(t, false)
-		h.app.Prefs.ReduceMotion = "off"
+		h.app.Prefs.SetReduceMotion("off")
 		h.notifyAll()
 		h.tester.MoveTo(ui.Point{X: 10, Y: 10})
 		for range 16 {
@@ -86,7 +86,7 @@ func TestReplyActionsLastRoundHoverAndShots(t *testing.T) {
 	t.Run("bots-group-dark", func(t *testing.T) {
 		const groupName = "悬停群"
 		h := newHarness(t)
-		h.app.Prefs.ReduceMotion = "off"
+		h.app.Prefs.SetReduceMotion("off")
 		appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, mygo.ThemeDark)
 		h.tester.SetDark(true)
 		pluginRT := attachContractPluginsForCollabE2E(t, h)

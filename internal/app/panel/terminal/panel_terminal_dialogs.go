@@ -13,6 +13,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -36,14 +37,14 @@ func (a *view) buildTerminalSearchBar(st *TabState, panelRev *ui.Signal[uint64])
 		}
 		if st.SearchFocusPending {
 			st.SearchFocusPending = false
-			a.focusElementDeferred(&st.SearchHandle)
+			a.focusElementDeferred(st, &st.SearchHandle)
 		}
 	})
 
 	ui.Row().Key(fmt.Sprintf("term-search-%d", st.ID)).Style(
 		s.NoShrink(true), s.Width(s.Fill),
 		s.Padding(6, 10), s.Gap(6), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
-		s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Card })),
+		s.Background(s.Palette.Surface),
 		s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
 		// 同一条消息只说一次再两处原样传入，MyGo 才能把这次语言读取认领为绑定。
@@ -145,13 +146,11 @@ func (a *view) buildTerminalCloseConfirmDialog(win *state.WindowScope) {
 	if win == nil {
 		return
 	}
-	overlayRev := a.app.Signals.Signal(kit.DomainOverlays)
 
 	ui.Show(func() bool {
-		_ = overlayRev.Get()
-		return win.Confirms.TerminalClose != nil
+		return win.Confirms.WatchTerminalClose() != nil
 	}, func() {
-		st := win.Confirms.TerminalClose
+		st := win.Confirms.PeekTerminalClose()
 		if st == nil {
 			return
 		}
@@ -166,23 +165,17 @@ func (a *view) buildTerminalCloseConfirmDialog(win *state.WindowScope) {
 			CancelKey:    "term-close-cancel",
 			ConfirmKey:   "term-close-ok",
 			ConfirmLabel: locales.PanelTerminalCloseConfirmButton,
-			ConfirmTone:  kit.DialogToneDanger,
+			ConfirmTone:  overlay.DialogToneDanger,
 			OnCancel: func() {
-				win.Confirms.TerminalClose = nil
-				win.SyncConfirmDialogSignals()
-				a.app.Signals.Notify(kit.DomainOverlays)
+				win.Confirms.SetTerminalClose(nil)
 			},
 			OnConfirm: func() {
-				target := win.Confirms.TerminalClose
-				win.Confirms.TerminalClose = nil
-				win.SyncConfirmDialogSignals()
-				a.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
-				if target == nil || target.TabID == 0 {
-					return
-				}
-				if a.host.ForceClosePanelTab != nil {
+				target := win.Confirms.PeekTerminalClose()
+				win.Confirms.SetTerminalClose(nil)
+				if target != nil && target.TabID != 0 && a.host.ForceClosePanelTab != nil {
 					a.host.ForceClosePanelTab(target.TabID)
 				}
+				a.notifyTerminalMetaAndFrame()
 			},
 		})
 	})
@@ -199,13 +192,11 @@ func (a *view) openTerminalRenameDialog(st *TabState) {
 	if win == nil {
 		return
 	}
-	win.Confirms.TerminalRename = &state.TerminalRenameState{
+	win.Confirms.SetTerminalRename(&state.TerminalRenameState{
 		TabID:        st.ID,
 		Draft:        st.CustomTitle,
 		FocusPending: true,
-	}
-	win.SyncConfirmDialogSignals()
-	a.app.Signals.Notify(kit.DomainOverlays)
+	})
 }
 
 func (a *view) commitTerminalRename() {
@@ -219,18 +210,17 @@ func (a *view) commitTerminalRenameFor(win *state.WindowScope) {
 	if win == nil {
 		return
 	}
-	st := win.Confirms.TerminalRename
+	st := win.Confirms.PeekTerminalRename()
 	if st == nil {
 		return
 	}
-	win.Confirms.TerminalRename = nil
-	win.SyncConfirmDialogSignals()
+	win.Confirms.SetTerminalRename(nil)
 	if tab := a.host.tab(st.TabID); tab != nil {
 		tab.CustomTitle = strings.TrimSpace(st.Draft)
 		a.notifyPersist(tab.ID)
 		a.notifyPopoutWindows()
 	}
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
+	a.notifyTerminalMetaAndFrame()
 }
 
 func (a *view) buildTerminalRenameDialog(win *state.WindowScope) {
@@ -240,14 +230,11 @@ func (a *view) buildTerminalRenameDialog(win *state.WindowScope) {
 	if win == nil {
 		return
 	}
-	pal := theme.Reader()
-	overlayRev := a.app.Signals.Signal(kit.DomainOverlays)
 
 	ui.Show(func() bool {
-		_ = overlayRev.Get()
-		return win.Confirms.TerminalRename != nil
+		return win.Confirms.WatchTerminalRename() != nil
 	}, func() {
-		st := win.Confirms.TerminalRename
+		st := win.Confirms.PeekTerminalRename()
 		if st == nil {
 			return
 		}
@@ -255,12 +242,10 @@ func (a *view) buildTerminalRenameDialog(win *state.WindowScope) {
 		st.FocusPending = false
 
 		closeDialog := func() {
-			win.Confirms.TerminalRename = nil
-			win.SyncConfirmDialogSignals()
-			a.app.Signals.Notify(kit.DomainOverlays)
+			win.Confirms.SetTerminalRename(nil)
 		}
 
-		kit.ModalDialog(kit.ModalDialogSpec{
+		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: "term-ren-backdrop",
 			DialogKey:   "term-ren-dialog",
 			Label:       locales.TerminalRenameTitle,
@@ -271,15 +256,15 @@ func (a *view) buildTerminalRenameDialog(win *state.WindowScope) {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(20), s.Gap(14)).Children(func() {
 					ui.Text(locales.TerminalRenameTitle).Style(
 						s.FontSize(14), s.FontWeight(theme.WeightMedium),
-						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+						s.TextColor(s.Palette.Text),
 					)
 					box, _ := form.TextField(form.TextFieldSpec{
 						BoxKey:      "term-ren-box",
 						InputKey:    "term-ren-input",
 						Value:       draftSig,
 						Ref:         &st.InputHandle,
-						Label:       func() string { return locales.TerminalRenameTitle() },
-						Placeholder: func() string { return locales.TerminalRenamePlaceholder() },
+						Label:       locales.TerminalRenameTitle,
+						Placeholder: locales.TerminalRenamePlaceholder,
 						Height:      32,
 						FontSize:    13,
 						AutoFocus:   true,
@@ -299,8 +284,8 @@ func (a *view) buildTerminalRenameDialog(win *state.WindowScope) {
 					})
 					box.Style(s.Width(s.Fill))
 					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End)).Children(func() {
-						kit.DialogActionButton("term-ren-cancel", locales.CommonCancel, kit.DialogToneSecondary, false, closeDialog)
-						kit.DialogActionButton("term-ren-save", locales.ProjectEditSave, kit.DialogTonePrimary, false, func() { a.commitTerminalRenameFor(win) })
+						overlay.DialogActionButton("term-ren-cancel", locales.CommonCancel, overlay.DialogToneSecondary, false, closeDialog)
+						overlay.DialogActionButton("term-ren-save", locales.ProjectEditSave, overlay.DialogTonePrimary, false, func() { a.commitTerminalRenameFor(win) })
 					})
 				})
 			},

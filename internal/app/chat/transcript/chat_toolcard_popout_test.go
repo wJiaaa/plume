@@ -11,7 +11,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/tokens/theme"
 )
@@ -69,7 +68,7 @@ func TestToolCardReqForwardsPopoutWindowIDAndNewWebView(t *testing.T) {
 		},
 	}
 
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 	sv := &state.SessionView{Id: "sess-1"}
 	cp := pane.NewChatPane("primary", pane.ModeFull)
 	cp.SessionID = "sess-1"
@@ -80,9 +79,8 @@ func TestToolCardReqForwardsPopoutWindowIDAndNewWebView(t *testing.T) {
 	// 1. 主窗渲染：Popout=false, WindowID="main", NewWebView 转发主窗工厂。
 	a.MainWindow().RenderPane = nil
 	ttMain := ui.NewTester(func() {
-		theme.With(pal, func() {
-			newView(a, host).buildToolGroupOrPluginCardsFor(sv, cp, "g1", members, false, 480)
-		})
+		theme.Bind(theme.StaticReader(pal))
+		newView(a, host).buildToolGroupOrPluginCardsFor(sv, cp, "g1", members, false, 480)
 	}, 600, 300)
 	ttMain.Frame()
 	assertCleanReactive(t, ttMain)
@@ -107,9 +105,8 @@ func TestToolCardReqForwardsPopoutWindowIDAndNewWebView(t *testing.T) {
 	a.MainWindow().RenderPane = popPane
 	plug.reqs = nil
 	ttPop := ui.NewTester(func() {
-		theme.With(pal, func() {
-			newView(a, host).buildToolGroupOrPluginCardsFor(sv, cp, "g2", members, false, 480)
-		})
+		theme.Bind(theme.StaticReader(pal))
+		newView(a, host).buildToolGroupOrPluginCardsFor(sv, cp, "g2", members, false, 480)
 	}, 600, 300)
 	ttPop.Frame()
 	assertCleanReactive(t, ttPop)

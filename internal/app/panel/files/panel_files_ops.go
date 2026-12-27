@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
 )
@@ -20,20 +19,16 @@ func (a *view) filesEffectiveSelection(st *TabState, fallback string) []string {
 	if st == nil {
 		return nil
 	}
-	if fallback != "" && (len(st.SelectedPaths) == 0 || !st.SelectedPaths[fallback]) {
+	selected := st.selectedPaths()
+	if fallback != "" && !slices.Contains(selected, fallback) {
 		return []string{fallback}
 	}
-	out := make([]string, 0, len(st.SelectedPaths))
-	for p := range st.SelectedPaths {
-		if p != "" {
-			out = append(out, p)
+	if len(selected) == 0 {
+		if cur := st.selectedPath(); cur != "" {
+			return []string{cur}
 		}
 	}
-	slices.Sort(out)
-	if len(out) == 0 && st.SelectedPath != "" {
-		return []string{st.SelectedPath}
-	}
-	return out
+	return selected
 }
 
 func (a *view) startFilesCreate(st *TabState, baseDir string, isDir bool) {
@@ -101,13 +96,7 @@ func (a *view) commitFilesRename(st *TabState) {
 		a.app.PushToast(ui.Toast{Title: locales.FilesRenameFailedToast(err.Error()), Type: "error"})
 		return
 	}
-	if st.SelectedPath == oldPath {
-		st.SelectedPath = newPath
-	}
-	if st.SelectedPaths != nil && st.SelectedPaths[oldPath] {
-		delete(st.SelectedPaths, oldPath)
-		st.SelectedPaths[newPath] = true
-	}
+	st.renameNodePath(oldPath, newPath)
 	a.repathPreviewTabs(oldPath, newPath)
 	a.refreshFilesPanel(st)
 }
@@ -153,7 +142,7 @@ func (a *view) duplicateFilePaths(st *TabState, paths []string) {
 			a.app.PushToast(ui.Toast{Title: locales.FilesOpFailedToast(err.Error()), Type: "error"})
 			continue
 		}
-		st.SelectedPath = dst
+		st.SetSelectedPath(dst)
 	}
 	a.refreshFilesPanel(st)
 }
@@ -194,14 +183,12 @@ func (a *view) moveOrCopyFilePaths(st *TabState, srcs []string, dstDir string, c
 					return false
 				}
 				a.host.setConfirmConflictTab(windowScopeID(win), st)
-				win.Confirms.FileConflict = &state.FileConflictConfirmState{
+				win.Confirms.SetFileConflict(&state.FileConflictConfirmState{
 					Srcs:   append([]string(nil), srcs...),
 					DstDir: dstDir,
 					Cut:    cut,
 					Name:   filepath.Base(dst),
-				}
-				win.SyncConfirmDialogSignals()
-				a.app.Signals.Notify(kit.DomainOverlays)
+				})
 				if a.app.RT != nil && a.app.RT.HasDispatch() {
 					a.app.RT.Dispatch(func() {})
 				}
@@ -246,12 +233,12 @@ func (a *view) handleFilesDropCopy(st *TabState, paths []string) bool {
 		return false
 	}
 	dstDir := st.RootPath
-	if st.SelectedPath != "" {
-		if info, err := os.Stat(st.SelectedPath); err == nil {
+	if sel := st.selectedPath(); sel != "" {
+		if info, err := os.Stat(sel); err == nil {
 			if info.IsDir() {
-				dstDir = st.SelectedPath
+				dstDir = sel
 			} else {
-				dstDir = filepath.Dir(st.SelectedPath)
+				dstDir = filepath.Dir(sel)
 			}
 		}
 	}
@@ -320,9 +307,7 @@ func (a *view) requestPermanentDeleteFiles(st *TabState, paths []string) {
 		return
 	}
 	a.host.setConfirmDeleteTab(windowScopeID(win), st)
-	win.Confirms.FileDelete = &state.FileDeleteConfirmState{Paths: valid}
-	win.SyncConfirmDialogSignals()
-	a.app.Signals.Notify(kit.DomainOverlays)
+	win.Confirms.SetFileDelete(&state.FileDeleteConfirmState{Paths: valid})
 	if a.app.RT != nil && a.app.RT.HasDispatch() {
 		a.app.RT.Dispatch(func() {})
 	}
@@ -342,14 +327,12 @@ func (a *view) confirmPermanentDeleteFilesFor(win *state.WindowScope) {
 	if win == nil {
 		return
 	}
-	dc := win.Confirms.FileDelete
+	dc := win.Confirms.PeekFileDelete()
 	st := a.host.takeConfirmDeleteTab(windowScopeID(win))
 	if dc == nil {
 		return
 	}
-	win.Confirms.FileDelete = nil
-	win.SyncConfirmDialogSignals()
-	a.app.Signals.Notify(kit.DomainOverlays)
+	win.Confirms.SetFileDelete(nil)
 	roots := a.allowedFilesRoots(st)
 	valid := make([]string, 0, len(dc.Paths))
 	for _, p := range dc.Paths {

@@ -198,7 +198,7 @@ func TestPluginEngineAutoStepSplitOnPostToolTextAndConcurrentTools(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.Sessions = []session.Summary{sum}
+		a.ReplaceSessionList([]session.Summary{sum})
 		view := &state.SessionView{Id: sum.ID}
 		a.Views[sum.ID] = view
 

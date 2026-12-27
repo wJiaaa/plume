@@ -74,17 +74,34 @@ func (s *State) mount(host Host) {
 			s.autoSumEnabledSig = nil
 			s.newUserDraftSig = nil
 			s.focusSig = nil
-			s.projectMenuSig = nil
-			s.previewOpenSig = nil
+			// 因为外层模态聚合可能在视图卸载重挂间持续订阅子浮层开关信号，这里保留三枚开关信号实例防脱钩。
 			s.previewRev = nil
-			s.clearOpenSig = nil
 			s.clearRev = nil
 		}
 	})
 }
 
+func (s *State) ensureOverlaySignals() {
+	if s == nil {
+		return
+	}
+	if s.projectMenuSig == nil {
+		s.projectMenuSig = ui.NewSignal(s.ProjectMenuOpen)
+	}
+	if s.previewOpenSig == nil {
+		s.previewOpenSig = ui.NewSignal(s.Preview != nil)
+	}
+	if s.clearOpenSig == nil {
+		s.clearOpenSig = ui.NewSignal(s.ClearTarget != nil)
+	}
+}
+
 func (s *State) ensureSignals() {
-	if s == nil || s.pageRev != nil {
+	if s == nil {
+		return
+	}
+	s.ensureOverlaySignals()
+	if s.pageRev != nil {
 		return
 	}
 	s.pageRev = ui.NewSignal(uint64(0))
@@ -93,10 +110,7 @@ func (s *State) ensureSignals() {
 	s.autoSumEnabledSig = ui.NewSignal(s.Settings.AutoSummarizeEnabled)
 	s.newUserDraftSig = ui.NewSignal(s.NewUserDraft)
 	s.focusSig = ui.NewSignal(s.FocusField)
-	s.projectMenuSig = ui.NewSignal(s.ProjectMenuOpen)
-	s.previewOpenSig = ui.NewSignal(s.Preview != nil)
 	s.previewRev = ui.NewSignal(uint64(0))
-	s.clearOpenSig = ui.NewSignal(s.ClearTarget != nil)
 	s.clearRev = ui.NewSignal(uint64(0))
 }
 
@@ -111,7 +125,25 @@ func (s *State) syncSettingsSignals() {
 
 // Notify 将导出字段的最新变更同步到内部响应式信号并触发增量刷新。
 func (s *State) Notify() {
-	if s == nil || s.pageRev == nil {
+	if s == nil {
+		return
+	}
+	if s.projectMenuSig != nil {
+		s.projectMenuSig.Set(s.ProjectMenuOpen)
+	}
+	if s.previewOpenSig != nil {
+		if s.Preview != nil && s.previewRev != nil {
+			s.previewRev.Set(s.previewRev.Peek() + 1)
+		}
+		s.previewOpenSig.Set(s.Preview != nil)
+	}
+	if s.clearOpenSig != nil {
+		if s.ClearTarget != nil && s.clearRev != nil {
+			s.clearRev.Set(s.clearRev.Peek() + 1)
+		}
+		s.clearOpenSig.Set(s.ClearTarget != nil)
+	}
+	if s.pageRev == nil {
 		return
 	}
 	s.syncSettingsSignals()
@@ -120,19 +152,6 @@ func (s *State) Notify() {
 	}
 	if s.focusSig.Peek() != s.FocusField {
 		s.focusSig.Set(s.FocusField)
-	}
-	s.projectMenuSig.Set(s.ProjectMenuOpen)
-	if s.Preview != nil {
-		s.previewRev.Set(s.previewRev.Peek() + 1)
-		s.previewOpenSig.Set(true)
-	} else {
-		s.previewOpenSig.Set(false)
-	}
-	if s.ClearTarget != nil {
-		s.clearRev.Set(s.clearRev.Peek() + 1)
-		s.clearOpenSig.Set(true)
-	} else {
-		s.clearOpenSig.Set(false)
 	}
 	s.pageRev.Set(s.pageRev.Peek() + 1)
 }
@@ -160,12 +179,10 @@ func (s *State) setPreview(pv *PreviewFile) {
 	}
 	s.Preview = pv
 	if s.previewOpenSig != nil {
-		if pv != nil {
+		if pv != nil && s.previewRev != nil {
 			s.previewRev.Set(s.previewRev.Peek() + 1)
-			s.previewOpenSig.Set(true)
-		} else {
-			s.previewOpenSig.Set(false)
 		}
+		s.previewOpenSig.Set(pv != nil)
 	}
 }
 
@@ -179,12 +196,10 @@ func (s *State) setClearTarget(target *ClearTarget) {
 	}
 	s.ClearTarget = target
 	if s.clearOpenSig != nil {
-		if target != nil {
+		if target != nil && s.clearRev != nil {
 			s.clearRev.Set(s.clearRev.Peek() + 1)
-			s.clearOpenSig.Set(true)
-		} else {
-			s.clearOpenSig.Set(false)
 		}
+		s.clearOpenSig.Set(target != nil)
 	}
 }
 
@@ -209,11 +224,15 @@ func (s *State) Invalidate() {
 	}
 }
 
-// HasChildOverlay 报告当前是否打开了项目下拉、只读查看弹窗或删除二次确认弹窗。
+// HasChildOverlay 响应式报告当前是否打开了项目下拉、只读查看弹窗或删除二次确认弹窗。
 func (s *State) HasChildOverlay() bool {
 	if s == nil {
 		return false
 	}
+	s.ensureOverlaySignals()
+	_ = s.projectMenuSig.Get()
+	_ = s.previewOpenSig.Get()
+	_ = s.clearOpenSig.Get()
 	return s.ProjectMenuOpen || s.Preview != nil || s.ClearTarget != nil
 }
 
@@ -232,10 +251,16 @@ func (s *State) ResetOverlays() {
 	s.NewUserDraft = ""
 	s.ActionError = ""
 	s.LoadedKey = ""
-	if s.pageRev != nil {
+	if s.projectMenuSig != nil {
 		s.projectMenuSig.Set(false)
+	}
+	if s.previewOpenSig != nil {
 		s.previewOpenSig.Set(false)
+	}
+	if s.clearOpenSig != nil {
 		s.clearOpenSig.Set(false)
+	}
+	if s.pageRev != nil {
 		s.focusSig.Set("")
 		if s.newUserDraftSig.Peek() != "" {
 			s.newUserDraftSig.Set("")

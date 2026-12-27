@@ -67,7 +67,7 @@ func (m *fastBurstStreamModel) StreamWithOptions(
 func runMountedReplyRevealHandoffE2E(t *testing.T, steered bool) {
 	t.Helper()
 	h := newHarness(t)
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	chunk1 := "12 月 13 日（周日）澳门多云有微风，以下是气象局预报与实况对比："

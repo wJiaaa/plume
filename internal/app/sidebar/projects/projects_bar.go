@@ -10,6 +10,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
+	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
@@ -44,16 +45,17 @@ type workspaceBarSnap struct {
 }
 
 // buildComposerWorkspaceBarFor 画在指定窗格输入框外层托盘顶部的工作区状态条：
-// 仅订阅 Sidebar/Overlays/Settings 并以精准快照 Memo 保活芯片与锚点，输入打字（DomainComposer）零重建。
+// 仅订阅 Sidebar/Workspace/Git/Plugins/StageNav 与细粒度偏好信号并以精准快照 Memo 保活芯片与锚点，输入打字零重建。
 func (a *view) buildComposerWorkspaceBarFor(cp *state.ChatPane) {
 	c := ui.Current()
 	r := theme.Reader()
 	snapMemo := ui.NewMemo(func() workspaceBarSnap {
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainComposer)
-		_ = a.app.Signals.Watch(kit.DomainSettings)
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		sb := a.app.SidebarSignals()
+		_ = sb.WatchProjects()
+		_ = sb.WatchSessions()
+		_ = a.app.Workspace.WatchWorkspaceRev()
+		_ = a.app.WatchStageNav()
+		_ = a.app.PluginsSignals().WatchCatalog()
 		pane := cp
 		if pane == nil {
 			pane = a.app.ActivePane()
@@ -67,13 +69,14 @@ func (a *view) buildComposerWorkspaceBarFor(cp *state.ChatPane) {
 		}
 		curProj := a.app.ProjectForSession(sid)
 		cwd := a.app.SessionCWD(sid)
+		_ = a.app.GitStatusRevFor(cwd)
 		gitSt := a.gitStatusForCWD(cwd)
 		snap := workspaceBarSnap{
 			paneID:          paneID,
 			windowID:        winID,
 			sid:             sid,
 			cwd:             cwd,
-			branchSwitching: a.app.Workspace.BranchSwitching,
+			branchSwitching: a.app.WatchBranchSwitching(),
 			wtPluginOn:      a.isWorktreePluginEnabled(),
 			fontSize:        a.app.Prefs.FontSizeValue(),
 			locale:          c.Locale(),
@@ -100,19 +103,22 @@ func (a *view) buildComposerWorkspaceBarFor(cp *state.ChatPane) {
 			pane = a.app.ActivePane()
 		}
 		m := locales.In(snap.locale)
-		curProj := a.app.ProjectForSession(snap.sid)
+		var curProj *project.Project
+		if snap.projID != "" {
+			curProj, _ = a.app.FindProject(snap.projID)
+		}
 		a.ensureWorkspaceGitStatusFor(snap.cwd)
 		a.ensureWorkspaceConfigFor(snap.cwd)
 		gitSt := a.gitStatusForCWD(snap.cwd)
 		uiSize := max(float32(12), snap.fontSize-1)
 		win := a.app.WindowForPane(pane)
 		pickerOpenHere := func() bool {
-			_ = a.app.Signals.Watch(kit.DomainOverlays)
+			_ = a.app.Workspace.WatchProjectPickerRev()
 			return a.app.Workspace.ProjectPickerOpen && win != nil &&
 				((win.AnchorPaneID == "" && !win.Popout) || pane == nil || win.AnchorPaneID == pane.ID)
 		}
 		branchOpenHere := func() bool {
-			_ = a.app.Signals.Watch(kit.DomainOverlays)
+			_ = a.app.Workspace.WatchBranchMenuRev()
 			return a.app.Workspace.BranchMenuOpen && win != nil &&
 				((win.AnchorPaneID == "" && !win.Popout) || pane == nil || win.AnchorPaneID == pane.ID)
 		}
@@ -122,7 +128,7 @@ func (a *view) buildComposerWorkspaceBarFor(cp *state.ChatPane) {
 		).Children(func() {
 			a.buildWorkspaceProjectChip(pane, snap.projName, snap.projID != "", pickerOpenHere, uiSize, r, m)
 			a.buildWorkspaceGitChip(pane, snap.sid, snap.cwd, gitSt, branchOpenHere, uiSize, r, m)
-			a.buildWorkspaceWorktreeControl(pane, snap.paneID, snap.windowID, snap.sid, curProj, gitSt, m)
+			a.buildWorkspaceWorktreeControl(pane, snap.paneID, snap.windowID, snap.sid, curProj, gitSt, snap.wtPluginOn, snap.wtPickOn, uiSize, m)
 			ui.Box().Style(s.Grow(1), s.MinWidth(8))
 			a.buildWorkspaceChangesControls(pane, snap.cwd, gitSt, uiSize, r, m)
 		})
@@ -178,13 +184,13 @@ func (a *view) buildWorkspaceProjectChip(
 						}
 						return cur.Icon
 					})).Children(func() {
-						kit.AnimatedIcon(paneScopedKey(cp, "ws-proj-ico"), projIcon, 14, s.Color{}, projHover)
+						action.AnimatedIcon(paneScopedKey(cp, "ws-proj-ico"), projIcon, 14, s.Color{}, projHover)
 					})
 					ui.Text(projLabel).Style(
 						s.FontSize(uiSize), s.FontWeight(theme.WeightRegular), s.MaxWidth(200), s.SingleLine(true), s.MinWidth(0),
 					)
 					ui.Show(func() bool { return !showClear() }, func() {
-						kit.DropdownChevron(paneScopedKey(cp, "ws-proj-chev"), pickerOpenHere, 12, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted }))
+						action.DropdownChevron(paneScopedKey(cp, "ws-proj-chev"), pickerOpenHere, 12, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted }))
 					})
 					ui.Show(showClear, func() {
 						ui.Box().Style(s.Width(12), s.Height(12), s.NoShrink(true))
@@ -290,7 +296,7 @@ func (a *view) buildWorkspaceGitChip(
 						}
 						return cur.Icon
 					})).Children(func() {
-						kit.AnimatedIcon(paneScopedKey(cp, "ws-git-ico"), icons.GitBranch, 14, s.Color{}, gHover)
+						action.AnimatedIcon(paneScopedKey(cp, "ws-git-ico"), icons.GitBranch, 14, s.Color{}, gHover)
 					})
 					ui.Text(branch).Style(
 						s.FontSize(uiSize), s.FontWeight(theme.WeightRegular), s.MaxWidth(180), s.SingleLine(true), s.MinWidth(0),
@@ -306,7 +312,7 @@ func (a *view) buildWorkspaceGitChip(
 							}
 						})
 					}
-					kit.DropdownChevron(paneScopedKey(cp, "ws-git-chev"), branchOpenHere, 12, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted }))
+					action.DropdownChevron(paneScopedKey(cp, "ws-git-chev"), branchOpenHere, 12, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted }))
 				})
 			},
 		})
@@ -320,12 +326,11 @@ func (a *view) buildWorkspaceGitChip(
 	}
 	if gitSt.ErrReason != "" {
 		warnTip := m.WorkspaceGitUnreadable(gitSt.ErrReason)
-		warnCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })
 		ui.Row().Key(paneScopedKey(cp, "workspace-git-unreadable")).Style(
 			s.Height(24), s.Padding(0, 8), s.Radius(func() float32 { return r.Get().RBtn }), s.Align(s.Center), s.Gap(4),
 		).Tooltip(warnTip).Label(warnTip).Children(func() {
-			ui.Icon(icons.TriangleAlert).Style(s.Width(14), s.Height(14), s.TextColor(warnCol), s.NoShrink(true))
-			ui.Text("Git").Style(s.FontSize(max(float32(11.5), uiSize-1)), s.TextColor(warnCol), s.SingleLine(true))
+			ui.Icon(icons.TriangleAlert).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.Warning), s.NoShrink(true))
+			ui.Text("Git").Style(s.FontSize(max(float32(11.5), uiSize-1)), s.TextColor(s.Palette.Warning), s.SingleLine(true))
 		})
 	}
 }

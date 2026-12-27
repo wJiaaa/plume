@@ -17,6 +17,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -29,11 +30,11 @@ func (a *view) enqueueApproval(req agent.ApprovalRequest, respCh chan agent.Appr
 		ExpiresAt:     expiresAt,
 	}
 	if req.DiffPath != "" && (req.DiffOld != "" || req.DiffNew != "") {
-		pa.DiffState, pa.DiffFits = buildInlineDiffState(req.DiffPath, req.DiffOld, req.DiffNew)
+		pa.DiffDoc, pa.DiffFits = buildInlineDiffDoc(req.DiffPath, req.DiffOld, req.DiffNew)
 	}
 	a.app.AgentRuntime.Approvals = append(a.app.AgentRuntime.Approvals, pa)
 	a.app.SyncHumanWaitMetrics(req.SessionID, time.Now())
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.app.BumpApprovals()
 	a.app.NotifyApprovalDesktop(
 		req.SessionID,
 		cmp.Or(strings.TrimSpace(req.CallID), strings.TrimSpace(req.ID)),
@@ -53,7 +54,7 @@ func (a *view) removeApprovalAt(i int, id string) {
 	if a.host != nil && a.host.CleanupRequestCard != nil {
 		a.host.CleanupRequestCard(id)
 	}
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	a.app.BumpApprovals()
 }
 
 func (a *view) cancelApproval(id string) {
@@ -123,7 +124,7 @@ func HasVisibleApprovalBannerFor(a *state.App, cp *state.ChatPane) bool {
 
 // HasInlineRequestFor 报告启用消息流内联宿主的窗格当前是否存在本会话待处理请求卡。
 func HasInlineRequestFor(a *state.App, cp *state.ChatPane) bool {
-	if a == nil || cp == nil || !cp.InlineRequestHost || len(a.AgentRuntime.Approvals) == 0 {
+	if a == nil || cp == nil || !cp.WatchInlineRequestHost() || len(a.AgentRuntime.Approvals) == 0 {
 		return false
 	}
 	return newView(a, nil).computeApprovalBannerKey(cp, false).mode == 2
@@ -131,10 +132,10 @@ func HasInlineRequestFor(a *state.App, cp *state.ChatPane) bool {
 
 // HasInlineRequestOrExitingFor 报告消息流末尾是否需要保留内联请求槽（活跃请求或处于受控退场期）。
 func HasInlineRequestOrExitingFor(a *state.App, cp *state.ChatPane) bool {
-	if a == nil || cp == nil || !cp.InlineRequestHost {
+	if a == nil || cp == nil || !cp.WatchInlineRequestHost() {
 		return false
 	}
-	_, _ = a.Signals.Watch(kit.DomainOverlays), a.Signals.Watch(kit.DomainChat)
+	_, _ = a.WatchApprovalsRev(), a.WatchStageNav()
 	if cp.EnsureApprovalExiting().Get() {
 		return true
 	}
@@ -147,7 +148,7 @@ func HasVisibleFloatingBannerFor(a *state.App, cp *state.ChatPane) bool {
 		return false
 	}
 	key := newView(a, nil).computeApprovalBannerKey(cp, false)
-	if cp != nil && cp.InlineRequestHost {
+	if cp != nil && cp.WatchInlineRequestHost() {
 		return key.mode == 1
 	}
 	return key.mode != 0
@@ -157,7 +158,7 @@ func HasVisibleFloatingBannerFor(a *state.App, cp *state.ChatPane) bool {
 // 供输入框占位提示与旧内联待办卡片统一订阅。
 func ApprovalBannerSuppressesInlineCard(a *state.App, cp *state.ChatPane) bool {
 	if a != nil {
-		_, _ = a.Signals.Watch(kit.DomainOverlays), a.Signals.Watch(kit.DomainChat)
+		_, _ = a.WatchApprovalsRev(), a.WatchStageNav()
 	}
 	exiting := cp != nil && cp.EnsureApprovalExiting().Get()
 	return exiting || HasVisibleApprovalBannerFor(a, cp)
@@ -185,7 +186,7 @@ func (a *view) computeApprovalBannerKey(cp *state.ChatPane, checkPlugin bool) ap
 func (a *view) buildInlineRequestFor(cp *state.ChatPane) {
 	pal := theme.Reader()
 	targetMemo := ui.NewMemo(func() approvalBannerKey {
-		_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+		_, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav()
 		key := a.computeApprovalBannerKey(cp, true)
 		if key.mode != 2 {
 			return approvalBannerKey{}
@@ -195,7 +196,7 @@ func (a *view) buildInlineRequestFor(cp *state.ChatPane) {
 	})
 	extraFor := func(reqID string) func() int {
 		return func() int {
-			_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+			_, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav()
 			return a.paneApprovalExtraCount(cp, reqID)
 		}
 	}
@@ -223,7 +224,7 @@ func (a *view) buildInlineRequestFor(cp *state.ChatPane) {
 		sid := a.paneSessionID(cp)
 		reqSID := pa.Req.SessionID
 		readSrc := func() string {
-			_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+			_, _, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav(), a.app.SidebarSignals().WatchSessions()
 			return a.approvalSourceLabel(sid, reqSID)
 		}
 		prevInline := a.inlineMode
@@ -248,16 +249,16 @@ func (a *view) buildInlineRequestFor(cp *state.ChatPane) {
 func (a *view) buildApprovalBannerFor(cp *state.ChatPane) {
 	pal := theme.Reader()
 	targetMemo := ui.NewMemo(func() approvalBannerKey {
-		_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+		_, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav()
 		key := a.computeApprovalBannerKey(cp, true)
-		if cp != nil && cp.InlineRequestHost && key.mode == 2 {
+		if cp != nil && cp.WatchInlineRequestHost() && key.mode == 2 {
 			return approvalBannerKey{}
 		}
 		return key
 	})
 	extraFor := func(reqID string) func() int {
 		return func() int {
-			_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+			_, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav()
 			return a.paneApprovalExtraCount(cp, reqID)
 		}
 	}
@@ -282,14 +283,14 @@ func (a *view) buildApprovalBannerFor(cp *state.ChatPane) {
 			pa := current[0]
 			reqSID := pa.Req.SessionID
 			readSrc := func() string {
-				_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+				_, _, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav(), a.app.SidebarSignals().WatchSessions()
 				return a.approvalSourceLabel(sid, reqSID)
 			}
 			a.renderApprovalHeadCard(cp, pa, readSrc, extraFor(pa.Req.ID), sid, pal)
 		}
 	})
 	onExiting := func(exiting bool) {
-		if cp == nil || !cp.InlineRequestHost {
+		if cp == nil || !cp.PeekApprovalHost().Inline {
 			cp.SetApprovalExiting(exiting)
 		}
 	}
@@ -375,7 +376,7 @@ func (a *view) renderOtherSessionApprovalBanner(rowKey, btnKey string, other *st
 				reqTitle = locales.ExtElicitCardTitle()
 			}
 			return locales.ApprovalOtherSessionBanner(title, reqTitle)
-		}).Style(s.FontSize(13), s.TextColor(palInk(pal)), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+		}).Style(s.FontSize(13), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		renderExpiryMetaText(expiryReader, metaStyle)
 		action.Button(action.ButtonSpec{
 			Key:   btnKey,
@@ -443,7 +444,7 @@ func (a *view) buildNonChatApprovalBanner() {
 		framed bool
 	}
 	targetMemo := ui.NewMemo(func() bannerKey {
-		_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+		_, _, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav(), a.app.SidebarSignals().WatchSessions()
 		if pa := pickPending(); pa != nil {
 			return bannerKey{reqID: pa.Req.ID, kind: pa.Kind, framed: a.unclaimedUsesComposerFrame(pa)}
 		}
@@ -506,7 +507,7 @@ func (a *view) rejudgeApprovals(match func(pa *state.PendingApproval) bool) {
 // 独立悬浮宿主（FloatingApprovalHost）直接依据底部 composer-dock 总高；
 // 嵌入式子会话（!FloatingApprovalHost）的卡片位于 composer-dock 内部，改读不含自身的 ComposerCardH 防自激震荡。
 func clampApprovalCardScrollMaxH(winH float32, cp *state.ChatPane, ceiling float32, hasCustomRow bool) float32 {
-	if cp != nil && cp.FloatingApprovalHost {
+	if cp != nil && cp.WatchFloatingApprovalHost() {
 		return clampFloatingCardScrollMaxH(winH, cp.EnsureComposerDockH(), ceiling, hasCustomRow)
 	}
 	effH := winH
@@ -553,14 +554,13 @@ func (a *view) buildFullAccessConfirmDialogFor(win *state.WindowScope) {
 	if win == nil {
 		return
 	}
-	pal, ovSig := theme.Reader(), win.OverlaySignals()
-	win.WatchOverlaysDomainBridge()
+	pal := theme.Reader()
 	type bypassDialogKey struct {
 		open, isGlobal bool
 		gen            uint64
 	}
 	ui.DynamicOn(func() bypassDialogKey {
-		st := ovSig.BypassConfirm.Get()
+		st := win.Confirms.WatchBypass()
 		if st == nil {
 			return bypassDialogKey{}
 		}
@@ -585,18 +585,14 @@ func (a *view) buildFullAccessConfirmDialogFor(win *state.WindowScope) {
 			CancelKey:    "fullaccess-cancel",
 			ConfirmKey:   "fullaccess-ok",
 			ConfirmLabel: confirmLabel,
-			ConfirmTone:  kit.DialogToneDanger,
-			OnCancel: func() {
-				win.CloseBypassConfirm()
-				a.app.Signals.Notify(kit.DomainOverlays)
-			},
-			OnConfirm: func() { a.confirmEnableBypassFor(win, k.gen) },
+			ConfirmTone:  overlay.DialogToneDanger,
+			OnCancel:     func() { win.CloseBypassConfirm() },
+			OnConfirm:    func() { a.confirmEnableBypassFor(win, k.gen) },
 		})
 	})
 }
 
 func renderBypassConfirmScopeBody(pal ui.Reader[theme.Palette]) {
-	inkCol := palInk(pal)
 	faintCol := palFaint(pal)
 	accentCol := palAccent(pal)
 	mutedCol := palMuted(pal)
@@ -606,7 +602,7 @@ func renderBypassConfirmScopeBody(pal ui.Reader[theme.Palette]) {
 				ui.Icon(ic).Style(s.Width(20), s.Height(20), s.TextColor(icCol))
 			})
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-				ui.Text(rowTitle).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(inkCol))
+				ui.Text(rowTitle).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(s.Palette.Text))
 				ui.Text(rowDetail).Style(s.FontSize(12), s.LineHeight(1.45), s.TextColor(faintCol))
 			})
 		})

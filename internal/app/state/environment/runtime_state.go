@@ -87,3 +87,28 @@ func (r *RuntimeState) CloseMenus() {
 		r.Touch()
 	}
 }
+
+// CopyStateFrom 原地拷贝 src 的全部非信号字段并同步既有信号值，严禁整结构体值覆写切断内部信号指针。
+func (r *RuntimeState) CopyStateFrom(src *RuntimeState) {
+	if r == nil || src == nil || r == src {
+		return
+	}
+	r.ScriptsMenuOpen = src.ScriptsMenuOpen
+	r.ScriptsAnchor = src.ScriptsAnchor
+	r.PluginsMenuOpen = src.PluginsMenuOpen
+	if src.pluginsMenuSig != nil {
+		r.PluginsMenuOpen = src.pluginsMenuSig.Peek()
+	}
+	r.PluginsAnchor = src.PluginsAnchor
+	r.BusyJobID = src.BusyJobID
+	r.BusyWakeupID = src.BusyWakeupID
+	r.BusyScriptID = src.BusyScriptID
+
+	// 保持 r.pluginsMenuSig 与 r.rev 指针稳定，避免既有已挂载订阅者脱钩。
+	if r.pluginsMenuSig != nil && r.pluginsMenuSig.Peek() != r.PluginsMenuOpen {
+		r.pluginsMenuSig.Set(r.PluginsMenuOpen)
+	}
+	if r.rev != nil {
+		r.Touch()
+	}
+}

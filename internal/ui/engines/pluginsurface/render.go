@@ -55,7 +55,7 @@ func (st *State) mountScopedSurfaceList(
 // BuildSlot 按原生轻槽位类型挂载全局作用域响应式 Retained 渲染器，并在 SetSurfaces 更新时自动增量更新属性；
 // 返回挂载时刻该槽位是否已有活跃快照，空槽位时不产出任何可见元素。
 func (st *State) BuildSlot(slot uischema.SlotKind) bool {
-	return st.BuildSlotForSession(slot, "")
+	return st.BuildSlotForSessionFiltered(slot, "", nil)
 }
 
 // BuildSlotForSession 按原生轻槽位类型与可选会话作用域挂载响应式 Retained 渲染器，
@@ -137,6 +137,8 @@ func isHiddenSlotSurface(slot uischema.SlotKind, surf Surface) bool {
 	switch slot {
 	case uischema.SlotComposerItem:
 		return doc.Disabled && isIconOnlySurface(doc)
+	case uischema.SlotSessionMark:
+		return doc.Disabled || doc.SessionMark == nil
 	case uischema.SlotReplyAction, uischema.SlotComposerAbove, uischema.SlotWelcomeLine, uischema.SlotComposerHint, uischema.SlotDeleteNote, uischema.SlotGeneralSettings:
 		// 回复底栏动作、横幅、提醒与常规页嵌入行发布 Disabled 且空 Nodes 视作显式清空，不渲染空占位。
 		return doc.Disabled && len(doc.Nodes) == 0
@@ -180,7 +182,6 @@ func (st *State) BuildSurfaceCard(surf Surface) {
 }
 
 func (st *State) buildSurfaceCardReactive(ms *mountedSurface) {
-	r := theme.Reader()
 	initSurf := ms.surfPeek()
 	keyPrefix := surfaceKeyPrefix(initSurf)
 
@@ -199,7 +200,7 @@ func (st *State) buildSurfaceCardReactive(ms *mountedSurface) {
 		ui.Row().Key(keyPrefix+"-meta").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 			ui.Text(func() string { return st.text(TextPluginOwnerPrefix, surfaceOwnerLabel(ms.surf())) }).Style(
 				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
-				s.TextColor(theme.ColorOf(r, colorInkMuted)), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+				s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 			)
 			ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Badge) != "" }, func() {
 				display.Badge(display.BadgeSpec{
@@ -212,12 +213,12 @@ func (st *State) buildSurfaceCardReactive(ms *mountedSurface) {
 		})
 		ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Title) != "" }, func() {
 			ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Title) }).Style(
-				s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(r, colorInk)),
+				s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text),
 			)
 		})
 		ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Subtitle) != "" }, func() {
 			ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Subtitle) }).Style(
-				s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, colorInkMuted)),
+				s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted),
 			)
 		})
 		st.buildNodesReactive(keyPrefix, ms, func() []uischema.Node { return ms.surf().Document.Nodes }, nodeRenderMode{})
@@ -321,7 +322,6 @@ func (st *State) renderInlineChipReactive(keyPrefix string, ms *mountedSurface) 
 }
 
 func (st *State) renderInlineNodesRowReactive(keyPrefix string, ms *mountedSurface) {
-	r := theme.Reader()
 	row := ui.Row().Key(keyPrefix).Style(
 		s.Align(s.Center),
 		s.Wrap(true),
@@ -338,7 +338,7 @@ func (st *State) renderInlineNodesRowReactive(keyPrefix string, ms *mountedSurfa
 		ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Title) != "" }, func() {
 			ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Title) }).Style(
 				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
-				s.TextColor(theme.ColorOf(r, colorInkMuted)), s.SingleLine(true),
+				s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 			)
 		})
 		ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Badge) != "" }, func() {
@@ -356,22 +356,34 @@ func (st *State) renderInlineNodesRowReactive(keyPrefix string, ms *mountedSurfa
 }
 
 func (st *State) buildMarkSurfaceReactive(ms *mountedSurface) {
-	initSurf := ms.surfPeek()
-	keyPrefix := surfaceKeyPrefix(initSurf)
+	keyPrefix := surfaceKeyPrefix(ms.surfPeek())
+	pillTextFn := func() string {
+		if sm := ms.surf().Document.SessionMark; sm != nil {
+			return strings.TrimSpace(sm.PillText)
+		}
+		return ""
+	}
+	toneMemo := ui.NewMemo(func() uischema.Tone {
+		if sm := ms.surf().Document.SessionMark; sm != nil && sm.Tone != "" {
+			return sm.Tone
+		}
+		return uischema.ToneInfo
+	})
 	row := ui.Row().Key(keyPrefix).Style(s.Align(s.Center), s.Wrap(true), s.Gap(theme.Space4)).Tooltip(func() string {
-		return st.inlineTooltip(ms.surf())
+		return st.sessionMarkTooltip(ms.surf())
 	})
 	row.Children(func() {
-		ui.Show(func() bool { return inlineLabel(ms.surf().Document) != "" }, func() {
-			display.Badge(display.BadgeSpec{
-				Key:      keyPrefix + "-mark",
-				Text:     func() string { return inlineLabel(ms.surf().Document) },
-				Tone:     display.BadgeInfo,
-				Dot:      true,
-				FontSize: theme.FontMicro,
+		ui.Show(func() bool { return pillTextFn() != "" }, func() {
+			ui.DynamicOn(toneMemo.Get, func(tone uischema.Tone) {
+				display.Badge(display.BadgeSpec{
+					Key:      keyPrefix + "-mark",
+					Text:     pillTextFn,
+					Tone:     mapBadgeTone(tone),
+					Dot:      true,
+					FontSize: theme.FontMicro,
+				})
 			})
 		})
-		st.buildNodesReactive(keyPrefix, ms, func() []uischema.Node { return ms.surf().Document.Nodes }, nodeRenderMode{compact: true})
 	})
 	bindDisplayedSurface(row, ms)
 }
@@ -455,18 +467,18 @@ func (st *State) buildComposerAboveBannerReactive(ms *mountedSurface) {
 		}),
 	).Tooltip(func() string { return strings.TrimSpace(ms.surf().Document.Tooltip) })
 
+	iconNameMemo := ui.NewMemo(func() string { return strings.TrimSpace(ms.surf().Document.Icon) })
 	banner.Children(func() {
-		ui.DynamicOn(func() string { return strings.TrimSpace(ms.surf().Document.Icon) }, func(iconName string) {
-			if iconName == "" {
-				return
-			}
-			ic := icons.ByName(iconName)
-			if ic == nil {
-				return
-			}
-			ui.Icon(ic).Style(
+		ui.Show(func() bool { return iconNameMemo.Get() != "" }, func() {
+			ui.Icon(func() *ui.SVG {
+				if name := iconNameMemo.Get(); name != "" {
+					return icons.ByName(name)
+				}
+				return nil
+			}).Style(
 				s.Width(13), s.Height(13), s.NoShrink(true),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+					iconName := iconNameMemo.Get()
 					nodes := ms.surf().Document.Nodes
 					if strings.EqualFold(iconName, "clock") || hasToneNodes(nodes, uischema.ToneDanger) {
 						return cur.Danger
@@ -481,13 +493,13 @@ func (st *State) buildComposerAboveBannerReactive(ms *mountedSurface) {
 		ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Title) != "" }, func() {
 			ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Title) }).Style(
 				s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
-				s.TextColor(theme.ColorOf(r, colorInk)), s.SingleLine(true), s.NoShrink(true),
+				s.TextColor(s.Palette.Text), s.SingleLine(true), s.NoShrink(true),
 			)
 		})
 		ui.Column().Key(keyPrefix+"-body").Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2), s.Padding(theme.Space2, 0)).Children(func() {
 			ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Subtitle) != "" }, func() {
 				ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Subtitle) }).Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.35), s.TextColor(theme.ColorOf(r, colorInkMuted)), s.SingleLine(true),
+					s.FontSize(theme.FontCaption), s.LineHeight(1.35), s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 				)
 			})
 			st.buildNodesReactive(keyPrefix, ms, func() []uischema.Node { return ms.surf().Document.Nodes }, nodeRenderMode{compact: true})
@@ -537,13 +549,13 @@ func (st *State) buildBannerSurfaceReactive(ms *mountedSurface) {
 		}, func() {
 			ui.Row().Key(keyPrefix+"-hd").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 				ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Title) != "" }, func() {
-					titleColFn := colorInk
+					titleCol := s.Palette.Text
 					if isDelete {
-						titleColFn = colorDanger
+						titleCol = s.Palette.Danger
 					}
 					ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Title) }).Style(
 						s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
-						s.TextColor(theme.ColorOf(r, titleColFn)), s.Grow(1), s.MinWidth(0),
+						s.TextColor(titleCol), s.Grow(1), s.MinWidth(0),
 					)
 				})
 				ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Badge) != "" }, func() {
@@ -562,7 +574,7 @@ func (st *State) buildBannerSurfaceReactive(ms *mountedSurface) {
 		})
 		ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Subtitle) != "" }, func() {
 			ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Subtitle) }).Style(
-				s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, colorInkMuted)),
+				s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted),
 			)
 		})
 		st.buildNodesReactive(keyPrefix, ms, func() []uischema.Node { return ms.surf().Document.Nodes }, nodeRenderMode{})
@@ -579,9 +591,8 @@ func (st *State) buildValidationSummary(ms *mountedSurface) {
 	if errFn == nil {
 		return
 	}
-	r := theme.Reader()
 	ui.Show(func() bool { return errFn() != "" }, func() {
-		ui.Text(errFn).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, colorDanger)))
+		ui.Text(errFn).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Danger))
 	})
 }
 

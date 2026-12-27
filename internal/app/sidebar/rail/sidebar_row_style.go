@@ -103,7 +103,7 @@ func resolveSessionRowToneStyle(tone pluginsurface.SessionMarkTone, p theme.Pale
 			trailingColor: c.MixOklab(p.Icon, theme.Lerp(0.18, 0.28, p.DarkMix)),
 		}
 	default:
-		// ToneInfo 与 ToneNeutral 均映射到主题强调色，与既往外部 session_mark 插件表现保持一致。
+		// ToneInfo 与 ToneNeutral 均映射到主题强调色。
 		c := p.Accent
 		return sessionRowToneStyle{
 			bg:            c.Alpha(theme.Lerp(0.08, 0.14, p.DarkMix)),
@@ -173,13 +173,13 @@ type sidebarTrailKey struct {
 	sel        bool
 	col        bool
 	showDraft  bool
+	showAge    bool
 	reduced    bool
 	widgetTick uint64
 	foldedSig  uint64
 	pillSig    uint64
 	badgesSig  uint64
 	boundProj  string
-	ageText    string
 	locale     string
 }
 
@@ -190,7 +190,6 @@ func (a *view) computeSidebarTrailKey(
 	dec pluginsurface.SessionRowDecoration,
 	reduced bool,
 	widgetTick uint64,
-	now time.Time,
 	locale string,
 ) sidebarTrailKey {
 	m := locales.In(locale)
@@ -202,16 +201,19 @@ func (a *view) computeSidebarTrailKey(
 		widgetTick: widgetTick,
 		locale:     locale,
 	}
-	if len(opts.children) > 0 && collapsed {
-		h := uint64(14695981039346656037)
-		h = kit.FnvMixUint64(h, uint64(len(opts.children)))
-		for _, ch := range opts.children {
-			r := sidebarsess.SessionStatusRollup(a.app, a.host.Sessions, ch.ID)
-			h = kit.FnvMixString(h, string(r.Mark))
-			h = kit.FnvMixUint64(h, uint64(r.WaitingCount))
-			h = kit.FnvMixUint64(h, uint64(r.RunningCount))
+	// 仅在行折叠时才需汇总子会话徽章，避免未折叠行无谓触发树索引查询。
+	if collapsed && opts.childrenFn != nil {
+		if children := opts.childrenFn(); len(children) > 0 {
+			h := uint64(14695981039346656037)
+			h = kit.FnvMixUint64(h, uint64(len(children)))
+			for _, ch := range children {
+				r := sidebarsess.SessionStatusRollup(a.app, a.host.Sessions, ch.ID)
+				h = kit.FnvMixString(h, string(r.Mark))
+				h = kit.FnvMixUint64(h, uint64(r.WaitingCount))
+				h = kit.FnvMixUint64(h, uint64(r.RunningCount))
+			}
+			k.foldedSig = h
 		}
-		k.foldedSig = h
 	}
 	if dec.Active {
 		h := uint64(14695981039346656037)
@@ -245,20 +247,19 @@ func (a *view) computeSidebarTrailKey(
 	if opts.sourceKind == "group" {
 		k.boundProj = sidebarsess.ProjectNameForSession(a.app, summary)
 	}
-	if !k.showDraft && (!dec.Active || !dec.HideUpdatedAt) && summary.UpdatedAt > 0 {
-		k.ageText = kit.SessionAgeFor(m, time.UnixMilli(summary.UpdatedAt), now)
-	}
+	k.showAge = !k.showDraft && (!dec.Active || !dec.HideUpdatedAt) && summary.UpdatedAt > 0
 	return k
 }
 
 func (a *view) buildSidebarRowTrailing(
-	rowKey string, summary session.Summary, opts sessionRowOpts,
+	c *ui.Context, rowKey string, summary session.Summary, opts sessionRowOpts,
 	selected, collapsed bool, dec pluginsurface.SessionRowDecoration, reduced bool,
-	now time.Time, r ui.Reader[theme.Palette], m locales.Messages,
+	fixedNow time.Time, r ui.Reader[theme.Palette], m locales.Messages,
 ) {
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	if len(opts.children) > 0 && collapsed {
-		sidebarsess.BuildThreadFoldedBadge(a.app, a.host.Sessions, opts.children, reduced)
+	if opts.childrenFn != nil && collapsed {
+		if children := ui.Untrack(opts.childrenFn); len(children) > 0 {
+			sidebarsess.BuildThreadFoldedBadge(a.app, a.host.Sessions, children, reduced)
+		}
 	}
 	if dec.Active && dec.HasPill {
 		buildSidebarRowPill(rowKey, dec, r)
@@ -288,14 +289,29 @@ func (a *view) buildSidebarRowTrailing(
 		ui.Box().Key(rowKey+"-draft").Style(
 			s.Width(14), s.Height(14), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center),
 		).Label(tip).Tooltip(tip).Children(func() {
-			ui.Icon(icons.PenLine).Style(s.Width(13), s.Height(13), s.TextColor(inkMuted))
+			ui.Icon(icons.PenLine).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted))
 		})
 	} else if (!dec.Active || !dec.HideUpdatedAt) && summary.UpdatedAt > 0 {
-		at := time.UnixMilli(summary.UpdatedAt)
-		ui.Text(kit.SessionAgeFor(m, at, now)).Style(
+		// 因为 30 秒时间滴答仅影响行尾相对时间文本，所以将其收敛到独立响应式 ui.Text，
+		// 避免定时刷新唤醒整行尾标 ui.DynamicOn 重算与重建。
+		ui.Text(func() string {
+			_ = a.app.SidebarSignals().WatchSessions()
+			cur := a.latestSessionSummary(summary)
+			if cur.UpdatedAt <= 0 {
+				return ""
+			}
+			return kit.SessionAgeFor(locales.In(c.Locale()), time.UnixMilli(cur.UpdatedAt), a.sessionAgeNow(c, fixedNow))
+		}).Style(
 			s.FontSize(12), s.LineHeight(1.2), s.FontFeatures("tnum"),
-			s.TextColor(inkMuted), s.Margin(0, 0, 0, 4), s.SingleLine(true), s.NoShrink(true),
-		).Tooltip(sidebarsess.SessionExactTime(at))
+			s.TextColor(s.Palette.TextMuted), s.Margin(0, 0, 0, 4), s.SingleLine(true), s.NoShrink(true),
+		).Tooltip(func() string {
+			_ = a.app.SidebarSignals().WatchSessions()
+			cur := a.latestSessionSummary(summary)
+			if cur.UpdatedAt <= 0 {
+				return ""
+			}
+			return sidebarsess.SessionExactTime(time.UnixMilli(cur.UpdatedAt))
+		})
 	}
 }
 
@@ -398,10 +414,10 @@ func reactiveStatusDot(size float32, col func() s.Color, hollow bool) ui.Element
 }
 
 // sessionStatusMark 画对齐旧 Plume SessionStatus 的 14×14 状态槽，并聚合隐藏子会话树冒泡状态。
-func (a *view) sessionStatusMark(summary session.Summary, r ui.Reader[theme.Palette]) {
-	m := locales.In(ui.Untrack(ui.Current().Locale))
+func (a *view) sessionStatusMark(summary session.Summary, sk statusMarkKey, r ui.Reader[theme.Palette]) {
+	m := locales.In(sk.locale)
 	rollup := sidebarsess.SessionStatusRollup(a.app, a.host.Sessions, summary.ID)
-	visible := a.isSessionHighlighted(summary.ID)
+	visible := sk.visible
 	slot := ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center))
 	switch {
 	case rollup.WaitingCount > 0:
@@ -413,7 +429,7 @@ func (a *view) sessionStatusMark(summary session.Summary, r ui.Reader[theme.Pale
 		accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 		violet := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Violet })
 		slot.Label(tip).Tooltip(tip).Children(func() {
-			if a.app.Prefs.RunningIndicatorStyle() == "spinner" {
+			if sk.runStyle == "spinner" {
 				anim.DrawActionSpinner(12, accent, reduced)
 				return
 			}
@@ -480,7 +496,10 @@ func (a *view) isSessionHighlighted(sid string) bool {
 }
 
 func (a *view) buildProjectSortAction(keyPrefix string) {
-	sortOpen := func() bool { return a.app.SessionList.ProjectSortMenuOpen }
+	sortOpen := func() bool {
+		_ = a.app.SidebarSignals().WatchMenus()
+		return a.app.SessionList.ProjectSortMenuOpen
+	}
 	sortBtn := action.IconButton(action.IconSpec{
 		Key:         keyPrefix + "sec-projects-sort",
 		Icon:        icons.ListFilter,
@@ -496,13 +515,13 @@ func (a *view) buildProjectSortAction(keyPrefix string) {
 			next := !a.app.SessionList.ProjectSortMenuOpen
 			a.app.MainWindow().CloseTransientPopovers()
 			a.app.SessionList.ProjectSortMenuOpen = next
-			a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+			a.app.SidebarSignals().BumpMenus()
 		},
 	})
 	if prev := a.app.SessionList.ProjectSortBtnHandle; prev != sortBtn {
 		a.app.SessionList.ProjectSortBtnHandle = sortBtn
 		if a.app.SessionList.ProjectSortMenuOpen {
-			ui.Current().Post(func() { a.app.Signals.Notify(kit.DomainOverlays) })
+			ui.Current().Post(a.app.SidebarSignals().BumpMenus)
 		}
 	}
 }

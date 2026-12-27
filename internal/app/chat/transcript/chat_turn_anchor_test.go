@@ -13,10 +13,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -35,12 +34,12 @@ func setupTurnAnchorTranscript(
 	}
 	a := newWiringTestApp()
 	if reduced {
-		a.Prefs.ReduceMotion = "on"
+		a.Prefs.SetReduceMotion("on")
 	} else {
-		a.Prefs.ReduceMotion = "off"
+		a.Prefs.SetReduceMotion("off")
 	}
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "回合上顶测试", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "回合上顶测试", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
@@ -55,7 +54,6 @@ func setupTurnAnchorTranscript(
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.5)
 	p.Reduced = reduced
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
 		theme.Bind(ui.NewSignal(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 			if floating {
@@ -90,7 +88,9 @@ func sendAnchoredTurn(a *state.App, sv *state.SessionView, id int, text string, 
 	a.AnchorTranscriptToSentMessageForSession(sv, user.Id)
 	sv.Messages = append(sv.Messages, reply)
 	sv.Cancel = func() {}
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
+	a.ViewSignal(sv.Id, sv).BumpRunning()
+	a.ActivePane().EnsureComposer().ComposerSignals().BumpDraft()
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	return user, reply
 }
 
@@ -133,7 +133,7 @@ func TestTurnAnchorChoreographedGlideAndStaggeredReveal(t *testing.T) {
 	if turnAnchorWaitingForGlide(fakeVP, baseT.Add(40*time.Millisecond), baseT) {
 		t.Fatalf("用户中断或提前退出滑行后应立刻放行气泡，绝不卡死隐藏")
 	}
-	if y, sc, done := anim.UserBubbleArriveTransform(260 * time.Millisecond); sc <= 1.0 || y >= 0 || done {
+	if y, sc, done := motion.UserBubbleArriveTransform(260 * time.Millisecond); sc <= 1.0 || y >= 0 || done {
 		t.Fatalf("落位后应复用 Plume 原生过冲微弹曲线：y=%.2f sc=%.4f done=%v", y, sc, done)
 	}
 	if a, _, done := turnAnchorTailReveal(40 * time.Millisecond); a != 0 || done {
@@ -248,7 +248,7 @@ func TestTurnAnchorSmoothStreamingNoFlickerAndFooterAppearsImmediately(t *testin
 	for idx, ch := range chunks {
 		reply.Text += ch
 		reply.SyncStream(true)
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
 		for f := range 10 {
 			tt.Advance(16 * time.Millisecond)
 			if cur, found := tt.Find(sentText); found {
@@ -268,7 +268,8 @@ func TestTurnAnchorSmoothStreamingNoFlickerAndFooterAppearsImmediately(t *testin
 	reply.FinishedAt = time.Now()
 	reply.SyncStream(false)
 	sv.Cancel = nil
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpRunning()
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for f := range 90 {
 		tt.Advance(32 * time.Millisecond)
 		if cur, found := tt.Find(sentText); found {
@@ -313,7 +314,7 @@ func TestTurnAnchorStreamingHoldsUserBubbleSteadyThenHandsOffToFollowEnd(t *test
 	for step := 1; step <= 4; step++ {
 		reply.Text += fmt.Sprintf("第 %d 段流式回复内容：在下方空白画布中自然向下展开，不推挤上方用户问题。\n\n", step)
 		reply.SyncStream(true)
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
 		tt.Advance(32 * time.Millisecond)
 		tt.Advance(32 * time.Millisecond)
 
@@ -336,7 +337,7 @@ func TestTurnAnchorStreamingHoldsUserBubbleSteadyThenHandsOffToFollowEnd(t *test
 	}
 	reply.Text += "STREAM-TAIL-OVERFLOW-FINAL"
 	reply.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for range 6 {
 		tt.Advance(32 * time.Millisecond)
 	}
@@ -368,7 +369,8 @@ func TestTurnAnchorShortReplyHoldsThenTrimsOnUpScroll(t *testing.T) {
 	reply.FinishedAt = time.Now()
 	reply.SyncStream(false)
 	sv.Cancel = nil
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpRunning()
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for range 12 {
 		tt.Advance(64 * time.Millisecond)
 	}
@@ -425,7 +427,8 @@ func TestTurnAnchorMidTurnSteerAndConsecutiveShortTurns(t *testing.T) {
 	reply1.Done = true
 	reply1.SyncStream(false)
 	sv.Cancel = nil
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpRunning()
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	tt.Frame()
 
@@ -448,9 +451,9 @@ func TestTurnAnchorFirstTurnHistoryWindowAndUnmountCleanup(t *testing.T) {
 	t.Run("first_turn_has_no_bogus_spacer_or_overflow", func(t *testing.T) {
 		sv := &state.SessionView{Id: "sess-anchor-first"}
 		a := newWiringTestApp()
-		a.Prefs.ReduceMotion = "on"
+		a.Prefs.SetReduceMotion("on")
 		a.CurrentID = sv.Id
-		a.Sessions = []session.Summary{{ID: sv.Id, Title: "首轮对话"}}
+		a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "首轮对话"}})
 		a.Views[sv.Id] = sv
 		cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 		cp.SessionID = sv.Id
@@ -460,7 +463,6 @@ func TestTurnAnchorFirstTurnHistoryWindowAndUnmountCleanup(t *testing.T) {
 		p := theme.Compute(false, s.RGB(59, 130, 246), 0.5)
 		p.Reduced = true
 		tt := ui.NewTester(func() {
-			theme.ApplyContextWithFont(p, "")
 			theme.Bind(ui.NewSignal(p))
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 				BuildTranscriptFor(a, &Host{}, sv, cp)
@@ -483,9 +485,9 @@ func TestTurnAnchorFirstTurnHistoryWindowAndUnmountCleanup(t *testing.T) {
 	t.Run("history_window_send_and_session_switch_cleanup", func(t *testing.T) {
 		sv := makeMultiRoundView("sess-anchor-hist", 24, false)
 		a := newWiringTestApp()
-		a.Prefs.ReduceMotion = "on"
+		a.Prefs.SetReduceMotion("on")
 		a.CurrentID = sv.Id
-		a.Sessions = []session.Summary{{ID: sv.Id, Title: "历史分窗发送"}}
+		a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "历史分窗发送"}})
 		a.Views[sv.Id] = sv
 		cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 		cp.SessionID = sv.Id
@@ -495,7 +497,6 @@ func TestTurnAnchorFirstTurnHistoryWindowAndUnmountCleanup(t *testing.T) {
 		p := theme.Compute(false, s.RGB(59, 130, 246), 0.5)
 		p.Reduced = true
 		tt := ui.NewTester(func() {
-			theme.ApplyContextWithFont(p, "")
 			theme.Bind(ui.NewSignal(p))
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 				ui.Show(mounted.Get, func() {
@@ -510,7 +511,7 @@ func TestTurnAnchorFirstTurnHistoryWindowAndUnmountCleanup(t *testing.T) {
 		vp := &sv.TranscriptViewport
 		vp.Window.End = 8
 		vp.Window.Size = 8
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
 		tt.Frame()
 
 		const histSend = "从历史分窗直接发送的新问题"
@@ -560,7 +561,7 @@ func TestTurnAnchorSmoothModeOverflowHandoff(t *testing.T) {
 	}
 	reply.Text += "SMOOTH-HANDOFF-SENTINEL"
 	reply.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for range 120 {
 		tt.Advance(32 * time.Millisecond)
 	}
@@ -582,7 +583,8 @@ func TestTurnAnchorSmoothModeOverflowHandoff(t *testing.T) {
 	reply.FinishedAt = time.Now()
 	reply.SyncStream(false)
 	sv.Cancel = nil
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpRunning()
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for range 60 {
 		tt.Advance(32 * time.Millisecond)
 	}
@@ -633,7 +635,7 @@ func TestTurnAnchorToolGroupToReplyZeroShiftAndNoScrollbarWake(t *testing.T) {
 	// Stage 1: 工具调用步开始（ItemTail -> ItemToolGroup 含 RevealEntrance + embedded-tail）
 	tc := &state.ToolCallEntry{Id: "tc-1", Name: "web_search", Summary: `澳门 12月15日`, Done: false}
 	reply.ToolCalls = append(reply.ToolCalls, tc)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for f := range 25 {
 		tt.Advance(16 * time.Millisecond)
 		checkSteady("tool-start", f)
@@ -648,7 +650,7 @@ func TestTurnAnchorToolGroupToReplyZeroShiftAndNoScrollbarWake(t *testing.T) {
 		CreatedAt: time.Now(), StartedAt: time.Now(), ModelID: "model-a",
 	}
 	sv.Messages = append(sv.Messages, finalReply)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for f := range 10 {
 		tt.Advance(16 * time.Millisecond)
 		checkSteady("tool-done", f)
@@ -657,7 +659,7 @@ func TestTurnAnchorToolGroupToReplyZeroShiftAndNoScrollbarWake(t *testing.T) {
 	// Stage 3: 助手回复首字到达 → 嵌入 Mulling 指示行隐藏 → 流式继续增长
 	finalReply.Text = "12 月 15"
 	finalReply.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for f := range 15 {
 		tt.Advance(16 * time.Millisecond)
 		checkSteady("reply-1", f)
@@ -665,7 +667,7 @@ func TestTurnAnchorToolGroupToReplyZeroShiftAndNoScrollbarWake(t *testing.T) {
 
 	finalReply.Text += " 日（周二）澳门多云、部分时间有阳光，气温 15–22°C。\n\n白天微暖，早晚清凉。"
 	finalReply.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for f := range 25 {
 		tt.Advance(16 * time.Millisecond)
 		checkSteady("reply-2", f)
@@ -675,7 +677,8 @@ func TestTurnAnchorToolGroupToReplyZeroShiftAndNoScrollbarWake(t *testing.T) {
 	finalReply.FinishedAt = time.Now()
 	finalReply.SyncStream(false)
 	sv.Cancel = nil
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpRunning()
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for f := range 90 {
 		tt.Advance(32 * time.Millisecond)
 		checkSteady("reply-done", f)
@@ -706,7 +709,8 @@ func TestTurnAnchorShortChatTopSendStillPlaysBubbleArrive(t *testing.T) {
 				r1.Done = true
 				r1.SyncStream(false)
 				sv.Cancel = nil
-				a.Signals.Notify(kit.DomainChat)
+				a.ViewSignal(sv.Id, sv).BumpRunning()
+				a.ViewSignal(sv.Id, sv).BumpMessages()
 				for range 10 {
 					tt.Advance(16 * time.Millisecond)
 				}

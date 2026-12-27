@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
@@ -36,7 +35,6 @@ func TestSidebarSessionMenuExportsDiagnosticBundle(t *testing.T) {
 	tt.Frame()
 
 	OpenSessionMenuAtAnchor(a, "s-diag", "row-1")
-	a.Signals.Notify(kit.DomainOverlays)
 	tt.Frame()
 
 	label := locales.In("zh-Hans").SessionMenuExportDiagnostic()

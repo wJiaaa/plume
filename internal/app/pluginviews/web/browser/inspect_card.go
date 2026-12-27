@@ -59,7 +59,7 @@ func (st *browserPanelState) buildBottomActionDock(stateMemo *ui.Memo[*browserPa
 			s.Width(s.Fill), s.NoShrink(true),
 			s.Justify(s.Center), s.Align(s.Center),
 			s.Padding(theme.Space8, theme.Space12, theme.Space16, theme.Space12),
-			s.Background(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })),
+			s.Background(s.Palette.Background),
 		).Children(func() {
 			if dk.locked {
 				pillWrap := ui.Box().Key(st.kp + "-agent-stop-wrap").Style(
@@ -91,7 +91,6 @@ func (st *browserPanelState) buildBottomActionDock(stateMemo *ui.Memo[*browserPa
 // buildInspectDockPill 在浏览器视口底部正中渲染 1:1 复刻 origin/main 的圆角选取浮囊。
 func (st *browserPanelState) buildInspectDockPill(active bool, card *pluginapi.BrowserInspectCaptureView) {
 	r := st.r
-	ink := panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := panelColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	accent := panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 	pillStyle := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -111,7 +110,7 @@ func (st *browserPanelState) buildInspectDockPill(active bool, card *pluginapi.B
 		pill.Children(func() {
 			ui.Icon(icons.Telescope).Style(s.Width(13.5), s.Height(13.5), s.TextColor(accent), s.NoShrink(true))
 			ui.Text(panelLocFn(locales.Messages.BrowserInspectActive)).Style(
-				s.FontSize(theme.FontCaption), s.TextColor(ink),
+				s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Text),
 				s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0),
 			)
 			action.IconButton(action.IconSpec{
@@ -142,7 +141,7 @@ func (st *browserPanelState) buildInspectDockPill(active bool, card *pluginapi.B
 		ui.Icon(icons.Telescope).Style(s.Width(13), s.Height(13), s.TextColor(accent), s.NoShrink(true))
 		ui.Text(panelFirstNonEmpty(card.Selector, card.Tag)).Style(
 			s.Font("monospace"), s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
-			s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
+			s.TextColor(s.Palette.Text), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
 		)
 		if dimText != "" {
 			ui.Text(dimText).Style(

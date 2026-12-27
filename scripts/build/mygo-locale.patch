@@ -1,38 +1,10 @@
---- a/internal/i18nlink/i18nlink.go
-+++ b/internal/i18nlink/i18nlink.go
-@@ -23,3 +23,14 @@
- var LocaleReads atomic.Uint64
--
-+
-+// 应用启动后只有原生 UI 线程参与语言订阅。无头测试用 Tester 自己的执行协程。
-+var UIThread atomic.Pointer[func() bool]
-+var TestUIThread func() bool
-+
-+func OnUIThread() bool {
-+	if check := UIThread.Load(); check != nil {
-+		return (*check)()
-+	}
-+	return TestUIThread == nil || TestUIThread()
-+}
-+
- // Translated is set once the app registered a catalog, whose language may
---- a/locale.go
-+++ b/locale.go
-@@ -136,3 +136,5 @@
- func (a *Application) Locale() string {
--	i18nlink.LocaleReads.Add(1)
-+	if i18nlink.OnUIThread() {
-+		i18nlink.LocaleReads.Add(1)
-+	}
- 	if s := locales.shown.Load(); s != nil {
-@@ -353,2 +355,4 @@
- func (a *Application) startLocale() {
-+	check := isMainThread
-+	i18nlink.UIThread.Store(&check)
- 	locales.mu.Lock()
+diff --git a/i18n/catalog.go b/i18n/catalog.go
+index be2ae0f..14ac95c 100644
 --- a/i18n/catalog.go
 +++ b/i18n/catalog.go
-@@ -373,7 +373,11 @@
+@@ -371,9 +371,13 @@ func (c *Catalog) format(locale, key string, args map[string]any) string {
+ // changes. The functions `mygo generate` writes say their messages with
+ // it. args must not be modified after Say returns.
  func (c *Catalog) Say(key string, args map[string]any) string {
 -	s := c.Format(Locale(), key, args)
 +	if !i18nlink.OnUIThread() {
@@ -46,7 +18,9 @@
  	}
  	return s
  }
-@@ -584,3 +588,9 @@
+@@ -582,7 +586,13 @@ func SetLocaleFunc(f func() string) {
+ // language changes. While a ui.Tester shows a language of its own
+ // (Tester.SetLocale), it returns that one.
  func Locale() string {
 -	i18nlink.LocaleReads.Add(1)
 +	if i18nlink.OnUIThread() {
@@ -57,7 +31,11 @@
 +
 +func currentLanguage() string {
  	if l := i18nlink.TesterLocale.Load(); l != nil {
-@@ -601,5 +611,9 @@
+ 		return *l
+ 	}
+@@ -599,9 +609,13 @@ func Locale() string {
+ // from any goroutine, and say the same message again given another
+ // language.
  func Say(say func(locale string) string) string {
 -	s := say(Locale())
 +	if !i18nlink.OnUIThread() {
@@ -69,33 +47,265 @@
 -		(*h)(s, i18nlink.LocaleReads.Load(), say)
 +		(*h)(s, at, say)
  	}
---- a/ui/tester_turn.go
-+++ b/ui/tester_turn.go
-@@ -6,2 +6,4 @@
- 	"sync"
-+
-+	"github.com/egoist/mygo/internal/i18nlink"
- )
-@@ -97,3 +99,12 @@
+ 	return s
  }
--
+diff --git a/internal/i18nlink/i18nlink.go b/internal/i18nlink/i18nlink.go
+index 0bf0c06..0ccc474 100644
+--- a/internal/i18nlink/i18nlink.go
++++ b/internal/i18nlink/i18nlink.go
+@@ -22,6 +22,17 @@ var NewLibraryCatalog func(fsys fs.FS, source, namespace string) (any, error)
+ // it, running again what read it as the language changes.
+ var LocaleReads atomic.Uint64
+ 
++// 应用启动后只有原生 UI 线程参与语言订阅。无头测试用 Tester 自己的执行协程。
++var UIThread atomic.Pointer[func() bool]
++var TestUIThread func() bool
 +
-+func init() {
-+	i18nlink.TestUIThread = func() bool {
-+		b := &testersBusy
-+		b.mu.Lock()
-+		defer b.mu.Unlock()
-+		return b.g == 0 || b.g == goroutineID(b.stack[:])
++func OnUIThread() bool {
++	if check := UIThread.Load(); check != nil {
++		return (*check)()
 +	}
++	return TestUIThread == nil || TestUIThread()
 +}
 +
- // testerBusy marks a Tester's frame as under way, and returns the
+ // Translated is set once the app registered a catalog, whose language may
+ // change: until then, nothing says messages in another.
+ var Translated atomic.Bool
+diff --git a/locale.go b/locale.go
+index 496b2f0..b4f59be 100644
+--- a/locale.go
++++ b/locale.go
+@@ -134,7 +134,9 @@ func appLanguages(set []string) []string {
+ // Before MyGo 0.5 it was the user's preferred language whatever the app
+ // is written in; PreferredLanguages reports those now.
+ func (a *Application) Locale() string {
+-	i18nlink.LocaleReads.Add(1)
++	if i18nlink.OnUIThread() {
++		i18nlink.LocaleReads.Add(1)
++	}
+ 	if s := locales.shown.Load(); s != nil {
+ 		return s.locale
+ 	}
+@@ -351,6 +353,8 @@ func (a *Application) shownLocale() *shownLocale {
+ // startLocale tells the backend the app's languages, once it runs. Main
+ // thread only.
+ func (a *Application) startLocale() {
++	check := isMainThread
++	i18nlink.UIThread.Store(&check)
+ 	locales.mu.Lock()
+ 	if !locales.chosen {
+ 		// Read before Run, the saved language may have been looked for
+diff --git a/ui/editor/diffmount.go b/ui/editor/diffmount.go
+index df2e7c7..915aebe 100644
 --- a/ui/editor/diffmount.go
 +++ b/ui/editor/diffmount.go
-@@ -598,4 +598,5 @@
+@@ -646,7 +646,8 @@ func (d *DiffState) placeSeparators(ed *editor, x, width float32, side int) {
+ 				e.Role(ui.RoleNone)
  			case s.Lines > 0:
  				// The element retains its accessible text between placements.
 -				tx := l10n.In(d.c.Locale())
 +				// 因为 d.elem 在布局期 Children(EnterBody) 内运行，须用 ui.Untrack 读取语言避免置位整窗 langInBody。
 +				tx := l10n.In(ui.Untrack(d.c.Locale))
  				g := d.gapList[b.hunk]
+ 				oldFrom, newFrom := g.hideA+1, g.hideB+1
+ 				var desc string
+diff --git a/ui/tester_text.go b/ui/tester_text.go
+index 60d48ee..f6a8018 100644
+--- a/ui/tester_text.go
++++ b/ui/tester_text.go
+@@ -95,6 +95,7 @@ func (t *Tester) FailOpenURL(err error) { t.h.openErr = err }
+ // SetLocale("") or the next Tester. The text system is the Tester's own:
+ // the next Tester starts with none.
+ func (t *Tester) SetLocale(tag string) {
++	defer testerBusy()()
+ 	t.h.lang = tag
+ 	if tag == "" {
+ 		i18nlink.TesterLocale.Store(nil)
+diff --git a/ui/tester_tid_darwin.go b/ui/tester_tid_darwin.go
+new file mode 100644
+index 0000000..fb71f50
+--- /dev/null
++++ b/ui/tester_tid_darwin.go
+@@ -0,0 +1,27 @@
++//go:build darwin
++
++package ui
++
++import "github.com/ebitengine/purego"
++
++var pthreadSelfSym uintptr
++
++func init() {
++	lib, err := purego.Dlopen("/usr/lib/libSystem.B.dylib", purego.RTLD_NOW|purego.RTLD_GLOBAL)
++	if err != nil {
++		return
++	}
++	sym, err := purego.Dlsym(lib, "pthread_self")
++	if err != nil {
++		return
++	}
++	pthreadSelfSym = sym
++}
++
++func currentThreadID() uint64 {
++	if pthreadSelfSym == 0 {
++		return 0
++	}
++	r, _, _ := purego.SyscallN(pthreadSelfSym)
++	return uint64(r)
++}
+diff --git a/ui/tester_tid_linux.go b/ui/tester_tid_linux.go
+new file mode 100644
+index 0000000..8ddbbe6
+--- /dev/null
++++ b/ui/tester_tid_linux.go
+@@ -0,0 +1,9 @@
++//go:build linux
++
++package ui
++
++import "syscall"
++
++func currentThreadID() uint64 {
++	return uint64(syscall.Gettid())
++}
+diff --git a/ui/tester_tid_other.go b/ui/tester_tid_other.go
+new file mode 100644
+index 0000000..5a02d34
+--- /dev/null
++++ b/ui/tester_tid_other.go
+@@ -0,0 +1,5 @@
++//go:build !darwin && !linux && !windows
++
++package ui
++
++func currentThreadID() uint64 { return 0 }
+diff --git a/ui/tester_tid_windows.go b/ui/tester_tid_windows.go
+new file mode 100644
+index 0000000..482ae56
+--- /dev/null
++++ b/ui/tester_tid_windows.go
+@@ -0,0 +1,20 @@
++//go:build windows
++
++package ui
++
++import "syscall"
++
++var procGetCurrentThreadID = syscall.NewLazyDLL("kernel32.dll").NewProc("GetCurrentThreadId")
++var hasGetCurrentThreadID bool
++
++func init() {
++	hasGetCurrentThreadID = procGetCurrentThreadID.Find() == nil
++}
++
++func currentThreadID() uint64 {
++	if !hasGetCurrentThreadID {
++		return 0
++	}
++	r, _, _ := procGetCurrentThreadID.Call()
++	return uint64(r)
++}
+diff --git a/ui/tester_turn.go b/ui/tester_turn.go
+index 7f432fd..ea62911 100644
+--- a/ui/tester_turn.go
++++ b/ui/tester_turn.go
+@@ -4,6 +4,9 @@ import (
+ 	"runtime"
+ 	"strings"
+ 	"sync"
++	"sync/atomic"
++
++	"github.com/egoist/mygo/internal/i18nlink"
+ )
+ 
+ // testTurns are the tests that have the signals' graph, which is the
+@@ -90,26 +93,69 @@ func endTurn(name string) {
+ var testersBusy struct {
+ 	mu    sync.Mutex
+ 	g     uint64
++	tid   uint64
+ 	depth int
+ 	// stack holds the start of a stack trace, which tells the goroutine
+ 	// (goroutineID).
+ 	stack [32]byte
+ }
+ 
++var (
++	testersBusyTID   atomic.Uint64
++	testersBusyDepth atomic.Int32
++)
++
++func init() {
++	i18nlink.TestUIThread = func() bool {
++		if testersBusyDepth.Load() == 0 {
++			return true
++		}
++		if tid := testersBusyTID.Load(); tid != 0 {
++			if cur := currentThreadID(); cur != 0 {
++				return cur == tid
++			}
++		}
++		b := &testersBusy
++		b.mu.Lock()
++		defer b.mu.Unlock()
++		return b.depth == 0 || b.g == 0 || b.g == goroutineID(b.stack[:])
++	}
++}
++
+ // testerBusy marks a Tester's frame as under way, and returns the
+ // function marking it done. A Tester of another goroutine making one at
+ // the same time panics, telling why: tests that run in parallel, and do
+ // not take turns, share the signals' graph.
+ func testerBusy() func() {
++	// 锁定 OS 线程并以原子线程 ID 替代热路径 runtime.Stack()，确保同线程无锁 O(1) 判定，
++	// 同时 Go 调度器保证其他协程不会复用该 OS 线程。
++	runtime.LockOSThread()
++	tid := currentThreadID()
+ 	b := &testersBusy
+ 	b.mu.Lock()
+-	g := goroutineID(b.stack[:])
+-	if b.depth > 0 && b.g != g {
+-		b.mu.Unlock()
+-		panic("ui: Testers of two tests ran at once: tests that run in parallel (t.Parallel) and use Testers, Recorders or signals call ui.TakeTurn(t) first, as the signals' graph is the process's")
++	if b.depth > 0 {
++		same := false
++		if tid != 0 && b.tid != 0 {
++			same = tid == b.tid
++		} else {
++			same = b.g == goroutineID(b.stack[:])
++		}
++		if !same {
++			b.mu.Unlock()
++			runtime.UnlockOSThread()
++			panic("ui: Testers of two tests ran at once: tests that run in parallel (t.Parallel) and use Testers, Recorders or signals call ui.TakeTurn(t) first, as the signals' graph is the process's")
++		}
++	} else if tid != 0 {
++		b.tid = tid
++		b.g = 0
++		testersBusyTID.Store(tid)
++	} else {
++		b.tid = 0
++		testersBusyTID.Store(0)
++		b.g = goroutineID(b.stack[:])
+ 	}
+-	b.g = g
+ 	b.depth++
++	testersBusyDepth.Add(1)
+ 	b.mu.Unlock()
+ 	return testerDone
+ }
+@@ -118,7 +164,13 @@ func testerDone() {
+ 	b := &testersBusy
+ 	b.mu.Lock()
+ 	b.depth--
++	testersBusyDepth.Add(-1)
++	if b.depth == 0 {
++		b.tid = 0
++		testersBusyTID.Store(0)
++	}
+ 	b.mu.Unlock()
++	runtime.UnlockOSThread()
+ }
+ 
+ // goroutineID returns the number of the calling goroutine, as its stack

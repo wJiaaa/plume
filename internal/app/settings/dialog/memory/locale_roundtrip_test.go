@@ -22,10 +22,9 @@ func TestMemoryLocaleRoundTrip(t *testing.T) {
 	rootBuilds := 0
 	tt := ui.NewTester(func() {
 		rootBuilds++
-		theme.With(pal, func() {
-			ui.Column().Children(func() {
-				BuildMemoryPage(st, Host{})
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Children(func() {
+			BuildMemoryPage(st, Host{})
 		})
 	}, 900, 800)
 	defer tt.Close()

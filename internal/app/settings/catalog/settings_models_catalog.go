@@ -9,7 +9,6 @@ import (
 
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -18,7 +17,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildProviderModelsSection(prov llm.ProviderConfig, m locales.Messages) {
+func (a *view) buildProviderModelsSection(prov llm.ProviderConfig) {
 	st := &a.app.Settings.SettingsModels
 	fetching := st.FetchingProviders[prov.ID]
 	testingProvider := st.TestingProviders[prov.ID]
@@ -31,7 +30,7 @@ func (a *view) buildProviderModelsSection(prov llm.ProviderConfig, m locales.Mes
 			s.Padding(0, theme.Space4), s.GapX(theme.Space6), s.GapY(theme.Space6),
 		).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-				ui.Text(m.ProviderModelsTitle()).Style(
+				ui.Text(locales.ProviderModelsTitle).Style(
 					s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
 					s.LetterSpacing(0.32), s.TextColor(inkFaint),
 				)
@@ -45,9 +44,9 @@ func (a *view) buildProviderModelsSection(prov llm.ProviderConfig, m locales.Mes
 
 			ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true), s.MaxWidth(s.Percent(100))).Children(func() {
 				if st.SelectingModels {
-					a.buildModelBatchSelectActions(prov, m)
+					a.buildModelBatchSelectActions(prov)
 				} else {
-					a.buildModelSectionActions(prov, fetching, testingProvider, m)
+					a.buildModelSectionActions(prov, fetching, testingProvider)
 				}
 			})
 		})
@@ -70,28 +69,28 @@ func (a *view) buildProviderModelsSection(prov llm.ProviderConfig, m locales.Mes
 		).Children(func() {
 			if len(prov.Models) == 0 {
 				ui.Box().Style(s.Width(s.Fill), s.Padding(24, theme.Space16), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Text(m.ProviderModelsEmpty()).Style(s.FontSize(theme.FontControl), s.TextColor(inkFaint))
+					ui.Text(locales.ProviderModelsEmpty).Style(s.FontSize(theme.FontControl), s.TextColor(inkFaint))
 				})
 				return
 			}
 			for i, mod := range prov.Models {
-				a.buildProviderModelRow(prov, mod, i > 0, false, m)
+				a.buildProviderModelRow(prov, mod, i > 0, false)
 			}
 		})
 	})
 }
 
-func (a *view) buildModelBatchSelectActions(prov llm.ProviderConfig, m locales.Messages) {
+func (a *view) buildModelBatchSelectActions(prov llm.ProviderConfig) {
 	st := &a.app.Settings.SettingsModels
 	pickedIDs := a.pickedProviderModelIDs(prov)
 	allPicked := len(prov.Models) > 0 && len(pickedIDs) == len(prov.Models)
-	selAllLbl := m.SettingsArchivedSelectAll()
+	selAllLbl := locales.SettingsArchivedSelectAll
 	if allPicked {
-		selAllLbl = m.SettingsArchivedDeselectAll()
+		selAllLbl = locales.SettingsArchivedDeselectAll
 	}
 	action.Button(action.ButtonSpec{
 		Key:   "models-sel-all",
-		Label: func() string { return selAllLbl },
+		Label: selAllLbl,
 		Tone:  action.ToneGhost,
 		Size:  action.SizeSM,
 		OnClick: func() {
@@ -105,66 +104,64 @@ func (a *view) buildModelBatchSelectActions(prov llm.ProviderConfig, m locales.M
 					st.SelectedModels[mod.ModelID] = true
 				}
 			}
-			a.app.Signals.Notify(kit.DomainSettings)
+			st.BumpPageRev()
 		},
 	})
 	action.Button(action.ButtonSpec{
 		Key:      "models-del-picked",
-		Label:    func() string { return m.ProviderModelsDeleteSelected(len(pickedIDs)) },
+		Label:    func() string { return locales.ProviderModelsDeleteSelected(len(pickedIDs)) },
 		Icon:     icons.Trash2,
 		Tone:     action.ToneDangerOutline,
 		Size:     action.SizeSM,
 		Disabled: func() bool { return len(pickedIDs) == 0 },
 		OnClick: func() {
-			st.DeleteModelsConf = &state.ModelDeleteConfirmState{
+			st.SetDeleteModelsConf(&state.ModelDeleteConfirmState{
 				ProviderID: prov.ID,
 				ModelIDs:   pickedIDs,
-			}
-			a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			})
 		},
 	})
 	action.Button(action.ButtonSpec{
 		Key:   "models-sel-done",
-		Label: func() string { return m.SettingsArchivedBatchDone() },
+		Label: locales.SettingsArchivedBatchDone,
 		Tone:  action.ToneGhost,
 		Size:  action.SizeSM,
 		OnClick: func() {
 			st.SelectingModels = false
 			st.SelectedModels = nil
-			a.app.Signals.Notify(kit.DomainSettings)
+			st.BumpPageRev()
 		},
 	})
 }
 
-func (a *view) buildModelSectionActions(prov llm.ProviderConfig, fetching, testingProvider bool, m locales.Messages) {
+func (a *view) buildModelSectionActions(prov llm.ProviderConfig, fetching, testingProvider bool) {
 	st := &a.app.Settings.SettingsModels
 	if !prov.ReadOnlyConnection {
-		setproviders.BuildFetchModelsButton(a.app, "provider-fetch-models-"+prov.ID, fetching, testingProvider, m, func() {
+		setproviders.BuildFetchModelsButton(a.app, "provider-fetch-models-"+prov.ID, fetching, testingProvider, func() {
 			setproviders.RunProviderFetchModels(a.app, prov.ID)
 		})
 	}
 	action.Button(action.ButtonSpec{
 		Key:   "provider-add-model-" + prov.ID,
-		Label: func() string { return m.ProviderModelsAdd() },
+		Label: locales.ProviderModelsAdd,
 		Icon:  icons.Plus,
 		Tone:  action.ToneGhost,
 		Size:  action.SizeSM,
 		OnClick: func() {
 			st.OpenModelModal(prov, nil)
-			a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 		},
 	})
 	if len(prov.Models) > 1 {
 		action.Button(action.ButtonSpec{
 			Key:   "provider-select-models-" + prov.ID,
-			Label: func() string { return m.ProviderModelsSelect() },
+			Label: locales.ProviderModelsSelect,
 			Icon:  icons.CheckSquare,
 			Tone:  action.ToneGhost,
 			Size:  action.SizeSM,
 			OnClick: func() {
 				st.SelectingModels = true
 				st.SelectedModels = map[string]bool{}
-				a.app.Signals.Notify(kit.DomainSettings)
+				st.BumpPageRev()
 			},
 		})
 	}

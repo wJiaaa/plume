@@ -15,7 +15,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -112,8 +111,8 @@ func TestCommitDialogEmptyAutoGenerateWithLanguageChoice(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Show(func() bool {
-			_ = a.Signals.Watch(kit.DomainOverlays)
-			_ = a.Signals.Watch(kit.DomainPanel)
+			_ = a.PanelSignals().WatchPanelModal()
+			_ = a.PanelSignals().WatchGit()
 			return st.CommitDialogOpen
 		}, func() {
 			v.buildGitCommitDialog(1, st)

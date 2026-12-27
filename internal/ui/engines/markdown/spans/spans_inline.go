@@ -208,7 +208,7 @@ func (sb *Builder) inlines(from, to int, s Style) {
 			}
 			label := n.Text
 			if num > 0 {
-				label = Itoa(num)
+				label = strconv.Itoa(num)
 			}
 			sb.add("["+label+"]", n.Start, n.End, false, cs, -2-k)
 		}
@@ -394,22 +394,11 @@ func mathStart(src string, n *parser.Inline) int {
 	return i
 }
 
-// Itoa formats an integer as base-10 text.
-func Itoa(n int) string {
-	return strconv.Itoa(n)
-}
-
-// inlineHTML applies the inline HTML tags of formatting language models
-// write, <b>, <i>, <code>, <br> and the like, and reports whether n's tag was
-// one: others show as text. An <img> shows its description, as a Markdown image
-// within text does, in style s.
+// inlineHTML 解析常见行内格式化 HTML 标签、<img>、<picture>/<source> 与合法 HTML 锚点
+// （<a id="…"> / <a name="…"> 且无 href 及其配对 </a>）；未识别标签交由调用方按原文展示。
 func (sb *Builder) inlineHTML(n *parser.Inline, s Style, link int) bool {
 	tag := n.Text
-	t := strings.ToLower(strings.Trim(tag, "<>/ \t\n"))
-	if i := strings.IndexAny(t, " \t\n"); i >= 0 {
-		t = t[:i]
-	}
-	closing := strings.HasPrefix(tag, "</")
+	t, closing, selfClosing := HTMLTagName(tag)
 	switch t {
 	case "br":
 		sb.add("\n", n.Start, n.End, false, sb.style, link)
@@ -418,7 +407,7 @@ func (sb *Builder) inlineHTML(n *parser.Inline, s Style, link int) bool {
 		if !closing {
 			cs := s
 			cs.Color = sb.Theme.Muted
-			alt := htmlAttr(tag, "alt")
+			alt := HTMLAttr(tag, "alt")
 			if alt == "" {
 				alt = "image"
 			}
@@ -427,18 +416,15 @@ func (sb *Builder) inlineHTML(n *parser.Inline, s Style, link int) bool {
 		return true
 	case "picture", "source":
 		return true
+	case "a":
+		return sb.inlineHTMLAnchor(tag, closing, selfClosing)
 	case "b", "strong", "i", "em", "u", "ins", "s", "del", "strike", "code", "kbd", "samp", "mark", "sub", "sup", "small":
 	default:
 		return false
 	}
 	if closing {
-		for i := len(sb.html) - 1; i >= 0; i-- {
-			if sb.html[i] == t {
-				sb.html = append(sb.html[:i], sb.html[i+1:]...)
-				break
-			}
-		}
-	} else if !strings.HasSuffix(tag, "/>") {
+		sb.popHTMLTag(t)
+	} else if !selfClosing {
 		if (t == "code" || t == "samp") && !sb.htmlStyle(s).Code {
 			sb.nextCodeBox()
 		}
@@ -447,49 +433,124 @@ func (sb *Builder) inlineHTML(n *parser.Inline, s Style, link int) bool {
 	return true
 }
 
-// htmlAttr 返回 HTML 标签 tag 中属性 name 的反转义值；不存在时返回空串。
-func htmlAttr(tag, name string) string {
-	i := strings.IndexAny(tag, " \t\n")
+func (sb *Builder) inlineHTMLAnchor(tag string, closing, selfClosing bool) bool {
+	if closing {
+		return sb.popHTMLTag("a")
+	}
+	if _, _, ok := HTMLAnchorNames(tag); !ok {
+		return false
+	}
+	if !selfClosing {
+		sb.html = append(sb.html, "a")
+	}
+	return true
+}
+
+func (sb *Builder) popHTMLTag(t string) bool {
+	for i := len(sb.html) - 1; i >= 0; i-- {
+		if sb.html[i] == t {
+			sb.html = append(sb.html[:i], sb.html[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+// HTMLTagName 返回 HTML 标签的小写标签名、是否为闭合标签以及是否为自闭合标签。
+func HTMLTagName(tag string) (name string, closing, selfClosing bool) {
+	if len(tag) < 3 || tag[0] != '<' || tag[len(tag)-1] != '>' {
+		return "", false, false
+	}
+	inner := tag[1 : len(tag)-1]
+	if strings.HasPrefix(inner, "/") {
+		closing = true
+		inner = inner[1:]
+	} else if strings.HasSuffix(inner, "/") {
+		selfClosing = true
+		inner = inner[:len(inner)-1]
+	}
+	inner = strings.TrimLeft(inner, " \t\n\r")
+	if i := strings.IndexAny(inner, " \t\n\r/"); i >= 0 {
+		inner = inner[:i]
+	}
+	return strings.ToLower(inner), closing, selfClosing
+}
+
+// HTMLAnchorNames 判断 tag 是否为合法的 HTML 锚点开标签（<a id="…"> 或 <a name="…"> 且不含 href），
+// 命中时返回裁剪空白并反转义后的 id 与 name 属性值。
+func HTMLAnchorNames(tag string) (id, name string, ok bool) {
+	t, closing, _ := HTMLTagName(tag)
+	if closing || t != "a" {
+		return "", "", false
+	}
+	if _, hasHref := htmlAttrLookup(tag, "href"); hasHref {
+		return "", "", false
+	}
+	id, _ = htmlAttrLookup(tag, "id")
+	name, _ = htmlAttrLookup(tag, "name")
+	id, name = strings.TrimSpace(id), strings.TrimSpace(name)
+	if id == "" && name == "" {
+		return "", "", false
+	}
+	return id, name, true
+}
+
+// HTMLAttr 返回 HTML 标签 tag 中属性 name 的反转义值；不存在时返回空串。
+func HTMLAttr(tag, name string) string {
+	val, _ := htmlAttrLookup(tag, name)
+	return val
+}
+
+func htmlAttrLookup(tag, name string) (string, bool) {
+	i := strings.IndexAny(tag, " \t\n\r")
 	for i >= 0 && i < len(tag) {
-		i += len(tag[i:]) - len(strings.TrimLeft(tag[i:], " \t\n/"))
+		i += len(tag[i:]) - len(strings.TrimLeft(tag[i:], " \t\n\r/"))
 		a := i
-		for i < len(tag) && !strings.ContainsRune(" \t\n=/>", rune(tag[i])) {
+		for i < len(tag) && !strings.ContainsRune(" \t\n\r=/>", rune(tag[i])) {
 			i++
 		}
 		key := tag[a:i]
 		if key == "" {
-			return ""
+			return "", false
 		}
-		for i < len(tag) && strings.ContainsRune(" \t\n", rune(tag[i])) {
+		for i < len(tag) && strings.ContainsRune(" \t\n\r", rune(tag[i])) {
 			i++
 		}
 		val := ""
 		if i < len(tag) && tag[i] == '=' {
-			i++
-			for i < len(tag) && strings.ContainsRune(" \t\n", rune(tag[i])) {
-				i++
-			}
-			if i < len(tag) && (tag[i] == '"' || tag[i] == '\'') {
-				q := tag[i]
-				e := strings.IndexByte(tag[i+1:], q)
-				if e < 0 {
-					return ""
-				}
-				val = tag[i+1 : i+1+e]
-				i = i + 2 + e
-			} else {
-				a := i
-				for i < len(tag) && !strings.ContainsRune(" \t\n>", rune(tag[i])) {
-					i++
-				}
-				val = tag[a:i]
+			var ok bool
+			val, i, ok = readHTMLAttrValue(tag, i+1)
+			if !ok {
+				return "", false
 			}
 		}
 		if strings.EqualFold(key, name) {
-			return html.UnescapeString(val)
+			return html.UnescapeString(val), true
 		}
 	}
-	return ""
+	return "", false
+}
+
+func readHTMLAttrValue(tag string, i int) (string, int, bool) {
+	for i < len(tag) && strings.ContainsRune(" \t\n\r", rune(tag[i])) {
+		i++
+	}
+	if i < len(tag) && (tag[i] == '"' || tag[i] == '\'') {
+		q := tag[i]
+		e := strings.IndexByte(tag[i+1:], q)
+		if e < 0 {
+			return "", i, false
+		}
+		return tag[i+1 : i+1+e], i + 2 + e, true
+	}
+	a := i
+	for i < len(tag) && !strings.ContainsRune(" \t\n\r>", rune(tag[i])) {
+		if tag[i] == '/' && i+1 < len(tag) && tag[i+1] == '>' {
+			break
+		}
+		i++
+	}
+	return tag[a:i], i, true
 }
 
 // htmlStyle returns s with the inline HTML tags open applied.

@@ -23,7 +23,6 @@ import (
 	"plume/internal/app/shell/pluginui/tsxhost"
 	"plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -83,6 +82,7 @@ type tsxManagerHooks struct {
 	unmountCard  func(surfaceID, reason string)
 	identity     func(surfaceID string) (pluginID, instanceGen string, mountSeq uint64, slotKind pluginapi.UISlotKind, ok bool)
 	waitIdentity func(ctx context.Context, pluginID, surfaceID string) (instanceGen string, mountSeq uint64, ok bool, err error)
+	windowOwner  func(surfaceID string) (windowID string, popout, ok bool)
 }
 
 // BridgeRequest 描述隔离页面经 window.plume 向 /__plume_bridge 提交的结构化桥接请求。
@@ -603,11 +603,6 @@ func (a *ExternalUIAdapter) BindTSXChatPane(hooks TSXChatPaneHooks) {
 // TSXTerminalHooks 重导出 TSX 宿主通用流式原生终端桥接回调集合。
 type TSXTerminalHooks = tsxhost.TerminalBridge
 
-// ApplyTSXTerminalThemeJSON 将外部 TSX 终端可选 JSON 配色叠加到宿主默认终端色板。
-func ApplyTSXTerminalThemeJSON(base theme.TerminalColors, raw string) theme.TerminalColors {
-	return tsxhost.ApplyTerminalThemeJSON(base, raw)
-}
-
 // BindTSXTerminal 注入或清理外部 TSX 视图使用的通用流式原生终端回调。
 func (a *ExternalUIAdapter) BindTSXTerminal(hooks TSXTerminalHooks) {
 	if a == nil {
@@ -632,5 +627,15 @@ func (a *ExternalUIAdapter) buildRailPageSidebarTSX(entry ExternalSlotEntry, sid
 	if a.cfg.Manager != nil {
 		sessionID = a.cfg.Manager.CurrentSessionID()
 	}
-	return a.mountTSXSlot(entry, sid, uischema.SlotPageSidebar, sessionID, initCtx, true)
+	return a.mountTSXSlot(entry, sid, uischema.SlotPageSidebar, sessionID, a.resolveWindowID("", false), false, initCtx, true)
+}
+
+// WriteTSXPluginTypeDefs 导出当前 TSX 宿主的完整 TypeScript 声明文件至 path（供命令行与开发工具链调用）。
+func WriteTSXPluginTypeDefs(path string) error {
+	return tsxhost.WritePluginTypeDefs(path)
+}
+
+// GenerateTSXPluginTypeDefs 生成当前 TSX 宿主的完整 TypeScript 声明文本（供 stdout 输出与校验使用）。
+func GenerateTSXPluginTypeDefs() (string, error) {
+	return tsxhost.GeneratePluginTypeDefs()
 }

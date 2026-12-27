@@ -68,7 +68,6 @@ func TestEditContextMenuOpensAndClosesCleanly(t *testing.T) {
 		tt := ui.NewTester(func() {
 			ctx = ui.Current()
 			Bind(palSig)
-			ApplyContext(palSig.Peek())
 			ui.Column().Style(s.Padding(20), s.Gap(24)).Children(func() {
 				ui.TextInputBase(text).Label("默认编辑菜单").Style(s.Width(200), s.Height(28))
 				ui.TextInputBase(text).Label("统一编辑菜单").Style(s.Width(200), s.Height(28)).ContextMenu(EditContextMenu)

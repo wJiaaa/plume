@@ -160,7 +160,7 @@ func triggerWelcomeFoxSendReaction(app *state.App, cp *pane.ChatPane, in pixelfo
 	if !app.Prefs.HomePixelFoxEnabled() || !app.IsActivePane(cp) {
 		return "", "", false
 	}
-	if win := app.WindowForPane(cp); win != nil && win.IntroSuppressWelcomeFox {
+	if win := app.WindowForPane(cp); win != nil && win.Intro.FoxSuppressed() {
 		return "", "", false
 	}
 	ps := app.PaneScopeFor(cp)
@@ -193,6 +193,25 @@ func triggerWelcomeFoxSendReaction(app *state.App, cp *pane.ChatPane, in pixelfo
 	}
 	recordWelcomeFoxTrace(rt.ctrl, 1)
 	return kind, act, true
+}
+
+// prepareWelcomeFoxSend 在提交前记下选反应要用的内容，返回提交后要做的事：首页确实发出去了才让狐狸演反应。
+// 对话页里接着发送时没有新反应，只让还没演完的狐狸提前收尾。
+func prepareWelcomeFoxSend(app *state.App, pc paneComposer, hasPayload bool) (afterSubmit func()) {
+	if !hasPayload {
+		return func() {}
+	}
+	if !pc.draft.ComposerLastCentered {
+		dismissWelcomeFoxSendShow(app, pc.cp)
+		return func() {}
+	}
+	in, input, attachments := buildWelcomeFoxSendInput(pc), pc.draft.Input, len(pc.draft.Attachments)
+	return func() {
+		sent := pc.draft.ComposerFlightPending || pc.draft.Input != input || len(pc.draft.Attachments) < attachments
+		if sent && !isWelcomeFoxLocalSlashCommand(strings.TrimSpace(input)) {
+			triggerWelcomeFoxSendReaction(app, pc.cp, in)
+		}
+	}
 }
 
 // dismissWelcomeFoxSendShow 在用户接着发下一条时让还没演完的狐狸提前收尾。
@@ -287,60 +306,27 @@ func resolveWelcomeFoxOverlayClipTop(aboveRef *ui.Element, acOpen bool, cardRect
 	return clipTop
 }
 
-func bindWelcomeFoxIntroSync(
-	c *ui.Context,
-	ctrl *pixelfox.Controller,
-	rt *welcomeFoxRuntime,
-	foxEl *ui.Element,
-	yieldAlpha *float64,
-	yieldAlphaSig *ui.Signal[float32],
-	lastTick *time.Time,
-	introSuppressMemo *ui.Memo[bool],
-	introLandingMemo *ui.Memo[uint64],
-	introFadeDoneMemo *ui.Memo[uint64],
-	isSuppressed func() bool,
-	targetAlpha func() float64,
-	fadePending func() bool,
-	startActiveLoop func(),
-	scheduleWake func(),
-) {
-	lastLandingGen := ui.Untrack(introLandingMemo.Get)
-	ui.Watch(introLandingMemo.Get, func(cur, _ uint64) {
-		if cur == lastLandingGen {
+// watchIntroHandoff 监听 3D 开场落地与淡出完成：落地前锁静坐姿态且完全不透明，淡出完才放开接日常灵性。
+func (f *homeFox) watchIntroHandoff() {
+	if f.win == nil {
+		return
+	}
+	watchChange(f.win.Intro.WatchLanding, func(_, _ uint64) {
+		if f.introHidden.Peek() {
 			return
 		}
-		lastLandingGen = cur
-		if introSuppressMemo.Peek() {
-			return
-		}
-		ctrl.PrepareIntroHandoff()
-		*yieldAlpha = targetAlpha()
-		rt.alpha = *yieldAlpha
-		yieldAlphaSig.Set(float32(*yieldAlpha))
-		recordWelcomeFoxTrace(ctrl, *yieldAlpha)
-		if foxEl.Valid() {
-			foxEl.Repaint()
-		}
+		f.ctrl.PrepareIntroHandoff()
+		f.setAlpha(f.targetAlpha())
+		recordWelcomeFoxTrace(f.ctrl, f.alpha)
+		f.repaint()
 	})
-
-	lastFadeDoneGen := ui.Untrack(introFadeDoneMemo.Get)
-	ui.Watch(introFadeDoneMemo.Get, func(cur, _ uint64) {
-		if cur == lastFadeDoneGen {
-			return
-		}
-		lastFadeDoneGen = cur
-		ctrl.ReleaseIntroHandoff()
-		*lastTick = c.Now()
-		recordWelcomeFoxTrace(ctrl, *yieldAlpha)
-		if foxEl.Valid() {
-			foxEl.Repaint()
-		}
-		if !isSuppressed() && *yieldAlpha > 0.001 {
-			if ctrl.NeedsContinuousFrame() || fadePending() {
-				startActiveLoop()
-			} else {
-				scheduleWake()
-			}
+	watchChange(f.win.Intro.WatchFadeDone, func(_, _ uint64) {
+		f.ctrl.ReleaseIntroHandoff()
+		f.lastTick = f.c.Now()
+		recordWelcomeFoxTrace(f.ctrl, f.alpha)
+		f.repaint()
+		if !f.suppressed() && f.alpha > 0.001 {
+			f.resume()
 		}
 	})
 }

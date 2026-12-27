@@ -3,7 +3,6 @@ package preview
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -17,6 +16,7 @@ import (
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/diffstream"
 	"plume/internal/ui/molecules/overlay"
@@ -70,11 +70,13 @@ func (a *view) openReviewPanel(sessionID, cwd, turnKey, title, singleFile string
 	st := &ReviewTabState{
 		Owner: owner, Visible: true,
 		SessionID: sessionID, CWD: cwd, Title: title, SingleFile: singleFile, TurnKey: turnKey,
-		Summary: sum, OpenFiles: openFiles, DiffStates: map[string]*editor.DiffState{}, Undoing: undoing,
+		Summary: sum, OpenFiles: openFiles, DiffDocs: map[string]*statewf.DiffDocument{}, Undoing: undoing,
 	}
 	a.host.setReviewState(ref.ID, st)
 	a.notifyPersistNeeded(ref.ID)
-	a.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	a.app.PanelSignals().BumpPreview()
+	a.app.PanelSignals().BumpTabMeta()
+	a.app.PanelSignals().BumpFrame()
 }
 
 type reviewStructKey struct {
@@ -84,11 +86,6 @@ type reviewStructKey struct {
 }
 type reviewToolbarKey struct {
 	anyExpanded, canSplit, split, wrap, undoing, reduced bool
-	loc                                                  string
-}
-type reviewFileHdrKey struct {
-	open bool
-	loc  string
 }
 
 // buildReviewPane 渲染隐藏审核面板的固定 Diff 工具栏与可折叠吸顶文件 Diff 流（外壳常驻，单文件独立 ui.Show 展开不重建其他 DiffView）。
@@ -107,7 +104,7 @@ func (a *view) buildReviewPane(ref statewf.PanelTabRef) {
 		// 因为首帧尚未测宽时若默认放行分栏，窄面板会先按分栏挂载再立刻回切，未测出有效宽度一律先走统一视图。
 		return w >= diffstream.SplitMinWidth
 	})
-	ctxMenu, panelRev := ui.NewSignal[*reviewCtxMenuState](nil), a.app.Signals.Signal(kit.DomainPanel)
+	ctxMenu, panelRev := ui.NewSignal[*reviewCtxMenuState](nil), a.app.PanelSignals().PreviewRev
 
 	structKeyMemo := ui.NewMemo(func() reviewStructKey {
 		_ = panelRev.Get()
@@ -122,7 +119,7 @@ func (a *view) buildReviewPane(ref statewf.PanelTabRef) {
 		ui.DynamicOn(structKeyMemo.Get, func(sk reviewStructKey) {
 			st := sk.st
 			if st == nil || sk.fileCount == 0 {
-				kit.PanelPlaceholder(kit.PlaceholderSpec{
+				feedback.EmptyState(feedback.EmptySpec{
 					Key:       fmt.Sprintf("review-empty-%d", tabID),
 					Icon:      icons.Check,
 					IconSize:  28,
@@ -134,14 +131,14 @@ func (a *view) buildReviewPane(ref statewf.PanelTabRef) {
 			if st.OpenFiles == nil {
 				st.OpenFiles = map[string]bool{}
 			}
-			if st.DiffStates == nil {
-				st.DiffStates = map[string]*editor.DiffState{}
+			if st.DiffDocs == nil {
+				st.DiffDocs = map[string]*statewf.DiffDocument{}
 			}
 			a.renderReviewContent(tabID, st, canSplitMemo, ctxMenu)
 		})
 	})
 
-	overlay.PopoverHost(func() bool { return ctxMenu.Get() != nil }, overlay.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(func() bool { return ctxMenu.Get() != nil }, func() {
 		if st := a.host.reviewState(tabID); st != nil {
 			a.buildReviewContextMenu(tabID, st, ctxMenu)
 		}
@@ -149,7 +146,7 @@ func (a *view) buildReviewPane(ref statewf.PanelTabRef) {
 }
 
 func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *ui.Memo[bool], ctxMenu *ui.Signal[*reviewCtxMenuState]) {
-	c, pal, panelRev := ui.Current(), theme.Reader(), a.app.Signals.Signal(kit.DomainPanel)
+	pal, panelRev := theme.Reader(), a.app.PanelSignals().PreviewRev
 	files := filterReviewFiles(st)
 	totalAdded, totalRemoved := 0, 0
 	var undoableIDs []string
@@ -171,20 +168,19 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 			}
 		}
 		return reviewToolbarKey{
-			anyExpanded: anyExpanded, canSplit: canSplitMemo.Get(), split: a.app.Prefs.DiffSplit,
-			wrap: a.app.Prefs.DiffWrapEnabled(), undoing: st.Undoing, reduced: a.app.ReduceMotion() || pal.Get().Reduced, loc: c.Locale(),
+			anyExpanded: anyExpanded, canSplit: canSplitMemo.Get(), split: a.app.Prefs.DiffSplit(),
+			wrap: a.app.Prefs.DiffWrapEnabled(), undoing: st.Undoing, reduced: a.app.ReduceMotion() || pal.Get().Reduced,
 		}
 	})
 
 	ui.DynamicOn(toolbarKeyMemo.Get, func(tk reviewToolbarKey) {
-		m := locales.In(tk.loc)
-		wrapTip := m.GitDiffWrap()
+		wrapTip := locales.GitDiffWrap
 		if tk.wrap {
-			wrapTip = m.GitDiffUnwrap()
+			wrapTip = locales.GitDiffUnwrap
 		}
 		diffstream.Toolbar(diffstream.ToolbarSpec{
 			Key:            fmt.Sprintf("review-bar-%d", tabID),
-			FileCountText:  m.GitDiffFileCount(len(files)),
+			FileCountText:  func() string { return locales.GitDiffFileCount(len(files)) },
 			TotalAdded:     totalAdded,
 			TotalRemoved:   totalRemoved,
 			AnyExpanded:    tk.anyExpanded,
@@ -192,27 +188,27 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 			Split:          func() bool { return tk.split },
 			Wrap:           tk.wrap,
 			Reduced:        tk.reduced,
-			ExpandAllTip:   m.GitDiffExpandAll(),
-			CollapseAllTip: m.GitDiffCollapseAll(),
-			UnifiedLabel:   m.GitDiffUnified(),
-			SplitLabel:     m.GitDiffSplit(),
+			ExpandAllTip:   locales.GitDiffExpandAll,
+			CollapseAllTip: locales.GitDiffCollapseAll,
+			UnifiedLabel:   locales.GitDiffUnified,
+			SplitLabel:     locales.GitDiffSplit,
 			WrapTip:        wrapTip,
 			OnToggleAll: func() {
 				next := !tk.anyExpanded
 				for _, f := range files {
 					st.OpenFiles[f.Path] = next
 				}
-				a.app.Signals.Notify(kit.DomainPanel)
+				a.app.PanelSignals().BumpPreview()
 			},
 			OnSplitChange: func(split bool) {
-				a.app.Prefs.DiffSplit = split
+				a.app.Prefs.SetDiffSplit(split)
 				a.app.SavePreferences()
-				a.app.Signals.Notify(kit.DomainPanel)
+				a.app.PanelSignals().BumpPreview()
 			},
 			OnWrapToggle: func() {
-				a.app.Prefs.DiffWrap = state.BoolPtr(!a.app.Prefs.DiffWrapEnabled())
+				a.app.Prefs.SetDiffWrap(state.BoolPtr(!a.app.Prefs.DiffWrapEnabled()))
 				a.app.SavePreferences()
-				a.app.Signals.Notify(kit.DomainPanel)
+				a.app.PanelSignals().BumpPreview()
 			},
 			TailSlot: func() {
 				if len(undoableIDs) == 0 || a.host.RequestDeliveryUndo == nil {
@@ -220,7 +216,7 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 				}
 				action.Button(action.ButtonSpec{
 					Key:      fmt.Sprintf("review-undo-all-%d", tabID),
-					Label:    func() string { return m.DeliveryUndoButton() },
+					Label:    locales.DeliveryUndoButton,
 					Icon:     icons.Undo,
 					IconSize: 12,
 					Tone:     action.ToneGhost,
@@ -239,10 +235,10 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 				return s.Of(s.Background(cur.Warning.Alpha(0.08)), s.BorderColor(cur.LineSoft))
 			}),
 		).Children(func() {
-			ui.Icon(icons.TriangleAlert).Style(s.Width(13), s.Height(13), s.NoShrink(true), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })))
+			ui.Icon(icons.TriangleAlert).Style(s.Width(13), s.Height(13), s.NoShrink(true), s.TextColor(s.Palette.Warning))
 			ui.Text(strings.Join(st.Summary.Warnings, "；")).Style(
 				s.FontSize(12),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 				s.Grow(1), s.MinWidth(0),
 			)
 		})
@@ -266,16 +262,16 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 					ui.Box().Key(rowKey+"-stick").Style(
 						s.Width(s.Fill), s.NoShrink(true), s.When(openMemo.Get, s.Position(s.Sticky), s.Top(0), s.ZIndex(10)),
 					).Children(func() {
-						ui.DynamicOn(func() reviewFileHdrKey { return reviewFileHdrKey{open: openMemo.Get(), loc: c.Locale()} }, func(hk reviewFileHdrKey) {
-							m, curP := locales.In(hk.loc), pal.Peek()
+						ui.DynamicOn(openMemo.Get, func(open bool) {
+							curP := pal.Peek()
 							badge, badgeCol := reviewStatusBadge(f, curP)
 							diffstream.FileItem(diffstream.FileItemSpec{
 								Key: rowKey, Path: f.DisplayPath, Icon: icons.FileCode, IconColor: curP.InkMuted,
 								Added: f.Added, Removed: f.Removed, StatusBadge: badge, StatusColor: badgeCol,
-								Deleted: f.IsDeleted, Open: hk.open, ShowDir: true, CopyTip: m.GitDiffCopyPath(), CopiedTip: m.GitDiffCopiedPath(),
+								Deleted: f.IsDeleted, Open: open, ShowDir: true, CopyTip: locales.GitDiffCopyPath, CopiedTip: locales.GitDiffCopiedPath,
 								OnToggle: func() {
 									st.OpenFiles[f.Path] = !st.OpenFiles[f.Path]
-									a.app.Signals.Notify(kit.DomainPanel)
+									a.app.PanelSignals().BumpPreview()
 								},
 								OnCopy: func(rel string) { ui.Current().WriteClipboard(rel) },
 								OnRightClick: func(x, y float32) {
@@ -289,8 +285,8 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 										action.IconButton(action.IconSpec{
 											Key:        rowKey + "-open",
 											Icon:       icons.ExternalLink,
-											Label:      func() string { return m.MdContextOpenInFiles() },
-											Tooltip:    func() string { return m.MdContextOpenInFiles() },
+											Label:      locales.MdContextOpenInFiles,
+											Tooltip:    locales.MdContextOpenInFiles,
 											Size:       22,
 											IconSize:   12,
 											Radius:     curP.RBtn,
@@ -302,8 +298,8 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 										action.IconButton(action.IconSpec{
 											Key:        rowKey + "-undo",
 											Icon:       icons.Undo,
-											Label:      func() string { return m.DeliveryUndoButton() },
-											Tooltip:    func() string { return m.DeliveryUndoFileTip() },
+											Label:      locales.DeliveryUndoButton,
+											Tooltip:    locales.DeliveryUndoFileTip,
 											Size:       22,
 											IconSize:   12,
 											Radius:     curP.RBtn,
@@ -417,13 +413,16 @@ func reviewStatusBadge(f filechanges.ChangedFile, p theme.Palette) (string, s.Co
 }
 
 func (a *view) buildReviewDiffBody(tabID int, st *ReviewTabState, f filechanges.ChangedFile, rowKey string, canSplitMemo *ui.Memo[bool]) {
-	c, pal := ui.Current(), theme.Reader()
+	pal := theme.Reader()
 	if f.IsImage {
 		a.buildReviewImageDiffBody(st, f, rowKey)
 		return
 	}
-	ds := st.DiffStates[f.Path]
-	if ds == nil {
+	if st.DiffDocs == nil {
+		st.DiffDocs = map[string]*statewf.DiffDocument{}
+	}
+	doc := st.DiffDocs[f.Path]
+	if doc == nil {
 		oldText, newText := "", ""
 		if f.Before != nil {
 			oldText = *f.Before
@@ -431,17 +430,21 @@ func (a *view) buildReviewDiffBody(tabID int, st *ReviewTabState, f filechanges.
 		if f.After != nil {
 			newText = *f.After
 		}
-		oldBuf, newBuf := editor.NewBuffer(oldText), editor.NewBuffer(newText)
-		if lang := editor.LanguageFor(filepath.Base(f.Path)); lang != nil {
-			oldBuf.SetLanguage(lang)
-			newBuf.SetLanguage(lang)
-		}
-		ds = &editor.DiffState{Old: oldBuf, New: newBuf, Inline: editor.DiffInlineWordAlt, ContextLines: 3, FitContent: true}
-		st.DiffStates[f.Path] = ds
+		doc = statewf.NewDiffDocument(f.Path, oldText, newText)
+		st.DiffDocs[f.Path] = doc
 	}
+	ds := &editor.DiffState{
+		Old:          doc.Old,
+		New:          doc.New,
+		Inline:       editor.DiffInlineWordAlt,
+		ContextLines: 3,
+		FitContent:   true,
+	}
+	st.attachDiff(f.Path, ds)
+	ui.OnCleanup(func() { st.detachDiff(f.Path, ds) })
 	applyDS := func(curP theme.Palette, canSplit bool) {
 		ds.Layout = editor.DiffUnified
-		if canSplit && a.app.Prefs.DiffSplit && !f.IsNew && !f.IsDeleted {
+		if canSplit && a.app.Prefs.DiffSplit() && !f.IsNew && !f.IsDeleted {
 			ds.Layout = editor.DiffSplit
 		}
 		ds.Wrap, ds.Indicators = a.app.Prefs.DiffWrapEnabled(), a.app.Prefs.DiffIndicators()
@@ -451,18 +454,37 @@ func (a *view) buildReviewDiffBody(tabID int, st *ReviewTabState, f filechanges.
 		ds.Font = editor.Font{Family: a.app.ResolvedCodeFont(), Size: max(float32(11.5), a.app.Prefs.CodeFontSizeValue()-1)}
 		ds.LineHeight = a.app.Prefs.CodeLineHeightValue()
 	}
-	applyDS(pal.Peek(), canSplitMemo.Peek())
-	mountedDS := kit.AcquireDiffState(fmt.Sprintf("win-%p-review-%d-%s", c, tabID, f.Path), ds)
-	panelRev := a.app.Signals.Signal(kit.DomainPanel)
-	settingsRev := a.app.Signals.Signal(kit.DomainSettings)
+	ui.Untrack(func() struct{} {
+		applyDS(pal.Peek(), canSplitMemo.Peek())
+		return struct{}{}
+	})
+	panelRev := a.app.PanelSignals().PreviewRev
 	firstSync := true
 	type reviewDiffKey struct {
-		panel, settings uint64
-		palette         theme.Palette
-		canSplit        bool
+		panel      uint64
+		palette    theme.Palette
+		canSplit   bool
+		split      bool
+		wrap       bool
+		indicators editor.DiffIndicators
+		font       editor.Font
+		lineHeight float32
+		codeLight  string
+		codeDark   string
 	}
 	ui.Watch(func() reviewDiffKey {
-		return reviewDiffKey{panelRev.Get(), settingsRev.Get(), pal.Get(), canSplitMemo.Get()}
+		return reviewDiffKey{
+			panel:      panelRev.Get(),
+			palette:    pal.Get(),
+			canSplit:   canSplitMemo.Get(),
+			split:      a.app.Prefs.DiffSplit(),
+			wrap:       a.app.Prefs.DiffWrapEnabled(),
+			indicators: a.app.Prefs.DiffIndicators(),
+			font:       editor.Font{Family: a.app.ResolvedCodeFont(), Size: max(float32(11.5), a.app.Prefs.CodeFontSizeValue()-1)},
+			lineHeight: a.app.Prefs.CodeLineHeightValue(),
+			codeLight:  a.app.Prefs.CodeLightThemeID(),
+			codeDark:   a.app.Prefs.CodeDarkThemeID(),
+		}
 	}, func(cur, _ reviewDiffKey) {
 		if firstSync {
 			firstSync = false
@@ -470,7 +492,6 @@ func (a *view) buildReviewDiffBody(tabID int, st *ReviewTabState, f filechanges.
 		}
 		applyDS(cur.palette, cur.canSplit)
 		kit.RefreshDiffState(ds)
-		kit.SyncDiffClones(ds)
 	})
 	ui.Column().Key(rowKey+"-body").Style(s.Width(s.Fill), s.Background(func() s.Color {
 		curP := pal.Get()
@@ -486,8 +507,8 @@ func (a *view) buildReviewDiffBody(tabID int, st *ReviewTabState, f filechanges.
 				s.Width(s.Fill), s.Padding(4, 12), s.Gap(6), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
 				theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Background(cur.Card), s.BorderColor(cur.LineSoft)) }),
 			).Children(func() {
-				ui.Icon(icons.TriangleAlert).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })))
-				ui.Text(f.UndoReason).Style(s.FontSize(11.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.Grow(1), s.MinWidth(0))
+				ui.Icon(icons.TriangleAlert).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.Warning))
+				ui.Text(f.UndoReason).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
 				if f.Path != "" && !f.IsDeleted {
 					action.Button(action.ButtonSpec{
 						Key:     rowKey + "-reveal",
@@ -499,7 +520,7 @@ func (a *view) buildReviewDiffBody(tabID int, st *ReviewTabState, f filechanges.
 				}
 			})
 		}
-		kit.DiffView(mountedDS).Key(rowKey + "-diff").Style(s.Width(s.Fill))
+		kit.DiffView(ds).Key(rowKey + "-diff").Style(s.Width(s.Fill))
 	})
 }
 
@@ -538,15 +559,15 @@ func (a *view) buildReviewImageDiffBody(st *ReviewTabState, f filechanges.Change
 	sz := max(img.OldSizeBytes, img.NewSizeBytes)
 	ui.Column().Key(rowKey+"-body").Style(
 		s.Width(s.Fill),
-		s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })),
+		s.Background(s.Palette.Background),
 	).Children(func() {
 		if !f.CanUndo && f.UndoReason != "" {
 			ui.Row().Style(
 				s.Width(s.Fill), s.Padding(4, 12), s.Gap(6), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
 				theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Background(cur.Card), s.BorderColor(cur.LineSoft)) }),
 			).Children(func() {
-				ui.Icon(icons.TriangleAlert).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })))
-				ui.Text(f.UndoReason).Style(s.FontSize(11.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.Grow(1), s.MinWidth(0))
+				ui.Icon(icons.TriangleAlert).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.Warning))
+				ui.Text(f.UndoReason).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
 				if f.Path != "" && !f.IsDeleted {
 					action.Button(action.ButtonSpec{
 						Key:     rowKey + "-reveal",

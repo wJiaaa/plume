@@ -9,7 +9,6 @@ import (
 
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/mcp"
@@ -20,7 +19,7 @@ import (
 
 func TestElicitationSharesSingleApprovalFloatSlotAndProbe(t *testing.T) {
 	a := &state.App{CurrentID: "s-elicit-1"}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-elicit-1"
 
@@ -69,12 +68,11 @@ func TestElicitationSharesSingleApprovalFloatSlotAndProbe(t *testing.T) {
 		t.Fatal("内置 Elicitation 表单卡必须禁止外部 request_card 插件接管")
 	}
 
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 	msgs := locales.In("zh-Hans")
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			v.buildApprovalBannerFor(cp)
-		})
+		theme.Bind(theme.StaticReader(p))
+		v.buildApprovalBannerFor(cp)
 	}, 760, 560)
 	defer tt.Close()
 	tt.SetLocale("zh-Hans")
@@ -130,7 +128,7 @@ func TestElicitationDeclineAndCancelSettleOnce(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &state.App{CurrentID: "s-elicit-" + tc.name}
-			a.Prefs.ReduceMotion = "on"
+			a.Prefs.SetReduceMotion("on")
 			cp := a.EnsurePanes().Primary
 			cp.SessionID = a.CurrentID
 			var got []mcp.ElicitAnswer
@@ -147,14 +145,13 @@ func TestElicitationDeclineAndCancelSettleOnce(t *testing.T) {
 				Req:    agent.ApprovalRequest{ID: "el-" + tc.name, SessionID: cp.SessionID},
 				Elicit: f,
 			}}
-			p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+			p := theme.Compute(false, s.Hex("#339cff"), 0)
 			v := newView(a, &Host{})
 			msgs := locales.In("zh-Hans")
 
 			tt := ui.NewTester(func() {
-				theme.With(p, func() {
-					v.buildApprovalBannerFor(cp)
-				})
+				theme.Bind(theme.StaticReader(p))
+				v.buildApprovalBannerFor(cp)
 			}, 720, 420)
 			defer tt.Close()
 			tt.SetLocale("zh-Hans")

@@ -19,6 +19,7 @@ import (
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
@@ -49,7 +50,7 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-1",
-		Prefs:     state.Preferences{PanelWidth: 760},
+		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 760}),
 		Sessions: []session.Summary{
 			{ID: "sess-1", Title: "主会话", CWD: "/repo"},
 			{ID: "side-1", Title: "确认布局细节", ParentSessionID: "sess-1", Owner: "plume.side-chat"},
@@ -130,7 +131,7 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 		t.Fatal("打开开始页失败")
 	}
 
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	const winW, winH = 760, 1520
 	localeReady := ui.NewSignal(false)
@@ -239,7 +240,7 @@ func TestPanelAddMenuPopoverAndScrollWheelFilter(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-menu",
-		Prefs:     state.Preferences{PanelWidth: 420},
+		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 420}),
 		Sessions:  []session.Summary{{ID: "sess-menu", Title: "菜单测试"}},
 		RT:        &state.Runtime{},
 	}
@@ -248,7 +249,7 @@ func TestPanelAddMenuPopoverAndScrollWheelFilter(t *testing.T) {
 	if _, ok := ctrl.Open(OpenRequest{Kind: state.PanelFiles, OpenPanel: true}); !ok {
 		t.Fatal("打开初始文件标签失败")
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	localeReady := ui.NewSignal(false)

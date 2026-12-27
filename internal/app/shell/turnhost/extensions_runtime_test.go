@@ -15,7 +15,6 @@ import (
 
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/mcp"
@@ -156,7 +155,7 @@ func TestWebFetchBlockPrivateAndIdleSummarizerWired(t *testing.T) {
 			{Id: "test/mini", ProviderID: "test", ModelID: "mini", Name: "Mini"},
 		},
 	}
-	s.Prefs.Model = "test/mini"
+	s.Prefs.SetModel("test/mini")
 	th := &Host{
 		TurnOps: TurnOps{
 			CreateTurnModel: func(state.ComposerModel) agent.Model { return fakeModel },
@@ -466,21 +465,21 @@ func TestExtensionsHubCachePluginDataSkillsAndMemoryLimit(t *testing.T) {
 	if err := os.WriteFile(bigPath, []byte(bigContent), 0o600); err != nil {
 		t.Fatalf("写入大记忆文件失败: %v", err)
 	}
-	overlaySig := s.Signals.Signal(kit.DomainOverlays)
-	pluginsSig := s.Signals.Signal(kit.DomainPlugins)
-	beforeOverlay := overlaySig.Peek()
+	memHintSig := s.AgentRuntime.MemoryPreview.HintRevSignal()
+	extHubSig := s.PluginsSignals().ExtHubRev
+	beforeMemHint := memHintSig.Peek()
 	OpenMemoryFilePreview(s, bigPath, "超大记忆")
-	if !s.AgentRuntime.MemoryPreview.Open || overlaySig.Peek() <= beforeOverlay {
-		t.Fatalf("OpenMemoryFilePreview 应打开弹窗并通知 DomainOverlays: open=%v rev=%d->%d", s.AgentRuntime.MemoryPreview.Open, beforeOverlay, overlaySig.Peek())
+	if !s.AgentRuntime.MemoryPreview.Open || memHintSig.Peek() <= beforeMemHint {
+		t.Fatalf("OpenMemoryFilePreview 应打开弹窗并推进 MemoryPreview 修订号: open=%v rev=%d->%d", s.AgentRuntime.MemoryPreview.Open, beforeMemHint, memHintSig.Peek())
 	}
 	mktDeps := marketOpsDeps(s, nil)
 	if mktDeps.SyncHubState == nil {
 		t.Fatal("marketOpsDeps 必须注入 SyncHubState 以驱动 Retained Mode 插件市场刷新")
 	}
-	beforePlugins := pluginsSig.Peek()
+	beforeExtHub := extHubSig.Peek()
 	mktDeps.SyncHubState()
-	if pluginsSig.Peek() <= beforePlugins {
-		t.Fatalf("marketOpsDeps.SyncHubState 应推进 DomainPlugins 修订号: %d->%d", beforePlugins, pluginsSig.Peek())
+	if extHubSig.Peek() <= beforeExtHub {
+		t.Fatalf("marketOpsDeps.SyncHubState 应推进 ExtHubRev 修订号: %d->%d", beforeExtHub, extHubSig.Peek())
 	}
 	if !strings.Contains(s.AgentRuntime.MemoryPreview.Content, "已截断") {
 		t.Fatalf("超过 512KiB 的记忆预览必须包含截断提示")
@@ -612,4 +611,45 @@ func TestArchiveSessionAsyncCleanupDoesNotBlockUI(t *testing.T) {
 
 	// 2. 等待后台异步归档清理协程收敛。
 	s.RT.WaitTurns()
+}
+
+func TestCopyTextToClipboardOutsideWindowFallsBackWithoutPanic(t *testing.T) {
+	var copied string
+	s := &state.App{}
+	s.Host.WriteClipboardText = func(text string) { copied = text }
+	copyTextToClipboard(s, "outside-window-copy")
+	if copied != "outside-window-copy" {
+		t.Fatalf("窗外调用 copyTextToClipboard 应回退 Host.WriteClipboardText，got=%q", copied)
+	}
+}
+
+func TestOpenMemoryFilePreviewDoesNotMutateLastPromptedAt(t *testing.T) {
+	dataDir := t.TempDir()
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	s := &state.App{RT: rt, DataDir: dataDir, CurrentID: "sess-mem-preview"}
+	InitExtensionsRuntime(s, nil, nil)
+	defer CloseExtensionsRuntime(s)
+
+	memStore := s.RT.Ext.ExtBundle.Memory
+	if _, err := memStore.AddUserEntry("Prefer concise commits."); err != nil {
+		t.Fatalf("AddUserEntry failed: %v", err)
+	}
+	beforeEntries, err := memStore.ListUserEntries()
+	if err != nil || len(beforeEntries) != 1 || beforeEntries[0].LastPromptedAt != 0 {
+		t.Fatalf("unexpected initial user memory entries: entries=%+v err=%v", beforeEntries, err)
+	}
+
+	OpenMemoryFilePreview(s, memStore.UserMemoryFilePath(), "用户记忆")
+	if !s.AgentRuntime.MemoryPreview.Open {
+		t.Fatal("OpenMemoryFilePreview must open preview modal")
+	}
+
+	afterEntries, err := memStore.ListUserEntries()
+	if err != nil || len(afterEntries) != 1 {
+		t.Fatalf("ListUserEntries failed after preview: entries=%+v err=%v", afterEntries, err)
+	}
+	if afterEntries[0].LastPromptedAt != 0 {
+		t.Fatalf("只读打开记忆预览弹窗绝不得写盘推进 LastPromptedAt，got=%d", afterEntries[0].LastPromptedAt)
+	}
 }

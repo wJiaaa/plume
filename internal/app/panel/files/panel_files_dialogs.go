@@ -10,6 +10,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
 )
 
 func (a *view) repathPreviewTabs(oldPath, newPath string) {
@@ -44,14 +45,12 @@ func (a *view) buildFilesConfirmDialogs(win *state.WindowScope) {
 		return
 	}
 	winID := windowScopeID(win)
-	overlayRev := a.app.Signals.Signal(kit.DomainOverlays)
 
 	ui.Show(func() bool {
-		_ = overlayRev.Get()
-		dc := win.Confirms.FileDelete
+		dc := win.Confirms.WatchFileDelete()
 		return dc != nil && len(dc.Paths) > 0
 	}, func() {
-		dc := win.Confirms.FileDelete
+		dc := win.Confirms.PeekFileDelete()
 		if dc == nil || len(dc.Paths) == 0 {
 			return
 		}
@@ -66,22 +65,19 @@ func (a *view) buildFilesConfirmDialogs(win *state.WindowScope) {
 			CancelKey:    "files-delete-cancel",
 			ConfirmKey:   "files-delete-confirm-ok",
 			ConfirmLabel: locales.FilesDeletePermanentLabel,
-			ConfirmTone:  kit.DialogToneDanger,
+			ConfirmTone:  overlay.DialogToneDanger,
 			OnCancel: func() {
 				a.host.clearConfirmDeleteTab(winID)
-				win.Confirms.FileDelete = nil
-				win.SyncConfirmDialogSignals()
-				a.app.Signals.Notify(kit.DomainOverlays)
+				win.Confirms.SetFileDelete(nil)
 			},
 			OnConfirm: func() { a.confirmPermanentDeleteFilesFor(win) },
 		})
 	})
 
 	ui.Show(func() bool {
-		_ = overlayRev.Get()
-		return win.Confirms.FileConflict != nil
+		return win.Confirms.WatchFileConflict() != nil
 	}, func() {
-		fc := win.Confirms.FileConflict
+		fc := win.Confirms.PeekFileConflict()
 		if fc == nil {
 			return
 		}
@@ -96,19 +92,15 @@ func (a *view) buildFilesConfirmDialogs(win *state.WindowScope) {
 			CancelKey:    "files-conflict-cancel",
 			ConfirmKey:   "files-conflict-confirm-ok",
 			ConfirmLabel: locales.FilesConflictReplace,
-			ConfirmTone:  kit.DialogTonePrimary,
+			ConfirmTone:  overlay.DialogTonePrimary,
 			OnCancel: func() {
 				a.host.clearConfirmConflictTab(winID)
-				win.Confirms.FileConflict = nil
-				win.SyncConfirmDialogSignals()
-				a.app.Signals.Notify(kit.DomainOverlays)
+				win.Confirms.SetFileConflict(nil)
 			},
 			OnConfirm: func() {
-				cur := win.Confirms.FileConflict
+				cur := win.Confirms.PeekFileConflict()
 				st := a.host.takeConfirmConflictTab(winID)
-				win.Confirms.FileConflict = nil
-				win.SyncConfirmDialogSignals()
-				a.app.Signals.Notify(kit.DomainOverlays)
+				win.Confirms.SetFileConflict(nil)
 				if cur != nil {
 					a.moveOrCopyFilePaths(st, cur.Srcs, cur.DstDir, cur.Cut, true)
 				}

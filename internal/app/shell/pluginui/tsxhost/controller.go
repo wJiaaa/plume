@@ -57,6 +57,8 @@ type surfaceRecord struct {
 	lifeCtx              context.Context
 	lifeCancel           context.CancelFunc
 	sessionIDAtomic      atomic.Pointer[string]
+	windowIDAtomic       atomic.Pointer[string]
+	popoutAtomic         atomic.Bool
 	contextRaw           atomic.Pointer[[]byte]
 	initialStateRaw      atomic.Pointer[[]byte]
 	identity             atomic.Pointer[mountedIdentity]
@@ -65,6 +67,7 @@ type surfaceRecord struct {
 	lastTrustedInputNano atomic.Int64
 	renderToken          atomic.Uint64
 	openOverlays         atomic.Int32
+	openModals           atomic.Int32
 	closed               atomic.Bool
 }
 
@@ -473,13 +476,12 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 	sessionSig := ui.NewSignal(cleanSID)
 	winActiveInitial := true
 	winHiddenInitial := false
-	if uiCtx := ui.Current(); uiCtx != nil {
-		if rActive := uiCtx.WindowActive(); rActive != nil {
-			winActiveInitial = rActive.Peek()
-		}
-		if rHidden := uiCtx.WindowHidden(); rHidden != nil {
-			winHiddenInitial = rHidden.Peek()
-		}
+	uiCtx := ui.Current()
+	if rActive := uiCtx.WindowActive(); rActive != nil {
+		winActiveInitial = rActive.Peek()
+	}
+	if rHidden := uiCtx.WindowHidden(); rHidden != nil {
+		winHiddenInitial = rHidden.Peek()
 	}
 	winActiveSig := ui.NewSignal(winActiveInitial)
 	winHiddenSig := ui.NewSignal(winHiddenInitial)
@@ -528,6 +530,7 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 	}
 	rec.latestMountSeq.Store(createdSeq)
 	rec.storeSessionID(cleanSID)
+	rec.storeWindowOwnership(spec.WindowID, spec.Popout)
 	rec.storeContextRaw(spec.InitialContext)
 	if cachedInit := c.loadViewCache(key.pluginID, key.generation, initStateCachePrefix+key.surfaceID); len(cachedInit) > 0 {
 		rec.initialStateRaw.Store(&cachedInit)
@@ -559,17 +562,16 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 }
 
 func (c *Controller) syncReusedSurfaceContext(cur *surfaceRecord, spec MountSpec) {
+	cur.storeWindowOwnership(spec.WindowID, spec.Popout)
 	nextSID := strings.TrimSpace(spec.SessionID)
 	if cur.currentSessionID() != nextSID {
 		cur.storeSessionID(nextSID)
 		// 因为 ensureSurface 运行在视图构建体内，严禁同步写信号，必须经 ui.Current().Post 切出构建期更新。
-		if ctx := ui.Current(); ctx != nil {
-			ctx.Post(func() {
-				if !cur.closed.Load() && cur.sessionID != nil && cur.sessionID.Peek() != nextSID {
-					cur.sessionID.Set(nextSID)
-				}
-			})
-		}
+		ui.Current().Post(func() {
+			if !cur.closed.Load() && cur.sessionID != nil && cur.sessionID.Peek() != nextSID {
+				cur.sessionID.Set(nextSID)
+			}
+		})
 	}
 	nextCtx := bytes.TrimSpace(spec.InitialContext)
 	if !bytes.Equal(cur.currentContextRaw(), nextCtx) {
@@ -586,6 +588,9 @@ func (c *Controller) closeRecord(rec *surfaceRecord, reason string) {
 	}
 	if rec.lifeCancel != nil {
 		rec.lifeCancel()
+	}
+	if rec.openModals.Swap(0) > 0 && c.host.SetSurfaceModalOpen != nil {
+		c.host.SetSurfaceModalOpen(rec.spec.SurfaceID, false)
 	}
 	if rec.openOverlays.Swap(0) > 0 && c.host.SetSurfaceOverlayOpen != nil {
 		c.host.SetSurfaceOverlayOpen(rec.spec.SurfaceID, false)

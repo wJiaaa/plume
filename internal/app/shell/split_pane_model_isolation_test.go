@@ -55,7 +55,7 @@ func TestSplitPaneModelAndThinkingIndependentAcrossFocusSwitch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = []session.Summary{s2, s1}
+	h.app.ReplaceSessionList([]session.Summary{s2, s1})
 
 	h.app.sessions.OpenSession(s1.ID)
 	waitSessionLoaded(t, h, s1.ID)
@@ -140,7 +140,7 @@ func TestSplitPaneChildPaneAnchorModelAndThinkingWriteDoesNotPolluteMainSession(
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = []session.Summary{childSess, mainSess}
+	h.app.ReplaceSessionList([]session.Summary{childSess, mainSess})
 
 	h.app.sessions.OpenSession(mainSess.ID)
 	waitSessionLoaded(t, h, mainSess.ID)
@@ -154,10 +154,9 @@ func TestSplitPaneChildPaneAnchorModelAndThinkingWriteDoesNotPolluteMainSession(
 	// 打开锚定到子窗格的模型菜单并通过界面点击选择「模型 B」。
 	mainWin := h.app.MainWindow()
 	childPS := mainWin.EnsurePane(childPane)
-	childPS.ModelMenu.Open = true
+	childPS.ModelMenu.SetOpen(true)
 	mainWin.SetAnchorPane(childPane)
-	childPS.SyncModelMenuSignals()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click("模型 B"); err != nil {
 		t.Fatalf("点击模型菜单中的「模型 B」失败: %v，texts=%q", err, h.tester.Texts())
@@ -178,10 +177,9 @@ func TestSplitPaneChildPaneAnchorModelAndThinkingWriteDoesNotPolluteMainSession(
 	}
 
 	// 打开锚定到子窗格的统一模型弹层，在底部思考强度滑杆最右端点击切换为最高档。
-	childPS.ModelMenu.Open = true
+	childPS.ModelMenu.SetOpen(true)
 	mainWin.SetAnchorPane(childPane)
-	childPS.SyncModelMenuSignals()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	var sliderRect ui.Rect
 	for _, info := range h.tester.AccessAll() {
@@ -207,12 +205,13 @@ func TestSplitPaneChildPaneAnchorModelAndThinkingWriteDoesNotPolluteMainSession(
 func TestSplitPaneModelForSessionWithoutExplicitModelDoesNotLeakActiveModelIdx(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.Model = h.app.Models[0].Id // Models[0]
+	h.app.Prefs.SetModel(h.app.Models[0].Id) // Models[0]
 
 	sA := session.Summary{ID: "sess-a", Model: h.app.Models[1].Id}
 	sB := session.Summary{ID: "sess-b", Model: ""}
-	h.app.Sessions = []session.Summary{sA, sB}
-	h.app.CurrentID = sA.ID
+	h.app.ReplaceSessionList([]session.Summary{sA, sB})
+	h.app.CommitActiveSession(sA.ID)
+	h.app.SyncStageNav()
 	h.app.SyncSessionModelAndEffortOnSwitch()
 	if h.app.ModelIdx != 1 {
 		t.Fatalf("激活 sA 后 ModelIdx 应为 1，实际=%d", h.app.ModelIdx)
@@ -250,25 +249,26 @@ func TestSplitPaneConfirmModelSwitchResendDoesNotCorruptOtherActivePaneModelIdx(
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = []session.Summary{s2, s1}
-	h.app.Views[s1.ID] = &state.SessionView{
+	h.app.ReplaceSessionList([]session.Summary{s2, s1})
+	attachTestSessionView(&h.app.App, s1.ID, &state.SessionView{
 		Id:       s1.ID,
 		Cancel:   func() {},
 		Messages: []*state.ChatMessage{{Id: 1, Mine: true, Seq: 0, Text: "提问"}},
-	}
+	})
 
 	// s1 挂起切到 modelB 的确认弹窗后，用户将激活焦点切到 s2（使用 modelA，ModelIdx=0）。
-	h.app.CurrentID = s2.ID
+	h.app.CommitActiveSession(s2.ID)
+	h.app.SyncStageNav()
 	h.app.SyncSessionModelAndEffortOnSwitch()
 	if h.app.ModelIdx != 0 {
 		t.Fatalf("s2 激活时 ModelIdx 应为 0，实际=%d", h.app.ModelIdx)
 	}
 
-	h.app.MainWindow().Confirms.ModelSwitch = &state.ModelSwitchConfirmState{
+	h.app.MainWindow().Confirms.SetModelSwitch(&state.ModelSwitchConfirmState{
 		SessionID: s1.ID,
 		ModelID:   modelB,
 		ModelIdx:  1,
-	}
+	})
 	chatmodelmenu.ConfirmModelSwitchAndResend(&h.app.App, &h.app.chat.modelmenu)
 
 	if sum1, ok := h.app.FindSession(s1.ID); !ok || sum1.Model != modelB {
@@ -286,15 +286,18 @@ func TestModelWriteDoesNotReplaceConcurrentSessionFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.CurrentID = sum.ID
-	a.Sessions = []session.Summary{sum}
+	a.CommitActiveSession(sum.ID)
+	a.SyncStageNav()
+	a.ReplaceSessionList([]session.Summary{sum})
 	callbacks := make(chan func(), 32)
 	a.RT.BindDispatch(func(fn func()) { callbacks <- fn })
 	chatmodelmenu.ChooseModel(&a.App, &a.chat.modelmenu, 1)
 	a.RT.FlushDB()
-	a.Sessions[0].Title = "新标题"
-	a.Sessions[0].Pinned = true
-	a.Sessions[0].Unread = true
+	a.PatchSessionSummary(a.Sessions[0].ID, func(s *session.Summary) {
+		s.Title = "新标题"
+		s.Pinned = true
+		s.Unread = true
+	})
 	for len(callbacks) > 0 {
 		(<-callbacks)()
 	}

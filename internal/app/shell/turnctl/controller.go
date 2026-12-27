@@ -23,7 +23,6 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/workflow"
@@ -190,7 +189,7 @@ func (t *Controller) ResolveAutoTitleTarget(sessionID, text string, mainModel st
 		}
 	}
 	target := mainModel
-	if prefID := strings.TrimSpace(a.Prefs.TitleModel); prefID != "" {
+	if prefID := strings.TrimSpace(a.Prefs.TitleModel()); prefID != "" {
 		idx := a.ModelIndexByID(prefID)
 		if idx < 0 {
 			log.Printf("plume: configured titleModel %q is unavailable; skipping auto-title without fallback", prefID)
@@ -272,7 +271,9 @@ func generateAutoTitle(
 			store = k.Store()
 		}
 		recordSpend = func(rctx context.Context, rsid, rprov, rmdl string, rpr *llm.ModelPricing, reply llm.Message) {
-			_ = k.RecordSpend(rctx, agent.SpendRecordFromReply(rsid, rprov, rmdl, rpr, reply))
+			if err := k.RecordSpend(rctx, agent.SpendRecordFromReply(rsid, rprov, rmdl, rpr, reply)); err != nil {
+				log.Printf("plume: record title spend (session=%q) failed: %v", rsid, err)
+			}
 		}
 	}
 	return workflow.GenerateTitleWithMeta(ctx, store, model, sid, firstText, providerID, modelID, pricing, recordSpend)
@@ -286,7 +287,7 @@ func (t *Controller) captureWorktreeLaunchOnUI(sessionID, newProjectID, newCWD s
 			sel := t.Worktree.ConsumePickForProject(projID)
 			selected = &sel
 			if sel {
-				a.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
+				a.Workspace.BumpWorkspace()
 			}
 		}
 		return projID, projRoot, selected
@@ -380,12 +381,20 @@ func (t *Controller) prepareTurnWorkspaceForTurn(
 			if newCWD != "" && snap.onWorktreeCWDChange != nil {
 				snap.onWorktreeCWDChange(sessionID, targetProjID, newCWD)
 			}
-			t.App.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
+			sb := t.App.SidebarSignals()
+			sb.BumpSessions()
+			sb.BumpProjects()
+			t.App.Workspace.BumpWorkspace()
+			turnhost.BumpComposerDraftForSession(t.App, sessionID)
 		})
 	}
 	if err != nil {
 		snap.UpdateAndNotify(func() {
-			t.App.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
+			sb := t.App.SidebarSignals()
+			sb.BumpSessions()
+			sb.BumpProjects()
+			t.App.Workspace.BumpWorkspace()
+			turnhost.BumpComposerDraftForSession(t.App, sessionID)
 			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 				t.FinishReply(snap.view, curReply, agent.TurnResult{Reply: llm.Message{StopReason: llm.StopAborted}}, nil)
 				return

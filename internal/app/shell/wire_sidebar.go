@@ -2,8 +2,6 @@
 package shell
 
 import (
-	"time"
-
 	chatcomposer "plume/internal/app/chat/composer"
 	chattools "plume/internal/app/chat/tools"
 	deskbridge "plume/internal/app/desktop/bridge"
@@ -18,7 +16,6 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarrail "plume/internal/app/sidebar/rail"
 	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 )
@@ -27,17 +24,14 @@ func (a *app) wireSidebarHosts() {
 	s := &a.App
 	syncOpenPanels := a.turns.MakeSyncOpenPanelsWithBarrier(a.panelCtrl.SyncOpenPanelsWorkspace, a.sessions.NotifyBranchWorkspaceMutated)
 	a.sidebar.sessions = sidebarsess.Host{
-		AllDisplayProviders: bind0R(s, setproviders.AllDisplayProviders),
-		BuildSessionTreeNodes: func(kp, sourceKind, cid string, nodes []state.SessionTreeNode, roots []string, drag bool, now time.Time) {
-			sidebarrail.BuildSessionTreeNodesFor(s, &a.sidebar.rail, kp, sourceKind, cid, nodes, roots, drag, now)
-		},
+		AllDisplayProviders:          bind0R(s, setproviders.AllDisplayProviders),
 		CleanupDeletedSessions:       a.sessions.CleanupDeletedSessions,
 		ExportSessionDiagnostic:      a.sessions.ExportSessionDiagnostic,
 		ExportSessionMarkdown:        a.sessions.ExportSessionMarkdown,
 		ExportSessionSQLite:          a.sessions.ExportSessionSQLite,
 		ForgetSessionScratchAsync:    bindVar1(s, sessionops.ForgetSessionScratchAsync),
 		GarbageCollectMediaAsync:     bind0(s, deskmedia.GarbageCollectMediaAsync),
-		HasAnyOverlayOpen:            a.hasAnyOverlayOpen,
+		HasAnyOverlayOpen:            a.watchAnyOverlayOpen,
 		HasPendingApprovalForSession: bind1R(s, chattools.HasPendingApprovalForSession),
 		MoveSessionToProject:         func(sid, pid string) { sidebarproj.MoveSessionToProject(s, &a.sidebar.projects, sid, pid) },
 		OnSessionArchivedOrDeleted:   a.sessions.OnSessionArchivedOrDeleted,
@@ -61,10 +55,7 @@ func (a *app) wireSidebarHosts() {
 	a.sidebar.projects = sidebarproj.Host{
 		Sessions:       &a.sidebar.sessions,
 		SessionActions: a.sessions,
-		BuildSessionTreeNodes: func(kp, pid string, nodes []state.SessionTreeNode, roots []string, drag bool, now time.Time) {
-			sidebarrail.BuildSessionTreeNodes(s, &a.sidebar.rail, kp, pid, nodes, roots, drag, now)
-		},
-		Worktree: a.worktreeCoord,
+		Worktree:       a.worktreeCoord,
 		BuildWorktreeComposerBar: func(sid, paneID, windowID string) {
 			if a.extUI != nil {
 				a.extUI.BuildComposerChips(sid, paneID, windowID)
@@ -92,7 +83,7 @@ func (a *app) wireSidebarHosts() {
 		Projects:                      &a.sidebar.projects,
 		Sessions:                      &a.sidebar.sessions,
 		PluginSlotsHost:               a.sidebarRailPluginSlots(),
-		HasModalBackdropOpen:          a.hasModalBackdropOpen,
+		HasModalBackdropOpen:          a.watchModalBackdropOpen,
 		IsSessionHighlightedInSidebar: bind1R(s, deskwin.IsSessionHighlightedInSidebar),
 		OpenPluginSettings:            bind1H(s, &a.settings.dialog, setdialog.OpenPluginSettings),
 		OpenSession:                   a.sessions.OpenSession,

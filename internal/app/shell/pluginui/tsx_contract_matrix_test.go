@@ -22,7 +22,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/markdownstyle"
 	"plume/internal/ui/tokens/theme"
@@ -170,9 +169,7 @@ export default function View() {
 			var mountOK atomic.Bool
 			tt := ui.NewTester(func() {
 				pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
-				theme.Bind(pal)
-				markdownstyle.Bind(markdownstyle.StaticReader(markdownstyle.DefaultProfile()))
-				theme.ApplyContext(pal.Peek())
+				theme.Bind(pal, markdownstyle.Attach(markdownstyle.StaticReader(markdownstyle.DefaultProfile())))
 				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 					mountOK.Store(renderMatrixTSXSlot(adapter, kind, pluginID, slotID, func() {
 						fallbackCalled.Store(true)
@@ -366,9 +363,7 @@ func TestDocumentViewerRejectsTSXAndBuiltinCodeBlockFallsBack(t *testing.T) {
 	var docOK, codeOK bool
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
-		theme.Bind(pal)
-		markdownstyle.Bind(markdownstyle.StaticReader(markdownstyle.DefaultProfile()))
-		theme.ApplyContext(pal.Peek())
+		theme.Bind(pal, markdownstyle.Attach(markdownstyle.StaticReader(markdownstyle.DefaultProfile())))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			docOK = adapter.BuildDocumentViewer(stateplugins.DocumentViewerReq{
 				ViewerID: "v1",
@@ -457,15 +452,15 @@ func renderMatrixTSXSlot(adapter *ExternalUIAdapter, kind pluginapi.UISlotKind, 
 	slotKey := externalSlotKey(pluginID, slotID)
 	switch kind {
 	case pluginapi.UISlotPage:
-		adapter.BuildRailPage(locales.Messages{}, slotKey, 600, 400)
+		adapter.BuildRailPage(slotKey, 600, 400)
 		return true
 	case pluginapi.UISlotPageSidebar:
-		adapter.BuildRailPageSidebar(locales.Messages{}, stateplugins.PageSidebarReq{
+		adapter.BuildRailPageSidebar(stateplugins.PageSidebarReq{
 			PageID: externalSlotKey(pluginID, "parent-page"),
 		})
 		return true
 	case pluginapi.UISlotPanel:
-		adapter.BuildPanelBody(locales.Messages{}, stateplugins.PanelBodyReq{
+		adapter.BuildPanelBody(stateplugins.PanelBodyReq{
 			Kind: slotKey, TabID: 1, SessionID: "sess-1", PanelW: 500, PanelH: 400, Shown: true,
 		})
 		return true

@@ -86,7 +86,7 @@ func (a *view) buildInlineAttachmentChipsFor(draft *pane.ComposerDraftState, m l
 }
 
 func (a *view) composerChipMetrics(cardW float32) (availW, fontSize, lineH float32) {
-	fontSize = a.app.Prefs.FontSizeValue()
+	fontSize = ui.Untrack(a.app.Prefs.FontSizeValue)
 	if fontSize <= 0 {
 		fontSize = uicomposer.DefaultFontSize
 	}
@@ -152,7 +152,7 @@ func (a *view) attachPendingAttachmentsFor(cp *pane.ChatPane, added []state.Pend
 	draft.AttachmentChips.LastLocale = locale
 	draft.AttachmentChips.Version++
 	a.syncDraftCrossWindow(pc)
-	a.app.Signals.Notify(kit.DomainComposer)
+	pc.cp.EnsureComposer().ComposerSignals().BumpDraft()
 }
 
 // insertClipboardMessageFor 将从剪贴板解码出的 Plume 图文消息插入目标窗格当前光标/选区：
@@ -202,7 +202,7 @@ func (a *view) insertClipboardMessageFor(cp *pane.ChatPane, text string, added [
 	// 若本次粘贴覆盖了选区内原有芯片，立即对账卸载被覆盖附件并原地顺延编号。
 	a.reconcileAttachmentsFromEditorFor(locale, pc, 0)
 	a.syncDraftCrossWindow(pc)
-	a.app.Signals.Notify(kit.DomainComposer)
+	pc.cp.EnsureComposer().ComposerSignals().BumpDraft()
 }
 
 func rewritePastedChipPlaceholders(text string, oldLabels []string, newChips []richinput.InlineChip) string {
@@ -358,7 +358,7 @@ func (a *view) reconcileAttachmentsFromEditorFor(locale string, pc paneComposer,
 	chips := a.buildComposerInlineChipsFor(draft, pc.ac, m)
 	draft.ComposerField.SyncChipsInDoc(chips, false, availW, fontSize, lineH, &draft.Input)
 	a.syncDraftCrossWindow(pc)
-	a.app.Signals.Notify(kit.DomainComposer)
+	pc.cp.EnsureComposer().ComposerSignals().BumpDraft()
 }
 
 func stashDetachedAttachmentFor(draft *pane.ComposerDraftState, att state.PendingAttachment) {
@@ -397,7 +397,7 @@ func (a *view) detachAttachmentFor(locale string, pc paneComposer, cardW float32
 	draft.ComposerField.SyncChipsInDoc(chips, true, availW, fontSize, lineH, &draft.Input)
 	syncInsertedChipSetFor(draft)
 	a.syncDraftCrossWindow(pc)
-	a.app.Signals.Notify(kit.DomainComposer)
+	pc.cp.EnsureComposer().ComposerSignals().BumpDraft()
 }
 
 // syncAttachmentLocaleOnChangeFor 在界面语言切换时重算自动编号占位名并原地改写正文芯片。
@@ -477,7 +477,8 @@ func (a *view) waitingApprovalForPane(pc paneComposer) bool {
 	if a == nil || a.app == nil {
 		return false
 	}
-	a.watchDomains(kit.DomainOverlays, kit.DomainChat)
+	_, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav()
+	_ = a.app.AgentRuntime.Workflow.WatchPlanModeRev()
 	if chattools.ApprovalBannerSuppressesInlineCard(a.app, pc.cp) {
 		return true
 	}
@@ -532,7 +533,7 @@ func (a *view) previewImageAttachmentFor(paneID string, atts []state.PendingAtta
 		a.app.OpenImageLightboxFor(paneID, lb, idx)
 	}
 }
-func (a *view) buildDisabledComposerInput(pc paneComposer, placeholder string, fontSize, lineH float32) {
+func (a *view) buildDisabledComposerInput(pc paneComposer, placeholder func() string, fontSize, lineH float32) {
 	ui.Box().Key(pc.scoped("composer-input-disabled")).Style(s.Width(s.Fill), s.MinHeight(max(float32(56), lineH*2+24)), s.Padding(12, 16), s.Opacity(0.55)).Children(func() {
 		ui.Text(placeholder).Style(s.FontSize(fontSize), s.LineHeight(lineH/max(1, fontSize)), s.TextColor(palFaint(theme.Reader())))
 	})

@@ -27,41 +27,40 @@ func buildUnmeasuredTallHistoryListHarness(t *testing.T, key string, totalRows, 
 
 	tt := ui.NewTester(func() {
 		c := ui.Current()
+		theme.Bind(theme.StaticReader(p))
 		c.Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			wrap := ui.Box().Key(key+"-wrap").Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip))
-			wrap.Children(func() {
-				listEl = ui.List(
-					func() []int { return rows },
-					func(id int) int { return id },
-					func(id int, _ ui.ListRow) {
-						h := shortH
-						if id < totalRows-shortTail {
-							h = tallBase + float32(id%4)*tallStep
-						} else if id%2 == 1 {
-							h = max(float32(28), shortH-6)
-						}
-						ui.Box().Key(fmt.Sprintf("%s-row-%d", key, id)).Style(
-							s.Width(s.Fill), s.Height(h),
-						).Label(fmt.Sprintf("HIST-%03d", id))
-					},
-				).Overscan(2).FollowEnd().Style(s.Width(s.Fill), s.Height(s.Fill))
-				listEl.TrackScroll(st).Scrollbars(false)
-				AttachNativeListPhysics(key, wrap, listEl.Element, st, NativeScrollOptions{
-					TopInset:      6,
-					BottomInset:   func() float32 { return 10 },
-					AlwaysShowBar: true,
-					OnScrollEvent: func(ev ui.ScrollEvent) {
-						if ev.DY < 0 && listEl != nil {
-							listEl.HoldPlace()
-						}
-					},
-					OnUserDrag: func() {
-						if listEl != nil {
-							listEl.HoldPlace()
-						}
-					},
-				})
+		wrap := ui.Box().Key(key+"-wrap").Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip))
+		wrap.Children(func() {
+			listEl = ui.List(
+				func() []int { return rows },
+				func(id int) int { return id },
+				func(id int, _ ui.ListRow) {
+					h := shortH
+					if id < totalRows-shortTail {
+						h = tallBase + float32(id%4)*tallStep
+					} else if id%2 == 1 {
+						h = max(float32(28), shortH-6)
+					}
+					ui.Box().Key(fmt.Sprintf("%s-row-%d", key, id)).Style(
+						s.Width(s.Fill), s.Height(h),
+					).Label(fmt.Sprintf("HIST-%03d", id))
+				},
+			).Overscan(2).FollowEnd().Style(s.Width(s.Fill), s.Height(s.Fill))
+			listEl.TrackScroll(st).Scrollbars(false)
+			AttachNativeListPhysics(key, wrap, listEl.Element, st, NativeScrollOptions{
+				TopInset:      6,
+				BottomInset:   func() float32 { return 10 },
+				AlwaysShowBar: true,
+				OnScrollEvent: func(ev ui.ScrollEvent) {
+					if ev.DY < 0 && listEl != nil {
+						listEl.HoldPlace()
+					}
+				},
+				OnUserDrag: func() {
+					if listEl != nil {
+						listEl.HoldPlace()
+					}
+				},
 			})
 		})
 	}, 480, viewH)

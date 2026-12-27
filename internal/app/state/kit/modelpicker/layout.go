@@ -292,7 +292,7 @@ func scrollActiveIntoView(st *State, layout pickerLayout, viewH float32) {
 	if st == nil || len(layout.reachable) == 0 {
 		return
 	}
-	active := clampActive(st.Active, len(layout.reachable))
+	active := clampActive(st.Active(), len(layout.reachable))
 	if active < 0 || active >= len(layout.activeToItem) {
 		return
 	}

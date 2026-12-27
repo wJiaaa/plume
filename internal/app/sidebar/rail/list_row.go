@@ -81,7 +81,7 @@ func buildListRowBody(
 	app *state.App, sessions *sidebarsess.Host, spec pluginsurface.ListRowSpec,
 	shell *ui.Element, hovered, pressed *ui.Signal[bool], drag listRowDrag,
 ) {
-	c, r := ui.Current(), theme.Reader()
+	r := theme.Reader()
 	hasCard := spec.Card != nil
 	title := func() string { return cmpTitle(spec.Title) }
 	canPin := spec.Pinned != nil && spec.OnPin != nil
@@ -142,7 +142,7 @@ func buildListRowBody(
 					)
 				})
 				ui.Show(func() bool { return !hovered.Get() && spec.UpdatedAt != nil && spec.UpdatedAt() > 0 }, func() {
-					listRowAge(app, c, spec.UpdatedAt, r)
+					listRowAge(app, spec.UpdatedAt, r)
 				})
 			})
 		},
@@ -238,7 +238,7 @@ func (d listRowDrag) active() (state.SidebarSessionDragState, bool) {
 	if d.spec == nil {
 		return state.SidebarSessionDragState{}, false
 	}
-	_ = d.app.Signals.Watch(kit.DomainSidebar)
+	_ = d.app.SidebarSignals().WatchDrag()
 	sd := d.app.SessionList.SessDrag
 	return sd, sd.Started && sd.ProjectID == d.group()
 }
@@ -302,29 +302,30 @@ func cmpTitle(title func() string) string {
 
 // listRowStatus 画 14×14 状态点，颜色与提示和 sessionStatusMark 一致。
 func listRowStatus(app *state.App, st pluginsurface.RowStatus, r ui.Reader[theme.Palette]) {
-	m := locales.In(ui.Untrack(ui.Current().Locale))
 	slot := ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center))
-	dot := func(tip string, col func(theme.Palette) s.Color, hollow bool) {
+	dot := func(tip func() string, col func(theme.Palette) s.Color, hollow bool) {
 		slot.Tooltip(tip).Children(func() { reactiveStatusDot(7, theme.ColorOf(r, col), hollow) })
 	}
 	switch st {
 	case pluginsurface.RowWaiting:
-		dot(m.SidebarStatusApproval(), func(p theme.Palette) s.Color { return p.Warning }, false)
+		dot(locales.SidebarStatusApproval, func(p theme.Palette) s.Color { return p.Warning }, false)
 	case pluginsurface.RowRunning:
-		reduced, tip := app.ReduceMotion() || r.Peek().Reduced, m.SidebarStatusRunning()
+		reduced := app.ReduceMotion() || r.Peek().Reduced
 		accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 		violet := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Violet })
-		slot.Label(tip).Tooltip(tip).Children(func() {
-			if app.Prefs.RunningIndicatorStyle() == "spinner" {
-				anim.DrawActionSpinner(12, accent, reduced)
-				return
-			}
-			anim.DrawPlumeBreathe(12, accent, violet, reduced)
+		slot.Label(locales.SidebarStatusRunning).Tooltip(locales.SidebarStatusRunning).Children(func() {
+			ui.DynamicOn(app.Prefs.RunningIndicatorStyle, func(runStyle string) {
+				if runStyle == "spinner" {
+					anim.DrawActionSpinner(12, accent, reduced)
+					return
+				}
+				anim.DrawPlumeBreathe(12, accent, violet, reduced)
+			})
 		})
 	case pluginsurface.RowFailed:
-		dot(m.SidebarStatusFailedUnread(), func(p theme.Palette) s.Color { return p.Danger }, false)
+		dot(locales.SidebarStatusFailedUnread, func(p theme.Palette) s.Color { return p.Danger }, false)
 	case pluginsurface.RowUnread:
-		dot(m.SidebarStatusUnread(), func(p theme.Palette) s.Color { return p.Accent }, false)
+		dot(locales.SidebarStatusUnread, func(p theme.Palette) s.Color { return p.Accent }, false)
 	default:
 		slot.Children(func() {
 			reactiveStatusDot(7, theme.ColorOf(r, func(cur theme.Palette) s.Color {
@@ -335,7 +336,8 @@ func listRowStatus(app *state.App, st pluginsurface.RowStatus, r ui.Reader[theme
 }
 
 // listRowAge 画右侧相对时间，跟随侧栏的分钟刷新，样式与会话行一致。
-func listRowAge(app *state.App, c *ui.Context, updatedAt func() int64, r ui.Reader[theme.Palette]) {
+func listRowAge(app *state.App, updatedAt func() int64, _ ui.Reader[theme.Palette]) {
+	c := ui.Current()
 	at := func() time.Time { return time.UnixMilli(updatedAt()) }
 	ui.Text(func() string {
 		if sig := app.SessionList.TimeTickSig; sig != nil {
@@ -344,7 +346,7 @@ func listRowAge(app *state.App, c *ui.Context, updatedAt func() int64, r ui.Read
 		return kit.SessionAgeFor(locales.In(c.Locale()), at(), kit.WallNow(c))
 	}).Style(
 		s.FontSize(12), s.LineHeight(1.2), s.FontFeatures("tnum"),
-		s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+		s.TextColor(s.Palette.TextMuted),
 		s.Margin(0, 0, 0, 4), s.SingleLine(true), s.NoShrink(true),
 	).Tooltip(func() string { return sidebarsess.SessionExactTime(at()) })
 }

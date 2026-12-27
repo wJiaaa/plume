@@ -16,7 +16,7 @@ import (
 // NumberFieldSpec 描述数值输入框的配置与回调。
 type NumberFieldSpec struct {
 	Key          string
-	Label        string
+	Label        func() string
 	Value        *ui.Signal[float64]
 	Empty        bool // true 时展示空串（例如「不限」禁用态）
 	Min          float64
@@ -166,9 +166,15 @@ func NumberField(spec NumberFieldSpec) ui.Element {
 				}
 				return false
 			})
+			labelText := func() string {
+				if spec.Label != nil {
+					return spec.Label()
+				}
+				return ""
+			}
 			input := ti.Key(spec.Key).
-				Label(spec.Label).
-				Style(s.FontSize(theme.FontControl), s.FontFeatures("tnum"), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.Grow(1), s.MinWidth(0)).
+				Label(labelText).
+				Style(s.FontSize(theme.FontControl), s.FontFeatures("tnum"), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0)).
 				Disabled(spec.Disabled).
 				ContextMenu(theme.EditContextMenu)
 			input.OnFocus(func(in bool) {
@@ -179,12 +185,10 @@ func NumberField(spec NumberFieldSpec) ui.Element {
 			})
 
 			if !spec.HideSteppers && !spec.Disabled && !spec.Empty {
-				stepIconCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 				renderStepBtn := func(suffix, sign string, ic *ui.SVG, delta float64) {
-					lbl := spec.Label + sign
 					primitive.ClickableBox(primitive.ClickableBoxSpec{
 						Key:          spec.Key + suffix,
-						Label:        func() string { return lbl },
+						Label:        func() string { return labelText() + sign },
 						Tone:         primitive.ToneGhost,
 						CustomRadius: 3,
 						Width:        16,
@@ -193,7 +197,7 @@ func NumberField(spec NumberFieldSpec) ui.Element {
 						Justify:      s.Center,
 						OnClick:      func() { applyStep(delta) },
 						Children: func(primitive.InteractiveState) {
-							ui.Icon(ic).Style(s.Width(10), s.Height(10), s.TextColor(stepIconCol))
+							ui.Icon(ic).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.TextMuted))
 						},
 					})
 				}

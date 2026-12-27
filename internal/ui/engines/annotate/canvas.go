@@ -127,13 +127,8 @@ func resolveCanvasMapping(box ui.Rect, doc *Document, opts CanvasOptions) Viewpo
 	return ComputeViewportMapping(box, doc.Width, doc.Height)
 }
 
-// BuildCanvas 渲染可交互的标注画布（默认 Contain 居中适配模式）。
-func BuildCanvas(key string, srcBmp *ui.Bitmap, doc *Document, st *CanvasState, textPlaceholder string) ui.Element {
-	return BuildCanvasWithOptions(key, srcBmp, doc, st, textPlaceholder, CanvasOptions{ShowMosaic: true})
-}
-
-// BuildCanvasWithOptions 渲染可交互标注画布，支持原地截屏开窗映射与实时马赛克像素源。
-func BuildCanvasWithOptions(key string, srcBmp *ui.Bitmap, doc *Document, st *CanvasState, textPlaceholder string, opts CanvasOptions) ui.Element {
+// BuildCanvasWithOptions 渲染可交互标注画布，支持原地截屏开窗映射、实时马赛克像素源与响应式行内文字占位文案。
+func BuildCanvasWithOptions(key string, srcBmp *ui.Bitmap, doc *Document, st *CanvasState, textPlaceholder func() string, opts CanvasOptions) ui.Element {
 	if doc == nil || st == nil {
 		return ui.Element{}
 	}
@@ -297,7 +292,7 @@ func BuildCanvasWithOptions(key string, srcBmp *ui.Bitmap, doc *Document, st *Ca
 	return canvas
 }
 
-func renderInlineTextEditor(canvas ui.Element, canvasSize ui.Reader[ui.Size], key string, doc *Document, st *CanvasState, placeholder string, opts CanvasOptions) {
+func renderInlineTextEditor(canvas ui.Element, canvasSize ui.Reader[ui.Size], key string, doc *Document, st *CanvasState, placeholder func() string, opts CanvasOptions) {
 	selTextID := ui.NewMemo(func() int {
 		_ = doc.Rev()
 		_ = st.rev()
@@ -317,7 +312,10 @@ func renderInlineTextEditor(canvas ui.Element, canvasSize ui.Reader[ui.Size], ke
 				st.FlushText(doc)
 				st.BlurText()
 			}
-			ta := ui.TextAreaBase(st.textDraftSig).Placeholder(placeholder)
+			ta := ui.TextAreaBase(st.textDraftSig)
+			if placeholder != nil {
+				ta.Placeholder(placeholder)
+			}
 			el := ta.Key(fmt.Sprintf("%s-txt-%d", key, id)).
 				Ref(&st.TextEl).
 				FocusBind(st.textFocusSig, true).

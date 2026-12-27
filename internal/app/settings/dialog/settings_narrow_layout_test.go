@@ -64,7 +64,7 @@ func newNarrowSettingsApp(t *testing.T) *state.App {
 		},
 	}
 	app.RT = &state.Runtime{Data: &state.DataHub{AlwaysAllow: agent.NewAlwaysAllowStore(dir)}}
-	app.Prefs.ReduceMotion = "on"
+	app.Prefs.SetReduceMotion("on")
 	return app
 }
 
@@ -108,17 +108,16 @@ func assertCleanDialogInternalSignals(t *testing.T, tester *ui.Tester) {
 
 func renderSettingsInLocale(t *testing.T, app *state.App, sec state.SettingsSectionID, locale string, w, h int) (*ui.Tester, ui.Rect) {
 	t.Helper()
-	app.Settings.SettingsOpen = true
-	app.Settings.SettingsSection = sec
+	app.Settings.SetOpen(true)
+	app.Settings.SetSection(sec)
 	kit.EnsureScroll(&app.Settings.SettingsScroll).ScrollTo(0, 0)
 	p := theme.Compute(true, theme.AccentBlue, 0.5)
 	p.Reduced = true
 	host := newNarrowSettingsHost()
 	tester := ui.NewTesterWith(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			BuildSettingsOverlay(app, host)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildSettingsOverlay(app, host)
 	}, float32(w), float32(h), ui.TesterOptions{Now: time.Now()})
 	tester.SetLocale(locale)
 	tester.Frame()
@@ -198,8 +197,8 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 			tester.ClickAt(highItem.Bounds.Center())
 			tester.Advance(150 * time.Millisecond)
 			tester.Frame()
-			if app.Prefs.ThinkingEffort != "high" {
-				t.Fatalf("%dx%d 选择「高」后 ThinkingEffort 应为 high，got=%q", w, h, app.Prefs.ThinkingEffort)
+			if app.Prefs.ThinkingEffort() != "high" {
+				t.Fatalf("%dx%d 选择「高」后 ThinkingEffort 应为 high，got=%q", w, h, app.Prefs.ThinkingEffort())
 			}
 		})
 
@@ -232,8 +231,8 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 			tester.ClickAt(item12.Bounds.Center())
 			tester.Advance(150 * time.Millisecond)
 			tester.Frame()
-			if app.Prefs.UpdateCheckHours == nil || *app.Prefs.UpdateCheckHours != 12 {
-				t.Fatalf("%dx%d 选择「12 小时」后 UpdateCheckHours 应为 12，got=%v", w, h, app.Prefs.UpdateCheckHours)
+			if app.Prefs.UpdateCheckHours() == nil || *app.Prefs.UpdateCheckHours() != 12 {
+				t.Fatalf("%dx%d 选择「12 小时」后 UpdateCheckHours 应为 12，got=%v", w, h, app.Prefs.UpdateCheckHours())
 			}
 		})
 
@@ -343,7 +342,7 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 
 func TestSettingsGeneralCustomThinkingEffortPreservedAndResettable(t *testing.T) {
 	app := newNarrowSettingsApp(t)
-	app.Prefs.ThinkingEffort = "custom-budget"
+	app.Prefs.SetThinkingEffort("custom-budget")
 	tester, dlg := renderSettingsAt(t, app, state.SecGeneral, 760, 640)
 
 	if !tester.HasText("custom-budget") {
@@ -362,8 +361,8 @@ func TestSettingsGeneralCustomThinkingEffortPreservedAndResettable(t *testing.T)
 	tester.ClickAt(defItem.Bounds.Center())
 	tester.Advance(150 * time.Millisecond)
 	tester.Frame()
-	if app.Prefs.ThinkingEffort != "" {
-		t.Fatalf("选择默认项后 ThinkingEffort 应清空，got=%q", app.Prefs.ThinkingEffort)
+	if app.Prefs.ThinkingEffort() != "" {
+		t.Fatalf("选择默认项后 ThinkingEffort 应清空，got=%q", app.Prefs.ThinkingEffort())
 	}
 }
 
@@ -430,7 +429,7 @@ func TestSettingsNarrowLayoutEnglishAndSplitBoundary(t *testing.T) {
 func TestSettingsDialogLocaleFollowsWindow(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		app := newNarrowSettingsApp(t)
-		app.Settings.SettingsSection = state.SecAbout
+		app.Settings.SetSection(state.SecAbout)
 		p := theme.Compute(true, theme.AccentBlue, 0.5)
 		p.Reduced = true
 		host := newNarrowSettingsHost()
@@ -438,7 +437,8 @@ func TestSettingsDialogLocaleFollowsWindow(t *testing.T) {
 		tester := ui.NewTesterWith(func() {
 			builds++
 			ui.Current().Root().Style(s.Background(p.Shell))
-			theme.With(p, func() { BuildSettingsOverlay(app, host) })
+			theme.Bind(theme.StaticReader(p))
+			BuildSettingsOverlay(app, host)
 		}, 760, 640, ui.TesterOptions{Now: time.Now()})
 		if i == 0 {
 			tester.SetLocale("zh-Hans")

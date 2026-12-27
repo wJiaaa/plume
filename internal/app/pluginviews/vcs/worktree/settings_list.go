@@ -16,8 +16,6 @@ import (
 )
 
 func (st *settingsViewState) buildSettingsManagedList(r ui.Reader[theme.Palette]) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	lineSoft := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
 	cardStyle := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 		return s.Of(s.Radius(cur.RCard), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder), theme.CardShadowAttr(cur.DarkMix))
@@ -49,7 +47,7 @@ func (st *settingsViewState) buildSettingsManagedList(r ui.Reader[theme.Palette]
 	ui.Column().Key("wt-settings-list-sec").Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 			ui.Text(wtLocFn(locales.Messages.WtSettingsListTitle)).Style(
-				s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(ink), s.Grow(1), s.MinWidth(0),
+				s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0),
 			)
 			action.Button(action.ButtonSpec{
 				Key:      "wt-settings-refresh",
@@ -70,7 +68,7 @@ func (st *settingsViewState) buildSettingsManagedList(r ui.Reader[theme.Palette]
 				s.Align(s.Center), s.Justify(s.Center),
 			).Children(func() {
 				ui.Text(wtLocFn(locales.Messages.WtSettingsListEmpty)).Style(
-					s.FontSize(theme.FontCaption), s.TextColor(inkMuted),
+					s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted),
 				)
 			})
 		})
@@ -113,10 +111,7 @@ func (st *settingsViewState) buildManagedWorktreeRow(
 		return initItem
 	}
 
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	warn := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })
 	statusColFn := func() s.Color {
 		return resolveManagedStatusColor(readItem(), r)
 	}
@@ -131,13 +126,13 @@ func (st *settingsViewState) buildManagedWorktreeRow(
 					it := readItem()
 					return projectDisplayName(it.ProjectName, it.ProjectID, it.RepoRoot)
 				}).Style(
-					s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.NoShrink(true),
+					s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.SingleLine(true), s.NoShrink(true),
 				)
 				ui.Text(func() string {
 					it := readItem()
 					return firstNonEmpty(it.Branch, it.SessionID)
 				}).Style(
-					s.Font("monospace"), s.FontSize(11.5), s.TextColor(inkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+					s.Font("monospace"), s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 				)
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
@@ -159,7 +154,7 @@ func (st *settingsViewState) buildManagedWorktreeRow(
 				ui.Show(func() bool { return readItem().UnmergedCount > 0 }, func() {
 					ui.Text(func() string {
 						return locales.In(locales.ActiveLocale()).WtSettingsStatusUnmerged(readItem().UnmergedCount)
-					}).Style(s.FontSize(11), s.TextColor(warn), s.SingleLine(true), s.NoShrink(true))
+					}).Style(s.FontSize(11), s.TextColor(s.Palette.Warning), s.SingleLine(true), s.NoShrink(true))
 				})
 			})
 		})

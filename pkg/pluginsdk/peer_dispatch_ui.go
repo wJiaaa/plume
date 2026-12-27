@@ -220,6 +220,9 @@ func (p *peer) releaseNotifySlot(ch channelKind) {
 	if p.inFlight[ch] > 0 {
 		p.inFlight[ch]--
 	}
+	if ch == channelControl && p.localePending {
+		p.startLocaleCallbacksLocked()
+	}
 	p.mu.Unlock()
 }
 
@@ -434,15 +437,9 @@ func (p *peer) dispatchHookEvent(ctx context.Context, ev pluginapi.HookEvent) {
 	_ = fn(ctx, ev)
 }
 
-func (p *peer) dispatchNotify(env pluginapi.Envelope, ch channelKind) {
-	defer func() {
-		_ = recover()
-		p.mu.Lock()
-		if p.inFlight[ch] > 0 {
-			p.inFlight[ch]--
-		}
-		p.mu.Unlock()
-	}()
+func (p *peer) dispatchNotify(env pluginapi.Envelope, ch channelKind, state pluginapi.StateSyncBody) {
+	defer p.releaseNotifySlot(ch)
+	defer p.recoverPanic("notify:" + string(env.Op))
 
 	switch env.Op {
 	case pluginapi.OpHookEvent:
@@ -464,11 +461,13 @@ func (p *peer) dispatchNotify(env pluginapi.Envelope, ch channelKind) {
 			_ = fn(p.sessionCtx, frame)
 		}
 	case pluginapi.OpStateSync:
-		body, err := pluginapi.DecodeStateSyncBody(env.Body)
-		if err != nil {
-			return
+		p.server.mu.RLock()
+		fn := p.server.onStateSync
+		p.server.mu.RUnlock()
+		if fn != nil {
+			// 异步状态同步通知无响应帧，回调返回值此处刻意忽略。
+			_ = fn(p.sessionCtx, state)
 		}
-		p.dispatchStateSync(body)
 	case pluginapi.OpUIMount:
 		req, err := pluginapi.DecodeUIMountRequest(env.Body)
 		if err != nil {

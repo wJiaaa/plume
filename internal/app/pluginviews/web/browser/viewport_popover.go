@@ -317,7 +317,7 @@ func (st *browserPanelState) buildViewportPopover(
 					ui.Icon(icons.ZoomIn).Style(s.Width(vpMenuIconSize), s.Height(vpMenuIconSize), s.TextColor(iconCol))
 				})
 				ui.Text(panelLocFn(locales.Messages.BrowserZoomLabel)).Style(
-					s.FontSize(theme.FontTitle), s.TextColor(ink), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
+					s.FontSize(theme.FontTitle), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
 				)
 				setZoom := func(next float64) {
 					if snap := stateMemo.Peek(); snap.activeTab != nil {

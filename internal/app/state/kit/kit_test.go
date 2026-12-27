@@ -164,8 +164,6 @@ func TestKitRetainedWidgetsAndOverlaysCleanSignals(t *testing.T) {
 	hoverSig := ui.NewSignal(false)
 	openDlgSig := ui.NewSignal(false)
 	querySig := ui.NewSignal("")
-	widthSig := ui.NewSignal(float32(280))
-	var resizerState EdgeResizerState
 	var dlgMounted, dlgAnimating ui.Reader[bool]
 	var copiedSig *ui.Signal[bool]
 
@@ -192,25 +190,9 @@ func TestKitRetainedWidgetsAndOverlaysCleanSignals(t *testing.T) {
 				DrawModelBrandMark("openai-mark", "gpt-5.4", "GPT-5.4", 20, activeSig, hoverSig, false)
 				_, copiedSig = CopyIconButton(CopyButtonSpec{Key: "kit-copy", Text: func() string { return "hello" }})
 			})
-			BuildCommandArgHintRow("cmd-hint", 8, "plan", "[goal]")
 			BuildPopoverSearchBar("pop-search", querySig, nil, func() string { return "Search..." }, nil)
 			BuildProviderFieldRow("Model", "Hint", func() {
 				ui.Text("gpt-5.4")
-			})
-			sc := ui.ScrollView().Style(s.Width(200), s.Height(60))
-			GuardNestedScroll(sc)
-			sc.Children(func() {
-				ui.Box().Style(s.Width(200), s.Height(240))
-			})
-			BuildEdgeResizer(&resizerState, EdgeResizerSpec{
-				Key:          "kit-resizer",
-				Label:        "Resize",
-				Enabled:      true,
-				Width:        widthSig,
-				MinWidth:     200,
-				MaxWidth:     400,
-				DefaultWidth: 280,
-				LeftX:        func(w float32) float32 { return w },
 			})
 			MiniActionButton("kit-mini", icons.Plus, func() string { return "Add" }, nil)
 		})
@@ -260,19 +242,6 @@ func TestUISignalsAndScrollHelpers(t *testing.T) {
 	if ensured == nil || EnsureScroll(&sc) != ensured {
 		t.Fatalf("EnsureScroll 应惰性初始化并稳定复用")
 	}
-
-	var bus UISignals
-	chatSig := bus.Signal(DomainChat)
-	sideSig := bus.Signal(DomainSidebar)
-	bus.Notify(DomainChat)
-	if chatSig.Peek() != 1 || sideSig.Peek() != 0 {
-		t.Fatalf("分域通知不应误触无关域：chat=%d side=%d", chatSig.Peek(), sideSig.Peek())
-	}
-	bus.Notify()
-	if chatSig.Peek() != 2 || sideSig.Peek() != 1 {
-		t.Fatalf("空参全量通知应唤醒所有已订阅域：chat=%d side=%d", chatSig.Peek(), sideSig.Peek())
-	}
-
 }
 
 // TestDialogBindingSlowFirstPaintPreservesStart 固定旧 kit 绑定在首绘前消费轨迹的问题。

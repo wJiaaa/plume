@@ -13,7 +13,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -55,14 +54,14 @@ func TestPanelTabGeomMatchesLayout(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-geom",
-		Prefs:     state.Preferences{PanelWidth: 1100},
+		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 1100}),
 		Sessions:  []session.Summary{{ID: "sess-geom", Title: "估宽核对"}},
 	}
 	h := &Host{PopoutPanelTab: func(int) {}}
 	ctrl := NewController(a, h)
 
 	h.HasPluginPanelKind = func(kind string) bool { return kind == inlineKind }
-	h.BuildPluginPanelBody = func(locales.Messages, stateplugins.PanelBodyReq) {}
+	h.BuildPluginPanelBody = func(stateplugins.PanelBodyReq) {}
 	h.PanelTabMeta = func(_ int, kind string, _ locales.Messages) (stateplugins.PanelTabMeta, bool) {
 		if kind != inlineKind {
 			return stateplugins.PanelTabMeta{}, false
@@ -197,7 +196,7 @@ func TestPanelTabGeomMatchesLayout(t *testing.T) {
 	}
 
 	// 再验证纯中文与英文组合无缓存差异：刷新信号后结果仍稳定。
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpFrame()
 	tester.Frame()
 }
 

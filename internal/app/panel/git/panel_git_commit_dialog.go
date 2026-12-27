@@ -13,7 +13,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
@@ -34,7 +33,8 @@ func (a *view) openGitCommitDialog(st *TabState, stagedCount, unstagedCount int)
 	if !st.BranchesLoaded {
 		a.loadGitBranches(st, false)
 	}
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
+	a.app.PanelSignals().BumpPanelModal()
+	a.app.PanelSignals().BumpGit()
 }
 
 func (a *view) submitGitCommitDialog(st *TabState, pushAfter bool) {
@@ -67,7 +67,8 @@ func (a *view) submitGitCommitDialog(st *TabState, pushAfter bool) {
 		st.CommitAction = "generating"
 	}
 	st.Busy = true
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
+	a.app.PanelSignals().BumpPanelModal()
+	a.app.PanelSignals().BumpGit()
 	committedCWD := st.Cwd
 	committedRoot := st.Status.Root
 	startRepoGen := st.repoGen
@@ -106,7 +107,8 @@ func (a *view) submitGitCommitDialog(st *TabState, pushAfter bool) {
 					runUI(func() {
 						if isSameRepo() {
 							st.Busy, st.CommitAction = false, ""
-							a.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
+							a.app.PanelSignals().BumpPanelModal()
+							a.app.PanelSignals().BumpGit()
 						}
 					})
 					return
@@ -122,7 +124,8 @@ func (a *view) submitGitCommitDialog(st *TabState, pushAfter bool) {
 							a.refreshGitPanel(st)
 						}
 						a.app.PushToast(ui.Toast{Title: locales.EnvGitGenerateFailed(), Description: desc, Type: "error"})
-						a.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
+						a.app.PanelSignals().BumpPanelModal()
+						a.app.PanelSignals().BumpGit()
 						a.notifyPopoutWindows()
 					})
 					return
@@ -131,7 +134,8 @@ func (a *view) submitGitCommitDialog(st *TabState, pushAfter bool) {
 				runUI(func() {
 					if isSameRepo() {
 						st.CommitMsg, st.CommitAction = msg, actionKind
-						a.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
+						a.app.PanelSignals().BumpPanelModal()
+						a.app.PanelSignals().BumpGit()
 					}
 				})
 			}
@@ -149,7 +153,8 @@ func (a *view) submitGitCommitDialog(st *TabState, pushAfter bool) {
 					a.app.PushToast(ui.Toast{Title: locales.GitCommitSuccessToast(), Type: "success"})
 				}
 				a.syncAfterEnvOrPanelGitMutation(committedCWD)
-				a.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
+				a.app.PanelSignals().BumpPanelModal()
+				a.app.PanelSignals().BumpGit()
 				a.notifyPopoutWindows()
 				return
 			}
@@ -157,7 +162,8 @@ func (a *view) submitGitCommitDialog(st *TabState, pushAfter bool) {
 			if err != nil {
 				a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opLabel, err.Error()), Type: "error"})
 				a.refreshGitPanel(st)
-				a.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
+				a.app.PanelSignals().BumpPanelModal()
+				a.app.PanelSignals().BumpGit()
 				a.notifyPopoutWindows()
 				return
 			}
@@ -170,7 +176,8 @@ func (a *view) submitGitCommitDialog(st *TabState, pushAfter bool) {
 			if pushAfter {
 				a.runGitRemoteSyncForRoot(st, committedRoot, "push", locales.GitPush(), gitutil.Push)
 			}
-			a.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
+			a.app.PanelSignals().BumpPanelModal()
+			a.app.PanelSignals().BumpGit()
 			a.notifyPopoutWindows()
 		})
 	}
@@ -205,7 +212,7 @@ type commitDialogSnap struct {
 func (a *view) buildGitCommitDialog(tabID int, st *TabState) {
 	c, pal := ui.Current(), theme.Reader()
 	msgSig, newBrSig := ui.NewSignal(st.CommitMsg), ui.NewSignal(st.CommitNewBranch)
-	overlayRev, panelRev := a.app.Signals.Signal(kit.DomainOverlays), a.app.Signals.Signal(kit.DomainPanel)
+	overlayRev, panelRev := a.app.PanelSignals().PanelModalRev, a.app.PanelSignals().GitRev
 	firstSync := true
 	ui.Watch(func() uint64 { return overlayRev.Get() + panelRev.Get() }, func(_, _ uint64) {
 		if firstSync {
@@ -270,7 +277,7 @@ func (a *view) buildGitCommitDialog(tabID int, st *TabState) {
 	}
 	closeDialog := func() {
 		st.CommitBranchMenuOpen, st.CommitLangMenuOpen, st.CommitDialogOpen = false, false, false
-		a.app.Signals.Notify(kit.DomainOverlays)
+		a.app.PanelSignals().BumpPanelModal()
 	}
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{
@@ -296,13 +303,13 @@ func (a *view) buildGitCommitDialog(tabID int, st *TabState) {
 				}
 
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-					ui.Icon(icons.GitCommit).Style(s.Width(16), s.Height(16), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.NoShrink(true))
+					ui.Icon(icons.GitCommit).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 					ui.Text(func() string {
 						if hasChangesMemo.Get() {
 							return locales.GitOpenCommitDialog()
 						}
 						return snapMemo.Get().pushLabel
-					}).Style(s.FontSize(15), s.FontWeight(600), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+					}).Style(s.FontSize(15), s.FontWeight(600), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 					ui.Show(hasChangesMemo.Get, func() {
 						a.buildGitCommitGenButton(tabID, st, genUnavailableTipFn, genDisabledMemo.Get)
 						primitive.ClickableBox(primitive.ClickableBoxSpec{
@@ -384,7 +391,7 @@ func (a *view) buildGitCommitDialog(tabID int, st *TabState) {
 				ui.Show(generatingMemo.Get, func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 						ui.Icon(icons.Sparkles).Style(s.Width(12.5), s.Height(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Accent })), s.NoShrink(true))
-						ui.Text(locales.GitP8CommitGenerating).Style(s.FontSize(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true))
+						ui.Text(locales.GitP8CommitGenerating).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 					})
 				})
 				ui.Show(func() bool {
@@ -394,7 +401,7 @@ func (a *view) buildGitCommitDialog(tabID int, st *TabState) {
 						return a.resolveCommitGenPlan(false).reason
 					}).Style(
 						s.Width(s.Fill), s.FontSize(11.5), s.LineHeight(1.4),
-						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 					)
 				})
 				ui.Show(func() bool { return snapMemo.Get().unstagedCount > 0 }, func() {
@@ -422,7 +429,7 @@ func (a *view) buildGitCommitDialog(tabID int, st *TabState) {
 								}))
 								ui.Text(locales.GitCommitIncludeUnstaged).Style(
 									s.FontSize(12.5),
-									s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+									s.TextColor(s.Palette.Text),
 									s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 								)
 								ui.DynamicOn(func() [2]int {
@@ -488,7 +495,7 @@ func (a *view) buildGitCommitDialog(tabID int, st *TabState) {
 						Disabled: pushOnlyDisabledMemo.Get,
 						OnClick: func() {
 							st.CommitDialogOpen = false
-							a.app.Signals.Notify(kit.DomainOverlays)
+							a.app.PanelSignals().BumpPanelModal()
 							a.runGitRemoteSync(st, "push", locales.GitPush(), gitutil.Push)
 						},
 					})

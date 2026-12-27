@@ -299,7 +299,7 @@ func isTaskCardFallbackError(sn TaskCardSnapshot) bool {
 // 零停止按钮、零引擎胶囊、零错误子行；若派发前即报错且无任务 ID，降级为不可点击的单行错误提示。
 func BuildTask(v pluginsurface.View, deps Deps) {
 	r := theme.Reader()
-	c := currentUIContext()
+	c := ui.Current()
 	alive := true
 
 	initSnap := ParseTaskCardInitialContext(v.InitialContext, v.SessionID)
@@ -373,13 +373,13 @@ func buildTaskCardErrorFallback(r ui.Reader[theme.Palette], key string, snapMemo
 			return firstNonEmpty(sn.ToolName, "task")
 		}).Style(
 			s.Font("monospace"), s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
-			s.TextColor(palDanger(r)), s.SingleLine(true), s.NoShrink(true),
+			s.TextColor(s.Palette.Danger), s.SingleLine(true), s.NoShrink(true),
 		)
 		ui.Text(func() string {
 			sn := snapMemo.Get()
 			return firstNonEmpty(sn.ErrorText, sn.Description, localeText("子任务派发失败", "Subagent dispatch failed"))
 		}).Style(
-			s.FontSize(theme.FontCaption), s.TextColor(palDanger(r)),
+			s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Danger),
 			s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
 		)
 	})

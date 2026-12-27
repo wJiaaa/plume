@@ -1,16 +1,15 @@
-// wire_builtin_views.go 是全部 21 项内置原生视图（V01–V27 不含已迁出市场的原 V03–V04、V15–V16/V15b、V17、V19–V20，另含 V13b）在生产代码中的唯一静态注册位置。
+// wire_builtin_views.go 是全部 20 项内置原生视图（V01–V27 不含已退役 V05 与已迁出市场的原 V03–V04、V15–V16/V15b、V17、V19–V20，另含 V13b）在生产代码中的唯一静态注册位置。
 // 每个槽位只声明 (PluginID, Slot, SlotID) 键并绑定对应宿主包导出的受控依赖工厂与真实渲染函数，不承载任何业务逻辑。
 package shell
 
 import (
-	"cmp"
 	"errors"
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	"plume/internal/app/chat/composer"
 	viewsbots "plume/internal/app/pluginviews/collab/bots"
-	viewssessions "plume/internal/app/pluginviews/collab/sessions"
 	viewssidechat "plume/internal/app/pluginviews/collab/sidechat"
 	viewsspawn "plume/internal/app/pluginviews/collab/spawnsession"
 	viewssubagents "plume/internal/app/pluginviews/collab/subagents"
@@ -22,7 +21,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/core/session"
 	collabbots "plume/internal/plugin/builtin/collab/bots"
-	collabsessions "plume/internal/plugin/builtin/collab/sessions"
 	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
 	collabspawnsession "plume/internal/plugin/builtin/collab/spawnsession"
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
@@ -34,7 +32,7 @@ import (
 	"plume/internal/ui/engines/pluginsurface"
 )
 
-// bindBuiltinNativeViews 在 pluginui.Manager 上一次性静态登记全部 21 项内置插件原生视图入口（V01–V27 不含已迁出市场的原 V03–V04、V15–V16/V15b、V17、V19–V20，另含 V13b）。
+// bindBuiltinNativeViews 在 pluginui.Manager 上一次性静态登记全部 20 项内置插件原生视图入口（V01–V27 不含已退役 V05 与已迁出市场的原 V03–V04、V15–V16/V15b、V17、V19–V20，另含 V13b）。
 func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 	if a == nil || mgr == nil {
 		return pluginui.ErrManagerClosed
@@ -47,7 +45,7 @@ func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 		Reveal:            func(sid string) error { return a.sessions.RevealWorktreePath(sid, false) },
 		RevealRoot:        func(sid string) error { return a.sessions.RevealWorktreePath(sid, true) },
 		NotifyError:       a.actions.PushErrorToast,
-		UIFontSize:        func() float32 { return cmp.Or(a.SettingsSignals().FontSize.Get(), a.Prefs.FontSizeValue()) },
+		UIFontSize:        a.Prefs.FontSizeValue,
 		ApplyDiffComments: a.turns.ApplyWorktreeDiffComments,
 		PickRootDir:       a.sessions.PickWorktreeRootDir,
 		ArchiveSession:    a.sessions.ArchiveWorktreeSession,
@@ -65,10 +63,7 @@ func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 			viewworktree.BuildSettings(v, wtDeps)
 		}),
 
-		// V05–V14 及 V13b：协作会话、派生、侧聊与子智能体
-		reg(collabsessions.PluginID, pluginapi.UISlotToolCard, collabsessions.SendMessageCardSlotID, func(v pluginsurface.View) {
-			viewssessions.BuildReceipt(v, a.collab.NewSessionsViewDeps())
-		}),
+		// V06–V14 及 V13b：协作派生、侧聊与子智能体
 		reg(collabspawnsession.PluginID, pluginapi.UISlotRequestCard, collabspawnsession.OfferRequestSlotID, func(v pluginsurface.View) {
 			viewsspawn.BuildOffer(v, a.collab.NewSpawnSessionViewDeps(v))
 		}),
@@ -79,7 +74,9 @@ func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 			viewsspawn.BuildComposer(v, a.collab.NewSpawnSessionViewDeps(v))
 		}),
 		reg(collabsidechat.PluginID, pluginapi.UISlotPanel, collabsidechat.PanelSlotID, func(v pluginsurface.View) {
-			viewssidechat.BuildPanel(v, a.collab.NewSideChatViewDeps(v))
+			deps := a.collab.NewSideChatViewDeps(v)
+			deps.BuildPendingComposer = func() { composer.BuildPendingChildComposer(&a.App) }
+			viewssidechat.BuildPanel(v, deps)
 		}),
 		reg(collabsidechat.PluginID, pluginapi.UISlotToolCard, collabsidechat.DispatchCardSlotID, func(v pluginsurface.View) {
 			viewssidechat.BuildDispatch(v, a.collab.NewSideChatViewDeps(v))

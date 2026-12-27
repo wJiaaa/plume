@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"log"
 	"strings"
 	"time"
 
@@ -235,8 +236,10 @@ func (e *DefaultHarnessEngine) GenerateTitle(ctx context.Context, sessionID, fir
 	var recordSpend workflow.TitleSpendRecorder
 	if e.kernel != nil {
 		recordSpend = func(rctx context.Context, rsid, rprov, rmdl string, rpr *llm.ModelPricing, reply llm.Message) {
-			// 单次标题生成记账失败不覆盖标题文本返回。
-			_ = e.kernel.RecordSpend(rctx, agent.SpendRecordFromReply(rsid, rprov, rmdl, rpr, reply))
+			// 单次标题生成记账失败记日志但不覆盖标题文本返回。
+			if err := e.kernel.RecordSpend(rctx, agent.SpendRecordFromReply(rsid, rprov, rmdl, rpr, reply)); err != nil {
+				log.Printf("plume: default engine record title spend (session=%q) failed: %v", rsid, err)
+			}
 		}
 	}
 	return workflow.GenerateTitleTextWithMeta(ctx, e.model, sessionID, firstText, e.providerID, e.modelID, e.pricing, recordSpend)
@@ -279,8 +282,12 @@ func (e *DefaultHarnessEngine) RunOneshotText(ctx context.Context, sessionID, _,
 			CacheWriteTokens: max(0, reply.Usage.CacheWrite),
 		}
 		if e.kernel != nil && strings.TrimSpace(sessionID) != "" {
-			// 单次文本生成失败也按实际已产生 token 记账；落盘错误不覆盖主返回。
-			_ = e.kernel.RecordSpend(ctx, agent.SpendRecordFromReply(sessionID, e.providerID, cmp.Or(strings.TrimSpace(modelID), e.modelID), e.pricing, reply))
+			// 单次文本生成失败也按实际已产生 token 记账；落盘错误记日志但不覆盖主返回。
+			spendModel := cmp.Or(strings.TrimSpace(modelID), e.modelID)
+			spendIn := agent.SpendRecordFromReply(sessionID, e.providerID, spendModel, e.pricing, reply)
+			if spendErr := e.kernel.RecordSpend(ctx, spendIn); spendErr != nil {
+				log.Printf("plume: default engine record oneshot spend (session=%q) failed: %v", sessionID, spendErr)
+			}
 		}
 	}
 	if err != nil {

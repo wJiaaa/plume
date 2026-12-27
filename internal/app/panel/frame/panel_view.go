@@ -97,7 +97,7 @@ func (c *Controller) scheduleFlushClosingGhost() {
 	if c == nil || c.closingGhost == nil {
 		return
 	}
-	if uiCtx := currentUIContext(); uiCtx != nil {
+	if uiCtx := c.activePanelUICtx(); uiCtx != nil {
 		uiCtx.Post(c.flushClosingGhost)
 		return
 	}
@@ -138,8 +138,14 @@ func (c *Controller) isFluidMediaTab(ref statewf.PanelTabRef) bool {
 // buildPanelLive 按响应式几何源渲染右侧并排面板：展开、折叠与拖拽改宽期间壳层与正文子树零重建，
 // 正文容器实时跟随面板宽度排布，仅对终端等重排敏感视图按需冻结至过渡结束。
 func (c *Controller) buildPanelLive(live PanelLiveLayout) {
+	uiCtx := ui.Current()
+	c.panelUICtx = uiCtx
+	ui.OnCleanup(func() {
+		if c.panelUICtx == uiCtx {
+			c.panelUICtx = nil
+		}
+	})
 	pal := theme.Reader()
-	shellBg := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })
 	readF := func(fn func() float32) float32 {
 		if fn != nil {
 			return fn()
@@ -150,7 +156,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 		return fn != nil && fn()
 	}
 	metricsMemo := ui.NewMemo(func() panelLiveMetrics {
-		_ = c.app.Signals.Watch(kit.DomainPanel)
+		_ = c.app.PanelSignals().WatchFrame()
 		innerW := readF(live.InnerPanelW)
 		pp := readF(live.PanelProgress)
 		mp := readF(live.MaxProgress)
@@ -202,7 +208,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 			}
 		})
 		shellAttrs := []s.Attr{
-			s.Height(s.Fill), s.Align(s.Stretch), s.Background(shellBg), s.Overflow(s.Clip),
+			s.Height(s.Fill), s.Align(s.Stretch), s.Background(s.Palette.Background), s.Overflow(s.Clip),
 			s.Width(func() s.Length { return s.Px(metricsMemo.Get().width) }), s.NoShrink(true),
 			s.Dynamic(func() s.Attr {
 				if b := metricsMemo.Get().borderLeft; b > 0 {
@@ -217,12 +223,13 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 		}
 		shell := ui.Row().Key("panel-shell").Ref(&c.panelHandle).Style(shellAttrs...)
 		shellSize := shell.Size()
-		layoutRev := c.app.Signals.Signal(kit.DomainLayout)
 		ui.Effect(func() {
 			_ = shellSize.Get()
-			_ = layoutRev.Get()
+			_ = c.app.WatchStageNav()
+			_ = c.app.WatchSidebarWidthRev()
+			_ = c.app.WatchPanelGeomRev()
 			m := metricsMemo.Get()
-			dragging := c.resizer.IsDragging() || c.app.SidebarResizer.IsDragging()
+			dragging := c.resizer.IsDragging() || c.app.IsSidebarResizerDragging()
 			if shell.Valid() {
 				if boundsW := shell.Bounds().W; boundsW > 0 && !dragging && !m.maxMoving {
 					c.panelLastBodyW = max(float32(0), boundsW-m.borderLeft)
@@ -235,7 +242,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 					tab.Kind == string(state.PanelTerminal) && terminal.HasLiveTerminal(c.host.Terminal, tab.ID) {
 					c.pendingTermFocusID = 0
 					if th := terminal.TabHandle(c.host.Terminal, tab.ID); th != nil {
-						focusElementDeferred(th)
+						c.focusElementDeferred(th)
 					}
 				}
 			}
@@ -256,7 +263,8 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 			// 视频/图片预览在普通面板开合期间实时跟随 panel-shell 实宽并配合柔和淡入淡出，
 			// 避免固定终态宽被外层硬竖切「拉门帘」（大播放键与控制条削半）；文本/代码/终端仍保持定宽防逐帧重排。
 			bodyModeMemo := ui.NewMemo(func() [2]bool {
-				_ = c.app.Signals.Watch(kit.DomainPanel)
+				pSig := c.app.PanelSignals()
+				_, _ = pSig.WatchFrame(), pSig.WatchPreview()
 				tab, ok := c.displayActiveTab()
 				if !ok {
 					return [2]bool{false, true}
@@ -264,7 +272,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 				return [2]bool{c.isFluidMediaTab(tab), isBuiltinPanelKind(state.PanelTabKind(tab.Kind))}
 			})
 			body := ui.Column().Key("panel-body").Style(
-				s.Height(s.Fill), s.Background(shellBg),
+				s.Height(s.Fill), s.Background(s.Palette.Background),
 				s.Dynamic(func() s.Attr {
 					m := metricsMemo.Get()
 					if m.panelProgress < 0.999 && bodyModeMemo.Get()[0] {
@@ -278,7 +286,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 					return panelBodySlideAlpha(m.width, m.panelProgress, m.panelOpen, bm[0], bm[1])
 				}),
 			).IgnoreInput(func() bool {
-				_ = c.app.Signals.Watch(kit.DomainPanel)
+				_ = c.app.PanelSignals().WatchFrame()
 				return !c.IsPanelOpen()
 			}).OnFileDrop(c.handlePanelChromeDrop)
 			theme.RepaintOn(body, pal)
@@ -290,7 +298,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 					kind  state.PanelTabKind
 				}
 				readSwitchKey := func() panelTabSwitchKey {
-					_ = c.app.Signals.Watch(kit.DomainPanel)
+					_ = c.app.PanelSignals().WatchFrame()
 					open := c.IsPanelOpen()
 					tab, ok := c.ActiveTab()
 					if !ok {
@@ -363,24 +371,22 @@ func (c *Controller) sessionPanelPreferredWidth(sid string, windowWidth float32,
 		if layout := c.layouts[""]; layout != nil && layout.Width > 0 {
 			return max(layout.Width, minW)
 		}
-		if c.app.Prefs.PanelWidth > 0 {
-			return max(c.app.Prefs.PanelWidth, minW)
+		if pw := c.app.Prefs.PanelWidth(); pw > 0 {
+			return max(pw, minW)
 		}
 		return kit.PanelDefaultWidth
 	}
 	if layout := c.layouts[sid]; layout != nil && layout.Width > 0 {
 		return max(layout.Width, minW)
 	}
-	if c.app.Prefs.PanelSessions != nil {
-		if saved, ok := c.app.Prefs.PanelSessions[sid]; ok && saved.Width > 0 {
-			return max(saved.Width, minW)
-		}
+	if saved, ok := c.app.Prefs.PanelSession(sid); ok && saved.Width > 0 {
+		return max(saved.Width, minW)
 	}
 	return defaultSessionPanelWidth(windowWidth, splitActive)
 }
 
 func (c *Controller) startCatalogSignature(sid string) string {
-	entries := c.availablePanelCatalog(sid, locales.In(currentLocale()))
+	entries := c.availablePanelCatalog(sid, locales.In(locales.ActiveLocale()))
 	var sb strings.Builder
 	for i, e := range entries {
 		if i > 0 {
@@ -392,15 +398,15 @@ func (c *Controller) startCatalogSignature(sid string) string {
 }
 
 func (c *Controller) buildPanelPane(bodyW, frozenTermW func() float32) {
-	pluginsRev := c.app.Signals.Signal(kit.DomainPlugins)
+	catalogRev := c.app.PluginsSignals().CatalogRev
 	ui.Effect(func() {
-		_ = pluginsRev.Get()
+		_ = catalogRev.Get()
 		// 仅经帧外 UI 队列调度目录对账，严禁在渲染或键函数内同步执行关窗、写信号或落盘副作用。
 		c.scheduleReconcileCatalog()
 	})
 	ui.DynamicOn(func() panelPaneIdentity {
-		_ = c.app.Signals.Watch(kit.DomainPanel)
-		_ = c.app.Signals.Watch(kit.DomainPlugins)
+		_ = c.app.PanelSignals().WatchFrame()
+		_ = c.app.PluginsSignals().WatchCatalog()
 		panelOpen := c.IsPanelOpen()
 		tab, ok := c.displayActiveTab()
 		if !ok {

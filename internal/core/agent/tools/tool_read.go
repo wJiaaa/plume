@@ -54,15 +54,15 @@ func (readTool) Meta() prompt.ToolMeta {
 func (readTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "read",
-		Description: "读取文本、代码、文档（PDF/Office/表格/压缩包清单）或 ≤5MB 图片，支持大纲模式、行区间 offset/limit 与长行窗口 char_offset/char_limit，并支持 scratch:// / artifact:// 协议。",
+		Description: "Read text, code, documents (PDF/Office/spreadsheets/archive listings), or images (<=5MB). Supports outline mode, line windows (offset/limit), long-line slicing (char_offset/char_limit), and registered scheme:// URIs (such as scratch:// and artifact://).",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path":        map[string]any{"type": "string", "description": "相对工作目录、绝对路径或 scheme:// 资源地址"},
-				"offset":      map[string]any{"type": "integer", "description": "起始行号（从 1 开始，默认 1）"},
-				"limit":       map[string]any{"type": "integer", "description": "最多读取行数（默认 2000）"},
-				"char_offset": map[string]any{"type": "integer", "description": "单行超长时的起始字符下标（从 1 开始）"},
-				"char_limit":  map[string]any{"type": "integer", "description": "长行窗口字符上限（默认 2000，上限 30000）"},
+				"path":        map[string]any{"type": "string", "description": "Workspace-relative path, absolute path, or registered scheme:// resource URI"},
+				"offset":      map[string]any{"type": "integer", "description": "1-based starting line number (default 1)"},
+				"limit":       map[string]any{"type": "integer", "description": "Maximum number of lines to read (default 2000)"},
+				"char_offset": map[string]any{"type": "integer", "description": "1-based starting character index for slicing very long lines"},
+				"char_limit":  map[string]any{"type": "integer", "description": "Maximum characters per long-line window (default 2000, max 30000)"},
 			},
 			"required": []string{"path"},
 		},

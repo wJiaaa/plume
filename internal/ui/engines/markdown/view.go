@@ -4,12 +4,13 @@ package markdown
 import (
 	"reflect"
 	"slices"
-	"sync/atomic"
+	"strings"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
+	"plume/internal/ui/engines/markdown/spans"
 	"plume/internal/ui/engines/markdown/syntax"
 	"plume/internal/ui/tokens/theme"
 )
@@ -50,7 +51,7 @@ type Options struct {
 	OnImageClick func(dest, alt string)
 	ImageScope   string
 	OpenImage    func(info ImageInfo)
-	allowRemote  atomic.Bool
+	Images       *ImageCache // 可选共享图片解码缓存；nil 时在渲染或开启远程图前按需初始化
 
 	// 代码块、数学公式、HTML 与通用块级接管钩子（代码块钩子每块仅运行一次）。
 	CodeBlock    func(b *CodeBlockView)
@@ -66,33 +67,13 @@ type Options struct {
 	// 流式揭示节奏与跨视图选区共享。
 	Reveal         *Reveal
 	ShareSelection bool
-
-	sharedImages *imageCache
-	ownImages    imageCache
 }
 
-// ShareImageCache 让当前 Options 与 base 共享同一份解码图片 LRU 缓存，
-// 在保持逐消息回调严格隔离的同时避免虚拟列表复用/重挂载重复解码本地高清图。
-func (o *Options) ShareImageCache(base *Options) {
-	if o == nil || base == nil || o == base {
-		return
-	}
-	o.sharedImages = base.imgCache()
-}
-
-func (o *Options) imgCache() *imageCache {
-	if o == nil {
-		return nil
-	}
-	if o.sharedImages != nil {
-		return o.sharedImages
-	}
-	return &o.ownImages
-}
-
-// FileLink 描述单个文件链接的可见标题、行号后缀、悬停提示、重名候选与悬停操作。
+// FileLink 描述单个文件或会话内联链接的可见标题、行号后缀、悬停提示、重名候选与悬停操作。
 type FileLink struct {
 	Label, Line, Tooltip string
+	SuppressTooltip      bool // 为真且 Tooltip 为空时不回退展示原始 URL 悬停提示
+	Inert                bool // 为真时退化为普通正文纯文本（无链接配色、下划线、点击与悬停态）
 	Choices              []FileLinkChoice
 	Actions              []FileLinkAction
 	OnClick              func()
@@ -203,7 +184,7 @@ func boolReader[V ui.BoolValue](v V) func() bool {
 	return func() bool { return b }
 }
 
-var defaultOptions Options
+var defaultOptions = Options{Images: &ImageCache{}}
 
 type viewInput struct {
 	text      string
@@ -237,7 +218,6 @@ type viewState struct {
 	revealed                              *ui.Signal[bool]
 	tick, synced                          *ui.Signal[int]
 	imgTick, themeTick                    *ui.Signal[uint64]
-	themeRev                              uint64
 	stopTick                              func()
 	elems                                 map[uint64]elemNote
 	nested                                []*nestedView
@@ -276,9 +256,7 @@ func (st *viewState) making(r *blockRow, fn func()) {
 func (st *viewState) mountRoot(root ui.Element) {
 	c := st.c
 	root.Style(style.Dynamic(func() style.Attr {
-		if st.themeTick != nil {
-			_ = st.themeTick.Get()
-		}
+		st.watchTheme()
 		th := &st.th
 		return style.Of(
 			style.FontSize(th.FontSize), style.LineHeight(th.LineHeight), style.TextColor(th.Text),
@@ -286,11 +264,12 @@ func (st *viewState) mountRoot(root ui.Element) {
 			optAttr(th.LetterSpacing != 0, style.LetterSpacing(th.Em(th.LetterSpacing))),
 		)
 	}))
+	ic := st.o.imageCache(true)
 	alive := true
-	unsubImg := st.o.subscribeImageChange(st, func() {
+	unsubImg := ic.subscribeImageChange(st, func() {
 		c.Post(func() {
 			if alive {
-				st.imgTick.Set(st.o.ImageRevision())
+				st.imgTick.Set(ic.Revision())
 			}
 		})
 	})
@@ -351,6 +330,7 @@ func buildWithShown(src func() string, streaming func() bool, initialShown int, 
 	if o == nil {
 		o = &defaultOptions
 	}
+	ic := o.imageCache(true)
 	ext := o.Extensions
 	if ext == 0 {
 		ext = parser.Default
@@ -359,14 +339,10 @@ func buildWithShown(src func() string, streaming func() bool, initialShown int, 
 	if o.InlineTokens != nil {
 		ext &^= parser.ExtMentions
 	}
-	var initTh *Theme
-	if o.Theme != nil {
-		initTh = ui.Untrack(o.Theme)
-	}
 	st := &viewState{
-		c: c, o: o, doc: parser.New(ext), ext: ext, th: resolve(initTh, DefaultTheme(ui.Untrack(c.Theme))),
+		c: c, o: o, doc: parser.New(ext), ext: ext, th: ui.Untrack(func() Theme { return resolveViewTheme(c, o) }),
 		initialShown: initialShown, root: newRow(blockKey{kind: parser.Root}), footnotes: newRow(blockKey{kind: parser.Root}),
-		revealed: ui.NewSignal(false), tick: ui.NewSignal(0).OwnedWrite(), imgTick: ui.NewSignal(o.ImageRevision()), themeTick: ui.NewSignal[uint64](0),
+		revealed: ui.NewSignal(false), tick: ui.NewSignal(0).OwnedWrite(), imgTick: ui.NewSignal(ic.Revision()), themeTick: ui.NewSignal[uint64](0),
 	}
 	kidsSignal(st.root)
 	kidsSignal(st.footnotes)
@@ -410,4 +386,239 @@ func optAttr(ok bool, a style.Attr) style.Attr {
 		return a
 	}
 	return style.Attr{}
+}
+
+// headingText 提取标题可见纯文本，剥离被渲染器消费的格式化与 HTML 锚点标签，保留未识别标签原文。
+func headingText(in []parser.Inline) string {
+	var b strings.Builder
+	var anchors int
+	for k := range in {
+		switch n := &in[k]; n.Kind {
+		case parser.Text, parser.Code, parser.Math, parser.Mention, parser.Reference:
+			b.WriteString(n.Text)
+		case parser.SoftBreak, parser.LineBreak:
+			b.WriteByte(' ')
+		case parser.FootnoteRef:
+			b.WriteString("[^" + n.Text + "]")
+		case parser.HTML:
+			appendHeadingHTML(&b, n.Text, &anchors)
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func appendHeadingHTML(b *strings.Builder, tag string, anchors *int) {
+	t, closing, selfClosing := spans.HTMLTagName(tag)
+	switch t {
+	case "br":
+		b.WriteByte(' ')
+	case "img":
+		if !closing {
+			alt := spans.HTMLAttr(tag, "alt")
+			if alt == "" {
+				alt = "image"
+			}
+			b.WriteString("[" + alt + "]")
+		}
+	case "picture", "source":
+	case "a":
+		if closing {
+			if *anchors > 0 {
+				*anchors--
+				return
+			}
+			b.WriteString(tag)
+			return
+		}
+		if _, _, ok := spans.HTMLAnchorNames(tag); ok {
+			if !selfClosing {
+				*anchors++
+			}
+			return
+		}
+		b.WriteString(tag)
+	case "b", "strong", "i", "em", "u", "ins", "s", "del", "strike", "code", "kbd", "samp", "mark", "sub", "sup", "small":
+	default:
+		b.WriteString(tag)
+	}
+}
+
+func (st *viewState) htmlAnchorNamed(name string) int {
+	if name == "" {
+		return -1
+	}
+	d := st.doc
+	src := d.Source()
+	for i := 1; i < d.Len(); i++ {
+		b := d.Block(i)
+		switch b.Kind {
+		case parser.Heading, parser.Paragraph, parser.TableCell:
+			if strings.IndexByte(src[b.Start:b.End], '<') < 0 {
+				continue
+			}
+			if inlinesHaveHTMLAnchor(d.Inlines(i), name) {
+				return st.visibleAnchorTarget(i)
+			}
+		case parser.HTMLBlock:
+			if htmlBlockHasAnchor(d.Lines(i), name) {
+				return st.visibleAnchorTarget(i)
+			}
+		}
+	}
+	return -1
+}
+
+func inlinesHaveHTMLAnchor(in []parser.Inline, target string) bool {
+	for _, n := range in {
+		if n.Kind != parser.HTML {
+			continue
+		}
+		if id, aname, ok := spans.HTMLAnchorNames(n.Text); ok &&
+			(strings.EqualFold(id, target) || strings.EqualFold(aname, target)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (st *viewState) visibleAnchorTarget(i int) int {
+	if st.shows(i) {
+		return i
+	}
+	d := st.doc
+	parent := d.Block(i).Parent
+	for j := d.Block(i).Next; j < d.Block(parent).Next; j = d.Block(j).Next {
+		if st.shows(j) {
+			return j
+		}
+	}
+	if d.Streaming() {
+		return -1
+	}
+	prev := -1
+	for j := parent + 1; j < i; j = d.Block(j).Next {
+		if st.shows(j) {
+			prev = j
+		}
+	}
+	if prev >= 0 {
+		return prev
+	}
+	if parent > 0 && st.shows(parent) {
+		return parent
+	}
+	return -1
+}
+
+func scanHTMLTagEnd(s string, start int) int {
+	var quote byte
+	for i := start + 1; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			quote = c
+		} else if c == '>' {
+			return i + 1
+		}
+	}
+	return -1
+}
+
+func isEmptyHTMLAnchorBlock(s string) bool {
+	found := false
+	openAnchor := false
+	for i := 0; i < len(s); {
+		for i < len(s) && strings.ContainsRune(" \t\n\r", rune(s[i])) {
+			i++
+		}
+		if i >= len(s) {
+			break
+		}
+		if s[i] != '<' {
+			return false
+		}
+		end := scanHTMLTagEnd(s, i)
+		if end < 0 {
+			return false
+		}
+		tag := s[i:end]
+		i = end
+		if !stepEmptyHTMLAnchor(tag, &found, &openAnchor) {
+			return false
+		}
+	}
+	return found && !openAnchor
+}
+
+func isEmptyHTMLAnchorPara(in []parser.Inline) bool {
+	found := false
+	openAnchor := false
+	for k := range in {
+		switch n := &in[k]; n.Kind {
+		case parser.SoftBreak, parser.LineBreak:
+		case parser.Text:
+			if strings.TrimSpace(n.Text) != "" {
+				return false
+			}
+		case parser.HTML:
+			if !stepEmptyHTMLAnchor(n.Text, &found, &openAnchor) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return found && !openAnchor
+}
+
+func stepEmptyHTMLAnchor(tag string, found, openAnchor *bool) bool {
+	if *openAnchor {
+		t, closing, _ := spans.HTMLTagName(tag)
+		if t != "a" || !closing {
+			return false
+		}
+		*openAnchor = false
+		return true
+	}
+	if _, _, ok := spans.HTMLAnchorNames(tag); !ok {
+		return false
+	}
+	*found = true
+	if _, _, selfClosing := spans.HTMLTagName(tag); !selfClosing {
+		*openAnchor = true
+	}
+	return true
+}
+
+func htmlBlockHasAnchor(s, target string) bool {
+	for i := 0; i < len(s); {
+		k := strings.IndexByte(s[i:], '<')
+		if k < 0 {
+			return false
+		}
+		i += k
+		if strings.HasPrefix(s[i:], "<!--") {
+			end := strings.Index(s[i+4:], "-->")
+			if end < 0 {
+				return false
+			}
+			i += 4 + end + 3
+			continue
+		}
+		end := scanHTMLTagEnd(s, i)
+		if end < 0 {
+			return false
+		}
+		if id, aname, ok := spans.HTMLAnchorNames(s[i:end]); ok &&
+			(strings.EqualFold(id, target) || strings.EqualFold(aname, target)) {
+			return true
+		}
+		i = end
+	}
+	return false
 }

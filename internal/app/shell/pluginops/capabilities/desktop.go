@@ -16,7 +16,6 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/workflow"
@@ -117,13 +116,25 @@ func (d *Desktop) Revert(ctx context.Context, sid, path string) error {
 	return d.Backend.revertWithRunningCWDs(ctx, sid, path, running)
 }
 
-// OnLetterSent 在同伴来信成功发出后经受控调度器通知主线程刷新聊天信号域。
-func (d *Desktop) OnLetterSent(_ delivery.PeerLetter, _ delivery.LetterReceipt) {
+// OnLetterSent 在同伴来信成功发出后经受控调度器通知主线程刷新关联会话的消息与横幅信号。
+func (d *Desktop) OnLetterSent(letter delivery.PeerLetter, _ delivery.LetterReceipt) {
 	if d == nil || d.Backend == nil || d.rt == nil || d.app == nil {
 		return
 	}
 	app := d.app
-	d.rt.Dispatch(func() { app.Signals.Notify(kit.DomainChat) })
+	fromSID := strings.TrimSpace(letter.FromSessionID)
+	toSID := strings.TrimSpace(letter.ToSessionID)
+	d.rt.Dispatch(func() {
+		if sig := app.SessionSignal(fromSID); sig != nil {
+			sig.BumpMessages()
+		}
+		if toSID != "" && toSID != fromSID {
+			if sig := app.SessionSignal(toSID); sig != nil {
+				sig.BumpMessages()
+			}
+		}
+		app.BumpChatBanner()
+	})
 }
 
 // LiveStatuses 在主线程汇总目标会话的运行态、工作树分支与待审批状态；主线程不可达时回落纯后端运行态查询。

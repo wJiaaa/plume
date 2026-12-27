@@ -61,9 +61,9 @@ func TestSettingsPreferredEditorShowsIconAndSwitches(t *testing.T) {
 		return xcPNG, nil
 	})
 	h := newSettingsHarness(t)
-	h.app.Prefs.PreferredEditor = "vscode"
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecGeneral
+	h.app.Prefs.SetPreferredEditor("vscode")
+	h.app.Settings.SetOpen(true)
+	h.app.Settings.SetSection(state.SecGeneral)
 	h.settle()
 	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 320)
 	h.settle()
@@ -71,13 +71,13 @@ func TestSettingsPreferredEditorShowsIconAndSwitches(t *testing.T) {
 		t.Fatalf("预热前设置页只应显示已知名称，不应触发探测：ready=%t", ready)
 	}
 	t.Cleanup(kit.SetEditorsCacheForTest(nil))
-	h.app.Signals.Notify(kit.DomainEditors)
+	h.app.NotifyEditorsProbed()
 	h.tester.Frame()
 	if !h.tester.HasExactText(locales.In("zh-Hans").SettingsPreferredEditorNotInstalled("VS Code")) {
 		t.Fatal("完成探测后应显示未安装状态")
 	}
 	t.Cleanup(kit.SetEditorsCacheForTest(testEditors))
-	h.app.Signals.Notify(kit.DomainEditors)
+	h.app.NotifyEditorsProbed()
 	h.tester.Frame()
 
 	var box ui.Rect
@@ -121,8 +121,8 @@ func TestSettingsPreferredEditorShowsIconAndSwitches(t *testing.T) {
 	h.tester.ClickAt(xcItem.Bounds.Center())
 	h.settle()
 
-	if h.app.Prefs.PreferredEditor != "xcode" {
-		t.Fatalf("PreferredEditor = %q, want %q", h.app.Prefs.PreferredEditor, "xcode")
+	if h.app.Prefs.PreferredEditor() != "xcode" {
+		t.Fatalf("PreferredEditor = %q, want %q", h.app.Prefs.PreferredEditor(), "xcode")
 	}
 	if got := countRectColorPixels(h.tester.Image(), iconSlot, isGreen); got < 50 {
 		t.Fatalf("切换到 Xcode 后触发框左侧未绘制绿色图标像素：got=%d box=%+v", got, box)
@@ -136,8 +136,8 @@ func TestSettingsPreferredEditorShowsIconAndSwitches(t *testing.T) {
 	}
 	h.tester.ClickAt(autoItem.Bounds.Center())
 	h.settle()
-	if h.app.Prefs.PreferredEditor != "" {
-		t.Fatalf("切回自动后 PreferredEditor = %q, want empty", h.app.Prefs.PreferredEditor)
+	if h.app.Prefs.PreferredEditor() != "" {
+		t.Fatalf("切回自动后 PreferredEditor = %q, want empty", h.app.Prefs.PreferredEditor())
 	}
 	if got := countRectColorPixels(h.tester.Image(), iconSlot, isGreen); got != 0 {
 		t.Fatalf("切回自动后触发框左侧不应残留绿色编辑器图标：got=%d", got)

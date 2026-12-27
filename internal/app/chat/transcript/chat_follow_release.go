@@ -89,20 +89,18 @@ func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, items []st
 			getGen, startGen = readReleaseGen[0], readReleaseGen[0]()
 		}
 		listEl.ScrollToEnd()
-		if c := ui.Current(); c != nil {
-			c.Post(func() {
-				canScroll := (getGen == nil || getGen() == startGen) &&
-					vp.ListEl == listEl &&
-					vp.PendingJumpMsgID == 0 &&
-					vp.PendingAnchorKey == "" &&
-					!vp.Returning &&
-					vp.HoldUntil.IsZero() &&
-					(vp.ScrollState == nil || !vp.ScrollState.Scrolling())
-				if canScroll {
-					listEl.ScrollToEnd()
-				}
-			})
-		}
+		ui.Current().Post(func() {
+			canScroll := (getGen == nil || getGen() == startGen) &&
+				vp.ListEl == listEl &&
+				vp.PendingJumpMsgID == 0 &&
+				vp.PendingAnchorKey == "" &&
+				!vp.Returning &&
+				vp.HoldUntil.IsZero() &&
+				(vp.ScrollState == nil || !vp.ScrollState.Scrolling())
+			if canScroll {
+				listEl.ScrollToEnd()
+			}
+		})
 	}
 }
 func syncTranscriptWindowTrim(
@@ -230,7 +228,7 @@ func watchDockMeasurement(cp *pane.ChatPane, reset, complete func()) {
 // smoothDockHeightFor 包装 smoothDockHeight 并在主对话内联请求卡退场完毕当帧预还原被抑制前的底栏高度，
 // 消除内联请求卡卸载与 composer-dock 下一帧才测得新高度之间的 1 帧下坠回弹抖动。
 func (a *view) smoothDockHeightFor(cp *pane.ChatPane, floating bool, reduced func() bool) ui.Reader[float32] {
-	if cp == nil || !cp.InlineRequestHost {
+	if cp == nil || !floating {
 		return smoothDockHeight(cp, floating, reduced)
 	}
 	return smoothDockHeight(cp, floating, reduced, func() bool {
@@ -246,7 +244,7 @@ func smoothDockHeight(cp *pane.ChatPane, floating bool, reduced func() bool, has
 	}
 	dock := cp.EnsureComposerDockH()
 	readHeight := func() float32 { return max(0, dock.Peek()) }
-	shrink := ui.Animation{Duration: 180 * time.Millisecond, Ease: anim.EasePlumeOut, NonMotion: true}
+	shrink := ui.Animation{Duration: 180 * time.Millisecond, Ease: anim.EasePlumeOut}
 	smooth := ui.NewAnimated(readHeight(), shrink)
 	snapping, measured := true, false
 	preSuppressH := float32(0)
@@ -279,7 +277,7 @@ func smoothDockHeight(cp *pane.ChatPane, floating bool, reduced func() bool, has
 			if !snapping && target > 0 {
 				measured = true
 			}
-			anim.JumpOrAnimate(smooth, target, shrink, instant)
+			theme.JumpOrAnimate(smooth, target, shrink, instant)
 		})
 	}
 	var inlineActive func() bool
@@ -325,7 +323,7 @@ func smoothDockHeight(cp *pane.ChatPane, floating bool, reduced func() bool, has
 func smoothApprovalBottom(cp *pane.ChatPane, reduced func() bool) ui.Reader[float32] {
 	dock, card := cp.EnsureComposerDockH(), cp.EnsureApprovalFloatH()
 	exiting := cp.EnsureApprovalExiting()
-	move := ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}
+	move := ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut}
 	smooth := ui.NewAnimated(max(0, dock.Peek()), move)
 	snapping, measured := true, false
 	watchDockMeasurement(cp, func() {
@@ -357,7 +355,7 @@ func smoothApprovalBottom(cp *pane.ChatPane, reduced func() bool) ui.Reader[floa
 		if target > 0 && !snapping {
 			measured = true
 		}
-		anim.JumpOrAnimate(smooth, target, move, instant)
+		theme.JumpOrAnimate(smooth, target, move, instant)
 	})
 	return ui.NewMemo(func() float32 { return max(0, smooth.Get()) + approvalDockGap })
 }
@@ -369,7 +367,6 @@ func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, readDockW func() 
 	toolsHost := a.host.Tools
 	colWFn := cp.MainColWidthReader(nil)
 	maxWMemo := ui.NewMemo(func() float32 {
-		a.watchDomains(kit.DomainSettings, kit.DomainLayout)
 		return a.app.ChatMaxWidth()
 	})
 	isCompactPad := cp.Mode == pane.ModeChild || cp.IsPopout()
@@ -377,18 +374,20 @@ func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, readDockW func() 
 		toolsHost = a.host.Composer.Tools
 	}
 	bottomReader := smoothApprovalBottom(cp, a.reducedReader(theme.Reader()))
+	padAttr := s.Padding(0, 16)
+	if !isCompactPad {
+		stageWSig := cp.EnsureStageW()
+		padAttr = s.Dynamic(func() s.Attr {
+			_ = stageWSig.Get()
+			pl, pr := kit.ChatColumnInsets(colWFn(), maxWMemo.Get())
+			return s.Padding(0, pr, 0, pl)
+		})
+	}
 	ui.Row().Key(paneScopedKey(cp, "approval-float-slot")).Style(
 		s.Position(s.Absolute), s.Left(0), s.ZIndex(35), s.Justify(s.Center),
 		s.Right(func() s.Length { return s.Px(safeDockWidth(readDockW)) }),
 		s.Bottom(func() s.Length { return s.Px(bottomReader.Get()) }),
-		s.Dynamic(func() s.Attr {
-			a.watchDomains(kit.DomainLayout)
-			if isCompactPad {
-				return s.Padding(0, 16)
-			}
-			pl, pr := kit.ChatColumnInsets(colWFn(), maxWMemo.Get())
-			return s.Padding(0, pr, 0, pl)
-		}),
+		padAttr,
 	).PassThrough(true).Children(func() {
 		cardCol := ui.Column().Key(paneScopedKey(cp, "approval-float-col")).Style(
 			s.Grow(1),
@@ -470,7 +469,7 @@ func releaseTranscriptFollow(
 		*followReleaseGen++
 	}
 	vp.PendingScrollToEnd = false
-	kit.SetSignalIfChanged(followReleasedSig, true)
+	followReleasedSig.Set(true)
 	listEl.ScrollTo(-1, 0)
 	listEl.HoldPlace()
 	needBump := freezeTurnAnchorOnUserScroll(vp)

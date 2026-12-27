@@ -3,6 +3,7 @@ package windows
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -12,9 +13,9 @@ import (
 	"plume/internal/app/desktop/overlays"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -141,7 +142,9 @@ func (a *view) popoutPanelTab(tabID int) {
 		if !recovered && a.host.ClosePanelTab != nil {
 			a.host.ClosePanelTab(ref.ID, true)
 		}
-		a.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+		a.app.BumpPanelGeom()
+		a.app.SyncStageNav()
+		a.app.PanelSignals().BumpFrame()
 		return
 	}
 	if a.effectivePopoutOS() == "windows" {
@@ -178,15 +181,26 @@ func (a *view) popoutPanelTab(tabID int) {
 					closeTitle = host.PanelTabLabel(pw.TabRef, locales.In(locales.ActiveLocale()))
 				}
 				mainWin := a.app.MainWindow()
-				mainWin.Confirms.TerminalClose = &state.TerminalCloseConfirmState{
+				mainWin.Confirms.SetTerminalClose(&state.TerminalCloseConfirmState{
 					TabID: pw.TabRef.ID,
 					Title: closeTitle,
-				}
-				mainWin.SyncConfirmDialogSignals()
-				a.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
+				})
+				a.app.PanelSignals().BumpPanelModal()
 				if a.app.Host.FocusMainWindow != nil {
 					a.app.Host.FocusMainWindow()
 				}
+			})
+			return
+		}
+		if strings.HasPrefix(pw.TabRef.Kind, "ext:") && host.ClosePanelTab != nil {
+			// 因为契约插件面板可能声明 panel.beforeClose 销毁前确认守卫（如侧聊删除子会话），
+			// 所以原生关窗须先阻止系统直接销毁，统一经 ClosePanelTab(tabID, false) 走关闭守卫链路。
+			e.PreventDefault()
+			rt.PostUI(func() {
+				if pw.Closing || pw.Docking {
+					return
+				}
+				host.ClosePanelTab(pw.TabRef.ID, false)
 			})
 		}
 	})
@@ -209,10 +223,14 @@ func (a *view) popoutPanelTab(tabID int) {
 					host.ClosePanelTab(pw.TabRef.ID, true)
 				}
 			}
-			a.app.Signals.Notify(kit.DomainPanel, kit.DomainOverlays)
+			pSig := a.app.PanelSignals()
+			pSig.BumpFrame()
+			pSig.BumpPanelModal()
 		})
 	})
-	a.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	a.app.BumpPanelGeom()
+	a.app.SyncStageNav()
+	a.app.PanelSignals().BumpFrame()
 }
 
 func (a *view) removePanelWindow(target *PanelPopoutWindow) {
@@ -250,14 +268,16 @@ func (a *view) closePanelWindow(pw *PanelPopoutWindow, disposeTab bool) {
 	if disposeTab && a.host.ClosePanelTab != nil {
 		a.host.ClosePanelTab(pw.TabRef.ID, true)
 	}
-	a.app.Signals.Notify(kit.DomainPanel, kit.DomainOverlays)
+	pSig := a.app.PanelSignals()
+	pSig.BumpFrame()
+	pSig.BumpPanelModal()
 }
 
 func (a *view) dockPanelWindow(pw *PanelPopoutWindow) {
 	if a == nil || pw == nil || !pw.TabRef.Valid() || pw.Docking || pw.Closing {
 		return
 	}
-	if bridge.HasBlockingNavModal(a.app, a.host.Bridge, true, true) {
+	if bridge.ResolveMainModalState(a.app, a.host.Bridge).BlocksNav(true, true) {
 		if a.app.Host.FocusMainWindow != nil {
 			a.app.Host.FocusMainWindow()
 		}
@@ -265,8 +285,7 @@ func (a *view) dockPanelWindow(pw *PanelPopoutWindow) {
 	}
 	a.app.CloseSettings()
 	mainWin := a.app.MainWindow()
-	mainWin.CmdK.Open = false
-	mainWin.SyncCmdKSignals()
+	mainWin.CmdK.Close()
 	mainWin.CloseTransientPopovers()
 
 	pw.Docking = true
@@ -288,7 +307,9 @@ func (a *view) dockPanelWindow(pw *PanelPopoutWindow) {
 			SessionID: ownerSID,
 		})
 	}
-	a.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	a.app.BumpPanelGeom()
+	a.app.SyncStageNav()
+	a.app.PanelSignals().BumpFrame()
 	a.notifyAndFocusMainWindow()
 }
 
@@ -320,8 +341,9 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 	}
 	c := ui.Current()
 	winScope := pw.EnsureScope(a.app)
-	winScope.BindOverlaysDomainBridge()
-	anim.BindWindowScrollClaim(c)
+	winScope.BindContext(c)
+	layout.BindWindowScrollClaim(c)
+	a.app.BindWindowMotion(c)
 	paneID := panelPopoutPaneID(pw)
 	overlays.BindPanelPopoutPaneID(paneID)
 
@@ -336,6 +358,14 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 			winScope.LastWinW = winW
 		}
 	})
+	firstLocale := true
+	ui.Watch(c.Locale, func(loc, _ string) {
+		if firstLocale {
+			firstLocale = false
+			return
+		}
+		a.refreshPanelPopoutTitle(pw, locales.In(loc))
+	})
 	a.dispatchPanelWindowShortcuts(pw)
 	a.app.MountPendingToastConsumer(c, pw, &pw.PendingToasts, func() bool { return !pw.Closing })
 
@@ -344,7 +374,7 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 		h, _ := a.popoutHeaderChrome(barReader.Get())
 		return h
 	}
-	reducedFn := func() bool { return a.app.ReduceMotion() || palReader.Get().Reduced }
+	reducedFn := theme.ReducedOf(palReader)
 	navStartXAnim := anim.NewNavStartXAnimated(func() float32 {
 		_, ch := a.popoutHeaderChrome(barReader.Get())
 		return ch.NavStartX
@@ -366,9 +396,9 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 			s.Height(headerHFn), s.NoShrink(true), s.Width(s.Fill),
 			s.Padding(headerPadFn), s.Gap(6), s.Align(s.Center),
 			s.BorderWidth(0, 0, 0.5, 0),
-			s.BorderColor(theme.ColorOf(palReader, func(cur theme.Palette) s.Color { return cur.LineFloat.Alpha(0.65) })),
+			s.BorderColor(s.Palette.BorderStrong.Alpha(0.65)),
 		).DragWindow().Children(func() {
-			a.buildPopoutHeaderTitleOrInlineTabs(pw, palReader, c)
+			a.buildPopoutHeaderTitleOrInlineTabs(pw, palReader)
 
 			a.popoutPinButton(fmt.Sprintf("pw-pin-%d", pw.ID), pinnedSig, palReader, func() {
 				pw.AlwaysOnTop = !pw.AlwaysOnTop
@@ -391,16 +421,61 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 			}
 		})
 		a.mountPopoutCaptionButtons(fmt.Sprintf("pw-%d", pw.ID), pw.Win, headerHFn, func() bool {
-			a.app.Signals.Watch(kit.DomainPanel)
-			a.app.Signals.Watch(kit.DomainOverlays)
-			return a.host.PanelTabHasGitDialog != nil && a.host.PanelTabHasGitDialog(pw.TabRef.ID)
+			// 无短路订阅面板独立窗的灯箱/确认模态与 Git 子弹窗，确保压暗状态实时响应两类模态源。
+			popModal := a.app.WatchPopoutModalOpen(winScope.WindowID)
+			pSig := a.app.PanelSignals()
+			_, _, _ = pSig.WatchFrame(), pSig.WatchGit(), pSig.WatchPanelModal()
+			gitModal := a.host.PanelTabHasGitDialog != nil && a.host.PanelTabHasGitDialog(pw.TabRef.ID)
+			return popModal || gitModal
 		}, maxSig)
 	})
-	a.buildPanelWindowExtras(pw, locales.In(ui.Untrack(c.Locale)))
+	a.buildPanelWindowExtras(pw)
 	overlays.BuildPanelWindowLightbox(a.app, a.host.Overlays, winScope, paneID)
 	ui.DynamicOn(headerHFn, func(h float32) {
 		overlays.BuildToastViewportAt(a.app, h+8)
 	})
+}
+
+func (a *view) refreshPanelPopoutTitle(pw *PanelPopoutWindow, m locales.Messages) {
+	if a == nil || pw == nil || pw.Closing || pw.Win == nil {
+		return
+	}
+	setter, ok := pw.Win.(interface{ SetTitle(string) })
+	if !ok {
+		return
+	}
+	title := ""
+	if meta, hasMeta := a.popoutPluginTabMeta(pw.TabRef, m); hasMeta && strings.TrimSpace(meta.Title) != "" {
+		title = strings.TrimSpace(meta.Title)
+	} else if a.host.PanelTabLabel != nil {
+		title = strings.TrimSpace(a.host.PanelTabLabel(pw.TabRef, m))
+	}
+	if title != "" {
+		setter.SetTitle(title + " — Plume")
+	}
+}
+
+func (a *view) refreshPopoutWindowTitles(locale string) {
+	if a == nil {
+		return
+	}
+	m := locales.In(locale)
+	for _, pw := range a.host.panelWindows {
+		a.refreshPanelPopoutTitle(pw, m)
+	}
+	if a.host.SessionActions == nil {
+		return
+	}
+	for _, sw := range a.sessionWindows() {
+		if sw == nil || sw.Closing || sw.Win == nil {
+			continue
+		}
+		if setter, ok := sw.Win.(interface{ SetTitle(string) }); ok {
+			if title := strings.TrimSpace(a.host.SessionActions.SessionTitleByID(sw.SessionID)); title != "" {
+				setter.SetTitle(title + " — Plume")
+			}
+		}
+	}
 }
 
 func (a *view) notifyPopoutWindows() {

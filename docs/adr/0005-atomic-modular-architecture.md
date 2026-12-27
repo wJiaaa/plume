@@ -1,6 +1,6 @@
 # ADR-0005：全仓原子化分层架构与低耦合高内聚目录规范
 
-- 状态：已采纳（取代 [ADR-0004](0004-thin-root-and-layered-governance.md) 的存量主壳平铺策略，继承其薄根入口与 `resources/` 资产净化红线，与 [ADR-0002](0002-native-plugin-boundary.md) 并行生效；**2026-12 修订**：单文件上限由 400 行升级为 **≤ 650 行 + 零反压行 AST 门禁**，并增补 `check-ui-composition.sh` UI 组合规范门禁与 `check-backend-contracts.sh` 后端/数据/单轨契约零豁免 B1–B7 门禁，见 `AGENTS.md §2–§3`）
+- 状态：已采纳（取代 [ADR-0004](0004-thin-root-and-layered-governance.md) 的存量主壳平铺策略，继承其薄根入口与 `resources/` 资产净化红线，与 [ADR-0002](0002-native-plugin-boundary.md) 并行生效；**2026-12 修订**：单文件上限由 400 行升级为 **≤ 650 行 + 零反压行 AST 门禁**，单包文件数上限调整为**默认 ≤ 20**（仅精确非递归特批 `internal/app/state` 与 `internal/app/pluginviews/collab/bots` 放宽至 30），并增补 `check-ui-composition.sh` UI 组合规范门禁与 `check-backend-contracts.sh` 后端/数据/单轨契约零豁免 B1–B7 门禁，现行最新基线见 `ARCHITECTURE.md` 与 `spec/tech/architecture-layout.md`）
 - 适用范围：Plume 双模块仓库（`module plume` 与 `module github.com/wJiaaa/plume/pkg`）
 
 ## 背景与痛点
@@ -27,7 +27,7 @@
    - `resources/` 仅留安装包图标源 `icon.png`；运行期图片/SVG 一律归入 `internal/infra/assets/`；
    - `pkg/` 保持独立 `go.mod`、纯 Go 标准库、零第三方依赖、零 cgo。
 
-### 2. 初版定型原子分层快照（2026 初版双模块 89 包基线；现行演进至 225 包实时全景见 `ARCHITECTURE.md`）
+### 2. 初版定型原子分层快照（2026 初版双模块 89 包基线；现行实时全景见 `ARCHITECTURE.md`）
 
 ```text
 plume/

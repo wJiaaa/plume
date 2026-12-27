@@ -71,8 +71,8 @@ func regionDiffers(a, b *image.RGBA, r ui.Rect) bool {
 
 func TestPreviewReuseSameFileDoesNotFlickerOrResetState(t *testing.T) {
 	h := newPanelHarness(t)
-	h.app.SidebarOpen = false
-	h.app.Prefs.PanelWidth = 560
+	h.app.SetSidebarOpen(false)
+	h.app.Prefs.SetPanelWidth(560)
 	h.tester.Resize(1200, 760)
 
 	root := t.TempDir()
@@ -92,8 +92,9 @@ func TestPreviewReuseSameFileDoesNotFlickerOrResetState(t *testing.T) {
 	missingPath := filepath.Join(root, "pending.go")
 
 	h.app.Projects = []project.Project{{ID: "p-reuse", Name: "demo", Path: root}}
-	h.app.Sessions = []session.Summary{{ID: "s-reuse", ProjectID: "p-reuse", CWD: root, Title: "reuse-test"}}
-	h.app.CurrentID = "s-reuse"
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s-reuse", ProjectID: "p-reuse", CWD: root, Title: "reuse-test"}})
+	h.app.CommitActiveSession("s-reuse")
+	h.app.SyncStageNav()
 	h.ctrl().ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-reuse"})
 
 	m := locales.In("zh-Hans")
@@ -271,8 +272,8 @@ func TestPreviewReuseSameFileDoesNotFlickerOrResetState(t *testing.T) {
 
 func TestPreviewSeamlessManualReloadDoesNotFlashLoading(t *testing.T) {
 	h := newPanelHarness(t)
-	h.app.SidebarOpen = false
-	h.app.Prefs.PanelWidth = 560
+	h.app.SetSidebarOpen(false)
+	h.app.Prefs.SetPanelWidth(560)
 	h.tester.Resize(1200, 760)
 
 	root := t.TempDir()
@@ -289,8 +290,9 @@ func TestPreviewSeamlessManualReloadDoesNotFlashLoading(t *testing.T) {
 	}
 
 	h.app.Projects = []project.Project{{ID: "p-man", Name: "demo", Path: root}}
-	h.app.Sessions = []session.Summary{{ID: "s-man", ProjectID: "p-man", CWD: root, Title: "man-test"}}
-	h.app.CurrentID = "s-man"
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s-man", ProjectID: "p-man", CWD: root, Title: "man-test"}})
+	h.app.CommitActiveSession("s-man")
+	h.app.SyncStageNav()
 	h.ctrl().ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-man"})
 
 	m := locales.In("zh-Hans")

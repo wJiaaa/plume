@@ -18,9 +18,11 @@ import (
 func TestSlotScrollToContainerAndSettingsCanvasBackground(t *testing.T) {
 	mgr, _, created := newTestHarness(t)
 	lightPal := theme.Compute(false, s.Color{}, 0.5)
-	theme.With(lightPal, func() {
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(lightPal))
 		mgr.SyncTheme()
-	})
+	}, 100, 100)
+	tt.Close()
 
 	cases := []struct {
 		sid            string
@@ -134,14 +136,13 @@ func TestRenderSurfaceLoadingSkeletonHeadlessPurity(t *testing.T) {
 			pal := theme.Compute(tc.dark, s.Color{}, 0.5)
 			pal.Reduced = true
 			tt := ui.NewTester(func() {
-				theme.With(pal, func() {
-					r := theme.Reader()
-					ui.Box().Style(s.Width(720), s.Height(640), s.Position(s.Relative)).Children(func() {
-						renderSurfaceLoadingSkeleton(r, SurfaceDescriptor{
-							PluginID:  tc.pluginID,
-							SurfaceID: "ext:" + tc.pluginID + ":view",
-							Slot:      tc.slot,
-						})
+				theme.Bind(theme.StaticReader(pal))
+				r := theme.Reader()
+				ui.Box().Style(s.Width(720), s.Height(640), s.Position(s.Relative)).Children(func() {
+					renderSurfaceLoadingSkeleton(r, SurfaceDescriptor{
+						PluginID:  tc.pluginID,
+						SurfaceID: "ext:" + tc.pluginID + ":view",
+						Slot:      tc.slot,
 					})
 				})
 			}, 760, 700)
@@ -183,12 +184,11 @@ func TestRenderSurfaceLoadingOverlayCrossFadeAndReducedInstantDismiss(t *testing
 			pal.Reduced = reduced
 			var verSig *ui.Signal[uint64]
 			tt := ui.NewTester(func() {
-				theme.With(pal, func() {
-					r := theme.Reader()
-					verSig = ui.NewSignal(mgr.UIVersion())
-					ui.Box().Style(s.Width(740), s.Height(700), s.Position(s.Relative)).Children(func() {
-						renderSurfaceLoadingOverlay(r, mgr, verSig, desc)
-					})
+				theme.Bind(theme.StaticReader(pal))
+				r := theme.Reader()
+				verSig = ui.NewSignal(mgr.UIVersion())
+				ui.Box().Style(s.Width(740), s.Height(700), s.Position(s.Relative)).Children(func() {
+					renderSurfaceLoadingOverlay(r, mgr, verSig, desc)
 				})
 			}, 760, 740)
 

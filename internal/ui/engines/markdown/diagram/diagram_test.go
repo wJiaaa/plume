@@ -157,33 +157,6 @@ func TestMermaidStrictSecurityAndIncompleteParse(t *testing.T) {
 	}
 }
 
-type stubExternalRenderer struct {
-	mathCalls int
-}
-
-func (s *stubExternalRenderer) RenderMath(tex string, display bool, fontSize float32) (MathResult, bool, error) {
-	s.mathCalls++
-	return MathResult{}, false, nil // 回落内置引擎
-}
-
-func (s *stubExternalRenderer) RenderMermaid(src string, pal MermaidPalette) (MermaidResult, bool, error) {
-	return MermaidResult{}, false, nil
-}
-
-func TestExternalRendererHookFallback(t *testing.T) {
-	stub := &stubExternalRenderer{}
-	SetExternalRenderer(stub)
-	defer SetExternalRenderer(nil)
-
-	res, err := RenderMath("a+b", false, 14)
-	if err != nil || res.SVG == nil {
-		t.Fatalf("expected fallback builtin render to succeed: err=%v", err)
-	}
-	if stub.mathCalls != 1 {
-		t.Fatalf("expected external renderer called once, got %d", stub.mathCalls)
-	}
-}
-
 func TestMathEdgeCasesNoPanicAndDepthBudget(t *testing.T) {
 	ClearCaches()
 	// L3-01: 悬挂反斜杠 + array 残缺参数 + 非法 UTF-8 字节不得越界 panic

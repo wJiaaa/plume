@@ -334,6 +334,9 @@ func (a *view) buildAskHeader(
 		s.Width(s.Fill), s.Padding(13, 12, 6, 16), s.Gap(6),
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start)).Children(func() {
+			ui.Box().Style(s.Padding(3, 0, 0, 0), s.NoShrink(true)).Children(func() {
+				ui.Icon(icons.CircleHelp).Style(s.Width(14), s.Height(14), s.TextColor(palIcon(pal)))
+			})
 			ui.Text(func() string {
 				if headline := strings.TrimSpace(st.current().question.Question); headline != "" {
 					return headline
@@ -341,7 +344,7 @@ func (a *view) buildAskHeader(
 				return readMsgs().AskUserCardTitle()
 			}).Key(paneScopedKey(cp, "ask-head-"+reqID)).Style(
 				s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.LineHeight(1.45),
-				s.TextColor(palInk(pal)), s.Grow(1), s.MinWidth(0),
+				s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0),
 			)
 			ui.Row().Style(s.NoShrink(true), s.Gap(6), s.Align(s.Center)).Children(func() {
 				if readSrc != nil {

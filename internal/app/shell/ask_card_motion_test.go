@@ -106,7 +106,7 @@ func TestAskCardCheckZoomFadeAndFixedSlot(t *testing.T) {
 			}
 			h, sess, _ := setupSwapSession(t, true)
 			if reduced {
-				h.app.Prefs.ReduceMotion = "on"
+				h.app.Prefs.SetReduceMotion("on")
 			}
 			opts := []workflow.AskOption{
 				{Label: longLabel, Description: longDesc},
@@ -120,7 +120,9 @@ func TestAskCardCheckZoomFadeAndFixedSlot(t *testing.T) {
 				pa = makeAskWizardSinglePA("ask-chk-"+mode, sess.ID, "请确认同步方案", opts)
 			}
 			h.app.AgentRuntime.Approvals = []*state.PendingApproval{pa}
-			h.app.Signals.Notify()
+			h.app.BumpApprovals()
+			notifyTestChatSignals(&h.app.App)
+			h.notifyAll()
 			h.settle()
 
 			dlgBefore, ok := h.tester.AccessByRole(ui.RoleDialog, locales.AskUserCardTitle())
@@ -276,7 +278,9 @@ func TestAskCardKeycapPressTimingAndMappings(t *testing.T) {
 				{Label: "方案 B"},
 			}),
 		}
-		h.app.Signals.Notify()
+		h.app.BumpApprovals()
+		notifyTestChatSignals(&h.app.App)
+		h.notifyAll()
 		h.settle()
 
 		btn1, ok := h.tester.AccessByRole(ui.RoleButton, "方案 A")
@@ -321,7 +325,9 @@ func TestAskCardKeycapPressTimingAndMappings(t *testing.T) {
 				{Label: "第二项"},
 			}),
 		}
-		h.app.Signals.Notify()
+		h.app.BumpApprovals()
+		notifyTestChatSignals(&h.app.App)
+		h.notifyAll()
 		h.settle()
 		btn1, _ := h.tester.AccessByRole(ui.RoleButton, "第一项")
 		btn2, _ := h.tester.AccessByRole(ui.RoleButton, "第二项")
@@ -376,7 +382,9 @@ func TestAskCardKeycapPressTimingAndMappings(t *testing.T) {
 			h.app.AgentRuntime.Approvals = []*state.PendingApproval{
 				makeAskCardPA("ask-map-"+tc.name, sess.ID, "测试自定义映射", "single", true, opts),
 			}
-			h.app.Signals.Notify()
+			h.app.BumpApprovals()
+			notifyTestChatSignals(&h.app.App)
+			h.notifyAll()
 			h.settle()
 
 			otherBtn, ok := h.tester.AccessByRole(ui.RoleButton, "其他")
@@ -397,7 +405,9 @@ func TestAskCardKeycapPressTimingAndMappings(t *testing.T) {
 			h.app.AgentRuntime.Approvals = []*state.PendingApproval{
 				makeAskCardPA("ask-map-clean-"+tc.name, sess.ID, "测试自定义映射", "single", true, opts),
 			}
-			h.app.Signals.Notify()
+			h.app.BumpApprovals()
+			notifyTestChatSignals(&h.app.App)
+			h.notifyAll()
 			h.settle()
 
 			h.tester.Key(0, tc.key)
@@ -426,20 +436,25 @@ func TestAskCardKeycapPressTimingAndMappings(t *testing.T) {
 			makeAskWizardSinglePA("ask-clean-1", sess.ID, "第一张卡", []workflow.AskOption{{Label: "甲"}}),
 			makeAskWizardSinglePA("ask-clean-2", sess.ID, "第二张卡", []workflow.AskOption{{Label: "乙"}}),
 		}
-		h.app.Signals.Notify()
+		h.app.BumpApprovals()
+		notifyTestChatSignals(&h.app.App)
+		h.notifyAll()
 		h.settle()
 		h.tester.Key(0, ui.Key1)
 		// 未到 150ms 直接换卡并推进 300ms，验证定时器安全清理无异常。
 		h.app.AgentRuntime.Approvals = h.app.AgentRuntime.Approvals[1:]
-		h.app.Signals.Notify()
+		h.app.BumpApprovals()
+		notifyTestChatSignals(&h.app.App)
+		h.notifyAll()
 		h.tester.Advance(300 * time.Millisecond)
 		if !h.tester.HasText("第二张卡") {
 			t.Fatalf("换卡后应正常显示第二张卡：%q", h.tester.Texts())
 		}
 
 		// 减少动效时重复按已选数字键无键帽按下态。
-		h.app.Prefs.ReduceMotion = "on"
-		h.app.Signals.Notify()
+		h.app.Prefs.SetReduceMotion("on")
+		notifyTestChatSignals(&h.app.App)
+		h.notifyAll()
 		h.settle()
 		btn, _ := h.tester.AccessByRole(ui.RoleButton, "乙")
 		kr := askRowKeycapRect(btn.Bounds)

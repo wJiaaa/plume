@@ -2,14 +2,13 @@
 package projects
 
 import (
+	"slices"
 	"testing"
-	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -23,28 +22,46 @@ func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 			{ID: "p2", Name: "项目二", Path: "/tmp/p2"},
 		},
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
-	now := time.Now()
-	overlayNotifies := 0
+	type dragSignalSnap struct {
+		drag     uint64
+		menus    uint64
+		projects uint64
+		groups   uint64
+		sessions uint64
+	}
+	sb := a.SidebarSignals()
+	signalNotifies := 0
 
 	tester := ui.NewTester(func() {
-		firstOv := true
-		ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainOverlays) }, func(_, _ uint64) {
-			if firstOv {
-				firstOv = false
+		firstSig := true
+		ui.Watch(func() dragSignalSnap {
+			return dragSignalSnap{
+				drag:     sb.WatchDrag(),
+				menus:    sb.WatchMenus(),
+				projects: sb.WatchProjects(),
+				groups:   sb.WatchGroups(),
+				sessions: sb.WatchSessions(),
+			}
+		}, func(_, _ dragSignalSnap) {
+			if firstSig {
+				firstSig = false
 				return
 			}
-			overlayNotifies++
+			signalNotifies++
 		})
-		ui.DynamicOn(func() int {
-			_ = a.Signals.Watch(kit.DomainSidebar)
-			return len(a.Projects)
-		}, func(_ int) {
-			ui.Column().Style(s.Width(240)).Children(func() {
-				for idx, proj := range a.Projects {
-					BuildSidebarProjectGroup(a, nil, "proj-drag-", idx, proj, nil, nil, nil, now, ProjectStickyHooks{})
-				}
+		projIDsMemo := ui.NewMemoFunc(func() []string {
+			_ = sb.WatchProjects()
+			ids := make([]string, len(a.Projects))
+			for i, pr := range a.Projects {
+				ids[i] = pr.ID
+			}
+			return ids
+		}, slices.Equal)
+		ui.Column().Style(s.Width(240)).Children(func() {
+			ui.For(projIDsMemo, func(id string) string { return id }, func(projID string) {
+				BuildSidebarProjectGroup(a, nil, "proj-drag-", projID, ProjectStickyHooks{}, nil)
 			})
 		})
 		BuildSidebarCarriedPill(a)
@@ -74,9 +91,12 @@ func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 	if !a.SessionList.ProjDrag.Started || a.SessionList.ProjDrag.DragY == nil {
 		t.Fatalf("项目拖拽越过阈值应启动并初始化 DragY：%+v", a.SessionList.ProjDrag)
 	}
-	notifiesAfterStart := overlayNotifies
+	if signalNotifies == 0 {
+		t.Fatal("启动拖拽必须触发真实侧栏信号通知（禁止永零假绿）")
+	}
+	notifiesAfterStart := signalNotifies
 
-	// 同槽位内多次逐像素移动：DragY 实时更新，但 DomainOverlays 不得每像素广播。
+	// 同槽位内多次逐像素移动：DragY 实时更新，但侧栏/浮层信号不得每像素广播。
 	for _, dy := range []float32{8, 10, 12} {
 		y := startPt.Y + dy
 		tester.MoveTo(ui.Point{X: startPt.X, Y: y})
@@ -85,8 +105,8 @@ func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 			t.Fatalf("ProjDrag.DragY 未跟手更新：want=%.1f got=%.1f", y, got)
 		}
 	}
-	if overlayNotifies != notifiesAfterStart {
-		t.Fatalf("同槽像素移动不得广播 DomainOverlays：before=%d after=%d", notifiesAfterStart, overlayNotifies)
+	if signalNotifies != notifiesAfterStart {
+		t.Fatalf("同槽像素移动不得广播侧栏/浮层信号：before=%d after=%d", notifiesAfterStart, signalNotifies)
 	}
 
 	// 拖过第二项中线并松手，依托 ProjEls.Bounds() 完成项目重排。
@@ -101,13 +121,70 @@ func TestProjectDragUsesLiveBoundsAndDragYWithoutOverlayStorm(t *testing.T) {
 	assertCleanProjectSignals(t, tester)
 }
 
+func TestProjectDragPointerCancelClearsState(t *testing.T) {
+	a := &state.App{
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
+		Projects: []project.Project{
+			{ID: "p1", Name: "项目甲", Path: "/tmp/p1"},
+			{ID: "p2", Name: "项目乙", Path: "/tmp/p2"},
+		},
+	}
+	pal := theme.Compute(false, theme.AccentBlue, 0.5)
+	pal.Reduced = true
+
+	tester := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		projIDsMemo := ui.NewMemoFunc(func() []string {
+			_ = a.SidebarSignals().WatchProjects()
+			ids := make([]string, len(a.Projects))
+			for i, pr := range a.Projects {
+				ids[i] = pr.ID
+			}
+			return ids
+		}, slices.Equal)
+		ui.Column().Style(s.Width(240)).Children(func() {
+			ui.For(projIDsMemo, func(id string) string { return id }, func(projID string) {
+				BuildSidebarProjectGroup(a, nil, "proj-cancel-", projID, ProjectStickyHooks{}, nil)
+			})
+		})
+		BuildSidebarCarriedPill(a)
+	}, 320, 220)
+	defer tester.Close()
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	r1, ok := tester.Find(locales.In("zh-Hans").SidebarProjectLabel("项目甲"))
+	if !ok {
+		t.Fatalf("未找到项目甲，texts=%v", tester.Texts())
+	}
+
+	start := r1.Center()
+	tester.Press(start, 0)
+	tester.MoveTo(ui.Point{X: start.X, Y: start.Y + 12})
+	tester.Frame()
+	if !a.SessionList.ProjDrag.Active || !a.SessionList.ProjDrag.Started {
+		t.Fatalf("越过阈值后项目拖拽应启动：%+v", a.SessionList.ProjDrag)
+	}
+
+	tester.CancelPress()
+	tester.Frame()
+	if a.SessionList.ProjDrag.Active || a.SessionList.ProjDrag.Started {
+		t.Fatalf("PointerCancel 后项目拖拽态必须彻底清零防卡死：%+v", a.SessionList.ProjDrag)
+	}
+	if a.Projects[0].ID != "p1" || a.Projects[1].ID != "p2" {
+		t.Fatalf("PointerCancel 后项目顺序不得变动：got=[%s, %s]", a.Projects[0].ID, a.Projects[1].ID)
+	}
+	assertCleanProjectSignals(t, tester)
+}
+
 func TestWorkspaceBarPreservesAnchorOnComposerNotify(t *testing.T) {
 	repoDir := t.TempDir()
 	a := &state.App{
 		Projects: []project.Project{{ID: "p1", Name: "Repo", Path: repoDir}},
-		Prefs:    state.DefaultPreferences(),
+		Prefs:    state.NewPrefsStore(state.DefaultPreferences()),
 	}
-	a.Prefs.SelectedProjectID = "p1"
+	a.Prefs.SetSelectedProjectID("p1")
 	a.Workspace.WorkspaceCache = map[string]*state.WorkspaceCacheEntry{
 		repoDir: {
 			HasGit:    true,
@@ -133,13 +210,13 @@ func TestWorkspaceBarPreservesAnchorOnComposerNotify(t *testing.T) {
 		t.Fatalf("工作区条应挂载有效项目/分支锚点：proj=%v branch=%v", beforeProj.Valid(), beforeBranch.Valid())
 	}
 
-	// 模拟输入框频繁打字触发 DomainComposer：快照未变时工作区条零重建，锚点句柄保持同一实例。
+	// 模拟输入框频繁打字触发草稿修订号：快照未变时工作区条零重建，锚点句柄保持同一实例。
 	for range 5 {
-		a.Signals.Notify(kit.DomainComposer)
+		a.PrimaryPane().EnsureComposer().ComposerSignals().BumpDraft()
 		tester.Frame()
 	}
 	if a.Workspace.ProjectPickerHandle != beforeProj || a.Workspace.BranchChipHandle != beforeBranch {
-		t.Fatal("无关 DomainComposer 刷新不得重建工作区条或替换锚点句柄")
+		t.Fatal("无关输入框草稿刷新不得重建工作区条或替换锚点句柄")
 	}
 	assertCleanProjectSignals(t, tester)
 }

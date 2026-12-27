@@ -31,11 +31,11 @@ func RequestRevertMessageSimpleFor(
 	}
 	if isLastUser {
 		win := a.CurrentWindow()
-		win.Confirms.Revert = &state.RevertConfirmState{
+		win.Confirms.SetRevert(&state.RevertConfirmState{
 			SessionID: view.Id,
 			Seq:       msg.Seq,
 			Restore:   msg.Text,
-		}
+		})
 		if confirmFn != nil {
 			confirmFn()
 		}
@@ -65,14 +65,12 @@ func OpenRevertConfirmFor(a *state.App, sessionID string, msg *state.ChatMessage
 		preview = string(r[:60]) + "…"
 	}
 	win := a.CurrentWindow()
-	win.Confirms.Revert = &state.RevertConfirmState{
+	win.Confirms.SetRevert(&state.RevertConfirmState{
 		SessionID: view.Id,
 		Seq:       msg.Seq,
 		Preview:   preview,
 		Restore:   msg.Text,
-	}
-	win.SyncConfirmDialogSignals()
-	a.Signals.Notify(kit.DomainOverlays)
+	})
 }
 
 // ConfirmRevertMessage 执行撤回确认：仅向目标会话恢复草稿，截断写库失败时按会话精确回滚内存与草稿。
@@ -81,14 +79,12 @@ func ConfirmRevertMessage(a *state.App) {
 		return
 	}
 	win := a.CurrentWindow()
-	if win == nil || win.Confirms.Revert == nil {
+	if win == nil || win.Confirms.PeekRevert() == nil {
 		return
 	}
-	st := win.Confirms.Revert
-	win.Confirms.Revert = nil
+	st := win.Confirms.PeekRevert()
+	win.Confirms.SetRevert(nil)
 	win.ClearConfirmTarget()
-	win.SyncConfirmDialogSignals()
-	a.Signals.Notify(kit.DomainOverlays)
 	view := a.Views[st.SessionID]
 	if view == nil || view.Disposed || view.Cancel != nil || view.Truncating || view.Compacting || a.RT.Data.Store == nil {
 		return
@@ -107,12 +103,15 @@ func ConfirmRevertMessage(a *state.App) {
 		}
 	}
 	view.Messages = kept
+	view.RebuildEnvProjection()
 	restoredDraft, restoredAtts := deskmedia.RestoreAttachmentsFromMessage(a, targetMsg)
 	if targetMsg == nil {
 		restoredDraft = st.Restore
 	}
 	RestoreSessionDraft(a, st.SessionID, restoredDraft, restoredAtts, true)
-	a.Signals.Notify(kit.DomainChat)
+	sig := a.ViewSignal(st.SessionID, view)
+	sig.BumpRunning()
+	sig.BumpMessages()
 	restoredSnap := state.SessionDraft{
 		Text:        restoredDraft,
 		Attachments: append([]state.PendingAttachment(nil), restoredAtts...),
@@ -122,8 +121,13 @@ func ConfirmRevertMessage(a *state.App) {
 	truncateHistory(a, view, st.Seq, historyEdit{
 		rollback: func() {
 			view.Messages = prevMessages
+			view.RebuildEnvProjection()
 			rollbackRevertedDraft(a, st.SessionID, restoredSnap, prevDraft)
-			a.Signals.Notify(kit.DomainComposer)
+			for _, cp := range a.DraftPanes() {
+				if cp != nil && (st.SessionID == "" || cp.SessionID == st.SessionID) {
+					cp.EnsureComposer().ComposerSignals().BumpDraft()
+				}
+			}
 		},
 		failureMessage: locales.AppRevertFailedToast,
 	})
@@ -183,10 +187,16 @@ func TruncateAndRunTurnWithHook(
 		}
 	}
 	view.Messages = kept
-	a.Signals.Notify(kit.DomainChat)
+	view.RebuildEnvProjection()
+	sig := a.ViewSignal(view.Id, view)
+	sig.BumpRunning()
+	sig.BumpMessages()
 	truncateHistory(a, view, fromSeq, historyEdit{
 		onTruncated: onTruncated,
-		rollback:    func() { view.Messages = prevMessages },
+		rollback: func() {
+			view.Messages = prevMessages
+			view.RebuildEnvProjection()
+		},
 		afterCommit: func() {
 			if startTurn != nil {
 				startTurn(view, text, images, false, model, fileRefs...)
@@ -217,6 +227,7 @@ func ApplyTruncatedHistory(a *state.App, view *state.SessionView, updated sessio
 		view.CompactionRuns = ctxRec.Runs
 		view.ContextEstimate = ctxRec.Estimate
 		view.LastStop = cloneTurnStop(updated.Stop)
+		view.SyncEnvCompactionCount()
 	}
 	if a == nil {
 		return
@@ -251,7 +262,9 @@ func truncateHistory(a *state.App, view *state.SessionView, fromSeq int, edit hi
 		if edit.rollback != nil {
 			edit.rollback()
 		}
-		a.Signals.Notify(kit.DomainChat)
+		sig := a.ViewSignal(sid, view)
+		sig.BumpRunning()
+		sig.BumpMessages()
 		deskwin.NotifyPopoutWindows(a)
 		a.PushToast(ui.Toast{Title: edit.failureMessage(err.Error()), Type: "error"})
 	}
@@ -284,7 +297,11 @@ func truncateHistory(a *state.App, view *state.SessionView, fromSeq int, edit hi
 			if view.Cancel == nil && edit.afterCommit != nil {
 				edit.afterCommit()
 			}
-			a.Signals.Notify(kit.DomainChat, kit.DomainSidebar)
+			a.SidebarSignals().BumpSessions()
+			sig := a.ViewSignal(sid, view)
+			sig.BumpRunning()
+			sig.BumpMessages()
+			sig.BumpMeta()
 			deskwin.NotifyPopoutWindows(a)
 		}
 		if async {

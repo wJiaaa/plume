@@ -233,22 +233,21 @@ func TestAgentPlanExport2xFilmstrips(t *testing.T) {
 			})
 
 			tt := ui.NewTester(func() {
-				theme.With(p, func() {
-					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(18)).Children(func() {
-						Card(Options{
-							Key:      "film-" + tc.name,
-							Floating: false,
-							Snapshot: func() Snapshot { return *snapSig.Get() },
-							Callbacks: Callbacks{
-								OnSelectStep:   func(string) {},
-								OnEditStep:     func(string, string) {},
-								OnAddStep:      func(string) {},
-								OnDeleteStep:   func(string) {},
-								OnReorderStep:  func(int, int) {},
-								OnKeepPlanning: func() {},
-								OnApprove:      func() {},
-							},
-						})
+				theme.Bind(theme.StaticReader(p))
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(18)).Children(func() {
+					Card(Options{
+						Key:      "film-" + tc.name,
+						Floating: false,
+						Snapshot: func() Snapshot { return *snapSig.Get() },
+						Callbacks: Callbacks{
+							OnSelectStep:   func(string) {},
+							OnEditStep:     func(string, string) {},
+							OnAddStep:      func(string) {},
+							OnDeleteStep:   func(string) {},
+							OnReorderStep:  func(int, int) {},
+							OnKeepPlanning: func() {},
+							OnApprove:      func() {},
+						},
 					})
 				})
 			}, 540, 620)
@@ -425,21 +424,20 @@ func TestAgentPlanReactiveLabelsFuncZeroRebuild(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		viewRuns++
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-				Card(Options{
-					Key:      "plan-reactive-labels",
-					Open:     openSig,
-					Snapshot: func() Snapshot { return *snapSig.Get() },
-					Labels:   func() Labels { return labelsFor(langSig.Get()) },
-					Callbacks: Callbacks{
-						OnAddStep:      func(string) {},
-						OnKeepPlanning: func() {},
-						OnApprove:      func() {},
-						OnRetryStep:    func(string) {},
-						OnSkipStep:     func(string) {},
-					},
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+			Card(Options{
+				Key:      "plan-reactive-labels",
+				Open:     openSig,
+				Snapshot: func() Snapshot { return *snapSig.Get() },
+				Labels:   func() Labels { return labelsFor(langSig.Get()) },
+				Callbacks: Callbacks{
+					OnAddStep:      func(string) {},
+					OnKeepPlanning: func() {},
+					OnApprove:      func() {},
+					OnRetryStep:    func(string) {},
+					OnSkipStep:     func(string) {},
+				},
 			})
 		})
 	}, 520, 640)

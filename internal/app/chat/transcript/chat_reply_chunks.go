@@ -493,7 +493,7 @@ func (a *view) computeTranscriptSnapWithCache(
 	taskGroupCache *TaskCapsuleGroupCache,
 	anchorIn turnAnchorInputs,
 ) transcriptSnap {
-	items, startRound, endRound, totalRounds, roundWeights := sessionTranscriptItemsWindowedForApp(a.app, view, vp, view.Cancel != nil, a.app.Prefs.ShowThinking, isChild)
+	items, startRound, endRound, totalRounds, roundWeights := sessionTranscriptItemsWindowedForApp(a.app, view, vp, view.Cancel != nil, a.app.Prefs.ShowThinking(), isChild)
 	if isChild && cp != nil && cp.Child.FilterReplyText != nil {
 		items = filterChildSuppressedTranscriptItems(view, cp, items)
 	}
@@ -516,7 +516,7 @@ func (a *view) computeTranscriptSnapWithCache(
 	if keepTodo {
 		items = cards.SpliceUnifiedPlanInContext(items, state.TranscriptItem{Kind: state.ItemTodoCard, Key: "unified-plan-" + sessionKey, RoundIdx: -1})
 	}
-	if !hasLater && cp != nil && cp.InlineRequestHost && chattools.HasInlineRequestOrExitingFor(a.app, cp) {
+	if !hasLater && cp != nil && cp.WatchInlineRequestHost() && chattools.HasInlineRequestOrExitingFor(a.app, cp) {
 		items = append(items, state.TranscriptItem{Kind: state.ItemInlineRequest, Key: "inline-request-" + sessionKey, TopGap: 8, RoundIdx: -1})
 	}
 	holding := now.Before(vp.HoldUntil)
@@ -555,7 +555,6 @@ func (a *view) computeTranscriptSnapWithCache(
 		row.IsLastUser = false
 		row.IsTurnTail = false
 		row.IsLastRound = false
-		row.UserSeq = 0
 		row.TurnStats = nil
 		stripped[i] = row
 	}

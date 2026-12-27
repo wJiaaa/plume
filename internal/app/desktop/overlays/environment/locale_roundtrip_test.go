@@ -54,10 +54,9 @@ func TestRegistryLocaleRoundTrip(t *testing.T) {
 	rootBuilds := 0
 	tt := ui.NewTester(func() {
 		rootBuilds++
-		theme.With(pal, func() {
-			secs := reg.BuildCard(ctx, 420)
-			reg.BuildOverlays(ctx, secs)
-		})
+		theme.Bind(theme.StaticReader(pal))
+		secs := reg.BuildCard(ctx, 420)
+		reg.BuildOverlays(ctx, secs)
 	}, 480, 680)
 	defer tt.Close()
 	defer tt.SetLocale("")

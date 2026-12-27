@@ -32,7 +32,7 @@ type browserUIWatcher struct {
 }
 
 // BrowserUINotifier 提供零互斥锁、同帧自动合并的跨线程 UI 版本通知，
-// 防止多 Agent 高频并发操作向主线程堆积重复 Post 回调或触发外层 DomainPanel 重排。
+// 防止多 Agent 高频并发操作向主线程堆积重复 Post 回调或触发外层面板框架信号（FrameRev）重排。
 type BrowserUINotifier struct {
 	rev      atomic.Uint64
 	seq      atomic.Uint64
@@ -153,7 +153,7 @@ func NewBrowserPanelController() *BrowserPanelController {
 	}
 }
 
-// NotifyLocal 触发浏览器局部视图与顶栏内联标签同帧合并刷新（不触发整壳 DomainPanel 重排）。
+// NotifyLocal 触发浏览器局部视图与顶栏内联标签同帧合并刷新（不触发整壳面板框架信号 FrameRev 重排）。
 func (c *BrowserPanelController) NotifyLocal() {
 	if c != nil {
 		c.notifier.Notify()
@@ -207,7 +207,7 @@ func (c *BrowserPanelController) MarkUserDismissed(poolSID string) {
 	}
 }
 
-// ShouldNotifyPanelTitleChanged 判断当前活跃标签标题是否发生真实变更，避免 404/SPA 高频重定向刷爆 DomainPanel。
+// ShouldNotifyPanelTitleChanged 判断当前活跃标签标题是否发生真实变更，避免 404/SPA 高频重定向刷爆面板标签元数据信号（TabMetaRev）。
 func (c *BrowserPanelController) ShouldNotifyPanelTitleChanged(poolSID, title string) bool {
 	if c == nil {
 		return true

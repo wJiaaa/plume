@@ -26,10 +26,9 @@ func TestExtensionsHubLocaleRoundTrip(t *testing.T) {
 	rootBuilds := 0
 	tt := ui.NewTester(func() {
 		rootBuilds++
-		theme.With(pal, func() {
-			ui.Column().Children(func() {
-				BuildHubPage(hubSt, HubHost{})
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Children(func() {
+			BuildHubPage(hubSt, HubHost{})
 		})
 	}, 960, 840)
 	defer tt.Close()
@@ -99,9 +98,8 @@ func TestServerEditorDialogLocaleRoundTrip(t *testing.T) {
 	rootBuilds := 0
 	tt := ui.NewTester(func() {
 		rootBuilds++
-		theme.With(pal, func() {
-			BuildHubOverlays(st, HubHost{})
-		})
+		theme.Bind(theme.StaticReader(pal))
+		BuildHubOverlays(st, HubHost{})
 	}, 720, 640)
 	defer tt.Close()
 	defer tt.SetLocale("")

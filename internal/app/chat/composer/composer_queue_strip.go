@@ -19,6 +19,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -59,9 +60,10 @@ func (a *view) buildQueueStripFor(view *state.SessionView, pc paneComposer) {
 	openSig, dragRev := ui.NewSignal(true), ui.NewSignal(0)
 	bumpDrag := func() { dragRev.Set(dragRev.Peek() + 1) }
 
+	compSig := pc.cp.EnsureComposer().ComposerSignals()
 	// 排队 ID 列表用 slices.Equal 短路且仅包含人类排队项：流式吐 token 期间 ID 未变时零重建、不断拖拽。
 	queueIDsMemo := ui.NewMemoFunc(func() []string {
-		a.watchDomains(kit.DomainChat, kit.DomainComposer)
+		_, _ = a.app.ViewSignal(view.Id, view).WatchQueue(), compSig.WatchDraftRev()
 		return humanQueueIDs(view.Queue)
 	}, slices.Equal)
 	ui.Watch(func() uint64 {
@@ -84,7 +86,7 @@ func (a *view) buildQueueStripFor(view *state.SessionView, pc paneComposer) {
 		s.Width(s.Fill), s.Padding(8, 12, 8, 14), s.Gap(2), s.BorderWidth(1), s.Overflow(s.Clip),
 		theme.MotionAttr(enterSpec),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			shadowCol := s.RGBA(0, 0, 0, kit.LerpFloat32(0.06, 0.28, cur.DarkMix))
+			shadowCol := s.RGBA(0, 0, 0, theme.Lerp(0.06, 0.28, cur.DarkMix))
 			return s.Of(
 				s.Radius(cur.RCard),
 				s.Background(cur.Float),
@@ -109,7 +111,7 @@ func (a *view) buildQueueStripFor(view *state.SessionView, pc paneComposer) {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(7), s.Align(s.Center)).Children(func() {
 					ui.Text(func() string { return readMsgs().ChatQueueListLabel() }).Style(
 						s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
-						s.TextColor(inkMutedCol), s.SingleLine(true), s.NoShrink(true),
+						s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.NoShrink(true),
 					)
 					anim.CountPill(anim.CountPillSpec{
 						Key:     pc.scoped("queue-count-pill"),
@@ -122,7 +124,9 @@ func (a *view) buildQueueStripFor(view *state.SessionView, pc paneComposer) {
 						Reduced: readRed,
 					})
 					ui.Text(func() string {
-						a.watchDomains(kit.DomainChat)
+						if sig := a.app.ViewSignal(view.Id, view); sig != nil {
+							_, _ = sig.WatchRunning(), sig.WatchQueue()
+						}
 						if view.Cancel != nil || view.RevealPump.Pending {
 							return readMsgs().ChatQueueWaitingStatus()
 						}
@@ -132,7 +136,7 @@ func (a *view) buildQueueStripFor(view *state.SessionView, pc paneComposer) {
 				})
 			},
 		})
-		anim.PlumeCollapseDynamic(pc.scoped("queue-list-body"), openSig, readRed, func() {
+		display.CollapseDynamic(pc.scoped("queue-list-body"), openSig, readRed, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(2, 0, 0, 0), s.Gap(1)).Children(func() {
 				ui.For(queueIDsMemo, func(id string) string { return id }, func(itemID string) {
 					a.buildQueueItemRow(view, pc, itemID, pal, readRed, readMsgs, dragRev, bumpDrag)
@@ -212,8 +216,12 @@ func (a *view) buildQueueItemRow(
 	bumpDrag func(),
 ) {
 	const rowH float32 = 32
+	compSig := pc.cp.EnsureComposer().ComposerSignals()
 	snapMemo := ui.NewMemo(func() queueRowSnap {
-		a.watchDomains(kit.DomainChat, kit.DomainComposer)
+		if sig := a.app.ViewSignal(view.Id, view); sig != nil {
+			_, _ = sig.WatchQueue(), sig.WatchRunning()
+		}
+		_ = compSig.WatchDraftRev()
 		human := humanQueueItems(view.Queue)
 		steeredCount := countSteeredQueueItems(human)
 		normalSortable := len(human)-steeredCount > 1
@@ -240,7 +248,7 @@ func (a *view) buildQueueItemRow(
 		_ = dragRev.Get()
 		return view.QueueDragging && view.QueueDragID == itemID
 	}
-	shiftAnim := anim.AnimateToOrJump(func() float32 {
+	shiftAnim := theme.AnimateToOrJump(func() float32 {
 		_ = dragRev.Get()
 		sn := snapMemo.Get()
 		if !sn.exists || (view.QueueDragging && view.QueueDragID == itemID) {
@@ -273,7 +281,7 @@ func (a *view) buildQueueItemRow(
 		}),
 	).OnHover(rowHovered.Set)
 
-	bindDrag := func(el ui.Element) { a.bindQueueRowDrag(el, view, itemID, snapMemo, rowH, bumpDrag) }
+	bindDrag := func(el ui.Element) { a.bindQueueRowDrag(el, view, pc, itemID, snapMemo, rowH, bumpDrag) }
 	row.Children(func() {
 		ui.Show(func() bool { return snapMemo.Get().sortable && (rowHovered.Get() || draggingThis()) }, func() {
 			dragTip := func() string { return readMsgs().ChatQueueDragTooltip() }
@@ -316,12 +324,14 @@ func (a *view) buildQueueItemRow(
 func (a *view) bindQueueRowDrag(
 	el ui.Element,
 	view *state.SessionView,
+	pc paneComposer,
 	itemID string,
 	snapMemo *ui.Memo[queueRowSnap],
 	rowH float32,
 	bumpDrag func(),
 ) {
 	const dragThreshold float32 = 4
+	compSig := pc.cp.EnsureComposer().ComposerSignals()
 	clearDrag := func(notify bool) {
 		if view.QueueDragID == itemID {
 			wasDragging := view.QueueDragging
@@ -367,7 +377,8 @@ func (a *view) bindQueueRowDrag(
 				bumpDrag()
 				if from != to && from >= sn.steeredCount && from < sn.totalCount && a.host.MoveQueueItem != nil {
 					a.host.MoveQueueItem(view, itemID, resolveHumanMoveDelta(view.Queue, from, to))
-					a.app.Signals.Notify(kit.DomainChat, kit.DomainComposer)
+					a.app.ViewSignal(view.Id, view).BumpQueue()
+					compSig.BumpDraft()
 				}
 			}
 		case ui.PointerCancel:
@@ -377,7 +388,8 @@ func (a *view) bindQueueRowDrag(
 	moveBy := func(delta int) {
 		if a.host.MoveQueueItem != nil {
 			a.host.MoveQueueItem(view, itemID, delta)
-			a.app.Signals.Notify(kit.DomainChat, kit.DomainComposer)
+			a.app.ViewSignal(view.Id, view).BumpQueue()
+			compSig.BumpDraft()
 		}
 	}
 	el.OnShortcut(0, ui.KeyUp, func() {
@@ -400,16 +412,19 @@ func (a *view) buildQueueRowActions(
 	readMsgs func() locales.Messages,
 	pal ui.Reader[theme.Palette],
 ) {
+	compSig := pc.cp.EnsureComposer().ComposerSignals()
 	runItem := func(fn func(*state.SessionView, string)) func() {
 		return func() {
 			if fn != nil {
 				fn(view, itemID)
-				a.app.Signals.Notify(kit.DomainChat, kit.DomainComposer)
+				a.app.ViewSignal(view.Id, view).BumpQueue()
+				compSig.BumpDraft()
 			}
 		}
 	}
 	pluginActsMemo := ui.NewMemoFunc(func() []stateplugins.QueueActionItem {
-		a.watchDomains(kit.DomainPlugins)
+		ps := a.app.PluginsSignals()
+		_, _ = ps.WatchCatalog(), ps.WatchLightSlots()
 		if a.host.QueueActions == nil {
 			return nil
 		}
@@ -420,7 +435,7 @@ func (a *view) buildQueueRowActions(
 			ItemText:  snapMemo.Get().text,
 			IsChild:   pc.cp.IsChild(),
 		}
-		return a.host.QueueActions(req, readMsgs())
+		return a.host.QueueActions(req)
 	}, nil)
 
 	c := ui.Current()

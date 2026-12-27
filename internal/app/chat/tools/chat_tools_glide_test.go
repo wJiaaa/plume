@@ -10,9 +10,9 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
@@ -33,17 +33,16 @@ func assertCleanReactiveExt(t *testing.T, tt *ui.Tester) {
 // 已经画在屏幕上的汇总接到新工具，只有数字和扫光变化，不能重播整组入场。
 func TestToolGroupAlreadyVisibleDoesNotFadeOnAppend(t *testing.T) {
 	a, v := &state.App{}, &state.SessionView{}
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 	var members []state.ToolGroupMember
 	for i, name := range []string{"read", "read", "read", "read", "read", "read", "read", "read", "read", "grep", "ls", "ls", "ls", "bash"} {
 		members = append(members, state.ToolGroupMember{Call: &state.ToolCallEntry{Id: fmt.Sprint(i), Name: name, Done: true}})
 	}
 	membersSig := ui.NewSignalFunc(members, nil)
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255)), s.Padding(8)).Children(func() {
-				chattools.BuildToolGroupLive(a, &chattools.Host{}, v, "same", membersSig.Get, func() bool { return len(membersSig.Get()) > 14 })
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255)), s.Padding(8)).Children(func() {
+			chattools.BuildToolGroupLive(a, &chattools.Host{}, v, "same", membersSig.Get, func() bool { return len(membersSig.Get()) > 14 })
 		})
 	}, 520, 44)
 	ink := func() int {

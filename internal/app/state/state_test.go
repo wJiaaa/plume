@@ -1,6 +1,7 @@
 package state
 
 import (
+	"math"
 	"sync"
 	"testing"
 	"time"
@@ -54,9 +55,9 @@ func TestPluginRailPageStateTransitions(t *testing.T) {
 
 	var a App
 	mainWin := a.MainWindow()
-	a.Settings.SettingsOpen = true
-	mainWin.CmdK.Open = true
-	mainWin.NotifyOpen = true
+	a.Settings.SetOpen(true)
+	mainWin.CmdK.SetOpen(true)
+	mainWin.SetNotifyOpen(true)
 	a.AgentRuntime.SidebarNav.SwitchTo(stateext.PageExtensions)
 
 	a.OpenPluginRailPage("scheduled")
@@ -66,8 +67,8 @@ func TestPluginRailPageStateTransitions(t *testing.T) {
 	if a.AgentRuntime.SidebarNav.IsExtensions() {
 		t.Fatal("OpenPluginRailPage 应同步离开扩展中心页")
 	}
-	if a.Settings.SettingsOpen || mainWin.CmdK.Open || mainWin.NotifyOpen {
-		t.Fatalf("OpenPluginRailPage 应同步收起设置、Cmd+K 与临时浮层：settings=%v cmdk=%v notify=%v", a.Settings.SettingsOpen, mainWin.CmdK.Open, mainWin.NotifyOpen)
+	if a.Settings.SettingsOpen || mainWin.CmdK.IsOpen() || mainWin.IsNotifyOpen() {
+		t.Fatalf("OpenPluginRailPage 应同步收起设置、Cmd+K 与临时浮层：settings=%v cmdk=%v notify=%v", a.Settings.SettingsOpen, mainWin.CmdK.IsOpen(), mainWin.IsNotifyOpen())
 	}
 
 	a.LeavePluginRailPage()
@@ -232,13 +233,13 @@ func TestSessionDraftHasContentAndAppLookup(t *testing.T) {
 
 func TestClearingDraftPreservesPanelSessionPrefs(t *testing.T) {
 	a := &App{}
-	a.Prefs.PanelSessions = map[string]SavedPanelState{"s-panel": {Width: 360}}
+	a.Prefs.SetPanelSessions(map[string]SavedPanelState{"s-panel": {Width: 360}})
 	if a.HasSessionDraft("s-panel") {
 		t.Fatal("仅有面板偏好的会话不应显示草稿标记")
 	}
 	a.SaveSessionDraft("s-panel", SessionDraft{Text: "草稿"})
 	a.SaveSessionDraft("s-panel", SessionDraft{})
-	if a.HasSessionDraft("s-panel") || a.SavedDraftCount() != 0 || a.Prefs.PanelSessions["s-panel"].Width != 360 {
+	if a.HasSessionDraft("s-panel") || a.SavedDraftCount() != 0 || a.Prefs.PanelSessions()["s-panel"].Width != 360 {
 		t.Fatal("清空草稿后应保留原会话面板偏好")
 	}
 }
@@ -299,16 +300,20 @@ func TestWindowPopoutBindingAndStreamSignals(t *testing.T) {
 }
 
 func TestReduceMotionSnapshotAndWatchContract(t *testing.T) {
-	a := &App{Prefs: DefaultPreferences()}
+	a := &App{Prefs: NewPrefsStore(DefaultPreferences())}
 	var watchedVal bool
 	var bodyInit bool
+	var winCtx *ui.Context
 
 	tt := ui.NewTester(func() {
+		winCtx = ui.Current()
+		a.BindWindowMotion(winCtx)
 		bodyInit = a.ReduceMotion()
 		watched := ui.NewMemo(func() bool { return a.WatchReduceMotion() })
 		ui.Effect(func() { watchedVal = watched.Get() })
 		ui.Text("rm")
 	}, 200, 120)
+	defer tt.Close()
 	tt.Frame()
 
 	if bodyInit {
@@ -317,29 +322,54 @@ func TestReduceMotionSnapshotAndWatchContract(t *testing.T) {
 	if watchedVal {
 		t.Fatal("默认系统未开启 ReduceMotion 时 WatchReduceMotion 应为 false")
 	}
+
+	// 1. MotionSystem 跟随系统偏好热切。
+	tt.SetReduceMotion(true)
+	tt.Frame()
+	if !watchedVal || !winCtx.Preferences().ReduceMotion {
+		t.Fatal("系统开启 ReduceMotion 后 WatchReduceMotion 与窗口偏好应同步更新为 true")
+	}
+
+	// 2. 系统保持 ReduceMotion=true，但应用偏好切至 "off"（MotionFull）：窗口唯一真源应覆盖为 false。
+	a.Prefs.SetReduceMotion("off")
+	tt.Frame()
+	if watchedVal || winCtx.Preferences().ReduceMotion {
+		t.Fatal("系统开启减动效但应用设为 off（MotionFull）时，窗口 ReduceMotion 应同步覆盖为 false")
+	}
+
+	// 3. 系统关闭 ReduceMotion，应用偏好切至 "on"（MotionReduced）：窗口唯一真源应覆盖为 true。
+	tt.SetReduceMotion(false)
+	a.Prefs.SetReduceMotion("on")
+	tt.Frame()
+	if !watchedVal || !winCtx.Preferences().ReduceMotion {
+		t.Fatal("系统关闭减动效但应用设为 on（MotionReduced）时，窗口 ReduceMotion 应同步覆盖为 true")
+	}
+
+	// 4. 切回 "system"：重新跟随系统关闭态。
+	a.Prefs.SetReduceMotion("system")
+	tt.Frame()
+	if watchedVal || winCtx.Preferences().ReduceMotion {
+		t.Fatal("切回 system 后应重新跟随系统 ReduceMotion=false")
+	}
+
 	if u := tt.Untracked(); len(u) > 0 {
-		t.Fatalf("视图构建体调用 ReduceMotion 不应产生 Untracked 读取: %v", u)
+		t.Fatalf("视图构建体与 BindWindowMotion 不应产生 Untracked 读取: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("BindWindowMotion 不应产生 OwnedWrites: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("BindWindowMotion 不应产生 StaticEffects: %v", se)
 	}
 
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	tt.Frame()
-	if !watchedVal {
-		t.Fatal("系统开启 ReduceMotion 后 WatchReduceMotion 应响应式更新为 true")
-	}
-
-	tt.SetPreferences(ui.Preferences{ReduceMotion: false})
-	tt.Frame()
-	if watchedVal {
-		t.Fatal("系统关闭 ReduceMotion 后 WatchReduceMotion 应响应式恢复为 false")
-	}
-
-	a.Prefs.ReduceMotion = "on"
+	// 5. 无窗口上下文的纯逻辑回退路径。
+	a.Prefs.SetReduceMotion("on")
 	if !a.ReduceMotion() || !a.WatchReduceMotion() {
-		t.Fatal("显式 ReduceMotion=on 时两套读取器均应返回 true")
+		t.Fatal("无窗口上下文且显式 ReduceMotion=on 时两套读取器均应返回 true")
 	}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	if a.ReduceMotion() || a.WatchReduceMotion() {
-		t.Fatal("显式 ReduceMotion=off 时两套读取器均应返回 false")
+		t.Fatal("无窗口上下文且显式 ReduceMotion=off 时两套读取器均应返回 false")
 	}
 }
 
@@ -548,5 +578,100 @@ func TestDismissApprovalsForSessionCancelsApprovalHumanAndElicitation(t *testing
 	case dec := <-otherRespCh:
 		t.Fatalf("其他会话 s2 的审批项不应被误结算：%+v", dec)
 	default:
+	}
+}
+
+func TestSidebarResizerDraggingSignal(t *testing.T) {
+	var nilApp *App
+	if nilApp.IsSidebarResizerDragging() {
+		t.Fatal("nil App 应返回 false")
+	}
+	nilApp.SetSidebarResizerDragging(true)
+
+	a := &App{}
+	if a.IsSidebarResizerDragging() {
+		t.Fatal("初始侧栏拖拽态应为 false")
+	}
+	a.SetSidebarResizerDragging(true)
+	if !a.IsSidebarResizerDragging() {
+		t.Fatal("SetSidebarResizerDragging(true) 后应返回 true")
+	}
+	a.SetSidebarResizerDragging(false)
+	if a.IsSidebarResizerDragging() {
+		t.Fatal("SetSidebarResizerDragging(false) 后应复位为 false")
+	}
+}
+
+func TestSetSidebarResizerDraggingBeforeFirstRead(t *testing.T) {
+	a := &App{}
+	a.SetSidebarResizerDragging(true)
+
+	var cur bool
+	var hits int
+	tt := ui.NewTester(func() {
+		ui.Watch(a.IsSidebarResizerDragging, func(dragging, _ bool) {
+			hits++
+			cur = dragging
+		})
+	}, 240, 120)
+	defer tt.Close()
+	tt.Frame()
+
+	if !cur {
+		t.Fatal("首次读取前调用 SetSidebarResizerDragging(true) 不应静默丢失写入")
+	}
+	before := hits
+	a.SetSidebarResizerDragging(true)
+	tt.Frame()
+	if hits != before {
+		t.Fatalf("写入相同拖拽态不应触发重复通知: hits=%d->%d", before, hits)
+	}
+
+	a.SetSidebarResizerDragging(false)
+	tt.Frame()
+	if hits != before+1 || cur {
+		t.Fatalf("复位拖拽态为 false 应通知订阅者一次: hits=%d->%d cur=%v", before, hits, cur)
+	}
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Fatalf("未追踪信号读取：%v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("构建期信号写入：%v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Fatalf("死监听：%v", got)
+	}
+}
+
+func TestSavePreferencesMarshalErrorNotifiesWatchErrorText(t *testing.T) {
+	a := &App{}
+	var gotErr string
+	var hits int
+	tt := ui.NewTester(func() {
+		ui.Watch(a.WatchErrorText, func(text, _ string) {
+			hits++
+			gotErr = text
+		})
+	}, 240, 120)
+	defer tt.Close()
+	tt.Frame()
+
+	before := hits
+	a.Prefs.SetCodeLineHeight(float32(math.NaN()))
+	a.SavePreferences()
+	tt.Frame()
+
+	if hits != before+1 || gotErr == "" || a.ErrorText != gotErr {
+		t.Fatalf("SavePreferences JSON 序列化失败应通过 SetErrorText 唤醒 WatchErrorText: hits=%d->%d watch=%q field=%q",
+			before, hits, gotErr, a.ErrorText)
+	}
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Fatalf("未追踪信号读取：%v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("构建期信号写入：%v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Fatalf("死监听：%v", got)
 	}
 }

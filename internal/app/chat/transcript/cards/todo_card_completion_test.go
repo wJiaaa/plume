@@ -15,7 +15,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/ui/tokens/theme"
@@ -61,14 +60,13 @@ func TestPlanDoneAutoHidesZeroDockHeightAndNoRightPanelLink(t *testing.T) {
 	plans.LoadDraft(sid, "req-010", draft)
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(12), s.Gap(12)).Children(func() {
-				BuildTranscriptTodoCard(a, host, view)
-				ui.Spacer()
-				ui.Column().Key("mock-composer-dock").Ref(&dockEl).Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					BuildDockedComposerPlanLive(a, host, view, nil)
-					ui.Box().Key("mock-composer-box").Style(s.Width(s.Fill), s.Height(composerBaseH), s.Background(p.Float))
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(12), s.Gap(12)).Children(func() {
+			BuildTranscriptTodoCard(a, host, view)
+			ui.Spacer()
+			ui.Column().Key("mock-composer-dock").Ref(&dockEl).Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				BuildDockedComposerPlanLive(a, host, view, nil)
+				ui.Box().Key("mock-composer-box").Style(s.Width(s.Fill), s.Height(composerBaseH), s.Background(p.Float))
 			})
 		})
 	}, 640, 680)
@@ -106,7 +104,7 @@ func TestPlanDoneAutoHidesZeroDockHeightAndNoRightPanelLink(t *testing.T) {
 			},
 		},
 	})
-	a.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
+	a.ViewSignal(view.Id, view).BumpTodo()
 	tt.Frame()
 	tt.Frame()
 
@@ -149,7 +147,7 @@ func TestPlanDoneAutoHidesZeroDockHeightAndNoRightPanelLink(t *testing.T) {
 
 	// 3. 切入 Paused 态：同样无执行态底栏。
 	plans.SetPhase(sid, workflow.PhasePaused)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(view.Id, view).BumpTodo()
 	tt.Frame()
 	for _, banned := range []string{"已暂停于第", "继续"} {
 		if tt.HasText(banned) {
@@ -173,7 +171,7 @@ func TestPlanDoneAutoHidesZeroDockHeightAndNoRightPanelLink(t *testing.T) {
 			{ID: "s2", Title: "取消执行态底栏与右侧联动", State: workflow.TodoCompleted, DurationSec: 18},
 		},
 	})
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(view.Id, view).BumpTodo()
 	tt.Frame()
 	if ShouldEmbedPlanInTranscript(a, view, sid) || HasDockedComposerPlan(a, view, sid) || HasVisiblePlanCard(a, view, sid) {
 		t.Fatal("PhaseDone 后 ShouldEmbedPlanInTranscript / HasDockedComposerPlan / HasVisiblePlanCard 必须全部为 false")
@@ -232,12 +230,11 @@ func TestLegacyTodoWriteAllDoneHidesAndZeroesDockHeight(t *testing.T) {
 	var dockEl ui.Element
 	const composerBaseH float32 = 60
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Justify(s.End), s.Padding(12)).Children(func() {
-				ui.Column().Key("legacy-composer-dock").Ref(&dockEl).Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					BuildInlineTodoCard(a, nil, view, 860)
-					ui.Box().Style(s.Width(s.Fill), s.Height(composerBaseH), s.Background(p.Float))
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Justify(s.End), s.Padding(12)).Children(func() {
+			ui.Column().Key("legacy-composer-dock").Ref(&dockEl).Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				BuildInlineTodoCard(a, nil, view, 860)
+				ui.Box().Style(s.Width(s.Fill), s.Height(composerBaseH), s.Background(p.Float))
 			})
 		})
 	}, 860, 480)
@@ -263,7 +260,8 @@ func TestLegacyTodoWriteAllDoneHidesAndZeroesDockHeight(t *testing.T) {
 		Id: "td-2", Name: "todo_write", Done: true, Details: doneDet,
 	})
 	view.Cancel = nil
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(view.Id, view).BumpMessages()
+	a.ViewSignal(view.Id, view).BumpRunning()
 	tt.Frame()
 	tt.Advance(55 * time.Millisecond)
 	tt.Frame()
@@ -350,9 +348,8 @@ func TestTodoCardDurationRoundingAndPendingFenceAndBareTool(t *testing.T) {
 	})
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			BuildDockedTodoCardForPane(a2, nil, nil, func() *state.SessionView { return v2 }, func() float32 { return 720 }, func() bool { return true })
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildDockedTodoCardForPane(a2, nil, nil, func() *state.SessionView { return v2 }, func() float32 { return 720 }, func() bool { return true })
 	}, 320, 480)
 	defer tt.Close()
 	tt.Frame()
@@ -363,7 +360,8 @@ func TestTodoCardDurationRoundingAndPendingFenceAndBareTool(t *testing.T) {
 		{ID: "1", Content: "第一步", Status: workflow.TodoCompleted},
 		{ID: "2", Content: "第二步", Status: workflow.TodoCompleted},
 	})
-	a2.Signals.Notify(kit.DomainChat)
+	a2.ViewSignal(v2.Id, v2).BumpMessages()
+	a2.ViewSignal(v2.Id, v2).BumpTodo()
 	tt.Frame()
 	cached := a2.AgentRuntime.Workflow.TodoCache[v2.UiKey()].Timeline
 	if cached.StepMeta["2"].DurationSec != 3 {

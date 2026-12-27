@@ -14,7 +14,6 @@ import (
 	panelterminal "plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/runtime/wakeups"
@@ -41,8 +40,13 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 					}
 					s.TryFlushPendingDoneNotify(sid, title, locales.AppNotifyReplyDone())
 				}
-				// 「后台任务」面板跟着面板域刷新：后台任务起停、晋升常驻都要让它（含群面板的汇总）跟上。
-				notifyDomains(s, kit.DomainChat, kit.DomainSidebar, kit.DomainPanel)
+				// 「后台任务」面板跟着面板框架信号刷新：后台任务起停、晋升常驻都要让它（含群面板的汇总）跟上。
+				s.BumpBgJobsAndWakeupsRev()
+				s.PanelSignals().BumpFrame()
+				s.SidebarSignals().BumpSessions()
+				if sid := strings.TrimSpace(sessionID); sid != "" {
+					s.ViewSignal(sid, s.Views[sid]).BumpRunning()
+				}
 			})
 		}
 	}
@@ -74,7 +78,7 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 	if strings.TrimSpace(s.DataDir) != "" {
 		scriptStore = corescripts.NewStore(s.DataDir)
 	}
-	termExec := panelterminal.NewTerminalExecutor(s, termHost)
+	termExec := panelterminal.NewExecutor(s, termHost)
 	termExec.SetOnTabExit(func(sessionID, tabID string, _ int) {
 		clearRunningScriptForTab(s, sessionID, tabID)
 	})
@@ -275,10 +279,14 @@ func StopSessionRuntime(s *state.App, sessionID string) int {
 	if s.RT.Ext.BgJobs != nil {
 		s.RT.Ext.BgJobs.StopSession(sessionID)
 	}
+	canceled := 0
 	if s.RT.Ext.Wakeups != nil {
-		return s.RT.Ext.Wakeups.CancelSession(sessionID)
+		canceled = s.RT.Ext.Wakeups.CancelSession(sessionID)
 	}
-	return 0
+	if !s.RT.HasDispatch() && (s.RT.Ext.BgJobs != nil || s.RT.Ext.Wakeups != nil) {
+		s.BumpBgJobsAndWakeupsRev()
+	}
+	return canceled
 }
 
 // OnSessionArchivedRuntime 在会话归档时于 UI 主线程同步完成 cwd 快照、关闭带 StopOnArchive 标记的脚本终端、
@@ -300,6 +308,9 @@ func OnSessionArchivedRuntime(s *state.App, sessionID string) {
 	}
 	if s.RT.Ext.Wakeups != nil {
 		s.RT.Ext.Wakeups.CancelSession(sessionID)
+	}
+	if !s.RT.HasDispatch() && (s.RT.Ext.BgJobs != nil || s.RT.Ext.Wakeups != nil) {
+		s.BumpBgJobsAndWakeupsRev()
 	}
 	cancelSessionElicitation(s, sessionID)
 	clearRunningScriptForTab(s, sessionID, "")
@@ -330,8 +341,11 @@ func clearRunningScriptForTab(s *state.App, sessionID, tabID string) {
 	}
 	if tabID == "" || info.JobID == tabID {
 		delete(s.AgentRuntime.RunningScripts, sessionID)
+		s.BumpRunningScriptsRev()
 		s.SyncKeepAwake()
-		notifyDomains(s, kit.DomainPanel, kit.DomainComposer, kit.DomainOverlays)
+		s.PanelSignals().BumpFrame()
+		s.PanelSignals().BumpTerminal()
+		s.Workspace.BumpWorkspace()
 	}
 }
 
@@ -392,6 +406,8 @@ func RunProjectScript(s *state.App, h *Host, sessionID, projectID, cwd, scriptID
 	}
 	if err := s.RT.Ext.Scripts.RecordLastRun(projectID, target.ID); err != nil {
 		log.Printf("plume: record last run script failed: %v", err)
+	} else {
+		s.BumpScriptsRev()
 	}
 	if s.AgentRuntime.RunningScripts == nil {
 		s.AgentRuntime.RunningScripts = map[string]*envview.RunningScriptInfo{}
@@ -399,8 +415,11 @@ func RunProjectScript(s *state.App, h *Host, sessionID, projectID, cwd, scriptID
 	s.AgentRuntime.RunningScripts[sessionID] = &envview.RunningScriptInfo{
 		ScriptID: target.ID, Name: target.Name, JobID: res.TabID, URL: target.PreviewURL,
 	}
+	s.BumpRunningScriptsRev()
 	s.SyncKeepAwake()
-	notifyDomains(s, kit.DomainPanel, kit.DomainComposer, kit.DomainOverlays)
+	s.PanelSignals().BumpFrame()
+	s.PanelSignals().BumpTerminal()
+	s.Workspace.BumpWorkspace()
 	if target.AutoOpenPreview && strings.TrimSpace(target.PreviewURL) != "" {
 		var openErr error
 		if h != nil && h.OpenURL != nil {
@@ -436,7 +455,9 @@ func StopProjectScript(s *state.App, sessionID, jobID string) {
 		}
 	}
 	clearRunningScriptForTab(s, sessionID, jobID)
-	notifyDomains(s, kit.DomainPanel, kit.DomainComposer, kit.DomainOverlays)
+	s.PanelSignals().BumpFrame()
+	s.PanelSignals().BumpTerminal()
+	s.Workspace.BumpWorkspace()
 }
 
 // RevealProjectScript 在 UI 主线程无死锁切换至指定会话项目脚本所在的托管终端标签。
@@ -464,7 +485,6 @@ func RunWorktreeInitForSession(s *state.App, ctx context.Context, req corescript
 	out, err := s.RT.Ext.WorktreeInit.RunWorktreeInit(ctx, req, func(st corescripts.SetupBarState) {
 		postUI(s, func() {
 			s.AgentRuntime.SetupBar.ApplyFromCore(st, time.Now())
-			notifyDomains(s, kit.DomainChat, kit.DomainComposer)
 		})
 	})
 	if out.NoticeMsg != "" {

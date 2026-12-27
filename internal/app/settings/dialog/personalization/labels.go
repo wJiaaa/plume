@@ -9,12 +9,12 @@ import (
 	"plume/internal/infra/locales"
 )
 
-func presetDisplayName(item prompt.PresetItem, m locales.Messages) string {
+func presetDisplayName(item prompt.PresetItem) string {
 	switch item.ID {
 	case "general":
-		return m.PromptPresetGeneral()
+		return locales.PromptPresetGeneral()
 	case "coding":
-		return m.PromptPresetCoding()
+		return locales.PromptPresetCoding()
 	default:
 		if strings.TrimSpace(item.Name) != "" {
 			return item.Name
@@ -23,29 +23,29 @@ func presetDisplayName(item prompt.PresetItem, m locales.Messages) string {
 	}
 }
 
-func presetDetailLine(item prompt.PresetItem, m locales.Messages) string {
+func presetDetailLine(item prompt.PresetItem) string {
 	switch item.ID {
 	case "general":
-		return m.PromptPresetGeneralDetail()
+		return locales.PromptPresetGeneralDetail()
 	case "coding":
-		return m.PromptPresetCodingDetail()
+		return locales.PromptPresetCodingDetail()
 	default:
 		line, _, _ := strings.Cut(strings.TrimSpace(item.Identity), "\n")
 		return strings.TrimSpace(line)
 	}
 }
 
-func toneLabel(t prompt.Tone, m locales.Messages) string {
+func toneLabel(t prompt.Tone) string {
 	switch t {
 	case prompt.ToneProfessional:
-		return m.ToneProfessional()
+		return locales.ToneProfessional()
 	case prompt.ToneConcise:
-		return m.ToneTerse()
+		return locales.ToneTerse()
 	case prompt.ToneCandid:
-		return m.ToneBlunt()
+		return locales.ToneBlunt()
 	case prompt.ToneHumorous:
-		return m.TonePlayful()
+		return locales.TonePlayful()
 	default:
-		return m.ToneWarm()
+		return locales.ToneWarm()
 	}
 }

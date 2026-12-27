@@ -19,7 +19,6 @@ import (
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
@@ -162,7 +161,7 @@ func TestTranscriptLeftAlignmentCleanCardsAndToolRowHover(t *testing.T) {
 		Sessions:  []session.Summary{{ID: "sess-align", CWD: ws}},
 		RT:        &state.Runtime{},
 	}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	a.AgentRuntime.Workflow.FileChanges = mgr
 	a.AgentRuntime.Workflow.EnsureInit()
 	a.EnsurePanes()
@@ -177,13 +176,14 @@ func TestTranscriptLeftAlignmentCleanCardsAndToolRowHover(t *testing.T) {
 
 	darkSig := ui.NewSignal(false)
 	tt := ui.NewTester(func() {
-		ui.DynamicOn(darkSig.Get, func(dark bool) {
-			p := kit.PlumePalette(dark, theme.AccentBlue, 0.5)
+		palMemo := ui.NewMemo(func() theme.Palette {
+			p := theme.Compute(darkSig.Get(), theme.AccentBlue, 0.5)
 			p.Reduced = true
-			theme.ApplyContextWithFont(p, "")
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				chattranscript.BuildTranscript(a, host, view)
-			})
+			return p
+		})
+		theme.Bind(palMemo)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
+			chattranscript.BuildTranscript(a, host, view)
 		})
 	}, 960, 1080)
 	tt.SetLocale("zh-Hans")
@@ -191,7 +191,7 @@ func TestTranscriptLeftAlignmentCleanCardsAndToolRowHover(t *testing.T) {
 	tt.Frame()
 	saveAlignPNG(t, "01_transcript_align_light", tt)
 
-	pLight := kit.PlumePalette(false, theme.AccentBlue, 0.5)
+	pLight := theme.Compute(false, theme.AccentBlue, 0.5)
 	img := tt.Image()
 	m := locales.In("zh-Hans")
 
@@ -396,7 +396,7 @@ func TestTranscriptLeftAlignmentCleanCardsAndToolRowHover(t *testing.T) {
 	tt.Advance(360 * time.Millisecond)
 	tt.Frame()
 	saveAlignPNG(t, "03_transcript_align_dark", tt)
-	pDark := kit.PlumePalette(true, theme.AccentBlue, 0.5)
+	pDark := theme.Compute(true, theme.AccentBlue, 0.5)
 	darkImg := tt.Image()
 	darkDelivTitle, okDDT := tt.Find(m.DeliveryCardTitle(1))
 	darkReviewAcc, okDR := tt.AccessByRole(ui.RoleButton, m.DeliveryReviewButton())

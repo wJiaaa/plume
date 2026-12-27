@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -60,7 +59,7 @@ func TestTerminalPaneDialogsSearchAndThemeMix(t *testing.T) {
 	}
 	defer StopTab(a, h, 1)
 
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0.5)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0.5)
 	p.Reduced = true
 
 	tt := ui.NewTester(func() {
@@ -103,18 +102,17 @@ func TestTerminalPaneDialogsSearchAndThemeMix(t *testing.T) {
 	}
 
 	// 3. 关闭确认弹窗：点击确认触发 ForceClosePanelTab。
-	a.MainWindow().Confirms.TerminalClose = &state.TerminalCloseConfirmState{
+	a.MainWindow().Confirms.SetTerminalClose(&state.TerminalCloseConfirmState{
 		TabID: 1,
 		Title: "Dev Server",
-	}
-	a.Signals.Notify(kit.DomainOverlays)
+	})
 	tt.Frame()
 	if err := tt.Click(m.PanelTerminalCloseConfirmButton()); err != nil {
 		t.Fatalf("点击确认关闭终端失败: %v", err)
 	}
 	tt.Frame()
-	if closedID != 1 || a.MainWindow().Confirms.TerminalClose != nil {
-		t.Fatalf("确认关闭应回调 ForceClosePanelTab(1) 并清空确认框：got id=%d state=%v", closedID, a.MainWindow().Confirms.TerminalClose)
+	if closedID != 1 || a.MainWindow().Confirms.PeekTerminalClose() != nil {
+		t.Fatalf("确认关闭应回调 ForceClosePanelTab(1) 并清空确认框：got id=%d state=%v", closedID, a.MainWindow().Confirms.PeekTerminalClose())
 	}
 
 	assertNoReactiveIssues(t, tt)
@@ -123,9 +121,9 @@ func TestTerminalPaneDialogsSearchAndThemeMix(t *testing.T) {
 func TestTerminalSettingsHotUpdateFontAndReactiveTheme(t *testing.T) {
 	dir := t.TempDir()
 	a := &state.App{
-		Prefs: state.Preferences{
+		Prefs: state.NewPrefsStore(state.Preferences{
 			CodeFontSize: 13,
-		},
+		}),
 	}
 	h := &Host{
 		NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
@@ -163,12 +161,11 @@ func TestTerminalSettingsHotUpdateFontAndReactiveTheme(t *testing.T) {
 		t.Fatalf("初始终端字号应为 13，got=%v", st.TermFontSize)
 	}
 
-	// 1. 修改代码字号并通知 DomainSettings，已开终端应通过 ui.Watch 原地热更新，无需重建或重启。
-	a.Prefs.CodeFontSize = 16
-	a.Signals.Notify(kit.DomainSettings)
+	// 1. 修改代码字号，已开终端应通过原生偏好信号与 ui.Watch 原地热更新，无需重建或重启。
+	a.Prefs.SetCodeFontSize(16)
 	tt.Frame()
 	if st.TermFontSize != 16 {
-		t.Fatalf("DomainSettings 更新后已开终端字号应热更新为 16，got=%v", st.TermFontSize)
+		t.Fatalf("代码字号偏好更新后已开终端字号应热更新为 16，got=%v", st.TermFontSize)
 	}
 
 	// 2. 切换深色主题，终端底色与 darkMix 同步更新且零响应式违规。
@@ -211,16 +208,18 @@ func TestTerminalThemeAnimationQuantizationAndTitleDedup(t *testing.T) {
 	defer StopTab(a, h, 2)
 
 	// 1. OnTitle 收到相同标题时应直接去重，不重复通知面板与弹出窗。
-	panelBefore := a.Signals.Signal(kit.DomainPanel).Peek()
+	ps := a.PanelSignals()
+	termBefore, metaBefore, frameBefore := ps.TerminalRev.Peek(), ps.TabMetaRev.Peek(), ps.FrameRev.Peek()
 	popoutBefore := popoutCalls
 	capturedOpts.OnTitle("zsh")
-	panelAfterFirst := a.Signals.Signal(kit.DomainPanel).Peek()
+	termAfterFirst, metaAfterFirst, frameAfterFirst := ps.TerminalRev.Peek(), ps.TabMetaRev.Peek(), ps.FrameRev.Peek()
 	popoutAfterFirst := popoutCalls
-	if panelAfterFirst == panelBefore || popoutAfterFirst != popoutBefore+1 {
-		t.Fatalf("首次标题变更应通知面板与弹出窗：panel=%d->%d popout=%d->%d", panelBefore, panelAfterFirst, popoutBefore, popoutAfterFirst)
+	if termAfterFirst == termBefore || metaAfterFirst == metaBefore || frameAfterFirst == frameBefore || popoutAfterFirst != popoutBefore+1 {
+		t.Fatalf("首次标题变更应通知终端/标签元数据/框架信号与弹出窗：term=%d->%d meta=%d->%d frame=%d->%d popout=%d->%d",
+			termBefore, termAfterFirst, metaBefore, metaAfterFirst, frameBefore, frameAfterFirst, popoutBefore, popoutAfterFirst)
 	}
 	capturedOpts.OnTitle("zsh")
-	if a.Signals.Signal(kit.DomainPanel).Peek() != panelAfterFirst || popoutCalls != popoutAfterFirst {
+	if ps.TerminalRev.Peek() != termAfterFirst || ps.TabMetaRev.Peek() != metaAfterFirst || ps.FrameRev.Peek() != frameAfterFirst || popoutCalls != popoutAfterFirst {
 		t.Fatal("重复相同标题不应重复通知面板或弹出窗")
 	}
 

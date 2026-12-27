@@ -97,7 +97,8 @@ func (vp *TranscriptViewport) AnchorSentMessage(msgID int) {
 	}
 	vp.PendingJumpMsgID, vp.PendingAnchorKey, vp.PendingScrollToEnd = 0, "", false
 	vp.JumpFlashMsgID = 0
-	vp.Returning, vp.UnreadWhileAway, vp.Slack, vp.ContentBelowView = false, 0, 0, 0
+	vp.Returning, vp.Slack, vp.ContentBelowView = false, 0, 0
+	vp.SetUnreadWhileAway(0)
 	vp.HoldUntil, vp.SlackHoldUntil = time.Time{}, time.Time{}
 	vp.TurnAnchor = TranscriptTurnAnchor{
 		MsgID:             msgID,
@@ -497,4 +498,118 @@ type TurnFooterStats struct {
 	RequestCount     int
 	CostUSD          float64
 	HasCost          bool
+}
+
+// IsGroupOpen 返回指定工具组或思考块在本会话视图内的展开状态。
+func (v *SessionView) IsGroupOpen(key string) bool {
+	if v == nil || v.GroupExpanded == nil {
+		return false
+	}
+	return v.GroupExpanded[key]
+}
+
+// SetGroupOpen 设置指定工具组或思考块在本会话视图内的展开状态。
+func (v *SessionView) SetGroupOpen(key string, open bool) {
+	if v == nil {
+		return
+	}
+	if v.GroupExpanded == nil {
+		v.GroupExpanded = map[string]bool{}
+	}
+	v.GroupExpanded[key] = open
+}
+
+// RecordUnreadIfAway 在主视口滚离底端时递增本会话未读计数并同步原生信号。
+func (v *SessionView) RecordUnreadIfAway() {
+	if v == nil {
+		return
+	}
+	v.TranscriptViewport.RecordUnreadIfAway()
+}
+
+// WatchUnreadWhileAway 响应式订阅本视口离底期间累计的新消息条数。
+func (vp *TranscriptViewport) WatchUnreadWhileAway() int {
+	if vp == nil {
+		return 0
+	}
+	return watchLazySignal(&vp.unreadSig, vp.UnreadWhileAway)
+}
+
+// SetUnreadWhileAway 在主线程更新本视口离底未读计数并同步原生信号。
+func (vp *TranscriptViewport) SetUnreadWhileAway(n int) {
+	if vp != nil {
+		setLazySignal(&vp.UnreadWhileAway, &vp.unreadSig, n)
+	}
+}
+
+// NewStreamSignals 按当前快照初始化单条消息的流式响应式信号组（含双向 HasText/HasThinking 门控信号）。
+func NewStreamSignals(text, thinking string, done bool) *StreamSignals {
+	return &StreamSignals{
+		Text:        ui.NewSignal(text),
+		Thinking:    ui.NewSignal(thinking),
+		HasText:     ui.NewSignal(hasNonSpaceBytes(text)),
+		HasThinking: ui.NewSignal(thinking != ""),
+		Done:        ui.NewSignal(done),
+		Progress:    ui.NewSignal[uint64](0),
+	}
+}
+
+// Sync 将文本、思考与完成态增量同步到信号，双向维护 HasText/HasThinking（兼容 OnReset 重试），并按需递增局部进度修订号。
+func (st *StreamSignals) Sync(text, thinking string, done bool, bumpProgress bool) {
+	if st == nil {
+		return
+	}
+	st.syncWithNonSpace(text, hasNonSpaceBytes(text), thinking, done, bumpProgress)
+}
+
+func (st *StreamSignals) syncWithNonSpace(text string, hasText bool, thinking string, done bool, bumpProgress bool) {
+	if st == nil {
+		return
+	}
+	if st.Text != nil && st.Text.Peek() != text {
+		st.Text.Set(text)
+	}
+	if st.HasText != nil && st.HasText.Peek() != hasText {
+		st.HasText.Set(hasText)
+	}
+	if st.Thinking != nil && st.Thinking.Peek() != thinking {
+		st.Thinking.Set(thinking)
+	}
+	// 因为思考块在收到任意非空字符（含空白）即应立即挂载，所以 HasThinking 严格使用 thinking != "" 而非 TrimSpace。
+	hasThinking := thinking != ""
+	if st.HasThinking != nil && st.HasThinking.Peek() != hasThinking {
+		st.HasThinking.Set(hasThinking)
+	}
+	if st.Done != nil && st.Done.Peek() != done {
+		st.Done.Set(done)
+	}
+	if bumpProgress && st.Progress != nil {
+		st.Progress.Set(st.Progress.Peek() + 1)
+	}
+}
+
+// EnsureDeltaRev 惰性初始化并返回单条工具调用的参数流/实时输出增量修订号信号。
+func (tc *ToolCallEntry) EnsureDeltaRev() *ui.Signal[uint64] {
+	if tc == nil {
+		return nil
+	}
+	if tc.deltaRev == nil {
+		tc.deltaRev = ui.NewSignal(uint64(0))
+	}
+	return tc.deltaRev
+}
+
+// WatchDeltaRev 响应式订阅单条工具调用的参数流与实时输出增量修订号。
+func (tc *ToolCallEntry) WatchDeltaRev() uint64 {
+	if tc == nil {
+		return 0
+	}
+	return tc.EnsureDeltaRev().Get()
+}
+
+// BumpDelta 递增单条工具调用的参数流/实时输出增量修订号（仅唤醒挂载了该工具行的细粒度消费者）。
+func (tc *ToolCallEntry) BumpDelta() {
+	if tc != nil && tc.deltaRev != nil {
+		tc.deltaRev.Set(tc.deltaRev.Peek() + 1)
+	}
 }

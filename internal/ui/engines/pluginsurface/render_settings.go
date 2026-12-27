@@ -128,7 +128,6 @@ func indexSliceMemo(countFn func() int) *ui.Memo[[]int] {
 }
 
 func renderSimpleSettingsHeaderReactive(keyPrefix string, ms *mountedSurface) {
-	r := theme.Reader()
 	ui.Column().Key(keyPrefix+"-hd").Style(
 		s.Width(s.Fill), s.Padding(theme.Space16, theme.Space16, theme.Space12, theme.Space16), s.Gap(theme.Space4),
 	).Children(func() {
@@ -140,7 +139,7 @@ func renderSimpleSettingsHeaderReactive(keyPrefix string, ms *mountedSurface) {
 				ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Title) != "" }, func() {
 					ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Title) }).Style(
 						s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold),
-						s.TextColor(theme.ColorOf(r, colorInk)), s.Grow(1), s.MinWidth(0),
+						s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0),
 					)
 				})
 				ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Badge) != "" }, func() {
@@ -155,7 +154,7 @@ func renderSimpleSettingsHeaderReactive(keyPrefix string, ms *mountedSurface) {
 		})
 		ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Subtitle) != "" }, func() {
 			ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Subtitle) }).Style(
-				s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(theme.ColorOf(r, colorInkMuted)),
+				s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted),
 			)
 		})
 	})
@@ -360,37 +359,25 @@ func (st *State) renderSettingsCalloutReactive(key string, ms *mountedSurface, n
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
 			ui.Show(func() bool { return nodeFn().Title != "" }, func() {
 				ui.Text(func() string { return nodeFn().Title }).Style(
-					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(r, colorInk)),
+					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text),
 				)
 			})
 			ui.Show(func() bool { return nodeFn().Text != "" }, func() {
 				ui.Text(func() string { return nodeFn().Text }).Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(theme.ColorOf(r, colorInkMuted)),
+					s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted),
 				)
 			})
 			st.buildNodesReactive(key, ms, func() []uischema.Node { return nodeFn().Children }, nodeRenderMode{})
 		})
-		cmdMemo := ui.NewMemo(func() [3]string {
-			cmd := extractInlineCommand(nodeFn().Text)
-			if cmd == "" {
-				return [3]string{}
-			}
-			return [3]string{
-				cmd,
-				st.text(TextCopyCommand, ""),
-				st.text(TextCopyCommandTooltip, cmd),
-			}
+		cmdMemo := ui.NewMemo(func() string {
+			return extractInlineCommand(nodeFn().Text)
 		})
-		ui.DynamicOn(cmdMemo.Get, func(info [3]string) {
-			if info[0] == "" {
-				return
-			}
-			cmd := info[0]
+		ui.Show(func() bool { return cmdMemo.Get() != "" }, func() {
 			copyBtn, _ := action.CopyButton(action.CopySpec{
 				Key:     key + "-copy",
-				Label:   info[1],
-				Tooltip: info[2],
-				Text:    func() string { return cmd },
+				Label:   func() string { return st.text(TextCopyCommand, "") },
+				Tooltip: func() string { return st.text(TextCopyCommandTooltip, cmdMemo.Get()) },
+				Text:    func() string { return cmdMemo.Peek() },
 				Size:    theme.HeightSM,
 			})
 			copyBtn.Style(s.Background(theme.ColorOf(r, colorCard)))
@@ -446,45 +433,22 @@ func (st *State) renderSettingsGroupBodyReactive(
 		itemsMemo := ui.NewMemoFunc(func() []settingsBodyItem {
 			return buildSettingsBodyItems(nodesFn())
 		}, settingsBodyItemsEqual)
-		itemKeys := ui.NewMemoFunc(func() []string {
-			items := itemsMemo.Get()
-			if len(items) == 0 {
-				return nil
-			}
-			out := make([]string, len(items))
-			for i, it := range items {
-				out[i] = it.key
-			}
-			return out
-		}, slices.Equal)
 
-		ui.For(itemKeys, func(k string) string { return k }, func(ik string) {
-			initItem, ok := findSettingsBodyItem(itemsMemo.Peek(), ik)
-			if !ok {
-				return
-			}
-			ui.Show(func() bool {
-				ks := itemKeys.Get()
-				return len(ks) > 0 && ks[0] != ik
-			}, func() {
+		ui.ForStore(itemsMemo, func(it settingsBodyItem) keyedOccurrence { return it.id }, func(item *ui.Store[settingsBodyItem]) {
+			initItem := item.Peek()
+			ik := initItem.id.elementKey()
+			ui.Show(func() bool { return !item.Get().isFirst }, func() {
 				settingsDivider(r)
 			})
 			if initItem.isProgressGp {
 				st.renderSettingsProgressGridReactive(gKey+"-"+ik, func() []uischema.Node {
-					if cur, found := findSettingsBodyItem(itemsMemo.Get(), ik); found {
-						return cur.progressRun
-					}
-					return initItem.progressRun
+					return item.Get().progressRun
 				})
 				return
 			}
-			nodeMemo := ui.NewMemoFunc(func() uischema.Node {
-				if cur, found := findSettingsBodyItem(itemsMemo.Get(), ik); found {
-					return cur.singleNode
-				}
-				return initItem.singleNode
-			}, func(a, b uischema.Node) bool { return reflect.DeepEqual(a, b) })
-			st.renderSettingsNodeRowReactive(gKey+"-"+ik, stableKey, ms, initItem.singleNode, nodeMemo.Get)
+			st.renderSettingsNodeRowReactive(gKey+"-"+ik, stableKey, ms, initItem.singleNode, func() uischema.Node {
+				return item.Get().singleNode
+			})
 		})
 	})
 }
@@ -499,23 +463,15 @@ func (st *State) renderSettingsModelDirectoryReactive(
 	ui.Row().Key(stableKey+"-msearch-bar").Style(
 		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16), s.Align(s.Center), s.Gap(theme.Space8),
 	).Children(func() {
-		searchTextMemo := ui.NewMemo(func() [2]string {
-			return [2]string{
-				st.text(TextFilterModelsLabel, ""),
-				st.text(TextFilterModelsPlaceholder, ""),
-			}
-		})
-		ui.DynamicOn(searchTextMemo.Get, func(lbl [2]string) {
-			form.SearchBox(form.SearchBoxSpec{
-				BoxKey:      stableKey + "-msearch-box",
-				InputKey:    stableKey + "-msearch-in",
-				ClearKey:    stableKey + "-msearch-clr",
-				Query:       uiSt.modelQuery,
-				Label:       lbl[0],
-				Placeholder: lbl[1],
-				ClearLabel:  func() string { return st.text(TextClearFilter, "") },
-				Height:      theme.HeightMD,
-			})
+		form.SearchBox(form.SearchBoxSpec{
+			BoxKey:      stableKey + "-msearch-box",
+			InputKey:    stableKey + "-msearch-in",
+			ClearKey:    stableKey + "-msearch-clr",
+			Query:       uiSt.modelQuery,
+			Label:       func() string { return st.text(TextFilterModelsLabel, "") },
+			Placeholder: func() string { return st.text(TextFilterModelsPlaceholder, "") },
+			ClearLabel:  func() string { return st.text(TextClearFilter, "") },
+			Height:      theme.HeightMD,
 		})
 		ui.Text(func() string {
 			nodes := nodesFn()
@@ -593,7 +549,7 @@ func (st *State) renderSettingsProgressGridReactive(key string, itemsFn func() [
 			ui.Column().Key(pKey).Style(s.Basis(240), s.Grow(1), s.MinWidth(0), s.Gap(theme.Space6)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space8)).Children(func() {
 					ui.Text(func() string { return nodeFn().Label }).Style(
-						s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, colorInk)),
+						s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 						s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 					)
 					ui.Text(func() string {
@@ -604,11 +560,11 @@ func (st *State) renderSettingsProgressGridReactive(key string, itemsFn func() [
 						return fmt.Sprintf("%d%%", int(progressRatio(n)*100+0.5))
 					}).Style(
 						s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
-						s.TextColor(theme.ColorOf(r, colorInkMuted)), s.SingleLine(true), s.NoShrink(true),
+						s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.NoShrink(true),
 					)
 				})
 				ui.Box().Key(pKey+"-track").Style(
-					s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(theme.ColorOf(r, colorLine)), s.Overflow(s.Clip),
+					s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(s.Palette.Border), s.Overflow(s.Clip),
 				).Children(func() {
 					ui.Box().Key(pKey+"-fill").Style(
 						s.Height(6), s.Radius(3),

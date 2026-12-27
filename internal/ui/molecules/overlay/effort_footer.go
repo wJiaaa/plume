@@ -117,7 +117,6 @@ func BuildEffortFooter(spec EffortFooterSpec) {
 	if len(spec.Stops) <= 1 {
 		return
 	}
-	c := ui.Current()
 	pal := theme.Reader()
 	readRed := spec.Reduced
 	if readRed == nil {
@@ -128,8 +127,6 @@ func BuildEffortFooter(spec EffortFooterSpec) {
 		keyPrefix = "menu-effort"
 	}
 	maxIdx := len(spec.Stops) - 1
-	lineFloat := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat })
-	inkMutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 	curIdxMemo := ui.NewMemo(func() int {
 		if spec.CurrentIndex == nil {
@@ -149,18 +146,18 @@ func BuildEffortFooter(spec EffortFooterSpec) {
 	ui.Row().Key(keyPrefix+"-footer").Style(
 		s.Width(s.Fill), s.Padding(8, 12, 7, 12), s.Gap(14),
 		s.Align(s.Start),
-		s.BorderWidth(1, 0, 0, 0), s.BorderColor(lineFloat),
+		s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.BorderStrong),
 	).Children(func() {
 		if spec.Title != nil {
 			ui.Row().Style(s.Height(24), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 				ui.Text(spec.Title).Style(
-					s.FontSize(theme.FontCaption), s.TextColor(inkMutedCol), s.SingleLine(true),
+					s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 				)
 			})
 		}
 		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(4)).Children(func() {
 			buildSteppedEffortDotSlider(keyPrefix, spec.Stops, curIdxMemo, hoverIdxSig, maxIdx, spec.SliderLabel, readRed, pal, commitIdx)
-			buildEffortStopLabels(c, keyPrefix, spec.Stops, curIdxMemo, hoverIdxSig, pal, func(idx int) {
+			buildEffortStopLabels(keyPrefix, spec.Stops, curIdxMemo, hoverIdxSig, pal, func(idx int) {
 				hoverIdxSig.Set(-1)
 				commitIdx(idx)
 			})
@@ -380,7 +377,6 @@ func buildSteppedEffortDotSlider(
 }
 
 func buildEffortStopLabels(
-	c *ui.Context,
 	keyPrefix string,
 	stops []EffortStop,
 	curIdxMemo *ui.Memo[int],
@@ -388,6 +384,7 @@ func buildEffortStopLabels(
 	pal ui.Reader[theme.Palette],
 	onPick func(int),
 ) {
+	c := ui.Current()
 	maxIdx := len(stops) - 1
 	labelFns := make([]func() string, len(stops))
 	for i, opt := range stops {

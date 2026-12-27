@@ -17,7 +17,6 @@ import (
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
@@ -39,12 +38,12 @@ func TestDraftModelResetsOnClearAndProjectSwitch(t *testing.T) {
 	}
 	defaultModelID := h.app.Models[0].Id
 	tempModelID := h.app.Models[1].Id
-	h.app.Prefs.Model = defaultModelID
+	h.app.Prefs.SetModel(defaultModelID)
 	h.app.Projects = []project.Project{
 		{ID: "proj-a", Name: "Proj A", Path: t.TempDir()},
 		{ID: "proj-b", Name: "Proj B", Path: t.TempDir()},
 	}
-	h.app.Prefs.SelectedProjectID = "proj-a"
+	h.app.Prefs.SetSelectedProjectID("proj-a")
 	h.app.SyncSessionModelAndEffortOnSwitch()
 
 	// 1. 空白页临时切换模型与思考档位后，切换项目应重置临时选择。
@@ -127,12 +126,12 @@ func TestCompactingSendPreservesDraftAttachmentsAndQuotes(t *testing.T) {
 	}
 }
 
-func TestReplyForkButtonAndMultiVersionGuard(t *testing.T) {
+func TestReplyForkButton(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.tester.Resize(1080, 760)
-	s := seedTestSession(t, h, "回复分叉与多版本", []llm.Message{
+	s := seedTestSession(t, h, "回复分叉", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "介绍一下 Plume"}}, Timestamp: time.Now().UnixMilli() - 3000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "最新版本回答内容"}}, StopReason: llm.StopDone, Timestamp: time.Now().UnixMilli() - 1000},
 	})
@@ -143,7 +142,7 @@ func TestReplyForkButtonAndMultiVersionGuard(t *testing.T) {
 	})
 	h.settle()
 
-	// 最新单版本回复底栏应展示「从这里分叉」按钮（连同用户气泡共 2 处）。
+	// 最新回复底栏应展示「从这里分叉」按钮（连同用户气泡共 2 处）。
 	countFork := func() int {
 		n := 0
 		for _, acc := range h.tester.AccessAll() {
@@ -157,35 +156,7 @@ func TestReplyForkButtonAndMultiVersionGuard(t *testing.T) {
 		t.Fatalf("助手回复底栏应补回分叉入口（用户+助手至少 2 处），实际 %d，texts=%q", got, h.tester.Texts())
 	}
 
-	// 构造双版本回复：切回旧版本 1/2 时隐藏助手分叉按钮，切回最新 2/2 恢复。
-	view := h.app.Views[s.ID]
-	userSeq := view.Messages[0].Seq
-	view.SaveTurnVersionBeforeRetry(userSeq)
-	// 替换出第 2 版回答。
-	view.Messages = []*state.ChatMessage{
-		view.Messages[0],
-		{Id: 888, Seq: 1, Mine: false, Done: true, Text: "第二版回答内容", FinishedAt: time.Now()},
-	}
-	h.app.Signals.Notify(kit.DomainChat)
-	h.settle()
-	if got := countFork(); got < 2 {
-		t.Fatalf("停留在最新第 2 版时应显示助手分叉按钮，实际 %d", got)
-	}
-	if !view.SwitchTurnVersion(userSeq, -1) {
-		t.Fatal("切换到第 1 版失败")
-	}
-	h.app.Signals.Notify(kit.DomainChat)
-	h.settle()
-	if got := countFork(); got != 1 {
-		t.Fatalf("切回旧内存版本 1/2 时应隐藏助手分叉按钮（仅剩用户气泡 1 处），实际 %d", got)
-	}
-
-	// 切回最新第 2 版并真正点击助手回复底栏的分叉按钮，验证生成并切入新分叉会话。
-	if !view.SwitchTurnVersion(userSeq, +1) {
-		t.Fatal("切回第 2 版失败")
-	}
-	h.app.Signals.Notify(kit.DomainChat)
-	h.settle()
+	// 点击助手回复底栏的分叉按钮，验证生成并切入新分叉会话。
 	var forkRects []ui.Rect
 	for _, acc := range h.tester.AccessAll() {
 		if acc.Name == locales.ChatForkHere() {
@@ -193,7 +164,7 @@ func TestReplyForkButtonAndMultiVersionGuard(t *testing.T) {
 		}
 	}
 	if len(forkRects) < 2 {
-		t.Fatalf("切回最新第 2 版后应恢复助手分叉按钮，实际数量=%d", len(forkRects))
+		t.Fatalf("助手回复底栏应保留分叉按钮，实际数量=%d", len(forkRects))
 	}
 	// 助手回复在用户消息下方，取 Y 坐标最大的分叉按钮点击。
 	replyFork := forkRects[0]
@@ -215,11 +186,11 @@ func TestAutocompleteAndCmdKFilterHiddenSubsessionsAndShowAgentAvatars(t *testin
 	pluginRT := attachContractPluginsForCollabE2E(t, h)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	now := time.Now().UnixMilli()
-	h.app.Sessions = []session.Summary{
+	h.app.ReplaceSessionList([]session.Summary{
 		{ID: "top-1", Title: "普通顶层会话", UpdatedAt: now},
 		{ID: "child-1", Title: "隐藏侧聊子会话", ParentSessionID: "top-1", Owner: "plume.side-chat", UpdatedAt: now + 10},
 		{ID: "standalone-1", Title: "隐藏独立插件会话", Owner: "plume.subagents", UpdatedAt: now + 20},
-	}
+	})
 
 	// 1. @ 历史会话补全必须排除 child 与 standalone，同时通过纯契约插件 MentionHub 返回子智能体角色补全项。
 	nowTime := time.Now()
@@ -251,26 +222,25 @@ func TestAutocompleteAndCmdKFilterHiddenSubsessionsAndShowAgentAvatars(t *testin
 	renderedAvatar := false
 	sampleAvatar := display.Avatar{Shape: "ghost", Color: "violet"}
 	menuTT := ui.NewTester(func() {
-		theme.With(theme.Compute(false, theme.AccentBlue, 0.5), func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(120, 20, 20, 20)).Children(func() {
-				anchor := ui.Box().Key("t52-ac-anchor").Style(s.Width(120), s.Height(28))
-				overlay.CommandMenu(overlay.CommandMenuSpec{
-					Key:    "t52-ac-menu",
-					Anchor: anchor,
-					Active: func() int { return 0 },
-					Items: func() []overlay.CommandMenuItem {
-						return []overlay.CommandMenuItem{{
-							Key:         agentItem.Id,
-							Name:        agentItem.Title,
-							Description: agentItem.Subtitle,
-							AvatarKey:   display.FormatAvatar(sampleAvatar),
-							RenderAvatar: func(size float32) {
-								renderedAvatar = true
-								display.AgentAvatar(sampleAvatar, size, display.AvatarMoodIdle)
-							},
-						}}
-					},
-				})
+		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(120, 20, 20, 20)).Children(func() {
+			anchor := ui.Box().Key("t52-ac-anchor").Style(s.Width(120), s.Height(28))
+			overlay.CommandMenu(overlay.CommandMenuSpec{
+				Key:    "t52-ac-menu",
+				Anchor: anchor,
+				Active: func() int { return 0 },
+				Items: func() []overlay.CommandMenuItem {
+					return []overlay.CommandMenuItem{{
+						Key:         agentItem.Id,
+						Name:        agentItem.Title,
+						Description: agentItem.Subtitle,
+						AvatarKey:   display.FormatAvatar(sampleAvatar),
+						RenderAvatar: func(size float32) {
+							renderedAvatar = true
+							display.AgentAvatar(sampleAvatar, size, display.AvatarMoodIdle)
+						},
+					}}
+				},
 			})
 		})
 	}, 520, 320)
@@ -366,7 +336,7 @@ func TestSideChatOriginPersistsAndRendersDedicatedBadge(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return compactStubModel{} }
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.tester.Resize(1080, 760)
 	ctx := context.Background()
 	s, err := h.store.Create(ctx)
@@ -428,7 +398,7 @@ func TestSideChatOriginPersistsAndRendersDedicatedBadge(t *testing.T) {
 			release:   releaseFirstStep,
 		}
 	}
-	h.app.turns.SendMessageToView(view, false, "先做第一件事", nil, nil)
+	h.app.turns.SendMessageToViewWithDelivery(view, false, "先做第一件事", nil, nil, commands.DeliveryDefault, false)
 	select {
 	case <-enteredFirstStep:
 	case <-time.After(3 * time.Second):
@@ -524,10 +494,9 @@ func TestRichInputDoesNotIndentOnBracketAndPopoutDoesNotStepMainHistory(t *testi
 	var st richinput.State
 	var sig *ui.Signal[string]
 	tt := ui.NewTester(func() {
-		theme.With(theme.Compute(false, theme.AccentBlue, 0.5), func() {
-			sig = ui.NewSignal("- item one")
-			richinput.View(&st, sig, theme.Reader(), richinput.Options{AutoFocus: true})
-		})
+		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
+		sig = ui.NewSignal("- item one")
+		richinput.View(&st, sig, theme.Reader(), richinput.Options{AutoFocus: true})
 	}, 480, 120)
 	defer tt.Close()
 	tt.Frame()
@@ -575,9 +544,8 @@ func TestRichInputDoesNotIndentOnBracketAndPopoutDoesNotStepMainHistory(t *testi
 	popDraft.Input = "- popout item"
 	popDraft.PendingFocus = true
 	popTT := ui.NewTester(func() {
-		theme.With(theme.Compute(false, theme.AccentBlue, 0.5), func() {
-			chatcomposer.BuildComposerCenteredFor(&h.app.App, &h.app.chat.composer, false, popPane)
-		})
+		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
+		chatcomposer.BuildComposerFor(&h.app.App, &h.app.chat.composer, popPane)
 	}, 640, 220)
 	defer popTT.Close()
 	popTT.Frame()

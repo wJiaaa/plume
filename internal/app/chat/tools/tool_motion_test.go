@@ -9,10 +9,10 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
+
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
@@ -452,7 +452,7 @@ func TestToolMotionToolGroupLiveRowRevealVsHistoryOpen(t *testing.T) {
 		}
 		return b
 	}
-	p := kit.PlumePalette(true, s.Hex("#339cff"), 0)
+	p := theme.Compute(true, s.Hex("#339cff"), 0)
 
 	// 场景 1：实时展开工具组，初始 2 行，随后追加第 3 行。
 	aLive := &state.App{}
@@ -463,11 +463,10 @@ func TestToolMotionToolGroupLiveRowRevealVsHistoryOpen(t *testing.T) {
 	}
 	membersSig := ui.NewSignalFunc(members, nil)
 	ttLive := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
-				chattools.BuildToolGroupLive(aLive, &chattools.Host{}, viewLive, "live-grp", membersSig.Get, func() bool { return true })
-				ui.Text("SENTINEL").Style(s.FontSize(12), s.SingleLine(true))
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
+			chattools.BuildToolGroupLive(aLive, &chattools.Host{}, viewLive, "live-grp", membersSig.Get, func() bool { return true })
+			ui.Text("SENTINEL").Style(s.FontSize(12), s.SingleLine(true))
 		})
 	}, 520, 420)
 	ttLive.Advance(400 * time.Millisecond)
@@ -516,11 +515,10 @@ func TestToolMotionToolGroupLiveRowRevealVsHistoryOpen(t *testing.T) {
 		{Call: &state.ToolCallEntry{Id: "h3", Name: "edit", Input: mustJSON(map[string]any{"path": "c.go"}), Done: true}},
 	}
 	ttHist := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
-				chattools.BuildToolGroup(aHist, &chattools.Host{}, viewHist, "hist-grp", histMembers, false)
-				ui.Text("HIST_END").Style(s.FontSize(12), s.SingleLine(true))
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
+			chattools.BuildToolGroup(aHist, &chattools.Host{}, viewHist, "hist-grp", histMembers, false)
+			ui.Text("HIST_END").Style(s.FontSize(12), s.SingleLine(true))
 		})
 	}, 520, 420)
 	histFrame0, ok := ttHist.Find("HIST_END")
@@ -539,7 +537,7 @@ func TestToolMotionToolGroupLiveRowRevealVsHistoryOpen(t *testing.T) {
 
 	// 场景 3：ReduceMotion 开启时，实时追加新行首帧即满高。
 	aRed := &state.App{}
-	aRed.Prefs = state.Preferences{ReduceMotion: "on"}
+	aRed.Prefs.Load(state.Preferences{ReduceMotion: "on"})
 	viewRed := &state.SessionView{GroupExpanded: map[string]bool{"red-grp": true}}
 	redMembers := []state.ToolGroupMember{
 		{Call: &state.ToolCallEntry{Id: "r1", Name: "read", Input: mustJSON(map[string]any{"path": "a.go"}), Done: true}},
@@ -547,11 +545,11 @@ func TestToolMotionToolGroupLiveRowRevealVsHistoryOpen(t *testing.T) {
 	}
 	redSig := ui.NewSignalFunc(redMembers, nil)
 	ttRed := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
-				chattools.BuildToolGroupLive(aRed, &chattools.Host{}, viewRed, "red-grp", redSig.Get, func() bool { return true })
-				ui.Text("RED_END").Style(s.FontSize(12), s.SingleLine(true))
-			})
+		aRed.BindWindowMotion(ui.Current())
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
+			chattools.BuildToolGroupLive(aRed, &chattools.Host{}, viewRed, "red-grp", redSig.Get, func() bool { return true })
+			ui.Text("RED_END").Style(s.FontSize(12), s.SingleLine(true))
 		})
 	}, 520, 420)
 	redBase, _ := ttRed.Find("RED_END")

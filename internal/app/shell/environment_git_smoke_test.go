@@ -21,6 +21,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -85,12 +86,10 @@ func seedEnvProjectSession(t *testing.T, h *harness, title, cwd string, withProj
 		})
 	}
 	s := seedTestSession(t, h, title, msgs)
-	for i := range h.app.Sessions {
-		if h.app.Sessions[i].ID == s.ID {
-			h.app.Sessions[i].CWD = cwd
-			h.app.Sessions[i].ProjectID = projID
-		}
-	}
+	h.app.PatchSessionSummary(s.ID, func(sum *session.Summary) {
+		sum.CWD = cwd
+		sum.ProjectID = projID
+	})
 	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载环境 Git 测试会话", func() bool {
 		v := h.app.CurrentView()
@@ -104,12 +103,13 @@ func seedEnvProjectSession(t *testing.T, h *harness, title, cwd string, withProj
 // 非 Git 项目会话打开环境卡片显示「初始化 Git」，点击后真实初始化仓库并切换为分支行与 Git 操作行。
 func TestEnvironmentGitInitRepoEndToEnd(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
-	h.app.SidebarOpen = false
-	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
-	h.app.Signals.Notify()
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
+	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
+	h.app.SetSidebarOpen(false)
+	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 
 	cwd := t.TempDir()
 	seedEnvProjectSession(t, h, "空目录项目会话", cwd, true)
@@ -153,12 +153,12 @@ func TestEnvironmentGitInitRepoEndToEnd(t *testing.T) {
 // 未配置模型时点击一键「提交」弹失败提示并自动打开独立提交弹窗（无需先开右侧 Git 面板），手填提交后工作区变干净。
 func TestEnvironmentGitNoModelFallbackCommitDialog(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
-	h.app.SidebarOpen = false
-	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
-	h.app.Signals.Notify()
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
+	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
+	h.app.SetSidebarOpen(false)
+	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
+	h.notifyAll()
 	h.app.Models = nil
 	if _, ok := h.app.ActiveModel(); ok {
 		t.Fatalf("测试夹具应处于无可用模型状态")
@@ -204,7 +204,7 @@ func TestEnvironmentGitNoModelFallbackCommitDialog(t *testing.T) {
 
 	const manualMsg = "feat: manual fallback commit"
 	panelgit.EnvCommitState(&h.app.panels.git).CommitMsg = manualMsg
-	h.app.Signals.Notify()
+	h.app.PanelSignals().BumpPanelModal()
 	h.settle()
 
 	// 弹窗右下角按钮顺序为 [取消, 提交]（无远端）；基于唯一的「取消」按钮向右偏移 24px 真实点击弹窗主「提交」按钮。
@@ -230,12 +230,12 @@ func TestEnvironmentGitNoModelFallbackCommitDialog(t *testing.T) {
 // 注入假模型修改文件后，点击左半主按钮自动暂存 + 生成提交说明 + 提交，出现行内成功反馈且 git log -1 一致。
 func TestEnvironmentGitFakeModelAutoCommit(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
-	h.app.SidebarOpen = false
-	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
-	h.app.Signals.Notify()
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
+	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
+	h.app.SetSidebarOpen(false)
+	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
+	h.notifyAll()
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	const wantMsg = "feat(env): auto generated commit"
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
@@ -277,12 +277,12 @@ func TestEnvironmentGitFakeModelAutoCommit(t *testing.T) {
 // 绑定本地 bare remote 且位于默认分支 main，点击推送先弹确认框（取消不推送），确认后成功推送至 bare remote。
 func TestEnvironmentGitDefaultBranchPushConfirm(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
-	h.app.SidebarOpen = false
-	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
-	h.app.Signals.Notify()
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
+	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
+	h.app.SetSidebarOpen(false)
+	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
+	h.notifyAll()
 
 	bareDir := t.TempDir()
 	runEnvTestGit(t, bareDir, "init", "--bare")
@@ -356,12 +356,12 @@ func TestEnvironmentGitDefaultBranchPushConfirm(t *testing.T) {
 // 在环境卡片分支菜单搜索并新建切换 feat/env-smoke 后，环境卡片分支行与底部输入框分支芯片同步更新。
 func TestEnvironmentGitBranchCreateSyncsComposerChip(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
-	h.app.SidebarOpen = false
-	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
-	h.app.Signals.Notify()
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
+	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
+	h.app.SetSidebarOpen(false)
+	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
+	h.notifyAll()
 
 	cwd := initEnvTestRepo(t, "main")
 	seedEnvProjectSession(t, h, "分支新建与底条同步", cwd, true)
@@ -383,7 +383,7 @@ func TestEnvironmentGitBranchCreateSyncsComposerChip(t *testing.T) {
 
 	const newBranch = "feat/env-smoke"
 	h.app.MainWindow().EnvCard.SetBranchQuery(newBranch)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	createLabel := m.EnvGitCreateBranch(newBranch)
@@ -411,12 +411,12 @@ func TestEnvironmentGitBranchCreateSyncsComposerChip(t *testing.T) {
 // 同一 cwd 处于 gitStatusBusy 时，打开卡片、悬停刷新与展开菜单绝不并发重复触发 git status，且单帧构建耗时 < 16ms。
 func TestEnvironmentGitSingleFlightAndFrameBudget(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
-	h.app.SidebarOpen = false
-	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
-	h.app.Signals.Notify()
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
+	h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
+	h.app.SetSidebarOpen(false)
+	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
+	h.notifyAll()
 
 	cwd := initEnvTestRepo(t, "main")
 	seedEnvProjectSession(t, h, "单飞并发与帧时预算", cwd, true)
@@ -429,7 +429,8 @@ func TestEnvironmentGitSingleFlightAndFrameBudget(t *testing.T) {
 	// 模拟同目录正在刷新（GitStatusBusy == true），验证连续渲染、悬停与回调均不会递增 GitStatusGen。
 	cacheEntry := h.app.WorkspaceCacheEntryFor(cwd)
 	cacheEntry.GitStatusBusy = true
-	h.app.Signals.Notify()
+	h.app.Workspace.BumpWorkspace()
+	h.notifyAll()
 	genBefore := cacheEntry.GitStatusGen
 
 	m := locales.In("zh-Hans")
@@ -459,7 +460,8 @@ func TestEnvironmentGitSingleFlightAndFrameBudget(t *testing.T) {
 		t.Fatalf("gitStatusBusy=true 期间同一 cwd 触发了并发重复刷新: before=%d after=%d", genBefore, cacheEntry.GitStatusGen)
 	}
 	cacheEntry.GitStatusBusy = false
-	h.app.Signals.Notify()
+	h.app.Workspace.BumpWorkspace()
+	h.notifyAll()
 	h.settle()
 
 	// 稳态帧时预算：连续构建 20 帧环境卡片打开态（含分支与 Git 操作两节），断言每帧 < 16ms。
@@ -502,13 +504,13 @@ func TestEnvironmentGitReviewRowShowsRealDiffCountsAndRefreshes(t *testing.T) {
 			if outDir != "" {
 				h.tester.SetScale(2)
 			}
-			h.app.Prefs.AutoTitle = state.BoolPtr(false)
-			h.app.Prefs.ReduceMotion = "on"
-			h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
-			h.app.SidebarOpen = false
-			h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+			h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+			h.app.Prefs.SetReduceMotion("on")
+			h.app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
+			h.app.SetSidebarOpen(false)
+			h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 			appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, tc.theme)
-			h.app.Signals.Notify()
+			h.notifyAll()
 
 			cwd := initEnvTestRepo(t, "main")
 			if err := os.WriteFile(filepath.Join(cwd, "README.md"), []byte("line-1\nline-2\nline-3\n"), 0o644); err != nil {

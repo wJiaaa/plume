@@ -78,7 +78,9 @@ func TestFrameDiagnosticsSessionSwitchAndNoPrefetchWhenClosed(t *testing.T) {
 	// 切换到 sess-B：闭包实时返回 sess-B 与其子任务。
 	a.CurrentID = "sess-B"
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-B"})
-	a.Signals.Notify(kit.DomainChat, kit.DomainOverlays, kit.DomainPanel)
+	a.SyncStageNav()
+	a.PanelSignals().BumpFrame()
+	a.PanelSignals().BumpPanelModal()
 	tt.Frame()
 	if th.SessionID() != "sess-B" {
 		t.Fatalf("切会话后任务宿主闭包应实时指向 sess-B：tasks=%q", th.SessionID())
@@ -96,12 +98,12 @@ func TestFramePanelResizerSwitchesSessionSlotAndNoPanelRectWrite(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-A",
-		Prefs: state.Preferences{
+		Prefs: state.NewPrefsStore(state.Preferences{
 			PanelSessions: map[string]state.SavedPanelState{
 				"sess-A": {Open: true, Width: 360, Tabs: []state.SavedPanelTab{{Kind: string(state.PanelFiles), Key: string(state.PanelFiles)}}},
 				"sess-B": {Open: true, Width: 400, Tabs: []state.SavedPanelTab{{Kind: string(state.PanelFiles), Key: string(state.PanelFiles)}}},
 			},
-		},
+		}),
 	}
 	h := &Host{
 		SessionActions: &stubFrameSessionActions{
@@ -141,7 +143,8 @@ func TestFramePanelResizerSwitchesSessionSlotAndNoPanelRectWrite(t *testing.T) {
 	// 1. 在不重建 BuildPanelResizer 的前提下切换会话到 sess-B 并拖拽分隔条。
 	a.CurrentID = "sess-B"
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-B"})
-	a.Signals.Notify(kit.DomainChat, kit.DomainLayout)
+	a.SyncStageNav()
+	a.BumpPanelGeom()
 	tt.Frame()
 
 	rb := resizerEl.Bounds()
@@ -164,7 +167,7 @@ func TestFramePanelResizerSwitchesSessionSlotAndNoPanelRectWrite(t *testing.T) {
 	if slotB.Width <= 400 {
 		t.Fatalf("切会话后拖拽分隔条应更新新会话 sess-B 槽位宽度：got=%v", slotB.Width)
 	}
-	if savedB := a.Prefs.PanelSessions["sess-B"]; savedB.Width != slotB.Width {
+	if savedB := a.Prefs.PanelSessions()["sess-B"]; savedB.Width != slotB.Width {
 		t.Fatalf("松手提交后应将 sess-B 新宽度落盘到 Prefs.PanelSessions：want=%v got=%v", slotB.Width, savedB.Width)
 	}
 
@@ -175,11 +178,11 @@ func TestFramePanelResizerClearsChatScrollbarThumb(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-resizer-clear",
-		Prefs: state.Preferences{
+		Prefs: state.NewPrefsStore(state.Preferences{
 			PanelSessions: map[string]state.SavedPanelState{
 				"sess-resizer-clear": {Open: true, Width: 394, Tabs: []state.SavedPanelTab{{Kind: string(state.PanelFiles), Key: string(state.PanelFiles)}}},
 			},
-		},
+		}),
 	}
 	h := &Host{SessionActions: &stubFrameSessionActions{}}
 	ctrl := NewController(a, h)

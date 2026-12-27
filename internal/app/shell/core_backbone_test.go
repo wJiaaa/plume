@@ -211,10 +211,9 @@ func TestProjectConfigTighteningAndPermissionModes(t *testing.T) {
 
 	// 尝试切全局默认到「完全访问」必须弹确认对话框。
 	h.app.MainWindow().OpenGlobalBypassConfirm()
-	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
-	if h.app.MainWindow().Confirms.Bypass == nil || !h.tester.HasText(locales.In("zh-Hans").PermBypassGlobalConfirmTitle()) {
-		t.Fatalf("切到完全访问前应弹确认框，bypassConfirm=%+v texts=%q", h.app.MainWindow().Confirms.Bypass, h.tester.Texts())
+	if h.app.MainWindow().Confirms.PeekBypass() == nil || !h.tester.HasText(locales.In("zh-Hans").PermBypassGlobalConfirmTitle()) {
+		t.Fatalf("切到完全访问前应弹确认框，bypassConfirm=%+v texts=%q", h.app.MainWindow().Confirms.PeekBypass(), h.tester.Texts())
 	}
 	if err := h.tester.Click(locales.In("zh-Hans").PermBypassGlobalConfirmButton()); err != nil {
 		t.Fatal(err)
@@ -273,11 +272,12 @@ func TestFileTreeAndFilePreviewPanels(t *testing.T) {
 	if len(h.app.Projects) > 0 {
 		projID = h.app.Projects[len(h.app.Projects)-1].ID
 	}
-	h.app.Sessions = append(h.app.Sessions, session.Summary{ID: "s-files-preview", Title: "文件树会话", ProjectID: projID, CWD: projDir})
-	h.app.CurrentID = "s-files-preview"
+	h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{ID: "s-files-preview", Title: "文件树会话", ProjectID: projID, CWD: projDir}))
+	h.app.CommitActiveSession("s-files-preview")
+	h.app.SyncStageNav()
 	h.app.Composer.Panes.EnsureInit()
 	h.app.Composer.Panes.Primary.SessionID = "s-files-preview"
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// ⌘P 打开「项目文件」面板并加载文件树。
@@ -392,8 +392,9 @@ func TestGitPanelInspectDiffStageAndCommit(t *testing.T) {
 		h.tester.Frame()
 		return !h.tester.HasText(locales.In("zh-Hans").GitDiffLoading())
 	})
-	h.app.Prefs.DiffSplit = true
-	h.app.Signals.Notify(kit.DomainPanel)
+	h.app.Prefs.SetDiffSplit(true)
+	h.app.PanelSignals().BumpGit()
+	h.app.PanelSignals().BumpFrame()
 	h.tester.Frame()
 
 	// 点击分区头「全部暂存」并通过提交弹窗提交。
@@ -446,9 +447,9 @@ func TestMultiStepToolGroupCardsApprovalAndPersistence(t *testing.T) {
 	}
 	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
 	// 切到「请求批准」档：read 自动放行，edit 会弹审批卡并带 editor.DiffView。
-	h.app.Prefs.PermissionMode = string(agent.PermissionAsk)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Signals.Notify()
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionAsk))
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.notifyAll()
 	h.settle()
 
 	readArgs, _ := json.Marshal(map[string]any{"path": "app.txt"})
@@ -506,8 +507,8 @@ func TestMultiStepToolGroupCardsApprovalAndPersistence(t *testing.T) {
 	h.applyUntil("审批卡出现", func() bool { return len(h.app.AgentRuntime.Approvals) == 1 })
 	h.settle()
 
-	if h.app.AgentRuntime.Approvals[0].DiffState == nil {
-		t.Fatal("edit 审批卡应内嵌 editor.DiffState 预览")
+	if h.app.AgentRuntime.Approvals[0].DiffDoc == nil {
+		t.Fatal("edit 审批卡应内嵌共享 DiffDocument 预览")
 	}
 	if !h.tester.HasText("允许一次") || !h.tester.HasText("拒绝") {
 		t.Fatalf("审批卡应显示允许/拒绝按钮，画面上是 %q", h.tester.Texts())
@@ -557,8 +558,8 @@ func TestMultiStepToolGroupCardsApprovalAndPersistence(t *testing.T) {
 	if editEntry == nil {
 		t.Fatal("找不到 edit 工具调用记录")
 	}
-	if editEntry.DiffState == nil {
-		t.Fatal("点击展开单次 edit 工具组应直接构造内嵌 DiffState")
+	if editEntry.DiffDoc == nil {
+		t.Fatal("点击展开单次 edit 工具组应直接构造共享 DiffDocument")
 	}
 
 	// 模拟重启从 SQLite 重新加载会话：tool_result 不应画成用户气泡，工具组卡片保留完整 diff。
@@ -601,9 +602,10 @@ func TestApprovalDenyAndCancelCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
-	h.app.Prefs.PermissionMode = string(agent.PermissionAsk)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Signals.Notify()
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionAsk))
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 
 	writeArgs, _ := json.Marshal(map[string]any{"path": "keep.txt", "content": "overwritten\n"})
@@ -731,7 +733,7 @@ func TestComposerWorkspaceTrayProjectBranchAndChanges(t *testing.T) {
 		t.Fatalf("⇧⌘R 应打开 Git 面板：panelOpen=%v tab=%+v", h.app.panelCtrl.IsPanelOpen(), tab)
 	}
 	h.setPanelOpen(false)
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	h.syncLayoutSignals()
 	h.settle()
 
 	// 加载分支列表并切换到 dev 分支，验证工作区 Git 状态同步更新。

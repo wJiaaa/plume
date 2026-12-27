@@ -100,10 +100,12 @@ func TestCloseLeftRightDeleteArchiveAndDisable(t *testing.T) {
 
 	// 4. 模拟宿主 openSession 直接切焦到另一屏（回调 OnPaneFocusChanged）：控制器同步切焦且不双开同会话。
 	h.stage.CloseScreen("s1")
-	h.app.CurrentID = "s1"
+	h.app.CommitActiveSession("s1")
+	h.app.SyncStageNav()
 	h.stage.OpenSplit("s2") // s1 left unfocused, s2 right focused
-	h.app.CurrentID = "s1"
+	h.app.CommitActiveSession("s1")
 	h.app.Composer.Panes.SetActive(pane.PrimaryID)
+	h.app.SyncStageNav()
 	h.stage.OnPaneFocusChanged("s1")
 	if st := h.stage.Controller().State(); !st.Active || st.FocusedSide != pane.SplitSideLeft || st.OtherSessionID != "s2" {
 		t.Fatalf("external OnPaneFocusChanged must sync controller cleanly: %+v", st)

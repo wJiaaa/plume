@@ -112,7 +112,7 @@ func (c *startPageController) buildBackgroundPopoverPanel(
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Text(panelLocFn(locales.Messages.BrowserStartBgTitle)).Style(
 					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 				)
 				action.IconButton(action.IconSpec{
 					Key:       "sp-bg-close",
@@ -198,7 +198,7 @@ func (c *startPageController) buildBackgroundPopoverPanel(
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 						ui.Text(panelLocFn(locales.Messages.BrowserStartBgBlurToggle)).Style(
 							s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
-							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+							s.TextColor(s.Palette.TextMuted),
 						)
 						form.Switch("sp-bg-blur-sw", panelLocFn(locales.Messages.BrowserStartBgBlurToggle), blurSig, func(on bool) {
 							v := on
@@ -211,7 +211,7 @@ func (c *startPageController) buildBackgroundPopoverPanel(
 						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space8)).Children(func() {
 							ui.Text(panelLocFn(locales.Messages.BrowserStartBgBlurLevel)).Style(
 								s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
-								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+								s.TextColor(s.Palette.TextMuted),
 							)
 							m := panelLocNow()
 							form.Segmented("sp-bg-blur-lvl", levelSig, []string{
@@ -307,7 +307,7 @@ func (c *startPageController) buildAppEditorDialog(r ui.Reader[theme.Palette], u
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 					ui.Text(titleFn).Style(
 						s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+						s.TextColor(s.Palette.Text),
 					)
 					type previewKey struct {
 						name, url, text, color, iconFile string
@@ -555,7 +555,7 @@ func (c *startPageController) buildAddEngineDialog(r ui.Reader[theme.Palette]) {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space12)).Children(func() {
 				ui.Text(panelLocFn(locales.Messages.BrowserStartEngineAddTitle)).Style(
 					s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 				)
 				form.Field(form.FieldSpec{
 					Key:   "sp-eng-name-field",

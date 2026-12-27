@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/tokens/theme"
 )
@@ -50,7 +49,7 @@ func TestComposerInlineQuoteChipsFlowUndoAndPreviewAnchor(t *testing.T) {
 	tt := ui.NewTester(func() {
 		p := theme.Compute(dark, theme.AccentBlue, 0.5)
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Justify(s.End)).Children(func() {
-			v.buildComposerFor(false, cp)
+			v.buildComposerFor(PersistentOptions{}, cp)
 		})
 	}, 760, 260)
 	settle := func() {
@@ -80,7 +79,7 @@ func TestComposerInlineQuoteChipsFlowUndoAndPreviewAnchor(t *testing.T) {
 		From:          "assistant",
 		PendingInsert: true,
 	})
-	a.Signals.Notify(kit.DomainComposer)
+	a.Composer.ComposerSignals().BumpDraft()
 	settle()
 
 	if a.Composer.Input != "测试 【quote:q-1】" {
@@ -107,7 +106,7 @@ func TestComposerInlineQuoteChipsFlowUndoAndPreviewAnchor(t *testing.T) {
 		From:          "assistant",
 		PendingInsert: true,
 	})
-	a.Signals.Notify(kit.DomainComposer)
+	a.Composer.ComposerSignals().BumpDraft()
 	settle()
 
 	if a.Composer.Input != "测试 【quote:q-1】测试完全 【quote:q-2】" {
@@ -124,7 +123,7 @@ func TestComposerInlineQuoteChipsFlowUndoAndPreviewAnchor(t *testing.T) {
 	lightTT := ui.NewTester(func() {
 		p := theme.Compute(false, theme.AccentBlue, 0.5)
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Justify(s.End)).Children(func() {
-			v.buildComposerFor(false, cp)
+			v.buildComposerFor(PersistentOptions{}, cp)
 		})
 	}, 760, 260)
 	for range 3 {
@@ -166,7 +165,7 @@ func TestComposerInlineQuoteChipsFlowUndoAndPreviewAnchor(t *testing.T) {
 
 	// 6. 外部移除第 1 条引用（如预览弹窗移除按钮或 RemoveQuote），下一帧自动清理文档孤立芯片并收敛空格。
 	a.Composer.RemoveQuoteByID("q-1")
-	a.Signals.Notify(kit.DomainComposer)
+	a.Composer.ComposerSignals().BumpDraft()
 	settle()
 	if len(a.Composer.Quotes) != 1 || strings.Contains(a.Composer.Input, "quote:q-1") || !strings.Contains(a.Composer.Input, "quote:q-2") {
 		t.Fatalf("外部移除引文后应自动清理文档中对应芯片：quotes=%+v input=%q", a.Composer.Quotes, a.Composer.Input)
@@ -175,9 +174,9 @@ func TestComposerInlineQuoteChipsFlowUndoAndPreviewAnchor(t *testing.T) {
 
 	// 7. 窄栏（360px 侧边子会话宽度）下芯片宽度自动钳制不溢出。
 	narrow := ui.NewTester(func() {
-		p := kit.PlumePalette(true, theme.AccentBlue, 0.5)
+		p := theme.Compute(true, theme.AccentBlue, 0.5)
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Justify(s.End)).Children(func() {
-			v.buildComposerFor(false, cp)
+			v.buildComposerFor(PersistentOptions{}, cp)
 		})
 	}, 360, 220)
 	for range 3 {

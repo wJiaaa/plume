@@ -1,8 +1,7 @@
-// avatar.go 渲染圆形动物头像、4×4 头像选择浮层、群聊回复状态扫光短语（buildTurnStatus）及回合锚定视口重算辅助函数。
+// avatar.go 渲染圆形动物头像、4×4 头像选择浮层、群头像叠放角标与回复状态扫光短语（buildTurnStatus）。
 package bots
 
 import (
-	"math"
 	"strconv"
 	"time"
 
@@ -10,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/motion"
@@ -71,7 +69,7 @@ type avatarPickerSpec struct {
 func buildAvatarPicker(spec avatarPickerSpec) {
 	r := theme.Reader()
 	keys := spec.deps.Avatar.Keys
-	overlay.PopoverHost(spec.open.Get, overlay.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(spec.open.Get, func() {
 		used := spec.used()
 		overlay.Popover(overlay.PopoverSpec{
 			Key:       spec.key + "-pop",
@@ -148,7 +146,7 @@ func buildAvatarPileWithCount(key string, deps hostKit, keys func() []string, si
 				s.Position(s.Absolute), s.Right(0), s.Bottom(0),
 				s.Height(13), s.Padding(0, 3), s.Radius(6.5), s.BorderWidth(1),
 				s.Align(s.Center), s.Justify(s.Center),
-				s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Card })),
+				s.Background(s.Palette.Surface),
 				s.BorderColor(theme.ColorOf(r, ring)),
 			).Children(func() {
 				ui.Text(func() string {
@@ -158,7 +156,7 @@ func buildAvatarPileWithCount(key string, deps hostKit, keys func() []string, si
 					return ""
 				}).Style(
 					s.FontSize(9), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					s.TextColor(s.Palette.TextMuted),
 				)
 			})
 		})
@@ -278,10 +276,7 @@ func buildTurnStatus(key string, isWaiting func() bool, runningText func() strin
 		if ghostEl.Valid() {
 			ghostEl.Repaint()
 		}
-		startAt := time.Now()
-		if cur := ui.Current(); cur != nil {
-			startAt = cur.Now()
-		}
+		startAt := ui.Current().Now()
 		loop := ui.OnFrame(func(f ui.Frame) bool {
 			if ui.Untrack(readReduced) {
 				reset()
@@ -309,94 +304,4 @@ func buildTurnStatus(key string, isWaiting func() bool, runningText func() strin
 		})
 		stopLoop = loop.Stop
 	})
-}
-
-func (a *groupTurnAnchor) bindEditRow(seq int64, el ui.Element) {
-	a.editRowSeq, a.editRowEl = seq, el
-}
-
-func (a *groupTurnAnchor) editRowTopInContent(seq int64) (float32, bool) {
-	if !a.contentEl.Valid() || !a.editRowEl.Valid() || a.editRowSeq != seq {
-		return 0, false
-	}
-	return max(0, a.editRowEl.Bounds().Y-a.contentEl.Bounds().Y), true
-}
-
-func (a *groupTurnAnchor) bindUserRow(seq int64, el ui.Element) {
-	if seq <= 0 {
-		return
-	}
-	if a.userRows == nil {
-		a.userRows = make(map[int64]ui.Element)
-	}
-	a.userRows[seq] = el
-	ui.OnCleanup(func() {
-		if a.userRows[seq] == el {
-			delete(a.userRows, seq)
-		}
-	})
-}
-
-func (a *groupTurnAnchor) userRowTopInContent(seq int64) (float32, bool) {
-	if !a.contentEl.Valid() || seq <= 0 {
-		return 0, false
-	}
-	el, ok := a.userRows[seq]
-	if !ok || !el.Valid() {
-		return 0, false
-	}
-	if el.LayoutBounds().H <= 0 {
-		return 0, false
-	}
-	return max(0, el.LayoutBounds().Y-a.contentEl.LayoutBounds().Y), true
-}
-
-func (a *groupTurnAnchor) realContentH() float32 {
-	if !a.contentEl.Valid() {
-		return 0
-	}
-	return a.contentEl.Bounds().H
-}
-
-func (a *groupTurnAnchor) viewH() float32 {
-	if a.listEl == nil || !a.listEl.Valid() {
-		return 0
-	}
-	return a.listEl.Bounds().H
-}
-
-// retargetMinHeight 按当前列表视口高度重算锚定最小高；非滑行期若内容已填满新目标空间则立即收掉留白并恢复跟随。
-func (a *groupTurnAnchor) retargetMinHeight(curMin, realH float32) (float32, bool) {
-	viewH := a.viewH()
-	if viewH <= 0.5 {
-		return curMin, false
-	}
-	targetSpace := layout.ComputeTurnAnchorTargetSpace(viewH, composerGap)
-	if targetSpace <= 0.5 {
-		if !a.gliding {
-			a.clear()
-			if a.follow != nil && !a.follow.Peek() {
-				a.follow.Set(true)
-			}
-			return 0, true
-		}
-		return curMin, false
-	}
-	if top, ok := a.userRowTopInContent(a.seq); ok && math.Abs(float64(top-a.bubbleTopY)) > 0.5 {
-		// 异步刷新期间 startForMessage 读取的 realContentH 可能已含新增高度，用已布局行顶边校准。
-		a.bubbleTopY = top
-	}
-	wantMin := a.bubbleTopY + targetSpace
-	if !a.gliding && realH >= wantMin-0.5 {
-		a.clear()
-		if a.follow != nil && !a.follow.Peek() {
-			a.follow.Set(true)
-		}
-		return 0, true
-	}
-	if math.Abs(float64(wantMin-curMin)) > 0.5 {
-		a.minHeight.Set(wantMin)
-		return wantMin, false
-	}
-	return curMin, false
 }

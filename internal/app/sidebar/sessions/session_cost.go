@@ -320,8 +320,8 @@ func (a *view) ensureSessionCardStats(summary session.Summary) (session.Stats, s
 				HasSpend:  hasSpend,
 				Loaded:    true,
 			})
-			// NotifyHoverCardStats 仅唤醒已挂载的悬停卡片内容区，无需广播粗粒度 DomainSidebar 重刷整棵侧栏。
-			a.app.MainWindow().NotifyHoverCardStats()
+			// BumpHoverStats 仅唤醒已挂载的悬停卡片内容区，无需刷新会话列表或整棵侧栏。
+			a.app.SidebarSignals().BumpHoverStats()
 		})
 	}()
 	if cached, ok := hc.StatsCache[summary.ID]; ok && cached.Loaded {

@@ -23,7 +23,6 @@ import (
 	viewsbrowser "plume/internal/app/pluginviews/web/browser"
 	viewspreview "plume/internal/app/pluginviews/web/preview"
 	"plume/internal/app/state/extensions/browserdata"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
 	"plume/internal/ui/engines/pluginsurface"
@@ -121,11 +120,6 @@ func (h *Host) browserPanelDeps(v pluginsurface.View) viewsbrowser.Deps {
 		}
 		h.pushToast(ui.Toast{Title: text, Type: tp})
 	}
-	onSettings := func() {
-		if app != nil {
-			app.Signals.Notify(kit.DomainSettings)
-		}
-	}
 	var onNewTab func() bool
 	if !v.Popout {
 		onNewTab = func() bool {
@@ -143,7 +137,14 @@ func (h *Host) browserPanelDeps(v pluginsurface.View) viewsbrowser.Deps {
 		WebViewAvailable: mygo.WebViewAvailable,
 		Focused:          h.hasAnyWindowFocused,
 		BuildViewportStack: func(stageSize ui.Reader[ui.Size], activeTabID ui.Reader[string], suppressed ui.Reader[bool]) {
-			BuildBrowserPersistentWebViewStack(theme.Reader(), svc, panelCtrl, bctrl, resolvePoolSID, surfID, v.Popout, stageSize, activeTabID, suppressed)
+			modalOccluded := h.watchMainModalBackdrop(v.Popout)
+			effSuppressed := suppressed
+			if modalOccluded != nil {
+				effSuppressed = ui.NewMemo(func() bool {
+					return (suppressed != nil && suppressed.Get()) || modalOccluded.Get()
+				})
+			}
+			BuildBrowserPersistentWebViewStack(theme.Reader(), svc, panelCtrl, bctrl, resolvePoolSID, surfID, v.Popout, stageSize, activeTabID, effSuppressed)
 		},
 		Favicon: func(tabID string) *ui.Bitmap {
 			if svc == nil {
@@ -268,7 +269,7 @@ func (h *Host) browserPanelDeps(v pluginsurface.View) viewsbrowser.Deps {
 		},
 		OnNewTab:    onNewTab,
 		OnNewWindow: onNewWindow,
-		StartPage:   NewBrowserStartPageDeps(svc, h.lifeCtx, notify, onSettings),
+		StartPage:   NewBrowserStartPageDeps(svc, h.lifeCtx, notify, nil),
 	}
 }
 

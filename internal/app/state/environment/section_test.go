@@ -309,7 +309,8 @@ func TestCardBodyLastSectionVerticalSymmetry(t *testing.T) {
 	renderCase := func(t *testing.T, live, collapsedLast, withFoot bool) (*State, *rowRefs, *ui.Tester) {
 		t.Helper()
 		m := testMessages()
-		st := &State{DockedActive: live}
+		st := &State{}
+		st.SetDockedActive(live)
 		refs := &rowRefs{}
 		prefs := Prefs{Open: true}
 		if collapsedLast {
@@ -420,5 +421,13 @@ func TestCardBodyLastSectionVerticalSymmetry(t *testing.T) {
 			assertNear(t, "展开末组内容行到底边框内距", bottomGap, theme.Space2+theme.Space4)
 			assertCleanTester(t, tt)
 		})
+	}
+}
+
+func TestResetForSessionOutsideWindowClearsBranchQueryWithoutPanic(t *testing.T) {
+	st := &State{ActiveSessionID: "s1", ActiveCWD: "/repo/a", BranchQuery: "feat", branchQuerySig: ui.NewSignal("feat")}
+	st.ResetForSession("s2", "/repo/b")
+	if st.BranchQuery != "" || st.branchQuerySig.Peek() != "" {
+		t.Fatalf("窗外切换会话应清空分支筛选且不 panic：plain=%q sig=%q", st.BranchQuery, st.branchQuerySig.Peek())
 	}
 }

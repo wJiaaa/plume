@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -45,9 +44,17 @@ func (a *view) popoutPluginTabMeta(ref statewf.PanelTabRef, m locales.Messages) 
 	return a.host.PanelTabMeta(ref.ID, ref.Kind, m)
 }
 
+func (a *view) watchPopoutPluginTabMeta() {
+	pSig := a.app.PanelSignals()
+	_, _ = pSig.WatchFrame(), pSig.WatchTabMeta()
+	ps := a.app.PluginsSignals()
+	_, _ = ps.WatchCatalog(), ps.WatchUIMount()
+}
+
 // buildPopoutHeaderTitleOrInlineTabs 在插件提供 InlineTabs 时直接把子标签铺入独立弹出窗顶栏，
 // 否则回落为常规图标 + 标题，彻底消除独立浏览器弹出窗的双重导航栏。
-func (a *view) buildPopoutHeaderTitleOrInlineTabs(pw *PanelPopoutWindow, pal ui.Reader[theme.Palette], c *ui.Context) {
+func (a *view) buildPopoutHeaderTitleOrInlineTabs(pw *PanelPopoutWindow, pal ui.Reader[theme.Palette]) {
+	c := ui.Current()
 	inlineVer := ui.NewSignal(uint64(0))
 	// 挂载期严禁追踪 Locale 信号，避免切换语言导致整个弹出窗 body 重建。
 	if meta, ok := a.popoutPluginTabMeta(pw.TabRef, locales.In(ui.Untrack(locales.ActiveLocale))); ok && meta.Watch != nil && c != nil {
@@ -60,16 +67,14 @@ func (a *view) buildPopoutHeaderTitleOrInlineTabs(pw *PanelPopoutWindow, pal ui.
 	}
 
 	hasInlineMemo := ui.NewMemo(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainPanel)
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		a.watchPopoutPluginTabMeta()
 		_ = inlineVer.Get()
 		meta, ok := a.popoutPluginTabMeta(pw.TabRef, locales.In(locales.ActiveLocale()))
 		return ok && len(meta.InlineTabs) > 0
 	})
 
 	hasNewWindowMemo := ui.NewMemo(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainPanel)
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		a.watchPopoutPluginTabMeta()
 		_ = inlineVer.Get()
 		meta, ok := a.popoutPluginTabMeta(pw.TabRef, locales.In(locales.ActiveLocale()))
 		return ok && meta.OnNewWindow != nil
@@ -79,15 +84,15 @@ func (a *view) buildPopoutHeaderTitleOrInlineTabs(pw *PanelPopoutWindow, pal ui.
 		a.buildPopoutInlineTabStrip(pw, pal, inlineVer, hasNewWindowMemo)
 	}, func() {
 		ui.Icon(func() *ui.SVG {
-			a.app.Signals.Watch(kit.DomainPanel)
+			pSig := a.app.PanelSignals()
+			_, _ = pSig.WatchFrame(), pSig.WatchTabMeta()
 			if a.host.PanelTabIcon != nil {
 				return a.host.PanelTabIcon(pw.TabRef)
 			}
 			return icons.Folder
 		}).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 		ui.Text(func() string {
-			a.app.Signals.Watch(kit.DomainPanel)
-			a.app.Signals.Watch(kit.DomainPlugins)
+			a.watchPopoutPluginTabMeta()
 			m := locales.In(c.Locale())
 			if meta, ok := a.popoutPluginTabMeta(pw.TabRef, m); ok && strings.TrimSpace(meta.Title) != "" {
 				return strings.TrimSpace(meta.Title)
@@ -97,10 +102,7 @@ func (a *view) buildPopoutHeaderTitleOrInlineTabs(pw *PanelPopoutWindow, pal ui.
 			}
 			return ""
 		}).Style(
-			s.FontSize(func() float32 {
-				a.app.Signals.Watch(kit.DomainSettings)
-				return a.app.Prefs.FontSizeValue()
-			}),
+			s.FontSize(a.app.Prefs.FontSizeValue),
 			s.FontWeight(400), s.TextColor(s.Palette.Text),
 			s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 		)
@@ -116,7 +118,7 @@ func (a *view) buildPopoutNewWindowButton(pw *PanelPopoutWindow, pal ui.Reader[t
 		Icon:             icons.ExternalLink,
 		Label:            locales.BrowserNewWindow,
 		Tooltip:          locales.BrowserNewWindow,
-		TooltipPlacement: kit.TooltipBottom,
+		TooltipPlacement: theme.TooltipBottom,
 		Size:             22,
 		IconSize:         12.5,
 		ShrinkZero:       true,
@@ -132,8 +134,7 @@ func (a *view) buildPopoutInlineTabStrip(pw *PanelPopoutWindow, pal ui.Reader[th
 	scrollSt := ui.NewScrollState()
 	inlineCtxMenu := overlay.NewPointMenuController[string]()
 	idsMemo := ui.NewMemoFunc(func() []string {
-		_ = a.app.Signals.Watch(kit.DomainPanel)
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		a.watchPopoutPluginTabMeta()
 		_ = inlineVer.Get()
 		meta, ok := a.popoutPluginTabMeta(pw.TabRef, locales.In(locales.ActiveLocale()))
 		if !ok {
@@ -147,8 +148,7 @@ func (a *view) buildPopoutInlineTabStrip(pw *PanelPopoutWindow, pal ui.Reader[th
 	}, slices.Equal)
 
 	activeIDMemo := ui.NewMemo(func() string {
-		_ = a.app.Signals.Watch(kit.DomainPanel)
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		a.watchPopoutPluginTabMeta()
 		_ = inlineVer.Get()
 		meta, ok := a.popoutPluginTabMeta(pw.TabRef, locales.In(locales.ActiveLocale()))
 		if !ok || len(meta.InlineTabs) == 0 {
@@ -251,7 +251,7 @@ func (a *view) buildPopoutInlineTabStrip(pw *PanelPopoutWindow, pal ui.Reader[th
 			Icon:             icons.Plus,
 			Label:            locales.BrowserNewTab,
 			Tooltip:          locales.BrowserNewTab,
-			TooltipPlacement: kit.TooltipBottom,
+			TooltipPlacement: theme.TooltipBottom,
 			Size:             22,
 			IconSize:         13,
 			ShrinkZero:       true,
@@ -280,8 +280,7 @@ func (a *view) buildPopoutInlineTabChip(
 ) {
 	controlCursor := theme.ControlCursor()
 	readInline := func() (stateplugins.PanelInlineTab, bool) {
-		_ = a.app.Signals.Watch(kit.DomainPanel)
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		a.watchPopoutPluginTabMeta()
 		_ = inlineVer.Get()
 		meta, ok := a.popoutPluginTabMeta(pw.TabRef, locales.In(locales.ActiveLocale()))
 		if !ok {
@@ -474,7 +473,7 @@ func (a *view) buildPopoutInlineTabChip(
 				},
 			})
 			closeBtn.Children(func() {
-				kit.AnimatedIcon("pw-inline-tab-close-ico-"+keySuffix, icons.Close, 11, s.Color{}, closeHoverSig)
+				action.AnimatedIcon("pw-inline-tab-close-ico-"+keySuffix, icons.Close, 11, s.Color{}, closeHoverSig)
 			})
 		})
 	})

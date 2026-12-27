@@ -22,16 +22,13 @@ import (
 	"plume/internal/app/shell/turnctl"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/infra/locales"
-	collabsessions "plume/internal/plugin/builtin/collab/sessions"
 	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
 	pluginruntime "plume/internal/plugin/runtime"
-	"plume/internal/plugin/runtime/capext"
 )
 
 // StartTurnFunc 描述在 UI 主线程带显式触发因果启动单轮对话的唯一发轮入口，通常由组合根直接绑定 turnctl.Controller.StartTurnAs。
@@ -229,10 +226,6 @@ func (h *Host) WireCollabHub(bind HubControllerBinder) func() {
 		})
 	}
 	if ledger != nil {
-		var store *session.Store
-		if rt.Data != nil {
-			store = rt.Data.Store
-		}
 		ledger.SetOnChange(func(rec delivery.LetterReceipt) {
 			if !isActive() {
 				return
@@ -244,23 +237,14 @@ func (h *Host) WireCollabHub(bind HubControllerBinder) func() {
 			}
 			rt.Dispatch(func() {
 				if isActive() && h.app != nil {
-					h.app.Signals.Notify(kit.DomainChat)
+					if sig := h.app.SessionSignal(rec.Letter.FromSessionID); sig != nil {
+						sig.BumpMessages()
+					}
+					if sig := h.app.SessionSignal(rec.Letter.ToSessionID); sig != nil {
+						sig.BumpMessages()
+					}
+					h.app.BumpApprovals()
 				}
-			})
-			rt.Spawn(func() {
-				if !isActive() {
-					return
-				}
-				ctx, cancel := context.WithTimeout(cmp.Or(rt.LifeCtx, context.Background()), 5*time.Second)
-				defer cancel()
-				h.InvokeRunningPluginUIRPC(
-					ctx,
-					collabsessions.PluginID,
-					collabsessions.SendMessageCardSlotID,
-					rec.Letter.FromSessionID,
-					capext.PeerLetterChangedRPCMethod,
-					capext.BuildPeerLetterChangedPayload(ctx, store, rec),
-				)
 			})
 		})
 		h.SyncAwaitingLetters()

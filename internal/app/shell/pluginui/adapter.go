@@ -19,9 +19,7 @@ import (
 	"plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/engines/pluginsurface"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -59,11 +57,12 @@ type ExternalUIAdapter struct {
 	surfaceCache      atomic.Pointer[slotSurfaceCache]
 	railMetersMounted atomic.Pointer[railMeterMountMark]
 	invalidationSeq   atomic.Uint64
-	closePrompt       atomic.Pointer[panelClosePrompt]
+	closePrompts      atomic.Pointer[map[string]*panelClosePrompt]
 	promptNotif       uiNotifier
-	// 仅在 UI 主线程（含 PostUI 回调）读写，用于去重同标签在途关页探测并丢弃已关页的过期结果。
+	modalRev          *ui.Signal[uint64]
+	// 仅在 UI 主线程（含 PostUI 回调）读写，用于去重同标签在途关页探测并丢弃已关页或换窗的过期结果。
 	closeCheckSeq     uint64
-	pendingCloseCheck map[closeCheckKey]uint64
+	pendingCloseCheck map[closeCheckKey]pendingCloseCheckEntry
 	nativeSlots       *nativeslots.Controller
 	tsxHost           *tsxhost.Controller
 	tsxKeepAlive      *tsxhost.PageKeepAlive
@@ -75,7 +74,10 @@ type ExternalUIAdapter struct {
 
 // NewExternalUIAdapter 构造插件双层 UI 预编译槽位适配器。
 func NewExternalUIAdapter(cfg ExternalUIAdapterConfig) *ExternalUIAdapter {
-	a := &ExternalUIAdapter{cfg: cfg}
+	a := &ExternalUIAdapter{
+		cfg:      cfg,
+		modalRev: ui.NewSignal(uint64(0)),
+	}
 	a.tsxKeepAlive = tsxhost.NewPageKeepAlive(func(surfaceID string, visible bool) {
 		if a.tsxHost != nil {
 			a.tsxHost.SetSurfaceVisible(surfaceID, visible)
@@ -98,12 +100,12 @@ func (a *ExternalUIAdapter) InvalidateCatalogCache() {
 	}
 }
 
-// BuildHTMLSurface 挂载并渲染单个外部插件隔离 HTML 视图；按槽位分层判断遮挡（设置页不受自身弹窗遮挡）。
+// BuildHTMLSurface 挂载并渲染单个外部插件隔离 HTML 视图；保活句柄与呈现分离，按槽位分层响应模态键盘焦点退位。
 func (a *ExternalUIAdapter) BuildHTMLSurface(desc SurfaceDescriptor, width, height float32) {
 	a.BuildHTMLSurfaceWithFallback(desc, width, height, nil)
 }
 
-// BuildHTMLSurfaceWithFallback 挂载并渲染单个隔离 HTML 视图；自动响应模态遮挡切换，挂载失败时回退至 fallback 或空态占位。
+// BuildHTMLSurfaceWithFallback 挂载并渲染单个隔离 HTML 视图；自动响应模态键盘焦点退位而不重载页面，挂载失败时回退至 fallback 或空态占位。
 func (a *ExternalUIAdapter) BuildHTMLSurfaceWithFallback(desc SurfaceDescriptor, width, height float32, fallback func()) bool {
 	return a.buildHTMLSurface(desc, width, height, 0, false, fallback)
 }
@@ -118,84 +120,70 @@ func (a *ExternalUIAdapter) buildHTMLSurface(desc SurfaceDescriptor, width, fixe
 	mgr, r := a.cfg.Manager, theme.Reader()
 	mgr.SyncTheme()
 	if theme.IsBound() {
-		ui.Watch(r.Get, func(next, _ theme.Palette) { mgr.SyncTheme() })
+		firstThemeSync := true
+		theme.WatchOn(r, func(_, _ theme.Palette) {
+			// 首帧已由上方 SyncTheme 完成初始化，跳过 WatchOn 首次同步触发以避免重复构建 CSS 与哈希。
+			if firstThemeSync {
+				firstThemeSync = false
+				return
+			}
+			mgr.SyncTheme()
+		})
 	}
 	title, ver := firstNonEmptyStr(desc.Title, desc.DisplayName, desc.PluginID), ui.NewSignal(mgr.UIVersion())
 	ui.OnCleanup(mgr.watchUI(ui.Current(), func() { ver.Set(mgr.UIVersion()) }))
 	heightAttr := surfaceHeightAttr(ver, mgr, desc.SurfaceID, fixedH, fallbackH, dynamicH)
-	initialOK, firstRun := false, true
-	ui.DynamicOn(func() bool {
-		_ = ver.Get()
-		return !desc.Popout && mgr.IsOccludedFor(desc.Slot)
-	}, func(occluded bool) {
-		ok := a.renderHTMLSurfaceBranch(r, mgr, ver, desc, title, width, heightAttr, occluded, fallback)
-		if firstRun {
-			firstRun, initialOK = false, ok
-		}
-	})
-	return initialOK
-}
 
-func (a *ExternalUIAdapter) renderHTMLSurfaceBranch(
-	r ui.Reader[theme.Palette], mgr *Manager, ver *ui.Signal[uint64], desc SurfaceDescriptor, title string,
-	width float32, heightAttr s.Attr, occluded bool, fallback func(),
-) bool {
-	if occluded {
-		ui.Column().Key("ext-wv-occ-"+desc.SurfaceID).Style(
-			s.Width(s.Fill), heightAttr, s.BorderWidth(1), s.Align(s.Center), s.Justify(s.Center),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Background(cur.Sidebar), s.BorderColor(cur.LineSoft), s.Radius(cur.RCard))
-			}),
-		).Children(func() {
-			ui.Text(title).Style(
-				s.FontSize(theme.FontCaption),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
-					return cur.InkMuted.Alpha(theme.Lerp(0.75, 0.85, cur.DarkMix))
-				})),
-			)
-		})
-		return true
-	}
 	var win *mygo.Window
 	if !desc.Popout && a.cfg.WindowFn != nil {
 		win = a.cfg.WindowFn()
 	}
+	// 挂载保活与视图呈现解耦：组件挂载期单次调用 EnsureMounted 保活原生 WebView，
+	// 后续键盘模态打开仅让 ui.WebView 退出 placement 借三端隐藏路径安全回收 OS 焦点，不重建或重载页面。
 	inst, err := mgr.EnsureMounted(win, desc)
-	if err == nil && inst != nil && inst.WebView() != nil {
-		wAttr := s.Width(s.Fill)
-		if width > 0 {
-			wAttr = s.Width(width)
-		}
-		// 因为 MyGo 的 scene.OpHole 按绘制序擦除透明度，所以底层挂载真实 WebView 以完成后台加载与测高，
-		// 在其后叠加不透明原生统一骨架屏覆盖层，就绪后以 180ms Cross-Fade 平滑淡出并零重建撤罩。
-		ui.Box().Key("ext-wv-stage-"+desc.SurfaceID).Style(wAttr, heightAttr, s.Position(s.Relative), s.Overflow(s.Clip)).Children(func() {
-			ui.WebView(inst.WebView()).Key("ext-wv-"+desc.SurfaceID).Style(s.Width(s.Fill), s.Height(s.Fill))
-			renderSurfaceLoadingOverlay(r, mgr, ver, desc)
-		})
-		return true
-	}
-	if fallback != nil {
-		fallback()
+	wv := surfaceNativeWebView(inst)
+	if err != nil || wv == nil {
+		renderHTMLSurfaceFallback(r, desc, title, heightAttr, err, fallback)
 		return false
 	}
-	sub := "隔离视图就绪"
-	if err != nil {
-		sub = err.Error()
+
+	wAttr := s.Width(s.Fill)
+	if width > 0 {
+		wAttr = s.Width(width)
 	}
-	ui.Column().Key("ext-wv-fb-"+desc.SurfaceID).Style(
-		s.Width(s.Fill), heightAttr, s.BorderWidth(1), s.Overflow(s.Clip),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Background(cur.Card), s.BorderColor(cur.LineSoft), s.Radius(cur.RCard))
-		}),
-	).Children(func() {
-		feedback.EmptyState(feedback.EmptySpec{
-			Key:      "ext-wv-empty-" + desc.SurfaceID,
-			Icon:     icons.ByName(desc.Icon),
-			Title:    func() string { return title },
-			Subtitle: func() string { return sub },
+	// 因为 MyGo 的 scene.OpHole 按绘制序擦除透明度，所以外层常驻容器保持尺寸占位，
+	// 内层按模态遮挡切换 ui.WebView placement（退出期间原生实例继续保活），就绪前叠加原生骨架屏并在就绪后 180ms 平滑淡出。
+	ui.Box().Key("ext-wv-stage-"+desc.SurfaceID).Style(wAttr, heightAttr, s.Position(s.Relative), s.Overflow(s.Clip)).Children(func() {
+		ui.Show(func() bool {
+			_ = ver.Get()
+			return desc.Popout || !mgr.IsOccludedFor(desc.Slot)
+		}, func() {
+			curWV := wv
+			var remountErr error
+			// 仅当隐藏期间实例被 LRU 驱逐或显式销毁时才按需重建恢复，常规开关模态零重复 EnsureMounted。
+			if inst == nil || inst.handle == nil || inst.handle.IsDestroyed() {
+				remounted, rErr := mgr.EnsureMounted(win, desc)
+				remountErr = rErr
+				if rErr == nil {
+					inst = remounted
+					curWV = surfaceNativeWebView(remounted)
+					wv = curWV
+				} else {
+					inst = nil
+					wv = nil
+					curWV = nil
+				}
+			}
+			if curWV == nil {
+				// 恢复挂载失败时直接呈现回退/错误空态，不叠加骨架屏以免永久转圈。
+				renderHTMLSurfaceFallback(r, desc, title, s.Height(s.Fill), remountErr, fallback)
+				return
+			}
+			ui.WebView(curWV).Key("ext-wv-"+desc.SurfaceID).Style(s.Width(s.Fill), s.Height(s.Fill))
+			renderSurfaceLoadingOverlay(r, mgr, ver, desc)
 		})
 	})
-	return false
+	return true
 }
 
 // RailPages 直接返回预编译只读的外部插件 page 槽位清单（已烘焙实时角标并按 m 匹配内置页双语标题），无声明时返回 nil；调用方不得修改返回切片。
@@ -234,7 +222,7 @@ func (a *ExternalUIAdapter) IsNativeRailPage(pageID string) bool {
 }
 
 // BuildRailPage 渲染目标插件独立主舞台页面：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 tsx/html 视图。
-func (a *ExternalUIAdapter) BuildRailPage(_ locales.Messages, pageID string, width, height float32) {
+func (a *ExternalUIAdapter) BuildRailPage(pageID string, width, height float32) {
 	if e, ok := a.findSlot(pluginapi.UISlotPage, pageID); ok {
 		winID := a.resolveWindowID("", false)
 		nvCtx := a.nativeViewCtxFromEntry(e, pageID, "", "", nil, width, height)
@@ -243,7 +231,7 @@ func (a *ExternalUIAdapter) BuildRailPage(_ locales.Messages, pageID string, wid
 		if a.mountNativeView(e, nvCtx) {
 			return
 		}
-		if a.mountTSXSlot(e, pageID, uischema.SlotPage, a.cfg.Manager.CurrentSessionID(), json.RawMessage(`{"shown":true}`), true) {
+		if a.mountTSXSlot(e, pageID, uischema.SlotPage, a.cfg.Manager.CurrentSessionID(), winID, false, json.RawMessage(`{"shown":true}`), true) {
 			return
 		}
 		if strings.TrimSpace(e.Origin) == "builtin" {
@@ -317,14 +305,15 @@ func (a *ExternalUIAdapter) CleanupPlugin(pluginID string, maxMountSeq uint64) b
 	if a.cfg.Manager != nil {
 		clearedAll, removedSurfaces = a.cfg.Manager.unmountPluginTracked(pluginID, maxMountSeq)
 	}
-	if cur := a.closePrompt.Load(); cur != nil && cur.pluginID == pluginID {
+	if a.deleteClosePromptsMatching(func(cur *panelClosePrompt) bool {
+		if cur.pluginID != pluginID {
+			return false
+		}
 		_, surfaceRemoved := removedSurfaces[cur.surfaceID]
 		seqExpired := cur.mountSeq > 0 && cur.mountSeq <= maxMountSeq
-		if clearedAll || surfaceRemoved || seqExpired {
-			if a.closePrompt.CompareAndSwap(cur, nil) {
-				a.promptNotif.Notify()
-			}
-		}
+		return clearedAll || surfaceRemoved || seqExpired
+	}) {
+		a.notifyClosePromptChanged()
 	}
 	if !a.cleanupTSXPluginBefore(pluginID, maxMountSeq, "plugin_disabled") {
 		clearedAll = false
@@ -332,12 +321,13 @@ func (a *ExternalUIAdapter) CleanupPlugin(pluginID string, maxMountSeq uint64) b
 	if clearedAll {
 		a.onNativePluginDisabled(pluginID)
 	}
+	a.bumpModalRev()
 	a.InvalidateCatalogCache()
 	return clearedAll
 }
 
 // BuildPanelBody 渲染右侧面板或独立副窗中的插件标签页内容：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 declarative/tsx/html 视图。
-func (a *ExternalUIAdapter) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyReq) {
+func (a *ExternalUIAdapter) BuildPanelBody(req stateplugins.PanelBodyReq) {
 	if e, ok := a.findSlot(pluginapi.UISlotPanel, req.Kind); ok && req.Shown {
 		sid := panelSurfaceID(req.Kind, req.TabID, e.Slot.MultiInstance)
 		sessID := firstNonEmptyStr(req.SessionID, req.OwnerSessionID)
@@ -367,7 +357,7 @@ func (a *ExternalUIAdapter) BuildPanelBody(_ locales.Messages, req stateplugins.
 		if a.mountNativeView(e, nvCtx) {
 			return
 		}
-		if a.mountTSXSlot(e, sid, uischema.SlotPanel, sessID, initCtx, true) {
+		if a.mountTSXSlot(e, sid, uischema.SlotPanel, sessID, winID, req.Popout, initCtx, true) {
 			return
 		}
 		if strings.TrimSpace(e.Origin) == "builtin" {
@@ -376,7 +366,8 @@ func (a *ExternalUIAdapter) BuildPanelBody(_ locales.Messages, req stateplugins.
 		desc := descriptorFromEntry(e, sid, uischema.SlotPanel, sessID)
 		desc.Popout, desc.WindowID, desc.NewWebView = req.Popout, winID, req.NewWebView
 		desc.InitialContext = initCtx
-		a.mountPane("ext-panel-body-"+sid, desc, 0, req.PanelH)
+		// 传 0 高度走 boxHeightAttr(0) → s.Grow(1) + s.MinHeight(0) 铺满面板容器，避免用初始快照锁死 HTML 面板高度。
+		a.mountPane("ext-panel-body-"+sid, desc, 0, 0)
 	}
 }
 
@@ -394,8 +385,20 @@ func (a *ExternalUIAdapter) SyncPanelMountSeq(tabID int, kind, windowID string, 
 	if !found {
 		return "", "", 0, false
 	}
+	a.clearStaleCloseStateForWindow(tabID, kind, normalizeModalWindowID(windowID))
 	sid := panelSurfaceID(kind, tabID, e.Slot.MultiInstance)
 	return e.PluginID, sid, a.cfg.Manager.SyncNativeViewMountSeq(sid, windowID, mountSeq), true
+}
+
+func (a *ExternalUIAdapter) closePromptForWindow(windowID string) *panelClosePrompt {
+	if a == nil {
+		return nil
+	}
+	cur := a.closePrompts.Load()
+	if cur == nil {
+		return nil
+	}
+	return (*cur)[normalizeModalWindowID(windowID)]
 }
 
 func (a *ExternalUIAdapter) resolveWindowID(explicit string, popout bool) string {
@@ -418,13 +421,12 @@ func (a *ExternalUIAdapter) PanelConsumesEscape(tabID int, kind string) bool {
 }
 
 func (a *ExternalUIAdapter) mountPane(key string, desc SurfaceDescriptor, w, h float32) {
-	r := theme.Reader()
 	ui.Column().Key(key).Style(
 		s.Width(s.Fill),
 		s.Grow(1),
 		s.MinHeight(0),
 		s.Overflow(s.Clip),
-		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })),
+		s.Background(s.Palette.Background),
 	).Children(func() {
 		a.BuildHTMLSurface(desc, w, h)
 	})
@@ -506,7 +508,12 @@ func (a *ExternalUIAdapter) surfaceSnapshot() *slotSurfaceCache {
 		// 因为表面缓存读取可能位于非响应式路径，所以必须使用 RevPeek 避免产生 untracked signal 读。
 		surfRev = a.cfg.Surfaces.RevPeek()
 	}
-	accent := theme.Reader().Peek().Accent
+	accent := theme.AccentBlue
+	// surfaceSnapshot 同时服务无头单测缓存查询（如 HasPluginSettings/SessionBadges）与活跃窗口绘制，
+	// 仅在活跃窗口上下文内读取当前主题 Accent，窗外回退默认主题蓝。
+	if theme.TryCurrentUI() != nil {
+		accent = theme.Peek().Accent
+	}
 	accentRGBA := colorRGBAKey(accent)
 
 	cur := a.surfaceCache.Load()

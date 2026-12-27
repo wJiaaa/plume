@@ -14,7 +14,6 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
-	chatcomposer "plume/internal/app/chat/composer"
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
@@ -243,7 +242,7 @@ func (t *Controller) clearTransferredItemOnUI(parentID string, accepted session.
 	if agent := t.App.RT.Agent; agent != nil {
 		agent.DeliveryBus().RemoveSteered(parentID, item.ID)
 	}
-	t.NotifyQueueChanged()
+	t.notifyQueueChangedFor(v)
 }
 
 func (t *Controller) deliverCollabQueueItem(pid, cid string, storeChild session.Summary, picked *session.QueueItem) error {
@@ -307,10 +306,13 @@ func (t *Controller) deliverCollabQueueItem(pid, cid string, storeChild session.
 
 	if srcView := a.Views[pid]; srcView != nil {
 		sessionops.RemoveQueueItemMemory(srcView, picked.ID)
+		t.notifyQueueChangedFor(srcView)
 	}
 	a.RT.Agent.DeliveryBus().RemoveSteered(pid, picked.ID)
-	t.NotifyQueueChanged()
-	a.Signals.Notify(kit.DomainPanel, kit.DomainChat)
+	a.PanelSignals().BumpFrame()
+	sig := a.ViewSignal(cid, tv)
+	sig.BumpMessages()
+	sig.BumpRunning()
 	return nil
 }
 
@@ -461,7 +463,7 @@ func (t *Controller) GrantPeerSessionsOnUI(sessionID string, targetIDs []string)
 
 // GrantPeerSessionsFromRaw 须在 UI 主线程调用：从人类原始输入中提取单遍 @session:<id> 并登记单跳 PeerGrants。
 func (t *Controller) GrantPeerSessionsFromRaw(sessionID, raw string) {
-	if ids := chatcomposer.ExtractSessionMentionIDs(raw); len(ids) > 0 {
+	if ids := kit.ExtractSessionMentionIDs(raw); len(ids) > 0 {
 		t.GrantPeerSessionsOnUI(sessionID, ids)
 	}
 }

@@ -1,14 +1,144 @@
 package bridge
 
 import (
+	"context"
+	"os"
+	"os/exec"
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/apptest"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/infra/locales"
+	"plume/internal/plugin/runtime"
 )
+
+func TestMain(m *testing.M) {
+	if os.Getenv("PLUME_TEST_DESKTOP_BRIDGE") == "1" {
+		os.Exit(apptest.Run(m))
+	}
+	os.Exit(m.Run())
+}
+
+func TestDesktopBridgeLocaleAndFocus(t *testing.T) {
+	// App.Run 会接管整个进程的语言订阅，隔离运行以免干扰同包 ui.Tester 的切语测试。
+	if !mygo.App.IsReady() {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.timeout=30s")
+		cmd.Env = append(os.Environ(), "PLUME_TEST_DESKTOP_BRIDGE=1", "MYGO_LOCALE=en")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("无头桌面桥接测试失败 %v\n%s", err, out)
+		}
+		return
+	}
+	t.Run("插件跟随显示语言", testDesktopPluginLocale)
+	t.Run("通知读取即时聚焦状态", testDesktopNotificationFocus)
+}
+
+func setupTestDesktopBridge(t *testing.T, h *Host, rt *pluginruntime.Runtime) (*state.App, *mygo.Window) {
+	t.Helper()
+	h.SaveCurrentSessionPanelState = func() {}
+	h.CloseAllSessionTerminals = func() {}
+	h.StartAutoUpdateLoop = func(stop <-chan struct{}) { <-stop }
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	window := mygo.NewWindow(mygo.WindowOptions{Hidden: true})
+	mygo.RunOnMain(func() {
+		b := SetupDesktopBridge(window, a, h, rt, &DeepLinkBuffer{})
+		if b.tray != nil {
+			t.Cleanup(b.tray.Destroy)
+		}
+	})
+	t.Cleanup(window.Destroy)
+	return a, window
+}
+
+func testDesktopPluginLocale(t *testing.T) {
+	rt := pluginruntime.New(t.TempDir(), nil)
+	t.Cleanup(func() {
+		mygo.App.SetLanguages()
+		mygo.App.SetLocale("en")
+		if err := rt.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	// 模拟系统偏好英文、当前仅有中文译文，用户选中的法语也须回退到中文。
+	mygo.App.SetLanguages("zh-Hans")
+	mygo.App.SetLocale("fr")
+	rt.SetLocale("en")
+	var titles []string
+	a, window := setupTestDesktopBridge(t, &Host{
+		RefreshPopoutTitles: func(locale string) { titles = append(titles, locale) },
+	}, rt)
+	check := func(chosen, shown string, wantTitles ...string) {
+		t.Helper()
+		if got := CurrentChosenLocale(a); got != chosen {
+			t.Errorf("设置选择态 = %q，期望 %q", got, chosen)
+		}
+		if got := mygo.App.Locale(); got != shown {
+			t.Fatalf("显示语言 = %q，期望 %q", got, shown)
+		}
+		if got := rt.Host().CurrentLocale(); got != shown {
+			t.Errorf("选择 %q 后插件语言 = %q，显示语言 = %q", chosen, got, shown)
+		}
+		mygo.RunOnMain(func() {
+			if !slices.Equal(titles, wantTitles) {
+				t.Errorf("弹窗标题刷新 = %v，期望 %v", titles, wantTitles)
+			}
+		})
+	}
+	check("fr", "zh-Hans")
+	ChangeLocale(a, "de")
+	check("de", "zh-Hans")
+	ChangeLocale(a, "")
+	check("", "zh-Hans")
+	mygo.App.SetLanguages("zh-Hans", "en")
+	check("", "en", "en")
+	ChangeLocale(a, "zh-CN")
+	check("zh-CN", "zh-Hans", "en", "zh-Hans")
+	ChangeLocale(a, "zh-Hans")
+	check("zh-Hans", "zh-Hans", "en", "zh-Hans")
+	window.Destroy()
+	mygo.App.SetLocale("en")
+	mygo.RunOnMain(func() {
+		if rt.Host().CurrentLocale() != "zh-Hans" || len(titles) != 2 {
+			t.Errorf("主窗关闭后仍在转发语言或刷新标题，插件语言 = %q，标题 = %v", rt.Host().CurrentLocale(), titles)
+		}
+	})
+}
+
+func testDesktopNotificationFocus(t *testing.T) {
+	checks := 0
+	h := &Host{HasFocusedPopoutWindow: func() bool {
+		checks++
+		return true
+	}}
+	a, window := setupTestDesktopBridge(t, h, nil)
+	mygo.RunOnMain(func() {
+		ChangeLocale(a, "zh-Hans")
+		if mygo.App.Locale() != "zh-Hans" {
+			t.Error("未启用插件时也应能切换界面语言")
+		}
+		window.Focus()
+		win := &fakeFocusWin{nativeFocused: true}
+		offFocus, offBlur := bindMainWindowFocusBridge(a, h, win)
+		defer offFocus()
+		defer offBlur()
+		win.onBlurFn()
+		a.Host.NotifyDesktop("test", "", "")
+		if checks != 1 {
+			t.Errorf("失焦当帧应继续检查弹出窗，实际检查 %d 次", checks)
+		}
+		window.Blur()
+		win.nativeFocused = false
+		win.onFocusFn()
+		a.Host.NotifyDesktop("test", "", "")
+		if checks != 1 {
+			t.Errorf("获焦当帧应立即跳过通知，实际累计检查 %d 次", checks)
+		}
+	})
+}
 
 func findMenuItemByLabel(items []*mygo.MenuItem, label string) *mygo.MenuItem {
 	for _, it := range items {
@@ -106,7 +236,7 @@ func TestMainWindowFocusBridgeHandlesBlurImmediately(t *testing.T) {
 }
 
 func TestWindowsCaptionButtonsMyGo1InteractionAndReactivity(t *testing.T) {
-	a := &state.App{Prefs: state.DefaultPreferences()}
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
 	minClicks, maxClicks, closeClicks := 0, 0, 0
 	m := locales.In("zh-Hans")
 
@@ -145,9 +275,9 @@ func TestWindowsCaptionButtonsMyGo1InteractionAndReactivity(t *testing.T) {
 }
 
 func TestNewChatBridgeActionUsesOpenLooseNewChatOverOpenSession(t *testing.T) {
-	a := &state.App{Prefs: state.DefaultPreferences()}
-	a.MainWindow().CmdK.Open = true
-	a.Settings.SettingsOpen = true
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a.MainWindow().CmdK.SetOpen(true)
+	a.Settings.SetOpen(true)
 	looseCalls := 0
 	openSessionCalls := 0
 	v := newView(a, &Host{
@@ -160,7 +290,7 @@ func TestNewChatBridgeActionUsesOpenLooseNewChatOverOpenSession(t *testing.T) {
 	if looseCalls != 1 || openSessionCalls != 0 {
 		t.Fatalf("原生菜单/托盘新对话应优先调用 OpenLooseNewChat：loose=%d openSession=%d", looseCalls, openSessionCalls)
 	}
-	if a.MainWindow().CmdK.Open || a.Settings.SettingsOpen {
-		t.Fatalf("触发新对话后应关闭设置与 Cmd+K：cmdk=%v settings=%v", a.MainWindow().CmdK.Open, a.Settings.SettingsOpen)
+	if a.MainWindow().CmdK.IsOpen() || a.Settings.SettingsOpen {
+		t.Fatalf("触发新对话后应关闭设置与 Cmd+K：cmdk=%v settings=%v", a.MainWindow().CmdK.IsOpen(), a.Settings.SettingsOpen)
 	}
 }

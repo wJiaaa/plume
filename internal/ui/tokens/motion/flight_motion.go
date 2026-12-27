@@ -114,35 +114,21 @@ func InterpolateFlightPose(from, to FlightPose, t float32) FlightPose {
 	}
 }
 
-// FlightOpenAnim 返回灯箱原位展开动画（320ms SatinOpen；reduced 时瞬切 Duration: -1）。
-func FlightOpenAnim(reduced bool) ui.Animation {
-	if reduced {
-		return ui.Animation{Duration: -1}
-	}
+// FlightOpenAnim 返回灯箱原位展开动画（320ms SatinOpen，始终返回有效正时长）。
+// 因为 ui.NewAnimated/Animate 收到负时长会直接 panic，所以减弱动效瞬切须由调用方 Jump 或引擎减动效控制。
+func FlightOpenAnim() ui.Animation {
 	return ui.Animation{Duration: DurationLightboxOpen, Ease: SatinOpen}
 }
 
-// FlightBackAnim 返回灯箱原位回飞关闭动画（260ms SatinBack；reduced 时瞬切 Duration: -1）。
-func FlightBackAnim(reduced bool) ui.Animation {
-	if reduced {
-		return ui.Animation{Duration: -1}
-	}
+// FlightBackAnim 返回灯箱原位回飞关闭动画（260ms SatinBack，始终返回有效正时长）。
+// 因为 ui.NewAnimated/Animate 收到负时长会直接 panic，所以减弱动效瞬切须由调用方 Jump 或引擎减动效控制。
+func FlightBackAnim() ui.Animation {
 	return ui.Animation{Duration: DurationLightboxBack, Ease: SatinBack}
 }
 
-// FlightResetAnim 返回灯箱缩放/平移态关闭前回正至 1× 的动画（220ms SatinInOut；reduced 时瞬切 Duration: -1）。
-func FlightResetAnim(reduced bool) ui.Animation {
-	if reduced {
-		return ui.Animation{Duration: -1}
-	}
-	return ui.Animation{Duration: DurationLightboxReset, Ease: SatinInOut}
-}
-
-// FlightBackdropAnim 返回灯箱暗幕同步淡入/淡出动画（展开 260ms EaseOut，关闭 260ms SatinBack）。
-func FlightBackdropAnim(opening, reduced bool) ui.Animation {
-	if reduced {
-		return ui.Animation{Duration: -1}
-	}
+// FlightBackdropAnim 返回灯箱暗幕同步淡入/淡出动画（展开 260ms EaseOut，关闭 260ms SatinBack，始终返回有效正时长）。
+// 因为 ui.NewAnimated/Animate 收到负时长会直接 panic，所以减弱动效瞬切须由调用方 Jump 或引擎减动效控制。
+func FlightBackdropAnim(opening bool) ui.Animation {
 	ease := SatinBack
 	if opening {
 		ease = EaseOut

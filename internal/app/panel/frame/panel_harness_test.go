@@ -22,7 +22,6 @@ import (
 	panelplan "plume/internal/app/panel/plan"
 	panelpreview "plume/internal/app/panel/preview"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
@@ -64,7 +63,7 @@ type panelHarness struct {
 }
 
 func (a *panelTestApp) setThemeSource(src mygo.ThemeSource) {
-	a.Prefs.Theme = string(src)
+	a.Prefs.SetTheme(string(src))
 	a.SavePreferences()
 	if a.Host.ApplyThemeSource != nil {
 		a.Host.ApplyThemeSource(src)
@@ -92,7 +91,7 @@ func newPanelHarness(t *testing.T) *panelHarness {
 		App: state.App{
 			RT:      rt,
 			DataDir: dir,
-			Prefs:   state.DefaultPreferences(),
+			Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 			Views:   map[string]*state.SessionView{},
 		},
 	}
@@ -155,16 +154,17 @@ func newPanelHarness(t *testing.T) *panelHarness {
 		h.ctx = c
 		ui.Show(localeReady, func() {
 			ui.DynamicOn(func() rootKey {
-				_ = a.Signals.Watch(kit.DomainPanel)
-				_ = a.Signals.Watch(kit.DomainLayout)
-				_ = a.Signals.Watch(kit.DomainTheme)
+				_ = a.PanelSignals().WatchFrame()
+				_ = a.WatchStageNav()
+				_ = a.WatchPanelGeomRev()
+				_ = a.Appearance.SkinRev()
 				dark := h.darkSig.Get()
-				if a.Prefs.Theme == string(mygo.ThemeDark) {
+				if a.Prefs.Theme() == string(mygo.ThemeDark) {
 					dark = true
-				} else if a.Prefs.Theme == string(mygo.ThemeLight) {
+				} else if a.Prefs.Theme() == string(mygo.ThemeLight) {
 					dark = false
 				}
-				panelW := a.Prefs.PanelWidth
+				panelW := a.Prefs.PanelWidth()
 				if snapW := ctrl.LayoutSnapshot(ctrl.CurrentScope().SessionID).Width; snapW > 0 {
 					panelW = snapW
 				}
@@ -179,7 +179,7 @@ func newPanelHarness(t *testing.T) *panelHarness {
 					}
 					a.PendingToasts = a.PendingToasts[:0]
 				}
-				p := kit.PlumePalette(rk.dark, state.AccentPresets[0].Color, 0.5)
+				p := theme.Compute(rk.dark, state.AccentPresets[0].Color, 0.5)
 				p.Reduced = a.ReduceMotion()
 				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 					if rk.open {
@@ -200,7 +200,7 @@ func newPanelHarness(t *testing.T) *panelHarness {
 			h.tester.SetDark(true)
 			h.darkSig.Set(true)
 		}
-		a.Signals.Notify(kit.DomainTheme)
+		a.Appearance.BumpSkin()
 	}
 	t.Cleanup(func() { assertNoReactiveIssues(t, h.tester) })
 	return h
@@ -210,11 +210,11 @@ func (h *panelHarness) setDark(dark bool) {
 	h.tester.SetDark(dark)
 	h.darkSig.Set(dark)
 	if dark {
-		h.app.Prefs.Theme = string(mygo.ThemeDark)
+		h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 	} else {
-		h.app.Prefs.Theme = string(mygo.ThemeLight)
+		h.app.Prefs.SetTheme(string(mygo.ThemeLight))
 	}
-	h.app.Signals.Notify(kit.DomainTheme)
+	h.app.Appearance.BumpSkin()
 }
 
 func (h *panelHarness) runInWindow(fn func()) {
@@ -307,8 +307,9 @@ func TestPanelHarnessCloseAddMenuViaAppHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.Projects = []project.Project{{ID: "p-pop", Name: "demo", Path: root}}
-	h.app.Sessions = []session.Summary{{ID: "s-pop", ProjectID: "p-pop", CWD: root, Title: "popover-test"}}
-	h.app.CurrentID = "s-pop"
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s-pop", ProjectID: "p-pop", CWD: root, Title: "popover-test"}})
+	h.app.CommitActiveSession("s-pop")
+	h.app.SyncStageNav()
 	h.ctrl().ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-pop"})
 
 	panelpreview.OpenFilePreview(&h.app.App, &h.app.previewHost, samplePath)

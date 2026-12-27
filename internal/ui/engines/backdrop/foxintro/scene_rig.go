@@ -140,222 +140,197 @@ func fitHomeAspect(vw, vh, kw, kh float64) (float64, float64) {
 	return w, w * homeWinH / homeWinW
 }
 
-// Frame 生成当前时刻狐狸、像素化、合成与收尾全部渲染遍的参数，不修改编排状态。
-func (s *Scene) Frame() FramePasses {
-	wn := s.currentWindowRect()
-	orig := s.origin
-	scale := s.foxScale
+// foxView 是一帧里狐狸和窗口的几何，单位为画布物理像素，原点在左下角。
+type foxView struct {
+	win        [4]float64
+	winBottom  float64 // 窗口下沿的高度，狐狸从这里穿进窗口
+	winPresent bool
+	origin     [2]float64
+	head       [2]float64
+	scale      float64
+	cell       float64 // 像素格边长
+	grid       [2]float64
+}
+
+func (s *Scene) view() foxView {
+	v := foxView{win: s.currentWindowRect(), origin: s.origin, scale: s.foxScale, winPresent: s.winAppearA > 1e-6}
 	if !s.leap {
-		orig = [2]float64{s.canvasW / 2, s.ground}
-		scale = s.s0
+		v.origin, v.scale = [2]float64{s.canvasW / 2, s.ground}, s.s0
 	}
 	jolt := s.joltPx()
-	wn[1] -= jolt
-	orig[1] += jolt
+	v.win[1] -= jolt
+	v.origin[1] += jolt
+	v.head = [2]float64{v.origin[0] + s.ch[chHX].x*v.scale, v.origin[1] + s.ch[chHY].x*v.scale}
+	v.grid = v.head
+	v.winBottom = s.canvasH - (v.win[1] + v.win[3])
+	v.cell = s.viewCell(v)
+	return v
+}
 
-	hp := [2]float64{
-		orig[0] + s.ch[chHX].x*scale,
-		orig[1] + s.ch[chHY].x*scale,
-	}
-	leapFrac := 0.0
-	if s.leap {
-		launch := s.beats().launch
-		leapFrac = clamp64((s.t-launch)/(timelineLand-launch), 0, 1)
-	}
-	cellSize := scale / lerp64(16, 11.5, leapFrac)
-	if s.winVisual.Enabled {
-		baseCs := s.launchCell(s.s0)
-		gridCols := math.Max(16, math.Round(s.wn0[2]/baseCs))
-		winBaseCs := s.wn0[2] / gridCols
-		if !s.leap {
-			cellSize = wn[2] / gridCols
-		} else {
-			baseRatio := s.s0 / winBaseCs
-			cellSize = s.pounceCellSize(scale, baseRatio)
+func (s *Scene) viewCell(v foxView) float64 {
+	if !s.winVisual.Enabled {
+		leapFrac := 0.0
+		if s.leap {
+			launch := s.beats().launch
+			leapFrac = clamp64((s.t-launch)/(timelineLand-launch), 0, 1)
 		}
+		return v.scale / lerp64(16, 11.5, leapFrac)
 	}
-	wb := s.canvasH - (wn[1] + wn[3])
-	winPresent := s.winAppearA > 1e-6
+	gridCols := math.Max(16, math.Round(s.wn0[2]/s.launchCell(s.s0)))
+	if !s.leap {
+		return v.win[2] / gridCols
+	}
+	return s.pounceCellSize(v.scale, s.s0/(s.wn0[2]/gridCols))
+}
 
-	var out FramePasses
-
-	// 狐狸本体遍（fox）与 128×128 像素化遍（px）分治策略：
-	// - 正式配置（WinStyle）：以窗口下沿一刀两断，毛绒遍用部件球投影收紧包围框且仅算窗外（加 12pt 水波余量），
-	//   像素遍固定对齐窗口左边与下沿整数格并紧致裁剪；
-	// - 旧样片比对模式（!WinStyle）：严格保留原版包围框与判定公式，保证 140 时刻参数与 28 时刻像素比对零退化。
-	ex := scale * 2.35
-	yMarginDown := 2.2
+// foxBounds 返回狐狸在画布上的宽松外框（左、下、右、上），top 是头顶以上留的高度。
+func (s *Scene) foxBounds(v foxView, top float64) [4]float64 {
+	side, down := 2.35, 2.2
 	if s.body || s.stand {
-		yMarginDown = 3.1
+		down = 3.1
 	}
 	if s.stand {
-		ex = scale * 2.95 // 单手往外伸时头让向另一侧，爪子离头中心更远
+		side = 2.95 // 单手往外伸时头让向另一侧，爪子离头中心更远
 	}
-	gridOrigin := hp
+	return [4]float64{
+		math.Max(0, v.head[0]-v.scale*side),
+		math.Max(0, v.head[1]-v.scale*down),
+		math.Min(s.canvasW, v.head[0]+v.scale*side),
+		math.Min(s.canvasH, v.head[1]+v.scale*top),
+	}
+}
 
+// foxPass 生成毛绒遍参数。CompScShader 按 uv*image0Size() 把 fox 画布拉伸铺满主画布，
+// 奇数主画布尺寸乘 foxFS 取整（如 2205*0.5=1103）会产生亚像素缩放差；
+// 按实际整数画布比例折算中心、尺寸和裁切框，保证降档前后屏幕位置零漂移。
+func (s *Scene) foxPass(v foxView, box [4]float64) Params {
+	w, h := int(math.Round(s.canvasW*s.foxFS)), int(math.Round(s.canvasH*s.foxFS))
+	fx, fy := float64(w)/s.canvasW, float64(h)/s.canvasH
+	clip := [4]float32{float32(box[0] * fx), float32(box[1] * fy), float32(box[2] * fx), float32(box[3] * fy)}
+	return s.buildRigParams(w, h, [2]float64{v.origin[0] * fx, v.origin[1] * fy}, v.scale*fy, clip, false)
+}
+
+// splitFoxPasses 是正式配置：以窗口下沿一刀两断，毛绒遍用部件球投影收紧包围框且仅算窗外（加 12pt 水波余量），
+// 像素遍固定对齐窗口左边与下沿整数格并紧致裁剪。
+func (s *Scene) splitFoxPasses(v *foxView, out *FramePasses) {
+	spheres := collectFoxWorldSpheres(s.buildRigParams(128, 128, v.origin, v.scale, [4]float32{}, false))
+	foxTop := v.winBottom + 12.0*s.scaleD
+	maxWorldY := math.Inf(1)
+	if v.winPresent {
+		maxWorldY = (foxTop - v.origin[1]) / v.scale
+	}
+	box := s.foxBounds(*v, 2.45)
+	x0, y0, x1, y1, visible := projectSpheres2D(spheres, v.origin, v.scale, (0.0-v.origin[1])/v.scale, maxWorldY, 6.0, s.warp)
+	if visible {
+		box = [4]float64{
+			clamp64(math.Max(box[0], x0), 0, s.canvasW),
+			clamp64(math.Max(box[1], y0), 0, s.canvasH),
+			clamp64(math.Min(box[2], x1), 0, s.canvasW),
+			clamp64(math.Min(box[3], y1), 0, s.canvasH),
+		}
+	}
+	if v.winPresent {
+		box[3] = math.Min(box[3], foxTop)
+	}
+	if s.pix && visible && box[3] > box[1]+1e-6 && box[2] > box[0]+1e-6 && (!v.winPresent || box[1] < foxTop) {
+		out.HasFox = true
+		out.Fox = s.foxPass(*v, box)
+	}
+	s.pixelPass(v, spheres, out)
+}
+
+// pixelPass 生成 128×128 像素化遍：窗口出现前严禁像素化；出现后只要耳尖或任意爪尖接近/进入窗口下沿即同步渲染。
+// 像素格子固定与窗口左边和下沿对齐（整数格偏移），窗口内狐狸移动时整格整格变化、格子本身不滑动不抖，
+// 且下沿下方多算 1 格供接缝邻接判定。
+func (s *Scene) pixelPass(v *foxView, spheres []worldSphere, out *FramePasses) {
+	x0, y0, x1, y1, visible := projectSpheres2D(spheres, v.origin, v.scale, math.Inf(-1), math.Inf(1), 4.0, s.warp)
+	if !v.winPresent || !s.pix || !visible || y1 <= v.winBottom-v.cell*2.0 {
+		return
+	}
+	gxMin, gxMax := (x0-v.win[0])/v.cell, (x1-v.win[0])/v.cell
+	gyMin, gyMax := (y0-v.winBottom)/v.cell, (y1-v.winBottom)/v.cell
+	ox := math.Floor((gxMin+gxMax)*0.5) - 64.0
+	oy := math.Floor((math.Max(gyMin, -2.0)+gyMax)*0.5) - 64.0
+	if gyMin < 0 && oy > -2.0 {
+		oy = -2.0
+	}
+	v.grid = [2]float64{v.win[0] + ox*v.cell, v.winBottom + oy*v.cell}
+	center := [2]float64{(v.origin[0] - v.grid[0]) / v.cell, (v.origin[1] - v.grid[1]) / v.cell}
+	scale := v.scale / v.cell
+	minWorldY := (v.winBottom - v.cell*2.0 - v.origin[1]) / v.scale
+	px0, py0, px1, py1, inside := projectSpheres2D(spheres, center, scale, minWorldY, math.Inf(1), 4.0, s.warp)
+	if !inside {
+		return
+	}
+	seamFloor := math.Floor(-oy) - 1.0
+	bx0 := clamp64(math.Floor(px0), 0, 128)
+	by0 := clamp64(math.Max(seamFloor, math.Floor(py0)), 0, 128)
+	bx1 := clamp64(math.Ceil(px1), bx0, 128)
+	by1 := clamp64(math.Ceil(py1), by0, 128)
+	if bx1 > bx0 && by1 > by0 {
+		out.HasPx = true
+		out.Px = s.buildRigParams(128, 128, center, scale, [4]float32{float32(bx0), float32(by0), float32(bx1), float32(by1)}, true)
+	}
+}
+
+// sampleFoxPasses 是旧样片比对模式：严格保留原版包围框与判定公式，保证 140 时刻参数与 28 时刻像素比对零退化。
+func (s *Scene) sampleFoxPasses(v foxView, out *FramePasses) {
+	box := s.foxBounds(v, 2.1)
+	visible := box[3] > box[1]+1e-6 && (!v.winPresent || box[1] < v.winBottom)
+	if v.winPresent {
+		box[3] = math.Min(box[3], v.winBottom+v.cell*6)
+	}
+	if s.pix && visible {
+		out.HasFox = true
+		out.Fox = s.foxPass(v, box)
+	}
+	// 窗口出现后耳尖真正进入窗口区域才渲染像素化遍。
+	if v.winPresent && s.pix && v.head[1]+v.scale*1.58 > v.winBottom {
+		out.HasPx = true
+		scale := v.scale / v.cell
+		center := [2]float64{64 - s.ch[chHX].x*scale, 64 - s.ch[chHY].x*scale}
+		y0 := clamp64(math.Floor(64+(v.winBottom-v.head[1])/v.cell)-2, 0, 120)
+		out.Px = s.buildRigParams(128, 128, center, scale, [4]float32{0, float32(y0), 128, 128}, true)
+	}
+}
+
+// Frame 生成当前时刻狐狸、像素化、合成与收尾全部渲染遍的参数，不修改编排状态。
+func (s *Scene) Frame() FramePasses {
+	var out FramePasses
+	v := s.view()
 	if s.winVisual.Enabled {
-		baseRig := s.buildRigParams(128, 128, orig, scale, [4]float32{}, false)
-		spheres := collectFoxWorldSpheres(baseRig)
-
-		foxAboveWinPx := 12.0 * s.scaleD
-		foxMinWorldY := (0.0 - orig[1]) / scale
-		foxMaxWorldY := math.Inf(1)
-		if winPresent {
-			foxMaxWorldY = (wb + foxAboveWinPx - orig[1]) / scale
-		}
-		tightX0, tightY0, tightX1, tightY1, hasTightFox := projectSpheres2D(spheres, orig, scale, foxMinWorldY, foxMaxWorldY, 6.0, s.warp)
-		boxX0 := math.Max(0, hp[0]-ex)
-		boxY0 := math.Max(0, hp[1]-scale*yMarginDown)
-		boxX1 := math.Min(s.canvasW, hp[0]+ex)
-		boxY1 := math.Min(s.canvasH, hp[1]+scale*2.45)
-		if hasTightFox {
-			boxX0 = clamp64(math.Max(boxX0, tightX0), 0, s.canvasW)
-			boxY0 = clamp64(math.Max(boxY0, tightY0), 0, s.canvasH)
-			boxX1 = clamp64(math.Min(boxX1, tightX1), 0, s.canvasW)
-			boxY1 = clamp64(math.Min(boxY1, tightY1), 0, s.canvasH)
-		}
-		foxTopClip := boxY1
-		if winPresent {
-			foxTopClip = math.Min(boxY1, wb+foxAboveWinPx)
-		}
-		if s.pix && hasTightFox && foxTopClip > boxY0+1e-6 && boxX1 > boxX0+1e-6 && (!winPresent || boxY0 < wb+foxAboveWinPx) {
-			out.HasFox = true
-			foxW := int(math.Round(s.canvasW * s.foxFS))
-			foxH := int(math.Round(s.canvasH * s.foxFS))
-			// CompScShader 按 uv*image0Size() 把 fox 画布拉伸铺满主画布，
-			// 奇数主画布尺寸乘 foxFS 取整（如 2205*0.5=1103）会产生亚像素缩放差；
-			// 按实际整数画布比例折算中心、尺寸和裁切框，保证降档前后屏幕位置零漂移。
-			actualFX := float64(foxW) / s.canvasW
-			actualFY := float64(foxH) / s.canvasH
-			foxCenter := [2]float64{orig[0] * actualFX, orig[1] * actualFY}
-			foxBox := [4]float32{
-				float32(boxX0 * actualFX),
-				float32(boxY0 * actualFY),
-				float32(boxX1 * actualFX),
-				float32(foxTopClip * actualFY),
-			}
-			out.Fox = s.buildRigParams(foxW, foxH, foxCenter, scale*actualFY, foxBox, false)
-		}
-
-		// 128×128 像素化遍（px）：窗口出现前严禁像素化；出现后只要耳尖或任意爪尖接近/进入窗口下沿即同步渲染。
-		allX0, allY0, allX1, allTopY, hasAnyPart := projectSpheres2D(spheres, orig, scale, math.Inf(-1), math.Inf(1), 4.0, s.warp)
-		if winPresent && s.pix && hasAnyPart && allTopY > wb-cellSize*2.0 {
-			pxScale := scale / cellSize
-			// 正式配置：像素格子固定与窗口左边 wn[0] 与下沿 wb 对齐（整数格偏移），
-			// 窗口内狐狸移动时整格整格变化、格子本身不滑动不抖，且下沿下方多算 1 格供接缝邻接判定。
-			gxMin := (allX0 - wn[0]) / cellSize
-			gxMax := (allX1 - wn[0]) / cellSize
-			gyMin := (allY0 - wb) / cellSize
-			gyMax := (allTopY - wb) / cellSize
-			ox := math.Floor((gxMin+gxMax)*0.5) - 64.0
-			visGyMin := math.Max(gyMin, -2.0)
-			oy := math.Floor((visGyMin+gyMax)*0.5) - 64.0
-			if gyMin < 0 && oy > -2.0 {
-				oy = -2.0
-			}
-			gridOrigin = [2]float64{wn[0] + ox*cellSize, wb + oy*cellSize}
-			pxCenter := [2]float64{
-				(orig[0] - gridOrigin[0]) / cellSize,
-				(orig[1] - gridOrigin[1]) / cellSize,
-			}
-			pxMinWorldY := (wb - cellSize*2.0 - orig[1]) / scale
-			pxTX0, pxTY0, pxTX1, pxTY1, hasPxPart := projectSpheres2D(spheres, pxCenter, pxScale, pxMinWorldY, math.Inf(1), 4.0, s.warp)
-			if hasPxPart {
-				seamFloor := math.Floor(-oy) - 1.0
-				x0 := clamp64(math.Floor(pxTX0), 0, 128)
-				y0 := clamp64(math.Max(seamFloor, math.Floor(pxTY0)), 0, 128)
-				x1 := clamp64(math.Ceil(pxTX1), x0, 128)
-				y1 := clamp64(math.Ceil(pxTY1), y0, 128)
-				if x1 > x0 && y1 > y0 {
-					out.HasPx = true
-					pxBox := [4]float32{float32(x0), float32(y0), float32(x1), float32(y1)}
-					out.Px = s.buildRigParams(128, 128, pxCenter, pxScale, pxBox, true)
-				}
-			}
-		}
+		s.splitFoxPasses(&v, &out)
 	} else {
-		boxX0 := math.Max(0, hp[0]-ex)
-		boxY0 := math.Max(0, hp[1]-scale*yMarginDown)
-		boxX1 := math.Min(s.canvasW, hp[0]+ex)
-		boxY1 := math.Min(s.canvasH, hp[1]+scale*2.1)
-		foxTopClip := boxY1
-		if winPresent {
-			foxTopClip = math.Min(boxY1, wb+cellSize*6)
-		}
-		if s.pix && boxY1 > boxY0+1e-6 && (!winPresent || boxY0 < wb) {
-			out.HasFox = true
-			foxW := int(math.Round(s.canvasW * s.foxFS))
-			foxH := int(math.Round(s.canvasH * s.foxFS))
-			actualFX := float64(foxW) / s.canvasW
-			actualFY := float64(foxH) / s.canvasH
-			foxCenter := [2]float64{orig[0] * actualFX, orig[1] * actualFY}
-			foxBox := [4]float32{
-				float32(boxX0 * actualFX),
-				float32(boxY0 * actualFY),
-				float32(boxX1 * actualFX),
-				float32(foxTopClip * actualFY),
-			}
-			out.Fox = s.buildRigParams(foxW, foxH, foxCenter, scale*actualFY, foxBox, false)
-		}
-
-		// 128×128 像素化遍（px）：窗口出现前严禁像素化；出现后耳尖真正进入窗口区域才渲染。
-		if winPresent && s.pix && hp[1]+scale*1.58 > wb {
-			out.HasPx = true
-			pxScale := scale / cellSize
-			pxCenter := [2]float64{
-				64 - s.ch[chHX].x*pxScale,
-				64 - s.ch[chHY].x*pxScale,
-			}
-			pxY0 := clamp64(math.Floor(64+(wb-hp[1])/cellSize)-2, 0, 120)
-			pxBox := [4]float32{0, float32(pxY0), 128, 128}
-			out.Px = s.buildRigParams(128, 128, pxCenter, pxScale, pxBox, true)
-		}
+		s.sampleFoxPasses(v, &out)
 	}
 
-	// 合成三遍（bg / gl / sc）。
-	baseComp := s.buildBaseCompParams(wn, gridOrigin, cellSize)
-	bgOn := s.native || float64(baseComp.Blur) > 1.5
-
-	bgW := int(math.Ceil(s.canvasW / 3))
-	bgH := int(math.Ceil(s.canvasH / 3))
-	if bgOn {
+	// 合成三遍：bg 取背景模糊，gl 取辉光，sc 出成片。
+	base := s.buildBaseCompParams(v.win, v.grid, v.cell)
+	reduced := func(div float64, mode int) CompParams {
+		c := base
+		c.Width, c.Height = int(math.Ceil(s.canvasW/div)), int(math.Ceil(s.canvasH/div))
+		c.Mode = mode
+		c.Rad = float32(s.canvasW / float64(c.Width))
+		return c
+	}
+	out.CompSc = base
+	out.CompSc.Width, out.CompSc.Height, out.CompSc.Mode = int(s.canvasW), int(s.canvasH), 0
+	if s.native || float64(base.Blur) > 1.5 {
 		out.HasCompBg = true
-		bg := baseComp
-		bg.Width = bgW
-		bg.Height = bgH
-		bg.Mode = 1
-		bg.Rad = float32(s.canvasW / float64(bgW))
-		out.CompBg = bg
+		out.CompBg = reduced(3, 1)
+		out.CompSc.BgOn = 1
 	}
+	out.CompGl = reduced(10, 2)
+	out.Fin = s.finParams(v.win, out.CompSc)
+	return out
+}
 
-	glW := int(math.Ceil(s.canvasW / 10))
-	glH := int(math.Ceil(s.canvasH / 10))
-	gl := baseComp
-	gl.Width = glW
-	gl.Height = glH
-	gl.Mode = 2
-	gl.Rad = float32(s.canvasW / float64(glW))
-	out.CompGl = gl
-
-	sc := baseComp
-	sc.Width = int(s.canvasW)
-	sc.Height = int(s.canvasH)
-	sc.Mode = 0
-	if bgOn {
-		sc.BgOn = 1
-	}
-	out.CompSc = sc
-
-	// 收尾遍（fin）。
-	natVal := float32(0)
-	if s.native {
-		natVal = 1
-	}
-	out.Fin = FinParams{
+// finParams 生成收尾遍参数，把成片按桌面压暗、换窗进度与首页对焦程度叠到屏幕上。
+func (s *Scene) finParams(wn [4]float64, sc CompParams) FinParams {
+	fin := FinParams{
 		Width:      int(s.canvasW),
 		Height:     int(s.canvasH),
 		Bloom:      1,
-		Nat:        natVal,
 		DimA:       float32(s.veilAlpha()),
 		Veil:       s.veilColor(),
 		CutoutWin:  float32((1 - s.windowAlpha) * s.winAppearA),
@@ -372,8 +347,10 @@ func (s *Scene) Frame() FramePasses {
 		TrafficA:   sc.TrafficA,
 		TrafficB:   sc.TrafficB,
 	}
-
-	return out
+	if s.native {
+		fin.Nat = 1
+	}
+	return fin
 }
 
 func (s *Scene) buildBaseCompParams(wn [4]float64, hp [2]float64, cellSize float64) CompParams {

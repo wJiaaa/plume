@@ -595,7 +595,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/ui/atoms/layout"
-__DIFFSTREAM_IMPORT__	"plume/internal/ui/tokens/theme"
+	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -1215,7 +1215,81 @@ func TestPerfBaselineProbeT10(t *testing.T) {
 	}
 
 	if want("pr_diff_200_files_lazy") {
-__PR_DIFF_BODY__
+		diffCache := make(map[string]*editor.DiffState, 8)
+		getOrBuildDiff := func(fp string, i int) *editor.DiffState {
+			if ds, ok := diffCache[fp]; ok {
+				return ds
+			}
+			oldBuf := editor.NewBuffer(fmt.Sprintf("package mod\nvar old_%03d = 1\n", i))
+			newBuf := editor.NewBuffer(fmt.Sprintf("package mod\nvar next_%03d = 2\n", i))
+			if lang := editor.LanguageFor(filepath.Base(fp)); lang != nil {
+				oldBuf.SetLanguage(lang)
+				newBuf.SetLanguage(lang)
+			}
+			ds := &editor.DiffState{
+				Old:          oldBuf,
+				New:          newBuf,
+				Inline:       editor.DiffInlineWordAlt,
+				Indicators:   editor.DiffBars,
+				ContextLines: 3,
+				FitContent:   true,
+				Font:         editor.Font{Family: "monospace", Size: 12.5},
+				LineHeight:   1.45,
+			}
+			diffCache[fp] = ds
+			return ds
+		}
+		openIdx := ui.NewSignal(0)
+		scroll := ui.NewScrollState()
+		pal := theme.Compute(false, theme.AccentBlue, 0.5)
+		pal.Reduced = true
+		palSig := ui.NewSignal(pal)
+		tt := ui.NewTester(func() {
+			theme.Bind(palSig)
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				layout.NativeScroll("base-pr-scroll", scroll, layout.NativeScrollOptions{}, func() {
+					ui.DynamicOn(openIdx.Get, func(cur int) {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+							for i := range 200 {
+								fp := fmt.Sprintf("pkg/file_%03d.go", i)
+								ui.Text(fp).Key(fp)
+								if i == cur {
+									if ds := getOrBuildDiff(fp, i); ds != nil {
+										kit.DiffView(ds).Key("base-dv-"+fp).Style(s.Width(s.Fill))
+									}
+								}
+							}
+						})
+					})
+				})
+			})
+		}, 1280, 820)
+		defer tt.Close()
+		tt.Frame()
+		pt := ui.Point{X: 640, Y: 420}
+		out.Scenarios = append(out.Scenarios, baseRunScenario(
+			"pr_diff_200_files_lazy", "regular_5_10s", false, scale,
+			fmt.Sprintf("基线 %s 同能力 200 文件 editor.DiffState 按需构建与滚动对照", ver),
+			func(n int) { for range n { tt.Frame() } },
+			func() { tt.Frame() },
+			func(idx int) (string, bool) {
+				if idx%40 == 0 {
+					openIdx.Set((idx / 40) % 5)
+					tt.Frame()
+					return "pr_diff_toggle_file", true
+				}
+				if idx%40 >= 37 {
+					tt.Frame()
+					return "pr_diff_settle_frame", false
+				}
+				dy := float32(72)
+				if idx%40 > 18 {
+					dy = -96
+				}
+				tt.Wheel(pt, 0, dy, true, 0)
+				return "pr_diff_scroll", true
+			},
+		))
 	}
 
 	if want("subsession_streaming_update") {
@@ -1412,158 +1486,6 @@ func TestPerfBaselineProbeT11(t *testing.T) {
 """
 
 
-_BASELINE_PR_DIFF_WITH_CACHE = r"""		cache := diffstream.NewDiffStateCache(diffstream.DiffStateCacheOptions{})
-		openIdx := ui.NewSignal(0)
-		scroll := ui.NewScrollState()
-		pal := theme.Compute(false, theme.AccentBlue, 0.5)
-		pal.Reduced = true
-		palSig := ui.NewSignal(pal)
-		tt := ui.NewTester(func() {
-			theme.Bind(palSig)
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				layout.NativeScroll("base-pr-scroll", scroll, layout.NativeScrollOptions{}, func() {
-					ui.DynamicOn(openIdx.Get, func(cur int) {
-						ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-							for i := range 200 {
-								fp := fmt.Sprintf("pkg/file_%03d.go", i)
-								ui.Text(fp).Key(fp)
-								if i == cur {
-									ds, _ := cache.GetOrBuild(fp, "v1", func() (diffstream.DiffSource, bool) {
-										return diffstream.DiffSource{
-											FilePath: fp,
-											OldText:  fmt.Sprintf("package mod\nvar old_%03d = 1\n", i),
-											NewText:  fmt.Sprintf("package mod\nvar next_%03d = 2\n", i),
-										}, true
-									})
-									if ds != nil {
-										ds.Font, ds.LineHeight = editor.Font{Family: "monospace", Size: 12.5}, 1.45
-										kit.DiffView(ds).Key("base-dv-"+fp).Style(s.Width(s.Fill))
-									}
-								}
-							}
-						})
-					})
-				})
-			})
-		}, 1280, 820)
-		defer tt.Close()
-		tt.Frame()
-		pt := ui.Point{X: 640, Y: 420}
-		out.Scenarios = append(out.Scenarios, baseRunScenario(
-			"pr_diff_200_files_lazy", "regular_5_10s", false, scale,
-			fmt.Sprintf("基线 %s 同能力 200 文件 diffstream.DiffStateCache 按需构建与滚动", ver),
-			func(n int) { for range n { tt.Frame() } },
-			func() { tt.Frame() },
-			func(idx int) (string, bool) {
-				if idx%40 == 0 {
-					openIdx.Set((idx / 40) % 5)
-					tt.Frame()
-					return "pr_diff_toggle_file", true
-				}
-				if idx%40 >= 37 {
-					tt.Frame()
-					return "pr_diff_settle_frame", false
-				}
-				dy := float32(72)
-				if idx%40 > 18 {
-					dy = -96
-				}
-				tt.Wheel(pt, 0, dy, true, 0)
-				return "pr_diff_scroll", true
-			},
-		))"""
-
-_BASELINE_PR_DIFF_LEGACY_EDITOR = r"""		diffCache := make(map[string]*editor.DiffState, 8)
-		getOrBuildDiff := func(fp string, i int) *editor.DiffState {
-			if ds, ok := diffCache[fp]; ok {
-				return ds
-			}
-			oldBuf := editor.NewBuffer(fmt.Sprintf("package mod\nvar old_%03d = 1\n", i))
-			newBuf := editor.NewBuffer(fmt.Sprintf("package mod\nvar next_%03d = 2\n", i))
-			if lang := editor.LanguageFor(filepath.Base(fp)); lang != nil {
-				oldBuf.SetLanguage(lang)
-				newBuf.SetLanguage(lang)
-			}
-			ds := &editor.DiffState{
-				Old:          oldBuf,
-				New:          newBuf,
-				Inline:       editor.DiffInlineWordAlt,
-				Indicators:   editor.DiffBars,
-				ContextLines: 3,
-				FitContent:   true,
-				Font:         editor.Font{Family: "monospace", Size: 12.5},
-				LineHeight:   1.45,
-			}
-			diffCache[fp] = ds
-			return ds
-		}
-		openIdx := ui.NewSignal(0)
-		scroll := ui.NewScrollState()
-		pal := theme.Compute(false, theme.AccentBlue, 0.5)
-		pal.Reduced = true
-		palSig := ui.NewSignal(pal)
-		tt := ui.NewTester(func() {
-			theme.Bind(palSig)
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				layout.NativeScroll("base-pr-scroll", scroll, layout.NativeScrollOptions{}, func() {
-					ui.DynamicOn(openIdx.Get, func(cur int) {
-						ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-							for i := range 200 {
-								fp := fmt.Sprintf("pkg/file_%03d.go", i)
-								ui.Text(fp).Key(fp)
-								if i == cur {
-									if ds := getOrBuildDiff(fp, i); ds != nil {
-										kit.DiffView(ds).Key("base-dv-"+fp).Style(s.Width(s.Fill))
-									}
-								}
-							}
-						})
-					})
-				})
-			})
-		}, 1280, 820)
-		defer tt.Close()
-		tt.Frame()
-		pt := ui.Point{X: 640, Y: 420}
-		out.Scenarios = append(out.Scenarios, baseRunScenario(
-			"pr_diff_200_files_lazy", "regular_5_10s", false, scale,
-			fmt.Sprintf("基线 %s 尚无 diffstream.DiffStateCache，采用同能力 200 文件 editor.DiffState 按需构建与滚动对照", ver),
-			func(n int) { for range n { tt.Frame() } },
-			func() { tt.Frame() },
-			func(idx int) (string, bool) {
-				if idx%40 == 0 {
-					openIdx.Set((idx / 40) % 5)
-					tt.Frame()
-					return "pr_diff_toggle_file", true
-				}
-				if idx%40 >= 37 {
-					tt.Frame()
-					return "pr_diff_settle_frame", false
-				}
-				dy := float32(72)
-				if idx%40 > 18 {
-					dy = -96
-				}
-				tt.Wheel(pt, 0, dy, true, 0)
-				return "pr_diff_scroll", true
-			},
-		))"""
-
-
-def _render_baseline_probe_source(wt_dir: Path) -> str:
-    """按目标历史基线 worktree 实际 API 渲染同口径 Go 探针源码。"""
-    has_diff_cache = (
-        wt_dir / "internal" / "ui" / "molecules" / "diffstream" / "state_cache.go"
-    ).is_file()
-    diff_import = '\t"plume/internal/ui/molecules/diffstream"\n' if has_diff_cache else ""
-    pr_body = _BASELINE_PR_DIFF_WITH_CACHE if has_diff_cache else _BASELINE_PR_DIFF_LEGACY_EDITOR
-    return (
-        _BASELINE_GO_PROBE_TEMPLATE
-        .replace("__DIFFSTREAM_IMPORT__", diff_import)
-        .replace("__PR_DIFF_BODY__", pr_body)
-    )
-
-
 def _run_go_test_phase(
     cwd: Path,
     env: dict[str, str],
@@ -1703,7 +1625,7 @@ def run_baseline_go_bench(
     """
     raw_dir.mkdir(parents=True, exist_ok=True)
     probe_file = wt_dir / "internal" / "app" / "shell" / "z_perf_baseline_probe_test.go"
-    probe_file.write_text(_render_baseline_probe_source(wt_dir), encoding="utf-8")
+    probe_file.write_text(_BASELINE_GO_PROBE_TEMPLATE, encoding="utf-8")
     try:
         base_env = os.environ.copy()
         base_env["GOWORK"] = "off"

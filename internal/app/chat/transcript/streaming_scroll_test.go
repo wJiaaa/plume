@@ -43,9 +43,9 @@ func setupStreamingScrollTranscript(t *testing.T, id string) (*state.App, *state
 	sv.Cancel = func() {}
 
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "流式滚动回归", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "流式滚动回归", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
@@ -56,7 +56,6 @@ func setupStreamingScrollTranscript(t *testing.T, id string) (*state.App, *state
 
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.5)
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
 		theme.Bind(ui.NewSignal(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 			BuildTranscriptFor(a, &Host{}, sv, cp)
@@ -66,7 +65,7 @@ func setupStreamingScrollTranscript(t *testing.T, id string) (*state.App, *state
 	for i := 0; i < 6; i++ {
 		reply.Text += fmt.Sprintf("\n- 初始段落条目 %02d：保证列表在测试开始时已经充分溢出并处于贴底跟随态。", i)
 		reply.SyncStream(true)
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
 		tt.Advance(32 * time.Millisecond)
 	}
 	vp := a.TranscriptViewportFor(cp, sv)
@@ -79,7 +78,7 @@ func setupStreamingScrollTranscript(t *testing.T, id string) (*state.App, *state
 func appendStreamChunk(a *state.App, reply *state.ChatMessage, seq int) {
 	reply.Text += fmt.Sprintf("\n%d. 流式增量输出行：持续拉高对话流内容，用于验证滚动稳定性与零反拉体验（chunk-%03d）。", seq, seq)
 	reply.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.SessionSignal(a.CurrentID).BumpMessages()
 }
 
 func firstVisibleHistoryAnchor(tt *ui.Tester, listRect ui.Rect) (string, ui.Rect, bool) {
@@ -356,9 +355,9 @@ func TestStreamingReplySingleMotionAboveFloatingComposer(t *testing.T) {
 	sv.Cancel = func() {}
 
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "悬浮输入区上方流式展开", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "悬浮输入区上方流式展开", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
@@ -370,7 +369,6 @@ func TestStreamingReplySingleMotionAboveFloatingComposer(t *testing.T) {
 	host := &Host{Composer: &composer.Host{Tools: &chattools.Host{}}}
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.5)
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
 		theme.Bind(ui.NewSignal(p))
 		BuildChatPaneFor(a, host, cp)
 	}, 860, 620)
@@ -478,7 +476,7 @@ func TestStreamingReplySingleMotionAboveFloatingComposer(t *testing.T) {
 		if frame%22 == 0 && chunkIdx < len(chunks) {
 			reply.Text += chunks[chunkIdx]
 			reply.SyncStream(true)
-			a.Signals.Notify(kit.DomainChat)
+			a.ViewSignal(sv.Id, sv).BumpMessages()
 			chunkIdx++
 		}
 		tt.Advance(16 * time.Millisecond)
@@ -525,7 +523,8 @@ func TestStreamingReplySingleMotionAboveFloatingComposer(t *testing.T) {
 	reply.FinishedAt = now.Add(3 * time.Second)
 	sv.Cancel = nil
 	reply.SyncStream(false)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
+	a.ViewSignal(sv.Id, sv).BumpRunning()
 	for range 45 {
 		tt.Advance(16 * time.Millisecond)
 	}

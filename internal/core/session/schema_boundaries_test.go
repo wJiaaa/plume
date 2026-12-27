@@ -265,3 +265,64 @@ func TestFutureVersionAndUncheckpointedWALProbeBoundary(t *testing.T) {
 		}
 	})
 }
+
+func TestVersionedMigrationDDLDecoupledFromBaselineTail(t *testing.T) {
+	// 验证版本独立 DDL 切片与 BaselineDDL 精确拼接一致，确保 migrateV7ToV8/migrateV8ToV9 不再依赖开放式尾部切片。
+	if len(sessionCoreDDL) != 16 || len(sessionSecondaryIndexDDL) != 2 || len(sessionV8DDL) != 6 || len(sessionV9DDL) != 3 {
+		t.Fatalf("unexpected DDL segment lengths: core=%d sec=%d v8=%d v9=%d",
+			len(sessionCoreDDL), len(sessionSecondaryIndexDDL), len(sessionV8DDL), len(sessionV9DDL))
+	}
+	wantTotal := len(sessionCoreDDL) + len(sessionSecondaryIndexDDL) + len(sessionV8DDL) + len(sessionV9DDL)
+	if len(sessionBaselineDDL) != wantTotal {
+		t.Fatalf("sessionBaselineDDL len=%d want=%d", len(sessionBaselineDDL), wantTotal)
+	}
+
+	// 模拟未来版本向 sessionBaselineDDL 末尾追加 v10 表，验证 migrateV8ToV9 仍只执行 sessionV9DDL，绝不静默多建 v10 表。
+	origBaseline := sessionBaselineDDL
+	sessionBaselineDDL = append(append([]string(nil), origBaseline...), `CREATE TABLE IF NOT EXISTS future_v10_probe (id INTEGER PRIMARY KEY)`)
+	t.Cleanup(func() { sessionBaselineDDL = origBaseline })
+
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "v8-isolated-migrate.db")
+	v8Stmts := append([]string(nil), origBaseline[:24]...)
+	execSQLStatements(t, ctx, dbPath, v8Stmts)
+
+	rw, err := sqlite.Open(ctx, dbPath, sqlite.OpenOptions{})
+	if err != nil {
+		t.Fatalf("open v8 fixture: %v", err)
+	}
+	defer func() { _ = rw.Close() }()
+	if err := migrateV8ToV9(ctx, rw); err != nil {
+		t.Fatalf("migrateV8ToV9 failed: %v", err)
+	}
+	rows, err := rw.Query(ctx, "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('trace_events', 'future_v10_probe') ORDER BY name")
+	if err != nil {
+		t.Fatalf("query sqlite_master: %v", err)
+	}
+	if len(rows.Values) != 1 || sqlitedb.RowOf(rows.Values[0]).String(0) != "trace_events" {
+		t.Fatalf("migrateV8ToV9 must create only trace_events even when baseline tail grows, got=%+v", rows.Values)
+	}
+
+	// 验证 migrateV6ToV7 也彻底与 sessionBaselineDDL 顺序解耦：即便清空 sessionBaselineDDL，仍按独立命名常量重建 v7 media_refs 与索引。
+	sessionBaselineDDL = nil
+	v6Path := filepath.Join(t.TempDir(), "v6-isolated-migrate.db")
+	v6RW, err := sqlite.Open(ctx, v6Path, sqlite.OpenOptions{})
+	if err != nil {
+		t.Fatalf("open v6 fixture: %v", err)
+	}
+	defer func() { _ = v6RW.Close() }()
+	if _, err := v6RW.Query(ctx, `CREATE TABLE media_refs (session_id TEXT, media_path TEXT)`); err != nil {
+		t.Fatalf("seed legacy media_refs: %v", err)
+	}
+	if err := migrateV6ToV7(ctx, v6RW); err != nil {
+		t.Fatalf("migrateV6ToV7 failed when sessionBaselineDDL is cleared: %v", err)
+	}
+	hasScope, err := sqlitedb.TableHasColumn(ctx, v6RW, "media_refs", "scope")
+	if err != nil || !hasScope {
+		t.Fatalf("expected v7 media_refs(scope) after migrateV6ToV7, hasScope=%v err=%v", hasScope, err)
+	}
+	idxRows, err := v6RW.Query(ctx, "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'media_refs' AND name LIKE 'idx_media_refs_%' ORDER BY name")
+	if err != nil || len(idxRows.Values) != 2 {
+		t.Fatalf("expected 2 v7 media_refs indexes, rows=%+v err=%v", idxRows, err)
+	}
+}

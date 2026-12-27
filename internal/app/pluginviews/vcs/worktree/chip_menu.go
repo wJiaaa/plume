@@ -194,7 +194,6 @@ func buildWorktreeStatusHeader(
 	detached, conflicted bool,
 	uncommitted int,
 ) {
-	ink := theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Ink })
 	inkFaint := theme.ColorOf(r, func(p theme.Palette) s.Color { return p.InkFaint })
 
 	facts := []string{m.WtStatusCutFrom(base)}
@@ -214,7 +213,7 @@ func buildWorktreeStatusHeader(
 
 	ui.Column().Style(s.Width(s.Fill), s.Padding(6, 12, 4, 12), s.Gap(2)).Children(func() {
 		ui.Text(branch).Style(
-			s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(ink), s.SingleLine(true),
+			s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text), s.SingleLine(true),
 		)
 		ui.Text(strings.Join(facts, " · ")).Style(
 			s.FontSize(theme.FontCaption), s.LineHeight(1.35), s.TextColor(inkFaint),
@@ -230,21 +229,17 @@ func (st *chipViewState) buildWorktreeConflictSection(
 	disabled bool,
 	closeMenu func(),
 ) {
-	warn := theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Warning })
-	ink := theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Ink })
-	inkMuted := theme.ColorOf(r, func(p theme.Palette) s.Color { return p.InkMuted })
-
 	ui.Row().Style(s.Width(s.Fill), s.Padding(4, 12, 2, 12), s.Align(s.Center), s.Gap(6)).Children(func() {
-		ui.Icon(icons.CircleAlert).Style(s.Width(13), s.Height(13), s.TextColor(warn), s.NoShrink(true))
+		ui.Icon(icons.CircleAlert).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Warning), s.NoShrink(true))
 		ui.Text(m.WtMenuConflicts(baseLabel)).Style(
-			s.FontSize(theme.FontCaption), s.TextColor(ink), s.SingleLine(true),
+			s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Text), s.SingleLine(true),
 		)
 	})
 	if len(conflictFiles) > 0 {
 		filesCopy := append([]string(nil), conflictFiles...)
 		ui.Box().Style(s.Width(s.Fill), s.Padding(0, 12, 4, 12)).Tooltip(strings.Join(filesCopy, ", ")).Children(func() {
 			ui.Text(formatNamedFiles(filesCopy, m)).Style(
-				s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.SingleLine(true),
+				s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 			)
 		})
 	}
@@ -280,26 +275,21 @@ func (st *chipViewState) buildWorktreeMenuFooter(
 	note chipMenuNote,
 	closeMenu func(),
 ) {
-	okCol := theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Ok })
-	warnCol := theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Warning })
-	ink := theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Ink })
-	inkMuted := theme.ColorOf(r, func(p theme.Palette) s.Color { return p.InkMuted })
-
 	ui.Column().Style(s.Width(s.Fill), s.Padding(8, 12), s.Gap(4)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(6)).Children(func() {
 			if note.tone == "ok" {
 				ui.Box().Style(s.Padding(1, 0, 0, 0), s.NoShrink(true)).Children(func() {
-					ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(okCol))
+					ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Success))
 				})
 				ui.Text(note.text).Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0),
+					s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0),
 				)
 			} else {
 				ui.Box().Style(s.Padding(1, 0, 0, 0), s.NoShrink(true)).Children(func() {
-					ui.Icon(icons.CircleAlert).Style(s.Width(13), s.Height(13), s.TextColor(warnCol))
+					ui.Icon(icons.CircleAlert).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Warning))
 				})
 				ui.Text(note.text).Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(ink), s.Grow(1), s.MinWidth(0),
+					s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0),
 				)
 			}
 		})

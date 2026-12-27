@@ -366,7 +366,7 @@ func (r *renderCtx) renderSteps(n *ResolvedNode) {
 					ui.Text(timeFn).Style(
 						s.Width(52), s.NoShrink(true),
 						s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
-						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 						s.Padding(2, 0, 0, 0),
 					)
 				})
@@ -478,7 +478,7 @@ func (r *renderCtx) renderSteps(n *ResolvedNode) {
 					ui.Show(func() bool { return bodyFn() != "" }, func() {
 						ui.Text(bodyFn).Style(
 							s.FontSize(theme.FontSmall), s.LineHeight(1.45),
-							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+							s.TextColor(s.Palette.TextMuted),
 						).Selectable()
 					})
 					if r.live != nil {
@@ -580,8 +580,6 @@ func tableColGapAfter(specCols []table.TableColumn, cIdx int) float32 {
 
 func (r *renderCtx) renderBorderlessTable(n *ResolvedNode, key string, cols []tableColDef, specCols []table.TableColumn, rows []any) {
 	pal := r.reader()
-	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
-	mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	lineCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })
 	headBg := theme.ColorOf(pal, func(cur theme.Palette) s.Color {
 		return cur.Ink.Alpha(theme.Lerp(0.035, 0.06, cur.DarkMix))
@@ -619,7 +617,7 @@ func (r *renderCtx) renderBorderlessTable(n *ResolvedNode, key string, cols []ta
 				ui.Row().Style(cellAttrs(sc, cIdx)...).Children(func() {
 					ui.Text(sc.Title).Style(
 						s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
-						s.TextColor(mutedCol), s.MinWidth(0),
+						s.TextColor(s.Palette.TextMuted), s.MinWidth(0),
 					)
 				})
 			}
@@ -635,7 +633,7 @@ func (r *renderCtx) renderBorderlessTable(n *ResolvedNode, key string, cols []ta
 					if sc.Numeric {
 						txt = formatNumericText(txt)
 					}
-					tAttrs := []s.Attr{s.FontSize(theme.FontSmall), s.TextColor(inkCol), s.MinWidth(0)}
+					tAttrs := []s.Attr{s.FontSize(theme.FontSmall), s.TextColor(s.Palette.Text), s.MinWidth(0)}
 					if sc.Numeric {
 						tAttrs = append(tAttrs, s.FontFeatures("tnum"))
 					}

@@ -126,7 +126,7 @@ func TestManagedPluginProviderLifecycleAndTokenSource(t *testing.T) {
 
 	a := &state.App{
 		RT:                 &state.Runtime{},
-		Prefs:              state.DefaultPreferences(),
+		Prefs:              state.NewPrefsStore(state.DefaultPreferences()),
 		ProviderRegistry:   reg,
 		ProviderHTTPClient: srv.Client(),
 	}

@@ -20,8 +20,29 @@ func (a *view) defaultModelsState() *defaultmodels.State {
 }
 
 func (a *view) deactivateDefaultModelsSettings() {
-	if a.host != nil && a.host.defaultModels != nil {
-		a.host.defaultModels.ResetOverlays()
+	if a.host != nil {
+		a.host.defaultModelsMemPending = false
+		if a.host.defaultModels != nil {
+			a.host.defaultModels.ResetOverlays()
+		}
+	}
+}
+
+// loadDefaultModelsMemorySync 在切页等主线程事件回调中同步载入记忆设置并刷新细粒度信号，绝不在构建期直接调用。
+func (a *view) loadDefaultModelsMemorySync(st *defaultmodels.State) {
+	if st == nil || st.MemoryLoaded || a.app.RT == nil || a.app.RT.Ext == nil || a.app.RT.Ext.ExtBundle == nil || a.app.RT.Ext.ExtBundle.Memory == nil {
+		return
+	}
+	if cfg, err := a.app.RT.Ext.ExtBundle.Memory.Settings(); err == nil {
+		st.MemoryModel = strings.TrimSpace(cfg.SummarizeModel)
+		st.MemoryAutoEnabled = cfg.ProjectEnabled && cfg.AutoSummarizeEnabled
+		st.MemoryLoaded = true
+		if a.host != nil {
+			a.host.defaultModelsMemPending = false
+		}
+		a.app.Settings.SetMemorySettings(st.MemoryModel, st.MemoryAutoEnabled)
+	} else {
+		st.SetActionError(err.Error())
 	}
 }
 
@@ -60,83 +81,114 @@ func (a *view) saveSideChatDefaultModel(modelID string) error {
 		return err
 	}
 	_, enabled := a.sideChatDefaultModelValue()
-	a.app.SyncSideChatSettingsSignal(trimmed, enabled)
-	a.app.Signals.Notify(kit.DomainSettings)
+	a.app.Settings.SetSideChatSettings(trimmed, enabled)
 	return nil
 }
 
 func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 	c := ui.Current()
-	ss := a.app.SettingsSignals()
-	chatID := strings.TrimSpace(a.app.Prefs.Model)
-	if chatID == "" || a.app.ModelIndexByID(chatID) < 0 {
-		if active, ok := a.app.ActiveModel(); ok {
-			chatID = strings.TrimSpace(active.Id)
-		}
-	}
 	resolveChatModel := func() (state.ComposerModel, bool) {
-		_ = ss.DefaultModelsRev.Get()
-		_ = ss.DefaultChatModel.Get()
-		_ = a.app.Signals.Watch(kit.DomainComposer)
-		id := strings.TrimSpace(a.app.Prefs.Model)
+		_ = a.app.ModelCatalogRev()
+		id := strings.TrimSpace(a.app.Prefs.Model())
 		if idx := a.app.ModelIndexByID(id); idx >= 0 {
 			return a.app.Models[idx], true
 		}
 		return a.app.ActiveModel()
 	}
+	// 构建期严禁直接写信号（防 OwnedWrites）：先读盘缓存至非信号快照并经 c.Post 异步同步至细粒度信号。
 	if a.app.RT != nil && a.app.RT.Ext != nil && a.app.RT.Ext.ExtBundle != nil && a.app.RT.Ext.ExtBundle.Memory != nil && !st.MemoryLoaded {
 		if cfg, err := a.app.RT.Ext.ExtBundle.Memory.Settings(); err == nil {
 			st.MemoryModel = strings.TrimSpace(cfg.SummarizeModel)
 			st.MemoryAutoEnabled = cfg.ProjectEnabled && cfg.AutoSummarizeEnabled
 			st.MemoryLoaded = true
+			if a.host != nil {
+				a.host.defaultModelsMemPending = true
+			}
+			modelVal, autoVal := st.MemoryModel, st.MemoryAutoEnabled
+			c.Post(func() {
+				pending := a.host == nil || a.host.defaultModelsMemPending
+				if a.host != nil {
+					a.host.defaultModelsMemPending = false
+				}
+				if st.MemoryLoaded && pending {
+					a.app.Settings.SetMemorySettings(modelVal, autoVal)
+				}
+			})
 		} else {
-			st.ActionError = err.Error()
+			errMsg := err.Error()
+			c.Post(func() {
+				st.SetActionError(errMsg)
+			})
 		}
 	}
-	sideModel, _ := a.sideChatDefaultModelValue()
+	memPending := func() bool {
+		return a.host != nil && a.host.defaultModelsMemPending
+	}
 	return defaultmodels.Host{
-		DefaultChatModel:  chatID,
-		DefaultImageModel: strings.TrimSpace(a.app.Prefs.ImageModel),
-		TitleModel:        strings.TrimSpace(a.app.Prefs.TitleModel),
-		MemoryModel:       st.MemoryModel,
-		SideChatModel:     sideModel,
+		DefaultChatModel: func() string {
+			_ = a.app.ModelCatalogRev()
+			id := strings.TrimSpace(a.app.Prefs.Model())
+			if id == "" || a.app.ModelIndexByID(id) < 0 {
+				if active, ok := a.app.ActiveModel(); ok {
+					return strings.TrimSpace(active.Id)
+				}
+			}
+			return id
+		},
+		DefaultImageModel: func() string {
+			return strings.TrimSpace(a.app.Prefs.ImageModel())
+		},
+		TitleModel: func() string {
+			return strings.TrimSpace(a.app.Prefs.TitleModel())
+		},
+		MemoryModel: func() string {
+			sigVal := strings.TrimSpace(a.app.Settings.WatchMemoryModel())
+			if memPending() {
+				return st.MemoryModel
+			}
+			return sigVal
+		},
+		SideChatModel: func() string {
+			_ = a.app.Settings.WatchSideChatModel()
+			_ = a.app.PluginsSignals().WatchCatalog()
+			id, _ := a.sideChatDefaultModelValue()
+			return id
+		},
 		ChatModels: func() []modelpicker.Option {
-			_ = ss.DefaultModelsRev.Get()
-			_ = a.app.Signals.Watch(kit.DomainComposer)
+			_ = a.app.ModelCatalogRev()
 			return composerModelPickerOptions(a.app.Models)
 		},
 		ImageModels: func() []modelpicker.Option {
-			_ = ss.DefaultModelsRev.Get()
-			_ = a.app.Signals.Watch(kit.DomainComposer)
+			_ = a.app.ModelCatalogRev()
 			return composerModelPickerOptions(setproviders.ImageModels(a.app))
 		},
 		EffectiveImageHint: func() string {
-			_ = ss.DefaultModelsRev.Get()
-			_ = a.app.Signals.Watch(kit.DomainComposer)
+			_ = a.app.ModelCatalogRev()
 			imgs := setproviders.ImageModels(a.app)
 			if len(imgs) > 0 {
 				return strings.TrimSpace(imgs[0].Name)
 			}
 			return ""
 		},
-		AutoTitleEnabled: ss.AutoTitle.Get,
+		AutoTitleEnabled: a.app.Prefs.AutoTitleEnabled,
 		MemoryAvailable: func() bool {
-			_ = ss.DefaultModelsRev.Get()
 			return a.app.RT != nil && a.app.RT.Ext != nil && a.app.RT.Ext.ExtBundle != nil && a.app.RT.Ext.ExtBundle.Memory != nil
 		},
 		MemoryAutoEnabled: func() bool {
-			_ = ss.MemoryAutoEnabled.Get()
-			_ = ss.DefaultModelsRev.Get()
-			return st.MemoryAutoEnabled
+			sigVal := a.app.Settings.WatchMemoryAutoEnabled()
+			if memPending() {
+				return st.MemoryAutoEnabled
+			}
+			return sigVal
 		},
 		SideChatEnabled: func() bool {
-			_ = ss.SideChatEnabled.Get()
-			_ = a.app.Signals.Watch(kit.DomainPlugins)
+			_ = a.app.Settings.WatchSideChatEnabled()
+			_ = a.app.PluginsSignals().WatchCatalog()
 			_, enabled := a.sideChatDefaultModelValue()
 			return enabled
 		},
 		Reduced: func() bool {
-			_ = ss.ReduceMotion.Get()
+			_ = a.app.Prefs.ReduceMotionMode()
 			return a.app.WatchReduceMotion()
 		},
 		ChatThinkingOptions: func() []modelpicker.EffortOption {
@@ -157,13 +209,13 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 			return out
 		},
 		ChatThinkingEffort: func() string {
-			_ = ss.ThinkingEffort.Get()
+			cur := a.app.Prefs.ResolvedThinkingEffort()
 			mdl, ok := resolveChatModel()
 			if !ok || !kit.ModelHasAdjustableThinking(mdl.SupportsThinking, mdl.ThinkingOptions) {
 				return ""
 			}
 			src := kit.ThinkingOptionsForModel(mdl.SupportsThinking, mdl.ThinkingOptions)
-			if cur := a.app.Prefs.ResolvedThinkingEffort(); cur != "" {
+			if cur != "" {
 				return string(src[kit.ThinkingOptionIndex(cur, src)].Value)
 			}
 			for _, raw := range mdl.ThinkingOptions {
@@ -174,14 +226,13 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 			return string(src[0].Value)
 		},
 		OnSelectChatEffort: func(effortID string) {
-			a.app.Prefs.ThinkingEffort = strings.TrimSpace(effortID)
+			a.app.Prefs.SetThinkingEffort(strings.TrimSpace(effortID))
 			a.app.LastChosenThinkingEffort = ""
 			a.app.SavePreferences()
 			a.app.SyncSessionModelAndEffortOnSwitch()
 			if a.host.NotifyPopoutWindows != nil {
 				a.host.NotifyPopoutWindows()
 			}
-			a.app.Signals.Notify(kit.DomainSettings)
 		},
 		OnSelectChatModel: func(modelID string) {
 			setproviders.SetDefaultModelID(a.app, a.host.Providers, modelID)
@@ -190,9 +241,8 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 			setproviders.SetImageModelID(a.app, modelID)
 		},
 		OnSelectTitleModel: func(modelID string) {
-			a.app.Prefs.TitleModel = strings.TrimSpace(modelID)
+			a.app.Prefs.SetTitleModel(strings.TrimSpace(modelID))
 			a.app.SavePreferences()
-			a.app.Signals.Notify(kit.DomainSettings)
 		},
 		OnSelectMemoryModel: func(modelID string) error {
 			if a.app.RT == nil || a.app.RT.Ext == nil || a.app.RT.Ext.ExtBundle == nil || a.app.RT.Ext.ExtBundle.Memory == nil {
@@ -210,9 +260,11 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 			st.MemoryModel = cfg.SummarizeModel
 			st.MemoryAutoEnabled = cfg.ProjectEnabled && cfg.AutoSummarizeEnabled
 			st.MemoryLoaded = true
+			if a.host != nil {
+				a.host.defaultModelsMemPending = false
+			}
 			a.memorySettingsState().Invalidate()
-			a.app.SyncMemorySettingsSignal(st.MemoryModel, st.MemoryAutoEnabled)
-			a.app.Signals.Notify(kit.DomainSettings)
+			a.app.Settings.SetMemorySettings(st.MemoryModel, st.MemoryAutoEnabled)
 			return nil
 		},
 		OnSelectSideChatModel: a.saveSideChatDefaultModel,
@@ -220,43 +272,19 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 	}
 }
 
-func (a *view) watchDefaultModelsHostSync(st *defaultmodels.State) {
-	ss := a.app.SettingsSignals()
-	first := true
-	ui.Watch(func() [3]uint64 {
-		return [3]uint64{
-			ss.DefaultModelsRev.Get(),
-			a.app.Signals.Watch(kit.DomainComposer),
-			a.app.Signals.Watch(kit.DomainPlugins),
-		}
-	}, func(_, _ [3]uint64) {
-		if first {
-			first = false
-			return
-		}
-		st.SyncHost(a.defaultModelsHost(st))
-	})
-}
-
-func (a *view) buildDefaultModelsSettingsPage(m locales.Messages) {
+func (a *view) buildDefaultModelsSettingsPage() {
 	st := a.defaultModelsState()
-	a.watchDefaultModelsHostSync(st)
-	defaultmodels.BuildPage(m, st, a.defaultModelsHost(st))
+	defaultmodels.BuildPage(st, a.defaultModelsHost(st))
 }
 
 func (a *view) buildDefaultModelsSettingsOverlays() {
 	ui.DynamicOn(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		return a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == state.SecDefaultModels
+		return a.app.Settings.WatchOpen() && a.app.Settings.WatchSection() == state.SecDefaultModels
 	}, func(active bool) {
 		if !active {
 			return
 		}
 		st := a.defaultModelsState()
-		a.watchDefaultModelsHostSync(st)
-		// 浮层文案经 reactiveMessages 响应式取语言，m 仅在窗口语言为空时兜底，与 locales.In("") 等价；
-		// 构建体内不读语言，避免切语言整窗重建或重挂浮层。
-		defaultmodels.BuildOverlays(locales.In(""), st, a.defaultModelsHost(st))
+		defaultmodels.BuildOverlays(st, a.defaultModelsHost(st))
 	})
 }

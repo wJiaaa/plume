@@ -25,20 +25,30 @@ const (
 	quickRowHeight    float32 = theme.HeightLG
 )
 
-func resolveStartPaneRev(host Host) (*ui.Signal[uint64], func()) {
-	rev := host.Revision
-	if rev == nil {
-		rev = ui.NewSignal[uint64](0)
+func resolveStartPaneRev(host Host) (func() uint64, func()) {
+	localRev := ui.NewSignal[uint64](0)
+	watchRev := func() uint64 {
+		v := localRev.Get()
+		if host.Revision != nil {
+			v += host.Revision.Get()
+		}
+		return v
 	}
 	notify := func() {
 		if host.OnNotify != nil {
 			host.OnNotify()
+			if host.Revision == nil {
+				localRev.Set(localRev.Peek() + 1)
+			}
+			return
 		}
-		if host.Revision == nil || host.OnNotify == nil {
-			rev.Set(rev.Peek() + 1)
+		if sig, ok := host.Revision.(*ui.Signal[uint64]); ok && sig != nil {
+			sig.Set(sig.Peek() + 1)
+			return
 		}
+		localRev.Set(localRev.Peek() + 1)
 	}
-	return rev, notify
+	return watchRev, notify
 }
 
 // Build 渲染水平居中的右侧面板「开始」页内容区。
@@ -52,7 +62,7 @@ func Build(st *state.StartPaneState, data ViewData, host Host) {
 	querySig := ui.NewSignal(st.Query)
 
 	firstWatch := true
-	ui.Watch(rev.Get, func(_, _ uint64) {
+	ui.Watch(rev, func(_, _ uint64) {
 		if firstWatch {
 			firstWatch = false
 			return
@@ -89,7 +99,7 @@ func Build(st *state.StartPaneState, data ViewData, host Host) {
 				ui.Box().Style(s.Height(theme.Space6), s.NoShrink(true))
 
 				quickMemo := ui.NewMemoFunc(func() []QuickEntry {
-					_ = rev.Get()
+					_ = rev()
 					curData := resolveData(c.Locale())
 					return FilterQuickEntries(curData.Quick, curData.PluginItems, querySig.Get())
 				}, func(a, b []QuickEntry) bool {
@@ -111,7 +121,7 @@ func Build(st *state.StartPaneState, data ViewData, host Host) {
 					sectionsSig uint64
 				}
 				ui.DynamicOn(func() startSectionsKey {
-					_ = rev.Get()
+					_ = rev()
 					query := querySig.Get()
 					loc := c.Locale()
 					lbl := LabelsFor(loc)
@@ -125,9 +135,19 @@ func Build(st *state.StartPaneState, data ViewData, host Host) {
 					}
 				}, func(k startSectionsKey) {
 					lbl := LabelsFor(k.locale)
-					curData := resolveData(k.locale)
-					filteredQuick := FilterQuickEntries(curData.Quick, curData.PluginItems, k.query)
-					filteredSec := BuildFilteredSections(curData.Sections, host.IsSectionHidden, k.query, lbl)
+					// 上游 keyFn 已完整追踪 DataForLocale 与 host.IsSectionHidden 信号，此处构建体快照读取显式 Untrack。
+					type filteredSnap struct {
+						quick []QuickEntry
+						sec   FilteredResult
+					}
+					snap := ui.Untrack(func() filteredSnap {
+						curData := resolveData(k.locale)
+						return filteredSnap{
+							quick: FilterQuickEntries(curData.Quick, curData.PluginItems, k.query),
+							sec:   BuildFilteredSections(curData.Sections, host.IsSectionHidden, k.query, lbl),
+						}
+					})
+					filteredQuick, filteredSec := snap.quick, snap.sec
 					searching := strings.TrimSpace(k.query) != ""
 
 					for _, sec := range filteredSec.Sections {
@@ -212,7 +232,7 @@ func buildSearchHeader(
 	resolveData func(string) ViewData,
 	lblFn func() Labels,
 	querySig *ui.Signal[string],
-	rev *ui.Signal[uint64],
+	rev func() uint64,
 	notify func(),
 	host Host,
 ) {
@@ -249,7 +269,7 @@ func buildSearchHeader(
 						curQ := k.Text()
 						st.Query = curQ
 						curLoc := ui.Untrack(c.Locale)
-						curData := resolveData(curLoc)
+						curData := ui.Untrack(func() ViewData { return resolveData(curLoc) })
 						fq := FilterQuickEntries(curData.Quick, curData.PluginItems, curQ)
 						fs := BuildFilteredSections(curData.Sections, host.IsSectionHidden, curQ, LabelsFor(curLoc))
 						return HandleOmniboxSubmit(curQ, fq, fs.Sections, host)
@@ -268,7 +288,7 @@ func buildSearchHeader(
 
 		custLabelFn := func() string { return lblFn().CustomizeSections }
 		custOpen := func() bool {
-			_ = rev.Get()
+			_ = rev()
 			return st.CustomizeMenuOpen
 		}
 		action.IconButton(action.IconSpec{
@@ -300,7 +320,6 @@ func buildQuickEntries(
 	reduced bool,
 ) {
 	pal := theme.Reader()
-	ink := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 	for _, item := range entries {
 		entry := item
 		rowKey := keyPrefix + "panel-start-item-" + entry.Key
@@ -341,7 +360,7 @@ func buildQuickEntries(
 					})
 					ui.Text(entry.Title).Style(
 						s.FontSize(theme.FontBody), s.FontWeight(theme.WeightRegular),
-						s.TextColor(ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+						s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 					)
 					if entry.ShortcutHint != "" {
 						ui.Text(entry.ShortcutHint).Style(
@@ -364,13 +383,13 @@ func buildPluginsRow(
 	st *state.StartPaneState,
 	keyPrefix string,
 	lblFn func() Labels,
-	rev *ui.Signal[uint64],
+	rev func() uint64,
 	notify func(),
 	reduced bool,
 ) {
 	pal := theme.Reader()
 	pluginsOpen := ui.NewMemo(func() bool {
-		_ = rev.Get()
+		_ = rev()
 		return st.PluginsMenuOpen
 	})
 	entryLabelFn := func() string { return lblFn().PluginsEntry }
@@ -412,7 +431,7 @@ func buildPluginsRow(
 				})
 				ui.Text(entryLabelFn).Style(
 					s.FontSize(theme.FontBody), s.FontWeight(theme.WeightRegular),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 					s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 				)
 				ui.Icon(icons.Chevron).Style(

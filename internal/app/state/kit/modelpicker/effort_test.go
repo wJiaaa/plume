@@ -88,8 +88,8 @@ func TestModelPickerIntegratedEffortTriggerSliderAndKeyboardStep(t *testing.T) {
 		t.Fatalf("直点刻度「高」失败：%v", err)
 	}
 	tt.Frame()
-	if !st.Open || selectedEffort.Peek() != "high" {
-		t.Fatalf("切档后弹层应保持打开且 effort=high：open=%v eff=%q", st.Open, selectedEffort.Peek())
+	if !st.IsOpen() || selectedEffort.Peek() != "high" {
+		t.Fatalf("切档后弹层应保持打开且 effort=high：open=%v eff=%q", st.IsOpen(), selectedEffort.Peek())
 	}
 
 	// 键盘右方向键升至「最高」。
@@ -104,7 +104,7 @@ func TestModelPickerIntegratedEffortTriggerSliderAndKeyboardStep(t *testing.T) {
 		t.Fatalf("切换 GPT-4o 失败：%v", err)
 	}
 	tt.Frame()
-	if st.Open {
+	if st.IsOpen() {
 		t.Fatal("选择模型后弹层应关闭")
 	}
 	if slices.Contains(tt.Texts(), "最高") {

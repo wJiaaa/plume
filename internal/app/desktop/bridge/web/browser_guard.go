@@ -111,7 +111,7 @@ func (d *MyGoDriver) handlePopupClosed(entry pendingPopupEntry, popupURL string)
 		if err != nil || d.closed.Load() || entry.opener.IsClosed() || ctx.Err() != nil {
 			return
 		}
-		wall := DetectWall(snap.WallSignals)
+		wall := browserdata.DetectWall(snap.WallSignals)
 		res := PopupLoginResult{
 			PopupURL:    popupURL,
 			OpenerURL:   firstNonEmptyString(snap.URL, entry.opener.URL()),
@@ -418,11 +418,6 @@ func (p *browserPage) shouldAllowNavigation(rawURL string) (bool, string) {
 	})
 }
 
-// IsCloudMetadataHost 判断主机名或 IP（含 WHATWG IPv4 编码）是否命中云元数据/高危 SSRF 黑名单。
-func IsCloudMetadataHost(host string) bool {
-	return browserdata.IsCloudMetadataHost(host)
-}
-
 // IsCloudMetadataURL 判断 http/https URL 的目标主机是否命中云元数据/SSRF 黑名单。
 func IsCloudMetadataURL(rawURL string) bool {
 	_, _, host, ok := NormalizeOrigin(rawURL)
@@ -617,7 +612,7 @@ func (m *BrowserManager) SetSessionPoolResolver(fn SessionPoolResolver) {
 func (m *BrowserManager) ResolveActor(sessionID, explicitAgentID, explicitLabel string) (string, AgentActor) {
 	rawSID := normalizeSessionID(sessionID)
 	poolSID := rawSID
-	actor := AgentActor{ID: rawSID, ColorIndex: AgentColorIndex(rawSID)}
+	actor := AgentActor{ID: rawSID, ColorIndex: browserdata.AgentColorIndex(rawSID)}
 	if ptr := m.poolResolver.Load(); ptr != nil && *ptr != nil {
 		if resolvedPool, resolvedActor := (*ptr)(strings.TrimSpace(sessionID)); strings.TrimSpace(resolvedPool) != "" {
 			poolSID = normalizeSessionID(resolvedPool)
@@ -627,19 +622,19 @@ func (m *BrowserManager) ResolveActor(sessionID, explicitAgentID, explicitLabel 
 			if lbl := strings.TrimSpace(resolvedActor.Label); lbl != "" {
 				actor.Label = lbl
 			}
-			actor.ColorIndex = AgentColorIndex(actor.ID)
+			actor.ColorIndex = browserdata.AgentColorIndex(actor.ID)
 		}
 	}
 	if id := strings.TrimSpace(explicitAgentID); id != "" {
 		actor.ID = id
-		actor.ColorIndex = AgentColorIndex(id)
+		actor.ColorIndex = browserdata.AgentColorIndex(id)
 	}
 	if lbl := strings.TrimSpace(explicitLabel); lbl != "" {
 		actor.Label = lbl
 	}
 	if actor.ID == "" {
 		actor.ID = poolSID
-		actor.ColorIndex = AgentColorIndex(poolSID)
+		actor.ColorIndex = browserdata.AgentColorIndex(poolSID)
 	}
 	return poolSID, actor
 }

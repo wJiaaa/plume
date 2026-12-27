@@ -16,46 +16,46 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildTuningPanel(m locales.Messages, st *State) {
-	c := ui.Current()
+func buildTuningPanel(st *State) {
 	ui.Column().Key("stream-tuning-panel").Style(
 		s.Width(s.Fill), s.Padding(6, 18, 18, 18), s.Gap(16),
 	).Children(func() {
-		buildEffectTabsBar(c, m, st)
-		buildEffectControlsArea(c, m, st)
+		buildEffectTabsBar(st)
+		buildEffectControlsArea(st)
 	})
 }
 
-func effectMeta(m locales.Messages, eff markdown.StreamEffectKind) (title, desc string, icon *ui.SVG) {
+func effectMeta(eff markdown.StreamEffectKind) (title, desc func() string, icon *ui.SVG) {
 	switch eff {
 	case markdown.StreamEffectDecode:
-		return m.SettingsStreamingEffectDecode(), m.SettingsStreamingEffectDecodeDesc(), icons.Binary
+		return locales.SettingsStreamingEffectDecode, locales.SettingsStreamingEffectDecodeDesc, icons.Binary
 	case markdown.StreamEffectPixelTrail:
-		return m.SettingsStreamingEffectPixelTrail(), m.SettingsStreamingEffectPixelTrailDesc(), icons.LayoutGrid
+		return locales.SettingsStreamingEffectPixelTrail, locales.SettingsStreamingEffectPixelTrailDesc, icons.LayoutGrid
 	case markdown.StreamEffectBlurIn:
-		return m.SettingsStreamingEffectBlurIn(), m.SettingsStreamingEffectBlurInDesc(), icons.Eye
+		return locales.SettingsStreamingEffectBlurIn, locales.SettingsStreamingEffectBlurInDesc, icons.Eye
 	case markdown.StreamEffectRise:
-		return m.SettingsStreamingEffectRise(), m.SettingsStreamingEffectRiseDesc(), icons.ArrowUpRight
+		return locales.SettingsStreamingEffectRise, locales.SettingsStreamingEffectRiseDesc, icons.ArrowUpRight
 	default:
-		return m.SettingsStreamingEffectSoftEdge(), m.SettingsStreamingEffectSoftEdgeDesc(), icons.Sparkles
+		return locales.SettingsStreamingEffectSoftEdge, locales.SettingsStreamingEffectSoftEdgeDesc, icons.Sparkles
 	}
 }
 
-func buildEffectTabsBar(c *ui.Context, m locales.Messages, st *State) {
+func buildEffectTabsBar(st *State) {
+	c := ui.Current()
 	opts := make([]form.SegmentedOption, len(markdown.AllStreamEffects))
 	for i, eff := range markdown.AllStreamEffects {
 		kind := eff
-		label, _, icon := effectMeta(m, kind)
+		label, _, icon := effectMeta(kind)
 		opts[i] = form.SegmentedOption{
 			Key:   string(kind),
-			Label: func() string { return label },
+			Label: label,
 			Icon:  icon,
 		}
 	}
 
 	form.SegmentedWithSpec(form.SegmentedSpec{
 		Key:              "stream-effect-tabs",
-		Label:            func() string { return m.SettingsStreamingTitle() },
+		Label:            locales.SettingsStreamingTitle,
 		ItemKeyPrefix:    "stream-tab-",
 		FillWidth:        true,
 		AccentActiveIcon: true,
@@ -79,19 +79,17 @@ func buildEffectTabsBar(c *ui.Context, m locales.Messages, st *State) {
 				return
 			}
 			cur.Effect = kind
-			st.ApplyConfig(c, m, cur, true, false)
+			st.ApplyConfig(c, cur, true, false)
 		},
 		OnReselect: func(int) {
-			st.StartReplay(c, m, true)
+			st.StartReplay(c, true)
 		},
 	})
 }
 
-func buildEffectControlsArea(c *ui.Context, m locales.Messages, st *State) {
-	r := theme.Reader()
+func buildEffectControlsArea(st *State) {
+	c := ui.Current()
 	activeEffect := func() markdown.StreamEffectKind { return st.cfgSig.Get().Effect }
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 	ui.Row().Key("stream-controls-body").Style(
 		s.Width(s.Fill), s.Wrap(true), s.Align(s.Start), s.GapX(24), s.GapY(16),
@@ -101,22 +99,22 @@ func buildEffectControlsArea(c *ui.Context, m locales.Messages, st *State) {
 			s.Grow(1), s.Basis(196), s.MinWidth(180), s.MaxWidth(232), s.Gap(10),
 		).Children(func() {
 			ui.DynamicOn(activeEffect, func(eff markdown.StreamEffectKind) {
-				title, desc, _ := effectMeta(m, eff)
+				title, desc, _ := effectMeta(eff)
 				ui.Column().Key("stream-meta-"+string(eff)).Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
 					ui.Text(title).Style(
 						s.FontSize(18), s.FontWeight(theme.WeightSemibold), s.LineHeight(1.25),
-						s.TextColor(ink),
+						s.TextColor(s.Palette.Text),
 					)
 					ui.Text(desc).Style(
 						s.FontSize(12.5), s.LineHeight(1.5),
-						s.TextColor(inkMuted),
+						s.TextColor(s.Palette.TextMuted),
 					)
 				})
 			})
 
 			ui.Row().Key("stream-actions-row").Style(s.Align(s.Center), s.Gap(8), s.Margin(4, 0, 0, 0)).Children(func() {
-				buildTuningActionButton("stream-btn-replay", m.SettingsStreamingReplay(), icons.PlayOutline, m.SettingsStreamingReplay(), func() {
-					st.StartReplay(c, m, true)
+				buildTuningActionButton("stream-btn-replay", locales.SettingsStreamingReplay, icons.PlayOutline, locales.SettingsStreamingReplay, func() {
+					st.StartReplay(c, true)
 				})
 			})
 		})
@@ -126,19 +124,18 @@ func buildEffectControlsArea(c *ui.Context, m locales.Messages, st *State) {
 			s.Grow(2), s.Basis(320), s.MinWidth(240), s.Gap(8),
 		).Children(func() {
 			ui.DynamicOn(activeEffect, func(eff markdown.StreamEffectKind) {
-				buildEffectSpecificSliders(c, m, st, eff)
+				buildEffectSpecificSliders(st, eff)
 			})
-			buildCommonControls(c, m, st)
+			buildCommonControls(st)
 		})
 	})
 }
 
-func buildTuningActionButton(key, text string, icon *ui.SVG, ariaLabel string, onClick func()) {
+func buildTuningActionButton(key string, text func() string, icon *ui.SVG, ariaLabel func() string, onClick func()) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:          key,
-		Label:        func() string { return ariaLabel },
+		Label:        ariaLabel,
 		Tone:         primitive.ToneBare,
 		CustomRadius: 8,
 		Height:       28,
@@ -160,16 +157,17 @@ func buildTuningActionButton(key, text string, icon *ui.SVG, ariaLabel string, o
 		},
 		OnClick: onClick,
 		Children: func(_ primitive.InteractiveState) {
-			ui.Icon(icon).Style(s.Width(11.5), s.Height(11.5), s.TextColor(ink))
-			ui.Text(text).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.SingleLine(true), s.TextColor(ink))
+			ui.Icon(icon).Style(s.Width(11.5), s.Height(11.5), s.TextColor(s.Palette.Text))
+			ui.Text(text).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.SingleLine(true), s.TextColor(s.Palette.Text))
 		},
 	})
 }
 
-func buildEffectSpecificSliders(c *ui.Context, m locales.Messages, st *State, eff markdown.StreamEffectKind) {
-	charsUnit := m.SettingsStreamingUnitChars()
-	eachUnit := m.SettingsStreamingUnitEach()
-	fmtChars := func(v float64) string { return fmt.Sprintf("%d %s", int(math.Round(v)), charsUnit) }
+func buildEffectSpecificSliders(st *State, eff markdown.StreamEffectKind) {
+	c := ui.Current()
+	fmtChars := func(v float64) string {
+		return fmt.Sprintf("%d %s", int(math.Round(v)), locales.SettingsStreamingUnitChars())
+	}
 	fmtPct := func(v float64) string { return fmt.Sprintf("%d%%", int(math.Round(v))) }
 	fmtDeg := func(v float64) string { return fmt.Sprintf("%d°", int(math.Round(v))) }
 	fmtMs := func(v float64) string { return fmt.Sprintf("%d ms", int(math.Round(v))) }
@@ -181,9 +179,18 @@ func buildEffectSpecificSliders(c *ui.Context, m locales.Messages, st *State, ef
 		}
 		return fmt.Sprintf("%.1f px", r)
 	}
-	fmtEach := func(v float64) string { return fmt.Sprintf("%d %s", int(math.Round(v)), eachUnit) }
+	fmtEach := func(v float64) string {
+		return fmt.Sprintf("%d %s", int(math.Round(v)), locales.SettingsStreamingUnitEach())
+	}
 
-	bindSlider := func(key, label string, minV, maxV, step, defVal float64, read func() float64, format func(float64) string, mutate func(*markdown.StreamTextConfig, float64)) {
+	bindSlider := func(
+		key string,
+		label func() string,
+		minV, maxV, step, defVal float64,
+		read func() float64,
+		format func(float64) string,
+		mutate func(*markdown.StreamTextConfig, float64),
+	) {
 		buildTuningSliderRow(tuningSliderSpec{
 			Key: key, Label: label,
 			Min: minV, Max: maxV, Step: step, DefaultVal: defVal,
@@ -191,12 +198,12 @@ func buildEffectSpecificSliders(c *ui.Context, m locales.Messages, st *State, ef
 			OnPreview: func(v float64) {
 				cfg := st.cfgSig.Peek()
 				mutate(&cfg, v)
-				st.PreviewConfig(c, m, cfg)
+				st.PreviewConfig(c, cfg)
 			},
 			OnCommit: func(v float64) {
 				cfg := st.cfgSig.Peek()
 				mutate(&cfg, v)
-				st.CommitConfig(c, m, cfg)
+				st.CommitConfig(c, cfg)
 			},
 		})
 	}
@@ -205,102 +212,113 @@ func buildEffectSpecificSliders(c *ui.Context, m locales.Messages, st *State, ef
 		switch eff {
 		case markdown.StreamEffectSoftEdge:
 			def := markdown.DefaultSoftEdgeParams()
-			bindSlider("se-edge", m.SettingsStreamingParamEdge(), 2, 40, 1, float64(def.Edge),
+			bindSlider("se-edge", locales.SettingsStreamingParamEdge, 2, 40, 1, float64(def.Edge),
 				func() float64 { return float64(st.cfgSig.Get().SoftEdge.Edge) }, fmtChars,
 				func(cfg *markdown.StreamTextConfig, v float64) { cfg.SoftEdge.Edge = int(math.Round(v)) })
-			bindSlider("se-tint", m.SettingsStreamingParamTint(), 0, 100, 1, float64(def.Tint),
+			bindSlider("se-tint", locales.SettingsStreamingParamTint, 0, 100, 1, float64(def.Tint),
 				func() float64 { return float64(st.cfgSig.Get().SoftEdge.Tint) }, fmtPct,
 				func(cfg *markdown.StreamTextConfig, v float64) { cfg.SoftEdge.Tint = int(math.Round(v)) })
-			bindSlider("se-colours", m.SettingsStreamingParamColours(), 0, 240, 1, float64(def.Colours),
+			bindSlider("se-colours", locales.SettingsStreamingParamColours, 0, 240, 1, float64(def.Colours),
 				func() float64 { return float64(st.cfgSig.Get().SoftEdge.Colours) }, fmtDeg,
 				func(cfg *markdown.StreamTextConfig, v float64) { cfg.SoftEdge.Colours = int(math.Round(v)) })
 
 		case markdown.StreamEffectDecode:
 			def := markdown.DefaultDecodeParams()
-			bindSlider("dec-tail", m.SettingsStreamingParamTail(), 2, 30, 1, float64(def.Tail),
+			bindSlider("dec-tail", locales.SettingsStreamingParamTail, 2, 30, 1, float64(def.Tail),
 				func() float64 { return float64(st.cfgSig.Get().Decode.Tail) }, fmtChars,
 				func(cfg *markdown.StreamTextConfig, v float64) { cfg.Decode.Tail = int(math.Round(v)) })
-			bindSlider("dec-flicker", m.SettingsStreamingParamFlicker(), 20, 200, 5, float64(def.Flicker),
+			bindSlider("dec-flicker", locales.SettingsStreamingParamFlicker, 20, 200, 5, float64(def.Flicker),
 				func() float64 { return float64(st.cfgSig.Get().Decode.Flicker) }, fmtMs,
 				func(cfg *markdown.StreamTextConfig, v float64) { cfg.Decode.Flicker = int(math.Round(v)) })
-			bindSlider("dec-strength", m.SettingsStreamingParamStrength(), 10, 100, 1, float64(def.Strength),
+			bindSlider("dec-strength", locales.SettingsStreamingParamStrength, 10, 100, 1, float64(def.Strength),
 				func() float64 { return float64(st.cfgSig.Get().Decode.Strength) }, fmtPct,
 				func(cfg *markdown.StreamTextConfig, v float64) { cfg.Decode.Strength = int(math.Round(v)) })
 
 		case markdown.StreamEffectPixelTrail:
 			def := markdown.DefaultPixelTrailParams()
-			bindSlider("px-width", m.SettingsStreamingParamWidth(), 1, 12, 1, float64(def.Width),
+			bindSlider("px-width", locales.SettingsStreamingParamWidth, 1, 12, 1, float64(def.Width),
 				func() float64 { return float64(st.cfgSig.Get().PixelTrail.Width) }, fmtChars,
 				func(cfg *markdown.StreamTextConfig, v float64) { cfg.PixelTrail.Width = int(math.Round(v)) })
-			bindSlider("px-pixel", m.SettingsStreamingParamPixel(), 1, 5, 1, float64(def.Pixel),
+			bindSlider("px-pixel", locales.SettingsStreamingParamPixel, 1, 5, 1, float64(def.Pixel),
 				func() float64 { return float64(st.cfgSig.Get().PixelTrail.Pixel) }, fmtPxInt,
 				func(cfg *markdown.StreamTextConfig, v float64) { cfg.PixelTrail.Pixel = int(math.Round(v)) })
-			bindSlider("px-tone", m.SettingsStreamingParamTone(), 10, 100, 1, float64(def.Tone),
+			bindSlider("px-tone", locales.SettingsStreamingParamTone, 10, 100, 1, float64(def.Tone),
 				func() float64 { return float64(st.cfgSig.Get().PixelTrail.Tone) }, fmtPct,
 				func(cfg *markdown.StreamTextConfig, v float64) { cfg.PixelTrail.Tone = int(math.Round(v)) })
-			bindSlider("px-particles", m.SettingsStreamingParamParticles(), 0, 8, 1, float64(def.Particles),
+			bindSlider("px-particles", locales.SettingsStreamingParamParticles, 0, 8, 1, float64(def.Particles),
 				func() float64 { return float64(st.cfgSig.Get().PixelTrail.Particles) }, fmtEach,
 				func(cfg *markdown.StreamTextConfig, v float64) { cfg.PixelTrail.Particles = int(math.Round(v)) })
 
 		case markdown.StreamEffectBlurIn:
 			def := markdown.DefaultBlurInParams()
-			bindSlider("blur-duration", m.SettingsStreamingParamDuration(), 100, 1200, 25, float64(def.Duration),
+			bindSlider("blur-duration", locales.SettingsStreamingParamDuration, 100, 1200, 25, float64(def.Duration),
 				func() float64 { return float64(st.cfgSig.Get().BlurIn.Duration) }, fmtMs,
 				func(cfg *markdown.StreamTextConfig, v float64) { cfg.BlurIn.Duration = int(math.Round(v)) })
-			bindSlider("blur-radius", m.SettingsStreamingParamBlur(), 0, 8, 0.5, def.Blur,
+			bindSlider("blur-radius", locales.SettingsStreamingParamBlur, 0, 8, 0.5, def.Blur,
 				func() float64 { return st.cfgSig.Get().BlurIn.Blur }, fmtPxHalf,
 				func(cfg *markdown.StreamTextConfig, v float64) { cfg.BlurIn.Blur = v })
 
 		case markdown.StreamEffectRise:
 			def := markdown.DefaultRiseParams()
-			bindSlider("rise-duration", m.SettingsStreamingParamDuration(), 100, 1200, 25, float64(def.Duration),
+			bindSlider("rise-duration", locales.SettingsStreamingParamDuration, 100, 1200, 25, float64(def.Duration),
 				func() float64 { return float64(st.cfgSig.Get().Rise.Duration) }, fmtMs,
 				func(cfg *markdown.StreamTextConfig, v float64) { cfg.Rise.Duration = int(math.Round(v)) })
-			bindSlider("rise-distance", m.SettingsStreamingParamDistance(), 0, 10, 0.5, def.Distance,
+			bindSlider("rise-distance", locales.SettingsStreamingParamDistance, 0, 10, 0.5, def.Distance,
 				func() float64 { return st.cfgSig.Get().Rise.Distance }, fmtPxHalf,
 				func(cfg *markdown.StreamTextConfig, v float64) { cfg.Rise.Distance = v })
 		}
 	})
 }
 
-func buildCommonControls(c *ui.Context, m locales.Messages, st *State) {
-	unitItems := []tuningSegmentItem{
-		{Key: "letter", Label: m.SettingsStreamingUnitLetter()},
-		{Key: "word", Label: m.SettingsStreamingUnitWord()},
-		{Key: "phrase", Label: m.SettingsStreamingUnitPhrase()},
+func buildCommonControls(st *State) {
+	c := ui.Current()
+	unitItems := []form.TuningSegmentItem{
+		{Key: "letter", Label: locales.SettingsStreamingUnitLetter},
+		{Key: "word", Label: locales.SettingsStreamingUnitWord},
+		{Key: "phrase", Label: locales.SettingsStreamingUnitPhrase},
 	}
-	buildTuningSegmentRow("unit", m.SettingsStreamingParamUnit(), unitItems, func() int {
-		switch st.cfgSig.Get().ActiveUnit() {
-		case markdown.StreamUnitWord:
-			return 1
-		case markdown.StreamUnitPhrase:
-			return 2
-		default:
-			return 0
-		}
-	}, func(idx int) {
-		unit := markdown.AllStreamUnits[min(max(idx, 0), len(markdown.AllStreamUnits)-1)]
-		cfg := st.cfgSig.Peek()
-		setActiveUnit(&cfg, unit)
-		st.ApplyConfig(c, m, cfg, false, false)
+	form.TuningSegmentRow(form.TuningSegmentSpec{
+		Key:        "unit",
+		RowKey:     "stream-seg-row-unit",
+		ItemPrefix: "stream-seg-unit-",
+		Label:      locales.SettingsStreamingParamUnit,
+		LabelWidth: 68,
+		Items:      unitItems,
+		ReadIndex: func() int {
+			switch st.cfgSig.Get().ActiveUnit() {
+			case markdown.StreamUnitWord:
+				return 1
+			case markdown.StreamUnitPhrase:
+				return 2
+			default:
+				return 0
+			}
+		},
+		OnSelect: func(idx int) {
+			unit := markdown.AllStreamUnits[min(max(idx, 0), len(markdown.AllStreamUnits)-1)]
+			cfg := st.cfgSig.Peek()
+			setActiveUnit(&cfg, unit)
+			st.ApplyConfig(c, cfg, false, false)
+		},
 	})
 
-	speedUnit := m.SettingsStreamingUnitChPerSec()
 	buildTuningSliderRow(tuningSliderSpec{
-		Key: "speed", Label: m.SettingsStreamingParamSpeed(),
+		Key: "speed", Label: locales.SettingsStreamingParamSpeed,
 		Min: 20, Max: 300, Step: 5, DefaultVal: 110,
-		ReadVal:   func() float64 { return float64(st.cfgSig.Get().ActiveSpeed()) },
-		ResetGen:  st.resetGenSig,
-		FormatVal: func(v float64) string { return fmt.Sprintf("%d %s", int(math.Round(v)), speedUnit) },
+		ReadVal:  func() float64 { return float64(st.cfgSig.Get().ActiveSpeed()) },
+		ResetGen: st.resetGenSig,
+		FormatVal: func(v float64) string {
+			return fmt.Sprintf("%d %s", int(math.Round(v)), locales.SettingsStreamingUnitChPerSec())
+		},
 		OnPreview: func(v float64) {
 			cfg := st.cfgSig.Peek()
 			setActiveSpeed(&cfg, int(math.Round(v)))
-			st.PreviewConfig(c, m, cfg)
+			st.PreviewConfig(c, cfg)
 		},
 		OnCommit: func(v float64) {
 			cfg := st.cfgSig.Peek()
 			setActiveSpeed(&cfg, int(math.Round(v)))
-			st.CommitConfig(c, m, cfg)
+			st.CommitConfig(c, cfg)
 		},
 	})
 }

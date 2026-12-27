@@ -13,7 +13,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
@@ -153,7 +152,7 @@ func (a *view) buildImagePreviewPane(tabID int, st *TabState) {
 			_ = viewSnap.Get()
 			viewport.Repaint()
 		})
-		panelRev := a.app.Signals.Signal(kit.DomainPanel)
+		panelRev := a.app.PanelSignals().PreviewRev
 		firstPanelWatch := true
 		ui.Watch(panelRev.Get, func(_, _ uint64) {
 			if firstPanelWatch {

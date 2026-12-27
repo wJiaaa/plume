@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
@@ -167,15 +166,14 @@ func (a *view) buildProjectHoverCard(
 ) {
 	c := ui.Current()
 	winSize := c.Size()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	reducedFn := func() bool { return a.app.ReduceMotion() || theme.ReducedOf(r)() }
 
+	sb := a.app.SidebarSignals()
 	localMeasuredH := ui.NewSignal[float32](0)
 	measuredForID := ""
 	effectiveHeight := func() float32 {
-		curID := a.app.SessionList.HoverCard.ShownID
+		curID := sb.WatchHoverID()
 		if h := localMeasuredH.Get(); h > 0 && measuredForID == curID {
 			return h
 		}
@@ -185,21 +183,20 @@ func (a *view) buildProjectHoverCard(
 		return 92
 	}
 
-	ovSig := a.app.MainWindow().OverlaySignals()
 	ui.Overlay(func() {
 		card := ui.Column().Key("sidebar-project-card").Style(
 			s.Position(s.Absolute),
 			s.Left(func() s.Length {
-				rect := ovSig.HoverCardRect.Get()
-				_ = ovSig.HoverCardID.Get()
+				rect := sb.WatchHoverRect()
+				_ = sb.WatchHoverID()
 				ws := winSize.Get()
 				h := effectiveHeight()
 				x, _ := computeHoverCardPosition(rect, projectCardMaxWidth, h, ws.Width, ws.Height, topInset)
 				return s.Px(x)
 			}),
 			s.Top(func() s.Length {
-				rect := ovSig.HoverCardRect.Get()
-				_ = ovSig.HoverCardID.Get()
+				rect := sb.WatchHoverRect()
+				_ = sb.WatchHoverID()
 				ws := winSize.Get()
 				h := effectiveHeight()
 				_, y := computeHoverCardPosition(rect, projectCardMaxWidth, h, ws.Width, ws.Height, topInset)
@@ -235,7 +232,7 @@ func (a *view) buildProjectHoverCard(
 				return s.Of(s.Radius(cur.RCard), s.Background(cur.Float), s.BorderColor(cur.LineFloat))
 			}),
 		).IgnoreInput(true)
-		kit.ApplyPopoverShadow(card)
+		card.Style(theme.LivePopoverShadow())
 
 		cardSz := card.Size()
 		ui.Watch(cardSz.Get, func(sz, _ ui.Size) {
@@ -256,14 +253,14 @@ func (a *view) buildProjectHoverCard(
 		card.Children(func() {
 			type projectCardKey struct {
 				projectID string
-				locale    string
 				name      string
 				chats     int
 				folders   string
 			}
 			ui.DynamicOn(func() projectCardKey {
-				pid := ovSig.HoverCardID.Get()
-				_ = a.app.Signals.Watch(kit.DomainSidebar)
+				pid := sb.WatchHoverID()
+				_ = sb.WatchProjects()
+				_ = sb.WatchSessions()
 				pr, _ := a.app.FindProject(pid)
 				if pr == nil {
 					return projectCardKey{}
@@ -271,7 +268,6 @@ func (a *view) buildProjectHoverCard(
 				groups := a.sidebarGroups()
 				return projectCardKey{
 					projectID: pid,
-					locale:    c.Locale(),
 					name:      pr.Name,
 					chats:     len(groups.ByProject[pid]),
 					folders:   strings.Join(uniqueProjectFolders(*pr), "\x00"),
@@ -284,12 +280,12 @@ func (a *view) buildProjectHoverCard(
 				if pr == nil {
 					return
 				}
-				m := locales.In(k.locale)
+				chats := k.chats
 				folders := uniqueProjectFolders(*pr)
-				ui.Text(pr.Name).Style(s.FontSize(14), s.TextColor(ink), s.SingleLine(true))
+				ui.Text(pr.Name).Style(s.FontSize(14), s.TextColor(s.Palette.Text), s.SingleLine(true))
 				ui.Row().Style(s.Margin(4, 0, 0, 0), s.Gap(6), s.Align(s.Center)).Children(func() {
 					ui.Icon(icons.MessageSquare).Style(s.Width(12), s.Height(12), s.TextColor(inkFaint), s.NoShrink(true))
-					ui.Text(m.ProjectCardChats(k.chats)).Style(s.FontSize(13), s.TextColor(inkMuted), s.SingleLine(true))
+					ui.Text(func() string { return locales.In(c.Locale()).ProjectCardChats(chats) }).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 				})
 				if len(folders) > 0 {
 					ui.Column().Style(s.Width(s.Fill), s.Margin(8, 0, 0, 0), s.Gap(4)).Children(func() {
@@ -298,7 +294,7 @@ func (a *view) buildProjectHoverCard(
 								ui.Box().Style(s.Padding(3, 0, 0, 0), s.NoShrink(true)).Children(func() {
 									ui.Icon(icons.Folder).Style(s.Width(12), s.Height(12), s.TextColor(inkFaint))
 								})
-								ui.Text(dir).Style(s.FontSize(13), s.LineHeight(1.35), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0))
+								ui.Text(dir).Style(s.FontSize(13), s.LineHeight(1.35), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
 							})
 						}
 					})
@@ -310,16 +306,16 @@ func (a *view) buildProjectHoverCard(
 
 func (a *view) renderSessionHoverCardBody(
 	summary session.Summary,
+	projectName string,
 	now time.Time,
 	m locales.Messages,
-	ink, inkMuted, inkFaint func() s.Color,
+	inkFaint func() s.Color,
 ) {
 	stats, spend, hasSpend, loaded := a.ensureSessionCardStats(summary)
 	title := summary.Title
 	if title == "" {
 		title = m.TrayNewSessionFallback()
 	}
-	projectName := a.resolveSessionCardProjectName(summary)
 	var allProviders []llm.ProviderConfig
 	if a.host.AllDisplayProviders != nil {
 		allProviders = a.host.AllDisplayProviders()
@@ -331,7 +327,7 @@ func (a *view) renderSessionHoverCardBody(
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start)).Children(func() {
 			ui.Text(title).Style(
 				s.FontSize(13.5), s.FontWeight(theme.WeightMedium), s.LineHeight(1.35),
-				s.TextColor(ink), s.MaxLines(2), s.Grow(1), s.MinWidth(0),
+				s.TextColor(s.Palette.Text), s.MaxLines(2), s.Grow(1), s.MinWidth(0),
 			)
 			if summary.UpdatedAt > 0 {
 				ui.Text(formatCardWhen(time.UnixMilli(summary.UpdatedAt), now, m)).Style(
@@ -344,7 +340,7 @@ func (a *view) renderSessionHoverCardBody(
 		if projectName != "" {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Align(s.Center)).Children(func() {
 				ui.Icon(icons.Folder).Style(s.Width(12), s.Height(12), s.TextColor(inkFaint), s.NoShrink(true))
-				ui.Text(projectName).Style(s.FontSize(12), s.TextColor(inkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+				ui.Text(projectName).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 			})
 		}
 

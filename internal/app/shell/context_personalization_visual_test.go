@@ -58,12 +58,13 @@ func TestContextPopoverNoFileExpansion(t *testing.T) {
 			MemoryFiles:  []session.MemoryFileToken{{Path: memPath, Kind: "conventions", Chars: 1600, Tokens: 450}},
 		},
 	}
-	h.app.Views[s.ID] = view
-	h.app.CurrentID = s.ID
+	attachTestSessionView(&h.app.App, s.ID, view)
+	h.app.CommitActiveSession(s.ID)
+	h.app.SyncStageNav()
 	h.app.ModelIdx = 0 // 选中带 ContextTokens=400_000 的模型 A
 	h.notifyAll()
 	h.tester.Frame()
-	h.app.ActivePaneScope().ContextOpen = true
+	h.app.ActivePaneScope().SetContextOpen(true)
 	h.notifyAll()
 	h.tester.Frame()
 
@@ -117,12 +118,13 @@ func TestContextPopoverRendersRecordedKernelManifest(t *testing.T) {
 			},
 		},
 	}
-	h.app.Views[s.ID] = view
-	h.app.CurrentID = s.ID
+	attachTestSessionView(&h.app.App, s.ID, view)
+	h.app.CommitActiveSession(s.ID)
+	h.app.SyncStageNav()
 	h.app.ModelIdx = 0
 	h.notifyAll()
 	h.tester.Frame()
-	h.app.ActivePaneScope().ContextOpen = true
+	h.app.ActivePaneScope().SetContextOpen(true)
 	h.notifyAll()
 	h.tester.Frame()
 
@@ -147,8 +149,7 @@ func TestContextPopoverRendersRecordedKernelManifest(t *testing.T) {
 func TestPersonalizationPageAndNestedOverlayEsc(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecPersonalization
+	h.app.OpenSettings(state.SecPersonalization)
 	h.notifyAll()
 	h.tester.Frame()
 
@@ -181,8 +182,8 @@ func TestPersonalizationPageAndNestedOverlayEsc(t *testing.T) {
 		t.Fatalf("点击选择简洁语气失败: %v", err)
 	}
 	h.tester.Frame()
-	if h.app.Prefs.Personalization == nil || h.app.Prefs.Personalization.Tone != "concise" {
-		t.Fatalf("选择简洁语气后偏好应保存 concise，got=%+v", h.app.Prefs.Personalization)
+	if h.app.Prefs.Personalization() == nil || h.app.Prefs.Personalization().Tone != "concise" {
+		t.Fatalf("选择简洁语气后偏好应保存 concise，got=%+v", h.app.Prefs.Personalization())
 	}
 
 	// 滚回顶部以操作全局自定义指令保存与新建预设按钮。
@@ -231,9 +232,8 @@ func TestGeneralProjectLayerCards(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.app.Projects = []project.Project{{ID: "proj-1", Name: "DemoRepo", Path: projDir}}
-	h.app.Prefs.SelectedProjectID = "proj-1"
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecGeneral
+	h.app.Prefs.SetSelectedProjectID("proj-1")
+	h.app.OpenSettings(state.SecGeneral)
 	h.notifyAll()
 	h.tester.Frame()
 	h.applyUntil("等待项目配置层加载完成", func() bool {
@@ -316,8 +316,9 @@ func TestTranscriptDividersRecallAndQueue(t *testing.T) {
 		t.Fatalf("压缩行(seq=2)与模型切换行应精准位于第二条助手回复之前：cmp=%d msw=%d reply2=%d", cmpIdx, mswIdx, reply2Idx)
 	}
 
-	h.app.Views[s.ID] = view
-	h.app.CurrentID = s.ID
+	attachTestSessionView(&h.app.App, s.ID, view)
+	h.app.CommitActiveSession(s.ID)
+	h.app.SyncStageNav()
 	h.app.EnsurePanes().Primary.SessionID = s.ID
 	h.notifyAll()
 	h.tester.Frame()
@@ -362,7 +363,7 @@ func TestPopoutWindowContextAndDividersParity(t *testing.T) {
 			{ID: "sw-q1", Text: "独立窗插话", Steered: true},
 		},
 	}
-	h.app.Views[s.ID] = view
+	attachTestSessionView(&h.app.App, s.ID, view)
 	h.app.Models = []state.ComposerModel{
 		{Id: "magpie/m1", ProviderID: "magpie", ModelID: "m1", Name: "M1", ContextTokens: 32_000},
 	}
@@ -476,7 +477,7 @@ func TestPopoutResumeNoCrossTurnAndAtCompactCaseInsensitive(t *testing.T) {
 			{Id: 3, Seq: 2, Mine: true, Text: "第二轮普通新问题", Done: true, CreatedAt: now},
 		},
 	}
-	h.app.Views[s.ID] = view
+	attachTestSessionView(&h.app.App, s.ID, view)
 	deskwin.OpenSessionWindow(&h.app.App, &h.app.desktop.windows, s.ID)
 	sw := h.app.SessionWindows[s.ID]
 	swTester := ui.NewTester(func() { deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, sw) }, 780, 640)
@@ -499,7 +500,8 @@ func TestPopoutResumeNoCrossTurnAndAtCompactCaseInsensitive(t *testing.T) {
 	}
 
 	// 3. 主窗与独立窗对 `@Compact　保留重点`（大写 + 全角空格）离线状态一致触发本地压缩校验，绝不静默失效。
-	h.app.CurrentID = s.ID
+	h.app.CommitActiveSession(s.ID)
+	h.app.SyncStageNav()
 	h.app.Models = nil
 	h.app.PendingToasts = nil
 	h.app.turns.SubmitComposer("@Compact\u3000保留重点", false, nil)
@@ -553,17 +555,18 @@ func TestContextPopoverDetailedMetricsAndCacheReuse(t *testing.T) {
 			MCPTools:     722,
 		},
 	}
-	h.app.Views[s.ID] = view
-	h.app.CurrentID = s.ID
+	attachTestSessionView(&h.app.App, s.ID, view)
+	h.app.CommitActiveSession(s.ID)
+	h.app.SyncStageNav()
 	h.app.Models = []state.ComposerModel{
 		{Id: "magpie/big", ProviderID: "magpie", ModelID: "big", Name: "Big", ContextTokens: 512_000},
 	}
 	h.app.ModelIdx = 0
-	h.app.Prefs.Theme = string(mygo.ThemeDark)
+	h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 	h.tester.SetDark(true)
 	h.notifyAll()
 	h.tester.Frame()
-	h.app.ActivePaneScope().ContextOpen = true
+	h.app.ActivePaneScope().SetContextOpen(true)
 	h.notifyAll()
 	h.tester.Frame()
 
@@ -652,13 +655,13 @@ func TestContextPopoverDetailedMetricsAndCacheReuse(t *testing.T) {
 		settleVisual()
 		_ = writeSnapshotPNG(filepath.Join(snapDir, "vid_dark_hover_new_input.png"), h.tester.Image())
 
-		h.app.Prefs.Theme = string(mygo.ThemeLight)
+		h.app.Prefs.SetTheme(string(mygo.ThemeLight))
 		h.tester.SetDark(false)
 		h.tester.MoveTo(ui.Point{X: memRect.X + memRect.W/2, Y: memRect.Y + memRect.H/2})
 		settleVisual()
 		_ = writeSnapshotPNG(filepath.Join(snapDir, "vid_light_hover_rules.png"), h.tester.Image())
 
-		h.app.Prefs.Theme = string(mygo.ThemeDark)
+		h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 		h.tester.SetDark(true)
 		h.tester.MoveTo(ui.Point{X: 2, Y: 2})
 	}

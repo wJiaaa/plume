@@ -137,9 +137,9 @@ func TestSessionViewLoadLifecycleDeleteArchiveAndHeadless(t *testing.T) {
 		a := &state.App{
 			RT:          rt,
 			Views:       map[string]*state.SessionView{},
-			History:     []string{""},
 			SessionList: sidebarsess.NewSessionListState(),
 		}
+		a.PushHistory("")
 		a.Composer.InitDefaults()
 		a.AgentRuntime.Workflow.EnsureInit()
 		ctrl := New(a)
@@ -283,7 +283,7 @@ func TestWorktreeArchiveLateRestoreGuardsProjectSwitchAndFields(t *testing.T) {
 		ctrl.SidebarSess = &sidebarsess.Host{CleanupDeletedSessions: ctrl.CleanupDeletedSessions, OnSessionArchivedOrDeleted: ctrl.OnSessionArchivedOrDeleted, ReloadSessions: ctrl.ReloadSessions}
 		notices := 0
 		ctrl.OnSessionDeletedNotify = func(string) { notices++ }
-		app.History = []string{""}
+		app.PushHistory("")
 		view, _ := app.EnsureSessionView(sum.ID)
 		app.SaveSessionDraft(sum.ID, state.SessionDraft{Text: "unsent"})
 		sidebarsess.DeleteSession(app, ctrl.SidebarSess, sum.ID)

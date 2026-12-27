@@ -35,11 +35,11 @@ func TestRegressionSmokeTerminalDarkRenderPixels(t *testing.T) {
 		return origFactory(opts)
 	}
 
-	h.app.Prefs.Theme = string(mygo.ThemeDark)
+	h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 	h.tester.SetDark(true)
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.setPanelOpen(true)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	tab, ok := panelframe.NewTerminalTab(&h.app.panels.frame)
 	if !ok || !panelterminal.HasLiveTerminal(&h.app.panels.terminal, tab.ID) {
 		t.Fatalf("新建终端标签失败：ok=%v tab=%+v", ok, tab)
@@ -79,7 +79,7 @@ func TestRegressionSmokeSidebarNoInProgressAndHoverZeroOverlap(t *testing.T) {
 		t.Run("reduceMotion="+rm, func(t *testing.T) {
 			h := newHarness(t)
 			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-			h.app.Prefs.ReduceMotion = rm
+			h.app.Prefs.SetReduceMotion(rm)
 			now := time.Now().UnixMilli()
 			s := session.Summary{
 				ID:           "s-hover-overlap",
@@ -87,10 +87,12 @@ func TestRegressionSmokeSidebarNoInProgressAndHoverZeroOverlap(t *testing.T) {
 				MessageCount: 2,
 				UpdatedAt:    now,
 			}
-			h.app.Sessions = []session.Summary{s}
-			h.app.CurrentID = ""
-			h.app.Views[s.ID] = &state.SessionView{Id: s.ID, Cancel: func() {}}
-			h.app.Signals.Notify()
+			h.app.ReplaceSessionList([]session.Summary{s})
+			h.app.CommitActiveSession("")
+			h.app.SyncStageNav()
+			attachTestSessionView(&h.app.App, s.ID, &state.SessionView{Id: s.ID, Cancel: func() {}})
+			notifyTestChatSignals(&h.app.App)
+			h.notifyAll()
 			h.settle()
 
 			if h.tester.HasText("进行中") {
@@ -120,8 +122,9 @@ func TestRegressionSmokeSidebarNoInProgressAndHoverZeroOverlap(t *testing.T) {
 func TestRegressionSmokeToastTextActionDismissAndWarning(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Settings.SettingsOpen = true
-	h.app.Signals.Notify()
+	h.app.OpenSettings("")
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 
 	// 1. 两条不同 ID 但同标题的 Toast：关闭后一条不应把前一条藏起来再原地弹回，且各自保留完整文本操作钮。
@@ -186,9 +189,9 @@ func TestRegressionSmokeToastTextActionDismissAndWarning(t *testing.T) {
 func TestRegressionSmokeReducedMotionInstantNo500msSpring(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.SidebarOpen = true
-	h.app.Signals.Notify()
+	h.app.Prefs.SetReduceMotion("on")
+	h.app.SetSidebarOpen(true)
+	h.notifyAll()
 	h.settle()
 
 	// 确认初始侧栏展开（存在「新对话」按钮）。
@@ -197,8 +200,8 @@ func TestRegressionSmokeReducedMotionInstantNo500msSpring(t *testing.T) {
 	}
 
 	// 关闭侧栏后仅推 1 帧（16ms）：ReduceMotion=on 必须真正瞬切，不得退化为 500ms 弹簧仍停在展开态。
-	h.app.SidebarOpen = false
-	h.app.Signals.Notify()
+	h.app.SetSidebarOpen(false)
+	h.notifyAll()
 	h.tester.Frame()
 	h.tester.Advance(16 * time.Millisecond)
 	h.tester.Frame()
@@ -241,7 +244,7 @@ func TestRegressionSmokeDefaultsAndModelThinkingPreserved(t *testing.T) {
 	}
 
 	// 宽屏对话固定 1120px，深色毛玻璃 WindowTint 保持 0.42 半透明通透度。
-	h.app.Prefs.WideChat = true
+	h.app.Prefs.SetWideChat(true)
 	h.app.MainWindow().LastWinW = 1240
 	if got := h.app.ChatMaxWidth(); math.Abs(float64(got-kit.ContentWideMaxWidth)) > 0.5 {
 		t.Fatalf("宽屏对话最大宽应保持 %v，实际=%v", kit.ContentWideMaxWidth, got)
@@ -277,8 +280,8 @@ func TestRegressionSmokeClickDoesNotLockListDrag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = list
-	h.app.Signals.Notify()
+	h.app.ReplaceSessionList(list)
+	h.notifyAll()
 	h.settle()
 
 	// 普通原地单击项目内会话，松手帧不得残留 sessDrag.active。
@@ -328,15 +331,16 @@ func TestRegressionSmokeModelResendTruncatesAfterSeqBackfill(t *testing.T) {
 	}
 	seq := initialRecs[0].Seq
 	view := &state.SessionView{Id: s.ID, ViewKey: s.ID}
-	h.app.Views[s.ID] = view
+	attachTestSessionView(&h.app.App, s.ID, view)
 	userMsg := &state.ChatMessage{Id: 101, Mine: true, Seq: -1, Text: "重试前的提问"}
 	view.Messages = []*state.ChatMessage{userMsg}
-	h.app.CurrentID = s.ID
+	h.app.CommitActiveSession(s.ID)
+	h.app.SyncStageNav()
 
 	// 模拟连接期间用户确认切模型：此时 user.seq 尚未回填（为 -1），仅挂起 resend。
 	canceled := false
 	view.Cancel = func() { canceled = true }
-	h.app.MainWindow().Confirms.ModelSwitch = &state.ModelSwitchConfirmState{SessionID: s.ID, ModelID: targetModelID, ModelIdx: 0}
+	h.app.MainWindow().Confirms.SetModelSwitch(&state.ModelSwitchConfirmState{SessionID: s.ID, ModelID: targetModelID, ModelIdx: 0})
 	chatmodelmenu.ConfirmModelSwitchAndResend(&h.app.App, &h.app.chat.modelmenu)
 	if !canceled || view.PendingResend == nil || view.PendingResend.MsgID != 101 {
 		t.Fatalf("确认切模型重发应取消旧轮并记录 msgID=101，got=%+v", view.PendingResend)
@@ -376,7 +380,7 @@ func TestRegressionSmokeModelResendTruncatesAfterSeqBackfill(t *testing.T) {
 // 3. 项目标题行在各自项目组内吸顶，滚过上一组时被下一组项目标题顶走。
 func TestRegressionSmokeSidebarThreadHoverCardAndSticky(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.Theme = string(mygo.ThemeDark)
+	h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 	now := time.Now().UnixMilli()
 
 	// 1. 后续会话与父行等宽、L 形连线不画到高亮块外部。
@@ -391,8 +395,8 @@ func TestRegressionSmokeSidebarThreadHoverCardAndSticky(t *testing.T) {
 		ID: "smoke-child-1", Title: "子行高亮对齐", ForkedFrom: parent.ID, MessageCount: 2,
 		CreatedAt: now - 4000, UpdatedAt: now - 3000,
 	}
-	h.app.Sessions = append(h.app.Sessions, child)
-	h.app.Signals.Notify()
+	h.app.ReplaceSessionList(append(h.app.Sessions, child))
+	h.notifyAll()
 	h.settle()
 
 	parentBtn, okP := h.tester.AccessByRole(ui.RoleButton, "父行宽度基线")
@@ -430,7 +434,7 @@ func TestRegressionSmokeSidebarThreadHoverCardAndSticky(t *testing.T) {
 	h.app.SessionList.ShownByProject[pA.ID] = 25
 	h.app.SessionList.ShownByProject[pB.ID] = 25
 	for i := 0; i < 20; i++ {
-		h.app.Sessions = append(h.app.Sessions,
+		h.app.ReplaceSessionList(append(h.app.Sessions,
 			session.Summary{
 				ID: fmt.Sprintf("sticky-a-%d", i), Title: fmt.Sprintf("A会话%d", i),
 				ProjectID: pA.ID, CWD: dA, MessageCount: 2, CreatedAt: now - int64(i)*1000, UpdatedAt: now - int64(i)*1000,
@@ -439,9 +443,9 @@ func TestRegressionSmokeSidebarThreadHoverCardAndSticky(t *testing.T) {
 				ID: fmt.Sprintf("sticky-b-%d", i), Title: fmt.Sprintf("B会话%d", i),
 				ProjectID: pB.ID, CWD: dB, MessageCount: 2, CreatedAt: now - int64(40+i)*1000, UpdatedAt: now - int64(40+i)*1000,
 			},
-		)
+		))
 	}
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	headA0, okA := h.tester.Find("吸顶项目A")

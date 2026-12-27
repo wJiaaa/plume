@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
@@ -115,7 +116,7 @@ func (a *view) buildAudioPreviewPane(tabID int, st *TabState) {
 			})
 			ui.Text(filepath.Base(st.Path)).Style(
 				s.FontSize(14), s.FontWeight(600), s.SingleLine(true),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			)
 			ui.Text(func() string {
 				return fmt.Sprintf("%s · %s", locales.PreviewAudioTitle(), kit.FormatByteSize(st.SizeBytes))
@@ -256,7 +257,7 @@ func (a *view) buildMediaControlBar(key string, ms mediaControlSpec) {
 			return formatMediaDuration(ms.pos())
 		}).Style(
 			s.FontSize(11), s.FontFeatures("tnum"), s.NoShrink(true),
-			s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkMuted })),
+			s.TextColor(s.Palette.TextMuted),
 		)
 		ui.Box().Style(s.Grow(1), s.MinWidth(40)).Children(func() {
 			// form.SliderSpec.Max 与 Disabled 为静态标量，仅在有效时长或可用态变化时按键重建。
@@ -333,7 +334,7 @@ func (a *view) buildMediaControlBar(key string, ms mediaControlSpec) {
 						r = 1
 					}
 					return strconv.FormatFloat(r, 'f', -1, 64) + "x"
-				}).Style(s.FontSize(11), s.FontFeatures("tnum"), s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkMuted })))
+				}).Style(s.FontSize(11), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted))
 			},
 		})
 
@@ -353,7 +354,7 @@ func (a *view) buildMediaControlBar(key string, ms mediaControlSpec) {
 }
 
 func (a *view) buildMediaFallbackPane(tabID int, st *TabState, ic *ui.SVG) {
-	kit.PanelPlaceholder(kit.PlaceholderSpec{
+	feedback.EmptyState(feedback.EmptySpec{
 		Key:      fmt.Sprintf("prev-media-fb-%d", tabID),
 		Icon:     ic,
 		Title:    func() string { return filepath.Base(st.Path) },
@@ -362,21 +363,56 @@ func (a *view) buildMediaFallbackPane(tabID int, st *TabState, ic *ui.SVG) {
 	})
 }
 
+// watchPreviewWebViewModalOccluded 响应式订阅主窗键盘阻塞模态遮罩态（仅主窗，独立弹出窗始终返回 false）。
+// 唯一事实源来自宿主 HasModalBackdropOpen（对应 MainModalState.HasBackdrop），严禁回退至非模态浮层 HasAnyOverlayOpen。
+func (a *view) watchPreviewWebViewModalOccluded(st *TabState) bool {
+	if a == nil || a.app == nil {
+		return false
+	}
+	if st != nil && st.isPopout() {
+		return false
+	}
+	if win := a.app.CurrentWindow(); win != nil && win.Popout {
+		return false
+	}
+	return a.host != nil && a.host.HasModalBackdropOpen != nil && a.host.HasModalBackdropOpen()
+}
+
+// buildPreviewWebViewSlot 为文档/HTML/PDF 预览挂载原生 WebView：
+// 主窗键盘阻塞模态打开期间仅让 ui.WebView 退出 placement 借三端隐藏路径回收 OS 焦点，底层实例保持保活不销毁、不渲染灰盒占位。
+func (a *view) buildPreviewWebViewSlot(st *TabState, wv ui.NativeWebView, key string) {
+	if wv == nil {
+		return
+	}
+	if a == nil || a.app == nil || (st != nil && st.isPopout()) {
+		ui.WebView(wv).Key(key).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+		return
+	}
+	if win := a.app.CurrentWindow(); win != nil && win.Popout {
+		ui.WebView(wv).Key(key).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+		return
+	}
+	ui.Column().Key(key+"-stage").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {
+		ui.Show(func() bool { return !a.watchPreviewWebViewModalOccluded(st) }, func() {
+			ui.WebView(wv).Key(key).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+		})
+	})
+}
+
 func (a *view) buildHTMLPreviewPane(tabID int, st *TabState) {
 	a.ensureHTMLWebView(st)
 	if st.HTMLWebView != nil && !st.HTMLWebView.IsDestroyed() {
-		ui.WebView(st.HTMLWebView).Key(fmt.Sprintf("prev-html-wv-%d-%d", tabID, st.ContentGen)).
-			Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+		a.buildPreviewWebViewSlot(st, st.HTMLWebView, fmt.Sprintf("prev-html-wv-%d-%d", tabID, st.ContentGen))
 		return
 	}
-	kit.PanelPlaceholder(kit.PlaceholderSpec{
+	feedback.EmptyState(feedback.EmptySpec{
 		Key:      fmt.Sprintf("prev-html-fb-%d", tabID),
 		Icon:     icons.Globe,
 		Title:    func() string { return filepath.Base(st.Path) },
 		Subtitle: locales.PreviewHtmlWebViewFallback,
 		Actions: func() {
 			ui.Column().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				if st.Ed != nil {
+				if st.Buf != nil {
 					action.Button(action.ButtonSpec{
 						Key:   fmt.Sprintf("prev-html-fb-src-%d", tabID),
 						Label: locales.PreviewHtmlViewSource,
@@ -385,7 +421,7 @@ func (a *view) buildHTMLPreviewPane(tabID int, st *TabState) {
 						OnClick: func() {
 							st.ShowSource = true
 							a.notifyPersistNeeded(tabID)
-							a.app.Signals.Notify(kit.DomainPanel)
+							a.app.PanelSignals().BumpPreview()
 						},
 					})
 				}
@@ -399,7 +435,7 @@ func (a *view) buildPDFPreviewPane(tabID int, st *TabState) {
 	pal := theme.Reader()
 	a.ensurePDFWebView(st)
 	if st.PdfWebView != nil && !st.PdfWebView.IsDestroyed() {
-		ui.WebView(st.PdfWebView).Key(fmt.Sprintf("prev-pdf-wv-%d", tabID)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+		a.buildPreviewWebViewSlot(st, st.PdfWebView, fmt.Sprintf("prev-pdf-wv-%d", tabID))
 		return
 	}
 	layout.NativeScroll(fmt.Sprintf("prev-pdf-scroll-%d", tabID), nil, layout.NativeScrollOptions{
@@ -418,12 +454,12 @@ func (a *view) buildPDFPreviewPane(tabID int, st *TabState) {
 				ui.Text(locales.PreviewPdfFirstPageNote).Style(s.FontSize(12), s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkFaint })))
 			} else {
 				ui.Icon(icons.FileText).Style(s.Width(32), s.Height(32), s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkFaint })))
-				ui.Text(filepath.Base(st.Path)).Style(s.FontSize(14), s.FontWeight(500), s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.Ink })))
+				ui.Text(filepath.Base(st.Path)).Style(s.FontSize(14), s.FontWeight(500), s.TextColor(s.Palette.Text))
 				ui.Text(func() string {
 					return locales.PreviewPdfMeta(kit.FormatByteSize(st.SizeBytes))
 				}).Style(
 					s.FontSize(12.5),
-					s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkMuted })),
+					s.TextColor(s.Palette.TextMuted),
 				)
 			}
 			a.buildPreviewOpenRevealActions(fmt.Sprintf("prev-pdf-%d", tabID), st.Path, false, nil)

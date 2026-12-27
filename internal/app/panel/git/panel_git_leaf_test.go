@@ -11,11 +11,9 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
@@ -138,10 +136,10 @@ func TestGitLeafRestoreSnapshotSetVisibleAndDispose(t *testing.T) {
 	st1.SilentFetching = true
 	st1.SilentFetchCancel = func() { silentCanceled2 = true }
 	diffEntry := &DiffEntry{
-		DiffState: &editor.DiffState{},
-		OldImage:  ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 4, 4))),
-		NewImage:  ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 4, 4))),
-		Gen:       3,
+		DiffDoc:  &statewf.DiffDocument{},
+		OldImage: ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 4, 4))),
+		NewImage: ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 4, 4))),
+		Gen:      3,
 	}
 	st1.DiffCache["u:a.go"] = diffEntry
 	st1.changesCache.stagedItems = []gitutil.DiffItem{{Path: "a.go"}}
@@ -158,8 +156,8 @@ func TestGitLeafRestoreSnapshotSetVisibleAndDispose(t *testing.T) {
 	if st1.Gen <= prevGen || st1.HistoryGen <= prevHistGen || st1.BranchesGen <= prevBrGen || st1.CompareGen <= prevCmpGen {
 		t.Fatal("Dispose(10) 应递增全部异步世代号")
 	}
-	if diffEntry.DiffState != nil || diffEntry.OldImage != nil || diffEntry.NewImage != nil || diffEntry.Gen <= 3 {
-		t.Fatalf("Dispose(10) 应释放 DiffEntry 中的 DiffState 与位图并递增世代号：%+v", diffEntry)
+	if diffEntry.DiffDoc != nil || diffEntry.OldImage != nil || diffEntry.NewImage != nil || diffEntry.Gen <= 3 {
+		t.Fatalf("Dispose(10) 应释放 DiffEntry 中的 DiffDoc 与位图并递增世代号：%+v", diffEntry)
 	}
 	if len(st1.changesCache.stagedItems) != 0 || len(h.diffDrafts) != 0 {
 		t.Fatal("Dispose(10) 应重置 changesCache 并清理仓库 diffDrafts")
@@ -423,16 +421,19 @@ func TestGitPanelRefreshGenerationFenceAndAbandonBusy(t *testing.T) {
 			t.Fatal("panel_git 尚未结束前 GitStatusBusy 应仍为 true")
 		}
 
-		composerBefore := a.Signals.Signal(kit.DomainComposer).Peek()
-		overlaysBefore := a.Signals.Signal(kit.DomainOverlays).Peek()
+		workspaceBefore := ui.Untrack(a.Workspace.WatchWorkspaceRev)
+		panelModalBefore := a.PanelSignals().PanelModalRev.Peek()
+		gitBefore := a.PanelSignals().GitRev.Peek()
 		leaf.Dispose(2)
 		cbPanel()
 
 		if a.GitStatusBusyFor(repo) {
 			t.Fatal("被 Dispose 的覆盖 panel_git 探测必须释放 GitStatusBusy，避免永久卡死")
 		}
-		if a.Signals.Signal(kit.DomainComposer).Peek() == composerBefore || a.Signals.Signal(kit.DomainOverlays).Peek() == overlaysBefore {
-			t.Fatal("释放滞留 GitStatusBusy 后应通知 DomainComposer 与 DomainOverlays")
+		if ui.Untrack(a.Workspace.WatchWorkspaceRev) == workspaceBefore ||
+			a.PanelSignals().PanelModalRev.Peek() == panelModalBefore ||
+			a.PanelSignals().GitRev.Peek() == gitBefore {
+			t.Fatal("释放滞留 GitStatusBusy 后应通知 WorkspaceRev、PanelModalRev 与 GitRev")
 		}
 	})
 
@@ -464,8 +465,9 @@ func TestGitPanelRefreshGenerationFenceAndAbandonBusy(t *testing.T) {
 			t.Fatal("被 panel_git 覆盖的旧侧栏代际不应提交成功")
 		}
 
-		composerBefore := a.Signals.Signal(kit.DomainComposer).Peek()
-		overlaysBefore := a.Signals.Signal(kit.DomainOverlays).Peek()
+		workspaceBefore := ui.Untrack(a.Workspace.WatchWorkspaceRev)
+		panelModalBefore := a.PanelSignals().PanelModalRev.Peek()
+		gitBefore := a.PanelSignals().GitRev.Peek()
 		cbErr()
 
 		if st.ErrText == "" {
@@ -474,8 +476,10 @@ func TestGitPanelRefreshGenerationFenceAndAbandonBusy(t *testing.T) {
 		if a.GitStatusBusyFor(repo) {
 			t.Fatal("报错的覆盖 panel_git 探测必须释放 GitStatusBusy")
 		}
-		if a.Signals.Signal(kit.DomainComposer).Peek() == composerBefore || a.Signals.Signal(kit.DomainOverlays).Peek() == overlaysBefore {
-			t.Fatal("报错分支释放 GitStatusBusy 后应通知 DomainComposer 与 DomainOverlays")
+		if ui.Untrack(a.Workspace.WatchWorkspaceRev) == workspaceBefore ||
+			a.PanelSignals().PanelModalRev.Peek() == panelModalBefore ||
+			a.PanelSignals().GitRev.Peek() == gitBefore {
+			t.Fatal("报错分支释放 GitStatusBusy 后应通知 WorkspaceRev、PanelModalRev 与 GitRev")
 		}
 	})
 

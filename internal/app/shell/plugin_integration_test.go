@@ -96,9 +96,8 @@ func TestAppPluginSurfaceProjectionAndAboutBrandLogo(t *testing.T) {
 	if setstorage.AboutBrandLogoBitmap() == nil {
 		t.Fatal("expected embedded M3 brand logo bitmap to decode cleanly")
 	}
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecAbout
-	h.app.Signals.Notify()
+	h.app.OpenSettings(state.SecAbout)
+	h.notifyAll()
 	h.settle()
 	for _, want := range []string{"原生 AI 工作台 · MyGo", "版本与更新"} {
 		if !h.tester.HasText(want) {
@@ -115,15 +114,15 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 	stopped := false
 	h.app.chat.transcript.StopSteward = func() {
 		stopped = true
-		h.app.AgentRuntime.Steward = state.StewardBannerState{}
-		h.app.Signals.Notify()
+		h.app.SetStewardBanner(state.StewardBannerState{})
+		h.notifyAll()
 	}
-	h.app.AgentRuntime.Steward = state.StewardBannerState{
+	h.app.SetStewardBanner(state.StewardBannerState{
 		Active:      true,
 		PluginID:    "com.plume.steward",
 		DisplayName: "Steward Probe",
 		RelayNotice: "由「Steward Probe」代管转话（来源未经本机用户核实；已禁止「以后不再问」）",
-	}
+	})
 	h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
 		AllowFeedback: true,
 		Req: agent.ApprovalRequest{
@@ -135,7 +134,9 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 			Subject:   "bash:echo",
 		},
 	}}
-	h.app.Signals.Notify()
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 
 	if !h.tester.HasText("Steward Probe") || !h.tester.HasText("停止代管") {
@@ -169,7 +170,9 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 			AllowAlways: true,
 		},
 	}}
-	h.app.Signals.Notify()
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click(moreOptsLabel); err != nil {
 		t.Fatalf("停止代管后应恢复审批卡的「%s」分体下拉：%v (texts=%q)", moreOptsLabel, err, h.tester.Texts())
@@ -192,14 +195,15 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 		},
 		RespCh: respCh,
 	}}
+	h.app.BumpApprovals()
 	chattools.ResolveApproval(&h.app.App, "req-steward-backend", agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman})
 	if got := <-respCh; got.Verdict != agent.VerdictAllowOnce {
 		t.Fatalf("Steward 激活期审批单次放行应正常送达，got=%+v", got)
 	}
 
 	// 全局默认权限入口 SetDefaultPermission 在 Steward 激活期同样保持生效（Steward 不再降级或拦截 bypass，仅把 MaxGrant 钳制为 once）。
-	h.app.Prefs.PermissionMode = string(agent.PermissionAsk)
-	h.app.MainWindow().Confirms.Bypass = nil
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionAsk))
+	h.app.MainWindow().Confirms.SetBypass(nil)
 	h.app.settings.dialog.SetDefaultPermission(agent.PermissionAuto)
 	if got := h.app.Prefs.ResolvedPermissionMode(); got != agent.PermissionAuto {
 		t.Fatalf("SetDefaultPermission(auto) 应更新全局默认档位，got=%v", got)
@@ -304,9 +308,8 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 	})
 
 	// 1. 打开设置并切到「插件」页，验证导航项、列表、二级详情页、面包屑与 Esc 返回、热切换开关及深链直达。
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecPlugins
-	h.app.Signals.Notify()
+	h.app.OpenSettings(state.SecPlugins)
+	h.notifyAll()
 	h.settle()
 	m := locales.In("zh-Hans")
 	for _, want := range []string{m.SettingsNavPlugins(), "壳层演示插件", m.SettingsPluginsSectionBuiltin(), m.SettingsPluginsSectionExternal(), m.SettingsPluginsEmptyExternal()} {
@@ -356,8 +359,8 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 		t.Fatalf("详情页按 Esc 应先返回插件列表: open=%v texts=%q", h.app.Settings.SettingsOpen, h.tester.Texts())
 	}
 	// 深链 OpenPluginSettings 应直接进入目标插件二级详情页，且点击「返回」或二次 Esc 可退出。
-	h.app.Settings.SettingsOpen = false
-	h.app.Signals.Notify()
+	h.app.CloseSettings()
+	h.notifyAll()
 	h.settle()
 	setdialog.OpenPluginSettings(&h.app.App, &h.app.settings.dialog, "plume.shell-demo")
 	h.settle()
@@ -386,7 +389,7 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = append(h.app.Sessions, s1)
+	h.app.ReplaceSessionList(append(h.app.Sessions, s1))
 	h.app.sessions.OpenSession(s1.ID)
 	h.app.sessions.OpenSession("")
 	sidebarsess.SetSessionArchived(&h.app.App, &h.app.sidebar.sessions, s1.ID, true)
@@ -553,9 +556,8 @@ func TestLayeredModalOcclusionForPluginUI(t *testing.T) {
 	t.Cleanup(h.app.pluginUIMgr.Close)
 
 	// 1. 仅打开设置弹窗时，设置页内部 SlotSettings 不应被遮挡，主窗后台 SlotPanel 必须被遮挡。
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecPlugins
-	h.app.Signals.Notify()
+	h.app.OpenSettings(state.SecPlugins)
+	h.notifyAll()
 	h.settle()
 	if h.app.pluginUIMgr.IsOccludedFor(uischema.SlotSettings) {
 		t.Fatal("仅打开设置弹窗时 SlotSettings 不应被自身遮挡")
@@ -566,7 +568,7 @@ func TestLayeredModalOcclusionForPluginUI(t *testing.T) {
 
 	// 2. 设置弹窗之上再弹出二级确认框时，SlotSettings 与 SlotPanel 均须立即遮挡防穿透。
 	h.app.MainWindow().OpenGlobalBypassConfirm()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if !h.app.pluginUIMgr.IsOccludedFor(uischema.SlotSettings) {
 		t.Fatal("设置页之上弹出确认框时 SlotSettings 必须立即被遮挡")
@@ -577,8 +579,8 @@ func TestLayeredModalOcclusionForPluginUI(t *testing.T) {
 
 	// 3. 全部关闭后恢复不遮挡。
 	h.app.MainWindow().CloseBypassConfirm()
-	h.app.Settings.SettingsOpen = false
-	h.app.Signals.Notify()
+	h.app.CloseSettings()
+	h.notifyAll()
 	h.settle()
 	if h.app.pluginUIMgr.IsOccludedFor(uischema.SlotSettings) || h.app.pluginUIMgr.IsOccludedFor(uischema.SlotPanel) {
 		t.Fatal("关闭全部弹窗后 SlotSettings 与 SlotPanel 均应恢复可见")
@@ -618,6 +620,7 @@ func TestStewardRespondApprovalBlocksEscalationAndDataDir(t *testing.T) {
 		},
 		RespCh: escCh,
 	}}
+	h.app.BumpApprovals()
 	assertPermissionDenied("IsEscalation", steward.RespondApproval(ctx, "com.plume.steward", "s1", "req-esc-1", "allow_once"))
 	if len(escCh) != 0 || len(h.app.AgentRuntime.Approvals) != 1 {
 		t.Fatalf("被拦截的提权审批绝不可被结算：respLen=%d pending=%d", len(escCh), len(h.app.AgentRuntime.Approvals))
@@ -635,6 +638,7 @@ func TestStewardRespondApprovalBlocksEscalationAndDataDir(t *testing.T) {
 		},
 		RespCh: dataCh,
 	}}
+	h.app.BumpApprovals()
 	assertPermissionDenied("DataDirWrite", steward.RespondApproval(ctx, "com.plume.steward", "s1", "req-datadir-1", "allow_once"))
 	if len(dataCh) != 0 || len(h.app.AgentRuntime.Approvals) != 1 {
 		t.Fatalf("被拦截的 DataDir 写审批绝不可被结算：respLen=%d pending=%d", len(dataCh), len(h.app.AgentRuntime.Approvals))
@@ -652,6 +656,7 @@ func TestStewardRespondApprovalBlocksEscalationAndDataDir(t *testing.T) {
 		},
 		RespCh: okCh,
 	}}
+	h.app.BumpApprovals()
 	if err := steward.RespondApproval(ctx, "com.plume.steward", "s1", "req-normal-1", "allow_once"); err != nil {
 		t.Fatalf("普通审批 allow_once 不应失败: %v", err)
 	}
@@ -714,7 +719,7 @@ func TestExternalUIAdapterStaticSlotRoutesToSlotInvokeRPC(t *testing.T) {
 	actions := adapter.SelectionActions(stateplugins.SelectionActionReq{
 		SessionID:    "sess-static-1",
 		SelectedText: "选中文本",
-	}, locales.In("zh-Hans"))
+	})
 	if len(actions) != 1 {
 		t.Fatalf("期望 1 条外部选区动作，got=%d", len(actions))
 	}

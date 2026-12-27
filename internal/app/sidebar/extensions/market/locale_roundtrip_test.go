@@ -79,48 +79,47 @@ func TestMarketLocaleRoundTripZeroRebuild(t *testing.T) {
 	rootBuilds := 0
 	tt := ui.NewTester(func() {
 		rootBuilds++
-		theme.With(pal, func() {
-			ui.Current().Root().Style(s.Background(pal.Shell))
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				headerSpec := KindHeaderSpec{
-					TabPluginsLabel:    locales.ExtTabPlugins,
-					TabSkillsLabel:     locales.ExtTabSkills,
-					TabConnectorsLabel: locales.ExtTabConnectors,
-					SearchPlaceholder:  locales.ExtSearchPlugins,
-					ClearSearchLabel:   locales.ExtClearSearch,
-					ShowNewPlugin:      func() bool { return true },
-					OnCreatePlugin:     func() {},
-					OnPickLocalPlugin:  func() {},
-					OutdatedCount:      func() int { return 1 },
-					OnUpdateAll:        func() {},
-				}
-				BuildKindHeader(&hub, headerSpec)
-				ui.Row().Style(s.Width(s.Fill)).Children(func() {
-					BuildSecondaryFilterActions(&hub, stateext.TabPlugins, true, headerSpec)
-				})
-				BuildCatalogView(&hub, stateext.TabPlugins, 2, []coremarket.Entry{pluginEntry}, "", "", CatalogCallbacks{})
-				BuildCatalogCard(skillEntry, hub.Market.Catalog, nil, "", "", CatalogCallbacks{})
-				BuildPluginSourceCard(&hub, srcLocal, PluginSourceCardCallbacks{
-					OnOpenDetail:     func(string) {},
-					OnUninstallLocal: func(string) error { return nil },
-				})
-				BuildDetailView(&hub, pluginEntry, "", false, "timeout", "", DetailCallbacks{
-					ObserveScope:          "all",
-					ManageScope:           "sessions",
-					StewardActivePluginID: func() string { return "other.steward" },
-					StewardDisplayName:    func() string { return "Other" },
-					HasSettings:           true,
-					OnOpenURL:             func(string) {},
-					OnGoToInstalled:       func(stateext.HubTab) {},
-					OnTryPrompt:           func(string) {},
-					OnClaimSteward:        func(string) error { return nil },
-					OnOpenPluginSettings:  func(string) {},
-					BuildInlineSettings:   func() bool { return true },
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Current().Root().Style(s.Background(pal.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			headerSpec := KindHeaderSpec{
+				TabPluginsLabel:    locales.ExtTabPlugins,
+				TabSkillsLabel:     locales.ExtTabSkills,
+				TabConnectorsLabel: locales.ExtTabConnectors,
+				SearchPlaceholder:  locales.ExtSearchPlugins,
+				ClearSearchLabel:   locales.ExtClearSearch,
+				ShowNewPlugin:      func() bool { return true },
+				OnCreatePlugin:     func() {},
+				OnPickLocalPlugin:  func() {},
+				OutdatedCount:      func() int { return 1 },
+				OnUpdateAll:        func() {},
+			}
+			BuildKindHeader(&hub, headerSpec)
+			ui.Row().Style(s.Width(s.Fill)).Children(func() {
+				BuildSecondaryFilterActions(&hub, stateext.TabPlugins, true, headerSpec)
 			})
-			BuildLocalUploadReviewDialog(&hub, nil)
-			BuildStewardConfirmDialog(&hub, nil, nil)
+			BuildCatalogView(&hub, stateext.TabPlugins, 2, []coremarket.Entry{pluginEntry}, "", "", CatalogCallbacks{})
+			BuildCatalogCard(skillEntry, hub.Market.Catalog, nil, "", "", CatalogCallbacks{})
+			BuildPluginSourceCard(&hub, srcLocal, PluginSourceCardCallbacks{
+				OnOpenDetail:     func(string) {},
+				OnUninstallLocal: func(string) error { return nil },
+			})
+			BuildDetailView(&hub, pluginEntry, "", false, "timeout", "", DetailCallbacks{
+				ObserveScope:          "all",
+				ManageScope:           "sessions",
+				StewardActivePluginID: func() string { return "other.steward" },
+				StewardDisplayName:    func() string { return "Other" },
+				HasSettings:           true,
+				OnOpenURL:             func(string) {},
+				OnGoToInstalled:       func(stateext.HubTab) {},
+				OnTryPrompt:           func(string) {},
+				OnClaimSteward:        func(string) error { return nil },
+				OnOpenPluginSettings:  func(string) {},
+				BuildInlineSettings:   func() bool { return true },
+			})
 		})
+		BuildLocalUploadReviewDialog(&hub, nil)
+		BuildStewardConfirmDialog(&hub, nil, nil)
 	}, 1200, 1400)
 	defer tt.Close()
 	defer tt.SetLocale("")
@@ -227,15 +226,14 @@ func TestDetailViewOpenPluginButtonVisibilityAndAction(t *testing.T) {
 	canOpen := true
 	opened := 0
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Current().Root().Style(s.Background(pal.Shell))
-			BuildDetailView(&hub, entry, "", false, "", "", DetailCallbacks{
-				CanOpenPlugin: func() bool { return canOpen },
-				OnOpenPlugin: func() bool {
-					opened++
-					return true
-				},
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Current().Root().Style(s.Background(pal.Shell))
+		BuildDetailView(&hub, entry, "", false, "", "", DetailCallbacks{
+			CanOpenPlugin: func() bool { return canOpen },
+			OnOpenPlugin: func() bool {
+				opened++
+				return true
+			},
 		})
 	}, 900, 640)
 	defer tt.Close()

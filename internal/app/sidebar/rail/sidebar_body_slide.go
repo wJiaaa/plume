@@ -11,7 +11,6 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -204,11 +203,18 @@ func (a *view) buildSidebarBodySlide(m locales.Messages, req sidebarBodySlideReq
 	r := theme.Reader()
 	readNavSnapshot := func() (target sidebarBodyTarget, order int) {
 		catalog := a.buildShortcutCatalog(m)
-		topNavPinned, listPinned := a.resolveDualNavPinned(catalog)
+		type navPinnedPair struct {
+			top, list []sidebarShortcutItem
+		}
+		// 仅用于挂载初值与切换动画方向判断，外层 ui.Watch 已显式订阅导航变更，避免构建体读偏好信号触发 UntrackedRead。
+		pinned := ui.Untrack(func() navPinnedPair {
+			t, l := a.resolveDualNavPinned(catalog)
+			return navPinnedPair{top: t, list: l}
+		})
 		if pageID := a.activePageSidebarID(); pageID != "" {
 			target = sidebarBodyTarget{id: pageID}
 		}
-		order = resolveSidebarNavOrder(a.activeTopNavID(), topNavPinned, listPinned, catalog)
+		order = resolveSidebarNavOrder(a.activeTopNavID(), pinned.top, pinned.list, catalog)
 		return target, order
 	}
 
@@ -296,9 +302,9 @@ func (a *view) buildSidebarBodySlide(m locales.Messages, req sidebarBodySlideReq
 	}
 	firstNavWatch := true
 	ui.Watch(func() navKey {
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		_ = a.app.WatchStageNav()
+		_ = a.app.SidebarSignals().WatchShortcuts()
+		_ = a.app.PluginsSignals().WatchCatalog()
 		pageID := a.activePageSidebarID()
 		return navKey{pageID: pageID, activeNavID: a.activeTopNavID()}
 	}, func(_, _ navKey) {
@@ -415,19 +421,19 @@ func (a *view) buildSidebarBodySlide(m locales.Messages, req sidebarBodySlideReq
 				}),
 			).IgnoreInput(isLeaving).Hidden(isHidden)
 			pane.Children(func() {
-				a.renderSidebarBodyTarget(m, req, sidebarBodyTarget{id: paneID})
+				a.renderSidebarBodyTarget(req, sidebarBodyTarget{id: paneID})
 			})
 		})
 	})
 }
 
-func (a *view) renderSidebarBodyTarget(m locales.Messages, req sidebarBodySlideReq, target sidebarBodyTarget) {
+func (a *view) renderSidebarBodyTarget(req sidebarBodySlideReq, target sidebarBodyTarget) {
 	if target.id != "" && a.host.BuildRailPageSidebar != nil {
 		w := float32(0)
 		if req.sidebarW != nil {
 			w = ui.Untrack(req.sidebarW)
 		}
-		a.host.BuildRailPageSidebar(m, state.PageSidebarReq{
+		a.host.BuildRailPageSidebar(state.PageSidebarReq{
 			PageID:        target.id,
 			KeyPrefix:     req.keyPrefix,
 			Width:         w,
@@ -437,5 +443,5 @@ func (a *view) renderSidebarBodyTarget(m locales.Messages, req sidebarBodySlideR
 		})
 		return
 	}
-	a.buildSidebarDefaultChatBody(m, req.keyPrefix, req.scroll, req.stickyBg, req.vibrantOuter)
+	a.buildSidebarDefaultChatBody(req.keyPrefix, req.scroll, req.stickyBg, req.vibrantOuter)
 }

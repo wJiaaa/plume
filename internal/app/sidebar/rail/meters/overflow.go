@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
@@ -23,7 +22,7 @@ func (a *view) buildTopRightMeterOverflowButton(r ui.Reader[theme.Palette], keyP
 	hiddenLen := len(hidden)
 	openSig := ui.NewSignal(rm.ShownID == OverflowID && !a.blocked())
 	isActive := func() bool {
-		_ = a.signals.Watch(kit.DomainOverlays)
+		_ = a.watchMeterRev()
 		return rm.ShownID == OverflowID
 	}
 
@@ -56,7 +55,7 @@ func (a *view) buildTopRightMeterOverflowButton(r ui.Reader[theme.Palette], keyP
 				rm.Suppressed = OverflowID
 				rm.ShownID = ""
 				openSig.Set(false)
-				a.signals.Notify(kit.DomainOverlays)
+				a.bumpMeterRev()
 				return
 			}
 			rm.Suppressed = ""
@@ -125,8 +124,6 @@ func (a *view) attachOverflowPreviewCard(
 }
 
 func (a *view) buildOverflowMeterHeader(r ui.Reader[theme.Palette], hidden []stateplugins.RailMeterItem) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	hasAnyRefresh := false
 	for _, it := range hidden {
 		if it.OnRefresh != nil {
@@ -138,7 +135,7 @@ func (a *view) buildOverflowMeterHeader(r ui.Reader[theme.Palette], hidden []sta
 		s.Width(s.Fill), s.Padding(10, 10, 8, 12), s.Align(s.Center), s.Gap(6),
 	).Children(func() {
 		ui.Text(locales.RailMeterMoreStatus).Style(
-			s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.TextColor(ink), s.SingleLine(true),
+			s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text), s.SingleLine(true),
 		)
 		ui.Box().Style(
 			s.Padding(1, 6), s.BorderWidth(1), s.NoShrink(true),
@@ -147,7 +144,7 @@ func (a *view) buildOverflowMeterHeader(r ui.Reader[theme.Palette], hidden []sta
 			}),
 		).Children(func() {
 			ui.Text(fmt.Sprintf("%d", len(hidden))).Style(
-				s.FontSize(theme.FontMicro), s.TextColor(inkMuted), s.FontFeatures("tnum"), s.SingleLine(true),
+				s.FontSize(theme.FontMicro), s.TextColor(s.Palette.TextMuted), s.FontFeatures("tnum"), s.SingleLine(true),
 			)
 		})
 		ui.Spacer()
@@ -175,8 +172,6 @@ func (a *view) buildOverflowMeterBody(r ui.Reader[theme.Palette], hidden []state
 
 func (a *view) buildOverflowMeterRow(r ui.Reader[theme.Palette], item stateplugins.RailMeterItem) {
 	key := "rail-meter-ovf-row-" + item.ID
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 	ui.Row().Key(key).Style(
 		s.Width(s.Fill), s.Padding(6, 6, 6, 8), s.Align(s.Center), s.Gap(6),
@@ -216,7 +211,7 @@ func (a *view) buildOverflowMeterRow(r ui.Reader[theme.Palette], item stateplugi
 					}
 					attrs := []s.Attr{s.Width(iconSz), s.Height(iconSz), s.NoShrink(true)}
 					if mono {
-						attrs = append(attrs, s.TextColor(ink))
+						attrs = append(attrs, s.TextColor(s.Palette.Text))
 					}
 					if item.Disabled {
 						attrs = append(attrs, s.Opacity(0.45))
@@ -228,7 +223,7 @@ func (a *view) buildOverflowMeterRow(r ui.Reader[theme.Palette], item stateplugi
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(5)).Children(func() {
 						ui.Text(item.Title).Style(
 							s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
-							s.TextColor(ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+							s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 						)
 						if plan := strings.TrimSpace(item.Subtitle); plan != "" {
 							ui.Box().Style(
@@ -237,7 +232,7 @@ func (a *view) buildOverflowMeterRow(r ui.Reader[theme.Palette], item stateplugi
 									return s.Of(s.Radius(cur.RSM), s.Background(cur.Sidebar), s.BorderColor(cur.LineSoft))
 								}),
 							).Children(func() {
-								ui.Text(plan).Style(s.FontSize(theme.FontMicro), s.TextColor(inkMuted), s.SingleLine(true))
+								ui.Text(plan).Style(s.FontSize(theme.FontMicro), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 							})
 						}
 					})
@@ -277,7 +272,6 @@ func (a *view) buildOverflowMeterRow(r ui.Reader[theme.Palette], item stateplugi
 }
 
 func buildOverflowMeterSummaryLine(r ui.Reader[theme.Palette], item stateplugins.RailMeterItem) {
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	if len(item.Rings) > 0 {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
@@ -294,7 +288,7 @@ func buildOverflowMeterSummaryLine(r ui.Reader[theme.Palette], item stateplugins
 						s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return railMeterColor(rem, cur) })),
 					)
 					ui.Text(fmt.Sprintf("%s %d%%", lbl, pct)).Style(
-						s.FontSize(theme.FontMicro), s.TextColor(inkMuted),
+						s.FontSize(theme.FontMicro), s.TextColor(s.Palette.TextMuted),
 						s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 					)
 				})

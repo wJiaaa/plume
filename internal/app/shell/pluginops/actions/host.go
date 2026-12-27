@@ -15,7 +15,6 @@ import (
 
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
@@ -73,7 +72,6 @@ type Deps struct {
 	SendToView         func(v *state.SessionView, allowCreate bool, raw string, atts []state.PendingAttachment, qs []state.DraftQuote, deliver commands.Delivery, later bool) bool
 	ApplyComposerDraft func(target state.DraftTarget, text string, appendMode bool, attachPaths []string)
 	OpenSession        func(sessionID string)
-	ReloadSessions     func()
 
 	// 协作子面板路由回调（由组合根绑定 pluginops/collab）。
 	HandleCollabSubsessionOpenPanel func(pluginID, panelTarget string, payload, res map[string]any) bool
@@ -344,14 +342,14 @@ func (h *Host) activeSessionIDOnUI() string {
 
 func (h *Host) currentSessionCWDOnUI() string {
 	if h != nil && h.deps.App != nil {
-		return strings.TrimSpace(h.deps.App.CurrentSessionCWD())
+		return strings.TrimSpace(ui.Untrack(h.deps.App.CurrentSessionCWD))
 	}
 	return ""
 }
 
 func (h *Host) sessionCWDOnUI(sid string) string {
 	if h != nil && h.deps.App != nil {
-		return strings.TrimSpace(h.deps.App.SessionCWD(sid))
+		return strings.TrimSpace(ui.Untrack(func() string { return h.deps.App.SessionCWD(sid) }))
 	}
 	return ""
 }
@@ -359,12 +357,6 @@ func (h *Host) sessionCWDOnUI(sid string) string {
 func (h *Host) pushToastOnUI(t ui.Toast) {
 	if h != nil && h.deps.App != nil {
 		h.deps.App.PushToast(t)
-	}
-}
-
-func (h *Host) notifySignalsOnUI(domains ...kit.UIDomain) {
-	if h != nil && h.deps.App != nil {
-		h.deps.App.Signals.Notify(domains...)
 	}
 }
 
@@ -381,10 +373,10 @@ func (h *Host) dismissOverlaysAfterRailPageOpen() {
 	app := h.deps.App
 	app.CloseSettings()
 	mainWin := app.MainWindow()
-	mainWin.CmdK.Open = false
-	mainWin.NotifyOpen = false
+	mainWin.CmdK.Close()
+	mainWin.SetNotifyOpen(false)
 	mainWin.CloseTransientPopovers()
-	app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays, kit.DomainPlugins)
+	app.PluginsSignals().BumpNotifs()
 }
 
 func pluginCatalogEntry(pluginRT *pluginruntime.Runtime, pluginID string) (pluginruntime.PluginEntry, bool) {
@@ -404,13 +396,4 @@ func uiDispatchErr(ctx context.Context) error {
 		return ctx.Err()
 	}
 	return errors.New("ui dispatch unavailable")
-}
-
-func currentUIContext() (c *ui.Context) {
-	defer func() {
-		if recover() != nil {
-			c = nil
-		}
-	}()
-	return ui.Current()
 }

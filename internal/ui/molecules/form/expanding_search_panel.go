@@ -75,7 +75,6 @@ func buildExpandingSearchPanelBody(
 	listKeyboard *bool,
 	onChoose func(ExpandingSearchItem),
 ) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	type panelKey struct {
@@ -102,7 +101,7 @@ func buildExpandingSearchPanelBody(
 		if pk.mode == "empty" {
 			ui.Column().Key(shellKey+"-empty").Style(s.Width(s.Fill), s.Padding(theme.Space12, theme.Space12), s.Gap(2)).Children(func() {
 				ui.Text(func() string { return readSearchLabel(emptyTitleFn, "No results") }).Style(
-					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink),
+					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 				)
 				if hint := readSearchLabel(emptyHintFn, ""); hint != "" {
 					ui.Text(hint).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
@@ -160,7 +159,7 @@ func buildExpandingSearchPanelBody(
 									ui.Icon(it.Icon).Style(s.Width(15), s.Height(15), s.TextColor(inkFaint), s.NoShrink(true))
 								}
 								ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
-									ui.Text(it.Title).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true))
+									ui.Text(it.Title).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.SingleLine(true))
 									if it.Meta != "" {
 										ui.Text(it.Meta).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true))
 									}

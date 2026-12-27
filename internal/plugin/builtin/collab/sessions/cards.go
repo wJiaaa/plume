@@ -1,18 +1,15 @@
-// cards.go 定义 send_message 回执业务详情（SendMessageDetails）构建、
-// ui.mount 上下文解析与工具输出纯文本格式化辅助函数。
+// cards.go 定义 send_message 业务详情（SendMessageDetails）构建与工具输出纯文本格式化辅助函数。
 package sessions
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
-// SendMessageDetails 序列化写入 send_message 的 ToolResult.Details 及 card.updated 实时推送载荷，
-// 直接承载完整业务回执字段供宿主原生视图 send-message-card 消费。
+// SendMessageDetails 序列化写入 send_message 的 ToolResult.Details，
+// 供零 IPC 工具行摘要（UISlotToolLine）与结构化日志消费者读取。
 type SendMessageDetails struct {
 	LetterID    string `json:"letterId"`
 	FromSession string `json:"fromSession"`
@@ -23,11 +20,13 @@ type SendMessageDetails struct {
 	Body        string `json:"body,omitempty"`
 	Fate        string `json:"fate"`
 	Reason      string `json:"reason,omitempty"`
+	StatusLabel string `json:"statusLabel,omitempty"`
 	IsError     bool   `json:"isError,omitempty"`
 	ErrorText   string `json:"errorText,omitempty"`
 }
 
-type sendCardInput struct {
+type sendDetailsInput struct {
+	Locale      string
 	LetterID    string
 	FromSession string
 	ToSession   string
@@ -42,24 +41,16 @@ type sendCardInput struct {
 	ErrorText   string
 }
 
-type mountCardContext struct {
-	LetterID    string
-	FromSession string
-	ToSession   string
-	ToLabel     string
-	ToName      string
-	InputTo     string
-	Preview     string
-	Body        string
-	Fate        string
-	Reason      string
-	IsError     bool
-	Result      string
-	Summary     string
-}
-
-func buildSendDetails(in sendCardInput) SendMessageDetails {
-	status := resolveCardSentStatus(in)
+func buildSendDetails(in sendDetailsInput) SendMessageDetails {
+	var status SentStatus
+	switch {
+	case strings.TrimSpace(in.Fate) != "":
+		status = MapFateToSentStatus(in.Fate)
+	case in.IsError:
+		status = SentUndelivered
+	default:
+		status = SentQueued
+	}
 
 	toSession := strings.TrimSpace(in.ToSession)
 	toLabel := firstNonEmpty(in.ToLabel, in.ToName, in.InputTo, toSession)
@@ -96,94 +87,27 @@ func buildSendDetails(in sendCardInput) SendMessageDetails {
 		Body:        body,
 		Fate:        fate,
 		Reason:      rawReason,
+		StatusLabel: abnormalStatusLabel(in.Locale, status),
 		IsError:     in.IsError,
 		ErrorText:   errText,
 	}
 }
 
-func resolveCardSentStatus(in sendCardInput) SentStatus {
-	if strings.TrimSpace(in.Fate) != "" {
-		return MapFateToSentStatus(in.Fate)
+// abnormalStatusLabel 仅对非正常终态返回精简尾注，正常排队/送达保持工具行零冗余后缀。
+func abnormalStatusLabel(locale string, status SentStatus) string {
+	txt := textsForLocale(locale)
+	switch status {
+	case SentAwaiting:
+		return txt.stateAwaiting
+	case SentHeld:
+		return txt.stateHeld
+	case SentRefused:
+		return txt.stateRefused
+	case SentUndelivered:
+		return txt.stateUndelivered
+	default:
+		return ""
 	}
-	if in.IsError {
-		return SentUndelivered
-	}
-	return SentQueued
-}
-
-func parseMountCardContext(raw json.RawMessage) mountCardContext {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return mountCardContext{}
-	}
-
-	var env struct {
-		LetterID    string          `json:"letterId"`
-		FromSession string          `json:"fromSession"`
-		ToSession   string          `json:"toSession"`
-		ToLabel     string          `json:"toLabel"`
-		ToName      string          `json:"toName"`
-		Preview     string          `json:"preview"`
-		Body        string          `json:"body"`
-		Message     string          `json:"message"`
-		Fate        string          `json:"fate"`
-		Reason      string          `json:"reason"`
-		IsError     bool            `json:"isError"`
-		Result      string          `json:"result"`
-		Summary     string          `json:"summary"`
-		Input       json.RawMessage `json:"input"`
-		Details     json.RawMessage `json:"details"`
-	}
-	if json.Unmarshal(trimmed, &env) != nil {
-		return mountCardContext{}
-	}
-
-	out := mountCardContext{
-		LetterID:    strings.TrimSpace(env.LetterID),
-		FromSession: strings.TrimSpace(env.FromSession),
-		ToSession:   strings.TrimSpace(env.ToSession),
-		ToLabel:     strings.TrimSpace(env.ToLabel),
-		ToName:      strings.TrimSpace(env.ToName),
-		Preview:     strings.TrimSpace(env.Preview),
-		Body:        firstNonEmpty(env.Body, env.Message),
-		Fate:        strings.TrimSpace(env.Fate),
-		Reason:      strings.TrimSpace(env.Reason),
-		IsError:     env.IsError,
-		Result:      strings.TrimSpace(env.Result),
-		Summary:     strings.TrimSpace(env.Summary),
-	}
-
-	if len(bytes.TrimSpace(env.Details)) > 0 {
-		var det SendMessageDetails
-		if json.Unmarshal(env.Details, &det) == nil {
-			out.LetterID = firstNonEmpty(out.LetterID, det.LetterID)
-			out.FromSession = firstNonEmpty(out.FromSession, det.FromSession)
-			out.ToSession = firstNonEmpty(out.ToSession, det.ToSession)
-			out.ToLabel = firstNonEmpty(out.ToLabel, det.ToLabel)
-			out.ToName = firstNonEmpty(out.ToName, det.ToName)
-			out.Preview = firstNonEmpty(out.Preview, det.Preview)
-			out.Body = firstNonEmpty(out.Body, det.Body)
-			out.Fate = firstNonEmpty(out.Fate, det.Fate)
-			out.Reason = firstNonEmpty(out.Reason, det.Reason)
-			if det.IsError {
-				out.IsError = true
-			}
-			out.Result = firstNonEmpty(out.Result, det.ErrorText)
-		}
-	}
-
-	if len(bytes.TrimSpace(env.Input)) > 0 {
-		var in struct {
-			To      string `json:"to"`
-			Message string `json:"message"`
-		}
-		if json.Unmarshal(env.Input, &in) == nil {
-			out.InputTo = strings.TrimSpace(in.To)
-			out.Body = firstNonEmpty(out.Body, in.Message)
-		}
-	}
-
-	return out
 }
 
 func formatPeerListOutput(req pluginapi.PeerListRequest, resp pluginapi.PeerListResponse) (content, summary string, items []ListedSession) {

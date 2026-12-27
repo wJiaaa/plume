@@ -89,7 +89,7 @@ func TestEffortTriggerOrderSliderHelpAndPersistence(t *testing.T) {
 	}
 	for _, tc := range cases {
 		clickRatio(tc.ratio)
-		if !h.app.ActivePaneScope().ModelMenu.Open {
+		if !h.app.ActivePaneScope().ModelMenu.IsOpen() {
 			t.Fatalf("切到 %s 档后统一弹层不应自动关闭", tc.label)
 		}
 		if got := chatmodelmenu.ActiveThinkingEffort(&h.app.App, &h.app.chat.modelmenu); got != tc.effort {
@@ -139,14 +139,14 @@ func TestEffortTriggerOrderSliderHelpAndPersistence(t *testing.T) {
 	// 按 Escape 关闭弹层。
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.app.ActivePaneScope().ModelMenu.Open {
+	if h.app.ActivePaneScope().ModelMenu.IsOpen() {
 		t.Fatal("按 Escape 后统一弹层应关闭")
 	}
 
 	// 清除空白页临时档位与继承记忆后修改全局偏好，滑杆状态应同步对齐。
 	h.app.Composer.DraftThinkingEffort = ""
 	h.app.LastChosenThinkingEffort = ""
-	h.app.Prefs.ThinkingEffort = string(llm.ThinkingLow)
+	h.app.Prefs.SetThinkingEffort(string(llm.ThinkingLow))
 	h.notifyAll()
 	h.tester.Frame()
 	h.settle()

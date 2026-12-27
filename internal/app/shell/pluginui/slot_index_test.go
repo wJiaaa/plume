@@ -119,7 +119,12 @@ func buildRichTestSurfaces() []pluginsurface.Surface {
 			Owner: "com.acme.alpha", OwnerName: "Alpha", Generation: "g1", Revision: 1,
 			Document: uischema.Document{
 				SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotSessionMark, ID: "badge1",
-				Badge: "Synced", Tooltip: "Workspace synced", Icon: "check",
+				SessionMark: &uischema.SessionMarkSpec{
+					Tone:        uischema.ToneInfo,
+					PillText:    "Synced",
+					PillTooltip: "Workspace synced",
+					PillIcon:    "check",
+				},
 			},
 		},
 		{
@@ -336,7 +341,7 @@ func TestSlotCacheInvalidationPrecisionAndResizeOcclusionStability(t *testing.T)
 
 	// 3. 仅 Surfaces.SetSurfaces 变更 RevPeek() 时精确失效第二层表面缓存，不触发 CatalogFn 重扫。
 	nextSurfaces := buildRichTestSurfaces()
-	nextSurfaces[2].Document.Badge = "Updated"
+	nextSurfaces[2].Document.SessionMark.PillText = "Updated"
 	surfaces.SetSurfaces(nextSurfaces)
 	if adapter.ComposerAboveSignature() == baseSig {
 		t.Fatalf("ComposerAboveSignature must change after SetSurfaces: %q", baseSig)
@@ -353,20 +358,25 @@ func TestSlotCacheInvalidationPrecisionAndResizeOcclusionStability(t *testing.T)
 	palRed := theme.Compute(false, s.Hex("#E11D48"), 0.5)
 	palBlue := theme.Compute(false, theme.AccentBlue, 0.5)
 	var redCol, blueCol s.Color
-	theme.With(palRed, func() {
-		redBadges := adapter.SessionBadges(stateplugins.SidebarSessionReq{}, m)
-		if len(redBadges) != 1 {
-			t.Fatalf("expected 1 badge under palRed, got %d", len(redBadges))
-		}
-		redCol = redBadges[0].Color
-	})
-	theme.With(palBlue, func() {
-		blueBadges := adapter.SessionBadges(stateplugins.SidebarSessionReq{}, m)
-		if len(blueBadges) != 1 {
-			t.Fatalf("expected 1 badge under palBlue, got %d", len(blueBadges))
-		}
-		blueCol = blueBadges[0].Color
-	})
+	var redBadges, blueBadges []stateplugins.SidebarBadge
+	ttRed := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(palRed))
+		redBadges = adapter.SessionBadges(stateplugins.SidebarSessionReq{}, m)
+	}, 100, 100)
+	ttRed.Close()
+	if len(redBadges) != 1 {
+		t.Fatalf("expected 1 badge under palRed, got %d", len(redBadges))
+	}
+	redCol = redBadges[0].Color
+	ttBlue := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(palBlue))
+		blueBadges = adapter.SessionBadges(stateplugins.SidebarSessionReq{}, m)
+	}, 100, 100)
+	ttBlue.Close()
+	if len(blueBadges) != 1 {
+		t.Fatalf("expected 1 badge under palBlue, got %d", len(blueBadges))
+	}
+	blueCol = blueBadges[0].Color
 	if colorRGBAKey(redCol) != colorRGBAKey(palRed.Accent) || colorRGBAKey(blueCol) != colorRGBAKey(palBlue.Accent) || colorRGBAKey(redCol) == colorRGBAKey(blueCol) {
 		t.Fatalf("SessionBadges accent must track theme changes: red=%+v blue=%+v", redCol, blueCol)
 	}
@@ -582,7 +592,11 @@ func TestHighFrequencySlotSnapshotReadsP95Budget(t *testing.T) {
 					Owner: pid, OwnerName: name, Generation: "g1", Revision: 1,
 					Document: uischema.Document{
 						SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotSessionMark, ID: fmt.Sprintf("b%d", i),
-						Badge: "OK", Icon: "check",
+						SessionMark: &uischema.SessionMarkSpec{
+							Tone:     uischema.ToneInfo,
+							PillText: "OK",
+							PillIcon: "check",
+						},
 					},
 				},
 			)

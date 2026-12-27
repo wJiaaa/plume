@@ -11,13 +11,12 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
 func TestRunningBashLiveOutputCappedHeight(t *testing.T) {
 	a := &state.App{}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.Composer.Panes.Primary = state.NewChatPane("primary", state.ModeFull)
 	a.Composer.Panes.Primary.SessionID = "s-live-out"
 
@@ -38,7 +37,7 @@ func TestRunningBashLiveOutputCappedHeight(t *testing.T) {
 	v := newView(a, nil)
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Background(p.Shell)).Children(func() {
 			v.buildToolGroupFor(sv, a.Composer.Panes.Primary, "grp-live", members, false)
 		})
@@ -76,7 +75,7 @@ func TestRunningBashLiveOutputCappedHeight(t *testing.T) {
 
 	// 流式追加：运行中新增输出后布局保持稳定、无未跟踪读取。
 	tc.AppendLiveOutput("TAIL2-newest-line\n")
-	a.Signals.Notify(kit.DomainChat)
+	tc.BumpDelta()
 	for range 12 {
 		tester.Advance(24 * time.Millisecond)
 		tester.Frame()

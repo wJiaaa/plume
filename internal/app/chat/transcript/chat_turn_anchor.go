@@ -197,7 +197,7 @@ func (a *view) applyTurnAnchorSnapEffects(
 	scrollSt *ui.ScrollState,
 	sn transcriptSnap,
 	followReleasedSig *ui.Signal[bool],
-	resizeAnchor *anim.ResizeScrollAnchor,
+	resizeAnchor *layout.ResizeScrollAnchor,
 	readRed func() bool,
 	readReleaseGen func() uint64,
 	tracker *turnAnchorTracker,
@@ -207,7 +207,7 @@ func (a *view) applyTurnAnchorSnapEffects(
 	}
 	vp.TurnAnchor.PendingScroll = false
 	resizeAnchor.ClearLock()
-	kit.SetSignalIfChanged(followReleasedSig, false)
+	followReleasedSig.Set(false)
 
 	startGen := uint64(0)
 	if readReleaseGen != nil {

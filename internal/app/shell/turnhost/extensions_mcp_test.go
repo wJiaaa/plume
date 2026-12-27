@@ -274,9 +274,8 @@ func TestExtensionsHubConnectorOAuthLoginTriggersAuthURL(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
 	tester := ui.NewTester(func() {
-		theme.With(pal, func() {
-			BuildExtensionsHubPage(s, th)
-		})
+		theme.Bind(theme.StaticReader(pal))
+		BuildExtensionsHubPage(s, th)
 	}, 1024, 820)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })

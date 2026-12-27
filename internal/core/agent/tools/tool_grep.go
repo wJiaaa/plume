@@ -46,18 +46,18 @@ func (grepTool) Meta() prompt.ToolMeta {
 func (grepTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "grep",
-		Description: "在文件、目录或已注册 scheme:// 资源中用正则表达式搜索内容（优先 ripgrep，无 rg 回落纯 Go；显式指定被 .gitignore 忽略目录时穿透搜索；坏正则自动原文重试）。",
+		Description: "Search text in files, directories, or registered scheme:// resources using regular expressions (uses ripgrep when available, falls back to Go; searches ignored paths when explicitly targeted; falls back to literal match on invalid regex).",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"pattern":          map[string]any{"type": "string", "description": "正则表达式（非法正则自动降级为原文匹配）"},
-				"path":             map[string]any{"type": "string", "description": "文件、目录路径或任意已注册 scheme:// 资源地址（默认当前工作目录）"},
-				"glob":             map[string]any{"type": "string", "description": "可选文件名通配过滤，如 *.go"},
-				"case_insensitive": map[string]any{"type": "boolean", "description": "忽略大小写"},
-				"context":          map[string]any{"type": "integer", "description": "每条命中附带上下各 N 行上下文"},
-				"files_only":       map[string]any{"type": "boolean", "description": "仅输出命中文件路径列表"},
-				"limit":            map[string]any{"type": "integer", "description": "最多返回命中数（默认并上限 200）"},
-				"description":      map[string]any{"type": "string", "description": "可选简短说明"},
+				"pattern":          map[string]any{"type": "string", "description": "Regular expression pattern (falls back to literal search if invalid)"},
+				"path":             map[string]any{"type": "string", "description": "File, directory path, or registered scheme:// URI (defaults to current working directory)"},
+				"glob":             map[string]any{"type": "string", "description": "Optional filename glob filter, e.g. *.go"},
+				"case_insensitive": map[string]any{"type": "boolean", "description": "Case-insensitive matching"},
+				"context":          map[string]any{"type": "integer", "description": "Lines of before/after context per match (max 10)"},
+				"files_only":       map[string]any{"type": "boolean", "description": "Return only matching file paths"},
+				"limit":            map[string]any{"type": "integer", "description": "Maximum number of matches to return (default and max 200)"},
+				"description":      map[string]any{"type": "string", "description": "Optional brief description"},
 			},
 			"required": []string{"pattern"},
 		},

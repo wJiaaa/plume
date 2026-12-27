@@ -20,7 +20,6 @@ import (
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 	"plume/internal/plugin/runtime/capext/media"
 )
@@ -244,7 +243,7 @@ func (h *Host) handleOpenPanelOnUI(
 		if h.deps.App != nil && h.deps.App.Settings.SettingsOpen {
 			h.deps.App.CloseSettings()
 			h.deps.App.AgentRuntime.LeaveExtensions()
-			h.notifySignalsOnUI(kit.DomainSettings, kit.DomainOverlays)
+			h.deps.App.SyncStageNav()
 		}
 		h.deps.OpenFilePreview(resolvedPath, line)
 		if line > 0 {
@@ -298,7 +297,6 @@ func (h *Host) handleCollabOpenPanelOnUI(pluginID, panelTarget string, payload, 
 		if strings.EqualFold(strField("section"), "worktree") {
 			if h.deps.App != nil {
 				h.deps.App.OpenSettings(state.SecWorktree)
-				h.deps.App.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 			}
 			res["panel"] = "settings"
 			res["section"] = string(state.SecWorktree)
@@ -308,7 +306,6 @@ func (h *Host) handleCollabOpenPanelOnUI(pluginID, panelTarget string, payload, 
 			if h.deps.OpenPluginSettings != nil {
 				h.deps.OpenPluginSettings(pid)
 			}
-			h.notifySignalsOnUI(kit.DomainSettings, kit.DomainOverlays)
 			res["panel"] = "settings"
 			res["pluginId"] = pid
 			return true, nil

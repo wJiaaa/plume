@@ -164,10 +164,9 @@ func TestSettingsModelsAPIKeyEscapeClearsBufferAndBaseURLDraft(t *testing.T) {
 		Enabled: true,
 		Models:  []llm.ProviderModel{{ModelID: "m1"}},
 	}}
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecModels
+	h.app.OpenSettings(state.SecModels)
 	setproviders.SelectSettingsProvider(&h.app.App, "p1")
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 1. 先单步追加合法后缀（验证不丢最后一个字符、立即落盘），再输入非法字符不把校验错写进顶部 saveError。
@@ -183,7 +182,8 @@ func TestSettingsModelsAPIKeyEscapeClearsBufferAndBaseURLDraft(t *testing.T) {
 		t.Fatalf("合法 Base URL 编辑必须完整落盘不丢最后一个字符：got=%q", h.app.Providers[0].BaseURL)
 	}
 	h.app.Settings.SettingsModels.DraftBaseURL = "http://"
-	h.app.Signals.Notify()
+	h.app.Settings.SettingsModels.BumpPageRev()
+	h.notifyAll()
 	h.tester.Frame()
 	h.tester.Type("bad host")
 	h.tester.Frame()
@@ -247,10 +247,12 @@ func TestSessionWindowLoadingNoSwallowBidirectionalDraftToastAndDock(t *testing.
 		t.Fatalf("会话仍在 loading 时按回车不应清空吞字：got=%q", swDraft.Input)
 	}
 
-	// 2. 主窗推送草稿变更到独立会话窗（双向同步）。
+	// 2. 主窗推送草稿变更到独立会话窗（双向同步：已挂载独立窗可经 DraftSyncCmd 同步直写入编辑器）。
+	beforeSyncSeq := swDraft.ComposerSignals().DraftSyncSeq()
 	deskwin.PushDraftToSessionWindow(&h.app.App, s1.ID, "主窗编辑的新草稿")
-	if swDraft.Input != "主窗编辑的新草稿" || !swDraft.PendingDraftSet {
-		t.Fatalf("主窗草稿应同步写入独立窗：input=%q pendingSet=%v", swDraft.Input, swDraft.PendingDraftSet)
+	if swDraft.Input != "主窗编辑的新草稿" || swDraft.ComposerSignals().DraftSyncSeq() <= beforeSyncSeq || swDraft.ComposerField.LastSyncedMD != "主窗编辑的新草稿" {
+		t.Fatalf("主窗草稿应同步写入独立窗：input=%q synced=%q seq=%d->%d",
+			swDraft.Input, swDraft.ComposerField.LastSyncedMD, beforeSyncSeq, swDraft.ComposerSignals().DraftSyncSeq())
 	}
 
 	// 3. 独立会话窗聚焦时 pushToast 路由到它；关闭独立窗时未消费 Toast 迁回主窗。
@@ -294,21 +296,22 @@ func TestSettingsGlobalShortcutsAllowCmdKAndCmdNWithoutChildModal(t *testing.T) 
 	h := newHarness(t)
 	s1 := seedTestSession(t, h, "旧会话", nil)
 	h.app.sessions.OpenSession(s1.ID)
-	h.app.Settings.SettingsOpen = true
-	h.app.Signals.Notify()
+	h.app.OpenSettings("")
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 
 	// 无子模态时按 Cmd+K 应关设置页并开命令面板。
 	h.tester.Key(ui.Cmd, ui.KeyK)
 	h.tester.Frame()
-	if h.app.Settings.SettingsOpen || !h.app.MainWindow().CmdK.Open {
-		t.Fatalf("设置页无子模态时按 Cmd+K 应切出到命令面板：settings=%v cmdK=%v", h.app.Settings.SettingsOpen, h.app.MainWindow().CmdK.Open)
+	if h.app.Settings.SettingsOpen || !h.app.MainWindow().CmdK.IsOpen() {
+		t.Fatalf("设置页无子模态时按 Cmd+K 应切出到命令面板：settings=%v cmdK=%v", h.app.Settings.SettingsOpen, h.app.MainWindow().CmdK.IsOpen())
 	}
 
 	// 重新打开设置页且无子模态时按 Cmd+N 应关设置页并开新对话。
-	h.app.MainWindow().CmdK.Open = false
-	h.app.Settings.SettingsOpen = true
-	h.app.Signals.Notify()
+	h.app.MainWindow().CmdK.SetOpen(false)
+	h.app.OpenSettings("")
+	h.notifyAll()
 	h.settle()
 	h.tester.Key(ui.Cmd, ui.KeyN)
 	h.tester.Frame()
@@ -317,15 +320,14 @@ func TestSettingsGlobalShortcutsAllowCmdKAndCmdNWithoutChildModal(t *testing.T) 
 	}
 
 	// 若设置页正开着子确认弹窗（如导出确认），Cmd+K 不得穿透。
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecModels
-	h.app.Settings.SettingsModels.ExportConfirm = true
-	h.app.Signals.Notify()
+	h.app.OpenSettings(state.SecModels)
+	h.app.Settings.SettingsModels.SetExportConfirm(true)
+	h.notifyAll()
 	h.settle()
 	h.tester.Key(ui.Cmd, ui.KeyK)
 	h.tester.Frame()
-	if !h.app.Settings.SettingsOpen || h.app.MainWindow().CmdK.Open {
-		t.Fatalf("设置页有子模态时 Cmd+K 必须拦截：settings=%v cmdK=%v", h.app.Settings.SettingsOpen, h.app.MainWindow().CmdK.Open)
+	if !h.app.Settings.SettingsOpen || h.app.MainWindow().CmdK.IsOpen() {
+		t.Fatalf("设置页有子模态时 Cmd+K 必须拦截：settings=%v cmdK=%v", h.app.Settings.SettingsOpen, h.app.MainWindow().CmdK.IsOpen())
 	}
 }
 
@@ -368,7 +370,7 @@ func TestSessionSpendPreferredAndTruncateRollbackOnStoreError(t *testing.T) {
 	m0 := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Text: "首条"}
 	m1 := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Text: "回复"}
 	view := &state.SessionView{Id: sum.ID, Messages: []*state.ChatMessage{m0, m1}}
-	h.app.Views[sum.ID] = view
+	attachTestSessionView(&h.app.App, sum.ID, view)
 
 	h.app.turns.TruncateAndRunTurn(view, 1, "新消息", nil, state.ComposerModel{Id: "m", ModelID: "m"})
 	h.applyUntil("写库失败回滚完成", func() bool { return !view.Truncating })

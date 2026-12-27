@@ -11,11 +11,11 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
@@ -62,7 +62,7 @@ func formatProjectBreadcrumbTooltip(proj *project.Project) string {
 	if proj == nil {
 		return ""
 	}
-	path := strings.TrimSpace(kit.ShortenHomePath(proj.Path))
+	path := strings.TrimSpace(display.ShortPath(proj.Path, 0))
 	if path == "" || path == proj.Name {
 		return proj.Name
 	}
@@ -81,10 +81,7 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 	r := theme.Reader()
 	readMsgs := func() locales.Messages { return locales.In(ctx.Locale()) }
 	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	fontSizeFn := func() float32 {
-		_ = a.Signals.Watch(kit.DomainSettings)
-		return a.Prefs.FontSizeValue()
-	}
+	fontSizeFn := a.Prefs.FontSizeValue
 
 	keyPrefix := "chat-title"
 	if cp != nil && cp.ID != "" {
@@ -101,8 +98,10 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 	isPopout := cp != nil && cp.IsPopout()
 	hasSession := sessionID != ""
 	ui.DynamicOn(func() projectCrumbKey {
-		_ = a.Signals.Watch(kit.DomainSidebar)
-		_ = a.Signals.Watch(kit.DomainChat)
+		sb := a.SidebarSignals()
+		_ = sb.WatchSessions()
+		_ = sb.WatchProjects()
+		_ = a.Workspace.WatchWorkspaceRev()
 		proj := a.ProjectForSession(sessionID)
 		if proj == nil {
 			return projectCrumbKey{}
@@ -136,8 +135,10 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 	animateTitle := seenTitle && prevTitleSID != sessionID && !reduced
 
 	displayTitleFn := func() string {
-		_ = a.Signals.Watch(kit.DomainSidebar)
-		_ = a.Signals.Watch(kit.DomainChat)
+		_ = a.SidebarSignals().WatchSessions()
+		if hasSession {
+			_ = a.SessionSignal(sessionID).WatchMeta()
+		}
 		m := readMsgs()
 		if !hasSession {
 			return m.MenuNewChat()
@@ -145,11 +146,11 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 		return c.SessionTitleOrFallback(sessionID, m)
 	}
 	rawTitleFn := func() string {
-		_ = a.Signals.Watch(kit.DomainSidebar)
-		_ = a.Signals.Watch(kit.DomainChat)
+		_ = a.SidebarSignals().WatchSessions()
 		if !hasSession {
 			return ""
 		}
+		_ = a.SessionSignal(sessionID).WatchMeta()
 		if sum, ok := a.FindSession(sessionID); ok {
 			return sum.Title
 		}
@@ -174,7 +175,7 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 			Steady: func() {
 				ui.Text(displayTitleFn).Key(keyPrefix+"-text-steady").Style(
 					s.FontSize(fontSizeFn), s.FontWeight(theme.WeightRegular),
-					s.TextColor(inkCol), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+					s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 				)
 			},
 		})
@@ -182,7 +183,7 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 
 	type stewardTitleKey struct{ owner, locale string }
 	ui.DynamicOn(func() stewardTitleKey {
-		_ = a.Signals.Watch(kit.DomainSidebar)
+		_ = a.SidebarSignals().WatchSessions()
 		summary, _ := a.FindSession(sessionID)
 		return stewardTitleKey{owner: summary.Steward, locale: ctx.Locale()}
 	}, func(key stewardTitleKey) {
@@ -220,7 +221,7 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 		return (!isPopout || win.AnchorPaneID == cp.ID) && (isPopout || !a.IsPopoutPaneID(win.AnchorPaneID))
 	}
 	menuOpenFn := func() bool {
-		_ = a.Signals.Watch(kit.DomainOverlays)
+		_ = a.SidebarSignals().WatchMenus()
 		return isMenuOpen()
 	}
 	actionsLabelFn := locales.SidebarSessionActions
@@ -242,9 +243,8 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 		Ref:         handle,
 		OnClick: func() {
 			if isMenuOpen() {
-				a.CloseSessionMenu()
 				win.ClearAnchorPane()
-				a.Signals.Notify(kit.DomainOverlays)
+				a.CloseSessionMenu()
 				return
 			}
 			sidebarsess.OpenSessionMenuBelowAnchor(a, sessionID)
@@ -253,7 +253,7 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 			} else {
 				win.ClearAnchorPane()
 			}
-			a.Signals.Notify(kit.DomainOverlays)
+			a.SidebarSignals().BumpMenus()
 		},
 	})
 }
@@ -269,7 +269,6 @@ func (c *Controller) buildChatProjectBreadcrumb(
 ) {
 	a := c.App
 	tip := formatProjectBreadcrumbTooltip(proj)
-	inkMutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	// 外层紧贴包裹「项目名」与「/」，统一左右视觉留白，并在新建项目对话时支持点击切换/退出项目。
@@ -277,8 +276,7 @@ func (c *Controller) buildChatProjectBreadcrumb(
 		if canPickProj {
 			win := a.WindowForPane(cp)
 			pickerOpenFn := func() bool {
-				_ = a.Signals.Watch(kit.DomainOverlays)
-				_ = a.Signals.Watch(kit.DomainSidebar)
+				_ = a.Workspace.WatchProjectPickerRev()
 				if !a.Workspace.ProjectPickerOpen {
 					return false
 				}
@@ -341,7 +339,7 @@ func (c *Controller) buildChatProjectBreadcrumb(
 			tag.Children(func() {
 				ui.Text(proj.Name).Style(
 					s.FontSize(fontSizeFn), s.FontWeight(theme.WeightRegular),
-					s.TextColor(inkMutedCol), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+					s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 				)
 			})
 		}

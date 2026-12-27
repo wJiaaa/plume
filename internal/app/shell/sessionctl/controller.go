@@ -120,7 +120,30 @@ func (s *Controller) SessionTitleOrFallback(sessionID string, m locales.Messages
 
 // HasActiveChatTitle 说明顶行是否应显示对话标题或项目面包屑：无项目空白欢迎页不显示。
 func (s *Controller) HasActiveChatTitle() bool {
+	draft := s.App.DraftView()
 	return s.App.CurrentID != "" ||
-		(s.App.Draft != nil && len(s.App.Draft.Messages) > 0) ||
+		(draft != nil && len(draft.Messages) > 0) ||
 		s.App.CurrentProject() != nil
+}
+
+func notifySessionNavDomains(a *state.App) {
+	a.PanelSignals().BumpFrame()
+	a.SidebarSignals().BumpSessions()
+	a.Workspace.BumpWorkspace()
+	for _, cp := range a.DraftPanes() {
+		if cp != nil {
+			cp.EnsureComposer().ComposerSignals().BumpDraft()
+		}
+	}
+	if cur := a.CurrentView(); cur != nil {
+		sig := a.ViewSignal(a.CurrentID, cur)
+		sig.BumpMessages()
+		sig.BumpRunning()
+		sig.BumpMeta()
+	} else if a.CurrentID != "" {
+		sig := a.SessionSignal(a.CurrentID)
+		sig.BumpMessages()
+		sig.BumpRunning()
+		sig.BumpMeta()
+	}
 }

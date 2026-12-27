@@ -59,7 +59,7 @@ func inlineDataFingerprint(data string) string {
 }
 
 // ToolMediaStripSignature 为工具组关联媒体与文档生成 O(1) 轻量稳定签名，供外层 ui.DynamicOn 精确去重，
-// 防止任意点击/弹层/滚动事件触发 DomainOverlays 导致正在按下的缩略图按钮被销毁重建。
+// 防止无关浮层或滚动事件导致正在按下的缩略图按钮被销毁重建。
 func ToolMediaStripSignature(view *state.SessionView, members, handled []state.ToolGroupMember) string {
 	msgImages := collectGroupMessageImages(view, members, handled)
 	images, docs := collectToolMediaItems(members, msgImages)
@@ -289,7 +289,7 @@ func buildToolImageThumbRow(a *state.App, h *Host, paneID, keyPrefix string, ima
 							ui.Image(srcMemo.Get).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 							return
 						}
-						ui.Icon(icons.Image).Style(s.Width(18), s.Height(18), s.TextColor(palMuted(pal)))
+						ui.Icon(icons.Image).Style(s.Width(18), s.Height(18), s.TextColor(s.Palette.TextMuted))
 					})
 				},
 			})
@@ -362,7 +362,7 @@ func buildToolDocumentCards(a *state.App, h *Host, cp *state.ChatPane, sid, keyP
 			)
 			row.Children(func() {
 				ui.Icon(icons.FileText).Style(s.Width(14), s.Height(14), s.TextColor(palAccent(pal)), s.Shrink(0))
-				ui.Text(name).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(palInk(pal)), s.SingleLine(true), s.Grow(1), s.MinWidth(0)).Tooltip(name)
+				ui.Text(name).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0)).Tooltip(name)
 				if sizeText != "" {
 					ui.Text(sizeText).Style(s.FontSize(11.5), s.TextColor(palFaint(pal)), s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(0))
 				}

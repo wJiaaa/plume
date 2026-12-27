@@ -13,7 +13,7 @@ func TestMaximizedPanelCloseKeepsVisibleTranscript(t *testing.T) {
 		t.Run(entry, func(t *testing.T) {
 			h := newHarness(t)
 			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-			h.app.Prefs.ReduceMotion = "off"
+			h.app.Prefs.SetReduceMotion("off")
 			h.tester.Resize(1240, 760)
 			const marker = "这是主会话的回归正文，关闭全屏面板时应持续显示。"
 			s := seedTestSession(t, h, "关闭面板回归", []llm.Message{{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: marker}}, StopReason: llm.StopDone, Timestamp: time.Now().UnixMilli()}})

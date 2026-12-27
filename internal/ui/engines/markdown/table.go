@@ -94,7 +94,7 @@ func (st *viewState) syncTable(r *blockRow, j int, base spanStyle) {
 			if cr.plain == nil {
 				cr.plain = ui.NewSignal(paraPlainText(&cr.para))
 			}
-			if built && (!wasBuilt || prevThemeRev == st.themeRev) {
+			if built && (!wasBuilt || prevThemeRev == st.themeRev()) {
 				contentOrLinkChanged = true
 			}
 			cb := d.Block(cell)
@@ -201,7 +201,8 @@ func (st *viewState) syncCustomTableCells(r *blockRow, b *parser.Block) bool {
 	tableFading := r.tableCellsFading ||
 		(st.fade != nil && beyondSettled && st.fade(endOff) < 1) ||
 		(st.streamEffect != nil && beyondSettled && !st.streamEffect(endOff, st.th.Text, st.th.FontSize).Settled)
-	needSync := tableFading || r.themeRev != st.themeRev
+	curThemeRev := st.themeRev()
+	needSync := tableFading || r.themeRev != curThemeRev
 	stillFading := false
 	linkChanged := false
 	for _, cr := range r.customCells {
@@ -233,7 +234,7 @@ func (st *viewState) syncCustomTableCells(r *blockRow, b *parser.Block) bool {
 	}
 	if needSync {
 		r.tableCellsFading = stillFading
-		r.themeRev = st.themeRev
+		r.themeRev = curThemeRev
 	}
 	return linkChanged
 }
@@ -258,7 +259,6 @@ func (st *viewState) measurePara(p *para, s spanStyle) float32 {
 func (st *viewState) table(r *blockRow) {
 	th := &st.th
 	ts := r.tab
-	padX, padY := th.Em(th.TableCellPadding[0]), th.Em(th.TableCellPadding[1])
 	borderCol := st.themeColor(func(t *Theme) style.Color { return t.TableBorder })
 	sc := ui.ScrollView().Style(style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.Align(style.Start), style.AlignSelf(style.Stretch))
 	overX := layout.AttachNativeHorizontalPhysics(sc, nil, layout.NativeScrollHorizontalOptions{})
@@ -311,7 +311,10 @@ func (st *viewState) table(r *blockRow) {
 							role = ui.RoleColumnHeader
 						}
 						box := ui.Column().Role(role).Style(style.Dynamic(func() style.Attr {
+							st.watchTheme()
 							k := cell.number.Get()
+							padX := st.th.Em(st.th.TableCellPadding[0])
+							padY := st.th.Em(st.th.TableCellPadding[1])
 							s := style.Of(style.Padding(padY, padX), style.NoShrink(true))
 							if w := ts.widths.Get(); k < len(w) {
 								s = style.Of(s, style.Width(w[k]))
@@ -399,7 +402,12 @@ func RenderCell(cell int, header bool, align style.Alignment, wrap bool) ui.Elem
 		}
 	}
 	if st.themeTick != nil {
+		first := true
 		ui.Watch(st.themeTick.Get, func(rev, prev uint64) {
+			if first {
+				first = false
+				return
+			}
 			if rev != prev && cell >= 0 && cell < st.doc.Len() {
 				st.syncPara(cr, cell, cellSpanStyle(st, header))
 			}
@@ -420,6 +428,38 @@ func StreamingActive() bool {
 		return false
 	}
 	return st.reveal.Active()
+}
+
+// resolveViewTheme 统一解析默认主题与自定义主题回调：始终基于窗口当前 c.Theme() 派生底板，
+// 再在 Options.Theme 非空时叠合自定义字段，确保默认主题视图（如插件市场 README）也能热响应窗口切肤。
+func resolveViewTheme(c *ui.Context, o *Options) Theme {
+	base := DefaultTheme(c.Theme())
+	if o == nil || o.Theme == nil {
+		return *base
+	}
+	return resolve(o.Theme(), base)
+}
+
+func themeEqual(a, b Theme) bool {
+	ac, bc := a.CodeColors, b.CodeColors
+	a.CodeColors, b.CodeColors = nil, nil
+	if a != b {
+		return false
+	}
+	if ac == bc {
+		return true
+	}
+	if ac == nil || bc == nil {
+		return false
+	}
+	return *ac == *bc
+}
+
+func (st *viewState) themeRev() uint64 {
+	if st.themeTick == nil {
+		return 0
+	}
+	return st.themeTick.Peek()
 }
 
 func (st *viewState) watchTheme() {
@@ -452,24 +492,19 @@ func (st *viewState) themeColor(pick func(*Theme) style.Color) func() style.Colo
 }
 
 func (st *viewState) bindThemeUpdates() {
-	if st.o.Theme == nil {
-		return
-	}
 	first := true
 	ui.WatchFunc(func() Theme {
-		base := DefaultTheme(st.c.Theme())
-		return resolve(st.o.Theme(), base)
+		return resolveViewTheme(st.c, st.o)
 	}, func(resolved, _ Theme) {
 		if first {
 			first = false
 			return
 		}
-		if resolved == st.th {
+		if themeEqual(resolved, st.th) {
 			return
 		}
 		st.th = resolved
-		st.themeRev++
-		st.themeTick.Set(st.themeRev)
+		st.themeTick.Set(st.themeTick.Peek() + 1)
 		st.tick.Set(st.tick.Peek() + 1)
-	}, func(a, b Theme) bool { return a == b })
+	}, themeEqual)
 }

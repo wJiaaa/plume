@@ -425,7 +425,7 @@ func CheckAgentNavigation(currentURL, nextURL string, isApproved func(origin str
 	if !ok {
 		return false, fmt.Sprintf("Agent 模式下禁止跳转至非 http/https 地址 %q", trimmed)
 	}
-	if IsCloudMetadataHost(nextHost) {
+	if browserdata.IsCloudMetadataHost(nextHost) {
 		return false, fmt.Sprintf("已拦截跳转至云元数据/高危保留地址 %s", nextOrigin)
 	}
 	if _, curOrigin, _, curOK := NormalizeOrigin(currentURL); curOK && (curOrigin == nextOrigin || isCanonicalMirrorOrigin(curOrigin, nextOrigin)) {

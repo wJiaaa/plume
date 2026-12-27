@@ -13,7 +13,6 @@ import (
 
 	"plume/internal/app/panel/frame/startpane"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 	"plume/internal/ui/engines/pluginsurface"
@@ -274,7 +273,7 @@ func TestStartPanePluginItemsRenderSearchAndClickRouting(t *testing.T) {
 		ShowAllSections:     func() { spPrefs = spPrefs.ShowAllSections() },
 		HiddenCount:         func() int { return spPrefs.HiddenCount() },
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	localeReady := ui.NewSignal(false)
 	tester := ui.NewTester(func() {

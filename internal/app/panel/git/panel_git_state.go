@@ -3,6 +3,7 @@ package git
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -33,30 +34,56 @@ const (
 
 // DiffEntry 缓存 Git 改动、提交或分支对比中单个文件的文本/图片 Diff 加载态与可视化资源。
 type DiffEntry struct {
-	Loading       bool
-	LoadingRoot   string
-	ErrText       string
-	Binary        bool
-	SizeBytes     int64
-	IsDir         bool
-	IsImage       bool
-	ImageTooLarge bool
-	OldImage      *ui.Bitmap
-	NewImage      *ui.Bitmap
-	OldImgW       int
-	OldImgH       int
-	NewImgW       int
-	NewImgH       int
-	OldSizeBytes  int64
-	NewSizeBytes  int64
-	OldText       string
-	NewText       string
-	OldEmpty      bool
-	NewEmpty      bool
-	DiffState     *editor.DiffState
-	Fit           bool
-	Gen           int
-	lastUsed      uint64
+	Loading          bool
+	LoadingRoot      string
+	LoadingStatusRev int
+	NeedsReload      bool
+	reloadDisplay    string
+	reloadLoader     func(ctx context.Context, root string) (gitutil.FileDiffDetail, error)
+	ErrText          string
+	Binary           bool
+	SizeBytes        int64
+	IsDir            bool
+	IsImage          bool
+	ImageTooLarge    bool
+	OldImage         *ui.Bitmap
+	NewImage         *ui.Bitmap
+	OldImgW          int
+	OldImgH          int
+	NewImgW          int
+	NewImgH          int
+	OldSizeBytes     int64
+	NewSizeBytes     int64
+	OldText          string
+	NewText          string
+	OldEmpty         bool
+	NewEmpty         bool
+	DiffDoc          *statewf.DiffDocument
+	mountedDiffs     []*editor.DiffState
+	Fit              bool
+	Gen              int
+	lastUsed         uint64
+}
+
+func (e *DiffEntry) attachDiff(ds *editor.DiffState) {
+	if e == nil || ds == nil {
+		return
+	}
+	e.mountedDiffs = append(e.mountedDiffs, ds)
+}
+
+func (e *DiffEntry) detachDiff(ds *editor.DiffState) {
+	if e == nil || ds == nil || len(e.mountedDiffs) == 0 {
+		return
+	}
+	e.mountedDiffs = slices.DeleteFunc(e.mountedDiffs, func(cur *editor.DiffState) bool { return cur == ds })
+}
+
+func (e *DiffEntry) activeDiff() *editor.DiffState {
+	if e == nil || len(e.mountedDiffs) == 0 {
+		return nil
+	}
+	return e.mountedDiffs[len(e.mountedDiffs)-1]
 }
 
 func (e *DiffEntry) estimatedBytes() int64 {
@@ -64,8 +91,8 @@ func (e *DiffEntry) estimatedBytes() int64 {
 		return 0
 	}
 	textBytes := int64(len(e.OldText) + len(e.NewText))
-	if e.DiffState != nil {
-		// DiffState 内部 Old/New 缓冲区会再持有一份文本副本，按双倍计入内存预算。
+	if e.DiffDoc != nil {
+		// DiffDocument 内部 Old/New 缓冲区会再持有一份文本副本，按双倍计入内存预算。
 		textBytes *= 2
 	}
 	var imgBytes int64
@@ -80,21 +107,27 @@ func (e *DiffEntry) estimatedBytes() int64 {
 
 // gitChangesCache 缓存单个 Git 标签页改动视图的派生列表/紧凑目录树与历史视图的提交图布局，随 TabState 生命周期创建与释放。
 type gitChangesCache struct {
-	valid           bool
-	rev             int
-	rawLen          int
-	count           int
-	cwd             string
-	stagedChanges   []gitutil.FileChange
-	unstagedChanges []gitutil.FileChange
-	stagedItems     []gitutil.DiffItem
-	stagedAdded     int
-	stagedRemoved   int
-	unstagedItems   []gitutil.DiffItem
-	unstagedAdded   int
-	unstagedRemoved int
-	stagedTree      *gitutil.TreeNode
-	unstagedTree    *gitutil.TreeNode
+	valid                bool
+	rev                  int
+	rawLen               int
+	count                int
+	cwd                  string
+	stagedChanges        []gitutil.FileChange
+	unstagedChanges      []gitutil.FileChange
+	stagedChangeByPath   map[string]gitutil.FileChange
+	unstagedChangeByPath map[string]gitutil.FileChange
+	stagedItems          []gitutil.DiffItem
+	stagedItemByPath     map[string]gitutil.DiffItem
+	stagedAdded          int
+	stagedRemoved        int
+	unstagedItems        []gitutil.DiffItem
+	unstagedItemByPath   map[string]gitutil.DiffItem
+	unstagedAdded        int
+	unstagedRemoved      int
+	stagedTree           *gitutil.TreeNode
+	stagedTreeByPath     map[string]*gitutil.TreeNode
+	unstagedTree         *gitutil.TreeNode
+	unstagedTreeByPath   map[string]*gitutil.TreeNode
 
 	graphRev     int
 	graphCount   int
@@ -257,7 +290,12 @@ func releaseDiffEntry(entry *DiffEntry) {
 	entry.Gen++
 	entry.Loading = false
 	entry.LoadingRoot = ""
-	entry.DiffState = nil
+	entry.LoadingStatusRev = 0
+	entry.NeedsReload = false
+	entry.reloadDisplay = ""
+	entry.reloadLoader = nil
+	entry.DiffDoc = nil
+	entry.mountedDiffs = nil
 	entry.OldImage = nil
 	entry.NewImage = nil
 	entry.OldText = ""

@@ -183,34 +183,33 @@ func TestLightboxViewClickImageTogglesZoomBackdropClosesAndDragDoesNotClose(t *t
 
 	tt := ui.NewTester(func() {
 		ctx = ui.Current()
-		theme.With(p, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				View(ViewSpec{
-					Key:          "test-lb",
-					Flight:       &fc,
-					Slide:        &slide,
-					Open:         openSig.Get,
-					Reduced:      reducedSig.Get,
-					Index:        func() int { return 0 },
-					Count:        func() int { return 1 },
-					Scale:        scaleSig.Get,
-					OffsetX:      offXSig.Get,
-					OffsetY:      offYSig.Get,
-					AnimatingSig: animSig,
-					LastSource:   &lastSrc,
-					LastRest:     &lastRest,
-					ResolveSource: func(int) (ui.ImageSource, bool, string) {
-						return bmp, false, "hero.png"
-					},
-					OnRequestClose:   requestClose,
-					OnSetScale:       func(next float32) { scaleSig.Set(min(float32(5), max(float32(0.25), next))) },
-					OnPanDelta:       func(dx, dy float32) { offXSig.Set(offXSig.Peek() + dx); offYSig.Set(offYSig.Peek() + dy) },
-					OnResetTransform: func() { scaleSig.Set(1); offXSig.Set(0); offYSig.Set(0) },
-					OnCloseComplete: func() {
-						thumbHiddenSig.Set(false)
-						closeCompleteCount++
-					},
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			View(ViewSpec{
+				Key:          "test-lb",
+				Flight:       &fc,
+				Slide:        &slide,
+				Open:         openSig.Get,
+				Reduced:      reducedSig.Get,
+				Index:        func() int { return 0 },
+				Count:        func() int { return 1 },
+				Scale:        scaleSig.Get,
+				OffsetX:      offXSig.Get,
+				OffsetY:      offYSig.Get,
+				AnimatingSig: animSig,
+				LastSource:   &lastSrc,
+				LastRest:     &lastRest,
+				ResolveSource: func(int) (ui.ImageSource, bool, string) {
+					return bmp, false, "hero.png"
+				},
+				OnRequestClose:   requestClose,
+				OnSetScale:       func(next float32) { scaleSig.Set(min(float32(5), max(float32(0.25), next))) },
+				OnPanDelta:       func(dx, dy float32) { offXSig.Set(offXSig.Peek() + dx); offYSig.Set(offYSig.Peek() + dy) },
+				OnResetTransform: func() { scaleSig.Set(1); offXSig.Set(0); offYSig.Set(0) },
+				OnCloseComplete: func() {
+					thumbHiddenSig.Set(false)
+					closeCompleteCount++
+				},
 			})
 		})
 	}, 900, 640)
@@ -365,18 +364,17 @@ func TestLightboxTriggerToneBareHiddenZeroBgAndOriginCapture(t *testing.T) {
 	var trigEl ui.Element
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Align(s.Start), s.Background(p.Shell)).Children(func() {
-				trigEl = Trigger(TriggerSpec{
-					Key:    "lb-trig",
-					Label:  func() string { return "预览缩略图" },
-					Radius: 8,
-					Hidden: hidden.Get,
-					OnOpen: func(o Origin) { gotOrigin = o },
-					Children: func() {
-						ui.Box().Style(s.Width(80), s.Height(60), s.Radius(8), s.Background(s.Hex("#dc3c3c")))
-					},
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Align(s.Start), s.Background(p.Shell)).Children(func() {
+			trigEl = Trigger(TriggerSpec{
+				Key:    "lb-trig",
+				Label:  func() string { return "预览缩略图" },
+				Radius: 8,
+				Hidden: hidden.Get,
+				OnOpen: func(o Origin) { gotOrigin = o },
+				Children: func() {
+					ui.Box().Style(s.Width(80), s.Height(60), s.Radius(8), s.Background(s.Hex("#dc3c3c")))
+				},
 			})
 		})
 	}, 240, 180)
@@ -473,25 +471,24 @@ func TestSlideTrackExitEnterInvariantsAndAsyncNilClearsLastSource(t *testing.T) 
 	fc.Phase = PhaseSettled
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				View(ViewSpec{
-					Key:        "async-nil-lb",
-					Flight:     &fc,
-					Slide:      &viewSlide,
-					Open:       openSig.Get,
-					Index:      idxSig.Get,
-					Count:      func() int { return 2 },
-					SlidingSig: slideSig,
-					LastSource: &lastSrc,
-					LastRest:   &lastRest,
-					ResolveSource: func(idx int) (ui.ImageSource, bool, string) {
-						if idx == 0 {
-							return redBmp, false, "first.png"
-						}
-						return nil, true, "loading.png"
-					},
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			View(ViewSpec{
+				Key:        "async-nil-lb",
+				Flight:     &fc,
+				Slide:      &viewSlide,
+				Open:       openSig.Get,
+				Index:      idxSig.Get,
+				Count:      func() int { return 2 },
+				SlidingSig: slideSig,
+				LastSource: &lastSrc,
+				LastRest:   &lastRest,
+				ResolveSource: func(idx int) (ui.ImageSource, bool, string) {
+					if idx == 0 {
+						return redBmp, false, "first.png"
+					}
+					return nil, true, "loading.png"
+				},
 			})
 		})
 	}, 900, 640)
@@ -524,21 +521,20 @@ func TestLightboxViewPaintsOpeningPoseOnFirstFrame(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		ctx = ui.Current()
-		theme.With(p, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				View(ViewSpec{
-					Key:          "first-frame-lb",
-					Flight:       &fc,
-					Slide:        &slide,
-					Open:         openSig.Get,
-					Scale:        scaleSig.Get,
-					AnimatingSig: animSig,
-					LastSource:   &lastSrc,
-					LastRest:     &lastRest,
-					ResolveSource: func(int) (ui.ImageSource, bool, string) {
-						return redBmp, false, "hero.png"
-					},
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			View(ViewSpec{
+				Key:          "first-frame-lb",
+				Flight:       &fc,
+				Slide:        &slide,
+				Open:         openSig.Get,
+				Scale:        scaleSig.Get,
+				AnimatingSig: animSig,
+				LastSource:   &lastSrc,
+				LastRest:     &lastRest,
+				ResolveSource: func(int) (ui.ImageSource, bool, string) {
+					return redBmp, false, "hero.png"
+				},
 			})
 		})
 	}, 900, 620)

@@ -155,31 +155,61 @@ func (s *Server) OnStarted(fn StartedHandler) error {
 	})
 }
 
-func (p *peer) dispatchStateSync(body pluginapi.StateSyncBody) {
-	switch body.Scope {
-	case pluginapi.StateScopeLocale:
-		var payload struct {
-			Locale string `json:"locale"`
-		}
-		if json.Unmarshal(body.Data, &payload) == nil {
-			loc := pluginapi.NormalizeLocale(payload.Locale)
-			changed := p.server.setLocale(loc)
-			p.server.mu.RLock()
-			fn := p.server.onLocaleChanged
-			p.server.mu.RUnlock()
-			if changed && fn != nil {
-				// 异步语言同步通知无响应帧，回调返回值此处刻意忽略。
-				_ = fn(p.sessionCtx, loc, p.host)
-			}
-		}
-	default:
-		p.server.mu.RLock()
-		fn := p.server.onStateSync
-		p.server.mu.RUnlock()
+func (p *peer) enqueueLocale(data json.RawMessage) {
+	var payload struct {
+		Locale string `json:"locale"`
+	}
+	if json.Unmarshal(data, &payload) != nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	// 语言读取不能等回调完成，回调本身可能正通过协议反向调用宿主。
+	if p.closing || p.draining {
+		return
+	}
+	changed := p.server.setLocale(payload.Locale)
+	if changed && !p.localeRunning {
+		p.startLocaleCallbacksLocked()
+	}
+}
+
+func (p *peer) startLocaleCallbacksLocked() {
+	if p.inFlight[channelControl] >= p.limits[channelControl] {
+		p.localePending = true
+		return
+	}
+	if p.draining || !p.tryAddBusinessLocked() {
+		return
+	}
+	p.localePending = false
+	p.localeRunning = true
+	p.inFlight[channelControl]++
+	go p.runLocaleCallbacks()
+}
+
+func (p *peer) runLocaleCallbacks() {
+	defer p.businessWG.Done()
+	p.server.mu.RLock()
+	fn := p.server.onLocaleChanged
+	p.server.mu.RUnlock()
+	for {
+		locale := p.server.Locale()
 		if fn != nil {
-			// 异步状态同步通知无响应帧，回调返回值此处刻意忽略。
-			_ = fn(p.sessionCtx, body)
+			func() {
+				defer p.recoverPanic("notify:" + string(pluginapi.OpStateSync))
+				// 异步语言同步通知无响应帧，回调返回值此处刻意忽略。
+				_ = fn(p.sessionCtx, locale, p.host)
+			}()
 		}
+		p.mu.Lock()
+		if p.closing || p.draining || p.server.Locale() == locale {
+			p.localeRunning = false
+			p.inFlight[channelControl]--
+			p.mu.Unlock()
+			return
+		}
+		p.mu.Unlock()
 	}
 }
 

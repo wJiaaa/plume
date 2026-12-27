@@ -11,6 +11,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	"plume/internal/app/state/extensions/browserdata"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
 	"plume/internal/plugin/runtime/capext/webhost"
 )
@@ -212,7 +213,7 @@ func (h *Host) BrowserAct(
 	}
 	h.StopBrowserInspectForAgent(mgr, poolSID)
 	mgr.MarkTurnUsingBrowser(poolSID)
-	firstLbl := deskweb.DescribeActLabel(toDeskActRequest(steps[0]))
+	firstLbl := browserdata.DescribeActLabel(toDeskActRequest(steps[0]))
 	releaseGate, err := mgr.AcquireTabOp(ctx, poolSID, info.ID, actor, firstLbl, 1, len(steps), true)
 	if err != nil {
 		return pluginapi.WebBrowserActResponse{}, MapWebHostErr(err)

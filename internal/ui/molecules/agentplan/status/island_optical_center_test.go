@@ -80,14 +80,13 @@ func TestStatusIslandHarmonicRadiiAndZeroBorderOverflow(t *testing.T) {
 	openSig := ui.NewSignal(false)
 	snap := sampleMultiAgentSnapshot(StateWorking, "3 个子智能体运行中", "正在扫描 internal/app/shell")
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(20)).Children(func() {
-				StatusIsland(Options{
-					Key:      "box-model",
-					Open:     openSig,
-					Paused:   true,
-					Snapshot: func() Snapshot { return snap },
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(20)).Children(func() {
+			StatusIsland(Options{
+				Key:      "box-model",
+				Open:     openSig,
+				Paused:   true,
+				Snapshot: func() Snapshot { return snap },
 			})
 		})
 	}, 580, 140)
@@ -220,14 +219,13 @@ func TestStatusIslandFiveElements2xRetinaOpticalCenterAudit(t *testing.T) {
 			}
 
 			tt := ui.NewTester(func() {
-				theme.With(p, func() {
-					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(20)).Children(func() {
-						StatusIsland(Options{
-							Key:      "audit-" + tc.name,
-							Open:     openSig,
-							Paused:   true,
-							Snapshot: func() Snapshot { return snap },
-						})
+				theme.Bind(theme.StaticReader(p))
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(20)).Children(func() {
+					StatusIsland(Options{
+						Key:      "audit-" + tc.name,
+						Open:     openSig,
+						Paused:   true,
+						Snapshot: func() Snapshot { return snap },
 					})
 				})
 			}, 600, 380)

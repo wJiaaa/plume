@@ -56,7 +56,7 @@ func NormalizePlanInput(in PlanInput, sessionID, callID string) (PlanInput, *Uni
 		Title:  strings.TrimSpace(in.Title),
 		Goal:   strings.TrimSpace(in.Goal),
 	}
-	steps := normalizePlanSteps(in.Steps, true)
+	steps := NormalizePlanSteps(in.Steps, true)
 	if norm.Goal == "" || len(steps) == 0 {
 		return norm, nil, fmt.Errorf("submit_plan requires non-empty goal and steps")
 	}

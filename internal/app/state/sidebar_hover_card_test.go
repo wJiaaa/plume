@@ -5,8 +5,6 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-
-	"plume/internal/app/state/kit"
 )
 
 func TestDismissSidebarHoverCardPreservesRectAndLeavingSignal(t *testing.T) {
@@ -20,8 +18,11 @@ func TestDismissSidebarHoverCardPreservesRectAndLeavingSignal(t *testing.T) {
 	hc.MeasuredHSig = ui.NewSignal(float32(92))
 	hc.Leaving = true
 	hc.LeavingSig = ui.NewSignal(true)
+	sb := a.SidebarSignals()
+	sb.ApplyHoverCard(hc.ShownKind, hc.ShownID, hc.ShownRect)
+	a.SessionList.RailMeter.ShownID = "quota"
+	beforeMeter := sb.RailMeterRev.Peek()
 
-	beforeVer := a.Signals.Signal(kit.DomainOverlays).Peek()
 	a.DismissSidebarHoverCard()
 
 	if hc.ShownKind != HoverCardNone || hc.ShownID != "" {
@@ -36,7 +37,10 @@ func TestDismissSidebarHoverCardPreservesRectAndLeavingSignal(t *testing.T) {
 	if !hc.LeavingSig.Peek() {
 		t.Fatal("已处于 Leaving=true 淡出态时 Dismiss 严禁反转 LeavingSig 为 false 导致幽灵复活")
 	}
-	if afterVer := a.Signals.Signal(kit.DomainOverlays).Peek(); afterVer <= beforeVer {
-		t.Fatalf("Dismiss 后必须同步通知 DomainOverlays 卸载卡片：before=%d after=%d", beforeVer, afterVer)
+	if sb.HoverKind.Peek() != HoverCardNone || sb.HoverID.Peek() != "" {
+		t.Fatalf("Dismiss 后必须同步清空原生 HoverKind/HoverID 信号：kind=%v id=%q", sb.HoverKind.Peek(), sb.HoverID.Peek())
+	}
+	if sb.RailMeterRev.Peek() <= beforeMeter {
+		t.Fatalf("Dismiss 关闭配额环时应同步推进 RailMeterRev：before=%d after=%d", beforeMeter, sb.RailMeterRev.Peek())
 	}
 }

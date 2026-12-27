@@ -13,7 +13,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/assets"
 	"plume/internal/ui/tokens/theme"
 )
@@ -172,14 +171,9 @@ func clampByte(v float64) uint8 {
 
 func (a *view) buildWelcomeBrandMark(cp *state.ChatPane, size func() s.Length) {
 	lightBmp, darkBmp := welcomeLogoBitmaps()
-	target := cp
-	if target == nil {
-		target = a.app.ActivePane()
-	}
+	target := a.welcomeTargetPane(cp)
 	painted := ui.NewMemo(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		win := a.app.WindowForPane(target)
-		return win != nil && win.IntroLogoPainted
+		return a.app.WindowForPane(target).Intro.WatchLogoPainted()
 	})
 	source := func(gray *ui.Bitmap, dark bool) func() ui.ImageSource {
 		return func() ui.ImageSource {

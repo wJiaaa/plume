@@ -339,7 +339,7 @@ func buildFlowRow(r ui.Reader[theme.Palette], spec spawnFlowRowSpec) {
 			if hasTrailing {
 				trailAttr := fgAttr(faintFn, mutedFn)
 				if spec.trailingDanger {
-					trailAttr = s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger }))
+					trailAttr = s.TextColor(s.Palette.Danger)
 				}
 				ui.Text(spec.trailing).Style(
 					s.FontSize(theme.FontControl), trailAttr,

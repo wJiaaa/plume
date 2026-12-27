@@ -64,7 +64,7 @@ func (k *skillsSection) buildEditor(target string) {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20, theme.Space20, 0, theme.Space20), s.Gap(theme.Space16)).Children(func() {
 				ui.Text(title).Style(
 					s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 				)
 				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 					form.TextField(form.TextFieldSpec{
@@ -104,7 +104,7 @@ func (k *skillsSection) buildEditor(target string) {
 				ui.Show(func() bool { return e.errText.Get() != "" }, func() {
 					ui.Text(e.errText).Style(
 						s.FontSize(theme.FontCaption),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+						s.TextColor(s.Palette.Danger),
 					)
 				})
 			})
@@ -176,7 +176,6 @@ func (e *skillEditor) save() {
 
 // buildRemoveConfirm 删除技能前确认一次：一句话说清后果，删除失败时留在弹窗里说明。
 func (k *skillsSection) buildRemoveConfirm(name string) {
-	r := theme.Reader()
 	deleting := ui.NewSignal(false)
 	errText := ui.NewSignal("")
 	closeDialog := func() {
@@ -204,7 +203,7 @@ func (k *skillsSection) buildRemoveConfirm(name string) {
 				ui.Show(func() bool { return errText.Get() != "" }, func() {
 					ui.Text(errText).Style(
 						s.FontSize(theme.FontCaption),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+						s.TextColor(s.Palette.Danger),
 					)
 				})
 			},

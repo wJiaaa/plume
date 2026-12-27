@@ -10,7 +10,6 @@ import (
 
 	"plume/internal/app/shell/pluginui"
 	stateext "plume/internal/app/state/extensions"
-	"plume/internal/app/state/kit"
 )
 
 // TestEscapeProtectedByOverlayOnContractRailPage 验证独立页存在主窗浮层时 Escape 被保护不直接退出独立页，
@@ -34,8 +33,8 @@ func TestEscapeProtectedByOverlayOnContractRailPage(t *testing.T) {
 		},
 	})
 	h.app.actions.OpenRailPage(pageKey)
-	h.app.MainWindow().NotifyOpen = true
-	h.app.Signals.Notify()
+	h.app.MainWindow().SetNotifyOpen(true)
+	h.notifyAll()
 	h.settle()
 
 	if !h.app.hasAnyOverlayOpen() {
@@ -50,8 +49,8 @@ func TestEscapeProtectedByOverlayOnContractRailPage(t *testing.T) {
 	}
 
 	// 浮层关闭后再按 Escape，应正常退出独立页。
-	h.app.MainWindow().NotifyOpen = false
-	h.app.Signals.Notify()
+	h.app.MainWindow().SetNotifyOpen(false)
+	h.notifyAll()
 	h.settle()
 	if h.app.hasAnyOverlayOpen() {
 		t.Fatal("浮层关闭后 hasAnyOverlayOpen 应返回 false")
@@ -69,7 +68,7 @@ func TestEscapeAndBackNavigationAcrossRailPageTerminalAndMarket(t *testing.T) {
 	h := newHarness(t)
 	pageKey := "ext:plume.test-ssh:home"
 	mgr := pluginui.NewManager(pluginui.ManagerConfig{
-		OnInvalidate: func() { h.app.Signals.Notify(kit.DomainPlugins) },
+		OnInvalidate: func() { h.app.PluginsSignals().BumpUIMount() },
 	})
 	t.Cleanup(mgr.Close)
 	h.app.extUI = pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{
@@ -90,7 +89,7 @@ func TestEscapeAndBackNavigationAcrossRailPageTerminalAndMarket(t *testing.T) {
 	})
 	h.app.actions.OpenRailPage(pageKey)
 	mgr.SetTerminalFocus(pageKey, true)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 终端聚焦时按 Escape 或后退键均不得把用户踢出独立页。
@@ -114,7 +113,7 @@ func TestEscapeAndBackNavigationAcrossRailPageTerminalAndMarket(t *testing.T) {
 
 	// 终端失焦后，按后退键可直接退出独立页返回聊天。
 	mgr.SetTerminalFocus(pageKey, false)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	pressBack()
 	if h.app.MainWindow().ActivePluginRailPage != "" {
@@ -126,7 +125,8 @@ func TestEscapeAndBackNavigationAcrossRailPageTerminalAndMarket(t *testing.T) {
 	h.app.AgentRuntime.ExtensionsHub.SetTab(stateext.TabPlugins)
 	h.app.AgentRuntime.ExtensionsHub.Market.OpenDetail("com.plumeai.demo")
 	*h.app.AgentRuntime.ExtensionsHub.FocusFieldPtr(stateext.TabPlugins) = stateext.SearchFocusTag(stateext.TabPlugins)
-	h.app.Signals.Notify()
+	h.app.SyncStageNav()
+	h.notifyAll()
 	h.settle()
 
 	h.tester.Key(0, ui.KeyEscape)

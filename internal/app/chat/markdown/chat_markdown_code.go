@@ -12,7 +12,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/engines/markdown"
@@ -96,7 +95,7 @@ func (a *view) mountPluginOrPlainCodeBlock(b *markdown.CodeBlockView, msgID int,
 		return false
 	}
 	hasPluginBlock := ui.NewMemo(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		_ = a.app.PluginsSignals().WatchCatalog()
 		if b.Open() {
 			return false
 		}
@@ -132,8 +131,8 @@ func (a *view) renderPlainCodeBlock(b *markdown.CodeBlockView, msgID int, sessio
 		return cur.Ink
 	}
 	initP := pal.Peek()
-	initTh := a.replyMarkdownTheme(initP)
-	cs := a.app.Prefs.CodeStyle()
+	initTh := ui.Untrack(func() *markdown.Theme { return a.replyMarkdownTheme(initP) })
+	cs := ui.Untrack(a.app.Prefs.CodeStyle)
 	codeSize := cs.FontSize
 	letterSpacing := cs.LetterSpacingEm
 	srcLine := b.SourceLine()
@@ -151,7 +150,6 @@ func (a *view) renderPlainCodeBlock(b *markdown.CodeBlockView, msgID int, sessio
 	hoveredSig := ui.NewSignal(false)
 
 	readProf := func() markdownstyle.Profile {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
 		return a.watchMarkdownProfile()
 	}
 	readSurface := func(cur theme.Palette) (markdownstyle.Profile, markdownstyle.CodeSurface) {
@@ -198,7 +196,7 @@ func (a *view) renderPlainCodeBlock(b *markdown.CodeBlockView, msgID int, sessio
 
 			action.CopyButton(action.CopySpec{
 				Key:      "code-copy-" + suffix + copyKey,
-				Label:    locales.MdCopyCode(),
+				Label:    locales.MdCopyCode,
 				Size:     22,
 				IconSize: 13.5,
 				Radius:   6,
@@ -242,17 +240,15 @@ func (a *view) renderPlainCodeBlock(b *markdown.CodeBlockView, msgID int, sessio
 			).Children(func() {
 				ui.Show(func() bool { return readProf().Params.CodeStyle == markdownstyle.CodeTerminal }, func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(5), s.NoShrink(true)).Children(func() {
-						dot := func(pick func(theme.Palette) s.Color) {
+						dot := func(col s.Color) {
 							ui.Box().Style(
 								s.Width(7), s.Height(7), s.Radius(999),
-								s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
-									return pick(cur).Alpha(0.75)
-								})),
+								s.Background(col),
 							)
 						}
-						dot(func(cur theme.Palette) s.Color { return cur.Danger })
-						dot(func(cur theme.Palette) s.Color { return cur.Warning })
-						dot(func(cur theme.Palette) s.Color { return cur.Ok })
+						dot(s.Palette.Danger.Alpha(0.75))
+						dot(s.Palette.Warning.Alpha(0.75))
+						dot(s.Palette.Success.Alpha(0.75))
 					})
 				})
 				ui.Text(func() string {
@@ -311,13 +307,13 @@ func (a *view) renderPlainCodeBlock(b *markdown.CodeBlockView, msgID int, sessio
 			}),
 		).Children(func() {
 			effSize := codeSize
-			if a.app.Prefs.CodeFontSize == 0 && initP.SkinCodeSize > 0 {
+			if ui.Untrack(a.app.Prefs.CodeFontSize) == 0 && initP.SkinCodeSize > 0 {
 				effSize = initP.SkinCodeSize
 			}
 			bodyEl := b.BodyWithPadding(effSize, 0, 0, 0, 0)
 			if letterSpacing != 0 {
 				bodyEl.Style(s.LetterSpacing(letterSpacing))
-			} else if a.app.Prefs.CodeLetterSpacing == 0 && initP.SkinCodeTrackingEm != 0 {
+			} else if ui.Untrack(a.app.Prefs.CodeLetterSpacing) == 0 && initP.SkinCodeTrackingEm != 0 {
 				bodyEl.Style(s.LetterSpacing(initP.SkinCodeTrackingEm))
 			}
 		})

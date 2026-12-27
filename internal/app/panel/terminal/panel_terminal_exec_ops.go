@@ -5,7 +5,6 @@ import (
 	"context"
 	"strings"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/runtime/bgjobs"
 )
 
@@ -65,11 +64,6 @@ func (e *Executor) CloseByTagImmediate(sessionID, tag string) {
 	e.closeByTagInternal(sessionID, tag, true)
 }
 
-// CloseByTagOnUI 等价于 CloseByTagImmediate，供明确处于 UI 主线程的归档/删除路径直接同步摘除标签。
-func (e *Executor) CloseByTagOnUI(sessionID, tag string) {
-	e.CloseByTagImmediate(sessionID, tag)
-}
-
 // StopTab 停止并关闭指定托管终端标签（元数据与 PTY 同步释放，UI 摘除非阻塞投递，主线程或后台线程调用均绝不死锁）。
 func (e *Executor) StopTab(sessionID, tabID string) error {
 	return e.stopTabInternal(sessionID, tabID, false)
@@ -107,9 +101,7 @@ func (e *Executor) revealInternal(sessionID, tabID string, onUI bool) {
 		if e.host.OnPersistNeeded != nil && panelTabID > 0 {
 			e.host.OnPersistNeeded(panelTabID)
 		}
-		if e.signals != nil {
-			e.signals.Notify(kit.DomainPanel)
-		}
+		e.notifyTerminalMetaAndFrame()
 	}
 	if onUI {
 		apply()

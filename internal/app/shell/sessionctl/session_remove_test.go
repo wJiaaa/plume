@@ -19,9 +19,10 @@ func TestCleanupDeletedSessions(t *testing.T) {
 		RT:          runtime,
 		Views:       map[string]*state.SessionView{"active": active},
 		Sessions:    []session.Summary{{ID: "keep"}, {ID: "active"}, {ID: "unloaded"}},
-		History:     []string{"keep", "unloaded", "keep", "active"},
-		HistoryIdx:  3,
 		SessionList: sidebarsess.NewSessionListState(),
+	}
+	for _, id := range []string{"keep", "unloaded", "keep", "active"} {
+		app.PushHistory(id)
 	}
 	app.Composer.InitDefaults()
 	app.AgentRuntime.Workflow.EnsureInit()
@@ -59,8 +60,8 @@ func TestCleanupDeletedSessions(t *testing.T) {
 	if app.CurrentID != "" || pane.SessionID != "" || app.RT.CurrentSessionID() != "" || app.Composer.Input != "新对话草稿" {
 		t.Fatal("删除当前会话应同步切回空白页并恢复原有草稿")
 	}
-	if !slices.Equal(app.History, []string{"keep", ""}) || app.HistoryIdx != 1 {
-		t.Fatalf("批量删除应去重历史并同步游标：history=%q index=%d", app.History, app.HistoryIdx)
+	if hist, histIdx := app.HistorySnapshot(); !slices.Equal(hist, []string{"keep", ""}) || histIdx != 1 {
+		t.Fatalf("批量删除应去重历史并同步游标：history=%q index=%d", hist, histIdx)
 	}
 	if len(app.AgentRuntime.Approvals) != 1 || app.AgentRuntime.Approvals[0].Req.SessionID != "keep" {
 		t.Fatal("只应保留未删除会话的审批")

@@ -42,7 +42,7 @@ func TestOnSpawnOfferPendingWaitsForMountedReplyReveal(t *testing.T) {
 	a := &state.App{
 		RT:        rt,
 		CurrentID: sid,
-		Prefs:     prefs,
+		Prefs:     state.NewPrefsStore(prefs),
 		Views:     map[string]*state.SessionView{sid: view},
 	}
 	host := New(Deps{App: a, Runtime: rt})

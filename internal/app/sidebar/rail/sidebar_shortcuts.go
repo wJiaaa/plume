@@ -9,8 +9,8 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
@@ -69,9 +69,10 @@ func (a *view) buildSidebarChatTopSubZone(keyPrefix string) {
 	}
 
 	snapMemo := ui.NewMemo(func() *shortcutListSnap {
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		_ = a.app.SidebarSignals().WatchShortcuts()
+		ps := a.app.PluginsSignals()
+		// 因为 SetSlotBadge 仅经 OnInvalidate 推进 UIMount，所以需与 Catalog 一并订阅。
+		_, _ = ps.WatchCatalog(), ps.WatchUIMount()
 		return a.computeShortcutListSnap(locales.In(c.Locale()))
 	})
 
@@ -147,7 +148,7 @@ func (a *view) buildAnimatedShortcutRowSlot(
 	st := &a.app.SessionList.Shortcuts
 	isPinnedFn := func() bool { return isShortcutPinned(snapMemo.Get(), item.ID) }
 	reducedFn := func() bool { return a.app.ReduceMotion() || r.Get().Reduced }
-	rowP := anim.AnimateToOrJump(func() float32 {
+	rowP := theme.AnimateToOrJump(func() float32 {
 		if isPinnedFn() {
 			return 1
 		}
@@ -190,7 +191,7 @@ func (a *view) buildSidebarShortcutRow(
 	}
 	canDrag := func() bool { return isShortcutDraggable(snapMemo.Get(), itemID) }
 	isDragging := func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchDrag()
 		return st.Drag.Started
 	}
 	showDrop := func(before bool) bool {
@@ -204,9 +205,9 @@ func (a *view) buildSidebarShortcutRow(
 
 	hoveredSig, pressedSig, chargeSig := ui.NewSignal(false), ui.NewSignal(false), ui.NewSignal[float32](0)
 	activeFn := func() bool {
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSettings)
+		_ = a.app.WatchStageNav()
+		_ = a.app.SidebarSignals().WatchShortcuts()
+		_ = a.app.Settings.WatchOpen()
 		return a.isShortcutActive(itemID)
 	}
 
@@ -247,12 +248,12 @@ func (a *view) buildSidebarShortcutRow(
 	})
 	theme.RepaintOn(shell, r)
 
-	pillP := anim.AnimateToOrJump(func() float32 {
+	pillP := theme.AnimateToOrJump(func() float32 {
 		if activeFn() {
 			return 1
 		}
 		return 0
-	}, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}, reducedFn)
+	}, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut}, reducedFn)
 
 	shell.Children(func() {
 		var consumeGesture func() bool
@@ -281,7 +282,7 @@ func (a *view) buildSidebarShortcutRow(
 						}
 						return cur.Icon
 					})).Children(func() {
-						kit.AnimatedIcon(rowKey+"-icon", initItem.Icon, 15, s.Color{}, func() bool {
+						action.AnimatedIcon(rowKey+"-icon", initItem.Icon, 15, s.Color{}, func() bool {
 							return !closingFn() && hoveredSig.Get() && !isDragging()
 						})
 					})
@@ -366,7 +367,7 @@ func (a *view) closeAnchoredSidebarMenus() {
 				changed = true
 			}
 			if changed {
-				a.app.Signals.Notify(kit.DomainOverlays)
+				a.app.SidebarSignals().BumpMenus()
 			}
 		})
 	}

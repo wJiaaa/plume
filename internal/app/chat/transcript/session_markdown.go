@@ -59,9 +59,7 @@ func markStaticSettled(settled *ui.Signal[bool]) {
 		return
 	}
 	// 通过 Post 异步写回，避免在构建体内直接写外部信号或挂无依赖 StaticEffect。
-	if c := ui.Current(); c != nil {
-		c.Post(func() { kit.SetSignalIfChanged(settled, true) })
-	}
+	ui.Current().Post(func() { settled.Set(true) })
 }
 
 // SessionMarkdownOptions 返回 BuildSessionMarkdown 用的 Markdown 选项：与主对话回复（或用户气泡）同一套，
@@ -476,7 +474,7 @@ func replyReveal(a *state.App, reduced bool) *markdown.Reveal {
 		Rush:         120 * time.Millisecond,
 		Direct:       true,
 		CompleteTail: true,
-		StreamEffect: func() markdown.StreamTextConfig { return a.Prefs.ResolvedStreamText() },
+		StreamEffect: func() markdown.StreamTextConfig { return ui.Untrack(a.Prefs.ResolvedStreamText) },
 	}
 }
 
@@ -554,7 +552,7 @@ func buildPacedStream(a *state.App, rp *replyPace, key string, opts *markdown.Op
 		raw, fin := ui.Untrack(stream), ui.Untrack(finished)
 		rp.feed(raw)
 		rp.finishing, rp.used = fin, now
-		cfg := a.Prefs.ResolvedStreamText()
+		cfg := ui.Untrack(a.Prefs.ResolvedStreamText)
 		shown, wake := anim.AdvanceReplyPrefixFor(&rp.pace, rp.fed, fin, now, ui.Untrack(reduced), string(cfg.ActiveUnit()), cfg.ActiveSpeed())
 		if shown < len(raw) {
 			return raw[:shown], false, false, wake
@@ -601,19 +599,21 @@ func buildPacedStream(a *state.App, rp *replyPace, key string, opts *markdown.Op
 	advance = func(now time.Time) {
 		stopWake()
 		text, fin, isSettled, wake := eval(now)
-		kit.SetSignalIfChanged(textSig, text)
-		kit.SetSignalIfChanged(doneSig, fin)
+		textSig.Set(text)
+		doneSig.Set(fin)
 		if settled != nil {
-			kit.SetSignalIfChanged(settled, isSettled)
+			settled.Set(isSettled)
 		}
 		scheduleWake(now, wake)
 	}
 	scheduleWake(c.Now(), initWake)
 	ui.Watch(func() uint64 {
-		return kit.FnvMixBool(kit.FnvMixBool(fnvMixStreamText(0, stream()), finished()), reduced())
+		cfg := a.Prefs.ResolvedStreamText()
+		h := kit.FnvMixUint64(kit.FnvMixString(kit.FnvMixString(fnvMixStreamText(0, stream()), string(cfg.Effect)), string(cfg.ActiveUnit())), uint64(cfg.ActiveSpeed()))
+		return kit.FnvMixBool(kit.FnvMixBool(h, finished()), reduced())
 	}, func(_, _ uint64) { advance(c.Now()) })
 	if settled != nil && settled.Peek() != initSettled {
-		c.Post(func() { kit.SetSignalIfChanged(settled, initSettled) })
+		c.Post(func() { settled.Set(initSettled) })
 	}
 	opts.Reveal = replyReveal(a, ui.Untrack(reduced))
 	markdown.StreamFrom(textSig, doneSig, min(len(initText), prevShown), opts).Key(key)

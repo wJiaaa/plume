@@ -26,13 +26,11 @@ const (
 func (p *pageCtrl) buildGroup(id string) {
 	ws := p.ws
 	c := ws.conv(id)
-	if cur := ui.Current(); cur != nil {
-		cur.Post(func() {
-			if !p.disposed {
-				ws.refreshConv(c)
-			}
-		})
-	}
+	ui.Current().Post(func() {
+		if !p.disposed {
+			ws.refreshConv(c)
+		}
+	})
 	if !p.deps.HostedHeader {
 		p.buildGroupHeader(id, false)
 	}
@@ -47,7 +45,6 @@ func (p *pageCtrl) buildGroup(id string) {
 }
 
 func (p *pageCtrl) buildGroupHeader(id string, hosted bool) {
-	r := theme.Reader()
 	ws := p.ws
 	group := func() groupRecord { return ws.readGroup(id) }
 	ring := func(cur theme.Palette) s.Color { return cur.WindowBg }
@@ -67,7 +64,7 @@ func (p *pageCtrl) buildGroupHeader(id string, hosted bool) {
 		buildAvatarPile("bots-ghdr-pile-"+id, p.deps, func() []string { return pileKeys(ws, group()) }, pileHeaderSize, ring)
 		ui.Text(func() string { return group().Name }).Style(
 			s.FontSize(p.deps.fontSize), s.FontWeight(theme.WeightRegular), s.Shrink(1), s.MinWidth(0), s.SingleLine(true),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+			s.TextColor(s.Palette.Text),
 		)
 		ui.Show(func() bool {
 			w := rowSz.Get().Width
@@ -75,7 +72,7 @@ func (p *pageCtrl) buildGroupHeader(id string, hosted bool) {
 		}, func() {
 			ui.Text(func() string { return locales.BotsGroupMembers(len(group().Members)) }).Style(
 				s.FontSize(theme.FontLabel), s.SingleLine(true), s.NoShrink(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 			)
 		})
 		ui.Spacer().Style(s.MinWidth(4))
@@ -94,7 +91,6 @@ func (p *pageCtrl) buildGroupHeader(id string, hosted bool) {
 
 // buildGroupDeleteDialog 在 ws.groupDelete 非空时弹出删除群组确认。
 func (p *pageCtrl) buildGroupDeleteDialog() {
-	r := theme.Reader()
 	ws := p.ws
 	deleting := ui.NewSignal(false)
 	errText := ui.NewSignal("")
@@ -130,7 +126,7 @@ func (p *pageCtrl) buildGroupDeleteDialog() {
 				ui.Show(func() bool { return errText.Get() != "" }, func() {
 					ui.Text(errText).Style(
 						s.FontSize(theme.FontCaption),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+						s.TextColor(s.Palette.Danger),
 					)
 				})
 			},
@@ -212,6 +208,50 @@ func pileSlots(n int, size float32) []pileSlot {
 	return []pileSlot{{(size - d) / 2, 0, d, 1.5}, {0, size - d, d, 1.5}, {size - d, size - d, d, 1.5}}
 }
 
+type unmountedItemRef struct {
+	id       uint64
+	mountGen uint64
+}
+
+// bindSegOffscreenCleanup 为回复段注册离屏清理回调（涵盖静态段首后追加的同作者流式续条）。
+// 卸载时仅记录流式项及其挂载代际，延迟回调中跳过已重新挂载的项，防止快速滚离再滚回误放行正在可见输出的流式项。
+func (t *timeline) bindSegOffscreenCleanup(itemIDs *ui.Memo[[]uint64]) {
+	ctx := ui.Current()
+	if ctx == nil {
+		return
+	}
+	c := t.c
+	ui.OnCleanup(func() {
+		if t.p.disposed {
+			return
+		}
+		var refs []unmountedItemRef
+		for _, id := range itemIDs.Peek() {
+			if e, ok := c.rowEntryByID(id); ok && e.liveAtMount {
+				refs = append(refs, unmountedItemRef{id: id, mountGen: e.mountGen})
+			}
+		}
+		if len(refs) == 0 {
+			return
+		}
+		ctx.Post(func() {
+			if t.p.disposed || t.follow.Peek() {
+				return
+			}
+			var stale []uint64
+			for _, ref := range refs {
+				e, ok := c.rowEntryByID(ref.id)
+				if ok && e.liveAtMount && e.mountCount == 0 && e.mountGen == ref.mountGen {
+					stale = append(stale, ref.id)
+				}
+			}
+			if len(stale) > 0 {
+				c.releaseUnmountedItems(stale)
+			}
+		})
+	})
+}
+
 // buildUnifiedItem 渲染段内单条回复项（工具卡、单一 Markdown 正文节点与失败/停止说明）。
 // 从等待、回复中、进度先到直到正式消息均沿用同一 key 与 MarkdownSpec，切换帧不销毁重建。
 func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
@@ -220,6 +260,14 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 	if !ok {
 		return
 	}
+	// 追踪每条回复项的实时挂载计数与代际，供离屏延迟清理确认该项未在帧间重挂。
+	entry.mountCount++
+	entry.mountGen++
+	ui.OnCleanup(func() {
+		if entry.mountCount > 0 {
+			entry.mountCount--
+		}
+	})
 	key := entry.key
 	liveAtMount := entry.liveAtMount
 	reduced := theme.ReducedOf(theme.Reader())
@@ -279,9 +327,7 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 					if cur.settled != nil && cur.settled.Peek() {
 						cur.settled.Set(false)
 					}
-					if ctx := ui.Current(); ctx != nil {
-						ctx.Post(func() { cur.primed.Set(true) })
-					}
+					ui.Current().Post(func() { cur.primed.Set(true) })
 				}
 			}
 		})
@@ -291,9 +337,7 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 			if !hasMsg || !cur.displayStarted || cur.seenStream || cur.primed == nil || cur.primed.Peek() {
 				return
 			}
-			if ctx := ui.Current(); ctx != nil {
-				ctx.Post(func() { cur.primed.Set(true) })
-			}
+			ui.Current().Post(func() { cur.primed.Set(true) })
 		})
 		if entry.settled != nil {
 			ui.Watch(entry.settled.Get, func(settled, prev bool) {
@@ -506,17 +550,16 @@ func (t *timeline) buildReplyActions(
 }
 
 func buildTimelineCopyButton(key string, textFn func() string, copied *ui.Signal[bool]) {
-	btn, _ := action.CopyButton(action.CopySpec{
+	action.CopyButton(action.CopySpec{
 		Key:      key,
-		Label:    locales.CommonCopy(),
-		Tooltip:  locales.CommonCopy(),
+		Label:    locales.CommonCopy,
+		Tooltip:  locales.CommonCopy,
 		Text:     textFn,
 		Copied:   copied,
 		Size:     action.ActionRowButtonSize,
 		IconSize: action.ActionRowIconSize,
 		Radius:   theme.Peek().RBtn,
 	})
-	btn.Label(locales.CommonCopy).Tooltip(locales.CommonCopy)
 }
 
 // buildStatusNote 在回复下面说明它为什么停了。没回复成功时照主对话的失败卡片：警示图标、原因，还能重来时右侧给「重试」图标；
@@ -530,7 +573,6 @@ func (t *timeline) buildStatusNote(key string, m groupMessage) {
 	}
 	ws, c := t.p.ws, t.c
 	retrying, retryErr := ui.NewSignal(false), ui.NewSignal("")
-	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 	ui.DynamicOn(func() bool { return superseded(c, m) }, func(done bool) {
 		if done {
 			ui.Text(failText(m)).Key(key+"-status").Selectable().Style(s.FontSize(theme.FontCaption), s.TextColor(faint))
@@ -543,10 +585,10 @@ func (t *timeline) buildStatusNote(key string, m groupMessage) {
 			}),
 		).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
-				ui.Icon(icons.CircleAlert).Style(s.Width(15), s.Height(15), s.TextColor(danger), s.NoShrink(true))
+				ui.Icon(icons.CircleAlert).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.Danger), s.NoShrink(true))
 				ui.Text(failText(m)).Selectable().Style(
 					s.FontSize(13.5), s.LineHeight(1.45), s.Grow(1), s.MinWidth(0),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 				)
 				ui.Show(func() bool { return ws.canRetry(c, m) }, func() {
 					action.IconButton(action.IconSpec{
@@ -557,7 +599,7 @@ func (t *timeline) buildStatusNote(key string, m groupMessage) {
 				})
 			})
 			ui.Show(func() bool { return retryErr.Get() != "" }, func() {
-				ui.Text(retryErr).Style(s.FontSize(theme.FontCaption), s.TextColor(danger))
+				ui.Text(retryErr).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Danger))
 			})
 		})
 	})

@@ -262,7 +262,7 @@ func TestMediaReadsLiveViewsClosureAfterMapInitAndDetach(t *testing.T) {
 	}
 
 	v.openMarkdownImageLightbox("s-live", "pane-1", workDir, 7, "shot.png", "fallback")
-	lb := a.WindowForPaneID("pane-1").Lightbox.Active
+	lb := a.WindowForPaneID("pane-1").Lightbox.PeekActive()
 	if lb == nil || lb.PaneID != "pane-1" || len(lb.Images) != 2 || lb.Images[0].Title != "shot" {
 		t.Fatalf("应实时定位到后登记会话的消息正文并采集多图打开灯箱：got=%+v", lb)
 	}

@@ -38,10 +38,12 @@ func TestAskUserFiveMinuteTimeoutAndRecommendedFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = []session.Summary{sess}
-	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID, Cancel: func() {}}
-	h.app.CurrentID = sess.ID
-	h.app.Signals.Notify()
+	h.app.ReplaceSessionList([]session.Summary{sess})
+	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{Id: sess.ID, Cancel: func() {}})
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 
 	in := workflow.AskUserInput{
@@ -131,7 +133,7 @@ func TestAskUserDockedPlanYieldsAndTopBoundsStayVisible(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create session: %v", err)
 			}
-			h.app.Sessions = []session.Summary{sess}
+			h.app.ReplaceSessionList([]session.Summary{sess})
 			view := &state.SessionView{
 				Id:     sess.ID,
 				Cancel: func() {},
@@ -140,8 +142,9 @@ func TestAskUserDockedPlanYieldsAndTopBoundsStayVisible(t *testing.T) {
 					{Id: 2, Seq: 1, Text: "先确认具体位置再动手修改。", Done: false},
 				},
 			}
-			h.app.Views[sess.ID] = view
-			h.app.CurrentID = sess.ID
+			attachTestSessionView(&h.app.App, sess.ID, view)
+			h.app.CommitActiveSession(sess.ID)
+			h.app.SyncStageNav()
 			h.app.AgentRuntime.Workflow.EnsureInit()
 			h.app.AgentRuntime.Workflow.Plans.SyncExecutionPlan(sess.ID, &workflow.UnifiedPlan{
 				PlanID: "plan-yield-test",
@@ -157,7 +160,8 @@ func TestAskUserDockedPlanYieldsAndTopBoundsStayVisible(t *testing.T) {
 				},
 			})
 			h.app.AgentRuntime.Workflow.TodoOpen[view.UiKey()] = true
-			h.app.Signals.Notify()
+			notifyTestChatSignals(&h.app.App)
+			h.notifyAll()
 			h.settle()
 
 			if !h.tester.HasText("输入框文字垂直居中修复") {
@@ -271,13 +275,17 @@ func TestNonChatPageShowsPendingAskUserBannerAndJumps(t *testing.T) {
 		t.Fatalf("create session: %v", err)
 	}
 	sess.Title = "快速修复样式异常问题"
-	h.app.Sessions = []session.Summary{sess}
-	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID, Cancel: func() {}}
-	h.app.CurrentID = sess.ID
+	h.app.ReplaceSessionList([]session.Summary{sess})
+	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{Id: sess.ID, Cancel: func() {}})
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 
 	// 切到插件市场（非对话页）。
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabPlugins)
-	h.app.Signals.Notify()
+	h.app.SyncStageNav()
+	h.app.SidebarSignals().BumpShortcuts()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 
 	// 在后台会话挂入 ask_user 请求。
@@ -300,7 +308,9 @@ func TestNonChatPageShowsPendingAskUserBannerAndJumps(t *testing.T) {
 		},
 		ExpiresAt: h.now().Add(4*time.Minute + 50*time.Second),
 	}}
-	h.app.Signals.Notify()
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 
 	if !h.tester.HasText("前往回答") || !h.tester.HasText("文字垂直居中指哪一处？") {

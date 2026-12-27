@@ -40,7 +40,7 @@ func assertCleanReactive(t *testing.T, tt *ui.Tester) {
 
 func newWiringTestApp() *state.App {
 	a := &state.App{
-		Prefs: state.DefaultPreferences(),
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
 		Views: map[string]*state.SessionView{},
 		Models: []state.ComposerModel{
 			{Id: "claude-sonnet", Name: "Claude Sonnet", ContextTokens: 200000},
@@ -72,7 +72,7 @@ func (f *fakeChatSlots) BuildComposerAbove(_ locales.Messages, req stateplugins.
 	})
 }
 
-func (f *fakeChatSlots) SelectionActions(req stateplugins.SelectionActionReq, _ locales.Messages) []stateplugins.SelectionActionItem {
+func (f *fakeChatSlots) SelectionActions(req stateplugins.SelectionActionReq) []stateplugins.SelectionActionItem {
 	f.selCalls = append(f.selCalls, req)
 	return []stateplugins.SelectionActionItem{{
 		Key:   "side-ask",
@@ -84,7 +84,7 @@ func (f *fakeChatSlots) SelectionActions(req stateplugins.SelectionActionReq, _ 
 	}}
 }
 
-func (f *fakeChatSlots) QueueActions(req stateplugins.QueueActionReq, _ locales.Messages) []stateplugins.QueueActionItem {
+func (f *fakeChatSlots) QueueActions(req stateplugins.QueueActionReq) []stateplugins.QueueActionItem {
 	f.queueCalls = append(f.queueCalls, req)
 	return []stateplugins.QueueActionItem{{
 		Key:   "fork-side",
@@ -110,10 +110,10 @@ func (f *fakeChatSlots) MentionItems(req stateplugins.MentionQuery, _ locales.Me
 // TestDualPaneSameFrameIsolationAndShortcutGating 验证同帧渲染两个独立 ChatPane 无 Key 冲突、审批隔离、快捷键门控与 Markdown 零污染。
 func TestDualPaneSameFrameIsolationAndShortcutGating(t *testing.T) {
 	a := newWiringTestApp()
-	a.Sessions = []session.Summary{
+	a.ReplaceSessionList([]session.Summary{
 		{ID: "sess-left", Title: "左侧会话", CWD: "/tmp/proj-left"},
 		{ID: "sess-right", Title: "右侧会话", CWD: "/tmp/proj-right"},
-	}
+	})
 	a.Views["sess-left"] = &state.SessionView{
 		Id: "sess-left",
 		Messages: []*state.ChatMessage{
@@ -245,7 +245,7 @@ func TestDualPaneSameFrameIsolationAndShortcutGating(t *testing.T) {
 	}
 	// 切换激活到右屏后再按 1+Enter：此时消费 ask-right。
 	a.Composer.Panes.SetActive(right.ID)
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainLayout)
+	a.SyncStageNav()
 	tester.Frame()
 	tester.Key(0, ui.Key1)
 	tester.Key(0, ui.KeyEnter)
@@ -267,7 +267,7 @@ func TestChildPaneModeStripsChromeAndMargins(t *testing.T) {
 			},
 		},
 	}
-	a.Sessions = []session.Summary{{ID: "sess-child", Title: "子会话", CWD: "/tmp/proj-child"}}
+	a.ReplaceSessionList([]session.Summary{{ID: "sess-child", Title: "子会话", CWD: "/tmp/proj-child"}})
 	child := pane.NewChatPane("side-child", pane.ModeChild)
 	child.SessionID = "sess-child"
 	child.StageW = 1280
@@ -299,7 +299,7 @@ func TestChildPaneModeStripsChromeAndMargins(t *testing.T) {
 		{Id: 5, Seq: 4, Mine: true, Text: "第三问", Done: true},
 		{Id: 6, Seq: 5, Mine: false, Text: "第三答", Done: true},
 	}
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal("sess-child", a.Views["sess-child"]).BumpMessages()
 	tester.Frame()
 	tester.Frame()
 	composerCardRect := child.Composer.ComposerHandle.Bounds()
@@ -365,7 +365,7 @@ func TestChildPaneElectronMarginsNarrowAndWide(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newWiringTestApp()
-			a.Sessions = []session.Summary{{ID: "sess-side", Title: "侧边聊天", CWD: "/tmp/proj"}}
+			a.ReplaceSessionList([]session.Summary{{ID: "sess-side", Title: "侧边聊天", CWD: "/tmp/proj"}})
 			a.Views["sess-side"] = &state.SessionView{
 				Id: "sess-side",
 				Messages: []*state.ChatMessage{
@@ -423,10 +423,10 @@ func TestChildPaneElectronMarginsNarrowAndWide(t *testing.T) {
 // TestPluginSlotsComposerSelectionQueueAndMention 验证 Plugins==nil 零开销及 ComposerAbove/SelectionActions/QueueActions/MentionItems 扩展槽回调。
 func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 	a := newWiringTestApp()
-	a.Sessions = []session.Summary{
+	a.ReplaceSessionList([]session.Summary{
 		{ID: "sess-a", Title: "会话A", CWD: "/tmp/a"},
 		{ID: "sess-b", Title: "会话B", CWD: "/tmp/b"},
-	}
+	})
 	a.Views["sess-a"] = &state.SessionView{
 		Id: "sess-a",
 		Messages: []*state.ChatMessage{
@@ -539,7 +539,6 @@ func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 		host := ui.Box().Key("sel-host").Style(s.Width(s.Fill), s.Height(s.Fill)).Focusable().AutoFocus()
 		listRect := ui.Rect{X: 0, Y: 0, W: 640, H: 480}
 		ui.Dynamic(func() {
-			_ = a.Signals.Watch(kit.DomainOverlays)
 			newView(a, slotsHost).buildSelectionQuotePopoverFor(sv, left, host, listRect, ui.Rect{X: 20, Y: 80, W: 300, H: 24}, "划选正文", "assistant", c.Now())
 		})
 	}, 640, 480)

@@ -534,16 +534,30 @@ func (s *sideChatService) activateOrCreateTab(ctx context.Context, host *plugins
 	return ent, nil
 }
 
+// sideSessionHasMessages 报告侧聊子会话是否存在消息；
+// 仅当明确查得会话不存在或确认无消息时返回 false，查询异常时保守返回 true 以保留关闭确认。
 func (s *sideChatService) sideSessionHasMessages(ctx context.Context, host *pluginsdk.Host, sideID string) bool {
 	sid := strings.TrimSpace(sideID)
 	if sid == "" || host == nil {
 		return false
 	}
-	if meta, err := fetchSessionMeta(ctx, host, sid); err == nil && meta.MessageCount > 0 {
-		return true
+	meta, metaErr := fetchSessionMeta(ctx, host, sid)
+	if metaErr == nil {
+		if meta.MessageCount > 0 {
+			return true
+		}
+	} else if pluginErrorCode(metaErr) == pluginapi.CodeNotFound {
+		return false
 	}
-	if has, err := fetchSessionHasAnyMessage(ctx, host, sid); err == nil && has {
-		return true
+	has, msgErr := fetchSessionHasAnyMessage(ctx, host, sid)
+	if msgErr == nil {
+		return has
 	}
-	return false
+	if pluginErrorCode(msgErr) == pluginapi.CodeNotFound {
+		return false
+	}
+	if metaErr == nil && pluginErrorCode(msgErr) == pluginapi.CodeUnsupported {
+		return false
+	}
+	return true
 }

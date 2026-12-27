@@ -60,8 +60,7 @@ func TestWindowsCaptionButtonsUpdateDialogDimmingAndPillAvoidance(t *testing.T) 
 				s.Align(s.Center), s.Background(p.Accent.Alpha(0.10)), s.BorderWidth(1), s.BorderColor(p.Accent.Alpha(0.30)),
 				s.TextColor(p.Accent.MixOklab(p.Ink, 0.46)),
 				s.Opacity(func() float32 {
-					a.Signals.Watch(kit.DomainOverlays)
-					if v.hasModalBackdropOpen() {
+					if v.watchModalBackdropOpen() {
 						return 0.45
 					}
 					return 1
@@ -70,10 +69,7 @@ func TestWindowsCaptionButtonsUpdateDialogDimmingAndPillAvoidance(t *testing.T) 
 				ui.Icon(icons.ArrowDownToLine).Style(s.Width(12), s.Height(12), s.NoShrink(true))
 				ui.Text("更新 v0.3.1").Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
 			})
-			v.buildWindowsCaptionButtonsContentLive(kit.MainToolbarHeight, 44, "win", func() bool {
-				a.Signals.Watch(kit.DomainOverlays)
-				return v.hasModalBackdropOpen()
-			}, nil, func() {}, func() {}, func() {})
+			v.buildWindowsCaptionButtonsContentLive(kit.MainToolbarHeight, 44, "win", v.watchModalBackdropOpen, nil, func() {}, func() {}, func() {})
 		})
 	}, 720, 120)
 	tt.SetLocale("zh-Hans")
@@ -90,35 +86,33 @@ func TestWindowsCaptionButtonsUpdateDialogDimmingAndPillAvoidance(t *testing.T) 
 	if pillRect.X+pillRect.W > minBtn.Bounds.X-4 {
 		t.Fatalf("Windows 顶栏更新胶囊与最小化按钮间距不足或重叠：pill=%+v minBtn=%+v", pillRect, minBtn.Bounds)
 	}
-	if v.hasModalBackdropOpen() || v.hasBlockingNavModal(true, true) {
+	if m := v.mainModalState(); m.HasBackdrop() || m.BlocksNav(true, true) {
 		t.Fatal("未打开更新主弹窗时，Windows 标题栏三键不应处于压暗或阻塞态")
 	}
 	dumpWinTitlebarShot(t, tt, "h07_windows_titlebar_normal_light")
 
 	// 打开软件更新主模态弹窗：三键同步压暗，阻塞后台导航。
 	a.HostRuntime.Upd.DialogOpen = true
-	a.Signals.Notify(kit.DomainOverlays)
+	a.BumpUpd()
 	tt.Frame()
-	if !v.hasModalBackdropOpen() || !v.hasBlockingNavModal(true, true) {
-		t.Fatal("打开更新主模态弹窗时 hasModalBackdropOpen 与 hasBlockingNavModal 必须为 true")
+	if m := v.mainModalState(); !m.Update || !m.HasBackdrop() || !m.BlocksNav(true, true) || !m.OccludesSettingsWebView() {
+		t.Fatalf("打开更新主模态弹窗时 MainModalState 策略必须一致：got=%+v", m)
 	}
 	dumpWinTitlebarShot(t, tt, "h08_windows_titlebar_dimmed_light")
 }
 
 func TestRetryCaptionRecoversAfterConfirmationCloses(t *testing.T) {
-	a := &state.App{Prefs: state.DefaultPreferences()}
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
 	v := newView(a, &Host{})
 	var c *ui.Context
 	dimmed := false
 	tester := ui.NewTester(func() {
 		c = ui.Current()
-		theme.With(theme.Compute(false, theme.AccentBlue, 0.5), func() {
-			v.buildWindowsCaptionButtonsContentLive(32, 44, "retry-test", func() bool {
-				a.Signals.Watch(kit.DomainOverlays)
-				dimmed = v.hasModalBackdropOpen()
-				return dimmed
-			}, nil, nil, nil, nil)
-		})
+		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
+		v.buildWindowsCaptionButtonsContentLive(32, 44, "retry-test", func() bool {
+			dimmed = v.watchModalBackdropOpen()
+			return dimmed
+		}, nil, nil, nil, nil)
 	}, 240, 60)
 	t.Cleanup(tester.Close)
 	c.Post(func() { a.RequestRetryConfirmation("primary", "session") })
@@ -169,7 +163,7 @@ func (w *fakeMaximizeStateWindow) OnUnmaximize(fn func()) func() {
 }
 
 func TestMainWindowsCaptionMaximizeFollowsWindowState(t *testing.T) {
-	a := &state.App{Prefs: state.DefaultPreferences()}
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
 	fw := &fakeMaximizeStateWindow{}
 	b := NewDesktopBridge(nil, a, nil)
 	b.offMaximize, b.offUnmaximize = bindMainWindowMaximizeState(fw, a, func(fn func()) { fn() })

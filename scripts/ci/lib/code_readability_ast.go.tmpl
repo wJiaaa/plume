@@ -1,7 +1,7 @@
 // code_readability_ast.go.tmpl 是 Plume 全仓基于 Go AST 的代码可读性与反恶意压行门禁工具源码。
 // 由 scripts/ci/check-code-readability.sh 经 scripts/ci/lib/run_ast_checker.sh 编译执行。
 //
-// 6 条零误报精确规则（R1–R5 扫描手写生产 .go 文件；R6 扫描全仓 *_test.go 文件名与 Test*/Benchmark* 声明，
+// 7 条零误报精确规则（R1–R5/R7 扫描手写生产 .go 文件；R6 扫描全仓 *_test.go 文件名与 Test*/Benchmark* 声明，
 // 自动跳过 testdata/、vendor/、.git/、build/ 与标准生成文件）：
 //
 //	R1 超长压缩逻辑代码行：剔除注释并把 >32 字符的字符串字面量折算为 16 字符后，有效逻辑宽度 >= 180 字符；
@@ -9,7 +9,8 @@
 //	R3 单行复杂/超长内联闭包：单行 FuncLit 含 >=2 条语句，或所在行 eff>=180，或所在行 eff>=150 且（同行 >=2 个单行闭包 或 闭包自身有效长度 >=90）；
 //	R4 同行显式分号强拼多条语句：BlockStmt/CaseClause/CommClause 中相邻语句起止同行（单行 FuncLit 自身函数体已归口 R3 避免双计）；
 //	R5 生产文件无语义机械碎拆命名：剥离合法构建平台/架构后缀后，拦截 *_part[0-9]*.go、*_extra.go、*_more.go（豁免 UI 交互 *_show/load/nav/view/see/read_more.go）、*_[0-9]+.go；
-//	R6 测试文件与测试函数命名规范：拦截 *_test.go 中的机械碎拆/过程计划阶段序号/临时回归动作词（plan*/task*/phase*/stage*/wave*/round*/pr*/p*/t*/u*/q*/sd*/0xx/regression/mustfix/polish/closure/hardening/acceptance 等）、无 //go:build e2e 的 *_e2e_test.go，以及 Test*/Benchmark* 函数名中的过程与工单编号。
+//	R6 测试文件与测试函数命名规范：拦截 *_test.go 中的机械碎拆/过程计划阶段序号/临时回归动作词（plan*/task*/phase*/stage*/wave*/round*/pr*/p*/t*/u*/q*/sd*/0xx/regression/mustfix/polish/closure/hardening/acceptance 等）、无 //go:build e2e 的 *_e2e_test.go，以及 Test*/Benchmark* 函数名中的过程与工单编号；
+//	R7 函数复杂度与嵌套深度门禁：全仓零豁免绝对硬顶（CC<=145、控制流嵌套<=8、有效函数行<=500），并在启用 -diff-base 时对新增及回归合规函数强制严格上限（CC<=25、嵌套<=5、有效行<=150），对存量超标函数实施不加深嵌套且防显著膨胀的棘轮约束。
 package main
 
 import (
@@ -22,6 +23,7 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -38,6 +40,7 @@ const (
 	ruleR4 = "R4"
 	ruleR5 = "R5"
 	ruleR6 = "R6"
+	ruleR7 = "R7"
 
 	r1EffLimit          = 180
 	r2FourVarEffLimit   = 90
@@ -47,6 +50,18 @@ const (
 	r3ClosureEffLimit   = 90
 	stringCollapseAfter = 32
 	stringCollapseWidth = 16
+
+	// R7 全仓零豁免绝对硬顶（随极端存量怪兽函数清理逐波向下拧紧，不引入按文件豁免表）。
+	r7RepoMaxCC       = 145
+	r7RepoMaxDepth    = 8
+	r7RepoMaxEffLines = 500
+
+	// R7 Diff 增量严格阈值（约束所有新增函数与原本合规的修改函数；对存量超标函数严禁加深嵌套并拦截显著膨胀）。
+	r7NewMaxCC         = 25
+	r7NewMaxDepth      = 5
+	r7NewMaxEffLines   = 150
+	r7LegacyCCSlack    = 3
+	r7LegacyLinesSlack = 15
 )
 
 var skipDirs = map[string]bool{
@@ -85,11 +100,11 @@ type violation struct {
 }
 
 type ruleCounts struct {
-	r1, r2, r3, r4, r5, r6 int
+	r1, r2, r3, r4, r5, r6, r7 int
 }
 
 func (c ruleCounts) total() int {
-	return c.r1 + c.r2 + c.r3 + c.r4 + c.r5 + c.r6
+	return c.r1 + c.r2 + c.r3 + c.r4 + c.r5 + c.r6 + c.r7
 }
 
 func (c *ruleCounts) add(rule string) {
@@ -106,7 +121,297 @@ func (c *ruleCounts) add(rule string) {
 		c.r5++
 	case ruleR6:
 		c.r6++
+	case ruleR7:
+		c.r7++
 	}
+}
+
+type funcMetrics struct {
+	key      string
+	name     string
+	line     int
+	cc       int
+	depth    int
+	effLines int
+}
+
+func recvTypeName(e ast.Expr) string {
+	switch x := e.(type) {
+	case *ast.Ident:
+		return x.Name
+	case *ast.StarExpr:
+		return "*" + recvTypeName(x.X)
+	case *ast.IndexExpr:
+		return recvTypeName(x.X)
+	case *ast.IndexListExpr:
+		return recvTypeName(x.X)
+	default:
+		return "?"
+	}
+}
+
+func funcDeclKey(fn *ast.FuncDecl) string {
+	if fn.Recv != nil && len(fn.Recv.List) > 0 {
+		return recvTypeName(fn.Recv.List[0].Type) + "." + fn.Name.Name
+	}
+	return fn.Name.Name
+}
+
+// measureFuncMetrics 计算单个函数声明的圈复杂度、最大控制流嵌套深度与有效代码行数（不含注释与跨行字符串体）。
+// 对声明式 UI 常见的内联 FuncLit 不叠加控制流嵌套深度，但完整计入其内部控制流分支，避免误伤布局树同时堵住闭包藏逻辑。
+func measureFuncMetrics(fset *token.FileSet, fn *ast.FuncDecl, lines []lineInfo) funcMetrics {
+	sLn := fset.Position(fn.Pos()).Line
+	eLn := fset.Position(fn.End()).Line
+	effLines := 0
+	for ln := sLn; ln <= eLn && ln <= len(lines); ln++ {
+		if ln >= 1 && lines[ln-1].effLen > 0 {
+			effLines++
+		}
+	}
+	cc := 1
+	maxDepth := 0
+	var walk func(n ast.Node, depth int)
+	walk = func(n ast.Node, depth int) {
+		if n == nil {
+			return
+		}
+		if depth > maxDepth {
+			maxDepth = depth
+		}
+		switch x := n.(type) {
+		case *ast.FuncLit:
+			walk(x.Body, depth)
+			return
+		case *ast.IfStmt:
+			cc++
+			walk(x.Init, depth)
+			walk(x.Cond, depth)
+			walk(x.Body, depth+1)
+			if x.Else != nil {
+				if _, isElseIf := x.Else.(*ast.IfStmt); isElseIf {
+					walk(x.Else, depth)
+				} else {
+					walk(x.Else, depth+1)
+				}
+			}
+			return
+		case *ast.ForStmt:
+			cc++
+			walk(x.Init, depth)
+			walk(x.Cond, depth)
+			walk(x.Post, depth)
+			walk(x.Body, depth+1)
+			return
+		case *ast.RangeStmt:
+			cc++
+			walk(x.Key, depth)
+			walk(x.Value, depth)
+			walk(x.X, depth)
+			walk(x.Body, depth+1)
+			return
+		case *ast.SwitchStmt:
+			walk(x.Init, depth)
+			walk(x.Tag, depth)
+			walk(x.Body, depth+1)
+			return
+		case *ast.TypeSwitchStmt:
+			walk(x.Init, depth)
+			walk(x.Assign, depth)
+			walk(x.Body, depth+1)
+			return
+		case *ast.SelectStmt:
+			walk(x.Body, depth+1)
+			return
+		case *ast.CaseClause:
+			if len(x.List) > 0 {
+				cc++
+			}
+			for _, st := range x.Body {
+				walk(st, depth)
+			}
+			return
+		case *ast.CommClause:
+			if x.Comm != nil {
+				cc++
+			}
+			for _, st := range x.Body {
+				walk(st, depth)
+			}
+			return
+		case *ast.BinaryExpr:
+			if x.Op == token.LAND || x.Op == token.LOR {
+				cc++
+			}
+		}
+		ast.Inspect(n, func(child ast.Node) bool {
+			if child == nil || child == n {
+				return true
+			}
+			walk(child, depth)
+			return false
+		})
+	}
+	if fn.Body != nil {
+		walk(fn.Body, 0)
+	}
+	return funcMetrics{
+		key:      funcDeclKey(fn),
+		name:     fn.Name.Name,
+		line:     sLn,
+		cc:       cc,
+		depth:    maxDepth,
+		effLines: effLines,
+	}
+}
+
+func extractFileFuncMetrics(rel string, src []byte) ([]funcMetrics, error) {
+	fset := token.NewFileSet()
+	af, err := parser.ParseFile(fset, rel, src, parser.ParseComments)
+	if err != nil {
+		return nil, err
+	}
+	tf := fset.File(af.Pos())
+	lines := computeLines(tf, src)
+	out := make([]funcMetrics, 0, len(af.Decls))
+	for _, decl := range af.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Body == nil || fn.Name == nil {
+			continue
+		}
+		out = append(out, measureFuncMetrics(fset, fn, lines))
+	}
+	return out, nil
+}
+
+func exceedsThreshold(m funcMetrics, maxCC, maxDepth, maxEff int) (string, bool) {
+	var parts []string
+	if m.cc > maxCC {
+		parts = append(parts, fmt.Sprintf("圈复杂度 %d (>%d)", m.cc, maxCC))
+	}
+	if m.depth > maxDepth {
+		parts = append(parts, fmt.Sprintf("控制流嵌套 %d (>%d)", m.depth, maxDepth))
+	}
+	if m.effLines > maxEff {
+		parts = append(parts, fmt.Sprintf("有效函数行 %d (>%d)", m.effLines, maxEff))
+	}
+	if len(parts) == 0 {
+		return "", false
+	}
+	return strings.Join(parts, "，"), true
+}
+
+func loadChangedProdFiles(root, diffBase string) (map[string]bool, error) {
+	changed := make(map[string]bool)
+	addList := func(args ...string) error {
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		out, err := cmd.Output()
+		if err != nil {
+			return fmt.Errorf("git %s 失败: %w", strings.Join(args, " "), err)
+		}
+		for _, raw := range strings.Split(string(out), "\n") {
+			rel := filepath.ToSlash(strings.TrimSpace(raw))
+			if rel == "" || !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
+				continue
+			}
+			changed[rel] = true
+		}
+		return nil
+	}
+	if err := addList("diff", "--name-only", "--diff-filter=ACMR", diffBase); err != nil {
+		return nil, err
+	}
+	if err := addList("ls-files", "--others", "--exclude-standard", "--", "*.go"); err != nil {
+		return nil, err
+	}
+	return changed, nil
+}
+
+func loadBaseFuncMetrics(root, diffBase, rel string) map[string]funcMetrics {
+	out := make(map[string]funcMetrics)
+	cmd := exec.Command("git", "-C", root, "show", diffBase+":"+rel)
+	src, err := cmd.Output()
+	if err != nil || len(src) == 0 || isGeneratedGo(src) {
+		return out
+	}
+	list, err := extractFileFuncMetrics(rel, src)
+	if err != nil {
+		return out
+	}
+	for _, m := range list {
+		// 同名 init() 可能在同一文件出现多次，取较宽松基线避免误报。
+		if prev, ok := out[m.key]; ok {
+			if m.cc > prev.cc {
+				prev.cc = m.cc
+			}
+			if m.depth > prev.depth {
+				prev.depth = m.depth
+			}
+			if m.effLines > prev.effLines {
+				prev.effLines = m.effLines
+			}
+			out[m.key] = prev
+			continue
+		}
+		out[m.key] = m
+	}
+	return out
+}
+
+func checkDiffFuncComplexity(root, diffBase, rel string, curFuncs []funcMetrics) (violations []violation, warnings []string) {
+	baseMap := loadBaseFuncMetrics(root, diffBase, rel)
+	for _, cur := range curFuncs {
+		base, existed := baseMap[cur.key]
+		if !existed {
+			if detail, over := exceedsThreshold(cur, r7NewMaxCC, r7NewMaxDepth, r7NewMaxEffLines); over {
+				violations = append(violations, violation{
+					file:    rel,
+					line:    cur.line,
+					rule:    ruleR7,
+					message: fmt.Sprintf("新增函数 %s 超出复杂度红线：%s，请按子职责拆分为更小函数", cur.key, detail),
+					snippet: fmt.Sprintf("func %s (CC=%d, depth=%d, eff=%d)", cur.key, cur.cc, cur.depth, cur.effLines),
+				})
+			}
+			continue
+		}
+		_, baseOver := exceedsThreshold(base, r7NewMaxCC, r7NewMaxDepth, r7NewMaxEffLines)
+		detail, curOver := exceedsThreshold(cur, r7NewMaxCC, r7NewMaxDepth, r7NewMaxEffLines)
+		if !curOver {
+			continue
+		}
+		if !baseOver {
+			violations = append(violations, violation{
+				file:    rel,
+				line:    cur.line,
+				rule:    ruleR7,
+				message: fmt.Sprintf("修改函数 %s 后突破复杂度红线：%s（基线 CC=%d, depth=%d, eff=%d），请抽提辅助函数", cur.key, detail, base.cc, base.depth, base.effLines),
+				snippet: fmt.Sprintf("func %s (CC=%d, depth=%d, eff=%d)", cur.key, cur.cc, cur.depth, cur.effLines),
+			})
+			continue
+		}
+		var regParts []string
+		if cur.depth > r7NewMaxDepth && cur.depth > base.depth {
+			regParts = append(regParts, fmt.Sprintf("嵌套加深 %d→%d", base.depth, cur.depth))
+		}
+		if cur.cc > r7NewMaxCC && cur.cc > base.cc+r7LegacyCCSlack {
+			regParts = append(regParts, fmt.Sprintf("圈复杂度显著增长 %d→%d（允许小修容差 +%d）", base.cc, cur.cc, r7LegacyCCSlack))
+		}
+		if cur.effLines > r7NewMaxEffLines && cur.effLines > base.effLines+r7LegacyLinesSlack {
+			regParts = append(regParts, fmt.Sprintf("有效行数显著增长 %d→%d（允许小修容差 +%d）", base.effLines, cur.effLines, r7LegacyLinesSlack))
+		}
+		if len(regParts) > 0 {
+			violations = append(violations, violation{
+				file:    rel,
+				line:    cur.line,
+				rule:    ruleR7,
+				message: fmt.Sprintf("存量超标函数 %s 持续膨胀：%s，请拆出新增逻辑而非继续堆叠", cur.key, strings.Join(regParts, "，")),
+				snippet: fmt.Sprintf("func %s (CC=%d, depth=%d, eff=%d)", cur.key, cur.cc, cur.depth, cur.effLines),
+			})
+		} else if (cur.cc > r7NewMaxCC && cur.cc > base.cc) || (cur.effLines > r7NewMaxEffLines && cur.effLines > base.effLines) {
+			warnings = append(warnings, fmt.Sprintf("WARN: %s:%d [R7] 存量超标函数 %s 小幅增长（CC %d→%d, depth %d→%d, eff %d→%d），后续改动建议顺手拆解",
+				rel, cur.line, cur.key, base.cc, cur.cc, base.depth, cur.depth, base.effLines, cur.effLines))
+		}
+	}
+	return violations, warnings
 }
 
 type lineSpan struct {
@@ -458,18 +763,18 @@ func truncateSnippet(s string, maxRunes int) string {
 	return string(r[:maxRunes]) + "..."
 }
 
-func scanFile(root, fullPath string) (rel string, skippedGen bool, violations []violation, parseErr error) {
+func scanFile(root, fullPath, diffBase string, isChanged bool) (rel string, skippedGen bool, violations []violation, warnings []string, parseErr error) {
 	src, err := os.ReadFile(fullPath)
 	if err != nil {
-		return "", false, nil, err
+		return "", false, nil, nil, err
 	}
 	r, err := filepath.Rel(root, fullPath)
 	if err != nil {
-		return "", false, nil, err
+		return "", false, nil, nil, err
 	}
 	rel = filepath.ToSlash(r)
 	if isGeneratedGo(src) {
-		return rel, true, nil, nil
+		return rel, true, nil, nil, nil
 	}
 
 	// R5：文件名规范检查
@@ -486,7 +791,7 @@ func scanFile(root, fullPath string) (rel string, skippedGen bool, violations []
 	fset := token.NewFileSet()
 	af, err := parser.ParseFile(fset, rel, src, parser.ParseComments)
 	if err != nil {
-		return rel, false, violations, fmt.Errorf("解析 Go 源码失败 %s: %w", rel, err)
+		return rel, false, violations, nil, fmt.Errorf("解析 Go 源码失败 %s: %w", rel, err)
 	}
 	tf := fset.File(af.Pos())
 	lines := computeLines(tf, src)
@@ -645,13 +950,44 @@ func scanFile(root, fullPath string) (rel string, skippedGen bool, violations []
 		return true
 	})
 
+	// R7：函数复杂度与嵌套深度门禁（全仓绝对硬顶 + 可选 Diff 增量严控）
+	curFuncs := make([]funcMetrics, 0, len(af.Decls))
+	r7HitLines := make(map[int]bool)
+	for _, decl := range af.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Body == nil || fn.Name == nil {
+			continue
+		}
+		m := measureFuncMetrics(fset, fn, lines)
+		curFuncs = append(curFuncs, m)
+		if detail, over := exceedsThreshold(m, r7RepoMaxCC, r7RepoMaxDepth, r7RepoMaxEffLines); over {
+			r7HitLines[m.line] = true
+			violations = append(violations, violation{
+				file:    rel,
+				line:    m.line,
+				rule:    ruleR7,
+				message: fmt.Sprintf("函数 %s 超出全仓绝对复杂度硬顶：%s，请按阶段/子职责拆解", m.key, detail),
+				snippet: fmt.Sprintf("func %s (CC=%d, depth=%d, eff=%d)", m.key, m.cc, m.depth, m.effLines),
+			})
+		}
+	}
+	if diffBase != "" && isChanged {
+		diffVs, diffWarns := checkDiffFuncComplexity(root, diffBase, rel, curFuncs)
+		for _, v := range diffVs {
+			if !r7HitLines[v.line] {
+				violations = append(violations, v)
+			}
+		}
+		warnings = append(warnings, diffWarns...)
+	}
+
 	sort.Slice(violations, func(i, j int) bool {
 		if violations[i].line != violations[j].line {
 			return violations[i].line < violations[j].line
 		}
 		return violations[i].rule < violations[j].rule
 	})
-	return rel, false, violations, nil
+	return rel, false, violations, warnings, nil
 }
 
 func domainOf(rel string) string {
@@ -715,12 +1051,14 @@ func printDomainReport(out *os.File, scannedProd int, scannedTest int, genSkippe
 		ds.rc.r4 += rc.r4
 		ds.rc.r5 += rc.r5
 		ds.rc.r6 += rc.r6
+		ds.rc.r7 += rc.r7
 		grand.r1 += rc.r1
 		grand.r2 += rc.r2
 		grand.r3 += rc.r3
 		grand.r4 += rc.r4
 		grand.r5 += rc.r5
 		grand.r6 += rc.r6
+		grand.r7 += rc.r7
 	}
 
 	doms := make([]*domStat, 0, len(byDom))
@@ -736,13 +1074,13 @@ func printDomainReport(out *os.File, scannedProd int, scannedTest int, genSkippe
 	})
 
 	fmt.Fprintf(out, "\n=== 全仓可读性与反压行扫描汇总（生产文件 %d，测试文件 %d，跳过生成文件 %d）===\n", scannedProd, scannedTest, genSkipped)
-	fmt.Fprintf(out, "违规文件总计: %d | 违规条数总计: %d (R1=%d, R2=%d, R3=%d, R4=%d, R5=%d, R6=%d)\n\n",
-		len(fileCounts), grand.total(), grand.r1, grand.r2, grand.r3, grand.r4, grand.r5, grand.r6)
-	fmt.Fprintf(out, "%-30s %6s %6s %5s %5s %5s %5s %5s %5s\n", "垂直域", "文件", "总计", "R1", "R2", "R3", "R4", "R5", "R6")
-	fmt.Fprintf(out, "%s\n", strings.Repeat("-", 80))
+	fmt.Fprintf(out, "违规文件总计: %d | 违规条数总计: %d (R1=%d, R2=%d, R3=%d, R4=%d, R5=%d, R6=%d, R7=%d)\n\n",
+		len(fileCounts), grand.total(), grand.r1, grand.r2, grand.r3, grand.r4, grand.r5, grand.r6, grand.r7)
+	fmt.Fprintf(out, "%-30s %6s %6s %5s %5s %5s %5s %5s %5s %5s\n", "垂直域", "文件", "总计", "R1", "R2", "R3", "R4", "R5", "R6", "R7")
+	fmt.Fprintf(out, "%s\n", strings.Repeat("-", 86))
 	for _, ds := range doms {
-		fmt.Fprintf(out, "%-30s %6d %6d %5d %5d %5d %5d %5d %5d\n",
-			ds.name, ds.files, ds.rc.total(), ds.rc.r1, ds.rc.r2, ds.rc.r3, ds.rc.r4, ds.rc.r5, ds.rc.r6)
+		fmt.Fprintf(out, "%-30s %6d %6d %5d %5d %5d %5d %5d %5d %5d\n",
+			ds.name, ds.files, ds.rc.total(), ds.rc.r1, ds.rc.r2, ds.rc.r3, ds.rc.r4, ds.rc.r5, ds.rc.r6, ds.rc.r7)
 	}
 
 	if topN > 0 && len(fileCounts) > 0 {
@@ -765,8 +1103,8 @@ func printDomainReport(out *os.File, scannedProd int, scannedTest int, genSkippe
 		fmt.Fprintf(out, "\n=== Top %d 重灾文件 ===\n", limit)
 		for i := 0; i < limit; i++ {
 			it := items[i]
-			fmt.Fprintf(out, "%2d. %-62s %3d (R1=%d R2=%d R3=%d R4=%d R5=%d R6=%d)\n",
-				i+1, it.rel, it.rc.total(), it.rc.r1, it.rc.r2, it.rc.r3, it.rc.r4, it.rc.r5, it.rc.r6)
+			fmt.Fprintf(out, "%2d. %-62s %3d (R1=%d R2=%d R3=%d R4=%d R5=%d R6=%d R7=%d)\n",
+				i+1, it.rel, it.rc.total(), it.rc.r1, it.rc.r2, it.rc.r3, it.rc.r4, it.rc.r5, it.rc.r6, it.rc.r7)
 		}
 	}
 	_ = allViolations
@@ -776,6 +1114,7 @@ func main() {
 	rootFlag := flag.String("root", ".", "待检查仓库根目录")
 	reportFlag := flag.Bool("report", false, "只读输出全仓违规明细与分域统计（退出码 0）")
 	summaryOnlyFlag := flag.Bool("summary-only", false, "配合 --report 仅输出分域汇总与 Top 重灾文件")
+	diffBaseFlag := flag.String("diff-base", "", "启用 R7 增量函数复杂度门禁的 Git 基线引用（如 HEAD 或 origin/main）")
 	flag.Parse()
 
 	root, err := filepath.Abs(*rootFlag)
@@ -784,8 +1123,19 @@ func main() {
 		os.Exit(2)
 	}
 
+	diffBase := strings.TrimSpace(*diffBaseFlag)
+	var changedProd map[string]bool
+	if diffBase != "" {
+		changedProd, err = loadChangedProdFiles(root, diffBase)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "FAIL: R7 增量基线 %q 读取变更列表失败: %v\n", diffBase, err)
+			os.Exit(1)
+		}
+	}
+
 	type scanTarget struct {
 		path   string
+		rel    string
 		isTest bool
 	}
 	var targets []scanTarget
@@ -803,8 +1153,13 @@ func main() {
 		if !strings.HasSuffix(name, ".go") {
 			return nil
 		}
+		r, relErr := filepath.Rel(root, p)
+		if relErr != nil {
+			return relErr
+		}
 		targets = append(targets, scanTarget{
 			path:   p,
+			rel:    filepath.ToSlash(r),
 			isTest: strings.HasSuffix(name, "_test.go"),
 		})
 		return nil
@@ -820,6 +1175,7 @@ func main() {
 		isTest     bool
 		skippedGen bool
 		violations []violation
+		warnings   []string
 		err        error
 	}
 
@@ -852,18 +1208,20 @@ func main() {
 					rel        string
 					skippedGen bool
 					vs         []violation
+					ws         []string
 					scanErr    error
 				)
 				if t.isTest {
 					rel, skippedGen, vs, scanErr = scanTestFile(root, t.path)
 				} else {
-					rel, skippedGen, vs, scanErr = scanFile(root, t.path)
+					rel, skippedGen, vs, ws, scanErr = scanFile(root, t.path, diffBase, changedProd[t.rel])
 				}
 				results[idx] = fileScanRes{
 					rel:        rel,
 					isTest:     t.isTest,
 					skippedGen: skippedGen,
 					violations: vs,
+					warnings:   ws,
 					err:        scanErr,
 				}
 			}
@@ -875,6 +1233,7 @@ func main() {
 	scannedTest := 0
 	fileCounts := make(map[string]ruleCounts)
 	var allViolations []violation
+	var allWarnings []string
 	genSkipped := 0
 
 	for _, res := range results {
@@ -890,6 +1249,9 @@ func main() {
 			scannedTest++
 		} else {
 			scannedProd++
+		}
+		if len(res.warnings) > 0 {
+			allWarnings = append(allWarnings, res.warnings...)
 		}
 		if len(res.violations) > 0 {
 			var rc ruleCounts
@@ -912,20 +1274,30 @@ func main() {
 			for _, v := range allViolations {
 				fmt.Printf("%s:%d [%s] %s | %s\n", v.file, v.line, v.rule, v.message, v.snippet)
 			}
+			for _, w := range allWarnings {
+				fmt.Println(w)
+			}
 		}
 		printDomainReport(os.Stdout, scannedProd, scannedTest, genSkipped, allViolations, fileCounts, 25)
 		return
 	}
 
+	for _, w := range allWarnings {
+		fmt.Fprintln(os.Stderr, w)
+	}
 	for _, v := range allViolations {
 		fmt.Fprintf(os.Stderr, "FAIL: %s:%d [%s] %s\n      %s\n", v.file, v.line, v.rule, v.message, v.snippet)
 	}
 	if len(allViolations) > 0 {
 		printDomainReport(os.Stderr, scannedProd, scannedTest, genSkipped, allViolations, fileCounts, 20)
-		fmt.Fprintf(os.Stderr, "\ncheck-code-readability: 共发现 %d 个文件、%d 处代码可读性/压行/测试命名违规。\n",
+		fmt.Fprintf(os.Stderr, "\ncheck-code-readability: 共发现 %d 个文件、%d 处代码可读性/压行/复杂度/测试命名违规。\n",
 			len(fileCounts), len(allViolations))
 		os.Exit(1)
 	}
-	fmt.Printf("OK  check-code-readability: 已检查 %d 个手写生产 Go 文件、%d 个测试 Go 文件（跳过 %d 个生成文件），全部 0 违规。\n",
-		scannedProd, scannedTest, genSkipped)
+	diffSuffix := ""
+	if diffBase != "" {
+		diffSuffix = fmt.Sprintf("，含 R7 增量基线 %s（变更生产文件 %d 个）", diffBase, len(changedProd))
+	}
+	fmt.Printf("OK  check-code-readability: 已检查 %d 个手写生产 Go 文件、%d 个测试 Go 文件（跳过 %d 个生成文件%s），全部 0 违规。\n",
+		scannedProd, scannedTest, genSkipped, diffSuffix)
 }

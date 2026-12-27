@@ -60,13 +60,17 @@ func newCardController(
 	initState cardState,
 ) *cardController {
 	st := initState
+	reducedOf := func() bool { return false }
+	if r != nil {
+		reducedOf = theme.ReducedOf(r)
+	}
 	return &cardController{
 		c:                c,
 		r:                r,
 		v:                v,
 		deps:             deps,
 		cardKey:          buildCardRootKey(v, st),
-		reducedOf:        theme.ReducedOf(r),
+		reducedOf:        reducedOf,
 		stateSig:         ui.NewSignal(&st),
 		actionErrSig:     ui.NewSignal(""),
 		lbOpenSig:        ui.NewSignal(false),
@@ -424,7 +428,7 @@ func (ctrl *cardController) buildCardLightbox() {
 					return lm.LightboxLoadFailed(title)
 				}).Style(
 					s.FontSize(theme.FontControl),
-					s.TextColor(theme.ColorOf(ctrl.r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					s.TextColor(s.Palette.TextMuted),
 				)
 			})
 		},

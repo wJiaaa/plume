@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
@@ -128,8 +127,9 @@ func scopeSwitcherNaturalWidth(it scopeProjectItem, uiCtx *ui.Context) float32 {
 // buildScopeProjectSwitcher 画项目切换器；面板没借给插件页、或作用域里没有项目时不占位。
 func (c *Controller) buildScopeProjectSwitcher(minWidthFn func() float32) {
 	snap := ui.NewMemoFunc(func() scopeSwitcherSnap {
-		// git 状态刷新完通知的是输入区与浮层域，这里一起订阅，分支与改动数才会跟着变。
-		_, _ = c.app.Signals.Watch(kit.DomainPanel), c.app.Signals.Watch(kit.DomainComposer)
+		// git 状态刷新完通知的是 GitRev 与 WorkspaceRev，这里一起订阅，分支与改动数才会跟着变。
+		pSig := c.app.PanelSignals()
+		_, _, _ = pSig.WatchFrame(), pSig.WatchGit(), c.app.Workspace.WatchWorkspaceRev()
 		return c.scopeSwitcherSnapshot()
 	}, scopeSwitcherSnap.equal)
 	// 作用域里的项目一变就拉一次它们的 git 状态，切换器与菜单才有分支和改动数。
@@ -160,16 +160,14 @@ func (c *Controller) refreshScopeGit(sn scopeSwitcherSnap, force bool) {
 func (c *Controller) selectScopeProject(dir string) {
 	if c.app.SelectPanelScopeProject(dir) {
 		c.SyncOpenPanelsWorkspace(false)
-		c.app.Signals.Notify(kit.DomainPanel)
+		c.app.PanelSignals().BumpFrame()
 	}
 }
 
 func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap], minWidthFn func() float32) {
-	pal := theme.Reader()
 	open := ui.NewSignal(false)
 	var anchor ui.Element
 	cur := func() scopeProjectItem { return snap.Get().current() }
-	muted := theme.ColorOf(pal, func(p theme.Palette) s.Color { return p.InkMuted })
 	readMinW := func() s.Length {
 		if minWidthFn != nil {
 			return s.Px(minWidthFn())
@@ -184,7 +182,7 @@ func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap], min
 			if it.dir == "" {
 				return it.name
 			}
-			short := kit.ShortenHomePath(it.dir)
+			short := display.ShortPath(it.dir, 0)
 			if it.name == "" {
 				return short
 			}
@@ -211,7 +209,7 @@ func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap], min
 		},
 		Children: func(primitive.InteractiveState) {
 			ui.Row().Style(s.Gap(0), s.Align(s.Center), s.MinWidth(0)).Children(func() {
-				ui.Icon(icons.Folder).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(muted))
+				ui.Icon(icons.Folder).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 				// 文字与分支包进可缩至 0 的裁剪容器：内层自留左右边距，满宽与原 Gap(5) 像素一致；
 				// 分支权重 1000 先于项目名收起，缩至 0 时仍完整保留文件夹图标与下拉箭头。
 				ui.Box().Key("panel-scope-project-text").Style(
@@ -220,16 +218,16 @@ func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap], min
 					ui.Row().Style(s.Padding(0, 2, 0, 5), s.Gap(5), s.Align(s.Center), s.MinWidth(0), s.Shrink(1)).Children(func() {
 						ui.Text(func() string { return cur().name }).Style(
 							s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0), s.Shrink(1),
-							s.TextColor(theme.ColorOf(pal, func(p theme.Palette) s.Color { return p.Ink })),
+							s.TextColor(s.Palette.Text),
 						)
 						ui.Show(func() bool { return cur().branch != "" }, func() {
 							ui.Box().Key("panel-scope-project-branch").Style(
 								s.MinWidth(0), s.Shrink(1000), s.Overflow(s.Clip), s.Align(s.Center),
 							).Children(func() {
 								ui.Row().Style(s.Gap(5), s.Align(s.Center), s.MinWidth(0), s.Shrink(1)).Children(func() {
-									ui.Icon(icons.GitBranch).Style(s.Width(11), s.Height(11), s.NoShrink(true), s.TextColor(muted))
+									ui.Icon(icons.GitBranch).Style(s.Width(11), s.Height(11), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 									ui.Text(func() string { return cur().branch }).Style(
-										s.FontSize(11.5), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0), s.Shrink(1), s.TextColor(muted),
+										s.FontSize(11.5), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0), s.Shrink(1), s.TextColor(s.Palette.TextMuted),
 									)
 								})
 							})
@@ -237,7 +235,7 @@ func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap], min
 					})
 				})
 				ui.Box().Style(s.Width(3), s.NoShrink(true))
-				action.DropdownChevron("panel-scope-project-chev", open.Get, 11, muted)
+				action.DropdownChevron("panel-scope-project-chev", open.Get, 11, s.Palette.TextMuted)
 			})
 		},
 	})
@@ -248,7 +246,7 @@ func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap], min
 		}
 		return it.name
 	})
-	overlay.PopoverHost(open.Get, overlay.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(open.Get, func() {
 		overlay.Popover(overlay.PopoverSpec{
 			Key:          "panel-scope-project-menu",
 			Anchor:       anchor,
@@ -288,7 +286,7 @@ func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap], min
 					for i, raw := range snap.Peek().items {
 						it := raw
 						dir := it.dir
-						shortDir := kit.ShortenHomePath(dir)
+						shortDir := display.ShortPath(dir, 0)
 						overlay.MenuItem(overlay.MenuItemSpec{
 							Key:              "panel-scope-project-" + strconv.Itoa(i),
 							Icon:             icons.Folder,

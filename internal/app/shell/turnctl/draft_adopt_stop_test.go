@@ -50,8 +50,7 @@ func TestFirstTurnStopBeforeDraftAdoptFinishesReplyAndAllowsFollowUp(t *testing.
 	}
 	tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
 
-	view := &state.SessionView{}
-	a.Draft = view
+	view := a.CreateDraftView()
 	a.CurrentID = ""
 
 	var adoptedPanels []string
@@ -96,8 +95,8 @@ func TestFirstTurnStopBeforeDraftAdoptFinishesReplyAndAllowsFollowUp(t *testing.
 	if !firstReply.Done || !firstReply.Stopped {
 		t.Fatalf("首轮取消后回复必须完成并标记已停止，got done=%v stopped=%v", firstReply.Done, firstReply.Stopped)
 	}
-	if view.Id != "" || a.CurrentID != "" || a.Draft != view {
-		t.Fatalf("接管前取消不应接管草稿会话，got view.Id=%q currentID=%q draftMatch=%v", view.Id, a.CurrentID, a.Draft == view)
+	if view.Id != "" || a.CurrentID != "" || a.DraftView() != view {
+		t.Fatalf("接管前取消不应接管草稿会话，got view.Id=%q currentID=%q draftMatch=%v", view.Id, a.CurrentID, a.DraftView() == view)
 	}
 	if len(adoptedPanels) != 0 {
 		t.Fatalf("已取消的接管回调不得过继草稿面板归属，got=%v", adoptedPanels)
@@ -152,8 +151,7 @@ func TestFirstTurnStopBeforeDraftAdoptImmediateDispatchAndQueueRetention(t *test
 	}
 	tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
 
-	view := &state.SessionView{}
-	a.Draft = view
+	view := a.CreateDraftView()
 	a.CurrentID = ""
 
 	var adoptedPanels []string
@@ -191,7 +189,7 @@ func TestFirstTurnStopBeforeDraftAdoptImmediateDispatchAndQueueRetention(t *test
 	if view.Cancel != nil || !firstReply.Done || !firstReply.Stopped {
 		t.Fatalf("停止后回复应完成并清空 Cancel，cancelNil=%v done=%v stopped=%v", view.Cancel == nil, firstReply.Done, firstReply.Stopped)
 	}
-	if view.Id != "" || a.CurrentID != "" || a.Draft != view || len(adoptedPanels) != 0 {
+	if view.Id != "" || a.CurrentID != "" || a.DraftView() != view || len(adoptedPanels) != 0 {
 		t.Fatalf("已取消接管不得绑定会话或过继面板，view.Id=%q cur=%q panels=%v", view.Id, a.CurrentID, adoptedPanels)
 	}
 	if len(view.Queue) != 1 || view.Queue[0].Text != "草稿期插话排队消息" || view.Queue[0].Steered {
@@ -226,8 +224,7 @@ func TestFirstTurnStopAfterDraftAdoptFinishesOnceAndKeepsSession(t *testing.T) {
 	}
 	tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
 
-	view := &state.SessionView{}
-	a.Draft = view
+	view := a.CreateDraftView()
 	a.CurrentID = ""
 
 	var adoptedPanels []string
@@ -259,8 +256,8 @@ func TestFirstTurnStopAfterDraftAdoptFinishesOnceAndKeepsSession(t *testing.T) {
 	if runCalls.Load() != 0 {
 		t.Fatalf("接管期间取消后不应继续执行引擎，got runCalls=%d", runCalls.Load())
 	}
-	if view.Id == "" || a.CurrentID != view.Id || a.Views[view.Id] != view || a.Draft != nil {
-		t.Fatalf("已接管会话在取消后应保留归属，view.Id=%q cur=%q draftNil=%v", view.Id, a.CurrentID, a.Draft == nil)
+	if view.Id == "" || a.CurrentID != view.Id || a.Views[view.Id] != view || a.DraftView() != nil {
+		t.Fatalf("已接管会话在取消后应保留归属，view.Id=%q cur=%q draftNil=%v", view.Id, a.CurrentID, a.DraftView() == nil)
 	}
 	if len(adoptedPanels) != 1 || adoptedPanels[0] != view.Id {
 		t.Fatalf("面板归属应已过继到正式会话 %q，got=%v", view.Id, adoptedPanels)
@@ -307,7 +304,10 @@ func TestFirstTurnAdoptTimeoutFailsCleanlyWithoutRunningTools(t *testing.T) {
 			{ID: "q-timeout", Text: "超时前排队的草稿消息"},
 		},
 	}
-	a.Draft = view
+	// 由 CreateDraftView 建草稿后再填入原队列，与生产入口一致。
+	draft := a.CreateDraftView()
+	draft.Queue = view.Queue
+	view = draft
 	a.CurrentID = ""
 
 	var adoptedPanels []string
@@ -338,7 +338,7 @@ func TestFirstTurnAdoptTimeoutFailsCleanlyWithoutRunningTools(t *testing.T) {
 	if !firstReply.Done || firstReply.Failed == "" || !strings.Contains(firstReply.Failed, context.DeadlineExceeded.Error()) {
 		t.Fatalf("接管超时应以超时错误结束回复，got done=%v failed=%q", firstReply.Done, firstReply.Failed)
 	}
-	if view.Id != "" || a.CurrentID != "" || a.Draft != view || len(adoptedPanels) != 0 {
+	if view.Id != "" || a.CurrentID != "" || a.DraftView() != view || len(adoptedPanels) != 0 {
 		t.Fatalf("超时失效的接管回调不得修改草稿与面板归属，view.Id=%q cur=%q panels=%v", view.Id, a.CurrentID, adoptedPanels)
 	}
 	if len(view.Queue) != 1 || view.Queue[0].ID != "q-timeout" {
@@ -371,8 +371,7 @@ func TestFirstTurnInvalidatedAdoptDoesNotMutateReplacedOrDisposedDraft(t *testin
 		}
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
 
-		oldDraft := &state.SessionView{}
-		a.Draft = oldDraft
+		oldDraft := a.CreateDraftView()
 		a.CurrentID = ""
 		a.AgentRuntime.Workflow.PlanDraftMode = true
 
@@ -388,8 +387,8 @@ func TestFirstTurnInvalidatedAdoptDoesNotMutateReplacedOrDisposedDraft(t *testin
 		adoptCB := waitQueuedCallback(t, updates, "旧草稿接管回调")
 
 		// 在旧接管回调执行前，原草稿已被新草稿替换且旧草稿被停止。
-		freshDraft := &state.SessionView{}
-		a.Draft = freshDraft
+		a.DetachDraftView(oldDraft)
+		freshDraft := a.CreateDraftView()
 		a.AgentRuntime.Workflow.PlanDraftMode = true
 		oldDraft.Cancel()
 		waitTurnsExited(t, a.RT)
@@ -400,9 +399,9 @@ func TestFirstTurnInvalidatedAdoptDoesNotMutateReplacedOrDisposedDraft(t *testin
 		if runCalls.Load() != 0 {
 			t.Fatalf("取消后的旧草稿不得继续调用引擎，got=%d", runCalls.Load())
 		}
-		if a.Draft != freshDraft || !a.AgentRuntime.Workflow.PlanDraftMode || a.CurrentID != "" || len(adoptedPanels) != 0 {
+		if a.DraftView() != freshDraft || !a.AgentRuntime.Workflow.PlanDraftMode || a.CurrentID != "" || len(adoptedPanels) != 0 {
 			t.Fatalf("已失效接管不得改变新草稿与面板归属：draftSame=%v planDraft=%v cur=%q panels=%v",
-				a.Draft == freshDraft, a.AgentRuntime.Workflow.PlanDraftMode, a.CurrentID, adoptedPanels)
+				a.DraftView() == freshDraft, a.AgentRuntime.Workflow.PlanDraftMode, a.CurrentID, adoptedPanels)
 		}
 		if oldDraft.Cancel != nil || !oldReply.Done || !oldReply.Stopped {
 			t.Fatalf("旧草稿应完成取消收尾，cancelNil=%v done=%v stopped=%v", oldDraft.Cancel == nil, oldReply.Done, oldReply.Stopped)
@@ -421,8 +420,7 @@ func TestFirstTurnInvalidatedAdoptDoesNotMutateReplacedOrDisposedDraft(t *testin
 		}
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
 
-		oldDraft := &state.SessionView{}
-		a.Draft = oldDraft
+		oldDraft := a.CreateDraftView()
 		a.CurrentID = ""
 		a.AgentRuntime.Workflow.PlanDraftMode = true
 
@@ -438,9 +436,9 @@ func TestFirstTurnInvalidatedAdoptDoesNotMutateReplacedOrDisposedDraft(t *testin
 		adoptCB := waitQueuedCallback(t, updates, "已释放草稿接管回调")
 
 		// 模拟草稿视图已 Disposed（但未先触发 ctx 取消），验证 adoptDraft 返回 false 时的兜底中止与删库。
-		freshDraft := &state.SessionView{}
 		oldDraft.Disposed = true
-		a.Draft = freshDraft
+		a.DetachDraftView(oldDraft)
+		freshDraft := a.CreateDraftView()
 		a.AgentRuntime.Workflow.PlanDraftMode = true
 
 		adoptCB()
@@ -454,9 +452,9 @@ func TestFirstTurnInvalidatedAdoptDoesNotMutateReplacedOrDisposedDraft(t *testin
 			t.Fatalf("已释放草稿被拒接管后须收尾，id=%q cancelNil=%v done=%v stopped=%v",
 				oldDraft.Id, oldDraft.Cancel == nil, oldReply.Done, oldReply.Stopped)
 		}
-		if a.Draft != freshDraft || !a.AgentRuntime.Workflow.PlanDraftMode || len(adoptedPanels) != 0 {
+		if a.DraftView() != freshDraft || !a.AgentRuntime.Workflow.PlanDraftMode || len(adoptedPanels) != 0 {
 			t.Fatalf("已释放草稿被拒接管不得影响新草稿与面板，draftSame=%v planDraft=%v panels=%v",
-				a.Draft == freshDraft, a.AgentRuntime.Workflow.PlanDraftMode, adoptedPanels)
+				a.DraftView() == freshDraft, a.AgentRuntime.Workflow.PlanDraftMode, adoptedPanels)
 		}
 		if got, err := st.List(context.Background()); err != nil || len(got) != 0 {
 			t.Fatalf("已释放草稿被拒接管后应删除空会话，got=%d err=%v", len(got), err)
@@ -473,12 +471,10 @@ func TestFirstTurnInvalidatedAdoptDoesNotMutateReplacedOrDisposedDraft(t *testin
 		}
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
 
-		oldDraft := &state.SessionView{
-			Queue: []session.QueueItem{
-				{ID: "q-keep", Text: "旧草稿原排队消息"},
-			},
+		oldDraft := a.CreateDraftView()
+		oldDraft.Queue = []session.QueueItem{
+			{ID: "q-keep", Text: "旧草稿原排队消息"},
 		}
-		a.Draft = oldDraft
 		a.CurrentID = ""
 		a.AgentRuntime.Workflow.PlanDraftMode = true
 
@@ -492,8 +488,8 @@ func TestFirstTurnInvalidatedAdoptDoesNotMutateReplacedOrDisposedDraft(t *testin
 		}
 		adoptCB := waitQueuedCallback(t, updates, "被替换存活草稿接管回调")
 
-		freshDraft := &state.SessionView{}
-		a.Draft = freshDraft
+		a.DetachDraftView(oldDraft)
+		freshDraft := a.CreateDraftView()
 		a.AgentRuntime.Workflow.PlanDraftMode = true
 
 		adoptCB()
@@ -502,9 +498,9 @@ func TestFirstTurnInvalidatedAdoptDoesNotMutateReplacedOrDisposedDraft(t *testin
 		})
 		a.RT.FlushDB()
 
-		if a.Draft != freshDraft || !a.AgentRuntime.Workflow.PlanDraftMode || a.CurrentID != "" || len(adoptedPanels) != 0 {
+		if a.DraftView() != freshDraft || !a.AgentRuntime.Workflow.PlanDraftMode || a.CurrentID != "" || len(adoptedPanels) != 0 {
 			t.Fatalf("被替换旧草稿转正不得改变新草稿或抢占新草稿面板，draftSame=%v planDraft=%v cur=%q panels=%v",
-				a.Draft == freshDraft, a.AgentRuntime.Workflow.PlanDraftMode, a.CurrentID, adoptedPanels)
+				a.DraftView() == freshDraft, a.AgentRuntime.Workflow.PlanDraftMode, a.CurrentID, adoptedPanels)
 		}
 		if a.Views[oldDraft.Id] != oldDraft || !a.AgentRuntime.Workflow.PlanModeBySess[oldDraft.Id] {
 			t.Fatalf("旧草稿应独立挂入 Views 并保留自身计划模式，id=%q plan=%v", oldDraft.Id, a.AgentRuntime.Workflow.PlanModeBySess[oldDraft.Id])
@@ -535,12 +531,10 @@ func TestFirstTurnNormalAdoptMigratesPanelBeforeEngineRuns(t *testing.T) {
 	}
 	tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
 
-	view := &state.SessionView{
-		Queue: []session.QueueItem{
-			{ID: "q-first", Text: "草稿期排队的第二句"},
-		},
+	view := a.CreateDraftView()
+	view.Queue = []session.QueueItem{
+		{ID: "q-first", Text: "草稿期排队的第二句"},
 	}
-	a.Draft = view
 	a.CurrentID = ""
 	tc.AdoptDraftPanel = func(newSessionID string) {
 		mu.Lock()
@@ -568,8 +562,8 @@ func TestFirstTurnNormalAdoptMigratesPanelBeforeEngineRuns(t *testing.T) {
 	if !ready {
 		t.Fatalf("首轮进入引擎调用工具前必须先完成正式会话面板过继，panels=%v runSessionIDs=%v", panels, ids)
 	}
-	if a.CurrentID != view.Id || a.History[0] != view.Id || a.Draft != nil {
-		t.Fatalf("正常接管后应绑定活跃会话并替换历史槽，cur=%q history=%v draftNil=%v", a.CurrentID, a.History, a.Draft == nil)
+	if hist, _ := a.HistorySnapshot(); a.CurrentID != view.Id || hist[0] != view.Id || a.DraftView() != nil {
+		t.Fatalf("正常接管后应绑定活跃会话并替换历史槽，cur=%q history=%v draftNil=%v", a.CurrentID, hist, a.DraftView() == nil)
 	}
 	if got, err := st.List(context.Background()); err != nil || len(got) != 1 || got[0].ID != view.Id {
 		t.Fatalf("正常首轮完成后应保留唯一正式会话，got=%+v err=%v", got, err)

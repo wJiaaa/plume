@@ -142,7 +142,7 @@ func (k NodeKind) IsControl() bool {
 }
 
 // SessionMarkSpec 描述 session_mark 原生轻槽位的声明式侧栏行装饰契约。
-// 仅允许在 Slot == SlotSessionMark 的文档上出现，经标准 ui.publish 校验与 uibatch 节流合批投递。
+// 仅允许且必须出现在 Slot == SlotSessionMark 的文档上，经标准 ui.publish 校验与 uibatch 节流合批投递。
 type SessionMarkSpec struct {
 	Tone              Tone   `json:"tone,omitempty"`
 	PillText          string `json:"pillText,omitempty"`

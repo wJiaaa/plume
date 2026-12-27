@@ -15,10 +15,10 @@ import (
 func TestStreamPaceMonotonicAndArrivalWindow(t *testing.T) {
 	t0 := time.Now()
 	var pace *StreamPace
-	n1, _ := AdvanceReplyPrefix(&pace, "hello world", false, t0, false)
-	n2, _ := AdvanceReplyPrefix(&pace, "hello world!", false, t0.Add(50*time.Millisecond), false)
+	n1, _ := AdvanceReplyPrefixFor(&pace, "hello world", false, t0, false, "word", 0)
+	n2, _ := AdvanceReplyPrefixFor(&pace, "hello world!", false, t0.Add(50*time.Millisecond), false, "word", 0)
 	if n2 < n1 {
-		t.Fatalf("AdvanceReplyPrefix 不可倒退：%d -> %d", n1, n2)
+		t.Fatalf("AdvanceReplyPrefixFor 不可倒退：%d -> %d", n1, n2)
 	}
 	arr := AppendTextArrival(nil, t0, 10)
 	arr = AppendTextArrival(arr, t0.Add(10*time.Second), 20)
@@ -34,11 +34,11 @@ func TestAnimRetainedComponentsCleanSignals(t *testing.T) {
 	textSig := ui.NewSignal("Streaming phrase for glide and swap")
 	arrSig := ui.NewSignalFunc([]TextArrival{{at: time.Unix(1_000_000, 0), chars: 12}}, nil)
 	var held ui.Reader[string]
-	var fresh *FreshMountTracker
+	var fresh *freshMountTracker
 	var wasFreshOnMount bool
 
 	tt := ui.NewTester(func() {
-		fresh = NewFreshMountTracker()
+		fresh = newFreshMountTracker()
 		wasFreshOnMount = fresh.IsFresh()
 		arrive := NewUserBubbleArriveTracker()
 		held = PlumeHeldKey(keySig, 650*time.Millisecond, false)
@@ -167,17 +167,16 @@ func TestApplyReplyEntranceLifecycleAndDedupe(t *testing.T) {
 	mounted := ui.NewSignal(true)
 	visible := ui.NewSignal(false)
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Show(mounted.Get, func() {
-				box := ui.Box().Style(s.Width(160), s.Height(30))
-				ApplyReplyEntrance(box, ReplyEntranceSpec{
-					Tracker:    tracker,
-					MsgID:      42,
-					HasVisible: visible.Get,
-					Reduced:    func() bool { return false },
-				})
-				box.Children(func() { ui.Text("hello") })
+		theme.Bind(theme.StaticReader(p))
+		ui.Show(mounted.Get, func() {
+			box := ui.Box().Style(s.Width(160), s.Height(30))
+			ApplyReplyEntrance(box, ReplyEntranceSpec{
+				Tracker:    tracker,
+				MsgID:      42,
+				HasVisible: visible.Get,
+				Reduced:    func() bool { return false },
 			})
+			box.Children(func() { ui.Text("hello") })
 		})
 	}, 200, 60)
 	tt.Frame()
@@ -267,16 +266,15 @@ func TestCountPillRollAndBounceOnCountChange(t *testing.T) {
 func TestAnimateStepArrivalAndTileStagger(t *testing.T) {
 	p := theme.Compute(false, theme.AccentBlue, 0)
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(240), s.Height(120), s.Background(p.Shell), s.Padding(12), s.Gap(8)).Children(func() {
-				step := ui.Box().Style(s.Width(180), s.Height(24), s.Background(p.Card))
-				AnimateStepArrival(step, PlumeDurationSlow, EasePlumeOut, false)
-				step.Children(func() { ui.Text("读取 motion.go") })
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(240), s.Height(120), s.Background(p.Shell), s.Padding(12), s.Gap(8)).Children(func() {
+			step := ui.Box().Style(s.Width(180), s.Height(24), s.Background(p.Card))
+			AnimateStepArrival(step, PlumeDurationSlow, EasePlumeOut, false)
+			step.Children(func() { ui.Text("读取 motion.go") })
 
-				tile := ui.Box().Style(s.Width(80), s.Height(24), s.Background(p.Card))
-				AnimateTileStaggerEnter(tile, 2, false)
-				tile.Children(func() { ui.Text("att.png") })
-			})
+			tile := ui.Box().Style(s.Width(80), s.Height(24), s.Background(p.Card))
+			AnimateTileStaggerEnter(tile, 2, false)
+			tile.Children(func() { ui.Text("att.png") })
 		})
 	}, 240, 120)
 	defer tt.Close()

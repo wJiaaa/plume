@@ -3,6 +3,8 @@
 package theme
 
 import (
+	"runtime"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -74,7 +76,12 @@ func ApplySkin(base Palette, skin SkinOverride) Palette {
 	out.HasSkin = true
 
 	out.WindowBg = pickColor(skin.WindowBg, out.WindowBg)
-	out.WindowTint = pickColor(skin.WindowTint, out.WindowBg)
+	if skin.WindowTint.A > 0 {
+		out.WindowTint = skin.WindowTint
+	} else {
+		// 皮肤未显式提供 window-tint 时沿用对应明暗的默认半透明叠色，避免回退不透明 WindowBg 遮死底层系统材质。
+		out.WindowTint = out.WindowBg.Alpha(defaultWindowTintAlpha(skin.Dark))
+	}
 	out.Shell = pickColor(skin.Shell, out.Shell)
 	out.Sidebar = pickColor(skin.Sidebar, out.Sidebar)
 	if skin.SidebarSurface.A > 0 {
@@ -177,13 +184,29 @@ func ApplySkin(base Palette, skin SkinOverride) Palette {
 }
 
 // DrawWindowBackdrop 在存在外圈渐变底纹（BackdropAlpha > 0）时于窗口根层绘制 160° Oklab 线性渐变。
-func (p Palette) DrawWindowBackdrop(painter *ui.Painter, r ui.Rect) {
-	if p.BackdropAlpha <= SnapEpsilon {
+// 当 vibrancy 为 true 时按当前平台 WindowOuterColor 透明策略缩放渐变端点，避免不透明底纹遮死底层系统材质。
+func (p Palette) DrawWindowBackdrop(painter *ui.Painter, r ui.Rect, vibrancy bool) {
+	p.DrawWindowBackdropFor(painter, r, runtime.GOOS, vibrancy)
+}
+
+// DrawWindowBackdropFor 按指定目标平台（goos，空值回退 runtime.GOOS）与材质开关绘制窗口外圈渐变，
+// 供多端渲染与跨平台单测共用。
+func (p Palette) DrawWindowBackdropFor(painter *ui.Painter, r ui.Rect, goos string, vibrancy bool) {
+	alpha := p.BackdropAlpha
+	if alpha <= SnapEpsilon {
 		return
 	}
+	if vibrancy {
+		// 因为系统材质层位于窗口根背景之下，所以启用 vibrancy 时须沿用 WindowOuterColorFor 的平台不透明度与过渡包络。
+		outer := p.WindowOuterColorFor(goos, true)
+		alpha *= float32(outer.A) / 255.0
+		if alpha <= SnapEpsilon {
+			return
+		}
+	}
 	painter.FillGradient(r, ui.LinearGradient{
-		From:  p.BackdropFrom.Alpha(p.BackdropAlpha),
-		To:    p.BackdropTo.Alpha(p.BackdropAlpha),
+		From:  p.BackdropFrom.Alpha(alpha),
+		To:    p.BackdropTo.Alpha(alpha),
 		Angle: 160,
 		Oklab: true,
 	}, 0)

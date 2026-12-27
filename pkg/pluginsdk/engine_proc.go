@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 	"sync"
@@ -423,7 +424,11 @@ func (p *peer) handleEngineTurnCancel(env pluginapi.Envelope, draining bool) err
 		ctx := withCallScope(p.sessionCtx, scope)
 		for _, fn := range handlers {
 			func() {
-				defer func() { _ = recover() }()
+				defer func() {
+					if r := recover(); r != nil {
+						p.logPanic("engine.turn_cancel", r)
+					}
+				}()
 				// engine.turn_cancel 为单向通知无响应帧，取消回调错误无需回传宿主。
 				_ = fn(ctx, body, p.host)
 			}()
@@ -446,6 +451,7 @@ type engineProcState struct {
 	closed       bool
 	stopCh       <-chan struct{}
 	wg           *sync.WaitGroup
+	panicOut     io.Writer
 }
 
 func newEngineProcState() *engineProcState {

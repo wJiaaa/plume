@@ -19,7 +19,8 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildToolbar(st *usageViewState, c *ui.Context) {
+func buildToolbar(st *usageViewState) {
+	c := ui.Current()
 	r := theme.Reader()
 
 	rangeOpts := []form.SegmentedOption{
@@ -117,11 +118,11 @@ func buildToolbar(st *usageViewState, c *ui.Context) {
 				Children: func(_ primitive.InteractiveState) {
 					ui.Icon(icons.ListFilter).Style(
 						s.Width(12.5), s.Height(12.5), s.NoShrink(true),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 					)
 					ui.Text(provLabelFn).Style(
 						s.FontSize(theme.FontSmall), s.SingleLine(true),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+						s.TextColor(s.Palette.Text),
 					)
 					action.DropdownChevron(
 						"usage-provider-chev",
@@ -132,25 +133,23 @@ func buildToolbar(st *usageViewState, c *ui.Context) {
 				},
 			})
 
-			bindProviderMenu(st, c, provBtn)
+			bindProviderMenu(st, provBtn)
 
-			ui.DynamicOn(c.Locale, func(loc string) {
-				lm := locales.In(loc)
-				searchBox := form.SearchBox(form.SearchBoxSpec{
-					BoxKey:      "usage-search-box",
-					InputKey:    "usage-search-input",
-					ClearKey:    "usage-search-clear",
-					Query:       st.querySig,
-					Label:       lm.UsageSearchPlaceholder(),
-					Placeholder: lm.UsageSearchPlaceholder(),
-					ClearLabel:  func() string { return liveMsgs(c).CommonClearSearch() },
-					Height:      theme.HeightMD,
-					OnChange: func(q string) {
-						st.scheduleSearchQuery(q)
-					},
-				})
-				searchBox.Style(s.Grow(1), s.MinWidth(180))
+			searchPlaceholderFn := func() string { return liveMsgs(c).UsageSearchPlaceholder() }
+			searchBox := form.SearchBox(form.SearchBoxSpec{
+				BoxKey:      "usage-search-box",
+				InputKey:    "usage-search-input",
+				ClearKey:    "usage-search-clear",
+				Query:       st.querySig,
+				Label:       searchPlaceholderFn,
+				Placeholder: searchPlaceholderFn,
+				ClearLabel:  func() string { return liveMsgs(c).CommonClearSearch() },
+				Height:      theme.HeightMD,
+				OnChange: func(q string) {
+					st.scheduleSearchQuery(q)
+				},
 			})
+			searchBox.Style(s.Grow(1), s.MinWidth(180))
 		})
 
 		// 第三行：自定义起止日期（仅选择「自定义」区间时展开）
@@ -191,8 +190,8 @@ type providerOption struct {
 	title func() string
 }
 
-func bindProviderMenu(st *usageViewState, c *ui.Context, anchor ui.Element) {
-	scopedPal, hasScoped := theme.Scoped()
+func bindProviderMenu(st *usageViewState, anchor ui.Element) {
+	c := ui.Current()
 	m := anchor.MenuBase(st.providerMenuOpenSig)
 	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
 	anchor.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
@@ -248,14 +247,7 @@ func bindProviderMenu(st *usageViewState, c *ui.Context, anchor ui.Element) {
 		})
 	}
 
-	m.Popup(func(panel ui.Element) {
-		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
-		if hasScoped {
-			theme.With(scopedPal, func() { renderPopup(panel) })
-			return
-		}
-		renderPopup(panel)
-	}, overlay.MenuPopupPlacement(overlay.AlignStart, false))
+	m.Popup(renderPopup, overlay.MenuPopupPlacement(overlay.AlignStart, false))
 }
 
 const customDateDebounceDelay = 300 * time.Millisecond

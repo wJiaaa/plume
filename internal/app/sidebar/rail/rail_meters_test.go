@@ -3,7 +3,6 @@ package rail
 
 import (
 	"image/color"
-	"plume/internal/ui/tokens/theme"
 	"testing"
 	"time"
 
@@ -14,11 +13,11 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestRailMetersHiddenWhenEmpty(t *testing.T) {
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	countButtons := func(readMeters func() []stateplugins.RailMeterItem) int {
@@ -90,15 +89,14 @@ func TestRailMetersDualRingHoverRefreshAndClickSettings(t *testing.T) {
 		},
 	}
 
-	p := kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(true, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Current().Root().Style(s.Background(p.WindowBg))
-			ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
-			BuildTopRightMeters(a, h, 40, 46, 1000, true)
-		})
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
+		BuildTopRightMeters(a, h, 40, 46, 1000, true)
 	}, 1000, 560)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -173,7 +171,7 @@ func TestRailMetersCapAtFour(t *testing.T) {
 		ToggleCmdK:              func() {},
 		UnreadNotificationCount: func() int { return 0 },
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -202,7 +200,7 @@ func TestRailMetersCapAtFour(t *testing.T) {
 }
 
 func TestTopRightMetersPlacementOverflowAndPopoverDownward(t *testing.T) {
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	// 场景 1：1000px 宽窗下 2 个插件应渲染在顶部右上角，且左侧栏底栏「设置」行保持纯净（不出现用量环）。
@@ -356,7 +354,7 @@ func TestRailMeterPopoverDelegatesToRenderPopover(t *testing.T) {
 		PluginSlotsHost:         PluginSlotsHost{RailMeters: func() []stateplugins.RailMeterItem { return items }},
 		UnreadNotificationCount: func() int { return 0 },
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -390,6 +388,58 @@ func TestRailMeterPopoverDelegatesToRenderPopover(t *testing.T) {
 	tester.Frame()
 	if customClicked != 1 {
 		t.Fatalf("点击插件自定义按钮应触发回调，got=%d", customClicked)
+	}
+	assertCleanRailSignals(t, tester)
+}
+
+func TestRailMeterPopoverClosesOnWindowBlur(t *testing.T) {
+	items := []stateplugins.RailMeterItem{
+		{
+			ID:        "ext:com.acme.tunnel:status",
+			PluginID:  "com.acme.tunnel",
+			SlotID:    "status",
+			Title:     "Tunnel",
+			Subtitle:  "Online",
+			Order:     10,
+			OnRefresh: func() {},
+		},
+	}
+
+	a := &state.App{}
+	h := &Host{
+		PluginSlotsHost:         PluginSlotsHost{RailMeters: func() []stateplugins.RailMeterItem { return items }},
+		UnreadNotificationCount: func() int { return 0 },
+	}
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p.Reduced = true
+
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
+		BuildTopRightMeters(a, h, 40, 16, 900, false)
+	}, 900, 560)
+	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
+	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tester.Frame()
+
+	btnRect, ok := tester.Find("Tunnel")
+	if !ok {
+		t.Fatal("未找到顶栏 Tunnel 状态按钮")
+	}
+	tester.MoveTo(ui.Point{X: btnRect.X + btnRect.W/2, Y: btnRect.Y + btnRect.H/2})
+	tester.Frame()
+	tester.Advance(140 * time.Millisecond)
+	tester.Frame()
+	if a.SessionList.RailMeter.ShownID == "" {
+		t.Fatal("悬停 140ms 后顶栏配额浮层应处于展开态")
+	}
+
+	// 窗口失焦时配额浮层必须立刻收起并清空 ShownID。
+	tester.SetWindowActive(false)
+	tester.Frame()
+	if a.SessionList.RailMeter.ShownID != "" {
+		t.Fatalf("窗口失焦后顶栏配额浮层应收起，got ShownID=%q", a.SessionList.RailMeter.ShownID)
 	}
 	assertCleanRailSignals(t, tester)
 }

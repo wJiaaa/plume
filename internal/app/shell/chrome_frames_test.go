@@ -722,7 +722,7 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 		t.Run(prof.name, func(t *testing.T) {
 			h := newHarness(t)
 			h.app.platformOS = prof.goos
-			h.app.Prefs.ReduceMotion = "off"
+			h.app.Prefs.SetReduceMotion("off")
 			h.tester.SetLocale("zh-Hans")
 			h.tester.SetTitleBar(prof.bar)
 			h.tester.Resize(1240, 760)
@@ -766,8 +766,6 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 			refreshHarnessSessions(t, h)
 			open := func(id string) func() {
 				return func() {
-					h.app.LeavePluginRailPage()
-					h.app.AgentRuntime.LeaveExtensions()
 					h.app.sessions.OpenSession(id)
 					h.notifyAll()
 					h.tester.Frame()
@@ -785,7 +783,7 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 			setUpd := func(u state.UpdateState) func() {
 				return func() {
 					h.app.HostRuntime.Upd = u
-					h.app.Signals.Notify(kit.DomainOverlays)
+					h.app.BumpUpd()
 					h.tester.Frame()
 				}
 			}
@@ -793,7 +791,7 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 			maxi := func(v bool) func() {
 				return func() {
 					panelframe.SetPanelMaximized(&h.app.panels.frame, v)
-					h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+					h.syncLayoutSignals()
 					h.tester.Frame()
 				}
 			}
@@ -1002,7 +1000,7 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 			h.settle()
 			r.winW = 740
 			h.tester.Resize(740, 700)
-			h.app.SidebarOpen = false
+			h.app.SetSidebarOpen(false)
 			h.notifyAll()
 			h.settle()
 			r.run("drawer", "窄窗打开抽屉", 28, r.click("侧栏开关"), nil)
@@ -1014,7 +1012,7 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 			th, chatID, pageKey, rt := setupChromeTSXRailHarness(t, prof, "off")
 			tr := &frameRig{t: t, h: th, prof: prof, m: m, winW: 1240}
 			th.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
-			th.app.Signals.Notify(kit.DomainOverlays)
+			th.app.BumpUpd()
 			th.settle()
 
 			toTSX := func() {
@@ -1025,8 +1023,6 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 				th.tester.Frame()
 			}
 			toChat := func() {
-				th.app.LeavePluginRailPage()
-				th.app.AgentRuntime.LeaveExtensions()
 				th.app.sessions.OpenSession(chatID)
 				th.notifyAll()
 				th.tester.Frame()
@@ -1034,7 +1030,7 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 			maxi := func(v bool) func() {
 				return func() {
 					panelframe.SetPanelMaximized(&th.app.panels.frame, v)
-					th.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+					th.syncLayoutSignals()
 					th.tester.Frame()
 				}
 			}

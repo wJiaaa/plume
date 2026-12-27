@@ -2,7 +2,11 @@
 // 零互斥锁、零 UI 指针外挂 map，并通过有界 FIFO 与 OnCleanup 回收杜绝重复决策与内存增长。
 package spawnsession
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+)
 
 const maxSettledOfferRecords = 64
 
@@ -57,7 +61,7 @@ func (c *offerCoordinator) registerClaim(windowID, paneID, sessionID, offerID st
 	return id
 }
 
-func (c *offerCoordinator) releaseClaim(id uint64) {
+func (c *offerCoordinator) releaseClaim(id uint64, ctx *ui.Context) {
 	if id == 0 {
 		return
 	}
@@ -65,7 +69,7 @@ func (c *offerCoordinator) releaseClaim(id uint64) {
 		return
 	}
 	delete(c.activeClaims, id)
-	c.scheduleNotify()
+	c.scheduleNotify(ctx)
 }
 
 func (c *offerCoordinator) isHostedByOfferView(windowID, paneID, sessionID, offerID string) bool {
@@ -215,16 +219,14 @@ func (c *offerCoordinator) notifyListeners() {
 	}
 }
 
-func (c *offerCoordinator) scheduleNotify() {
-	if len(c.listeners) == 0 {
+func (c *offerCoordinator) scheduleNotify(ctx *ui.Context) {
+	if len(c.listeners) == 0 || ctx == nil {
 		return
 	}
-	// 因为视图构建体内严禁同步写其他视图的 Signal（触发 OwnedWrites），所以挂载期通过 c.Post 延后到帧外通知。
-	if ctx := currentUIContext(); ctx != nil {
-		ctx.Post(func() {
-			c.notifyListeners()
-		})
-	}
+	// 因为视图构建体内严禁同步写其他视图的 Signal（触发 OwnedWrites），所以挂载期通过 ctx.Post 延后到帧外通知。
+	ctx.Post(func() {
+		c.notifyListeners()
+	})
 }
 
 func resetOfferCoordinator() {

@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -32,7 +33,7 @@ func collectFlatTreeRows(st *TabState, m locales.Messages, flattenSingleRoot boo
 			IsRoot: isRoot,
 			Node:   n,
 		})
-		if !n.IsDir || !n.Open {
+		if !n.IsDir || !st.isDirExpanded(n.Path) {
 			return
 		}
 		if !n.Loaded && !n.Loading {
@@ -81,7 +82,7 @@ func (a *view) buildFilesPane(ref statewf.PanelTabRef) {
 	}
 	tabID := ref.ID
 	c := ui.Current()
-	panelRev := a.app.Signals.Signal(kit.DomainPanel)
+	panelRev := a.app.PanelSignals().FilesRev
 	querySig := ui.NewSignal(st.Query)
 
 	if st.Query != st.PrevQuery {
@@ -112,7 +113,10 @@ func (a *view) buildFilesPane(ref statewf.PanelTabRef) {
 
 	// 拍档群这类页面借用面板时选了「全部项目」：没有目录可看，提示去顶部选一个。切回全部项目时面板不会重绑目录，
 	// 所以提示要盖过上一个项目留下的文件树，免得顶部写着全部项目、下面还是某个项目。
-	allProjects := func() bool { return a.app.PanelScopeAllProjects(a.ownerSessionID(st)) }
+	allProjects := func() bool {
+		_ = a.app.PanelSignals().WatchFrame()
+		return a.app.PanelScopeAllProjects(a.ownerSessionID(st))
+	}
 	ui.Show(func() bool {
 		_ = panelRev.Get()
 		return len(st.Roots) > 0 && !allProjects()
@@ -142,7 +146,7 @@ func (a *view) buildFilesPane(ref statewf.PanelTabRef) {
 			_ = panelRev.Get()
 			return allProjects()
 		}, func() {
-			kit.PanelPlaceholder(kit.PlaceholderSpec{Key: fmt.Sprintf("files-pick-project-%d", tabID), Subtitle: locales.PanelScopePickProjectFiles})
+			feedback.EmptyState(feedback.EmptySpec{Key: fmt.Sprintf("files-pick-project-%d", tabID), Subtitle: locales.PanelScopePickProjectFiles})
 		})
 	})
 }
@@ -160,8 +164,8 @@ func (a *view) buildFilesToolbar(tabID int, st *TabState, querySig *ui.Signal[st
 			ClearKey:    fmt.Sprintf("files-search-clr-%d", tabID),
 			Query:       querySig,
 			Ref:         &st.SearchInputHandle,
-			Label:       locales.FilesFilterLabel(),
-			Placeholder: locales.FilesFilterPlaceholder(),
+			Label:       locales.FilesFilterLabel,
+			Placeholder: locales.FilesFilterPlaceholder,
 			ClearLabel:  locales.FilesFilterClear,
 			OnChange: func(v string) {
 				st.Query = v
@@ -206,12 +210,12 @@ func (a *view) buildFilesSubBars(tabID int, st *TabState, panelRev *ui.Signal[ui
 		ui.Row().Key(fmt.Sprintf("files-chat-ws-bar-%d", tabID)).Style(
 			s.NoShrink(true), s.Width(s.Fill), s.Padding(6, 10), s.Gap(6),
 			s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
-			s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Card })),
+			s.Background(s.Palette.Surface),
 			s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 		).Children(func() {
 			ui.Icon(icons.FolderOpen).Style(
 				s.Width(13), s.Height(13), s.NoShrink(true),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 			)
 			c := ui.Current()
 			ui.Text(func() string {
@@ -221,7 +225,7 @@ func (a *view) buildFilesSubBars(tabID int, st *TabState, panelRev *ui.Signal[ui
 				return "临时工作区"
 			}).Tooltip(rootDir).Style(
 				s.FontSize(11.5), s.FontWeight(theme.WeightMedium),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 				s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 			)
 			kit.MiniActionButton(fmt.Sprintf("files-chat-ws-reveal-%d", tabID), icons.ExternalLink, locales.SettingsRevealInFinder, func() {
@@ -248,7 +252,7 @@ func (a *view) buildFilesSubBars(tabID int, st *TabState, panelRev *ui.Signal[ui
 		ui.Row().Key(fmt.Sprintf("files-scope-bar-%d", tabID)).Style(
 			s.NoShrink(true), s.Width(s.Fill), s.Padding(4, 10), s.Gap(6),
 			s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
-			s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Card })),
+			s.Background(s.Palette.Surface),
 			s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 		).Children(func() {
 			ui.Icon(icons.FolderOpen).Style(
@@ -263,7 +267,7 @@ func (a *view) buildFilesSubBars(tabID int, st *TabState, panelRev *ui.Signal[ui
 				return st.SearchScope
 			}).Style(
 				s.FontSize(11.5), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 			)
 			kit.MiniActionButton(fmt.Sprintf("files-scope-clr-%d", tabID), icons.Close, locales.FilesFilterClear, func() {
 				st.SearchScope = ""
@@ -300,7 +304,7 @@ func (a *view) buildFilesSubBars(tabID int, st *TabState, panelRev *ui.Signal[ui
 		ui.Row().Key(fmt.Sprintf("files-create-bar-%d", tabID)).Style(
 			s.NoShrink(true), s.Width(s.Fill), s.Padding(6, 10), s.Gap(6),
 			s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
-			s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Card })),
+			s.Background(s.Palette.Surface),
 			s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 		).Children(func() {
 			box, _ := form.TextField(form.TextFieldSpec{

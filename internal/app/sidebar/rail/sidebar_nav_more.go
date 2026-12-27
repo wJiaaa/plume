@@ -3,15 +3,16 @@ package rail
 
 import (
 	"strconv"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	sidebarext "plume/internal/app/sidebar/extensions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -21,19 +22,34 @@ import (
 func (a *view) buildTopNavMorePopover() {
 	c := ui.Current()
 	overlay.PopoverHost(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchShortcuts()
 		return a.app.SessionList.Shortcuts.TopMoreOpen
-	}, overlay.PopoverHostOptions{}, func() {
-		// 溢出项标题来自按语言构建的目录，语言作键随切换重建菜单，body 不再直接读语言。
-		ui.DynamicOn(func() ui.Font {
-			return ui.Font{Family: c.Theme().Font, Size: 13, Weight: int(theme.WeightMedium), Lang: c.Locale()}
-		}, func(font ui.Font) {
-			st := &a.app.SessionList.Shortcuts
+	}, func() {
+		// 溢出项标题与可见集合在键函数内追踪，body 用键里的语言与宽度并跳过重复偏好追踪。
+		type topNavMoreKey struct {
+			font     ui.Font
+			availW   float32
+			overflow string
+		}
+		ui.DynamicOn(func() topNavMoreKey {
+			font := ui.Font{Family: c.Theme().Font, Size: 13, Weight: int(theme.WeightMedium), Lang: c.Locale()}
 			m := locales.In(font.Lang)
 			topNav, _ := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
 			availW := max(float32(0), a.resolvedSidebarInnerWidth()-20)
 			_, overflow := partitionTopNavItems(topNav, availW, state.SidebarTopNavMaxVisible, font)
+			var b strings.Builder
+			for _, it := range overflow {
+				b.WriteString(it.ID + "=" + it.Title + ",")
+			}
+			return topNavMoreKey{font: font, availW: availW, overflow: b.String()}
+		}, func(k topNavMoreKey) {
+			st := &a.app.SessionList.Shortcuts
+			m := locales.In(k.font.Lang)
+			topNav := ui.Untrack(func() []sidebarShortcutItem {
+				tn, _ := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
+				return tn
+			})
+			_, overflow := partitionTopNavItems(topNav, k.availW, state.SidebarTopNavMaxVisible, k.font)
 			if len(overflow) == 0 {
 				st.TopMoreOpen = false
 				return
@@ -43,7 +59,7 @@ func (a *view) buildTopNavMorePopover() {
 				Slot: state.SidebarNavSlotTopBar, Anchor: st.TopMoreHandle, Placement: overlay.PlacementBottom, Items: overflow,
 				OnClose: func() {
 					st.TopMoreOpen, st.TopMoreClosedAt = false, ui.Current().Now()
-					a.app.Signals.Notify(kit.DomainOverlays)
+					a.app.SidebarSignals().BumpShortcuts()
 				},
 			})
 		})
@@ -53,14 +69,30 @@ func (a *view) buildTopNavMorePopover() {
 func (a *view) buildShortcutListMorePopover() {
 	c := ui.Current()
 	overlay.PopoverHost(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchShortcuts()
 		return a.app.SessionList.Shortcuts.ListMoreOpen
-	}, overlay.PopoverHostOptions{}, func() {
-		ui.DynamicOn(c.Locale, func(loc string) {
-			st := &a.app.SessionList.Shortcuts
+	}, func() {
+		type listMoreKey struct {
+			loc      string
+			overflow string
+		}
+		ui.DynamicOn(func() listMoreKey {
+			loc := c.Locale()
 			m := locales.In(loc)
 			_, shortcuts := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
+			_, overflow := partitionShortcutListItems(shortcuts, state.SidebarShortcutMaxVisible, false)
+			var b strings.Builder
+			for _, it := range overflow {
+				b.WriteString(it.ID + "=" + it.Title + ",")
+			}
+			return listMoreKey{loc: loc, overflow: b.String()}
+		}, func(k listMoreKey) {
+			st := &a.app.SessionList.Shortcuts
+			m := locales.In(k.loc)
+			shortcuts := ui.Untrack(func() []sidebarShortcutItem {
+				_, sc := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
+				return sc
+			})
 			_, overflow := partitionShortcutListItems(shortcuts, state.SidebarShortcutMaxVisible, false)
 			if len(overflow) == 0 {
 				st.ListMoreOpen = false
@@ -71,7 +103,7 @@ func (a *view) buildShortcutListMorePopover() {
 				Slot: state.SidebarNavSlotShortcutList, Anchor: st.ListMoreHandle, Placement: overlay.PlacementRight, Items: overflow,
 				OnClose: func() {
 					st.ListMoreOpen, st.ListMoreClosedAt = false, ui.Current().Now()
-					a.app.Signals.Notify(kit.DomainOverlays)
+					a.app.SidebarSignals().BumpShortcuts()
 				},
 			})
 		})
@@ -88,7 +120,6 @@ type navOverflowSpec struct {
 
 func (a *view) buildNavOverflowMenu(cfg navOverflowSpec) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	spec := overlay.PopoverSpec{
 		Key:       cfg.Key,
 		Anchor:    cfg.Anchor,
@@ -133,15 +164,15 @@ func (a *view) buildNavOverflowMenu(cfg navOverflowSpec) {
 								}
 								return s.Of(s.TextColor(iconFg), s.GroupHover(s.TextColor(cur.Ink)), s.GroupPressed(s.TextColor(cur.Ink)))
 							}),
-						).Children(func() { kit.AnimatedIconGroup(rowKey+"-ic", it.Icon, 15, s.Color{}) })
+						).Children(func() { action.AnimatedIconGroup(rowKey+"-ic", it.Icon, 15, s.Color{}) })
 						ui.Text(it.Title).Style(
 							s.FontSize(theme.FontControl), s.FontWeight(weight),
-							s.TextColor(ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+							s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 						)
 						if it.BadgeCount > 0 {
 							buildShortcutBadgePill(rowKey+"-badge", it.BadgeCount, it.BadgeDanger)
 						} else if active {
-							ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(ink))
+							ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Text))
 						}
 					})
 				})
@@ -234,7 +265,7 @@ func buildAnimatedShortcutRigidSlot(
 func (a *view) buildAnimatedShortcutMoreSlot(keyPrefix string, snapMemo *ui.Memo[*shortcutListSnap]) {
 	r := theme.Reader()
 	wantMoreFn := func() bool { return snapMemo.Get().wantMore }
-	moreP := anim.AnimateToOrJump(func() float32 {
+	moreP := theme.AnimateToOrJump(func() float32 {
 		if wantMoreFn() {
 			return 1
 		}
@@ -263,8 +294,8 @@ func (a *view) buildShortcutListMoreRow(r ui.Reader[theme.Palette], keyPrefix st
 	hoveredSig, pressedSig := ui.NewSignal(false), ui.NewSignal(false)
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	activeState := func() (activeTitle string, badgeSum, overflowCount int, active bool) {
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.WatchStageNav()
+		_ = a.app.SidebarSignals().WatchShortcuts()
 		ov, cnt := overflowFn()
 		activeTitle, badgeSum = overflowHasActiveAndBadge(ov, a.isShortcutActive)
 		return activeTitle, badgeSum, cnt, activeTitle != "" || st.ListMoreOpen
@@ -286,12 +317,12 @@ func (a *view) buildShortcutListMoreRow(r ui.Reader[theme.Palette], keyPrefix st
 	).Ref(&st.ListMoreHandle)
 	shell.OnHover(func(in bool) { hoveredSig.Set(in) })
 
-	pillP := anim.AnimateToOrJump(func() float32 {
+	pillP := theme.AnimateToOrJump(func() float32 {
 		if activeTitle, _, _, _ := activeState(); activeTitle != "" {
 			return 1
 		}
 		return 0
-	}, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}, func() bool { return a.app.ReduceMotion() || r.Get().Reduced })
+	}, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut}, func() bool { return a.app.ReduceMotion() || r.Get().Reduced })
 
 	shell.Children(func() {
 		btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
@@ -317,7 +348,7 @@ func (a *view) buildShortcutListMoreRow(r ui.Reader[theme.Palette], keyPrefix st
 					}
 					return cur.Icon
 				})).Children(func() {
-					kit.AnimatedIcon(rowKey+"-icon", icons.MoreHorizontal, 15, s.Color{}, func() bool { return interactiveFn() && hoveredSig.Get() })
+					action.AnimatedIcon(rowKey+"-icon", icons.MoreHorizontal, 15, s.Color{}, func() bool { return interactiveFn() && hoveredSig.Get() })
 				})
 				ui.Text(func() string {
 					if activeTitle, _, _, _ := activeState(); activeTitle != "" {
@@ -374,18 +405,17 @@ func (a *view) prepareNavActivation() {
 	win.CloseTransientPopovers()
 	a.app.SessionList.Shortcuts.ExitAllEditModes()
 	a.app.CloseSettings()
-	win.CmdK.Open = false
-	win.SyncCmdKSignals()
+	win.CmdK.Close()
 }
 
 func (a *view) finishNavActivation(closeCompactDrawer bool) {
-	sidebarext.SyncRailNavState(&a.app.AgentRuntime.SidebarNav)
 	if closeCompactDrawer {
 		if winW := ui.Current().Size().Peek().Width; winW > 0 && winW < kit.CompactWindowWidth {
-			a.app.SidebarOpen = false
+			a.app.SetSidebarOpen(false)
 		}
 	}
-	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays, kit.DomainLayout)
+	a.app.SyncStageNav()
+	a.app.SidebarSignals().BumpShortcuts()
 }
 
 func (a *view) activateNavItem(id string) {

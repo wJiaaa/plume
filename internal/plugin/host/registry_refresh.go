@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/plugin/host/trust"
@@ -550,40 +551,72 @@ func (h *Host) stopInstances(toCancels []context.CancelFunc, toGraceful, toForce
 // CurrentLocale 返回宿主当前解析后的界面语言（zh-Hans 或 en），供新启动插件注入 PLUME_LOCALE。
 func (h *Host) CurrentLocale() string {
 	if h != nil {
-		if v, ok := h.locale.Load().(string); ok && v != "" {
-			return v
+		if v := h.locale.Load(); v != nil {
+			return *v
 		}
 	}
 	return pluginapi.LocaleZhHans
 }
 
-// SetLocale 更新宿主当前界面语言，并向全部已运行的外部插件单向广播 state.sync(scope="locale")，绝不冷启未运行插件。
+// SetLocale 同步发布启动语言，合并在途变更并仅通知就绪实例。
 func (h *Host) SetLocale(ctx context.Context, locale string) {
-	if h == nil || h.closed.Load() {
+	if h == nil || (ctx != nil && ctx.Err() != nil) {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.draining.Load() || h.closed.Load() {
 		return
 	}
 	norm := pluginapi.NormalizeLocale(locale)
-	h.locale.Store(norm)
+	h.locale.Store(&norm)
+	if len(h.allInsts) > 0 && !h.localeSending {
+		h.localeSending = true
+		h.startWG.Add(1)
+		go h.broadcastLocale()
+	}
+}
+
+func (h *Host) broadcastLocale() {
+	defer h.startWG.Done()
+	for {
+		// 语言与实例列表必须一起取快照，避免旧值发到刚刚重开的实例。
+		h.mu.RLock()
+		locale := h.locale.Load()
+		var ready []*runningInstance
+		for _, ep := range h.externals {
+			ep.mu.Lock()
+			if ep.state == StateReady && ep.activeInst != nil {
+				ready = append(ready, ep.activeInst)
+			}
+			ep.mu.Unlock()
+		}
+		h.mu.RUnlock()
+
+		ctx, cancel := context.WithTimeout(h.wakeCtx, 3*time.Second)
+		for _, inst := range ready {
+			if err := inst.sendLocale(ctx, *locale); err != nil && !h.draining.Load() {
+				h.reportDiagnostic("state.sync:locale", inst.plugin.id, err)
+			}
+		}
+		cancel()
+		h.mu.Lock()
+		// 即使切回原语言，中间启动的实例也可能持有不同初值。
+		if h.draining.Load() || h.locale.Load() == locale {
+			h.localeSending = false
+			h.mu.Unlock()
+			return
+		}
+		h.mu.Unlock()
+	}
+}
+
+func (inst *runningInstance) sendLocale(ctx context.Context, locale string) error {
 	raw, err := json.Marshal(struct {
 		Locale string `json:"locale"`
-	}{Locale: norm})
+	}{Locale: locale})
 	if err != nil {
-		return
+		return err
 	}
-	body := pluginapi.StateSyncBody{Scope: pluginapi.StateScopeLocale, Data: raw}
-	h.mu.RLock()
-	insts := make([]*runningInstance, 0, len(h.externals))
-	for _, ep := range h.externals {
-		ep.mu.Lock()
-		if ep.state == StateReady && ep.activeInst != nil {
-			insts = append(insts, ep.activeInst)
-		}
-		ep.mu.Unlock()
-	}
-	h.mu.RUnlock()
-	for _, inst := range insts {
-		if inst.transport != nil {
-			_ = inst.transport.SendStateSync(ctx, body)
-		}
-	}
+	return inst.transport.SendStateSync(ctx, pluginapi.StateSyncBody{Scope: pluginapi.StateScopeLocale, Data: raw})
 }

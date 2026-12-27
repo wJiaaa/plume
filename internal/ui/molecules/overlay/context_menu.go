@@ -126,7 +126,7 @@ func (c *PointMenuController[T]) Host(key string, width float32, body func(data 
 			return ""
 		}
 		return fmt.Sprintf("%s-%d", key, st.Seq)
-	}, PopoverHostOptions{}, func(activeKey string) {
+	}, func(activeKey string) {
 		st := c.sig.Peek()
 		if st == nil {
 			return

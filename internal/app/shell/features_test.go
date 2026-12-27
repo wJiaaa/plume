@@ -261,8 +261,8 @@ func TestThinkingBlockRetryContextMeterAndContinue(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	chatmodelmenu.ChooseModel(&h.app.App, &h.app.chat.modelmenu, 0) // 模型 A，400K 上下文
-	h.app.Prefs.ThinkingEffort = string(llm.ThinkingMedium)
-	h.app.Prefs.ShowThinking = true
+	h.app.Prefs.SetThinkingEffort(string(llm.ThinkingMedium))
+	h.app.Prefs.SetShowThinking(true)
 
 	retryGate := make(chan struct{})
 	finishGate := make(chan struct{})
@@ -481,7 +481,7 @@ func TestAttachmentsPerSessionDraftAndInputHistory(t *testing.T) {
 		t.Fatal("应成功粘贴剪贴板图片")
 	}
 	h.app.Composer.Input = "未发草稿"
-	h.app.Signals.Notify(kit.DomainComposer)
+	h.app.Composer.ComposerSignals().BumpDraft()
 	h.settle()
 	if len(h.app.Composer.Attachments) != 2 {
 		t.Fatalf("应挂上 2 个附件，实际 %d", len(h.app.Composer.Attachments))
@@ -509,7 +509,8 @@ func TestAttachmentsPerSessionDraftAndInputHistory(t *testing.T) {
 	h.app.Composer.Input = ""
 	h.app.Composer.Attachments = nil
 	h.app.Composer.PendingFocus = true
-	h.app.Signals.Notify(kit.DomainComposer)
+	h.app.Composer.ComposerSignals().PushDraftSync("", false, false, false)
+	h.app.Composer.ComposerSignals().BumpDraft()
 	h.settle()
 	h.tester.Key(0, ui.KeyUp)
 	h.tester.Frame()
@@ -550,25 +551,23 @@ func TestCmdKNotificationsSettingsAndDeepLink(t *testing.T) {
 	// Cmd+K 打开命令面板并按关键字跳转到目标会话。
 	h.tester.Key(ui.Cmd, ui.KeyK)
 	h.settle()
-	if !h.app.MainWindow().CmdK.Open {
+	if !h.app.MainWindow().CmdK.IsOpen() {
 		t.Fatal("按 Cmd+K 应打开命令面板")
 	}
-	h.app.MainWindow().CmdK.Query = "命令面板目标"
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.MainWindow().CmdK.SetQuery("命令面板目标")
 	h.tester.Frame()
 	if err := h.tester.Click("命令面板目标会话"); err != nil {
 		t.Fatalf("命令面板应筛出目标会话：%v", err)
 	}
 	h.settle()
-	if h.app.CurrentID != s1.ID || h.app.MainWindow().CmdK.Open {
-		t.Fatalf("点击命令面板项应切换会话并关闭面板：current=%q open=%v", h.app.CurrentID, h.app.MainWindow().CmdK.Open)
+	if h.app.CurrentID != s1.ID || h.app.MainWindow().CmdK.IsOpen() {
+		t.Fatalf("点击命令面板项应切换会话并关闭面板：current=%q open=%v", h.app.CurrentID, h.app.MainWindow().CmdK.IsOpen())
 	}
 
 	// 通知菜单浮层逻辑保留：直接开启通知浮层仍能展示待查看失败会话并点击跳转。
 	h.app.sessions.OpenSession("")
 	sidebarsess.SetSessionActivity(&h.app.App, s1.ID, state.ActivityFailed)
-	h.app.MainWindow().NotifyOpen = true
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.MainWindow().SetNotifyOpen(true)
 	h.settle()
 	if !h.tester.HasText("执行失败") {
 		t.Fatalf("通知菜单应显示失败会话，画面上是 %q", h.tester.Texts())
@@ -582,16 +581,13 @@ func TestCmdKNotificationsSettingsAndDeepLink(t *testing.T) {
 	}
 
 	// 设置 › 常规 & 存储 & 已归档搜索和清空。
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecGeneral
-	h.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+	h.app.OpenSettings(state.SecGeneral)
 	h.settle()
 	if !h.tester.HasText("智能标题总结") || !h.tester.HasText("请求重试") || !h.tester.HasText("运行时防止休眠") {
 		t.Fatalf("常规设置页缺少关键项，画面上是 %q", h.tester.Texts())
 	}
 
-	h.app.Settings.SettingsSection = state.SecStorage
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.OpenSettings(state.SecStorage)
 	setstorage.RefreshStorageInfo(&h.app.App)
 	h.applyUntil("加载存储统计", func() bool { return h.app.Settings.StorageLoaded })
 	h.settle()
@@ -600,15 +596,13 @@ func TestCmdKNotificationsSettingsAndDeepLink(t *testing.T) {
 	}
 
 	// 已归档页面：筛选 + 清空全部确认。
-	h.app.Settings.SettingsSection = state.SecArchived
-	h.app.Settings.ArchivedQuery = "阿尔法"
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.OpenSettings(state.SecArchived)
+	h.app.Settings.SetArchivedQuery("阿尔法")
 	h.settle()
 	if !h.tester.HasText("旧归档阿尔法") || h.tester.HasText("旧归档贝塔") {
 		t.Fatalf("已归档搜索筛选异常，画面上是 %q", h.tester.Texts())
 	}
-	h.app.Settings.ArchivedQuery = ""
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.Settings.SetArchivedQuery("")
 	h.settle()
 	if err := h.tester.Click("清空全部"); err != nil {
 		t.Fatal(err)

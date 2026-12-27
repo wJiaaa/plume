@@ -2,6 +2,8 @@
 package rail
 
 import (
+	"encoding/json"
+	"os"
 	"testing"
 	"time"
 
@@ -12,17 +14,19 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
+	storageprefs "plume/internal/infra/storage/prefs"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestSidebarLiveZeroRebuildDuringResizes(t *testing.T) {
 	a := &state.App{
 		CurrentID:   "sess-resize-side",
 		SidebarOpen: true,
-		Prefs:       state.Preferences{SidebarWidth: 260},
+		Prefs:       state.NewPrefsStore(state.Preferences{SidebarWidth: 260}),
 		Sessions:    []session.Summary{{ID: "sess-resize-side", Title: "侧栏拖拽零重建"}},
 	}
 	h := &Host{}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	sideWSig := ui.NewSignal(float32(260))
@@ -65,14 +69,14 @@ func TestCollapsedProjectsShowsChevronAndLongTitleClearsAge(t *testing.T) {
 		a := &state.App{
 			CurrentID:   "s-long",
 			SidebarOpen: true,
-			Prefs:       prefs,
+			Prefs:       state.NewPrefsStore(prefs),
 			Projects:    []project.Project{{ID: "p1", Name: "示例项目", Path: "/tmp/demo"}},
 			Sessions: []session.Summary{
 				{ID: "s-proj", Title: "项目内会话", ProjectID: "p1", UpdatedAt: now.Add(-2 * time.Hour).UnixMilli()},
 				{ID: "s-long", Title: longTitle, UpdatedAt: now.Add(-4 * time.Hour).UnixMilli()},
 			},
 		}
-		p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+		p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 		p.Reduced = true
 		tt := ui.NewTester(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Sidebar)).Children(func() {
@@ -148,10 +152,10 @@ func TestSidebarLiveCollapseAndReopenKeepsTreeMounted(t *testing.T) {
 	a := &state.App{
 		CurrentID:   "sess-keep-mounted",
 		SidebarOpen: true,
-		Prefs:       state.Preferences{SidebarWidth: 260},
+		Prefs:       state.NewPrefsStore(state.Preferences{SidebarWidth: 260}),
 		Sessions:    []session.Summary{{ID: "sess-keep-mounted", Title: "侧栏收展保活"}},
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	openProg := ui.NewSignal(float32(1))
@@ -177,17 +181,15 @@ func TestSidebarLiveCollapseAndReopenKeepsTreeMounted(t *testing.T) {
 		t.Fatalf("展开态应可见会话标题，texts=%q", tester.Texts())
 	}
 
-	a.SidebarOpen = false
+	a.SetSidebarOpen(false)
 	openProg.Set(0)
-	a.Signals.Notify(kit.DomainSidebar)
 	tester.Frame()
 	if _, ok := tester.Find("侧栏收展保活"); ok {
 		t.Fatalf("完全收起态不应向无障碍树/Tester 暴露隐藏侧栏文案，texts=%q", tester.Texts())
 	}
 
-	a.SidebarOpen = true
+	a.SetSidebarOpen(true)
 	openProg.Set(1)
-	a.Signals.Notify(kit.DomainSidebar)
 	tester.Frame()
 	if _, ok := tester.Find("侧栏收展保活"); !ok {
 		t.Fatalf("重新展开后应恢复可见会话标题，texts=%q", tester.Texts())
@@ -205,4 +207,74 @@ func absInt(v int) int {
 		return -v
 	}
 	return v
+}
+
+func TestSidebarResizerDoubleClickResetsOnceAndPersistsDefault(t *testing.T) {
+	dataDir := t.TempDir()
+	prefsWriter := storageprefs.NewWriter(dataDir, nil)
+	a := &state.App{
+		SidebarOpen: true,
+		Prefs:       state.NewPrefsStore(state.Preferences{SidebarWidth: 320}),
+		RT: &state.Runtime{
+			Data: &state.DataHub{PrefsWriter: prefsWriter},
+		},
+	}
+	h := &Host{}
+	widthSig := ui.NewSignal(float32(320))
+	activeSig := ui.NewSignal(false)
+	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	pal.Reduced = true
+
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildSidebarResizer(a, h, 1200, 320, 420, 1, 0, widthSig, activeSig)
+		})
+	}, 1200, 720)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	revBefore := a.MainWindow().Layout.SidebarWidthRev.Peek()
+	resizerPt := ui.Point{X: 320, Y: 200}
+	tt.PressButton(resizerPt, 0, 2)
+	tt.Release(resizerPt)
+	tt.Frame()
+
+	revAfter := a.MainWindow().Layout.SidebarWidthRev.Peek()
+	if revAfter-revBefore != 1 {
+		t.Fatalf("双击复位侧栏宽度应仅递增一次 SidebarWidthRev：before=%d after=%d", revBefore, revAfter)
+	}
+	if got := a.Prefs.SidebarWidth(); got != kit.SidebarDefaultWidth {
+		t.Fatalf("双击复位后偏好侧栏宽度应为默认 %.0f，got=%.0f", kit.SidebarDefaultWidth, got)
+	}
+	if got := widthSig.Peek(); got != kit.SidebarDefaultWidth {
+		t.Fatalf("双击复位后响应式宽度信号应为默认 %.0f，got=%.0f", kit.SidebarDefaultWidth, got)
+	}
+
+	// 关闭写队列后核对 preferences.json 已持久化默认侧栏宽度。
+	prefsWriter.Close()
+	raw, err := os.ReadFile(storageprefs.Path(dataDir))
+	if err != nil {
+		t.Fatalf("读取持久化偏好文件失败：%v", err)
+	}
+	var saved state.Preferences
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatalf("解析持久化偏好 JSON 失败：%v", err)
+	}
+	if saved.SidebarWidth != kit.SidebarDefaultWidth {
+		t.Fatalf("持久化偏好 SidebarWidth 应为 %.0f，got=%.0f", kit.SidebarDefaultWidth, saved.SidebarWidth)
+	}
+
+	// 双击复位后立即拖拽调宽仍应正常工作，确认 resetting 守卫已被清零。
+	dragStart := ui.Point{X: kit.SidebarDefaultWidth, Y: 200}
+	dragEnd := ui.Point{X: kit.SidebarDefaultWidth + 40, Y: 200}
+	tt.Press(dragStart, 0)
+	tt.MoveTo(dragEnd)
+	tt.Release(dragEnd)
+	tt.Frame()
+	if got := a.Prefs.SidebarWidth(); got != kit.SidebarDefaultWidth+40 {
+		t.Fatalf("复位后继续拖拽调宽应正常生效：want=%.0f got=%.0f", kit.SidebarDefaultWidth+40, got)
+	}
+	assertCleanRailSignals(t, tt)
 }

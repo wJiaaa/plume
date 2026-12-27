@@ -57,6 +57,7 @@ type managerState struct {
 	termRelays                                                                      map[termRelayKey]*ptyRelay
 	focusedTermSurfaces                                                             map[string]int
 	surfaceOverlays                                                                 map[string]surfaceOverlayState
+	surfaceModals                                                                   map[string]surfaceModalState
 	viewCache                                                                       map[viewCacheKey]any
 	flushWaiters                                                                    map[string]chan struct{}
 	flushingPages                                                                   map[*mygo.Page]*surfaceInstance
@@ -75,7 +76,7 @@ func newManagerState() *managerState {
 		nativeInstances: map[string]*nativeViewInstance{}, nativeClearSeq: map[string]uint64{},
 		revokedInstanceGens: map[string]map[string]uint64{}, lastPanelMounts: map[string]panelMountIdentity{},
 		termRelays: map[termRelayKey]*ptyRelay{}, focusedTermSurfaces: map[string]int{}, surfaceOverlays: map[string]surfaceOverlayState{},
-		viewCache: map[viewCacheKey]any{},
+		surfaceModals: map[string]surfaceModalState{}, viewCache: map[viewCacheKey]any{},
 	}
 }
 

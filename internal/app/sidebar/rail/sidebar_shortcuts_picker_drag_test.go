@@ -12,9 +12,9 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestSidebarCustomizerDragCrossZoneEmptyListPlacementAndKeyboard(t *testing.T) {
@@ -36,7 +36,7 @@ func TestSidebarCustomizerDragCrossZoneEmptyListPlacementAndKeyboard(t *testing.
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -142,7 +142,7 @@ func TestSidebarCustomizerDragCrossZoneEmptyListPlacementAndKeyboard(t *testing.
 
 	// 6. 空快捷列表拖入：清空快捷列表后将顶栏「主机监控」拖入空快捷列表区，应成功固定进快捷列表。
 	a.Prefs.SetSidebarShortcuts([]string{})
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 	if !tester.HasText("暂无固定快捷项") {
 		t.Fatalf("空快捷列表应展示空提示，texts=%q", tester.Texts())
@@ -178,7 +178,7 @@ func TestSidebarCustomizerCrossZoneDropExpandsRealSidebarRowNonReduced(t *testin
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 
 	tester := ui.NewTester(func() {
@@ -197,7 +197,8 @@ func TestSidebarCustomizerCrossZoneDropExpandsRealSidebarRowNonReduced(t *testin
 	fx.setEnabled("plume.image", true)
 	fx.setEnabled("com.plumeai.scheduled", true)
 	fx.setEnabled("plume.pr", true)
-	a.Signals.Notify(kit.DomainPlugins, kit.DomainSidebar)
+	a.PluginsSignals().BumpCatalog()
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 	tester.Advance(400 * time.Millisecond)
 	tester.Frame()
@@ -209,7 +210,7 @@ func TestSidebarCustomizerCrossZoneDropExpandsRealSidebarRowNonReduced(t *testin
 
 	// 打开浮层并将顶栏「主机监控」跨区拖至快捷列表「画廊」上方
 	a.SessionList.Shortcuts.TopNavPickerOpen = true
-	a.Signals.Notify(kit.DomainOverlays)
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 	tester.Frame()
 

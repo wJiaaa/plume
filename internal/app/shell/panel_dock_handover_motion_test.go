@@ -19,10 +19,10 @@ import (
 	"github.com/egoist/mygo/ui"
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 )
 
 func countVisiblePlanCards(h *harness, stepMarker string) int {
@@ -41,14 +41,13 @@ func countVisiblePlanCards(h *harness, stepMarker string) int {
 func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testing.T) {
 	h := newHarness(t)
 	h.tester.Resize(1360, 860)
-	h.app.SidebarOpen = true
-	h.app.Prefs.SidebarWidth = 220
-	h.app.Prefs.ReduceMotion = "off"
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
+	h.app.SetSidebarOpen(true)
+	h.app.Prefs.SetSidebarWidth(220)
+	h.app.Prefs.SetReduceMotion("off")
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	envPrefs := h.app.Prefs.EnvironmentCardPrefs()
 	envPrefs.Open = true
-	h.app.Prefs.EnvironmentCard = &envPrefs
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.SetEnvironmentCardPrefs(envPrefs)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	cwd := t.TempDir()
@@ -91,11 +90,9 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 			Timestamp:  now - 5000,
 		},
 	})
-	for i := range h.app.Sessions {
-		if h.app.Sessions[i].ID == seeded.ID {
-			h.app.Sessions[i].CWD = cwd
-		}
-	}
+	h.app.PatchSessionSummary(seeded.ID, func(s *session.Summary) {
+		s.CWD = cwd
+	})
 	h.app.sessions.OpenSession(seeded.ID)
 	h.applyUntil("加载交接测试会话", func() bool {
 		v := h.app.CurrentView()
@@ -105,14 +102,14 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 	cp := h.app.PrimaryPane()
 
 	// 初始：打开右侧面板（宽 ~520px，导致 stageW < 1000，计划卡停靠在底部输入框上方）。
-	h.app.Prefs.PanelWidth = 520
+	h.app.Prefs.SetPanelWidth(520)
 	_, _ = h.app.panelCtrl.Open(panelframe.OpenRequest{
 		Kind:      state.PanelFiles,
 		Scope:     statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: seeded.ID},
 		Title:     "Files",
 		OpenPanel: true,
 	})
-	h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainChat, kit.DomainOverlays)
+	h.notifyAll()
 	for range 35 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -120,8 +117,8 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 
 	envSt := &h.app.MainWindow().EnvCard
 	laneW := envSt.DockLaneWidth()
-	if envSt.RightPlanDocked {
-		t.Fatalf("初始面板打开（窄舞台）时 RightPlanDocked 应为 false")
+	if envSt.PeekRightPlanDocked() {
+		t.Fatalf("初始面板打开（窄舞台）时 PeekRightPlanDocked 应为 false")
 	}
 	saveShellAudit := func(name string) {
 		dir := strings.TrimSpace(os.Getenv("PLUME_VISUAL_AUDIT_DIR"))
@@ -139,7 +136,7 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 	// 1. 触发关闭右侧面板（520 -> 0，舞台变宽 >= 1000，揭示 EnvCard + 计划卡移交右侧）。
 	startMainW := cp.EnsureMainColWidth().Peek()
 	panelframe.TogglePanel(&h.app.panels.frame)
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	h.syncLayoutSignals()
 
 	prevMainW := startMainW
 	maxPanelTarget := float32(520)
@@ -180,11 +177,11 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 				}
 			}
 			t.Fatalf("关面板第 %d 帧出现双计划卡重影：visiblePlanCards=%d ho=%+v envDocked=%v rightPlanDocked=%v compAlive=%v rightAlive=%v hits=%q",
-				step, cards, ho, envSt.DockedActive, envSt.RightPlanDocked, envSt.IsComposerPlanAlive(), envSt.IsRightPlanAlive(), hits)
+				step, cards, ho, envSt.PeekDockedActive(), envSt.PeekRightPlanDocked(), envSt.IsComposerPlanAlive(), envSt.IsRightPlanAlive(), hits)
 		}
 	}
-	if !envSt.RightPlanDocked || !envSt.DockedActive {
-		t.Fatalf("关面板落定后 RightPlanDocked 与 DockedActive 均应为 true（rightPlan=%v docked=%v）", envSt.RightPlanDocked, envSt.DockedActive)
+	if !envSt.PeekRightPlanDocked() || !envSt.PeekDockedActive() {
+		t.Fatalf("关面板落定后 PeekRightPlanDocked 与 PeekDockedActive 均应为 true（rightPlan=%v docked=%v）", envSt.PeekRightPlanDocked(), envSt.PeekDockedActive())
 	}
 	if os.Getenv("PLUME_VISUAL_AUDIT_DIR") != "" && !midSaved {
 		t.Fatalf("关闭右侧面板未捕获到真实过渡中间帧（120 < curPanelW < 380），可能动效被意外跳过")
@@ -197,8 +194,7 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 	// 2. 触发重新打开右侧面板（0 -> 520，停靠栏让位淡出 + 计划卡错峰移回底部）。
 	prevMainW = cp.EnsureMainColWidth().Peek()
 	panelframe.OpenPanel(&h.app.panels.frame)
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
-
+	h.syncLayoutSignals()
 	for step := range 45 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -227,8 +223,8 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 			t.Fatalf("开面板第 %d 帧出现双计划卡重影：visiblePlanCards=%d", step, cards)
 		}
 	}
-	if envSt.RightPlanDocked {
-		t.Fatalf("开面板落定后 RightPlanDocked 应归为 false")
+	if envSt.PeekRightPlanDocked() {
+		t.Fatalf("开面板落定后 PeekRightPlanDocked 应归为 false")
 	}
 	if cards := countVisiblePlanCards(h, stepMarker); cards != 1 {
 		t.Fatalf("开面板落定后应稳定渲染 1 张底部计划卡，实际 %d", cards)
@@ -236,7 +232,7 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 
 	// 3. 中途反手打断测试：关面板滑到第 3 帧（~48ms）立即反手重新打开，验证零双栏碰撞、零双计划卡重影。
 	panelframe.TogglePanel(&h.app.panels.frame)
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	h.syncLayoutSignals()
 	for step := range 3 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -251,7 +247,7 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 		}
 	}
 	panelframe.OpenPanel(&h.app.panels.frame)
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	h.syncLayoutSignals()
 	for step := range 40 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()

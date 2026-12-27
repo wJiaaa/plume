@@ -39,8 +39,8 @@ func TestRootProvidersVaultZeroPlaintextAndModelEditorImageOutputLabel(t *testin
 	}
 
 	// 2. 验证模型编辑器中「图像生成」与「视觉输入」文案独立，不再重复显示两个「视觉输入」。
-	h.app.Settings.SettingsSection = state.SecModels
-	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetOpen(true)
 	setproviders.SelectSettingsProvider(&h.app.App, "openai")
 	h.app.Settings.SettingsModels.OpenModelModal(h.app.Providers[0], &h.app.Providers[0].Models[0])
 	h.tester.Frame()
@@ -50,8 +50,9 @@ func TestRootProvidersVaultZeroPlaintextAndModelEditorImageOutputLabel(t *testin
 	}
 
 	// 3. 验证输入待提交 API Key 后点击「显示密钥」可安全预览不清空草稿，点「保存」加密落盘，点「清除已保存密钥」删除 Vault 密文。
-	h.app.Settings.SettingsModels.ModelModal = nil
+	h.app.Settings.SettingsModels.SetModelModal(nil)
 	h.app.Settings.SettingsModels.DraftAPIKey = "sk-draft-preview"
+	h.app.Settings.SettingsModels.BumpPageRev()
 	h.tester.Frame()
 	h.settle()
 	if err := h.tester.Click("显示密钥"); err != nil {
@@ -186,8 +187,8 @@ func TestRootManagedChatGPTPlanReadOnlyAndAutoPause(t *testing.T) {
 	}
 
 	// 验证设置页展示三行锁定只读表单且不裸露原始插件 ID。
-	h.app.Settings.SettingsSection = state.SecModels
-	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SetSection(state.SecModels)
+	h.app.Settings.SetOpen(true)
 	setproviders.SelectSettingsProvider(&h.app.App, providers.ChatGPTProviderID)
 	h.tester.Frame()
 	h.settle()

@@ -101,12 +101,10 @@ func buildPluginsReserveTab(st *stateext.HubState, sig *extmarket.HubSignals, ho
 				switch ek.mode {
 				case 1:
 					feedback.EmptyState(feedback.EmptySpec{
-						Key:   "ext-plugins-empty",
-						Icon:  ic.Plugins,
-						Title: locales.ExtPluginsSavedEmpty,
-						Subtitle: func() string {
-							return locales.ExtPluginsEmptySub()
-						},
+						Key:      "ext-plugins-empty",
+						Icon:     ic.Plugins,
+						Title:    locales.ExtPluginsSavedEmpty,
+						Subtitle: locales.ExtPluginsEmptySub,
 					})
 				case 2:
 					feedback.EmptyState(feedback.EmptySpec{

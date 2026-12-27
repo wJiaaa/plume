@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 )
@@ -41,25 +42,21 @@ func TestSplitPanesIndependentModelMenuAndAutocompleteIsolation(t *testing.T) {
 		t.Fatal("EnsurePane 必须复用持久 PaneScope 实例")
 	}
 
-	leftSig := leftScope.PaneSignals()
-	rightSig := rightScope.PaneSignals()
-
 	// 左屏打开模型菜单并输入过滤词，右屏打开自动补全与模型/权限弹层。
-	leftScope.ModelMenu.Open = true
-	leftScope.ModelMenu.Query = "opus"
-	leftScope.SyncModelMenuSignals()
+	leftScope.ModelMenu.SetOpen(true)
+	leftScope.ModelMenu.SetQuery("opus")
 
 	rightPane.EnsureComposer().Ac.Open = true
-	rightScope.PermOpen = true
-	rightScope.ModelMenu.Open = true
-	rightScope.ModelMenu.Query = "gpt"
-	rightScope.SyncSignals()
+	rightScope.SetPermOpen(true)
+	rightScope.ModelMenu.SetOpen(true)
+	rightScope.ModelMenu.SetQuery("gpt")
+	rightScope.SyncTransientComposerPopovers()
 
-	if !leftSig.ModelMenuOpen.Peek() || leftSig.ModelMenuQuery.Peek() != "opus" {
-		t.Fatalf("左屏模型菜单信号异常: open=%v query=%q", leftSig.ModelMenuOpen.Peek(), leftSig.ModelMenuQuery.Peek())
+	if !leftScope.ModelMenu.IsOpen() || leftScope.ModelMenu.Query() != "opus" {
+		t.Fatalf("左屏模型菜单信号异常: open=%v query=%q", leftScope.ModelMenu.IsOpen(), leftScope.ModelMenu.Query())
 	}
-	if !rightSig.ModelMenuOpen.Peek() || rightSig.ModelMenuQuery.Peek() != "gpt" || !rightSig.PermOpen.Peek() {
-		t.Fatalf("右屏弹层信号异常: modelOpen=%v query=%q perm=%v", rightSig.ModelMenuOpen.Peek(), rightSig.ModelMenuQuery.Peek(), rightSig.PermOpen.Peek())
+	if !rightScope.ModelMenu.IsOpen() || rightScope.ModelMenu.Query() != "gpt" || !ui.Untrack(rightScope.WatchPermOpen) {
+		t.Fatalf("右屏弹层信号异常: modelOpen=%v query=%q perm=%v", rightScope.ModelMenu.IsOpen(), rightScope.ModelMenu.Query(), ui.Untrack(rightScope.WatchPermOpen))
 	}
 	if leftPane.EnsureComposer().Ac.Open || !rightPane.EnsureComposer().Ac.Open {
 		t.Fatalf("左右屏自动补全应互不串扰: left=%v right=%v", leftPane.EnsureComposer().Ac.Open, rightPane.EnsureComposer().Ac.Open)
@@ -67,11 +64,11 @@ func TestSplitPanesIndependentModelMenuAndAutocompleteIsolation(t *testing.T) {
 
 	// 仅关闭左屏临时弹层时，右屏的模型菜单、补全与权限弹层必须完整保留。
 	leftScope.CloseTransientPopovers()
-	if leftScope.ModelMenu.Open || leftSig.ModelMenuOpen.Peek() {
+	if leftScope.ModelMenu.IsOpen() {
 		t.Fatal("关闭左屏弹层后左屏 ModelMenu 应为关闭")
 	}
-	if !rightScope.ModelMenu.Open || !rightSig.ModelMenuOpen.Peek() || !rightScope.PermOpen || !rightPane.EnsureComposer().Ac.Open {
-		t.Fatalf("关闭左屏弹层不得影响右屏: modelOpen=%v perm=%v ac=%v", rightScope.ModelMenu.Open, rightScope.PermOpen, rightPane.EnsureComposer().Ac.Open)
+	if !rightScope.ModelMenu.IsOpen() || !rightScope.PermOpen || !rightPane.EnsureComposer().Ac.Open {
+		t.Fatalf("关闭左屏弹层不得影响右屏: modelOpen=%v perm=%v ac=%v", rightScope.ModelMenu.IsOpen(), rightScope.PermOpen, rightPane.EnsureComposer().Ac.Open)
 	}
 
 	// 检查 Overlay Key 隔离：primary 保持基准 key，secondary 自动加窗格前缀。
@@ -115,66 +112,59 @@ func TestThreeWindowScopesIndependentOverlaysAndZeroLeakDispose(t *testing.T) {
 		t.Fatalf("独立面板窗作用域未对称登记: %+v", panelWin)
 	}
 
-	// 初始化三窗各自独立的响应式信号集合，确认互为独立指针。
-	mainSig := mainWin.OverlaySignals()
-	sessSig := sessWin.OverlaySignals()
-	panelSig := panelWin.OverlaySignals()
-	if mainSig == sessSig || mainSig == panelSig || sessSig == panelSig {
-		t.Fatal("三类窗口必须持有各自独立的 OverlayReactiveSignals 实例")
-	}
-
-	// 三窗各自打开独立浮层、确认框、Cmd+K 与灯箱。
-	mainWin.CmdK.Open = true
-	mainWin.NotifyOpen = true
-	mainPane.ModelMenu.Open = true
+	// 三窗各自打开独立浮层、确认框、Cmd+K 与灯箱，通过原生细粒度信号独立隔离。
+	mainWin.CmdK.SetOpen(true)
+	mainWin.SetNotifyOpen(true)
+	mainPane.ModelMenu.SetOpen(true)
 	mainWin.OpenSessionBypassConfirm("primary", "s-main")
 	mainWin.OpenImageLightbox("", []LightboxImage{{Title: "main.png", Path: "main.png"}}, 0)
 	// 重新打开主窗临时弹层（OpenImageLightbox 内部会先清理本窗临时弹层）
-	mainWin.NotifyOpen = true
-	mainPane.ModelMenu.Open = true
-	mainWin.SyncOverlaySignals()
+	mainWin.SetNotifyOpen(true)
+	mainPane.ModelMenu.SetOpen(true)
+	mainWin.RefreshPanePopoverState()
 
-	sessWin.CmdK.Open = true
+	sessWin.CmdK.SetOpen(true)
 	sessWin.OpenSessionBypassConfirm(swPane.ID, "s-pop")
-	sessPane.ModelMenu.Open = true
-	sessPane.PermOpen = true
+	sessPane.ModelMenu.SetOpen(true)
+	sessPane.SetPermOpen(true)
 	swPane.EnsureComposer().Ac.Open = true
 	sessWin.EnvCard.OverlayOpen = true
 	sessWin.OpenImageLightbox(swPane.ID, []LightboxImage{{Title: "popout.png", Path: "popout.png"}}, 0)
-	sessPane.ModelMenu.Open = true
-	sessPane.PermOpen = true
+	sessPane.ModelMenu.SetOpen(true)
+	sessPane.SetPermOpen(true)
 	swPane.EnsureComposer().Ac.Open = true
 	sessWin.EnvCard.OverlayOpen = true
-	sessWin.SyncOverlaySignals()
+	sessWin.RefreshPanePopoverState()
 
 	panelWin.OpenImageLightbox(panelWinID, []LightboxImage{{Title: "panel.png", Path: "panel.png"}}, 0)
-	panelWin.Confirms.TerminalClose = &TerminalCloseConfirmState{TabID: 7, Title: "term-1"}
+	panelWin.Confirms.SetTerminalClose(&TerminalCloseConfirmState{TabID: 7, Title: "term-1"})
+	_ = ui.Untrack(panelWin.Confirms.WatchTerminalClose)
 	panelWin.ShiftHeld = true
-	panelWin.SyncOverlaySignals()
+	panelWin.RefreshPanePopoverState()
 
 	// 主窗按下 Escape / 关闭主窗临时弹层，绝不得关闭独立会话窗或独立面板窗的浮层与灯箱。
 	mainWin.CloseTransientPopovers()
-	if mainWin.NotifyOpen || mainPane.ModelMenu.Open {
-		t.Fatalf("主窗 CloseTransientPopovers 应关闭主窗临时弹层: notify=%v model=%v", mainWin.NotifyOpen, mainPane.ModelMenu.Open)
+	if mainWin.IsNotifyOpen() || ui.Untrack(mainWin.WatchNotifyOpen) || mainPane.ModelMenu.IsOpen() {
+		t.Fatalf("主窗 CloseTransientPopovers 应关闭主窗临时弹层: notify=%v model=%v", mainWin.IsNotifyOpen(), mainPane.ModelMenu.IsOpen())
 	}
-	if !sessPane.ModelMenu.Open || !sessPane.PermOpen || !swPane.EnsureComposer().Ac.Open || !sessWin.EnvCard.OverlayOpen {
+	if !sessPane.ModelMenu.IsOpen() || !sessPane.PermOpen || !swPane.EnsureComposer().Ac.Open || !sessWin.EnvCard.OverlayOpen {
 		t.Fatalf("主窗 CloseTransientPopovers 不得跨窗误关独立会话窗弹层: model=%v perm=%v ac=%v env=%v",
-			sessPane.ModelMenu.Open, sessPane.PermOpen, swPane.EnsureComposer().Ac.Open, sessWin.EnvCard.OverlayOpen)
+			sessPane.ModelMenu.IsOpen(), sessPane.PermOpen, swPane.EnsureComposer().Ac.Open, sessWin.EnvCard.OverlayOpen)
 	}
-	if sessWin.Lightbox.Active == nil || panelWin.Lightbox.Active == nil {
+	if !sessWin.Lightbox.IsOpen() || !panelWin.Lightbox.IsOpen() {
 		t.Fatal("主窗 CloseTransientPopovers 不得关闭副窗灯箱")
 	}
 
 	// 独立会话窗关闭本窗灯箱与临时弹层，不得影响主窗与独立面板窗。
 	sessWin.CloseImageLightbox()
 	sessWin.CloseTransientPopovers()
-	if sessWin.Lightbox.Active != nil || sessPane.ModelMenu.Open || swPane.EnsureComposer().Ac.Open {
+	if sessWin.Lightbox.IsOpen() || sessPane.ModelMenu.IsOpen() || swPane.EnsureComposer().Ac.Open {
 		t.Fatal("会话副窗关闭灯箱与临时弹层后本窗状态应清空")
 	}
-	if mainWin.Lightbox.Active == nil || !mainWin.CmdK.Open || !mainSig.CmdKOpen.Peek() {
+	if !mainWin.Lightbox.IsOpen() || !mainWin.CmdK.IsOpen() || !ui.Untrack(mainWin.CmdK.WatchOpen) {
 		t.Fatal("会话副窗关闭动作不得影响主窗灯箱或 Cmd+K")
 	}
-	if panelWin.Lightbox.Active == nil || panelWin.Confirms.TerminalClose == nil || !panelWin.ShiftHeld {
+	if !panelWin.Lightbox.IsOpen() || panelWin.Confirms.PeekTerminalClose() == nil || !panelWin.ShiftHeld {
 		t.Fatal("会话副窗关闭动作不得影响独立面板窗状态")
 	}
 
@@ -183,7 +173,7 @@ func TestThreeWindowScopesIndependentOverlaysAndZeroLeakDispose(t *testing.T) {
 	if a.Window(panelWinID) != nil {
 		t.Fatal("DisposeWindow 后独立面板窗不应残留在窗口表中")
 	}
-	if panelWin.Lightbox.Active != nil || panelWin.Confirms.TerminalClose != nil || panelSig.TerminalCloseConfirm.Peek() != nil {
+	if panelWin.Lightbox.IsOpen() || panelWin.Confirms.PeekTerminalClose() != nil || ui.Untrack(panelWin.Confirms.WatchTerminalClose) != nil {
 		t.Fatal("DisposeWindow 后独立面板窗确认框/灯箱与信号应彻底清空")
 	}
 
@@ -191,18 +181,18 @@ func TestThreeWindowScopesIndependentOverlaysAndZeroLeakDispose(t *testing.T) {
 	if a.Window(sessWinID) != nil {
 		t.Fatal("DisposeWindow 后独立会话窗不应残留在窗口表中")
 	}
-	if sessWin.CmdK.Open || sessSig.CmdKOpen.Peek() || len(sessWin.panes) != 0 {
+	if sessWin.CmdK.IsOpen() || ui.Untrack(sessWin.CmdK.WatchOpen) || len(sessWin.panes) != 0 {
 		t.Fatal("DisposeWindow 后独立会话窗 Cmd+K/窗格表与信号应彻底清空")
 	}
 
 	// DisposeWindow(MainWindowID) 必须保护主窗不被误删。
 	a.DisposeWindow(MainWindowID)
-	if a.Window(MainWindowID) != mainWin || mainWin.Lightbox.Active == nil {
+	if a.Window(MainWindowID) != mainWin || !mainWin.Lightbox.IsOpen() {
 		t.Fatal("主窗作用域不可被 DisposeWindow 销毁")
 	}
 }
 
-func TestWindowScopeBindContextAndDomainBridgeCleanup(t *testing.T) {
+func TestWindowScopeBindContextCleanup(t *testing.T) {
 	a := &App{}
 	mainWin := a.MainWindow()
 	popWin := a.EnsureWindow(SessionWindowID("s-bridge"), true)
@@ -210,11 +200,11 @@ func TestWindowScopeBindContextAndDomainBridgeCleanup(t *testing.T) {
 	var mainCtx, popCtx *ui.Context
 	ttMain := ui.NewTester(func() {
 		mainCtx = ui.Current()
-		mainWin.BindOverlaysDomainBridge()
+		mainWin.BindContext(mainCtx)
 	}, 400, 300)
 	ttPop := ui.NewTester(func() {
 		popCtx = ui.Current()
-		popWin.BindOverlaysDomainBridge()
+		popWin.BindContext(popCtx)
 	}, 400, 300)
 	ttMain.Frame()
 	ttPop.Frame()
@@ -227,8 +217,8 @@ func TestWindowScopeBindContextAndDomainBridgeCleanup(t *testing.T) {
 	}
 
 	ttPop.Close()
-	if popWin.UICtx != nil || popWin.domainBridgeOwner != nil {
-		t.Fatal("副窗卸载后应自动清理 UICtx 与 domainBridgeOwner")
+	if popWin.UICtx != nil {
+		t.Fatal("副窗卸载后应自动清理 UICtx")
 	}
 	if a.WindowForContext(mainCtx) != mainWin {
 		t.Fatal("副窗卸载不得影响主窗上下文绑定")
@@ -241,24 +231,29 @@ func TestSharedConfirmWindowOwnershipAndMainWindowRecovery(t *testing.T) {
 	mainWin := a.MainWindow()
 	popID := SessionWindowID("s-pop")
 	popWin := a.EnsureWindow(popID, true)
-	mainSig := mainWin.OverlaySignals()
-	popSig := popWin.OverlaySignals()
+	ownsRevert := func(w *WindowScope) bool {
+		rm := a.AgentRuntime.Workflow.RevertModal
+		return rm != nil && w.OwnsSharedConfirm(rm.WindowID)
+	}
+	ownsUndo := func(w *WindowScope) bool {
+		uc := a.AgentRuntime.Workflow.UndoConfirm
+		return uc != nil && w.OwnsSharedConfirm(uc.WindowID)
+	}
 
 	// 副窗打开 Rename 与 RevertModal：主窗不得认领，且主窗自身 Bypass 确认仍独立可用。
 	popWin.SetConfirmTarget(popID, "s-pop")
 	a.SessionList.Rename = &SessionRenameState{SessionID: "s-pop", WindowID: popID, Draft: "x"}
 	a.AgentRuntime.Workflow.RevertModal = &statewf.RevertWithFilesState{SessionID: "s-pop", WindowID: popID}
+	a.AgentRuntime.Workflow.BumpRevertModal()
 	gotConfirm := mainWin.OpenSessionBypassConfirm("primary", "s-main")
-	mainWin.SyncConfirmDialogSignals()
-	popWin.SyncConfirmDialogSignals()
 
 	if mainWin.HasSessionDialog() || !popWin.HasSessionDialog() {
 		t.Fatalf("Rename 应仅归属副窗：main=%v pop=%v", mainWin.HasSessionDialog(), popWin.HasSessionDialog())
 	}
-	if mainSig.WorkflowRevertOpen.Peek() || !popSig.WorkflowRevertOpen.Peek() {
-		t.Fatalf("RevertModal 信号应仅在副窗为 true：main=%v pop=%v", mainSig.WorkflowRevertOpen.Peek(), popSig.WorkflowRevertOpen.Peek())
+	if ownsRevert(mainWin) || !ownsRevert(popWin) {
+		t.Fatalf("RevertModal 归属应仅在副窗为 true：main=%v pop=%v", ownsRevert(mainWin), ownsRevert(popWin))
 	}
-	if got := mainSig.BypassConfirm.Peek(); got == nil || got != gotConfirm || got.IsGlobal || got.TargetSessionID != "s-main" || got.PaneID != "primary" || got.Generation == 0 {
+	if got := ui.Untrack(mainWin.Confirms.WatchBypass); got == nil || got != gotConfirm || got.IsGlobal || got.TargetSessionID != "s-main" || got.PaneID != "primary" || got.Generation == 0 {
 		t.Fatalf("副窗打开共享确认弹窗时不得压制主窗自身 Bypass 确认，got=%+v", got)
 	}
 	// 验证单调代际与一次性认领（过期代际拒绝、匹配代际一次性消费、全局默认确认区分 IsGlobal）。
@@ -266,8 +261,8 @@ func TestSharedConfirmWindowOwnershipAndMainWindowRecovery(t *testing.T) {
 		t.Fatal("不匹配的代际不得认领 Bypass 确认框")
 	}
 	claimed, ok := mainWin.TakeBypassConfirm(gotConfirm.Generation)
-	if !ok || claimed != gotConfirm || mainWin.Confirms.Bypass != nil || mainSig.BypassConfirm.Peek() != nil {
-		t.Fatalf("匹配代际应一次性消费并清空 Bypass 确认框：ok=%v claimed=%+v cur=%+v", ok, claimed, mainWin.Confirms.Bypass)
+	if !ok || claimed != gotConfirm || mainWin.Confirms.PeekBypass() != nil || ui.Untrack(mainWin.Confirms.WatchBypass) != nil {
+		t.Fatalf("匹配代际应一次性消费并清空 Bypass 确认框：ok=%v claimed=%+v cur=%+v", ok, claimed, mainWin.Confirms.PeekBypass())
 	}
 	if _, ok := mainWin.TakeBypassConfirm(gotConfirm.Generation); ok {
 		t.Fatal("已消费的 Bypass 确认框不得被重复认领")
@@ -277,23 +272,25 @@ func TestSharedConfirmWindowOwnershipAndMainWindowRecovery(t *testing.T) {
 		t.Fatalf("全局 Bypass 确认框应标记 IsGlobal=true 且代际单调递增：%+v", globalConfirm)
 	}
 	mainWin.CloseBypassConfirm()
-	if mainWin.Confirms.Bypass != nil || mainSig.BypassConfirm.Peek() != nil {
+	if mainWin.Confirms.PeekBypass() != nil || ui.Untrack(mainWin.Confirms.WatchBypass) != nil {
 		t.Fatal("CloseBypassConfirm 应清空确认状态与信号")
 	}
 
 	// 副窗直接关闭并销毁后，主窗 TargetPaneID 未受污染，后续打开主窗 Rename/RevertModal 一切正常。
 	a.SessionList.Rename = nil
 	a.AgentRuntime.Workflow.RevertModal = nil
+	a.AgentRuntime.Workflow.BumpRevertModal()
 	a.DisposeWindow(popID)
 	if mainWin.Confirms.TargetPaneID != "" {
 		t.Fatalf("副窗打开/关闭确认弹窗不应污染主窗 TargetPaneID，got=%q", mainWin.Confirms.TargetPaneID)
 	}
 	a.SessionList.Rename = &SessionRenameState{SessionID: "s-main", WindowID: MainWindowID, Draft: "ok"}
 	a.AgentRuntime.Workflow.RevertModal = &statewf.RevertWithFilesState{SessionID: "s-main", WindowID: MainWindowID}
-	mainWin.SyncConfirmDialogSignals()
-	if !mainWin.HasSessionDialog() || !mainSig.WorkflowRevertOpen.Peek() {
-		t.Fatalf("副窗关闭后主窗共享确认弹窗必须正常可用：sessDlg=%v revert=%v", mainWin.HasSessionDialog(), mainSig.WorkflowRevertOpen.Peek())
+	a.AgentRuntime.Workflow.BumpRevertModal()
+	if !mainWin.HasSessionDialog() || !ownsRevert(mainWin) {
+		t.Fatalf("副窗关闭后主窗共享确认弹窗必须正常可用：sessDlg=%v revert=%v", mainWin.HasSessionDialog(), ownsRevert(mainWin))
 	}
+	_ = ownsUndo
 }
 
 func TestOverlaySignalsLazyInitAndResolveConfirmWindowIDIsolation(t *testing.T) {
@@ -308,13 +305,16 @@ func TestOverlaySignalsLazyInitAndResolveConfirmWindowIDIsolation(t *testing.T) 
 	pop1.SetConfirmTarget(pop1ID, "s-1")
 	a.AgentRuntime.Workflow.RevertModal = &statewf.RevertWithFilesState{SessionID: "s-1", WindowID: pop1ID}
 	a.AgentRuntime.Workflow.UndoConfirm = &statewf.DeliveryUndoConfirm{SessionID: "s-1", WindowID: pop1ID}
+	a.AgentRuntime.Workflow.BumpRevertModal()
+	a.AgentRuntime.Workflow.BumpUndoConfirm()
 
-	// 在 pop1 打开撤回/撤销弹窗期间新建 pop2，首次惰性调用 pop2.OverlaySignals() 必须初始化为 false/0，绝不误弹 pop1 弹窗。
+	// 在 pop1 打开撤回/撤销弹窗期间新建 pop2，pop2 不得认领 pop1 的共享确认弹窗，且窗口原生确认信号均为 nil。
 	pop2 := a.EnsureWindow(pop2ID, true)
-	pop2Sig := pop2.OverlaySignals()
-	if pop2Sig.WorkflowRevertOpen.Peek() || pop2Sig.WorkflowUndoOpen.Peek() || pop2Sig.WorkflowRevertKey.Peek() != 0 {
-		t.Fatalf("新建副窗惰性初始化 OverlaySignals 不得继承他窗确认弹窗：revert=%v undo=%v key=%d",
-			pop2Sig.WorkflowRevertOpen.Peek(), pop2Sig.WorkflowUndoOpen.Peek(), pop2Sig.WorkflowRevertKey.Peek())
+	if pop2.OwnsSharedConfirm(a.AgentRuntime.Workflow.RevertModal.WindowID) || pop2.OwnsSharedConfirm(a.AgentRuntime.Workflow.UndoConfirm.WindowID) || ui.Untrack(pop2.Confirms.WatchBypass) != nil {
+		t.Fatalf("新建副窗不得继承他窗确认弹窗：revert=%v undo=%v bypass=%v",
+			pop2.OwnsSharedConfirm(a.AgentRuntime.Workflow.RevertModal.WindowID),
+			pop2.OwnsSharedConfirm(a.AgentRuntime.Workflow.UndoConfirm.WindowID),
+			ui.Untrack(pop2.Confirms.WatchBypass))
 	}
 
 	// 有活跃主窗 UI 上下文时，即便同会话副窗残留 TargetPaneID，主窗触发的确认弹窗也必须归属 MainWindowID。
@@ -398,5 +398,210 @@ func TestWindowScopeSelectionQuoteObserversIsolationAndCleanup(t *testing.T) {
 	a.DisposeWindow(panelID)
 	if panelQ.HasAnchor || !panelQ.Dismissed {
 		t.Fatalf("DisposeWindow 应关闭该窗口残留的划词浮条：panelQ=%+v", panelQ)
+	}
+}
+
+func TestOverlayReadWriteSeparationAndInPlaceReset(t *testing.T) {
+	a := &App{}
+	mainWin := a.MainWindow()
+	popID := SessionWindowID("s-rw")
+	popWin := a.EnsureWindow(popID, true)
+
+	var onboardHits, lightboxHits, updHits, storageHits, archClearHits, modelsHits, datePickerHits, popModalHits, popLightboxHits int
+	var lastPopModal bool
+	tt := ui.NewTester(func() {
+		ui.Watch(mainWin.WatchOnboardingOpen, func(_, _ bool) { onboardHits++ })
+		ui.Watch(mainWin.Lightbox.WatchOpen, func(_, _ bool) { lightboxHits++ })
+		ui.Watch(a.WatchUpdateModalOpen, func(_, _ bool) { updHits++ })
+		ui.Watch(mainWin.Confirms.WatchStorageConfirmOpen, func(_, _ bool) { storageHits++ })
+		ui.Watch(a.Settings.WatchArchivedClearConfirm, func(_, _ bool) { archClearHits++ })
+		ui.Watch(a.Settings.SettingsModels.WatchOverlayRev, func(_, _ uint64) { modelsHits++ })
+		ui.Watch(a.Settings.WatchStorageDatePickerOpen, func(_, _ bool) { datePickerHits++ })
+		ui.Watch(func() bool { return a.WatchPopoutModalOpen(popID) }, func(open, _ bool) {
+			popModalHits++
+			lastPopModal = open
+		})
+		ui.Watch(popWin.Lightbox.WatchOpen, func(_, _ bool) { popLightboxHits++ })
+	}, 320, 200)
+	defer tt.Close()
+	tt.Frame()
+
+	// 非追踪读函数必须在无追踪上下文调用且产生 0 UntrackedReads。
+	if a.HasPopoutModalOpen(popID) || mainWin.Lightbox.IsOpen() || mainWin.IsOnboardingOpen() {
+		t.Fatal("初始态全部非追踪遮罩判定应为 false")
+	}
+
+	// 验证 Onboarding、Lightbox、UpdateModal 均通过原生细粒度单源信号精准唤醒订阅者。
+	before := onboardHits
+	mainWin.SetOnboardingOpen(true)
+	tt.Frame()
+	if onboardHits == before || !mainWin.IsOnboardingOpen() {
+		t.Fatalf("SetOnboardingOpen 必须唤醒 WatchOnboardingOpen: %d->%d", before, onboardHits)
+	}
+	mainWin.SetOnboardingOpen(false)
+	tt.Frame()
+
+	before = lightboxHits
+	a.OpenImageLightbox([]LightboxImage{{Title: "a.png", Path: "a.png"}}, 0)
+	tt.Frame()
+	if lightboxHits == before || !mainWin.Lightbox.IsOpen() {
+		t.Fatal("OpenImageLightbox 必须唤醒 Lightbox.WatchOpen")
+	}
+	a.CloseImageLightbox()
+	tt.Frame()
+
+	before = updHits
+	a.HostRuntime.Upd.DialogOpen = true
+	a.BumpUpd()
+	tt.Frame()
+	if updHits == before {
+		t.Fatal("BumpUpd 必须唤醒 WatchUpdateModalOpen")
+	}
+
+	// 验证存储确认框、归档清空确认框、日历弹层与模型子弹窗均通过原生细粒度信号唤醒订阅者，
+	// 且 Confirms.Reset 原地清空后不切断存储确认信号指针。
+	before = storageHits
+	mainWin.Confirms.SetStoragePurge(&StoragePurgeConfirmState{Days: 7})
+	tt.Frame()
+	if storageHits == before || !mainWin.Confirms.HasStorageConfirmOpen() {
+		t.Fatal("SetStoragePurge 必须唤醒 WatchStorageConfirmOpen")
+	}
+	mainWin.Confirms.Reset()
+	tt.Frame()
+	if mainWin.Confirms.HasStorageConfirmOpen() {
+		t.Fatal("Confirms.Reset 后 HasStorageConfirmOpen 应回落为 false")
+	}
+	before = storageHits
+	mainWin.Confirms.SetArchivedBatchDeleteIDs([]string{"s-arch-1"})
+	tt.Frame()
+	if storageHits == before || !mainWin.Confirms.HasStorageConfirmOpen() {
+		t.Fatal("Confirms.Reset 后再次 SetArchivedBatchDeleteIDs 必须仍唤醒原信号订阅者")
+	}
+	mainWin.Confirms.SetArchivedBatchDeleteIDs(nil)
+	tt.Frame()
+
+	before = archClearHits
+	a.Settings.SetArchivedClearConfirm(true)
+	tt.Frame()
+	if archClearHits == before || !a.Settings.IsArchivedClearConfirm() {
+		t.Fatal("SetArchivedClearConfirm 必须唤醒 WatchArchivedClearConfirm")
+	}
+	a.Settings.SetArchivedClearConfirm(false)
+	tt.Frame()
+
+	before = modelsHits
+	a.Settings.SettingsModels.OpenAddModal()
+	tt.Frame()
+	if modelsHits == before {
+		t.Fatal("SettingsModels.OpenAddModal 必须唤醒 SettingsModels.WatchOverlayRev")
+	}
+	a.Settings.SettingsModels.SetAddModal(nil)
+	tt.Frame()
+
+	before = datePickerHits
+	a.Settings.SetStorageDatePickerOpen(true)
+	tt.Frame()
+	if datePickerHits == before || !a.Settings.IsStorageDatePickerOpen() {
+		t.Fatal("SetStorageDatePickerOpen 必须唤醒 WatchStorageDatePickerOpen")
+	}
+	a.Settings.SetStorageDatePickerOpen(false)
+	tt.Frame()
+
+	// 验证副窗内新增的 TerminalClose/FileDelete/FileCandidates 等弹窗也会唤醒 WatchPopoutModalOpen 并与 HasPopoutModalOpen 完全一致。
+	popWin.Confirms.SetTerminalClose(&TerminalCloseConfirmState{TabID: 1, Title: "zsh"})
+	tt.Frame()
+	if !lastPopModal || !a.HasPopoutModalOpen(popID) {
+		t.Fatalf("副窗打开 TerminalClose 后 WatchPopoutModalOpen/HasPopoutModalOpen 应为 true: watch=%v has=%v", lastPopModal, a.HasPopoutModalOpen(popID))
+	}
+	popWin.Confirms.SetTerminalClose(nil)
+	tt.Frame()
+	if lastPopModal || a.HasPopoutModalOpen(popID) {
+		t.Fatalf("副窗关闭 TerminalClose 后应回落为 false: watch=%v has=%v", lastPopModal, a.HasPopoutModalOpen(popID))
+	}
+
+	// 验证 Popout 窗 Lightbox 原地 Reset 不切断底层信号指针，重开后仍可靠唤醒 WatchPopoutModalOpen 与 Lightbox.WatchOpen。
+	popWin.OpenImageLightbox(popID, []LightboxImage{{Title: "pop.png", Path: "pop.png"}}, 0)
+	tt.Frame()
+	if !lastPopModal || !a.HasPopoutModalOpen(popID) {
+		t.Fatalf("副窗打开灯箱后 WatchPopoutModalOpen/HasPopoutModalOpen 应为 true: watch=%v has=%v", lastPopModal, a.HasPopoutModalOpen(popID))
+	}
+	popWin.Lightbox.Reset()
+	tt.Frame()
+	if lastPopModal || a.HasPopoutModalOpen(popID) {
+		t.Fatalf("Lightbox.Reset 后应保持信号连通并回落为 false: watch=%v has=%v", lastPopModal, a.HasPopoutModalOpen(popID))
+	}
+	beforePopLB := popLightboxHits
+	popWin.OpenImageLightbox(popID, []LightboxImage{{Title: "pop2.png", Path: "pop2.png"}}, 0)
+	tt.Frame()
+	if popLightboxHits == beforePopLB || !lastPopModal {
+		t.Fatalf("Lightbox.Reset 后再次打开必须仍唤醒原信号订阅者: lbHits=%d->%d lastPopModal=%v",
+			beforePopLB, popLightboxHits, lastPopModal)
+	}
+
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Fatalf("读写分离测试存在未追踪信号读取：%v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("读写分离测试存在构建期信号写入：%v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Fatalf("读写分离测试存在死监听：%v", got)
+	}
+}
+
+func TestWatchPopoutModalOpenTracksEnvCardDefaultConfirm(t *testing.T) {
+	var nilWin *WindowScope
+	if nilWin.WatchEnvCardDefaultConfirm() {
+		t.Fatal("nil WindowScope 的 WatchEnvCardDefaultConfirm 应返回 false")
+	}
+
+	a := &App{}
+	popID := SessionWindowID("s-env-confirm")
+	popWin := a.EnsureWindow(popID, true)
+
+	var gotOpen bool
+	var hits int
+	tt := ui.NewTester(func() {
+		ui.Watch(func() bool { return a.WatchPopoutModalOpen(popID) }, func(open, _ bool) {
+			hits++
+			gotOpen = open
+		})
+	}, 320, 200)
+	defer tt.Close()
+	tt.Frame()
+
+	if gotOpen || a.HasPopoutModalOpen(popID) {
+		t.Fatalf("初始副窗模态态应为 false: watch=%v has=%v", gotOpen, a.HasPopoutModalOpen(popID))
+	}
+
+	before := hits
+	popWin.EnvCard.GitWork.ConfirmDefault = &envview.PendingDefaultBranchConfirm{
+		Action: envview.GitActionPush,
+		Branch: "main",
+	}
+	popWin.EnvCard.Touch()
+	tt.Frame()
+	if hits != before+1 || !gotOpen || !a.HasPopoutModalOpen(popID) {
+		t.Fatalf("打开环境卡片默认分支确认框后应唤醒 WatchPopoutModalOpen: hits=%d->%d watch=%v has=%v",
+			before, hits, gotOpen, a.HasPopoutModalOpen(popID))
+	}
+
+	before = hits
+	popWin.EnvCard.GitWork.ConfirmDefault = nil
+	popWin.EnvCard.Touch()
+	tt.Frame()
+	if hits != before+1 || gotOpen || a.HasPopoutModalOpen(popID) {
+		t.Fatalf("关闭环境卡片默认分支确认框后应回落为 false: hits=%d->%d watch=%v has=%v",
+			before, hits, gotOpen, a.HasPopoutModalOpen(popID))
+	}
+
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Fatalf("未追踪信号读取：%v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("构建期信号写入：%v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Fatalf("死监听：%v", got)
 	}
 }

@@ -144,7 +144,7 @@ func TestPreviewShouldUseCodeEditorAndExternalOpen(t *testing.T) {
 	m := locales.In("zh-Hans")
 
 	// reveal 偏好或图片模式一律回落默认应用，避免把壁纸丢给代码编辑器。
-	app.Prefs.PreferredEditor = kit.PreferredEditorReveal
+	app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	if got := v.previewExternalOpenTooltip(m, ModeCode); got != m.PreviewOpenDefault() {
 		t.Fatalf("reveal 偏好下打开按钮 Tooltip 应为默认应用，got=%q", got)
 	}

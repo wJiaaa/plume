@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"plume/internal/app/state"
-	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -16,10 +14,13 @@ import (
 	setdialog "plume/internal/app/settings/dialog"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/ui/tokens/theme"
 )
 
 func seedTestSession(t *testing.T, h *harness, title string, messages []llm.Message) session.Summary {
@@ -43,8 +44,8 @@ func seedTestSession(t *testing.T, h *harness, title string, messages []llm.Mess
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = list
-	h.app.Signals.Notify()
+	h.app.ReplaceSessionList(list)
+	h.notifyAll()
 	h.tester.Frame()
 	for _, item := range list {
 		if item.ID == s.ID {
@@ -57,7 +58,7 @@ func seedTestSession(t *testing.T, h *harness, title string, messages []llm.Mess
 func findSidebarSessionRow(t *testing.T, h *harness, title string) ui.Rect {
 	t.Helper()
 	for _, info := range h.tester.AccessAll() {
-		if info.Role == ui.RoleButton && info.Name == title && info.Bounds.X >= kit.RailWidth && info.Bounds.Y >= kit.MainToolbarHeight {
+		if info.Role == ui.RoleButton && info.Name == title && info.Bounds.X >= 0 && info.Bounds.Y >= kit.MainToolbarHeight {
 			return info.Bounds
 		}
 	}
@@ -73,7 +74,7 @@ func TestSidebarEmptyStateAndNewChatStyle(t *testing.T) {
 		t.Fatalf("空列表应显示居中两行提示，实际文本：%q", h.tester.Texts())
 	}
 	for _, info := range h.tester.AccessAll() {
-		inSidebar := info.Bounds.X >= kit.RailWidth && info.Bounds.X < kit.RailWidth+kit.SidebarDefaultWidth
+		inSidebar := info.Bounds.X >= 0 && info.Bounds.X < kit.SidebarDefaultWidth
 		if inSidebar && (info.Name == "聊天" || info.Name == "置顶" || info.Name == "进行中") {
 			t.Fatalf("空列表侧栏不应显示分组标题 %q（rect=%v），实际文本：%q", info.Name, info.Bounds, h.tester.Texts())
 		}
@@ -128,7 +129,7 @@ func TestSidebarSectionsCollapseAndHoverActions(t *testing.T) {
 		saved, err := state.LoadPreferences(h.app.DataDir)
 		return err == nil && slices.Contains(saved.CollapsedSections, state.SectionKeyRecent)
 	}) {
-		raw, _ := os.ReadFile(state.PreferencesPath(h.app.DataDir))
+		raw, _ := os.ReadFile(stateprefs.PreferencesPath(h.app.DataDir))
 		t.Fatalf("折叠状态应持久化，文件是 %s", raw)
 	}
 	if err := h.tester.Click("聊天"); err != nil {
@@ -364,8 +365,8 @@ func TestSidebarMenuRenameUnreadCopyArchiveDelete(t *testing.T) {
 	if h.tester.HasText("已改名会话") {
 		t.Fatalf("删除后侧栏不应再显示该会话，画面上是 %q", h.tester.Texts())
 	}
-	if slices.Contains(h.app.History, s1.ID) {
-		t.Fatalf("导航历史应清理已删会话 ID：%v", h.app.History)
+	if hist, _ := h.app.HistorySnapshot(); slices.Contains(hist, s1.ID) {
+		t.Fatalf("导航历史应清理已删会话 ID：%v", hist)
 	}
 }
 
@@ -528,7 +529,7 @@ func TestSidebarSurfaceColorsMatchReference(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p := kit.PlumePalette(tc.dark, setdialog.AccentPresets[0].Color, 0.6)
+			p := theme.Compute(tc.dark, setdialog.AccentPresets[0].Color, 0.6)
 			if p.WindowBg != tc.wantWindow {
 				t.Fatalf("windowBg = %+v, want %+v", p.WindowBg, tc.wantWindow)
 			}
@@ -596,13 +597,16 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 		{name: "dark", dark: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := kit.PlumePalette(tc.dark, setdialog.AccentPresets[0].Color, 0.6)
+			p := theme.Compute(tc.dark, setdialog.AccentPresets[0].Color, 0.6)
 			wantTint := p.Shell.Alpha(0.80)
 			if tc.dark {
 				wantTint = p.WindowBg.Alpha(0.76)
 			}
 			if p.WindowTint != wantTint {
 				t.Fatalf("windowTint = %+v, want %+v", p.WindowTint, wantTint)
+			}
+			if p.WindowOuterColorFor("darwin", true) != wantTint {
+				t.Fatalf("darwin WindowOuterColor = %+v, want %+v", p.WindowOuterColorFor("darwin", true), wantTint)
 			}
 
 			h := newHarness(t)
@@ -611,7 +615,7 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 			h.settle()
 			img := h.tester.Image()
 
-			wantR, wantG, wantB, wantA := premul(p.WindowTint)
+			wantR, wantG, wantB, wantA := premul(p.WindowOuterColor(true))
 			for _, pt := range []struct {
 				label string
 				x, y  int
@@ -642,31 +646,42 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 		})
 	}
 
-	if runtime.GOOS != "darwin" {
-		return
-	}
-
-	// macOS 外观设置中的「窗口毛玻璃」开关应同步底层窗口并持久化偏好。
+	// 外观设置中的「窗口毛玻璃」开关严格由窗口材质能力态控制显隐，并同步底层窗口与持久化偏好（不写死平台）。
 	h := newHarness(t)
 	var calls []bool
 	h.app.Host.SetVibrancy = func(on bool) {
 		calls = append(calls, on)
 		h.tester.SetVibrancy(on)
 	}
+	h.app.OpenSettings(state.SecAppearance)
+	h.notifyAll()
+	h.settle()
+
+	findVibrancySwitchOpt := func() (ui.Rect, bool) {
+		for _, info := range h.tester.AccessAll() {
+			if info.Role == ui.RoleSwitch && info.Name == "窗口毛玻璃" {
+				return info.Bounds, true
+			}
+		}
+		return ui.Rect{}, false
+	}
+
+	// 能力关闭时隐藏开关（即使默认偏好为开启）。
+	if _, ok := findVibrancySwitchOpt(); ok {
+		t.Fatal("WindowVibrancySupported=false 时不应显示「窗口毛玻璃」开关")
+	}
+
+	// 能力开启后显示开关，且点击可双向切换并持久化。
+	h.app.SetWindowVibrancySupported(true)
 	h.tester.SetVibrancy(true)
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecAppearance
-	h.app.Signals.Notify()
 	h.settle()
 
 	findVibrancySwitch := func() ui.Rect {
-		for _, info := range h.tester.AccessAll() {
-			if info.Role == ui.RoleSwitch && info.Name == "窗口毛玻璃" {
-				return info.Bounds
-			}
+		rect, ok := findVibrancySwitchOpt()
+		if !ok {
+			t.Fatalf("在外观设置中找不到 RoleSwitch「窗口毛玻璃」")
 		}
-		t.Fatalf("在外观设置中找不到 RoleSwitch「窗口毛玻璃」")
-		return ui.Rect{}
+		return rect
 	}
 
 	swRect := findVibrancySwitch()
@@ -750,8 +765,8 @@ func TestSidebarEmptyProjectHidesPlaceholder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = list
-	h.app.Signals.Notify()
+	h.app.ReplaceSessionList(list)
+	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("项目内首条会话") {
 		t.Fatalf("项目新增会话后应在侧栏显示，画面上是 %q", h.tester.Texts())

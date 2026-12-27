@@ -15,7 +15,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -23,7 +22,7 @@ import (
 
 func TestResumeNoticeBarActionsAndBgWorkSuppression(t *testing.T) {
 	for _, dark := range []bool{false, true} {
-		p := kit.PlumePalette(dark, s.Hex("#3b82f6"), 0.5)
+		p := theme.Compute(dark, s.Hex("#3b82f6"), 0.5)
 		stalledMsg := &state.ChatMessage{Id: 10, Seq: 1, Mine: false, Done: true, Text: "已整理初步结果。"}
 		sv := &state.SessionView{
 			Id:       "s-q4",
@@ -44,10 +43,9 @@ func TestResumeNoticeBarActionsAndBgWorkSuppression(t *testing.T) {
 
 		// 1. 无后台子智能体时：NoticeBar 渲染告警说明 + 明确文字按钮「继续」「重试」，彻底清除孤立「·」。
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-					v.buildTranscriptTailFor(sv, cp, sv.Messages, stalledMsg, false, true)
-				})
+			theme.Bind(theme.StaticReader(p))
+			ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+				v.buildTranscriptTailFor(sv, cp, sv.Messages, stalledMsg, false, true)
 			})
 		}, 680, 140)
 		tt.Frame()
@@ -73,20 +71,19 @@ func TestResumeNoticeBarActionsAndBgWorkSuppression(t *testing.T) {
 		if err := tt.Click(m.RetryConfirmButton()); err != nil {
 			t.Fatalf("[dark=%v] 点击「重试」文字按钮失败: %v", dark, err)
 		}
-		if a.MainWindow().Confirms.Retry == nil {
-			t.Fatalf("[dark=%v] 点击「重试」应打开 RetryConfirm", dark)
+		if a.MainWindow().Confirms.PeekRetry() == nil {
+			t.Fatalf("[dark=%v] 点击「重试」应打开重试确认弹窗", dark)
 		}
 		assertCleanReactive(t, tt)
 
 		// 2. 存在活跃运行中的子智能体（hasBgWork=true）时：抑制误报 StopReasonStalled，零残留文本。
 		a.CloseRetryConfirmation(a.MainWindow())
-		a.Sessions = []session.Summary{{ID: "child-run", ParentSessionID: "s-q4", Owner: "plume.subagents"}}
+		a.ReplaceSessionList([]session.Summary{{ID: "child-run", ParentSessionID: "s-q4", Owner: "plume.subagents"}})
 		a.Views["child-run"] = &state.SessionView{Id: "child-run", Cancel: func() {}}
 		ttBg := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-					v.buildTranscriptTailFor(sv, cp, sv.Messages, stalledMsg, false, true)
-				})
+			theme.Bind(theme.StaticReader(p))
+			ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+				v.buildTranscriptTailFor(sv, cp, sv.Messages, stalledMsg, false, true)
 			})
 		}, 680, 140)
 		ttBg.Frame()
@@ -97,13 +94,12 @@ func TestResumeNoticeBarActionsAndBgWorkSuppression(t *testing.T) {
 
 		// 3. 用户主动停止（StopReasonAborted）：呈现中性停机提示条 + 明确「继续」按钮，零孤立「·」。
 		delete(a.Views, "child-run")
-		a.Sessions = nil
+		a.ReplaceSessionList(nil)
 		sv.LastStop = &session.TurnStop{Reason: session.StopReasonAborted}
 		ttAbort := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-					v.buildTranscriptTailFor(sv, cp, sv.Messages, stalledMsg, false, true)
-				})
+			theme.Bind(theme.StaticReader(p))
+			ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+				v.buildTranscriptTailFor(sv, cp, sv.Messages, stalledMsg, false, true)
 			})
 		}, 680, 140)
 		ttAbort.Frame()
@@ -128,7 +124,7 @@ func TestResumeNoticeBarActionsAndBgWorkSuppression(t *testing.T) {
 
 func TestDiagnosticExportActionOnErrorAndFailureCard(t *testing.T) {
 	for _, dark := range []bool{false, true} {
-		p := kit.PlumePalette(dark, s.Hex("#3b82f6"), 0.5)
+		p := theme.Compute(dark, s.Hex("#3b82f6"), 0.5)
 		m := locales.In("")
 
 		// 1. 停滞/错误停机 NoticeBar 展示「导出诊断包」按钮并正确回调会话 ID。
@@ -151,10 +147,9 @@ func TestDiagnosticExportActionOnErrorAndFailureCard(t *testing.T) {
 			ExportSessionDiagnostic: func(sid string) { exportedSID = sid },
 		})
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-					v.buildTranscriptTailFor(sv, cp, sv.Messages, stalledMsg, false, true)
-				})
+			theme.Bind(theme.StaticReader(p))
+			ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+				v.buildTranscriptTailFor(sv, cp, sv.Messages, stalledMsg, false, true)
 			})
 		}, 760, 140)
 		tt.Frame()
@@ -173,10 +168,9 @@ func TestDiagnosticExportActionOnErrorAndFailureCard(t *testing.T) {
 		// 2. 用户主动暂停（StopReasonAborted）不附加故障诊断按钮，保持轻量。
 		sv.LastStop = &session.TurnStop{Reason: session.StopReasonAborted}
 		ttAbort := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-					v.buildTranscriptTailFor(sv, cp, sv.Messages, stalledMsg, false, true)
-				})
+			theme.Bind(theme.StaticReader(p))
+			ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+				v.buildTranscriptTailFor(sv, cp, sv.Messages, stalledMsg, false, true)
 			})
 		}, 760, 140)
 		ttAbort.Frame()
@@ -189,7 +183,7 @@ func TestDiagnosticExportActionOnErrorAndFailureCard(t *testing.T) {
 
 func TestResumeRowFramelessPausedLayoutAndNarrowWrap(t *testing.T) {
 	for _, dark := range []bool{false, true} {
-		p := kit.PlumePalette(dark, s.Hex("#3b82f6"), 0.5)
+		p := theme.Compute(dark, s.Hex("#3b82f6"), 0.5)
 		pausedMsg := &state.ChatMessage{Id: 31, Seq: 1, Mine: false, Done: true, Stopped: true, Text: "已排查到一部分结果。"}
 		sv := &state.SessionView{
 			Id:       "s-pause",
@@ -209,10 +203,9 @@ func TestResumeRowFramelessPausedLayoutAndNarrowWrap(t *testing.T) {
 		})
 
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-					v.buildTranscriptTailFor(sv, cp, sv.Messages, pausedMsg, false, true)
-				})
+			theme.Bind(theme.StaticReader(p))
+			ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+				v.buildTranscriptTailFor(sv, cp, sv.Messages, pausedMsg, false, true)
 			})
 		}, 680, 120)
 		tt.SetLocale("zh-Hans")
@@ -256,8 +249,8 @@ func TestResumeRowFramelessPausedLayoutAndNarrowWrap(t *testing.T) {
 		if err := tt.Click(zh.ChatContinue()); err != nil || continuedSID != "s-pause" {
 			t.Fatalf("[dark=%v] 点击「继续」失败: err=%v sid=%q", dark, err, continuedSID)
 		}
-		if err := tt.Click(zh.RetryConfirmButton()); err != nil || a.MainWindow().Confirms.Retry == nil {
-			t.Fatalf("[dark=%v] 点击「重新生成」失败: err=%v retry=%v", dark, err, a.MainWindow().Confirms.Retry)
+		if err := tt.Click(zh.RetryConfirmButton()); err != nil || a.MainWindow().Confirms.PeekRetry() == nil {
+			t.Fatalf("[dark=%v] 点击「重新生成」失败: err=%v retry=%v", dark, err, a.MainWindow().Confirms.PeekRetry())
 		}
 
 		// 中英文热切换校验：切至英文后文案与纯字按钮原地更新且不触发未追踪告警。
@@ -283,10 +276,9 @@ func TestResumeRowFramelessPausedLayoutAndNarrowWrap(t *testing.T) {
 			ExportSessionDiagnostic: func(string) {},
 		})
 		ttNarrow := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-					vNarrow.buildTranscriptTailFor(sv, cp, sv.Messages, pausedMsg, false, true)
-				})
+			theme.Bind(theme.StaticReader(p))
+			ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+				vNarrow.buildTranscriptTailFor(sv, cp, sv.Messages, pausedMsg, false, true)
 			})
 		}, 320, 180)
 		ttNarrow.SetLocale("zh-Hans")

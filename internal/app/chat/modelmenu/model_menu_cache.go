@@ -20,7 +20,7 @@ func (a *view) ensureModelMenuCache() *state.ModelMenuCache {
 }
 
 // ensureModelMenuCacheFor 校验并在模型目录变化时重建指定窗格的派生元数据，由索引持有品牌与搜索词。
-// 除综合世代号（含窗格 Gen 与跨窗 ModelCatalogGen）外还核对切片首址、长度与首尾 id，确保单测直接改写 a.Models 时也会自动失效重建。
+// 除全局 ModelCatalogRev 修订号外还核对切片首址、长度与首尾 id，确保单测直接改写 a.Models 时也会自动失效重建。
 func (a *view) ensureModelMenuCacheFor(ps *state.PaneScope) *state.ModelMenuCache {
 	if ps == nil {
 		ps = a.app.ActivePaneScope()
@@ -34,8 +34,8 @@ func (a *view) ensureModelMenuCacheFor(ps *state.PaneScope) *state.ModelMenuCach
 		firstID = models[0].Id
 		lastID = models[n-1].Id
 	}
-	// 因为模型目录刷新仅递增 App.ModelCatalogGen，所以必须与窗格 Gen 混合校验，保证所有窗格缓存立即失效。
-	gen := kit.FnvMixUint64(ps.ModelMenu.Gen, a.app.ModelCatalogGen)
+	// 非追踪读取修订号，避免在事件或无头缓存单测中触发未追踪信号告警。
+	gen := a.app.ModelCatalogRevPeek()
 	c := &ps.ModelMenu.Cache
 	if c.Valid && c.Gen == gen && c.Count == n && c.Ptr == ptr && c.FirstID == firstID && c.LastID == lastID {
 		return c
@@ -266,10 +266,10 @@ func modelMenuViewportHeightWithChrome(cardH float32, chrome modelMenuChromeSpec
 
 // scrollModelMenuActiveIntoView 按虚拟列表几何直接把键盘高亮行滚入视口，使离屏行无需先挂载也能精确滚动。
 func (a *view) scrollModelMenuActiveIntoView(ps *state.PaneScope, layout modelMenuLayout, viewH float32) {
-	if ps == nil || !ps.ModelMenu.Keyed || len(layout.reachable) == 0 {
+	if ps == nil || !ps.ModelMenu.Keyed() || len(layout.reachable) == 0 {
 		return
 	}
-	active := clampModelMenuActive(ps.ModelMenu.Active, len(layout.reachable))
+	active := clampModelMenuActive(ps.ModelMenu.Active(), len(layout.reachable))
 	if active < 0 || active >= len(layout.activeToItem) {
 		return
 	}

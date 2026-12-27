@@ -127,7 +127,8 @@ func (m *Manager) IsModalOccluded() bool {
 	return occluded
 }
 
-// IsOccludedFor 报告指定槽位在当前分层模态状态下是否应隐藏原生 WebView 以防止穿透。
+// IsOccludedFor 报告指定槽位在当前分层模态状态下是否应让 ui.WebView 退出 placement（底层实例继续保活不重载），
+// 以便在 MyGo 补齐公开 WebView.Blur() 前借三端 PlaceWebViews 隐藏路径安全回收 OS 键盘焦点。
 func (m *Manager) IsOccludedFor(slot uischema.SlotKind) bool {
 	if m == nil || m.st == nil {
 		return false
@@ -138,6 +139,22 @@ func (m *Manager) IsOccludedFor(slot uischema.SlotKind) bool {
 		return m.st.secondaryAboveSettings
 	}
 	return m.st.mainModalOpen || m.st.settingsModalOpen || m.st.secondaryAboveSettings
+}
+
+// HasModalBackdrop 报告主窗当前是否存在全屏键盘阻塞模态遮罩（对应 MainModalState.HasBackdrop）。
+func (m *Manager) HasModalBackdrop() bool {
+	if m == nil || m.st == nil {
+		return false
+	}
+	m.mu.RLock()
+	blocked := m.st.settingsModalOpen || m.st.secondaryAboveSettings
+	m.mu.RUnlock()
+	return blocked
+}
+
+// WatchUI 订阅管理器视觉状态版本变更并在主 UI 线程回调，供同域宿主监听模态遮挡变化。
+func (m *Manager) WatchUI(c *ui.Context, fn func()) func() {
+	return m.watchUI(c, fn)
 }
 
 // SlotMetaVersion 返回动态槽位元数据（setBadge/setTitle/setUnread 及卸载清理）的单调版本号，

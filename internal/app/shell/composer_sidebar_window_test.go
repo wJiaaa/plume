@@ -205,7 +205,7 @@ func TestSidebarProjectSessionOrderingAndParentChildNesting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = list
+	h.app.ReplaceSessionList(list)
 	h.notifyAll()
 	h.settle()
 
@@ -252,7 +252,7 @@ func TestSidebarProjectSessionOrderingAndParentChildNesting(t *testing.T) {
 	}
 	// 验证新会话排在手动顺序最前。
 	s3 := createInProj("全新会话三", 1000)
-	h.app.Sessions = append([]session.Summary{s3}, h.app.Sessions...)
+	h.app.ReplaceSessionList(append([]session.Summary{s3}, h.app.Sessions...))
 	_, byProj3, _ := sidebarsess.GroupedSidebarSessions(&h.app.App, &h.app.sidebar.sessions)
 	tree3 := sidebarsess.BuildSessionTree(byProj3[pA.ID])
 	if tree3[0].Summary.ID != s3.ID {
@@ -343,7 +343,7 @@ func TestPerSessionPanelPersistence(t *testing.T) {
 	}
 	app2 := newApp(h.app.DataDir, h.store, reloadedPrefs, func(fn func()) { h.updates <- fn })
 	t.Cleanup(app2.close)
-	app2.Sessions = h.app.Sessions
+	app2.ReplaceSessionList(h.app.Sessions)
 	app2.sessions.OpenSession(sA.ID)
 	snap2 := app2.panelCtrl.LayoutSnapshot(sA.ID)
 	if !app2.panelCtrl.IsPanelOpen() || len(snap2.Tabs) != 1 || snap2.Tabs[0].Kind != string(state.PanelPreview) {
@@ -540,7 +540,7 @@ func TestUpdaterOpenAtLoginAndRecentSessionsTray(t *testing.T) {
 	}
 
 	// 2. 常规设置页滚动到底部切换「开机时启动」，联动刷新托盘菜单。
-	h.app.Settings.SettingsSection = state.SecGeneral
+	h.app.OpenSettings(state.SecGeneral)
 	h.notifyAll()
 	h.settle()
 	h.tester.Scroll(ui.Point{X: 600, Y: 400}, 0, 1400)
@@ -584,8 +584,7 @@ func TestSettingsGeneralScrollCachesOpenAtLogin(t *testing.T) {
 	}
 
 	// 进入常规设置页：仅查询一次系统开机启动状态。
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecGeneral
+	h.app.OpenSettings(state.SecGeneral)
 	h.notifyAll()
 	h.settle()
 	if readCalls != 1 {
@@ -617,11 +616,11 @@ func TestSettingsGeneralScrollCachesOpenAtLogin(t *testing.T) {
 	}
 
 	// 离开常规页后（如切到外观页或关闭设置），外部修改了系统登录项，再次进入常规页应重新同步一次。
-	h.app.Settings.SettingsSection = state.SecAppearance
+	h.app.OpenSettings(state.SecAppearance)
 	h.notifyAll()
 	h.settle()
 	loginOn = false
-	h.app.Settings.SettingsSection = state.SecGeneral
+	h.app.OpenSettings(state.SecGeneral)
 	h.notifyAll()
 	h.settle()
 	if readCalls != 2 {
@@ -638,10 +637,10 @@ func TestSettingsGeneralScrollCachesOpenAtLogin(t *testing.T) {
 func TestSidebarGroupsAndTranscriptItemsCache(t *testing.T) {
 	h := newHarness(t)
 	now := time.Now().UnixMilli()
-	h.app.Sessions = []session.Summary{
+	h.app.ReplaceSessionList([]session.Summary{
 		{ID: "s1", Title: "会话一", UpdatedAt: now - 2000, CreatedAt: now - 2000},
 		{ID: "s2", Title: "会话二", Pinned: true, UpdatedAt: now - 1000, CreatedAt: now - 1000},
-	}
+	})
 
 	g1 := sidebarsess.SidebarGroups(&h.app.App, &h.app.sidebar.sessions)
 	g2 := sidebarsess.SidebarGroups(&h.app.App, &h.app.sidebar.sessions)
@@ -649,7 +648,9 @@ func TestSidebarGroupsAndTranscriptItemsCache(t *testing.T) {
 		t.Fatalf("侧栏分组未命中缓存：g1=%p g2=%p", g1, g2)
 	}
 	prevLoosePtr := &g1.Loose[0]
-	h.app.Sessions[0].Title = "会话一（改名）"
+	h.app.PatchSessionSummary(h.app.Sessions[0].ID, func(s *session.Summary) {
+		s.Title = "会话一（改名）"
+	})
 	g3 := sidebarsess.SidebarGroups(&h.app.App, &h.app.sidebar.sessions)
 	if &g3.Loose[0] == prevLoosePtr || g3.Loose[0].Title != "会话一（改名）" {
 		t.Fatalf("修改会话标题后侧栏分组缓存应立即失效并反映新标题：%q", g3.Loose[0].Title)
@@ -780,16 +781,15 @@ func TestVirtualizedSecondaryListsRenderAndInteract(t *testing.T) {
 
 	// 1. 已归档页：80 条归档会话在虚拟列表下正常渲染、搜索与滚动。
 	for i := 0; i < 80; i++ {
-		h.app.Sessions = append(h.app.Sessions, session.Summary{
+		h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{
 			ID:           fmt.Sprintf("arch-%02d", i),
 			Title:        fmt.Sprintf("归档会话 %02d", i),
 			Archived:     true,
 			MessageCount: i + 1,
 			UpdatedAt:    now - int64(i)*1000,
-		})
+		}))
 	}
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecArchived
+	h.app.OpenSettings(state.SecArchived)
 	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("未归属项目") {
@@ -804,14 +804,14 @@ func TestVirtualizedSecondaryListsRenderAndInteract(t *testing.T) {
 	}
 	h.tester.Scroll(ui.Point{X: 600, Y: 420}, 0, 240)
 	h.settle()
-	h.app.Settings.ArchivedQuery = "归档会话 79"
+	h.app.Settings.SetArchivedQuery("归档会话 79")
 	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("归档会话 79") {
 		t.Fatalf("归档搜索过滤应命中第 79 条，画面上是 %q", h.tester.Texts())
 	}
-	h.app.Settings.SettingsOpen = false
-	h.app.Settings.ArchivedQuery = ""
+	h.app.CloseSettings()
+	h.app.Settings.SetArchivedQuery("")
 	h.notifyAll()
 
 	// 2. 项目文件树虚拟化：展开目录与滚动正常。
@@ -887,7 +887,7 @@ func TestVirtualizedSecondaryListsRenderAndInteract(t *testing.T) {
 			CreatedAt: time.Now(),
 		})
 	}
-	h.app.Views["pop-1"] = view
+	attachTestSessionView(&h.app.App, "pop-1", view)
 	sw := &state.SessionPopoutWindow{SessionID: "pop-1"}
 	popTester := ui.NewTester(func() {
 		deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, sw)

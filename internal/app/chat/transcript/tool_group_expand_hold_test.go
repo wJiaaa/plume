@@ -20,7 +20,6 @@ import (
 	"plume/internal/app/chat/composer"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -87,10 +86,10 @@ func setupToolExpandHoldPane(t *testing.T, id string, historyRounds int, withThi
 
 	sv := &state.SessionView{Id: id, Messages: msgs}
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "off"
-	a.Prefs.ShowThinking = withThinking
+	a.Prefs.SetReduceMotion("off")
+	a.Prefs.SetShowThinking(withThinking)
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "总结文章核心内容", CWD: "/tmp/demo"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "总结文章核心内容", CWD: "/tmp/demo"}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
@@ -102,7 +101,6 @@ func setupToolExpandHoldPane(t *testing.T, id string, historyRounds int, withThi
 	host := &Host{Composer: &composer.Host{Tools: &chattools.Host{}}}
 	p := theme.Compute(true, s.RGB(59, 130, 246), 0.5)
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
 		theme.Bind(ui.NewSignal(p))
 		BuildChatPaneFor(a, host, cp)
 	}, 920, viewH)
@@ -239,7 +237,7 @@ func TestToolGroupExpandAtBottomNeverJumpsUpAcrossRepeatedClicks(t *testing.T) {
 		Text: "展开后继续追问的新消息",
 	})
 	a.ResetTranscriptToLatestForSession(sv)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for range 6 {
 		tt.Advance(16 * time.Millisecond)
 	}
@@ -329,9 +327,9 @@ func TestBackToLatestNeverFlickersOnSlackOrTurnAnchor(t *testing.T) {
 
 	sv := &state.SessionView{Id: "sess-back-latest-no-flicker", Messages: msgs}
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "no-flicker", CWD: "/tmp/demo"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "no-flicker", CWD: "/tmp/demo"}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
@@ -343,7 +341,6 @@ func TestBackToLatestNeverFlickersOnSlackOrTurnAnchor(t *testing.T) {
 	host := &Host{Composer: &composer.Host{Tools: &chattools.Host{}}}
 	p := theme.Compute(true, s.RGB(59, 130, 246), 0.5)
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
 		theme.Bind(ui.NewSignal(p))
 		BuildChatPaneFor(a, host, cp)
 	}, 1000, 760)
@@ -427,12 +424,12 @@ func TestBackToLatestNeverFlickersOnSlackOrTurnAnchor(t *testing.T) {
 	newReply := &state.ChatMessage{Id: 902, Seq: 902, Mine: false, Done: true, CreatedAt: now.Add(time.Second), Text: "收到。"}
 	sv.Messages = append(sv.Messages, newUser)
 	a.AnchorTranscriptToSentMessageForSession(sv, newUser.Id)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for range 25 {
 		tt.Advance(16 * time.Millisecond)
 	}
 	sv.Messages = append(sv.Messages, newReply)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for range 10 {
 		tt.Advance(16 * time.Millisecond)
 	}
@@ -453,7 +450,7 @@ func TestBackToLatestNeverFlickersOnSlackOrTurnAnchor(t *testing.T) {
 
 	// 6. 校验长用户气泡展开后贴底收起：按钮不闪现，且 Slack 仅补偿净缩减高度（不叠加折叠后仍可见的 10 行高度）。
 	vp.ResetToLatest()
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for range 6 {
 		tt.Advance(16 * time.Millisecond)
 	}
@@ -512,7 +509,7 @@ func countChangedPixelsInBand(a, b *image.RGBA, y0, y1 int) int {
 	return changed
 }
 
-// TestToolGroupExpand2xPixelsAboveNeverJitter 回归验证 MyGo 虚拟列表绘制像素对齐补丁（mygo-virtual-paint.patch）：
+// TestToolGroupExpand2xPixelsAboveNeverJitter 验证 MyGo 虚拟列表的像素对齐不受未测量行的估算高度影响。
 // 长会话初始停在底部（视口上方存在未测量历史行）并在 2x Retina 渲染下反复展开/收起工具组与子调用详情，
 // 工具标题上方静止区域的实际渲染像素在动画全周期与 HoldUntil 到期期间必须严格零变化。
 func TestToolGroupExpand2xPixelsAboveNeverJitter(t *testing.T) {
@@ -539,7 +536,7 @@ func TestToolGroupExpand2xPixelsAboveNeverJitter(t *testing.T) {
 			tt.Advance(16 * time.Millisecond)
 			curImg := tt.Image()
 			if diffPx := countChangedPixelsInBand(prevImg, curImg, 0, staticBandEnd); diffPx > 0 {
-				t.Fatalf("%s 第 %d 帧工具上方静止区域像素发生抖动（changed=%d px，band=[0,%d)）；若直接跑裸 go test 请改经 scripts/build/mygo_locale.py 运行",
+				t.Fatalf("%s 第 %d 帧工具上方静止区域像素发生抖动（changed=%d px，band=[0,%d)）",
 					phase, f, diffPx, staticBandEnd)
 			}
 			prevImg = curImg

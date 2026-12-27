@@ -29,6 +29,7 @@ import (
 	"plume/internal/core/agent/runtime/wakeups"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/project"
 	corescripts "plume/internal/core/workspace/project/scripts"
@@ -128,8 +129,8 @@ func (r *stubWorktreeRunner) RunWorktreeInit(_ context.Context, req corescripts.
 // 6. RunWorktreeInitForSession 同步驱动 SetupBar 并在结束后清空。
 func TestProjectScriptsArchiveCascadeAndWorktreeSetup(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
 
@@ -149,13 +150,11 @@ func TestProjectScriptsArchiveCascadeAndWorktreeSetup(t *testing.T) {
 	})
 	proj := project.Project{ID: "proj-wave4b-scripts", Name: "Wave4B Scripts", Path: cwd}
 	h.app.Projects = append(h.app.Projects, proj)
-	h.app.Prefs.SelectedProjectID = proj.ID
-	for i := range h.app.Sessions {
-		if h.app.Sessions[i].ID == sid {
-			h.app.Sessions[i].ProjectID = proj.ID
-		}
-	}
-	h.app.Signals.Notify()
+	h.app.Prefs.SetSelectedProjectID(proj.ID)
+	h.app.PatchSessionSummary(sid, func(s *session.Summary) {
+		s.ProjectID = proj.ID
+	})
+	h.notifyAll()
 	if err := h.app.RT.Ext.Scripts.SetForProject(proj.ID, []corescripts.ProjectScript{
 		{ID: "sc-dev", Name: "Dev NoURL", Command: "echo dev", StopOnArchive: true},
 	}, ""); err != nil {
@@ -246,8 +245,8 @@ func TestProjectScriptsArchiveCascadeAndWorktreeSetup(t *testing.T) {
 // 3. Elicitation 跨会话隔离：在其他会话显示轻量跳转提示，点击「前往处理」切回源会话并展示表单卡。
 func TestExtensionsApproverCronUnlockAndElicitationIsolation(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
 
@@ -316,7 +315,9 @@ func TestExtensionsApproverCronUnlockAndElicitationIsolation(t *testing.T) {
 			},
 		}, func(mcp.ElicitAnswer) error { return nil }),
 	})
-	h.app.Signals.Notify()
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 
 	jumpLabel := locales.In("zh-Hans").ExtElicitJumpButton()
@@ -338,7 +339,9 @@ func TestExtensionsApproverCronUnlockAndElicitationIsolation(t *testing.T) {
 		t.Fatalf("切回源会话后应渲染完整 Elicitation 表单，画面=%q", h.tester.Texts())
 	}
 	h.app.AgentRuntime.Approvals = nil
-	h.app.Signals.Notify()
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 
 	// 验证 startTurn 收尾调用 Wakeups.MarkTurnEnded 解除周期 Cron 防叠发锁（先红后绿）：
@@ -407,8 +410,8 @@ func TestExtensionsApproverCronUnlockAndElicitationIsolation(t *testing.T) {
 // 3. 自定义 /命令展开走 discoverManagedSkills 尊重技能禁用态。
 func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
 
@@ -427,12 +430,10 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 	})
 	proj := project.Project{ID: "proj-wave4b-ext", Name: "Wave4B Ext", Path: cwd}
 	h.app.Projects = append(h.app.Projects, proj)
-	h.app.Prefs.SelectedProjectID = proj.ID
-	for i := range h.app.Sessions {
-		if h.app.Sessions[i].ID == sid {
-			h.app.Sessions[i].ProjectID = proj.ID
-		}
-	}
+	h.app.Prefs.SetSelectedProjectID(proj.ID)
+	h.app.PatchSessionSummary(sid, func(s *session.Summary) {
+		s.ProjectID = proj.ID
+	})
 	turnhost.OnWorkspaceOrSessionChanged(&h.app.App, sid, cwd)
 	h.settle()
 
@@ -440,7 +441,10 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 	stopped := false
 	h.app.Views[sid].Cancel = func() { stopped = true }
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
-	h.app.Signals.Notify()
+	h.app.SyncStageNav()
+	h.app.SidebarSignals().BumpShortcuts()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 	for _, info := range h.tester.AccessAll() {
 		if info.Name == "旧对话专属标题XYZ" && (info.Bounds.Y < kit.MainToolbarHeight || info.Bounds.X >= kit.SidebarDefaultWidth) {
@@ -448,14 +452,16 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 		}
 	}
 	prevSidebarOpen := h.app.SidebarOpen
-	h.app.SidebarOpen = false
-	h.app.Signals.Notify()
+	h.app.SetSidebarOpen(false)
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 	if slices.Contains(h.tester.Texts(), "旧对话专属标题XYZ") {
 		t.Fatalf("收起侧栏后扩展页不得残留旧对话标题，画面=%q", h.tester.Texts())
 	}
-	h.app.SidebarOpen = prevSidebarOpen
-	h.app.Signals.Notify()
+	h.app.SetSidebarOpen(prevSidebarOpen)
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
@@ -501,13 +507,12 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 	}
 	h.app.MainWindow().EnvRuntime.ScriptsMenuOpen = false
 
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecWebSearch
+	h.app.OpenSettings(state.SecWebSearch)
 	if setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.settings.dialog) {
 		t.Fatalf("无子弹窗时 HasSettingsChildOverlay 应返回 false")
 	}
-	h.app.Settings.SettingsOpen = false
-	h.app.Signals.Notify()
+	h.app.CloseSettings()
+	h.notifyAll()
 	h.settle()
 
 	// 4. UI P1-8：验证自定义 /命令展开走 discoverManagedSkills（被禁用技能不得被注入）。
@@ -578,8 +583,8 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 // 4. 欢迎页（CurrentID == ""）遇后台会话 s1 的 MCP Elicitation 时显示跳转轻提示而非串显敏感表单，点击「前往处理」切回 s1 后才展示表单。
 func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
 
@@ -594,15 +599,17 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 
 	// 1. UI P1-3：窄窗（< 820px）下在对话页展开侧栏会显示侧栏抽屉；切到扩展页后绝不可再渲染侧栏抽屉遮挡正文。
 	m := locales.In("zh-Hans")
-	h.app.SidebarOpen = true
-	h.app.Signals.Notify()
+	h.app.SetSidebarOpen(true)
+	h.notifyAll()
 	h.tester.Resize(float32(int(kit.CompactWindowWidth)-60), 760)
 	h.settle()
 	if _, ok := h.tester.Find(m.SidebarNavLabel()); !ok {
 		t.Fatalf("窄窗对话页开启侧栏时应渲染侧栏抽屉")
 	}
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
-	h.app.Signals.Notify()
+	h.app.SyncStageNav()
+	h.app.SidebarSignals().BumpShortcuts()
+	h.notifyAll()
 	h.settle()
 	if _, ok := h.tester.Find(m.SidebarNavLabel()); ok {
 		t.Fatalf("窄窗切到「扩展」页时严禁渲染侧栏抽屉遮挡扩展正文，texts=%q", h.tester.Texts())
@@ -611,7 +618,7 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 	// 恢复宽窗验证扩展页快捷键协调。
 	h.tester.Resize(1240, 760)
 	h.app.AgentRuntime.LeaveExtensions()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 先打开一个真实终端面板标签。
@@ -627,7 +634,9 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 
 	// 2. 切到扩展页后按终端搜索快捷键（macOS ⌘F / 其他 Ctrl+Shift+F）：应留在扩展页且不打开隐藏的终端搜索栏。
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
-	h.app.Signals.Notify()
+	h.app.SyncStageNav()
+	h.app.SidebarSignals().BumpShortcuts()
+	h.notifyAll()
 	h.settle()
 	if runtime.GOOS == "darwin" {
 		h.tester.Key(ui.Cmd, ui.KeyF)
@@ -639,7 +648,7 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 		t.Fatalf("扩展页下按终端搜索快捷键不应离开扩展页")
 	}
 	h.app.AgentRuntime.LeaveExtensions()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if h.tester.HasText(m.PanelTerminalSearchPlaceholder()) || h.tester.HasText(m.PanelTerminalSearchClose()) {
 		t.Fatalf("扩展页下按终端搜索快捷键绝不得偷偷打开隐藏终端的搜索栏")
@@ -658,7 +667,8 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
-		h.app.Signals.Notify()
+		h.app.SyncStageNav()
+		h.notifyAll()
 		h.settle()
 		h.tester.Key(tc.mods, tc.key)
 		h.settle()
@@ -667,8 +677,10 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 		}
 	}
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
-	h.app.SidebarOpen = true
-	h.app.Signals.Notify()
+	h.app.SetSidebarOpen(true)
+	h.app.SyncStageNav()
+	h.app.SidebarSignals().BumpShortcuts()
+	h.notifyAll()
 	h.settle()
 	h.tester.Key(ui.Cmd, ui.KeyB)
 	h.settle()
@@ -700,7 +712,9 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 			},
 		}, func(mcp.ElicitAnswer) error { return nil }),
 	})
-	h.app.Signals.Notify()
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 
 	jumpLabel := locales.In("zh-Hans").ExtElicitJumpButton()
@@ -722,4 +736,5 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 		t.Fatalf("切回源会话 %q 后应渲染完整 Elicitation 表单卡，画面=%q", s1, h.tester.Texts())
 	}
 	h.app.AgentRuntime.Approvals = nil
+	h.app.BumpApprovals()
 }

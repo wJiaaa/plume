@@ -46,15 +46,6 @@ func tooltipCardStyle(cur Palette) s.Attr {
 
 // AttachTooltip 为锚点控件附加统一视觉样式与指定优先方向的 Tooltip，并同步写入无障碍描述。
 func AttachTooltip[V ui.StringValue](anchor ui.Element, text V, placement TooltipPlacement) ui.Element {
-	return AttachTooltipWithHover(anchor, text, placement, nil)
-}
-
-// AttachTooltipWithHover 为锚点控件附加指定方向 Tooltip，并保留调用方自有的 onHover 回调。
-func AttachTooltipWithHover[V ui.StringValue](anchor ui.Element, text V, placement TooltipPlacement, onHover func(bool)) ui.Element {
-	// MyGo 原生 Element.Tooltip 由引擎 tipState 直接跟踪悬停与键盘焦点，不占用元素 OnHover 槽位。
-	if onHover != nil {
-		anchor.OnHover(onHover)
-	}
 	if sVal, ok := any(text).(string); ok && sVal == "" {
 		return anchor
 	}

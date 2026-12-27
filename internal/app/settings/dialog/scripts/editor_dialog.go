@@ -40,13 +40,11 @@ func buildScriptEditorDialog(st *statediag.ScriptsSettingsState, sig *stateSigna
 	})
 
 	editing := ed.EditingID != ""
-	title := locales.ScriptsAddScript()
+	titleFn := locales.ScriptsAddScript
 	if editing {
-		title = locales.ScriptsEditScript()
+		titleFn = locales.ScriptsEditScript
 	}
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 	isInputFocused := func() bool {
 		f := es.focus.Peek()
@@ -69,7 +67,7 @@ func buildScriptEditorDialog(st *statediag.ScriptsSettingsState, sig *stateSigna
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		BackdropKey: "scripts-editor-backdrop",
 		DialogKey:   "scripts-editor-dialog",
-		Label:       func() string { return title },
+		Label:       titleFn,
 		Width:       statediag.ScriptEditorWidth,
 		BlockClose:  func() bool { return ed.Saving || st.DeleteTarget != nil },
 		OnEscape: func() bool {
@@ -90,8 +88,8 @@ func buildScriptEditorDialog(st *statediag.ScriptsSettingsState, sig *stateSigna
 			shell.Children(func() {
 				// 将 "dialog" 绑定到与输入框平级的标题栏（非祖先节点），确保 Esc 退焦时 FocusBind 将焦点真正移出输入框且仍留在 Modal 内。
 				ui.Row().Key("scripts-editor-head").Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space8)).FocusBind(es.focus, "dialog").Children(func() {
-					ui.Icon(func() *ui.SVG { return ic.ForScript(es.icon.Get()) }).Style(s.Width(16), s.Height(16), s.TextColor(inkMuted), s.NoShrink(true))
-					ui.Text(title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+					ui.Icon(func() *ui.SVG { return ic.ForScript(es.icon.Get()) }).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+					ui.Text(titleFn).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 				})
 
 				layout.NativeScroll("scripts-editor-scroll", nil, layout.NativeScrollOptions{
@@ -104,7 +102,7 @@ func buildScriptEditorDialog(st *statediag.ScriptsSettingsState, sig *stateSigna
 				ui.Row().Key("scripts-editor-footer").Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 					ui.DynamicOn(footerMemo.Get, func(fs footerBtnState) {
 						if editing {
-							overlay.DialogActionButton("scripts-ed-delete", locales.ScriptsDeleteScript(), overlay.DialogToneDanger, fs.saving, func() {
+							overlay.DialogActionButton("scripts-ed-delete", locales.ScriptsDeleteScript, overlay.DialogToneDanger, fs.saving, func() {
 								st.DeleteTarget = &corescripts.ProjectScript{
 									ID:      ed.EditingID,
 									Name:    ed.Name,
@@ -114,10 +112,10 @@ func buildScriptEditorDialog(st *statediag.ScriptsSettingsState, sig *stateSigna
 							})
 						}
 						ui.Spacer()
-						overlay.DialogActionButton("scripts-ed-cancel", locales.ScriptsCancel(), overlay.DialogToneSecondary, fs.saving, func() {
+						overlay.DialogActionButton("scripts-ed-cancel", locales.ScriptsCancel, overlay.DialogToneSecondary, fs.saving, func() {
 							closeEditor(st)
 						})
-						overlay.DialogActionButton("scripts-ed-save", locales.ScriptsSave(), overlay.DialogTonePrimary, !fs.canSave, func() {
+						overlay.DialogActionButton("scripts-ed-save", locales.ScriptsSave, overlay.DialogTonePrimary, !fs.canSave, func() {
 							_ = SaveEditorScript(st, host) // 校验与落盘错误由 ed.Error 内联展示。
 						})
 					})
@@ -128,9 +126,7 @@ func buildScriptEditorDialog(st *statediag.ScriptsSettingsState, sig *stateSigna
 }
 
 func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEditorForm, es *editorSignals, ic Icons) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 	fieldBoxAttr := s.Of(
 		s.Width(s.Fill), s.BorderWidth(1),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -152,16 +148,16 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEdito
 	ui.Column().Key("scripts-ed-fields").Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
 		// 1. 名称输入（FocusBind）
 		ui.Column().Key("scripts-ed-name-sec").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(locales.ScriptsNameLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+			ui.Text(locales.ScriptsNameLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 			buildFocusBindInput(
 				r, fieldBoxAttr, "scripts-ed-name", es.name, &ed.Name, &ed.NameHandle,
-				es.focus, "name", locales.ScriptsNameLabel(), locales.ScriptsNamePlaceholder(), false, ed, clearErr,
+				es.focus, "name", locales.ScriptsNameLabel, locales.ScriptsNamePlaceholder, false, ed, clearErr,
 			)
 		})
 
 		// 2. 6 枚举图标选择条
 		ui.Column().Key("scripts-ed-icon-sec").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(locales.ScriptsChooseIcon).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+			ui.Text(locales.ScriptsChooseIcon).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 			ui.Row().Key("scripts-ed-icon-grid").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6)).Children(func() {
 				for _, rawIcon := range corescripts.AllIcons {
 					kind := rawIcon
@@ -210,7 +206,7 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEdito
 
 		// 3. 命令多行输入（FocusBind）
 		ui.Column().Key("scripts-ed-cmd-sec").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(locales.ScriptsCommandLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+			ui.Text(locales.ScriptsCommandLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 			_, ta := form.TextArea(form.TextAreaSpec{
 				BoxKey:      "scripts-ed-cmd-box",
 				InputKey:    "scripts-ed-cmd-in",
@@ -244,11 +240,11 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEdito
 
 		// 4. 预览地址输入（FocusBind）
 		ui.Column().Key("scripts-ed-preview-sec").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(locales.ScriptsPreviewURLLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+			ui.Text(locales.ScriptsPreviewURLLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 			buildFocusBindInput(
 				r, fieldBoxAttr, "scripts-ed-preview", es.preview,
 				&ed.PreviewURL, &ed.PreviewHandle, es.focus, "preview",
-				locales.ScriptsPreviewURLLabel(), locales.ScriptsPreviewURLHolder(), true, ed, func() {
+				locales.ScriptsPreviewURLLabel, locales.ScriptsPreviewURLHolder, true, ed, func() {
 					clearErr()
 					if strings.TrimSpace(es.preview.Peek()) == "" {
 						ed.AutoOpenPreview = false
@@ -267,7 +263,7 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEdito
 				return s.Of(s.Radius(cur.RCard), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 			}),
 		).Children(func() {
-			buildSwitchOptionRow(r, "scripts-sw-preview", locales.ScriptsAutoOpenPreview(), "", es.autoOpen, func() bool { return !hasPreview() }, false, func(on bool) {
+			buildSwitchOptionRow(r, "scripts-sw-preview", locales.ScriptsAutoOpenPreview, nil, es.autoOpen, func() bool { return !hasPreview() }, false, func(on bool) {
 				if strings.TrimSpace(es.preview.Peek()) != "" {
 					ed.AutoOpenPreview = on
 				} else {
@@ -275,7 +271,7 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEdito
 					es.autoOpen.Set(false)
 				}
 			})
-			buildSwitchOptionRow(r, "scripts-sw-worktree", locales.ScriptsRunOnWorktree(), locales.ScriptsRunOnWorktreeDetail(), es.runWT, nil, true, func(on bool) {
+			buildSwitchOptionRow(r, "scripts-sw-worktree", locales.ScriptsRunOnWorktree, locales.ScriptsRunOnWorktreeDetail, es.runWT, nil, true, func(on bool) {
 				ed.RunOnWorktreeCreate = on
 				if !on {
 					ed.WaitForSetup = false
@@ -284,7 +280,7 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEdito
 			})
 			waitDisabled := func() bool { return !es.runWT.Get() }
 			buildSwitchOptionRow(
-				r, "scripts-sw-wait", locales.ScriptsWaitForSetup(), locales.ScriptsWaitForSetupDetail(),
+				r, "scripts-sw-wait", locales.ScriptsWaitForSetup, locales.ScriptsWaitForSetupDetail,
 				es.waitSetup, waitDisabled, true, func(on bool) {
 					if ed.RunOnWorktreeCreate {
 						ed.WaitForSetup = on
@@ -293,13 +289,13 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEdito
 						es.waitSetup.Set(false)
 					}
 				})
-			buildSwitchOptionRow(r, "scripts-sw-stop", locales.ScriptsStopOnArchive(), locales.ScriptsStopOnArchiveDetail(), es.stopArchive, nil, true, func(on bool) {
+			buildSwitchOptionRow(r, "scripts-sw-stop", locales.ScriptsStopOnArchive, locales.ScriptsStopOnArchiveDetail, es.stopArchive, nil, true, func(on bool) {
 				ed.StopOnArchive = on
 			})
 		})
 
 		ui.Show(func() bool { return es.errText.Get() != "" }, func() {
-			ui.Text(es.errText).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(danger))
+			ui.Text(es.errText).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.Danger))
 		})
 	})
 }
@@ -313,15 +309,14 @@ func buildFocusBindInput(
 	ref *ui.Element,
 	focusSig *ui.Signal[string],
 	focusValue string,
-	label, placeholder string,
+	label, placeholder func() string,
 	mono bool,
 	ed *statediag.ScriptEditorForm,
 	onChange func(),
 ) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Row().Key(key+"-box").Style(boxAttr, s.Height(theme.HeightForm), s.Padding(0, theme.Space10), s.Align(s.Center)).Children(func() {
-		inAttrs := []s.Attr{s.PlaceholderColor(inkFaint), s.FontSize(theme.FontControl), s.TextColor(ink), s.Grow(1), s.MinWidth(0)}
+		inAttrs := []s.Attr{s.PlaceholderColor(inkFaint), s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0)}
 		if mono {
 			inAttrs = append(inAttrs, s.Font("monospace"))
 		}
@@ -356,13 +351,13 @@ func buildFocusBindInput(
 
 func buildSwitchOptionRow(
 	r ui.Reader[theme.Palette],
-	key, title, detail string,
+	key string,
+	title, detail func() string,
 	checked *ui.Signal[bool],
 	disabledFn func() bool,
 	topDivider bool,
 	onChange func(bool),
 ) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	rowAttrs := []s.Attr{s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Align(s.Center), s.Gap(theme.Space12)}
 	if topDivider {
@@ -373,8 +368,8 @@ func buildSwitchOptionRow(
 	}
 	ui.Row().Key(key + "-row").Style(rowAttrs...).Children(func() {
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-			ui.Text(title).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-			if detail != "" {
+			ui.Text(title).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
+			if detail != nil {
 				ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(inkFaint))
 			}
 		})

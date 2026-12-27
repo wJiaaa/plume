@@ -334,7 +334,7 @@ func (a *view) removeSkillChipFor(pc paneComposer, skillName string) {
 		return
 	}
 	a.syncDraftCrossWindow(pc)
-	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+	pc.cp.EnsureComposer().ComposerSignals().BumpDraft()
 }
 
 func (a *view) renderSkillChipMenuFor(pc paneComposer, skillName string, closeMenu func()) {
@@ -363,7 +363,10 @@ func (a *view) renderSkillChipMenuFor(pc paneComposer, skillName string, closeMe
 // composerTokensVersionFor 聚合本地扩展、插件/引擎斜杠命令、插件美元命令与 MCP 提示词版本，
 // 确保所有已注册的 / 与 $ 命令在增删或切换引擎后立即同步输入框高亮。
 func (a *view) composerTokensVersionFor(pc paneComposer, m locales.Messages) int {
-	a.watchDomains(kit.DomainComposer, kit.DomainPlugins)
+	compSig := pc.cp.EnsureComposer().ComposerSignals()
+	_, _, _ = compSig.WatchAutocompleteRev(), compSig.WatchDraftRev(), a.app.ModelCatalogRev()
+	ps := a.app.PluginsSignals()
+	_, _ = ps.WatchRules(), ps.WatchCatalog()
 	h := uint64(pc.ac.ExtCacheGen)<<20 ^ uint64(len(pc.ac.Commands))<<10 ^ uint64(len(pc.ac.Skills))
 	h ^= a.mcpPromptsSignature(state.TriggerSlash)
 	for _, e := range a.slashCommandEntriesFor(pc.sid(), m, pc.ac.Commands) {
@@ -520,7 +523,7 @@ func (a *view) removeSessionChipFor(pc paneComposer, sessionID string) {
 		return
 	}
 	a.syncDraftCrossWindow(pc)
-	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+	pc.cp.EnsureComposer().ComposerSignals().BumpDraft()
 }
 
 func (a *view) renderSessionChipMenuFor(pc paneComposer, sessionID string, closeMenu func()) {

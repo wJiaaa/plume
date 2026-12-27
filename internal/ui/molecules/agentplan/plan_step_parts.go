@@ -326,16 +326,14 @@ func buildFailedDetailBlock(
 	labels labelSource,
 	cb Callbacks,
 ) {
-	dangerCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })
-	mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(3, 0, 2, 0)).Children(func() {
 		ui.Show(func() bool { return errMemo.Get() != "" }, func() {
 			ui.Row().Key(rowKey+"-err").Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(5), s.MinWidth(0)).Children(func() {
 				labels.text(func(l Labels) string { return l.FailedBadge }).Style(
 					s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightSemibold),
-					s.TextColor(dangerCol), s.SingleLine(true), s.Shrink(0),
+					s.TextColor(s.Palette.Danger), s.SingleLine(true), s.Shrink(0),
 				)
-				ui.Text(errMemo).Style(s.FontSize(theme.FontCaption), s.TextColor(mutedCol), s.Grow(1), s.MinWidth(0))
+				ui.Text(errMemo).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
 			})
 		})
 

@@ -7,24 +7,23 @@ import (
 	"github.com/egoist/mygo"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 )
 
 // triggerNewChatAction 统一处理原生菜单与托盘的「新对话」入口，确保清空项目绑定与空白页临时模型。
 func (v *view) triggerNewChatAction() bool {
-	if v.hasBlockingNavModal(true, true) {
+	if v.mainModalState().BlocksNav(true, true) {
 		return false
 	}
 	host := v.host
 	mainWin := v.app.MainWindow()
 	v.app.CloseSettings()
-	mainWin.CmdK.Open = false
-	mainWin.SyncCmdKSignals()
+	mainWin.CmdK.Close()
 	mainWin.CloseTransientPopovers()
 	v.app.AgentRuntime.LeaveExtensions()
 	v.app.LeavePluginRailPage()
-	v.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays, kit.DomainChat, kit.DomainSidebar)
+	v.app.SyncStageNav()
+	v.app.SidebarSignals().BumpShortcuts()
 	if host.OpenLooseNewChat != nil {
 		host.OpenLooseNewChat()
 	} else if host.OpenSession != nil {
@@ -52,7 +51,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 					Accelerator: "CmdOrCtrl+,",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						window.Update(func() {
-							if v.hasBlockingNavModal(true, true) {
+							if v.mainModalState().BlocksNav(true, true) {
 								showMain()
 								return
 							}
@@ -90,24 +89,18 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						window.Update(func() {
 							mainWin := a.MainWindow()
-							if mainWin.CmdK.Open {
-								mainWin.CmdK.Open = false
-								mainWin.SyncCmdKSignals()
-								a.Signals.Notify(kit.DomainOverlays)
+							if mainWin.CmdK.IsOpen() {
+								mainWin.CmdK.Close()
 								showMain()
 								return
 							}
-							if v.hasBlockingNavModal(true, false) {
+							if v.mainModalState().BlocksNav(true, false) {
 								showMain()
 								return
 							}
 							a.CloseSettings()
 							mainWin.CloseTransientPopovers()
-							mainWin.CmdK.Open = true
-							mainWin.CmdK.Query = ""
-							mainWin.CmdK.Active = 0
-							mainWin.SyncCmdKSignals()
-							a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+							mainWin.CmdK.OpenFresh()
 							showMain()
 						})
 					},
@@ -137,7 +130,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 					Accelerator: "CmdOrCtrl+B",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						window.Update(func() {
-							if v.hasBlockingNavModal(false, false) || a.Settings.SettingsOpen {
+							if v.mainModalState().BlocksNav(false, false) {
 								showMain()
 								return
 							}
@@ -151,7 +144,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 					Accelerator: "Ctrl+`",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						window.Update(func() {
-							if v.hasBlockingNavModal(false, false) {
+							if v.mainModalState().BlocksNav(false, false) {
 								showMain()
 								return
 							}
@@ -161,7 +154,9 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							if host.TogglePanelKindShortcut != nil {
 								host.TogglePanelKindShortcut(state.PanelTerminal)
 							}
-							a.Signals.Notify(kit.DomainPanel, kit.DomainSidebar, kit.DomainOverlays)
+							a.PanelSignals().BumpFrame()
+							a.SyncStageNav()
+							a.SidebarSignals().BumpShortcuts()
 							showMain()
 						})
 					},
@@ -171,7 +166,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 					Accelerator: "CmdOrCtrl+P",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						window.Update(func() {
-							if v.hasBlockingNavModal(false, false) {
+							if v.mainModalState().BlocksNav(false, false) {
 								showMain()
 								return
 							}
@@ -181,7 +176,9 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							if host.TogglePanelKindShortcut != nil {
 								host.TogglePanelKindShortcut(state.PanelFiles)
 							}
-							a.Signals.Notify(kit.DomainPanel, kit.DomainSidebar, kit.DomainOverlays)
+							a.PanelSignals().BumpFrame()
+							a.SyncStageNav()
+							a.SidebarSignals().BumpShortcuts()
 							showMain()
 						})
 					},
@@ -191,7 +188,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 					Accelerator: "CmdOrCtrl+Shift+R",
 					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 						window.Update(func() {
-							if v.hasBlockingNavModal(false, false) {
+							if v.mainModalState().BlocksNav(false, false) {
 								showMain()
 								return
 							}
@@ -201,7 +198,9 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 							if host.TogglePanelKindShortcut != nil {
 								host.TogglePanelKindShortcut(state.PanelGit)
 							}
-							a.Signals.Notify(kit.DomainPanel, kit.DomainSidebar, kit.DomainOverlays)
+							a.PanelSignals().BumpFrame()
+							a.SyncStageNav()
+							a.SidebarSignals().BumpShortcuts()
 							showMain()
 						})
 					},

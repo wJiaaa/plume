@@ -32,14 +32,14 @@ func BuildOverlays(st *state.StartPaneState, data ViewData, host Host) {
 	ui.DynamicOn(ui.Current().Locale, func(locale string) {
 		lbl := LabelsFor(locale)
 		ui.Show(func() bool {
-			_ = rev.Get()
+			_ = rev()
 			return st.CustomizeMenuOpen
 		}, func() {
 			buildCustomizePopover(st, data, lbl, host, rev, notify)
 		})
 
 		ui.Show(func() bool {
-			_ = rev.Get()
+			_ = rev()
 			return st.PluginsMenuOpen
 		}, func() {
 			buildPluginsPopover(st, data, lbl, host, notify)
@@ -52,7 +52,7 @@ func buildCustomizePopover(
 	data ViewData,
 	lbl Labels,
 	host Host,
-	rev *ui.Signal[uint64],
+	rev func() uint64,
 	notify func(),
 ) {
 	pal := theme.Reader()
@@ -143,10 +143,10 @@ func buildCustomizePopover(
 			).Children(func() {
 				ui.Text(lbl.CustomizeSections).Style(
 					s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+					s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 				)
 				ui.Show(func() bool {
-					_ = rev.Get()
+					_ = rev()
 					return host.ShowAllSections != nil && host.HiddenCount != nil && host.HiddenCount() > 0
 				}, func() {
 					primitive.ClickableBox(primitive.ClickableBoxSpec{
@@ -188,7 +188,7 @@ func buildCustomizePopover(
 					TitleSize: theme.FontBody,
 					Badge:     func() string { return badge },
 					Selected: func() bool {
-						_ = rev.Get()
+						_ = rev()
 						return host.IsSectionHidden == nil || !host.IsSectionHidden(itemSpec.ID)
 					},
 					OnHover: func() {
@@ -382,7 +382,7 @@ func buildPluginsPopover(
 			if host.OpenPluginMarket != nil {
 				idx := itemIdx
 				ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space4, theme.Space6)).Children(func() {
-					ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat })))
+					ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.BorderStrong))
 				})
 				marketTitle := lbl.OpenPluginMarket
 				el := overlay.MenuItem(overlay.MenuItemSpec{

@@ -12,7 +12,6 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -152,7 +151,9 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 			next.ThinkingOpen, next.ThinkingPinned = false, true
 			d.View.Messages = append(d.View.Messages, next)
 			*d.CurReply = next
-			notifyDomains(d.App, kit.DomainChat)
+			sig := d.App.ViewSignal(d.SessionID, d.View)
+			sig.BumpMessages()
+			sig.BumpRunning()
 		})
 	}
 	cb.OnStepSaved = func(_ int, replySeq int, usage *llm.Usage) {
@@ -177,7 +178,9 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 				cur.Usage = &u
 				cur.OutputTokens = u.Output
 			}
-			notifyDomains(d.App, kit.DomainChat)
+			sig := d.App.ViewSignal(d.SessionID, d.View)
+			sig.BumpMessages()
+			sig.BumpMeta()
 		})
 	}
 	cb.OnSteered = func(item session.QueueItem, seq int) {
@@ -204,6 +207,7 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 				user.PersistError = locales.ChatSteerPersistPendingNote()
 			}
 			d.View.Messages = append(d.View.Messages, user)
+			d.View.RecordEnvProjectionMessage(user)
 			if d.App != nil {
 				d.App.AnchorTranscriptToSentMessageForSession(d.View, user.Id)
 			} else {
@@ -213,7 +217,10 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 			if d.OnSteeredRemoveItem != nil && copied.ID != "" {
 				d.OnSteeredRemoveItem(copied.ID)
 			}
-			notifyDomains(d.App, kit.DomainChat, kit.DomainComposer)
+			BumpComposerDraftForSession(d.App, d.SessionID)
+			sig := d.App.ViewSignal(d.SessionID, d.View)
+			sig.BumpMessages()
+			sig.BumpQueue()
 		})
 		timer := time.NewTimer(500 * time.Millisecond)
 		defer timer.Stop()
@@ -256,7 +263,8 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 			msg.FromPlugin = fromPlugin
 			msg.Done = true
 			d.View.Messages = append(d.View.Messages, msg)
-			notifyDomains(d.App, kit.DomainChat)
+			d.View.RecordEnvProjectionMessage(msg)
+			d.App.ViewSignal(d.SessionID, d.View).BumpMessages()
 		})
 	}
 	cb.OnReset = func() {
@@ -267,7 +275,10 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 			cur.ResetStreamBuffers()
 			cur.FirstWordAt, cur.ThinkingStartedAt, cur.ThinkingDurationMs = time.Time{}, time.Time{}, 0
 			cur.SyncStream(true)
-			notifyDomains(d.App, kit.DomainChat)
+			d.View.RebuildEnvProjection()
+			sig := d.App.ViewSignal(d.SessionID, d.View)
+			sig.BumpMessages()
+			sig.BumpRunning()
 		})
 	}
 	runUpdate := d.Update
@@ -298,10 +309,12 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 			}
 			cur.ProgressAt = nowDelta
 			cur.AppendText(delta)
-			beforeUnread := deps.View.UnreadWhileAway
 			recordUnread(*deps)
 			cur.SyncStream(true)
-			notifyStreamDelta(deps.App, deps.SessionID, cur, firstWord || hadRetry || deps.View.UnreadWhileAway != beforeUnread, nowDelta, &streamCtx.lastTextNotify)
+			if hadRetry {
+				deps.App.ViewSignal(deps.SessionID, deps.View).BumpRunning()
+			}
+			notifyStreamDelta(deps.App, deps.SessionID, deps.View, cur, firstWord || hadRetry, nowDelta, &streamCtx.lastTextNotify)
 		})
 	}
 	cb.OnThinking = func(delta string) {
@@ -322,7 +335,10 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 			cur.ProgressAt = nowDelta
 			cur.AppendThinking(delta)
 			cur.SyncStream(true)
-			notifyStreamDelta(deps.App, deps.SessionID, cur, firstThink || hadRetry, nowDelta, &streamCtx.lastThinkNotify)
+			if hadRetry {
+				deps.App.ViewSignal(deps.SessionID, deps.View).BumpRunning()
+			}
+			notifyStreamDelta(deps.App, deps.SessionID, deps.View, cur, firstThink || hadRetry, nowDelta, &streamCtx.lastThinkNotify)
 		})
 	}
 }
@@ -344,7 +360,9 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurn
 			}
 			cur.ToolCalls = append(cur.ToolCalls, &state.ToolCallEntry{Id: id, Name: name, Pending: true})
 			live.syncTools(cur.ToolCalls)
-			notifyDomains(d.App, kit.DomainChat)
+			sig := d.App.ViewSignal(d.SessionID, d.View)
+			sig.BumpMessages()
+			sig.BumpRunning()
 		})
 	}
 	cb.OnToolUseDelta = func(id, partialJSON string) {
@@ -353,7 +371,7 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurn
 			for _, tc := range (*d.CurReply).ToolCalls {
 				if tc.Id == id {
 					pathJustFound := tc.AppendPartialInput(partialJSON)
-					notifyToolDelta(d.App, d.SessionID, pathJustFound && isTurnSessionVisible(d.App, d.SessionID), now, &tc.LastDeltaNotifyAt)
+					notifyToolDelta(d.App, d.SessionID, d.View, tc, pathJustFound, now, &tc.LastDeltaNotifyAt)
 					return
 				}
 			}
@@ -367,13 +385,14 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurn
 				if tc.Id == cCopy.ID {
 					tc.SetFinalInput(cCopy.Input)
 					live.syncTools(cur.ToolCalls)
-					notifyDomains(d.App, kit.DomainChat)
+					tc.BumpDelta()
+					d.App.ViewSignal(d.SessionID, d.View).BumpMessages()
 					return
 				}
 			}
 			cur.ToolCalls = append(cur.ToolCalls, &state.ToolCallEntry{Id: cCopy.ID, Name: cCopy.Name, Input: cCopy.Input, Pending: true})
 			live.syncTools(cur.ToolCalls)
-			notifyDomains(d.App, kit.DomainChat)
+			d.App.ViewSignal(d.SessionID, d.View).BumpMessages()
 		})
 	}
 	cb.OnToolStart = func(call llm.Content) {
@@ -403,7 +422,10 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurn
 						tc.StartedAt = started
 					}
 					live.syncTools(cur.ToolCalls)
-					notifyDomains(d.App, kit.DomainChat)
+					tc.BumpDelta()
+					sig := d.App.ViewSignal(d.SessionID, d.View)
+					sig.BumpMessages()
+					sig.BumpRunning()
 					return
 				}
 			}
@@ -412,7 +434,9 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurn
 			cur.ToolCalls = append(cur.ToolCalls, entry)
 			live.syncTools(cur.ToolCalls)
 			recordUnread(d)
-			notifyDomains(d.App, kit.DomainChat)
+			sig := d.App.ViewSignal(d.SessionID, d.View)
+			sig.BumpMessages()
+			sig.BumpRunning()
 		})
 	}
 	cb.OnToolOutputDelta = func(id, chunk string) {
@@ -424,7 +448,7 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurn
 			// AppendLiveOutput 内部维持末尾滑动窗口，长命令不再攒满封顶后丢最新输出。
 			if _, tc := sessionops.FindTurnToolCall(d.View, *d.CurReply, id); tc != nil {
 				tc.AppendLiveOutput(chunk)
-				notifyToolDelta(d.App, d.SessionID, false, time.Now(), &tc.LastDeltaNotifyAt)
+				notifyToolDelta(d.App, d.SessionID, d.View, tc, false, time.Now(), &tc.LastDeltaNotifyAt)
 			}
 		})
 	}
@@ -489,11 +513,15 @@ func applyToolDone(d CallbackDeps, call, tr llm.Content) {
 		d.App.AgentRuntime.Workflow.EnsureInit()
 		d.App.AgentRuntime.Workflow.Plans.SyncFromToolDone(d.SessionID, d.ModelID, call.Name, tr.Details, call.Input)
 	}
+	if !tr.IsError && target.Name == "submit_plan" && len(target.Details) > 0 {
+		d.View.RecordEnvProjectionApprovedPlan(target)
+	}
 	if tr.DiffPath != "" && (tr.DiffOld != "" || tr.DiffNew != "") {
 		target.DiffAdded, target.DiffRemoved = chattools.ComputeDiffCounts(tr.DiffOld, tr.DiffNew)
 	}
 	if len(tr.Images) > 0 && owner != nil {
 		owner.ToolImages = append(owner.ToolImages, tr.Images...)
+		d.View.RecordEnvProjectionToolImages(tr.Images)
 	}
 	d.View.LastToolName = target.Name
 	d.View.LastToolSummary = chattools.SummarizeToolInput(target.Name, target.Input)
@@ -507,7 +535,13 @@ func applyToolDone(d CallbackDeps, call, tr llm.Content) {
 		persistSessionChatWorkspaceOnTouch(d.App, d.SessionID, d.ScopeCWD)
 		RefreshWorkspaceAfterDiskChange(d.App, d.Host, d.ScopeCWD, touchedPath)
 	}
-	notifyDomains(d.App, kit.DomainChat)
+	target.BumpDelta()
+	sig := d.App.ViewSignal(d.SessionID, d.View)
+	sig.BumpMessages()
+	sig.BumpRunning()
+	if !tr.IsError && (call.Name == "todo_write" || call.Name == "submit_plan") {
+		sig.BumpTodo()
+	}
 }
 
 func attachStatusCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurnBridge) {
@@ -518,14 +552,17 @@ func attachStatusCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 			cur.Retry = &n
 			live.updateRetry(&n)
 			d.RecordRetryWaiting(cur, n, time.Now())
-			notifyDomains(d.App, kit.DomainChat)
+			sig := d.App.ViewSignal(d.SessionID, d.View)
+			sig.BumpMessages()
+			sig.BumpRunning()
 		})
 	}
 	cb.OnCompaction = func(run session.CompactionRun) {
 		r := run
 		d.UpdateAndNotify(func() {
 			upsertCompactionRun(d.View, r)
-			notifyDomains(d.App, kit.DomainChat, kit.DomainComposer)
+			BumpComposerDraftForSession(d.App, d.SessionID)
+			d.App.ViewSignal(d.SessionID, d.View).BumpMessages()
 		})
 	}
 	cb.OnCompactionProgress = func(ev agent.CompactionProgress) {
@@ -535,14 +572,18 @@ func attachStatusCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 			if d.Host != nil && d.Host.ApplyCompactionProgress != nil {
 				d.Host.ApplyCompactionProgress(d.View, string(e.Stage), e.Manual, e.Via, e.Reason, e.Attempt, e.Error, e.BeforeMsgs, e.AfterMsgs, e.Run)
 			}
-			notifyDomains(d.App, kit.DomainChat, kit.DomainComposer)
+			BumpComposerDraftForSession(d.App, d.SessionID)
+			sig := d.App.ViewSignal(d.SessionID, d.View)
+			sig.BumpRunning()
+			sig.BumpMessages()
 		})
 	}
 	cb.OnContextEstimate = func(est session.ContextEstimate) {
 		cp := est
 		d.UpdateAndNotify(func() {
 			d.View.ContextEstimate = &cp
-			notifyDomains(d.App, kit.DomainChat, kit.DomainComposer)
+			BumpComposerDraftForSession(d.App, d.SessionID)
+			d.App.ViewSignal(d.SessionID, d.View).BumpMeta()
 		})
 	}
 	cb.OnWarning = func(msg string) {
@@ -558,8 +599,10 @@ func upsertCompactionRun(view *state.SessionView, run session.CompactionRun) {
 	for i := range view.CompactionRuns {
 		if view.CompactionRuns[i].ID == run.ID {
 			view.CompactionRuns[i] = run
+			view.SyncEnvCompactionCount()
 			return
 		}
 	}
 	view.CompactionRuns = append(view.CompactionRuns, run)
+	view.SyncEnvCompactionCount()
 }

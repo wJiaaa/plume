@@ -160,6 +160,7 @@ func (s *Controller) finishAsyncImageAttachment(cp *state.ChatPane, target state
 		if next, found := updateSlice(composer.Attachments); found {
 			composer.Attachments = next
 			composer.AttachmentChips.Version++
+			composer.ComposerSignals().BumpDraft()
 			changed = true
 			notifyWindows = notifyWindows || editor.IsChild() || editor.IsPopout()
 		}
@@ -183,7 +184,7 @@ func (s *Controller) finishAsyncImageAttachment(cp *state.ChatPane, target state
 	if res.Err != nil {
 		a.PushToast(ui.Toast{Title: res.Err.Error(), Type: "error"})
 	}
-	a.Signals.Notify(kit.DomainComposer, kit.DomainSidebar)
+	a.SidebarSignals().BumpSessions()
 	if notifyWindows {
 		deskwin.NotifyPopoutWindows(a)
 	}
@@ -242,7 +243,19 @@ func (s *Controller) TryPasteClipboardImageFor(cp *state.ChatPane) bool {
 }
 
 func (s *Controller) tryPasteClipboardMessageFor(cp *state.ChatPane) bool {
-	c := currentUIContextSafe()
+	var c *ui.Context
+	if s.App != nil {
+		if cp != nil {
+			if win := s.App.WindowForPaneID(cp.ID); win != nil {
+				c = win.UICtx
+			}
+		}
+		if c == nil {
+			if mw := s.App.MainWindow(); mw != nil {
+				c = mw.UICtx
+			}
+		}
+	}
 	if c == nil {
 		return false
 	}
@@ -271,13 +284,4 @@ func (s *Controller) tryPasteClipboardMessageFor(cp *state.ChatPane) bool {
 		deskwin.NotifyPopoutWindows(s.App)
 	}
 	return true
-}
-
-func currentUIContextSafe() (c *ui.Context) {
-	defer func() {
-		if recover() != nil {
-			c = nil
-		}
-	}()
-	return ui.Current()
 }

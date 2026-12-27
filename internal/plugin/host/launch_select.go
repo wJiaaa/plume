@@ -85,7 +85,7 @@ func (p *externalPlugin) launchExternalProcess(
 	callerCtx, callCtx, startCtx context.Context,
 	snap trust.DiscoveredPlugin,
 	img VerifiedImage,
-	childTmp, pluginDataDir string,
+	childTmp, pluginDataDir, locale string,
 	startDone chan struct{},
 	isProbe bool,
 ) (Child, *pluginapi.Error) {
@@ -103,7 +103,7 @@ func (p *externalPlugin) launchExternalProcess(
 		Runtime:       img.Runtime,
 		TempDir:       childTmp,
 		PluginDataDir: pluginDataDir,
-		Locale:        h.CurrentLocale(),
+		Locale:        locale,
 	})
 	if err == nil {
 		return child, nil

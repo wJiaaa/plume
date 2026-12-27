@@ -63,7 +63,7 @@ func TestAsyncComposerSendRechecksOrigin(t *testing.T) {
 				t.Fatal(err)
 			}
 			view := &state.SessionView{Id: sum.ID}
-			a.Sessions = []session.Summary{sum}
+			a.ReplaceSessionList([]session.Summary{sum})
 			a.Views[sum.ID] = view
 			a.CurrentID = sum.ID
 			a.ActivePane().SessionID = sum.ID
@@ -149,7 +149,7 @@ func TestUndoWindowPreservesDraftAndAsyncExpandThenRetriesOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := &state.SessionView{Id: sum.ID}
-	a.Sessions = []session.Summary{sum}
+	a.ReplaceSessionList([]session.Summary{sum})
 	a.Views[sum.ID] = view
 	a.CurrentID = sum.ID
 	a.ActivePane().SessionID = sum.ID
@@ -283,7 +283,7 @@ func TestUndoWindowQueueSendNowAppendPumpAndRetryOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := &state.SessionView{Id: sum.ID, Queue: []session.QueueItem{qA, qB}}
-	a.Sessions = []session.Summary{sum}
+	a.ReplaceSessionList([]session.Summary{sum})
 	a.Views[sum.ID] = view
 	a.CurrentID = sum.ID
 	a.ActivePane().SessionID = sum.ID
@@ -431,7 +431,7 @@ func TestUndoWindowRunningTurnSteerAndPendingSendNowFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := &state.SessionView{Id: sum.ID}
-	a.Sessions = []session.Summary{sum}
+	a.ReplaceSessionList([]session.Summary{sum})
 	a.Views[sum.ID] = view
 	a.CurrentID = sum.ID
 	a.ActivePane().SessionID = sum.ID

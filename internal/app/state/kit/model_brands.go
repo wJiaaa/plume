@@ -19,6 +19,7 @@ import (
 	"plume/internal/infra/assets"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -129,7 +130,7 @@ func BuildModelBrandIcon(brand ModelBrand, size float32) ui.Element {
 		return ui.Icon(icons.Box).Style(s.Width(size), s.Height(size), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Icon })), s.NoShrink(true))
 	}
 	if spec.Mono {
-		return ui.Icon(spec.SVG).Style(s.Width(size), s.Height(size), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.NoShrink(true))
+		return ui.Icon(spec.SVG).Style(s.Width(size), s.Height(size), s.TextColor(s.Palette.Text), s.NoShrink(true))
 	}
 	return ui.Image(spec.SVG).Style(s.Width(size), s.Height(size), s.NoShrink(true))
 }
@@ -258,32 +259,12 @@ func plumeBrandMarkTransform(elapsed time.Duration, active, hovered, reduced boo
 	return 0, 0, 1, 1
 }
 
-func readBoolVal[V ui.BoolValue](v V) (func() bool, bool) {
-	switch x := any(v).(type) {
-	case bool:
-		return func() bool { return x }, true
-	case func() bool:
-		if x == nil {
-			return func() bool { return false }, true
-		}
-		return x, false
-	case *ui.Signal[bool]:
-		return x.Get, false
-	case *ui.Memo[bool]:
-		return x.Get, false
-	case *ui.Async[bool]:
-		return x.Get, false
-	default:
-		return func() bool { return false }, true
-	}
-}
-
 func attachBrandMarkMotion[A, H ui.BoolValue](
 	mark ui.Element, active A, hovered H, reduced bool,
 	sample func(elapsed time.Duration, active, hovered, red bool) (dy, rotDeg, scale, opacity float32),
 ) {
-	readActive, activeStatic := readBoolVal(active)
-	readHovered, hoveredStatic := readBoolVal(hovered)
+	readActive, _, activeStatic := motion.BoolValueReader(active)
+	readHovered, _, hoveredStatic := motion.BoolValueReader(hovered)
 	redFn := theme.Reduced()
 	readRed := func() bool { return reduced || redFn() }
 	c := ui.Current()
@@ -308,7 +289,10 @@ func attachBrandMarkMotion[A, H ui.BoolValue](
 	}
 	ui.OnCleanup(loop.Stop)
 
-	if activeStatic && hoveredStatic && (reduced || !theme.IsBound() || (!initActive && !initHovered)) {
+	// 因为静态作用域（StaticReader / ThemedBox）下 theme.Reduced() 返回常量闭包，
+	// 所以此处连同 !theme.IsBound() 一并短路，避免注册无信号依赖的 ui.Watch 触发 StaticEffects。
+	_, isStaticScope := theme.Scoped()
+	if activeStatic && hoveredStatic && (reduced || !theme.IsBound() || isStaticScope || (!initActive && !initHovered)) {
 		return
 	}
 	type stateTri struct{ active, hovered, red bool }
@@ -376,7 +360,6 @@ func DrawModelBrandMark[A, H ui.BoolValue](key, modelID, displayName string, siz
 	if size <= 0 {
 		size = 20
 	}
-	r := theme.Reader()
 	host := ui.Box().Key(key).Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Label(spec.Name)
 	sampleFn := func(elapsed time.Duration, act, hov, red bool) (dy, rotDeg, scale, opacity float32) {
 		if brand == BrandOpenAI || brand == BrandClaude {
@@ -408,7 +391,7 @@ func DrawModelBrandMark[A, H ui.BoolValue](key, modelID, displayName string, siz
 		attachBrandMarkMotion(mark, active, hovered, reduced, sampleFn)
 		mark.Children(func() {
 			if spec.Mono {
-				ui.Icon(spec.SVG).Key(key+"-svg").Style(s.Width(iconSide), s.Height(iconSide), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
+				ui.Icon(spec.SVG).Key(key+"-svg").Style(s.Width(iconSide), s.Height(iconSide), s.TextColor(s.Palette.Text))
 				return
 			}
 			ui.Image(spec.SVG).Fit(ui.Contain).Key(key+"-svg").Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill))

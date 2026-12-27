@@ -12,9 +12,9 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/codeview"
 	"plume/internal/ui/tokens/icons"
@@ -51,7 +51,7 @@ func (a *view) buildGroupBadgesAndSources(sid, cwd string, pal ui.Reader[theme.P
 				s.FontFeatures("tnum"),
 				s.SingleLine(true),
 				s.NoShrink(true),
-				anim.OpticalSingleLineMarginAttr(c, 12),
+				anim.OpticalSingleLineMarginAttr(12),
 			)
 		}
 	})
@@ -65,14 +65,23 @@ func (a *view) buildToolGroupFor(sv *state.SessionView, cp *state.ChatPane, grou
 
 // buildToolGroupReactive 按目标 ChatPane 隔离控件 key 与会话 CWD，在成员追加与状态切换期间保持动画连续。
 func (a *view) buildToolGroupReactive(sv *state.SessionView, cp *state.ChatPane, groupKey string, readMembers func() []state.ToolGroupMember, readTailLive func() bool) {
-	c, pal, sid := ui.Current(), theme.Reader(), a.paneSessionID(cp)
+	pal, sid := theme.Reader(), a.paneSessionID(cp)
 	if sv != nil && sv.Id != "" {
 		sid = sv.Id
 	}
-	cwd := a.app.SessionCWD(sid)
+	cwd := ui.Untrack(func() string { return a.app.SessionCWD(sid) })
 	snapMemo := ui.NewMemoFunc(func() toolGroupSnap {
-		_, _ = a.app.Signals.Watch(kit.DomainChat), a.app.Signals.Watch(kit.DomainOverlays)
-		return a.computeToolGroupSnap(sv, sid, groupKey, readMembers(), readTailLive != nil && readTailLive())
+		if sig := a.app.ViewSignal(sid, sv); sig != nil {
+			_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchMeta()
+		}
+		_, _ = a.app.WatchApprovalsRev(), a.app.BgJobsAndWakeupsRev()
+		members := readMembers()
+		for _, mb := range members {
+			if mb.Call != nil && !mb.Call.Done {
+				_ = mb.Call.WatchDeltaRev()
+			}
+		}
+		return a.computeToolGroupSnap(sv, sid, groupKey, members, readTailLive != nil && readTailLive())
 	}, nil)
 	ui.DynamicOn(func() *state.ChatMessage {
 		if sn := snapMemo.Get(); len(sn.calls) == 0 && a.host.BuildThinkingBlock != nil {
@@ -88,7 +97,7 @@ func (a *view) buildToolGroupReactive(sv *state.SessionView, cp *state.ChatPane,
 			win.RenderPane = prev
 		}
 	})
-	ui.Show(func() bool { return len(snapMemo.Get().calls) > 0 }, func() { a.renderToolGroupWrap(c, sv, cp, groupKey, sid, cwd, pal, snapMemo) })
+	ui.Show(func() bool { return len(snapMemo.Get().calls) > 0 }, func() { a.renderToolGroupWrap(sv, cp, groupKey, sid, cwd, pal, snapMemo) })
 }
 
 func (a *view) resolveGroupHead(
@@ -146,13 +155,13 @@ func (a *view) resolveGroupHead(
 }
 
 func (a *view) renderToolGroupWrap(
-	c *ui.Context,
 	sv *state.SessionView,
 	cp *state.ChatPane,
 	groupKey, sid, cwd string,
 	pal ui.Reader[theme.Palette],
 	snapMemo *ui.Memo[toolGroupSnap],
 ) {
+	c := ui.Current()
 	readRed := func() bool { return a.app.ReduceMotion() || theme.ReducedOf(pal)() }
 	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
 	wrap := ui.Column().Key(paneScopedKey(cp, "toolgrp-"+groupKey)).Style(s.Width(s.Fill))
@@ -220,7 +229,7 @@ func (a *view) renderToolGroupWrap(
 						if sn.single && len(sn.calls) > 0 {
 							sn.calls[0].Expanded = next
 						}
-						a.app.Signals.Notify(kit.DomainChat)
+						a.app.ViewSignal(sid, sv).BumpMeta()
 					}
 				},
 				Children: func(_ primitive.InteractiveState) {
@@ -304,7 +313,7 @@ func (a *view) renderToolGroupWrap(
 			_, _, _, _, _, marks := a.resolveGroupHead(sid, cwd, m, snapMemo.Get(), heldKey.Get())
 			return blockedReason(m, marks)
 		}, 29)
-		cardShown = anim.PlumeCollapseDynamic(paneScopedKey(cp, "toolgrp-body-"+groupKey), openMemo, readRed, func() {
+		cardShown = display.CollapseDynamic(paneScopedKey(cp, "toolgrp-body-"+groupKey), openMemo, readRed, func() {
 			cardBodyEl = ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0))
 			var prevSingleID string
 			cardBodyEl.Children(func() {
@@ -317,7 +326,7 @@ func (a *view) renderToolGroupWrap(
 					if sn := ui.Untrack(snapMemo.Get); len(sn.calls) > 0 && sk != "" {
 						prevSingleID = sn.calls[0].StableKey()
 						ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 8, 0)).Children(func() {
-							a.buildToolCallDetail(sid, paneScopedKey(cp, groupKey+"-single"), sn.calls[0], cwd)
+							a.buildToolCallDetail(sv, sid, paneScopedKey(cp, groupKey+"-single"), sn.calls[0], cwd)
 						})
 					} else if len(sn.calls) > 0 {
 						fromH, prevSingleKey := float32(0), ""
@@ -414,7 +423,7 @@ func (a *view) buildToolGroupRows(sv *state.SessionView, cp *state.ChatPane, gro
 		}
 		win.update(ui.Untrack(rowsMemo.Get).shown, showAll.Peek(), defaultVisibleRows)
 	})
-	anim.PlumeRevealRows(paneScopedKey(cp, "toolgrp-rows-"+groupKey), func() int { return len(rowsMemo.Get().shown) }, initSn.open && initSn.isLive, a.app.ReduceMotion(), func() {
+	display.RevealRows(paneScopedKey(cp, "toolgrp-rows-"+groupKey), func() int { return len(rowsMemo.Get().shown) }, initSn.open && initSn.isLive, a.app.ReduceMotion(), func() {
 		ui.For(win.itemsSig.Get, func(d toolRowDisplay) string { return d.key }, func(d toolRowDisplay) {
 			rowWrap := ui.Column().Key(paneScopedKey(cp, "toolgrp-row-"+groupKey+"-"+d.key)).Style(s.Width(s.Fill))
 			role := win.roleOf(d.key)
@@ -439,7 +448,7 @@ func (a *view) buildToolGroupRows(sv *state.SessionView, cp *state.ChatPane, gro
 	ui.Show(func() bool { return rowsMemo.Get().total > defaultVisibleRows }, func() {
 		snNow := ui.Untrack(snapMemo.Get)
 		liveMore := snNow.open && snNow.isLive && !initHasMore
-		anim.PlumeRevealEntrance(paneScopedKey(cp, "toolgrp-more-rev-"+groupKey), liveMore, a.app.ReduceMotion(), func() {
+		display.RevealEntrance(paneScopedKey(cp, "toolgrp-more-rev-"+groupKey), liveMore, a.app.ReduceMotion(), func() {
 			ui.Box().Style(s.Width(s.Fill), s.Padding(2, 0, 0, 0)).Children(func() {
 				codeview.BuildExpandToggleBar(paneScopedKey(cp, "toolgrp-more-"+groupKey), func() string {
 					if lb := codeviewLabelsForLocale(c.Locale()); showAll.Get() {
@@ -462,7 +471,13 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 	}
 	itemKey, rowHovered := paneScopedKey(cp, fmt.Sprintf("tcall-%s-%d-%s", groupKey, idx, tc.StableKey())), ui.NewSignal(false)
 	rMemo := ui.NewMemo(func() toolRowSnap {
-		_, _ = a.app.Signals.Watch(kit.DomainChat), a.app.Signals.Watch(kit.DomainOverlays)
+		if sig := a.app.ViewSignal(sid, sv); sig != nil {
+			_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchMeta()
+		}
+		_, _ = a.app.WatchApprovalsRev(), a.app.BgJobsAndWakeupsRev()
+		if tc != nil && !tc.Done {
+			_ = tc.WatchDeltaRev()
+		}
 		live, bgID := !tc.Done, ""
 		if snap, ok := a.activeBgJobForCall(sid, tc); ok {
 			live, bgID = true, snap.ID
@@ -562,7 +577,7 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 				}
 				a.app.HoldTranscriptFor(cp, sv, c.Now(), shrinking)
 				tc.Expanded = !tc.Expanded
-				a.app.Signals.Notify(kit.DomainChat)
+				a.app.ViewSignal(sid, sv).BumpMeta()
 			},
 			Children: func(_ primitive.InteractiveState) {
 				ui.Row().Style(s.MaxWidth(s.Percent(100)), s.Gap(6), s.Align(s.Center)).Children(func() {
@@ -594,7 +609,7 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 							s.FontFeatures("tnum"),
 							s.SingleLine(true),
 							s.NoShrink(true),
-							anim.OpticalSingleLineMarginAttr(c, 12),
+							anim.OpticalSingleLineMarginAttr(12),
 						)
 					})
 				})
@@ -609,9 +624,9 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 			rs := rMemo.Get()
 			return rs.expandable && rs.expanded
 		}
-		detailShown = anim.PlumeCollapseDynamic(itemKey+"-body", detailOpen, readRed, func() {
+		detailShown = display.CollapseDynamic(itemKey+"-body", detailOpen, readRed, func() {
 			detailBodyEl = ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 10, 0))
-			detailBodyEl.Children(func() { a.buildToolCallDetail(sid, itemKey, tc, cwd) })
+			detailBodyEl.Children(func() { a.buildToolCallDetail(sv, sid, itemKey, tc, cwd) })
 		})
 	})
 }

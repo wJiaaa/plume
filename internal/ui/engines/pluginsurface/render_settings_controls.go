@@ -61,7 +61,6 @@ func (st *State) renderSettingsToggleRowReactive(
 	initNode uischema.Node,
 	nodeFn func() uischema.Node,
 ) {
-	r := theme.Reader()
 	fieldKey := draftFieldKey{id: initNode.ID, kind: uischema.NodeToggle}
 	valSig := ms.draft.boolSignal(initNode)
 	disabledFn := func() bool { return ms.surf().Document.Disabled || nodeFn().Disabled }
@@ -96,11 +95,11 @@ func (st *State) renderSettingsToggleRowReactive(
 			Children: func(primitive.InteractiveState) {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
 					ui.Text(labelFn).Style(
-						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, colorInk)),
+						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 					)
 					ui.Show(func() bool { return strings.TrimSpace(nodeFn().Tooltip) != "" }, func() {
 						ui.Text(func() string { return strings.TrimSpace(nodeFn().Tooltip) }).Style(
-							s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, colorInkMuted)),
+							s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted),
 						)
 					})
 				})
@@ -223,7 +222,6 @@ func (st *State) renderSettingsSegmentedSelectReactive(
 		}
 	})
 
-	r := theme.Reader()
 	fieldKey := draftFieldKey{id: initNode.ID, kind: uischema.NodeSelect}
 	commitField := st.fieldChangeCommitter(ms, fieldKey, nodeFn)
 
@@ -239,10 +237,10 @@ func (st *State) renderSettingsSegmentedSelectReactive(
 		ui.Column().Style(s.Width(s.Fill), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
 				ui.Text(func() string { return nodeFn().Label }).Style(
-					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, colorInk)),
+					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 				)
 				ui.Show(func() bool { return nodeFn().Required }, func() {
-					ui.Text("*").Style(s.FontSize(theme.FontControl), s.TextColor(theme.ColorOf(r, colorDanger)))
+					ui.Text("*").Style(s.FontSize(theme.FontControl), s.TextColor(s.Palette.Danger))
 				})
 				ui.Show(func() bool { return findIdx(valSig.Get()) >= 0 }, func() {
 					display.Badge(display.BadgeSpec{
@@ -260,7 +258,7 @@ func (st *State) renderSettingsSegmentedSelectReactive(
 			})
 			ui.Show(func() bool { return strings.TrimSpace(nodeFn().Tooltip) != "" }, func() {
 				ui.Text(func() string { return strings.TrimSpace(nodeFn().Tooltip) }).Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, colorInkMuted)),
+					s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted),
 				)
 			})
 			renderInlineFieldError(errFn)
@@ -311,7 +309,7 @@ func renderSettingsInputRowReactive(
 		if initNode.Multiline && !initNode.Secret {
 			renderMultilineInput(inPrefix, labelFn, placeholderFn, disabledFn, valSig, hasErr, field, onEdit, nil)
 		} else {
-			renderSingleLineInput(ms.st, inPrefix, initNode.Icon, labelFn, placeholderFn, disabledFn, valSig, hasErr, initNode.Secret, field, onEdit, nil)
+			renderSingleLineInput(ms.st, inPrefix, func() string { return nodeFn().Icon }, labelFn, placeholderFn, disabledFn, valSig, hasErr, initNode.Secret, field, onEdit, nil)
 		}
 		renderInlineFieldError(errFn)
 	})
@@ -321,9 +319,8 @@ func renderInlineFieldError(errFn func() string) {
 	if errFn == nil {
 		return
 	}
-	r := theme.Reader()
 	ui.Show(func() bool { return errFn() != "" }, func() {
-		ui.Text(errFn).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, colorDanger)))
+		ui.Text(errFn).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Danger))
 	})
 }
 
@@ -331,9 +328,9 @@ func renderSettingsFieldHeaderReactive(labelFn, tooltipFn func() string, require
 	r := theme.Reader()
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space8), s.Wrap(true)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space2)).Children(func() {
-			ui.Text(labelFn).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, colorInk)))
+			ui.Text(labelFn).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 			ui.Show(requiredFn, func() {
-				ui.Text("*").Style(s.FontSize(theme.FontControl), s.TextColor(theme.ColorOf(r, colorDanger)))
+				ui.Text("*").Style(s.FontSize(theme.FontControl), s.TextColor(s.Palette.Danger))
 			})
 		})
 		ui.Show(func() bool { return strings.TrimSpace(tooltipFn()) != "" }, func() {
@@ -359,7 +356,7 @@ func renderSettingsModelRowReactive(key string, nodeFn func() uischema.Node) {
 	row.Children(func() {
 		ui.Column().Style(s.Grow(1), s.Basis(180), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 			ui.Text(func() string { return nodeFn().Key }).Style(
-				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, colorInk)),
+				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 				s.SingleLine(true), s.Ellipsis("…"),
 			)
 			ui.Text(func() string {
@@ -503,7 +500,7 @@ func (st *State) buildSettingsSaveBarReactive(key string, ms *mountedSurface, bt
 		).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(theme.ColorOf(r, colorAccent)), s.NoShrink(true))
-				ui.Text(func() string { return st.text(TextUnsavedChanges, "") }).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, colorInk)))
+				ui.Text(func() string { return st.text(TextUnsavedChanges, "") }).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 			})
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space8), s.NoShrink(true)).Children(func() {
 				action.Button(action.ButtonSpec{
@@ -574,12 +571,12 @@ func (st *State) renderGeneralSettingsToggleRowReactive(
 		valSig.Set(on)
 		commitField()
 	}
-	iconNameFn := func() string {
+	iconNameMemo := ui.NewMemo(func() string {
 		if ic := strings.TrimSpace(nodeFn().Icon); ic != "" {
 			return ic
 		}
 		return strings.TrimSpace(ms.surf().Document.Icon)
-	}
+	})
 	ui.Row().Key(key+"-tgl-row-"+initNode.ID).Style(
 		s.Width(s.Fill), s.Wrap(true), s.Padding(12, theme.Space16),
 		s.GapX(theme.Space16), s.GapY(theme.Space8), s.Align(s.Center),
@@ -594,15 +591,17 @@ func (st *State) renderGeneralSettingsToggleRowReactive(
 			s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)),
 			s.Align(s.Start), s.Gap(theme.Space12),
 		).Children(func() {
-			ui.DynamicOn(iconNameFn, func(iconName string) {
-				if iconName == "" {
-					return
-				}
+			ui.Show(func() bool { return iconNameMemo.Get() != "" }, func() {
 				ui.Box().Style(
 					s.Width(18), s.Height(18), s.Margin(2, 0, 0, 0),
 					s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 				).Children(func() {
-					ui.Icon(icons.ByName(iconName)).Style(
+					ui.Icon(func() *ui.SVG {
+						if name := iconNameMemo.Get(); name != "" {
+							return icons.ByName(name)
+						}
+						return nil
+					}).Style(
 						s.Width(16), s.Height(16),
 						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted })),
 					)
@@ -615,7 +614,7 @@ func (st *State) renderGeneralSettingsToggleRowReactive(
 				)
 				ui.Show(func() bool { return strings.TrimSpace(nodeFn().Tooltip) != "" }, func() {
 					ui.Text(func() string { return strings.TrimSpace(nodeFn().Tooltip) }).Style(
-						s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(theme.ColorOf(r, colorInkMuted)),
+						s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(s.Palette.TextMuted),
 					).Selectable()
 				})
 			})

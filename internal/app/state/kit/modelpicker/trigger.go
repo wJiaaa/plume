@@ -7,6 +7,7 @@ import (
 
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -77,7 +78,8 @@ func buildTriggerEffortSuffix(pal ui.Reader[theme.Palette], effortMemo *ui.Memo[
 	})
 }
 
-func buildTriggerTooltipMemo(c *ui.Context, displayMemo *ui.Memo[string], effortMemo *ui.Memo[triggerEffortSnap]) *ui.Memo[string] {
+func buildTriggerTooltipMemo(displayMemo *ui.Memo[string], effortMemo *ui.Memo[triggerEffortSnap]) *ui.Memo[string] {
+	c := ui.Current()
 	return ui.NewMemo(func() string {
 		base := displayMemo.Get()
 		if effortMemo == nil {
@@ -101,7 +103,6 @@ func BuildTrigger(st *State, spec TriggerSpec) ui.Element {
 		return ui.Element{}
 	}
 	st.ensureSignals()
-	c := ui.Current()
 	maxW := spec.Width
 	if maxW <= 0 {
 		maxW = 280
@@ -136,7 +137,7 @@ func BuildTrigger(st *State, spec TriggerSpec) ui.Element {
 		return DisplayLabel(readSelected(), readOptions(), readFollowLabel())
 	})
 	effortMemo := newTriggerEffortMemo(spec.Effort)
-	tipMemo := buildTriggerTooltipMemo(c, displayMemo, effortMemo)
+	tipMemo := buildTriggerTooltipMemo(displayMemo, effortMemo)
 	type brandSnap struct {
 		brand kit.ModelBrand
 		ok    bool
@@ -204,11 +205,11 @@ func BuildTrigger(st *State, spec TriggerSpec) ui.Element {
 					}
 				})
 				ui.Text(displayMemo).Style(
-					s.FontSize(theme.FontControl), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text),
 					s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
 				)
 				buildTriggerEffortSuffix(r, effortMemo)
-				kit.DropdownChevron(spec.Key+"-chev", openSig, 14, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted }))
+				action.DropdownChevron(spec.Key+"-chev", openSig, 14, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted }))
 			})
 		},
 	})
@@ -219,7 +220,6 @@ func BuildCompactTrigger(st *State, spec TriggerSpec) {
 	if st == nil {
 		return
 	}
-	c := ui.Current()
 	read := func(f func() string) string {
 		if f != nil {
 			return f()
@@ -232,12 +232,13 @@ func BuildCompactTrigger(st *State, spec TriggerSpec) {
 		}
 		return nil
 	}
-	r, openSig := theme.Reader(), st.OpenSignal()
+	st.ensureSignals()
+	r, openSig := theme.Reader(), st.openSig
 	displayMemo := ui.NewMemo(func() string {
 		return DisplayLabel(read(spec.SelectedID), readOptions(), read(spec.FollowDefaultLabel))
 	})
 	effortMemo := newTriggerEffortMemo(spec.Effort)
-	tipMemo := buildTriggerTooltipMemo(c, displayMemo, effortMemo)
+	tipMemo := buildTriggerTooltipMemo(displayMemo, effortMemo)
 	brandMemo := ui.NewMemo(func() kit.ModelBrand {
 		b, _ := SelectedBrand(read(spec.SelectedID), readOptions())
 		return b
@@ -248,8 +249,6 @@ func BuildCompactTrigger(st *State, spec TriggerSpec) {
 		}
 		return displayMemo.Get()
 	}
-	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	mutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	extra := []s.Attr{s.Shrink(1), s.MinWidth(0), s.Disabled(s.Opacity(0.42))}
 	if spec.Width > 0 {
 		extra = append(extra, s.MaxWidth(spec.Width))
@@ -275,11 +274,11 @@ func BuildCompactTrigger(st *State, spec TriggerSpec) {
 					}
 				})
 				ui.Text(displayMemo).Style(
-					s.FontSize(theme.FontControl), s.TextColor(inkCol),
+					s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text),
 					s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
 				)
 				buildTriggerEffortSuffix(r, effortMemo)
-				ui.Icon(icons.ChevronDown).Style(s.Width(13), s.Height(13), s.NoShrink(true), s.TextColor(mutedCol))
+				ui.Icon(icons.ChevronDown).Style(s.Width(13), s.Height(13), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 			})
 		},
 	})

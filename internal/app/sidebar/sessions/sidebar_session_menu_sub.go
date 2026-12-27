@@ -3,13 +3,11 @@ package sessions
 
 import (
 	"fmt"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
@@ -43,17 +41,16 @@ func (a *view) resolveSessionMenuAnchor(menu *state.SessionMenuState, win *state
 // buildProjectSortMenu 通过统一 PopoverHost 托管「项目」标题右侧的列表排序与展开/收起菜单。
 func (a *view) buildProjectSortMenu() {
 	overlay.PopoverHost(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.SidebarSignals().WatchMenus()
 		return a.app.SessionList.ProjectSortMenuOpen && a.app.SessionList.ProjectSortBtnHandle.Valid()
-	}, overlay.PopoverHostOptions{}, func() {
+	}, func() {
 		anchor := a.app.SessionList.ProjectSortBtnHandle
 		if !anchor.Valid() {
 			return
 		}
 		closeMenu := func() {
 			a.app.SessionList.ProjectSortMenuOpen = false
-			a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+			a.app.SidebarSignals().BumpMenus()
 		}
 		overlay.Popover(overlay.PopoverSpec{
 			Key:       "project-sort-menu",
@@ -71,8 +68,7 @@ func (a *view) buildProjectSortMenu() {
 					projCount    int
 				}
 				ui.DynamicOn(func() sortBodyKey {
-					_ = a.app.Signals.Watch(kit.DomainSidebar)
-					_ = a.app.Signals.Watch(kit.DomainSettings)
+					_ = a.app.SidebarSignals().WatchProjects()
 					allCollapsed := len(a.app.Projects) > 0
 					for _, proj := range a.app.Projects {
 						if !a.isSectionCollapsed(state.ProjectKeyPrefix + proj.ID) {
@@ -145,7 +141,7 @@ func (a *view) buildSessionMenuGroupsPage(menu *state.SessionMenuState, summary 
 	curGrp, _ := a.app.FindGroup(summary.GroupID)
 	closeMenu := func() {
 		a.app.CloseSessionMenu()
-		a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+		a.app.SidebarSignals().BumpMenus()
 	}
 
 	overlay.MenuItem(overlay.MenuItemSpec{
@@ -155,7 +151,7 @@ func (a *view) buildSessionMenuGroupsPage(menu *state.SessionMenuState, summary 
 		Title:    m.CommonBack,
 		OnClick: func() {
 			menu.Mode = ""
-			a.app.Signals.Notify(kit.DomainOverlays)
+			a.app.SidebarSignals().BumpMenus()
 		},
 	})
 	overlay.MenuSeparator()
@@ -222,7 +218,7 @@ func (a *view) buildSessionMenuProjectsPage(menu *state.SessionMenuState, summar
 	curProj, _ := a.app.FindProject(summary.ProjectID)
 	closeMenu := func() {
 		a.app.CloseSessionMenu()
-		a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+		a.app.SidebarSignals().BumpMenus()
 	}
 
 	overlay.MenuItem(overlay.MenuItemSpec{
@@ -232,7 +228,7 @@ func (a *view) buildSessionMenuProjectsPage(menu *state.SessionMenuState, summar
 		Title:    locales.CommonBack,
 		OnClick: func() {
 			menu.Mode = ""
-			a.app.Signals.Notify(kit.DomainOverlays)
+			a.app.SidebarSignals().BumpMenus()
 		},
 	})
 	overlay.MenuSeparator()
@@ -303,7 +299,7 @@ func (a *view) renderSidebarPluginMenuItems(keyPrefix string, items []stateplugi
 			Danger:       item.Danger,
 			OnClick: func() {
 				a.app.CloseSessionMenu()
-				a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+				a.app.SidebarSignals().BumpMenus()
 				if onClick != nil {
 					onClick()
 				}
@@ -312,12 +308,13 @@ func (a *view) renderSidebarPluginMenuItems(keyPrefix string, items []stateplugi
 	}
 }
 
-// buildSessionOpenInSubmenu 渲染「打开方式 ›」右侧悬停子菜单，并经 onHover 协同 160ms 离开宽限计时。
+// buildSessionOpenInSubmenu 渲染「打开方式 ›」右侧悬停子菜单，并经 onHover 与 onCancelLeave 协同局部 160ms 离开宽限计时。
 func (a *view) buildSessionOpenInSubmenu(
 	menu *state.SessionMenuState,
 	summary session.Summary,
 	openInItems []stateplugins.SidebarMenuItem,
 	onHover func(bool),
+	onCancelLeave func(),
 ) {
 	if a.app.SessionList.Menu != menu || menu.Mode != "" || !menu.OpenInSubmenu {
 		return
@@ -332,10 +329,11 @@ func (a *view) buildSessionOpenInSubmenu(
 		Role:      ui.RoleMenu,
 		Label:     locales.SessionMenuOpenIn,
 		OnClose: func() {
+			if onCancelLeave != nil {
+				onCancelLeave()
+			}
 			menu.OpenInSubmenu = false
-			menu.OpenInLeaveAt = time.Time{}
-			menu.OpenInPointerInside = false
-			a.app.Signals.Notify(kit.DomainOverlays)
+			a.app.SidebarSignals().BumpMenus()
 		},
 		OnCard: func(card ui.Element) {
 			if onHover != nil {
@@ -350,23 +348,25 @@ func (a *view) buildSessionOpenInSubmenu(
 				Title:    locales.SessionMenuNewWindow,
 				OnClick: func() {
 					a.app.CloseSessionMenu()
-					a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+					a.app.SidebarSignals().BumpMenus()
 					if a.host.OpenSessionWindow != nil {
 						a.host.OpenSessionWindow(summary.ID)
 					}
 				},
 			})
-			if !menu.BelowAnchor && summary.ID != "" && a.app.Prefs.IsSplitViewEnabled() && a.host.OpenSplitSession != nil {
-				overlay.MenuItem(overlay.MenuItemSpec{
-					Key:      "smenu-open-split",
-					Icon:     icons.Columns,
-					IconSize: 13,
-					Title:    locales.SplitMenuOpenIn,
-					OnClick: func() {
-						a.app.CloseSessionMenu()
-						a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
-						a.host.OpenSplitSession(summary.ID)
-					},
+			if !menu.BelowAnchor && summary.ID != "" && a.host.OpenSplitSession != nil {
+				ui.Show(a.app.Prefs.IsSplitViewEnabled, func() {
+					overlay.MenuItem(overlay.MenuItemSpec{
+						Key:      "smenu-open-split",
+						Icon:     icons.Columns,
+						IconSize: 13,
+						Title:    locales.SplitMenuOpenIn,
+						OnClick: func() {
+							a.app.CloseSessionMenu()
+							a.app.SidebarSignals().BumpMenus()
+							a.host.OpenSplitSession(summary.ID)
+						},
+					})
 				})
 			}
 			a.renderSidebarPluginMenuItems("smenu-openin-plugin", openInItems)

@@ -23,7 +23,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/core/session"
-	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
 	"plume/internal/ui/engines/pluginsurface"
@@ -303,16 +302,13 @@ func TestScheduledInstalledTSXEndToEnd(t *testing.T) {
 		pal := ui.NewMemo(func() theme.Palette {
 			return theme.Compute(darkSig.Get(), theme.AccentBlue, 0.5)
 		})
-		theme.Bind(pal)
-		markdownstyle.Bind(markdownstyle.StaticReader(markdownstyle.DefaultProfile()))
-		theme.ApplyContext(pal.Peek())
-		ui.Effect(func() { theme.ApplyContext(pal.Get()) })
+		theme.Bind(pal, markdownstyle.Attach(markdownstyle.StaticReader(markdownstyle.DefaultProfile())))
 
 		ui.Column().Style(
 			s.Width(s.Fill), s.Height(s.Fill),
 			s.Background(theme.Color(func(pl theme.Palette) s.Color { return pl.Shell })),
 		).Children(func() {
-			adapter.BuildRailPage(locales.Messages{}, pageKey, 920, 760)
+			adapter.BuildRailPage(pageKey, 920, 760)
 		})
 	}, 920, 760)
 	defer tt.Close()

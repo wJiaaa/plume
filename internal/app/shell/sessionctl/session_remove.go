@@ -7,7 +7,6 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/plugin/runtime/capext"
 )
@@ -130,6 +129,8 @@ func (s *Controller) CleanupDeletedSessions(ids []string, settled map[string]boo
 			app.RT.OnSessionDeleted(id)
 		}
 		app.ClearNativeUIDiagnostics(id)
+		app.HandleSplitSessionRemovalQuiet(id, false)
+		app.ForgetSessionSignal(id)
 		sidebarsess.NotifySessionDeleted(app, s.SidebarSess, id)
 		if s.pendingDeletedSnapshots != nil {
 			delete(s.pendingDeletedSnapshots, strings.TrimSpace(id))
@@ -141,15 +142,22 @@ func (s *Controller) CleanupDeletedSessions(ids []string, settled map[string]boo
 	sidebarproj.ClearMutationGens(s.SidebarProj, deduped)
 	for id := range removed {
 		app.SaveSessionDraft(id, state.SessionDraft{})
-		app.AgentRuntime.MemoryPreview.DismissSessionHint(id)
+		if _, hadHint := app.AgentRuntime.MemoryPreview.SessionHint(id); hadHint {
+			app.AgentRuntime.MemoryPreview.DismissSessionHint(id)
+		}
 	}
 	sidebarsess.RemoveDeletedSessions(app, s.SidebarSess, deduped, removed)
 	if removed[app.CurrentID] {
 		app.PushHistory("")
 		s.ResetActiveSession()
+	} else {
+		app.SyncStageNav()
 	}
 	app.SyncKeepAwake()
-	app.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainSettings, kit.DomainOverlays)
+	app.SyncAnyRunning()
+	sb := app.SidebarSignals()
+	sb.BumpSessions()
+	sb.BumpMenus()
 }
 
 // ApplyPluginSessionWrite 在主线程结清插件已提交的生命周期操作，再重读以淘汰在途旧列表。
@@ -187,16 +195,28 @@ func (s *Controller) ApplyPluginSessionWrite(change capext.SessionWrite) {
 // ResetActiveSession 将已归档或删除的当前会话切回新对话，不再保存刚离开的窗格草稿。
 func (s *Controller) ResetActiveSession() {
 	app := s.App
-	app.Signals.Batch(func() {
-		if active := app.Composer.Panes.Active(); active != nil && active.SessionID == app.CurrentID {
-			active.SessionID = ""
-			active.BumpSessionEpoch()
-		}
-		app.CommitActiveSession("")
-		if s.ActivatePanelScope != nil {
-			s.ActivatePanelScope("")
-		}
-	})
+	// 阶段 1：静默清空激活窗格会话、提交空白会话并切换面板作用域。
+	prevID := app.CurrentID
+	active := app.Composer.Panes.Active()
+	bumpEpoch := false
+	if active != nil && (active.SessionID == prevID || (prevID != "" && active.SessionID == "")) {
+		active.SessionID = ""
+		bumpEpoch = true
+	}
+	app.CommitActiveSession("")
+	if s.ActivatePanelScope != nil {
+		s.ActivatePanelScope("")
+	}
+	// 阶段 2：单次原子提交 StageNavSnapshot。
+	app.SyncStageNav()
+	// 阶段 3：后置会话轮次、几何同步、面板帧与草稿/工作区恢复。
+	if bumpEpoch {
+		active.BumpSessionEpoch()
+	}
+	if s.SyncStageGeometry != nil {
+		s.SyncStageGeometry()
+	}
+	app.PanelSignals().BumpFrame()
 	app.Composer.WelcomeShown++
 	s.RestoreDraft()
 	sidebarproj.OnWorkspaceChanged(app, s.SidebarProj)

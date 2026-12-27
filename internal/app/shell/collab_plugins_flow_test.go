@@ -100,9 +100,8 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	}
 
 	// 2. 打开「设置 › 插件」，确认全部 15 个内置插件（含纯契约插件）均渲染呈现且无崩溃。
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecPlugins
-	h.app.Signals.Notify()
+	h.app.OpenSettings(state.SecPlugins)
+	h.notifyAll()
 	h.settle()
 	for _, id := range wantAllPlugins {
 		name := catByID[id]
@@ -112,14 +111,14 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	}
 
 	// 2b. 切到「设置 › 智能体」独立页，确认纯契约 plume.subagents 原生设置表单渲染呈现且包含角色与自定义编辑器分组。
-	h.app.Settings.SettingsSection = state.SecAgents
-	h.app.Signals.Notify()
+	h.app.OpenSettings(state.SecAgents)
+	h.notifyAll()
 	h.applyUntil("plume.subagents 原生设置页渲染就绪", func() bool {
 		h.tester.Frame()
 		return h.tester.HasText("内置智能体") && h.tester.HasText("新建")
 	})
-	h.app.Settings.SettingsOpen = false
-	h.app.Signals.Notify()
+	h.app.CloseSettings()
+	h.notifyAll()
 	h.settle()
 
 	// 3. 校验全部 14 个纯契约协作工具均注册至 a.RT.Agent.Registry()，且会话级过滤器严格区分顶层与子会话资格。
@@ -132,7 +131,7 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建侧边子会话失败: %v", err)
 	}
-	h.app.Sessions = append(h.app.Sessions, sideChild)
+	h.app.ReplaceSessionList(append(h.app.Sessions, sideChild))
 	filter := h.app.RT.Agent.SessionToolFilter()
 
 	topTools := []string{
@@ -291,7 +290,7 @@ func TestCollabSessionGatedSlashCommandsHiddenAndBlockedOnBlankChat(t *testing.T
 			t.Fatalf("空白新对话斜杠补全不应展示 %s", pair[1])
 		}
 	}
-	for _, pe := range h.app.actions.MergedCmdKEntries("", m) {
+	for _, pe := range h.app.actions.MergedCmdKEntries("") {
 		if strings.HasPrefix(pe.ID, "ext-cmd:plume.side-chat:") || strings.HasPrefix(pe.ID, "ext-cmd:plume.subagents:") {
 			t.Fatalf("空白新对话 Cmd+K 不应展示会话受限命令: %+v", pe)
 		}
@@ -389,7 +388,7 @@ func TestCollabDynamicRightPanelsCoexistWithSplitView(t *testing.T) {
 	}
 
 	h.setPanelOpen(true)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	// 纯契约扩展面板在右侧面板开始页统一收纳在「插件」子菜单中，点击展开核验两项入口可见。
 	if err := h.tester.Click("插件"); err != nil {
@@ -422,14 +421,14 @@ func TestCollabDynamicRightPanelsCoexistWithSplitView(t *testing.T) {
 	}
 
 	// 切换暗色主题渲染数帧，验证明暗双主题与分屏+协作面板同屏无崩溃。
-	h.app.Prefs.Theme = "dark"
-	h.app.Signals.Notify()
+	h.app.Prefs.SetTheme("dark")
+	h.notifyAll()
 	h.settle()
 	if !h.app.Composer.Panes.IsSplit() || !h.app.panelCtrl.IsPanelOpen() {
 		t.Fatal("暗色主题切换后双分屏与右侧协作面板应持续保持稳定")
 	}
-	h.app.Prefs.Theme = "light"
-	h.app.Signals.Notify()
+	h.app.Prefs.SetTheme("light")
+	h.notifyAll()
 	h.settle()
 
 	// 4. 分屏与右侧面板同开时热停用 subagents 与 side-chat，优雅退场不崩溃且分屏保持完好。

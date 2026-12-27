@@ -101,7 +101,7 @@ func TestWelcomeMinimalLayoutLogoAndBottomComposer(t *testing.T) {
 		t.Fatal("找不到输入框")
 	}
 
-	paneLeft := kit.RailWidth + kit.SidebarDefaultWidth
+	paneLeft := kit.SidebarDefaultWidth
 	paneRight := float32(1240) - kit.CardInset
 	paneCenter := (paneLeft + paneRight) / 2
 
@@ -227,7 +227,7 @@ func TestWelcomeMinimalLayoutLogoAndBottomComposer(t *testing.T) {
 func TestWelcomeSendAndReturnToNewChat(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.settle()
 
 	centeredInput, ok := h.tester.Find("消息")
@@ -298,7 +298,7 @@ func TestWelcomeScrollAndReduceMotion(t *testing.T) {
 	if kit.ScrollMaxY(h.app.Composer.WelcomeScroll) <= 0 {
 		t.Fatalf("矮窗下多行输入时欢迎页应允许纵向滚动，MaxY=%.1f", kit.ScrollMaxY(h.app.Composer.WelcomeScroll))
 	}
-	h.tester.Scroll(ui.Point{X: kit.RailWidth + kit.SidebarDefaultWidth + 40, Y: kit.MainToolbarHeight + 40}, 0, 400)
+	h.tester.Scroll(ui.Point{X: kit.SidebarDefaultWidth + 40, Y: kit.MainToolbarHeight + 40}, 0, 400)
 	h.tester.Frame()
 	if kit.ScrollY(h.app.Composer.WelcomeScroll) <= 0 {
 		t.Fatalf("向下滚动欢迎页应更新滚动偏移，Y=%.1f MaxY=%.1f", kit.ScrollY(h.app.Composer.WelcomeScroll), kit.ScrollMaxY(h.app.Composer.WelcomeScroll))
@@ -351,14 +351,14 @@ func TestComposerInteractiveStatesAndPopovers(t *testing.T) {
 		t.Fatalf("点击模型按钮失败：%v", err)
 	}
 	h.settle()
-	if !h.app.ActivePaneScope().ModelMenu.Open {
+	if !h.app.ActivePaneScope().ModelMenu.IsOpen() {
 		t.Fatal("点击左侧模型按钮应打开模型菜单")
 	}
 	if err := h.tester.Click("模型 A"); err != nil {
 		t.Fatalf("在模型菜单中切换模型 A 失败：%v", err)
 	}
 	h.settle()
-	if h.app.ActivePaneScope().ModelMenu.Open {
+	if h.app.ActivePaneScope().ModelMenu.IsOpen() {
 		t.Fatal("选中模型后应自动关闭模型菜单")
 	}
 	if !h.tester.HasText("模型 A") {
@@ -503,8 +503,8 @@ func TestWelcomeComposerFirstFrameNoVerticalJump(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
 			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-			h.app.Prefs.Theme = string(mygo.ThemeDark)
-			h.app.Prefs.ReduceMotion = reduceMotion
+			h.app.Prefs.SetTheme(string(mygo.ThemeDark))
+			h.app.Prefs.SetReduceMotion(reduceMotion)
 
 			var (
 				recording bool
@@ -576,7 +576,10 @@ func TestWelcomeComposerFirstFrameNoVerticalJump(t *testing.T) {
 	// 1. 从插件市场点击顶栏「主页」切回空白对话（含动效开启与减弱动态效果两档）。
 	for _, rm := range []string{"off", "on"} {
 		runCase("extensions_to_home_rm_"+rm, rm,
-			func(h *harness) { h.app.AgentRuntime.SidebarNav.SwitchTo("extensions") },
+			func(h *harness) {
+				h.app.AgentRuntime.SidebarNav.SwitchTo("extensions")
+				h.app.SyncStageNav()
+			},
 			func(h *harness) {
 				btn, ok := h.tester.Find("主页")
 				if !ok {
@@ -591,15 +594,16 @@ func TestWelcomeComposerFirstFrameNoVerticalJump(t *testing.T) {
 	runCase("session_to_new_chat", "off",
 		func(h *harness) {
 			s := session.Summary{ID: "s-welcome-jump", Title: "已有会话", MessageCount: 2, UpdatedAt: time.Now().UnixMilli()}
-			h.app.Sessions = []session.Summary{s}
-			h.app.CurrentID = s.ID
-			h.app.Views[s.ID] = &state.SessionView{
+			h.app.ReplaceSessionList([]session.Summary{s})
+			h.app.CommitActiveSession(s.ID)
+			h.app.SyncStageNav()
+			attachTestSessionView(&h.app.App, s.ID, &state.SessionView{
 				Id: s.ID,
 				Messages: []*state.ChatMessage{
 					{Id: 1, Mine: true, Text: "你好", Done: true},
 					{Id: 2, Mine: false, Text: "你好！", Done: true},
 				},
-			}
+			})
 		},
 		func(h *harness) {
 			btn, ok := h.tester.Find("新对话")

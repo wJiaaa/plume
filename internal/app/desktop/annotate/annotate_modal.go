@@ -44,11 +44,13 @@ type Session struct {
 	SeamlessEnter bool // 从已开启的暗房灯箱直接交接进入时为 true，跳过从透明起步的入场淡入以消除亮闪
 }
 
-func openAnnotate(h *Host, srcPath string, fromBubble bool, sessionID string) {
+// Open 读取目标图片并打开看图器标注模态浮层。
+func Open(h *Host, srcPath string, fromBubble bool, sessionID string) {
 	openAnnotateSession(h, srcPath, fromBubble, sessionID, nil)
 }
 
-func openAnnotateWithCallback(h *Host, srcPath, sessionID string, onAttach func(rawPNG []byte)) {
+// OpenWithCallback 读取目标图片并打开标注模态浮层，完成时把合成 PNG 直接交回 onAttach 而非回填对话输入框。
+func OpenWithCallback(h *Host, srcPath, sessionID string, onAttach func(rawPNG []byte)) {
 	openAnnotateSession(h, srcPath, false, sessionID, onAttach)
 }
 
@@ -88,7 +90,8 @@ func openAnnotateSession(h *Host, srcPath string, fromBubble bool, sessionID str
 	h.postUI(func() {})
 }
 
-func commitInsertToComposer(h *Host, m locales.Messages) error {
+// CommitInsertToComposer 将当前标注合成导出 PNG，并以「标注图.png」回填至输入框附件。
+func CommitInsertToComposer(h *Host, m locales.Messages) error {
 	sess := Active(h)
 	if sess == nil {
 		return nil
@@ -116,7 +119,8 @@ func commitInsertToComposer(h *Host, m locales.Messages) error {
 	return nil
 }
 
-func commitSaveOriginal(h *Host, m locales.Messages) error {
+// CommitSaveOriginal 将标注合成 PNG 原子覆盖保存回原文件路径（仅气泡外本地文件）。
+func CommitSaveOriginal(h *Host, m locales.Messages) error {
 	sess := Active(h)
 	if sess == nil {
 		return nil
@@ -128,7 +132,7 @@ func commitSaveOriginal(h *Host, m locales.Messages) error {
 	}
 	dst := sess.SrcPath
 	if !filepath.IsAbs(dst) {
-		return commitSaveAs(h, m)
+		return CommitSaveAs(h, m)
 	}
 	if err := media.WriteFileAtomic(dst, raw, 0o644); err != nil {
 		h.pushToast(ui.Toast{Title: m.AnnotateFailedToast(err.Error()), Type: "error"})
@@ -139,7 +143,8 @@ func commitSaveOriginal(h *Host, m locales.Messages) error {
 	return nil
 }
 
-func commitSaveAs(h *Host, m locales.Messages) error {
+// CommitSaveAs 导出合成 PNG 并通过系统另存为对话框原子写盘。
+func CommitSaveAs(h *Host, m locales.Messages) error {
 	sess := Active(h)
 	if sess == nil {
 		return nil
@@ -155,13 +160,6 @@ func commitSaveAs(h *Host, m locales.Messages) error {
 		saveDlg = mygo.Dialog.Save
 	}
 	postUI := h.orEmpty().PostUI
-	dispatchUI := func(fn func()) {
-		if postUI != nil {
-			postUI(fn)
-			return
-		}
-		fn()
-	}
 	defName := m.AnnotateOutputName()
 	if sess.SrcPath != "" && filepath.IsAbs(sess.SrcPath) {
 		base := strings.TrimSuffix(filepath.Base(sess.SrcPath), filepath.Ext(sess.SrcPath))
@@ -169,7 +167,7 @@ func commitSaveAs(h *Host, m locales.Messages) error {
 			defName = base + "-annotated.png"
 		}
 	}
-	go func() {
+	runSave := func(dispatch func(func())) {
 		dst, dlgErr := saveDlg(mygo.SaveDialogOptions{
 			Title:       m.AnnotateSaveAs(),
 			DefaultPath: defName,
@@ -179,18 +177,26 @@ func commitSaveAs(h *Host, m locales.Messages) error {
 		}
 		if wErr := media.WriteFileAtomic(dst, raw, 0o644); wErr != nil {
 			errMsg := m.AnnotateFailedToast(wErr.Error())
-			dispatchUI(func() {
+			dispatch(func() {
 				h.pushToast(ui.Toast{Title: errMsg, Type: "error"})
 			})
 			return
 		}
 		savedMsg := m.AnnotateSavedToast(filepath.Base(dst))
-		dispatchUI(func() {
+		dispatch(func() {
 			if Active(h) == sess {
 				Close(h)
 			}
 			h.pushToast(ui.Toast{Title: savedMsg, Type: "success"})
 		})
+	}
+	// 因为无头单测可能未接入 PostUI，所以 postUI == nil 时在当前调用线程同步执行保存与 UI 回调，严禁起后台协程回退直写 UI 信号。
+	if postUI == nil {
+		runSave(func(fn func()) { fn() })
+		return nil
+	}
+	go func() {
+		runSave(postUI)
 	}()
 	return nil
 }
@@ -245,7 +251,8 @@ func buildAnnotateGlassButton(key string, label func() string, onClick func()) {
 	})
 }
 
-func buildOverlay(h *Host) {
+// BuildOverlay 渲染全屏深色标注模态浮层（严禁同时检查 PressedOutside 与 backdrop.Pressed）。
+func BuildOverlay(h *Host) {
 	if h == nil {
 		return
 	}
@@ -256,8 +263,6 @@ func buildOverlay(h *Host) {
 			return
 		}
 		c := ui.Current()
-		initM := locales.In(ui.Untrack(c.Locale))
-		labels := buildToolbarLabels(initM)
 		curMessages := func() locales.Messages { return locales.In(ui.Untrack(c.Locale)) }
 
 		backdropMotion := theme.LiveDialogBackdrop()
@@ -308,7 +313,7 @@ func buildOverlay(h *Host) {
 					s.Background(s.RGBA(20, 20, 24, 0.9)),
 					s.BorderWidth(1), s.BorderColor(s.RGBA(255, 255, 255, 0.10)), s.Overflow(s.Clip),
 				).Children(func() {
-					canvasEl = eng.BuildCanvasWithOptions("annotate-canvas", sess.SrcBmp, sess.Doc, &sess.Canvas, ui.Untrack(locales.AnnotateTextPlaceholder), eng.CanvasOptions{
+					canvasEl = eng.BuildCanvasWithOptions("annotate-canvas", sess.SrcBmp, sess.Doc, &sess.Canvas, locales.AnnotateTextPlaceholder, eng.CanvasOptions{
 						SrcImg:     sess.SrcNRGBA,
 						ShowMosaic: true,
 					})
@@ -319,12 +324,14 @@ func buildOverlay(h *Host) {
 					s.Width(s.Fill), s.Align(s.Center), s.Gap(12),
 				).Children(func() {
 					ui.Spacer()
-					eng.BuildFloatingToolbar("annotate-toolbar", sess.Doc, eng.ToolbarConfig{
-						Labels:     labels,
-						BubbleSide: func() eng.BubbleSide { return eng.BubbleAbove },
-						OnSelectMutated: func() {
-							sess.Canvas.SyncTextSelection(sess.Doc)
-						},
+					ui.DynamicOn(c.Locale, func(loc string) {
+						eng.BuildFloatingToolbar("annotate-toolbar", sess.Doc, eng.ToolbarConfig{
+							Labels:     buildToolbarLabels(locales.In(loc)),
+							BubbleSide: func() eng.BubbleSide { return eng.BubbleAbove },
+							OnSelectMutated: func() {
+								sess.Canvas.SyncTextSelection(sess.Doc)
+							},
+						})
 					})
 					ui.Spacer()
 					buildAnnotateGlassButton("annotate-btn-cancel", locales.AnnotateCancel, func() { Close(h) })
@@ -336,14 +343,14 @@ func buildOverlay(h *Host) {
 							Size:  action.SizeSM,
 							OnClick: func() {
 								sess.Canvas.FlushText(sess.Doc)
-								_ = commitInsertToComposer(h, curMessages())
+								_ = CommitInsertToComposer(h, curMessages())
 							},
 						})
 					} else {
 						if filepath.IsAbs(sess.SrcPath) {
 							buildAnnotateGlassButton("annotate-btn-save-orig", locales.AnnotateSaveOriginal, func() {
 								sess.Canvas.FlushText(sess.Doc)
-								_ = commitSaveOriginal(h, curMessages())
+								_ = CommitSaveOriginal(h, curMessages())
 							})
 						}
 						action.Button(action.ButtonSpec{
@@ -353,7 +360,7 @@ func buildOverlay(h *Host) {
 							Size:  action.SizeSM,
 							OnClick: func() {
 								sess.Canvas.FlushText(sess.Doc)
-								_ = commitSaveAs(h, curMessages())
+								_ = CommitSaveAs(h, curMessages())
 							},
 						})
 					}

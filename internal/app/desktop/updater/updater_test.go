@@ -272,3 +272,18 @@ func (r *racyRelease) Notes() string   { return "" }
 func (r *racyRelease) Install(ctx context.Context, progress func(downloaded, total int64)) error {
 	return r.onInstall(ctx, progress)
 }
+
+func TestIsOpenAtLoginOutsideWindowDoesNotPanic(t *testing.T) {
+	app := &state.App{}
+	reads := 0
+	app.Host.OpenAtLogin = func() bool {
+		reads++
+		return true
+	}
+	if !IsOpenAtLogin(app) {
+		t.Fatal("窗外冷启动首次调用 IsOpenAtLogin 应返回 true 并同步信号")
+	}
+	if reads != 1 || !app.Settings.OpenAtLoginLoaded || !app.Settings.WatchOpenAtLogin() {
+		t.Fatalf("窗外调用后缓存与信号应保持一致：reads=%d loaded=%v sig=%v", reads, app.Settings.OpenAtLoginLoaded, app.Settings.WatchOpenAtLogin())
+	}
+}

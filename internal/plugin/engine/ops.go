@@ -193,8 +193,10 @@ func PersistTurnStop(ctx context.Context, store *session.Store, sessionID string
 // PersistTurnStopRecord 将完整的停机记录（含 PreStart 标志）写回会话元数据。
 func PersistTurnStopRecord(ctx context.Context, store *session.Store, sessionID string, st session.TurnStop) session.TurnStop {
 	if store != nil && sessionID != "" {
-		// 停机标记落盘失败仍通过 TurnResult 返回给内存视图。
-		_ = store.SetTurnStop(context.WithoutCancel(ctx), sessionID, &st)
+		// 停机标记落盘失败仍通过 TurnResult 返回给内存视图，并记录诊断日志。
+		if err := store.SetTurnStop(context.WithoutCancel(ctx), sessionID, &st); err != nil {
+			log.Printf("plume: engine persist turn stop (session=%q) failed: %v", sessionID, err)
+		}
 	}
 	return st
 }

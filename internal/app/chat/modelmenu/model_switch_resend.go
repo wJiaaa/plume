@@ -10,6 +10,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
 )
 
 func (a *view) confirmModelSwitchAndResendFor(win *state.WindowScope) {
@@ -19,14 +20,12 @@ func (a *view) confirmModelSwitchAndResendFor(win *state.WindowScope) {
 	if win == nil {
 		return
 	}
-	st := win.Confirms.ModelSwitch
+	st := win.Confirms.PeekModelSwitch()
 	if st == nil {
 		return
 	}
-	win.Confirms.ModelSwitch = nil
 	win.ClearConfirmTarget()
-	win.SyncConfirmDialogSignals()
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
+	win.Confirms.SetModelSwitch(nil)
 	idx := a.app.ModelIndexByID(st.ModelID)
 	if idx < 0 {
 		return
@@ -35,14 +34,18 @@ func (a *view) confirmModelSwitchAndResendFor(win *state.WindowScope) {
 	if !a.sessionEngineLockFor(st.SessionID).Allows(models[idx]) {
 		return
 	}
-	view := a.app.Draft
+	view := a.app.DraftView()
 	if st.SessionID != "" {
 		view = a.app.Views[st.SessionID]
 	}
 	if view != nil && view.Disposed || st.SessionID != "" && view == nil {
 		return
 	}
-	if !a.selectModel(st.SessionID, idx, st.SessionID == a.app.ActiveSessionID()) || view == nil {
+	if !a.selectModel(st.SessionID, idx, st.SessionID == a.app.ActiveSessionID()) {
+		return
+	}
+	a.bumpComposerDraftForPane(nil, st.SessionID)
+	if view == nil {
 		return
 	}
 	// 提取当前轮最后一条用户消息（完整保留文字、图片附件与数据库 seq，避免丢附件或产生重复气泡）。
@@ -84,10 +87,7 @@ func (a *view) buildModelSwitchConfirmDialogFor(win *state.WindowScope) {
 	if win == nil {
 		return
 	}
-	ovSig := win.OverlaySignals()
-	win.WatchOverlaysDomainBridge()
-
-	ui.DynamicOn(ovSig.ModelSwitchConfirm.Get, func(st *state.ModelSwitchConfirmState) {
+	ui.DynamicOn(win.Confirms.WatchModelSwitch, func(st *state.ModelSwitchConfirmState) {
 		if st == nil {
 			return
 		}
@@ -102,12 +102,10 @@ func (a *view) buildModelSwitchConfirmDialogFor(win *state.WindowScope) {
 			CancelKey:    "mswitch-cancel",
 			ConfirmKey:   "mswitch-confirm",
 			ConfirmLabel: locales.ModelSwitchResendConfirm,
-			ConfirmTone:  kit.DialogTonePrimary,
+			ConfirmTone:  overlay.DialogTonePrimary,
 			OnCancel: func() {
-				win.Confirms.ModelSwitch = nil
 				win.ClearConfirmTarget()
-				win.SyncConfirmDialogSignals()
-				a.app.Signals.Notify(kit.DomainOverlays)
+				win.Confirms.SetModelSwitch(nil)
 			},
 			OnConfirm: func() {
 				a.confirmModelSwitchAndResendFor(win)

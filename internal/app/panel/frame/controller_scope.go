@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"strings"
 
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/panel/preview"
 	"plume/internal/app/state"
 	stateprefs "plume/internal/app/state/prefs"
@@ -15,6 +17,16 @@ import (
 // ActivateScope 切换主窗口当前激活面板作用域：先暂停旧作用域激活标签并重置瞬态交互，
 // 再直接复用已水合内存态或从 preferences.json 单轨恢复目标作用域的标签与延迟插件队列。
 func (c *Controller) ActivateScope(scope statewf.PanelOwnerKey) {
+	c.activateScope(scope, false)
+}
+
+// ActivateScopeQuiet 在三阶段舞台切换的阶段 1 静默切换并水合目标面板作用域，
+// 仅刷新记忆的面板摘要而不触发 StageNav、几何重算或 PanelFrame 通知，交由阶段 2 单次原子发布。
+func (c *Controller) ActivateScopeQuiet(scope statewf.PanelOwnerKey) {
+	c.activateScope(scope, true)
+}
+
+func (c *Controller) activateScope(scope statewf.PanelOwnerKey, quiet bool) {
 	if c == nil {
 		return
 	}
@@ -39,17 +51,23 @@ func (c *Controller) ActivateScope(scope statewf.PanelOwnerKey) {
 		if act, ok := c.activeTabInLayout(live); ok {
 			c.setTabVisible(act, live.Open)
 		}
-		c.syncStageGeometry()
+	} else {
+		c.header.Maximized = false
+		layout := c.ensureHydratedLayout(target)
+		layout.Maximized = false
+		if act, ok := c.activeTabInLayout(layout); ok {
+			c.setTabVisible(act, layout.Open)
+		}
+	}
+	if quiet {
+		c.syncStageNavPanelSummaryQuiet()
 		return
 	}
-
-	c.header.Maximized = false
-	layout := c.ensureHydratedLayout(target)
-	layout.Maximized = false
-	if act, ok := c.activeTabInLayout(layout); ok {
-		c.setTabVisible(act, layout.Open)
-	}
+	c.syncStageNavPanelSummary()
 	c.syncStageGeometry()
+	if c.app != nil {
+		c.app.PanelSignals().BumpFrame()
+	}
 }
 
 // ensureHydratedLayout 确保目标作用域已完成 preferences.json 首次单轨恢复，
@@ -62,10 +80,12 @@ func (c *Controller) ensureHydratedLayout(scope statewf.PanelOwnerKey) *scopeLay
 		return layout
 	}
 	layout.Hydrated = true
-	if c.app.Prefs.PanelSessions == nil {
-		return layout
-	}
-	saved, ok := c.app.Prefs.PanelSessions[sid]
+	var saved state.SavedPanelState
+	ok := ui.Untrack(func() bool {
+		var found bool
+		saved, found = c.app.Prefs.PanelSession(sid)
+		return found
+	})
 	if !ok {
 		return layout
 	}
@@ -97,7 +117,7 @@ func (c *Controller) hydrateLayoutFromSaved(
 	usedKeys := map[string]struct{}{}
 	deferredSeen := map[string]struct{}{}
 	activeID := 0
-	m := locales.In(currentLocale())
+	m := locales.In(locales.ActiveLocale())
 
 	for _, rawSaved := range saved.Tabs {
 		kindStr := strings.TrimSpace(rawSaved.Kind)
@@ -282,20 +302,20 @@ func (c *Controller) AdoptDraft(newSessionID string) {
 	}
 
 	hadDraftPref := false
-	if c.app.Prefs.PanelSessions != nil {
-		if savedDraft, ok := c.app.Prefs.PanelSessions[""]; ok {
-			hadDraftPref = true
-			delete(c.app.Prefs.PanelSessions, "")
-			if c.layouts[newSID] == nil {
-				c.app.Prefs.PanelSessions[newSID] = savedDraft
-				c.app.SavePreferences()
-				return
-			}
+	if savedDraft, ok := c.app.Prefs.PanelSession(""); ok {
+		hadDraftPref = true
+		c.app.Prefs.DeletePanelSession("")
+		if c.layouts[newSID] == nil {
+			c.app.Prefs.SetPanelSession(newSID, savedDraft)
+			c.app.SavePreferences()
+			c.syncStageNavPanelSummary()
+			return
 		}
 	}
 	if c.layouts[newSID] != nil || hadDraftPref {
 		c.PersistScope(newSID)
 	}
+	c.syncStageNavPanelSummary()
 }
 
 // DeleteSession 彻底释放指定会话的全部停靠与弹出面板标签、关闭关联独立弹出窗并清理偏好记录。
@@ -324,9 +344,7 @@ func (c *Controller) DeleteSession(sessionID string) {
 		}
 	}
 
-	if c.app.Prefs.PanelSessions != nil {
-		delete(c.app.Prefs.PanelSessions, sid)
-	}
+	c.app.Prefs.DeletePanelSession(sid)
 	c.app.SavePreferences()
 
 	if c.activeScope.SessionID == sid {
@@ -345,9 +363,7 @@ func (c *Controller) PersistScope(sessionID string) {
 	sid := strings.TrimSpace(sessionID)
 	layout := c.layouts[sid]
 	if layout == nil {
-		if c.app.Prefs.PanelSessions != nil {
-			delete(c.app.Prefs.PanelSessions, sid)
-		}
+		c.app.Prefs.DeletePanelSession(sid)
 		c.app.SavePreferences()
 		return
 	}
@@ -466,13 +482,10 @@ func (c *Controller) PersistScope(sessionID string) {
 		ActiveKey: activeKey,
 		Tabs:      savedTabs,
 	}
-	if c.app.Prefs.PanelSessions == nil {
-		c.app.Prefs.PanelSessions = map[string]state.SavedPanelState{}
-	}
 	if !saved.Open && len(saved.Tabs) == 0 && saved.Width <= 0 {
-		delete(c.app.Prefs.PanelSessions, sid)
+		c.app.Prefs.DeletePanelSession(sid)
 	} else {
-		c.app.Prefs.PanelSessions[sid] = saved
+		c.app.Prefs.SetPanelSession(sid, saved)
 	}
 	c.app.SavePreferences()
 }
@@ -481,6 +494,15 @@ func (c *Controller) PersistScope(sessionID string) {
 // 进入分屏时只要原会话或新分屏会话任一打开面板就保持展开；分屏内切焦延续切换前的开合态，
 // 保持展开且目标会话无标签时补齐独立「开始」页。
 func (c *Controller) PreserveSplitOpenState(prevOpen, enteringSplit bool) {
+	c.preserveSplitOpenState(prevOpen, enteringSplit, false)
+}
+
+// PreserveSplitOpenStateQuiet 在三阶段舞台切换的阶段 1 静默稳定分屏面板展开态并刷新记忆摘要，不触发信号通知。
+func (c *Controller) PreserveSplitOpenStateQuiet(prevOpen, enteringSplit bool) {
+	c.preserveSplitOpenState(prevOpen, enteringSplit, true)
+}
+
+func (c *Controller) preserveSplitOpenState(prevOpen, enteringSplit, quiet bool) {
 	if c == nil {
 		return
 	}
@@ -496,13 +518,19 @@ func (c *Controller) PreserveSplitOpenState(prevOpen, enteringSplit bool) {
 		if act, ok := c.activeTabInLayout(layout); ok {
 			c.setTabVisible(act, false)
 		}
-		return
-	}
-	if act, ok := c.activeTabInLayout(layout); ok {
+	} else if act, ok := c.activeTabInLayout(layout); ok {
 		c.setTabVisible(act, true)
+	} else {
+		c.appendStartTab(layout)
+	}
+	if quiet {
+		c.syncStageNavPanelSummaryQuiet()
 		return
 	}
-	c.appendStartTab(layout)
+	c.syncStageNavPanelSummary()
+	if c.app != nil {
+		c.app.PanelSignals().BumpFrame()
+	}
 }
 
 // CloseAll 彻底释放全部停靠与弹出面板标签占用的活资源（供应用退出或测试清理调用）。
@@ -526,6 +554,7 @@ func (c *Controller) CloseAll() {
 	c.header.Maximized = false
 	c.pendingTermFocusID = 0
 	c.CloseAddMenu()
+	c.syncStageNavPanelSummary()
 }
 
 // CloseAddMenu 关闭右侧面板顶部的「+」添加菜单、开始页浮层以及预览顶栏下拉文件树浮层。

@@ -37,7 +37,7 @@ type TasksHost struct {
 	Jobs      func() []bgjobs.JobSnapshot
 	Subagents func() []statediag.SubagentItem
 	LoadError func() string
-	Revision  *ui.Signal[uint64]
+	Revision  ui.Reader[uint64]
 
 	// Sources 非空表示面板在汇总多个会话的任务：顶部改按来源（全部、各成员、各项目）筛，运行中的一直显示，
 	// 每张卡片标上 SessionLabel 给的来源。为 nil 时照旧只看一个会话、按状态筛。
@@ -148,16 +148,25 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 	}
 	c := ui.Current()
 	sid := host.currentSessionID()
-	st.ResetForSession(sid)
+	st.ResetForSessionDeferred(sid, c.Post)
 	ic := host.Icons.Resolve()
 
 	initNow := resolveInitTime(host.Now)
 	initJobs := host.currentJobs()
+	bridge, created := acquireTasksBridge(st, initNow)
+	watchExternalRevision(host.Revision, bridge.syncFromState)
+
 	discoveredNow := false
 	if host.Shown && host.OnDiscoverEndpoints != nil && (!st.EndpointsLoaded || st.EndpointsSessionID != sid) {
 		st.EndpointsLoaded = true
 		st.EndpointsSessionID = sid
-		host.OnDiscoverEndpoints(sid, initJobs)
+		discoverFn := host.OnDiscoverEndpoints
+		jobsCopy := append([]bgjobs.JobSnapshot(nil), initJobs...)
+		// 因为构建体内严禁同步写信号，所以将首帧端口发现推迟至帧外 Post 队列并在完成后同步 bridge 修订号。
+		c.Post(func() {
+			discoverFn(sid, jobsCopy)
+			bridge.syncFromState()
+		})
 		discoveredNow = true
 	}
 
@@ -168,8 +177,6 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 		}
 	}
 
-	bridge, created := acquireTasksBridge(st, initNow)
-	watchExternalRevision(host.Revision, bridge.syncFromState)
 	if !created && (discoveredNow || locatedID != "") && c != nil {
 		c.Post(bridge.syncFromState)
 	}
@@ -471,13 +478,13 @@ func buildTaskGroup(spec taskGroupSpec, ic Icons, body func()) {
 					Children: func(primitive.InteractiveState) { renderTitle() },
 				})
 			} else {
-				ui.Box().Style(s.Padding(theme.Space2, theme.Space4), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted }))).Children(renderTitle)
+				ui.Box().Style(s.Padding(theme.Space2, theme.Space4), s.TextColor(s.Palette.TextMuted)).Children(renderTitle)
 			}
 			ui.Spacer()
 			if spec.Alert != nil {
 				ui.Show(func() bool { return spec.Alert() != "" }, func() {
 					ui.Box().Key("diag-tasks-port-alert").Tooltip(spec.Alert).Label(spec.Alert).Children(func() {
-						ui.Icon(ic.Alert).Style(s.Width(12), s.Height(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })))
+						ui.Icon(ic.Alert).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Warning))
 					})
 				})
 			}
@@ -503,8 +510,5 @@ func resolveInitTime(override time.Time) time.Time {
 	if !override.IsZero() {
 		return override
 	}
-	if c := ui.Current(); c != nil {
-		return c.Now()
-	}
-	return time.Now()
+	return ui.Current().Now()
 }

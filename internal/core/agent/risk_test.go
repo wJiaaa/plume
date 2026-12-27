@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/approval"
 )
 
 func TestRiskAndReadOnlyHardening(t *testing.T) {
@@ -32,8 +33,8 @@ func TestRiskAndReadOnlyHardening(t *testing.T) {
 		"find . -fprint /tmp/out",
 	}
 	for _, cmd := range notReadOnly {
-		if IsReadOnlyCommand(cmd) {
-			t.Errorf("IsReadOnlyCommand(%q) = true, want false", cmd)
+		if approval.IsReadOnlyCommand(cmd) {
+			t.Errorf("approval.IsReadOnlyCommand(%q) = true, want false", cmd)
 		}
 	}
 
@@ -50,8 +51,8 @@ func TestRiskAndReadOnlyHardening(t *testing.T) {
 		"go env GOPATH",
 	}
 	for _, cmd := range stillReadOnly {
-		if !IsReadOnlyCommand(cmd) {
-			t.Errorf("IsReadOnlyCommand(%q) = false, want true", cmd)
+		if !approval.IsReadOnlyCommand(cmd) {
+			t.Errorf("approval.IsReadOnlyCommand(%q) = false, want true", cmd)
 		}
 	}
 
@@ -98,8 +99,8 @@ func TestRiskAndReadOnlyHardening(t *testing.T) {
 		"ls & echo bg",
 	}
 	for _, cmd := range compounds {
-		if !IsCompoundCommand(cmd) {
-			t.Errorf("IsCompoundCommand(%q) = false, want true", cmd)
+		if !approval.IsCompoundCommand(cmd) {
+			t.Errorf("approval.IsCompoundCommand(%q) = false, want true", cmd)
 		}
 	}
 	singles := []string{
@@ -108,8 +109,8 @@ func TestRiskAndReadOnlyHardening(t *testing.T) {
 		"git status -s",
 	}
 	for _, cmd := range singles {
-		if IsCompoundCommand(cmd) {
-			t.Errorf("IsCompoundCommand(%q) = true, want false", cmd)
+		if approval.IsCompoundCommand(cmd) {
+			t.Errorf("approval.IsCompoundCommand(%q) = true, want false", cmd)
 		}
 	}
 }
@@ -174,14 +175,14 @@ func TestCommandWriteTargetsIgnoresQuotedRedirects(t *testing.T) {
 		`grep 'foo>bar' README.md`,
 		`echo "1>> /tmp/plume-data/out.txt"`,
 	} {
-		if targets := CommandWriteTargets(safeCmd, scope.CWD); len(targets) != 0 {
+		if targets := approval.CommandWriteTargets(safeCmd, scope.CWD); len(targets) != 0 {
 			t.Errorf("引号内 > 不应被识别为写文件目标，cmd=%q got=%v", safeCmd, targets)
 		}
-		if CommandWritesDataDir(safeCmd, scope) {
+		if approval.CommandWritesDataDir(safeCmd, scope) {
 			t.Errorf("引号内 > 不应触发 CommandWritesDataDir，cmd=%q", safeCmd)
 		}
 	}
-	if !CommandWritesDataDir(`echo "ok" > /tmp/plume-data/out.txt`, scope) {
+	if !approval.CommandWritesDataDir(`echo "ok" > /tmp/plume-data/out.txt`, scope) {
 		t.Fatal("引号外真实重定向到 DataDir 必须命中 CommandWritesDataDir")
 	}
 	// 回归：引号紧贴重定向与 GNU cp -t/-ft/--target-directory 变体不可绕过 PermissionBypass DataDir 保护。
@@ -210,7 +211,7 @@ func TestCommandWriteTargetsIgnoresQuotedRedirects(t *testing.T) {
 		`echo hi > /Users/my\ user/.plume-mygo/sessions.db`,
 		`rm /Users/my\ user/.plume-mygo/projects.json`,
 	} {
-		if !CommandWritesDataDir(spacedBypass, spacedScope) {
+		if !approval.CommandWritesDataDir(spacedBypass, spacedScope) {
 			t.Errorf("含空格 DataDir 必须识别写目标 %q", spacedBypass)
 		}
 		r := AssessCommandFor(spacedBypass, spacedScope, PermissionBypass)
@@ -222,7 +223,7 @@ func TestCommandWriteTargetsIgnoresQuotedRedirects(t *testing.T) {
 	if r := AssessCommandFor(`cat /Users/my\ user/plume\ data/credentials.json`, customSpaced, PermissionAuto); !r.Risky || !r.MustAskHuman || r.AllowAlways {
 		t.Errorf("含空格自定义 DataDir 反斜杠转义读取密钥在 auto 下必须强制人工确认：%+v", r)
 	}
-	if targets := CommandWriteTargets(`echo ok 2>&1`, scope.CWD); len(targets) != 0 {
+	if targets := approval.CommandWriteTargets(`echo ok 2>&1`, scope.CWD); len(targets) != 0 {
 		t.Errorf("2>&1 属于 fd 复制不应误报写文件目标，got=%v", targets)
 	}
 
@@ -235,14 +236,14 @@ func TestCommandWriteTargetsIgnoresQuotedRedirects(t *testing.T) {
 			if os.MkdirAll(thumbs, 0o755) == nil && os.Symlink(thumbs, filepath.Join(ws, "sub")) == nil {
 				homeScope := workspace.Scope{CWD: ws, DataDir: dataDir}
 				cmd := "echo pwn > $HOME/" + filepath.ToSlash(relWS) + "/sub/../sessions.db"
-				if !CommandWritesDataDir(cmd, homeScope) {
+				if !approval.CommandWritesDataDir(cmd, homeScope) {
 					t.Fatalf("$HOME 路径含软链+.. 逃逸至 DataDir 必须命中 CommandWritesDataDir: %q", cmd)
 				}
 			}
 		}
-		// 即使 t.TempDir() 不在 $HOME 下，直接断言 expandShellHomePrefix 保留原始 ".." 段。
-		if got := expandShellHomePrefix("$HOME/proj/sub/../credentials.json", "/Users/alice"); !strings.Contains(got, "/sub/../") {
-			t.Fatalf("expandShellHomePrefix 必须保留原始 .. 段防提前消去软链，got=%q", got)
+		// 即使 t.TempDir() 不在 $HOME 下，直接断言 approval.ExpandShellHomePrefix 保留原始 ".." 段。
+		if got := approval.ExpandShellHomePrefix("$HOME/proj/sub/../credentials.json", "/Users/alice"); !strings.Contains(got, "/sub/../") {
+			t.Fatalf("approval.ExpandShellHomePrefix 必须保留原始 .. 段防提前消去软链，got=%q", got)
 		}
 	}
 }

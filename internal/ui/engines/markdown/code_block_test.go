@@ -2,6 +2,7 @@
 package markdown
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -143,7 +144,7 @@ func TestCodeBlockStreamingFadeIn(t *testing.T) {
 	longBuf.WriteString("```go\n")
 	for i := range chunkLines + 2 {
 		longBuf.WriteString("var x")
-		longBuf.WriteString(itoa(i))
+		longBuf.WriteString(strconv.Itoa(i))
 		longBuf.WriteString(" = 1\n")
 	}
 	longPart1 := longBuf.String()

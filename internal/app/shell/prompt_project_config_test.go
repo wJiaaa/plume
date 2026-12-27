@@ -50,19 +50,19 @@ func TestProjectConfigFullOverridesAndNoticeDedup(t *testing.T) {
 		{Id: "p/global-model", ProviderID: "p", ModelID: "global-model", Name: "Global"},
 		{Id: "p/proj-model", ProviderID: "p", ModelID: "proj-model", Name: "Proj"},
 	}
-	h.app.Prefs.Model = "p/global-model"
-	h.app.Prefs.ThinkingEffort = "low"
-	h.app.Prefs.PermissionMode = string(agent.PermissionBypass)
-	h.app.Prefs.Personalization = &state.PersonalizationPrefs{
+	h.app.Prefs.SetModel("p/global-model")
+	h.app.Prefs.SetThinkingEffort("low")
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionBypass))
+	h.app.Prefs.SetPersonalization(&state.PersonalizationPrefs{
 		CustomInstructions: "Global rule",
 		Tone:               "friendly",
-	}
+	})
 
 	proj := sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, projDir)
 	if proj == nil {
 		t.Fatal("添加项目目录失败")
 	}
-	h.app.Prefs.SelectedProjectID = proj.ID
+	h.app.Prefs.SetSelectedProjectID(proj.ID)
 
 	// 1. 首次刷新项目配置：应触发 refused + loosened 两条 warning Toast，且重复刷新同一配置不再重复弹 Toast。
 	h.app.PendingToasts = nil
@@ -253,7 +253,7 @@ func TestRevertToEmptyResetsPresetForkRetainsPersonaAndCacheSig(t *testing.T) {
 
 	// 3. 切回 s1 并撤回至第 0 条（清空会话）：应同步清理内存 CompactionRuns/ContextEstimate/LastStop，并 Forget(s1) 使下轮采用最新全局 general 身份。
 	h.app.sessions.OpenSession(s1.ID)
-	h.app.MainWindow().Confirms.Revert = &state.RevertConfirmState{SessionID: s1.ID, Seq: 0, Restore: "第一条消息"}
+	h.app.MainWindow().Confirms.SetRevert(&state.RevertConfirmState{SessionID: s1.ID, Seq: 0, Restore: "第一条消息"})
 	sessionops.ConfirmRevertMessage(&h.app.App)
 	h.applyUntil("等待撤回清空完成", func() bool { return !v1.Truncating && len(v1.Messages) == 0 })
 	if len(v1.CompactionRuns) != 0 || v1.ContextEstimate != nil || v1.LastStop != nil {
@@ -272,12 +272,12 @@ func TestRevertToEmptyResetsPresetForkRetainsPersonaAndCacheSig(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(projDir, ".plume", "config.json"), []byte(`{"defaultModel":"p/m1"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h.app.Prefs.Model = "p/other"
+	h.app.Prefs.SetModel("p/other")
 	cfg1 := sidebarproj.EffectiveProjectConfigFor(&h.app.App, projDir)
 	if len(cfg1.Overrides) != 1 || cfg1.Overrides[0].Key != "defaultModel" {
 		t.Fatalf("全局与项目模型不同时应展示 defaultModel 覆写，got=%+v", cfg1.Overrides)
 	}
-	h.app.Prefs.Model = "p/m1"
+	h.app.Prefs.SetModel("p/m1")
 	cfg2 := sidebarproj.EffectiveProjectConfigFor(&h.app.App, projDir)
 	if len(cfg2.Overrides) != 0 {
 		t.Fatalf("修改全局默认模型与项目一致后缓存应立即失效并清空 Overrides，got=%+v", cfg2.Overrides)

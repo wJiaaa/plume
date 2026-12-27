@@ -203,18 +203,6 @@ func (msgs Messages) TrayNewSessionFallback() string {
 	return Catalog.Format(msgs.locale, "trayNewSessionFallback", nil)
 }
 
-// TrayToggleWindow says "显示 / 隐藏 Plume"
-// in the language the app shows.
-func TrayToggleWindow() string {
-	return Catalog.Say("trayToggleWindow", nil)
-}
-
-// TrayToggleWindow says "显示 / 隐藏 Plume"
-// in the language of msgs.
-func (msgs Messages) TrayToggleWindow() string {
-	return Catalog.Format(msgs.locale, "trayToggleWindow", nil)
-}
-
 // TrayRecentSessions says "最近会话"
 // in the language the app shows.
 func TrayRecentSessions() string {
@@ -611,13 +599,13 @@ func (msgs Messages) SettingsVibrancyTitle() string {
 	return Catalog.Format(msgs.locale, "settingsVibrancyTitle", nil)
 }
 
-// SettingsVibrancyDetail says "主窗口的侧栏和四周透出 macOS 的窗口材质，关掉后用不透明的主题色"
+// SettingsVibrancyDetail says "主窗口的侧栏和四周透出系统的窗口材质，关掉后用不透明的主题色"
 // in the language the app shows.
 func SettingsVibrancyDetail() string {
 	return Catalog.Say("settingsVibrancyDetail", nil)
 }
 
-// SettingsVibrancyDetail says "主窗口的侧栏和四周透出 macOS 的窗口材质，关掉后用不透明的主题色"
+// SettingsVibrancyDetail says "主窗口的侧栏和四周透出系统的窗口材质，关掉后用不透明的主题色"
 // in the language of msgs.
 func (msgs Messages) SettingsVibrancyDetail() string {
 	return Catalog.Format(msgs.locale, "settingsVibrancyDetail", nil)
@@ -2331,42 +2319,6 @@ func CommonSelectAll() string {
 // in the language of msgs.
 func (msgs Messages) CommonSelectAll() string {
 	return Catalog.Format(msgs.locale, "commonSelectAll", nil)
-}
-
-// ChatVersionPrev says "上一版回答"
-// in the language the app shows.
-func ChatVersionPrev() string {
-	return Catalog.Say("chatVersionPrev", nil)
-}
-
-// ChatVersionPrev says "上一版回答"
-// in the language of msgs.
-func (msgs Messages) ChatVersionPrev() string {
-	return Catalog.Format(msgs.locale, "chatVersionPrev", nil)
-}
-
-// ChatVersionNext says "下一版回答"
-// in the language the app shows.
-func ChatVersionNext() string {
-	return Catalog.Say("chatVersionNext", nil)
-}
-
-// ChatVersionNext says "下一版回答"
-// in the language of msgs.
-func (msgs Messages) ChatVersionNext() string {
-	return Catalog.Format(msgs.locale, "chatVersionNext", nil)
-}
-
-// ChatVersionStatus says "第 {current} 版，共 {total} 版"
-// in the language the app shows.
-func ChatVersionStatus(current int, total int) string {
-	return Catalog.Say("chatVersionStatus", map[string]any{"current": current, "total": total})
-}
-
-// ChatVersionStatus says "第 {current} 版，共 {total} 版"
-// in the language of msgs.
-func (msgs Messages) ChatVersionStatus(current int, total int) string {
-	return Catalog.Format(msgs.locale, "chatVersionStatus", map[string]any{"current": current, "total": total})
 }
 
 // CommonClearSearch says "清空搜索"
@@ -12831,6 +12783,30 @@ func MdContextCopiedLinkToast() string {
 // in the language of msgs.
 func (msgs Messages) MdContextCopiedLinkToast() string {
 	return Catalog.Format(msgs.locale, "mdContextCopiedLinkToast", nil)
+}
+
+// MdContextOpenSession says "打开会话"
+// in the language the app shows.
+func MdContextOpenSession() string {
+	return Catalog.Say("mdContextOpenSession", nil)
+}
+
+// MdContextOpenSession says "打开会话"
+// in the language of msgs.
+func (msgs Messages) MdContextOpenSession() string {
+	return Catalog.Format(msgs.locale, "mdContextOpenSession", nil)
+}
+
+// MdContextOpenSessionSplit says "在右侧分屏打开"
+// in the language the app shows.
+func MdContextOpenSessionSplit() string {
+	return Catalog.Say("mdContextOpenSessionSplit", nil)
+}
+
+// MdContextOpenSessionSplit says "在右侧分屏打开"
+// in the language of msgs.
+func (msgs Messages) MdContextOpenSessionSplit() string {
+	return Catalog.Format(msgs.locale, "mdContextOpenSessionSplit", nil)
 }
 
 // MarkdownDetailsDefaultSummary says "详情"

@@ -72,15 +72,14 @@ func TestMascotAllFourVariantsDistinctAndAllStatesLightDark(t *testing.T) {
 			imgs := make(map[State]*image.RGBA, len(states))
 			for _, st := range states {
 				tt := ui.NewTester(func() {
+					theme.Bind(theme.StaticReader(p))
 					ui.Current().Root().Style(s.Background(p.Shell), s.Align(s.Center), s.Justify(s.Center))
-					theme.With(p, func() {
-						View(st, Options{
-							Key:       string(variant) + "-" + string(st),
-							Variant:   variant,
-							Size:      72,
-							ColorName: "blue",
-							Label:     func() string { return string(variant) + ", " + string(st) },
-						})
+					View(st, Options{
+						Key:       string(variant) + "-" + string(st),
+						Variant:   variant,
+						Size:      72,
+						ColorName: "blue",
+						Label:     func() string { return string(variant) + ", " + string(st) },
 					})
 				}, 96, 96)
 				tt.Frame()
@@ -142,10 +141,9 @@ func TestMascotBlend420msZeroLayersAndTerminalStopAllVariants(t *testing.T) {
 	for _, variant := range Variants() {
 		stSig := ui.NewSignal(StateThinking)
 		tt := ui.NewTester(func() {
+			theme.Bind(theme.StaticReader(p))
 			ui.Current().Root().Style(s.Background(p.Shell), s.Align(s.Center), s.Justify(s.Center))
-			theme.With(p, func() {
-				View(stSig, Options{Key: "blend-" + string(variant), Variant: variant, Size: 64, ColorName: "violet", Seed: 7})
-			})
+			View(stSig, Options{Key: "blend-" + string(variant), Variant: variant, Size: 64, ColorName: "violet", Seed: 7})
 		}, 88, 88)
 		tt.Frame()
 		tt.Advance(500 * time.Millisecond)
@@ -207,10 +205,9 @@ func TestMascotAllVariantsMultiSizesRenderClean(t *testing.T) {
 	for _, variant := range Variants() {
 		for _, sz := range []float32{16, 20, 24, 34, 56, 72} {
 			tt := ui.NewTester(func() {
+				theme.Bind(theme.StaticReader(p))
 				ui.Current().Root().Style(s.Background(p.Shell), s.Align(s.Center), s.Justify(s.Center))
-				theme.With(p, func() {
-					View(StateWriting, Options{Key: "sz-" + string(variant), Variant: variant, Size: sz, ColorName: "teal"})
-				})
+				View(StateWriting, Options{Key: "sz-" + string(variant), Variant: variant, Size: sz, ColorName: "teal"})
 			}, 96, 96)
 			tt.Frame()
 			img := tt.Image()
@@ -322,10 +319,9 @@ func TestMascotKinematicsOrbitBlinkHoverSpringAndPixelStepClock(t *testing.T) {
 	// 4. 悬停指针视线临界阻尼弹簧平滑跟随无过冲，移出后回正停钟。
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
 		ui.Current().Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			View(StateIdle, Options{Key: "hover-eye", Variant: VariantGhost, Size: 64, ColorName: "sky", Static: true})
-		})
+		View(StateIdle, Options{Key: "hover-eye", Variant: VariantGhost, Size: 64, ColorName: "sky", Static: true})
 	}, 96, 96)
 	tt.Frame()
 	if tt.FrameRequested() || tt.Timers() > 0 {
@@ -357,10 +353,9 @@ func TestMascotDynamicReduceMotionToggleStopsClock(t *testing.T) {
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	for _, variant := range Variants() {
 		tt := ui.NewTester(func() {
+			theme.Bind(theme.StaticReader(p))
 			ui.Current().Root().Style(s.Background(p.Shell))
-			theme.With(p, func() {
-				View(StateThinking, Options{Key: "rm-" + string(variant), Variant: variant, Size: 40, ColorName: "orange"})
-			})
+			View(StateThinking, Options{Key: "rm-" + string(variant), Variant: variant, Size: 40, ColorName: "orange"})
 		}, 80, 80)
 		tt.Frame()
 		if !tt.FrameRequested() && tt.Timers() == 0 {
@@ -411,55 +406,54 @@ func TestMascotGallerySnapshot(t *testing.T) {
 		p := theme.Compute(dark, s.Hex("#339cff"), 0.5)
 		p.Reduced = true
 		tt := ui.NewTester(func() {
+			theme.Bind(theme.StaticReader(p))
 			ui.Current().Root().Style(s.Background(p.Shell), s.Padding(16))
-			theme.With(p, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
-					// 1. 4 大家族 × 7 态 72px 高清矩阵
-					for vi, variant := range Variants() {
-						colName := colors[vi]
-						ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-							ui.Text(string(variant)).Style(s.Width(58), s.FontSize(12), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
-							for _, st := range states {
-								ui.Column().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-									View(st, Options{
-										Key: "g72-" + string(variant) + "-" + string(st), Variant: variant,
-										Size: 72, ColorName: colName,
-									})
-									if vi == 0 {
-										ui.Text(string(st)).Style(s.FontSize(10), s.TextColor(p.InkMuted))
-									}
+			ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
+				// 1. 4 大家族 × 7 态 72px 高清矩阵
+				for vi, variant := range Variants() {
+					colName := colors[vi]
+					ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
+						ui.Text(string(variant)).Style(s.Width(58), s.FontSize(12), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
+						for _, st := range states {
+							ui.Column().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+								View(st, Options{
+									Key: "g72-" + string(variant) + "-" + string(st), Variant: variant,
+									Size: 72, ColorName: colName,
 								})
-							}
-							// 追加一只经典 sheet 极浅白幽灵核验深墨眼对比度
-							if variant == VariantGhost {
-								View(StateIdle, Options{Key: "g72-ghost-sheet", Variant: VariantGhost, Size: 72, ColorName: "sheet"})
-							}
-						})
-					}
-					// 2. 紧凑模式 36px 与 20px 清晰度行（4 大家族 × 4 态完整入镜）
-					for _, sz := range []float32{36, 20} {
-						ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
-							ui.Textf("%.0fpx", sz).Style(s.Width(58), s.FontSize(11), s.TextColor(p.InkMuted))
-							for vi, variant := range Variants() {
-								for _, st := range []State{StateIdle, StateThinking, StateDone, StateError} {
-									View(st, Options{
-										Key: "gc-" + string(variant) + "-" + string(st), Variant: variant,
-										Size: sz, ColorName: colors[vi],
-									})
+								if vi == 0 {
+									ui.Text(string(st)).Style(s.FontSize(10), s.TextColor(p.InkMuted))
 								}
-							}
-						})
-					}
-					// 3. 16 精致色盘全览（4 家族轮换展示纯白眼对比度）
-					ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-						ui.Text("16pal").Style(s.Width(58), s.FontSize(11), s.TextColor(p.InkMuted))
-						vs := Variants()
-						for idx, cname := range PaletteNames() {
-							View(StateIdle, Options{
-								Key: "gpal-" + cname, Variant: vs[idx%len(vs)], Size: 32, ColorName: cname,
 							})
 						}
+						// 追加一只经典 sheet 极浅白幽灵核验深墨眼对比度
+						if variant == VariantGhost {
+							View(StateIdle, Options{Key: "g72-ghost-sheet", Variant: VariantGhost, Size: 72, ColorName: "sheet"})
+						}
 					})
+				}
+				// 2. 紧凑模式 36px 与 20px 清晰度行（4 大家族 × 4 态完整入镜）
+				for _, sz := range []float32{36, 20} {
+					ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
+						ui.Textf("%.0fpx", sz).Style(s.Width(58), s.FontSize(11), s.TextColor(p.InkMuted))
+						for vi, variant := range Variants() {
+							for _, st := range []State{StateIdle, StateThinking, StateDone, StateError} {
+								View(st, Options{
+									Key: "gc-" + string(variant) + "-" + string(st), Variant: variant,
+									Size: sz, ColorName: colors[vi],
+								})
+							}
+						}
+					})
+				}
+				// 3. 16 精致色盘全览（4 家族轮换展示纯白眼对比度）
+				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+					ui.Text("16pal").Style(s.Width(58), s.FontSize(11), s.TextColor(p.InkMuted))
+					vs := Variants()
+					for idx, cname := range PaletteNames() {
+						View(StateIdle, Options{
+							Key: "gpal-" + cname, Variant: vs[idx%len(vs)], Size: 32, ColorName: cname,
+						})
+					}
 				})
 			})
 		}, 760, 520)
@@ -486,12 +480,11 @@ func TestMascotOptionsLabelBoundaries(t *testing.T) {
 	lbl := ui.NewSignal("助手待命中")
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Row().Style(s.Gap(8)).Children(func() {
-				View(StateIdle, Options{Key: "mascot-label-dyn", Size: 32, Static: true, Label: lbl.Get})
-				View(StateIdle, Options{Key: "mascot-label-static", Size: 32, Static: true, Label: func() string { return "固定形象" }})
-				View(StateIdle, Options{Key: "mascot-label-nil", Size: 32, Static: true})
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			View(StateIdle, Options{Key: "mascot-label-dyn", Size: 32, Static: true, Label: lbl.Get})
+			View(StateIdle, Options{Key: "mascot-label-static", Size: 32, Static: true, Label: func() string { return "固定形象" }})
+			View(StateIdle, Options{Key: "mascot-label-nil", Size: 32, Static: true})
 		})
 	}, 240, 80)
 	defer tt.Close()

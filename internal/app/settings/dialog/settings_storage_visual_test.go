@@ -58,7 +58,7 @@ func TestStorageSettingsDatePickerInteractionAndSpacing(t *testing.T) {
 	}
 	tester.Frame()
 	tester.Frame()
-	if !app.Settings.StorageDatePickerOpen {
+	if !app.Settings.IsStorageDatePickerOpen() {
 		t.Fatal("点击日历按钮后 StorageDatePickerOpen 应为 true")
 	}
 	if !HasSettingsChildOverlay(app, newNarrowSettingsHost()) {
@@ -67,7 +67,7 @@ func TestStorageSettingsDatePickerInteractionAndSpacing(t *testing.T) {
 
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
-	if app.Settings.StorageDatePickerOpen {
+	if app.Settings.IsStorageDatePickerOpen() {
 		t.Fatal("按 Escape 后日历弹层应关闭")
 	}
 	if !app.Settings.SettingsOpen {
@@ -91,9 +91,9 @@ func TestStorageSettingsDatePickerInteractionAndSpacing(t *testing.T) {
 		t.Fatalf("点选 %s 失败：%v", d2, err)
 	}
 	tester.Frame()
-	if app.Settings.StorageDateStart != d1 || app.Settings.StorageDateEnd != d2 || app.Settings.StorageDatePickerOpen {
+	if app.Settings.StorageDateStart != d1 || app.Settings.StorageDateEnd != d2 || app.Settings.IsStorageDatePickerOpen() {
 		t.Fatalf("点选起止日期后状态不符：start=%q end=%q open=%v",
-			app.Settings.StorageDateStart, app.Settings.StorageDateEnd, app.Settings.StorageDatePickerOpen)
+			app.Settings.StorageDateStart, app.Settings.StorageDateEnd, app.Settings.IsStorageDatePickerOpen())
 	}
 	assertCleanDialogInternalSignals(t, tester)
 }
@@ -113,8 +113,8 @@ func TestStorageSettingsVisualSnapshots(t *testing.T) {
 	renderScene := func(name string, dark bool, w, h int, setup func(*state.App), after func(*ui.Tester)) {
 		t.Helper()
 		app := newNarrowSettingsApp(t)
-		app.Settings.SettingsOpen = true
-		app.Settings.SettingsSection = state.SecStorage
+		app.Settings.SetOpen(true)
+		app.Settings.SetSection(state.SecStorage)
 		if setup != nil {
 			setup(app)
 		}

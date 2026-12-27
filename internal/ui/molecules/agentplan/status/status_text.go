@@ -342,10 +342,10 @@ func (m *phraseRuneMids) ensure(painter *ui.Painter, text string, fontSize float
 	}
 }
 
-func measureSingleLineWidth(c *ui.Context, text string, fontSize float32, weight s.Weight) float32 {
-	if text == "" || c == nil {
+func measureSingleLineWidth(text string, fontSize float32, weight s.Weight) float32 {
+	if text == "" {
 		return 0
 	}
 	st := s.Of(s.FontSize(fontSize), s.FontWeight(weight), s.FontFeatures("tnum"))
-	return c.ShapeText(text, st, 0).Width
+	return ui.Current().ShapeText(text, st, 0).Width
 }

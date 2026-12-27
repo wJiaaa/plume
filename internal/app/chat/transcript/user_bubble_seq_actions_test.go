@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -34,16 +33,16 @@ func TestUserBubbleActionsAppearAfterSeqBackfill(t *testing.T) {
 		Views:     map[string]*state.SessionView{sv.Id: sv},
 		RT:        &state.Runtime{},
 	}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	a.EnsurePanes()
 	a.Composer.Panes.Primary.SessionID = sv.Id
 
 	var outerBuilds int
 	v := newView(a, &Host{})
 	tt := ui.NewTester(func() {
-		p := kit.PlumePalette(false, theme.AccentBlue, 0.5)
+		p := theme.Compute(false, theme.AccentBlue, 0.5)
 		p.Reduced = true
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		outerBuilds++
 		row := ui.Column().Key("seq-row").Style(s.Width(s.Fill), s.Background(p.Shell), s.Padding(12))
 		row.Children(func() {
@@ -97,16 +96,16 @@ func TestUserBubbleActionsAppearAfterSeqBackfill(t *testing.T) {
 	}
 	dumpSeqPNG("13_user_actions_before_seq.png")
 
-	// 模拟 turn_runner 落盘后写回 res.UserSeq 并通知 kit.DomainChat。
+	// 模拟 turn_runner 落盘后写回 res.UserSeq 并通知会话消息信号。
 	msg.Seq = 0
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	tt.Frame()
 	dumpSeqPNG("14_user_actions_after_seq.png")
 
 	for _, lbl := range wantLabels {
 		if !hasLabel(lbl) {
-			t.Fatalf("回填 Seq=0 并通知 DomainChat 后缺少操作按钮 %q", lbl)
+			t.Fatalf("回填 Seq=0 并通知会话消息信号后缺少操作按钮 %q", lbl)
 		}
 	}
 	if outerBuilds != 1 {

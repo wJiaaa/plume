@@ -167,9 +167,10 @@ func newEngineTestHarness(t *testing.T, runner turnengine.Runner) (*Controller, 
 	}
 	a := &state.App{
 		RT: rt, DataDir: dir, NewProviderModel: func(state.ComposerModel) agent.Model { return stubTitleModel{} },
-		Prefs: state.DefaultPreferences(), Models: []state.ComposerModel{engModel},
-		Views: map[string]*state.SessionView{}, History: []string{""},
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()), Models: []state.ComposerModel{engModel},
+		Views: map[string]*state.SessionView{},
 	}
+	a.PushHistory("")
 	sc := sessionctl.New(a)
 	tc := New(a, sc)
 	tc.EngineRunner = runner
@@ -581,12 +582,12 @@ func TestPluginEngineSkipsAutoTitleAndIdleCompaction(t *testing.T) {
 
 	longText := "请帮我详细排查这套外部插件执行引擎在长对话中的消息持久化行为"
 	// 1. 主模型为插件引擎且未设独立标题模型：跳过自动起标题且不构造 HTTP 客户端。
-	a.Prefs.TitleModel = ""
+	a.Prefs.SetTitleModel("")
 	if mdl, _, _, _, ok := tc.ResolveAutoTitleTarget("", longText, engModel); ok || mdl != nil {
 		t.Fatalf("主模型为插件引擎时应跳过自动起标题: ok=%v mdl=%v", ok, mdl)
 	}
 	// 2. 独立标题模型指向插件引擎：同样跳过。
-	a.Prefs.TitleModel = engModel.Id
+	a.Prefs.SetTitleModel(engModel.Id)
 	if mdl, _, _, _, ok := tc.ResolveAutoTitleTarget("", longText, fastModel); ok || mdl != nil {
 		t.Fatalf("独立标题模型为插件引擎时应跳过自动起标题: ok=%v mdl=%v", ok, mdl)
 	}
@@ -594,7 +595,7 @@ func TestPluginEngineSkipsAutoTitleAndIdleCompaction(t *testing.T) {
 		t.Fatalf("跳过插件引擎标题时不得调用 CreateTurnModel: calls=%d", providerModelCalls.Load())
 	}
 	// 3. 独立标题模型为常规模型时仍正常放行。
-	a.Prefs.TitleModel = fastModel.Id
+	a.Prefs.SetTitleModel(fastModel.Id)
 	if _, _, mid, _, ok := tc.ResolveAutoTitleTarget("", longText, engModel); !ok || mid != "fast" {
 		t.Fatalf("常规独立标题模型应正常解析: ok=%v mid=%q", ok, mid)
 	}
@@ -610,7 +611,7 @@ func TestPluginEngineSkipsAutoTitleAndIdleCompaction(t *testing.T) {
 		Messages:        msgs,
 		ContextEstimate: &session.ContextEstimate{Messages: 120000},
 	}
-	a.Sessions = []session.Summary{{ID: view.Id, Model: engModel.Id}}
+	a.ReplaceSessionList([]session.Summary{{ID: view.Id, Model: engModel.Id}})
 	tc.ScheduleIdleCompactionForView(view)
 	if view.Compacting || providerModelCalls.Load() != 0 {
 		t.Fatalf("插件引擎会话应跳过空闲压缩: compacting=%v calls=%d", view.Compacting, providerModelCalls.Load())
@@ -707,7 +708,7 @@ func TestPluginEngineToolDoneDiffPreviewAndNonGitSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.Sessions = []session.Summary{sum}
+	a.ReplaceSessionList([]session.Summary{sum})
 	view := &state.SessionView{Id: sum.ID}
 	a.Views[sum.ID] = view
 
@@ -811,7 +812,7 @@ func TestPluginEngineStreamedSessionTitleRespectsTitleEdited(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.Sessions = []session.Summary{sum}
+		a.ReplaceSessionList([]session.Summary{sum})
 		view := &state.SessionView{Id: sum.ID}
 		a.Views[sum.ID] = view
 
@@ -844,7 +845,7 @@ func TestPluginEngineStreamedSessionTitleRespectsTitleEdited(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.Sessions = []session.Summary{renamed}
+		a.ReplaceSessionList([]session.Summary{renamed})
 		view := &state.SessionView{Id: sum.ID}
 		a.Views[sum.ID] = view
 
@@ -900,9 +901,10 @@ func TestPluginEngineMarkSessionResetConsumedOnceAndPreservedOnImmediateFailure(
 
 func TestPluginEngineInterruptedPrevInjectsNoticeAndScheduleIdleCompactionUsesPricingTier(t *testing.T) {
 	runner := newMockEngineRunner()
-	var gotSysAppend string
+	var gotSysAppend, gotTurnCtx string
 	runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 		gotSysAppend = req.SystemPromptAppend
+		gotTurnCtx = req.TurnContext
 		return pluginapi.EngineTurnResult{StopReason: "done", Text: "ok"}, nil
 	}
 
@@ -913,7 +915,7 @@ func TestPluginEngineInterruptedPrevInjectsNoticeAndScheduleIdleCompactionUsesPr
 		t.Fatal(err)
 	}
 
-	// 1. PluginTurnEngine 收到 InterruptedPrev=true 时向外部引擎追加中断说明。
+	// 1. PluginTurnEngine 收到 InterruptedPrev=true 时向外部引擎 TurnContext 追加中断说明，不污染静态前缀。
 	if _, err := tc.runPluginEngineTurn(ctx, st, a.RT.Agent, agent.TurnRequest{
 		SessionID:       sum.ID,
 		Text:            "立刻改做另一件事",
@@ -921,8 +923,11 @@ func TestPluginEngineInterruptedPrevInjectsNoticeAndScheduleIdleCompactionUsesPr
 	}, engModel, agent.TurnCallbacks{}); err != nil {
 		t.Fatalf("插件引擎执行失败: %v", err)
 	}
-	if !strings.Contains(gotSysAppend, agent.InterruptedTurnNotice) {
-		t.Fatalf("InterruptedPrev=true 时插件引擎 SystemPromptAppend 应包含中断说明，got=%q", gotSysAppend)
+	if strings.Contains(gotSysAppend, agent.InterruptedTurnNotice) {
+		t.Fatalf("InterruptedPrev=true 时中断说明不应混入静态 SystemPromptAppend，got=%q", gotSysAppend)
+	}
+	if !strings.Contains(gotTurnCtx, agent.InterruptedTurnNotice) {
+		t.Fatalf("InterruptedPrev=true 时插件引擎 TurnContext 应包含中断说明，got=%q", gotTurnCtx)
 	}
 
 	// 2. ScheduleIdleCompactionForView 按阶梯定价边界判断是否触发空闲压缩。
@@ -967,7 +972,7 @@ func TestPluginEngineInterruptedPrevInjectsNoticeAndScheduleIdleCompactionUsesPr
 		Messages:        msgs,
 		ContextEstimate: &session.ContextEstimate{Messages: 140_000},
 	}
-	a.Sessions = []session.Summary{{ID: s2.ID, Model: tierModel.Id}}
+	a.ReplaceSessionList([]session.Summary{{ID: s2.ID, Model: tierModel.Id}})
 	a.Views[s2.ID] = view
 
 	// 无阶梯定价时 140k < 75% * 1M，不应调度空闲压缩。

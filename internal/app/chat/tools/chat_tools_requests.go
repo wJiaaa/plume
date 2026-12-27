@@ -12,7 +12,6 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -54,7 +53,6 @@ type sessionRequestsKey struct {
 
 // readEffectiveReduced 按三态「减少动态效果」实时追踪偏好与系统设置，不让系统开启覆盖应用强制 off。
 func (a *view) readEffectiveReduced() bool {
-	_, _ = a.app.Signals.Watch(kit.DomainTheme), a.app.Signals.Watch(kit.DomainSettings)
 	return a.app.WatchReduceMotion()
 }
 
@@ -68,7 +66,7 @@ func (a *view) buildSessionRequests(spec SessionRequestsSpec) {
 		return strings.TrimSpace(spec.Source(sid))
 	}
 	pending := ui.NewMemoFunc(func() []*state.PendingApproval {
-		_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+		_, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav()
 		prefer := ""
 		if spec.Prefer != nil {
 			prefer = strings.TrimSpace(spec.Prefer())
@@ -82,8 +80,8 @@ func (a *view) buildSessionRequests(spec SessionRequestsSpec) {
 		list := pending.Get()
 		if len(list) == 0 {
 			if spec.Others {
-				// 别处的请求不在 pending 里，它到达、被认领或处理掉都只发这两路通知，这里也要订上，不然一直不刷新。
-				_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+				// 别处的请求不在 pending 里，它到达、被认领或处理掉都推 ApprovalsRev，这里也要订上，不然一直不刷新。
+				_, _, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav(), a.app.SidebarSignals().WatchSessions()
 				if pa := a.unclaimedApproval(); pa != nil {
 					return sessionRequestsKey{reqID: pa.Req.ID, kind: pa.Kind, other: true, framed: a.unclaimedUsesComposerFrame(pa)}
 				}
@@ -120,7 +118,7 @@ func (a *view) buildSessionRequests(spec SessionRequestsSpec) {
 			}
 			reqSID := pa.Req.SessionID
 			readSrc := func() string {
-				_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+				_, _, _ = a.app.WatchApprovalsRev(), a.app.WatchStageNav(), a.app.SidebarSignals().WatchSessions()
 				return source(reqSID)
 			}
 			if k.other {
@@ -204,18 +202,44 @@ func composerFrame[K comparable](a *view, opts composerFrameOptions[K], render f
 	return frame, body
 }
 
-// inlineRequestSurface 返回消息流底部内联静默卡片底色（无毛玻璃与投影，轻抬离画布）。
+// inlineRequestSurface 返回消息流内联卡片净面底色（浅色净白、深色相对画布温和抬升一阶，零毛玻璃与重投影）。
 func inlineRequestSurface(cur theme.Palette) s.Color {
-	return cur.Card
+	return cur.Shell.MixOklab(cur.Ink, theme.Lerp(0, 0.036, cur.DarkMix))
 }
 
-// inlineHeaderTint 返回两段式卡片顶部头带微亮色（与正文区形成约 3%–4% 柔和层次）。
-func inlineHeaderTint(cur theme.Palette) s.Color {
-	return cur.Ink.Alpha(theme.Lerp(0.032, 0.04, cur.DarkMix))
+// inlineRequestBorder 返回内联卡片细腻高对比外环边色，保证浅色纯白面与深色微抬面边界均清晰克制。
+func inlineRequestBorder(cur theme.Palette) s.Color {
+	return cur.Ink.Alpha(theme.Lerp(0.11, 0.11, cur.DarkMix))
+}
+
+// inlineHairline 返回卡片内部头/底区使用的极轻分隔细线色（替代沉重灰底头带）。
+func inlineHairline(cur theme.Palette) s.Color {
+	return cur.Ink.Alpha(theme.Lerp(0.065, 0.075, cur.DarkMix))
+}
+
+// renderInlineHairlineDivider 在请求卡片内部绘制与内容区左右齐平的 1px 内缩细线，保持外卡左右留白完整无横切。
+func renderInlineHairlineDivider(pal ui.Reader[theme.Palette], insetX func() float32) {
+	padAttr := s.Padding(0, 16)
+	if insetX != nil {
+		padAttr = s.Dynamic(func() s.Attr { return s.Padding(0, insetX()) })
+	}
+	ui.Box().Style(s.Width(s.Fill), s.NoShrink(true), padAttr).Children(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorOf(pal, inlineHairline)))
+	})
+}
+
+// inlineWellSurface 返回卡片内嵌代码/批注/输入槽的微凹底色，与外卡净面拉开稳定一阶层次防撞色。
+func inlineWellSurface(cur theme.Palette) s.Color {
+	return cur.CodeBg
+}
+
+// inlineWellBorder 返回卡片内嵌内容槽的细腻内描边色。
+func inlineWellBorder(cur theme.Palette) s.Color {
+	return cur.Ink.Alpha(theme.Lerp(0.075, 0.08, cur.DarkMix))
 }
 
 // styleRequestCard 按渲染位置统一配置请求卡外框与无障碍角色：
-// 消息流内联模式采用左对齐定宽静默卡（无毛玻璃/无投影）并登记 InlineRequestHandle 供回跳与键盘聚焦；
+// 消息流内联模式采用左对齐定宽静默净面卡片（无毛玻璃与重投影）并登记 InlineRequestHandle 供回跳与键盘聚焦；
 // 浮动模式沿用输入框上方浮卡容器（由 composerFrame 统一绘制外框）。
 func (a *view) styleRequestCard(card ui.Element, cp *state.ChatPane, maxWidth float32, label func() string) {
 	if a.inlineMode {
@@ -229,7 +253,7 @@ func (a *view) styleRequestCard(card ui.Element, cp *state.ChatPane, maxWidth fl
 				return s.Of(
 					s.Radius(cur.RCard),
 					s.Background(inlineRequestSurface(cur)),
-					s.BorderColor(cur.Line),
+					s.BorderColor(inlineRequestBorder(cur)),
 				)
 			}),
 		}
@@ -241,13 +265,11 @@ func (a *view) styleRequestCard(card ui.Element, cp *state.ChatPane, maxWidth fl
 			cp.InlineRequestHandle = card
 			if cp.PendingFocusInlineRequest {
 				cp.PendingFocusInlineRequest = false
-				if ctx := ui.Current(); ctx != nil {
-					ctx.Post(func() {
-						if card.Valid() {
-							card.Focus(ui.FocusOptions{FocusVisible: true})
-						}
-					})
-				}
+				ui.Current().Post(func() {
+					if card.Valid() {
+						card.Focus(ui.FocusOptions{FocusVisible: true})
+					}
+				})
 			}
 			ui.OnCleanup(func() {
 				if cp.InlineRequestHandle == card {
@@ -293,7 +315,7 @@ func styleComposerFloatFrame(el ui.Element, on func() bool, withBorder bool) {
 			return
 		}
 		cur := pal.Peek()
-		kit.DrawFrostedSurface(painter, r, 14, cur.Float.Alpha(0.96), cur.Float, cur.RCard)
+		theme.DrawFrostedSurface(painter, r, 14, cur.Float.Alpha(0.96), cur.Float, cur.RCard)
 	})
 }
 
@@ -347,7 +369,7 @@ func (a *view) holdOtherRequestSlot() {
 	c := ui.Current()
 	notify := func() {
 		if c != nil {
-			c.Post(func() { a.app.Signals.Notify(kit.DomainOverlays) })
+			c.Post(func() { a.app.BumpApprovals() })
 		}
 	}
 	a.host.otherRequestSlots++
@@ -369,7 +391,7 @@ func (a *view) claimSessionRequests(spec SessionRequestsSpec) {
 	held := map[string]func(){}
 	notify := func() {
 		if c != nil {
-			c.Post(func() { a.app.Signals.Notify(kit.DomainOverlays) })
+			c.Post(func() { a.app.BumpApprovals() })
 		}
 	}
 	ui.WatchFunc(func() []string {

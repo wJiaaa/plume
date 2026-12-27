@@ -85,13 +85,19 @@ func BlockBackdropPointerAttr() s.Attr {
 func ModalDialog(spec ModalDialogSpec) {
 	c := ui.Current()
 	winSize := c.Size()
-	minW := spec.MinWidth
-	if minW <= 0 {
-		minW = 300
-	}
 	targetW := spec.Width
 	if targetW <= 0 {
 		targetW = 400
+	}
+	if spec.MinWidth > targetW {
+		targetW = spec.MinWidth
+	}
+	// 宽窗沿用 max(Width, MinWidth)，极窄/极矮窗始终以 max(0, win-32) 钳制，避免 MinWidth 或 200px 下限撑出视口。
+	dialogWidth := func() s.Length {
+		return s.Px(min(targetW, max(float32(0), winSize.Get().Width-32)))
+	}
+	dialogMaxHeight := func() s.Length {
+		return s.Px(max(float32(0), winSize.Get().Height-32))
 	}
 
 	pal := theme.Reader()
@@ -139,12 +145,8 @@ func ModalDialog(spec ModalDialogSpec) {
 		// panel（DialogBase 居中面板兼 l.panel 命中锚）承载无 Radius/Clip 的 surfaceAttr 与 RoleDialog，
 		// 既确保退场完整保留卡片内容且不向无障碍树误暴露 ActionPress，又与内层圆角裁切分离避免 CPU ClipMask。
 		panel.Key(spec.DialogKey).Style(
-			s.Width(func() s.Length {
-				return s.Px(min(targetW, max(minW, winSize.Get().Width-32)))
-			}),
-			s.MaxHeight(func() s.Length {
-				return s.Px(max(float32(200), winSize.Get().Height-32))
-			}),
+			s.Width(dialogWidth),
+			s.MaxHeight(dialogMaxHeight),
 			s.Overflow(s.Visible),
 			surfaceAttr,
 		)
@@ -168,9 +170,7 @@ func ModalDialog(spec ModalDialogSpec) {
 		// 内层圆角卡片承载底色、描边、阴影与裁切，并挂载 BlockBackdropPointerAttr 阻断指针透传。
 		card := ui.Column().Key(spec.DialogKey+"-card").Style(
 			s.Width(s.Fill),
-			s.MaxHeight(func() s.Length {
-				return s.Px(max(float32(200), winSize.Get().Height-32))
-			}),
+			s.MaxHeight(dialogMaxHeight),
 			s.Radius(func() float32 { return pal.Get().RDialog }),
 			s.Background(func() s.Color { return pal.Get().Float }),
 			s.BorderWidth(1),
@@ -234,11 +234,9 @@ func ConfirmDialog(spec ConfirmDialogSpec) {
 		BlockClose:  spec.BlockClose,
 		OnClose:     spec.OnCancel,
 		Body: func() {
-			r := theme.Reader()
-			inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-			mutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20, theme.Space20, 0, theme.Space20), s.Gap(gap)).Children(func() {
 				if spec.Icon != nil {
+					r := theme.Reader()
 					iconSize := spec.IconSize
 					if iconSize <= 0 {
 						iconSize = 18
@@ -257,14 +255,14 @@ func ConfirmDialog(spec ConfirmDialogSpec) {
 					}
 					ui.Row().Style(s.Width(s.Fill), s.Gap(rowGap), s.Align(s.Center)).Children(func() {
 						ui.Icon(spec.Icon).Style(s.Width(iconSize), s.Height(iconSize), s.TextColor(iconColorFn), s.NoShrink(true))
-						ui.Text(titleFn).Style(s.FontSize(titleSize), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol))
+						ui.Text(titleFn).Style(s.FontSize(titleSize), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 					})
 				} else {
-					ui.Text(titleFn).Style(s.FontSize(titleSize), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol))
+					ui.Text(titleFn).Style(s.FontSize(titleSize), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 				}
 				if spec.Detail != nil {
 					ui.Show(func() bool { return spec.Detail() != "" }, func() {
-						ui.Text(spec.Detail).Style(s.FontSize(detailSize), s.LineHeight(detailLH), s.TextColor(mutedCol))
+						ui.Text(spec.Detail).Style(s.FontSize(detailSize), s.LineHeight(detailLH), s.TextColor(s.Palette.TextMuted))
 					})
 				}
 				if spec.Body != nil {
@@ -289,37 +287,11 @@ func ConfirmDialog(spec ConfirmDialogSpec) {
 	})
 }
 
-func stringValueReader[L ui.StringValue](v L) func() string {
-	switch x := any(v).(type) {
-	case string:
-		return func() string { return x }
-	case func() string:
-		if x == nil {
-			return func() string { return "" }
-		}
-		return x
-	case *ui.Signal[string]:
-		if x == nil {
-			return func() string { return "" }
-		}
-		return x.Get
-	case *ui.Memo[string]:
-		if x == nil {
-			return func() string { return "" }
-		}
-		return x.Get
-	case *ui.Async[string]:
-		if x == nil {
-			return func() string { return "" }
-		}
-		return x.Get
-	default:
-		return func() string { return "" }
+// DialogActionButton 渲染弹窗底部的 34px 标准主/次/危险操作按钮，label 接收响应式文案读取器。
+func DialogActionButton(key string, label func() string, tone DialogActionTone, disabled bool, onClick func()) {
+	if label == nil {
+		label = func() string { return "" }
 	}
-}
-
-// DialogActionButton 渲染弹窗底部的 34px 标准主/次/危险操作按钮，label 支持静态字符串与响应式读取器。
-func DialogActionButton[L ui.StringValue](key string, label L, tone DialogActionTone, disabled bool, onClick func()) {
 	btnTone := action.ToneSecondary
 	switch tone {
 	case DialogTonePrimary:
@@ -329,7 +301,7 @@ func DialogActionButton[L ui.StringValue](key string, label L, tone DialogAction
 	}
 	action.Button(action.ButtonSpec{
 		Key:      key,
-		Label:    stringValueReader(label),
+		Label:    label,
 		Tone:     btnTone,
 		Size:     action.SizeXL,
 		Disabled: func() bool { return disabled },
@@ -342,10 +314,11 @@ const dialogHostEpsilon float32 = 0.001
 // DialogHost 统一常驻模态窗的挂载、遮罩、退场效果和焦点生命周期。
 // Track 由窗口宿主持有，重挂载时继续原轨迹。
 type DialogHost struct {
-	Track     *theme.DialogMotionTrack
-	Open      func() bool
-	Mounted   ui.Reader[bool]
-	Animating ui.Reader[bool]
+	Track           *theme.DialogMotionTrack
+	Open            func() bool
+	Mounted         ui.Reader[bool]
+	Animating       ui.Reader[bool]
+	buildingPrewarm bool
 }
 
 // DialogHostSpec 描述业务遮罩策略及设置页的不可交互预热分支。
@@ -367,40 +340,66 @@ func BindDialogHost(track *theme.DialogMotionTrack, open, reduced func() bool) *
 }
 
 // Build 在当前挂载分支创建整屏遮罩和非裁切内容宿主。
-// 预热分支保持透明与可穿透，焦点门控只覆盖实际打开态。
+// 预热分支隐藏遮罩且跳过卡片指针护盾，退场期将可点交互层置为 Hidden 以退出 MyGo webview.covers()，
+// 同时保持宿主常驻不重建以支持退场半途反向重开。
 func (d *DialogHost) Build(spec DialogHostSpec, body func()) {
 	pal := theme.Reader()
 	leaving := func() bool { return !d.Open() }
+	prevPrewarm := d.buildingPrewarm
+	d.buildingPrewarm = spec.Prewarm
+	defer func() { d.buildingPrewarm = prevPrewarm }()
+
 	ui.Overlay(func() {
+		// 因为 MyGo webview.covers() 跳过 flagHidden|flagRemoved 与 flagNoInput 子树，
+		// 预热分支直接 Hidden(true) + IgnoreInput(true) 彻底避免遮挡底层 WebView，非预热分支则按 leaving 实时切态。
 		backdrop := ui.Box().Key(spec.BackdropKey).Style(
 			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
-		).IgnoreInput(leaving).AccessHidden(leaving)
-		if spec.OnBackdropPress != nil {
-			backdrop.OnPress(spec.OnBackdropPress)
+		)
+		if spec.Prewarm {
+			backdrop.Hidden(true).IgnoreInput(true).AccessHidden(true)
+		} else {
+			backdrop.IgnoreInput(leaving).AccessHidden(leaving)
+			backdrop.Draw(func(p *ui.Painter, rect ui.Rect) {
+				progress, moving, _ := d.Track.Sample(p.Now())
+				if moving {
+					p.RepaintNext()
+				}
+				if progress <= dialogHostEpsilon {
+					return
+				}
+				if spec.DrawBackdrop != nil {
+					spec.DrawBackdrop(p, rect, progress)
+					return
+				}
+				alpha := theme.Lerp(0.40, 0.50, pal.Peek().DarkMix)
+				p.Fill(rect, s.RGBA(0, 0, 0, alpha*progress), 0)
+			})
+			theme.RepaintOn(backdrop, pal)
+			bindDialogBackdropRepaint(backdrop, d.Open, d.Animating)
 		}
-		backdrop.Draw(func(p *ui.Painter, rect ui.Rect) {
-			progress, moving, _ := d.Track.Sample(p.Now())
-			if moving {
-				p.RepaintNext()
+
+		// 可点击暗幕交互层仅在非预热打开期可见：进入退场瞬间置位 Hidden(leaving) 立即退出 covers()，
+		// 既不挡底层 WebView 点击，也不卸载宿主树以保 Cmd+K/设置半途反向重开。
+		var backdropHit ui.Element
+		if !spec.Prewarm && spec.OnBackdropPress != nil {
+			hitKey := ""
+			if spec.BackdropKey != "" {
+				hitKey = spec.BackdropKey + "-hit"
 			}
-			if progress <= dialogHostEpsilon {
-				return
-			}
-			if spec.DrawBackdrop != nil {
-				spec.DrawBackdrop(p, rect, progress)
-				return
-			}
-			alpha := theme.Lerp(0.40, 0.50, pal.Peek().DarkMix)
-			p.Fill(rect, s.RGBA(0, 0, 0, alpha*progress), 0)
-		})
-		theme.RepaintOn(backdrop, pal)
-		bindDialogBackdropRepaint(backdrop, d.Open, d.Animating)
+			backdropHit = ui.Box().Key(hitKey).Style(
+				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+			).Hidden(leaving).IgnoreInput(leaving).AccessHidden(true).OnPress(spec.OnBackdropPress)
+		}
+
 		host := ui.Box().Key(spec.HostKey).Style(
 			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
 			s.Align(s.Center), s.Justify(s.Center),
-		).PassThrough(true).IgnoreInput(leaving).AccessHidden(leaving)
-		if !spec.Prewarm {
-			bindDialogModalGate(leaving, backdrop, host)
+		).PassThrough(true)
+		if spec.Prewarm {
+			host.IgnoreInput(true).AccessHidden(true)
+		} else {
+			host.IgnoreInput(leaving).AccessHidden(leaving)
+			bindDialogModalGate(leaving, backdropHit, host)
 		}
 		host.Children(body)
 	})
@@ -408,9 +407,15 @@ func (d *DialogHost) Build(spec DialogHostSpec, body func()) {
 
 // BindCard 将卡片输入、无障碍可见性和微缩淡变效果绑定到宿主。
 func (d *DialogHost) BindCard(card ui.Element) {
-	leaving := func() bool { return !d.Open() }
-	// 独立样式层挂载 BlockBackdropPointerAttr 置位 flagHovers，确保在 Prewarm、深浅主题动态重算或无 DragWindow 标题栏下均不穿透到 backdrop.OnPress。
-	card.Style(BlockBackdropPointerAttr()).IgnoreInput(leaving).AccessHidden(leaving)
+	if d.buildingPrewarm {
+		// 空闲预热分支跳过指针护盾并静态置位 IgnoreInput(true)，避免卡片及内部交互控件命中 MyGo webview.covers()。
+		card.IgnoreInput(true).AccessHidden(true)
+	} else {
+		leaving := func() bool { return !d.Open() }
+		// 独立样式层挂载 BlockBackdropPointerAttr 置位 flagHovers，确保在深浅主题动态重算或无 DragWindow 标题栏下均不穿透到 backdrop.OnPress。
+		card.Style(BlockBackdropPointerAttr())
+		card.IgnoreInput(leaving).AccessHidden(leaving)
+	}
 	ui.Effect(func() {
 		if d.Animating.Get() || !d.Open() {
 			card.Effect(theme.DialogScaleFadeEffect(d.Track, theme.DialogEffectMargin))

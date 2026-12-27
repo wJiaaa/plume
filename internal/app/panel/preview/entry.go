@@ -21,6 +21,7 @@ import (
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -39,6 +40,7 @@ type Host struct {
 	EnsureReviewTab                  func() (statewf.PanelTabRef, bool)
 	FocusLatestPreviewTab            func() bool
 	HasAnyOverlayOpen                func() bool
+	HasModalBackdropOpen             func() bool
 	MatchDocumentViewer              func(req stateplugins.DocumentViewerReq) bool
 	NotifyPopoutWindows              func()
 	OnPersistNeeded                  func(tabID int)
@@ -266,8 +268,8 @@ func (a *view) prepareRestoredReview(sessionID string, st *ReviewTabState) {
 	if st.OpenFiles == nil {
 		st.OpenFiles = map[string]bool{}
 	}
-	if st.DiffStates == nil {
-		st.DiffStates = map[string]*editor.DiffState{}
+	if st.DiffDocs == nil {
+		st.DiffDocs = map[string]*statewf.DiffDocument{}
 	}
 	applySummary := func(sum filechanges.Summary, undoing bool) {
 		if len(sum.Files) == 0 {
@@ -310,7 +312,7 @@ func (a *view) prepareRestoredReview(sessionID string, st *ReviewTabState) {
 				return
 			}
 			applySummary(collected, false)
-			a.app.Signals.Notify(kit.DomainPanel)
+			a.app.PanelSignals().BumpPreview()
 		})
 	})
 }
@@ -419,10 +421,15 @@ func (a *view) workspaceForSession(sid string) (cwd string, extra []string, root
 	if sid == "" {
 		sid = a.app.PanelSessionID()
 	}
-	cwd = a.app.SessionCWD(sid)
-	if proj := a.app.ProjectForSession(sid); proj != nil {
-		extra = proj.ExtraFolders()
-	}
+	cwd = ui.Untrack(func() string {
+		return a.app.SessionCWD(sid)
+	})
+	extra = ui.Untrack(func() []string {
+		if proj := a.app.ProjectForSession(sid); proj != nil {
+			return proj.ExtraFolders()
+		}
+		return nil
+	})
 	if cwd != "" {
 		roots = append(roots, cwd)
 	}
@@ -450,7 +457,7 @@ func (a *view) previewExternalOpenTooltip(m locales.Messages, mode Mode) string 
 
 func (a *view) previewExternalOpenTooltipFor(m locales.Messages, mode Mode, showSource bool) string {
 	if previewShouldUseCodeEditorFor(mode, showSource) {
-		if ed, ok := kit.PreferredEditorCachedFor(a.app.Prefs.PreferredEditor); ok {
+		if ed, ok := kit.PreferredEditorCachedFor(a.app.Prefs.PreferredEditor()); ok {
 			return m.MdContextOpenInEditor(ed.Name)
 		}
 	}
@@ -468,7 +475,7 @@ func (a *view) openPreviewExternally(st *TabState) {
 		st.AudioPlayer.Pause()
 	}
 	if previewShouldUseCodeEditorFor(st.Mode, st.ShowSource) {
-		if ed, ok := kit.PreferredEditorFor(a.app.Prefs.PreferredEditor); ok {
+		if ed, ok := kit.PreferredEditorFor(a.app.Prefs.PreferredEditor()); ok {
 			if err := kit.OpenPathInEditor(ed, st.Path, 0); err != nil {
 				a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 			}
@@ -530,5 +537,5 @@ func previewRelPathInRoots(clean string, roots []string) string {
 			return filepath.ToSlash(r)
 		}
 	}
-	return kit.ShortenHomePath(clean)
+	return display.ShortPath(clean, 0)
 }

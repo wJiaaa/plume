@@ -13,7 +13,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -43,20 +42,21 @@ func newView(a *state.App, h *Host) *view {
 	return &view{app: a, host: h.orEmpty()}
 }
 
-func (a *view) watchDomains(domains ...kit.UIDomain) {
-	if a == nil {
-		return
-	}
-	for _, d := range domains {
-		_ = a.app.Signals.Watch(d)
-	}
+func (a *view) paneCWD(cp *pane.ChatPane, sv *state.SessionView) string {
+	return ui.Untrack(func() string {
+		if sid := paneSessionID(cp, sv); sid != "" {
+			return a.app.SessionCWD(sid)
+		}
+		return a.app.CurrentSessionCWD()
+	})
 }
 
-func (a *view) paneCWD(cp *pane.ChatPane, sv *state.SessionView) string {
-	if sid := paneSessionID(cp, sv); sid != "" {
-		return a.app.SessionCWD(sid)
-	}
-	return a.app.CurrentSessionCWD()
+func (a *view) resolveMessageModelUntracked(cp *pane.ChatPane, sv *state.SessionView, msgs ...*state.ChatMessage) (string, string) {
+	pair := ui.Untrack(func() [2]string {
+		id, name := a.app.ResolveMessageModel(cp, sv, msgs...)
+		return [2]string{id, name}
+	})
+	return pair[0], pair[1]
 }
 
 func (a *view) reducedReader(r ui.Reader[theme.Palette]) func() bool {
@@ -68,12 +68,12 @@ func (a *view) getErrorText() string {
 	if a == nil {
 		return ""
 	}
-	return a.app.ErrorText
+	return a.app.WatchErrorText()
 }
 
 func (a *view) clearErrorText() {
 	if a != nil {
-		a.app.ErrorText = ""
+		a.app.SetErrorText("")
 	}
 }
 
@@ -106,7 +106,7 @@ func (a *view) addQuoteForPane(cp *pane.ChatPane, rawText, from string) {
 	if comp.InputHandle.Valid() {
 		comp.InputHandle.Focus()
 	}
-	a.app.Signals.Notify(kit.DomainComposer)
+	comp.ComposerSignals().BumpDraft()
 	if cp.IsPopout() && cp.SessionID != "" && a.host.SyncSessionWindowDraft != nil {
 		a.host.SyncSessionWindowDraft(cp.SessionID)
 	}
@@ -199,7 +199,7 @@ func BuildFileDropOverlay(key string) {
 			buildDropIconCluster(pal, reduced)
 			ui.Text(locales.ChatDropToAttach).Style(
 				s.FontSize(14.5), s.FontWeight(theme.WeightMedium),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			)
 		})
 	})
@@ -350,13 +350,13 @@ func inlineRequestAwayPill(key string, pal ui.Reader[theme.Palette], labelFn fun
 		Children: func(_ primitive.InteractiveState) {
 			ui.Box().Style(
 				s.Width(7), s.Height(7), s.Radius(99), s.NoShrink(true),
-				s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })),
+				s.Background(s.Palette.Warning),
 			)
 			ui.Text(labelFn).Style(
 				s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
-				s.TextColor(palInk(pal)),
+				s.TextColor(s.Palette.Text),
 			)
-			ui.Icon(icons.ArrowDown).Style(s.Width(14), s.Height(14), s.TextColor(palMuted(pal)), s.NoShrink(true))
+			ui.Icon(icons.ArrowDown).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 		},
 	})
 }
@@ -371,7 +371,8 @@ func (a *view) buildMemoryUpdateHintBanner(cp *pane.ChatPane, readMsgs func() lo
 		ok                         bool
 	}
 	hintMemo := ui.NewMemo(func() memHintSnap {
-		a.watchDomains(kit.DomainChat, kit.DomainPlugins)
+		_, _ = a.app.WatchStageNav(), a.app.WatchChatBannerRev()
+		_ = a.app.AgentRuntime.MemoryPreview.WatchHintRev()
 		sid := paneSessionID(cp, a.app.CurrentView())
 		if sid == "" {
 			return memHintSnap{}
@@ -423,7 +424,6 @@ func (a *view) buildMemoryUpdateHintBanner(cp *pane.ChatPane, readMsgs func() lo
 								sn := hintMemo.Peek()
 								if sn.sid != "" {
 									a.app.AgentRuntime.MemoryPreview.DismissSessionHint(sn.sid)
-									a.app.Signals.Notify(kit.DomainChat, kit.DomainPlugins)
 								}
 							},
 						})
@@ -451,32 +451,32 @@ func (a *view) buildChatPaneBanners(cp *pane.ChatPane, readMsgs func() locales.M
 	})
 	bannerHost.Children(func() {
 		errMemo := ui.NewMemo(func() string {
-			a.watchDomains(kit.DomainChat, kit.DomainOverlays)
+			_ = a.app.WatchChatBannerRev()
 			return a.getErrorText()
 		})
 		ui.Show(func() bool { return errMemo.Get() != "" }, func() {
 			ui.Row().Key(paneScopedKey(cp, "error-banner")).Style(
 				s.Width(s.Fill), s.Padding(8, 16), s.Gap(8), s.Align(s.Center),
-				s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger.Alpha(0.10) })),
+				s.Background(s.Palette.Danger.Alpha(0.10)),
 				theme.MotionAttr(motion.CollapseSpec()),
 			).Children(func() {
-				ui.Text(errMemo.Get).Style(s.FontSize(12.5), s.TextColor(palDanger(pal)), s.Grow(1), s.MinWidth(0)).Selectable()
+				ui.Text(errMemo.Get).Style(s.FontSize(12.5), s.TextColor(s.Palette.Danger), s.Grow(1), s.MinWidth(0)).Selectable()
 				primitive.ClickableBox(primitive.ClickableBoxSpec{
 					Key: paneScopedKey(cp, "error-dismiss"), Tone: primitive.ToneBare,
 					Radius: primitive.RadiusSM, Width: 22, Height: 22, Justify: s.Center,
 					Label: func() string { return readMsgs().CommonDismissToast() },
 					OnClick: func() {
 						a.clearErrorText()
-						a.app.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
 					},
 					Children: func(_ primitive.InteractiveState) {
-						ui.Icon(icons.Close).Style(s.Width(12), s.Height(12), s.TextColor(palDanger(pal)))
+						ui.Icon(icons.Close).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Danger))
 					},
 				})
 			})
 		})
 		stewardMemo := ui.NewMemo(func() string {
-			a.watchDomains(kit.DomainChat, kit.DomainPlugins)
+			_, _, _ = a.app.WatchStageNav(), a.app.WatchChatBannerRev(), a.app.SidebarSignals().WatchSessions()
+			_ = a.app.PluginsSignals().WatchSteward()
 			if st := a.app.AgentRuntime.Steward; st.Active {
 				if st.RelayNotice != "" {
 					return st.RelayNotice
@@ -497,7 +497,7 @@ func (a *view) buildChatPaneBanners(cp *pane.ChatPane, readMsgs func() locales.M
 				theme.MotionAttr(motion.CollapseSpec()),
 			).Children(func() {
 				ui.Icon(icons.ShieldCheck).Style(s.Width(14), s.Height(14), s.TextColor(palAccent(pal)), s.NoShrink(true))
-				ui.Text(stewardMemo.Get).Style(s.FontSize(12.5), s.TextColor(palInk(pal)), s.Grow(1), s.MinWidth(0))
+				ui.Text(stewardMemo.Get).Style(s.FontSize(12.5), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0))
 				primitive.ClickableBox(primitive.ClickableBoxSpec{
 					Key: paneScopedKey(cp, "steward-stop-btn"), Tone: primitive.ToneCard,
 					Radius: primitive.RadiusSM, Height: 24, Padding: s.Padding(0, 10), Justify: s.Center,
@@ -510,7 +510,7 @@ func (a *view) buildChatPaneBanners(cp *pane.ChatPane, readMsgs func() locales.M
 						}
 					},
 					Children: func(_ primitive.InteractiveState) {
-						ui.Text(func() string { return readMsgs().StewardStopButton() }).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(pal)))
+						ui.Text(func() string { return readMsgs().StewardStopButton() }).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 					},
 				})
 			})

@@ -13,7 +13,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -117,7 +116,7 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := &state.App{}
-			a.Prefs.ReduceMotion = "off"
+			a.Prefs.SetReduceMotion("off")
 			h := &Host{
 				SessionActionsHost: SessionActionsHost{
 					ProjectNameForSession: func(session.Summary) string { return "" },
@@ -128,10 +127,11 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			baseBG := s.RGB(230, 236, 244)
 
 			tt := ui.NewTesterWith(func() {
-				ui.Current().Root().Style(s.Background(baseBG))
-				theme.With(p, func() {
-					v.buildCmdKOverlay(a.MainWindow())
-				})
+				c := ui.Current()
+				a.BindWindowMotion(c)
+				c.Root().Style(s.Background(baseBG))
+				theme.Bind(theme.StaticReader(p))
+				v.buildCmdKOverlay(a.MainWindow())
 			}, 900, 660, ui.TesterOptions{Now: time.Unix(2000, 0)})
 			tt.SetLocale("zh-Hans")
 			tt.SetDark(tc.dark)
@@ -141,8 +141,7 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			baseBackdrop := tt.Image().RGBAAt(backdropX, backdropY)
 
 			// 1. 打开 Cmd+K 并逐帧采样打开 14 帧暗幕平滑曲线（无首帧 0 白顿、无硬跳、停稳零空转）。
-			a.MainWindow().CmdK.Open = true
-			a.Signals.Notify(kit.DomainOverlays)
+			a.MainWindow().CmdK.SetOpen(true)
 			var openRaw []float64
 			for range 14 {
 				tt.Frame()
@@ -166,8 +165,7 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			}
 
 			// 2. 触发关闭并逐帧采样纯遮罩区像素衰减 14 帧。
-			a.MainWindow().CmdK.Open = false
-			a.Signals.Notify(kit.DomainOverlays)
+			a.MainWindow().CmdK.SetOpen(false)
 
 			var ratios []float64
 			for range 14 {
@@ -181,14 +179,12 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			}
 
 			// 3. 退场半途折返重新打开：平滑回升无断崖。
-			a.MainWindow().CmdK.Open = true
-			a.Signals.Notify(kit.DomainOverlays)
+			a.MainWindow().CmdK.SetOpen(true)
 			tt.Frame()
 			tt.Advance(300 * time.Millisecond)
 			tt.Frame()
 
-			a.MainWindow().CmdK.Open = false
-			a.Signals.Notify(kit.DomainOverlays)
+			a.MainWindow().CmdK.SetOpen(false)
 			for range 4 {
 				tt.Frame()
 			}
@@ -196,8 +192,7 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			if midRatio <= 0.10 || midRatio >= 0.90 {
 				t.Fatalf("[%s] Cmd+K 退场中段遮罩进度应在 (0.10, 0.90)，got=%.3f", tc.name, midRatio)
 			}
-			a.MainWindow().CmdK.Open = true
-			a.Signals.Notify(kit.DomainOverlays)
+			a.MainWindow().CmdK.SetOpen(true)
 			tt.Frame()
 			reopenFirst := cmdKPixelDiffL1(baseBackdrop, tt.Image().RGBAAt(backdropX, backdropY)) / fullDiff
 			if reopenFirst < midRatio-0.02 {
@@ -219,9 +214,8 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			}
 
 			// 4. ReduceMotion="on" 单帧瞬切并停稳零空转。
-			a.Prefs.ReduceMotion = "on"
-			a.MainWindow().CmdK.Open = false
-			a.Signals.Notify(kit.DomainOverlays)
+			a.Prefs.SetReduceMotion("on")
+			a.MainWindow().CmdK.SetOpen(false)
 			tt.Frame()
 			if got := tt.Image().RGBAAt(backdropX, backdropY); got != baseBackdrop {
 				t.Fatalf("[%s] ReduceMotion=on 关闭 Cmd+K 应单帧清除暗幕：got=%v want=%v", tc.name, got, baseBackdrop)
@@ -265,17 +259,17 @@ func cmdKColorDiff(a, b color.RGBA) int {
 
 func TestCmdKHoverFollowAndKeyboardLock(t *testing.T) {
 	a := &state.App{}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	win := a.MainWindow()
-	win.CmdK.Open = true
-	win.CmdK.Active = 0
+	win.CmdK.SetOpen(true)
+	win.CmdK.SetActive(0)
 	h := &Host{
 		SessionActionsHost: SessionActionsHost{
 			ProjectNameForSession: func(session.Summary) string { return "" },
 		},
 	}
 	v := newView(a, h)
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tt := ui.NewTester(func() {
@@ -386,18 +380,18 @@ func TestCmdKHoverFollowAndKeyboardLock(t *testing.T) {
 }
 
 func TestCmdKLeavingUnblocksUnderlyingAndAutoFocus(t *testing.T) {
-	a := &state.App{Prefs: state.DefaultPreferences()}
-	a.Prefs.ReduceMotion = "off"
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a.Prefs.SetReduceMotion("off")
 	win := a.MainWindow()
-	win.CmdK.Open = true
-	win.CmdK.Active = 0
+	win.CmdK.SetOpen(true)
+	win.CmdK.SetActive(0)
 
 	h := &Host{
 		SessionActionsHost: SessionActionsHost{
 			ProjectNameForSession: func(session.Summary) string { return "" },
 		},
 	}
-	palSig := ui.NewSignal(kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5))
+	palSig := ui.NewSignal(theme.Compute(false, state.AccentPresets[0].Color, 0.5))
 
 	bgClicks := 0
 	tester := ui.NewTester(func() {
@@ -433,7 +427,7 @@ func TestCmdKLeavingUnblocksUnderlyingAndAutoFocus(t *testing.T) {
 	// 2. 按 Esc 触发关闭进入 120ms 退场淡出期：仅推进 32ms，.Modal() 须已立即卸除，底层按钮立刻可点。
 	tester.Key(0, ui.KeyEscape)
 	tester.Frame()
-	if win.CmdK.Open {
+	if win.CmdK.IsOpen() {
 		t.Fatal("按 Esc 应立即关闭 CmdKOpen")
 	}
 	tester.Advance(32 * time.Millisecond)

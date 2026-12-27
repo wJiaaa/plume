@@ -120,7 +120,7 @@ func TestWelcomeFoxNarrowRecoveryAndEnglishGreeting(t *testing.T) {
 		h.secondaryCP = sec
 		h.app.Composer.Panes.SetActive(h.cp.ID)
 		h.splitSig.Set(true)
-		h.app.Signals.Notify(kit.DomainLayout, kit.DomainChat, kit.DomainComposer)
+		h.syncSignals()
 		h.pumpFrames(16, 16*time.Millisecond)
 
 		if cnt := h.foxOrangeCountNearCard(); cnt != 0 || welcomeFoxAlphaFor(h.app, h.cp) > 0.01 {
@@ -131,7 +131,7 @@ func TestWelcomeFoxNarrowRecoveryAndEnglishGreeting(t *testing.T) {
 		h.app.Composer.Panes.ClosePane(sec.ID)
 		h.splitSig.Set(false)
 		h.secondaryCP = nil
-		h.app.Signals.Notify(kit.DomainLayout, kit.DomainChat, kit.DomainComposer)
+		h.syncSignals()
 		h.pumpFrames(16, 16*time.Millisecond)
 
 		if cnt := h.foxOrangeCountNearCard(); cnt < 80 || welcomeFoxAlphaFor(h.app, h.cp) < 0.99 {
@@ -276,7 +276,7 @@ func TestWelcomeFoxNormalMotionYieldFrameByFrame(t *testing.T) {
 			},
 		},
 	}
-	h.app.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainOverlays)
+	h.syncSignals()
 	h.tt.Frame()
 
 	prevAlpha = welcomeFoxAlphaFor(h.app, h.cp)
@@ -323,7 +323,7 @@ func TestWelcomeFoxNormalMotionYieldFrameByFrame(t *testing.T) {
 
 	// 清除批准条 → 按 16ms 逐帧检查透明度单向平滑恢复（等待批准条退场后再淡入）。
 	h.app.AgentRuntime.Approvals = nil
-	h.app.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainOverlays)
+	h.syncSignals()
 	h.tt.Frame()
 	prevAlpha = welcomeFoxAlphaFor(h.app, h.cp)
 	midApprovalFadeIn := 0

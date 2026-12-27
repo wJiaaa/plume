@@ -1,4 +1,4 @@
-// copy.go 实现 RenderBlockForCopy、RenderMarkdownForCopy 与 RenderMarkdownForCopyAtLine：
+// copy.go 实现 RenderBlockForCopy 与 RenderMarkdownForCopyAtLine：
 // 走宽容模式将 ```ui 块转为可读文字与标准 Markdown 表格，无法恢复的坏块原样保留源码。
 package nativeui
 
@@ -34,35 +34,14 @@ func RenderBlockForCopy(src string, state *BlockState) string {
 	return out
 }
 
-// RenderMarkdownForCopy 扫描整段回复 Markdown，按全局 0-based 代码块序号取状态并将闭合的 ```ui 围栏块替换为可读文字与表格；
-// 未闭合或无法恢复的块原样保留源码，非 ui 围栏块不受影响。
-func RenderMarkdownForCopy(md string, stateForBlock func(blockIdx int) *BlockState) string {
-	return renderMarkdownForCopyWith(md, func(blockIdx, _ int) *BlockState {
-		if stateForBlock == nil {
-			return nil
-		}
-		return stateForBlock(blockIdx)
-	})
-}
-
 // RenderMarkdownForCopyAtLine 扫描整段回复 Markdown，按 1-based 围栏起始行号取状态（与 markdown.CodeBlockView.SourceLine 对齐），
-// 将闭合的 ```ui 围栏块替换为可读文字与表格。
+// 将闭合的 ```ui 围栏块替换为可读文字与表格；未闭合或无法恢复的块原样保留源码，非 ui 围栏块不受影响。
 func RenderMarkdownForCopyAtLine(md string, stateForLine func(line int) *BlockState) string {
-	return renderMarkdownForCopyWith(md, func(_, startLine int) *BlockState {
-		if stateForLine == nil {
-			return nil
-		}
-		return stateForLine(startLine)
-	})
-}
-
-func renderMarkdownForCopyWith(md string, stateFor func(blockIdx, startLine int) *BlockState) string {
 	if !strings.Contains(md, "```") && !strings.Contains(md, "~~~") {
 		return md
 	}
 	rawLines := strings.Split(md, "\n")
 	var out []string
-	blockIdx := 0
 	for i := 0; i < len(rawLines); {
 		line := rawLines[i]
 		trimmed := strings.TrimSpace(line)
@@ -101,14 +80,12 @@ func renderMarkdownForCopyWith(md string, stateFor func(blockIdx, startLine int)
 			out = append(out, rawLines[i:]...)
 			break
 		}
-		curIdx := blockIdx
 		startLine := i + 1
-		blockIdx++
 		if lang == "ui" {
 			body := strings.Join(rawLines[i+1:closeIdx], "\n")
 			var st *BlockState
-			if stateFor != nil {
-				st = stateFor(curIdx, startLine)
+			if stateForLine != nil {
+				st = stateForLine(startLine)
 			}
 			out = append(out, RenderBlockForCopy(body, st))
 			i = closeIdx + 1

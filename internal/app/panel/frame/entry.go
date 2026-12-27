@@ -4,6 +4,7 @@ package frame
 import (
 	"math"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -19,16 +20,17 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 // PluginSlotsHost 定义右侧面板框架访问插件面板目录、渲染、生命周期与终端接管所需的最小槽位回调。
 type PluginSlotsHost struct {
 	PluginPanelSpecs         func(m locales.Messages) []stateplugins.PluginPanelSpec
 	HasPluginPanelKind       func(kind string) bool
-	BuildPluginPanelBody     func(m locales.Messages, req stateplugins.PanelBodyReq)
+	BuildPluginPanelBody     func(req stateplugins.PanelBodyReq)
 	PanelTabMeta             func(tabID int, kind string, m locales.Messages) (stateplugins.PanelTabMeta, bool)
 	InterceptClosePanelTab   func(tabID int, kind string, confirmClose func()) bool
-	BuildPluginPanelOverlays func(m locales.Messages)
+	BuildPluginPanelOverlays func()
 	PanelConsumesEscape      func(tabID int, kind string) bool
 	CleanupPanelTab          func(tabID int, kind string)
 	CleanupDocumentViewer    func(viewerID string)
@@ -180,7 +182,11 @@ func ForceClosePanelTab(h *Host, id int) {
 
 // HandlePanelTabScrollInput 处理面板标签条的横向滚轮映射逻辑（供滚轮事件与单测共用）。
 func HandlePanelTabScrollInput(h *Host, ev ui.ScrollEvent, reduced bool) bool {
-	return h.Ctrl.handlePanelTabScrollInput(ev, reduced)
+	var now time.Time
+	if uiCtx := h.Ctrl.activePanelUICtx(); uiCtx != nil {
+		now = uiCtx.Now()
+	}
+	return h.Ctrl.handlePanelTabScrollInput(ev, reduced, now)
 }
 
 // LaunchPanelKind 启动内建或已启用插件声明的右侧面板类型。
@@ -319,7 +325,7 @@ func (sl PanelSlideLayout) HorizontalGeometry(frameInnerW, topRowFullW, panelW f
 	if frameInnerW > 0 {
 		fullInnerW = max(regularInnerW, frameInnerW)
 	}
-	targetInnerW := kit.LerpFloat32(regularInnerW, fullInnerW, sl.MaxProgress)
+	targetInnerW := theme.Lerp(regularInnerW, fullInnerW, sl.MaxProgress)
 	if sl.MaxProgress > 0 && sl.MaxProgress < 1 {
 		targetInnerW = float32(math.Round(float64(targetInnerW)))
 	}
@@ -330,7 +336,7 @@ func (sl PanelSlideLayout) HorizontalGeometry(frameInnerW, topRowFullW, panelW f
 	if topRowFullW > 0 {
 		fullTopW = max(regularTopW, topRowFullW)
 	}
-	topTargetW := kit.LerpFloat32(regularTopW, fullTopW, sl.MaxProgress)
+	topTargetW := theme.Lerp(regularTopW, fullTopW, sl.MaxProgress)
 	if sl.MaxProgress > 0 && sl.MaxProgress < 1 {
 		topTargetW = float32(math.Round(float64(topTargetW)))
 	}
@@ -362,7 +368,7 @@ func TriggerEndpointDiscoveryForSession(a *state.App, sessionID string) {
 		sid = a.PanelSessionID()
 	}
 	if sid != "" {
-		discoverJobEndpointsForApp(a.RT, &a.Signals, &a.AgentRuntime, sid, panelJobs(a, sid))
+		discoverJobEndpointsForApp(a.RT, a.PanelSignals(), &a.AgentRuntime, sid, panelJobs(a, sid))
 	}
 }
 
@@ -373,9 +379,10 @@ type diagOverlayKey struct {
 
 func (c *Controller) buildDiagnosticsOverlays() {
 	ui.DynamicOn(func() diagOverlayKey {
-		_ = c.app.Signals.Watch(kit.DomainPanel)
-		_ = c.app.Signals.Watch(kit.DomainOverlays)
-		_ = c.app.Signals.Watch(kit.DomainChat)
+		_ = c.app.AgentRuntime.JobsPanel.WatchModalRev()
+		pSig := c.app.PanelSignals()
+		_, _ = pSig.WatchPanelModal(), pSig.WatchFrame()
+		_ = c.app.WatchStageNav()
 		if !c.hasDiagnosticsModalOpen() {
 			return diagOverlayKey{}
 		}

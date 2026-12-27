@@ -45,17 +45,17 @@ func (*skillTool) Meta() prompt.ToolMeta {
 func (*skillTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        skills.ToolName,
-		Description: "按名称加载已启用技能的完整正文（自动展开 ${CLAUDE_SKILL_DIR} 与 ${CLAUDE_PLUGIN_ROOT}，同会话自动去重，压缩后可重新加载）。",
+		Description: "Load the full instructions for an enabled skill by name (expands ${CLAUDE_SKILL_DIR} and ${CLAUDE_PLUGIN_ROOT}; deduplicates within a session and allows reloading after compaction).",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"name": map[string]any{
 					"type":        "string",
-					"description": "目标技能名称（对应系统提示词 <available_skills> 或 $技能名）",
+					"description": "Target skill name from <available_skills> or a $skill mention",
 				},
 				"args": map[string]any{
 					"type":        "string",
-					"description": "可选：附带给该技能任务的补充说明或参数",
+					"description": "Optional extra arguments or task context for the skill",
 				},
 			},
 			"required": []string{"name"},
@@ -151,17 +151,17 @@ func (*learnTool) Meta() prompt.ToolMeta {
 func (*learnTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        memory.LearnToolName,
-		Description: "将本项目长期有效的工程约定、踩坑教训或偏好记录到项目 learned.md（工作树自动归属主仓、自动脱敏密钥与本机路径并防重）。",
+		Description: "Record a durable project convention, pitfall, or preference in the project's learned.md (automatically resolves worktrees to the main repo, redacts secrets/local paths, and deduplicates).",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"entry": map[string]any{
 					"type":        "string",
-					"description": "简明单行项目教训或约定（≤300 字，不含密钥与本机绝对路径）",
+					"description": "Concise single-line lesson or convention (<=300 chars; no secrets or local absolute paths)",
 				},
 				"replace": map[string]any{
 					"type":        "string",
-					"description": "可选：要原地更新替换的旧教训文本片段；留空表示防重追加",
+					"description": "Optional existing lesson fragment to replace in place; omit to deduplicated-append",
 				},
 			},
 			"required": []string{"entry"},

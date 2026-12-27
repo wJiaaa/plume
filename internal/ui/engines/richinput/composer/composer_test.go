@@ -151,6 +151,42 @@ func TestViewMentionPickThenSend(t *testing.T) {
 	assertClean(t, e.tt)
 }
 
+func TestViewMentionAvatarFollowsRendererWithStableKey(t *testing.T) {
+	e := newComposerEnv(t)
+	mounts, cleanups := 0, 0
+	e.handle.mentions.source = func(query string) []MentionItem {
+		item := MentionItem{Key: "a", Name: "Alice", Icon: icons.User, AvatarKey: "alice"}
+		if query != "" {
+			item.RenderAvatar = func(size float32) {
+				mounts++
+				ui.Box().Style(s.Width(size), s.Height(size))
+				ui.OnCleanup(func() { cleanups++ })
+			}
+		}
+		return []MentionItem{item}
+	}
+	e.tt.Type("@")
+	e.settle()
+	if !e.popOpen() || mounts != 0 {
+		t.Fatalf("空查询应只显示图标，头像挂载 %d 次", mounts)
+	}
+	e.tt.Type("a")
+	e.settle()
+	if mounts != 1 || cleanups != 0 {
+		t.Fatalf("同键候选补齐头像后应只挂载一次，挂载 %d 次，卸载 %d 次", mounts, cleanups)
+	}
+	e.tt.Type("l")
+	e.settle()
+	e.tt.Key(0, ui.KeyBackspace)
+	e.settle()
+	e.tt.Key(0, ui.KeyBackspace)
+	e.settle()
+	if !e.popOpen() || mounts != 1 || cleanups != 1 {
+		t.Fatalf("同键头像应复用，回到空查询时卸载一次，挂载 %d 次，卸载 %d 次", mounts, cleanups)
+	}
+	assertClean(t, e.tt)
+}
+
 func TestViewMentionEscapeAndEmailAreIgnored(t *testing.T) {
 	e := newComposerEnv(t)
 	e.tt.Type("mail a@")
@@ -265,6 +301,16 @@ func TestViewStaticSurfaceAndOnCancel(t *testing.T) {
 	}
 	if got, want := pixelSum(static), pixelSum(normal); got >= want {
 		t.Fatalf("StaticSurface focused border darkness = %d, normal focused = %d, want StaticSurface lighter", got, want)
+	}
+	focusedBorder := pixelSum(normal)
+	normal.tt.Type("hello")
+	normal.settle()
+	if err := normal.tt.Focus("Send"); err != nil {
+		t.Fatal(err)
+	}
+	normal.settle()
+	if !normal.tt.Focused("Send") || pixelSum(normal) != focusedBorder || !static.tt.Focused("Message") {
+		t.Fatal("焦点转到卡片内发送键后应保持聚焦边框，不影响另一窗口的输入焦点")
 	}
 	assertClean(t, static.tt)
 	assertClean(t, normal.tt)

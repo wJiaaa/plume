@@ -131,7 +131,7 @@ var (
 	dgFooterBadgeStyle = s.Of(s.FontSize(11), s.SingleLine(true), s.NoShrink(true))
 )
 
-// Build 渲染完整的只读数据网格：表切换标签栏 + 双向虚拟化网格（layout.NativeScroll + ui.For 窗口切片）+ 底部统计条。
+// Build 渲染完整的只读数据网格：表切换标签栏 + 双向虚拟化网格（横向滚动 + 原生 ui.List 纵向虚拟化）+ 底部统计条。
 func Build(st *State, spec Spec) {
 	r := theme.Reader()
 	if st == nil {
@@ -283,7 +283,6 @@ func buildFooterBar(r ui.Reader[theme.Palette], spec Spec, tbl TableData) {
 		})
 	}
 
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Row().Key(spec.Key+"-footer").Style(
 		dgFooterBaseStyle,
@@ -291,7 +290,7 @@ func buildFooterBar(r ui.Reader[theme.Palette], spec Spec, tbl TableData) {
 			return s.Of(s.Background(cur.Sidebar), s.BorderColor(cur.LineSoft))
 		}),
 	).Children(func() {
-		ui.Text(countLabelFn).Style(dgFooterCountStyle, s.TextColor(inkMuted))
+		ui.Text(countLabelFn).Style(dgFooterCountStyle, s.TextColor(s.Palette.TextMuted))
 		for _, noteFn := range noteFns {
 			ui.Text("·").Style(dgFooterDotStyle, s.TextColor(inkFaint))
 			ui.Text(noteFn).Style(dgFooterNoteStyle, s.TextColor(inkFaint))

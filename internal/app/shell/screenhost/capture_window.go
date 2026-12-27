@@ -4,6 +4,7 @@ package screenhost
 import (
 	"context"
 	"image"
+	"log"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -264,8 +265,6 @@ func (s *Service) openCaptureOverlayWindow(sess *captureSession) {
 	pos := mygo.Point{X: bounds.Min.X, Y: bounds.Min.Y}
 	opts := mygo.WindowOptions{
 		Title:         "Plume Screen Capture",
-		X:             pos.X,
-		Y:             pos.Y,
 		Position:      &pos,
 		Width:         winW,
 		Height:        winH,
@@ -279,8 +278,11 @@ func (s *Service) openCaptureOverlayWindow(sess *captureSession) {
 		DisableShadow: true,
 		SkipTaskbar:   true,
 		Content: ui.View(func() {
+			if s.cfg.BindMotion != nil {
+				s.cfg.BindMotion(ui.Current())
+			}
 			if s.cfg.UsePointerCursor != nil {
-				theme.BindPointerCursor(ui.NewMemo(s.cfg.UsePointerCursor))
+				theme.BindNative(theme.AttachPointerCursor(ui.NewMemo(s.cfg.UsePointerCursor)))
 			}
 			s.buildCaptureOverlayView(sess)
 		}),
@@ -303,8 +305,8 @@ func (s *Service) openCaptureOverlayWindow(sess *captureSession) {
 		s.capturing.Store(false)
 		sess.resolve(captureOutcome{action: "cancel"})
 	})
-	if co, ok := win.(interface{ ConfigureOverlay(string) }); ok {
-		co.ConfigureOverlay(opts.Title)
+	if err := configureOverlayWindow(win); err != nil {
+		log.Printf("screenhost: %v", err)
 	}
 	targetBounds := mygo.Rectangle{X: bounds.Min.X, Y: bounds.Min.Y, Width: winW, Height: winH}
 	if sb, ok := win.(interface{ SetBounds(mygo.Rectangle) }); ok {

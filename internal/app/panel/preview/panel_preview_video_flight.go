@@ -159,8 +159,8 @@ func (ctrl *videoPlayerCtrl) enterFullscreen() {
 		ctrl.fsFlightAnim.Jump(0)
 		ctrl.fsBackdropAnim.Jump(0)
 	}
-	ctrl.fsFlightAnim.Animate(1, motion.FlightOpenAnim(false))
-	ctrl.fsBackdropAnim.Animate(1, motion.FlightBackdropAnim(true, false))
+	ctrl.fsFlightAnim.Animate(1, motion.FlightOpenAnim())
+	ctrl.fsBackdropAnim.Animate(1, motion.FlightBackdropAnim(true))
 	ctrl.wake()
 }
 
@@ -184,8 +184,8 @@ func (ctrl *videoPlayerCtrl) exitFullscreen() {
 	}
 	// 退出半途即可归还内联焦点，若用户立刻再按 F 可直接从当前飞行姿态半途折返放大。
 	ctrl.focusInlineDeferred()
-	ctrl.fsFlightAnim.Animate(0, motion.FlightBackAnim(false))
-	ctrl.fsBackdropAnim.Animate(0, motion.FlightBackdropAnim(false, false))
+	ctrl.fsFlightAnim.Animate(0, motion.FlightBackAnim())
+	ctrl.fsBackdropAnim.Animate(0, motion.FlightBackdropAnim(false))
 	stopVideoTimer(&ctrl.cancelFsUnmount)
 	if ctrl.alive && ctrl.ctx != nil {
 		ctrl.cancelFsUnmount = ctrl.ctx.After(motion.DurationLightboxBack+videoFlightUnmountPad, ctrl.finishExitFullscreen)

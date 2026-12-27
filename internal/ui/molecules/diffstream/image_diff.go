@@ -137,7 +137,7 @@ func buildImageDiffCard(
 			ui.Text(title).Style(
 				s.FontSize(11.5),
 				s.FontWeight(500),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 				s.SingleLine(true),
 				s.NoShrink(true),
 			)

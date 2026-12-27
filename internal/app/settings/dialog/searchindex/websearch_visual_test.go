@@ -186,16 +186,15 @@ func TestWebSearchCardHoverFlushWithTopAndBottomBorders(t *testing.T) {
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			c := ui.Current()
-			c.Root().Style(s.Background(p.Shell))
-			ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(20, 16, 24, 16)).Children(func() {
-				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(720)).Children(func() {
-					BuildWebSearchPage(st, host)
-				})
+		theme.Bind(theme.StaticReader(p))
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(20, 16, 24, 16)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(720)).Children(func() {
+				BuildWebSearchPage(st, host)
 			})
-			BuildWebSearchOverlays(st, host)
 		})
+		BuildWebSearchOverlays(st, host)
 	}, 780, 960)
 	defer tester.Close()
 	tester.SetDark(true)

@@ -172,9 +172,10 @@ func (p *externalPlugin) runSingleflightStart(
 	publishedStarting = true
 	p.host.refreshCatalogAfterStateChange()
 	var (
-		img      VerifiedImage
-		child    Child
-		childTmp string
+		img          VerifiedImage
+		child        Child
+		childTmp     string
+		launchLocale string
 	)
 	if isBuiltin {
 		var berr *pluginapi.Error
@@ -199,7 +200,8 @@ func (p *externalPlugin) runSingleflightStart(
 			return nil, derr
 		}
 		var lerr *pluginapi.Error
-		child, lerr = p.launchExternalProcess(callerCtx, callCtx, startCtx, snap, img, childTmp, pluginDataDir, startDone, isProbe)
+		launchLocale = p.host.CurrentLocale()
+		child, lerr = p.launchExternalProcess(callerCtx, callCtx, startCtx, snap, img, childTmp, pluginDataDir, launchLocale, startDone, isProbe)
 		if lerr != nil {
 			return nil, lerr
 		}
@@ -215,7 +217,7 @@ func (p *externalPlugin) runSingleflightStart(
 	if herr != nil {
 		return nil, herr
 	}
-	if perr := p.publishReadyInstance(snap, img, inst, helloResp.Features, startDone, isProbe); perr != nil {
+	if perr := p.publishReadyInstance(startCtx, launchLocale, snap, img, inst, helloResp.Features, startDone, isProbe); perr != nil {
 		return nil, perr
 	}
 	inst.startBackgroundLoops()
@@ -472,6 +474,8 @@ func (p *externalPlugin) negotiateAndHandshake(
 }
 
 func (p *externalPlugin) publishReadyInstance(
+	ctx context.Context,
+	launchLocale string,
 	snap trust.DiscoveredPlugin,
 	img VerifiedImage,
 	inst *runningInstance,
@@ -482,6 +486,18 @@ func (p *externalPlugin) publishReadyInstance(
 	// 严格按 L1 (h.mu) → L2 (p.mu) 锁序原子检查宿主未关、信任仍有效且候选代际与在途归属未过时。
 	h := p.host
 	h.mu.Lock()
+	// 内置实例没有子进程环境，外部实例握手期间也可能切语。锁外入队后重新核对，确保首个请求排在最新语言之后。
+	for !h.closed.Load() && h.CurrentLocale() != launchLocale {
+		launchLocale = h.CurrentLocale()
+		h.mu.Unlock()
+		if err := inst.sendLocale(ctx, launchLocale); err != nil {
+			_ = inst.terminate(false, 0)
+			inst.failRecorded.Store(true)
+			p.finishOwnedStart(startDone, isProbe, "")
+			return transport.ToHostPluginErr(err, pluginapi.CodeHandlerError)
+		}
+		h.mu.Lock()
+	}
 	p.mu.Lock()
 	validToPublish := !h.closed.Load() &&
 		h.externals[p.id] == p &&

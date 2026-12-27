@@ -19,6 +19,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestToolOutputCopyButtonClearsScrollbarAndReadWraps(t *testing.T) {
@@ -162,14 +163,14 @@ func TestToolOutputCopyButtonClearsScrollbarAndReadWraps(t *testing.T) {
 	readLongTC := v.Messages[1].ToolCalls[1]
 	readWideTC := v.Messages[1].ToolCalls[2]
 	readSmallTC := v.Messages[1].ToolCalls[3]
-	if readLongTC.ReadEdState == nil || !readLongTC.ReadEdState.SoftWrap {
-		t.Fatalf("长文件 read 视图应开启 SoftWrap：state=%+v", readLongTC.ReadEdState)
+	if readLongTC.ReadEdBuf == nil || readLongTC.ReadPreviewBuf == nil {
+		t.Fatalf("长文件 read 视图应构造共享全文与预览 Buffer：full=%v preview=%v", readLongTC.ReadEdBuf != nil, readLongTC.ReadPreviewBuf != nil)
 	}
-	if readWideTC.ReadEdState == nil || !readWideTC.ReadEdState.SoftWrap {
-		t.Fatalf("超长单行 read 视图应开启 SoftWrap：state=%+v", readWideTC.ReadEdState)
+	if readWideTC.ReadEdBuf == nil {
+		t.Fatal("超长单行 read 视图应构造共享 Buffer")
 	}
-	if readSmallTC.ReadEdState == nil || !readSmallTC.ReadEdState.SoftWrap {
-		t.Fatalf("短文件 read 视图应开启 SoftWrap：state=%+v", readSmallTC.ReadEdState)
+	if readSmallTC.ReadEdBuf == nil || readSmallTC.ReadPreviewBuf != nil {
+		t.Fatalf("短文件 read 视图应仅构造全文 Buffer：full=%v preview=%v", readSmallTC.ReadEdBuf != nil, readSmallTC.ReadPreviewBuf != nil)
 	}
 	if !h.tester.HasText("展开全部（共 30 行）") {
 		t.Fatalf("30 行 read 文件默认应折叠预览并展示「展开全部（共 30 行）」，画面上是 %q", h.tester.Texts())
@@ -210,7 +211,7 @@ func TestToolCallDetailHasNoBackgroundFill(t *testing.T) {
 	runCase := func(t *testing.T, themeMode string, dark bool) {
 		h := newHarness(t)
 		applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-		h.app.Prefs.Theme = themeMode
+		h.app.Prefs.SetTheme(themeMode)
 		h.tester.SetDark(dark)
 		h.tester.Resize(1240, 860)
 		h.notifyAll()
@@ -285,7 +286,7 @@ func TestToolCallDetailHasNoBackgroundFill(t *testing.T) {
 			saveTesterPNG(t, outDir, "tool-detail-nobg-"+themeMode+".png", h.tester)
 		}
 
-		p := kit.PlumePalette(dark, style.Color{}, h.app.Prefs.ContrastValueFor(dark))
+		p := theme.Compute(dark, style.Color{}, h.app.Prefs.ContrastValueFor(dark))
 		want := color.RGBA{R: p.Shell.R, G: p.Shell.G, B: p.Shell.B, A: 255}
 		img := h.tester.Image()
 		scaleX := float32(img.Bounds().Dx()) / 1240

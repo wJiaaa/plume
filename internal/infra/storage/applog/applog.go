@@ -198,7 +198,10 @@ func (l *Logger) rotateLocked() {
 	l.file = nil
 	if rejectSymlinkPath(l.rotatedPath) == nil {
 		_ = os.Remove(l.rotatedPath)
-		_ = atomicfile.RenameWithRetry(l.path, l.rotatedPath)
+		// 轮转持有 l.mu 且本身位于日志底层，失败时直接输出到 os.Stderr 防递归自锁。
+		if err := atomicfile.RenameWithRetry(l.path, l.rotatedPath); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "plume: applog rotate %q failed: %v\n", l.path, err)
+		}
 	}
 	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {

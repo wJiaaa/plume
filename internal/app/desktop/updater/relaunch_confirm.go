@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
@@ -41,7 +40,7 @@ func (a *view) requestRelaunchConfirm() {
 	a.app.HostRuntime.Upd.HeaderPopoverOpen = false
 	a.app.HostRuntime.Upd.DialogOpen = false
 	a.app.HostRuntime.Upd.RelaunchConfirmOpen = true
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+	a.app.BumpUpd()
 }
 
 func (a *view) closeRelaunchConfirm() {
@@ -49,19 +48,19 @@ func (a *view) closeRelaunchConfirm() {
 		return
 	}
 	a.app.HostRuntime.Upd.RelaunchConfirmOpen = false
-	a.app.Signals.Notify(kit.DomainOverlays)
+	a.app.BumpUpd()
 }
 
 func (a *view) confirmRelaunchForUpdate() {
 	a.app.HostRuntime.Upd.RelaunchConfirmOpen = false
 	if deltaRel, ok := a.app.HostRuntime.Upd.Release.(state.DeltaUpdateRelease); ok {
 		if a.app.HostRuntime.Upd.Phase == state.UpdatePhaseInstalling {
-			a.app.Signals.Notify(kit.DomainOverlays)
+			a.app.BumpUpd()
 			return
 		}
 		a.app.HostRuntime.Upd.Phase = state.UpdatePhaseInstalling
 		a.app.HostRuntime.Upd.ErrText = ""
-		a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+		a.app.BumpUpd()
 		rt := a.app.RT
 		ctx := a.lifecycleContext()
 		go func() {
@@ -74,21 +73,21 @@ func (a *view) confirmRelaunchForUpdate() {
 					a.app.HostRuntime.Upd.Phase = state.UpdatePhaseNone
 					a.app.HostRuntime.Upd.ErrText = friendly
 					a.app.PushToast(ui.Toast{Title: m.UpdaterInstallFailedToast(friendly), Type: "error"})
-					a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+					a.app.BumpUpd()
 				})
 			}
 		}()
 		return
 	}
-	a.app.Signals.Notify(kit.DomainOverlays)
+	a.app.BumpUpd()
 	a.resolvedUpdater().Relaunch()
 }
 
 func (a *view) buildRelaunchConfirmDialog() {
-	if ui.Current() == nil {
+	c := theme.TryCurrentUI()
+	if c == nil {
 		return
 	}
-	c := ui.Current()
 	r := theme.Reader()
 	curVer := strings.TrimPrefix(strings.TrimSpace(a.appVersionString()), "v")
 	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
@@ -131,16 +130,18 @@ func (a *view) buildRelaunchConfirmDialog() {
 					Tone:       primitive.TextMuted,
 					LineHeight: 1.55,
 					Value: func() string {
-						a.app.Signals.Watch(kit.DomainOverlays)
+						_ = a.app.UpdRev()
 						targetVer := strings.TrimPrefix(strings.TrimSpace(a.targetVersion(curVer)), "v")
 						return msgsFn().UpdaterRelaunchConfirmDetail(curVer, targetVer)
 					},
 				})
 
 				ui.Show(func() bool {
-					a.app.Signals.Watch(kit.DomainOverlays)
-					a.app.Signals.Watch(kit.DomainChat)
-					a.app.Signals.Watch(kit.DomainPanel)
+					_ = a.app.UpdRev()
+					_ = a.app.WatchAnyRunning()
+					_ = a.app.BgJobsAndWakeupsRev()
+					pSig := a.app.PanelSignals()
+					_, _, _ = pSig.WatchFrame(), pSig.WatchTabMeta(), pSig.WatchTerminal()
 					return a.hasActiveUpdateTasks()
 				}, func() {
 					ui.Row().Key("upd-relaunch-active-warning").Style(

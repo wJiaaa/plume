@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
 )
@@ -19,7 +18,7 @@ func TestTranscriptReplyRevealGateFastTailWaiterAndUnmountRelease(t *testing.T) 
 	a := newWiringTestApp()
 	cfg := markdown.DefaultStreamTextConfig()
 	a.Prefs.SetStreamText(cfg)
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 
 	now := time.Date(2026, 12, 17, 23, 20, 0, 0, time.Local)
 	longText := strings.Repeat("澳门气象局四日预报与实况读数对比说明，多云有微风。", 18)
@@ -32,11 +31,10 @@ func TestTranscriptReplyRevealGateFastTailWaiterAndUnmountRelease(t *testing.T) 
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0)
 	tt := ui.NewTester(func() {
 		c := ui.Current()
-		theme.With(p, func() {
-			c.Root().Style(s.Background(p.Shell))
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildTranscript(a, &Host{}, sv)
-			})
+		theme.Bind(theme.StaticReader(p))
+		c.Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildTranscript(a, &Host{}, sv)
 		})
 	}, 720, 420)
 	defer tt.Close()
@@ -46,7 +44,7 @@ func TestTranscriptReplyRevealGateFastTailWaiterAndUnmountRelease(t *testing.T) 
 	// 模拟高速模型瞬间写入大段文本并结束流，同时交接门控开启快收尾等待播完。
 	reply.Text = longText
 	reply.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Advance(32 * time.Millisecond)
 	tt.Frame()
 
@@ -67,7 +65,8 @@ func TestTranscriptReplyRevealGateFastTailWaiterAndUnmountRelease(t *testing.T) 
 		settledAt = elapsed
 	})
 	sv.Cancel = nil
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpRunning()
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 
 	// 前 160ms 内仍在快收尾扫字，回调不得提前触发。
 	for range 5 {
@@ -96,7 +95,7 @@ func TestTranscriptReplyRevealGateFastTailWaiterAndUnmountRelease(t *testing.T) 
 
 func TestTranscriptReplyRevealGateReleasesWaiterOnUnmount(t *testing.T) {
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 
 	now := time.Date(2026, 12, 17, 23, 21, 0, 0, time.Local)
 	longText := strings.Repeat("切走会话时的未播完文本内容，", 24)
@@ -110,12 +109,11 @@ func TestTranscriptReplyRevealGateReleasesWaiterOnUnmount(t *testing.T) {
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0)
 	tt := ui.NewTester(func() {
 		c := ui.Current()
-		theme.With(p, func() {
-			c.Root().Style(s.Background(p.Shell))
-			ui.Show(mountedSig.Get, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-					BuildTranscript(a, &Host{}, sv)
-				})
+		theme.Bind(theme.StaticReader(p))
+		c.Root().Style(s.Background(p.Shell))
+		ui.Show(mountedSig.Get, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				BuildTranscript(a, &Host{}, sv)
 			})
 		})
 	}, 720, 420)
@@ -148,7 +146,7 @@ func TestTranscriptReplyRevealGateFastTailSettlesWithoutDoneOrTools(t *testing.T
 	a := newWiringTestApp()
 	cfg := markdown.DefaultStreamTextConfig()
 	a.Prefs.SetStreamText(cfg)
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 
 	now := time.Date(2026, 12, 22, 19, 30, 0, 0, time.Local)
 	longText := strings.Repeat("先说明排查背景与备选方向，随后弹出提问卡等待确认。", 16)
@@ -161,11 +159,10 @@ func TestTranscriptReplyRevealGateFastTailSettlesWithoutDoneOrTools(t *testing.T
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0)
 	tt := ui.NewTester(func() {
 		c := ui.Current()
-		theme.With(p, func() {
-			c.Root().Style(s.Background(p.Shell))
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildTranscript(a, &Host{}, sv)
-			})
+		theme.Bind(theme.StaticReader(p))
+		c.Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildTranscript(a, &Host{}, sv)
 		})
 	}, 720, 420)
 	defer tt.Close()
@@ -174,7 +171,7 @@ func TestTranscriptReplyRevealGateFastTailSettlesWithoutDoneOrTools(t *testing.T
 	tt.Frame()
 	reply.Text = longText
 	reply.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Advance(32 * time.Millisecond)
 	tt.Frame()
 
@@ -186,7 +183,7 @@ func TestTranscriptReplyRevealGateFastTailSettlesWithoutDoneOrTools(t *testing.T
 	reply.AddRevealWaiter(func() {
 		settledAt = elapsed
 	})
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 
 	for range 4 {
 		tt.Advance(32 * time.Millisecond)
@@ -216,7 +213,7 @@ func TestTranscriptReplyRevealGateFirstFrameBeforeMountAndListUnmount(t *testing
 		a := newWiringTestApp()
 		cfg := markdown.DefaultStreamTextConfig()
 		a.Prefs.SetStreamText(cfg)
-		a.Prefs.ReduceMotion = "off"
+		a.Prefs.SetReduceMotion("off")
 
 		now := time.Date(2026, 12, 22, 19, 55, 0, 0, time.Local)
 		user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "确认一下", CreatedAt: now}
@@ -228,11 +225,10 @@ func TestTranscriptReplyRevealGateFirstFrameBeforeMountAndListUnmount(t *testing
 		p := theme.Compute(false, s.RGB(59, 130, 246), 0)
 		tt := ui.NewTester(func() {
 			c := ui.Current()
-			theme.With(p, func() {
-				c.Root().Style(s.Background(p.Shell))
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-					BuildTranscript(a, &Host{}, sv)
-				})
+			theme.Bind(theme.StaticReader(p))
+			c.Root().Style(s.Background(p.Shell))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				BuildTranscript(a, &Host{}, sv)
 			})
 		}, 720, 420)
 		defer tt.Close()
@@ -262,7 +258,7 @@ func TestTranscriptReplyRevealGateFirstFrameBeforeMountAndListUnmount(t *testing
 		if wokeAt >= 0 {
 			t.Fatal("等待首帧挂载期间 waiter 不得提前触发")
 		}
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
 
 		// 首帧挂载后应先播放快收尾动画，不得在第 0 帧提前弹出。
 		tt.Advance(16 * time.Millisecond)
@@ -288,7 +284,7 @@ func TestTranscriptReplyRevealGateFirstFrameBeforeMountAndListUnmount(t *testing
 
 	t.Run("首帧挂载前卸载对话流列表时立即释放等待者不卡死", func(t *testing.T) {
 		a := newWiringTestApp()
-		a.Prefs.ReduceMotion = "off"
+		a.Prefs.SetReduceMotion("off")
 		now := time.Date(2026, 12, 22, 19, 56, 0, 0, time.Local)
 		user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "问", CreatedAt: now}
 		reply := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, ModelID: "deepseek-v4.1-flash", CreatedAt: now, StartedAt: now}
@@ -300,12 +296,11 @@ func TestTranscriptReplyRevealGateFirstFrameBeforeMountAndListUnmount(t *testing
 		p := theme.Compute(false, s.RGB(59, 130, 246), 0)
 		tt := ui.NewTester(func() {
 			c := ui.Current()
-			theme.With(p, func() {
-				c.Root().Style(s.Background(p.Shell))
-				ui.Show(mountedSig.Get, func() {
-					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-						BuildTranscript(a, &Host{}, sv)
-					})
+			theme.Bind(theme.StaticReader(p))
+			c.Root().Style(s.Background(p.Shell))
+			ui.Show(mountedSig.Get, func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					BuildTranscript(a, &Host{}, sv)
 				})
 			})
 		}, 720, 420)

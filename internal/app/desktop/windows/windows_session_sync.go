@@ -3,7 +3,6 @@ package windows
 
 import (
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 )
 
@@ -63,7 +62,9 @@ func (a *view) syncSessionWindowDraftWithMedia(sw *state.SessionPopoutWindow, sy
 	}
 	a.app.SaveSessionDraft(sw.SessionID, draft)
 	if main != nil && draft.SyncToPane(main) {
-		a.app.Signals.Notify(kit.DomainComposer)
+		if ps := a.app.PaneScopeFor(main); ps != nil {
+			ps.SyncTransientComposerPopovers()
+		}
 		if dispatch := a.app.RT.DispatchFn(); dispatch != nil {
 			dispatch(func() {})
 		}
@@ -94,21 +95,27 @@ func (a *view) cleanupSessionWindowOverlays(sw *state.SessionPopoutWindow) {
 		swScope.CloseImageLightbox()
 		if rm := a.app.AgentRuntime.Workflow.RevertModal; rm != nil && swScope.OwnsSharedConfirm(rm.WindowID) {
 			a.app.AgentRuntime.Workflow.RevertModal = nil
+			a.app.AgentRuntime.Workflow.BumpRevertModal()
 		}
 		if uc := a.app.AgentRuntime.Workflow.UndoConfirm; uc != nil && swScope.OwnsSharedConfirm(uc.WindowID) {
 			a.app.AgentRuntime.Workflow.UndoConfirm = nil
+			a.app.AgentRuntime.Workflow.BumpUndoConfirm()
 		}
+		hadMenuDialog := false
 		if rn := a.app.SessionList.Rename; rn != nil && swScope.OwnsSharedConfirm(rn.WindowID) {
 			a.app.SessionList.Rename = nil
+			hadMenuDialog = true
 		}
 		if dl := a.app.SessionList.ConfirmDelete; dl != nil && swScope.OwnsSharedConfirm(dl.WindowID) {
 			a.app.SessionList.ConfirmDelete = nil
+			hadMenuDialog = true
 		}
-		swScope.Confirms = state.ConfirmDialogsUIState{}
-		swScope.FileCandidates = nil
-		swScope.SyncConfirmDialogSignals()
+		if hadMenuDialog {
+			a.app.SidebarSignals().BumpMenus()
+		}
+		swScope.Confirms.Reset()
+		swScope.SetFileCandidates(nil)
 	}
-	a.app.Signals.Notify(kit.DomainOverlays)
 }
 
 func panelPopoutPaneID(pw *PanelPopoutWindow) string {
@@ -172,14 +179,13 @@ func (a *view) clearSessionWindowInput(sw *state.SessionPopoutWindow, setText fu
 }
 
 func (a *view) clearSessionWindowText(sw *state.SessionPopoutWindow, setText func(string)) {
-	sw.EnsurePane().EnsureComposer().ClearText(setText)
+	cp := sw.EnsurePane()
+	cp.EnsureComposer().ClearText(setText)
 	sw.InputDirty = true
-	// 因为独立窗清空输入（尤其 setText==nil 写入 PendingDraftSet=true）在主窗未打开同会话时不会由跨窗同步发出信号，
-	// 所以须在 Batch 内合并通知 DomainComposer/DomainOverlays，确保编辑器当场消费清空指令而不残留冲掉后续新输入。
-	a.app.Signals.Batch(func() {
-		a.syncSessionWindowDraftWithMedia(sw, true)
-		a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
-	})
+	a.syncSessionWindowDraftWithMedia(sw, true)
+	if ps := a.app.PaneScopeFor(cp); ps != nil {
+		ps.SyncTransientComposerPopovers()
+	}
 }
 
 // --- 会话可见性与侧栏高亮 ---

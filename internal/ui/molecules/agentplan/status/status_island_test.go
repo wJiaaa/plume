@@ -177,22 +177,21 @@ func TestStatusIslandFiveLiveRingStatesClockStopAndDualThemeVisuals(t *testing.T
 			stateSig := ui.NewSignal(StateWorking)
 
 			tt := ui.NewTester(func() {
-				theme.With(p, func() {
-					pal := theme.Reader()
-					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16), s.Gap(10)).Children(func() {
-						// 展示全部 5 态独立活体环 + 1 枚可动态切换的测试环，确保双主题导出图一目了然。
-						ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
-							buildLiveRing("ring-live", pal, stateSig.Get, func() bool { return false }, false)
-							for _, st := range []struct {
-								k string
-								v State
-							}{
-								{"w", StateWorking}, {"p", StatePaused}, {"n", StateNeedsInput}, {"d", StateDone}, {"f", StateFailed},
-							} {
-								sSig := ui.NewSignal(st.v)
-								buildLiveRing("ring-static-"+st.k, pal, sSig.Get, func() bool { return false }, false)
-							}
-						})
+				theme.Bind(theme.StaticReader(p))
+				pal := theme.Reader()
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16), s.Gap(10)).Children(func() {
+					// 展示全部 5 态独立活体环 + 1 枚可动态切换的测试环，确保双主题导出图一目了然。
+					ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+						buildLiveRing("ring-live", pal, stateSig.Get, func() bool { return false }, false)
+						for _, st := range []struct {
+							k string
+							v State
+						}{
+							{"w", StateWorking}, {"p", StatePaused}, {"n", StateNeedsInput}, {"d", StateDone}, {"f", StateFailed},
+						} {
+							sSig := ui.NewSignal(st.v)
+							buildLiveRing("ring-static-"+st.k, pal, sSig.Get, func() bool { return false }, false)
+						}
 					})
 				})
 			}, 320, 120)
@@ -473,15 +472,14 @@ func TestStatusIslandFiveRowsNoBottomHardClipAndSixRowsScrollable(t *testing.T) 
 	})
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(20), s.Justify(s.End)).Children(func() {
-				StatusIsland(Options{
-					Key:         "many-rows",
-					Open:        openSig,
-					ScrollState: scrollSt,
-					Labels:      func() Labels { return Labels{HeaderTitle: "子代理"} },
-					Snapshot:    func() Snapshot { return *snapSig.Get() },
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(20), s.Justify(s.End)).Children(func() {
+			StatusIsland(Options{
+				Key:         "many-rows",
+				Open:        openSig,
+				ScrollState: scrollSt,
+				Labels:      func() Labels { return Labels{HeaderTitle: "子代理"} },
+				Snapshot:    func() Snapshot { return *snapSig.Get() },
 			})
 		})
 	}, 600, 440)
@@ -509,15 +507,14 @@ func TestStatusIslandRollingPhraseWidthSpringOverflowFadeAndNarrowQuickAction(t 
 	quickClicked := ""
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
-				StatusIsland(Options{
-					Key:      "roll-narrow-test",
-					Snapshot: func() Snapshot { return *snapSig.Get() },
-					Callbacks: Callbacks{
-						OnQuickAction: func(id string) { quickClicked = id },
-					},
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
+			StatusIsland(Options{
+				Key:      "roll-narrow-test",
+				Snapshot: func() Snapshot { return *snapSig.Get() },
+				Callbacks: Callbacks{
+					OnQuickAction: func(id string) { quickClicked = id },
+				},
 			})
 		})
 	}, 560, 220)
@@ -613,17 +610,16 @@ func TestStatusIslandReactiveLabelsFuncZeroRebuild(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		viewRuns++
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Background(p.Shell)).Children(func() {
-				StatusIsland(Options{
-					Key:      "island-reactive-labels",
-					Open:     openSig,
-					Snapshot: func() Snapshot { return *snapSig.Get() },
-					Labels:   func() Labels { return labelsFor(langSig.Get()) },
-					Callbacks: Callbacks{
-						OnStopAgent: func(string) {},
-					},
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Background(p.Shell)).Children(func() {
+			StatusIsland(Options{
+				Key:      "island-reactive-labels",
+				Open:     openSig,
+				Snapshot: func() Snapshot { return *snapSig.Get() },
+				Labels:   func() Labels { return labelsFor(langSig.Get()) },
+				Callbacks: Callbacks{
+					OnStopAgent: func(string) {},
+				},
 			})
 		})
 	}, 520, 320)

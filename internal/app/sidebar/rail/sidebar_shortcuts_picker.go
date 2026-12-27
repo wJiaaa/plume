@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -27,9 +28,9 @@ func (a *view) buildSidebarShortcutsPicker() {
 
 	st := &a.app.SessionList.Shortcuts
 	overlay.PopoverHost(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchShortcuts()
 		return st.TopNavPickerOpen || st.PickerOpen
-	}, overlay.PopoverHostOptions{}, func() {
+	}, func() {
 		anchor := st.TopAnchorHandle
 		fallback := ui.Point{X: kit.SidebarDefaultWidth + 8, Y: kit.MainToolbarHeight + 44}
 		if st.TopNavPickerOpen || !anchor.Valid() {
@@ -45,19 +46,17 @@ func (a *view) buildUnifiedNavCustomizerPopover(anchor ui.Element, fallback ui.P
 	c := ui.Current()
 	r := theme.Reader()
 	drag := newPickerDragController(a)
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 	spec := overlay.PopoverSpec{
-		Key:         "sidebar-nav-customizer",
-		Anchor:      anchor,
-		Placement:   overlay.PlacementRight,
-		Align:       overlay.AlignStart,
-		Width:       280,
-		MaxHeight:   460,
-		Surface:     overlay.SurfaceMenu,
-		ClosePolicy: overlay.KeepOpen,
-		Role:        ui.RoleDialog,
-		Label:       func() string { return locales.SidebarNavCustomize() },
+		Key:       "sidebar-nav-customizer",
+		Anchor:    anchor,
+		Placement: overlay.PlacementRight,
+		Align:     overlay.AlignStart,
+		Width:     280,
+		MaxHeight: 460,
+		Surface:   overlay.SurfaceMenu,
+		Role:      ui.RoleDialog,
+		Label:     locales.SidebarNavCustomize,
 		OnClose: func() {
 			drag.reset()
 			a.closeUnifiedNavCustomizer()
@@ -72,8 +71,8 @@ func (a *view) buildUnifiedNavCustomizerPopover(anchor ui.Element, fallback ui.P
 
 	spec.Body = func(_ ui.Element) {
 		ui.DynamicOn(func() string {
-			_ = a.app.Signals.Watch(kit.DomainSidebar)
-			_ = a.app.Signals.Watch(kit.DomainPlugins)
+			_ = a.app.SidebarSignals().WatchShortcuts()
+			_, _ = a.app.PluginsSignals().WatchCatalog(), a.app.PluginsSignals().WatchUIMount()
 			catalog := a.buildShortcutCatalog(locales.In(c.Locale()))
 			topNavPinned, listPinned := a.resolveDualNavPinned(catalog)
 			var b strings.Builder
@@ -93,7 +92,14 @@ func (a *view) buildUnifiedNavCustomizerPopover(anchor ui.Element, fallback ui.P
 		}, func(key string) {
 			m := locales.In(strings.SplitN(key, ":", 2)[0]) // 键以语言开头，body 用键里的语言
 			catalog := a.buildShortcutCatalog(m)
-			topNavPinned, listPinned := a.resolveDualNavPinned(catalog)
+			type navPinnedPair struct {
+				top, list []sidebarShortcutItem
+			}
+			pinned := ui.Untrack(func() navPinnedPair {
+				t, l := a.resolveDualNavPinned(catalog)
+				return navPinnedPair{top: t, list: l}
+			})
+			topNavPinned, listPinned := pinned.top, pinned.list
 
 			assigned := make(map[string]bool, len(topNavPinned)+len(listPinned))
 			topIDs := make([]string, 0, len(topNavPinned))
@@ -119,14 +125,17 @@ func (a *view) buildUnifiedNavCustomizerPopover(anchor ui.Element, fallback ui.P
 					s.Width(s.Fill), s.Height(26), s.Padding(theme.Space2, theme.Space6, theme.Space4, theme.Space8),
 					s.Align(s.Center), s.Gap(theme.Space6),
 				).Children(func() {
-					ui.Text(m.SidebarNavCustomize()).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(inkMuted), s.SingleLine(true))
+					ui.Text(m.SidebarNavCustomize()).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 					ui.Spacer()
-					if a.app.Prefs.HasCustomSidebarTopNav() || a.app.Prefs.HasCustomSidebarShortcuts() {
+					hasCustom := ui.Untrack(func() bool {
+						return a.app.Prefs.HasCustomSidebarTopNav() || a.app.Prefs.HasCustomSidebarShortcuts()
+					})
+					if hasCustom {
 						a.buildNavPillAction(r, "nav-cust-reset", m.SidebarNavReset(), m.SidebarNavReset(), false, func() {
 							drag.reset()
 							a.app.Prefs.ResetAllSidebarNav()
 							a.app.SavePreferences()
-							a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+							a.app.SidebarSignals().BumpShortcuts()
 						})
 					}
 				})
@@ -218,7 +227,6 @@ func (a *view) buildNavPinnedRow(
 ) {
 	isTop := zone == navZoneTop
 	rowKey := "nav-cust-" + zone + "-" + it.ID
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	hoveredSig := ui.NewSignal(false)
@@ -286,7 +294,7 @@ func (a *view) buildNavPinnedRow(
 					a.app.Prefs.MoveSidebarShortcut(ids, idx, idx-1)
 				}
 				a.app.SavePreferences()
-				a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+				a.app.SidebarSignals().BumpShortcuts()
 				return true
 			case ui.KeyDown:
 				if idx >= total-1 {
@@ -298,7 +306,7 @@ func (a *view) buildNavPinnedRow(
 					a.app.Prefs.MoveSidebarShortcut(ids, idx, idx+1)
 				}
 				a.app.SavePreferences()
-				a.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+				a.app.SidebarSignals().BumpShortcuts()
 				return true
 			case ui.KeyDelete, ui.KeyBackspace:
 				a.removeNavItemFromSlot(it.ID, isTop)
@@ -337,13 +345,13 @@ func (a *view) buildNavPinnedRow(
 					ui.Icon(icons.GripVertical).Style(s.Width(11), s.Height(11))
 				}
 			})
-			ui.Box().Style(s.Width(16), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center), s.TextColor(ink)).Children(func() {
-				kit.AnimatedIcon(rowKey+"-ic", it.Icon, 14.5, s.Color{}, func() bool {
+			ui.Box().Style(s.Width(16), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center), s.TextColor(s.Palette.Text)).Children(func() {
+				action.AnimatedIcon(rowKey+"-ic", it.Icon, 14.5, s.Color{}, func() bool {
 					return hoveredSig.Get() && !drag.active.Get().Started
 				})
 			})
 			ui.Text(it.Title).Style(
-				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink),
+				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 				s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 			)
 		})
@@ -394,7 +402,6 @@ func (a *view) buildNavAvailableRow(r ui.Reader[theme.Palette], drag *pickerDrag
 	allowTop := it.NavPlacement.AllowsSlot(state.RailNavSlotTopBar)
 	allowList := it.NavPlacement.AllowsSlot(state.RailNavSlotShortcutList)
 	iconCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Icon })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	hoveredSig := ui.NewSignal(false)
@@ -451,12 +458,12 @@ func (a *view) buildNavAvailableRow(r ui.Reader[theme.Palette], drag *pickerDrag
 				ui.Icon(icons.GripVertical).Style(s.Width(11), s.Height(11))
 			})
 			ui.Box().Style(s.Width(16), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center), s.TextColor(iconCol)).Children(func() {
-				kit.AnimatedIcon(rowKey+"-ic", it.Icon, 14.5, s.Color{}, func() bool {
+				action.AnimatedIcon(rowKey+"-ic", it.Icon, 14.5, s.Color{}, func() bool {
 					return hoveredSig.Get() && !drag.active.Get().Started
 				})
 			})
 			ui.Text(it.Title).Style(
-				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightRegular), s.TextColor(inkMuted),
+				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightRegular), s.TextColor(s.Palette.TextMuted),
 				s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 			)
 		})
@@ -516,21 +523,21 @@ func (a *view) buildSidebarShortcutContextMenu() {
 	c := ui.Current()
 	var lastMenu *state.SidebarShortcutMenuState
 	overlay.PopoverHostKeyed(func() string {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchShortcuts()
 		menu := a.app.SessionList.Shortcuts.ContextMenu
 		if menu == nil {
 			return ""
 		}
 		lastMenu = menu
 		return menu.ItemID + "@" + string(menu.Slot) + "@" + c.Locale()
-	}, overlay.PopoverHostOptions{}, func(activeKey string) {
+	}, func(activeKey string) {
 		menu := lastMenu
 		if menu == nil {
 			return
 		}
 		closeMenu := func() {
 			a.app.SessionList.Shortcuts.ContextMenu = nil
-			a.app.Signals.Notify(kit.DomainOverlays)
+			a.app.SidebarSignals().BumpShortcuts()
 		}
 		isTopSlot := menu.Slot == state.SidebarNavSlotTopBar
 		m := locales.In(activeKey[strings.LastIndex(activeKey, "@")+1:])
@@ -553,7 +560,7 @@ func (a *view) buildSidebarShortcutContextMenu() {
 			Align:     overlay.AlignStart,
 			Width:     overlay.PopoverWidthCompact,
 			Role:      ui.RoleMenu,
-			Label:     func() string { return locales.SidebarNavMenu() },
+			Label:     locales.SidebarNavMenu,
 			OnClose:   closeMenu,
 			Body: func(_ ui.Element) {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {

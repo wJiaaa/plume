@@ -26,7 +26,7 @@ func SessionTranscriptItemsCached(v *state.SessionView, running, showThinking bo
 	return sessionTranscriptItemsCachedWithBg(v, running, showThinking, transcriptAppFlags{})
 }
 
-// 只比较已剥离易变字段的列表结构，复用 state.TranscriptItem.Equal 避免无关信号重置 ui.List 的离屏行高估算。
+// 只比较已剥离易变字段的列表结构，避免无关信号触发列表同步。
 func transcriptItemsEqual(left, right []state.TranscriptItem) bool {
 	return slices.EqualFunc(left, right, state.TranscriptItem.Equal)
 }
@@ -292,7 +292,7 @@ func (b *transcriptItemBuilder) emitAssistantSpan(
 	return -1
 }
 
-func (b *transcriptItemBuilder) emitRound(roundStart, roundEnd, roundIdx, turn, roundUserSeq int) {
+func (b *transcriptItemBuilder) emitRound(roundStart, roundEnd, roundIdx, turn int) {
 	roundItemsStart := len(b.items)
 	var roundAssts []*state.ChatMessage
 	for k := roundStart; k < roundEnd; k++ {
@@ -347,7 +347,7 @@ func (b *transcriptItemBuilder) emitRound(roundStart, roundEnd, roundIdx, turn, 
 		}
 		b.items = append(b.items, state.TranscriptItem{
 			Kind: state.ItemFooter, Key: fmt.Sprintf("footer-%d", footerTarget.Id),
-			TopGap: footerGap, Turn: turn, UserSeq: roundUserSeq, IsLastRound: isLastRound, Msg: footerTarget, TurnStats: roundStats,
+			TopGap: footerGap, Turn: turn, IsLastRound: isLastRound, Msg: footerTarget, TurnStats: roundStats,
 		})
 	}
 	if deferredRoundSeq >= 0 {
@@ -398,14 +398,8 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 		for roundEnd < len(messages) && !isRegularUserMsg(messages[roundEnd]) {
 			roundEnd++
 		}
-		roundUserSeq := -1
 		if isRegularUserMsg(messages[roundStart]) {
 			turn++
-			if messages[roundStart].Seq >= 0 {
-				roundUserSeq = messages[roundStart].Seq
-			} else {
-				roundUserSeq = messages[roundStart].Id
-			}
 		}
 		if windowed && roundIdx < opts.WinStart {
 			skipTranscriptRound(messages[roundStart:roundEnd], compactionRuns, b.emittedRun, &b.prevMsgTime, &b.lastCompletedModel)
@@ -415,7 +409,7 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 		if windowed && roundIdx >= opts.WinEnd {
 			break
 		}
-		b.emitRound(roundStart, roundEnd, roundIdx, turn, roundUserSeq)
+		b.emitRound(roundStart, roundEnd, roundIdx, turn)
 		roundStart = roundEnd
 	}
 	if windowed && opts.WinEnd < totalRounds {
@@ -443,18 +437,16 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 type (
 	footerRowMeta struct {
 		isLastRound, running bool
-		userSeq              int
 		stats                *state.TurnFooterStats
 	}
 	replyActionSig struct {
 		last, run, hasStats bool
-		userSeq             int
 		stats               state.TurnFooterStats
 	}
 )
 
 func replyActionSigOf(rm footerRowMeta) replyActionSig {
-	sig := replyActionSig{last: rm.isLastRound, run: rm.running, userSeq: rm.userSeq}
+	sig := replyActionSig{last: rm.isLastRound, run: rm.running}
 	if rm.stats != nil {
 		sig.hasStats, sig.stats = true, *rm.stats
 	}
@@ -463,7 +455,7 @@ func replyActionSigOf(rm footerRowMeta) replyActionSig {
 
 func snapFooterMeta(sn transcriptSnap, key string) footerRowMeta {
 	item, _ := snapItemByKey(sn, key)
-	return footerRowMeta{item.IsLastRound, sn.tail.running, item.UserSeq, item.TurnStats}
+	return footerRowMeta{item.IsLastRound, sn.tail.running, item.TurnStats}
 }
 
 func snapItemByKey(sn transcriptSnap, key string) (state.TranscriptItem, bool) {
@@ -488,13 +480,13 @@ func makeReplyRevealCallback(readSnap func() transcriptSnap, rowKey string, msg 
 		if !rev {
 			if isTail {
 				heldRev = true
-				kit.SetSignalIfChanged(lastReplyRevealed, false)
+				lastReplyRevealed.Set(false)
 			}
 			return
 		}
 		if isTail || (heldRev && !snapHasOtherTurnTailReply(sn, rowKey)) {
 			heldRev = false
-			kit.SetSignalIfChanged(lastReplyRevealed, true)
+			lastReplyRevealed.Set(true)
 		}
 	}
 }

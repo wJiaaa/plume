@@ -81,7 +81,7 @@ func (p *ChatPane) SetComposerDockH(h float32) {
 }
 
 // EnsureComposerCardH 返回纯输入卡片本身（不含 aboveBox 内联审批/问答卡）的实时高度信号，
-// 供嵌入式子会话（!FloatingApprovalHost）计算审批/问答卡滚动上限时斩断「卡片高度 ↔ ComposerDockH」自反馈环。
+// 供嵌入式子会话（!WatchFloatingApprovalHost()）计算审批/问答卡滚动上限时斩断「卡片高度 ↔ ComposerDockH」自反馈环。
 func (p *ChatPane) EnsureComposerCardH() *ui.Signal[float32] {
 	if p == nil {
 		return nil
@@ -115,6 +115,78 @@ func (p *ChatPane) SetApprovalFloatH(h float32) {
 	if p != nil {
 		setMeasuredDim(p.EnsureApprovalFloatH(), h, true)
 	}
+}
+
+// ApprovalHostState 描述窗格审批浮卡与消息流内联请求卡的当前宿主归属模式，由 ChatPane 舞台态派生驱动。
+type ApprovalHostState struct {
+	Floating bool
+	Inline   bool
+}
+
+// EnsureApprovalHost 返回窗格审批/内联请求宿主归属的响应式信号（唯一真源，惰性初始化为零值）。
+func (p *ChatPane) EnsureApprovalHost() *ui.Signal[ApprovalHostState] {
+	if p == nil {
+		return nil
+	}
+	if p.ApprovalHostSig == nil {
+		p.ApprovalHostSig = ui.NewSignal(ApprovalHostState{})
+	}
+	return p.ApprovalHostSig
+}
+
+// PeekApprovalHost 无订阅只读获取当前窗格审批/内联请求宿主归属，供非响应式回调与测试断言使用。
+func (p *ChatPane) PeekApprovalHost() ApprovalHostState {
+	if p == nil || p.ApprovalHostSig == nil {
+		return ApprovalHostState{}
+	}
+	return p.ApprovalHostSig.Peek()
+}
+
+// InitApprovalHost 在窗格主容器首次挂载时同步落盘审批宿主初值并分配新信号，避免重挂载路径触发 OwnedWrites。
+func (p *ChatPane) InitApprovalHost(floating, inline bool) {
+	if p == nil {
+		return
+	}
+	p.ApprovalHostSig = ui.NewSignal(ApprovalHostState{
+		Floating: floating,
+		Inline:   inline,
+	})
+}
+
+// SetApprovalHost 在舞台模式切换的 Watch 回调中原子更新审批宿主归属信号。
+func (p *ChatPane) SetApprovalHost(floating, inline bool) {
+	if p == nil {
+		return
+	}
+	sig := p.EnsureApprovalHost()
+	next := ApprovalHostState{Floating: floating, Inline: inline}
+	if sig.Peek() != next {
+		sig.Set(next)
+	}
+}
+
+// ResetApprovalHost 在窗格主容器卸载清理期释放旧审批宿主信号引用。
+func (p *ChatPane) ResetApprovalHost() {
+	if p == nil {
+		return
+	}
+	p.ApprovalHostSig = nil
+}
+
+// WatchFloatingApprovalHost 响应式读取当前窗格是否由对话舞台独立悬浮槽承接审批横幅。
+func (p *ChatPane) WatchFloatingApprovalHost() bool {
+	if p == nil {
+		return false
+	}
+	return p.EnsureApprovalHost().Get().Floating
+}
+
+// WatchInlineRequestHost 响应式读取当前窗格是否由消息流底端内联槽承接本会话待处理请求卡。
+func (p *ChatPane) WatchInlineRequestHost() bool {
+	if p == nil {
+		return false
+	}
+	return p.EnsureApprovalHost().Get().Inline
 }
 
 // EnsureApprovalExiting 返回浮动审批/问答卡是否正处于受控退场窗口的响应式信号，
@@ -202,6 +274,18 @@ func absDiff32(a, b float32) float32 {
 	return b - a
 }
 
+// WatchStageW 响应式读取窗格实时总宽度（未扣除右侧停靠栏），供欢迎页与下游布局订阅宽度变化。
+func (p *ChatPane) WatchStageW() float32 {
+	if p == nil {
+		return 0
+	}
+	w := p.EnsureStageW().Get()
+	if p.StageW > 0 {
+		return p.StageW
+	}
+	return w
+}
+
 // SetStageW 同步更新窗格总宽度与响应式信号（阈值 0.5px 防抖）。
 func (p *ChatPane) SetStageW(w float32) {
 	if p == nil || w <= 0 {
@@ -209,6 +293,30 @@ func (p *ChatPane) SetStageW(w float32) {
 	}
 	p.StageW = w
 	setMeasuredDim(p.EnsureStageW(), w, false)
+}
+
+// EnsureStageH 返回窗格实时总高度的响应式信号，精准驱动消息流高度布局。
+func (p *ChatPane) EnsureStageH() *ui.Signal[float32] {
+	if p == nil {
+		return nil
+	}
+	if p.StageHSig == nil {
+		initH := p.StageH
+		if initH <= 0 {
+			initH = p.PaneRect.H
+		}
+		p.StageHSig = ui.NewSignal(initH)
+	}
+	return p.StageHSig
+}
+
+// SetStageH 同步更新窗格总高度与响应式信号（阈值 0.5px 防抖）。
+func (p *ChatPane) SetStageH(h float32) {
+	if p == nil || h <= 0 {
+		return
+	}
+	p.StageH = h
+	setMeasuredDim(p.EnsureStageH(), h, false)
 }
 
 // EnsureEffDockH 返回当前窗格底部输入区占高平滑结果（effDockH）的响应式观测信号。
@@ -272,4 +380,152 @@ func (p *ChatPane) BumpSessionEpoch() {
 	p.DockSnapPending = true
 	sig := p.EnsureSessionEpoch()
 	sig.Set(sig.Peek() + 1)
+}
+
+// PlanCardState 维护单个 ChatPane 独占的右侧/底部计划卡互斥停靠与挂载存活态，
+// 避免双分屏共享窗口级 WindowScope.EnvCard 时一侧计划卡误抑制另一侧计划卡。
+type PlanCardState struct {
+	rightPlanDockedSig *ui.Signal[bool]
+	rightPlanDockedFn  func() bool
+	rightPlanDockGen   uint64
+	composerPlanAlive  *ui.Signal[bool]
+	rightPlanAlive     *ui.Signal[bool]
+}
+
+// RightPlanDockedSignal 返回当前窗格右侧独立栏是否承接计划卡的原子响应式信号。
+func (s *PlanCardState) RightPlanDockedSignal() *ui.Signal[bool] {
+	if s == nil {
+		return nil
+	}
+	if s.rightPlanDockedSig == nil {
+		s.rightPlanDockedSig = ui.NewSignal(false)
+	}
+	return s.rightPlanDockedSig
+}
+
+// InitRightPlanDocked 在窗格视图首次挂载期静默对齐停靠初值，避免构建体同步写既有信号触发 OwnedWrites。
+func (s *PlanCardState) InitRightPlanDocked(v bool) {
+	if s == nil {
+		return
+	}
+	if s.rightPlanDockedSig == nil {
+		s.rightPlanDockedSig = ui.NewSignal(v)
+	}
+}
+
+// BindRightPlanDocked 将窗格自身 planDockedShownMemo 绑定为实时停靠真源，并返回用于卸载校验的代际号。
+func (s *PlanCardState) BindRightPlanDocked(fn func() bool) uint64 {
+	if s == nil {
+		return 0
+	}
+	s.rightPlanDockGen++
+	s.rightPlanDockedFn = fn
+	return s.rightPlanDockGen
+}
+
+// UnbindRightPlanDocked 在窗格卸载期按代际号安全解绑停靠真源，防止旧实例晚卸载覆写新挂载窗格。
+func (s *PlanCardState) UnbindRightPlanDocked(gen uint64) {
+	if s == nil || s.rightPlanDockGen != gen {
+		return
+	}
+	s.rightPlanDockedFn = nil
+	s.SetRightPlanDocked(false)
+}
+
+// IsRightPlanDocked 纯只读响应式读取当前窗格右侧独立栏是否正在承接执行态计划卡（零写回副作用）。
+func (s *PlanCardState) IsRightPlanDocked() bool {
+	if s == nil {
+		return false
+	}
+	if s.rightPlanDockedFn != nil {
+		return s.rightPlanDockedFn()
+	}
+	return readPlanBoolSig(&s.rightPlanDockedSig)
+}
+
+// PeekRightPlanDocked 非追踪只读读取当前窗格右侧独立栏是否正在承接执行态计划卡。
+func (s *PlanCardState) PeekRightPlanDocked() bool {
+	if s == nil {
+		return false
+	}
+	if s.rightPlanDockedFn != nil {
+		return ui.Untrack(s.rightPlanDockedFn)
+	}
+	if s.rightPlanDockedSig == nil {
+		return false
+	}
+	return s.rightPlanDockedSig.Peek()
+}
+
+// SetRightPlanDocked 当帧立即推送当前窗格右侧计划卡停靠信号。
+func (s *PlanCardState) SetRightPlanDocked(v bool) {
+	if s != nil {
+		setPlanBoolSig(&s.rightPlanDockedSig, v)
+	}
+}
+
+func readPlanBoolSig(sig **ui.Signal[bool]) bool {
+	if *sig == nil {
+		*sig = ui.NewSignal(false)
+	}
+	return (*sig).Get()
+}
+
+func setPlanBoolSig(sig **ui.Signal[bool], v bool) {
+	if *sig == nil {
+		if !v {
+			return
+		}
+		*sig = ui.NewSignal(true)
+		return
+	}
+	if (*sig).Peek() != v {
+		(*sig).Set(v)
+	}
+}
+
+// IsComposerPlanAlive 响应式报告当前窗格底部输入框上方计划卡是否处于挂载或平滑退场中。
+func (s *PlanCardState) IsComposerPlanAlive() bool {
+	if s == nil {
+		return false
+	}
+	return readPlanBoolSig(&s.composerPlanAlive)
+}
+
+// PeekComposerPlanAlive 非追踪读取当前窗格底部计划卡实时挂载/退场态。
+func (s *PlanCardState) PeekComposerPlanAlive() bool {
+	if s == nil || s.composerPlanAlive == nil {
+		return false
+	}
+	return s.composerPlanAlive.Peek()
+}
+
+// SetComposerPlanAlive 更新当前窗格底部计划卡实时挂载/退场态。
+func (s *PlanCardState) SetComposerPlanAlive(alive bool) {
+	if s != nil {
+		setPlanBoolSig(&s.composerPlanAlive, alive)
+	}
+}
+
+// IsRightPlanAlive 响应式报告当前窗格右侧停靠栏计划卡是否处于挂载或淡出中。
+func (s *PlanCardState) IsRightPlanAlive() bool {
+	if s == nil {
+		return false
+	}
+	return readPlanBoolSig(&s.rightPlanAlive)
+}
+
+// PeekRightPlanAlive 非追踪读取当前窗格右侧计划卡实时挂载/淡出态。
+func (s *PlanCardState) PeekRightPlanAlive() bool {
+	if s == nil || s.rightPlanAlive == nil {
+		return false
+	}
+	return s.rightPlanAlive.Peek()
+}
+
+// SetRightPlanAlive 更新当前窗格右侧计划卡实时挂载/淡出态。
+func (s *PlanCardState) SetRightPlanAlive(alive bool) {
+	if s != nil {
+		setPlanBoolSig(&s.rightPlanAlive, alive)
+	}
 }

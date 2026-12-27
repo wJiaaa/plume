@@ -27,7 +27,6 @@ func buildDynamicSection(
 	reduced bool,
 ) {
 	pal := theme.Reader()
-	inkMuted := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	secKey := keyPrefix + "panel-start-sec-" + string(sec.ID)
 	expanded := searching || st.IsExpanded(string(sec.ID))
 	visible := sec.Items
@@ -47,17 +46,17 @@ func buildDynamicSection(
 		).Children(func() {
 			ui.Text(lbl.SectionTitle(sec.ID)).Style(
 				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
-				s.TextColor(inkMuted), s.SingleLine(true), s.NoShrink(true),
+				s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.NoShrink(true),
 			)
 			if sec.Running {
 				feedback.StatusDot(6, pal.Peek().Accent, false)
 			}
 			ui.Box().Key(secKey+"-cnt").Style(
-				s.Padding(1, 6), s.Radius(999), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Elevated })), s.NoShrink(true),
+				s.Padding(1, 6), s.Radius(999), s.Background(s.Palette.SurfacePressed), s.NoShrink(true),
 			).Children(func() {
 				ui.Text(strconv.Itoa(sec.Count())).Style(
 					s.FontSize(11), s.FontFeatures("tnum"),
-					s.FontWeight(theme.WeightMedium), s.TextColor(inkMuted), s.SingleLine(true),
+					s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 				)
 			})
 		})
@@ -209,7 +208,7 @@ func buildSectionItemRow(
 				ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 					titleEl := ui.Text(item.Title).Style(
 						s.FontSize(theme.FontBody), s.FontWeight(theme.WeightRegular),
-						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true),
+						s.TextColor(s.Palette.Text), s.SingleLine(true),
 					)
 					if item.Subtitle == "" {
 						titleEl.Style(s.Grow(1), s.MinWidth(0))
@@ -275,7 +274,7 @@ func buildBrowserFallbackRow(
 				})
 				ui.Text(text).Style(
 					s.FontSize(theme.FontBody),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 					s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 				)
 				ui.Icon(icons.ExternalLink).Style(

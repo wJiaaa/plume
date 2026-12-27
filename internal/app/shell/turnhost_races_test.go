@@ -75,7 +75,7 @@ func writeProjectPermissionConfig(t *testing.T, dir, permMode string) {
 func TestConcurrentBackgroundTurnUsesTargetWorkspacePermission(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.PermissionMode = string(agent.PermissionAuto)
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionAuto))
 
 	projA := t.TempDir()
 	projB := t.TempDir()
@@ -91,10 +91,11 @@ func TestConcurrentBackgroundTurnUsesTargetWorkspacePermission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = []session.Summary{sA, sB}
-	h.app.Views[sA.ID] = &state.SessionView{Id: sA.ID}
-	h.app.Views[sB.ID] = &state.SessionView{Id: sB.ID}
-	h.app.CurrentID = sA.ID
+	h.app.ReplaceSessionList([]session.Summary{sA, sB})
+	attachTestSessionView(&h.app.App, sA.ID, &state.SessionView{Id: sA.ID})
+	attachTestSessionView(&h.app.App, sB.ID, &state.SessionView{Id: sB.ID})
+	h.app.CommitActiveSession(sA.ID)
+	h.app.SyncStageNav()
 
 	// 加载激活会话 A 的项目配置，使 Bus.EffectivePermission() 返回 (ask, tightened=true)。
 	sidebarproj.RefreshProjectConfigFor(&h.app.App, &h.app.sidebar.projects, projA)
@@ -137,7 +138,7 @@ func TestConcurrentBackgroundTurnUsesTargetWorkspacePermission(t *testing.T) {
 func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.PermissionMode = string(agent.PermissionAsk)
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionAsk))
 
 	projA := t.TempDir()
 	projB := t.TempDir()
@@ -157,11 +158,12 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = []session.Summary{sA, sB, sLocked}
-	h.app.Views[sA.ID] = &state.SessionView{Id: sA.ID}
-	h.app.Views[sB.ID] = &state.SessionView{Id: sB.ID}
-	h.app.Views[sLocked.ID] = &state.SessionView{Id: sLocked.ID}
-	h.app.CurrentID = sA.ID
+	h.app.ReplaceSessionList([]session.Summary{sA, sB, sLocked})
+	attachTestSessionView(&h.app.App, sA.ID, &state.SessionView{Id: sA.ID})
+	attachTestSessionView(&h.app.App, sB.ID, &state.SessionView{Id: sB.ID})
+	attachTestSessionView(&h.app.App, sLocked.ID, &state.SessionView{Id: sLocked.ID})
+	h.app.CommitActiveSession(sA.ID)
+	h.app.SyncStageNav()
 
 	turnhost.SetSessionPlanMode(&h.app.App, sB.ID, true)
 	turnhost.SetSessionPlanMode(&h.app.App, sLocked.ID, true)
@@ -193,8 +195,8 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 		return h.app.Views[sB.ID].Cancel == nil
 	})
 
-	if h.app.Prefs.PermissionMode != string(agent.PermissionAsk) {
-		t.Fatalf("批准后台会话 B 的计划严禁篡改全局 Prefs.PermissionMode：got=%q want=ask", h.app.Prefs.PermissionMode)
+	if h.app.Prefs.PermissionMode() != string(agent.PermissionAsk) {
+		t.Fatalf("批准后台会话 B 的计划严禁篡改全局 Prefs.PermissionMode：got=%q want=ask", h.app.Prefs.PermissionMode())
 	}
 	if turnhost.IsSessionPlanMode(&h.app.App, sB.ID) {
 		t.Fatal("批准计划后会话 B 应退出计划模式")
@@ -283,10 +285,11 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 	msgB := &state.ChatMessage{Id: 2, Seq: 0, Mine: true, Text: "B 的原问题", Done: true}
 	replyB := &state.ChatMessage{Id: 3, Seq: 1, Mine: false, Text: "B 的原回答", Done: true}
 
-	h.app.Sessions = []session.Summary{sA, sB}
-	h.app.Views[sA.ID] = &state.SessionView{Id: sA.ID, Messages: []*state.ChatMessage{msgA}}
-	h.app.Views[sB.ID] = &state.SessionView{Id: sB.ID, Messages: []*state.ChatMessage{msgB, replyB}}
-	h.app.CurrentID = sA.ID
+	h.app.ReplaceSessionList([]session.Summary{sA, sB})
+	attachTestSessionView(&h.app.App, sA.ID, &state.SessionView{Id: sA.ID, Messages: []*state.ChatMessage{msgA}})
+	attachTestSessionView(&h.app.App, sB.ID, &state.SessionView{Id: sB.ID, Messages: []*state.ChatMessage{msgB, replyB}})
+	h.app.CommitActiveSession(sA.ID)
+	h.app.SyncStageNav()
 	h.app.Composer.Input = "A 的活跃草稿"
 
 	// 1. 非激活会话 sB 行内编辑与提交使用 sB 自己的模型（company/b），不污染 sA。
@@ -412,15 +415,16 @@ func TestExecuteCompactForNonActiveSessionIgnoresActiveAttachments(t *testing.T)
 			Content: []llm.Content{{Type: "text", Text: strings.Repeat("非激活会话历史上下文 ", 350)}},
 		})
 	}
-	h.app.Sessions = []session.Summary{sA, sB}
-	h.app.Views[sA.ID] = &state.SessionView{Id: sA.ID}
+	h.app.ReplaceSessionList([]session.Summary{sA, sB})
+	attachTestSessionView(&h.app.App, sA.ID, &state.SessionView{Id: sA.ID})
 	h.app.sessions.OpenSession(sB.ID)
 	h.applyUntil("加载 sB 消息", func() bool {
 		v := h.app.Views[sB.ID]
 		return v != nil && !v.Loading && len(v.Messages) == 8
 	})
 	// 切回 sA 并在 sA 挂入附件与引用；对非激活 sB 触发 ExecuteCompactForSession 绝不应因 sA 附件被拒。
-	h.app.CurrentID = sA.ID
+	h.app.CommitActiveSession(sA.ID)
+	h.app.SyncStageNav()
 	h.app.Composer.Attachments = []state.PendingAttachment{{Id: "att-a", Name: "a.txt"}}
 	h.app.Composer.Quotes = []state.DraftQuote{{Id: "q-a", Text: "quote A"}}
 	cleared := false

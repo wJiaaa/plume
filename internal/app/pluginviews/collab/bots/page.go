@@ -182,13 +182,12 @@ type seenKey struct {
 }
 
 func (p *pageCtrl) buildLoadError() {
-	r := theme.Reader()
 	ui.Column().Key("bots-load-error").Style(
 		s.Width(s.Fill), s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(theme.Space12), s.Padding(theme.Space24),
 	).Children(func() {
 		ui.Text(func() string { return locales.BotsLoadFailed(p.ws.loadErr.Get()) }).Style(
 			s.FontSize(theme.FontSmall), s.LineHeight(1.5), s.TextAlign(s.Center),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.TextColor(s.Palette.TextMuted),
 		)
 		action.Button(action.ButtonSpec{
 			Key:     "bots-load-retry",
@@ -242,7 +241,6 @@ func BuildTopHeader(v pluginsurface.View, deps Deps) {
 // buildHeader 渲染拍档页头：24px 头像（可点击打开配置）、名称与配置齿轮（含待确认技能角标）。
 // hosted 为真时挂在主窗口 40px 顶行内，否则作为页内回退顶栏（供未挂载主窗口外壳的包级测试使用）。
 func (p *pageCtrl) buildHeader(id string, hosted bool) {
-	r := theme.Reader()
 	ws := p.ws
 	name := func() string { return ws.readRecord(id).Name }
 	avatarKey := func() string { return ws.readRecord(id).Avatar }
@@ -274,7 +272,7 @@ func (p *pageCtrl) buildHeader(id string, hosted bool) {
 		})
 		ui.Text(name).Style(
 			s.FontSize(p.deps.fontSize), s.FontWeight(theme.WeightRegular), s.Shrink(1), s.MinWidth(0), s.SingleLine(true),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+			s.TextColor(s.Palette.Text),
 		)
 		ui.Spacer().Style(s.MinWidth(4))
 		// 有待确认的技能草稿时，按钮带数字角标，无障碍名称也写明条数。
@@ -369,7 +367,6 @@ func (p *pageCtrl) buildOtherRequests(id string) {
 
 // buildChatEmpty 是还没聊过时的对话区：大头像、名字和描述。
 func (p *pageCtrl) buildChatEmpty(id string) {
-	r := theme.Reader()
 	ws := p.ws
 	bot := func() botRecord { return ws.readRecord(id) }
 	ui.Column().Key("bots-chat-empty-"+id).Style(
@@ -378,12 +375,12 @@ func (p *pageCtrl) buildChatEmpty(id string) {
 		buildAvatar("bots-chat-empty-av-"+id, p.deps, func() string { return bot().Avatar }, chatAvatarSize)
 		ui.Text(func() string { return bot().Name }).Style(
 			s.FontSize(16), s.FontWeight(theme.WeightSemibold), s.TextAlign(s.Center),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+			s.TextColor(s.Palette.Text),
 		)
 		ui.Show(func() bool { return bot().Description != "" }, func() {
 			ui.Text(func() string { return bot().Description }).Style(
 				s.FontSize(theme.FontSmall), s.LineHeight(1.5), s.TextAlign(s.Center), s.MaxWidth(420),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 			)
 		})
 	})
@@ -391,13 +388,12 @@ func (p *pageCtrl) buildChatEmpty(id string) {
 
 // buildChatUnavailable 是会话不可用（已删除或不归拍档所有）时的占位。
 func buildChatUnavailable() {
-	r := theme.Reader()
 	ui.Column().Key("bots-chat-missing").Style(
 		s.Width(s.Fill), s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Padding(theme.Space24),
 	).Children(func() {
 		ui.Text(locales.BotsChatUnavailable).Style(
 			s.FontSize(theme.FontSmall), s.TextAlign(s.Center),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.TextColor(s.Palette.TextMuted),
 		)
 	})
 }
@@ -425,11 +421,11 @@ func (p *pageCtrl) buildConfigDialog(key string, maxH float32, name func() strin
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center), s.Padding(theme.Space20, theme.Space20, theme.Space8, theme.Space20)).Children(func() {
 					ui.Text(locales.BotsTabConfig).Style(
 						s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.NoShrink(true),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+						s.TextColor(s.Palette.Text),
 					)
 					ui.Text(name).Style(
 						s.FontSize(theme.FontSmall), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 					)
 				})
 				ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(body)

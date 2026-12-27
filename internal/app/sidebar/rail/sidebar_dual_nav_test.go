@@ -16,10 +16,10 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestSidebarTopNavCapsuleExpandAnimationAndSwitch(t *testing.T) {
@@ -30,7 +30,7 @@ func TestSidebarTopNavCapsuleExpandAnimationAndSwitch(t *testing.T) {
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 
 	tester := ui.NewTester(func() {
@@ -111,7 +111,7 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -203,7 +203,7 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 		t.Fatal("关闭统一浮层后顶栏绝不可残留或闪现任何 × 移除角标")
 	}
 	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts})
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 
 	// 3. 横向拖拽重排顶部导航非 home 项（「主机监控」拖到「拉取请求」左侧）。
@@ -255,7 +255,7 @@ func TestSidebarDualNavOverflowMoreMenus(t *testing.T) {
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	sidebarW := float32(236)
 
@@ -355,7 +355,7 @@ func TestSidebarDualNavPluginPlacementEnforcement(t *testing.T) {
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -405,7 +405,7 @@ func TestSidebarDualNavPluginPlacementEnforcement(t *testing.T) {
 	// 移出到「未固定功能」后，仅展示其唯一合法的目标槽位添加按钮。
 	a.Prefs.ResetAllSidebarNav()
 	a.SessionList.Shortcuts.TopNavPickerOpen = true
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 	if !tester.HasText("仅顶栏") || !tester.HasText("仅快捷") {
 		t.Fatalf("统一自定义浮层应明确标注唯一入口插件的「仅顶栏」与「仅快捷」，texts=%q", tester.Texts())
@@ -462,7 +462,7 @@ func TestSidebarShortcutAddRemoveAndOverflowSmoothNoBounce(t *testing.T) {
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 
 	tester := ui.NewTester(func() {
@@ -481,7 +481,7 @@ func TestSidebarShortcutAddRemoveAndOverflowSmoothNoBounce(t *testing.T) {
 	// 新增第 5 项「主机监控」：底部平滑展开「更多快捷功能」行推开「项目」约 32px，绝不出现半透明白雾或逆向抽搐。
 	projBeforeAdd, _ := tester.Find("项目")
 	a.Prefs.ToggleSidebarShortcut(testSidebarShortcutHosts)
-	a.Signals.Notify(kit.DomainSidebar)
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 	prevY := projBeforeAdd.Y
 	for _, ms := range []int{45, 45, 70, 200} {
@@ -505,7 +505,7 @@ func TestSidebarShortcutAddRemoveAndOverflowSmoothNoBounce(t *testing.T) {
 
 	// 移回 4 项：「更多快捷功能」原地平滑收拢，下方「项目」单调回到原位。
 	a.Prefs.ToggleSidebarShortcut(testSidebarShortcutHosts)
-	a.Signals.Notify(kit.DomainSidebar)
+	a.SidebarSignals().BumpShortcuts()
 	tester.Frame()
 	for _, ms := range []int{45, 45, 70, 220} {
 		tester.Advance(time.Duration(ms) * time.Millisecond)
@@ -518,6 +518,69 @@ func TestSidebarShortcutAddRemoveAndOverflowSmoothNoBounce(t *testing.T) {
 	}
 	if math.Abs(float64(prevY-projBeforeAdd.Y)) > 1 {
 		t.Fatalf("收拢后「项目」应精准回位：want=%v got=%v", projBeforeAdd.Y, prevY)
+	}
+	assertCleanRailSignals(t, tester)
+}
+
+func TestSidebarDualNavUpdatesBadgesOnUIMountBump(t *testing.T) {
+	fx := newShortcutTestFixture()
+	for _, e := range fx.entries {
+		for i := range e.specs {
+			e.specs[i].BadgeCount = 0
+		}
+		for i := range e.enSpecs {
+			e.enSpecs[i].BadgeCount = 0
+		}
+	}
+
+	a := &state.App{SidebarOpen: true}
+	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutScheduled})
+	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutPullRequests})
+	h := &Host{
+		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
+		PluginSlotsHost: fx.pluginSlotsHost(),
+	}
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p.Reduced = true
+
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+			BuildSidebar(a, h, 248, 1, 40)
+		})
+	}, 420, 480)
+	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
+	tester.Frame()
+
+	topRect, ok := tester.Find("定时任务")
+	if !ok {
+		t.Fatal("未找到顶部导航项「定时任务」")
+	}
+	if rectHasColor(t, tester, topRect, p.Danger, 18) {
+		t.Fatal("初始 BadgeCount=0 时顶部导航项不应显示角标红点")
+	}
+	if tester.HasText("5") {
+		t.Fatal("初始 BadgeCount=0 时快捷列表不应显示角标数字 5")
+	}
+
+	// 模拟插件调用 SetSlotBadge：宿主 OnInvalidate 仅推进 PluginsSignals().BumpUIMount()。
+	for _, e := range fx.entries {
+		if e.id == "com.plumeai.scheduled" {
+			e.specs[0].BadgeCount = 3
+		}
+		if e.id == "plume.pr" {
+			e.specs[0].BadgeCount = 5
+		}
+	}
+	a.PluginsSignals().BumpUIMount()
+	tester.Frame()
+
+	if !tester.HasText("5") {
+		t.Fatalf("触发 BumpUIMount 后快捷列表应即时显示角标数字 5，texts=%q", tester.Texts())
+	}
+	if !rectHasColor(t, tester, topRect, p.Danger, 18) {
+		t.Fatal("触发 BumpUIMount 后顶部导航项「定时任务」应即时显示角标红点")
 	}
 	assertCleanRailSignals(t, tester)
 }

@@ -68,7 +68,7 @@ func buildNativeActivityCard(r ui.Reader[theme.Palette], key string, detail pane
 
 		if stepLen == 0 && detail.State.IsActive() {
 			ui.Text(func() string { return localeText("正在外部引擎中运行…", "Running in external engine…") }).Style(
-				s.FontSize(theme.FontLabel), s.TextColor(palMuted(r)), s.SingleLine(true),
+				s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 			)
 			return
 		}

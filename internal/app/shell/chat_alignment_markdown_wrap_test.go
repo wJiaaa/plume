@@ -315,7 +315,7 @@ func TestChatTranscriptWrapsWithinNarrowColumnWithWideContent(t *testing.T) {
 	t.Run("widechat_toggle_refreshes_table_overflow", func(t *testing.T) {
 		h := newHarness(t)
 		applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-		h.app.Prefs.WideChat = true
+		h.app.Prefs.SetWideChat(true)
 		h.tester.Resize(1450, 760)
 		h.tester.Frame()
 		now := time.Now().UnixMilli()
@@ -335,7 +335,7 @@ func TestChatTranscriptWrapsWithinNarrowColumnWithWideContent(t *testing.T) {
 		})
 		h.settle()
 
-		h.app.Prefs.WideChat = false
+		h.app.Prefs.SetWideChat(false)
 		h.notifyAll()
 		h.settle()
 

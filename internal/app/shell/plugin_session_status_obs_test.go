@@ -16,7 +16,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -230,15 +229,16 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 
 	// 1. 待审批 WaitingCount 0 -> 1 -> 0 变化时准确推送强类型 session.live 帧并携带主阶段与起止时间戳。
 	runStart := time.UnixMilli(1700001000000)
-	a.Views["s-wait"] = &state.SessionView{
-		Id:      "s-wait",
-		Cancel:  func() {},
-		TurnRun: state.TurnRunMetrics{StartedAt: runStart},
-	}
 	a.AgentRuntime.Approvals = []*state.PendingApproval{
 		{Req: agent.ApprovalRequest{ID: "ap-1", SessionID: "s-wait", ToolName: "bash"}},
 	}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	attachTestSessionView(&a.App, "s-wait", &state.SessionView{
+		Id:      "s-wait",
+		Cancel:  func() {},
+		TurnRun: state.TurnRunMetrics{StartedAt: runStart},
+	})
+	a.BumpApprovals()
+	a.SidebarSignals().BumpSessions()
 
 	f1 := waitForObserverFrame(t, evA, updates, func(f pluginapi.SessionLiveFrame) bool {
 		return f.SessionID == "s-wait" && f.WaitingCount == 1
@@ -257,7 +257,11 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 		FinishedAt:   finishAt,
 	}}
 	a.SessionList.Activity["s-wait"] = state.ActivityDone
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	a.BumpApprovals()
+	a.SessionSignal("s-wait").BumpRunning()
+	a.SessionSignal("s-wait").BumpMessages()
+	a.SyncAnyRunning()
+	a.SidebarSignals().BumpSessions()
 
 	f0 := waitForObserverFrame(t, evA, updates, func(f pluginapi.SessionLiveFrame) bool {
 		return f.SessionID == "s-wait" && f.WaitingCount == 0 && f.Done
@@ -312,15 +316,16 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 
 	// 3. 预设待审批、运行中与已完成会话后，新注册的 observe="all" 插件 beta 进入 PhaseReady 时立即收到定向初始快照；
 	//    同时不得向已就绪的插件 alpha 重复广播，且不得冷启 idle 插件。
-	a.Views["s-run-init"] = &state.SessionView{
-		Id:      "s-run-init",
-		Cancel:  func() {},
-		TurnRun: state.TurnRunMetrics{StartedAt: time.UnixMilli(1700003000000)},
-	}
 	a.AgentRuntime.Approvals = []*state.PendingApproval{
 		{Req: agent.ApprovalRequest{ID: "ap-init", SessionID: "s-run-init", ToolName: "bash"}},
 	}
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	attachTestSessionView(&a.App, "s-run-init", &state.SessionView{
+		Id:      "s-run-init",
+		Cancel:  func() {},
+		TurnRun: state.TurnRunMetrics{StartedAt: time.UnixMilli(1700003000000)},
+	})
+	a.BumpApprovals()
+	a.SidebarSignals().BumpSessions()
 	// 先消费掉 alpha 对 s-run-init 的正常增量通知。
 	_ = waitForObserverFrame(t, evA, updates, func(f pluginapi.SessionLiveFrame) bool {
 		return f.SessionID == "s-run-init" && f.WaitingCount == 1
@@ -401,7 +406,7 @@ func TestObsSessionMarkSurfacePublishNotifiesSidebarSignal(t *testing.T) {
 	}
 	t.Cleanup(unwire)
 
-	beforeSidebarRev := a.Signals.Signal(kit.DomainSidebar).Peek()
+	beforeSidebarRev := a.SidebarSignals().PeekSessions()
 	pubCh := make(chan uischema.Document, 1)
 	pubCh <- uischema.Document{
 		SchemaVersion: uischema.SchemaVersion,
@@ -432,7 +437,7 @@ func TestObsSessionMarkSurfacePublishNotifiesSidebarSignal(t *testing.T) {
 	if !ok || dec.Tone != "warning" || dec.PillText != "00:42" || dec.TrailingIcon != "circle-help" {
 		t.Fatalf("expected published session_mark decoration in PluginSurfaces, got ok=%v dec=%+v", ok, dec)
 	}
-	if afterSidebarRev := a.Signals.Signal(kit.DomainSidebar).Peek(); afterSidebarRev <= beforeSidebarRev {
-		t.Fatalf("expected DomainSidebar signal bumped on session_mark surface update: before=%d after=%d", beforeSidebarRev, afterSidebarRev)
+	if afterSidebarRev := a.SidebarSignals().PeekSessions(); afterSidebarRev <= beforeSidebarRev {
+		t.Fatalf("expected SidebarSignals().SessionsRev bumped on session_mark surface update: before=%d after=%d", beforeSidebarRev, afterSidebarRev)
 	}
 }

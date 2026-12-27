@@ -343,6 +343,7 @@ func (l *TaskLedger) PruneTruncatedToolCalls(parentID string, removedToolCallIDs
 			l.pendingDeleteIDs[id] = struct{}{}
 		}
 		l.mu.Unlock()
+		l.signalFlushWake()
 	}
 	l.writeMu.Unlock()
 
@@ -421,6 +422,7 @@ func (l *TaskLedger) OnSessionDeleted(sessionID string) []TaskRecord {
 		l.mu.Lock()
 		l.pendingDeleteSessions[sid] = struct{}{}
 		l.mu.Unlock()
+		l.signalFlushWake()
 	}
 	l.writeMu.Unlock()
 

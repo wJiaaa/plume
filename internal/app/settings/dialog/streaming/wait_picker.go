@@ -10,6 +10,7 @@ import (
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/thinking"
+	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -17,71 +18,66 @@ import (
 
 type waitIndicatorChoice struct {
 	kind  string
-	title func(locales.Messages) string
-	desc  func(locales.Messages) string
+	title func() string
+	desc  func() string
 }
 
 var waitIndicatorChoices = []waitIndicatorChoice{
 	{
 		kind:  markdown.StreamWaitBrand,
-		title: func(m locales.Messages) string { return m.SettingsStreamingWaitBrand() },
-		desc:  func(m locales.Messages) string { return m.SettingsStreamingWaitBrandDesc() },
+		title: locales.SettingsStreamingWaitBrand,
+		desc:  locales.SettingsStreamingWaitBrandDesc,
 	},
 	{
 		kind:  markdown.StreamWaitOrb,
-		title: func(m locales.Messages) string { return m.SettingsStreamingWaitOrb() },
-		desc:  func(m locales.Messages) string { return m.SettingsStreamingWaitOrbDesc() },
+		title: locales.SettingsStreamingWaitOrb,
+		desc:  locales.SettingsStreamingWaitOrbDesc,
 	},
 	{
 		kind:  markdown.StreamWaitRose,
-		title: func(m locales.Messages) string { return m.SettingsStreamingWaitRose() },
-		desc:  func(m locales.Messages) string { return m.SettingsStreamingWaitRoseDesc() },
+		title: locales.SettingsStreamingWaitRose,
+		desc:  locales.SettingsStreamingWaitRoseDesc,
 	},
 	{
 		kind:  markdown.StreamWaitOrbit,
-		title: func(m locales.Messages) string { return m.SettingsStreamingWaitOrbit() },
-		desc:  func(m locales.Messages) string { return m.SettingsStreamingWaitOrbitDesc() },
+		title: locales.SettingsStreamingWaitOrbit,
+		desc:  locales.SettingsStreamingWaitOrbitDesc,
 	},
 	{
 		kind:  markdown.StreamWaitPulse,
-		title: func(m locales.Messages) string { return m.SettingsStreamingWaitPulse() },
-		desc:  func(m locales.Messages) string { return m.SettingsStreamingWaitPulseDesc() },
+		title: locales.SettingsStreamingWaitPulse,
+		desc:  locales.SettingsStreamingWaitPulseDesc,
 	},
 }
 
-func buildWaitIndicatorSection(c *ui.Context, m locales.Messages, st *State, host Host) {
-	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-
-	kit.SettingsSectionBlock(m.SettingsStreamingChatGroup(), func() {
+func buildWaitIndicatorSection(st *State, host Host) {
+	table.SectionBlock(locales.SettingsStreamingChatGroup, nil, func() {
 		ui.Column().Key("stream-wait-section-body").Style(
 			s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space12),
 		).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
-				ui.Text(m.SettingsStreamingWaitIndicatorTitle()).Style(
-					s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(ink),
+				ui.Text(locales.SettingsStreamingWaitIndicatorTitle).Style(
+					s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 				)
-				ui.Text(m.SettingsStreamingWaitIndicatorDetail()).Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(inkMuted),
+				ui.Text(locales.SettingsStreamingWaitIndicatorDetail).Style(
+					s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(s.Palette.TextMuted),
 				)
 			})
 
-			ui.Row().Key("stream-wait-picker-grid").Role(ui.RoleRadioGroup).Label(m.SettingsStreamingWaitIndicatorTitle()).Style(
+			ui.Row().Key("stream-wait-picker-grid").Role(ui.RoleRadioGroup).Label(locales.SettingsStreamingWaitIndicatorTitle).Style(
 				s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space10), s.Align(s.Stretch),
 			).Children(func() {
 				for _, ch := range waitIndicatorChoices {
-					buildWaitIndicatorCard(c, m, st, host, ch)
+					buildWaitIndicatorCard(st, host, ch)
 				}
 			})
 		})
 	})
 }
 
-func buildWaitIndicatorCard(c *ui.Context, m locales.Messages, st *State, host Host, ch waitIndicatorChoice) {
+func buildWaitIndicatorCard(st *State, host Host, ch waitIndicatorChoice) {
+	c := ui.Current()
 	r := theme.Reader()
-	title := ch.title(m)
-	desc := ch.desc(m)
 	isSelected := func() bool {
 		return markdown.NormalizeWaitIndicator(st.cfgSig.Get().WaitIndicator) == ch.kind
 	}
@@ -90,7 +86,7 @@ func buildWaitIndicatorCard(c *ui.Context, m locales.Messages, st *State, host H
 
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:        "stream-wait-opt-" + ch.kind,
-		Label:      func() string { return title },
+		Label:      ch.title,
 		Role:       ui.RoleRadio,
 		Selected:   isSelected,
 		Tone:       primitive.ToneBare,
@@ -124,13 +120,13 @@ func buildWaitIndicatorCard(c *ui.Context, m locales.Messages, st *State, host H
 		OnClick: func() {
 			cfg := st.cfgSig.Peek()
 			cfg.WaitIndicator = ch.kind
-			st.ApplyConfig(c, m, cfg, true, false)
+			st.ApplyConfig(c, cfg, true, false)
 		},
 		Children: func(_ primitive.InteractiveState) {
 			ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 				// 极简无多余方框的 32px 居中动效展示区 + 右上角精巧选中角标。
 				ui.Box().Style(s.Width(s.Fill), s.Height(30), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					buildWaitCardPreviewGlyph(c, ch.kind, host, hovered, reducedFn)
+					buildWaitCardPreviewGlyph(ch.kind, host, hovered, reducedFn)
 
 					ui.Show(isSelected, func() {
 						ui.Box().Key("stream-wait-check-"+ch.kind).Style(
@@ -147,7 +143,7 @@ func buildWaitIndicatorCard(c *ui.Context, m locales.Messages, st *State, host H
 				})
 
 				ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(2)).Children(func() {
-					ui.Text(title).Style(
+					ui.Text(ch.title).Style(
 						s.FontSize(theme.FontSmall), s.SingleLine(true), s.TextAlign(s.Center),
 						s.Dynamic(func() s.Attr {
 							cur := r.Get()
@@ -157,9 +153,9 @@ func buildWaitIndicatorCard(c *ui.Context, m locales.Messages, st *State, host H
 							return s.Of(s.FontWeight(theme.WeightMedium), s.TextColor(cur.Ink))
 						}),
 					)
-					ui.Text(desc).Style(
+					ui.Text(ch.desc).Style(
 						s.FontSize(11), s.SingleLine(true), s.TextAlign(s.Center),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 					)
 				})
 			})
@@ -167,14 +163,18 @@ func buildWaitIndicatorCard(c *ui.Context, m locales.Messages, st *State, host H
 	})
 }
 
-func buildWaitCardPreviewGlyph(c *ui.Context, kind string, host Host, hovered *ui.Signal[bool], reducedFn func() bool) {
+func buildWaitCardPreviewGlyph(kind string, host Host, hovered *ui.Signal[bool], reducedFn func() bool) {
 	if kind == markdown.StreamWaitBrand {
-		modelID, modelName := host.activeModel()
-		kit.DrawModelBrandMark("stream-wait-glyph-brand", modelID, modelName, 22, true, hovered, reducedFn())
+		ui.DynamicOn(func() [2]string {
+			id, name := host.activeModel()
+			return [2]string{id, name}
+		}, func(model [2]string) {
+			kit.DrawModelBrandMark("stream-wait-glyph-brand", model[0], model[1], 22, true, hovered, reducedFn())
+		})
 		return
 	}
 	r := theme.Reader()
-	origin := c.Now()
+	origin := ui.Current().Now()
 	scratch := &thinking.WaitGlyphScratch{}
 	box := ui.Box().Key("stream-wait-glyph-"+kind).Style(s.Width(22), s.Height(22), s.NoShrink(true))
 	box.AccessHidden(true)

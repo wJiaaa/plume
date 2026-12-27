@@ -173,9 +173,9 @@ func (s *Controller) ExportSessionDiagnostic(sessionID string) {
 	}
 	channel := a.Prefs.ResolvedUpdateChannel()
 	prefsSnap := DiagnosticPrefsSnapshot{
-		PermissionMode:   a.Prefs.PermissionMode,
-		DefaultModel:     a.Prefs.Model,
-		ThinkingEffort:   a.Prefs.ThinkingEffort,
+		PermissionMode:   a.Prefs.PermissionMode(),
+		DefaultModel:     a.Prefs.Model(),
+		ThinkingEffort:   a.Prefs.ThinkingEffort(),
 		Locale:           locales.ActiveLocale(),
 		UpdateChannel:    channel,
 		SplitViewEnabled: a.Prefs.IsSplitViewEnabled(),

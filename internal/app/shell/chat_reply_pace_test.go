@@ -32,7 +32,7 @@ func TestReplyPaceLifecycleAndReducedMotion(t *testing.T) {
 	v.Cancel = func() {}
 	h.notifyAll()
 	h.tester.Frame()
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	m.Text += "新来的字要立刻可见。"
 	m.EnsureStream().Sync(m.Text, m.Thinking, m.Done, true)
 	h.notifyAll()
@@ -40,7 +40,7 @@ func TestReplyPaceLifecycleAndReducedMotion(t *testing.T) {
 	if !h.tester.HasText(m.Text) || kit.ScrollMaxY(v.ScrollState)-kit.ScrollY(v.ScrollState) > 1.0 {
 		t.Fatalf("少动效时应当帧放出全文并零滞后贴底：Y=%.1f MaxY=%.1f texts=%q", kit.ScrollY(v.ScrollState), kit.ScrollMaxY(v.ScrollState), h.tester.Texts())
 	}
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	m.Text += "继续写。"
 	m.EnsureStream().Sync(m.Text, m.Thinking, m.Done, true)
 	h.notifyAll()

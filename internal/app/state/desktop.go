@@ -9,37 +9,139 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	envview "plume/internal/app/state/environment"
-	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
 )
 
-// ModelMenuUIState 封装单个窗格模型选择弹层的开关、检索词、厂商筛选轨、键盘高亮、折叠组与缓存状态（主线程独占）。
+// ModelMenuUIState 封装单个窗格模型选择弹层的响应式状态、折叠组与缓存（主线程独占，零镜像字段）。
 type ModelMenuUIState struct {
-	Gen          uint64
 	Cache        ModelMenuCache
-	Open         bool
-	Collapsed    map[string]bool
-	Query        string
-	PrevQuery    string
-	Pick         ModelRailPick
-	Active       int
-	Keyed        bool
-	PtrInit      bool
-	LastPtr      ui.Point
 	Scroll       *ui.ScrollState
 	SearchHandle ui.Element
+
+	openSig     *ui.Signal[bool]
+	querySig    *ui.Signal[string]
+	pickSig     *ui.Signal[ModelRailPick]
+	activeSig   *ui.Signal[int]
+	keyedSig    *ui.Signal[bool]
+	collapsed   map[string]bool
+	collapseRev *ui.Signal[uint64]
+	win         *WindowScope
 }
 
 // CmdKUIState 封装单个窗口 Cmd+K 快速命令面板的开关、搜索词、键盘高亮下标与滚动状态（主线程独占）。
 type CmdKUIState struct {
-	Open        bool
+	open        bool
 	Query       string
 	PrevQuery   string
 	Active      int
 	InputHandle ui.Element
 	Scroll      *ui.ScrollState
+	openSig     *ui.Signal[bool]
+	querySig    *ui.Signal[string]
+	activeSig   *ui.Signal[int]
+}
+
+// IsOpen 非追踪报告本窗口 Cmd+K 快速命令面板是否处于展开态。
+func (ck *CmdKUIState) IsOpen() bool {
+	return ck != nil && ck.open
+}
+
+// WatchOpen 响应式订阅本窗口 Cmd+K 快速命令面板展开态。
+func (ck *CmdKUIState) WatchOpen() bool {
+	if ck == nil {
+		return false
+	}
+	return watchLazySignal(&ck.openSig, ck.open)
+}
+
+// SetOpen 在主线程更新本窗口 Cmd+K 展开态并同步原生信号。
+func (ck *CmdKUIState) SetOpen(open bool) {
+	if ck != nil {
+		setLazySignal(&ck.open, &ck.openSig, open)
+	}
+}
+
+// WatchQuery 响应式订阅本窗口 Cmd+K 搜索词。
+func (ck *CmdKUIState) WatchQuery() string {
+	if ck == nil {
+		return ""
+	}
+	return watchLazySignal(&ck.querySig, ck.Query)
+}
+
+// QuerySignal 惰性初始化并返回 Cmd+K 搜索词信号，供输入框双向绑定。
+func (ck *CmdKUIState) QuerySignal() *ui.Signal[string] {
+	if ck == nil {
+		return nil
+	}
+	if ck.querySig == nil {
+		ck.querySig = ui.NewSignal(ck.Query)
+	}
+	return ck.querySig
+}
+
+// SetQuery 在主线程更新本窗口 Cmd+K 搜索词并同步原生信号。
+func (ck *CmdKUIState) SetQuery(q string) {
+	if ck != nil {
+		setLazySignal(&ck.Query, &ck.querySig, q)
+	}
+}
+
+// WatchActive 响应式订阅本窗口 Cmd+K 高亮条目下标。
+func (ck *CmdKUIState) WatchActive() int {
+	if ck == nil {
+		return 0
+	}
+	return watchLazySignal(&ck.activeSig, ck.Active)
+}
+
+// ActiveSignal 惰性初始化并返回 Cmd+K 高亮下标信号。
+func (ck *CmdKUIState) ActiveSignal() *ui.Signal[int] {
+	if ck == nil {
+		return nil
+	}
+	if ck.activeSig == nil {
+		ck.activeSig = ui.NewSignal(ck.Active)
+	}
+	return ck.activeSig
+}
+
+// SetActive 在主线程更新本窗口 Cmd+K 高亮条目下标并同步原生信号。
+func (ck *CmdKUIState) SetActive(idx int) {
+	if ck != nil {
+		setLazySignal(&ck.Active, &ck.activeSig, idx)
+	}
+}
+
+// OpenFresh 清空旧搜索词与高亮游标后以安全顺序打开 Cmd+K 面板。
+func (ck *CmdKUIState) OpenFresh() {
+	if ck == nil {
+		return
+	}
+	ck.PrevQuery = ""
+	ck.SetQuery("")
+	ck.SetActive(0)
+	ck.SetOpen(true)
+}
+
+// Close 关闭本窗口 Cmd+K 快速命令面板并同步原生信号。
+func (ck *CmdKUIState) Close() {
+	ck.SetOpen(false)
+}
+
+// Reset 原地清空 Cmd+K 状态，保持底层信号指针稳定，严防结构体值覆写切断订阅。
+func (ck *CmdKUIState) Reset() {
+	if ck == nil {
+		return
+	}
+	ck.SetOpen(false)
+	ck.SetQuery("")
+	ck.PrevQuery = ""
+	ck.SetActive(0)
+	ck.InputHandle = ui.Element{}
+	ck.Scroll = nil
 }
 
 // BypassConfirmState 描述「开启完全访问？」二次确认弹窗的不可变作用域目标（nil 表示关闭）。
@@ -54,20 +156,32 @@ type BypassConfirmState struct {
 
 // ConfirmDialogsUIState 聚合单个窗口的全部二次确认弹窗、重命名弹窗及目标窗格归属（主线程独占）。
 type ConfirmDialogsUIState struct {
-	Revert                 *RevertConfirmState
-	Retry                  *RetryConfirmState
-	Bypass                 *BypassConfirmState
+	revert                 *RevertConfirmState
+	retry                  *RetryConfirmState
+	bypass                 *BypassConfirmState
 	bypassConfirmGen       uint64
-	TerminalClose          *TerminalCloseConfirmState
-	TerminalRename         *TerminalRenameState
-	StoragePurge           *StoragePurgeConfirmState
+	terminalClose          *TerminalCloseConfirmState
+	terminalRename         *TerminalRenameState
+	storagePurge           *StoragePurgeConfirmState
 	ArchivedBatchDeleteIDs []string
-	FileDelete             *FileDeleteConfirmState
-	FileConflict           *FileConflictConfirmState
-	ModelSwitch            *ModelSwitchConfirmState
+	fileDelete             *FileDeleteConfirmState
+	fileConflict           *FileConflictConfirmState
+	modelSwitch            *ModelSwitchConfirmState
 	TargetPaneID           string
 	TargetSessionID        string
 	ForkingSession         bool
+
+	storagePurgeSig        *ui.Signal[*StoragePurgeConfirmState]
+	storagePurgeRev        *ui.Signal[uint64]
+	archivedBatchDeleteRev *ui.Signal[uint64]
+	terminalCloseSig       *ui.Signal[*TerminalCloseConfirmState]
+	terminalRenameSig      *ui.Signal[*TerminalRenameState]
+	fileDeleteSig          *ui.Signal[*FileDeleteConfirmState]
+	fileConflictSig        *ui.Signal[*FileConflictConfirmState]
+	modelSwitchSig         *ui.Signal[*ModelSwitchConfirmState]
+	bypassSig              *ui.Signal[*BypassConfirmState]
+	revertSig              *ui.Signal[*RevertConfirmState]
+	retrySig               *ui.Signal[*RetryConfirmState]
 }
 
 // RetryConfirmState 是重试确认请求的不可变目标，nil 请求表示关闭。
@@ -78,86 +192,12 @@ type RetryConfirmState struct {
 
 // LightboxUIState 封装单个窗口的全屏图片看图器当前展示状态（主线程独占）。
 type LightboxUIState struct {
-	Active *ImageLightboxState
+	active    *ImageLightboxState
+	activeSig *ui.Signal[*ImageLightboxState]
 }
 
 // EnvCardUIState 封装单个窗口的环境卡片浮层状态，别名复用 envview.State 以零转换承接内部细粒度修订信号（主线程独占）。
 type EnvCardUIState = envview.State
-
-// OverlayReactiveSignals 提供单个 WindowScope 的窗口级热路径细粒度信号（CmdK、确认弹窗、环境卡、悬停卡与窗格弹层汇总），
-// 窗格级信号（ModelMenu / Context / Thinking / Perm）归属各自 PaneScope.Reactive，二者零重叠。
-type OverlayReactiveSignals struct {
-	CmdKOpen   *ui.Signal[bool]
-	CmdKQuery  *ui.Signal[string]
-	CmdKActive *ui.Signal[int]
-
-	ConfirmTargetPane    *ui.Signal[string]
-	BypassConfirm        *ui.Signal[*BypassConfirmState]
-	RevertConfirm        *ui.Signal[*RevertConfirmState]
-	RetryConfirm         *ui.Signal[*RetryConfirmState]
-	StorageConfirmOpen   *ui.Signal[bool]
-	TerminalCloseConfirm *ui.Signal[*TerminalCloseConfirmState]
-	TerminalRename       *ui.Signal[*TerminalRenameState]
-	FilesConfirmOpen     *ui.Signal[bool]
-	ModelSwitchConfirm   *ui.Signal[*ModelSwitchConfirmState]
-	WorkflowRevertOpen   *ui.Signal[bool]
-	WorkflowRevertKey    *ui.Signal[uint64]
-	WorkflowUndoOpen     *ui.Signal[bool]
-
-	EnvCardOverlayOpen *ui.Signal[bool]
-	EnvCardRev         *ui.Signal[uint64]
-	HoverCardKind      *ui.Signal[SidebarHoverCardKind]
-	HoverCardID        *ui.Signal[string]
-	HoverCardRect      *ui.Signal[ui.Rect]
-	HoverCardStatsRev  *ui.Signal[uint64]
-
-	// 派生汇总信号：任一下属 PaneScope 打开弹层时通知主窗插件遮挡检查，不持有重复状态。
-	AnyPanePopoverOpen *ui.Signal[bool]
-
-	envCardHash uint64
-}
-
-func syncOverlaySignal[T comparable](sig *ui.Signal[T], next T) bool {
-	if sig == nil || sig.Peek() == next {
-		return false
-	}
-	sig.Set(next)
-	return true
-}
-
-func bumpOverlayRev(sig *ui.Signal[uint64]) {
-	if sig != nil {
-		sig.Set(sig.Peek() + 1)
-	}
-}
-
-// WatchModalSignals 订阅本窗口全部模态浮层（Cmd+K 与各类二次确认弹窗）的细粒度信号，供快捷键门控使用。
-func (s *OverlayReactiveSignals) WatchModalSignals() {
-	if s == nil {
-		return
-	}
-	_ = s.CmdKOpen.Get()
-	_ = s.BypassConfirm.Get()
-	_ = s.RevertConfirm.Get()
-	_ = s.RetryConfirm.Get()
-	_ = s.StorageConfirmOpen.Get()
-	_ = s.TerminalCloseConfirm.Get()
-	_ = s.TerminalRename.Get()
-	_ = s.FilesConfirmOpen.Get()
-	_ = s.ModelSwitchConfirm.Get()
-	_ = s.WorkflowRevertOpen.Get()
-	_ = s.WorkflowUndoOpen.Get()
-}
-
-// WatchAllOverlaySignals 订阅本窗口全部窗口级浮层与窗格弹层汇总信号，供窗口 WebView 遮挡状态实时同步。
-func (s *OverlayReactiveSignals) WatchAllOverlaySignals() {
-	if s == nil {
-		return
-	}
-	s.WatchModalSignals()
-	_ = s.EnvCardOverlayOpen.Get()
-	_ = s.AnyPanePopoverOpen.Get()
-}
 
 // LightboxImage 是全屏看图器中的一张图片（Root 为 workspace 根目录，Data 为可选内联 base64，FromBubble 标明来源）。
 type LightboxImage struct {
@@ -215,9 +255,9 @@ func (sw *SessionPopoutWindow) EnsureScope(a *App) *WindowScope {
 	if a != nil {
 		w := a.EnsureWindow(winID, true)
 		if sw.Scope != nil && sw.Scope != w && sw.Scope.app == nil {
-			// 若测试先在无 App 环境下初始化了 sw.Scope，则平滑继承其 EnvCard/EnvRuntime 状态。
-			w.EnvCard = sw.Scope.EnvCard
-			w.EnvRuntime = sw.Scope.EnvRuntime
+			// 若测试先在无 App 环境下初始化了 sw.Scope，则原地拷贝非信号字段，避免切断既有窗口信号指针。
+			w.EnvCard.CopyStateFrom(&sw.Scope.EnvCard)
+			w.EnvRuntime.CopyStateFrom(&sw.Scope.EnvRuntime)
 		}
 		sw.Scope = w
 	} else if sw.Scope == nil {
@@ -239,6 +279,7 @@ func (sw *SessionPopoutWindow) EnsureScope(a *App) *WindowScope {
 // 透明转导出 state/prefs 偏好模型与辅助入口，确保各垂直包统一通过 state 引用。
 type (
 	Preferences         = stateprefs.Preferences
+	PrefsStore          = stateprefs.Store
 	ChatBackgroundPrefs = stateprefs.ChatBackgroundPrefs
 	SavedPanelTab       = stateprefs.SavedPanelTab
 	SavedPanelState     = stateprefs.SavedPanelState
@@ -268,11 +309,10 @@ const (
 var (
 	AccentPresets, IntPtr, BoolPtr = stateprefs.AccentPresets, stateprefs.IntPtr, stateprefs.BoolPtr
 	DefaultPreferences             = stateprefs.DefaultPreferences
+	NewPrefsStore                  = stateprefs.NewStore
 	NormalizeSidebarWidth          = stateprefs.NormalizeSidebarWidth
 	NormalizePanelWidth            = stateprefs.NormalizePanelWidth
-	PreferencesPath                = stateprefs.PreferencesPath
 	LoadPreferences                = stateprefs.LoadPreferences
-	WritePreferences               = stateprefs.WritePreferences
 	SanitizeFontStack              = stateprefs.SanitizeFontStack
 	WithHanFallback                = stateprefs.WithHanFallback
 	SplitFontStack                 = stateprefs.SplitFontStack
@@ -292,11 +332,7 @@ func (w *WindowScope) OpenSessionBypassConfirm(paneID, sessionID string) *Bypass
 		TargetSessionID: sessionID,
 		Generation:      w.Confirms.bypassConfirmGen,
 	}
-	w.Confirms.Bypass = st
-	w.SyncConfirmDialogSignals()
-	if w.app != nil {
-		w.app.Signals.Notify(kit.DomainOverlays)
-	}
+	w.Confirms.SetBypass(st)
 	return st
 }
 
@@ -311,40 +347,28 @@ func (w *WindowScope) OpenGlobalBypassConfirm() *BypassConfirmState {
 		WindowID:   w.WindowID,
 		Generation: w.Confirms.bypassConfirmGen,
 	}
-	w.Confirms.Bypass = st
-	w.SyncConfirmDialogSignals()
-	if w.app != nil {
-		w.app.Signals.Notify(kit.DomainOverlays)
-	}
+	w.Confirms.SetBypass(st)
 	return st
 }
 
 // CloseBypassConfirm 关闭当前窗口的「开启完全访问？」确认框并同步细粒度信号。
 func (w *WindowScope) CloseBypassConfirm() {
-	if w == nil || w.Confirms.Bypass == nil {
+	if w == nil || w.Confirms.bypass == nil {
 		return
 	}
-	w.Confirms.Bypass = nil
-	w.SyncConfirmDialogSignals()
-	if w.app != nil {
-		w.app.Signals.Notify(kit.DomainOverlays)
-	}
+	w.Confirms.SetBypass(nil)
 }
 
 // TakeBypassConfirm 按预期代际（0 表示不限）一次性认领并关闭当前窗口的完全访问确认态，防止过期或重复确认串台。
 func (w *WindowScope) TakeBypassConfirm(expectedGen uint64) (*BypassConfirmState, bool) {
-	if w == nil || w.Confirms.Bypass == nil {
+	if w == nil || w.Confirms.bypass == nil {
 		return nil, false
 	}
-	cur := w.Confirms.Bypass
+	cur := w.Confirms.bypass
 	if expectedGen != 0 && cur.Generation != expectedGen {
 		return nil, false
 	}
-	w.Confirms.Bypass = nil
-	w.SyncConfirmDialogSignals()
-	if w.app != nil {
-		w.app.Signals.Notify(kit.DomainOverlays)
-	}
+	w.Confirms.SetBypass(nil)
 	return cur, true
 }
 
@@ -370,19 +394,16 @@ func (a *App) HasFocusedPopoutAtomic() bool {
 func (a *App) OpenSettings(section SettingsSectionID) {
 	mainWin := a.MainWindow()
 	mainWin.CloseTransientPopovers()
-	mainWin.CmdK.Open = false
-	mainWin.SyncCmdKSignals()
+	mainWin.CmdK.Close()
 	if section != "" {
-		a.Settings.SettingsSection = section
-		a.Settings.ColorPickerKey = ""
-		a.Settings.StorageDatePickerOpen = false
+		a.Settings.SetSection(section)
+		a.Settings.SetColorPickerKey("")
+		a.Settings.SetStorageDatePickerOpen(false)
 		if a.Settings.SettingsScroll != nil {
 			a.Settings.SettingsScroll.ScrollTo(0, 0)
 		}
 	}
-	a.Settings.SettingsOpen = true
-	a.SyncSettingsSignals()
-	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+	a.Settings.SetOpen(true)
 }
 
 // CloseSettings 关闭设置及主窗口内打开的模型菜单，同步细粒度信号和浮层可见性。
@@ -391,9 +412,7 @@ func (a *App) CloseSettings() {
 		return
 	}
 	a.MainWindow().CloseAllModelMenus()
-	a.Settings.SettingsOpen = false
-	a.SyncSettingsSignals()
-	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+	a.Settings.SetOpen(false)
 }
 
 // OpenLocalPath 在后台解析实际文件，只在 UI 线程调用系统应用和显示错误。

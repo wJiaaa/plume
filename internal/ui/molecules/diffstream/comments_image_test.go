@@ -141,17 +141,17 @@ func TestImageDiffAndCommentsBarRender(t *testing.T) {
 				Key:         "cc-1",
 				RangeLabel:  "L10-12",
 				Draft:       draft,
-				Placeholder: "写评论",
-				CancelLabel: "取消",
-				SaveLabel:   "保存评论",
+				Placeholder: func() string { return "写评论" },
+				CancelLabel: func() string { return "取消" },
+				SaveLabel:   func() string { return "保存评论" },
 				OnSave:      func() { saved = true },
 			})
 			CommentsBar(CommentsBarSpec{
 				Key:        "cbar",
 				Count:      2,
-				CountLabel: "2 条评论",
-				ClearLabel: "清除",
-				SendLabel:  "发给 Agent",
+				CountLabel: func() string { return "2 条评论" },
+				ClearLabel: func() string { return "清除" },
+				SendLabel:  func() string { return "发给 Agent" },
 				OnClear:    func() { cleared = true },
 				OnSend:     func() { sent = true },
 			})

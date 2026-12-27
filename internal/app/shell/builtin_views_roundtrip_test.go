@@ -40,7 +40,6 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/infra/storage/sqlitedb"
 	collabbots "plume/internal/plugin/builtin/collab/bots"
-	collabsessions "plume/internal/plugin/builtin/collab/sessions"
 	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
 	collabspawnsession "plume/internal/plugin/builtin/collab/spawnsession"
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
@@ -70,7 +69,7 @@ func newRoundTripEnv(t *testing.T, existingHarness *harness) *roundTripEnv {
 	h := existingHarness
 	if h == nil {
 		h = newHarness(t)
-		h.app.Prefs.ReduceMotion = "on"
+		h.app.Prefs.SetReduceMotion("on")
 	}
 	env := &roundTripEnv{t: t, h: h}
 	env.startRuntime(func(string) bool { return true })
@@ -457,7 +456,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 
 	t.Run("W03_W04_CatalogCacheAndOriginIsolation", func(t *testing.T) {
 		env := newRoundTripEnv(t, nil)
-		// W03：真实目录含 11 份内置清单与 21 项静态原生键。
+		// W03：真实目录含 11 份内置清单与 20 项静态原生键。
 		cat := collectBuiltinSlotCatalog(env.pluginRT)
 		if err := env.h.app.pluginUIMgr.ValidateBuiltinViewBindings(cat); err != nil {
 			t.Fatalf("W03 ValidateBuiltinViewBindings 失败: %v", err)
@@ -535,21 +534,18 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		tt := ui.NewTester(func() {
 			theme.Bind(ui.NewSignal(pal))
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				ext.BuildRailPage(locales.Messages{}, "ext:plume.bots:bots", 960, 600)
-				ext.BuildRailPageSidebar(locales.Messages{}, stateplugins.PageSidebarReq{
+				ext.BuildRailPage("ext:plume.bots:bots", 960, 600)
+				ext.BuildRailPageSidebar(stateplugins.PageSidebarReq{
 					PageID: "ext:plume.bots:bots", Width: 240,
 				})
 				ext.BuildPluginSettingsBody("plume.worktree")
-				ext.BuildPanelBody(locales.Messages{}, stateplugins.PanelBodyReq{
+				ext.BuildPanelBody(stateplugins.PanelBodyReq{
 					TabID: 1, TabKey: "ext:plume.side-chat:side-chat:1", Kind: "ext:plume.side-chat:side-chat",
 					SessionID: s1.ID, PanelW: 420, PanelH: 520, Shown: true,
 				})
 				ext.BuildComposerChips(s1.ID, "pane-main", state.MainWindowID)
 				ext.BuildComposerAbove(locales.Messages{}, stateplugins.ComposerAboveReq{
 					PaneID: "pane-main", WindowID: state.MainWindowID, SessionID: s1.ID, Width: 560,
-				})
-				ext.BuildToolCard(stateplugins.ToolCardReq{
-					SessionID: s1.ID, PaneID: "pane-main", CallID: "call-w05-sessions", ToolName: "send_message", Width: 520,
 				})
 				ext.BuildToolCard(stateplugins.ToolCardReq{
 					SessionID: s1.ID, PaneID: "pane-main", CallID: "call-w05-image", ToolName: "image_generate", Width: 520,
@@ -565,7 +561,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		env.h.drainUpdates()
 
 		// 断言各入口均在真实 Manager 中登记活跃原生表面（覆盖四大主入口 + 对话流四入口）。
-		for _, pid := range []string{"plume.image", "plume.bots", "plume.worktree", "plume.side-chat", "plume.sessions", "plume.spawn-session"} {
+		for _, pid := range []string{"plume.image", "plume.bots", "plume.worktree", "plume.side-chat", "plume.spawn-session"} {
 			if len(env.h.app.pluginUIMgr.ActiveNativeSurfaces(pid)) == 0 {
 				t.Fatalf("W05 主壳真实入口未能激活插件 %s 的原生表面", pid)
 			}
@@ -695,44 +691,6 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		var cfgResp pluginapi.WorktreeConfigResponse
 		if err := json.Unmarshal(rawCfg, &cfgResp); err != nil || !cfgResp.Config.AutoClean || cfgResp.Config.KeepLimit != 14 {
 			t.Fatalf("W08 重启重读配置不一致: %s err=%v", rawCfg, err)
-		}
-	})
-
-	t.Run("W11_SessionsRoundTrip", func(t *testing.T) {
-		env := newRoundTripEnv(t, nil)
-		wsDir := t.TempDir()
-		s1, err := env.h.store.CreateWithOptions(context.Background(), session.CreateOptions{Title: "W11 协作会话 1", CWD: wsDir})
-		if err != nil {
-			t.Fatalf("创建带工作区会话失败: %v", err)
-		}
-		s2 := seedTestSession(t, env.h, "W11 协作会话 2", nil)
-		env.h.app.Sessions = append([]session.Summary{s1}, env.h.app.Sessions...)
-		env.h.app.sessions.OpenSession(s1.ID)
-		env.h.settle()
-
-		// W11: plume.sessions 挂载 send-message-card，缺参数拒错 + 带真手势跳转目标会话。
-		sessGen, sessSeq := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.sessions", Slot: pluginapi.UISlotToolCard, SlotID: "send-message-card",
-			SurfaceID: "ext:plume.sessions:send-message-card:c1", SessionID: s1.ID, Shown: true,
-		})
-		if _, err := env.invokeMountedRPC("plume.sessions", sessGen, sessSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.sessions:send-message-card:c1", Method: "open_session", SessionID: s1.ID,
-			Args: json.RawMessage(`{"targetSessionId":""}`),
-		}); err == nil {
-			t.Fatal("W11 空 targetSessionId 的 open_session 必须返回错误")
-		}
-		openTok, err := env.h.app.pluginUIMgr.IssueGesture("plume.sessions", sessGen, "ext:plume.sessions:send-message-card:c1", sessSeq, string(uischema.HostActionOpenSession), s2.ID)
-		if err != nil {
-			t.Fatalf("签发 sessions 跳转手势失败: %v", err)
-		}
-		if _, err := env.invokeMountedRPC("plume.sessions", sessGen, sessSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.sessions:send-message-card:c1", Method: "open_session", SessionID: s1.ID,
-			Args: json.RawMessage(fmt.Sprintf(`{"targetSessionId":%q,"gestureToken":%q}`, s2.ID, openTok)),
-		}); err != nil {
-			t.Fatalf("W11 合法 open_session 跳转失败: %v", err)
-		}
-		if env.h.app.CurrentID != s2.ID {
-			t.Fatalf("W11 open_session 后当前会话应切换为 %s，实际=%s", s2.ID, env.h.app.CurrentID)
 		}
 	})
 
@@ -1190,7 +1148,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		vCard := env.h.app.Views[sCard.ID]
 		if vCard == nil {
 			vCard = &state.SessionView{Id: sCard.ID}
-			env.h.app.Views[sCard.ID] = vCard
+			attachTestSessionView(&env.h.app.App, sCard.ID, vCard)
 		}
 		vCard.Cancel = func() {}
 		vCard.TurnRun.StartedAt = waitStart
@@ -1448,14 +1406,13 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		env := newRoundTripEnv(t, nil)
 		s1 := seedTestSession(t, env.h, "W35 全量29键冷启动会话", nil)
 
-		// 为全部 9 个含业务 UI RPC 的内置原生视图插件指定真实探测方法；
+		// 为全部 8 个含业务 UI RPC 的内置原生视图插件指定真实探测方法；
 		// plume.image V18 image-card 为零 UI RPC 纯工具插件，在 W35 中校验冷启动 MountUI -> UnmountUI 闭环与 CodeUnsupported 隔离。
 		rpcProbeFor := map[string]struct {
 			method string
 			args   func(mountSeq uint64) string
 		}{
 			"plume.worktree":      {method: "worktree.get_config", args: func(uint64) string { return `{}` }},
-			"plume.sessions":      {method: "open_session", args: func(uint64) string { return `{"targetSessionId":""}` }},
 			"plume.spawn-session": {method: "offer.dismiss", args: func(uint64) string { return `{"offerId":"probe"}` }},
 			"plume.side-chat":     {method: "sidechat.get_settings", args: func(uint64) string { return `{}` }},
 			"plume.subagents":     {method: "subagents.list_roles", args: func(uint64) string { return `{}` }},
@@ -1465,8 +1422,8 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			"plume.bots":          {method: "bots.list", args: func(uint64) string { return `{}` }},
 		}
 
-		// W35 Part 1：对全部 21 项静态原生键逐一走冷启动真实 pluginsdk.Server：OnUIMount -> (InvokeUIRPC) -> OnUIUnmount。
-		w35MountKeys := expected21BuiltinNativeKeys
+		// W35 Part 1：对全部 20 项静态原生键逐一走冷启动真实 pluginsdk.Server：OnUIMount -> (InvokeUIRPC) -> OnUIUnmount。
+		w35MountKeys := expected20BuiltinNativeKeys
 		for idx, item := range w35MountKeys {
 			surfID := fmt.Sprintf("w35:%s:%s:%s:%d", item.code, item.key.PluginID, item.key.SlotID, idx+1)
 			mountSeq := uint64(idx + 1)
@@ -1503,8 +1460,8 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 					if errors.As(rpcErr, &apiErr) && apiErr.Code == pluginapi.CodeUnsupported {
 						t.Fatalf("W35 [%s] %s InvokeUIRPC(%s) 返回 CodeUnsupported: %v", item.code, item.key.PluginID, probe.method, rpcErr)
 					}
-					// sessions/spawnsession 的探测带空参数预期业务参数校验错，其余必须成功。
-					if item.key.PluginID != "plume.sessions" && item.key.PluginID != "plume.spawn-session" {
+					// spawnsession 的探测带空参数预期业务参数校验错，其余必须成功。
+					if item.key.PluginID != "plume.spawn-session" {
 						t.Fatalf("W35 [%s] %s InvokeUIRPC(%s) 失败: %v", item.code, item.key.PluginID, probe.method, rpcErr)
 					}
 				}
@@ -1529,13 +1486,12 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			}
 		}
 
-		// W35 Part 1b：直连全部 10 个真实内置原生视图插件的 ContractSpec（真实 pluginsdk.Server），
-		// 以同步 KindRequest(OpUIUnmount) 证明全部 21 项原生键在插件侧注册并执行了 OnUIUnmount（零吞 CodeUnsupported、精确卸载计数），
+		// W35 Part 1b：直连全部 9 个真实内置原生视图插件的 ContractSpec（真实 pluginsdk.Server），
+		// 以同步 KindRequest(OpUIUnmount) 证明全部 20 项原生键在插件侧注册并执行了 OnUIUnmount（零吞 CodeUnsupported、精确卸载计数），
 		// 并对有状态事件广播插件实证卸载后不再向已卸载 surfaceId 发布新事件（同步 ContractSpec 通道 + 真实 Runtime 通知通道双层验证）。
-		t.Run("all_10_contract_specs_real_plugin_unmount_proof", func(t *testing.T) {
+		t.Run("all_9_contract_specs_real_plugin_unmount_proof", func(t *testing.T) {
 			contractRunners := map[string]func(context.Context, io.Reader, io.Writer) error{
 				"plume.worktree":      builtinContractRun(vcsworktree.ContractSpec(pluginapi.Identity{ID: "plume.worktree", Version: "1.0.0"})),
-				"plume.sessions":      builtinContractRun(collabsessions.ContractSpec(pluginapi.Identity{ID: "plume.sessions", Version: "1.0.0"})),
 				"plume.spawn-session": builtinContractRun(collabspawnsession.ContractSpec(pluginapi.Identity{ID: "plume.spawn-session", Version: "1.0.0"})),
 				"plume.side-chat":     builtinContractRun(collabsidechat.ContractSpec(pluginapi.Identity{ID: "plume.side-chat", Version: "1.0.0"})),
 				"plume.subagents":     builtinContractRun(collabsubagents.ContractSpec(pluginapi.Identity{ID: "plume.subagents", Version: "1.0.0"})),
@@ -1545,20 +1501,20 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				"plume.usage":         builtinContractRun(opsusage.ContractSpec(pluginapi.Identity{ID: "plume.usage", Version: "1.0.0"})),
 				"plume.bots":          builtinContractRun(collabbots.ContractSpec(pluginapi.Identity{ID: "plume.bots", Version: "1.0.0"}, collabbots.Options{})),
 			}
-			if len(contractRunners) != 10 {
-				t.Fatalf("W35 期望覆盖 10 个内置原生视图插件，实际=%d", len(contractRunners))
+			if len(contractRunners) != 9 {
+				t.Fatalf("W35 期望覆盖 9 个内置原生视图插件，实际=%d", len(contractRunners))
 			}
 
 			keysByPlugin := make(map[string][]struct {
 				code string
 				key  pluginui.NativeViewKey
-			}, 10)
+			}, 9)
 			for _, item := range w35MountKeys {
 				keysByPlugin[item.key.PluginID] = append(keysByPlugin[item.key.PluginID], item)
 			}
 
 			var pluginSideUnmounts atomic.Int32
-			testedPlugins := make(map[string]bool, 10)
+			testedPlugins := make(map[string]bool, 9)
 
 			for pid, runStream := range contractRunners {
 				items := keysByPlugin[pid]
@@ -1639,7 +1595,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				}
 				peer.close()
 			}
-			if len(testedPlugins) != 10 || pluginSideUnmounts.Load() != 21 {
+			if len(testedPlugins) != 9 || pluginSideUnmounts.Load() != 20 {
 				t.Fatalf("W35-direct 插件侧真实卸载统计不完整: plugins=%d unmounts=%d", len(testedPlugins), pluginSideUnmounts.Load())
 			}
 
@@ -1792,7 +1748,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			pal.Reduced = true
 			tt := ui.NewTester(func() {
 				theme.Bind(ui.NewSignal(pal))
-				ext.BuildRailPage(locales.Messages{}, surfID, 640, 400)
+				ext.BuildRailPage(surfID, 640, 400)
 			}, 640, 400)
 			defer tt.Close()
 			tt.Frame()

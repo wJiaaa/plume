@@ -12,7 +12,6 @@ import (
 	diagpanel "plume/internal/app/panel/frame/diagnostics"
 	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/runtime/bgjobs"
@@ -35,7 +34,7 @@ func (c *Controller) openTasksPanel(locateJobID string) {
 }
 
 func (c *Controller) copyDiagText(text string) {
-	if uiCtx := currentUIContext(); uiCtx != nil {
+	if uiCtx := c.activePanelUICtx(); uiCtx != nil {
 		uiCtx.WriteClipboard(text)
 	} else if c.app.Host.WriteClipboardText != nil {
 		c.app.Host.WriteClipboardText(text)
@@ -92,15 +91,15 @@ func (c *Controller) tasksHost(shown bool) diagpanel.TasksHost {
 		SessionLabel:        sessionLabel,
 		Terminals:           terms,
 		BuildTerminal:       buildTerm,
-		RunningStyle:        func() string { return c.app.SettingsSignals().RunningIndicator.Get() },
-		Revision:            c.app.Signals.Signal(kit.DomainPanel),
+		RunningStyle:        c.app.Prefs.RunningIndicatorStyle,
+		Revision:            c.app.PanelSignals().FrameRev,
 		OnDiscoverEndpoints: c.discoverJobEndpointsAsync,
 		OnStopJob: func(_, jobID string, force bool) error {
 			if c.app.RT == nil || c.app.RT.Ext == nil || c.app.RT.Ext.BgJobs == nil {
 				return nil
 			}
 			err := c.app.RT.Ext.BgJobs.Kill(jobID, force)
-			c.dispatchDiagUI(func() { c.app.Signals.Notify(kit.DomainPanel) })
+			c.dispatchDiagUI(func() { c.app.PanelSignals().BumpFrame() })
 			return err
 		},
 		OnOpenSubagent: c.openSubagentFromTasks,
@@ -280,17 +279,17 @@ func (c *Controller) stopSubagentFromTasks(taskID string) error {
 			c.host.StopSession(id)
 		}
 	}
-	c.dispatchDiagUI(func() { c.app.Signals.Notify(kit.DomainPanel) })
+	c.dispatchDiagUI(func() { c.app.PanelSignals().BumpFrame() })
 	return nil
 }
 
 func (c *Controller) discoverJobEndpointsAsync(sessionID string, jobs []bgjobs.JobSnapshot) {
-	discoverJobEndpointsForApp(c.app.RT, &c.app.Signals, &c.app.AgentRuntime, sessionID, jobs)
+	discoverJobEndpointsForApp(c.app.RT, c.app.PanelSignals(), &c.app.AgentRuntime, sessionID, jobs)
 }
 
 func discoverJobEndpointsForApp(
 	rt *state.Runtime,
-	signals *kit.UISignals,
+	panelSig *state.PanelReactiveSignals,
 	agentRuntime *state.AgentRuntimeState,
 	sessionID string,
 	jobs []bgjobs.JobSnapshot,
@@ -299,16 +298,12 @@ func discoverJobEndpointsForApp(
 		return
 	}
 	notifyPanel := func() {
-		if signals != nil {
-			signals.Notify(kit.DomainPanel)
+		if panelSig != nil {
+			panelSig.BumpFrame()
 		}
 	}
 	if len(jobs) == 0 {
 		agentRuntime.JobsPanel.SetEndpoints(sessionID, map[string][]bgjobs.ServiceEndpoint{}, "", time.Now())
-		if uiCtx := currentUIContext(); uiCtx != nil {
-			uiCtx.Post(notifyPanel)
-			return
-		}
 		notifyPanel()
 		return
 	}

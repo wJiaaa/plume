@@ -303,10 +303,10 @@ func renderScriptMenuRow(key string, sc scripts.ProjectScript, ctx ProviderConte
 		runBtn.Children(func() {
 			isRunning := ctx.RunningScript != nil && ctx.RunningScript.ScriptID == sc.ID && sc.ID != ""
 			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-				ui.Icon(ic.ScriptIcon(sc.Icon)).Style(s.Width(14), s.Height(14), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.NoShrink(true))
+				ui.Icon(ic.ScriptIcon(sc.Icon)).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 				ui.Text(sc.Name).Style(
 					s.FontSize(theme.FontTitle),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 					s.SingleLine(true),
 					s.Grow(1),
 					s.MinWidth(0),
@@ -314,7 +314,7 @@ func renderScriptMenuRow(key string, sc scripts.ProjectScript, ctx ProviderConte
 				if isRunning {
 					ui.Box().Style(
 						s.Width(6), s.Height(6), s.Radius(3), s.NoShrink(true),
-						s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })),
+						s.Background(s.Palette.Success),
 					)
 				}
 			})

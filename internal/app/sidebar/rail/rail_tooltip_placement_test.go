@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 func hoverAndFindTooltip(t *testing.T, tester *ui.Tester, targetLabel string) (btn, tip ui.AccessInfo) {
@@ -50,7 +51,7 @@ func TestSidebarAndTopToolbarTooltipPlacement(t *testing.T) {
 			ToggleCmdK:         func() {},
 			ToggleSidebarClean: func() {},
 		}
-		p := kit.PlumePalette(dark, state.AccentPresets[0].Color, 0.5)
+		p := theme.Compute(dark, state.AccentPresets[0].Color, 0.5)
 		p.Reduced = true
 
 		tester := ui.NewTester(func() {

@@ -14,7 +14,6 @@ import (
 	viewssidechat "plume/internal/app/pluginviews/collab/sidechat"
 	viewssubagents "plume/internal/app/pluginviews/collab/subagents"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	"plume/internal/ui/engines/pluginsurface"
@@ -31,7 +30,7 @@ func collabChildPaneID(v pluginsurface.View, fallback string) string {
 
 func mountOwnedChildPane(a *state.App, v pluginsurface.View, childID string, allowRebind bool, onOwned func()) {
 	ui.DynamicOn(func() bool {
-		_ = a.Signals.Signal(kit.DomainSidebar).Get()
+		_ = a.SidebarSignals().WatchSessions()
 		return CollabVerifyChildOwnership(a, v, childID, allowRebind)
 	}, func(owned bool) {
 		if owned {
@@ -185,7 +184,8 @@ func CollabSideChatChildPair(
 		if p.Composer.InputHandle.Valid() {
 			p.Composer.InputHandle.Focus()
 		}
-		a.Signals.Notify(kit.DomainPanel, kit.DomainComposer)
+		a.PanelSignals().BumpFrame()
+		p.EnsureComposer().ComposerSignals().BumpDraft()
 		return true
 	}
 	return buildChild, addQuote

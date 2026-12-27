@@ -10,11 +10,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 func assertCleanSessionSignals(t *testing.T, tester *ui.Tester) {
@@ -130,8 +130,13 @@ func TestSessionHoverCardOmitsPluginGridAndShowsMinimalSummary(t *testing.T) {
 	a.SessionList.HoverCard.ShownKind = state.HoverCardSession
 	a.SessionList.HoverCard.ShownID = parentSum.ID
 	a.SessionList.HoverCard.ShownRect = ui.Rect{X: 10, Y: 40, W: 220, H: 32}
+	a.SidebarSignals().ApplyHoverCard(
+		a.SessionList.HoverCard.ShownKind,
+		a.SessionList.HoverCard.ShownID,
+		a.SessionList.HoverCard.ShownRect,
+	)
 
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
@@ -194,7 +199,7 @@ func TestHasRunningSessionOrSubsessionsDetectsHiddenChildrenAndDisablesMove(t *t
 		FromPoint: true,
 		Point:     ui.Point{X: 120, Y: 60},
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	tester := ui.NewTester(func() {
 		BuildSessionMenu(a, nil)

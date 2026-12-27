@@ -22,7 +22,7 @@ func newEngineLockTestApp() *state.App {
 			{Id: "eng-com-plumeai-codex-codex/gpt-5-codex", ProviderID: "eng-com-plumeai-codex-codex", Provider: "Codex CLI", ModelID: "gpt-5-codex", Name: "GPT-5 Codex", ManagedBy: "com.plumeai.codex", PluginID: "com.plumeai.codex", AgentID: "codex", EngineCaps: lockedCaps},
 			{Id: "eng-com-plumeai-codex-codex/gpt-5-codex-mini", ProviderID: "eng-com-plumeai-codex-codex", Provider: "Codex CLI", ModelID: "gpt-5-codex-mini", Name: "GPT-5 Codex Mini", ManagedBy: "com.plumeai.codex", PluginID: "com.plumeai.codex", AgentID: "codex", EngineCaps: lockedCaps},
 		},
-		Prefs: state.Preferences{Model: "magpie/claude-sonnet"},
+		Prefs: state.NewPrefsStore(state.Preferences{Model: "magpie/claude-sonnet"}),
 	}
 	a.EnsurePanes()
 	return a
@@ -30,7 +30,7 @@ func newEngineLockTestApp() *state.App {
 
 func TestEmptySessionAllowsAnyEngineOrNativeSwitch(t *testing.T) {
 	a := newEngineLockTestApp()
-	a.Sessions = []session.Summary{{ID: "s-empty", Model: "magpie/claude-sonnet", MessageCount: 0}}
+	a.ReplaceSessionList([]session.Summary{{ID: "s-empty", Model: "magpie/claude-sonnet", MessageCount: 0}})
 	a.CurrentID = "s-empty"
 	a.Composer.Panes.Primary.SessionID = "s-empty"
 	a.ModelIdx = 0
@@ -52,10 +52,10 @@ func TestEmptySessionAllowsAnyEngineOrNativeSwitch(t *testing.T) {
 
 func TestStartedPluginEngineSessionLocksToSameEngineOnly(t *testing.T) {
 	a := newEngineLockTestApp()
-	a.Sessions = []session.Summary{
+	a.ReplaceSessionList([]session.Summary{
 		{ID: "s-agy", Model: a.Models[2].Id, MessageCount: 2},
 		{ID: "s-codex", Model: a.Models[4].Id, MessageCount: 1},
-	}
+	})
 	a.CurrentID = "s-agy"
 	a.Composer.Panes.Primary.SessionID = "s-agy"
 	a.ModelIdx = 2
@@ -74,11 +74,11 @@ func TestStartedPluginEngineSessionLocksToSameEngineOnly(t *testing.T) {
 	}
 
 	// 3. ConfirmModelSwitchAndResend 也必须拦截跨引擎切换。
-	a.MainWindow().Confirms.ModelSwitch = &state.ModelSwitchConfirmState{
+	a.MainWindow().Confirms.SetModelSwitch(&state.ModelSwitchConfirmState{
 		SessionID: "s-agy",
 		ModelID:   a.Models[4].Id,
 		ModelIdx:  4,
-	}
+	})
 	ConfirmModelSwitchAndResend(a, nil)
 	if got, _ := a.ModelForSession("s-agy"); got.Id != a.Models[3].Id {
 		t.Fatalf("确认重发路径也必须拦截跨引擎切换，got=%q", got.Id)
@@ -119,7 +119,7 @@ func TestStartedPluginEngineSessionLocksToSameEngineOnly(t *testing.T) {
 
 func TestStartedNativeSessionAllowsNativeSwitchButBlocksExternalEngines(t *testing.T) {
 	a := newEngineLockTestApp()
-	a.Sessions = []session.Summary{{ID: "s-native", Model: a.Models[0].Id, MessageCount: 3}}
+	a.ReplaceSessionList([]session.Summary{{ID: "s-native", Model: a.Models[0].Id, MessageCount: 3}})
 	a.CurrentID = "s-native"
 	a.Composer.Panes.Primary.SessionID = "s-native"
 	a.ModelIdx = 0
@@ -158,7 +158,7 @@ func TestStartedNativeSessionAllowsNativeSwitchButBlocksExternalEngines(t *testi
 
 func TestStartedSessionWithUninstalledEngineDoesNotDeadlock(t *testing.T) {
 	a := newEngineLockTestApp()
-	a.Sessions = []session.Summary{{ID: "s-orphan", Model: "eng-removed-plugin/m1", MessageCount: 2}}
+	a.ReplaceSessionList([]session.Summary{{ID: "s-orphan", Model: "eng-removed-plugin/m1", MessageCount: 2}})
 	a.CurrentID = "s-orphan"
 	a.Composer.Panes.Primary.SessionID = "s-orphan"
 	a.ModelIdx = 0
@@ -183,7 +183,7 @@ func TestExternalEngineWithoutSessionLockRemainsUnlocked(t *testing.T) {
 		EngineCaps: pluginapi.EngineCapabilities{SessionLock: false},
 	})
 	statelessIdx := len(a.Models) - 1
-	a.Sessions = []session.Summary{{ID: "s-free", Model: a.Models[statelessIdx].Id, MessageCount: 3}}
+	a.ReplaceSessionList([]session.Summary{{ID: "s-free", Model: a.Models[statelessIdx].Id, MessageCount: 3}})
 	a.CurrentID = "s-free"
 	a.Composer.Panes.Primary.SessionID = "s-free"
 	a.ModelIdx = statelessIdx
@@ -217,7 +217,7 @@ func TestStartedPluginEngineSeparatesDistinctAgentsUnderSamePlugin(t *testing.T)
 		EngineCaps: lockedCaps,
 	})
 	claudeIdx := len(a.Models) - 1
-	a.Sessions = []session.Summary{{ID: "s-agy-agent", Model: a.Models[2].Id, MessageCount: 2}}
+	a.ReplaceSessionList([]session.Summary{{ID: "s-agy-agent", Model: a.Models[2].Id, MessageCount: 2}})
 	a.CurrentID = "s-agy-agent"
 	a.Composer.Panes.Primary.SessionID = "s-agy-agent"
 	a.ModelIdx = 2
@@ -236,7 +236,7 @@ func TestStartedPluginEngineSeparatesDistinctAgentsUnderSamePlugin(t *testing.T)
 
 func TestStartedSessionAutoUnlocksAfterPluginUninstall(t *testing.T) {
 	a := newEngineLockTestApp()
-	a.Sessions = []session.Summary{{ID: "s-codex-live", Model: a.Models[4].Id, MessageCount: 4}}
+	a.ReplaceSessionList([]session.Summary{{ID: "s-codex-live", Model: a.Models[4].Id, MessageCount: 4}})
 	a.CurrentID = "s-codex-live"
 	a.Composer.Panes.Primary.SessionID = "s-codex-live"
 	a.ModelIdx = 4

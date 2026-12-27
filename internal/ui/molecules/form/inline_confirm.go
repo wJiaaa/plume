@@ -75,7 +75,7 @@ func InlineConfirm(spec InlineConfirmSpec) {
 		}).Children(func() {
 			ui.Text(spec.Question).Style(
 				s.FontSize(theme.FontBody), s.LineHeight(1.35), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			)
 			action.Button(action.ButtonSpec{Key: spec.Key + "-cancel", Label: spec.CancelLabel, Tone: action.ToneGhost, Size: action.SizeSM, OnClick: cancel})
 			action.Button(action.ButtonSpec{Key: spec.Key + "-ok", Label: spec.ConfirmLabel, Tone: action.ToneDanger, Size: action.SizeSM, OnClick: confirm}).AutoFocus()

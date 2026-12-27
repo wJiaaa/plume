@@ -67,7 +67,7 @@ func TestSendDiffCommentsValidationBlankPageAndDirectSubmitWithoutHostBounce(t *
 
 	// 2. 欢迎页空白草稿（sessionID == ""）按当前项目草稿身份定位：已有草稿时只追加一次并保留原附件/引用。
 	a.Projects = []project.Project{{ID: "proj-a", Name: "A", Path: t.TempDir()}}
-	a.Prefs.SelectedProjectID = "proj-a"
+	a.Prefs.SetSelectedProjectID("proj-a")
 	a.CurrentID = ""
 	a.ActivePane().SessionID = ""
 	att := state.PendingAttachment{Id: "att-w1", Name: "spec.md", SourcePath: "/tmp/spec.md"}
@@ -97,7 +97,7 @@ func TestSendDiffCommentsValidationBlankPageAndDirectSubmitWithoutHostBounce(t *
 		t.Fatal(err)
 	}
 	view := &state.SessionView{Id: sum.ID}
-	a.Sessions = []session.Summary{sum}
+	a.ReplaceSessionList([]session.Summary{sum})
 	a.Views[sum.ID] = view
 	a.CurrentID = sum.ID
 	a.ActivePane().SessionID = sum.ID
@@ -130,7 +130,7 @@ func TestSendDiffCommentsValidationBlankPageAndDirectSubmitWithoutHostBounce(t *
 	// 4. 欢迎页空框直投（sessionID == "" && CurrentID == ""）：直接创建草稿发轮并只弹 1 次成功提示。
 	a.CurrentID = ""
 	a.ActivePane().SessionID = ""
-	a.Draft = nil
+	a.DiscardDraftView(nil)
 	a.Composer.Input = ""
 	a.Composer.Attachments = nil
 	a.Composer.Quotes = nil
@@ -143,7 +143,7 @@ func TestSendDiffCommentsValidationBlankPageAndDirectSubmitWithoutHostBounce(t *
 		mu.Lock()
 		n := len(executed)
 		mu.Unlock()
-		return n == 2 && a.Draft == nil
+		return n == 2 && a.DraftView() == nil
 	})
 	if got := hasToastWithTitle(a, locales.GitP8CommentsSentToast(1), "success"); got != 1 {
 		t.Fatalf("欢迎页空框直投应精确推送 1 次成功提示，got=%d toasts=%+v", got, a.PendingToasts)
@@ -177,7 +177,7 @@ func TestRejectedSubmitNeverFalselyAcceptsAndPreservesDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	view := &state.SessionView{Id: sum.ID}
-	a.Sessions = []session.Summary{sum}
+	a.ReplaceSessionList([]session.Summary{sum})
 	a.Views[sum.ID] = view
 	a.CurrentID = sum.ID
 	a.ActivePane().SessionID = sum.ID
@@ -334,7 +334,7 @@ func TestTargetSwitchRestoredDraftAppendsOnceAndLoadingNeverCrossDelivers(t *tes
 		HarnessID:       engModel.EngineMeta().HarnessID(),
 	}
 
-	a.Sessions = []session.Summary{sOther, sTarget, sLoading, sHiddenChild}
+	a.ReplaceSessionList([]session.Summary{sOther, sTarget, sLoading, sHiddenChild})
 	a.Views[sOther.ID] = &state.SessionView{Id: sOther.ID}
 	a.Views[sTarget.ID] = &state.SessionView{Id: sTarget.ID}
 	a.Views[sLoading.ID] = &state.SessionView{Id: sLoading.ID, Loading: true}
@@ -432,7 +432,7 @@ func TestAsyncComposerExpandChecksOriginPaneSessionDraftAndEmitsToastOnce(t *tes
 	}
 	v1 := &state.SessionView{Id: s1.ID}
 	v2 := &state.SessionView{Id: s2.ID}
-	a.Sessions = []session.Summary{s1, s2}
+	a.ReplaceSessionList([]session.Summary{s1, s2})
 	a.Views[s1.ID] = v1
 	a.Views[s2.ID] = v2
 	a.CurrentID = s1.ID

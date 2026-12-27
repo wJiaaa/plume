@@ -3,7 +3,7 @@
 //  2. 中途折返：open 进行中立即切 close 从实时视觉宽度平滑折返，绝不跳到终点再回飞；
 //  3. 延迟目标矩形：open 启动后次帧补齐 To 矩形能自动 SetTarget 并完成过渡；
 //  4. seenPart 滚动视口裁切、完全滚出视口降级淡出、缺失目标矩形超时防空转与 ReduceMotion 瞬切；
-//  5. 全链路零 Untracked、零 OwnedWrites、零 StaticEffects（含静态 theme.With 与全静态入参）。
+//  5. 全链路零 Untracked、零 OwnedWrites、零 StaticEffects（含静态 theme.Bind(theme.StaticReader) 与全静态入参）。
 package lightbox
 
 import (
@@ -66,21 +66,20 @@ func TestImageFlightOpenMidReverseCloseAndPixelTrajectory(t *testing.T) {
 	var settled []string
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell)).Children(func() {
-				ImageFlight(ImageFlightSpec{
-					Key:       "test-flight",
-					Phase:     phaseSig.Get,
-					FlightKey: fkeySig.Get,
-					Source:    func() ui.ImageSource { return bmp },
-					From:      fromSig.Get,
-					To:        toSig.Get,
-					Overlay:   true,
-					ZIndex:    4,
-					OnSettled: func(phase string) {
-						settled = append(settled, phase)
-					},
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell)).Children(func() {
+			ImageFlight(ImageFlightSpec{
+				Key:       "test-flight",
+				Phase:     phaseSig.Get,
+				FlightKey: fkeySig.Get,
+				Source:    func() ui.ImageSource { return bmp },
+				From:      fromSig.Get,
+				To:        toSig.Get,
+				Overlay:   true,
+				ZIndex:    4,
+				OnSettled: func(phase string) {
+					settled = append(settled, phase)
+				},
 			})
 		})
 	}, 900, 640)
@@ -196,22 +195,21 @@ func TestImageFlightDeferredTargetClipOffscreenTimeoutAndReduceMotion(t *testing
 	var settled []string
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell)).Children(func() {
-				ImageFlight(ImageFlightSpec{
-					Key:          "test-flight-edge",
-					Phase:        phaseSig.Get,
-					FlightKey:    fkeySig.Get,
-					Source:       func() ui.ImageSource { return bmp },
-					From:         fromSig.Get,
-					To:           toSig.Get,
-					ClipViewport: clipSig.Get,
-					Reduced:      reducedSig.Get,
-					Overlay:      false,
-					OnSettled: func(phase string) {
-						settled = append(settled, phase)
-					},
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell)).Children(func() {
+			ImageFlight(ImageFlightSpec{
+				Key:          "test-flight-edge",
+				Phase:        phaseSig.Get,
+				FlightKey:    fkeySig.Get,
+				Source:       func() ui.ImageSource { return bmp },
+				From:         fromSig.Get,
+				To:           toSig.Get,
+				ClipViewport: clipSig.Get,
+				Reduced:      reducedSig.Get,
+				Overlay:      false,
+				OnSettled: func(phase string) {
+					settled = append(settled, phase)
+				},
 			})
 		})
 	}, 800, 600)
@@ -292,12 +290,11 @@ func TestImageFlightDeferredTargetClipOffscreenTimeoutAndReduceMotion(t *testing
 func TestImageFlightStaticPropsZeroStaticEffects(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				ImageFlight(ImageFlightSpec{
-					Key:   "static-flight",
-					Phase: func() string { return ImageFlightPhaseIdle },
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ImageFlight(ImageFlightSpec{
+				Key:   "static-flight",
+				Phase: func() string { return ImageFlightPhaseIdle },
 			})
 		})
 	}, 320, 240)
@@ -325,20 +322,19 @@ func TestImageFlightConditionalMountSameFrameTarget(t *testing.T) {
 	var settled []string
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell)).Children(func() {
-				ui.Show(mountedSig.Get, func() {
-					ImageFlight(ImageFlightSpec{
-						Key:     "cond-mount-flight",
-						Phase:   func() string { return ImageFlightPhaseOpen },
-						Source:  func() ui.ImageSource { return bmp },
-						From:    fromSig.Get,
-						To:      toSig.Get,
-						Overlay: true,
-						OnSettled: func(phase string) {
-							settled = append(settled, phase)
-						},
-					})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell)).Children(func() {
+			ui.Show(mountedSig.Get, func() {
+				ImageFlight(ImageFlightSpec{
+					Key:     "cond-mount-flight",
+					Phase:   func() string { return ImageFlightPhaseOpen },
+					Source:  func() ui.ImageSource { return bmp },
+					From:    fromSig.Get,
+					To:      toSig.Get,
+					Overlay: true,
+					OnSettled: func(phase string) {
+						settled = append(settled, phase)
+					},
 				})
 			})
 		})

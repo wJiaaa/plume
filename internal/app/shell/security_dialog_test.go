@@ -88,25 +88,23 @@ func TestStorageAndArchivedBatchConfirmDialogs(t *testing.T) {
 
 	// 1. 按天数清理与按日期区间清理必须先弹确认框，不直接删库。
 	setstorage.RequestPurgeSessionsOlderThan(&h.app.App, &h.app.settings.storage, 30)
-	if h.app.MainWindow().Confirms.StoragePurge == nil || !deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
+	if h.app.MainWindow().Confirms.PeekStoragePurge() == nil || !deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
 		t.Fatal("按天数清理必须先弹出确认弹窗并触发模态拦截")
 	}
-	h.app.MainWindow().Confirms.StoragePurge = nil
+	h.app.MainWindow().Confirms.SetStoragePurge(nil)
 
 	now := time.Now().In(time.Local)
 	h.app.Settings.StorageDateStart = now.AddDate(0, 0, -6).Format("2006-01-02")
 	h.app.Settings.StorageDateEnd = now.Format("2006-01-02")
 	setstorage.RequestPurgeSessionsInDateRange(&h.app.App, &h.app.settings.storage)
-	if h.app.MainWindow().Confirms.StoragePurge == nil || h.app.MainWindow().Confirms.StoragePurge.Start != h.app.Settings.StorageDateStart {
-		t.Fatalf("按日期区间清理必须先弹出确认弹窗，got=%+v", h.app.MainWindow().Confirms.StoragePurge)
+	if h.app.MainWindow().Confirms.PeekStoragePurge() == nil || h.app.MainWindow().Confirms.PeekStoragePurge().Start != h.app.Settings.StorageDateStart {
+		t.Fatalf("按日期区间清理必须先弹出确认弹窗，got=%+v", h.app.MainWindow().Confirms.PeekStoragePurge())
 	}
-	h.app.MainWindow().Confirms.StoragePurge = nil
+	h.app.MainWindow().Confirms.SetStoragePurge(nil)
 
 	// 2. 已归档批量删除必须先挂起确认列表，点击确认后才真正删除。
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecArchived
-	h.app.MainWindow().Confirms.ArchivedBatchDeleteIDs = []string{s1.ID, s2.ID}
-	h.app.Signals.Notify()
+	h.app.OpenSettings(state.SecArchived)
+	h.app.MainWindow().Confirms.SetArchivedBatchDeleteIDs([]string{s1.ID, s2.ID})
 	if !deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
 		t.Fatal("已归档批量删除确认弹窗应计入 hasModalBackdropOpen")
 	}
@@ -144,7 +142,7 @@ func TestModelSwitchResendPreservesImageAndNoDuplicate(t *testing.T) {
 
 	h.app.ModelIdx = 0
 	chatmodelmenu.ChooseModel(&h.app.App, &h.app.chat.modelmenu, 1)
-	if h.app.MainWindow().Confirms.ModelSwitch == nil {
+	if h.app.MainWindow().Confirms.PeekModelSwitch() == nil {
 		t.Fatal("连接中切换模型应弹出确认框")
 	}
 	chatmodelmenu.ConfirmModelSwitchAndResend(&h.app.App, &h.app.chat.modelmenu)
@@ -230,10 +228,10 @@ func TestTerminalLinksProcessNameAndRename(t *testing.T) {
 
 	// 3. 终端自定义重命名弹窗与提交生效。
 	panelterminal.OpenRenameDialog(&h.app.App, &h.app.panels.terminal, tab.ID)
-	if h.app.MainWindow().Confirms.TerminalRename == nil || !deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
+	if h.app.MainWindow().Confirms.PeekTerminalRename() == nil || !deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
 		t.Fatal("打开终端重命名弹窗后应置位 terminalRename 并触发模态拦截")
 	}
-	h.app.MainWindow().Confirms.TerminalRename.Draft = "后端服务"
+	h.app.MainWindow().Confirms.PeekTerminalRename().Draft = "后端服务"
 	panelterminal.CommitTerminalRename(&h.app.App, &h.app.panels.terminal)
 	if got := panelterminal.TabDisplayLabel(&h.app.panels.terminal, tab.ID, locales.In("zh-Hans")); got != "后端服务" {
 		t.Fatalf("提交终端重命名后 customTitle 应更新，got=%q", got)
@@ -262,7 +260,7 @@ func TestToastGroupingSidebarAnchorsAndStores(t *testing.T) {
 	projDir := t.TempDir()
 	proj := project.Project{ID: "p-collapse", Name: "Demo", Path: projDir, Folders: []string{projDir}}
 	h.app.Projects = []project.Project{proj}
-	h.app.Prefs.CollapseProjectOnArchive = true
+	h.app.Prefs.SetCollapseProjectOnArchive(true)
 	s := seedTestSession(t, h, "唯一会话", []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}}})
 	h.settle()
 	moved, err := h.store.MoveToProject(context.Background(), s.ID, proj.ID, projDir)
@@ -282,15 +280,18 @@ func TestToastGroupingSidebarAnchorsAndStores(t *testing.T) {
 	// 3. 项目编辑名允许清空不回弹。
 	h.app.Workspace.ProjectFoldersModal = proj.ID
 	h.app.Workspace.ProjectEditName = ""
-	h.app.Signals.Notify()
+	h.app.SidebarSignals().BumpProjects()
+	h.notifyAll()
 	h.tester.Frame()
 	if h.app.Workspace.ProjectEditName != "" {
 		t.Fatalf("清空项目编辑名输入框后不应在渲染期强制回填旧名，got=%q", h.app.Workspace.ProjectEditName)
 	}
 	h.app.Workspace.ProjectFoldersModal = ""
+	h.app.SidebarSignals().BumpProjects()
 
 	// 4. 独立会话窗口与主窗口草稿双向同步。
-	h.app.CurrentID = s.ID
+	h.app.CommitActiveSession(s.ID)
+	h.app.SyncStageNav()
 	h.app.Composer.Input = "主窗草稿"
 	h.app.sessions.SaveCurrentDraft()
 	if entry := h.app.SavedSessionDraft(s.ID); entry.Text != "主窗草稿" {

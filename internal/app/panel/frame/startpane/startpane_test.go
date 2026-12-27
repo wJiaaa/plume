@@ -17,7 +17,6 @@ import (
 
 	"plume/internal/app/panel/frame/startpane"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -166,7 +165,7 @@ func TestStartPaneCenteredLayoutAndAll11SectionsAndMenus(t *testing.T) {
 			OpenPluginMarket:    func() { openedMarket = true },
 		}
 
-		p := kit.PlumePalette(dark, state.AccentPresets[0].Color, 0.5)
+		p := theme.Compute(dark, state.AccentPresets[0].Color, 0.5)
 		p.Reduced = true
 
 		const winW, winH = 820, 760

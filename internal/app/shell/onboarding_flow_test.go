@@ -15,7 +15,6 @@ import (
 
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskonboarding "plume/internal/app/desktop/onboarding"
-	"plume/internal/ui/engines/backdrop/liquidglass"
 )
 
 func TestShellOnboardingReplayAndModalGuard(t *testing.T) {
@@ -23,12 +22,12 @@ func TestShellOnboardingReplayAndModalGuard(t *testing.T) {
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.Frame()
 
-	if h.app.MainWindow().OnboardingOpen {
+	if h.app.MainWindow().IsOnboardingOpen() {
 		t.Fatal("测试夹具默认构造不应阻塞主窗口")
 	}
 
 	// 经「设置 › 通用」重看引导入口改为重播 3D 新开场，关闭设置且不再弹旧玻璃开始页。
-	h.app.Settings.SettingsOpen = true
+	h.app.OpenSettings("")
 	h.tester.Frame()
 	if h.app.settings.dialog.OpenOnboarding == nil {
 		t.Fatal("settings.dialog.Host.OpenOnboarding 未装配")
@@ -46,7 +45,7 @@ func TestShellOnboardingReplayAndModalGuard(t *testing.T) {
 	if h.app.Settings.SettingsOpen {
 		t.Fatal("重播新开场应先关闭设置弹窗")
 	}
-	if h.app.MainWindow().OnboardingOpen {
+	if h.app.MainWindow().IsOnboardingOpen() {
 		t.Fatal("设置页重看引导不应再弹出旧液态玻璃开始页")
 	}
 
@@ -54,8 +53,8 @@ func TestShellOnboardingReplayAndModalGuard(t *testing.T) {
 	deskonboarding.Open(&h.app.desktop.onboarding, &h.app.onboarding, h.now())
 	h.tester.Frame()
 
-	if !h.app.MainWindow().OnboardingOpen || h.app.Settings.SettingsOpen {
-		t.Fatalf("直接打开旧开始页应关闭设置并激活 Onboarding: onboarding=%v settings=%v", h.app.MainWindow().OnboardingOpen, h.app.Settings.SettingsOpen)
+	if !h.app.MainWindow().IsOnboardingOpen() || h.app.Settings.SettingsOpen {
+		t.Fatalf("直接打开旧开始页应关闭设置并激活 Onboarding: onboarding=%v settings=%v", h.app.MainWindow().IsOnboardingOpen(), h.app.Settings.SettingsOpen)
 	}
 	if h.app.onboarding.Phase != deskonboarding.PhaseLaunch {
 		t.Fatalf("打开后应直接进入 PhaseLaunch，实际 %v", h.app.onboarding.Phase)
@@ -82,7 +81,7 @@ func TestShellOnboardingReplayAndModalGuard(t *testing.T) {
 	if deskonboarding.IsActive(&h.app.desktop.onboarding, &h.app.onboarding) {
 		t.Fatal("全屏液态玻璃波面转场结束后应完整关闭开始页并露出主工作台")
 	}
-	if !h.app.Prefs.OnboardingCompleted {
+	if !h.app.Prefs.OnboardingCompleted() {
 		t.Fatal("完成开始页后应持久化 Prefs.OnboardingCompleted=true")
 	}
 	if deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
@@ -130,14 +129,14 @@ func TestGenerateOnboardingVisualSheet(t *testing.T) {
 		}),
 		capture(22, func(h *harness) {
 			// 2. 深色静置开始页
-			h.app.Prefs.Theme = string(mygo.ThemeDark)
+			h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 			h.tester.SetDark(true)
 		}),
 		capture(22, func(h *harness) {
 			// 3. 深色亮蓝 ✓ 确认态
-			h.app.Prefs.Theme = string(mygo.ThemeDark)
+			h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 			h.tester.SetDark(true)
-			h.app.onboarding.Slide.Phase = liquidglass.SlideSuccess
+			h.app.onboarding.Slide.Phase = deskonboarding.SlideSuccess
 			h.app.onboarding.Slide.PhaseStart = h.now()
 			h.app.onboarding.Slide.Pos.X = 288
 			h.app.onboarding.Slide.Press.X = 1

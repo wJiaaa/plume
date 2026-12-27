@@ -222,18 +222,18 @@ func (c *dispatchController) buildPendingCard() {
 	).Children(func() {
 		ui.Row().Key(c.cardKey+"-hdr").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 			ui.Icon(icons.Forward).Style(
-				s.Width(14), s.Height(14), s.TextColor(theme.ColorOf(c.r, palMuted)), s.NoShrink(true),
+				s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true),
 			)
 			ui.Text(titleFn).Style(
 				s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
-				s.TextColor(theme.ColorOf(c.r, palInk)), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
+				s.TextColor(s.Palette.Text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 			)
 		})
 
 		ui.Show(func() bool { return instFn() != "" }, func() {
 			ui.Text(instFn).Style(
 				s.Margin(2, 0, 0, 0), s.FontSize(theme.FontCaption),
-				s.LineHeight(1.45), s.TextColor(theme.ColorOf(c.r, palMuted)), s.MaxLines(3),
+				s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted), s.MaxLines(3),
 			).Tooltip(instFn)
 		})
 
@@ -331,7 +331,7 @@ func (c *dispatchController) buildResolvedRow(targetID, dest string, canJump boo
 			})
 			ui.Show(isFailed, func() {
 				ui.Text(textDispatchStatusFailed).Style(
-					s.FontSize(13), s.TextColor(theme.ColorOf(c.r, palDanger)),
+					s.FontSize(13), s.TextColor(s.Palette.Danger),
 					s.Margin(0, 0, 0, 2), s.SingleLine(true), s.NoShrink(true),
 				)
 			})
@@ -410,7 +410,7 @@ func (c *dispatchController) recoverFailedDispatch() {
 func (c *dispatchController) buildResolvedErrorNotice() {
 	ui.Show(func() bool { return strings.TrimSpace(c.errTextSig.Get()) != "" }, func() {
 		ui.Text(c.errTextSig.Get).Key(c.cardKey+"-jump-err").Style(
-			s.FontSize(theme.FontLabel), s.TextColor(theme.ColorOf(c.r, palDanger)),
+			s.FontSize(theme.FontLabel), s.TextColor(s.Palette.Danger),
 		)
 	})
 }

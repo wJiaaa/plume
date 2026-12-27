@@ -16,7 +16,6 @@ import (
 
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -94,13 +93,20 @@ func (s *Steward) AttachRuntime(pluginRT *pluginruntime.Runtime) func() {
 			if detached.Load() || app == nil {
 				return
 			}
-			app.AgentRuntime.Steward = state.StewardBannerState{
+			app.SetStewardBanner(state.StewardBannerState{
 				Active:      active,
 				PluginID:    pluginID,
 				DisplayName: displayName,
 				RelayNotice: relayNotice,
+			})
+			for _, cp := range app.DraftPanes() {
+				if cp != nil {
+					cp.EnsureComposer().ComposerSignals().BumpDraft()
+				}
 			}
-			app.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainOverlays)
+			app.BumpChatBanner()
+			app.PluginsSignals().BumpSteward()
+			app.PluginsSignals().BumpUIMount()
 		})
 	})
 
@@ -136,12 +142,12 @@ func (s *Steward) SyncBannerFromRuntime() {
 		return
 	}
 	if st := rt.StewardState(); st.Active {
-		s.app.AgentRuntime.Steward = state.StewardBannerState{
+		s.app.SetStewardBanner(state.StewardBannerState{
 			Active:      st.Active,
 			PluginID:    st.PluginID,
 			DisplayName: st.DisplayName,
 			RelayNotice: st.RelayNotice(),
-		}
+		})
 	}
 }
 
@@ -168,7 +174,7 @@ func (s *Steward) Stop() {
 		return
 	}
 	if s.app != nil {
-		s.app.AgentRuntime.Steward = state.StewardBannerState{}
+		s.app.SetStewardBanner(state.StewardBannerState{})
 	}
 }
 

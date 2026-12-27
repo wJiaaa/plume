@@ -4,13 +4,17 @@
 package state
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 )
+
+func (a *App) bumpSessionsRev() uint64 {
+	return a.SidebarSignals().BumpList()
+}
 
 type sessionIndexCache struct {
 	rev     uint64
@@ -24,7 +28,6 @@ type sessionIndexCache struct {
 	hiddenLen    int
 	hiddenFirst  string
 	hiddenLast   string
-	hiddenSig    uint64
 	hiddenByRoot map[string][]string
 
 	allHiddenValid bool
@@ -32,7 +35,6 @@ type sessionIndexCache struct {
 	allHiddenLen   int
 	allHiddenFirst string
 	allHiddenLast  string
-	allHiddenSig   uint64
 	allHiddenByKey map[string][]string
 }
 
@@ -45,15 +47,18 @@ func cloneSummary(s session.Summary) session.Summary {
 		cp := *s.SpawnedFromMeta
 		s.SpawnedFromMeta = &cp
 	}
+	s.TitleRefresh = s.TitleRefresh.Clone()
+	s.PeerGrants = slices.Clone(s.PeerGrants)
 	return s
 }
 
 func (a *App) rebuildSessionIDIndex() {
 	n := len(a.Sessions)
+	rev := a.SessionListRevision()
 	cache := &a.SessionList.sessionIdx
 	if n == 0 {
 		cache.byID = nil
-		cache.rev = a.sessionListRevision
+		cache.rev = rev
 		cache.count = 0
 		cache.firstID = ""
 		cache.lastID = ""
@@ -74,7 +79,7 @@ func (a *App) rebuildSessionIDIndex() {
 			cache.byID[id] = i
 		}
 	}
-	cache.rev = a.sessionListRevision
+	cache.rev = rev
 	cache.count = n
 	cache.firstID = a.Sessions[0].ID
 	cache.lastID = a.Sessions[n-1].ID
@@ -89,14 +94,15 @@ func (a *App) sessionIndexByID(id string) int {
 	if n == 0 {
 		return -1
 	}
+	rev := a.SessionListRevision()
 	cache := &a.SessionList.sessionIdx
 	firstID, lastID := a.Sessions[0].ID, a.Sessions[n-1].ID
-	if cache.byID != nil && cache.rev == a.sessionListRevision && cache.count == n && cache.firstID == firstID && cache.lastID == lastID {
+	if cache.byID != nil && cache.rev == rev && cache.count == n && cache.firstID == firstID && cache.lastID == lastID {
 		if idx, ok := cache.byID[id]; ok {
 			if idx >= 0 && idx < n && a.Sessions[idx].ID == id {
 				return idx
 			}
-		} else if a.sessionListRevision > 0 {
+		} else if rev > 0 {
 			// 生产路径的 a.Sessions 变更全部经授权方法推进 revision，未命中可直接 O(1) 返回。
 			return -1
 		}
@@ -106,20 +112,6 @@ func (a *App) sessionIndexByID(id string) int {
 		return idx
 	}
 	return -1
-}
-
-func (a *App) hiddenSubsessionStructuralSig() uint64 {
-	h := uint64(14695981039346656037)
-	for i := range a.Sessions {
-		s := a.Sessions[i]
-		h = kit.FnvMixString(h, s.ID)
-		h = kit.FnvMixBool(h, s.Archived)
-		h = kit.FnvMixString(h, s.ParentSessionID)
-		h = kit.FnvMixString(h, s.Owner)
-		h = kit.FnvMixString(h, s.ForkedFrom)
-		h = kit.FnvMixString(h, s.SpawnOriginID())
-	}
-	return h
 }
 
 func (a *App) topLevelAncestorID(s session.Summary) string {
@@ -134,28 +126,19 @@ func (a *App) topLevelAncestorID(s session.Summary) string {
 }
 
 // ActiveHiddenSubsessionIDs 返回归属指定顶层根会话的全部未归档隐藏子会话 ID 列表。
-// 内部按 sessionListRevision 懒构建倒排索引，消除侧栏逐行全表扫描的 O(R×S) 开销。
+// 内部按 SessionListRevision 懒构建倒排索引，消除侧栏逐行全表扫描的 O(R×S) 开销。
 func (a *App) ActiveHiddenSubsessionIDs(rootID string) []string {
 	if a == nil || rootID == "" || len(a.Sessions) == 0 {
 		return nil
 	}
 	n := len(a.Sessions)
+	rev := a.SessionListRevision()
 	firstID, lastID := a.Sessions[0].ID, a.Sessions[n-1].ID
 	cache := &a.SessionList.sessionIdx
-	if a.sessionListRevision > 0 {
-		if cache.hiddenValid && cache.hiddenRev == a.sessionListRevision && cache.hiddenLen == n && cache.hiddenFirst == firstID && cache.hiddenLast == lastID {
-			return cache.hiddenByRoot[rootID]
-		}
+	if rev > 0 && cache.hiddenValid && cache.hiddenRev == rev && cache.hiddenLen == n && cache.hiddenFirst == firstID && cache.hiddenLast == lastID {
+		return cache.hiddenByRoot[rootID]
 	}
-	var sig uint64
-	if a.sessionListRevision == 0 {
-		// 测试夹具可能绕过 ReplaceSessionList 直接原地修改 Sessions 字段，revision==0 时按结构签名保鲜。
-		sig = a.hiddenSubsessionStructuralSig()
-		if cache.hiddenValid && cache.hiddenRev == 0 && cache.hiddenLen == n && cache.hiddenFirst == firstID && cache.hiddenLast == lastID && cache.hiddenSig == sig {
-			return cache.hiddenByRoot[rootID]
-		}
-	}
-	if cache.byID == nil || cache.rev != a.sessionListRevision || cache.count != n || cache.firstID != firstID || cache.lastID != lastID {
+	if cache.byID == nil || cache.rev != rev || cache.count != n || cache.firstID != firstID || cache.lastID != lastID {
 		a.rebuildSessionIDIndex()
 	}
 	var byRoot map[string][]string
@@ -173,12 +156,11 @@ func (a *App) ActiveHiddenSubsessionIDs(rootID string) []string {
 		}
 		byRoot[root] = append(byRoot[root], s.ID)
 	}
-	cache.hiddenValid = true
-	cache.hiddenRev = a.sessionListRevision
+	cache.hiddenValid = rev > 0
+	cache.hiddenRev = rev
 	cache.hiddenLen = n
 	cache.hiddenFirst = firstID
 	cache.hiddenLast = lastID
-	cache.hiddenSig = sig
 	cache.hiddenByRoot = byRoot
 	return byRoot[rootID]
 }
@@ -189,21 +171,13 @@ func (a *App) AllHiddenSubsessionIDs(parentOrRootID string) []string {
 		return nil
 	}
 	n := len(a.Sessions)
+	rev := a.SessionListRevision()
 	firstID, lastID := a.Sessions[0].ID, a.Sessions[n-1].ID
 	cache := &a.SessionList.sessionIdx
-	if a.sessionListRevision > 0 {
-		if cache.allHiddenValid && cache.allHiddenRev == a.sessionListRevision && cache.allHiddenLen == n && cache.allHiddenFirst == firstID && cache.allHiddenLast == lastID {
-			return cache.allHiddenByKey[parentOrRootID]
-		}
+	if rev > 0 && cache.allHiddenValid && cache.allHiddenRev == rev && cache.allHiddenLen == n && cache.allHiddenFirst == firstID && cache.allHiddenLast == lastID {
+		return cache.allHiddenByKey[parentOrRootID]
 	}
-	var sig uint64
-	if a.sessionListRevision == 0 {
-		sig = a.hiddenSubsessionStructuralSig()
-		if cache.allHiddenValid && cache.allHiddenRev == 0 && cache.allHiddenLen == n && cache.allHiddenFirst == firstID && cache.allHiddenLast == lastID && cache.allHiddenSig == sig {
-			return cache.allHiddenByKey[parentOrRootID]
-		}
-	}
-	if cache.byID == nil || cache.rev != a.sessionListRevision || cache.count != n || cache.firstID != firstID || cache.lastID != lastID {
+	if cache.byID == nil || cache.rev != rev || cache.count != n || cache.firstID != firstID || cache.lastID != lastID {
 		a.rebuildSessionIDIndex()
 	}
 	var byKey map[string][]string
@@ -226,12 +200,11 @@ func (a *App) AllHiddenSubsessionIDs(parentOrRootID string) []string {
 			byKey[s.ParentSessionID] = append(byKey[s.ParentSessionID], s.ID)
 		}
 	}
-	cache.allHiddenValid = true
-	cache.allHiddenRev = a.sessionListRevision
+	cache.allHiddenValid = rev > 0
+	cache.allHiddenRev = rev
 	cache.allHiddenLen = n
 	cache.allHiddenFirst = firstID
 	cache.allHiddenLast = lastID
-	cache.allHiddenSig = sig
 	cache.allHiddenByKey = byKey
 	return byKey[parentOrRootID]
 }
@@ -247,7 +220,7 @@ func (a *App) ReplaceSessionList(list []session.Summary) {
 	} else {
 		a.Sessions = list
 	}
-	a.sessionListRevision++
+	a.bumpSessionsRev()
 }
 
 // InsertSessionSummary 在主线程按指定下标插入带非空真实 ID 的新会话摘要并递增列表修订号。
@@ -266,12 +239,12 @@ func (a *App) InsertSessionSummary(sum session.Summary, index int) bool {
 	a.Sessions = append(a.Sessions, session.Summary{})
 	copy(a.Sessions[index+1:], a.Sessions[index:])
 	a.Sessions[index] = cloned
-	a.sessionListRevision++
+	a.bumpSessionsRev()
 	return true
 }
 
 // PatchSessionSummary 在主线程按 ID 对命中会话摘要的独立副本同步执行局部补丁并提交，成功时递增列表修订号。
-// 空白 ID、目标缺失、回调为空或回调篡改 ID 均拒绝提交并返回 false；前后均深拷贝嵌套指针字段以隔绝别名泄漏。
+// 空白 ID、目标缺失、回调为空或回调篡改 ID 均拒绝提交并返回 false；前后均深拷贝嵌套指针与切片字段以隔绝别名泄漏。
 func (a *App) PatchSessionSummary(id string, change func(*session.Summary)) bool {
 	if a == nil || strings.TrimSpace(id) == "" || change == nil {
 		return false
@@ -285,14 +258,14 @@ func (a *App) PatchSessionSummary(id string, change func(*session.Summary)) bool
 	if draft.ID != id {
 		return false
 	}
-	// 因为回调可能保留副本内的 Stop/SpawnedFromMeta 指针或写入外部指针，所以提交时再次深拷贝以彻底隔离内部状态。
+	// 因为回调可能保留副本内的嵌套指针/切片引用或写入外部引用，所以提交时再次深拷贝以彻底隔离内部状态。
 	a.Sessions[idx] = cloneSummary(draft)
-	prevRev := a.sessionListRevision
-	a.sessionListRevision++
+	prevRev := a.SessionListRevision()
+	nextRev := a.bumpSessionsRev()
 	// PatchSessionSummary 不改变会话 ID 与下标，原位续期 byID 索引避免重建；隐藏子会话索引随 revision 自然失效。
 	cache := &a.SessionList.sessionIdx
 	if cache.byID != nil && cache.rev == prevRev && cache.count == len(a.Sessions) {
-		cache.rev = a.sessionListRevision
+		cache.rev = nextRev
 	}
 	return true
 }
@@ -317,15 +290,15 @@ func (a *App) RemoveSessionSummaries(removed map[string]bool) {
 	// 清零缩容后的尾部元素，避免底层数组残留已删摘要的字符串与嵌套指针引用。
 	clear(a.Sessions[kept:])
 	a.Sessions = a.Sessions[:kept]
-	a.sessionListRevision++
+	a.bumpSessionsRev()
 }
 
-// SessionListRevision 返回主线程会话摘要列表的单调修订号，供异步重读快照复核。
+// SessionListRevision 返回主线程会话摘要列表的纯结构单调修订号（未初始化时零分配返回 0），供异步重读快照复核。
 func (a *App) SessionListRevision() uint64 {
-	if a == nil {
+	if a == nil || a.SessionList.Reactive == nil {
 		return 0
 	}
-	return a.sessionListRevision
+	return a.SessionList.Reactive.PeekList()
 }
 
 // CanAttachSessionView 在草稿提交待发队列前检查归属，防止写入已被其他视图接管的会话。
@@ -340,7 +313,7 @@ func (a *App) CanAttachSessionView(id string, view *SessionView) bool {
 	return existing == nil || existing == view
 }
 
-// AttachSessionView 在主线程登记唯一存活视图，同一实例重复登记保持幂等。
+// AttachSessionView 在主线程登记唯一存活视图，同一实例重复登记保持幂等，并合流 SessionSignal 槽位指针。
 func (a *App) AttachSessionView(id string, view *SessionView) bool {
 	if !a.CanAttachSessionView(id, view) {
 		return false
@@ -348,8 +321,32 @@ func (a *App) AttachSessionView(id string, view *SessionView) bool {
 	if a.Views == nil {
 		a.Views = make(map[string]*SessionView)
 	}
+	already := a.Views[id] == view
 	view.Id = id
 	a.Views[id] = view
+	// 因为订阅者可能在视图创建前已调用 SessionSignal(id)，或草稿视图已持有独立 signals，
+	// 所以登记时合流共享同一槽位指针并唤醒双方已有订阅者。
+	if slot := a.AgentRuntime.sessionSignals[id]; slot != nil {
+		if view.signals != nil && view.signals != slot {
+			prev := view.signals
+			view.signals = slot
+			prev.BumpLifecycle()
+		} else {
+			view.signals = slot
+		}
+		slot.BumpLifecycle()
+	} else if view.signals != nil {
+		if a.AgentRuntime.sessionSignals == nil {
+			a.AgentRuntime.sessionSignals = map[string]*SessionReactiveSignals{}
+		}
+		a.AgentRuntime.sessionSignals[id] = view.signals
+		if !already {
+			view.signals.BumpLifecycle()
+		}
+	}
+	if !already {
+		a.BumpViewsRev()
+	}
 	return true
 }
 
@@ -381,6 +378,10 @@ func (a *App) DetachSessionView(id string, expected *SessionView) bool {
 		return false
 	}
 	delete(a.Views, id)
+	if expected.signals != nil {
+		expected.signals.BumpLifecycle()
+	}
+	a.BumpViewsRev()
 	return true
 }
 
@@ -403,25 +404,30 @@ func newSessionView() *SessionView {
 
 // CreateDraftView 仅在空槽创建首轮草稿，拒绝覆盖尚未转正的视图。
 func (a *App) CreateDraftView() *SessionView {
-	if a.Draft != nil {
+	if a.draft != nil {
 		return nil
 	}
-	a.Draft = newSessionView()
-	return a.Draft
+	a.draft = newSessionView()
+	a.BumpViewsRev()
+	return a.draft
 }
 
 // DetachDraftView 按实例摘除，转正和拒启回滚均不得清掉后来创建的草稿。
 func (a *App) DetachDraftView(expected *SessionView) bool {
-	if expected == nil || a.Draft != expected {
+	if expected == nil || a.draft != expected {
 		return false
 	}
-	a.Draft = nil
+	a.draft = nil
+	if expected.signals != nil {
+		expected.signals.BumpLifecycle()
+	}
+	a.BumpViewsRev()
 	return true
 }
 
 // DiscardDraftView 先摘除再释放，释放回调中新建的草稿仍归新会话所有。
 func (a *App) DiscardDraftView(dispose func(*SessionView)) bool {
-	view := a.Draft
+	view := a.draft
 	if !a.DetachDraftView(view) {
 		return false
 	}
@@ -435,18 +441,18 @@ func (a *App) DiscardDraftView(dispose func(*SessionView)) bool {
 
 // PushHistory 从当前游标另开分支时丢弃前进记录。空 ID 对应新对话。
 func (a *App) PushHistory(id string) {
-	end := min(max(a.HistoryIdx+1, 0), len(a.History))
-	if end > 0 && a.History[end-1] == id {
+	end := min(max(a.historyIdx+1, 0), len(a.history))
+	if end > 0 && a.history[end-1] == id {
 		return
 	}
-	a.History = append(a.History[:end], id)
-	a.HistoryIdx = end
+	a.history = append(a.history[:end], id)
+	a.historyIdx = end
 }
 
 // ReplaceCurrentHistory 仅在当前槽仍属于预期会话时替换，供草稿转正和归档使用。
 func (a *App) ReplaceCurrentHistory(expected, id string) {
-	if a.HistoryIdx >= 0 && a.HistoryIdx < len(a.History) && a.History[a.HistoryIdx] == expected {
-		a.History[a.HistoryIdx] = id
+	if a.historyIdx >= 0 && a.historyIdx < len(a.history) && a.history[a.historyIdx] == expected {
+		a.history[a.historyIdx] = id
 	}
 }
 
@@ -458,8 +464,8 @@ func (a *App) historyStepTarget(delta int) (int, bool) {
 	if delta < 0 {
 		step = -1
 	}
-	for i := a.HistoryIdx + step; i >= 0 && i < len(a.History); i += step {
-		id := a.History[i]
+	for i := a.historyIdx + step; i >= 0 && i < len(a.history); i += step {
+		id := a.history[i]
 		if id == "" {
 			return i, true
 		}
@@ -482,30 +488,30 @@ func (a *App) StepHistory(delta int) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	a.HistoryIdx = next
-	return a.History[next], true
+	a.historyIdx = next
+	return a.history[next], true
 }
 
 // RemoveHistorySessions 删除失效记录、合并相邻重复项，并将游标映射到仍存活的最近位置。
 func (a *App) RemoveHistorySessions(removed map[string]bool) {
-	cleaned := make([]string, 0, len(a.History))
+	cleaned := make([]string, 0, len(a.history))
 	index := 0
-	for i, id := range a.History {
+	for i, id := range a.history {
 		if removed[id] {
 			continue
 		}
 		if len(cleaned) == 0 || cleaned[len(cleaned)-1] != id {
 			cleaned = append(cleaned, id)
 		}
-		if i <= a.HistoryIdx {
+		if i <= a.historyIdx {
 			index = len(cleaned) - 1
 		}
 	}
 	if len(cleaned) == 0 {
 		cleaned = []string{""}
 	}
-	a.History = cleaned
-	a.HistoryIdx = index
+	a.history = cleaned
+	a.historyIdx = index
 }
 
 // SessionTreeNode 描述侧栏分组内一个顶层会话及其同组分叉/派生子会话列表。
@@ -559,16 +565,6 @@ type SessionGroupDeleteState struct {
 	SessionCount int
 }
 
-// SidebarGroupDragState 追踪逻辑分组头在侧栏内的拖拽排序态。
-type SidebarGroupDragState struct {
-	Active, Started                bool
-	GroupID, Title                 string
-	From, To                       int
-	StartX, StartY, DeltaX, DeltaY float32
-	PointerX, PointerY             float32
-	DragY                          *ui.Signal[float32]
-}
-
 // SessionGroupsState 汇聚主线程侧栏纯逻辑分组列表、菜单、弹窗与拖拽命中活体元素。
 type SessionGroupsState struct {
 	Items          []session.Group
@@ -576,7 +572,7 @@ type SessionGroupsState struct {
 	MenuAnchor     ui.Element
 	Dialog         *SessionGroupDialogState
 	DeleteConfirm  *SessionGroupDeleteState
-	Drag           SidebarGroupDragState
+	Drag           SidebarVerticalDragState
 	Els            map[string]ui.Element
 	ProjectsDropEl ui.Element
 	LooseDropEl    ui.Element
@@ -609,7 +605,7 @@ func (a *App) DismissSessionGroupUI() {
 	g.Menu = nil
 	g.Dialog = nil
 	g.DeleteConfirm = nil
-	g.Drag = SidebarGroupDragState{DragY: g.Drag.DragY}
+	g.Drag = SidebarVerticalDragState{DragY: g.Drag.DragY}
 	a.SessionList.SessDrag.HoverGroupID = ""
 	a.SessionList.SessDrag.HoverUngroup = ""
 	if a.SessionList.Menu != nil && a.SessionList.Menu.Mode == "groups" {
@@ -617,10 +613,10 @@ func (a *App) DismissSessionGroupUI() {
 	}
 }
 
-// HasGroupDialog 判断是否存在打开中的逻辑分组新建/重命名或删除确认框。
+// HasGroupDialog 判断是否存在打开中的逻辑分组新建/重命名或删除确认框（非追踪读，遵循红线 8）。
 func (a *App) HasGroupDialog() bool {
-	if !a.IsSessionGroupsEnabled() {
+	if a == nil || (a.SessionList.Groups.Dialog == nil && a.SessionList.Groups.DeleteConfirm == nil) {
 		return false
 	}
-	return a.SessionList.Groups.Dialog != nil || a.SessionList.Groups.DeleteConfirm != nil
+	return ui.Untrack(a.IsSessionGroupsEnabled)
 }

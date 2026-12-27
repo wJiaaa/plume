@@ -112,7 +112,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	}
 	h.app.extUI.InvalidateCatalogCache()
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	// 扩展独立页、画廊与拍档均走纯契约运行时，按外部独立页槽位 ID 装配默认导航以验证双导航交互全链路。
 	const (
 		extNotesPageID   = "ext:com.plumeai.test-notes:notes"
@@ -232,7 +232,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 
 	// 恢复双入口默认，并将 5 项全部放入顶部导航测试入口一「更多顶部导航」溢出菜单。
 	h.app.Prefs.SetSidebarTopNav([]string{"home", "extensions", extNotesPageID, extGalleryPageID, extBotsPageID, extBoardPageID})
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click("更多顶部导航"); err != nil {
 		t.Fatalf("点击入口一「更多顶部导航」失败: %v", err)
@@ -250,7 +250,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	// 纯契约独立页使用 ext:<pluginID>:<slotID> 标识，重置后按默认双入口重新挂回便签与插件市场以便验证态 3 与态 7/8。
 	h.app.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, extNotesPageID, extBoardPageID})
 	h.app.Prefs.SetSidebarShortcuts([]string{extGalleryPageID, state.SidebarShortcutExtensions})
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 态 3：右键顶部导航「便签」弹出精致上下文菜单（含统一自定义与跨入口迁移）。
@@ -288,7 +288,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 		t.Fatalf("点击左下角通知按钮失败: %v", err)
 	}
 	h.settle()
-	if !h.app.MainWindow().NotifyOpen {
+	if !h.app.MainWindow().IsNotifyOpen() {
 		t.Fatal("点击左下角通知按钮应打开通知中心")
 	}
 
@@ -296,7 +296,8 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	h.app.MainWindow().CloseTransientPopovers()
 	h.app.HostRuntime.Upd.Status = state.UpdateReady
 	h.app.HostRuntime.Upd.Version = "1.9.0"
-	h.app.Signals.Notify()
+	h.app.BumpUpd()
+	h.notifyAll()
 	h.tester.SetDark(true)
 	h.settle()
 	dumpShortcutShot(t, h, "08a_dark_topnav_idle")

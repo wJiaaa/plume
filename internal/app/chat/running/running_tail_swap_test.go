@@ -13,7 +13,6 @@ import (
 
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -21,7 +20,7 @@ func TestRunningTailStallAndResumeInPlaceSwap(t *testing.T) {
 	for _, rowW := range []float32{640, 440} {
 		t.Run(fmt.Sprintf("w=%.0f", rowW), func(t *testing.T) {
 			a := &state.App{CurrentID: "sess-tail-swap"}
-			a.Prefs.ReduceMotion = "off"
+			a.Prefs.SetReduceMotion("off")
 			cp := a.EnsurePanes().Primary
 			cp.SessionID = "sess-tail-swap"
 
@@ -30,7 +29,7 @@ func TestRunningTailStallAndResumeInPlaceSwap(t *testing.T) {
 				Id:     "sess-tail-swap",
 				Cancel: func() {},
 			}
-			p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+			p := theme.Compute(false, s.Hex("#339cff"), 0)
 
 			tt := ui.NewTester(func() {
 				c := ui.Current()
@@ -46,16 +45,15 @@ func TestRunningTailStallAndResumeInPlaceSwap(t *testing.T) {
 					}
 					sv.Messages = []*state.ChatMessage{msg}
 				}
-				theme.With(p, func() {
-					ui.Column().Style(s.Width(rowW), s.Height(60), s.Padding(8), s.Background(p.Shell)).Children(func() {
-						chatrun.BuildRunningIndicatorForLive(
-							a,
-							sv,
-							cp,
-							func() []*state.ChatMessage { return sv.Messages },
-							func() *state.ChatMessage { return msg },
-						)
-					})
+				theme.Bind(theme.StaticReader(p))
+				ui.Column().Style(s.Width(rowW), s.Height(60), s.Padding(8), s.Background(p.Shell)).Children(func() {
+					chatrun.BuildRunningIndicatorForLive(
+						a,
+						sv,
+						cp,
+						func() []*state.ChatMessage { return sv.Messages },
+						func() *state.ChatMessage { return msg },
+					)
 				})
 			}, rowW, 60)
 			tt.SetLocale("zh-Hans")
@@ -65,7 +63,7 @@ func TestRunningTailStallAndResumeInPlaceSwap(t *testing.T) {
 			for range 6 {
 				msg.Thinking += "持续输出思考内容以便建立稳定的实时输出速率和心电图脉冲记录。"
 				msg.SyncStream(true)
-				a.Signals.Notify(kit.DomainChat)
+				a.ViewSignal(sv.Id, sv).BumpMessages()
 				tt.Frame()
 				tt.Advance(350 * time.Millisecond)
 			}
@@ -154,7 +152,7 @@ func TestRunningTailStallAndResumeInPlaceSwap(t *testing.T) {
 			rightOvershootX := finalStage.X + finalStage.W + 50
 			msg.Thinking += "恢复流式输出，确认「静候下文」原地淡出且不向右推飞。"
 			msg.SyncStream(true)
-			a.Signals.Notify(kit.DomainChat)
+			a.ViewSignal(sv.Id, sv).BumpMessages()
 
 			sawRateReturn := false
 			sawResumeDip := false
@@ -216,13 +214,13 @@ func TestRunningTailStallAndResumeInPlaceSwap(t *testing.T) {
 func TestRunningTailFirstTokenSyncAndReducedMotion(t *testing.T) {
 	// 1. 首字同时打开 tokens 与 trace 时，零未追踪信号且平稳落位。
 	a := &state.App{CurrentID: "sess-tail-first"}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "sess-tail-first"
 
 	var msg *state.ChatMessage
 	sv := &state.SessionView{Id: "sess-tail-first", Cancel: func() {}}
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 
 	tt := ui.NewTester(func() {
 		c := ui.Current()
@@ -231,16 +229,15 @@ func TestRunningTailFirstTokenSyncAndReducedMotion(t *testing.T) {
 			msg = &state.ChatMessage{Id: 210, Seq: 1, Done: false, CreatedAt: now, StartedAt: now}
 			sv.Messages = []*state.ChatMessage{msg}
 		}
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(640), s.Height(60), s.Padding(8), s.Background(p.Shell)).Children(func() {
-				chatrun.BuildRunningIndicatorForLive(
-					a,
-					sv,
-					cp,
-					func() []*state.ChatMessage { return sv.Messages },
-					func() *state.ChatMessage { return msg },
-				)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(640), s.Height(60), s.Padding(8), s.Background(p.Shell)).Children(func() {
+			chatrun.BuildRunningIndicatorForLive(
+				a,
+				sv,
+				cp,
+				func() []*state.ChatMessage { return sv.Messages },
+				func() *state.ChatMessage { return msg },
+			)
 		})
 	}, 640, 60)
 	tt.SetLocale("zh-Hans")
@@ -249,7 +246,7 @@ func TestRunningTailFirstTokenSyncAndReducedMotion(t *testing.T) {
 
 	msg.Thinking = "首段流式思考内容到达，同时打开 tokens 与心电图轨迹。"
 	msg.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for range 16 {
 		tt.Frame()
 	}
@@ -260,7 +257,7 @@ func TestRunningTailFirstTokenSyncAndReducedMotion(t *testing.T) {
 
 	// 2. ReduceMotion 下停顿与恢复均首帧瞬切到位，无 70ms AfterExits 等待。
 	aRed := &state.App{CurrentID: "sess-tail-red"}
-	aRed.Prefs.ReduceMotion = "on"
+	aRed.Prefs.SetReduceMotion("on")
 	cpRed := aRed.EnsurePanes().Primary
 	cpRed.SessionID = "sess-tail-red"
 
@@ -273,16 +270,15 @@ func TestRunningTailFirstTokenSyncAndReducedMotion(t *testing.T) {
 			msgRed = &state.ChatMessage{Id: 220, Seq: 1, Done: false, CreatedAt: now, StartedAt: now, Thinking: "初始思考"}
 			svRed.Messages = []*state.ChatMessage{msgRed}
 		}
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(640), s.Height(60), s.Padding(8), s.Background(p.Shell)).Children(func() {
-				chatrun.BuildRunningIndicatorForLive(
-					aRed,
-					svRed,
-					cpRed,
-					func() []*state.ChatMessage { return svRed.Messages },
-					func() *state.ChatMessage { return msgRed },
-				)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(640), s.Height(60), s.Padding(8), s.Background(p.Shell)).Children(func() {
+			chatrun.BuildRunningIndicatorForLive(
+				aRed,
+				svRed,
+				cpRed,
+				func() []*state.ChatMessage { return svRed.Messages },
+				func() *state.ChatMessage { return msgRed },
+			)
 		})
 	}, 640, 60)
 	ttRed.SetLocale("zh-Hans")
@@ -291,7 +287,7 @@ func TestRunningTailFirstTokenSyncAndReducedMotion(t *testing.T) {
 	for range 5 {
 		msgRed.Thinking += "持续流式思考建立速率样本。"
 		msgRed.SyncStream(true)
-		aRed.Signals.Notify(kit.DomainChat)
+		aRed.ViewSignal(svRed.Id, svRed).BumpMessages()
 		ttRed.Frame()
 		ttRed.Advance(350 * time.Millisecond)
 	}
@@ -305,7 +301,7 @@ func TestRunningTailFirstTokenSyncAndReducedMotion(t *testing.T) {
 	}
 	msgRed.Thinking += "恢复输出。"
 	msgRed.SyncStream(true)
-	aRed.Signals.Notify(kit.DomainChat)
+	aRed.ViewSignal(svRed.Id, svRed).BumpMessages()
 	ttRed.Frame()
 	if rRect, ok := findRunningTextRect(ttRed, func(tx string) bool { return strings.Contains(tx, "tok/s") }); !ok {
 		t.Fatalf("ReduceMotion 下恢复流式首帧应立即显示 tok/s，实际 texts=%q", ttRed.Texts())

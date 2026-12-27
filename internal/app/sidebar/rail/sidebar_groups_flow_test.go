@@ -1,6 +1,7 @@
 package rail
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -21,7 +22,7 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 	now := time.Now().UnixMilli()
 	a := &state.App{
 		SidebarOpen: true,
-		Prefs:       state.DefaultPreferences(),
+		Prefs:       state.NewPrefsStore(state.DefaultPreferences()),
 		Projects:    []project.Project{{ID: "p1", Name: "PlumeRepo", Path: "/workspace/plume"}},
 		Sessions: []session.Summary{
 			{ID: "s-pin", Title: "置顶会话", Pinned: true, MessageCount: 1, UpdatedAt: now - 1000},
@@ -37,41 +38,45 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 		{ID: "g2", Name: "调研组"},
 	}
 	// 将 g2 预先折叠，验证跨区拖拽可直接投放到折叠态逻辑分组上并自动展开。
-	a.Prefs.CollapsedSections = []string{state.GroupKeyPrefix + "g2"}
+	a.Prefs.SetCollapsedSections([]string{state.GroupKeyPrefix + "g2"})
 
 	var railHost Host
 	sessHost := &sidebarsess.Host{
 		HasPendingApprovalForSession: func(string) bool { return false },
 		HasAnyOverlayOpen:            func() bool { return false },
-		BuildSessionTreeNodes: func(kp, sourceKind, cid string, nodes []state.SessionTreeNode, roots []string, drag bool, ts time.Time) {
-			BuildSessionTreeNodesFor(a, &railHost, kp, sourceKind, cid, nodes, roots, drag, ts)
-		},
 	}
 	projHost := &sidebarproj.Host{
 		Sessions: sessHost,
-		BuildSessionTreeNodes: func(kp, pid string, nodes []state.SessionTreeNode, roots []string, drag bool, ts time.Time) {
-			BuildSessionTreeNodes(a, &railHost, kp, pid, nodes, roots, drag, ts)
-		},
 	}
 	railHost = Host{
-		Projects:                      projHost,
-		Sessions:                      sessHost,
-		OpenSession:                   func(sid string) { a.CurrentID = sid },
+		Projects: projHost,
+		Sessions: sessHost,
+		OpenSession: func(sid string) {
+			a.CommitActiveSession(sid)
+			a.SyncStageNav()
+		},
 		IsSessionHighlightedInSidebar: func(sid string) bool { return sid == a.CurrentID },
 	}
 
-	overlayNotifies := 0
+	sidebarNotifies := 0
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, theme.AccentBlue, 0.5)
 		p.Reduced = true
 		ui.Current().Root().Style(s.Background(p.WindowBg))
-		firstOv := true
-		ui.Watch(func() uint64 { return a.Signals.Watch(kit.DomainOverlays) }, func(_, _ uint64) {
-			if firstOv {
-				firstOv = false
+		firstWatch := true
+		sb := a.SidebarSignals()
+		ui.Watch(func() uint64 {
+			h := kit.FnvMixUint64(14695981039346656037, sb.WatchDrag())
+			h = kit.FnvMixUint64(h, sb.WatchMenus())
+			h = kit.FnvMixUint64(h, sb.WatchProjects())
+			h = kit.FnvMixUint64(h, sb.WatchGroups())
+			return kit.FnvMixUint64(h, sb.WatchSessions())
+		}, func(_, _ uint64) {
+			if firstWatch {
+				firstWatch = false
 				return
 			}
-			overlayNotifies++
+			sidebarNotifies++
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			BuildSidebar(a, &railHost, 260, 1, 0)
@@ -110,18 +115,21 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 	if !a.SessionList.SessDrag.Started {
 		t.Fatal("越过阈值后项目内单条会话应启动跨区拖拽")
 	}
-	// 悬停在 g2 内部连续微移：确认命中 g2 且同目标微移零 DomainOverlays 风暴。
+	// 悬停在 g2 内部连续微移：确认命中 g2 且同目标微移零侧栏信号风暴。
 	g2Target := g2Rect.Center()
 	tester.MoveTo(g2Target)
 	tester.Frame()
 	if a.SessionList.SessDrag.HoverGroupID != "g2" {
 		t.Fatalf("拖至「调研组」上应高亮 g2，实际 HoverGroupID=%q", a.SessionList.SessDrag.HoverGroupID)
 	}
-	ovAfterHit := overlayNotifies
+	notifiesAfterHit := sidebarNotifies
+	if notifiesAfterHit == 0 {
+		t.Fatal("拖拽启停与目标切换必须触发真实侧栏信号，避免监听失效导致永零假绿")
+	}
 	tester.MoveTo(ui.Point{X: g2Target.X + 2, Y: g2Target.Y + 2})
 	tester.Frame()
-	if overlayNotifies != ovAfterHit {
-		t.Fatalf("同目标内像素微移不得重复广播 DomainOverlays：before=%d after=%d", ovAfterHit, overlayNotifies)
+	if sidebarNotifies != notifiesAfterHit {
+		t.Fatalf("同目标内像素微移不得重复广播侧栏信号：before=%d after=%d", notifiesAfterHit, sidebarNotifies)
 	}
 	tester.Release(g2Target)
 	tester.Frame()
@@ -219,8 +227,7 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 	// 7. 关闭「启用会话分组」配置项：隐藏「分组」区并将已归组会话恢复回原项目/聊天区，重新开启后完整还原。
 	a.DismissSessionGroupUI()
 	a.Prefs.SetSessionGroupsEnabled(false)
-	a.SyncSettingsSignals()
-	a.Signals.Notify(kit.DomainSettings, kit.DomainSidebar, kit.DomainOverlays)
+	a.SidebarSignals().BumpGroups()
 	tester.Frame()
 	if _, ok := tester.Find(locales.In("zh-Hans").SidebarSectionGroups()); ok {
 		t.Fatal("关闭分组开关后侧栏不应显示「分组」分区")
@@ -233,14 +240,94 @@ func TestSidebarLogicalGroupsOrderCrossDragAndUngroup(t *testing.T) {
 	}
 
 	a.Prefs.SetSessionGroupsEnabled(true)
-	a.SyncSettingsSignals()
-	a.Signals.Notify(kit.DomainSettings, kit.DomainSidebar, kit.DomainOverlays)
+	a.SidebarSignals().BumpGroups()
 	tester.Frame()
 	if _, ok := tester.Find(locales.In("zh-Hans").SidebarSectionGroups()); !ok {
 		t.Fatal("重新开启分组开关后应恢复显示「分组」分区")
 	}
 	if _, ok := tester.Find(locales.In("zh-Hans").SidebarGroupLabel("冲刺组")); !ok {
 		t.Fatal("重新开启分组开关后应恢复已有分组「冲刺组」")
+	}
+
+	assertCleanRailSignals(t, tester)
+}
+
+func TestSidebarGroupPagination(t *testing.T) {
+	now := time.Now().UnixMilli()
+	sessions := make([]session.Summary, 0, 12)
+	for i := 1; i <= 12; i++ {
+		sessions = append(sessions, session.Summary{
+			ID:           fmt.Sprintf("grp-pg-%02d", i),
+			Title:        fmt.Sprintf("分组分页会话 %02d", i),
+			GroupID:      "g1",
+			MessageCount: 2,
+			CreatedAt:    now - int64(i)*1000,
+			UpdatedAt:    now - int64(i)*1000,
+		})
+	}
+	a := &state.App{
+		SidebarOpen: true,
+		Prefs:       state.NewPrefsStore(state.DefaultPreferences()),
+		Sessions:    sessions,
+		SessionList: sidebarsess.NewSessionListState(),
+	}
+	a.SessionList.Groups.Items = []session.Group{{ID: "g1", Name: "分页分组"}}
+
+	sessHost := &sidebarsess.Host{
+		HasPendingApprovalForSession: func(string) bool { return false },
+		HasAnyOverlayOpen:            func() bool { return false },
+	}
+	projHost := &sidebarproj.Host{Sessions: sessHost}
+	railHost := &Host{Projects: projHost, Sessions: sessHost}
+
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	p.Reduced = true
+	tester := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+			BuildSidebar(a, railHost, 260, 1, 40)
+		})
+	}, 320, 760)
+	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() {
+		tester.SetLocale("")
+		tester.Close()
+	})
+	tester.Frame()
+
+	if !tester.HasText("分组分页会话 05") || tester.HasText("分组分页会话 06") {
+		t.Fatalf("逻辑分组初始应只展示 5 条会话，画面上是 %q", tester.Texts())
+	}
+	moreBtn, ok := tester.Find("展开显示（7）")
+	if !ok {
+		t.Fatalf("缺少「展开显示（7）」，画面上是 %q", tester.Texts())
+	}
+
+	tester.ClickAt(moreBtn.Center())
+	tester.Frame()
+	if !tester.HasText("分组分页会话 10") || tester.HasText("分组分页会话 11") {
+		t.Fatalf("首次展开后应显示 10 条，画面上是 %q", tester.Texts())
+	}
+	more2, ok := tester.Find("展开显示（2）")
+	if !ok || !tester.HasText("收起") {
+		t.Fatalf("中间页应同时显示「展开显示（2）」与「收起」，画面上是 %q", tester.Texts())
+	}
+
+	tester.ClickAt(more2.Center())
+	tester.Frame()
+	if !tester.HasText("分组分页会话 12") || tester.HasText("展开显示") {
+		t.Fatalf("二次展开后应显示全部 12 条且隐藏「展开显示」，画面上是 %q", tester.Texts())
+	}
+	colBtn, ok := tester.AccessByRole(ui.RoleButton, "收起")
+	if !ok {
+		t.Fatal("全部展示后应显示「收起」按钮")
+	}
+
+	tester.ClickAt(colBtn.Bounds.Center())
+	tester.Frame()
+	if tester.HasText("分组分页会话 06") || !tester.HasText("展开显示（7）") {
+		t.Fatalf("点击收起后应回到 5 条并恢复「展开显示（7）」，画面上是 %q", tester.Texts())
 	}
 
 	assertCleanRailSignals(t, tester)

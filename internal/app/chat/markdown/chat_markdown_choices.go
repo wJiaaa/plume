@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
@@ -68,7 +69,7 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 	}
 	settleRev := ui.NewSignal(uint64(0))
 
-	// 先由 DynamicOn(b.Open) 门控流式未闭合态（零读 b.Code、零订 DomainChat），闭合后再按精细快照键渲染，
+	// 先由 DynamicOn(b.Open) 门控流式未闭合态（零读 b.Code、零订会话消息信号），闭合后再按精细快照键渲染，
 	// 确保后续新消息流式吐字不会销毁重建旧消息的决策选择卡。
 	ui.DynamicOn(b.Open, func(open bool) {
 		if open {
@@ -81,8 +82,12 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 		}
 
 		snapMemo := ui.NewMemo(func() choiceRenderKey {
-			_ = a.app.Signals.Watch(kit.DomainChat)
-			_ = a.app.Signals.Watch(kit.DomainPlugins)
+			if sig := a.app.ViewSignal(targetSessionID, view); sig != nil {
+				_, _ = sig.WatchMessages(), sig.WatchRunning()
+				_, _ = sig.WatchQueue(), sig.WatchMeta()
+			}
+			_ = a.app.SidebarSignals().WatchSessions()
+			_ = a.app.PluginsSignals().WatchSteward()
 			_ = settleRev.Get()
 			code := b.Code()
 			done := ownerMsg.Done
@@ -93,8 +98,8 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 			cardKey := fmt.Sprintf("%s:%s", targetSessionID, persistKey)
 			block, cardSig, ok := resolveChoiceBlock(ownerMsg, targetSessionID, cardKey, code)
 			locale := ""
-			if cur := activeUICtx(c); cur != nil {
-				locale = cur.Locale()
+			if c != nil {
+				locale = c.Locale()
 			}
 			if !ok {
 				return choiceRenderKey{code: code, done: done, persistKey: persistKey, cardKey: cardKey, locale: locale}
@@ -135,7 +140,9 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 			rev                      uint64
 		}
 		ui.Watch(func() settleWatchKey {
-			_ = a.app.Signals.Watch(kit.DomainChat)
+			if sig := a.app.ViewSignal(targetSessionID, view); sig != nil {
+				_, _, _ = sig.WatchRunning(), sig.WatchQueue(), sig.WatchMeta()
+			}
 			rev := settleRev.Get()
 			sk := snapMemo.Get()
 			pick, hasPick := a.app.AgentRuntime.Workflow.ChoicePicking[sk.cardKey]
@@ -158,7 +165,7 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 				return
 			}
 			before := a.app.AgentRuntime.Workflow.ChoicePicking[w.cardKey]
-			if lbl := a.resolveChoicePicking(c, view, w.cardKey, &cancelSettle, func() { settleRev.Set(settleRev.Peek() + 1) }); lbl == "" && before.StartedAt > 0 {
+			if lbl := a.resolveChoicePicking(view, w.cardKey, &cancelSettle, func() { settleRev.Set(settleRev.Peek() + 1) }); lbl == "" && before.StartedAt > 0 {
 				settleRev.Set(settleRev.Peek() + 1)
 			}
 		})
@@ -178,8 +185,6 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 				return
 			}
 			m := locales.In(sk.locale)
-			inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
-			mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 			// 外框与 Electron .plume-choice 一致：max-width 480px、14×16 内边距、gap 12px、30% card 浅底、选完前后同宽。
 			card := ui.Column().Key("choice-card-"+renderKey).Style(
@@ -190,16 +195,16 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 			)
 			card.Children(func() {
 				if block.Summary != "" {
-					ui.Text(block.Summary).Style(s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(mutedCol), s.Padding(0, 32, 0, 0))
+					ui.Text(block.Summary).Style(s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted), s.Padding(0, 32, 0, 0))
 				}
-				qStyle := []s.Attr{s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.LineHeight(1.5), s.TextColor(inkCol)}
+				qStyle := []s.Attr{s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.LineHeight(1.5), s.TextColor(s.Palette.Text)}
 				if block.Summary == "" {
 					qStyle = append(qStyle, s.Padding(0, 32, 0, 0))
 				}
 				if sk.pickedLabel != "" {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
 						ui.Text(block.Question).Style(qStyle...)
-						ui.Text(sk.pickedLabel).Style(s.FontSize(theme.FontTitle), s.LineHeight(1.5), s.TextColor(mutedCol))
+						ui.Text(sk.pickedLabel).Style(s.FontSize(theme.FontTitle), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
 					})
 					return
 				}
@@ -210,7 +215,7 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 					}
 				})
 				if sk.errMsg != "" {
-					ui.Text(sk.errMsg).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })))
+					ui.Text(sk.errMsg).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.Danger))
 				}
 				if sk.canSend && a.host.DismissChoiceCard != nil {
 					dismissTip := func() string { return m.ChoiceCardDismissTip() }
@@ -236,10 +241,10 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 						},
 						OnClick: func() {
 							a.host.DismissChoiceCard(targetSessionID, sk.persistKey)
-							a.app.Signals.Notify(kit.DomainChat)
+							a.app.ViewSignal(targetSessionID, view).BumpMeta()
 						},
 						Children: func(_ primitive.InteractiveState) {
-							kit.AnimatedIconGroup("choice-close-ico-"+renderKey, icons.Close, 16, s.Color{})
+							action.AnimatedIconGroup("choice-close-ico-"+renderKey, icons.Close, 16, s.Color{})
 						},
 					})
 				}
@@ -318,22 +323,20 @@ func (a *view) renderChoiceOptionButton(
 			if a.host.SendChoiceCardMessage != nil {
 				a.host.SendChoiceCardMessage(targetSessionID, cardKey, it.Send, reply)
 			}
-			a.app.Signals.Notify(kit.DomainChat)
+			a.app.ViewSignal(targetSessionID, a.resolveSessionView(targetSessionID)).BumpMeta()
 		}
 	}
 	primitive.ClickableBox(spec)
 }
 
 // resolveChoicePicking 维护点击后的瞬时已选过渡态，对齐 Electron SETTLE_MS(1000ms) 结算释放逻辑。
-func (a *view) resolveChoicePicking(c *ui.Context, view *state.SessionView, cardKey string, cancelSettle *func(), onExpire func()) string {
+func (a *view) resolveChoicePicking(view *state.SessionView, cardKey string, cancelSettle *func(), onExpire func()) string {
 	pick, ok := a.app.AgentRuntime.Workflow.ChoicePicking[cardKey]
 	if !ok || pick.StartedAt <= 0 {
 		return ""
 	}
-	now := time.Now()
-	if cur := activeUICtx(c); cur != nil {
-		now = cur.Now()
-	}
+	c := ui.Current()
+	now := c.Now()
 	nowMs := now.UnixMilli()
 	running := view.Cancel != nil
 	queued := len(view.Queue) > 0
@@ -362,19 +365,17 @@ func (a *view) resolveChoicePicking(c *ui.Context, view *state.SessionView, card
 		delete(a.app.AgentRuntime.Workflow.ChoicePicking, cardKey)
 		return ""
 	}
-	if cur := activeUICtx(c); cur != nil {
-		if *cancelSettle != nil {
-			(*cancelSettle)()
-		}
-		wait := time.Duration(choiceSettleMS-elapsed) * time.Millisecond
-		*cancelSettle = cur.After(wait, func() {
-			*cancelSettle = nil
-			if onExpire != nil {
-				onExpire()
-			}
-			a.app.Signals.Notify(kit.DomainChat)
-		})
+	if *cancelSettle != nil {
+		(*cancelSettle)()
 	}
+	wait := time.Duration(choiceSettleMS-elapsed) * time.Millisecond
+	*cancelSettle = c.After(wait, func() {
+		*cancelSettle = nil
+		if onExpire != nil {
+			onExpire()
+		}
+		a.app.ViewSignal(view.Id, view).BumpMeta()
+	})
 	return pick.Label
 }
 

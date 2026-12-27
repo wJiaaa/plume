@@ -99,8 +99,6 @@ func MascotPicker(spec MascotPickerSpec) {
 		return "", false
 	}
 
-	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	ui.Column().Key(key).Style(s.Width(s.Fill), s.Padding(theme.Space12), s.Gap(theme.Space10)).Children(func() {
@@ -125,10 +123,10 @@ func MascotPicker(spec MascotPickerSpec) {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space6)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Baseline), s.Gap(theme.Space6)).Children(func() {
 					ui.Text(familyName(curVariant)).Style(
-						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.TextColor(inkCol), s.SingleLine(true),
+						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text), s.SingleLine(true),
 					)
 					ui.Text(colorName(curColor)).Style(
-						s.FontSize(theme.FontLabel), s.TextColor(inkMutedCol), s.SingleLine(true),
+						s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 					)
 				})
 				if spec.Labels.PreviewTitle != "" {

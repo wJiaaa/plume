@@ -13,7 +13,6 @@ import (
 	"plume/internal/app/shell/sessionctl"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/llm"
@@ -56,7 +55,7 @@ func TestTurnctlBackgroundNoticeExternalEngineIsolatesHumanQueueAndResumesOnFini
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.Sessions = append(a.Sessions, sum)
+	a.ReplaceSessionList(append(a.Sessions, sum))
 	view := &state.SessionView{Id: sum.ID}
 	a.Views[sum.ID] = view
 
@@ -156,7 +155,7 @@ func TestFinishReplyNotifiesSidebarDomainAndClearsRunningWithBgJob(t *testing.T)
 	}
 	tc := New(a, sessionctl.New(a))
 
-	beforeSidebarVer := a.Signals.Signal(kit.DomainSidebar).Peek()
+	beforeSidebarVer := a.SidebarSignals().PeekSessions()
 	reply := &state.ChatMessage{Id: 1, Mine: false}
 	tc.FinishReply(a.Views["s-bg"], reply, agent.TurnResult{
 		Reply: llm.Message{Role: llm.RoleAssistant, StopReason: llm.StopDone},
@@ -166,8 +165,8 @@ func TestFinishReplyNotifiesSidebarDomainAndClearsRunningWithBgJob(t *testing.T)
 	if a.Views["s-bg"].Cancel != nil {
 		t.Fatal("FinishReply 后 view.Cancel 必须置 nil")
 	}
-	if afterVer := a.Signals.Signal(kit.DomainSidebar).Peek(); afterVer <= beforeSidebarVer {
-		t.Fatalf("FinishReply 与 PublishTurnFinished 必须推进 DomainSidebar 信号：before=%d after=%d", beforeSidebarVer, afterVer)
+	if afterVer := a.SidebarSignals().PeekSessions(); afterVer <= beforeSidebarVer {
+		t.Fatalf("FinishReply 与 PublishTurnFinished 必须推进 SidebarSignals().SessionsRev 信号：before=%d after=%d", beforeSidebarVer, afterVer)
 	}
 	rollup := sidebarsess.SessionStatusRollup(a, nil, "s-bg")
 	if rollup.RunningCount != 0 || rollup.ActiveRunCount != 0 || rollup.BackgroundCount != 1 || rollup.Mark != sidebarsess.GroupMarkDone {

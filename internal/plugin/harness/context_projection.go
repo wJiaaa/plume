@@ -328,9 +328,11 @@ func buildPromptResourceAuthScope(
 	return resources.WithSessionAuth(ctx, auth), scope
 }
 
+const maxPrefixBudgetBytes = 256 * 1024
+
 // computePrefixBudgetBytes 根据目标模型有效输入窗口推导 S0–S3 编码前字节上限，
-// 为常规窗口留出充裕前缀空间，同时在小窗口或异常大 S3 注入时触发 P5->P1 确定性预算裁剪。
+// 为常规窗口留出充裕前缀空间，同时对超大窗口施加 256 KiB 顶帽并在异常大 S3 注入时触发 P5->P1 确定性预算裁剪。
 func computePrefixBudgetBytes(windowTokens int) int {
 	budget := compaction.ComputeBudget(windowTokens)
-	return max(8*1024, budget.EffectiveInput*2)
+	return min(maxPrefixBudgetBytes, max(8*1024, budget.EffectiveInput*2))
 }

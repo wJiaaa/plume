@@ -334,7 +334,7 @@ func TestPopoutWindowsFramesAllPlatforms(t *testing.T) {
 			aSess := &state.App{
 				CurrentID: "s-pop",
 				RT:        &state.Runtime{},
-				Prefs:     prefs,
+				Prefs:     state.NewPrefsStore(prefs),
 				Views:     map[string]*state.SessionView{"s-pop": {Id: "s-pop", Messages: []*state.ChatMessage{{Id: 1, Mine: true, Text: "hi", Done: true}}}},
 			}
 			hSess := &Host{
@@ -353,7 +353,7 @@ func TestPopoutWindowsFramesAllPlatforms(t *testing.T) {
 
 			// 2. 独立面板窗（单标题 & 内联多标签条）
 			for _, inline := range []bool{false, true} {
-				ap := &state.App{CurrentID: "s-main", Prefs: prefs}
+				ap := &state.App{CurrentID: "s-main", Prefs: state.NewPrefsStore(prefs)}
 				pw := &PanelPopoutWindow{
 					ID:       3,
 					WindowID: state.PanelWindowID(3),

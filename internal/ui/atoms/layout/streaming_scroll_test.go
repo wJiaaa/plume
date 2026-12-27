@@ -34,50 +34,49 @@ func buildStreamingListHarness(t *testing.T, key string, initRows int) (
 
 	tt := ui.NewTester(func() {
 		c := ui.Current()
+		theme.Bind(theme.StaticReader(p))
 		c.Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			wrap := ui.Box().Key(key+"-wrap").Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip))
-			wrap.Children(func() {
-				listEl = ui.List(
-					func() []int { return rows },
-					func(id int) int { return id },
-					func(id int, _ ui.ListRow) {
-						// 交替不同行高并携带可追踪标签，覆盖真实变高虚拟列表重测与锚点屏幕位置观测。
-						h := float32(44 + (id%5)*14)
-						if id == initRows-1 {
-							ui.Box().Key(fmt.Sprintf("stream-tail-%d", id)).Style(
-								s.Width(s.Fill),
-								s.Height(func() s.Length { return s.Px(tailHSig.Get()) }),
-							).Label(fmt.Sprintf("ROW-%02d", id)).Children(func() {
-								ui.Box().Style(s.Width(s.Fill), s.Height(16))
-							})
-							return
-						}
-						ui.Column().Key(fmt.Sprintf("stream-row-%d", id)).Style(s.Width(s.Fill), s.Height(h)).Label(fmt.Sprintf("ROW-%02d", id)).Children(func() {
-							ui.Box().Style(s.Width(s.Fill), s.Height(12))
-							ui.Box().Style(s.Width(s.Fill), s.Height(12))
+		wrap := ui.Box().Key(key+"-wrap").Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip))
+		wrap.Children(func() {
+			listEl = ui.List(
+				func() []int { return rows },
+				func(id int) int { return id },
+				func(id int, _ ui.ListRow) {
+					// 交替不同行高并携带可追踪标签，覆盖真实变高虚拟列表重测与锚点屏幕位置观测。
+					h := float32(44 + (id%5)*14)
+					if id == initRows-1 {
+						ui.Box().Key(fmt.Sprintf("stream-tail-%d", id)).Style(
+							s.Width(s.Fill),
+							s.Height(func() s.Length { return s.Px(tailHSig.Get()) }),
+						).Label(fmt.Sprintf("ROW-%02d", id)).Children(func() {
+							ui.Box().Style(s.Width(s.Fill), s.Height(16))
 						})
-					},
-				).Overscan(2).FollowEnd().Style(s.Width(s.Fill), s.Height(s.Fill))
-				listEl.TrackScroll(st).Scrollbars(false)
-				AttachNativeListPhysics(key, wrap, listEl.Element, st, NativeScrollOptions{
-					TopInset:    4,
-					BottomInset: func() float32 { return 4 },
-					OnScrollEvent: func(ev ui.ScrollEvent) {
-						if ev.DY < 0 && listEl != nil {
-							listEl.HoldPlace()
-						}
-					},
-					OnUserDrag: func() {
-						dragCallbacks++
-						if listEl != nil {
-							listEl.HoldPlace()
-						}
-					},
-					OnDragState: func(on bool) {
-						draggingNow = on
-					},
-				})
+						return
+					}
+					ui.Column().Key(fmt.Sprintf("stream-row-%d", id)).Style(s.Width(s.Fill), s.Height(h)).Label(fmt.Sprintf("ROW-%02d", id)).Children(func() {
+						ui.Box().Style(s.Width(s.Fill), s.Height(12))
+						ui.Box().Style(s.Width(s.Fill), s.Height(12))
+					})
+				},
+			).Overscan(2).FollowEnd().Style(s.Width(s.Fill), s.Height(s.Fill))
+			listEl.TrackScroll(st).Scrollbars(false)
+			AttachNativeListPhysics(key, wrap, listEl.Element, st, NativeScrollOptions{
+				TopInset:    4,
+				BottomInset: func() float32 { return 4 },
+				OnScrollEvent: func(ev ui.ScrollEvent) {
+					if ev.DY < 0 && listEl != nil {
+						listEl.HoldPlace()
+					}
+				},
+				OnUserDrag: func() {
+					dragCallbacks++
+					if listEl != nil {
+						listEl.HoldPlace()
+					}
+				},
+				OnDragState: func(on bool) {
+					draggingNow = on
+				},
 			})
 		})
 	}, 420, 320)

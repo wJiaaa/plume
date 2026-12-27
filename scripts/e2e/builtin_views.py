@@ -58,7 +58,6 @@ from bg_driver import (  # noqa: E402
 BUILTIN_VIEW_CATALOG: list[dict[str, Any]] = [
     {"id": "V01", "plugin_id": "plume.worktree", "slot": "composer_chip", "slot_id": "worktree_chip", "web_slot": False},
     {"id": "V02", "plugin_id": "plume.worktree", "slot": "native_settings", "slot_id": "settings", "web_slot": False},
-    {"id": "V05", "plugin_id": "plume.sessions", "slot": "tool_card", "slot_id": "send-message-card", "web_slot": False},
     {"id": "V06", "plugin_id": "plume.spawn-session", "slot": "request_card", "slot_id": "offer-request", "web_slot": False},
     {"id": "V07", "plugin_id": "plume.spawn-session", "slot": "tool_card", "slot_id": "spawn-tool-card", "web_slot": False},
     {"id": "V08", "plugin_id": "plume.spawn-session", "slot": "composer_above", "slot_id": "spawn-composer-above", "web_slot": False},
@@ -627,6 +626,10 @@ class IsolatedTestServices:
                             {
                                 "initiation": "offer",
                                 "title": "E2E Offer Verification",
+                                "background": (
+                                    "Goal: verify the isolated spawn-session offer request card lifecycle in Plume E2E. "
+                                    "Decisions and constraints: run strictly inside the isolated temp workspace with mock LLM only."
+                                ),
                                 "prompt": "Run isolated E2E offer card verification.",
                             },
                         )
@@ -833,6 +836,7 @@ def seed_isolated_environment(
     empty_sid = "e2e-views-empty-005"
     preview_snap_id = "e2e-preview-001"
     now_ms = int(time.time() * 1000)
+    iso_now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
     # 2. 写基础偏好、项目列表与本地无密钥 Mock LLM Provider。
     # 刻意不覆写 sidebarTopNav / sidebarShortcuts，直接验收全新出厂默认侧栏。
@@ -930,8 +934,8 @@ def seed_isolated_environment(
     if not db_path.is_file():
         raise FileNotFoundError(f"expected Plume to initialize SQLite v6 at {db_path}")
 
-    # 5. 生成渐变 PNG 媒体文件（供 V18 生图工具卡使用）。
-    media_dir = home_dir / "session-media" / main_sid
+    # 5. 生成渐变 PNG 媒体文件（遵循 PluginMediaStore CAS 约定：<DataDir>/media/blobs/<object_id>）。
+    media_dir = home_dir / "media" / "blobs"
     img1_name = "e2e-gen-root.png"
     img2_name = "e2e-gen-child.png"
     make_gradient_png(media_dir / img1_name, 320, 240, (42, 118, 240), (242, 132, 64))
@@ -1111,8 +1115,8 @@ def seed_isolated_environment(
     con = sqlite3.connect(str(db_path))
     try:
         user_ver = con.execute("PRAGMA user_version").fetchone()[0]
-        if int(user_ver) != 6:
-            raise AssertionError(f"expected sessions.db schema v6, got v{user_ver}")
+        if int(user_ver) < 6:
+            raise AssertionError(f"expected sessions.db schema >= v6, got v{user_ver}")
         con.execute("PRAGMA foreign_keys = ON")
 
         def insert_session(
@@ -1159,7 +1163,7 @@ def seed_isolated_environment(
         insert_session(subagent_sid, "E2E 子智能体执行会话", str(repo_dir), parent_id=main_sid, proj_id=project_id, updated_offset=6000, msg_count=2)
         insert_session(empty_sid, "E2E 干净隔离空白会话", str(repo_dir), updated_offset=8000, msg_count=2)
 
-        # 为主会话构造完整工具调用流（覆盖 V05/V07/V10/V13/V13b/V18/V21 正反状态）。
+        # 为主会话构造完整工具调用流（覆盖 V07/V10/V13/V13b/V18/V21 正反状态）。
         main_records: list[dict[str, Any]] = [
             {
                 "role": "user",
@@ -1169,8 +1173,6 @@ def seed_isolated_environment(
             {
                 "role": "assistant",
                 "content": [
-                    {"type": "tool_use", "id": "tc-send-ok", "name": "send_message", "input": {"to": peer_sid, "message": "同步接口契约更新"}},
-                    {"type": "tool_use", "id": "tc-send-fail", "name": "send_message", "input": {"to": "missing-session-404", "message": "发送给不存在的会话"}},
                     {"type": "tool_use", "id": "tc-spawn-prop", "name": "spawn_session", "input": {"title": "E2E 待确认提案", "prompt": "独立分支实现验证"}},
                     {"type": "tool_use", "id": "tc-spawn-started", "name": "spawn_session", "input": {"title": "E2E 已启动派生会话", "prompt": "查看派生结果"}},
                     {"type": "tool_use", "id": "tc-dispatch-ok", "name": "dispatch_task", "input": {"title": "E2E 派单任务", "instruction": "整理测试覆盖矩阵"}},
@@ -1188,40 +1190,6 @@ def seed_isolated_environment(
             {
                 "role": "user",
                 "content": [
-                    {
-                        "type": "tool_result",
-                        "toolUseId": "tc-send-ok",
-                        "name": "send_message",
-                        "content": "Delivered",
-                        "summary": "已送达对端会话",
-                        "details": {
-                            "letterId": "ltr-e2e-001",
-                            "fromSession": main_sid,
-                            "toSession": peer_sid,
-                            "toLabel": "E2E 对端会话目标",
-                            "preview": "同步接口契约更新",
-                            "body": "同步接口契约更新：请复核 27 个入口状态。",
-                            "fate": "replied",
-                        },
-                    },
-                    {
-                        "type": "tool_result",
-                        "toolUseId": "tc-send-fail",
-                        "name": "send_message",
-                        "isError": True,
-                        "content": "target session not found",
-                        "summary": "未送达",
-                        "details": {
-                            "letterId": "ltr-e2e-404",
-                            "fromSession": main_sid,
-                            "toSession": "missing-session-404",
-                            "toLabel": "已失效目标",
-                            "body": "发送给不存在的会话",
-                            "fate": "undelivered",
-                            "reason": "target_not_found",
-                            "isError": True,
-                        },
-                    },
                     {
                         "type": "tool_result",
                         "toolUseId": "tc-spawn-prop",
@@ -1459,14 +1427,14 @@ def seed_isolated_environment(
                 (sid, json.dumps({"role": "assistant", "content": [{"type": "text", "text": "已确认。"}], "stopReason": "done", "timestamp": now_ms - 25_000}, ensure_ascii=False)),
             )
 
-        # 登记 media_refs，保证宿主媒体授权服务识别合成 PNG。
+        # 登记 media_refs（object_id 为单段文件名，对应 <DataDir>/media/blobs/<object_id>），保证宿主媒体授权服务识别合成 PNG。
         con.execute(
-            "INSERT OR REPLACE INTO media_refs (session_id, media_path) VALUES (?, ?)",
-            (main_sid, media_ref_1),
+            "INSERT OR REPLACE INTO media_refs (scope, object_id, mime, created_at) VALUES (?, ?, 'image/png', ?)",
+            (main_sid, img1_name, now_ms),
         )
         con.execute(
-            "INSERT OR REPLACE INTO media_refs (session_id, media_path) VALUES (?, ?)",
-            (main_sid, media_ref_2),
+            "INSERT OR REPLACE INTO media_refs (scope, object_id, mime, created_at) VALUES (?, ?, 'image/png', ?)",
+            (main_sid, img2_name, now_ms),
         )
 
         # 写入 spend 费用账本（含 1 条归属已删除会话 ID 的记录，验证 V25 删会话后仍统计费用）。
@@ -2133,45 +2101,6 @@ def run_views_suite(
 
     record_view("V02", "worktree settings list & config", v02_pos, "cancel destructive confirm & unmount", v02_neg)
 
-    # --- V05: collab/sessions tool_card ---
-    def v05_pos() -> dict[str, Any]:
-        ui_h.go_home_and_select_session("E2E 27视图总控主会话")
-        card = ui_h.find_in_chat(
-            "V05 send message receipt card",
-            contains=("E2E 对端会话目标", "同步接口契约更新"),
-        )
-
-        def _find_ok_jump() -> Optional[dict[str, Any]]:
-            candidates = [
-                n
-                for n in ui_h.nodes()
-                if "sent-row-" in str(n.get("key") or "") and str(n.get("key") or "").endswith("-jump")
-            ]
-            for c in candidates:
-                if "tc-send-ok" in str(c.get("key") or ""):
-                    return c
-            for c in candidates:
-                if "tc-send-fail" not in str(c.get("key") or ""):
-                    return c
-            return ui_h.find(labels=("前往目标会话", "Open target session"))
-
-        jump_btn = ui_h.wait_for("V05 receipt jump-to-peer button", 5.0, _find_ok_jump)
-        ui_h.click(jump_btn)
-        ui_h.tick_animation(0.30)
-        ui_h.wait_for("V05 jumped peer session content", 6.0, lambda: ui_h.find(contains=("对端会话已就绪",)))
-        ui_h.go_home_and_select_session("E2E 27视图总控主会话")
-        return {"receipt_visible": card is not None, "jumped_to_peer": True, "jump_key": jump_btn.get("key")}
-
-    def v05_neg() -> dict[str, Any]:
-        undeliv = ui_h.find_in_chat(
-            "V05 undelivered receipt card",
-            key_contains=("tc-send-fail",),
-            contains=("已失效目标", "未送达", "target_not_found", "Undelivered"),
-        )
-        return {"undelivered_card_rendered": undeliv is not None, "undelivered_key": undeliv.get("key")}
-
-    record_view("V05", "send-message receipt & peer session jump", v05_pos, "undelivered receipt failure display", v05_neg)
-
     # --- V06: collab/spawnsession request_card (通过隔离本地 Mock LLM 真实触发) ---
     def v06_pos() -> dict[str, Any]:
         ui_h.go_home_and_select_session("E2E 干净隔离空白会话")
@@ -2494,11 +2423,13 @@ def run_views_suite(
     # --- V18: ops/image tool_card ---
     def v18_pos() -> dict[str, Any]:
         ui_h.go_home_and_select_session("E2E 27视图总控主会话")
+        # 遵循 ops/image/card.go:389（c046ae004 改版后单图完成态不渲染文字标题，挂载 imggen-open-* 可点击大图框）
         card = ui_h.find_in_chat(
-            "V18 image tool card",
-            contains=("E2E synthetic sunrise geometric study", "E2E Image Model"),
+            "V18 image tool card (imggen-open-*)",
+            key_prefixes=("imggen-open-",),
+            contains=("查看大图", "View full size", "E2E synthetic sunrise geometric study", "E2E Image Model"),
         )
-        return {"image_card_visible": card is not None}
+        return {"image_card_visible": card is not None, "image_card_key": card.get("key")}
 
     def v18_neg() -> dict[str, Any]:
         # 遵循 views/ops/image/card_painter.go:227-229：hint="check-key" 走 ImgGenNotAllowed / ImgGenNotAllowedHint 本地化文案，
@@ -3240,15 +3171,30 @@ def run_browser_suite(
             raise AssertionError("T08 /api/writeback was hit before real window.open click test")
 
         ui_h.send_chat_prompt("E2E_TRIGGER_POPUP_A")
-        allow_a = ui_h.wait_for(
-            "T08 Origin A approval allow-once for popup flow",
-            10.0,
-            lambda: ui_h.find(key_contains=("-apr-allow-",))
-            or ui_h.find(key_contains=("-once-",))
-            or ui_h.find(labels=("允许一次", "Allow once")),
-        )
-        ui_h.click(allow_a)
-        ui_h.wait_for("T08 real window.open loaded /popup-login", 12.0, lambda: services.audit.count("origin_a", "/popup-login") >= 1)
+
+        def _find_allow_btn() -> Optional[dict[str, Any]]:
+            return (
+                ui_h.find(key_contains=("-apr-allow-",))
+                or ui_h.find(key_contains=("approve-once-",))
+                or ui_h.find(key_contains=("-once-",))
+                or ui_h.find(labels=("允许一次", "Allow once"))
+            )
+
+        # browser_open 与随后的 browser_act(click) 均受宿主风险审批约束，依次放行直至 #open-popup 打开 /popup-login。
+        allow_1 = ui_h.wait_for("T08 Origin A approval allow-once #1 (browser_open)", 10.0, _find_allow_btn)
+        ui_h.click(allow_1)
+        ui_h.tick_animation(0.30)
+
+        def _popup_loaded_or_approve_next() -> bool:
+            if services.audit.count("origin_a", "/popup-login") >= 1:
+                return True
+            nxt = _find_allow_btn()
+            if nxt is not None:
+                ui_h.click(nxt)
+                ui_h.tick_animation(0.25)
+            return services.audit.count("origin_a", "/popup-login") >= 1
+
+        ui_h.wait_for("T08 real window.open loaded /popup-login", 15.0, _popup_loaded_or_approve_next)
         ui_h.wait_for("T08 popup executed /api/popup-done", 10.0, lambda: services.audit.count("origin_a", "/api/popup-done") >= 1)
         ui_h.wait_for("T08 popup wrote back to opener via /api/writeback", 10.0, lambda: services.audit.count("origin_a", "/api/writeback") >= 1)
         ui_h.wait_agent_idle()
@@ -3455,7 +3401,7 @@ def _record_body_matches_user_marker(body: str, marker: str) -> bool:
         doc = json.loads(body)
     except Exception:
         return False
-    if not isinstance(doc, dict) or doc.get("role") != "user":
+    if not isinstance(doc, dict) or doc.get("role") != "user" or doc.get("synthetic") is True:
         return False
     display_text = doc.get("displayText")
     if isinstance(display_text, str) and marker in display_text:

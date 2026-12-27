@@ -74,7 +74,6 @@ func BuildBreadcrumbsDynamic(
 		return
 	}
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	sig, _ := AcquireHubSignals(st)
 	type crumbLabels struct{ root, tab, leaf string }
@@ -119,7 +118,7 @@ func BuildBreadcrumbsDynamic(
 				if i == len(crumbs)-1 {
 					ui.Text(crumb.Label).Style(
 						s.FontSize(marketFontLabel), s.FontWeight(s.Weight(theme.WeightRegular)),
-						s.TextColor(ink), s.SingleLine(true), s.MaxWidth(320),
+						s.TextColor(s.Palette.Text), s.SingleLine(true), s.MaxWidth(320),
 					)
 					continue
 				}

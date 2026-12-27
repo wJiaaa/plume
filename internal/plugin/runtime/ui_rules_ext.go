@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -399,8 +400,10 @@ func (c *slotDocCache) persist() {
 		return
 	}
 	c.saveMu.Lock()
-	// 轻量槽位缓存落盘失败不影响运行期渲染，下次推送将自动覆盖重写。
-	_ = atomicfile.WritePrivate(c.path, append(raw, '\n'))
+	// 轻量槽位缓存落盘失败记日志但不影响运行期渲染，下次推送将自动覆盖重写。
+	if wErr := atomicfile.WritePrivate(c.path, append(raw, '\n')); wErr != nil {
+		log.Printf("plume: pluginruntime persist slot cache %q failed: %v", c.path, wErr)
+	}
 	c.saveMu.Unlock()
 }
 

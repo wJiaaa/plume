@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestEditorMenuSelectionAndDefaultLocation(t *testing.T) {
@@ -85,12 +86,12 @@ func TestFileCandidatesPopoverFromPopoutFocusesMainWindow(t *testing.T) {
 		},
 	}
 	popWin := sw.EnsureScope(a)
-	popWin.FileCandidates = &state.FileCandidatesMenuState{
+	popWin.SetFileCandidates(&state.FileCandidatesMenuState{
 		PaneID:     cp.ID,
 		Raw:        "main.go",
 		Line:       42,
 		Candidates: []string{"/tmp/repo/a/main.go", "/tmp/repo/b/main.go"},
-	}
+	})
 	h := &Host{
 		PreviewRelPath: func(p string) string { return p },
 		OpenFilePreviewAtLine: func(p string, line int) {
@@ -99,7 +100,7 @@ func TestFileCandidatesPopoverFromPopoutFocusesMainWindow(t *testing.T) {
 		},
 	}
 
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	tester := ui.NewTester(func() {
 		a.BindWindowPopout(sw)
@@ -117,7 +118,7 @@ func TestFileCandidatesPopoverFromPopoutFocusesMainWindow(t *testing.T) {
 	if openedPath != "/tmp/repo/b/main.go" || openedLine != 42 {
 		t.Fatalf("点击候选项应打开目标文件并定位行号：path=%q line=%d", openedPath, openedLine)
 	}
-	if popWin.FileCandidates != nil {
+	if popWin.PeekFileCandidates() != nil {
 		t.Fatal("点击候选项后应关闭候选浮层")
 	}
 	if focusedMain != 1 || dispatched == 0 {

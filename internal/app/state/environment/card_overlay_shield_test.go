@@ -36,16 +36,15 @@ func TestEnvironmentCardOverlayDoesNotPenetrateUnderlyingButton(t *testing.T) {
 	}
 
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				// 底层铺满按钮，模拟卡片下方被遮住的对话区可点击元素。
-				ui.ButtonBase().Key("underlying-btn").Style(
-					s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
-				).Label("底层按钮").OnClick(func() {
-					bgClicks++
-				})
-				BuildCard(m, st, host, 640, nil)
+		theme.Bind(theme.StaticReader(p))
+		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			// 底层铺满按钮，模拟卡片下方被遮住的对话区可点击元素。
+			ui.ButtonBase().Key("underlying-btn").Style(
+				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+			).Label("底层按钮").OnClick(func() {
+				bgClicks++
 			})
+			BuildCard(m, st, host, 640, nil)
 		})
 	}, 640, 480)
 	defer tester.Close()
@@ -180,18 +179,17 @@ func TestOverlayCardSwallowOutsideSubmenuKeepsParentCardOpen(t *testing.T) {
 	}
 
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			sections := BuildSections(m, st, host)
-			ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				ui.ButtonBase().Key("underlying-btn").Style(
-					s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
-				).Label("底层按钮").OnClick(func() {
-					bgClicks++
-				})
-				BuildCard(m, st, host, 640, sections)
+		theme.Bind(theme.StaticReader(p))
+		sections := BuildSections(m, st, host)
+		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			ui.ButtonBase().Key("underlying-btn").Style(
+				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+			).Label("底层按钮").OnClick(func() {
+				bgClicks++
 			})
-			BuildOverlays(m, st, host, sections)
+			BuildCard(m, st, host, 640, sections)
 		})
+		BuildOverlays(m, st, host, sections)
 	}, 640, 480)
 	defer tester.Close()
 	tester.SetLocale("zh-Hans")

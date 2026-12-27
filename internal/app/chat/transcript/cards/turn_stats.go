@@ -13,7 +13,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/agent"
+	"plume/internal/core/agent/compaction"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
 	"plume/internal/infra/locales"
@@ -85,7 +85,7 @@ func ComputeTurnStats(turnMsgs []*state.ChatMessage, providerSets ...[]llm.Provi
 			cacheWriteTokens += stepCW
 			totalTokens += stepTotal
 			if pricing := resolveTurnModelPricing(m.ProviderID, m.ModelID, providerSets...); pricing != nil {
-				if c, priced := agent.ComputeSpendCost(u, pricing); priced && !math.IsNaN(c) && !math.IsInf(c, 0) && c >= 0 {
+				if c, priced := compaction.ComputeSpendCost(u, pricing); priced && !math.IsNaN(c) && !math.IsInf(c, 0) && c >= 0 {
 					costUSD += c
 					hasCost = true
 				}
@@ -383,9 +383,7 @@ func BuildTurnMetaInline(
 				s.Width(1),
 				s.Height(11),
 				s.NoShrink(true),
-				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-					return s.Background(cur.Line)
-				}),
+				s.Background(s.Palette.Border),
 			)
 		}
 		if hasMetrics {

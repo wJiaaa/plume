@@ -168,7 +168,7 @@ func buildStartedSpawnRow(
 		ui.Show(func() bool { return openErrSig.Get() != "" }, func() {
 			ui.Text(openErrSig.Get).Style(
 				s.FontSize(theme.FontCaption),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+				s.TextColor(s.Palette.Danger),
 			)
 		})
 	})

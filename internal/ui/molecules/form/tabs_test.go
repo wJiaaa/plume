@@ -519,3 +519,97 @@ func TestExpandingSearchMorphKeyboardPanelAndZeroFPS(t *testing.T) {
 		}
 	})
 }
+
+func TestExpandingSearchTouchClearKeepsFocusAndExpanded(t *testing.T) {
+	querySig := ui.NewSignal("")
+	focusSig := ui.NewSignal("")
+	expandedNow := false
+	var (
+		inputEl   ui.Element
+		lastQuery = "unset"
+	)
+	items := []ExpandingSearchItem{
+		{ID: "arxiv", Title: "arXiv", Meta: "科研", Icon: icons.BookOpen},
+		{ID: "brave", Title: "Brave Search", Meta: "搜索", Icon: icons.Search},
+	}
+
+	tt := ui.NewTester(func() {
+		p := theme.Compute(false, theme.AccentBlue, 0.5)
+		p.Reduced = true
+		theme.Bind(theme.StaticReader(p))
+		ui.Row().Style(
+			s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Align(s.Start), s.Justify(s.End),
+			s.Background(p.Shell),
+		).Children(func() {
+			ExpandingSearch(ExpandingSearchSpec{
+				Key:              "test-es-touch",
+				Query:            querySig,
+				FocusSignal:      focusSig,
+				FocusTag:         "es-touch",
+				InputRef:         &inputEl,
+				Label:            func() string { return "搜索工具" },
+				Placeholder:      func() string { return "搜索工具" },
+				ClearLabel:       func() string { return "清空搜索" },
+				ExpandedWidth:    240,
+				Items:            func() []ExpandingSearchItem { return items },
+				Suggestions:      func() []ExpandingSearchItem { return items },
+				OnChange:         func(q string) { lastQuery = q },
+				OnExpandedChange: func(exp bool) { expandedNow = exp },
+			})
+		})
+	}, 420, 260)
+	defer tt.Close()
+	tt.Frame()
+
+	// 1. 展开聚焦并写入查询词，使清空按钮挂载。
+	if err := tt.Click("搜索工具"); err != nil {
+		t.Fatalf("点击展开搜索失败: %v", err)
+	}
+	querySig.Set("brave")
+	tt.Frame()
+	if !expandedNow || !inputEl.Valid() || !inputEl.Focused() {
+		t.Fatalf("清空前搜索框应处于展开且聚焦态：expanded=%v valid=%v focused=%v", expandedNow, inputEl.Valid(), inputEl.Focused())
+	}
+
+	// 2. 触屏点击清空按钮（FingerDown + FingerUp 触发 MyGo byFinger/liftFocus 路径）：
+	//    清空后搜索框必须保持展开且输入框持续获焦。
+	clrRect, ok := tt.Find("清空搜索")
+	if !ok {
+		t.Fatal("有查询词时未渲染清空按钮")
+	}
+	clrCenter := ui.Point{X: clrRect.X + clrRect.W/2, Y: clrRect.Y + clrRect.H/2}
+	tt.FingerDown(clrCenter)
+	tt.FingerUp(clrCenter)
+	tt.Frame()
+
+	if querySig.Peek() != "" || lastQuery != "" {
+		t.Fatalf("触屏点击清空后应清空查询词：query=%q lastQuery=%q", querySig.Peek(), lastQuery)
+	}
+	if !expandedNow {
+		t.Fatal("触屏点击清空按钮后搜索框不应折叠")
+	}
+	if !inputEl.Valid() || !inputEl.Focused() || focusSig.Peek() != "es-touch" {
+		t.Fatalf("触屏点击清空按钮后输入框应保持聚焦：valid=%v focused=%v focusTag=%q", inputEl.Valid(), inputEl.Focused(), focusSig.Peek())
+	}
+
+	// 3. 鼠标点击清空同样保持展开与聚焦。
+	querySig.Set("arxiv")
+	tt.Frame()
+	if err := tt.Click("清空搜索"); err != nil {
+		t.Fatalf("鼠标点击清空按钮失败: %v", err)
+	}
+	tt.Frame()
+	if querySig.Peek() != "" || !expandedNow || !inputEl.Focused() {
+		t.Fatalf("鼠标点击清空后应保持展开并聚焦：query=%q expanded=%v focused=%v", querySig.Peek(), expandedNow, inputEl.Focused())
+	}
+
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("存在 Untracked=%v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("存在 OwnedWrites=%v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在 StaticEffects=%v", se)
+	}
+}

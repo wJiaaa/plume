@@ -55,12 +55,10 @@ func TestHomeFoxSendNoExtraModelCallsAndZeroLatencyDelta(t *testing.T) {
 		{"other", "帮我写个脚本", false},
 	}
 
-	measureRun := func(foxEnabled bool) (calls int64, meanDelay time.Duration, maxDelay time.Duration) {
+	measureRun := func(foxEnabled bool) (calls int64, minDelay time.Duration) {
 		h := newHarness(t)
 		applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/a")
-		h.app.Prefs.HomePixelFox = state.BoolPtr(foxEnabled)
-		h.app.SyncSettingsSignals()
-		h.app.Signals.Notify(kit.DomainSettings)
+		h.app.Prefs.SetHomePixelFox(state.BoolPtr(foxEnabled))
 		h.settle()
 
 		var reqCount atomic.Int64
@@ -124,7 +122,7 @@ func TestHomeFoxSendNoExtraModelCallsAndZeroLatencyDelta(t *testing.T) {
 			reqCount.Store(0)
 		}
 
-		var totalDelay time.Duration
+		minDelay = time.Hour
 		for _, tc := range samples {
 			drainUpdates()
 			h.app.sessions.OpenLooseNewChat()
@@ -145,7 +143,7 @@ func TestHomeFoxSendNoExtraModelCallsAndZeroLatencyDelta(t *testing.T) {
 			} else {
 				comp.Attachments = nil
 			}
-			h.app.Signals.Notify(kit.DomainComposer)
+			comp.ComposerSignals().BumpDraft()
 			h.tester.Frame()
 			h.tester.Frame()
 
@@ -179,10 +177,7 @@ func TestHomeFoxSendNoExtraModelCallsAndZeroLatencyDelta(t *testing.T) {
 			}
 
 			d := pumpUntilReq(tc.name)
-			totalDelay += d
-			if d > maxDelay {
-				maxDelay = d
-			}
+			minDelay = min(minDelay, d)
 			h.applyUntil(tc.name+"回复答完", func() bool {
 				cv := h.app.CurrentView()
 				return cv != nil && cv.Cancel == nil
@@ -190,26 +185,21 @@ func TestHomeFoxSendNoExtraModelCallsAndZeroLatencyDelta(t *testing.T) {
 			drainUpdates()
 			h.settle()
 		}
-		return reqCount.Load(), totalDelay / time.Duration(len(samples)), maxDelay
+		return reqCount.Load(), minDelay
 	}
 
-	// 交叉预热一次后对称实测，排除首次冷启动抖动偏置。
-	_, _, _ = measureRun(false)
-	callsWithFox, meanWithFox, maxWithFox := measureRun(true)
-	callsNoFox, meanNoFox, maxNoFox := measureRun(false)
-
-	t.Logf("send latency: withFox=(calls=%d mean=%v max=%v) noFox=(calls=%d mean=%v max=%v) delta=%v",
-		callsWithFox, meanWithFox, maxWithFox, callsNoFox, meanNoFox, maxNoFox, meanWithFox-meanNoFox)
+	// 先预热一次排除冷启动。耗时受机器负载影响，所以比最快的一次；
+	// 要防的是「等反应演完再发送」，那会慢上几百毫秒，限在一帧以内足以抓住。
+	_, _ = measureRun(false)
+	callsWithFox, withFox := measureRun(true)
+	callsNoFox, noFox := measureRun(false)
+	t.Logf("send latency: withFox=(calls=%d min=%v) noFox=(calls=%d min=%v)", callsWithFox, withFox, callsNoFox, noFox)
 
 	if callsWithFox < int64(len(samples)) || callsWithFox != callsNoFox {
 		t.Fatalf("模型请求次数与没有狐狸时不一致: withFox=%d noFox=%d samples=%d", callsWithFox, callsNoFox, len(samples))
 	}
-	delta := meanWithFox - meanNoFox
-	if delta < 0 {
-		delta = -delta
-	}
-	if delta > 5*time.Millisecond {
-		t.Fatalf("带反应与不带反应发送耗时差超标: delta=%v (limit=5ms)", delta)
+	if extra := withFox - noFox; extra > 16*time.Millisecond {
+		t.Fatalf("带反应时发送变慢了一帧以上: extra=%v", extra)
 	}
 }
 
@@ -279,9 +269,7 @@ func TestHomePixelFoxSettingsSwitchPersistenceAndLegacyDefault(t *testing.T) {
 	}
 
 	toggleHomeFoxSwitch := func(h *harness) {
-		h.app.Settings.SettingsOpen = true
-		h.app.Settings.SettingsSection = state.SecAppearance
-		h.app.Signals.Notify()
+		h.app.OpenSettings(state.SecAppearance)
 		h.settle()
 		label := locales.In("zh-Hans").SettingsHomePixelFoxTitle()
 		b, ok := findSwitch(h, label)
@@ -295,8 +283,7 @@ func TestHomePixelFoxSettingsSwitchPersistenceAndLegacyDefault(t *testing.T) {
 		}
 		h.tester.ClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
 		h.settle()
-		h.app.Settings.SettingsOpen = false
-		h.app.Signals.Notify()
+		h.app.CloseSettings()
 		h.settle()
 	}
 
@@ -342,7 +329,7 @@ func TestHomePixelFoxSettingsSwitchPersistenceAndLegacyDefault(t *testing.T) {
 	if !h2.app.Prefs.HomePixelFoxEnabled() {
 		t.Fatal("再次点击开关后 HomePixelFoxEnabled 应为 true")
 	}
-	if !h2.app.Prefs.FoxIntroCompleted {
+	if !h2.app.Prefs.FoxIntroCompleted() {
 		t.Fatal("重新打开开关不得重置开场完成标记")
 	}
 	if n := countShellFoxOrange(h2.tester.Image()); n < 120 {
@@ -365,10 +352,8 @@ func TestHomeFoxFullWindow1240x760RetinaShots(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
-			h.app.Prefs.Theme = tc.theme
-			h.app.Prefs.HomePixelFox = state.BoolPtr(true)
-			h.app.SyncSettingsSignals()
-			h.app.Signals.Notify(kit.DomainSettings)
+			h.app.Prefs.SetTheme(tc.theme)
+			h.app.Prefs.SetHomePixelFox(state.BoolPtr(true))
 			h.replaceTester(func() *ui.Tester {
 				tt := ui.NewTesterWith(h.app.view, 1240, 760, ui.TesterOptions{
 					Dark: tc.dark,

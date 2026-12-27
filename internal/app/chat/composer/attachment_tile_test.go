@@ -47,7 +47,7 @@ func TestPathAttachmentStripPreviewsImageAndRemoves(t *testing.T) {
 		t.Fatalf("非图片附件应显示成带文件名的卡片，texts=%q", tt.Texts())
 	}
 	click(m.ChatPreviewImageLabel("设计稿.png"))
-	lb := a.MainWindow().Lightbox.Active
+	lb := a.MainWindow().Lightbox.PeekActive()
 	if lb == nil || len(lb.Images) != 1 || lb.Images[0].Path != img || lb.Index != 0 {
 		t.Fatalf("点图片格应打开大图预览且只放图片：%+v", lb)
 	}

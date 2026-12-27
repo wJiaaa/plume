@@ -1,24 +1,11 @@
-// layout.go 定义桌面窗口壳层几何常量、平台快捷键文案、色板快捷入口与会话消息流回合窗口状态机。
+// layout.go 定义桌面窗口壳层几何常量、平台快捷键文案与会话消息流回合窗口状态机。
 package kit
 
 import (
 	"runtime"
 
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/ui/tokens/theme"
 )
-
-// DrawFrostedSurface 委托给 internal/ui/tokens/theme 的统一毛玻璃着色器实现。
-func DrawFrostedSurface(painter *ui.Painter, r ui.Rect, blur float32, tint, fallback s.Color, radius float32) {
-	theme.DrawFrostedSurface(painter, r, blur, tint, fallback, radius)
-}
-
-// DrawFrostedSurfaceOpacity 以固定模糊半径配合整层不透明度绘制毛玻璃遮罩。
-func DrawFrostedSurfaceOpacity(painter *ui.Painter, r ui.Rect, blur float32, tint, fallback s.Color, radius, opacity float32) {
-	theme.DrawFrostedSurfaceOpacity(painter, r, blur, tint, fallback, radius, opacity)
-}
 
 // ShortcutLabel 按平台生成快捷键文案：macOS 用 ⌘，Windows/Linux 用 Ctrl+。
 func ShortcutLabel(key string) string {
@@ -67,8 +54,6 @@ func ShortcutKeycaps(show bool, kind string) []string {
 
 // 窗口壳层几何参数。
 const (
-	// RailWidth 保留历史布局常量并置 0（左侧 48px 竖直图标活动栏已移除）。
-	RailWidth           float32 = 0
 	SidebarDefaultWidth float32 = 248
 	SidebarMinWidth     float32 = 240
 	SidebarMaxWidth     float32 = 420
@@ -83,29 +68,6 @@ const (
 	ContentMaxWidth     float32 = 760
 	ContentWideMaxWidth float32 = 960
 	WelcomeMaxWidth     float32 = 720
-)
-
-const (
-	CornerRadius               = theme.CornerRadius
-	ThemeTransitionDuration    = theme.DarkDuration
-	ThemeAccentDuration        = theme.AccentDuration
-	ThemeContrastDuration      = theme.ContrastDuration
-	ThemeTransitionSnapEpsilon = theme.SnapEpsilon
-)
-
-type (
-	// ThemeResolver 与 ThemeTarget 透传 theme 的 1.0 响应式主题解析器类型。
-	ThemeResolver = theme.Resolver
-	ThemeTarget   = theme.Target
-)
-
-var (
-	PlumePalette           = theme.Compute
-	PlumePaletteWithColors = theme.ComputeWithColors
-	LerpFloat32            = theme.Lerp
-	QuantizedDarkMix       = theme.QuantizedDarkMix
-	MixPalette             = theme.Mix
-	NewThemeResolver       = theme.NewResolver
 )
 
 const (
@@ -193,12 +155,6 @@ func (w TranscriptWindow) Bounds(total int) (start, end int) {
 		end = w.End
 	}
 	return max(0, end-size), end
-}
-
-// HiddenEarlier 返回当前窗口之前尚未挂载的更早回合数。
-func (w TranscriptWindow) HiddenEarlier(total int) int {
-	start, _ := w.Bounds(total)
-	return start
 }
 
 // HiddenLater 返回当前窗口之后尚未挂载的较新回合数。
@@ -327,11 +283,6 @@ func (w *TranscriptWindow) KeepLastWithMin(size, minTurns int) {
 	}
 	w.End = 0
 	w.Size = max(minTurns, size)
-}
-
-// KeepLast 将窗口钉回末尾并收缩到至少包含最近 size 轮（下限为默认 10 轮）。
-func (w *TranscriptWindow) KeepLast(size int) {
-	w.KeepLastWithMin(size, DefaultTranscriptWindowTurns)
 }
 
 // RevealForWeights 按字符权重将指定回合 roundIdx 移入窗口；已在窗内返回 false，否则重定位并返回 true。

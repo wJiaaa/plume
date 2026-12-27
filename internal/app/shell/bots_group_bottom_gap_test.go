@@ -243,7 +243,9 @@ func TestBotsGroupBottomGapMatchesMainChat(t *testing.T) {
 		},
 		RespCh: make(chan agent.ApprovalDecision, 1),
 	}}
-	h.app.Signals.Notify()
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	for range 20 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -258,7 +260,9 @@ func TestBotsGroupBottomGapMatchesMainChat(t *testing.T) {
 	}
 	// 请求卡退场后恢复 34px。
 	h.app.AgentRuntime.Approvals = nil
-	h.app.Signals.Notify()
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	for range 25 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -409,7 +413,7 @@ func setupMainShortTurn(t *testing.T, userText, reply string) (*harness, session
 	t.Helper()
 	h := newHarness(t)
 	h.tester.Resize(1080, 760)
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.notifyAll()
 	h.settle()
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")

@@ -77,6 +77,31 @@ func pinMainWindowOrigin(win *mygo.Window, want mygo.Point) {
 	win.OnMove(restore)
 }
 
+// prepareMainWindowPlacement 给主窗口填上首次启动的居中位置，返回建好窗口后要做的归位动作：
+// 平时停回上次的位置，播放开场时改为居中并只保留上次的大小。
+func prepareMainWindowPlacement(options *mygo.WindowOptions, playIntro bool) func(*mygo.Window) {
+	center := deskonboarding.ComputeDefaultMainWindowBounds(options.Width, options.Height, deskonboarding.CollectDisplaySpecs())
+	if !center.Empty() {
+		options.Width, options.Height = center.Dx(), center.Dy()
+		options.Position = &mygo.Point{X: center.Min.X, Y: center.Min.Y}
+	}
+	origin, ok := savedWindowOrigin(options.StateKey)
+	if !ok && !center.Empty() {
+		origin, ok = mygo.Point{X: center.Min.X, Y: center.Min.Y}, true
+	}
+	return func(win *mygo.Window) {
+		if playIntro {
+			// 开场的小窗口从正中放大成主窗口，所以不沿用上次的位置。
+			if at, centered := centerMainWindow(win); centered {
+				origin, ok = at, true
+			}
+		}
+		if ok {
+			pinMainWindowOrigin(win, origin)
+		}
+	}
+}
+
 // centerMainWindow 把窗口按现有大小移到主屏正中，返回新的左上角；最大化或全屏的窗口不动。
 func centerMainWindow(win *mygo.Window) (mygo.Point, bool) {
 	if win.IsMaximized() || win.IsFullScreen() {

@@ -163,7 +163,6 @@ func SetSessionPermissionAsync(
 	}
 	if sid == "" {
 		a.AgentRuntime.Workflow.SetDraftPerm(normChoice)
-		a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 		if onEffective != nil {
 			onEffective("", false)
 		}
@@ -187,7 +186,6 @@ func SetSessionPermissionAsync(
 	// 降权或无持久化存储：立即收紧内存投影与运行态，后台异步落盘推进 PolicyRevision 与 PendingReset。
 	if tightened || store == nil {
 		entry := a.AgentRuntime.Workflow.BeginSessionPermChange(sid, normChoice, store != nil)
-		a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 		if onEffective != nil {
 			onEffective(sid, tightened)
 		}
@@ -205,10 +203,8 @@ func SetSessionPermissionAsync(
 				log.Printf("plume: persist tightened permission for session %q failed: %v", sid, err)
 				a.PushToast(ui.Toast{Title: locales.PermSessionSaveFailedToast(err.Error()), Type: "error"})
 			}
-			a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 		}) {
 			_, _ = a.AgentRuntime.Workflow.CompleteSessionPermSave(sid, rev)
-			a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 		}
 		return
 	}
@@ -217,7 +213,6 @@ func SetSessionPermissionAsync(
 	entry := a.AgentRuntime.Workflow.BeginSessionPermUpgrade(sid, normChoice)
 	rev := entry.Rev
 	prevChoice := prevEntry.Choice
-	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 	if !state.SubmitSessionWrite(a.RT, func() (struct{}, error) {
 		err := store.SetSessionPermissionMode(context.Background(), sid, string(normChoice), false)
 		return struct{}{}, err
@@ -226,12 +221,10 @@ func SetSessionPermissionAsync(
 			if _, ok := a.AgentRuntime.Workflow.RollbackSessionPermSave(sid, rev, prevChoice); ok {
 				log.Printf("plume: persist permission upgrade for session %q failed: %v", sid, err)
 				a.PushToast(ui.Toast{Title: locales.PermSessionSaveFailedToast(err.Error()), Type: "error"})
-				a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 			}
 			return
 		}
 		if _, ok := a.AgentRuntime.Workflow.CompleteSessionPermSave(sid, rev); ok {
-			a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 			if onEffective != nil {
 				onEffective(sid, false)
 			}
@@ -239,7 +232,6 @@ func SetSessionPermissionAsync(
 	}) {
 		if _, ok := a.AgentRuntime.Workflow.RollbackSessionPermSave(sid, rev, prevChoice); ok {
 			a.PushToast(ui.Toast{Title: locales.PermSessionSaveFailedToast("writer closed"), Type: "error"})
-			a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 		}
 	}
 }

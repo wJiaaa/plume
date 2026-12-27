@@ -16,7 +16,7 @@ import (
 )
 
 // BuildOverlays 挂载个性化设置页的全部响应式模态弹窗。
-func BuildOverlays(m locales.Messages, st *State, host Host) {
+func BuildOverlays(st *State, host Host) {
 	if st == nil {
 		return
 	}
@@ -24,22 +24,22 @@ func BuildOverlays(m locales.Messages, st *State, host Host) {
 
 	ui.Show(st.editorOpenSig, func() {
 		ui.DynamicOn(st.editorRev.Get, func(uint64) {
-			buildPresetEditorDialog(m, st, host)
+			buildPresetEditorDialog(st, host)
 		})
 	})
 	ui.Show(st.resetOpenSig, func() {
 		ui.DynamicOn(st.resetRev.Get, func(uint64) {
-			buildResetConfirmDialog(m, st, host)
+			buildResetConfirmDialog(st, host)
 		})
 	})
 	ui.Show(st.deleteOpenSig, func() {
 		ui.DynamicOn(st.deleteRev.Get, func(uint64) {
-			buildDeleteConfirmDialog(m, st, host)
+			buildDeleteConfirmDialog(st, host)
 		})
 	})
 }
 
-func buildPresetEditorDialog(m locales.Messages, st *State, host Host) {
+func buildPresetEditorDialog(st *State, host Host) {
 	ed := st.Editor
 	if ed == nil {
 		return
@@ -78,24 +78,22 @@ func buildPresetEditorDialog(m locales.Messages, st *State, host Host) {
 	}
 
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		BackdropKey: "pers-editor-backdrop",
 		DialogKey:   "pers-editor-dialog",
-		Label:       func() string { return ed.Title },
+		Label:       ed.title,
 		Width:       640,
 		OnClose:     closeKeepingDraft,
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(theme.Space20), s.Gap(theme.Space16)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(4)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-						ui.Icon(icons.Sparkles).Style(s.Width(16), s.Height(16), s.TextColor(inkMuted), s.NoShrink(true))
-						ui.Text(ed.Title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+						ui.Icon(icons.Sparkles).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+						ui.Text(ed.title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 					})
 					if ed.Builtin {
-						ui.Text(m.PromptPresetBuiltinNote()).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
+						ui.Text(locales.PromptPresetBuiltinNote).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted))
 					}
 				})
 
@@ -103,18 +101,16 @@ func buildPresetEditorDialog(m locales.Messages, st *State, host Host) {
 					TopInset:    4,
 					BottomInset: func() float32 { return 4 },
 				}, func() {
-					buildPresetEditorFields(r, m, ed, errSig, confirmCancelSig)
+					buildPresetEditorFields(r, ed, errSig, confirmCancelSig)
 				})
 
-				buildPresetEditorFooter(r, m, st, ed, confirmCancelSig, submit)
+				buildPresetEditorFooter(st, ed, confirmCancelSig, submit)
 			})
 		},
 	})
 }
 
-func buildPresetEditorFields(r ui.Reader[theme.Palette], m locales.Messages, ed *EditorSession, errSig *ui.Signal[string], confirmCancelSig *ui.Signal[bool]) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
+func buildPresetEditorFields(r ui.Reader[theme.Palette], ed *EditorSession, errSig *ui.Signal[string], confirmCancelSig *ui.Signal[bool]) {
 	nameSig := ui.NewSignal(ed.Name)
 	idSig := ui.NewSignal(ed.Identity)
 	guideSig := ui.NewSignal(ed.Guidelines)
@@ -145,7 +141,7 @@ func buildPresetEditorFields(r ui.Reader[theme.Palette], m locales.Messages, ed 
 	ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space16)).Children(func() {
 		if !ed.Builtin {
 			ui.Column().Key("pers-ed-name-wrap").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-				ui.Text(m.PromptPresetNameLabel()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+				ui.Text(locales.PromptPresetNameLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 				ui.Row().Key("pers-ed-name-box").Style(fieldBoxAttr, s.Height(theme.HeightForm), s.Padding(0, theme.Space10), s.Align(s.Center)).Children(func() {
 					in := ui.TextInputBase(nameSig).
 						OnChange(func() {
@@ -153,8 +149,8 @@ func buildPresetEditorFields(r ui.Reader[theme.Palette], m locales.Messages, ed 
 							clearTransient()
 						}).
 						Key("pers-ed-name-in").
-						Label(m.PromptPresetNameLabel()).
-						Style(s.FontSize(theme.FontControl), s.TextColor(ink), s.Grow(1), s.MinWidth(0)).
+						Label(locales.PromptPresetNameLabel).
+						Style(s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0)).
 						ContextMenu(theme.EditContextMenu)
 					if ed.FocusField {
 						ed.FocusField = false
@@ -165,13 +161,13 @@ func buildPresetEditorFields(r ui.Reader[theme.Palette], m locales.Messages, ed 
 		}
 
 		ui.Column().Key("pers-ed-id-wrap").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(m.PromptPresetIdentityLabel()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+			ui.Text(locales.PromptPresetIdentityLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 			_, ta := form.TextArea(form.TextAreaSpec{
 				BoxKey:      "pers-ed-id-box",
 				InputKey:    "pers-ed-id-in",
 				Value:       idSig,
-				Label:       func() string { return m.PromptPresetIdentityLabel() },
-				Placeholder: func() string { return m.PromptPresetIdentityHint() },
+				Label:       locales.PromptPresetIdentityLabel,
+				Placeholder: locales.PromptPresetIdentityHint,
 				MinLines:    3,
 				MaxLines:    6,
 				FontSize:    theme.FontControl,
@@ -193,13 +189,13 @@ func buildPresetEditorFields(r ui.Reader[theme.Palette], m locales.Messages, ed 
 		})
 
 		ui.Column().Key("pers-ed-guide-wrap").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(m.PromptPresetGuidelinesLabel()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+			ui.Text(locales.PromptPresetGuidelinesLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 			_, guideTa := form.TextArea(form.TextAreaSpec{
 				BoxKey:      "pers-ed-guide-box",
 				InputKey:    "pers-ed-guide-in",
 				Value:       guideSig,
-				Label:       func() string { return m.PromptPresetGuidelinesLabel() },
-				Placeholder: func() string { return m.PromptPresetGuidelinesHint() },
+				Label:       locales.PromptPresetGuidelinesLabel,
+				Placeholder: locales.PromptPresetGuidelinesHint,
 				MinLines:    8,
 				MaxLines:    14,
 				FontSize:    theme.FontControl,
@@ -217,28 +213,27 @@ func buildPresetEditorFields(r ui.Reader[theme.Palette], m locales.Messages, ed 
 		})
 
 		ui.Show(func() bool { return errSig.Get() != "" }, func() {
-			ui.Text(errSig).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(danger))
+			ui.Text(errSig).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.Danger))
 		})
 	})
 }
 
-func buildPresetEditorFooter(r ui.Reader[theme.Palette], m locales.Messages, st *State, ed *EditorSession, confirmCancelSig *ui.Signal[bool], submit func()) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+func buildPresetEditorFooter(st *State, ed *EditorSession, confirmCancelSig *ui.Signal[bool], submit func()) {
 	ui.Row().Key("pers-ed-footer").Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 		ui.Show(confirmCancelSig, func() {
-			ui.Text(m.PromptPresetDiscardTitle()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+			ui.Text(locales.PromptPresetDiscardTitle).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 			ui.Spacer()
-			overlay.DialogActionButton("pers-ed-keep", m.PromptPresetKeepEditing(), overlay.DialogToneSecondary, false, func() {
+			overlay.DialogActionButton("pers-ed-keep", locales.PromptPresetKeepEditing, overlay.DialogToneSecondary, false, func() {
 				ed.ConfirmCancel = false
 				confirmCancelSig.Set(false)
 			})
-			overlay.DialogActionButton("pers-ed-discard", m.PromptPresetDiscard(), overlay.DialogToneDanger, false, func() {
+			overlay.DialogActionButton("pers-ed-discard", locales.PromptPresetDiscard, overlay.DialogToneDanger, false, func() {
 				st.ClearDraft(ed.DraftKey)
 				st.closeEditor()
 			})
 		}, func() {
 			ui.Spacer()
-			overlay.DialogActionButton("pers-ed-cancel", m.CommonCancel(), overlay.DialogToneSecondary, false, func() {
+			overlay.DialogActionButton("pers-ed-cancel", locales.CommonCancel, overlay.DialogToneSecondary, false, func() {
 				if ed.IsDirty() {
 					ed.ConfirmCancel = true
 					confirmCancelSig.Set(true)
@@ -247,12 +242,12 @@ func buildPresetEditorFooter(r ui.Reader[theme.Palette], m locales.Messages, st 
 				st.ClearDraft(ed.DraftKey)
 				st.closeEditor()
 			})
-			overlay.DialogActionButton("pers-ed-save", m.CommonSave(), overlay.DialogTonePrimary, false, submit)
+			overlay.DialogActionButton("pers-ed-save", locales.CommonSave, overlay.DialogTonePrimary, false, submit)
 		})
 	})
 }
 
-func buildResetConfirmDialog(m locales.Messages, st *State, host Host) {
+func buildResetConfirmDialog(st *State, host Host) {
 	target := st.ResetTarget
 	if target == nil {
 		return
@@ -260,12 +255,12 @@ func buildResetConfirmDialog(m locales.Messages, st *State, host Host) {
 	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 		BackdropKey:  "pers-reset-backdrop",
 		DialogKey:    "pers-reset-confirm",
-		Title:        func() string { return m.PromptPresetResetTitle(presetDisplayName(*target, m)) },
-		Detail:       m.PromptPresetResetDetail,
+		Title:        func() string { return locales.PromptPresetResetTitle(presetDisplayName(*target)) },
+		Detail:       locales.PromptPresetResetDetail,
 		CancelKey:    "pers-reset-cancel",
-		CancelLabel:  func() string { return m.CommonCancel() },
+		CancelLabel:  locales.CommonCancel,
 		ConfirmKey:   "pers-reset-ok",
-		ConfirmLabel: m.PromptPresetReset,
+		ConfirmLabel: locales.PromptPresetReset,
 		ConfirmTone:  overlay.DialogTonePrimary,
 		OnCancel:     func() { st.setResetTarget(nil) },
 		OnConfirm: func() {
@@ -274,7 +269,7 @@ func buildResetConfirmDialog(m locales.Messages, st *State, host Host) {
 			st.PresetsError = ""
 			if host.ResetPreset != nil {
 				if err := host.ResetPreset(id); err != nil {
-					st.PresetsError = m.PromptPresetActionFailed(err.Error())
+					st.PresetsError = err.Error()
 					st.notifyPresets()
 					return
 				}
@@ -288,7 +283,7 @@ func buildResetConfirmDialog(m locales.Messages, st *State, host Host) {
 	})
 }
 
-func buildDeleteConfirmDialog(m locales.Messages, st *State, host Host) {
+func buildDeleteConfirmDialog(st *State, host Host) {
 	target := st.DeleteTarget
 	if target == nil {
 		return
@@ -296,12 +291,12 @@ func buildDeleteConfirmDialog(m locales.Messages, st *State, host Host) {
 	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 		BackdropKey:  "pers-del-backdrop",
 		DialogKey:    "pers-del-confirm",
-		Title:        func() string { return m.PromptPresetRemoveTitle(presetDisplayName(*target, m)) },
-		Detail:       m.PromptPresetRemoveDetail,
+		Title:        func() string { return locales.PromptPresetRemoveTitle(presetDisplayName(*target)) },
+		Detail:       locales.PromptPresetRemoveDetail,
 		CancelKey:    "pers-del-cancel",
-		CancelLabel:  func() string { return m.CommonCancel() },
+		CancelLabel:  locales.CommonCancel,
 		ConfirmKey:   "pers-del-ok",
-		ConfirmLabel: m.PromptPresetRemove,
+		ConfirmLabel: locales.PromptPresetRemove,
 		ConfirmTone:  overlay.DialogToneDanger,
 		OnCancel:     func() { st.setDeleteTarget(nil) },
 		OnConfirm: func() {
@@ -310,7 +305,7 @@ func buildDeleteConfirmDialog(m locales.Messages, st *State, host Host) {
 			st.PresetsError = ""
 			if host.RemovePreset != nil {
 				if err := host.RemovePreset(id); err != nil {
-					st.PresetsError = m.PromptPresetActionFailed(err.Error())
+					st.PresetsError = err.Error()
 					st.notifyPresets()
 					return
 				}

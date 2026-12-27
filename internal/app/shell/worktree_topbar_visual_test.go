@@ -79,18 +79,20 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	_ = attachContractPluginsForCollabE2E(t, h)
-	h.app.Prefs.Theme = string(mygo.ThemeLight)
+	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
 	h.tester.SetDark(false)
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 
 	proj := project.Project{ID: "proj-wt", Name: "plume", Path: repo}
 	h.app.Projects = []project.Project{proj}
-	h.app.Prefs.SelectedProjectID = proj.ID
-	h.app.CurrentID = ""
+	h.app.Prefs.SetSelectedProjectID(proj.ID)
+	h.app.CommitActiveSession("")
+	h.app.SyncStageNav()
 	entry := h.app.WorkspaceCacheEntryFor(repo)
 	entry.HasGit = true
 	entry.GitStatus = gitutil.Status{IsRepo: true, Root: repo, Branch: "main"}
-	h.app.Signals.Notify()
+	h.app.Workspace.BumpWorkspace()
+	h.notifyAll()
 	h.settle()
 
 	if _, ok := h.tester.Find(locales.WtToggleTipOff()); ok {
@@ -194,7 +196,7 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 
 	// 3. 首轮建树并进入工作树会话：开关自动复位、分支签互斥隐藏、原生工作树芯片展示 ↑1 ↓1，点击芯片展开菜单后合并/同步项真实可达。
 	wtSID := "wt-sess-12345678"
-	h.app.Sessions = []session.Summary{{ID: wtSID, ProjectID: proj.ID, CWD: repo, Title: "Worktree demo"}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: wtSID, ProjectID: proj.ID, CWD: repo, Title: "Worktree demo"}})
 	wsRes, err := h.app.worktreeCoord.PrepareTurnWorkspace(t.Context(), wt.TurnWorkspaceRequest{
 		SessionID:    wtSID,
 		ProjectID:    proj.ID,
@@ -229,12 +231,14 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 	runGit(repo, "add", "main.txt")
 	runGit(repo, "commit", "-m", "main commit")
 
-	h.app.CurrentID = wtSID
+	h.app.CommitActiveSession(wtSID)
+	h.app.SyncStageNav()
 	wtBranch := wt.BranchPrefix + wt.ShortSessionID(wtSID)
 	wtEntry := h.app.WorkspaceCacheEntryFor(wtCWD)
 	wtEntry.HasGit = true
 	wtEntry.GitStatus = gitutil.Status{IsRepo: true, Root: wtCWD, Branch: wtBranch}
-	h.app.Signals.Notify()
+	h.app.Workspace.BumpWorkspace()
+	h.notifyAll()
 	h.app.sessions.PublishSessionOpened(wtSID)
 
 	waitBar("原生工作树芯片展示分支与 ↑1 ↓1", func() bool {
@@ -282,7 +286,7 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 
 	// 4. 建树失败态：保留常规分支签 main，同时原生单图标失败芯片点击后展开详情与清错按钮。
 	failSID := "wt-fail-12345678"
-	h.app.Sessions = append(h.app.Sessions, session.Summary{ID: failSID, ProjectID: proj.ID, CWD: repo, Title: "Failed WT"})
+	h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{ID: failSID, ProjectID: proj.ID, CWD: repo, Title: "Failed WT"}))
 	if err := h.app.worktreeCoord.Engine().Store().PutSession(failSID, wt.SessionRecord{
 		Project: proj.ID,
 		CWD:     repo,
@@ -294,9 +298,10 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	barTester.MoveTo(ui.Point{X: 10, Y: 10})
-	h.app.CurrentID = failSID
+	h.app.CommitActiveSession(failSID)
+	h.app.SyncStageNav()
 	appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, mygo.ThemeLight)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	barTester.SetDark(false)
 	h.app.sessions.PublishSessionOpened(failSID)
 

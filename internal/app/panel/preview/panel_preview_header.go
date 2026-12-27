@@ -99,8 +99,8 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 	c := ui.Current()
 	pal := theme.Reader()
 	hdrMemo := ui.NewMemo(func() previewHeaderSnap {
-		_ = a.app.Signals.Watch(kit.DomainPanel)
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		_ = a.app.PanelSignals().WatchPreview()
+		_ = a.app.PluginsSignals().WatchCatalog()
 		_, _, roots := a.workspaceForState(st)
 		parentCrumb, baseName := previewHeaderCrumb(st.Path, roots)
 		if baseName == "" {
@@ -128,14 +128,14 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 			}),
 		)
 
-		// 面包屑路径与快捷文件树下拉触发器（常驻挂载不随 DomainPanel 重建，彻底保住锚点与搜索焦点）
+		// 面包屑路径与快捷文件树下拉触发器（常驻挂载不随 PreviewRev 重建，彻底保住锚点与搜索焦点）
 		ui.Row().Key(fmt.Sprintf("prev-crumb-%d", tabID)).Style(
 			s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(4),
 		).Children(func() {
 			ui.Show(func() bool { return hdrMemo.Get().parentCrumb != "" }, func() {
 				ui.Text(func() string { return hdrMemo.Get().parentCrumb }).Style(
 					s.FontSize(12.5), s.SingleLine(true), s.Shrink(2), s.MinWidth(0),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					s.TextColor(s.Palette.TextMuted),
 				).Tooltip(func() string { return hdrMemo.Get().path })
 				ui.Icon(icons.Chevron).Style(
 					s.Width(11), s.Height(11), s.NoShrink(true),
@@ -144,12 +144,12 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 			})
 			ui.Text(func() string { return hdrMemo.Get().baseName }).Style(
 				s.FontSize(12.5), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			).Tooltip(func() string { return hdrMemo.Get().path })
 
 			ui.Show(func() bool { return hdrMemo.Get().canPickTree }, func() {
 				treeOpenReader := func() bool {
-					_ = a.app.Signals.Watch(kit.DomainOverlays)
+					_ = a.app.PanelSignals().WatchPanelModal()
 					return st.TreePopoverOpen
 				}
 				primitive.ClickableBox(primitive.ClickableBoxSpec{
@@ -175,7 +175,7 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 					Children: func(primitive.InteractiveState) {
 						action.DropdownChevron(
 							fmt.Sprintf("prev-tree-ic-%d", tabID), treeOpenReader, 11,
-							theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted }),
+							s.Palette.TextMuted,
 						)
 					},
 				})
@@ -221,7 +221,7 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 					}
 					st.ShowSource = nextSource
 					a.notifyPersistNeeded(tabID)
-					a.app.Signals.Notify(kit.DomainPanel)
+					a.app.PanelSignals().BumpPreview()
 				},
 			})
 		})
@@ -260,7 +260,7 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 						a.cleanupPluginDocumentViewer(tabID, st)
 					}
 					a.notifyPersistNeeded(tabID)
-					a.app.Signals.Notify(kit.DomainPanel)
+					a.app.PanelSignals().BumpPreview()
 				},
 				Children: func(ist primitive.InteractiveState) {
 					ui.Icon(func() *ui.SVG {
@@ -289,21 +289,15 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 				Active:     func() bool { return hdrMemo.Get().wrap },
 				OnClick: func() {
 					st.Wrap = !st.Wrap
-					if st.Ed != nil {
-						st.Ed.SoftWrap = st.Wrap
-						st.Ed.Refresh()
-						kit.SyncEditorClones(st.Ed)
-					}
 					a.notifyPersistNeeded(tabID)
-					a.app.Signals.Notify(kit.DomainPanel)
+					a.app.PanelSignals().BumpPreview()
 				},
 			})
 		})
 
 		ui.Show(func() bool { return hdrMemo.Get().path != "" }, func() {
 			openTipFn := func() string {
-				_ = a.app.Signals.Watch(kit.DomainSettings)
-				_ = a.app.Signals.Watch(kit.DomainEditors)
+				_ = a.app.EditorsRev()
 				snap := hdrMemo.Get()
 				return a.previewExternalOpenTooltipFor(locales.In(c.Locale()), snap.mode, snap.showSource)
 			}
@@ -373,7 +367,7 @@ func (a *view) togglePreviewFileTree(tabID int, st *TabState) {
 		if st.TreeKey != "" && a.host.ResetPreviewFileTree != nil {
 			a.host.ResetPreviewFileTree(st.TreeKey)
 		}
-		a.app.Signals.Notify(kit.DomainOverlays)
+		a.app.PanelSignals().BumpPanelModal()
 		return
 	}
 	if win := a.app.CurrentWindow(); win != nil {
@@ -387,7 +381,7 @@ func (a *view) togglePreviewFileTree(tabID int, st *TabState) {
 		a.host.PreparePreviewFileTree(st.TreeKey, cwd, extra, st.Path)
 	}
 	st.TreePopoverOpen = true
-	a.app.Signals.Notify(kit.DomainOverlays)
+	a.app.PanelSignals().BumpPanelModal()
 }
 
 func (a *view) buildPreviewFileTreePopover(tabID int, st *TabState) {
@@ -405,7 +399,7 @@ func (a *view) buildPreviewFileTreePopover(tabID int, st *TabState) {
 			a.host.SetPreviewFileTreeQuery(st.TreeKey, q)
 			return
 		}
-		a.app.Signals.Notify(kit.DomainPanel)
+		a.app.PanelSignals().BumpPanelModal()
 	}
 	querySig := ui.NewSignal(getQuery())
 	closeTree := func() {
@@ -413,7 +407,7 @@ func (a *view) buildPreviewFileTreePopover(tabID int, st *TabState) {
 		if st.TreeKey != "" && a.host.ResetPreviewFileTree != nil {
 			a.host.ResetPreviewFileTree(st.TreeKey)
 		}
-		a.app.Signals.Notify(kit.DomainOverlays)
+		a.app.PanelSignals().BumpPanelModal()
 	}
 	overlay.Popover(overlay.PopoverSpec{
 		Key:          fmt.Sprintf("prev-tree-pop-%d", tabID),
@@ -480,7 +474,7 @@ func (a *view) pickPreviewFileFromTree(tabID int, st *TabState, filePath string)
 			} else if st.Mode != ModeLoading {
 				a.refreshPreviewIfChangedAt(tabID, st, 0)
 			}
-			a.app.Signals.Notify(kit.DomainPanel)
+			a.app.PanelSignals().BumpPreview()
 			return
 		}
 		_, _, roots := a.workspaceForState(st)
@@ -494,7 +488,9 @@ func (a *view) pickPreviewFileFromTree(tabID int, st *TabState, filePath string)
 			}
 		}
 		a.notifyPopoutWindows()
-		a.app.Signals.Notify(kit.DomainPanel)
+		a.app.PanelSignals().BumpPreview()
+		a.app.PanelSignals().BumpTabMeta()
+		a.app.PanelSignals().BumpFrame()
 		return
 	}
 	a.openFilePreview(clean)

@@ -47,18 +47,18 @@ func (*webSearchTool) Meta() prompt.ToolMeta {
 func (*webSearchTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "web_search",
-		Description: "在互联网上检索实时信息（只读，最多返回 8 条结果、30 秒超时，结果已标注为不可信外部内容）。免配置默认通过内置浏览器搜必应（支持中英文、实时天气卡片、新闻与常规网页）；检索近期新闻或动态时可传 topic=\"news\" 以命中高速新闻通道。",
+		Description: "Search the web for real-time information (read-only; returns up to 8 results with a 30s timeout; outputs are untrusted external data). Pass topic=\"news\" for recent news and time-stamped updates.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"query": map[string]any{
 					"type":        "string",
-					"description": "搜索关键词或问题（兼容别名 pattern / search）",
+					"description": "Search query or question (also accepts pattern/search aliases)",
 				},
 				"topic": map[string]any{
 					"type":        "string",
 					"enum":        []string{"general", "news"},
-					"description": "可选搜索主题：general（默认，常规网页/文档/天气/实时问答）或 news（新闻与近期热点，带时间戳）",
+					"description": "Optional search vertical: general (default web/docs/weather/Q&A) or news (recent news with timestamps)",
 				},
 			},
 			"required": []string{"query"},
@@ -162,18 +162,18 @@ func (*webFetchTool) Meta() prompt.ToolMeta {
 func (*webFetchTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "web_fetch",
-		Description: "抓取单个网页或文本接口内容并转为可读 Markdown/原文（只读，≤2MB、同站 ≤3 跳、标注不可信内容，遇反爬或 JS 动态页自动通过内置浏览器渲染提取，超长全文自动落盘 scratch 供分段 read）。",
+		Description: "Fetch a single web page or text endpoint and convert it to readable Markdown or raw text (read-only; <=2MB, <=3 same-host redirects, marked as untrusted external content; uses built-in browser rendering for JS/anti-bot pages and spills oversized bodies to scratch:// for chunked read).",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"url": map[string]any{
 					"type":        "string",
-					"description": "要读取的 http:// 或 https:// 完整网址",
+					"description": "Full http:// or https:// URL to fetch",
 				},
 				"format": map[string]any{
 					"type":        "string",
 					"enum":        []string{"text", "raw"},
-					"description": "返回格式：text（默认，HTML 自动转 Markdown）或 raw（解码后原文）",
+					"description": "Output format: text (default, converts HTML to Markdown) or raw (decoded raw body)",
 				},
 			},
 			"required": []string{"url"},

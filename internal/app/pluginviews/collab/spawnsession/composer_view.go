@@ -35,7 +35,7 @@ type composerViewState struct {
 // 不再在输入框上方展示关联/来源会话横幅，并按 v.SessionID 严格隔离且与 V06 保持同请求排他决策。
 func BuildComposer(v pluginsurface.View, deps Deps) {
 	r := theme.Reader()
-	uiCtx := currentUIContext()
+	uiCtx := ui.Current()
 	reducedFn := theme.ReducedOf(r)
 	st := &composerViewState{
 		offerSig:            ui.NewSignal(offerCardPayload{}),

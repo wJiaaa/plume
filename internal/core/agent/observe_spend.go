@@ -4,6 +4,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -92,9 +93,11 @@ func (k *Kernel) NewTurnToolContext(ctx context.Context, req *TurnRequest, perm 
 			*perm = PermissionAuto
 		}
 		if k.store != nil && req.SessionID != "" {
-			_ = k.store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) {
+			if err := k.store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) {
 				cur.PlanMode = false
-			})
+			}); err != nil {
+				log.Printf("plume: agent clear plan mode (session=%q) failed: %v", req.SessionID, err)
+			}
 		}
 		if req.OnPlanApproved != nil {
 			req.OnPlanApproved(enableAuto)
@@ -115,9 +118,11 @@ func (k *Kernel) NewExternalToolContext(ctx context.Context, req TurnRequest, ef
 	sessionID := req.SessionID
 	tc.OnPlanApproved = func(enableAuto bool) {
 		if k.store != nil && sessionID != "" {
-			_ = k.store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
+			if err := k.store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
 				cur.PlanMode = false
-			})
+			}); err != nil {
+				log.Printf("plume: agent clear external plan mode (session=%q) failed: %v", sessionID, err)
+			}
 		}
 		if onPlanApproved != nil {
 			onPlanApproved(enableAuto)
@@ -289,8 +294,10 @@ func (k *Kernel) ObserveTurnEnd(sessionID, engineID string, turn int, reason ses
 func (k *Kernel) FinishTurnStop(ctx context.Context, sessionID, engineID string, turn int, reason session.TurnStopReason, errMsg string) session.TurnStop {
 	st := session.TurnStop{Reason: reason, Error: errMsg}
 	if k != nil && k.store != nil && sessionID != "" {
-		// 停机标记持久化失败时仍将结果通过 TurnResult 返回给内存视图。
-		_ = k.store.SetTurnStop(context.WithoutCancel(ctx), sessionID, &st)
+		// 停机标记持久化失败时记录诊断日志，并仍将结果通过 TurnResult 返回给内存视图。
+		if err := k.store.SetTurnStop(context.WithoutCancel(ctx), sessionID, &st); err != nil {
+			log.Printf("plume: agent persist turn stop (session=%q) failed: %v", sessionID, err)
+		}
 	}
 	if k != nil {
 		k.ObserveTurnEnd(sessionID, engineID, turn, reason, errMsg)
@@ -307,11 +314,6 @@ type TurnSpendInput struct {
 	FinishedAt  int64
 	Pricing     *llm.ModelPricing
 	HasParts    bool
-}
-
-// ComputeSpendCost 按模型基础/阶梯定价计算单次调用费用。
-func ComputeSpendCost(u llm.Usage, pricing *llm.ModelPricing) (float64, bool) {
-	return compaction.ComputeSpendCost(u, pricing)
 }
 
 // ResolveEffectivePricing 解析生效定价（优先显式定价，否则按 chatgpt 零费率或内置目录回退）。
@@ -382,7 +384,7 @@ func (k *Kernel) RecordSpend(ctx context.Context, entry TurnSpendInput) error {
 	rec.AttemptOutput = max(outTok, rec.AttemptOutput)
 	if !rec.Priced {
 		effPricing := ResolveEffectivePricing(rec.Provider, rec.Model, entry.Pricing)
-		rec.Cost, rec.Priced = ComputeSpendCost(llm.Usage{Input: inTok, Output: outTok, CacheRead: crTok, CacheWrite: cwTok}, effPricing)
+		rec.Cost, rec.Priced = compaction.ComputeSpendCost(llm.Usage{Input: inTok, Output: outTok, CacheRead: crTok, CacheWrite: cwTok}, effPricing)
 	}
 	if rec.Timestamp == 0 {
 		rec.Timestamp = entry.FinishedAt

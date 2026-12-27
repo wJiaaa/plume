@@ -24,6 +24,7 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/prompt"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -39,8 +40,9 @@ type PluginSlotsHost struct {
 	HasSettings            func(pluginID string) bool
 	IsHTMLSettings         func(pluginID string) bool
 	HasChildOverlay        func(pluginID string) bool
-	BuildSettings          func(pluginID string, m locales.Messages)
-	BuildGeneralSettings   func(m locales.Messages)
+	HasModalOverlay        func(pluginID string) bool
+	BuildSettings          func(pluginID string)
+	BuildGeneralSettings   func()
 	RefreshGeneralSettings func()
 	SettingsNavEntries     func(m locales.Messages) []stateplugins.SettingsNavEntry
 }
@@ -72,18 +74,19 @@ type Host struct {
 	ToggleCmdK                    func()
 	ToggleOpenAtLogin             func(enabled bool)
 
-	overlayTrack    theme.DialogMotionTrack
-	prewarmDone     bool
-	defaultModels   *defaultmodels.State
-	personalization *persview.State
-	commands        *commandsview.State
-	webSearch       *searchset.WebSearchState
-	memory          *memset.State
-	pluginsView     *pluginsview.State
-	streaming       *streamview.State
-	motion          *motionview.State
-	reading         *readingview.State
-	alwaysAllow     *alwaysAllowDialog
+	overlayTrack            theme.DialogMotionTrack
+	prewarmDone             bool
+	defaultModels           *defaultmodels.State
+	defaultModelsMemPending bool
+	personalization         *persview.State
+	commands                *commandsview.State
+	webSearch               *searchset.WebSearchState
+	memory                  *memset.State
+	pluginsView             *pluginsview.State
+	streaming               *streamview.State
+	motion                  *motionview.State
+	reading                 *readingview.State
+	alwaysAllow             *alwaysAllowDialog
 }
 
 func (h *Host) orEmpty() *Host {
@@ -197,9 +200,17 @@ func BuildSettingsOverlay(a *state.App, h *Host) {
 	newView(a, h).buildSettingsOverlay()
 }
 
-// HasSettingsChildOverlay 报告设置弹窗上方是否存在未关闭的子浮层或弹窗。
+// HasSettingsChildOverlay 响应式报告设置弹窗上方是否存在未关闭的子浮层或弹窗（含混排设置页非模态 Popover），
+// 供 Escape、外侧点击与主窗导航守卫共享。
 func HasSettingsChildOverlay(a *state.App, h *Host) bool {
-	return newView(a, h).hasSettingsChildOverlay()
+	return newView(a, h).hasSettingsChildOverlayMode(false)
+}
+
+// HasSettingsModalOverlay 响应式报告设置弹窗上方是否存在阻塞键盘焦点的二级模态层；
+// 扩展插件槽位优先查询 PluginSlotsHost.HasModalOverlay（未注入时回退 HasChildOverlay），
+// 避免混排设置页中的非模态 TSX Popover 误遮挡同页 HTML 设置 WebView。
+func HasSettingsModalOverlay(a *state.App, h *Host) bool {
+	return newView(a, h).hasSettingsChildOverlayMode(true)
 }
 
 // OpenCommandsSettings 打开设置弹窗并定位到自定义斜杠命令管理页。
@@ -253,11 +264,16 @@ func BuildSettingsExtOverlays(a *state.App, h *Host) {
 	newView(a, h).buildExtSettingsOverlays()
 }
 
-// RefreshSettingsPersonalization 失效个性化设置页的预设与指令缓存，以便主窗回前台时重读磁盘。
+// RefreshSettingsPersonalization 失效个性化设置页的预设缓存，若页面已挂载则立即重读磁盘。
 func RefreshSettingsPersonalization(a *state.App, h *Host) {
-	st := newView(a, h).personalizationState()
-	st.PresetsLoaded = false
-	a.Signals.Notify(kit.DomainSettings)
+	v := newView(a, h)
+	st := v.personalizationState()
+	store := v.ensurePromptPresetStore()
+	var load func() prompt.PresetsView
+	if store != nil {
+		load = store.View
+	}
+	st.ReloadPresets(load)
 }
 
 // RefreshSettingsCommands 刷新设置命令页当前选定项目与全局目录的命令列表。
@@ -267,7 +283,7 @@ func RefreshSettingsCommands(a *state.App, h *Host, force bool) {
 
 // OpenProviderSettings 从空模型目录进入供应商编辑，复用设置页的离页清理和滚动复位。
 func OpenProviderSettings(a *state.App, h *Host) {
-	a.Settings.SettingsOpen = true
+	a.Settings.SetOpen(true)
 	a.Settings.SettingsModels.OpenAddModal()
 	SwitchSettingsSection(a, h, state.SecModels)
 }
@@ -299,10 +315,11 @@ func CommandsSettingsActiveCWD(a *state.App, h *Host) string {
 
 // RemoveCommandFromSettings 从设置命令页移出并删除指定磁盘命令。
 func RemoveCommandFromSettings(a *state.App, h *Host, cmd commands.DiskCommand, cwd string, m locales.Messages) {
-	newView(a, h).removeCommandFromSettings(cmd, cwd, m)
+	newView(a, h).removeCommandFromSettings(cmd, cwd, m.Locale())
 }
 
-func settingsSectionName(m locales.Messages, id state.SettingsSectionID) string {
+func settingsSectionName(locale string, id state.SettingsSectionID) string {
+	m := locales.In(locale)
 	for _, group := range SettingsNavGroups {
 		for _, item := range group.Items {
 			if item.ID == id {
@@ -313,12 +330,12 @@ func settingsSectionName(m locales.Messages, id state.SettingsSectionID) string 
 	return ""
 }
 
-func (a *view) settingsSectionTitle(m locales.Messages, id state.SettingsSectionID) string {
-	if name := settingsSectionName(m, id); name != "" {
+func (a *view) settingsSectionTitle(locale string, id state.SettingsSectionID) string {
+	if name := settingsSectionName(locale, id); name != "" {
 		return name
 	}
 	if pluginID, ok := strings.CutPrefix(string(id), externalSettingsSectionPrefix); ok && pluginID != "" {
-		if entry, found := a.findExternalSettingsNavEntry(m, pluginID); found && entry.Title != "" {
+		if entry, found := a.findExternalSettingsNavEntry(locale, pluginID); found && entry.Title != "" {
 			return entry.Title
 		}
 		return pluginID
@@ -370,7 +387,7 @@ type archivedViewData struct {
 	forceExpanded bool
 }
 
-func (a *view) resolveArchivedData(rawQuery string, m locales.Messages) archivedViewData {
+func (a *view) resolveArchivedData(rawQuery string) archivedViewData {
 	if a.app.Settings.ArchivedProjectFilter != "" && a.app.Settings.ArchivedProjectFilter != archivedLooseGroupKey {
 		if pr, _ := a.app.FindProject(a.app.Settings.ArchivedProjectFilter); pr == nil {
 			a.app.Settings.ArchivedProjectFilter = ""
@@ -380,7 +397,7 @@ func (a *view) resolveArchivedData(rawQuery string, m locales.Messages) archived
 	allCount, archived := a.archivedSessionsCached(q, a.app.Settings.ArchivedProjectFilter)
 	return archivedViewData{
 		query: q, allCount: allCount, archived: archived,
-		groups:        a.buildArchivedGroups(archived, m),
+		groups:        a.buildArchivedGroups(archived),
 		forceExpanded: q != "" || a.app.Settings.ArchivedProjectFilter != "" || a.app.Settings.ArchivedSelectMode,
 	}
 }
@@ -410,13 +427,11 @@ func (a *view) toggleArchivedSelected(sessionID string) {
 	} else {
 		a.app.Settings.ArchivedSelected[sessionID] = true
 	}
-	a.app.Signals.Notify(kit.DomainSettings)
+	a.app.Settings.BumpArchivedRev()
 }
 
 type archivedPalette struct {
 	r        ui.Reader[theme.Palette]
-	ink      func() s.Color
-	inkMuted func() s.Color
 	inkFaint func() s.Color
 	accent   func() s.Color
 	lineSoft func() s.Color
@@ -427,8 +442,6 @@ func newArchivedPalette() archivedPalette {
 	r := theme.Reader()
 	return archivedPalette{
 		r:        r,
-		ink:      theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink }),
-		inkMuted: theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted }),
 		inkFaint: theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint }),
 		accent:   theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent }),
 		lineSoft: theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft }),
@@ -459,12 +472,16 @@ func isPluginSettingsSection(sec state.SettingsSectionID) bool {
 	return false
 }
 
-func (a *view) activePluginDetailName(m locales.Messages) string {
+func (a *view) hasActivePluginDetail() bool {
+	return a.activePluginDetailName("") != ""
+}
+
+func (a *view) activePluginDetailName(locale string) string {
 	if a.app.Settings.SettingsSection != state.SecPlugins {
 		return ""
 	}
 	if selectedID := a.pluginsState().SelectedID(); selectedID != "" {
-		for _, item := range a.pluginCatalog(m) {
+		for _, item := range a.pluginCatalog(locale) {
 			if item.ID == selectedID && item.HasSettings {
 				return item.Name
 			}

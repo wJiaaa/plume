@@ -579,3 +579,56 @@ func (m *Manager) InvokeStaticSlot(pluginID, displayName, slotID string, slotKin
 		_, _ = m.InvokeStaticSlotSync(ctx, pluginID, displayName, slotID, slotKind, actionID, sessionID, payload)
 	}()
 }
+
+// IssueTSXGesture 为活跃外部 TSX 表面签发绑定 mountSeq 与单表面限频（20次/10s）的一次性宿主手势令牌。
+func (m *Manager) IssueTSXGesture(pluginID, instanceGeneration, surfaceID string, mountSeq uint64, actionID, targetID string) (string, error) {
+	pluginID = strings.TrimSpace(pluginID)
+	instanceGeneration = strings.TrimSpace(instanceGeneration)
+	surfaceID = strings.TrimSpace(surfaceID)
+	actionID = strings.TrimSpace(actionID)
+	targetID = strings.TrimSpace(targetID)
+	if m == nil || m.st == nil {
+		return "", pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin ui manager closed")
+	}
+	if pluginID == "" || surfaceID == "" || actionID == "" {
+		return "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "pluginId, surfaceId and actionId are required for tsx gesture")
+	}
+	token, err := generateHostGestureToken()
+	if err != nil {
+		return "", err
+	}
+	now := m.now()
+	m.mu.Lock()
+	if m.st.closed {
+		m.mu.Unlock()
+		return "", pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin ui manager closed")
+	}
+	pruneExpiredGesturesLocked(m.st, now)
+	recent := filterRecentTimes(m.st.gestureRates[surfaceID], now.Add(-gestureRateWindow))
+	if len(recent) >= maxGesturesPerWindow {
+		m.mu.Unlock()
+		return "", pluginapi.NewRetryableError(pluginapi.CodeQuotaExceeded, "gesture token rate limit exceeded", int(gestureRateWindow/time.Millisecond))
+	}
+	m.st.gestureRates[surfaceID] = append(recent, now)
+	evictExcessGesturesLocked(m.st, pluginID, surfaceID, maxLiveGesturesPerSurface-1)
+	m.st.gestures[token] = gestureRecord{
+		pluginID: pluginID, instanceGeneration: instanceGeneration, surfaceID: surfaceID,
+		mountSeq: mountSeq, actionID: actionID, targetID: targetID,
+		declarative: true, tsxSurface: true, issuedAt: now, expiresAt: now.Add(gestureTokenTTL),
+	}
+	m.mu.Unlock()
+	return token, nil
+}
+
+// ClearSurfaceGestures 在外部 TSX 表面卸载或替换时立即吊销其尚未使用的一次性手势令牌与限频记录。
+func (m *Manager) ClearSurfaceGestures(surfaceID string) {
+	sid := strings.TrimSpace(surfaceID)
+	if m == nil || m.st == nil || sid == "" {
+		return
+	}
+	m.mu.Lock()
+	if !m.st.closed {
+		clearSurfaceGesturesLocked(m.st, sid)
+	}
+	m.mu.Unlock()
+}

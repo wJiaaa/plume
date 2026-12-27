@@ -10,11 +10,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -24,11 +24,29 @@ type gitRootKey struct {
 	hasCwd, broken, isRepo, allProjects bool
 }
 
-type gitSyncRowKey struct {
-	view                        PanelView
-	roomForWords, busy, silent  bool
-	syncKind, commitAction, loc string
-	changeCount, statusRev      int
+type gitSyncRowSnap struct {
+	view           PanelView
+	roomForWords   bool
+	busy           bool
+	silent         bool
+	syncKind       string
+	commitAction   string
+	changeCount    int
+	plan           GitSyncPlan
+	pullWord       string
+	pushWord       string
+	cancelPullTip  string
+	cancelPushTip  string
+	openCommitTip  string
+	fetchTip       string
+	cancelFetchTip string
+	cancelSilent   string
+}
+
+type gitSyncBtnMode struct {
+	wordMode   bool
+	cancelIcon bool
+	emphasis   bool
 }
 
 func (a *view) buildGitPane(ref statewf.PanelTabRef) {
@@ -42,10 +60,11 @@ func (a *view) buildGitPane(ref statewf.PanelTabRef) {
 	tabID := ref.ID
 	pal := theme.Reader()
 	st.EnsureMaps()
-	panelRev := a.app.Signals.Signal(kit.DomainPanel)
+	panelRev := a.app.PanelSignals().GitRev
 
 	rootKeyMemo := ui.NewMemo(func() gitRootKey {
 		_ = panelRev.Get()
+		_ = a.app.PanelSignals().WatchFrame()
 		st.EnsureMaps()
 		hasCwd := strings.TrimSpace(st.Cwd) != ""
 		return gitRootKey{
@@ -58,7 +77,7 @@ func (a *view) buildGitPane(ref statewf.PanelTabRef) {
 		// 拍档群这类页面借用面板时选了「全部项目」：没有仓库可看，提示去顶部选一个。切回全部项目时面板不会重绑目录，
 		// 所以提示要盖过上一个项目留下的改动列表。
 		if rk.allProjects {
-			kit.PanelPlaceholder(kit.PlaceholderSpec{Key: fmt.Sprintf("git-pick-project-%d", tabID), Subtitle: locales.PanelScopePickProjectGit})
+			feedback.EmptyState(feedback.EmptySpec{Key: fmt.Sprintf("git-pick-project-%d", tabID), Subtitle: locales.PanelScopePickProjectGit})
 			return
 		}
 		if !rk.hasCwd {
@@ -73,25 +92,24 @@ func (a *view) buildGitPane(ref statewf.PanelTabRef) {
 			return
 		}
 		ui.Column().Key(fmt.Sprintf("git-pane-%d", tabID)).Style(
-			s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })),
+			s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Background(s.Palette.Background),
 		).Children(func() {
 			a.buildGitHeader(tabID, st)
 			ui.Show(watchRev(panelRev, func() bool { return st.RiskyRepoKind != gitutil.RiskyRepoNone }), func() {
-				warnCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })
 				ui.Row().Key(fmt.Sprintf("git-risky-banner-%d", tabID)).Style(
 					s.NoShrink(true), s.Width(s.Fill), s.Padding(6, 12), s.Gap(6), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
 					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 						return s.Of(s.Background(cur.Warning.Alpha(0.10)), s.BorderColor(cur.Warning.Alpha(0.28)))
 					}),
 				).Children(func() {
-					ui.Icon(icons.TriangleAlert).Style(s.Width(13), s.Height(13), s.TextColor(warnCol), s.NoShrink(true))
+					ui.Icon(icons.TriangleAlert).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Warning), s.NoShrink(true))
 					ui.Text(func() string {
 						_ = panelRev.Get()
 						if st.RiskyRepoKind == gitutil.RiskyRepoDotfiles {
 							return locales.GitP8RiskyDotfilesRepo()
 						}
 						return locales.GitP8RiskyHomeRepo()
-					}).Style(s.FontSize(11.5), s.LineHeight(1.4), s.TextColor(warnCol), s.Grow(1), s.MinWidth(0))
+					}).Style(s.FontSize(11.5), s.LineHeight(1.4), s.TextColor(s.Palette.Warning), s.Grow(1), s.MinWidth(0))
 				})
 			})
 			ui.Show(watchRev(panelRev, func() bool { return st.ErrText != "" }), func() {
@@ -103,7 +121,7 @@ func (a *view) buildGitPane(ref statewf.PanelTabRef) {
 				).Children(func() {
 					ui.Text(watchRev(panelRev, func() string { return st.ErrText })).Style(
 						s.FontSize(12),
-						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })),
+						s.TextColor(s.Palette.Danger),
 						s.Grow(1), s.MinWidth(0),
 					)
 				})
@@ -125,7 +143,7 @@ func (a *view) buildGitPane(ref statewf.PanelTabRef) {
 	a.buildGitDiscardConfirmDialog(tabID, st)
 	a.buildGitDeleteBranchConfirmDialog(tabID, st)
 	ui.Show(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.PanelSignals().WatchPanelModal()
 		_ = panelRev.Get()
 		return st.CommitDialogOpen
 	}, func() {
@@ -135,7 +153,7 @@ func (a *view) buildGitPane(ref statewf.PanelTabRef) {
 
 // buildGitHeader 渲染对齐 Electron .git-header 的三段式头部：可选仓库切换条 + 34px 同步行 + 视图切换排。
 func (a *view) buildGitHeader(tabID int, st *TabState) {
-	c, pal, panelRev := ui.Current(), theme.Reader(), a.app.Signals.Signal(kit.DomainPanel)
+	c, pal, panelRev := ui.Current(), theme.Reader(), a.app.PanelSignals().GitRev
 	ui.Column().Key(fmt.Sprintf("git-header-%d", tabID)).Style(
 		s.NoShrink(true), s.Width(s.Fill), s.BorderWidth(0, 0, 1, 0),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Background(cur.Shell), s.BorderColor(cur.LineSoft)) }),
@@ -162,7 +180,7 @@ func (a *view) buildGitHeader(tabID int, st *TabState) {
 					return locales.CommonLoading()
 				}
 				return branchText
-			}).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.NoShrink(true))
+			}).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(s.Palette.Text), s.SingleLine(true), s.NoShrink(true))
 
 			ui.Show(func() bool {
 				_ = panelRev.Get()
@@ -176,91 +194,141 @@ func (a *view) buildGitHeader(tabID int, st *TabState) {
 			})
 			ui.Spacer().Style(s.MinWidth(4))
 
-			ui.DynamicOn(func() gitSyncRowKey {
+			syncSnapMemo := ui.NewMemo(func() gitSyncRowSnap {
 				_ = panelRev.Get()
 				w := syncSize.Get().Width
+				m := locales.In(c.Locale())
 				cache, _, _ := a.ensureGitChangesCache(st)
-				return gitSyncRowKey{
-					view: st.View, roomForWords: w == 0 || w >= 260, syncKind: st.SyncKind, commitAction: st.CommitAction,
-					busy: st.Busy, silent: st.SilentFetching, changeCount: cache.count, statusRev: st.StatusRev, loc: c.Locale(),
-				}
-			}, func(sk gitSyncRowKey) {
-				m := locales.In(sk.loc)
 				plan := ComputeGitSyncPlan(st.Status, m)
-				if sk.view == ViewChanges {
-					pullRunning := sk.syncKind == "pull"
-					pullDisabled := plan.Pull.Disabled || sk.busy || (sk.syncKind != "" && !pullRunning)
-					a.buildGitSyncControl(gitSyncControlSpec{
-						key:          fmt.Sprintf("git-sync-pull-%d", tabID),
-						icon:         icons.ArrowDownToLine,
-						word:         m.GitPull(),
-						state:        plan.Pull,
-						running:      pullRunning,
-						cancellable:  true,
-						disabled:     pullDisabled,
-						roomForWords: sk.roomForWords,
-						m:            m,
-						onClick: func() {
-							a.runGitRemoteSync(st, "pull", m.GitPull(), gitutil.Pull)
-						},
-					})
-
-					pushWord := m.GitPush()
-					if plan.NeverPublished {
-						pushWord = m.GitPublish()
-					}
-					pushState := plan.Push
-					if sk.changeCount > 0 && !plan.CanPush {
-						pushState.Tip = m.GitOpenCommitDialog()
-					}
-					pushRunning := sk.syncKind == "push" || sk.commitAction != ""
-					pushDisabled := (sk.busy && sk.commitAction == "") || (sk.syncKind != "" && sk.syncKind != "push")
-					a.buildGitSyncControl(gitSyncControlSpec{
-						key:          fmt.Sprintf("git-sync-push-%d", tabID),
-						icon:         icons.ArrowUpFromLine,
-						word:         pushWord,
-						state:        pushState,
-						running:      pushRunning,
-						cancellable:  sk.syncKind == "push",
-						disabled:     pushDisabled,
-						roomForWords: sk.roomForWords,
-						m:            m,
-						onClick: func() {
-							if st.SyncKind == "push" {
-								a.cancelGitRemoteSync(st)
-								return
-							}
-							_, sc, uc := a.ensureGitChangesCache(st)
-							a.openGitCommitDialog(st, len(sc), len(uc))
-						},
-					})
+				pullWord := m.GitPull()
+				pushWord := m.GitPush()
+				if plan.NeverPublished {
+					pushWord = m.GitPublish()
 				}
+				return gitSyncRowSnap{
+					view:           st.View,
+					roomForWords:   w == 0 || w >= 260,
+					busy:           st.Busy,
+					silent:         st.SilentFetching,
+					syncKind:       st.SyncKind,
+					commitAction:   st.CommitAction,
+					changeCount:    cache.count,
+					plan:           plan,
+					pullWord:       pullWord,
+					pushWord:       pushWord,
+					cancelPullTip:  m.GitCancelAction(pullWord),
+					cancelPushTip:  m.GitCancelAction(pushWord),
+					openCommitTip:  m.GitOpenCommitDialog(),
+					fetchTip:       m.GitRefreshRemote(),
+					cancelFetchTip: m.GitCancelRefresh(),
+					cancelSilent:   m.GitP8CancelSilentFetch(),
+				}
+			})
 
-				fetchRunning := sk.syncKind == "fetch"
-				silentRunning := !fetchRunning && sk.silent
-				fetchTip, fetchIcon := m.GitRefreshRemote(), icons.RefreshCw
-				if fetchRunning {
-					fetchTip, fetchIcon = m.GitCancelRefresh(), icons.Close
-				} else if silentRunning {
-					fetchTip, fetchIcon = m.GitP8CancelSilentFetch(), icons.Close
+			ui.Show(func() bool { return syncSnapMemo.Get().view == ViewChanges }, func() {
+				a.buildGitSyncControl(gitSyncControlSpec{
+					key:  fmt.Sprintf("git-sync-pull-%d", tabID),
+					icon: icons.ArrowDownToLine,
+					read: func() gitSyncControlSnap {
+						sn := syncSnapMemo.Get()
+						running := sn.syncKind == "pull"
+						disabled := sn.plan.Pull.Disabled || sn.busy || (sn.syncKind != "" && !running)
+						tip := sn.plan.Pull.Tip
+						if running {
+							tip = sn.cancelPullTip
+						}
+						return gitSyncControlSnap{
+							word:         sn.pullWord,
+							tip:          tip,
+							state:        sn.plan.Pull,
+							running:      running,
+							cancellable:  true,
+							disabled:     disabled,
+							roomForWords: sn.roomForWords,
+						}
+					},
+					onClick: func() {
+						a.runGitRemoteSync(st, "pull", locales.GitPull(), gitutil.Pull)
+					},
+				})
+
+				a.buildGitSyncControl(gitSyncControlSpec{
+					key:  fmt.Sprintf("git-sync-push-%d", tabID),
+					icon: icons.ArrowUpFromLine,
+					read: func() gitSyncControlSnap {
+						sn := syncSnapMemo.Get()
+						pushState := sn.plan.Push
+						if sn.changeCount > 0 && !sn.plan.CanPush {
+							pushState.Tip = sn.openCommitTip
+						}
+						running := sn.syncKind == "push" || sn.commitAction != ""
+						cancellable := sn.syncKind == "push"
+						disabled := (sn.busy && sn.commitAction == "") || (sn.syncKind != "" && sn.syncKind != "push")
+						tip := pushState.Tip
+						if running && cancellable {
+							tip = sn.cancelPushTip
+						}
+						return gitSyncControlSnap{
+							word:         sn.pushWord,
+							tip:          tip,
+							state:        pushState,
+							running:      running,
+							cancellable:  cancellable,
+							disabled:     disabled,
+							roomForWords: sn.roomForWords,
+						}
+					},
+					onClick: func() {
+						if st.SyncKind == "push" {
+							a.cancelGitRemoteSync(st)
+							return
+						}
+						_, sc, uc := a.ensureGitChangesCache(st)
+						a.openGitCommitDialog(st, len(sc), len(uc))
+					},
+				})
+			})
+
+			fetchTipFn := func() string {
+				sn := syncSnapMemo.Get()
+				if sn.syncKind == "fetch" {
+					return sn.cancelFetchTip
+				}
+				if sn.silent {
+					return sn.cancelSilent
+				}
+				return sn.fetchTip
+			}
+			fetchActiveFn := func() bool {
+				sn := syncSnapMemo.Get()
+				return sn.syncKind == "fetch" || sn.silent
+			}
+			fetchDisabledFn := func() bool {
+				sn := syncSnapMemo.Get()
+				return sn.busy || (sn.syncKind != "" && sn.syncKind != "fetch")
+			}
+			ui.DynamicOn(fetchActiveFn, func(cancelIcon bool) {
+				ic := icons.RefreshCw
+				if cancelIcon {
+					ic = icons.Close
 				}
 				action.IconButton(action.IconSpec{
 					Key:        fmt.Sprintf("git-refresh-%d", tabID),
-					Icon:       fetchIcon,
-					Label:      func() string { return fetchTip },
-					Tooltip:    func() string { return fetchTip },
+					Icon:       ic,
+					Label:      fetchTipFn,
+					Tooltip:    fetchTipFn,
 					Size:       22,
 					IconSize:   12,
 					Radius:     pal.Peek().RBtn,
-					Active:     func() bool { return fetchRunning || silentRunning },
-					Disabled:   func() bool { return sk.busy || (sk.syncKind != "" && !fetchRunning) },
+					Active:     fetchActiveFn,
+					Disabled:   fetchDisabledFn,
 					ShrinkZero: true,
 					OnClick: func() {
-						if silentRunning {
+						if st.SyncKind != "fetch" && st.SilentFetching {
 							a.cancelSilentGitFetch(st)
 							return
 						}
-						a.runGitRemoteSync(st, "fetch", m.GitRefreshLabel(), gitutil.Fetch)
+						a.runGitRemoteSync(st, "fetch", locales.GitRefreshLabel(), gitutil.Fetch)
 					},
 				})
 			})
@@ -271,7 +339,7 @@ func (a *view) buildGitHeader(tabID int, st *TabState) {
 }
 
 func (a *view) buildGitViewNav(tabID int, st *TabState) {
-	c, pal, panelRev := ui.Current(), theme.Reader(), a.app.Signals.Signal(kit.DomainPanel)
+	c, pal, panelRev := ui.Current(), theme.Reader(), a.app.PanelSignals().GitRev
 	navRow := ui.Row().Key(fmt.Sprintf("git-views-%d", tabID)).Style(
 		s.NoShrink(true), s.Width(s.Fill), s.Padding(0, 12, 8, 10), s.Gap(2), s.Align(s.Center),
 	)
@@ -308,7 +376,7 @@ func (a *view) buildGitViewNav(tabID int, st *TabState) {
 					} else if item.id == ViewBranches {
 						a.loadGitBranches(st, false)
 					}
-					a.app.Signals.Notify(kit.DomainPanel)
+					a.app.PanelSignals().BumpGit()
 				}
 				labelFn := func() string { return item.labelFn(locales.In(c.Locale())) }
 				if narrowNav {
@@ -378,87 +446,113 @@ func (a *view) buildGitViewNav(tabID int, st *TabState) {
 	})
 }
 
-type gitSyncControlSpec struct {
-	key          string
-	icon         *ui.SVG
+type gitSyncControlSnap struct {
 	word         string
+	tip          string
 	state        GitSyncButton
 	running      bool
 	cancellable  bool
 	disabled     bool
 	roomForWords bool
-	m            locales.Messages
-	onClick      func()
+}
+
+type gitSyncControlSpec struct {
+	key     string
+	icon    *ui.SVG
+	read    func() gitSyncControlSnap
+	onClick func()
 }
 
 func (a *view) buildGitSyncControl(spec gitSyncControlSpec) {
 	pal := theme.Reader()
-	tip := spec.state.Tip
-	if spec.running && spec.cancellable {
-		tip = spec.m.GitCancelAction(spec.word)
-	}
-	if !spec.roomForWords || !spec.state.Emphasis || spec.running {
-		ic, badge := spec.icon, 0
-		if spec.running && spec.cancellable {
-			ic = icons.Close
+	snapMemo := ui.NewMemo(spec.read)
+	tipFn := func() string { return snapMemo.Get().tip }
+	disabledFn := func() bool { return snapMemo.Get().disabled }
+	activeFn := func() bool { return snapMemo.Get().running }
+	badgeFn := func() int {
+		sn := snapMemo.Get()
+		if !sn.running && sn.state.HasCount {
+			return sn.state.Count
 		}
-		if !spec.running && spec.state.HasCount {
-			badge = spec.state.Count
+		return 0
+	}
+	textFn := func() string {
+		sn := snapMemo.Get()
+		if sn.state.HasCount {
+			return fmt.Sprintf("%s %d", sn.word, sn.state.Count)
 		}
-		action.IconButton(action.IconSpec{
-			Key:        spec.key,
-			Icon:       ic,
-			Label:      func() string { return tip },
-			Tooltip:    func() string { return tip },
-			Size:       22,
-			IconSize:   12,
-			Radius:     pal.Peek().RBtn,
-			Active:     func() bool { return spec.running },
-			Emphasis:   spec.state.Emphasis,
-			Badge:      func() int { return badge },
-			Disabled:   func() bool { return spec.disabled },
-			ShrinkZero: true,
-			OnClick:    spec.onClick,
-		})
-		return
+		return sn.word
 	}
-	text := spec.word
-	if spec.state.HasCount {
-		text = fmt.Sprintf("%s %d", spec.word, spec.state.Count)
-	}
-	var extra []s.Attr
-	var onClick func()
-	if spec.disabled {
-		extra = []s.Attr{s.Opacity(0.40)}
-	} else {
-		onClick = spec.onClick
-	}
-	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
-	primitive.ClickableBox(primitive.ClickableBoxSpec{
-		Key:        spec.key,
-		Label:      func() string { return tip },
-		Tooltip:    func() string { return tip },
-		Tone:       primitive.ToneGhost,
-		Radius:     primitive.RadiusBtn,
-		Height:     22,
-		Padding:    s.Padding(0, 6),
-		Align:      s.Center,
-		Justify:    s.Center,
-		ShrinkZero: true,
-		Disabled:   func() bool { return spec.disabled },
-		ExtraStyle: extra,
-		OnClick:    onClick,
-		Children: func(primitive.InteractiveState) {
-			ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-				ui.Icon(spec.icon).Style(s.Width(12), s.Height(12), s.TextColor(inkCol), s.NoShrink(true))
-				ui.Text(text).Style(s.FontSize(12), s.FontWeight(500), s.FontFeatures("tnum"), s.TextColor(inkCol), s.SingleLine(true))
+	modeMemo := ui.NewMemo(func() gitSyncBtnMode {
+		sn := snapMemo.Get()
+		wordMode := sn.roomForWords && sn.state.Emphasis && !sn.running
+		return gitSyncBtnMode{
+			wordMode:   wordMode,
+			cancelIcon: sn.running && sn.cancellable,
+			emphasis:   sn.state.Emphasis,
+		}
+	})
+
+	ui.DynamicOn(modeMemo.Get, func(mode gitSyncBtnMode) {
+		if !mode.wordMode {
+			ic := spec.icon
+			if mode.cancelIcon {
+				ic = icons.Close
+			}
+			action.IconButton(action.IconSpec{
+				Key:        spec.key,
+				Icon:       ic,
+				Label:      tipFn,
+				Tooltip:    tipFn,
+				Size:       22,
+				IconSize:   12,
+				Radius:     pal.Peek().RBtn,
+				Active:     activeFn,
+				Emphasis:   mode.emphasis,
+				Badge:      badgeFn,
+				Disabled:   disabledFn,
+				ShrinkZero: true,
+				OnClick:    spec.onClick,
 			})
-		},
+			return
+		}
+		primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key:        spec.key,
+			Label:      tipFn,
+			Tooltip:    tipFn,
+			Tone:       primitive.ToneGhost,
+			Radius:     primitive.RadiusBtn,
+			Height:     22,
+			Padding:    s.Padding(0, 6),
+			Align:      s.Center,
+			Justify:    s.Center,
+			ShrinkZero: true,
+			Disabled:   disabledFn,
+			ExtraStyle: []s.Attr{
+				s.Dynamic(func() s.Attr {
+					if disabledFn() {
+						return s.Opacity(0.40)
+					}
+					return s.Attr{}
+				}),
+			},
+			OnClick: func() {
+				if !snapMemo.Peek().disabled && spec.onClick != nil {
+					spec.onClick()
+				}
+			},
+			Children: func(primitive.InteractiveState) {
+				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+					ui.Icon(spec.icon).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Text), s.NoShrink(true))
+					ui.Text(textFn).Style(s.FontSize(12), s.FontWeight(500), s.FontFeatures("tnum"), s.TextColor(s.Palette.Text), s.SingleLine(true))
+				})
+			},
+		})
 	})
 }
 
 func (a *view) buildGitRepoPickerBar(tabID int, st *TabState) {
-	pal, panelRev := theme.Reader(), a.app.Signals.Signal(kit.DomainPanel)
+	pal, panelRev := theme.Reader(), a.app.PanelSignals().GitRev
 	type pickerSnap struct {
 		label      string
 		count      int
@@ -508,7 +602,7 @@ func (a *view) buildGitRepoPickerBar(tabID int, st *TabState) {
 				}).Style(s.Width(12.5), s.Height(12.5), s.TextColor(faintCol), s.NoShrink(true))
 				ui.Text(func() string { return snapMemo.Get().label }).Style(
 					s.FontSize(13),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 					s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 				)
 				ui.Text(func() string {

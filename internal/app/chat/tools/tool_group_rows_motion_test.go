@@ -18,7 +18,6 @@ import (
 
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -72,23 +71,22 @@ func b3MakeCalls(n int) []state.ToolGroupMember {
 func b3NewGroupTester(t *testing.T, groupKey string, initMembers []state.ToolGroupMember, live, reduced bool) (*ui.Tester, *ui.Signal[[]state.ToolGroupMember]) {
 	t.Helper()
 	dark := b3DumpTheme() == "dark"
-	p := kit.PlumePalette(dark, s.Hex("#339cff"), 0)
+	p := theme.Compute(dark, s.Hex("#339cff"), 0)
 	if reduced {
 		p.Reduced = true
 	}
 	a := &state.App{}
 	if reduced {
-		a.Prefs = state.Preferences{ReduceMotion: "on"}
+		a.Prefs.Load(state.Preferences{ReduceMotion: "on"})
 	}
 	sv := &state.SessionView{GroupExpanded: map[string]bool{groupKey: true}}
 	sig := ui.NewSignalFunc(initMembers, nil)
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-				chattools.BuildToolGroupLive(a, &chattools.Host{}, sv, groupKey, sig.Get, func() bool { return live })
-				ui.Box().Style(s.Width(s.Fill), s.Padding(8, 0, 0, 0)).Children(func() {
-					ui.Text("SENTINEL").Style(s.FontSize(13), s.TextColor(p.Ink), s.SingleLine(true))
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+			chattools.BuildToolGroupLive(a, &chattools.Host{}, sv, groupKey, sig.Get, func() bool { return live })
+			ui.Box().Style(s.Width(s.Fill), s.Padding(8, 0, 0, 0)).Children(func() {
+				ui.Text("SENTINEL").Style(s.FontSize(13), s.TextColor(p.Ink), s.SingleLine(true))
 			})
 		})
 	}, 520, 440)

@@ -80,7 +80,7 @@ func TestModelPickerHoverFollowAndKeyboardLock(t *testing.T) {
 	}
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
-	if !st.Open {
+	if !st.IsOpen() {
 		t.Fatal("弹层应已打开")
 	}
 
@@ -116,8 +116,8 @@ func TestModelPickerHoverFollowAndKeyboardLock(t *testing.T) {
 		tt.MoveTo(tc.rect.Center())
 		tt.Advance(200 * time.Millisecond)
 		tt.Frame()
-		if st.Active != tc.wantIdx {
-			t.Fatalf("鼠标移至第 %d 行后 Active 应为 %d，got=%d", tc.wantIdx, tc.wantIdx, st.Active)
+		if st.Active() != tc.wantIdx {
+			t.Fatalf("鼠标移至第 %d 行后 Active 应为 %d，got=%d", tc.wantIdx, tc.wantIdx, st.Active())
 		}
 		img := tt.Image()
 		if got := samplePickerStripe(img, tc.rect); pickerColorDiff(got, bgActiveRef) > 4 {
@@ -133,14 +133,14 @@ func TestModelPickerHoverFollowAndKeyboardLock(t *testing.T) {
 	tt.MoveTo(pt1)
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
-	if st.Active != 1 {
-		t.Fatalf("移至第 1 行后 Active 应为 1，got=%d", st.Active)
+	if st.Active() != 1 {
+		t.Fatalf("移至第 1 行后 Active 应为 1，got=%d", st.Active())
 	}
 	tt.Key(0, ui.KeyDown)
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
-	if st.Active != 2 {
-		t.Fatalf("按 ↓ 后 Active 应为 2，got=%d", st.Active)
+	if st.Active() != 2 {
+		t.Fatalf("按 ↓ 后 Active 应为 2，got=%d", st.Active())
 	}
 	st.EnsureScroll().ScrollTo(0, 28)
 	tt.Frame()
@@ -149,15 +149,15 @@ func TestModelPickerHoverFollowAndKeyboardLock(t *testing.T) {
 	tt.MoveTo(ui.Point{X: pt1.X + 1, Y: pt1.Y})
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
-	if st.Active != 2 {
-		t.Fatalf("键盘锁定时微抖鼠标不应抢焦，Active 应保持 2，got=%d", st.Active)
+	if st.Active() != 2 {
+		t.Fatalf("键盘锁定时微抖鼠标不应抢焦，Active 应保持 2，got=%d", st.Active())
 	}
 
 	// 3. 鼠标真实移动 >= 2px 后立刻重新跟随。
 	tt.MoveTo(ui.Point{X: pt1.X + 4, Y: pt1.Y})
 	tt.Frame()
-	if st.Active != 1 {
-		t.Fatalf("鼠标真实移动 >= 2px 后应立即切回第 1 行，got=%d", st.Active)
+	if st.Active() != 1 {
+		t.Fatalf("鼠标真实移动 >= 2px 后应立即切回第 1 行，got=%d", st.Active())
 	}
 
 	assertCleanReactive(t, tt)

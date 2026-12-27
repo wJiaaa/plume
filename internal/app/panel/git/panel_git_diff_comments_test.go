@@ -19,7 +19,6 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/ui/molecules/diffstream"
@@ -166,16 +165,17 @@ func TestGitPanelDiffCommentsSendAndReadOnlyViewsDisabled(t *testing.T) {
 	st.EnsureMaps()
 	st.OpenUnstaged["main.go"] = true
 	changeKey := GitChangeDiffKey("main.go", false)
-	changeDS, fit := buildGitEditorDiff("main.go", gitutil.FileDiffDetail{
+	changeDoc, fit := buildGitDiffDoc("main.go", gitutil.FileDiffDetail{
 		OldText: "package main\nfunc a() {}\n",
 		NewText: "package main\nfunc a() { println(1) }\n",
 	})
-	st.DiffCache[changeKey] = &DiffEntry{
-		OldText:   "package main\nfunc a() {}\n",
-		NewText:   "package main\nfunc a() { println(1) }\n",
-		DiffState: changeDS,
-		Fit:       fit,
+	changeEntry := &DiffEntry{
+		OldText: "package main\nfunc a() {}\n",
+		NewText: "package main\nfunc a() { println(1) }\n",
+		DiffDoc: changeDoc,
+		Fit:     fit,
 	}
+	st.DiffCache[changeKey] = changeEntry
 
 	// 在评论仓库添加一条评论，验证改动视图渲染底部聚合条且可发送到 Agent。
 	DiffCommentStore().Add(repo, diffstream.DiffComment{
@@ -201,7 +201,8 @@ func TestGitPanelDiffCommentsSendAndReadOnlyViewsDisabled(t *testing.T) {
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
-	if !changeDS.LineSelection || changeDS.OnGutterButton == nil {
+	changeDS := changeEntry.activeDiff()
+	if changeDS == nil || !changeDS.LineSelection || changeDS.OnGutterButton == nil {
 		t.Fatal("改动视图中 DiffState 应开启 LineSelection 与 OnGutterButton")
 	}
 	if len(changeDS.Annotations) != 1 {
@@ -223,27 +224,28 @@ func TestGitPanelDiffCommentsSendAndReadOnlyViewsDisabled(t *testing.T) {
 	}
 
 	// 验证历史提交只读视图强制禁用评论（LineSelection=false, Annotations=nil）。
-	histDS, histFit := buildGitEditorDiff("main.go", gitutil.FileDiffDetail{
+	histDoc, histFit := buildGitDiffDoc("main.go", gitutil.FileDiffDetail{
 		OldText: "a\n",
 		NewText: "b\n",
 	})
-	histDS.LineSelection = true
 	histKey := "c:deadbeef:main.go"
-	st.DiffCache[histKey] = &DiffEntry{
-		OldText:   "a\n",
-		NewText:   "b\n",
-		DiffState: histDS,
-		Fit:       histFit,
+	histEntry := &DiffEntry{
+		OldText: "a\n",
+		NewText: "b\n",
+		DiffDoc: histDoc,
+		Fit:     histFit,
 	}
+	st.DiffCache[histKey] = histEntry
 	st.View = ViewHistory
 	st.HistoryLoaded = true
 	st.Commits = []gitutil.CommitEntry{{SHA: "deadbeef", ShortSHA: "deadbee", Subject: "chore: test"}}
 	st.ExpandedCommit = "deadbeef"
 	st.CommitFiles = []gitutil.RefFileChange{{Path: "main.go", Status: 'M', Added: 1, Removed: 1}}
 	st.CommitOpenFiles = map[string]bool{"main.go": true}
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpGit()
 	tester.Frame()
-	if histDS.LineSelection || histDS.OnGutterButton != nil || len(histDS.Annotations) != 0 {
+	histDS := histEntry.activeDiff()
+	if histDS == nil || histDS.LineSelection || histDS.OnGutterButton != nil || len(histDS.Annotations) != 0 {
 		t.Fatal("历史提交只读视图必须禁用 LineSelection / OnGutterButton / Annotations")
 	}
 	assertCleanGitSignals(t, tester)
@@ -324,10 +326,12 @@ func TestGitPanelStagedUnstagedCommentIsolationAndPopoutOwnerSession(t *testing.
 	stagedOld, stagedNew := "package app\nfunc stagedV1() {}\n", "package app\nfunc stagedV2() {}\n"
 	unstagedOld, unstagedNew := "package app\nfunc stagedV2() {}\n", "package app\nfunc unstagedV3() {}\n"
 
-	stagedDS, stagedFit := buildGitEditorDiff("app.go", gitutil.FileDiffDetail{OldText: stagedOld, NewText: stagedNew})
-	unstagedDS, unstagedFit := buildGitEditorDiff("app.go", gitutil.FileDiffDetail{OldText: unstagedOld, NewText: unstagedNew})
-	st.DiffCache[stagedKey] = &DiffEntry{OldText: stagedOld, NewText: stagedNew, DiffState: stagedDS, Fit: stagedFit}
-	st.DiffCache[unstagedKey] = &DiffEntry{OldText: unstagedOld, NewText: unstagedNew, DiffState: unstagedDS, Fit: unstagedFit}
+	stagedDoc, stagedFit := buildGitDiffDoc("app.go", gitutil.FileDiffDetail{OldText: stagedOld, NewText: stagedNew})
+	unstagedDoc, unstagedFit := buildGitDiffDoc("app.go", gitutil.FileDiffDetail{OldText: unstagedOld, NewText: unstagedNew})
+	stagedEntry := &DiffEntry{OldText: stagedOld, NewText: stagedNew, DiffDoc: stagedDoc, Fit: stagedFit}
+	unstagedEntry := &DiffEntry{OldText: unstagedOld, NewText: unstagedNew, DiffDoc: unstagedDoc, Fit: unstagedFit}
+	st.DiffCache[stagedKey] = stagedEntry
+	st.DiffCache[unstagedKey] = unstagedEntry
 
 	// 同文件分别在 staged 与 unstaged 作用域写入评论
 	stagedStoredPath := scopedDiffCommentPath(stagedKey, "app.go")
@@ -382,8 +386,9 @@ func TestGitPanelStagedUnstagedCommentIsolationAndPopoutOwnerSession(t *testing.
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
-	if len(stagedDS.Annotations) != 1 || len(unstagedDS.Annotations) != 1 {
-		t.Fatalf("同文件暂存/未暂存评论必须隔离：staged=%d unstaged=%d", len(stagedDS.Annotations), len(unstagedDS.Annotations))
+	stagedDS, unstagedDS := stagedEntry.activeDiff(), unstagedEntry.activeDiff()
+	if stagedDS == nil || unstagedDS == nil || len(stagedDS.Annotations) != 1 || len(unstagedDS.Annotations) != 1 {
+		t.Fatalf("同文件暂存/未暂存评论必须隔离：staged=%v unstaged=%v", stagedDS, unstagedDS)
 	}
 
 	// 3. 发送给 Agent：优先传弹出窗 OwnerSessionID，且 Prompt 中输出干净路径（不含内部作用域前缀）
@@ -420,12 +425,12 @@ func newDiffCommentDeliveryFixture(t *testing.T, h *Host, repo string, tabID int
 	st.OpenUnstaged["main.go"] = true
 	oldText := "package main\nfunc run() {}\n"
 	newText := "package main\nfunc run() { println(1) }\n"
-	ds, fit := buildGitEditorDiff("main.go", gitutil.FileDiffDetail{OldText: oldText, NewText: newText})
+	doc, fit := buildGitDiffDoc("main.go", gitutil.FileDiffDetail{OldText: oldText, NewText: newText})
 	st.DiffCache[GitChangeDiffKey("main.go", false)] = &DiffEntry{
-		OldText:   oldText,
-		NewText:   newText,
-		DiffState: ds,
-		Fit:       fit,
+		OldText: oldText,
+		NewText: newText,
+		DiffDoc: doc,
+		Fit:     fit,
 	}
 	h.setTabState(tabID, st)
 	return st, statewf.PanelTabRef{ID: tabID, Kind: string(state.PanelGit), Owner: owner}
@@ -593,7 +598,7 @@ func TestGitPanelDiffCommentsRouteMainWindowAndPopoutWithoutWorktreeCoupling(t *
 			EndLine:   2,
 			Body:      body,
 		})
-		a.Signals.Notify(kit.DomainPanel)
+		a.PanelSignals().BumpGit()
 		tester.Frame()
 	}
 
@@ -617,7 +622,8 @@ func TestGitPanelDiffCommentsRouteMainWindowAndPopoutWithoutWorktreeCoupling(t *
 	}
 
 	// 2. 主窗多会话标签归属路由（Owner.SessionID 优先于 CurrentID，fromPopout=false）。
-	a.CurrentID = "sess-other"
+	a.CommitActiveSession("sess-other")
+	a.SyncStageNav()
 	UpdateTabOwner(h, 22, statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-tab-owner"})
 	addScopedComment(false, "归属会话主窗意见")
 	if err := tester.Click("发给 Agent"); err != nil {

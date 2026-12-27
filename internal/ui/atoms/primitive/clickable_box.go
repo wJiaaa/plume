@@ -1,5 +1,5 @@
 // Package primitive 提供 Plume L2 原子化组合式 UI 底座：
-// ClickableBox（统一交互盒）、Surface（容器表面）、BackdropBlur（背景虚化）、Text（文本与安全扫光）与 FocusRing（键盘聚焦环）。
+// ClickableBox（统一交互盒）、Surface（容器表面）、BackdropBlur（背景虚化）与 Text（文本与安全扫光）。
 // 本包仅依赖 tokens/theme 与 tokens/motion，零业务状态依赖，供 atoms/action、atoms/feedback 与全部 molecules 统一组合复用。
 // 本文件实现全站可点击交互区的统一五态底座 ClickableBox。
 package primitive
@@ -51,7 +51,7 @@ type ClickableBoxSpec struct {
 	Disabled             func() bool
 	Expanded             func() bool
 	HasExpanded          bool
-	FocusRing            *FocusRingSpec
+	DisableFocusRing     bool     // true 时隐藏原生聚焦环（默认由窗口 ui.Theme.Focus 与 FocusRingOffset=1.5 统一呈现）
 	ExtraStyle           []s.Attr // 挂在外层交互/布局壳的附加样式（如 s.Grow/s.AlignSelf/s.Margin/s.Disabled 等）
 	SurfaceStyle         []s.Attr // 挂在视觉表面的附加样式（锚点隔离模式下自动落到内层缩放视觉层，普通模式紧随 ExtraStyle 合并）
 	Ref                  *ui.Element
@@ -67,7 +67,6 @@ type ClickableBoxSpec struct {
 func ClickableBox(spec ClickableBoxSpec) ui.Element {
 	r := theme.Reader()
 	mr := motion.Reader()
-	hovered := ui.NewSignal(false)
 	readActive := func() bool { return spec.Active != nil && spec.Active() }
 	readSelected := func() bool { return spec.Selected != nil && spec.Selected() }
 	readDisabled := func() bool { return spec.Disabled != nil && spec.Disabled() }
@@ -95,6 +94,14 @@ func ClickableBox(spec ClickableBoxSpec) ui.Element {
 		btn.Key(spec.Key)
 	}
 
+	var st InteractiveState
+	if spec.Children != nil {
+		hovered := ui.NewSignal(false)
+		btn.OnHover(hovered.Set)
+		st = buildInteractiveState(r, spec, hovered, readActive, readSelected, readDisabled)
+	}
+	btn.OnHover(spec.OnHover)
+
 	lookAttr := func(useGroup bool) s.Attr {
 		return s.Dynamic(func() s.Attr {
 			cur := r.Get()
@@ -120,14 +127,13 @@ func ClickableBox(spec ClickableBoxSpec) ui.Element {
 			outerAttrs = append(outerAttrs, spec.ExtraStyle...)
 		}
 		btn.Style(outerAttrs...)
-		bindClickableMeta(btn, spec, hovered, readDisabled)
+		bindClickableMeta(btn, spec, readDisabled)
 
 		surfaceAttrs := buildClickableSurfaceLayoutAttrs(spec)
 		surfaceAttrs = append(surfaceAttrs, theme.HoverWithOf(r, motion.InteractivePressSpec()), lookAttr(true))
 		if len(spec.SurfaceStyle) > 0 {
 			surfaceAttrs = append(surfaceAttrs, spec.SurfaceStyle...)
 		}
-		st := buildInteractiveState(r, spec, hovered, readActive, readSelected, readDisabled)
 		btn.Children(func() {
 			surface := ui.Row()
 			if spec.Key != "" {
@@ -156,15 +162,14 @@ func ClickableBox(spec ClickableBoxSpec) ui.Element {
 		attrs = append(attrs, spec.SurfaceStyle...)
 	}
 	btn.Style(attrs...)
-	bindClickableMeta(btn, spec, hovered, readDisabled)
+	bindClickableMeta(btn, spec, readDisabled)
 	if spec.Children != nil {
-		st := buildInteractiveState(r, spec, hovered, readActive, readSelected, readDisabled)
 		btn.Children(func() { spec.Children(st) })
 	}
 	return btn
 }
 
-func bindClickableMeta(btn ui.Element, spec ClickableBoxSpec, hovered *ui.Signal[bool], readDisabled func() bool) {
+func bindClickableMeta(btn ui.Element, spec ClickableBoxSpec, readDisabled func() bool) {
 	if spec.Role != 0 {
 		btn.Role(spec.Role)
 	}
@@ -186,27 +191,15 @@ func bindClickableMeta(btn ui.Element, spec ClickableBoxSpec, hovered *ui.Signal
 	}
 	btn.Group()
 	// 严守 Tooltip == nil && !TooltipFallbackLabel 时绝不挂 Tooltip（满足 Toast 等 coreOverlay 内禁 Tooltip 红线）。
-	hasTooltip := spec.Tooltip != nil || (spec.TooltipFallbackLabel && spec.Label != nil)
-	if hasTooltip || spec.OnHover != nil || spec.Children != nil {
-		onHover := func(in bool) {
-			hovered.Set(in)
-			if spec.OnHover != nil {
-				spec.OnHover(in)
-			}
-		}
-		switch {
-		case spec.Tooltip != nil:
-			theme.AttachTooltipWithHover(btn, spec.Tooltip, spec.TooltipPlacement, onHover)
-		case spec.TooltipFallbackLabel && spec.Label != nil:
-			theme.AttachTooltipWithHover(btn, spec.Label, spec.TooltipPlacement, onHover)
-		default:
-			btn.OnHover(onHover)
-		}
+	tooltip := spec.Tooltip
+	if tooltip == nil && spec.TooltipFallbackLabel {
+		tooltip = spec.Label
 	}
-	if spec.FocusRing != nil {
-		ApplyFocusRing(btn, *spec.FocusRing)
-	} else {
-		ApplyFocusRing(btn, FocusRingSpec{})
+	if tooltip != nil {
+		theme.AttachTooltip(btn, tooltip, spec.TooltipPlacement)
+	}
+	if spec.DisableFocusRing {
+		btn.FocusRing(false)
 	}
 	if spec.Ref != nil {
 		btn.Ref(spec.Ref)

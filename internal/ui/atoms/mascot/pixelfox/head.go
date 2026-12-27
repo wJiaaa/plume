@@ -66,174 +66,181 @@ func skullInside(i, j int) bool {
 }
 
 func (g *Grid) drawHead(s Pose, baseX, baseY int) {
-	buf := newOrderedCellMap(512)
-	turn := s.Turn
-	absTurn := absInt(turn)
-	if absTurn > 2 {
-		absTurn = 2
+	sh := signInt(s.Turn) * [3]int{0, 2, 3}[min(absInt(s.Turn), 2)]
+	face := headCanvas{buf: newOrderedCellMap(512), pose: s, shift: sh}
+	face.paintSkull()
+	face.paintEars()
+	if s.Face {
+		face.paintMuzzle()
+		if !s.NoBlush {
+			face.paintBlush()
+		}
+		face.paintEyes()
+		face.paintNoseAndMouth()
 	}
-	sh := signInt(turn) * [3]int{0, 2, 3}[absTurn]
+	dst := shearHead(face.buf, s.Tilt)
+	for _, e := range dst.entries {
+		if e.deleted {
+			continue
+		}
+		ch := e.ch
+		// 歪头错切后重新描边：四周有空格的格子就是新轮廓。
+		if s.Tilt != 0 && ch != 'E' && dst.neighbors(e.x, e.y) < 4 {
+			ch = 'K'
+		}
+		g.set(baseX+e.x, baseY+e.y, ch)
+	}
+}
 
+// headCanvas 在头部自己的坐标里逐部位上色，shift 是转头时五官的横向偏移格数。
+type headCanvas struct {
+	buf   *orderedCellMap
+	pose  Pose
+	shift int
+}
+
+func (h headCanvas) paintSkull() {
 	for j, row := range skullRows {
 		for i := 0; i < 26 && i < len(row); i++ {
 			ch := row[i]
 			if ch == '.' {
 				continue
 			}
-			if ch == 'C' && !s.Face {
+			if ch == 'C' && !h.pose.Face {
 				ch = 'D'
 			}
-			buf.set(i, j+3, ch)
+			h.buf.set(i, j+3, ch)
 		}
 	}
+}
 
-	ears := [2]struct {
-		key   string
-		right bool
-	}{
-		{key: s.EarL, right: false},
-		{key: s.EarR, right: true},
+func (h headCanvas) paintEars() {
+	h.paintEar(h.pose.EarL, false)
+	h.paintEar(h.pose.EarR, true)
+}
+
+func (h headCanvas) paintEar(kind string, right bool) {
+	sp, ok := earSprites[kind]
+	if !ok {
+		sp = earSprites["up"]
 	}
-	for _, ear := range ears {
-		sp, ok := earSprites[ear.key]
-		if !ok {
-			sp = earSprites["up"]
-		}
-		for j, row := range sp.rows {
-			for i := 0; i < len(row); i++ {
-				ch := row[i]
-				if ch == '.' {
-					continue
-				}
-				c := sp.ox + i
-				if ear.right {
-					c = 25 - c
-				}
-				if !s.Face && ch == 'P' {
-					ch = 'O'
-				}
-				buf.set(c, j+sp.oy, ch)
+	for j, row := range sp.rows {
+		for i := 0; i < len(row); i++ {
+			ch := row[i]
+			if ch == '.' {
+				continue
 			}
-		}
-	}
-
-	if s.Face {
-		fy := s.FY
-		paintInside := func(i, j int, ch byte) {
-			if skullInside(i, j) {
-				buf.set(i, j, ch)
-			}
-		}
-		drawMask := func(rows []string, x, y int) {
-			for j, row := range rows {
-				for i := 0; i < len(row); i++ {
-					if row[i] != '.' {
-						paintInside(x+i, y+j, row[i])
-					}
-				}
-			}
-		}
-
-		center := 12.5 + float64(sh) + float64(s.EX)*0.5
-		for j := 14; j < 22; j++ {
-			for i := 0; i < 26; i++ {
-				if !skullInside(i, j) || skullRows[j-3][i] == 'C' {
-					continue
-				}
-				d := math.Abs(float64(i) - center)
-				bump := 0
-				if d < 2.6 {
-					bump = 2
-				} else if d < 4.6 {
-					bump = 1
-				} else if i < 4 || i > 21 {
-					bump = 1
-				}
-				bound := 17 - bump + fy
-				if j >= bound && !(j == 16 && (i == 1 || i == 24)) {
-					buf.set(i, j, 'W')
-				}
-			}
-		}
-
-		baseEyeY := 17 + fy + clampInt(s.EY, -1, 1)
-		leftStart := 5 + sh + s.EX
-		rightStart := 17 + sh + s.EX
-		if !s.NoBlush {
-			blushY := 19
-			if fy > 0 {
-				blushY = 20
-			}
-			blush := []string{"PP", "PP"}
-			drawMask(blush, clampInt(4+sh, 2, 9), blushY)
-			drawMask(blush, clampInt(20+sh, 15, 22), blushY)
-		}
-
-		lx := clampInt(leftStart, 3, 12)
-		rx := clampInt(rightStart, 10, 19)
-		drawEye := func(kind string, x int, right bool) {
-			rows, ok := eyeSprites[kind]
-			if !ok {
-				rows = eyeSprites["open"]
-			}
-			far := lx < 4
+			x := sp.ox + i
 			if right {
-				far = rx > 18
+				x = 25 - x
 			}
-			if kind == "squint" && right {
-				rows = mirrorRows(rows)
+			if !h.pose.Face && ch == 'P' {
+				ch = 'O'
 			}
-			if kind == "open" && far {
-				rows = eyeSprites["far"]
-				if right {
-					x++
-				}
-			}
-			if len(rows[0]) == 5 {
-				if right {
-					if far {
-						x--
-					}
-				} else if !far {
-					x--
-				}
-			}
-			wideShift := 0
-			if kind == "wide" {
-				wideShift = 1
-			}
-			drawMask(rows, x, baseEyeY-len(rows)+1+wideShift)
+			h.buf.set(x, j+sp.oy, ch)
 		}
-
-		eyeL, eyeR := s.Eyes, s.Eyes
-		switch s.Eyes {
-		case "winkL":
-			eyeL, eyeR = "happy", "open"
-		case "winkR":
-			eyeL, eyeR = "open", "happy"
-		}
-		drawEye(eyeL, lx, false)
-		drawEye(eyeR, rx, true)
-
-		nx := 12 + sh + (turn / 2)
-		if s.EX != 0 {
-			nx += signInt(s.EX)
-		}
-		drawMask([]string{"EE"}, nx, 17+fy)
-		var mouth []string
-		if fy > 0 && s.Mouth == 0 {
-			mouth = mouthSprites[7]
-		} else if s.Mouth >= 0 && s.Mouth < len(mouthSprites) {
-			mouth = mouthSprites[s.Mouth]
-		} else {
-			mouth = mouthSprites[0]
-		}
-		drawMask(mouth, nx-1, 19+fy)
 	}
+}
 
-	q := float64(s.Tilt) * 0.15
-	dst := newOrderedCellMap(len(buf.entries))
-	for _, e := range buf.entries {
+// paintMask 把五官贴图画到脸上，超出头骨轮廓的格子不画。
+func (h headCanvas) paintMask(rows []string, x, y int) {
+	for j, row := range rows {
+		for i := 0; i < len(row); i++ {
+			if row[i] != '.' && skullInside(x+i, y+j) {
+				h.buf.set(x+i, y+j, row[i])
+			}
+		}
+	}
+}
+
+// paintMuzzle 画下半张脸的白色毛，边界随转头方向移动并在中间拱起。
+func (h headCanvas) paintMuzzle() {
+	center := 12.5 + float64(h.shift) + float64(h.pose.EX)*0.5
+	for j := 14; j < 22; j++ {
+		for i := 0; i < 26; i++ {
+			if !skullInside(i, j) || skullRows[j-3][i] == 'C' {
+				continue
+			}
+			bump := 0
+			if d := math.Abs(float64(i) - center); d < 2.6 {
+				bump = 2
+			} else if d < 4.6 || i < 4 || i > 21 {
+				bump = 1
+			}
+			if j >= 17-bump+h.pose.FY && !(j == 16 && (i == 1 || i == 24)) {
+				h.buf.set(i, j, 'W')
+			}
+		}
+	}
+}
+
+func (h headCanvas) paintBlush() {
+	y := 19
+	if h.pose.FY > 0 {
+		y = 20
+	}
+	blush := []string{"PP", "PP"}
+	h.paintMask(blush, clampInt(4+h.shift, 2, 9), y)
+	h.paintMask(blush, clampInt(20+h.shift, 15, 22), y)
+}
+
+func (h headCanvas) paintEyes() {
+	eyeL, eyeR := h.pose.Eyes, h.pose.Eyes
+	switch h.pose.Eyes {
+	case "winkL":
+		eyeL, eyeR = "happy", "open"
+	case "winkR":
+		eyeL, eyeR = "open", "happy"
+	}
+	lx := clampInt(5+h.shift+h.pose.EX, 3, 12)
+	rx := clampInt(17+h.shift+h.pose.EX, 10, 19)
+	h.paintEye(eyeL, lx, false, lx < 4)
+	h.paintEye(eyeR, rx, true, rx > 18)
+}
+
+// paintEye 画一只眼睛；far 表示转头后这只眼贴近脸的边缘，换成窄一格的画法。
+func (h headCanvas) paintEye(kind string, x int, right, far bool) {
+	rows, ok := eyeSprites[kind]
+	if !ok {
+		rows = eyeSprites["open"]
+	}
+	if kind == "squint" && right {
+		rows = mirrorRows(rows)
+	}
+	if kind == "open" && far {
+		rows = eyeSprites["far"]
+		if right {
+			x++
+		}
+	}
+	if len(rows[0]) == 5 && right == far {
+		x--
+	}
+	y := 17 + h.pose.FY + clampInt(h.pose.EY, -1, 1) - len(rows) + 1
+	if kind == "wide" {
+		y++
+	}
+	h.paintMask(rows, x, y)
+}
+
+func (h headCanvas) paintNoseAndMouth() {
+	s := h.pose
+	nx := 12 + h.shift + s.Turn/2 + signInt(s.EX)
+	h.paintMask([]string{"EE"}, nx, 17+s.FY)
+	mouth := mouthSprites[0]
+	if s.FY > 0 && s.Mouth == 0 {
+		mouth = mouthSprites[7]
+	} else if s.Mouth >= 0 && s.Mouth < len(mouthSprites) {
+		mouth = mouthSprites[s.Mouth]
+	}
+	h.paintMask(mouth, nx-1, 19+s.FY)
+}
+
+// shearHead 按歪头角度逐格错切头部，再去掉错切留下的孤立毛刺。
+func shearHead(src *orderedCellMap, tilt int) *orderedCellMap {
+	q := float64(tilt) * 0.15
+	dst := newOrderedCellMap(len(src.entries))
+	for _, e := range src.entries {
 		if e.deleted {
 			continue
 		}
@@ -241,42 +248,30 @@ func (g *Grid) drawHead(s Pose, baseX, baseY int) {
 		x := e.x - jsRound((float64(y)-14.0)*q)
 		dst.set(x, y, e.ch)
 	}
-	if s.Tilt != 0 {
-		snapshot := make([]cellKey, 0, len(dst.entries))
-		for _, e := range dst.entries {
-			if !e.deleted {
-				snapshot = append(snapshot, cellKey{x: e.x, y: e.y})
-			}
-		}
-		for _, k := range snapshot {
-			neighbors := 0
-			if dst.has(k.x, k.y+1) {
-				neighbors++
-			}
-			if dst.has(k.x, k.y-1) {
-				neighbors++
-			}
-			if dst.has(k.x+1, k.y) {
-				neighbors++
-			}
-			if dst.has(k.x-1, k.y) {
-				neighbors++
-			}
-			if neighbors < 2 {
-				dst.del(k.x, k.y)
-			}
-		}
+	if tilt == 0 {
+		return dst
 	}
+	cells := make([]cellKey, 0, len(dst.entries))
 	for _, e := range dst.entries {
-		if e.deleted {
-			continue
+		if !e.deleted {
+			cells = append(cells, cellKey{x: e.x, y: e.y})
 		}
-		ch := e.ch
-		if s.Tilt != 0 && ch != 'E' {
-			if !dst.has(e.x, e.y-1) || !dst.has(e.x, e.y+1) || !dst.has(e.x+1, e.y) || !dst.has(e.x-1, e.y) {
-				ch = 'K'
-			}
-		}
-		g.set(baseX+e.x, baseY+e.y, ch)
 	}
+	for _, k := range cells {
+		if dst.neighbors(k.x, k.y) < 2 {
+			dst.del(k.x, k.y)
+		}
+	}
+	return dst
+}
+
+// neighbors 返回一个格子上下左右有颜色的邻格数。
+func (m *orderedCellMap) neighbors(x, y int) int {
+	n := 0
+	for _, d := range [4]cellKey{{x: 0, y: 1}, {x: 0, y: -1}, {x: 1, y: 0}, {x: -1, y: 0}} {
+		if m.has(x+d.x, y+d.y) {
+			n++
+		}
+	}
+	return n
 }

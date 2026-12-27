@@ -109,11 +109,11 @@ func renderSnapshotDarkTerminal(t *testing.T) *image.RGBA {
 	t.Helper()
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.Theme = string(mygo.ThemeDark)
+	h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 	h.tester.SetDark(true)
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.setPanelOpen(true)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	_, _ = panelframe.NewTerminalTab(&h.app.panels.frame)
 	for range 25 {
 		h.tester.Advance(16 * time.Millisecond)
@@ -126,7 +126,7 @@ func renderSnapshotSidebarHover(t *testing.T) *image.RGBA {
 	t.Helper()
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.Theme = string(mygo.ThemeDark)
+	h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 	h.tester.SetDark(true)
 	now := time.Now().UnixMilli()
 	s := session.Summary{
@@ -135,9 +135,10 @@ func renderSnapshotSidebarHover(t *testing.T) *image.RGBA {
 		MessageCount: 4,
 		UpdatedAt:    now,
 	}
-	h.app.Sessions = []session.Summary{s}
-	h.app.CurrentID = ""
-	h.app.Signals.Notify()
+	h.app.ReplaceSessionList([]session.Summary{s})
+	h.app.CommitActiveSession("")
+	h.app.SyncStageNav()
+	h.notifyAll()
 	h.settle()
 	if r, ok := h.tester.Find(s.Title); ok {
 		h.tester.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
@@ -152,10 +153,10 @@ func renderSnapshotSettingsToast(t *testing.T) *image.RGBA {
 	t.Helper()
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.Theme = string(mygo.ThemeDark)
+	h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 	h.tester.SetDark(true)
-	h.app.Settings.SettingsOpen = true
-	h.app.Signals.Notify()
+	h.app.OpenSettings("")
+	h.notifyAll()
 	h.settle()
 	h.app.PushToast(ui.Toast{
 		Title:       "保存设置成功",
@@ -175,12 +176,12 @@ func renderSnapshotCompactDrawer(t *testing.T) *image.RGBA {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.Resize(680, 720)
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	now := time.Now().UnixMilli()
-	h.app.Sessions = []session.Summary{
+	h.app.ReplaceSessionList([]session.Summary{
 		{ID: "snap-narrow-1", Title: "窄屏抽屉会话示例", MessageCount: 2, UpdatedAt: now},
-	}
-	h.app.Signals.Notify()
+	})
+	h.notifyAll()
 	h.settle()
 	return h.tester.Image()
 }
@@ -198,7 +199,7 @@ func renderSnapshotFilesPanel(t *testing.T) *image.RGBA {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = []session.Summary{{ID: s.ID, Title: "文件树示例", ProjectID: proj.ID, CWD: dir, MessageCount: 1, UpdatedAt: time.Now().UnixMilli()}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: s.ID, Title: "文件树示例", ProjectID: proj.ID, CWD: dir, MessageCount: 1, UpdatedAt: time.Now().UnixMilli()}})
 	h.app.sessions.OpenSession(s.ID)
 	panelfiles.OpenFilesPanel(&h.app.App, &h.app.panels.files)
 	h.tester.Frame()
@@ -234,10 +235,12 @@ func renderSnapshotChatMarkdown(t *testing.T) *image.RGBA {
 			{Id: 2, Mine: false, Seq: 1, Done: true, Text: mdReply, CreatedAt: now},
 		},
 	}
-	h.app.Views[s.ID] = view
-	h.app.Sessions = []session.Summary{{ID: s.ID, Title: "Markdown 渲染检查", CWD: dir, MessageCount: 2, UpdatedAt: time.Now().UnixMilli()}}
-	h.app.CurrentID = s.ID
-	h.app.Signals.Notify()
+	attachTestSessionView(&h.app.App, s.ID, view)
+	h.app.ReplaceSessionList([]session.Summary{{ID: s.ID, Title: "Markdown 渲染检查", CWD: dir, MessageCount: 2, UpdatedAt: time.Now().UnixMilli()}})
+	h.app.CommitActiveSession(s.ID)
+	h.app.SyncStageNav()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 	return h.tester.Image()
 }
@@ -246,19 +249,19 @@ func renderSnapshotSettingsArchived(t *testing.T) *image.RGBA {
 	t.Helper()
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.Theme = string(mygo.ThemeDark)
+	h.app.Prefs.SetTheme(string(mygo.ThemeDark))
 	h.tester.SetDark(true)
 	dir := t.TempDir()
 	proj := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "Plume", []string{dir})
 	now := time.Now().UnixMilli()
-	h.app.Sessions = []session.Summary{
+	h.app.ReplaceSessionList([]session.Summary{
 		{ID: "snap-arch-1", Title: "已归档会话一", ProjectID: proj.ID, CWD: dir, MessageCount: 6, Archived: true, UpdatedAt: now - 3600_000},
 		{ID: "snap-arch-2", Title: "已归档会话二", ProjectID: proj.ID, CWD: dir, MessageCount: 3, Archived: true, UpdatedAt: now - 7200_000},
-	}
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecArchived
+	})
+	h.app.OpenSettings(state.SecArchived)
 	h.app.Settings.ArchivedExpandedGroups = map[string]bool{proj.ID: true}
-	h.app.Signals.Notify()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 	return h.tester.Image()
 }

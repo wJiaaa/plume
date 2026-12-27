@@ -217,7 +217,7 @@ func TestSessionViewOwnershipAndDraftIsolation(t *testing.T) {
 		t.Fatal("nil App DetachSessionView 应返回 false")
 	}
 
-	a := &App{Draft: &SessionView{}} // 刻意保持 a.Views == nil 验证无头按需建 map
+	a := &App{draft: &SessionView{}} // 刻意保持 a.Views == nil 验证无头按需建 map
 	if a.DetachSessionView("s1", &SessionView{Id: "s1"}) {
 		t.Fatal("nil Views map 上 DetachSessionView 应返回 false")
 	}
@@ -229,18 +229,18 @@ func TestSessionViewOwnershipAndDraftIsolation(t *testing.T) {
 		if v, created := a.EnsureSessionView(blank); v != nil || created {
 			t.Fatalf("EnsureSessionView(%q) 必须返回 (nil, false)，got=(%v, %v)", blank, v, created)
 		}
-		if a.AttachSessionView(blank, a.Draft) {
-			t.Fatalf("AttachSessionView(%q, a.Draft) 必须拒绝", blank)
+		if a.AttachSessionView(blank, a.draft) {
+			t.Fatalf("AttachSessionView(%q, a.draft) 必须拒绝", blank)
 		}
-		if a.DetachSessionView(blank, a.Draft) {
-			t.Fatalf("DetachSessionView(%q, a.Draft) 必须拒绝", blank)
+		if a.DetachSessionView(blank, a.draft) {
+			t.Fatalf("DetachSessionView(%q, a.draft) 必须拒绝", blank)
 		}
 	}
 	if a.Views != nil {
 		t.Fatalf("空白 ID 拒绝路径不应提前分配 Views map：got=%v", a.Views)
 	}
-	if a.CurrentView() != a.Draft || a.Draft.Id != "" || a.SavedSessionDraft("").Text != "项目 A 空白草稿" {
-		t.Fatalf("空白 ID 操作不得污染 Draft 或项目草稿：cur=%v draftId=%q saved=%+v", a.CurrentView(), a.Draft.Id, a.SavedSessionDraft(""))
+	if a.CurrentView() != a.draft || a.draft.Id != "" || a.SavedSessionDraft("").Text != "项目 A 空白草稿" {
+		t.Fatalf("空白 ID 操作不得污染 Draft 或项目草稿：cur=%v draftId=%q saved=%+v", a.CurrentView(), a.draft.Id, a.SavedSessionDraft(""))
 	}
 
 	// 3. EnsureSessionView 新建默认值与存活复用（保留运行态与局部字段）。
@@ -369,22 +369,22 @@ func TestSessionViewOwnershipAndDraftIsolation(t *testing.T) {
 func TestDraftViewOwnership(t *testing.T) {
 	a := &App{}
 	first := a.CreateDraftView()
-	if first == nil || first.GroupExpanded == nil || first.QnavHovered != -1 || a.CreateDraftView() != nil || a.Draft != first {
+	if first == nil || first.GroupExpanded == nil || first.QnavHovered != -1 || a.CreateDraftView() != nil || a.DraftView() != first {
 		t.Fatal("新草稿覆盖了已有视图或缺失默认状态")
 	}
 	var replacement *SessionView
 	if !a.DiscardDraftView(func(old *SessionView) {
-		if old != first || a.Draft != nil {
+		if old != first || a.DraftView() != nil {
 			t.Fatal("必须先摘除再执行释放回调")
 		}
 		replacement = a.CreateDraftView()
 	}) {
 		t.Fatal("草稿未释放")
 	}
-	if replacement == nil || a.DetachDraftView(first) || a.Draft != replacement {
+	if replacement == nil || a.DetachDraftView(first) || a.DraftView() != replacement {
 		t.Fatal("过期回调清掉了新草稿")
 	}
-	if !a.DetachDraftView(replacement) || a.Draft != nil || a.DetachDraftView(replacement) {
+	if !a.DetachDraftView(replacement) || a.DraftView() != nil || a.DetachDraftView(replacement) {
 		t.Fatal("同一草稿只能摘除一次")
 	}
 }
@@ -397,10 +397,10 @@ func TestSessionHistoryTransitions(t *testing.T) {
 	a.PushHistory("closing")
 	a.PushHistory("last")
 	a.SessionList.PendingDeletes = map[string]bool{"closing": true}
-	if a.CanStepHistory(0) || a.CanStepHistory(1) || !a.CanStepHistory(-1) || a.HistoryIdx != 4 {
+	if _, idx := a.HistorySnapshot(); a.CanStepHistory(0) || a.CanStepHistory(1) || !a.CanStepHistory(-1) || idx != 4 {
 		t.Fatal("导航可用性检查移动了游标或边界错误")
 	}
-	if target, ok := a.StepHistory(-1); !ok || target != "first" || a.HistoryIdx != 1 {
+	if target, ok := a.StepHistory(-1); !ok || target != "first" || a.historyIdx != 1 {
 		t.Fatal("后退应跳过缺失及正在删除的会话")
 	}
 	if target, ok := a.StepHistory(1); !ok || target != "last" {
@@ -409,20 +409,20 @@ func TestSessionHistoryTransitions(t *testing.T) {
 	a.StepHistory(-1)
 	a.PushHistory("")
 	a.ReplaceCurrentHistory("first", "wrong")
-	if !slices.Equal(a.History, []string{"", "first", ""}) || a.HistoryIdx != 2 {
-		t.Fatalf("另开分支或过期替换结果错误：%v", a.History)
+	if hist, idx := a.HistorySnapshot(); !slices.Equal(hist, []string{"", "first", ""}) || idx != 2 {
+		t.Fatalf("另开分支或过期替换结果错误：%v", hist)
 	}
 	a.ReplaceCurrentHistory("", "last")
 	a.PushHistory("first")
 	a.RemoveHistorySessions(map[string]bool{"last": true})
-	if !slices.Equal(a.History, []string{"", "first"}) || a.HistoryIdx != 1 {
-		t.Fatalf("删除后未合并相邻项：%v", a.History)
+	if hist, idx := a.HistorySnapshot(); !slices.Equal(hist, []string{"", "first"}) || idx != 1 {
+		t.Fatalf("删除后未合并相邻项：%v", hist)
 	}
 	if id, ok := a.StepHistory(-1); !ok || id != "" {
 		t.Fatal("空白页应可导航")
 	}
 	a.RemoveHistorySessions(map[string]bool{"first": true})
-	if len(a.History) != 1 || a.HistoryIdx != 0 || a.CanStepHistory(-1) {
+	if hist, idx := a.HistorySnapshot(); len(hist) != 1 || idx != 0 || a.CanStepHistory(-1) {
 		t.Fatal("空白页游标异常")
 	}
 }
@@ -517,5 +517,133 @@ func TestTranscriptItemEqual(t *testing.T) {
 	diffField.ToModel = "c"
 	if base.Equal(diffField) {
 		t.Fatal("标量字段变化时应判为不等")
+	}
+}
+
+func TestTranscriptItemEqualCompactionSnapshots(t *testing.T) {
+	left := TranscriptItem{Kind: ItemCompaction, Key: "cmp-a"}
+	right := left
+	if !left.Equal(right) {
+		t.Fatal("两侧压缩快照都为空时应相等")
+	}
+	left.Compaction = &session.CompactionRun{ID: "a", Status: "running"}
+	if left.Equal(right) || right.Equal(left) {
+		t.Fatal("仅一侧有压缩快照时应不相等")
+	}
+	right.Compaction = &session.CompactionRun{ID: "a", Status: "running"}
+	if !left.Equal(right) {
+		t.Fatal("内容相同的独立压缩快照应相等")
+	}
+	right.Compaction.Status = "done"
+	if left.Equal(right) {
+		t.Fatal("压缩状态改变后应不相等")
+	}
+}
+
+func TestSessionSummaryCloneIsolatesTitleRefreshAndPeerGrants(t *testing.T) {
+	a := &App{}
+	inOffer := &session.TitleOffer{
+		Ordinal:       1,
+		ProposedTitle: "初始建议标题",
+		TitleAtOffer:  "原标题",
+		At:            1000,
+	}
+	inRefresh := &session.TitleRefreshState{
+		CheckCount:     2,
+		LastCheckTurn:  4,
+		SuggestionsOff: false,
+		PendingOffer:   inOffer,
+	}
+	inGrants := []string{"peer-a", "peer-b"}
+
+	if !a.InsertSessionSummary(session.Summary{
+		ID:           "s-iso",
+		Title:        "原标题",
+		TitleRefresh: inRefresh,
+		PeerGrants:   inGrants,
+	}, 0) {
+		t.Fatal("InsertSessionSummary 应成功")
+	}
+
+	// 1. 插入后原地修改调用方持有的 TitleRefresh、PendingOffer 与 PeerGrants，不得影响线上摘要。
+	inRefresh.CheckCount = 99
+	inRefresh.SuggestionsOff = true
+	inOffer.ProposedTitle = "外部篡改建议"
+	inGrants[0] = "peer-mutated-outside"
+
+	got, ok := a.FindSession("s-iso")
+	if !ok || got.TitleRefresh == nil || got.TitleRefresh.CheckCount != 2 || got.TitleRefresh.SuggestionsOff {
+		t.Fatalf("InsertSessionSummary 未深拷贝 TitleRefresh：got=%+v", got.TitleRefresh)
+	}
+	if got.TitleRefresh.PendingOffer == nil || got.TitleRefresh.PendingOffer.ProposedTitle != "初始建议标题" {
+		t.Fatalf("InsertSessionSummary 未深拷贝 PendingOffer：got=%+v", got.TitleRefresh.PendingOffer)
+	}
+	if !slices.Equal(got.PeerGrants, []string{"peer-a", "peer-b"}) {
+		t.Fatalf("InsertSessionSummary 未深拷贝 PeerGrants：got=%v", got.PeerGrants)
+	}
+
+	// 2. 被拒收的 PatchSessionSummary（回调篡改 ID）不得原地污染线上 TitleRefresh/PeerGrants，且不得推进修订号。
+	revBeforeReject := a.SessionListRevision()
+	if a.PatchSessionSummary("s-iso", func(s *session.Summary) {
+		s.ID = "hijacked"
+		s.TitleRefresh.CheckCount = 77
+		s.TitleRefresh.SuggestionsOff = true
+		s.TitleRefresh.PendingOffer.ProposedTitle = "被拒篡改建议"
+		s.PeerGrants[0] = "peer-hijacked"
+		s.PeerGrants = append(s.PeerGrants, "peer-extra")
+	}) {
+		t.Fatal("篡改 ID 的 PatchSessionSummary 必须被拒绝")
+	}
+	if a.SessionListRevision() != revBeforeReject {
+		t.Fatalf("被拒补丁不得推进 SessionListRevision：got=%d want=%d", a.SessionListRevision(), revBeforeReject)
+	}
+	afterReject, ok := a.FindSession("s-iso")
+	if !ok || afterReject.TitleRefresh == nil || afterReject.TitleRefresh.CheckCount != 2 || afterReject.TitleRefresh.SuggestionsOff {
+		t.Fatalf("被拒补丁原地污染了线上 TitleRefresh：got=%+v", afterReject.TitleRefresh)
+	}
+	if afterReject.TitleRefresh.PendingOffer == nil || afterReject.TitleRefresh.PendingOffer.ProposedTitle != "初始建议标题" {
+		t.Fatalf("被拒补丁原地污染了线上 PendingOffer：got=%+v", afterReject.TitleRefresh.PendingOffer)
+	}
+	if !slices.Equal(afterReject.PeerGrants, []string{"peer-a", "peer-b"}) {
+		t.Fatalf("被拒补丁原地污染了线上 PeerGrants：got=%v", afterReject.PeerGrants)
+	}
+
+	// 3. 合法补丁双向隔离：回调保留内部指针/切片或写入外部引用并在返回后继续修改，均不得穿透到线上摘要。
+	var leakedRefresh *session.TitleRefreshState
+	var leakedOffer *session.TitleOffer
+	var leakedGrants []string
+	extOffer := &session.TitleOffer{Ordinal: 2, ProposedTitle: "新建议标题", TitleAtOffer: "原标题", At: 2000}
+	extRefresh := &session.TitleRefreshState{CheckCount: 3, PendingOffer: extOffer}
+	extGrants := []string{"peer-x", "peer-y"}
+
+	if !a.PatchSessionSummary("s-iso", func(s *session.Summary) {
+		leakedRefresh = s.TitleRefresh
+		leakedOffer = s.TitleRefresh.PendingOffer
+		leakedGrants = s.PeerGrants
+		s.TitleRefresh = extRefresh
+		s.PeerGrants = extGrants
+	}) {
+		t.Fatal("合法补丁应返回 true")
+	}
+	if a.SessionListRevision() != revBeforeReject+1 {
+		t.Fatalf("有效补丁应递增 SessionListRevision：got=%d want=%d", a.SessionListRevision(), revBeforeReject+1)
+	}
+
+	leakedRefresh.CheckCount = 500
+	leakedOffer.ProposedTitle = "leaked-offer"
+	leakedGrants[0] = "leaked-grant"
+	extRefresh.CheckCount = 600
+	extOffer.ProposedTitle = "ext-mutated-offer"
+	extGrants[1] = "ext-mutated-grant"
+
+	afterPatch, ok := a.FindSession("s-iso")
+	if !ok || afterPatch.TitleRefresh == nil || afterPatch.TitleRefresh.CheckCount != 3 {
+		t.Fatalf("合法补丁提交后 TitleRefresh 未隔离外部修改：got=%+v", afterPatch.TitleRefresh)
+	}
+	if afterPatch.TitleRefresh.PendingOffer == nil || afterPatch.TitleRefresh.PendingOffer.ProposedTitle != "新建议标题" {
+		t.Fatalf("合法补丁提交后 PendingOffer 未隔离外部修改：got=%+v", afterPatch.TitleRefresh.PendingOffer)
+	}
+	if !slices.Equal(afterPatch.PeerGrants, []string{"peer-x", "peer-y"}) {
+		t.Fatalf("合法补丁提交后 PeerGrants 未隔离外部修改：got=%v", afterPatch.PeerGrants)
 	}
 }

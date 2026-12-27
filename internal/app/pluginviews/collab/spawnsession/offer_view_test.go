@@ -104,7 +104,7 @@ func makeStubModelPicker(nextModel, nextLabel string) Deps {
 					ui.Text(label).Style(s.FontSize(theme.FontControl))
 				},
 			})
-			overlay.PopoverHost(openSig.Get, overlay.PopoverHostOptions{}, func() {
+			overlay.PopoverHost(openSig.Get, func() {
 				overlay.Popover(overlay.PopoverSpec{
 					Key:             opts.Key + "-pop",
 					Anchor:          anchor,

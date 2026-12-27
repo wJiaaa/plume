@@ -191,7 +191,7 @@ func TestPopoutWindowOptionsUnifiedHeight(t *testing.T) {
 			a := &state.App{
 				CurrentID: "s-1",
 				RT:        &state.Runtime{},
-				Prefs:     state.DefaultPreferences(),
+				Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
 				Views:     map[string]*state.SessionView{"s-1": {Id: "s-1"}},
 				Host: state.HostBridgeState{
 					NewPopoutWindow: func(opts mygo.WindowOptions) state.PopoutWindow {
@@ -261,7 +261,7 @@ func TestPopoutWindowChromeLayoutMatrix(t *testing.T) {
 			aSess := &state.App{
 				CurrentID: "s-pop",
 				RT:        &state.Runtime{},
-				Prefs:     sessPrefs,
+				Prefs:     state.NewPrefsStore(sessPrefs),
 				Views:     map[string]*state.SessionView{"s-pop": {Id: "s-pop", Messages: []*state.ChatMessage{{Id: 1, Mine: true, Text: "hi", Done: true}}}},
 			}
 			hSess := &Host{
@@ -322,7 +322,7 @@ func TestPopoutWindowChromeLayoutMatrix(t *testing.T) {
 				var pwBody ui.Element
 				panPrefs := state.DefaultPreferences()
 				panPrefs.ReduceMotion = "on"
-				aPan := &state.App{CurrentID: "s-main", Prefs: panPrefs}
+				aPan := &state.App{CurrentID: "s-main", Prefs: state.NewPrefsStore(panPrefs)}
 				pw := &PanelPopoutWindow{
 					ID:       3,
 					WindowID: state.PanelWindowID(3),
@@ -434,7 +434,7 @@ func TestPopoutWindowsCaptionMaximizeFollowsWindowState(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			a := &state.App{CurrentID: "s-max", Prefs: state.DefaultPreferences()}
+			a := &state.App{CurrentID: "s-max", Prefs: state.NewPrefsStore(state.DefaultPreferences())}
 			fw := &maxStatePopoutWin{}
 			render, sc := tc.mount(a, fw)
 			tt := ui.NewTester(func() {
@@ -540,7 +540,7 @@ func TestDumpChrome2PopoutScreenshots(t *testing.T) {
 		aSess := &state.App{
 			CurrentID: "s-shot",
 			RT:        &state.Runtime{},
-			Prefs:     state.DefaultPreferences(),
+			Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
 			Views:     map[string]*state.SessionView{"s-shot": {Id: "s-shot"}},
 		}
 		hSess := &Host{
@@ -567,7 +567,7 @@ func TestDumpChrome2PopoutScreenshots(t *testing.T) {
 		ttSess.Close()
 
 		// 独立面板窗
-		aPan := &state.App{CurrentID: "s-shot", Prefs: state.DefaultPreferences()}
+		aPan := &state.App{CurrentID: "s-shot", Prefs: state.NewPrefsStore(state.DefaultPreferences())}
 		pw := &PanelPopoutWindow{
 			ID:       4,
 			WindowID: state.PanelWindowID(4),
@@ -717,7 +717,7 @@ func TestPopoutTitleStyleSpacingAndFullscreenSmooth(t *testing.T) {
 		aSess := &state.App{
 			CurrentID: "s-style",
 			RT:        &state.Runtime{},
-			Prefs:     sessPrefs,
+			Prefs:     state.NewPrefsStore(sessPrefs),
 			Views:     map[string]*state.SessionView{"s-style": {Id: "s-style"}},
 		}
 		hSess := &Host{
@@ -738,7 +738,7 @@ func TestPopoutTitleStyleSpacingAndFullscreenSmooth(t *testing.T) {
 		sessTT.Advance(time.Second)
 		sessTT.Frame()
 
-		aPan := &state.App{CurrentID: "s-style", Prefs: panPrefs}
+		aPan := &state.App{CurrentID: "s-style", Prefs: state.NewPrefsStore(panPrefs)}
 		pw := &PanelPopoutWindow{
 			ID:       8,
 			WindowID: state.PanelWindowID(8),

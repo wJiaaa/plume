@@ -26,7 +26,7 @@ func TestSidebarZeroMsgFilterAndRunningState(t *testing.T) {
 	now := time.Now().UnixMilli()
 	s1 := session.Summary{ID: "s-run-1", Title: "任务一", MessageCount: 2, UpdatedAt: now}
 	sEmpty := session.Summary{ID: "s-empty", Title: "", MessageCount: 0, UpdatedAt: now - 5000}
-	h.app.Sessions = []session.Summary{s1, sEmpty}
+	h.app.ReplaceSessionList([]session.Summary{s1, sEmpty})
 
 	// 0 消息且无标题的历史会话在侧栏隐藏；有消息或正在运行则保留展示。
 	if sidebarsess.ShouldShowSessionInSidebar(&h.app.App, &h.app.sidebar.sessions, sEmpty) {
@@ -35,7 +35,7 @@ func TestSidebarZeroMsgFilterAndRunningState(t *testing.T) {
 	if !sidebarsess.ShouldShowSessionInSidebar(&h.app.App, &h.app.sidebar.sessions, s1) {
 		t.Fatal("有消息会话应在侧栏展示")
 	}
-	h.app.Views[sEmpty.ID] = &state.SessionView{Id: sEmpty.ID, Cancel: func() {}}
+	attachTestSessionView(&h.app.App, sEmpty.ID, &state.SessionView{Id: sEmpty.ID, Cancel: func() {}})
 	if !sidebarsess.ShouldShowSessionInSidebar(&h.app.App, &h.app.sidebar.sessions, sEmpty) {
 		t.Fatal("正在运行的空会话应在侧栏展示")
 	}
@@ -55,14 +55,14 @@ func TestProjectDefaultCreatedSortEditRenameRemoveArchivesFirst(t *testing.T) {
 	}
 
 	// 启用「归档后收起项目」，归档聊天自动收起项目分组。
-	h.app.Prefs.CollapseProjectOnArchive = true
+	h.app.Prefs.SetCollapseProjectOnArchive(true)
 	ctx := context.Background()
 	s, err := h.store.CreateInProject(ctx, proj.ID, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = h.store.Append(ctx, s.ID, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}})
-	h.app.Sessions = []session.Summary{{ID: s.ID, Title: "hi", ProjectID: proj.ID, CWD: dir, MessageCount: 1}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: s.ID, Title: "hi", ProjectID: proj.ID, CWD: dir, MessageCount: 1}})
 
 	sidebarproj.ArchiveProjectSessions(&h.app.App, &h.app.sidebar.projects, proj.ID)
 	if !sidebarsess.IsSectionCollapsed(&h.app.App, state.ProjectKeyPrefix+proj.ID) {
@@ -71,7 +71,7 @@ func TestProjectDefaultCreatedSortEditRenameRemoveArchivesFirst(t *testing.T) {
 
 	// 另建一条未归档会话，移除项目时必须先自动归档该聊天再移除项目。
 	s2, _ := h.store.CreateInProject(ctx, proj.ID, dir)
-	h.app.Sessions = append(h.app.Sessions, session.Summary{ID: s2.ID, Title: "未归档", ProjectID: proj.ID, CWD: dir, MessageCount: 1})
+	h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{ID: s2.ID, Title: "未归档", ProjectID: proj.ID, CWD: dir, MessageCount: 1}))
 	sidebarproj.RemoveProject(&h.app.App, &h.app.sidebar.projects, proj.ID)
 	if p, _ := h.app.FindProject(proj.ID); p != nil {
 		t.Fatal("移除后项目不应再存在")
@@ -91,14 +91,14 @@ func TestSessionMoveKeepsCWDBlocksRunningArchiveKeepsRunningAndDeleteDescendants
 	sC := session.Summary{ID: "child-c", Title: "C", SpawnedFromMeta: &session.SpawnedFromInfo{SessionID: sB.ID}, MessageCount: 1}
 	sA.Title = "A"
 	sA.MessageCount = 1
-	h.app.Sessions = []session.Summary{sA, sB, sC}
+	h.app.ReplaceSessionList([]session.Summary{sA, sB, sC})
 
 	// 1. 运行中会话拒绝移出项目，且归档不取消正在跑的轮次。
 	cancelled := false
-	h.app.Views[sA.ID] = &state.SessionView{
+	attachTestSessionView(&h.app.App, sA.ID, &state.SessionView{
 		Id:     sA.ID,
 		Cancel: func() { cancelled = true },
-	}
+	})
 	sidebarproj.MoveSessionToProject(&h.app.App, &h.app.sidebar.projects, sA.ID, "")
 	if got, _ := h.app.FindSession(sA.ID); got.ProjectID != proj.ID {
 		t.Fatalf("运行中会话应拒绝移出项目，got ProjectID=%q", got.ProjectID)
@@ -147,15 +147,16 @@ func TestSessionMoveKeepsCWDBlocksRunningArchiveKeepsRunningAndDeleteDescendants
 func TestPerSessionModelAndEffortMemoryRetrySwitchConfirmAndCmdKProject(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	origGlobalModel := h.app.Prefs.Model
-	origGlobalEffort := h.app.Prefs.ThinkingEffort
+	origGlobalModel := h.app.Prefs.Model()
+	origGlobalEffort := h.app.Prefs.ThinkingEffort()
 
 	// 空白页临时选模型与思考档位不改写全局默认。
-	h.app.CurrentID = ""
+	h.app.CommitActiveSession("")
+	h.app.SyncStageNav()
 	chatmodelmenu.ChooseModel(&h.app.App, &h.app.chat.modelmenu, 0)
 	chatmodelmenu.ChooseThinkingEffortForCurrent(&h.app.App, &h.app.chat.modelmenu, llm.ThinkingHigh)
-	if h.app.Prefs.Model != origGlobalModel || h.app.Prefs.ThinkingEffort != origGlobalEffort {
-		t.Fatalf("空白页临时选择不应改写全局默认：model=%q/%q effort=%q/%q", h.app.Prefs.Model, origGlobalModel, h.app.Prefs.ThinkingEffort, origGlobalEffort)
+	if h.app.Prefs.Model() != origGlobalModel || h.app.Prefs.ThinkingEffort() != origGlobalEffort {
+		t.Fatalf("空白页临时选择不应改写全局默认：model=%q/%q effort=%q/%q", h.app.Prefs.Model(), origGlobalModel, h.app.Prefs.ThinkingEffort(), origGlobalEffort)
 	}
 
 	// 按会话独立记忆模型与思考档位，切换会话自动恢复。
@@ -163,7 +164,7 @@ func TestPerSessionModelAndEffortMemoryRetrySwitchConfirmAndCmdKProject(t *testi
 	proj := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "PlumeRepo", []string{dir})
 	s1 := session.Summary{ID: "sess-1", Title: "会话1", ProjectID: proj.ID, Model: h.app.Models[0].Id, ThinkingEffort: string(llm.ThinkingLow), MessageCount: 3}
 	s2 := session.Summary{ID: "sess-2", Title: "会话2", ProjectID: proj.ID, Model: h.app.Models[1].Id, ThinkingEffort: string(llm.ThinkingHigh), MessageCount: 2}
-	h.app.Sessions = []session.Summary{s1, s2}
+	h.app.ReplaceSessionList([]session.Summary{s1, s2})
 
 	h.app.sessions.OpenSession(s1.ID)
 	if m, _ := h.app.ActiveModel(); m.Id != s1.Model || chatmodelmenu.ActiveThinkingEffort(&h.app.App, &h.app.chat.modelmenu) != llm.ThinkingLow {
@@ -175,14 +176,14 @@ func TestPerSessionModelAndEffortMemoryRetrySwitchConfirmAndCmdKProject(t *testi
 	}
 
 	// 会话正在连接/等重试时切模型弹确认框。
-	h.app.Views[s2.ID] = &state.SessionView{
+	attachTestSessionView(&h.app.App, s2.ID, &state.SessionView{
 		Id:       s2.ID,
 		Cancel:   func() {},
 		Messages: []*state.ChatMessage{{Id: 1, Mine: true, Text: "问"}, {Id: 2, Mine: false, Done: false, Retry: &llm.RetryNotice{Attempt: 1}}},
-	}
+	})
 	chatmodelmenu.ChooseModel(&h.app.App, &h.app.chat.modelmenu, 0)
-	if h.app.MainWindow().Confirms.ModelSwitch == nil || h.app.MainWindow().Confirms.ModelSwitch.SessionID != s2.ID {
-		t.Fatalf("等待重试时切模型应弹出确认框，got=%+v", h.app.MainWindow().Confirms.ModelSwitch)
+	if h.app.MainWindow().Confirms.PeekModelSwitch() == nil || h.app.MainWindow().Confirms.PeekModelSwitch().SessionID != s2.ID {
+		t.Fatalf("等待重试时切模型应弹出确认框，got=%+v", h.app.MainWindow().Confirms.PeekModelSwitch())
 	}
 
 	// Cmd+K 副标题显示所属项目名。

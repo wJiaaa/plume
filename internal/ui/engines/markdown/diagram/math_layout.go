@@ -62,12 +62,6 @@ func RenderMath(tex string, display bool, fontSize float32) (MathResult, error) 
 	if val, err, hit := defaultMathCache.Get(cacheKey); hit {
 		return val, err
 	}
-	if ext := currentExternalRenderer(); ext != nil {
-		if res, handled, err := ext.RenderMath(tex, display, bucket); handled {
-			defaultMathCache.Put(cacheKey, res, err)
-			return res, err
-		}
-	}
 	res, err := renderMathBuiltin(tex, display, bucket)
 	defaultMathCache.Put(cacheKey, res, err)
 	return res, err

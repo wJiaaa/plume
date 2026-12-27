@@ -198,7 +198,7 @@ func TestPluginLifecycleBoundaryReloadDisableReEnableAndExit(t *testing.T) {
 		cur := pluginRT.InstanceGen(webbrowser.PluginID)
 		return cur > liveGen
 	})
-	h.app.Settings.SettingsOpen = false
+	h.app.CloseSettings()
 	h.app.actions.Publish(webbrowser.PluginID, fmt.Sprintf("inst:%s:%d", webbrowser.PluginID, liveGen), pluginapi.UIPublishBody{
 		SurfaceID: browserPanelSurfID, Event: "web_surface.open_settings",
 	})

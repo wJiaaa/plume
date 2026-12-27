@@ -56,9 +56,8 @@ func TestBuildSettingsBatchedRefreshPreservesFocusedKeepDraft(t *testing.T) {
 	var c *ui.Context
 	tester := ui.NewTester(func() {
 		c = ui.Current()
-		theme.With(pal, func() {
-			BuildSettings(view, Deps{})
-		})
+		theme.Bind(theme.StaticReader(pal))
+		BuildSettings(view, Deps{})
 	}, 900, 720)
 	t.Cleanup(tester.Close)
 	tester.SetLocale("zh-Hans")
@@ -213,9 +212,8 @@ func TestBuildSettingsRemoveConfirmLocksTargetDirtyGuardCleanAndSwitchRollback(t
 	var c *ui.Context
 	tester := ui.NewTester(func() {
 		c = ui.Current()
-		theme.With(pal, func() {
-			BuildSettings(view, deps)
-		})
+		theme.Bind(theme.StaticReader(pal))
+		BuildSettings(view, deps)
 	}, 900, 760)
 	t.Cleanup(tester.Close)
 	tester.SetLocale("zh-Hans")
@@ -382,9 +380,8 @@ func TestBuildSettingsPickRootDirAndKeepStepper(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
 	tester := ui.NewTester(func() {
-		theme.With(pal, func() {
-			BuildSettings(view, deps)
-		})
+		theme.Bind(theme.StaticReader(pal))
+		BuildSettings(view, deps)
 	}, 900, 760)
 	t.Cleanup(tester.Close)
 	tester.SetLocale("zh-Hans")
@@ -577,9 +574,8 @@ func TestBuildSettingsSerialConfigSavesProjectNameRevealRootAndConfirmCopy(t *te
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
 	tester := ui.NewTester(func() {
-		theme.With(pal, func() {
-			BuildSettings(view, deps)
-		})
+		theme.Bind(theme.StaticReader(pal))
+		BuildSettings(view, deps)
 	}, 900, 760)
 	t.Cleanup(tester.Close)
 	tester.SetLocale("zh-Hans")

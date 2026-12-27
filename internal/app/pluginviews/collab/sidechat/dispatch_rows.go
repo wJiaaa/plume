@@ -263,7 +263,7 @@ func (c *dispatchController) buildModelPickerControl(disabledFn func() bool) {
 		Disabled: func() bool { return true },
 		Children: func(_ primitive.InteractiveState) {
 			ui.Text(labelFn).Style(
-				s.FontSize(12.5), s.TextColor(theme.ColorOf(c.r, palInk)),
+				s.FontSize(12.5), s.TextColor(s.Palette.Text),
 				s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(96),
 			)
 		},
@@ -279,7 +279,6 @@ func (c *dispatchController) buildDestRow(
 	onPick func(),
 ) {
 	enabledFn := func() bool { return !disabledFn() }
-	mutedCol := theme.ColorOf(c.r, palMuted)
 
 	row := ui.Row().Key(key).Group().Style(
 		s.Width(s.Fill), s.Height(34), s.Align(s.Center),
@@ -319,11 +318,11 @@ func (c *dispatchController) buildDestRow(
 						buildStatusSpinner(c.r, 15, palMuted)
 					}, func() {
 						ui.Icon(icon).Style(
-							s.Width(15), s.Height(15), s.TextColor(mutedCol), s.NoShrink(true),
+							s.Width(15), s.Height(15), s.TextColor(s.Palette.TextMuted), s.NoShrink(true),
 						)
 					})
 					ui.Text(labelFn).Style(
-						s.FontSize(theme.FontSmall), s.TextColor(theme.ColorOf(c.r, palInk)),
+						s.FontSize(theme.FontSmall), s.TextColor(s.Palette.Text),
 						s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 					)
 				})

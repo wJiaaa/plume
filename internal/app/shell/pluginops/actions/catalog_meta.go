@@ -196,9 +196,10 @@ func (h *Host) OnPluginUninstalled(pluginID string) {
 	cleanup := func() {
 		if extUI := h.extUI(); extUI != nil {
 			extUI.CleanupPlugin(pluginID, cutoffSeq)
-			return
+		} else {
+			mgr.UnmountPlugin(pluginID, cutoffSeq)
 		}
-		mgr.UnmountPlugin(pluginID, cutoffSeq)
+		h.ReconcileActiveRailPage()
 	}
 	// 因为 PostUI 在异步启动期入队、关闭后丢弃且无头测试直接内联，所以无需手工按 HasDispatch 回退后台直写 UI。
 	if rt := h.rt; rt != nil {
@@ -309,16 +310,16 @@ func (h *Host) InstalledPluginMetaMap() map[string]turnhost.InstalledPluginMeta 
 }
 
 // MergedCmdKEntries 合并外部 UI 槽位与外部命令中心提供的 Cmd+K 条目（须在 UI 主线程调用）。
-func (h *Host) MergedCmdKEntries(sessionID string, m locales.Messages) []stateplugins.PluginCmdKEntry {
+func (h *Host) MergedCmdKEntries(sessionID string) []stateplugins.PluginCmdKEntry {
 	if h == nil {
 		return nil
 	}
 	var uiEntries, cmdEntries []stateplugins.PluginCmdKEntry
 	if extUI := h.extUI(); extUI != nil {
-		uiEntries = extUI.CmdKEntries(sessionID, m)
+		uiEntries = extUI.CmdKEntries(sessionID)
 	}
 	if h.cmds != nil {
-		cmdEntries = h.cmds.CmdKEntries(sessionID, m)
+		cmdEntries = h.cmds.CmdKEntries(sessionID)
 	}
 	if len(cmdEntries) == 0 {
 		return uiEntries
@@ -345,7 +346,11 @@ func (h *Host) NotificationItems(_ locales.Messages) []stateplugins.Notification
 	if len(entries) == 0 {
 		return nil
 	}
-	pal := theme.Peek()
+	pal := theme.Compute(false, theme.AccentBlue, 0.5)
+	// NotificationItems 同时被活跃窗口通知浮层与无头集成单测调用，仅在窗口上下文内读取实时色板。
+	if theme.TryCurrentUI() != nil {
+		pal = theme.Peek()
+	}
 	activePage := ""
 	if h.deps.App != nil {
 		activePage = strings.TrimSpace(h.deps.App.MainWindow().ActivePluginRailPage)
@@ -390,13 +395,13 @@ func (h *Host) NotificationItems(_ locales.Messages) []stateplugins.Notification
 					if h.deps.App != nil {
 						h.deps.App.CloseSettings()
 						mainWin := h.deps.App.MainWindow()
-						mainWin.CmdK.Open = false
+						mainWin.CmdK.Close()
 						mainWin.CloseTransientPopovers()
 					}
 					h.OpenRailPage(pageKey)
 				}
 				if h.deps.App != nil {
-					h.deps.App.MainWindow().NotifyOpen = false
+					h.deps.App.MainWindow().SetNotifyOpen(false)
 				}
 				switch {
 				case autoReadOnPage && pageKey != "":
@@ -417,7 +422,10 @@ func (h *Host) NotificationItems(_ locales.Messages) []stateplugins.Notification
 						Payload:        payload,
 					})
 				}
-				h.notifySignalsOnUI(kit.DomainOverlays, kit.DomainPlugins, kit.DomainSidebar)
+				if h.deps.App != nil {
+					h.deps.App.SidebarSignals().BumpShortcuts()
+					h.deps.App.PluginsSignals().BumpNotifs()
+				}
 			},
 		})
 	}

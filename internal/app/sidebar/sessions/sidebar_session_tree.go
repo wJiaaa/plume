@@ -398,7 +398,7 @@ func BindSessionRowDrag(a *state.App, el ui.Element, spec SessionRowDragSpec) (c
 			dragY := a.SessionList.SessDrag.DragY
 			a.SessionList.SessDrag = state.SidebarSessionDragState{DragY: dragY}
 			if notify {
-				a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+				a.SidebarSignals().BumpDrag()
 			}
 		}
 	}
@@ -449,7 +449,7 @@ func BindSessionRowDrag(a *state.App, el ui.Element, spec SessionRowDragSpec) (c
 				sd.Started = true
 				dragY.Set(ev.Window.Y)
 				a.DismissSidebarHoverCard()
-				a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+				a.SidebarSignals().BumpDrag()
 			}
 			if sd.Started {
 				dragY.Set(ev.Window.Y)
@@ -460,11 +460,7 @@ func BindSessionRowDrag(a *state.App, el ui.Element, spec SessionRowDragSpec) (c
 					sd.To = nextTo
 					sd.HoverGroupID = nextHoverGrp
 					sd.HoverUngroup = nextHoverUngrp
-					if hoverChanged {
-						a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
-					} else {
-						a.Signals.Notify(kit.DomainSidebar)
-					}
+					a.SidebarSignals().BumpDrag()
 				}
 			}
 		case ui.PointerRelease:
@@ -484,7 +480,7 @@ func BindSessionRowDrag(a *state.App, el ui.Element, spec SessionRowDragSpec) (c
 				case snap.From != snap.To && spec.OnReorder != nil:
 					spec.OnReorder(snap.ProjectID, snap.RootIDs, snap.From, snap.To)
 				}
-				a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+				a.SidebarSignals().BumpDrag()
 			}
 		case ui.PointerCancel:
 			suppressClick = false

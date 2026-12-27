@@ -145,8 +145,8 @@ type ViewData struct {
 
 // Host 定义开始页所需的显式行为回调（零跨业务域反向依赖）。
 type Host struct {
-	// Revision 为开始页与浮层共享的响应式修订号（通常传入 a.Signals.Signal(kit.DomainPanel)）。
-	Revision            *ui.Signal[uint64]
+	// Revision 为开始页与浮层共享的只读响应式修订号（通常传入 a.PanelSignals().FrameRev）。
+	Revision            ui.Reader[uint64]
 	OnNotify            func()
 	IsSectionHidden     func(id SectionID) bool
 	ToggleSectionHidden func(id SectionID)

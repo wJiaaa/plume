@@ -32,42 +32,6 @@ const (
 	RevealLabel
 )
 
-// ContentSwitchOpacityAnim 返回当前窗口 Profile 对应的主内容区透明度入场动画规格。
-func ContentSwitchOpacityAnim() ui.Animation {
-	rp := Peek().Content
-	if rp.Duration <= 0 {
-		return ui.Animation{Duration: -1}
-	}
-	return ui.Animation{Duration: rp.Duration, Ease: Curve(rp.Curve), NonMotion: true}
-}
-
-// ContentSwitchPoseAnim 返回当前窗口 Profile 对应的主内容区单调缓出姿态动画规格。
-func ContentSwitchPoseAnim() ui.Animation {
-	rp := Peek().Content
-	if rp.Duration <= 0 {
-		return ui.Animation{Duration: -1}
-	}
-	return ui.Animation{Duration: rp.Duration, Ease: Curve(rp.Curve)}
-}
-
-// LabelSwapOpacityAnim 返回当前窗口 Profile 对应的标题轻换字透明度入场动画规格。
-func LabelSwapOpacityAnim() ui.Animation {
-	rp := Peek().Label
-	if rp.Duration <= 0 {
-		return ui.Animation{Duration: -1}
-	}
-	return ui.Animation{Duration: rp.Duration, Ease: Curve(rp.Curve), NonMotion: true}
-}
-
-// LabelSwapPoseAnim 返回标题轻换字的静态/单调姿态动画规格。
-func LabelSwapPoseAnim() ui.Animation {
-	rp := Peek().Label
-	if rp.Duration <= 0 {
-		return ui.Animation{Duration: -1}
-	}
-	return ui.Animation{Duration: rp.Duration, Ease: Curve(rp.Curve)}
-}
-
 // ContentReveal 驱动单个内容容器或标题节点的纯 GPU 显影与可选轻姿态落定，
 // 稳态（alpha=1, y=0, scale=1）严格 0fps 停钟，不触发布局重算。
 type ContentReveal struct {
@@ -92,7 +56,7 @@ func NewContentRevealWithReader(preset ContentRevealPreset, reader ui.Reader[Pro
 	if reader == nil {
 		reader = Reader()
 	}
-	ctx := safeMotionContext()
+	ctx := ui.Current()
 	baseAnim := ui.Animation{Duration: 140 * time.Millisecond, Ease: EaseOut, NonMotion: true}
 	poseAnim := ui.Animation{Duration: 140 * time.Millisecond, Ease: EaseOut}
 	r := &ContentReveal{
@@ -104,20 +68,18 @@ func NewContentRevealWithReader(preset ContentRevealPreset, reader ui.Reader[Pro
 		scale:   ui.NewAnimated(1, poseAnim),
 	}
 	// 运行中若热切换至减少动态效果或全局瞬切，立即收束在途轨迹至终态 0fps。
-	if ctx != nil {
-		first := true
-		ui.Watch(func() bool {
-			return reader.Get().IsInstant()
-		}, func(instant, _ bool) {
-			if first {
-				first = false
-				return
-			}
-			if instant {
-				r.Reset()
-			}
-		})
-	}
+	first := true
+	ui.Watch(func() bool {
+		return reader.Get().IsInstant()
+	}, func(instant, _ bool) {
+		if first {
+			first = false
+			return
+		}
+		if instant {
+			r.Reset()
+		}
+	})
 	return r
 }
 
@@ -176,8 +138,6 @@ func (r *ContentReveal) TriggerWithSize(dir int, reduced bool, width, height flo
 	now := time.Now()
 	if r.ctx != nil {
 		now = r.ctx.Now()
-	} else if c := safeMotionContext(); c != nil {
-		now = c.Now()
 	}
 	rapid := !r.lastTrigger.IsZero() && now.Sub(r.lastTrigger) < rapidSwitchWindow
 	r.lastTrigger = now

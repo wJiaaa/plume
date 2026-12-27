@@ -140,13 +140,11 @@ func TestQueueWriteFailureRollbacksToAuthoritativeSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	draftView := &state.SessionView{
-		Queue: []session.QueueItem{
-			{ID: "q-draft-steer", Text: "draft-steer", Steered: true},
-			{ID: "q-draft-normal", Text: "draft-normal"},
-		},
+	draftView := a.CreateDraftView()
+	draftView.Queue = []session.QueueItem{
+		{ID: "q-draft-steer", Text: "draft-steer", Steered: true},
+		{ID: "q-draft-normal", Text: "draft-normal"},
 	}
-	a.Draft = draftView
 	prevToasts = len(a.PendingToasts)
 	if !tc.AdoptDraft(draftView, sumDraft) {
 		t.Fatal("AdoptDraft 应接纳活跃草稿视图")
@@ -351,7 +349,7 @@ func TestQueueDequeueBumpsOpGenPreventsStaleRollbackResurrection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.Sessions = []session.Summary{sum}
+		a.ReplaceSessionList([]session.Summary{sum})
 		qHead, err := st.Enqueue(ctx, sum.ID, session.QueueItem{ID: "q-head-send", Text: "head-must-not-resurrect"})
 		if err != nil {
 			t.Fatal(err)
@@ -421,7 +419,7 @@ func TestQueueDequeueBumpsOpGenPreventsStaleRollbackResurrection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a.Sessions = []session.Summary{sum}
+		a.ReplaceSessionList([]session.Summary{sum})
 		qHead, err := st.PushSteered(ctx, sum.ID, session.QueueItem{ID: "q-head-pump", Text: "pump-head-item", Steered: true})
 		if err != nil {
 			t.Fatal(err)

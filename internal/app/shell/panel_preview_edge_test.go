@@ -15,7 +15,6 @@ import (
 
 	panelframe "plume/internal/app/panel/frame"
 	panelpreview "plume/internal/app/panel/preview"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -37,9 +36,9 @@ func parsePreviewZoomPct(texts []string) (int, bool) {
 func TestPreviewImageResizeConvergesWithoutRepaintLoop(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
-	h.app.Prefs.PanelWidth = 520
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.SetSidebarOpen(false)
+	h.app.Prefs.SetPanelWidth(520)
+	h.app.Prefs.SetReduceMotion("on")
 	h.tester.Resize(1200, 760)
 
 	root := t.TempDir()
@@ -47,8 +46,9 @@ func TestPreviewImageResizeConvergesWithoutRepaintLoop(t *testing.T) {
 	writeCenterBoxTransparentPNG(t, bannerPath, 1600, 900)
 
 	h.app.Projects = []project.Project{{ID: "p-rsz", Name: "demo", Path: root}}
-	h.app.Sessions = []session.Summary{{ID: "s-rsz", ProjectID: "p-rsz", CWD: root, Title: "rsz-test"}}
-	h.app.CurrentID = "s-rsz"
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s-rsz", ProjectID: "p-rsz", CWD: root, Title: "rsz-test"}})
+	h.app.CommitActiveSession("s-rsz")
+	h.app.SyncStageNav()
 	h.notifyAll()
 
 	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, bannerPath)
@@ -110,8 +110,8 @@ func TestPreviewImageResizeConvergesWithoutRepaintLoop(t *testing.T) {
 func TestPreviewRevealHighlightClearsOnTailSlice(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
-	h.app.Prefs.PanelWidth = 560
+	h.app.SetSidebarOpen(false)
+	h.app.Prefs.SetPanelWidth(560)
 	h.tester.Resize(1200, 760)
 
 	root := t.TempDir()
@@ -128,8 +128,9 @@ func TestPreviewRevealHighlightClearsOnTailSlice(t *testing.T) {
 	}
 
 	h.app.Projects = []project.Project{{ID: "p-big", Name: "demo", Path: root}}
-	h.app.Sessions = []session.Summary{{ID: "s-big", ProjectID: "p-big", CWD: root, Title: "big-test"}}
-	h.app.CurrentID = "s-big"
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s-big", ProjectID: "p-big", CWD: root, Title: "big-test"}})
+	h.app.CommitActiveSession("s-big")
+	h.app.SyncStageNav()
 	h.notifyAll()
 
 	// 跳行打开 >4 MiB 大文件（进入 SliceHead），先确认第 12 行被高亮。
@@ -172,8 +173,8 @@ func TestPreviewRevealHighlightClearsOnTailSlice(t *testing.T) {
 func TestPreviewHeaderTreeSearchAbortReopenRecovers(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
-	h.app.Prefs.PanelWidth = 520
+	h.app.SetSidebarOpen(false)
+	h.app.Prefs.SetPanelWidth(520)
 	h.tester.Resize(1200, 760)
 
 	root := t.TempDir()
@@ -187,8 +188,9 @@ func TestPreviewHeaderTreeSearchAbortReopenRecovers(t *testing.T) {
 	}
 
 	h.app.Projects = []project.Project{{ID: "p-srch", Name: "demo", Path: root}}
-	h.app.Sessions = []session.Summary{{ID: "s-srch", ProjectID: "p-srch", CWD: root, Title: "srch-test"}}
-	h.app.CurrentID = "s-srch"
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s-srch", ProjectID: "p-srch", CWD: root, Title: "srch-test"}})
+	h.app.CommitActiveSession("s-srch")
+	h.app.SyncStageNav()
 	h.notifyAll()
 
 	m := locales.In("zh-Hans")
@@ -223,7 +225,8 @@ func TestPreviewHeaderTreeSearchAbortReopenRecovers(t *testing.T) {
 		t.Fatalf("键入查询后应立即进入搜索防抖态，texts=%q", h.tester.Texts())
 	}
 	panelpreview.CloseTreePopovers(&h.app.panels.preview)
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainOverlays)
+	h.app.PanelSignals().BumpPreview()
+	h.app.PanelSignals().BumpPanelModal()
 	h.tester.Frame()
 	if panelpreview.HasOpenTreePopover(&h.app.panels.preview, tab.ID) || h.tester.HasText(m.FilesSearching()) {
 		t.Fatal("关闭弹层停止搜索后浮层与搜索态必须归零")
@@ -246,8 +249,8 @@ func TestPreviewHeaderTreeSearchAbortReopenRecovers(t *testing.T) {
 func TestPreviewMarkdownAutoRefreshAndNoSpuriousReload(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
-	h.app.Prefs.PanelWidth = 560
+	h.app.SetSidebarOpen(false)
+	h.app.Prefs.SetPanelWidth(560)
 	h.tester.Resize(1200, 760)
 
 	root := t.TempDir()
@@ -266,8 +269,9 @@ func TestPreviewMarkdownAutoRefreshAndNoSpuriousReload(t *testing.T) {
 	}
 
 	h.app.Projects = []project.Project{{ID: "p-md", Name: "demo", Path: root}}
-	h.app.Sessions = []session.Summary{{ID: "s-md", ProjectID: "p-md", CWD: root, Title: "md-test"}}
-	h.app.CurrentID = "s-md"
+	h.app.ReplaceSessionList([]session.Summary{{ID: "s-md", ProjectID: "p-md", CWD: root, Title: "md-test"}})
+	h.app.CommitActiveSession("s-md")
+	h.app.SyncStageNav()
 	h.notifyAll()
 
 	// 同时打开未改动对照文件与 Markdown 渲染态文件。

@@ -41,16 +41,15 @@ func (b BaseColors) ResolvePair(dark bool) (bg, fg s.Color) {
 }
 
 // ComputeWithColors 在可选自定义浅/深基底色之上计算完整语义色板；base 全零时结果与 Compute 完全一致。
+// 深浅两分支均复用 Compute 生成的默认语义色底板（含 Chart2/Chart3/Chart5 与圆角阶梯），仅覆写受自定义基底色影响的字段。
 func ComputeWithColors(dark bool, accent s.Color, contrast float64, base BaseColors) Palette {
+	p := Compute(dark, accent, contrast)
 	if !base.HasCustom() {
-		return Compute(dark, accent, contrast)
+		return p
 	}
-	if accent.A == 0 {
-		accent = s.Hex("#339cff")
-	}
-	rXS, rSM, rBtn, rCard, rDialog := ComputeRadii()
 	k := float32(0.5 + contrast)
 	bg, fg := base.ResolvePair(dark)
+	p.HasCustomColors = true
 	if dark {
 		// 因为深色下各层级统一向前景提亮以保持对话主区（Shell）最深，所以外圈底色略浅于 Shell。
 		windowBg := bg.Mix(fg, 0.03*k)
@@ -61,142 +60,90 @@ func ComputeWithColors(dark bool, accent s.Color, contrast float64, base BaseCol
 		cardHoverCol := fg.Alpha(0.075)
 		lineSoftCol := bg.Mix(fg, 0.05*k)
 		inkMuted := bg.Mix(fg, 0.72)
-		return Palette{
-			Dark:               true,
-			DarkMix:            1,
-			HasCustomColors:    true,
-			WindowBg:           windowBg,
-			WindowTint:         windowBg.Alpha(0.76),
-			Shell:              bg,
-			Sidebar:            sidebarBase,
-			SidebarSurface:     sidebarSurface,
-			Card:               cardCol,
-			CardHover:          cardHoverCol,
-			Elevated:           fg.Alpha(0.15),
-			Input:              bg.Mix(fg, 0.035*k),
-			Float:              floatCol,
-			Line:               bg.Mix(fg, 0.075*k),
-			LineSoft:           lineSoftCol,
-			LineFloat:          fg.Alpha(0.10),
-			SettingsBg:         bg,
-			SettingsNav:        sidebarBase,
-			SettingsNavActive:  cardHoverCol,
-			SettingsNavHover:   cardHoverCol,
-			SettingsCard:       cardCol,
-			SettingsBorder:     lineSoftCol,
-			SettingsCardBorder: lineSoftCol,
-			Ink:                fg,
-			InkMuted:           inkMuted,
-			InkFaint:           bg.Mix(fg, 0.56),
-			Icon:               bg.Mix(fg, 0.80),
-			IconMuted:          bg.Mix(fg, 0.64),
-			Accent:             accent,
-			AccentDim:          accent.Alpha(0.14),
-			OnAccent:           ReadableInk(accent, s.Color{}),
-			Link:               ResolveProseLinkColor(bg, fg, inkMuted, accent, true),
-			Violet:             s.Hex("#b18cf5"),
-			Ok:                 s.Hex("#3ecf8e"),
-			Warning:            s.Hex("#fbbf24"),
-			Danger:             s.Hex("#f2555a"),
-			BubbleUserBg:       bg.Mix(fg, 0.03),
-			ComposerTray:       fg.Alpha(0.05),
-			CodeBg:             bg.Mix(s.RGB(0, 0, 0), 0.18),
-			CodeFg:             fg,
-			InlineCodeBg:       fg.Alpha(0.075),
-			InlineCodeFg:       bg.Mix(fg, 0.84),
-			BackdropFrom:       bg,
-			BackdropTo:         bg,
-			RXS:                rXS,
-			RSM:                rSM,
-			RBtn:               rBtn,
-			RCard:              rCard,
-			RDialog:            rDialog,
-			RBubble:            rDialog,
-			RPill:              999,
-		}
+
+		p.WindowBg = windowBg
+		p.WindowTint = windowBg.Alpha(0.76)
+		p.Shell = bg
+		p.Sidebar = sidebarBase
+		p.SidebarSurface = sidebarSurface
+		p.Card = cardCol
+		p.CardHover = cardHoverCol
+		p.Elevated = fg.Alpha(0.15)
+		p.Input = bg.Mix(fg, 0.035*k)
+		p.Float = floatCol
+		p.Line = bg.Mix(fg, 0.075*k)
+		p.LineSoft = lineSoftCol
+		p.LineFloat = fg.Alpha(0.10)
+		p.SettingsBg = bg
+		p.SettingsNav = sidebarBase
+		p.SettingsNavActive = cardHoverCol
+		p.SettingsNavHover = cardHoverCol
+		p.SettingsCard = cardCol
+		p.SettingsBorder = lineSoftCol
+		p.SettingsCardBorder = lineSoftCol
+		p.Ink = fg
+		p.InkMuted = inkMuted
+		p.InkFaint = bg.Mix(fg, 0.56)
+		p.Icon = bg.Mix(fg, 0.80)
+		p.IconMuted = bg.Mix(fg, 0.64)
+		p.Link = ResolveProseLinkColor(bg, fg, inkMuted, p.Accent, true)
+		p.BubbleUserBg = bg.Mix(fg, 0.03)
+		p.ComposerTray = fg.Alpha(0.05)
+		p.CodeBg = bg.Mix(s.RGB(0, 0, 0), 0.18)
+		p.CodeFg = fg
+		p.InlineCodeBg = fg.Alpha(0.075)
+		p.InlineCodeFg = bg.Mix(fg, 0.84)
+		p.BackdropFrom = bg
+		p.BackdropTo = bg
+		return p
 	}
 
 	windowBg := bg.Mix(fg, 0.03*k*0.6)
 	sidebarBase := bg.Mix(fg, 0.042*k*0.45)
 	sidebarSurface := bg.MixOklab(sidebarBase, 0.40)
-	inputBg := bg
-	floatBg := bg
-	if base.LightBg.A == 0 {
-		inputBg = s.Hex(DefaultLightBgHex)
-		floatBg = s.Hex(DefaultLightBgHex)
-	}
 	cardCol := bg.Mix(fg, 0.06*k*0.45)
 	cardHoverCol := fg.Alpha(0.05)
 	lineSoftCol := bg.Mix(fg, 0.05*k*1.7)
-	settingsBg := s.RGB(250, 251, 252)
-	settingsNav := s.RGB(243, 244, 247)
-	settingsNavActive := s.RGB(255, 255, 255)
-	settingsNavHover := s.RGBA(15, 23, 42, 0.04)
-	settingsCard := s.RGB(255, 255, 255)
-	settingsBorder := s.RGBA(15, 23, 42, 0.08)
-	settingsCardBorder := s.RGBA(15, 23, 42, 0.055)
+	inkMuted := bg.Mix(fg, 0.76)
+
+	p.WindowBg = windowBg
+	p.WindowTint = bg.Alpha(0.80)
+	p.Shell = bg
+	p.Sidebar = sidebarBase
+	p.SidebarSurface = sidebarSurface
+	p.Card = cardCol
+	p.CardHover = cardHoverCol
+	p.Elevated = fg.Alpha(0.10)
+	if base.LightBg.A > 0 {
+		p.Input = bg
+		p.Float = bg
+	}
+	p.Line = bg.Mix(fg, 0.075*k*1.7)
+	p.LineSoft = lineSoftCol
+	p.LineFloat = fg.Alpha(0.10)
 	// 仅在浅色模式本身存在自定义基底色时覆盖默认浅色设置表面，避免只改深色时误影响浅色视觉。
 	if base.LightBg.A > 0 || base.LightFg.A > 0 {
-		settingsBg = bg
-		settingsNav = sidebarBase
-		settingsNavActive = bg
-		settingsNavHover = cardHoverCol
-		settingsCard = cardCol
-		settingsBorder = lineSoftCol
-		settingsCardBorder = lineSoftCol
+		p.SettingsBg = bg
+		p.SettingsNav = sidebarBase
+		p.SettingsNavActive = bg
+		p.SettingsNavHover = cardHoverCol
+		p.SettingsCard = cardCol
+		p.SettingsBorder = lineSoftCol
+		p.SettingsCardBorder = lineSoftCol
 	}
-	inkMuted := bg.Mix(fg, 0.76)
-	return Palette{
-		Dark:               false,
-		DarkMix:            0,
-		HasCustomColors:    true,
-		WindowBg:           windowBg,
-		WindowTint:         bg.Alpha(0.80),
-		Shell:              bg,
-		Sidebar:            sidebarBase,
-		SidebarSurface:     sidebarSurface,
-		Card:               cardCol,
-		CardHover:          cardHoverCol,
-		Elevated:           fg.Alpha(0.10),
-		Input:              inputBg,
-		Float:              floatBg,
-		Line:               bg.Mix(fg, 0.075*k*1.7),
-		LineSoft:           lineSoftCol,
-		LineFloat:          fg.Alpha(0.10),
-		SettingsBg:         settingsBg,
-		SettingsNav:        settingsNav,
-		SettingsNavActive:  settingsNavActive,
-		SettingsNavHover:   settingsNavHover,
-		SettingsCard:       settingsCard,
-		SettingsBorder:     settingsBorder,
-		SettingsCardBorder: settingsCardBorder,
-		Ink:                fg,
-		InkMuted:           inkMuted,
-		InkFaint:           bg.Mix(fg, 0.62),
-		Icon:               bg.Mix(fg, 0.80),
-		IconMuted:          bg.Mix(fg, 0.64),
-		Accent:             accent,
-		AccentDim:          accent.Alpha(0.10),
-		OnAccent:           ReadableInk(accent, s.Color{}),
-		Link:               ResolveProseLinkColor(bg, fg, inkMuted, accent, false),
-		Violet:             s.Hex("#b18cf5"),
-		Ok:                 s.Hex("#3ecf8e"),
-		Warning:            s.Hex("#d97706"),
-		Danger:             s.Hex("#c92a30"),
-		BubbleUserBg:       fg.Alpha(0.05),
-		ComposerTray:       fg.Alpha(0.03),
-		CodeBg:             bg.Mix(s.RGB(0, 0, 0), 0.04),
-		CodeFg:             fg,
-		InlineCodeBg:       fg.Alpha(0.05),
-		InlineCodeFg:       bg.Mix(fg, 0.90),
-		BackdropFrom:       bg,
-		BackdropTo:         bg,
-		RXS:                rXS,
-		RSM:                rSM,
-		RBtn:               rBtn,
-		RCard:              rCard,
-		RDialog:            rDialog,
-		RBubble:            rDialog,
-		RPill:              999,
-	}
+	p.Ink = fg
+	p.InkMuted = inkMuted
+	p.InkFaint = bg.Mix(fg, 0.62)
+	p.Icon = bg.Mix(fg, 0.80)
+	p.IconMuted = bg.Mix(fg, 0.64)
+	p.Link = ResolveProseLinkColor(bg, fg, inkMuted, p.Accent, false)
+	p.BubbleUserBg = fg.Alpha(0.05)
+	p.ComposerTray = fg.Alpha(0.03)
+	p.CodeBg = bg.Mix(s.RGB(0, 0, 0), 0.04)
+	p.CodeFg = fg
+	p.InlineCodeBg = fg.Alpha(0.05)
+	p.InlineCodeFg = bg.Mix(fg, 0.90)
+	p.BackdropFrom = bg
+	p.BackdropTo = bg
+	return p
 }

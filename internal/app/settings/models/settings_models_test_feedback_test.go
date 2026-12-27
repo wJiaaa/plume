@@ -94,7 +94,7 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 	a := &state.App{
 		RT:      &state.Runtime{},
 		DataDir: dataDir,
-		Prefs:   state.DefaultPreferences(),
+		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 		Providers: []llm.ProviderConfig{{
 			ID:      provID,
 			Name:    "Acme",
@@ -106,8 +106,8 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 			Models:  []llm.ProviderModel{{ModelID: "org/m1", Name: "Model 1", ContextWindow: 128000}},
 		}},
 	}
-	a.Settings.SettingsOpen = true
-	a.Settings.SettingsSection = state.SecModels
+	a.Settings.SetOpen(true)
+	a.Settings.SetSection(state.SecModels)
 	a.Settings.SettingsModels.SelectedID = provID
 	a.RT.BindDispatch(func(fn func()) {
 		mu.Lock()
@@ -138,7 +138,7 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildModelsPage(a, host, m)
+		BuildModelsPage(a, host)
 		BuildSettingsModelsOverlays(a, host)
 	}, 1024, 860)
 	tester.Frame()
@@ -248,7 +248,7 @@ func TestRegularProviderFailureFeedbackBannerToastAndModelTestCancel(t *testing.
 
 	a := &state.App{
 		DataDir: dataDir,
-		Prefs:   state.DefaultPreferences(),
+		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 		Providers: []llm.ProviderConfig{{
 			ID:      "custom",
 			Name:    "Custom",
@@ -261,8 +261,8 @@ func TestRegularProviderFailureFeedbackBannerToastAndModelTestCancel(t *testing.
 		}},
 		RT: &state.Runtime{},
 	}
-	a.Settings.SettingsOpen = true
-	a.Settings.SettingsSection = state.SecModels
+	a.Settings.SetOpen(true)
+	a.Settings.SetSection(state.SecModels)
 	a.Settings.SettingsModels.SelectedID = "custom"
 	a.RT.BindDispatch(func(fn func()) {
 		mu.Lock()
@@ -281,7 +281,7 @@ func TestRegularProviderFailureFeedbackBannerToastAndModelTestCancel(t *testing.
 	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildModelsPage(a, host, m)
+		BuildModelsPage(a, host)
 		BuildSettingsModelsOverlays(a, host)
 	}, 1024, 860)
 	tester.Frame()
@@ -381,14 +381,14 @@ func TestManagedProviderBrandDoesNotVoteByModels(t *testing.T) {
 
 	a := &state.App{
 		DataDir:         t.TempDir(),
-		Prefs:           state.DefaultPreferences(),
+		Prefs:           state.NewPrefsStore(state.DefaultPreferences()),
 		PluginProviders: []llm.ProviderConfig{magpieProv},
 		RT:              &state.Runtime{},
 	}
-	a.Settings.SettingsOpen = true
-	a.Settings.SettingsSection = state.SecModels
+	a.Settings.SetOpen(true)
+	a.Settings.SetSection(state.SecModels)
 	a.Settings.SettingsModels.SelectedID = "magpie"
-	a.Prefs.Model = "magpie/china-magpie/group/deepseek"
+	a.Prefs.SetModel("magpie/china-magpie/group/deepseek")
 	setproviders.RebuildModels(a, &setproviders.Host{})
 
 	p := theme.Compute(true, theme.AccentBlue, 0.5)
@@ -396,10 +396,9 @@ func TestManagedProviderBrandDoesNotVoteByModels(t *testing.T) {
 	m := locales.In("zh-Hans")
 	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(12), s.Background(p.Shell)).Children(func() {
-				BuildModelsPage(a, host, m)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(12), s.Background(p.Shell)).Children(func() {
+			BuildModelsPage(a, host)
 		})
 	}, 1024, 680)
 	tester.Frame()

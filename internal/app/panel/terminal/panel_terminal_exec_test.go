@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,17 +20,20 @@ import (
 )
 
 type fakePTYTerm struct {
-	mu          sync.Mutex
-	dir         string
-	env         map[string]string
-	sent        []string
-	history     string
-	text        string
-	title       string
-	shellStatus mygoterm.ShellStatus
-	closed      bool
-	doneCh      chan struct{}
-	onSendCh    chan string
+	mu           sync.Mutex
+	dir          string
+	env          map[string]string
+	sent         []string
+	vp           mygoterm.Viewport
+	rows         []string
+	textCalls    atomic.Int64
+	rowTextCalls atomic.Int64
+	text         string
+	title        string
+	shellStatus  mygoterm.ShellStatus
+	closed       bool
+	doneCh       chan struct{}
+	onSendCh     chan string
 }
 
 func newFakePTYTerm(dir string, env map[string]string) *fakePTYTerm {
@@ -60,13 +64,8 @@ func (f *fakePTYTerm) Send(data []byte) {
 	}
 }
 
-func (f *fakePTYTerm) History() []byte {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return []byte(f.history)
-}
-
 func (f *fakePTYTerm) Text() string {
+	f.textCalls.Add(1)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.text
@@ -96,10 +95,9 @@ func (f *fakePTYTerm) SetShellStatus(status mygoterm.ShellStatus) {
 	f.mu.Unlock()
 }
 
-func (f *fakePTYTerm) AppendOutput(hist, screen string) {
+func (f *fakePTYTerm) AppendOutput(text string) {
 	f.mu.Lock()
-	f.history += hist
-	f.text += screen
+	f.text += text
 	f.mu.Unlock()
 }
 
@@ -111,12 +109,23 @@ func (f *fakePTYTerm) SentAll() string {
 
 func (f *fakePTYTerm) Close() error {
 	f.mu.Lock()
-	if !f.closed {
-		f.closed = true
+	f.closed = true
+	f.text = ""
+	f.rows = nil
+	f.vp = mygoterm.Viewport{}
+	f.mu.Unlock()
+	f.finish()
+	return nil
+}
+
+func (f *fakePTYTerm) finish() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	select {
+	case <-f.doneCh:
+	default:
 		close(f.doneCh)
 	}
-	f.mu.Unlock()
-	return nil
 }
 
 func (f *fakePTYTerm) IsClosed() bool {
@@ -328,7 +337,7 @@ func TestExecutorWaitForExitSentinelAndCmdExeRejection(t *testing.T) {
 		t.Fatalf("cmd.exe 拒接时不得残留孤儿终端：created=%d tabs=%d hostTabs=%d", cmdCreated, len(cmdFrame.session("s-cmd").tabIDs), len(cmdHost.tabs))
 	}
 
-	// 2. POSIX 下 waitForExit=true：12B hex 哨兵 + Ticker 轮询 History()+"\n"+Text() 解析带 ANSI 的退出码。
+	// 2. POSIX 下 waitForExit=true：哨兵滚出视口后通过 Text() 解析带 ANSI 的退出码。
 	var term *fakePTYTerm
 	exec := NewExecutorWithOptions(nil, ExecutorOptions{
 		PollInterval:  10 * time.Millisecond,
@@ -354,8 +363,8 @@ func TestExecutorWaitForExitSentinelAndCmdExeRejection(t *testing.T) {
 	}
 	token := m[1]
 
-	// 模拟命令输出滚动进 History() 且带 ANSI 颜色码，退出码 42。
-	term.AppendOutput("\x1b[32mbuilding...\x1b[0m\n__PLUME_EXIT_"+token+"__:42\n", "$ ")
+	term.SetViewportRows(mygoterm.Viewport{Rows: 2, Cols: 80, Total: 6}, []string{"old", "lines"})
+	term.AppendOutput("\x1b[32mbuilding...\x1b[0m\n__PLUME_EXIT_" + token + "__:42\n$ ")
 	select {
 	case exitRes := <-res.Completion:
 		if !exitRes.HasCode || exitRes.ExitCode != 42 || exitRes.Err != nil {

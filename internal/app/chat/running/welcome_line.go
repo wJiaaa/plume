@@ -69,7 +69,6 @@ func (a *view) buildWelcomeLine(
 	subSize, subLH, subTracking func() float32,
 	readRed func() bool,
 ) {
-	inkMutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Show(func() bool {
 		st := lineMemo.Get()
 		return st.loading || st.text != ""
@@ -91,12 +90,9 @@ func (a *view) buildWelcomeLine(
 				st := ui.Untrack(lineMemo.Get)
 				line := ui.Text(st.text).Key(paneScopedKey(cp, "welcome-line-"+key)).Style(
 					s.FontSize(subSize), s.LineHeight(subLH), s.LetterSpacing(subTracking),
-					s.TextColor(inkMutedCol), s.TextAlign(s.Center),
+					s.TextColor(s.Palette.TextMuted), s.TextAlign(s.Center),
 				)
-				target := cp
-				if target == nil {
-					target = a.app.ActivePane()
-				}
+				target := a.welcomeTargetPane(cp)
 				if ps := a.app.PaneScopeFor(target); ps != nil {
 					ps.WelcomeSublineEl = line
 					ui.OnCleanup(func() {

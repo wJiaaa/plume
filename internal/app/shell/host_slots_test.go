@@ -50,7 +50,7 @@ func attachHostSlotTestHooks(a *app, h *hostSlotTestHarness) {
 		}
 		return false
 	}
-	a.desktop.overlays.CmdKEntries = func(_ string, _ locales.Messages) []stateplugins.PluginCmdKEntry {
+	a.desktop.overlays.CmdKEntries = func(_ string) []stateplugins.PluginCmdKEntry {
 		return []stateplugins.PluginCmdKEntry{{
 			ID:       "split-toggle",
 			Group:    "分屏",
@@ -91,7 +91,9 @@ func attachHostSlotTestHooks(a *app, h *hostSlotTestHarness) {
 			origPublishLifecycle(ev)
 		}
 	}
-	a.Signals.Notify()
+	a.PluginsSignals().BumpLightSlots()
+	a.PluginsSignals().BumpUIMount()
+	a.SidebarSignals().BumpMenus()
 }
 
 func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
@@ -121,7 +123,8 @@ func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
 	// 2. SidebarMenuOpenIn 注入与点击执行。
 	sidebarsess.OpenSessionMenuAtAnchor(&h.app.App, s2.ID, "sess-"+s2.ID)
 	h.app.SessionList.Menu.OpenInSubmenu = true
-	h.app.Signals.Notify()
+	h.app.SidebarSignals().BumpMenus()
+	h.notifyAll()
 	h.settle()
 	if slots.lastMenuReq.InTitleBar {
 		t.Fatal("侧栏菜单应传 InTitleBar=false")
@@ -137,15 +140,15 @@ func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
 	// 3. CmdKEntries 合并、关键字检索与点击执行。
 	h.tester.Key(ui.Cmd, ui.KeyK)
 	h.settle()
-	h.app.MainWindow().CmdK.Query = "host-slot-split"
-	h.app.Signals.Notify()
+	h.app.MainWindow().CmdK.SetQuery("host-slot-split")
+	h.notifyAll()
 	h.tester.Frame()
 	if err := h.tester.Click("切换双屏布局"); err != nil {
 		t.Fatalf("Cmd+K 未命中插件命令条目：%v", err)
 	}
 	h.settle()
-	if slots.cmdKHits != 1 || h.app.MainWindow().CmdK.Open {
-		t.Fatalf("点击插件 Cmd+K 条目应执行并关闭面板：hits=%d open=%v", slots.cmdKHits, h.app.MainWindow().CmdK.Open)
+	if slots.cmdKHits != 1 || h.app.MainWindow().CmdK.IsOpen() {
+		t.Fatalf("点击插件 Cmd+K 条目应执行并关闭面板：hits=%d open=%v", slots.cmdKHits, h.app.MainWindow().CmdK.IsOpen())
 	}
 
 	// 4. HandlePluginGlobalShortcut 派发及模态弹窗门控。
@@ -154,16 +157,16 @@ func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
 	if slots.shortcutHits != 1 {
 		t.Fatalf("Cmd+\\ 应派发到插件 HandlePluginGlobalShortcut，got=%d", slots.shortcutHits)
 	}
-	h.app.Settings.SettingsOpen = true
-	h.app.Signals.Notify()
+	h.app.OpenSettings("")
+	h.notifyAll()
 	h.settle()
 	h.tester.Key(ui.Cmd, ui.KeyBackslash)
 	h.settle()
 	if slots.shortcutHits != 1 {
 		t.Fatalf("设置弹窗打开时应门控插件全局快捷键，got=%d", slots.shortcutHits)
 	}
-	h.app.Settings.SettingsOpen = false
-	h.app.Signals.Notify()
+	h.app.CloseSettings()
+	h.notifyAll()
 	h.settle()
 }
 
@@ -211,7 +214,8 @@ func TestHostSlotsStageLayoutTakeoverAndFallback(t *testing.T) {
 	}
 	splitSigHalf := h.app.ChatSplit.ColumnSig
 	h.app.SetSplitShare(0.62)
-	h.app.Signals.Notify()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 	if h.app.ChatSplit.ColumnSig == splitSigHalf {
 		t.Fatal("修改内存分屏比例 ChatSplit.Share 后 columnSig 应随比例变化")
@@ -248,10 +252,10 @@ func TestOpenSessionSplitFocusSwapAndBlankAutoCollapse(t *testing.T) {
 	if !ok || s1Tab.Kind != string(state.PanelStart) {
 		t.Fatalf("s1 应已打开开始页标签，实际=%+v (ok=%v)", s1Tab, ok)
 	}
-	if h.app.Prefs.PanelSessions == nil {
-		h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{}
+	if h.app.Prefs.PanelSessions() == nil {
+		h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{})
 	}
-	h.app.Prefs.PanelSessions[s2.ID] = state.SavedPanelState{Open: false}
+	h.app.Prefs.SetPanelSession(s2.ID, state.SavedPanelState{Open: false})
 
 	h.app.EnsurePanes()
 	h.app.Composer.Panes.OpenSecondary(s2.ID)

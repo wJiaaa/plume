@@ -8,7 +8,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -111,7 +110,7 @@ func TestSidebarMenuInjectsMainAndOpenInItemsWithTitleBarFlag(t *testing.T) {
 	// 1. 侧栏上下文菜单（InTitleBar == false）：主菜单与「打开方式」子菜单均注入插件项。
 	OpenSessionMenuAtAnchor(a, "s1", "row-1")
 	a.SessionList.Menu.OpenInSubmenu = true
-	a.Signals.Notify(kit.DomainOverlays)
+	a.SidebarSignals().BumpMenus()
 	tester.Frame()
 	if len(menuReqs) == 0 || menuReqs[len(menuReqs)-1].InTitleBar {
 		t.Fatalf("侧栏菜单应传 InTitleBar=false，实际 %+v", menuReqs)
@@ -131,7 +130,7 @@ func TestSidebarMenuInjectsMainAndOpenInItemsWithTitleBarFlag(t *testing.T) {
 	menuReqs = nil
 	OpenSessionMenuBelowAnchor(a, "s1")
 	a.SessionList.Menu.OpenInSubmenu = true
-	a.Signals.Notify(kit.DomainOverlays)
+	a.SidebarSignals().BumpMenus()
 	tester.Frame()
 	if len(menuReqs) == 0 || !menuReqs[len(menuReqs)-1].InTitleBar {
 		t.Fatalf("标题栏菜单应传 InTitleBar=true，实际 %+v", menuReqs)
@@ -183,7 +182,7 @@ func TestArchiveAndDeleteFallbackPublishEventsWithoutDoubleEmit(t *testing.T) {
 	// 当 shell 已接线 Host.OnSessionArchivedOrDeleted 时，不再重复广播。
 	busCalls := 0
 	h.OnSessionArchivedOrDeleted = func(string, bool, bool) { busCalls++ }
-	a.Sessions = append(a.Sessions, session.Summary{ID: "s3", Title: "三", MessageCount: 1})
+	a.ReplaceSessionList(append(a.Sessions, session.Summary{ID: "s3", Title: "三", MessageCount: 1}))
 	SetSessionArchived(a, h, "s3", true)
 	afterLen := len(events)
 	if busCalls != 1 || afterLen != 2 {
@@ -193,12 +192,12 @@ func TestArchiveAndDeleteFallbackPublishEventsWithoutDoubleEmit(t *testing.T) {
 
 func TestArchiveClearsCurrentSessionWithoutStoppingTurn(t *testing.T) {
 	app := &state.App{
-		RT:         &state.Runtime{},
-		CurrentID:  "active",
-		Sessions:   []session.Summary{{ID: "active"}},
-		History:    []string{"previous", "active"},
-		HistoryIdx: 1,
+		RT:        &state.Runtime{},
+		CurrentID: "active",
+		Sessions:  []session.Summary{{ID: "active"}},
 	}
+	app.PushHistory("previous")
+	app.PushHistory("active")
 	app.CommitActiveSession(app.CurrentID)
 	active := app.ActivePane()
 	active.Composer.Input = "归档前的输入"
@@ -207,7 +206,8 @@ func TestArchiveClearsCurrentSessionWithoutStoppingTurn(t *testing.T) {
 		"active": {Id: "active", Cancel: func() { t.Error("归档不应取消活跃轮次") }},
 	}
 	SetSessionArchived(app, nil, "active", true)
-	if app.CurrentID != "" || active.SessionID != "" || app.RT.CurrentSessionID() != "" || app.History[app.HistoryIdx] != "" {
+	hist, histIdx := app.HistorySnapshot()
+	if app.CurrentID != "" || active.SessionID != "" || app.RT.CurrentSessionID() != "" || hist[histIdx] != "" {
 		t.Fatal("归档当前会话后，主窗口、窗格、运行时与历史应同时切回新对话")
 	}
 	if app.Views["active"] == nil || app.Views["active"].Disposed {
@@ -257,7 +257,7 @@ func TestSidebarOpenInSubmenuBuiltInSplitEntry(t *testing.T) {
 	// 1. 启用分屏时侧栏菜单的「打开方式」展示内建分屏项并可点击。
 	OpenSessionMenuAtAnchor(a, "s1", "row-1")
 	a.SessionList.Menu.OpenInSubmenu = true
-	a.Signals.Notify(kit.DomainOverlays)
+	a.SidebarSignals().BumpMenus()
 	tester.Frame()
 	if !tester.HasText(locales.In("zh-Hans").SplitMenuOpenIn()) {
 		t.Fatalf("侧栏打开方式子菜单应展示内建分屏项，实际文本：%q", tester.Texts())
@@ -273,7 +273,7 @@ func TestSidebarOpenInSubmenuBuiltInSplitEntry(t *testing.T) {
 	// 2. 标题栏菜单省略分屏项。
 	OpenSessionMenuBelowAnchor(a, "s1")
 	a.SessionList.Menu.OpenInSubmenu = true
-	a.Signals.Notify(kit.DomainOverlays)
+	a.SidebarSignals().BumpMenus()
 	tester.Frame()
 	if tester.HasText(locales.In("zh-Hans").SplitMenuOpenIn()) {
 		t.Fatalf("标题栏菜单不应展示内建分屏项，实际文本：%q", tester.Texts())
@@ -283,7 +283,7 @@ func TestSidebarOpenInSubmenuBuiltInSplitEntry(t *testing.T) {
 	a.Prefs.SetSplitViewEnabled(false)
 	OpenSessionMenuAtAnchor(a, "s1", "row-1")
 	a.SessionList.Menu.OpenInSubmenu = true
-	a.Signals.Notify(kit.DomainOverlays)
+	a.SidebarSignals().BumpMenus()
 	tester.Frame()
 	if tester.HasText(locales.In("zh-Hans").SplitMenuOpenIn()) {
 		t.Fatalf("关闭分屏总开关后不应展示内建分屏项，实际文本：%q", tester.Texts())

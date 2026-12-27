@@ -209,12 +209,30 @@ func (a *view) buildRunningIndicatorReactive(
 	}
 
 	snapMemo := ui.NewMemoFunc(func() runningViewSnap {
-		_ = a.app.Signals.Watch(kit.DomainChat)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSettings)
+		if sig := a.app.ViewSignal(sid, sv); sig != nil {
+			_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchMeta()
+		}
+		_, _ = a.app.WatchApprovalsRev(), a.app.ModelCatalogRev()
 		_ = clockTick.Get()
-		if m := readMsg(); m != nil {
-			_ = m.EnsureStream().Progress.Get()
+		m := readMsg()
+		if m != nil {
+			ss := m.EnsureStream()
+			_, _ = ss.Progress.Get(), ss.Done.Get()
+			for _, tc := range m.ToolCalls {
+				if tc != nil && !tc.Done {
+					_ = tc.WatchDeltaRev()
+				}
+			}
+		}
+		for _, tm := range readTurnMsgs() {
+			if tm == nil || tm == m {
+				continue
+			}
+			for _, tc := range tm.ToolCalls {
+				if tc != nil && !tc.Done {
+					_ = tc.WatchDeltaRev()
+				}
+			}
 		}
 		return computeSnap(c.Now())
 	}, runningViewSnapEqual)
@@ -282,7 +300,7 @@ func (a *view) buildRunningIndicatorReactive(
 				).Children(func() {
 					ui.Box().Style(
 						s.Width(7), s.Height(7), s.Radius(99), s.NoShrink(true),
-						s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })),
+						s.Background(s.Palette.Warning),
 					)
 				})
 				ui.Box().Style(
@@ -296,7 +314,7 @@ func (a *view) buildRunningIndicatorReactive(
 				).Children(func() {
 					ui.Text(func() string { return snapMemo.Get().waitText }).Style(
 						s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
-						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })),
+						s.TextColor(s.Palette.Warning),
 					)
 				})
 			})
@@ -323,7 +341,6 @@ func (a *view) renderRunningActiveRow(
 	handoff *HandoffState,
 ) {
 	reduced := ui.Untrack(readRed)
-	c := ui.Current()
 	curPal := pal.Peek()
 	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -482,14 +499,14 @@ func (a *view) renderRunningActiveRow(
 			rowW:       rowSize.Get().Width,
 			hasPhrase:  hasPhrase(),
 			hasElapsed: true,
-			elapsedW:   widthCache.elapsed.measure(c, elapsedStr),
+			elapsedW:   widthCache.elapsed.measure(elapsedStr),
 			hasTokens:  sn.tokens > 0,
-			tokensW:    widthCache.tokens.measure(c, tokensStr),
+			tokensW:    widthCache.tokens.measure(tokensStr),
 			hasRate:    sn.showRate,
-			rateW:      widthCache.rate.measure(c, rateStr),
+			rateW:      widthCache.rate.measure(rateStr),
 			hasTrace:   sn.showTrace,
 			hasStage:   sn.statusText != "",
-			stageW:     widthCache.stage.measure(c, stageStr),
+			stageW:     widthCache.stage.measure(stageStr),
 		})
 	})
 	stageBaseCol := func() s.Color {

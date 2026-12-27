@@ -14,15 +14,13 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
 func TestAboutPageDisplaysDeltaSavingsSpeedFallbackPreDownloadAndLocaleZeroRebuild(t *testing.T) {
 	a := &state.App{
 		DataDir: t.TempDir(),
-		Prefs:   state.DefaultPreferences(),
+		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 	}
 	a.HostRuntime.Upd = state.UpdateState{
 		Status:       state.UpdateAvailable,
@@ -55,7 +53,7 @@ func TestAboutPageDisplaysDeltaSavingsSpeedFallbackPreDownloadAndLocaleZeroRebui
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.ScrollView().Key("about-ota-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16)).Children(func() {
-				BuildAboutPage(a, host, locales.In("zh-Hans"))
+				BuildAboutPage(a, host)
 			})
 		})
 	}, 960, 1400)
@@ -85,7 +83,7 @@ func TestAboutPageDisplaysDeltaSavingsSpeedFallbackPreDownloadAndLocaleZeroRebui
 	a.HostRuntime.Upd.Downloaded = 2_202_009 // ~2.1 MB
 	a.HostRuntime.Upd.Total = a.HostRuntime.Upd.DeltaSize
 	a.HostRuntime.Upd.SpeedBytesPerSec = 2_516_582 // ~2.4 MB/s
-	a.Signals.Notify(kit.DomainSettings)
+	a.BumpUpd()
 	tester.Frame()
 
 	dlAll := strings.Join(tester.Texts(), "\n")
@@ -102,7 +100,7 @@ func TestAboutPageDisplaysDeltaSavingsSpeedFallbackPreDownloadAndLocaleZeroRebui
 	// 3. 暂停态：保留已下载进度不归零，并显示「继续」按钮。
 	a.HostRuntime.Upd.Status = state.UpdatePaused
 	a.HostRuntime.Upd.SpeedBytesPerSec = 0
-	a.Signals.Notify(kit.DomainSettings)
+	a.BumpUpd()
 	tester.Frame()
 
 	pausedAll := strings.Join(tester.Texts(), "\n")
@@ -122,7 +120,7 @@ func TestAboutPageDisplaysDeltaSavingsSpeedFallbackPreDownloadAndLocaleZeroRebui
 	a.HostRuntime.Upd.IsDelta = false
 	a.HostRuntime.Upd.FallbackUsed = true
 	a.HostRuntime.Upd.Total = a.HostRuntime.Upd.FullSize
-	a.Signals.Notify(kit.DomainSettings)
+	a.BumpUpd()
 	tester.Frame()
 
 	fbAll := strings.Join(tester.Texts(), "\n")
@@ -136,7 +134,7 @@ func TestAboutPageDisplaysDeltaSavingsSpeedFallbackPreDownloadAndLocaleZeroRebui
 	a.HostRuntime.Upd.PreDownloaded = true
 	a.HostRuntime.Upd.FallbackUsed = false
 	a.HostRuntime.Upd.IsDelta = true
-	a.Signals.Notify(kit.DomainSettings)
+	a.BumpUpd()
 	tester.Frame()
 
 	readyAll := strings.Join(tester.Texts(), "\n")
@@ -188,7 +186,7 @@ func dumpAboutShot(t *testing.T, tester *ui.Tester, name string) {
 func TestAboutPageCheckingStateNoDuplicateTextAndMarkdownNotes(t *testing.T) {
 	a := &state.App{
 		DataDir: t.TempDir(),
-		Prefs:   state.DefaultPreferences(),
+		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 	}
 	a.HostRuntime.Upd = state.UpdateState{
 		Status: state.UpdateChecking,
@@ -205,17 +203,13 @@ func TestAboutPageCheckingStateNoDuplicateTextAndMarkdownNotes(t *testing.T) {
 			p.Reduced = true
 			return p
 		})
-		theme.ApplyContextWithFont(ui.Untrack(pal.Get), "")
 		theme.Bind(pal)
-		ui.Watch(pal.Get, func(cur, _ theme.Palette) {
-			theme.ApplyContextWithFont(cur, "")
-		})
 		ui.Current().Root().Style(theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			return s.Background(cur.Shell)
 		}))
 		ui.ScrollView().Key("about-check-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16)).Children(func() {
-				BuildAboutPage(a, host, locales.In("zh-Hans"))
+				BuildAboutPage(a, host)
 			})
 		})
 	}, 960, 1280)
@@ -244,7 +238,7 @@ func TestAboutPageCheckingStateNoDuplicateTextAndMarkdownNotes(t *testing.T) {
 	a.HostRuntime.Upd.FullSize = 76_000_000
 	a.HostRuntime.Upd.SavedPercent = 94.8
 	a.HostRuntime.Upd.Notes = "<!-- lang:zh-Hans -->\n### 核心改进\n- **增量更新提速**：补丁体积极致压缩，支持 `42%` 实时悬浮进度。\n- **安全重启保护**：点击重启前自动检测活跃任务。"
-	a.Signals.Notify(kit.DomainSettings)
+	a.BumpUpd()
 	tester.Frame()
 
 	availAll := strings.Join(tester.Texts(), "\n")

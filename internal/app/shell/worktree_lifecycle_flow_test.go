@@ -25,7 +25,6 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -116,9 +115,9 @@ func setupPlan09Harness(t *testing.T, configure func(a *app) error) (*harness, *
 	t.Helper()
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	autoTitle := false
-	h.app.Prefs.AutoTitle = &autoTitle
+	h.app.Prefs.SetAutoTitle(&autoTitle)
 
 	if configure != nil {
 		if err := configure(h.app); err != nil {
@@ -157,17 +156,18 @@ func TestWorktreeLifecyclePermissionDiffCommentsAndPluginDisabled(t *testing.T) 
 	h, _ := setupPlan09Harness(t, nil)
 
 	// 全局权限设为 auto，但仓库 .plume/config.json 收紧为 ask，用于验证新工作树首轮权限重算生效。
-	h.app.Prefs.PermissionMode = string(agent.PermissionAuto)
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionAuto))
 	proj := project.Project{ID: "proj-p09", Name: "Plan09Repo", Path: repo}
 	h.app.Projects = []project.Project{proj}
-	h.app.Prefs.SelectedProjectID = proj.ID
+	h.app.Prefs.SetSelectedProjectID(proj.ID)
 
 	toolModel := &plan09ToolCallModel{}
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return toolModel }
 
 	// 1. 开启项目工作树勾选并发送首条消息：自动建树 + 重算权限拦截写操作生成审批单。
 	h.app.worktreeCoord.SetPickForProject(proj.ID, true)
-	h.app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
+	h.app.SidebarSignals().BumpProjects()
+	h.app.Workspace.BumpWorkspace()
 	h.settle()
 
 	h.sendByEnter("首轮工作树权限重算验证")
@@ -255,6 +255,7 @@ func TestWorktreeLifecyclePermissionDiffCommentsAndPluginDisabled(t *testing.T) 
 		t.Fatalf("启用态删会话确认框应包含脏工作树文件告警，实际=%+v", h.app.SessionList.ConfirmDelete)
 	}
 	h.app.SessionList.ConfirmDelete = nil
+	h.app.SidebarSignals().BumpMenus()
 
 	// 热停用 plume.worktree：验证删会话告警仍由宿主 Coordinator 兜底触发，且既有工作树会话可继续正常聊天。
 	if err := h.app.actions.SetPluginEnabled(vcsworktree.PluginID, false); err != nil {
@@ -275,7 +276,7 @@ func TestWorktreeLifecyclePermissionDiffCommentsAndPluginDisabled(t *testing.T) 
 		t.Fatalf("删除确认弹窗 UI 应渲染未提交文件名 dirty_plan09.txt，texts=%q", h.tester.Texts())
 	}
 	h.app.SessionList.ConfirmDelete = nil
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.SidebarSignals().BumpMenus()
 	h.settle()
 
 	// 停用 plume.worktree 后，既有工作树会话继续正常聊天且保持在工作树目录。
@@ -354,7 +355,7 @@ func TestWorktreeResizeZeroGitTraversalAndZeroDiskIO(t *testing.T) {
 
 	proj := project.Project{ID: "proj-resize", Name: "ResizeRepo", Path: repo}
 	h.app.Projects = []project.Project{proj}
-	h.app.Prefs.SelectedProjectID = proj.ID
+	h.app.Prefs.SetSelectedProjectID(proj.ID)
 
 	// 创建真实工作树并预热探针快照。
 	activeSID := "wt-resize-active-1"
@@ -365,21 +366,22 @@ func TestWorktreeResizeZeroGitTraversalAndZeroDiskIO(t *testing.T) {
 	if err != nil || !wsRes.Created {
 		t.Fatalf("准备缩放测试工作树失败: res=%+v err=%v", wsRes, err)
 	}
-	h.app.Sessions = []session.Summary{{ID: activeSID, ProjectID: proj.ID, CWD: wsRes.CWD, Title: "缩放测试工作树会话", UpdatedAt: time.Now().UnixMilli()}}
+	h.app.ReplaceSessionList([]session.Summary{{ID: activeSID, ProjectID: proj.ID, CWD: wsRes.CWD, Title: "缩放测试工作树会话", UpdatedAt: time.Now().UnixMilli()}})
 	for i := range 50 {
 		sid := fmt.Sprintf("wt-resize-cached-%02d", i)
 		h.app.worktreeCoord.SetRecordSnapshot(sid, wt.SessionRecord{
 			Project: proj.ID, Root: filepath.Join(wsRes.Record.Root, sid), CWD: filepath.Join(wsRes.Record.Root, sid),
 			Branch: fmt.Sprintf("plume/session-%08d", i), Base: "main",
 		}, &wt.ProbeStatus{Exists: true})
-		h.app.Sessions = append(h.app.Sessions, session.Summary{
+		h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{
 			ID: sid, ProjectID: proj.ID, CWD: filepath.Join(wsRes.Record.Root, sid), Title: fmt.Sprintf("工作树会话 %d", i), UpdatedAt: time.Now().UnixMilli(),
-		})
+		}))
 	}
-	h.app.CurrentID = activeSID
-	h.app.SidebarOpen = true
+	h.app.CommitActiveSession(activeSID)
+	h.app.SyncStageNav()
+	h.app.SetSidebarOpen(true)
 	h.setPanelOpen(true)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 在 PATH 最前方注入轻量 git 包装脚本统计缩放期间任意 git 子进程调用，并记录探测快照时间戳基线。
@@ -411,10 +413,11 @@ func TestWorktreeResizeZeroGitTraversalAndZeroDiskIO(t *testing.T) {
 	for step := range 24 {
 		winW := float32(960 + (step%8)*80)
 		winH := float32(680 + (step%6)*60)
-		h.app.Prefs.SidebarWidth = state.NormalizeSidebarWidth(float32(220 + (step%5)*28))
-		h.app.Prefs.PanelWidth = state.NormalizePanelWidth(float32(340 + (step%6)*40))
+		h.app.Prefs.SetSidebarWidth(state.NormalizeSidebarWidth(float32(220 + (step%5)*28)))
+		h.app.Prefs.SetPanelWidth(state.NormalizePanelWidth(float32(340 + (step%6)*40)))
 		h.tester.Resize(winW, winH)
-		h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
+		h.syncLayoutSignals()
+		h.app.SidebarSignals().BumpSessions()
 		drainUpdates()
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()

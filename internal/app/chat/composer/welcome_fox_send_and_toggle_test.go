@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/atoms/mascot/pixelfox"
 )
 
@@ -34,7 +33,7 @@ func (h *welcomeFoxHarness) sendFromHome(t *testing.T, text string, attachImg bo
 	if attachImg {
 		comp.Attachments = []state.PendingAttachment{{Id: "img-1", Name: "shot.png", IsImage: true}}
 	}
-	h.app.Signals.Notify(kit.DomainComposer)
+	h.syncSignals()
 	h.tt.Frame()
 
 	v := newView(h.app, h.host)
@@ -201,7 +200,7 @@ func TestWelcomeFoxSendShowEndsEarly(t *testing.T) {
 	t.Run("切走会话", func(t *testing.T) {
 		h, rt := setup(t)
 		h.cp.SessionID, h.app.CurrentID = "b", "b"
-		h.app.Signals.Notify(kit.DomainChat)
+		h.syncSignals()
 		h.step()
 		if rt.farewellActiveSig.Peek() {
 			t.Fatal("切走会话后应立即结束")
@@ -212,9 +211,7 @@ func TestWelcomeFoxSendShowEndsEarly(t *testing.T) {
 	})
 	t.Run("关掉开关", func(t *testing.T) {
 		h, rt := setup(t)
-		h.app.Prefs.HomePixelFox = state.BoolPtr(false)
-		h.app.SyncSettingsSignals()
-		h.app.Signals.Notify(kit.DomainSettings)
+		h.app.Prefs.SetHomePixelFox(state.BoolPtr(false))
 		h.step()
 		if _, n := h.orange(); rt.farewellActiveSig.Peek() || n != 0 {
 			t.Fatalf("关掉开关后应立即消失，像素 %d", n)
@@ -232,9 +229,7 @@ func TestWelcomeFoxToggleImmediateHideNoGapAndReopenWithoutIntro(t *testing.T) {
 	}
 
 	// 1. 关掉开关：立即消失，输入框位置不变（不留空位）。
-	h.app.Prefs.HomePixelFox = state.BoolPtr(false)
-	h.app.SyncSettingsSignals()
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.Prefs.SetHomePixelFox(state.BoolPtr(false))
 	h.tt.Frame()
 	h.tt.Frame()
 
@@ -249,10 +244,8 @@ func TestWelcomeFoxToggleImmediateHideNoGapAndReopenWithoutIntro(t *testing.T) {
 	}
 
 	// 2. 再打开开关：直接稳坐原位，不触发开场重播。
-	h.app.Prefs.FoxIntroCompleted = true
-	h.app.Prefs.HomePixelFox = state.BoolPtr(true)
-	h.app.SyncSettingsSignals()
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.Prefs.SetFoxIntroCompleted(true)
+	h.app.Prefs.SetHomePixelFox(state.BoolPtr(true))
 	h.tt.Frame()
 	h.tt.Frame()
 
@@ -264,7 +257,7 @@ func TestWelcomeFoxToggleImmediateHideNoGapAndReopenWithoutIntro(t *testing.T) {
 	if ctrl := h.foxCtrl(); ctrl == nil || ctrl.Pose() != pixelfox.RestPose() {
 		t.Fatalf("重新打开后应直接稳坐默认姿态，pose=%+v", ctrl.Pose())
 	}
-	if !h.app.Prefs.FoxIntroCompleted {
+	if !h.app.Prefs.FoxIntroCompleted() {
 		t.Fatal("重新打开首页小狐狸开关不得重置开场完成标记")
 	}
 }
@@ -307,7 +300,7 @@ func TestWelcomeFoxReducedMotionNoContinuousFramesAndStaticExpressionSwap(t *tes
 	}
 	comp := h.cp.EnsureComposer()
 	comp.Input = "谢谢，太棒了"
-	h.app.Signals.Notify(kit.DomainComposer)
+	h.syncSignals()
 	h.tt.Frame()
 
 	v := newView(h.app, h.host)

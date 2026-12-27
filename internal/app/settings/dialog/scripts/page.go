@@ -141,7 +141,6 @@ func buildScopeBar(st *statediag.ScriptsSettingsState, sig *stateSignals, host H
 }
 
 func buildScopeSelectMenu(st *statediag.ScriptsSettingsState, sig *stateSignals, host Host, ic Icons) {
-	scopedPal, hasScoped := theme.Scoped()
 	sel := form.Select(form.SelectSpec{
 		Key: "scripts-scope-select",
 		Value: func() string {
@@ -208,24 +207,16 @@ func buildScopeSelectMenu(st *statediag.ScriptsSettingsState, sig *stateSignals,
 		})
 	}
 
-	m.Popup(func(panel ui.Element) {
-		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
-		if hasScoped {
-			theme.With(scopedPal, func() { renderPopup(panel) })
-			return
-		}
-		renderPopup(panel)
-	}, place)
+	m.Popup(renderPopup, place)
 }
 
 func buildScriptsListHeader(st *statediag.ScriptsSettingsState, host Host, proj *statediag.ProjectChoice, count int, ic Icons) {
 	c := ui.Current()
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Row().Key("scripts-list-head").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Wrap(true)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(locales.ScriptsTitle).Style(s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+			ui.Text(locales.ScriptsTitle).Style(s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 			ui.Text(strconv.Itoa(count)).Style(s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(inkFaint))
 		})
 		ui.Spacer()
@@ -265,7 +256,7 @@ func buildEmptyScriptsCard(st *statediag.ScriptsSettingsState, isProject bool, i
 		s.BorderWidth(1), s.Align(s.Center), s.Gap(theme.Space8),
 		table.SectionCardStyle(r),
 	).Children(func() {
-		ui.Text(title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
+		ui.Text(title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 		ui.Text(detail).Style(
 			s.FontSize(theme.FontCaption),
 			s.LineHeight(1.45),
@@ -307,8 +298,6 @@ func buildScriptRow(
 	idx, total int,
 	ic Icons,
 ) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	rowAttrs := []s.Attr{
 		s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16),
 		s.Align(s.Center), s.Gap(theme.Space12),
@@ -330,12 +319,12 @@ func buildScriptRow(
 				return s.Of(s.Radius(cur.RSM), s.Background(cur.Elevated))
 			}),
 		).Children(func() {
-			ui.Icon(ic.ForScript(sc.Icon)).Style(s.Width(15), s.Height(15), s.TextColor(inkMuted))
+			ui.Icon(ic.ForScript(sc.Icon)).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.TextMuted))
 		})
 
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
-				ui.Text(sc.Name).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+				ui.Text(sc.Name).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 				if sc.RunOnWorktreeCreate {
 					display.Badge(display.BadgeSpec{Text: locales.ScriptsBadgeInit, Tone: display.BadgeInfo})
 				}
@@ -354,7 +343,7 @@ func buildScriptRow(
 					display.Badge(display.BadgeSpec{Text: locales.ScriptsBadgeDev, Tone: display.BadgeNeutral})
 				}
 			})
-			ui.Text(sc.Command).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.SingleLine(true), s.Ellipsis("…"))
+			ui.Text(sc.Command).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
 		})
 
 		ui.Row().Key("scripts-row-acts-"+sc.ID).Style(s.Align(s.Center), s.Gap(2), s.NoShrink(true)).Children(func() {
@@ -418,13 +407,11 @@ func buildScriptRow(
 func buildRepoCandidatesSection(st *statediag.ScriptsSettingsState, host Host, importable []corescripts.ProjectScript, ic Icons) {
 	c := ui.Current()
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	lineSoft := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
 	ui.Column().Key("scripts-repo-candidates").Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(locales.ScriptsRepoSectionTitle).Style(s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+			ui.Text(locales.ScriptsRepoSectionTitle).Style(s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 			ui.Text(strconv.Itoa(len(importable))).Style(s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(inkFaint))
 		})
 		ui.Text(locales.ScriptsRepoSectionDetail).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
@@ -439,10 +426,10 @@ func buildRepoCandidatesSection(st *statediag.ScriptsSettingsState, host Host, i
 					rowAttrs = append(rowAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(lineSoft))
 				}
 				ui.Row().Key(fmt.Sprintf("scripts-repo-cand-%d", idx)).Style(rowAttrs...).Children(func() {
-					ui.Icon(ic.ForScript(cand.Icon)).Style(s.Width(15), s.Height(15), s.TextColor(inkMuted), s.NoShrink(true))
+					ui.Icon(ic.ForScript(cand.Icon)).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-						ui.Text(cand.Name).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-						ui.Text(cand.Command).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.SingleLine(true), s.Ellipsis("…"))
+						ui.Text(cand.Name).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
+						ui.Text(cand.Command).Style(s.Font("monospace"), s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Ellipsis("…"))
 					})
 					action.Button(action.ButtonSpec{
 						Key:   fmt.Sprintf("scripts-repo-import-%d", idx),

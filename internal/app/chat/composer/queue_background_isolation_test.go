@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -29,7 +28,7 @@ func TestComposerQueueStripHidesBackgroundNoticesAndPreservesHumanQueueOps(t *te
 	}
 	a := &state.App{
 		CurrentID: "s-q-iso",
-		Prefs:     state.DefaultPreferences(),
+		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
 		Models:    []state.ComposerModel{{Id: "m1", Name: "Claude", Provider: "Anthropic", ContextTokens: 200000}},
 		Views:     map[string]*state.SessionView{"s-q-iso": sv},
 	}
@@ -47,13 +46,13 @@ func TestComposerQueueStripHidesBackgroundNoticesAndPreservesHumanQueueOps(t *te
 	})
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-q-iso"
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	p.Reduced = true
 
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(p))
 		ui.Column().Style(s.Width(720), s.Background(p.Shell)).Children(func() {
-			v.buildComposerFor(false, cp)
+			v.buildComposerFor(PersistentOptions{}, cp)
 		})
 	}, 760, 360)
 	defer tt.Close()
@@ -73,7 +72,8 @@ func TestComposerQueueStripHidesBackgroundNoticesAndPreservesHumanQueueOps(t *te
 		session.QueueItem{ID: "u-1", Text: "第一条人类排队消息"},
 		session.QueueItem{ID: "u-2", Text: "第二条人类排队消息"},
 	)
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
+	cp.EnsureComposer().ComposerSignals().BumpDraft()
+	a.ViewSignal(sv.Id, sv).BumpQueue()
 	tt.Frame()
 	tt.Advance(500 * time.Millisecond)
 	tt.Frame()

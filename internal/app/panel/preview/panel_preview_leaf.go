@@ -12,14 +12,13 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/icons"
 )
 
@@ -95,7 +94,7 @@ func (l *Leaf) restoreReview(ref statewf.PanelTabRef, blob json.RawMessage) erro
 		TurnKey:    payload.TurnKey,
 		SingleFile: payload.SingleFile,
 		OpenFiles:  map[string]bool{},
-		DiffStates: map[string]*editor.DiffState{},
+		DiffDocs:   map[string]*statewf.DiffDocument{},
 	}
 	l.v.host.setReviewState(ref.ID, rst)
 	l.v.prepareRestoredReview(sid, rst)
@@ -148,15 +147,7 @@ func (l *Leaf) Snapshot(tabID int) (statewf.PanelLeafSnapshot, bool) {
 		if strings.TrimSpace(st.Path) == "" {
 			return statewf.PanelLeafSnapshot{}, false
 		}
-		scrollY := st.PendingScrollY
-		if st.ScrollState != nil {
-			if y := ui.Untrack(st.ScrollState.Y); y > 0 || scrollY == 0 {
-				scrollY = y
-			}
-		}
-		if st.Ed != nil && (st.Mode == ModeCode || ((st.Mode == ModeMarkdown || st.Mode == ModeHTML) && st.ShowSource)) {
-			scrollY = float32(ui.Untrack(st.Ed.ScrollY))
-		}
+		scrollY := currentScrollY(st)
 		data, err := json.Marshal(previewRestoreBlobV1{
 			FilePath:   st.Path,
 			ScrollY:    scrollY,
@@ -227,7 +218,8 @@ func (l *Leaf) Dispose(tabID int) {
 		treeKey := st.TreeKey
 		st.StopLoad()
 		st.CleanupMedia()
-		st.Ed = nil
+		st.Buf = nil
+		st.mountedEds = nil
 		if treeKey != "" && l.v.host.DisposePreviewFileTree != nil {
 			l.v.host.DisposePreviewFileTree(treeKey)
 		}
@@ -240,7 +232,8 @@ func (l *Leaf) Dispose(tabID int) {
 	if rst := l.v.host.reviewState(tabID); rst != nil {
 		rst.disposed = true
 		rst.Visible = false
-		rst.DiffStates = nil
+		rst.DiffDocs = nil
+		rst.mountedDiffs = nil
 		rst.ImageDiffs = nil
 		delete(l.v.host.reviews, tabID)
 	}
@@ -344,7 +337,7 @@ func TabTooltip(h *Host, ref statewf.PanelTabRef, m locales.Messages) string {
 	}
 	if st := h.tabState(ref.ID); st != nil {
 		if st.Path != "" {
-			return kit.ShortenHomePath(st.Path)
+			return display.ShortPath(st.Path, 0)
 		}
 		if strings.TrimSpace(st.DocMemoryName) != "" {
 			return st.DocMemoryName
@@ -411,6 +404,7 @@ func RepathTabs(a *state.App, h *Host, oldPath, newPath string) {
 		return
 	}
 	v := newView(a, h)
+	anyChanged := false
 	for _, tabID := range h.sortedTabIDs() {
 		st := h.tabs[tabID]
 		if st == nil || st.Path == "" {
@@ -429,6 +423,7 @@ func RepathTabs(a *state.App, h *Host, oldPath, newPath string) {
 			changed = true
 		}
 		if changed {
+			anyChanged = true
 			// 重命名或移动 HTML 文件后销毁旧路径对应的 WebView，避免导航守卫仍绑定旧路径。
 			if st.HTMLWebView != nil {
 				if !st.HTMLWebView.IsDestroyed() {
@@ -440,6 +435,10 @@ func RepathTabs(a *state.App, h *Host, oldPath, newPath string) {
 			}
 			v.notifyPersistNeeded(tabID)
 		}
+	}
+	if anyChanged && a != nil {
+		a.PanelSignals().BumpPreview()
+		a.PanelSignals().BumpTabMeta()
 	}
 }
 
@@ -536,7 +535,8 @@ func SyncDeliveryReviewSummary(h *Host, sessionID, turnKey string, sum filechang
 		}
 		rst.Summary = next
 		rst.Undoing = undoing
-		rst.DiffStates = map[string]*editor.DiffState{}
+		rst.DiffDocs = map[string]*statewf.DiffDocument{}
+		rst.mountedDiffs = nil
 		rst.ImageDiffs = nil
 		if rst.OpenFiles == nil {
 			rst.OpenFiles = map[string]bool{}

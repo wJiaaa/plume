@@ -24,22 +24,23 @@ var copyCheckPopAttr = s.Of(
 	}),
 )
 
-// CopySpec 描述复制按钮的尺寸、文本来源与外部状态信号。
+// CopySpec 描述复制按钮的尺寸、响应式文案、复制内容来源与外部状态信号。
 type CopySpec struct {
-	Key      string
-	Label    string
-	Tooltip  string
-	Text     func() string    // 复制文本读取器，点击瞬间求值（nil 视为空串）
-	Copied   *ui.Signal[bool] // 可选外部已复制状态信号（供父行保持悬停显示）；为 nil 时由组件内部托管
-	Size     float32
-	IconSize float32
-	Radius   float32
-	IdleBg   s.Color
-	HoverBg  s.Color
-	IdleFg   s.Color
-	HoverFg  s.Color
-	Ink      func(theme.Palette) s.Color // 可选动态前景色解析器；非 nil 时按该前景色派生常态/悬停/按压态配色
-	OnWrite  func(text string)           // 可选自定义写入钩子（测试注入用，默认写系统剪贴板）
+	Key           string
+	Label         func() string    // 可选无障碍标签读取器（nil 或返回空串时默认 "Copy"）
+	Tooltip       func() string    // 可选常态提示文案读取器（nil 或返回空串时回退 Label）
+	CopiedTooltip func() string    // 可选复制后提示文案读取器（已复制且返回非空串时覆盖 Tooltip）
+	Text          func() string    // 复制文本读取器，点击瞬间求值（nil 视为空串）
+	Copied        *ui.Signal[bool] // 可选外部已复制状态信号（供父行保持悬停显示）；为 nil 时由组件内部托管
+	Size          float32
+	IconSize      float32
+	Radius        float32
+	IdleBg        s.Color
+	HoverBg       s.Color
+	IdleFg        s.Color
+	HoverFg       s.Color
+	Ink           func(theme.Palette) s.Color // 可选动态前景色解析器；非 nil 时按该前景色派生常态/悬停/按压态配色
+	OnWrite       func(text string)           // 可选自定义写入钩子（测试注入用，默认写系统剪贴板）
 }
 
 func bindCopyFeedback(external *ui.Signal[bool], textFn func() string, onWrite func(string)) (*ui.Signal[bool], func()) {
@@ -94,16 +95,31 @@ func CopyButton(spec CopySpec) (ui.Element, *ui.Signal[bool]) {
 			iconSize = 12
 		}
 	}
-	label := spec.Label
-	if label == "" {
-		label = "Copy"
-	}
-	tip := spec.Tooltip
-	if tip == "" {
-		tip = label
-	}
-
 	copied, onCopy := bindCopyFeedback(spec.Copied, spec.Text, spec.OnWrite)
+	labelFn := func() string {
+		if spec.Label != nil {
+			if v := spec.Label(); v != "" {
+				return v
+			}
+		}
+		return "Copy"
+	}
+	tipFn := labelFn
+	if spec.Tooltip != nil || spec.CopiedTooltip != nil {
+		tipFn = func() string {
+			if copied.Get() && spec.CopiedTooltip != nil {
+				if v := spec.CopiedTooltip(); v != "" {
+					return v
+				}
+			}
+			if spec.Tooltip != nil {
+				if v := spec.Tooltip(); v != "" {
+					return v
+				}
+			}
+			return labelFn()
+		}
+	}
 	radTok := primitive.RadiusSM
 	if size >= theme.HeightCompact {
 		radTok = primitive.RadiusBtn
@@ -164,6 +180,8 @@ func CopyButton(spec CopySpec) (ui.Element, *ui.Signal[bool]) {
 
 	btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:          spec.Key,
+		Label:        labelFn,
+		Tooltip:      tipFn,
 		Tone:         primitive.ToneGhost,
 		Radius:       radTok,
 		CustomRadius: spec.Radius,
@@ -191,10 +209,6 @@ func CopyButton(spec CopySpec) (ui.Element, *ui.Signal[bool]) {
 			})
 		},
 	})
-	// 因为调用方常直接传入经 i18n.Say 生成的本地化 string，所以须原样以 string 传给 Label/Tooltip，
-	// 交由 MyGo bindString(sayAgain) 认领为语言响应式绑定，避免匿名闭包绕过认领导致整窗 langInBody 重载。
-	btn.Label(label)
-	btn.Tooltip(tip)
 	return btn, copied
 }
 

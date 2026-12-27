@@ -83,7 +83,7 @@ func (t *Controller) SendToSession(sessionID, text string, deliver commands.Deli
 		return "", errors.New("target session rejected message delivery")
 	}
 	if v == nil && allowCreate {
-		v = a.Draft
+		v = a.DraftView()
 	}
 	viewID := sid
 	if v != nil {

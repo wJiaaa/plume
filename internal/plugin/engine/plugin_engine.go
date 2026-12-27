@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -312,8 +313,10 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 		if st, stErr := store.TurnStop(ctx, req.SessionID); stErr == nil {
 			prevStop = st
 		}
-		// 清除旧停机标记失败不阻断本轮启动，由轮末终态覆盖。
-		_ = store.SetTurnStop(context.WithoutCancel(ctx), req.SessionID, nil)
+		// 清除旧停机标记失败记日志但不阻断本轮启动，由轮末终态覆盖。
+		if err := store.SetTurnStop(context.WithoutCancel(ctx), req.SessionID, nil); err != nil {
+			log.Printf("plume: engine clear turn stop (session=%q) failed: %v", req.SessionID, err)
+		}
 		if !req.Continue && wakeCollab == nil {
 			if seq, err := appendEngineUserMessage(ctx, store, req); err != nil {
 				return fail(err)
@@ -350,9 +353,11 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 			// 因为 tc 被 mcpbridge 与 capimpl 并发读取，所以绝不在运行期原地修改 tc 字段；
 			// 仅同步持久化退出 PlanMode（兼容无 Kernel 单测场景）并转发上层回调。
 			if k == nil && store != nil && req.SessionID != "" {
-				_ = store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) {
+				if err := store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) {
 					cur.PlanMode = false
-				})
+				}); err != nil {
+					log.Printf("plume: engine clear plan mode (session=%q) failed: %v", req.SessionID, err)
+				}
 			}
 			if prevApproved != nil {
 				prevApproved(enableAuto)
@@ -408,32 +413,18 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 		revertedNotice = BuildWorkspaceRevertedNotice(dirtySnap.Paths)
 	}
 	mcpToolsNote := buildMCPToolsPrompt(k, req, effReadOnly, planMode, len(mcpServers) > 0, e.cfg.NativeTools, allowedTools, hasToolLimit)
-	promptBlocks := []systemPromptBlock{
-		{key: "core", priority: promptPriorityCore, order: 0, text: sysAppend},
-		{key: "panel_context", priority: promptPrioritySecondary, order: 1, text: req.PanelContext},
-		{key: "prompt_submit", priority: promptPriorityCore, order: 2, text: promptAppendCtx},
-	}
-	if req.InterruptedPrev {
-		promptBlocks = append(promptBlocks, systemPromptBlock{
-			key: "interrupted_notice", priority: promptPriorityMandatory, order: 3,
-			text: agent.InterruptedTurnNotice, atomic: true,
-		})
-	}
-	if revertedNotice != "" {
-		promptBlocks = append(promptBlocks, systemPromptBlock{
-			key: "workspace_reverted_notice", priority: promptPriorityMandatory, order: 4,
-			text: revertedNotice, atomic: true,
-		})
-	}
-	if mcpToolsNote != "" {
-		promptBlocks = append(promptBlocks, systemPromptBlock{
-			key: "mcp_tools", priority: promptPriorityTools, order: 5,
-			text: mcpToolsNote,
-		})
-	}
-	var includedBlocks map[string]bool
-	sysAppend, includedBlocks = compileSystemPromptBlocks(promptBlocks, MaxSystemPromptAppendBytes)
-	dirtyNoticeDelivered := revertedNotice != "" && includedBlocks["workspace_reverted_notice"]
+	prompts := compileExternalPromptChannels(externalPromptInput{
+		corePrompt:      sysAppend,
+		mcpToolsNote:    mcpToolsNote,
+		turnEvents:      compiled.TurnContext,
+		promptSubmit:    promptAppendCtx,
+		panelContext:    req.PanelContext,
+		interruptedPrev: req.InterruptedPrev,
+		revertedNotice:  revertedNotice,
+	})
+	sysAppend = prompts.systemPromptAppend
+	turnCtxPrompt := prompts.turnContext
+	dirtyNoticeDelivered := prompts.dirtyNoticeDelivered
 	effectiveText := req.Text
 	effectiveDisplayText := req.DisplayText
 	effectiveAttachments := req.Attachments
@@ -550,7 +541,7 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 		ThinkingEffort: string(req.Options.Thinking),
 		ReadOnly:       effReadOnly, Continue: req.Continue, ResetSession: resetDec.resetSession,
 		Attachments:        ResolveMediaRefs(req.Options.MediaDir, req.SessionID, effectiveAttachments, effectiveFileRefs),
-		SystemPromptAppend: sysAppend, Briefing: briefing, MCPServers: mcpServers,
+		SystemPromptAppend: sysAppend, TurnContext: turnCtxPrompt, Briefing: briefing, MCPServers: mcpServers,
 	}, func(ev pluginapi.EngineTurnEvent) {
 		if ev.Kind != "warning" {
 			pendingCollab.commit(turnCtx)

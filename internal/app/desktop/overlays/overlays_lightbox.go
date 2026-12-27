@@ -12,7 +12,6 @@ import (
 
 	deskannotate "plume/internal/app/desktop/annotate"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay/lightbox"
 	"plume/internal/ui/tokens/theme"
@@ -22,11 +21,15 @@ var (
 	lbGlassBg     = s.RGBA(20, 20, 22, 0.72)
 	lbGlassBorder = s.RGBA(255, 255, 255, 0.14)
 	lbWhite       = s.RGB(255, 255, 255)
-	lbIconBtnAttr = s.Of(
+)
+
+// lbIconBtnAttr 必须在窗口视图构建期内动态求值，以便绑定当前窗口的普通控件光标偏好。
+func lbIconBtnAttr() s.Attr {
+	return s.Of(
 		s.Width(30), s.Height(30), s.Radius(15), s.Align(s.Center), s.Justify(s.Center),
 		s.Cursor(theme.ControlCursor()), s.Hover(s.Background(s.RGBA(255, 255, 255, 0.16))),
 	)
-)
+}
 
 func cancelTimer(fn *func()) {
 	if *fn != nil {
@@ -57,8 +60,7 @@ func (a *view) buildImageLightboxFor(win *state.WindowScope, match func(*state.I
 	isReduced := func() bool { return ui.Untrack(reducedOf) || a.app.ReduceMotion() }
 	watchReduced := func() bool { return reducedOf() || a.app.WatchReduceMotion() }
 	readLB := func() *state.ImageLightboxState {
-		a.app.Signals.Watch(kit.DomainOverlays)
-		if lb := win.Lightbox.Active; match(lb) {
+		if lb := win.Lightbox.WatchActive(); match(lb) {
 			return lb
 		}
 		return nil
@@ -141,7 +143,7 @@ func (a *view) buildImageLightboxFor(win *state.WindowScope, match func(*state.I
 		OffsetX: ctrl.offXSig.Get,
 		OffsetY: ctrl.offYSig.Get,
 		RenderRevision: func() [2]uint64 {
-			return [2]uint64{a.app.Signals.Watch(kit.DomainOverlays), a.app.Composer.MediaBitmaps.EnsureVersion().Get()}
+			return [2]uint64{a.app.Composer.MarkdownImages.EnsureVersion().Get(), a.app.Composer.MediaBitmaps.EnsureVersion().Get()}
 		},
 		ResolveSource: func(idx int) (ui.ImageSource, bool, string) {
 			cur := ctrl.imageAt(idx)
@@ -158,7 +160,7 @@ func (a *view) buildImageLightboxFor(win *state.WindowScope, match func(*state.I
 						return locales.CommonLoading()
 					}
 					return locales.LightboxLoadFailed(title)
-				}).Style(s.FontSize(13), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+				}).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 			})
 		},
 		OnFitScaleChanged: func(fit float32) {

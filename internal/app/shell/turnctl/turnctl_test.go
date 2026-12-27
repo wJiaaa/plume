@@ -31,8 +31,8 @@ func newTestTurnController(t *testing.T) (*Controller, *state.App, *session.Stor
 		RT:      rt,
 		DataDir: dir,
 		Views:   map[string]*state.SessionView{},
-		History: []string{""},
 	}
+	a.PushHistory("")
 	sc := sessionctl.New(a)
 	return New(a, sc), a, st
 }
@@ -66,22 +66,20 @@ func TestAdoptDraftPersistsPendingQueueAndReplacesHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	view := &state.SessionView{
-		Queue: []session.QueueItem{
-			{ID: "q-s", Text: "steer-msg", Steered: true},
-			{ID: "q-n", Text: "normal-msg"},
-		},
+	view := a.CreateDraftView()
+	view.Queue = []session.QueueItem{
+		{ID: "q-s", Text: "steer-msg", Steered: true},
+		{ID: "q-n", Text: "normal-msg"},
 	}
-	a.Draft = view
 
 	tc.AdoptDraft(view, sum)
 	a.RT.FlushDB()
 
-	if a.CurrentID != sum.ID || a.RT.CurrentSessionID() != sum.ID || a.ActiveSessionID() != sum.ID || a.Views[sum.ID] != view || a.Draft != nil {
-		t.Fatalf("AdoptDraft 未正确切换当前会话与视图: cur=%q draft=%v", a.CurrentID, a.Draft)
+	if a.CurrentID != sum.ID || a.RT.CurrentSessionID() != sum.ID || a.ActiveSessionID() != sum.ID || a.Views[sum.ID] != view || a.DraftView() != nil {
+		t.Fatalf("AdoptDraft 未正确切换当前会话与视图: cur=%q draft=%v", a.CurrentID, a.DraftView())
 	}
-	if a.History[0] != sum.ID {
-		t.Fatalf("AdoptDraft 应将空白历史槽替换为正式会话 ID，got=%v", a.History)
+	if hist, _ := a.HistorySnapshot(); hist[0] != sum.ID {
+		t.Fatalf("AdoptDraft 应将空白历史槽替换为正式会话 ID，got=%v", hist)
 	}
 	persisted, err := st.ListQueue(context.Background(), sum.ID)
 	if err != nil || len(persisted) != 2 || !persisted[0].Steered || persisted[1].Steered {
@@ -147,10 +145,10 @@ func TestAdoptDraftPlanModeNotClearedByDisposedOrReplacedDraft(t *testing.T) {
 		t.Fatal("已丢弃的旧草稿不得关闭新草稿的 PlanDraftMode")
 	}
 
-	// 2. 未丢弃但已被新草稿替换（a.Draft != view）：应写入该正式会话的 PlanModeBySess，但不得清掉新草稿的 PlanDraftMode。
+	// 2. 未丢弃但已被新草稿替换（a.DraftView() != view）：应写入该正式会话的 PlanModeBySess，但不得清掉新草稿的 PlanDraftMode。
 	replacedOldDraft := &state.SessionView{}
-	freshDraft := &state.SessionView{}
-	a.Draft = freshDraft
+	a.DiscardDraftView(nil)
+	freshDraft := a.CreateDraftView()
 	a.AgentRuntime.Workflow.PlanDraftMode = true
 	if adopted := tc.adoptDraft(replacedOldDraft, sum2, true); !adopted {
 		t.Fatal("未丢弃旧草稿 adoptDraft 应返回 true")
@@ -159,11 +157,10 @@ func TestAdoptDraftPlanModeNotClearedByDisposedOrReplacedDraft(t *testing.T) {
 		t.Fatalf("已接纳会话 %s 应继承计划模式", sum2.ID)
 	}
 	if !a.AgentRuntime.Workflow.PlanDraftMode {
-		t.Fatal("旧草稿接纳时 a.Draft 已指向新草稿，不得关闭新草稿的 PlanDraftMode")
+		t.Fatal("旧草稿接纳时 a.DraftView() 已指向新草稿，不得关闭新草稿的 PlanDraftMode")
 	}
 
-	// 3. 当前活跃草稿成功接纳（a.Draft == view）：写入 PlanModeBySess 并清零 PlanDraftMode。
-	a.Draft = freshDraft
+	// 3. 当前活跃草稿成功接纳（a.DraftView() == view）：写入 PlanModeBySess 并清零 PlanDraftMode。
 	a.CurrentID = ""
 	a.AgentRuntime.Workflow.PlanDraftMode = true
 	if adopted := tc.adoptDraft(freshDraft, sum3, true); !adopted {

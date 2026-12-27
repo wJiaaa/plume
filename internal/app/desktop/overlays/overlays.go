@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/icons"
 )
 
@@ -19,18 +20,13 @@ func (a *view) toggleCmdK(win *state.WindowScope) {
 	if win == nil {
 		win = a.app.MainWindow()
 	}
-	if win.CmdK.Open {
-		win.CmdK.Open = false
-		win.SyncCmdKSignals()
+	if win.CmdK.IsOpen() {
+		win.CmdK.Close()
 		return
 	}
 	win.CloseTransientPopovers()
-	win.CmdK.Open = true
-	win.CmdK.Query = ""
-	win.CmdK.PrevQuery = ""
-	win.CmdK.Active = 0
 	kit.EnsureScroll(&win.CmdK.Scroll).ScrollTo(0, 0)
-	win.SyncCmdKSignals()
+	win.CmdK.OpenFresh()
 	if win.CmdK.InputHandle.Valid() {
 		win.CmdK.InputHandle.Focus()
 	}
@@ -118,7 +114,8 @@ func (c *cmdKEntryCollector) add(e CmdKEntry, keywords ...string) {
 func (a *view) leaveStandalonePagesForCmdK() {
 	a.app.AgentRuntime.LeaveExtensions()
 	a.app.LeavePluginRailPage()
-	a.app.Signals.Notify(kit.DomainLayout, kit.DomainOverlays)
+	a.app.SyncStageNav()
+	a.app.SidebarSignals().BumpShortcuts()
 }
 
 func (a *view) appendCmdKActionEntries(col *cmdKEntryCollector, m locales.Messages) {
@@ -154,7 +151,7 @@ func (a *view) appendCmdKActionEntries(col *cmdKEntryCollector, m locales.Messag
 		}, "archive")
 	}
 	if a.host.CmdKEntries != nil {
-		for idx, pe := range a.host.CmdKEntries(a.app.ActiveSessionID(), m) {
+		for idx, pe := range a.host.CmdKEntries(a.app.ActiveSessionID()) {
 			if pe.Title == "" {
 				continue
 			}
@@ -230,7 +227,8 @@ func (a *view) appendCmdKPlaceAndProjectEntries(col *cmdKEntryCollector, m local
 			a.app.MainWindow().CloseTransientPopovers()
 			// 使用无类型常量字面量 "extensions"，遵守 overlays 不导入 state/extensions 的分层白名单。
 			a.app.AgentRuntime.SidebarNav.SwitchTo("extensions")
-			a.app.Signals.Notify(kit.DomainSettings, kit.DomainLayout, kit.DomainOverlays)
+			a.app.SyncStageNav()
+			a.app.SidebarSignals().BumpShortcuts()
 		},
 	}, "extensions", "plugins", "skills", "connectors", "mcp", "marketplace", "扩展", "插件市场")
 	if a.host.RailPages != nil {
@@ -261,7 +259,8 @@ func (a *view) appendCmdKPlaceAndProjectEntries(col *cmdKEntryCollector, m local
 				ID: "place-rail-" + pid, Group: placesGroup, Title: title, Subtitle: sub, Icon: ic,
 				Run: func() {
 					a.app.OpenPluginRailPage(pid)
-					a.app.Signals.Notify(kit.DomainLayout, kit.DomainOverlays)
+					a.app.SyncStageNav()
+					a.app.SidebarSignals().BumpShortcuts()
 				},
 			}, "page", pid, title, sub)
 		}
@@ -312,7 +311,7 @@ func (a *view) appendCmdKPlaceAndProjectEntries(col *cmdKEntryCollector, m local
 	for _, proj := range a.app.Projects {
 		prj := proj
 		col.add(CmdKEntry{
-			ID: "proj-" + prj.ID, Group: m.CmdKGroupProject(), Title: m.SidebarProjectNewSessionLabel(prj.Name), Subtitle: kit.ShortenHomePath(prj.Path), Icon: icons.FolderOpen,
+			ID: "proj-" + prj.ID, Group: m.CmdKGroupProject(), Title: m.SidebarProjectNewSessionLabel(prj.Name), Subtitle: display.ShortPath(prj.Path, 0), Icon: icons.FolderOpen,
 			Run: func() {
 				if a.host.NewChatInProject != nil {
 					a.host.NewChatInProject(prj.ID)

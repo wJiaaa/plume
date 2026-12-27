@@ -15,7 +15,6 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	toolsext "plume/internal/core/agent/tools/ext"
 	coremarket "plume/internal/core/commands/market"
 	corememory "plume/internal/core/commands/memory"
@@ -46,7 +45,7 @@ func TestPluginsHostToggleMarketAutoUpdatePersistsAndSyncsUpdater(t *testing.T) 
 	upd := coremarket.NewAutoUpdater(coremarket.AutoUpdaterConfig{Enabled: true})
 	app := &state.App{
 		DataDir: dir,
-		Prefs:   state.DefaultPreferences(),
+		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 		RT: &state.Runtime{
 			Ext: &state.ExtensionHub{
 				MarketAutoUpdater: upd,
@@ -61,15 +60,15 @@ func TestPluginsHostToggleMarketAutoUpdatePersistsAndSyncsUpdater(t *testing.T) 
 	}
 
 	host.OnToggleMarketAutoUpdate(false)
-	if app.Prefs.MarketAutoUpdate == nil || *app.Prefs.MarketAutoUpdate || host.MarketAutoUpdateEnabled() || upd.Enabled() {
+	if app.Prefs.MarketAutoUpdate() == nil || *app.Prefs.MarketAutoUpdate() || host.MarketAutoUpdateEnabled() || upd.Enabled() {
 		t.Fatalf("关闭开关后应写入 Prefs.MarketAutoUpdate=false 并同步 AutoUpdater：pref=%v host=%v updater=%v",
-			app.Prefs.MarketAutoUpdate, host.MarketAutoUpdateEnabled(), upd.Enabled())
+			app.Prefs.MarketAutoUpdate(), host.MarketAutoUpdateEnabled(), upd.Enabled())
 	}
 
 	host.OnToggleMarketAutoUpdate(true)
-	if app.Prefs.MarketAutoUpdate == nil || !*app.Prefs.MarketAutoUpdate || !host.MarketAutoUpdateEnabled() || !upd.Enabled() {
+	if app.Prefs.MarketAutoUpdate() == nil || !*app.Prefs.MarketAutoUpdate() || !host.MarketAutoUpdateEnabled() || !upd.Enabled() {
 		t.Fatalf("重新开启开关后应写入 Prefs.MarketAutoUpdate=true 并同步 AutoUpdater：pref=%v host=%v updater=%v",
-			app.Prefs.MarketAutoUpdate, host.MarketAutoUpdateEnabled(), upd.Enabled())
+			app.Prefs.MarketAutoUpdate(), host.MarketAutoUpdateEnabled(), upd.Enabled())
 	}
 }
 
@@ -126,13 +125,14 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(24)).Children(func() {
-				v.buildDefaultModelsSettingsPage(m)
-			})
-			v.buildExtSettingsOverlays()
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(24)).Children(func() {
+			v.buildDefaultModelsSettingsPage()
 		})
+		v.buildExtSettingsOverlays()
 	}, 760, 760)
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
 	if v.hasExtSettingsChildOverlay() {
@@ -160,8 +160,8 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 		t.Fatalf("选择默认对话模型失败：%v", err)
 	}
 	tester.Frame()
-	if app.Prefs.Model != "openai/gpt-5-mini" {
-		t.Fatalf("选中默认对话模型后应保存 Prefs.Model，got=%q", app.Prefs.Model)
+	if app.Prefs.Model() != "openai/gpt-5-mini" {
+		t.Fatalf("选中默认对话模型后应保存 Prefs.Model，got=%q", app.Prefs.Model())
 	}
 
 	// 2. 默认生图模型 -> GPT Image 1
@@ -171,8 +171,8 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 		t.Fatalf("选择默认生图模型失败：%v", err)
 	}
 	tester.Frame()
-	if app.Prefs.ImageModel != "openai/gpt-image-1" {
-		t.Fatalf("选中默认生图模型后应保存 Prefs.ImageModel，got=%q", app.Prefs.ImageModel)
+	if app.Prefs.ImageModel() != "openai/gpt-image-1" {
+		t.Fatalf("选中默认生图模型后应保存 Prefs.ImageModel，got=%q", app.Prefs.ImageModel())
 	}
 
 	// 3. 自动标题模型 -> GPT-5 Mini
@@ -182,8 +182,8 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 		t.Fatalf("选择自动标题模型失败：%v", err)
 	}
 	tester.Frame()
-	if app.Prefs.TitleModel != "openai/gpt-5-mini" {
-		t.Fatalf("选中自动标题模型后应保存 Prefs.TitleModel，got=%q", app.Prefs.TitleModel)
+	if app.Prefs.TitleModel() != "openai/gpt-5-mini" {
+		t.Fatalf("选中自动标题模型后应保存 Prefs.TitleModel，got=%q", app.Prefs.TitleModel())
 	}
 
 	// 4. 记忆整理模型 -> Claude Haiku 4.5（验证落盘且保留 3 个默认开关）
@@ -252,8 +252,8 @@ func renderDialogCodexSettingsCard() {
 
 func TestPluginsDetailDrillDownBreadcrumbAndVisualSnapshots(t *testing.T) {
 	app := newNarrowSettingsApp(t)
-	app.Settings.SettingsOpen = true
-	app.Settings.SettingsSection = state.SecPlugins
+	app.Settings.SetOpen(true)
+	app.Settings.SetSection(state.SecPlugins)
 
 	m := locales.In("zh-Hans")
 	dark := ui.NewSignal(true)
@@ -298,7 +298,7 @@ func TestPluginsDetailDrillDownBreadcrumbAndVisualSnapshots(t *testing.T) {
 		HasSettings: func(pluginID string) bool {
 			return pluginID == "plume.demo-shot" || pluginID == "com.plumeai.codex"
 		},
-		BuildSettings: func(pluginID string, _ locales.Messages) {
+		BuildSettings: func(pluginID string) {
 			switch pluginID {
 			case "plume.demo-shot":
 				renderDialogStubSettingsCard()
@@ -422,17 +422,16 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 	renderSection := func(t *testing.T, slots *PluginSlotsHost, sec state.SettingsSectionID) (*view, *ui.Tester) {
 		t.Helper()
 		app := newNarrowSettingsApp(t)
-		app.Settings.SettingsOpen = true
-		app.Settings.SettingsSection = sec
+		app.Settings.SetOpen(true)
+		app.Settings.SetSection(sec)
 		host := newNarrowSettingsHost()
 		host.Plugins = slots
 		v := newView(app, host)
 		tt := ui.NewTester(func() {
 			ui.Current().Root().Style(s.Background(p.Shell))
-			theme.With(p, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space16)).Children(func() {
-					v.buildExtOrPluginSettingsSection(sec, m)
-				})
+			theme.Bind(theme.StaticReader(p))
+			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space16)).Children(func() {
+				v.buildExtOrPluginSettingsSection(sec)
 			})
 		}, 760, 480)
 		tt.SetDark(true)
@@ -447,12 +446,12 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 			slots := &PluginSlotsHost{
 				IsEnabled:   func(id string) bool { return id == tc.pluginID },
 				HasSettings: func(id string) bool { return id == tc.pluginID },
-				BuildSettings: func(id string, _ locales.Messages) {
+				BuildSettings: func(id string) {
 					renderFixedPluginSettingsBody(id)
 				},
 			}
 			v, tt := renderSection(t, slots, tc.sec)
-			if !v.isPluginEnabledForSettings(m, tc.pluginID) {
+			if !v.isPluginEnabledForSettings(tc.pluginID) {
 				t.Fatalf("已启用插件 %q 应识别为启用态", tc.pluginID)
 			}
 			if !tt.HasText("contract-settings-body:" + tc.pluginID) {
@@ -468,12 +467,12 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 			slots := &PluginSlotsHost{
 				IsEnabled:   func(string) bool { return false },
 				HasSettings: func(id string) bool { return id == tc.pluginID },
-				BuildSettings: func(id string, _ locales.Messages) {
+				BuildSettings: func(id string) {
 					renderFixedPluginSettingsBody(id)
 				},
 			}
 			v, tt := renderSection(t, slots, tc.sec)
-			if v.isPluginEnabledForSettings(m, tc.pluginID) {
+			if v.isPluginEnabledForSettings(tc.pluginID) {
 				t.Fatalf("停用插件 %q 不应识别为启用态", tc.pluginID)
 			}
 			if tt.HasText("contract-settings-body:" + tc.pluginID) {
@@ -500,12 +499,12 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 					}}
 				},
 				HasSettings: func(id string) bool { return id == tc.pluginID },
-				BuildSettings: func(id string, _ locales.Messages) {
+				BuildSettings: func(id string) {
 					renderFixedPluginSettingsBody(id)
 				},
 			}
 			v, tt := renderSection(t, slots, tc.sec)
-			if !v.isPluginEnabledForSettings(m, tc.pluginID) {
+			if !v.isPluginEnabledForSettings(tc.pluginID) {
 				t.Fatalf("目录回退已启用插件 %q 应识别为启用态", tc.pluginID)
 			}
 			if !tt.HasText("contract-settings-body:" + tc.pluginID) {
@@ -529,12 +528,12 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 					}}
 				},
 				HasSettings: func(id string) bool { return id == tc.pluginID },
-				BuildSettings: func(id string, _ locales.Messages) {
+				BuildSettings: func(id string) {
 					renderFixedPluginSettingsBody(id)
 				},
 			}
 			v, tt := renderSection(t, slots, tc.sec)
-			if v.isPluginEnabledForSettings(m, tc.pluginID) {
+			if v.isPluginEnabledForSettings(tc.pluginID) {
 				t.Fatalf("目录回退停用插件 %q 不应识别为启用态", tc.pluginID)
 			}
 			if tt.HasText("contract-settings-body:"+tc.pluginID) || !tt.HasText(m.SettingsPluginDisabledGeneric()) {
@@ -558,12 +557,12 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 					}}
 				},
 				HasSettings: func(id string) bool { return id == tc.pluginID },
-				BuildSettings: func(id string, _ locales.Messages) {
+				BuildSettings: func(id string) {
 					renderFixedPluginSettingsBody(id)
 				},
 			}
 			v, tt := renderSection(t, slots, tc.sec)
-			if v.isPluginEnabledForSettings(m, tc.pluginID) {
+			if v.isPluginEnabledForSettings(tc.pluginID) {
 				t.Fatalf("目录回退不可用插件 %q（StatusUnavailable 且 DesiredEnabled=true）不应识别为启用态", tc.pluginID)
 			}
 			if tt.HasText("contract-settings-body:"+tc.pluginID) || !tt.HasText(m.SettingsPluginDisabledGeneric()) {
@@ -575,8 +574,8 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 
 func TestPluginSlotsNavEntriesToggleAndSideChatFallback(t *testing.T) {
 	app := newNarrowSettingsApp(t)
-	app.Settings.SettingsOpen = true
-	app.Settings.SettingsSection = state.SettingsSectionID(externalSettingsSectionPrefix + "vendor.custom")
+	app.Settings.SetOpen(true)
+	app.Settings.SetSection(state.SettingsSectionID(externalSettingsSectionPrefix + "vendor.custom"))
 
 	var toggledID string
 	var toggledEnabled bool
@@ -605,7 +604,7 @@ func TestPluginSlotsNavEntriesToggleAndSideChatFallback(t *testing.T) {
 		HasSettings: func(pluginID string) bool {
 			return pluginID == "vendor.custom"
 		},
-		BuildSettings: func(pluginID string, _ locales.Messages) {
+		BuildSettings: func(pluginID string) {
 			r := theme.Reader()
 			ui.Text("dynamic-ext-settings:"+pluginID).Style(
 				s.FontSize(theme.FontControl),
@@ -635,9 +634,9 @@ func TestPluginSlotsNavEntriesToggleAndSideChatFallback(t *testing.T) {
 	if err := v.pluginsHost().SetEnabled("plume.side-chat", false); err != nil {
 		t.Fatalf("预期 SetEnabled 成功，实际错误：%v", err)
 	}
-	if toggledID != "plume.side-chat" || toggledEnabled || app.SettingsSignals().SideChatEnabled.Peek() {
+	if toggledID != "plume.side-chat" || toggledEnabled || app.Settings.SideChatEnabled() {
 		t.Fatalf("SetEnabled 未透传或未同步侧边聊天信号：id=%q enabled=%v sig=%v",
-			toggledID, toggledEnabled, app.SettingsSignals().SideChatEnabled.Peek())
+			toggledID, toggledEnabled, app.Settings.SideChatEnabled())
 	}
 
 	// 未注入 Plugins 或 SideChat 回调时须安全返回错误/零值且不回退读旧偏好。
@@ -655,8 +654,8 @@ func TestPluginSlotsNavEntriesToggleAndSideChatFallback(t *testing.T) {
 
 func TestGeneralSettingsPluginRowsEmbeddedAndDeferredPrewarm(t *testing.T) {
 	app := newNarrowSettingsApp(t)
-	app.Settings.SettingsOpen = false
-	app.Settings.SettingsSection = state.SecGeneral
+	app.Settings.SetOpen(false)
+	app.Settings.SetSection(state.SecGeneral)
 
 	refreshCalls := 0
 	host := newNarrowSettingsHost()
@@ -664,7 +663,7 @@ func TestGeneralSettingsPluginRowsEmbeddedAndDeferredPrewarm(t *testing.T) {
 		RefreshGeneralSettings: func() {
 			refreshCalls++
 		},
-		BuildGeneralSettings: func(_ locales.Messages) {
+		BuildGeneralSettings: func() {
 			r := theme.Reader()
 			ui.Text("embedded-general-plugin-row").Style(
 				s.FontSize(theme.FontBody),
@@ -690,8 +689,7 @@ func TestGeneralSettingsPluginRowsEmbeddedAndDeferredPrewarm(t *testing.T) {
 	}
 
 	// 打开常规设置页后，应按需触发一次刷新并在行为分组内渲染插件行。
-	app.Settings.SettingsOpen = true
-	app.SyncSettingsSignals()
+	app.Settings.SetOpen(true)
 	tester.Frame()
 	tester.Frame()
 
@@ -703,10 +701,10 @@ func TestGeneralSettingsPluginRowsEmbeddedAndDeferredPrewarm(t *testing.T) {
 	}
 
 	// 插件目录热更新时应再次触发增量刷新以唤醒新启用插件。
-	app.Signals.Notify(kit.DomainPlugins)
+	app.PluginsSignals().BumpCatalog()
 	tester.Frame()
 	if refreshCalls != 2 {
-		t.Fatalf("DomainPlugins 更新后应再次触发 RefreshGeneralSettings，got=%d", refreshCalls)
+		t.Fatalf("插件目录 CatalogRev 更新后应再次触发 RefreshGeneralSettings，got=%d", refreshCalls)
 	}
 	assertCleanDialogInternalSignals(t, tester)
 }
@@ -727,8 +725,8 @@ func TestPluginNativeSettingsChildOverlayGuardBlocksSettingsClose(t *testing.T) 
 		activeOverlay := true
 		var gotPID string
 		app := newNarrowSettingsApp(t)
-		app.Settings.SettingsOpen = true
-		app.Settings.SettingsSection = tc.sec
+		app.Settings.SetOpen(true)
+		app.Settings.SetSection(tc.sec)
 		host := newNarrowSettingsHost()
 		host.Plugins = &PluginSlotsHost{
 			HasChildOverlay: func(pluginID string) bool {

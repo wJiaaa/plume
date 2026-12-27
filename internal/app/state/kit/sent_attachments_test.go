@@ -84,7 +84,7 @@ func TestResolveSentAttachmentsAndSplitUserBubbleText(t *testing.T) {
 
 	// 切分含普通中文【重要】、重复同名文件与文件夹的正文。
 	filesZh := ResolveSentAttachments(images, refs, "", zh)
-	segs, hasChips := SplitUserBubbleText("【重要】请看【文件】和【图片 1】再对比【notes.md】与【notes.md】", filesZh)
+	segs, hasChips := SplitUserBubbleTextWithSessions("【重要】请看【文件】和【图片 1】再对比【notes.md】与【notes.md】", filesZh, nil, nil)
 	if !hasChips {
 		t.Fatal("命中附件占位符应返回 hasChips=true")
 	}
@@ -109,7 +109,7 @@ func TestResolveSentAttachmentsAndSplitUserBubbleText(t *testing.T) {
 	}
 
 	// 未命中任何附件时返回 hasChips=false 以便走 Markdown 渲染。
-	if _, ok := SplitUserBubbleText("# 标题\n这是【普通括号】", filesZh); ok {
+	if _, ok := SplitUserBubbleTextWithSessions("# 标题\n这是【普通括号】", filesZh, nil, nil); ok {
 		t.Fatal("未命中任何附件占位符应返回 hasChips=false")
 	}
 }
@@ -138,12 +138,12 @@ func TestResolveSentBubbleAndZeroAlloc(t *testing.T) {
 		t.Fatalf("含 bodiless 标记扫描也应零分配，got=%.1f", allocs)
 	}
 
-	bubble := ResolveSentBubble(bigBody, "", imgs, refs, zh)
+	bubble := ResolveSentBubbleWithSessions(bigBody, "", imgs, refs, zh, nil)
 	if bubble.Spoken != "【big.log】分析一下" || !bubble.HasChips || len(bubble.Files) != 2 || bubble.Files[0].Label != "图片 1" {
 		t.Fatalf("大附件老消息解析异常: spoken=%q hasChips=%v files=%+v", bubble.Spoken, bubble.HasChips, bubble.Files)
 	}
 	if allocs := testing.AllocsPerRun(50, func() {
-		plain := ResolveSentBubble("普通消息", "", nil, nil, zh)
+		plain := ResolveSentBubbleWithSessions("普通消息", "", nil, nil, zh, nil)
 		if plain.Spoken != "普通消息" || plain.HasChips {
 			t.Fatal("纯文本解析结果异常")
 		}
@@ -152,11 +152,11 @@ func TestResolveSentBubbleAndZeroAlloc(t *testing.T) {
 	}
 
 	// 切换语言后未持久化 Label 的图片标签应随之刷新。
-	bubble = ResolveSentBubble(bigBody, "", imgs, refs, en)
+	bubble = ResolveSentBubbleWithSessions(bigBody, "", imgs, refs, en, nil)
 	if bubble.Files[0].Label != "Image 1" {
 		t.Fatalf("未按当前语言解析标签，got=%+v", bubble.Files[0])
 	}
-	bubble = ResolveSentBubble(bigBody, "【big.log】新问题", imgs, refs, en)
+	bubble = ResolveSentBubbleWithSessions(bigBody, "【big.log】新问题", imgs, refs, en, nil)
 	if bubble.Spoken != "【big.log】新问题" {
 		t.Fatalf("未采用变更后的 DisplayText，got=%q", bubble.Spoken)
 	}

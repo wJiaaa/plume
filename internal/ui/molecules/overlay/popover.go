@@ -1,11 +1,11 @@
-// popover.go 提供全应用共用的锚点浮层容器（零 *app 耦合，支持完整内容零空壳退场、自动翻边、宽度模式、列边界约束与 Esc/外侧关闭）。
+// popover.go 提供全应用共用的锚点浮层容器（零 *app 耦合），与 menu_shell.go 共享唯一两层视觉底座（panel + card），
+// 支持完整内容零空壳退场、自动翻边、宽度模式、列边界约束与 Esc/外侧关闭。
 package overlay
 
 import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -68,8 +68,6 @@ type PopoverSpec struct {
 	Role            ui.AccessRole
 	Label           func() string // 可选无障碍标签读取器（nil 视为空串；支持语言切换原地更新）
 	MotionPreset    MotionPreset
-	CustomMotion    *DropdownMotionConfig
-	ClosePolicy     ClosePolicy
 	ScrollState     *ui.ScrollState
 	Header          func()
 	NoHeaderDivider bool // 为 true 时隐藏 Header 下方 1px 分隔线，用于清爽轻量菜单标题
@@ -79,12 +77,104 @@ type PopoverSpec struct {
 	Body            func(card ui.Element)
 	Footer          func()
 	NoFooterDivider bool // 为 true 时隐藏 Footer 上方 1px 分隔线，供按条件显隐底部区域时避免残留空线
-	NoExit          bool // 兼容字段：为 true 时关闭当帧立刻卸载（0ms 退场）
 	SwallowOutside  bool // 为 true 时点击浮层外部仅关闭本浮层并吞掉该点击，避免误触底层按钮或误关父级模态弹窗
 	HandleEscape    bool
 	CustomChrome    bool // 为 true 时跳过默认浮层描边与阴影，由 OnCard 声明定制极简外框，避免双重响应式绑定
 	OnClose         func()
 	OnCard          func(card ui.Element)
+}
+
+// popoverSurfaceSpec 描述两层浮层视觉底座（panel + card）的统一装配参数，供 Popover 与 RenderMenuPopup 共用。
+type popoverSurfaceSpec struct {
+	key             string
+	role            ui.AccessRole
+	label           func() string
+	preset          MotionPreset
+	customChrome    bool
+	matchWidth      bool
+	widthFn         func() style.Length
+	minWidthFn      func() style.Length
+	maxWidthFn      func() style.Length
+	heightFn        func() style.Length
+	maxHeightFn     func() style.Length
+	hasColumnClamp  bool
+	columnClampAttr style.Attr
+}
+
+// mountPopoverSurface 将 MyGo 浮层根层 panel 装配为全站唯一的两层零 ClipMask 视觉底座：
+//  1. panel（l.root，无 Radius/Clip）：统一承载定位、尺寸、列边界约束与零位移入退场（Enter/Exit 均复用 attachedOrigin，
+//     退场由 MyGo leaveLayer 保留完整 card 内容零空壳淡出且自动穿透点击）；
+//  2. card（panel 唯一直接子节点）：独立承载圆角、底色、描边、阴影与 Overflow(Clip)，彻底避免圆角+缩放触发 CPU ClipMask。
+func mountPopoverSurface(panel ui.Element, spec popoverSurfaceSpec, setupCard func(card ui.Element), buildBody func(card ui.Element)) {
+	pal := theme.Reader()
+	panelAttrs := []style.Attr{
+		style.Direction(style.Vertical),
+		style.Align(style.Stretch),
+		style.Overflow(style.Visible),
+	}
+	if spec.widthFn != nil {
+		panelAttrs = append(panelAttrs, style.Width(spec.widthFn))
+	} else if !spec.matchWidth {
+		if spec.minWidthFn != nil {
+			panelAttrs = append(panelAttrs, style.MinWidth(spec.minWidthFn))
+		}
+		if spec.maxWidthFn != nil {
+			panelAttrs = append(panelAttrs, style.MaxWidth(spec.maxWidthFn))
+		}
+	}
+	if spec.heightFn != nil {
+		panelAttrs = append(panelAttrs, style.Height(spec.heightFn))
+	} else if spec.maxHeightFn != nil {
+		panelAttrs = append(panelAttrs, style.MaxHeight(spec.maxHeightFn))
+	}
+	if spec.hasColumnClamp {
+		panelAttrs = append(panelAttrs, spec.columnClampAttr)
+	}
+	panelAttrs = append(panelAttrs, PopoverMotionAttr(spec.preset))
+	panel.Key(spec.key + "-layer").FocusRing(false).Style(panelAttrs...)
+
+	cardAttrs := []style.Attr{
+		style.Direction(style.Vertical),
+		style.Align(style.Stretch),
+		style.Shrink(1),
+		style.MinHeight(0),
+		style.Radius(func() float32 { return pal.Get().RCard }),
+		style.Background(func() style.Color { return pal.Get().Float }),
+		style.Overflow(style.Clip),
+	}
+	if spec.widthFn != nil || spec.matchWidth {
+		cardAttrs = append(cardAttrs, style.Width(style.Fill))
+	}
+	if spec.heightFn != nil {
+		cardAttrs = append(cardAttrs, style.Height(style.Fill))
+	} else if spec.maxHeightFn != nil {
+		cardAttrs = append(cardAttrs, style.MaxHeight(spec.maxHeightFn))
+	}
+	if !spec.customChrome {
+		cardAttrs = append(cardAttrs,
+			style.BorderWidth(1),
+			style.BorderColor(func() style.Color { return pal.Get().LineFloat }),
+			style.Dynamic(func() style.Attr { return theme.PopoverShadowAttr(pal.Get().DarkMix) }),
+		)
+	}
+
+	card := ui.Box().Key(spec.key).Style(cardAttrs...)
+	if spec.role != 0 {
+		card.Role(spec.role)
+	}
+	if spec.label != nil {
+		card.Label(spec.label)
+	} else if spec.role != 0 {
+		card.Label("")
+	}
+	if setupCard != nil {
+		setupCard(card)
+	}
+	card.Children(func() {
+		if buildBody != nil {
+			buildBody(card)
+		}
+	})
 }
 
 // PopoverRowRadius 返回与浮层卡片同心的响应式行圆角读取器（卡片圆角减去 4px 内衬）。
@@ -94,18 +184,12 @@ func PopoverRowRadius() func() float32 {
 }
 
 // Popover 在顶层 Overlay 中渲染并精确定位一个锚点浮层。
-// 采用「透明定位壳 panel → 外层非裁切变换框 motionWrap → 内层圆角裁切卡片 card」三层解耦结构：
-// 1) motionWrap 承载零位移 Opacity + 锚点极微缩，不带 Radius/Clip，彻底规避 CPU ClipMask；
-// 2) 关闭时 MyGo leaveLayer 对唯一直接子节点 motionWrap 启动退场并保留完整 card 内容，零阻塞穿透底层点击。
+// 复用全站唯一的两层零 ClipMask 视觉底座（panel 承定位/列约束/入退场 + card 承圆角/裁切/描边/阴影）。
 func Popover(spec PopoverSpec) {
 	if spec.Open != nil {
 		openFn := spec.Open
 		spec.Open = nil
-		PopoverHost(openFn, PopoverHostOptions{
-			MotionPreset: spec.MotionPreset,
-			CustomMotion: spec.CustomMotion,
-			NoExit:       spec.NoExit,
-		}, func() {
+		PopoverHost(openFn, func() {
 			renderPopover(spec)
 		})
 		return
@@ -115,11 +199,6 @@ func Popover(spec PopoverSpec) {
 
 func renderPopover(spec PopoverSpec) {
 	c := ui.Current()
-	pal := theme.Reader()
-	host := currentPopoverHost()
-	reducedFn := theme.ReducedOf(pal)
-	initCfg := host.resolve(spec, ui.Untrack(reducedFn))
-
 	anchorEl := spec.Anchor
 	hasRectAnchor := false
 	if !spec.FromPoint && spec.AnchorRect != nil {
@@ -189,11 +268,6 @@ func renderPopover(spec PopoverSpec) {
 	}
 	calcWantWidth, useFixedWidth := makePopoverWidthSolver(spec, hasRectAnchor, readAnchorRect, target, targetSize)
 
-	enterSide := place.Side
-	if enterSide == 0 {
-		enterSide = ui.SideBottom
-	}
-
 	closed := false
 	closeOnce := func() {
 		if !closed && spec.OnClose != nil {
@@ -233,158 +307,62 @@ func renderPopover(spec PopoverSpec) {
 	}
 
 	mountLayer(func(panel ui.Element) {
-		// 三层零位移零 ClipMask 分离结构：
-		// 1) panel（l.root，parent==0，透明无 Radius/Clip）：独占 Enter 入场（150ms SatinOpen 淡入 + 锚点原位微展），
-		//    确保 MyGo enters(panel)==true 100% 生效并自动享受 attachedOrigin 精确对齐与翻边自适应；
-		// 2) motionWrap（panel 唯一直接子节点，透明无 Radius/Clip）：独占 Exit 退场（110ms EaseIn 轻收淡出），
-		//    关闭时 MyGo leaveLayer 对 motionWrap 启动 startExit 并完整保留 card 与内部文字（零空壳、零阻塞穿透）；
-		// 3) card（motionWrap 唯一子节点）：承载圆角、底色、描边、阴影与 Overflow(Clip) 滚动内容。
-		panelAttrs := []style.Attr{
-			style.Direction(style.Vertical),
-			style.Align(style.Stretch),
-			style.Overflow(style.Visible),
-		}
-		if !spec.FromPoint && spec.Placement != PlacementRight && spec.Column.Valid() {
-			panelAttrs = append(panelAttrs, popoverColumnClampAttr(spec, winSize, target, hasRectAnchor, readAnchorRect, calcWantWidth))
-		}
-		_, isStaticScope := theme.Scoped()
-		allowMotion := spec.MotionPreset != MotionInstant && (spec.CustomMotion == nil || !spec.CustomMotion.Instant)
-		type popoverMotionSnap struct {
-			reduced bool
-			prof    motion.Profile
-		}
-		mr := motion.Reader()
-		var motionMemo *ui.Memo[popoverMotionSnap]
-		if allowMotion && !isStaticScope && theme.IsBound() {
-			// 用可比较快照 Memo 隔离主题明暗逐帧插值，仅在 ReduceMotion 或窗口动效规则真正变更时重算样式。
-			motionMemo = ui.NewMemo(func() popoverMotionSnap {
-				return popoverMotionSnap{
-					reduced: reducedFn(),
-					prof:    mr.Get(),
-				}
-			})
-		}
-		if allowMotion {
-			if motionMemo != nil {
-				panelAttrs = append(panelAttrs, style.Dynamic(func() style.Attr {
-					snap := motionMemo.Get()
-					cfg := host.resolveWithProfile(spec, snap.reduced, snap.prof)
-					if cfg.Instant || cfg.EnterDuration <= 0 {
-						return ui.Animate(nil)
-					}
-					return theme.MotionAttr(popoverPanelEnterSpec(cfg))
-				}))
-			} else if !initCfg.Instant && initCfg.EnterDuration > 0 {
-				panelAttrs = append(panelAttrs, theme.MotionAttr(popoverPanelEnterSpec(initCfg)))
-			}
-		}
-		panel.Key(spec.Key + "-layer").Style(panelAttrs...)
-
-		wrapAttrs := []style.Attr{
-			style.Direction(style.Vertical),
-			style.Align(style.Stretch),
-			style.Shrink(1),
-			style.MinHeight(0),
-			style.Overflow(style.Visible),
+		surf := popoverSurfaceSpec{
+			key:          spec.Key,
+			role:         role,
+			label:        spec.Label,
+			preset:       spec.MotionPreset,
+			customChrome: spec.CustomChrome,
 		}
 		if useFixedWidth {
-			wrapAttrs = append(wrapAttrs, style.Width(func() style.Length {
+			surf.widthFn = func() style.Length {
 				availW := max(float32(160), winSize.Get().Width-PopoverEdgeMargin*2)
 				w, _ := calcWantWidth(availW)
 				return style.Px(w)
-			}))
+			}
 		} else {
 			if spec.MinWidth > 0 {
-				wrapAttrs = append(wrapAttrs, style.MinWidth(func() style.Length {
+				surf.minWidthFn = func() style.Length {
 					availW := max(float32(160), winSize.Get().Width-PopoverEdgeMargin*2)
 					return style.Px(min(spec.MinWidth, availW))
-				}))
+				}
 			}
-			wrapAttrs = append(wrapAttrs, style.MaxWidth(func() style.Length {
+			surf.maxWidthFn = func() style.Length {
 				availW := max(float32(160), winSize.Get().Width-PopoverEdgeMargin*2)
 				if spec.MaxWidth > 0 {
 					return style.Px(min(spec.MaxWidth, availW))
 				}
 				return style.Px(availW)
-			}))
+			}
 		}
-		var cardMaxHAttr style.Attr
 		if spec.Height > 0 {
-			wrapAttrs = append(wrapAttrs, style.Height(func() style.Length {
+			surf.heightFn = func() style.Length {
 				availH := max(float32(120), winSize.Get().Height-PopoverEdgeMargin*2)
 				return style.Px(min(spec.Height, availH))
-			}))
+			}
 		} else if spec.MaxHeight > 0 {
-			maxHFn := func() style.Length {
+			surf.maxHeightFn = func() style.Length {
 				availH := max(float32(120), winSize.Get().Height-PopoverEdgeMargin*2)
 				return style.Px(min(spec.MaxHeight, availH))
 			}
-			wrapAttrs = append(wrapAttrs, style.MaxHeight(maxHFn))
-			cardMaxHAttr = style.MaxHeight(maxHFn)
+		}
+		if !spec.FromPoint && spec.Placement != PlacementRight && spec.Column.Valid() {
+			surf.hasColumnClamp = true
+			surf.columnClampAttr = popoverColumnClampAttr(spec, winSize, target, hasRectAnchor, readAnchorRect, calcWantWidth)
 		}
 
-		motionWrap := ui.Column().Key(spec.Key + "-motion").Style(wrapAttrs...)
-		if allowMotion {
-			// 退场缩放原点按 (enterSide, spec.Align) 在挂载期锁定，绝不监听次帧 AttachedPlacement 翻转重算导致二次跳动。
-			if motionMemo != nil {
-				motionWrap.Style(style.Dynamic(func() style.Attr {
-					snap := motionMemo.Get()
-					cfg := host.resolveWithProfile(spec, snap.reduced, snap.prof)
-					if cfg.Instant || cfg.ExitDuration <= 0 {
-						return ui.Animate(nil)
-					}
-					return theme.MotionAttr(popoverWrapExitSpec(cfg, enterSide, spec.Align))
-				}))
-			} else if !initCfg.Instant && initCfg.ExitDuration > 0 {
-				motionWrap.Style(theme.MotionAttr(popoverWrapExitSpec(initCfg, enterSide, spec.Align)))
-			}
-		}
-
-		cardAttrs := []style.Attr{
-			style.Direction(style.Vertical),
-			style.Align(style.Stretch),
-			style.Shrink(1),
-			style.MinHeight(0),
-			style.Radius(func() float32 { return pal.Get().RCard }),
-			style.Background(func() style.Color { return pal.Get().Float }),
-			style.Overflow(style.Clip),
-		}
-		if useFixedWidth {
-			cardAttrs = append(cardAttrs, style.Width(style.Fill))
-		}
-		if spec.Height > 0 {
-			cardAttrs = append(cardAttrs, style.Height(style.Fill))
-		} else if spec.MaxHeight > 0 {
-			cardAttrs = append(cardAttrs, cardMaxHAttr)
-		}
-		if !spec.CustomChrome {
-			cardAttrs = append(cardAttrs,
-				style.BorderWidth(1),
-				style.BorderColor(func() style.Color { return pal.Get().LineFloat }),
-				style.Dynamic(func() style.Attr { return theme.PopoverShadowAttr(pal.Get().DarkMix) }),
-			)
-		}
-
-		motionWrap.Children(func() {
-			card := ui.Box().Key(spec.Key).Style(cardAttrs...).Role(role)
-			if spec.Label != nil {
-				card.Label(spec.Label)
-			} else {
-				card.Label("")
-			}
+		mountPopoverSurface(panel, surf, func(card ui.Element) {
 			if spec.OnClose != nil && !useSwallowPopover {
 				card.OnPressOutside(closeOnce)
 				if !spec.HandleEscape {
 					card.OverlayShortcut(0, ui.KeyEscape, closeOnce)
 				}
 			}
-			// 内容与 OnCard 均挂载于 card 内部，确保 panel -> motionWrap -> card 维持单链独占子节点结构。
-			card.Children(func() {
-				if spec.OnCard != nil {
-					spec.OnCard(card)
-				}
-				buildPopoverContent(spec, card)
-			})
+		}, func(card ui.Element) {
+			if spec.OnCard != nil {
+				spec.OnCard(card)
+			}
+			buildPopoverContent(spec, card)
 		})
 	})
 }

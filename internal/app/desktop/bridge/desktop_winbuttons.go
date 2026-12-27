@@ -14,83 +14,154 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) hasModalBackdropOpen() bool {
-	mainWin := a.app.MainWindow()
-	mainWorkflowConfirm := (a.app.AgentRuntime.Workflow.RevertModal != nil && mainWin.OwnsSharedConfirm(a.app.AgentRuntime.Workflow.RevertModal.WindowID)) ||
-		(a.app.AgentRuntime.Workflow.UndoConfirm != nil && mainWin.OwnsSharedConfirm(a.app.AgentRuntime.Workflow.UndoConfirm.WindowID))
-	return mainWin.OnboardingOpen || a.app.Settings.SettingsOpen || mainWin.Lightbox.Active != nil || mainWin.CmdK.Open ||
-		mainWin.HasSessionDialog() || a.app.HasProjectDialog() || a.app.HasGroupDialog() || callBool(a.host.HasPluginModalOpen) || callBool(a.host.HasMainGitDialog) ||
-		mainWin.EnvCard.GitWork.ConfirmDefault != nil ||
-		(a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == state.SecModels && a.app.HasSettingsModelsOverlay()) ||
-		callBool(a.host.HasSettingsCommandsOverlay) ||
-		mainWin.Confirms.Bypass != nil || mainWin.Confirms.Revert != nil || a.app.RetryConfirmationInWindow(mainWin.Confirms.Retry, "") ||
-		mainWorkflowConfirm ||
-		a.app.Settings.ArchivedClearConfirm || mainWin.Confirms.StoragePurge != nil || len(mainWin.Confirms.ArchivedBatchDeleteIDs) > 0 ||
-		mainWin.Confirms.TerminalClose != nil || mainWin.Confirms.TerminalRename != nil ||
-		mainWin.Confirms.FileDelete != nil || mainWin.Confirms.FileConflict != nil ||
-		mainWin.FileCandidates != nil || mainWin.Confirms.ModelSwitch != nil ||
-		callBool(a.host.HasExtensionsModalOpen) ||
-		callBool(a.host.HasDiagnosticsModalOpen) ||
-		a.app.HostRuntime.Upd.DialogOpen || a.app.HostRuntime.Upd.RelaunchConfirmOpen
+// MainModalState 表达主窗口当前各类模态层的单一类型化事实快照，由 watchMainModalState 单点派生，
+// 供 Windows 标题栏压暗、菜单/托盘/快捷键导航拦截与插件 WebView 分层遮挡共享同一策略源。
+type MainModalState struct {
+	Onboarding            bool
+	Settings              bool
+	SettingsChild         bool
+	SettingsBlockingModal bool
+	CmdK                  bool
+	Update                bool
+	ExclusiveBlocking     bool
 }
 
-// hasBlockingNavModal 判定是否存在不可被菜单/托盘导航动作直接顶掉的阻塞模态弹窗；
-// 若设置页正开着子弹窗/确认框，同样视为阻塞，杜绝 !a.settingsOpen 短路穿透造成双模态叠层。
-func (a *view) hasBlockingNavModal(allowSettings, allowCmdK bool) bool {
-	mainWin := a.app.MainWindow()
-	if mainWin.OnboardingOpen {
+// HasBackdrop 报告主窗口当前是否存在全屏暗幕模态遮罩（用于标题栏三键压暗、文件拖放与底层快捷键屏蔽）。
+func (m MainModalState) HasBackdrop() bool {
+	return m.Onboarding || m.Settings || m.CmdK || m.Update || m.ExclusiveBlocking
+}
+
+// BlocksNav 报告当前模态层是否阻塞菜单、托盘、深链或副窗回停靠触发的主窗导航动作；
+// allowSettings 仅在设置页无上方二级子弹窗时放行，allowCmdK 允许顶掉 Cmd+K。
+func (m MainModalState) BlocksNav(allowSettings, allowCmdK bool) bool {
+	if m.Onboarding || m.SettingsChild || m.SettingsBlockingModal || m.Update || m.ExclusiveBlocking {
 		return true
 	}
-	if a.app.Settings.SettingsOpen && callBool(a.host.HasSettingsChildOverlay) {
+	if m.Settings && !allowSettings {
 		return true
 	}
-	mainWorkflowConfirm := (a.app.AgentRuntime.Workflow.RevertModal != nil && mainWin.OwnsSharedConfirm(a.app.AgentRuntime.Workflow.RevertModal.WindowID)) ||
-		(a.app.AgentRuntime.Workflow.UndoConfirm != nil && mainWin.OwnsSharedConfirm(a.app.AgentRuntime.Workflow.UndoConfirm.WindowID))
-	if mainWin.Lightbox.Active != nil || mainWin.HasSessionDialog() || a.app.HasProjectDialog() || a.app.HasGroupDialog() ||
-		callBool(a.host.HasPluginModalOpen) || callBool(a.host.HasMainGitDialog) ||
-		mainWin.EnvCard.GitWork.ConfirmDefault != nil ||
-		mainWin.Confirms.Bypass != nil || mainWin.Confirms.Revert != nil || a.app.RetryConfirmationInWindow(mainWin.Confirms.Retry, "") ||
-		mainWorkflowConfirm ||
-		a.app.Settings.ArchivedClearConfirm || mainWin.Confirms.StoragePurge != nil || len(mainWin.Confirms.ArchivedBatchDeleteIDs) > 0 ||
-		mainWin.Confirms.TerminalClose != nil || mainWin.Confirms.TerminalRename != nil ||
-		mainWin.Confirms.FileDelete != nil || mainWin.Confirms.FileConflict != nil ||
-		mainWin.FileCandidates != nil || mainWin.Confirms.ModelSwitch != nil ||
-		callBool(a.host.HasExtensionsModalOpen) ||
-		callBool(a.host.HasDiagnosticsModalOpen) ||
-		a.app.HostRuntime.Upd.DialogOpen || a.app.HostRuntime.Upd.RelaunchConfirmOpen {
-		return true
-	}
-	if a.app.Settings.SettingsOpen && !allowSettings {
-		return true
-	}
-	if mainWin.CmdK.Open && !allowCmdK {
+	if m.CmdK && !allowCmdK {
 		return true
 	}
 	return false
 }
 
+// CanLeaveSettings 报告设置主弹窗处于顶层且无更高优先级阻塞模态或二级子弹窗，可被 Cmd+K / Cmd+N 切出。
+func (m MainModalState) CanLeaveSettings() bool {
+	return m.Settings && !m.BlocksNav(true, true)
+}
+
+// OccludesSettingsWebView 报告设置页上方是否存在应令设置槽位 WebView 退出 placement 以回收 OS 键盘焦点的二级阻塞模态层。
+// 混排设置页中的非模态 TSX Popover 仅置位 SettingsChild 而不置位 SettingsBlockingModal，以免误遮挡同页 HTML WebView。
+func (m MainModalState) OccludesSettingsWebView() bool {
+	return m.Onboarding || m.SettingsBlockingModal || m.CmdK || m.Update || m.ExclusiveBlocking
+}
+
+func (a *view) watchMainModalState() MainModalState {
+	if a == nil || a.app == nil {
+		return MainModalState{}
+	}
+	mainWin := a.app.MainWindow()
+	settingsOpen := a.app.Settings.WatchOpen()
+	var settingsChild bool
+	var settingsBlockingModal bool
+	if settingsOpen {
+		settingsChild = callBool(a.host.HasSettingsChildOverlay)
+		if a.host.HasSettingsModalOverlay != nil {
+			settingsBlockingModal = a.host.HasSettingsModalOverlay()
+		} else {
+			settingsBlockingModal = settingsChild
+		}
+	}
+	// MyGo 每次重跑重新收集依赖，|| 短路不会漏订阅；判断清单与订阅清单合一确保加弹窗只改一处。
+	exclusive := mainWin.Lightbox.WatchOpen() ||
+		callBool(a.host.HasAnnotateModalOpen) ||
+		mainWin.WatchSessionDialog() ||
+		a.app.WatchProjectDialog() ||
+		a.app.WatchGroupDialog() ||
+		a.watchPluginModalOpen() ||
+		a.watchMainGitDialog() ||
+		mainWin.WatchEnvCardDefaultConfirm() ||
+		mainWin.Confirms.WatchBypass() != nil ||
+		mainWin.Confirms.WatchRevert() != nil ||
+		a.app.RetryConfirmationInWindow(mainWin.Confirms.WatchRetry(), "") ||
+		a.app.WatchSharedWorkflowConfirmInWindow(mainWin) ||
+		a.app.Settings.WatchArchivedClearConfirm() ||
+		mainWin.Confirms.WatchStorageConfirmOpen() ||
+		mainWin.Confirms.WatchTerminalClose() != nil ||
+		mainWin.Confirms.WatchTerminalRename() != nil ||
+		mainWin.Confirms.WatchFilesConfirmOpen() ||
+		mainWin.WatchFileCandidates() != nil ||
+		mainWin.Confirms.WatchModelSwitch() != nil ||
+		a.watchExtensionsModalOpen() ||
+		a.watchDiagnosticsModalOpen()
+	return MainModalState{
+		Onboarding:            mainWin.WatchOnboardingOpen(),
+		Settings:              settingsOpen,
+		SettingsChild:         settingsChild,
+		SettingsBlockingModal: settingsBlockingModal,
+		CmdK:                  mainWin.CmdK.WatchOpen(),
+		Update:                a.app.WatchUpdateModalOpen(),
+		ExclusiveBlocking:     exclusive,
+	}
+}
+
+func (a *view) watchPluginModalOpen() bool {
+	if a.host.HasPluginModalOpen == nil {
+		return false
+	}
+	_ = a.app.PluginsSignals().WatchUIMount()
+	return a.host.HasPluginModalOpen()
+}
+
+func (a *view) watchMainGitDialog() bool {
+	if a.host.HasMainGitDialog == nil {
+		return false
+	}
+	_ = a.app.PanelSignals().WatchPanelModal()
+	return a.host.HasMainGitDialog()
+}
+
+func (a *view) watchExtensionsModalOpen() bool {
+	if a.host.HasExtensionsModalOpen == nil {
+		return false
+	}
+	_ = a.app.PluginsSignals().WatchExtHub()
+	_ = a.app.AgentRuntime.MemoryPreview.WatchHintRev()
+	return a.host.HasExtensionsModalOpen()
+}
+
+func (a *view) watchDiagnosticsModalOpen() bool {
+	if a.host.HasDiagnosticsModalOpen == nil {
+		return false
+	}
+	_ = a.app.AgentRuntime.JobsPanel.WatchModalRev()
+	return a.host.HasDiagnosticsModalOpen()
+}
+
+func (a *view) mainModalState() MainModalState {
+	return ui.Untrack(a.watchMainModalState)
+}
+
+func (a *view) watchModalBackdropOpen() bool {
+	return a.watchMainModalState().HasBackdrop()
+}
+
 func (a *view) toggleSidebarClean() {
 	a.app.MainWindow().CloseTransientPopovers()
-	a.app.SidebarOpen = !a.app.SidebarOpen
+	a.app.SetSidebarOpen(!a.app.SidebarOpen)
 	if !a.app.SidebarOpen {
-		a.app.SessionList.ProjDrag = state.SidebarProjectDragState{}
+		a.app.SessionList.ProjDrag = state.SidebarVerticalDragState{}
 		a.app.SessionList.SessDrag = state.SidebarSessionDragState{}
+		a.app.SidebarSignals().BumpDrag()
 	}
-	a.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
 }
 
 // buildWindowsCaptionButtons 绘制主窗口右上角最小化、最大化/还原、关闭三枚自绘按钮（每枚宽 46px）；
 // 当全局弹窗/灯箱/设置遮罩打开时按浅色 40% / 深色 50% 压暗，避免系统亮钮浮在暗幕上方突兀刺眼。
 func (a *view) buildWindowsCaptionButtons(h float32) {
-	a.buildWindowsCaptionButtonsContentLive(h, kit.WindowCaptionButtonWidth, "win", func() bool {
-		a.app.Signals.Watch(kit.DomainOverlays)
-		a.app.Signals.Watch(kit.DomainSettings)
-		a.app.Signals.Watch(kit.DomainSidebar)
-		a.app.Signals.Watch(kit.DomainPanel)
-		return a.hasModalBackdropOpen()
-	}, func() bool {
-		a.app.Signals.Watch(kit.DomainOverlays)
-		return a.app.MainWindow().Maximized
+	a.buildWindowsCaptionButtonsContentLive(h, kit.WindowCaptionButtonWidth, "win", a.watchModalBackdropOpen, func() bool {
+		return a.app.MainWindow().WatchMaximized()
 	}, a.app.Host.MinimizeMainWindow, a.app.Host.ToggleMaximizeMainWindow, a.app.Host.CloseMainWindow)
 }
 
@@ -112,6 +183,10 @@ func (a *view) buildWindowsCaptionButtonsContentLive(
 	if h > 0 {
 		heightAttr = s.Height(h)
 	}
+	var dimmedMemo *ui.Memo[bool]
+	if dimmedFn != nil {
+		dimmedMemo = ui.NewMemo(dimmedFn)
+	}
 	var maximizedMemo *ui.Memo[bool]
 	maxLabelFn := locales.WindowMaximizeLabel
 	if maximizedFn != nil {
@@ -127,8 +202,8 @@ func (a *view) buildWindowsCaptionButtonsContentLive(
 		Style(
 			heightAttr, s.NoShrink(true), s.Align(s.Stretch),
 			s.Opacity(func() float32 {
-				if dimmedFn != nil && dimmedFn() {
-					return kit.LerpFloat32(0.6, 0.5, r.Get().DarkMix)
+				if dimmedMemo != nil && dimmedMemo.Get() {
+					return theme.Lerp(0.6, 0.5, r.Get().DarkMix)
 				}
 				return 1
 			}),

@@ -19,7 +19,7 @@
 
 ## 2. 目标架构与分层职责
 
-严守仓库目录扇出 `≤ 7`、单包 `≤ 12` 生产文件、单文件 `≤ 650` 行、后端契约 `B1–B7`（统一经 `infra/storage/atomicfile` 原子落盘，零裸 `os.WriteFile`/`os.Rename`）与三端 `ALLOWED_MATRIX` 门禁：
+严守仓库目录扇出默认 `≤ 7`、单包默认 `≤ 20` 生产文件、单文件 `≤ 650` 行、后端契约 `B1–B7`（统一经 `infra/storage/atomicfile` 原子落盘，零裸 `os.WriteFile`/`os.Rename`）与三端依赖门禁：
 
 - **L0 `internal/infra/platform/ota`（纯标准库 + `klauspost/compress/zstd` + `crypto/ed25519`，零 `mygo` UI 依赖）**：
   - `manifest.go`：定义向前兼容的 `UpdateManifest` JSON 协议（版本号、渠道 `stable`/`beta`、发布时间、Release Notes、全量包 URL/Size/SHA-256/Ed25519 签名，以及按 `from_version + from_sha256` 索引的 `Patches []DeltaPatchEntry` 列表）。

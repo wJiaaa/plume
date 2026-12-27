@@ -265,24 +265,55 @@ func springCollapseFadeGrad(base s.Color) ui.LinearGradient {
 	}
 }
 
+func bindSpringCollapseReady(body ui.Element, bodySize ui.Reader[ui.Size], readOpen func() bool, ready *ui.Signal[bool]) {
+	ui.Watch(func() float32 { return bodySize.Get().Height }, func(h, _ float32) {
+		if h > 0 && ui.Untrack(readOpen) && !ui.Untrack(ready.Get) {
+			ready.Set(true)
+		}
+	})
+	if ui.Untrack(ready.Get) {
+		return
+	}
+	emptyFrames := 0
+	loop := ui.OnFrame(func(ui.Frame) bool {
+		if ui.Untrack(ready.Get) || !ui.Untrack(readOpen) {
+			return false
+		}
+		// 因为内容可能本身高度为 0（不触发尺寸变化），连量两帧仍无高度时放行，避免后续内容被永远裁成 0。
+		if body.Bounds().H > 0.5 || emptyFrames >= 2 {
+			ready.Set(true)
+			return false
+		}
+		emptyFrames++
+		return true
+	})
+	ui.OnCleanup(loop.Stop)
+}
+
 // springCollapse 使用统一 260ms 临界阻尼弹簧（Bounce: 0）平滑展开/收起列表体、子活动行、历史轨迹、失败详情与 Footer，
 // 收起途中阻断输入并叠加同底色柔化渐隐防文字腰斩，ReduceMotion 时单帧瞬切。
 func springCollapse(key string, pal ui.Reader[theme.Palette], readOpen, reducedFn func() bool, surfaceBgFn func(theme.Palette) s.Color, fn func()) {
-	springSpec := ui.Animation{Spring: ui.SpringOptions{Duration: planProgressSpringDur, Bounce: 0}, NonMotion: true}
+	effReduced := func() bool {
+		return reducedFn != nil && reducedFn()
+	}
+	ready := ui.NewSignal(ui.Untrack(readOpen))
+	springSpec := ui.Animation{Spring: ui.SpringOptions{Duration: planProgressSpringDur, Bounce: 0}}
 	grow := theme.AnimateToOrJump(func() float32 {
-		if readOpen() {
+		// 因为内容在展开当帧才挂载、尺寸下一帧才就绪，所以须等高度量过一次再起步，避免第 2 帧合并两帧位移。
+		if readOpen() && (effReduced() || ready.Get()) {
 			return 1
 		}
 		return 0
-	}, springSpec, reducedFn)
+	}, springSpec, effReduced)
 
-	withScope := theme.CaptureScope()
 	mounted := ui.NewMemo(func() bool { return readOpen() || grow.Get() > 0.005 })
 	ui.Show(mounted, func() {
 		clip := ui.Column().Key(key).Style(s.Width(s.Fill), s.NoShrink(true))
+		ui.OnCleanup(func() { ready.Set(false) })
+		var body ui.Element
 		var bodySize ui.Reader[ui.Size]
 		clip.Children(func() {
-			body := ui.Column().Key(key+"-body").Style(
+			body = ui.Column().Key(key+"-body").Style(
 				s.Width(s.Fill), s.NoShrink(true),
 				s.When(func() bool { return grow.Get() < 0.998 },
 					s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0),
@@ -290,7 +321,7 @@ func springCollapse(key string, pal ui.Reader[theme.Palette], readOpen, reducedF
 			).IgnoreInput(func() bool { return !readOpen() })
 			bodySize = body.Size()
 			if fn != nil {
-				body.Children(func() { withScope(fn) })
+				body.Children(fn)
 			}
 			ui.Show(func() bool {
 				g := grow.Get()
@@ -313,6 +344,7 @@ func springCollapse(key string, pal ui.Reader[theme.Palette], readOpen, reducedF
 				theme.RepaintOn(fadeBox, pal)
 			})
 		})
+		bindSpringCollapseReady(body, bodySize, readOpen, ready)
 		clip.Style(s.Dynamic(func() s.Attr {
 			g := grow.Get()
 			if g >= 0.998 {

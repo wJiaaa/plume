@@ -20,7 +20,7 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
+	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
@@ -79,8 +79,106 @@ func (h *harness) now() time.Time {
 	return time.Unix(1_000_000, 0)
 }
 
+func (h *harness) syncLayoutSignals() {
+	if h == nil || h.app == nil {
+		return
+	}
+	h.app.SetSidebarOpen(h.app.SidebarOpen)
+	if h.app.panelCtrl != nil {
+		open := h.app.panelCtrl.IsPanelOpen()
+		h.app.SyncStageNavPanelSummary(h.app.panelCtrl.CurrentScope().SessionID, open, open && h.app.panelCtrl.IsMaximized())
+	}
+	h.app.SyncStageNav()
+	h.app.BumpSidebarWidth()
+	h.app.BumpPanelGeom()
+	h.app.PanelSignals().BumpFrame()
+}
+
+func (h *harness) notifyWithLayout() {
+	h.syncLayoutSignals()
+	if h == nil || h.app == nil {
+		return
+	}
+	if win := h.app.MainWindow(); win != nil {
+		win.CmdK.SetQuery(win.CmdK.Query)
+		win.CmdK.SetActive(win.CmdK.Active)
+		win.SetMaximized(win.Maximized)
+		win.RefreshPanePopoverState()
+	}
+	h.app.BumpToastRev()
+	h.app.BumpUpd()
+	h.app.PluginsSignals().BumpUIMount()
+	h.app.Workspace.BumpProjectPicker()
+	h.app.Workspace.BumpBranchMenu()
+}
+
+func (h *harness) notifySidebarWithLayout() {
+	h.notifyWithLayout()
+	if h == nil || h.app == nil {
+		return
+	}
+	sb := h.app.SidebarSignals()
+	sb.BumpSessions()
+	sb.BumpShortcuts()
+	sb.BumpMenus()
+	sb.BumpProjects()
+	sb.BumpGroups()
+}
+
 func (h *harness) notifyAll() {
-	h.app.Signals.Notify()
+	h.notifySidebarWithLayout()
+	if h == nil || h.app == nil {
+		return
+	}
+	h.app.PluginsSignals().BumpSteward()
+	h.app.PanelSignals().BumpPanelModal()
+	h.app.Appearance.BumpSkin()
+	h.app.Appearance.BumpBackdrop()
+	h.app.Settings.SetOpen(h.app.Settings.SettingsOpen)
+	if win := h.app.MainWindow(); win != nil {
+		win.EnvCard.Touch()
+		win.EnvRuntime.Touch()
+	}
+	notifyTestChatSignals(&h.app.App)
+}
+
+func notifyTestChatSignals(a *state.App) {
+	if a == nil {
+		return
+	}
+	a.BumpApprovals()
+	a.BumpViewsRev()
+	a.BumpChatBanner()
+	a.SyncAnyRunning()
+	for sid, v := range a.Views {
+		if sig := a.ViewSignal(sid, v); sig != nil {
+			sig.BumpLifecycle()
+		}
+	}
+	if draft := a.DraftView(); draft != nil {
+		draft.Signals().BumpLifecycle()
+	}
+	a.Composer.ComposerSignals().BumpDraft()
+	for _, cp := range a.DraftPanes() {
+		if cp != nil {
+			cp.EnsureComposer().ComposerSignals().BumpDraft()
+		}
+	}
+}
+
+func attachTestSessionView(a *state.App, sid string, v *state.SessionView) *state.SessionView {
+	if a == nil || sid == "" || v == nil {
+		return v
+	}
+	if prev := a.Views[sid]; prev != nil && prev != v {
+		a.DetachSessionView(sid, prev)
+	}
+	a.AttachSessionView(sid, v)
+	if sig := a.ViewSignal(sid, v); sig != nil {
+		sig.BumpLifecycle()
+	}
+	a.SyncAnyRunning()
+	return v
 }
 
 func (h *harness) panelRect() ui.Rect {
@@ -183,7 +281,10 @@ func applyTestProvider(a *state.App, h *setproviders.Host, prov llm.ProviderConf
 	} else {
 		a.SyncSessionModelAndEffortOnSwitch()
 	}
-	a.Signals.Notify(kit.DomainComposer, kit.DomainSettings, kit.DomainChat)
+	a.BumpModelCatalogRev()
+	if cp := a.ActivePane(); cp != nil {
+		cp.EnsureComposer().ComposerSignals().BumpDraft()
+	}
 }
 
 func newHarness(t *testing.T) *harness {
@@ -389,8 +490,8 @@ func TestSendFromWelcome(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.Frame()
-	if !h.tester.HasText("模型 B") || h.app.Prefs.Model != "magpie/company/b" {
-		t.Errorf("应选上默认模型，偏好 %+v，画面上是 %q", h.app.Prefs, h.tester.Texts())
+	if !h.tester.HasText("模型 B") || h.app.Prefs.Model() != "magpie/company/b" {
+		t.Errorf("应选上默认模型，偏好 %+v，画面上是 %q", h.app.Prefs.Snapshot(), h.tester.Texts())
 	}
 
 	h.sendByEnter("第一句话")
@@ -559,7 +660,7 @@ func TestProviderModelChoice(t *testing.T) {
 	// 偏好按顺序写盘。
 	var lastRaw []byte
 	if !waitCondition(5*time.Second, 10*time.Millisecond, func() bool {
-		raw, _ := os.ReadFile(state.PreferencesPath(h.app.DataDir))
+		raw, _ := os.ReadFile(stateprefs.PreferencesPath(h.app.DataDir))
 		lastRaw = raw
 		var saved state.Preferences
 		return json.Unmarshal(raw, &saved) == nil && saved.Model == "magpie/company/a"

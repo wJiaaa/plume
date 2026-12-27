@@ -156,7 +156,7 @@ func ResolveInlineSurface(p theme.Palette, prof Profile, baseBg, baseFg s.Color,
 		if !bg.IsSet() || bg.A == 0 {
 			bg = p.Ink.Alpha(theme.Lerp(0.032, 0.055, d))
 		} else {
-			bg = compositeOver(p.Shell, bg).Mix(ringBaseColor(ring, p.Ink), theme.Lerp(0.022, 0.036, d))
+			bg = CompositeOver(p.Shell, bg).Mix(ringBaseColor(ring, p.Ink), theme.Lerp(0.022, 0.036, d))
 		}
 	}
 
@@ -171,7 +171,7 @@ func ResolveInlineSurface(p theme.Palette, prof Profile, baseBg, baseFg s.Color,
 
 	out.Background = bg
 	if !transitioning {
-		compBg := compositeOver(p.Shell, bg)
+		compBg := CompositeOver(p.Shell, bg)
 		out.Foreground = EnsureContrast(fg, compBg, p.Ink, 4.5)
 	}
 	return out
@@ -305,7 +305,7 @@ func EnsureContrast(fg, bg, fallbackInk s.Color, minRatio float64) s.Color {
 	if minRatio <= 1 {
 		return fg
 	}
-	compFg := compositeOver(bg, fg)
+	compFg := CompositeOver(bg, fg)
 	if ContrastRatio(compFg, bg) >= minRatio {
 		return fg
 	}
@@ -313,7 +313,7 @@ func EnsureContrast(fg, bg, fallbackInk s.Color, minRatio float64) s.Color {
 	if !target.IsSet() || target.A == 0 {
 		target = s.RGB(0, 0, 0)
 	}
-	target = compositeOver(bg, target)
+	target = CompositeOver(bg, target)
 	if ContrastRatio(target, bg) < minRatio {
 		black := s.RGB(0, 0, 0)
 		white := s.RGB(255, 255, 255)
@@ -350,10 +350,6 @@ func ContrastRatio(a, b s.Color) float64 {
 
 // CompositeOver 将前景色 fg 按 sRGB Alpha 合成在不透明底色 bg 之上。
 func CompositeOver(bg, fg s.Color) s.Color {
-	return compositeOver(bg, fg)
-}
-
-func compositeOver(bg, fg s.Color) s.Color {
 	if !fg.IsSet() || fg.A == 0 {
 		return s.RGB(bg.R, bg.G, bg.B)
 	}

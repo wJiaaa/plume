@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -65,12 +66,16 @@ func scaleIconMotionPose(p s.Transform, size float32) s.Transform {
 	return p
 }
 
-// AnimatedIcon 渲染由显式悬停值（bool / func() bool / *ui.Signal[bool] / *ui.Memo[bool] / *ui.Async[bool]）
+// AnimatedIcon 渲染由显式悬停值（~bool / func() bool / *ui.Signal[bool] / *ui.Memo[bool] / *ui.Async[bool]）
 // 驱动的 Lucide Animated 部件级分段弹簧微动效图标。
 // fg 为零值时继承父级 TextColor，内部实时遵循当前作用域 theme.Reduced()。
 func AnimatedIcon[H ui.BoolValue](key string, icon *ui.SVG, size float32, fg s.Color, hovered H) {
+	readHovered, staticHovered, isStatic := motion.BoolValueReader(hovered)
 	renderAnimatedIcon(key, icon, size, fg, func(pose s.Transform) s.Attr {
-		return hoverWhenAttr(hovered, s.Pose(pose))
+		if isStatic {
+			return s.When(staticHovered, s.Pose(pose))
+		}
+		return s.When(readHovered, s.Pose(pose))
 	})
 }
 
@@ -81,23 +86,6 @@ func AnimatedIconGroup(key string, icon *ui.SVG, size float32, fg s.Color) {
 	renderAnimatedIcon(key, icon, size, fg, func(pose s.Transform) s.Attr {
 		return s.GroupHover(s.Pose(pose))
 	})
-}
-
-func hoverWhenAttr(hovered any, attrs ...s.Attr) s.Attr {
-	switch x := hovered.(type) {
-	case bool:
-		return s.When(x, attrs...)
-	case func() bool:
-		return s.When(x, attrs...)
-	case *ui.Signal[bool]:
-		return s.When(x, attrs...)
-	case *ui.Memo[bool]:
-		return s.When(x, attrs...)
-	case *ui.Async[bool]:
-		return s.When(x.Get, attrs...)
-	default:
-		return s.Attr{}
-	}
 }
 
 func optionalTextColor(fg s.Color) s.Attr {

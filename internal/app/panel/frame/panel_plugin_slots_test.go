@@ -13,12 +13,12 @@ import (
 
 func TestPanelWidthForReservesDualSplitWidthWithoutAffectingSingleScreen(t *testing.T) {
 	a := &state.App{
-		Prefs: state.Preferences{PanelWidth: 500},
+		Prefs: state.NewPrefsStore(state.Preferences{PanelWidth: 500}),
 	}
 	h := &Host{}
 	NewController(a, h)
 
-	avail1500 := float32(1500) - kit.RailWidth - kit.CardInset - 248
+	avail1500 := float32(1500) - kit.CardInset - 248
 
 	// 1. 单屏模式：100% 保持既有计算公式。
 	wSingle, minSingle, maxSingle := PanelWidthFor(h, 1500, 248, 0)
@@ -37,7 +37,7 @@ func TestPanelWidthForReservesDualSplitWidthWithoutAffectingSingleScreen(t *test
 
 	// 2. 双分屏激活：在 1240px（avail=936 >= 642+260）下为中央双屏预留 2*320+2 = 642px，右侧面板最小压到 260px，三栏仍可共存。
 	a.EnsureSplitStage().OpenSplit("", "s2", 1240)
-	avail1240 := float32(1240) - kit.RailWidth - kit.CardInset - 248
+	avail1240 := float32(1240) - kit.CardInset - 248
 	wSplit, minSplit, maxSplit := PanelWidthFor(h, 1240, 248, 0)
 	wantMax := avail1240 - (splitPaneMinWidth*2 + 2)
 	if wSplit != wantMax || minSplit != splitPanelMinWidth || maxSplit != wantMax {

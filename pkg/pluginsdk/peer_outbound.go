@@ -404,7 +404,11 @@ func (st *engineProcState) drainProcBucket(procID string, bucket *procEventBucke
 				continue
 			}
 			func() {
-				defer func() { _ = recover() }()
+				defer func() {
+					if r := recover(); r != nil {
+						reportRecoveredPanic(st.panicOut, "proc.stdio_listener", r)
+					}
+				}()
 				fn(ev)
 			}()
 		}

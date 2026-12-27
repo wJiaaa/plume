@@ -60,6 +60,48 @@ func makeMultiRoundView(id string, rounds int, longReplies bool) *state.SessionV
 	return &state.SessionView{Id: id, Messages: msgs}
 }
 
+func TestTranscriptCompactionRowsOnlyRemountOnSnapshotChange(t *testing.T) {
+	view := makeMultiRoundView("compaction-rows", 1, false)
+	view.CompactionRuns = []session.CompactionRun{
+		{ID: "middle", Status: "running", AfterSeq: 1},
+		{ID: "tail", Status: "done", AfterSeq: 99},
+	}
+	revision := ui.NewSignal(0)
+	mounts := map[string]int{}
+	tt := ui.NewTester(func() {
+		items := ui.NewMemoFunc(func() []state.TranscriptItem {
+			_ = revision.Get()
+			return SessionTranscriptItemsCached(view, false, false)
+		}, transcriptItemsEqual)
+		ui.List(items, func(it state.TranscriptItem) string { return it.Key }, func(it state.TranscriptItem, _ ui.ListRow) {
+			if it.Kind == state.ItemCompaction {
+				mounts[it.Key]++
+			}
+			ui.Box().Style(s.Height(25))
+		}).Style(s.Width(s.Fill), s.Height(s.Fill))
+	}, 500, 550)
+	defer tt.Close()
+	tt.Frame()
+	if mounts["cmp-middle"] != 1 || mounts["cmp-tail"] != 1 {
+		t.Fatalf("首帧应同时挂载中间和末尾的压缩行，实际 %v", mounts)
+	}
+
+	view.Messages[1].OutputTokens++
+	revision.Set(1)
+	tt.Frame()
+	if mounts["cmp-middle"] != 1 || mounts["cmp-tail"] != 1 {
+		t.Errorf("消息输出 token 数变化不应重挂压缩行，实际 %v", mounts)
+	}
+
+	view.CompactionRuns[0].Status = "done"
+	revision.Set(2)
+	tt.Frame()
+	if mounts["cmp-middle"] != 2 || mounts["cmp-tail"] != 1 {
+		t.Errorf("仅状态变化的中间压缩行应重挂，实际 %v", mounts)
+	}
+	assertTranscriptCleanReactive(t, tt)
+}
+
 func TestTranscriptWindowDefault10RoundsAndSkipOffscreenParsing(t *testing.T) {
 	// 1. 短回复 25 轮会话：默认保留完整 10 轮 (15,25)。
 	shortSV := makeMultiRoundView("win-short-25", 25, false)
@@ -263,7 +305,7 @@ func TestTranscriptWindowViewportCacheIsolationAndReset(t *testing.T) {
 
 	// ResetTranscriptToLatestForSession 同步将主窗与独立窗恢复到最新末尾。
 	mainVP.PendingJumpMsgID = 9
-	mainVP.UnreadWhileAway = 3
+	mainVP.SetUnreadWhileAway(3)
 	popVP.PendingAnchorKey = "user-1"
 	a.ResetTranscriptToLatestForSession(sv)
 	if mainVP.PendingJumpMsgID != 0 || mainVP.UnreadWhileAway != 0 || popVP.Window.HasLater(total) || popVP.PendingAnchorKey != "" || popVP.UnreadWhileAway != 0 {
@@ -337,19 +379,18 @@ func TestTranscriptWindowTrimBehind(t *testing.T) {
 	sv2 := makeMultiRoundView("win-trim-ui", 25, false)
 	a2 := &state.App{CurrentID: sv2.Id, Views: map[string]*state.SessionView{sv2.Id: sv2}}
 	vp2 := &sv2.TranscriptViewport
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	cp := a2.EnsurePanes().Primary
 	cp.SessionID = sv2.Id
 	cp.StageW = 860
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			BuildTranscriptFor(a2, nil, sv2, cp)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildTranscriptFor(a2, nil, sv2, cp)
 	}, 860, 480)
 	tt.Frame()
 	// 停在底部展开 10 轮：因为从未离底超一屏，不应被当场收回。
 	vp2.Window.Earlier(25)
-	a2.Signals.Notify(kit.DomainChat)
+	a2.ViewSignal(sv2.Id, sv2).BumpMessages()
 	tt.Frame()
 	tt.Frame()
 	if vp2.Window.Size != 20 || vp2.WindowLeftBottom {
@@ -380,7 +421,7 @@ func TestTranscriptWindowTrimBehind(t *testing.T) {
 func TestTranscriptWindowHeadlessUIInteractions(t *testing.T) {
 	sv := makeMultiRoundView("win-ui-22", 22, false)
 	a := &state.App{CurrentID: sv.Id, Views: map[string]*state.SessionView{sv.Id: sv}}
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = sv.Id
 	cp.StageW = 860
@@ -388,9 +429,8 @@ func TestTranscriptWindowHeadlessUIInteractions(t *testing.T) {
 	vp := &sv.TranscriptViewport
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			BuildTranscriptFor(a, nil, sv, cp)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildTranscriptFor(a, nil, sv, cp)
 	}, 860, 560)
 	tt.Frame()
 	tt.Frame()
@@ -508,22 +548,21 @@ func TestTranscriptStreamingHotPathUsesStreamSignalsWithoutRebuildingHistory(t *
 		Cancel:   func() {},
 	}
 	a := &state.App{CurrentID: sv.Id, Views: map[string]*state.SessionView{sv.Id: sv}}
-	a.Prefs.ReduceMotion = "on"
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	a.Prefs.SetReduceMotion("on")
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	p.Reduced = true
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = sv.Id
 	cp.StageW = 860
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			BuildTranscriptFor(a, nil, sv, cp)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildTranscriptFor(a, nil, sv, cp)
 	}, 860, 560)
 	tt.Frame()
 	tt.Frame()
 
-	// 流式逐块追加文本：仅触发 liveReply.SyncStream(true)，完全不触碰 DomainChat！
+	// 流式逐块追加文本：仅触发 liveReply.SyncStream(true)，完全不触碰 ViewSignal.BumpMessages()！
 	for _, chunk := range []string{"第一段增量，", "第二段增量，", "最终收尾完成。"} {
 		liveReply.Text += chunk
 		liveReply.SyncStream(true)

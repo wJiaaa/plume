@@ -11,10 +11,10 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -81,7 +81,8 @@ func BuildDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 		buildFallbackDeliveryRow(a, host, spec)
 	}
 	if a != nil {
-		ui.DynamicOn(func() uint64 { return a.Signals.Watch(kit.DomainPlugins) }, func(uint64) { render() })
+		ps := a.PluginsSignals()
+		ui.DynamicOn(func() uint64 { return ps.WatchCatalog() + ps.WatchLightSlots() + ps.WatchUIMount() }, func(uint64) { render() })
 		return
 	}
 	render()
@@ -126,8 +127,8 @@ func resolveDeliveryTitle(a *state.App, spec DeliveryRowSpec) string {
 }
 
 func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
-	c, pal := ui.Current(), theme.Reader()
-	readMsgs := localeMsgsReader(c, locales.Messages{})
+	pal := theme.Reader()
+	readMsgs := localeMsgsReader()
 	readRed := reducedReader(a, pal, spec.Reduced)
 	title := resolveDeliveryTitle(a, spec)
 	fromPrefixFn := func() string { return readMsgs().DeliveryFromLinkedSession() }
@@ -167,7 +168,7 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 
 	openSig, hotSig := ui.NewSignal(spec.DefaultOpen), ui.NewSignal(false)
 	fgAnim := faintToMutedHoverColor(pal, hotSig)
-	chevDeg := anim.AnimateToOrJump(func() float32 {
+	chevDeg := theme.AnimateToOrJump(func() float32 {
 		if openSig.Get() {
 			return 90
 		}
@@ -199,7 +200,7 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.MaxWidth(s.Percent(100))).Children(func() {
 						leadColAttr := s.TextColor(fgAnim.Get)
 						if failed {
-							leadColAttr = s.TextColor(palDanger(pal))
+							leadColAttr = s.TextColor(s.Palette.Danger)
 						}
 						ui.Icon(leadIcon).Style(s.Width(13), s.Height(13), leadColAttr, s.Shrink(0))
 						if targetID != "" {
@@ -225,7 +226,7 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 						if hasOutcome {
 							outColAttr := s.TextColor(fgAnim.Get)
 							if failed {
-								outColAttr = s.TextColor(palDanger(pal))
+								outColAttr = s.TextColor(s.Palette.Danger)
 							}
 							ui.Text(outcomeTextFn).Style(
 								s.FontSize(13), outColAttr, s.Margin(0, 0, 0, 2), s.SingleLine(true), s.Shrink(0),
@@ -267,20 +268,20 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 		})
 
 		if hasBody {
-			anim.PlumeCollapseDynamic(rowKey+"-body", openSig, readRed, func() {
+			display.CollapseDynamic(rowKey+"-body", openSig, readRed, func() {
 				ui.Box().Key(rowKey+"-body-inner").Style(
 					s.Width(s.Fill), s.Margin(6, 0, 0, 0),
-					s.BorderWidth(0, 0, 0, 2), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Line })), s.Padding(0, 0, 0, 12),
+					s.BorderWidth(0, 0, 0, 2), s.BorderColor(s.Palette.Border), s.Padding(0, 0, 0, 12),
 				).Children(func() {
 					if h.BuildMarkdown != nil {
 						docDir := ""
 						if a != nil {
-							docDir = a.SessionCWD(spec.SessionID)
+							docDir = ui.Untrack(func() string { return a.SessionCWD(spec.SessionID) })
 						}
 						h.BuildMarkdown(rowKey+"-md", bodyText, docDir)
 						return
 					}
-					ui.Text(bodyText).Style(s.FontSize(13), s.LineHeight(1.5), s.TextColor(palMuted(pal))).Selectable()
+					ui.Text(bodyText).Style(s.FontSize(13), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted)).Selectable()
 				})
 			})
 		}
@@ -307,9 +308,6 @@ func CollectTurnChangeRefs(turnMsgs []*state.ChatMessage) []*llm.FileChangeRef {
 	return refs
 }
 
-func palInk(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Ink })
-}
 func palMuted(r ui.Reader[theme.Palette]) func() s.Color {
 	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.InkMuted })
 }
@@ -319,12 +317,6 @@ func palFaint(r ui.Reader[theme.Palette]) func() s.Color {
 func palAccent(r ui.Reader[theme.Palette]) func() s.Color {
 	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Accent })
 }
-func palDanger(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Danger })
-}
-func palOk(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Ok })
-}
 func palLineSoft(r ui.Reader[theme.Palette]) func() s.Color {
 	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.LineSoft })
 }
@@ -333,21 +325,10 @@ func reducedReader(a *state.App, r ui.Reader[theme.Palette], extra bool) func() 
 	return func() bool { return extra || (a != nil && a.ReduceMotion()) || pr() }
 }
 
-func localeMsgsReader(c *ui.Context, fallback locales.Messages) func() locales.Messages {
+func localeMsgsReader() func() locales.Messages {
+	c := ui.Current()
 	return func() locales.Messages {
-		if c != nil {
-			return locales.In(c.Locale())
-		}
-		return fallback
-	}
-}
-
-func watchAppDomains(a *state.App, domains ...kit.UIDomain) {
-	if a == nil {
-		return
-	}
-	for _, d := range domains {
-		_ = a.Signals.Watch(d)
+		return locales.In(c.Locale())
 	}
 }
 

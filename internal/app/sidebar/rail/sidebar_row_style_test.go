@@ -10,7 +10,6 @@ import (
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
@@ -68,7 +67,7 @@ func TestSidebarRowStyleDecoratorRenderHoverAndHotDisable(t *testing.T) {
 			},
 		},
 		{
-			// 外部第三方插件沿用旧式 session_mark 文档（无 SessionMarkSpec）。
+			// 外部第三方插件统一通过 SessionMarkSpec 发布行装饰。
 			Owner:      "com.vendor.sync",
 			Generation: "g1",
 			Revision:   1,
@@ -76,10 +75,15 @@ func TestSidebarRowStyleDecoratorRenderHoverAndHotDisable(t *testing.T) {
 				SchemaVersion: uischema.SchemaVersion,
 				Slot:          uischema.SlotSessionMark,
 				ID:            "row:s-ext",
-				Badge:         "SYNC",
-				Icon:          "clock",
-				Tooltip:       "外部同步中",
-				Nodes:         []uischema.Node{{Kind: uischema.NodeBadge, Text: "sync", Tone: uischema.ToneInfo}},
+				SessionMark: &uischema.SessionMarkSpec{
+					Tone:              uischema.ToneInfo,
+					PillText:          "SYNC",
+					PillIcon:          "clock",
+					PillTooltip:       "外部同步中",
+					PillMono:          true,
+					HideLeadingStatus: true,
+					HideUpdatedAt:     true,
+				},
 			},
 		},
 	})
@@ -109,12 +113,11 @@ func TestSidebarRowStyleDecoratorRenderHoverAndHotDisable(t *testing.T) {
 		{Summary: a.Sessions[2]},
 		{Summary: a.Sessions[3]},
 	}
-	pal := kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(true, state.AccentPresets[0].Color, 0.5)
 	tester := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Box().Style(s.Width(280), s.Height(360), s.Padding(8)).Children(func() {
-				BuildSessionTreeNodes(a, h, "sess-", "", nodes, []string{"s-wait", "s-done", "s-ext", "s-idle"}, false, now)
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Box().Style(s.Width(280), s.Height(360), s.Padding(8)).Children(func() {
+			buildStaticSessionTreeNodes(a, h, "sess-", "", nodes, false, now)
 		})
 	}, 320, 400)
 	tester.SetLocale("zh-Hans")
@@ -145,7 +148,7 @@ func TestSidebarRowStyleDecoratorRenderHoverAndHotDisable(t *testing.T) {
 		t.Fatalf("移开悬停后应恢复显示待审批胶囊 01:43，实际文本=%q", tester.Texts())
 	}
 
-	// 3. 清空 PluginSurfaces（模拟停用插件）后无需手动通知 DomainPlugins 即立即回退原生样式，零残留胶囊。
+	// 3. 清空 PluginSurfaces（模拟停用插件）后无需手动推进插件信号即立即回退原生样式，零残留胶囊。
 	surfState.SetSurfaces(nil)
 	tester.Frame()
 	if tester.HasText("01:43") || tester.HasText("02:27") || tester.HasText("SYNC") {

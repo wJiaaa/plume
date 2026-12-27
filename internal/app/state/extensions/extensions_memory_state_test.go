@@ -5,7 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+
+	"plume/internal/core/commands/memory"
 )
 
 func TestResolveMemorySummarizeCapabilityThreeTiers(t *testing.T) {
@@ -101,5 +104,46 @@ func TestMemoryPreviewStateSummarizeLifecycle(t *testing.T) {
 	}
 	if st.LastUsage != usage || st.LastSummarizeError != "" {
 		t.Fatalf("unexpected usage/error after FinishSummarize: %+v", st)
+	}
+}
+
+func TestMemoryPreviewStateReactiveRevTransitions(t *testing.T) {
+	var st MemoryPreviewState
+	var revs []uint64
+	tt := ui.NewTester(func() {
+		ui.Watch(st.WatchHintRev, func(rev, _ uint64) {
+			revs = append(revs, rev)
+		})
+	}, 240, 120)
+	defer tt.Close()
+	tt.Frame()
+
+	ref := memory.MemoryFileRef{Kind: "learned", Path: "/repo/.plume/memory/learned.md"}
+	st.Show(ref, "项目经验", "content")
+	tt.Frame()
+	if !st.Open || st.Content != "content" || st.LoadError != "" || len(revs) != 2 || revs[1] != 1 {
+		t.Fatalf("Show 应单次推进 WatchHintRev: open=%v revs=%v", st.Open, revs)
+	}
+
+	st.ShowError(ref, "项目经验", "read failed")
+	tt.Frame()
+	if !st.Open || st.LoadError != "read failed" || len(revs) != 3 || revs[2] != 2 {
+		t.Fatalf("ShowError 应单次推进 WatchHintRev: open=%v err=%q revs=%v", st.Open, st.LoadError, revs)
+	}
+
+	st.Close()
+	tt.Frame()
+	if st.Open || st.LoadError != "" || len(revs) != 4 || revs[3] != 3 {
+		t.Fatalf("Close 应单次推进 WatchHintRev: open=%v err=%q revs=%v", st.Open, st.LoadError, revs)
+	}
+
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Fatalf("未追踪信号读取：%v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("构建期信号写入：%v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Fatalf("死监听：%v", got)
 	}
 }

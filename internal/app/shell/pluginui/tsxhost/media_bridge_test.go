@@ -155,7 +155,6 @@ export default function MediaImageRefDemo() {
 			return theme.Compute(darkSig.Get(), theme.AccentBlue, 0.5)
 		})
 		theme.Bind(pal)
-		theme.ApplyContext(pal.Peek())
 		ctrl.Render(spec, true)
 	}, 460, 220)
 	defer tt.Close()
@@ -336,9 +335,7 @@ export default function AnnotateView() {
 
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
-		theme.Bind(pal)
-		theme.BindPointerCursor(ui.NewSignal(true))
-		theme.ApplyContext(pal.Peek())
+		theme.Bind(pal, theme.AttachPointerCursor(ui.NewSignal(true)))
 		ctrl.Render(spec, true)
 	}, 640, 260)
 	defer tt.Close()

@@ -1,17 +1,14 @@
-// bind.go 实现每窗口零重建阅读排版 Profile 绑定（Bind / Reader / Peek）与局部预览作用域隔离（With）。
+// bind.go 实现基于 ui.ThemeKey 的每窗口零重建阅读排版 Profile 附着与读取（Attach / IsBound / Reader / Peek）。
+// 稳定 Reader 指针经由 theme.Bind / theme.BindNative / theme.ThemedBox 附着在 *ui.Theme 上，调节排版参数仅写内部信号，零全局锁且不触发窗口 SetThemes。
 package markdownstyle
 
 import (
-	"sync"
-	"sync/atomic"
-
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/tokens/theme"
 )
 
-type profileBinding struct {
-	id     uint64
-	reader ui.Reader[Profile]
-}
+var profileKey = ui.NewThemeKey[ui.Reader[Profile]]()
 
 type staticProfileReader struct {
 	p Profile
@@ -20,88 +17,35 @@ type staticProfileReader struct {
 func (r staticProfileReader) Get() Profile  { return r.p }
 func (r staticProfileReader) Peek() Profile { return r.p }
 
-var (
-	bindMu      sync.RWMutex
-	bindings    = map[*ui.Context]profileBinding{}
-	bindSeq     atomic.Uint64
-	scopedStack []ui.Reader[Profile]
-)
-
-func safeContext() (c *ui.Context) {
-	defer func() {
-		if recover() != nil {
-			c = nil
-		}
-	}()
-	return ui.Current()
-}
-
 // StaticReader 返回固定 Profile 的只读读取器，供单测或独立预览舞台注入。
 func StaticReader(p Profile) ui.Reader[Profile] {
 	return staticProfileReader{p: p}
 }
 
-// Bind 将当前窗口的响应式阅读排版 Profile 读取器绑定至当前 ui.Context；卸载时按绑定身份安全清理。
-func Bind(r ui.Reader[Profile]) {
-	c := safeContext()
-	if c == nil || r == nil {
-		return
-	}
-	id := bindSeq.Add(1)
-	bindMu.Lock()
-	bindings[c] = profileBinding{id: id, reader: r}
-	bindMu.Unlock()
-	ui.OnCleanup(func() {
-		bindMu.Lock()
-		if cur, ok := bindings[c]; ok && cur.id == id {
-			delete(bindings, c)
+// Attach 返回将稳定阅读排版 Profile 读取器 r 附着到 *ui.Theme 的装饰器，
+// 供 theme.Bind / theme.BindNative / theme.ThemedBox 一次性挂载，后续排版参数变化仅写 Reader 内信号、绝不触发 SetThemes。
+func Attach(r ui.Reader[Profile]) func(*ui.Theme) *ui.Theme {
+	return func(base *ui.Theme) *ui.Theme {
+		if base == nil || r == nil {
+			return base
 		}
-		bindMu.Unlock()
-	})
+		return profileKey.With(base, r)
+	}
 }
 
-// With 在同步视图构建子树内临时覆写阅读排版读取器，供设置页预览舞台隔离使用。
-func With(r ui.Reader[Profile], fn func()) {
-	if fn == nil {
-		return
-	}
-	if r == nil {
-		fn()
-		return
-	}
-	scopedStack = append(scopedStack, r)
-	defer func() {
-		scopedStack = scopedStack[:len(scopedStack)-1]
-	}()
-	fn()
-}
-
-// IsBound 报告当前作用域或窗口是否已显式绑定了阅读排版 Profile 读取器。
+// IsBound 报告当前作用域或窗口主题是否已显式附着阅读排版 Profile 读取器。
 func IsBound() bool {
-	if len(scopedStack) > 0 {
-		return true
-	}
-	if c := safeContext(); c != nil {
-		bindMu.RLock()
-		_, ok := bindings[c]
-		bindMu.RUnlock()
-		return ok
+	if c := theme.TryCurrentUI(); c != nil {
+		r, ok := profileKey.Lookup(ui.Untrack(c.Theme))
+		return ok && r != nil
 	}
 	return false
 }
 
-// Reader 返回当前局部作用域或窗口绑定的 Profile 读取器；未绑定时返回默认「通透」方案读取器。
+// Reader 返回当前局部 ui.Themed 作用域或窗口主题附着的 Profile 读取器；未绑定时返回默认「通透」方案读取器。
 func Reader() ui.Reader[Profile] {
-	if n := len(scopedStack); n > 0 {
-		return scopedStack[n-1]
-	}
-	if c := safeContext(); c != nil {
-		bindMu.RLock()
-		b, ok := bindings[c]
-		bindMu.RUnlock()
-		if ok && b.reader != nil {
-			return b.reader
-		}
+	if r, ok := profileKey.Lookup(ui.Untrack(ui.Current().Theme)); ok && r != nil {
+		return r
 	}
 	return staticProfileReader{p: DefaultProfile()}
 }

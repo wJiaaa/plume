@@ -1,5 +1,5 @@
 // preview.go 实现「设置 › 阅读排版」上半区实时隔离 Markdown 预览舞台：
-// 支持浅/深画布切换与 3 种场景（密集代码 / 长文文档 / 代码块），通过 markdownstyle.With 零重建联动草稿参数。
+// 支持浅/深画布切换与 3 种场景（密集代码 / 长文文档 / 代码块），通过 theme.ThemedBox + markdownstyle.Attach 零重建联动草稿参数。
 package reading
 
 import (
@@ -18,7 +18,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildPreviewStage(m locales.Messages, st *State) {
+func buildPreviewStage(st *State) {
 	outerR := theme.Reader()
 	ui.Column().Key("reading-preview-stage").Style(
 		s.Width(s.Fill), s.Padding(14, 18, 12, 18), s.Gap(10),
@@ -27,18 +27,17 @@ func buildPreviewStage(m locales.Messages, st *State) {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(8)).Children(func() {
 			scenes := []struct {
 				id    previewScene
-				label string
+				label func() string
 			}{
-				{sceneDense, m.SettingsReadingPreviewSceneDense()},
-				{sceneDoc, m.SettingsReadingPreviewSceneDoc()},
-				{sceneCode, m.SettingsReadingPreviewSceneCode()},
+				{sceneDense, locales.SettingsReadingPreviewSceneDense},
+				{sceneDoc, locales.SettingsReadingPreviewSceneDoc},
+				{sceneCode, locales.SettingsReadingPreviewSceneCode},
 			}
 			sceneOpts := make([]form.SegmentedOption, len(scenes))
 			for i, sc := range scenes {
-				lbl := sc.label
 				sceneOpts[i] = form.SegmentedOption{
 					Key:   string(sc.id),
-					Label: func() string { return lbl },
+					Label: sc.label,
 				}
 			}
 			form.SegmentedWithSpec(form.SegmentedSpec{
@@ -62,7 +61,7 @@ func buildPreviewStage(m locales.Messages, st *State) {
 				},
 			})
 			ui.Spacer()
-			buildPreviewThemeToggle(m, st)
+			buildPreviewThemeToggle(st)
 		})
 
 		// 独立预览画布：同明暗态沿用当前色板（支持直接检视当前皮肤），异明暗态构造对照色板。
@@ -85,26 +84,22 @@ func buildPreviewStage(m locales.Messages, st *State) {
 			if (pal.DarkMix >= 0.5) != ck.dark {
 				pal = theme.Compute(ck.dark, outer.Accent, 0.55)
 			}
-			theme.With(pal, func() {
-				markdownstyle.With(st.previewProfSig, func() {
-					buildPreviewCanvas(m, st)
-				})
-			})
+			theme.ThemedBox(pal, func() {
+				buildPreviewCanvas(st)
+			}, markdownstyle.Attach(st.previewProfSig)).Style(s.Width(s.Fill), s.Background(s.Transparent))
 		})
 	})
 }
 
-func buildPreviewThemeToggle(m locales.Messages, st *State) {
-	lightLabel := m.SettingsReadingPreviewLight()
-	darkLabel := m.SettingsReadingPreviewDark()
+func buildPreviewThemeToggle(st *State) {
 	form.SegmentedWithSpec(form.SegmentedSpec{
 		Key:              "reading-preview-mode",
 		ItemKeyPrefix:    "reading-preview-",
 		Compact:          true,
 		AccentActiveIcon: true,
 		Options: []form.SegmentedOption{
-			{Key: "light", Label: func() string { return lightLabel }, Icon: icons.Sun},
-			{Key: "dark", Label: func() string { return darkLabel }, Icon: icons.Moon},
+			{Key: "light", Label: locales.SettingsReadingPreviewLight, Icon: icons.Sun},
+			{Key: "dark", Label: locales.SettingsReadingPreviewDark, Icon: icons.Moon},
 		},
 		ReadIndex: func() int {
 			if st.previewDarkSig.Get() {
@@ -120,16 +115,16 @@ func buildPreviewThemeToggle(m locales.Messages, st *State) {
 
 const readingPreviewCardHeight float32 = 228
 
-func buildPreviewCanvas(m locales.Messages, st *State) {
+func buildPreviewCanvas(st *State) {
 	r := theme.Reader()
 	sampleReader := func() string {
 		switch st.previewSceneSig.Get() {
 		case sceneDoc:
-			return m.SettingsReadingSampleDoc()
+			return locales.SettingsReadingSampleDoc()
 		case sceneCode:
-			return m.SettingsReadingSampleCode()
+			return locales.SettingsReadingSampleCode()
 		default:
-			return m.SettingsReadingSampleDense()
+			return locales.SettingsReadingSampleDense()
 		}
 	}
 	// 切换场景时复位预览滚动条到顶部，跳过首帧避免触发 MyGo OwnedWrites。
@@ -294,7 +289,7 @@ func previewMarkdownTheme(st *State, r ui.Reader[theme.Palette], prof markdownst
 
 func buildPreviewCodeBlock(st *State, r ui.Reader[theme.Palette], cb *markdown.CodeBlockView) {
 	lang := strings.TrimSpace(cb.Language)
-	cs := st.readCodeStyle()
+	cs := ui.Untrack(st.readCodeStyle)
 	readSurf := func() (theme.Palette, markdownstyle.Profile, markdownstyle.CodeSurface) {
 		cur := r.Get()
 		prof := st.previewProfSig.Get()
@@ -344,15 +339,13 @@ func buildPreviewCodeBlock(st *State, r ui.Reader[theme.Palette], cb *markdown.C
 				}),
 			).Children(func() {
 				ui.Show(func() bool { return st.previewProfSig.Get().Params.CodeStyle == markdownstyle.CodeTerminal }, func() {
-					dot := func(pick func(theme.Palette) s.Color) {
-						ui.Box().Style(s.Width(6), s.Height(6), s.Radius(999), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color {
-							return pick(cur).Alpha(0.75)
-						})))
+					dot := func(col s.Color) {
+						ui.Box().Style(s.Width(6), s.Height(6), s.Radius(999), s.Background(col.Alpha(0.75)))
 					}
 					ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-						dot(func(cur theme.Palette) s.Color { return cur.Danger })
-						dot(func(cur theme.Palette) s.Color { return cur.Warning })
-						dot(func(cur theme.Palette) s.Color { return cur.Ok })
+						dot(s.Palette.Danger)
+						dot(s.Palette.Warning)
+						dot(s.Palette.Success)
 					})
 				})
 				ui.Text(func() string {
@@ -363,11 +356,11 @@ func buildPreviewCodeBlock(st *State, r ui.Reader[theme.Palette], cb *markdown.C
 						return "terminal"
 					}
 					return ""
-				}).Style(s.Font(cs.Font), s.FontSize(11), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+				}).Style(s.Font(cs.Font), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 				ui.Spacer()
 				ui.Icon(icons.Copy).Style(
 					s.Width(12), s.Height(12), s.NoShrink(true),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted.Alpha(0.55) })),
+					s.TextColor(s.Palette.TextMuted.Alpha(0.55)),
 				)
 			})
 			ui.Show(func() bool { return st.previewProfSig.Get().Params.CodeStyle != markdownstyle.CodeBorderless }, func() {

@@ -58,7 +58,7 @@ func (p *testAvailabilitySlots) pluginSlotsHost() PluginSlotsHost {
 			}
 			return false
 		},
-		BuildPluginPanelBody: func(_ locales.Messages, req stateplugins.PanelBodyReq) {
+		BuildPluginPanelBody: func(req stateplugins.PanelBodyReq) {
 			ui.Column().Key(fmt.Sprintf("avail-body-%d", req.TabID)).Style(
 				s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center),
 			).Children(func() {
@@ -79,7 +79,7 @@ func (p *testAvailabilitySlots) pluginSlotsHost() PluginSlotsHost {
 			p.confirmFn = confirmClose
 			return true
 		},
-		BuildPluginPanelOverlays: func(_ locales.Messages) {
+		BuildPluginPanelOverlays: func() {
 			if p.interceptedTabID != 0 {
 				p.overlayRendered++
 				ui.Text("confirm-overlay-visible").Style(s.FontSize(12), s.TextColor(theme.Peek().Ink))
@@ -116,7 +116,7 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	projDir := t.TempDir()
 	a := &state.App{
 		DataDir:  t.TempDir(),
-		Prefs:    state.Preferences{PanelWidth: 420},
+		Prefs:    state.NewPrefsStore(state.Preferences{PanelWidth: 420}),
 		Projects: []project.Project{{ID: "p1", Name: "Demo", Path: projDir}},
 		Sessions: []session.Summary{
 			{ID: "s-noproj", Title: "散聊"},
@@ -133,7 +133,7 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 		t.Fatal("打开草稿开始页失败")
 	}
 
-	p := kit.PlumePalette(true, state.AccentPresets[0].Color, 1.0)
+	p := theme.Compute(true, state.AccentPresets[0].Color, 1.0)
 	localeReady := ui.NewSignal(false)
 	tester := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(p))
@@ -181,8 +181,9 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	}
 
 	// 2. 新对话 + 已选项目（Session=false, CWD=projDir）：新增展示 Git，其余需会话面板与已改弹窗的换肤工坊仍隐藏。
-	a.Prefs.SelectedProjectID = "p1"
-	a.Signals.Notify(kit.DomainPanel)
+	a.Prefs.SetSelectedProjectID("p1")
+	a.PanelSignals().BumpFrame()
+	a.PanelSignals().BumpTabMeta()
 	tester.Frame()
 	for _, shown := range []string{"Git", "终端"} {
 		if !tester.HasText(shown) {
@@ -199,11 +200,13 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	}
 
 	// 3. 已有无项目会话（Session=true, CWD=""）：展示终端/后台任务/侧边聊天/子 Agent；Git、项目文件与换肤工坊隐藏。
-	a.Prefs.SelectedProjectID = ""
-	a.CurrentID = "s-noproj"
+	a.Prefs.SetSelectedProjectID("")
+	a.CommitActiveSession("s-noproj")
+	a.SyncStageNav()
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-noproj"})
 	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpFrame()
+	a.PanelSignals().BumpTabMeta()
 	tester.Frame()
 	for _, shown := range []string{"终端", "后台任务", "侧边聊天", "子 Agent"} {
 		if !tester.HasText(shown) {
@@ -217,10 +220,12 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	}
 
 	// 4. 已有项目会话（Session=true, CWD=projDir）：全部 6 个侧边面板均可用，换肤工坊已改为弹窗不再出现在侧边面板目录。
-	a.CurrentID = "s-proj"
+	a.CommitActiveSession("s-proj")
+	a.SyncStageNav()
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-proj"})
 	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpFrame()
+	a.PanelSignals().BumpTabMeta()
 	tester.Frame()
 	for _, shown := range []string{"Git", "项目文件", "终端", "后台任务", "侧边聊天", "子 Agent"} {
 		if !tester.HasText(shown) {
@@ -237,7 +242,8 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 		t.Fatalf("期望打开 side-chat 顶层标签，实际=%+v ok=%v", sideTab, ok)
 	}
 	plug.metaByTab[sideTab.ID] = stateplugins.PanelTabMeta{Title: "排查接口耗时", Unread: true}
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpFrame()
+	a.PanelSignals().BumpTabMeta()
 	tester.Frame()
 	if dir := os.Getenv("PLUME_DUMP_VISUAL_DIR"); dir != "" {
 		dumpPNG(t, filepath.Join(dir, "panel_header_toplevel_sidechat_unread.png"), tester.Image())

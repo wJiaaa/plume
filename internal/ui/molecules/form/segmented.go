@@ -211,7 +211,6 @@ func SegmentedWithSpec(spec SegmentedSpec) ui.Element {
 					}
 				})
 			}
-			primitive.ApplyFocusRing(seg, primitive.FocusRingSpec{})
 			if opt.Label != nil {
 				seg.Label(opt.Label)
 			} else {

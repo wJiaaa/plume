@@ -12,10 +12,10 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
@@ -38,15 +38,19 @@ type alwaysAllowDialog struct {
 }
 
 func (h *Host) alwaysAllowDialog() *alwaysAllowDialog {
+	if h == nil {
+		return nil
+	}
 	if h.alwaysAllow == nil {
 		h.alwaysAllow = &alwaysAllowDialog{open: ui.NewSignal(false), confirm: ui.NewSignal(false)}
 	}
 	return h.alwaysAllow
 }
 
-// alwaysAllowOpen 报告管理弹窗是否打开，供设置弹窗判断 Escape 与外侧点击该交给谁。
+// alwaysAllowOpen 响应式报告管理弹窗是否打开，供设置弹窗 Esc/外侧点击与主窗模态聚合共享。
 func (h *Host) alwaysAllowOpen() bool {
-	return h.alwaysAllow != nil && h.alwaysAllow.open.Peek()
+	dlg := h.alwaysAllowDialog()
+	return dlg != nil && dlg.open.Get()
 }
 
 // closeAlwaysAllow 关掉管理弹窗与确认框；离开常规页或关闭设置时调用，避免回来时弹窗自己冒出来。
@@ -89,7 +93,8 @@ func (v grantView) matches(query string) bool {
 }
 
 // describeGrant 把授权主题翻成人话；认不出的主题原样显示在「其他」里，保证新类型不会凭空消失。
-func describeGrant(m locales.Messages, g agent.AlwaysAllowGrant, owner string) grantView {
+func describeGrant(locale string, g agent.AlwaysAllowGrant, owner string) grantView {
+	m := locales.In(locale)
 	subject := strings.TrimSpace(g.Subject)
 	v := grantView{grant: g, kind: grantOther, icon: icons.Lock, title: g.Subject, owner: owner}
 	if origin, ok := strings.CutPrefix(subject, "browser:site:"); ok {
@@ -108,7 +113,7 @@ func describeGrant(m locales.Messages, g agent.AlwaysAllowGrant, owner string) g
 		if cwd, cmd, scoped := splitScopedBashSubject(rest); scoped {
 			normCmd := strings.Join(strings.Fields(cmd), " ")
 			v.title = normCmd
-			v.detail = middleEllipsis(kit.ShortenHomePath(cwd), alwaysAllowPathRunes)
+			v.detail = middleEllipsis(display.ShortPath(cwd, 0), alwaysAllowPathRunes)
 			v.full = m.SettingsAlwaysAllowBashScoped(cwd, normCmd)
 		} else {
 			v.title = strings.Join(strings.Fields(rest), " ")
@@ -174,7 +179,7 @@ func (v *grantView) setPath(verb func(string) string, path string, icon *ui.SVG)
 		name = path
 	}
 	v.kind, v.icon, v.title = grantFile, icon, verb(name)
-	v.detail, v.full = middleEllipsis(kit.ShortenHomePath(path), alwaysAllowPathRunes), path
+	v.detail, v.full = middleEllipsis(display.ShortPath(path, 0), alwaysAllowPathRunes), path
 }
 
 // splitScopedBashSubject 拆解收敛后的 bash:<canonical-cwd>:<normalized-exact-command> 授权键；
@@ -227,13 +232,15 @@ func middleEllipsis(text string, limit int) string {
 	return string(runes[:head]) + "…" + string(runes[len(runes)-tail:])
 }
 
-// alwaysAllowOwnerNamer 说明一条授权给了谁；插件目录只在第一次用到时查。
+// alwaysAllowOwnerResolver 说明一条授权给了谁；按语言懒缓存插件目录显示名。
 // 因为用户分不清核心与内置工具这两种叫法，所以 Plume 自带的能力统一叫「Plume」；
 // MCP 授权实际给的是外部服务器，所以写出服务器名，插件则用插件目录里的显示名。
 // 命名空间是落盘在 always_allow.json 里的协议值（见 approval.PluginTools、ext.PluginMCP），不会改名。
-func (a *view) alwaysAllowOwnerNamer(m locales.Messages) func(agent.AlwaysAllowGrant) string {
+func (a *view) alwaysAllowOwnerResolver() func(locale string, g agent.AlwaysAllowGrant) string {
+	var cachedLocale string
 	var names map[string]string
-	return func(g agent.AlwaysAllowGrant) string {
+	return func(locale string, g agent.AlwaysAllowGrant) string {
+		m := locales.In(locale)
 		ns := g.Plugin
 		switch ns {
 		case "", "plume.tools":
@@ -244,9 +251,10 @@ func (a *view) alwaysAllowOwnerNamer(m locales.Messages) func(agent.AlwaysAllowG
 			}
 			return m.SettingsAlwaysAllowMcpOwner()
 		}
-		if names == nil {
+		if names == nil || cachedLocale != locale {
+			cachedLocale = locale
 			names = map[string]string{}
-			for _, p := range a.pluginCatalog(m) {
+			for _, p := range a.pluginCatalog(locale) {
 				names[p.ID] = p.Name
 				for _, e := range p.Engines {
 					if p.Name != "" && e.DisplayName != "" {
@@ -282,28 +290,28 @@ func (a *view) changeAlwaysAllow(apply func(*agent.AlwaysAllowStore) error) bool
 		// 因为只抛系统错误原文时用户看不出撤销到底成没成，所以先说清没撤成、改动没保存，再附上原因。
 		a.app.PushToast(ui.Toast{Title: locales.SettingsAlwaysAllowSaveFailed(err.Error()), Type: "error"})
 	}
-	a.app.SyncSettingsSignals()
-	a.app.Signals.Notify(kit.DomainSettings)
+	a.app.Settings.BumpAlwaysAllowRev()
 	return err == nil
 }
 
 // buildAlwaysAllowRow 在常规页只放一行摘要：记住了几项、点「管理」打开完整清单。
-func (a *view) buildAlwaysAllowRow(m locales.Messages) {
-	ss := a.app.SettingsSignals()
+func (a *view) buildAlwaysAllowRow() {
+	c := ui.Current()
 	count := func() int {
-		_ = ss.AlwaysAllowRev.Get()
+		_ = a.app.Settings.WatchAlwaysAllowRev()
 		return len(a.alwaysAllowGrants())
 	}
-	table.ReactiveSettingRowWithIcon(icons.Lock, m.SettingsAlwaysAllowTitle, func() string {
+	table.SettingRow(icons.Lock, locales.SettingsAlwaysAllowTitle, func() string {
+		loc := locales.In(c.Locale())
 		if n := count(); n > 0 {
-			return m.SettingsAlwaysAllowCount(n)
+			return loc.SettingsAlwaysAllowCount(n)
 		}
-		return m.SettingsAlwaysAllowEmpty()
+		return loc.SettingsAlwaysAllowEmpty()
 	}, func() {
 		ui.Show(func() bool { return count() > 0 }, func() {
 			action.Button(action.ButtonSpec{
 				Key:     "set-always-allow-manage",
-				Label:   m.SettingsAlwaysAllowManage,
+				Label:   locales.SettingsAlwaysAllowManage,
 				Tone:    action.ToneOutline,
 				Size:    action.SizeSM,
 				OnClick: func() { a.host.alwaysAllowDialog().open.Set(true) },
@@ -313,11 +321,11 @@ func (a *view) buildAlwaysAllowRow(m locales.Messages) {
 }
 
 // buildAlwaysAllowOverlays 挂载管理弹窗与「全部撤销」确认框，由设置子浮层总入口在常规页打开时调用。
-func (a *view) buildAlwaysAllowOverlays(m locales.Messages) {
+func (a *view) buildAlwaysAllowOverlays() {
+	c := ui.Current()
 	dlg := a.host.alwaysAllowDialog()
-	ss := a.app.SettingsSignals()
 	count := func() int {
-		_ = ss.AlwaysAllowRev.Get()
+		_ = a.app.Settings.WatchAlwaysAllowRev()
 		return len(a.alwaysAllowGrants())
 	}
 	// 确认框开着时名单被别处清空（如审批卡上撤销了最后一条），就收起确认框，不显示「撤销全部 0 项」，
@@ -328,21 +336,21 @@ func (a *view) buildAlwaysAllowOverlays(m locales.Messages) {
 		}
 	})
 	ui.Show(dlg.open.Get, func() {
-		a.buildAlwaysAllowDialog(m, dlg)
+		a.buildAlwaysAllowDialog(dlg)
 	})
 	ui.Show(func() bool { return dlg.open.Get() && dlg.confirm.Get() && count() > 0 }, func() {
-		ui.DynamicOn(ss.AlwaysAllowRev.Get, func(uint64) {
+		ui.DynamicOn(a.app.Settings.WatchAlwaysAllowRev, func(uint64) {
 			countNow := len(a.alwaysAllowGrants())
 			overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 				BackdropKey:  "always-allow-clear-backdrop",
 				DialogKey:    "always-allow-clear-confirm",
 				Icon:         icons.Lock,
-				Title:        func() string { return m.SettingsAlwaysAllowClearTitle(countNow) },
-				Detail:       m.SettingsAlwaysAllowClearDetail,
+				Title:        func() string { return locales.In(c.Locale()).SettingsAlwaysAllowClearTitle(countNow) },
+				Detail:       locales.SettingsAlwaysAllowClearDetail,
 				CancelKey:    "always-allow-clear-cancel",
-				CancelLabel:  m.CommonCancel,
+				CancelLabel:  locales.CommonCancel,
 				ConfirmKey:   "always-allow-clear-ok",
-				ConfirmLabel: m.SettingsAlwaysAllowClear,
+				ConfirmLabel: locales.SettingsAlwaysAllowClear,
 				ConfirmTone:  overlay.DialogToneDanger,
 				OnCancel:     func() { dlg.confirm.Set(false) },
 				OnConfirm: func() {
@@ -358,15 +366,12 @@ func (a *view) buildAlwaysAllowOverlays(m locales.Messages) {
 	})
 }
 
-func (a *view) buildAlwaysAllowDialog(m locales.Messages, dlg *alwaysAllowDialog) {
-	ss := a.app.SettingsSignals()
+func (a *view) buildAlwaysAllowDialog(dlg *alwaysAllowDialog) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	iconMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted })
 	query := ui.NewSignal("")
 	total := func() int {
-		_ = ss.AlwaysAllowRev.Get()
+		_ = a.app.Settings.WatchAlwaysAllowRev()
 		return len(a.alwaysAllowGrants())
 	}
 	type listKey struct {
@@ -394,7 +399,7 @@ func (a *view) buildAlwaysAllowDialog(m locales.Messages, dlg *alwaysAllowDialog
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		BackdropKey: "always-allow-backdrop",
 		DialogKey:   "always-allow-dialog",
-		Label:       m.SettingsAlwaysAllowTitle,
+		Label:       locales.SettingsAlwaysAllowTitle,
 		Width:       560,
 		BlockClose:  dlg.confirm.Peek,
 		OnClose:     a.host.closeAlwaysAllow,
@@ -403,9 +408,9 @@ func (a *view) buildAlwaysAllowDialog(m locales.Messages, dlg *alwaysAllowDialog
 				ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(theme.Space4)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 						ui.Icon(icons.Lock).Style(s.Width(16), s.Height(16), s.TextColor(iconMuted), s.NoShrink(true))
-						ui.Text(m.SettingsAlwaysAllowTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+						ui.Text(locales.SettingsAlwaysAllowTitle).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 					})
-					ui.Text(m.SettingsAlwaysAllowDetail()).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(inkMuted))
+					ui.Text(locales.SettingsAlwaysAllowDetail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(s.Palette.TextMuted))
 				})
 				ui.Show(func() bool {
 					if query.Get() != "" || total() >= alwaysAllowSearchMin {
@@ -420,26 +425,29 @@ func (a *view) buildAlwaysAllowDialog(m locales.Messages, dlg *alwaysAllowDialog
 							InputKey:    "always-allow-search-input",
 							ClearKey:    "always-allow-search-clear",
 							Query:       query,
-							Label:       m.SettingsAlwaysAllowSearch(),
-							Placeholder: m.SettingsAlwaysAllowSearch(),
-							ClearLabel:  m.CommonClearSearch,
+							Label:       locales.SettingsAlwaysAllowSearch,
+							Placeholder: locales.SettingsAlwaysAllowSearch,
+							ClearLabel:  locales.CommonClearSearch,
 						})
 					})
 				})
 				// 因为摘要写着记住了几项，弹窗却只露出一部分时用户不知道还能往下翻，
 				// 所以窗口够高就把列表放到 560 高一次看完；放不下时常显滚动条并上下渐隐，提示还有内容。
 				listView = layout.NativeScroll("always-allow-scroll", scroll, layout.NativeScrollOptions{
-					MinHeight: 96, MaxHeight: 560, Grow: true, Shrink: true, Label: m.SettingsAlwaysAllowTitle(),
+					MinHeight: 96, MaxHeight: 560, Grow: true, Shrink: true,
 					AlwaysShowBar:  true,
 					EdgeFadeColor:  theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Float }),
 					EdgeFadeHeight: 20,
+					OnScrollElement: func(sc ui.Element) {
+						sc.Label(locales.SettingsAlwaysAllowTitle)
+					},
 				}, func() {
 					ui.Column().Key("always-allow-list").Style(s.Width(s.Fill), s.MinHeight(func() s.Length { return s.Px(floor.Get()) })).Children(func() {
 						// 插件目录可能在弹窗打开后才加载完，归属名要跟着从命名空间换成显示名。
 						ui.DynamicOn(func() listKey {
-							return listKey{rev: ss.AlwaysAllowRev.Get(), plugins: a.app.Signals.Watch(kit.DomainPlugins), query: query.Get()}
+							return listKey{rev: a.app.Settings.WatchAlwaysAllowRev(), plugins: a.app.PluginsSignals().WatchCatalog(), query: query.Get()}
 						}, func(k listKey) {
-							a.buildAlwaysAllowList(m, k.query, holdHeight)
+							a.buildAlwaysAllowList(k.query, holdHeight)
 						})
 					})
 				})
@@ -455,32 +463,33 @@ func (a *view) buildAlwaysAllowDialog(m locales.Messages, dlg *alwaysAllowDialog
 					ui.Show(func() bool { return total() > 0 }, func() {
 						action.Button(action.ButtonSpec{
 							Key:     "always-allow-clear",
-							Label:   m.SettingsAlwaysAllowClear,
+							Label:   locales.SettingsAlwaysAllowClear,
 							Tone:    action.ToneDangerOutline,
 							Size:    action.SizeXL,
 							OnClick: func() { dlg.confirm.Set(true) },
 						})
 					})
 					ui.Spacer()
-					overlay.DialogActionButton("always-allow-done", m.CommonDone(), overlay.DialogTonePrimary, false, a.host.closeAlwaysAllow)
+					overlay.DialogActionButton("always-allow-done", locales.CommonDone, overlay.DialogTonePrimary, false, a.host.closeAlwaysAllow)
 				})
 			})
 		},
 	})
 }
 
-func (a *view) buildAlwaysAllowList(m locales.Messages, query string, hold func()) {
+func (a *view) buildAlwaysAllowList(query string, hold func()) {
+	c := ui.Current()
 	r := theme.Reader()
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	grants := a.alwaysAllowGrants()
-	ownerName := a.alwaysAllowOwnerNamer(m)
+	ownerName := a.alwaysAllowOwnerResolver()
+	filterLoc := ui.Untrack(c.Locale)
 	q := strings.ToLower(strings.TrimSpace(query))
 	var groups [grantKinds][]grantView
 	matched := 0
 	// 因为 List 按记住的先后返回，而刚点过「以后不再问」的那条最可能要找，所以倒序把新的排前面。
 	for i := len(grants) - 1; i >= 0; i-- {
-		v := describeGrant(m, grants[i], ownerName(grants[i]))
+		v := describeGrant(filterLoc, grants[i], ownerName(filterLoc, grants[i]))
 		if q != "" && !v.matches(q) {
 			continue
 		}
@@ -488,19 +497,22 @@ func (a *view) buildAlwaysAllowList(m locales.Messages, query string, hold func(
 		matched++
 	}
 	if matched == 0 {
-		empty := m.SettingsAlwaysAllowNone()
-		if len(grants) > 0 {
-			empty = m.SettingsAlwaysAllowNoMatch()
-		}
+		hasGrants := len(grants) > 0
 		// 因为列表高度在搜索时被保住，所以空状态撑满这块区域并居中，不贴在顶上留一大片空白。
 		ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Padding(theme.Space24, 0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			ui.Text(empty).Style(s.FontSize(theme.FontSmall), s.TextColor(inkMuted))
+			ui.Text(func() string {
+				loc := locales.In(c.Locale())
+				if hasGrants {
+					return loc.SettingsAlwaysAllowNoMatch()
+				}
+				return loc.SettingsAlwaysAllowNone()
+			}).Style(s.FontSize(theme.FontSmall), s.TextColor(s.Palette.TextMuted))
 		})
 		return
 	}
-	titles := [grantKinds]string{
-		m.SettingsAlwaysAllowGroupSites(), m.SettingsAlwaysAllowGroupFiles(),
-		m.SettingsAlwaysAllowGroupCommands(), m.SettingsAlwaysAllowGroupOther(),
+	titles := [grantKinds]func() string{
+		locales.SettingsAlwaysAllowGroupSites, locales.SettingsAlwaysAllowGroupFiles,
+		locales.SettingsAlwaysAllowGroupCommands, locales.SettingsAlwaysAllowGroupOther,
 	}
 	ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space16), s.Padding(theme.Space4, 0)).Children(func() {
 		for kind, items := range groups {
@@ -509,23 +521,24 @@ func (a *view) buildAlwaysAllowList(m locales.Messages, query string, hold func(
 			}
 			ui.Column().Key("always-allow-group-"+strconv.Itoa(kind)).Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Padding(0, theme.Space4, theme.Space4, theme.Space4)).Children(func() {
-					ui.Text(titles[kind]).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(inkMuted))
+					ui.Text(titles[kind]).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.TextMuted))
 					ui.Text(strconv.Itoa(len(items))).Style(s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(inkFaint))
 				})
 				// 行键取授权本身（插件 + 主题），撤销一条后下一条不会顶替它的键，串用悬停与提示状态。
 				for _, v := range items {
-					a.buildAlwaysAllowItem(m, "always-allow-item-"+v.grant.Plugin+"\x00"+v.grant.Subject, v, hold)
+					a.buildAlwaysAllowItem("always-allow-item-"+v.grant.Plugin+"\x00"+v.grant.Subject, v, ownerName, hold)
 				}
 			})
 		}
 	})
 }
 
-func (a *view) buildAlwaysAllowItem(m locales.Messages, key string, v grantView, hold func()) {
+func (a *view) buildAlwaysAllowItem(key string, v grantView, ownerName func(string, agent.AlwaysAllowGrant) string, hold func()) {
+	c := ui.Current()
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	iconMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted })
+	grant := v.grant
 	ui.Row().Key(key).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12), s.Padding(theme.Space6, theme.Space4)).Children(func() {
 		ui.Box().Style(
 			s.Width(28), s.Height(28), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
@@ -535,10 +548,14 @@ func (a *view) buildAlwaysAllowItem(m locales.Messages, key string, v grantView,
 		})
 		text := ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(2))
 		if v.full != "" {
-			theme.AttachTooltip(text, v.full, theme.TooltipTop)
+			theme.AttachTooltip(text, func() string {
+				return describeGrant(c.Locale(), grant, "").full
+			}, theme.TooltipTop)
 		}
 		text.Children(func() {
-			title := ui.Text(v.title).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"))
+			title := ui.Text(func() string {
+				return describeGrant(c.Locale(), grant, "").title
+			}).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Ellipsis("…"))
 			if v.mono {
 				title.Style(s.Font("monospace"), s.FontSize(theme.FontSmall))
 			}
@@ -546,18 +563,21 @@ func (a *view) buildAlwaysAllowItem(m locales.Messages, key string, v grantView,
 			ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center)).Children(func() {
 				caption := s.Of(s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true))
 				if v.detail == "" {
-					ui.Text(v.owner).Style(caption, s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
+					ui.Text(func() string {
+						return ownerName(c.Locale(), grant)
+					}).Style(caption, s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
 					return
 				}
 				ui.Text(v.detail).Style(caption, s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
 				// 超长的插件名或 MCP 服务名最多占六成宽，免得把位置挤没、顶到「撤销」按钮。
-				ui.Text(" · "+v.owner).Style(caption, s.NoShrink(true), s.MaxWidth(s.Percent(60)), s.Ellipsis("…"))
+				ui.Text(func() string {
+					return " · " + ownerName(c.Locale(), grant)
+				}).Style(caption, s.NoShrink(true), s.MaxWidth(s.Percent(60)), s.Ellipsis("…"))
 			})
 		})
-		grant := v.grant
 		action.Button(action.ButtonSpec{
 			Key:   key + "-revoke",
-			Label: m.SettingsAlwaysAllowRevoke,
+			Label: locales.SettingsAlwaysAllowRevoke,
 			Tone:  action.ToneGhost,
 			Size:  action.SizeSM,
 			OnClick: func() {

@@ -67,10 +67,10 @@ func (st *settingsState) buildAgentEditorDialog(
 			).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(theme.Space4)).Children(func() {
 					ui.Text(titleFn).Style(
-						s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(settingsInk(r)),
+						s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text),
 					)
 					ui.Text(subtitleFn).Style(
-						s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(settingsMuted(r)),
+						s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted),
 					)
 				})
 				layout.NativeScroll(
@@ -78,7 +78,7 @@ func (st *settingsState) buildAgentEditorDialog(
 					layout.NativeScrollOptions{TopInset: 4, BottomInset: func() float32 { return 4 }},
 					func() { st.buildEditorFields(r, readSM, readReduced, ed, editing, tools) },
 				)
-				st.buildEditorFooter(r, readSM, ed, editing, submit)
+				st.buildEditorFooter(readSM, ed, editing, submit)
 			})
 		},
 	})
@@ -102,7 +102,7 @@ func (st *settingsState) buildEditorFields(
 	fieldCol := func(key string, labelFn func() string, colAttrs []s.Attr, body func()) {
 		ui.Column().Key(key).Style(append(colAttrs, s.Gap(theme.Space6))...).Children(func() {
 			ui.Text(labelFn).Style(
-				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(settingsInk(r)),
+				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 			)
 			body()
 		})
@@ -136,7 +136,7 @@ func (st *settingsState) buildEditorFields(
 						}),
 					).Tooltip(func() string { return readSM().scopeFixed }).Children(func() {
 						ui.Text(func() string { return scopeLabel(ed.scope) }).Style(
-							s.FontSize(theme.FontControl), s.TextColor(settingsMuted(r)), s.SingleLine(true),
+							s.FontSize(theme.FontControl), s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 						)
 					})
 				} else {
@@ -180,7 +180,7 @@ func (st *settingsState) buildEditorFields(
 					Style(
 						s.Width(s.Fill), s.MinHeight(132), s.MaxHeight(220), s.Font("monospace"),
 						s.FontSize(theme.FontControl), s.LineHeight(1.45),
-						s.TextColor(settingsInk(r)), s.PlaceholderColor(settingsFaint(r)),
+						s.TextColor(s.Palette.Text), s.PlaceholderColor(settingsFaint(r)),
 					).
 					Label(func() string { return readSM().instructionsLbl }).
 					ContextMenu(theme.EditContextMenu)
@@ -196,7 +196,7 @@ func (st *settingsState) buildEditorFields(
 			s.FontSize(theme.FontLabel), s.LineHeight(1.45), s.TextColor(settingsFaint(r)),
 		)
 		ui.Show(func() bool { return ed.errSig.Get() != "" }, func() {
-			ui.Text(ed.errSig).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(settingsDanger(r)))
+			ui.Text(ed.errSig).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.Danger))
 		})
 	})
 }
@@ -217,7 +217,6 @@ func (st *settingsState) buildEditorScopeSelect(ed *settingsEditorState, scopeLa
 
 	ui.DynamicOn(st.localeTag, func(loc string) {
 		smLoc := settingsTextFor(locales.In(loc))
-		scopedPal, hasScoped := theme.Scoped()
 		sel := form.Select(form.SelectSpec{
 			Key:       "subagents-ed-scope-sel",
 			Label:     smLoc.scopeLabel,
@@ -267,14 +266,7 @@ func (st *settingsState) buildEditorScopeSelect(ed *settingsEditorState, scopeLa
 				})
 			})
 		}
-		m.Popup(func(panel ui.Element) {
-			// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
-			if hasScoped {
-				theme.With(scopedPal, func() { renderPopup(panel) })
-				return
-			}
-			renderPopup(panel)
-		}, overlay.MenuPopupPlacement(overlay.AlignEnd, false))
+		m.Popup(renderPopup, overlay.MenuPopupPlacement(overlay.AlignEnd, false))
 	})
 }
 
@@ -365,7 +357,7 @@ func (st *settingsState) buildEditorToolsField(
 
 	ui.Column().Key("subagents-ed-tools").Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Space6)).Children(func() {
 		ui.Text(func() string { return readSM().allowedTools }).Style(
-			s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(settingsInk(r)),
+			s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 		)
 
 		form.SegmentedOptions("subagents-ed-tools-seg", ed.toolsSegSig, []form.SegmentedOption{
@@ -455,15 +447,15 @@ func settingsBuildToolChip(
 					}),
 				).Children(func() {
 					ui.Show(checkedFn, func() {
-						ui.Icon(icons.Check).Style(s.Width(11), s.Height(11), s.TextColor(settingsShell(r)))
+						ui.Icon(icons.Check).Style(s.Width(11), s.Height(11), s.TextColor(s.Palette.Background))
 					})
 				})
 				ui.Text(name).Style(
 					s.Font("monospace"), s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
-					s.TextColor(settingsInk(r)), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+					s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 				)
 				if risky {
-					ui.Icon(icons.TriangleAlert).Style(s.Width(11), s.Height(11), s.TextColor(settingsDanger(r)), s.NoShrink(true))
+					ui.Icon(icons.TriangleAlert).Style(s.Width(11), s.Height(11), s.TextColor(s.Palette.Danger), s.NoShrink(true))
 				}
 			})
 		},
@@ -498,12 +490,12 @@ func (st *settingsState) buildEditorAdvancedDisclosure(
 						return 0
 					}, ui.Animation{Duration: motion.DurationSmall, Ease: motion.EaseOutStrong}, readReduced)
 					ui.Icon(icons.Chevron).Style(
-						s.Width(12), s.Height(12), s.TextColor(settingsMuted(r)), s.NoShrink(true),
+						s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted), s.NoShrink(true),
 						ui.LivePose(func() s.Transform { return s.Transform{Rotate: rot.Get()} }),
 					)
 					ui.Text(func() string { return readSM().advancedTitle }).Style(
 						s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
-						s.TextColor(settingsInk(r)), s.SingleLine(true),
+						s.TextColor(s.Palette.Text), s.SingleLine(true),
 					)
 				})
 			},
@@ -514,10 +506,10 @@ func (st *settingsState) buildEditorAdvancedDisclosure(
 				s.BorderWidth(1, 0, 0, 0), s.BorderColor(settingsLineSoft(r)),
 			).Children(func() {
 				ui.Text(func() string { return readSM().advancedNote }).Style(
-					s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(settingsMuted(r)),
+					s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted),
 				)
 				ui.Text(settingsFormatAdvancedJSON(def)).Style(
-					s.Font("monospace"), s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(settingsMuted(r)),
+					s.Font("monospace"), s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted),
 				).Selectable()
 			})
 		})
@@ -525,7 +517,6 @@ func (st *settingsState) buildEditorAdvancedDisclosure(
 }
 
 func (st *settingsState) buildEditorFooter(
-	r ui.Reader[theme.Palette],
 	readSM func() settingsTextSet,
 	ed *settingsEditorState,
 	editing bool,
@@ -541,7 +532,7 @@ func (st *settingsState) buildEditorFooter(
 		ui.Show(ed.leavingSig.Get, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 				ui.Text(func() string { return readSM().unsaved }).Style(
-					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(settingsInk(r)),
+					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 				)
 				ui.Spacer()
 				overlay.DialogActionButton("subagents-ed-keep", func() string { return readSM().keepEditing }, overlay.DialogToneSecondary, false, func() {

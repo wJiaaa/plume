@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,7 +103,9 @@ func (e *Engine) Create(ctx context.Context, opts CreateOptions) (SessionRecord,
 			CreatedAt: now,
 			UpdatedAt: now,
 		}
-		_ = e.store.PutSession(sid, rec) // 尽最大努力持久化建树失败原话供 UI 展示
+		if putErr := e.store.PutSession(sid, rec); putErr != nil {
+			log.Printf("worktree: persist create failure session=%s: %v", sid, putErr)
+		}
 		return rec, cause
 	}
 
@@ -263,7 +266,10 @@ func (e *Engine) DetachOnArchive(ctx context.Context, sessionID string) (DetachR
 	}
 
 	if branchDeleted {
-		_ = e.store.DeleteSession(sessionID) // 目录已收回且分支已并入删除，移除会话工作树映射
+		if err := e.store.DeleteSession(sessionID); err != nil {
+			log.Printf("worktree: delete detached session=%s: %v", sessionID, err)
+			return DetachResult{Detached: true, BranchDeleted: true, Record: rec}, err
+		}
 		return DetachResult{Detached: true, BranchDeleted: true, Record: rec}, nil
 	}
 	if err := e.store.PutSession(sessionID, rec); err != nil {
@@ -290,7 +296,9 @@ func (e *Engine) EnsureCheckedOut(ctx context.Context, sessionID, fallbackCWD st
 		if rec.Detached {
 			rec.Detached = false
 			rec.UpdatedAt = time.Now().Unix()
-			_ = e.store.PutSession(sessionID, rec)
+			if putErr := e.store.PutSession(sessionID, rec); putErr != nil {
+				log.Printf("worktree: persist reattached session=%s: %v", sessionID, putErr)
+			}
 		}
 		cwd := MapSubDir(rec.Root, rec.SubDir)
 		return RestoreResult{Found: true, CWD: cwd, Record: rec}, nil
@@ -306,7 +314,9 @@ func (e *Engine) EnsureCheckedOut(ctx context.Context, sessionID, fallbackCWD st
 			rec.CWD = fallback
 		}
 		rec.UpdatedAt = time.Now().Unix()
-		_ = e.store.PutSession(sessionID, rec)
+		if putErr := e.store.PutSession(sessionID, rec); putErr != nil {
+			log.Printf("worktree: persist fallback session=%s: %v", sessionID, putErr)
+		}
 		return RestoreResult{
 			Found:    true,
 			FellBack: true,

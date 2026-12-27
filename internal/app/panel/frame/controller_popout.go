@@ -248,12 +248,8 @@ func (c *Controller) scheduleReconcileCatalog() {
 	if c == nil || c.reconcileScheduled || !c.needsCatalogReconcile() {
 		return
 	}
-	uiCtx := currentUIContext()
-	if uiCtx == nil {
-		return
-	}
 	c.reconcileScheduled = true
-	uiCtx.Post(func() {
+	ui.Current().Post(func() {
 		c.reconcileScheduled = false
 		c.ReconcileCatalog()
 	})
@@ -266,7 +262,7 @@ func (c *Controller) reconcileCatalog(notify bool) bool {
 	c.reconcileScheduled = false
 	changed := false
 	dirtyScopes := map[string]bool{}
-	m := locales.In(currentLocale())
+	m := locales.In(locales.ActiveLocale())
 
 	// 1. 热停用清理：跨全部作用域清理已停用插件的停靠标签。
 	for _, sid := range c.sortedLayoutSessionIDs() {
@@ -373,8 +369,12 @@ func (c *Controller) reconcileCatalog(notify bool) bool {
 			c.PersistScope(sid)
 		}
 	}
-	if changed && notify {
-		c.notifyPanelLayout()
+	if changed {
+		if notify {
+			c.notifyPanelLayout()
+		} else {
+			c.syncStageNavPanelSummary()
+		}
 	}
 	return changed
 }
@@ -471,7 +471,8 @@ func (c *Controller) rehydrateScopeDeferred(sid string, layout *scopeLayout, m l
 		return false
 	}
 
-	if len(layout.Tabs) > 0 && (wasDeferredOpen || c.app.Prefs.PanelSessions[sid].Open) {
+	saved, _ := c.app.Prefs.PanelSession(sid)
+	if len(layout.Tabs) > 0 && (wasDeferredOpen || saved.Open) {
 		layout.Open = true
 	}
 	for _, ev := range pendingMounts {

@@ -15,7 +15,6 @@ import (
 	deskweb "plume/internal/app/desktop/bridge/web"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 )
 
 // Publish 接收带真实实例代际标签的 ui.publish 视图事件：
@@ -199,33 +198,47 @@ func (h *Host) OpenExternalURL(ctx context.Context, rawURL, sessionID string) er
 	return openErr
 }
 
-// ResolveActiveRailPageID 解析主窗当前激活的插件独立页标识；若处于扩展中心或目标页已注销则清空并返回空串。
-// 须在 UI 主线程调用。
+// ResolveActiveRailPageID 以纯只读方式解析主窗当前激活的插件独立页标识；
+// 处于扩展中心或目标页已注销时仅返回空串，不在布局计算阶段修改任何状态（须在 UI 主线程调用）。
 func (h *Host) ResolveActiveRailPageID() string {
 	if h == nil || h.deps.App == nil {
 		return ""
 	}
 	app := h.deps.App
-	mainWin := app.MainWindow()
 	if app.AgentRuntime.SidebarNav.IsExtensions() {
-		mainWin.ActivePluginRailPage = ""
 		return ""
 	}
-	if extUI := h.extUI(); mainWin.ActivePluginRailPage != "" && extUI != nil && extUI.HasRailPage(mainWin.ActivePluginRailPage) {
-		return mainWin.ActivePluginRailPage
+	pageID := app.MainWindow().ActivePluginRailPage
+	if extUI := h.extUI(); pageID != "" && extUI != nil && extUI.HasRailPage(pageID) {
+		return pageID
 	}
-	mainWin.ActivePluginRailPage = ""
 	return ""
 }
 
-// OpenRailPage 切换主窗至指定插件活动栏独立页并广播布局与侧栏变更信号（须在 UI 主线程调用）。
+// ReconcileActiveRailPage 在插件停用、卸载或目录对账后核验当前主窗插件独立页是否仍已注册；
+// 若已注销则显式退出独立页并同步 StageNav，消除 layoutMemo 内的惰性写副作用（须在 UI 主线程调用）。
+func (h *Host) ReconcileActiveRailPage() {
+	if h == nil || h.deps.App == nil {
+		return
+	}
+	pageID := h.deps.App.MainWindow().ActivePluginRailPage
+	if pageID == "" {
+		return
+	}
+	if extUI := h.extUI(); extUI != nil && extUI.HasRailPage(pageID) {
+		return
+	}
+	h.deps.App.LeavePluginRailPage()
+}
+
+// OpenRailPage 切换主窗至指定插件活动栏独立页并广播舞台导航与侧栏变更信号（须在 UI 主线程调用）。
 func (h *Host) OpenRailPage(pageID string) {
 	clean := strings.TrimSpace(pageID)
 	if h == nil || h.deps.App == nil || clean == "" {
 		return
 	}
 	h.deps.App.OpenPluginRailPage(clean)
-	h.deps.App.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+	h.deps.App.SidebarSignals().BumpShortcuts()
 }
 
 // CanOpenPluginEntry 报告目标已启用插件是否存在可一键直达的主交互入口（独立页、模态窗或右侧面板）。
@@ -267,7 +280,8 @@ func (h *Host) OpenPluginEntry(pluginID string) bool {
 		}
 		h.deps.App.AgentRuntime.LeaveExtensions()
 		h.deps.App.LeavePluginRailPage()
-		h.deps.App.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+		h.deps.App.SyncStageNav()
+		h.deps.App.SidebarSignals().BumpShortcuts()
 		h.deps.LaunchPanelKind(state.PanelTabKind(target))
 		return true
 	default:

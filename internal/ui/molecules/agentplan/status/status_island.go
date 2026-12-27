@@ -34,7 +34,6 @@ func StatusIsland(opts Options) ui.Element {
 	c := ui.Current()
 	pal := theme.Reader()
 	readReduced := theme.ReducedOf(pal)
-	scopedPal, hasScoped := theme.Scoped()
 	key := opts.Key
 	if key == "" {
 		key = "agent-status-island"
@@ -101,7 +100,7 @@ func StatusIsland(opts Options) ui.Element {
 		avail := availWMemo.Get()
 		narrow := narrowMemo.Get()
 		phrase := composePillPhrase(sn.Headline, sn.Activity)
-		phraseW := measureSingleLineWidth(c, phrase, theme.FontCaption, theme.WeightMedium)
+		phraseW := measureSingleLineWidth(phrase, theme.FontCaption, theme.WeightMedium)
 
 		w := float32(34) + liveRingSize + 7 + 13 + 7
 		if mw := pillMascotClusterWidth(sn.Items); mw > 0 {
@@ -109,13 +108,13 @@ func StatusIsland(opts Options) ui.Element {
 		}
 		w += phraseW + 10
 		if sn.Elapsed != "" && !(narrow && sn.QuickAction != nil) {
-			w += measureSingleLineWidth(c, sn.Elapsed, theme.FontLabel, theme.WeightRegular) + 10 + islandElapsedGapExtra
+			w += measureSingleLineWidth(sn.Elapsed, theme.FontLabel, theme.WeightRegular) + 10 + islandElapsedGapExtra
 		}
 		if sn.QuickAction != nil {
 			if narrow {
 				w += 24 + 6
 			} else {
-				w += measureSingleLineWidth(c, sn.QuickAction.Label, theme.FontLabel, theme.WeightMedium) + 30 + 8
+				w += measureSingleLineWidth(sn.QuickAction.Label, theme.FontLabel, theme.WeightMedium) + 30 + 8
 			}
 		}
 		maxW := min(islandMaxPillWidth, avail)
@@ -124,8 +123,7 @@ func StatusIsland(opts Options) ui.Element {
 	})
 
 	pillWidthAnim := theme.AnimateToOrJump(targetPillWMemo.Get, ui.Animation{
-		Spring:    ui.SpringOptions{Duration: islandWidthSpringDur, Bounce: 0},
-		NonMotion: true,
+		Spring: ui.SpringOptions{Duration: islandWidthSpringDur, Bounce: 0},
 	}, readReduced)
 
 	// 统一消费 tokens/motion/overlay_motion.go：入场 150ms SatinOpen (0.97→1.0)，退场 110ms EaseIn (1.0→0.985)。
@@ -134,7 +132,7 @@ func StatusIsland(opts Options) ui.Element {
 	if initOpen {
 		initPop = 1
 	}
-	popAnim := ui.NewAnimated(initPop, motion.OverlayAnim(true, false))
+	popAnim := ui.NewAnimated(initPop, motion.OverlayAnim(true))
 	popEntering := ui.NewSignal(initOpen)
 	firstPopWatch := true
 	ui.Watch(func() struct{ open, reduced bool } {
@@ -158,7 +156,7 @@ func StatusIsland(opts Options) ui.Element {
 			popAnim.Jump(target)
 			return
 		}
-		popAnim.Animate(target, motion.OverlayAnim(cur.open, false))
+		popAnim.Animate(target, motion.OverlayAnim(cur.open))
 	})
 	popMounted := ui.NewMemo(func() bool { return openSig.Get() || popAnim.Get() > 0.01 })
 
@@ -222,19 +220,17 @@ func StatusIsland(opts Options) ui.Element {
 				Offset:     6,
 				EdgeMargin: islandEdgeMargin,
 			}, func(panel ui.Element) {
+				// 两层零 ClipMask 浮层结构：panel（无圆角/无裁切）承载定位、宽约束与零位移入退场，内层 popCard 独立圆角裁切与阴影。
+				ox, oy := motion.AnchorOrigin(motion.AnchorTop)
 				panel.Key(key+"-pop-layer").Style(
 					s.Direction(s.Vertical), s.Align(s.Stretch), s.Overflow(s.Visible),
-				)
-				// 外层非裁切变换框承载零位移透明度与锚定底边极微缩放，内层 popCard 独立圆角裁切（零 CPU ClipMask）。
-				ox, oy := motion.AnchorOrigin(motion.AnchorTop)
-				motionWrap := ui.Column().Key(key+"-pop-motion").Style(
 					s.MinWidth(func() s.Length {
 						return s.Px(min(islandPopoverMinWidth, max(float32(160), winSize.Get().Width-islandEdgeMargin*2)))
 					}),
 					s.MaxWidth(func() s.Length {
 						return s.Px(min(islandPopoverMaxWidth, max(float32(160), winSize.Get().Width-islandEdgeMargin*2)))
 					}),
-					s.Overflow(s.Visible), s.Shrink(1), s.MinHeight(0),
+					s.Shrink(1), s.MinHeight(0),
 					ui.LiveOpacity(popAnim),
 					ui.LivePose(func() s.Transform {
 						k := popAnim.Get()
@@ -250,41 +246,32 @@ func StatusIsland(opts Options) ui.Element {
 					}),
 				).IgnoreInput(func() bool { return !openSig.Get() })
 
-				motionWrap.Children(func() {
-					popCard := labels.setLabel(
-						ui.Column().Key(key+"-popover").Role(ui.RoleMenu),
-						func(l Labels) string { return l.HeaderTitle },
-					).Style(
-						s.Width(s.Fill),
-						s.Radius(func() float32 { return pal.Get().RCard }),
-						s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Float })),
-						s.BorderWidth(1),
-						s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat })),
-						s.Overflow(s.Clip), s.Shrink(1), s.MinHeight(0),
-						s.Dynamic(func() s.Attr { return theme.PopoverShadowAttr(pal.Get().DarkMix) }),
+				popCard := labels.setLabel(
+					ui.Column().Key(key+"-popover").Role(ui.RoleMenu),
+					func(l Labels) string { return l.HeaderTitle },
+				).Style(
+					s.Width(s.Fill),
+					s.Radius(func() float32 { return pal.Get().RCard }),
+					s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Float })),
+					s.BorderWidth(1),
+					s.BorderColor(s.Palette.BorderStrong),
+					s.Overflow(s.Clip), s.Shrink(1), s.MinHeight(0),
+					s.Dynamic(func() s.Attr { return theme.PopoverShadowAttr(pal.Get().DarkMix) }),
+				)
+
+				popCard.OnPressOutside(closeOnce)
+				popCard.OverlayShortcut(0, ui.KeyEscape, closeOnce)
+
+				popCard.Children(func() {
+					buildMinimalPopoverBody(
+						key+"-body", pal, snapMemo, scrollSt, readReduced, opts.Paused, labels,
+						func(id string) {
+							if opts.Callbacks.OnSelectAgent != nil {
+								opts.Callbacks.OnSelectAgent(id)
+							}
+							setOpen(false)
+						},
 					)
-
-					popCard.OnPressOutside(closeOnce)
-					popCard.OverlayShortcut(0, ui.KeyEscape, closeOnce)
-
-					popCard.Children(func() {
-						renderBody := func() {
-							buildMinimalPopoverBody(
-								key+"-body", pal, snapMemo, scrollSt, readReduced, opts.Paused, labels,
-								func(id string) {
-									if opts.Callbacks.OnSelectAgent != nil {
-										opts.Callbacks.OnSelectAgent(id)
-									}
-									setOpen(false)
-								},
-							)
-						}
-						if hasScoped {
-							theme.With(scopedPal, renderBody)
-							return
-						}
-						renderBody()
-					})
 				})
 			})
 		})
@@ -386,7 +373,7 @@ func buildSharedIslandHeader(
 					ui.Show(showElapsed, func() {
 						ui.Text(func() string { return snapMemo.Get().Elapsed }).Key(key+"-elapsed").Style(
 							s.FontSize(theme.FontLabel), s.FontFeatures("tnum"),
-							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+							s.TextColor(s.Palette.TextMuted),
 							s.SingleLine(true), s.NoShrink(true),
 							s.Margin(0, 0, 0, islandElapsedGapExtra),
 							s.Y(islandElapsedOpticalY),

@@ -66,7 +66,6 @@ func (r *renderCtx) renderText(n *ResolvedNode) {
 }
 
 func (r *renderCtx) renderHeading(n *ResolvedNode) {
-	pal := r.reader()
 	readNode := r.nodeReader(n)
 	textFn := func() string {
 		cur := readNode()
@@ -90,7 +89,7 @@ func (r *renderCtx) renderHeading(n *ResolvedNode) {
 	}
 	el := ui.Text(textFn).Key(r.nodeKey(n, "heading")).Style(
 		s.FontSize(size), s.FontWeight(theme.WeightSemibold),
-		s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+		s.TextColor(s.Palette.Text),
 		s.LineHeight(1.35),
 	).Selectable()
 	r.applyEnter(el, n)
@@ -129,7 +128,7 @@ func (r *renderCtx) renderStat(n *ResolvedNode) {
 		ui.Show(func() bool { return lblFn() != "" }, func() {
 			ui.Text(lblFn).Style(
 				s.FontSize(theme.FontCaption),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 				s.MinWidth(0),
 			)
 		})
@@ -137,7 +136,7 @@ func (r *renderCtx) renderStat(n *ResolvedNode) {
 			ui.Text(valFn).Style(
 				s.FontSize(theme.FontDisplay), s.FontWeight(theme.WeightSemibold),
 				s.FontFeatures("tnum"), s.MinWidth(0),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			).Selectable()
 			ui.Show(func() bool { return deltaFn() != "" }, func() {
 				colFn := theme.ColorOf(pal, func(cur theme.Palette) s.Color {
@@ -256,14 +255,14 @@ func (r *renderCtx) renderCallout(n *ResolvedNode) {
 				ui.Text(titleFn).Style(
 					s.FontSize(theme.FontControl),
 					s.FontWeight(theme.WeightSemibold),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 				)
 			})
 			ui.Show(func() bool { return bodyFn() != "" }, func() {
 				ui.Text(bodyFn).Style(
 					s.FontSize(theme.FontSmall),
 					s.LineHeight(1.45),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					s.TextColor(s.Palette.TextMuted),
 				).Selectable()
 			})
 			r.renderChildren(n)
@@ -413,17 +412,16 @@ func (r *renderCtx) renderProgress(n *ResolvedNode) {
 		}
 	})
 
-	mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	box := ui.Column().Key(r.nodeKey(n, "progress")).Style(s.Width(s.Fill), s.Gap(theme.Space4))
 	r.applyEnter(box, n)
 	box.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space8)).Children(func() {
 			ui.Show(func() bool { return lblFn() != "" }, func() {
-				ui.Text(lblFn).Style(s.FontSize(theme.FontSmall), s.TextColor(mutedCol), s.MinWidth(0))
+				ui.Text(lblFn).Style(s.FontSize(theme.FontSmall), s.TextColor(s.Palette.TextMuted), s.MinWidth(0))
 			})
 			ui.Show(func() bool { return !targetFn().hasFrom }, func() {
 				ui.Text(func() string { return fmt.Sprintf("%d%%", progressPercent(targetFn())) }).Style(
-					s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(mutedCol), s.NoShrink(true),
+					s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted), s.NoShrink(true),
 				)
 			})
 		})

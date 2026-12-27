@@ -21,7 +21,6 @@ import (
 
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 )
 
 func assertReactiveClean(t *testing.T, tt *ui.Tester) {
@@ -101,7 +100,6 @@ func TestLightboxNaturalSizeAndSmoothCloseReleasesInputImmediately(t *testing.T)
 
 	// 打开一张 327x247 小图，验证真像素渲染尺寸绝不暴拉到 800px 窗口高度，且左下显示 100%。
 	a.OpenImageLightbox([]state.LightboxImage{{Title: "small.png", Data: encodeSolidPNGBase64(t, 327, 247)}}, 0)
-	a.Signals.Notify(kit.DomainOverlays)
 	tester.Frame()
 	tester.Advance(250 * time.Millisecond)
 	tester.Frame()
@@ -152,8 +150,8 @@ func TestLightboxNaturalSizeAndSmoothCloseReleasesInputImmediately(t *testing.T)
 }
 
 func TestLightboxKeepsBatchedDomainAndBitmapVersions(t *testing.T) {
-	a := &state.App{Prefs: state.DefaultPreferences(), DataDir: t.TempDir()}
-	a.Prefs.ReduceMotion = "on"
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences()), DataDir: t.TempDir()}
+	a.Prefs.SetReduceMotion("on")
 	a.Composer.MediaBitmaps.Init()
 	a.Composer.MediaBitmaps.Loading["ready.png"] = true
 	// 缩略图先可用，主图稍后完成，沿生产完成入口写入缓存。
@@ -169,11 +167,11 @@ func TestLightboxKeepsBatchedDomainAndBitmapVersions(t *testing.T) {
 	var c *ui.Context
 	tester := ui.NewTester(func() {
 		c = ui.Current()
+		a.BindWindowMotion(c)
 		newView(a, nil).buildImageLightbox()
 	}, 1000, 700)
 	t.Cleanup(tester.Close)
 	a.OpenImageLightbox([]state.LightboxImage{{Path: "ready.png", Title: "Loading image"}}, 0)
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainOverlays)
 	tester.Frame()
 	// 使用明确缓存中的另一张主图，蓝色色块由 327×247 变成 180×120。
 	raw, err = base64.StdEncoding.DecodeString(encodeSolidPNGBase64(t, 180, 120))
@@ -186,7 +184,6 @@ func TestLightboxKeepsBatchedDomainAndBitmapVersions(t *testing.T) {
 	}
 	c.Post(func() {
 		deskmedia.FinishMediaBitmapLoad(a, "ready.png", full, nil)
-		a.Signals.Notify(kit.DomainOverlays, kit.DomainOverlays)
 	})
 	tester.Frame()
 	frame := tester.Image()
@@ -211,7 +208,7 @@ func TestLightboxClipboardFailureFallsBackToSaveAs(t *testing.T) {
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dir, Dispatch: func(fn func()) { updates <- fn }})
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{RT: rt, DataDir: dir}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 
 	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
 	for y := 0; y < 32; y++ {
@@ -271,7 +268,7 @@ func TestLightboxLoadsAndExportsAbsoluteLocalImageAndInlineDataImage(t *testing.
 	workDir := t.TempDir()
 	extDir := t.TempDir()
 	a := &state.App{DataDir: t.TempDir()}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 
 	img := image.NewRGBA(image.Rect(0, 0, 20, 20))
 	for y := 0; y < 20; y++ {
@@ -336,7 +333,7 @@ func TestLightboxLoadsAndExportsAbsoluteLocalImageAndInlineDataImage(t *testing.
 func TestLightboxHidesImageTitleAndKeepsTopRightToolbar(t *testing.T) {
 	dir := t.TempDir()
 	a := &state.App{DataDir: dir}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 
 	srcImg := image.NewRGBA(image.Rect(0, 0, 640, 400))
 	for y := 0; y < 400; y++ {
@@ -393,7 +390,7 @@ func TestLightboxHidesImageTitleAndKeepsTopRightToolbar(t *testing.T) {
 		t.Fatalf("点击关闭按钮失败: %v", err)
 	}
 	tester.Frame()
-	if a.MainWindow().Lightbox.Active != nil {
+	if a.MainWindow().Lightbox.PeekActive() != nil {
 		t.Fatal("点击关闭按钮后应关闭灯箱")
 	}
 }
@@ -466,4 +463,59 @@ func TestLightboxShareImageUsesNativeShareAndHandlesFailure(t *testing.T) {
 			t.Fatalf("分享失败应弹出 error Toast，got=%+v", a.PendingToasts)
 		}
 	}
+}
+
+func TestLightboxRefreshesOnAsyncLocalMarkdownImageDecode(t *testing.T) {
+	workDir := t.TempDir()
+	imgPath := filepath.Join(workDir, "async-local.png")
+	raw, err := base64.StdEncoding.DecodeString(encodeSolidPNGBase64(t, 200, 140))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(imgPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	updates := make(chan func(), 16)
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir(), Dispatch: func(fn func()) { updates <- fn }})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+
+	a := &state.App{RT: rt, DataDir: t.TempDir(), Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a.Prefs.SetReduceMotion("on")
+
+	tester := ui.NewTester(func() {
+		a.BindWindowMotion(ui.Current())
+		newView(a, nil).buildImageLightbox()
+	}, 900, 640)
+	t.Cleanup(tester.Close)
+	tester.SetLocale("zh-Hans")
+
+	a.OpenImageLightbox([]state.LightboxImage{{Title: "async-local.png", Path: imgPath, Root: workDir}}, 0)
+	tester.Frame()
+
+	deadline := time.After(3 * time.Second)
+	decoded := false
+	for !decoded {
+		select {
+		case fn := <-updates:
+			fn()
+			tester.Frame()
+			frame := tester.Image()
+			minX, maxX := frame.Bounds().Max.X, -1
+			for y := frame.Bounds().Min.Y; y < frame.Bounds().Max.Y; y++ {
+				for x := frame.Bounds().Min.X; x < frame.Bounds().Max.X; x++ {
+					px := frame.RGBAAt(x, y)
+					if px.B > 180 && px.R < 90 && px.G > 90 && px.G < 170 {
+						minX, maxX = min(minX, x), max(maxX, x)
+					}
+				}
+			}
+			if w := maxX - minX + 1; w >= 190 && w <= 210 {
+				decoded = true
+			}
+		case <-deadline:
+			t.Fatal("本地 Markdown 图片异步解码完成后灯箱未通过 MarkdownImages.EnsureVersion 刷新绘制")
+		}
+	}
+	assertReactiveClean(t, tester)
 }

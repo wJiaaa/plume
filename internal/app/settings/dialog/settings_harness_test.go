@@ -18,9 +18,7 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	setstorage "plume/internal/app/settings/storage"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -79,7 +77,7 @@ func newSettingsApp(t *testing.T, dataDir string, pref state.Preferences, dispat
 		App: state.App{
 			RT:      rt,
 			DataDir: dataDir,
-			Prefs:   pref,
+			Prefs:   state.NewPrefsStore(pref),
 			Views:   map[string]*state.SessionView{},
 			Settings: state.SettingsUIState{
 				SettingsSection:  state.SecGeneral,
@@ -87,25 +85,28 @@ func newSettingsApp(t *testing.T, dataDir string, pref state.Preferences, dispat
 			},
 		},
 	}
+	if rt.Data != nil && rt.Data.AlwaysAllow != nil {
+		rt.Data.AlwaysAllow.SetOnChange(a.Settings.BumpAlwaysAllowRev)
+	}
 	a.providersHost = setproviders.Host{}
 	a.modelsHost = setmodels.Host{
 		Providers: &a.providersHost,
 		ToggleModelStar: func(id string) {
-			if slices.Contains(a.Prefs.StarredModels, id) {
-				a.Prefs.StarredModels = slices.DeleteFunc(a.Prefs.StarredModels, func(s string) bool { return s == id })
+			if slices.Contains(a.Prefs.StarredModels(), id) {
+				a.Prefs.SetStarredModels(slices.DeleteFunc(a.Prefs.StarredModels(), func(s string) bool { return s == id }))
 			} else {
-				a.Prefs.StarredModels = append(a.Prefs.StarredModels, id)
+				a.Prefs.SetStarredModels(append(a.Prefs.StarredModels(), id))
 			}
 			a.SavePreferences()
-			a.Signals.Notify(kit.DomainSettings)
+			a.BumpModelCatalogRev()
 		},
 	}
 	a.appearanceHost = setappearance.Host{
 		ActiveSkinOverride:   func() *theme.SkinOverride { return nil },
-		ActiveStudioSkinInfo: func(locales.Messages) (string, string, bool) { return "", "", false },
+		ActiveStudioSkinInfo: func() (string, string, bool) { return "", "", false },
 		NotifyPopoutWindows:  func() {},
 		ResolvedDarkTarget: func() bool {
-			switch a.Prefs.Theme {
+			switch a.Prefs.Theme() {
 			case string(mygo.ThemeDark):
 				return true
 			case string(mygo.ThemeLight):
@@ -134,16 +135,14 @@ func newSettingsApp(t *testing.T, dataDir string, pref state.Preferences, dispat
 func (a *settingsTestApp) setTestProvider(prov llm.ProviderConfig) {
 	a.Providers = []llm.ProviderConfig{prov}
 	setproviders.RebuildModels(&a.App, &a.providersHost)
-	a.Signals.Notify(kit.DomainSettings)
 }
 
 func (a *settingsTestApp) setThemeSource(src mygo.ThemeSource) {
-	a.Prefs.Theme = string(src)
+	a.Prefs.SetTheme(string(src))
 	a.SavePreferences()
 	if a.Host.ApplyThemeSource != nil {
 		a.Host.ApplyThemeSource(src)
 	}
-	a.Signals.Notify(kit.DomainTheme, kit.DomainSettings)
 }
 
 func newSettingsHarness(t *testing.T) *settingsHarness {
@@ -155,14 +154,18 @@ func newSettingsHarness(t *testing.T) *settingsHarness {
 	h.app = newSettingsApp(t, t.TempDir(), state.DefaultPreferences(), func(fn func()) { h.updates <- fn })
 	h.tester = ui.NewTesterWith(func() {
 		h.app.winCtx = ui.Current()
+		h.app.BindWindowMotion(h.app.winCtx)
 		palRes := theme.NewResolver(func() theme.Target {
-			_ = h.app.Signals.Watch(kit.DomainTheme)
-			_ = h.app.Signals.Watch(kit.DomainSettings)
+			_ = h.app.Appearance.SkinRev()
+			_ = h.app.Appearance.ContrastPreviewRev()
+			_ = h.app.Prefs.Theme()
+			_ = h.app.Prefs.AppearanceColorsSnap()
+			_ = h.app.Prefs.AppearanceModeSnap()
 			return theme.Target{
 				Dark:     h.app.appearanceHost.ResolvedDarkTarget(),
 				Accent:   state.AccentPresets[0].Color,
 				Contrast: 0.5,
-				Reduced:  h.app.ReduceMotion(),
+				Reduced:  h.app.WatchReduceMotion(),
 			}
 		})
 		theme.Bind(palRes)
@@ -200,7 +203,7 @@ func (h *settingsHarness) drain() {
 
 func (h *settingsHarness) settle() {
 	h.drain()
-	h.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+	h.app.Settings.SetOpen(h.app.Settings.SettingsOpen)
 	h.tester.Frame()
 	h.tester.Advance(400 * time.Millisecond)
 	h.drain()

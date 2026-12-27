@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -32,7 +31,7 @@ func TestComposerFollowupGhostAndTabAccept(t *testing.T) {
 		},
 	}
 	v := newView(a, nil)
-	p := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	p := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-top"
 
@@ -60,7 +59,7 @@ func TestComposerFollowupGhostAndTabAccept(t *testing.T) {
 	// 2. 真渲染空框显示幽灵建议，聚焦后按 Tab 一键填入输入框。
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(p))
-		v.buildComposerFor(false, cp)
+		v.buildComposerFor(PersistentOptions{}, cp)
 	}, 900, 320)
 	tt.Frame()
 	tt.Frame()
@@ -83,7 +82,7 @@ func TestComposerFollowupGhostAndTabAccept(t *testing.T) {
 	// 3. 关闭偏好开关后清空输入框也不再展示幽灵建议。
 	a.Composer.Input = ""
 	a.Prefs.SetNativeUIEnabled(false)
-	a.Signals.Notify(kit.DomainComposer, kit.DomainSettings)
+	cp.EnsureComposer().ComposerSignals().BumpDraft()
 	pcAfter := v.composerBinding(cp)
 	if got := v.activeFollowupSuggestionFor(sv, &pcAfter, false); got != "" {
 		t.Fatalf("原生界面开关关闭后不应展示 :followup，got=%q", got)

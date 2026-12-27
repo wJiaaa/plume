@@ -10,7 +10,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -174,10 +173,10 @@ func (a *view) buildGitCommitTargetBranchRow(tabID int, st *TabState, newBrSig *
 	pal := theme.Reader()
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 		ui.Text(locales.GitCommitTo).Style(
-			s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true), s.NoShrink(true),
+			s.FontSize(12.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.NoShrink(true),
 		)
 		ui.DynamicOn(func() bool {
-			_ = a.app.Signals.Watch(kit.DomainOverlays)
+			_ = a.app.PanelSignals().WatchPanelModal()
 			return st.CommitTargetNew
 		}, func(targetNew bool) {
 			if targetNew {
@@ -192,7 +191,7 @@ func (a *view) buildGitCommitTargetBranchRow(tabID int, st *TabState, newBrSig *
 						OnTextKey(func(k ui.TextKey) bool {
 							if k.Mods == 0 && k.Key == ui.KeyEscape {
 								st.CommitTargetNew, st.CommitNewBranch = false, ""
-								a.app.Signals.Notify(kit.DomainOverlays)
+								a.app.PanelSignals().BumpPanelModal()
 								return true
 							}
 							return false
@@ -237,12 +236,12 @@ func (a *view) buildGitCommitTargetBranchRow(tabID int, st *TabState, newBrSig *
 						)
 						ui.Text(branchReader).Style(
 							s.FontSize(13), s.FontWeight(500),
-							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+							s.TextColor(s.Palette.Text),
 							s.SingleLine(true), s.MaxWidth(260),
 						)
-						kit.DropdownChevron(
+						action.DropdownChevron(
 							fmt.Sprintf("git-cm-br-chev-%d", tabID), menuOpen, 12,
-							theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted }),
+							s.Palette.TextMuted,
 						)
 					})
 				},
@@ -253,9 +252,9 @@ func (a *view) buildGitCommitTargetBranchRow(tabID int, st *TabState, newBrSig *
 
 func (a *view) buildGitCommitDialogPopovers(tabID int, st *TabState, branchReader func() string) {
 	overlay.PopoverHost(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.PanelSignals().WatchPanelModal()
 		return st.CommitBranchMenuOpen
-	}, overlay.PopoverHostOptions{}, func() {
+	}, func() {
 		branch := ui.Untrack(branchReader)
 		locals := st.Branches.Local
 		if len(locals) == 0 && branch != "" {
@@ -282,7 +281,7 @@ func (a *view) buildGitCommitDialogPopovers(tabID int, st *TabState, branchReade
 						Selected: func() bool { return bName == branch },
 						OnClick: func() {
 							st.CommitBranchMenuOpen, st.CommitTargetNew = false, false
-							a.app.Signals.Notify(kit.DomainOverlays)
+							a.app.PanelSignals().BumpPanelModal()
 							if bName == branch {
 								return
 							}
@@ -297,7 +296,7 @@ func (a *view) buildGitCommitDialogPopovers(tabID int, st *TabState, branchReade
 					Key: fmt.Sprintf("git-cm-br-new-%d", tabID), Title: locales.GitCommitNewBranch, Icon: icons.Plus, IconSize: 12,
 					OnClick: func() {
 						st.CommitBranchMenuOpen, st.CommitTargetNew, st.CommitNewBranch = false, true, ""
-						a.app.Signals.Notify(kit.DomainOverlays)
+						a.app.PanelSignals().BumpPanelModal()
 					},
 				})
 			},
@@ -305,9 +304,9 @@ func (a *view) buildGitCommitDialogPopovers(tabID int, st *TabState, branchReade
 	})
 
 	overlay.PopoverHost(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.PanelSignals().WatchPanelModal()
 		return st.CommitLangMenuOpen
-	}, overlay.PopoverHostOptions{}, func() {
+	}, func() {
 		overlay.Popover(overlay.PopoverSpec{
 			Key:       fmt.Sprintf("git-cm-lang-menu-%d", tabID),
 			Anchor:    st.CommitLangAnchor,
@@ -326,7 +325,7 @@ func (a *view) buildGitCommitDialogPopovers(tabID int, st *TabState, branchReade
 						Selected: func() bool { return commitLangChoice(st.CommitLang) == ch },
 						OnClick: func() {
 							st.CommitLang, st.CommitLangMenuOpen = string(ch), false
-							a.app.Signals.Notify(kit.DomainOverlays)
+							a.app.PanelSignals().BumpPanelModal()
 						},
 					})
 				}
@@ -345,7 +344,7 @@ func (a *view) cancelSilentGitFetch(st *TabState) {
 	}
 	if st.SilentFetching {
 		st.SilentFetching = false
-		a.app.Signals.Notify(kit.DomainPanel)
+		a.app.PanelSignals().BumpGit()
 	}
 }
 
@@ -384,7 +383,7 @@ func (a *view) triggerSilentGitFetch(st *TabState, root string) {
 				st.SilentFetching = false
 			}
 			if !ok || fetchCtx.Err() != nil || !st.Status.IsRepo || filepath.Clean(st.Status.Root) != cleanRoot {
-				a.app.Signals.Notify(kit.DomainPanel)
+				a.app.PanelSignals().BumpGit()
 				return
 			}
 			if dist.Upstream != "" {
@@ -405,9 +404,10 @@ func (a *view) triggerSilentGitFetch(st *TabState, root string) {
 						}
 					}
 				}
+				a.app.PanelSignals().BumpTabMeta()
 				a.notifyPopoutWindows()
 			}
-			a.app.Signals.Notify(kit.DomainPanel)
+			a.app.PanelSignals().BumpGit()
 		})
 	})
 }

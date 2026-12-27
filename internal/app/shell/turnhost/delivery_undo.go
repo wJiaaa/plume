@@ -20,7 +20,6 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/tools"
@@ -120,7 +119,7 @@ func RegisterDeliveryUndoReminderHook(reg *agent.Registry) {
 	})
 }
 
-// SyncDeliveryReviewSummary 将异步水合或撤销刷新后的交付摘要同步回审核面板，并通知面板域重绘。
+// SyncDeliveryReviewSummary 将异步水合或撤销刷新后的交付摘要同步回审核面板，并通知面板预览与标签元数据信号重绘。
 func SyncDeliveryReviewSummary(
 	a *state.App,
 	previewHost *panelpreview.Host,
@@ -130,7 +129,9 @@ func SyncDeliveryReviewSummary(
 ) {
 	panelpreview.SyncDeliveryReviewSummary(previewHost, sessionID, turnKey, sum, undoing)
 	if a != nil {
-		a.Signals.Notify(kit.DomainPanel)
+		pSig := a.PanelSignals()
+		pSig.BumpPreview()
+		pSig.BumpTabMeta()
 	}
 }
 
@@ -156,7 +157,7 @@ func RequestDeliveryUndo(a *state.App, sessionID, cwd, turnKey, singlePath strin
 		ChangeIDs: append([]string(nil), changeIDs...),
 		Single:    singlePath,
 	}
-	notifyDomains(a, kit.DomainOverlays)
+	a.AgentRuntime.Workflow.BumpUndoConfirm()
 }
 
 // ExecuteDeliveryUndo 执行交付卡或审核面板确认后的单文件/整轮原子撤销，并联动审核面板锁定与结果刷新。
@@ -166,7 +167,7 @@ func ExecuteDeliveryUndo(a *state.App, h *Host) {
 		return
 	}
 	a.AgentRuntime.Workflow.UndoConfirm = nil
-	notifyDomains(a, kit.DomainOverlays)
+	a.AgentRuntime.Workflow.BumpUndoConfirm()
 	mgr := a.AgentRuntime.Workflow.FileChanges
 	if mgr == nil || len(req.ChangeIDs) == 0 {
 		return
@@ -188,7 +189,8 @@ func ExecuteDeliveryUndo(a *state.App, h *Host) {
 	if h != nil && h.SetDeliveryReviewUndoing != nil {
 		h.SetDeliveryReviewUndoing(req.SessionID, req.TurnKey, true)
 	}
-	notifyDomains(a, kit.DomainChat, kit.DomainPanel)
+	a.PanelSignals().BumpPreview()
+	a.ViewSignal(req.SessionID, a.Views[req.SessionID]).BumpMessages()
 	runningCWDs := RunningCWDs(a, req.SessionID)
 	rt := a.RT
 	dataDir := a.DataDir
@@ -209,7 +211,8 @@ func ExecuteDeliveryUndo(a *state.App, h *Host) {
 				h.SetDeliveryReviewUndoing(sid, turnKey, false)
 			}
 			a.AgentRuntime.Workflow.Delivery.Bump()
-			notifyDomains(a, kit.DomainChat, kit.DomainPanel)
+			a.PanelSignals().BumpPreview()
+			a.ViewSignal(sid, a.Views[sid]).BumpMessages()
 			if err != nil {
 				a.PushToast(ui.Toast{Title: locales.FileUndoFailedToast(err.Error()), Type: "error"})
 				return
@@ -287,7 +290,7 @@ func refreshOpenReviewPanelsAsync(
 	}
 	if !a.RT.HasDispatch() {
 		h.SyncDeliveryReviewSummary(sid, turnKey, collect(), false)
-		notifyDomains(a, kit.DomainPanel)
+		a.PanelSignals().BumpPreview()
 		return
 	}
 	update := a.RT.Dispatch
@@ -297,7 +300,7 @@ func refreshOpenReviewPanelsAsync(
 		nextSum := collect()
 		update(func() {
 			h.SyncDeliveryReviewSummary(sid, turnKey, nextSum, false)
-			notifyDomains(a, kit.DomainPanel)
+			a.PanelSignals().BumpPreview()
 			notifyPopoutWindowsForHost(a, h)
 		})
 	}()
@@ -491,7 +494,8 @@ func persistSessionChatWorkspaceOnTouch(a *state.App, sessionID, scopeCWD string
 		}
 		rt.Dispatch(func() {
 			if sessionops.ApplyPersistedChatWorkspace(a, sid, cwd) {
-				notifyDomains(a, kit.DomainSidebar, kit.DomainPanel)
+				a.PanelSignals().BumpFrame()
+				a.SidebarSignals().BumpSessions()
 			}
 		})
 	}

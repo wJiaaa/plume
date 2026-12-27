@@ -49,9 +49,9 @@ func TestSwitchFromNewSessionNoFlicker(t *testing.T) {
 
 	t.Run("TranscriptLayoutScrollAndFocusBorderStable", func(t *testing.T) {
 		h := newHarness(t)
-		h.app.Prefs.WideChat = true
-		h.app.Prefs.SidebarWidth = 354
-		h.app.Prefs.Theme = "dark"
+		h.app.Prefs.SetWideChat(true)
+		h.app.Prefs.SetSidebarWidth(354)
+		h.app.Prefs.SetTheme("dark")
 		h.tester.SetDark(true)
 		h.tester.Resize(1508, 946)
 		h.notifyAll()
@@ -175,7 +175,7 @@ func TestSwitchFromNewSessionNoFlicker(t *testing.T) {
 		}
 
 		// ReduceMotion="on" 切回时正文首帧应零像素差异直达稳态。
-		h.app.Prefs.ReduceMotion = "on"
+		h.app.Prefs.SetReduceMotion("on")
 		h.notifyAll()
 		h.settle()
 		h.app.sessions.OpenSession("")
@@ -246,8 +246,8 @@ func TestSwitchFromNewSessionNoFlicker(t *testing.T) {
 
 	t.Run("ColdSessionLoadingKeepsComposerMounted", func(t *testing.T) {
 		h := newHarness(t)
-		h.app.Prefs.WideChat = true
-		h.app.Prefs.SidebarWidth = 354
+		h.app.Prefs.SetWideChat(true)
+		h.app.Prefs.SetSidebarWidth(354)
 		h.tester.Resize(1508, 946)
 		h.notifyAll()
 		h.tester.Frame()

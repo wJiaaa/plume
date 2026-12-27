@@ -63,10 +63,9 @@ func TestAudioPreviewUnmountPausesPlayback(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Show(mounted.Get, func() {
-				v.buildAudioPreviewPane(7, st)
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Show(mounted.Get, func() {
+			v.buildAudioPreviewPane(7, st)
 		})
 	}, 420, 320)
 	tt.Frame()

@@ -34,19 +34,9 @@ func ActiveThinkingEffort(a *state.App, h *Host) llm.ThinkingEffort {
 	return a.ThinkingEffortForSession(a.CurrentID)
 }
 
-// BuildModelMenu 在主窗口当前激活窗格挂载模型选择菜单（兼容单窗/测试入口，委托至 BuildModelMenuFor）。
-func BuildModelMenu(a *state.App, h *Host) {
-	BuildModelMenuFor(a, h, a.MainWindow(), a.ActivePaneScope())
-}
-
 // BuildModelMenuFor 为指定窗口与持久窗格作用域挂载独立模型选择菜单，确保分屏与副窗互不串扰。
 func BuildModelMenuFor(a *state.App, h *Host, win *state.WindowScope, ps *state.PaneScope) {
 	newView(a, h).buildModelMenuFor(win, ps)
-}
-
-// BuildModelSwitchConfirmDialog 在主窗口挂载模型切换确认重发弹窗（委托至 BuildModelSwitchConfirmDialogFor）。
-func BuildModelSwitchConfirmDialog(a *state.App, h *Host) {
-	BuildModelSwitchConfirmDialogFor(a, h, a.MainWindow())
 }
 
 // BuildModelSwitchConfirmDialogFor 为指定窗口作用域挂载模型切换确认重发弹窗。

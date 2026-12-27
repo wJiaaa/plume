@@ -248,17 +248,14 @@ func ViewChunk(prep *PreparedDocument, chunkIdx int, o *Options) *ViewElement {
 	if o == nil {
 		o = &defaultOptions
 	}
+	ic := o.imageCache(true)
 	ch := prep.chunks[chunkIdx]
-	var initTh *Theme
-	if o.Theme != nil {
-		initTh = ui.Untrack(o.Theme)
-	}
 	st := &viewState{
 		c:          c,
 		o:          o,
 		doc:        prep.doc,
 		ext:        prep.ext,
-		th:         resolve(initTh, DefaultTheme(ui.Untrack(c.Theme))),
+		th:         ui.Untrack(func() Theme { return resolveViewTheme(c, o) }),
 		docVersion: 1,
 		lastRaw:    prep.src,
 		notes:      prep.notes,
@@ -266,7 +263,7 @@ func ViewChunk(prep *PreparedDocument, chunkIdx int, o *Options) *ViewElement {
 		footnotes:  newRow(blockKey{kind: parser.Root}),
 		revealed:   ui.NewSignal(true),
 		tick:       ui.NewSignal(0).OwnedWrite(),
-		imgTick:    ui.NewSignal(o.ImageRevision()),
+		imgTick:    ui.NewSignal(ic.Revision()),
 		themeTick:  ui.NewSignal[uint64](0),
 	}
 	kidsSignal(st.root)

@@ -8,9 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
-
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
@@ -22,11 +19,6 @@ import (
 const maxPreviewPDFBytes = 32 * 1024 * 1024 // PDF 首屏光栅化上限 32 MiB
 
 // openFilePreview 打开或复用指定路径的「文件预览」标签页。
-func tryPreviewUI() (c *ui.Context) {
-	defer func() { _ = recover() }()
-	return ui.Current()
-}
-
 func (a *view) openFilePreview(filePath string) {
 	a.openFilePreviewAtLine(filePath, 0)
 }
@@ -73,6 +65,8 @@ func (a *view) openFilePreviewAtLine(filePath string, line int) {
 		}
 		if line > 0 {
 			st.TargetLine = line
+			st.JumpLine = line
+			st.JumpGen++
 			st.RevealLine = line
 			st.RevealAt = time.Time{}
 			if st.Mode == ModeMarkdown || st.Mode == ModeHTML || st.Mode == ModeLoading {
@@ -80,6 +74,7 @@ func (a *view) openFilePreviewAtLine(filePath string, line int) {
 			}
 		} else {
 			st.TargetLine = 0
+			st.JumpLine = 0
 			st.RevealLine = 0
 			st.RevealAt = time.Time{}
 		}
@@ -91,14 +86,7 @@ func (a *view) openFilePreviewAtLine(filePath string, line int) {
 				a.loadFilePreviewForTab(ref.ID, st, previewLoadOpts{})
 			}
 		default:
-			if line > 0 && st.Ed != nil && st.TextSlice != SliceTail {
-				jumpEditorToLine(st.Ed, st.Text, line)
-				st.Ed.Refresh()
-				kit.SyncEditorClones(st.Ed)
-				st.TargetLine = 0
-				if cur := tryPreviewUI(); cur != nil {
-					st.RevealAt = cur.Now()
-				}
+			if line > 0 && st.Buf != nil && st.TextSlice != SliceTail {
 				a.refreshPreviewIfChangedAt(ref.ID, st, line)
 			} else if line > 0 && st.TextSlice == SliceTail {
 				a.loadFilePreviewForTab(ref.ID, st, previewLoadOpts{})
@@ -108,7 +96,9 @@ func (a *view) openFilePreviewAtLine(filePath string, line int) {
 			}
 		}
 		a.notifyPersistNeeded(ref.ID)
-		a.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+		a.app.PanelSignals().BumpPreview()
+		a.app.PanelSignals().BumpTabMeta()
+		a.app.PanelSignals().BumpFrame()
 		return
 	}
 
@@ -122,7 +112,9 @@ func (a *view) openFilePreviewAtLine(filePath string, line int) {
 	a.host.setTabState(ref.ID, st)
 	a.loadFilePreviewForTab(ref.ID, st, previewLoadOpts{})
 	a.notifyPersistNeeded(ref.ID)
-	a.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	a.app.PanelSignals().BumpPreview()
+	a.app.PanelSignals().BumpTabMeta()
+	a.app.PanelSignals().BumpFrame()
 }
 
 // focusPreviewPanel 聚焦最近打开的文件预览标签（⌥⌘P）。
@@ -145,10 +137,8 @@ func capturePreviewScroll(st *TabState) {
 	if st == nil || st.TargetLine > 0 {
 		return
 	}
-	if st.Ed != nil && (st.Mode == ModeCode || ((st.Mode == ModeMarkdown || st.Mode == ModeHTML) && st.ShowSource)) {
-		st.PendingScrollY = float32(ui.Untrack(st.Ed.ScrollY))
-	} else if st.Mode == ModeMarkdown {
-		st.PendingScrollY = kit.ScrollY(st.ScrollState)
+	if st.usesEditorMode() || st.Mode == ModeMarkdown {
+		st.PendingScrollY = currentScrollY(st)
 	}
 }
 
@@ -163,7 +153,8 @@ func (a *view) clearPreviewPayload(st *TabState) {
 	st.PdfFallbackTried = false
 	st.HTMLWebViewFailed = false
 	st.SizeBytes, st.ModTime, st.Text = 0, time.Time{}, ""
-	st.Ed = nil
+	st.Buf = nil
+	st.mountedEds = nil
 	st.ImgW, st.ImgH, st.ImgScaled = 0, 0, false
 	st.FallbackReason = FallbackBinary
 	st.TextTruncated, st.TextShownBytes = false, 0
@@ -212,10 +203,10 @@ func (a *view) loadFilePreviewForTab(tabID int, st *TabState, opts previewLoadOp
 		st.Mode = ModeError
 		st.ErrText = err.Error()
 		st.ContentGen++
-		a.app.Signals.Notify(kit.DomainPanel)
+		a.app.PanelSignals().BumpPreview()
 		return
 	}
-	a.app.Signals.Notify(kit.DomainPanel)
+	a.app.PanelSignals().BumpPreview()
 	dispatch := a.app.RT.DispatchFn()
 	if dispatch == nil {
 		st.Loading = false
@@ -224,7 +215,7 @@ func (a *view) loadFilePreviewForTab(tabID int, st *TabState, opts previewLoadOp
 	update := func(fn func()) {
 		dispatch(func() {
 			fn()
-			a.app.Signals.Notify(kit.DomainPanel)
+			a.app.PanelSignals().BumpPreview()
 			a.notifyPopoutWindows()
 		})
 	}
@@ -237,7 +228,11 @@ func (a *view) loadFilePreviewForTab(tabID int, st *TabState, opts previewLoadOp
 				return
 			}
 			st.Loading = false
-			if opts.keepContent && st.TargetLine == 0 && st.PendingScrollY == 0 {
+			if opts.keepContent && st.TargetLine == 0 {
+				// 因为保留旧内容重载期间用户仍可能继续滚动（含滚回顶部 0），所以提交前清掉磁盘读取前捕获的旧值并重采实时位置。
+				if st.activeEditor() != nil || (!st.usesEditorMode() && st.ScrollState != nil) {
+					st.PendingScrollY = 0
+				}
 				capturePreviewScroll(st)
 			}
 			a.clearPreviewPayload(st)
@@ -393,24 +388,19 @@ func (a *view) loadFilePreviewForTab(tabID int, st *TabState, opts previewLoadOp
 				st.TextForceFull = false
 			}
 			st.MdPrepared = preparedMD
-			st.Ed = &editor.State{
-				Buffer:            buf,
-				ReadOnly:          true,
-				SoftWrap:          st.Wrap,
-				GutterPadding:     10,
-				Whitespace:        editor.WhitespaceNone,
-				NoStickyScroll:    true,
-				NoScrollPastEnd:   true,
-				NoScrollbarCarets: true,
-			}
+			st.Buf = buf
+			usesEditor := (!isHTML && !isMD) || st.ShowSource
 			if st.TargetLine > 0 {
-				jumpEditorToLine(st.Ed, res.Text, st.TargetLine)
-				st.TargetLine = 0
+				st.JumpLine = st.TargetLine
+				st.JumpGen++
 				st.PendingScrollY = 0
 			} else if st.PendingScrollY > 0 {
-				st.Ed.SetScrollY(float64(st.PendingScrollY))
 				kit.EnsureScroll(&st.ScrollState).ScrollTo(0, st.PendingScrollY)
-				st.PendingScrollY = 0
+				if !usesEditor {
+					// 因为非源码 Markdown/HTML 视图不挂载代码编辑器，不会消费并清零 PendingScrollY，
+					// 所以恢复 ScrollState 后立即归零，防止后续 keepContent 热刷新跳过捕获并回弹旧位。
+					st.PendingScrollY = 0
+				}
 			}
 			switch {
 			case isHTML:

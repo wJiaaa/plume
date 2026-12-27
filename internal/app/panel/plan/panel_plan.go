@@ -11,9 +11,9 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -33,7 +33,7 @@ func (a *view) openPlanPanel(sessionID, reqID, title, filePath, md string) {
 		a.app.Host.ClosePanelAddMenu()
 	}
 	sid := strings.TrimSpace(sessionID)
-	plans := collectApprovedPlansCached(&a.app.AgentRuntime, a.app.Views[sid])
+	plans := a.app.Views[sid].ApprovedPlans()
 
 	var (
 		ref       statewf.PanelTabRef
@@ -83,7 +83,9 @@ func (a *view) openPlanPanel(sessionID, reqID, title, filePath, md string) {
 	} else {
 		a.notifyPersistNeeded(ref.ID)
 	}
-	a.app.Signals.Notify(kit.DomainPanel)
+	a.app.PanelSignals().BumpPlan()
+	a.app.PanelSignals().BumpTabMeta()
+	a.app.PanelSignals().BumpFrame()
 }
 
 func (a *view) loadPlanContentIfNeeded(tabID int, st *TabState) {
@@ -122,12 +124,12 @@ func (a *view) loadPlanContentIfNeeded(tabID int, st *TabState) {
 			if err != nil {
 				log.Printf("plume: async read plan file %q failed: %v", path, err)
 				a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-				a.app.Signals.Notify(kit.DomainPanel)
+				a.app.PanelSignals().BumpPlan()
 				a.notifyPopoutWindows()
 				return
 			}
 			st.Markdown = string(raw)
-			a.app.Signals.Notify(kit.DomainPanel)
+			a.app.PanelSignals().BumpPlan()
 			a.notifyPopoutWindows()
 		})
 	})
@@ -142,12 +144,11 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 	pal := theme.Reader()
 	a.app.AgentRuntime.Workflow.EnsureInit()
 	plans := a.app.AgentRuntime.Workflow.Plans
-	panelRev := a.app.Signals.Signal(kit.DomainPanel)
-	chatRev := a.app.Signals.Signal(kit.DomainChat)
+	panelRev := a.app.PanelSignals().PlanRev
 	localRev := ui.NewSignal[uint64](0)
 	bump := func() {
 		localRev.Set(localRev.Peek() + 1)
-		a.app.Signals.Notify(kit.DomainPanel)
+		a.app.PanelSignals().BumpPlan()
 	}
 	resolveTabSessionID := func() string {
 		if sid := tabSessionID(a.host.tabState(tabID)); sid != "" {
@@ -158,15 +159,23 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 		}
 		return strings.TrimSpace(a.app.PanelActiveSessionID())
 	}
-	msgCountMemo := ui.NewMemo(func() int {
-		_ = chatRev.Get()
+	msgCountMemo := ui.NewMemo(func() [2]uint64 {
+		_ = a.app.WatchStageNav()
+		_ = a.app.WatchViewsRev()
+		_ = a.app.AgentRuntime.Workflow.WatchPlanModeRev()
 		sid := resolveTabSessionID()
-		if v := a.app.Views[sid]; v != nil {
-			return len(v.Messages)
+		if sig := a.app.SessionSignal(sid); sig != nil {
+			_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchTodo()
 		}
-		return 0
+		if v := a.app.Views[sid]; v != nil {
+			return [2]uint64{uint64(len(v.Messages)), v.EnvProj.PlansRev()}
+		}
+		return [2]uint64{}
 	})
-	revTick := func() uint64 { return panelRev.Get() + localRev.Get() + uint64(msgCountMemo.Get()) }
+	revTick := func() uint64 {
+		mc := msgCountMemo.Get()
+		return panelRev.Get() + localRev.Get() + mc[0] + mc[1]
+	}
 
 	sidMemo := ui.NewMemo(func() string {
 		_ = revTick()
@@ -216,7 +225,8 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 		}
 		if st := a.host.tabState(tabID); st != nil && strings.TrimSpace(st.Title) != goal {
 			st.Title = goal
-			a.app.Signals.Notify(kit.DomainPanel)
+			a.app.PanelSignals().BumpPlan()
+			a.app.PanelSignals().BumpTabMeta()
 		}
 	}
 	ui.Watch(func() string {
@@ -328,12 +338,12 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 				}
 				a.buildMarkdownPlanPane(tabID, revTick, extMenuOpen, &extMenuEl, mdOpts, mdTextSig, selectedQuote, quoteInput, noteInput, &lastAutoQuote, bump, onBackUnified)
 			default:
-				kit.PanelPlaceholder(kit.PlaceholderSpec{
+				feedback.EmptyState(feedback.EmptySpec{
 					Key:       fmt.Sprintf("plan-empty-%d", tabID),
 					Icon:      icons.FileText,
 					IconSize:  28,
 					IconColor: pal.Peek().InkFaint,
-					Title:     func() string { return locales.PlanPanelEmpty() },
+					Title:     locales.PlanPanelEmpty,
 					PadBottom: 20,
 				})
 			}
@@ -348,7 +358,7 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 		}
 		_, _, totalChoices := a.syncPlanMetadata(st)
 		return totalChoices > 0
-	}, overlay.PopoverHostOptions{}, func() {
+	}, func() {
 		a.buildPlanPickerPopover(tabID, revTick, bump)
 	})
 
@@ -356,7 +366,7 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 		_ = revTick()
 		st := a.host.tabState(tabID)
 		return modeMemo.Get() == planPaneMarkdown && extMenuOpen.Get() && st != nil && st.FilePath != ""
-	}, overlay.PopoverHostOptions{}, func() {
+	}, func() {
 		if st := a.host.tabState(tabID); st != nil {
 			a.buildPlanExternalAppMenu(tabID, st.FilePath, &extMenuEl, extMenuOpen)
 		}

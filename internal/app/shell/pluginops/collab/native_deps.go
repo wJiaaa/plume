@@ -1,4 +1,4 @@
-// native_deps.go 承载协作类内置原生视图（V05–V14 及 V13b）的薄 Deps 工厂、共享模型选择器与设置/实时态聚合。
+// native_deps.go 承载协作类内置原生视图（V06–V14 及 V13b）的薄 Deps 工厂、共享模型选择器与设置/实时态聚合。
 package collab
 
 import (
@@ -11,7 +11,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	viewssessions "plume/internal/app/pluginviews/collab/sessions"
 	viewssidechat "plume/internal/app/pluginviews/collab/sidechat"
 	viewsspawn "plume/internal/app/pluginviews/collab/spawnsession"
 	viewssubagents "plume/internal/app/pluginviews/collab/subagents"
@@ -70,14 +69,14 @@ func (h *Host) newPickerRenderer(v pluginsurface.View) func(pickerReq) {
 		if h == nil || h.app == nil {
 			return nil
 		}
-		_ = h.app.Signals.Signal(kit.DomainSettings).Get()
+		_ = h.app.ModelCatalogRev()
 		return ModelPickerOptions(h.app.Models)
 	}
 	readTextOpts := func() []modelpicker.Option {
 		if h == nil || h.app == nil {
 			return nil
 		}
-		_ = h.app.Signals.Signal(kit.DomainSettings).Get()
+		_ = h.app.ModelCatalogRev()
 		models := make([]state.ComposerModel, 0, len(h.app.Models))
 		for _, m := range h.app.Models {
 			if !m.EngineMeta().IsExternalEngine() {
@@ -127,7 +126,7 @@ func (h *Host) newPickerRenderer(v pluginsurface.View) func(pickerReq) {
 			ui.Watch(req.openNow.Get, func(cur, _ uint64) {
 				if first {
 					first = false
-				} else if cur > 0 && !st.Open {
+				} else if cur > 0 && !st.IsOpen() {
 					closeOthers()
 					st.SetOpen(true)
 					notifyOpen(true)
@@ -148,11 +147,11 @@ func (h *Host) newPickerRenderer(v pluginsurface.View) func(pickerReq) {
 			Disabled:           req.disabled,
 			OnClick: func() {
 				if req.disabled == nil || !req.disabled() {
-					if !st.Open {
+					if !st.IsOpen() {
 						closeOthers()
 					}
 					st.Toggle()
-					notifyOpen(st.Open)
+					notifyOpen(st.IsOpen())
 				}
 			},
 		}
@@ -327,8 +326,8 @@ func (h *Host) ResolveSpawnThinking(sessionID, modelID string) viewsspawn.ModelT
 		return viewsspawn.ModelThinkingInfo{SupportsThinking: true}
 	}
 	m, ok := h.ResolveTopLevelSpawnModel(sessionID, modelID)
-	defEff := string(h.app.Prefs.ResolvedThinkingEffort())
-	if cwd := strings.TrimSpace(h.app.SessionCWD(sessionID)); cwd != "" && h.app.ProjectModelOverrideFor != nil {
+	defEff := string(ui.Untrack(h.app.Prefs.ResolvedThinkingEffort))
+	if cwd := strings.TrimSpace(ui.Untrack(func() string { return h.app.SessionCWD(sessionID) })); cwd != "" && h.app.ProjectModelOverrideFor != nil {
 		defEff = cmp.Or(strings.TrimSpace(h.app.ProjectModelOverrideFor(cwd).Thinking), defEff)
 	}
 	if !ok {
@@ -340,11 +339,7 @@ func (h *Host) ResolveSpawnThinking(sessionID, modelID string) viewsspawn.ModelT
 		DefaultModelName: cmp.Or(strings.TrimSpace(m.Name), strings.TrimSpace(m.ModelID), strings.TrimSpace(m.Id)),
 	}
 	if m.SupportsThinking {
-		lang := ""
-		if c := currentUIContext(); c != nil {
-			lang = ui.Untrack(c.Locale)
-		}
-		msg := locales.In(lang)
+		msg := locales.In(ui.Untrack(ui.Current().Locale))
 		for _, opt := range kit.ThinkingOptionsForModel(true, m.ThinkingOptions) {
 			isDef := slices.ContainsFunc(m.ThinkingOptions, func(x llm.ThinkingOption) bool {
 				return x.ID == opt.Value && x.IsDefault
@@ -424,9 +419,9 @@ func (h *Host) SubagentSettingsCatalog() viewssubagents.SettingsCatalog {
 	activeSID := strings.TrimSpace(h.app.ActiveSessionID())
 	cat := viewssubagents.SettingsCatalog{
 		ActiveSessionID: activeSID,
-		ActiveCWD:       strings.TrimSpace(h.app.SessionCWD(activeSID)),
-		DefaultModel:    strings.TrimSpace(h.app.Prefs.Model),
-		DefaultThinking: string(h.app.Prefs.ResolvedThinkingEffort()),
+		ActiveCWD:       strings.TrimSpace(ui.Untrack(func() string { return h.app.SessionCWD(activeSID) })),
+		DefaultModel:    strings.TrimSpace(ui.Untrack(h.app.Prefs.Model)),
+		DefaultThinking: string(ui.Untrack(h.app.Prefs.ResolvedThinkingEffort)),
 	}
 	if m, ok := h.app.ActiveModel(); cat.DefaultModel == "" && ok {
 		cat.DefaultModel = strings.TrimSpace(m.Id)
@@ -478,8 +473,11 @@ func (h *Host) SubagentChildLiveMeta(childSessionID string) viewssubagents.Child
 	if h == nil || h.app == nil || cid == "" {
 		return viewssubagents.ChildLiveMeta{}
 	}
-	_ = h.app.Signals.Watch(kit.DomainChat)
-	_ = h.app.Signals.Watch(kit.DomainOverlays)
+	_ = h.app.WatchViewsRev()
+	_ = h.app.WatchApprovalsRev()
+	if sig := h.app.SessionSignal(cid); sig != nil {
+		_, _ = sig.WatchMessages(), sig.WatchRunning()
+	}
 	var msgs []*state.ChatMessage
 	if v := h.app.Views[cid]; v != nil {
 		msgs = v.Messages
@@ -491,11 +489,6 @@ func (h *Host) SubagentChildLiveMeta(childSessionID string) viewssubagents.Child
 		CurrentActivity: meta.CurrentActivity,
 		Writing:         meta.Writing,
 	}
-}
-
-// NewSessionsViewDeps 为 V05 plume.sessions 发信回执卡片构造宿主依赖。
-func (h *Host) NewSessionsViewDeps() viewssessions.Deps {
-	return viewssessions.Deps{OpenSession: h.OpenSession}
 }
 
 // NewSpawnSessionViewDeps 为 V06–V08 plume.spawn-session 原生视图构造宿主依赖。
@@ -551,13 +544,4 @@ func (h *Host) NewSubagentsViewDeps(v pluginsurface.View, onChildOverlayChange f
 		ChildLiveMeta:        h.SubagentChildLiveMeta,
 		OnChildOverlayChange: onChildOverlayChange,
 	}
-}
-
-func currentUIContext() (c *ui.Context) {
-	defer func() {
-		if recover() != nil {
-			c = nil
-		}
-	}()
-	return ui.Current()
 }

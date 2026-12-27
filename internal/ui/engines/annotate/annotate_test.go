@@ -143,7 +143,7 @@ func TestAnnotateCanvasAndToolbarRender(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
 			BuildFloatingToolbar("ann-tb", doc, ToolbarConfig{})
-			BuildCanvas("ann-cv", bmp, doc, st, "Type...")
+			BuildCanvasWithOptions("ann-cv", bmp, doc, st, func() string { return "Type..." }, CanvasOptions{ShowMosaic: true})
 		})
 	}, 640, 480)
 	tester.Frame()
@@ -272,7 +272,7 @@ func TestAnnotateCJKExportAndPreviewText(t *testing.T) {
 	pDoc.SelectedID = 0 // 非选中态触发 painter.Text 预览渲染
 	st := &CanvasState{}
 	tester := ui.NewTester(func() {
-		BuildCanvas("ann-preview-cjk", bmp, pDoc, st, "输入")
+		BuildCanvasWithOptions("ann-preview-cjk", bmp, pDoc, st, func() string { return "输入" }, CanvasOptions{ShowMosaic: true})
 	}, 320, 200)
 	tester.Frame()
 
@@ -364,7 +364,7 @@ func TestAnnotateRedoWeightsBrushMosaicShiftAndDynamicSteps(t *testing.T) {
 	doc.SetActiveTool(ToolText)
 	tester := ui.NewTester(func() {
 		ui.Box().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildCanvasWithOptions("cv", bmp, doc, st, "输入", CanvasOptions{
+			BuildCanvasWithOptions("cv", bmp, doc, st, func() string { return "输入" }, CanvasOptions{
 				SrcImg:     src,
 				ShowMosaic: true,
 			})
@@ -412,7 +412,7 @@ func TestAnnotateRetainedInteractions(t *testing.T) {
 					lastDragDX += dx
 				},
 			})
-			BuildCanvas("cv", bmp, doc, st, "输入标注")
+			BuildCanvasWithOptions("cv", bmp, doc, st, func() string { return "输入标注" }, CanvasOptions{ShowMosaic: true})
 		})
 	}, 800, 520)
 	tester.Frame()

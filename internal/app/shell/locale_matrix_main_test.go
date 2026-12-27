@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -56,13 +55,12 @@ func newT4Harness(t *testing.T) *harness {
 	t.Helper()
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.Theme = string(mygo.ThemeLight)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetTheme(string(mygo.ThemeLight))
+	h.app.Prefs.SetReduceMotion("on")
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	h.tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { h.tester.SetLocale("") })
 	h.tester.Resize(1280, 780)
-	h.app.Signals.Notify(kit.DomainTheme, kit.DomainSettings)
 	h.settle()
 	return h
 }
@@ -94,7 +92,8 @@ func TestLocaleMatrixMainChatDraftTranscriptApprovalAndMarkdownHooks(t *testing.
 		RespCh:    make(chan agent.ApprovalDecision, 1),
 		ExpiresAt: now.Add(3 * time.Minute),
 	}}
-	h.app.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
+	h.app.SessionSignal(sid).BumpMessages()
+	h.app.BumpApprovals()
 	h.settle()
 
 	vp := h.app.TranscriptViewportFor(h.app.ActivePane(), v)
@@ -189,7 +188,8 @@ func TestLocaleMatrixMainChatDraftTranscriptApprovalAndMarkdownHooks(t *testing.
 	liveMsg.EnsureStream().Sync(liveMsg.Text, "", false, false)
 	v.Messages = []*state.ChatMessage{htmlMathMsg, liveMsg}
 	htmlMathMsg.ToolCalls[0].Expanded = true
-	h.app.Signals.Notify(kit.DomainChat)
+	htmlMathMsg.ToolCalls[0].BumpDelta()
+	h.app.SessionSignal(sid).BumpMessages()
 	h.settle()
 	assertT4HasAnyTextOrLabel(t, "矩阵1-历史展开中文", h.tester, zh.MarkdownDetailsDefaultSummary(), "echo ok")
 
@@ -200,7 +200,7 @@ func TestLocaleMatrixMainChatDraftTranscriptApprovalAndMarkdownHooks(t *testing.
 	// 变更流式消息 HTML 与 Math 文本，验证 HTML/Math Hook 随文本变化即时刷新。
 	liveMsg.Text = "<details open>\n<summary>Updated Summary</summary>\nNew body text\n</details>\n\n$$\na^2 + b^2 = c^2\n$$"
 	liveMsg.EnsureStream().Sync(liveMsg.Text, "", false, false)
-	h.app.Signals.Notify(kit.DomainChat)
+	h.app.SessionSignal(sid).BumpMessages()
 	h.settle()
 	assertT4HasAnyTextOrLabel(t, "矩阵1-HTML文本刷新", h.tester, "Updated Summary", "New body text")
 
@@ -222,11 +222,13 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 		projDir := t.TempDir()
 		proj := project.Project{ID: "proj-t4", Name: "AlphaProj", Path: projDir}
 		h.app.Projects = []project.Project{proj}
-		h.app.Sessions = []session.Summary{{ID: "s-p1", Title: "Project Chat", ProjectID: proj.ID, UpdatedAt: time.Now().UnixMilli()}}
+		h.app.ReplaceSessionList([]session.Summary{{ID: "s-p1", Title: "Project Chat", ProjectID: proj.ID, UpdatedAt: time.Now().UnixMilli()}})
 		h.app.Workspace.ProjectMenu = &state.ProjectMenuState{
 			ProjectID: proj.ID, FromPoint: true, Point: ui.Point{X: 160, Y: 180},
 		}
-		h.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+		sb := h.app.SidebarSignals()
+		sb.BumpProjects()
+		sb.BumpMenus()
 		h.settle()
 
 		rootBefore := h.viewRuns
@@ -260,7 +262,7 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 
 	t.Run("会话删除确认含工作树与临时工作区往返与Escape", func(t *testing.T) {
 		h := newT4Harness(t)
-		h.app.Sessions = []session.Summary{{ID: "s-del", Title: "Delete Probe", UpdatedAt: time.Now().UnixMilli()}}
+		h.app.ReplaceSessionList([]session.Summary{{ID: "s-del", Title: "Delete Probe", UpdatedAt: time.Now().UnixMilli()}})
 		h.app.SessionList.ConfirmDelete = &state.SessionDeleteState{
 			SessionID:              "s-del",
 			Title:                  "Delete Probe",
@@ -273,7 +275,7 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 			ChatWorkspaceFileCount: 3,
 			DeleteChatWorkspace:    true,
 		}
-		h.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+		h.app.SidebarSignals().BumpMenus()
 		h.settle()
 
 		rootBefore := h.viewRuns
@@ -312,12 +314,11 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 		h.app.Providers = append(h.app.Providers, llm.ProviderConfig{
 			ID: "prov-t4", Name: "T4 Custom Provider", API: llm.APIOpenAIChat, BaseURL: "https://example.com/v1",
 		})
-		h.app.Settings.SettingsOpen = true
-		h.app.Settings.SettingsSection = state.SecModels
-		h.app.Settings.SettingsModels.SelectedID = "prov-t4"
+		h.app.OpenSettings(state.SecModels)
+		h.app.Settings.SettingsModels.SetSelectedID("prov-t4")
 		h.app.Settings.SettingsModels.OpenAddModal()
 		h.app.Settings.SettingsModels.AddModal.Name = "MyGateway"
-		h.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+		h.app.Settings.SettingsModels.BumpPageRev()
 		h.settle()
 
 		rootBefore := h.viewRuns
@@ -364,7 +365,7 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 		}
 
 		// 遍历验证常规/外观/命令/默认模型/已归档（保留搜索词）/存储分页中→英→中零重建更新。
-		h.app.Settings.ArchivedQuery = "audit"
+		h.app.Settings.SetArchivedQuery("audit")
 		sections := []struct {
 			sec    state.SettingsSectionID
 			zhWant string
@@ -380,8 +381,7 @@ func TestLocaleMatrixSidebarProjectMenuDeleteConfirmAndSettingsModals(t *testing
 			{state.SecStorage, zh.SettingsStorageRefresh(), en.SettingsStorageRefresh()},
 		}
 		for _, sc := range sections {
-			h.app.Settings.SettingsSection = sc.sec
-			h.app.Signals.Notify(kit.DomainSettings)
+			h.app.OpenSettings(sc.sec)
 			h.settle()
 			assertT4HasAnyTextOrLabel(t, "设置分页-中文-"+string(sc.sec), h.tester, sc.zhWant)
 

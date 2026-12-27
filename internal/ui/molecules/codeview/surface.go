@@ -91,7 +91,7 @@ func (l Labels) resolved() Labels {
 }
 
 // CardSurface 返回与对话主画布一致的清爽纯净卡片底色（去除灰底填色，由外边框与细腻分区线界定层次）。
-func CardSurface(p theme.Palette, _ *editor.Theme) s.Color {
+func CardSurface(p theme.Palette) s.Color {
 	return p.Shell
 }
 
@@ -105,14 +105,19 @@ func SectionDivider(p theme.Palette) s.Color {
 	return p.LineSoft.Alpha(theme.Lerp(0.85, 0.78, p.DarkMix))
 }
 
-func cardFrameStyle(r ui.Reader[theme.Palette], ct *editor.Theme, softFill bool) s.Attr {
+func cardFrameStyle(r ui.Reader[theme.Palette], softFill bool) s.Attr {
 	return s.Of(
 		s.Width(s.Fill), s.Overflow(s.Clip),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			if softFill {
-				return s.Of(s.Background(cur.Card), s.Radius(cur.RBtn))
+				return s.Of(
+					s.Background(cur.CodeBg),
+					s.BorderWidth(1),
+					s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.075, 0.08, cur.DarkMix))),
+					s.Radius(cur.RSM),
+				)
 			}
-			return s.Of(s.Background(CardSurface(cur, ct)), s.BorderWidth(1), s.BorderColor(CardBorder(cur)), s.Radius(cur.RBtn))
+			return s.Of(s.Background(CardSurface(cur)), s.BorderWidth(1), s.BorderColor(CardBorder(cur)), s.Radius(cur.RBtn))
 		}),
 	)
 }
@@ -429,40 +434,14 @@ var expandChevronMotion = theme.MotionAttr(motion.Spec{
 	},
 })
 
-func stringValueReader[V ui.StringValue](v V) func() string {
-	switch x := any(v).(type) {
-	case string:
-		return func() string { return x }
-	case func() string:
-		if x == nil {
-			return func() string { return "" }
-		}
-		return x
-	case *ui.Signal[string]:
-		if x == nil {
-			return func() string { return "" }
-		}
-		return x.Get
-	case *ui.Memo[string]:
-		if x == nil {
-			return func() string { return "" }
-		}
-		return x.Get
-	case *ui.Async[string]:
-		if x == nil {
-			return func() string { return "" }
-		}
-		return x.Get
-	default:
-		return func() string { return "" }
-	}
-}
-
 // BuildExpandToggleBar 渲染卡片或列表底部的极简「展开全部 / 收起」切换行（零灰底重框，与主画布清爽融合）。
-// label 与 expanded 既可传静态值也可传函数/信号，便于 Retained 树中零重建原地切换与旋转。
-func BuildExpandToggleBar[L ui.StringValue, E ui.BoolValue](
-	key string, label L, expanded E, withTopBorder, reduced bool, onToggle func(),
+// label 接收响应式文案读取器，expanded 支持静态布尔（含具名 ~bool）或响应式读取器，便于 Retained 树中零重建原地切换与旋转。
+func BuildExpandToggleBar[E ui.BoolValue](
+	key string, label func() string, expanded E, withTopBorder, reduced bool, onToggle func(),
 ) ui.Element {
+	if label == nil {
+		label = func() string { return "" }
+	}
 	r := theme.Reader()
 	readReduced := theme.ReducedOf(r)
 	if withTopBorder {
@@ -475,7 +454,7 @@ func BuildExpandToggleBar[L ui.StringValue, E ui.BoolValue](
 	readExp, staticExp, isStatic := motion.BoolValueReader(expanded)
 	return primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:       key,
-		Label:     stringValueReader(label),
+		Label:     label,
 		Tone:      primitive.ToneSubtle,
 		Radius:    rad,
 		FillWidth: true,

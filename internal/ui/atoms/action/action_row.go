@@ -26,7 +26,6 @@ type ActionRowSpec struct {
 	Key             string
 	Gap             float32
 	OffsetX         float32
-	AlwaysStatic    bool             // 为 true 时固定常显且不挂 LiveOpacity，保留主对话最新一条合成路径
 	AlwaysShown     func() bool      // 响应式常显判断（如群聊最新一条会随新消息到来变为历史消息）
 	Hovered         func() bool      // 外层消息命中区悬停状态（经 FocusTarget 真实指针移动门控）
 	ExternalHovered func() bool      // 可选外部跨行悬停状态（须由调用方自行过滤滚动伪悬停，不经 FocusTarget 指针门控）
@@ -48,25 +47,23 @@ func ActionRow(spec ActionRowSpec) ui.Element {
 		attrs = append(attrs, s.Margin(0, 0, 0, spec.OffsetX))
 	}
 	attrs = append(attrs, s.Align(s.Center))
-	if !spec.AlwaysStatic {
-		redFn := spec.Reduced
-		if redFn == nil {
-			redFn = theme.Reduced()
-		}
-		hovered := gateHoverByPointerMove(spec.FocusTarget, spec.Hovered)
-		alpha := theme.AnimateToOrJump(func() float32 {
-			vis := (spec.AlwaysShown != nil && spec.AlwaysShown()) ||
-				(spec.Copied != nil && spec.Copied.Get()) ||
-				(hovered != nil && hovered()) ||
-				(spec.ExternalHovered != nil && spec.ExternalHovered()) ||
-				(spec.FocusTarget != (ui.Element{}) && spec.FocusTarget.FocusWithin())
-			if vis {
-				return 1
-			}
-			return 0
-		}, theme.HoverFadeAnimation(), redFn)
-		attrs = append(attrs, ui.LiveOpacity(alpha))
+	redFn := spec.Reduced
+	if redFn == nil {
+		redFn = theme.Reduced()
 	}
+	hovered := gateHoverByPointerMove(spec.FocusTarget, spec.Hovered)
+	alpha := theme.AnimateToOrJump(func() float32 {
+		vis := (spec.AlwaysShown != nil && spec.AlwaysShown()) ||
+			(spec.Copied != nil && spec.Copied.Get()) ||
+			(hovered != nil && hovered()) ||
+			(spec.ExternalHovered != nil && spec.ExternalHovered()) ||
+			(spec.FocusTarget != (ui.Element{}) && spec.FocusTarget.FocusWithin())
+		if vis {
+			return 1
+		}
+		return 0
+	}, theme.HoverFadeAnimation(), redFn)
+	attrs = append(attrs, ui.LiveOpacity(alpha))
 	row := ui.Row().Key(spec.Key).Style(attrs...)
 	if spec.Children != nil {
 		row.Children(spec.Children)

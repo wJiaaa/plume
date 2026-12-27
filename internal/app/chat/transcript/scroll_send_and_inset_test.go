@@ -10,9 +10,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestSendMessageScrollsToLatestBottomFromTopAndHistoryWindow(t *testing.T) {
@@ -22,7 +22,7 @@ func TestSendMessageScrollsToLatestBottomFromTopAndHistoryWindow(t *testing.T) {
 		Sessions:  []session.Summary{{ID: sv.Id, Title: "UI-01 发消息滚底"}},
 		Views:     map[string]*state.SessionView{sv.Id: sv},
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	cp.SessionID = sv.Id
@@ -44,7 +44,7 @@ func TestSendMessageScrollsToLatestBottomFromTopAndHistoryWindow(t *testing.T) {
 	// 场景 1：把视口滚到顶部并切入历史窗（远离底部）
 	vp.Window.End = 10
 	vp.Window.Size = 8
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	vp.ListEl.HoldPlace()
 	vp.ListEl.Element.ScrollTo(0, 0)
@@ -63,7 +63,8 @@ func TestSendMessageScrollsToLatestBottomFromTopAndHistoryWindow(t *testing.T) {
 	sv.Messages = append(sv.Messages, newUser)
 	a.ResetTranscriptToLatestForSession(sv)
 	sv.Messages = append(sv.Messages, newReply)
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
+	cp.EnsureComposer().ComposerSignals().BumpDraft()
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 
 	tt.Frame()
 	tt.Frame()
@@ -99,7 +100,8 @@ func TestSendMessageScrollsToLatestBottomFromTopAndHistoryWindow(t *testing.T) {
 	sv.Messages = append(sv.Messages, user2)
 	a.ResetTranscriptToLatestForSession(sv)
 	sv.Messages = append(sv.Messages, reply2)
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
+	cp.EnsureComposer().ComposerSignals().BumpDraft()
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	tt.Frame()
 	tt.Frame()
@@ -119,7 +121,7 @@ func TestTranscriptUsesTrueAlphaEdgeFadeMaskWithoutWhiteBar(t *testing.T) {
 		Sessions:  []session.Summary{{ID: sv.Id, Title: "UI-03 真透明羽化"}},
 		Views:     map[string]*state.SessionView{sv.Id: sv},
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	cp.SessionID = sv.Id
@@ -159,7 +161,7 @@ func TestTranscriptBottomInsetClearsFloatingBackToBottomButton(t *testing.T) {
 		Sessions:  []session.Summary{{ID: sv.Id, Title: "UI-09 底部留白"}},
 		Views:     map[string]*state.SessionView{sv.Id: sv},
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	cp.SessionID = sv.Id

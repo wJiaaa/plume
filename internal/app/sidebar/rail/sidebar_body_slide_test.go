@@ -19,7 +19,6 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -91,7 +90,7 @@ func newSlideTestFixture(t *testing.T, sessionCount int) *slideTestFixture {
 				_, ok := sidebars[pageID]
 				return ok
 			},
-			BuildRailPageSidebar: func(_ locales.Messages, req stateplugins.PageSidebarReq) {
+			BuildRailPageSidebar: func(req stateplugins.PageSidebarReq) {
 				if sb, ok := sidebars[req.PageID]; ok {
 					sb.build(req)
 				}
@@ -104,14 +103,13 @@ func newSlideTestFixture(t *testing.T, sessionCount int) *slideTestFixture {
 
 func newPermanentSidebarTester(t *testing.T, a *state.App, h *Host, reduced bool, sidebarW float32) *ui.Tester {
 	t.Helper()
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = reduced
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Current().Root().Style(s.Background(p.WindowBg))
-			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-				BuildSidebar(a, h, sidebarW, 1, 40)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+			BuildSidebar(a, h, sidebarW, 1, 40)
 		})
 	}, 920, 560)
 	tester.SetLocale("zh-Hans")
@@ -418,15 +416,14 @@ func TestSidebarBodySlideReducedMotionInstantCut(t *testing.T) {
 func TestSidebarBodySlideDrawerIsolation(t *testing.T) {
 	const sidebarW = float32(248)
 	fx := newSlideTestFixture(t, 1)
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = false
 
 	permTester := newPermanentSidebarTester(t, fx.app, fx.host, false, sidebarW)
 	drawerTester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Current().Root().Style(s.Background(p.WindowBg))
-			BuildSidebarDrawer(fx.app, fx.host, 40)
-		})
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		BuildSidebarDrawer(fx.app, fx.host, 40)
 	}, 520, 560)
 	drawerTester.SetLocale("zh-Hans")
 	t.Cleanup(func() { drawerTester.SetLocale("") })
@@ -441,7 +438,8 @@ func TestSidebarBodySlideDrawerIsolation(t *testing.T) {
 
 	// 切换至 PR 页：常驻侧栏先推进至收敛，抽屉按自身独立时钟仍停留在 55ms 双层中段，验证零状态串扰。
 	fx.app.OpenPluginRailPage(testSidebarShortcutPullRequests)
-	fx.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	fx.app.SyncStageNav()
+	fx.app.SidebarSignals().BumpShortcuts()
 	permTester.Frame()
 	drawerTester.Frame()
 
@@ -466,7 +464,8 @@ func TestSidebarBodySlideDrawerIsolation(t *testing.T) {
 
 	// 抽屉切回主页（向左切）：验证独立反向轻推与收敛归位。
 	fx.app.LeavePluginRailPage()
-	fx.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	fx.app.SyncStageNav()
+	fx.app.SidebarSignals().BumpShortcuts()
 	drawerTester.Frame()
 	stepFrame(drawerTester, 55*time.Millisecond)
 	assertNudgedRight(t, "抽屉切回退场 PR 层", mustFind(t, drawerTester, "PR 侧栏操作"), drawerPRDone, 2, sidebarSlideExitDist+0.5)
@@ -487,9 +486,9 @@ func TestSidebarBodySlideDoesNotRemountLeavingPane(t *testing.T) {
 	fx := newSlideTestFixture(t, 2)
 	mounts := map[string]int{}
 	origBuild := fx.host.BuildRailPageSidebar
-	fx.host.BuildRailPageSidebar = func(m locales.Messages, req stateplugins.PageSidebarReq) {
+	fx.host.BuildRailPageSidebar = func(req stateplugins.PageSidebarReq) {
 		mounts[req.PageID]++
-		origBuild(m, req)
+		origBuild(req)
 	}
 
 	tester := newPermanentSidebarTester(t, fx.app, fx.host, false, sidebarW)
@@ -668,7 +667,7 @@ func TestSidebarBodySlideNoGhostOverlapOrLongBlank(t *testing.T) {
 	// 2. 真实渲染逐帧采样：把 PR 侧栏文字放在主页空白带下方，避免两层坐标重合误读对方墨迹，验证真实绘制结果无重影与长空白。
 	const sidebarW = float32(248)
 	fx := newSlideTestFixture(t, 1)
-	fx.host.BuildRailPageSidebar = func(_ locales.Messages, req stateplugins.PageSidebarReq) {
+	fx.host.BuildRailPageSidebar = func(req stateplugins.PageSidebarReq) {
 		ui.Column().Key(req.KeyPrefix+"slide-ghost-"+req.PageID).Style(s.Grow(1), s.Width(s.Fill), s.Padding(8, 10)).Children(func() {
 			if req.PageID == testSidebarShortcutPullRequests {
 				// 合入默认逻辑分组节头后默认侧栏内容更高，将验影文字放到下方空白带以避免误读旧层墨迹。

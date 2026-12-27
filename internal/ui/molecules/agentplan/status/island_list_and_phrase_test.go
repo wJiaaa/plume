@@ -75,14 +75,13 @@ func TestStatusIslandLongPhraseZeroCollisionWithElapsed(t *testing.T) {
 			}
 
 			tt := ui.NewTester(func() {
-				theme.With(p, func() {
-					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(20)).Children(func() {
-						StatusIsland(Options{
-							Key:      "island-021-" + tc.name,
-							Open:     openSig,
-							Paused:   !tc.shimmer,
-							Snapshot: func() Snapshot { return snap },
-						})
+				theme.Bind(theme.StaticReader(p))
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(20)).Children(func() {
+					StatusIsland(Options{
+						Key:      "island-021-" + tc.name,
+						Open:     openSig,
+						Paused:   !tc.shimmer,
+						Snapshot: func() Snapshot { return snap },
 					})
 				})
 			}, float32(tc.canvasW), 120)
@@ -182,19 +181,18 @@ func TestStatusIslandActiveAgentsPinnedTopWithRunningIndicator(t *testing.T) {
 	}
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(280, 16, 16, 16)).Children(func() {
-				StatusIsland(Options{
-					Key:      "active-pinned-status",
-					Open:     openSig,
-					Snapshot: func() Snapshot { return snap },
-					Labels: func() Labels {
-						return Labels{
-							HeaderTitle:  "子智能体状态",
-							RunningLabel: "运行中",
-						}
-					},
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(280, 16, 16, 16)).Children(func() {
+			StatusIsland(Options{
+				Key:      "active-pinned-status",
+				Open:     openSig,
+				Snapshot: func() Snapshot { return snap },
+				Labels: func() Labels {
+					return Labels{
+						HeaderTitle:  "子智能体状态",
+						RunningLabel: "运行中",
+					}
+				},
 			})
 		})
 	}, 480, 420)
@@ -262,13 +260,12 @@ func TestStatusIslandSelectedRowHasNoBlueLeftSelbar(t *testing.T) {
 		p.Reduced = true
 		openSig := ui.NewSignal(true)
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
-					StatusIsland(Options{
-						Key:      "subagents-status-island-selbar",
-						Open:     openSig,
-						Snapshot: func() Snapshot { return snap },
-					})
+			theme.Bind(theme.StaticReader(p))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
+				StatusIsland(Options{
+					Key:      "subagents-status-island-selbar",
+					Open:     openSig,
+					Snapshot: func() Snapshot { return snap },
 				})
 			})
 		}, 620, 400)
@@ -308,4 +305,94 @@ func TestStatusIslandSelectedRowHasNoBlueLeftSelbar(t *testing.T) {
 		assertCleanReactive(t, tt)
 		tt.Close()
 	}
+}
+
+func TestAgentItemEqualSatisfiesForStoreFastPath(t *testing.T) {
+	var _ interface{ Equal(AgentItem) bool } = AgentItem{}
+
+	base := AgentItem{
+		ID:           "a1",
+		Title:        "分析代码",
+		Role:         "explore",
+		Variant:      "pebble",
+		Avatar:       display.Avatar{Shape: "pebble", Color: "blue"},
+		MascotState:  mascot.StateWriting,
+		State:        StateWorking,
+		Activity:     "读取文件",
+		ActivityKind: ActivityRead,
+		StatusBadge:  "wait",
+		Elapsed:      "12s",
+		CallsText:    "3 calls",
+		CanStop:      true,
+		Stopping:     false,
+		Selected:     true,
+		NeedsInput:   false,
+	}
+	if !base.Equal(base) {
+		t.Fatal("相同 AgentItem 应判定等值")
+	}
+	diffCases := []struct {
+		name   string
+		mutate func(*AgentItem)
+	}{
+		{"ID", func(it *AgentItem) { it.ID = "a2" }},
+		{"Title", func(it *AgentItem) { it.Title = "其他任务" }},
+		{"Role", func(it *AgentItem) { it.Role = "audit" }},
+		{"Variant", func(it *AgentItem) { it.Variant = "ghost" }},
+		{"Avatar", func(it *AgentItem) { it.Avatar.Color = "teal" }},
+		{"MascotState", func(it *AgentItem) { it.MascotState = mascot.StateThinking }},
+		{"State", func(it *AgentItem) { it.State = StateDone }},
+		{"Activity", func(it *AgentItem) { it.Activity = "运行单测" }},
+		{"ActivityKind", func(it *AgentItem) { it.ActivityKind = ActivityRun }},
+		{"StatusBadge", func(it *AgentItem) { it.StatusBadge = "done" }},
+		{"Elapsed", func(it *AgentItem) { it.Elapsed = "13s" }},
+		{"CallsText", func(it *AgentItem) { it.CallsText = "4 calls" }},
+		{"CanStop", func(it *AgentItem) { it.CanStop = false }},
+		{"Stopping", func(it *AgentItem) { it.Stopping = true }},
+		{"Selected", func(it *AgentItem) { it.Selected = false }},
+		{"NeedsInput", func(it *AgentItem) { it.NeedsInput = true }},
+	}
+	for _, tc := range diffCases {
+		mut := base
+		tc.mutate(&mut)
+		if base.Equal(mut) {
+			t.Fatalf("字段 %s 变更后 AgentItem.Equal 必须返回 false", tc.name)
+		}
+	}
+
+	// 验证在 ui.ForStore 中仅变更单项时，未变更行不重跑 Select。
+	other := base
+	other.ID = "a2"
+	other.Title = "运行校验"
+	st := ui.NewStore([]AgentItem{base, other})
+	selectRuns := 0
+	tt := ui.NewTester(func() {
+		ui.ForStore(st, func(it AgentItem) string { return it.ID }, func(item *ui.Store[AgentItem]) {
+			title := item.Select(func(it *AgentItem) string {
+				selectRuns++
+				return it.Title
+			})
+			ui.Text(title)
+		})
+	}, 240, 120)
+	defer tt.Close()
+	tt.Frame()
+	if selectRuns != 2 {
+		t.Fatalf("首帧 2 行应各执行 1 次 Select，got=%d", selectRuns)
+	}
+
+	selectRuns = 0
+	st.Update(func(l *[]AgentItem) { (*l)[0].Title = "分析完成" })
+	tt.Frame()
+	if selectRuns != 1 || !tt.HasText("分析完成") {
+		t.Fatalf("仅更新第 0 项时只应重跑 1 次 Select，got=%d", selectRuns)
+	}
+
+	selectRuns = 0
+	st.Update(func(l *[]AgentItem) { (*l)[1] = other })
+	tt.Frame()
+	if selectRuns != 0 {
+		t.Fatalf("写入等值副本时不应触发任何 Select，got=%d", selectRuns)
+	}
+	assertCleanReactive(t, tt)
 }

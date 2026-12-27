@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
@@ -34,7 +33,7 @@ func diffRectPixels(a, b *image.RGBA, x0, y0, x1, y1 int) int {
 func captureToggleSlideFrames(t *testing.T, vibrancy, withTabs, closing bool) (toggleRect struct{ X, Y, W, H int }, frames []*image.RGBA) {
 	t.Helper()
 	h := newHarness(t)
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.SetVibrancy(vibrancy)
 	h.settle()
 
@@ -42,14 +41,14 @@ func captureToggleSlideFrames(t *testing.T, vibrancy, withTabs, closing bool) (t
 		openPreviewTabs(t, h, "terminal-1.go", "workspace-long-preview-tab.go")
 	} else {
 		h.setPanelOpen(true)
-		h.app.Signals.Notify(kit.DomainPanel)
+		h.app.PanelSignals().BumpFrame()
 		h.settle()
 	}
 
 	clickLabel := "收起面板"
 	if !closing {
 		h.setPanelOpen(false)
-		h.app.Signals.Notify(kit.DomainPanel)
+		h.app.PanelSignals().BumpFrame()
 		h.settle()
 		clickLabel = "打开面板"
 	}
@@ -113,7 +112,7 @@ func TestSidePanelSlideNeverOverlapsPanelToggle(t *testing.T) {
 
 func TestSidePanelSlideTopToolbarMonotonicNoBounce(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.SetLocale("zh-Hans")
 	sess := seedTestSession(t, h, "顶栏单调性回归", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hello"}}, Timestamp: time.Now().UnixMilli() - 1000},
@@ -124,7 +123,7 @@ func TestSidePanelSlideTopToolbarMonotonicNoBounce(t *testing.T) {
 		return v != nil && !v.Loading
 	})
 	h.setPanelOpen(false)
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	h.syncLayoutSignals()
 	h.settle()
 
 	envLabel := locales.In("zh-Hans").EnvToggleLabel()

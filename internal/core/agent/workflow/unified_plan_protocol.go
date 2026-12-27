@@ -146,7 +146,7 @@ func settlePlanReviseOrKeep(action PlanDecisionAction, baseline *UnifiedPlan, ba
 		if strings.TrimSpace(revised.Goal) == "" {
 			revised.Goal = baseline.DisplayGoal()
 		}
-		revised.Steps = normalizePlanSteps(revised.Steps, false)
+		revised.Steps = NormalizePlanSteps(revised.Steps, false)
 	}
 	revised.Phase = PhaseReviewing
 	diff := resolveRevisionDiff(baseline, revised, reply.RevisionDiff)
@@ -203,7 +203,7 @@ func settlePlanApprove(baseline *UnifiedPlan, baseTitle, basePlan, planFile stri
 		}
 	}
 	// 批准锁定时清理空标题草稿行并原地切入 PhaseRunning（绝不重置 PlanID）。
-	finalPlan.Steps = normalizePlanSteps(finalPlan.Steps, true)
+	finalPlan.Steps = NormalizePlanSteps(finalPlan.Steps, true)
 	finalPlan.Phase = PhaseRunning
 	finalPlan.PlanFile = planFile
 	if !now.IsZero() {

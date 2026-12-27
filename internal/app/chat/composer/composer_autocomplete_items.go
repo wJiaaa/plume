@@ -175,7 +175,6 @@ func (a *view) syncComposerAutocompleteFor(pc paneComposer) bool {
 	ac.Open = true
 	win := a.app.WindowForPane(pc.cp)
 	win.SetAnchorPane(pc.cp)
-	win.SyncAnyPanePopoverSignal()
 	return changed()
 }
 
@@ -425,7 +424,9 @@ func (a *view) clearComposerTextOnly(setText func(string)) {
 	if curID := a.app.CurrentID; curID != "" && a.host.PushDraftToSessionWindow != nil {
 		a.host.PushDraftToSessionWindow(curID, "")
 	}
-	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+	if ps := a.app.PaneScopeFor(pc.cp); ps != nil {
+		ps.SyncTransientComposerPopovers()
+	}
 }
 
 func (a *view) clearComposerDraft(setText func(string)) {

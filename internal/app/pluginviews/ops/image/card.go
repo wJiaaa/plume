@@ -226,7 +226,7 @@ func (ctrl *cardController) buildGeneratingCard() {
 								return fmt.Sprintf("%d%%", int(math.Round(progressOf()*100)))
 							}).Style(
 								s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
-								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+								s.TextColor(s.Palette.Text),
 								s.FontFeatures("tnum"), s.SingleLine(true),
 							)
 						})
@@ -374,10 +374,9 @@ func (ctrl *cardController) buildCompletedShot(idx int, shot cardShot, fallbackR
 					s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
 					s.Align(s.Center), s.Justify(s.Center), s.Gap(8), s.Padding(0, 16),
 				).Children(func() {
-					muted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-					ui.Icon(icons.Image).Style(s.Width(14), s.Height(14), s.TextColor(muted), s.NoShrink(true))
+					ui.Icon(icons.Image).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 					ui.Text(func() string { return cardLiveMessages(c).ImgGenLoadFailed() }).Style(
-						s.FontSize(theme.FontControl), s.TextColor(muted), s.SingleLine(true),
+						s.FontSize(theme.FontControl), s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 					)
 				})
 				return
@@ -457,7 +456,7 @@ func (ctrl *cardController) buildErrorCard() {
 				return t
 			}).Style(
 				s.FontSize(theme.FontBody),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			)
 			ui.Show(func() bool {
 				_, n, _ := cardResolveErrorText(cardLiveMessages(c), *ctrl.stateSig.Get())
@@ -488,11 +487,11 @@ func (ctrl *cardController) buildActionErrorRow() {
 	).Children(func() {
 		ui.Icon(icons.CircleAlert).Style(
 			s.Width(13), s.Height(13), s.NoShrink(true),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+			s.TextColor(s.Palette.Danger),
 		)
 		ui.Text(ctrl.actionErrSig.Get).Style(
 			s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.Grow(1), s.MinWidth(0),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+			s.TextColor(s.Palette.Danger),
 		)
 	})
 }

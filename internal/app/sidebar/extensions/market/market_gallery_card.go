@@ -131,7 +131,7 @@ func BuildGalleryIcon(id, name string, bmp *ui.Bitmap, svg *ui.SVG, dimmedFn fun
 	ui.Box().Style(attrs...).Children(func() {
 		ui.Icon(SemanticGlyphFor(name)).Style(
 			s.Width(20), s.Height(20),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.TextColor(s.Palette.TextMuted),
 		)
 	})
 }
@@ -348,8 +348,6 @@ func buildArcGalleryCatalogCard(
 		st   CatalogItemState
 		busy bool
 	}
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	openDetail := func() {
 		if cb.OnOpenDetail != nil {
 			cb.OnOpenDetail(item)
@@ -398,7 +396,7 @@ func buildArcGalleryCatalogCard(
 				Children: func(_ primitive.InteractiveState) {
 					ui.Text(item.Name).Style(
 						s.FontSize(arcGalleryTitle), s.FontWeight(theme.WeightSemibold),
-						s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.Width(s.Fill),
+						s.TextColor(s.Palette.Text), s.SingleLine(true), s.Ellipsis("…"), s.Width(s.Fill),
 					)
 				},
 			})
@@ -411,7 +409,7 @@ func buildArcGalleryCatalogCard(
 				Align:     s.Stretch,
 				OnClick:   openDetail,
 				Children: func(_ primitive.InteractiveState) {
-					descStyle := []s.Attr{s.FontSize(marketFontDetail), s.LineHeight(1.48), s.TextColor(inkMuted), s.MaxLines(2), s.Ellipsis("…"), s.Width(s.Fill)}
+					descStyle := []s.Attr{s.FontSize(marketFontDetail), s.LineHeight(1.48), s.TextColor(s.Palette.TextMuted), s.MaxLines(2), s.Ellipsis("…"), s.Width(s.Fill)}
 					if rawDesc != "" {
 						ui.Text(rawDesc).Style(descStyle...)
 					} else {

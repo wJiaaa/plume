@@ -2,6 +2,7 @@
 package thinking
 
 import (
+	"bytes"
 	"math"
 	"testing"
 	"time"
@@ -11,37 +12,77 @@ import (
 )
 
 func TestRoseCurveGeometryAndReducedMotion(t *testing.T) {
-	x0, y0 := RosePoint(0)
-	xPi, yPi := RosePoint(math.Pi)
-	if math.Abs(x0-xPi) > 1e-6 || math.Abs(y0-yPi) > 1e-6 {
+	x0, y0 := roseShaderPt(0)
+	xPi, yPi := roseShaderPt(math.Pi)
+	if math.Abs(float64(x0-xPi)) > 1e-4 || math.Abs(float64(y0-yPi)) > 1e-4 {
 		t.Fatalf("三叶玫瑰在 [0, π] 应闭合: start=(%v,%v) end=(%v,%v)", x0, y0, xPi, yPi)
 	}
-	active := BuildRoseSegments(1.25, false, nil)
-	if len(active) <= roseGuideSegments {
-		t.Fatalf("动态玫瑰应同时包含底轨与追踪拖尾段，got=%d", len(active))
-	}
-	// 轨迹越靠近头部（末尾段）线宽越粗、不透明度越高。
-	firstTrail := active[roseGuideSegments]
-	lastTrail := active[len(active)-1]
-	if lastTrail.Radius <= firstTrail.Radius || lastTrail.Alpha <= firstTrail.Alpha {
-		t.Fatalf("拖尾应从尾到头递增粗细与不透明度: first=%+v last=%+v", firstTrail, lastTrail)
+
+	elapsedSig := ui.NewSignal(0.35)
+	reducedSig := ui.NewSignal(false)
+	scratch := &RoseScratch{}
+	tt := ui.NewTester(func() {
+		box := ui.Box().Style(s.Width(24), s.Height(24), s.Background(s.RGB(255, 255, 255)))
+		box.Draw(func(p *ui.Painter, r ui.Rect) {
+			PaintRoseFrame(p, r, elapsedSig.Peek(), s.RGB(20, 20, 20), reducedSig.Peek(), scratch)
+		})
+		ui.Watch(func() struct {
+			e float64
+			r bool
+		} {
+			return struct {
+				e float64
+				r bool
+			}{e: elapsedSig.Get(), r: reducedSig.Get()}
+		}, func(_, _ struct {
+			e float64
+			r bool
+		}) {
+			if box.Valid() {
+				box.Repaint()
+			}
+		})
+	}, 40, 40)
+	defer tt.Close()
+
+	tt.Frame()
+	frameA := append([]byte(nil), tt.Image().Pix...)
+	if scratch.raster.rgba == nil {
+		t.Fatal("软件后端应绘制三叶玫瑰帧")
 	}
 
-	reduced := BuildRoseSegments(1.25, true, nil)
-	if len(reduced) != roseGuideSegments {
-		t.Fatalf("减弱动效下应仅绘制静态玫瑰底轨，got=%d want=%d", len(reduced), roseGuideSegments)
+	// 动态模式下随 elapsed 推进应呈现不同拖尾帧。
+	elapsedSig.Set(1.25)
+	tt.Frame()
+	frameB := append([]byte(nil), tt.Image().Pix...)
+	if bytes.Equal(frameA, frameB) {
+		t.Fatal("动态三叶玫瑰随时间推进应更新拖尾像素")
+	}
+
+	// 减弱动效模式下应冻结在静态代表帧，不随 elapsed 变化。
+	reducedSig.Set(true)
+	elapsedSig.Set(0.35)
+	tt.Frame()
+	reducedA := append([]byte(nil), tt.Image().Pix...)
+	elapsedSig.Set(2.15)
+	tt.Frame()
+	reducedB := append([]byte(nil), tt.Image().Pix...)
+	if !bytes.Equal(reducedA, reducedB) {
+		t.Fatal("减弱动效模式下三叶玫瑰应冻结静态帧，不应随 elapsed 变化")
 	}
 }
 
-func TestDrawRoseWaitHeadlessRender(t *testing.T) {
+func TestDrawWaitIndicatorRoseHeadlessRender(t *testing.T) {
 	tt := ui.NewTester(func() {
 		ui.Box().Style(s.Padding(12), s.Background(s.RGB(255, 255, 255))).Children(func() {
-			DrawRoseWait(
+			DrawWaitIndicator(
 				"test-rose-wait",
+				"rose",
 				func() string { return "Thinking" },
 				13,
 				func() s.Color { return s.RGB(20, 20, 20) },
 				func() s.Color { return s.RGBA(20, 20, 20, 0.52) },
+				func() float32 { return 0 },
 				func() bool { return false },
 			)
 		})

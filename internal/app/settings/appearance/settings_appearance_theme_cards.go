@@ -192,22 +192,32 @@ func themeSourceIcon(source mygo.ThemeSource) *ui.SVG {
 	}
 }
 
-func (a *view) buildThemeSourceCards(m locales.Messages, darkMemo *ui.Memo[bool], skinMemo *ui.Memo[skinBannerKey]) {
+func themeSourceLabel(source mygo.ThemeSource) func() string {
+	switch source {
+	case mygo.ThemeLight:
+		return locales.SettingsThemeLight
+	case mygo.ThemeDark:
+		return locales.SettingsThemeDark
+	default:
+		return locales.SettingsThemeSystem
+	}
+}
+
+func (a *view) buildThemeSourceCards(darkMemo *ui.Memo[bool], skinMemo *ui.Memo[skinBannerKey]) {
 	r := theme.Reader()
-	ss := a.app.SettingsSignals()
 
 	lightPal := theme.Compute(false, theme.AccentBlue, 0.5)
 	darkPal := theme.Compute(true, theme.AccentBlue, 0.5)
 
 	resolveSelection := func() (selected mygo.ThemeSource, hasSkin bool) {
-		_, skinBase, ok := a.activeStudioSkinInfo(m)
+		_, skinBase, ok := a.activeStudioSkinInfo()
 		if ok {
 			if skinBase == "dark" {
 				return mygo.ThemeDark, true
 			}
 			return mygo.ThemeLight, true
 		}
-		sel := mygo.ThemeSource(a.app.Prefs.Theme)
+		sel := mygo.ThemeSource(a.app.Prefs.Theme())
 		if sel != mygo.ThemeLight && sel != mygo.ThemeDark {
 			sel = mygo.ThemeSystem
 		}
@@ -215,35 +225,37 @@ func (a *view) buildThemeSourceCards(m locales.Messages, darkMemo *ui.Memo[bool]
 	}
 
 	previewAccent := func() s.Color {
-		if _, _, ok := a.activeStudioSkinInfo(m); ok {
+		if _, _, ok := a.activeStudioSkinInfo(); ok {
 			return r.Peek().Accent
 		}
-		return a.app.Prefs.ResolvedAccentColorFor(a.effectiveDarkMode())
+		// 仅在 canvas.Draw 绘制期调用，变更重绘由下方 ui.Watch 驱动，须 Untrack 避免绘制期信号追踪告警。
+		return ui.Untrack(func() s.Color {
+			return a.app.Prefs.ResolvedAccentColorFor(a.effectiveDarkMode())
+		})
 	}
 
 	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-		ui.Text(m.SettingsThemeTitle()).Style(
+		ui.Text(locales.SettingsThemeTitle).Style(
 			s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.LetterSpacing(0.32),
 			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.Padding(0, theme.Space4),
 		)
 		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Stretch)).Children(func() {
-			themeLabels := kit.ThemeOptionLabels(m)
-			for i, src := range kit.ThemeSources {
+			for _, src := range kit.ThemeSources {
 				source := src
-				label := themeLabels[i]
+				labelFn := themeSourceLabel(source)
 				icon := themeSourceIcon(source)
 				hasSkinFn := func() bool {
 					return skinMemo.Get().hasSkin
 				}
 				isSel := func() bool {
-					_ = ss.Theme.Get()
+					_ = a.app.Prefs.Theme()
 					_ = skinMemo.Get()
 					sel, _ := resolveSelection()
 					return sel == source
 				}
 				action.CardSurface(primitive.ClickableBoxSpec{
 					Key:          "set-theme-card-" + string(source),
-					Label:        func() string { return label },
+					Label:        labelFn,
 					Tone:         primitive.ToneBare,
 					CustomRadius: 16,
 					Padding:      s.Padding(6, 6, 10, 6),
@@ -251,7 +263,7 @@ func (a *view) buildThemeSourceCards(m locales.Messages, darkMemo *ui.Memo[bool]
 					ExtraStyle: []s.Attr{
 						s.Grow(1), s.MinWidth(0), s.BorderWidth(1),
 						s.Dynamic(func() s.Attr {
-							_ = ss.Theme.Get()
+							_ = a.app.Prefs.Theme()
 							_ = skinMemo.Get()
 							cur := r.Get()
 							sel, hasSkin := resolveSelection()
@@ -275,12 +287,10 @@ func (a *view) buildThemeSourceCards(m locales.Messages, darkMemo *ui.Memo[bool]
 						}),
 					},
 					OnClick: func() {
-						if _, hasSkin := resolveSelection(); hasSkin {
+						if _, _, hasSkin := a.activeStudioSkinInfo(); hasSkin {
 							return
 						}
 						a.setThemeSource(source)
-						a.app.SyncSettingsSignals()
-						a.app.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
 					},
 					Children: func(_ primitive.InteractiveState) {
 						ui.Column().Style(s.Width(s.Fill), s.Gap(9), s.Align(s.Center)).Children(func() {
@@ -301,7 +311,7 @@ func (a *view) buildThemeSourceCards(m locales.Messages, darkMemo *ui.Memo[bool]
 								ui.Watch(func() cardRepaintKey {
 									return cardRepaintKey{
 										dark:   darkMemo.Get(),
-										colors: ss.ModeColors.Get(),
+										colors: a.app.Prefs.AppearanceColorsSnap(),
 										skin:   skinMemo.Get(),
 									}
 								}, func(_, _ cardRepaintKey) {
@@ -342,7 +352,7 @@ func (a *view) buildThemeSourceCards(m locales.Messages, darkMemo *ui.Memo[bool]
 										return cur.IconMuted
 									}),
 								)
-								ui.Text(label).Style(
+								ui.Text(labelFn).Style(
 									s.FontSize(12.5), s.SingleLine(true),
 									s.Dynamic(func() s.Attr {
 										cur := r.Get()

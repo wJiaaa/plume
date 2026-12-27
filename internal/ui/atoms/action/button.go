@@ -157,7 +157,13 @@ func Button(spec ButtonSpec) ui.Element {
 	if labelFn == nil {
 		labelFn = func() string { return "" }
 	}
-	lblAttrs := []s.Attr{s.FontSize(m.fontSize), s.FontWeight(weight), s.SingleLine(true)}
+	lblAttrs := []s.Attr{
+		s.FontSize(m.fontSize),
+		s.FontWeight(weight),
+		s.TextBoxTrim(s.TrimBoth),
+		s.TextBoxEdge(s.EdgeIdeographic),
+		s.SingleLine(true),
+	}
 	if spec.MaxWidth > 0 {
 		lblAttrs = append(lblAttrs, s.Shrink(1), s.MinWidth(0))
 	}
@@ -223,7 +229,13 @@ func renderButtonKeycaps(r ui.Reader[theme.Palette], tone primitive.BoxTone, key
 				}),
 				s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 			).Children(func() {
-				ui.Text(k).Style(s.FontSize(theme.FontLabel), s.Opacity(0.70), s.SingleLine(true))
+				ui.Text(k).Style(
+					s.FontSize(theme.FontLabel),
+					s.Opacity(0.70),
+					s.TextBoxTrim(s.TrimBoth),
+					s.TextBoxEdge(s.EdgeCap, s.EdgeAlphabetic),
+					s.SingleLine(true),
+				)
 			})
 		}
 	})

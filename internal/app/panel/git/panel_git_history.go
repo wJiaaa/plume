@@ -5,13 +5,13 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
-	"github.com/wJiaaa/plume/pkg/pluginapi"
-
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -20,6 +20,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
@@ -59,7 +60,7 @@ func (a *view) loadGitHistory(st *TabState, force bool) {
 				st.Commits = commits
 			}
 			st.CommitsRev++
-			a.app.Signals.Notify(kit.DomainPanel)
+			a.app.PanelSignals().BumpGit()
 			if err == nil {
 				a.notifyPopoutWindows()
 			}
@@ -74,7 +75,7 @@ func (a *view) toggleGitHistoryCommit(st *TabState, sha string) {
 	st.EnsureMaps()
 	if st.ExpandedCommit == sha {
 		st.ExpandedCommit, st.CommitFiles, st.CommitFilesLoading = "", nil, false
-		a.app.Signals.Notify(kit.DomainPanel)
+		a.app.PanelSignals().BumpGit()
 		return
 	}
 	st.ExpandedCommit, st.CommitFiles = sha, nil
@@ -82,11 +83,11 @@ func (a *view) toggleGitHistoryCommit(st *TabState, sha string) {
 	update := a.app.RT.DispatchFn()
 	if update == nil {
 		st.CommitFilesLoading = false
-		a.app.Signals.Notify(kit.DomainPanel)
+		a.app.PanelSignals().BumpGit()
 		return
 	}
 	st.CommitFilesLoading = true
-	a.app.Signals.Notify(kit.DomainPanel)
+	a.app.PanelSignals().BumpGit()
 	gen, root, tabCtx := st.CommitFilesGen, st.Status.Root, a.tabLifeCtx(st)
 	go func() {
 		files, err := gitutil.CommitFiles(tabCtx, root, sha)
@@ -100,7 +101,7 @@ func (a *view) toggleGitHistoryCommit(st *TabState, sha string) {
 			} else {
 				st.CommitFiles = files
 			}
-			a.app.Signals.Notify(kit.DomainPanel)
+			a.app.PanelSignals().BumpGit()
 			if err == nil {
 				a.notifyPopoutWindows()
 			}
@@ -113,7 +114,7 @@ func (a *view) toggleGitCommitFile(st *TabState, sha string, ch gitutil.RefFileC
 	key := "c:" + sha + ":" + ch.Path
 	if st.CommitOpenFiles[ch.Path] {
 		delete(st.CommitOpenFiles, ch.Path)
-		a.app.Signals.Notify(kit.DomainPanel)
+		a.app.PanelSignals().BumpGit()
 		return
 	}
 	st.CommitOpenFiles[ch.Path] = true
@@ -121,7 +122,7 @@ func (a *view) toggleGitCommitFile(st *TabState, sha string, ch gitutil.RefFileC
 	a.loadGitDiffCacheEntry(st, key, ch.Path, func(ctx context.Context, root string) (gitutil.FileDiffDetail, error) {
 		return gitutil.CommitFileDiffDetail(ctx, root, sha, fileCopy)
 	})
-	a.app.Signals.Notify(kit.DomainPanel)
+	a.app.PanelSignals().BumpGit()
 }
 
 type gitCommitFilesKey struct {
@@ -154,7 +155,7 @@ func (a *view) ensureGitGraphCache(st *TabState) ([]gitutil.GraphRow, []float32)
 }
 
 func (a *view) buildGitHistoryView(tabID int, st *TabState) {
-	c, pal, panelRev := ui.Current(), theme.Reader(), a.app.Signals.Signal(kit.DomainPanel)
+	c, pal, panelRev := ui.Current(), theme.Reader(), a.app.PanelSignals().GitRev
 	if !st.HistoryLoaded && !st.HistoryLoading {
 		c.Post(func() { a.loadGitHistory(st, false) })
 	}
@@ -176,7 +177,7 @@ func (a *view) buildGitHistoryView(tabID int, st *TabState) {
 				return
 			}
 			if hk.count == 0 {
-				kit.PanelPlaceholder(kit.PlaceholderSpec{
+				feedback.EmptyState(feedback.EmptySpec{
 					Key:       fmt.Sprintf("git-hist-empty-%d", tabID),
 					Icon:      icons.GitCommit,
 					IconSize:  30,
@@ -210,7 +211,7 @@ func (a *view) buildGitHistoryView(tabID int, st *TabState) {
 }
 
 func (a *view) buildGitCommitRow(tabID int, st *TabState, row gitutil.GraphRow, graphW float32, canSplitFn func() bool, now time.Time, m locales.Messages) {
-	pal, panelRev := theme.Reader(), a.app.Signals.Signal(kit.DomainPanel)
+	pal, panelRev := theme.Reader(), a.app.PanelSignals().GitRev
 	commit := row.Commit
 	expandedMemo := ui.NewMemo(watchRev(panelRev, func() bool { return st.ExpandedCommit == commit.SHA }))
 	ui.Column().Key(fmt.Sprintf("git-cm-wrap-%d-%s", tabID, commit.SHA)).Style(s.Width(s.Fill)).Children(func() {
@@ -241,7 +242,7 @@ func (a *view) buildGitCommitRow(tabID int, st *TabState, row gitutil.GraphRow, 
 						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 							ui.Text(commit.Subject).Style(
 								s.FontSize(13), s.SingleLine(true),
-								s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+								s.TextColor(s.Palette.Text),
 							)
 							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 								ui.Text(commit.ShortSHA).Style(s.Font("monospace"), s.FontSize(11.5), s.TextColor(faintCol), s.SingleLine(true), s.NoShrink(true))
@@ -260,7 +261,7 @@ func (a *view) buildGitCommitRow(tabID int, st *TabState, row gitutil.GraphRow, 
 									).Tooltip(ref).Children(func() {
 										ui.Text(ref).Style(
 											s.FontSize(11.5), s.SingleLine(true),
-											s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+											s.TextColor(s.Palette.TextMuted),
 										)
 									})
 								}
@@ -298,10 +299,14 @@ func (a *view) buildGitCommitRow(tabID int, st *TabState, row gitutil.GraphRow, 
 							keyPrefix := "c:" + commit.SHA + ":"
 							for _, f := range st.CommitFiles {
 								fc := f
+								it := refFileDiffItem(keyPrefix, fc)
 								a.buildGitDiffFileItem(gitDiffFileItemSpec{
 									tabID:      tabID,
 									st:         st,
-									item:       refFileDiffItem(keyPrefix, fc),
+									rowKey:     it.Key,
+									diffKey:    it.Key,
+									path:       it.Path,
+									readItem:   func() gitutil.DiffItem { return it },
 									openFn:     watchRev(panelRev, func() bool { return st.CommitOpenFiles[fc.Path] }),
 									indent:     10,
 									showDir:    true,
@@ -450,7 +455,7 @@ func recordCommitOneshotSpend(
 		return
 	}
 	nowMs, turns := time.Now().UnixMilli(), 1
-	_ = ag.RecordSpend(ctx, agent.TurnSpendInput{
+	if err := ag.RecordSpend(ctx, agent.TurnSpendInput{
 		Record: session.SpendRecord{
 			SessionID:  sessionID,
 			Timestamp:  nowMs,
@@ -465,5 +470,7 @@ func recordCommitOneshotSpend(
 		StartedAt:  startedAt,
 		FinishedAt: nowMs,
 		Pricing:    pricing,
-	})
+	}); err != nil {
+		log.Printf("plume: git commit oneshot record spend (session=%q) failed: %v", sessionID, err)
+	}
 }

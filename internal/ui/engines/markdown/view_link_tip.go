@@ -17,6 +17,11 @@ type linkTipAnchor struct {
 	anchorX   float32
 }
 
+type linkTipPointer struct {
+	ok   bool
+	x, y float32
+}
+
 // LinkRowBounds 根据链接联合外接框、单行行高与局部纵坐标，返回当前命中的单行纵向区间
 // [rowTop, rowBottom) 以及该链接是否跨行折断。
 func LinkRowBounds(bounds ui.Rect, lineH, localY float32) (rowTop, rowBottom float32, wrapped bool) {
@@ -54,27 +59,6 @@ func (st *viewState) linkLineHeight(list []ui.Span) float32 {
 	return size * lh
 }
 
-func (st *viewState) ensureWrappedLinkPointerTrack(r *blockRow) {
-	if r == nil || r.moveHooked || r.linkLineH <= 0 || !r.textEl.Valid() {
-		return
-	}
-	r.moveHooked = true
-	textSize, lineH, attached := r.textEl.Size(), r.linkLineH, false
-	ui.Watch(func() float32 { return textSize.Get().Height }, func(h, _ float32) {
-		want := h > lineH*1.45
-		if want == attached || !r.textEl.Valid() {
-			return
-		}
-		attached = want
-		if want {
-			r.textEl.OnPointerMove(func(x, y float32) { r.ptrX, r.ptrY, r.hasPtr = x, y, true })
-			return
-		}
-		r.textEl.OnPointerMove(nil)
-		r.hasPtr = false
-	})
-}
-
 // bindLinkTooltip 为链接挂载悬停提示或自定义 Preview；默认使用 Plume 底部气泡并在跨行或存在文件签出口条时精确对齐避让。
 func (st *viewState) bindLinkTooltip(el ui.Element, r *blockRow, row *pieceRow) {
 	fill := func(tip ui.Element) {
@@ -101,8 +85,8 @@ func (st *viewState) bindLinkTooltip(el ui.Element, r *blockRow, row *pieceRow) 
 		padX := t.Space(2)
 		maxW := t.Space(80)
 		fontSize := t.FontSize - 1
-		anchor := resolveLinkTipAnchor(el.Bounds(), r, row.link.lineH, bar)
-		winSize, elSize := st.c.Size(), el.Size()
+		bounds := el.Bounds()
+		anchor := resolveLinkTipAnchor(bounds, row.link.lineH, bar, linkTipPointer{})
 		tipStyle := style.Of(
 			style.MaxWidth(maxW), style.Padding(padY, padX), style.Radius(t.Space(1.25)),
 			style.Background(func() style.Color {
@@ -117,7 +101,7 @@ func (st *viewState) bindLinkTooltip(el ui.Element, r *blockRow, row *pieceRow) 
 			style.Shadow(style.BoxShadow{Y: 2, Blur: 8, Color: style.RGBA(0, 0, 0, 0.2)}),
 		)
 		// 将 TooltipBase 默认浮层置零占位；标准单行无避让链接直接用 ui.AttachTo 自动跟随滚动/缩放，
-		// 跨行或存在文件签出口条时响应式重算精确定位。
+		// 跨行或存在文件签出口条时在独立 Overlay 内精确定位，全程零 OnPointerMove 绑定。
 		tip.Style(style.Width(0), style.Height(0)).AccessHidden(true)
 		ui.Box()
 		if !anchor.wrapped && bar.Clearance <= 0 {
@@ -126,24 +110,10 @@ func (st *viewState) bindLinkTooltip(el ui.Element, r *blockRow, row *pieceRow) 
 			})
 			return
 		}
-		lay := st.c.ShapeText(text, style.FontSize(fontSize), maxW-2*padX)
-		tipW, tipH := min(maxW, lay.Width+2*padX+1), lay.Height+2*padY
-		ui.Overlay(func() {
-			ui.Box().Style(
-				style.Position(style.Absolute),
-				style.Dynamic(func() style.Attr {
-					win := winSize.Get()
-					_ = elSize.Get()
-					curBounds, curBar := el.Bounds(), row.bar
-					if curBar.Resolve != nil {
-						curBar = curBar.Resolve()
-					}
-					left, top := computeLinkTipPos(curBounds, win, tipW, tipH, gap, curBar, resolveLinkTipAnchor(curBounds, r, row.link.lineH, curBar))
-					return style.Of(style.Left(left), style.Top(top))
-				}),
-				tipStyle,
-			).PassThrough(true).Role(ui.RoleTooltip).Children(func() { ui.Text(text) })
-		})
+		// 行内链接的键盘焦点归 RichText，此时按首行定位，忽略窗口内残留的指针。
+		focusVisible := r != nil && r.textEl.Valid() && ui.Untrack(r.textEl.FocusVisible)
+		probePointer := bar.Clearance <= 0 && !focusVisible
+		st.mountPositionedLinkTooltip(el, row, text, tipStyle, bounds, gap, fontSize, maxW, padX, padY, probePointer)
 	}
 	if row.fixed {
 		ui.TooltipBase(el, row.link.tip, fill)
@@ -152,7 +122,70 @@ func (st *viewState) bindLinkTooltip(el ui.Element, r *blockRow, row *pieceRow) 
 	ui.TooltipBase(el, row.tip, fill)
 }
 
-func resolveLinkTipAnchor(bounds ui.Rect, r *blockRow, lineH float32, bar FileActionPlacement) linkTipAnchor {
+func (st *viewState) mountPositionedLinkTooltip(
+	el ui.Element,
+	row *pieceRow,
+	text string,
+	tipStyle style.Attr,
+	bounds ui.Rect,
+	gap, fontSize, maxW, padX, padY float32,
+	probePointer bool,
+) {
+	winSize, elSize := st.c.Size(), el.Size()
+	lay := st.c.ShapeText(text, style.FontSize(fontSize), maxW-2*padX)
+	tipW, tipH := min(maxW, lay.Width+2*padX+1), lay.Height+2*padY
+	var ptrSig *ui.Signal[linkTipPointer]
+	if probePointer {
+		ptrSig = ui.NewSignal(linkTipPointer{})
+	}
+	ui.Overlay(func() {
+		if probePointer && bounds.W > 0 && bounds.H > 0 {
+			// 因为 MyGo beta.17 的 TooltipAtPointer 仅在 link < 0（非 RichText 行内 run）生效，
+			// 所以跨行无出口条链接在提示开启瞬间用穿透 HitTest 探针一次性捕获指针点，
+			// 既精准落位到悬停折行片段，又彻底杜绝 OnPointerMove 阻断外层 NativeScroll 右缘唤醒。
+			var hit linkTipPointer
+			ui.Box().Style(
+				style.Position(style.Absolute),
+				style.Left(bounds.X),
+				style.Top(bounds.Y),
+				style.Width(bounds.W),
+				style.Height(bounds.H),
+			).AccessHidden(true).HitTest(func(x, y float32, rect ui.Rect) bool {
+				if !hit.ok {
+					hit = linkTipPointer{ok: true, x: x - rect.X, y: y - rect.Y}
+				}
+				return false
+			})
+			// 命中测试只记录局部几何，等布局结束再一次性发布，避免输入分发期间写信号。
+			ui.AfterFrame(func() {
+				if hit.ok && !ptrSig.Peek().ok {
+					ptrSig.Set(hit)
+				}
+			})
+		}
+		ui.Box().Style(
+			style.Position(style.Absolute),
+			style.Dynamic(func() style.Attr {
+				win := winSize.Get()
+				_ = elSize.Get()
+				var ptr linkTipPointer
+				if ptrSig != nil {
+					ptr = ptrSig.Get()
+				}
+				curBounds, curBar := el.Bounds(), row.bar
+				if curBar.Resolve != nil {
+					curBar = curBar.Resolve()
+				}
+				anchor := resolveLinkTipAnchor(curBounds, row.link.lineH, curBar, ptr)
+				left, top := computeLinkTipPos(curBounds, win, tipW, tipH, gap, curBar, anchor)
+				return style.Of(style.Left(left), style.Top(top))
+			}),
+			tipStyle,
+		).PassThrough(true).Role(ui.RoleTooltip).Children(func() { ui.Text(text) })
+	})
+}
+
+func resolveLinkTipAnchor(bounds ui.Rect, lineH float32, bar FileActionPlacement, ptr linkTipPointer) linkTipAnchor {
 	if bar.Clearance > 0 {
 		rowTop, rowBottom := bar.RowTop, bar.RowBottom
 		if !bar.Wrapped {
@@ -164,10 +197,8 @@ func resolveLinkTipAnchor(bounds ui.Rect, r *blockRow, lineH float32, bar FileAc
 		return linkTipAnchor{rowBottom: bounds.H}
 	}
 	var localX, localY float32
-	if r != nil && r.hasPtr && r.textEl.Valid() {
-		tb := r.textEl.Bounds()
-		localX = (tb.X + r.ptrX) - bounds.X
-		localY = (tb.Y + r.ptrY) - bounds.Y
+	if ptr.ok {
+		localX, localY = ptr.x, ptr.y
 	}
 	rt, rb, wrapped := LinkRowBounds(bounds, lineH, localY)
 	return linkTipAnchor{wrapped: wrapped, rowTop: rt, rowBottom: rb, anchorX: localX}

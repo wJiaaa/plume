@@ -81,10 +81,11 @@ func saveGreenTestMedia(t *testing.T, a *state.App, w, h int) string {
 func TestLightboxOpensAndClosesWithAnimation(t *testing.T) {
 	dir := t.TempDir()
 	a := &state.App{DataDir: dir}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	mediaPath := saveGreenTestMedia(t, a, 640, 400)
 
 	tester := ui.NewTester(func() {
+		a.BindWindowMotion(ui.Current())
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255))).Children(func() {
 			BuildGlobalOverlays(a, nil, 0)
 		})
@@ -117,7 +118,7 @@ func TestLightboxOpensAndClosesWithAnimation(t *testing.T) {
 	settledFadeCorner := tester.Image().RGBAAt(5, 5)
 	a.CloseImageLightbox()
 	tester.Frame()
-	if a.MainWindow().Lightbox.Active != nil {
+	if a.MainWindow().Lightbox.PeekActive() != nil {
 		t.Fatal("expected Lightbox logical state cleared immediately")
 	}
 	tester.Advance(32 * time.Millisecond)
@@ -211,7 +212,7 @@ func TestLightboxOpensAndClosesWithAnimation(t *testing.T) {
 	}
 
 	// 3. ReduceMotion=on 时单帧瞬切到终态并单帧关闭。
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	a.OpenImageLightbox([]state.LightboxImage{{Title: "hero.png", Path: mediaPath, OriginRect: origin, OriginRadius: 10}}, 0)
 	tester.Frame()
 	instantBox, _ := lightboxColorBounds(tester.Image(), isGreenTint)
@@ -255,13 +256,14 @@ func isBlueTint(px color.RGBA) bool {
 func TestLightboxSlideTransitionAndModalTabFocus(t *testing.T) {
 	dir := t.TempDir()
 	a := &state.App{DataDir: dir}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	redPath := saveColoredTestMedia(t, a, "red.png", color.RGBA{R: 225, G: 40, B: 40, A: 255}, 420, 280)
 	greenPath := saveColoredTestMedia(t, a, "green.png", color.RGBA{R: 35, G: 215, B: 60, A: 255}, 420, 280)
 	bluePath := saveColoredTestMedia(t, a, "blue.png", color.RGBA{R: 45, G: 90, B: 230, A: 255}, 420, 280)
 
 	bgClicks := 0
 	tester := ui.NewTester(func() {
+		a.BindWindowMotion(ui.Current())
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255))).Children(func() {
 			bgBtn := ui.ButtonBase().Key("bg-action").Style(s.Width(120), s.Height(32)).Label("背景按钮")
 			bgBtn.OnClick(func() { bgClicks++ })
@@ -317,8 +319,8 @@ func TestLightboxSlideTransitionAndModalTabFocus(t *testing.T) {
 	tester.Frame()
 	tester.Frame()
 	tester.Advance(54 * time.Millisecond)
-	if a.MainWindow().Lightbox.Active.Index != 2 {
-		t.Fatalf("expected index 2 after clicking next, got %d", a.MainWindow().Lightbox.Active.Index)
+	if a.MainWindow().Lightbox.PeekActive().Index != 2 {
+		t.Fatalf("expected index 2 after clicking next, got %d", a.MainWindow().Lightbox.PeekActive().Index)
 	}
 	clickMidImg := tester.Image()
 	if _, gMid := lightboxColorBounds(clickMidImg, isGreenTint); gMid == 0 {
@@ -334,11 +336,11 @@ func TestLightboxSlideTransitionAndModalTabFocus(t *testing.T) {
 	}
 
 	// 5. ReduceMotion=on 时切图瞬切，不残留旧图。
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	tester.Key(0, ui.KeyRight)
 	tester.Frame()
-	if a.MainWindow().Lightbox.Active.Index != 0 {
-		t.Fatalf("expected wrap to index 0 under ReduceMotion, got %d", a.MainWindow().Lightbox.Active.Index)
+	if a.MainWindow().Lightbox.PeekActive().Index != 0 {
+		t.Fatalf("expected wrap to index 0 under ReduceMotion, got %d", a.MainWindow().Lightbox.PeekActive().Index)
 	}
 	if _, blueLeft := lightboxColorBounds(tester.Image(), isBlueTint); blueLeft != 0 {
 		t.Fatalf("expected no departing slide under ReduceMotion, leftover blue=%d", blueLeft)
@@ -352,15 +354,15 @@ func TestLightboxSlideTransitionAndModalTabFocus(t *testing.T) {
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
-	if a.MainWindow().Lightbox.Active == nil || a.MainWindow().Lightbox.Active.Index != 2 {
-		t.Fatalf("expected Shift+Tab + Enter from next button to activate prev button (index 0->2), got lb=%+v", a.MainWindow().Lightbox.Active)
+	if a.MainWindow().Lightbox.PeekActive() == nil || a.MainWindow().Lightbox.PeekActive().Index != 2 {
+		t.Fatalf("expected Shift+Tab + Enter from next button to activate prev button (index 0->2), got lb=%+v", a.MainWindow().Lightbox.PeekActive())
 	}
 	tester.Key(0, ui.KeyTab)
 	tester.Frame()
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
-	if a.MainWindow().Lightbox.Active == nil || a.MainWindow().Lightbox.Active.Index != 0 {
-		t.Fatalf("expected Tab + Enter from prev button to activate next button (index 2->0), got lb=%+v", a.MainWindow().Lightbox.Active)
+	if a.MainWindow().Lightbox.PeekActive() == nil || a.MainWindow().Lightbox.PeekActive().Index != 0 {
+		t.Fatalf("expected Tab + Enter from prev button to activate next button (index 2->0), got lb=%+v", a.MainWindow().Lightbox.PeekActive())
 	}
 	for i := 0; i < 12; i++ {
 		tester.Key(0, ui.KeyTab)
@@ -373,29 +375,29 @@ func TestLightboxSlideTransitionAndModalTabFocus(t *testing.T) {
 	// 7. 单击图片本体切换缩放不关闭：1× 态单击放大到 2×，放大态单击回正 1×；点击暗幕空白处才关闭。
 	tester.ClickAt(ui.Point{X: 500, Y: 350})
 	tester.Frame()
-	if a.MainWindow().Lightbox.Active == nil || a.MainWindow().Lightbox.Active.Scale <= 1.05 {
-		t.Fatalf("1× 态单击图片本体应放大到 2× 且绝不关闭灯箱，got=%+v", a.MainWindow().Lightbox.Active)
+	if a.MainWindow().Lightbox.PeekActive() == nil || a.MainWindow().Lightbox.PeekActive().Scale <= 1.05 {
+		t.Fatalf("1× 态单击图片本体应放大到 2× 且绝不关闭灯箱，got=%+v", a.MainWindow().Lightbox.PeekActive())
 	}
 	tester.ClickAt(ui.Point{X: 500, Y: 350})
 	tester.Frame()
-	if a.MainWindow().Lightbox.Active == nil || a.MainWindow().Lightbox.Active.Scale > 1.05 {
-		t.Fatalf("放大态单击图片本体应回正 1× 且绝不关闭灯箱，got=%+v", a.MainWindow().Lightbox.Active)
+	if a.MainWindow().Lightbox.PeekActive() == nil || a.MainWindow().Lightbox.PeekActive().Scale > 1.05 {
+		t.Fatalf("放大态单击图片本体应回正 1× 且绝不关闭灯箱，got=%+v", a.MainWindow().Lightbox.PeekActive())
 	}
 
 	// + 快捷键进入放大态后单击图片本体同样只回正不误关；最后点击暗幕空白处关闭。
 	tester.Key(0, ui.KeyEqual)
 	tester.Frame()
-	if a.MainWindow().Lightbox.Active == nil || a.MainWindow().Lightbox.Active.Scale <= 1.05 {
-		t.Fatalf("按 + 键后应进入放大态，got=%+v", a.MainWindow().Lightbox.Active)
+	if a.MainWindow().Lightbox.PeekActive() == nil || a.MainWindow().Lightbox.PeekActive().Scale <= 1.05 {
+		t.Fatalf("按 + 键后应进入放大态，got=%+v", a.MainWindow().Lightbox.PeekActive())
 	}
 	tester.ClickAt(ui.Point{X: 500, Y: 350})
 	tester.Frame()
-	if a.MainWindow().Lightbox.Active == nil {
+	if a.MainWindow().Lightbox.PeekActive() == nil {
 		t.Fatal("放大态单击图片本体不应误关灯箱")
 	}
 	tester.ClickAt(ui.Point{X: 10, Y: 10})
 	tester.Frame()
-	if a.MainWindow().Lightbox.Active != nil {
+	if a.MainWindow().Lightbox.PeekActive() != nil {
 		t.Fatal("点击暗幕空白区域应关闭灯箱")
 	}
 }
@@ -423,7 +425,7 @@ func TestDocumentMarkdownMultiImageLightboxInPopoutPanelWindow(t *testing.T) {
 	docMd := "说明 ![图一](first.png)\n\n| 列 |\n| --- |\n| ![图二](second.png) |\n"
 
 	a := &state.App{DataDir: t.TempDir()}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 
 	panelWin := a.EnsureWindow("popout:panel:9", true)
 	opened := false
@@ -441,7 +443,7 @@ func TestDocumentMarkdownMultiImageLightboxInPopoutPanelWindow(t *testing.T) {
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
-	lb := panelWin.Lightbox.Active
+	lb := panelWin.Lightbox.PeekActive()
 	if lb == nil || lb.PaneID != "popout:panel:9" || len(lb.Images) != 2 || lb.Index != 1 {
 		t.Fatalf("独立面板窗文档多图灯箱状态异常：got=%+v", lb)
 	}
@@ -452,15 +454,15 @@ func TestDocumentMarkdownMultiImageLightboxInPopoutPanelWindow(t *testing.T) {
 		t.Fatalf("独立面板窗点击上一张失败：%v", err)
 	}
 	tester.Frame()
-	if panelWin.Lightbox.Active.Index != 0 || !tester.HasText("1 / 2") {
-		t.Fatalf("独立面板窗点击上一张后应切到 1 / 2，idx=%d texts=%q", panelWin.Lightbox.Active.Index, tester.Texts())
+	if panelWin.Lightbox.PeekActive().Index != 0 || !tester.HasText("1 / 2") {
+		t.Fatalf("独立面板窗点击上一张后应切到 1 / 2，idx=%d texts=%q", panelWin.Lightbox.PeekActive().Index, tester.Texts())
 	}
 }
 
 func TestLightboxSlideAsymmetricImagesNoOverlapOrGhosting(t *testing.T) {
 	dir := t.TempDir()
 	a := &state.App{DataDir: dir}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	// 窄高红图（600×600）与宽矮绿图（1080×360），复现录屏中不同宽高比图片左右切换场景。
 	narrowPath := saveColoredTestMedia(t, a, "narrow.png", color.RGBA{R: 225, G: 40, B: 40, A: 255}, 600, 600)
 	widePath := saveColoredTestMedia(t, a, "wide.png", color.RGBA{R: 35, G: 215, B: 60, A: 255}, 1080, 360)

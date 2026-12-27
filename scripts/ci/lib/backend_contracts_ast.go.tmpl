@@ -1,7 +1,7 @@
 // backend_contracts_ast.go.tmpl 是 Plume 全仓基于 Go AST 的后端内核、统一数据层与纯血 MyGo 1.0 单轨架构门禁工具源码。
 // 由 scripts/ci/check-backend-contracts.sh 经 scripts/ci/lib/run_ast_checker.sh 编译执行。
 //
-// 7 条精确规则（仅扫描 pkg/** 与 internal/** 手写生产 .go 文件，自动跳过 *_test.go、testdata/、vendor/、.git/、build/ 与标准生成文件）：
+// 8 条精确规则（仅扫描 pkg/** 与 internal/** 手写生产 .go 文件，自动跳过 *_test.go、testdata/、vendor/、.git/、build/ 与标准生成文件）：
 //
 //	B1 零双轨结构体：禁止 pkg/**、internal/** 任意 struct 同名字段对 X + XFunc/XFn/XReader 或 X + XFor（全仓零白名单）；
 //	B2 零裸持久化写盘：禁止 internal/{infra,core,plugin,app}/** 裸调 os.WriteFile( 或 os.Rename(；精确白名单仅限 atomicfile、工作区用户文件操作、用户显式另存导出与 documents/sqlite.go 预览沙箱拷贝；
@@ -9,7 +9,8 @@
 //	B4 零旧世代兼容符号：拦截 IsLegacyPrimaryPane、MapLegacy、PlanReport、SynthesizePlanReport、DomainAll 标识符及 *_legacy*.go / legacy_import* 文件名（零白名单）；
 //	B5 doc.go 纯净度与包注释全覆盖：pkg/**、internal/** 每个非生成生产包须含紧邻 package 的中文 GoDoc；任何 doc.go 的 ast.File.Decls 必须严格为 0；
 //	B6 L3 本地化单一事实源：禁止 internal/app/** 定义含 >=15 个 string 字段的 Labels 结构体或 pickExtText 内联双语函数；
-//	B7 UI 构建函数零静态值传 Palette：禁止 internal/{ui,app}/**（排除 tokens/theme/**）中 UI 构建函数签名接收非 Reader 静态值参数 theme.Palette（精确豁免纯离屏计算函数）。
+//	B7 UI 构建函数零静态值传 Palette：禁止 internal/{ui,app}/**（排除 tokens/theme/**）中 UI 构建函数签名接收非 Reader 静态值参数 theme.Palette（精确豁免纯离屏计算函数）；
+//	B8 禁止静默丢弃存储写错误：禁止 internal/{infra,core,plugin,app}/** 对持久化写入调用使用 _ = 丢弃错误、裸调用忽略返回值或 if err != nil { _ = err } 空消费（零白名单）。
 package main
 
 import (
@@ -40,14 +41,23 @@ const (
 	ruleB5 = "B5"
 	ruleB6 = "B6"
 	ruleB7 = "B7"
+	ruleB8 = "B8"
 
 	mygoSQLiteImportPath = "github.com/egoist/mygo/plugins/sqlite"
 	mygoUIImportPath     = "github.com/egoist/mygo/ui"
 	themeImportSuffix    = "/tokens/theme"
 	themeImportFull      = "plume/internal/ui/tokens/theme"
+
+	atomicfileImportPath = "plume/internal/infra/storage/atomicfile"
+	prefsImportPath      = "plume/internal/infra/storage/prefs"
+	sqlitedbImportPath   = "plume/internal/infra/storage/sqlitedb"
+	vaultImportPath      = "plume/internal/infra/storage/vault"
+	sessionImportPath    = "plume/internal/core/session"
+	agentImportPath      = "plume/internal/core/agent"
+	worktreeImportPath   = "plume/internal/core/workspace/gitutil/worktree"
 )
 
-var allRules = []string{ruleB1, ruleB2, ruleB3, ruleB4, ruleB5, ruleB6, ruleB7}
+var allRules = []string{ruleB1, ruleB2, ruleB3, ruleB4, ruleB5, ruleB6, ruleB7, ruleB8}
 
 var skipDirs = map[string]bool{
 	".git":         true,
@@ -80,6 +90,100 @@ var b7PureOffscreenWhitelist = map[string]bool{
 	"BuildPaletteCSS":       true,
 	"buildMainBarSegments":  true,
 	"buildCacheBarSegments": true,
+}
+
+// b8AtomicfileWriteFuncs 定义 B8 监控的 atomicfile 落盘函数。
+var b8AtomicfileWriteFuncs = map[string]bool{
+	"WritePrivate":    true,
+	"RenameWithRetry": true,
+}
+
+// b8SessionWriteMethods 定义 B8 监控的 session.Store 与 agent.Kernel 返回 error 的持久化写方法。
+var b8SessionWriteMethods = map[string]bool{
+	"AppendCompactionAtomic":     true,
+	"AppendDraftDelta":           true,
+	"AppendRecord":               true,
+	"AppendRecords":              true,
+	"AppendReturningSeq":         true,
+	"AppendTraceEvent":           true,
+	"ClearGroup":                 true,
+	"ClearNativeUIStates":        true,
+	"ClearRecoveredStopFailure":  true,
+	"ClearSpawnedFrom":           true,
+	"CreateInProject":            true,
+	"CreateWithOptions":          true,
+	"DeleteAllArchived":          true,
+	"DeleteOrphan":               true,
+	"DeleteSessionsByIDs":        true,
+	"DeleteSharedMediaAsset":     true,
+	"DeleteTree":                 true,
+	"DropDraft":                  true,
+	"Enqueue":                    true,
+	"FlushAllDrafts":             true,
+	"FlushDraft":                 true,
+	"MarkEnginePendingReset":     true,
+	"MarkQueueItemAccepted":      true,
+	"MoveQueueItem":              true,
+	"MoveToProject":              true,
+	"RecordMediaRef":             true,
+	"RecordSpend":                true,
+	"RecordTitleRefreshCheck":    true,
+	"RemoveMediaRef":             true,
+	"RemoveQueueItem":            true,
+	"RemoveTransferredQueueItem": true,
+	"SaveContext":                true,
+	"SaveNativeUIState":          true,
+	"SetArchived":                true,
+	"SetAutoTitle":               true,
+	"SetCWD":                     true,
+	"SetChatWorkspaceIfEmpty":    true,
+	"SetGroup":                   true,
+	"SetHarnessID":               true,
+	"SetLaunchSettings":          true,
+	"SetModelAndThinking":        true,
+	"SetModelThinkingAndHarness": true,
+	"SetPeerInbound":             true,
+	"SetPinned":                  true,
+	"SetRecordTurnContext":       true,
+	"SetSessionPermissionMode":   true,
+	"SetTurnStop":                true,
+	"SetUnread":                  true,
+	"SetWorktreeCWD":             true,
+	"SettleStaleCompactionRuns":  true,
+	"TruncateFrom":               true,
+	"UnsteerAll":                 true,
+	"UpdateContext":              true,
+	"UpdateDraft":                true,
+	"UpdateRecord":               true,
+	"UpdateRecordEntry":          true,
+	"UpsertMediaAsset":           true,
+}
+
+// b8AmbiguousVoidBareNames 列出在 UI/Host/回调层存在同名无返回值函数的符号，仅在裸语句调用时豁免以防误报；
+// 显式 `_ =` 赋值或 `if err != nil { _ = err }` 吞错仍一律由 B8 拦截。
+var b8AmbiguousVoidBareNames = map[string]bool{
+	"SetAutoTitle":    true,
+	"MoveQueueItem":   true,
+	"RemoveQueueItem": true,
+	"DeleteSession":   true,
+	"SaveConfig":      true,
+}
+
+// b8WorktreeWriteMethods 定义 B8 监控的 worktree.Store 持久化写方法。
+var b8WorktreeWriteMethods = map[string]bool{
+	"SaveConfig":      true,
+	"PutSession":      true,
+	"DeleteSession":   true,
+	"UpdateSessions":  true,
+	"ReplaceSessions": true,
+}
+
+// b8SQLiteWriteMethods 定义 B8 监控的 sqlitedb.Engine 写方法。
+var b8SQLiteWriteMethods = map[string]bool{
+	"ExecWrite":          true,
+	"Tx":                 true,
+	"CheckpointTruncate": true,
+	"Backup":             true,
 }
 
 // uiMountConstructors 是直接挂载或构造 MyGo 节点树的核心 ui 包函数，用于 B7 识别隐式挂载节点的 UI 构建辅助函数。
@@ -116,22 +220,36 @@ type ruleFileKey struct {
 }
 
 type fileImports struct {
-	osAliases     map[string]bool
-	sqliteAliases map[string]bool
-	uiAliases     map[string]bool
-	themeAliases  map[string]bool
-	dotOS         bool
-	dotSQLite     bool
-	dotUI         bool
-	dotTheme      bool
+	osAliases         map[string]bool
+	sqliteAliases     map[string]bool
+	uiAliases         map[string]bool
+	themeAliases      map[string]bool
+	atomicfileAliases map[string]bool
+	prefsAliases      map[string]bool
+	sqlitedbAliases   map[string]bool
+	dotOS             bool
+	dotSQLite         bool
+	dotUI             bool
+	dotTheme          bool
+	dotAtomicfile     bool
+	dotPrefs          bool
+	dotSQLiteDB       bool
+	hasSession        bool
+	hasAgent          bool
+	hasSQLiteDB       bool
+	hasVault          bool
+	hasWorktree       bool
 }
 
 func parseImports(af *ast.File) fileImports {
 	fi := fileImports{
-		osAliases:     make(map[string]bool),
-		sqliteAliases: make(map[string]bool),
-		uiAliases:     make(map[string]bool),
-		themeAliases:  make(map[string]bool),
+		osAliases:         make(map[string]bool),
+		sqliteAliases:     make(map[string]bool),
+		uiAliases:         make(map[string]bool),
+		themeAliases:      make(map[string]bool),
+		atomicfileAliases: make(map[string]bool),
+		prefsAliases:      make(map[string]bool),
+		sqlitedbAliases:   make(map[string]bool),
 	}
 	for _, imp := range af.Imports {
 		rawPath, err := strconv.Unquote(imp.Path.Value)
@@ -182,6 +300,42 @@ func parseImports(af *ast.File) fileImports {
 				}
 				fi.themeAliases[alias] = true
 			}
+		case rawPath == atomicfileImportPath:
+			if alias == "." {
+				fi.dotAtomicfile = true
+			} else {
+				if alias == "" {
+					alias = "atomicfile"
+				}
+				fi.atomicfileAliases[alias] = true
+			}
+		case rawPath == prefsImportPath:
+			if alias == "." {
+				fi.dotPrefs = true
+			} else {
+				if alias == "" {
+					alias = "prefs"
+				}
+				fi.prefsAliases[alias] = true
+			}
+		case rawPath == sqlitedbImportPath:
+			fi.hasSQLiteDB = true
+			if alias == "." {
+				fi.dotSQLiteDB = true
+			} else {
+				if alias == "" {
+					alias = "sqlitedb"
+				}
+				fi.sqlitedbAliases[alias] = true
+			}
+		case rawPath == vaultImportPath:
+			fi.hasVault = true
+		case rawPath == worktreeImportPath:
+			fi.hasWorktree = true
+		case rawPath == sessionImportPath:
+			fi.hasSession = true
+		case rawPath == agentImportPath:
+			fi.hasAgent = true
 		}
 	}
 	return fi
@@ -317,6 +471,71 @@ func isInB7Scope(rel string) bool {
 		return false
 	}
 	return strings.HasPrefix(rel, "internal/ui/") || strings.HasPrefix(rel, "internal/app/")
+}
+
+func isInB8Scope(rel string) bool {
+	return isInB2Scope(rel)
+}
+
+func matchB8PersistenceWrite(call *ast.CallExpr, fi fileImports, rel string, bareExpr bool) (string, bool) {
+	if call == nil {
+		return "", false
+	}
+	for fn := range b8AtomicfileWriteFuncs {
+		if fi.isCallOf(call, fi.atomicfileAliases, fi.dotAtomicfile, fn) {
+			return "atomicfile." + fn, true
+		}
+	}
+	if fi.isCallOf(call, fi.prefsAliases, fi.dotPrefs, "WriteRaw") {
+		return "prefs.WriteRaw", true
+	}
+	if fi.isCallOf(call, fi.sqlitedbAliases, fi.dotSQLiteDB, "VacuumIntoBackup") {
+		return "sqlitedb.VacuumIntoBackup", true
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel == nil {
+		return "", false
+	}
+	name := sel.Sel.Name
+	if (fi.hasSession || fi.hasAgent || strings.HasPrefix(rel, "internal/core/session/") || strings.HasPrefix(rel, "internal/core/agent/")) && b8SessionWriteMethods[name] {
+		if bareExpr && b8AmbiguousVoidBareNames[name] {
+			return "", false
+		}
+		return name, true
+	}
+	if (fi.hasSQLiteDB || strings.HasPrefix(rel, "internal/infra/storage/sqlitedb/")) && b8SQLiteWriteMethods[name] {
+		return name, true
+	}
+	if (fi.hasVault || strings.HasPrefix(rel, "internal/infra/storage/vault/")) && name == "PutSecrets" {
+		return name, true
+	}
+	if (fi.hasWorktree || strings.HasPrefix(rel, "internal/core/workspace/gitutil/worktree/")) && b8WorktreeWriteMethods[name] {
+		if bareExpr && b8AmbiguousVoidBareNames[name] {
+			return "", false
+		}
+		return name, true
+	}
+	return "", false
+}
+
+func isBlankIdent(expr ast.Expr) bool {
+	id, ok := expr.(*ast.Ident)
+	return ok && id.Name == "_"
+}
+
+func isSwallowErrOnlyBody(body *ast.BlockStmt, errName string) bool {
+	if body == nil || len(body.List) != 1 || errName == "" || errName == "_" {
+		return false
+	}
+	as, ok := body.List[0].(*ast.AssignStmt)
+	if !ok || as.Tok != token.ASSIGN || len(as.Lhs) != 1 || len(as.Rhs) != 1 {
+		return false
+	}
+	if !isBlankIdent(as.Lhs[0]) {
+		return false
+	}
+	rhsID, ok := as.Rhs[0].(*ast.Ident)
+	return ok && rhsID.Name == errName
 }
 
 func isBuilderFuncName(name string) bool {
@@ -506,6 +725,7 @@ func scanFile(root, fullPath string) (string, string, bool, bool, []violation, e
 	checkB5Doc := isInPkgOrInternal(rel) && base == "doc.go"
 	checkB6 := isInB6Scope(rel)
 	checkB7 := isInB7Scope(rel) && fi.hasTheme()
+	checkB8 := isInB8Scope(rel)
 
 	// B4：旧世代文件名检查
 	if checkB4 && isB4LegacyFilename(base) {
@@ -595,6 +815,40 @@ func scanFile(root, fullPath string) (string, string, bool, bool, []violation, e
 		case *ast.Ident:
 			if checkB4 && b4ForbiddenIdents[x.Name] {
 				addViolation(x.Pos(), ruleB4, fmt.Sprintf("禁止引用或声明旧世代兼容符号 %s（请完成单轨清理）", x.Name))
+			}
+
+		case *ast.AssignStmt:
+			if checkB8 && len(x.Rhs) == 1 && len(x.Lhs) >= 1 && isBlankIdent(x.Lhs[len(x.Lhs)-1]) {
+				if call, ok := x.Rhs[0].(*ast.CallExpr); ok {
+					if target, matched := matchB8PersistenceWrite(call, fi, rel, false); matched {
+						addViolation(x.Pos(), ruleB8,
+							fmt.Sprintf("禁止静默丢弃持久化写入 %s 的错误返回（请向上传播或记录诊断日志）", target))
+					}
+				}
+			}
+
+		case *ast.ExprStmt:
+			if checkB8 {
+				if call, ok := x.X.(*ast.CallExpr); ok {
+					if target, matched := matchB8PersistenceWrite(call, fi, rel, true); matched {
+						addViolation(x.Pos(), ruleB8,
+							fmt.Sprintf("禁止裸调用持久化写入 %s 忽略其错误返回（请显式检查并传播或记录日志）", target))
+					}
+				}
+			}
+
+		case *ast.IfStmt:
+			if checkB8 && x.Init != nil && x.Else == nil {
+				if initAssign, ok := x.Init.(*ast.AssignStmt); ok && len(initAssign.Rhs) == 1 && len(initAssign.Lhs) >= 1 {
+					if errID, ok := initAssign.Lhs[len(initAssign.Lhs)-1].(*ast.Ident); ok && errID.Name != "_" {
+						if call, ok := initAssign.Rhs[0].(*ast.CallExpr); ok {
+							if target, matched := matchB8PersistenceWrite(call, fi, rel, false); matched && isSwallowErrOnlyBody(x.Body, errID.Name) {
+								addViolation(x.Body.List[0].Pos(), ruleB8,
+									fmt.Sprintf("禁止用 _ = %s 静默吞掉持久化写入 %s 的错误（请向上传播或记录诊断日志）", errID.Name, target))
+							}
+						}
+					}
+				}
 			}
 		}
 		return true
@@ -695,13 +949,13 @@ func printSummaryReport(out *os.File, scanned, genSkipped int, allViolations []v
 	})
 
 	if len(doms) > 0 {
-		fmt.Fprintf(out, "\n%-28s %5s %6s %4s %4s %4s %4s %4s %4s %4s\n", "垂直域", "文件", "总计", "B1", "B2", "B3", "B4", "B5", "B6", "B7")
-		fmt.Fprintf(out, "%s\n", strings.Repeat("-", 78))
+		fmt.Fprintf(out, "\n%-28s %5s %6s %4s %4s %4s %4s %4s %4s %4s %4s\n", "垂直域", "文件", "总计", "B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8")
+		fmt.Fprintf(out, "%s\n", strings.Repeat("-", 83))
 		for _, ds := range doms {
-			fmt.Fprintf(out, "%-28s %5d %6d %4d %4d %4d %4d %4d %4d %4d\n",
+			fmt.Fprintf(out, "%-28s %5d %6d %4d %4d %4d %4d %4d %4d %4d %4d\n",
 				ds.name, ds.files, ds.total,
 				ds.byR[ruleB1], ds.byR[ruleB2], ds.byR[ruleB3], ds.byR[ruleB4],
-				ds.byR[ruleB5], ds.byR[ruleB6], ds.byR[ruleB7])
+				ds.byR[ruleB5], ds.byR[ruleB6], ds.byR[ruleB7], ds.byR[ruleB8])
 		}
 	}
 

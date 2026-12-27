@@ -14,7 +14,6 @@ import (
 
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -99,7 +98,7 @@ func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
 	}
 	a.AgentRuntime.Workflow.FileChanges = mgr
 	a.AgentRuntime.Workflow.EnsureInit()
-	a.Sessions = []session.Summary{{ID: "sess-vis", CWD: ws}}
+	a.ReplaceSessionList([]session.Summary{{ID: "sess-vis", CWD: ws}})
 
 	var previewOpenedPath string
 	host := &Host{
@@ -111,13 +110,12 @@ func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
 	turnMsgs := view.Messages[1:]
 
 	tt := ui.NewTester(func() {
-		ui.Dynamic(func() {
-			p := kit.PlumePalette(darkSig.Get(), theme.AccentBlue, 0)
-			theme.With(p, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(240, 28, 24, 28)).Children(func() {
-					BuildDeliveryCard(a, host, view, "delivery-t1-3", turnMsgs)
-				})
-			})
+		palMemo := ui.NewMemo(func() theme.Palette {
+			return theme.Compute(darkSig.Get(), theme.AccentBlue, 0)
+		})
+		theme.Bind(palMemo)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background), s.Padding(240, 28, 24, 28)).Children(func() {
+			BuildDeliveryCard(a, host, view, "delivery-t1-3", turnMsgs)
 		})
 	}, 720, 480)
 	tt.Frame()
@@ -252,7 +250,7 @@ func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.AgentRuntime.Workflow.Delivery.Bump()
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(view.Id, view).BumpMessages()
 	tt.Frame()
 	saveDeliveryTestPNG(t, outDir, "06_dark_no_undo", tt)
 	if tt.HasText(m.DeliveryUndoButton()) {
@@ -276,10 +274,9 @@ func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
 		},
 	}
 	ttWarn := ui.NewTester(func() {
-		p := kit.PlumePalette(false, theme.AccentBlue, 0)
-		theme.With(p, func() {
-			BuildDeliveryCard(a, host, view, "delivery-warn-only", warnMsgs)
-		})
+		p := theme.Compute(false, theme.AccentBlue, 0)
+		theme.Bind(theme.StaticReader(p))
+		BuildDeliveryCard(a, host, view, "delivery-warn-only", warnMsgs)
 	}, 640, 200)
 	ttWarn.Frame()
 	if len(ttWarn.Texts()) != 0 {
@@ -337,16 +334,16 @@ func TestDeliveryCardMoreThanFiveFilesTwoLevelCollapse(t *testing.T) {
 	}
 	a.AgentRuntime.Workflow.FileChanges = mgr
 	a.AgentRuntime.Workflow.EnsureInit()
-	a.Sessions = []session.Summary{{ID: "sess-7files", CWD: ws}}
+	a.ReplaceSessionList([]session.Summary{{ID: "sess-7files", CWD: ws}})
 
 	host := &Host{OpenReviewPanel: func(string, string, string, string, string, filechanges.Summary) {}}
 	tt := ui.NewTester(func() {
-		p := kit.PlumePalette(true, theme.AccentBlue, 0)
-		theme.With(p, func() {
+		p := theme.Compute(true, theme.AccentBlue, 0)
+		theme.ThemedBox(p, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(40, 28, 24, 28)).Children(func() {
 				BuildDeliveryCard(a, host, view, "delivery-7", view.Messages[1:])
 			})
-		})
+		}).Style(s.Width(s.Fill), s.Height(s.Fill))
 	}, 720, 480)
 	tt.Frame()
 
@@ -380,7 +377,7 @@ func TestDeliveryCardMoreThanFiveFilesTwoLevelCollapse(t *testing.T) {
 	if tt.HasText("file6.go") || tt.HasText("file7.go") {
 		t.Fatalf("超过 5 个文件时首次展开应折叠第 6/7 个文件，texts=%q", tt.Texts())
 	}
-	// 真渲染像素防回归：局部 theme.With(dark) 懒挂载展开后，文件名应沿用深色 Ink 高亮前景而非脱出作用域变黑。
+	// 真渲染像素防回归：局部 theme.ThemedBox(dark) 懒挂载展开后，文件名应沿用深色 Ink 高亮前景而非脱出作用域变黑。
 	f1Rect, okF1 := tt.Find("file1.go")
 	if !okF1 {
 		t.Fatalf("找不到 file1.go 坐标，texts=%q", tt.Texts())
@@ -502,11 +499,10 @@ func TestHydrateRestoredReviewPanelsForwardsDeliverySummaryToHost(t *testing.T) 
 }
 
 func TestDeliveryCardCountsOmitZero(t *testing.T) {
-	p := kit.PlumePalette(false, theme.AccentBlue, 0)
+	p := theme.Compute(false, theme.AccentBlue, 0)
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			buildDeliveryCounts(theme.Reader(), 1, 0, 12)
-		})
+		theme.Bind(theme.StaticReader(p))
+		buildDeliveryCounts(1, 0, 12)
 	}, 200, 40)
 	defer tt.Close()
 	tt.Frame()

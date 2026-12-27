@@ -21,7 +21,6 @@ import (
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -68,7 +67,7 @@ func (d *deliveryHoverCtrl) dispose() {
 	if d.entry != nil {
 		d.entry.PreviewPath = ""
 		d.entry.PreviewFocus = false
-		d.entry.PreviewDiff = nil
+		d.entry.PreviewDiffDoc = nil
 	}
 }
 
@@ -222,10 +221,7 @@ func attachDeliveryPreviewCard(
 		if ctrl.isBlocked(f.Path) {
 			return
 		}
-		// 因为 PreviewCardBase 回调在弹层展开时延迟执行，所以通过 ctx.inScope 重入挂载期的局部 theme.With 作用域。
-		ctx.inScope(func() {
-			buildDeliveryDiffPopoverPanel(ctx, panel, row, idx, f, openSig)
-		})
+		buildDeliveryDiffPopoverPanel(ctx, panel, row, idx, f, openSig)
 	}, ui.PreviewCardOptions{
 		Placement: ui.Placement{
 			Side:       ui.SideTop,
@@ -241,10 +237,9 @@ func attachDeliveryPreviewCard(
 
 func prepareDeliveryDiffPayload(
 	ctx *deliveryCardCtx,
-	idx int,
 	f filechanges.ChangedFile,
 	curP theme.Palette,
-) (ds, mountedDS *editor.DiffState, imgDiff *statewf.ReviewImageDiff) {
+) (mountedDS *editor.DiffState, imgDiff *statewf.ReviewImageDiff) {
 	entry := ctx.entry
 	wantKey := f.Path + ":" + entry.Signature
 	if f.IsImage {
@@ -267,48 +262,36 @@ func prepareDeliveryDiffPayload(
 			}
 			entry.PreviewImages[wantKey] = imgDiff
 		}
-		return nil, nil, imgDiff
+		return nil, imgDiff
 	}
 
-	if entry.PreviewDiff == nil || ctx.ctrl.diffCacheKey != wantKey {
-		entry.PreviewDiff = buildCompactDiffState(f)
+	if entry.PreviewDiffDoc == nil || ctx.ctrl.diffCacheKey != wantKey {
+		entry.PreviewDiffDoc = buildCompactDiffDoc(f)
 		ctx.ctrl.diffCacheKey = wantKey
 	}
-	ds = entry.PreviewDiff
-	if ctx.host.PlumeEditorTheme != nil {
-		ds.Theme = ctx.host.PlumeEditorTheme(curP, curP.Float)
+	doc := entry.PreviewDiffDoc
+	mountedDS = &editor.DiffState{
+		Old:          doc.Old,
+		New:          doc.New,
+		Layout:       editor.DiffUnified,
+		Inline:       editor.DiffInlineWordAlt,
+		ContextLines: 2,
+		FitContent:   true,
 	}
-	ds.Font = editor.Font{
-		Family: ctx.resolvedCodeFont(),
-		Size:   max(float32(11), ctx.prefs.CodeFontSizeValue()-1.5),
-	}
-	ds.LineHeight = ctx.prefs.CodeLineHeightValue()
-	ds.Indicators = ctx.prefs.DiffIndicators()
-	ds.Wrap = ctx.prefs.DiffWrapEnabled()
-
-	paneID := ""
-	if pp := ctx.windowPopoutPane(); pp != nil {
-		paneID = pp.ID
-	} else if curWin := ctx.currentWindow(); curWin != nil && curWin.RenderPane != nil {
-		paneID = curWin.RenderPane.ID
-	}
-	mountedDS = kit.AcquireDiffState(fmt.Sprintf("delivery-pop-%s-%s-%d", paneID, entry.TurnKey, idx), ds)
-	return ds, mountedDS, nil
-}
-
-func appendDeliveryMotionAttr(attrs []s.Attr, spec motion.Spec, reducedFn func() bool, dynamic bool) []s.Attr {
-	if dynamic {
-		return append(attrs, s.Dynamic(func() s.Attr {
-			if reducedFn() {
-				return ui.Animate(nil)
-			}
-			return theme.MotionAttr(spec)
-		}))
-	}
-	if !ui.Untrack(reducedFn) {
-		return append(attrs, theme.MotionAttr(spec))
-	}
-	return attrs
+	ui.Untrack(func() struct{} {
+		if ctx.host.PlumeEditorTheme != nil {
+			mountedDS.Theme = ctx.host.PlumeEditorTheme(curP, curP.Float)
+		}
+		mountedDS.Font = editor.Font{
+			Family: ctx.resolvedCodeFont(),
+			Size:   max(float32(11), ctx.prefs.CodeFontSizeValue()-1.5),
+		}
+		mountedDS.LineHeight = ctx.prefs.CodeLineHeightValue()
+		mountedDS.Indicators = ctx.prefs.DiffIndicators()
+		mountedDS.Wrap = ctx.prefs.DiffWrapEnabled()
+		return struct{}{}
+	})
+	return mountedDS, nil
 }
 
 func buildDeliveryDiffPopoverPanel(
@@ -324,29 +307,11 @@ func buildDeliveryDiffPopoverPanel(
 	curP := pal.Peek()
 	entry := ctx.entry
 	popKey := fmt.Sprintf("delivery-pop-%s-%d", entry.TurnKey, idx)
-	ds, mountedDS, imgDiff := prepareDeliveryDiffPayload(ctx, idx, f, curP)
+	mountedDS, imgDiff := prepareDeliveryDiffPayload(ctx, f, curP)
 
 	// PreviewCardBase 默认对面板标记 AccessHidden(true)；交付 Diff 预览卡包含可点击的撤销按钮，须恢复无障碍树可见。
 	panel.AccessHidden(false)
 	panel.OverlayShortcut(0, ui.KeyEscape, func() { ctx.ctrl.dismissEscape(f.Path, openSig) })
-
-	enterSpec := motion.OverlayMenu(motion.AnchorTop)
-	enterSpec.HasBase = false
-	enterSpec.HasExit = false
-	enterSpec.Exit = s.Attr{}
-	enterSpec.Transition.ExitDuration = -1
-
-	ox, oy := motion.AnchorOriginAligned(motion.AnchorTop, 0)
-	exitSpec := motion.OverlayMenu(motion.AnchorTop)
-	exitSpec.Base = s.Origin(ox, oy)
-	exitSpec.HasBase = true
-	exitSpec.HasEnter = false
-	exitSpec.Enter = s.Attr{}
-	exitSpec.Transition.Animation = ui.Animation{
-		Duration: exitSpec.Transition.ExitDuration,
-		Ease:     exitSpec.Transition.ExitEase,
-	}
-	exitSpec.Exit = s.Of(s.Origin(ox, oy), s.Scale(motion.OverlayMenuScaleOut), s.Opacity(0))
 
 	anchorW := ui.Untrack(row.Bounds).W
 	if anchorW <= 0 {
@@ -361,90 +326,75 @@ func buildDeliveryDiffPopoverPanel(
 		return s.Px(min(float32(420), availH))
 	}
 
-	// 三层零 ClipMask 结构：panel 承接入场，motionWrap 承接退场（保留完整卡片零空壳），pop 承载圆角描边阴影与内容。
-	_, isStaticScope := theme.Scoped()
-	dynamicMotion := !isStaticScope && theme.IsBound()
-	panelAttrs := appendDeliveryMotionAttr(
-		[]s.Attr{s.Direction(s.Vertical), s.Align(s.Stretch), s.Overflow(s.Visible)},
-		enterSpec, ctx.readRed, dynamicMotion,
+	// 两层零 ClipMask 结构：panel 承定位/尺寸/入退场（无 Radius/Clip），pop 承载圆角描边阴影与内容。
+	panel.Key(popKey+"-layer").FocusRing(false).Style(
+		s.Direction(s.Vertical), s.Align(s.Stretch), s.Overflow(s.Visible),
+		s.Width(widthFn), s.MaxHeight(maxHFn),
+		overlay.PopoverMotionAttr(overlay.MotionStandard),
 	)
-	wrapAttrs := appendDeliveryMotionAttr(
-		[]s.Attr{
-			s.Direction(s.Vertical), s.Align(s.Stretch), s.Shrink(1), s.MinHeight(0),
-			s.Overflow(s.Visible), s.Width(widthFn), s.MaxHeight(maxHFn),
-		},
-		exitSpec, ctx.readRed, dynamicMotion,
+	pop := ui.Column().Key(popKey).Style(
+		s.Width(s.Fill), s.Shrink(1), s.MinHeight(0), s.MaxHeight(maxHFn),
+		s.BorderWidth(1), s.Overflow(s.Clip),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RCard),
+				s.Background(cur.Float),
+				s.BorderColor(cur.LineFloat),
+				theme.PopoverShadowAttr(cur.DarkMix),
+			)
+		}),
 	)
-
-	panel.Key(popKey + "-layer").Style(panelAttrs...)
-	motionWrap := ui.Column().Key(popKey + "-motion").Style(wrapAttrs...)
-	motionWrap.Children(func() {
-		pop := ui.Column().Key(popKey).Style(
-			s.Width(s.Fill), s.Shrink(1), s.MinHeight(0), s.MaxHeight(maxHFn),
-			s.BorderWidth(1), s.Overflow(s.Clip),
-			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-				return s.Of(
-					s.Radius(cur.RCard),
-					s.Background(cur.Float),
-					s.BorderColor(cur.LineFloat),
-					theme.PopoverShadowAttr(cur.DarkMix),
-				)
-			}),
-		)
-		pop.Children(func() {
-			ui.Row().Style(
-				s.Shrink(0), s.Width(s.Fill), s.Padding(8, 12), s.Gap(12), s.Align(s.Center),
-				s.BorderWidth(0, 0, 1, 0), s.BorderColor(palLineSoft(pal)),
-			).Children(func() {
-				buildDeliveryFileName(pal, f.DisplayPath, ctx.detailSize)
-				buildDeliveryCounts(pal, f.Added, f.Removed, ctx.captionSize)
-				if ctx.host.RequestDeliveryUndo != nil {
-					tipFn := func() string {
-						if !f.CanUndo && f.UndoReason != "" {
-							return f.UndoReason
-						}
-						return locales.DeliveryUndoFileTip()
+	pop.Children(func() {
+		ui.Row().Style(
+			s.Shrink(0), s.Width(s.Fill), s.Padding(8, 12), s.Gap(12), s.Align(s.Center),
+			s.BorderWidth(0, 0, 1, 0), s.BorderColor(palLineSoft(pal)),
+		).Children(func() {
+			buildDeliveryFileName(f.DisplayPath, ctx.detailSize)
+			buildDeliveryCounts(f.Added, f.Removed, ctx.captionSize)
+			if ctx.host.RequestDeliveryUndo != nil {
+				tipFn := func() string {
+					if !f.CanUndo && f.UndoReason != "" {
+						return f.UndoReason
 					}
-					uiaction.IconButton(uiaction.IconSpec{
-						Key:      popKey + "-undo",
-						Icon:     icons.Undo2,
-						Label:    locales.DeliveryUndoButton,
-						Tooltip:  tipFn,
-						Size:     22,
-						IconSize: 14,
-						Radius:   curP.RBtn,
-						Disabled: func() bool { return entry.Undoing || !f.CanUndo },
-						OnClick: func() {
-							ctx.ctrl.clear()
-							ctx.host.RequestDeliveryUndo(entry.SessionID, entry.CWD, entry.TurnKey, f.DisplayPath, f.ChangeIDs)
-						},
-					})
+					return locales.DeliveryUndoFileTip()
 				}
-			})
-			layout.NativeScroll(popKey+"-scroll", nil, layout.NativeScrollOptions{
-				MaxHeight: 372, GuardNested: true, TopInset: 4, BottomInset: func() float32 { return 4 },
-			}, func() {
-				if f.IsImage && imgDiff != nil {
-					buildDeliveryImagePreview(popKey, f, imgDiff)
-					return
-				}
-				diffEl := kit.DiffView(mountedDS).Key(popKey + "-diff").Style(s.Width(s.Fill))
-				if ctx.host.PlumeEditorTheme != nil {
-					firstThemeSync := true
-					theme.WatchOn(pal, func(next, _ theme.Palette) {
-						if firstThemeSync {
-							firstThemeSync = false
-							return
-						}
-						nextTheme := ctx.host.PlumeEditorTheme(next, next.Float)
-						ds.Theme = nextTheme
-						mountedDS.Theme = nextTheme
-						mountedDS.Refresh()
-						kit.SyncDiffClones(ds)
-						diffEl.Repaint()
-					})
-				}
-			})
+				uiaction.IconButton(uiaction.IconSpec{
+					Key:      popKey + "-undo",
+					Icon:     icons.Undo2,
+					Label:    locales.DeliveryUndoButton,
+					Tooltip:  tipFn,
+					Size:     22,
+					IconSize: 14,
+					Radius:   curP.RBtn,
+					Disabled: func() bool { return entry.Undoing || !f.CanUndo },
+					OnClick: func() {
+						ctx.ctrl.clear()
+						ctx.host.RequestDeliveryUndo(entry.SessionID, entry.CWD, entry.TurnKey, f.DisplayPath, f.ChangeIDs)
+					},
+				})
+			}
+		})
+		layout.NativeScroll(popKey+"-scroll", nil, layout.NativeScrollOptions{
+			MaxHeight: 372, GuardNested: true, TopInset: 4, BottomInset: func() float32 { return 4 },
+		}, func() {
+			if f.IsImage && imgDiff != nil {
+				buildDeliveryImagePreview(popKey, f, imgDiff)
+				return
+			}
+			diffEl := kit.DiffView(mountedDS).Key(popKey + "-diff").Style(s.Width(s.Fill))
+			if ctx.host.PlumeEditorTheme != nil {
+				firstThemeSync := true
+				theme.WatchOn(pal, func(next, _ theme.Palette) {
+					if firstThemeSync {
+						firstThemeSync = false
+						return
+					}
+					nextTheme := ui.Untrack(func() *editor.Theme { return ctx.host.PlumeEditorTheme(next, next.Float) })
+					mountedDS.Theme = nextTheme
+					mountedDS.Refresh()
+					diffEl.Repaint()
+				})
+			}
 		})
 	})
 }
@@ -502,7 +452,7 @@ func mountDeliveryRowContextMenu(ctx *deliveryCardCtx) {
 	})
 }
 
-func buildCompactDiffState(f filechanges.ChangedFile) *editor.DiffState {
+func buildCompactDiffDoc(f filechanges.ChangedFile) *statewf.DiffDocument {
 	oldText, newText := "", ""
 	if f.Before != nil {
 		oldText = *f.Before
@@ -510,15 +460,7 @@ func buildCompactDiffState(f filechanges.ChangedFile) *editor.DiffState {
 	if f.After != nil {
 		newText = *f.After
 	}
-	oldBuf, newBuf := editor.NewBuffer(oldText), editor.NewBuffer(newText)
-	if lang := editor.LanguageFor(filepath.Base(f.Path)); lang != nil {
-		oldBuf.SetLanguage(lang)
-		newBuf.SetLanguage(lang)
-	}
-	return &editor.DiffState{
-		Old: oldBuf, New: newBuf, Layout: editor.DiffUnified,
-		Inline: editor.DiffInlineWordAlt, ContextLines: 2, FitContent: true,
-	}
+	return statewf.NewDiffDocument(f.Path, oldText, newText)
 }
 
 func buildDeliveryImagePreview(turnKey string, f filechanges.ChangedFile, img *statewf.ReviewImageDiff) {
@@ -531,7 +473,7 @@ func buildDeliveryImagePreview(turnKey string, f filechanges.ChangedFile, img *s
 			msgFn = func() string { return locales.GitDiffBinarySized(szText) }
 		}
 		ui.Box().Key("delivery-pop-img-bin-"+turnKey).Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
-			ui.Text(msgFn).Style(s.FontSize(theme.FontCaption), s.TextColor(palMuted(pal)))
+			ui.Text(msgFn).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
 		})
 		return
 	}
@@ -553,9 +495,9 @@ func buildDeliveryImagePreview(turnKey string, f filechanges.ChangedFile, img *s
 				meta += kit.FormatByteSize(bytes)
 			}
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-				ui.Text(label).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(pal)))
+				ui.Text(label).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 				if meta != "" {
-					ui.Text(meta).Style(s.FontSize(theme.FontLabel), s.TextColor(palMuted(pal)))
+					ui.Text(meta).Style(s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted))
 				}
 			})
 			if bmp != nil {
@@ -564,7 +506,7 @@ func buildDeliveryImagePreview(turnKey string, f filechanges.ChangedFile, img *s
 					ui.Image(func() ui.ImageSource { return src }).Fit(ui.Contain).Style(s.MaxWidth(s.Fill), s.MaxHeight(216))
 				})
 			} else {
-				ui.Text(locales.GitP8ImageEmpty).Style(s.FontSize(theme.FontCaption), s.TextColor(palMuted(pal)))
+				ui.Text(locales.GitP8ImageEmpty).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
 			}
 		})
 	}
@@ -578,32 +520,32 @@ func buildDeliveryImagePreview(turnKey string, f filechanges.ChangedFile, img *s
 	})
 }
 
-// buildDeliveryFileName 渲染「dir/」(InkMuted) +「name」(Ink) 紧密拼接的单行路径，
-// 由调用方透传响应式色板 Reader，避免懒挂载折叠子树脱出局部 theme.With 作用域。
-func buildDeliveryFileName(pal ui.Reader[theme.Palette], displayPath string, fontSize float32) {
+// buildDeliveryFileName 渲染「dir/」(TextMuted) +「name」(Text) 紧密拼接的单行路径，
+// 通过原生 s.Palette.* 自动继承外层或局部 theme.ThemedBox 作用域主题。
+func buildDeliveryFileName(displayPath string, fontSize float32) {
 	dir, name := splitFileDisplay(displayPath)
 	ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Overflow(s.Clip)).Children(func() {
 		if dir != "" {
-			ui.Text(dir+"/").Style(s.FontSize(fontSize), s.TextColor(palMuted(pal)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
-			ui.Text(name).Style(s.FontSize(fontSize), s.TextColor(palInk(pal)), s.SingleLine(true), s.Shrink(0))
+			ui.Text(dir+"/").Style(s.FontSize(fontSize), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			ui.Text(name).Style(s.FontSize(fontSize), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(0))
 		} else {
-			ui.Text(name).Style(s.FontSize(fontSize), s.TextColor(palInk(pal)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			ui.Text(name).Style(s.FontSize(fontSize), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 		}
 	})
 }
 
-// buildDeliveryCounts 渲染界面字体 + tnum 的 +added / −removed 统计，显式沿用调用方色板 Reader，
+// buildDeliveryCounts 渲染界面字体 + tnum 的 +added / −removed 统计，
 // 并与工具胶囊保持一致：仅在数值大于 0 时显示，省略 0 值噪声。
-func buildDeliveryCounts(pal ui.Reader[theme.Palette], added, removed int, fontSize float32) {
+func buildDeliveryCounts(added, removed int, fontSize float32) {
 	if added <= 0 && removed <= 0 {
 		return
 	}
 	ui.Row().Style(s.Shrink(0), s.Align(s.Center), s.Gap(5)).Children(func() {
 		if added > 0 {
-			ui.Text(fmt.Sprintf("+%d", added)).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(palOk(pal)), s.SingleLine(true))
+			ui.Text(fmt.Sprintf("+%d", added)).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(s.Palette.Success), s.SingleLine(true))
 		}
 		if removed > 0 {
-			ui.Text(fmt.Sprintf("−%d", removed)).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(palDanger(pal)), s.SingleLine(true))
+			ui.Text(fmt.Sprintf("−%d", removed)).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(s.Palette.Danger), s.SingleLine(true))
 		}
 	})
 }

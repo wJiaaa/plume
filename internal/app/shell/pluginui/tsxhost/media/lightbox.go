@@ -213,7 +213,7 @@ func mountPlumeLightbox(p tsx.Props, h Hooks) {
 						return ctrl.h.messages().CommonLoading()
 					}
 					return ctrl.h.messages().LightboxLoadFailed(title)
-				}).Style(s.FontSize(13), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+				}).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 			})
 		},
 		OnFitScaleChanged: func(fit float32) {
@@ -284,12 +284,14 @@ func (ctrl *plumeLightboxCtrl) enterOverlayOnce() {
 	if !ctrl.overlayEntered {
 		ctrl.overlayEntered = true
 		ctrl.h.enterOverlay()
+		ctrl.h.enterModal()
 	}
 }
 
 func (ctrl *plumeLightboxCtrl) leaveOverlayOnce() {
 	if ctrl.overlayEntered {
 		ctrl.overlayEntered = false
+		ctrl.h.leaveModal()
 		ctrl.h.leaveOverlay()
 	}
 }

@@ -23,6 +23,7 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
 
@@ -36,7 +37,7 @@ func openNamedTerminalTab(t *testing.T, h *harness, title string) statewf.PanelT
 		t.Fatalf("新建终端标签 %q 失败", title)
 	}
 	panelterminal.OpenRenameDialog(&h.app.App, &h.app.panels.terminal, ref.ID)
-	h.app.MainWindow().Confirms.TerminalRename.Draft = title
+	h.app.MainWindow().Confirms.PeekTerminalRename().Draft = title
 	panelterminal.CommitTerminalRename(&h.app.App, &h.app.panels.terminal)
 	h.app.panelCtrl.PersistScope(h.app.CurrentID)
 	return ref
@@ -46,7 +47,7 @@ func newSplitE2EHarness(t *testing.T) *harness {
 	t.Helper()
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.tester.SetLocale("zh-Hans")
 	h.tester.Resize(1600, 900)
 	h.settle()
@@ -86,7 +87,9 @@ func openSplitViaSidebarMenu(t *testing.T, h *harness, m locales.Messages, sessi
 	h.tester.Frame()
 	sidebarsess.OpenSessionMenuAtAnchor(&h.app.App, sessionID, "sess-"+sessionID)
 	h.app.SessionList.Menu.OpenInSubmenu = true
-	h.app.Signals.Notify()
+	h.app.SidebarSignals().BumpMenus()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText(m.SplitMenuOpenIn()) {
 		t.Fatalf("侧栏「打开方式」子菜单应包含 %q，画面=%q", m.SplitMenuOpenIn(), h.tester.Texts())
@@ -121,16 +124,9 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "右屏独家对话正文"}}, Timestamp: now - 1000},
 	})
 	// 固定更新时间排序：确保 Cmd+\ 自动挑选最近活跃的另一会话行为可预测。
-	for i := range h.app.Sessions {
-		switch h.app.Sessions[i].ID {
-		case s1.ID:
-			h.app.Sessions[i].UpdatedAt = now - 2000
-		case s2.ID:
-			h.app.Sessions[i].UpdatedAt = now - 1000
-		case s3.ID:
-			h.app.Sessions[i].UpdatedAt = now - 5000
-		}
-	}
+	h.app.PatchSessionSummary(s1.ID, func(s *session.Summary) { s.UpdatedAt = now - 2000 })
+	h.app.PatchSessionSummary(s2.ID, func(s *session.Summary) { s.UpdatedAt = now - 1000 })
+	h.app.PatchSessionSummary(s3.ID, func(s *session.Summary) { s.UpdatedAt = now - 5000 })
 
 	h.app.sessions.OpenSession(s1.ID)
 	waitSessionLoaded(t, h, s1.ID)
@@ -139,7 +135,8 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 	// 1a. 标题栏菜单「打开方式」不显示「分屏」。
 	sidebarsess.OpenSessionMenuBelowAnchor(&h.app.App, s1.ID)
 	h.app.SessionList.Menu.OpenInSubmenu = true
-	h.app.Signals.Notify()
+	h.app.SidebarSignals().BumpMenus()
+	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText(m.SessionMenuNewWindow()) {
 		t.Fatalf("标题栏「打开方式」子菜单应包含 %q，画面=%q", m.SessionMenuNewWindow(), h.tester.Texts())
@@ -148,7 +145,7 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 		t.Fatalf("标题栏菜单不应显示 %q，画面=%q", m.SplitMenuOpenIn(), h.tester.Texts())
 	}
 	h.app.CloseSessionMenu()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 1b. 侧栏会话菜单「打开方式 › 分屏」存在且点击后开启双屏（左 s1 非焦点、右 s2 焦点）。
@@ -225,7 +222,7 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 	}
 	// 对不可见后台会话 s3 触发完成收尾：应正常记入未读并弹完成 Toast。
 	s3View := &state.SessionView{Id: s3.ID}
-	h.app.Views[s3.ID] = s3View
+	attachTestSessionView(&h.app.App, s3.ID, s3View)
 	s3Reply := &state.ChatMessage{Id: 9002, Mine: false, Text: "后台答完"}
 	s3View.Messages = append(s3View.Messages, s3Reply)
 	h.app.turns.FinishReply(s3View, s3Reply, agent.TurnResult{Reply: llm.Message{StopReason: llm.StopDone}}, nil)
@@ -245,10 +242,12 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 	unfocusedLeftPx := h.tester.Image().RGBAAt(int(leftBubbleRect.X+4), int(leftBubbleRect.Y+leftBubbleRect.H/2))
 
 	// --- 3. 切焦联动：独立作用域面板（含终端与文件树标签）跟随 + 侧栏原地对调不双开 ---
-	h.app.CurrentID = s1.ID
+	h.app.CommitActiveSession(s1.ID)
+	h.app.SyncStageNav()
 	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: s1.ID})
 	tabS1Term := openNamedTerminalTab(t, h, "左屏常驻终端")
-	h.app.CurrentID = s2.ID
+	h.app.CommitActiveSession(s2.ID)
+	h.app.SyncStageNav()
 	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: s2.ID})
 	panelfiles.OpenFilesPanelFor(&h.app.App, &h.app.panels.files, h.app.DataDir, nil)
 	tabS2Files, okFiles := h.activePanelTab()
@@ -256,7 +255,7 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 		t.Fatal("应为 s2 打开项目文件标签")
 	}
 	h.app.panelCtrl.PersistScope(s2.ID)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// 打开面板后核对几何：窗口最右侧仅保留 1 个右侧面板（展示当前焦点 s2 的项目文件），左右两屏均保留 >= 420px 且紧贴面板左缘。
@@ -321,7 +320,7 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 	}
 	// 关闭面板，恢复清爽双屏进入窄窗测试。
 	h.setPanelOpen(false)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	// --- 4. 窄窗退化：工作区 < 641px 临时降级单屏、拉宽回 1600px 自动恢复 ---
@@ -389,7 +388,8 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 		Point:         ui.Point{X: 140, Y: 160},
 		OpenInSubmenu: true,
 	}
-	h.app.Signals.Notify()
+	h.app.SidebarSignals().BumpMenus()
+	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click(m.SplitMenuOpenIn()); err != nil {
 		t.Fatalf("窄窗点击「打开方式 › 分屏」失败: %v", err)
@@ -411,16 +411,15 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 	}
 	activeBeforeDisable := h.app.CurrentID
 
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecPlugins
-	h.app.Signals.Notify()
+	h.app.OpenSettings(state.SecPlugins)
+	h.notifyAll()
 	h.settle()
 	if h.tester.HasText(m.SplitPluginName()) {
 		t.Fatalf("设置 › 插件页不应再列出已内建的 %q，画面=%q", m.SplitPluginName(), h.tester.Texts())
 	}
 
-	h.app.Settings.SettingsSection = state.SecGeneral
-	h.app.Signals.Notify()
+	h.app.OpenSettings(state.SecGeneral)
+	h.notifyAll()
 	h.settle()
 	h.tester.Scroll(ui.Point{X: 600, Y: 400}, 0, 360)
 	h.settle()
@@ -449,8 +448,8 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 		t.Fatalf("关闭分屏总开关应优雅收拢回当前激活单屏 %q: split=%v cur=%q primary=%q",
 			activeBeforeDisable, h.app.Composer.Panes.IsSplit(), h.app.CurrentID, h.app.Composer.Panes.Primary.SessionID)
 	}
-	h.app.Settings.SettingsOpen = false
-	h.app.Signals.Notify()
+	h.app.CloseSettings()
+	h.notifyAll()
 	h.settle()
 	if _, found := h.tester.Find(m.SplitDividerLabel()); found {
 		t.Fatal("关闭分屏并退出设置后主视图不应残留分屏分割线")
@@ -464,7 +463,7 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 		t.Fatal("重新启用分屏开关后应能经菜单正常再开双屏")
 	}
 	for _, rm := range []string{"on", "off"} {
-		h.app.Prefs.ReduceMotion = rm
+		h.app.Prefs.SetReduceMotion(rm)
 		appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, mygo.ThemeDark)
 		h.tester.SetDark(true)
 		for range 8 {
@@ -518,14 +517,14 @@ func TestSmokeSplitSeamDraftsDividerAndPanelGeometry(t *testing.T) {
 		t.Fatalf("分屏激活窗格执行 /commands 应打开命令设置并清空该窗格输入: settingsOpen=%v input=%q",
 			h.app.Settings.SettingsOpen, h.app.Composer.Panes.Secondary.Composer.Input)
 	}
-	h.app.Settings.SettingsOpen = false
-	h.app.Signals.Notify()
+	h.app.CloseSettings()
+	h.notifyAll()
 	h.settle()
 
 	// 2. 右屏 s2 输入独立草稿，验证在完整主窗口（含侧栏与右侧面板）下分割线热区与两屏几何精确对齐，并可真实拖拽 + 双击复位。
 	h.app.Composer.Panes.Secondary.Composer.Input = "右屏未发草稿"
 	h.resetPanelToStart()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	leftRect := h.app.Composer.Panes.Primary.PaneRect
@@ -555,7 +554,7 @@ func TestSmokeSplitSeamDraftsDividerAndPanelGeometry(t *testing.T) {
 
 	// 收起右侧面板后舞台充裕（~1280px），先双击复位 0.5，再向右拖拽 +100px 验证左屏完整随动且仅内存保存（不写 Prefs）。
 	h.setPanelOpen(false)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	divRectReset, ok := h.tester.Find(m.SplitDividerLabel())
 	if !ok {
@@ -581,8 +580,8 @@ func TestSmokeSplitSeamDraftsDividerAndPanelGeometry(t *testing.T) {
 		t.Errorf("宽舞台向右拖拽 +100px 应明显增大左屏并更新内存比例: share=%v before=%v after=%v",
 			h.app.ChatSplit.Share, wideLeftBefore, h.app.Composer.Panes.Primary.PaneRect.W)
 	}
-	if h.app.Prefs.ChatSplitRatio != 0 {
-		t.Errorf("对齐 Electron：拖拽比例仅驻留内存，不应写入 Prefs.ChatSplitRatio，实际=%v", h.app.Prefs.ChatSplitRatio)
+	if h.app.Prefs.ChatSplitRatio() != 0 {
+		t.Errorf("对齐 Electron：拖拽比例仅驻留内存，不应写入 Prefs.ChatSplitRatio，实际=%v", h.app.Prefs.ChatSplitRatio())
 	}
 
 	// 3. 关闭非焦点左屏 s1 后退回单屏 s2：单屏主输入框应无缝继承 s2 的未发草稿，且内存比例复位 0.5。
@@ -666,7 +665,7 @@ func TestSmokeSplitSharedRightPanelFollowsFocusedPane(t *testing.T) {
 		t.Fatalf("点击面板开关应为当前焦点 s2 打开面板: open=%v cur=%q", h.app.panelCtrl.IsPanelOpen(), h.app.CurrentID)
 	}
 	tabRight := openNamedTerminalTab(t, h, "右屏独立终端")
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	rightPaneR := h.app.Composer.Panes.Secondary.PaneRect
@@ -697,7 +696,7 @@ func TestSmokeSplitSharedRightPanelFollowsFocusedPane(t *testing.T) {
 
 	// 4. 在左屏 s1 挂载独立终端标签，随后在左右两屏间来回切焦：最右侧单面板始终保持展开并实时切换焦点会话标签。
 	tabLeft := openNamedTerminalTab(t, h, "左屏独立终端")
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 
 	if !h.tester.HasText("左屏独立终端") || h.tester.HasText("右屏独立终端") {

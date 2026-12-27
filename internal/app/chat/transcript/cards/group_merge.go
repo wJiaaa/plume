@@ -516,13 +516,38 @@ func HasRightDockedPlan(a *state.App, view *state.SessionView, sid string) bool 
 	return workflow.HasOpenTodos(ExtractSessionTodosCached(a, view))
 }
 
+func paneOwnsWindowEnv(a *state.App, cp *state.ChatPane) bool {
+	return cp == nil || cp.IsPopout() || !a.Composer.Panes.IsSplit() || a.IsActivePane(cp)
+}
+
+func isPaneRightPlanDocked(a *state.App, renderPane *state.ChatPane) bool {
+	if panePlan := a.PlanCardStateFor(renderPane); panePlan != nil {
+		return panePlan.IsRightPlanDocked()
+	}
+	if envState := a.EnvCardStateFor(renderPane); envState != nil {
+		return envState.IsRightPlanDocked()
+	}
+	return false
+}
+
+func isPaneRightPlanBusy(a *state.App, renderPane *state.ChatPane) bool {
+	if panePlan := a.PlanCardStateFor(renderPane); panePlan != nil {
+		return panePlan.IsRightPlanDocked() || panePlan.IsRightPlanAlive()
+	}
+	if envState := a.EnvCardStateFor(renderPane); envState != nil {
+		_ = envState.Version()
+		return envState.IsRightPlanDocked() || envState.IsRightPlanAlive()
+	}
+	return false
+}
+
 // HasDockedComposerPlan 报告是否应在底部输入框正上方专属停靠区挂载执行/暂停/收起态统一计划卡片（完成后自动隐藏）。
-// 当宽屏右侧独立栏已承接计划卡（RightPlanDocked）时自动让位，确保同屏严格仅展示 1 张计划卡。
+// 当当前窗格宽屏右侧独立栏已承接计划卡（RightPlanDocked）时自动让位，确保同窗格严格仅展示 1 张计划卡。
 func HasDockedComposerPlan(a *state.App, view *state.SessionView, sid string) bool {
 	if a == nil || view == nil || !HasActiveUnifiedPlan(a, view, sid) || ShouldEmbedPlanInTranscript(a, view, sid) {
 		return false
 	}
-	if envState := a.EnvCardStateFor(a.CurrentWindow().RenderPane); envState != nil && envState.IsRightPlanDocked() {
+	if isPaneRightPlanDocked(a, a.CurrentWindow().RenderPane) {
 		return false
 	}
 	if plans := a.AgentRuntime.Workflow.Plans; plans != nil {

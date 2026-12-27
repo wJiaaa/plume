@@ -238,15 +238,14 @@ func TestAgentAvatarRendersInLightAndDarkThemes(t *testing.T) {
 		p := theme.Compute(dark, s.Hex("#339cff"), 0.5)
 		tester := ui.NewTester(func() {
 			c := ui.Current()
+			theme.Bind(theme.StaticReader(p))
 			c.Root().Style(s.Background(p.Shell))
-			theme.With(p, func() {
-				ui.Row().Style(s.Padding(12), s.Gap(8)).Children(func() {
-					for i, mood := range moods {
-						av := Avatar{Shape: AvatarShapes[i], Color: AvatarColors[i]}
-						size := float32(16 + i*4)
-						AgentAvatar(av, size, mood)
-					}
-				})
+			ui.Row().Style(s.Padding(12), s.Gap(8)).Children(func() {
+				for i, mood := range moods {
+					av := Avatar{Shape: AvatarShapes[i], Color: AvatarColors[i]}
+					size := float32(16 + i*4)
+					AgentAvatar(av, size, mood)
+				}
 			})
 		}, 480, 120)
 		tester.Frame()
@@ -322,20 +321,19 @@ func TestMascotVariantMappingLegacyCompatAndPickerInteraction(t *testing.T) {
 	previewSig := ui.NewSignal(mascot.StateIdle)
 	var selected Avatar
 	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
 		ui.Current().Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			MascotPicker(MascotPickerSpec{
-				Key:        "test-picker",
-				Current:    Avatar{Shape: "pebble", Color: "blue"},
-				PreviewSig: previewSig,
-				Labels: MascotPickerLabels{
-					ShapesTitle: "形状", ColorsTitle: "颜色", PreviewTitle: "多态表情预览",
-					FamilyName: func(v mascot.Variant) string { return string(v) },
-					ColorName:  func(c AvatarColor) string { return string(c) },
-					StateName:  func(st mascot.State) string { return string(st) },
-				},
-				OnSelect: func(av Avatar) { selected = av },
-			})
+		MascotPicker(MascotPickerSpec{
+			Key:        "test-picker",
+			Current:    Avatar{Shape: "pebble", Color: "blue"},
+			PreviewSig: previewSig,
+			Labels: MascotPickerLabels{
+				ShapesTitle: "形状", ColorsTitle: "颜色", PreviewTitle: "多态表情预览",
+				FamilyName: func(v mascot.Variant) string { return string(v) },
+				ColorName:  func(c AvatarColor) string { return string(c) },
+				StateName:  func(st mascot.State) string { return string(st) },
+			},
+			OnSelect: func(av Avatar) { selected = av },
 		})
 	}, 360, 420)
 	tt.Frame()

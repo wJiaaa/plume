@@ -272,10 +272,9 @@ func TestScriptsScopeSelectMenuSectionSwitchAndResetOverlays(t *testing.T) {
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			BuildPage(st, host)
-			BuildOverlays(st, host)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildPage(st, host)
+		BuildOverlays(st, host)
 	}, 840, 760)
 	defer tester.Close()
 	tester.Frame()

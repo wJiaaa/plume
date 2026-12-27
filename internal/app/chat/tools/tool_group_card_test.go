@@ -18,7 +18,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -73,7 +72,7 @@ func TestCollectGroupBrandBadgesSkipsNonWebToolResultURLs(t *testing.T) {
 
 func TestToolGroupRowHotzoneUnifiedExecCardAndCollapse(t *testing.T) {
 	a := &state.App{}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.Composer.Panes.Primary = state.NewChatPane("primary", state.ModeFull)
 	a.Composer.Panes.Primary.SessionID = "s-tools-card"
 
@@ -108,9 +107,12 @@ func TestToolGroupRowHotzoneUnifiedExecCardAndCollapse(t *testing.T) {
 
 	v := newView(a, nil)
 	tester := ui.NewTester(func() {
+		palMemo := ui.NewMemo(func() theme.Palette {
+			return theme.Compute(darkSig.Get(), s.Hex("#339cff"), 0.5)
+		})
+		theme.Bind(palMemo)
 		ui.DynamicOn(darkSig.Get, func(isDark bool) {
 			p := theme.Compute(isDark, s.Hex("#339cff"), 0.5)
-			theme.ApplyContextWithFont(p, "")
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Background(p.Shell)).Children(func() {
 				v.buildToolGroupFor(sv, a.Composer.Panes.Primary, "grp-demo", members, false)
 			})
@@ -168,7 +170,7 @@ func TestToolGroupRowHotzoneUnifiedExecCardAndCollapse(t *testing.T) {
 	// 3. 同步展开目录列表与失败卡片，保存浅色完整展开态截图。
 	tcLS.Expanded = true
 	tcFail.Expanded = true
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMeta()
 	for range 15 {
 		tester.Advance(24 * time.Millisecond)
 		tester.Frame()
@@ -193,7 +195,7 @@ func TestToolGroupRowHotzoneUnifiedExecCardAndCollapse(t *testing.T) {
 
 	// 5. 切深色主题重新展开验证深色质感。
 	tcBash.Expanded = true
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMeta()
 	darkSig.Set(true)
 	tester.SetDark(true)
 	for range 15 {
@@ -207,7 +209,7 @@ func TestToolGroupRowHotzoneUnifiedExecCardAndCollapse(t *testing.T) {
 
 func TestLongToolGroupMaxHeightEdgeFadeScrollAndNoBlankReopen(t *testing.T) {
 	a := &state.App{}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.Composer.Panes.Primary = state.NewChatPane("primary", state.ModeFull)
 	a.Composer.Panes.Primary.SessionID = "s-long-grp"
 
@@ -241,9 +243,12 @@ func TestLongToolGroupMaxHeightEdgeFadeScrollAndNoBlankReopen(t *testing.T) {
 	v := newView(a, nil)
 
 	tester := ui.NewTester(func() {
+		palMemo := ui.NewMemo(func() theme.Palette {
+			return theme.Compute(darkSig.Get(), s.Hex("#339cff"), 0.5)
+		})
+		theme.Bind(palMemo)
 		ui.DynamicOn(darkSig.Get, func(isDark bool) {
 			p := theme.Compute(isDark, s.Hex("#339cff"), 0.5)
-			theme.ApplyContextWithFont(p, "")
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(28), s.Gap(10), s.Background(p.Shell)).Children(func() {
 				v.buildToolGroupFor(sv, a.Composer.Panes.Primary, "grp-long", members, false)
 				ui.Text("BELOW_REPLY_SENTINEL: 助手正文应清晰可见且不被 24 条工具顶出视口。").Style(s.FontSize(14), s.TextColor(p.Ink))
@@ -297,13 +302,13 @@ func TestLongToolGroupMaxHeightEdgeFadeScrollAndNoBlankReopen(t *testing.T) {
 
 	// 3. 收起再重新展开：核验 80ms 中间帧（原 Bug 黑屏空洞期）首屏即有充足非背景文字像素，绝无空白空洞。
 	sv.SetGroupOpen("grp-long", false)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMeta()
 	for range 14 {
 		tester.Advance(24 * time.Millisecond)
 		tester.Frame()
 	}
 	sv.SetGroupOpen("grp-long", true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMeta()
 	tester.Frame()
 	tester.Advance(80 * time.Millisecond)
 	tester.Frame()
@@ -334,7 +339,7 @@ func TestLongToolGroupMaxHeightEdgeFadeScrollAndNoBlankReopen(t *testing.T) {
 		tester.Frame()
 	}
 	members[2].Call.Expanded = true
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMeta()
 	for range 16 {
 		tester.Advance(24 * time.Millisecond)
 		tester.Frame()
@@ -360,7 +365,7 @@ func absInt(v int) int {
 // 3. 悬停、点击展开与收起交互态正常且无 Untracked / StaticEffects。
 func TestToolGroupSummaryPillVerticalAlignment2x(t *testing.T) {
 	a := &state.App{}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	a.Composer.Panes.Primary = state.NewChatPane("primary", state.ModeFull)
 	a.Composer.Panes.Primary.SessionID = "s-align-2x"
 
@@ -386,7 +391,7 @@ func TestToolGroupSummaryPillVerticalAlignment2x(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Background(p.Shell)).Children(func() {
 			v.buildToolGroupFor(sv, a.Composer.Panes.Primary, "grp-align", members, false)
 		})

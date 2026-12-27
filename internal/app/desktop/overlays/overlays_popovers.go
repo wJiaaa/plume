@@ -27,10 +27,7 @@ func (a *view) buildNotifyMenu(win *state.WindowScope) {
 	}
 
 	r := theme.Reader()
-	overlay.PopoverHost(func() bool {
-		a.app.Signals.Watch(kit.DomainOverlays)
-		return win.NotifyOpen
-	}, overlay.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(win.WatchNotifyOpen, func() {
 		c := ui.Current()
 		type notifySnap struct {
 			entries []NotificationEntry
@@ -38,10 +35,22 @@ func (a *view) buildNotifyMenu(win *state.WindowScope) {
 			byKey   map[string]int
 		}
 		snapMemo := ui.NewMemoFunc(func() notifySnap {
-			a.app.Signals.Watch(kit.DomainOverlays)
-			a.app.Signals.Watch(kit.DomainSidebar)
-			a.app.Signals.Watch(kit.DomainChat)
-			entries := a.notificationEntries(locales.In(c.Locale()))
+			_ = a.app.SidebarSignals().WatchSessions()
+			_ = a.app.WatchStageNav()
+			_ = a.app.WatchApprovalsRev()
+			_ = a.app.WatchAnyRunning()
+			_ = a.app.WatchViewsRev()
+			_ = a.app.PluginsSignals().WatchNotifs()
+			_ = a.app.PluginsSignals().WatchUIMount()
+			for _, sess := range a.app.Sessions {
+				if sess.Archived {
+					continue
+				}
+				if v := a.app.Views[sess.ID]; v != nil {
+					_ = a.app.ViewSignal(sess.ID, v).WatchRunning()
+				}
+			}
+			entries := a.notificationEntries(locales.In(c.Locale()), r.Get())
 			keys := make([]string, len(entries))
 			byKey := make(map[string]int, len(entries))
 			for i, item := range entries {
@@ -52,8 +61,6 @@ func (a *view) buildNotifyMenu(win *state.WindowScope) {
 			return notifySnap{entries: entries, keys: keys, byKey: byKey}
 		}, nil)
 		keysMemo := ui.NewMemoFunc(func() []string { return snapMemo.Get().keys }, slices.Equal)
-		inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-		inkMutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 		inkFaintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 		spec := overlay.PopoverSpec{
@@ -64,11 +71,11 @@ func (a *view) buildNotifyMenu(win *state.WindowScope) {
 			Width:     overlay.PopoverWidthPanel,
 			MaxHeight: overlay.PopoverMaxHeight,
 			Role:      ui.RoleMenu,
-			Label:     func() string { return ui.Untrack(locales.RailNotifications) },
+			Label:     locales.RailNotifications,
 			OnClose: func() {
-				win.NotifyOpen = false
 				win.NotifyClosedAt = c.Now()
-				a.app.Signals.Notify(kit.DomainOverlays)
+				win.SetNotifyOpen(false)
+				a.app.SidebarSignals().BumpMenus()
 			},
 		}
 		if !win.NotifyBtnHandle.Valid() {
@@ -80,7 +87,7 @@ func (a *view) buildNotifyMenu(win *state.WindowScope) {
 		spec.Body = func(_ ui.Element) {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Padding(4, 8, 6, 8), s.Align(s.Center)).Children(func() {
-					ui.Text(locales.RailNotifications).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(inkMutedCol))
+					ui.Text(locales.RailNotifications).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(s.Palette.TextMuted))
 					ui.Spacer()
 					ui.Show(func() bool { return len(keysMemo.Get()) > 0 }, func() {
 						ui.Text(func() string { return locales.NotifyItemCount(len(keysMemo.Get())) }).Style(s.FontSize(11.5), s.TextColor(inkFaintCol))
@@ -112,8 +119,8 @@ func (a *view) buildNotifyMenu(win *state.WindowScope) {
 						OnClick: func() {
 							snap := snapMemo.Peek()
 							idx, ok := snap.byKey[rowKey]
-							win.NotifyOpen = false
-							a.app.Signals.Notify(kit.DomainOverlays)
+							win.SetNotifyOpen(false)
+							a.app.SidebarSignals().BumpMenus()
 							if !ok || idx >= len(snap.entries) {
 								return
 							}
@@ -133,7 +140,7 @@ func (a *view) buildNotifyMenu(win *state.WindowScope) {
 									s.Background(func() s.Color { return lookup().Color }),
 								)
 								ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-									ui.Text(func() string { return lookup().Title }).Style(s.FontSize(13), s.TextColor(inkCol), s.SingleLine(true))
+									ui.Text(func() string { return lookup().Title }).Style(s.FontSize(13), s.TextColor(s.Palette.Text), s.SingleLine(true))
 									ui.Text(func() string { return lookup().Status }).Style(
 										s.FontSize(11.5), s.SingleLine(true),
 										s.TextColor(func() s.Color { return lookup().Color }),
@@ -161,16 +168,28 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 
 	r := theme.Reader()
 	overlay.PopoverHostKeyed(func() string {
-		a.app.Signals.Watch(kit.DomainOverlays)
-		a.app.Signals.Watch(kit.DomainComposer)
+		_ = ps.WatchTransientComposerPopoverOpen()
 		if ps != nil && ps.Pane != nil {
-			return ps.Pane.EnsureComposer().QuotePreviewID
+			comp := ps.Pane.EnsureComposer()
+			_ = comp.ComposerSignals().WatchDraftRev()
+			return comp.QuotePreviewID
 		}
+		_ = a.app.Composer.ComposerSignals().WatchDraftRev()
 		return a.app.Composer.QuotePreviewID
-	}, overlay.PopoverHostOptions{}, func(quoteID string) {
-		draft := &a.app.Composer.ComposerDraftState
+	}, func(quoteID string) {
+		comp := &a.app.Composer.ComposerUIState
 		if ps != nil && ps.Pane != nil {
-			draft = &ps.Pane.EnsureComposer().ComposerDraftState
+			comp = ps.Pane.EnsureComposer()
+		}
+		draft := &comp.ComposerDraftState
+		notifyQuoteChanged := func() {
+			if ps != nil && win.AnchorPaneID == ps.PaneID {
+				win.ClearAnchorPane()
+			}
+			comp.ComposerSignals().BumpDraft()
+			if ps != nil {
+				ps.SyncTransientComposerPopovers()
+			}
 		}
 		current, ok := draft.FindQuoteByID(quoteID)
 		if !ok {
@@ -198,10 +217,7 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 				draft.QuotePreviewID = ""
 				draft.QuoteChips.AnchorRect = ui.Rect{}
 				draft.QuoteChips.Version++
-				if ps != nil && win.AnchorPaneID == ps.PaneID {
-					win.ClearAnchorPane()
-				}
-				a.app.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
+				notifyQuoteChanged()
 			},
 			Body: func(_ ui.Element) {
 				rmTip := locales.ChatRemoveQuote
@@ -228,13 +244,10 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 						},
 						OnClick: func() {
 							draft.RemoveQuoteByID(current.Id)
-							if ps != nil && win.AnchorPaneID == ps.PaneID {
-								win.ClearAnchorPane()
-							}
-							a.app.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
+							notifyQuoteChanged()
 						},
 						Children: func(_ primitive.InteractiveState) {
-							kit.AnimatedIconGroup("quote-preview-rm-ic", icons.Close, 12, s.Color{})
+							action.AnimatedIconGroup("quote-preview-rm-ic", icons.Close, 12, s.Color{})
 						},
 					})
 				}
@@ -244,7 +257,7 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 						ui.Box().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Padding(1, 0)).Children(func() {
 							ui.Text(current.Text).Style(
 								s.FontSize(13), s.LineHeight(1.5),
-								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+								s.TextColor(s.Palette.Text),
 								s.MaxLines(6),
 							).Selectable()
 						})
@@ -261,10 +274,7 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 					draft.QuotePreviewID = ""
 					draft.QuoteChips.AnchorRect = ui.Rect{}
 					draft.QuoteChips.Version++
-					if ps != nil && win.AnchorPaneID == ps.PaneID {
-						win.ClearAnchorPane()
-					}
-					a.app.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
+					notifyQuoteChanged()
 				}
 				ui.Column().Style(s.Width(s.Fill), s.Padding(8, 8, 8, 12), s.Gap(6)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
@@ -292,7 +302,7 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 									)
 									ui.Text(srcRef).Style(
 										s.FontSize(11.5), s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
-										s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+										s.TextColor(s.Palette.TextMuted),
 									)
 								},
 							})
@@ -304,7 +314,7 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 								)
 								ui.Text(srcRef).Style(
 									s.FontSize(11.5), s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
-									s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+									s.TextColor(s.Palette.TextMuted),
 								).Tooltip(func() string { return srcRef })
 							})
 						}
@@ -314,7 +324,7 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 					ui.Box().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(0, 4, 1, 0)).Children(func() {
 						ui.Text(current.Text).Style(
 							s.FontSize(13), s.LineHeight(1.5),
-							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+							s.TextColor(s.Palette.Text),
 							s.MaxLines(6),
 						).Selectable()
 					})
@@ -328,12 +338,12 @@ func buildMainBarSegments(info state.ContextUsageInfo, cur theme.Palette) []disp
 	if len(info.Segments) > 0 {
 		segs := make([]display.BarSegment, 0, len(info.Segments))
 		for _, seg := range info.Segments {
-			segs = append(segs, display.BarSegment{Key: seg.Key, Value: float32(seg.Tokens), Color: kit.ContextSegmentColor(seg.Key, cur)})
+			segs = append(segs, display.BarSegment{Key: seg.Key, Value: float32(seg.Tokens), Color: theme.ContextSegmentColor(seg.Key, cur)})
 		}
 		return segs
 	}
 	if info.UsedTokens > 0 {
-		return []display.BarSegment{{Key: "used", Value: float32(info.UsedTokens), Color: kit.ContextSegmentColor("messages", cur)}}
+		return []display.BarSegment{{Key: "used", Value: float32(info.UsedTokens), Color: theme.ContextSegmentColor("messages", cur)}}
 	}
 	return nil
 }
@@ -344,10 +354,10 @@ func buildCacheBarSegments(snap ctxUsageSnap, cur theme.Palette) []display.BarSe
 	}
 	var segs []display.BarSegment
 	if snap.cacheReused > 0 {
-		segs = append(segs, display.BarSegment{Key: "cacheReuse", Value: float32(snap.cacheReused), Color: kit.ContextSegmentColor("cacheReuse", cur)})
+		segs = append(segs, display.BarSegment{Key: "cacheReuse", Value: float32(snap.cacheReused), Color: theme.ContextSegmentColor("cacheReuse", cur)})
 	}
 	if snap.newInput > 0 {
-		segs = append(segs, display.BarSegment{Key: "newInput", Value: float32(snap.newInput), Color: kit.ContextSegmentColor("newInput", cur)})
+		segs = append(segs, display.BarSegment{Key: "newInput", Value: float32(snap.newInput), Color: theme.ContextSegmentColor("newInput", cur)})
 	}
 	return segs
 }

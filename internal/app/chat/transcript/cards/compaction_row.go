@@ -14,7 +14,6 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
@@ -102,10 +101,12 @@ func replaceActiveCompactionRun(view *state.SessionView, next session.Compaction
 				next.AfterSeq = cur.AfterSeq
 			}
 			view.CompactionRuns[i] = next
+			view.SyncEnvCompactionCount()
 			return
 		}
 	}
 	view.CompactionRuns = append(view.CompactionRuns, next)
+	view.SyncEnvCompactionCount()
 }
 
 func isLiveCompactionStatus(status string) bool {
@@ -138,7 +139,7 @@ func BuildCompactionRow(key string, run *session.CompactionRun, reduced bool) {
 						return s.Of(s.Radius(min(2*cur.RBtn, 16)), s.Background(cur.BubbleUserBg))
 					}),
 				).Children(func() {
-					ui.Text(cmdText).Style(s.FontSize(13.5), s.TextColor(palInk(pal))).Selectable()
+					ui.Text(cmdText).Style(s.FontSize(13.5), s.TextColor(s.Palette.Text)).Selectable()
 				})
 			})
 			buildCompactionStatusOrDivider(pal, key, run, reduced)
@@ -149,7 +150,7 @@ func BuildCompactionRow(key string, run *session.CompactionRun, reduced bool) {
 }
 
 func buildCompactionStatusOrDivider(pal ui.Reader[theme.Palette], key string, run *session.CompactionRun, reduced bool) {
-	readMsgs := localeMsgsReader(ui.Current(), locales.Messages{})
+	readMsgs := localeMsgsReader()
 	status := strings.ToLower(strings.TrimSpace(run.Status))
 	detail := strings.TrimSpace(run.Note)
 	if run.Manual {
@@ -170,8 +171,8 @@ func buildCompactionStatusOrDivider(pal ui.Reader[theme.Palette], key string, ru
 	case "failed":
 		textFn := func() string { return readMsgs().CompactFailed(run.Error) }
 		ui.Row().Key(key+"-failed").Style(s.Width(s.Fill), s.Padding(4, 2), s.Gap(6), s.Align(s.Center)).Children(func() {
-			ui.Icon(icons.CircleAlert).Style(s.Width(13), s.Height(13), s.TextColor(palDanger(pal)), s.Shrink(0))
-			ui.Text(textFn).Style(s.FontSize(12.5), s.TextColor(palDanger(pal)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).Tooltip(textFn)
+			ui.Icon(icons.CircleAlert).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Danger), s.Shrink(0))
+			ui.Text(textFn).Style(s.FontSize(12.5), s.TextColor(s.Palette.Danger), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).Tooltip(textFn)
 		})
 	case "cancelled", "canceled":
 		display.DividerRow(display.DividerRowSpec{
@@ -200,7 +201,7 @@ func buildCompactionStatusOrDivider(pal ui.Reader[theme.Palette], key string, ru
 func buildCompactionLiveRow(pal ui.Reader[theme.Palette], key string, textFn func() string, detail string, reduced bool) {
 	ui.Row().Key(key+"-live").Style(s.Width(s.Fill), s.Padding(4, 2), s.Gap(8), s.Align(s.Center)).Children(func() {
 		anim.DrawStatusSpinner(13, palAccent(pal), reduced)
-		ui.Text(textFn).Style(s.FontSize(12.5), s.TextColor(palMuted(pal)), s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).Tooltip(textFn)
+		ui.Text(textFn).Style(s.FontSize(12.5), s.TextColor(s.Palette.TextMuted), s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).Tooltip(textFn)
 		if detail != "" {
 			ui.Text(detail).Style(s.FontSize(12), s.TextColor(palFaint(pal)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).Tooltip(detail)
 		}
@@ -243,14 +244,14 @@ func hasActiveRetryEntries(entries []*state.RetryEntry) bool {
 	return false
 }
 
-// BuildRetryRowForLive 订阅 DomainChat 实时刷新自动重试状态行，并在所有重试完成后立即停掉 500ms 倒计时定时器。
-func BuildRetryRowForLive(a *state.App, scopeKey func(string) string, reduced bool, m *state.ChatMessage, onHold func(time.Time, float32)) {
+// BuildRetryRowForLive 订阅单会话消息与运行态信号实时刷新自动重试状态行，并在所有重试完成后立即停掉 500ms 倒计时定时器。
+func BuildRetryRowForLive(a *state.App, view *state.SessionView, scopeKey func(string) string, reduced bool, m *state.ChatMessage, onHold func(time.Time, float32)) {
 	if m == nil {
 		return
 	}
 	c, pal := ui.Current(), theme.Reader()
 	readRed := reducedReader(a, pal, reduced)
-	readMsgs := localeMsgsReader(c, locales.Messages{})
+	readMsgs := localeMsgsReader()
 	nowSig, localRevSig := ui.NewSignal(c.Now()), ui.NewSignal(0)
 	mountNow := c.Now()
 
@@ -261,7 +262,14 @@ func BuildRetryRowForLive(a *state.App, scopeKey func(string) string, reduced bo
 	}
 	stateMemo := ui.NewMemo(func() retryRenderKey {
 		if a != nil {
-			_ = a.Signals.Watch(kit.DomainChat)
+			sv, sid := view, ""
+			if sv == nil {
+				sv = a.CurrentView()
+				sid = a.CurrentID
+			}
+			if sig := a.ViewSignal(sid, sv); sig != nil {
+				_, _ = sig.WatchMessages(), sig.WatchRunning()
+			}
 		}
 		_ = localRevSig.Get()
 		entries := resolveRetryEntries(m, mountNow)
@@ -397,7 +405,7 @@ func BuildRetryRowForLive(a *state.App, scopeKey func(string) string, reduced bo
 						})
 					},
 				})
-				detailShown = anim.PlumeCollapseDynamic(scopeKey(rowKey+"-detail-collapse"), expSig, readRed, func() {
+				detailShown = display.CollapseDynamic(scopeKey(rowKey+"-detail-collapse"), expSig, readRed, func() {
 					ui.Box().Key(scopeKey(rowKey+"-detail")).Style(
 						s.Width(s.Fill), s.Padding(8, 10), s.BorderWidth(1),
 						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {

@@ -13,7 +13,6 @@ import (
 
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/ui/tokens/theme"
 )
@@ -65,27 +64,26 @@ func TestRunningRowRemountNoDimFlashAndStableGeometry(t *testing.T) {
 		Messages: []*state.ChatMessage{m1, m2},
 		Cancel:   func() {},
 	}
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 
 	// hostSlot 模拟 embedded-tail 从工具汇总行（slot=0）迁移至新插入工具胶囊行（slot=1）。
 	hostSlot := ui.NewSignal(0)
 	var c *ui.Context
 	tt := ui.NewTester(func() {
 		c = ui.Current()
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-				ui.Box().Key("pill-1").Style(s.Height(26), s.Padding(0, 10), s.Align(s.Center), s.Background(p.Card)).Children(func() {
-					ui.Text("查看 2 个文件").Style(s.FontSize(12.5), s.TextColor(p.Ink))
-				})
-				ui.DynamicOn(hostSlot.Get, func(slot int) {
-					if slot == 1 {
-						ui.Box().Key("pill-2").Style(s.Margin(10, 0, 0, 0), s.Height(26), s.Padding(0, 10), s.Align(s.Center), s.Background(p.Card)).Children(func() {
-							ui.Text("正在更新待办").Style(s.FontSize(12.5), s.TextColor(p.Ink))
-						})
-					}
-					ui.Column().Key("tail-wrap").Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0)).Children(func() {
-						chatrun.BuildRunningIndicatorForLive(a, sv, cp, func() []*state.ChatMessage { return sv.Messages }, func() *state.ChatMessage { return sv.Messages[len(sv.Messages)-1] })
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+			ui.Box().Key("pill-1").Style(s.Height(26), s.Padding(0, 10), s.Align(s.Center), s.Background(p.Card)).Children(func() {
+				ui.Text("查看 2 个文件").Style(s.FontSize(12.5), s.TextColor(p.Ink))
+			})
+			ui.DynamicOn(hostSlot.Get, func(slot int) {
+				if slot == 1 {
+					ui.Box().Key("pill-2").Style(s.Margin(10, 0, 0, 0), s.Height(26), s.Padding(0, 10), s.Align(s.Center), s.Background(p.Card)).Children(func() {
+						ui.Text("正在更新待办").Style(s.FontSize(12.5), s.TextColor(p.Ink))
 					})
+				}
+				ui.Column().Key("tail-wrap").Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0)).Children(func() {
+					chatrun.BuildRunningIndicatorForLive(a, sv, cp, func() []*state.ChatMessage { return sv.Messages }, func() *state.ChatMessage { return sv.Messages[len(sv.Messages)-1] })
 				})
 			})
 		})
@@ -96,7 +94,7 @@ func TestRunningRowRemountNoDimFlashAndStableGeometry(t *testing.T) {
 	for range 5 {
 		m2.Thinking += "持续分析代码与运行行状态，确保速率读数稳定显示。"
 		m2.SyncStream(true)
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
 		tt.Frame()
 		tt.Advance(350 * time.Millisecond)
 	}
@@ -114,7 +112,7 @@ func TestRunningRowRemountNoDimFlashAndStableGeometry(t *testing.T) {
 	m2.ToolCalls = []*state.ToolCallEntry{{Id: "tc-todo-1", Name: "todo_write", Input: todoIn, StartedAt: c.Now()}}
 	m2.SyncStream(true)
 	hostSlot.Set(1)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 
 	// 3. 逐帧（F0_0ms..F5_80ms）核验：运行行亮度零骤暗且坐标严格位于新胶囊下方无压盖。
 	for step := 0; step <= 5; step++ {
@@ -147,18 +145,18 @@ func TestRunningRowRemountNoDimFlashAndStableGeometry(t *testing.T) {
 func TestRunningRowReducedMotionInstantMount(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	a := &state.App{CurrentID: "sess-run-red"}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "sess-run-red"
 	msg := &state.ChatMessage{Id: 20, Seq: 1, Done: false, CreatedAt: now, StartedAt: now, Thinking: "reduced motion"}
 	sv := &state.SessionView{Id: "sess-run-red", Messages: []*state.ChatMessage{msg}, Cancel: func() {}}
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-				chatrun.BuildRunningIndicatorForLive(a, sv, cp, func() []*state.ChatMessage { return sv.Messages }, func() *state.ChatMessage { return msg })
-			})
+		a.BindWindowMotion(ui.Current())
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+			chatrun.BuildRunningIndicatorForLive(a, sv, cp, func() []*state.ChatMessage { return sv.Messages }, func() *state.ChatMessage { return msg })
 		})
 	}, 480, 80)
 	tt.Frame()
@@ -178,18 +176,17 @@ func TestRunningRowReducedMotionInstantMount(t *testing.T) {
 func TestRunningRowZeroBlankPhraseFramesOnRetryAndPhaseSwap(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	a := &state.App{CurrentID: "sess-run-blank"}
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "sess-run-blank"
 	msg := &state.ChatMessage{Id: 30, Seq: 1, Done: false, CreatedAt: now, StartedAt: now, Thinking: "梳理上下文"}
 	sv := &state.SessionView{Id: "sess-run-blank", Messages: []*state.ChatMessage{msg}, Cancel: func() {}}
-	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p := theme.Compute(false, s.Hex("#339cff"), 0)
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-				chatrun.BuildRunningIndicatorForLive(a, sv, cp, func() []*state.ChatMessage { return sv.Messages }, func() *state.ChatMessage { return msg })
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+			chatrun.BuildRunningIndicatorForLive(a, sv, cp, func() []*state.ChatMessage { return sv.Messages }, func() *state.ChatMessage { return msg })
 		})
 	}, 520, 80)
 	tt.SetLocale("zh-Hans")
@@ -210,7 +207,7 @@ func TestRunningRowZeroBlankPhraseFramesOnRetryAndPhaseSwap(t *testing.T) {
 	// 1. 切到 retrying 态：星标后仍必须保持非空可读文案（旧实现返回空 phraseSnap{} 导致彻底空白）。
 	msg.Thinking = ""
 	msg.Retry = &llm.RetryNotice{Attempt: 2, MaxAttempts: 5}
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for i := range 22 {
 		tt.Advance(16 * time.Millisecond)
 		assertPhraseVisible("retrying_frame_" + string(rune('a'+i%26)))
@@ -219,7 +216,7 @@ func TestRunningRowZeroBlankPhraseFramesOnRetryAndPhaseSwap(t *testing.T) {
 	// 2. 从 retrying 切到工具执行中，再到流式输出正文：逐 16ms 核验交接帧绝不跌穿为 0 墨水空白死区。
 	msg.Retry = nil
 	msg.ToolCalls = []*state.ToolCallEntry{{Id: "tc-r1", Name: "read", Pending: true}}
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for i := range 22 {
 		tt.Advance(16 * time.Millisecond)
 		assertPhraseVisible("tool_swap_frame_" + string(rune('a'+i%26)))
@@ -228,7 +225,7 @@ func TestRunningRowZeroBlankPhraseFramesOnRetryAndPhaseSwap(t *testing.T) {
 	msg.ToolCalls[0].Pending = false
 	msg.ToolCalls[0].Done = true
 	msg.Text = "正在生成最终总结"
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	for i := range 22 {
 		tt.Advance(16 * time.Millisecond)
 		assertPhraseVisible("streaming_swap_frame_" + string(rune('a'+i%26)))

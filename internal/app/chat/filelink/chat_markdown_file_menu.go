@@ -57,7 +57,7 @@ func (a *view) buildFileRefPreviewTooltipFor(dest, cwd, sessionID string) func(t
 			applyTooltipLook(tip)
 			tip.Children(func() {
 				ui.Column().Style(s.Gap(2)).Children(func() {
-					ui.Text(shown).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
+					ui.Text(shown).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(s.Palette.Text))
 					ui.Text(hint).Style(s.FontSize(11), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 				})
 			})
@@ -76,9 +76,10 @@ func (a *view) buildFileRefPreviewTooltipFor(dest, cwd, sessionID string) func(t
 		shown = markdown.FormatPathWithLine(ref.RelPath, ref.Line, ref.EndLine)
 	}
 	hint := locales.MdFileHoverOpenHint()
-	if ref.IsDir || strings.TrimSpace(a.app.Prefs.PreferredEditor) == kit.PreferredEditorReveal {
+	prefEditor := a.app.Prefs.PreferredEditor()
+	if ref.IsDir || strings.TrimSpace(prefEditor) == kit.PreferredEditorReveal {
 		hint = kit.PreferredEditorRevealLabel(m)
-	} else if ed, ok := kit.PreferredEditorCachedFor(a.app.Prefs.PreferredEditor); ok {
+	} else if ed, ok := kit.PreferredEditorCachedFor(prefEditor); ok {
 		hint = hint + " · " + ed.Name
 	}
 	return makeTip(shown, hint)
@@ -98,13 +99,12 @@ func (a *view) handleMarkdownLinkClickFor(dest, cwd, sessionID string) {
 		win := a.app.CurrentWindow()
 		win.CloseTransientPopovers()
 		paneID := a.app.WindowPopoutPaneID()
-		win.FileCandidates = &state.FileCandidatesMenuState{
+		win.SetFileCandidates(&state.FileCandidatesMenuState{
 			PaneID:     paneID,
 			Raw:        raw,
 			Line:       line,
 			Candidates: safe,
-		}
-		a.app.Signals.Notify(kit.DomainOverlays)
+		})
 		return
 	}
 	if ref := a.parseWorkspaceFileRefForSession(cwd, sessionID, dest, true); ref.Ok {
@@ -211,7 +211,7 @@ func (a *view) buildMarkdownLinkContextMenuFor(m *ui.Menu, dest, cwd, sessionID 
 				addDefault := func(sub *ui.Menu) {
 					sub.Item(msgs.MdContextOpenDefault()).OnClick(func() { a.app.OpenLocalPath(ref.AbsPath) })
 				}
-				if !BuildEditorMenu(m, ref, msgs, a.app.Prefs.PreferredEditor, a.app.PushToast, addDefault) {
+				if !BuildEditorMenu(m, ref, msgs, a.app.Prefs.PreferredEditor(), a.app.PushToast, addDefault) {
 					m.Submenu(msgs.MdContextOpenWith(), addDefault)
 				}
 			}
@@ -273,8 +273,7 @@ func (a *view) buildFileCandidatesPopoverFor(win *state.WindowScope) {
 		return
 	}
 	menuMemo := ui.NewMemoFunc(func() *state.FileCandidatesMenuState {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		st := win.FileCandidates
+		st := win.WatchFileCandidates()
 		if st == nil || len(st.Candidates) == 0 {
 			return nil
 		}
@@ -297,11 +296,10 @@ func (a *view) renderFileCandidatesPopoverFor(win *state.WindowScope, st *state.
 	winSize := c.Size()
 	titleFn := locales.MdFileCandidatesTitle
 	closeMenu := func() {
-		win.FileCandidates = nil
-		a.app.Signals.Notify(kit.DomainOverlays)
+		win.SetFileCandidates(nil)
 	}
 
-	kit.ModalDialog(kit.ModalDialogSpec{
+	overlay.ModalDialog(overlay.ModalDialogSpec{
 		BackdropKey: "fcand-backdrop",
 		DialogKey:   "fcand-card",
 		Label:       titleFn,
@@ -310,7 +308,7 @@ func (a *view) renderFileCandidatesPopoverFor(win *state.WindowScope, st *state.
 		OnClose:     closeMenu,
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(6)).Children(func() {
-				ui.Text(titleFn).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
+				ui.Text(titleFn).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(s.Palette.Text))
 				ui.Text(markdown.FormatPathWithLine(st.Raw, st.Line, 0)).Style(s.FontSize(12), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 				listMaxH := min(float32(320), max(float32(140), winSize.Peek().Height-200))
 				layout.NativeScroll("fcand-scroll", nil, layout.NativeScrollOptions{
@@ -345,9 +343,7 @@ func (a *view) renderFileCandidatesPopoverFor(win *state.WindowScope, st *state.
 									)
 									ui.Text(rel).Style(
 										s.FontSize(12.5),
-										s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
-											return cur.Ink
-										})),
+										s.TextColor(s.Palette.Text),
 										s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 									).TruncateMiddle()
 								})
@@ -387,20 +383,19 @@ func BindMarkdownFileChoiceMenu(link ui.Element, getChoices func() []markdown.Fi
 		}
 	})
 	overlay.Popover(overlay.PopoverSpec{
-		Key:         "md-file-choice-pop",
-		Open:        openSig.Get,
-		Anchor:      link,
-		Placement:   overlay.PlacementBottom,
-		Align:       overlay.AlignStart,
-		WidthMode:   overlay.WidthClamp,
-		MinWidth:    overlay.PopoverWidthCompact,
-		MaxWidth:    360,
-		MaxHeight:   overlay.PopoverMaxHeight,
-		Surface:     overlay.SurfaceMenu,
-		ClosePolicy: overlay.CloseOnSelect,
-		Role:        ui.RoleMenu,
-		Label:       locales.MdFileCandidatesTitle,
-		OnClose:     closeMenu,
+		Key:       "md-file-choice-pop",
+		Open:      openSig.Get,
+		Anchor:    link,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignStart,
+		WidthMode: overlay.WidthClamp,
+		MinWidth:  overlay.PopoverWidthCompact,
+		MaxWidth:  360,
+		MaxHeight: overlay.PopoverMaxHeight,
+		Surface:   overlay.SurfaceMenu,
+		Role:      ui.RoleMenu,
+		Label:     locales.MdFileCandidatesTitle,
+		OnClose:   closeMenu,
 		Body: func(ui.Element) {
 			if getChoices == nil {
 				return

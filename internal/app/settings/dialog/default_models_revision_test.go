@@ -7,29 +7,26 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
 func TestDefaultModelsHostSyncKeepsBatchedDomainVersions(t *testing.T) {
 	app := &state.App{
-		Prefs: state.DefaultPreferences(),
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
 		Models: []state.ComposerModel{
 			{Id: "test/first", Name: "First model"},
 			{Id: "test/second", Name: "Second model"},
 			{Id: "test/final", Name: "Final model"},
 		},
 	}
-	app.Prefs.Model = "test/first"
-	app.Prefs.ReduceMotion = "on"
+	app.Prefs.SetModel("test/first")
+	app.Prefs.SetReduceMotion("on")
 	v := newView(app, &Host{})
 	var c *ui.Context
 	tester := ui.NewTester(func() {
 		c = ui.Current()
-		theme.With(theme.Compute(false, theme.AccentBlue, 0.5), func() {
-			v.buildDefaultModelsSettingsPage(locales.In("zh-Hans"))
-		})
+		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
+		v.buildDefaultModelsSettingsPage()
 	}, 800, 800)
 	t.Cleanup(tester.Close)
 	tester.Frame()
@@ -37,15 +34,13 @@ func TestDefaultModelsHostSyncKeepsBatchedDomainVersions(t *testing.T) {
 		t.Fatal("首帧应展示原默认模型")
 	}
 	c.Post(func() {
-		app.Prefs.Model = "test/second"
-		app.SyncSettingsSignals()
-		app.Prefs.Model = "test/final"
-		app.SyncSettingsSignals()
-		app.Signals.Notify(kit.DomainComposer)
+		app.Prefs.SetModel("test/second")
+		app.Prefs.SetModel("test/final")
+		app.BumpModelCatalogRev()
 	})
 	tester.Frame()
 	if !tester.HasText("Final model") || tester.HasText("First model") {
-		t.Fatalf("两次模型更新与一次输入域通知合批后应展示最终模型，texts=%v", tester.Texts())
+		t.Fatalf("两次模型更新与模型目录修订通知合批后应展示最终模型，texts=%v", tester.Texts())
 	}
 	if got := tester.Untracked(); len(got) != 0 {
 		t.Fatalf("存在未跟踪信号读取：%v", got)

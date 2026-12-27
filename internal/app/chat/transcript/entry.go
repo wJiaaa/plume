@@ -21,7 +21,6 @@ import (
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -42,7 +41,7 @@ type PluginSlotsHost struct {
 	BuildReplyActions      func(sessionID string) bool
 	HasConversationCards   func(sessionID string) bool
 	BuildConversationCards func(stateplugins.ConversationCardReq) bool
-	SelectionActions       func(stateplugins.SelectionActionReq, locales.Messages) []stateplugins.SelectionActionItem
+	SelectionActions       func(stateplugins.SelectionActionReq) []stateplugins.SelectionActionItem
 }
 
 // Host 声明 transcript 包对跨业务域与外层控制器的显式回调依赖，取代隐式 state.Bus 访问。
@@ -117,24 +116,6 @@ func BuildTranscriptFor(a *state.App, h *Host, sv *state.SessionView, cp *pane.C
 	newView(a, h).buildTranscriptForWithDock(sv, cp, nil, false)
 }
 
-// ApplyCompactionProgressToView 将压缩阶段进度事件实时合入 SessionView.CompactionRuns（经 transcript 转发，满足 shell 导入白名单）。
-func ApplyCompactionProgressToView(
-	sv *state.SessionView,
-	stage string,
-	manual bool,
-	via, reason string,
-	attempt int,
-	errText string,
-	beforeMsgs, afterMsgs int,
-	run *session.CompactionRun,
-) {
-	cards.ApplyCompactionProgressToView(sv, stage, manual, via, reason, attempt, errText, beforeMsgs, afterMsgs, run)
-}
-
-// HasRightDockedPlan 报告目标会话在宽屏下是否存在可停靠至右侧独立栏的活跃计划（经 transcript 转发，满足 shell 导入白名单）。
-func HasRightDockedPlan(a *state.App, sv *state.SessionView) bool {
-	return cards.HasRightDockedPlan(a, sv, "")
-}
 func paneID(cp *pane.ChatPane) string {
 	if cp != nil {
 		return cp.ID
@@ -168,69 +149,14 @@ func palFaint(r ui.Reader[theme.Palette]) func() s.Color {
 func palAccent(r ui.Reader[theme.Palette]) func() s.Color {
 	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Accent })
 }
-func palDanger(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Danger })
-}
-func palShell(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Shell })
-}
-func palLine(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Line })
-}
-func localeMsgsReader(c *ui.Context) func() locales.Messages {
+func localeMsgsReader() func() locales.Messages {
+	c := ui.Current()
 	return func() locales.Messages { return locales.In(c.Locale()) }
 }
 func absFillStyles(extra ...s.Attr) []s.Attr {
 	attrs := make([]s.Attr, 0, 5+len(extra))
 	attrs = append(attrs, s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0))
 	return append(attrs, extra...)
-}
-
-// syncPaneMarkdownOptions 将新分配的 Markdown 选项公开字段同步到窗格级槽位，
-// 刻意跳过内部 sync.Mutex / sync.Map / atomic 字段以避免复制锁状态。
-func syncPaneMarkdownOptions(dst, src *markdown.Options) {
-	if dst == nil || src == nil || dst == src {
-		return
-	}
-	dst.Theme = src.Theme
-	dst.Extensions = src.Extensions
-	dst.Reveal = src.Reveal
-	dst.WrapCode = src.WrapCode
-	dst.ShareSelection = src.ShareSelection
-	dst.StripEmoji = src.StripEmoji
-	dst.HardBreaks = src.HardBreaks
-
-	dst.OnLink = src.OnLink
-	dst.LinkMenu = src.LinkMenu
-	dst.Preview = src.Preview
-	dst.LinkIcon = src.LinkIcon
-	dst.LinkIconRevision = src.LinkIconRevision
-	dst.LinkColor = src.LinkColor
-	dst.LinkTransition = src.LinkTransition
-
-	dst.Anchor = src.Anchor
-	dst.AnchorBlock = src.AnchorBlock
-	dst.OnTask = src.OnTask
-	dst.Resolve = src.Resolve
-	dst.CodeLink = src.CodeLink
-	dst.FileLink = src.FileLink
-	dst.FileChoiceMenu = src.FileChoiceMenu
-	dst.FileActionBar = src.FileActionBar
-
-	dst.LoadImage = src.LoadImage
-	dst.OnImageClick = src.OnImageClick
-	dst.OpenImage = src.OpenImage
-	dst.ImageScope = src.ImageScope
-	dst.ResolveRevision = src.ResolveRevision
-	dst.ResolveScope = src.ResolveScope
-
-	dst.CodeBlock = src.CodeBlock
-	dst.Code = src.Code
-	dst.Math = src.Math
-	dst.InlineMath = src.InlineMath
-	dst.HTML = src.HTML
-	dst.Block = src.Block
-	dst.BlockKinds = src.BlockKinds
 }
 
 const userBubbleBudgetCapRunes = 600

@@ -172,22 +172,21 @@ func TestPlanActiveGlideNeverCollidesWithTimerAndDetailsEntry(t *testing.T) {
 	var openedDetail int
 	var selectedID string
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(12)).Children(func() {
-				Card(Options{
-					Key:      "glide-timer-card",
-					Snapshot: func() Snapshot { return snap },
-					Labels: func() Labels {
-						return Labels{
-							PlanTitle:  "计划",
-							OpenDetail: "详情",
-						}
-					},
-					Callbacks: Callbacks{
-						OnOpenDetail: func() { openedDetail++ },
-						OnSelectStep: func(id string) { selectedID = id },
-					},
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(12)).Children(func() {
+			Card(Options{
+				Key:      "glide-timer-card",
+				Snapshot: func() Snapshot { return snap },
+				Labels: func() Labels {
+					return Labels{
+						PlanTitle:  "计划",
+						OpenDetail: "详情",
+					}
+				},
+				Callbacks: Callbacks{
+					OnOpenDetail: func() { openedDetail++ },
+					OnSelectStep: func(id string) { selectedID = id },
+				},
 			})
 		})
 	}, 310, 320)
@@ -254,16 +253,15 @@ func TestPlanFlatStepListNoInlineSubstepsAndNoTitleClipping(t *testing.T) {
 
 	var pickedID string
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
-				Card(Options{
-					Key:         "plan-flat-steps",
-					ScrollState: scrollSt,
-					Snapshot:    func() Snapshot { return snap },
-					Callbacks: Callbacks{
-						OnSelectStep: func(id string) { pickedID = id },
-					},
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
+			Card(Options{
+				Key:         "plan-flat-steps",
+				ScrollState: scrollSt,
+				Snapshot:    func() Snapshot { return snap },
+				Callbacks: Callbacks{
+					OnSelectStep: func(id string) { pickedID = id },
+				},
 			})
 		})
 	}, 520, 480)
@@ -308,4 +306,143 @@ func TestPlanFlatStepListNoInlineSubstepsAndNoTitleClipping(t *testing.T) {
 		t.Fatalf("点击步骤 2 应回调 OnSelectStep(\"2\")，got=%q", pickedID)
 	}
 	assertCleanReactive(t, tt)
+}
+
+func TestCardCollapseExpandMonotonicAndStableStepPosition(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		width float32
+	}{
+		{name: "wide", width: 540},
+		{name: "compact", width: 340},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := theme.Compute(true, theme.AccentBlue, 0.5)
+			openSig := ui.NewSignal(true)
+			reducedSig := ui.NewSignal(false)
+			snap := Snapshot{
+				Goal:   "Verify collapse and expand frame continuity",
+				Status: StatusRunning,
+				Steps: []Step{
+					{ID: "1", Title: "First step stays anchored", State: StepDone},
+					{ID: "2", Title: "Second step stays anchored", State: StepActive},
+					{ID: "3", Title: "Third step pending", State: StepPending},
+					{ID: "4", Title: "Fourth step pending", State: StepPending},
+				},
+			}
+
+			var sentinelEl ui.Element
+			tt := ui.NewTester(func() {
+				res := theme.NewResolver(func() theme.Target {
+					return theme.Target{Dark: true, Accent: theme.AccentBlue, Contrast: 0.5, Reduced: reducedSig.Get()}
+				})
+				theme.Bind(res)
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16), s.Gap(12)).Children(func() {
+					Card(Options{
+						Key:      "collapse-monotonic-" + tc.name,
+						Open:     openSig,
+						Snapshot: func() Snapshot { return snap },
+					})
+					ui.Text("BELOW_PLAN_CARD").Ref(&sentinelEl).Style(s.FontSize(12), s.TextColor(p.Ink))
+				})
+			}, tc.width, 460)
+			defer tt.Close()
+
+			tt.Frame()
+			tt.Frame()
+
+			openSentinelY := sentinelEl.Bounds().Y
+			openTitleRect, ok := tt.Find("Plan")
+			if !ok {
+				t.Fatalf("[%s] 初始展开态未找到顶栏标题 Plan", tc.name)
+			}
+			openStep1Rect, ok := tt.Find("First step stays anchored")
+			if !ok {
+				t.Fatalf("[%s] 初始展开态未找到步骤 1", tc.name)
+			}
+
+			// 1. 折叠阶段：每帧下方哨兵严格单调上移（绝不先向下塌），且顶栏标题与仍在可视区内的步骤 1 纵向零漂移。
+			openSig.Set(false)
+			closeYs := []float32{openSentinelY}
+			for f := 1; f <= 40; f++ {
+				tt.Frame()
+				curY := sentinelEl.Bounds().Y
+				closeYs = append(closeYs, curY)
+				if curY > closeYs[f-1]+0.5 {
+					t.Fatalf("[%s] 折叠第 %d 帧下方元素反向下塌：prevY=%.2f curY=%.2f ys=%v",
+						tc.name, f, closeYs[f-1], curY, closeYs)
+				}
+				if titleRect, found := tt.Find("Plan"); found {
+					if diff := titleRect.Y - openTitleRect.Y; diff > 0.5 || diff < -0.5 {
+						t.Fatalf("[%s] 折叠第 %d 帧顶栏标题位移异常：openY=%.2f curY=%.2f",
+							tc.name, f, openTitleRect.Y, titleRect.Y)
+					}
+				}
+				if step1Rect, found := tt.Find("First step stays anchored"); found {
+					if diff := step1Rect.Y - openStep1Rect.Y; diff > 0.5 || diff < -0.5 {
+						t.Fatalf("[%s] 折叠第 %d 帧步骤 1 纵向位移（顶栏内边距跳变导致下沉）：openY=%.2f curY=%.2f",
+							tc.name, f, openStep1Rect.Y, step1Rect.Y)
+					}
+				}
+			}
+
+			closedSentinelY := closeYs[len(closeYs)-1]
+			totalTravel := openSentinelY - closedSentinelY
+			if totalTravel < 60 {
+				t.Fatalf("[%s] 折叠行程异常偏小：openY=%.2f closedY=%.2f travel=%.2f",
+					tc.name, openSentinelY, closedSentinelY, totalTravel)
+			}
+
+			// 2. 展开阶段：每帧下方哨兵严格单调下移（绝不先向上缩），单帧步长不突跳，步骤 1 位置与终态高度精确还原。
+			openSig.Set(true)
+			expandYs := []float32{closedSentinelY}
+			for f := 1; f <= 40; f++ {
+				tt.Frame()
+				curY := sentinelEl.Bounds().Y
+				expandYs = append(expandYs, curY)
+				if curY < expandYs[f-1]-0.5 {
+					t.Fatalf("[%s] 展开第 %d 帧下方元素反向缩跳：prevY=%.2f curY=%.2f ys=%v",
+						tc.name, f, expandYs[f-1], curY, expandYs)
+				}
+				if step := curY - expandYs[f-1]; step > totalTravel*0.30 {
+					t.Fatalf("[%s] 展开第 %d 帧步长突跳过大：step=%.2f (%.1f%%) total=%.2f ys=%v",
+						tc.name, f, step, step*100/totalTravel, totalTravel, expandYs)
+				}
+				if step1Rect, found := tt.Find("First step stays anchored"); found {
+					if diff := step1Rect.Y - openStep1Rect.Y; diff > 0.5 || diff < -0.5 {
+						t.Fatalf("[%s] 展开第 %d 帧步骤 1 纵向位移异常：openY=%.2f curY=%.2f",
+							tc.name, f, openStep1Rect.Y, step1Rect.Y)
+					}
+				}
+			}
+			if diff := expandYs[len(expandYs)-1] - openSentinelY; diff > 0.5 || diff < -0.5 {
+				t.Fatalf("[%s] 展开终态未回到原高：got=%.2f want=%.2f", tc.name, expandYs[len(expandYs)-1], openSentinelY)
+			}
+
+			// 3. 减弱动效单帧瞬切，热切回正常动效后已展开内容保持原位不回弹。
+			reducedSig.Set(true)
+			openSig.Set(false)
+			tt.Frame()
+			if diff := sentinelEl.Bounds().Y - closedSentinelY; diff > 0.5 || diff < -0.5 {
+				t.Fatalf("[%s] ReduceMotion=true 折叠首帧应直达收起高度：got=%.2f want=%.2f",
+					tc.name, sentinelEl.Bounds().Y, closedSentinelY)
+			}
+			openSig.Set(true)
+			tt.Frame()
+			if diff := sentinelEl.Bounds().Y - openSentinelY; diff > 0.5 || diff < -0.5 {
+				t.Fatalf("[%s] ReduceMotion=true 展开首帧应直达满高：got=%.2f want=%.2f",
+					tc.name, sentinelEl.Bounds().Y, openSentinelY)
+			}
+			reducedSig.Set(false)
+			for range 4 {
+				tt.Frame()
+			}
+			if diff := sentinelEl.Bounds().Y - openSentinelY; diff > 0.5 || diff < -0.5 {
+				t.Fatalf("[%s] 热切回开启动效后展开态不应回缩：got=%.2f want=%.2f",
+					tc.name, sentinelEl.Bounds().Y, openSentinelY)
+			}
+
+			assertCleanReactive(t, tt)
+		})
+	}
 }

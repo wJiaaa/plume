@@ -11,7 +11,7 @@ import (
 func TestPointerCursorPreferenceUpdatesMountedControlsAndPreservesSpecialCursors(t *testing.T) {
 	enabled := ui.NewSignal(false)
 	makeView := func() {
-		theme.BindPointerCursor(enabled)
+		theme.BindNative(theme.AttachPointerCursor(enabled))
 		ui.Column().Children(func() {
 			ClickableBox(ClickableBoxSpec{Label: func() string { return "按钮" }, Tone: ToneGhost, Width: 120, Height: 35})
 			ClickableBox(ClickableBoxSpec{Label: func() string { return "禁用按钮" }, Tone: ToneGhost, Width: 120, Height: 35, Disabled: func() bool { return true }})

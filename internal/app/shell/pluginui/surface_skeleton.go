@@ -1,5 +1,5 @@
-// surface_skeleton.go 为冷启动中的隔离 HTML 插件视图提供原生统一骨架屏覆盖层，
-// 绘制于 ui.WebView 的 scene.OpHole 之后以彻底消除首帧白框闪烁，就绪后以 180ms 丝滑淡出卸载并严格 0fps 停钟。
+// surface_skeleton.go 为隔离 HTML 插件视图提供冷启动骨架屏覆盖层、挂载失败回退空态与底层 WebView 句柄提取，
+// 骨架屏绘制于 ui.WebView 的 scene.OpHole 之后以消除首帧白框闪烁，就绪后 180ms 淡出卸载并严格 0fps 停钟。
 package pluginui
 
 import (
@@ -17,6 +17,7 @@ import (
 
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -578,4 +579,48 @@ func (a *ExternalUIAdapter) cachedWelcomeLine(locale string) (string, bool) {
 		return "", true
 	}
 	return "", false
+}
+
+func surfaceNativeWebView(inst *surfaceInstance) ui.NativeWebView {
+	if inst == nil || inst.handle == nil || inst.handle.IsDestroyed() {
+		return nil
+	}
+	if wv := inst.handle.WebView(); wv != nil {
+		return wv
+	}
+	if nv, ok := inst.handle.(interface{ NativeWebView() ui.NativeWebView }); ok {
+		return nv.NativeWebView()
+	}
+	return nil
+}
+
+func renderHTMLSurfaceFallback(
+	r ui.Reader[theme.Palette],
+	desc SurfaceDescriptor,
+	title string,
+	heightAttr s.Attr,
+	err error,
+	fallback func(),
+) {
+	if fallback != nil {
+		fallback()
+		return
+	}
+	sub := "隔离视图就绪"
+	if err != nil {
+		sub = err.Error()
+	}
+	ui.Column().Key("ext-wv-fb-"+desc.SurfaceID).Style(
+		s.Width(s.Fill), heightAttr, s.BorderWidth(1), s.Overflow(s.Clip),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Background(cur.Card), s.BorderColor(cur.LineSoft), s.Radius(cur.RCard))
+		}),
+	).Children(func() {
+		feedback.EmptyState(feedback.EmptySpec{
+			Key:      "ext-wv-empty-" + desc.SurfaceID,
+			Icon:     icons.ByName(desc.Icon),
+			Title:    func() string { return title },
+			Subtitle: func() string { return sub },
+		})
+	})
 }

@@ -329,7 +329,7 @@ func TestPlanHandoffInheritsExternalEngineModelAndApprovalTier(t *testing.T) {
 	a := &state.App{
 		RT:        rt,
 		CurrentID: origin.ID,
-		Prefs:     state.Preferences{PermissionMode: string(agent.PermissionAsk)},
+		Prefs:     state.NewPrefsStore(state.Preferences{PermissionMode: string(agent.PermissionAsk)}),
 		Models: []state.ComposerModel{
 			{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"},
 			{Id: "codex/gpt-5.4", AgentID: "codex", ProviderID: "codex", ModelID: "gpt-5.4", Name: "Codex 5.4"},
@@ -380,8 +380,8 @@ func TestPlanHandoffInheritsExternalEngineModelAndApprovalTier(t *testing.T) {
 	if gotPerm != agent.PermissionAuto {
 		t.Fatalf("handoff session must inherit auto approval tier, got %q", gotPerm)
 	}
-	if a.Prefs.PermissionMode != string(agent.PermissionAsk) {
-		t.Fatalf("handoff approval must not mutate global pref, got %q", a.Prefs.PermissionMode)
+	if a.Prefs.PermissionMode() != string(agent.PermissionAsk) {
+		t.Fatalf("handoff approval must not mutate global pref, got %q", a.Prefs.PermissionMode())
 	}
 }
 
@@ -502,7 +502,7 @@ func TestPlanHandoffCompensationModelSyncAndViewGeneration(t *testing.T) {
 		a := &state.App{
 			RT:        rt,
 			CurrentID: origin.ID,
-			Prefs:     state.Preferences{PermissionMode: string(agent.PermissionAsk)},
+			Prefs:     state.NewPrefsStore(state.Preferences{PermissionMode: string(agent.PermissionAsk)}),
 			Models:    []state.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}},
 			Sessions:  []session.Summary{origin},
 			Views:     map[string]*state.SessionView{origin.ID: {Id: origin.ID}},

@@ -30,7 +30,7 @@ func buildPlanProgressBanner(
 		ui.Show(func() bool { return snapMemo.Get().fullGoal != "" }, func() {
 			ui.Text(func() string { return snapMemo.Get().fullGoal }).Style(
 				s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.LineHeight(1.48),
-				s.TextColor(rc.ink), s.Width(s.Fill), s.MinWidth(0),
+				s.TextColor(s.Palette.Text), s.Width(s.Fill), s.MinWidth(0),
 			)
 		})
 		ui.Show(func() bool { return snapMemo.Get().total > 0 }, func() {
@@ -74,7 +74,7 @@ func buildPlanProgressBanner(
 						return fmt.Sprintf("%d of %d completed", sn.doneCount, sn.total)
 					}).Style(
 						s.FontSize(theme.FontLabel), s.FontFeatures("tnum"),
-						s.TextColor(rc.inkMuted), s.SingleLine(true),
+						s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 					)
 					ui.Show(func() bool { return snapMemo.Get().totalDoneSec > 0 }, func() {
 						ui.Text(func() string {
@@ -97,7 +97,7 @@ func buildPlanProgressBanner(
 							return fmt.Sprintf("· %d failed", n)
 						}).Style(
 							s.FontSize(theme.FontLabel), s.FontFeatures("tnum"),
-							s.TextColor(rc.danger), s.SingleLine(true),
+							s.TextColor(s.Palette.Danger), s.SingleLine(true),
 						)
 					})
 				})
@@ -266,7 +266,7 @@ func buildPlanStepActivitySection(
 				Children: func(primitive.InteractiveState) {
 					ui.Text(toggleLbl).Style(
 						s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
-						s.TextColor(rc.inkMuted), s.SingleLine(true),
+						s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 					)
 				},
 			})
@@ -312,7 +312,7 @@ func buildPlanEmptyStepHint(
 				return "Pending — activity, summary, and files will appear once executed."
 			}
 		}).Style(
-			s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(rc.inkMuted), s.Grow(1), s.MinWidth(0),
+			s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0),
 		)
 	})
 }
@@ -333,7 +333,7 @@ func buildPlanAllStepsOutline(
 			return "All Steps"
 		}).Style(
 			s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
-			s.TextColor(rc.inkMuted),
+			s.TextColor(s.Palette.TextMuted),
 		)
 		ui.Text(func() string { return fmt.Sprintf("%d", len(snapMemo.Get().outline)) }).Style(
 			s.FontSize(theme.FontMicro), s.FontFeatures("tnum"), s.FontWeight(theme.WeightMedium), s.Padding(1, 6), s.SingleLine(true), s.NoShrink(true),

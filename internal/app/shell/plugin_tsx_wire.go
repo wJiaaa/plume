@@ -22,7 +22,6 @@ import (
 
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/shell/pluginui"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -313,10 +312,10 @@ func (a *app) bindTSXChatPane(extUI *pluginui.ExternalUIAdapter, addCleanup func
 							next = strings.TrimRight(p.Composer.Input, "\n") + "\n\n" + text
 						}
 					}
-					p.Composer.Input = next
-					p.Composer.PendingDraft = next
-					p.Composer.PendingDraftSet = true
-					a.Signals.Notify(kit.DomainComposer)
+					p.Composer.Input, p.Composer.PendingDraft, p.Composer.PendingDraftSet = next, next, true
+					cs := p.Composer.ComposerSignals()
+					cs.PushDraftSync(next, false, false, false)
+					cs.BumpDraft()
 					drafted = true
 				}
 			}
@@ -325,7 +324,7 @@ func (a *app) bindTSXChatPane(extUI *pluginui.ExternalUIAdapter, addCleanup func
 			}
 			return sent || drafted
 		}
-		if currentUIContext() == nil && a.RT != nil && a.RT.HasDispatch() {
+		if theme.TryCurrentUI() == nil && a.RT != nil && a.RT.HasDispatch() {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			ok := false
@@ -429,13 +428,13 @@ func savePluginChatPaneMap(dataDir string, src *sync.Map) {
 }
 
 func buildTSXTerminalTheme(r ui.Reader[theme.Palette], customJSON string) *terminal.Theme {
-	var cur theme.Palette
+	cur := theme.Compute(false, theme.AccentBlue, 0.5)
 	if r != nil {
 		cur = r.Peek()
-	} else {
+	} else if theme.TryCurrentUI() != nil {
 		cur = theme.Peek()
 	}
-	c := pluginui.ApplyTSXTerminalThemeJSON(theme.ResolveTerminalColors(cur), customJSON)
+	c := theme.ApplyTerminalThemeJSON(theme.ResolveTerminalColors(cur), customJSON)
 	return &terminal.Theme{
 		Background: c.Background,
 		Foreground: c.Foreground,
@@ -447,13 +446,13 @@ func buildTSXTerminalTheme(r ui.Reader[theme.Palette], customJSON string) *termi
 }
 
 func resolveTSXTerminalFont(a *app, fontSize float32) terminal.Font {
-	fam := strings.TrimSpace(a.ResolvedCodeFont())
+	fam := strings.TrimSpace(ui.Untrack(a.ResolvedCodeFont))
 	if fam == "" {
 		fam = "monospace"
 	}
 	sz := fontSize
 	if sz <= 0 {
-		sz = a.Prefs.CodeFontSizeValue()
+		sz = ui.Untrack(a.Prefs.CodeFontSizeValue)
 	}
 	if sz <= 0 {
 		sz = 13
@@ -497,7 +496,7 @@ func (a *app) bindTSXTerminal(extUI *pluginui.ExternalUIAdapter, pluginRT *plugi
 					ui.Text(locales.TsxTerminalDisconnected).Key("tsx-term-disc-"+streamID).Style(
 						s.Padding(theme.Space12),
 						s.FontSize(theme.FontCaption),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 					)
 					return
 				}
@@ -519,7 +518,7 @@ func (a *app) bindTSXTerminal(extUI *pluginui.ExternalUIAdapter, pluginRT *plugi
 					ui.Text(err.Error()).Key("tsx-term-err-"+streamID).Style(
 						s.Padding(theme.Space12),
 						s.FontSize(theme.FontCaption),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+						s.TextColor(s.Palette.Danger),
 					)
 					return
 				}
@@ -534,7 +533,7 @@ func (a *app) bindTSXTerminal(extUI *pluginui.ExternalUIAdapter, pluginRT *plugi
 			}
 
 			firstTheme := true
-			ui.Watch(r.Get, func(_, _ theme.Palette) {
+			theme.WatchOn(r, func(_, _ theme.Palette) {
 				if firstTheme {
 					firstTheme = false
 					return
@@ -566,7 +565,7 @@ func (a *app) bindTSXTerminal(extUI *pluginui.ExternalUIAdapter, pluginRT *plugi
 				return
 			}
 			if curTerm := a.pluginUIMgr.GetHostedTerminal(pluginID, streamID); curTerm != nil {
-				nextTh := buildTSXTerminalTheme(theme.Reader(), trimmed)
+				nextTh := buildTSXTerminalTheme(nil, trimmed)
 				curTerm.SetTheme(nextTh, nextTh)
 			}
 		},

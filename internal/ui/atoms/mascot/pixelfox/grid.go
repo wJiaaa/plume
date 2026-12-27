@@ -267,28 +267,12 @@ func (g *Grid) composeFront(s Pose, hx, hy int) {
 	if !ok {
 		sp = bodySprites["sit"]
 	}
-	tailLift := 0
-	if len(sp.rows) > 9 || s.Body == "air" || s.Body == "split" {
-		tailLift = -2
-	}
 	if !s.HideTail && s.Body != "back" {
-		txOff := scaleU(s.TX)
-		for j, row := range tailRows {
-			offset := jsRound(float64(s.Tail) * (float64(13-j) / 13.0) * 1.6)
-			line := row
-			if s.Puff && j < 12 {
-				line = puffTailRow(row)
-			}
-			if j < 14 || s.Tail == 0 {
-				dx := 0
-				if j < 13 {
-					dx = offset
-				}
-				g.drawRows([]string{line}, GridCenterX+6+dx+txOff, GridGroundY-15+j+tailLift)
-			} else {
-				g.drawRows([]string{row}, GridCenterX+6+txOff, GridGroundY-15+j+tailLift)
-			}
+		tailLift := 0
+		if len(sp.rows) > 9 || s.Body == "air" || s.Body == "split" {
+			tailLift = -2
 		}
+		g.drawSideTail(s, tailLift)
 	}
 
 	g.drawRows(sp.rows, GridCenterX+sp.bx, GridGroundY-len(sp.rows)+1)
@@ -301,18 +285,7 @@ func (g *Grid) composeFront(s Pose, hx, hy int) {
 
 	g.drawHead(s, GridCenterX-13+sp.dx+hx, GridGroundY-28+sp.dy+hy)
 	if s.Body == "back" {
-		for j, row := range tailRows {
-			line := row
-			if len(line) > 0 && line[0] == 'O' {
-				line = "K" + line[1:]
-			}
-			clampedJ := j
-			if clampedJ > 13 {
-				clampedJ = 13
-			}
-			shift := jsRound(float64(s.Tail) * float64(13-clampedJ) / 8.0)
-			g.drawRows([]string{line}, GridCenterX-5+shift, GridGroundY-15+j)
-		}
+		g.drawBackTail(s.Tail)
 	}
 	switch s.Prop {
 	case "laptop":
@@ -327,6 +300,32 @@ func (g *Grid) composeFront(s Pose, hx, hy int) {
 	}
 	if s.ArmR != "" && s.ArmR != "out" && s.ArmR != "hip" {
 		g.drawArm(s.ArmR, true, hy+sp.dy)
+	}
+}
+
+// drawSideTail 画身侧的尾巴，越靠尾尖随摆动偏得越多，尾根固定不动。
+func (g *Grid) drawSideTail(s Pose, lift int) {
+	baseX := GridCenterX + 6 + scaleU(s.TX)
+	for j, row := range tailRows {
+		dx := 0
+		if j < 13 {
+			dx = jsRound(float64(s.Tail) * (float64(13-j) / 13.0) * 1.6)
+		}
+		if s.Puff && j < 12 {
+			row = puffTailRow(row)
+		}
+		g.drawRows([]string{row}, baseX+dx, GridGroundY-15+j+lift)
+	}
+}
+
+// drawBackTail 画背对屏幕时盖在身体前面的尾巴，左缘补一道描边与身体分开。
+func (g *Grid) drawBackTail(swing int) {
+	for j, row := range tailRows {
+		if len(row) > 0 && row[0] == 'O' {
+			row = "K" + row[1:]
+		}
+		shift := jsRound(float64(swing) * float64(13-min(j, 13)) / 8.0)
+		g.drawRows([]string{row}, GridCenterX-5+shift, GridGroundY-15+j)
 	}
 }
 

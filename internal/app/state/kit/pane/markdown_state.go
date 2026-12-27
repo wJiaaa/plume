@@ -1,11 +1,10 @@
-// markdown_state.go 定义 Markdown 主题键、窗格级回调绑定、工作区文件引用模型及多槽 LRU 解析缓存。
+// markdown_state.go 定义 Markdown 主题键、窗格级图片缓存、工作区文件引用模型及多槽 LRU 解析缓存。
 package pane
 
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/codetheme"
 	"plume/internal/ui/tokens/markdownstyle"
@@ -59,25 +58,13 @@ type fileRefSlot struct {
 // WorkspaceFileRefCache 在 UI 线程按 (cwd, sessionID) 多槽 LRU 缓存 Markdown 文件签解析结果，
 // 消除双分屏同帧交替渲染两个不同会话/工作区时反复清空驱逐缓存的抖动问题。
 type WorkspaceFileRefCache struct {
-	// Cwd、Rev、SessionID、Touched、Entries 保留最近一次写入/命中槽位的只读镜像，兼容既有诊断与回归测试。
-	Cwd       string
-	Rev       uint64
-	SessionID string
-	Touched   int
-	Entries   map[string]WorkspaceFileRef
-
 	slots     map[fileRefSlotKey]*fileRefSlot
 	clock     uint64
 	evictions int
 }
 
-// Reset 清空所有槽位与镜像状态。
+// Reset 清空所有槽位。
 func (c *WorkspaceFileRefCache) Reset() {
-	c.Cwd = ""
-	c.Rev = 0
-	c.SessionID = ""
-	c.Touched = 0
-	c.Entries = nil
 	c.slots = nil
 	c.clock = 0
 	c.evictions = 0
@@ -91,13 +78,6 @@ func (c *WorkspaceFileRefCache) ResetForCWD(cwd string) {
 				delete(c.slots, k)
 			}
 		}
-	}
-	if c.Cwd == cwd {
-		c.Cwd = ""
-		c.Rev = 0
-		c.SessionID = ""
-		c.Touched = 0
-		c.Entries = nil
 	}
 }
 
@@ -114,7 +94,6 @@ func (c *WorkspaceFileRefCache) Lookup(cwd string, rev uint64, sessionID string,
 	if ok {
 		c.clock++
 		slot.stamp = c.clock
-		c.mirror(slot)
 	}
 	return ref, ok
 }
@@ -148,7 +127,6 @@ func (c *WorkspaceFileRefCache) Store(cwd string, rev uint64, sessionID string, 
 	c.clock++
 	slot.stamp = c.clock
 	slot.entries[raw] = ref
-	c.mirror(slot)
 }
 
 // SlotCount 返回当前活跃的 (cwd, sessionID) 缓存槽位数量。
@@ -188,14 +166,6 @@ func (c *WorkspaceFileRefCache) evictOldestSlot() {
 		delete(c.slots, oldestKey)
 		c.evictions++
 	}
-}
-
-func (c *WorkspaceFileRefCache) mirror(slot *fileRefSlot) {
-	c.Cwd = slot.key.cwd
-	c.Rev = slot.rev
-	c.SessionID = slot.key.sessionID
-	c.Touched = slot.touched
-	c.Entries = slot.entries
 }
 
 // FileCandidatesMenuState 保存同名模糊文件签被点击后的候选路径浮层状态。
@@ -246,31 +216,14 @@ type WorkspacePathMatch struct {
 	Kind    WorkspacePathKind
 }
 
-// MdOptionBinding 复用挂载在指定 markdown.Options 上的回调上下文，
-// 按窗格/会话独立持有 Cwd、SessionID、PaneID 与 MsgID，避免双分屏同帧渲染互相覆写。
-// Ctx 在 UI 线程通过 ui.Current() 捕获（替代 0.x ui.Services），供链接回调与后台工作区索引通过 Post 回推 UI 线程。
-type MdOptionBinding struct {
-	Bound        bool
-	P            theme.Palette
-	Cwd          string
-	SessionID    string
-	PaneID       string
-	ChildMode    bool
-	MsgID        int
-	Msgs         locales.Messages
-	Ctx          *ui.Context
-	Opts         *markdown.Options
-	OpenImageFn  func(markdown.ImageInfo)
-	LoadImageDir string
-	LoadImageFn  func(url string) (ui.ImageSource, error)
-}
-
-// PaneMarkdownState 封装单个聊天窗格独立持有的正文/气泡/思考区 Markdown 选项与回调绑定。
+// PaneMarkdownState 封装单个聊天窗格独立持有的正文/气泡/思考区 Markdown 选项、共享图片缓存与工作区图片加载器缓存。
 type PaneMarkdownState struct {
-	Md             markdown.Options
-	BubbleMD       markdown.Options
-	ThinkingMD     markdown.Options
-	MdBind         MdOptionBinding
-	BubbleMDBind   MdOptionBinding
-	ThinkingMDBind MdOptionBinding
+	Md              markdown.Options
+	BubbleMD        markdown.Options
+	ThinkingMD      markdown.Options
+	MdCache         markdown.ImageCache
+	BubbleMDCache   markdown.ImageCache
+	ThinkingMDCache markdown.ImageCache
+	LoadImageDir    string
+	LoadImageFn     func(url string) (ui.ImageSource, error)
 }

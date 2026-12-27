@@ -1,6 +1,6 @@
 // Package diagram 提供零外网、跨平台、无头稳定的离线 LaTeX 数学公式与 Mermaid 图表矢量 SVG 排版引擎。
 //
-// cache.go 实现 400 条并发安全 LRU 缓存（含失败负缓存）、ExternalRenderer 扩展点及通用 SVG 辅助函数。
+// cache.go 实现 400 条并发安全 LRU 缓存（含失败负缓存）及通用 SVG 辅助函数。
 package diagram
 
 import (
@@ -38,34 +38,7 @@ type MermaidResult struct {
 	Kind   MermaidKind
 }
 
-// ExternalRenderer 允许宿主按需注入外部渲染后端（例如独立工具进程或自定义渲染器）；
-// 返回 handled=false 时自动回落至内置零外网纯 Go 矢量排版引擎。
-type ExternalRenderer interface {
-	RenderMath(tex string, display bool, fontSize float32) (res MathResult, handled bool, err error)
-	RenderMermaid(src string, palette MermaidPalette) (res MermaidResult, handled bool, err error)
-}
-
-var (
-	externalMu       sync.RWMutex
-	externalRenderer ExternalRenderer
-)
-
-// SetExternalRenderer 注册或清空可选外部渲染器（传入 nil 恢复默认纯 Go 离线引擎），并清空渲染缓存。
-func SetExternalRenderer(r ExternalRenderer) {
-	externalMu.Lock()
-	externalRenderer = r
-	externalMu.Unlock()
-	ClearCaches()
-}
-
-func currentExternalRenderer() ExternalRenderer {
-	externalMu.RLock()
-	r := externalRenderer
-	externalMu.RUnlock()
-	return r
-}
-
-// ClearCaches 清空全局数学公式与 Mermaid LRU 缓存（用于测试隔离或切换外部渲染器）。
+// ClearCaches 清空全局数学公式与 Mermaid LRU 缓存（用于测试隔离）。
 func ClearCaches() {
 	defaultMathCache.Clear()
 	defaultMermaidCache.Clear()

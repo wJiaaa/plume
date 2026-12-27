@@ -13,7 +13,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -99,7 +98,7 @@ func newPanelHeaderHoverTester(t *testing.T, dark, reduced bool) (*ui.Tester, *s
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-tab-hover",
-		Prefs:     state.Preferences{PanelWidth: 360},
+		Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 360}),
 		Sessions:  []session.Summary{{ID: "sess-tab-hover", Title: "悬停测试"}},
 	}
 	h := &Host{PopoutPanelTab: func(int) {}}
@@ -108,7 +107,7 @@ func newPanelHeaderHoverTester(t *testing.T, dark, reduced bool) (*ui.Tester, *s
 	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelGit, OpenPanel: true})
 	ctrl.Select(ref1.ID)
 
-	pal := kit.PlumePalette(dark, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(dark, state.AccentPresets[0].Color, 0.5)
 	pal.Reduced = reduced
 	palSig := ui.NewSignal(pal)
 

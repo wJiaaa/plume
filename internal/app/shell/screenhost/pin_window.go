@@ -9,6 +9,7 @@ import (
 	"image/draw"
 	_ "image/jpeg"
 	_ "image/png"
+	"log"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -135,8 +136,6 @@ func (s *Service) openPinWindowOnUI(pluginID, pinID, title string, img *image.NR
 	var win WindowHandle
 	opts := mygo.WindowOptions{
 		Title:         title,
-		X:             pos.X,
-		Y:             pos.Y,
 		Position:      &pos,
 		Width:         at.Width,
 		Height:        at.Height,
@@ -149,8 +148,11 @@ func (s *Service) openPinWindowOnUI(pluginID, pinID, title string, img *image.NR
 		DisableShadow: false,
 		SkipTaskbar:   true,
 		Content: ui.View(func() {
+			if s.cfg.BindMotion != nil {
+				s.cfg.BindMotion(ui.Current())
+			}
 			if s.cfg.UsePointerCursor != nil {
-				theme.BindPointerCursor(ui.NewMemo(s.cfg.UsePointerCursor))
+				theme.BindNative(theme.AttachPointerCursor(ui.NewMemo(s.cfg.UsePointerCursor)))
 			}
 			buildPinWindowView(bmp, func() {
 				if win != nil {
@@ -163,8 +165,8 @@ func (s *Service) openPinWindowOnUI(pluginID, pinID, title string, img *image.NR
 	if win == nil {
 		return false
 	}
-	if cp, ok := win.(interface{ ConfigurePin(string) }); ok {
-		cp.ConfigurePin(opts.Title)
+	if err := configurePinWindow(win); err != nil {
+		log.Printf("screenhost: %v", err)
 	}
 	if sb, ok := win.(interface{ SetBounds(mygo.Rectangle) }); ok {
 		sb.SetBounds(at)

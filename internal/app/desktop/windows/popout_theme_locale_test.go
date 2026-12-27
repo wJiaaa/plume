@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -18,9 +17,9 @@ import (
 func TestPanelPopoutZeroRebuildOnThemeLocaleAndPinStable(t *testing.T) {
 	a := &state.App{
 		CurrentID: "sess-main",
-		Prefs:     state.DefaultPreferences(),
+		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
 	}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 
 	darkTarget := false
 	tabTitleZH := "文件树"
@@ -107,7 +106,7 @@ func TestPanelPopoutZeroRebuildOnThemeLocaleAndPinStable(t *testing.T) {
 
 	// 切换暗色主题与英文语言：主体子树 0 重建、标题与按钮标签实时更新。
 	darkTarget = true
-	a.Signals.Notify(kit.DomainTheme)
+	a.Appearance.BumpSkin()
 	tester.SetDark(true)
 	tester.SetLocale("en")
 	tester.Frame()
@@ -122,13 +121,13 @@ func TestPanelPopoutZeroRebuildOnThemeLocaleAndPinStable(t *testing.T) {
 		t.Fatalf("切换英文后置顶按钮标签应更新为 %q", locales.In("en").WindowUnpin())
 	}
 
-	// DomainPanel 变更刷新标签文字与图标而不重建整窗。
+	// TabMetaRev 变更刷新标签文字与图标而不重建整窗。
 	tabTitleEN = "Git Changes"
 	tabIcon = icons.GitBranch
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpTabMeta()
 	tester.Frame()
 	if bodyMounts != 1 || !tester.HasText("Git Changes") {
-		t.Fatalf("DomainPanel 更新后应零重建刷新标题：mounts=%d texts=%q", bodyMounts, tester.Texts())
+		t.Fatalf("TabMetaRev 更新后应零重建刷新标题：mounts=%d texts=%q", bodyMounts, tester.Texts())
 	}
 	assertReactiveClean(t, tester)
 }
@@ -136,9 +135,9 @@ func TestPanelPopoutZeroRebuildOnThemeLocaleAndPinStable(t *testing.T) {
 func TestSessionPopoutZeroRebuildOnThemeLocaleAndPinStable(t *testing.T) {
 	a := &state.App{
 		CurrentID: "sess-pop",
-		Prefs:     state.DefaultPreferences(),
+		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
 	}
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 
 	darkTarget := false
 	sessTitle := "初始会话标题"
@@ -206,7 +205,7 @@ func TestSessionPopoutZeroRebuildOnThemeLocaleAndPinStable(t *testing.T) {
 
 	// 切换明暗与语言：0 重建，按钮文案即时更新。
 	darkTarget = true
-	a.Signals.Notify(kit.DomainTheme)
+	a.Appearance.BumpSkin()
 	tester.SetDark(true)
 	tester.SetLocale("en")
 	tester.Frame()
@@ -217,12 +216,12 @@ func TestSessionPopoutZeroRebuildOnThemeLocaleAndPinStable(t *testing.T) {
 		t.Fatalf("切换英文后停靠回主窗按钮标签应更新为 %q", locales.In("en").WindowOpenInMain())
 	}
 
-	// DomainSidebar 变更应实时更新会话标题且 0 重建。
+	// SessionsRev 变更应实时更新会话标题且 0 重建。
 	sessTitle = "Renamed Session"
-	a.Signals.Notify(kit.DomainSidebar)
+	a.SidebarSignals().BumpSessions()
 	tester.Frame()
 	if paneMounts != 1 || !tester.HasText("Renamed Session") {
-		t.Fatalf("DomainSidebar 变更应实时更新标题且零重建：mounts=%d texts=%q", paneMounts, tester.Texts())
+		t.Fatalf("SessionsRev 变更应实时更新标题且零重建：mounts=%d texts=%q", paneMounts, tester.Texts())
 	}
 	assertReactiveClean(t, tester)
 }
@@ -243,4 +242,80 @@ func hasTooltipRole(tester *ui.Tester) bool {
 		}
 	}
 	return false
+}
+
+type titleTrackingPopoutWin struct {
+	stubPanelPopoutWin
+	titles []string
+}
+
+func (w *titleTrackingPopoutWin) SetTitle(title string) {
+	w.titles = append(w.titles, title)
+}
+
+func TestPopoutWindowOSTitleFollowsLocaleChange(t *testing.T) {
+	a := &state.App{
+		CurrentID:      "sess-title",
+		Prefs:          state.NewPrefsStore(state.DefaultPreferences()),
+		SessionWindows: map[string]*state.SessionPopoutWindow{},
+	}
+	a.Prefs.SetReduceMotion("on")
+
+	panelWin := &titleTrackingPopoutWin{stubPanelPopoutWin: stubPanelPopoutWin{focused: true}}
+	sessWin := &titleTrackingPopoutWin{stubPanelPopoutWin: stubPanelPopoutWin{focused: false}}
+	pw := &PanelPopoutWindow{
+		ID:       77,
+		WindowID: state.PanelWindowID(77),
+		TabRef: statewf.PanelTabRef{
+			ID:    9,
+			Kind:  string(state.PanelFiles),
+			Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(77), SessionID: "sess-title"},
+		},
+		Win: panelWin,
+	}
+	a.SessionWindows["sess-title"] = &state.SessionPopoutWindow{
+		SessionID: "sess-title",
+		Win:       sessWin,
+	}
+
+	h := &Host{
+		SessionPopoutHost: SessionPopoutHost{
+			SessionActions: &stubSessionActions{titleByID: func(string) string { return "Demo Session" }},
+		},
+		PanelPopoutMetaHost: PanelPopoutMetaHost{
+			PanelTabIcon:         func(statewf.PanelTabRef) *ui.SVG { return icons.Folder },
+			PanelTabHasGitDialog: func(int) bool { return false },
+			PanelTabLabel: func(_ statewf.PanelTabRef, m locales.Messages) string {
+				return m.MenuProjectFiles()
+			},
+			BuildSinglePanelTabContent: func(_ *state.WindowScope, _ statewf.PanelTabRef, _ float32) {},
+		},
+		panelWindows: []*PanelPopoutWindow{pw},
+	}
+
+	tt := ui.NewTester(func() {
+		BuildPanelWindowView(a, h, pw)
+	}, 720, 560)
+	defer tt.Close()
+	defer tt.SetLocale("")
+
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.SetLocale("en")
+	tt.Frame()
+
+	wantEN := locales.In("en").MenuProjectFiles() + " — Plume"
+	if len(panelWin.titles) == 0 || panelWin.titles[len(panelWin.titles)-1] != wantEN {
+		t.Fatalf("切换英文后独立面板窗 OS 标题应更新为 %q，got=%v", wantEN, panelWin.titles)
+	}
+
+	RefreshPopoutWindowTitles(a, h, "zh-Hans")
+	wantZH := locales.In("zh-Hans").MenuProjectFiles() + " — Plume"
+	if panelWin.titles[len(panelWin.titles)-1] != wantZH {
+		t.Fatalf("RefreshPopoutWindowTitles 后独立面板窗 OS 标题应更新为 %q，got=%v", wantZH, panelWin.titles)
+	}
+	if len(sessWin.titles) == 0 || sessWin.titles[len(sessWin.titles)-1] != "Demo Session — Plume" {
+		t.Fatalf("RefreshPopoutWindowTitles 后独立会话窗 OS 标题未更新，got=%v", sessWin.titles)
+	}
+	assertReactiveClean(t, tt)
 }

@@ -19,6 +19,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/richinput"
@@ -127,7 +128,7 @@ func (a *view) buildUserBubbleFor(
 	chipMediaMap map[ui.Element]map[int]llm.Content,
 ) {
 	c, pal := ui.Current(), theme.Reader()
-	readMsgs := localeMsgsReader(c)
+	readMsgs := localeMsgsReader()
 	readRed := a.reducedReader(pal)
 	cwd, reduced := a.paneCWD(cp, view), ui.Untrack(readRed)
 
@@ -160,13 +161,15 @@ func (a *view) buildUserBubbleFor(
 	hasSessionMention := strings.Contains(m.Text, "@session:")
 	row.Children(func() {
 		ui.DynamicOn(func() bubbleKey {
-			a.watchDomains(kit.DomainChat)
+			if sig := a.app.ViewSignal(paneSessionID(cp, view), view); sig != nil {
+				_, _ = sig.WatchMessages(), sig.WatchMeta()
+			}
 			key := bubbleKey{editing: m.InlineEditing, persistErr: m.PersistError != "", fromPlugin: m.FromPlugin}
 			if !key.editing && (len(m.Images) > 0 || len(m.FileRefs) > 0 || hasSessionMention) {
 				key.locale = c.Locale()
 			}
 			if !key.editing && hasSessionMention {
-				a.watchDomains(kit.DomainSidebar)
+				_ = a.app.SidebarSignals().WatchSessions()
 				msgs := locales.In(key.locale)
 				var sig uint64 = 14695981039346656037
 				for _, sid := range kit.ExtractSessionMentionIDs(m.Text) {
@@ -220,7 +223,7 @@ func (a *view) buildUserBubbleFor(
 					ui.Row().Style(s.Padding(4, 4, 0, 0), s.Align(s.Center), s.Gap(4)).Children(func() {
 						ui.Text(func() string { return readMsgs().ChatSteerPersistPendingNote() }).Style(
 							s.FontSize(theme.FontCaption),
-							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })),
+							s.TextColor(s.Palette.Danger),
 						)
 					})
 				}
@@ -343,7 +346,7 @@ func (a *view) buildUserBubbleBodyFor(
 		return
 	}
 	c, curP := ui.Current(), pal.Peek()
-	bodySize := a.app.Prefs.FontSizeValue()
+	bodySize := ui.Untrack(a.app.Prefs.FontSizeValue)
 	lineH := bodySize * (24.0 / 14.0)
 	foldH := float32(bubbleFoldTo) * lineH
 	// 窄列按 85% 放宽阅读空间，宽列收敛到 75%；在 520..589px 过渡区保持单调不回缩（442px = 520*0.85）。
@@ -411,7 +414,7 @@ func (a *view) buildUserBubbleBodyFor(
 				).IgnoreInput(true)
 				fadeBox.Draw(func(painter *ui.Painter, r ui.Rect) {
 					cur := pal.Peek()
-					painter.FillGradient(r, anim.PlumeEdgeFadeGradient(cur.BubbleUserBg.Over(cur.Shell), 0), 0)
+					painter.FillGradient(r, layout.EdgeFadeGradient(cur.BubbleUserBg.Over(cur.Shell), 0), 0)
 				})
 				theme.RepaintOn(fadeBox, pal)
 			})
@@ -460,7 +463,7 @@ func (a *view) buildUserBubbleBodyFor(
 // 提交时按显式窗格调用 SubmitInlineEdit。
 func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages) {
 	sid := paneSessionID(cp, view)
-	fontSize := a.app.Prefs.FontSizeValue()
+	fontSize := ui.Untrack(a.app.Prefs.FontSizeValue)
 	if fontSize <= 0 {
 		fontSize = uicomposer.DefaultFontSize
 	}
@@ -500,13 +503,13 @@ func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.Cha
 		if a.host.SubmitInlineEdit != nil {
 			a.host.SubmitInlineEdit(cp, m)
 		}
-		a.app.Signals.Notify(kit.DomainChat)
+		a.app.ViewSignal(sid, view).BumpMeta()
 	}
 	cancelEdit := func() {
 		if a.host.CancelInlineEdit != nil {
 			a.host.CancelInlineEdit(m)
 		}
-		a.app.Signals.Notify(kit.DomainChat)
+		a.app.ViewSignal(sid, view).BumpMeta()
 	}
 
 	hovered := ui.NewSignal(false)
@@ -530,8 +533,8 @@ func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.Cha
 			Label:        func() string { return readMsgs().ChatEditMessageLabel() },
 			FontSize:     fontSize,
 			LineHeight:   uicomposer.DefaultLineHeight,
-			CodeFont:     a.app.ResolvedCodeFont(),
-			CodeFontSize: a.app.Prefs.CodeFontSizeValue(),
+			CodeFont:     ui.Untrack(a.app.ResolvedCodeFont),
+			CodeFontSize: ui.Untrack(a.app.Prefs.CodeFontSizeValue),
 			MinLines:     1,
 			MaxLines:     12,
 			PadTop:       uicomposer.InputPadTop,

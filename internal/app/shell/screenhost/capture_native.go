@@ -102,41 +102,97 @@ func captureScreenWithDeps(ctx context.Context, deps nativeCaptureDeps) (*screen
 }
 
 func activeDisplayForCapture() (target captureDisplayTarget, ok bool) {
-	// macOS 优先走 L0 只读指针选屏原语，确保多屏接缝与边缘光标钳制精确对齐且不依赖窗口循环。
-	if d, found := screencap.ActiveDisplay(); found && !d.Bounds.Empty() {
-		return captureDisplayTarget{
-			displayID: int64(d.DisplayID),
-			bounds:    d.Bounds,
-			cursor:    d.Cursor,
-			hasCursor: d.HasCursor,
-		}, true
+	// mygo.Screen 在无头单测未启动 mygo.App 时不可用，未就绪时直接降级为零 Source 抓主屏。
+	if !mygo.App.IsReady() {
+		return captureDisplayTarget{}, false
 	}
-	// mygo.Screen 在无头单测未启动 mygo.App 时会 panic，捕获后安全降级为零 Source 抓主屏。
-	defer func() {
-		if recover() != nil {
-			target, ok = captureDisplayTarget{}, false
+	return resolveActiveDisplay(
+		runtime.GOOS,
+		mygo.Screen.Displays(),
+		screencap.UnroundedMouseLocation,
+		mygo.Screen.CursorScreenPoint,
+	)
+}
+
+func resolveActiveDisplay(
+	goos string,
+	displays []mygo.Display,
+	macMouse func() (float64, float64, bool),
+	screenCursor func() mygo.Point,
+) (captureDisplayTarget, bool) {
+	descs := convertScreenDisplays(displays)
+	if len(descs) == 0 {
+		return captureDisplayTarget{}, false
+	}
+	var pointer image.Point
+	if goos == "darwin" {
+		if macMouse == nil {
+			return captureDisplayTarget{}, false
 		}
-	}()
-	cursor := mygo.Screen.CursorScreenPoint()
-	disp := mygo.Screen.DisplayNearestPoint(cursor)
-	if disp.Bounds.Width <= 0 || disp.Bounds.Height <= 0 {
-		disp = mygo.Screen.PrimaryDisplay()
+		// 因为 MyGo macOS CursorScreenPoint 内部使用 math.Round 会将 1439.75 不可逆舍入为 1440，
+		// 所以 macOS 固定读取未舍入 NSEvent.mouseLocation 并按主屏高度经 math.Floor 转左上原点。
+		mx, my, ok := macMouse()
+		if !ok {
+			return captureDisplayTarget{}, false
+		}
+		pointer = screencap.AppKitMouseToTopLeft(mx, my, primaryDisplayHeight(descs))
+	} else {
+		if screenCursor == nil {
+			return captureDisplayTarget{}, false
+		}
+		cp := screenCursor()
+		pointer = image.Pt(cp.X, cp.Y)
 	}
-	if disp.Bounds.Width <= 0 || disp.Bounds.Height <= 0 {
+	resolved, ok := screencap.ResolveDisplayAt(descs, pointer)
+	if !ok || resolved.Bounds.Empty() {
 		return captureDisplayTarget{}, false
 	}
 	return captureDisplayTarget{
-		displayID: disp.ID,
-		bounds: image.Rect(
-			disp.Bounds.X,
-			disp.Bounds.Y,
-			disp.Bounds.X+disp.Bounds.Width,
-			disp.Bounds.Y+disp.Bounds.Height,
-		),
-		scale:     disp.ScaleFactor,
-		cursor:    image.Pt(cursor.X, cursor.Y),
-		hasCursor: true,
+		displayID: resolved.DisplayID,
+		bounds:    resolved.Bounds,
+		scale:     resolved.ScaleFactor,
+		cursor:    resolved.Cursor,
+		hasCursor: resolved.HasCursor,
 	}, true
+}
+
+func convertScreenDisplays(src []mygo.Display) []screencap.DisplayDesc {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]screencap.DisplayDesc, 0, len(src))
+	for _, d := range src {
+		bounds := image.Rect(
+			d.Bounds.X,
+			d.Bounds.Y,
+			d.Bounds.X+d.Bounds.Width,
+			d.Bounds.Y+d.Bounds.Height,
+		)
+		if bounds.Empty() {
+			continue
+		}
+		out = append(out, screencap.DisplayDesc{
+			ID:          d.ID,
+			Bounds:      bounds,
+			ScaleFactor: d.ScaleFactor,
+			Primary:     d.Primary,
+		})
+	}
+	return out
+}
+
+func primaryDisplayHeight(displays []screencap.DisplayDesc) float64 {
+	for _, d := range displays {
+		if d.Primary && d.Bounds.Dy() > 0 {
+			return float64(d.Bounds.Dy())
+		}
+	}
+	for _, d := range displays {
+		if d.Bounds.Dy() > 0 {
+			return float64(d.Bounds.Dy())
+		}
+	}
+	return 0
 }
 
 func buildNativeCaptureResult(

@@ -29,7 +29,7 @@ func BuildAnsweredBy(byLabel string) {
 		s.BorderWidth(1, 0, 0, 0), s.BorderColor(palLineSoft(pal)),
 	).Children(func() {
 		ui.Icon(icons.CornerDownLeft).Style(s.Width(11), s.Height(11), s.TextColor(palFaint(pal)), s.Shrink(0))
-		ui.Text(textFn).Style(s.FontSize(11.5), s.TextColor(palMuted(pal)), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+		ui.Text(textFn).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 	})
 }
 

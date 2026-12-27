@@ -112,7 +112,7 @@ func TestSidebarToggleTitleAndTabMonotonic(t *testing.T) {
 	m := locales.In("zh-Hans")
 	h := newHarness(t)
 	h.app.platformOS = "darwin"
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(mainChromeProfiles[0].bar)
 	h.tester.Resize(1240, 760)
@@ -124,7 +124,7 @@ func TestSidebarToggleTitleAndTabMonotonic(t *testing.T) {
 	h.app.sessions.OpenSession(s1.ID)
 	h.notifyAll()
 	h.applyUntil("会话加载", func() bool { v := h.app.Views[s1.ID]; return v != nil && !v.Loading })
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.setPanelOpen(false)
 	h.settle()
 
@@ -173,7 +173,7 @@ func TestSidebarToggleTitleAndTabMonotonic(t *testing.T) {
 
 	h.setPanelOpen(true)
 	panelframe.SetPanelMaximized(&h.app.panels.frame, true)
-	h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	h.syncLayoutSignals()
 	h.settle()
 	readTabPlus := func() (float32, bool) {
 		return findBtnUnclippedX(h.tester, m.PanelAddLabel())
@@ -229,7 +229,7 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 	m := locales.In("zh-Hans")
 	h := newHarness(t)
 	h.app.platformOS = "darwin"
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(mainChromeProfiles[0].bar)
 	h.tester.Resize(1240, 760)
@@ -241,10 +241,10 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 	h.app.sessions.OpenSession(s1.ID)
 	h.notifyAll()
 	h.applyUntil("会话加载", func() bool { v := h.app.Views[s1.ID]; return v != nil && !v.Loading })
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.setPanelOpen(false)
 	h.app.HostRuntime.Upd = state.UpdateState{}
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	h.settle()
 
 	stepUpd := func(label string, u state.UpdateState, capture bool) (envXs, pillXs []float32) {
@@ -262,7 +262,7 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 		}
 		rec(0)
 		h.app.HostRuntime.Upd = u
-		h.app.Signals.Notify(kit.DomainOverlays)
+		h.app.BumpUpd()
 		pumpHarnessUpdates(h)
 		h.tester.Frame()
 		rec(1)
@@ -299,7 +299,7 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 		d := dl
 		d.Downloaded = int64(pct) << 20
 		h.app.HostRuntime.Upd = d
-		h.app.Signals.Notify(kit.DomainOverlays)
+		h.app.BumpUpd()
 		pumpHarnessUpdates(h)
 		h.tester.Frame()
 		r, ok := findUpdatePillBounds(h.tester)
@@ -313,7 +313,7 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 	d100 := dl
 	d100.Downloaded = 100 << 20
 	h.app.HostRuntime.Upd = d100
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	pumpHarnessUpdates(h)
 	h.tester.Frame()
 	if r, ok := findUpdatePillBounds(h.tester); !ok || math.Abs(float64(r.X-baseRect.X)) > 0.5 || math.Abs(float64(r.W-baseRect.W)) > 0.5 {
@@ -332,10 +332,10 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 
 	// 从「重启后更新」消失时，淡出收缩期间胶囊文案必须保持「重启后更新」，不得闪回默认「更新 v」。
 	h.app.HostRuntime.Upd = rd
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	h.settle()
 	h.app.HostRuntime.Upd = state.UpdateState{}
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	for i := 1; i <= 15; i++ {
 		pumpHarnessUpdates(h)
 		h.tester.Frame()
@@ -352,7 +352,7 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 
 	// 切换页面和开合面板时不得重播更新按钮宽度过渡。
 	h.app.HostRuntime.Upd = avail
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	h.settle()
 	steadyRect, ok := findUpdatePillBounds(h.tester)
 	if !ok {
@@ -375,16 +375,16 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 	h.settle()
 
 	// 关闭动效时更新按钮出现、消失直接到位。
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.app.HostRuntime.Upd = state.UpdateState{}
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	pumpHarnessUpdates(h)
 	h.tester.Frame()
 	if _, ok := findUpdatePillBounds(h.tester); ok {
 		t.Fatal("关闭动效时更新胶囊消失应直接到位")
 	}
 	h.app.HostRuntime.Upd = avail
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	pumpHarnessUpdates(h)
 	h.tester.Frame()
 	if r, ok := findUpdatePillBounds(h.tester); !ok || math.Abs(float64(r.W-steadyRect.W)) > 0.5 {
@@ -418,7 +418,7 @@ func TestPanelMaximizeTopRowPillAndEnvSmooth(t *testing.T) {
 	m := locales.In("zh-Hans")
 	h := newHarness(t)
 	h.app.platformOS = "darwin"
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(mainChromeProfiles[0].bar)
 	h.tester.Resize(1240, 760)
@@ -430,10 +430,11 @@ func TestPanelMaximizeTopRowPillAndEnvSmooth(t *testing.T) {
 	h.app.sessions.OpenSession(s1.ID)
 	h.notifyAll()
 	h.applyUntil("会话加载", func() bool { v := h.app.Views[s1.ID]; return v != nil && !v.Loading })
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
 	h.setPanelOpen(true)
-	h.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel, kit.DomainLayout)
+	h.app.BumpUpd()
+	h.notifyWithLayout()
 	h.settle()
 
 	runMax := func(label string, target bool, midReverse bool, capture bool) {
@@ -452,7 +453,7 @@ func TestPanelMaximizeTopRowPillAndEnvSmooth(t *testing.T) {
 		}
 		setMax := func(v bool) {
 			panelframe.SetPanelMaximized(&h.app.panels.frame, v)
-			h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+			h.syncLayoutSignals()
 		}
 		rec(0)
 		setMax(target)
@@ -527,17 +528,19 @@ func TestGroupPagePanelMaximizeFrozenBodyAndHeader(t *testing.T) {
 	m := locales.In("zh-Hans")
 	h := newHarness(t)
 	h.app.platformOS = "darwin"
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(mainChromeProfiles[0].bar)
 	h.tester.Resize(1240, 760)
 	h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
+	h.app.BumpUpd()
 	h.settle()
 
 	_, _, groupAName, _, _, _ := seedBotsTwoGroups(t, h)
 	h.app.actions.OpenRailPage(botsPageSurface)
-	h.app.SidebarOpen = true
-	h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+	h.app.SetSidebarOpen(true)
+	h.syncLayoutSignals()
+	h.app.SidebarSignals().BumpShortcuts()
 	h.applyUntil("群 A 出现", func() bool {
 		h.tester.Frame()
 		return h.tester.HasText(groupAName)
@@ -552,7 +555,7 @@ func TestGroupPagePanelMaximizeFrozenBodyAndHeader(t *testing.T) {
 		return okGear && okToggle && h.tester.HasText(m.BotsGroupPlaceholder(groupAName))
 	})
 	h.setPanelOpen(true)
-	h.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel, kit.DomainLayout)
+	h.notifyWithLayout()
 	h.settle()
 
 	baseTopTitle, ok := findUnclippedTextInArea(h.tester, groupAName, 0, kit.MainToolbarHeight)
@@ -600,7 +603,7 @@ func TestGroupPagePanelMaximizeFrozenBodyAndHeader(t *testing.T) {
 		}
 		rec(0)
 		panelframe.SetPanelMaximized(&h.app.panels.frame, target)
-		h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+		h.syncLayoutSignals()
 		for i := 1; i <= 40; i++ {
 			pumpHarnessUpdates(h)
 			h.tester.Frame()
@@ -623,7 +626,7 @@ func TestMacFullscreenNavButtonsSmooth(t *testing.T) {
 	// 1. 启动第一帧即直接到位（全屏下 NavStartX = 12，不做从 82 滑入的动画）。
 	hFS := newHarness(t)
 	hFS.app.platformOS = "darwin"
-	hFS.app.Prefs.ReduceMotion = "off"
+	hFS.app.Prefs.SetReduceMotion("off")
 	hFS.tester.SetLocale("zh-Hans")
 	hFS.tester.SetTitleBar(ui.TitleBar{})
 	hFS.tester.Resize(1240, 760)
@@ -635,7 +638,7 @@ func TestMacFullscreenNavButtonsSmooth(t *testing.T) {
 	// 2. 侧栏收起状态下进出全屏：左上四按钮与标题同步在 200ms 内平滑移动、无重叠、不反转。
 	h := newHarness(t)
 	h.app.platformOS = "darwin"
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.SetLocale("zh-Hans")
 	h.tester.SetTitleBar(mainChromeProfiles[0].bar)
 	h.tester.Resize(1240, 760)
@@ -647,7 +650,7 @@ func TestMacFullscreenNavButtonsSmooth(t *testing.T) {
 	h.app.sessions.OpenSession(s1.ID)
 	h.notifyAll()
 	h.applyUntil("会话加载", func() bool { v := h.app.Views[s1.ID]; return v != nil && !v.Loading })
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.setPanelOpen(false)
 	h.settle()
 
@@ -700,8 +703,8 @@ func TestMacFullscreenNavButtonsSmooth(t *testing.T) {
 	runFS("exit", mainChromeProfiles[0].bar, 82)
 
 	// 3. 关掉动效时直接到位。
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Signals.Notify(kit.DomainSettings, kit.DomainLayout)
+	h.app.Prefs.SetReduceMotion("on")
+	h.syncLayoutSignals()
 	h.settle()
 	h.tester.SetTitleBar(ui.TitleBar{})
 	h.tester.Frame()

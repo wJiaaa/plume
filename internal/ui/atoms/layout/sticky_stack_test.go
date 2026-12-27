@@ -131,8 +131,7 @@ func TestTwoLevelStickyControllerSyncPreservesPairBeforeLayout(t *testing.T) {
 	sticky.Pair.Set(wantPair)
 	sticky.TopClear.Set(60)
 
-	// 模拟树刚重建并登记尚未经历首次布局（Bounds.H == 0）的新分组头，当帧 Sync 不应清空已吸顶状态。
-	sticky.ResetEntries()
+	// 模拟新挂载分区尚未经历首次布局（Bounds.H == 0），当帧 Sync 不应清空已吸顶状态。
 	sticky.RegisterL1("projects", ui.Element{}, ui.Element{}, 28, func() bool { return true })
 	sticky.Sync()
 	if got := sticky.Pair.Peek(); got != wantPair {
@@ -142,8 +141,8 @@ func TestTwoLevelStickyControllerSyncPreservesPairBeforeLayout(t *testing.T) {
 		t.Fatalf("未布局新节点当帧 Sync 清空了 TopClear：got=%.1f want=60", got)
 	}
 
-	// 真清空全部条目（空列表态）时应立即清零吸顶状态。
-	sticky.ResetEntries()
+	// 注销全部条目（空列表态）时应立即清零吸顶状态。
+	sticky.UnregisterL1("projects", ui.Element{})
 	sticky.Sync()
 	if got := sticky.Pair.Peek(); got != (StickyPair{}) || sticky.TopClear.Peek() != 0 {
 		t.Fatalf("清空所有分组条目后应清零吸顶状态：pair=%+v topClear=%.1f", got, sticky.TopClear.Peek())
@@ -178,5 +177,47 @@ func TestTwoLevelStickyControllerRegisterAndUnregisterL1(t *testing.T) {
 	sticky.UnregisterL1("g1", wrap2)
 	if len(sticky.l1Entries) != 0 {
 		t.Fatalf("匹配句柄注销后应清空登记项，实际=%d", len(sticky.l1Entries))
+	}
+}
+
+func TestTwoLevelStickyControllerRegisterUnregisterAndDynamicHasNextL2(t *testing.T) {
+	scroll := ui.NewScrollState()
+	var sticky *TwoLevelStickyController
+	var head1, wrap1, head2, wrap2 ui.Element
+	tester := ui.NewTester(func() {
+		sticky = NewTwoLevelStickyController(scroll, nil)
+		head1 = ui.Box().Key("l2-h1").Style(s.Width(100), s.Height(32))
+		wrap1 = ui.Box().Key("l2-w1").Style(s.Width(100), s.Height(120))
+		head2 = ui.Box().Key("l2-h2").Style(s.Width(100), s.Height(32))
+		wrap2 = ui.Box().Key("l2-w2").Style(s.Width(100), s.Height(160))
+	}, 200, 300)
+	tester.Frame()
+
+	hasNext := true
+	sticky.RegisterL2("projects", "p1", head1, wrap1, 32, func() bool { return true }, func() bool { return hasNext })
+	sticky.RegisterL2("projects", "p1", head2, wrap2, 32, func() bool { return true }, func() bool { return hasNext })
+	if len(sticky.l2Entries) != 1 || sticky.l2Entries[0].wrapEl != wrap2 {
+		t.Fatalf("同 (parentID, id) 重复登记 L2 应原地更新句柄，实际=%d wrapMatch=%v", len(sticky.l2Entries), len(sticky.l2Entries) == 1 && sticky.l2Entries[0].wrapEl == wrap2)
+	}
+
+	bands := snapshotStickyEntries(sticky.l2Entries)
+	if len(bands) != 1 || !bands[0].HasNextL2 {
+		t.Fatalf("初始动态 hasNext 应为 true，got=%+v", bands)
+	}
+	hasNext = false
+	bands = snapshotStickyEntries(sticky.l2Entries)
+	if len(bands) != 1 || bands[0].HasNextL2 {
+		t.Fatalf("顺序变更后动态 hasNext 应即时反映为 false，got=%+v", bands)
+	}
+
+	// 旧句柄清理不应误删已更新的新句柄。
+	sticky.UnregisterL2("projects", "p1", wrap1)
+	if len(sticky.l2Entries) != 1 {
+		t.Fatalf("不匹配句柄注销 L2 不应移除新项，实际=%d", len(sticky.l2Entries))
+	}
+
+	sticky.UnregisterL2("projects", "p1", wrap2)
+	if len(sticky.l2Entries) != 0 {
+		t.Fatalf("匹配句柄注销 L2 后应清空登记项，实际=%d", len(sticky.l2Entries))
 	}
 }

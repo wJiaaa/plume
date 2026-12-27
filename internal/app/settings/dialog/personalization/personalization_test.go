@@ -29,19 +29,19 @@ func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
 func TestPersonalizationPageAndEditorDraftLifecycle(t *testing.T) {
 	store := prompt.NewPresetStore(t.TempDir(), nil)
 	st := NewState()
-	savedInst := ""
-	selectedTone := prompt.ToneFriendly
+	savedInstSig := ui.NewSignal("")
+	selectedToneSig := ui.NewSignal(prompt.ToneFriendly)
 
 	host := Host{
-		GlobalInstructions: "",
-		Tone:               selectedTone,
-		Reduced:            true,
-		LoadPresets:        func() prompt.PresetsView { return store.View() },
+		ReadGlobalInstructions: savedInstSig.Get,
+		ReadTone:               selectedToneSig.Get,
+		Reduced:                true,
+		LoadPresets:            func() prompt.PresetsView { return store.View() },
 		SaveInstructions: func(text string) error {
-			savedInst = text
+			savedInstSig.Set(text)
 			return nil
 		},
-		SelectTone:   func(tn prompt.Tone) { selectedTone = tn },
+		SelectTone:   func(tn prompt.Tone) { selectedToneSig.Set(tn) },
 		SelectPreset: func(id string) error { return store.Select(id) },
 		SavePreset:   func(in prompt.SavePresetInput) (prompt.PresetItem, error) { return store.Save(in) },
 		ResetPreset:  func(id string) error { return store.Reset(id) },
@@ -52,11 +52,13 @@ func TestPersonalizationPageAndEditorDraftLifecycle(t *testing.T) {
 	p := theme.Compute(false, s.Hex("#3B82F6"), 0)
 
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			BuildPage(m, st, host)
-			BuildOverlays(m, st, host)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildPage(st, host)
+		BuildOverlays(st, host)
 	}, 800, 720)
+	defer tester.Close()
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
 
 	tester.Frame()
 	if !st.PresetsLoaded || len(st.PresetsView.Presets) != 2 {
@@ -77,7 +79,7 @@ func TestPersonalizationPageAndEditorDraftLifecycle(t *testing.T) {
 	st.closeEditor()
 	tester.Frame()
 
-	st.OpenNewEditor(m.PromptPresetNewTitle())
+	st.OpenNewEditor()
 	if st.Editor.Name != "My Custom" || st.Editor.Identity != "You are My Custom Agent." {
 		t.Fatalf("重开同一新建弹窗应恢复未保存草稿，got=%+v", st.Editor)
 	}
@@ -107,8 +109,8 @@ func TestPersonalizationPageAndEditorDraftLifecycle(t *testing.T) {
 		t.Fatalf("点击保存指令失败: %v", err)
 	}
 	tester.Frame()
-	if savedInst != "Always reply concisely." {
-		t.Fatalf("SaveInstructions 未写入期望值，got=%q", savedInst)
+	if savedInstSig.Peek() != "Always reply concisely." {
+		t.Fatalf("SaveInstructions 未写入期望值，got=%q", savedInstSig.Peek())
 	}
 	if !tester.HasText(m.CommonSaved()) {
 		t.Fatalf("保存后应展示已保存反馈 %q，实际=%q", m.CommonSaved(), tester.Texts())
@@ -131,8 +133,8 @@ func TestPersonalizationPageAndEditorDraftLifecycle(t *testing.T) {
 		t.Fatalf("选择精炼语气失败: %v", err)
 	}
 	tester.Frame()
-	if st.ToneMenuOpen || selectedTone != prompt.ToneConcise {
-		t.Fatalf("选择语气后状态异常：open=%v tone=%q", st.ToneMenuOpen, selectedTone)
+	if st.ToneMenuOpen || selectedToneSig.Peek() != prompt.ToneConcise {
+		t.Fatalf("选择语气后状态异常：open=%v tone=%q", st.ToneMenuOpen, selectedToneSig.Peek())
 	}
 
 	assertNoReactiveIssues(t, tester)
@@ -142,7 +144,7 @@ func TestPersonalizationEditorScrollsAndKeepsFooterVisibleInShortViewport(t *tes
 	store := prompt.NewPresetStore(t.TempDir(), nil)
 	st := NewState()
 	host := Host{
-		Tone:         prompt.ToneFriendly,
+		ReadTone:     func() prompt.Tone { return prompt.ToneFriendly },
 		Reduced:      true,
 		LoadPresets:  func() prompt.PresetsView { return store.View() },
 		SavePreset:   func(in prompt.SavePresetInput) (prompt.PresetItem, error) { return store.Save(in) },
@@ -155,14 +157,16 @@ func TestPersonalizationEditorScrollsAndKeepsFooterVisibleInShortViewport(t *tes
 	// 440px 矮视口下打开 640px 预设编辑弹窗：中间表单必须包在滚动容器内，底栏保存/取消按钮保持在视口内可见可点击。
 	const vpH = 440
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			BuildPage(m, st, host)
-			BuildOverlays(m, st, host)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildPage(st, host)
+		BuildOverlays(st, host)
 	}, 720, vpH)
+	defer tester.Close()
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
 
 	tester.Frame()
-	st.OpenNewEditor(m.PromptPresetNewTitle())
+	st.OpenNewEditor()
 	tester.Frame()
 
 	_, hasCancel := tester.Find(m.CommonCancel())
@@ -187,7 +191,7 @@ func TestPersonalizationToneSelectMenuOverlayLifecycle(t *testing.T) {
 	store := prompt.NewPresetStore(t.TempDir(), nil)
 	st := NewState()
 	host := Host{
-		Tone:        prompt.ToneFriendly,
+		ReadTone:    func() prompt.Tone { return prompt.ToneFriendly },
 		Reduced:     true,
 		LoadPresets: func() prompt.PresetsView { return store.View() },
 	}
@@ -195,12 +199,13 @@ func TestPersonalizationToneSelectMenuOverlayLifecycle(t *testing.T) {
 	p := theme.Compute(false, s.Hex("#3B82F6"), 0)
 
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			BuildPage(m, st, host)
-			BuildOverlays(m, st, host)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildPage(st, host)
+		BuildOverlays(st, host)
 	}, 800, 720)
 	defer tester.Close()
+	defer tester.SetLocale("")
+	tester.SetLocale("zh-Hans")
 
 	tester.Frame()
 	if err := tester.Click(m.PersonalizationToneTitle()); err != nil {

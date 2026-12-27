@@ -10,25 +10,10 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// CanonicalHex 转发 theme.CanonicalHex，保持调用方兼容。
-func CanonicalHex(text string) (string, bool) {
-	return theme.CanonicalHex(text)
-}
-
-// ColorToHex 转发 theme.ColorToHex，保持调用方兼容。
-func ColorToHex(col s.Color) string {
-	return theme.ColorToHex(col)
-}
-
-// ContrastingHexInk 转发 theme.ContrastingHexInk，保持调用方兼容。
-func ContrastingHexInk(hex string) s.Color {
-	return theme.ContrastingHexInk(hex)
-}
-
 // ColorFieldSpec 描述颜色输入控件的配置与交互回调。
 type ColorFieldSpec struct {
 	Key         string
-	Label       string
+	Label       func() string
 	Value       *ui.Signal[string] // 目标 Hex 颜色值信号，如 "#339CFF"
 	Width       float32
 	ReadOnly    bool
@@ -37,7 +22,7 @@ type ColorFieldSpec struct {
 }
 
 func displayHex(raw string) string {
-	if norm, ok := CanonicalHex(raw); ok {
+	if norm, ok := theme.CanonicalHex(raw); ok {
 		return norm
 	}
 	return raw
@@ -66,7 +51,7 @@ func ColorField(spec ColorFieldSpec) (box, trigger ui.Element) {
 		if disp == lastSynced {
 			return
 		}
-		curNorm, curOK := CanonicalHex(draft.Peek())
+		curNorm, curOK := theme.CanonicalHex(draft.Peek())
 		if !focused || (curOK && curNorm == lastSynced) {
 			draft.Set(disp)
 		}
@@ -79,7 +64,7 @@ func ColorField(spec ColorFieldSpec) (box, trigger ui.Element) {
 	}
 
 	validMemo := ui.NewMemo(func() bool {
-		_, ok := CanonicalHex(draft.Get())
+		_, ok := theme.CanonicalHex(draft.Get())
 		return ok
 	})
 	swatchColor := ui.NewMemo(func() s.Color {
@@ -128,10 +113,15 @@ func ColorField(spec ColorFieldSpec) (box, trigger ui.Element) {
 		if canPick {
 			onPick = spec.OnPickClick
 		}
-		swatchLabel := spec.Label + " color"
+		labelText := func() string {
+			if spec.Label != nil {
+				return spec.Label()
+			}
+			return ""
+		}
 		trigger = primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key:        spec.Key + "-swatch",
-			Label:      func() string { return swatchLabel },
+			Label:      func() string { return labelText() + " color" },
 			Tone:       primitive.ToneBare,
 			Radius:     primitive.RadiusXS,
 			Width:      18,
@@ -153,7 +143,7 @@ func ColorField(spec ColorFieldSpec) (box, trigger ui.Element) {
 			if spec.ReadOnly {
 				return
 			}
-			if norm, ok := CanonicalHex(draft.Peek()); ok && norm != lastSynced {
+			if norm, ok := theme.CanonicalHex(draft.Peek()); ok && norm != lastSynced {
 				lastSynced = norm
 				val.Set(norm)
 				if spec.OnChange != nil {
@@ -165,7 +155,7 @@ func ColorField(spec ColorFieldSpec) (box, trigger ui.Element) {
 			if k.Key != ui.KeyEnter {
 				return false
 			}
-			if norm, ok := CanonicalHex(k.Text()); ok {
+			if norm, ok := theme.CanonicalHex(k.Text()); ok {
 				draft.Set(norm)
 				k.SetText(norm)
 				if !spec.ReadOnly && norm != lastSynced {
@@ -184,7 +174,7 @@ func ColorField(spec ColorFieldSpec) (box, trigger ui.Element) {
 		})
 
 		input := ti.Key(spec.Key).
-			Label(spec.Label).
+			Label(labelText).
 			Style(
 				s.Font("monospace"), s.FontSize(theme.FontSmall),
 				s.TextColor(func() s.Color {
@@ -201,7 +191,7 @@ func ColorField(spec ColorFieldSpec) (box, trigger ui.Element) {
 		input.OnFocus(func(in bool) {
 			focused = in
 			if !in {
-				if norm, ok := CanonicalHex(draft.Peek()); ok {
+				if norm, ok := theme.CanonicalHex(draft.Peek()); ok {
 					lastSynced = norm
 					draft.Set(norm)
 				} else {

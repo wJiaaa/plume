@@ -101,14 +101,11 @@ func TestSessionClosedPreservesOfferAndLinksWhileDeletedCleansUp(t *testing.T) {
 		mu          sync.Mutex
 		offerEvents []string
 	)
-	var svc *spawnService
-	srv, _ := newServerWithOptions(
-		pluginapi.Identity{ID: PluginID},
-		func(s *spawnService) { svc = s },
-		withOfferPendingHook(func(o PendingOffer) {
+	srv, svc := newTestServer(t, func(s *spawnService) {
+		s.onOfferPending = func(o PendingOffer) {
 			offerReady <- o
-		}),
-	)
+		}
+	})
 
 	h := plugintest.New(t, srv,
 		plugintest.WithAllCapabilities(),
@@ -221,8 +218,7 @@ func TestSessionClosedPreservesOfferAndLinksWhileDeletedCleansUp(t *testing.T) {
 }
 
 func TestTurnLimitResetOptionsArchiveHistoryRecoveryEnvAndCmdK(t *testing.T) {
-	var svc *spawnService
-	srv, _ := newServerWithOptions(pluginapi.Identity{ID: PluginID}, func(s *spawnService) { svc = s })
+	srv, svc := newTestServer(t, nil)
 
 	// 构造历史消息：1 条待恢复 spawn_session、1 条被 dismiss_task 撤回的提案，以及 18 条 ForkedFrom 关联会话。
 	histMsgs := []map[string]any{
@@ -510,8 +506,7 @@ func TestTurnLimitResetOptionsArchiveHistoryRecoveryEnvAndCmdK(t *testing.T) {
 }
 
 func TestFetchAllHistoryMessagesPaginatesPast25Pages(t *testing.T) {
-	var svc *spawnService
-	srv, _ := newServerWithOptions(pluginapi.Identity{ID: PluginID}, func(s *spawnService) { svc = s })
+	srv, svc := newTestServer(t, nil)
 
 	const totalPages = 27
 	var (

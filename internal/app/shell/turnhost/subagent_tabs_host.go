@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/egoist/mygo/ui"
+
 	deskwin "plume/internal/app/desktop/windows"
 	panelfiles "plume/internal/app/panel/files"
 	panelframe "plume/internal/app/panel/frame"
@@ -14,7 +16,6 @@ import (
 	panelterminal "plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/delivery"
@@ -109,9 +110,17 @@ func resolveSubagentTabParentSession(a *state.App, ctrl *panelframe.Controller, 
 	if parentSID == "" && a != nil {
 		parentSID = strings.TrimSpace(a.ActiveSessionID())
 	}
-	if a != nil && parentSID != "" && tabKey != "" && a.Prefs.PanelSessions != nil {
-		if saved, ok := a.Prefs.PanelSessions[parentSID]; ok {
-			for _, st := range saved.Tabs {
+	if a != nil && parentSID != "" && tabKey != "" {
+		type savedPanelRes struct {
+			saved state.SavedPanelState
+			ok    bool
+		}
+		res := ui.Untrack(func() savedPanelRes {
+			saved, ok := a.Prefs.PanelSession(parentSID)
+			return savedPanelRes{saved: saved, ok: ok}
+		})
+		if res.ok {
+			for _, st := range res.saved.Tabs {
 				if strings.TrimSpace(st.Key) == tabKey && strings.TrimSpace(st.Title) != "" {
 					savedTitle = strings.TrimSpace(st.Title)
 					break
@@ -321,7 +330,8 @@ func OpenSubagentTask(
 			binder.ClearManualClosed(sid)
 		}
 	}
-	a.Signals.Notify(kit.DomainPanel, kit.DomainPlugins)
+	a.PluginsSignals().BumpUIMount()
+	a.PanelSignals().BumpFrame()
 	return ref, tid, true
 }
 
@@ -372,7 +382,8 @@ func ToggleSubagentPanel(
 			if toggleShortcut != nil {
 				toggleShortcut(kind)
 			}
-			a.Signals.Notify(kit.DomainPanel, kit.DomainPlugins)
+			a.PluginsSignals().BumpUIMount()
+			a.PanelSignals().BumpFrame()
 			return
 		}
 	}
@@ -399,7 +410,8 @@ func ToggleSubagentPanel(
 		if binder != nil && tid != "" {
 			binder.BindTab(existing.ID, sid, tid)
 		}
-		a.Signals.Notify(kit.DomainPanel, kit.DomainPlugins)
+		a.PluginsSignals().BumpUIMount()
+		a.PanelSignals().BumpFrame()
 		return
 	}
 	if sid == "" {

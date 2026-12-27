@@ -44,14 +44,14 @@ const (
 // 用户上滚立即脱离跟随、滚回底部恢复；正文经 reactive Spans 原位刷新，流式期间零销毁重建、零抖动。
 func (a *view) buildLiveOutputBox(key string, tc *state.ToolCallEntry, codeFont string, codeSize float32, pal ui.Reader[theme.Palette]) {
 	liveLenMemo := ui.NewMemo(func() int {
-		_ = a.app.Signals.Watch(kit.DomainChat)
+		_ = tc.WatchDeltaRev()
 		return len(tc.LiveOutput)
 	})
 	ui.Show(func() bool { return liveLenMemo.Get() > 0 }, func() {
 		ui.Column().Key(key).Style(
 			s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
 			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RBtn), s.BorderColor(codeview.CardBorder(cur)), s.Background(codeview.CardSurface(cur, nil)))
+				return s.Of(s.Radius(cur.RBtn), s.BorderColor(codeview.CardBorder(cur)), s.Background(codeview.CardSurface(cur)))
 			}),
 		).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(28), s.Padding(0, 6, 0, 10), s.Align(s.Center)).Children(func() {
@@ -94,7 +94,7 @@ func (a *view) buildLiveOutputScroll(key string, tc *state.ToolCallEntry, codeFo
 		OnUserDrag: func() { followOn.Set(false) },
 	}, func() {
 		liveLenMemo := ui.NewMemo(func() int {
-			_ = a.app.Signals.Watch(kit.DomainChat)
+			_ = tc.WatchDeltaRev()
 			return len(tc.LiveOutput)
 		})
 		// ui.Watch 挂载期会以 (initVal, zero) 同步触发一次，Post 延帧后执行对空内容无害。
@@ -111,7 +111,7 @@ func (a *view) buildLiveOutputScroll(key string, tc *state.ToolCallEntry, codeFo
 		cacheAnimating := false
 		haveCache := false
 		ui.Spans(func() []ui.Span {
-			_ = a.app.Signals.Watch(kit.DomainChat)
+			_ = tc.WatchDeltaRev()
 			cur := pal.Get()
 			raw := tc.LiveOutput
 			tail := raw
@@ -139,16 +139,23 @@ func (a *view) buildLiveOutputScroll(key string, tc *state.ToolCallEntry, codeFo
 	})
 }
 
-func (a *view) buildToolCallDetail(sessionID, itemKey string, tc *state.ToolCallEntry, cwd string) {
+func (a *view) buildToolCallDetail(sv *state.SessionView, sessionID, itemKey string, tc *state.ToolCallEntry, cwd string) {
 	c, pal := ui.Current(), theme.Reader()
-	codeFont, codeSize := a.app.ResolvedCodeFont(), max(float32(11.5), a.app.Prefs.CodeFontSizeValue()-1)
+	codeFont, codeSize := ui.Untrack(a.app.ResolvedCodeFont), max(float32(11.5), ui.Untrack(a.app.Prefs.CodeFontSizeValue)-1)
 	reduced := a.app.ReduceMotion() || ui.Untrack(theme.ReducedOf(pal))
 	const maxOutputRunes = 20000
 
 	// 移出 liveLen 避免流式每块实时输出销毁重建整个卡片；正文通过 ui.Text(func() string) 原地更新。
 	// 将 c.Locale() 纳入 snapMemo，确保展开态详情与标签随语言往返原位刷新且不在挂载体读语言。
 	snapMemo := ui.NewMemo(func() toolDetailSnap {
-		_, bgSt := a.app.Signals.Watch(kit.DomainChat), ""
+		if sig := a.app.ViewSignal(sessionID, sv); sig != nil {
+			_, _ = sig.WatchMessages(), sig.WatchRunning()
+		}
+		_ = a.app.BgJobsAndWakeupsRev()
+		if !tc.Done {
+			_ = tc.WatchDeltaRev()
+		}
+		bgSt := ""
 		if bg, ok := a.bgJobSnapshotForCall(sessionID, tc); ok {
 			bgSt = string(bg.Status)
 		}
@@ -166,7 +173,7 @@ func (a *view) buildToolCallDetail(sessionID, itemKey string, tc *state.ToolCall
 		ui.DynamicOn(snapMemo.Get, func(sn toolDetailSnap) {
 			m, lb := locales.In(sn.locale), codeviewLabelsForLocale(sn.locale)
 			curP, rawInput := pal.Peek(), tc.EffectiveInput()
-			codeTheme := chatmd.ReplyMarkdownTheme(a.app, curP).CodeColors
+			codeTheme := ui.Untrack(func() *editor.Theme { return chatmd.ReplyMarkdownTheme(a.app, curP).CodeColors })
 			if sn.hasDiff {
 				a.buildToolDiffCard(itemKey, tc, cwd, codeFont, codeSize, m, pal)
 				return
@@ -224,27 +231,39 @@ func (a *view) buildToolCallDetail(sessionID, itemKey string, tc *state.ToolCall
 
 func (a *view) editorCardStyle(pal ui.Reader[theme.Palette]) s.Attr {
 	return theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-		bg := chatmd.PlumeEditorTheme(a.app, cur, codeview.CardSurface(cur, nil)).Background
+		bg := chatmd.PlumeEditorTheme(a.app, cur, codeview.CardSurface(cur)).Background
 		return s.Of(s.Radius(cur.RBtn), s.BorderColor(codeview.CardBorder(cur)), s.Background(bg))
 	})
 }
 
 func (a *view) buildToolDiffCard(itemKey string, tc *state.ToolCallEntry, cwd, codeFont string, codeSize float32, m locales.Messages, pal ui.Reader[theme.Palette]) {
-	if tc.DiffState == nil {
-		tc.DiffState, tc.DiffFits, tc.DiffTruncated = buildInlineDiffStateWithClamp(tc.DiffPath, tc.DiffOld, tc.DiffNew)
+	if tc.DiffDoc == nil {
+		tc.DiffDoc, tc.DiffFits, tc.DiffTruncated = buildInlineDiffDocWithClamp(tc.DiffPath, tc.DiffOld, tc.DiffNew)
 	}
+	ds := newInlineDiffState(tc.DiffDoc)
 	applyDiffTheme := func(cur theme.Palette) {
-		tc.DiffState.Indicators = a.app.Prefs.DiffIndicators()
-		tc.DiffState.Theme = chatmd.PlumeEditorTheme(a.app, cur, codeview.CardSurface(cur, nil))
-		tc.DiffState.Font = editor.Font{Family: codeFont, Size: codeSize}
-		tc.DiffState.LineHeight = a.app.Prefs.CodeLineHeightValue()
+		ds.Indicators = a.app.Prefs.DiffIndicators()
+		ds.Theme = chatmd.PlumeEditorTheme(a.app, cur, codeview.CardSurface(cur))
+		ds.Font = editor.Font{Family: codeFont, Size: codeSize}
+		ds.LineHeight = a.app.Prefs.CodeLineHeightValue()
 	}
-	applyDiffTheme(pal.Peek())
-	ds := kit.AcquireDiffState(itemKey, tc.DiffState)
+	ui.Untrack(func() struct{} {
+		applyDiffTheme(pal.Peek())
+		return struct{}{}
+	})
 	if theme.IsBound() {
-		ui.Watch(pal.Get, func(cur, _ theme.Palette) {
-			applyDiffTheme(cur)
-			ds.Theme = tc.DiffState.Theme
+		// 因为 StaticReader / ThemedBox 作用域内色板静态不可变，所以通过 theme.WatchOn 跳过无效 Watch 避免 StaticEffects；
+		// 同时跳过 ui.Watch 挂载期首帧同步回调，避免重复计算 PlumeEditorTheme 与多余 Refresh()。
+		firstSync := true
+		theme.WatchOn(pal, func(cur, _ theme.Palette) {
+			if firstSync {
+				firstSync = false
+				return
+			}
+			ui.Untrack(func() struct{} {
+				applyDiffTheme(cur)
+				return struct{}{}
+			})
 			ds.Refresh()
 		})
 	}
@@ -281,55 +300,71 @@ func (a *view) tryBuildToolReadCard(
 	if !tc.Done || tc.IsError || tc.Result == "" {
 		return false
 	}
+	const readPreviewLines = 16
 	if !tc.ReadEdParsed {
 		tc.ReadEdParsed = true
 		if code, _, note, ok := ParseReadToolOutput(tc.Result); ok {
 			buf := editor.NewBuffer(code)
-			if lang := editor.LanguageFor(filepath.Base(resolved)); lang != nil {
+			lang := editor.LanguageFor(filepath.Base(resolved))
+			if lang != nil {
 				buf.SetLanguage(lang)
 			}
 			tc.ReadEdFits = true
 			tc.ReadEdTailNote = note
-			tc.ReadEdState = &editor.State{
-				Buffer: buf, ReadOnly: true, SoftWrap: true, LineNumbers: editor.LineNumbersOn,
-				NoFolding: true, NoActiveLine: true, NoScrollPastEnd: true, FitContent: true,
+			tc.ReadEdBuf = buf
+			if buf.LineCount() > readPreviewLines {
+				lines := strings.SplitN(code, "\n", readPreviewLines+1)
+				prevBuf := editor.NewBuffer(strings.Join(lines[:min(readPreviewLines, len(lines))], "\n"))
+				if lang != nil {
+					prevBuf.SetLanguage(lang)
+				}
+				tc.ReadPreviewBuf = prevBuf
 			}
 		}
 	}
-	if tc.ReadEdState == nil {
+	if tc.ReadEdBuf == nil {
 		if resolved != "" {
 			a.buildToolPathHeader(itemKey+"-readpath", kit.RelativeDisplayPath(cwd, resolved), resolved, m)
 		}
 		return false
 	}
 	curPal := pal.Peek()
-	tc.ReadEdState.Theme = chatmd.PlumeEditorTheme(a.app, curPal, codeview.CardSurface(curPal, nil))
-	tc.ReadEdState.Font = editor.Font{Family: codeFont, Size: codeSize}
-	tc.ReadEdState.LineHeight = a.app.Prefs.CodeLineHeightValue()
+	var initTheme *editor.Theme
+	var lineH float32
+	ui.Untrack(func() struct{} {
+		initTheme = chatmd.PlumeEditorTheme(a.app, curPal, codeview.CardSurface(curPal))
+		lineH = a.app.Prefs.CodeLineHeightValue()
+		return struct{}{}
+	})
+	edFont := editor.Font{Family: codeFont, Size: codeSize}
+	newReadState := func(buf *editor.Buffer) *editor.State {
+		return &editor.State{
+			Buffer: buf, ReadOnly: true, SoftWrap: true, LineNumbers: editor.LineNumbersOn,
+			NoFolding: true, NoActiveLine: true, NoScrollPastEnd: true, FitContent: true,
+			Theme: initTheme, Font: edFont, LineHeight: lineH,
+		}
+	}
 
-	const readPreviewLines = 16
-	totalLines := tc.ReadEdState.Buffer.LineCount()
-	canFold := totalLines > readPreviewLines
+	fullState := newReadState(tc.ReadEdBuf)
+	totalLines := tc.ReadEdBuf.LineCount()
+	canFold := totalLines > readPreviewLines && tc.ReadPreviewBuf != nil
 	readExpanded := ui.NewSignal(false)
 	var previewState *editor.State
 	if canFold {
-		lines := strings.SplitN(tc.ReadEdState.Buffer.String(), "\n", readPreviewLines+1)
-		buf := editor.NewBuffer(strings.Join(lines[:min(readPreviewLines, len(lines))], "\n"))
-		if lang := editor.LanguageFor(filepath.Base(resolved)); lang != nil {
-			buf.SetLanguage(lang)
-		}
-		previewState = &editor.State{
-			Buffer: buf, ReadOnly: true, SoftWrap: true, LineNumbers: editor.LineNumbersOn,
-			NoFolding: true, NoActiveLine: true, NoScrollPastEnd: true, FitContent: true,
-			Theme: tc.ReadEdState.Theme, Font: tc.ReadEdState.Font, LineHeight: tc.ReadEdState.LineHeight,
-		}
+		previewState = newReadState(tc.ReadPreviewBuf)
 	}
 	if theme.IsBound() {
-		ui.Watch(pal.Get, func(cur, _ theme.Palette) {
-			th := chatmd.PlumeEditorTheme(a.app, cur, codeview.CardSurface(cur, nil))
-			tc.ReadEdState.Theme = th
-			tc.ReadEdState.Refresh()
-			kit.SyncEditorClones(tc.ReadEdState)
+		// 因为 StaticReader / ThemedBox 作用域内色板静态不可变，所以通过 theme.WatchOn 跳过无效 Watch 避免 StaticEffects；
+		// 同时跳过 ui.Watch 挂载期首帧同步回调，避免重复计算 PlumeEditorTheme 与多余 Refresh()。
+		firstSync := true
+		theme.WatchOn(pal, func(cur, _ theme.Palette) {
+			if firstSync {
+				firstSync = false
+				return
+			}
+			th := ui.Untrack(func() *editor.Theme { return chatmd.PlumeEditorTheme(a.app, cur, codeview.CardSurface(cur)) })
+			fullState.Theme = th
+			fullState.Refresh()
 			if previewState != nil {
 				previewState.Theme = th
 				previewState.Refresh()
@@ -340,20 +375,20 @@ func (a *view) tryBuildToolReadCard(
 		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip), a.editorCardStyle(pal),
 	).Children(func() {
 		if resolved != "" {
-			a.buildToolCardFileHeader(itemKey+"-readhdr", kit.RelativeDisplayPath(cwd, resolved), resolved, tc.ReadEdState.Buffer.String(), m)
+			a.buildToolCardFileHeader(itemKey+"-readhdr", kit.RelativeDisplayPath(cwd, resolved), resolved, tc.ReadEdBuf.String(), m)
 			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorOf(pal, codeview.SectionDivider)))
 		}
 		ui.Box().Key(itemKey+"-readbox").Style(s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {
 			if !canFold {
-				kit.EditorView(kit.AcquireEditorState(itemKey, tc.ReadEdState)).Key(itemKey + "-readview").Style(s.Width(s.Fill))
+				kit.EditorView(fullState).Key(itemKey + "-readview").Style(s.Width(s.Fill))
 				return
 			}
 			ui.DynamicOn(readExpanded.Get, func(exp bool) {
 				if !exp && previewState != nil {
-					kit.EditorView(kit.AcquireEditorState(itemKey+"-preview", previewState)).Key(itemKey + "-readview-preview").Style(s.Width(s.Fill))
+					kit.EditorView(previewState).Key(itemKey + "-readview-preview").Style(s.Width(s.Fill))
 					return
 				}
-				kit.EditorView(kit.AcquireEditorState(itemKey, tc.ReadEdState)).Key(itemKey + "-readview").Style(s.Width(s.Fill))
+				kit.EditorView(fullState).Key(itemKey + "-readview").Style(s.Width(s.Fill))
 			})
 		})
 		if canFold {
@@ -422,12 +457,17 @@ func (a *view) buildToolPathHeader(key, shownPath, openPath string, m locales.Me
 }
 
 func (a *view) buildSnippetCodeBox(key, raw string, isShell, softFill bool, maxH float32) {
-	curP := theme.Reader().Peek()
-	codeview.CodeBox(codeview.CodeBoxSpec{
-		Key: key, Raw: raw, IsShell: isShell, IsJSON: !isShell, SoftFill: softFill, MaxHeight: maxH,
-		FontFamily: a.app.ResolvedCodeFont(), FontSize: max(float32(11.5), a.app.Prefs.CodeFontSizeValue()-1),
-		CodeTheme: chatmd.ReplyMarkdownTheme(a.app, curP).CodeColors, Reduced: a.app.ReduceMotion() || curP.Reduced,
-		Labels: codeviewLabelsForLocale(ui.Untrack(ui.Current().Locale)),
+	c := ui.Current()
+	ui.DynamicOn(c.Locale, func(loc string) {
+		curP := theme.Reader().Peek()
+		codeview.CodeBox(ui.Untrack(func() codeview.CodeBoxSpec {
+			return codeview.CodeBoxSpec{
+				Key: key, Raw: raw, IsShell: isShell, IsJSON: !isShell, SoftFill: softFill, MaxHeight: maxH,
+				FontFamily: a.app.ResolvedCodeFont(), FontSize: max(float32(11.5), a.app.Prefs.CodeFontSizeValue()-1),
+				CodeTheme: chatmd.ReplyMarkdownTheme(a.app, curP).CodeColors, Reduced: a.app.ReduceMotion() || curP.Reduced,
+				Labels: codeviewLabelsForLocale(loc),
+			}
+		}))
 	})
 }
 func (a *view) buildCommandCodeBox(key, cmd string, softFill bool) {

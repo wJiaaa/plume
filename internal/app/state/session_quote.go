@@ -36,7 +36,7 @@ func (vp *TranscriptViewport) RecordUnreadIfAway() {
 	}
 	atEnd := vp.ListEl != nil && vp.ListEl.AtEnd()
 	if vp.Window.HasLater(vp.WindowTotalTurns) || (!atEnd && vp.ContentBelowView > 8) {
-		vp.UnreadWhileAway++
+		vp.SetUnreadWhileAway(vp.UnreadWhileAway + 1)
 	}
 }
 
@@ -52,7 +52,8 @@ func (vp *TranscriptViewport) ResetToLatest() {
 	}
 	vp.PendingJumpMsgID, vp.PendingAnchorKey, vp.PendingScrollToEnd = 0, "", true
 	vp.JumpFlashMsgID = 0
-	vp.Returning, vp.UnreadWhileAway, vp.Slack, vp.ContentBelowView = false, 0, 0, 0
+	vp.Returning, vp.Slack, vp.ContentBelowView = false, 0, 0
+	vp.SetUnreadWhileAway(0)
 	vp.HoldUntil, vp.SlackHoldUntil = time.Time{}, time.Time{}
 	vp.ClearTurnAnchor()
 	if vp.ListEl != nil {
@@ -100,7 +101,7 @@ func (m *ChatMessage) EnsureStream() *StreamSignals {
 // SyncStream 将消息当前文本、思考与完成态推送到已挂载的流式信号（无挂载时零分配无开销）。
 func (m *ChatMessage) SyncStream(bumpProgress bool) {
 	if m != nil && m.Stream != nil {
-		m.Stream.Sync(m.Text, m.Thinking, m.Done, bumpProgress)
+		m.Stream.syncWithNonSpace(m.Text, m.HasNonSpaceText(), m.Thinking, m.Done, bumpProgress)
 	}
 }
 
@@ -272,7 +273,7 @@ type SelectionQuoteState struct {
 	Tick                                     *ui.Signal[uint64]
 }
 
-// EnsureTick 惰性返回局部划词状态变化信号，避免每次鼠标按下/松手轰炸全局 DomainOverlays。
+// EnsureTick 惰性返回局部划词状态变化信号，仅通知本会话划词浮条。
 func (s *SelectionQuoteState) EnsureTick() *ui.Signal[uint64] {
 	if s.Tick == nil {
 		s.Tick = ui.NewSignal[uint64](0)
@@ -397,48 +398,21 @@ func (s *SelectionQuoteState) ObserveCardInput(ev ui.InputEvent) {
 	}
 }
 func (a *App) ChatWorkspaceRoot() string {
-	return workspace.ResolveChatWorkspaceRoot(a.Prefs.ChatWorkspaceRoot, a.DataDir)
+	return workspace.ResolveChatWorkspaceRoot(a.Prefs.ChatWorkspaceRoot(), a.DataDir)
 }
 func (a *App) IsChatWorkspacePath(path string) bool {
-	return workspace.IsChatWorkspacePathFast(a.Prefs.ChatWorkspaceRoot, a.DataDir, path)
+	return workspace.IsChatWorkspacePathFast(a.Prefs.ChatWorkspaceRoot(), a.DataDir, path)
 }
 
 // StreamSignals 承载单条流式助手消息的高频热路径细粒度信号，
 // 使模型逐 token 输出仅重绘当前 Markdown/Thinking 视图，不影响侧栏、面板与历史消息。
 type StreamSignals struct {
-	Text     *ui.Signal[string]
-	Thinking *ui.Signal[string]
-	Done     *ui.Signal[bool]
-	Progress *ui.Signal[uint64]
-}
-
-// NewStreamSignals 按当前快照初始化单条消息的流式响应式信号组。
-func NewStreamSignals(text, thinking string, done bool) *StreamSignals {
-	return &StreamSignals{
-		Text:     ui.NewSignal(text),
-		Thinking: ui.NewSignal(thinking),
-		Done:     ui.NewSignal(done),
-		Progress: ui.NewSignal[uint64](0),
-	}
-}
-
-// Sync 将文本、思考与完成态增量同步到信号，并按需递增局部进度修订号。
-func (st *StreamSignals) Sync(text, thinking string, done bool, bumpProgress bool) {
-	if st == nil {
-		return
-	}
-	if st.Text != nil && st.Text.Peek() != text {
-		st.Text.Set(text)
-	}
-	if st.Thinking != nil && st.Thinking.Peek() != thinking {
-		st.Thinking.Set(thinking)
-	}
-	if st.Done != nil && st.Done.Peek() != done {
-		st.Done.Set(done)
-	}
-	if bumpProgress && st.Progress != nil {
-		st.Progress.Set(st.Progress.Peek() + 1)
-	}
+	Text        *ui.Signal[string]
+	Thinking    *ui.Signal[string]
+	HasText     *ui.Signal[bool]
+	HasThinking *ui.Signal[bool]
+	Done        *ui.Signal[bool]
+	Progress    *ui.Signal[uint64]
 }
 
 // SessionDraft 保存某个会话输入框里未发出的草稿状态，切换会话不丢。
@@ -456,21 +430,25 @@ func (draft SessionDraft) clone() SessionDraft {
 
 // SelectDraftProject 切换新对话项目；留在空白页时先按旧项目保存，再按新项目恢复并重置临时模型选择。
 func (a *App) SelectDraftProject(projectID string) {
-	if a.Prefs.SelectedProjectID == projectID {
+	if a.Prefs.SelectedProjectID() == projectID {
 		return
 	}
 	if a.CurrentID != "" {
-		a.Prefs.SelectedProjectID = projectID
+		a.Prefs.SetSelectedProjectID(projectID)
 		a.ResetDraftModelSelection()
 		return
 	}
 	active := a.ActivePane()
 	a.SavePaneDraft(active)
-	a.Prefs.SelectedProjectID = projectID
+	a.Prefs.SetSelectedProjectID(projectID)
 	active.BumpSessionEpoch()
 	a.RestorePaneDraft(active)
 	a.ResetDraftModelSelection()
-	a.Signals.Notify(kit.DomainComposer, kit.DomainSidebar, kit.DomainChat)
+	active.EnsureComposer().ComposerSignals().BumpDraft()
+	a.Workspace.BumpWorkspace()
+	a.SidebarSignals().BumpSessions()
+	a.ViewSignal("", a.draft).BumpMeta()
+	a.BumpViewsRev()
 }
 
 // DraftTarget 固定草稿所属的会话或项目空白页，异步回调不再依赖当前选择。
@@ -482,7 +460,7 @@ type DraftTarget struct {
 // DraftTarget 将空会话 ID 绑定到当前项目，非空 ID 与项目无关。
 func (a *App) DraftTarget(sessionID string) DraftTarget {
 	if sessionID == "" {
-		return DraftTarget{projectID: a.Prefs.SelectedProjectID}
+		return DraftTarget{projectID: a.Prefs.SelectedProjectID()}
 	}
 	return DraftTarget{SessionID: sessionID}
 }
@@ -593,16 +571,14 @@ func (a *App) UpdateSessionDraft(sessionID string, draft SessionDraft) {
 	a.SaveSessionDraft(sessionID, draft)
 	if target := a.MainDraftPane(sessionID); target != nil {
 		composer := target.EnsureComposer()
-		composer.Input = draft.Text
-		composer.PendingDraft = draft.Text
-		composer.PendingDraftSet = true
-		composer.PendingDraftFromPopout = false
-		composer.PendingFocusEnd = true
-		composer.Attachments = slices.Clone(draft.Attachments)
-		composer.Quotes = slices.Clone(draft.Quotes)
+		composer.Input, composer.PendingDraft, composer.PendingDraftSet = draft.Text, draft.Text, true
+		composer.PendingDraftFromPopout, composer.PendingFocusEnd = false, true
+		composer.Attachments, composer.Quotes = slices.Clone(draft.Attachments), slices.Clone(draft.Quotes)
+		composer.ComposerSignals().PushDraftSync(draft.Text, false, false, true)
+		composer.ComposerSignals().BumpDraft()
 	}
 	a.SessionWindows[sessionID].SyncDraft(draft)
-	a.Signals.Notify(kit.DomainComposer, kit.DomainSidebar)
+	a.SidebarSignals().BumpSessions()
 }
 
 // VisitDraftMediaPaths 在主线程收集所有草稿持有的媒体，避免后台回收仍在编辑的原图。

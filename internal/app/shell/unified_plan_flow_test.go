@@ -20,7 +20,6 @@ import (
 
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -39,7 +38,7 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 		t.Fatalf("create session: %v", err)
 	}
 	sess.Title = "需求 006 全链路回归"
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 
 	view := &state.SessionView{
 		Id: sess.ID,
@@ -48,8 +47,9 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 			{Id: 2, Seq: 1, Text: "已完成代码调研，下面给出分步实施草案。", Done: true},
 		},
 	}
-	h.app.Views[sess.ID] = view
-	h.app.CurrentID = sess.ID
+	attachTestSessionView(&h.app.App, sess.ID, view)
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 	h.setPanelOpen(false)
 	h.app.AgentRuntime.Workflow.EnsureInit()
 
@@ -91,7 +91,8 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 		t.Fatalf("submit_plan 草案到达时绝不应自动弹出右侧计划侧边栏：open=%v tab=%+v",
 			h.app.panelCtrl.IsPanelOpen(), tab)
 	}
-	h.app.Signals.Notify()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 
 	cp := h.app.ActivePane()
@@ -137,7 +138,7 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 	plans.AddStep(sess.ID, "补充端到端回归门禁")
 	plans.DeleteStep(sess.ID, "s3")
 	plans.ReorderStep(sess.ID, 1, 0)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("定义统一计划与 Diff 协议") || !h.tester.HasText("补充端到端回归门禁") || h.tester.HasText("联调双栏节点详情面板") {
 		t.Fatalf("Draft 原地编辑（改名/加步/删步）应实时反映在对话流卡片内，texts=%q", h.tester.Texts())
@@ -201,7 +202,7 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 	if _, ok := h.findPanelTab(state.PanelPlan); h.app.panelCtrl.IsPanelOpen() || ok {
 		t.Fatal("AI Review 二次 submit_plan 到达时绝不应自动弹出右侧计划侧边栏")
 	}
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.tester.Frame()
 	if !h.tester.Animating() {
 		t.Fatalf("AI Review 新建议步骤到达时应激活流现与浅光洗入动效")
@@ -248,7 +249,7 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 		t.Fatalf("进入 PhaseRunning 后应展示计划卡片，texts=%q", h.tester.Texts())
 	}
 	// 宽屏下（stageW >= 1000）执行态计划卡落位至右上角独立栏，窄屏则留在输入框正上方。
-	if h.app.MainWindow().EnvCard.RightPlanDocked {
+	if h.app.MainWindow().EnvCard.PeekRightPlanDocked() {
 		if headRunning.X <= headDraft.X+100 {
 			t.Fatalf("宽屏执行态计划卡应停靠在右上角独立栏：draft=%+v running=%+v", headDraft, headRunning)
 		}
@@ -261,7 +262,7 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 	if h.app.panelCtrl.IsPanelOpen() {
 		t.Fatal("批准进入 PhaseRunning 后绝不应自动弹出右侧计划侧边栏")
 	}
-	wideDockedBeforeDone := h.app.MainWindow().EnvCard.RightPlanDocked
+	wideDockedBeforeDone := h.app.MainWindow().EnvCard.PeekRightPlanDocked()
 	baseDockHBeforeDone := cp.EnsureComposerDockH().Peek()
 
 	// 4. 推进全部步骤完成进入 PhaseDone：计划卡片平滑退场消失、绝不渲染总报告/验证结论/查看完整报告，dockH 精准归回纯输入框高度！
@@ -275,7 +276,7 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 		Todos: doneTodos,
 	})
 	plans.SyncFromToolDone(sess.ID, draftPlan.Goal, "todo_write", doneDetails, nil)
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.tester.Advance(320 * time.Millisecond)
 	h.settle()
 
@@ -294,8 +295,8 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 	if h.app.panelCtrl.IsPanelOpen() {
 		t.Fatal("PhaseDone 后绝不应自动打开右侧计划面板")
 	}
-	if h.app.MainWindow().EnvCard.RightPlanDocked {
-		t.Fatal("PhaseDone 退场后右侧独立栏 RightPlanDocked 应归为 false")
+	if h.app.MainWindow().EnvCard.PeekRightPlanDocked() {
+		t.Fatal("PhaseDone 退场后右侧独立栏 PeekRightPlanDocked 应归为 false")
 	}
 	if !wideDockedBeforeDone {
 		if doneDockH := cp.EnsureComposerDockH().Peek(); baseDockHBeforeDone > 0 && doneDockH >= baseDockHBeforeDone-20 {
@@ -317,7 +318,11 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 		StartedAt:       nowMs - 12000,
 		UpdatedAt:       nowMs,
 	})
-	h.app.Signals.Notify(kit.DomainPlugins, kit.DomainChat, kit.DomainPanel)
+	h.app.PluginsSignals().BumpCatalog()
+	h.app.PanelSignals().BumpFrame()
+	h.app.PanelSignals().BumpPlan()
+	h.app.AgentRuntime.Workflow.BumpPlanModeRev()
+	h.app.SessionSignal(sess.ID).BumpMessages()
 	h.settle()
 
 	if _, ok := h.tester.AccessByRole(ui.RoleRegion, "子智能体状态"); !ok {
@@ -336,7 +341,7 @@ func TestAutoModeTodoWriteSkipsDraftAndDefaultsCollapsed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 	view := &state.SessionView{
 		Id:     sess.ID,
 		Cancel: func() {},
@@ -345,8 +350,9 @@ func TestAutoModeTodoWriteSkipsDraftAndDefaultsCollapsed(t *testing.T) {
 			{Id: 2, Seq: 1, Text: "开始自动按计划推进。", Done: false},
 		},
 	}
-	h.app.Views[sess.ID] = view
-	h.app.CurrentID = sess.ID
+	attachTestSessionView(&h.app.App, sess.ID, view)
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 	h.app.AgentRuntime.Workflow.EnsureInit()
 
 	// 普通自动模式 todo_write 直接跳过 Draft 进入 PhaseRunning，且默认收起（#018-3）。
@@ -359,7 +365,8 @@ func TestAutoModeTodoWriteSkipsDraftAndDefaultsCollapsed(t *testing.T) {
 		},
 	})
 	h.app.AgentRuntime.Workflow.Plans.SyncFromToolDone(sess.ID, "自动重构数据库连接池", "todo_write", todoRaw, nil)
-	h.app.Signals.Notify()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 
 	st := h.app.AgentRuntime.Workflow.Plans.Get(sess.ID)
@@ -393,7 +400,7 @@ func TestAutoModeTodoWriteSkipsDraftAndDefaultsCollapsed(t *testing.T) {
 		RespCh:    make(chan agent.ApprovalDecision, 1),
 		ExpiresAt: time.Now().Add(5 * time.Minute),
 	}}
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpApprovals()
 	h.settle()
 	if !h.tester.HasText("允许执行 go test") || !h.tester.HasText("自动重构数据库连接池") {
 		t.Fatalf("普通工具审批浮卡与对话流计划卡应互不干扰，画面=%q", h.tester.Texts())
@@ -419,15 +426,16 @@ func TestUnifiedPlanDualPaneHostWiring(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = []session.Summary{sess}
-	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID}
-	h.app.CurrentID = sess.ID
+	h.app.ReplaceSessionList([]session.Summary{sess})
+	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{Id: sess.ID})
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 	h.app.AgentRuntime.Workflow.EnsureInit()
 
 	// 1. 核验 panel/plan.Host 全部 6 个联动回调已由 shell 壳层装配非空。
 	ph := h.app.panels.plan
 	if ph.OnOpenFile == nil || ph.OnRetryStep == nil || ph.OnSkipStep == nil ||
-		ph.OnKeepPlanning == nil || ph.OnApprovePlan == nil || ph.OnOpenSubagent == nil {
+		ph.OnKeepPlanning == nil || ph.OnApprovePlan == nil || ph.OnOpenTask == nil {
 		t.Fatalf("panel/plan.Host 6 项联动回调须全部非空: %+v", ph)
 	}
 
@@ -447,7 +455,10 @@ func TestUnifiedPlanDualPaneHostWiring(t *testing.T) {
 	}
 	h.app.AgentRuntime.Workflow.Plans.LoadDraftFromPayload(sess.ID, reqID, "Claude", "anthropic", payload)
 	h.setPanelOpen(false)
-	h.app.Signals.Notify(kit.DomainChat, kit.DomainPanel)
+	h.app.PanelSignals().BumpFrame()
+	h.app.PanelSignals().BumpPlan()
+	h.app.AgentRuntime.Workflow.BumpPlanModeRev()
+	h.app.SessionSignal(sess.ID).BumpMessages()
 	h.settle()
 	if err := h.tester.Click("核验执行档案"); err != nil {
 		t.Fatalf("点击计划草案步骤标题失败: %v (texts=%q)", err, h.tester.Texts())
@@ -479,6 +490,7 @@ func TestUnifiedPlanDualPaneHostWiring(t *testing.T) {
 		HumanRespCh: keepCh,
 		ExpiresAt:   time.Now().Add(5 * time.Minute),
 	}}
+	h.app.BumpApprovals()
 	h.app.AgentRuntime.Workflow.Plans.UpdateStepComments(sess.ID, "s1", []string{"请补充边界用例"})
 	ph.OnKeepPlanning()
 	select {
@@ -503,6 +515,7 @@ func TestUnifiedPlanDualPaneHostWiring(t *testing.T) {
 		HumanRespCh: approveCh,
 		ExpiresAt:   time.Now().Add(5 * time.Minute),
 	}}
+	h.app.BumpApprovals()
 	ph.OnApprovePlan()
 	select {
 	case resp := <-approveCh:
@@ -539,10 +552,7 @@ func TestUnifiedPlanDualPaneHostWiring(t *testing.T) {
 		t.Fatalf("OnOpenFile 应基于会话 CWD 打开预览标签页：tab=%+v (ok=%v)", prevTab, ok)
 	}
 
-	// 6. 验证 OnOpenTask / OnOpenSubagent 支持按 ToolCallID 反查并精准聚焦纯契约子 Agent 面板。
-	if ph.OnOpenTask == nil {
-		t.Fatal("panel/plan.Host.OnOpenTask 须非空")
-	}
+	// 6. 验证 OnOpenTask 支持按 ToolCallID 反查并精准聚焦纯契约子 Agent 面板。
 	_ = attachContractPluginsForCollabE2E(t, h)
 	if err := h.app.RT.Collab.Tasks().UpsertMemory(delivery.TaskRecord{
 		ID: "task-dual-9", ParentSessionID: sess.ID, ChildSessionID: "child-sess-9",
@@ -550,9 +560,9 @@ func TestUnifiedPlanDualPaneHostWiring(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("写入任务账本失败: %v", err)
 	}
-	ph.OnOpenSubagent("tc-sub-9")
+	ph.OnOpenTask(sess.ID, "tc-sub-9")
 	act, ok := h.activePanelTab()
 	if !h.app.panelCtrl.IsPanelOpen() || !ok || act.Kind != string(prefs.CanonicalPanelKindSubagents) {
-		t.Fatalf("OnOpenSubagent 应打开并聚焦纯契约 subagents 面板：open=%v active=%+v", h.app.panelCtrl.IsPanelOpen(), act)
+		t.Fatalf("OnOpenTask 应打开并聚焦纯契约 subagents 面板：open=%v active=%+v", h.app.panelCtrl.IsPanelOpen(), act)
 	}
 }

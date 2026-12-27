@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/workspace/project"
@@ -37,9 +36,9 @@ func TestFirstTurnRespectsWorktreeInitialization(t *testing.T) {
 			h := newHarness(t)
 			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 			autoTitle := false
-			h.app.Prefs.AutoTitle = &autoTitle
+			h.app.Prefs.SetAutoTitle(&autoTitle)
 			h.app.Projects = []project.Project{{ID: "project", Name: "Project", Path: initTempGitRepo(t)}}
-			h.app.Prefs.SelectedProjectID = "project"
+			h.app.Prefs.SetSelectedProjectID("project")
 			exec := &setupTerminal{started: make(chan bgjobs.TerminalRunOptions, 1), exit: make(chan bgjobs.TerminalExitResult, 1)}
 			ext := h.app.RT.Ext
 			script := scripts.ProjectScript{ID: "init", Name: "Setup", Command: "setup", RunOnWorktreeCreate: true, WaitForSetup: tc.wait}
@@ -55,7 +54,8 @@ func TestFirstTurnRespectsWorktreeInitialization(t *testing.T) {
 			}}
 			h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return model }
 			h.app.worktreeCoord.SetPickForProject("project", true)
-			h.app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
+			h.app.SidebarSignals().BumpProjects()
+			h.app.Workspace.BumpWorkspace()
 			h.settle()
 			h.sendByEnter("检查初始化顺序")
 			h.applyUntil("脚本启动", func() bool { return len(exec.started) > 0 })

@@ -21,12 +21,12 @@ import (
 func TestNativeHostOnlyServesTheViewsOwnSessions(t *testing.T) {
 	a, _, _ := newCollabTestState(t, newCollabTestStore(t))
 	a.Models = append(a.Models, state.ComposerModel{Id: "anthropic/opus", ProviderID: "anthropic", ModelID: "opus", Name: "Opus"})
-	a.Sessions = []session.Summary{
+	a.ReplaceSessionList([]session.Summary{
 		{ID: "own", Owner: "plume.bots", Model: "openai/gpt-5", UpdatedAt: 7},
 		{ID: "other", Owner: "com.example.ops"},
 		{ID: "child", Owner: "plume.bots", ParentSessionID: "own"},
 		{ID: "gone", Owner: "plume.bots", Archived: true},
-	}
+	})
 	h := New(Deps{App: a})
 	t.Cleanup(h.Close)
 	kit := h.NativeHost(pluginsurface.View{PluginID: "plume.bots"})
@@ -60,12 +60,12 @@ func TestNativeHostOnlyServesTheViewsOwnSessions(t *testing.T) {
 // 命令带说明时直接说说明，不露出 read 这类内部工具名。
 func TestNativeHostLiveActivityUsesToolWording(t *testing.T) {
 	a, _, _ := newCollabTestState(t, newCollabTestStore(t))
-	a.Sessions = []session.Summary{{ID: "own", Owner: "plume.bots"}}
+	a.ReplaceSessionList([]session.Summary{{ID: "own", Owner: "plume.bots"}})
 	call := func(name, input string) *state.ToolCallEntry {
 		return &state.ToolCallEntry{Id: "t-" + name, Name: name, Status: "running", Input: json.RawMessage(input)}
 	}
 	reading := &state.ChatMessage{Id: 2, ToolCalls: []*state.ToolCallEntry{call("read", `{"path":"/work/main.go"}`)}}
-	a.Views["own"] = &state.SessionView{Id: "own", Messages: []*state.ChatMessage{{Id: 1, Mine: true, Text: "看看", Done: true}, reading}}
+	a.AttachSessionView("own", &state.SessionView{Id: "own", Messages: []*state.ChatMessage{{Id: 1, Mine: true, Text: "看看", Done: true}, reading}})
 	h := New(Deps{App: a})
 	t.Cleanup(h.Close)
 	kit := h.NativeHost(pluginsurface.View{PluginID: "plume.bots"})
@@ -92,7 +92,7 @@ func TestPinSessionModelWritesOnlyTheSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.Sessions = []session.Summary{own}
+	a.ReplaceSessionList([]session.Summary{own})
 	h := New(Deps{App: a, Sessions: sessionctl.New(a)})
 	t.Cleanup(h.Close)
 	want := ui.NewSignal("anthropic/opus")
@@ -118,7 +118,7 @@ func TestPinSessionModelWritesOnlyTheSession(t *testing.T) {
 // 一轮的工具卡片：不给时间窗时是最后一轮，给了就是开始时间落在窗内的那一轮，窗内没有用户消息时什么都不列。
 func TestNativeHostRendersMarkdownAndTurnTools(t *testing.T) {
 	a, _, _ := newCollabTestState(t, newCollabTestStore(t))
-	a.Sessions = []session.Summary{{ID: "own", Owner: "plume.bots"}, {ID: "other", Owner: "com.example.ops"}}
+	a.ReplaceSessionList([]session.Summary{{ID: "own", Owner: "plume.bots"}, {ID: "other", Owner: "com.example.ops"}})
 	turn := func(sid string) *state.SessionView {
 		bash := func(id, cmd string) *state.ToolCallEntry {
 			return &state.ToolCallEntry{Id: id, Name: "Bash", Status: "done", Done: true, Input: json.RawMessage(`{"command":"` + cmd + `"}`)}
@@ -130,7 +130,8 @@ func TestNativeHostRendersMarkdownAndTurnTools(t *testing.T) {
 			{Id: 4, Done: true, ToolCalls: []*state.ToolCallEntry{bash("t2", "echo this-turn")}},
 		}}
 	}
-	a.Views["own"], a.Views["other"] = turn("own"), turn("other")
+	a.AttachSessionView("own", turn("own"))
+	a.AttachSessionView("other", turn("other"))
 	h := New(Deps{App: a})
 	t.Cleanup(h.Close)
 	kit := h.NativeHost(pluginsurface.View{PluginID: "plume.bots"})
@@ -169,8 +170,8 @@ func TestNativeHostRendersMarkdownAndTurnTools(t *testing.T) {
 // 正在调用的工具和上下文压缩，且同样只认该插件自己的独立会话。
 func TestNativeHostTraceReadsTodosToolAndCompaction(t *testing.T) {
 	a, _, _ := newCollabTestState(t, newCollabTestStore(t))
-	a.Sessions = []session.Summary{{ID: "own", Owner: "plume.bots"}, {ID: "other", Owner: "com.example.ops"}}
-	a.Views["own"] = &state.SessionView{
+	a.ReplaceSessionList([]session.Summary{{ID: "own", Owner: "plume.bots"}, {ID: "other", Owner: "com.example.ops"}})
+	a.AttachSessionView("own", &state.SessionView{
 		Id:         "own",
 		Compacting: true,
 		CompactionRuns: []session.CompactionRun{
@@ -181,7 +182,7 @@ func TestNativeHostTraceReadsTodosToolAndCompaction(t *testing.T) {
 			{Mine: true, Text: "开始"},
 			{ToolCalls: []*state.ToolCallEntry{{Name: "read", Done: true}, {Name: "bash"}}},
 		},
-	}
+	})
 	a.AgentRuntime.Workflow.EnsureInit()
 	a.AgentRuntime.Workflow.Plans.SyncTodos("own", "修复登录", []corewf.TodoItem{
 		{ID: "1", Content: "读代码", Status: corewf.TodoCompleted},
@@ -210,5 +211,54 @@ func TestNativeHostTraceReadsTodosToolAndCompaction(t *testing.T) {
 		if tr := kit.Trace(sid); len(tr.Todos) != 0 || tr.Step != "" || tr.Tool != "" || tr.Compacting || tr.CompactedAt != 0 {
 			t.Fatalf("%s 不是该插件的独立会话，不应读到轨迹：%+v", sid, tr)
 		}
+	}
+}
+
+// TestNativeHostAuthBeforeSessionSignalSlot 确认红线 10：未归属会话先订阅 WatchSessions 并在鉴权失败时短路返回，
+// 归属成立后再响应细粒度 SessionSignal 与 ApprovalsRev 更新。
+func TestNativeHostAuthBeforeSessionSignalSlot(t *testing.T) {
+	a, _, _ := newCollabTestState(t, newCollabTestStore(t))
+	h := New(Deps{App: a})
+	t.Cleanup(h.Close)
+	kit := h.NativeHost(pluginsurface.View{PluginID: "plume.bots"})
+
+	var live pluginsurface.SessionLive
+	var info pluginsurface.SessionInfo
+	var tr pluginsurface.SessionTrace
+	tt := ui.NewTester(func() {
+		ui.Effect(func() {
+			live = kit.Live("late-own")
+			info = kit.Session("late-own")
+			tr = kit.Trace("late-own")
+		})
+	}, 100, 100)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	if info.Exists || live.Running || live.Text != "" || tr.Tool != "" {
+		t.Fatalf("未归属前不应返回会话实时态或轨迹：info=%+v live=%+v tr=%+v", info, live, tr)
+	}
+
+	// 归属成立后，WatchSessions 应触发重算并接入该会话的细粒度信号。
+	a.ReplaceSessionList([]session.Summary{{ID: "late-own", Owner: "plume.bots"}})
+	a.AttachSessionView("late-own", &state.SessionView{
+		Id:     "late-own",
+		Cancel: func() {},
+		Messages: []*state.ChatMessage{
+			{Id: 1, Mine: true, Text: "任务开始", Done: true},
+			{Id: 2, Mine: false, Text: "第一段输出", ToolCalls: []*state.ToolCallEntry{{Name: "bash"}}},
+		},
+	})
+	tt.Frame()
+	if !info.Exists || !live.Running || live.Text != "第一段输出" || tr.Tool != "bash" {
+		t.Fatalf("归属成立后应立即响应式读到实时态与轨迹：info=%+v live=%+v tr=%+v", info, live, tr)
+	}
+
+	// 仅推进目标会话细粒度消息信号即应刷新正文与工具轨迹，零依赖旧对话域广播。
+	a.Views["late-own"].Messages[1].Text = "第二段输出"
+	a.Views["late-own"].Messages[1].ToolCalls[0].Done = true
+	a.SessionSignal("late-own").BumpMessages()
+	tt.Frame()
+	if live.Text != "第二段输出" || tr.Tool != "" {
+		t.Fatalf("推进目标会话 MessagesRev 后应刷新实时态与轨迹：live=%+v tr=%+v", live, tr)
 	}
 }

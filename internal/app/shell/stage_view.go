@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chattranscript "plume/internal/app/chat/transcript"
+	chatcards "plume/internal/app/chat/transcript/cards"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskstage "plume/internal/app/desktop/stage"
 	deskupdater "plume/internal/app/desktop/updater"
@@ -23,6 +24,17 @@ import (
 
 func snapSplitProgress(raw float32, open bool) (float32, bool) {
 	return panelframe.SnapSplitProgress(raw, open)
+}
+
+func (a *app) watchLayoutSignals() {
+	_ = a.WatchStageNav()
+	_ = a.WatchSidebarOpen()
+	_ = a.WatchSidebarWidthRev()
+	_ = a.WatchPanelGeomRev()
+}
+
+func (a *app) commitCollapsedSidebar() {
+	a.SetSidebarOpen(false)
 }
 
 func (a *app) computeStageWidth(winW, curSidebarW, curPanelW, leftInset float32) float32 {
@@ -41,6 +53,13 @@ func (a *app) computeStageWidth(winW, curSidebarW, curPanelW, leftInset float32)
 // syncStageGeometryForCurrentSession 在切会话恢复右侧面板状态后同步算出目标会话终态舞台宽度与主对话列宽，
 // 确保第 1 帧渲染时中栏消息流、悬浮输入框与右侧面板一步到位对齐，无次帧水平跳动。
 func (a *app) syncStageGeometryForCurrentSession() {
+	ui.Untrack(func() struct{} {
+		a.syncStageGeometryForCurrentSessionUntracked()
+		return struct{}{}
+	})
+}
+
+func (a *app) syncStageGeometryForCurrentSessionUntracked() {
 	mainWin := a.MainWindow()
 	winW := mainWin.LastWinW
 	if winW <= 0 || a.Composer.Panes.IsSplit() {
@@ -75,7 +94,7 @@ func (a *app) syncStageGeometryForCurrentSession() {
 	dockW := float32(0)
 	if mainWin.EnvCard.CanDockWidth(stageW) {
 		sv := a.ViewForPane(cp)
-		if a.Prefs.EnvironmentCardPrefs().Open || (sv != nil && chattranscript.HasRightDockedPlan(&a.App, sv)) {
+		if a.Prefs.EnvironmentCardPrefs().Open || (sv != nil && chatcards.HasRightDockedPlan(&a.App, sv, "")) {
 			dockW = kit.SplitShellWidth(mainWin.EnvCard.DockLaneWidth(), 1)
 		}
 	}
@@ -89,7 +108,16 @@ type topTitleKey struct {
 }
 
 func (a *app) topTitleKey() topTitleKey {
-	a.watchDomains(kit.DomainChat, kit.DomainSidebar, kit.DomainLayout, kit.DomainPlugins)
+	_ = a.WatchStageNav()
+	ps := a.PluginsSignals()
+	_, _ = ps.WatchCatalog(), ps.WatchLightSlots()
+	sb := a.SidebarSignals()
+	_, _ = sb.WatchSessions(), sb.WatchProjects()
+	_ = a.Workspace.WatchWorkspaceRev()
+	_ = a.WatchViewsRev()
+	if sig := a.ViewSignal(a.CurrentID, a.CurrentView()); sig != nil {
+		_, _ = sig.WatchMessages(), sig.WatchMeta()
+	}
 	hasStage := a.IsSplitStageActive()
 	var plugs uint64
 	if a.extUI != nil {
@@ -146,7 +174,7 @@ func (a *app) buildTopTitleContent(palRes ui.Reader[theme.Palette], tk topTitleK
 		}
 		a.sessions.BuildChatTitleControl()
 		ui.Spacer().Style(s.MinWidth(4))
-		a.buildMainSessionToolbar(palRes, judgeW)
+		a.buildMainSessionToolbar(palRes, tk.isWS, tk.wsCWD, judgeW)
 		return
 	}
 	ui.Spacer()
@@ -162,7 +190,7 @@ func (a *app) buildChatStageContent(palRes ui.Reader[theme.Palette], geomMemo *u
 		chattranscript.BuildChatPane(&a.App, &a.chat.transcript)
 	}
 	stageActiveMemo := ui.NewMemo(func() bool {
-		a.watchDomains(kit.DomainLayout)
+		_ = a.WatchStageNav()
 		return a.stage != nil && a.stage.IsStageActive()
 	})
 	ui.DynamicOn(stageActiveMemo.Get, func(active bool) {
@@ -197,59 +225,129 @@ func cornerPillFade(mp float32) float32 {
 	return max(float32(0), min(float32(1), (mp-pillHandoverSplit)/(1-pillHandoverSplit)))
 }
 
+type headerPillOwner uint8
+
+const (
+	headerPillOwnerNone headerPillOwner = iota
+	headerPillOwnerLeft
+	headerPillOwnerCorner
+)
+
+type headerUpdatePillFrame struct {
+	owner     headerPillOwner
+	width     float32
+	alpha     float32
+	clipLeft  float32
+	clipWidth float32
+	pillLeft  float32
+	visibleW  float32
+	inert     bool
+}
+
+// resolveHeaderUpdatePillFrame 统一计算顶栏单一更新胶囊实体的归属、裁切范围、位置、透明度与惰性态：
+// 严格以 pillHandoverSplit(0.35) 零透明度点作为左槽与右上角槽原子切权边界，
+// 使视觉透明度、IgnoreInput、AccessHidden 与 HeaderBtnHandle 锚点在任意进度下 100% 一致。
+func resolveHeaderUpdatePillFrame(
+	ls shellLayoutSnap, g shellFrameGeom,
+	hasPill bool, pillW, pillPresence float32, cornerEligible bool,
+) headerUpdatePillFrame {
+	if !hasPill {
+		return headerUpdatePillFrame{owner: headerPillOwnerNone, inert: true}
+	}
+	p := max(float32(0), min(float32(1), pillPresence))
+	mp := max(float32(0), min(float32(1), g.slide.MaxProgress))
+	topRowFullW := max(float32(0), ls.winW-g.curSidebarW-kit.CardInset)
+	hasPanelToggle := !ls.inStandalonePage || ls.railPanel
+
+	panelTopW := float32(0)
+	if hasPanelToggle && !g.slide.SingleStacked {
+		collapsed := !g.slide.FullyMaximized && g.geom.TopRowW < 0.5 && !ls.panelOpen
+		if !collapsed {
+			panelTopW = g.geom.TopRowW
+		}
+	}
+
+	if hasPanelToggle && cornerEligible && mp > pillHandoverSplit {
+		width := max(float32(0), pillW)
+		reservedW := max(float32(0), pillW*mp)
+		alpha := max(float32(0), min(float32(1), p*min(float32(1), width/24)*cornerPillFade(mp)))
+		panelClipW := max(float32(0), panelTopW-ls.panelTogglePad)
+		rightDiff := max(float32(0), ls.togglePillPad-ls.panelTogglePad)
+		availW := max(float32(0), panelClipW-rightDiff*p*mp)
+		// 右上角槽位保持胶囊完整目标宽并右缘对齐，由外层 clip 随预留槽宽展开裁切，
+		// 既避免与面板全屏按钮重叠，又彻底消除中途还原时左缘按 pillW*Δmp 收缩引发的单帧跳变。
+		clipW := min(availW, reservedW)
+		rightEdge := max(float32(0), topRowFullW-ls.panelTogglePad-rightDiff*p*mp)
+		clipLeft := max(float32(0), rightEdge-clipW)
+		visibleW := min(width, clipW)
+		return headerUpdatePillFrame{
+			owner:     headerPillOwnerCorner,
+			width:     width,
+			alpha:     alpha,
+			clipLeft:  clipLeft,
+			clipWidth: clipW,
+			pillLeft:  0,
+			visibleW:  visibleW,
+			inert:     alpha <= 0.001 || visibleW <= 0.5,
+		}
+	}
+
+	width := max(float32(0), pillW)
+	fade := float32(1)
+	if hasPanelToggle && cornerEligible {
+		fade = leftPillFade(mp)
+	}
+	alpha := max(float32(0), min(float32(1), p*min(float32(1), width/24)*fade))
+
+	var clipW, rightEdge float32
+	if !hasPanelToggle {
+		clipW = topRowFullW
+		rightEdge = max(float32(0), topRowFullW-ls.chromeEndPad)
+	} else {
+		clipW = max(float32(0), topRowFullW-panelTopW)
+		padR := topRowRightPadFrom(ls, g, true)
+		if mp > 0 && !g.slide.SingleStacked {
+			basePanelW := kit.SplitShellWidth(ls.panelW, g.slide.PanelProgress)
+			baseTopW := max(float32(1), topRowFullW-basePanelW)
+			rightEdge = max(float32(0), baseTopW-padR)
+		} else {
+			rightEdge = max(float32(0), clipW-padR)
+		}
+	}
+	pillLeft := max(float32(0), rightEdge-width)
+	visibleW := max(float32(0), min(pillLeft+width, clipW)-pillLeft)
+	return headerUpdatePillFrame{
+		owner:     headerPillOwnerLeft,
+		width:     width,
+		alpha:     alpha,
+		clipLeft:  0,
+		clipWidth: clipW,
+		pillLeft:  pillLeft,
+		visibleW:  visibleW,
+		inert:     alpha <= 0.001 || visibleW <= 0.5,
+	}
+}
+
 func (a *app) buildMainTopRow(palRes ui.Reader[theme.Palette], vs *shellViewState) {
 	a.watchHeaderUpdatePopoverAnchor(vs)
-	var leftPillEl, cornerPillEl ui.Element
-	syncPillHandle := func() {
-		eligible := ui.Untrack(vs.cornerPillEligible)
-		mp := ui.Untrack(vs.maxProgress)
-		if eligible && mp >= 0.5 && cornerPillEl.Valid() {
-			a.HostRuntime.Upd.HeaderBtnHandle = cornerPillEl
-			return
-		}
-		if leftPillEl.Valid() {
-			a.HostRuntime.Upd.HeaderBtnHandle = leftPillEl
-			return
-		}
-		if cornerPillEl.Valid() {
-			a.HostRuntime.Upd.HeaderBtnHandle = cornerPillEl
-		}
-	}
-	ui.Watch(func() [2]bool {
-		return [2]bool{vs.cornerPillEligible(), vs.maxProgress() >= 0.5}
-	}, func(_, _ [2]bool) {
-		syncPillHandle()
-	})
 	hasPillOrAnim := func() bool {
-		a.watchDomains(kit.DomainOverlays)
+		_ = a.UpdRev()
 		return deskupdater.HasHeaderUpdatePill(&a.App) || vs.pillWidthAnim.Get() > 0.5 || vs.pillPresenceAnim.Get() > 0.01
 	}
-	leftPillSlot := func(key string, hasPanel bool) {
+	pillFrameMemo := ui.NewMemo(func() headerUpdatePillFrame {
+		has := hasPillOrAnim()
+		ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
+		return resolveHeaderUpdatePillFrame(ls, g, has, vs.pillWidthAnim.Get(), vs.pillPresenceAnim.Get(), vs.cornerPillEligible())
+	})
+	leftPillSpacer := func(key string) {
 		ui.Show(hasPillOrAnim, func() {
-			ui.Row().Key(key).Style(s.NoShrink(true), s.Height(s.Fill), s.Align(s.Center), s.Padding(func() s.Edges {
-				p := max(float32(0), min(float32(1), vs.pillPresenceAnim.Get()))
-				return s.Pad(0, 0, 0, 8*p)
-			})).DragWindow().Children(func() {
-				deskupdater.BuildHeaderUpdatePillWithLayout(&a.App, &a.desktop.updater, deskupdater.HeaderUpdatePillLayoutSpec{
-					Width: func() float32 { return vs.pillWidthAnim.Get() },
-					ContentAlpha: func() float32 {
-						p := vs.pillPresenceAnim.Get()
-						w := vs.pillWidthAnim.Get()
-						fade := float32(1)
-						if hasPanel && vs.cornerPillEligible() {
-							fade = leftPillFade(vs.maxProgress())
-						}
-						return max(float32(0), min(float32(1), p*min(float32(1), w/24)*fade))
-					},
-					IgnoreInput: func() bool {
-						return hasPanel && vs.cornerPillEligible() && vs.maxProgress() >= 0.5
-					},
-					OnHandle: func(el ui.Element) {
-						leftPillEl = el
-						syncPillHandle()
-					},
-				})
-			})
+			ui.Box().Key(key).Style(
+				s.NoShrink(true), s.Height(s.Fill),
+				s.Width(func() s.Length {
+					p := max(float32(0), min(float32(1), vs.pillPresenceAnim.Get()))
+					return s.Px(max(float32(0), vs.pillWidthAnim.Get()) + 8*p)
+				}),
+			).DragWindow().AccessHidden(true)
 		})
 	}
 	cornerPillWidth := func() float32 {
@@ -265,37 +363,14 @@ func (a *app) buildMainTopRow(palRes ui.Reader[theme.Palette], vs *shellViewStat
 		rightDiff := max(float32(0), ls.togglePillPad-ls.panelTogglePad)
 		return vs.pillWidthAnim.Get()*mp + (8+rightDiff)*p*mp
 	}
-	cornerPillSlot := func() {
+	cornerPillSpacer := func() {
 		ui.Show(func() bool {
 			return vs.cornerPillEligible() && vs.maxProgress() > 0 && hasPillOrAnim()
 		}, func() {
-			ui.Row().Key("panel-corner-pill").Style(s.NoShrink(true), s.Height(s.Fill), s.Align(s.Center), s.Padding(func() s.Edges {
-				ls := vs.layoutMemo.Get()
-				mp := max(float32(0), min(float32(1), vs.maxProgress()))
-				p := max(float32(0), min(float32(1), vs.pillPresenceAnim.Get()))
-				rightDiff := max(float32(0), ls.togglePillPad-ls.panelTogglePad)
-				return s.Pad(0, rightDiff*p*mp, 0, 8*p*mp)
-			})).DragWindow().Children(func() {
-				deskupdater.BuildHeaderUpdatePillWithLayout(&a.App, &a.desktop.updater, deskupdater.HeaderUpdatePillLayoutSpec{
-					Width: func() float32 {
-						mp := max(float32(0), min(float32(1), vs.maxProgress()))
-						return vs.pillWidthAnim.Get() * mp
-					},
-					ContentAlpha: func() float32 {
-						mp := max(float32(0), min(float32(1), vs.maxProgress()))
-						p := vs.pillPresenceAnim.Get()
-						w := vs.pillWidthAnim.Get() * mp
-						return max(float32(0), min(float32(1), p*min(float32(1), w/24)*cornerPillFade(mp)))
-					},
-					IgnoreInput: func() bool {
-						return vs.maxProgress() < 0.5
-					},
-					OnHandle: func(el ui.Element) {
-						cornerPillEl = el
-						syncPillHandle()
-					},
-				})
-			})
+			ui.Box().Key("panel-corner-pill-spacer").Style(
+				s.NoShrink(true), s.Height(s.Fill),
+				s.Width(func() s.Length { return s.Px(cornerPillWidth()) }),
+			).DragWindow().AccessHidden(true)
 		})
 	}
 	ui.Row().Key("shell-top-row").Style(
@@ -308,7 +383,7 @@ func (a *app) buildMainTopRow(palRes ui.Reader[theme.Palette], vs *shellViewStat
 			railID                                         string
 		}
 		topMemo := ui.NewMemo(func() topKey {
-			a.watchDomains(kit.DomainLayout)
+			_ = a.WatchStageNav()
 			ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
 			if ls.inStandalonePage {
 				return topKey{standalone: true, railID: ls.railPageID, railPanel: ls.railPanel}
@@ -338,7 +413,7 @@ func (a *app) buildMainTopRow(palRes ui.Reader[theme.Palette], vs *shellViewStat
 							}),
 						).Children(func() {
 							content()
-							leftPillSlot(pillKey, true)
+							leftPillSpacer(pillKey)
 						})
 					})
 				})
@@ -367,21 +442,21 @@ func (a *app) buildMainTopRow(palRes ui.Reader[theme.Palette], vs *shellViewStat
 						}
 						sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, vs.layoutMemo.Peek().winW, false)
 						if !hasToggle {
-							leftPillSlot("ext-top-pill", false)
+							leftPillSpacer("ext-top-pill-spacer")
 						}
 					})
 				}
 				if hasToggle {
-					renderFrozenTopRow("ext-top-pill", func() {
+					renderFrozenTopRow("ext-top-pill-spacer", func() {
 						standaloneHeader(func() float32 { return 0 })
 					})
-					a.buildPanelTopRow(vs, cornerPillSlot, cornerPillWidth)
+					a.buildPanelTopRow(vs, cornerPillSpacer, cornerPillWidth)
 					return
 				}
 				standaloneHeader(func() float32 { return topRowRightPad(vs, false) })
 				return
 			}
-			renderFrozenTopRow("stage-top-pill", func() {
+			renderFrozenTopRow("stage-top-pill-spacer", func() {
 				if tk.splitTop {
 					ui.DynamicOn(func() [3]float32 {
 						g := vs.geomMemo.Get()
@@ -403,8 +478,49 @@ func (a *app) buildMainTopRow(palRes ui.Reader[theme.Palette], vs *shellViewStat
 				}
 			})
 			if !tk.singleStacked {
-				a.buildPanelTopRow(vs, cornerPillSlot, cornerPillWidth)
+				a.buildPanelTopRow(vs, cornerPillSpacer, cornerPillWidth)
 			}
+		})
+		a.buildHeaderUpdatePillHost(hasPillOrAnim, pillFrameMemo)
+	})
+}
+
+func (a *app) buildHeaderUpdatePillHost(hasPillOrAnim func() bool, pillFrameMemo *ui.Memo[headerUpdatePillFrame]) {
+	ui.Show(hasPillOrAnim, func() {
+		inertFn := func() bool { return pillFrameMemo.Get().inert }
+		var pillEl ui.Element
+		ui.OnCleanup(func() {
+			if pillEl.Valid() && a.HostRuntime.Upd.HeaderBtnHandle == pillEl {
+				a.HostRuntime.Upd.HeaderBtnHandle = ui.Element{}
+			}
+		})
+		ui.Box().Key("header-update-pill-clip").Style(
+			s.Position(s.Absolute), s.Top(0), s.Bottom(0),
+			s.Left(func() s.Length { return s.Px(pillFrameMemo.Get().clipLeft) }),
+			s.Width(func() s.Length { return s.Px(pillFrameMemo.Get().clipWidth) }),
+			s.Overflow(s.Clip), s.ZIndex(20),
+		).PassThrough(true).Children(func() {
+			ui.Row().Key("header-update-pill-slot").Style(
+				s.Position(s.Absolute), s.Top(0), s.Bottom(0),
+				s.Dynamic(func() s.Attr {
+					f := pillFrameMemo.Get()
+					if f.owner == headerPillOwnerCorner {
+						return s.Right(0)
+					}
+					return s.Left(s.Px(f.pillLeft))
+				}),
+				s.Align(s.Center),
+			).IgnoreInput(inertFn).AccessHidden(inertFn).Children(func() {
+				deskupdater.BuildHeaderUpdatePillWithLayout(&a.App, &a.desktop.updater, deskupdater.HeaderUpdatePillLayoutSpec{
+					Width:        func() float32 { return pillFrameMemo.Get().width },
+					ContentAlpha: func() float32 { return pillFrameMemo.Get().alpha },
+					IgnoreInput:  inertFn,
+					OnHandle: func(el ui.Element) {
+						pillEl = el
+						a.HostRuntime.Upd.HeaderBtnHandle = el
+					},
+				})
+			})
 		})
 	})
 }
@@ -436,13 +552,24 @@ func (a *app) buildStagePaneTitleControls(palRes ui.Reader[theme.Palette], req d
 	a.sessions.BuildChatTitleControlForPane(req.SessionID, cp)
 	ui.Spacer().Style(s.MinWidth(4))
 	if req.SessionID != "" {
-		if req.Focused && cp.StageW > 0 {
-			mainWin := a.MainWindow()
-			if _, changed := mainWin.EnvCard.SyncStageWidthQuiet(cp.StageW); changed {
-				ui.Current().Post(mainWin.EnvCard.Touch)
-			}
+		// 仅将环境开关按钮纳入 Focused 重建键，切焦时立即重绑 ToggleBtn 与按下态且不中断非焦点关闭按钮点击。
+		type envToggleKey struct {
+			sid     string
+			focused bool
 		}
-		deskoverlays.BuildEnvironmentToggleFor(&a.App, &a.desktop.overlays, req.SessionID, "split-"+keySuffix+"-", req.Focused)
+		ui.DynamicOn(func() envToggleKey {
+			_ = a.WatchStageNav()
+			return envToggleKey{sid: req.SessionID, focused: a.IsActivePane(cp)}
+		}, func(k envToggleKey) {
+			stageW := cmp.Or(cp.StageW, req.Width)
+			if k.focused && stageW > 0 {
+				mainWin := a.MainWindow()
+				if _, changed := mainWin.EnvCard.SyncStageWidthQuiet(stageW); changed {
+					ui.Current().Post(mainWin.EnvCard.Touch)
+				}
+			}
+			deskoverlays.BuildEnvironmentToggleFor(&a.App, &a.desktop.overlays, k.sid, "split-"+keySuffix+"-", k.focused)
+		})
 	}
 	if req.Split && req.OnClose != nil {
 		action.IconButton(action.IconSpec{
@@ -486,7 +613,10 @@ func (a *app) makeStagePaneRenderer(palRes ui.Reader[theme.Palette]) func(deskst
 // topRowRightPad 计算顶行左段右侧留白：
 // 无面板开关时避让窗口按钮区 8px；有面板开关时避让面板开关 8px，面板展开后只留 10px，最大化冻结滑行期间保持原留白不变。
 func topRowRightPad(vs *shellViewState, hasToggle bool) float32 {
-	ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
+	return topRowRightPadFrom(vs.layoutMemo.Get(), vs.geomMemo.Get(), hasToggle)
+}
+
+func topRowRightPadFrom(ls shellLayoutSnap, g shellFrameGeom, hasToggle bool) float32 {
 	if !hasToggle {
 		return ls.chromeEndPad
 	}
@@ -502,11 +632,11 @@ func topRowRightPad(vs *shellViewState, hasToggle bool) float32 {
 }
 
 // buildPanelTopRow 在顶栏右段画右侧面板的标签行，宽度随面板开合滑动；对话页与借用面板的插件页共用。
-func (a *app) buildPanelTopRow(vs *shellViewState, cornerPillSlot func(), cornerPillWidth func() float32) {
+func (a *app) buildPanelTopRow(vs *shellViewState, cornerPillSpacer func(), cornerPillWidth func() float32) {
 	panelframe.BuildPanelTopRowLive(&a.panels.frame, panelframe.PanelTopRowLiveLayout{
 		PanelW: func() float32 { return vs.geomMemo.Get().geom.TopRowTargetW }, PanelProgress: vs.panelProgress,
 		MaxProgress: vs.maxProgress, LeftPad: func() float32 { return vs.geomMemo.Get().panelTopLeftPad },
 		RightPad: func() float32 { return vs.layoutMemo.Get().panelTogglePad },
-		Compact:  vs.narrowDrawer, Trailing: cornerPillSlot, TrailingWidth: cornerPillWidth,
+		Compact:  vs.narrowDrawer, Trailing: cornerPillSpacer, TrailingWidth: cornerPillWidth,
 	})
 }

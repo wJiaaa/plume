@@ -317,7 +317,7 @@ func TestPanelPopoutOnCloseConfirmSetsTabIDWithoutPopoutPointer(t *testing.T) {
 	if !ev.DefaultPrevented() {
 		t.Fatal("运行中终端关闭需要确认时 OnClose 必须调用 PreventDefault 拦截关闭")
 	}
-	confirm := a.MainWindow().Confirms.TerminalClose
+	confirm := a.MainWindow().Confirms.PeekTerminalClose()
 	if confirm == nil {
 		t.Fatal("拦截关闭后应在主窗写入 TerminalCloseConfirmState")
 	}
@@ -657,7 +657,114 @@ func TestPanelPopoutNilFactoryRecoversOrDisposesAndOnClosePostUIGuardsStaleState
 	for _, fn := range queued {
 		fn()
 	}
-	if a2.MainWindow().Confirms.TerminalClose != nil {
-		t.Fatalf("窗口关闭后迟到的 OnClose PostUI 不得写入过期确认框：got=%+v", a2.MainWindow().Confirms.TerminalClose)
+	if a2.MainWindow().Confirms.PeekTerminalClose() != nil {
+		t.Fatalf("窗口关闭后迟到的 OnClose PostUI 不得写入过期确认框：got=%+v", a2.MainWindow().Confirms.PeekTerminalClose())
+	}
+}
+
+func TestPanelPopoutNativeCloseRoutesContractPluginThroughCloseGuard(t *testing.T) {
+	var queued []func()
+	rt := state.NewRuntime(state.RuntimeOptions{
+		Dispatch: func(fn func()) {
+			if fn != nil {
+				queued = append(queued, fn)
+			}
+		},
+	})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+
+	var wins []*hookablePanelPopoutWin
+	a := &state.App{
+		CurrentID: "sess-1",
+		RT:        rt,
+		Host: state.HostBridgeState{
+			NewPopoutWindow: func(mygo.WindowOptions) state.PopoutWindow {
+				w := &hookablePanelPopoutWin{}
+				wins = append(wins, w)
+				return w
+			},
+		},
+	}
+
+	type closeCall struct {
+		tabID int
+		force bool
+	}
+	var closeCalls []closeCall
+	var unbindCalls []int
+	var docked []int
+	h := &Host{
+		WindowChromeHost: WindowChromeHost{Bridge: newCleanBridgeHost()},
+		PanelPopoutMetaHost: PanelPopoutMetaHost{
+			DetachPanelTab: func(tabID int, targetWindowID string) (statewf.PanelTabRef, bool) {
+				return statewf.PanelTabRef{
+					ID:    tabID,
+					Kind:  "ext:plume.side-chat:side-chat",
+					Owner: statewf.PanelOwnerKey{WindowID: targetWindowID, SessionID: "sess-1"},
+				}, true
+			},
+			DockPanelTab: func(tabID int, targetScope statewf.PanelOwnerKey) (statewf.PanelTabRef, bool) {
+				docked = append(docked, tabID)
+				return statewf.PanelTabRef{ID: tabID, Kind: "ext:plume.side-chat:side-chat", Owner: targetScope}, true
+			},
+			ClosePanelTab: func(tabID int, force bool) {
+				closeCalls = append(closeCalls, closeCall{tabID: tabID, force: force})
+			},
+			BindPopoutWebViewFactory: func(tabID int, newWV func(mygo.WebViewOptions) (*mygo.WebView, error)) {
+				if newWV == nil {
+					unbindCalls = append(unbindCalls, tabID)
+				}
+			},
+		},
+	}
+
+	// 1. 弹出侧聊契约面板后点击原生关闭按钮：必须 PreventDefault，不立即销毁窗口，而是投递 force=false 走关闭守卫。
+	PopoutPanelTab(a, h, 81)
+	pw := FindPanelWindowByTabID(h, 81)
+	if pw == nil || len(wins) != 1 {
+		t.Fatalf("弹出侧聊面板窗失败：pw=%v wins=%d", pw, len(wins))
+	}
+	ev := wins[0].triggerOnClose()
+	if !ev.DefaultPrevented() {
+		t.Fatal("契约插件独立面板窗原生关窗必须 PreventDefault 以经过关闭守卫")
+	}
+	if FindPanelWindowByTabID(h, 81) == nil || a.Window(pw.WindowID) == nil {
+		t.Fatal("原生关窗被拦截后弹出窗与 WindowScope 应保持存活")
+	}
+	if len(queued) != 1 {
+		t.Fatalf("应投递 1 条 PostUI 关窗守卫回调，got=%d", len(queued))
+	}
+	queued[0]()
+	queued = nil
+	if len(closeCalls) != 1 || closeCalls[0].tabID != 81 || closeCalls[0].force {
+		t.Fatalf("原生关窗必须调用 ClosePanelTab(81, false) 而非 force=true，got=%+v", closeCalls)
+	}
+
+	// 2. 用户确认关闭后由控制器调用 ClosePanelWindowByTabID(disposeTab=false)：窗口正常关闭、解绑一次且绝不重入 ClosePanelTab。
+	ClosePanelWindowByTabID(a, h, 81, false)
+	if FindPanelWindowByTabID(h, 81) != nil || a.Window(pw.WindowID) != nil {
+		t.Fatal("确认关闭后应移除弹出窗并释放 WindowScope")
+	}
+	if len(closeCalls) != 1 || len(unbindCalls) != 1 || unbindCalls[0] != 81 {
+		t.Fatalf("确认关闭不得重复调 ClosePanelTab 且应解绑一次 WebView：closeCalls=%+v unbindCalls=%v", closeCalls, unbindCalls)
+	}
+
+	// 3. 原生关窗 PostUI 尚未执行时用户先回停靠：迟到 PostUI 必须跳过，不得误关已回停靠标签。
+	closeCalls, unbindCalls, queued = nil, nil, nil
+	PopoutPanelTab(a, h, 82)
+	pw2 := FindPanelWindowByTabID(h, 82)
+	ev2 := wins[1].triggerOnClose()
+	if !ev2.DefaultPrevented() || len(queued) != 1 {
+		t.Fatalf("第二次原生关窗应拦截并入队：prevented=%v queued=%d", ev2.DefaultPrevented(), len(queued))
+	}
+	(&view{app: a, host: h}).dockPanelWindow(pw2)
+	for _, fn := range queued {
+		fn()
+	}
+	if len(docked) != 1 || docked[0] != 82 {
+		t.Fatalf("回停靠应成功登记标签 82，got=%v", docked)
+	}
+	if len(closeCalls) != 0 {
+		t.Fatalf("回停靠后迟到的原生关窗回调绝不能调用 ClosePanelTab，got=%+v", closeCalls)
 	}
 }

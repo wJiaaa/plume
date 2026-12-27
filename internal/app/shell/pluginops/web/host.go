@@ -23,7 +23,6 @@ import (
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
@@ -581,7 +580,7 @@ func (h *Host) registerPluginInstanceCleanup(pluginID string, instanceGen uint64
 
 func (h *Host) notifyPanel() {
 	if h != nil && h.deps.App != nil {
-		h.deps.App.Signals.Notify(kit.DomainPanel)
+		h.deps.App.PanelSignals().BumpTabMeta()
 	}
 }
 

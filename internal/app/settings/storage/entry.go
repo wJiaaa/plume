@@ -2,10 +2,7 @@
 package storage
 
 import (
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/app/state"
-	"plume/internal/infra/locales"
 )
 
 // Host 定义存储清理与关于页所需的跨大域回调契约。
@@ -45,16 +42,8 @@ func newView(a *state.App, h *Host) *view {
 }
 
 // BuildAboutPage 渲染「设置 › 关于」页面。
-func BuildAboutPage(a *state.App, h *Host, m locales.Messages) {
-	v := newView(a, h)
-	// 关于页按语言挑选更新日志并刷新全部双语词条；语言仅作为 DynamicOn 键读取，避免构建体读语言触发整窗重建。
-	ui.DynamicOn(ui.Current().Locale, func(locale string) {
-		msg := m
-		if locale != "" {
-			msg = locales.In(locale)
-		}
-		v.buildAboutPage(msg, locale)
-	})
+func BuildAboutPage(a *state.App, h *Host) {
+	newView(a, h).buildAboutPage()
 }
 
 // BuildStorageAndArchiveConfirmDialogs 在主窗口渲染存储清理与已归档批量删除的二次确认弹窗。
@@ -68,8 +57,8 @@ func BuildStorageAndArchiveConfirmDialogsFor(a *state.App, h *Host, win *state.W
 }
 
 // BuildStoragePage 渲染「设置 › 存储」页面。
-func BuildStoragePage(a *state.App, h *Host, m locales.Messages) {
-	newView(a, h).buildStoragePage(m)
+func BuildStoragePage(a *state.App, h *Host) {
+	newView(a, h).buildStoragePage()
 }
 
 // DeleteAllArchivedSessions 触发清空全部已归档会话。

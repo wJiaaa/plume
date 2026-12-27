@@ -48,7 +48,7 @@ func (a *view) bindPopoutMaximizeWatcher(win state.PopoutWindow, scope *state.Wi
 	}
 	sig := ui.NewSignal(initial)
 	if scope != nil {
-		scope.Maximized = initial
+		scope.SetMaximized(initial)
 	}
 	var dispatch func(func())
 	if win != nil {
@@ -56,7 +56,7 @@ func (a *view) bindPopoutMaximizeWatcher(win state.PopoutWindow, scope *state.Wi
 	}
 	off := bridge.BindPopoutMaximizeState(win, func(maximized bool) {
 		if scope != nil {
-			scope.Maximized = maximized
+			scope.SetMaximized(maximized)
 		}
 		if sig.Peek() != maximized {
 			sig.Set(maximized)
@@ -145,20 +145,22 @@ func (a *view) popoutPinButton(key string, pinnedSig *ui.Signal[bool], palReader
 		OnClick: onClick,
 		Children: func(_ primitive.InteractiveState) {
 			ui.Show(pinnedSig.Get, func() {
-				kit.AnimatedIconGroup(key+"-unpin", icons.PinOff, 13.5, s.Color{})
+				action.AnimatedIconGroup(key+"-unpin", icons.PinOff, 13.5, s.Color{})
 			}, func() {
-				kit.AnimatedIconGroup(key+"-pin", icons.Pin, 13.5, s.Color{})
+				action.AnimatedIconGroup(key+"-pin", icons.Pin, 13.5, s.Color{})
 			})
 		},
 	})
 }
 
-// buildPanelWindowExtras 为独立面板弹出窗挂载插件面板关闭确认浮层。
-func (a *view) buildPanelWindowExtras(pw *PanelPopoutWindow, m locales.Messages) {
+// buildPanelWindowExtras 为独立面板弹出窗挂载插件面板关闭确认浮层；
+// 调用前确保当前 ui.Context 已绑定至该弹出窗 WindowScope，供宿主按窗口 ID 隔离关闭确认框。
+func (a *view) buildPanelWindowExtras(pw *PanelPopoutWindow) {
 	if a == nil || pw == nil || a.host.BuildPluginPanelOverlays == nil {
 		return
 	}
-	a.host.BuildPluginPanelOverlays(m)
+	pw.EnsureScope(a.app).BindContext(ui.Current())
+	a.host.BuildPluginPanelOverlays()
 }
 
 // attachPopoutFocusRefresh 监听独立会话弹出窗获焦/失焦事件，同步原子聚焦态并清理对应窗口 ShiftHeld。

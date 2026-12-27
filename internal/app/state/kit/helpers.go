@@ -1,4 +1,4 @@
-// helpers.go 提供跨垂直业务域共享的无状态路径、字号/字节格式化、文件图标、小型按钮、HTML ASCII 扫描与 UI 语言响应式读取辅助。
+// helpers.go 提供跨垂直业务域共享的无状态路径、字号/字节格式化、文件图标、小型按钮与 HTML ASCII 扫描辅助。
 package kit
 
 import (
@@ -27,9 +27,6 @@ var ThemeSources = []mygo.ThemeSource{mygo.ThemeSystem, mygo.ThemeLight, mygo.Th
 func ThemeOptionLabels(m locales.Messages) []string {
 	return []string{m.SettingsThemeSystem(), m.SettingsThemeLight(), m.SettingsThemeDark()}
 }
-
-// ShortenHomePath 将用户主目录前缀折叠为 ~，便于在侧栏、工具栏与弹窗中简洁展示路径（写法统一在 display.ShortPath）。
-func ShortenHomePath(p string) string { return display.ShortPath(p, 0) }
 
 // ShiftShortcutLabel 按平台生成带 Shift 修饰键的快捷键文案（macOS 为 ⇧⌘K，其余为 Ctrl+Shift+K）。
 func ShiftShortcutLabel(key string) string {
@@ -139,21 +136,14 @@ func PanelHeaderIconButton(key string, label, tip func() string, icon *ui.SVG, o
 
 // MiniActionButton 渲染消息栏与工具条使用的 26px 紧凑图标按钮（提示由响应式读取器提供）。
 func MiniActionButton(key string, icon *ui.SVG, tip func() string, onClick func()) {
-	MiniActionButtonDisabled(key, icon, tip, tip, false, false, onClick)
-}
-
-// MiniActionButtonDisabled 渲染支持禁用态与 90° 旋转的 26px 紧凑图标按钮。
-func MiniActionButtonDisabled(key string, icon *ui.SVG, label, tip func() string, disabled, rotate90 bool, onClick func()) {
 	action.IconButton(action.IconSpec{
 		Key:      key,
 		Icon:     icon,
-		Label:    label,
+		Label:    tip,
 		Tooltip:  tip,
 		Size:     26,
 		IconSize: 12.5,
 		Radius:   theme.Peek().RBtn,
-		Disabled: func() bool { return disabled },
-		Rotate90: rotate90,
 		OnClick:  onClick,
 	})
 }
@@ -252,9 +242,6 @@ func ComputeHorizontalDropTargetIndex(ids []string, rects map[string]ui.Rect, ke
 	return target
 }
 
-// FreshWindow 定义消息流与输入框入场动画的新鲜度窗口。
-const FreshWindow = 400 * time.Millisecond
-
 // RelativeDisplayPath 将工作区路径优先折叠为相对目录展示，越界时退回 ~ 缩写。
 func RelativeDisplayPath(cwd, rawPath string) string {
 	rawPath = strings.TrimSpace(rawPath)
@@ -266,7 +253,7 @@ func RelativeDisplayPath(cwd, rawPath string) string {
 			return rel
 		}
 	}
-	return ShortenHomePath(rawPath)
+	return display.ShortPath(rawPath, 0)
 }
 
 // ChatColumnInsets 给出对话列宽 width 下消息流与输入框共用的左右对称留白（24–48px 连续单调触底），确保两者始终对齐且居中。
@@ -365,19 +352,4 @@ func MatchPrefixFoldASCII(s, lowerPrefix string) bool {
 		}
 	}
 	return true
-}
-
-// ReadLocalesForUI 返回响应窗口语言变化的 locales.Messages 读取函数。
-// 当 c 非空且 c.Locale() 返回非空语言码时，每次求值均按最新语言解析词表并自动订阅语言变更；
-// 当 c 为空或语言码为空时退回 fallback。调用方应仅在响应式闭包、ui.NewMemo 或 ui.Watch 中调用，
-// 切勿在视图挂载体中直接求值触发整窗重建。
-func ReadLocalesForUI(c *ui.Context, fallback locales.Messages) func() locales.Messages {
-	return func() locales.Messages {
-		if c != nil {
-			if loc := strings.TrimSpace(c.Locale()); loc != "" {
-				return locales.In(loc)
-			}
-		}
-		return fallback
-	}
 }

@@ -3,77 +3,71 @@ package dialog
 
 import (
 	"runtime"
+	"strings"
 
 	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildGeneralPage(m locales.Messages) {
+func (a *view) buildGeneralPage() {
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	thinkingLabels := make([]string, len(thinkingValues))
-	for i, level := range thinkingValues {
-		thinkingLabels[i] = kit.ThinkingEffortOption(level).Label(m)
-	}
-	permissionLabels := []string{m.SettingsPermissionAsk(), m.SettingsPermissionAuto(), m.SettingsPermissionFull()}
 
-	ss := a.app.SettingsSignals()
-	kit.SettingsPageHeader(table.PageHeaderSpec{
+	table.PageHeader(table.PageHeaderSpec{
 		Key:      "general-header",
 		Icon:     icons.Settings2,
-		Title:    func() string { return m.SettingsNavGeneral() },
-		Subtitle: func() string { return m.SettingsGeneralSubtitle() },
+		Title:    locales.SettingsNavGeneral,
+		Subtitle: locales.SettingsGeneralSubtitle,
 	})
-	a.buildProjectLayerCardsSection(m)
-	a.buildLanguageSection(m)
+	a.buildProjectLayerCardsSection()
+	a.buildLanguageSection()
 
-	kit.SettingsSectionBlock(m.SettingsGeneralBehaviorGroup(), func() {
-		a.buildBoolSettingRowIcon(icons.Sparkles, "set-autotitle", m.SettingsAutoTitleTitle(), m.SettingsAutoTitleDetail(),
-			ss.AutoTitle, func(on bool) {
-				a.app.Prefs.AutoTitle = state.BoolPtr(on)
+	table.SectionBlock(locales.SettingsGeneralBehaviorGroup, nil, func() {
+		a.buildBoolSettingRowIcon(icons.Sparkles, "set-autotitle", locales.SettingsAutoTitleTitle, locales.SettingsAutoTitleDetail,
+			a.app.Prefs.AutoTitleEnabled, func(on bool) {
+				a.app.Prefs.SetAutoTitle(state.BoolPtr(on))
 				a.app.SavePreferences()
-				a.app.Signals.Notify(kit.DomainSettings)
 			},
 		)
-		a.buildThinkingEffortRow(thinkingLabels, m)
-		a.buildBoolSettingRowIcon(icons.Eye, "set-show-thinking", m.SettingsShowThinkingTitle(), m.SettingsShowThinkingDetail(),
-			ss.ShowThinking, func(on bool) {
-				a.app.Prefs.ShowThinking = on
+		a.buildThinkingEffortRow()
+		a.buildBoolSettingRowIcon(icons.Eye, "set-show-thinking", locales.SettingsShowThinkingTitle, locales.SettingsShowThinkingDetail,
+			a.app.Prefs.ShowThinking, func(on bool) {
+				a.app.Prefs.SetShowThinking(on)
 				a.app.SavePreferences()
-				a.app.Signals.Notify(kit.DomainSettings)
 			},
 		)
-		a.buildBoolSettingRowIcon(icons.Archive, "set-collapse-archive", m.SettingsCollapseArchiveTitle(), m.SettingsCollapseArchiveDetail(),
-			ss.CollapseProjectOnArchive, func(on bool) {
-				a.app.Prefs.CollapseProjectOnArchive = on
+		a.buildBoolSettingRowIcon(icons.Archive, "set-collapse-archive", locales.SettingsCollapseArchiveTitle, locales.SettingsCollapseArchiveDetail,
+			a.app.Prefs.CollapseProjectOnArchive, func(on bool) {
+				a.app.Prefs.SetCollapseProjectOnArchive(on)
 				a.app.SavePreferences()
-				a.app.Signals.Notify(kit.DomainSettings)
 			},
 		)
-		a.buildBoolSettingRowIcon(icons.Layers, "set-session-groups", m.SettingsSessionGroupsTitle(), m.SettingsSessionGroupsDetail(),
-			ss.SessionGroupsEnabled, func(on bool) {
+		a.buildBoolSettingRowIcon(icons.Layers, "set-session-groups", locales.SettingsSessionGroupsTitle, locales.SettingsSessionGroupsDetail,
+			a.app.Prefs.IsSessionGroupsEnabled, func(on bool) {
 				if !on {
 					a.app.DismissSessionGroupUI()
 				}
 				a.app.Prefs.SetSessionGroupsEnabled(on)
 				a.app.SavePreferences()
-				a.app.SyncSettingsSignals()
-				a.app.Signals.Notify(kit.DomainSettings, kit.DomainSidebar, kit.DomainOverlays)
+				sb := a.app.SidebarSignals()
+				sb.BumpGroups()
+				sb.BumpMenus()
+				sb.BumpDrag()
 			},
 		)
-		a.buildBoolSettingRowIcon(icons.Columns, "set-split-view", m.SplitPluginName(), m.SplitPluginDesc(),
-			ss.SplitViewEnabled, func(on bool) {
+		a.buildBoolSettingRowIcon(icons.Columns, "set-split-view", locales.SplitPluginName, locales.SplitPluginDesc,
+			a.app.Prefs.IsSplitViewEnabled, func(on bool) {
 				if a.host.SetSplitViewEnabled != nil {
 					a.host.SetSplitViewEnabled(on)
 					return
@@ -83,134 +77,131 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 				}
 				a.app.Prefs.SetSplitViewEnabled(on)
 				a.app.SavePreferences()
-				a.app.SyncSettingsSignals()
-				a.app.Signals.Notify(kit.DomainSettings, kit.DomainLayout, kit.DomainChat, kit.DomainSidebar)
+				a.app.SyncStageNav()
+				a.app.SidebarSignals().BumpSessions()
 			},
 		)
-		a.buildBoolSettingRowIcon(icons.Blocks, "set-native-ui", m.RichUiPluginName(), m.RichUiPluginDesc(),
-			ss.NativeUIEnabled, func(on bool) {
+		a.buildBoolSettingRowIcon(icons.Blocks, "set-native-ui", locales.RichUiPluginName, locales.RichUiPluginDesc,
+			a.app.Prefs.IsNativeUIEnabled, func(on bool) {
 				if !on {
 					a.app.ClearAllNativeUIDiagnostics()
 				}
 				a.app.Prefs.SetNativeUIEnabled(on)
 				a.app.SavePreferences()
-				a.app.Signals.Notify(kit.DomainSettings, kit.DomainChat)
 			},
 		)
-		a.buildPreferredEditorRow(m)
-		a.buildChatWorkspaceRootRow(m)
-		a.buildGeneralPluginSettingsRows(m)
+		a.buildPreferredEditorRow()
+		a.buildChatWorkspaceRootRow()
+		a.buildGeneralPluginSettingsRows()
 	})
 
-	kit.SettingsSectionBlock(m.SettingsGeneralPermissionsGroup(), func() {
-		a.buildPermissionModeRow(permissionLabels, m)
-		a.buildAlwaysAllowRow(m)
+	table.SectionBlock(locales.SettingsGeneralPermissionsGroup, nil, func() {
+		a.buildPermissionModeRow()
+		a.buildAlwaysAllowRow()
 	})
 
-	a.buildRetrySettingsSection(m)
+	a.buildRetrySettingsSection()
 
-	kit.SettingsSectionBlock(m.SettingsGeneralDesktopGroup(), func() {
-		a.buildBoolSettingRowIcon(icons.Bell, "set-notify", m.SettingsNotificationsTitle(), m.SettingsNotificationsDetail(),
-			ss.Notifications, func(on bool) {
-				a.app.Prefs.SystemNotifications = state.BoolPtr(on)
+	table.SectionBlock(locales.SettingsGeneralDesktopGroup, nil, func() {
+		a.buildBoolSettingRowIcon(icons.Bell, "set-notify", locales.SettingsNotificationsTitle, locales.SettingsNotificationsDetail,
+			a.app.Prefs.NotificationsEnabled, func(on bool) {
+				a.app.Prefs.SetSystemNotifications(state.BoolPtr(on))
 				a.app.SavePreferences()
-				a.app.Signals.Notify(kit.DomainSettings)
 			},
 		)
-		a.buildBoolSettingRowIcon(icons.Sun, "set-keepawake", m.SettingsKeepAwakeTitle(), m.SettingsKeepAwakeDetail(),
-			ss.KeepAwake, func(on bool) {
+		a.buildBoolSettingRowIcon(icons.Sun, "set-keepawake", locales.SettingsKeepAwakeTitle, locales.SettingsKeepAwakeDetail,
+			a.app.Prefs.KeepAwakeEnabled, func(on bool) {
 				if !on {
-					a.app.Prefs.KeepAwakePolicy = state.KeepAwakePolicyOff
-				} else if a.app.Prefs.KeepAwakePolicy == "" || a.app.Prefs.KeepAwakePolicy == state.KeepAwakePolicyOff {
-					a.app.Prefs.KeepAwakePolicy = state.KeepAwakePolicySystem
+					a.app.Prefs.SetKeepAwakePolicy(state.KeepAwakePolicyOff)
+				} else if cur := ui.Untrack(a.app.Prefs.KeepAwakePolicy); cur == "" || cur == state.KeepAwakePolicyOff {
+					a.app.Prefs.SetKeepAwakePolicy(state.KeepAwakePolicySystem)
 				}
 				a.app.SavePreferences()
 				a.app.SyncKeepAwake()
-				a.app.Signals.Notify(kit.DomainSettings)
 			},
 		)
-		ui.Show(ss.KeepAwake.Get, func() {
-			a.buildKeepAwakePolicyRow(m)
+		ui.Show(a.app.Prefs.KeepAwakeEnabled, func() {
+			a.buildKeepAwakePolicyRow()
 		})
 		if a.app.Host.SetOpenAtLogin != nil {
-			a.buildOpenAtLoginRow(m)
+			a.buildOpenAtLoginRow()
 		}
 		if a.host.OpenOnboarding != nil {
-			kit.SettingsRowIcon(icons.Compass, m.SettingsOnboardingTitle(), m.SettingsOnboardingDetail(), func() {
-				kit.SettingsButton("set-onboarding-replay", m.SettingsOnboardingReplay(), func() {
-					a.host.OpenOnboarding()
+			table.SettingRow(icons.Compass, locales.SettingsOnboardingTitle, locales.SettingsOnboardingDetail, func() {
+				action.Button(action.ButtonSpec{
+					Key:     "set-onboarding-replay",
+					Label:   locales.SettingsOnboardingReplay,
+					Tone:    action.ToneOutline,
+					Size:    action.SizeMD,
+					OnClick: func() { a.host.OpenOnboarding() },
 				})
 			})
 		}
-		kit.SettingsRowIcon(icons.Monitor, m.SettingsPlatformTitle(), m.SettingsPlatformDetail(), func() {
+		table.SettingRow(icons.Monitor, locales.SettingsPlatformTitle, locales.SettingsPlatformDetail, func() {
 			ui.Text(runtime.GOOS).Style(s.Font("monospace"), s.FontSize(12.5), s.TextColor(inkFaint))
 		})
 	})
 }
 
-func (a *view) buildGeneralPluginSettingsRows(m locales.Messages) {
+func (a *view) buildGeneralPluginSettingsRows() {
 	p := a.pluginSlots()
 	if p == nil || p.BuildGeneralSettings == nil {
 		return
 	}
 	if p.RefreshGeneralSettings != nil {
-		ss := a.app.SettingsSignals()
 		// 仅在设置弹窗真实打开（排除空闲预热帧）及插件目录热更新时按需挂载常规页嵌入槽位，避免无谓唤醒 onDemand 插件。
 		ui.Watch(func() [2]uint64 {
 			openFlag := uint64(0)
-			if ss.Open.Get() {
+			if a.app.Settings.WatchOpen() {
 				openFlag = 1
 			}
-			return [2]uint64{openFlag, a.app.Signals.Watch(kit.DomainPlugins)}
+			return [2]uint64{openFlag, a.app.PluginsSignals().WatchCatalog()}
 		}, func(next, _ [2]uint64) {
 			if next[0] == 1 {
 				p.RefreshGeneralSettings()
 			}
 		})
 	}
-	p.BuildGeneralSettings(m)
+	p.BuildGeneralSettings()
 }
 
-func (a *view) buildBoolSettingRowIcon(icon *ui.SVG, key, title, detail string, sig *ui.Signal[bool], onChange func(bool)) {
-	kit.SettingsRowIcon(icon, title, detail, func() {
-		kit.SettingsSwitch(key, title, sig, onChange)
+func (a *view) buildBoolSettingRowIcon(icon *ui.SVG, key string, title, detail func() string, read func() bool, onChange func(bool)) {
+	sig := kit.WatchDerivedSignal(read)
+	table.SettingRow(icon, title, detail, func() {
+		form.Switch(key, title, sig, onChange)
 	})
 }
 
-func (a *view) buildKeepAwakePolicyRow(m locales.Messages) {
-	settingsRev := a.app.Signals.Signal(kit.DomainSettings)
+func (a *view) buildKeepAwakePolicyRow() {
 	applyPolicy := func(policy string) {
-		a.app.Prefs.KeepAwakePolicy = policy
+		a.app.Prefs.SetKeepAwakePolicy(policy)
 		a.app.SavePreferences()
 		a.app.SyncKeepAwake()
-		a.app.Signals.Notify(kit.DomainSettings)
 	}
-	kit.SettingsRowIcon(icons.Clock, m.SettingsKeepAwakePolicyTitle(), m.SettingsKeepAwakePolicyDetail(), func() {
+	table.SettingRow(icons.Clock, locales.SettingsKeepAwakePolicyTitle, locales.SettingsKeepAwakePolicyDetail, func() {
 		form.SelectMenu(form.SelectMenuSpec{
 			Select: form.SelectSpec{
-				Key:   "set-keepawake-policy",
-				Label: m.SettingsKeepAwakePolicyTitle(),
+				Key: "set-keepawake-policy",
 				Value: func() string {
-					_ = settingsRev.Get()
 					if a.app.Prefs.KeepAwakeDisplayEnabled() {
-						return m.SettingsKeepAwakeDisplay()
+						return locales.SettingsKeepAwakeDisplay()
 					}
-					return m.SettingsKeepAwakeSystem()
+					return locales.SettingsKeepAwakeSystem()
 				},
 				Width: 184,
 			},
 			Options: func() []form.SelectOption {
-				displayOn := a.app.Prefs.KeepAwakeDisplayEnabled()
+				displayOn := ui.Untrack(a.app.Prefs.KeepAwakeDisplayEnabled)
 				return []form.SelectOption{
-					{Key: "system", Title: m.SettingsKeepAwakeSystem(), Selected: !displayOn, OnClick: func() { applyPolicy(state.KeepAwakePolicySystem) }},
-					{Key: "display", Title: m.SettingsKeepAwakeDisplay(), Selected: displayOn, OnClick: func() { applyPolicy(state.KeepAwakePolicyDisplay) }},
+					{Key: "system", Title: locales.SettingsKeepAwakeSystem(), Selected: !displayOn, OnClick: func() { applyPolicy(state.KeepAwakePolicySystem) }},
+					{Key: "display", Title: locales.SettingsKeepAwakeDisplay(), Selected: displayOn, OnClick: func() { applyPolicy(state.KeepAwakePolicyDisplay) }},
 				}
 			},
-		})
+		}).Label(locales.SettingsKeepAwakePolicyTitle)
 	})
 }
 
-func (a *view) buildOpenAtLoginRow(m locales.Messages) {
+func (a *view) buildOpenAtLoginRow() {
 	readOpenAtLogin := func() bool {
 		if a.host.IsOpenAtLogin == nil {
 			return a.app.Settings.OpenAtLoginState
@@ -218,29 +209,29 @@ func (a *view) buildOpenAtLoginRow(m locales.Messages) {
 		return a.host.IsOpenAtLogin()
 	}
 	sig := ui.NewSignal(readOpenAtLogin())
-	ss := a.app.SettingsSignals()
 	firstSync := true
-	ui.Watch(ss.OpenAtLogin.Get, func(_, _ bool) {
+	ui.Watch(a.app.Settings.WatchOpenAtLogin, func(next, _ bool) {
 		if firstSync {
 			firstSync = false
 			return
 		}
-		if next := readOpenAtLogin(); sig.Peek() != next {
+		if sig.Peek() != next {
 			sig.Set(next)
 		}
 	})
-	kit.SettingsRowIcon(icons.PlayOutline, m.SettingsLaunchAtLoginTitle(), m.SettingsLaunchAtLoginDetail(), func() {
-		kit.SettingsSwitch("set-open-at-login", m.SettingsLaunchAtLoginTitle(), sig, func(on bool) {
+	table.SettingRow(icons.PlayOutline, locales.SettingsLaunchAtLoginTitle, locales.SettingsLaunchAtLoginDetail, func() {
+		form.Switch("set-open-at-login", locales.SettingsLaunchAtLoginTitle, sig, func(on bool) {
 			if a.host.ToggleOpenAtLogin != nil {
 				a.host.ToggleOpenAtLogin(on)
 			}
-			a.app.SyncSettingsSignals()
-			a.app.Signals.Notify(kit.DomainSettings)
+			if next := readOpenAtLogin(); sig.Peek() != next {
+				sig.Set(next)
+			}
 		})
 	})
 }
 
-func (a *view) buildLanguageSection(m locales.Messages) {
+func (a *view) buildLanguageSection() {
 	c := ui.Current()
 	chosenLocale := func() string {
 		if a.host.CurrentChosenLocale == nil {
@@ -249,19 +240,20 @@ func (a *view) buildLanguageSection(m locales.Messages) {
 		return a.host.CurrentChosenLocale()
 	}
 	chosenSig := ui.NewSignal(chosenLocale())
-	kit.SettingsSectionBlock(m.SettingsLanguageGroup(), func() {
+	table.SectionBlock(locales.SettingsLanguageGroup, nil, func() {
 		langs := locales.Catalog.Languages()
 		tags := make([]string, 0, 1+len(langs))
-		labels := make([]string, 0, 1+len(langs))
+		opts := make([]form.SegmentedOption, 0, 1+len(langs))
 		tags = append(tags, "")
-		labels = append(labels, m.SettingsLanguageSystem())
+		opts = append(opts, form.SegmentedOption{Key: "system", Label: locales.SettingsLanguageSystem})
 		for _, tag := range langs {
 			tags = append(tags, tag)
 			name := i18n.Autonym(tag)
 			if name == "" {
 				name = tag
 			}
-			labels = append(labels, name)
+			lbl := name
+			opts = append(opts, form.SegmentedOption{Key: tag, Label: func() string { return lbl }})
 		}
 		resolveIdx := func(chosen string) int {
 			for i, tag := range tags {
@@ -297,33 +289,34 @@ func (a *view) buildLanguageSection(m locales.Messages) {
 				selSig.Set(idx)
 			}
 		})
-		kit.SettingsRowIcon(icons.Globe, m.SettingsLanguageTitle(), m.SettingsLanguageDetail(), func() {
-			anim.PlumeSegmented("set-language", selSig, labels, false, func(idx int) {
+		table.SettingRow(icons.Globe, locales.SettingsLanguageTitle, locales.SettingsLanguageDetail, func() {
+			form.SegmentedOptions("set-language", selSig, opts, false, func(idx int) {
 				if a.host.ChangeLocale != nil {
 					a.host.ChangeLocale(tags[idx])
 				}
 				chosenSig.Set(chosenLocale())
-				a.app.Signals.Notify(kit.DomainSettings)
 			})
 		})
 	})
 }
 
-func (a *view) buildThinkingEffortRow(thinkingLabels []string, m locales.Messages) {
-	resolveEffort := func() (curLabel string, matchedStandard bool) {
+func (a *view) buildThinkingEffortRow() {
+	c := ui.Current()
+	resolveEffort := func(locTag string) (curLabel string, matchedStandard bool) {
+		loc := locales.In(locTag)
 		cur := a.app.Prefs.ResolvedThinkingEffort()
 		if cur == "" {
-			return "", true
+			return loc.ProviderModelsDefaultBadge(), true
 		}
-		for i, v := range thinkingValues {
+		for _, v := range thinkingValues {
 			if v == cur {
-				return thinkingLabels[i], true
+				return kit.ThinkingEffortOption(v).Label(loc), true
 			}
 		}
 		return string(cur), false
 	}
 	applyEffort := func(val string) {
-		a.app.Prefs.ThinkingEffort = val
+		a.app.Prefs.SetThinkingEffort(val)
 		// 因为用户已在设置中显式修改全局默认思考档位，所以清空跨会话记忆，让后续新会话立即生效新默认。
 		a.app.LastChosenThinkingEffort = ""
 		a.app.SavePreferences()
@@ -333,35 +326,37 @@ func (a *view) buildThinkingEffortRow(thinkingLabels []string, m locales.Message
 		if a.host.NotifyPopoutWindows != nil {
 			a.host.NotifyPopoutWindows()
 		}
-		a.app.Signals.Notify(kit.DomainSettings)
 	}
-	ss := a.app.SettingsSignals()
-	kit.SettingsRowIcon(icons.Zap, m.SettingsThinkingEffortTitle(), m.SettingsThinkingEffortDetail(), func() {
+	table.SettingRow(icons.Zap, locales.SettingsThinkingEffortTitle, locales.SettingsThinkingEffortDetail, func() {
 		form.SelectMenu(form.SelectMenuSpec{
 			Select: form.SelectSpec{
-				Key:   "set-thinking",
-				Label: m.SettingsThinkingEffortTitle(),
+				Key: "set-thinking",
 				Value: func() string {
-					_ = ss.ThinkingEffort.Get()
-					lbl, _ := resolveEffort()
+					lbl, _ := resolveEffort(c.Locale())
 					return lbl
 				},
-				Placeholder: m.ProviderModelsDefaultBadge(),
-				Width:       156,
+				Width: 156,
 			},
 			Options: func() []form.SelectOption {
-				cur := a.app.Prefs.ResolvedThinkingEffort()
-				curLabel, matchedStandard := resolveEffort()
+				locTag := locales.ActiveLocale()
+				loc := locales.In(locTag)
+				cur := ui.Untrack(a.app.Prefs.ResolvedThinkingEffort)
+				var curLabel string
+				var matchedStandard bool
+				ui.Untrack(func() struct{} {
+					curLabel, matchedStandard = resolveEffort(locTag)
+					return struct{}{}
+				})
 				opts := make([]form.SelectOption, 0, len(thinkingValues)+4)
 				opts = append(opts, form.SelectOption{
-					Key: "default", Title: m.ProviderModelsDefaultBadge(), Selected: cur == "",
+					Key: "default", Title: loc.ProviderModelsDefaultBadge(), Selected: cur == "",
 					OnClick: func() { applyEffort("") },
 				})
 				opts = append(opts, form.SelectOption{Separator: true})
-				for i, v := range thinkingValues {
+				for _, v := range thinkingValues {
 					effort := string(v)
 					opts = append(opts, form.SelectOption{
-						Key: "eff-" + effort, Title: thinkingLabels[i], Selected: cur == v,
+						Key: "eff-" + effort, Title: kit.ThinkingEffortOption(v).Label(loc), Selected: cur == v,
 						OnClick: func() { applyEffort(effort) },
 					})
 				}
@@ -374,12 +369,11 @@ func (a *view) buildThinkingEffortRow(thinkingLabels []string, m locales.Message
 				}
 				return opts
 			},
-		})
+		}).Label(locales.SettingsThinkingEffortTitle)
 	})
 }
 
-func (a *view) buildPermissionModeRow(permissionLabels []string, m locales.Messages) {
-	ss := a.app.SettingsSignals()
+func (a *view) buildPermissionModeRow() {
 	resolveIdx := func(raw string) int {
 		for i, v := range permissionValues {
 			if string(v) == raw {
@@ -388,24 +382,20 @@ func (a *view) buildPermissionModeRow(permissionLabels []string, m locales.Messa
 		}
 		return 1
 	}
-	selSig := ui.NewSignal(resolveIdx(ss.PermissionMode.Peek()))
-	firstSync := true
-	ui.Watch(ss.PermissionMode.Get, func(next, _ string) {
-		if firstSync {
-			firstSync = false
-			return
-		}
-		if idx := resolveIdx(next); selSig.Peek() != idx {
-			selSig.Set(idx)
-		}
+	selSig := kit.WatchDerivedSignal(func() int {
+		return resolveIdx(string(a.app.Prefs.ResolvedPermissionMode()))
 	})
-	kit.SettingsRowIcon(icons.ShieldCheck, m.SettingsPermissionModeTitle(), m.SettingsPermissionModeDetail(), func() {
-		anim.PlumeSegmented("set-permission", selSig, permissionLabels, false, func(idx int) {
+	table.SettingRow(icons.ShieldCheck, locales.SettingsPermissionModeTitle, locales.SettingsPermissionModeDetail, func() {
+		form.SegmentedOptions("set-permission", selSig, []form.SegmentedOption{
+			{Label: locales.SettingsPermissionAsk},
+			{Label: locales.SettingsPermissionAuto},
+			{Label: locales.SettingsPermissionFull},
+		}, false, func(idx int) {
 			if idx < 0 || idx >= len(permissionValues) {
 				return
 			}
 			target := permissionValues[idx]
-			cur := a.app.Prefs.ResolvedPermissionMode()
+			cur := ui.Untrack(a.app.Prefs.ResolvedPermissionMode)
 			if target == cur {
 				return
 			}
@@ -413,78 +403,83 @@ func (a *view) buildPermissionModeRow(permissionLabels []string, m locales.Messa
 				// 保持分段控件停在当前默认档位，待全局「完全访问」确认弹窗确认后再落盘切换。
 				selSig.Set(resolveIdx(string(cur)))
 				a.app.MainWindow().OpenGlobalBypassConfirm()
-				a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
 				return
 			}
 			if a.host.SetDefaultPermission != nil {
 				a.host.SetDefaultPermission(target)
 			} else {
-				a.app.Prefs.PermissionMode = string(target)
+				a.app.Prefs.SetPermissionMode(string(target))
 				a.app.SavePreferences()
 			}
-			a.app.SyncSettingsSignals()
-			a.app.Signals.Notify(kit.DomainSettings)
 		})
 	})
 }
 
-func (a *view) buildPreferredEditorRow(m locales.Messages) {
-	ss := a.app.SettingsSignals()
+func (a *view) buildPreferredEditorRow() {
+	c := ui.Current()
 	type editorKey struct {
 		preference string
 		revision   uint64
 	}
-	kit.SettingsRowIcon(icons.Code2, m.SettingsPreferredEditorTitle(), m.SettingsPreferredEditorDetail(), func() {
+	table.SettingRow(icons.Code2, locales.SettingsPreferredEditorTitle, locales.SettingsPreferredEditorDetail, func() {
 		ui.DynamicOn(func() editorKey {
-			return editorKey{ss.PreferredEditor.Get(), a.app.Signals.Watch(kit.DomainEditors)}
+			return editorKey{strings.TrimSpace(a.app.Prefs.PreferredEditor()), a.app.EditorsRev()}
 		}, func(key editorKey) {
 			pref := key.preference
-			var curLabel string
 			var curIcon ui.ImageSource
 			switch pref {
-			case "":
-				curLabel = m.SettingsPreferredEditorAuto()
 			case kit.PreferredEditorReveal:
-				curLabel = kit.PreferredEditorRevealLabel(m)
 				curIcon = icons.FolderOpen
+			case "":
 			default:
-				editors, ready := kit.CachedInstalledEditors()
-				curLabel = kit.KnownEditorDisplayName(pref)
-				if editor, ok := kit.SelectPreferredEditor(editors, pref); ok && editor.ID == pref {
-					curLabel = editor.Name
-					if editor.Bitmap != nil {
-						curIcon = editor.Bitmap
-					}
-				} else if ready {
-					curLabel = m.SettingsPreferredEditorNotInstalled(curLabel)
+				editors, _ := kit.CachedInstalledEditors()
+				if editor, ok := kit.SelectPreferredEditor(editors, pref); ok && editor.ID == pref && editor.Bitmap != nil {
+					curIcon = editor.Bitmap
 				}
 			}
 			applyEditor := func(val string) {
-				a.app.Prefs.PreferredEditor = val
+				a.app.Prefs.SetPreferredEditor(val)
 				a.app.SavePreferences()
 				if a.host.NotifyPopoutWindows != nil {
 					a.host.NotifyPopoutWindows()
 				}
-				a.app.Signals.Notify(kit.DomainSettings)
 			}
 			form.SelectMenu(form.SelectMenuSpec{
 				Select: form.SelectSpec{
-					Key:          "set-preferred-editor",
-					Label:        m.SettingsPreferredEditorTitle(),
-					Value:        func() string { return curLabel },
+					Key: "set-preferred-editor",
+					Value: func() string {
+						loc := locales.In(c.Locale())
+						switch pref {
+						case "":
+							return loc.SettingsPreferredEditorAuto()
+						case kit.PreferredEditorReveal:
+							return kit.PreferredEditorRevealLabel(loc)
+						default:
+							editors, ready := kit.CachedInstalledEditors()
+							curLabel := kit.KnownEditorDisplayName(pref)
+							if editor, ok := kit.SelectPreferredEditor(editors, pref); ok && editor.ID == pref {
+								return editor.Name
+							}
+							if ready {
+								return loc.SettingsPreferredEditorNotInstalled(curLabel)
+							}
+							return curLabel
+						}
+					},
 					LeadingImage: curIcon,
 					Width:        196,
 				},
 				Options: func() []form.SelectOption {
+					loc := locales.In(locales.ActiveLocale())
 					editors := kit.DetectInstalledEditors()
 					matchedInstalled := pref == "" || pref == kit.PreferredEditorReveal
 					opts := make([]form.SelectOption, 0, len(editors)+4)
 					opts = append(opts, form.SelectOption{
-						Key: "auto", Title: m.SettingsPreferredEditorAuto(), Selected: pref == "",
+						Key: "auto", Title: loc.SettingsPreferredEditorAuto(), Selected: pref == "",
 						OnClick: func() { applyEditor("") },
 					})
 					opts = append(opts, form.SelectOption{
-						Key: "reveal", Title: kit.PreferredEditorRevealLabel(m), LeadingImage: icons.FolderOpen,
+						Key: "reveal", Title: kit.PreferredEditorRevealLabel(loc), LeadingImage: icons.FolderOpen,
 						Selected: pref == kit.PreferredEditorReveal,
 						OnClick:  func() { applyEditor(kit.PreferredEditorReveal) },
 					})
@@ -508,7 +503,7 @@ func (a *view) buildPreferredEditorRow(m locales.Messages) {
 						opts = append(opts, opt)
 					}
 					if !matchedInstalled {
-						missing := m.SettingsPreferredEditorNotInstalled(kit.KnownEditorDisplayName(pref))
+						missing := loc.SettingsPreferredEditorNotInstalled(kit.KnownEditorDisplayName(pref))
 						opts = append(opts, form.SelectOption{
 							Key: "ed-missing", Title: missing, Selected: true,
 							OnClick: func() { applyEditor(pref) },
@@ -516,7 +511,7 @@ func (a *view) buildPreferredEditorRow(m locales.Messages) {
 					}
 					return opts
 				},
-			})
+			}).Label(locales.SettingsPreferredEditorTitle)
 		})
 	})
 }

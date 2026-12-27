@@ -10,7 +10,6 @@ import (
 
 	"github.com/egoist/mygo/plugins/terminal"
 
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/runtime/bgjobs"
 )
@@ -33,9 +32,7 @@ func (e *Executor) detachClosedTabsOnUI(closed []closedTabRef) {
 	if e.host.NotifyPopoutWindows != nil {
 		e.host.NotifyPopoutWindows()
 	}
-	if e.signals != nil {
-		e.signals.Notify(kit.DomainPanel)
-	}
+	e.notifyTerminalMetaAndFrame()
 }
 
 func (e *Executor) findIdleTab(ctx context.Context, sessionID string, onUI bool) (*managedTermTab, error) {
@@ -133,9 +130,7 @@ func (e *Executor) prepareReusedTab(ctx context.Context, mt *managedTermTab, opt
 		if e.host.OnPersistNeeded != nil && mt.panelTabID > 0 {
 			e.host.OnPersistNeeded(mt.panelTabID)
 		}
-		if e.signals != nil {
-			e.signals.Notify(kit.DomainPanel)
-		}
+		e.notifyTerminalMetaAndFrame()
 	})
 }
 
@@ -244,9 +239,7 @@ func (e *Executor) openManagedTab(ctx context.Context, opts bgjobs.TerminalRunOp
 		if e.host.OnPersistNeeded != nil {
 			e.host.OnPersistNeeded(ptID)
 		}
-		if e.signals != nil {
-			e.signals.Notify(kit.DomainPanel)
-		}
+		e.notifyTerminalMetaAndFrame()
 	})
 	if err != nil {
 		return nil, err

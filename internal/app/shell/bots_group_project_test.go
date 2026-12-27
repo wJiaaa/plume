@@ -227,7 +227,7 @@ func TestBotsGroupProjectSessionFollowsPartnerPermission(t *testing.T) {
 		t.Fatalf("拍档改回跟随、全局 auto 时下一轮应放回 auto，got=%q", got)
 	}
 	call("bots.update", map[string]any{"id": cat, "permission": "auto"}, nil)
-	h.app.Prefs.PermissionMode = string(agent.PermissionAsk)
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionAsk))
 	if got := round(4); got != agent.PermissionAsk {
 		t.Fatalf("拍档 auto、全局 ask 时仍应为 ask，got=%q", got)
 	}

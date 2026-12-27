@@ -38,12 +38,11 @@ func TestImageModelRowReservesUnpaintedContextColumn(t *testing.T) {
 		tester := ui.NewTester(func() {
 			p := theme.Compute(dark, s.RGB(40, 120, 220), 1)
 			p.Reduced = true
-			theme.With(p, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Card)).Children(func() {
-					for _, model := range []llm.ProviderModel{chat, image} {
-						setcatalog.BuildProviderModelRow(a, &setcatalog.Host{}, provider, model, false, false, locales.In(ui.Current().Locale()))
-					}
-				})
+			theme.Bind(theme.StaticReader(p))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Card)).Children(func() {
+				for _, model := range []llm.ProviderModel{chat, image} {
+					setcatalog.BuildProviderModelRow(a, &setcatalog.Host{}, provider, model, false, false)
+				}
 			})
 		}, 640, 120)
 		tester.Frame()
@@ -71,7 +70,7 @@ func TestImageModelRowReservesUnpaintedContextColumn(t *testing.T) {
 func TestCatalogDialogsAndSectionSignalsClean(t *testing.T) {
 	a := &state.App{
 		RT:    &state.Runtime{},
-		Prefs: state.DefaultPreferences(),
+		Prefs: state.NewPrefsStore(state.DefaultPreferences()),
 		Providers: []llm.ProviderConfig{
 			{
 				ID:      "openai",
@@ -110,13 +109,13 @@ func TestCatalogDialogsAndSectionSignalsClean(t *testing.T) {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
 			ui.Dynamic(func() {
-				_ = a.Signals.Watch(kit.DomainSettings)
-				setcatalog.BuildProviderModelsSection(a, &setcatalog.Host{}, a.Providers[0], m)
+				_ = a.Settings.SettingsModels.WatchPageRev()
+				setcatalog.BuildProviderModelsSection(a, &setcatalog.Host{}, a.Providers[0])
 			})
-			setcatalog.BuildModelCatalogFill(a, &setcatalog.Host{}, d, func() string { return d.ModelID }, func() { filled = true }, m)
+			setcatalog.BuildModelCatalogFill(a, &setcatalog.Host{}, d, func() string { return d.ModelID }, func() { filled = true })
 		})
-		setcatalog.BuildFetchModelsDialog(a, &setcatalog.Host{}, m)
-		setcatalog.BuildProviderImportDialog(a, &setcatalog.Host{}, m)
+		setcatalog.BuildFetchModelsDialog(a, &setcatalog.Host{})
+		setcatalog.BuildProviderImportDialog(a, &setcatalog.Host{})
 	}, 960, 900)
 	tester.Frame()
 

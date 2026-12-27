@@ -16,7 +16,6 @@ import (
 
 	"plume/internal/app/chat/composer"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	agentstatus "plume/internal/ui/molecules/agentplan/status"
@@ -270,7 +269,7 @@ func TestTaskStatusCapsuleLocalAndProviderNativeAnchoringClickAndStop(t *testing
 	t.Cleanup(cancel)
 	sv.Cancel = cancel
 	a.CurrentID = sid
-	a.Sessions = []session.Summary{{ID: sid, Title: "混合子任务投影验证"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sid, Title: "混合子任务投影验证"}})
 	a.Views[sid] = sv
 	cp := a.ActivePane()
 	cp.SessionID = sid
@@ -296,13 +295,12 @@ func TestTaskStatusCapsuleLocalAndProviderNativeAnchoringClickAndStop(t *testing
 		},
 	}
 
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				BuildChatPaneFor(a, h, cp)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			BuildChatPaneFor(a, h, cp)
 		})
 	}, 960, 960)
 	defer tt.Close()
@@ -472,7 +470,7 @@ func TestTaskStatusCapsule1000HistoricalTasksStreamingOnlyRefreshesTargetRound(t
 	t.Cleanup(cancel)
 	sv.Cancel = cancel
 	a.CurrentID = sid
-	a.Sessions = []session.Summary{{ID: sid, Title: "1000 历史任务局部刷新压测"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sid, Title: "1000 历史任务局部刷新压测"}})
 	a.Views[sid] = sv
 	cp := a.ActivePane()
 	cp.SessionID = sid
@@ -504,14 +502,13 @@ func TestTaskStatusCapsule1000HistoricalTasksStreamingOnlyRefreshesTargetRound(t
 		},
 	}
 
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	// 使用足够高的视口令 r0..r4 全部 5 个回合同时挂载在可视虚拟列表中，直接验证历史轮次零重建。
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				BuildChatPaneFor(a, h, cp)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			BuildChatPaneFor(a, h, cp)
 		})
 	}, 960, 1400)
 	defer tt.Close()
@@ -539,7 +536,8 @@ func TestTaskStatusCapsule1000HistoricalTasksStreamingOnlyRefreshesTargetRound(t
 
 	// 1. 滚动/无关域重绘 10 帧：分组缓存必须命中，ListTasks 0 新增调用，全部回合 0 快照重建。
 	for range 10 {
-		a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+		a.SidebarSignals().BumpMenus()
+		a.ViewSignal(sid, a.Views[sid]).BumpMessages()
 		tt.Frame()
 	}
 	if got := prov.listCalls.Load(); got != listCallsAfterInit {
@@ -617,7 +615,7 @@ func TestTaskStatusCapsule1000HistoricalTasksStreamingOnlyRefreshesTargetRound(t
 
 	// 4. 选中 r4 中的任务：仅 r4 刷新选中态，历史轮次 r0..r3 依然 0 快照重算。
 	selectedID = "task-live-r4"
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpFrame()
 	tt.Frame()
 	obsMu.Lock()
 	for _, histKey := range []string{"r0", "r1", "r2", "r3"} {

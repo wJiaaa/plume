@@ -52,7 +52,7 @@ The right workbench hosts multiple tabs per session:
 Plume ships with 11 hot-toggleable built-in extensions that you can enable or disable without restarting:
 - Collaboration: Partners, subagents, side chat, and linked/peer sessions
 - Git and engineering: Git worktree isolation
-- Operations and utilities: a built-in browser with agent automation and Chrome cookie sync, live interactive HTML/JS/CSS preview, AI image generation with a searchable gallery, session status cards, and token/cost usage analytics with a 53-week heatmap (additional extensions such as Pull Requests, Code Review `/review`, Scheduled Tasks, and SSH Console are available from the Marketplace)
+- Operations and utilities: a built-in browser with agent automation and Chrome cookie sync, live interactive HTML/JS/CSS preview, AI image generation, session status cards, and token/cost usage analytics with a 53-week heatmap (additional extensions such as Pull Requests, Code Review `/review`, Media Gallery, Scheduled Tasks, and SSH Console are available from the Marketplace)
 
 ### Plugins, Skills, and MCP
 

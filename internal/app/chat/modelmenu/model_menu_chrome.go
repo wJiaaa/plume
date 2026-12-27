@@ -15,10 +15,12 @@ import (
 )
 
 func (a *view) buildModelMenuSearch(
-	ps *state.PaneScope, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages, querySig *ui.Signal[string],
+	ps *state.PaneScope, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages,
 	resetList func(), moveActive func(int), commitActive func(), stepEffort func(int) bool,
 ) {
 	m := ui.Untrack(readMsgs)
+	querySig := ps.ModelMenu.QuerySignal()
+	prevQuery := querySig.Peek()
 	kit.BuildPopoverSearchBarEx(kit.PopoverSearchBarSpec{
 		BarKey:      "model-menu-search-bar",
 		InputKey:    "model-menu-search-input",
@@ -30,13 +32,13 @@ func (a *view) buildModelMenuSearch(
 		FontSize:    14,
 		AutoFocus:   true,
 		OnChange: func(q string) {
-			if ps.ModelMenu.Query != q || ps.ModelMenu.PrevQuery != q {
-				ps.ModelMenu.Query = q
+			if q != prevQuery {
+				prevQuery = q
 				resetList()
 			}
 		},
 		OnClear: func() {
-			ps.ModelMenu.Query = ""
+			prevQuery = ""
 			resetList()
 		},
 		OnEscape: func() { a.closeModelMenuFor(ps) },
@@ -65,8 +67,10 @@ func (a *view) buildModelMenuSearch(
 			case ui.KeyEscape:
 				if k.Text() != "" || querySig.Peek() != "" {
 					k.SetText("")
-					ps.ModelMenu.Query = ""
-					querySig.Set("")
+					if querySig.Peek() != "" {
+						querySig.Set("")
+					}
+					prevQuery = ""
 					resetList()
 					return true
 				}
@@ -79,12 +83,10 @@ func (a *view) buildModelMenuSearch(
 
 func (a *view) buildModelRail(
 	ps *state.PaneScope, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages, housesMemo *ui.Memo[[]kit.ModelBrand],
-	hasStarredMemo *ui.Memo[bool], pickSel *ui.Selector[state.ModelRailPick],
-	pickSig *ui.Signal[state.ModelRailPick], resetList func(),
+	hasStarredMemo *ui.Memo[bool], pickSel *ui.Selector[state.ModelRailPick], resetList func(),
 ) {
 	selectPick := func(next state.ModelRailPick) {
-		ps.ModelMenu.Pick = next
-		pickSig.Set(next)
+		ps.ModelMenu.SetPick(next)
 		resetList()
 		if ps.ModelMenu.SearchHandle.Valid() {
 			ps.ModelMenu.SearchHandle.Focus()
@@ -101,7 +103,7 @@ func (a *view) buildModelRail(
 	}
 	ui.Box().Key("model-rail-aside").Style(
 		s.Width(39), s.NoShrink(true), s.Height(s.Fill),
-		s.BorderWidth(0, 1, 0, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat })),
+		s.BorderWidth(0, 1, 0, 0), s.BorderColor(s.Palette.BorderStrong),
 	).Children(func() {
 		layout.NativeScroll("model-rail-scroll", nil, layout.NativeScrollOptions{
 			HideScrollbar: true,
@@ -123,7 +125,7 @@ func (a *view) buildModelRail(
 					}, func() { selectPick(state.RailPickFavourites) })
 				})
 
-				ui.Box().Style(s.Margin(4, 0), s.Width(20), s.Height(1), s.NoShrink(true), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat })))
+				ui.Box().Style(s.Margin(4, 0), s.Width(20), s.Height(1), s.NoShrink(true), s.Background(s.Palette.BorderStrong))
 				ui.For(housesMemo, func(h kit.ModelBrand) kit.ModelBrand { return h }, func(h kit.ModelBrand) {
 					pick := state.ModelRailPick(h)
 					act := func() bool { return pickSel.Is(pick) }

@@ -50,7 +50,7 @@ func buildJobExpandedBody(st *statediag.JobsPanelState, host TasksHost, bridge *
 				_ = bridge.rev.Get()
 				_ = bridge.tick.Get()
 				return cache.Error
-			}).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })))
+			}).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Danger))
 		})
 
 		ui.Show(func() bool {

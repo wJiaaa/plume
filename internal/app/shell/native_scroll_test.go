@@ -37,7 +37,7 @@ func cropImageRegion(img *image.RGBA, x0, y0, x1, y1 int) []byte {
 func TestNativeScrollTranscriptRubberbandWheelInterruptAndIsolation(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.notifyAll()
 	now := time.Now().UnixMilli()
 
@@ -210,7 +210,7 @@ func TestNativeScrollTranscriptRubberbandWheelInterruptAndIsolation(t *testing.T
 func TestNativeScrollSettingsOverlayScrollbarWakePageAndDrag(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Settings.SettingsOpen = true
+	h.app.OpenSettings("")
 	h.notifyAll()
 	h.tester.Frame()
 	h.settle()
@@ -270,7 +270,7 @@ func TestNativeScrollMarket78ConnectorsSmoothAndZeroPostStopJitter(t *testing.T)
 	skipVisualRasterTestUnderRace(t, "78 连接器市场列表原生滚动逐帧像素防抖断言")
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 
 	hub := &h.app.AgentRuntime.ExtensionsHub
 	hub.EnsureInit()
@@ -289,7 +289,8 @@ func TestNativeScrollMarket78ConnectorsSmoothAndZeroPostStopJitter(t *testing.T)
 	hub.Market.Catalog = coremarket.CatalogSnapshot{Entries: entries, Loaded: true}
 	hub.Market.SetFilter(stateext.TabConnectors, stateext.FilterAll)
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(hub, stateext.TabConnectors)
-	h.notifyAll()
+	h.app.PluginsSignals().BumpExtHub()
+	h.app.SyncStageNav()
 	h.tester.Frame()
 	h.tester.Frame()
 	h.settle()
@@ -383,7 +384,7 @@ func TestNativeScrollMarket78ConnectorsSmoothAndZeroPostStopJitter(t *testing.T)
 func TestNativeScrollSmoothMouseZeroBounceAndHorizontalTrackpadBounce(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.notifyAll()
 	now := time.Now().UnixMilli()
 

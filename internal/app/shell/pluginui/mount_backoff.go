@@ -188,7 +188,7 @@ func (m *Manager) EnsureNativeSlotMounted(pluginID, generation, slotID, surfaceI
 			m.mu.Lock()
 			if m.st.nativeMounts[surfaceID].mountSeq == mountSeq {
 				delete(m.st.nativeMounts, surfaceID)
-				// 因为生命周期取消不是插件运行失败，所以仅对真实失败登记退避窗口，阻断 DomainPlugins 驱动的即刻重入。
+				// 因为生命周期取消不是插件运行失败，所以仅对真实失败登记退避窗口，阻断 UIMountRev 驱动的即刻重入。
 				if m.lifeCtx.Err() == nil && !errors.Is(err, context.Canceled) {
 					m.recordMountFailureLocked(pluginID, surfaceID, genKey, now, true)
 				}
@@ -638,6 +638,10 @@ func (m *Manager) verifyPanelCloseIdentity(pluginID, surfaceID, wantGen string, 
 	activeGen := m.activePluginGeneration(pluginID)
 	if wantGen != "" && activeGen != "" && activeGen != wantGen {
 		return "", 0, false
+	}
+	// 未挂载静态确认 RPC 须成对传空代际与零序号，避免 CleanupPlugin 水位 mountSeq 触发 CodeInvalidArgument。
+	if wantGen == "" {
+		return "", 0, true
 	}
 	return wantGen, wantSeq, true
 }

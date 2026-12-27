@@ -28,7 +28,8 @@ const (
 	stackedMaxPopoverRows  = 6
 )
 
-func buildStackedChartCard(st *usageViewState, c *ui.Context) {
+func buildStackedChartCard(st *usageViewState) {
+	c := ui.Current()
 	r := theme.Reader()
 	metricOpts := []form.SegmentedOption{
 		{Label: func() string { return liveMsgs(c).UsageMetricTokens() }},
@@ -52,7 +53,7 @@ func buildStackedChartCard(st *usageViewState, c *ui.Context) {
 		).Children(func() {
 			ui.Text(func() string { return liveMsgs(c).UsageStackedTitle() }).Style(
 				s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 				s.Grow(1), s.MinWidth(0),
 			)
 			form.SegmentedOptions("usage-metric-seg", st.metricSig, metricOpts, true, func(idx int) {
@@ -77,7 +78,7 @@ func buildStackedChartCard(st *usageViewState, c *ui.Context) {
 		})
 
 		ui.DynamicOn(st.stackedLegendRevSig.Get, func(uint64) {
-			buildStackedChartBody(st, c, st.report.Stacked)
+			buildStackedChartBody(st, st.report.Stacked)
 		})
 	})
 }
@@ -93,12 +94,13 @@ type stackedSegEntry struct {
 	value    float64
 }
 
-func buildStackedChartBody(st *usageViewState, c *ui.Context, sc stackedChart) {
+func buildStackedChartBody(st *usageViewState, sc stackedChart) {
+	c := ui.Current()
 	r := theme.Reader()
 	if len(sc.Buckets) == 0 || len(sc.Series) == 0 {
 		ui.Text(func() string { return liveMsgs(c).UsageEmpty() }).Style(
 			s.FontSize(theme.FontSmall),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.TextColor(s.Palette.TextMuted),
 		)
 		return
 	}
@@ -325,7 +327,7 @@ func buildStackedChartBody(st *usageViewState, c *ui.Context, sc stackedChart) {
 			if idx < 0 || idx >= len(sc.Buckets) {
 				return
 			}
-			buildStackedPopover(r, c, sc, visibleSeries, visibleTotals, maxY, idx, plotEl, areaEl)
+			buildStackedPopover(r, sc, visibleSeries, visibleTotals, maxY, idx, plotEl, areaEl)
 		})
 	})
 
@@ -375,7 +377,6 @@ func buildStackedChartBody(st *usageViewState, c *ui.Context, sc stackedChart) {
 
 func buildStackedPopover(
 	r ui.Reader[theme.Palette],
-	c *ui.Context,
 	sc stackedChart,
 	visibleSeries []stackedSeriesItem,
 	visibleTotals []float64,
@@ -383,6 +384,7 @@ func buildStackedPopover(
 	idx int,
 	plotEl, areaEl ui.Element,
 ) {
+	c := ui.Current()
 	b := sc.Buckets[idx]
 	breakdown := make([]stackedSegEntry, 0, len(visibleSeries))
 	for _, item := range visibleSeries {
@@ -442,7 +444,7 @@ func buildStackedPopover(
 		).Children(func() {
 			ui.Text(b.Label).Style(
 				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold), s.NoWrap(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			)
 			ui.Text(formatMetricValue(sc.Metric, visibleTotals[idx])).Style(
 				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold), s.FontFeatures("tnum"), s.NoWrap(true),
@@ -461,11 +463,11 @@ func buildStackedPopover(
 						)
 						ui.Text(func() string { return formatSeriesDisplayName(liveMsgs(c), entry.key) }).Style(
 							s.FontSize(theme.FontLabel), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
-							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+							s.TextColor(s.Palette.TextMuted),
 						)
 						ui.Text(formatMetricValue(sc.Metric, entry.value)).Style(
 							s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.FontFeatures("tnum"), s.NoWrap(true), s.NoShrink(true),
-							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+							s.TextColor(s.Palette.Text),
 						)
 					})
 				}
@@ -474,7 +476,7 @@ func buildStackedPopover(
 						return fmt.Sprintf("+%d %s", extra, liveMsgs(c).UsageMoreSeriesSuffix())
 					}).Style(
 						s.FontSize(theme.FontMicro), s.FontFeatures("tnum"),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 					)
 				}
 			})
@@ -484,7 +486,7 @@ func buildStackedPopover(
 			return fmt.Sprintf("%d %s", b.Requests, liveMsgs(c).UsageReqUnit())
 		}).Style(
 			s.FontSize(theme.FontMicro), s.FontFeatures("tnum"),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.TextColor(s.Palette.TextMuted),
 		)
 	})
 }
@@ -562,7 +564,7 @@ func buildLegendToggle(
 			)
 			ui.Text(labelFn).Style(
 				s.FontSize(theme.FontLabel), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			)
 			if value != "" {
 				ui.Text(value).Style(

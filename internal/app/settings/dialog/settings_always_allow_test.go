@@ -42,8 +42,8 @@ func TestAlwaysAllowManageDialog(t *testing.T) {
 			return []stateplugins.PluginOverview{{ID: "plume.browser", Name: "内置浏览器"}}
 		},
 	}
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecGeneral
+	h.app.Settings.SetOpen(true)
+	h.app.Settings.SetSection(state.SecGeneral)
 	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Skip("取不到家目录")
@@ -64,7 +64,6 @@ func TestAlwaysAllowManageDialog(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h.app.SyncSettingsSignals()
 	h.settle()
 
 	if !h.tester.HasText("已记住 10 项授权，遇到这些操作不会再弹出审批。") {
@@ -220,23 +219,20 @@ func TestAlwaysAllowManageDialog(t *testing.T) {
 // 切走常规页再回来，上次没关的管理弹窗不应自己冒出来。
 func TestAlwaysAllowDialogClosesWhenLeavingGeneral(t *testing.T) {
 	h := newSettingsHarness(t)
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecGeneral
+	h.app.Settings.SetOpen(true)
+	h.app.Settings.SetSection(state.SecGeneral)
 	if err := h.app.RT.Data.AlwaysAllow.Grant(agent.AlwaysAllowGrant{Subject: "bash:make check"}); err != nil {
 		t.Fatal(err)
 	}
-	h.app.SyncSettingsSignals()
 	h.settle()
 	clickInSettingsPage(t, h, "管理")
 	if !h.tester.HasText("make check") {
 		t.Fatal("管理弹窗应列出命令授权")
 	}
 
-	h.app.Settings.SettingsSection = state.SecPersonalization
-	h.app.SyncSettingsSignals()
+	h.app.Settings.SetSection(state.SecPersonalization)
 	h.settle()
-	h.app.Settings.SettingsSection = state.SecGeneral
-	h.app.SyncSettingsSignals()
+	h.app.Settings.SetSection(state.SecGeneral)
 	h.settle()
 	if h.tester.HasText("make check") {
 		t.Fatal("回到常规页时管理弹窗不应自动重开")

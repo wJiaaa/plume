@@ -39,7 +39,6 @@ import (
 	viewspreview "plume/internal/app/pluginviews/web/preview"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -759,12 +758,12 @@ func (p *perfPTYConn) Close() error {
 	return nil
 }
 
-// setupPerfFullShellEnv 装配完整 11 个内置契约插件与 21 个原生视图的真实测试壳环境。
+// setupPerfFullShellEnv 装配完整 11 个内置契约插件与 20 个原生视图的真实测试壳环境。
 func setupPerfFullShellEnv(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	t.Helper()
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 
 	pluginRT := pluginruntime.NewWithOptions(h.app.DataDir, h.app.RT.Dispatch, func(id string) bool {
 		return h.app.RT.Config().IsPluginEnabled(id, true)
@@ -872,7 +871,7 @@ func TestBuiltinViewsPerfT10(t *testing.T) {
 func benchScroll1000Items(t *testing.T, cfg perfBenchConfig) perfScenarioReport {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = true
+	h.app.SetSidebarOpen(true)
 	h.tester.Resize(1440, 900)
 	h.tester.SetLocale("zh-Hans")
 
@@ -886,10 +885,11 @@ func benchScroll1000Items(t *testing.T, cfg perfBenchConfig) perfScenarioReport 
 			UpdatedAt:    now - int64(i)*60_000,
 		}
 	}
-	h.app.Sessions = summaries
-	h.app.CurrentID = summaries[0].ID
-	h.app.Views[summaries[0].ID] = &state.SessionView{Id: summaries[0].ID}
-	h.app.Signals.Notify(kit.DomainSidebar, kit.DomainChat)
+	h.app.ReplaceSessionList(summaries)
+	h.app.CommitActiveSession(summaries[0].ID)
+	h.app.SyncStageNav()
+	attachTestSessionView(&h.app.App, summaries[0].ID, &state.SessionView{Id: summaries[0].ID})
+	h.app.SidebarSignals().BumpSessions()
 	h.settle()
 
 	wheelPt := ui.Point{X: 130, Y: 420}
@@ -1268,7 +1268,7 @@ func benchImageCardMultiLightboxZoom(t *testing.T, cfg perfBenchConfig) perfScen
 func benchToolcards1000SingleUpdate(t *testing.T, cfg perfBenchConfig) perfScenarioReport {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.tester.Resize(1440, 900)
 	h.tester.SetLocale("zh-Hans")
 
@@ -1330,13 +1330,14 @@ func benchToolcards1000SingleUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 	}
 
 	sum := session.Summary{ID: sessID, Title: "1000 工具卡单卡变更", MessageCount: len(msgs), UpdatedAt: now.UnixMilli()}
-	h.app.Sessions = []session.Summary{sum}
-	h.app.CurrentID = sessID
-	h.app.Views[sessID] = &state.SessionView{
+	h.app.ReplaceSessionList([]session.Summary{sum})
+	h.app.CommitActiveSession(sessID)
+	h.app.SyncStageNav()
+	attachTestSessionView(&h.app.App, sessID, &state.SessionView{
 		Id:       sessID,
 		Messages: msgs,
-	}
-	h.app.Signals.Notify(kit.DomainChat, kit.DomainSidebar)
+	})
+	h.app.SidebarSignals().BumpSessions()
 	h.settle()
 
 	rpc := &perfRPCCounter{}
@@ -1405,19 +1406,20 @@ func benchSubsessionStreamingUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 		Stream:    state.NewStreamSignals("开始分析代码变更：", "", false),
 		CreatedAt: now,
 	}
-	h.app.Sessions = []session.Summary{
+	h.app.ReplaceSessionList([]session.Summary{
 		{ID: parentID, Title: "主会话", UpdatedAt: now.UnixMilli()},
 		{ID: childID, Title: "侧聊子会话", UpdatedAt: now.UnixMilli()},
-	}
-	h.app.CurrentID = parentID
-	h.app.Views[parentID] = &state.SessionView{Id: parentID}
-	h.app.Views[childID] = &state.SessionView{
+	})
+	h.app.CommitActiveSession(parentID)
+	h.app.SyncStageNav()
+	attachTestSessionView(&h.app.App, parentID, &state.SessionView{Id: parentID})
+	attachTestSessionView(&h.app.App, childID, &state.SessionView{
 		Id: childID,
 		Messages: []*state.ChatMessage{
 			{Id: 1, Seq: 1, Mine: true, Text: "请逐条流式总结 diff 风险", Done: true, CreatedAt: now.Add(-time.Second)},
 			streamMsg,
 		},
-	}
+	})
 
 	rpc := &perfRPCCounter{}
 	var subFn func(string, json.RawMessage)

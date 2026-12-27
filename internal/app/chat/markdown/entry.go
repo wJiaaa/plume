@@ -31,6 +31,8 @@ type Host struct {
 	OpenDocumentMarkdownImageLightbox func(root, docText, clickedDest, clickedAlt string)
 	OpenSingleMarkdownImageLightbox   func(root, path, title string)
 	OpenMediaRef                      func(sessionID, paneID, mediaRef string) bool
+	OpenSession                       func(sessionID string)
+	OpenSplitSession                  func(sessionID string) bool
 	OpenURL                           func(rawURL, sessionID string, forceExternal bool) error
 	RecordNativeUIDiagnostic          func(sessionID, blockKey, message string)
 	RunCommandInTerminal              func(raw string)

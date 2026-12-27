@@ -24,14 +24,13 @@ func TestTopToolbarOrderAndSearchClick(t *testing.T) {
 		ToggleCmdK:         func() { cmdKHits++ },
 		ToggleSidebarClean: func() { toggledSidebar++ },
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Current().Root().Style(s.Background(p.WindowBg))
-			BuildTopToolbarForPage(a, h, 82, 40, true, nil)
-		})
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		BuildTopToolbarForPage(a, h, 82, 40, true, nil)
 	}, 420, 80)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -68,14 +67,13 @@ func TestSidebarBottomLeftSettingsOpensModal(t *testing.T) {
 	h := &Host{
 		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Current().Root().Style(s.Background(p.WindowBg))
-			BuildSidebar(a, h, 248, 1, 40)
-		})
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		BuildSidebar(a, h, 248, 1, 40)
 	}, 320, 560)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -116,7 +114,7 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 		PluginSlotsHost: PluginSlotsHost{
 			RailPages:          func(locales.Messages) []stateplugins.RailPageSpec { return pages },
 			HasRailPageSidebar: func(pageID string) bool { return pageID == testSidebarShortcutHosts },
-			BuildRailPageSidebar: func(_ locales.Messages, req stateplugins.PageSidebarReq) {
+			BuildRailPageSidebar: func(req stateplugins.PageSidebarReq) {
 				if req.PageID != testSidebarShortcutHosts {
 					return
 				}
@@ -137,14 +135,13 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 			},
 		},
 	}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Current().Root().Style(s.Background(p.WindowBg))
-			BuildSidebar(a, h, 248, 1, 40)
-		})
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		BuildSidebar(a, h, 248, 1, 40)
 	}, 1200, 600)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -181,10 +178,9 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 
 	// 3. 窄窗抽屉同样渲染自定义侧栏。
 	drawerTester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Current().Root().Style(s.Background(p.WindowBg))
-			BuildSidebarDrawer(a, h, 40)
-		})
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		BuildSidebarDrawer(a, h, 40)
 	}, 520, 600)
 	drawerTester.SetLocale("zh-Hans")
 	drawerTester.Frame()

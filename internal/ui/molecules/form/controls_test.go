@@ -36,21 +36,21 @@ func TestSliderAndSelectComponents(t *testing.T) {
 			c.Root().Style(s.Background(p.Shell))
 			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(10)).Children(func() {
 				Slider(SliderSpec{
-					Key:      "sl-contrast",
-					Label:    "对比度",
-					Value:    sliderVal,
-					Min:      0,
-					Max:      1,
-					OnChange: func(float64) { sliderChanged = true },
+					Key:       "sl-contrast",
+					Label:     "对比度",
+					Value:     sliderVal,
+					Min:       0,
+					Max:       1,
+					OnPreview: func(float64) { sliderChanged = true },
 				})
 				Slider(SliderSpec{
-					Key:      "sl-disabled",
-					Label:    "禁用滑杆",
-					Value:    disabledVal,
-					Min:      0,
-					Max:      1,
-					Disabled: true,
-					OnChange: func(float64) { disabledSliderChanged = true },
+					Key:       "sl-disabled",
+					Label:     "禁用滑杆",
+					Value:     disabledVal,
+					Min:       0,
+					Max:       1,
+					Disabled:  true,
+					OnPreview: func(float64) { disabledSliderChanged = true },
 				})
 				Select(SelectSpec{
 					Key:          "sel-editor",
@@ -111,12 +111,12 @@ func TestSliderAndSelectComponents(t *testing.T) {
 		}
 		tester.Frame()
 		if !sliderChanged {
-			t.Fatalf("dark=%v Slider OnChange 未触发", dark)
+			t.Fatalf("dark=%v Slider OnPreview 未触发", dark)
 		}
 		_ = tester.Click("禁用滑杆")
 		tester.Frame()
 		if disabledSliderChanged {
-			t.Fatalf("dark=%v 禁用 Slider 不应触发 OnChange", dark)
+			t.Fatalf("dark=%v 禁用 Slider 不应触发 OnPreview", dark)
 		}
 		assertNoReactiveIssues(t, tester)
 	}
@@ -128,17 +128,16 @@ func TestSelectDropdownChevronRotationAndOpenFunc(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		c := ui.Current()
+		theme.Bind(theme.StaticReader(p))
 		c.Root().Style(s.Background(p.Shell))
 		ui.Box().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
-			theme.With(p, func() {
-				Select(SelectSpec{
-					Key:     "sel-rotate",
-					Label:   "语言",
-					Value:   func() string { return "简体中文" },
-					Width:   180,
-					Open:    openSig.Get,
-					OnClick: func() { openSig.Set(!openSig.Peek()) },
-				})
+			Select(SelectSpec{
+				Key:     "sel-rotate",
+				Label:   "语言",
+				Value:   func() string { return "简体中文" },
+				Width:   180,
+				Open:    openSig.Get,
+				OnClick: func() { openSig.Set(!openSig.Peek()) },
 			})
 		})
 	}, 260, 80)
@@ -234,7 +233,7 @@ func TestFormControlsThemeSwitchZeroColorLag(t *testing.T) {
 		).Children(func() {
 			colorBox, _ = ColorField(ColorFieldSpec{
 				Key:   "cf-lag",
-				Label: "Accent",
+				Label: func() string { return "Accent" },
 				Value: hexSig,
 				Width: 160,
 			})

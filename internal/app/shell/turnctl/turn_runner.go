@@ -149,6 +149,7 @@ func (t *Controller) appendTurnMessagesOnUI(
 			user.SentAt = now
 		}
 		view.Messages = append(view.Messages, user)
+		view.RecordEnvProjectionMessage(user)
 		if deliveryMeta == nil && launchMeta.peerMeta == nil {
 			a.AnchorTranscriptToSentMessageForSession(view, user.Id)
 		} else {
@@ -160,7 +161,10 @@ func (t *Controller) appendTurnMessagesOnUI(
 	reply.ProviderID, reply.ModelID, reply.ThinkingOpen = model.ProviderID, model.ModelID, false
 	view.LastStop = nil
 	view.Messages = append(view.Messages, reply)
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
+	turnhost.BumpComposerDraftForSession(a, view.Id)
+	sig := a.ViewSignal(view.Id, view)
+	sig.BumpMessages()
+	sig.BumpRunning()
 	return user, reply, displayText, wasFirstTurn
 }
 
@@ -173,6 +177,8 @@ func (t *Controller) armTurnCancelOnUI(view *state.SessionView) context.Context 
 	ctx, cancel := context.WithCancel(parentCtx)
 	view.Cancel = cancel
 	a.SyncKeepAwake()
+	a.SyncAnyRunning()
+	a.ViewSignal(view.Id, view).BumpRunning()
 	if view.Id != "" {
 		a.ClearPendingDoneNotify(view.Id)
 		sidebarsess.SetSessionActivity(a, view.Id, state.ActivityNone)
@@ -232,12 +238,16 @@ func (t *Controller) ensureTurnSessionAndWorktree(
 			}
 		}
 		if snap.planModeSnap {
-			_ = store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
+			if err := store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
 				cur.PlanMode = true
-			})
+			}); err != nil {
+				log.Printf("plume: persist initial plan mode (session=%q) failed: %v", sessionID, err)
+			}
 		}
 		if snap.draftPermChoice != "" {
-			_ = store.SetSessionPermissionMode(context.WithoutCancel(ctx), sessionID, string(snap.draftPermChoice), false)
+			if err := store.SetSessionPermissionMode(context.WithoutCancel(ctx), sessionID, string(snap.draftPermChoice), false); err != nil {
+				log.Printf("plume: persist initial permission mode (session=%q) failed: %v", sessionID, err)
+			}
 		}
 		if !t.adoptDraftForTurn(ctx, snap, summary, curReply) {
 			return "", false
@@ -351,9 +361,37 @@ func (t *Controller) runTurnInBackground(ctx context.Context, snap turnLaunchSna
 	})
 }
 
+func (t *Controller) notifyQueueChangedFor(view *state.SessionView) {
+	if t == nil || t.App == nil {
+		return
+	}
+	sid := ""
+	if view != nil {
+		sid = view.Id
+	}
+	turnhost.BumpComposerDraftForSession(t.App, sid)
+	t.App.ViewSignal(sid, view).BumpQueue()
+	// 排队条仅归属会话输入框，不涉及独立面板弹出窗，因此直接调用无 Host 的会话窗通知即可。
+	deskwin.NotifyPopoutWindows(t.App)
+	if t.App.RT != nil && t.App.RT.HasDispatch() {
+		t.App.RT.Dispatch(func() {})
+	}
+}
+
 // NotifyQueueChanged 通知主窗口与所有独立会话弹出窗口重绘排队条。
 func (t *Controller) NotifyQueueChanged() {
-	t.App.Signals.Notify(kit.DomainChat, kit.DomainComposer)
+	if t == nil || t.App == nil {
+		return
+	}
+	turnhost.BumpComposerDraftForSession(t.App, "")
+	for sid, v := range t.App.Views {
+		if v != nil {
+			t.App.ViewSignal(sid, v).BumpQueue()
+		}
+	}
+	if draft := t.App.DraftView(); draft != nil {
+		draft.Signals().BumpQueue()
+	}
 	// 排队条仅归属会话输入框，不涉及独立面板弹出窗，因此直接调用无 Host 的会话窗通知即可。
 	deskwin.NotifyPopoutWindows(t.App)
 	if t.App.RT != nil && t.App.RT.HasDispatch() {

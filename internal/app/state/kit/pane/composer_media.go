@@ -52,7 +52,7 @@ func (c *MediaBitmapCache) Init() {
 	}
 }
 
-// EnsureVersion 惰性返回媒体位图局部变更版本号信号，供缩略图格局部响应而不轰炸全局 DomainOverlays。
+// EnsureVersion 惰性返回媒体位图局部变更版本号信号，供缩略图格局部响应。
 func (c *MediaBitmapCache) EnsureVersion() *ui.Signal[uint64] {
 	if c.Version == nil {
 		c.Version = ui.NewSignal[uint64](0)
@@ -154,6 +154,22 @@ type MarkdownImageEntry struct {
 // MarkdownImageCache 按工作区路径键缓存 Markdown 图片源，避免跨工作区同名图片串用。
 type MarkdownImageCache struct {
 	Entries map[string]*MarkdownImageEntry
+	Version *ui.Signal[uint64]
+}
+
+// EnsureVersion 惰性返回 Markdown 本地图片/SVG 异步解码版本号信号，供灯箱局部刷新。
+func (c *MarkdownImageCache) EnsureVersion() *ui.Signal[uint64] {
+	if c.Version == nil {
+		c.Version = ui.NewSignal[uint64](0)
+	}
+	return c.Version
+}
+
+// Bump 在主线程递增 Markdown 图片版本号信号，唤醒等待本地图片/SVG 异步解码结果的灯箱。
+func (c *MarkdownImageCache) Bump() {
+	if c.Version != nil {
+		c.Version.Set(c.Version.Peek() + 1)
+	}
 }
 
 // ComposerModel 是输入框模型菜单里的一个可用模型，来自用户配置的供应商或已启用的外部插件。

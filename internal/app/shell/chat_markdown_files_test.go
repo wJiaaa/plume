@@ -265,7 +265,7 @@ func TestToolDoneDoesNotFlickerRenderedFileLinks(t *testing.T) {
 	}
 
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	replyText := "进度小结：入口 `main.go` 与 `internal/app/shell/run.go`，核心状态目录 `internal/app/state`，稍后新增 `internal/app/shell/added.go`。\n\n后续锚点段落"
@@ -274,11 +274,9 @@ func TestToolDoneDoesNotFlickerRenderedFileLinks(t *testing.T) {
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "梳理架构"}}, Timestamp: now - 2000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: replyText}}, StopReason: llm.StopDone, Timestamp: now - 1000},
 	})
-	for i := range h.app.Sessions {
-		if h.app.Sessions[i].ID == s.ID {
-			h.app.Sessions[i].CWD = dir
-		}
-	}
+	h.app.PatchSessionSummary(s.ID, func(sum *session.Summary) {
+		sum.CWD = dir
+	})
 	h.app.sessions.OpenSession(s.ID)
 	h.applyUntil("加载会话", func() bool {
 		v := h.app.CurrentView()
@@ -382,7 +380,7 @@ func TestColdSessionOpenPrewarmsFileLinkIconsWithoutReflow(t *testing.T) {
 	}
 
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	absLink := chatfilelink.EncodeFileLinkDest(filepath.Join(dir, "internal/app/shell/arc_chat_experience_test.go"), 0)
@@ -395,11 +393,9 @@ func TestColdSessionOpenPrewarmsFileLinkIconsWithoutReflow(t *testing.T) {
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "检查文件修改"}}, Timestamp: now - 2000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: replyText}}, StopReason: llm.StopDone, Timestamp: now - 1000},
 	})
-	for i := range h.app.Sessions {
-		if h.app.Sessions[i].ID == s.ID {
-			h.app.Sessions[i].CWD = dir
-		}
-	}
+	h.app.PatchSessionSummary(s.ID, func(sum *session.Summary) {
+		sum.CWD = dir
+	})
 
 	// 冷切入：MarkdownWorkspaceIndexes 尚无 dir 快照。
 	// 只消费主线程加载回包直到消息落入视图，不提前触发 Frame，以便精确检验真正的首帧渲染。

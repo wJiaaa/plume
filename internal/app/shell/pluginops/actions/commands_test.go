@@ -369,21 +369,37 @@ func TestCommandsAutoSubmitAndTargetGuard(t *testing.T) {
 	})
 
 	// 1. 内置插件 + autoSubmit=true -> 允许直接发送。
-	if cmds.ExecuteSlashCommand("sess-builtin", "/ship", "") != stateplugins.CommandExecDispatched {
+	var slashOutcome stateplugins.CommandExecOutcome
+	uiLoop.Run(func() {
+		slashOutcome = cmds.ExecuteSlashCommand("sess-builtin", "/ship", "")
+	})
+	if slashOutcome != stateplugins.CommandExecDispatched {
 		t.Fatal("ExecuteSlashCommand(/ship) 应匹配执行")
 	}
 	waitUntil(t, "内置命令直发完成", func() bool { return sentCount.Load() == 1 })
-	if lastSentSID != "sess-builtin" || lastSentText != "ship release" || draftCount.Load() != 0 {
-		t.Fatalf("内置命令直发异常: sid=%q text=%q drafts=%d", lastSentSID, lastSentText, draftCount.Load())
+	var gotStep1SID, gotStep1Text string
+	uiLoop.Run(func() {
+		gotStep1SID, gotStep1Text = lastSentSID, lastSentText
+	})
+	if gotStep1SID != "sess-builtin" || gotStep1Text != "ship release" || draftCount.Load() != 0 {
+		t.Fatalf("内置命令直发异常: sid=%q text=%q drafts=%d", gotStep1SID, gotStep1Text, draftCount.Load())
 	}
 
 	// 2. 内置插件 + autoSubmit=false -> 写草稿。
-	if !cmds.ExecuteDollarCommand("sess-dollar", "$deploy", "") {
+	var dollarDispatched bool
+	uiLoop.Run(func() {
+		dollarDispatched = cmds.ExecuteDollarCommand("sess-dollar", "$deploy", "")
+	})
+	if !dollarDispatched {
 		t.Fatal("ExecuteDollarCommand($deploy) 应匹配执行")
 	}
 	waitUntil(t, "美元命令写草稿完成", func() bool { return draftCount.Load() == 1 })
-	if lastDraftSID != "sess-dollar" || lastDraftText != "draft only" || sentCount.Load() != 1 {
-		t.Fatalf("autoSubmit=false 不得直发: sid=%q text=%q sent=%d", lastDraftSID, lastDraftText, sentCount.Load())
+	var gotStep2SID, gotStep2Text string
+	uiLoop.Run(func() {
+		gotStep2SID, gotStep2Text = lastDraftSID, lastDraftText
+	})
+	if gotStep2SID != "sess-dollar" || gotStep2Text != "draft only" || sentCount.Load() != 1 {
+		t.Fatalf("autoSubmit=false 不得直发: sid=%q text=%q sent=%d", gotStep2SID, gotStep2Text, sentCount.Load())
 	}
 
 	// 3. 外部来源（Origin=="local"）请求 autoSubmit=true 时直接提交至目标会话。
@@ -408,7 +424,7 @@ func TestCommandsAutoSubmitAndTargetGuard(t *testing.T) {
 	// 命令发起和切换安排在同一个 UI 回调，确保两种命令的结果都在切换后返回。
 	var original state.DraftTarget
 	uiLoop.Run(func() {
-		app.Prefs.SelectedProjectID = "original"
+		app.Prefs.SetSelectedProjectID("original")
 		original = app.DraftTarget("")
 		if !cmds.ExecuteDollarCommand("", "$deploy", "") {
 			t.Error("空白页草稿命令未受理")
@@ -425,7 +441,7 @@ func TestCommandsAutoSubmitAndTargetGuard(t *testing.T) {
 		if cmds.ExecuteSlashCommand("", "/ship", "") != stateplugins.CommandExecDispatched {
 			t.Error("空白页自动提交命令未受理")
 		}
-		app.Prefs.SelectedProjectID = "next"
+		app.Prefs.SetSelectedProjectID("next")
 	})
 	rt.WaitTurns()
 	uiLoop.Run(func() {
@@ -494,13 +510,13 @@ func TestCommandsApplyDataOpenPageAndMapEngine(t *testing.T) {
 	if got := app.MainWindow().ActivePluginRailPage; got != "" {
 		t.Fatalf("越权命令不得打开其他插件独立页，实际=%q", got)
 	}
-	app.MainWindow().CmdK.Open = true
-	app.MainWindow().NotifyOpen = true
+	app.MainWindow().CmdK.SetOpen(true)
+	app.MainWindow().SetNotifyOpen(true)
 	cmds.ApplyExternalCommandOpenPage("plume.image", " OPEN_PAGE ", " gallery ")
 	if got := app.MainWindow().ActivePluginRailPage; got != "ext:plume.image:gallery" {
 		t.Fatalf("本插件合法 open_page 应打开自有页，实际=%q", got)
 	}
-	if app.MainWindow().CmdK.Open || app.MainWindow().NotifyOpen {
+	if app.MainWindow().CmdK.IsOpen() || app.MainWindow().IsNotifyOpen() {
 		t.Fatal("打开独立页后应关闭 CmdK 与通知浮层")
 	}
 	app.LeavePluginRailPage()
@@ -539,7 +555,7 @@ func TestCommandsApplyDataOpenPageAndMapEngine(t *testing.T) {
 
 	// 4. 面板与页面共用单次解码时，即使面板处理器修改了 payload，仍按修改前保存的 action/pageId 打开自有独立页。
 	mutatePanelPayload = true
-	app.MainWindow().CmdK.Open = true
+	app.MainWindow().CmdK.SetOpen(true)
 	cmds.applyCommandExecResultOnUI("/combo", app.DraftTarget(""), "plume.image", pluginapi.CommandExecResponse{
 		Data: json.RawMessage(`{"panelSlotId":"sub","action":"open_page","pageId":"gallery"}`),
 	}, nil)
@@ -549,7 +565,7 @@ func TestCommandsApplyDataOpenPageAndMapEngine(t *testing.T) {
 	if got := app.MainWindow().ActivePluginRailPage; got != "ext:plume.image:gallery" {
 		t.Fatalf("面板处理器改写 payload 后仍应按原 action/pageId 打开独立页，实际=%q", got)
 	}
-	if app.MainWindow().CmdK.Open {
+	if app.MainWindow().CmdK.IsOpen() {
 		t.Fatal("正式入口成功打开独立页后应关闭 CmdK 浮层")
 	}
 
@@ -634,7 +650,7 @@ func TestCommandsSessionAvailabilityGateAndColdStartCache(t *testing.T) {
 	if !seenBlank["review"] {
 		t.Fatalf("空白会话应保留无需活跃会话的 /review，got=%+v", blankSlash)
 	}
-	for _, item := range cmds.CmdKEntries("", locales.Messages{}) {
+	for _, item := range cmds.CmdKEntries("") {
 		if item.ID == "ext-cmd:plume.side-chat:/side" || item.ID == "ext-cmd:plume.subagents:/subagents-panel" {
 			t.Fatalf("空白会话 Cmd+K 不应暴露会话受限命令，got=%+v", item)
 		}

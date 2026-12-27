@@ -64,7 +64,8 @@ func computeHeatmapGeom(rect ui.Rect, weeks int) (heatmapGeom, bool) {
 	}, true
 }
 
-func buildHeatmapCard(st *usageViewState, c *ui.Context) {
+func buildHeatmapCard(st *usageViewState) {
+	c := ui.Current()
 	r := theme.Reader()
 	var cardEl, canvasEl ui.Element
 
@@ -80,7 +81,7 @@ func buildHeatmapCard(st *usageViewState, c *ui.Context) {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 				ui.Text(func() string { return liveMsgs(c).UsageHeatmapTitle() }).Style(
 					s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 				)
 				ui.Text(func() string { return liveMsgs(c).UsageHeatmapNote() }).Style(
 					s.FontSize(theme.FontMicro),
@@ -103,13 +104,13 @@ func buildHeatmapCard(st *usageViewState, c *ui.Context) {
 				)
 			}).Key("usage-heatmap-readout").Style(
 				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.FontFeatures("tnum"),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 				s.NoWrap(true),
 			)
 		})
 
 		ui.DynamicOn(st.heatmapLegendRevSig.Get, func(uint64) {
-			buildHeatmapBody(st, c, st.report.Heatmap, &canvasEl)
+			buildHeatmapBody(st, st.report.Heatmap, &canvasEl)
 		})
 
 		// 紧贴毛玻璃单日提示浮窗：以热力图网格上沿为安全天花板，前几行悬停时自动向下弹出绝不遮挡标题与月份轴。
@@ -118,18 +119,18 @@ func buildHeatmapCard(st *usageViewState, c *ui.Context) {
 			if idx < 0 || idx >= len(hm.Cells) || hm.Cells[idx].InFuture {
 				return
 			}
-			buildHeatmapPopover(r, c, hm, idx, cardEl, canvasEl)
+			buildHeatmapPopover(r, hm, idx, cardEl, canvasEl)
 		})
 	})
 }
 
 func buildHeatmapPopover(
 	r ui.Reader[theme.Palette],
-	c *ui.Context,
 	hm heatmapData,
 	idx int,
 	cardEl, canvasEl ui.Element,
 ) {
+	c := ui.Current()
 	cell := hm.Cells[idx]
 	weeks := hm.Weeks
 	if weeks <= 0 {
@@ -182,7 +183,7 @@ func buildHeatmapPopover(
 		).Children(func() {
 			ui.Text(cell.Date).Style(
 				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold), s.FontFeatures("tnum"), s.NoWrap(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			)
 			ui.Text(formatCompactInt(cell.Tokens)+" tok").Style(
 				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold), s.FontFeatures("tnum"), s.NoWrap(true),
@@ -193,12 +194,13 @@ func buildHeatmapPopover(
 			return fmt.Sprintf("%s · %d %s", formatCost(cell.Cost, false), cell.Requests, liveMsgs(c).UsageReqUnit())
 		}).Style(
 			s.FontSize(theme.FontMicro), s.FontFeatures("tnum"), s.NoWrap(true),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.TextColor(s.Palette.TextMuted),
 		)
 	})
 }
 
-func buildHeatmapBody(st *usageViewState, c *ui.Context, hm heatmapData, canvasRef *ui.Element) {
+func buildHeatmapBody(st *usageViewState, hm heatmapData, canvasRef *ui.Element) {
+	c := ui.Current()
 	r := theme.Reader()
 	controlCursor := theme.ControlCursor()
 	weeks := hm.Weeks

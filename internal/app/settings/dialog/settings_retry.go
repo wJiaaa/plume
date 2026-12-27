@@ -8,9 +8,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/table"
@@ -18,39 +18,38 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func formatRetryRuleSummary(m locales.Messages, rule llm.RetryRule) string {
+func formatRetryRuleSummary(rule llm.RetryRule) string {
 	var count string
 	switch {
 	case rule.Retries == nil:
-		count = m.SettingsRetryForever()
+		count = locales.SettingsRetryForever()
 	case *rule.Retries == 0:
-		return m.SettingsRetryNever()
+		return locales.SettingsRetryNever()
 	default:
-		count = m.SettingsRetryCount(*rule.Retries)
+		count = locales.SettingsRetryCount(*rule.Retries)
 	}
 	fromSec := max(1, int(math.Round(float64(rule.IntervalMs)/1000.0)))
 	maxSec := max(fromSec, int(math.Round(float64(rule.MaxIntervalMs)/1000.0)))
-	pace := m.SettingsRetryEveryN(fromSec)
+	pace := locales.SettingsRetryEveryN(fromSec)
 	if rule.Strategy == llm.RetryStrategyLinear {
-		pace = m.SettingsRetryBackoff(fromSec, maxSec)
+		pace = locales.SettingsRetryBackoff(fromSec, maxSec)
 	}
 	return count + " · " + pace
 }
 
 func (a *view) updateRetryRule(kind llm.FailureKind, mutate func(*llm.RetryRule)) {
-	pol := a.app.Prefs.ResolvedRetryPolicy()
+	pol := ui.Untrack(a.app.Prefs.ResolvedRetryPolicy)
 	if kind == llm.FailureNetwork {
 		mutate(&pol.Network)
 	} else {
 		mutate(&pol.Upstream)
 	}
 	norm := llm.NormalizeRetryPolicy(pol)
-	a.app.Prefs.RetryPolicy = &norm
+	a.app.Prefs.SetRetryPolicy(&norm)
 	a.app.SavePreferences()
 	if a.host.NotifyPopoutWindows != nil {
 		a.host.NotifyPopoutWindows()
 	}
-	a.app.Signals.Notify(kit.DomainSettings)
 }
 
 func (a *view) retryRuleFor(kind llm.FailureKind) llm.RetryRule {
@@ -61,56 +60,51 @@ func (a *view) retryRuleFor(kind llm.FailureKind) llm.RetryRule {
 	return pol.Upstream
 }
 
-func (a *view) buildRetrySettingsSection(m locales.Messages) {
+func (a *view) buildRetrySettingsSection() {
 	faults := []struct {
 		kind   llm.FailureKind
 		icon   *ui.SVG
-		title  string
-		detail string
+		title  func() string
+		detail func() string
 	}{
-		{llm.FailureNetwork, icons.RefreshCw, m.SettingsRetryNetworkTitle(), m.SettingsRetryNetworkDetail()},
-		{llm.FailureUpstream, icons.ShieldAlert, m.SettingsRetryUpstreamTitle(), m.SettingsRetryUpstreamDetail()},
+		{llm.FailureNetwork, icons.RefreshCw, locales.SettingsRetryNetworkTitle, locales.SettingsRetryNetworkDetail},
+		{llm.FailureUpstream, icons.ShieldAlert, locales.SettingsRetryUpstreamTitle, locales.SettingsRetryUpstreamDetail},
 	}
 	r := theme.Reader()
-	ss := a.app.SettingsSignals()
 	reducedFn := func() bool {
-		_ = ss.ReduceMotion.Get()
+		_ = a.app.Prefs.ReduceMotionMode()
 		return a.app.WatchReduceMotion()
 	}
 
 	ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
-		table.SectionHeader(func() string { return m.SettingsGeneralRetryGroup() }, nil)
+		table.SectionHeader(locales.SettingsGeneralRetryGroup, nil)
 		ui.Column().Style(
 			s.Width(s.Fill), s.BorderWidth(1), s.Padding(theme.Space4, 0), s.Gap(theme.Space2), s.Overflow(s.Clip),
 			table.SectionCardStyle(r),
 		).Children(func() {
 			for _, f := range faults {
-				a.buildRetryFaultRow(m, f.kind, f.icon, f.title, f.detail, reducedFn)
+				a.buildRetryFaultRow(f.kind, f.icon, f.title, f.detail, reducedFn)
 			}
 		})
 	})
 }
 
 func (a *view) buildRetryFaultRow(
-	m locales.Messages,
 	kind llm.FailureKind,
 	icon *ui.SVG,
-	title, detail string,
+	title, detail func() string,
 	reducedFn func() bool,
 ) {
 	keyPrefix := "set-retry-" + string(kind)
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	ss := a.app.SettingsSignals()
 	openReader := func() bool {
-		return ss.RetryOpenKind.Get() == kind
+		return a.app.Settings.WatchRetryOpenKind() == kind
 	}
 	hovered := ui.NewSignal(false)
 
 	ui.Column().Key(keyPrefix).Style(s.Width(s.Fill)).Children(func() {
-		arrowCol := ui.AnimateColorTo(func() s.Color {
+		arrowCol := theme.AnimateColorTo(r, func() s.Color {
 			cur := r.Get()
 			if hovered.Get() {
 				return cur.InkMuted
@@ -134,7 +128,7 @@ func (a *view) buildRetryFaultRow(
 		// 悬停标题行不铺灰底色（对齐 Electron Disclosure），仅由箭头前景色平缓加深。
 		primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key:       keyPrefix + "-hdr",
-			Label:     func() string { return title },
+			Label:     title,
 			Tone:      primitive.ToneBare,
 			Radius:    primitive.RadiusNone,
 			FillWidth: true,
@@ -143,12 +137,10 @@ func (a *view) buildRetryFaultRow(
 			OnHover:   func(in bool) { hovered.Set(in) },
 			OnClick: func() {
 				if a.app.Settings.RetryOpenKind == kind {
-					a.app.Settings.RetryOpenKind = ""
+					a.app.Settings.SetRetryOpenKind("")
 				} else {
-					a.app.Settings.RetryOpenKind = kind
+					a.app.Settings.SetRetryOpenKind(kind)
 				}
-				a.app.SyncSettingsSignals()
-				a.app.Signals.Notify(kit.DomainSettings)
 			},
 			Children: func(_ primitive.InteractiveState) {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
@@ -164,19 +156,18 @@ func (a *view) buildRetryFaultRow(
 						)
 					})
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Margin(0, 0, 0, theme.Space2), s.Gap(3)).Children(func() {
-						ui.Text(title).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+						ui.Text(title).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 						ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(inkFaint))
 					})
 					ui.Text(func() string {
-						_ = ss.RetryRev.Get()
-						return formatRetryRuleSummary(m, a.retryRuleFor(kind))
-					}).Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(inkMuted), s.NoShrink(true))
+						return formatRetryRuleSummary(a.retryRuleFor(kind))
+					}).Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 				})
 			},
 		})
 
-		anim.PlumeCollapseDynamic(keyPrefix+"-body", openReader, reducedFn, func() {
-			a.buildRetryFaultEditor(m, kind, keyPrefix, reducedFn)
+		display.CollapseDynamic(keyPrefix+"-body", openReader, reducedFn, func() {
+			a.buildRetryFaultEditor(kind, keyPrefix, reducedFn)
 		})
 	})
 }
@@ -192,40 +183,48 @@ func retryRuleValues(rule llm.RetryRule) (unlimited bool, retries float64, inter
 	return
 }
 
-func (a *view) buildRetryFaultEditor(m locales.Messages, kind llm.FailureKind, keyPrefix string, reducedFn func() bool) {
+func (a *view) buildRetryFaultEditor(kind llm.FailureKind, keyPrefix string, reducedFn func() bool) {
 	r := theme.Reader()
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
-	initUnlim, initRetries, initInterval, initMaxWait, initLinear := retryRuleValues(a.retryRuleFor(kind))
+	initRule := ui.Untrack(func() llm.RetryRule { return a.retryRuleFor(kind) })
+	initUnlim, initRetries, initInterval, initMaxWait, initLinear := retryRuleValues(initRule)
 	unlimitedSig := ui.NewSignal(initUnlim)
 	retriesSig := ui.NewSignal(initRetries)
 	intervalSig := ui.NewSignal(float64(initInterval))
 	maxWaitSig := ui.NewSignal(float64(initMaxWait))
 	linearSig := ui.NewSignal(initLinear)
 
-	ss := a.app.SettingsSignals()
+	type retryRuleSnap struct {
+		unlim   bool
+		retries float64
+		iv, mv  int
+		lin     bool
+	}
+	readSnap := func() retryRuleSnap {
+		unlim, rv, iv, mv, lin := retryRuleValues(a.retryRuleFor(kind))
+		return retryRuleSnap{unlim, rv, iv, mv, lin}
+	}
 	firstSync := true
-	ui.Watch(ss.RetryRev.Get, func(_, _ uint64) {
+	ui.Watch(readSnap, func(next, _ retryRuleSnap) {
 		if firstSync {
 			firstSync = false
 			return
 		}
-		unlim, rv, iv, mv, lin := retryRuleValues(a.retryRuleFor(kind))
-		if unlimitedSig.Peek() != unlim {
-			unlimitedSig.Set(unlim)
+		if unlimitedSig.Peek() != next.unlim {
+			unlimitedSig.Set(next.unlim)
 		}
-		if retriesSig.Peek() != rv {
-			retriesSig.Set(rv)
+		if retriesSig.Peek() != next.retries {
+			retriesSig.Set(next.retries)
 		}
-		if intervalSig.Peek() != float64(iv) {
-			intervalSig.Set(float64(iv))
+		if intervalSig.Peek() != float64(next.iv) {
+			intervalSig.Set(float64(next.iv))
 		}
-		if maxWaitSig.Peek() != float64(mv) {
-			maxWaitSig.Set(float64(mv))
+		if maxWaitSig.Peek() != float64(next.mv) {
+			maxWaitSig.Set(float64(next.mv))
 		}
-		if linearSig.Peek() != lin {
-			linearSig.Set(lin)
+		if linearSig.Peek() != next.lin {
+			linearSig.Set(next.lin)
 		}
 	})
 
@@ -235,12 +234,12 @@ func (a *view) buildRetryFaultEditor(m locales.Messages, kind llm.FailureKind, k
 
 	ui.Column().Style(s.Width(s.Fill), s.Padding(0, 16, 14, 37), s.Gap(12)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.End), s.Gap(16)).Children(func() {
-			retryLabeledField(m.SettingsRetryTimes(), func() {
+			retryLabeledField(locales.SettingsRetryTimes, func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 					ui.DynamicOn(unlimitedSig.Get, func(unlimited bool) {
 						form.NumberField(form.NumberFieldSpec{
 							Key:      keyPrefix + "-times",
-							Label:    m.SettingsRetryTimes(),
+							Label:    locales.SettingsRetryTimes,
 							Value:    retriesSig,
 							Empty:    unlimited,
 							Disabled: unlimited,
@@ -248,14 +247,14 @@ func (a *view) buildRetryFaultEditor(m locales.Messages, kind llm.FailureKind, k
 							Max:      float64(llm.RetryMaxCount),
 							Step:     1,
 							Width:    76,
-							Unit:     m.SettingsRetryTimesUnit(),
+							Unit:     locales.SettingsRetryTimesUnit(),
 							OnChange: func(v float64) {
 								n := int(math.Round(v))
 								a.updateRetryRule(kind, func(r *llm.RetryRule) { r.Retries = llm.RetryInt(n) })
 							},
 						})
 					})
-					kit.SettingsSwitch(keyPrefix+"-unlimited", m.SettingsRetryUnlimited(), unlimitedSig, func(on bool) {
+					form.Switch(keyPrefix+"-unlimited", locales.SettingsRetryUnlimited, unlimitedSig, func(on bool) {
 						a.updateRetryRule(kind, func(r *llm.RetryRule) {
 							if on {
 								r.Retries = nil
@@ -264,54 +263,53 @@ func (a *view) buildRetryFaultEditor(m locales.Messages, kind llm.FailureKind, k
 							}
 						})
 					})
-					ui.Text(m.SettingsRetryUnlimited()).Style(s.FontSize(12), s.TextColor(inkMuted))
+					ui.Text(locales.SettingsRetryUnlimited).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 				})
 			})
 
 			ui.Show(showSpacing, func() {
-				retryLabeledField(m.SettingsRetrySpacing(), func() {
+				retryLabeledField(locales.SettingsRetrySpacing, func() {
 					form.SelectMenu(form.SelectMenuSpec{
 						Select: form.SelectSpec{
-							Key:   keyPrefix + "-strategy",
-							Label: m.SettingsRetrySpacing(),
+							Key: keyPrefix + "-strategy",
 							Value: func() string {
 								if linearSig.Get() {
-									return m.SettingsRetryGrowing()
+									return locales.SettingsRetryGrowing()
 								}
-								return m.SettingsRetryFixed()
+								return locales.SettingsRetryFixed()
 							},
 							Width: 118,
 						},
 						Options: func() []form.SelectOption {
 							lin := linearSig.Peek()
 							return []form.SelectOption{
-								{Key: "fixed", Title: m.SettingsRetryFixed(), Selected: !lin, OnClick: func() {
+								{Key: "fixed", Title: locales.SettingsRetryFixed(), Selected: !lin, OnClick: func() {
 									a.updateRetryRule(kind, func(r *llm.RetryRule) { r.Strategy = llm.RetryStrategyFixed })
 								}},
-								{Key: "linear", Title: m.SettingsRetryGrowing(), Selected: lin, OnClick: func() {
+								{Key: "linear", Title: locales.SettingsRetryGrowing(), Selected: lin, OnClick: func() {
 									a.updateRetryRule(kind, func(r *llm.RetryRule) { r.Strategy = llm.RetryStrategyLinear })
 								}},
 							}
 						},
-					})
+					}).Label(locales.SettingsRetrySpacing)
 				})
 
 				ui.Column().Style(s.Gap(5)).Children(func() {
 					ui.Text(func() string {
 						if linearSig.Get() {
-							return m.SettingsRetryFirstWait()
+							return locales.SettingsRetryFirstWait()
 						}
-						return m.SettingsRetryInterval()
-					}).Style(s.FontSize(11.5), s.TextColor(inkMuted))
+						return locales.SettingsRetryInterval()
+					}).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
 					form.NumberField(form.NumberFieldSpec{
 						Key:   keyPrefix + "-interval",
-						Label: m.SettingsRetryInterval(),
+						Label: locales.SettingsRetryInterval,
 						Value: intervalSig,
 						Min:   1,
 						Max:   3600,
 						Step:  1,
 						Width: 74,
-						Unit:  m.SettingsRetrySecUnit(),
+						Unit:  locales.SettingsRetrySecUnit(),
 						OnChange: func(v float64) {
 							ms := int(math.Round(v)) * 1000
 							a.updateRetryRule(kind, func(r *llm.RetryRule) {
@@ -325,16 +323,16 @@ func (a *view) buildRetryFaultEditor(m locales.Messages, kind llm.FailureKind, k
 				})
 
 				ui.Show(linearSig, func() {
-					retryLabeledField(m.SettingsRetryMaxWait(), func() {
+					retryLabeledField(locales.SettingsRetryMaxWait, func() {
 						form.NumberField(form.NumberFieldSpec{
 							Key:   keyPrefix + "-maxwait",
-							Label: m.SettingsRetryMaxWait(),
+							Label: locales.SettingsRetryMaxWait,
 							Value: maxWaitSig,
 							Min:   1,
 							Max:   3600,
 							Step:  1,
 							Width: 74,
-							Unit:  m.SettingsRetrySecUnit(),
+							Unit:  locales.SettingsRetrySecUnit(),
 							OnChange: func(v float64) {
 								iv := intervalSig.Peek()
 								if v < iv {
@@ -357,20 +355,19 @@ func (a *view) buildRetryFaultEditor(m locales.Messages, kind llm.FailureKind, k
 			mv := max(iv, int(math.Round(maxWaitSig.Get())))
 			switch {
 			case !unlim && retries == 0:
-				return m.SettingsRetryFailFast()
+				return locales.SettingsRetryFailFast()
 			case linearSig.Get():
-				return m.SettingsRetryGrowingDetail(iv, min(mv, iv*2), min(mv, iv*3), mv)
+				return locales.SettingsRetryGrowingDetail(iv, min(mv, iv*2), min(mv, iv*3), mv)
 			default:
-				return m.SettingsRetryFixedDetail()
+				return locales.SettingsRetryFixedDetail()
 			}
 		}).Style(s.FontSize(11.5), s.LineHeight(1.45), s.TextColor(inkFaint))
 	})
 }
 
-func retryLabeledField(label string, control func()) {
-	inkMuted := theme.ColorOf(theme.Reader(), func(cur theme.Palette) s.Color { return cur.InkMuted })
+func retryLabeledField(label func() string, control func()) {
 	ui.Column().Style(s.Gap(5)).Children(func() {
-		ui.Text(label).Style(s.FontSize(11.5), s.TextColor(inkMuted))
+		ui.Text(label).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
 		control()
 	})
 }

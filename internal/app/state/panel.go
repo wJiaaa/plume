@@ -1,4 +1,4 @@
-// panel.go 定义右侧面板类型常量、纯字段确认弹窗状态、换肤工坊宿主状态、交付审核恢复纯函数，以及插件独立页借用面板的作用域。
+// panel.go 定义右侧面板类型常量、换肤工坊宿主状态、交付审核恢复纯函数，以及插件独立页借用面板的作用域。
 package state
 
 import (
@@ -192,44 +192,100 @@ func collectRefsFromLLMMessages(msgs []llm.Message, wantTurn int) []*llm.FileCha
 	return latest
 }
 
-// FileDeleteConfirmState 保存文件永久删除二次确认弹窗的纯值路径集合。
-type FileDeleteConfirmState struct {
-	Paths []string
-}
-
-// FileConflictConfirmState 保存文件移动/复制同名冲突替换确认弹窗的纯值目标信息。
-type FileConflictConfirmState struct {
-	Srcs   []string
-	DstDir string
-	Cut    bool
-	Name   string
-}
-
-// TerminalCloseConfirmState 保存运行中终端关闭二次确认弹窗的纯身份目标。
-type TerminalCloseConfirmState struct {
-	TabID int
-	Title string
-}
-
-// TerminalRenameState 保存终端标签重命名弹窗的草稿与焦点状态。
-type TerminalRenameState struct {
-	TabID        int
-	Draft        string
-	InputHandle  ui.Element
-	FocusPending bool
-}
-
-// AppearanceState 保存宿主本体的薄外观服务句柄、不可变视图快照与主线程色板覆写缓存（主线程独占，零互斥锁）。
+// AppearanceState 保存宿主本体的薄外观服务句柄、不可变视图快照、主线程色板覆写缓存与细粒度外观修订信号（主线程独占，零互斥锁）。
 type AppearanceState struct {
-	Service        *appearance.Service
-	View           appearance.View
-	LastRevision   uint64
-	OverrideSource appearance.OverrideSourceKind
-	OverrideOwner  string
-	OverrideSkinID string
-	OverrideRev    uint64
-	OverrideKey    string
-	OverrideVal    *theme.SkinOverride
+	Service            *appearance.Service
+	View               appearance.View
+	LastRevision       uint64
+	OverrideSource     appearance.OverrideSourceKind
+	OverrideOwner      string
+	OverrideSkinID     string
+	OverrideRev        uint64
+	OverrideKey        string
+	OverrideVal        *theme.SkinOverride
+	skinRev            *ui.Signal[uint64]
+	backdropRev        *ui.Signal[uint64]
+	contrastPreviewRev *ui.Signal[uint64]
+}
+
+// SkinRev 返回当前激活皮肤与静态皮肤注册表的单调修订号并建立响应式订阅。
+func (s *AppearanceState) SkinRev() uint64 {
+	if s == nil {
+		return 0
+	}
+	return ensureRevSignal(&s.skinRev).Get()
+}
+
+// BumpSkin 在主线程递增皮肤修订号，唤醒订阅皮肤状态的主题解析器与设置页控件。
+func (s *AppearanceState) BumpSkin() {
+	if s == nil {
+		return
+	}
+	bumpRevSignal(&s.skinRev)
+}
+
+// BackdropRev 返回全局/皮肤背景图与磨砂层状态的单调修订号并建立响应式订阅。
+func (s *AppearanceState) BackdropRev() uint64 {
+	if s == nil {
+		return 0
+	}
+	return ensureRevSignal(&s.backdropRev).Get()
+}
+
+// BumpBackdrop 在主线程递增背景图/磨砂修订号，唤醒背景渲染层刷新。
+func (s *AppearanceState) BumpBackdrop() {
+	if s == nil {
+		return
+	}
+	bumpRevSignal(&s.backdropRev)
+}
+
+// ContrastPreviewRev 返回对比度滑块实时预览的轻量修订号并建立响应式订阅。
+func (s *AppearanceState) ContrastPreviewRev() uint64 {
+	if s == nil {
+		return 0
+	}
+	return ensureRevSignal(&s.contrastPreviewRev).Get()
+}
+
+// BumpContrastPreview 仅在对比度拖动预览帧递增轻量修订号，避免拖动期间触发整页外观重建。
+func (s *AppearanceState) BumpContrastPreview() {
+	if s == nil {
+		return
+	}
+	bumpRevSignal(&s.contrastPreviewRev)
+}
+
+// EditorsRev 返回本机已安装外部编辑器探测修订号并建立响应式订阅。
+func (a *App) EditorsRev() uint64 {
+	if a == nil {
+		return 0
+	}
+	return ensureRevSignal(&a.HostRuntime.editorsRev).Get()
+}
+
+// NotifyEditorsProbed 在主线程递增外部编辑器探测修订号，唤醒设置页、环境卡与面板菜单同步新结果。
+func (a *App) NotifyEditorsProbed() {
+	if a == nil {
+		return
+	}
+	bumpRevSignal(&a.HostRuntime.editorsRev)
+}
+
+// UpdRev 返回应用内更新状态修订号并建立响应式订阅，零侵入 UpdateState 字段与值拷贝路径。
+func (a *App) UpdRev() uint64 {
+	if a == nil {
+		return 0
+	}
+	return ensureRevSignal(&a.HostRuntime.updRev).Get()
+}
+
+// BumpUpd 在主线程递增应用内更新状态修订号，唤醒顶栏更新胶囊、更新弹窗与关于页局部刷新。
+func (a *App) BumpUpd() {
+	if a == nil {
+		return
+	}
+	bumpRevSignal(&a.HostRuntime.updRev)
 }
 
 // OpenImageLightboxFor 在指定窗格所属窗口的 WindowScope 中打开全屏图片灯箱并关闭该窗口内的临时弹层。

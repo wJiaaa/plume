@@ -55,11 +55,11 @@ func TestDraftIsolationBySessionAndProject(t *testing.T) {
 	a.Composer.InitDefaults()
 	ctrl := New(a)
 
-	a.Prefs.SelectedProjectID = "proj-a"
+	a.Prefs.SetSelectedProjectID("proj-a")
 	a.Composer.Input = "项目 A 草稿"
 	ctrl.SaveCurrentDraft()
 
-	a.Prefs.SelectedProjectID = "proj-b"
+	a.Prefs.SetSelectedProjectID("proj-b")
 	ctrl.RestoreDraft()
 	if a.Composer.Input != "" {
 		t.Fatalf("切到项目 B 空白页不应串读项目 A 草稿，got=%q", a.Composer.Input)
@@ -67,7 +67,7 @@ func TestDraftIsolationBySessionAndProject(t *testing.T) {
 	a.Composer.Input = "项目 B 草稿"
 	ctrl.SaveCurrentDraft()
 
-	a.Prefs.SelectedProjectID = "proj-a"
+	a.Prefs.SetSelectedProjectID("proj-a")
 	ctrl.RestoreDraft()
 	if a.Composer.Input != "项目 A 草稿" {
 		t.Fatalf("切回项目 A 应恢复原草稿，got=%q", a.Composer.Input)

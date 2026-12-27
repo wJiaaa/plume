@@ -19,6 +19,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/ui/atoms/layout"
 )
 
 const externalPluginPanelPrefix = "ext:"
@@ -134,9 +135,10 @@ type Controller struct {
 	tabShell           map[int]*tabShellMeta
 	leaves             map[state.PanelTabKind]statewf.LeafPanel
 	panelHandle        ui.Element
+	panelUICtx         *ui.Context
 	panelLastBodyW     float32
 	closingGhost       *panelClosingGhost
-	resizer            kit.EdgeResizerState
+	resizer            layout.EdgeResizerState
 	tabScroll          *ui.ScrollState
 	header             PanelHeaderState
 	addMenuOpen        bool
@@ -173,6 +175,23 @@ func NewController(a *state.App, h *Host) *Controller {
 	ctrl.registerBuiltinLeaves(a)
 	ctrl.wireLeafHosts(a)
 	return ctrl
+}
+
+// activePanelUICtx 返回当前已挂载面板宿主绑定的 *ui.Context，优先返回面板自身挂载上下文，
+// 回退主窗口已绑定的 UICtx；纯逻辑无头单测未挂载窗口时返回 nil。
+func (c *Controller) activePanelUICtx() *ui.Context {
+	if c == nil {
+		return nil
+	}
+	if c.panelUICtx != nil {
+		return c.panelUICtx
+	}
+	if c.app != nil {
+		if mw := c.app.MainWindow(); mw != nil {
+			return mw.UICtx
+		}
+	}
+	return nil
 }
 
 func ensureLeafHosts(h *Host) {

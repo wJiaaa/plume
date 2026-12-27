@@ -319,14 +319,13 @@ func TestMemoryPageProjectSelectorContextBarAndSwitch(t *testing.T) {
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(24, 28, 24, 28)).Children(func() {
-				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(720)).Children(func() {
-					BuildMemoryPage(st, host)
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(24, 28, 24, 28)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(720)).Children(func() {
+				BuildMemoryPage(st, host)
 			})
-			BuildMemoryOverlays(st, host)
 		})
+		BuildMemoryOverlays(st, host)
 	}, 800, 1080)
 	tester.Frame()
 

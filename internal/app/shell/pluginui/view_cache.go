@@ -108,7 +108,7 @@ func (m *Manager) updateTSXHooks(mutate func(cur *tsxManagerHooks)) {
 		next = *cur
 	}
 	mutate(&next)
-	if next.publish == nil && next.unmountCard == nil && next.identity == nil && next.waitIdentity == nil {
+	if next.publish == nil && next.unmountCard == nil && next.identity == nil && next.waitIdentity == nil && next.windowOwner == nil {
 		m.tsxHooks.Store(nil)
 		return
 	}
@@ -142,6 +142,7 @@ func (m *Manager) setTSXControllerHooks(ctrl *tsxhost.Controller) {
 		unmountCard:  ctrl.UnmountSurface,
 		identity:     ctrl.SurfaceIdentity,
 		waitIdentity: ctrl.WaitSurfaceIdentity,
+		windowOwner:  ctrl.SurfaceWindowOwnership,
 	})
 }
 
@@ -214,6 +215,7 @@ func (a *ExternalUIAdapter) CloseTSXHost() {
 	if a.tsxHost != nil {
 		a.tsxHost.Close()
 		a.tsxHost = nil
+		a.bumpModalRev()
 	} else if a.tsxKeepAlive != nil {
 		a.tsxKeepAlive.Close()
 	}
@@ -230,11 +232,11 @@ func (a *ExternalUIAdapter) IsAnyPluginSurfaceAlive(owner, generation, surfaceID
 	return a.tsxHost != nil && a.tsxHost.IsSurfaceOpen(owner, generation, surfaceID)
 }
 
-// NativeSlotsHooks 定义壳层向 ExternalUIAdapter 注入的最小模态协同与遮挡检测回调。
+// NativeSlotsHooks 定义壳层向 ExternalUIAdapter 注入的最小目录订阅、模态协同与遮挡检测回调。
 type NativeSlotsHooks struct {
+	WatchCatalog           func() uint64
 	IsGenerationAlive      func(pluginID, generation string) bool
 	IsPopoverBlocked       func() bool
-	WatchOverlayVersion    func() uint64
 	CloseTransientPopovers func()
 	PrepareOpenModal       func()
 	ReduceMotion           func() bool
@@ -248,7 +250,7 @@ func (a *ExternalUIAdapter) BindNativeSlots(hooks NativeSlotsHooks) {
 	}
 	a.nativeSlots = nativeslots.New(nativeslots.Host{
 		Surfaces:       a.cfg.Surfaces,
-		CatalogVersion: a.SlotSnapshotVersion,
+		CatalogVersion: hooks.WatchCatalog,
 		FooterSlots: func() []nativeslots.FooterSlotItem {
 			raw := a.FooterSlotEntries()
 			out := make([]nativeslots.FooterSlotItem, 0, len(raw))
@@ -293,11 +295,15 @@ func (a *ExternalUIAdapter) BindNativeSlots(hooks NativeSlotsHooks) {
 		},
 		IsGenerationAlive:      hooks.IsGenerationAlive,
 		IsPopoverBlocked:       hooks.IsPopoverBlocked,
-		WatchOverlayVersion:    hooks.WatchOverlayVersion,
 		CloseTransientPopovers: hooks.CloseTransientPopovers,
 		PrepareOpenModal:       hooks.PrepareOpenModal,
 		ReduceMotion:           hooks.ReduceMotion,
-		OnStateChanged:         hooks.OnStateChanged,
+		OnStateChanged: func() {
+			a.bumpModalRev()
+			if hooks.OnStateChanged != nil {
+				hooks.OnStateChanged()
+			}
+		},
 		RenderTSXModal: func(item nativeslots.ModalSlotItem) {
 			ctrl := a.ensureTSXHost()
 			if ctrl == nil {
@@ -362,11 +368,6 @@ func (a *ExternalUIAdapter) CloseNativeModal(pluginID, slotID string) {
 	}
 }
 
-// HasNativeModalOpen 报告当前是否有声明式插件原生模态窗处于打开态。
-func (a *ExternalUIAdapter) HasNativeModalOpen() bool {
-	return a != nil && a.nativeSlots != nil && a.nativeSlots.HasModalOpen()
-}
-
 // HasFooterPopoverOpen 报告当前是否有声明式侧栏底槽悬停浮层处于打开态。
 func (a *ExternalUIAdapter) HasFooterPopoverOpen() bool {
 	return a != nil && a.nativeSlots != nil && a.nativeSlots.HasPopoverOpen()
@@ -407,6 +408,7 @@ func (a *ExternalUIAdapter) BindNativeSlotsForApp(
 		return
 	}
 	a.BindNativeSlots(NativeSlotsHooks{
+		WatchCatalog: appState.PluginsSignals().WatchCatalog,
 		IsGenerationAlive: func(pluginID, generation string) bool {
 			if pluginRT == nil || !pluginRT.IsPluginEnabled(pluginID) {
 				return false
@@ -425,24 +427,28 @@ func (a *ExternalUIAdapter) BindNativeSlotsForApp(
 			if hasModalBackdrop != nil && hasModalBackdrop() {
 				return true
 			}
-			if appState.Host.IsPanelAddMenuOpen != nil && appState.Host.IsPanelAddMenuOpen() {
-				return true
+			if appState.Host.IsPanelAddMenuOpen != nil {
+				_ = appState.PanelSignals().WatchPanelModal()
+				if appState.Host.IsPanelAddMenuOpen() {
+					return true
+				}
 			}
 			if appState.Host.IsWindowFocused != nil && !appState.Host.IsWindowFocused() {
 				return true
 			}
 			win := appState.MainWindow()
-			return appState.Settings.SettingsOpen ||
-				(win != nil && (win.CmdK.Open || win.Lightbox.Active != nil || win.NotifyOpen || win.HasAnyPanePopoverOpen())) ||
-				appState.SessionList.Menu != nil ||
-				appState.Workspace.ProjectMenu != nil ||
-				appState.SessionList.ProjectSortMenuOpen ||
-				appState.SessionList.Shortcuts.HasOverlay()
-		},
-		WatchOverlayVersion: func() uint64 {
-			return appState.Signals.Watch(kit.DomainOverlays) +
-				appState.Signals.Watch(kit.DomainPlugins) +
-				appState.Signals.Watch(kit.DomainSettings)
+			if appState.Settings.WatchOpen() {
+				return true
+			}
+			if win != nil && (win.CmdK.WatchOpen() || win.Lightbox.WatchOpen() || win.WatchNotifyOpen() || win.WatchAnyPanePopoverOpen()) {
+				return true
+			}
+			sb := appState.SidebarSignals()
+			if _ = sb.WatchMenus(); appState.SessionList.Menu != nil || appState.Workspace.ProjectMenu != nil || appState.SessionList.ProjectSortMenuOpen {
+				return true
+			}
+			_ = sb.WatchShortcuts()
+			return appState.SessionList.Shortcuts.HasOverlay()
 		},
 		CloseTransientPopovers: func() {
 			if win := appState.MainWindow(); win != nil {
@@ -453,10 +459,7 @@ func (a *ExternalUIAdapter) BindNativeSlotsForApp(
 			win := appState.MainWindow()
 			if win != nil {
 				win.CloseTransientPopovers()
-				if win.CmdK.Open {
-					win.CmdK.Open = false
-					win.SyncCmdKSignals()
-				}
+				win.CmdK.Close()
 			}
 			if appState.Host.ClosePanelAddMenu != nil {
 				appState.Host.ClosePanelAddMenu()
@@ -465,13 +468,13 @@ func (a *ExternalUIAdapter) BindNativeSlotsForApp(
 				appState.CloseSettings()
 			}
 			if win != nil && win.LastWinW > 0 && win.LastWinW < kit.CompactWindowWidth && appState.SidebarOpen {
-				appState.SidebarOpen = false
+				appState.SetSidebarOpen(false)
 			}
-			appState.Signals.Notify(kit.DomainOverlays, kit.DomainSettings, kit.DomainLayout)
+			appState.PluginsSignals().BumpUIMount()
 		},
 		ReduceMotion: appState.ReduceMotion,
 		OnStateChanged: func() {
-			appState.Signals.Notify(kit.DomainOverlays, kit.DomainPlugins)
+			appState.PluginsSignals().BumpUIMount()
 		},
 	})
 }
@@ -495,7 +498,7 @@ type externalSlotMountReq struct {
 // mountExternalCardSlot 按统一呈现契约分发卡片/查看器槽位（tsx -> html），
 // 对不支持 TSX 的槽位（如 document_viewer）与未注册原生视图的 builtin 槽位直接走安全回退，绝不误落至 WebView HTML。
 func (a *ExternalUIAdapter) mountExternalCardSlot(req externalSlotMountReq) bool {
-	if a.mountTSXSlot(req.entry, req.surfaceID, req.uiSlot, req.sessionID, req.initCtx, false) {
+	if a.mountTSXSlot(req.entry, req.surfaceID, req.uiSlot, req.sessionID, req.windowID, req.popout, req.initCtx, false) {
 		return true
 	}
 	if req.entry.Slot.Presentation == pluginapi.PresentationTSX || strings.TrimSpace(req.entry.Origin) == "builtin" {
@@ -515,6 +518,8 @@ func (a *ExternalUIAdapter) mountTSXSlot(
 	sid string,
 	uiSlot uischema.SlotKind,
 	sessionID string,
+	windowID string,
+	popout bool,
 	initCtx json.RawMessage,
 	fillHeight bool,
 ) bool {
@@ -538,6 +543,8 @@ func (a *ExternalUIAdapter) mountTSXSlot(
 		Title:          firstNonEmptyStr(e.Slot.Title, e.DisplayName, e.PluginID),
 		Icon:           e.Slot.Icon,
 		SessionID:      sessionID,
+		WindowID:       windowID,
+		Popout:         popout,
 		InitialContext: initCtx,
 	}, fillHeight)
 	return true
@@ -556,16 +563,6 @@ func (a *ExternalUIAdapter) cleanupTSXRequestCard(suffix string) {
 	a.tsxHost.UnmountMatching(func(spec tsxhost.MountSpec) bool {
 		return spec.SlotKind == pluginapi.UISlotRequestCard && strings.HasSuffix(spec.SurfaceID, suffix)
 	}, "request_settled")
-}
-
-// WriteTSXPluginTypeDefs 导出当前 TSX 宿主的完整 TypeScript 声明文件至 path（供命令行与开发工具链调用）。
-func WriteTSXPluginTypeDefs(path string) error {
-	return tsxhost.WritePluginTypeDefs(path)
-}
-
-// GenerateTSXPluginTypeDefs 生成当前 TSX 宿主的完整 TypeScript 声明文本（供 stdout 输出与校验使用）。
-func GenerateTSXPluginTypeDefs() (string, error) {
-	return tsxhost.GeneratePluginTypeDefs()
 }
 
 func (a *ExternalUIAdapter) buildComposerItemsWithFallback(sessionID string) bool {

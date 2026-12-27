@@ -20,7 +20,7 @@ func TestSidebarDrawerClickInsideDoesNotCloseAndBackdropCloses(t *testing.T) {
 	fx := newShortcutTestFixture()
 	a := &state.App{
 		SidebarOpen: true,
-		Prefs:       state.Preferences{ReduceMotion: "on"},
+		Prefs:       state.NewPrefsStore(state.Preferences{ReduceMotion: "on"}),
 	}
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},

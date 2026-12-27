@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -93,12 +92,16 @@ func (a *view) buildContextPopoverFor(win *state.WindowScope, ps *state.PaneScop
 		}
 		return state.ContextUsageInfo{}, false
 	}
-	if _, ok := resolveUsage(); !ok {
+	hasUsage := ui.Untrack(func() bool {
+		_, ok := resolveUsage()
+		return ok
+	})
+	if !hasUsage {
 		ps.ContextOpen = false
-		ps.SyncContextPopoverSignals()
 		if win.AnchorPaneID == ps.PaneID {
 			win.ClearAnchorPane()
 		}
+		ui.Current().Post(func() { ps.SetContextOpen(false) })
 		return
 	}
 	c := ui.Current()
@@ -121,20 +124,26 @@ func (a *view) buildContextPopoverFor(win *state.WindowScope, ps *state.PaneScop
 		Role:      ui.RoleDialog,
 		Label:     func() string { return ui.Untrack(locales.ContextMenuLabel) },
 		OnClose: func() {
-			ps.ContextOpen = false
 			if win.AnchorPaneID == ps.PaneID {
 				win.ClearAnchorPane()
 			}
-			ps.SyncContextPopoverSignals()
+			ps.SetContextOpen(false)
 		},
 		Body: func(_ ui.Element) {
-			paneSig := ps.PaneSignals()
+			var compSig *state.PaneComposerSignals
+			if ps.Pane != nil {
+				compSig = ps.Pane.EnsureComposer().ComposerSignals()
+			}
 			var lastSnap ctxUsageSnap
 			usageMemo := ui.NewMemoFunc(func() ctxUsageSnap {
-				_ = a.app.Signals.Watch(kit.DomainChat)
-				_ = a.app.Signals.Watch(kit.DomainComposer)
-				_ = a.app.Signals.Watch(kit.DomainSettings)
-				_ = paneSig.ContextMenuOpen.Get()
+				_ = a.app.WatchStageNav()
+				_ = a.app.WatchViewsRev()
+				sid := resolveSessionID()
+				if sig := a.app.ViewSignal(sid, a.app.ViewForPane(ps.Pane)); sig != nil {
+					_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchMeta()
+				}
+				_, _, _ = compSig.WatchDraftRev(), a.app.ModelCatalogRev(), a.app.Workspace.WatchWorkspaceRev()
+				_ = ps.WatchContextOpen()
 				info, ok := resolveUsage()
 				if !ok {
 					if lastSnap.ok && !ps.ContextOpen {
@@ -152,11 +161,14 @@ func (a *view) buildContextPopoverFor(win *state.WindowScope, ps *state.PaneScop
 				return snap
 			}, nil)
 			manifestMemo := ui.NewMemoFunc(func() ctxManifestSnap {
-				_ = a.app.Signals.Watch(kit.DomainChat)
-				_ = a.app.Signals.Watch(kit.DomainComposer)
-				_ = a.app.Signals.Watch(kit.DomainSettings)
-				_ = paneSig.ContextMenuOpen.Get()
+				_ = a.app.WatchStageNav()
+				_ = a.app.WatchViewsRev()
+				_ = compSig.WatchDraftRev()
+				_ = ps.WatchContextOpen()
 				sid := resolveSessionID()
+				if sig := a.app.ViewSignal(sid, a.app.ViewForPane(ps.Pane)); sig != nil {
+					_, _, _ = sig.WatchMessages(), sig.WatchRunning(), sig.WatchMeta()
+				}
 				if sid == "" || a.host.ContextManifestForSession == nil {
 					return ctxManifestSnap{}
 				}
@@ -167,11 +179,10 @@ func (a *view) buildContextPopoverFor(win *state.WindowScope, ps *state.PaneScop
 				return ctxManifestSnap{info: info, ok: true}
 			}, nil)
 			closePopover := func() {
-				ps.ContextOpen = false
 				if win.AnchorPaneID == ps.PaneID {
 					win.ClearAnchorPane()
 				}
-				ps.SyncContextPopoverSignals()
+				ps.SetContextOpen(false)
 			}
 			v := &ctxPopoverView{
 				c: c, r: r, reducedFn: reducedFn, usage: usageMemo, manifest: manifestMemo,
@@ -229,10 +240,9 @@ func (v *ctxPopoverView) render() {
 			).Children(func() {
 				ui.Text(locales.ContextNearLimit).Style(
 					s.FontSize(theme.FontCaption),
-					s.TextColor(theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.Warning })),
+					s.TextColor(s.Palette.Warning),
 				)
 				ui.Show(func() bool { return v.canHandoffNewChat != nil && v.canHandoffNewChat() }, func() {
-					inkCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.Ink })
 					primitive.ClickableBox(primitive.ClickableBoxSpec{
 						Key:       "ctx-handoff-new-session",
 						Label:     locales.ContextHandoffNewSession,
@@ -251,10 +261,10 @@ func (v *ctxPopoverView) render() {
 						},
 						Children: func(_ primitive.InteractiveState) {
 							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-								ui.Icon(icons.SquarePen).Style(s.Width(13), s.Height(13), s.TextColor(inkCol), s.NoShrink(true))
+								ui.Icon(icons.SquarePen).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Text), s.NoShrink(true))
 								ui.Text(locales.ContextHandoffNewSession).Style(
 									s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
-									s.TextColor(inkCol), s.SingleLine(true),
+									s.TextColor(s.Palette.Text), s.SingleLine(true),
 								)
 							})
 						},
@@ -266,11 +276,9 @@ func (v *ctxPopoverView) render() {
 }
 
 func (v *ctxPopoverView) renderSummaryHeader() {
-	inkCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMutedCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Column().Style(s.Width(s.Fill), s.Padding(0, 8), s.Gap(theme.Space6)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-			ui.Text(locales.ContextWindowTitle).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMutedCol), s.SingleLine(true))
+			ui.Text(locales.ContextWindowTitle).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 			ui.Spacer()
 			ui.Show(func() bool { return v.usage.Get().info.CompactionCount > 0 }, func() {
 				ui.Box().Key("ctx-compact-badge").Style(
@@ -280,7 +288,7 @@ func (v *ctxPopoverView) renderSummaryHeader() {
 					ui.Text(func() string {
 						return locales.ContextCompactedCount(v.usage.Get().info.CompactionCount)
 					}).Style(
-						s.FontSize(theme.FontMicro), s.TextColor(inkMutedCol), s.FontFeatures("tnum"), s.SingleLine(true),
+						s.FontSize(theme.FontMicro), s.TextColor(s.Palette.TextMuted), s.FontFeatures("tnum"), s.SingleLine(true),
 					)
 				})
 			})
@@ -289,12 +297,12 @@ func (v *ctxPopoverView) renderSummaryHeader() {
 			ui.Text(func() string {
 				pctText := fmt.Sprintf("%.1f", min(max(v.usage.Get().info.Ratio, 0), 1)*100)
 				return locales.ContextUsedPercentDecimal(pctText)
-			}).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(inkCol), s.FontFeatures("tnum"), s.SingleLine(true))
+			}).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text), s.FontFeatures("tnum"), s.SingleLine(true))
 			ui.Spacer()
 			ui.Text(func() string {
 				info := v.usage.Get().info
 				return fmt.Sprintf("%s / %s", kit.FormatTokens(info.UsedTokens), kit.FormatTokens(info.WindowTotal))
-			}).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMutedCol), s.FontFeatures("tnum"), s.SingleLine(true))
+			}).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.FontFeatures("tnum"), s.SingleLine(true))
 		})
 		barWrap := ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space4, 0, 0, 0))
 		barWrap.OnPointerMove(func(x, _ float32) {
@@ -363,7 +371,7 @@ func (v *ctxPopoverView) renderLegendList() {
 				colorKey = "messages"
 			}
 			v.renderMetricRow("ctx-seg-"+segKey, ctxSwatchSquare,
-				func(cur theme.Palette) s.Color { return kit.ContextSegmentColor(colorKey, cur) },
+				func(cur theme.Palette) s.Color { return theme.ContextSegmentColor(colorKey, cur) },
 				func(m locales.Messages) string {
 					if segKey == "used" {
 						return m.ContextUsedLabel()
@@ -414,11 +422,11 @@ func (v *ctxPopoverView) renderCacheSection() {
 		})
 		ui.Column().Style(s.Width(s.Fill), s.Gap(1)).Children(func() {
 			v.renderMetricRow("ctx-cache-reuse", ctxSwatchCircle,
-				func(cur theme.Palette) s.Color { return kit.ContextSegmentColor("cacheReuse", cur) },
+				func(cur theme.Palette) s.Color { return theme.ContextSegmentColor("cacheReuse", cur) },
 				locales.Messages.ContextCacheReuse,
 				func() int { return v.usage.Get().cacheReused }, stepTotalFn, v.activeCache, "cacheReuse")
 			v.renderMetricRow("ctx-cache-new", ctxSwatchCircle,
-				func(cur theme.Palette) s.Color { return kit.ContextSegmentColor("newInput", cur) },
+				func(cur theme.Palette) s.Color { return theme.ContextSegmentColor("newInput", cur) },
 				locales.Messages.ContextNewInput,
 				func() int { return v.usage.Get().newInput }, stepTotalFn, v.activeCache, "newInput")
 		})
@@ -440,16 +448,14 @@ func (v *ctxPopoverView) renderMetricRowEl(
 ) ui.Element {
 	controlCursor := theme.ControlCursor()
 
-	opAnim := anim.AnimateToOrJump(func() float32 {
+	opAnim := theme.AnimateToOrJump(func() float32 {
 		act := activeSig.Get()
 		if act != "" && act != selfKey {
 			return ctxDimRowOpacity
 		}
 		return 1
-	}, anim.HoverFadeAnimation(), v.reducedFn)
+	}, theme.HoverFadeAnimation(), v.reducedFn)
 
-	inkCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMutedCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaintCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	row := ui.Row().Key(key).Style(
@@ -481,7 +487,7 @@ func (v *ctxPopoverView) renderMetricRowEl(
 	row.Children(func() {
 		buildContextSwatch(v.r, kind, colFn)
 		ui.Text(func() string { return labelFn(locales.In(v.c.Locale())) }).Style(
-			s.FontSize(theme.FontControl), s.TextColor(inkCol), s.SingleLine(true),
+			s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text), s.SingleLine(true),
 		)
 		if expandableFn != nil {
 			ui.Show(expandableFn, func() {
@@ -496,14 +502,14 @@ func (v *ctxPopoverView) renderMetricRowEl(
 		ui.Spacer()
 		ui.Row().Style(s.Width(ctxTokenColWidth), s.Justify(s.End), s.NoShrink(true)).Children(func() {
 			ui.Text(func() string { return kit.FormatTokens(tokensFn()) }).Style(
-				s.FontSize(theme.FontSmall), s.TextColor(inkMutedCol),
+				s.FontSize(theme.FontSmall), s.TextColor(s.Palette.TextMuted),
 				s.FontFeatures("tnum"), s.SingleLine(true),
 			)
 		})
 		ui.Row().Style(s.Width(ctxPctColWidth), s.Justify(s.End), s.NoShrink(true)).Children(func() {
 			ui.Text(func() string { return formatContextPercent(tokensFn(), totalFn()) }).Style(
 				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold),
-				s.TextColor(inkCol), s.FontFeatures("tnum"), s.SingleLine(true),
+				s.TextColor(s.Palette.Text), s.FontFeatures("tnum"), s.SingleLine(true),
 			)
 		})
 	})
@@ -515,7 +521,7 @@ func (v *ctxPopoverView) renderMemoryFilesSegment(tokensFn, totalFn func() int) 
 
 	hasFiles := func() bool { return len(v.usage.Get().info.MemoryFiles) > 0 }
 	row := v.renderMetricRowEl("ctx-seg-memoryFiles", ctxSwatchSquare,
-		func(cur theme.Palette) s.Color { return kit.ContextSegmentColor("memoryFiles", cur) },
+		func(cur theme.Palette) s.Color { return theme.ContextSegmentColor("memoryFiles", cur) },
 		func(m locales.Messages) string { return popoverSegmentLabel(m, "memoryFiles") },
 		tokensFn, totalFn, v.activeMain, "memoryFiles", hasFiles)
 	row.OnClick(func() {
@@ -531,7 +537,6 @@ func (v *ctxPopoverView) renderMemoryFilesSegment(tokensFn, totalFn func() int) 
 		}
 		return out
 	}, slices.Equal)
-	inkMutedCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaintCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Show(func() bool { return v.memoryFilesOpen.Get() && hasFiles() }, func() {
 		ui.Column().Key("ctx-mem-files").Style(s.Width(s.Fill), s.Padding(2, 2, 4, 22), s.Gap(2)).Children(func() {
@@ -549,8 +554,8 @@ func (v *ctxPopoverView) renderMemoryFilesSegment(tokensFn, totalFn func() int) 
 					}
 				})
 				fRow.Children(func() {
-					ui.Text(kit.ShortenHomePath(filePath)).Style(
-						s.FontSize(theme.FontMicro), s.TextColor(inkMutedCol),
+					ui.Text(display.ShortPath(filePath, 0)).Style(
+						s.FontSize(theme.FontMicro), s.TextColor(s.Palette.TextMuted),
 						s.Grow(1), s.MinWidth(0), s.SingleLine(true),
 					).TruncateStart()
 					ui.Text(func() string {

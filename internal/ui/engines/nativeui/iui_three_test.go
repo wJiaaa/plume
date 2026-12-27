@@ -26,15 +26,14 @@ func TestIUIChartButtonInStackReadsPointRef(t *testing.T) {
 	pal := testPalette(false)
 	var sentDisplay, sentModel string
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			RenderLive(func() string { return src }, nil, st, RenderOptions{
-				Key: "stack-chart-btn", PaneKey: "pane-stack-chart-btn",
-				Interactive: func() bool { return true }, CanSend: func() bool { return true }, ReducedMotion: true,
-				OnSend: func(display, model string) bool {
-					sentDisplay, sentModel = display, model
-					return true
-				},
-			})
+		theme.Bind(theme.StaticReader(pal))
+		RenderLive(func() string { return src }, nil, st, RenderOptions{
+			Key: "stack-chart-btn", PaneKey: "pane-stack-chart-btn",
+			Interactive: func() bool { return true }, CanSend: func() bool { return true }, ReducedMotion: true,
+			OnSend: func(display, model string) bool {
+				sentDisplay, sentModel = display, model
+				return true
+			},
 		})
 	}, 600, 420)
 	defer tt.Close()
@@ -82,11 +81,10 @@ func TestIUICheckDynamicPropsAndCommitSelKey(t *testing.T) {
 	interSig := ui.NewSignal(false)
 	pal := testPalette(false)
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			RenderLive(func() string { return src }, nil, st, RenderOptions{
-				Key: "dyn-check", PaneKey: "pane-dyn-check",
-				Interactive: interSig.Get, ReducedMotion: true,
-			})
+		theme.Bind(theme.StaticReader(pal))
+		RenderLive(func() string { return src }, nil, st, RenderOptions{
+			Key: "dyn-check", PaneKey: "pane-dyn-check",
+			Interactive: interSig.Get, ReducedMotion: true,
 		})
 	}, 480, 320)
 	defer tt.Close()
@@ -138,11 +136,10 @@ func TestIUICheckDynamicPropsAndCommitSelKey(t *testing.T) {
 	src2Sig := ui.NewSignal(chartSrc("c1"))
 	st2 := NewBlockState()
 	tt2 := ui.NewTester(func() {
-		theme.With(pal, func() {
-			RenderLive(src2Sig.Get, nil, st2, RenderOptions{
-				Key: "chart-rename", PaneKey: "pane-chart-rename",
-				Interactive: func() bool { return true }, ReducedMotion: true,
-			})
+		theme.Bind(theme.StaticReader(pal))
+		RenderLive(src2Sig.Get, nil, st2, RenderOptions{
+			Key: "chart-rename", PaneKey: "pane-chart-rename",
+			Interactive: func() bool { return true }, ReducedMotion: true,
 		})
 	}, 480, 260)
 	defer tt2.Close()
@@ -172,11 +169,10 @@ func TestIUIProgressFromAndBorderlessTableGap(t *testing.T) {
 	st := NewBlockState()
 	pal := testPalette(false)
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			RenderLive(func() string { return src }, nil, st, RenderOptions{
-				Key: "prog-tbl", PaneKey: "pane-prog-tbl",
-				Interactive: func() bool { return true }, ReducedMotion: true,
-			})
+		theme.Bind(theme.StaticReader(pal))
+		RenderLive(func() string { return src }, nil, st, RenderOptions{
+			Key: "prog-tbl", PaneKey: "pane-prog-tbl",
+			Interactive: func() bool { return true }, ReducedMotion: true,
 		})
 	}, 640, 320)
 	defer tt.Close()
@@ -225,11 +221,10 @@ func TestIUIStreamingStepsKeepExisting(t *testing.T) {
 	st := NewBlockState()
 	pal := testPalette(false)
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			RenderLive(srcSig.Get, openSig.Get, st, RenderOptions{
-				Key: "stream-steps", PaneKey: "pane-stream-steps",
-				Interactive: func() bool { return true }, ReducedMotion: true,
-			})
+		theme.Bind(theme.StaticReader(pal))
+		RenderLive(srcSig.Get, openSig.Get, st, RenderOptions{
+			Key: "stream-steps", PaneKey: "pane-stream-steps",
+			Interactive: func() bool { return true }, ReducedMotion: true,
 		})
 	}, 520, 320)
 	defer tt.Close()
@@ -266,11 +261,10 @@ func TestIUIBarPieSelectionAndAriaLabel(t *testing.T) {
 	st := NewBlockState()
 	pal := testPalette(false)
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			RenderLive(func() string { return src }, nil, st, RenderOptions{
-				Key: "bar-pie", PaneKey: "pane-bar-pie",
-				Interactive: func() bool { return true }, ReducedMotion: true,
-			})
+		theme.Bind(theme.StaticReader(pal))
+		RenderLive(func() string { return src }, nil, st, RenderOptions{
+			Key: "bar-pie", PaneKey: "pane-bar-pie",
+			Interactive: func() bool { return true }, ReducedMotion: true,
 		})
 	}, 640, 560)
 	defer tt.Close()
@@ -436,14 +430,13 @@ func TestIUIStreamingTabsKeepActivePanelAlive(t *testing.T) {
 	pal.Reduced = true
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
-				RenderLive(srcSig.Get, openSig.Get, st, RenderOptions{
-					Key:           "stream-tabs",
-					PaneKey:       "pane-stream-tabs",
-					Interactive:   func() bool { return true },
-					ReducedMotion: true,
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+			RenderLive(srcSig.Get, openSig.Get, st, RenderOptions{
+				Key:           "stream-tabs",
+				PaneKey:       "pane-stream-tabs",
+				Interactive:   func() bool { return true },
+				ReducedMotion: true,
 			})
 		})
 	}, 600, 320)
@@ -489,13 +482,12 @@ func TestIUIDoBraceSyntaxExecutes(t *testing.T) {
 	pal.Reduced = true
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			RenderLive(func() string { return src }, nil, st, RenderOptions{
-				Key:           "do-brace",
-				PaneKey:       "pane-do-brace",
-				Interactive:   func() bool { return true },
-				ReducedMotion: true,
-			})
+		theme.Bind(theme.StaticReader(pal))
+		RenderLive(func() string { return src }, nil, st, RenderOptions{
+			Key:           "do-brace",
+			PaneKey:       "pane-do-brace",
+			Interactive:   func() bool { return true },
+			ReducedMotion: true,
 		})
 	}, 480, 240)
 	defer tt.Close()
@@ -557,13 +549,12 @@ func TestIUIChartRefOrderAndKeyboardAndZeroPlotRebuild(t *testing.T) {
 	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.6)
 	pal.Reduced = true
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			RenderLive(func() string { return src }, nil, st, RenderOptions{
-				Key:           "chart-sel",
-				PaneKey:       "pane-chart-sel",
-				Interactive:   func() bool { return true },
-				ReducedMotion: true,
-			})
+		theme.Bind(theme.StaticReader(pal))
+		RenderLive(func() string { return src }, nil, st, RenderOptions{
+			Key:           "chart-sel",
+			PaneKey:       "pane-chart-sel",
+			Interactive:   func() bool { return true },
+			ReducedMotion: true,
 		})
 	}, 600, 460)
 	defer tt.Close()
@@ -638,13 +629,12 @@ func TestIUICheckStepsProgressAndGridCollapse(t *testing.T) {
 	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.6)
 	pal.Reduced = true
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			RenderLive(func() string { return src }, nil, st, RenderOptions{
-				Key:           "comp-c3",
-				PaneKey:       "pane-comp-c3",
-				Interactive:   func() bool { return true },
-				ReducedMotion: true,
-			})
+		theme.Bind(theme.StaticReader(pal))
+		RenderLive(func() string { return src }, nil, st, RenderOptions{
+			Key:           "comp-c3",
+			PaneKey:       "pane-comp-c3",
+			Interactive:   func() bool { return true },
+			ReducedMotion: true,
 		})
 	}, 320, 900)
 	defer tt.Close()

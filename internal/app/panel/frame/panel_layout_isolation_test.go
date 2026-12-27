@@ -49,19 +49,19 @@ func TestPanelWidthStrictlyIsolatedPerSessionWithDynamic40PercentDefault(t *test
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-a",
-		Prefs: state.Preferences{
+		Prefs: state.NewPrefsStore(state.Preferences{
 			PanelWidth: 600, // 历史全局值不应干扰独立会话
 			PanelSessions: map[string]state.SavedPanelState{
 				"sess-a": {Open: true, Width: 520},
 			},
-		},
+		}),
 	}
 	h := &Host{}
 	ctrl := NewController(a, h)
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-a"})
 
 	const winW, sideW float32 = 1400, 248
-	avail := winW - kit.RailWidth - kit.CardInset - sideW
+	avail := winW - kit.CardInset - sideW
 
 	// 1. 会话 A 使用自身记忆宽度 520。
 	wA, _, _ := PanelWidthFor(h, winW, sideW, 0)
@@ -88,8 +88,8 @@ func TestPanelWidthStrictlyIsolatedPerSessionWithDynamic40PercentDefault(t *test
 	if wA2, _, _ := PanelWidthFor(h, winW, sideW, 0); wA2 != 520 {
 		t.Fatalf("切回会话 A 应严格保持 520，实际=%v", wA2)
 	}
-	if a.Prefs.PanelWidth != 600 {
-		t.Fatalf("单屏面板宽度读写不应改写全局 Prefs.PanelWidth，实际=%v", a.Prefs.PanelWidth)
+	if a.Prefs.PanelWidth() != 600 {
+		t.Fatalf("单屏面板宽度读写不应改写全局 Prefs.PanelWidth，实际=%v", a.Prefs.PanelWidth())
 	}
 }
 
@@ -167,7 +167,7 @@ func TestSingleScreenNarrowWindowStacksPanelBelowChat(t *testing.T) {
 	}
 
 	// 2. 真渲染上下排：对话在上、面板在下、带 4px 间距、面板带标签行与纵向拖拽分隔热区。
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	var chatBox ui.Element
 	localeReady := ui.NewSignal(false)
@@ -231,7 +231,7 @@ func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 	// 验证 BuildMainStageLayout 在横排/上下排切换与面板开合期间：
 	// 1. 对话子树不被重挂载（AnimateFrom 不重播、聚焦输入框不丢焦）；
 	// 2. 面板在底部以中间高度平滑收起，落位后清空 PanelLastBodyW。
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	stackedSig := ui.NewSignal(false)
 	progressSig := ui.NewSignal[float32](0)
 	ctrl.ensureLayout("sess-closing").Open = false
@@ -300,7 +300,9 @@ func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 	stackedSig.Set(true)
 	ctrl.ensureLayout("sess-closing").Open = true
 	progressSig.Set(1)
-	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	a.SyncStageNavPanelSummary("sess-closing", true, false)
+	a.BumpPanelGeom()
+	a.PanelSignals().BumpFrame()
 	tester.Frame()
 	if !isElementFocused(inputH) {
 		t.Fatal("切换至上下排并打开面板后输入框不应丢失焦点")
@@ -321,7 +323,9 @@ func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 	// 关闭动画中段（Open=false, progress=0.5）：仍在底部渲染且高度约减半，输入框焦点保持。
 	ctrl.ensureLayout("sess-closing").Open = false
 	progressSig.Set(0.5)
-	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	a.SyncStageNavPanelSummary("sess-closing", false, false)
+	a.BumpPanelGeom()
+	a.PanelSignals().BumpFrame()
 	tester.Frame()
 	tester.Frame()
 	if !isElementFocused(inputH) {
@@ -334,7 +338,8 @@ func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 
 	// 关闭落位（progress=0）：底部面板卸载（句柄失效或高度归零），首帧不重挂载。
 	progressSig.Set(0)
-	a.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	a.BumpPanelGeom()
+	a.PanelSignals().BumpFrame()
 	tester.Frame()
 	if ctrl.PanelHandle().Valid() && ctrl.PanelHandle().Bounds().H > 0 {
 		t.Fatalf("关闭落位后底部面板应已卸载或高度归零，实际=%+v", ctrl.PanelHandle().Bounds())
@@ -400,7 +405,7 @@ func TestPanelStartPaneMinimalFlatListAndUnifiedShortcuts(t *testing.T) {
 		a := &state.App{
 			DataDir:   t.TempDir(),
 			CurrentID: "sess-start-minimal",
-			Prefs:     state.Preferences{PanelWidth: 360},
+			Prefs:     state.NewPrefsStore(state.Preferences{PanelWidth: 360}),
 			Sessions:  []session.Summary{{ID: "sess-start-minimal", Title: "开始页测试"}},
 			RT:        &state.Runtime{},
 		}
@@ -411,7 +416,7 @@ func TestPanelStartPaneMinimalFlatListAndUnifiedShortcuts(t *testing.T) {
 		ctrl := NewController(a, h)
 		_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
 
-		p := kit.PlumePalette(dark, state.AccentPresets[0].Color, 0.5)
+		p := theme.Compute(dark, state.AccentPresets[0].Color, 0.5)
 		p.Reduced = true
 
 		localeReady := ui.NewSignal(false)

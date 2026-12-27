@@ -34,12 +34,12 @@ func TestMainChatToolRowWaitsThenChecks(t *testing.T) {
 			c := openModeChat(t, agent.PermissionAsk)
 			h, m := c.h, locales.In("zh-Hans")
 			if dumpTheme() == "dark" {
-				h.app.Prefs.Theme = "dark"
+				h.app.Prefs.SetTheme("dark")
 				h.tester.SetDark(true)
 				h.notifyAll()
 			}
 			if reduced {
-				h.app.Prefs.ReduceMotion = "on"
+				h.app.Prefs.SetReduceMotion("on")
 				h.notifyAll()
 			}
 			// 批准后要真的跑成功才会换对勾；测试环境的沙箱不让往临时项目里写，命令只读闸门文件等待测试确认「在跑」态后再退出。
@@ -294,7 +294,7 @@ func TestMainChatBlockedReasonWrapsUnderTitle(t *testing.T) {
 	c := openModeChat(t, agent.PermissionAuto)
 	h, m := c.h, locales.In("zh-Hans")
 	if dumpTheme() == "dark" {
-		h.app.Prefs.Theme = "dark"
+		h.app.Prefs.SetTheme("dark")
 		h.tester.SetDark(true)
 		h.notifyAll()
 	}
@@ -339,7 +339,7 @@ func TestMainChatBlockedReasonWrapsUnderTitle(t *testing.T) {
 	wide, _ := h.tester.Find(reason)
 	// 窄到工具行只剩两三百像素宽（如分栏时），收起抽屉式侧栏，只看对话这一栏。
 	h.tester.Resize(320, 760)
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.notifyAll()
 	h.settle()
 	narrow, ok := h.tester.Find(reason)

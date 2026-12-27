@@ -15,11 +15,10 @@ func TestOverlayScrollbarDynamicDockInset(t *testing.T) {
 	var rt *overlayScrollbarRuntime
 	var edge bool
 	tt := ui.NewTester(func() {
-		theme.With(testLayoutPalette(false), func() {
-			ui.ScrollView().Style(s.Width(300), s.Height(400)).TrackScroll(st).Scrollbars(false).Children(func() { ui.Box().Style(s.Width(300), s.Height(1200)) })
-			cfg := normalizeOverlayScrollbarSpec(OverlayScrollbarSpec{State: st, TopInset: 6, BottomInset: inset.Get, ViewHeight: func() float32 { return 400 }})
-			rt = newOverlayScrollbarRuntime(ui.Current(), cfg, theme.Reader(), func() bool { return true })
-		})
+		theme.Bind(theme.StaticReader(testLayoutPalette(false)))
+		ui.ScrollView().Style(s.Width(300), s.Height(400)).TrackScroll(st).Scrollbars(false).Children(func() { ui.Box().Style(s.Width(300), s.Height(1200)) })
+		cfg := normalizeOverlayScrollbarSpec(OverlayScrollbarSpec{State: st, TopInset: 6, BottomInset: inset.Get, ViewHeight: func() float32 { return 400 }})
+		rt = newOverlayScrollbarRuntime(ui.Current(), cfg, theme.Reader(), func() bool { return true })
 	}, 300, 400)
 	defer tt.Close()
 	tt.Frame()

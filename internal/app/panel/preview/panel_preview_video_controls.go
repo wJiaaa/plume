@@ -8,8 +8,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
@@ -163,7 +163,7 @@ func buildVideoControlBar(
 		}, nil, ctrl.toggleFullscreen, func(hov *ui.Signal[bool]) {
 			// 复用 Lucide Animated 部件级弹簧微动效：Maximize2 悬停向外张开，Minimize2 悬停向内收拢。
 			ui.DynamicOn(narrow, func(isNarrow bool) {
-				kit.AnimatedIcon(key+"-fs-ico", fsIcon, glassIconDim(isNarrow), s.RGBA(255, 255, 255, 0.94), hov)
+				action.AnimatedIcon(key+"-fs-ico", fsIcon, glassIconDim(isNarrow), s.RGBA(255, 255, 255, 0.94), hov)
 			})
 		})
 	})
@@ -592,7 +592,7 @@ func buildVideoVolumeControl(key string, ctrl *videoPlayerCtrl, pal ui.Reader[th
 					sz := glassIconDim(st[0] == 1)
 					fg := s.RGBA(255, 255, 255, 0.94)
 					if st[1] == 2 {
-						kit.AnimatedIcon(key+"-mute-v2", icons.Volume2, sz, fg, hov)
+						action.AnimatedIcon(key+"-mute-v2", icons.Volume2, sz, fg, hov)
 						return
 					}
 					ico := icons.VolumeX

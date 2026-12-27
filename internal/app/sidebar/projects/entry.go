@@ -2,15 +2,13 @@
 package projects
 
 import (
-	"time"
+	"slices"
 
 	"github.com/egoist/mygo/ui"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
-	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/core/workspace/project"
@@ -23,7 +21,6 @@ type Host struct {
 	SessionActions statewf.SessionActions
 	Worktree       *wt.Coordinator
 
-	BuildSessionTreeNodes        func(keyPrefix, projectID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time)
 	BuildWorktreeComposerBar     func(sessionID, paneID, windowID string)
 	SessionHasWorktree           func(sessionID string) bool
 	WorktreePickForProject       func(projectID string) bool
@@ -154,38 +151,33 @@ func BuildSidebarCarriedPill(a *state.App) {
 	newView(a, nil).buildSidebarCarriedPill()
 }
 
-// ProjectStickyHooks 衔接侧栏两级透明吸顶槽：列表流内登记项目头、容器与展开/后续状态，并在被二级吸顶槽接管时让位隐藏。
+// ProjectStickyHooks 衔接侧栏两级透明吸顶槽：列表流内登记与注销项目头、容器及动态展开/后续兄弟状态，并在被二级吸顶槽接管时让位隐藏。
 type ProjectStickyHooks struct {
-	Register   func(projID string, headEl, wrapEl ui.Element, height float32, isOpen func() bool, hasNext bool)
+	Register   func(projID string, headEl, wrapEl ui.Element, height float32, isOpen, hasNext func() bool)
+	Unregister func(projID string, wrapEl ui.Element)
 	IsCaptured func(projID string) bool
 }
 
+// BuildSidebarProjectGroup 渲染侧栏中单个常驻项目的折叠头、下属会话树与分页翻页行。
 func BuildSidebarProjectGroup(
 	a *state.App,
 	h *Host,
-	keyPrefix string,
-	projIdx int,
-	proj project.Project,
-	sessions []session.Summary,
-	nodes []state.SessionTreeNode,
-	rootIDs []string,
-	now time.Time,
+	keyPrefix, projID string,
 	sticky ProjectStickyHooks,
+	renderTree func(keyPrefix string, limit func() int),
 ) {
-	newView(a, h).buildSidebarProjectGroup(
-		keyPrefix, projIdx, proj, sessions, nodes, rootIDs, now, sticky,
-	)
+	newView(a, h).buildSidebarProjectGroup(keyPrefix, projID, sticky, renderTree)
 }
 
 // BuildSidebarProjectStickyHeader 在侧栏顶层独立透明吸顶槽内渲染当前吸顶项目头，完整复用点击/悬停/新建/菜单交互。
-func BuildSidebarProjectStickyHeader(a *state.App, h *Host, keyPrefix string, proj project.Project, sessions []session.Summary, onToggle func()) {
+func BuildSidebarProjectStickyHeader(a *state.App, h *Host, keyPrefix, projID string, onToggle func()) {
 	v := newView(a, h)
-	secKey := state.ProjectKeyPrefix + proj.ID
+	secKey := state.ProjectKeyPrefix + projID
 	open := func() bool {
-		_ = v.app.Signals.Watch(kit.DomainSidebar)
+		_ = v.app.SidebarSignals().WatchProjects()
 		return !sidebarsess.IsSectionCollapsed(v.app, secKey)
 	}
-	v.buildProjectHeaderShell(keyPrefix+"sticky-proj-"+proj.ID, secKey, -1, proj, sessions, open, false, onToggle)
+	v.buildProjectHeaderShell(keyPrefix+"sticky-proj-"+projID, secKey, projID, open, false, onToggle)
 }
 
 func CreateProject(a *state.App, h *Host, name string, folders []string) *project.Project {
@@ -194,6 +186,18 @@ func CreateProject(a *state.App, h *Host, name string, folders []string) *projec
 
 func CurrentScope(a *state.App) workspace.Scope {
 	return newView(a, nil).currentScope()
+}
+
+// CurrentScopeRoots 返回当前工作区作用域的根目录列表，主工作目录优先并去空、保序去重。
+func CurrentScopeRoots(a *state.App) []string {
+	scope := CurrentScope(a)
+	roots := make([]string, 0, 1+len(scope.ExtraRoots))
+	for _, p := range append([]string{scope.CWD}, scope.ExtraRoots...) {
+		if p != "" && !slices.Contains(roots, p) {
+			roots = append(roots, p)
+		}
+	}
+	return roots
 }
 
 func EffectivePermission(a *state.App) (mode agent.PermissionMode, tightened bool, warnings []string) {

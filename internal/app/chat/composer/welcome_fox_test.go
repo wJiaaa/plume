@@ -69,7 +69,7 @@ func newWelcomeFoxHarnessWithOpts(t *testing.T, opts welcomeFoxHarnessOpts) *wel
 		prefs.ReduceMotion = "off"
 	}
 	app := &state.App{
-		Prefs:       prefs,
+		Prefs:       state.NewPrefsStore(prefs),
 		SidebarOpen: width >= kit.CompactWindowWidth,
 	}
 	app.EnsurePanes()
@@ -104,7 +104,7 @@ func newWelcomeFoxHarnessWithOpts(t *testing.T, opts welcomeFoxHarnessOpts) *wel
 		c := ui.Current()
 		mainWin := app.MainWindow()
 		palMemo := ui.NewMemo(func() theme.Palette {
-			p := kit.PlumePalette(h.darkSig.Get(), s.Hex("#339cff"), 0)
+			p := theme.Compute(h.darkSig.Get(), s.Hex("#339cff"), 0)
 			p.Reduced = h.reducedSig.Get()
 			return p
 		})
@@ -128,20 +128,14 @@ func newWelcomeFoxHarnessWithOpts(t *testing.T, opts welcomeFoxHarnessOpts) *wel
 				ui.Box().Key("mock-chat-pane").Ref(&cp.PaneHandle).Style(
 					s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
 					s.Background(func() s.Color { return palMemo.Get().WindowBg }),
-					s.Radius(kit.CornerRadius),
+					s.Radius(theme.CornerRadius),
 				).Children(func() {
-					ui.DynamicOn(h.modeSig.Get, func(mode int) {
-						if mode == 1 {
-							chatrun.BuildWelcomeFor(app, h.runHost, cp, func() {
-								BuildComposerCenteredFor(app, h.host, true, cp)
-							})
-							return
-						}
+					ui.Show(func() bool { return h.modeSig.Get() != 1 }, func() {
 						ui.Column().Key("mock-chat-messages").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24)).Children(func() {
 							ui.Text("已切入有消息对话").Style(s.FontSize(14), s.Grow(1))
-							BuildComposerFor(app, h.host, cp)
 						})
 					})
+					mountFoxComposerStage(app, h.runHost, h.host, cp, func() bool { return h.modeSig.Get() == 1 })
 				})
 				ui.Show(h.splitSig.Get, func() {
 					if h.secondaryCP != nil {
@@ -149,11 +143,9 @@ func newWelcomeFoxHarnessWithOpts(t *testing.T, opts welcomeFoxHarnessOpts) *wel
 						ui.Box().Key("mock-split-pane").Ref(&sec.PaneHandle).Style(
 							s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
 							s.Background(func() s.Color { return palMemo.Get().WindowBg }),
-							s.Radius(kit.CornerRadius),
+							s.Radius(theme.CornerRadius),
 						).Children(func() {
-							chatrun.BuildWelcomeFor(app, h.runHost, sec, func() {
-								BuildComposerCenteredFor(app, h.host, true, sec)
-							})
+							mountFoxComposerStage(app, h.runHost, h.host, sec, alwaysCentered)
 						})
 					}
 				})
@@ -174,6 +166,30 @@ func newWelcomeFoxHarnessWithOpts(t *testing.T, opts welcomeFoxHarnessOpts) *wel
 		h.tt.Frame()
 	}
 	return h
+}
+
+func alwaysCentered() bool { return true }
+
+// mountFoxComposerStage 按真实对话页的方式挂载常驻输入框：居中为首页，不居中则停靠到底部。
+func mountFoxComposerStage(app *state.App, runHost *chatrun.Host, host *Host, cp *pane.ChatPane, centered func() bool) {
+	centeredMemo := ui.NewMemo(centered)
+	chatrun.BuildPersistentComposerStage(app, runHost, cp, chatrun.PersistentStageOptions{
+		Centered:  centeredMemo,
+		DockWidth: ui.NewMemo(func() float32 { return 0 }),
+		StageSize: cp.PaneHandle.Size(),
+	}, func() {
+		BuildComposerPersistentFor(app, host, cp, PersistentOptions{Centered: centeredMemo.Get})
+	})
+}
+
+// syncSignals 把测试里直接改过的导航、会话、批准条与输入框状态通知给界面。
+func (h *welcomeFoxHarness) syncSignals() {
+	h.app.SyncStageNav()
+	h.app.BumpViewsRev()
+	h.app.BumpApprovals()
+	sig := h.cp.EnsureComposer().ComposerSignals()
+	sig.BumpDraft()
+	sig.BumpAutocomplete()
 }
 
 func (h *welcomeFoxHarness) cardRect() ui.Rect {
@@ -440,7 +456,7 @@ func TestWelcomeFoxYieldsToAutocompleteAndApproval(t *testing.T) {
 			},
 		},
 	}
-	h.app.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainOverlays)
+	h.syncSignals()
 	for range 8 {
 		h.tt.Advance(50 * time.Millisecond)
 		h.tt.Frame()
@@ -454,7 +470,7 @@ func TestWelcomeFoxYieldsToAutocompleteAndApproval(t *testing.T) {
 
 	// 清除批准条 → 狐狸回来。
 	h.app.AgentRuntime.Approvals = nil
-	h.app.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainOverlays)
+	h.syncSignals()
 	for range 8 {
 		h.tt.Advance(50 * time.Millisecond)
 		h.tt.Frame()
@@ -491,7 +507,7 @@ func TestWelcomeFoxYieldsToAutocompleteAndApproval(t *testing.T) {
 func TestWelcomeFoxSplitPaneOnlyActiveShows(t *testing.T) {
 	prefs := state.DefaultPreferences()
 	prefs.ReduceMotion = "off"
-	app := &state.App{Prefs: prefs}
+	app := &state.App{Prefs: state.NewPrefsStore(prefs)}
 	app.EnsurePanes()
 	leftPane := app.PrimaryPane()
 	rightPane, ok := app.Composer.Panes.OpenSecondary("")
@@ -503,20 +519,15 @@ func TestWelcomeFoxSplitPaneOnlyActiveShows(t *testing.T) {
 	runHost := &chatrun.Host{}
 
 	tt := ui.NewTester(func() {
-		p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+		p := theme.Compute(false, s.Hex("#339cff"), 0)
 		p.Reduced = false
-		theme.With(p, func() {
-			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Padding(16)).Children(func() {
-				ui.Box().Key("split-left").Ref(&leftPane.PaneHandle).Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Background(p.WindowBg)).Children(func() {
-					chatrun.BuildWelcomeFor(app, runHost, leftPane, func() {
-						BuildComposerCenteredFor(app, host, true, leftPane)
-					})
-				})
-				ui.Box().Key("split-right").Ref(&rightPane.PaneHandle).Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Background(p.WindowBg)).Children(func() {
-					chatrun.BuildWelcomeFor(app, runHost, rightPane, func() {
-						BuildComposerCenteredFor(app, host, true, rightPane)
-					})
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Padding(16)).Children(func() {
+			ui.Box().Key("split-left").Ref(&leftPane.PaneHandle).Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Background(p.WindowBg)).Children(func() {
+				mountFoxComposerStage(app, runHost, host, leftPane, alwaysCentered)
+			})
+			ui.Box().Key("split-right").Ref(&rightPane.PaneHandle).Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Background(p.WindowBg)).Children(func() {
+				mountFoxComposerStage(app, runHost, host, rightPane, alwaysCentered)
 			})
 		})
 	}, 1600, 800)
@@ -537,7 +548,7 @@ func TestWelcomeFoxSplitPaneOnlyActiveShows(t *testing.T) {
 
 	// 切换活动窗格到右格 → 仅右格显示一只狐狸。
 	app.Composer.Panes.SetActive(rightPane.ID)
-	app.Signals.Notify(kit.DomainLayout, kit.DomainChat, kit.DomainComposer)
+	app.SyncStageNav()
 	for range 6 {
 		tt.Advance(40 * time.Millisecond)
 		tt.Frame()

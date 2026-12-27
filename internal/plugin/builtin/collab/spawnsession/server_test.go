@@ -13,9 +13,22 @@ import (
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
 	"github.com/wJiaaa/plume/pkg/pluginsdk/plugintest"
 	"github.com/wJiaaa/plume/pkg/uischema"
 )
+
+func newTestServer(t *testing.T, configure func(*spawnService)) (*pluginsdk.Server, *spawnService) {
+	t.Helper()
+	normID := normalizeIdentity(pluginapi.Identity{ID: PluginID})
+	srv := pluginsdk.New(normID)
+	svc := newSpawnService(normID, srv.Locale())
+	if configure != nil {
+		configure(svc)
+	}
+	svc.bindServer(srv)
+	return srv, svc
+}
 
 const testLongBackground = "We unified the token layout across light and dark themes and preserved existing exports so downstream modules stay untouched while we isolate this cleanup."
 
@@ -128,8 +141,7 @@ func TestSettingsKVLoadAndFIFONormalization(t *testing.T) {
 		Dismissed: storedDismissed,
 	}
 
-	var svc *spawnService
-	srv, _ := newServerWithOptions(pluginapi.Identity{ID: PluginID}, func(s *spawnService) { svc = s })
+	srv, svc := newTestServer(t, nil)
 	h := plugintest.New(t, srv,
 		plugintest.WithAllCapabilities(),
 		plugintest.WithStore(map[string]any{kvKeySettings: stored}),
@@ -174,8 +186,7 @@ func TestSettingsKVLoadAndFIFONormalization(t *testing.T) {
 	}
 
 	// 2. KV 为空时默认启用 offers=true 且 dismissed 为空。
-	var svc2 *spawnService
-	srv2, _ := newServerWithOptions(pluginapi.Identity{ID: PluginID}, func(s *spawnService) { svc2 = s })
+	srv2, svc2 := newTestServer(t, nil)
 	h2 := plugintest.New(t, srv2, plugintest.WithAllCapabilities())
 	if err := h2.MountUI(pluginapi.UIMountRequest{
 		SurfaceID: SettingsSlotID,
@@ -199,14 +210,13 @@ func TestTopLevelHumanGuardTurnLimitExpirationAndSecurity(t *testing.T) {
 		clockMu.Unlock()
 	}
 
-	srv, _ := newServerWithOptions(
-		pluginapi.Identity{ID: PluginID},
-		withClock(func() time.Time {
+	srv, _ := newTestServer(t, func(s *spawnService) {
+		s.clock = func() time.Time {
 			clockMu.Lock()
 			defer clockMu.Unlock()
 			return nowTime
-		}),
-	)
+		}
+	})
 
 	var (
 		launchCount  int

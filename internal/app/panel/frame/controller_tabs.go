@@ -10,7 +10,6 @@ import (
 
 	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 )
@@ -165,7 +164,7 @@ func (c *Controller) Open(req OpenRequest) (statewf.PanelTabRef, bool) {
 }
 
 // openAndSelectTab 展开指定停靠标签所属面板并激活该标签；
-// 只要展开态、激活项或标签集合任一变化，即统一单点落盘并发送含 DomainLayout 的布局通知。
+// 只要展开态、激活项或标签集合任一变化，即统一单点落盘并同步舞台面板摘要与布局几何。
 func (c *Controller) openAndSelectTab(tabID int, dropStart bool) bool {
 	if c == nil || tabID <= 0 {
 		return false
@@ -293,17 +292,16 @@ func (c *Controller) Close(tabID int, force bool) bool {
 	if !force {
 		if ref.Kind == string(state.PanelTerminal) && terminal.NeedsCloseConfirm(c.app, c.host.Terminal, tabID) {
 			if mainWin := c.app.MainWindow(); mainWin != nil {
-				mainWin.Confirms.TerminalClose = &state.TerminalCloseConfirmState{
+				mainWin.Confirms.SetTerminalClose(&state.TerminalCloseConfirmState{
 					TabID: tabID,
-					Title: c.TabLabelFor(ref, locales.In(currentLocale())),
-				}
-				mainWin.SyncConfirmDialogSignals()
+					Title: c.TabLabelFor(ref, locales.In(locales.ActiveLocale())),
+				})
 			}
-			c.notifyPanelOverlay()
+			c.app.PanelSignals().BumpPanelModal()
 			return false
 		}
 		if c.interceptPluginPanelClose(ref) {
-			c.notifyPanelOverlay()
+			c.app.PanelSignals().BumpPanelModal()
 			return false
 		}
 	}
@@ -320,11 +318,11 @@ func (c *Controller) Close(tabID int, force bool) bool {
 		ghost := &panelClosingGhost{
 			sessionID:  sid,
 			tab:        ref,
-			slots:      c.buildHeaderSlotsSnapshot(locales.In(currentLocale())),
+			slots:      c.buildHeaderSlotsSnapshot(locales.In(locales.ActiveLocale())),
 			activeKey:  panelHeaderSlotKey{id: ref.ID, kind: ref.Kind},
 			showPopout: ref.Kind != string(state.PanelStart),
 		}
-		if uiCtx := currentUIContext(); uiCtx != nil {
+		if uiCtx := c.activePanelUICtx(); uiCtx != nil {
 			ghost.cancelFlush = uiCtx.After(480*time.Millisecond, c.flushClosingGhost)
 		}
 		c.closingGhost = ghost
@@ -399,21 +397,35 @@ func (c *Controller) syncStageGeometry() {
 	}
 }
 
+func (c *Controller) syncStageNavPanelSummary() {
+	if c != nil && c.app != nil {
+		open := c.IsPanelOpen()
+		c.app.SyncStageNavPanelSummary(c.activeScope.SessionID, open, open && c.header.Maximized)
+	}
+}
+
+func (c *Controller) syncStageNavPanelSummaryQuiet() {
+	if c != nil && c.app != nil {
+		open := c.IsPanelOpen()
+		c.app.SetStageNavPanelSummaryQuiet(c.activeScope.SessionID, open, open && c.header.Maximized)
+	}
+}
+
 func (c *Controller) notifyPanelLayout() {
 	if c != nil {
-		c.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout, kit.DomainOverlays)
+		c.syncStageNavPanelSummary()
+		c.app.BumpPanelGeom()
+		pSig := c.app.PanelSignals()
+		pSig.BumpFrame()
+		pSig.BumpPanelModal()
 	}
 }
 
 func (c *Controller) notifyPanelOverlay() {
 	if c != nil {
-		c.app.Signals.Notify(kit.DomainPanel, kit.DomainOverlays)
-	}
-}
-
-func (c *Controller) notifyPlugins() {
-	if c != nil {
-		c.app.Signals.Notify(kit.DomainPlugins)
+		pSig := c.app.PanelSignals()
+		pSig.BumpFrame()
+		pSig.BumpPanelModal()
 	}
 }
 
@@ -440,10 +452,10 @@ func (c *Controller) ensureLayout(sessionID string) *scopeLayout {
 	if layout := c.layouts[sid]; layout != nil {
 		return layout
 	}
-	var width float32
-	if c.app.Prefs.PanelSessions != nil {
-		width = c.app.Prefs.PanelSessions[sid].Width
-	}
+	width := ui.Untrack(func() float32 {
+		saved, _ := c.app.Prefs.PanelSession(sid)
+		return saved.Width
+	})
 	layout := &scopeLayout{
 		Width:         width,
 		VerticalShare: paneDefaultShare,
@@ -597,7 +609,7 @@ func (c *Controller) resolveKindMultiplicity(kind state.PanelTabKind, reqMultipl
 		state.PanelTasks:
 		return false, statepluginsSpec{}, false
 	default:
-		spec, ok := c.findPluginPanelSpec(string(kind), locales.In(currentLocale()))
+		spec, ok := c.findPluginPanelSpec(string(kind), locales.In(locales.ActiveLocale()))
 		if ok {
 			return spec.Multiple, spec, true
 		}

@@ -16,6 +16,7 @@ import (
 	panelpreview "plume/internal/app/panel/preview"
 	"plume/internal/app/state"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 )
 
 func buildLongUniqueMarkdownReply(sections int) string {
@@ -86,7 +87,7 @@ func TestPanelExpandSmoothReflowWithoutFreezing(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
-			h.app.Prefs.AutoTitle = state.BoolPtr(false)
+			h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 			reply := buildLongUniqueMarkdownReply(10)
@@ -96,11 +97,9 @@ func TestPanelExpandSmoothReflowWithoutFreezing(t *testing.T) {
 				{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: reply}}, StopReason: llm.StopDone, Timestamp: now - 1000},
 			})
 			if realCWD {
-				for i := range h.app.Sessions {
-					if h.app.Sessions[i].ID == s.ID {
-						h.app.Sessions[i].CWD = cwd
-					}
-				}
+				h.app.PatchSessionSummary(s.ID, func(sum *session.Summary) {
+					sum.CWD = cwd
+				})
 			}
 			h.app.sessions.OpenSession(s.ID)
 			h.applyUntil("加载长会话", func() bool {
@@ -249,7 +248,7 @@ func TestMarkdownWorkspaceRefCacheInvalidation(t *testing.T) {
 	if ref.AbsPath != filePath || ref.Line != 3 {
 		t.Fatalf("解析结果异常：%+v", ref)
 	}
-	if len(h.app.Composer.FileRefCache.Entries) == 0 {
+	if h.app.Composer.FileRefCache.SlotCount() == 0 {
 		t.Fatal("解析就绪后应写入 fileRefCache")
 	}
 	// 同版本二次查询应直接命中快表返回相同结果。
@@ -259,7 +258,7 @@ func TestMarkdownWorkspaceRefCacheInvalidation(t *testing.T) {
 	}
 	// 调用失效入口后应清空快表。
 	chatfilelink.InvalidateFileExistCache(&h.app.App, &h.app.chat.filelink)
-	if h.app.Composer.FileRefCache.Entries != nil {
+	if h.app.Composer.FileRefCache.SlotCount() != 0 {
 		t.Fatal("invalidateFileExistCache 应清空 fileRefCache")
 	}
 }
@@ -270,7 +269,7 @@ func TestMarkdownWorkspaceRefCacheInvalidation(t *testing.T) {
 // 3. 流式输出期间保持单块不打断释字与跟底动效，收尾淡入结束后自动升格为分块并保持贴底。
 func TestLongReplyChunkVirtualizationAndStreamingPromotion(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	longReply := buildLongUniqueMarkdownReply(10)

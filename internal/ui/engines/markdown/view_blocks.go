@@ -61,7 +61,7 @@ type blockRow struct {
 	imageRev, linkIconRev, resolveRev, themeRev uint64
 	resolveScope                                string
 	base                                        spanStyle
-	built, hasPtr, moveHooked                   bool
+	built                                       bool
 	para                                        para
 	pieces                                      *ui.Signal[[]*pieceRow]
 	plain, label, text                          *ui.Signal[string]
@@ -69,7 +69,6 @@ type blockRow struct {
 	textEl, el                                  ui.Element
 	cellStyle                                   tableCellOverlayStyle
 	overlay                                     *streamOverlayState
-	ptrX, ptrY, linkLineH                       float32
 	kids                                        *ui.Signal[[]*blockRow]
 	kidMap                                      map[blockKey]*blockRow
 	marker                                      itemMarker
@@ -119,7 +118,18 @@ func (st *viewState) keyOf(i, listDepth int) blockKey {
 
 func (st *viewState) shows(j int) bool {
 	b := st.doc.Block(j)
-	return b.Kind != parser.FootnoteDefinition && b.Kind != parser.Frontmatter && (b.Kind != parser.Paragraph || st.doc.LineCount(j) != 0)
+	switch b.Kind {
+	case parser.FootnoteDefinition, parser.Frontmatter:
+		return false
+	case parser.Paragraph:
+		if st.doc.LineCount(j) == 0 {
+			return false
+		}
+		return strings.IndexByte(st.doc.Source()[b.Start:b.End], '<') < 0 || !isEmptyHTMLAnchorPara(st.doc.Inlines(j))
+	case parser.HTMLBlock:
+		return st.o.HTML != nil || !isEmptyHTMLAnchorBlock(st.doc.Lines(j))
+	}
+	return true
 }
 
 func (st *viewState) matchesBlockHook(kind parser.Kind) bool {
@@ -472,7 +482,7 @@ func (st *viewState) blockHook(r *blockRow) {
 			if made {
 				r.hookState = hookHandled
 				r.tab = nil
-				r.themeRev = st.themeRev
+				r.themeRev = st.themeRev()
 				if r.key.kind == parser.Table {
 					for k, row := range r.kidMap {
 						if row.pass != st.pass {

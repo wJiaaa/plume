@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -77,14 +76,13 @@ func TestAskUserCardActionURLValidRendersAndOpensExternalURL(t *testing.T) {
 		},
 	}
 	v := newView(a, h)
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-ask-1"
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			v.buildApprovalBannerFor(cp)
-		})
+		theme.Bind(theme.StaticReader(p))
+		v.buildApprovalBannerFor(cp)
 	}, 760, 480)
 	tt.Frame()
 
@@ -151,14 +149,13 @@ func TestAskUserCardActionURLFallbackLabel(t *testing.T) {
 			return nil
 		},
 	})
-	p := kit.PlumePalette(true, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(true, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-ask-fallback"
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			v.buildApprovalBannerFor(cp)
-		})
+		theme.Bind(theme.StaticReader(p))
+		v.buildApprovalBannerFor(cp)
 	}, 760, 480)
 	tt.SetDark(true)
 	tt.Frame()
@@ -188,7 +185,7 @@ func TestAskUserCardActionURLRejectsUnsafeSchemesAndPayloads(t *testing.T) {
 		{name: "overlength", actionURL: "https://accounts.google.com/" + strings.Repeat("a", 2048)},
 	}
 
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			called := false
@@ -225,9 +222,8 @@ func TestAskUserCardActionURLRejectsUnsafeSchemesAndPayloads(t *testing.T) {
 			cp.SessionID = "s-unsafe"
 
 			tt := ui.NewTester(func() {
-				theme.With(p, func() {
-					v.buildApprovalBannerFor(cp)
-				})
+				theme.Bind(theme.StaticReader(p))
+				v.buildApprovalBannerFor(cp)
 			}, 760, 480)
 			tt.Frame()
 
@@ -271,16 +267,15 @@ func TestPlanApprovalCardAndPermissionMenuReactiveLifecycle(t *testing.T) {
 			resolvedPlanID, resolvedPlan = id, reply
 		},
 	}
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
-				BuildPlanApprovalCardFor(a, h, cp, pa, 0)
-				BuildPermissionTriggerFor(a, h, false, cp)
-				BuildPermissionMenu(a, h)
-				BuildFullAccessConfirmDialog(a, h)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+			BuildPlanApprovalCardFor(a, h, cp, pa, 0)
+			BuildPermissionTriggerFor(a, h, false, cp)
+			BuildPermissionMenu(a, h)
+			BuildFullAccessConfirmDialog(a, h)
 		})
 	}, 800, 620)
 	tt.Frame()
@@ -303,14 +298,13 @@ func TestPlanApprovalCardAndPermissionMenuReactiveLifecycle(t *testing.T) {
 
 	// 打开权限菜单并尝试切换完全访问，验证弹出确认框。
 	ps := a.PaneScopeFor(cp)
-	ps.PermOpen = true
 	a.MainWindow().SetAnchorPane(cp)
-	ps.SyncPermSignals()
+	ps.SetPermOpen(true)
 	tt.Advance(120 * time.Millisecond)
 	RequestPermissionModeChange(a, h, agent.PermissionBypass)
 	tt.Advance(120 * time.Millisecond)
-	if a.MainWindow().Confirms.Bypass == nil || a.MainWindow().Confirms.Bypass.IsGlobal {
-		t.Fatalf("单对话切换到完全访问模式应打开单对话确认弹窗，got=%+v", a.MainWindow().Confirms.Bypass)
+	if a.MainWindow().Confirms.PeekBypass() == nil || a.MainWindow().Confirms.PeekBypass().IsGlobal {
+		t.Fatalf("单对话切换到完全访问模式应打开单对话确认弹窗，got=%+v", a.MainWindow().Confirms.PeekBypass())
 	}
 	assertCleanReactive(t, tt)
 }

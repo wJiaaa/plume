@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"image"
 	"image/draw"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -175,7 +176,9 @@ func writeFoxIntroDiagReport(path string, res FoxIntroResult) {
 		return
 	}
 	_ = os.MkdirAll(filepath.Dir(path), 0o755)
-	_ = atomicfile.WritePrivate(path, data)
+	if err := atomicfile.WritePrivate(path, data); err != nil {
+		log.Printf("plume: 写入开场诊断报告失败: %v", err)
+	}
 }
 
 func writeFoxIntroFrameLog(path string, lines []string) {
@@ -183,7 +186,9 @@ func writeFoxIntroFrameLog(path string, lines []string) {
 		return
 	}
 	_ = os.MkdirAll(filepath.Dir(path), 0o755)
-	_ = atomicfile.WritePrivate(path, []byte(strings.Join(lines, "\n")+"\n"))
+	if err := atomicfile.WritePrivate(path, []byte(strings.Join(lines, "\n")+"\n")); err != nil {
+		log.Printf("plume: 写入开场逐帧记录失败: %v", err)
+	}
 }
 
 func windowContentOrOuterRect(w *mygo.Window) image.Rectangle {

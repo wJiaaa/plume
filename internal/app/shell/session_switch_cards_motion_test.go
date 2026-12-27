@@ -10,7 +10,6 @@ import (
 
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -22,8 +21,8 @@ func setup018WideProjectHarness(t *testing.T) (*harness, string) {
 	t.Helper()
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.ReduceMotion = "off"
-	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+	h.app.Prefs.SetReduceMotion("off")
+	h.app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
 	h.setPanelOpen(false)
 	cwd := "/repo/plume-018"
 	h.app.Projects = []project.Project{{ID: "proj-018", Name: "Plume018", Path: cwd}}
@@ -57,7 +56,7 @@ func make018RichSessionView(id, userText, replyText string, refFiles []string, c
 }
 
 // TestSessionSwitch018EnvCardPersistentSpringAndSections 逐帧验证 A1–A4：
-// 1. 跨会话切换时 envState.DockedActive 不归零、env-card 外框句柄零销毁重建；
+// 1. 跨会话切换时 envState.PeekDockedActive() 不归零、env-card 外框句柄零销毁重建；
 // 2. 概览卡高度在 0..220ms 沿 180ms 临界阻尼弹簧单调平滑伸缩，无过冲、无卡死；
 // 3. 连续快速点击 5 次切会话实时转向并稳定收敛；
 // 4. 旧会话专属区块（引用/子代理/压缩）第 1 帧零残影，同项目公共区持续稳态；
@@ -75,25 +74,25 @@ func TestSessionSwitchEnvCardPersistentSpringAndSections(t *testing.T) {
 		refFile3 = "internal/core/gamma_018.go"
 	)
 
-	h.app.Sessions = []session.Summary{
+	h.app.ReplaceSessionList([]session.Summary{
 		{ID: sidRich, Title: "会话A-重内容概览卡", ProjectID: "proj-018", CWD: cwd, MessageCount: 2, UpdatedAt: now},
 		{ID: sidLean, Title: "会话B-精简概览卡", ProjectID: "proj-018", CWD: cwd, MessageCount: 2, UpdatedAt: now - 1000},
 		{ID: subID, Title: subTitle, ProjectID: "proj-018", CWD: cwd, Owner: "plume.subagents", ParentSessionID: sidRich, UpdatedAt: now},
-	}
-	h.app.Views[sidRich] = make018RichSessionView(
+	})
+	attachTestSessionView(&h.app.App, sidRich, make018RichSessionView(
 		sidRich, "请分析三个核心文件", "已完成三个核心文件分析。",
 		[]string{refFile1, refFile2, refFile3}, 2,
-	)
-	h.app.Views[sidLean] = make018RichSessionView(
+	))
+	attachTestSessionView(&h.app.App, sidLean, make018RichSessionView(
 		sidLean, "简单问候一下", "你好，当前没有额外上下文。", nil, 0,
-	)
+	))
 
 	h.app.sessions.OpenSession(sidRich)
 	h.settle()
 
 	envSt := h.app.EnvCardStateFor(h.app.PrimaryPane())
-	if !envSt.DockedActive {
-		t.Fatalf("宽屏下概览卡 DockedActive 应为 true")
+	if !envSt.PeekDockedActive() {
+		t.Fatalf("宽屏下概览卡 PeekDockedActive 应为 true")
 	}
 	if !envSt.CardHandle.Valid() {
 		t.Fatalf("宽屏常驻概览卡 CardHandle 未绑定")
@@ -107,11 +106,11 @@ func TestSessionSwitchEnvCardPersistentSpringAndSections(t *testing.T) {
 		t.Fatalf("会话 A 概览卡应渲染子代理 %q，画面=%q", subTitle, h.tester.Texts())
 	}
 
-	// 1. 切到精简会话 B：验证 t=0ms 外框未重建、DockedActive 不归零、专属区零残影、高度沿 180ms 临界阻尼弹簧单调收缩。
+	// 1. 切到精简会话 B：验证 t=0ms 外框未重建、停靠态不归零、专属区零残影、高度沿 180ms 临界阻尼弹簧单调收缩。
 	h.app.sessions.OpenSession(sidLean)
 	h.tester.Frame() // t=0ms
-	if !envSt.DockedActive {
-		t.Fatalf("切会话第 1 帧 envState.DockedActive 被意外清零")
+	if !envSt.PeekDockedActive() {
+		t.Fatalf("切会话第 1 帧 envState.PeekDockedActive 被意外清零")
 	}
 	if envSt.CardHandle != cardHandleBefore {
 		t.Fatalf("跨会话切换时 env-card 外框句柄被销毁重建，违反常驻契约")
@@ -173,8 +172,7 @@ func TestSessionSwitchEnvCardPersistentSpringAndSections(t *testing.T) {
 	}
 
 	// 3. ReduceMotion="on" 时切会话单帧（t=0ms）高度一步直达终态。
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.Prefs.SetReduceMotion("on")
 	h.settle()
 	h.app.sessions.OpenSession(sidRich)
 	h.tester.Frame()
@@ -212,19 +210,19 @@ func TestSessionSwitchRightPlanTranscriptTitleAndMicroTransitions(t *testing.T) 
 		title3     = "顶栏标题三-018"
 	)
 
-	h.app.Sessions = []session.Summary{
+	h.app.ReplaceSessionList([]session.Summary{
 		{ID: sidP1, Title: title1, ProjectID: "proj-018", CWD: cwd, MessageCount: 2, UpdatedAt: now},
 		{ID: sidP2, Title: title2, ProjectID: "proj-018", CWD: cwd, MessageCount: 2, UpdatedAt: now - 1000},
 		{ID: sidP3, Title: title3, ProjectID: "proj-018", CWD: cwd, MessageCount: 2, UpdatedAt: now - 2000},
-	}
-	h.app.Views[sidP1] = make018RichSessionView(
+	})
+	attachTestSessionView(&h.app.App, sidP1, make018RichSessionView(
 		sidP1, "执行一号计划", body1Text+"\n\n:followup["+ghost1Text+"]",
 		[]string{"a.go", "b.go", "c.go"}, 1,
-	)
-	h.app.Views[sidP2] = make018RichSessionView(
+	))
+	attachTestSessionView(&h.app.App, sidP2, make018RichSessionView(
 		sidP2, "执行二号计划", body2Text+"\n\n:followup["+ghost2Text+"]", nil, 0,
-	)
-	h.app.Views[sidP3] = make018RichSessionView(sidP3, "普通问答", body3Text, nil, 0)
+	))
+	attachTestSessionView(&h.app.App, sidP3, make018RichSessionView(sidP3, "普通问答", body3Text, nil, 0))
 
 	h.app.AgentRuntime.Workflow.EnsureInit()
 	h.app.AgentRuntime.Workflow.Plans.SyncTodos(sidP1, plan1Title, []workflow.TodoItem{
@@ -240,8 +238,8 @@ func TestSessionSwitchRightPlanTranscriptTitleAndMicroTransitions(t *testing.T) 
 
 	cp := h.app.PrimaryPane()
 	envSt := h.app.EnvCardStateFor(cp)
-	if !envSt.RightPlanDocked || !cp.RightPlanHandle.Valid() {
-		t.Fatalf("宽屏会话 P1 右侧停靠计划卡应挂载且 RightPlanDocked=true")
+	if !envSt.PeekRightPlanDocked() || !cp.RightPlanHandle.Valid() {
+		t.Fatalf("宽屏会话 P1 右侧停靠计划卡应挂载且 PeekRightPlanDocked=true")
 	}
 	if !h.tester.HasText(plan1Title) || !h.tester.HasText(body1Text) || !h.tester.HasText(title1) {
 		t.Fatalf("会话 P1 稳态缺少预期文本，画面=%q", h.tester.Texts())
@@ -255,8 +253,8 @@ func TestSessionSwitchRightPlanTranscriptTitleAndMicroTransitions(t *testing.T) 
 	//    - 顶栏与幽灵词零旧文案残影。
 	h.app.sessions.OpenSession(sidP2)
 	h.tester.Frame() // t=0ms
-	if !envSt.RightPlanDocked {
-		t.Fatalf("P1->P2 第 1 帧 RightPlanDocked 不应归零")
+	if !envSt.PeekRightPlanDocked() {
+		t.Fatalf("P1->P2 第 1 帧 PeekRightPlanDocked 不应归零")
 	}
 	if cp.RightPlanHandle != planHandleP1 {
 		t.Fatalf("同有计划会话间切换时右侧停靠计划卡外框不应销毁重建")
@@ -349,8 +347,7 @@ func TestSessionSwitchRightPlanTranscriptTitleAndMicroTransitions(t *testing.T) 
 	}
 
 	// 4. ReduceMotion="on" 切会话：中栏透明度 t=0ms 直接为 1.0，右侧计划卡有→无单帧直接卸载。
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Signals.Notify(kit.DomainSettings)
+	h.app.Prefs.SetReduceMotion("on")
 	h.settle()
 	h.app.sessions.OpenSession(sidP3)
 	h.tester.Frame()

@@ -19,7 +19,7 @@ Plume 采用双模块原子化分层架构（ADR-0005），所有目录规模与
 - `internal/` 顶层仅保留 **5 个大域**：`infra/`（L0 底座）、`core/`（L1 核心业务领域）、`plugin/`（L1/L3 插件微内核）、`ui/`（L2 四级原生 UI 原子体系）、`app/`（L3 垂直业务原子应用）。`internal/app/` 顶层仅允许封闭白名单 `ALLOWED_APP_DOMAINS` 登记的精确 **8 个应用域**（`chat`/`desktop`/`panel`/`pluginviews`/`settings`/`shell`/`sidebar`/`state`，不纳入 `EXACT_RELAXED_FANOUT_DIRS`）；`internal/`、`internal/app/` 与 `internal/app/pluginviews/` 根目录严禁平铺 `.go` 文件。
 - **目录扇出默认红线 ≤ 7（仅精确非递归集合放宽宽度）**：`internal/` 与 `pkg/` 下任意非叶子代码目录的直接子目录数默认不得超过 **7 个**（`internal/app/` 由封闭集合 `ALLOWED_APP_DOMAINS` 单独精确受控）；仅 `scripts/ci/lib/check_package_layout.py` 中的 `EXACT_RELAXED_FANOUT_DIRS` 精确非递归放宽宽度，限于 `internal/plugin/builtin` 及其 4 个显式分组目录（`collab`/`ops`/`vcs`/`web`）、`internal/app/desktop`、`internal/app/panel`、`internal/app/settings/dialog`（不递归放宽其下未登记子目录）。
 - **永久禁止回潮已退役目录**：`internal/app/shell/builtin` 历史旧式内置插件目录与 `internal/app/state/extensions/views` 历史原生视图旧目录均已永久退役，`check_package_layout.py`、`check_imports.py` 与 `check_builtin_views.py` 多重拦截该目录或其下任意 Go 文件/包重新出现或被任何包导入；新内置插件统一走 `internal/plugin/builtin` 纯契约轨道，内置原生视图统一归口 `internal/app/pluginviews/`。
-- **全仓单包上限 ≤ 20（零豁免）**：全仓任意单个 Go 包（含 `internal/app/shell`）手写生产 `.go` 文件数不得超过 **20 个**（单文件上限 ≤ 650 行；仅自动排除包声明前带 `// Code generated .* DO NOT EDIT.` 的机器生成文件）。
+- **单包文件数默认上限 ≤ 20（仅精确非递归特批 2 包放宽至 30）**：全仓任意单个 Go 包（含 `internal/app/shell`）手写生产 `.go` 文件数默认不得超过 **20 个**（单文件上限 ≤ 650 行、默认目录扇出 ≤ 7；仅自动排除包声明前带 `// Code generated .* DO NOT EDIT.` 的机器生成文件）；仅 `scripts/ci/lib/check_package_layout.py` 中 `EXACT_RELAXED_PKG_FILES` 精确非递归特批的 `internal/app/state` 与 `internal/app/pluginviews/collab/bots` 放宽至 **30 个**（不向子包递归生效）。
 
 ### 3. 两级默认拒绝依赖门禁与单向边界
 
@@ -44,7 +44,7 @@ Plume 采用双模块原子化分层架构（ADR-0005），所有目录规模与
 ## 检查点
 
 - 新增子目录前核对父目录是否位于 `EXACT_RELAXED_FANOUT_DIRS` 或已达默认 `7/7` 上限（例如 `internal/infra` 已满额，新底座子包须落在已有子域如 `platform/` 或 `storage/` 下）。
-- 新增生产文件前核对所在包当前生产 `.go` 文件数是否已达 `20/20`（如 `internal/infra/platform` 现为 `11/20`）；达上限时按清晰子职责拆包。
+- 新增生产文件前核对所在包当前生产 `.go` 文件数是否已达上限（默认 `20/20`，`internal/app/state` 与 `internal/app/pluginviews/collab/bots` 特批上限 `30/30`）；达上限时按清晰子职责拆包。
 - 新增跨包 `import` 或新建包后：Tier A 包同步更新 `scripts/ci/lib/check_imports.py` 精确白名单并核对无过期边；Tier B 包确认符合显式目标域规则与同域无环 DAG，且未触碰未知包拦截或桌面禁 `esbuild`。
 - 校验命令：`make check-layout`、`python3 scripts/ci/lib/test_package_layout.py`、`bash scripts/ci/check-imports.sh`、`python3 scripts/ci/lib/test_imports.py`、`GOWORK=off go test -trimpath=false -run=TestShellCompositionBoundary ./internal/app/shell`；改动 `pkg/` 时补跑 `make check-sdk`。
 

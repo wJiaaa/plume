@@ -1,14 +1,14 @@
-// desktop_tray.go 负责系统托盘图标初始化、左键显隐切换与动态「最近会话」托盘菜单构建。
+// desktop_tray.go 负责系统托盘图标初始化、动态「最近会话」托盘菜单构建与菜单项驱动的主窗显隐切换（已挂 Menu 的托盘不注册 OnClick）。
 package bridge
 
 import (
+	"log"
 	"runtime"
 	"sort"
 	"strings"
 
 	"github.com/egoist/mygo"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/assets"
 	"plume/internal/infra/locales"
@@ -76,6 +76,7 @@ func (b *DesktopBridge) setupTray(showMain func()) {
 		Menu:           b.buildTrayMenu(showMain),
 	})
 	if err != nil {
+		log.Printf("plume: 创建系统托盘失败（%T）", err)
 		return
 	}
 	b.tray = tray
@@ -126,15 +127,13 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 				Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 					showMain()
 					b.window.Update(func() {
-						if v.hasBlockingNavModal(true, true) {
+						if v.mainModalState().BlocksNav(true, true) {
 							return
 						}
 						b.closeSettings()
 						mainWin := b.mainWindow()
-						mainWin.CmdK.Open = false
-						mainWin.SyncCmdKSignals()
+						mainWin.CmdK.Close()
 						mainWin.CloseTransientPopovers()
-						b.signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 						host.OpenSession(sid)
 					})
 				},
@@ -176,22 +175,16 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 				showMain()
 				b.window.Update(func() {
 					mainWin := b.mainWindow()
-					if mainWin.CmdK.Open {
-						mainWin.CmdK.Open = false
-						mainWin.SyncCmdKSignals()
-						b.signals.Notify(kit.DomainOverlays)
+					if mainWin.CmdK.IsOpen() {
+						mainWin.CmdK.Close()
 						return
 					}
-					if v.hasBlockingNavModal(true, false) {
+					if v.mainModalState().BlocksNav(true, false) {
 						return
 					}
 					b.closeSettings()
 					mainWin.CloseTransientPopovers()
-					mainWin.CmdK.Open = true
-					mainWin.CmdK.Query = ""
-					mainWin.CmdK.Active = 0
-					mainWin.SyncCmdKSignals()
-					b.signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+					mainWin.CmdK.OpenFresh()
 				})
 			},
 		},
@@ -202,7 +195,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				showMain()
 				b.window.Update(func() {
-					if v.hasBlockingNavModal(true, true) {
+					if v.mainModalState().BlocksNav(true, true) {
 						return
 					}
 					b.openSettings("")
@@ -215,7 +208,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				showMain()
 				b.window.Update(func() {
-					if v.hasBlockingNavModal(true, true) {
+					if v.mainModalState().BlocksNav(true, true) {
 						return
 					}
 					host.OpenAboutAndCheckUpdates()

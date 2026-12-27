@@ -89,7 +89,7 @@ func ExecCard(spec ExecCardSpec) ui.Element {
 	if size <= 0 {
 		size = 12
 	}
-	card := ui.Column().Key(spec.Key + "-exec-card").Style(cardFrameStyle(r, spec.CodeTheme, false))
+	card := ui.Column().Key(spec.Key + "-exec-card").Style(cardFrameStyle(r, false))
 	cmdExpanded := ui.NewSignal(false)
 	outExpanded := ui.NewSignal(false)
 
@@ -196,7 +196,7 @@ func OutputCard(spec OutputCardSpec) ui.Element {
 	}
 	meta := formatCountMeta(fmtOut, lb)
 
-	card := ui.Column().Key(spec.Key + "-out-card").Style(cardFrameStyle(r, spec.CodeTheme, false))
+	card := ui.Column().Key(spec.Key + "-out-card").Style(cardFrameStyle(r, false))
 	expanded := ui.NewSignal(false)
 
 	card.Children(func() {
@@ -247,7 +247,7 @@ func CodeBox(spec CodeBoxSpec) ui.Element {
 		}
 	}
 
-	card := ui.Column().Key(spec.Key + "-codebox").Style(cardFrameStyle(r, spec.CodeTheme, spec.SoftFill))
+	card := ui.Column().Key(spec.Key + "-codebox").Style(cardFrameStyle(r, spec.SoftFill))
 	expanded := ui.NewSignal(false)
 	previewText, totalLines, clipped := clipTextForPreview(src, previewCodeBoxLines, previewCodeBoxChars)
 	// 超大未缩进 JSON 跳过全量 PrettyJSON 时，仍只对折叠预览前缀做轻量缩进，保证默认 10 行可读且着色完整。
@@ -318,7 +318,7 @@ func CodeBox(spec CodeBoxSpec) ui.Element {
 			ui.Show(func() bool { return hovered.Get() || copied.Get() }, func() {
 				btn, _ := action.CopyButton(action.CopySpec{
 					Key:      spec.Key + "-copy",
-					Label:    copyLabel,
+					Label:    func() string { return copyLabel },
 					Text:     func() string { return src },
 					Copied:   copied,
 					Size:     22,

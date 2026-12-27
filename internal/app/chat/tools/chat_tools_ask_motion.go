@@ -109,7 +109,7 @@ func renderAskCheckEnter(key string, size float32, colorFn func() s.Color, reduc
 			s.Transform{Scale: askCheckFromScale, OriginX: s.Frac(0.5), OriginY: s.Frac(0.5)},
 			s.Transform{Scale: 1, OriginX: s.Frac(0.5), OriginY: s.Frac(0.5)},
 			0, 1,
-			ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true},
+			ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut},
 		)
 	}
 }
@@ -134,7 +134,7 @@ func renderAskKeycap(
 			isDown := pressed != nil && pressed.Get() && (reducedFn == nil || !reducedFn())
 			bg := cur.Ink.Alpha(theme.Lerp(0.05, 0.08, cur.DarkMix))
 			if sel {
-				bg = cur.Ink.Alpha(theme.Lerp(0.11, 0.16, cur.DarkMix))
+				bg = cur.Ink
 			}
 			if isDown {
 				bg = cur.Ink.Alpha(theme.Lerp(0.32, 0.38, cur.DarkMix))
@@ -162,7 +162,7 @@ func renderAskKeycap(
 			s.TextColor(func() s.Color {
 				cur := pal.Get()
 				if selected.Get() {
-					return cur.Ink
+					return cur.Shell
 				}
 				return cur.InkMuted
 			}),
@@ -217,7 +217,7 @@ func buildAskMetaPill(label func() string, pal ui.Reader[theme.Palette]) {
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			return s.Of(s.Radius(cur.RPill), s.Background(cur.Ink.Alpha(theme.Lerp(0.05, 0.09, cur.DarkMix))))
 		})).Children(func() {
-		ui.Text(label).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.TextColor(palMuted(pal)), s.SingleLine(true))
+		ui.Text(label).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 	})
 }
 
@@ -225,13 +225,13 @@ func askChoiceAttr(p theme.Palette, selected, reduced bool) s.Attr {
 	d := p.DarkMix
 	if selected {
 		return s.Of(
-			s.Radius(p.RBtn),
+			s.Radius(p.RSM),
 			theme.HoverAttr(p.Animating || reduced),
 			s.Background(p.Ink.Alpha(theme.Lerp(0.06, 0.11, d))),
 		)
 	}
 	return s.Of(
-		s.Radius(p.RBtn),
+		s.Radius(p.RSM),
 		theme.HoverAttr(p.Animating || reduced),
 		s.Background(s.Transparent),
 		s.Hover(s.Background(p.Ink.Alpha(theme.Lerp(0.04, 0.07, d)))),

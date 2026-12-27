@@ -100,7 +100,7 @@ func setupPlan08AcceptanceHarness(t *testing.T) (*harness, *pluginruntime.Runtim
 	t.Helper()
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 
 	pluginRT := pluginruntime.NewWithOptions(h.app.DataDir, h.app.RT.Dispatch, func(id string) bool {
 		return h.app.RT.Config().IsPluginEnabled(id, true)
@@ -207,7 +207,7 @@ func TestImageGenerateToolCardLineageAndAttachAuth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create sOther: %v", err)
 	}
-	h.app.Sessions = append(h.app.Sessions, s1, sOther)
+	h.app.ReplaceSessionList(append(h.app.Sessions, s1, sOther))
 	h.app.sessions.OpenSession(s1.ID)
 	waitSessionLoaded(t, h, s1.ID)
 
@@ -398,13 +398,13 @@ func TestImageGenerateToolCardLineageAndAttachAuth(t *testing.T) {
 	if h.app.chat.markdown.OpenMediaRef(s1.ID, "", "media://../escape.png") {
 		t.Fatal("路径穿越 media:// Markdown 链接必须被拦截")
 	}
-	if h.app.MainWindow().Lightbox.Active != nil {
-		t.Fatalf("越权或非法 media:// 链接被拦截后不得打开灯箱，实际=%+v", h.app.MainWindow().Lightbox.Active)
+	if h.app.MainWindow().Lightbox.PeekActive() != nil {
+		t.Fatalf("越权或非法 media:// 链接被拦截后不得打开灯箱，实际=%+v", h.app.MainWindow().Lightbox.PeekActive())
 	}
 	if !h.app.chat.markdown.OpenMediaRef(s1.ID, "", ref2) {
 		t.Fatalf("同会话已授权 media:// Markdown 链接应打开看图灯箱，ref=%q", ref2)
 	}
-	lb := h.app.MainWindow().Lightbox.Active
+	lb := h.app.MainWindow().Lightbox.PeekActive()
 	if lb == nil || len(lb.Images) != 1 || lb.Images[0].Path != filepath.Base(expectedAbsPath) {
 		t.Fatalf("Markdown media:// 打开的灯箱状态异常：lb=%+v wantPath=%q", lb, filepath.Base(expectedAbsPath))
 	}
@@ -426,7 +426,7 @@ func TestTSXMediaBridgeResolveAnnotateLineageAndScreenHostUpsert(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create sOther: %v", err)
 	}
-	h.app.Sessions = append(h.app.Sessions, s1, sOther)
+	h.app.ReplaceSessionList(append(h.app.Sessions, s1, sOther))
 	h.app.sessions.OpenSession(s1.ID)
 	waitSessionLoaded(t, h, s1.ID)
 

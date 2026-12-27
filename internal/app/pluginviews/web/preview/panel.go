@@ -65,11 +65,9 @@ func buildPanelViewKey(v pluginsurface.View, sid string) string {
 
 func buildPanelRoot(sc *surfaceController, panelKey string) {
 	r := sc.r
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 	lineSoft := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
-	shellBg := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })
 
 	hasActiveMemo := ui.NewMemo(func() bool {
 		_ = sc.revSig.Get()
@@ -103,7 +101,7 @@ func buildPanelRoot(sc *surfaceController, panelKey string) {
 
 	ui.Column().Key(panelKey).Style(
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
-		s.Background(shellBg), s.Overflow(s.Clip),
+		s.Background(s.Palette.Background), s.Overflow(s.Clip),
 	).Children(func() {
 		ui.Show(func() bool { return !hasActiveMemo.Get() }, func() {
 			sc.buildErrorBar(panelKey + "-empty")
@@ -134,7 +132,7 @@ func buildPanelRoot(sc *surfaceController, panelKey string) {
 					return locales.PreviewWebPanelTitle()
 				}).Style(
 					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
-					s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
+					s.TextColor(s.Palette.Text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 				)
 
 				ui.Show(func() bool {

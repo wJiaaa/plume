@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 )
 
@@ -55,7 +54,7 @@ func (a *view) effectiveImageModelID() string {
 		return id
 	}
 	for _, model := range models {
-		if model.Id == a.app.Prefs.ImageModel {
+		if model.Id == a.app.Prefs.ImageModel() {
 			return model.Id
 		}
 	}
@@ -78,7 +77,8 @@ func (a *view) setImageModelID(id string) {
 			return
 		}
 	}
-	a.app.Prefs.ImageModel = id
+	a.app.Prefs.SetImageModel(id)
 	a.app.SavePreferences()
-	a.app.Signals.Notify(kit.DomainSettings, kit.DomainComposer)
+	a.app.BumpModelCatalogRev()
+	a.app.Settings.SettingsModels.BumpPageRev()
 }

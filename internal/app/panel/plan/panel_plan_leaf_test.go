@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	corewf "plume/internal/core/agent/workflow"
@@ -232,7 +231,7 @@ func TestPlanLeafDisposeDropsInFlightAsyncReadViaLoadGen(t *testing.T) {
 		t.Fatal("等待后台读盘投递主线程回调超时")
 	}
 
-	panelRevBefore := a.Signals.Signal(kit.DomainPanel).Peek()
+	panelRevBefore := a.PanelSignals().PlanRev.Peek()
 	leaf.Dispose(ref.ID)
 	if st.LoadGen <= genDuringLoad {
 		t.Fatalf("Dispose 必须递增 LoadGen，before=%d after=%d", genDuringLoad, st.LoadGen)
@@ -243,9 +242,9 @@ func TestPlanLeafDisposeDropsInFlightAsyncReadViaLoadGen(t *testing.T) {
 	if st.Markdown != "" || st.Loading {
 		t.Fatalf("Dispose 后过期异步读盘结果不得写回 TabState，got=%+v", st)
 	}
-	if len(a.PendingToasts) != 0 || popoutNotified != 0 || a.Signals.Signal(kit.DomainPanel).Peek() != panelRevBefore {
+	if len(a.PendingToasts) != 0 || popoutNotified != 0 || a.PanelSignals().PlanRev.Peek() != panelRevBefore {
 		t.Fatalf("Dispose 后过期回调不得触发 Toast/弹窗通知/信号刷新：toasts=%d popout=%d rev=%d->%d",
-			len(a.PendingToasts), popoutNotified, panelRevBefore, a.Signals.Signal(kit.DomainPanel).Peek())
+			len(a.PendingToasts), popoutNotified, panelRevBefore, a.PanelSignals().PlanRev.Peek())
 	}
 	if h.tabState(ref.ID) != nil {
 		t.Fatal("Dispose 后宿主表不应重新出现已释放标签")

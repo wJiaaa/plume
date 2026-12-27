@@ -437,7 +437,9 @@ func (a *view) buildTailLiveThought(cp *state.ChatPane, groupKey string, liveThi
 		})
 	}
 	readThinkStart := func() time.Time {
-		_ = a.app.Signals.Watch(kit.DomainChat)
+		ss := liveThink.EnsureStream()
+		_, _ = ss.HasThinking.Get(), ss.Done.Get()
+		_ = a.app.ViewSignal(a.paneSessionID(cp), a.app.ViewForPane(cp)).WatchMessages()
 		return liveThink.ThinkingStartedAt
 	}
 	ui.Watch(readThinkStart, func(startAt, _ time.Time) { arm(startAt) })
@@ -453,7 +455,7 @@ func (a *view) buildTailLiveThought(cp *state.ChatPane, groupKey string, liveThi
 			s.FontFeatures("tnum"),
 			s.SingleLine(true),
 			s.NoShrink(true),
-			anim.OpticalSingleLineMarginAttr(c, 12),
+			anim.OpticalSingleLineMarginAttr(12),
 		)
 	})
 }

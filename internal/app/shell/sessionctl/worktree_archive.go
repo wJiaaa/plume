@@ -17,7 +17,6 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	corescripts "plume/internal/core/workspace/project/scripts"
@@ -32,6 +31,13 @@ func reportWorktreeErr(op, id string, err error) {
 		return
 	}
 	log.Printf("%s %s warning: %v", op, id, err)
+}
+
+func notifyWorktreeUI(app *state.App) {
+	sb := app.SidebarSignals()
+	sb.BumpSessions()
+	sb.BumpProjects()
+	app.Workspace.BumpWorkspace()
 }
 
 func (s *Controller) spawnWorktreeOp(timeout time.Duration, fn func(ctx context.Context, rt *state.Runtime)) {
@@ -65,7 +71,8 @@ func (s *Controller) InitWorktree(dataDir string) *wt.Coordinator {
 			reportWorktreeErr("worktree startup maintain", "", err)
 			if changed {
 				rt.Dispatch(func() {
-					app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays, kit.DomainSettings, kit.DomainPlugins)
+					app.PluginsSignals().BumpLightSlots()
+					notifyWorktreeUI(app)
 				})
 			}
 		})
@@ -198,7 +205,8 @@ func (s *Controller) WorktreeOps(store *session.Store) worktree.WorktreeOps {
 					if sid := strings.TrimSpace(sessionID); sid != "" {
 						s.OnWorktreeCWDChanged(sid, "", app.SessionCWD(sid))
 					}
-					app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays, kit.DomainSettings, kit.DomainPlugins)
+					app.PluginsSignals().BumpLightSlots()
+					notifyWorktreeUI(app)
 				})
 			}
 		},
@@ -272,7 +280,7 @@ func (s *Controller) ProbeWorktreeAsync(op, sid string) {
 		_, _, err := coord.ProbeAndCache(ctx, sid)
 		reportWorktreeErr(op, sid, err)
 		rt.Dispatch(func() {
-			app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
+			notifyWorktreeUI(app)
 		})
 	})
 }
@@ -349,7 +357,7 @@ func (s *Controller) OnWorktreeSessionDeleted(sid string) {
 				if s.worktreeSessionTail[sid] == done {
 					delete(s.worktreeSessionTail, sid)
 				}
-				app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
+				notifyWorktreeUI(app)
 			})
 			return
 		}
@@ -471,7 +479,7 @@ func (s *Controller) HandleWorktreeArchive(sid, projectID, cwd string, archived 
 				if s.worktreeArchiveGen[sid] != gen {
 					return
 				}
-				app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
+				notifyWorktreeUI(app)
 			})
 		})
 		return
@@ -565,7 +573,7 @@ func (s *Controller) HandleWorktreeArchive(sid, projectID, cwd string, archived 
 			if newCWD != "" {
 				s.OnWorktreeCWDChanged(sid, targetProj, newCWD)
 			}
-			app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
+			notifyWorktreeUI(app)
 		})
 	})
 }

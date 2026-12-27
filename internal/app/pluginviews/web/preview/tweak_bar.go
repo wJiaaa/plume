@@ -377,7 +377,6 @@ func (sc *surfaceController) buildTweakBar(
 		return
 	}
 	r := sc.r
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 	ui.Column().Key(keyPrefix+"-tweak-bar").Style(
 		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space10),
@@ -392,7 +391,7 @@ func (sc *surfaceController) buildTweakBar(
 			grpTitle := firstNonEmpty(g.Title, grpID)
 			ui.Column().Key(keyPrefix+"-tg-"+sanitizeKey(grpID)).Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 				ui.Text(grpTitle).Style(
-					s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold), s.TextColor(inkMuted),
+					s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.TextMuted),
 				)
 				for _, ctrl := range g.Controls {
 					ct := ctrl
@@ -443,14 +442,11 @@ func (sc *surfaceController) buildTweakControlRow(
 	ctrl pluginapi.PreviewTweakControl,
 	curVal any,
 ) {
-	r := sc.r
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	lbl := firstNonEmpty(ctrl.Label, ctrl.Key)
 
 	ui.Row().Key(key).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 		ui.Text(lbl).Style(
-			s.FontSize(theme.FontCaption), s.TextColor(ink), s.Width(112),
+			s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Text), s.Width(112),
 			s.SingleLine(true), s.Ellipsis("…"), s.NoShrink(true),
 		)
 		switch ctrl.Type {
@@ -471,19 +467,19 @@ func (sc *surfaceController) buildTweakControlRow(
 				Max:   ctrl.Max,
 				Step:  ctrl.Step,
 				Width: 148,
-				OnChange: func(v float64) {
+				OnPreview: func(v float64) {
 					sc.onTweakChanged(snapID, ctrl.Key, v)
 				},
 			})
 			ui.Text(func() string {
 				return fmt.Sprintf("%.2g", sig.Get())
-			}).Style(s.FontSize(theme.FontLabel), s.TextColor(inkMuted))
+			}).Style(s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted))
 		case "number":
 			fv := toFloat64(curVal, ctrl.Min)
 			sig := sc.tweakFloatSig(snapID, ctrl.Key, fv)
 			form.NumberField(form.NumberFieldSpec{
 				Key:   key + "-num",
-				Label: lbl,
+				Label: func() string { return lbl },
 				Value: sig,
 				Min:   ctrl.Min,
 				Max:   ctrl.Max,
@@ -514,7 +510,7 @@ func (sc *surfaceController) buildTweakControlRow(
 			sig := sc.tweakTextSig(snapID, ctrl.Key, strVal)
 			_, _ = form.ColorField(form.ColorFieldSpec{
 				Key:   key + "-col",
-				Label: lbl,
+				Label: func() string { return lbl },
 				Value: sig,
 				Width: 124,
 				OnChange: func(hexVal string) {

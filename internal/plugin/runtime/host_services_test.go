@@ -11,6 +11,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	mcpstore "plume/internal/core/agent/runtime/mcp/store"
+	webbrowser "plume/internal/plugin/builtin/web/browser"
 	"plume/internal/plugin/host/capgate"
 )
 
@@ -258,4 +259,45 @@ func TestBuiltinContractHostServicesTransportAndCleanup(t *testing.T) {
 	if tr, err := rt.PluginMCPTransport(servers[0], nil, nil, nil, nil); err != nil || tr == nil {
 		t.Fatalf("PluginMCPTransport after re-enable failed: tr=%v err=%v", tr, err)
 	}
+}
+
+func TestLocaleInProcessBrowserColdStartAndReopen(t *testing.T) {
+	ctx := context.Background()
+	rt := New(t.TempDir(), nil)
+	t.Cleanup(func() {
+		if err := rt.Close(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	rt.SetLocale("en-US")
+	if got := rt.Host().CurrentLocale(); got != pluginapi.LocaleEn {
+		t.Errorf("切语返回时启动配置仍为 %q", got)
+	}
+	manifest, run := webbrowser.ContractSpec(pluginapi.Identity{ID: webbrowser.PluginID, Version: "1.0.0"})
+	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{Manifest: manifest, RunStream: run}); err != nil {
+		t.Fatal(err)
+	}
+	checkFirstCommand := func() {
+		t.Helper()
+		list, err := rt.Host().ListCommands(ctx, manifest.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(list.Commands) == 0 || list.Commands[0].Title != "Open Browser" {
+			t.Fatalf("首次查询未收到英文命令: %+v", list.Commands)
+		}
+	}
+	checkFirstCommand()
+	if err := rt.SetPluginEnabled(ctx, manifest.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	rt.SetLocale("zh-CN")
+	rt.SetLocale("en")
+	if _, running := rt.Host().InstanceGen(manifest.ID); running {
+		t.Fatal("切语唤醒了停用插件")
+	}
+	if err := rt.SetPluginEnabled(ctx, manifest.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	checkFirstCommand()
 }

@@ -37,7 +37,7 @@ func TestVibrancyEdgeFadesSidebarAndPanelTabsAllModes(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
-			h.app.Prefs.ReduceMotion = "on"
+			h.app.Prefs.SetReduceMotion("on")
 			projA := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "FadeProjA", []string{t.TempDir()})
 			projB := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "FadeProjB", []string{t.TempDir()})
 			for i := 1; i <= 5; i++ {
@@ -50,7 +50,7 @@ func TestVibrancyEdgeFadesSidebarAndPanelTabsAllModes(t *testing.T) {
 				seedNamedSession(t, h, fmt.Sprintf("自由聊天边缘虚化长列表验证会话 %02d", i))
 			}
 			// 同时打开 6 个右侧面板长标签，使顶栏横向溢出。
-			h.app.Prefs.PanelWidth = 340
+			h.app.Prefs.SetPanelWidth(340)
 			for _, name := range []string{
 				"design_doc_alpha_01.md",
 				"architecture_beta_02.md",

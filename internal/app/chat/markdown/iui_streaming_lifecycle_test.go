@@ -141,24 +141,23 @@ func TestNativeUIStreamFromSliderPersistAcrossDoneSeqAndReload(t *testing.T) {
 	view := &state.SessionView{Id: sid, Messages: []*state.ChatMessage{msg}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
 	app := &state.App{
 		RT:        rt,
-		Prefs:     state.DefaultPreferences(),
+		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
 		CurrentID: sid,
 		Sessions:  []session.Summary{sum},
 		Views:     map[string]*state.SessionView{sid: view},
 	}
 	host := &Host{SaveNativeUIState: saveFn}
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 	pal.Reduced = true
 
 	srcSig := ui.NewSignal(prefix)
 	doneSig := ui.NewSignal(false)
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			opts := OptionsForSession(app, host, pal, "", sid, msg.Id, KindReply)
-			ui.Column().Style(s.Width(720), s.Padding(16)).Children(func() {
-				uimd.StreamFrom(srcSig, doneSig, len(prefix), opts).Key("stream-slider")
-			})
+		theme.Bind(theme.StaticReader(pal))
+		opts := OptionsForSession(app, host, pal, "", sid, msg.Id, KindReply)
+		ui.Column().Style(s.Width(720), s.Padding(16)).Children(func() {
+			uimd.StreamFrom(srcSig, doneSig, len(prefix), opts).Key("stream-slider")
 		})
 	}, 800, 600)
 	tt.Frame()
@@ -211,7 +210,7 @@ func TestNativeUIStreamFromSliderPersistAcrossDoneSeqAndReload(t *testing.T) {
 	msg.Text = full
 	msg.Done = true
 	doneSig.Set(true)
-	app.Signals.Notify(kit.DomainChat)
+	app.ViewSignal(view.Id, view).BumpMessages()
 	tt.Frame()
 	tt.Frame()
 	if len(saveCalls) != 0 {
@@ -220,7 +219,7 @@ func TestNativeUIStreamFromSliderPersistAcrossDoneSeqAndReload(t *testing.T) {
 
 	// 回填落库序号 Seq=7，应迁移键名并补存一次。
 	msg.Seq = 7
-	app.Signals.Notify(kit.DomainChat)
+	app.ViewSignal(view.Id, view).BumpMessages()
 	tt.Frame()
 	tt.Frame()
 	if len(saveCalls) != 1 || saveCalls[0] != "seq:7:idx:3" {
@@ -241,11 +240,10 @@ func TestNativeUIStreamFromSliderPersistAcrossDoneSeqAndReload(t *testing.T) {
 	reopenDone := ui.NewSignal(true)
 	reopenSrc := ui.NewSignal(full)
 	tt2 := ui.NewTester(func() {
-		theme.With(pal, func() {
-			opts := OptionsForSession(app, host, pal, "", sid, reopenMsg.Id, KindReply)
-			ui.Column().Style(s.Width(720), s.Padding(16)).Children(func() {
-				uimd.StreamFrom(reopenSrc, reopenDone, len(full), opts).Key("reopen-slider")
-			})
+		theme.Bind(theme.StaticReader(pal))
+		opts := OptionsForSession(app, host, pal, "", sid, reopenMsg.Id, KindReply)
+		ui.Column().Style(s.Width(720), s.Padding(16)).Children(func() {
+			uimd.StreamFrom(reopenSrc, reopenDone, len(full), opts).Key("reopen-slider")
 		})
 	}, 800, 600)
 	defer tt2.Close()
@@ -290,7 +288,7 @@ func TestNativeUIOver2500BytesZeroNodeRebuildAndRectStable(t *testing.T) {
 	msg := &state.ChatMessage{Id: 401, Seq: 1, Mine: false, Text: full, Done: false}
 	sv := &state.SessionView{Id: "sess-zero-rebuild", Messages: []*state.ChatMessage{msg}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
 	app := &state.App{
-		Prefs:     state.DefaultPreferences(),
+		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
 		CurrentID: sv.Id,
 		Sessions:  []session.Summary{{ID: sv.Id}},
 		Views:     map[string]*state.SessionView{sv.Id: sv},
@@ -302,17 +300,16 @@ func TestNativeUIOver2500BytesZeroNodeRebuildAndRectStable(t *testing.T) {
 			return true
 		},
 	}
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 	pal.Reduced = true
 	srcSig := ui.NewSignal(full)
 	doneSig := ui.NewSignal(false)
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			opts := OptionsForSession(app, host, pal, "", sv.Id, msg.Id, KindReply)
-			ui.Column().Style(s.Width(760), s.Padding(16)).Children(func() {
-				uimd.StreamFrom(srcSig, doneSig, len(full), opts).Key("over-2500")
-			})
+		theme.Bind(theme.StaticReader(pal))
+		opts := OptionsForSession(app, host, pal, "", sv.Id, msg.Id, KindReply)
+		ui.Column().Style(s.Width(760), s.Padding(16)).Children(func() {
+			uimd.StreamFrom(srcSig, doneSig, len(full), opts).Key("over-2500")
 		})
 	}, 840, 1100)
 	defer tt.Close()
@@ -340,7 +337,7 @@ func TestNativeUIOver2500BytesZeroNodeRebuildAndRectStable(t *testing.T) {
 	builds = 0
 	msg.Done = true
 	doneSig.Set(true)
-	app.Signals.Notify(kit.DomainChat)
+	app.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	tt.Frame()
 
@@ -378,7 +375,7 @@ func TestNativeUIJSONPlaceholderAndClosedDiagnosticsMerged(t *testing.T) {
 	msg := &state.ChatMessage{Id: 501, Seq: 1, Mine: false, Text: jsonOpen, Done: false}
 	sv := &state.SessionView{Id: "sess-json", Messages: []*state.ChatMessage{msg}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
 	app := &state.App{
-		Prefs:     state.DefaultPreferences(),
+		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
 		CurrentID: sv.Id,
 		Sessions:  []session.Summary{{ID: sv.Id}},
 		Views:     map[string]*state.SessionView{sv.Id: sv},
@@ -386,16 +383,15 @@ func TestNativeUIJSONPlaceholderAndClosedDiagnosticsMerged(t *testing.T) {
 	host := &Host{
 		RecordNativeUIDiagnostic: func(_, _, m string) { diags = append(diags, m) },
 	}
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 	pal.Reduced = true
 	srcSig := ui.NewSignal(jsonOpen)
 	doneSig := ui.NewSignal(false)
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			opts := OptionsForSession(app, host, pal, "", sv.Id, msg.Id, KindReply)
-			uimd.StreamFrom(srcSig, doneSig, 0, opts).Key("json-ui")
-		})
+		theme.Bind(theme.StaticReader(pal))
+		opts := OptionsForSession(app, host, pal, "", sv.Id, msg.Id, KindReply)
+		uimd.StreamFrom(srcSig, doneSig, 0, opts).Key("json-ui")
 	}, 800, 600)
 	defer tt.Close()
 	tt.Frame()
@@ -413,7 +409,7 @@ func TestNativeUIJSONPlaceholderAndClosedDiagnosticsMerged(t *testing.T) {
 	msg.Text = repaired
 	msg.Done = true
 	doneSig.Set(true)
-	app.Signals.Notify(kit.DomainChat)
+	app.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	tt.Frame()
 	if len(diags) != 1 {
@@ -443,25 +439,24 @@ func TestNativeUIStickToBottomScrollNoBacktrackAnd3KBPause(t *testing.T) {
 	msg := &state.ChatMessage{Id: 601, Seq: 1, Mine: false, Text: prefix, Done: false}
 	sv := &state.SessionView{Id: "sess-scroll", Messages: []*state.ChatMessage{msg}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
 	app := &state.App{
-		Prefs:     state.DefaultPreferences(),
+		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
 		CurrentID: sv.Id,
 		Sessions:  []session.Summary{{ID: sv.Id}},
 		Views:     map[string]*state.SessionView{sv.Id: sv},
 	}
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 	pal.Reduced = true
 	srcSig := ui.NewSignal(prefix)
 	doneSig := ui.NewSignal(false)
 	scrollSt := ui.NewScrollState()
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			opts := OptionsForSession(app, nil, pal, "", sv.Id, msg.Id, KindReply)
-			ui.ScrollView().Style(s.Width(760), s.Height(300), s.Overflow(s.Scroll)).TrackScroll(scrollSt).FollowEnd().Children(func() {
-				// 顶部垫高保证出现滚动条。
-				ui.Box().Style(s.Height(260))
-				uimd.StreamFrom(srcSig, doneSig, 0, opts).Key("scroll-3k")
-			})
+		theme.Bind(theme.StaticReader(pal))
+		opts := OptionsForSession(app, nil, pal, "", sv.Id, msg.Id, KindReply)
+		ui.ScrollView().Style(s.Width(760), s.Height(300), s.Overflow(s.Scroll)).TrackScroll(scrollSt).FollowEnd().Children(func() {
+			// 顶部垫高保证出现滚动条。
+			ui.Box().Style(s.Height(260))
+			uimd.StreamFrom(srcSig, doneSig, 0, opts).Key("scroll-3k")
 		})
 	}, 800, 320)
 	defer tt.Close()
@@ -520,23 +515,22 @@ func TestNativeUIStickToBottomScrollNoBacktrackAnd3KBPause(t *testing.T) {
 
 func TestNativeUIBranchRegenerateStopAndLegacyBlock(t *testing.T) {
 	uiMD := "```ui\n<Card title=\"交互卡\"><Slider name=\"n\" label=\"数量\" min=\"0\" max=\"10\" step=\"1\" default=\"2\" /><Button send=\"数量={n}\">发送</Button></Card>\n```"
-	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.5)
 	pal.Reduced = true
 
 	t.Run("branch_isolation", func(t *testing.T) {
 		svA := &state.SessionView{Id: "branch-a", Messages: []*state.ChatMessage{{Id: 1, Seq: 1, Text: uiMD, Done: true}}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
 		svB := &state.SessionView{Id: "branch-b", Messages: []*state.ChatMessage{{Id: 1, Seq: 1, Text: uiMD, Done: true}}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
 		app := &state.App{
-			Prefs:    state.DefaultPreferences(),
+			Prefs:    state.NewPrefsStore(state.DefaultPreferences()),
 			Sessions: []session.Summary{{ID: "branch-a"}, {ID: "branch-b"}},
 			Views:    map[string]*state.SessionView{"branch-a": svA, "branch-b": svB},
 		}
 		tt := ui.NewTester(func() {
-			theme.With(pal, func() {
-				ui.Column().Children(func() {
-					uimd.View(uiMD, OptionsForSession(app, nil, pal, "", "branch-a", 1, KindReply)).Key("ba")
-					uimd.View(uiMD, OptionsForSession(app, nil, pal, "", "branch-b", 1, KindReply)).Key("bb")
-				})
+			theme.Bind(theme.StaticReader(pal))
+			ui.Column().Children(func() {
+				uimd.View(uiMD, OptionsForSession(app, nil, pal, "", "branch-a", 1, KindReply)).Key("ba")
+				uimd.View(uiMD, OptionsForSession(app, nil, pal, "", "branch-b", 1, KindReply)).Key("bb")
 			})
 		}, 800, 700)
 		defer tt.Close()
@@ -576,13 +570,12 @@ func TestNativeUIBranchRegenerateStopAndLegacyBlock(t *testing.T) {
 			Messages: []*state.ChatMessage{{Id: 1, Seq: recs[1].Seq, Text: uiMD, Done: true}},
 			NativeUI: state.SessionNativeUIStates{Loaded: true, Raw: map[string]json.RawMessage{}},
 		}
-		app := &state.App{Prefs: state.DefaultPreferences(), Sessions: []session.Summary{sum}, Views: map[string]*state.SessionView{sum.ID: sv}}
+		app := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences()), Sessions: []session.Summary{sum}, Views: map[string]*state.SessionView{sum.ID: sv}}
 		msgID := ui.NewSignal(1)
 		tt := ui.NewTester(func() {
-			theme.With(pal, func() {
-				ui.DynamicOn(msgID.Get, func(id int) {
-					uimd.View(uiMD, OptionsForSession(app, nil, pal, "", sum.ID, id, KindReply)).Key(fmt.Sprintf("rg-%d", id))
-				})
+			theme.Bind(theme.StaticReader(pal))
+			ui.DynamicOn(msgID.Get, func(id int) {
+				uimd.View(uiMD, OptionsForSession(app, nil, pal, "", sum.ID, id, KindReply)).Key(fmt.Sprintf("rg-%d", id))
 			})
 		}, 800, 500)
 		defer tt.Close()
@@ -657,12 +650,11 @@ func TestNativeUIBranchRegenerateStopAndLegacyBlock(t *testing.T) {
 	t.Run("stop_local_interactive_but_no_send", func(t *testing.T) {
 		var sends int
 		sv := &state.SessionView{Id: "stopped", Messages: []*state.ChatMessage{{Id: 1, Seq: 1, Text: uiMD, Done: true, Stopped: true}}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
-		app := &state.App{Prefs: state.DefaultPreferences(), Sessions: []session.Summary{{ID: "stopped"}}, Views: map[string]*state.SessionView{"stopped": sv}}
+		app := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences()), Sessions: []session.Summary{{ID: "stopped"}}, Views: map[string]*state.SessionView{"stopped": sv}}
 		host := &Host{SendNativeUIMessage: func(_, _, _, _ string, _ uint64) bool { sends++; return true }}
 		tt := ui.NewTester(func() {
-			theme.With(pal, func() {
-				uimd.View(uiMD, OptionsForSession(app, host, pal, "", "stopped", 1, KindReply)).Key("stp")
-			})
+			theme.Bind(theme.StaticReader(pal))
+			uimd.View(uiMD, OptionsForSession(app, host, pal, "", "stopped", 1, KindReply)).Key("stp")
 		}, 800, 500)
 		defer tt.Close()
 		tt.Frame()
@@ -693,11 +685,10 @@ func TestNativeUIBranchRegenerateStopAndLegacyBlock(t *testing.T) {
 	t.Run("legacy_block_renders_normally", func(t *testing.T) {
 		legacyMD := "```ui\n<Card title=\"旧版历史块\"><Stat label=\"耗时\" value=\"12\" unit=\"ms\" /></Card>\n```"
 		sv := &state.SessionView{Id: "legacy", Messages: []*state.ChatMessage{{Id: 1, Seq: 1, Text: legacyMD, Done: true}}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
-		app := &state.App{Prefs: state.DefaultPreferences(), Sessions: []session.Summary{{ID: "legacy"}}, Views: map[string]*state.SessionView{"legacy": sv}}
+		app := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences()), Sessions: []session.Summary{{ID: "legacy"}}, Views: map[string]*state.SessionView{"legacy": sv}}
 		tt := ui.NewTester(func() {
-			theme.With(pal, func() {
-				uimd.View(legacyMD, OptionsForSession(app, nil, pal, "", "legacy", 1, KindReply)).Key("leg")
-			})
+			theme.Bind(theme.StaticReader(pal))
+			uimd.View(legacyMD, OptionsForSession(app, nil, pal, "", "legacy", 1, KindReply)).Key("leg")
 		}, 800, 400)
 		defer tt.Close()
 		tt.Frame()

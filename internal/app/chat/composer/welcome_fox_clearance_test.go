@@ -110,20 +110,18 @@ func absIntDiff(a, b int) int {
 	return a - b
 }
 
-// captureGreetingBaseline 临时切走活动窗格隐藏狐狸一帧，采下问候语矩形内纯粹的文字与背景基准像素。
+// captureGreetingBaseline 临时抑制狐狸，采下问候语矩形内纯粹的文字与背景基准像素。
 func (h *welcomeFoxHarness) captureGreetingBaseline(scale float32) (*image.RGBA, ui.Rect) {
 	greet := h.greetingRect()
 	prevRed := h.reducedSig.Peek()
 	h.reducedSig.Set(true)
-	prevActive := h.app.Composer.Panes.ActiveID
-	h.app.Composer.Panes.ActiveID = "baseline-inactive-sentinel"
-	h.app.Signals.Notify(kit.DomainLayout, kit.DomainChat, kit.DomainComposer)
+	intro := &h.app.MainWindow().Intro
+	intro.SetFoxSuppressed(true)
 	h.pumpFrames(4, 16*time.Millisecond)
 
 	base := cropRectRGBA(h.tt.Image(), greet, scale)
 
-	h.app.Composer.Panes.ActiveID = prevActive
-	h.app.Signals.Notify(kit.DomainLayout, kit.DomainChat, kit.DomainComposer)
+	intro.SetFoxSuppressed(false)
 	h.pumpFrames(4, 16*time.Millisecond)
 	h.reducedSig.Set(prevRed)
 	h.pumpFrames(4, 16*time.Millisecond)
@@ -185,7 +183,7 @@ func TestWelcomeFoxRetinaClearanceAcrossScenarios(t *testing.T) {
 				h.secondaryCP = sec
 				h.app.Composer.Panes.SetActive(h.cp.ID)
 				h.splitSig.Set(true)
-				h.app.Signals.Notify(kit.DomainLayout, kit.DomainChat, kit.DomainComposer)
+				h.syncSignals()
 				h.pumpFrames(16, 16*time.Millisecond)
 				return h
 			},

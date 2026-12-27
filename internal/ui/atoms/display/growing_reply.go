@@ -231,7 +231,7 @@ func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 		}
 		settled, pinned, pending := true, false, natural-st.ramp.At
 		active := output || (st.catching && pending >= 0.5 && pending <= followJumpMax)
-		// 新行首高与首段初始内容（<=180px）复用 revealRowsTauMs 双级临界阻尼，柔和起步且避免碰底瞬间加速度突跳。
+		// 新行首高与首段初始内容（<=180px）复用 RevealRowsTauMs 双级临界阻尼，柔和起步且避免碰底瞬间加速度突跳。
 		if st.entering && natural > 0 {
 			if st.enterTarget == 0 {
 				st.enterTarget = natural
@@ -246,7 +246,7 @@ func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 			st.entering = false
 			resetGrowth(!output)
 		} else if st.entering && natural > 0 && pending >= 0.5 {
-			omega := 1.0 / revealRowsTauMs
+			omega := 1.0 / RevealRowsTauMs
 			AdvanceSpring(&st.stage1, natural, omega, dt)
 			AdvanceSpring(&st.ramp, st.stage1.At, 2*omega, dt)
 			if st.ramp.At > natural {

@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	envview "plume/internal/app/state/environment"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 )
@@ -22,6 +21,7 @@ type ComposerUIState struct {
 	LastChosenServiceTier string
 	Panes                 pane.Manager
 	VisibleChildPanes     []*ChatPane
+	panePlans             map[string]*pane.PlanCardState
 }
 
 // 透明转导出 state/kit/pane 类型，保持全仓既有调用零破坏兼容。
@@ -35,7 +35,6 @@ type (
 	WorkspaceFileRef           = pane.WorkspaceFileRef
 	WorkspacePathKind          = pane.WorkspacePathKind
 	WorkspacePathMatch         = pane.WorkspacePathMatch
-	MdOptionBinding            = pane.MdOptionBinding
 	PendingAttachment          = pane.PendingAttachment
 	AttachmentChipSessionState = pane.AttachmentChipSessionState
 	MediaBitmapEntry           = pane.MediaBitmapEntry
@@ -223,7 +222,7 @@ func (a *App) ViewForPane(cp *ChatPane) *SessionView {
 	if cp.SessionID != "" {
 		return a.Views[cp.SessionID]
 	}
-	return a.Draft
+	return a.draft
 }
 
 // CurrentComposerModel 按越界安全下标返回候选模型条目。
@@ -257,7 +256,7 @@ func (a *App) ModelIndexByID(id string) int {
 
 // IsModelStarred 判断指定模型是否已被收藏。
 func (a *App) IsModelStarred(id string) bool {
-	for _, s := range a.Prefs.StarredModels {
+	for _, s := range a.Prefs.StarredModels() {
 		if s == id {
 			return true
 		}
@@ -270,24 +269,35 @@ func (a *App) OpenPluginRailPage(pageID string) {
 	if a == nil {
 		return
 	}
-	mainWin := a.MainWindow()
-	mainWin.ActivePluginRailPage = pageID
 	if pageID == "" {
-		if fn := mainWin.OnRailPageChange; fn != nil {
-			fn("")
-		}
-		a.Signals.Notify(kit.DomainOverlays, kit.DomainLayout, kit.DomainSidebar)
+		a.LeavePluginRailPage()
 		return
 	}
+	mainWin := a.MainWindow()
+	mainWin.ActivePluginRailPage = pageID
 	if fn := mainWin.OnRailPageChange; fn != nil {
 		fn(pageID)
 	}
 	a.CloseSettings()
-	mainWin.CmdK.Open = false
-	mainWin.SyncCmdKSignals()
+	mainWin.CmdK.Close()
 	mainWin.CloseTransientPopovers()
 	a.AgentRuntime.LeaveExtensions()
-	a.Signals.Notify(kit.DomainOverlays, kit.DomainLayout, kit.DomainSidebar)
+	a.SyncStageNav()
+	a.SidebarSignals().BumpSessions()
+	a.SidebarSignals().BumpShortcuts()
+}
+
+// LeavePluginRailPageQuiet 静默退出主窗口插件独立页并复位面板作用域，供复合事务阶段 1 清态，严禁触发信号通知或面板重算。
+func (a *App) LeavePluginRailPageQuiet() {
+	if a == nil {
+		return
+	}
+	mainWin := a.MainWindow()
+	mainWin.ActivePluginRailPage = ""
+	a.SetPanelScope(nil)
+	if fn := mainWin.OnRailPageResetQuiet; fn != nil {
+		fn()
+	}
 }
 
 // LeavePluginRailPage 退出主窗口当前插件活动栏独立页并回到聊天视图。
@@ -298,7 +308,9 @@ func (a *App) LeavePluginRailPage() {
 		if fn := mainWin.OnRailPageChange; fn != nil {
 			fn("")
 		}
-		a.Signals.Notify(kit.DomainOverlays, kit.DomainLayout, kit.DomainSidebar)
+		a.SyncStageNav()
+		a.SidebarSignals().BumpSessions()
+		a.SidebarSignals().BumpShortcuts()
 	}
 }
 
@@ -326,29 +338,30 @@ func (draft SessionDraft) SyncToPane(target *ChatPane) bool {
 	composer := target.EnsureComposer()
 	changed := composer.Input != draft.Text
 	if changed {
-		composer.Input = draft.Text
-		composer.PendingDraft = draft.Text
-		composer.PendingDraftSet = true
-		composer.PendingDraftFromMain = target.IsPopout()
-		composer.PendingDraftFromPopout = !target.IsPopout()
+		composer.Input, composer.PendingDraft, composer.PendingDraftSet = draft.Text, draft.Text, true
+		composer.PendingDraftFromMain, composer.PendingDraftFromPopout = target.IsPopout(), !target.IsPopout()
+		composer.ComposerSignals().PushDraftSync(draft.Text, target.IsPopout(), !target.IsPopout(), false)
 	}
-	if slices.Equal(composer.Attachments, draft.Attachments) && DraftQuotesEqual(composer.Quotes, draft.Quotes) {
-		return changed
+	mediaChanged := !slices.Equal(composer.Attachments, draft.Attachments) || !DraftQuotesEqual(composer.Quotes, draft.Quotes)
+	if mediaChanged {
+		composer.Attachments = slices.Clone(draft.Attachments)
+		composer.Quotes = slices.Clone(draft.Quotes)
+		if len(composer.Attachments) == 0 {
+			composer.AttachmentChips.Reset()
+		} else {
+			composer.AttachmentChips.Version++
+		}
+		if len(composer.Quotes) == 0 {
+			composer.QuotePreviewID = ""
+			composer.QuoteChips.Reset()
+		} else {
+			composer.QuoteChips.Version++
+		}
 	}
-	composer.Attachments = slices.Clone(draft.Attachments)
-	composer.Quotes = slices.Clone(draft.Quotes)
-	if len(composer.Attachments) == 0 {
-		composer.AttachmentChips.Reset()
-	} else {
-		composer.AttachmentChips.Version++
+	if changed || mediaChanged {
+		composer.ComposerSignals().BumpDraft()
 	}
-	if len(composer.Quotes) == 0 {
-		composer.QuotePreviewID = ""
-		composer.QuoteChips.Reset()
-	} else {
-		composer.QuoteChips.Version++
-	}
-	return true
+	return changed || mediaChanged
 }
 
 // SyncDraft 只唤醒有变化的独立窗，输入域通知由本次写入的发起方合发。
@@ -399,43 +412,40 @@ func (a *App) EnvCardStateFor(cp *ChatPane) *envview.State {
 	return &a.WindowForPane(cp).EnvCard
 }
 
+// PlanCardStateFor 返回目标窗格独占的计划卡停靠与挂载互斥状态，避免双分屏共用 WindowScope.EnvCard 互相抑制。
+func (a *App) PlanCardStateFor(cp *ChatPane) *pane.PlanCardState {
+	if a == nil || cp == nil {
+		return nil
+	}
+	id := cp.ID
+	if id == "" {
+		id = pane.PrimaryID
+	}
+	if a.Composer.panePlans == nil {
+		a.Composer.panePlans = map[string]*pane.PlanCardState{}
+	}
+	st := a.Composer.panePlans[id]
+	if st == nil {
+		st = &pane.PlanCardState{}
+		a.Composer.panePlans[id] = st
+	}
+	return st
+}
+
+// ForgetPlanCardState 在独立副窗关闭或双分屏收拢时回收已销毁窗格的计划卡互斥状态，避免表项残留。
+func (a *App) ForgetPlanCardState(paneID string) {
+	if a == nil || paneID == "" || a.Composer.panePlans == nil {
+		return
+	}
+	delete(a.Composer.panePlans, paneID)
+}
+
 // EnvRuntimeStateFor 返回目标窗格所属窗口的环境卡片分节瞬态（脚本菜单开关与锚点句柄），确保多窗口互不串扰。
 func (a *App) EnvRuntimeStateFor(cp *ChatPane) *envview.RuntimeState {
 	if a == nil {
 		return nil
 	}
 	return &a.WindowForPane(cp).EnvRuntime
-}
-
-// HasPopoutModalOpen 判断指定独立会话窗格所属窗口当前是否存在模态确认框、Cmd+K 或图片灯箱。
-func (a *App) HasPopoutModalOpen(paneID string) bool {
-	if a == nil || paneID == "" {
-		return false
-	}
-	win := a.Window(paneID)
-	if win == nil {
-		return false
-	}
-	if win.Lightbox.Active != nil || win.CmdK.Open {
-		return true
-	}
-	if a.RetryConfirmationInWindow(win.Confirms.Retry, paneID) {
-		return true
-	}
-	cf := &win.Confirms
-	if cf.Bypass != nil || cf.Revert != nil || cf.ModelSwitch != nil {
-		return true
-	}
-	if win.HasSessionDialog() {
-		return true
-	}
-	if rm := a.AgentRuntime.Workflow.RevertModal; rm != nil && win.OwnsSharedConfirm(rm.WindowID) {
-		return true
-	}
-	if uc := a.AgentRuntime.Workflow.UndoConfirm; uc != nil && win.OwnsSharedConfirm(uc.WindowID) {
-		return true
-	}
-	return false
 }
 
 // RequestRetryConfirmation 一次提交目标窗格与会话到对应 WindowScope，后续导航不改变确认请求的目标。
@@ -447,9 +457,7 @@ func (a *App) RequestRetryConfirmation(paneID, sessionID string) {
 		sessionID = a.ActiveSessionID()
 	}
 	win := a.WindowForPaneID(paneID)
-	win.Confirms.Retry = &RetryConfirmState{PaneID: paneID, SessionID: sessionID}
-	win.SyncConfirmDialogSignals()
-	a.Signals.Notify(kit.DomainOverlays)
+	win.Confirms.SetRetry(&RetryConfirmState{PaneID: paneID, SessionID: sessionID})
 }
 
 // CloseRetryConfirmation 关闭指定窗口的重试确认请求（win 为 nil 时回退主窗）并同步该窗口细粒度信号。
@@ -460,9 +468,7 @@ func (a *App) CloseRetryConfirmation(win *WindowScope) {
 	if win == nil {
 		win = a.MainWindow()
 	}
-	win.Confirms.Retry = nil
-	win.SyncConfirmDialogSignals()
-	a.Signals.Notify(kit.DomainOverlays)
+	win.Confirms.SetRetry(nil)
 }
 
 // RetryConfirmationInWindow 统一主窗和独立会话窗对重试请求的归属判断。
@@ -498,8 +504,8 @@ func (a *App) ResolveMessageModel(cp *ChatPane, view *SessionView, msgs ...*Chat
 		if m, ok := a.ActiveModel(); ok && strings.TrimSpace(m.Id) != "" {
 			return m.Id, m.Name
 		}
-		if strings.TrimSpace(a.Prefs.Model) != "" {
-			return pick(a.Prefs.Model)
+		if modelID := strings.TrimSpace(a.Prefs.Model()); modelID != "" {
+			return pick(modelID)
 		}
 	}
 	if view != nil {

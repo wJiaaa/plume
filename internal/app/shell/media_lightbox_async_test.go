@@ -15,7 +15,6 @@ import (
 
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 )
@@ -87,7 +86,7 @@ func TestTranscriptInlineVideoFrameClickOpensLightboxAndBubbleThumbRefreshes(t *
 	h.settle()
 
 	// 3. 在完整 chat_transcript + observeSelectionQuoteRootInput 链路下模拟真实 PointerDown -> PointerUp 点击第 1 帧！
-	// 旧代码会在 PointerDown 时触发 DomainOverlays 重建 tile 按钮吞掉 OnClick；修复后必须 100% 打开灯箱。
+	// 旧代码会在 PointerDown 时触发全浮层域广播重建 tile 按钮吞掉 OnClick；修复后必须 100% 打开灯箱。
 	tileRect, ok := h.tester.Find("frame_1.png")
 	if !ok || tileRect.W <= 0 {
 		t.Fatalf("未在对话流中找到视频抽帧缩略图按钮 frame_1.png，texts=%q", h.tester.Texts())
@@ -100,8 +99,8 @@ func TestTranscriptInlineVideoFrameClickOpensLightboxAndBubbleThumbRefreshes(t *
 	h.tester.Advance(220 * time.Millisecond)
 	h.tester.Frame()
 
-	if h.app.MainWindow().Lightbox.Active == nil || len(h.app.MainWindow().Lightbox.Active.Images) != 4 {
-		t.Fatalf("真实点击纯内联视频抽帧必须打开 4 图灯箱，got=%+v", h.app.MainWindow().Lightbox.Active)
+	if h.app.MainWindow().Lightbox.PeekActive() == nil || len(h.app.MainWindow().Lightbox.PeekActive().Images) != 4 {
+		t.Fatalf("真实点击纯内联视频抽帧必须打开 4 图灯箱，got=%+v", h.app.MainWindow().Lightbox.PeekActive())
 	}
 	if !h.tester.HasText("1 / 4") {
 		t.Fatalf("打开视频抽帧灯箱后应显示多图页码 1 / 4，texts=%q", h.tester.Texts())
@@ -110,23 +109,23 @@ func TestTranscriptInlineVideoFrameClickOpensLightboxAndBubbleThumbRefreshes(t *
 	// 4. 按右箭头切到第 2 帧，再按 Esc 平滑关闭灯箱。
 	h.tester.Key(0, ui.KeyRight)
 	h.tester.Frame()
-	if h.app.MainWindow().Lightbox.Active == nil || h.app.MainWindow().Lightbox.Active.Index != 1 {
-		t.Fatalf("按右箭头应切换到第 2 帧，got=%+v", h.app.MainWindow().Lightbox.Active)
+	if h.app.MainWindow().Lightbox.PeekActive() == nil || h.app.MainWindow().Lightbox.PeekActive().Index != 1 {
+		t.Fatalf("按右箭头应切换到第 2 帧，got=%+v", h.app.MainWindow().Lightbox.PeekActive())
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.tester.Frame()
 	h.tester.Advance(300 * time.Millisecond)
 	h.tester.Frame()
-	if h.app.MainWindow().Lightbox.Active != nil {
+	if h.app.MainWindow().Lightbox.PeekActive() != nil {
 		t.Fatal("按 Esc 后灯箱状态应关闭")
 	}
 
 	// 5. ISS-13：在视频分析会话中连续多次切换深浅主题，验证无卡死且界面响应流畅。
 	startTheme := time.Now()
 	for i := 0; i < 4; i++ {
-		h.app.Prefs.Theme = "dark"
+		h.app.Prefs.SetTheme("dark")
 		if i%2 == 1 {
-			h.app.Prefs.Theme = "light"
+			h.app.Prefs.SetTheme("light")
 		}
 		h.notifyAll()
 		h.tester.Frame()
@@ -151,7 +150,6 @@ func TestTranscriptInlineVideoFrameClickOpensLightboxAndBubbleThumbRefreshes(t *
 	if greenPixels < 200 {
 		t.Fatalf("用户消息气泡应渲染出真实绿色图片缩略图而非灰框占位，greenPixels=%d", greenPixels)
 	}
-	_ = kit.DomainChat
 }
 
 func makeLargeNoisyPNG(t *testing.T, w, h int) []byte {
@@ -177,8 +175,8 @@ func makeLargeNoisyPNG(t *testing.T, w, h int) []byte {
 func TestAsyncLargeImageAttachmentBlocksPrematureSendAndSendsOnceReady(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	h := newHarness(t)
-	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetAutoTitle(state.BoolPtr(false))
+	h.app.Prefs.SetReduceMotion("on")
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
 		return staticEchoModel{reply: "已收到高清大图。"}
@@ -259,7 +257,7 @@ func countTintedPixelsInRect(img *image.RGBA, r ui.Rect, match func(color.RGBA) 
 
 func TestTranscriptThumbnailsRemainVisibleBehindLightboxBackdrop(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.Resize(1600, 860)
 
 	toolAtt, err := deskmedia.SaveImageAttachment(
@@ -363,8 +361,8 @@ func TestTranscriptThumbnailsRemainVisibleBehindLightboxBackdrop(t *testing.T) {
 	h.tester.Frame()
 	h.tester.Advance(200 * time.Millisecond)
 	h.tester.Frame()
-	if h.app.MainWindow().Lightbox.Active == nil || h.app.MainWindow().Lightbox.Active.Scale < 1.8 {
-		t.Fatalf("单击灯箱图片应进入 2× 放大态，got=%+v", h.app.MainWindow().Lightbox.Active)
+	if h.app.MainWindow().Lightbox.PeekActive() == nil || h.app.MainWindow().Lightbox.PeekActive().Scale < 1.8 {
+		t.Fatalf("单击灯箱图片应进入 2× 放大态，got=%+v", h.app.MainWindow().Lightbox.PeekActive())
 	}
 	if zoomed := countTintedPixelsInRect(h.tester.Image(), toolRect, isDimmedOrBrightGreen); zoomed < 1500 {
 		t.Fatalf("灯箱 2× 放大查看时底层原位置缩略图仍须保留在暗幕后，zoomedGreenPixels=%d", zoomed)
@@ -375,7 +373,7 @@ func TestTranscriptThumbnailsRemainVisibleBehindLightboxBackdrop(t *testing.T) {
 	h.tester.Frame()
 	h.tester.Advance(300 * time.Millisecond)
 	h.tester.Frame()
-	if h.app.MainWindow().Lightbox.Active != nil {
+	if h.app.MainWindow().Lightbox.PeekActive() != nil {
 		t.Fatal("点击暗幕后灯箱应关闭")
 	}
 
@@ -394,7 +392,7 @@ func TestTranscriptThumbnailsRemainVisibleBehindLightboxBackdrop(t *testing.T) {
 	h.tester.Frame()
 	h.tester.Advance(360 * time.Millisecond)
 	h.tester.Frame()
-	if h.app.MainWindow().Lightbox.Active == nil {
+	if h.app.MainWindow().Lightbox.PeekActive() == nil {
 		t.Fatal("点击用户气泡图片后应打开灯箱")
 	}
 	if settledBlue := countTintedPixelsInRect(h.tester.Image(), userRect, isDimmedOrBrightBlue); settledBlue < 1500 {

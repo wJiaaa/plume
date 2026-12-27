@@ -25,7 +25,7 @@ func TestChatWorkspaceUIPanelPromoteDeleteGuardAndSettings(t *testing.T) {
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	chatRoot := filepath.Join(t.TempDir(), "workspaces")
-	h.app.Prefs.ChatWorkspaceRoot = chatRoot
+	h.app.Prefs.SetChatWorkspaceRoot(chatRoot)
 	h.settle()
 
 	// 1. 纯欢迎页（未产文件）：顶栏不出现「临时工作区」，无磁盘空目录。
@@ -196,8 +196,7 @@ func TestChatWorkspaceUIPanelPromoteDeleteGuardAndSettings(t *testing.T) {
 		}
 		return []string{nextPick}, nil
 	}
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecGeneral
+	h.app.OpenSettings(state.SecGeneral)
 	h.notifyAll()
 	h.settle()
 
@@ -222,8 +221,8 @@ func TestChatWorkspaceUIPanelPromoteDeleteGuardAndSettings(t *testing.T) {
 		h.tester.Frame()
 		return h.tester.HasText("该目录不可作为聊天临时工作区（请勿选择系统目录、主目录本身或 Plume 数据目录）")
 	})
-	if h.app.Prefs.ChatWorkspaceRoot != chatRoot {
-		t.Fatalf("非法目录不得覆写生效配置：got=%q want=%q", h.app.Prefs.ChatWorkspaceRoot, chatRoot)
+	if h.app.Prefs.ChatWorkspaceRoot() != chatRoot {
+		t.Fatalf("非法目录不得覆写生效配置：got=%q want=%q", h.app.Prefs.ChatWorkspaceRoot(), chatRoot)
 	}
 
 	customRoot := filepath.Join(t.TempDir(), "custom-chat-ws")
@@ -231,13 +230,13 @@ func TestChatWorkspaceUIPanelPromoteDeleteGuardAndSettings(t *testing.T) {
 	btn = findBtn("更改目录")
 	h.tester.ClickAt(ui.Point{X: btn.X + btn.W/2, Y: btn.Y + btn.H/2})
 	h.applyUntil("合法目录应保存为自定义聊天工作区根目录", func() bool {
-		return workspace.SameFilePath(h.app.Prefs.ChatWorkspaceRoot, workspace.Canonical(customRoot))
+		return workspace.SameFilePath(h.app.Prefs.ChatWorkspaceRoot(), workspace.Canonical(customRoot))
 	})
 
 	resetBtn := findBtn("恢复默认")
 	h.tester.ClickAt(ui.Point{X: resetBtn.X + resetBtn.W/2, Y: resetBtn.Y + resetBtn.H/2})
 	h.settle()
-	if h.app.Prefs.ChatWorkspaceRoot != "" {
-		t.Fatalf("点击恢复默认后应清空自定义根目录，got=%q", h.app.Prefs.ChatWorkspaceRoot)
+	if h.app.Prefs.ChatWorkspaceRoot() != "" {
+		t.Fatalf("点击恢复默认后应清空自定义根目录，got=%q", h.app.Prefs.ChatWorkspaceRoot())
 	}
 }

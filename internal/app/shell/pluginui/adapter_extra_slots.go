@@ -25,11 +25,6 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// BuildSettingsBody 渲染全部已启用外部插件的 HTML 设置视图与原生轻设置表单；无声明时零输出。
-func (a *ExternalUIAdapter) BuildSettingsBody(_ locales.Messages) {
-	a.BuildPluginSettingsBody("")
-}
-
 // HasPluginSettings 报告目标外部插件当前是否存在可用的 HTML/原生设置槽位或已发布原生轻设置表单。
 // 若插件仅声明了声明式 native_settings 且挂载已失败或首推宽限到期仍无文档，返回 false 以隐藏不可用配置区。
 func (a *ExternalUIAdapter) HasPluginSettings(pluginID string) bool {
@@ -110,7 +105,7 @@ func (a *ExternalUIAdapter) BuildPluginSettingsBody(pluginID string) {
 			if a.mountNativeView(e, nvCtx) {
 				continue
 			}
-			if a.mountTSXSlot(e, sid, uischema.SlotSettings, sessionID, nil, false) {
+			if a.mountTSXSlot(e, sid, uischema.SlotSettings, sessionID, winID, false, nil, false) {
 				continue
 			}
 			if strings.TrimSpace(e.Origin) == "builtin" {
@@ -613,15 +608,20 @@ func (a *ExternalUIAdapter) compileSessionBadges(accent s.Color) []stateplugins.
 	}
 	var out []stateplugins.SidebarBadge
 	for _, surf := range items {
-		if strings.HasPrefix(surf.Document.ID, "row:") {
+		sm := surf.Document.SessionMark
+		if surf.Document.Disabled || sm == nil || strings.HasPrefix(surf.Document.ID, "row:") {
 			continue
 		}
-		if lbl := firstNonEmptyStr(surf.Document.Badge, surf.Document.Title); lbl != "" {
+		if lbl := strings.TrimSpace(sm.PillText); lbl != "" {
+			var icon *ui.SVG
+			if sm.PillIcon != "" {
+				icon = icons.ByName(sm.PillIcon)
+			}
 			out = append(out, stateplugins.SidebarBadge{
 				Key:     externalSlotKey(surf.Owner, surf.Document.ID),
 				Label:   lbl,
-				Tooltip: surf.Document.Tooltip,
-				Icon:    icons.ByName(surf.Document.Icon),
+				Tooltip: sm.PillTooltip,
+				Icon:    icon,
 				Color:   accent,
 			})
 		}

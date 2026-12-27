@@ -20,26 +20,25 @@ func TestSelectMenuToggleKeyboardAndDismiss(t *testing.T) {
 	picked := "a"
 	tt := ui.NewTester(func() {
 		c := ui.Current()
+		theme.Bind(theme.StaticReader(p))
 		c.Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24)).Children(func() {
-				SelectMenu(SelectMenuSpec{
-					Select: SelectSpec{
-						Key:   "test-sel",
-						Label: "模式选择",
-						Value: func() string { return picked },
-						Width: 180,
-					},
-					Open: openSig,
-					Options: func() []SelectOption {
-						return []SelectOption{
-							{Key: "a", Title: "标准模式", Selected: picked == "a", OnClick: func() { picked = "a" }},
-							{Separator: true},
-							{Key: "dis", Title: "禁用模式", Disabled: true, OnClick: func() { picked = "dis" }},
-							{Key: "b", Title: "极速模式", Selected: picked == "b", OnClick: func() { picked = "b" }},
-						}
-					},
-				})
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24)).Children(func() {
+			SelectMenu(SelectMenuSpec{
+				Select: SelectSpec{
+					Key:   "test-sel",
+					Label: "模式选择",
+					Value: func() string { return picked },
+					Width: 180,
+				},
+				Open: openSig,
+				Options: func() []SelectOption {
+					return []SelectOption{
+						{Key: "a", Title: "标准模式", Selected: picked == "a", OnClick: func() { picked = "a" }},
+						{Separator: true},
+						{Key: "dis", Title: "禁用模式", Disabled: true, OnClick: func() { picked = "dis" }},
+						{Key: "b", Title: "极速模式", Selected: picked == "b", OnClick: func() { picked = "b" }},
+					}
+				},
 			})
 		})
 	}, 420, 320)
@@ -125,73 +124,72 @@ func TestSelectMenuMenuBaseWidthScrollHoverAndExitMotion(t *testing.T) {
 
 		tt := ui.NewTester(func() {
 			c := ui.Current()
+			theme.Bind(theme.StaticReader(p))
 			c.Root().Style(s.Background(p.Shell))
-			theme.With(p, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(10)).Children(func() {
-					SelectMenu(SelectMenuSpec{
-						Select: SelectSpec{
-							Key:   "sel-match",
-							Label: "对齐锚点",
-							Value: func() string { return picked },
-							Width: 180,
-						},
-						Open:      openMatch,
-						MaxHeight: 96,
-						Options: func() []SelectOption {
-							opts := make([]SelectOption, 0, 12)
-							for i := range 10 {
-								id := fmt.Sprintf("opt-%d", i)
-								title := fmt.Sprintf("选项 %02d", i)
-								opts = append(opts, SelectOption{
-									Key:      id,
-									Title:    title,
-									Selected: picked == id,
-									Disabled: i == 1,
-									OnClick:  func() { picked = id },
-								})
-							}
-							return opts
-						},
-					})
-					SelectMenu(SelectMenuSpec{
-						Select: SelectSpec{
-							Key:   "sel-minw",
-							Label: "最小宽度",
-							Value: func() string { return "A" },
-							Width: 120,
-						},
-						Open:     openMinW,
-						MinWidth: 210,
-						Options: func() []SelectOption {
-							return []SelectOption{{Key: "a", Title: "项目 A", Selected: true}}
-						},
-					})
-					SelectMenu(SelectMenuSpec{
-						Select: SelectSpec{
-							Key:   "sel-fixed",
-							Label: "固定宽度",
-							Value: func() string { return "X" },
-							Width: 120,
-						},
-						Open:      openFixed,
-						MenuWidth: 240,
-						Options: func() []SelectOption {
-							return []SelectOption{{Key: "x", Title: "项目 X", Selected: true}}
-						},
-					})
-					SelectMenu(SelectMenuSpec{
-						Select: SelectSpec{
-							Key:      "sel-dis",
-							Label:    "禁用菜单",
-							Value:    func() string { return "不可选" },
-							Width:    140,
-							Disabled: true,
-						},
-						Open: openDis,
-						Options: func() []SelectOption {
-							return []SelectOption{{Key: "d", Title: "禁用项"}}
-						},
-					})
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(10)).Children(func() {
+				SelectMenu(SelectMenuSpec{
+					Select: SelectSpec{
+						Key:   "sel-match",
+						Label: "对齐锚点",
+						Value: func() string { return picked },
+						Width: 180,
+					},
+					Open:      openMatch,
+					MaxHeight: 96,
+					Options: func() []SelectOption {
+						opts := make([]SelectOption, 0, 12)
+						for i := range 10 {
+							id := fmt.Sprintf("opt-%d", i)
+							title := fmt.Sprintf("选项 %02d", i)
+							opts = append(opts, SelectOption{
+								Key:      id,
+								Title:    title,
+								Selected: picked == id,
+								Disabled: i == 1,
+								OnClick:  func() { picked = id },
+							})
+						}
+						return opts
+					},
+				})
+				SelectMenu(SelectMenuSpec{
+					Select: SelectSpec{
+						Key:   "sel-minw",
+						Label: "最小宽度",
+						Value: func() string { return "A" },
+						Width: 120,
+					},
+					Open:     openMinW,
+					MinWidth: 210,
+					Options: func() []SelectOption {
+						return []SelectOption{{Key: "a", Title: "项目 A", Selected: true}}
+					},
+				})
+				SelectMenu(SelectMenuSpec{
+					Select: SelectSpec{
+						Key:   "sel-fixed",
+						Label: "固定宽度",
+						Value: func() string { return "X" },
+						Width: 120,
+					},
+					Open:      openFixed,
+					MenuWidth: 240,
+					Options: func() []SelectOption {
+						return []SelectOption{{Key: "x", Title: "项目 X", Selected: true}}
+					},
+				})
+				SelectMenu(SelectMenuSpec{
+					Select: SelectSpec{
+						Key:      "sel-dis",
+						Label:    "禁用菜单",
+						Value:    func() string { return "不可选" },
+						Width:    140,
+						Disabled: true,
+					},
+					Open: openDis,
+					Options: func() []SelectOption {
+						return []SelectOption{{Key: "d", Title: "禁用项"}}
+					},
 				})
 			})
 		}, 480, 360)
@@ -291,24 +289,23 @@ func TestSelectMenuMenuBaseWidthScrollHoverAndExitMotion(t *testing.T) {
 		openSig := ui.NewSignal(false)
 		tt := ui.NewTester(func() {
 			c := ui.Current()
+			theme.Bind(theme.StaticReader(p))
 			c.Root().Style(s.Background(p.Shell))
-			theme.With(p, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20)).Children(func() {
-					SelectMenu(SelectMenuSpec{
-						Select: SelectSpec{
-							Key:   "sel-anim",
-							Label: "动效选择",
-							Value: func() string { return "默认" },
-							Width: 160,
-						},
-						Open: openSig,
-						Options: func() []SelectOption {
-							return []SelectOption{
-								{Key: "a", Title: "默认", Selected: true},
-								{Key: "b", Title: "柔和"},
-							}
-						},
-					})
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20)).Children(func() {
+				SelectMenu(SelectMenuSpec{
+					Select: SelectSpec{
+						Key:   "sel-anim",
+						Label: "动效选择",
+						Value: func() string { return "默认" },
+						Width: 160,
+					},
+					Open: openSig,
+					Options: func() []SelectOption {
+						return []SelectOption{
+							{Key: "a", Title: "默认", Selected: true},
+							{Key: "b", Title: "柔和"},
+						}
+					},
 				})
 			})
 		}, 360, 260)

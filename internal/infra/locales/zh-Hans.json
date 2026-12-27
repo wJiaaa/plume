@@ -14,7 +14,6 @@
   "menuWindow": "窗口",
   "trayNoSessions": "还没有会话",
   "trayNewSessionFallback": "新会话",
-  "trayToggleWindow": "显示 / 隐藏 Plume",
   "trayRecentSessions": "最近会话",
   "trayCheckUpdates": "检查更新…",
   "trayLaunchAtLogin": "开机时启动",
@@ -48,7 +47,7 @@
   "settingsContrastTitle": "界面对比度",
   "settingsContrastDetail": "调整侧栏、分隔线与浮层的层级反差",
   "settingsVibrancyTitle": "窗口毛玻璃",
-  "settingsVibrancyDetail": "主窗口的侧栏和四周透出 macOS 的窗口材质，关掉后用不透明的主题色",
+  "settingsVibrancyDetail": "主窗口的侧栏和四周透出系统的窗口材质，关掉后用不透明的主题色",
   "settingsAppearanceTypographyGroup": "排版与代码",
   "settingsFontSizeTitle": "界面字号",
   "settingsFontSizeDetail": "对话正文和输入框基准字号（px）",
@@ -411,19 +410,6 @@
   "commonCopy": "复制",
   "commonCopied": "已复制",
   "commonSelectAll": "全选",
-  "chatVersionPrev": "上一版回答",
-  "chatVersionNext": "下一版回答",
-  "chatVersionStatus": "第 {current} 版，共 {total} 版",
-  "@chatVersionStatus": {
-    "placeholders": {
-      "current": {
-        "type": "int"
-      },
-      "total": {
-        "type": "int"
-      }
-    }
-  },
   "commonClearSearch": "清空搜索",
   "commonRemove": "移除",
   "commonAdd": "添加",
@@ -3338,6 +3324,8 @@
   },
   "settingsStoragePurgeRangeNone": "所选日期区间内没有可清理的会话",
   "mdContextCopiedLinkToast": "已复制链接",
+  "mdContextOpenSession": "打开会话",
+  "mdContextOpenSessionSplit": "在右侧分屏打开",
   "markdownDetailsDefaultSummary": "详情",
   "mediaSeekSliderLabel": "播放进度",
   "settingsStorageDatePreset": "近 {days} 天",

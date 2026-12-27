@@ -84,7 +84,7 @@ merge-parity: ## 推送/合并前体检（检测既有测试删改、默认偏�
 	bash scripts/ci/check-merge-parity.sh
 
 snapshots: ## 5 秒无头渲染 8 张核心界面状态并合成 build/visual-snapshots/overview.png 总览拼图
-	PLUME_WRITE_SNAPSHOTS="$(CURDIR)/build/visual-snapshots" CGO_ENABLED=0 go test -trimpath=false -count=1 -run '^TestGenerateVisualSnapshots$$' ./internal/app/shell
+	PLUME_WRITE_SNAPSHOTS="$(CURDIR)/build/visual-snapshots" CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test -trimpath=false -count=1 -run '^TestGenerateVisualSnapshots$$' ./internal/app/shell
 
 install-hooks: ## 安装可选本地轻量 pre-push 钩子（推送前自动跑 check-fast 与 merge-parity）
 	bash scripts/ci/install-hooks.sh

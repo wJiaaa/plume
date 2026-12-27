@@ -34,13 +34,11 @@ func TestDraftAdoptConflictIdempotenceAndSendRejection(t *testing.T) {
 		tc.AdoptDraftPanel = func(string) { panelAdopts++ }
 		tc.OnSessionOpened = func(string) { openedCount++ }
 
-		view := &state.SessionView{
-			Queue: []session.QueueItem{
-				{ID: "q-s1", Text: "steer-item", Steered: true},
-				{ID: "q-n1", Text: "normal-item"},
-			},
+		view := a.CreateDraftView()
+		view.Queue = []session.QueueItem{
+			{ID: "q-s1", Text: "steer-item", Steered: true},
+			{ID: "q-n1", Text: "normal-item"},
 		}
-		a.Draft = view
 
 		if !tc.AdoptDraft(view, sum) {
 			t.Fatal("首次 AdoptDraft 应成功")
@@ -68,8 +66,7 @@ func TestDraftAdoptConflictIdempotenceAndSendRejection(t *testing.T) {
 		}
 		otherLive := &state.SessionView{Id: ownedSum.ID}
 		a.AttachSessionView(ownedSum.ID, otherLive)
-		draftView := &state.SessionView{}
-		a.Draft = draftView
+		draftView := a.CreateDraftView()
 
 		// 1. 目标 ID 已归属另一活视图：拒绝且不改任一视图，且绝不误删对方的数据库记录。
 		if tc.AdoptDraft(draftView, ownedSum) {
@@ -108,10 +105,9 @@ func TestDraftAdoptConflictIdempotenceAndSendRejection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		draftView := &state.SessionView{}
-		a.Draft = draftView
-		a.History = []string{"", "s-other"}
-		a.HistoryIdx = 1
+		draftView := a.CreateDraftView()
+		a.PushHistory("")
+		a.PushHistory("s-other")
 		a.CommitActiveSession("s-other")
 		a.ActivePane().SessionID = "s-other"
 
@@ -124,12 +120,12 @@ func TestDraftAdoptConflictIdempotenceAndSendRejection(t *testing.T) {
 		if !tc.AdoptDraft(draftView, sum) {
 			t.Fatal("切窗后原草稿仍应完成转正")
 		}
-		if a.CurrentID != "s-other" || a.History[1] != "s-other" || a.History[0] != "" {
-			t.Fatalf("已切走后转正不得覆盖当前会话或历史槽: cur=%q history=%v", a.CurrentID, a.History)
+		if hist, _ := a.HistorySnapshot(); a.CurrentID != "s-other" || hist[1] != "s-other" || hist[0] != "" {
+			t.Fatalf("已切走后转正不得覆盖当前会话或历史槽: cur=%q history=%v", a.CurrentID, hist)
 		}
-		if a.Views[sum.ID] != draftView || a.Draft != nil || panelAdopts != 1 {
+		if a.Views[sum.ID] != draftView || a.DraftView() != nil || panelAdopts != 1 {
 			t.Fatalf("切窗后转正应登记视图并过继草稿面板: inMap=%v draftNil=%v panels=%d",
-				a.Views[sum.ID] == draftView, a.Draft == nil, panelAdopts)
+				a.Views[sum.ID] == draftView, a.DraftView() == nil, panelAdopts)
 		}
 	})
 
@@ -137,8 +133,7 @@ func TestDraftAdoptConflictIdempotenceAndSendRejection(t *testing.T) {
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, newMockEngineRunner())
 		tc.draftAdoptTimeout = 30 * time.Millisecond
 
-		view := &state.SessionView{}
-		a.Draft = view
+		view := a.CreateDraftView()
 		a.CurrentID = ""
 		if !tc.StartTurn(view, "孤儿删除失败回归", nil, false, engModel) {
 			t.Fatal("StartTurn 应启动")
@@ -451,8 +446,8 @@ func TestDraftQueueWriterRejectedKeepsDraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	view := &state.SessionView{Queue: []session.QueueItem{{ID: "first", Steered: true, Text: "先插话"}, {ID: "last", Text: "下一条"}}}
-	a.Draft = view
+	view := a.CreateDraftView()
+	view.Queue = []session.QueueItem{{ID: "first", Steered: true, Text: "先插话"}, {ID: "last", Text: "下一条"}}
 	a.Composer.DraftModelID = "draft/model"
 	a.AgentRuntime.Workflow.PlanDraftMode = true
 	adoptedPanels := 0
@@ -462,10 +457,10 @@ func TestDraftQueueWriterRejectedKeepsDraft(t *testing.T) {
 	waitTurnsExited(t, a.RT)
 	_, _, steered := a.RT.Agent.DeliveryBus().PeekSteered(sum.ID)
 	_, exists := a.FindSession(sum.ID)
-	if adopted || exists || a.Views[sum.ID] != nil || steered || adoptedPanels != 0 || a.CurrentID != "" || a.History[0] != "" {
+	if hist, _ := a.HistorySnapshot(); adopted || exists || a.Views[sum.ID] != nil || steered || adoptedPanels != 0 || a.CurrentID != "" || hist[0] != "" {
 		t.Fatalf("写队列拒收时发布了正式会话：adopted=%v exists=%v steered=%v panels=%d", adopted, exists, steered, adoptedPanels)
 	}
-	if a.Draft != view || view.Id != "" || view.Disposed || len(view.Queue) != 2 || !view.Queue[0].Steered || view.Queue[1].ID != "last" || a.Composer.DraftModelID != "draft/model" || !a.AgentRuntime.Workflow.PlanDraftMode || a.AgentRuntime.Workflow.PlanModeBySess[sum.ID] {
+	if a.DraftView() != view || view.Id != "" || view.Disposed || len(view.Queue) != 2 || !view.Queue[0].Steered || view.Queue[1].ID != "last" || a.Composer.DraftModelID != "draft/model" || !a.AgentRuntime.Workflow.PlanDraftMode || a.AgentRuntime.Workflow.PlanModeBySess[sum.ID] {
 		t.Fatal("拒收后应保留原草稿、队列、模型和计划模式")
 	}
 	if _, err := store.Get(ctx, sum.ID); !errors.Is(err, session.ErrSessionNotFound) {
@@ -545,7 +540,7 @@ func TestFirstTurnDraftQueueRejectionAfterListReload(t *testing.T) {
 	adopt()
 	waitTurnsExited(t, a.RT)
 	drainUpdates(updates)
-	if runs.Load() != 0 || view.Cancel != nil || !view.Messages[1].Stopped || a.Draft != view || view.Id != "" || len(view.Queue) != 1 || view.Queue[0].Text != "待发" {
+	if runs.Load() != 0 || view.Cancel != nil || !view.Messages[1].Stopped || a.DraftView() != view || view.Id != "" || len(view.Queue) != 1 || view.Queue[0].Text != "待发" {
 		t.Fatal("接管拒收后必须停止首轮并保留未发草稿")
 	}
 	if _, ok := a.FindSession(rows[0].ID); ok {

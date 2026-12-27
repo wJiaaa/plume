@@ -37,19 +37,11 @@ type (
 	Color            = syntax.Color
 	HeadingStyle     = syntax.HeadingStyle
 	Reveal           = syntax.Reveal
-	RevealUnit       = syntax.RevealUnit
 	StreamEffectKind = syntax.StreamEffectKind
 	StreamUnitKind   = syntax.StreamUnitKind
-	SoftEdgeParams   = syntax.SoftEdgeParams
-	DecodeParams     = syntax.DecodeParams
-	PixelTrailParams = syntax.PixelTrailParams
-	BlurInParams     = syntax.BlurInParams
-	RiseParams       = syntax.RiseParams
 	StreamTextConfig = syntax.StreamTextConfig
 	InlineObject     = syntax.InlineObject
 	InlineToken      = syntax.InlineToken
-	HTMLAlign        = syntax.HTMLAlign
-	HTMLContainer    = syntax.HTMLContainer
 	HTMLDetails      = syntax.HTMLDetails
 	revealState      = syntax.RevealState
 	revealMark       = syntax.RevealMark
@@ -57,7 +49,6 @@ type (
 	piece            = spans.Piece
 	spanStyle        = spans.Style
 	spanBuilder      = spans.Builder
-	runMark          = spans.RunMark
 	mathObject       = spans.MathObject
 )
 
@@ -81,7 +72,6 @@ const (
 	StreamWaitRose         = syntax.StreamWaitRose
 	StreamWaitOrbit        = syntax.StreamWaitOrbit
 	StreamWaitPulse        = syntax.StreamWaitPulse
-	HTMLAlignNone          = syntax.HTMLAlignNone
 	HTMLAlignLeft          = syntax.HTMLAlignLeft
 	HTMLAlignCenter        = syntax.HTMLAlignCenter
 	HTMLAlignRight         = syntax.HTMLAlignRight
@@ -90,7 +80,6 @@ const (
 
 var (
 	DefaultTheme            = syntax.DefaultTheme
-	DefaultReveal           = syntax.DefaultReveal
 	AllStreamEffects        = syntax.AllStreamEffects
 	AllStreamUnits          = syntax.AllStreamUnits
 	AllStreamWaitIndicators = syntax.AllStreamWaitIndicators
@@ -100,7 +89,6 @@ var (
 	DefaultBlurInParams     = syntax.DefaultBlurInParams
 	DefaultRiseParams       = syntax.DefaultRiseParams
 	DefaultStreamTextConfig = syntax.DefaultStreamTextConfig
-	NormalizeStreamEffect   = syntax.NormalizeStreamEffect
 	NormalizeWaitIndicator  = syntax.NormalizeWaitIndicator
 	ParseHTMLContainer      = syntax.ParseHTMLContainer
 	ParseHTMLDetails        = syntax.ParseHTMLDetails
@@ -114,13 +102,10 @@ var (
 	alertIcon          = syntax.AlertIcon
 	codeLanguage       = syntax.CodeLanguage
 	linePad            = syntax.LinePad
-	isEscapable        = syntax.IsEscapable
 	isAlnum            = syntax.IsAlnum
 	completeStreamTail = tail.CompleteStreamTail
 	codeStart          = spans.CodeStart
-	itoa               = spans.Itoa
 	imagesOnly         = spans.ImagesOnly
-	stripEmoji         = spans.StripEmoji
 	appendCodeSpan     = spans.AppendCodeSpan
 	chunkFading        = spans.ChunkFading
 )

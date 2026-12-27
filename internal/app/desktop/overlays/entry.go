@@ -142,7 +142,7 @@ type PluginSlotsHost struct {
 	PluginSnapshotVersion        func() uint64
 	PluginPanelSpecs             func(locales.Messages) []stateplugins.PluginPanelSpec
 	EnvironmentSections          func(stateplugins.EnvironmentSectionReq, locales.Messages) []envview.SectionSnapshot
-	CmdKEntries                  func(sessionID string, m locales.Messages) []stateplugins.PluginCmdKEntry
+	CmdKEntries                  func(sessionID string) []stateplugins.PluginCmdKEntry
 	UninstalledMarketCmdKEntries func(m locales.Messages) []stateplugins.PluginCmdKEntry
 	OnCmdKOpened                 func()
 	RailPages                    func(locales.Messages) []stateplugins.RailPageSpec
@@ -227,7 +227,7 @@ func CmdKEntries(a *state.App, h *Host, m locales.Messages, query string) []CmdK
 
 // NotificationEntries 汇总当前会话、子会话归并与插件贡献的活动栏通知条目。
 func NotificationEntries(a *state.App, h *Host, m locales.Messages) []NotificationEntry {
-	return newView(a, h).notificationEntries(m)
+	return newView(a, h).notificationEntries(m, theme.Compute(false, theme.AccentBlue, 0.5))
 }
 
 // OpenSingleMarkdownImageLightbox 打开单张工作区/文档图片灯箱，自动识别当前窗口的独立窗格归属。
@@ -269,10 +269,9 @@ func UnreadNotificationCount(a *state.App, h *Host) int {
 
 // BindPanelPopoutPaneID 将独立面板窗的归属窗格 ID 绑定到当前渲染窗口上下文，供弹出预览面板内的图片灯箱识别所属独立窗。
 func BindPanelPopoutPaneID(paneID string) {
-	if c := currentUIContextSafe(); c != nil {
-		panelPopoutByCtx.Store(c, paneID)
-		ui.OnCleanup(func() { panelPopoutByCtx.Delete(c) })
-	}
+	c := ui.Current()
+	panelPopoutByCtx.Store(c, paneID)
+	ui.OnCleanup(func() { panelPopoutByCtx.Delete(c) })
 }
 
 // WindowOverlayPaneID 返回当前渲染窗口的独立窗格 ID（同时支持独立会话窗与独立面板窗），主窗口返回空串。
@@ -282,19 +281,16 @@ func WindowOverlayPaneID(a *state.App) string {
 			return id
 		}
 	}
-	if c := currentUIContextSafe(); c != nil {
-		if v, ok := panelPopoutByCtx.Load(c); ok {
-			if id, ok := v.(string); ok {
-				return id
-			}
+	if v, ok := panelPopoutByCtx.Load(ui.Current()); ok {
+		if id, ok := v.(string); ok {
+			return id
 		}
 	}
 	return ""
 }
 
-// BuildPanelWindowLightbox 在独立面板窗内渲染归属该窗口作用域的全屏图片灯箱，并保留常驻 Overlay 节点以确保退场动画完整。
+// BuildPanelWindowLightbox 在独立面板窗内渲染归属该窗口作用域的全屏图片灯箱。
 func BuildPanelWindowLightbox(a *state.App, h *Host, win *state.WindowScope, paneID string) {
-	ui.Overlay(func() {})
 	if a == nil || paneID == "" {
 		return
 	}

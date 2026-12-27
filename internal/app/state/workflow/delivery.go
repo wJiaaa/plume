@@ -3,6 +3,7 @@ package workflow
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -11,6 +12,24 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/filechanges"
 )
+
+// DiffDocument 保存一对可被多个窗格 *editor.DiffState 并发共享的底层文档缓冲区。
+// 各窗格挂载时各自创建独占的 *editor.DiffState 引用同一对 Old/New，独立管理滚动、选区、光标、标注与布局。
+type DiffDocument struct {
+	Old *editor.Buffer
+	New *editor.Buffer
+}
+
+// NewDiffDocument 根据文件路径与旧/新文本构造共享双侧缓冲区，并按文件名后缀绑定语法高亮语言。
+func NewDiffDocument(filePath, oldText, newText string) *DiffDocument {
+	oldBuf := editor.NewBuffer(oldText)
+	newBuf := editor.NewBuffer(newText)
+	if lang := editor.LanguageFor(filepath.Base(filePath)); lang != nil {
+		oldBuf.SetLanguage(lang)
+		newBuf.SetLanguage(lang)
+	}
+	return &DiffDocument{Old: oldBuf, New: newBuf}
+}
 
 // ReviewImageDiff 缓存交付审核与悬停预览中单个图片变更的解码位图与尺寸信息。
 type ReviewImageDiff struct {
@@ -36,7 +55,7 @@ type DeliveryEntry struct {
 	PreviewPath        string
 	PreviewFocus       bool
 	DismissedFocusPath string
-	PreviewDiff        *editor.DiffState
+	PreviewDiffDoc     *DiffDocument
 	PreviewImages      map[string]*ReviewImageDiff
 	RowHandles         map[string]*ui.Element
 }
@@ -76,6 +95,7 @@ type DeliveryCache struct {
 	Entries   map[string]*DeliveryEntry
 	Prewarmed map[string]*PrewarmedDelivery
 	Revision  int
+	revSig    *ui.Signal[uint64]
 }
 
 // NewDeliveryCache 创建交付卡缓存。
@@ -157,10 +177,25 @@ func (c *DeliveryCache) CleanupSession(sessionID, uiKey string) {
 	}
 }
 
-// Bump 推进缓存版本号，促使所有交付卡重新核查磁盘撤销资格。
+// WatchRev 响应式订阅交付卡缓存版本号信号，供所有交付卡即时感知磁盘状态变化与撤销资格更新。
+func (c *DeliveryCache) WatchRev() uint64 {
+	if c == nil {
+		return 0
+	}
+	if c.revSig == nil {
+		c.revSig = ui.NewSignal(uint64(c.Revision))
+	}
+	return c.revSig.Get()
+}
+
+// Bump 推进缓存版本号并唤醒原生信号，促使所有交付卡重新核查磁盘撤销资格。
 func (c *DeliveryCache) Bump() {
-	if c != nil {
-		c.Revision++
+	if c == nil {
+		return
+	}
+	c.Revision++
+	if c.revSig != nil {
+		c.revSig.Set(uint64(c.Revision))
 	}
 }
 
@@ -185,7 +220,7 @@ type ReviewPanelState struct {
 	TurnKey    string
 	Summary    filechanges.Summary
 	OpenFiles  map[string]bool
-	DiffStates map[string]*editor.DiffState
+	DiffDocs   map[string]*DiffDocument
 	ImageDiffs map[string]*ReviewImageDiff
 	Scroll     *ui.ScrollState
 	Undoing    bool

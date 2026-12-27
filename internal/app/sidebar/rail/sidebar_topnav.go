@@ -11,15 +11,15 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
 var (
-	topNavCapsuleSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.14}, NonMotion: true}
+	topNavCapsuleSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.14}}
 	topNavColorAnim     = ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}
 )
 
@@ -77,7 +77,7 @@ func (a *view) buildSidebarTopNavBar(r ui.Reader[theme.Palette], keyPrefix strin
 	st := &a.app.SessionList.Shortcuts
 
 	// 因为顶栏导航标签集合与字体在常规会话切换/插件刷新期间极少变化，
-	// 在 UI 线程局部缓存整形宽度（有界 64 项、零锁）可避免每次 DomainSidebar/DomainPlugins 通知重复触发 CoreText 整形。
+	// 在 UI 线程局部缓存整形宽度（有界 64 项、零锁）可避免每次快捷导航或插件目录刷新重复触发 CoreText 整形。
 	labelWidthCache := map[topNavWidthKey]float32{}
 	measureLabel := func(title string, font ui.Font) float32 {
 		key := topNavWidthKey{title: title, font: font}
@@ -94,9 +94,12 @@ func (a *view) buildSidebarTopNavBar(r ui.Reader[theme.Palette], keyPrefix strin
 
 	var prevSnap *topNavSnap
 	snapMemo := ui.NewMemo(func() *topNavSnap {
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		_ = a.app.WatchStageNav()
+		_ = a.app.SidebarSignals().WatchShortcuts()
+		_ = a.app.Settings.WatchOpen()
+		ps := a.app.PluginsSignals()
+		// 因为 SetSlotBadge 仅经 OnInvalidate 推进 UIMount 而不推 Catalog，所以同时订阅以实时更新导航角标。
+		_, _ = ps.WatchCatalog(), ps.WatchUIMount()
 		w := float32(0)
 		if availW != nil {
 			w = availW()
@@ -150,7 +153,7 @@ func (a *view) buildTopNavCapsuleItem(
 	activeFn := func() bool { return snapMemo.Get().displayActiveID == itemID }
 	canDragFn := func() bool { return snapMemo.Get().canDragAny && !initItem.Locked }
 	isDragging := func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.SidebarSignals().WatchDrag()
 		return st.TopNavDrag.Started
 	}
 
@@ -158,7 +161,7 @@ func (a *view) buildTopNavCapsuleItem(
 		return canDragFn() && isDragging() && st.TopNavDrag.To == idx && st.TopNavDrag.From > idx
 	}, func() { drawTopNavVerticalDropLine(keyPrefix+"tn-drop-before-"+itemID, r) })
 
-	expand := anim.AnimateToOrJump(func() float32 {
+	expand := theme.AnimateToOrJump(func() float32 {
 		if activeFn() {
 			return 1
 		}
@@ -254,7 +257,7 @@ func (a *view) buildTopNavCapsuleItem(
 						s.Width(16), s.Height(16), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center),
 						s.TextColor(iconFgAnim.Get),
 					).Children(func() {
-						kit.AnimatedIcon(itemKey+"-ic", initItem.Icon, 15.5, s.Color{}, func() bool {
+						action.AnimatedIcon(itemKey+"-ic", initItem.Icon, 15.5, s.Color{}, func() bool {
 							return hoveredSig.Get() && !isDragging()
 						})
 					})
@@ -343,7 +346,8 @@ func (a *view) buildTopNavMoreButton(r ui.Reader[theme.Palette], keyPrefix strin
 	btnKey, radius := keyPrefix+"topnav-more", topNavItemHeight/2
 
 	moreState := func() (activeTitle string, badgeSum int, active bool) {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.WatchStageNav()
+		_ = a.app.SidebarSignals().WatchShortcuts()
 		activeTitle, badgeSum = overflowHasActiveAndBadge(snapMemo.Get().overflow, a.isTopNavItemActive)
 		return activeTitle, badgeSum, activeTitle != "" || st.TopMoreOpen
 	}
@@ -382,7 +386,7 @@ func (a *view) buildTopNavMoreButton(r ui.Reader[theme.Palette], keyPrefix strin
 				}),
 			},
 		})
-		btn.Children(func() { kit.AnimatedIconGroup(btnKey+"-ic", icons.MoreHorizontal, 15.5, s.Color{}) })
+		btn.Children(func() { action.AnimatedIconGroup(btnKey+"-ic", icons.MoreHorizontal, 15.5, s.Color{}) })
 		btn.OnPointer(func(ev ui.PointerEvent) {
 			if ev.Kind == ui.PointerPress && ev.Button == 1 {
 				a.openTopNavContextMenu(shell, "", "")

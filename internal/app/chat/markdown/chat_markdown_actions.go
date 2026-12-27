@@ -17,10 +17,6 @@ import (
 	"plume/internal/ui/engines/markdown"
 )
 
-func activeUICtx(captured *ui.Context) *ui.Context {
-	return captured
-}
-
 func (a *view) openMarkdownFileFor(ref state.WorkspaceFileRef, fromPopout bool) {
 	canon := workspace.Canonical(ref.AbsPath)
 	if workspace.IsSecretPath(canon) || workspace.IsDataDirPath(a.app.DataDir, canon) {
@@ -86,7 +82,7 @@ func (a *view) buildMarkdownFileMenu(menu *ui.Menu, ref state.WorkspaceFileRef, 
 			addDefault := func(parent *ui.Menu) {
 				parent.Item(defaultLabel).OnClick(func() { a.app.OpenLocalPath(ref.AbsPath) })
 			}
-			if !filelink.BuildEditorMenu(menu, ref, msgs, a.app.Prefs.PreferredEditor, a.app.PushToast, addDefault) {
+			if !filelink.BuildEditorMenu(menu, ref, msgs, ui.Untrack(a.app.Prefs.PreferredEditor), a.app.PushToast, addDefault) {
 				addDefault(menu)
 			}
 		}
@@ -115,15 +111,16 @@ func markdownChoiceLabel(ref state.WorkspaceFileRef, choice state.WorkspacePathM
 }
 
 func (a *view) copyMarkdownText(ctx *ui.Context, text string, msgs locales.Messages) {
-	if c := activeUICtx(ctx); c != nil {
-		c.WriteClipboard(text)
+	if ctx != nil {
+		ctx.WriteClipboard(text)
 	}
 	a.app.PushToast(ui.Toast{Title: msgs.SettingsModelsCopiedPathToast(), Type: "success"})
 }
 
-// bindMarkdownLinkHandlers 按值捕获当次绑定的 cwd/sessionID/msgs/ctx 挂接 OnLink 与 LinkMenu，
-// 防止延迟触发的右键菜单或链接点击读到被其他消息/分屏覆写的共享字段。
-func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, paneID string, msgs locales.Messages, fallbackCtx *ui.Context) {
+// bindMarkdownLinkHandlers 在构建期捕获当前窗口上下文及当次绑定的 cwd/sessionID/readMsgs 挂接 OnLink 与 LinkMenu，
+// 防止延迟触发的右键菜单或链接点击读到被其他消息/分屏覆写的共享字段，并在回调触发时实时读取当前语言包。
+func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, paneID string, readMsgs func() locales.Messages) {
+	ctx := ui.Current()
 	popoutPaneID := ""
 	if a.app.IsPopoutPaneID(paneID) {
 		popoutPaneID = paneID
@@ -142,7 +139,9 @@ func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, 
 		return a.app.CurrentWindow()
 	}
 	opts.OnLink = func(dest string) {
-		ctx := activeUICtx(fallbackCtx)
+		if a.handleSessionLinkClick(dest, ctx, fromPopout) {
+			return
+		}
 		if clean := strings.TrimSpace(dest); strings.HasPrefix(clean, "media://") {
 			if a.host.OpenMediaRef != nil {
 				a.host.OpenMediaRef(sessionID, targetPaneID, clean)
@@ -153,13 +152,12 @@ func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, 
 			filelink.HandleMarkdownLinkClickFor(a.app, a.host.FileLink, dest, cwd, sessionID)
 			if fromPopout {
 				curWin := a.app.CurrentWindow()
-				if curWin.FileCandidates != nil {
-					curWin.FileCandidates.PaneID = popoutPaneID
+				if fc := curWin.PeekFileCandidates(); fc != nil {
+					fc.PaneID = popoutPaneID
 					if targetWin := resolveWin(); targetWin != nil && targetWin != curWin {
-						targetWin.FileCandidates = curWin.FileCandidates
-						curWin.FileCandidates = nil
+						targetWin.SetFileCandidates(fc)
+						curWin.SetFileCandidates(nil)
 					}
-					a.app.Signals.Notify(kit.DomainOverlays)
 				}
 			}
 			return
@@ -178,15 +176,15 @@ func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, 
 				if safe := filelink.FilterSafeCandidatePaths(a.app, cands); len(safe) > 0 {
 					win := resolveWin()
 					win.CloseTransientPopovers()
-					win.FileCandidates = &state.FileCandidatesMenuState{
+					win.SetFileCandidates(&state.FileCandidatesMenuState{
 						PaneID:     popoutPaneID,
 						Raw:        ref.Written,
 						Line:       ref.Line,
 						Candidates: safe,
-					}
-					a.app.Signals.Notify(kit.DomainOverlays)
+					})
 					return
 				}
+				msgs := ui.Untrack(readMsgs)
 				a.app.PushToast(ui.Toast{Title: fmt.Sprintf("%s（%d）", msgs.MdContextOpenInFiles(), len(ref.Choices)), Type: "warning"})
 				return
 			}
@@ -206,7 +204,10 @@ func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, 
 		}
 	}
 	opts.LinkMenu = func(m *ui.Menu, dest string) {
-		ctx := activeUICtx(fallbackCtx)
+		msgs := ui.Untrack(readMsgs)
+		if a.buildSessionLinkMenu(m, dest, msgs, fromPopout) {
+			return
+		}
 		if clean := strings.TrimSpace(dest); strings.HasPrefix(clean, "media://") {
 			if a.host.OpenMediaRef != nil {
 				m.Item(msgs.ImgGenMenuView()).OnClick(func() {

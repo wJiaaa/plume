@@ -14,7 +14,6 @@ import (
 	panelgit "plume/internal/app/panel/git"
 	panelpreview "plume/internal/app/panel/preview"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 )
 
@@ -89,16 +88,13 @@ func TestLocaleSwitchWithCodePreviewUpdatesContextMenuWithoutRemount(t *testing.
 	}
 	editorPt := ui.Point{X: panelRect.X + panelRect.W*0.5, Y: panelRect.Y + panelRect.H*0.5}
 	// 打开设置弹窗，确保语言切换时已展开浮层不会被整窗重载冲掉。
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecGeneral
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.OpenSettings(state.SecGeneral)
 	h.settle()
 
 	rootBefore := h.viewRuns
 
 	// 关闭设置以便直接右键命中右侧编辑器，先验证中文态菜单，再在弹窗打开状态下切语言。
-	h.app.Settings.SettingsOpen = false
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.CloseSettings()
 	h.settle()
 
 	readDrawnMenu := func() []string {
@@ -120,8 +116,7 @@ func TestLocaleSwitchWithCodePreviewUpdatesContextMenuWithoutRemount(t *testing.
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
 
-	h.app.Settings.SettingsOpen = true
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.OpenSettings("")
 	h.settle()
 
 	h.tester.SetLocale("en")
@@ -133,8 +128,7 @@ func TestLocaleSwitchWithCodePreviewUpdatesContextMenuWithoutRemount(t *testing.
 		t.Fatalf("设置弹窗切英文后未原地更新文案")
 	}
 
-	h.app.Settings.SettingsOpen = false
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.CloseSettings()
 	h.settle()
 	panelRect = h.panelRect()
 	if panelRect.W <= 0 || panelRect.H <= 0 {

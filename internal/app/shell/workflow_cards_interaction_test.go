@@ -34,7 +34,7 @@ func TestChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 
 	userChoiceMD := "```choices\n{\"question\":\"用户气泡不应渲染\",\"options\":[{\"label\":\"不应出现A\",\"send\":\"xa\"},{\"label\":\"不应出现B\",\"send\":\"xb\"}]}\n```"
 	asstChoicesMD := "卡一：\n```choices\n{\"question\":\"问题一\",\"options\":[{\"label\":\"选项甲一\",\"send\":\"甲一\"},{\"label\":\"选项甲二\",\"send\":\"甲二\"}]}\n```\n\n卡二：\n```choices\n{\"question\":\"问题二\",\"options\":[{\"label\":\"选项乙一\",\"send\":\"乙一\"},{\"label\":\"选项乙二\",\"send\":\"乙二\"}]}\n```"
@@ -46,9 +46,11 @@ func TestChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 			{Id: 2, Seq: 1, Mine: false, Text: asstChoicesMD, Done: true},
 		},
 	}
-	h.app.Views[sess.ID] = view
-	h.app.CurrentID = sess.ID
-	h.app.Signals.Notify()
+	attachTestSessionView(&h.app.App, sess.ID, view)
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 
 	texts := h.tester.Texts()
@@ -133,10 +135,11 @@ func TestHumanCardFocusGuardAndCollapsedEscape(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create s2: %v", err)
 	}
-	h.app.Sessions = []session.Summary{s1, s2}
-	h.app.Views[s1.ID] = &state.SessionView{Id: s1.ID}
-	h.app.Views[s2.ID] = &state.SessionView{Id: s2.ID}
-	h.app.CurrentID = s1.ID
+	h.app.ReplaceSessionList([]session.Summary{s1, s2})
+	attachTestSessionView(&h.app.App, s1.ID, &state.SessionView{Id: s1.ID})
+	attachTestSessionView(&h.app.App, s2.ID, &state.SessionView{Id: s2.ID})
+	h.app.CommitActiveSession(s1.ID)
+	h.app.SyncStageNav()
 
 	respCh := make(chan workflow.HumanResponse, 1)
 	h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
@@ -161,7 +164,9 @@ func TestHumanCardFocusGuardAndCollapsedEscape(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
-	h.app.Signals.Notify()
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 
 	// 会话隔离检查：s1 有问答卡，s2 无待响应请求。
@@ -205,10 +210,12 @@ func TestPlanAutoOpenHandoffModelAndCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = []session.Summary{sess}
-	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID}
-	h.app.CurrentID = sess.ID
-	h.app.Signals.Notify()
+	h.app.ReplaceSessionList([]session.Summary{sess})
+	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{Id: sess.ID})
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 
 	// 1. BuildHumanRequester 收到 HumanKindPlan 时应入队并载入 UnifiedPlanManager Draft，绝不自动弹出右侧计划面板（#010-D），并在 ctx 取消后自动清理。
@@ -289,12 +296,10 @@ func TestPlanAutoOpenHandoffModelAndCleanup(t *testing.T) {
 	h.app.AgentRuntime.Workflow.EnsureInit()
 	h.app.AgentRuntime.Workflow.TodoOpen[sess.ID] = true
 	h.app.AgentRuntime.Workflow.TodoCache[sess.ID] = statewf.TodoCacheEntry{Signature: "sig"}
-	h.app.AgentRuntime.Workflow.ApprovedPlansCache[sess.ID] = statewf.ApprovedPlansCacheEntry{Signature: "sig"}
 	h.app.AgentRuntime.Workflow.PlanModeBySess[sess.ID] = true
 	h.app.AgentRuntime.Workflow.ChoiceDismissed[sess.ID] = "seq:1:idx:0"
 	h.app.AgentRuntime.Workflow.CleanupSession(sess.ID, sess.ID)
 	if len(h.app.AgentRuntime.Workflow.TodoCache) != 0 ||
-		len(h.app.AgentRuntime.Workflow.ApprovedPlansCache) != 0 ||
 		h.app.AgentRuntime.Workflow.PlanModeBySess[sess.ID] ||
 		h.app.AgentRuntime.Workflow.ChoiceDismissed[sess.ID] != "" {
 		t.Fatalf("CleanupSession 应彻底清空会话缓存，实际=%+v", h.app.AgentRuntime.Workflow)
@@ -355,7 +360,7 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 
 	// 1. 思考过程块中的 ```choices 不得渲染成可交互选择卡。
 	thinkChoiceMD := "```choices\n{\"question\":\"思考草稿\",\"options\":[{\"label\":\"思考选项A\",\"send\":\"a\"},{\"label\":\"思考选项B\",\"send\":\"b\"}]}\n```"
@@ -366,10 +371,12 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 			{Id: 2, Seq: 1, Mine: false, Thinking: thinkChoiceMD, ThinkingOpen: true, Text: "分析完成。", Done: true},
 		},
 	}
-	h.app.Prefs.ShowThinking = true
-	h.app.Views[sess.ID] = view
-	h.app.CurrentID = sess.ID
-	h.app.Signals.Notify()
+	h.app.Prefs.SetShowThinking(true)
+	attachTestSessionView(&h.app.App, sess.ID, view)
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 	if slices.Contains(h.tester.Texts(), "思考选项A") {
 		t.Fatalf("思考过程块内的 choices 不应渲染成交互选择卡按钮，画面=%q", h.tester.Texts())
@@ -418,7 +425,9 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
-	h.app.Signals.Notify()
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click("继续规划"); err != nil {
 		t.Fatalf("点击「继续规划」失败: %v", err)
@@ -451,8 +460,10 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
-	h.app.ActivePaneScope().ModelMenu.Open = true
-	h.app.Signals.Notify()
+	h.app.BumpApprovals()
+	h.app.ActivePaneScope().ModelMenu.SetOpen(true)
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 	h.tester.Key(0, ui.Key1)
 	h.tester.Key(0, ui.KeyEnter)
@@ -462,8 +473,9 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 		t.Fatalf("非模态菜单打开时问答卡不得抢吞 1/Enter，实际=%+v", resp)
 	default:
 	}
-	h.app.ActivePaneScope().ModelMenu.Open = false
-	h.app.Signals.Notify()
+	h.app.ActivePaneScope().ModelMenu.SetOpen(false)
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 
 	// 4b. ask_user 自定义输入框聚焦后按第一次 Esc 必须真正失焦退出编辑，第二次 Esc 才跳过问答卡（验证 FocusBind 失焦不死锁）。
 	h.settle()
@@ -531,7 +543,7 @@ func TestMergeParityEditQueueItemRestoresInlineChipsAndFileRefs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = []session.Summary{sess}
+	h.app.ReplaceSessionList([]session.Summary{sess})
 	h.app.sessions.OpenSession(sess.ID)
 	h.settle()
 

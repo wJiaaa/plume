@@ -125,10 +125,9 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 			"RegisterBuiltinContractPlugins",
 		),
 		// 与 scripts/ci/lib/check_imports.py 中 TIER_B_EXACT_CROSS_DOMAIN_ALLOW 对齐：
-		// 主壳根包仅允许导入静态绑定所需的 9 个原生视图包（不含 web/preview 及已迁出的 ops/ssh、collab/review、vcs/pullrequests）。
+		// 主壳根包仅允许导入静态绑定所需的 8 个原生视图包（不含 web/preview、已退役 collab/sessions 及已迁出的 ops/ssh、collab/review、vcs/pullrequests）。
 		AllowedRootPluginViews: stringSet(
 			"plume/internal/app/pluginviews/collab/bots",
-			"plume/internal/app/pluginviews/collab/sessions",
 			"plume/internal/app/pluginviews/collab/sidechat",
 			"plume/internal/app/pluginviews/collab/spawnsession",
 			"plume/internal/app/pluginviews/collab/subagents",
@@ -191,12 +190,10 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 			),
 			"pluginops/collab": stringSet(
 				"plume/internal/app/chat/transcript",
-				"plume/internal/app/pluginviews/collab/sessions",
 				"plume/internal/app/pluginviews/collab/sidechat",
 				"plume/internal/app/pluginviews/collab/spawnsession",
 				"plume/internal/app/pluginviews/collab/subagents",
 				"plume/internal/plugin/engine",
-				"plume/internal/plugin/builtin/collab/sessions",
 				"plume/internal/plugin/builtin/collab/sidechat",
 				"plume/internal/plugin/builtin/collab/spawnsession",
 				"plume/internal/plugin/builtin/collab/subagents",

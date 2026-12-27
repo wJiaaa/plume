@@ -2,14 +2,17 @@ package shell
 
 import (
 	"image/color"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo"
+
 	setdialog "plume/internal/app/settings/dialog"
 	"plume/internal/app/shell/appearancehost"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/ui/tokens/theme"
 )
 
 func pixelLuma(c color.RGBA) float64 {
@@ -22,11 +25,11 @@ func TestThemeSmoothOklabTransitionAndReversal(t *testing.T) {
 	h.tester.SetDark(false)
 	h.settle()
 
-	lightPal := kit.PlumePalette(false, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(false))
-	darkPal := kit.PlumePalette(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(true))
+	lightPal := theme.Compute(false, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(false))
+	darkPal := theme.Compute(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(true))
 
-	chatX, chatY := int(kit.RailWidth+kit.SidebarDefaultWidth)+60, 140
-	sideX, sideY := int(kit.RailWidth)+40, 300
+	chatX, chatY := int(kit.SidebarDefaultWidth)+60, 140
+	sideX, sideY := 40, 300
 
 	startImg := h.tester.Image()
 	startChat := startImg.RGBAAt(chatX, chatY)
@@ -74,8 +77,7 @@ func TestThemeSmoothOklabTransitionAndReversal(t *testing.T) {
 	}
 
 	// 3. 打开设置弹窗后切深色：验证弹窗卡片外框（shell）与内部卡片（card）同步迅速变暗，无滞后撕裂，且 240ms 内精准落定。
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecAppearance
+	h.app.OpenSettings(state.SecAppearance)
 	h.notifyAll()
 	h.settle()
 	presetRect, ok := h.tester.Find("配色预设")
@@ -110,12 +112,12 @@ func TestThemeSmoothOklabTransitionAndReversal(t *testing.T) {
 
 func TestThemeReduceMotionInstantSnap(t *testing.T) {
 	h := newHarness(t)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	h.tester.SetDark(false)
 	h.settle()
 
-	darkPal := kit.PlumePalette(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(true))
-	chatX, chatY := int(kit.RailWidth+kit.SidebarDefaultWidth)+60, 140
+	darkPal := theme.Compute(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(true))
+	chatX, chatY := int(kit.SidebarDefaultWidth)+60, 140
 
 	h.tester.SetDark(true)
 	h.tester.Frame()
@@ -126,18 +128,31 @@ func TestThemeReduceMotionInstantSnap(t *testing.T) {
 }
 
 func TestWindowVibrancySmoothOuterEnvelope(t *testing.T) {
-	lightPal := kit.PlumePalette(false, setdialog.AccentPresets[0].Color, 0.6)
-	darkPal := kit.PlumePalette(true, setdialog.AccentPresets[0].Color, 0.6)
-	if got := lightPal.WindowOuterColor(true); got != lightPal.WindowTint {
-		t.Fatalf("浅色稳态毛玻璃底色应保持 windowTint：got=%+v want=%+v", got, lightPal.WindowTint)
+	lightPal := theme.Compute(false, setdialog.AccentPresets[0].Color, 0.6)
+	darkPal := theme.Compute(true, setdialog.AccentPresets[0].Color, 0.6)
+	if got := lightPal.WindowOuterColorFor("darwin", true); got != lightPal.WindowTint {
+		t.Fatalf("macOS 浅色稳态毛玻璃底色应保持 windowTint：got=%+v want=%+v", got, lightPal.WindowTint)
 	}
-	if got := darkPal.WindowOuterColor(true); got != darkPal.WindowTint {
-		t.Fatalf("深色稳态毛玻璃底色应保持 windowTint：got=%+v want=%+v", got, darkPal.WindowTint)
+	if got := darkPal.WindowOuterColorFor("darwin", true); got != darkPal.WindowTint {
+		t.Fatalf("macOS 深色稳态毛玻璃底色应保持 windowTint：got=%+v want=%+v", got, darkPal.WindowTint)
 	}
-	mid := kit.MixPalette(lightPal, darkPal, 0.5)
-	midOuter := mid.WindowOuterColor(true)
+	mid := theme.Mix(lightPal, darkPal, 0.5)
+	midOuter := mid.WindowOuterColorFor("darwin", true)
 	if midOuter.A <= mid.WindowTint.A {
-		t.Fatalf("过渡中点毛玻璃外圈应柔和抬高不透明度缓冲系统底层切换：midOuter.A=%d <= midTint.A=%d", midOuter.A, mid.WindowTint.A)
+		t.Fatalf("macOS 过渡中点毛玻璃外圈应柔和抬高不透明度缓冲系统底层切换：midOuter.A=%d <= midTint.A=%d", midOuter.A, mid.WindowTint.A)
+	}
+	winLight := lightPal.WindowOuterColorFor("windows", true)
+	winDark := darkPal.WindowOuterColorFor("windows", true)
+	if winLight.A == 0 || winLight.A >= lightPal.WindowTint.A || winDark.A == 0 || winDark.A >= darkPal.WindowTint.A {
+		t.Fatalf("Windows 稳态外圈底色应按平台收低不透明度透出 Mica Alt：light=%d/%d dark=%d/%d",
+			winLight.A, lightPal.WindowTint.A, winDark.A, darkPal.WindowTint.A)
+	}
+	if winMid := mid.WindowOuterColorFor("windows", true); winMid.A <= winLight.A || winMid.A <= winDark.A {
+		t.Fatalf("Windows 过渡中点外圈应柔和抬高不透明度缓冲系统底层切换：mid=%d light=%d dark=%d",
+			winMid.A, winLight.A, winDark.A)
+	}
+	if lightPal.WindowOuterColor(true) != lightPal.WindowOuterColorFor(runtime.GOOS, true) {
+		t.Fatalf("WindowOuterColor 应与当前平台 WindowOuterColorFor(%s) 一致", runtime.GOOS)
 	}
 }
 
@@ -147,8 +162,8 @@ func TestComposerCardAndWelcomeZeroLagDuringThemeSwitch(t *testing.T) {
 	h.tester.SetDark(false)
 	h.settle()
 
-	lightPal := kit.PlumePalette(false, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(false))
-	darkPal := kit.PlumePalette(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(true))
+	lightPal := theme.Compute(false, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(false))
+	darkPal := theme.Compute(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(true))
 
 	// 定位输入框卡片空白底色像素（composer-input 右上无占位符区域，完全位于 composer-card 内部）。
 	inputRect, ok := h.tester.Find("消息")
@@ -157,7 +172,7 @@ func TestComposerCardAndWelcomeZeroLagDuringThemeSwitch(t *testing.T) {
 	}
 	cardX := int(inputRect.X + inputRect.W - 20)
 	cardY := int(inputRect.Y + 14)
-	bgX, bgY := int(kit.RailWidth+kit.SidebarDefaultWidth)+60, 140
+	bgX, bgY := int(kit.SidebarDefaultWidth)+60, 140
 
 	startImg := h.tester.Image()
 	startCard := startImg.RGBAAt(cardX, cardY)

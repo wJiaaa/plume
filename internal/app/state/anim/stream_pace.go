@@ -102,12 +102,6 @@ func (sp *StreamPace) MaxShown() int {
 	return sp.maxShown
 }
 
-// AdvanceReplyPrefix 返回本帧已放出的字节数和下次需要刷新正文的时间。静态历史不建逐字时间线，
-// 正在收尾的回复仍放完最后一批再释放；之后的淡入由 Markdown 视图自己持有。
-func AdvanceReplyPrefix(pace **StreamPace, text string, done bool, now time.Time, reduced bool) (int, time.Time) {
-	return AdvanceReplyPrefixFor(pace, text, done, now, reduced, "word", 0)
-}
-
 // AdvanceReplyPrefixFor 按指定的入场粒度（letter/word/phrase）与目标速率（字/秒；<=0 沿用默认自适应曲线）推进流式可见前缀。
 func AdvanceReplyPrefixFor(pace **StreamPace, text string, done bool, now time.Time, reduced bool, unit string, speedChPerSec int) (int, time.Time) {
 	if *pace != nil && len(text) < (*pace).seenBytes {

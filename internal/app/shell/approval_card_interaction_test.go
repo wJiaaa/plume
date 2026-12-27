@@ -1,7 +1,7 @@
 // approval_card_interaction_test.go 验收批准卡的按键与滚动计数，以及嵌入式子会话在较矮窗口下展示多行审批卡与问答卡时的布局稳定性：
 // 1. 卡片展开、无输入框获焦时 Enter 允许一次、Esc 拒绝；输入框获焦时按键归输入框；折叠后放开全局 Esc；
 // 2. 队首后面再排进请求时，头部「还有 N 条」中间数字平滑滚动换数；
-// 3. 嵌入式子会话（!FloatingApprovalHost）展示多行命令审批卡与多选项问答卡时零高度震荡。
+// 3. 嵌入式子会话（非悬浮审批宿主）展示多行命令审批卡与多选项问答卡时零高度震荡。
 package shell
 
 import (
@@ -23,7 +23,6 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -49,10 +48,12 @@ func TestApprovalCardEnterEscKeys(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create session: %v", err)
 			}
-			h.app.Sessions = []session.Summary{sess}
-			h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID}
-			h.app.CurrentID = sess.ID
-			h.app.Signals.Notify()
+			h.app.ReplaceSessionList([]session.Summary{sess})
+			attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{Id: sess.ID})
+			h.app.CommitActiveSession(sess.ID)
+			h.app.SyncStageNav()
+			notifyTestChatSignals(&h.app.App)
+			h.notifyAll()
 			h.settle()
 
 			// 先在输入框里，卡片再出来：焦点留在输入框。
@@ -70,7 +71,9 @@ func TestApprovalCardEnterEscKeys(t *testing.T) {
 				RespCh:    respCh,
 				ExpiresAt: time.Now().Add(5 * time.Minute),
 			})
-			h.app.Signals.Notify()
+			h.app.BumpApprovals()
+			notifyTestChatSignals(&h.app.App)
+			h.notifyAll()
 			h.settle()
 			if !h.tester.HasText(m.ApprovalAllowOnce()) {
 				t.Fatalf("应出批准卡：%q", h.tester.Texts())
@@ -130,14 +133,17 @@ func TestApprovalCardCollapsedReleasesGlobalEsc(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	h.app.Sessions = []session.Summary{sess}
-	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID}
-	h.app.CurrentID = sess.ID
+	h.app.ReplaceSessionList([]session.Summary{sess})
+	attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{Id: sess.ID})
+	h.app.CommitActiveSession(sess.ID)
+	h.app.SyncStageNav()
 	h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
 		Req:    agent.ApprovalRequest{ID: "approve-collapsed-1", SessionID: sess.ID, ToolName: "bash", Title: locales.In("zh-Hans").ToolAskBashTitle()},
 		RespCh: make(chan agent.ApprovalDecision, 1),
 	})
-	h.app.Signals.Notify()
+	h.app.BumpApprovals()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 	m := locales.In("zh-Hans")
 	card, ok := h.tester.AccessByRole(ui.RoleDialog, m.ApprovalDialogLabel(m.ToolAskBashTitle()))
@@ -170,19 +176,20 @@ func TestApprovalCardQueuedMoreRolls(t *testing.T) {
 			h := newHarness(t)
 			m := locales.In("zh-Hans")
 			if dumpTheme() == "dark" {
-				h.app.Prefs.Theme = "dark"
+				h.app.Prefs.SetTheme("dark")
 				h.tester.SetDark(true)
 			}
 			if reduced {
-				h.app.Prefs.ReduceMotion = "on"
+				h.app.Prefs.SetReduceMotion("on")
 			}
 			sess, err := h.app.RT.Data.Store.Create(context.Background())
 			if err != nil {
 				t.Fatalf("create session: %v", err)
 			}
-			h.app.Sessions = []session.Summary{sess}
-			h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID}
-			h.app.CurrentID = sess.ID
+			h.app.ReplaceSessionList([]session.Summary{sess})
+			attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{Id: sess.ID})
+			h.app.CommitActiveSession(sess.ID)
+			h.app.SyncStageNav()
 			add := func(id string) {
 				h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
 					Kind: statewf.RequestKindApproval,
@@ -193,7 +200,9 @@ func TestApprovalCardQueuedMoreRolls(t *testing.T) {
 					RespCh:    make(chan agent.ApprovalDecision, 1),
 					ExpiresAt: time.Now().Add(5 * time.Minute),
 				})
-				h.app.Signals.Notify()
+				h.app.BumpApprovals()
+				notifyTestChatSignals(&h.app.App)
+				h.notifyAll()
 			}
 			add("q1")
 			add("q2")
@@ -315,17 +324,17 @@ func TestEmbeddedChildPaneApprovalAndAskCardNoLayoutPingPong(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create session: %v", err)
 		}
-		h.app.Sessions = append(h.app.Sessions, sess)
-		h.app.Views[sess.ID] = &state.SessionView{
+		h.app.ReplaceSessionList(append(h.app.Sessions, sess))
+		attachTestSessionView(&h.app.App, sess.ID, &state.SessionView{
 			Id: sess.ID,
 			Messages: []*state.ChatMessage{
 				{Id: 1, Seq: 0, Mine: true, Text: "帮我全面巡检这台服务器的系统、CPU、内存和磁盘占用", Done: true},
 				{Id: 2, Seq: 1, Mine: false, Text: "好的，我现在先检查系统版本、负载、内存与磁盘信息，请确认执行巡检命令。", Done: true},
 			},
-		}
+		})
 
 		// 精确复刻 SSH「AI 运维助手」嵌入方式：传 HeaderSlot + EmptySlot + AboveComposerSlot，
-		// 命中 ChildPane.buildCustomChildPaneBody（FloatingApprovalHost == false）。
+		// 命中 ChildPane.buildCustomChildPaneBody（非悬浮审批宿主）。
 		cpHost := chattranscript.NewChildPane(&h.app.chat.transcript)
 		p := theme.Compute(false, theme.AccentBlue, 0.5)
 		p.Reduced = true
@@ -371,7 +380,7 @@ func TestEmbeddedChildPaneApprovalAndAskCardNoLayoutPingPong(t *testing.T) {
 			Reason:    "查看服务器当前运行状态与资源占用",
 			Detail:    longMultilineCmd,
 		}, respCh, time.Now().Add(5*time.Minute))
-		h.app.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
+		h.app.BumpApprovals()
 
 		// 给 4 帧完成初始挂载与首轮尺寸测量，然后检查后续 24 帧是否出现任何高度震荡跳动。
 		for range 4 {
@@ -388,8 +397,8 @@ func TestEmbeddedChildPaneApprovalAndAskCardNoLayoutPingPong(t *testing.T) {
 		if childPane == nil {
 			t.Fatalf("winH=%.0f: 未获取到嵌入式 ChildPane", winH)
 		}
-		if childPane.FloatingApprovalHost {
-			t.Fatalf("winH=%.0f: 嵌入式自定义 ChildPane 应处于 !FloatingApprovalHost 模式", winH)
+		if childPane.PeekApprovalHost().Floating {
+			t.Fatalf("winH=%.0f: 嵌入式自定义 ChildPane 应处于非悬浮审批宿主模式", winH)
 		}
 
 		for i := range 24 {
@@ -427,7 +436,7 @@ func TestEmbeddedChildPaneApprovalAndAskCardNoLayoutPingPong(t *testing.T) {
 
 		// 清理审批卡并验证同窗口下的长问答卡（ask_user）同样零震荡。
 		chattools.ResolveApproval(&h.app.App, "req-ssh-multiline", agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman})
-		h.app.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
+		h.app.BumpApprovals()
 		tester.Frame()
 
 		askPayload := &workflow.AskUserInput{
@@ -457,7 +466,7 @@ func TestEmbeddedChildPaneApprovalAndAskCardNoLayoutPingPong(t *testing.T) {
 			AskPayload: askPayload,
 			ExpiresAt:  time.Now().Add(5 * time.Minute),
 		})
-		h.app.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
+		h.app.BumpApprovals()
 
 		for range 4 {
 			tester.Frame()

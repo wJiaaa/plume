@@ -81,8 +81,8 @@ func seedTwoTurnStoredSession(t *testing.T, h *harness, title, cwd string) (sess
 		GroupExpanded: map[string]bool{},
 		Messages:      msgs,
 	}
-	h.app.Sessions = append(h.app.Sessions, sum)
-	h.app.Views[sum.ID] = sv
+	h.app.ReplaceSessionList(append(h.app.Sessions, sum))
+	attachTestSessionView(&h.app.App, sum.ID, sv)
 	return sum, sv
 }
 
@@ -136,7 +136,7 @@ func TestThreePaneConcurrentPastePlanApprovalAndRevertIsolation(t *testing.T) {
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	h.app.Host.NewPopoutWindow = func(opts mygo.WindowOptions) state.PopoutWindow { return &fakePopoutWindow{opts: opts} }
 	seedPopoutParityModels(h.app)
-	h.app.Prefs.PermissionMode = string(agent.PermissionBypass)
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionBypass))
 
 	dirA := t.TempDir()
 	dirB := t.TempDir()
@@ -150,7 +150,8 @@ func TestThreePaneConcurrentPastePlanApprovalAndRevertIsolation(t *testing.T) {
 	sumC, viewC := seedTwoTurnStoredSession(t, h, "弹出窗会话C", dirC)
 
 	// 组装三窗格拓扑：PanePrimary(A) + PaneSplit(B) + PanePopout(C)。
-	h.app.CurrentID = sumA.ID
+	h.app.CommitActiveSession(sumA.ID)
+	h.app.SyncStageNav()
 	mgr := h.app.EnsurePanes()
 	mgr.Primary.SessionID = sumA.ID
 	splitPane, ok := mgr.OpenSecondary(sumB.ID)
@@ -241,6 +242,7 @@ func TestThreePaneConcurrentPastePlanApprovalAndRevertIsolation(t *testing.T) {
 		{Req: agent.ApprovalRequest{ID: "appr-B", SessionID: sumB.ID, ToolName: "bash", Title: "分屏命令B"}, RespCh: respB},
 		{Req: agent.ApprovalRequest{ID: "appr-C", SessionID: sumC.ID, ToolName: "bash", Title: "弹出窗命令C"}, RespCh: respC},
 	}
+	h.app.BumpApprovals()
 
 	// 在右分屏挂载审批横幅并点击仅属于 B 的批准动作，断言仅 respB 收到决策、A/C 保持待审批与各自折叠态隔离。
 	splitPane.CollapsedApprovalID = "appr-B"
@@ -302,8 +304,8 @@ func TestThreePaneConcurrentPastePlanApprovalAndRevertIsolation(t *testing.T) {
 
 	// 4b. 撤回弹出窗 C 更早的一条用户消息（打开确认框）：TargetSessionID 精准指向 C，确认后仅清空 C。
 	h.app.chat.transcript.RequestRevertMessage(popoutPane, viewC.Messages[0], false)
-	if h.app.MainWindow().Confirms.Revert == nil || h.app.MainWindow().Confirms.Revert.SessionID != sumC.ID || h.app.MainWindow().Confirms.Revert.Seq != 0 {
-		t.Fatalf("弹出窗更早消息撤回确认框目标异常：got=%+v wantSID=%q", h.app.MainWindow().Confirms.Revert, sumC.ID)
+	if h.app.MainWindow().Confirms.PeekRevert() == nil || h.app.MainWindow().Confirms.PeekRevert().SessionID != sumC.ID || h.app.MainWindow().Confirms.PeekRevert().Seq != 0 {
+		t.Fatalf("弹出窗更早消息撤回确认框目标异常：got=%+v wantSID=%q", h.app.MainWindow().Confirms.PeekRevert(), sumC.ID)
 	}
 	h.app.desktop.overlays.ConfirmRevertMessage()
 	h.applyUntil("等待弹出窗会话 C 撤回落盘完成", func() bool { return !viewC.Truncating })
@@ -344,7 +346,7 @@ func TestSplitPaneEnvCardDoesNotFlashCloseOrResetScroll(t *testing.T) {
 	}
 	_ = h.store.Append(ctx, s1.ID, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "左屏消息"}}})
 	_ = h.store.Append(ctx, s2.ID, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "右屏消息"}}})
-	h.app.Sessions = []session.Summary{s2, s1}
+	h.app.ReplaceSessionList([]session.Summary{s2, s1})
 
 	h.app.sessions.OpenSession(s1.ID)
 	waitSessionLoaded(t, h, s1.ID)
@@ -362,18 +364,21 @@ func TestSplitPaneEnvCardDoesNotFlashCloseOrResetScroll(t *testing.T) {
 			refs = append(refs, llm.FileAttachment{Name: fmt.Sprintf("ref_%02d.go", i), Path: fmt.Sprintf("%s/ref_%02d.go", cwd, i)})
 		}
 		sv.Messages[0].FileRefs = refs
+		sv.RebuildEnvProjection()
 	}
 	prefs := h.app.Prefs.EnvironmentCardPrefs()
 	if prefs.IsCollapsed(envview.SectionReferences) {
 		next := prefs.ToggleCollapsed(envview.SectionReferences)
-		h.app.Prefs.EnvironmentCard = &next
+		h.app.SetEnvironmentCardPrefs(next)
 	}
 	h.tester.Resize(1280, 320)
 
 	// 窄分屏下打开环境卡悬浮态，连续渲染多帧后必须保持展开，不被非焦点分屏同帧 ResetForSession 闪灭。
 	mainWin := h.app.MainWindow()
 	mainWin.EnvCard.OverlayOpen = true
-	h.app.Signals.Notify()
+	mainWin.EnvCard.Touch()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 	mainWin.EnvCard.EnsureBodyScroll().ScrollTo(0, 42)
 	h.tester.Frame()

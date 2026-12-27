@@ -4,12 +4,10 @@ package stage
 import (
 	"slices"
 
-	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
@@ -85,6 +83,7 @@ type Host struct {
 	SessionActions               statewf.SessionActions
 	SetSessionActivity           func(sessionID string, activity state.SessionActivity)
 	SyncOpenPanelsWorkspace      func(force bool)
+	SyncStageGeometry            func()
 }
 
 func (h *Host) orEmpty() *Host {
@@ -146,16 +145,16 @@ func (c *Controller) SetEnabled(enabled bool) {
 		c.app.CollapseSplitToActiveSinglePane()
 		c.app.Prefs.SetSplitViewEnabled(false)
 		c.app.SavePreferences()
-		c.app.SyncSettingsSignals()
-		c.app.Signals.Notify(kit.DomainSettings, kit.DomainLayout, kit.DomainChat, kit.DomainSidebar)
+		c.app.SyncStageNav()
+		c.app.SidebarSignals().BumpSessions()
 		c.bumpUI()
 		return
 	}
 	c.app.Prefs.SetSplitViewEnabled(true)
 	c.app.SavePreferences()
 	c.Mount()
-	c.app.SyncSettingsSignals()
-	c.app.Signals.Notify(kit.DomainSettings, kit.DomainLayout, kit.DomainSidebar)
+	c.app.SyncStageNav()
+	c.app.SidebarSignals().BumpSessions()
 	c.bumpUI()
 }
 
@@ -173,7 +172,7 @@ func (c *Controller) OnSessionDeleted(sessionID string) {
 		return
 	}
 	changed, collapsed := c.app.HandleSplitSessionRemoval(sessionID, false)
-	if collapsed {
+	if collapsed || !c.IsStageActive() {
 		c.drag.reset()
 	}
 	if changed {
@@ -187,7 +186,7 @@ func (c *Controller) OnSessionArchived(sessionID string, archived bool) {
 		return
 	}
 	changed, collapsed := c.app.HandleSplitSessionRemoval(sessionID, true)
-	if collapsed {
+	if collapsed || !c.IsStageActive() {
 		c.drag.reset()
 	}
 	if changed {
@@ -238,7 +237,7 @@ func (c *Controller) bumpUI() {
 		c.uiRev.Set(c.uiRev.Peek() + 1)
 	}
 	if c.app != nil {
-		c.app.Signals.Notify(kit.DomainLayout, kit.DomainChat)
+		c.app.SyncStageNav()
 	}
 }
 
@@ -249,34 +248,26 @@ func (c *Controller) emitPaneFocusChanged(sessionID, paneID string) {
 	c.host.OnPaneFocusChanged(sessionID, paneID)
 }
 
-func tryCurrentUI() (ctx *ui.Context) {
-	defer func() { _ = recover() }()
-	return ui.Current()
-}
-
 func (c *Controller) messages() locales.Messages {
-	if ctx := tryCurrentUI(); ctx != nil {
-		return locales.In(ui.Untrack(ctx.Locale))
-	}
-	return locales.In(i18n.Locale())
+	return locales.In(locales.ActiveLocale())
 }
 
 func (c *Controller) messagesReader() func() locales.Messages {
-	if ctx := tryCurrentUI(); ctx != nil {
-		return func() locales.Messages { return locales.In(ctx.Locale()) }
-	}
-	return func() locales.Messages { return locales.In(i18n.Locale()) }
+	ctx := ui.Current()
+	return func() locales.Messages { return locales.In(ctx.Locale()) }
 }
 
 func (c *Controller) windowWidth() float32 {
-	if ctx := tryCurrentUI(); ctx != nil {
-		if sz := ui.Untrack(ctx.Size().Get); sz.Width > 0 {
-			return sz.Width
-		}
-	}
 	if c.app != nil {
-		if mainWin := c.app.MainWindow(); mainWin != nil && mainWin.LastWinW > 0 {
-			return mainWin.LastWinW
+		if mainWin := c.app.MainWindow(); mainWin != nil {
+			if mainWin.UICtx != nil {
+				if sz := ui.Untrack(mainWin.UICtx.Size().Get); sz.Width > 0 {
+					return sz.Width
+				}
+			}
+			if mainWin.LastWinW > 0 {
+				return mainWin.LastWinW
+			}
 		}
 		if c.app.Host.MainWindowBounds != nil {
 			if b := c.app.Host.MainWindowBounds(); b.Width > 0 {

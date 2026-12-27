@@ -13,8 +13,8 @@ import (
 
 	"plume/internal/app/chat/filelink"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 	uimd "plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/markdownstyle"
 	"plume/internal/ui/tokens/theme"
@@ -24,7 +24,7 @@ import (
 // 同窗格内挂载多条消息后，各条消息拥有独立不可变 *markdown.Options：
 // 1. 点击旧消息图片必须命中旧消息的 msgID，而非被最后一条消息覆写；
 // 2. 同字节偏移的多条消息表格各自持有独立横向滚动状态，互不劫持；
-// 3. 后续新消息流式输出触发 DomainChat 时，旧消息中的 ```ui 交互块输入框保持焦点不被销毁重建。
+// 3. 后续新消息流式输出触发会话消息信号时，旧消息中的 ```ui 交互块输入框保持焦点不被销毁重建。
 func TestSamePaneMultiMessageOptionsAndTableScrollIsolated(t *testing.T) {
 	uiMD := "```ui\n<Card title=\"旧消息表单\"><Input name=\"note\" placeholder=\"备注输入框\" value=\"init\" /></Card>\n```"
 	tblMD := "| ColA | ColB | ColC | ColD | ColE |\n|---|---|---|---|---|\n| 111111111111 | 222222222222 | 333333333333 | 444444444444 | 555555555555 |"
@@ -50,7 +50,7 @@ func TestSamePaneMultiMessageOptionsAndTableScrollIsolated(t *testing.T) {
 	}
 	cp := app.EnsurePanes().Primary
 	cp.SessionID = "sess-iso"
-	pal := kit.PlumePalette(false, s.RGB(37, 99, 235), 0.5)
+	pal := theme.Compute(false, s.RGB(37, 99, 235), 0.5)
 
 	var opts10, opts20, opts30 *uimd.Options
 	tt := ui.NewTester(func() {
@@ -89,18 +89,18 @@ func TestSamePaneMultiMessageOptionsAndTableScrollIsolated(t *testing.T) {
 		t.Fatalf("滚动消息 20 表格不应串改消息 30 表格横滚位置，got=%v", rt30.scroll.X())
 	}
 
-	// 3. 聚焦旧消息 ```ui 表单内的输入框，随后模拟新消息流式输出频繁通知 DomainChat，焦点与输入不得丢失。
+	// 3. 聚焦旧消息 ```ui 表单内的输入框，随后模拟新消息流式输出频繁通知会话消息信号，焦点与输入不得丢失。
 	if err := tt.Focus("备注输入框"); err != nil {
 		t.Fatalf("聚焦旧消息 ui 块输入框失败：%v", err)
 	}
 	sv.Messages = append(sv.Messages, &state.ChatMessage{Id: 40, Seq: -1, Mine: false, Text: "流式", Done: false})
 	for range 5 {
 		sv.Messages[len(sv.Messages)-1].Text += " token"
-		app.Signals.Notify(kit.DomainChat)
+		app.ViewSignal(sv.Id, sv).BumpMessages()
 		tt.Frame()
 	}
 	if !tt.Focused("备注输入框") {
-		t.Fatal("新消息流式广播 DomainChat 不应销毁重建旧消息的 ui 交互块并踢掉焦点")
+		t.Fatal("新消息流式广播消息信号不应销毁重建旧消息的 ui 交互块并踢掉焦点")
 	}
 	tt.Type("-ok")
 	if got := sv.NativeUI.Live["seq:1:idx:1"].Values["note"]; got != "init-ok" {
@@ -126,7 +126,7 @@ func TestMarkdownLinkIconVerticalAlignment2x(t *testing.T) {
 	}
 	cp := app.EnsurePanes().Primary
 	cp.SessionID = "sess-link-align"
-	pal := kit.PlumePalette(false, s.RGB(37, 99, 235), 0.5)
+	pal := theme.Compute(false, s.RGB(37, 99, 235), 0.5)
 
 	// 因为文件签图标依赖后台工作区索引（首帧只发起查询并返回未就绪），CI 等慢机上首两帧内常未建完索引，
 	// 所以首两帧期间占满扫描槽确定性复现「索引晚于首帧」，随后释放并有界等待索引就绪再重绘，不赌后台协程赶在两帧内完成。
@@ -148,7 +148,7 @@ func TestMarkdownLinkIconVerticalAlignment2x(t *testing.T) {
 	var opts *uimd.Options
 	mdSrc := "已修改 [README.md:20](README.md#L20) 和 [README.md:100](README.md#L100)"
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(pal, "")
+		theme.Bind(theme.StaticReader(pal))
 		opts = OptionsForPane(app, &Host{}, cp, pal, dir, 1, KindReply)
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Background(pal.Shell)).Children(func() {
 			uimd.View(mdSrc, opts).Key("md-align")
@@ -284,14 +284,14 @@ func TestMarkdownLinkIconUsesFileLookDistinctVisuals(t *testing.T) {
 	}
 	cp := app.EnsurePanes().Primary
 	cp.SessionID = "sess-link-icons"
-	pal := kit.PlumePalette(true, s.RGB(37, 99, 235), 0.5)
+	pal := theme.Compute(true, s.RGB(37, 99, 235), 0.5)
 
 	renderIconSample := func(name string) []byte {
 		var opts *uimd.Options
 		var box ui.Element
 		dest := filelink.EncodeFileLinkDest(filepath.Join(dir, name), 0)
 		tt := ui.NewTester(func() {
-			theme.ApplyContextWithFont(pal, "")
+			theme.Bind(theme.StaticReader(pal))
 			opts = OptionsForPane(app, &Host{}, cp, pal, dir, 1, KindReply)
 			box = ui.Box().Style(s.Width(40), s.Height(40), s.Background(pal.Shell)).Draw(func(p *ui.Painter, r ui.Rect) {
 				if obj, ok := opts.LinkIcon(dest, 16); ok && obj.Draw != nil {
@@ -362,7 +362,7 @@ func TestMarkdownLinkIconUsesFileLookDistinctVisuals(t *testing.T) {
 	// 验证同名候选菜单项保留真实文件路径 Path（而非仅父目录 Label），确保候选菜单图标与行内图标一致。
 	var dupOpts *uimd.Options
 	ttDup := ui.NewTester(func() {
-		theme.ApplyContextWithFont(pal, "")
+		theme.Bind(theme.StaticReader(pal))
 		dupOpts = OptionsForPane(app, &Host{}, cp, pal, dir, 2, KindReply)
 	}, 200, 80)
 	defer ttDup.Close()
@@ -477,5 +477,84 @@ func TestMarkdownFileLinkAndInlineCodeTransitionNoWhiteBlackFlash(t *testing.T) 
 	verifyTransition("dark->light", false)
 	tt.Advance(120 * time.Millisecond)
 	verifyTransition("light->dark", true)
+	assertCleanReactive(t, tt)
+}
+
+func TestMarkdownLinkMenuFollowsLiveLocale(t *testing.T) {
+	dir := t.TempDir()
+	app := &state.App{
+		CurrentID: "sess-md-loc",
+		Views:     map[string]*state.SessionView{"sess-md-loc": {Id: "sess-md-loc"}},
+	}
+	cp := app.EnsurePanes().Primary
+	cp.SessionID = "sess-md-loc"
+	pal := theme.Compute(false, theme.AccentBlue, 0.5)
+	pal.Reduced = true
+
+	var opts *uimd.Options
+	rootBuilds := 0
+	tt := ui.NewTester(func() {
+		rootBuilds++
+		theme.Bind(theme.StaticReader(pal))
+		opts = OptionsForPane(app, &Host{}, cp, pal, dir, 1, KindReply)
+		ui.Text("link-trigger").Style(s.Padding(8)).ContextMenu(func(menu *ui.Menu) {
+			opts.LinkMenu(menu, "https://example.com")
+		})
+	}, 480, 240)
+	defer tt.Close()
+	defer tt.SetLocale("")
+
+	readMenuLabels := func() []string {
+		tt.Frame()
+		var out []string
+		for _, acc := range tt.AccessAll() {
+			if acc.Role == ui.RoleMenuItem {
+				out = append(out, acc.Name)
+			}
+		}
+		return out
+	}
+	contains := func(list []string, want string) bool {
+		for _, item := range list {
+			if item == want {
+				return true
+			}
+		}
+		return false
+	}
+
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	if opts == nil || opts.LinkMenu == nil {
+		t.Fatal("Markdown Options.LinkMenu 不应为空")
+	}
+	if err := tt.RightClick("link-trigger"); err != nil {
+		t.Fatalf("中文态右键触发失败：%v", err)
+	}
+	zhLabels := readMenuLabels()
+	if !contains(zhLabels, locales.In("zh-Hans").MdContextCopyLink()) {
+		t.Fatalf("中文态 Markdown 链接右键菜单缺少 %q，got=%v", locales.In("zh-Hans").MdContextCopyLink(), zhLabels)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+
+	// 不重建 Markdown Options，仅切换界面语言后再次触发 LinkMenu，菜单项必须即时切换为英文。
+	tt.SetLocale("en")
+	tt.Frame()
+	if err := tt.RightClick("link-trigger"); err != nil {
+		t.Fatalf("英文态右键触发失败：%v", err)
+	}
+	enLabels := readMenuLabels()
+	if !contains(enLabels, locales.In("en").MdContextCopyLink()) {
+		t.Fatalf("切至英文后 Markdown 链接右键菜单未更新为 %q，got=%v", locales.In("en").MdContextCopyLink(), enLabels)
+	}
+	if contains(enLabels, locales.In("zh-Hans").MdContextCopyLink()) {
+		t.Fatalf("切至英文后 Markdown 链接右键菜单仍残留中文项：%v", enLabels)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if rootBuilds != 1 {
+		t.Fatalf("切语言不应重建 Markdown 视图根，rootBuilds=%d", rootBuilds)
+	}
 	assertCleanReactive(t, tt)
 }

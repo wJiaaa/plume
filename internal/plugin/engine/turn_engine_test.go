@@ -333,8 +333,11 @@ func TestPluginTurnEnginePreExecutionOrderTurnIDHookCWDPermAndMCP(t *testing.T) 
 	if recomputedCWD != finalCWD || gotReq.CWD != finalCWD || gotReq.PermissionMode != string(agent.PermissionAsk) {
 		t.Fatalf("③ finalCWD & recomputed perm mismatch: recomputed=%q reqCWD=%q perm=%q", recomputedCWD, gotReq.CWD, gotReq.PermissionMode)
 	}
-	if !strings.Contains(gotReq.SystemPromptAppend, "<hook_note>rewritten</hook_note>") {
-		t.Fatalf("expected BeforePromptSubmit AppendContext forwarded, got %q", gotReq.SystemPromptAppend)
+	if strings.Contains(gotReq.SystemPromptAppend, "<hook_note>rewritten</hook_note>") {
+		t.Fatalf("BeforePromptSubmit AppendContext must stay in TurnContext rather than SystemPromptAppend, got %q", gotReq.SystemPromptAppend)
+	}
+	if !strings.Contains(gotReq.TurnContext, "<hook_note>rewritten</hook_note>") {
+		t.Fatalf("expected BeforePromptSubmit AppendContext forwarded in TurnContext, got %q", gotReq.TurnContext)
 	}
 	if len(runner.mcpBindCalls) != 1 || runner.mcpBindCalls[0].cwd != finalCWD || runner.mcpBindCalls[0].turnID != gotReq.TurnID || runner.mcpBindCalls[0].instanceGen != 3 {
 		t.Fatalf("③ mcpbridge must bind with finalCWD, turnID and instanceGen: %+v", runner.mcpBindCalls)
@@ -694,6 +697,18 @@ func TestTurnEngineUnifiedGenerateTitleAndCompactPersistence(t *testing.T) {
 	persisted, err := st.Context(ctx, sum.ID)
 	if err != nil || len(persisted.Runs) != 1 || persisted.Runs[0].ID != "cmp-custom-1" || persisted.Estimate == nil || persisted.Estimate.WindowTokens != 200000 {
 		t.Fatalf("CompactSession did not persist normalized context: rec=%+v err=%v", persisted, err)
+	}
+
+	// 4. 若外部引擎未推送 context_estimate 且终态累计 InputTokens 超过已持久化窗口，绝不能污染压缩后估值。
+	runner.onRun = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+		return pluginapi.EngineTurnResult{StopReason: "done", InputTokens: 450000}, nil
+	}
+	cOver, err := plugEng.CompactSession(ctx, CompactRequest{SessionID: sum.ID, Manual: true, RunID: "cmp-over-win"})
+	if err != nil || !cOver.Compacted {
+		t.Fatalf("CompactSession oversized fallback = (%+v, %v)", cOver, err)
+	}
+	if cOver.Estimate == nil || cOver.Estimate.WindowTokens != 200000 || cOver.Estimate.Messages != 0 {
+		t.Fatalf("oversized cumulative InputTokens must not pollute post-compaction estimate: %+v", cOver.Estimate)
 	}
 }
 

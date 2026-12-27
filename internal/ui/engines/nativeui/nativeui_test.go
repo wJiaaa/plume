@@ -286,9 +286,9 @@ func TestRenderBlockForCopyAndMarkdownTableConversion(t *testing.T) {
 
 	// 整篇 Markdown 转换仅转换 ```ui，保留其他代码块
 	fullMD := "前面正文\n\n```ui\n" + src + "\n```\n\n```go\nfmt.Println(1)\n```"
-	converted := RenderMarkdownForCopy(fullMD, nil)
+	converted := RenderMarkdownForCopyAtLine(fullMD, nil)
 	if strings.Contains(converted, "```ui") || !strings.Contains(converted, "```go\nfmt.Println(1)\n```") {
-		t.Fatalf("RenderMarkdownForCopy unexpected output:\n%s", converted)
+		t.Fatalf("RenderMarkdownForCopyAtLine unexpected output:\n%s", converted)
 	}
 }
 
@@ -404,18 +404,18 @@ func TestEachButtonPreservesScopeDataAndUniqueIDs(t *testing.T) {
 	assertCleanReactive(t, tt)
 }
 
-func TestRenderMarkdownForCopyAlignsGlobalCodeBlockIndex(t *testing.T) {
-	// L3-08: 前置普通代码块后，ui 块的 blockIdx 必须与 markdown.Parse 的全局代码块序号严格对齐
+func TestRenderMarkdownForCopyAtLineAlignsSourceLine(t *testing.T) {
+	// 前置两个普通围栏块后，ui 块的 1-based 起始行号必须与 markdown.CodeBlockView.SourceLine 严格对齐（第 11 行）。
 	md := "说明\n\n```go\nfmt.Println(1)\n```\n\n```json\n{}\n```\n\n```ui\n<Input name=\"env\" label=\"环境\" default=\"dev\" />\n```"
-	var seenIdx []int
-	got := RenderMarkdownForCopy(md, func(idx int) *BlockState {
-		seenIdx = append(seenIdx, idx)
+	var seenLines []int
+	got := RenderMarkdownForCopyAtLine(md, func(line int) *BlockState {
+		seenLines = append(seenLines, line)
 		st := NewBlockState()
 		st.Values["env"] = "prod-aligned"
 		return st
 	})
-	if len(seenIdx) != 1 || seenIdx[0] != 2 {
-		t.Fatalf("expected ui block index 2 after 2 regular fenced blocks, got %v", seenIdx)
+	if len(seenLines) != 1 || seenLines[0] != 11 {
+		t.Fatalf("expected ui fence start line 11 after 2 regular fenced blocks, got %v", seenLines)
 	}
 	if !strings.Contains(got, "环境: prod-aligned") {
 		t.Fatalf("expected aligned state value in copy output:\n%s", got)
@@ -548,12 +548,11 @@ func TestChartPaletteMotionHoverAndReducedMotion(t *testing.T) {
 		st := NewBlockState()
 		lightPal := theme.Compute(false, s.Hex("#339cff"), 0.6)
 		tt := ui.NewTester(func() {
-			theme.With(lightPal, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(lightPal.Shell)).Children(func() {
-					if _, err := Render(src, st, RenderOptions{Key: "charts-anim", ReducedMotion: false}); err != nil {
-						t.Fatalf("render failed: %v", err)
-					}
-				})
+			theme.Bind(theme.StaticReader(lightPal))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(lightPal.Shell)).Children(func() {
+				if _, err := Render(src, st, RenderOptions{Key: "charts-anim", ReducedMotion: false}); err != nil {
+					t.Fatalf("render failed: %v", err)
+				}
 			})
 		}, 760, 760)
 
@@ -632,12 +631,11 @@ func TestChartPaletteMotionHoverAndReducedMotion(t *testing.T) {
 		darkPal := theme.Compute(true, s.Hex("#339cff"), 0.6)
 		darkPal.Reduced = true
 		tt := ui.NewTester(func() {
-			theme.With(darkPal, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(darkPal.Shell)).Children(func() {
-					if _, err := Render(src, st, RenderOptions{Key: "charts-dark-rm", ReducedMotion: true}); err != nil {
-						t.Fatalf("render failed: %v", err)
-					}
-				})
+			theme.Bind(theme.StaticReader(darkPal))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(darkPal.Shell)).Children(func() {
+				if _, err := Render(src, st, RenderOptions{Key: "charts-dark-rm", ReducedMotion: true}); err != nil {
+					t.Fatalf("render failed: %v", err)
+				}
 			})
 		}, 760, 760)
 

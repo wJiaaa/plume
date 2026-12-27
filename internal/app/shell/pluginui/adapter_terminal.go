@@ -21,7 +21,6 @@ import (
 
 	"plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/icons"
 )
@@ -343,7 +342,7 @@ func (a *ExternalUIAdapter) HasRailPageSidebar(pageID string) bool {
 
 // BuildRailPageSidebar 在宿主左侧主侧栏主体区内零 WebView 渲染插件 page_sidebar：
 // 内置可信槽位命中注册键时渲染原生 Go 侧栏视图，否则回落至声明式 pluginsurface 侧栏。
-func (a *ExternalUIAdapter) BuildRailPageSidebar(_ locales.Messages, req stateplugins.PageSidebarReq) {
+func (a *ExternalUIAdapter) BuildRailPageSidebar(req stateplugins.PageSidebarReq) {
 	if a == nil {
 		return
 	}

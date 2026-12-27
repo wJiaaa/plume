@@ -13,7 +13,6 @@ import (
 
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
@@ -79,7 +78,9 @@ func (h *Host) BindCapextDeps(deps *capext.Deps, store *session.Store) {
 			rt.Dispatch(func() {
 				fn()
 				if h.app != nil {
-					h.app.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainPanel, kit.DomainOverlays)
+					h.app.PanelSignals().BumpFrame()
+					h.app.SidebarSignals().BumpSessions()
+					h.app.SyncAnyRunning()
 				}
 			})
 		}
@@ -109,7 +110,12 @@ func (h *Host) BindCapextDeps(deps *capext.Deps, store *session.Store) {
 		register := func() {
 			h.onSubsessionCreatedUI(sum)
 			if h.app != nil {
-				h.app.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainPanel, kit.DomainOverlays)
+				h.app.PanelSignals().BumpFrame()
+				h.app.SidebarSignals().BumpSessions()
+				if sig := h.app.SessionSignal(sum.ParentSessionID); sig != nil {
+					sig.BumpMeta()
+				}
+				h.app.SyncAnyRunning()
 			}
 		}
 		if h.callUISync(ctx, register) != nil {
@@ -118,7 +124,12 @@ func (h *Host) BindCapextDeps(deps *capext.Deps, store *session.Store) {
 	}
 	cfg.OnSessionDeleted = func(_ context.Context, sessionID string) {
 		if sid := strings.TrimSpace(sessionID); sid != "" {
-			dispatchSessions(func() { h.onSubsessionDeletedUI(sid) })
+			dispatchSessions(func() {
+				h.onSubsessionDeletedUI(sid)
+				if h.app != nil {
+					h.app.ForgetSessionSignal(sid)
+				}
+			})
 		}
 	}
 	cfg.OnSessionReconcile = func(_ context.Context, sessionID string, deleteErr error) {
@@ -297,7 +308,11 @@ func (h *Host) OnSpawnOfferPending(ctx context.Context, req subsessions.Subsessi
 		h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, pa)
 		h.app.SyncHumanWaitMetrics(sid, time.Now())
 		h.app.NotifyApprovalDesktop(sid, offerID, locales.NotifyDesktopApprovalTitle(), cmp.Or(req.Title, req.WaitingText))
-		h.app.Signals.Notify(kit.DomainChat, kit.DomainSidebar, kit.DomainOverlays)
+		h.app.SidebarSignals().BumpSessions()
+		h.app.BumpApprovals()
+		if sig := h.app.SessionSignal(sid); sig != nil {
+			sig.BumpMeta()
+		}
 	})
 }
 
@@ -322,7 +337,11 @@ func (h *Host) OnSpawnOfferResolved(ctx context.Context, req subsessions.Subsess
 		})
 		if removedSID != "" {
 			h.app.SyncHumanWaitMetrics(removedSID, time.Now())
+			if sig := h.app.SessionSignal(removedSID); sig != nil {
+				sig.BumpMeta()
+			}
 		}
-		h.app.Signals.Notify(kit.DomainChat, kit.DomainSidebar, kit.DomainOverlays)
+		h.app.SidebarSignals().BumpSessions()
+		h.app.BumpApprovals()
 	})
 }

@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -21,10 +20,10 @@ import (
 
 func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 	a := newWiringTestApp()
-	a.Sessions = []session.Summary{
+	a.ReplaceSessionList([]session.Summary{
 		{ID: "child-s1", Title: "代码评审子会话", CWD: "/tmp/proj", Owner: "plume.subagents"},
 		{ID: "child-empty", Title: "空白子会话", CWD: "/tmp/proj", Owner: "plume.side-chat"},
-	}
+	})
 	a.Views["child-s1"] = &state.SessionView{
 		Id: "child-s1",
 		Messages: []*state.ChatMessage{
@@ -65,6 +64,10 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 	}
 
 	tester := ui.NewTester(func() {
+		palMemo := ui.NewMemo(func() theme.Palette {
+			return theme.Compute(darkSig.Get(), s.RGB(59, 130, 246), 1.0)
+		})
+		theme.Bind(palMemo)
 		ui.DynamicOn(func() buildKey {
 			return buildKey{
 				dark:      darkSig.Get(),
@@ -73,49 +76,46 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 				withAbove: withAboveSlotSig.Get(),
 			}
 		}, func(bk buildKey) {
-			p := theme.Compute(bk.dark, s.RGB(59, 130, 246), 1.0)
-			theme.With(p, func() {
-				opts := ChildPaneOptions{
-					PaneID:    "subagent-detail",
-					SessionID: bk.sid,
-					Width:     340,
-					Height:    640,
-					ReadOnly:  bk.readOnly,
-					HeaderSlot: func() {
-						pal := theme.Reader()
-						primitive.ClickableBox(primitive.ClickableBoxSpec{
-							Key:       "hdr-slot-btn",
-							Label:     func() string { return "子智能体头部槽" },
-							Tone:      primitive.ToneCard,
-							Height:    28,
-							FillWidth: true,
-							Padding:   s.Padding(0, 8),
-							OnClick:   func() { headerClicks++ },
-							Children: func(_ primitive.InteractiveState) {
-								ui.Text("子智能体头部槽").Style(s.FontSize(12), s.TextColor(palInk(pal)), s.SingleLine(true))
-							},
-						})
-					},
+			opts := ChildPaneOptions{
+				PaneID:    "subagent-detail",
+				SessionID: bk.sid,
+				Width:     340,
+				Height:    640,
+				ReadOnly:  bk.readOnly,
+				HeaderSlot: func() {
+					pal := theme.Reader()
+					primitive.ClickableBox(primitive.ClickableBoxSpec{
+						Key:       "hdr-slot-btn",
+						Label:     func() string { return "子智能体头部槽" },
+						Tone:      primitive.ToneCard,
+						Height:    28,
+						FillWidth: true,
+						Padding:   s.Padding(0, 8),
+						OnClick:   func() { headerClicks++ },
+						Children: func(_ primitive.InteractiveState) {
+							ui.Text("子智能体头部槽").Style(s.FontSize(12), s.TextColor(palInk(pal)), s.SingleLine(true))
+						},
+					})
+				},
+			}
+			if bk.withAbove {
+				opts.AboveComposerSlot = func() {
+					pal := theme.Reader()
+					primitive.ClickableBox(primitive.ClickableBoxSpec{
+						Key:       "above-slot-btn",
+						Label:     func() string { return "输入框上方协作槽" },
+						Tone:      primitive.ToneCard,
+						Height:    26,
+						FillWidth: true,
+						Padding:   s.Padding(0, 8),
+						OnClick:   func() { aboveClicks++ },
+						Children: func(_ primitive.InteractiveState) {
+							ui.Text("输入框上方协作槽").Style(s.FontSize(12), s.TextColor(palMuted(pal)), s.SingleLine(true))
+						},
+					})
 				}
-				if bk.withAbove {
-					opts.AboveComposerSlot = func() {
-						pal := theme.Reader()
-						primitive.ClickableBox(primitive.ClickableBoxSpec{
-							Key:       "above-slot-btn",
-							Label:     func() string { return "输入框上方协作槽" },
-							Tone:      primitive.ToneCard,
-							Height:    26,
-							FillWidth: true,
-							Padding:   s.Padding(0, 8),
-							OnClick:   func() { aboveClicks++ },
-							Children: func(_ primitive.InteractiveState) {
-								ui.Text("输入框上方协作槽").Style(s.FontSize(12), s.TextColor(palMuted(pal)), s.SingleLine(true))
-							},
-						})
-					}
-				}
-				cp.Build(a, opts)
-			})
+			}
+			cp.Build(a, opts)
 		})
 	}, 340, 640)
 	defer tester.Close()
@@ -234,31 +234,30 @@ func TestChildPaneIsolationApprovalClaimFocusAndMarkdown(t *testing.T) {
 	}
 
 	tester := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				ui.DynamicOn(func() side1Key {
-					return side1Key{sid: sidASig.Get(), claim: claimASig.Get()}
-				}, func(k side1Key) {
-					cp.Build(a, ChildPaneOptions{
-						PaneID:         "side-1",
-						SessionID:      k.sid,
-						Width:          340,
-						Height:         520,
-						ClaimApprovals: k.claim,
-						OnClaim:        claimFn,
-						HeaderSlot: func() {
-							BuildChildMarkdown(a, "brief-md", "**任务简报正文**")
-						},
-					})
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.DynamicOn(func() side1Key {
+				return side1Key{sid: sidASig.Get(), claim: claimASig.Get()}
+			}, func(k side1Key) {
 				cp.Build(a, ChildPaneOptions{
-					PaneID:         "side-2",
-					SessionID:      "s-b",
+					PaneID:         "side-1",
+					SessionID:      k.sid,
 					Width:          340,
 					Height:         520,
-					ClaimApprovals: true,
+					ClaimApprovals: k.claim,
 					OnClaim:        claimFn,
+					HeaderSlot: func() {
+						BuildChildMarkdown(a, "brief-md", "**任务简报正文**")
+					},
 				})
+			})
+			cp.Build(a, ChildPaneOptions{
+				PaneID:         "side-2",
+				SessionID:      "s-b",
+				Width:          340,
+				Height:         520,
+				ClaimApprovals: true,
+				OnClaim:        claimFn,
 			})
 		})
 	}, 700, 560)
@@ -320,24 +319,23 @@ func TestChildPaneDropRoutingPopoutIsolationAndReadOnly(t *testing.T) {
 		popout   bool
 	}
 	tester := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.DynamicOn(func() dropKey {
-				return dropKey{readOnly: readOnlySig.Get(), popout: popoutSig.Get()}
-			}, func(k dropKey) {
-				cp.Build(a, ChildPaneOptions{
-					PaneID:    "sidechat-drop-1",
-					SessionID: "s-drop",
-					Width:     360,
-					Height:    520,
-					ReadOnly:  k.readOnly,
-					Popout:    k.popout,
-					EmptySlot: func() {
-						ui.Box().Key("empty-slot").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
-					},
-					AboveComposerSlot: func() {
-						ui.Box().Key("above-slot").Style(s.Height(20), s.Width(s.Fill))
-					},
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.DynamicOn(func() dropKey {
+			return dropKey{readOnly: readOnlySig.Get(), popout: popoutSig.Get()}
+		}, func(k dropKey) {
+			cp.Build(a, ChildPaneOptions{
+				PaneID:    "sidechat-drop-1",
+				SessionID: "s-drop",
+				Width:     360,
+				Height:    520,
+				ReadOnly:  k.readOnly,
+				Popout:    k.popout,
+				EmptySlot: func() {
+					ui.Box().Key("empty-slot").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+				},
+				AboveComposerSlot: func() {
+					ui.Box().Key("above-slot").Style(s.Height(20), s.Width(s.Fill))
+				},
 			})
 		})
 	}, 360, 520)
@@ -394,10 +392,10 @@ func TestChildPaneDropRoutingPopoutIsolationAndReadOnly(t *testing.T) {
 
 func TestChildPaneThemeSwitchZeroRemountAndCleanSignals(t *testing.T) {
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "on"
-	a.Sessions = []session.Summary{
+	a.Prefs.SetReduceMotion("on")
+	a.ReplaceSessionList([]session.Summary{
 		{ID: "child-p8", Title: "P8 子会话", CWD: "/tmp/proj", Owner: "plume.side-chat"},
-	}
+	})
 	a.Views["child-p8"] = &state.SessionView{
 		Id: "child-p8",
 		Messages: []*state.ChatMessage{
@@ -478,7 +476,7 @@ func TestChildPaneScrollbarAvoidsFloatingComposer(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			a := newWiringTestApp()
 			const sid = "dock-child"
-			a.Sessions = []session.Summary{{ID: sid, Title: "子会话滚动回归"}}
+			a.ReplaceSessionList([]session.Summary{{ID: sid, Title: "子会话滚动回归"}})
 			sv := &state.SessionView{Id: sid}
 			for i := range 20 {
 				sv.Messages = append(
@@ -495,10 +493,9 @@ func TestChildPaneScrollbarAvoidsFloatingComposer(t *testing.T) {
 				opts.AboveComposerSlot = func() { ui.Text("输入框上方槽位") }
 			}
 			tt := ui.NewTester(func() {
-				theme.With(pal, func() {
-					ui.Current().Root().Style(s.Background(pal.Shell))
-					child.Build(a, opts)
-				})
+				theme.Bind(theme.StaticReader(pal))
+				ui.Current().Root().Style(s.Background(pal.Shell))
+				child.Build(a, opts)
 			}, 420, 640)
 			defer tt.Close()
 			tt.Frame()
@@ -534,9 +531,9 @@ func TestChildPaneScrollbarAvoidsFloatingComposer(t *testing.T) {
 func TestChildPaneSelectionQuotePopoutAndReadOnlyGuards(t *testing.T) {
 	t.Run("popout-panel-child-pane", func(t *testing.T) {
 		a := newWiringTestApp()
-		a.Prefs.ReduceMotion = "on"
+		a.Prefs.SetReduceMotion("on")
 		const sid = "child-popout-quote"
-		a.Sessions = []session.Summary{{ID: sid, Title: "独立弹出侧聊", Owner: "plume.side-chat"}}
+		a.ReplaceSessionList([]session.Summary{{ID: sid, Title: "独立弹出侧聊", Owner: "plume.side-chat"}})
 		replyLine := "独立弹出侧边聊天窗格的回复正文用于验证划词引用。"
 		sv := &state.SessionView{
 			Id: sid,
@@ -555,18 +552,17 @@ func TestChildPaneSelectionQuotePopoutAndReadOnlyGuards(t *testing.T) {
 		tt := ui.NewTester(func() {
 			c := ui.Current()
 			popWin.BindContext(c)
-			theme.With(pal, func() {
-				c.Root().Style(s.Background(pal.Shell)).ObserveInput(func(ev ui.InputEvent) {
-					popWin.ObserveRootInput(ev, c.Now())
-				})
-				child.Build(a, ChildPaneOptions{
-					PaneID:            "sidechat-popout-9",
-					SessionID:         sid,
-					Popout:            true,
-					Width:             460,
-					Height:            620,
-					AboveComposerSlot: func() { ui.Box().Style(s.Height(1)) },
-				})
+			theme.Bind(theme.StaticReader(pal))
+			c.Root().Style(s.Background(pal.Shell)).ObserveInput(func(ev ui.InputEvent) {
+				popWin.ObserveRootInput(ev, c.Now())
+			})
+			child.Build(a, ChildPaneOptions{
+				PaneID:            "sidechat-popout-9",
+				SessionID:         sid,
+				Popout:            true,
+				Width:             460,
+				Height:            620,
+				AboveComposerSlot: func() { ui.Box().Style(s.Height(1)) },
 			})
 		}, 460, 620)
 		defer tt.Close()
@@ -590,14 +586,12 @@ func TestChildPaneSelectionQuotePopoutAndReadOnlyGuards(t *testing.T) {
 		}
 
 		// 本弹出窗自身打开模态层时应隐藏浮条，关闭后恢复，随后 CloseTransientPopovers 应立刻收起。
-		popWin.CmdK.Open = true
-		a.Signals.Notify(kit.DomainOverlays)
+		popWin.CmdK.SetOpen(true)
 		tt.Frame()
 		if tt.HasText("引用到输入框") {
 			t.Fatal("独立弹出窗自身存在模态层时应隐藏划词浮条")
 		}
-		popWin.CmdK.Open = false
-		a.Signals.Notify(kit.DomainOverlays)
+		popWin.CmdK.Close()
 		tt.Frame()
 		if !tt.HasText("引用到输入框") {
 			t.Fatal("本弹出窗模态层关闭后选区仍在，划词浮条应恢复展示")
@@ -627,9 +621,9 @@ func TestChildPaneSelectionQuotePopoutAndReadOnlyGuards(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := newWiringTestApp()
-			a.Prefs.ReduceMotion = "on"
+			a.Prefs.SetReduceMotion("on")
 			const sid = "child-ro-quote"
-			a.Sessions = []session.Summary{{ID: sid, Title: "只读子会话"}}
+			a.ReplaceSessionList([]session.Summary{{ID: sid, Title: "只读子会话"}})
 			replyLine := "只读或禁用输入子窗格的普通正文内容。"
 			a.Views[sid] = &state.SessionView{
 				Id: sid,
@@ -642,18 +636,17 @@ func TestChildPaneSelectionQuotePopoutAndReadOnlyGuards(t *testing.T) {
 			tt := ui.NewTester(func() {
 				c := ui.Current()
 				a.MainWindow().BindContext(c)
-				theme.With(pal, func() {
-					c.Root().Style(s.Background(pal.Shell)).ObserveInput(func(ev ui.InputEvent) {
-						a.MainWindow().ObserveRootInput(ev, c.Now())
-					})
-					child.Build(a, ChildPaneOptions{
-						PaneID:           "ro-child-pane",
-						SessionID:        sid,
-						Width:            460,
-						Height:           620,
-						ReadOnly:         tc.readOnly,
-						ComposerDisabled: tc.disabled,
-					})
+				theme.Bind(theme.StaticReader(pal))
+				c.Root().Style(s.Background(pal.Shell)).ObserveInput(func(ev ui.InputEvent) {
+					a.MainWindow().ObserveRootInput(ev, c.Now())
+				})
+				child.Build(a, ChildPaneOptions{
+					PaneID:           "ro-child-pane",
+					SessionID:        sid,
+					Width:            460,
+					Height:           620,
+					ReadOnly:         tc.readOnly,
+					ComposerDisabled: tc.disabled,
 				})
 			}, 460, 620)
 			defer tt.Close()
@@ -682,14 +675,14 @@ func TestChildPaneSelectionQuotePopoutAndReadOnlyGuards(t *testing.T) {
 
 func TestChildPaneTriggersEnsureSessionLoadedWithoutEmptyFlash(t *testing.T) {
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	const sid = "child-persisted-1"
-	a.Sessions = []session.Summary{{
+	a.ReplaceSessionList([]session.Summary{{
 		ID:           sid,
 		Title:        "重启恢复子会话",
 		Owner:        "plume.side-chat",
 		MessageCount: 2,
-	}}
+	}})
 
 	var loadedIDs []string
 	var emptyShown int
@@ -703,23 +696,23 @@ func TestChildPaneTriggersEnsureSessionLoadedWithoutEmptyFlash(t *testing.T) {
 					{Id: 2, Seq: 1, Mine: false, Text: "重启前的侧聊回答", Done: true},
 				},
 			}
-			a.Signals.Notify(kit.DomainChat)
+			a.BumpViewsRev()
+			a.ViewSignal(id, a.Views[id]).BumpMessages()
 		},
 	}
 	child := NewChildPane(h)
 	pal := theme.Compute(false, s.RGB(59, 130, 246), 1)
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			child.Build(a, ChildPaneOptions{
-				PaneID:    "sidechat-persisted",
-				SessionID: sid,
-				Width:     360,
-				Height:    520,
-				EmptySlot: func() {
-					emptyShown++
-					ui.Text("EMPTY_FLASH_SENTINEL")
-				},
-			})
+		theme.Bind(theme.StaticReader(pal))
+		child.Build(a, ChildPaneOptions{
+			PaneID:    "sidechat-persisted",
+			SessionID: sid,
+			Width:     360,
+			Height:    520,
+			EmptySlot: func() {
+				emptyShown++
+				ui.Text("EMPTY_FLASH_SENTINEL")
+			},
 		})
 	}, 360, 520)
 	defer tt.Close()
@@ -746,12 +739,12 @@ func TestChildPaneTriggersEnsureSessionLoadedWithoutEmptyFlash(t *testing.T) {
 
 func TestChildPaneDynamicWidthSyncsStageWAndUserBubble(t *testing.T) {
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "on"
+	a.Prefs.SetReduceMotion("on")
 	const sid = "child-dynamic-width"
 	// 构造与 SSH 运维助手一致的单行长标题 + 围栏代码块，验证动态拖宽时用户气泡同步放宽、无回缩跳变。
 	const longHeader = "SSH prod-gateway (root@203.0.113.10:2222, session_id=ssh-0123456789abcdef):"
 	msgText := longHeader + "\n\n```text\nLinux host 6.12.0-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12 x86_64 GNU/Linux\nroot@host:~# ls -la /var/log/nginx/access.log\n```"
-	a.Sessions = []session.Summary{{ID: sid, Title: "SSH 运维助手", Owner: "com.plumeai.ssh"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sid, Title: "SSH 运维助手", Owner: "com.plumeai.ssh"}})
 	a.Views[sid] = &state.SessionView{
 		Id: sid,
 		Messages: []*state.ChatMessage{
@@ -764,18 +757,17 @@ func TestChildPaneDynamicWidthSyncsStageWAndUserBubble(t *testing.T) {
 	pal := theme.Compute(false, s.RGB(59, 130, 246), 1)
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				ui.Box().Style(s.Grow(1), s.Height(s.Fill))
-				ui.Column().Style(
-					s.Width(func() s.Length { return s.Px(paneW.Get()) }),
-					s.Height(s.Fill),
-					s.NoShrink(true),
-				).Children(func() {
-					child.Build(a, ChildPaneOptions{
-						PaneID:    "ssh-ops",
-						SessionID: sid,
-					})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Box().Style(s.Grow(1), s.Height(s.Fill))
+			ui.Column().Style(
+				s.Width(func() s.Length { return s.Px(paneW.Get()) }),
+				s.Height(s.Fill),
+				s.NoShrink(true),
+			).Children(func() {
+				child.Build(a, ChildPaneOptions{
+					PaneID:    "ssh-ops",
+					SessionID: sid,
 				})
 			})
 		})
@@ -856,19 +848,18 @@ func TestChildPaneVisibilityTogglesClaimAndVisibleRegistration(t *testing.T) {
 	visibleSig := ui.NewSignal(true)
 	pal := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
 	tester := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Box().Key("child-vis-wrap").Style(s.Width(360), s.Height(520)).Hidden(func() bool {
-				return !visibleSig.Get()
-			}).Children(func() {
-				cp.Build(a, ChildPaneOptions{
-					PaneID:         "plugin-chat-vis",
-					SessionID:      "s-vis",
-					Width:          360,
-					Height:         520,
-					ClaimApprovals: true,
-					OnClaim:        claimFn,
-					Visible:        visibleSig.Get,
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Box().Key("child-vis-wrap").Style(s.Width(360), s.Height(520)).Hidden(func() bool {
+			return !visibleSig.Get()
+		}).Children(func() {
+			cp.Build(a, ChildPaneOptions{
+				PaneID:         "plugin-chat-vis",
+				SessionID:      "s-vis",
+				Width:          360,
+				Height:         520,
+				ClaimApprovals: true,
+				OnClaim:        claimFn,
+				Visible:        visibleSig.Get,
 			})
 		})
 	}, 360, 520)

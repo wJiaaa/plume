@@ -91,7 +91,7 @@ func (a *view) bindFileTreeRowDrag(
 				st.DragSourcePaths = a.filesEffectiveSelection(st, nodePath)
 			}
 			if len(st.DragSourcePaths) > 0 {
-				a.finalizeFileTreeDrag(st, rowsFn(), collectRects(), FileTreeDragSample{
+				a.finalizeFileTreeDrag(ui.Current(), st, rowsFn(), collectRects(), FileTreeDragSample{
 					ActiveRendered: true,
 					Held:           true,
 					PtrX:           ev.Window.X,
@@ -107,7 +107,7 @@ func (a *view) bindFileTreeRowDrag(
 			if ended {
 				*dragSuppressed = true
 			}
-			a.finalizeFileTreeDrag(st, rowsFn(), collectRects(), FileTreeDragSample{
+			a.finalizeFileTreeDrag(ui.Current(), st, rowsFn(), collectRects(), FileTreeDragSample{
 				ActiveRendered: true,
 				Held:           false,
 				Ended:          ended,
@@ -115,7 +115,7 @@ func (a *view) bindFileTreeRowDrag(
 			})
 		case ui.PointerCancel:
 			if st.DragActivePath == nodePath {
-				a.finalizeFileTreeDrag(st, rowsFn(), nil, FileTreeDragSample{
+				a.finalizeFileTreeDrag(ui.Current(), st, rowsFn(), nil, FileTreeDragSample{
 					ActiveRendered: true,
 					Canceled:       true,
 				})
@@ -125,7 +125,8 @@ func (a *view) bindFileTreeRowDrag(
 }
 
 // finalizeFileTreeDrag 根据全量行包围盒统一判定上下任意方向落点目录、悬停展开与松手移动/复制。
-func (a *view) finalizeFileTreeDrag(st *TabState, rows []FlatFileRow, frameRects map[string]ui.Rect, sample FileTreeDragSample) {
+// 活跃 UI 指针事件显式传入 ui.Current()；窗口外纯逻辑单测传入 nil（使用 wall clock 且不挂 UI 定时器）。
+func (a *view) finalizeFileTreeDrag(c *ui.Context, st *TabState, rows []FlatFileRow, frameRects map[string]ui.Rect, sample FileTreeDragSample) {
 	if st == nil {
 		return
 	}
@@ -134,11 +135,13 @@ func (a *view) finalizeFileTreeDrag(st *TabState, rows []FlatFileRow, frameRects
 		return
 	}
 	if !sample.ActiveRendered || sample.Canceled {
+		hadVisualDrag := len(st.DragSourcePaths) > 0 || st.DragHoverDir != ""
 		ResetFilesDragState(st)
-		a.notifyPanel()
+		if hadVisualDrag {
+			a.notifyPanel()
+		}
 		return
 	}
-	c := currentUIContext()
 	now := time.Now()
 	if c != nil {
 		now = c.Now()
@@ -168,27 +171,19 @@ func (a *view) finalizeFileTreeDrag(st *TabState, rows []FlatFileRow, frameRects
 				st.DragHoverDir = dstDir
 				st.DragHoverSince = now
 				a.notifyPanel()
-				if hitNode.IsDir && !hitNode.Open && c != nil {
+				if hitNode.IsDir && !st.isDirExpanded(hitNode.Path) && c != nil {
 					targetDir := dstDir
 					st.DragHoverCancel = c.After(600*time.Millisecond, func() {
 						st.DragHoverCancel = nil
 						dirNode := findFileTreeNode(st.Roots, targetDir)
-						if st.DragActivePath != "" && st.DragHoverDir == targetDir && dirNode != nil && dirNode.IsDir && !dirNode.Open {
-							dirNode.Open = true
-							if !dirNode.Loaded && !dirNode.Loading {
-								a.loadFileTreeDir(st, dirNode, nil)
-							}
-							a.notifyPanel()
+						if st.DragActivePath != "" && st.DragHoverDir == targetDir && dirNode != nil && dirNode.IsDir && !st.isDirExpanded(dirNode.Path) {
+							a.setFileTreeDirOpen(st, dirNode, true)
 						}
 					})
 				}
-			} else if hitNode.IsDir && !hitNode.Open && !st.DragHoverSince.IsZero() && now.Sub(st.DragHoverSince) >= 600*time.Millisecond {
+			} else if hitNode.IsDir && !st.isDirExpanded(hitNode.Path) && !st.DragHoverSince.IsZero() && now.Sub(st.DragHoverSince) >= 600*time.Millisecond {
 				cancelDragHoverTimer(st)
-				hitNode.Open = true
-				if !hitNode.Loaded && !hitNode.Loading {
-					a.loadFileTreeDir(st, hitNode, nil)
-				}
-				a.notifyPanel()
+				a.setFileTreeDirOpen(st, hitNode, true)
 			}
 		} else if st.DragHoverDir != "" {
 			cancelDragHoverTimer(st)
@@ -201,8 +196,11 @@ func (a *view) finalizeFileTreeDrag(st *TabState, rows []FlatFileRow, frameRects
 	srcs := append([]string(nil), st.DragSourcePaths...)
 	dstDir := st.DragHoverDir
 	cut := sample.Mods&ui.Alt == 0
+	hadVisualDrag := len(srcs) > 0 || dstDir != ""
 	ResetFilesDragState(st)
-	a.notifyPanel()
+	if hadVisualDrag {
+		a.notifyPanel()
+	}
 	if sample.Ended && len(srcs) > 0 && dstDir != "" {
 		a.moveOrCopyFilePaths(st, srcs, dstDir, cut, false)
 	}

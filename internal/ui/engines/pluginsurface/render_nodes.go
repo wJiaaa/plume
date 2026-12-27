@@ -6,6 +6,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -25,7 +26,6 @@ func (st *State) BuildPopoverBody(surf Surface) {
 }
 
 func (st *State) buildPopoverBodyReactive(ms *mountedSurface) {
-	r := theme.Reader()
 	initSurf := ms.surfPeek()
 	kp := surfaceKeyPrefix(initSurf)
 
@@ -46,7 +46,7 @@ func (st *State) buildPopoverBodyReactive(ms *mountedSurface) {
 		}, func() {
 			ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Tooltip) != "" }, func() {
 				ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Tooltip) }).Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, colorInkMuted)),
+					s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted),
 				)
 			})
 		})
@@ -61,9 +61,100 @@ type nodeRenderMode struct {
 	inRow   bool
 }
 
+// keyedOccurrence 以可比较结构体对 (base, occ) 作为 ForStore 唯一标识，避免 "x"+"x"+"x#1"/"x#2" 键名碰撞。
+type keyedOccurrence struct {
+	base string
+	occ  int
+}
+
+// elementKey 采用长度前缀编码，保证任意包含 '#' 或 ':' 的节点标识映射到唯一 Element.Key。
+func (k keyedOccurrence) elementKey() string {
+	return strconv.Itoa(len(k.base)) + ":" + k.base + "#" + strconv.Itoa(k.occ)
+}
+
 type keyedNode struct {
-	key  string
-	node uischema.Node
+	id      keyedOccurrence
+	isFirst bool
+	node    uischema.Node
+}
+
+// Equal 按全字段比对两项 keyedNode，供 MyGo ui.ForStore / Store 走零反射快路径。
+func (k keyedNode) Equal(other keyedNode) bool {
+	return k.id == other.id && k.isFirst == other.isFirst && uiSchemaNodeEqual(k.node, other.node)
+}
+
+func uiSchemaNodeEqual(a, b uischema.Node) bool {
+	return uiSchemaNodeIdentityEqual(a, b) &&
+		uiSchemaNodeFlagsEqual(a, b) &&
+		float64Equal(a.Max, b.Max) &&
+		uiSchemaValueEqual(a.Value, b.Value) &&
+		slices.Equal(a.Options, b.Options) &&
+		slices.EqualFunc(a.Children, b.Children, uiSchemaNodeEqual) &&
+		cardGridSpecEqual(a.CardGrid, b.CardGrid)
+}
+
+func uiSchemaNodeIdentityEqual(a, b uischema.Node) bool {
+	return a.Kind == b.Kind &&
+		a.ID == b.ID &&
+		a.Label == b.Label &&
+		a.Key == b.Key &&
+		a.Title == b.Title &&
+		a.Text == b.Text &&
+		a.Placeholder == b.Placeholder &&
+		a.Tooltip == b.Tooltip &&
+		a.Icon == b.Icon &&
+		a.Href == b.Href &&
+		a.Align == b.Align
+}
+
+func uiSchemaNodeFlagsEqual(a, b uischema.Node) bool {
+	return a.Tone == b.Tone &&
+		a.Style == b.Style &&
+		a.Indeterminate == b.Indeterminate &&
+		a.Required == b.Required &&
+		a.Disabled == b.Disabled &&
+		a.Muted == b.Muted &&
+		a.Mono == b.Mono &&
+		a.Multiline == b.Multiline &&
+		a.Secret == b.Secret &&
+		a.RequiresGesture == b.RequiresGesture &&
+		a.SubmitOnChange == b.SubmitOnChange &&
+		a.Gap == b.Gap &&
+		a.Wrap == b.Wrap &&
+		a.Presentation == b.Presentation &&
+		a.BindState == b.BindState
+}
+
+func float64Equal(a, b float64) bool {
+	return a == b || (math.IsNaN(a) && math.IsNaN(b))
+}
+
+func uiSchemaValueEqual(a, b any) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	switch av := a.(type) {
+	case string, bool, int, int32, int64, uint, uint32, uint64:
+		return a == b
+	case float64:
+		bv, ok := b.(float64)
+		return ok && float64Equal(av, bv)
+	case float32:
+		bv, ok := b.(float32)
+		return ok && float64Equal(float64(av), float64(bv))
+	default:
+		return reflect.DeepEqual(a, b)
+	}
+}
+
+func cardGridSpecEqual(a, b *uischema.CardGridSpec) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Layout == b.Layout &&
+		a.Columns == b.Columns &&
+		a.Gap == b.Gap &&
+		slices.EqualFunc(a.Items, b.Items, cardGridItemEqual)
 }
 
 func nodeStructuralKey(n uischema.Node, pos int) string {
@@ -105,61 +196,28 @@ func buildKeyedNodes(nodes []uischema.Node) []keyedNode {
 	counts := make(map[string]int, len(nodes))
 	for i, n := range nodes {
 		base := nodeStructuralKey(n, i)
-		counts[base]++
-		key := base
-		if counts[base] > 1 {
-			key = fmt.Sprintf("%s#%d", base, counts[base])
+		occ := counts[base]
+		counts[base] = occ + 1
+		out[i] = keyedNode{
+			id:      keyedOccurrence{base: base, occ: occ},
+			isFirst: i == 0,
+			node:    n,
 		}
-		out[i] = keyedNode{key: key, node: n}
 	}
 	return out
 }
 
-func keyedNodesEqual(a, b []keyedNode) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].key != b[i].key || !reflect.DeepEqual(a[i].node, b[i].node) {
-			return false
-		}
-	}
-	return true
-}
-
-func findKeyedNode(list []keyedNode, key string) (uischema.Node, bool) {
-	for i := range list {
-		if list[i].key == key {
-			return list[i].node, true
-		}
-	}
-	return uischema.Node{}, false
-}
-
 func forKeyedNodes(nodesFn func() []uischema.Node, render func(nk string, initNode uischema.Node, nodeFn func() uischema.Node, isFirst func() bool)) {
-	nodeList := ui.NewMemoFunc(func() []keyedNode {
+	ui.ForStore(func() []keyedNode {
 		return buildKeyedNodes(nodesFn())
-	}, keyedNodesEqual)
-	keysMemo := ui.NewMemoFunc(func() []string {
-		return keyedNodeKeys(nodeList.Get())
-	}, slices.Equal)
-
-	ui.For(keysMemo, func(k string) string { return k }, func(nk string) {
-		initNode, ok := findKeyedNode(nodeList.Peek(), nk)
-		if !ok {
-			return
-		}
-		nodeMemo := ui.NewMemoFunc(func() uischema.Node {
-			if cur, found := findKeyedNode(nodeList.Get(), nk); found {
-				return cur
-			}
-			return initNode
-		}, func(a, b uischema.Node) bool { return reflect.DeepEqual(a, b) })
-		isFirst := func() bool {
-			ks := keysMemo.Get()
-			return len(ks) > 0 && ks[0] == nk
-		}
-		render(nk, initNode, nodeMemo.Get, isFirst)
+	}, func(kn keyedNode) keyedOccurrence { return kn.id }, func(item *ui.Store[keyedNode]) {
+		init := item.Peek()
+		render(
+			init.id.elementKey(),
+			init.node,
+			func() uischema.Node { return item.Get().node },
+			func() bool { return item.Get().isFirst },
+		)
 	})
 }
 
@@ -307,7 +365,7 @@ func (st *State) renderProgressNodeReactive(key string, nodeFn func() uischema.N
 	col.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space6)).Children(func() {
 			ui.Show(func() bool { return nodeFn().Label != "" }, func() {
-				ui.Text(func() string { return nodeFn().Label }).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, colorInkMuted)))
+				ui.Text(func() string { return nodeFn().Label }).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
 			})
 			ui.Text(func() string {
 				n := nodeFn()
@@ -327,7 +385,7 @@ func (st *State) renderProgressNodeReactive(key string, nodeFn func() uischema.N
 			)
 		})
 		ui.Box().Key(key+"-track").Style(
-			s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(theme.ColorOf(r, colorLine)), s.Overflow(s.Clip),
+			s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(s.Palette.Border), s.Overflow(s.Clip),
 		).Children(func() {
 			ui.Box().Key(key+"-fill").Style(
 				s.Height(6),
@@ -386,14 +444,17 @@ func (st *State) renderCalloutNodeReactive(key string, ms *mountedSurface, nodeF
 			accent, _, _ := calloutColors(cur, nodeFn().EffectiveTone())
 			return accent
 		})
-		ui.DynamicOn(iconMemo.Get, func(iconName string) {
-			if iconName != "" {
-				ui.Icon(icons.ByName(iconName)).Style(
-					s.Width(14), s.Height(14), s.Margin(2, 0, 0, 0), s.NoShrink(true),
-					s.TextColor(accentFn),
-				)
-				return
-			}
+		ui.Show(func() bool { return iconMemo.Get() != "" }, func() {
+			ui.Icon(func() *ui.SVG {
+				if name := iconMemo.Get(); name != "" {
+					return icons.ByName(name)
+				}
+				return nil
+			}).Style(
+				s.Width(14), s.Height(14), s.Margin(2, 0, 0, 0), s.NoShrink(true),
+				s.TextColor(accentFn),
+			)
+		}, func() {
 			ui.Box().Style(
 				s.Width(6), s.Height(6), s.Radius(3), s.Margin(5, 0, 0, 0), s.NoShrink(true),
 				s.Background(accentFn),
@@ -402,12 +463,12 @@ func (st *State) renderCalloutNodeReactive(key string, ms *mountedSurface, nodeF
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
 			ui.Show(func() bool { return nodeFn().Title != "" }, func() {
 				ui.Text(func() string { return nodeFn().Title }).Style(
-					s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(r, colorInk)),
+					s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text),
 				)
 			})
 			ui.Show(func() bool { return nodeFn().Text != "" }, func() {
 				ui.Text(func() string { return nodeFn().Text }).Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(theme.ColorOf(r, colorInkMuted)),
+					s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted),
 				)
 			})
 			childMode := mode
@@ -438,7 +499,7 @@ func renderKVNodeReactive(key string, nodeFn func() uischema.Node) {
 	})
 	row.Children(func() {
 		ui.Text(func() string { return nodeFn().Key }).Style(
-			s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, colorInkMuted)), s.NoShrink(true),
+			s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.NoShrink(true),
 		)
 		ui.Text(func() string {
 			val, _ := nodeFn().StringValue()

@@ -1,4 +1,4 @@
-// child_session_meta.go 提供子智能体会话实时投影与审批查询的纯值规则（零窗口、零 *App 依赖）。
+// child_session_meta.go 提供子智能体会话实时状态投影纯函数（零窗口、零 *App 依赖）。
 package state
 
 import (

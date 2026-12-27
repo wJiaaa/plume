@@ -26,20 +26,19 @@ func TestRichInputOptionsBoundaries(t *testing.T) {
 	stNil := &State{}
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(360), s.Gap(8)).Children(func() {
-				View(stDyn, valDyn, palSig, Options{
-					Key:             "t3-ri-dyn",
-					Label:           lblSig.Get,
-					Placeholder:     phSig.Get,
-					MaxHeight:       maxHSig.Get,
-					GhostSuggestion: ghostSug.Get,
-					GhostHint:       ghostHint.Get,
-				})
-				View(stNil, valNil, palSig, Options{
-					Key:             "t3-ri-nil",
-					GhostSuggestion: func() string { return "默认提示" },
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(360), s.Gap(8)).Children(func() {
+			View(stDyn, valDyn, palSig, Options{
+				Key:             "t3-ri-dyn",
+				Label:           lblSig.Get,
+				Placeholder:     phSig.Get,
+				MaxHeight:       maxHSig.Get,
+				GhostSuggestion: ghostSug.Get,
+				GhostHint:       ghostHint.Get,
+			})
+			View(stNil, valNil, palSig, Options{
+				Key:             "t3-ri-nil",
+				GhostSuggestion: func() string { return "默认提示" },
 			})
 		})
 	}, 400, 300)

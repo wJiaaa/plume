@@ -3,6 +3,7 @@ package turnhost
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -16,7 +17,6 @@ import (
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/store"
@@ -39,7 +39,12 @@ func buildExtensionsHubHost(s *state.App, th *Host, eager bool) sidebarext.HubHo
 		}
 		return ""
 	}
-	loadSnap := func() *extensionsHubSnapshot { return loadExtensionsHubSnapshot(s, th, currentSkillCWD()) }
+	// 扩展中心快照由 ExtHubRev 与缓存世代号驱动刷新，统一在快照读取边界 ui.Untrack 避免构建体内读项目偏好触发 UntrackedRead。
+	loadSnap := func() *extensionsHubSnapshot {
+		return ui.Untrack(func() *extensionsHubSnapshot {
+			return loadExtensionsHubSnapshot(s, th, currentSkillCWD())
+		})
+	}
 	notify := func() { syncExtensionsHub(s) }
 	invalidateHub := func() { InvalidateExtensionsHubCache(s) }
 	invalidateSkills := func() {
@@ -65,7 +70,7 @@ func buildHubWorkspaceContext(
 	notify, invalidateHub, invalidateSkills func(),
 ) sidebarext.WorkspaceContextHost {
 	return sidebarext.WorkspaceContextHost{
-		Revision:           s.Signals.Signal(kit.DomainPlugins),
+		Revision:           s.PluginsSignals().ExtHubRev,
 		WorkspaceDir:       workspaceDir,
 		HasTopWindowHeader: true,
 		Reduced:            !theme.IsBound() && s.ReduceMotion(),
@@ -116,12 +121,12 @@ func buildHubMarketOps(
 				}
 				return
 			}
-			marketops.LoadReadmeAsync(s, entry)
+			marketops.LoadReadmeAsync(s, entry, notify)
 		},
 		OnUpdateAllMarket:    func() { marketops.RunUpdateAllAsync(s, mktDeps) },
 		OnTryMarketPrompt:    func(prompt string) { marketops.StartPromptInNewChat(s, mktDeps, prompt) },
 		OnCreatePluginWithAI: func() { marketops.StartPromptInNewChat(s, mktDeps, "$plume-plugin ") },
-		OnPickLocalPluginDir: func(cb func(string)) { marketops.PickLocalPluginDirAsync(s, cb) },
+		OnPickLocalPluginDir: func(cb func(string)) { marketops.PickLocalPluginDirAsync(s, cb, notify) },
 		OnConfirmLocalUpload: func(a sidebarext.LocalUploadApproval) error {
 			return marketops.InstallLocalPluginAsync(s, mktDeps, marketops.LocalUploadApproval(a))
 		},
@@ -201,9 +206,10 @@ func UninstalledMarketCmdKEntries(s *state.App, th *Host, m locales.Messages) []
 				s.AgentRuntime.SidebarNav.SwitchTo(stateext.PageExtensions)
 				s.AgentRuntime.ExtensionsHub.SetTab(stateext.TabPlugins)
 				s.AgentRuntime.ExtensionsHub.Market.OpenDetailFromSource(entry.EffectiveSourceID(), entry.ID)
-				marketops.LoadReadmeAsync(s, entry)
+				marketops.LoadReadmeAsync(s, entry, func() { syncExtensionsHub(s) })
 				syncExtensionsHub(s)
-				s.Signals.Notify(kit.DomainSettings, kit.DomainLayout, kit.DomainOverlays, kit.DomainSidebar)
+				s.SyncStageNav()
+				s.SidebarSignals().BumpShortcuts()
 			},
 		})
 	}
@@ -373,8 +379,7 @@ func buildHubPluginsOps(
 ) sidebarext.PluginsOpsHost {
 	ops := buildPluginHubOps(s, th, mktDeps, notify)
 	if eager {
-		snap := loadSnap()
-		ops.Plugins = snap.plugins
+		ops.Plugins = loadSnap().plugins
 	}
 	if b != nil && b.MCP != nil {
 		ops.OnSavePluginVars = func(serverID string, vars []mcp.VarDraft) error {
@@ -404,7 +409,7 @@ func BuildExtensionsTopBar(s *state.App, h *Host) {
 	}
 	sidebarext.BuildHubTopBar(&s.AgentRuntime.ExtensionsHub, sidebarext.HubHost{
 		WorkspaceContextHost: sidebarext.WorkspaceContextHost{
-			Revision: s.Signals.Signal(kit.DomainPlugins),
+			Revision: s.PluginsSignals().ExtHubRev,
 		},
 		SkillsOpsHost: sidebarext.SkillsOpsHost{
 			SkillResult: func() skills.SkillLoadResult { return cachedHubSnapshot(h).skillRes },
@@ -431,19 +436,18 @@ func BuildExtensionsOverlays(s *state.App, h *Host) {
 	if s == nil {
 		return
 	}
-	overlayRev := s.Signals.Signal(kit.DomainOverlays)
 	hubHost := buildExtensionsHubHost(s, h, false)
-	hubHost.Revision = overlayRev
 	sidebarext.BuildHubOverlays(&s.AgentRuntime.ExtensionsHub, hubHost)
 	sidebarext.BuildMemoryFileModal(&s.AgentRuntime.MemoryPreview, sidebarext.MemoryModalHost{
-		Revision:   overlayRev,
+		Revision:   s.AgentRuntime.MemoryPreview.HintRevSignal(),
 		OnOpenPath: s.Host.OpenLocalPathChecked,
 		OnCopyText: func(text string) { copyTextToClipboard(s, text) },
 	})
 }
 
 func copyTextToClipboard(s *state.App, text string) {
-	if writeCurrentClipboard(text) {
+	if cur := theme.TryCurrentUI(); cur != nil {
+		cur.WriteClipboard(text)
 		return
 	}
 	if s != nil && s.Host.WriteClipboardText != nil {
@@ -455,15 +459,19 @@ func copyTextToClipboard(s *state.App, text string) {
 
 const maxMemoryPreviewBytes = marketops.MaxMemoryPreviewBytes
 
-// OpenMemoryFilePreview 从磁盘只读加载记忆文件并在预览弹窗展示（含最后进入提示词时间）。
+// OpenMemoryFilePreview 从磁盘只读加载记忆文件并在预览弹窗展示（含最后进入提示词时间，绝不触发写盘或推进 LastPromptedAt）。
 func OpenMemoryFilePreview(s *state.App, path, title string) {
 	if s == nil || strings.TrimSpace(path) == "" {
 		return
 	}
 	ref := memory.MemoryFileRef{Path: path}
 	if b := s.RT.Ext.ExtBundle; b != nil && b.Memory != nil {
-		if snap, err := b.Memory.SnapshotForSession(s.CurrentID, s.CurrentSessionCWD()); err == nil {
-			for _, f := range snap.Files {
+		// 使用纯只读 BuildThinIndex 查询文件元数据，避免预览动作写入 LastPromptedAt 或创建冻结快照副作用。
+		if idxRes, err := b.Memory.BuildThinIndex(context.Background(), memory.ThinIndexOptions{
+			SessionID:  s.CurrentID,
+			ProjectCWD: s.CurrentSessionCWD(),
+		}); err == nil {
+			for _, f := range idxRes.Files {
 				if filepath.Clean(f.Path) == filepath.Clean(path) {
 					ref = f
 					break
@@ -477,8 +485,6 @@ func OpenMemoryFilePreview(s *state.App, path, title string) {
 	} else {
 		s.AgentRuntime.MemoryPreview.Show(ref, title, content)
 	}
-	sidebarext.SyncMemoryPreviewState(&s.AgentRuntime.MemoryPreview)
-	notifyDomains(s, kit.DomainOverlays)
 }
 
 // HasExtensionsModalOpen 报告 Phase 6 扩展中心或对话区扩展模态弹窗当前是否处于打开态。

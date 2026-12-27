@@ -10,10 +10,8 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/appearance"
 	"plume/internal/core/appearance/background"
-	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/tokens/theme"
 )
@@ -102,8 +100,9 @@ func CommitView(a *state.App, h *Host, view appearance.View, syncAppearance bool
 	if syncAppearance && DesiredNativeThemeSource(a) != prevSrc {
 		SyncNativeAppearance(a)
 	}
+	a.Appearance.BumpSkin()
+	a.Appearance.BumpBackdrop()
 	notifyPopout(h)
-	a.Signals.Notify(kit.DomainTheme, kit.DomainOverlays, kit.DomainSettings)
 }
 
 // DesiredNativeThemeSource 计算当前应同步至系统原生窗口（NSAppearance）的明暗源。
@@ -117,7 +116,7 @@ func DesiredNativeThemeSource(a *state.App) mygo.ThemeSource {
 		}
 		return mygo.ThemeLight
 	}
-	switch src := mygo.ThemeSource(a.Prefs.Theme); src {
+	switch src := mygo.ThemeSource(a.Prefs.Theme()); src {
 	case mygo.ThemeLight, mygo.ThemeDark:
 		return src
 	default:
@@ -171,28 +170,19 @@ func EffectiveDarkTarget(a *state.App, h *Host) bool {
 	return resolvedDarkTarget(a, h)
 }
 
-func currentUIContext() (c *ui.Context) {
-	defer func() {
-		if recover() != nil {
-			c = nil
-		}
-	}()
-	return ui.Current()
-}
-
 // ResolvedDarkTarget 返回本帧目标明暗：显式固定为浅色/深色时当帧零等待生效（不等 macOS AppKit 异步 KVO 回调），
 // 跟随系统时安全读取原生窗口主题。
 func ResolvedDarkTarget(a *state.App) bool {
 	if a == nil {
 		return false
 	}
-	switch mygo.ThemeSource(a.Prefs.Theme) {
+	switch mygo.ThemeSource(a.Prefs.Theme()) {
 	case mygo.ThemeDark:
 		return true
 	case mygo.ThemeLight:
 		return false
 	default:
-		if c := currentUIContext(); c != nil {
+		if c := theme.TryCurrentUI(); c != nil {
 			return c.Theme().Dark
 		}
 		return false
@@ -204,30 +194,29 @@ func SetThemeSource(a *state.App, h *Host, source mygo.ThemeSource) {
 	if a == nil {
 		return
 	}
-	a.Prefs.Theme = string(source)
+	a.Prefs.SetTheme(string(source))
 	if a.Host.ApplyThemeSource != nil {
 		a.Host.ApplyThemeSource(source)
 	}
 	a.SavePreferences()
-	a.Signals.Notify(kit.DomainTheme, kit.DomainSettings)
 	notifyPopout(h)
 }
 
-// SetWindowVibrancy 切换窗口毛玻璃并落盘偏好；底层窗口经 Host.SetVibrancy 钩子同步系统材质。
+// SetWindowVibrancy 切换主窗口系统材质（macOS 毛玻璃 / Windows 11 Mica Alt）并落盘偏好；
+// 仅在当前主窗口具备系统材质能力时经 Host.SetVibrancy 钩子同步底层窗口材质。
 func SetWindowVibrancy(a *state.App, on bool) {
 	if a == nil {
 		return
 	}
-	if a.Prefs.Vibrancy != nil && *a.Prefs.Vibrancy == on {
+	if cur := a.Prefs.Vibrancy(); cur != nil && *cur == on {
 		return
 	}
 	v := on
-	a.Prefs.Vibrancy = &v
+	a.Prefs.SetVibrancy(&v)
 	a.SavePreferences()
-	if a.Host.SetVibrancy != nil {
+	if a.WindowVibrancySupported() && a.Host.SetVibrancy != nil {
 		a.Host.SetVibrancy(on)
 	}
-	a.Signals.Notify(kit.DomainTheme, kit.DomainSettings)
 }
 
 // SetFontSmoothingPreference 切换 macOS 字体平滑偏好、同步应用域 NSUserDefaults 并在需要时提示重启生效。
@@ -239,7 +228,7 @@ func SetFontSmoothingPreference(a *state.App, on bool, restartToast string) {
 		return
 	}
 	v := on
-	a.Prefs.FontSmoothing = &v
+	a.Prefs.SetFontSmoothing(&v)
 	a.SavePreferences()
 	if a.Host.SetFontSmoothing != nil {
 		a.Host.SetFontSmoothing(on)
@@ -247,7 +236,6 @@ func SetFontSmoothingPreference(a *state.App, on bool, restartToast string) {
 	if restartToast != "" {
 		a.PushToast(ui.Toast{Title: restartToast})
 	}
-	a.Signals.Notify(kit.DomainSettings)
 }
 
 func resolvedDarkTarget(a *state.App, h *Host) bool {
@@ -302,7 +290,6 @@ func SwitchSystemTheme(a *state.App, h *Host, source mygo.ThemeSource) error {
 	} else {
 		SetThemeSource(a, h, source)
 	}
-	a.Signals.Notify(kit.DomainTheme, kit.DomainOverlays, kit.DomainSettings)
 	return nil
 }
 
@@ -316,8 +303,8 @@ func PruneOrphanBackdrops(a *state.App) {
 		return
 	}
 	globalFile := ""
-	if a.Prefs.ChatBackground != nil {
-		globalFile = a.Prefs.ChatBackground.File
+	if bg := a.Prefs.ChatBackground(); bg != nil {
+		globalFile = bg.File
 	}
 	var keep []string
 	if a.Appearance.Service != nil {
@@ -382,7 +369,7 @@ func HasActiveSkin(a *state.App) bool {
 }
 
 // ActiveSkinDisplayInfo 返回当前生效皮肤的名称与明暗基底。
-func ActiveSkinDisplayInfo(a *state.App, _ locales.Messages) (string, string, bool) {
+func ActiveSkinDisplayInfo(a *state.App) (string, string, bool) {
 	if a == nil {
 		return "", "", false
 	}

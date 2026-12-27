@@ -18,7 +18,6 @@ import (
 	"plume/internal/app/shell/turnhost"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 )
 
@@ -39,7 +38,8 @@ func (a *app) wirePanelHosts() {
 	a.panels.preview = panelpreview.Host{
 		AddFileQuote:                     a.sessions.AddFileQuote,
 		ConfigureDocumentMarkdownOptions: docMdOpts,
-		HasAnyOverlayOpen:                a.hasAnyOverlayOpen,
+		HasAnyOverlayOpen:                a.watchAnyOverlayOpen,
+		HasModalBackdropOpen:             a.watchModalBackdropOpen,
 		OpenURL:                          a.actions.OpenURL,
 		PlumeEditorTheme:                 editorTheme,
 		ReplyMarkdownTheme:               replyMdTheme,
@@ -115,8 +115,9 @@ func (a *app) wirePanelHosts() {
 		OpenPlanPanel:      a.openPlanPanel,
 		OpenImagesLightbox: func(imgs []llm.Content, idx int) { deskoverlays.OpenContentImagesLightbox(s, imgs, idx) },
 		OpenPluginMarket: func() {
+			s.LeavePluginRailPage()
 			s.OpenPluginMarket()
-			s.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+			s.SidebarSignals().BumpShortcuts()
 		},
 		OpenRailPage:            a.actions.OpenRailPage,
 		CollectStartPanePlugins: a.actions.CollectStartPanePlugins,
@@ -145,5 +146,4 @@ func (a *app) wirePlanPanelCallbacks(h *panelplan.Host, openPreview func(string)
 	h.OnKeepPlanning = func() { turnhost.TriggerPlanDecision(s, &a.turnHost, panelplan.ResolveSessionID(s, h), false) }
 	h.OnApprovePlan = func() { turnhost.TriggerPlanDecision(s, &a.turnHost, panelplan.ResolveSessionID(s, h), true) }
 	h.OnOpenTask = a.collab.OpenSubagentTask
-	h.OnOpenSubagent = func(id string) { a.collab.OpenSubagentTask(panelplan.ResolveSessionID(s, h), id) }
 }

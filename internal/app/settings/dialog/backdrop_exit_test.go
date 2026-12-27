@@ -13,7 +13,6 @@ import (
 
 	setdialog "plume/internal/app/settings/dialog"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -35,20 +34,20 @@ func TestSettingsBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := newSettingsApp(t, t.TempDir(), state.DefaultPreferences(), func(fn func()) { fn() })
-			app.Prefs.ReduceMotion = "off"
+			app.Prefs.SetReduceMotion("off")
 			if tc.dark {
-				app.Prefs.Theme = "dark"
+				app.Prefs.SetTheme("dark")
 			} else {
-				app.Prefs.Theme = "light"
+				app.Prefs.SetTheme("light")
 			}
 			p := theme.Compute(tc.dark, state.AccentPresets[0].Color, 0.5)
 
 			tester := ui.NewTesterWith(func() {
 				app.winCtx = ui.Current()
-				theme.With(p, func() {
-					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tc.bg)).Children(func() {
-						setdialog.BuildSettingsOverlay(&app.App, &app.dialogHost)
-					})
+				app.BindWindowMotion(app.winCtx)
+				theme.Bind(theme.StaticReader(p))
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tc.bg)).Children(func() {
+					setdialog.BuildSettingsOverlay(&app.App, &app.dialogHost)
 				})
 			}, 1240, 760, ui.TesterOptions{Now: time.Unix(1000, 0)})
 			tester.SetLocale("zh-Hans")
@@ -62,8 +61,7 @@ func TestSettingsBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			baseCard := tester.Image().RGBAAt(cardX, cardY)
 
 			// 1. 触发打开并逐帧（16ms）采样磨砂遮罩与设置卡片打开 14 帧曲线（消除首帧 0 白顿与中途硬跳）。
-			app.Settings.SettingsOpen = true
-			app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			app.Settings.SetOpen(true)
 
 			var openBgRaw, openCardRaw []float64
 			for range 14 {
@@ -98,8 +96,7 @@ func TestSettingsBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			}
 
 			// 2. 触发关闭并逐帧（16ms）采样磨砂遮罩与卡片退场 14 帧曲线。
-			app.Settings.SettingsOpen = false
-			app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			app.Settings.SetOpen(false)
 
 			var bgRatios, cardRatios []float64
 			for range 14 {
@@ -120,14 +117,12 @@ func TestSettingsBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			}
 
 			// 3. 退场半途折返重新打开：从当前衰减进度平滑回升，不硬跳归零或冻结。
-			app.Settings.SettingsOpen = true
-			app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			app.Settings.SetOpen(true)
 			tester.Frame()
 			tester.Advance(300 * time.Millisecond)
 			tester.Frame()
 
-			app.Settings.SettingsOpen = false
-			app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			app.Settings.SetOpen(false)
 			for range 4 {
 				tester.Frame()
 			}
@@ -136,8 +131,7 @@ func TestSettingsBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 				t.Fatalf("[%s] 退场中段（第 4 帧）磨砂遮罩进度应在 (0.10, 0.90)，got=%.3f", tc.name, midRatio)
 			}
 
-			app.Settings.SettingsOpen = true
-			app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			app.Settings.SetOpen(true)
 			tester.Frame()
 			reopenFirst := rgbaDiffL1(baseBackdrop, tester.Image().RGBAAt(backdropX, backdropY)) / fullBackdropDiff
 			if reopenFirst < midRatio-0.02 {
@@ -159,9 +153,8 @@ func TestSettingsBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			}
 
 			// 4. ReduceMotion="on"：关闭单帧瞬时卸载且停稳零空转。
-			app.Prefs.ReduceMotion = "on"
-			app.Settings.SettingsOpen = false
-			app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			app.Prefs.SetReduceMotion("on")
+			app.Settings.SetOpen(false)
 			tester.Frame()
 			if got := tester.Image().RGBAAt(backdropX, backdropY); got != baseBackdrop {
 				t.Fatalf("[%s] ReduceMotion=on 关闭应单帧清除磨砂遮罩：got=%v want=%v", tc.name, got, baseBackdrop)
@@ -173,6 +166,72 @@ func TestSettingsBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			assertCleanDialogTestSignals(t, tester)
 		})
 	}
+}
+
+func TestSettingsPrewarmAndExitBackdropDoNotBlockUnderlyingWebView(t *testing.T) {
+	app := newSettingsApp(t, t.TempDir(), state.DefaultPreferences(), func(fn func()) { fn() })
+	app.Prefs.SetReduceMotion("off")
+	app.Prefs.SetTheme("light")
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
+	page := &ui.TestWebView{}
+
+	tester := ui.NewTesterWith(func() {
+		app.winCtx = ui.Current()
+		app.BindWindowMotion(app.winCtx)
+		theme.Bind(theme.StaticReader(p))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			ui.WebView(page).Key("settings-under-wv").Style(s.Width(s.Fill), s.Height(s.Fill))
+			setdialog.BuildSettingsOverlay(&app.App, &app.dialogHost)
+		})
+	}, 1240, 760, ui.TesterOptions{Now: time.Unix(1000, 0)})
+	defer tester.Close()
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	outerPt := ui.Point{X: 12, Y: 12}
+
+	// 1. 触发真实的 3s 空闲 Prewarm 帧：全屏设置遮罩已 Hidden，外围底层 WebView 不得被 covers() 拦截。
+	tester.Advance(3050 * time.Millisecond)
+	tester.Frame()
+	if got := tester.WebViewAt(outerPt); got != page {
+		t.Fatalf("设置弹窗 Prewarm 预热期全屏遮罩不得吃掉底层 WebView 点击，got=%v", got)
+	}
+	tester.Frame()
+
+	// 2. 正式打开设置弹窗：暗幕与模态门控应遮挡底层 WebView。
+	app.Settings.SetOpen(true)
+	tester.Frame()
+	tester.Advance(260 * time.Millisecond)
+	tester.Frame()
+	if got := tester.WebViewAt(outerPt); got != nil {
+		t.Fatalf("设置弹窗打开期暗幕应遮挡底层 WebView，got=%v", got)
+	}
+
+	// 3. 关闭进入退场渐变期：磨砂遮罩仍在淡出，但外围底层 WebView 必须立即可点。
+	app.Settings.SetOpen(false)
+	tester.Frame()
+	tester.Frame()
+	if got := tester.WebViewAt(outerPt); got != page {
+		t.Fatalf("设置弹窗退场期全屏遮罩不得挡住底层 WebView 点击，got=%v", got)
+	}
+
+	// 4. 半途反向重开后再次点击暗幕外围可正常关闭。
+	app.Settings.SetOpen(true)
+	tester.Frame()
+	tester.Advance(260 * time.Millisecond)
+	tester.Frame()
+	if got := tester.WebViewAt(outerPt); got != nil {
+		t.Fatalf("设置弹窗半途重开后应重新遮挡底层 WebView，got=%v", got)
+	}
+	tester.Press(outerPt, 0)
+	tester.Release(outerPt)
+	tester.Frame()
+	if app.Settings.SettingsOpen {
+		t.Fatal("半途重开后点击暗幕外围应关闭设置弹窗")
+	}
+	tester.Advance(300 * time.Millisecond)
+	tester.Frame()
+	assertCleanDialogTestSignals(t, tester)
 }
 
 func formatRatios(xs []float64) string {

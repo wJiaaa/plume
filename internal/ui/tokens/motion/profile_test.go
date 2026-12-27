@@ -101,12 +101,13 @@ func TestMotionWindowBindingAndScopedIsolation(t *testing.T) {
 	var scopedSeen Profile
 
 	tt := ui.NewTester(func() {
-		Bind(profSig)
+		c := ui.Current()
+		c.SetThemes(Attach(profSig)(ui.LightTheme()), Attach(profSig)(ui.DarkTheme()))
 		r := Reader()
 		ui.Effect(func() {
 			winSeen = r.Get()
 		})
-		With(StaticReader(Resolve(Preset(PresetFocus), false)), func() {
+		Scoped(StaticReader(Resolve(Preset(PresetFocus), false))).Children(func() {
 			scopedSeen = Peek()
 		})
 	}, 200, 100)

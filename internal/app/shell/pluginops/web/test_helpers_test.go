@@ -20,6 +20,7 @@ import (
 	deskweb "plume/internal/app/desktop/bridge/web"
 	"plume/internal/app/desktop/bridge/web/chromesync"
 	"plume/internal/app/state"
+	"plume/internal/app/state/extensions/browserdata"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 )
@@ -175,7 +176,7 @@ func (p *fakeBrowserPage) Act(_ context.Context, req deskweb.ActRequest) (deskwe
 }
 
 func (p *fakeBrowserPage) SetViewport(_ context.Context, vp deskweb.ViewportSpec) error {
-	norm := deskweb.NormalizeViewport(vp)
+	norm := browserdata.NormalizeViewport(vp)
 	p.vp.Store(&norm)
 	return nil
 }

@@ -131,7 +131,7 @@ func FocusTab(a *state.App, h *Host, tabID int) bool {
 	if st == nil || st.Term == nil {
 		return false
 	}
-	newView(a, h).focusElementDeferred(&st.Handle)
+	newView(a, h).focusElementDeferred(st, &st.Handle)
 	return true
 }
 
@@ -209,11 +209,6 @@ func HandleTerminalOpenLink(a *state.App, h *Host, tabID int, raw string) bool {
 // ResolveTerminalFileLink 将终端内点击的文件路径（含可选行号）解析为工作区内安全的绝对文件路径与行号。
 func ResolveTerminalFileLink(a *state.App, h *Host, tabID int, raw string) (string, int, bool) {
 	return newView(a, h).resolveTerminalFileLinkState(h.tab(tabID), raw)
-}
-
-// NewTerminalExecutor 创建实现 bgjobs.TerminalExecutor 纯 Go 契约的会话终端执行器。
-func NewTerminalExecutor(a *state.App, h *Host) *Executor {
-	return NewExecutor(a, h)
 }
 
 // InspectContext 返回指定终端标签页的只读上下文摘要（工作目录、标题与运行态）。

@@ -18,8 +18,7 @@ import (
 
 func TestNewSessionPersistsEngineWithFirstModel(t *testing.T) {
 	tc, _, a, store, updates, model := newEngineTestHarness(t, newMockEngineRunner())
-	view := &state.SessionView{}
-	a.Draft = view
+	view := a.CreateDraftView()
 	tc.StartTurn(view, "首次使用外部引擎", nil, false, model)
 	waitCond(t, updates, "创建会话并完成首轮", func() bool { return view.Id != "" && view.Cancel == nil })
 	stored, err := store.Get(context.Background(), view.Id)
@@ -49,7 +48,7 @@ func TestRevertPreservesNewerSessionFields(t *testing.T) {
 			s.MessageCount = 1
 			a.Sessions, a.Views[s.ID] = []session.Summary{s}, view
 			if entry == "普通撤回" {
-				a.MainWindow().Confirms.Revert = &state.RevertConfirmState{SessionID: s.ID, Seq: seq}
+				a.MainWindow().Confirms.SetRevert(&state.RevertConfirmState{SessionID: s.ID, Seq: seq})
 				sessionops.ConfirmRevertMessage(a)
 			} else {
 				a.AgentRuntime.Workflow.RevertModal = &statewf.RevertWithFilesState{SessionID: s.ID, Seq: seq}
@@ -57,9 +56,11 @@ func TestRevertPreservesNewerSessionFields(t *testing.T) {
 			}
 			select {
 			case apply := <-updates:
-				a.Sessions[0].Title = "后改的标题"
-				a.Sessions[0].Model = model.Id
-				a.Sessions[0].HarnessID = model.AgentID
+				a.PatchSessionSummary(a.Sessions[0].ID, func(s *session.Summary) {
+					s.Title = "后改的标题"
+					s.Model = model.Id
+					s.HarnessID = model.AgentID
+				})
 				apply()
 			case <-time.After(5 * time.Second):
 				t.Fatal("等待撤回回包超时")

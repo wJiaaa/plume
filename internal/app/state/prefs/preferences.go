@@ -106,7 +106,7 @@ type Preferences struct {
 	CollapsedSections []string `json:"collapsedSections,omitempty"`
 	// CollapsedThreads 记录侧栏里被折起来的父会话 ID（只记收起的，展开是缺省），重启后保持。
 	CollapsedThreads []string `json:"collapsedThreads,omitempty"`
-	// Vibrancy 控制 macOS 主窗口毛玻璃；缺省（nil）为开启，与旧版 appearance.vibrancy !== false 一致。
+	// Vibrancy 控制主窗口系统材质（macOS 毛玻璃 / Windows 11 Mica Alt）；缺省（nil）为开启，与旧版 appearance.vibrancy !== false 一致。
 	Vibrancy *bool `json:"vibrancy,omitempty"`
 	// FontSmoothing 控制 macOS 是否启用更细锐的灰度抗锯齿（写应用域 AppleFontSmoothing=0 关闭笔画加粗，重启后生效）；缺省（nil）为关闭，沿用 macOS 原生字体平滑。
 	FontSmoothing *bool `json:"fontSmoothing,omitempty"`

@@ -1,6 +1,6 @@
 // popover_dropdown_test.go 逐帧像素测试：
 // 验证受控 Popover 关闭中途完整保留菜单文字/图标绝不出现惨白空壳、退场期 IgnoreInput 零拦截且不吞 Escape、
-// 半途折返、MotionCrisp/Instant/ReduceMotion、Popover 固定右勾槽对齐、WidthMatchAnchor、ClosePolicy 与 MenuItemShell。
+// 半途折返、MotionCrisp/Instant/ReduceMotion、Popover 固定右勾槽对齐、WidthMatchAnchor 与 MenuItemShell。
 package overlay
 
 import (
@@ -53,6 +53,7 @@ func TestPopoverControlledExitRetainsFullContentNoWhiteShell(t *testing.T) {
 
 			tt := ui.NewTester(func() {
 				c := ui.Current()
+				theme.Bind(theme.StaticReader(p))
 				c.Root().Style(s.Background(p.Shell))
 				ui.Shortcut(0, ui.KeyEscape, func() { escFallthrough++ })
 				ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Gap(12)).Children(func() {
@@ -62,33 +63,31 @@ func TestPopoverControlledExitRetainsFullContentNoWhiteShell(t *testing.T) {
 						bgClicks++
 					})
 				})
-				theme.With(p, func() {
-					Popover(PopoverSpec{
-						Key:       "exit-content-pop",
-						Open:      open.Get,
-						Anchor:    anchor,
-						Placement: PlacementBottom,
-						Align:     AlignStart,
-						Width:     220,
-						Surface:   SurfaceMenu,
-						Label:     func() string { return "菜单" },
-						OnClose: func() {
-							closeCalls++
-							open.Set(false)
-						},
-						Body: func(_ ui.Element) {
-							ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-								MenuItem(MenuItemSpec{
-									Key:              "it-1",
-									Title:            func() string { return "深度代码审查报告" },
-									Icon:             icons.Sparkles,
-									Selected:         func() bool { return true },
-									ReserveCheckSlot: true,
-								})
-								MenuItem(MenuItemSpec{Key: "it-2", Title: func() string { return "性能火焰图诊断" }, Icon: icons.Terminal, ReserveCheckSlot: true})
+				Popover(PopoverSpec{
+					Key:       "exit-content-pop",
+					Open:      open.Get,
+					Anchor:    anchor,
+					Placement: PlacementBottom,
+					Align:     AlignStart,
+					Width:     220,
+					Surface:   SurfaceMenu,
+					Label:     func() string { return "菜单" },
+					OnClose: func() {
+						closeCalls++
+						open.Set(false)
+					},
+					Body: func(_ ui.Element) {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+							MenuItem(MenuItemSpec{
+								Key:              "it-1",
+								Title:            func() string { return "深度代码审查报告" },
+								Icon:             icons.Sparkles,
+								Selected:         func() bool { return true },
+								ReserveCheckSlot: true,
 							})
-						},
-					})
+							MenuItem(MenuItemSpec{Key: "it-2", Title: func() string { return "性能火焰图诊断" }, Icon: icons.Terminal, ReserveCheckSlot: true})
+						})
+					},
 				})
 			}, 480, 360)
 			tt.SetDark(dark)
@@ -178,16 +177,15 @@ func TestPopoverMotionPresetsCrispInstantAndReduced(t *testing.T) {
 		open := ui.NewSignal(false)
 		tt := ui.NewTester(func() {
 			c := ui.Current()
+			theme.Bind(theme.StaticReader(p))
 			c.Root().Style(s.Background(p.Shell))
 			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20)).Children(func() {
 				ui.ButtonBase().Key("crisp-a").Style(s.Width(140), s.Height(28)).Label("触发").Ref(&anchor)
 			})
-			theme.With(p, func() {
-				Popover(PopoverSpec{
-					Key: "crisp-pop", Open: open.Get, Anchor: anchor,
-					Placement: PlacementBottom, Width: 180, MotionPreset: MotionCrisp,
-					Body: func(_ ui.Element) { MenuItem(MenuItemSpec{Key: "c1", Title: func() string { return "/commit" }}) },
-				})
+			Popover(PopoverSpec{
+				Key: "crisp-pop", Open: open.Get, Anchor: anchor,
+				Placement: PlacementBottom, Width: 180, MotionPreset: MotionCrisp,
+				Body: func(_ ui.Element) { MenuItem(MenuItemSpec{Key: "c1", Title: func() string { return "/commit" }}) },
 			})
 		}, 400, 260)
 		tt.Frame()
@@ -227,16 +225,15 @@ func TestPopoverMotionPresetsCrispInstantAndReduced(t *testing.T) {
 				open := ui.NewSignal(false)
 				tt := ui.NewTester(func() {
 					c := ui.Current()
+					theme.Bind(theme.StaticReader(pal))
 					c.Root().Style(s.Background(pal.Shell))
 					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20)).Children(func() {
 						ui.ButtonBase().Key("inst-a").Style(s.Width(140), s.Height(28)).Label("触发").Ref(&anchor)
 					})
-					theme.With(pal, func() {
-						Popover(PopoverSpec{
-							Key: "inst-pop", Open: open.Get, Anchor: anchor,
-							Placement: PlacementBottom, Width: 180, MotionPreset: tc.preset,
-							Body: func(_ ui.Element) { MenuItem(MenuItemSpec{Key: "i1", Title: func() string { return "瞬切项" }}) },
-						})
+					Popover(PopoverSpec{
+						Key: "inst-pop", Open: open.Get, Anchor: anchor,
+						Placement: PlacementBottom, Width: 180, MotionPreset: tc.preset,
+						Body: func(_ ui.Element) { MenuItem(MenuItemSpec{Key: "i1", Title: func() string { return "瞬切项" }}) },
 					})
 				}, 400, 260)
 				tt.Frame()
@@ -258,7 +255,7 @@ func TestPopoverMotionPresetsCrispInstantAndReduced(t *testing.T) {
 	})
 }
 
-func TestPopoverReserveCheckSlotWidthMatchAnchorAndClosePolicy(t *testing.T) {
+func TestPopoverReserveCheckSlotAndWidthMatchAnchor(t *testing.T) {
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	p.Reduced = true
 	var anchor ui.Element
@@ -269,72 +266,69 @@ func TestPopoverReserveCheckSlotWidthMatchAnchorAndClosePolicy(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		c := ui.Current()
+		theme.Bind(theme.StaticReader(p))
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Gap(12)).Children(func() {
 			ui.ButtonBase().Key("dd-anchor").Style(s.Width(240), s.Height(32), s.Background(p.Card)).Label("选择器").Ref(&anchor)
 		})
-		theme.With(p, func() {
-			Popover(PopoverSpec{
-				Key:         "std-popover-menu",
-				Open:        open.Get,
-				Anchor:      anchor,
-				Placement:   PlacementBottom,
-				Align:       AlignStart,
-				WidthMode:   WidthMatchAnchor,
-				Surface:     SurfaceMenu,
-				ClosePolicy: CloseOnSelect,
-				Label:       func() string { return "统一菜单" },
-				OnClose:     func() { open.Set(false) },
-				Header:      func() { ui.Text("头部插槽").Style(s.Padding(6, 10), s.FontSize(11), s.TextColor(p.InkFaint)) },
-				Footer:      func() { ui.Text("底栏插槽").Style(s.Padding(6, 10), s.FontSize(11), s.TextColor(p.InkFaint)) },
-				Body: func(_ ui.Element) {
-					ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-						MenuItem(MenuItemSpec{
-							Key: "opt-a", Title: func() string { return "任务甲" }, TrailingText: func() string { return "21s" },
-							Selected: func() bool { return true }, ReserveCheckSlot: true,
-							OnClick: func() {
-								open.Set(false)
-								picked = "A"
-							},
-						})
-						MenuItem(MenuItemSpec{
-							Key: "opt-disabled", Title: func() string { return "禁用项" }, Disabled: true, ReserveCheckSlot: true,
-							OnClick: func() { picked = "DISABLED" },
-						})
-						MenuItem(MenuItemSpec{
-							Key: "opt-b", Title: func() string { return "任务乙" }, TrailingText: func() string { return "14s" }, ReserveCheckSlot: true,
-							OnClick: func() {
-								open.Set(false)
-								picked = "B"
-							},
-						})
+		Popover(PopoverSpec{
+			Key:       "std-popover-menu",
+			Open:      open.Get,
+			Anchor:    anchor,
+			Placement: PlacementBottom,
+			Align:     AlignStart,
+			WidthMode: WidthMatchAnchor,
+			Surface:   SurfaceMenu,
+			Label:     func() string { return "统一菜单" },
+			OnClose:   func() { open.Set(false) },
+			Header:    func() { ui.Text("头部插槽").Style(s.Padding(6, 10), s.FontSize(11), s.TextColor(p.InkFaint)) },
+			Footer:    func() { ui.Text("底栏插槽").Style(s.Padding(6, 10), s.FontSize(11), s.TextColor(p.InkFaint)) },
+			Body: func(_ ui.Element) {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					MenuItem(MenuItemSpec{
+						Key: "opt-a", Title: func() string { return "任务甲" }, TrailingText: func() string { return "21s" },
+						Selected: func() bool { return true }, ReserveCheckSlot: true,
+						OnClick: func() {
+							open.Set(false)
+							picked = "A"
+						},
 					})
-				},
-			})
-			Popover(PopoverSpec{
-				Key:         "keep-popover-menu",
-				Open:        keepOpen.Get,
-				Anchor:      anchor,
-				Placement:   PlacementBottom,
-				Width:       200,
-				Surface:     SurfaceMenu,
-				ClosePolicy: KeepOpen,
-				Label:       func() string { return "多选保持打开" },
-				OnClose:     func() { keepOpen.Set(false) },
-				Body: func(_ ui.Element) {
-					ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-						MenuItemShell(MenuItemShellSpec{
-							Key:              "k-1-shell",
-							Label:            func() string { return "多选项一" },
-							Selected:         func() bool { return true },
-							ReserveCheckSlot: true,
-							OnClick:          func() { keepPicked++ },
-						}, func() {
-							ui.Text("多选项一").Style(s.FontSize(13), s.TextColor(p.Ink))
-						})
+					MenuItem(MenuItemSpec{
+						Key: "opt-disabled", Title: func() string { return "禁用项" }, Disabled: true, ReserveCheckSlot: true,
+						OnClick: func() { picked = "DISABLED" },
 					})
-				},
-			})
+					MenuItem(MenuItemSpec{
+						Key: "opt-b", Title: func() string { return "任务乙" }, TrailingText: func() string { return "14s" }, ReserveCheckSlot: true,
+						OnClick: func() {
+							open.Set(false)
+							picked = "B"
+						},
+					})
+				})
+			},
+		})
+		Popover(PopoverSpec{
+			Key:       "keep-popover-menu",
+			Open:      keepOpen.Get,
+			Anchor:    anchor,
+			Placement: PlacementBottom,
+			Width:     200,
+			Surface:   SurfaceMenu,
+			Label:     func() string { return "多选保持打开" },
+			OnClose:   func() { keepOpen.Set(false) },
+			Body: func(_ ui.Element) {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					MenuItemShell(MenuItemShellSpec{
+						Key:              "k-1-shell",
+						Label:            func() string { return "多选项一" },
+						Selected:         func() bool { return true },
+						ReserveCheckSlot: true,
+						OnClick:          func() { keepPicked++ },
+					}, func() {
+						ui.Text("多选项一").Style(s.FontSize(13), s.TextColor(p.Ink))
+					})
+				})
+			},
 		})
 	}, 520, 420)
 	tt.Frame()
@@ -365,7 +359,7 @@ func TestPopoverReserveCheckSlotWidthMatchAnchorAndClosePolicy(t *testing.T) {
 		t.Fatalf("ReserveCheckSlot 应保证选中行与未选中行右侧元数据右缘严格对齐：selectedRight=%.1f unselectedRight=%.1f", right1, right2)
 	}
 
-	// 2. 点击「任务乙」触发回调并遵循 CloseOnSelect 自动关闭。
+	// 2. 点击「任务乙」触发回调并在业务回调中关闭。
 	if err := tt.Click("任务乙"); err != nil {
 		t.Fatalf("点击任务乙失败：%v", err)
 	}
@@ -374,7 +368,7 @@ func TestPopoverReserveCheckSlotWidthMatchAnchorAndClosePolicy(t *testing.T) {
 		t.Fatalf("点击任务乙应选中 B 并自动关闭：picked=%q open=%v", picked, open.Peek())
 	}
 
-	// 3. 验证 KeepOpen + MenuItemShell：点击后触发回调且菜单保持打开。
+	// 3. 验证 MenuItemShell：未在 OnClick 中关闭时保持打开。
 	keepOpen.Set(true)
 	tt.Frame()
 	if err := tt.Click("多选项一"); err != nil {
@@ -382,7 +376,7 @@ func TestPopoverReserveCheckSlotWidthMatchAnchorAndClosePolicy(t *testing.T) {
 	}
 	tt.Frame()
 	if keepPicked != 1 || !keepOpen.Peek() {
-		t.Fatalf("ClosePolicy=KeepOpen 点击条目后应保持打开：keepPicked=%d keepOpen=%v", keepPicked, keepOpen.Peek())
+		t.Fatalf("未在点击回调关闭时浮层应保持打开：keepPicked=%d keepOpen=%v", keepPicked, keepOpen.Peek())
 	}
 	assertNoReactiveIssues(t, tt)
 }
@@ -410,7 +404,6 @@ func TestPopoverSwallowOutsideBlocksUnderlyingClick(t *testing.T) {
 			Align:          AlignStart,
 			Width:          180,
 			SwallowOutside: true,
-			NoExit:         true,
 			OnClose:        func() { open.Set(false) },
 			Body: func(ui.Element) {
 				ui.Text("吞没点击测试弹层")
@@ -479,7 +472,6 @@ func TestPopoverSwallowOutsidePreservesGuardedParentOnPressOutside(t *testing.T)
 			Align:          AlignStart,
 			Width:          180,
 			SwallowOutside: true,
-			NoExit:         true,
 			OnClose:        func() { childOpen.Set(false) },
 			Body: func(ui.Element) {
 				ui.Text("子级吞没弹层")

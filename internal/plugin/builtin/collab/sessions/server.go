@@ -1,15 +1,13 @@
 // server.go 实现 plume.sessions 纯 v2 契约插件服务端（NewServer / ContractSpec）：
-// 承载 list_sessions / read_session / send_message 工具、InterceptModelContext 静态提示词注入、
-// send-message-card 实时回执刷新、open_session 会话跳转与 native_settings 统计面板发布。
+// 承载 list_sessions / read_session / send_message 等工具、InterceptModelContext 静态提示词注入
+// 与 native_settings 统计面板发布。
 package sessions
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,43 +19,18 @@ import (
 
 const settingsQueryTimeout = 5 * time.Second
 
-type sentLetterRecord struct {
-	LetterID    string
-	FromSession string
-	ToSession   string
-	ToLabel     string
-	ToName      string
-	Preview     string
-	Body        string
-	Fate        string
-	Reason      string
-}
-
-type mountedCardState struct {
-	SurfaceID string
-	SlotID    string
-	SessionID string
-	MountSeq  uint64
-	Ctx       mountCardContext
-	mountCtx  context.Context
-	cancel    context.CancelFunc
-}
-
 type sessionsService struct {
 	readyOnce sync.Once
 	readyCh   chan struct{}
 
-	// 锁序约定：publishMu（串行化同表面递增加版本号与 ui.publish）-> mu（短持保护内存状态表）；
-	// 所有宿主往返请求（PeerSessions / HostAction）必须在锁外执行，避免双向 RPC 死锁。
+	// 锁序约定：publishMu（串行化同表面递增版本号与 ui.publish）-> mu（短持保护内存状态表）；
+	// 所有宿主往返请求（PeerSessions）必须在锁外执行，避免双向 RPC 死锁。
 	publishMu sync.Mutex
 	mu        sync.Mutex
 
 	host            *pluginsdk.Host
 	locale          string
 	settingsActive  bool
-	sentOrder       []string
-	sentCache       map[string]sentLetterRecord
-	mountedCards    map[string]mountedCardState
 	mountedSettings map[string]mountedSettingsSurface
 	unmountCount    uint64
 	revs            map[string]uint64
@@ -77,8 +50,6 @@ func newServerWithService(id pluginapi.Identity) (*pluginsdk.Server, pluginapi.M
 	svc := &sessionsService{
 		readyCh:         make(chan struct{}),
 		locale:          srv.Locale(),
-		sentCache:       make(map[string]sentLetterRecord),
-		mountedCards:    make(map[string]mountedCardState),
 		mountedSettings: make(map[string]mountedSettingsSurface),
 		revs:            make(map[string]uint64),
 	}
@@ -96,7 +67,6 @@ func newServerWithService(id pluginapi.Identity) (*pluginsdk.Server, pluginapi.M
 	_ = srv.OnIntercept(pluginapi.InterceptModelContext, pluginapi.PhaseBefore, svc.handleModelContextIntercept)
 	_ = srv.OnUIMount(svc.handleUIMount)
 	_ = srv.OnUIUnmount(svc.handleUIUnmount)
-	_ = srv.OnUIRPC(svc.handleUIRPC)
 	_ = srv.OnLocaleChanged(svc.handleLocaleChanged)
 	_ = srv.OnHook(string(pluginapi.EventTurnFinished), svc.handleLifecycleHook)
 	_ = srv.OnHook(string(pluginapi.EventSessionDeleted), svc.handleLifecycleHook)
@@ -173,45 +143,6 @@ func (s *sessionsService) currentLocale(host *pluginsdk.Host) string {
 	return pluginapi.LocaleZhHans
 }
 
-func (s *sessionsService) recordSentLetter(rec sentLetterRecord) {
-	id := strings.TrimSpace(rec.LetterID)
-	if id == "" {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if prev, exists := s.sentCache[id]; exists {
-		rec.FromSession = firstNonEmpty(rec.FromSession, prev.FromSession)
-		rec.ToSession = firstNonEmpty(rec.ToSession, prev.ToSession)
-		rec.ToLabel = firstNonEmpty(rec.ToLabel, prev.ToLabel)
-		rec.ToName = firstNonEmpty(rec.ToName, prev.ToName)
-		rec.Preview = firstNonEmpty(rec.Preview, prev.Preview)
-		rec.Body = firstNonEmpty(rec.Body, prev.Body)
-		rec.Fate = firstNonEmpty(rec.Fate, prev.Fate)
-		rec.Reason = firstNonEmpty(rec.Reason, prev.Reason)
-		s.sentCache[id] = rec
-		return
-	}
-	s.sentCache[id] = rec
-	s.sentOrder = append(s.sentOrder, id)
-	for len(s.sentOrder) > FatesKept {
-		oldest := s.sentOrder[0]
-		s.sentOrder = s.sentOrder[1:]
-		delete(s.sentCache, oldest)
-	}
-}
-
-func (s *sessionsService) lookupSentLetter(letterID string) (sentLetterRecord, bool) {
-	id := strings.TrimSpace(letterID)
-	if id == "" {
-		return sentLetterRecord{}, false
-	}
-	s.mu.Lock()
-	rec, ok := s.sentCache[id]
-	s.mu.Unlock()
-	return rec, ok
-}
-
 // --- 同步拦截器：InterceptModelContext ---
 
 func (s *sessionsService) handleModelContextIntercept(
@@ -235,6 +166,9 @@ func (s *sessionsService) handleModelContextIntercept(
 		// 子会话或已归档会话被宿主拒绝 CapSessionPeer 时静默让渡，绝不阻断正常对话回合。
 		return pluginapi.HookInterceptResponse{}, nil
 	}
+	if strings.TrimSpace(resp.Self.SessionID) == "" {
+		resp.Self.SessionID = strings.TrimSpace(req.SessionID)
+	}
 
 	patch, changed := buildModelContextPatch(resp, view.OwnSections)
 	if !changed {
@@ -247,80 +181,7 @@ func (s *sessionsService) handleModelContextIntercept(
 	return pluginapi.HookInterceptResponse{Patch: rawPatch}, nil
 }
 
-// --- UI RPC、事件与语言切换（OnUIMount/OnUIUnmount 见 ui_lifecycle.go） ---
-
-func (s *sessionsService) handleUIRPC(
-	ctx context.Context,
-	req pluginapi.UIRPCRequest,
-	host *pluginsdk.Host,
-) (pluginapi.UIRPCResponse, error) {
-	if err := s.waitReady(ctx); err != nil {
-		return pluginapi.UIRPCResponse{}, err
-	}
-	switch strings.TrimSpace(req.Method) {
-	case rpcMethodOpenSession:
-		return s.handleOpenSessionRPC(ctx, req, s.currentHost(host))
-	case RPCReceiptsChanged:
-		return s.handleReceiptsChangedRPC(ctx, req, s.currentHost(host))
-	default:
-		return pluginapi.UIRPCResponse{}, pluginapi.NewError(pluginapi.CodeNotFound, fmt.Sprintf("unknown ui rpc method %q", req.Method))
-	}
-}
-
-func (s *sessionsService) handleOpenSessionRPC(
-	ctx context.Context,
-	req pluginapi.UIRPCRequest,
-	host *pluginsdk.Host,
-) (pluginapi.UIRPCResponse, error) {
-	var args struct {
-		SessionID       string `json:"sessionId"`
-		TargetSessionID string `json:"targetSessionId"`
-		Target          string `json:"target"`
-		Split           bool   `json:"split,omitempty"`
-		GestureToken    string `json:"gestureToken"`
-	}
-	if raw := bytes.TrimSpace(req.Args); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
-		if err := json.Unmarshal(raw, &args); err != nil {
-			return pluginapi.UIRPCResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid open_session args")
-		}
-	}
-
-	targetID := firstNonEmpty(args.SessionID, args.TargetSessionID, args.Target)
-	if targetID == "" {
-		s.mu.Lock()
-		if mounted, ok := s.mountedCards[req.SurfaceID]; ok {
-			targetID = strings.TrimSpace(mounted.Ctx.ToSession)
-		}
-		s.mu.Unlock()
-	}
-	if targetID == "" {
-		return pluginapi.UIRPCResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "open_session requires target sessionId")
-	}
-
-	if host == nil {
-		return pluginapi.UIRPCResponse{}, pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")
-	}
-	action := uischema.HostAction{
-		Kind:         uischema.HostActionOpenSession,
-		Target:       targetID,
-		GestureToken: strings.TrimSpace(args.GestureToken),
-	}
-	if args.Split {
-		action.Payload = map[string]any{"split": true}
-	}
-	if err := host.HostAction(ctx, action); err != nil {
-		return pluginapi.UIRPCResponse{}, err
-	}
-
-	encoded, err := json.Marshal(map[string]any{
-		"ok":        true,
-		"sessionId": targetID,
-	})
-	if err != nil {
-		return pluginapi.UIRPCResponse{}, pluginapi.NewError(pluginapi.CodeHandlerError, "encode open_session response failed")
-	}
-	return pluginapi.UIRPCResponse{Result: encoded}, nil
-}
+// --- 生命周期事件与语言切换（OnUIMount/OnUIUnmount 见 ui_lifecycle.go） ---
 
 func (s *sessionsService) handleLifecycleHook(ctx context.Context, _ pluginapi.HookEvent) error {
 	if err := s.waitReady(ctx); err != nil {
@@ -330,7 +191,6 @@ func (s *sessionsService) handleLifecycleHook(ctx context.Context, _ pluginapi.H
 	if host == nil {
 		return nil
 	}
-	s.refreshAllMountedCards(ctx, host)
 
 	s.mu.Lock()
 	active := s.settingsActive
@@ -354,131 +214,9 @@ func (s *sessionsService) handleLocaleChanged(ctx context.Context, locale string
 	s.mu.Unlock()
 
 	if active {
-		if err := s.refreshAndPublishSettings(ctx, targetHost); err != nil {
-			return err
-		}
+		return s.refreshAndPublishSettings(ctx, targetHost)
 	}
-	s.refreshAllMountedCards(ctx, targetHost)
 	return nil
-}
-
-func (s *sessionsService) refreshAllMountedCards(ctx context.Context, host *pluginsdk.Host) {
-	if host == nil {
-		return
-	}
-	s.mu.Lock()
-	if len(s.mountedCards) == 0 {
-		s.mu.Unlock()
-		return
-	}
-	keys := make([]string, 0, len(s.mountedCards))
-	for k := range s.mountedCards {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	cards := make([]mountedCardState, 0, len(keys))
-	for _, k := range keys {
-		cards = append(cards, s.mountedCards[k])
-	}
-	s.mu.Unlock()
-
-	for _, card := range cards {
-		// 单张卡片刷新失败不阻断其余已挂载发信回执卡片的更新。
-		_ = s.refreshAndPublishCard(ctx, host, card)
-	}
-}
-
-func (s *sessionsService) refreshAndPublishCard(ctx context.Context, host *pluginsdk.Host, state mountedCardState) error {
-	if host == nil {
-		return nil
-	}
-	workCtx, stop := mergeCancelContext(ctx, state.mountCtx)
-	defer stop()
-
-	cardCtx := state.Ctx
-	if cardCtx.LetterID != "" {
-		querySID := firstNonEmpty(state.SessionID, cardCtx.FromSession)
-		res, err := queryCardReceipt(workCtx, host, querySID, cardCtx.LetterID)
-		if workCtx.Err() != nil {
-			return nil
-		}
-		if err == nil {
-			for _, rec := range res.Receipts {
-				if strings.TrimSpace(rec.LetterID) == cardCtx.LetterID {
-					cardCtx.FromSession = firstNonEmpty(rec.FromSession, cardCtx.FromSession)
-					cardCtx.ToSession = firstNonEmpty(rec.ToSession, cardCtx.ToSession)
-					cardCtx.ToLabel = firstNonEmpty(rec.ToLabel, cardCtx.ToLabel)
-					cardCtx.ToName = firstNonEmpty(rec.ToName, cardCtx.ToName)
-					cardCtx.Preview = firstNonEmpty(rec.Preview, cardCtx.Preview)
-					if f := strings.TrimSpace(rec.Fate); f != "" {
-						cardCtx.Fate = f
-					}
-					cardCtx.Reason = strings.TrimSpace(rec.Reason)
-					s.recordSentLetter(sentLetterRecord{
-						LetterID:    cardCtx.LetterID,
-						FromSession: cardCtx.FromSession,
-						ToSession:   cardCtx.ToSession,
-						ToLabel:     cardCtx.ToLabel,
-						ToName:      cardCtx.ToName,
-						Preview:     cardCtx.Preview,
-						Body:        cardCtx.Body,
-						Fate:        cardCtx.Fate,
-						Reason:      cardCtx.Reason,
-					})
-					break
-				}
-			}
-		}
-	}
-
-	s.mu.Lock()
-	if !s.isCardMountActiveLocked(state.SurfaceID, state.MountSeq) {
-		s.mu.Unlock()
-		return nil
-	}
-	state.Ctx = cardCtx
-	s.mountedCards[state.SurfaceID] = state
-	s.mu.Unlock()
-
-	det := buildSendDetails(sendCardInput{
-		LetterID:    cardCtx.LetterID,
-		FromSession: cardCtx.FromSession,
-		ToSession:   cardCtx.ToSession,
-		ToLabel:     cardCtx.ToLabel,
-		ToName:      cardCtx.ToName,
-		InputTo:     cardCtx.InputTo,
-		Preview:     cardCtx.Preview,
-		Body:        cardCtx.Body,
-		Fate:        cardCtx.Fate,
-		Reason:      cardCtx.Reason,
-		IsError:     cardCtx.IsError,
-		ErrorText:   firstNonEmpty(cardCtx.Result, cardCtx.Summary),
-	})
-	rawPayload, err := json.Marshal(det)
-	if err != nil {
-		return err
-	}
-
-	s.publishMu.Lock()
-	defer s.publishMu.Unlock()
-
-	s.mu.Lock()
-	if !s.isCardMountActiveLocked(state.SurfaceID, state.MountSeq) {
-		s.mu.Unlock()
-		return nil
-	}
-	s.revs[state.SurfaceID]++
-	rev := s.revs[state.SurfaceID]
-	s.mu.Unlock()
-
-	return host.PublishUI(workCtx, pluginapi.UIPublishBody{
-		SurfaceID: state.SurfaceID,
-		SlotID:    state.SlotID,
-		MountSeq:  state.MountSeq,
-		Revision:  rev,
-		Event:     cardUpdateEvt,
-		Payload:   rawPayload,
-	})
 }
 
 func (s *sessionsService) refreshAndPublishSettings(ctx context.Context, host *pluginsdk.Host) error {
@@ -536,39 +274,4 @@ func detachedGlobalQueryContext(parent context.Context, timeout time.Duration) (
 		stop()
 		cancel()
 	}
-}
-
-func queryCardReceipt(ctx context.Context, host *pluginsdk.Host, sessionID, letterID string) (pluginapi.PeerReceiptsResponse, error) {
-	req := pluginapi.PeerReceiptsRequest{
-		SessionID: sessionID,
-		LetterIDs: []string{letterID},
-	}
-	if sessionID == "" {
-		return host.PeerSessions().Receipts(ctx, req)
-	}
-	raw, err := json.Marshal(req)
-	if err != nil {
-		return pluginapi.PeerReceiptsResponse{}, err
-	}
-	res, err := host.Capability(ctx, pluginapi.CapSessionPeer, pluginapi.PeerActionReceipts, "", sessionID, raw)
-	if err != nil {
-		return pluginapi.PeerReceiptsResponse{}, err
-	}
-	var out pluginapi.PeerReceiptsResponse
-	if err := json.Unmarshal(res.Data, &out); err != nil {
-		return pluginapi.PeerReceiptsResponse{}, err
-	}
-	return out, nil
-}
-
-func mergeMountWithCache(cur mountCardContext, cached sentLetterRecord) mountCardContext {
-	cur.FromSession = firstNonEmpty(cur.FromSession, cached.FromSession)
-	cur.ToSession = firstNonEmpty(cur.ToSession, cached.ToSession)
-	cur.ToLabel = firstNonEmpty(cur.ToLabel, cached.ToLabel)
-	cur.ToName = firstNonEmpty(cur.ToName, cached.ToName)
-	cur.Preview = firstNonEmpty(cur.Preview, cached.Preview)
-	cur.Body = firstNonEmpty(cur.Body, cached.Body)
-	cur.Fate = firstNonEmpty(cur.Fate, cached.Fate)
-	cur.Reason = firstNonEmpty(cur.Reason, cached.Reason)
-	return cur
 }

@@ -17,7 +17,6 @@ import (
 	panelplan "plume/internal/app/panel/plan"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
@@ -68,12 +67,16 @@ func SetSessionPlanMode(a *state.App, sessionID string, on bool) {
 	a.AgentRuntime.Workflow.EnsureInit()
 	if sessionID == "" {
 		a.AgentRuntime.Workflow.PlanDraftMode = on
-		notifyDomains(a, kit.DomainComposer, kit.DomainChat)
+		a.AgentRuntime.Workflow.BumpPlanModeRev()
+		if draft := a.DraftView(); draft != nil {
+			a.ViewSignal("", draft).BumpMeta()
+		}
 		return
 	}
 	a.AgentRuntime.Workflow.PlanModeBySess[sessionID] = on
 	a.AgentRuntime.Workflow.PlanModeRev[sessionID]++
-	notifyDomains(a, kit.DomainComposer, kit.DomainChat)
+	a.AgentRuntime.Workflow.BumpPlanModeRev()
+	a.ViewSignal(sessionID, a.Views[sessionID]).BumpMeta()
 	PersistSessionContextAsync(a.RT, sessionID, func(cur *session.ContextRecord) {
 		cur.PlanMode = on
 	})
@@ -182,9 +185,11 @@ func BuildPlanSessionLauncher(
 				Handoff:      true,
 				HandoffModel: chosenModelID,
 			}); handoffMeta != nil {
-				_ = store.UpdateContext(ctx, created.ID, func(cur *session.ContextRecord) {
+				if err := store.UpdateContext(ctx, created.ID, func(cur *session.ContextRecord) {
 					cur.PendingPlanHandoff = handoffMeta
-				})
+				}); err != nil {
+					log.Printf("plume: persist pending plan handoff (session=%q) failed: %v", created.ID, err)
+				}
 			}
 		}
 		// CallUI 保证排队期取消的回调永不执行，已经取得提交权的回调完成后再判断是否补偿。
@@ -281,7 +286,10 @@ func startPlanHandoff(a *state.App, h *Host, startTurn sessionops.StartTurnFn, s
 	// 先校验并受理发轮，确认启动后再切换主窗，避免拒启前提前改写来源窗格、草稿、历史与面板作用域或误发 session.opened。
 	if !startTurn(view, prompt, nil, false, model) {
 		rollbackUI(true)
-		notifyDomains(a, kit.DomainSidebar, kit.DomainChat, kit.DomainComposer)
+		a.SidebarSignals().BumpSessions()
+		BumpComposerDraftForSession(a, "")
+		a.ViewSignal(created.ID, view).BumpLifecycle()
+		a.SyncAnyRunning()
 		return fmt.Errorf("plan handoff start turn rejected")
 	}
 	if inheritedChoice != "" {
@@ -302,8 +310,14 @@ func startPlanHandoff(a *state.App, h *Host, startTurn sessionops.StartTurnFn, s
 	} else {
 		a.ActivePane().SessionID = created.ID
 		a.CommitActiveSession(created.ID)
+		a.SyncStageNav()
 	}
-	notifyDomains(a, kit.DomainSidebar, kit.DomainChat, kit.DomainComposer)
+	a.SidebarSignals().BumpSessions()
+	BumpComposerDraftForSession(a, "")
+	sig := a.ViewSignal(created.ID, view)
+	sig.BumpMessages()
+	sig.BumpRunning()
+	a.SyncAnyRunning()
 	deskwin.NotifyPopoutWindows(a)
 	return nil
 }

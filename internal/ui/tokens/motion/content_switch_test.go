@@ -61,7 +61,8 @@ func TestContentRevealDirectionInterruptReducedAndZeroFPS(t *testing.T) {
 	var rev *ContentReveal
 	breatheSig := ui.NewSignal(Resolve(Preset(PresetBreathe), false))
 	tt := ui.NewTester(func() {
-		Bind(breatheSig)
+		c := ui.Current()
+		c.SetThemes(Attach(breatheSig)(ui.LightTheme()), Attach(breatheSig)(ui.DarkTheme()))
 		rev = NewContentReveal(RevealContent)
 		ui.Box().Style(s.Width(200), s.Height(100), rev.Attr())
 	}, 240, 140)

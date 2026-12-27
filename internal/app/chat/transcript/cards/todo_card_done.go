@@ -28,7 +28,7 @@ func todoDoneExitAnimation() ui.Animation {
 }
 
 func todoSlotExitAnimation() ui.Animation {
-	return ui.Animation{Duration: todoDoneExitDur, Ease: ui.Easing(func(t float32) float32 { return t }), NonMotion: true}
+	return ui.Animation{Duration: todoDoneExitDur, Ease: ui.Easing(func(t float32) float32 { return t })}
 }
 
 // todoExitOpacity 在 g∈[todoExitFadeFloor, 1] 柔滑淡出/淡入，进入高度收拢段前严格归零。

@@ -40,7 +40,7 @@ func TestChildPaneHidesForkButton(t *testing.T) {
 			},
 		},
 	}
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	childPane := pane.NewChatPane("side-pane", pane.ModeChild)
 	childPane.SessionID = "child-1"
 
@@ -153,7 +153,7 @@ func TestLatestSettledDeliveryCardAndBackgroundBlockingDeferral(t *testing.T) {
 	}
 
 	// 存在未返回子 Agent 时：最末轮暂缓挂出（整会话为 0 张）。
-	a.Sessions = []session.Summary{{ID: "sub-1", ParentSessionID: "s1", Owner: "plume.subagents"}}
+	a.ReplaceSessionList([]session.Summary{{ID: "sub-1", ParentSessionID: "s1", Owner: "plume.subagents"}})
 	a.Views["sub-1"] = &state.SessionView{Id: "sub-1", Cancel: func() {}}
 	if !cards.HasBlockingBackgroundWork(a, "s1") {
 		t.Fatalf("运行中子 Agent 应判定为阻塞性后台工作")
@@ -162,7 +162,7 @@ func TestLatestSettledDeliveryCardAndBackgroundBlockingDeferral(t *testing.T) {
 		t.Fatalf("存在运行中子 Agent 时最末轮应暂缓交付卡，got=%d", got)
 	}
 	delete(a.Views, "sub-1")
-	a.Sessions = nil
+	a.ReplaceSessionList(nil)
 
 	// 运行中一次性后台命令阻塞末轮，但开发服务器（Standing）与监视器（KindMonitor）不阻塞。
 	mgr := bgjobs.NewManager(nil, nil, nil)
@@ -337,7 +337,7 @@ func TestCompactionProgressRowsAndManualCompactBubble(t *testing.T) {
 		Id:       "s1",
 		Messages: []*state.ChatMessage{{Id: 1, Seq: 1, Mine: true, Text: "hi", Done: true}},
 	}
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	m := locales.In("")
 
 	stages := []struct {
@@ -355,9 +355,8 @@ func TestCompactionProgressRowsAndManualCompactBubble(t *testing.T) {
 		cards.ApplyCompactionProgressToView(sv, st.stage, false, "auto", "", st.attempt, st.errText, 12, 4, nil)
 		run := sv.CompactionRuns[len(sv.CompactionRuns)-1]
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				cards.BuildCompactionRow("cmp-test", &run, false)
-			})
+			theme.Bind(theme.StaticReader(p))
+			cards.BuildCompactionRow("cmp-test", &run, false)
 		}, 700, 120)
 		tt.Frame()
 		if !strings.Contains(strings.Join(tt.Texts(), " "), st.want) {
@@ -374,9 +373,8 @@ func TestCompactionProgressRowsAndManualCompactBubble(t *testing.T) {
 	}
 	doneRun := sv.CompactionRuns[len(sv.CompactionRuns)-1]
 	ttDone := ui.NewTester(func() {
-		theme.With(p, func() {
-			cards.BuildCompactionRow("cmp-done", &doneRun, false)
-		})
+		theme.Bind(theme.StaticReader(p))
+		cards.BuildCompactionRow("cmp-done", &doneRun, false)
 	}, 700, 120)
 	ttDone.Frame()
 	if !ttDone.HasText(m.CompactDoneSummary(12, 4)) {
@@ -388,9 +386,8 @@ func TestCompactionProgressRowsAndManualCompactBubble(t *testing.T) {
 	cards.ApplyCompactionProgressToView(svManual, "running", true, "manual", "", 0, "", 10, 3, &session.CompactionRun{Note: "保留接口设计"})
 	manRun := svManual.CompactionRuns[0]
 	ttMan := ui.NewTester(func() {
-		theme.With(p, func() {
-			cards.BuildCompactionRow("cmp-man", &manRun, false)
-		})
+		theme.Bind(theme.StaticReader(p))
+		cards.BuildCompactionRow("cmp-man", &manRun, false)
 	}, 700, 140)
 	ttMan.Frame()
 	joined := strings.Join(ttMan.Texts(), " ")
@@ -440,17 +437,16 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 	a := &state.App{CurrentID: "s1", DataDir: tmp, Views: map[string]*state.SessionView{"s1": sv}}
 	a.AgentRuntime.Workflow.EnsureInit()
 	a.AgentRuntime.Workflow.TodoOpen[sv.UiKey()] = true
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s1"
 
 	v := newView(a, nil)
 	ttFoot := ui.NewTester(func() {
-		theme.With(p, func() {
-			cards.BuildInlineTodoCard(a, nil, sv, 640)
-			v.buildTranscriptTailFor(sv, cp, sv.Messages, sv.Messages[1], false, true)
-			cards.BuildToolMediaStripForGroup(a, nil, sv, cp, "s1", "grp-1", []state.ToolGroupMember{{Call: mcpCall}})
-		})
+		theme.Bind(theme.StaticReader(p))
+		cards.BuildInlineTodoCard(a, nil, sv, 640)
+		v.buildTranscriptTailFor(sv, cp, sv.Messages, sv.Messages[1], false, true)
+		cards.BuildToolMediaStripForGroup(a, nil, sv, cp, "s1", "grp-1", []state.ToolGroupMember{{Call: mcpCall}})
 	}, 900, 480)
 	ttFoot.Frame()
 	joined := strings.Join(ttFoot.Texts(), " ")
@@ -467,9 +463,8 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 	// 子窗格未承接主计划卡时，仍保留未完成待办提示行。
 	childCP := &pane.ChatPane{ID: "child-1", SessionID: "s1", Mode: pane.ModeChild}
 	ttChild := ui.NewTester(func() {
-		theme.With(p, func() {
-			v.buildTranscriptTailFor(sv, childCP, sv.Messages, sv.Messages[1], false, true)
-		})
+		theme.Bind(theme.StaticReader(p))
+		v.buildTranscriptTailFor(sv, childCP, sv.Messages, sv.Messages[1], false, true)
 	}, 800, 120)
 	ttChild.Frame()
 	if !strings.Contains(strings.Join(ttChild.Texts(), " "), "计划还有 2 项未完成") {
@@ -479,12 +474,11 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 
 	// 存在运行中子 Agent 时隐藏「继续」按钮。
 	sv.LastStop = &session.TurnStop{Reason: session.StopReasonMaxTurns}
-	a.Sessions = []session.Summary{{ID: "sub-2", ParentSessionID: "s1", Owner: "plume.subagents"}}
+	a.ReplaceSessionList([]session.Summary{{ID: "sub-2", ParentSessionID: "s1", Owner: "plume.subagents"}})
 	a.Views["sub-2"] = &state.SessionView{Id: "sub-2", Cancel: func() {}}
 	ttBlocked := ui.NewTester(func() {
-		theme.With(p, func() {
-			v.buildTranscriptTailFor(sv, cp, sv.Messages, sv.Messages[1], false, true)
-		})
+		theme.Bind(theme.StaticReader(p))
+		v.buildTranscriptTailFor(sv, cp, sv.Messages, sv.Messages[1], false, true)
 	}, 800, 120)
 	ttBlocked.Frame()
 	if ttBlocked.HasText(locales.In("").ChatContinue()) {
@@ -492,16 +486,15 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 	}
 	assertCleanReactive(t, ttBlocked)
 	delete(a.Views, "sub-2")
-	a.Sessions = nil
+	a.ReplaceSessionList(nil)
 
 	// 请求被主动放弃（Stopped=true）时不显示「重试」按钮。
 	sv.LastStop = &session.TurnStop{Reason: session.StopReasonAborted}
 	abortedMsg := &state.ChatMessage{Id: 3, Seq: 3, Mine: false, Done: true, Stopped: true, Failed: "context canceled"}
 	sv.Messages = append(sv.Messages, abortedMsg)
 	ttAbort := ui.NewTester(func() {
-		theme.With(p, func() {
-			v.buildTranscriptTailFor(sv, cp, sv.Messages, abortedMsg, false, true)
-		})
+		theme.Bind(theme.StaticReader(p))
+		v.buildTranscriptTailFor(sv, cp, sv.Messages, abortedMsg, false, true)
 	}, 800, 120)
 	ttAbort.Frame()
 	if ttAbort.HasText(locales.In("").RetryConfirmButton()) {
@@ -544,7 +537,7 @@ func TestDeliveryExcludedFromQuestionNavAndChildHooks(t *testing.T) {
 		},
 	}
 	a := &state.App{CurrentID: "child-2", Views: map[string]*state.SessionView{"child-2": childSV}}
-	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
+	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
 	childPane := pane.NewChatPane("sub-pane", pane.ModeChild)
 	childPane.SessionID = "child-2"
 	briefByID := map[int]string{}
@@ -635,7 +628,7 @@ func TestDeliveryItemHiddenUntilLastReplyRevealedAndSettleHelpers(t *testing.T) 
 	}
 	app.AgentRuntime.Workflow.FileChanges = mgr
 	app.AgentRuntime.Workflow.EnsureInit()
-	app.Sessions = []session.Summary{{ID: "sess-delivery-gate", CWD: ws}}
+	app.ReplaceSessionList([]session.Summary{{ID: "sess-delivery-gate", CWD: ws}})
 	cp := app.Composer.Panes.Primary
 	cp.SessionID = "sess-delivery-gate"
 	sv := &state.SessionView{
@@ -655,7 +648,7 @@ func TestDeliveryItemHiddenUntilLastReplyRevealedAndSettleHelpers(t *testing.T) 
 	it := state.TranscriptItem{Kind: state.ItemDelivery, Key: "delivery-t1-2", TurnMessages: sv.Messages[1:]}
 	wantTitle := locales.In("").DeliveryCardTitle(1)
 	tt := ui.NewTester(func() {
-		theme.Bind(ui.NewSignal(kit.PlumePalette(false, s.Hex("#3b82f6"), 0)))
+		theme.Bind(ui.NewSignal(theme.Compute(false, s.Hex("#3b82f6"), 0)))
 		v.renderTranscriptRow(rc, it, 8, false)
 	}, 640, 200)
 	defer tt.Close()
@@ -690,9 +683,9 @@ func TestStaticSessionFollowAnimDoesNotGlideOnLateGrowth(t *testing.T) {
 
 	sv := makeMultiRoundView("sess-static-no-glide", 8, false)
 	a := newWiringTestApp()
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "静态历史会话", CWD: "/tmp/proj"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "静态历史会话", CWD: "/tmp/proj"}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
@@ -703,7 +696,6 @@ func TestStaticSessionFollowAnimDoesNotGlideOnLateGrowth(t *testing.T) {
 
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.5)
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
 		theme.Bind(ui.NewSignal(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 			BuildTranscriptFor(a, &Host{}, sv, cp)
@@ -724,7 +716,7 @@ func TestStaticSessionFollowAnimDoesNotGlideOnLateGrowth(t *testing.T) {
 		Id: 901, Seq: 901, Mine: false, Done: true,
 		Text: "静态迟到补齐段落一。\n\n静态迟到补齐段落二。\n\n静态迟到补齐段落三。",
 	})
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	afterStaticMaxY := kit.ScrollMaxY(vp.ScrollState)
 	if afterStaticMaxY <= beforeMaxY+20 {
@@ -744,13 +736,14 @@ func TestStaticSessionFollowAnimDoesNotGlideOnLateGrowth(t *testing.T) {
 	sv.Messages = append(sv.Messages, liveReply)
 	sv.Cancel = func() {}
 	liveReply.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
+	a.ViewSignal(sv.Id, sv).BumpRunning()
 	tt.Frame()
 	writesBeforeLive := posWrites
 	for step := 1; step <= 24; step++ {
 		liveReply.Text += "\n- 流式新增条目：持续拉高正文验证单一运动源平滑增高且零滚动滞后。"
 		liveReply.SyncStream(true)
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
 		if lag := kit.ScrollMaxY(vp.ScrollState) - kit.ScrollY(vp.ScrollState); lag > 1.0 {
@@ -808,11 +801,11 @@ func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testi
 
 	a := newWiringTestApp()
 	a.DataDir = dataDir
-	a.Prefs.ReduceMotion = "off"
+	a.Prefs.SetReduceMotion("off")
 	a.AgentRuntime.Workflow.FileChanges = mgr
 	a.AgentRuntime.Workflow.EnsureInit()
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "交付卡向上张开", CWD: ws}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "交付卡向上张开", CWD: ws}})
 	a.Views[sv.Id] = sv
 
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
@@ -833,7 +826,6 @@ func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testi
 	const viewH = float32(520)
 	p := theme.Compute(true, s.RGB(59, 130, 246), 0.5)
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
 		theme.Bind(ui.NewSignal(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 			BuildTranscriptFor(a, &Host{Cards: &cards.Host{
@@ -854,7 +846,7 @@ func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testi
 	for range 20 {
 		liveReply.Text += "\n- 流式补齐段落：持续增长触发 GrowingReply 平滑追高。"
 		liveReply.SyncStream(true)
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
 		tt.Advance(16 * time.Millisecond)
 		if lag := kit.ScrollMaxY(vp.ScrollState) - kit.ScrollY(vp.ScrollState); lag > 1.0 {
 			t.Fatalf("前置：流式期间列表不应产生滚动滞后，Y=%.1f MaxY=%.1f lag=%.2f",
@@ -869,7 +861,8 @@ func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testi
 	liveReply.FinishedAt = now.Add(2 * time.Second)
 	sv.Cancel = nil
 	liveReply.SyncStream(false)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
+	a.ViewSignal(sv.Id, sv).BumpRunning()
 	for range 30 {
 		tt.Advance(16 * time.Millisecond)
 	}
@@ -1032,13 +1025,14 @@ func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testi
 	)
 	sv.Cancel = func() {}
 	nextReply.SyncStream(true)
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
+	a.ViewSignal(sv.Id, sv).BumpRunning()
 	tt.Frame()
 	writesBeforeNext := posWrites
 	for range 24 {
 		nextReply.Text += "\n- 新一轮流式增高条目：验证单一运动源在下轮继续平滑追高。"
 		nextReply.SyncStream(true)
-		a.Signals.Notify(kit.DomainChat)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
 		tt.Advance(16 * time.Millisecond)
 		if lag := kit.ScrollMaxY(vp.ScrollState) - kit.ScrollY(vp.ScrollState); lag > 1.0 {
 			t.Fatalf("下一轮流式输出不应产生滚动下压滞后：Y=%.1f MaxY=%.1f lag=%.2f",

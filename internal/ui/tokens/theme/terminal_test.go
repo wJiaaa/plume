@@ -1,7 +1,8 @@
-// terminal_test.go 验证共享终端配色在明暗端点、Oklab 中间插值与主界面 Shell/Ink 同步下的一致性。
+// terminal_test.go 验证共享终端配色在明暗端点、Oklab 中间插值、主界面 Shell/Ink 同步与 JSON 叠加下的一致性。
 package theme
 
 import (
+	"strings"
 	"testing"
 
 	s "github.com/egoist/mygo/style"
@@ -57,5 +58,36 @@ func TestResolveTerminalColorsFollowsPaletteShellInkAndQuantization(t *testing.T
 	fallback := ResolveTerminalColors(Palette{DarkMix: 1})
 	if fallback.Background != TerminalDarkPalette.Background || fallback.Foreground != TerminalDarkPalette.Foreground {
 		t.Fatalf("空 Shell/Ink 应回落至标准深色终端端点: got=%+v", fallback)
+	}
+}
+
+func TestApplyTerminalThemeJSONOverlayAndFallbacks(t *testing.T) {
+	base := ResolveTerminalColors(Compute(false, AccentBlue, 0.5))
+	if got := ApplyTerminalThemeJSON(base, ""); got != base {
+		t.Fatal("空 JSON 应保留基线色板")
+	}
+	if got := ApplyTerminalThemeJSON(base, "{invalid"); got != base {
+		t.Fatal("非法 JSON 应保留基线色板")
+	}
+	if got := ApplyTerminalThemeJSON(base, strings.Repeat(" ", maxTerminalThemeJSONBytes+1)); got != base {
+		t.Fatal("仅空白应保留基线色板")
+	}
+	oversized := `{"background":"` + strings.Repeat("a", maxTerminalThemeJSONBytes) + `"}`
+	if got := ApplyTerminalThemeJSON(base, oversized); got != base {
+		t.Fatal("超长 JSON 应保留基线色板")
+	}
+
+	applied := ApplyTerminalThemeJSON(base, `{"background":"#141729","foreground":"#10c96f","palette":["#1c2138","#ff5c7c"]}`)
+	wantBg, _ := ParseHex("#141729")
+	wantFg, _ := ParseHex("#10c96f")
+	wantRed, _ := ParseHex("#ff5c7c")
+	if applied.Background != wantBg || applied.CursorText != wantBg {
+		t.Fatalf("仅指定 background 时应同步回退 CursorText: got=%+v", applied)
+	}
+	if applied.Foreground != wantFg || applied.Cursor != wantFg || applied.Selection != wantFg.Alpha(0.22) {
+		t.Fatalf("仅指定 foreground 时应同步回退 Cursor 与 Selection: got=%+v", applied)
+	}
+	if applied.Palette[1] != wantRed {
+		t.Fatalf("palette[1] 应叠加为指定色: got=%+v want=%+v", applied.Palette[1], wantRed)
 	}
 }

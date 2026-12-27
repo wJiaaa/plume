@@ -12,12 +12,13 @@ import (
 
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	uiaction "plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
@@ -27,8 +28,8 @@ import (
 
 func (a *view) buildGitBrokenRepoEmpty(tabID int, st *TabState) {
 	pal := theme.Reader()
-	panelRev := a.app.Signals.Signal(kit.DomainPanel)
-	kit.PanelPlaceholder(kit.PlaceholderSpec{
+	panelRev := a.app.PanelSignals().GitRev
+	feedback.EmptyState(feedback.EmptySpec{
 		Key:      fmt.Sprintf("git-broken-%d", tabID),
 		Icon:     icons.CircleAlert,
 		IconSize: 30,
@@ -42,7 +43,7 @@ func (a *view) buildGitBrokenRepoEmpty(tabID int, st *TabState) {
 					ui.Box().Style(s.Width(s.Fill), s.Padding(10)).Children(func() {
 						ui.Text(watchRev(panelRev, func() string { return st.ErrText })).Style(
 							s.Font("monospace"), s.FontSize(12), s.LineHeight(1.5),
-							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+							s.TextColor(s.Palette.TextMuted),
 						).Selectable()
 					})
 				}).Style(s.BorderWidth(1), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
@@ -70,7 +71,7 @@ func (a *view) buildGitNoRepoEmpty(tabID int, st *TabState) {
 	if len(st.SubRepos) > 0 {
 		subTitle = locales.GitSubReposHint
 	}
-	kit.PanelPlaceholder(kit.PlaceholderSpec{
+	feedback.EmptyState(feedback.EmptySpec{
 		Key:      fmt.Sprintf("git-notrepo-%d", tabID),
 		Icon:     icons.GitBranch,
 		IconSize: 30,
@@ -81,14 +82,14 @@ func (a *view) buildGitNoRepoEmpty(tabID int, st *TabState) {
 		Actions: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
 				if len(st.SubRepos) > 0 {
-					ui.Text(locales.GitSubReposTitle).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+					ui.Text(locales.GitSubReposTitle).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(s.Palette.TextMuted))
 					ui.Column().Style(s.MaxWidth(280), s.Width(s.Fill), s.Gap(4)).Children(func() {
 						for _, repoDir := range st.SubRepos {
 							targetDir, rel := repoDir, repoDir
 							if r, rerr := filepath.Rel(st.Cwd, targetDir); rerr == nil && r != "" {
 								rel = r
 							}
-							shortPath := kit.ShortenHomePath(targetDir)
+							shortPath := display.ShortPath(targetDir, 0)
 							uiaction.RowSurface(primitive.ClickableBoxSpec{
 								Key:     "git-subrepo-" + targetDir,
 								Label:   func() string { return rel },
@@ -114,11 +115,11 @@ func (a *view) buildGitNoRepoEmpty(tabID int, st *TabState) {
 									ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 										ui.Icon(icons.GitBranch).Style(
 											s.Width(12.5), s.Height(12.5), s.NoShrink(true),
-											s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+											s.TextColor(s.Palette.TextMuted),
 										)
 										ui.Text(rel).Style(
 											s.FontSize(12),
-											s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+											s.TextColor(s.Palette.Text),
 											s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 										).TruncateMiddle()
 									})
@@ -200,11 +201,11 @@ func gitRepoPickerEntries(st *TabState, baseCWD string) []gitRepoPickerEntry {
 
 func (a *view) buildGitRepoPickerPopover(tabID int, st *TabState) {
 	overlay.PopoverHost(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainPanel)
+		_ = a.app.PanelSignals().WatchPanelModal()
+		_ = a.app.PanelSignals().WatchGit()
 		return st.RepoMenuOpen && (len(st.Worktrees) > 1 || len(st.SubRepos) > 1)
-	}, overlay.PopoverHostOptions{}, func() {
-		entries := gitRepoPickerEntries(st, a.app.PanelSessionCWD())
+	}, func() {
+		entries := gitRepoPickerEntries(st, ui.Untrack(a.app.PanelSessionCWD))
 		if len(entries) <= 1 {
 			return
 		}
@@ -242,7 +243,7 @@ func (a *view) buildGitRepoPickerPopover(tabID int, st *TabState) {
 						Selected: func() bool { return selected },
 						OnClick: func() {
 							st.RepoMenuOpen = false
-							a.app.Signals.Notify(kit.DomainOverlays)
+							a.app.PanelSignals().BumpPanelModal()
 							if !selected {
 								a.switchGitPanelCWD(st, entry.Path)
 								a.notifyPersistNeeded(tabID)
@@ -275,7 +276,7 @@ func (a *view) buildGitDiscardConfirmDialog(tabID int, st *TabState) {
 			OnCancel:     a.onOverlayAction(func() { st.DiscardConfirm = nil }),
 			OnConfirm: func() {
 				st.DiscardConfirm = nil
-				a.app.Signals.Notify(kit.DomainOverlays)
+				a.app.PanelSignals().BumpPanelModal()
 				a.runGitMutation(st, locales.GitDiscardChange(), func(ctx context.Context, root string) error {
 					return gitutil.Discard(ctx, root, dc)
 				}, nil)
@@ -303,7 +304,7 @@ func (a *view) buildGitDeleteBranchConfirmDialog(tabID int, st *TabState) {
 			OnCancel:     a.onOverlayAction(func() { st.DeleteBranchConfirm = "" }),
 			OnConfirm: func() {
 				st.DeleteBranchConfirm = ""
-				a.app.Signals.Notify(kit.DomainOverlays)
+				a.app.PanelSignals().BumpPanelModal()
 				a.runGitMutation(st, locales.GitBranchesDelete(), func(ctx context.Context, root string) error {
 					return gitutil.DeleteBranch(ctx, root, branch)
 				}, func() { a.loadGitBranches(st, true) })
@@ -375,8 +376,10 @@ func (a *view) populateEnvironmentGitHost(host *envview.Host, cwd string) {
 		return nil
 	}
 	host.GitBranches = func() *gitutil.BranchList {
-		_ = a.app.Signals.Watch(kit.DomainComposer)
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.Workspace.WatchBranchMenuRev()
+		_ = a.app.Workspace.WatchWorkspaceRev()
+		_ = a.app.PanelSignals().WatchPanelModal()
+		_ = a.app.PanelSignals().WatchGit()
 		return readBranches()
 	}
 	host.OnRefreshGit = func(dir string) {
@@ -412,8 +415,8 @@ func (a *view) initEnvGitRepo(cwd string) {
 		return
 	}
 	win.EnvCard.GitWork.Initializing = true
-	win.NotifyEnvCardChanged()
-	a.app.Signals.Notify(kit.DomainOverlays)
+	win.EnvCard.Touch()
+	a.app.PanelSignals().BumpPanelModal()
 	lifeCtx := a.appLifeCtx()
 	go func() {
 		err := gitutil.InitRepo(lifeCtx, cwd)
@@ -421,11 +424,11 @@ func (a *view) initEnvGitRepo(cwd string) {
 			win.EnvCard.GitWork.Initializing = false
 			if err != nil {
 				a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(locales.GitInitRepo(), err.Error()), Type: "error"})
-				win.NotifyEnvCardChanged()
-				a.app.Signals.Notify(kit.DomainOverlays)
+				win.EnvCard.Touch()
+				a.app.PanelSignals().BumpPanelModal()
 				return
 			}
-			win.NotifyEnvCardChanged()
+			win.EnvCard.Touch()
 			a.syncAfterEnvOrPanelGitMutation(cwd)
 		})
 	}()

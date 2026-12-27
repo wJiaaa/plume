@@ -670,31 +670,30 @@ func TestDetailViewSafeReadmeImageObserveAllAndStewardFlow(t *testing.T) {
 		return nil
 	}
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Current().Root().Style(s.Background(p.Shell))
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
-				BuildDetailView(&hub, entry, "# 说明\n\n![合法截图](assets/shot.png)\n\n![越界图](../outside.png)", false, "", "其他", DetailCallbacks{
-					PluginDir:             pluginDir,
-					Runtime:               coremarket.RuntimeNativeBin,
-					ObserveScope:          "all",
-					ManageScope:           "sessions",
-					StewardActivePluginID: activeSteward.Get,
-					HasSettings:           true,
-					OnClaimSteward:        claimSteward,
-					OnStopSteward: func() {
-						stoppedCount++
-						activeSteward.Set("")
-					},
-					OnOpenPluginSettings: func(id string) { openedSettingsID = id },
-					BuildInlineSettings: func() bool {
-						ui.Text("内联插件配置表单内容").Style(s.FontSize(theme.FontCaption), s.TextColor(p.Ink))
-						return true
-					},
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
+			BuildDetailView(&hub, entry, "# 说明\n\n![合法截图](assets/shot.png)\n\n![越界图](../outside.png)", false, "", "其他", DetailCallbacks{
+				PluginDir:             pluginDir,
+				Runtime:               coremarket.RuntimeNativeBin,
+				ObserveScope:          "all",
+				ManageScope:           "sessions",
+				StewardActivePluginID: activeSteward.Get,
+				HasSettings:           true,
+				OnClaimSteward:        claimSteward,
+				OnStopSteward: func() {
+					stoppedCount++
+					activeSteward.Set("")
+				},
+				OnOpenPluginSettings: func(id string) { openedSettingsID = id },
+				BuildInlineSettings: func() bool {
+					ui.Text("内联插件配置表单内容").Style(s.FontSize(theme.FontCaption), s.TextColor(p.Ink))
+					return true
+				},
 			})
-			ui.Show(renderStewardOverlay, func() {
-				BuildStewardConfirmDialog(&hub, claimSteward, nil)
-			})
+		})
+		ui.Show(renderStewardOverlay, func() {
+			BuildStewardConfirmDialog(&hub, claimSteward, nil)
 		})
 	}, 960, 960)
 	tester.Frame()
@@ -962,10 +961,9 @@ func TestBuildGalleryIconUsesOfficialBrandVectorSVG(t *testing.T) {
 	p := testMarketPalette()
 	render := func(build func()) []byte {
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Current().Root().Style(s.Background(p.Shell))
-				ui.Box().Style(s.Width(32), s.Height(32)).Children(build)
-			})
+			theme.Bind(theme.StaticReader(p))
+			ui.Current().Root().Style(s.Background(p.Shell))
+			ui.Box().Style(s.Width(32), s.Height(32)).Children(build)
 		}, 32, 32)
 		defer tt.Close()
 		tt.Frame()
@@ -1021,11 +1019,10 @@ func TestBuildCatalogViewRefreshesIconSlotOnHubRev(t *testing.T) {
 	hub.Market.Catalog = coremarket.CatalogSnapshot{Entries: entries, Loaded: true}
 
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Current().Root().Style(s.Background(p.Shell))
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
-				BuildCatalogView(&hub, stateext.TabPlugins, 2, entries, "", "其他", CatalogCallbacks{})
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
+			BuildCatalogView(&hub, stateext.TabPlugins, 2, entries, "", "其他", CatalogCallbacks{})
 		})
 	}, 960, 360)
 	defer tester.Close()

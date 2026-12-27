@@ -3,7 +3,7 @@
 #   U1 禁止裸 ui.ButtonBase(：范围 internal/{ui,app}/**；白名单 internal/ui/atoms/primitive/clickable_box.go、internal/ui/engines/markdown/image.go（独立 markdown.Theme）；
 #   U2 禁止硬编码 style.Hex("...")：范围 internal/{ui,app}/**；白名单 tokens/{theme,codetheme,icons}/**、atoms/mascot/**、engines/markdown/syntax/theme.go（独立离线语法色板）；
 #   U3 禁止裸 ui.Scroll(：范围 internal/{ui,app}/**；唯一白名单 internal/ui/atoms/layout/**；
-#   U4 禁止 .Mask( 与 ClipPath(：范围 internal/{ui,app}/**；无白名单（零 ClipMask 铁律）；
+#   U4 禁止 .Mask( 与 ClipPath(：范围 internal/{ui,app}/**；无白名单（复合真 Alpha 语义与 GPU 快路径不可保证）；
 #   U5 禁止对 ui.Element 链调用 .Selected(1-arg)：范围 internal/{ui,app}/**；排除 spec.Selected() 等 0 参回调与非元素 getter；
 #   U6 禁止 internal/ui/** 字符串字面量中嵌入 Emoji（U+1F300..U+1FAFF、U+2600..U+27BF，自动排除注释）；白名单 markdown/syntax/**、markdown/diagram/math_symbols.go；
 #   U7 禁止裸 ui.Dynamic(：范围 internal/**；唯一白名单 internal/app/state/kit/overlay.go（允许 ui.DynamicOn / s.Dynamic / ui.Show）。

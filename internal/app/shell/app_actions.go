@@ -5,6 +5,7 @@ package shell
 import (
 	"log"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -20,8 +21,8 @@ import (
 	"plume/internal/app/shell/sessionctl"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/infra/platform/ota"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -31,8 +32,20 @@ func (a *app) notifyPopoutWindows() {
 	deskwin.NotifyPopoutWindowsWithHost(&a.App, &a.desktop.windows)
 }
 
+func (a *app) mainModalState() deskbridge.MainModalState {
+	return deskbridge.ResolveMainModalState(&a.App, &a.desktop.bridge)
+}
+
+func (a *app) watchMainModalState() deskbridge.MainModalState {
+	return deskbridge.WatchMainModalState(&a.App, &a.desktop.bridge)
+}
+
 func (a *app) hasModalBackdropOpen() bool {
 	return deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge)
+}
+
+func (a *app) watchModalBackdropOpen() bool {
+	return deskbridge.WatchMainModalState(&a.App, &a.desktop.bridge).HasBackdrop()
 }
 
 func (a *app) openFilePreview(path string) {
@@ -56,14 +69,57 @@ func (a *app) openPlanPanel(sid, reqID, title, filePath, md string) {
 
 // markFoxIntroCompletedSync 将 3D 开场与旧欢迎页完成标记同步原子落盘，确保播到一半强退后下次不再重播。
 func (a *app) markFoxIntroCompletedSync() {
-	if a.Prefs.FoxIntroCompleted && a.Prefs.OnboardingCompleted {
+	if a.Prefs.FoxIntroCompleted() && a.Prefs.OnboardingCompleted() {
 		return
 	}
-	a.Prefs.FoxIntroCompleted = true
-	a.Prefs.OnboardingCompleted = true
+	a.Prefs.SetFoxIntroCompleted(true)
+	a.Prefs.SetOnboardingCompleted(true)
 	if err := a.SavePreferencesSync(); err != nil {
 		log.Printf("save fox intro completion warning: %v", err)
 	}
+}
+
+// prewarmFoxIntro 在打开数据库前提前准备开场资源，缩短首次启动的等待。
+func prewarmFoxIntro(prefs state.Preferences) {
+	force, skip, hidden := deskonboarding.FoxIntroEnvFlags()
+	deskonboarding.PrewarmFoxIntro(deskonboarding.FoxIntroLaunchInput{
+		FoxIntroCompleted:   prefs.FoxIntroCompleted,
+		OnboardingCompleted: prefs.OnboardingCompleted,
+		ForceShowEnv:        force,
+		SkipEnv:             skip,
+		E2EHiddenEnv:        hidden,
+		HasDeepLink:         deskonboarding.HasDeepLinkArg(os.Args[1:]),
+		GPUAccelerated:      true,
+	})
+}
+
+// decideFoxIntro 判断这次启动要不要播放开场，并在开播前落盘完成标记、让首页先以静止状态截图。
+func (a *app) decideFoxIntro(pendingDeepLink bool) bool {
+	force, skip, hidden := deskonboarding.FoxIntroEnvFlags()
+	otaRelaunch := ota.ConsumeRelaunchMarker(filepath.Join(a.DataDir, "ota-cache"), time.Now())
+	decision := deskonboarding.DecideFoxIntroLaunch(deskonboarding.FoxIntroLaunchInput{
+		FoxIntroCompleted:   a.Prefs.FoxIntroCompleted(),
+		OnboardingCompleted: a.Prefs.OnboardingCompleted(),
+		ForceShowEnv:        force,
+		SkipEnv:             skip,
+		E2EHiddenEnv:        hidden,
+		HasDeepLink:         pendingDeepLink || deskonboarding.HasDeepLinkArg(os.Args[1:]),
+		IsOTARelaunch:       otaRelaunch,
+		OpenedAtLogin:       mygo.App.WasOpenedAtLogin(),
+		ReduceMotion:        a.isReduceMotionActive(),
+		GPUAccelerated:      true,
+	})
+	if decision.ShouldMarkCompleted {
+		// 开播前或因减弱动效跳过时先同步原子落盘，保证中途强退下次直接进首页不再重播。
+		a.markFoxIntroCompletedSync()
+	}
+	if decision.ShouldPlay {
+		// 隐藏主窗口首帧先抑制首页像素狐狸与外圈毛玻璃，使截出的首页图与换窗时真窗口外圈同为不透明 WindowBg。
+		intro := &a.MainWindow().Intro
+		intro.SetFoxSuppressed(true)
+		intro.SetOuterOpaque(true)
+	}
+	return decision.ShouldPlay
 }
 
 // abortFoxIntro 在用户点 Dock、托盘、二次拉起、深链或退出时立即结束开场透明层并交回主窗口。
@@ -78,9 +134,7 @@ func (a *app) replayFoxIntro() {
 	a.CloseSettings()
 	mainWin := a.MainWindow()
 	mainWin.CloseTransientPopovers()
-	mainWin.CmdK.Open = false
-	mainWin.SyncCmdKSignals()
-	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+	mainWin.CmdK.SetOpen(false)
 	if a.replayFoxIntroHook != nil {
 		a.replayFoxIntroHook()
 		return
@@ -114,7 +168,7 @@ const introOuterVibrancyRestoreDuration = 300 * time.Millisecond
 func (a *app) bindIntroOuterVibrancy(c *ui.Context, mainWin *state.WindowScope, palRes *theme.Resolver) (ui.Reader[bool], func() s.Color) {
 	rawVibrancy := c.Vibrancy()
 	initMix := float32(0)
-	if mainWin.IntroSuppressOuterVibrancy {
+	if mainWin.Intro.OuterOpaque() {
 		initMix = 1
 	}
 	opaqueMix := ui.NewSignal(initMix)
@@ -148,10 +202,7 @@ func (a *app) bindIntroOuterVibrancy(c *ui.Context, mainWin *state.WindowScope, 
 	}
 	ui.OnCleanup(cancelAnim)
 
-	ui.Watch(func() bool {
-		_ = a.Signals.Watch(kit.DomainOverlays)
-		return mainWin.IntroSuppressOuterVibrancy
-	}, func(suppressed, prev bool) {
+	ui.Watch(mainWin.Intro.WatchOuterOpaque, func(suppressed, prev bool) {
 		if suppressed {
 			cancelAnim()
 			opaqueMix.Set(1)
@@ -212,8 +263,7 @@ func (a *app) captureFoxIntroSeat() deskonboarding.FoxIntroSeatSnapshot {
 		if b := ps.WelcomeLogoEl.Bounds(); b.W > 0 && b.H > 0 {
 			snap.LogoPt = [4]float64{float64(b.X), float64(b.Y), float64(b.W), float64(b.H)}
 			snap.Logo = chatrun.WelcomeColorLogo(appearancehost.ResolvedDarkTarget(&a.App))
-			a.MainWindow().IntroLogoPainted = true
-			a.Signals.Notify(kit.DomainOverlays)
+			a.MainWindow().Intro.SetLogoPainted(true)
 		}
 	}
 	return snap
@@ -228,10 +278,7 @@ func (a *app) startFoxIntro(win *mygo.Window, replay, quiet bool) bool {
 		a.foxIntro = deskonboarding.NewFoxIntroController()
 	}
 	mw := a.MainWindow()
-	if !mw.IntroSuppressOuterVibrancy {
-		mw.IntroSuppressOuterVibrancy = true
-		a.Signals.Notify(kit.DomainOverlays)
-	}
+	mw.Intro.SetOuterOpaque(true)
 	pal := appearancehost.ResolvedThemePalette(&a.App, &a.appearanceHost)
 	started := a.foxIntro.Start(deskonboarding.FoxIntroStartOptions{
 		MainWindow: win,
@@ -245,41 +292,29 @@ func (a *app) startFoxIntro(win *mygo.Window, replay, quiet bool) bool {
 		Quiet:                    quiet,
 		ForceReplay:              replay,
 		CaptureSeat:              a.captureFoxIntroSeat,
-		SuppressHomeFox: func(suppress bool) {
-			mw := a.MainWindow()
-			if mw.IntroSuppressWelcomeFox == suppress {
-				return
-			}
-			mw.IntroSuppressWelcomeFox = suppress
-			a.Signals.Notify(kit.DomainOverlays)
-		},
+		SuppressHomeFox:          mw.Intro.SetFoxSuppressed,
 		OnHandoff: func() {
-			mw := a.MainWindow()
-			mw.IntroSuppressWelcomeFox = false
-			mw.IntroLandingGen++
+			mw.Intro.SetFoxSuppressed(false)
 			if cp := a.ActivePane(); cp != nil {
 				cp.EnsureComposer().PendingFocus = true
 				if cp.Composer.InputHandle.Valid() {
 					cp.Composer.InputHandle.Focus()
 				}
 			}
-			a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+			mw.Intro.BumpLanding()
 		},
 		OnRegisterHomeFoxPainted: func(cb func()) {
-			a.MainWindow().OnIntroHomeFoxPainted = cb
+			mw.Intro.OnHomeFoxPainted = cb
 		},
 		OnFadeDone: func() {
-			mw := a.MainWindow()
-			mw.OnIntroHomeFoxPainted = nil
-			mw.IntroSuppressOuterVibrancy = false
-			mw.IntroFadeDoneGen++
-			a.Signals.Notify(kit.DomainOverlays)
+			mw.Intro.OnHomeFoxPainted = nil
+			mw.Intro.SetOuterOpaque(false)
+			mw.Intro.BumpFadeDone()
 		},
 		DiagReportPath: os.Getenv("PLUME_FOX_INTRO_DIAG_REPORT"),
 	})
-	if !started && mw.IntroSuppressOuterVibrancy {
-		mw.IntroSuppressOuterVibrancy = false
-		a.Signals.Notify(kit.DomainOverlays)
+	if !started {
+		mw.Intro.SetOuterOpaque(false)
 	}
 	return started
 }

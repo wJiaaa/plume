@@ -160,7 +160,7 @@ func SetPreviewFileTreeQuery(a *state.App, h *Host, treeKey, query string) {
 		kit.EnsureScroll(&st.SearchScroll).ScrollTo(0, 0)
 	}
 	v.runFilesSearch(st)
-	v.notifyPanel()
+	v.notifyPanelModal()
 }
 
 // PreviewFileTreeQuery 返回指定 treeKey 预览下拉树当前的筛选词。
@@ -198,7 +198,7 @@ func DuplicateFilePaths(a *state.App, h *Host, st *TabState, paths []string) {
 
 // FinalizeFileTreeDrag 根据全量行包围盒结算文件树拖拽悬停展开或松手移动/复制操作。
 func FinalizeFileTreeDrag(a *state.App, h *Host, st *TabState, rows []FlatFileRow, frameRects map[string]ui.Rect, sample FileTreeDragSample) {
-	newView(a, h).finalizeFileTreeDrag(st, rows, frameRects, sample)
+	newView(a, h).finalizeFileTreeDrag(nil, st, rows, frameRects, sample)
 }
 
 // HandleFilesDropCopy 将外部拖入路径拷贝到指定文件树运行态的选中目录或根目录。
@@ -245,5 +245,5 @@ func InspectContext(h *Host, tabID int) (rootPath, selectedPath, query string, o
 	if st == nil {
 		return "", "", "", false
 	}
-	return st.RootPath, st.SelectedPath, st.Query, true
+	return st.RootPath, st.selectedPath(), st.Query, true
 }

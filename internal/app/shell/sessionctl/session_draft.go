@@ -10,19 +10,26 @@ import (
 	deskmedia "plume/internal/app/desktop/media"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 )
 
 // SaveCurrentDraft 保存当前窗格的草稿并刷新侧栏标记。
 func (s *Controller) SaveCurrentDraft() {
 	s.App.SavePaneDraft(s.App.ActivePane())
-	s.App.Signals.Notify(kit.DomainSidebar)
+	s.App.SidebarSignals().BumpSessions()
 }
 
 // RestoreDraft 将已保存草稿恢复到刚切换的窗格。
 func (s *Controller) RestoreDraft() {
-	s.App.RestorePaneDraft(s.App.ActivePane())
-	s.App.Signals.Notify(kit.DomainComposer)
+	active := s.App.ActivePane()
+	s.App.RestorePaneDraft(active)
+	comp := active.EnsureComposer()
+	compSig := comp.ComposerSignals()
+	compSig.PushDraftSync(comp.Input, false, false, false)
+	compSig.BumpDraft()
+	compSig.BumpAutocomplete()
+	if ps := s.App.PaneScopeFor(active); ps != nil {
+		ps.SyncTransientComposerPopovers()
+	}
 }
 
 func mergeComposerDraftText(existing, incoming string, appendMode bool) string {
@@ -58,10 +65,20 @@ func (s *Controller) ApplyDraftToTarget(target state.DraftTarget, text string, a
 		}
 		if text == "" && (appendMode || len(attachPaths) > 0) {
 			app.SavePaneDraft(editor)
-			app.Signals.Notify(kit.DomainSidebar)
+			app.SidebarSignals().BumpSessions()
 			return
 		}
 		app.UpdateSessionDraft(target.SessionID, state.SessionDraft{Text: merged, Attachments: composer.Attachments, Quotes: composer.Quotes})
+		if mainPane := app.MainDraftPane(target.SessionID); mainPane != nil {
+			mc := mainPane.EnsureComposer()
+			ms := mc.ComposerSignals()
+			ms.PushDraftSync(mc.PendingDraft, false, false, mc.PendingFocusEnd)
+			ms.BumpDraft()
+			ms.BumpAutocomplete()
+			if ps := app.PaneScopeFor(mainPane); ps != nil {
+				ps.SyncTransientComposerPopovers()
+			}
+		}
 		return
 	}
 	draft := app.SavedDraft(target)
@@ -75,7 +92,7 @@ func (s *Controller) ApplyDraftToTarget(target state.DraftTarget, text string, a
 		draft.Attachments = append(draft.Attachments, attachment)
 	}
 	app.SaveDraft(target, draft)
-	app.Signals.Notify(kit.DomainComposer, kit.DomainSidebar)
+	app.SidebarSignals().BumpSessions()
 }
 
 // AppendComposerPrompt 将面板操作产生的提示词追加到当前窗格并聚焦输入框。
@@ -94,7 +111,11 @@ func (s *Controller) DiscardDraft() bool {
 	if s.App != nil {
 		s.App.AgentRuntime.Workflow.DiscardDraftPerm()
 	}
-	return s.App.DiscardDraftView(s.DisposeSessionView)
+	discarded := s.App.DiscardDraftView(s.DisposeSessionView)
+	if discarded && s.App != nil {
+		s.App.SyncStageNav()
+	}
+	return discarded
 }
 
 // DisposeSessionView 标记会话视图已废弃，清空待续发/排队队列并取消在途请求与自动标题，防止回调在孤儿视图上重启新轮。
@@ -126,7 +147,14 @@ func (s *Controller) DisposeSessionView(view *state.SessionView) {
 	if !wasDisposed && view.Id != "" {
 		s.publishSessionMetaEvent("session.closed", view.Id, "")
 	}
-	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainOverlays)
+	a.SidebarSignals().BumpSessions()
+	a.ViewSignal(view.Id, view).BumpLifecycle()
+	a.SyncAnyRunning()
+	for _, p := range a.DraftPanes() {
+		if p != nil && p.SessionID == view.Id {
+			p.EnsureComposer().ComposerSignals().BumpDraft()
+		}
+	}
 }
 
 const maxFileQuoteRunes = 4000
@@ -164,7 +192,7 @@ func (s *Controller) AddFileQuote(q state.DraftQuote, sessionID string, fromPopo
 	if fromPopout && !inPopoutSession && a.Host.FocusMainWindow != nil {
 		a.Host.FocusMainWindow()
 	}
-	a.Signals.Notify(kit.DomainComposer)
+	comp.ComposerSignals().BumpDraft()
 	if inPopoutSession {
 		deskwin.NotifyPopoutWindows(a)
 	}
@@ -211,7 +239,7 @@ func (s *Controller) AddQuote(rawText, from string) {
 		From:          from,
 		PendingInsert: true,
 	})
-	a.Signals.Notify(kit.DomainComposer)
+	a.Composer.ComposerSignals().BumpDraft()
 	if a.Composer.InputHandle != (ui.Element{}) {
 		a.Composer.InputHandle.Focus()
 	}
@@ -220,9 +248,11 @@ func (s *Controller) AddQuote(rawText, from string) {
 // RemoveQuote 按 ID 移除待发引用签。
 func (s *Controller) RemoveQuote(id string) {
 	a := s.App
+	closedPreview := false
 	if a.Composer.QuotePreviewID == id {
 		a.Composer.QuotePreviewID = ""
 		a.Composer.QuoteChips.AnchorRect = ui.Rect{}
+		closedPreview = true
 	}
 	next := a.Composer.Quotes[:0]
 	for _, q := range a.Composer.Quotes {
@@ -232,7 +262,12 @@ func (s *Controller) RemoveQuote(id string) {
 	}
 	a.Composer.Quotes = next
 	a.Composer.QuoteChips.Version++
-	a.Signals.Notify(kit.DomainComposer)
+	a.Composer.ComposerSignals().BumpDraft()
+	if closedPreview {
+		if ps := a.PaneScopeFor(a.PrimaryPane()); ps != nil {
+			ps.SyncTransientComposerPopovers()
+		}
+	}
 }
 
 // QuoteMessage 把一条消息摘要引用到输入框上方。

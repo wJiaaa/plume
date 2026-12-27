@@ -1,6 +1,7 @@
 package display
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
@@ -60,17 +61,16 @@ func TestAvatarPileRendersWithOverflowAndFanOut(t *testing.T) {
 			p.Reduced = true
 			tester := ui.NewTester(func() {
 				c := ui.Current()
+				theme.Bind(theme.StaticReader(p))
 				c.Root().Style(s.Background(p.Shell))
-				theme.With(p, func() {
-					AvatarPile(AvatarPileOptions{
-						Key:      "test-pile",
-						Items:    items,
-						FocusID:  "t4",
-						Size:     26,
-						Max:      3,
-						Surface:  p.Card,
-						Expanded: func() bool { return expanded },
-					})
+				AvatarPile(AvatarPileOptions{
+					Key:      "test-pile",
+					Items:    items,
+					FocusID:  "t4",
+					Size:     26,
+					Max:      3,
+					Surface:  p.Card,
+					Expanded: func() bool { return expanded },
 				})
 			}, 300, 80)
 			tester.Frame()
@@ -91,10 +91,9 @@ func TestAgentAvatarAnimatedMoodTransitionsAndReduced(t *testing.T) {
 		p.Reduced = reduced
 		tester := ui.NewTester(func() {
 			c := ui.Current()
+			theme.Bind(theme.StaticReader(p))
 			c.Root().Style(s.Background(p.Shell))
-			theme.With(p, func() {
-				AgentAvatarAnimated("anim-av", av, 22, mood, hovered)
-			})
+			AgentAvatarAnimated("anim-av", av, 22, mood, hovered)
 		}, 120, 80)
 		tester.Frame()
 		hovered.Set(true)
@@ -126,15 +125,14 @@ func TestAvatarPileFixedWidthNoJitterAndStoppedDesaturated(t *testing.T) {
 	measure := func(expanded bool) float32 {
 		var el ui.Element
 		tester := ui.NewTester(func() {
-			theme.With(p, func() {
-				el = AvatarPile(AvatarPileOptions{
-					Key:      "fixed-w-pile",
-					Items:    items,
-					Size:     22,
-					Max:      4,
-					Surface:  p.Card.Alpha(0.60),
-					Expanded: func() bool { return expanded },
-				})
+			theme.Bind(theme.StaticReader(p))
+			el = AvatarPile(AvatarPileOptions{
+				Key:      "fixed-w-pile",
+				Items:    items,
+				Size:     22,
+				Max:      4,
+				Surface:  p.Card.Alpha(0.60),
+				Expanded: func() bool { return expanded },
 			})
 		}, 300, 80)
 		tester.Frame()
@@ -183,10 +181,9 @@ func TestAgentAvatarMascotBridgeAllMoodsAndReactiveClean(t *testing.T) {
 	mood := ui.NewSignal(AvatarMoodThinking)
 	hovered := ui.NewSignal(false)
 	tester := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
 		ui.Current().Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			AgentMascot("island-lead", Avatar{Shape: "cloud", Color: "violet"}, 24, mood, hovered, "@explore, 思考中")
-		})
+		AgentMascot("island-lead", Avatar{Shape: "cloud", Color: "violet"}, 24, mood, hovered, "@explore, 思考中")
 	}, 96, 64)
 	tester.Frame()
 	if _, ok := tester.AccessByRole(ui.RoleImage, "@explore, 思考中"); !ok {
@@ -204,4 +201,71 @@ func TestAgentAvatarMascotBridgeAllMoodsAndReactiveClean(t *testing.T) {
 		t.Fatalf("AgentMascot 进入 done 并定格后必须停钟：FrameRequested=%v Timers=%d", tester.FrameRequested(), tester.Timers())
 	}
 	assertCleanReactive(t, tester)
+}
+
+func TestAgentMascotNamedBoolAndNilHostHover(t *testing.T) {
+	type customBool bool
+
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	av := Avatar{Shape: "pebble", Color: "blue"}
+
+	// AgentMascotStatic 在悬停指针移入再移出后：
+	// 若 hostHovered=true，视线保持宿主悬停偏移 (0.25, -0.20)；若为 false，则回中 (0, 0)。
+	renderSettledAfterLeave := func(build func()) []byte {
+		tt := ui.NewTester(func() {
+			theme.Bind(theme.StaticReader(p))
+			ui.Current().Root().Style(s.Background(p.Shell))
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(build)
+		}, 96, 96)
+		defer tt.Close()
+		tt.Frame()
+		tt.MoveTo(ui.Point{X: 48, Y: 48})
+		tt.Advance(40 * time.Millisecond)
+		tt.MoveTo(ui.Point{X: 2, Y: 2})
+		tt.Advance(260 * time.Millisecond)
+		tt.Frame()
+		assertCleanReactive(t, tt)
+		return bytes.Clone(tt.Image().Pix)
+	}
+
+	plainIdle := renderSettledAfterLeave(func() {
+		AgentMascotStatic("m-plain-idle", av, 64, AvatarMoodIdle, false, "m")
+	})
+	plainHover := renderSettledAfterLeave(func() {
+		AgentMascotStatic("m-plain-hover", av, 64, AvatarMoodIdle, true, "m")
+	})
+	namedIdle := renderSettledAfterLeave(func() {
+		AgentMascotStatic("m-named-idle", av, 64, AvatarMoodIdle, customBool(false), "m")
+	})
+	namedHover := renderSettledAfterLeave(func() {
+		AgentMascotStatic("m-named-hover", av, 64, AvatarMoodIdle, customBool(true), "m")
+	})
+
+	if bytes.Equal(namedIdle, namedHover) {
+		t.Fatal("AgentMascotStatic 传入具名 customBool(true) 不应退化为未悬停态")
+	}
+	if !bytes.Equal(namedHover, plainHover) || !bytes.Equal(namedIdle, plainIdle) {
+		t.Fatal("AgentMascotStatic 具名 customBool 渲染像素应与内置 bool 一致")
+	}
+
+	var (
+		nilFn    func() bool
+		nilSig   *ui.Signal[bool]
+		nilAsync *ui.Async[bool]
+	)
+	if !bytes.Equal(renderSettledAfterLeave(func() {
+		AgentMascotStatic("m-nil-fn", av, 64, AvatarMoodIdle, nilFn, "m")
+	}), plainIdle) {
+		t.Fatal("AgentMascotStatic 传入 nil func() bool 应安全退化为未悬停态")
+	}
+	if !bytes.Equal(renderSettledAfterLeave(func() {
+		AgentMascotStatic("m-nil-sig", av, 64, AvatarMoodIdle, nilSig, "m")
+	}), plainIdle) {
+		t.Fatal("AgentMascotStatic 传入 nil *ui.Signal[bool] 应安全退化为未悬停态")
+	}
+	if !bytes.Equal(renderSettledAfterLeave(func() {
+		AgentMascotStatic("m-nil-async", av, 64, AvatarMoodIdle, nilAsync, "m")
+	}), plainIdle) {
+		t.Fatal("AgentMascotStatic 传入 nil *ui.Async[bool] 应安全退化为未悬停态")
+	}
 }

@@ -34,12 +34,12 @@ func (writeTool) Meta() prompt.ToolMeta {
 func (writeTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "write",
-		Description: "创建新文件或整文件写入文本内容（支持 scratch://，自动保留原文件 BOM/CRLF）。覆写已有文件前必须先完整 read；修改已有大文件请优先用 edit。",
+		Description: "Create a new file or write full text content to a file (supports scratch:// and preserves existing BOM/CRLF). Always read an existing file completely before overwriting; prefer edit for targeted changes to large files.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path":    map[string]any{"type": "string", "description": "相对工作目录、绝对路径或 scratch:// 路径"},
-				"content": map[string]any{"type": "string", "description": "完整的文件文本内容"},
+				"path":    map[string]any{"type": "string", "description": "Workspace-relative path, absolute path, or scratch:// URI"},
+				"content": map[string]any{"type": "string", "description": "Complete text content to write"},
 			},
 			"required": []string{"path", "content"},
 		},
@@ -164,14 +164,14 @@ func (editTool) Meta() prompt.ToolMeta {
 func (editTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "edit",
-		Description: "在已有文件中将 old_string 替换为 new_string（支持 8 级引号/行号/转义/缩进容错匹配与 scratch://，保留 BOM/CRLF）。编辑前必须先用 read 读取。",
+		Description: "Replace old_string with new_string in an existing file (supports scratch://, preserves BOM/CRLF, and tolerates minor whitespace/quote/indentation drift). Always read the file before editing.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"path":        map[string]any{"type": "string", "description": "文件路径或 scratch:// 路径"},
-				"old_string":  map[string]any{"type": "string", "description": "要替换的原文本片段"},
-				"new_string":  map[string]any{"type": "string", "description": "替换后的新文本"},
-				"replace_all": map[string]any{"type": "boolean", "description": "是否替换所有匹配项（默认 false）"},
+				"path":        map[string]any{"type": "string", "description": "File path or scratch:// URI"},
+				"old_string":  map[string]any{"type": "string", "description": "Exact existing text fragment to replace"},
+				"new_string":  map[string]any{"type": "string", "description": "Replacement text"},
+				"replace_all": map[string]any{"type": "boolean", "description": "Replace every occurrence instead of requiring a unique match (default false)"},
 			},
 			"required": []string{"path", "old_string", "new_string"},
 		},

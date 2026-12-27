@@ -77,7 +77,7 @@ func TestPurgeOlderThanCancelsRunningSessionsBeforeDBDeleteAndPreviewsCounts(t *
 
 	a := &state.App{
 		DataDir: t.TempDir(),
-		Prefs:   state.DefaultPreferences(),
+		Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 		RT:      rt,
 		Views: map[string]*state.SessionView{
 			parentOld.ID: {
@@ -103,7 +103,7 @@ func TestPurgeOlderThanCancelsRunningSessionsBeforeDBDeleteAndPreviewsCounts(t *
 	// 1. 先打开清理确认弹窗并等待只读预览回调落地，断言准确算出 1 个顶层会话 + 1 个子会话。
 	futureCutoff := time.Now().Add(time.Hour).UnixMilli()
 	req := &state.StoragePurgeConfirmState{Days: 7, CutoffMs: futureCutoff}
-	a.MainWindow().Confirms.StoragePurge = req
+	a.MainWindow().Confirms.SetStoragePurge(req)
 	v.loadPurgePreviewAsync(req, futureCutoff, 0, 0)
 	drainDispatch(func() bool { return !req.Loading })
 
@@ -175,11 +175,11 @@ func TestPurgeOlderThanCancelsRunningSessionsBeforeDBDeleteAndPreviewsCounts(t *
 	if unreadyReq.Loading || unreadyReq.PreviewReady {
 		t.Fatalf("DispatchFn 为空时应保持未加载且未就绪: %+v", *unreadyReq)
 	}
-	if detail := formatPurgeConfirmDetail(enMsg, unreadyReq); strings.Contains(detail, enMsg.SettingsStoragePurgePreviewEmpty()) {
+	if detail := formatPurgeConfirmDetail("en", unreadyReq); strings.Contains(detail, enMsg.SettingsStoragePurgePreviewEmpty()) {
 		t.Fatalf("未就绪预览不得误展示零命中文案: %s", detail)
 	}
 	readyEmptyReq := &state.StoragePurgeConfirmState{Days: 7, CutoffMs: futureCutoff, PreviewReady: true}
-	if detail := formatPurgeConfirmDetail(enMsg, readyEmptyReq); !strings.Contains(detail, enMsg.SettingsStoragePurgePreviewEmpty()) {
+	if detail := formatPurgeConfirmDetail("en", readyEmptyReq); !strings.Contains(detail, enMsg.SettingsStoragePurgePreviewEmpty()) {
 		t.Fatalf("已就绪且零命中时应展示零命中文案: %s", detail)
 	}
 }

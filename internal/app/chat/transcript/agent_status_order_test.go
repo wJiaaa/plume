@@ -41,7 +41,7 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 
 	makeHarness := func(sid string, tasks []TaskCapsuleItem) (*state.App, *view, *fakeTaskProjectionProvider) {
 		a := newWiringTestApp()
-		a.Prefs.ShowThinking = true
+		a.Prefs.SetShowThinking(true)
 		a.RT = state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()})
 		t.Cleanup(func() { a.RT.Close(time.Second, nil, nil) })
 
@@ -328,12 +328,12 @@ func TestAgentStatusRenderedGeometryAboveRunningTailAndIdleFooter(t *testing.T) 
 	t.Cleanup(cancel)
 	sv.Cancel = cancel
 	a.CurrentID = sv.Id
-	a.Sessions = []session.Summary{{ID: sv.Id, Title: "#026 几何回归"}}
+	a.ReplaceSessionList([]session.Summary{{ID: sv.Id, Title: "#026 几何回归"}})
 	a.Views[sv.Id] = sv
 	cp := a.ActivePane()
 	cp.SessionID = sv.Id
 
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	h := &Host{
 		Composer:       &composer.Host{},
@@ -341,10 +341,9 @@ func TestAgentStatusRenderedGeometryAboveRunningTailAndIdleFooter(t *testing.T) 
 	}
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				BuildChatPaneFor(a, h, cp)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			BuildChatPaneFor(a, h, cp)
 		})
 	}, 960, 720)
 	defer tt.Close()
@@ -424,7 +423,7 @@ func TestAgentStatusRenderedGeometryAboveRunningTailAndIdleFooter(t *testing.T) 
 		StartedAt:  time.Now(),
 		FinishedAt: time.Now(),
 	})
-	a.Signals.Notify(kit.DomainChat)
+	a.ViewSignal(sv.Id, sv).BumpMessages()
 	tt.Frame()
 	tt.Frame()
 

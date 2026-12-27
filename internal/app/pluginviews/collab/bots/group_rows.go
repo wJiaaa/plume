@@ -40,6 +40,8 @@ type rowEntry struct {
 	waitedInQueue    bool
 	seenStream       bool
 	liveStarted      bool
+	mountCount       int
+	mountGen         uint64
 	settled          *ui.Signal[bool]
 	heightSettled    *ui.Signal[bool]
 	primed           *ui.Signal[bool]

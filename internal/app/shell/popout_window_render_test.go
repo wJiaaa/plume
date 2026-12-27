@@ -18,23 +18,23 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
 
 // TestT1ApplyComposerDraftToPopoutNotifiesComposerWhenMainDiffers 验证当主窗显示会话 A、
 // 独立会话窗显示会话 B（SyncSessionWindowDraftByID 中 updatedMain == false）时，
-// ApplyComposerDraft 仍必须触发 kit.DomainComposer 与 kit.DomainSidebar 通知，确保独立会话窗输入框同步刷新。
+// ApplyComposerDraft 仍必须触发目标窗格 ComposerSignals().WatchDraftRev 与 SidebarSignals().SessionsRev 通知，确保独立会话窗输入框同步刷新。
 func TestApplyComposerDraftToPopoutNotifiesComposerWhenMainDiffers(t *testing.T) {
 	h := newHarness(t)
-	h.app.Sessions = []session.Summary{
+	h.app.ReplaceSessionList([]session.Summary{
 		{ID: "sess-main", Title: "Main Session"},
 		{ID: "sess-popout", Title: "Popout Session"},
-	}
-	h.app.CurrentID = "sess-main"
-	h.app.Views["sess-main"] = &state.SessionView{Id: "sess-main"}
-	h.app.Views["sess-popout"] = &state.SessionView{Id: "sess-popout"}
+	})
+	h.app.CommitActiveSession("sess-main")
+	h.app.SyncStageNav()
+	attachTestSessionView(&h.app.App, "sess-main", &state.SessionView{Id: "sess-main"})
+	attachTestSessionView(&h.app.App, "sess-popout", &state.SessionView{Id: "sess-popout"})
 
 	sw := &state.SessionPopoutWindow{
 		SessionID: "sess-popout",
@@ -42,18 +42,19 @@ func TestApplyComposerDraftToPopoutNotifiesComposerWhenMainDiffers(t *testing.T)
 	}
 	cp := sw.EnsurePane()
 	h.app.SessionWindows = map[string]*state.SessionPopoutWindow{"sess-popout": sw}
-	h.app.Signals.Notify()
+	notifyTestChatSignals(&h.app.App)
+	h.notifyAll()
 	h.settle()
 
 	var composerNotifies, sidebarNotifies int
 	popTester := ui.NewTester(func() {
 		ui.Text(func() string {
-			h.app.Signals.Watch(kit.DomainComposer)
+			_ = cp.EnsureComposer().ComposerSignals().WatchDraftRev()
 			composerNotifies++
 			return cp.Composer.Input
 		})
 		ui.Text(func() string {
-			h.app.Signals.Watch(kit.DomainSidebar)
+			h.app.SidebarSignals().WatchSessions()
 			sidebarNotifies++
 			return h.app.SavedSessionDraft("sess-popout").Text
 		})
@@ -65,7 +66,7 @@ func TestApplyComposerDraftToPopoutNotifiesComposerWhenMainDiffers(t *testing.T)
 	beforeSidebar := sidebarNotifies
 
 	h.app.sessions.ApplyComposerDraft("sess-popout", "draft for popout", false, nil)
-	h.applyUntil("等待 ApplyComposerDraft 派发 DomainComposer 通知", func() bool {
+	h.applyUntil("等待 ApplyComposerDraft 派发窗格草稿修订通知", func() bool {
 		popTester.Frame()
 		return composerNotifies > beforeComposer && sidebarNotifies > beforeSidebar
 	})
@@ -80,10 +81,10 @@ func TestApplyComposerDraftToPopoutNotifiesComposerWhenMainDiffers(t *testing.T)
 		t.Fatalf("共享草稿池未同步：got=%q", h.app.SavedSessionDraft("sess-popout").Text)
 	}
 	if composerNotifies <= beforeComposer {
-		t.Fatalf("updatedMain==false 时漏发 kit.DomainComposer 通知：%d -> %d", beforeComposer, composerNotifies)
+		t.Fatalf("updatedMain==false 时漏发窗格草稿修订通知：%d -> %d", beforeComposer, composerNotifies)
 	}
 	if sidebarNotifies <= beforeSidebar {
-		t.Fatalf("updatedMain==false 时漏发 kit.DomainSidebar 通知：%d -> %d", beforeSidebar, sidebarNotifies)
+		t.Fatalf("updatedMain==false 时漏发 SidebarSignals().SessionsRev 通知：%d -> %d", beforeSidebar, sidebarNotifies)
 	}
 	if !popTester.HasText("draft for popout") {
 		t.Fatalf("独立会话窗订阅视图未原位刷新草稿文本，texts=%v", popTester.Texts())
@@ -128,7 +129,7 @@ func t1CountColorPixels(img *image.RGBA, match func(color.RGBA) bool) int {
 func TestLightboxOpenThenToggleReduceMotionSnapsNextActions(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: false})
-	h.app.Prefs.ReduceMotion = "off"
+	h.app.Prefs.SetReduceMotion("off")
 	h.tester.Frame()
 
 	redPath := t1SaveSolidMedia(t, &h.app.App, "red.png", color.RGBA{R: 225, G: 40, B: 40, A: 255})
@@ -160,8 +161,8 @@ func TestLightboxOpenThenToggleReduceMotionSnapsNextActions(t *testing.T) {
 	})
 
 	// 2. 灯箱已打开状态下热切减弱动效：下一次缩放、翻页与关闭均必须走瞬切路径。
-	h.app.Prefs.ReduceMotion = "on"
-	h.app.Signals.Notify(kit.DomainLayout)
+	h.app.Prefs.SetReduceMotion("on")
+	h.syncLayoutSignals()
 	h.tester.Frame()
 
 	// 2a. 缩放瞬切：按 '=' 放大后，当前帧立刻到位且继续推进帧像素不再漂移。
@@ -190,14 +191,14 @@ func TestLightboxOpenThenToggleReduceMotionSnapsNextActions(t *testing.T) {
 	}
 
 	// 2c. 再以系统级 ReduceMotion 偏好验证关闭灯箱首帧瞬离，无飞行退场残影。
-	h.app.Prefs.ReduceMotion = "auto"
-	h.app.Signals.Notify(kit.DomainLayout)
-	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+	h.app.Prefs.SetReduceMotion("auto")
+	h.syncLayoutSignals()
+	h.tester.SetReduceMotion(true)
 	h.tester.Frame()
 
 	h.tester.Key(0, ui.KeyEscape)
 	h.tester.Frame()
-	if h.app.MainWindow().Lightbox.Active != nil {
+	if h.app.MainWindow().Lightbox.PeekActive() != nil {
 		t.Fatal("按 Escape 关闭灯箱后状态应立即清空")
 	}
 	if blueLeft := t1CountColorPixels(h.tester.Image(), isBlue); blueLeft != 0 {
@@ -230,7 +231,7 @@ func TestMultiWindowRootScopeAndToastHandoffIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = []session.Summary{sB, sA}
+	h.app.ReplaceSessionList([]session.Summary{sB, sA})
 	h.app.sessions.OpenSession(sA.ID)
 	h.tester.Frame()
 
@@ -269,7 +270,8 @@ func TestRetryConfirmationKeepsRequestedSessionAfterNavigation(t *testing.T) {
 	if !tester.HasText(locales.In("zh-Hans").RetryConfirmTitle()) {
 		t.Fatal("壳层重试动作应挂载确认框")
 	}
-	a.CurrentID = "s-2"
+	a.CommitActiveSession("s-2")
+	a.SyncStageNav()
 	a.ActivePane().SessionID = "s-2"
 	if err := tester.Click(locales.In("zh-Hans").RetryConfirmButton()); err != nil {
 		t.Fatal(err)

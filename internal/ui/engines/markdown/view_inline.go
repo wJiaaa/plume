@@ -75,7 +75,8 @@ func (st *viewState) syncPara(r *blockRow, j int, base spanStyle) bool {
 	iconRev := st.curLinkIconRev
 	resRev, resScope, resTracked := st.curResolveRev, st.curResolveScope, st.curResolveTracked
 	resolveFresh := resTracked && r.resolveRev == resRev && r.resolveScope == resScope && st.curResolvers == r.para.Resolvers
-	if r.built && r.rev == b.Revision() && r.end == b.End && r.base == base && r.themeRev == st.themeRev &&
+	curThemeRev := st.themeRev()
+	if r.built && r.rev == b.Revision() && r.end == b.End && r.base == base && r.themeRev == curThemeRev &&
 		(!r.para.QueriedImage || r.imageRev == imgRev) &&
 		(!r.para.QueriedLinkIcon || r.linkIconRev == iconRev) &&
 		r.para.Strip == st.o.StripEmoji && r.para.HardBreaks == st.o.HardBreaks && !r.para.Fading && !fading && !b.Healed() &&
@@ -87,7 +88,7 @@ func (st *viewState) syncPara(r *blockRow, j int, base spanStyle) bool {
 	r.end = b.End
 	r.imageRev = imgRev
 	r.linkIconRev = iconRev
-	r.themeRev = st.themeRev
+	r.themeRev = curThemeRev
 	r.resolveRev, r.resolveScope, r.base, r.built = resRev, resScope, base, true
 	sb := &st.sb
 	sb.Doc, sb.Theme, sb.Block = d, &st.th, j
@@ -247,6 +248,9 @@ func (st *viewState) pieceLinkMeta(inlines []parser.Inline, pc *piece) (uint8, p
 			file = &visual
 		}
 	}
+	if file != nil && file.Inert {
+		return 0, paraLink{}, spanList
+	}
 	if file != nil && file.Label != "" {
 		if pc.FileSpans == nil || pc.FileLabel != file.Label || pc.FileLine != file.Line {
 			pc.FileLabel, pc.FileLine = file.Label, file.Line
@@ -254,13 +258,7 @@ func (st *viewState) pieceLinkMeta(inlines []parser.Inline, pc *piece) (uint8, p
 		}
 		spanList = pc.FileSpans
 	}
-	tip := in.Title
-	if file != nil && file.Tooltip != "" {
-		tip = file.Tooltip
-	}
-	if tip == "" && !in.Auto && !in.Pending && in.Dest != "" && !strings.HasPrefix(in.Dest, "#") {
-		tip = in.Dest
-	}
+	tip := resolveLinkTooltip(in, file)
 	var linkCol Color
 	if !in.Pending && st.o.LinkColor != nil {
 		linkCol = st.o.linkColor(in.Dest)
@@ -288,6 +286,22 @@ func (st *viewState) pieceLinkMeta(inlines []parser.Inline, pc *piece) (uint8, p
 		kind |= pieceImage
 	}
 	return kind, link, spanList
+}
+
+func resolveLinkTooltip(in parser.Inline, file *FileLink) string {
+	tip := in.Title
+	if file != nil {
+		if file.Tooltip != "" {
+			return file.Tooltip
+		}
+		if file.SuppressTooltip {
+			return ""
+		}
+	}
+	if tip == "" && !in.Auto && !in.Pending && in.Dest != "" && !strings.HasPrefix(in.Dest, "#") {
+		return in.Dest
+	}
+	return tip
 }
 
 func appendSplitPieceSpecs(specs []pieceSpec, list []ui.Span, objects []mathObject, objIdx int, baseKind uint8, link paraLink) ([]pieceSpec, int) {
@@ -471,10 +485,6 @@ func (st *viewState) linkOf(el ui.Element, r *blockRow, row *pieceRow, isObject 
 	if row.kind&pieceFileBar != 0 && row.link.file != nil && st.o.FileActionBar != nil {
 		row.bar = st.o.FileActionBar(el, row.link.file.Actions, row.link.start, row.link.lineH)
 	}
-	if r != nil && row.link.lineH > 0 && r.linkLineH == 0 {
-		r.linkLineH = row.link.lineH
-	}
-	st.ensureWrappedLinkPointerTrack(r)
 	st.bindLinkTooltip(el, r, row)
 }
 
@@ -508,7 +518,6 @@ func (st *viewState) text(r *blockRow, s style.Attr) ui.Element {
 		}
 	}
 	st.attachParagraphStreamOverlay(r, el)
-	st.ensureWrappedLinkPointerTrack(r)
 	st.note(el, r, nil, -1)
 	return el
 }

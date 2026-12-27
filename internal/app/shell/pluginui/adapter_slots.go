@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
@@ -22,13 +21,14 @@ import (
 )
 
 const (
-	panelCloseGuardTimeout = 300 * time.Millisecond
-	linkOpenerRPCTimeout   = 500 * time.Millisecond
-	deleteNoteRPCTimeout   = 300 * time.Millisecond
+	linkOpenerRPCTimeout = 500 * time.Millisecond
+	deleteNoteRPCTimeout = 300 * time.Millisecond
 )
 
+var panelCloseGuardTimeout = 1500 * time.Millisecond
+
 // PanelTabMeta 返回外部插件通过 setTitle/setUnread 设置的面板动态标题与未读红点；多实例面板严格隔离专属键。
-func (a *ExternalUIAdapter) PanelTabMeta(tabID int, kind string, _ locales.Messages) (stateplugins.PanelTabMeta, bool) {
+func (a *ExternalUIAdapter) PanelTabMeta(tabID int, kind string) (stateplugins.PanelTabMeta, bool) {
 	if a == nil || a.cfg.Manager == nil || !strings.HasPrefix(kind, externalSlotPrefix) {
 		return stateplugins.PanelTabMeta{}, false
 	}
@@ -41,8 +41,13 @@ func (a *ExternalUIAdapter) PanelTabMeta(tabID int, kind string, _ locales.Messa
 }
 
 // InterceptClosePanelTab 向运行中的外部插件面板（同时覆盖 HTML、宿主原生实例及已切后台的活跃内置面板）
-// 触发 ui.rpc "panel.beforeClose"，按其返回决定拦截或放行关闭。
+// 触发 ui.rpc "panel.beforeClose"，按其返回决定拦截或放行关闭，并自动推导面板归属窗口。
 func (a *ExternalUIAdapter) InterceptClosePanelTab(tabID int, kind string, confirmClose func()) bool {
+	return a.InterceptClosePanelTabInWindow(tabID, kind, "", confirmClose)
+}
+
+// InterceptClosePanelTabInWindow 触发外部插件面板关闭前守卫，并将待展示的关闭确认框绑定到指定归属窗口。
+func (a *ExternalUIAdapter) InterceptClosePanelTabInWindow(tabID int, kind, windowID string, confirmClose func()) bool {
 	if a == nil || a.cfg.Manager == nil || !a.cfg.Manager.HasRuntime() || !strings.HasPrefix(kind, externalSlotPrefix) {
 		return false
 	}
@@ -57,57 +62,47 @@ func (a *ExternalUIAdapter) InterceptClosePanelTab(tabID int, kind string, confi
 	if !useActiveSurface && !useStaticBuiltin {
 		return false
 	}
+	ownerWinID := strings.TrimSpace(windowID)
+	if ownerWinID == "" {
+		if surfWin, isPopout, found := a.cfg.Manager.ActiveSurfaceWindowOwnership(sid); found {
+			if surfWin != "" {
+				ownerWinID = surfWin
+			} else if isPopout {
+				// 弹出窗表面缺失显式窗口 ID 时使用稳定占位 ID，防止误归属主窗。
+				ownerWinID = fmt.Sprintf("popout:tab:%d", tabID)
+			}
+		}
+	}
+	if ownerWinID == "" {
+		ownerWinID = a.currentOverlayWindowID()
+	}
 	// 运行态将 panel.beforeClose 卸载到后台协程，避免插件内部回查宿主能力（如 sessions.read/get -> LiveStatuses）与 UI 线程互等死锁。
+	normWinID := normalizeModalWindowID(ownerWinID)
 	if a.cfg.RunAsyncUI != nil {
 		key := closeCheckKey{tabID: tabID, kind: kind}
-		tok, acquired := a.beginCloseCheck(key)
+		tok, acquired := a.beginCloseCheck(key, normWinID)
 		if !acquired {
 			return true
 		}
 		if a.cfg.RunAsyncUI(func() func() {
-			prompt, prevent := a.runPanelBeforeCloseCheck(e, tabID, kind, sid, useActiveSurface)
+			prompt, outcome, checkErr := a.runPanelBeforeCloseCheck(e, tabID, kind, sid, normWinID, useActiveSurface)
 			return func() {
 				if !a.finishCloseCheck(key, tok) {
 					return
 				}
-				if prevent && prompt != nil {
-					prompt.confirmClose = confirmClose
-					a.activatePanelClosePrompt(prompt)
-					return
-				}
-				if confirmClose != nil {
-					confirmClose()
-				}
+				a.applyPanelCloseCheckOutcome(e, prompt, outcome, checkErr, confirmClose)
 			}
 		}) {
 			return true
 		}
 		a.finishCloseCheck(key, tok)
 	}
-	prompt, prevent := a.runPanelBeforeCloseCheck(e, tabID, kind, sid, useActiveSurface)
-	if !prevent || prompt == nil {
+	prompt, outcome, checkErr := a.runPanelBeforeCloseCheck(e, tabID, kind, sid, normWinID, useActiveSurface)
+	if outcome == panelCloseAllow {
 		return false
 	}
-	prompt.confirmClose = confirmClose
-	a.activatePanelClosePrompt(prompt)
+	a.applyPanelCloseCheckOutcome(e, prompt, outcome, checkErr, confirmClose)
 	return true
-}
-
-// BuildPanelTabOverlay 挂载外部插件面板关闭守卫的响应式原生确认对话框，遵循主题四红线与暗幕防误关契约。
-func (a *ExternalUIAdapter) BuildPanelTabOverlay(m locales.Messages) {
-	if a == nil {
-		return
-	}
-	ver := ui.NewSignal(a.promptNotif.Version())
-	ui.OnCleanup(a.promptNotif.Watch(ui.Current(), func() { ver.Set(a.promptNotif.Version()) }))
-	ui.DynamicOn(func() *panelClosePrompt {
-		_ = ver.Get()
-		return a.closePrompt.Load()
-	}, func(prompt *panelClosePrompt) {
-		if prompt != nil {
-			a.renderPanelCloseOverlayModal(m, prompt)
-		}
-	})
 }
 
 // HasLinkOpener 报告当前是否存在已启用且声明了 link_opener 槽位的插件（无锁读预编译目录快照）。
@@ -406,7 +401,7 @@ func (a *ExternalUIAdapter) BuildDeliveryRow(req stateplugins.DeliveryRowReq) {
 }
 
 // SelectionActions 返回外部插件声明的划选悬浮动作按钮，点击经 ui.rpc "slot.invoke" 路由；子窗格阻断透传防止泄露。
-func (a *ExternalUIAdapter) SelectionActions(req stateplugins.SelectionActionReq, _ locales.Messages) (out []stateplugins.SelectionActionItem) {
+func (a *ExternalUIAdapter) SelectionActions(req stateplugins.SelectionActionReq) (out []stateplugins.SelectionActionItem) {
 	if req.IsChild {
 		return nil
 	}
@@ -431,7 +426,7 @@ func (a *ExternalUIAdapter) SelectionActions(req stateplugins.SelectionActionReq
 }
 
 // QueueActions 返回外部插件声明的排队条扩展动作，点击经 ui.rpc "slot.invoke" 路由；子窗格阻断透传防止泄露。
-func (a *ExternalUIAdapter) QueueActions(req stateplugins.QueueActionReq, _ locales.Messages) (out []stateplugins.QueueActionItem) {
+func (a *ExternalUIAdapter) QueueActions(req stateplugins.QueueActionReq) (out []stateplugins.QueueActionItem) {
 	if req.IsChild {
 		return nil
 	}
@@ -452,7 +447,7 @@ func (a *ExternalUIAdapter) QueueActions(req stateplugins.QueueActionReq, _ loca
 }
 
 // CmdKEntries 返回外部插件静态声明的可执行槽位 Cmd+K 入口，点击统一经 ui.rpc "slot.invoke" 路由而非伪造 Revision。
-func (a *ExternalUIAdapter) CmdKEntries(sessionID string, _ locales.Messages) (out []stateplugins.PluginCmdKEntry) {
+func (a *ExternalUIAdapter) CmdKEntries(sessionID string) (out []stateplugins.PluginCmdKEntry) {
 	kinds := []pluginapi.UISlotKind{pluginapi.UISlotComposerItem, pluginapi.UISlotSessionToolbar}
 	if strings.TrimSpace(sessionID) != "" {
 		kinds = append(kinds, pluginapi.UISlotSessionMenuItem)

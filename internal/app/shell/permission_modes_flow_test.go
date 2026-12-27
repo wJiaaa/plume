@@ -28,7 +28,7 @@ func openModeChat(t *testing.T, mode agent.PermissionMode) *modeChat {
 	t.Helper()
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.PermissionMode = string(mode)
+	h.app.Prefs.SetPermissionMode(string(mode))
 	s := seedTestSession(t, h, "权限档位", nil)
 	dir := t.TempDir()
 	row, err := h.store.SetCWD(context.Background(), s.ID, dir)
@@ -199,7 +199,7 @@ func switchToFullAccess(t *testing.T, h *harness, from string) {
 		return
 	}
 	h.app.MainWindow().OpenGlobalBypassConfirm()
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click(m.PermBypassGlobalConfirmButton()); err != nil {
 		t.Fatalf("全局切到完全访问时应能点到「%s」：%v，画面上是 %q", m.PermBypassGlobalConfirmButton(), err, h.tester.Texts())

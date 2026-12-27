@@ -121,13 +121,13 @@ func TestCapextCompleteAndAgentRegistrySynthesisGuard(t *testing.T) {
 	a := &app{
 		App: state.App{
 			RT:      &state.Runtime{},
-			Prefs:   state.DefaultPreferences(),
+			Prefs:   state.NewPrefsStore(state.DefaultPreferences()),
 			DataDir: t.TempDir(),
 		},
 	}
 	a.RT.BindDispatch(func(fn func()) { fn() })
 	a.CurrentID = "sess-1"
-	a.Sessions = []session.Summary{{ID: "sess-1", CWD: "/tmp/proj-codex"}}
+	a.ReplaceSessionList([]session.Summary{{ID: "sess-1", CWD: "/tmp/proj-codex"}})
 	a.Providers = []llm.ProviderConfig{{
 		ID:      "openai",
 		Name:    "OpenAI",

@@ -258,7 +258,7 @@ func renderReferenceImagesRow(m locales.Messages, images []ReferenceImage, onOpe
 								if bmp != nil {
 									ui.Box().Style(
 										s.Width(16), s.Height(16), s.Radius(3), s.Overflow(s.Clip), s.NoShrink(true),
-										s.BorderWidth(1), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })),
+										s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
 									).Children(func() {
 										ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 									})
@@ -413,7 +413,7 @@ func BuildPlansSection(m locales.Messages, _ *State, host Host) SectionSnapshot 
 							)
 							ui.Text(lbl).Style(
 								s.FontSize(theme.FontCaption),
-								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+								s.TextColor(s.Palette.Text),
 								s.SingleLine(true),
 								s.Grow(1),
 								s.MinWidth(0),

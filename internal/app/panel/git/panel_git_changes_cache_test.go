@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/ui/molecules/diffstream"
@@ -127,7 +126,7 @@ func TestGitChangesTreeViewUsesTabCacheAndDisposesCleanly(t *testing.T) {
 		},
 	}
 	st.EnsureMaps()
-	a := &state.App{Prefs: state.Preferences{DiffTreeView: true}}
+	a := &state.App{Prefs: state.NewPrefsStore(state.Preferences{DiffTreeView: true})}
 	h := &Host{
 		PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{Background: bg} },
 	}
@@ -241,7 +240,7 @@ func TestGitDiffCacheLRUEvictionProtectsOpenAndLoading(t *testing.T) {
 			Gen:     1,
 		}
 		if textSize > 0 {
-			e.DiffState = &editor.DiffState{}
+			e.DiffDoc = &statewf.DiffDocument{}
 		}
 		st.DiffCache[key] = e
 		st.touchDiffEntry(e)
@@ -274,7 +273,7 @@ func TestGitDiffCacheLRUEvictionProtectsOpenAndLoading(t *testing.T) {
 	if _, stillThere := st.DiffCache["u:oldest.go"]; stillThere {
 		t.Fatal("最久未使用的非展开条目应被淘汰")
 	}
-	if oldestEvictable.DiffState != nil || oldestEvictable.OldText != "" || oldestEvictable.NewText != "" || oldestEvictable.Gen != 2 {
+	if oldestEvictable.DiffDoc != nil || oldestEvictable.OldText != "" || oldestEvictable.NewText != "" || oldestEvictable.Gen != 2 {
 		t.Fatalf("被淘汰条目应释放指针与文本并递增世代号：%+v", oldestEvictable)
 	}
 	for _, k := range protectedKeys {
@@ -287,8 +286,8 @@ func TestGitDiffCacheLRUEvictionProtectsOpenAndLoading(t *testing.T) {
 	bigOld := put("u:big_old.go", 3<<20, false) // Old+New*2 = 12 MiB
 	put("u:big_new.go", 3<<20, false)           // 再加 12 MiB -> 24 MiB > 16 MiB
 	st.evictDiffCache("u:big_new.go")
-	if _, exists := st.DiffCache["u:big_old.go"]; exists || bigOld.DiffState != nil {
-		t.Fatal("超出字节预算时应淘汰旧的大条目并释放 DiffState")
+	if _, exists := st.DiffCache["u:big_old.go"]; exists || bigOld.DiffDoc != nil {
+		t.Fatal("超出字节预算时应淘汰旧的大条目并释放 DiffDoc")
 	}
 	if st.DiffCache["u:big_new.go"] == nil {
 		t.Fatal("当前 keepKey 对应的大条目应保留")
@@ -300,8 +299,8 @@ func TestGitDiffSyncKeyIsolationAndThemeQuantization(t *testing.T) {
 	DiffCommentStore().Clear(repoRoot)
 	defer DiffCommentStore().Clear(repoRoot)
 
-	dsA, fitA := buildGitEditorDiff("a.go", gitutil.FileDiffDetail{OldText: "a1\n", NewText: "a2\n"})
-	dsB, fitB := buildGitEditorDiff("b.go", gitutil.FileDiffDetail{OldText: "b1\n", NewText: "b2\n"})
+	docA, fitA := buildGitDiffDoc("a.go", gitutil.FileDiffDetail{OldText: "a1\n", NewText: "a2\n"})
+	docB, fitB := buildGitDiffDoc("b.go", gitutil.FileDiffDetail{OldText: "b1\n", NewText: "b2\n"})
 	st := &TabState{
 		Cwd:       repoRoot,
 		StatusRev: 1,
@@ -318,8 +317,8 @@ func TestGitDiffSyncKeyIsolationAndThemeQuantization(t *testing.T) {
 	st.EnsureMaps()
 	st.OpenUnstaged["a.go"] = true
 	st.OpenUnstaged["b.go"] = true
-	st.DiffCache[GitChangeDiffKey("a.go", false)] = &DiffEntry{OldText: "a1\n", NewText: "a2\n", DiffState: dsA, Fit: fitA}
-	st.DiffCache[GitChangeDiffKey("b.go", false)] = &DiffEntry{OldText: "b1\n", NewText: "b2\n", DiffState: dsB, Fit: fitB}
+	st.DiffCache[GitChangeDiffKey("a.go", false)] = &DiffEntry{OldText: "a1\n", NewText: "a2\n", DiffDoc: docA, Fit: fitA}
+	st.DiffCache[GitChangeDiffKey("b.go", false)] = &DiffEntry{OldText: "b1\n", NewText: "b2\n", DiffDoc: docB, Fit: fitB}
 
 	themeCalls := 0
 	a := &state.App{}
@@ -342,14 +341,14 @@ func TestGitDiffSyncKeyIsolationAndThemeQuantization(t *testing.T) {
 	t.Cleanup(tt.Close)
 	tt.Frame()
 
-	// 1. 无关 DomainPanel 刷新不得唤醒已展开的 DiffView 重跑 applyDS/Relayout。
+	// 1. 无关 GitRev 刷新不得唤醒已展开的 DiffView 重跑 applyDS/Relayout。
 	callsAfterMount := themeCalls
 	for range 5 {
-		a.Signals.Notify(kit.DomainPanel)
+		a.PanelSignals().BumpGit()
 		tt.Frame()
 	}
 	if themeCalls != callsAfterMount {
-		t.Fatalf("无关 DomainPanel 刷新不应触发 DiffView 重排：before=%d after=%d", callsAfterMount, themeCalls)
+		t.Fatalf("无关 GitRev 刷新不应触发 DiffView 重排：before=%d after=%d", callsAfterMount, themeCalls)
 	}
 
 	// 2. 仅给 a.go 新增评论后，只有 a.go 同步（+1），兄弟文件 b.go 零开销。
@@ -360,7 +359,7 @@ func TestGitDiffSyncKeyIsolationAndThemeQuantization(t *testing.T) {
 		EndLine:   1,
 		Body:      "只应唤醒 a.go",
 	})
-	a.Signals.Notify(kit.DomainPanel)
+	a.PanelSignals().BumpGit()
 	tt.Frame()
 	if themeCalls != callsAfterMount+1 {
 		t.Fatalf("单文件评论变更应只同步目标文件 1 次：want=%d got=%d", callsAfterMount+1, themeCalls)

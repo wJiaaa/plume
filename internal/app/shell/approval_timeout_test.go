@@ -75,7 +75,7 @@ func lastToolFailed(history []llm.Message) bool {
 func TestApprovalTimeoutAutoDeniesAndPrioritizesNotifications(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.PermissionMode = string(agent.PermissionAsk)
+	h.app.Prefs.SetPermissionMode(string(agent.PermissionAsk))
 
 	s1 := seedTestSession(t, h, "待批准会话", nil)
 	s2 := seedTestSession(t, h, "失败会话", nil)

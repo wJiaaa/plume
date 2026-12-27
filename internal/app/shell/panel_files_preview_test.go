@@ -143,10 +143,10 @@ func TestFilesPanelRenameCopyConflictAtomicRestoreAndDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	panelfiles.MoveOrCopyFilePaths(&h.app.App, &h.app.panels.files, st, []string{renamed}, dstDir, false, false)
-	if h.app.MainWindow().Confirms.FileConflict == nil {
+	if h.app.MainWindow().Confirms.PeekFileConflict() == nil {
 		t.Fatal("目标存在同名文件时应触发替换确认弹窗")
 	}
-	h.app.MainWindow().Confirms.FileConflict = nil
+	h.app.MainWindow().Confirms.SetFileConflict(nil)
 	panelfiles.MoveOrCopyFilePaths(&h.app.App, &h.app.panels.files, st, []string{renamed}, dstDir, false, true)
 	gotBody, err := os.ReadFile(conflictDst)
 	if err != nil || string(gotBody) != "v1" {
@@ -167,7 +167,7 @@ func TestFilesPanelRenameCopyConflictAtomicRestoreAndDelete(t *testing.T) {
 	if err := os.WriteFile(extFile, []byte("from-outside"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	st.SelectedPath = dstDir
+	st.SetSelectedPath(dstDir)
 	if !panelfiles.HandleFilesDropCopy(&h.app.App, &h.app.panels.files, st, []string{extFile}) {
 		t.Fatal("外部拖入应复制文件进目标目录")
 	}
@@ -177,7 +177,7 @@ func TestFilesPanelRenameCopyConflictAtomicRestoreAndDelete(t *testing.T) {
 
 	// 永久删除确认后删除磁盘文件并联动关闭已打开的预览标签。
 	panelfiles.RequestPermanentDeleteFiles(&h.app.App, &h.app.panels.files, st, []string{renamed})
-	if h.app.MainWindow().Confirms.FileDelete == nil {
+	if h.app.MainWindow().Confirms.PeekFileDelete() == nil {
 		t.Fatal("永久删除应打开确认弹窗")
 	}
 	panelfiles.ConfirmPermanentDeleteFiles(&h.app.App, &h.app.panels.files)
@@ -277,7 +277,7 @@ func TestPreviewSafePathDocumentMarkdownAudioAndPersistence(t *testing.T) {
 	}
 	h.settle()
 	h.app.panelCtrl.PersistScope(h.app.CurrentID)
-	saved := h.app.Prefs.PanelSessions[h.app.CurrentID]
+	saved := h.app.Prefs.PanelSessions()[h.app.CurrentID]
 	var savedBlob struct {
 		FilePath   string  `json:"filePath"`
 		ScrollY    float32 `json:"scrollY"`
@@ -288,8 +288,9 @@ func TestPreviewSafePathDocumentMarkdownAudioAndPersistence(t *testing.T) {
 		!savedBlob.ShowSource || savedBlob.Wrap == nil || *savedBlob.Wrap || savedBlob.ScrollY < 140 {
 		t.Fatalf("预览持久化应保存 showSource/wrap/scrollY，saved=%+v blob=%+v", saved.Tabs, savedBlob)
 	}
-	h.app.Prefs.PanelSessions["s-restore"] = saved
-	h.app.CurrentID = "s-restore"
+	h.app.Prefs.SetPanelSession("s-restore", saved)
+	h.app.CommitActiveSession("s-restore")
+	h.app.SyncStageNav()
 	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-restore"})
 	h.applyUntil("恢复预览加载完成", func() bool {
 		tab, ok := h.activePanelTab()

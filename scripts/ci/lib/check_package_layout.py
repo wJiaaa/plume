@@ -7,7 +7,7 @@
 3. 根目录外全部 Go 代码只能落在 internal/ 或 pkg/（外部市场插件独立存放于 plume-plugins 仓库）；
 4. internal/ 顶层仅允许 5 大域目录 {infra, core, plugin, ui, app}，internal/app/ 顶层仅允许精确 8 个已登记应用域目录（ALLOWED_APP_DOMAINS），且 internal/、internal/app/ 与 internal/app/pluginviews/ 根目录禁止平铺 .go 文件；
 5. internal/ 与 pkg/ 下默认代码目录直接子目录扇出宽度严格 ≤ 7（internal/app 由封闭集合 ALLOWED_APP_DOMAINS 精确受控，不纳入 EXACT_RELAXED_FANOUT_DIRS）；仅对 EXACT_RELAXED_FANOUT_DIRS 精确匹配（非递归）的可扩展容器目录放宽直接子目录扇出宽度，其下级子目录与其余目录仍受默认上限约束；
-6. 全仓任意 Go 包手写生产 .go 文件数严格 ≤ 20（自动排除 // Code generated ... DO NOT EDIT.）；
+6. 全仓任意 Go 包手写生产 .go 文件数默认严格 ≤ 20（仅 EXACT_RELAXED_PKG_FILES 精确匹配特批包放宽至对应上限，自动排除 // Code generated ... DO NOT EDIT.）；
 7. 已永久退役的旧目录 internal/app/shell/builtin 与 internal/app/state/extensions/views（及其下任何 Go 文件）严禁回添。
 """
 
@@ -95,6 +95,12 @@ RETIRED_FORBIDDEN_FILES = {
     ),
 }
 MAX_PKG_PROD_FILES = 20
+# 精确单包生产文件数特批表（仅匹配完整相对包路径，不向子包递归生效）：
+# 经用户批准：避免强耦合核心包因 20 文件硬卡被迫跨无关文件硬塞或制造跨包 DTO/转发别名。
+EXACT_RELAXED_PKG_FILES = {
+    "internal/app/state": 30,
+    "internal/app/pluginviews/collab/bots": 30,
+}
 SKIP_DIRS = {".git", ".mygo", "build", "node_modules", "vendor", ".agents", "testdata"}
 RE_GENERATED = re.compile(r"^// Code generated .* DO NOT EDIT\.$")
 
@@ -283,15 +289,21 @@ def check_layout(root: str) -> tuple[list[str], dict[str, int]]:
         errors.append("未在 internal/app/shell 找到桌面应用主壳生产 Go 文件")
 
     for rel_dir, count in sorted(pkg_counts.items()):
-        if count > MAX_PKG_PROD_FILES:
+        limit = EXACT_RELAXED_PKG_FILES.get(rel_dir, MAX_PKG_PROD_FILES)
+        if count > limit:
             errors.append(
-                f"{rel_dir} 生产 Go 文件数 {count} 超过原子单包硬上限 {MAX_PKG_PROD_FILES}（ADR-0005），请按内聚子职责拆包"
+                f"{rel_dir} 生产 Go 文件数 {count} 超过原子单包硬上限 {limit}（ADR-0005），请按内聚子职责拆包"
             )
 
     max_pkg_files = max(pkg_counts.values()) if pkg_counts else 0
+    max_default_pkg_files = max(
+        (cnt for rel_dir, cnt in pkg_counts.items() if rel_dir not in EXACT_RELAXED_PKG_FILES),
+        default=0,
+    )
     stats = {
         "pkg_count": len(pkg_counts),
         "max_pkg_files": max_pkg_files,
+        "max_default_pkg_files": max_default_pkg_files,
         "max_fanout_seen": max_fanout_seen,
     }
     return errors, stats
@@ -299,7 +311,7 @@ def check_layout(root: str) -> tuple[list[str], dict[str, int]]:
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    root = args[0]
+    root = args[0] if args else os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
     errors, stats = check_layout(root)
 
     if errors:
@@ -311,7 +323,9 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"check-package-layout: 根入口（2 文件）、resources/ 纯洁性、internal/ 五大域、"
         f"internal/app/ {len(ALLOWED_APP_DOMAINS)} 应用域、"
-        f"全仓 {stats['pkg_count']} 个原子包均通过 ADR-0005 门禁（最大单包 {stats['max_pkg_files']}/{MAX_PKG_PROD_FILES} 文件，最大默认目录扇出 {stats['max_fanout_seen']}/{MAX_DIR_FANOUT}，精确放宽 {len(EXACT_RELAXED_FANOUT_DIRS)} 个容器目录）。"
+        f"全仓 {stats['pkg_count']} 个原子包均通过 ADR-0005 门禁（默认最大单包 {stats['max_default_pkg_files']}/{MAX_PKG_PROD_FILES} 文件，"
+        f"特批 {len(EXACT_RELAXED_PKG_FILES)} 包最高 {stats['max_pkg_files']} 文件，"
+        f"最大默认目录扇出 {stats['max_fanout_seen']}/{MAX_DIR_FANOUT}，精确放宽 {len(EXACT_RELAXED_FANOUT_DIRS)} 个容器目录）。"
     )
     return 0
 

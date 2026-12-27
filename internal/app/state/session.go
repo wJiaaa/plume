@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/app/state/anim"
+	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -15,30 +16,6 @@ import (
 	"strings"
 	"time"
 )
-
-func (v *SessionView) IsGroupOpen(key string) bool {
-	if v == nil || v.GroupExpanded == nil {
-		return false
-	}
-	return v.GroupExpanded[key]
-}
-
-func (v *SessionView) SetGroupOpen(key string, open bool) {
-	if v == nil {
-		return
-	}
-	if v.GroupExpanded == nil {
-		v.GroupExpanded = map[string]bool{}
-	}
-	v.GroupExpanded[key] = open
-}
-
-func (v *SessionView) RecordUnreadIfAway() {
-	if v == nil {
-		return
-	}
-	v.TranscriptViewport.RecordUnreadIfAway()
-}
 
 // TranscriptViewport 封装单视口列表滚动、回合锚定、问题导航与划词引用态，供主窗与独立窗隔离滚动。
 type TranscriptViewport struct {
@@ -55,6 +32,7 @@ type TranscriptViewport struct {
 	ContentBelowView   float32
 	ContentBottomY     float32 // 最后一条真实内容底边的窗口纵坐标，0 表示还没测到
 	UnreadWhileAway    int
+	unreadSig          *ui.Signal[int]
 	QnavHovered        int
 	QnavCenter         int
 	QnavEngaged        bool
@@ -221,7 +199,7 @@ func (a *App) sessionModelIDFor(sessionID string) string {
 	if id := a.ExplicitSessionModelIDFor(sessionID); id != "" {
 		return id
 	}
-	return a.Prefs.Model
+	return a.Prefs.Model()
 }
 
 // defaultModelIndexForSession 按「会话独立记忆 -> 项目默认 -> 全局偏好 -> 首项」确定性解析模型下标，绝不读取全局 a.ModelIdx。
@@ -232,7 +210,7 @@ func (a *App) defaultModelIndexForSession(sessionID string) int {
 	if idx := a.ModelIndexByID(a.sessionModelIDFor(sessionID)); idx >= 0 {
 		return idx
 	}
-	if idx := a.ModelIndexByID(a.Prefs.Model); idx >= 0 {
+	if idx := a.ModelIndexByID(a.Prefs.Model()); idx >= 0 {
 		return idx
 	}
 	return 0
@@ -305,7 +283,10 @@ func (a *App) SyncSessionModelAndEffortOnSwitch() {
 	if ps := a.ActivePaneScope(); ps != nil {
 		ps.ThinkingSliderVal = float64(kit.ThinkingOptionIndex(curEffort, options))
 	}
-	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+	if cp := a.ActivePane(); cp != nil {
+		cp.EnsureComposer().ComposerSignals().BumpDraft()
+	}
+	a.Workspace.BumpWorkspace()
 }
 
 // ResetDraftModelSelection 清空空白页临时所选模型、思考档位与速度档位；停留在空白页时立刻按项目/全局默认链重同步。
@@ -317,7 +298,10 @@ func (a *App) ResetDraftModelSelection() {
 	if a.CurrentID == "" {
 		a.SyncSessionModelAndEffortOnSwitch()
 	} else if changed {
-		a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+		if cp := a.ActivePane(); cp != nil {
+			cp.EnsureComposer().ComposerSignals().BumpDraft()
+		}
+		a.Workspace.BumpWorkspace()
 	}
 }
 
@@ -418,14 +402,9 @@ type SessionView struct {
 		Count  int
 		Values []int
 	}
-	NativeUI     SessionNativeUIStates
-	TurnVersions map[int]*TurnVersionHistory
-}
-
-// TurnVersionHistory 保存单回合通过重新生成产生的多版本助手回复快照与当前激活版本下标。
-type TurnVersionHistory struct {
-	Versions [][]*ChatMessage
-	Active   int
+	NativeUI SessionNativeUIStates
+	EnvProj  envview.SessionEnvProjection
+	signals  *SessionReactiveSignals
 }
 
 // uiKey 返回当前 sessionView 在转录列表与滚动条上的稳定 key：
@@ -503,7 +482,6 @@ type TranscriptItem struct {
 	GroupMembers      []ToolGroupMember
 	IsTurnTail        bool
 	IsLastRound       bool
-	UserSeq           int
 	TurnStats         *TurnFooterStats
 	ThinkingLive      bool
 	HasTail           bool           // 将运行行/续写槽直接嵌在当前末尾内容行底部，确保 ui.List.glideToEnd 跟踪本行增长
@@ -515,6 +493,14 @@ type TranscriptItem struct {
 	ToModel           string
 }
 
+// 对话流重算会复制压缩快照，按地址判等会让内容未变的压缩行重新挂载。
+func compactionSnapshotsEqual(a, b *session.CompactionRun) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
 // Equal 按值比较两条对话流渲染项，供 MyGo beta.16+ 的 ui.List/ui.For 直接判等，避免退化为 reflect.DeepEqual。
 func (a TranscriptItem) Equal(b TranscriptItem) bool {
 	return a.Kind == b.Kind && a.Key == b.Key && a.TopGap == b.TopGap &&
@@ -522,10 +508,10 @@ func (a TranscriptItem) Equal(b TranscriptItem) bool {
 		a.WindowHiddenCount == b.WindowHiddenCount && a.WindowStepCount == b.WindowStepCount &&
 		a.Msg == b.Msg && a.ReplyDoc == b.ReplyDoc && a.ReplyChunkIdx == b.ReplyChunkIdx &&
 		a.IsLastUser == b.IsLastUser && a.ShowTimeSep == b.ShowTimeSep && a.GroupKey == b.GroupKey &&
-		a.IsTurnTail == b.IsTurnTail && a.IsLastRound == b.IsLastRound && a.UserSeq == b.UserSeq &&
+		a.IsTurnTail == b.IsTurnTail && a.IsLastRound == b.IsLastRound &&
 		a.TurnStats == b.TurnStats && a.ThinkingLive == b.ThinkingLive && a.HasTail == b.HasTail &&
 		a.LastReplyMsg == b.LastReplyMsg && a.SessionActive == b.SessionActive &&
-		a.Compaction == b.Compaction && a.FromModel == b.FromModel && a.ToModel == b.ToModel &&
+		compactionSnapshotsEqual(a.Compaction, b.Compaction) && a.FromModel == b.FromModel && a.ToModel == b.ToModel &&
 		slices.Equal(a.GroupMembers, b.GroupMembers) &&
 		slices.Equal(a.TurnMessages, b.TurnMessages)
 }
@@ -590,7 +576,7 @@ func (a *App) NotifyApprovalDesktop(sessionID, dedupKey, title, body string) {
 
 // AnyRunning 返回是否存在任意正在执行模型轮次的会话或草稿。
 func (a *App) AnyRunning() bool {
-	if a.Draft != nil && a.Draft.Cancel != nil {
+	if a.draft != nil && a.draft.Cancel != nil {
 		return true
 	}
 	for _, view := range a.Views {

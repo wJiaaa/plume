@@ -286,10 +286,10 @@ func TestSideChatPanelOpenReuseRebindAndCloseSubsessionPanels(t *testing.T) {
 func TestResolveTurnModelStrictNoFallbackAndOpenSession(t *testing.T) {
 	store := newCollabTestStore(t)
 	a, rt, _ := newCollabTestState(t, store)
-	a.Sessions = []session.Summary{
+	a.ReplaceSessionList([]session.Summary{
 		{ID: "parent-ext", HarnessID: "missing-harness", Model: "missing/m1"},
 		{ID: "top-spawn", Model: "openai/gpt-5"},
-	}
+	})
 	sessCtl := sessionctl.New(a)
 	var splitOpened string
 	host := New(Deps{
@@ -804,7 +804,7 @@ func TestStartSubsessionTurnHydratesPersistedHistoryBeforeStart(t *testing.T) {
 	}
 
 	// 模拟冷重启：Sessions 中存在摘要，但 Views[childID] 为空（用户尚未打开子面板）。
-	a.Sessions = []session.Summary{parentSum, childSum}
+	a.ReplaceSessionList([]session.Summary{parentSum, childSum})
 	a.Views = map[string]*state.SessionView{}
 	a.Models = []state.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}}
 
@@ -907,7 +907,7 @@ func TestSubsessionTurnIsLaunchNotHuman(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.Sessions = []session.Summary{parentSum, spawnedSum}
+	a.ReplaceSessionList([]session.Summary{parentSum, spawnedSum})
 	a.Models = []state.ComposerModel{{
 		Id:         "openai/gpt-5",
 		ProviderID: "openai",
@@ -1129,8 +1129,8 @@ func TestPeerInboxMustAskHumanApproveRefuseRejudge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.Prefs.PermissionMode = string(agent.PermissionBypass)
-	a.Sessions = []session.Summary{targetSum}
+	a.Prefs.SetPermissionMode(string(agent.PermissionBypass))
+	a.ReplaceSessionList([]session.Summary{targetSum})
 
 	sessCtl := sessionctl.New(a)
 	turnCtl := turnctl.New(a, sessCtl)
@@ -1258,7 +1258,7 @@ func TestPeerInboxMustAskHumanApproveRefuseRejudge(t *testing.T) {
 	waitCond("let-rejudge 审批卡入队", func() bool { return findApproval("let-rejudge") != nil })
 	rejudgeDone := make(chan struct{})
 	rt.Dispatch(func() {
-		a.Prefs.PermissionMode = string(agent.PermissionAuto)
+		a.Prefs.SetPermissionMode(string(agent.PermissionAuto))
 		host.RejudgeAllAwaitingOnUI()
 		close(rejudgeDone)
 	})
@@ -1311,7 +1311,7 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.Sessions = []session.Summary{parentSum, childSum}
+	a.ReplaceSessionList([]session.Summary{parentSum, childSum})
 	a.Models = []state.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"}}
 
 	sessCtl := sessionctl.New(a)
@@ -1326,7 +1326,8 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 		GroupExpanded: map[string]bool{},
 		Cancel:        func() { canceled.Store(true) },
 	}
-	a.Views[childSum.ID] = childView
+	a.AttachSessionView(childSum.ID, childView)
+	a.SyncAnyRunning()
 	endTurn := rt.Agent.DeliveryBus().BeginTurn(childSum.ID)
 	rt.Collab.Causes().Begin(childSum.ID, "turn-launch-1", delivery.TurnCause{
 		By:       delivery.CauseLaunch,
@@ -1383,6 +1384,7 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 		a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
 			Req: agent.ApprovalRequest{ID: "ap-child-1", SessionID: childSum.ID, ToolName: "bash"},
 		})
+		a.BumpApprovals()
 		close(addApprovalDone)
 	})
 	<-addApprovalDone
@@ -1406,6 +1408,7 @@ func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
 	clearApprovalDone := make(chan struct{})
 	rt.Dispatch(func() {
 		a.AgentRuntime.Approvals = nil
+		a.BumpApprovals()
 		close(clearApprovalDone)
 	})
 	<-clearApprovalDone

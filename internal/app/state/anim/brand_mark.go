@@ -12,21 +12,21 @@ import (
 )
 
 const (
-	// BrandMarkCycleMs 是 Plume 品牌羽毛呼吸微动效周期（与 1.8s 流光同频共振）。
-	BrandMarkCycleMs = 1800.0
+	// brandMarkCycleMs 是 Plume 品牌羽毛呼吸微动效周期（与 1.8s 流光同频共振）。
+	brandMarkCycleMs = 1800.0
 )
 
-// PlumeBrandMarkTransform 计算纯净 Plume 羽毛本体的微动效姿态（完全无圆圈背景）：
+// plumeBrandMarkTransform 计算纯净 Plume 羽毛本体的微动效姿态（完全无圆圈背景）：
 // - active=true（思考/运行中）：1.8s 羽毛本体柔浮（±1.2px）、微摆（±4.8°）、微缩放（0.965~1.045）与细腻透明度呼吸（0.74~1.0）；
 // - hovered=true（悬停）：轻快微翘（-1.0px、-6°、1.09）；
 // - idle 或 reduced=true：静谧归位（0, 0, 1, 1）。
-func PlumeBrandMarkTransform(elapsed time.Duration, active, hovered, reduced bool) (dy, rotDeg, scale, opacity float32) {
+func plumeBrandMarkTransform(elapsed time.Duration, active, hovered, reduced bool) (dy, rotDeg, scale, opacity float32) {
 	if reduced {
 		return 0, 0, 1, 1
 	}
 	if active {
-		ms := math.Mod(float64(max(time.Duration(0), elapsed).Milliseconds()), BrandMarkCycleMs)
-		phase := (ms / BrandMarkCycleMs) * 2 * math.Pi
+		ms := math.Mod(float64(max(time.Duration(0), elapsed).Milliseconds()), brandMarkCycleMs)
+		phase := (ms / brandMarkCycleMs) * 2 * math.Pi
 		wave := float32(math.Sin(phase))
 		sway := float32(math.Sin(phase - 0.65))
 		breath := float32(0.5 + 0.5*math.Sin(phase-math.Pi/2))

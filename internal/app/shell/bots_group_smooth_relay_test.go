@@ -92,11 +92,7 @@ func checkBotsGroupFadeColorAndAvatar(t *testing.T, name string, dark bool) {
 				turnUser = "@小狐 @小猫 按四段接力补全"
 			)
 			sendScriptedTurn(t, h, m, call, gid, bgUser, bgReply, waitUI, "安全下撤")
-			baseBgRect, ok := h.tester.Find(bgUser)
-			if !ok {
-				t.Fatal("找不到锚点用户消息")
-			}
-			baseBgY := float64(baseBgRect.Y)
+			baseScrollY := botsGroupScrollY(gid)
 
 			rm := newPacedRelayModel(scripts[:2])
 			h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return rm }
@@ -112,6 +108,7 @@ func checkBotsGroupFadeColorAndAvatar(t *testing.T, name string, dark bool) {
 			var edgeNums []int
 			edgeCropY := 300
 			prevSeg0Running := true
+			turnUserY, hasTurnUserY := 0.0, false
 
 			for frame := 0; frame < 420; frame++ {
 				select {
@@ -121,11 +118,14 @@ func checkBotsGroupFadeColorAndAvatar(t *testing.T, name string, dark bool) {
 				drainUpdatesBrief(h, 8*time.Millisecond)
 				h.tester.Frame()
 
-				scrollY := 0.0
-				if bgRect, ok := h.tester.Find(bgUser); ok {
-					scrollY = baseBgY - float64(bgRect.Y)
+				scrollY := botsGroupScrollY(gid) - baseScrollY
+				if !hasTurnUserY {
+					if r, ok := h.tester.Find(turnUser); ok {
+						turnUserY = float64(r.Y) + scrollY
+						hasTurnUserY = true
+					}
 				}
-				_, lines, contentY, present, _, status := inspectGroupSegments(h.tester, m, prefixes, scrollY)
+				_, lines, contentY, present, _, status := inspectGroupSegments(h.tester, m, prefixes, scrollY, turnUserY, hasTurnUserY)
 				img := cloneSmoothRGBA(h.tester.Image())
 
 				// 放字途中取空白列（x=900）核验整列像素均等于页面底色 Shell。
@@ -248,11 +248,6 @@ func TestBotsGroupSmoothSameAuthorConsecutive(t *testing.T) {
 
 		const bgUser = "@小猫 先打个招呼。"
 		sendScriptedTurn(t, h, m, call, gid, bgUser, "你好，准备好了。", waitUI, "准备好了")
-		baseBgRect, ok := h.tester.Find(bgUser)
-		if !ok {
-			t.Fatal("找不到锚点用户消息")
-		}
-		baseBgY := float64(baseBgRect.Y)
 
 		rm := newPacedRelayModel([]string{s1, s2})
 		h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return rm }
@@ -263,9 +258,7 @@ func TestBotsGroupSmoothSameAuthorConsecutive(t *testing.T) {
 			drainUpdatesBrief(h, 4*time.Millisecond)
 			h.tester.Frame()
 		}
-		if bgRect, ok := h.tester.Find(bgUser); ok {
-			baseBgY = float64(bgRect.Y)
-		}
+		baseScrollY := botsGroupScrollY(gid)
 
 		sentSecond := false
 		sendFrame := -1
@@ -321,10 +314,7 @@ func TestBotsGroupSmoothSameAuthorConsecutive(t *testing.T) {
 			drainUpdatesBrief(h, 8*time.Millisecond)
 			h.tester.Frame()
 
-			scrollY := 0.0
-			if bgRect, ok := h.tester.Find(bgUser); ok {
-				scrollY = baseBgY - float64(bgRect.Y)
-			}
+			scrollY := botsGroupScrollY(gid) - baseScrollY
 			dy := scrollY - prevScroll
 			prevScroll = scrollY
 
@@ -417,10 +407,7 @@ func TestBotsGroupSmoothSameAuthorConsecutive(t *testing.T) {
 			if doneSettled && (shotDir == "" || capturedAfter) {
 				for k := 1; k <= 8; k++ {
 					h.tester.Frame()
-					sc := 0.0
-					if bgRect, ok := h.tester.Find(bgUser); ok {
-						sc = baseBgY - float64(bgRect.Y)
-					}
+					sc := botsGroupScrollY(gid) - baseScrollY
 					tailSm, _, _, _, _, _, _, _ := sampleSame(frame+k, sc, sc-prevScroll)
 					samples = append(samples, tailSm)
 					prevScroll = sc
@@ -537,11 +524,7 @@ func TestBotsGroupSmoothThreeMembersPile(t *testing.T) {
 
 	const bgUser = "@小狐 先开个头。"
 	sendScriptedTurn(t, h, m, call, gid, bgUser, "好的，开好记录了。", waitUI, "开好记录了")
-	baseBgRect, ok := h.tester.Find(bgUser)
-	if !ok {
-		t.Fatal("找不到锚点用户消息")
-	}
-	baseBgY := float64(baseBgRect.Y)
+	baseScrollY := botsGroupScrollY(gid)
 
 	p0 := buildShortRelayScript("狐一", "第一段", 22)
 	p1 := buildShortRelayScript("猫二", "第二段", 22)
@@ -622,10 +605,7 @@ func TestBotsGroupSmoothThreeMembersPile(t *testing.T) {
 		}
 		drainUpdatesBrief(h, 8*time.Millisecond)
 		h.tester.Frame()
-		scrollY := 0.0
-		if bgRect, ok := h.tester.Find(bgUser); ok {
-			scrollY = baseBgY - float64(bgRect.Y)
-		}
+		scrollY := botsGroupScrollY(gid) - baseScrollY
 		dy := scrollY - prevScroll
 		if frame == 0 {
 			// frame 0 前经过了 waitUI 跨帧等待，首样本只建立位移基线，不把发送滑行的累计位移计作单帧 dy。
@@ -676,10 +656,7 @@ func TestBotsGroupSmoothThreeMembersPile(t *testing.T) {
 		if rm.currentIdx() >= 3 && lines[2] >= 22 && !h.tester.HasText(m.BotsJobRunning()) && !h.tester.HasText(m.BotsWaitingToReply()) {
 			for k := 1; k <= 8; k++ {
 				h.tester.Frame()
-				sc := 0.0
-				if bgRect, ok := h.tester.Find(bgUser); ok {
-					sc = baseBgY - float64(bgRect.Y)
-				}
+				sc := botsGroupScrollY(gid) - baseScrollY
 				ch, ln, cy, pr, st, _ := inspect3(sc)
 				samples = append(samples, smoothFrameSample{
 					frame: frame + k, tMs: (frame + k) * 16, scrollY: sc, dy: sc - prevScroll,
@@ -766,11 +743,7 @@ func TestBotsGroupSmoothRelayWaitRowExpand(t *testing.T) {
 
 	const bgUser = "@小狐 先开个头。"
 	sendScriptedTurn(t, h, m, call, gid, bgUser, "好的，开好记录了。", waitUI, "开好记录了")
-	baseBgRect, ok := h.tester.Find(bgUser)
-	if !ok {
-		t.Fatal("找不到锚点用户消息")
-	}
-	baseBgY := float64(baseBgRect.Y)
+	baseScrollY := botsGroupScrollY(gid)
 
 	p0 := buildShortRelayScript("狐一", "第一段", 24) + "\n@阿明 请接着补第三段。"
 	p1 := buildShortRelayScript("猫二", "第二段", 22)
@@ -883,10 +856,7 @@ func TestBotsGroupSmoothRelayWaitRowExpand(t *testing.T) {
 		}
 		drainUpdatesBrief(h, 8*time.Millisecond)
 		h.tester.Frame()
-		scrollY := 0.0
-		if bgRect, ok := h.tester.Find(bgUser); ok {
-			scrollY = baseBgY - float64(bgRect.Y)
-		}
+		scrollY := botsGroupScrollY(gid) - baseScrollY
 		dy := scrollY - prevScroll
 		if frame == 0 {
 			// frame 0 前经过了 waitUI 跨帧等待，首样本只建立位移基线，不把发送滑行的累计位移计作单帧 dy。
@@ -932,10 +902,7 @@ func TestBotsGroupSmoothRelayWaitRowExpand(t *testing.T) {
 		if rm.currentIdx() >= 3 && lines[2] >= targetLines[2] && !h.tester.HasText(m.BotsJobRunning()) && !h.tester.HasText(m.BotsWaitingToReply()) {
 			for k := 1; k <= 8; k++ {
 				h.tester.Frame()
-				sc := 0.0
-				if bgRect, ok := h.tester.Find(bgUser); ok {
-					sc = baseBgY - float64(bgRect.Y)
-				}
+				sc := botsGroupScrollY(gid) - baseScrollY
 				tailSm, _, _, _ := sampleRelay3(frame+k, sc, sc-prevScroll)
 				samples = append(samples, tailSm)
 				prevScroll = sc

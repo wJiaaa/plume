@@ -13,11 +13,12 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/tokens/theme"
 )
 
 // 插件侧栏行与会话行同款：画名称与相对时间，左键走 OnClick，右键走 OnMenu。
 func TestListRowDrawsSessionStyleRowAndRoutesClicks(t *testing.T) {
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	a := &state.App{}
 	clicks, menus := 0, 0
@@ -99,7 +100,7 @@ func TestListRowHoverButtonsPinAndArchive(t *testing.T) {
 func TestListRowHoverCardShowsPluginContent(t *testing.T) {
 	a := &state.App{SessionList: sidebarsess.NewSessionListState()}
 	h := &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }}
-	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	mounted := ui.NewSignal(true)
 	tester := ui.NewTester(func() {
@@ -223,4 +224,60 @@ func TestListRowDragReordersWithinGroupFrameByFrame(t *testing.T) {
 	}
 	tester.Release(ui.Point{X: bear1.X + bear1.W/2, Y: bear1.Y + bear1.H/2})
 	tester.Frame()
+}
+
+func TestListRowStatusTooltipFollowsLiveLocale(t *testing.T) {
+	a := &state.App{Prefs: state.NewPrefsStore(state.DefaultPreferences())}
+	a.Prefs.SetReduceMotion("on")
+	rootBuilds := 0
+	tt := ui.NewTester(func() {
+		rootBuilds++
+		ui.Column().Style(s.Width(240)).Children(func() {
+			ListRow(a, &sidebarsess.Host{})(pluginsurface.ListRowSpec{
+				Key:    "row-status-locale",
+				Title:  func() string { return "Bot" },
+				Status: func() pluginsurface.RowStatus { return pluginsurface.RowRunning },
+			})
+		})
+	}, 280, 120)
+	defer tt.Close()
+	defer tt.SetLocale("")
+
+	hasTooltipName := func(want string) bool {
+		for _, info := range tt.AccessAll() {
+			if info.Role == ui.RoleTooltip && info.Name == want {
+				return true
+			}
+		}
+		return false
+	}
+
+	zhRun := locales.In("zh-Hans").SidebarStatusRunning()
+	enRun := locales.In("en").SidebarStatusRunning()
+	dotPt := ui.Point{X: 17, Y: 16}
+
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.MoveTo(dotPt)
+	tt.Advance(750 * time.Millisecond)
+	tt.Frame()
+	if !hasTooltipName(zhRun) {
+		t.Fatalf("中文态插件侧栏行状态点悬停提示缺少 %q，all=%+v", zhRun, tt.AccessAll())
+	}
+
+	tt.SetLocale("en")
+	tt.Frame()
+	if !hasTooltipName(enRun) {
+		t.Fatalf("切至英文后插件侧栏行状态点悬停提示未更新为 %q，all=%+v", enRun, tt.AccessAll())
+	}
+	if hasTooltipName(zhRun) {
+		t.Fatalf("切至英文后插件侧栏行状态点仍残留中文提示 %q", zhRun)
+	}
+	if rootBuilds != 1 {
+		t.Fatalf("切语言不应重建插件侧栏行根视图，rootBuilds=%d", rootBuilds)
+	}
+	if len(tt.Untracked()) > 0 || len(tt.OwnedWrites()) > 0 || len(tt.StaticEffects()) > 0 {
+		t.Fatalf("插件侧栏行切语言产生响应式异常：untracked=%v owned=%v static=%v",
+			tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects())
+	}
 }

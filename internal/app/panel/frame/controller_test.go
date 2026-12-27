@@ -151,7 +151,7 @@ func TestControllerActivateScopeRestoreVisibilityAndDeferredQueue(t *testing.T) 
 	syncGeomCalls := 0
 	a := &state.App{
 		DataDir: dir,
-		Prefs: state.Preferences{
+		Prefs: state.NewPrefsStore(state.Preferences{
 			PanelSessions: map[string]state.SavedPanelState{
 				"sess-1": {
 					Open:      true,
@@ -173,7 +173,7 @@ func TestControllerActivateScopeRestoreVisibilityAndDeferredQueue(t *testing.T) 
 					},
 				},
 			},
-		},
+		}),
 	}
 	h := &Host{
 		SyncStageGeometry: func() { syncGeomCalls++ },
@@ -242,11 +242,11 @@ func TestControllerAdoptDraftPreservesIDsAndMigratesPopout(t *testing.T) {
 	var adoptedOld, adoptedNew string
 	a := &state.App{
 		DataDir: t.TempDir(),
-		Prefs: state.Preferences{
+		Prefs: state.NewPrefsStore(state.Preferences{
 			PanelSessions: map[string]state.SavedPanelState{
 				"": {Open: true, Width: 390},
 			},
-		},
+		}),
 	}
 	h := &Host{
 		OnPopoutSessionAdopted: func(oldSID, newSID string) {
@@ -292,10 +292,10 @@ func TestControllerAdoptDraftPreservesIDsAndMigratesPopout(t *testing.T) {
 	if len(snap.Detached) != 1 || snap.Detached[0].ID != popRef.ID || snap.Detached[0].Owner.SessionID != "sess-formal" {
 		t.Fatalf("弹出草稿标签应同步过户到 sess-formal：got=%+v", snap.Detached)
 	}
-	if _, stillDraft := a.Prefs.PanelSessions[""]; stillDraft {
+	if _, stillDraft := a.Prefs.PanelSessions()[""]; stillDraft {
 		t.Fatal("AdoptDraft 后应删除 prefs.PanelSessions[\"\"] 槽位")
 	}
-	if _, savedFormal := a.Prefs.PanelSessions["sess-formal"]; !savedFormal {
+	if _, savedFormal := a.Prefs.PanelSessions()["sess-formal"]; !savedFormal {
 		t.Fatal("AdoptDraft 后应落盘 prefs.PanelSessions[\"sess-formal\"]")
 	}
 	if got := saveCalls() - saveBefore; got != 1 {
@@ -399,8 +399,8 @@ func TestControllerOpenSelectCloseGuardsAndMultiInstance(t *testing.T) {
 	if ctrl.Close(t1.ID, false) {
 		t.Fatal("运行中终端 force=false 时应被拦截返回 false")
 	}
-	if a.MainWindow().Confirms.TerminalClose == nil || a.MainWindow().Confirms.TerminalClose.TabID != t1.ID {
-		t.Fatalf("应写入 MainWindow.Confirms.TerminalClose(TabID=%d)，got=%+v", t1.ID, a.MainWindow().Confirms.TerminalClose)
+	if a.MainWindow().Confirms.PeekTerminalClose() == nil || a.MainWindow().Confirms.PeekTerminalClose().TabID != t1.ID {
+		t.Fatalf("应写入 MainWindow.Confirms.PeekTerminalClose()(TabID=%d)，got=%+v", t1.ID, a.MainWindow().Confirms.PeekTerminalClose())
 	}
 	if !ctrl.Close(t1.ID, true) || termSpy.disposeCount(t1.ID) != 1 {
 		t.Fatalf("force=true 应关闭并 Dispose 终端 t1：disposed=%v", termSpy.disposed)
@@ -560,7 +560,7 @@ func TestControllerDeleteSessionAndReconcileCatalogAndSnapshotIsolation(t *testi
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-cat",
-		Prefs: state.Preferences{
+		Prefs: state.NewPrefsStore(state.Preferences{
 			PanelSessions: map[string]state.SavedPanelState{
 				"sess-cat": {
 					Open:      true,
@@ -571,7 +571,7 @@ func TestControllerDeleteSessionAndReconcileCatalogAndSnapshotIsolation(t *testi
 					},
 				},
 			},
-		},
+		}),
 	}
 	h := &Host{
 		PluginSlotsHost: PluginSlotsHost{
@@ -660,7 +660,7 @@ func TestControllerDeleteSessionAndReconcileCatalogAndSnapshotIsolation(t *testi
 	if ctrl.IsPanelOpen() || ctrl.IsMaximized() {
 		t.Fatalf("删除激活会话后应重置打开与最大化态：open=%v max=%v", ctrl.IsPanelOpen(), ctrl.IsMaximized())
 	}
-	if _, exists := a.Prefs.PanelSessions["sess-cat"]; exists {
+	if _, exists := a.Prefs.PanelSessions()["sess-cat"]; exists {
 		t.Fatal("DeleteSession 后应移除 prefs.PanelSessions[sid]")
 	}
 	if got := saveCalls() - saveBefore; got != 1 {
@@ -672,7 +672,7 @@ func TestControllerResizerDragZeroDiskWritesSingleCommitAndReset(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-drag",
-		Prefs: state.Preferences{
+		Prefs: state.NewPrefsStore(state.Preferences{
 			PanelWidth: 420,
 			PanelSessions: map[string]state.SavedPanelState{
 				"sess-drag": {
@@ -681,7 +681,7 @@ func TestControllerResizerDragZeroDiskWritesSingleCommitAndReset(t *testing.T) {
 					Tabs:  []state.SavedPanelTab{{Kind: string(state.PanelFiles), Key: string(state.PanelFiles)}},
 				},
 			},
-		},
+		}),
 	}
 	h := &Host{}
 	ctrl := NewController(a, h)
@@ -690,7 +690,7 @@ func TestControllerResizerDragZeroDiskWritesSingleCommitAndReset(t *testing.T) {
 	saveCalls := attachPrefsSaveCounter(t, a)
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-drag"})
 
-	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 	widthSig := ui.NewSignal(float32(420))
 	activeSig := ui.NewSignal(false)
@@ -739,7 +739,7 @@ func TestControllerResizerDragZeroDiskWritesSingleCommitAndReset(t *testing.T) {
 	if got := saveCalls(); got != 1 {
 		t.Fatalf("松手提交应恰好落盘 1 次，实际 saveCalls=%d", got)
 	}
-	if savedW := a.Prefs.PanelSessions["sess-drag"].Width; savedW != dragW {
+	if savedW := a.Prefs.PanelSessions()["sess-drag"].Width; savedW != dragW {
 		t.Fatalf("松手落盘宽度应匹配内存态：want=%v got=%v", dragW, savedW)
 	}
 
@@ -755,8 +755,8 @@ func TestControllerResizerDragZeroDiskWritesSingleCommitAndReset(t *testing.T) {
 	if resetW := ctrl.LayoutSnapshot("sess-drag").Width; resetW != 0 {
 		t.Fatalf("双击重置后会话自定义宽度应清零，got=%v", resetW)
 	}
-	if _, ok := a.Prefs.PanelSessions["sess-drag"]; !ok || a.Prefs.PanelSessions["sess-drag"].Width != 0 {
-		t.Fatalf("双击重置后偏好宽度应同步归零：%+v", a.Prefs.PanelSessions["sess-drag"])
+	if _, ok := a.Prefs.PanelSessions()["sess-drag"]; !ok || a.Prefs.PanelSessions()["sess-drag"].Width != 0 {
+		t.Fatalf("双击重置后偏好宽度应同步归零：%+v", a.Prefs.PanelSessions()["sess-drag"])
 	}
 	_ = stateprefs.BuiltinPanelOwner
 	assertNoReactiveIssues(t, tt)
@@ -766,7 +766,7 @@ func TestControllerBackgroundOpenHydratesBeforeMutatingAndPreservesSavedTabs(t *
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-A",
-		Prefs: state.Preferences{
+		Prefs: state.NewPrefsStore(state.Preferences{
 			PanelSessions: map[string]state.SavedPanelState{
 				"sess-A": {
 					Open: true,
@@ -782,7 +782,7 @@ func TestControllerBackgroundOpenHydratesBeforeMutatingAndPreservesSavedTabs(t *
 					},
 				},
 			},
-		},
+		}),
 	}
 	h := &Host{}
 	ctrl := NewController(a, h)
@@ -817,7 +817,7 @@ func TestControllerBackgroundOpenHydratesBeforeMutatingAndPreservesSavedTabs(t *
 	if v, ok := planSpy.lastVisibleFor(planRef.ID); !ok || v {
 		t.Fatalf("后台新开 plan 标签必须保持 SetVisible(false)：v=%v ok=%v", v, ok)
 	}
-	savedB := a.Prefs.PanelSessions["sess-B"]
+	savedB := a.Prefs.PanelSessions()["sess-B"]
 	if len(savedB.Tabs) != 3 {
 		t.Fatalf("落盘结果应完整保留 files + plan + deferred ext: 共 3 项，实际=%+v", savedB.Tabs)
 	}
@@ -847,50 +847,51 @@ func TestControllerShortcutReopenExistingActiveTabPersistsAndNotifiesLayout(t *t
 	// 先模拟未就绪插件留有 DeferredOpen=true，确认 closePanel 同步清零 DeferredOpen。
 	ctrl.layouts["sess-reopen"].DeferredOpen = true
 	ctrl.closePanel()
-	if ctrl.IsPanelOpen() || ctrl.layouts["sess-reopen"].DeferredOpen || a.Prefs.PanelSessions["sess-reopen"].Open {
+	if ctrl.IsPanelOpen() || ctrl.layouts["sess-reopen"].DeferredOpen || a.Prefs.PanelSessions()["sess-reopen"].Open {
 		t.Fatalf("closePanel 应收起面板并清零 DeferredOpen：open=%v defOpen=%v savedOpen=%v",
-			ctrl.IsPanelOpen(), ctrl.layouts["sess-reopen"].DeferredOpen, a.Prefs.PanelSessions["sess-reopen"].Open)
+			ctrl.IsPanelOpen(), ctrl.layouts["sess-reopen"].DeferredOpen, a.Prefs.PanelSessions()["sess-reopen"].Open)
 	}
 
-	layoutSig := a.Signals.Signal(kit.DomainLayout)
-	revBefore := ui.Untrack(layoutSig.Get)
+	stageNavSig := a.LayoutSignals().StageNav
+	panelGeomSig := a.LayoutSignals().PanelGeomRev
+	geomBefore := ui.Untrack(panelGeomSig.Get)
 	savesBefore := saveCalls()
 
-	// 1. 快捷键复开当前已激活的终端标签：必须发送 DomainLayout 并落盘 Open=true。
+	// 1. 快捷键复开当前已激活的终端标签：必须同步 StageNav 面板摘要、推进 PanelGeomRev 并落盘 Open=true。
 	ctrl.togglePanelKindShortcut(state.PanelTerminal)
 	if !ctrl.IsPanelOpen() {
 		t.Fatal("快捷键复开已激活终端后 IsPanelOpen 应为 true")
 	}
-	if ui.Untrack(layoutSig.Get) == revBefore {
-		t.Fatal("快捷键复开已激活终端必须发送 kit.DomainLayout 信号")
+	if !ui.Untrack(stageNavSig.Get).PanelOpen || ui.Untrack(panelGeomSig.Get) == geomBefore {
+		t.Fatal("快捷键复开已激活终端必须同步 StageNav.PanelOpen 并推进 PanelGeomRev")
 	}
-	if got := saveCalls(); got != savesBefore+1 || !a.Prefs.PanelSessions["sess-reopen"].Open {
+	if got := saveCalls(); got != savesBefore+1 || !a.Prefs.PanelSessions()["sess-reopen"].Open {
 		t.Fatalf("快捷键复开已激活终端必须落盘 1 次且 Open=true：saves=%d->%d savedOpen=%v",
-			savesBefore, got, a.Prefs.PanelSessions["sess-reopen"].Open)
+			savesBefore, got, a.Prefs.PanelSessions()["sess-reopen"].Open)
 	}
 	if v, ok := termSpy.lastVisibleFor(tRef.ID); !ok || !v {
 		t.Fatal("复开后终端应收到 SetVisible(true)")
 	}
 
-	// 2. 同样验证 focusLatestPreviewTab 与 revealTab 命中原激活标签时均补发 DomainLayout 与落盘。
+	// 2. 同样验证 focusLatestPreviewTab 与 revealTab 命中原激活标签时均同步 StageNav、推进 PanelGeomRev 与落盘。
 	pRef, _ := ctrl.Open(OpenRequest{Kind: state.PanelPreview, Key: "preview:/a.go", OpenPanel: true})
 	ctrl.closePanel()
-	revBefore = ui.Untrack(layoutSig.Get)
+	geomBefore = ui.Untrack(panelGeomSig.Get)
 	savesBefore = saveCalls()
 	if !ctrl.focusLatestPreviewTab() {
 		t.Fatal("focusLatestPreviewTab 应命中已有预览标签")
 	}
-	if got := saveCalls(); !ctrl.IsPanelOpen() || ui.Untrack(layoutSig.Get) == revBefore || got != savesBefore+1 {
-		t.Fatalf("focusLatestPreviewTab 复开原激活预览应发 DomainLayout 并落盘：open=%v saves=%d->%d",
+	if got := saveCalls(); !ctrl.IsPanelOpen() || !ui.Untrack(stageNavSig.Get).PanelOpen || ui.Untrack(panelGeomSig.Get) == geomBefore || got != savesBefore+1 {
+		t.Fatalf("focusLatestPreviewTab 复开原激活预览应同步 StageNav 并落盘：open=%v saves=%d->%d",
 			ctrl.IsPanelOpen(), savesBefore, got)
 	}
 
 	ctrl.closePanel()
-	revBefore = ui.Untrack(layoutSig.Get)
+	geomBefore = ui.Untrack(panelGeomSig.Get)
 	savesBefore = saveCalls()
 	ctrl.revealTab("sess-reopen", pRef.ID)
-	if got := saveCalls(); !ctrl.IsPanelOpen() || ui.Untrack(layoutSig.Get) == revBefore || got != savesBefore+1 {
-		t.Fatalf("revealTab 复开原激活标签应发 DomainLayout 并落盘：open=%v saves=%d->%d",
+	if got := saveCalls(); !ctrl.IsPanelOpen() || !ui.Untrack(stageNavSig.Get).PanelOpen || ui.Untrack(panelGeomSig.Get) == geomBefore || got != savesBefore+1 {
+		t.Fatalf("revealTab 复开原激活标签应同步 StageNav 并落盘：open=%v saves=%d->%d",
 			ctrl.IsPanelOpen(), savesBefore, got)
 	}
 
@@ -920,14 +921,15 @@ func TestControllerRenderPathReconcileHasZeroOwnedWrites(t *testing.T) {
 				}
 				return []stateplugins.PluginPanelSpec{{Kind: "ext:demo.plug:live", Title: "Live", Multiple: true}}
 			},
-			BuildPluginPanelBody: func(_ locales.Messages, req stateplugins.PanelBodyReq) {
+			BuildPluginPanelBody: func(req stateplugins.PanelBodyReq) {
 				ui.Box().Key("live-plug-body").Style(s.Grow(1), s.Width(s.Fill))
 			},
 		},
 		ClosePopoutWindowByTabID: func(_ int, _ bool) {
 			popClosed++
-			// 模拟 Step 3B windows_panel.go 在关窗时写 DomainPanel/DomainOverlays，若在 DynamicOn 内同步触发将立刻暴露 OwnedWrites。
-			a.Signals.Notify(kit.DomainPanel, kit.DomainOverlays)
+			// 模拟 Step 3B windows_panel.go 在关窗时写 PanelSignals，若在 DynamicOn 内同步触发将立刻暴露 OwnedWrites。
+			a.PanelSignals().BumpFrame()
+			a.PanelSignals().BumpPanelModal()
 		},
 	}
 	ctrl := NewController(a, h)
@@ -935,7 +937,7 @@ func TestControllerRenderPathReconcileHasZeroOwnedWrites(t *testing.T) {
 	popSrc, _ := ctrl.Open(OpenRequest{Kind: "ext:demo.plug:live", OpenPanel: true})
 	_, _ = ctrl.Detach(popSrc.ID, "pop-live")
 
-	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 	tt := ui.NewTesterWith(func() {
 		theme.Bind(ui.NewSignal(pal))
@@ -956,9 +958,9 @@ func TestControllerRenderPathReconcileHasZeroOwnedWrites(t *testing.T) {
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
 
-	// 热停用插件并发送 DomainPlugins：渲染期仅延后至帧外队列执行 ReconcileCatalog，绝不触发 OwnedWrites。
+	// 热停用插件并递增 CatalogRev：渲染期仅延后至帧外队列执行 ReconcileCatalog，绝不触发 OwnedWrites。
 	enabled = false
-	a.Signals.Notify(kit.DomainPlugins)
+	a.PluginsSignals().BumpCatalog()
 	tt.Frame()
 	tt.Frame()
 	if popClosed != 1 || ctrl.IsPanelOpen() {
@@ -976,7 +978,7 @@ func TestControllerCloseAddMenuClosesAllThreePopovers(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "sess-close-popovers",
-		Prefs:     state.DefaultPreferences(),
+		Prefs:     state.NewPrefsStore(state.DefaultPreferences()),
 		Projects:  []project.Project{{ID: "p-close", Name: "demo", Path: root}},
 		Sessions:  []session.Summary{{ID: "sess-close-popovers", ProjectID: "p-close", CWD: root, Title: "close-popovers"}},
 	}
@@ -997,7 +999,7 @@ func TestControllerCloseAddMenuClosesAllThreePopovers(t *testing.T) {
 		t.Fatalf("打开预览后应激活预览标签：ref=%+v ok=%v", prevRef, ok)
 	}
 
-	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	pal := theme.Compute(false, state.AccentPresets[0].Color, 0.5)
 	pal.Reduced = true
 	tt := ui.NewTesterWith(func() {
 		theme.Bind(ui.NewSignal(pal))

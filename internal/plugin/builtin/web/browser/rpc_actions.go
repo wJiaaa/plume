@@ -356,7 +356,7 @@ func (p *browserPlugin) handleInspectSendAction(
 		"clearInspect":  true,
 		"refresh":       true,
 	})
-	txt := textsForLocale(p.currentLocale(host))
+	txt := textsForLocale(host.Locale())
 	return pluginapi.WebSurfaceActionResponse{
 		OK:              true,
 		Message:         txt.msgInspectSent,

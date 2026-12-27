@@ -63,7 +63,7 @@ type offerCardSpec struct {
 // 新会话参数（模型/思考档位/工作树）与最终决策分两层排版，所有决策经 offer.accept / offer.decline / offer.never_ask 提交并与 V08 排他防重。
 func BuildOffer(v pluginsurface.View, deps Deps) {
 	r := theme.Reader()
-	uiCtx := currentUIContext()
+	uiCtx := ui.Current()
 	reducedFn := theme.ReducedOf(r)
 
 	initOffer := parseInitialOffer(v.InitialContext, v.SessionID)
@@ -90,7 +90,7 @@ func BuildOffer(v pluginsurface.View, deps Deps) {
 
 	if !initSettled && !initExpired && initOffer.id() != "" {
 		st.claimID = offerCoord.registerClaim(v.WindowID, v.PaneID, initOffer.SessionID, initOffer.id())
-		offerCoord.scheduleNotify()
+		offerCoord.scheduleNotify(uiCtx)
 	}
 
 	unsubCoord := offerCoord.subscribe(func() {
@@ -119,7 +119,7 @@ func BuildOffer(v pluginsurface.View, deps Deps) {
 			unsubEvents()
 		}
 		unsubCoord()
-		offerCoord.releaseClaim(st.claimID)
+		offerCoord.releaseClaim(st.claimID, uiCtx)
 		st.claimID = 0
 	})
 
@@ -129,7 +129,7 @@ func BuildOffer(v pluginsurface.View, deps Deps) {
 		}
 		cur := st.offerSig.Peek()
 		offerCoord.markSettled(firstNonEmpty(cur.SessionID, v.SessionID), cur.id())
-		offerCoord.releaseClaim(st.claimID)
+		offerCoord.releaseClaim(st.claimID, uiCtx)
 		st.claimID = 0
 	}
 	expiryMemo := mountOfferExpiryMemo(st.expiresAtSig, st.expiredSig, &st.disposed, onOfferExpired)
@@ -185,7 +185,7 @@ func BuildOffer(v pluginsurface.View, deps Deps) {
 				return
 			}
 			offerCoord.finishDecision(sid, oid, true)
-			offerCoord.releaseClaim(st.claimID)
+			offerCoord.releaseClaim(st.claimID, uiCtx)
 			st.claimID = 0
 			if !st.disposed {
 				st.busySig.Set(false)
@@ -255,9 +255,6 @@ func BuildOffer(v pluginsurface.View, deps Deps) {
 // renderOfferCard 渲染对齐新版内联审批卡语言的两段式静默询问卡（供 V06 与 V08 回退态复用）：
 // 左对齐 480px 上限、无毛玻璃与阴影、微亮头带、28px 参数行与 30px 分体决策栏。
 func renderOfferCard(r ui.Reader[theme.Palette], spec offerCardSpec) {
-	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	dangerCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
-
 	card := ui.Column().Key(spec.key).Style(
 		s.Width(s.Fill),
 		s.MaxWidth(offerCardMaxWidth),
@@ -288,7 +285,7 @@ func renderOfferCard(r ui.Reader[theme.Palette], spec offerCardSpec) {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 				ui.Show(func() bool { return spec.titleFn != nil && spec.titleFn() != "" }, func() {
 					ui.Text(spec.titleFn).Style(
-						s.FontSize(theme.FontBody), s.LineHeight(1.48), s.TextColor(inkCol),
+						s.FontSize(theme.FontBody), s.LineHeight(1.48), s.TextColor(s.Palette.Text),
 					)
 				})
 
@@ -297,7 +294,7 @@ func renderOfferCard(r ui.Reader[theme.Palette], spec offerCardSpec) {
 
 			ui.Show(func() bool { return spec.errSig != nil && spec.errSig.Get() != "" }, func() {
 				ui.Text(spec.errSig.Get).Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(dangerCol),
+					s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.Danger),
 				)
 			})
 
@@ -307,7 +304,6 @@ func renderOfferCard(r ui.Reader[theme.Palette], spec offerCardSpec) {
 }
 
 func buildOfferCardHeader(r ui.Reader[theme.Palette], spec offerCardSpec) {
-	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	faintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	metaAttr := s.Of(
 		s.FontSize(theme.FontLabel),
@@ -335,7 +331,7 @@ func buildOfferCardHeader(r ui.Reader[theme.Palette], spec offerCardSpec) {
 			s.FontSize(theme.FontTitle),
 			s.FontWeight(theme.WeightMedium),
 			s.LineHeight(1.38),
-			s.TextColor(inkCol),
+			s.TextColor(s.Palette.Text),
 			s.MaxLines(2),
 			s.Grow(1),
 			s.MinWidth(0),
@@ -450,7 +446,7 @@ func applyOfferCardUpdate(v pluginsurface.View, uiCtx *ui.Context, st *offerView
 
 	if st.claimID == 0 && merged.isPending() && !st.settledSig.Peek() && !st.expiredSig.Peek() && merged.id() != "" {
 		st.claimID = offerCoord.registerClaim(v.WindowID, v.PaneID, firstNonEmpty(merged.SessionID, v.SessionID), merged.id())
-		offerCoord.scheduleNotify()
+		offerCoord.scheduleNotify(uiCtx)
 	}
 
 	if !merged.isPending() {
@@ -461,7 +457,7 @@ func applyOfferCardUpdate(v pluginsurface.View, uiCtx *ui.Context, st *offerView
 		}
 		st.statusSig.Set(initialOfferStatus(merged))
 		offerCoord.markSettled(firstNonEmpty(merged.SessionID, v.SessionID), merged.id())
-		offerCoord.releaseClaim(st.claimID)
+		offerCoord.releaseClaim(st.claimID, uiCtx)
 		st.claimID = 0
 	}
 }

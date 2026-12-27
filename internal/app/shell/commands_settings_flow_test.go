@@ -23,7 +23,7 @@ func TestCommandsSettingsE2E(t *testing.T) {
 
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 
 	var openedPaths []string
 	var openedFiles []string
@@ -390,9 +390,8 @@ func writeSettingsTestCommand(t *testing.T, path, content string) {
 func TestCommandsSettingsE2ECloseAnimationNoRescan(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	h := newHarness(t)
-	h.app.Prefs.ReduceMotion = "off"
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecCommands
+	h.app.Prefs.SetReduceMotion("off")
+	h.app.OpenSettings(state.SecCommands)
 	h.notifyAll()
 	h.settle()
 	h.applyUntil("初始命令扫描完成", func() bool {
@@ -432,7 +431,7 @@ func TestCommandsSettingsE2ECloseAnimationNoRescan(t *testing.T) {
 func TestCommandsSettingsE2ERefreshSyncClearsAndProjectRemovedDuringAsync(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	h := newHarness(t)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 
 	writeSettingsTestCommand(t, filepath.Join(h.app.DataDir, "commands", "personal-cmd.md"), "个人命令")
 	projADir := t.TempDir()
@@ -444,8 +443,7 @@ func TestCommandsSettingsE2ERefreshSyncClearsAndProjectRemovedDuringAsync(t *tes
 		t.Fatal("添加测试项目失败")
 	}
 
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecCommands
+	h.app.OpenSettings(state.SecCommands)
 	setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).ShownProject = projA.Path
 	h.tester.Frame()
 	h.applyUntil("项目 A 初始加载完成", func() bool {
@@ -506,7 +504,7 @@ func TestCommandsSettingsE2ERefreshSyncClearsAndProjectRemovedDuringAsync(t *tes
 func TestCommandsSettingsE2EResetOverlaysOnCloseAndSwitch(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	h := newHarness(t)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 
 	projDir := t.TempDir()
 	writeSettingsTestCommand(t, filepath.Join(projDir, ".plume", "commands", "sample.md"), "示例")
@@ -516,8 +514,7 @@ func TestCommandsSettingsE2EResetOverlaysOnCloseAndSwitch(t *testing.T) {
 	}
 
 	m := locales.In("zh")
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecCommands
+	h.app.OpenSettings(state.SecCommands)
 	setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).ShownProject = proj.Path
 	h.notifyAll()
 	h.tester.Frame()
@@ -531,10 +528,10 @@ func TestCommandsSettingsE2EResetOverlaysOnCloseAndSwitch(t *testing.T) {
 	setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).CreateName = "draft"
 	setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).CreateError = "err"
 	h.tester.Frame()
-	h.app.Settings.SettingsOpen = false
+	h.app.CloseSettings()
 	h.notifyAll()
 	h.settle()
-	h.app.Settings.SettingsOpen = true
+	h.app.OpenSettings("")
 	h.notifyAll()
 	h.tester.Frame()
 	h.applyUntil("重开命令页扫描完成", func() bool {
@@ -570,14 +567,13 @@ func TestCommandsSettingsE2ERelativeProjectIgnored(t *testing.T) {
 	t.Chdir(t.TempDir())
 
 	h := newHarness(t)
-	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.SetReduceMotion("on")
 	writeSettingsTestCommand(t, filepath.Join("rel-proj", ".plume", "commands", "relcmd.md"), "相对路径项目命令")
 	writeSettingsTestCommand(t, filepath.Join(h.app.DataDir, "commands", "usercmd.md"), "个人命令")
 
 	h.app.Projects = []project.Project{{ID: "p-rel", Name: "RelProj", Path: "rel-proj"}}
 	setdialog.CommandsState(&h.app.App, &h.app.settings.dialog).ShownProject = "rel-proj"
-	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecCommands
+	h.app.OpenSettings(state.SecCommands)
 	h.notifyAll()
 	h.tester.Frame()
 	h.applyUntil("忽略相对路径项目并加载个人命令完成", func() bool {

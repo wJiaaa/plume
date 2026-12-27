@@ -26,6 +26,7 @@ import (
 	"plume/internal/infra/locales"
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
@@ -59,7 +60,7 @@ type shellViewState struct {
 	sidebarEdgeAlpha, panelEdgeAlpha ui.Reader[float32]
 	pillWidthAnim, pillPresenceAnim  *ui.Animated
 	navStartXAnim                    *ui.Animated
-	swipeNav                         *anim.SwipeNavController
+	swipeNav                         *layout.SwipeNavController
 }
 
 func (vs *shellViewState) stageFrozen() bool {
@@ -88,19 +89,16 @@ func (vs *shellViewState) cornerPillEligible() bool {
 func (a *app) view() {
 	c := ui.Current()
 	mainWin := a.MainWindow()
-	mainWin.BindOverlaysDomainBridge()
-	anim.BindWindowScrollClaim(c)
+	mainWin.BindContext(c)
+	layout.BindWindowScrollClaim(c)
+	a.BindWindowMotion(c)
 	palRes := appearancehost.NewThemeResolver(&a.App, &a.appearanceHost)
 	a.BindWindowAppearance(palRes)
-	theme.BindPointerCursor(ui.NewMemo(func() bool {
-		a.Signals.Watch(kit.DomainSettings)
-		return a.Prefs.UsePointerCursorEnabled()
-	}))
 
-	a.MountPendingToastConsumer(c, nil, &a.PendingToasts, func() bool { return !mainWin.OnboardingOpen })
+	a.MountPendingToastConsumer(c, nil, &a.PendingToasts, func() bool { return !mainWin.WatchOnboardingOpen() })
 	firstFlushPanel := true
 	ui.Watch(func() [2]uint64 {
-		return [2]uint64{a.Signals.Watch(kit.DomainPanel), a.Signals.Watch(kit.DomainPlugins)}
+		return [2]uint64{a.PanelSignals().WatchFrame(), a.PluginsSignals().WatchCatalog()}
 	}, func(_, _ [2]uint64) {
 		if firstFlushPanel {
 			firstFlushPanel = false
@@ -108,10 +106,11 @@ func (a *app) view() {
 		}
 		panelframe.FlushPendingPanelHeaderActions(&a.panels.frame)
 	})
+	modalsMemo := ui.NewMemo(a.watchMainModalState)
 	ui.Effect(func() {
-		a.watchDomains(kit.DomainOverlays, kit.DomainSettings, kit.DomainPlugins, kit.DomainLayout)
-		mainWin.OverlaySignals().WatchAllOverlaySignals()
-		a.syncPluginUIFrame()
+		modals := modalsMemo.Get()
+		a.watchLayoutSignals()
+		a.syncPluginUIFrame(modals)
 	})
 	a.registerGlobalShortcuts()
 
@@ -122,11 +121,13 @@ func (a *app) view() {
 		mainWin.NotifyPointerMove(x, y)
 	}).OnFileDrop(a.handleRootFileDrop)
 	rootEl.Draw(func(painter *ui.Painter, r ui.Rect) {
-		if p := palRes.Peek(); p.BackdropAlpha > kit.ThemeTransitionSnapEpsilon {
-			p.DrawWindowBackdrop(painter, r)
+		if p := palRes.Peek(); p.BackdropAlpha > theme.SnapEpsilon {
+			p.DrawWindowBackdrop(painter, r, vibrancy.Peek())
 		}
 	})
-	ui.Watch(func() float32 { return palRes.Get().BackdropAlpha }, func(_, _ float32) { rootEl.Repaint() })
+	ui.Watch(func() [2]float32 {
+		return [2]float32{palRes.Get().BackdropAlpha, boolToFloat32(vibrancy.Get())}
+	}, func(_, _ [2]float32) { rootEl.Repaint() })
 
 	vs := a.initShellViewState(c, palRes, vibrancy)
 	vs.swipeNav = a.initMainSwipeNav(c, palRes, vs)
@@ -149,7 +150,8 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 	}
 
 	layoutMemo := ui.NewMemo(func() shellLayoutSnap {
-		a.watchDomains(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainPlugins, kit.DomainOverlays)
+		a.watchLayoutSignals()
+		_, _ = a.PluginsSignals().WatchCatalog(), a.PanelSignals().WatchFrame()
 		_, _ = sidebarDragW.Get(), panelDragW.Get()
 		sz, bar := winSize.Get(), barSig.Get()
 		winW, winH := sz.Width, sz.Height
@@ -185,12 +187,12 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		inStandalone, narrow := cur[1] > 0.5, cur[2] > 0.5
 		if inStandalone && narrow && (!prevStandalone || !prevNarrow) && a.SidebarOpen {
 			a.SidebarOpen = false
-			c.Post(func() { a.Signals.Notify(kit.DomainSidebar, kit.DomainLayout) })
+			c.Post(a.commitCollapsedSidebar)
 		}
 		prevStandalone, prevNarrow = inStandalone, narrow
 	})
 
-	reducedFn := func() bool { return a.ReduceMotion() || palRes.Get().Reduced }
+	reducedFn := theme.ReducedOf(palRes)
 	navStartXAnim := anim.NewNavStartXAnimated(func() float32 { return layoutMemo.Get().chrome.NavStartX }, reducedFn)
 	// 临界阻尼弹簧（Bounce=0）确保面板开合滑行全程单调零过冲，与右侧停靠栏交接严格平滑无回弹。
 	slideAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0}}
@@ -212,7 +214,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		}
 		switched := cur.sid != lastPanelOpenSID
 		lastPanelOpenSID = cur.sid
-		anim.JumpOrAnimate(panelOpenAnim, boolToFloat32(cur.open), slideAnim, switched || ui.Untrack(reducedFn))
+		theme.JumpOrAnimate(panelOpenAnim, boolToFloat32(cur.open), slideAnim, switched || ui.Untrack(reducedFn))
 	})
 	baseStackedAt := func(ls shellLayoutSnap, openP float32) bool {
 		if ls.inStandalonePage || ls.winW <= 0 {
@@ -256,7 +258,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 			wasMax, target = false, 0
 		}
 		instant := ui.Untrack(reducedFn) || (!cur.panelOpen && (stacked || panelOpenAnim.Peek() <= panelframe.SplitProgressSnapEps))
-		anim.JumpOrAnimate(panelMaxAnim, target, slideAnim, instant)
+		theme.JumpOrAnimate(panelMaxAnim, target, slideAnim, instant)
 	})
 
 	geomMemo := ui.NewMemo(func() shellFrameGeom {
@@ -335,7 +337,8 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		handoverOn    bool
 	}
 	ui.Watch(func() geomSyncKey {
-		a.watchDomains(kit.DomainLayout, kit.DomainPlugins)
+		_ = a.WatchStageNav()
+		_ = a.PluginsSignals().WatchCatalog()
 		ls, g := layoutMemo.Get(), geomMemo.Get()
 		stageActive := a.IsSplitStageActive()
 		return geomSyncKey{
@@ -368,7 +371,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 				PanelOpen:     cur.panelOpen,
 				Active:        cur.handoverOn,
 			}
-			prevDocked, prevOverlay := mainWin.EnvCard.DockedActive, mainWin.EnvCard.OverlayOpen
+			prevDocked, prevOverlay := mainWin.EnvCard.PeekDockedActive(), mainWin.EnvCard.OverlayOpen
 			if firstGeomSync {
 				if p := a.Composer.Panes.Primary; p != nil {
 					p.StageW = cur.stageW
@@ -389,13 +392,13 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 					p.SetStageW(cur.stageW)
 					p.SetPanelHandover(ho)
 					if cur.stageH > 0 {
-						p.StageH = cur.stageH
+						p.SetStageH(cur.stageH)
 					}
 				}
 				mainWin.EnvCard.SyncStageWidth(judgeW)
 			}
-			if mainWin.EnvCard.DockedActive != prevDocked || mainWin.EnvCard.OverlayOpen != prevOverlay {
-				c.Post(func() { a.Signals.Notify(kit.DomainOverlays) })
+			if mainWin.EnvCard.PeekDockedActive() != prevDocked || mainWin.EnvCard.OverlayOpen != prevOverlay {
+				c.Post(mainWin.EnvCard.Touch)
 			}
 		}
 		firstGeomSync = false
@@ -408,7 +411,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 	// 与 NavStartXAnimation 共用 180ms smoothstep 曲线（峰值斜率 1.5），确保单帧位移 <= 24% 且零过冲。
 	pillAnim := anim.NavStartXAnimation()
 	pillKeyMemo := ui.NewMemo(func() pillWatchKey {
-		a.watchDomains(kit.DomainOverlays)
+		_ = a.UpdRev()
 		_ = c.Locale()
 		has := deskupdater.HasHeaderUpdatePill(&a.App)
 		w := deskupdater.MeasureHeaderUpdatePillWidth(&a.App, c)
@@ -427,18 +430,18 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 			return
 		}
 		instant := ui.Untrack(reducedFn)
-		anim.JumpOrAnimate(pillWidthAnim, cur.targetW, pillAnim, instant)
-		anim.JumpOrAnimate(pillPresenceAnim, boolToFloat32(cur.has), pillAnim, instant)
+		theme.JumpOrAnimate(pillWidthAnim, cur.targetW, pillAnim, instant)
+		theme.JumpOrAnimate(pillPresenceAnim, boolToFloat32(cur.has), pillAnim, instant)
 	})
 
 	return &shellViewState{
 		vibrancy: vibrancy, layoutMemo: layoutMemo, geomMemo: geomMemo,
 		sidebarDragW: sidebarDragW, sidebarEdge: sidebarEdge, panelDragW: panelDragW, panelEdge: panelEdge,
-		sidebarEdgeAlpha: theme.AnimateToOrJump(func() float32 { return boolToFloat32(sidebarEdge.Get()) }, anim.HoverFadeAnimation(), reducedFn),
+		sidebarEdgeAlpha: theme.AnimateToOrJump(func() float32 { return boolToFloat32(sidebarEdge.Get()) }, theme.HoverFadeAnimation(), reducedFn),
 		panelEdgeAlpha: theme.AnimateToOrJump(func() float32 {
 			g := geomMemo.Get()
 			return boolToFloat32(panelEdge.Get() && !g.slide.WantMax && g.slide.MaxProgress <= 0.01 && !g.slide.SingleStacked)
-		}, anim.HoverFadeAnimation(), reducedFn),
+		}, theme.HoverFadeAnimation(), reducedFn),
 		pillWidthAnim: pillWidthAnim, pillPresenceAnim: pillPresenceAnim,
 		navStartXAnim: navStartXAnim,
 	}
@@ -448,10 +451,10 @@ func (a *app) buildShellBody(palRes ui.Reader[theme.Palette], vs *shellViewState
 	buildResizersAndSidebar := func(topInset float32) {
 		ui.Show(func() bool {
 			ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
-			return !ls.narrowDrawer && a.SidebarOpen && g.openProgress >= 0.99
+			return ls.inlineSidebarOpen && g.openProgress >= 0.99
 		}, func() {
 			ls, g := vs.layoutMemo.Peek(), vs.geomMemo.Peek()
-			sidebarrail.BuildSidebarResizer(&a.App, ls.winW, ls.sidebarW, ls.maxSidebarW, g.openProgress, topInset, vs.sidebarDragW, vs.sidebarEdge)
+			sidebarrail.BuildSidebarResizer(&a.App, &a.sidebar.rail, ls.winW, ls.sidebarW, ls.maxSidebarW, g.openProgress, topInset, vs.sidebarDragW, vs.sidebarEdge)
 		})
 		ui.Show(func() bool {
 			ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
@@ -524,7 +527,7 @@ func (a *app) watchHeaderUpdatePopoverAnchor(vs *shellViewState) {
 
 func (a *app) buildMainFrame(palRes ui.Reader[theme.Palette], vs *shellViewState) {
 	mainFrame := ui.Row().Key("main-frame").Ref(&a.mainFrameHandle).Style(
-		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch), s.BorderWidth(kit.MainFrameBorder), s.Overflow(s.Clip),
+		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch), s.Justify(s.End), s.BorderWidth(kit.MainFrameBorder), s.Overflow(s.Clip),
 		theme.StyleOf(palRes, func(cur theme.Palette) s.Attr {
 			return s.Of(s.Radius(cur.RCard), s.BorderColor(cur.LineFloat.Alpha(0.75)), s.Background(cur.Shell))
 		}),
@@ -537,7 +540,7 @@ func (a *app) buildMainFrame(palRes ui.Reader[theme.Palette], vs *shellViewState
 			return
 		}
 		cur := palRes.Peek()
-		maxAlpha := kit.LerpFloat32(0.14, 0.16, cur.DarkMix)
+		maxAlpha := theme.Lerp(0.14, 0.16, cur.DarkMix)
 		painter.Clip(r, cur.RCard, func() {
 			if showSide {
 				painter.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: 2, H: r.H - 2}, cur.Ink.Alpha(maxAlpha*sAlpha), 0)
@@ -580,12 +583,16 @@ func (a *app) buildMainFrame(palRes ui.Reader[theme.Palette], vs *shellViewState
 	})
 	activeTSXPageMemo, stageMemo := a.buildTSXRailStageMemos(pageMemo)
 	mainFrame.Children(func() {
-		ui.Row().Key("main-stage-reveal-host").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Justify(s.End), pageReveal.Attr()).Children(func() {
+		ui.Row().Key("main-stage-reveal-host").Style(
+			s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Justify(s.End), pageReveal.Attr(),
+		).Hidden(func() bool {
+			ls := vs.layoutMemo.Get()
+			return (!ls.inStandalonePage || ls.railPanel) && vs.stageVeilProgress() >= 1
+		}).Children(func() {
 			a.buildTSXRailKeepAliveHost(palRes, vs, activeTSXPageMemo)
 			ui.DynamicOn(stageMemo.Get, func(pk mainPageKey) {
 				switch pk.mode {
 				case "tsx-rail":
-					a.buildRailBorrowedPanel(vs)
 				case "ext":
 					turnhost.BuildExtensionsHubPage(&a.App, &a.turnHost, func() float32 { return vs.geomMemo.Get().frameInnerW })
 				case "rail":
@@ -601,17 +608,10 @@ func (a *app) buildMainFrame(palRes ui.Reader[theme.Palette], vs *shellViewState
 							a.buildMainSwipeNavOverlay(vs)
 						})
 					})
-					ui.Show(func() bool { return !vs.singleStacked() }, func() {
-						panelframe.BuildPanelLive(&a.panels.frame, panelframe.PanelLiveLayout{
-							InnerPanelW:   func() float32 { return vs.geomMemo.Get().geom.TargetInnerW },
-							PanelProgress: vs.panelProgress, MaxProgress: vs.maxProgress,
-							Compact:        vs.narrowDrawer,
-							ToggleRightPad: func() float32 { return vs.layoutMemo.Get().panelTogglePad },
-						})
-					})
 				}
 			})
 		})
+		a.buildPersistentSidePanel(vs)
 		ui.Show(func() bool { return pageMemo.Get().mode != "chat" }, func() {
 			ui.Row().Key("non-chat-approval-float").Style(
 				s.Position(s.Absolute), s.Left(16), s.Right(16), s.Bottom(16), s.ZIndex(35), s.Justify(s.Center),
@@ -635,7 +635,7 @@ func (a *app) panelTabMeta(tabID int, kind string, m locales.Messages) (stateplu
 		return a.web.BrowserPanelTabMeta(tabID, m), true
 	}
 	if a.extUI != nil {
-		return a.extUI.PanelTabMeta(tabID, kind, m)
+		return a.extUI.PanelTabMeta(tabID, kind)
 	}
 	return stateplugins.PanelTabMeta{}, false
 }

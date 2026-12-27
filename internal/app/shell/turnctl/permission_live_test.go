@@ -49,7 +49,7 @@ func TestPartnerCronAndStewardPreserveBypassForLongTasks(t *testing.T) {
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{
 		RT:    rt,
-		Prefs: state.Preferences{PermissionMode: string(approval.PermissionAuto)},
+		Prefs: state.NewPrefsStore(state.Preferences{PermissionMode: string(approval.PermissionAuto)}),
 		Sessions: []session.Summary{
 			{ID: "parent-bypass", Title: "Parent"},
 			{ID: "steward-bypass", Title: "Stewarded", Steward: "com.demo.st"},
@@ -103,7 +103,7 @@ func TestParentPermissionChangeCascadesToFollowParentChild(t *testing.T) {
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{
 		RT:    rt,
-		Prefs: state.Preferences{PermissionMode: string(approval.PermissionAuto)},
+		Prefs: state.NewPrefsStore(state.Preferences{PermissionMode: string(approval.PermissionAuto)}),
 		Sessions: []session.Summary{
 			{ID: "parent-1"},
 			{ID: "child-follow", ParentSessionID: "parent-1", Owner: "subagents"},
@@ -151,7 +151,7 @@ func TestParentPermissionChangeCascadesToFollowParentChild(t *testing.T) {
 	}
 
 	// 全局默认切为 ask：仅刷新未显式覆写的跟随默认会话（peer-default），已显式设为 bypass 的 parent-1 不被冲掉。
-	a.Prefs.PermissionMode = string(approval.PermissionAsk)
+	a.Prefs.SetPermissionMode(string(approval.PermissionAsk))
 	tc.ApplyDefaultPermissionChange()
 	if got, _ := lpPeer.source(project.GlobalSnapshot{})(""); got.Mode != approval.PermissionAsk {
 		t.Fatalf("跟随全局默认的 peer-default 应同步切为 ask，got=%+v", got)
@@ -166,7 +166,7 @@ func TestPlanExitClearsLiveReadOnlyBeforePermissionChange(t *testing.T) {
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{
 		RT:       rt,
-		Prefs:    state.Preferences{PermissionMode: string(approval.PermissionAuto)},
+		Prefs:    state.NewPrefsStore(state.Preferences{PermissionMode: string(approval.PermissionAuto)}),
 		Sessions: []session.Summary{{ID: "sess-plan"}},
 		Views:    map[string]*state.SessionView{"sess-plan": {Id: "sess-plan"}},
 	}

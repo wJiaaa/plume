@@ -3,10 +3,21 @@ package modelmenu
 
 import (
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
+
+func (a *view) bumpComposerDraftForPane(cp *state.ChatPane, sid string) {
+	if cp != nil {
+		cp.EnsureComposer().ComposerSignals().BumpDraft()
+	}
+	for _, p := range a.app.DraftPanes() {
+		if p != nil && p != cp && (sid == "" || p.SessionID == sid) {
+			p.EnsureComposer().ComposerSignals().BumpDraft()
+		}
+	}
+	a.app.ViewSignal(sid, a.app.ViewForPane(cp)).BumpMeta()
+}
 
 func (a *view) paneSessionID(cp *state.ChatPane) string {
 	if cp != nil {
@@ -39,7 +50,7 @@ func (a *view) serviceTierForPane(cp *state.ChatPane) llm.ServiceTier {
 }
 
 func (a *view) sessionIsConnectingOrRetrying(sessionID string) bool {
-	view := a.app.Draft
+	view := a.app.DraftView()
 	if sessionID != "" {
 		view = a.app.Views[sessionID]
 	}
@@ -97,23 +108,21 @@ func (a *view) chooseModelForPane(cp *state.ChatPane, index int) {
 	}
 	if curIdx != index && a.sessionIsConnectingOrRetrying(targetSID) {
 		win := a.app.WindowForPane(cp)
-		win.Confirms.ModelSwitch = &state.ModelSwitchConfirmState{
-			SessionID: targetSID,
-			ModelIdx:  index,
-			ModelID:   chosen.Id,
-			ModelName: chosen.Name,
-		}
 		paneID := ""
 		if cp != nil {
 			paneID = cp.ID
 		}
 		win.SetConfirmTarget(paneID, targetSID)
-		win.SyncConfirmDialogSignals()
-		a.app.Signals.Notify(kit.DomainOverlays)
+		win.Confirms.SetModelSwitch(&state.ModelSwitchConfirmState{
+			SessionID: targetSID,
+			ModelIdx:  index,
+			ModelID:   chosen.Id,
+			ModelName: chosen.Name,
+		})
 		return
 	}
 	a.selectModel(targetSID, index, cp == nil || a.app.IsActivePane(cp))
-	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+	a.bumpComposerDraftForPane(cp, targetSID)
 }
 
 func (a *view) chooseThinkingEffortForCurrent(nextEffort llm.ThinkingEffort) {
@@ -126,11 +135,11 @@ func (a *view) chooseThinkingEffortForPane(cp *state.ChatPane, nextEffort llm.Th
 	a.app.LastChosenThinkingEffort = string(nextEffort)
 	if targetSID == "" {
 		a.app.Composer.DraftThinkingEffort = string(nextEffort)
-		a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+		a.bumpComposerDraftForPane(cp, targetSID)
 		return
 	}
 	a.saveSelection(targetSID, session.ModelChange{ThinkingEffort: string(nextEffort)})
-	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+	a.bumpComposerDraftForPane(cp, targetSID)
 }
 
 func (a *view) chooseServiceTierForPane(cp *state.ChatPane, nextTier llm.ServiceTier) {
@@ -144,12 +153,12 @@ func (a *view) chooseServiceTierForPane(cp *state.ChatPane, nextTier llm.Service
 		} else {
 			a.app.Composer.DraftServiceTier = string(norm)
 		}
-		a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+		a.bumpComposerDraftForPane(cp, targetSID)
 		return
 	}
 	a.saveSelection(targetSID, session.ModelChange{
 		ServiceTier:       string(norm),
 		UpdateServiceTier: true,
 	})
-	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+	a.bumpComposerDraftForPane(cp, targetSID)
 }

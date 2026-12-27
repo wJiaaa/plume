@@ -231,7 +231,7 @@ func (h *Host) ResolveTopLevelSpawnModel(sessionID, pinnedID string) (state.Comp
 	if cwd != "" && h.app.ProjectModelOverrideFor != nil {
 		proj = strings.TrimSpace(h.app.ProjectModelOverrideFor(cwd).DefaultModel)
 	}
-	for _, cand := range []string{own, proj, strings.TrimSpace(h.app.Prefs.Model)} {
+	for _, cand := range []string{own, proj, strings.TrimSpace(h.app.Prefs.Model())} {
 		if idx := h.app.ModelIndexByID(cand); cand != "" && idx >= 0 {
 			return h.app.Models[idx], true
 		}

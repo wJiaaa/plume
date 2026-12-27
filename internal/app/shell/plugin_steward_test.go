@@ -21,7 +21,6 @@ import (
 	"plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -156,6 +155,7 @@ func TestSessionStewardGateAndTrustedPersistence(t *testing.T) {
 	decisions := make(chan agent.ApprovalDecision, 1)
 	answerer := ""
 	h.app.AgentRuntime.Approvals = []*state.PendingApproval{{Kind: statewf.RequestKindApproval, Req: agent.ApprovalRequest{ID: "approval-1", SessionID: summary.ID, ToolName: "bash", RecordAnswerer: func(pid string) { answerer = pid }}, RespCh: decisions}}
+	h.app.BumpApprovals()
 	request := capgate.Request{Caller: caller, Capability: pluginapi.CapSessionManage, Action: "respond", SessionID: summary.ID, Payload: json.RawMessage(`{"approvalId":"approval-1","decision":"allow_once"}`)}
 	if _, err := invoke(request); err != nil {
 		t.Fatal(err)
@@ -320,14 +320,14 @@ func TestSessionAndGlobalStewardStopIndependently(t *testing.T) {
 	}
 	h.app.sessions.OpenSession(summary.ID)
 	h.applyUntil("dual session loaded", func() bool { return !h.app.CurrentView().Loading })
-	h.app.AgentRuntime.Steward = state.StewardBannerState{Active: true, PluginID: "com.example.global", DisplayName: "Global fixture", RelayNotice: "global stewardship fixture"}
+	h.app.SetStewardBanner(state.StewardBannerState{Active: true, PluginID: "com.example.global", DisplayName: "Global fixture", RelayNotice: "global stewardship fixture"})
 	stoppedGlobal := 0
 	h.app.chat.transcript.StopSteward = func() {
 		stoppedGlobal++
-		h.app.AgentRuntime.Steward = state.StewardBannerState{}
-		h.app.Signals.Notify()
+		h.app.SetStewardBanner(state.StewardBannerState{})
+		h.notifyAll()
 	}
-	h.app.Signals.Notify()
+	h.notifyAll()
 	h.settle()
 	if !h.tester.HasText("global stewardship fixture") || !h.tester.HasText("此会话由 com.example.session 代管") {
 		t.Fatalf("双态来源缺失 %q", h.tester.Texts())
@@ -340,8 +340,8 @@ func TestSessionAndGlobalStewardStopIndependently(t *testing.T) {
 	if err != nil || saved.Steward != "com.example.session" || stoppedGlobal != 1 {
 		t.Fatalf("全局停止影响单会话 %+v %v global=%d", saved, err, stoppedGlobal)
 	}
-	h.app.AgentRuntime.Steward = state.StewardBannerState{Active: true, PluginID: "com.example.global", DisplayName: "Global fixture", RelayNotice: "global stewardship fixture"}
-	h.app.Signals.Notify()
+	h.app.SetStewardBanner(state.StewardBannerState{Active: true, PluginID: "com.example.global", DisplayName: "Global fixture", RelayNotice: "global stewardship fixture"})
+	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click("此会话由 com.example.session 代管"); err != nil {
 		t.Fatal(err)
@@ -373,6 +373,7 @@ func TestProtectedApprovalAndStewardBlockMustAskHuman(t *testing.T) {
 		RespCh: mustAskCh,
 	}
 	h.app.AgentRuntime.Approvals = []*state.PendingApproval{mustAskPA}
+	h.app.BumpApprovals()
 
 	err := steward.RespondApproval(ctx, "com.plume.steward", "s1", "req-must-ask-1", "allow_once")
 	if !errors.Is(err, os.ErrPermission) {
@@ -438,7 +439,7 @@ func (m *systemPromptCaptureModel) StreamWithOptions(_ context.Context, _ []llm.
 func TestStewardHidesChoicesPromptUIAndSend(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.tester.Resize(1080, 760)
 	ctx := context.Background()
 
@@ -449,10 +450,10 @@ func TestStewardHidesChoicesPromptUIAndSend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.Sessions = append(h.app.Sessions, session.Summary{ID: sPrompt.ID, Steward: "plume.steward-demo"})
+	h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{ID: sPrompt.ID, Steward: "plume.steward-demo"}))
 	h.app.sessions.OpenSession(sPrompt.ID)
 	h.applyUntil("加载代管会话", func() bool { return h.app.Views[sPrompt.ID] != nil && !h.app.Views[sPrompt.ID].Loading })
-	h.app.turns.SendMessageToView(h.app.Views[sPrompt.ID], false, "帮我看看状态", nil, nil)
+	h.app.turns.SendMessageToViewWithDelivery(h.app.Views[sPrompt.ID], false, "帮我看看状态", nil, nil, commands.DeliveryDefault, false)
 	h.applyUntil("等待代管轮次完成", func() bool {
 		capModel.mu.Lock()
 		n := len(capModel.systems)
@@ -484,17 +485,15 @@ func TestStewardHidesChoicesPromptUIAndSend(t *testing.T) {
 	}
 
 	// 开启单会话代管：立即隐藏选择卡且不回退暴露 JSON 文本。
-	foundUI := false
-	for i := range h.app.Sessions {
-		if h.app.Sessions[i].ID == sUI.ID {
-			h.app.Sessions[i].Steward = "plume.steward-demo"
-			foundUI = true
-		}
-	}
+	foundUI := h.app.PatchSessionSummary(sUI.ID, func(s *session.Summary) {
+		s.Steward = "plume.steward-demo"
+	})
 	if !foundUI {
-		h.app.Sessions = append(h.app.Sessions, session.Summary{ID: sUI.ID, Steward: "plume.steward-demo"})
+		h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{ID: sUI.ID, Steward: "plume.steward-demo"}))
 	}
-	h.app.Signals.Notify(kit.DomainPlugins)
+	h.app.PluginsSignals().BumpSteward()
+	h.app.BumpChatBanner()
+	h.app.SessionSignal(sUI.ID).BumpMeta()
 	h.settle()
 	joined := strings.Join(h.tester.Texts(), "\n")
 	if strings.Contains(joined, "蓝绿发布") || strings.Contains(joined, `"summary":"已准备好两种发布方案"`) {
@@ -503,7 +502,7 @@ func TestStewardHidesChoicesPromptUIAndSend(t *testing.T) {
 
 	// 发送防御：全局/单会话代管期间 SendChoiceCardMessageFor 拒绝发送。
 	sent := false
-	h.app.AgentRuntime.Steward = state.StewardBannerState{Active: true, PluginID: "plume.steward-demo", DisplayName: "Steward"}
+	h.app.SetStewardBanner(state.StewardBannerState{Active: true, PluginID: "plume.steward-demo", DisplayName: "Steward"})
 	turnhost.SendChoiceCardMessageFor(&h.app.App, &turnhost.Host{
 		SendMessageToViewWithDelivery: func(*state.SessionView, bool, string, []state.PendingAttachment, []state.DraftQuote, commands.Delivery, bool) bool {
 			sent = true
@@ -515,13 +514,13 @@ func TestStewardHidesChoicesPromptUIAndSend(t *testing.T) {
 	}
 
 	// 停止全部代管后响应式恢复显示选择卡。
-	h.app.AgentRuntime.Steward = state.StewardBannerState{}
-	for i := range h.app.Sessions {
-		if h.app.Sessions[i].ID == sUI.ID {
-			h.app.Sessions[i].Steward = ""
-		}
-	}
-	h.app.Signals.Notify(kit.DomainPlugins)
+	h.app.SetStewardBanner(state.StewardBannerState{})
+	h.app.PatchSessionSummary(sUI.ID, func(s *session.Summary) {
+		s.Steward = ""
+	})
+	h.app.PluginsSignals().BumpSteward()
+	h.app.BumpChatBanner()
+	h.app.SessionSignal(sUI.ID).BumpMeta()
 	h.settle()
 	if !strings.Contains(strings.Join(h.tester.Texts(), "\n"), "蓝绿发布") {
 		t.Fatalf("解除代管后选择卡应自动恢复渲染，texts=%q", h.tester.Texts())
@@ -531,7 +530,7 @@ func TestStewardHidesChoicesPromptUIAndSend(t *testing.T) {
 func TestMemorySummaryHintShowsInLatestSessionAndOpensPreview(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.SidebarOpen = false
+	h.app.SetSidebarOpen(false)
 	h.tester.Resize(1080, 760)
 
 	s1 := seedTestSession(t, h, "最近会话", []llm.Message{
@@ -557,7 +556,7 @@ func TestMemorySummaryHintShowsInLatestSessionAndOpensPreview(t *testing.T) {
 		SummarizedCount: 2,
 		WrittenAt:       time.Now().UnixMilli(),
 	})
-	h.app.Signals.Notify(kit.DomainChat, kit.DomainPlugins)
+	h.app.BumpChatBanner()
 	h.settle()
 	wantText := locales.MemoryUpdatedBanner("MEMORY.md")
 	if strings.Contains(strings.Join(h.tester.Texts(), "\n"), wantText) {
@@ -666,7 +665,7 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 	mustAskCh := make(chan agent.ApprovalDecision, 1)
 	escCh := make(chan agent.ApprovalDecision, 1)
 	otherCh := make(chan agent.ApprovalDecision, 1)
-	h.app.Views[managed.ID] = &state.SessionView{Id: managed.ID, Cancel: func() {}}
+	attachTestSessionView(&h.app.App, managed.ID, &state.SessionView{Id: managed.ID, Cancel: func() {}})
 	h.app.AgentRuntime.Approvals = []*state.PendingApproval{
 		{
 			Kind:   statewf.RequestKindApproval,
@@ -689,7 +688,8 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 			RespCh: otherCh,
 		},
 	}
-	h.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	h.app.BumpApprovals()
+	h.app.SidebarSignals().BumpSessions()
 
 	// 1. 确认 Steward 通过 session.live 收到待审批信号。
 	var gotManagedWaiting bool

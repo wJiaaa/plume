@@ -109,7 +109,7 @@ class FakeModel:
                         return
                     reply = json.dumps({"pick": [2], "reason": ROUTE_REASON}, ensure_ascii=False)
                 else:
-                    reply = PARTIAL if hang else "收到：" + " ".join(text.split())[-16:]
+                    reply = PARTIAL if hang else f"收到：[#{owner.calls}] " + " ".join(text.split())[-16:]
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                 self.send_header("Cache-Control", "no-cache")
@@ -338,8 +338,8 @@ class Flow:
         self.note(f"新建成功：{first}（{agent_a}）")
         self.wait_data("新建的拍档写进插件数据", first)
 
-        # 2. 配置：改描述，不点保存，停手后自动存。
-        self.click(self.segment("bots-hdr-tabs-", ("配置", "Config", "Settings")))
+        # 2. 配置：点页头配置齿轮打开配置弹窗，改描述，不点保存，停手后自动存。
+        self.click(self.key_prefix("bots-hdr-config-"))
         desc = self.key_prefix("bots-cfg-desc-")
         if ui.find(labels=("保存", "Save")) is not None:
             self.fail("配置页不该再有保存按钮")
@@ -347,8 +347,14 @@ class Flow:
         self.wait_data("停手后自动保存描述", "负责写周报")
         self.snap("02_config_autosaved")
 
-        # 3. 私聊：输入框发一句，假模型回话。
-        self.click(self.segment("bots-hdr-tabs-", ("对话", "Chat")))
+        # 3. 私聊：点「完成」关掉配置弹窗回到对话，输入框发一句，假模型回话。
+        self.click(
+            self.wait(
+                "配置弹窗完成按钮",
+                lambda n: str(n.get("key") or "").startswith("bots-cfg-dialog-") and str(n.get("key") or "").endswith("-done"),
+            )
+        )
+        self.gone("拍档配置弹窗", lambda n: str(n.get("key") or "").startswith("bots-cfg-dialog-"))
         composer = self.wait(
             "私聊输入框",
             lambda n: str(n.get("role") or "") in ("textArea", "textField", "textbox") and "bots-search" not in str(n.get("key") or ""),
@@ -374,13 +380,13 @@ class Flow:
         self.click(self.key("bots-newgroup-ok"))
         self.gone("建群弹窗", lambda n: str(n.get("key") or "") == "bots-newgroup")
         self.note(f"建群成功：{first} + {second}")
-        grow = self.wait("左栏的群", lambda n: re.fullmatch(r"bots-grow-g[0-9a-f]{12}", str(n.get("key") or "")) is not None)
-        self.gid = str(grow.get("key") or "").removeprefix("bots-grow-")
+        grow = self.wait("左栏的群", lambda n: re.match(r"bots-grow-g[0-9a-f]{12}(?:-|$)", str(n.get("key") or "")) is not None)
+        self.gid = re.match(r"bots-grow-(g[0-9a-f]{12})", str(grow.get("key") or "")).group(1)
         row_b = self.wait(f"左栏「{second}」", lambda n: str(n.get("key") or "").startswith("bots-row-") and second in self.text_of(n))
         self.first, self.second = first, second
         self.ids = {first: agent_a, second: str(row_b.get("key") or "").removeprefix("bots-row-").split("-")[0]}
 
-        # 5. 群聊：没 @ 人时群主判断该谁回复（假模型选 2 号成员），交给了谁、为什么写在右侧「回复进度」里，不进聊天。
+        # 5. 群聊：没 @ 人时群主判断该谁回复（假模型选 2 号成员），由安排日志 .plan.jsonl 与聊天时间线联合校验，判断 JSON 不进聊天。
         group_composer = self.wait(
             "群聊输入框",
             lambda n: str(n.get("role") or "") in ("textArea", "textField", "textbox") and "bots-search" not in str(n.get("key") or ""),
@@ -388,13 +394,13 @@ class Flow:
         before = len(self.texts("收到："))
         self.type_into(group_composer, "大家好，这周的重点是什么", enter=True)
         self.wait_count("群主安排的那位回复", "收到：", before + 1, timeout=30)
-        # 先勾上的是回来时的新拍档，它是群主；假模型选 2 号，也就是先建的那位。
-        self.wait_count("回复进度写明群主安排了谁", f"群主 {second} 安排 {first} 回复", 1)
-        self.wait_count("回复进度写明群主的理由", ROUTE_REASON, 1)
-        self.wait_count("只排了群主选的一位", "已回复 1 / 1", 1)
+        # 群主判断与理由落盘在 .plan.jsonl（72b65239b 已移除旧右侧常驻回复进度栏）。
+        plan_entries = self.group_log(".plan.jsonl")
+        if not any((e.get("route") or {}).get("reason") == ROUTE_REASON for e in plan_entries):
+            self.fail(f"安排日志应记下群主理由 {ROUTE_REASON!r}：{plan_entries}")
         if self.texts('"pick"'):
             self.fail("群主的判断结果不该出现在聊天里")
-        self.note(f"群主判断了 {self.fake.routes} 次：群主 {second} 安排 {first} 回复")
+        self.note(f"群主判断了 {self.fake.routes} 次：已写入 .plan.jsonl 理由 {ROUTE_REASON!r}")
         self.snap("06_group_chat")
 
         # 6. 出错：@所有人 时两位都回复，假模型都拒绝，群里写明原因并给「重试」；恢复后点重试补上一位。
@@ -407,8 +413,6 @@ class Flow:
         before = len(self.texts("收到："))
         self.click(retry)
         self.wait_count("重试后补上回复", "收到：", before + 1, timeout=30)
-        # 回复进度按成员算：重试成功的那位算已回复，另一位仍是出错。
-        self.wait_count("进度只把成功的算已回复", "已回复 1 / 2，1 位出错", 1)
         self.snap("08_group_retried")
 
         # 7. 中途退出：一位成员回到一半、群主正在判断时关掉 Plume；重新打开后的核对见 after_restart。
@@ -417,7 +421,6 @@ class Flow:
         self.wait_fake("成员回到一半", lambda: self.fake.reply_hangs >= 1)
         self.type_into(group_composer, f"{HANG_MARK} 大家怎么看", enter=True)
         self.wait_fake("群主正在判断", lambda: self.fake.route_hangs >= 1)
-        self.wait_count("界面显示群主正在判断", f"群主 {second} 正在判断该谁回复", 1)
         self.calls_at_quit = self.fake.calls
         self.snap("09_in_flight_before_quit")
 
@@ -425,9 +428,8 @@ class Flow:
         """重新打开后：没回完的回复与判断写明被打断、不会自己重跑，之前群主的判断还在；点重试由群主补上回复。"""
         ui, first, second = self.ui, self.first, self.second
         ui.open_rail_page(("拍档", "Partners"), slot_key_contains="bots")
-        self.click(self.key(f"bots-grow-{self.gid}"))
+        self.click(self.wait("左栏的群", lambda n: str(n.get("key") or "").startswith(f"bots-grow-{self.gid}")))
         self.wait_count("没回完的两位都写明被打断", INTERRUPTED, 2, timeout=30)
-        self.wait_count("回复进度写明判断被打断、改由群主回复", f"判断被打断，由群主 {second} 回复", 1)
         msgs = self.group_log(".jsonl")
         cut = [m for m in msgs if m.get("reason") == "interrupted"]
         if sorted(m.get("author") for m in cut) != sorted(self.ids.values()):
@@ -436,17 +438,12 @@ class Flow:
         self.note(f"{first} 写到一半的内容：{partial or '（宿主没留下流到一半的文字）'}")
         if partial and PARTIAL not in partial:
             self.fail(f"留下的应是流到一半的那段：{partial!r}")
-        if not any((e.get("route") or {}).get("error") == "interrupted" for e in self.group_log(".plan.jsonl")):
+        plan_entries = self.group_log(".plan.jsonl")
+        if not any((e.get("route") or {}).get("error") == "interrupted" for e in plan_entries):
             self.fail("安排日志里应记下判断被打断")
+        if not any((e.get("route") or {}).get("reason") == ROUTE_REASON for e in plan_entries):
+            self.fail("重启后第一轮群主的判断理由应仍保留在安排日志中")
         self.snap("10_after_restart")
-        # 往前翻到第一轮：群主当时的判断和理由都还在。
-        for _ in range(4):
-            if self.texts(f"群主 {second} 安排 {first} 回复"):
-                break
-            self.click(self.key(f"bots-flow-prev-{self.gid}"))
-        self.wait_count("重启后第一轮群主的判断还在", f"群主 {second} 安排 {first} 回复", 1)
-        self.wait_count("判断的理由也还在", ROUTE_REASON, 1)
-        self.snap("11_route_restored")
         if self.fake.calls != self.calls_at_quit:
             self.fail(f"重新打开后不该自己重跑：退出时 {self.calls_at_quit} 次请求，现在 {self.fake.calls} 次")
         # 群主那张卡上点重试，由群主补上回复。
@@ -456,8 +453,8 @@ class Flow:
         self.wait_count("群主重试后补上回复", "收到：", before + 1, timeout=30)
         self.snap("12_owner_retried_after_restart")
 
-        # 8. 删除：群和拍档都在「配置」里删，确认框一句话说清后果。
-        self.click(self.segment("bots-ghdr-tabs-", ("配置", "Config", "Settings")))
+        # 8. 删除：群和拍档都在「配置」弹窗里删，确认框一句话说清后果。
+        self.click(self.key_prefix("bots-ghdr-config-"))
         self.open_by("bots-gcfg-delete-", "bots-gdelete-confirm")
         self.snap("13_delete_group_confirm")
         self.click(self.key("bots-gdelete-ok"))
@@ -468,7 +465,7 @@ class Flow:
         for name in (second, first):
             row = self.wait(f"左栏「{name}」", lambda n, nm=name: str(n.get("key") or "").startswith("bots-row-") and nm in self.text_of(n))
             self.click(row)
-            self.click(self.segment("bots-hdr-tabs-", ("配置", "Config", "Settings")))
+            self.click(self.key_prefix("bots-hdr-config-"))
             self.open_by("bots-cfg-delete-", "bots-delete-confirm")
             if name == second:
                 self.snap("14_delete_agent_confirm")

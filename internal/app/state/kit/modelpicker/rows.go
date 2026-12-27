@@ -45,9 +45,10 @@ func (rc *pickerRenderCtx) msgs() locales.Messages {
 
 func buildSearchBar(rc *pickerRenderCtx) {
 	st := rc.st
-	querySig := st.QuerySignal()
+	st.ensureSignals()
+	querySig := st.querySig
+	lastQuery := querySig.Peek()
 	resetList := func() {
-		st.PrevQuery = ""
 		rc.pointerGate.LockKeyboard()
 		st.SetActive(0, false)
 		st.EnsureScroll().ScrollTo(0, 0)
@@ -63,15 +64,15 @@ func buildSearchBar(rc *pickerRenderCtx) {
 		FontSize:    14,
 		AutoFocus:   true,
 		OnChange: func(q string) {
-			if st.Query != q || st.PrevQuery != q {
-				st.Query = q
-				st.PrevQuery = q
-				rc.pointerGate.LockKeyboard()
-				st.SetActive(0, false)
-				st.EnsureScroll().ScrollTo(0, 0)
+			if q != lastQuery {
+				lastQuery = q
+				resetList()
 			}
 		},
-		OnClear:  resetList,
+		OnClear: func() {
+			lastQuery = ""
+			resetList()
+		},
 		OnEscape: rc.closeMenu,
 		OnKey: func(k ui.TextKey) bool {
 			if k.Mods != 0 {
@@ -98,7 +99,11 @@ func buildSearchBar(rc *pickerRenderCtx) {
 			case ui.KeyEscape:
 				if k.Text() != "" || querySig.Peek() != "" {
 					k.SetText("")
-					st.SetQuery("")
+					if querySig.Peek() != "" {
+						querySig.Set("")
+					}
+					lastQuery = ""
+					resetList()
 					return true
 				}
 				return false
@@ -112,7 +117,7 @@ func buildBrandRail(rc *pickerRenderCtx, housesMemo *ui.Memo[[]kit.ModelBrand], 
 	r, st := rc.r, rc.st
 	ui.Column().Key(rc.popKey+"-rail").Style(
 		s.Width(38), s.NoShrink(true), s.Height(s.Fill),
-		s.BorderWidth(0, 1, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })),
+		s.BorderWidth(0, 1, 0, 0), s.BorderColor(s.Palette.BorderStrong),
 	).Children(func() {
 		layout.NativeScroll(rc.popKey+"-rail-scroll", nil, layout.NativeScrollOptions{
 			HideScrollbar: true,
@@ -130,7 +135,7 @@ func buildBrandRail(rc *pickerRenderCtx, housesMemo *ui.Memo[[]kit.ModelBrand], 
 				}, func() {
 					st.SetPick(railPickAll)
 				})
-				ui.Box().Style(s.Margin(4, 0), s.Width(20), s.Height(1), s.NoShrink(true), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })))
+				ui.Box().Style(s.Margin(4, 0), s.Width(20), s.Height(1), s.NoShrink(true), s.Background(s.Palette.BorderStrong))
 				ui.For(housesMemo, func(h kit.ModelBrand) kit.ModelBrand { return h }, func(h kit.ModelBrand) {
 					key := string(h)
 					isActive := func() bool { return pickSel.Is(key) }
@@ -280,11 +285,11 @@ func buildSpecialRow(rc *pickerRenderCtx, row visibleRow) {
 		Children: func(primitive.InteractiveState) {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.MinWidth(0)).Children(func() {
 				ui.Box().Style(s.Width(18), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Icon(icons.Sparkles).Style(s.Width(13.5), s.Height(13.5), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+					ui.Icon(icons.Sparkles).Style(s.Width(13.5), s.Height(13.5), s.TextColor(s.Palette.TextMuted))
 				})
 				ui.Text(row.title).Style(
 					s.FontSize(14),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 					s.SingleLine(true),
 					s.Ellipsis("…"),
 					s.Grow(1),

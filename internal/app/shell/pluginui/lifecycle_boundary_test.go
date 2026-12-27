@@ -161,7 +161,7 @@ func TestUnmountPluginMountSeqWatermarkProtectsReEnabledMounts(t *testing.T) {
 		t.Fatalf("expected new native mountSeq > cutoffSeq(%d), got %d", cutoffSeq, newNativeSeq)
 	}
 	mgr.SetSlotTitle(pid, "ext:com.demo.toggle:new-html", "Fresh Title")
-	adapter.closePrompt.Store(&panelClosePrompt{pluginID: pid, tabID: 9, kind: "ext:com.demo.toggle:new-html"})
+	adapter.setClosePrompt(&panelClosePrompt{pluginID: pid, tabID: 9, kind: "ext:com.demo.toggle:new-html"})
 
 	// 3. 迟到的停用异步清理携带 cutoffSeq：必须拆除旧挂载，但完好保留新挂载、新 SlotMeta 与关闭弹窗。
 	if clearedAll := adapter.CleanupPlugin(pid, cutoffSeq); clearedAll {
@@ -182,7 +182,7 @@ func TestUnmountPluginMountSeqWatermarkProtectsReEnabledMounts(t *testing.T) {
 	if meta, ok := mgr.SlotMeta(pid, "ext:com.demo.toggle:new-html"); !ok || meta.Title != "Fresh Title" {
 		t.Fatalf("new mount SlotMeta must be preserved, got ok=%v meta=%+v", ok, meta)
 	}
-	if adapter.closePrompt.Load() == nil {
+	if adapter.closePromptForWindow("") == nil {
 		t.Fatal("new mount closePrompt must be preserved")
 	}
 
@@ -193,7 +193,7 @@ func TestUnmountPluginMountSeqWatermarkProtectsReEnabledMounts(t *testing.T) {
 	if !(*created)[1].IsDestroyed() || mgr.NativeViewMountSeq("ext:com.demo.toggle:new-native") != 0 {
 		t.Fatal("unbounded CleanupPlugin must clear all mounts")
 	}
-	if adapter.closePrompt.Load() != nil {
+	if adapter.closePromptForWindow("") != nil {
 		t.Fatal("unbounded CleanupPlugin must clear closePrompt")
 	}
 	if !adapter.CleanupPlugin(pid, UnmountAllMountSeq) {
@@ -223,7 +223,7 @@ func TestUnmountPluginZeroCutoffProtectsFirstReEnabledMount(t *testing.T) {
 	if !ok || newNativeSeq == 0 {
 		t.Fatal("EnsureNativeViewMounted failed")
 	}
-	adapter.closePrompt.Store(&panelClosePrompt{pluginID: pid, tabID: 1, kind: "ext:com.demo.zero-cutoff:html"})
+	adapter.setClosePrompt(&panelClosePrompt{pluginID: pid, tabID: 1, kind: "ext:com.demo.zero-cutoff:html"})
 
 	if clearedAll := adapter.CleanupPlugin(pid, cutoffSeq); clearedAll {
 		t.Fatal("CleanupPlugin with sampled cutoffSeq=0 must not clear newer mountSeq>=1")
@@ -234,7 +234,7 @@ func TestUnmountPluginZeroCutoffProtectsFirstReEnabledMount(t *testing.T) {
 	if mgr.NativeViewMountSeq("ext:com.demo.zero-cutoff:native") != newNativeSeq {
 		t.Fatal("cutoffSeq=0 delayed cleanup harmed first native mount")
 	}
-	if adapter.closePrompt.Load() == nil {
+	if adapter.closePromptForWindow("") == nil {
 		t.Fatal("cutoffSeq=0 delayed cleanup must keep newer closePrompt")
 	}
 }
@@ -520,7 +520,7 @@ func TestClearNativeMountsAndStaleSurfaceLifecycleGuards(t *testing.T) {
 	mgr.SetSlotTitle(partialPID, oldSurf, "Old Title")
 	partialAdapter := NewExternalUIAdapter(ExternalUIAdapterConfig{Manager: mgr})
 	cutoff := mgr.CurrentMountSeq()
-	partialAdapter.closePrompt.Store(&panelClosePrompt{pluginID: partialPID, surfaceID: oldSurf, mountSeq: cutoff})
+	partialAdapter.setClosePrompt(&panelClosePrompt{pluginID: partialPID, surfaceID: oldSurf, mountSeq: cutoff})
 	if _, ok := mgr.EnsureNativeViewMounted(NativeViewContext{
 		PluginID: partialPID, Generation: "v1", SlotID: "new-panel", SurfaceID: newSurf, Slot: pluginapi.UISlotPanel,
 	}); !ok {
@@ -534,7 +534,7 @@ func TestClearNativeMountsAndStaleSurfaceLifecycleGuards(t *testing.T) {
 	if _, exists := mgr.SlotMeta(partialPID, oldSurf); exists {
 		t.Fatal("partial CleanupPlugin must clear removed old surface SlotMeta")
 	}
-	if partialAdapter.closePrompt.Load() != nil {
+	if partialAdapter.closePromptForWindow("") != nil {
 		t.Fatal("partial CleanupPlugin must clear closePrompt for removed old surface")
 	}
 	if meta, exists := mgr.SlotMeta(partialPID, newSurf); !exists || meta.Title != "New Title" {

@@ -32,12 +32,12 @@ func (recallTool) Meta() prompt.ToolMeta {
 func (recallTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "recall",
-		Description: "在当前会话的完整历史记录中按关键词检索已被上下文压缩的早期消息细节、决定或报错原文（只读，不含本工具回声）。",
+		Description: "Search this session's full message history by keyword to recover earlier details, decisions, or error traces that were compacted out of context (read-only; excludes recall tool echoes).",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"query": map[string]any{"type": "string", "description": "要搜索的关键词或短语（大小写不敏感，多词按空格拆分为 AND 匹配）"},
-				"limit": map[string]any{"type": "integer", "description": "最多返回的命中条数（默认 5，上限 10）"},
+				"query": map[string]any{"type": "string", "description": "Keywords or phrase to search (case-insensitive; space-separated terms are AND-matched)"},
+				"limit": map[string]any{"type": "integer", "description": "Maximum number of hits to return (default 5, max 10)"},
 			},
 			"required": []string{"query"},
 		},

@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/core/workspace/project"
@@ -35,7 +34,7 @@ func TestWorkspaceBarWorktreeToggleAndDelegation(t *testing.T) {
 			},
 		},
 	}
-	a.Prefs.SelectedProjectID = "p-git"
+	a.Prefs.SetSelectedProjectID("p-git")
 
 	picks := map[string]bool{}
 	activeWorktreeSessions := map[string]bool{}
@@ -92,17 +91,18 @@ func TestWorkspaceBarWorktreeToggleAndDelegation(t *testing.T) {
 	}
 
 	// 2. 切到非 Git 项目应隐藏开关。
-	a.Prefs.SelectedProjectID = "p-plain"
-	a.Signals.Notify(kit.DomainComposer)
+	a.Prefs.SetSelectedProjectID("p-plain")
+	a.Workspace.BumpWorkspace()
 	tester.Frame()
 	if err := tester.Click(locales.In("zh-Hans").WtToggleTipOff()); err == nil {
 		t.Fatalf("非 Git 项目不应展示工作树开关")
 	}
 
 	// 3. 已有普通会话（无活跃工作树，例如建树失败）应保留分支签并委托 BuildWorktreeComposerBar。
-	a.Prefs.SelectedProjectID = "p-git"
-	a.CurrentID = "sess-existing"
-	a.Signals.Notify(kit.DomainComposer)
+	a.Prefs.SetSelectedProjectID("p-git")
+	a.CommitActiveSession("sess-existing")
+	a.SyncStageNav()
+	a.Workspace.BumpWorkspace()
 	tester.Frame()
 	joined := strings.Join(tester.Texts(), "\n")
 	if !barDelegated || delegatedSID != "sess-existing" || !strings.Contains(joined, "wt-chip-delegated-sess-existing") {
@@ -114,7 +114,7 @@ func TestWorkspaceBarWorktreeToggleAndDelegation(t *testing.T) {
 
 	// 4. 活跃工作树会话应隐藏常规 Git 分支签，仅由工作树签接管。
 	activeWorktreeSessions["sess-existing"] = true
-	a.Signals.Notify(kit.DomainComposer)
+	a.Workspace.BumpWorkspace()
 	tester.Frame()
 	joinedWT := strings.Join(tester.Texts(), "\n")
 	if strings.Contains(joinedWT, "main") {
@@ -159,7 +159,7 @@ func TestWorkspaceBarWorktreeCoordinatorDirectAndDisabledPluginSafeguard(t *test
 			},
 		},
 	}
-	a.Prefs.SelectedProjectID = "p-git"
+	a.Prefs.SetSelectedProjectID("p-git")
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
@@ -193,14 +193,16 @@ func TestWorkspaceBarWorktreeCoordinatorDirectAndDisabledPluginSafeguard(t *test
 
 	// 2. 停用 plume.worktree 后：新对话开关隐藏，但既有工作树会话仍必须隐藏常规 Git 分支签。
 	pluginEnabled = false
-	a.Signals.Notify(kit.DomainPlugins, kit.DomainComposer)
+	a.PluginsSignals().BumpCatalog()
+	a.Workspace.BumpWorkspace()
 	tester.Frame()
 	if err := tester.Click(locales.In("zh-Hans").WtToggleTipOn()); err == nil {
 		t.Fatal("停用 plume.worktree 后应隐藏新对话工作树开关")
 	}
 
-	a.CurrentID = "sess-wt-active"
-	a.Signals.Notify(kit.DomainComposer)
+	a.CommitActiveSession("sess-wt-active")
+	a.SyncStageNav()
+	a.Workspace.BumpWorkspace()
 	tester.Frame()
 	if strings.Contains(strings.Join(tester.Texts(), "\n"), "main") {
 		t.Fatalf("即使 plume.worktree 已停用，既有工作树会话也必须继续隐藏常规 Git 分支签，texts=%v", tester.Texts())

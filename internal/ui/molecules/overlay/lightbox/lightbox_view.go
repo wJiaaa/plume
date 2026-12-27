@@ -118,12 +118,11 @@ func View(spec ViewSpec) {
 	})
 
 	ui.Show(mounted, func() {
-		buildContinuousOverlay(c, r, winSize, dprSig, animSig, slideSig, spec)
+		buildContinuousOverlay(r, winSize, dprSig, animSig, slideSig, spec)
 	})
 }
 
 func buildContinuousOverlay(
-	c *ui.Context,
 	r ui.Reader[theme.Palette],
 	winSize ui.Reader[ui.Size],
 	dprSig *ui.Signal[float32],
@@ -269,7 +268,7 @@ func buildContinuousOverlay(
 	ui.Overlay(func() {
 		canvasRoot := ui.Box().Key(key + "-canvas-root").Style(lbFullAbs).IgnoreInput(true).AccessHidden(true)
 		canvasRoot.Children(func() {
-			buildContinuousFlightCanvas(c, r, dprSig, animSig, slideSig, spec)
+			buildContinuousFlightCanvas(r, dprSig, animSig, slideSig, spec)
 		})
 	})
 
@@ -310,7 +309,7 @@ func buildContinuousOverlay(
 				hitBg.OnClick(closeReq)
 
 				buildLightboxStage(
-					c, r, winSize, dprSig, animSig, slideSig,
+					r, winSize, dprSig, animSig, slideSig,
 					animX, animY, animScale,
 					readIdx, readScale, readOffX, readOffY,
 					spec, resetTx, applyAnchoredZoom, panInstant,
@@ -324,7 +323,6 @@ func buildContinuousOverlay(
 }
 
 func buildLightboxStage(
-	c *ui.Context,
 	r ui.Reader[theme.Palette],
 	winSize ui.Reader[ui.Size],
 	dprSig *ui.Signal[float32],
@@ -372,7 +370,7 @@ func buildLightboxStage(
 		})
 		bindLightboxStagePointer(stage, readScale, readOffX, readOffY, spec, resetTx, applyAnchoredZoom, panInstant)
 		stage.Children(func() {
-			buildLightboxStageMedia(c, r, winSize, dprSig, animSig, slideSig, readIdx, maxWFn, maxHFn, spec)
+			buildLightboxStageMedia(r, winSize, dprSig, animSig, slideSig, readIdx, maxWFn, maxHFn, spec)
 		})
 	})
 }
@@ -440,7 +438,6 @@ func bindLightboxStagePointer(
 }
 
 func buildLightboxStageMedia(
-	c *ui.Context,
 	r ui.Reader[theme.Palette],
 	winSize ui.Reader[ui.Size],
 	dprSig *ui.Signal[float32],
@@ -449,6 +446,7 @@ func buildLightboxStageMedia(
 	maxWFn, maxHFn func() s.Length,
 	spec ViewSpec,
 ) {
+	c := ui.Current()
 	type stageKey struct {
 		rev             [2]uint64
 		idx             int
@@ -514,12 +512,12 @@ func buildLightboxStageMedia(
 }
 
 func buildContinuousFlightCanvas(
-	c *ui.Context,
 	r ui.Reader[theme.Palette],
 	dprSig *ui.Signal[float32],
 	animSig, slideSig *ui.Signal[bool],
 	spec ViewSpec,
 ) {
+	c := ui.Current()
 	key := spec.Key
 	if key == "" {
 		key = "lightbox"
