@@ -15,6 +15,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 )
 
 type noopModel struct{}
@@ -137,5 +138,57 @@ func TestShowSessionRestoresPersistedTurnStop(t *testing.T) {
 	v := a.Views[s.ID]
 	if v.LastStop == nil || v.LastStop.Reason != session.StopReasonStalled {
 		t.Fatalf("showSession 应还原持久化的 TurnStop=stalled，got=%+v", v.LastStop)
+	}
+}
+
+func TestFinishReplyStalledAlignsTruncatedTextAndClearsTools(t *testing.T) {
+	a, store, _, tc, _ := newTurnCtlHarness(t)
+	ctx := context.Background()
+	s, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	truncated := "正常开头。\n好。执行。写。"
+	reply := &state.ChatMessage{
+		Id:       1,
+		Mine:     false,
+		Text:     "正常开头。\n好。执行。写。多出的未截断文本",
+		Thinking: "先检查文件",
+		ToolCalls: []*state.ToolCallEntry{
+			{Id: "call-1", Name: "read"},
+		},
+	}
+	view := &state.SessionView{
+		Id:       s.ID,
+		Messages: []*state.ChatMessage{reply},
+	}
+	a.Views[s.ID] = view
+
+	tc.FinishReply(view, reply, agent.TurnResult{
+		Reply: llm.Message{
+			Role: llm.RoleAssistant,
+			Content: []llm.Content{
+				{Type: "thinking", Text: "先检查文件"},
+				{Type: "text", Text: truncated},
+			},
+			StopReason: llm.StopDone,
+		},
+		Stop: session.TurnStop{
+			Reason: session.StopReasonStalled,
+			Error:  locales.LoopTextRepeated(),
+		},
+	}, nil)
+
+	if reply.Text != truncated {
+		t.Fatalf("FinishReply 后界面正文应与存盘截短正文一致，got=%q want=%q", reply.Text, truncated)
+	}
+	if reply.Thinking != "先检查文件" {
+		t.Fatalf("思考内容不应被清空，got=%q", reply.Thinking)
+	}
+	if len(reply.ToolCalls) != 0 {
+		t.Fatalf("未执行的工具调用应被清除，got=%d", len(reply.ToolCalls))
+	}
+	if view.LastStop == nil || view.LastStop.Reason != session.StopReasonStalled || view.LastStop.Error != locales.LoopTextRepeated() {
+		t.Fatalf("LastStop 应为 stalled + 复读提示，got=%+v", view.LastStop)
 	}
 }

@@ -27,9 +27,21 @@ const (
 
 // 模型上限默认值。
 const (
-	DefaultContextWindow   = 128000
-	DefaultMaxOutputTokens = 16384
+	DefaultContextWindow      = 128000
+	DefaultMaxOutputTokens    = 16384
+	RequestMaxOutputTokensCap = 128000
 )
+
+// EffectiveRequestMaxOutputTokens 计算实际发往上游请求的单次输出 token 上限。
+// 当模型配置的最大输出大于等于上下文窗口且超过 RequestMaxOutputTokensCap（128000）时，
+// 发送前统一收敛到 128000，避免把整个上下文窗口作为单次输出上限发出；
+// 显式小于上下文窗口或不超过 128000 的配置保持原值不变。
+func EffectiveRequestMaxOutputTokens(contextWindow, maxOutput int) int {
+	if contextWindow > 0 && maxOutput >= contextWindow && maxOutput > RequestMaxOutputTokensCap {
+		return RequestMaxOutputTokensCap
+	}
+	return maxOutput
+}
 
 // ProviderRouteChatGPTPlan 标记通过 ChatGPT 订阅 OAuth 通道访问 OpenAI Responses API 的托管供应商。
 const ProviderRouteChatGPTPlan = "chatgpt-plan"

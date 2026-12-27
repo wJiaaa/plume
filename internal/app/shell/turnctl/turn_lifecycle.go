@@ -338,6 +338,7 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 		cp.Options = append([]session.RecordChoiceOption(nil), res.InteractionCard.Options...)
 		reply.InteractionCard = &cp
 	}
+	syncStalledReplyMessage(reply, res)
 	reply.Done = true
 	reply.FinishStreamBuffers()
 	reply.SyncStream(true)
@@ -630,5 +631,18 @@ func (t *Controller) StopSession(sessionID string) {
 	}
 	if a.RT != nil && a.RT.HasDispatch() {
 		a.RT.Dispatch(func() {})
+	}
+}
+
+func syncStalledReplyMessage(reply *state.ChatMessage, res agent.TurnResult) {
+	if res.Stop.Reason != session.StopReasonStalled {
+		return
+	}
+	if storedText := res.Reply.Text(); reply.Text != storedText {
+		reply.Text = storedText
+		reply.ResetStreamBuffers()
+	}
+	if len(res.Reply.ToolUses()) == 0 && len(reply.ToolCalls) > 0 {
+		reply.ToolCalls = nil
 	}
 }

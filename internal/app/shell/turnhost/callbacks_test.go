@@ -757,3 +757,47 @@ func TestOnStepSavedPopulatesUsageAndProviderAcrossSteps(t *testing.T) {
 		t.Fatalf("第 1 步回写不应覆盖第 0 步 Usage：%+v", step0.Usage)
 	}
 }
+
+func TestOnTextReplacePreservesThinkingAndClearsTools(t *testing.T) {
+	reply := &state.ChatMessage{Id: 1}
+	view := &state.SessionView{Id: "s-repeat", Messages: []*state.ChatMessage{reply}}
+	curReply := reply
+	app := &state.App{
+		CurrentID: "s-repeat",
+		Views:     map[string]*state.SessionView{"s-repeat": view},
+	}
+	cb := BuildTurnCallbacks(CallbackDeps{
+		App:             app,
+		View:            view,
+		CurReply:        &curReply,
+		SessionID:       "s-repeat",
+		Update:          func(fn func()) { fn() },
+		UpdateAndNotify: func(fn func()) { fn() },
+		NewMessage: func(mine bool, text string, _ time.Time) *state.ChatMessage {
+			return &state.ChatMessage{Mine: mine, Text: text}
+		},
+		MarkWaitingRetries: func(*state.ChatMessage, string) {},
+		RecordRetryWaiting: func(*state.ChatMessage, llm.RetryNotice, time.Time) {},
+		RecordTouchedFile:  func(*state.SessionView, string, string, json.RawMessage, string) {},
+	})
+
+	cb.OnThinking("先想一下")
+	cb.OnText("正常前缀。\n好。\n执行。\n写。\n调用。\n")
+	cb.OnToolUse(llm.Content{ID: "tc-pending", Name: "read"})
+	firstWord := reply.FirstWordAt
+
+	cb.OnTextReplace("正常前缀。\n好。\n执行。\n写。")
+
+	if reply.Text != "正常前缀。\n好。\n执行。\n写。" {
+		t.Fatalf("OnTextReplace 未同步替换正文，got=%q", reply.Text)
+	}
+	if reply.Thinking != "先想一下" {
+		t.Fatalf("OnTextReplace 不得清空思考内容，got=%q", reply.Thinking)
+	}
+	if !reply.FirstWordAt.Equal(firstWord) {
+		t.Fatalf("OnTextReplace 不得重置首字时间")
+	}
+	if len(reply.ToolCalls) != 0 {
+		t.Fatalf("OnTextReplace 应清除未执行的工具调用，got=%+v", reply.ToolCalls)
+	}
+}

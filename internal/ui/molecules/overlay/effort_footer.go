@@ -16,6 +16,8 @@ import (
 const (
 	// EffortFootHeight 是模型弹层底部推理强度滑杆区（含 1px 顶部分隔线）的标准高度，供虚拟列表扣减视口。
 	EffortFootHeight float32 = 62
+	// EffortHintHeight 是推理强度区底部补充提示行（含 4px 顶间距）的高度增量，供虚拟列表扣减视口。
+	EffortHintHeight float32 = 18
 
 	// effortSliderCols 选用 25 列（24 等分间隔），确保 2/3/4/5/7 档的每个档位锚点都落在精确整数列上。
 	effortSliderCols           = 25
@@ -40,6 +42,8 @@ type EffortFooterSpec struct {
 	Key          string        // 组件树稳定键前缀（空串默认 "menu-effort"）
 	Title        func() string // 左侧标题文案读取器（如「推理强度」）
 	SliderLabel  func() string // 滑杆无障碍标签读取器（如「调整推理强度」）
+	ShowHint     func() bool   // 可选：补充提示行显隐读取器；为 nil 且 Hint 非空时常显
+	Hint         func() string // 可选：底栏次要文字提示读取器（隐藏时不占位置）
 	Stops        []EffortStop  // 离散档位列表（少于 2 档时不渲染）
 	CurrentIndex func() int    // 当前生效档位下标响应式读取器
 	Reduced      func() bool   // 减弱动效读取器（nil 时读取 theme.ReducedOf）
@@ -143,25 +147,37 @@ func BuildEffortFooter(spec EffortFooterSpec) {
 		}
 	}
 
-	ui.Row().Key(keyPrefix+"-footer").Style(
-		s.Width(s.Fill), s.Padding(8, 12, 7, 12), s.Gap(14),
-		s.Align(s.Start),
+	ui.Column().Key(keyPrefix+"-footer").Style(
+		s.Width(s.Fill), s.Padding(8, 12, 7, 12), s.Gap(4),
 		s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.BorderStrong),
 	).Children(func() {
-		if spec.Title != nil {
-			ui.Row().Style(s.Height(24), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-				ui.Text(spec.Title).Style(
-					s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
+		ui.Row().Style(s.Width(s.Fill), s.Gap(14), s.Align(s.Start)).Children(func() {
+			if spec.Title != nil {
+				ui.Row().Style(s.Height(24), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+					ui.Text(spec.Title).Style(
+						s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
+					)
+				})
+			}
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(4)).Children(func() {
+				buildSteppedEffortDotSlider(keyPrefix, spec.Stops, curIdxMemo, hoverIdxSig, maxIdx, spec.SliderLabel, readRed, pal, commitIdx)
+				buildEffortStopLabels(keyPrefix, spec.Stops, curIdxMemo, hoverIdxSig, pal, func(idx int) {
+					hoverIdxSig.Set(-1)
+					commitIdx(idx)
+				})
+			})
+		})
+		if spec.Hint != nil {
+			showHint := spec.ShowHint
+			if showHint == nil {
+				showHint = func() bool { return true }
+			}
+			ui.Show(showHint, func() {
+				ui.Text(spec.Hint).Key(keyPrefix+"-hint").Style(
+					s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 				)
 			})
 		}
-		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(4)).Children(func() {
-			buildSteppedEffortDotSlider(keyPrefix, spec.Stops, curIdxMemo, hoverIdxSig, maxIdx, spec.SliderLabel, readRed, pal, commitIdx)
-			buildEffortStopLabels(keyPrefix, spec.Stops, curIdxMemo, hoverIdxSig, pal, func(idx int) {
-				hoverIdxSig.Set(-1)
-				commitIdx(idx)
-			})
-		})
 	})
 }
 

@@ -308,8 +308,11 @@ func appendStructuredCopy(lines *[]string, sr StructuredReport, indent string) {
 // FormatSubagentResult 将任务终态产物包裹为 <subagent_result> 文本块供父会话消费。
 func FormatSubagentResult(t pluginapi.CollabTaskSnapshot) string {
 	body := firstNonEmpty(strings.TrimSpace(string(t.Yielded)), strings.TrimSpace(t.ResultText))
-	if body == "" && strings.TrimSpace(t.Error) != "" {
-		body = "Error: " + strings.TrimSpace(t.Error)
+	errText := strings.TrimSpace(t.Error)
+	stopReason := strings.TrimSpace(t.StopReason)
+	if body == "" && errText != "" {
+		body = "Error: " + errText
+		errText = ""
 	}
 	if body == "" {
 		body = "(no textual output)"
@@ -318,6 +321,12 @@ func FormatSubagentResult(t pluginapi.CollabTaskSnapshot) string {
 	fmt.Fprintf(&b, "<subagent_result id=%q agent=%q status=%q>\n", t.ID, t.Agent, string(t.State))
 	if strings.TrimSpace(t.Description) != "" {
 		fmt.Fprintf(&b, "Description: %s\n", strings.TrimSpace(t.Description))
+	}
+	if stopReason != "" && (t.State == pluginapi.CollabTaskStateFailed || t.State == pluginapi.CollabTaskStateStopped) {
+		fmt.Fprintf(&b, "StopReason: %s\n", stopReason)
+	}
+	if errText != "" && (t.State == pluginapi.CollabTaskStateFailed || t.State == pluginapi.CollabTaskStateStopped) {
+		fmt.Fprintf(&b, "Error: %s\n", errText)
 	}
 	if len(t.YieldWarnings) > 0 {
 		fmt.Fprintf(&b, "Warnings: %s\n", strings.Join(t.YieldWarnings, "; "))

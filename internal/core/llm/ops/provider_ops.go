@@ -22,10 +22,20 @@ const (
 )
 
 // NewProviderClient 根据供应商协议格式构造对应流式客户端（满足 agent.Model 接口）。
+// 若供应商模型列表中存在对应 modelID 的上下文窗口配置，统一按 EffectiveRequestMaxOutputTokens 收敛发送上限。
 func NewProviderClient(p llm.ProviderConfig, modelID string, maxTokens int, client *http.Client) interface {
 	Stream(ctx context.Context, history []llm.Message, onText func(string)) (llm.Message, error)
 	StreamWithOptions(ctx context.Context, history []llm.Message, opts llm.StreamOptions, cb llm.StreamCallbacks) (llm.Message, error)
 } {
+	for _, m := range p.Models {
+		if m.ModelID == modelID {
+			if maxTokens <= 0 {
+				maxTokens = m.MaxOutputTokens
+			}
+			maxTokens = llm.EffectiveRequestMaxOutputTokens(m.ContextWindow, maxTokens)
+			break
+		}
+	}
 	switch p.API {
 	case llm.APIOpenAIResponses:
 		return openai.NewOpenAIResponses(openai.OpenAIResponsesConfig{
@@ -326,7 +336,7 @@ func clampAnthropicProbeThinking(model *llm.ProviderModel, effort llm.ThinkingEf
 		}
 		return llm.ThinkingOff, opts, maxTok
 	}
-	limit := model.MaxOutputTokens
+	limit := llm.EffectiveRequestMaxOutputTokens(model.ContextWindow, model.MaxOutputTokens)
 	if limit <= 0 {
 		limit = llm.DefaultMaxOutputTokens
 	}
