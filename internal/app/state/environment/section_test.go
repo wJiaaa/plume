@@ -309,7 +309,8 @@ func TestCardBodyLastSectionVerticalSymmetry(t *testing.T) {
 	renderCase := func(t *testing.T, live, collapsedLast, withFoot bool) (*State, *rowRefs, *ui.Tester) {
 		t.Helper()
 		m := testMessages()
-		st := &State{DockedActive: live}
+		st := &State{}
+		st.SetDockedActive(live)
 		refs := &rowRefs{}
 		prefs := Prefs{Open: true}
 		if collapsedLast {

@@ -61,7 +61,7 @@ func TestPanelWidthStrictlyIsolatedPerSessionWithDynamic40PercentDefault(t *test
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-a"})
 
 	const winW, sideW float32 = 1400, 248
-	avail := winW - kit.RailWidth - kit.CardInset - sideW
+	avail := winW - kit.CardInset - sideW
 
 	// 1. 会话 A 使用自身记忆宽度 520。
 	wA, _, _ := PanelWidthFor(h, winW, sideW, 0)

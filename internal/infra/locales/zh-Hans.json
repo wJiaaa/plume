@@ -14,7 +14,6 @@
   "menuWindow": "窗口",
   "trayNoSessions": "还没有会话",
   "trayNewSessionFallback": "新会话",
-  "trayToggleWindow": "显示 / 隐藏 Plume",
   "trayRecentSessions": "最近会话",
   "trayCheckUpdates": "检查更新…",
   "trayLaunchAtLogin": "开机时启动",

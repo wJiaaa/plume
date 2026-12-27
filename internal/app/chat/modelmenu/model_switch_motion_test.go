@@ -69,7 +69,7 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 				})
 			})
 		})
-		BuildModelMenu(a, nil)
+		BuildModelMenuFor(a, nil, a.MainWindow(), a.ActivePaneScope())
 	}, 520, 340)
 
 	tester.Frame()
@@ -209,7 +209,7 @@ func TestModelSwitchSessionChangeUpdatesInstantlyWithoutMotion(t *testing.T) {
 			BuildModelTriggerFor(a, nil, false, a.Composer.Panes.Primary)
 			ui.Text("高").Style(s.FontSize(13), s.TextColor(p.InkMuted), s.SingleLine(true), s.NoShrink(true))
 		})
-		BuildModelMenu(a, nil)
+		BuildModelMenuFor(a, nil, a.MainWindow(), a.ActivePaneScope())
 	}, 480, 120)
 
 	tester.Frame()

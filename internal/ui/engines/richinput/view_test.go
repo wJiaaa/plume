@@ -456,7 +456,7 @@ func TestViewFocusShowsBlinkingCaretAndActiveSelection(t *testing.T) {
 	}
 	onPixels := countNonBackgroundPixels(tt.Image(), int(rect.X), int(rect.Y), int(rect.X+rect.W), int(rect.Y+rect.H), bg)
 	if onPixels == 0 {
-		t.Fatalf("focused empty editor drew 0 caret pixels (rect=%+v); internal OnFocus likely overwritten", rect)
+		t.Fatalf("focused empty editor drew 0 caret pixels (rect=%+v); editor focus/caret state broken", rect)
 	}
 
 	// 推进一个闪烁半周期，确认光标真实闪烁熄灭，再推进半周期重新亮起。

@@ -142,12 +142,12 @@ func View(spec Spec) *Handle {
 	if spec.Mentions != nil {
 		h.mentions = newMentionState(spec.Key+"-mentions", spec.Mentions, &h.st, spec.Value, h.Focus)
 	}
-	focused, hovered := ui.NewSignal(false), ui.NewSignal(false)
+	hovered := ui.NewSignal(false)
 	card := ui.Column().Key(spec.Key + "-card").Ref(&h.card)
 	card.Style(
 		s.Width(s.Fill), s.Overflow(s.Clip), s.BorderWidth(1), theme.HoverOf(pal),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			focusedVisual := !spec.StaticSurface && (focused.Get() || (card.Valid() && card.FocusWithin()))
+			focusedVisual := !spec.StaticSurface && card.FocusWithin()
 			return CardSurface(cur, focusedVisual, hovered.Get())
 		}),
 	).OnHover(hovered.Set)
@@ -177,7 +177,7 @@ func View(spec Spec) *Handle {
 				header()
 			}
 		}
-		buildInput(spec, h, focused, submit)
+		buildInput(spec, h, submit)
 		buildBar(spec, mode, submit)
 	})
 	if h.mentions != nil {
@@ -195,7 +195,7 @@ func View(spec Spec) *Handle {
 	return h
 }
 
-func buildInput(spec Spec, h *Handle, focused *ui.Signal[bool], submit func()) {
+func buildInput(spec Spec, h *Handle, submit func()) {
 	fontSize := spec.FontSize
 	if fontSize <= 0 {
 		fontSize = DefaultFontSize
@@ -204,7 +204,7 @@ func buildInput(spec Spec, h *Handle, focused *ui.Signal[bool], submit func()) {
 	if maxLines <= 0 {
 		maxLines = defaultMaxLines
 	}
-	input := richinput.View(&h.st, spec.Value, theme.Reader(), richinput.Options{
+	richinput.View(&h.st, spec.Value, theme.Reader(), richinput.Options{
 		Key:          spec.Key + "-input",
 		Label:        spec.Label,
 		Placeholder:  spec.Placeholder,
@@ -232,7 +232,6 @@ func buildInput(spec Spec, h *Handle, focused *ui.Signal[bool], submit func()) {
 		},
 		OnSubmit: func(bool) { submit() },
 	})
-	ui.Watch(input.Focused, func(in, _ bool) { focused.Set(in) })
 }
 
 func buildBar(spec Spec, mode func() SendMode, submit func()) {

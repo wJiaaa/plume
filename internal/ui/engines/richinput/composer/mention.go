@@ -170,7 +170,7 @@ func (m *mentionState) build(anchor ui.Element, label func() string) {
 			return nil
 		}
 		return menuItems(m.source(pop.query))
-	}, menuItemsEqual)
+	}, overlay.EqualCommandMenuItems)
 	overlay.CommandMenu(overlay.CommandMenuSpec{
 		Key:          m.key,
 		Open:         func() bool { return m.pop.Get().open },
@@ -215,18 +215,4 @@ func menuItems(items []MentionItem) []overlay.CommandMenuItem {
 		}
 	}
 	return out
-}
-
-// menuItemsEqual 只比较会改变画面的字段；回调字段无法比较，由 AvatarKey 代表头像是否变化。
-func menuItemsEqual(a, b []overlay.CommandMenuItem) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		x, y := a[i], b[i]
-		if x.Key != y.Key || x.Name != y.Name || x.Description != y.Description || x.Icon != y.Icon || x.AvatarKey != y.AvatarKey {
-			return false
-		}
-	}
-	return true
 }

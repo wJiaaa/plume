@@ -28,8 +28,8 @@ func TestThemeSmoothOklabTransitionAndReversal(t *testing.T) {
 	lightPal := theme.Compute(false, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(false))
 	darkPal := theme.Compute(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(true))
 
-	chatX, chatY := int(kit.RailWidth+kit.SidebarDefaultWidth)+60, 140
-	sideX, sideY := int(kit.RailWidth)+40, 300
+	chatX, chatY := int(kit.SidebarDefaultWidth)+60, 140
+	sideX, sideY := 40, 300
 
 	startImg := h.tester.Image()
 	startChat := startImg.RGBAAt(chatX, chatY)
@@ -117,7 +117,7 @@ func TestThemeReduceMotionInstantSnap(t *testing.T) {
 	h.settle()
 
 	darkPal := theme.Compute(true, setdialog.AccentPresets[0].Color, h.app.Prefs.ContrastValueFor(true))
-	chatX, chatY := int(kit.RailWidth+kit.SidebarDefaultWidth)+60, 140
+	chatX, chatY := int(kit.SidebarDefaultWidth)+60, 140
 
 	h.tester.SetDark(true)
 	h.tester.Frame()
@@ -172,7 +172,7 @@ func TestComposerCardAndWelcomeZeroLagDuringThemeSwitch(t *testing.T) {
 	}
 	cardX := int(inputRect.X + inputRect.W - 20)
 	cardY := int(inputRect.Y + 14)
-	bgX, bgY := int(kit.RailWidth+kit.SidebarDefaultWidth)+60, 140
+	bgX, bgY := int(kit.SidebarDefaultWidth)+60, 140
 
 	startImg := h.tester.Image()
 	startCard := startImg.RGBAAt(cardX, cardY)

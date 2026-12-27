@@ -85,13 +85,19 @@ func BlockBackdropPointerAttr() s.Attr {
 func ModalDialog(spec ModalDialogSpec) {
 	c := ui.Current()
 	winSize := c.Size()
-	minW := spec.MinWidth
-	if minW <= 0 {
-		minW = 300
-	}
 	targetW := spec.Width
 	if targetW <= 0 {
 		targetW = 400
+	}
+	if spec.MinWidth > targetW {
+		targetW = spec.MinWidth
+	}
+	// 宽窗沿用 max(Width, MinWidth)，极窄/极矮窗始终以 max(0, win-32) 钳制，避免 MinWidth 或 200px 下限撑出视口。
+	dialogWidth := func() s.Length {
+		return s.Px(min(targetW, max(float32(0), winSize.Get().Width-32)))
+	}
+	dialogMaxHeight := func() s.Length {
+		return s.Px(max(float32(0), winSize.Get().Height-32))
 	}
 
 	pal := theme.Reader()
@@ -139,12 +145,8 @@ func ModalDialog(spec ModalDialogSpec) {
 		// panel（DialogBase 居中面板兼 l.panel 命中锚）承载无 Radius/Clip 的 surfaceAttr 与 RoleDialog，
 		// 既确保退场完整保留卡片内容且不向无障碍树误暴露 ActionPress，又与内层圆角裁切分离避免 CPU ClipMask。
 		panel.Key(spec.DialogKey).Style(
-			s.Width(func() s.Length {
-				return s.Px(min(targetW, max(minW, winSize.Get().Width-32)))
-			}),
-			s.MaxHeight(func() s.Length {
-				return s.Px(max(float32(200), winSize.Get().Height-32))
-			}),
+			s.Width(dialogWidth),
+			s.MaxHeight(dialogMaxHeight),
 			s.Overflow(s.Visible),
 			surfaceAttr,
 		)
@@ -168,9 +170,7 @@ func ModalDialog(spec ModalDialogSpec) {
 		// 内层圆角卡片承载底色、描边、阴影与裁切，并挂载 BlockBackdropPointerAttr 阻断指针透传。
 		card := ui.Column().Key(spec.DialogKey+"-card").Style(
 			s.Width(s.Fill),
-			s.MaxHeight(func() s.Length {
-				return s.Px(max(float32(200), winSize.Get().Height-32))
-			}),
+			s.MaxHeight(dialogMaxHeight),
 			s.Radius(func() float32 { return pal.Get().RDialog }),
 			s.Background(func() s.Color { return pal.Get().Float }),
 			s.BorderWidth(1),

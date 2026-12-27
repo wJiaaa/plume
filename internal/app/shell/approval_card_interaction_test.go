@@ -1,7 +1,7 @@
 // approval_card_interaction_test.go 验收批准卡的按键与滚动计数，以及嵌入式子会话在较矮窗口下展示多行审批卡与问答卡时的布局稳定性：
 // 1. 卡片展开、无输入框获焦时 Enter 允许一次、Esc 拒绝；输入框获焦时按键归输入框；折叠后放开全局 Esc；
 // 2. 队首后面再排进请求时，头部「还有 N 条」中间数字平滑滚动换数；
-// 3. 嵌入式子会话（!FloatingApprovalHost）展示多行命令审批卡与多选项问答卡时零高度震荡。
+// 3. 嵌入式子会话（非悬浮审批宿主）展示多行命令审批卡与多选项问答卡时零高度震荡。
 package shell
 
 import (
@@ -334,7 +334,7 @@ func TestEmbeddedChildPaneApprovalAndAskCardNoLayoutPingPong(t *testing.T) {
 		})
 
 		// 精确复刻 SSH「AI 运维助手」嵌入方式：传 HeaderSlot + EmptySlot + AboveComposerSlot，
-		// 命中 ChildPane.buildCustomChildPaneBody（FloatingApprovalHost == false）。
+		// 命中 ChildPane.buildCustomChildPaneBody（非悬浮审批宿主）。
 		cpHost := chattranscript.NewChildPane(&h.app.chat.transcript)
 		p := theme.Compute(false, theme.AccentBlue, 0.5)
 		p.Reduced = true
@@ -397,8 +397,8 @@ func TestEmbeddedChildPaneApprovalAndAskCardNoLayoutPingPong(t *testing.T) {
 		if childPane == nil {
 			t.Fatalf("winH=%.0f: 未获取到嵌入式 ChildPane", winH)
 		}
-		if childPane.FloatingApprovalHost {
-			t.Fatalf("winH=%.0f: 嵌入式自定义 ChildPane 应处于 !FloatingApprovalHost 模式", winH)
+		if childPane.PeekApprovalHost().Floating {
+			t.Fatalf("winH=%.0f: 嵌入式自定义 ChildPane 应处于非悬浮审批宿主模式", winH)
 		}
 
 		for i := range 24 {

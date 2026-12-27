@@ -358,7 +358,7 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 	}
 	if key == ui.KeyUp && mods == 0 && (*pc.histCursor >= 0 || (len(pc.draft.Attachments) == 0 && len(pc.draft.Quotes) == 0 && strings.TrimSpace(curText) == "")) {
 		// 若当前窗格存在消息流底部内联请求卡且尚未进入历史浏览，空框按 ↑ 优先将焦点切入该卡片并滚回底部。
-		if *pc.histCursor < 0 && pc.cp != nil && pc.cp.InlineRequestHost && chattools.HasInlineRequestFor(a.app, pc.cp) {
+		if *pc.histCursor < 0 && pc.cp != nil && pc.cp.PeekApprovalHost().Inline && chattools.HasInlineRequestFor(a.app, pc.cp) {
 			if targetView != nil && targetView.TranscriptViewport.ListEl != nil {
 				targetView.TranscriptViewport.ListEl.ScrollToEnd()
 			}

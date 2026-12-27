@@ -3,6 +3,7 @@
 package form
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -71,6 +72,39 @@ func TestSegmentedWithSpecReadIndexSyncAndReselect(t *testing.T) {
 		tt.Frame()
 	}
 	assertCleanFormReactive(t, tt)
+}
+
+func TestTextFieldAndTextAreaUndoRedoNotifyOnce(t *testing.T) {
+	for _, name := range []string{"TextField", "TextArea"} {
+		t.Run(name, func(t *testing.T) {
+			value := ui.NewSignal("")
+			var changes []string
+			changed := func(text string) { changes = append(changes, text) }
+			label := func() string { return name }
+			tt := ui.NewTester(func() {
+				theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
+				if name == "TextField" {
+					TextField(TextFieldSpec{InputKey: name, Value: value, Label: label, OnChange: changed})
+				} else {
+					TextArea(TextAreaSpec{InputKey: name, Value: value, Label: label, OnChange: changed})
+				}
+			}, 320, 180)
+			defer tt.Close()
+			if err := tt.Focus(name); err != nil {
+				t.Fatal(err)
+			}
+			tt.Type("hello")
+			tt.Key(ui.Cmd, ui.KeyZ)
+			if value.Peek() != "" || !slices.Equal(changes, []string{"hello", ""}) {
+				t.Fatalf("撤销后文本为 %q，收到变更 %q", value.Peek(), changes)
+			}
+			tt.Key(ui.Cmd|ui.Shift, ui.KeyZ)
+			if value.Peek() != "hello" || !slices.Equal(changes, []string{"hello", "", "hello"}) {
+				t.Fatalf("重做后文本为 %q，收到变更 %q", value.Peek(), changes)
+			}
+			assertCleanFormReactive(t, tt)
+		})
+	}
 }
 
 func TestTextAreaAndSelectUsePureInputSurfaceInLightMode(t *testing.T) {

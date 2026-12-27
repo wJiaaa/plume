@@ -35,7 +35,12 @@ func TestTrayFiltersHiddenSubsessionsDynamicLabelsAndWindowsCloseFallback(t *tes
 		t.Fatal("Windows 托盘创建失败时关闭窗口应直接放行，不得拦截隐藏")
 	}
 	if !shouldPreventMainWindowClose("windows", false, true) {
-		t.Fatal("Windows 托盘可用且非退出态应拦截关窗隐藏到托盘")
+		t.Fatal("Windows 已创建托盘对象且非退出态应拦截关窗隐藏到托盘")
+	}
+	for _, hasTray := range []bool{false, true} {
+		if shouldPreventMainWindowClose("windows", true, hasTray) {
+			t.Fatalf("Windows 主动退出时应放行关窗，hasTray=%v", hasTray)
+		}
 	}
 	if shouldPreventMainWindowClose("darwin", true, true) {
 		t.Fatal("应用主动退出态不应拦截关窗")

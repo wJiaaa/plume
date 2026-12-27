@@ -329,18 +329,6 @@ func projectAutocompleteMenuItems(r ui.Reader[theme.Palette], pc paneComposer, a
 	return out
 }
 
-func commandMenuItemsEqual(a, b []overlay.CommandMenuItem) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if !a[i].Equal(b[i]) {
-			return false
-		}
-	}
-	return true
-}
-
 // buildAutocompleteMenuPopoverFor 为指定窗口与窗格作用域常驻挂载极简 CommandMenu（Popover + NativeScroll 零重建），
 // 统一服务 `/`、`@`、`$` 三类补全；Hover 与 ↑/↓ 仅原地更新 activeSig，彻底杜绝滚轮弹顶与闪烁。
 func (a *view) buildAutocompleteMenuPopoverFor(win *state.WindowScope, ps *state.PaneScope, kind state.ComposerTriggerKind) {
@@ -350,7 +338,7 @@ func (a *view) buildAutocompleteMenuPopoverFor(win *state.WindowScope, ps *state
 	syncAcPointerGate(pointerGate, ac, &lastTrig, &trigInit)
 
 	_, initEmpty := acMenuMeta(locales.In(ui.Untrack(c.Locale)), ac, kind)
-	itemsSig := ui.NewSignalFunc(projectAutocompleteMenuItems(r, pc, ac, kind), commandMenuItemsEqual)
+	itemsSig := ui.NewSignalFunc(projectAutocompleteMenuItems(r, pc, ac, kind), overlay.EqualCommandMenuItems)
 	querySig, activeSig, emptySig := ui.NewSignal(ac.Trigger.Query), ui.NewSignal(ac.Active), ui.NewSignal(initEmpty)
 	ac.MenuViewH = overlay.CommandMenuMaxHeight - overlay.CommandMenuPadY*2
 

@@ -110,8 +110,8 @@ func TestSplitPaneStageWResizeUpdatesDockAndKeepsComposer(t *testing.T) {
 		if leftPlan.IsRightPlanDocked() != wantDocked {
 			t.Fatalf("[%s] left PlanCardState.IsRightPlanDocked=%v, want %v", stage, leftPlan.IsRightPlanDocked(), wantDocked)
 		}
-		if a.MainWindow().EnvCard.DockedActive != wantDocked {
-			t.Fatalf("[%s] EnvCard.DockedActive=%v, want %v", stage, a.MainWindow().EnvCard.DockedActive, wantDocked)
+		if a.MainWindow().EnvCard.PeekDockedActive() != wantDocked {
+			t.Fatalf("[%s] EnvCard.PeekDockedActive=%v, want %v", stage, a.MainWindow().EnvCard.PeekDockedActive(), wantDocked)
 		}
 		wantColW := stageW
 		if wantDocked {
@@ -205,17 +205,17 @@ func TestPopoutWindowResizeAcrossDockThresholdUpdatesDocking(t *testing.T) {
 	advanceFrames(tt, 6, 16*time.Millisecond)
 
 	popPlan := a.PlanCardStateFor(cp)
-	if !swScope.EnvCard.DockedActive || !popPlan.IsRightPlanDocked() || !cp.RightPlanHandle.Valid() {
+	if !swScope.EnvCard.PeekDockedActive() || !popPlan.IsRightPlanDocked() || !cp.RightPlanHandle.Valid() {
 		t.Fatalf("1100px 弹出窗应停靠右侧环境与计划卡：docked=%v rightPlan=%v handle=%v",
-			swScope.EnvCard.DockedActive, popPlan.IsRightPlanDocked(), cp.RightPlanHandle.Valid())
+			swScope.EnvCard.PeekDockedActive(), popPlan.IsRightPlanDocked(), cp.RightPlanHandle.Valid())
 	}
 
 	// 缩窄跨越 1000px 阈值到 900px：右侧停靠关闭，计划卡回落至底部。
 	tt.Resize(900, 760)
 	advanceFrames(tt, 6, 16*time.Millisecond)
-	if swScope.EnvCard.DockedActive || popPlan.IsRightPlanDocked() {
+	if swScope.EnvCard.PeekDockedActive() || popPlan.IsRightPlanDocked() {
 		t.Fatalf("900px 弹出窗应退出右侧停靠态：docked=%v rightPlan=%v",
-			swScope.EnvCard.DockedActive, popPlan.IsRightPlanDocked())
+			swScope.EnvCard.PeekDockedActive(), popPlan.IsRightPlanDocked())
 	}
 	if !popPlan.IsComposerPlanAlive() {
 		t.Fatal("900px 弹出窗计划卡应回落至底部输入框停靠区")
@@ -224,9 +224,9 @@ func TestPopoutWindowResizeAcrossDockThresholdUpdatesDocking(t *testing.T) {
 	// 再次拉宽跨越 1000px 到 1100px：右侧停靠重新激活。
 	tt.Resize(1100, 760)
 	advanceFrames(tt, 6, 16*time.Millisecond)
-	if !swScope.EnvCard.DockedActive || !popPlan.IsRightPlanDocked() || !cp.RightPlanHandle.Valid() {
+	if !swScope.EnvCard.PeekDockedActive() || !popPlan.IsRightPlanDocked() || !cp.RightPlanHandle.Valid() {
 		t.Fatalf("重新拉宽至 1100px 后弹出窗应恢复右侧停靠态：docked=%v rightPlan=%v handle=%v",
-			swScope.EnvCard.DockedActive, popPlan.IsRightPlanDocked(), cp.RightPlanHandle.Valid())
+			swScope.EnvCard.PeekDockedActive(), popPlan.IsRightPlanDocked(), cp.RightPlanHandle.Valid())
 	}
 	assertCleanReactive(t, tt)
 }

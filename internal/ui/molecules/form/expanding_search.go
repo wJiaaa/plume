@@ -545,6 +545,8 @@ func ExpandingSearch(spec ExpandingSearchSpec) ui.Element {
 					}
 				})
 				ui.Show(func() bool { return expandedSig.Get() && querySig.Get() != "" }, func() {
+					// 因为触屏点击清空按钮会因 querySig 置空卸载按钮、触发 MyGo liftFocus 清焦并折叠搜索框，
+					// 所以挂 KeepFocus 保持输入框焦点不断，鼠标与触屏点击清空后均维持展开与聚焦态。
 					action.IconButton(action.IconSpec{
 						Key:      clrKey,
 						Icon:     icons.Close,
@@ -563,7 +565,7 @@ func ExpandingSearch(spec ExpandingSearchSpec) ui.Element {
 								inputEl.Focus()
 							}
 						},
-					})
+					}).KeepFocus()
 				})
 			})
 		})

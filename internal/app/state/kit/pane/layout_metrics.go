@@ -81,7 +81,7 @@ func (p *ChatPane) SetComposerDockH(h float32) {
 }
 
 // EnsureComposerCardH 返回纯输入卡片本身（不含 aboveBox 内联审批/问答卡）的实时高度信号，
-// 供嵌入式子会话（!FloatingApprovalHost）计算审批/问答卡滚动上限时斩断「卡片高度 ↔ ComposerDockH」自反馈环。
+// 供嵌入式子会话（!WatchFloatingApprovalHost()）计算审批/问答卡滚动上限时斩断「卡片高度 ↔ ComposerDockH」自反馈环。
 func (p *ChatPane) EnsureComposerCardH() *ui.Signal[float32] {
 	if p == nil {
 		return nil
@@ -123,18 +123,23 @@ type ApprovalHostState struct {
 	Inline   bool
 }
 
-// EnsureApprovalHost 返回窗格审批/内联请求宿主归属的响应式信号，惰性初始化自既有布尔字段以兼容独立测试夹具。
+// EnsureApprovalHost 返回窗格审批/内联请求宿主归属的响应式信号（唯一真源，惰性初始化为零值）。
 func (p *ChatPane) EnsureApprovalHost() *ui.Signal[ApprovalHostState] {
 	if p == nil {
 		return nil
 	}
 	if p.ApprovalHostSig == nil {
-		p.ApprovalHostSig = ui.NewSignal(ApprovalHostState{
-			Floating: p.FloatingApprovalHost,
-			Inline:   p.InlineRequestHost,
-		})
+		p.ApprovalHostSig = ui.NewSignal(ApprovalHostState{})
 	}
 	return p.ApprovalHostSig
+}
+
+// PeekApprovalHost 无订阅只读获取当前窗格审批/内联请求宿主归属，供非响应式回调与测试断言使用。
+func (p *ChatPane) PeekApprovalHost() ApprovalHostState {
+	if p == nil || p.ApprovalHostSig == nil {
+		return ApprovalHostState{}
+	}
+	return p.ApprovalHostSig.Peek()
 }
 
 // InitApprovalHost 在窗格主容器首次挂载时同步落盘审批宿主初值并分配新信号，避免重挂载路径触发 OwnedWrites。
@@ -142,21 +147,17 @@ func (p *ChatPane) InitApprovalHost(floating, inline bool) {
 	if p == nil {
 		return
 	}
-	p.FloatingApprovalHost = floating
-	p.InlineRequestHost = inline
 	p.ApprovalHostSig = ui.NewSignal(ApprovalHostState{
 		Floating: floating,
 		Inline:   inline,
 	})
 }
 
-// SetApprovalHost 在舞台模式切换的 Watch 回调中原子更新审批宿主归属与兼容布尔字段。
+// SetApprovalHost 在舞台模式切换的 Watch 回调中原子更新审批宿主归属信号。
 func (p *ChatPane) SetApprovalHost(floating, inline bool) {
 	if p == nil {
 		return
 	}
-	p.FloatingApprovalHost = floating
-	p.InlineRequestHost = inline
 	sig := p.EnsureApprovalHost()
 	next := ApprovalHostState{Floating: floating, Inline: inline}
 	if sig.Peek() != next {
@@ -164,13 +165,11 @@ func (p *ChatPane) SetApprovalHost(floating, inline bool) {
 	}
 }
 
-// ResetApprovalHost 在窗格主容器卸载清理期复位审批宿主状态并释放旧信号引用。
+// ResetApprovalHost 在窗格主容器卸载清理期释放旧审批宿主信号引用。
 func (p *ChatPane) ResetApprovalHost() {
 	if p == nil {
 		return
 	}
-	p.FloatingApprovalHost = false
-	p.InlineRequestHost = false
 	p.ApprovalHostSig = nil
 }
 
@@ -386,7 +385,6 @@ func (p *ChatPane) BumpSessionEpoch() {
 // PlanCardState 维护单个 ChatPane 独占的右侧/底部计划卡互斥停靠与挂载存活态，
 // 避免双分屏共享窗口级 WindowScope.EnvCard 时一侧计划卡误抑制另一侧计划卡。
 type PlanCardState struct {
-	RightPlanDocked    bool
 	rightPlanDockedSig *ui.Signal[bool]
 	rightPlanDockedFn  func() bool
 	rightPlanDockGen   uint64
@@ -400,7 +398,7 @@ func (s *PlanCardState) RightPlanDockedSignal() *ui.Signal[bool] {
 		return nil
 	}
 	if s.rightPlanDockedSig == nil {
-		s.rightPlanDockedSig = ui.NewSignal(s.RightPlanDocked)
+		s.rightPlanDockedSig = ui.NewSignal(false)
 	}
 	return s.rightPlanDockedSig
 }
@@ -410,7 +408,6 @@ func (s *PlanCardState) InitRightPlanDocked(v bool) {
 	if s == nil {
 		return
 	}
-	s.RightPlanDocked = v
 	if s.rightPlanDockedSig == nil {
 		s.rightPlanDockedSig = ui.NewSignal(v)
 	}
@@ -435,28 +432,35 @@ func (s *PlanCardState) UnbindRightPlanDocked(gen uint64) {
 	s.SetRightPlanDocked(false)
 }
 
-// IsRightPlanDocked 响应式读取当前窗格右侧独立栏是否正在承接执行态计划卡。
+// IsRightPlanDocked 纯只读响应式读取当前窗格右侧独立栏是否正在承接执行态计划卡（零写回副作用）。
 func (s *PlanCardState) IsRightPlanDocked() bool {
 	if s == nil {
 		return false
 	}
 	if s.rightPlanDockedFn != nil {
-		v := s.rightPlanDockedFn()
-		s.RightPlanDocked = v
-		return v
+		return s.rightPlanDockedFn()
 	}
-	return s.RightPlanDockedSignal().Get()
+	return readPlanBoolSig(&s.rightPlanDockedSig)
 }
 
-// SetRightPlanDocked 同步更新当前窗格右侧计划卡停靠标志与响应式信号。
-func (s *PlanCardState) SetRightPlanDocked(v bool) {
+// PeekRightPlanDocked 非追踪只读读取当前窗格右侧独立栏是否正在承接执行态计划卡。
+func (s *PlanCardState) PeekRightPlanDocked() bool {
 	if s == nil {
-		return
+		return false
 	}
-	s.RightPlanDocked = v
-	sig := s.RightPlanDockedSignal()
-	if sig.Peek() != v {
-		sig.Set(v)
+	if s.rightPlanDockedFn != nil {
+		return ui.Untrack(s.rightPlanDockedFn)
+	}
+	if s.rightPlanDockedSig == nil {
+		return false
+	}
+	return s.rightPlanDockedSig.Peek()
+}
+
+// SetRightPlanDocked 当帧立即推送当前窗格右侧计划卡停靠信号。
+func (s *PlanCardState) SetRightPlanDocked(v bool) {
+	if s != nil {
+		setPlanBoolSig(&s.rightPlanDockedSig, v)
 	}
 }
 
@@ -469,7 +473,10 @@ func readPlanBoolSig(sig **ui.Signal[bool]) bool {
 
 func setPlanBoolSig(sig **ui.Signal[bool], v bool) {
 	if *sig == nil {
-		*sig = ui.NewSignal(v)
+		if !v {
+			return
+		}
+		*sig = ui.NewSignal(true)
 		return
 	}
 	if (*sig).Peek() != v {

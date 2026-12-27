@@ -219,14 +219,37 @@ func IconButton(spec IconSpec) ui.Element {
 			}
 		},
 	})
-	if spec.OnRightClick != nil {
-		btn.OnPointer(func(ev ui.PointerEvent) {
-			if ev.Kind == ui.PointerPress && ev.Button == 1 && !ui.Untrack(readDisabled) {
-				spec.OnRightClick(btn)
-			}
-		})
-	}
+	bindIconButtonRightClick(btn, readDisabled, spec.OnRightClick)
 	return btn
+}
+
+func bindIconButtonRightClick(btn ui.Element, readDisabled func() bool, onRightClick func(ui.Element)) {
+	if onRightClick == nil {
+		return
+	}
+	c := ui.Current()
+	// 因为原生 ContextMenu 通道会在右键按下时触发 MyGo 静音 Tooltip（#4554）并截断向祖先菜单冒泡，
+	// 所以走 OnMenuPress + 空 ContextMenu，并延后至 c.Post 避免在菜单 Watch 计算期写入信号；
+	// atoms 层严禁反向依赖 molecules/overlay。
+	btn.OnMenuPress(func(ui.Point) {}).ContextMenu(func(*ui.Menu) {
+		if ui.Untrack(readDisabled) {
+			return
+		}
+		if c != nil {
+			c.Post(func() {
+				if btn.Valid() && !ui.Untrack(readDisabled) {
+					onRightClick(btn)
+				}
+			})
+			return
+		}
+		ui.Untrack(func() struct{} {
+			if btn.Valid() && !readDisabled() {
+				onRightClick(btn)
+			}
+			return struct{}{}
+		})
+	})
 }
 
 func renderIconButtonBadge(r ui.Reader[theme.Palette], badgeFn func() int, readDisabled func() bool) {

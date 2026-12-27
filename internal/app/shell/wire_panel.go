@@ -146,5 +146,4 @@ func (a *app) wirePlanPanelCallbacks(h *panelplan.Host, openPreview func(string)
 	h.OnKeepPlanning = func() { turnhost.TriggerPlanDecision(s, &a.turnHost, panelplan.ResolveSessionID(s, h), false) }
 	h.OnApprovePlan = func() { turnhost.TriggerPlanDecision(s, &a.turnHost, panelplan.ResolveSessionID(s, h), true) }
 	h.OnOpenTask = a.collab.OpenSubagentTask
-	h.OnOpenSubagent = func(id string) { a.collab.OpenSubagentTask(panelplan.ResolveSessionID(s, h), id) }
 }

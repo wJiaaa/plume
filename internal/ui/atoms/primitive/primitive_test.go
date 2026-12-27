@@ -117,6 +117,80 @@ func TestClickableBoxFiveStatesTooltipSuppressionAndZeroRebuild(t *testing.T) {
 	assertCleanDiagnostics(t, tt)
 }
 
+func TestClickableBoxHostHoverOrderAndTooltipAfterRemount(t *testing.T) {
+	mounted := ui.NewSignal(false)
+	var button ui.Element
+	var hostCalls, changes, callerCalls int
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
+		ui.Show(mounted, func() {
+			var hovered func() bool
+			button = ClickableBox(ClickableBoxSpec{
+				Width:                96,
+				Height:               32,
+				Label:                func() string { return "查看详情" },
+				TooltipFallbackLabel: true,
+				HostElement: func() ui.Element {
+					return ui.ButtonBase().OnHover(func(in bool) {
+						hostCalls++
+						if ui.Untrack(hovered) == in {
+							t.Errorf("宿主回调应先于子项悬停状态更新，in=%v", in)
+						}
+					})
+				},
+				Children: func(st InteractiveState) {
+					hovered = st.Hovered
+					ui.Watch(hovered, func(in, prev bool) {
+						if in != prev {
+							changes++
+						}
+					})
+				},
+				OnHover: func(in bool) {
+					callerCalls++
+					if ui.Untrack(hovered) != in {
+						t.Errorf("调用方回调应读到最新子项悬停状态，in=%v", in)
+					}
+				},
+			})
+		})
+	}, 240, 120)
+	defer tt.Close()
+
+	assertCalls := func(want int) {
+		t.Helper()
+		if hostCalls != want || changes != want || callerCalls != want {
+			t.Fatalf("进入和离开应各触发一次，宿主=%d 子项=%d 调用方=%d，期望各 %d 次", hostCalls, changes, callerCalls, want)
+		}
+	}
+	for i := range 2 {
+		mounted.Set(true)
+		tt.Frame()
+		tt.MoveTo(button.Bounds().Center())
+		tt.Advance(800 * time.Millisecond)
+		if _, ok := tt.AccessByRole(ui.RoleTooltip, "查看详情"); !ok {
+			t.Fatalf("悬停应显示回退到 Label 的 Tooltip，得到 %v", tt.AccessAll())
+		}
+		assertCalls(2*i + 1)
+		tt.MoveTo(ui.Point{X: 220, Y: 100})
+		tt.Frame()
+		if _, ok := tt.AccessByRole(ui.RoleTooltip, ""); ok {
+			t.Fatal("移出应关闭 Tooltip")
+		}
+		tt.Key(0, ui.KeyTab)
+		if _, ok := tt.AccessByRole(ui.RoleTooltip, "查看详情"); !ok || !button.Focused() {
+			t.Fatal("键盘聚焦应显示同一 Tooltip")
+		}
+		mounted.Set(false)
+		tt.Frame()
+		if _, ok := tt.AccessByRole(ui.RoleTooltip, ""); ok || button.Valid() {
+			t.Fatal("卸载按钮应同时移除 Tooltip")
+		}
+		assertCalls(2*i + 2)
+	}
+	assertCleanDiagnostics(t, tt)
+}
+
 func TestFitSingleLineEllipsisBoundaries(t *testing.T) {
 	measure := func(str string) float32 {
 		return float32(len([]rune(str))) * 10
@@ -403,4 +477,93 @@ func TestClickableBoxUnifiedThemeFocusRingAndDisableOption(t *testing.T) {
 		t.Fatal("DisableFocusRing=true 时键盘聚焦不应绘制焦点环")
 	}
 	assertCleanDiagnostics(t, tt)
+}
+
+// TestShaderFillMaskedGlyphCPURenderCleanBounds 在无头 CPU 光栅化路径下验证 Shader.Fill 遮罩字形的
+// 绘制覆盖与行间空白带洁净度；GPU 顶点着色器 kind=2 外扩修复由 scripts/build/test_mygo_locale.py 补丁实效测试守护。
+func TestShaderFillMaskedGlyphCPURenderCleanBounds(t *testing.T) {
+	bg := s.RGB(20, 22, 28)
+	baseCol := s.RGB(60, 210, 255)
+	litCol := s.RGB(255, 240, 120)
+	lines := []string{
+		"██████ ▓▓▓▓▓▓ MMMMMM",
+		"正在核验遮罩字形边界 Agjpqy",
+		"ShaderFill 0123456789 国回图",
+	}
+	lineYs := []float32{24, 72, 120}
+	textStyle := s.FontSize(16)
+
+	for _, scale := range []float32{1, 2} {
+		var boxes [3]ui.Rect
+		tt := ui.NewTester(func() {
+			vals := GlideShader.NewValues()
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(bg)).Draw(func(p *ui.Painter, _ ui.Rect) {
+				for i, line := range lines {
+					layout := p.ShapeText(line, textStyle, 0)
+					box := ui.Rect{X: 24, Y: lineYs[i], W: max(layout.Width, 1), H: max(layout.Height, 1)}
+					boxes[i] = box
+					vals.Color(safeGlideBaseVar, baseCol).Color(safeGlideLitVar, litCol).
+						Float(safeGlidePhase, 0).Float(safeGlideSpanW, box.W)
+					GlideShader.Fill(p, box, shader.Options{Values: vals}, func() {
+						p.Text(layout, box.X, box.Y, baseCol)
+					})
+				}
+			})
+		}, 340, 168)
+		tt.SetScale(scale)
+		tt.Frame()
+
+		img := tt.Image()
+		b := img.Bounds()
+		isBg := func(x, y int) bool {
+			c := img.RGBAAt(x, y)
+			return c.R == bg.R && c.G == bg.G && c.B == bg.B
+		}
+
+		// 1. 每一行遮罩字形区域内必须真实绘制出着色器填充像素。
+		for i, box := range boxes {
+			inkCount := 0
+			x0 := max(b.Min.X, int(math.Floor(float64(box.X*scale))))
+			x1 := min(b.Max.X, int(math.Ceil(float64((box.X+box.W)*scale))))
+			y0 := max(b.Min.Y, int(math.Floor(float64(box.Y*scale))))
+			y1 := min(b.Max.Y, int(math.Ceil(float64((box.Y+box.H)*scale))))
+			for y := y0; y < y1; y++ {
+				for x := x0; x < x1; x++ {
+					if !isBg(x, y) {
+						inkCount++
+					}
+				}
+			}
+			if inkCount == 0 {
+				t.Fatalf("scale=%.0f 第 %d 行 Shader.Fill 未绘制任何字形像素: box=%+v", scale, i, box)
+			}
+		}
+
+		// 2. 行间空白带与外围留白带严禁出现图集邻行渗色残留噪点。
+		pad := float32(3)
+		checkCleanBand := func(name string, x0, y0, x1, y1 int) {
+			t.Helper()
+			x0, x1 = max(b.Min.X, x0), min(b.Max.X, x1)
+			y0, y1 = max(b.Min.Y, y0), min(b.Max.Y, y1)
+			for y := y0; y < y1; y++ {
+				for x := x0; x < x1; x++ {
+					if !isBg(x, y) {
+						t.Fatalf("scale=%.0f 区域 %s 坐标 (%d,%d) 检测到图集渗色噪点: got=%v want=%v",
+							scale, name, x, y, img.RGBAAt(x, y), bg)
+					}
+				}
+			}
+		}
+		pxFloor := func(v float32) int { return int(math.Floor(float64(v * scale))) }
+		pxCeil := func(v float32) int { return int(math.Ceil(float64(v * scale))) }
+
+		checkCleanBand("top-margin", 0, 0, b.Max.X, pxFloor(boxes[0].Y-pad))
+		checkCleanBand("gap-0-1", 0, pxCeil(boxes[0].Y+boxes[0].H+pad), b.Max.X, pxFloor(boxes[1].Y-pad))
+		checkCleanBand("gap-1-2", 0, pxCeil(boxes[1].Y+boxes[1].H+pad), b.Max.X, pxFloor(boxes[2].Y-pad))
+		checkCleanBand("bottom-margin", 0, pxCeil(boxes[2].Y+boxes[2].H+pad), b.Max.X, b.Max.Y)
+		checkCleanBand("left-margin", 0, 0, pxFloor(boxes[0].X-pad), b.Max.Y)
+
+		assertCleanDiagnostics(t, tt)
+		tt.Close()
+	}
 }

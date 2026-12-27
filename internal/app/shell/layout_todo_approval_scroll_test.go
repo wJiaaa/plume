@@ -400,7 +400,7 @@ func TestChatFullCanvasScrollZoneAndPanelAddStartTab(t *testing.T) {
 		t.Fatalf("点击环境开关失败: %v", err)
 	}
 	h.settle()
-	if !h.app.MainWindow().EnvCard.DockedActive {
+	if !h.app.MainWindow().EnvCard.PeekDockedActive() {
 		t.Fatal("宽屏下环境卡片应进入右侧并排叠层态")
 	}
 

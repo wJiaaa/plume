@@ -201,23 +201,9 @@ func quickActionEqual(a, b *QuickAction) bool {
 	return a.ID == b.ID && a.Label == b.Label && a.Tooltip == b.Tooltip && a.Icon == b.Icon && a.Tone == b.Tone
 }
 
-func agentItemEqual(a, b AgentItem) bool {
-	return a.ID == b.ID &&
-		a.Title == b.Title &&
-		a.Role == b.Role &&
-		a.Variant == b.Variant &&
-		a.Avatar == b.Avatar &&
-		a.MascotState == b.MascotState &&
-		a.State == b.State &&
-		a.Activity == b.Activity &&
-		a.ActivityKind == b.ActivityKind &&
-		a.StatusBadge == b.StatusBadge &&
-		a.Elapsed == b.Elapsed &&
-		a.CallsText == b.CallsText &&
-		a.CanStop == b.CanStop &&
-		a.Stopping == b.Stopping &&
-		a.Selected == b.Selected &&
-		a.NeedsInput == b.NeedsInput
+// Equal 按全字段比对两项 AgentItem 快照是否等值，供 MyGo ui.ForStore / Store 走零反射快路径。
+func (a AgentItem) Equal(b AgentItem) bool {
+	return a == b
 }
 
 func snapshotEqual(a, b Snapshot) bool {
@@ -236,7 +222,7 @@ func snapshotEqual(a, b Snapshot) bool {
 		return false
 	}
 	for i := range a.Items {
-		if !agentItemEqual(a.Items[i], b.Items[i]) {
+		if !a.Items[i].Equal(b.Items[i]) {
 			return false
 		}
 	}

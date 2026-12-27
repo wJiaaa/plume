@@ -233,7 +233,7 @@ func TestChatQuestionNavLeftHoverPreviewAndJump(t *testing.T) {
 	if !ok {
 		t.Fatalf("找不到左侧问题导航，画面上是 %q", h.tester.Texts())
 	}
-	chatLeft := kit.RailWidth + kit.SidebarDefaultWidth
+	chatLeft := kit.SidebarDefaultWidth
 	if navRect.X < chatLeft || navRect.X > chatLeft+40 {
 		t.Fatalf("问题导航应贴在会话列左侧而不是右侧：nav=%v chatLeft=%.1f", navRect, chatLeft)
 	}

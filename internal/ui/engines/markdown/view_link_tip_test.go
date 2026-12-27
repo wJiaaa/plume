@@ -108,10 +108,10 @@ func TestLinkTooltipDefaultsBelowAndAvoidsFileActionBar(t *testing.T) {
 	t.Run("wrapped plain web link aligns tooltip to hovered second line fragment", func(t *testing.T) {
 		tt := ui.NewTester(func() {
 			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(50, 20)).Children(func() {
-				View("Prefix text pushing link to wrap across lines: [very-long-wrapped-guide-link-name](https://go.dev/doc)", nil)
+				View(wrappedLinkText, nil)
 			})
 		}, 380, 220)
-		link, ok := tt.AccessByRole(ui.RoleLink, "very-long-wrapped-guide-link-name")
+		link, ok := tt.AccessByRole(ui.RoleLink, wrappedLinkLabel)
 		if !ok {
 			t.Fatal("wrapped web link not found")
 		}
@@ -137,4 +137,186 @@ func TestLinkTooltipDefaultsBelowAndAvoidsFileActionBar(t *testing.T) {
 		}
 		assertCleanTester(t, tt)
 	})
+
+	t.Run("wrapped link tooltip stays pinned at open pointer and leaves outer OnPointerMove unblocked", func(t *testing.T) {
+		outerMoves := 0
+		tt := ui.NewTester(func() {
+			wrap := ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(50, 20))
+			wrap.OnPointerMove(func(_, _ float32) { outerMoves++ })
+			wrap.Children(func() {
+				View(wrappedLinkText, nil)
+			})
+		}, 380, 220)
+		defer tt.Close()
+
+		link, ok := tt.AccessByRole(ui.RoleLink, wrappedLinkLabel)
+		if !ok || link.Bounds.H < 30 {
+			t.Fatalf("expected wrapped web link, ok=%v bounds=%+v", ok, link.Bounds)
+		}
+		hoverX := link.Bounds.X + 20
+		hoverY := link.Bounds.Y + link.Bounds.H*0.75
+		tt.MoveTo(ui.Point{X: hoverX, Y: hoverY})
+		for range 8 {
+			tt.Advance(100 * time.Millisecond)
+			tt.Frame()
+		}
+		tipBefore, ok := tt.AccessByRole(ui.RoleTooltip, "")
+		if !ok {
+			t.Fatalf("wrapped link tooltip not shown; texts=%q", tt.Texts())
+		}
+
+		// 提示展示期间继续在链接上移动鼠标：提示保持静止不漂移，且外层容器持续收到指针移动事件。
+		outerMoves = 0
+		tt.MoveTo(ui.Point{X: hoverX + 40, Y: hoverY})
+		tt.Frame()
+		tipAfter, ok := tt.AccessByRole(ui.RoleTooltip, "")
+		if !ok {
+			t.Fatal("tooltip disappeared while moving within wrapped link")
+		}
+		if tipAfter.Bounds != tipBefore.Bounds {
+			t.Fatalf("wrapped link tooltip moved while reading: before=%+v after=%+v", tipBefore.Bounds, tipAfter.Bounds)
+		}
+		if outerMoves == 0 {
+			t.Fatalf("wrapped link tooltip probe blocked outer OnPointerMove")
+		}
+		assertCleanTester(t, tt)
+	})
+}
+
+const wrappedLinkLabel = "very-long-wrapped-guide-link-name"
+const wrappedLinkText = "Prefix text pushing link to wrap across lines: [" + wrappedLinkLabel + "](https://go.dev/doc)"
+
+func TestLinkPointerAfterReflow(t *testing.T) {
+	moves := 0
+	source := ui.NewSignal(wrappedLinkText)
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(50, 20)).
+			OnPointerMove(func(_, _ float32) { moves++ }).Children(func() { View(source, nil) })
+	}, 380, 220)
+	defer tt.Close()
+	for i := range 3 {
+		tt.Resize(380, 220)
+		link, ok := tt.AccessByRole(ui.RoleLink, wrappedLinkLabel)
+		if !ok || link.Bounds.H < 30 {
+			t.Fatalf("第 %d 次未折行 %+v", i+1, link.Bounds)
+		}
+		point := ui.Point{X: link.Bounds.X + 20, Y: link.Bounds.Y + link.Bounds.H*0.75}
+		tt.MoveTo(point)
+		tt.Advance(time.Second)
+		tip, ok := tt.AccessByRole(ui.RoleTooltip, "")
+		if !ok || tip.Bounds.Y < link.Bounds.Y+link.Bounds.H || tip.Bounds.X > point.X+20 {
+			t.Fatalf("第 %d 次提示未对齐到第二行，链接 %+v，提示 %+v", i+1, link.Bounds, tip.Bounds)
+		}
+		tt.MoveTo(ui.Point{})
+		tt.Resize(1000, 220)
+		link, ok = tt.AccessByRole(ui.RoleLink, wrappedLinkLabel)
+		if !ok || link.Bounds.H >= 30 {
+			t.Fatalf("第 %d 次未恢复单行 %+v", i+1, link.Bounds)
+		}
+		moves = 0
+		tt.MoveTo(link.Bounds.Center())
+		if moves == 0 {
+			t.Fatalf("第 %d 次恢复单行后父层未收到指针移动", i+1)
+		}
+		tt.MoveTo(ui.Point{})
+		if i == 1 {
+			source.Set("Plain text")
+			tt.Frame()
+			source.Set(wrappedLinkText)
+			tt.Frame()
+		}
+	}
+	assertCleanTester(t, tt)
+}
+
+func TestWrappedLinkFocusAndSelection(t *testing.T) {
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(50, 20)).Children(func() {
+			View(wrappedLinkText, nil)
+		})
+	}, 380, 220)
+	defer tt.Close()
+	link, ok := tt.AccessByRole(ui.RoleLink, wrappedLinkLabel)
+	if !ok || link.Bounds.H < 30 {
+		t.Fatal("未找到折行链接")
+	}
+	point := ui.Point{X: link.Bounds.X + 20, Y: link.Bounds.Y + link.Bounds.H*0.75}
+	tt.MoveTo(point)
+	tt.Key(0, ui.KeyTab)
+	tt.Advance(time.Second)
+	tt.Frame()
+	tip, ok := tt.AccessByRole(ui.RoleTooltip, "")
+	if !ok || tip.Bounds.Y >= link.Bounds.Y+link.Bounds.H {
+		t.Fatalf("键盘聚焦时提示应对齐到第一行，链接 %+v，提示 %+v", link.Bounds, tip.Bounds)
+	}
+	tt.Key(0, ui.KeyEnter)
+	if urls := tt.OpenedURLs(); len(urls) != 1 || urls[0] != "https://go.dev/doc" {
+		t.Fatalf("键盘打开链接 %q", urls)
+	}
+	tt.Drag(point, ui.Point{X: point.X + 90, Y: point.Y})
+	tt.Command("copy")
+	if tt.Clipboard() == "" || len(tt.OpenedURLs()) != 1 {
+		t.Fatalf("从链接拖选后复制到 %q，打开链接 %q", tt.Clipboard(), tt.OpenedURLs())
+	}
+	assertCleanTester(t, tt)
+}
+
+func TestWrappedLinkPreservesParentClick(t *testing.T) {
+	clicked := 0
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(50, 20)).
+			OnClick(func() { clicked++ }).Children(func() { View(wrappedLinkText, &Options{ShareSelection: true}) })
+	}, 380, 220)
+	defer tt.Close()
+	link, ok := tt.AccessByRole(ui.RoleLink, wrappedLinkLabel)
+	if !ok || link.Bounds.H < 30 {
+		t.Fatal("未找到折行链接")
+	}
+	tt.ClickAt(ui.Point{X: link.Bounds.X + 20, Y: link.Bounds.Y + link.Bounds.H*0.25})
+	if clicked != 1 || len(tt.OpenedURLs()) != 0 {
+		t.Fatalf("无选区的正文点击应到达父层，点击 %d 次，打开链接 %q", clicked, tt.OpenedURLs())
+	}
+	tt.ClickAt(ui.Point{X: link.Bounds.X + 20, Y: link.Bounds.Y + link.Bounds.H*0.75})
+	if clicked != 1 || len(tt.OpenedURLs()) != 1 {
+		t.Fatalf("链接应只打开一次，父层点击 %d 次，打开链接 %q", clicked, tt.OpenedURLs())
+	}
+	assertCleanTester(t, tt)
+}
+
+func TestWrappedLinkTooltipAfterScroll(t *testing.T) {
+	tt := ui.NewTester(func() {
+		ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(50, 20), style.Height(600)).Children(func() {
+				View(wrappedLinkText, nil)
+			})
+		})
+	}, 380, 220)
+	defer tt.Close()
+	link, ok := tt.AccessByRole(ui.RoleLink, wrappedLinkLabel)
+	if !ok || link.Bounds.H < 30 {
+		t.Fatal("未找到折行链接")
+	}
+	point := ui.Point{X: link.Bounds.X + 20, Y: link.Bounds.Y + link.Bounds.H*0.75}
+	tt.MoveTo(point)
+	tt.Advance(time.Second)
+	if _, ok := tt.AccessByRole(ui.RoleTooltip, ""); !ok {
+		t.Fatal("滚动前未显示提示")
+	}
+	tt.Scroll(point, 0, 25)
+	tt.Advance(time.Second)
+	if _, ok := tt.AccessByRole(ui.RoleTooltip, ""); ok {
+		t.Fatal("滚动后旧提示仍可见")
+	}
+	moved, ok := tt.AccessByRole(ui.RoleLink, wrappedLinkLabel)
+	if !ok || moved.Bounds.Y >= link.Bounds.Y {
+		t.Fatalf("滚动后链接未上移 %+v", moved.Bounds)
+	}
+	point.Y = moved.Bounds.Y + moved.Bounds.H*0.75
+	tt.MoveTo(point)
+	tt.Advance(time.Second)
+	tip, ok := tt.AccessByRole(ui.RoleTooltip, "")
+	if !ok || tip.Bounds.Y < moved.Bounds.Y+moved.Bounds.H || tip.Bounds.Y >= link.Bounds.Y+link.Bounds.H {
+		t.Fatalf("滚动后未对齐到新位置，链接 %+v，提示 %+v", moved.Bounds, tip.Bounds)
+	}
+	assertCleanTester(t, tt)
 }

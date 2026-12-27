@@ -117,8 +117,8 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 
 	envSt := &h.app.MainWindow().EnvCard
 	laneW := envSt.DockLaneWidth()
-	if envSt.RightPlanDocked {
-		t.Fatalf("初始面板打开（窄舞台）时 RightPlanDocked 应为 false")
+	if envSt.PeekRightPlanDocked() {
+		t.Fatalf("初始面板打开（窄舞台）时 PeekRightPlanDocked 应为 false")
 	}
 	saveShellAudit := func(name string) {
 		dir := strings.TrimSpace(os.Getenv("PLUME_VISUAL_AUDIT_DIR"))
@@ -177,11 +177,11 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 				}
 			}
 			t.Fatalf("关面板第 %d 帧出现双计划卡重影：visiblePlanCards=%d ho=%+v envDocked=%v rightPlanDocked=%v compAlive=%v rightAlive=%v hits=%q",
-				step, cards, ho, envSt.DockedActive, envSt.RightPlanDocked, envSt.IsComposerPlanAlive(), envSt.IsRightPlanAlive(), hits)
+				step, cards, ho, envSt.PeekDockedActive(), envSt.PeekRightPlanDocked(), envSt.IsComposerPlanAlive(), envSt.IsRightPlanAlive(), hits)
 		}
 	}
-	if !envSt.RightPlanDocked || !envSt.DockedActive {
-		t.Fatalf("关面板落定后 RightPlanDocked 与 DockedActive 均应为 true（rightPlan=%v docked=%v）", envSt.RightPlanDocked, envSt.DockedActive)
+	if !envSt.PeekRightPlanDocked() || !envSt.PeekDockedActive() {
+		t.Fatalf("关面板落定后 PeekRightPlanDocked 与 PeekDockedActive 均应为 true（rightPlan=%v docked=%v）", envSt.PeekRightPlanDocked(), envSt.PeekDockedActive())
 	}
 	if os.Getenv("PLUME_VISUAL_AUDIT_DIR") != "" && !midSaved {
 		t.Fatalf("关闭右侧面板未捕获到真实过渡中间帧（120 < curPanelW < 380），可能动效被意外跳过")
@@ -223,8 +223,8 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 			t.Fatalf("开面板第 %d 帧出现双计划卡重影：visiblePlanCards=%d", step, cards)
 		}
 	}
-	if envSt.RightPlanDocked {
-		t.Fatalf("开面板落定后 RightPlanDocked 应归为 false")
+	if envSt.PeekRightPlanDocked() {
+		t.Fatalf("开面板落定后 PeekRightPlanDocked 应归为 false")
 	}
 	if cards := countVisiblePlanCards(h, stepMarker); cards != 1 {
 		t.Fatalf("开面板落定后应稳定渲染 1 张底部计划卡，实际 %d", cards)

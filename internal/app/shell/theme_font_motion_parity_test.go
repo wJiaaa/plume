@@ -50,7 +50,7 @@ func TestShellFontSyncAccentAndZeroRebuildAcrossTransitions(t *testing.T) {
 	}
 
 	// 2. 190ms 浅→深过渡中帧 + 64ms 折返 + 落定 + 失焦 + 强调色切换 + 减弱动效瞬切，全程 0 重建。
-	chatX, chatY := int(kit.RailWidth+kit.SidebarDefaultWidth)+60, 140
+	chatX, chatY := int(kit.SidebarDefaultWidth)+60, 140
 	lightPx := h.tester.Image().RGBAAt(chatX, chatY)
 
 	appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, mygo.ThemeDark)

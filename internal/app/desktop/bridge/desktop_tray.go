@@ -1,7 +1,8 @@
-// desktop_tray.go 负责系统托盘图标初始化、左键显隐切换与动态「最近会话」托盘菜单构建。
+// desktop_tray.go 负责系统托盘图标初始化、动态「最近会话」托盘菜单构建与菜单项驱动的主窗显隐切换（已挂 Menu 的托盘不注册 OnClick）。
 package bridge
 
 import (
+	"log"
 	"runtime"
 	"sort"
 	"strings"
@@ -75,6 +76,7 @@ func (b *DesktopBridge) setupTray(showMain func()) {
 		Menu:           b.buildTrayMenu(showMain),
 	})
 	if err != nil {
+		log.Printf("plume: 创建系统托盘失败（%T）", err)
 		return
 	}
 	b.tray = tray

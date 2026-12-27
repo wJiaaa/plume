@@ -1,6 +1,6 @@
 // theme_transitions_ast.go.tmpl 是 Plume 全仓基于 Go AST 的主题切换同步性与过渡封装门禁工具源码。
 // 由 scripts/ci/check-theme-transitions.sh 经 scripts/ci/lib/run_ast_checker.sh 编译执行，
-// 替代旧版 Python 单行正则 check_theme_transitions.py，精确对齐 MyGo beta.16 的 ui.Animate 与 ui.AnimateColorTo 语义。
+// 替代旧版 Python 单行正则 check_theme_transitions.py，精确对齐 MyGo v1.0.0-beta.17 的 ui.Animate 与 ui.AnimateColorTo 语义。
 //
 // 扫描范围：仓库根 *.go + internal/app/** + internal/ui/** 的手写生产 .go 文件（排除 internal/ui/tokens/theme/**、*_test.go 与生成文件）。
 //
@@ -346,7 +346,7 @@ func checkFile(root, full string) (skippedGen bool, out []violation, err error) 
 				}
 			}
 
-			// T1b: 检查 MyGo beta.16 ui.Animate(...)
+			// T1b: 检查 MyGo v1.0.0-beta.17 ui.Animate(...)
 			if !inMotionPkg && isUIIdent(fun, "Animate", imp) && len(x.Args) == 1 {
 				if isMarkdownInlineView && isMarkdownLinkTransitionExpr(x.Args[0]) {
 					// view_inline.go 在未绑定 theme 的独立渲染分支仅允许透传调用方提供的 st.o.LinkTransition。
@@ -355,7 +355,7 @@ func checkFile(root, full string) (skippedGen bool, out []violation, err error) 
 				}
 			}
 
-			// T3b: 检查 MyGo beta.16 裸 ui.AnimateColorTo(...) 与同源 ui.NewAnimatedColor(...)
+			// T3b: 检查 MyGo v1.0.0-beta.17 裸 ui.AnimateColorTo(...) 与同源 ui.NewAnimatedColor(...)
 			if isUIIdent(fun, "AnimateColorTo", imp) || isUIIdent(fun, "NewAnimatedColor", imp) {
 				add(x.Pos(), "T3 禁止裸调 ui.AnimateColorTo / ui.NewAnimatedColor(...)（换肤渐变期易产生颜色滞后），请统一改用 theme.AnimateColorTo(pal, ...) 或响应式 theme.ColorOf / s.Palette.*")
 			}

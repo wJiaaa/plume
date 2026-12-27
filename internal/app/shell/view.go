@@ -369,7 +369,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 				PanelOpen:     cur.panelOpen,
 				Active:        cur.handoverOn,
 			}
-			prevDocked, prevOverlay := mainWin.EnvCard.DockedActive, mainWin.EnvCard.OverlayOpen
+			prevDocked, prevOverlay := mainWin.EnvCard.PeekDockedActive(), mainWin.EnvCard.OverlayOpen
 			if firstGeomSync {
 				if p := a.Composer.Panes.Primary; p != nil {
 					p.StageW = cur.stageW
@@ -395,7 +395,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 				}
 				mainWin.EnvCard.SyncStageWidth(judgeW)
 			}
-			if mainWin.EnvCard.DockedActive != prevDocked || mainWin.EnvCard.OverlayOpen != prevOverlay {
+			if mainWin.EnvCard.PeekDockedActive() != prevDocked || mainWin.EnvCard.OverlayOpen != prevOverlay {
 				c.Post(mainWin.EnvCard.Touch)
 			}
 		}

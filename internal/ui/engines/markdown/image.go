@@ -1,12 +1,9 @@
-// image.go 负责 Markdown 图片的安全源读取、异步去重缓存（LRU 淘汰 + 信号通知）与块级/行内图片渲染。
+// image.go 负责 Markdown 图片的文件加载器工厂、视图订阅绑定与块级/行内图片渲染。
 package markdown
 
 import (
-	"cmp"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -15,166 +12,10 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// ImageState 是图片源在异步缓存中的状态。
-type ImageState uint8
-
-const (
-	ImageUnavailable ImageState = iota
-	ImageLoading
-	ImageReady
-	ImageFailed
-)
-
-// ImageInfo 是图片渲染回调需要的只读信息（Source 仅在 ImageReady 时有效）。
-type ImageInfo struct {
-	URL, Alt, Title string
-	Source          ui.ImageSource
-	State           ImageState
-	Err             error
-}
-
-type imageEntry struct {
-	mu       sync.Mutex
-	src      ui.ImageSource
-	err      error
-	done     bool
-	bytes    atomic.Int64
-	lastUsed atomic.Int64
-}
-
 type imageRef struct {
 	dest, alt, title string
 	pending          bool
-}
-
-const (
-	maxMarkdownImageBytes       = 20 << 20
-	maxMarkdownImageSide        = 1600
-	maxMarkdownImageDim         = 16384
-	maxMarkdownImagePixels      = 100_000_000
-	maxCachedMarkdownImages     = 256
-	maxCachedMarkdownImageBytes = 192 << 20
-	markdownImageWorkers        = 4
-)
-
-var markdownImageSem = make(chan struct{}, markdownImageWorkers)
-
-// ImageCache 承载 Markdown 视图的异步解码图片 LRU 缓存、远程图片开关状态与变更订阅表。
-// 内部包含 sync.Map、atomic 与 sync.Mutex 同步原语，仅可按指针共享，严禁值拷贝。
-type ImageCache struct {
-	allowRemote   atomic.Bool
-	images        sync.Map // ImageScope + URL → *imageEntry
-	imageCount    atomic.Int32
-	imageBytes    atomic.Int64
-	imageClock    atomic.Int64
-	imageRevision atomic.Uint64
-	imgSubsMu     sync.Mutex
-	imgSubs       map[*viewState]func()
-}
-
-// Clear 清空已缓存的解码图片条目，释放内存并唤醒关联视图重新加载。
-func (ic *ImageCache) Clear() {
-	if ic == nil {
-		return
-	}
-	ic.images.Clear()
-	ic.imageCount.Store(0)
-	ic.imageBytes.Store(0)
-	ic.imageRevision.Add(1)
-	ic.notifyImageChange()
-}
-
-// SetAllowRemote 控制是否在文档预览场景自动拉取 HTTPS 远程图片（默认关闭）。
-func (ic *ImageCache) SetAllowRemote(allow bool) {
-	if ic == nil || ic.allowRemote.Swap(allow) == allow {
-		return
-	}
-	ic.imageRevision.Add(1)
-	ic.notifyImageChange()
-}
-
-// AllowsRemote 报告是否允许在文档预览模式安全拉取 HTTPS 远程图片。
-func (ic *ImageCache) AllowsRemote() bool {
-	return ic != nil && ic.allowRemote.Load()
-}
-
-// Revision 返回当前图片缓存的就绪版本号（原子读取，支持跨协程观测）。
-func (ic *ImageCache) Revision() uint64 {
-	if ic == nil {
-		return 0
-	}
-	return ic.imageRevision.Load()
-}
-
-func (ic *ImageCache) subscribeImageChange(st *viewState, fn func()) func() {
-	if ic == nil {
-		return func() {}
-	}
-	ic.imgSubsMu.Lock()
-	if ic.imgSubs == nil {
-		ic.imgSubs = map[*viewState]func(){}
-	}
-	ic.imgSubs[st] = fn
-	ic.imgSubsMu.Unlock()
-	return func() {
-		ic.imgSubsMu.Lock()
-		delete(ic.imgSubs, st)
-		ic.imgSubsMu.Unlock()
-	}
-}
-
-func (ic *ImageCache) notifyImageChange() {
-	ic.imgSubsMu.Lock()
-	if len(ic.imgSubs) == 0 {
-		ic.imgSubsMu.Unlock()
-		return
-	}
-	fns := make([]func(), 0, len(ic.imgSubs))
-	for _, fn := range ic.imgSubs {
-		fns = append(fns, fn)
-	}
-	ic.imgSubsMu.Unlock()
-	for _, fn := range fns {
-		fn()
-	}
-}
-
-// ClearImages 清空已缓存的解码图片条目，释放内存并唤醒关联视图重新加载。
-func (o *Options) ClearImages() {
-	if o == nil || o.Images == nil {
-		return
-	}
-	o.Images.Clear()
-}
-
-// SetAllowRemoteImages 控制是否在文档预览场景自动拉取 HTTPS 远程图片（默认关闭）。
-func (o *Options) SetAllowRemoteImages(allow bool) {
-	if o == nil {
-		return
-	}
-	if o.Images == nil {
-		if !allow {
-			return
-		}
-		o.Images = &ImageCache{}
-	}
-	o.Images.SetAllowRemote(allow)
-}
-
-// AllowsRemoteImages 报告是否允许在文档预览模式安全拉取 HTTPS 远程图片。
-func (o *Options) AllowsRemoteImages() bool {
-	if o == nil || o.Images == nil {
-		return false
-	}
-	return o.Images.AllowsRemote()
-}
-
-// ImageRevision 返回当前 Options 的图片就绪缓存版本号。
-func (o *Options) ImageRevision() uint64 {
-	if o == nil || o.Images == nil {
-		return 0
-	}
-	return o.Images.Revision()
+	generation       uint64
 }
 
 func imageLoaderFromPath(resolveFn func(string) (string, error)) func(string) (ui.ImageSource, error) {
@@ -199,10 +40,15 @@ func LocalFileImages(dir string, validate func(path string) error) func(url stri
 
 func (st *viewState) syncImages(r *blockRow, j int) {
 	in := st.doc.Inlines(j)
+	// 显式清空才更换 ui.For 的图片键，普通 LRU 淘汰保留已显示的图片，避免相互驱逐重载。
+	generation := st.o.Images.generation.Load()
 	var refs []imageRef
 	for k := 0; k < len(in); k = in[k].Next {
 		if n := &in[k]; n.Kind == parser.Image {
-			refs = append(refs, imageRef{dest: n.Dest, alt: parser.PlainText(in[k+1 : n.Next]), title: n.Title, pending: n.Pending})
+			refs = append(refs, imageRef{
+				dest: n.Dest, alt: parser.PlainText(in[k+1 : n.Next]), title: n.Title,
+				pending: n.Pending, generation: generation,
+			})
 		}
 	}
 	if r.imgs == nil {
@@ -212,97 +58,77 @@ func (st *viewState) syncImages(r *blockRow, j int) {
 	r.imgs.Set(refs)
 }
 
-func (st *viewState) imageInfo(rawURL, alt, title string, pending bool) ImageInfo {
-	info := ImageInfo{URL: rawURL, Alt: alt, Title: title}
-	if pending || rawURL == "" || st.o.LoadImage == nil {
-		return info
-	}
-	o := st.o
-	ic := o.ensureImages()
-	cacheKey := o.ImageScope + "\x00" + rawURL
-	value, loaded := ic.images.Load(cacheKey)
-	if !loaded {
-		if ic.imageCount.Load() >= maxCachedMarkdownImages || ic.imageBytes.Load() >= maxCachedMarkdownImageBytes {
-			ic.evictOldestImages(maxCachedMarkdownImages / 4)
-		}
-		entry := &imageEntry{}
-		entry.lastUsed.Store(ic.imageClock.Add(1))
-		if value, loaded = ic.images.LoadOrStore(cacheKey, entry); !loaded {
-			ic.imageCount.Add(1)
-		}
-	}
-	entry := value.(*imageEntry)
-	entry.lastUsed.Store(ic.imageClock.Add(1))
-	if !loaded {
-		load := o.LoadImage
-		go func() {
-			markdownImageSem <- struct{}{}
-			src, err := load(rawURL)
-			<-markdownImageSem
-			sz := estimateImageSourceBytes(src)
-			entry.mu.Lock()
-			entry.src, entry.err, entry.done = src, err, true
-			entry.bytes.Store(sz)
-			entry.mu.Unlock()
-			if sz > 0 && ic.imageBytes.Add(sz) > maxCachedMarkdownImageBytes {
-				ic.evictOldestImages(maxCachedMarkdownImages / 4)
-			}
-			ic.imageRevision.Add(1)
-			ic.notifyImageChange()
-		}()
-	}
-	entry.mu.Lock()
-	info.Source, info.Err = entry.src, entry.err
-	done := entry.done
-	entry.mu.Unlock()
-	switch {
-	case info.Source != nil:
-		info.State = ImageReady
-	case done:
-		info.State = ImageFailed
-	default:
-		info.State = ImageLoading
-	}
-	return info
+func (st *viewState) hasSetImage(rawURL string) bool {
+	ic := st.o.Images
+	ic.mu.Lock()
+	defer ic.mu.Unlock()
+	e := ic.images[st.o.imageCacheKey(rawURL)]
+	return e != nil && e.set
 }
 
-func (ic *ImageCache) evictOldestImages(count int) {
-	if count <= 0 {
-		return
+func (st *viewState) acquireImage(rawURL string, watch bool) *imageEntry {
+	o := st.o
+	ic := o.imageCache(true)
+	key := o.imageCacheKey(rawURL)
+	load := o.LoadImage
+	ic.mu.Lock()
+	if !watch && load == nil && ic.images[key] == nil {
+		ic.mu.Unlock()
+		return nil
 	}
-	type agedKey struct {
-		key  any
-		used int64
+	e := ic.entryLocked(key)
+	if watch {
+		e.views++
 	}
-	items := make([]agedKey, 0, maxCachedMarkdownImages)
-	ic.images.Range(func(k, v any) bool {
-		if e, ok := v.(*imageEntry); ok {
-			items = append(items, agedKey{key: k, used: e.lastUsed.Load()})
+	start := e.state == ImageUnavailable && load != nil
+	if start {
+		e.state = ImageLoading
+	}
+	ic.mu.Unlock()
+	if start {
+		go ic.loadImage(key, rawURL, e, load)
+	}
+	return e
+}
+
+func (st *viewState) watchImage(ref imageRef) ui.Reader[ImageInfo] {
+	ic := st.o.Images
+	key := st.o.imageCacheKey(ref.dest)
+	e := st.acquireImage(ref.dest, true)
+	ui.OnCleanup(func() {
+		ic.mu.Lock()
+		e.views--
+		if e.views == 0 && e.state == ImageUnavailable && ic.images[key] == e {
+			delete(ic.images, key)
 		}
-		return true
+		ic.mu.Unlock()
 	})
-	if len(items) == 0 {
-		return
-	}
-	slices.SortFunc(items, func(a, b agedKey) int { return cmp.Compare(a.used, b.used) })
-	evicted, freed := int32(0), int64(0)
-	for _, it := range items[:min(count, len(items))] {
-		if raw, existed := ic.images.LoadAndDelete(it.key); existed {
-			evicted++
-			if e, ok := raw.(*imageEntry); ok {
-				freed += e.bytes.Swap(0)
-			}
+
+	// 复用视图的 imgTick 通知。淘汰和 SetImage(nil) 后保留屏幕上的源，新注入的图片仍能原地替换。
+	current := e
+	return ui.NewMemoFunc(func() ImageInfo {
+		_ = st.imgTick.Get()
+		ic.mu.Lock()
+		defer ic.mu.Unlock()
+		if latest := ic.images[key]; latest != nil && latest.set {
+			current = latest
 		}
+		return ImageInfo{URL: ref.dest, Alt: ref.alt, Title: ref.title, Source: current.src, Err: current.err, State: current.state}
+	}, func(a, b ImageInfo) bool { return a.State == b.State && a.Source == b.Source })
+}
+
+func (st *viewState) imageInfo(rawURL, alt, title string, pending bool) ImageInfo {
+	info := ImageInfo{URL: rawURL, Alt: alt, Title: title}
+	if pending || rawURL == "" {
+		return info
 	}
-	if evicted > 0 {
-		if ic.imageCount.Add(-evicted) < 0 {
-			ic.imageCount.Store(0)
-		}
-		if freed > 0 && ic.imageBytes.Add(-freed) < 0 {
-			ic.imageBytes.Store(0)
-		}
-		ic.imageRevision.Add(1)
+	if e := st.acquireImage(rawURL, false); e != nil {
+		ic := st.o.Images
+		ic.mu.Lock()
+		info.Source, info.Err, info.State = e.src, e.err, e.state
+		ic.mu.Unlock()
 	}
+	return info
 }
 
 func (st *viewState) inlineImage(n *parser.Inline, _ float32) (InlineObject, bool) {
@@ -406,58 +232,71 @@ func (st *viewState) images(r *blockRow) {
 		ui.For(r.imgs, func(ref imageRef) imageRef { return ref }, func(ref imageRef) {
 			isBlockedRemote := func() bool {
 				_ = st.imgTick.Get()
-				return !ref.pending && isRemoteImageURL(ref.dest) && !(st.o.AllowsRemoteImages() && isHTTPSImageURL(ref.dest))
+				if ref.pending || !isRemoteImageURL(ref.dest) {
+					return false
+				}
+				if st.o.AllowsRemoteImages() && isHTTPSImageURL(ref.dest) {
+					return false
+				}
+				return !st.hasSetImage(ref.dest)
 			}
 			ui.Show(isBlockedRemote, func() {
 				st.imageFallbackLink(ref.dest, ref.alt)
 			}, func() {
-				ui.DynamicOn(func() ImageState {
-					if state := st.imageInfo(ref.dest, ref.alt, ref.title, ref.pending).State; state == ImageReady {
-						return ImageReady
-					}
-					_ = st.imgTick.Get()
-					return st.imageInfo(ref.dest, ref.alt, ref.title, ref.pending).State
-				}, func(state ImageState) {
-					info := st.imageInfo(ref.dest, ref.alt, ref.title, ref.pending)
-					if state != ImageReady || info.Source == nil {
-						if ref.pending || state == ImageLoading || state == ImageUnavailable {
-							st.imagePendingSkeleton(ref.alt)
-						} else {
-							st.imageFallbackLink(ref.dest, ref.alt)
-						}
-						return
-					}
-					w, h := ui.ImageSize(info.Source)
-					renderImg := func() ui.Element {
-						is := style.Of(style.MaxWidth(style.Percent(100)), style.Radius(th.ImageRadius))
-						if w > 0 && h > 0 {
-							is = style.Of(is, style.Height(style.Auto), style.AspectRatio(w/h))
-						}
-						im := ui.Image(func() ui.ImageSource { return info.Source }).Fit(ui.Contain).Style(is)
-						if ref.title != "" {
-							im.Tooltip(ref.title)
-						}
-						return im
-					}
-					if st.o.OpenImage != nil {
-						newMarkdownImageActionButton(
-							ui.RoleImage,
-							ref.alt,
-							"",
-							style.Cursor(theme.ControlCursor()),
-							func() { st.o.OpenImage(info) },
-							func() { renderImg() },
-							style.Padding(0),
-							style.MaxWidth(style.Percent(100)),
-						)
-						return
-					}
-					img := renderImg().Label(ref.alt)
-					if st.o.OnImageClick != nil {
-						img.Style(style.Cursor(theme.ControlCursor())).OnClick(func() { st.o.OnImageClick(ref.dest, ref.alt) })
-					}
-				})
+				st.renderImageRef(th, ref)
 			})
 		})
+	})
+}
+
+func (st *viewState) renderImageRef(th *Theme, ref imageRef) {
+	if ref.pending || ref.dest == "" {
+		st.imagePendingSkeleton(ref.alt)
+		return
+	}
+	watched := st.watchImage(ref)
+	ui.DynamicOn(func() ImageState { return watched.Get().State }, func(state ImageState) {
+		if state != ImageReady {
+			if state == ImageFailed {
+				st.imageFallbackLink(ref.dest, ref.alt)
+			} else {
+				st.imagePendingSkeleton(ref.alt)
+			}
+			return
+		}
+		shown := func() ui.ImageSource { return watched.Get().Source }
+		renderImg := func() ui.Element {
+			im := ui.Image(shown).Fit(ui.Contain).Style(
+				style.MaxWidth(style.Percent(100)),
+				style.Radius(th.ImageRadius),
+				style.Dynamic(func() style.Attr {
+					if w, h := ui.ImageSize(shown()); w > 0 && h > 0 {
+						return style.Of(style.Height(style.Auto), style.AspectRatio(w/h))
+					}
+					return style.Attr{}
+				}),
+			)
+			if ref.title != "" {
+				im.Tooltip(ref.title)
+			}
+			return im
+		}
+		if st.o.OpenImage != nil {
+			newMarkdownImageActionButton(
+				ui.RoleImage,
+				ref.alt,
+				"",
+				style.Cursor(theme.ControlCursor()),
+				func() { st.o.OpenImage(watched.Peek()) },
+				func() { renderImg() },
+				style.Padding(0),
+				style.MaxWidth(style.Percent(100)),
+			)
+			return
+		}
+		img := renderImg().Label(ref.alt)
+		if st.o.OnImageClick != nil {
+			img.Style(style.Cursor(theme.ControlCursor())).OnClick(func() { st.o.OnImageClick(ref.dest, ref.alt) })
+		}
 	})
 }

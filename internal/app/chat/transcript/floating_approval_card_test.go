@@ -480,7 +480,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 }
 
 // TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade 验证：
-// 1. !FloatingApprovalHost 回退挂载点（composer-stack）中计划审批卡浮动分支具备多帧入退场过渡与稳态零重建；
+// 1. 非悬浮宿主回退挂载点（composer-stack）中计划审批卡浮动分支具备多帧入退场过渡与稳态零重建；
 // 2. 深色模式下毛玻璃浮动审批卡折叠途中底边柔化渐隐使用 p.Float 而非发黑的 p.Shell。
 func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 	a := newWiringTestApp()
@@ -493,7 +493,7 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
 	cp.SessionID = sv.Id
 	cp.StageW = 820
-	cp.FloatingApprovalHost = false
+	cp.InitApprovalHost(false, false)
 	a.Composer.Panes.Primary = cp
 	a.Composer.Panes.ActiveID = cp.ID
 
@@ -540,7 +540,7 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 	a.BumpApprovals()
 	tt.Frame()
 	if !tt.Animating() {
-		t.Fatalf("!FloatingApprovalHost 回退挂载点弹出问答卡应触发入场过渡")
+		t.Fatalf("非悬浮宿主回退挂载点弹出问答卡应触发入场过渡")
 	}
 	advanceFrames(tt, 14, 24*time.Millisecond)
 	if !tt.HasText("请选择部署方案") {
@@ -745,8 +745,8 @@ func queuedMoreShown(texts []string, want string) bool {
 }
 
 // TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner 验证：
-// 从对话态（mode==2，FloatingApprovalHost==true）直接切回欢迎页（mode==1）或加载态（mode==0）时，
-// stageMemo 须在构造新分支前将 cp.FloatingApprovalHost 置为 false，防止 MyGo ui.DynamicOn
+// 从对话态（mode==2，悬浮审批宿主激活）直接切回欢迎页（mode==1）或加载态（mode==0）时，
+// stageMemo 须在构造新分支前将 ApprovalHostSig.Floating 置为 false，防止 MyGo ui.DynamicOn
 // 先建新分支再清理旧分支的时序导致 Welcome 页永久漏挂 BuildApprovalBannerFor。
 func TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner(t *testing.T) {
 	sv := makeMultiRoundView("sess-chat-to-welcome", 4, false)
@@ -777,8 +777,8 @@ func TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner(t *testing.T)
 	tt.SetLocale("zh-Hans")
 
 	advanceFrames(tt, 4, 16*time.Millisecond)
-	if !cp.FloatingApprovalHost {
-		t.Fatalf("对话态（mode==2）挂载后 cp.FloatingApprovalHost 应为 true")
+	if !cp.PeekApprovalHost().Floating {
+		t.Fatalf("对话态（mode==2）挂载后 cp.PeekApprovalHost().Floating 应为 true")
 	}
 
 	// 直接从对话态切到空新对话欢迎页（mode==2 -> mode==1）。
@@ -786,8 +786,8 @@ func TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner(t *testing.T)
 	cp.SessionID = ""
 	a.SyncStageNav()
 	advanceFrames(tt, 4, 16*time.Millisecond)
-	if cp.FloatingApprovalHost {
-		t.Fatalf("切回欢迎页（mode==1）后 cp.FloatingApprovalHost 应立即为 false")
+	if cp.PeekApprovalHost().Floating {
+		t.Fatalf("切回欢迎页（mode==1）后 cp.PeekApprovalHost().Floating 应立即为 false")
 	}
 
 	// 在欢迎页压入全局 Elicitation 表单（SessionID 为空），必须通过 BuildApprovalBannerFor 渲染可见。
@@ -813,15 +813,15 @@ func TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner(t *testing.T)
 		t.Fatalf("切回欢迎页后 Elicitation 表单横幅未挂载渲染；texts=%v", tt.Texts())
 	}
 
-	// 切回对话态（mode==1 -> mode==2），FloatingApprovalHost 应恢复 true 且卡片仅挂载一份（不双影）。
+	// 切回对话态（mode==1 -> mode==2），悬浮审批宿主应恢复 true 且卡片仅挂载一份（不双影）。
 	a.CommitActiveSession(sv.Id)
 	cp.SessionID = sv.Id
 	a.AgentRuntime.Approvals[0].Req.SessionID = sv.Id
 	a.SyncStageNav()
 	a.BumpApprovals()
 	advanceFrames(tt, 4, 16*time.Millisecond)
-	if !cp.FloatingApprovalHost {
-		t.Fatalf("切回对话态（mode==2）后 cp.FloatingApprovalHost 应恢复 true")
+	if !cp.PeekApprovalHost().Floating {
+		t.Fatalf("切回对话态（mode==2）后 cp.PeekApprovalHost().Floating 应恢复 true")
 	}
 	count := 0
 	for _, txt := range tt.Texts() {
@@ -833,14 +833,14 @@ func TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner(t *testing.T)
 		t.Fatalf("切回对话态后 Elicitation 横幅应仅渲染 1 份，实际=%d", count)
 	}
 
-	// 对话态切加载态（mode==2 -> mode==0），同样必须即时复位 FloatingApprovalHost 并保留横幅可见。
+	// 对话态切加载态（mode==2 -> mode==0），同样必须即时复位悬浮审批宿主并保留横幅可见。
 	sv.Loading = true
 	a.SyncStageNav()
 	a.ViewSignal(sv.Id, sv).BumpMessages()
 	a.BumpApprovals()
 	advanceFrames(tt, 4, 16*time.Millisecond)
-	if cp.FloatingApprovalHost {
-		t.Fatalf("切到加载态（mode==0）后 cp.FloatingApprovalHost 应为 false")
+	if cp.PeekApprovalHost().Floating {
+		t.Fatalf("切到加载态（mode==0）后 cp.PeekApprovalHost().Floating 应为 false")
 	}
 	if _, ok := tt.Find("请在欢迎页填写连接地址"); !ok {
 		t.Fatalf("加载态下审批/Elicitation 横幅应保持可见；texts=%v", tt.Texts())

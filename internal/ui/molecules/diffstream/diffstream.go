@@ -296,14 +296,7 @@ func FileItem(spec FileItemSpec) {
 			}
 			theme.RepaintOn(head, r)
 
-			onRightPress := func(ev ui.PointerEvent) {
-				if spec.OnRightClick != nil && ev.Kind == ui.PointerPress && ev.Button == 1 {
-					spec.OnRightClick(ev.Window.X, ev.Window.Y)
-				}
-			}
-			if spec.OnRightClick != nil {
-				head.OnPointer(onRightPress)
-			}
+			bindFileItemRightClick(head, spec.OnRightClick)
 
 			headSize := head.Size()
 			showActions := func() bool { return hovered.Get() || copied.Get() }
@@ -317,7 +310,7 @@ func FileItem(spec FileItemSpec) {
 				if spec.Open {
 					chev = icons.ChevronDown
 				}
-				toggle := primitive.ClickableBox(primitive.ClickableBoxSpec{
+				primitive.ClickableBox(primitive.ClickableBoxSpec{
 					Key:      spec.Key + "-tg",
 					Label:    func() string { return spec.Path },
 					Tooltip:  func() string { return spec.Path },
@@ -362,9 +355,6 @@ func FileItem(spec FileItemSpec) {
 						})
 					},
 				})
-				if spec.OnRightClick != nil {
-					toggle.OnPointer(onRightPress)
-				}
 
 				ui.Show(showActions, func() {
 					ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(2)).Children(func() {
@@ -409,6 +399,47 @@ func FileItem(spec FileItemSpec) {
 		if spec.Open && spec.Body != nil {
 			spec.Body()
 		}
+	})
+}
+
+func bindFileItemRightClick(head ui.Element, onRightClick func(x, y float32)) {
+	if onRightClick == nil {
+		return
+	}
+	c := ui.Current()
+	var pressedAt ui.Point
+	hasPressedAt := false
+	// 因为 MyGo 原生 ContextMenu 通道会在右键按下时静音 Tooltip（#4554）并自动沿父链承接子级 toggle，
+	// 所以仅在 head 上挂载 OnMenuPress + 空 ContextMenu，保证行头与 toggle 区域单次右键均只触发一次；
+	// diffstream 属 Tier A 精确白名单，直接调用 mygo/ui 原语而不新增对 molecules/overlay 的导入边。
+	head.OnMenuPress(func(at ui.Point) {
+		pressedAt = at
+		hasPressedAt = true
+		if c != nil {
+			c.Post(func() { hasPressedAt = false })
+		}
+	}).ContextMenu(func(*ui.Menu) {
+		pt := pressedAt
+		if !hasPressedAt {
+			r := ui.Untrack(head.Bounds)
+			pt = ui.Point{X: r.X + r.W/2, Y: r.Y + min(r.H, 32)}
+		}
+		hasPressedAt = false
+		if c != nil {
+			// 因为 ContextMenu 回调运行在 MyGo 内部 reactive.NewWatch 计算阶段，延后到 c.Post 避免计算期写信号。
+			c.Post(func() {
+				if head.Valid() {
+					onRightClick(pt.X, pt.Y)
+				}
+			})
+			return
+		}
+		ui.Untrack(func() struct{} {
+			if head.Valid() {
+				onRightClick(pt.X, pt.Y)
+			}
+			return struct{}{}
+		})
 	})
 }
 

@@ -58,7 +58,7 @@ func seedTestSession(t *testing.T, h *harness, title string, messages []llm.Mess
 func findSidebarSessionRow(t *testing.T, h *harness, title string) ui.Rect {
 	t.Helper()
 	for _, info := range h.tester.AccessAll() {
-		if info.Role == ui.RoleButton && info.Name == title && info.Bounds.X >= kit.RailWidth && info.Bounds.Y >= kit.MainToolbarHeight {
+		if info.Role == ui.RoleButton && info.Name == title && info.Bounds.X >= 0 && info.Bounds.Y >= kit.MainToolbarHeight {
 			return info.Bounds
 		}
 	}
@@ -74,7 +74,7 @@ func TestSidebarEmptyStateAndNewChatStyle(t *testing.T) {
 		t.Fatalf("空列表应显示居中两行提示，实际文本：%q", h.tester.Texts())
 	}
 	for _, info := range h.tester.AccessAll() {
-		inSidebar := info.Bounds.X >= kit.RailWidth && info.Bounds.X < kit.RailWidth+kit.SidebarDefaultWidth
+		inSidebar := info.Bounds.X >= 0 && info.Bounds.X < kit.SidebarDefaultWidth
 		if inSidebar && (info.Name == "聊天" || info.Name == "置顶" || info.Name == "进行中") {
 			t.Fatalf("空列表侧栏不应显示分组标题 %q（rect=%v），实际文本：%q", info.Name, info.Bounds, h.tester.Texts())
 		}

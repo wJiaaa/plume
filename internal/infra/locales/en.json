@@ -14,7 +14,6 @@
   "menuWindow": "Window",
   "trayNoSessions": "No chats yet",
   "trayNewSessionFallback": "New chat",
-  "trayToggleWindow": "Show / Hide Plume",
   "trayRecentSessions": "Recent chats",
   "trayCheckUpdates": "Check for updates…",
   "trayLaunchAtLogin": "Launch at login",

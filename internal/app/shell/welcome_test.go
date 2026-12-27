@@ -101,7 +101,7 @@ func TestWelcomeMinimalLayoutLogoAndBottomComposer(t *testing.T) {
 		t.Fatal("找不到输入框")
 	}
 
-	paneLeft := kit.RailWidth + kit.SidebarDefaultWidth
+	paneLeft := kit.SidebarDefaultWidth
 	paneRight := float32(1240) - kit.CardInset
 	paneCenter := (paneLeft + paneRight) / 2
 
@@ -298,7 +298,7 @@ func TestWelcomeScrollAndReduceMotion(t *testing.T) {
 	if kit.ScrollMaxY(h.app.Composer.WelcomeScroll) <= 0 {
 		t.Fatalf("矮窗下多行输入时欢迎页应允许纵向滚动，MaxY=%.1f", kit.ScrollMaxY(h.app.Composer.WelcomeScroll))
 	}
-	h.tester.Scroll(ui.Point{X: kit.RailWidth + kit.SidebarDefaultWidth + 40, Y: kit.MainToolbarHeight + 40}, 0, 400)
+	h.tester.Scroll(ui.Point{X: kit.SidebarDefaultWidth + 40, Y: kit.MainToolbarHeight + 40}, 0, 400)
 	h.tester.Frame()
 	if kit.ScrollY(h.app.Composer.WelcomeScroll) <= 0 {
 		t.Fatalf("向下滚动欢迎页应更新滚动偏移，Y=%.1f MaxY=%.1f", kit.ScrollY(h.app.Composer.WelcomeScroll), kit.ScrollMaxY(h.app.Composer.WelcomeScroll))

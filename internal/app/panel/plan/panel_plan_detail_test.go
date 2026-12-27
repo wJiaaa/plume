@@ -516,7 +516,7 @@ func TestUnifiedPlanVisual2xPNG(t *testing.T) {
 			},
 		})
 		aExec.AgentRuntime.Workflow.Plans.SelectStep(sidExec, "s2")
-		hostExec := &Host{OnOpenFile: func(string) {}, OnRetryStep: func(string) {}, OnSkipStep: func(string) {}, OnOpenSubagent: func(string) {}}
+		hostExec := &Host{OnOpenFile: func(string) {}, OnRetryStep: func(string) {}, OnSkipStep: func(string) {}, OnOpenTask: func(string, string) {}}
 		refExec := statewf.PanelTabRef{ID: 20, Kind: "plan", Owner: statewf.PanelOwnerKey{SessionID: sidExec}}
 		ttExec := ui.NewTester(func() {
 			ui.Current().Root().Style(s.Background(p.Shell))
@@ -612,7 +612,7 @@ func TestPlanDetailEnrichedOverviewActivitySummaryFilesAndOutlineSwitch(t *testi
 	assertNoReactiveIssues(t, tt)
 }
 
-func TestPlanExecActivitySubstepOpensTaskAndFallsBackToSubagent(t *testing.T) {
+func TestPlanExecActivitySubstepOpensTask(t *testing.T) {
 	sid := "plan-task-open-1c"
 	setupApp := func() (*state.App, statewf.PanelTabRef) {
 		a := &state.App{CurrentID: sid}
@@ -646,16 +646,13 @@ func TestPlanExecActivitySubstepOpensTaskAndFallsBackToSubagent(t *testing.T) {
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	m := locales.In("")
 
-	// 1. 优先触发 Host.OnOpenTask(sid, target)，不触发旧 OnOpenSubagent。
-	t.Run("prefers_on_open_task", func(t *testing.T) {
+	// 1. 统一触发 Host.OnOpenTask(sid, target)，ID 为空时回落使用 Target。
+	t.Run("invokes_on_open_task", func(t *testing.T) {
 		a, ref := setupApp()
-		var gotSID, gotTask, fallbackID string
+		var gotSID, gotTask string
 		host := &Host{
 			OnOpenTask: func(sessionID, taskID string) {
 				gotSID, gotTask = sessionID, taskID
-			},
-			OnOpenSubagent: func(id string) {
-				fallbackID = id
 			},
 		}
 		tt := ui.NewTester(func() {
@@ -671,8 +668,8 @@ func TestPlanExecActivitySubstepOpensTaskAndFallsBackToSubagent(t *testing.T) {
 			t.Fatalf("点击子任务活动条目失败: %v, texts=%q", err, tt.Texts())
 		}
 		tt.Frame()
-		if gotSID != sid || gotTask != "tc-sub-42" || fallbackID != "" {
-			t.Fatalf("应优先回调 OnOpenTask(%q, %q) 且不走旧回调，got=(%q,%q) fallback=%q", sid, "tc-sub-42", gotSID, gotTask, fallbackID)
+		if gotSID != sid || gotTask != "tc-sub-42" {
+			t.Fatalf("应回调 OnOpenTask(%q, %q)，got=(%q,%q)", sid, "tc-sub-42", gotSID, gotTask)
 		}
 
 		// ID 为空时回落使用 Target。
@@ -686,33 +683,7 @@ func TestPlanExecActivitySubstepOpensTaskAndFallsBackToSubagent(t *testing.T) {
 		assertNoReactiveIssues(t, tt)
 	})
 
-	// 2. OnOpenTask 为空时平滑回落至兼容字段 OnOpenSubagent(target)。
-	t.Run("falls_back_to_on_open_subagent", func(t *testing.T) {
-		a, ref := setupApp()
-		var fallbackID string
-		host := &Host{
-			OnOpenSubagent: func(id string) { fallbackID = id },
-		}
-		tt := ui.NewTester(func() {
-			ui.Current().Root().Style(s.Background(p.Shell))
-			theme.Bind(theme.StaticReader(p))
-			BuildPlanPane(a, host, ref)
-		}, 460, 760)
-		defer tt.Close()
-		tt.Frame()
-		tt.Frame()
-
-		if err := tt.Click(m.TodoSubstepAgent("@audit · 审计锁边界")); err != nil {
-			t.Fatalf("回落模式下点击子任务活动条目失败: %v, texts=%q", err, tt.Texts())
-		}
-		tt.Frame()
-		if fallbackID != "tc-sub-42" {
-			t.Fatalf("OnOpenTask 为空时应回落调用 OnOpenSubagent(\"tc-sub-42\")，got=%q", fallbackID)
-		}
-		assertNoReactiveIssues(t, tt)
-	})
-
-	// 3. 两个回调均为空时优雅降级为非可点击静态行，零 panic。
+	// 2. 回调为空时优雅降级为非可点击静态行，零 panic。
 	t.Run("graceful_degrade_when_nil", func(t *testing.T) {
 		a, ref := setupApp()
 		tt := ui.NewTester(func() {

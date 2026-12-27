@@ -380,7 +380,6 @@ func (a *view) bindChatPaneDock(
 		if ui.Untrack(ownsEnvMemo.Get) && initSess.sid != "" {
 			envState.ResetForSession(initSess.sid, a.paneCWD(cp, initSess.sv))
 		}
-		envState.DockedActive = ui.Untrack(envDockedShownMemo.Get)
 		envState.BindDockedActive(envDockedShownMemo.Get)
 		envState.InitRightPlanDocked(ui.Untrack(planDockedShownMemo.Get))
 		envState.BindRightPlanDocked(planDockedShownMemo.Get)
@@ -413,15 +412,15 @@ func (a *view) bindChatPaneDock(
 			if sk.sid != "" {
 				envState.ResetForSession(sk.sid, a.paneCWD(cp, sk.sv))
 			}
-			envState.DockedActive = ui.Untrack(envDockedShownMemo.Get)
+			envState.SetDockedActive(ui.Untrack(envDockedShownMemo.Get))
 			envState.SetRightPlanDocked(ui.Untrack(planDockedShownMemo.Get))
 			return
 		}
 		if !paneOwns && prevPaneOwns && boundEnvDock {
 			boundEnvDock = false
 			if canReleaseWindowEnv() {
-				envState.DockedActive = false
 				envState.BindDockedActive(nil)
+				envState.SetDockedActive(false)
 				envState.BindRightPlanDocked(nil)
 				envState.SetRightPlanDocked(false)
 				envState.SetComposerPlanAlive(false)
@@ -430,7 +429,7 @@ func (a *view) bindChatPaneDock(
 			return
 		}
 		if paneOwns && !owns && prevOwns {
-			envState.DockedActive = false
+			envState.SetDockedActive(false)
 			envState.SetRightPlanDocked(false)
 		}
 	})
@@ -461,7 +460,7 @@ func (a *view) bindChatPaneDock(
 			if cur.sid != "" {
 				envState.ResetForSession(cur.sid, a.paneCWD(cp, sessionMemo.Peek().sv))
 			}
-			envState.DockedActive = cur.shown
+			envState.SetDockedActive(cur.shown)
 		}
 	})
 	firstRightPlanWatch := true

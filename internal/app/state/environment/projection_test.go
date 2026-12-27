@@ -174,7 +174,7 @@ func TestStateCopyStateFromPreservesSignals(t *testing.T) {
 	src.ActiveSessionID = "sess-pop"
 	src.ActiveCWD = "/repo/pop"
 	src.OverlayOpen = true
-	src.DockedActive = true
+	src.SetDockedActive(true)
 	src.SetBranchQuery("feat/env")
 	src.SetRightPlanDocked(true)
 	src.SetComposerPlanAlive(true)
@@ -192,7 +192,7 @@ func TestStateCopyStateFromPreservesSignals(t *testing.T) {
 		t.Fatalf("State.CopyStateFrom 应唤醒既有信号订阅者：ver=%d query=%q dock=%v composer=%v right=%v",
 			gotVer, gotQuery, gotDock, gotComposerAlive, gotRightAlive)
 	}
-	if dst.ActiveSessionID != "sess-pop" || dst.ActiveCWD != "/repo/pop" || !dst.OverlayOpen || !dst.DockedActive {
+	if dst.ActiveSessionID != "sess-pop" || dst.ActiveCWD != "/repo/pop" || !dst.OverlayOpen || !dst.PeekDockedActive() || !dst.PeekRightPlanDocked() {
 		t.Fatalf("State.CopyStateFrom 应同步非信号字段：%+v", dst)
 	}
 
@@ -243,7 +243,7 @@ func TestRuntimeStateCopyStateFromPreservesSignals(t *testing.T) {
 	}
 }
 
-func TestStateBindDockedActiveSyncsMirrorAndCopyStateFrom(t *testing.T) {
+func TestStateBindDockedActiveReadsSingleSourceAndCopyStateFrom(t *testing.T) {
 	var src, dst State
 	liveSig := ui.NewSignal(false)
 	src.BindDockedActive(liveSig.Get)
@@ -256,26 +256,29 @@ func TestStateBindDockedActiveSyncsMirrorAndCopyStateFrom(t *testing.T) {
 	defer tt.Close()
 	tt.Frame()
 
-	if seenSrc || src.DockedActive {
-		t.Fatalf("初始未停靠态应为 false：seenSrc=%v mirror=%v", seenSrc, src.DockedActive)
+	if seenSrc || src.PeekDockedActive() {
+		t.Fatalf("初始未停靠态应为 false：seenSrc=%v peek=%v", seenSrc, src.PeekDockedActive())
 	}
 
 	liveSig.Set(true)
 	tt.Frame()
-	if !seenSrc || !src.DockedActive {
-		t.Fatalf("绑定真源切为 true 后 IsDockedActive 与 DockedActive 镜像均应同步为 true：seenSrc=%v mirror=%v", seenSrc, src.DockedActive)
+	if !seenSrc || !src.PeekDockedActive() {
+		t.Fatalf("绑定真源切为 true 后 IsDockedActive 与 PeekDockedActive 均应同步为 true：seenSrc=%v peek=%v", seenSrc, src.PeekDockedActive())
+	}
+	if src.dockedActiveSig != nil {
+		t.Fatal("绑定实时真源时 IsDockedActive 必须纯只读，不得暗中写回私有信号")
 	}
 
 	dst.CopyStateFrom(&src)
 	tt.Frame()
-	if !seenDst || !dst.DockedActive {
-		t.Fatalf("CopyStateFrom 应继承 dockedActiveFn 与镜像字段：seenDst=%v mirror=%v", seenDst, dst.DockedActive)
+	if !seenDst || !dst.PeekDockedActive() {
+		t.Fatalf("CopyStateFrom 应继承 dockedActiveFn 与停靠态：seenDst=%v peek=%v", seenDst, dst.PeekDockedActive())
 	}
 
 	liveSig.Set(false)
 	tt.Frame()
-	if seenSrc || src.DockedActive || seenDst || dst.DockedActive {
-		t.Fatalf("真源切回 false 后源与副本均应同步回落：src=(%v,%v) dst=(%v,%v)", seenSrc, src.DockedActive, seenDst, dst.DockedActive)
+	if seenSrc || src.PeekDockedActive() || seenDst || dst.PeekDockedActive() {
+		t.Fatalf("真源切回 false 后源与副本均应同步回落：src=(%v,%v) dst=(%v,%v)", seenSrc, src.PeekDockedActive(), seenDst, dst.PeekDockedActive())
 	}
 	if len(tt.Untracked()) != 0 || len(tt.OwnedWrites()) != 0 || len(tt.StaticEffects()) != 0 {
 		t.Fatalf("BindDockedActive 响应式检查异常：untracked=%v writes=%v static=%v", tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects())

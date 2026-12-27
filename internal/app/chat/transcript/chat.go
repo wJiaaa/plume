@@ -46,7 +46,7 @@ func (a *view) paneInitialWidth(cp *pane.ChatPane, fallback float32) float32 {
 }
 
 // buildChatPaneFor 为目标 ChatPane 渲染对话主窗格：全生命周期仅挂载 1 个常驻 Composer 实例，
-// 欢迎页居中与对话态底部停靠、以及 FloatingApprovalHost/InlineRequestHost 归属均由舞台态派生驱动。
+// 欢迎页居中与对话态底部停靠、以及 ApprovalHostSig 悬浮/内联审批宿主归属均由舞台态派生驱动。
 func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 	if cp == nil {
 		if cp = a.app.ActivePane(); cp == nil {

@@ -157,8 +157,6 @@ type State struct {
 	LastCardHeight      float32
 	RightPlanHeight     float32
 	OverlayOpen         bool
-	DockedActive        bool
-	RightPlanDocked     bool // 宽屏右侧独立栏当前是否承接执行态 Task Plan 卡片（与 DockedActive 正交）
 	OverlayVisible      bool
 	TogglePressedInside bool
 	LastStageWidth      float32
@@ -167,6 +165,7 @@ type State struct {
 
 	rev                *ui.Signal[uint64]
 	branchQuerySig     *ui.Signal[string]
+	dockedActiveSig    *ui.Signal[bool]
 	dockedActiveFn     func() bool
 	rightPlanDockedSig *ui.Signal[bool]
 	rightPlanDockedFn  func() bool
@@ -223,83 +222,76 @@ func (s *State) Touch() {
 	}
 }
 
-// BindDockedActive 将当前活跃对话窗格的 envDockedShownMemo 绑定为单一实时真源，
-// 使环境卡片与关联待办位在首帧渲染即可直接读到最新停靠态，无需渲染期内命令式回写。
+// BindDockedActive 将活跃对话窗格的 envDockedShownMemo 绑定为单一实时真源，免除渲染期写回。
 func (s *State) BindDockedActive(fn func() bool) {
-	if s == nil {
-		return
+	if s != nil {
+		s.dockedActiveFn = fn
 	}
-	s.dockedActiveFn = fn
 }
 
-// IsDockedActive 响应式读取宽屏右侧并排环境卡片是否激活，并同步写回 DockedActive 兼容只读断言。
+// IsDockedActive 纯只读响应式获取宽屏右侧并排环境卡片是否激活（零写回副作用）。
 func (s *State) IsDockedActive() bool {
 	if s == nil {
 		return false
 	}
 	if s.dockedActiveFn != nil {
-		v := s.dockedActiveFn()
-		s.DockedActive = v
-		return v
+		return s.dockedActiveFn()
 	}
 	_ = s.Version()
-	return s.DockedActive
+	return readLazyBoolSig(&s.dockedActiveSig)
 }
 
-// RightPlanDockedSignal 返回宽屏右侧独立栏是否承接计划卡的原子响应式信号，
-// 彻底消除普通 bool + Post(Touch) 跨帧延迟导致的双计划卡 1 帧双影。
+// PeekDockedActive 无订阅只读获取宽屏右侧并排环境卡片是否激活，供非响应式回调与测试断言使用。
+func (s *State) PeekDockedActive() bool {
+	return s != nil && peekBoundBool(s.dockedActiveFn, s.dockedActiveSig)
+}
+
+// SetDockedActive 更新宽屏并排环境卡片激活态原子信号（无实时绑定时的单源写口）。
+func (s *State) SetDockedActive(v bool) {
+	if s != nil {
+		setLazyBoolSig(&s.dockedActiveSig, v)
+	}
+}
+
+// RightPlanDockedSignal 返回宽屏右侧独立栏是否承接计划卡的原子响应式信号。
 func (s *State) RightPlanDockedSignal() *ui.Signal[bool] {
 	if s == nil {
 		return nil
 	}
 	if s.rightPlanDockedSig == nil {
-		s.rightPlanDockedSig = ui.NewSignal(s.RightPlanDocked)
+		s.rightPlanDockedSig = ui.NewSignal(false)
 	}
 	return s.rightPlanDockedSig
 }
 
-// BindRightPlanDocked 将当前活跃对话窗格的 planDockedShownMemo 直接绑定为单一实时真源，
-// 使右侧与底部计划卡在同一帧 Layout 中零搬运延迟严格互斥。
+// BindRightPlanDocked 将活跃对话窗格的 planDockedShownMemo 绑定为单一实时真源。
 func (s *State) BindRightPlanDocked(fn func() bool) {
-	if s == nil {
-		return
+	if s != nil {
+		s.rightPlanDockedFn = fn
 	}
-	s.rightPlanDockedFn = fn
 }
 
-// IsRightPlanDocked 响应式读取宽屏右侧独立栏当前是否承接执行态计划卡。
+// IsRightPlanDocked 纯只读响应式获取宽屏右侧独立栏当前是否承接执行态计划卡（零写回副作用）。
 func (s *State) IsRightPlanDocked() bool {
-	if s == nil {
-		return false
-	}
-	if s.rightPlanDockedFn != nil {
-		v := s.rightPlanDockedFn()
-		s.RightPlanDocked = v
-		return v
-	}
-	return s.RightPlanDockedSignal().Get()
+	return s != nil && readBoundBool(s.rightPlanDockedFn, &s.rightPlanDockedSig)
+}
+
+// PeekRightPlanDocked 无订阅只读获取宽屏右侧独立栏当前是否承接执行态计划卡，供非响应式回调与测试断言使用。
+func (s *State) PeekRightPlanDocked() bool {
+	return s != nil && peekBoundBool(s.rightPlanDockedFn, s.rightPlanDockedSig)
 }
 
 // InitRightPlanDocked 在视图首次构建期静默对齐初值（绝不触发 Signal.Set）。
 func (s *State) InitRightPlanDocked(v bool) {
-	if s == nil {
-		return
-	}
-	s.RightPlanDocked = v
-	if s.rightPlanDockedSig == nil {
+	if s != nil && s.rightPlanDockedSig == nil {
 		s.rightPlanDockedSig = ui.NewSignal(v)
 	}
 }
 
-// SetRightPlanDocked 同步更新字段并当帧立即推送信号，保证底部与右侧计划卡同一帧内严格互斥。
+// SetRightPlanDocked 当帧立即推送右侧计划卡停靠信号，保证底部与右侧计划卡同一帧内严格互斥。
 func (s *State) SetRightPlanDocked(v bool) {
-	if s == nil {
-		return
-	}
-	s.RightPlanDocked = v
-	sig := s.RightPlanDockedSignal()
-	if sig.Peek() != v {
-		sig.Set(v)
+	if s != nil {
+		setLazyBoolSig(&s.rightPlanDockedSig, v)
 	}
 }
 
@@ -310,9 +302,29 @@ func readLazyBoolSig(sig **ui.Signal[bool]) bool {
 	return (*sig).Get()
 }
 
+func readBoundBool(fn func() bool, sig **ui.Signal[bool]) bool {
+	if fn != nil {
+		return fn()
+	}
+	return readLazyBoolSig(sig)
+}
+
+func peekBoundBool(fn func() bool, sig *ui.Signal[bool]) bool {
+	if fn != nil {
+		return ui.Untrack(fn)
+	}
+	if sig == nil {
+		return false
+	}
+	return sig.Peek()
+}
+
 func setLazyBoolSig(sig **ui.Signal[bool], v bool) {
 	if *sig == nil {
-		*sig = ui.NewSignal(v)
+		if !v {
+			return
+		}
+		*sig = ui.NewSignal(true)
 		return
 	}
 	if (*sig).Peek() != v {
@@ -322,10 +334,7 @@ func setLazyBoolSig(sig **ui.Signal[bool], v bool) {
 
 // IsComposerPlanAlive 响应式报告底部输入框上方计划卡是否仍处于挂载或平滑退场中（供右侧槽位错峰接力防双影）。
 func (s *State) IsComposerPlanAlive() bool {
-	if s == nil {
-		return false
-	}
-	return readLazyBoolSig(&s.composerPlanAlive)
+	return s != nil && readLazyBoolSig(&s.composerPlanAlive)
 }
 
 // SetComposerPlanAlive 更新底部计划卡实时挂载/退场态。
@@ -337,10 +346,7 @@ func (s *State) SetComposerPlanAlive(alive bool) {
 
 // IsRightPlanAlive 响应式报告右侧停靠栏计划卡是否仍处于挂载或淡出中（供底部槽位错峰接力防双影）。
 func (s *State) IsRightPlanAlive() bool {
-	if s == nil {
-		return false
-	}
-	return readLazyBoolSig(&s.rightPlanAlive)
+	return s != nil && readLazyBoolSig(&s.rightPlanAlive)
 }
 
 // SetRightPlanAlive 更新右侧计划卡实时挂载/淡出态。
@@ -490,7 +496,7 @@ func (s *State) ResetForSession(sessionID, cwd string) {
 		s.OverlayOpen = false
 		s.OverlayVisible = false
 		s.AllReferences = false
-		if !s.DockedActive {
+		if !s.PeekDockedActive() {
 			s.LastCardHeight = 0
 		}
 		if s.BodyScroll != nil {
@@ -513,14 +519,15 @@ func (s *State) ResetForSession(sessionID, cwd string) {
 	s.ActiveCWD = cwd
 }
 
-// CopyStateFrom 原地拷贝 src 的全部非信号 UI 字段并同步既有信号值，严禁整结构体值覆写切断 5 个内部信号指针。
+// CopyStateFrom 原地拷贝 src 的全部非信号 UI 字段并同步既有信号值，严禁整结构体值覆写切断 6 个内部信号指针。
 func (s *State) CopyStateFrom(src *State) {
 	if s == nil || src == nil || s == src {
 		return
 	}
-	// 因为 s 可能已被视图挂载并订阅，所以先保存 s 既有的 5 个信号指针与回调绑定，再原地同步字段值。
+	// 因为 s 可能已被视图挂载并订阅，所以先保存 s 既有的 6 个信号指针与回调绑定，再原地同步字段值。
 	rev := s.rev
 	branchQuerySig := s.branchQuerySig
+	dockedActiveSig := s.dockedActiveSig
 	rightPlanDockedSig := s.rightPlanDockedSig
 	composerPlanAlive := s.composerPlanAlive
 	rightPlanAlive := s.rightPlanAlive
@@ -530,6 +537,7 @@ func (s *State) CopyStateFrom(src *State) {
 	*s = *src
 	s.rev = rev
 	s.branchQuerySig = branchQuerySig
+	s.dockedActiveSig = dockedActiveSig
 	s.rightPlanDockedSig = rightPlanDockedSig
 	s.composerPlanAlive = composerPlanAlive
 	s.rightPlanAlive = rightPlanAlive
@@ -546,25 +554,13 @@ func (s *State) CopyStateFrom(src *State) {
 		cp := *src.GitWork.ConfirmDefault
 		s.GitWork.ConfirmDefault = &cp
 	}
-	if src.rightPlanDockedSig != nil {
-		s.RightPlanDocked = src.rightPlanDockedSig.Peek()
-	}
 	if s.branchQuerySig != nil && s.branchQuerySig.Peek() != s.BranchQuery {
 		s.branchQuerySig.Set(s.BranchQuery)
 	}
-	if s.rightPlanDockedSig != nil && s.rightPlanDockedSig.Peek() != s.RightPlanDocked {
-		s.rightPlanDockedSig.Set(s.RightPlanDocked)
-	}
-	if src.composerPlanAlive != nil {
-		s.SetComposerPlanAlive(src.composerPlanAlive.Peek())
-	} else if s.composerPlanAlive != nil && s.composerPlanAlive.Peek() {
-		s.composerPlanAlive.Set(false)
-	}
-	if src.rightPlanAlive != nil {
-		s.SetRightPlanAlive(src.rightPlanAlive.Peek())
-	} else if s.rightPlanAlive != nil && s.rightPlanAlive.Peek() {
-		s.rightPlanAlive.Set(false)
-	}
+	setLazyBoolSig(&s.dockedActiveSig, src.PeekDockedActive())
+	setLazyBoolSig(&s.rightPlanDockedSig, src.PeekRightPlanDocked())
+	setLazyBoolSig(&s.composerPlanAlive, peekBoundBool(nil, src.composerPlanAlive))
+	setLazyBoolSig(&s.rightPlanAlive, peekBoundBool(nil, src.rightPlanAlive))
 	if s.rev != nil {
 		s.Touch()
 	}

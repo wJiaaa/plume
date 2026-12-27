@@ -485,10 +485,6 @@ func (st *viewState) linkOf(el ui.Element, r *blockRow, row *pieceRow, isObject 
 	if row.kind&pieceFileBar != 0 && row.link.file != nil && st.o.FileActionBar != nil {
 		row.bar = st.o.FileActionBar(el, row.link.file.Actions, row.link.start, row.link.lineH)
 	}
-	if r != nil && row.link.lineH > 0 && r.linkLineH == 0 {
-		r.linkLineH = row.link.lineH
-	}
-	st.ensureWrappedLinkPointerTrack(r)
 	st.bindLinkTooltip(el, r, row)
 }
 
@@ -522,7 +518,6 @@ func (st *viewState) text(r *blockRow, s style.Attr) ui.Element {
 		}
 	}
 	st.attachParagraphStreamOverlay(r, el)
-	st.ensureWrappedLinkPointerTrack(r)
 	st.note(el, r, nil, -1)
 	return el
 }

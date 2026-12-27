@@ -76,8 +76,6 @@ type ChatPane struct {
 	SessionEpochSig           *ui.Signal[uint64]
 	DockSnapDoneSig           *ui.Signal[uint64]
 	DockSnapPending           bool
-	FloatingApprovalHost      bool
-	InlineRequestHost         bool
 	InlineRequestHandle       ui.Element
 	PendingFocusInlineRequest bool
 	RightPlanHandle           ui.Element

@@ -248,7 +248,7 @@ func ViewChunk(prep *PreparedDocument, chunkIdx int, o *Options) *ViewElement {
 	if o == nil {
 		o = &defaultOptions
 	}
-	ic := o.ensureImages()
+	ic := o.imageCache(true)
 	ch := prep.chunks[chunkIdx]
 	st := &viewState{
 		c:          c,

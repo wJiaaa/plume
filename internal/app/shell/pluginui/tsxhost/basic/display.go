@@ -399,7 +399,7 @@ func mountPlumeScrollView(p tsx.Props) {
 	el := layout.NativeScroll(key, scrollSt, opts, func() {
 		p.MountChildren()
 	})
-	// 因为 ApplyCommon 会覆写 wrap.OnScroll、OnHover、OnPointerMove 与 Key 破坏 NativeScroll 物理与滚轮回调，
+	// 因为 ApplyCommon 仍会覆写 wrap.OnScroll 与 Key 破坏 NativeScroll 滚轮回调与包装键，
 	// 所以此处仅应用外部 style 属性。
 	p.ApplyStyle(el)
 

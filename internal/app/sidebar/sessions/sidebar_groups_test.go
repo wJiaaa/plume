@@ -138,6 +138,44 @@ func TestLogicalGroupsPriorityPinAndSafeDelete(t *testing.T) {
 	}
 }
 
+func TestGroupDialogUndoRedoAndSave(t *testing.T) {
+	dataDir := t.TempDir()
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir, Store: openSessionTestStore(t)})
+	defer rt.Close(time.Second, nil, nil)
+	a := &state.App{RT: rt, DataDir: dataDir, SessionList: NewSessionListState()}
+	tt := ui.NewTester(func() { BuildGroupDialog(a, nil) }, 640, 420)
+	defer tt.Close()
+	OpenGroupCreateDialog(a, "")
+	tt.Frame()
+	dialog := a.SessionList.Groups.Dialog
+	if dialog == nil {
+		t.Fatal("新建分组弹窗未打开")
+	}
+	tt.Type("hello")
+	if dialog.Draft != "hello" {
+		t.Fatalf("输入后分组草稿为 %q", dialog.Draft)
+	}
+	tt.Key(ui.Cmd, ui.KeyZ)
+	if dialog.Draft != "" {
+		t.Fatalf("撤销后分组草稿应为空，仍为 %q", dialog.Draft)
+	}
+	tt.Key(ui.Cmd|ui.Shift, ui.KeyZ)
+	if dialog.Draft != "hello" {
+		t.Fatalf("重做后分组草稿为 %q", dialog.Draft)
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	rt.Data.GroupWriter.Flush()
+	groups, err := session.LoadGroups(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.SessionList.Groups.Dialog != nil || len(groups) != 1 || groups[0].Name != "hello" {
+		t.Fatalf("重做后提交应关闭弹窗并只保存一次分组，得到 %v", groups)
+	}
+	assertCleanSessionSignals(t, tt)
+}
+
 func TestSessionMenuMoveToGroupRunningAndQuickCreate(t *testing.T) {
 	a := &state.App{
 		Sessions: []session.Summary{

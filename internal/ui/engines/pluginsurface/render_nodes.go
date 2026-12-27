@@ -4,6 +4,8 @@ package pluginsurface
 import (
 	"fmt"
 	"math"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -74,6 +76,85 @@ type keyedNode struct {
 	id      keyedOccurrence
 	isFirst bool
 	node    uischema.Node
+}
+
+// Equal 按全字段比对两项 keyedNode，供 MyGo ui.ForStore / Store 走零反射快路径。
+func (k keyedNode) Equal(other keyedNode) bool {
+	return k.id == other.id && k.isFirst == other.isFirst && uiSchemaNodeEqual(k.node, other.node)
+}
+
+func uiSchemaNodeEqual(a, b uischema.Node) bool {
+	return uiSchemaNodeIdentityEqual(a, b) &&
+		uiSchemaNodeFlagsEqual(a, b) &&
+		float64Equal(a.Max, b.Max) &&
+		uiSchemaValueEqual(a.Value, b.Value) &&
+		slices.Equal(a.Options, b.Options) &&
+		slices.EqualFunc(a.Children, b.Children, uiSchemaNodeEqual) &&
+		cardGridSpecEqual(a.CardGrid, b.CardGrid)
+}
+
+func uiSchemaNodeIdentityEqual(a, b uischema.Node) bool {
+	return a.Kind == b.Kind &&
+		a.ID == b.ID &&
+		a.Label == b.Label &&
+		a.Key == b.Key &&
+		a.Title == b.Title &&
+		a.Text == b.Text &&
+		a.Placeholder == b.Placeholder &&
+		a.Tooltip == b.Tooltip &&
+		a.Icon == b.Icon &&
+		a.Href == b.Href &&
+		a.Align == b.Align
+}
+
+func uiSchemaNodeFlagsEqual(a, b uischema.Node) bool {
+	return a.Tone == b.Tone &&
+		a.Style == b.Style &&
+		a.Indeterminate == b.Indeterminate &&
+		a.Required == b.Required &&
+		a.Disabled == b.Disabled &&
+		a.Muted == b.Muted &&
+		a.Mono == b.Mono &&
+		a.Multiline == b.Multiline &&
+		a.Secret == b.Secret &&
+		a.RequiresGesture == b.RequiresGesture &&
+		a.SubmitOnChange == b.SubmitOnChange &&
+		a.Gap == b.Gap &&
+		a.Wrap == b.Wrap &&
+		a.Presentation == b.Presentation &&
+		a.BindState == b.BindState
+}
+
+func float64Equal(a, b float64) bool {
+	return a == b || (math.IsNaN(a) && math.IsNaN(b))
+}
+
+func uiSchemaValueEqual(a, b any) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	switch av := a.(type) {
+	case string, bool, int, int32, int64, uint, uint32, uint64:
+		return a == b
+	case float64:
+		bv, ok := b.(float64)
+		return ok && float64Equal(av, bv)
+	case float32:
+		bv, ok := b.(float32)
+		return ok && float64Equal(float64(av), float64(bv))
+	default:
+		return reflect.DeepEqual(a, b)
+	}
+}
+
+func cardGridSpecEqual(a, b *uischema.CardGridSpec) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Layout == b.Layout &&
+		a.Columns == b.Columns &&
+		a.Gap == b.Gap &&
+		slices.EqualFunc(a.Items, b.Items, cardGridItemEqual)
 }
 
 func nodeStructuralKey(n uischema.Node, pos int) string {

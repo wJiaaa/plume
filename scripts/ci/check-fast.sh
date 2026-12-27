@@ -408,7 +408,10 @@ PY
 		"exact:TestPreviewMarkdownDragSelectionAutoScrollsAndQuoteBarScrolls"
 	run_checked_patch_test "./internal/ui/engines/markdown" \
 		"exact:TestInlineCodeSymmetricPaddingAfterCJKPunctuation" \
-		"exact:TestFileLinkUnderlineHoverAndTaskCheckboxRadius"
+		"exact:TestFileLinkUnderlineHoverAndTaskCheckboxRadius" \
+		"exact:TestCodeFileLinkLineSharesSinglePill"
+	run_checked_patch_test "./internal/ui/atoms/primitive" \
+		"exact:TestShaderFillMaskedGlyphCPURenderCleanBounds"
 	run_checked_patch_test "./internal/ui/molecules/overlay" \
 		"exact:TestDialogHostPrewarmAndLeavingNeverCoversWebView" \
 		"exact:TestPopoverColumnClampMatchesWebViewCovers"

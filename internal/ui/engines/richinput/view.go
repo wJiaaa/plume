@@ -376,8 +376,8 @@ func (v *richInputViewCtx) renderChildren(editorOpts richtext.EditorOptions) {
 		if v.opts.Ref != nil {
 			v.ed.Ref(v.opts.Ref)
 		}
-		// 严禁覆写 ed.OnFocus：MyGo 1.0 Element.OnFocus 为单槽覆盖，会冲掉 richtext.Editor 内置的焦点与光标闪烁回调。
-		ui.Watch(v.ed.Focused, func(in, _ bool) {
+		v.ed.OnFocus(func(in bool) {
+			// 旧视图可能在同一份状态被新窗口接管后才失焦。
 			if v.st.viewGen != v.myViewGen {
 				return
 			}

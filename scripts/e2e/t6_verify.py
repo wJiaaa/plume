@@ -223,7 +223,7 @@ def build_temp_e2e_binary(repo_root: Path, out_dir: Path) -> Path:
     env["GOWORK"] = "off"
     out_bin = out_dir / "plume-e2e"
     subprocess.run(
-        ["go", "build", "-tags=e2e", "-o", str(out_bin), "."],
+        [sys.executable, "scripts/build/mygo_locale.py", "go", "build", "-tags=e2e", "-o", str(out_bin), "."],
         cwd=str(repo_root),
         env=env,
         check=True,

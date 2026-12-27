@@ -334,3 +334,57 @@ func TestDraftQuoteFileSourceMetadataFormatting(t *testing.T) {
 		t.Fatalf("代码文件引文 ChipLabel/CopyText 异常：label=%q copy=%q", codeQ.ChipLabel(), codeQ.CopyText())
 	}
 }
+
+func TestPlanCardStateRightPlanDockedSingleSourceReadOnly(t *testing.T) {
+	var st PlanCardState
+	liveSig := ui.NewSignal(false)
+	gen1 := st.BindRightPlanDocked(liveSig.Get)
+
+	var seen bool
+	tt := ui.NewTester(func() {
+		ui.Effect(func() {
+			seen = st.IsRightPlanDocked()
+		})
+	}, 200, 80)
+	defer tt.Close()
+	tt.Frame()
+
+	if seen || st.PeekRightPlanDocked() {
+		t.Fatalf("初始绑定停靠态应为 false：seen=%v peek=%v", seen, st.PeekRightPlanDocked())
+	}
+	liveSig.Set(true)
+	tt.Frame()
+	if !seen || !st.PeekRightPlanDocked() {
+		t.Fatalf("绑定真源切为 true 后响应式与 Peek 均应同步：seen=%v peek=%v", seen, st.PeekRightPlanDocked())
+	}
+	if st.rightPlanDockedSig != nil {
+		t.Fatal("绑定实时真源时 IsRightPlanDocked 必须纯只读，不得暗中初始化私有信号")
+	}
+
+	// 新一代绑定后，旧代际解绑必须被忽略。
+	nextSig := ui.NewSignal(true)
+	gen2 := st.BindRightPlanDocked(nextSig.Get)
+	st.UnbindRightPlanDocked(gen1)
+	if !st.PeekRightPlanDocked() {
+		t.Fatal("旧代际 UnbindRightPlanDocked 不得解绑新代际真源")
+	}
+	st.UnbindRightPlanDocked(gen2)
+	if st.PeekRightPlanDocked() {
+		t.Fatal("匹配代际解绑后停靠态应归为 false")
+	}
+
+	// 未绑定时走本地信号，同样可响应式读写。
+	st.SetRightPlanDocked(true)
+	if !st.PeekRightPlanDocked() {
+		t.Fatal("本地信号置 true 后 PeekRightPlanDocked 应为 true")
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("static effects: %v", se)
+	}
+	if ow := tt.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("owned writes: %v", ow)
+	}
+}

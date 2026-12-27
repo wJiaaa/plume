@@ -509,7 +509,7 @@ func countChangedPixelsInBand(a, b *image.RGBA, y0, y1 int) int {
 	return changed
 }
 
-// TestToolGroupExpand2xPixelsAboveNeverJitter 回归验证 MyGo 虚拟列表绘制像素对齐补丁（mygo-virtual-paint.patch）：
+// TestToolGroupExpand2xPixelsAboveNeverJitter 验证 MyGo 虚拟列表的像素对齐不受未测量行的估算高度影响。
 // 长会话初始停在底部（视口上方存在未测量历史行）并在 2x Retina 渲染下反复展开/收起工具组与子调用详情，
 // 工具标题上方静止区域的实际渲染像素在动画全周期与 HoldUntil 到期期间必须严格零变化。
 func TestToolGroupExpand2xPixelsAboveNeverJitter(t *testing.T) {
@@ -536,7 +536,7 @@ func TestToolGroupExpand2xPixelsAboveNeverJitter(t *testing.T) {
 			tt.Advance(16 * time.Millisecond)
 			curImg := tt.Image()
 			if diffPx := countChangedPixelsInBand(prevImg, curImg, 0, staticBandEnd); diffPx > 0 {
-				t.Fatalf("%s 第 %d 帧工具上方静止区域像素发生抖动（changed=%d px，band=[0,%d)）；若直接跑裸 go test 请改经 scripts/build/mygo_locale.py 运行",
+				t.Fatalf("%s 第 %d 帧工具上方静止区域像素发生抖动（changed=%d px，band=[0,%d)）",
 					phase, f, diffPx, staticBandEnd)
 			}
 			prevImg = curImg

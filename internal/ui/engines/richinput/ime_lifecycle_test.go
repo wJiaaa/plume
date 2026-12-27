@@ -10,6 +10,35 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+func TestRichInputFocusLossClearsIMEPreedit(t *testing.T) {
+	var st State
+	var events []string
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
+		ui.Column().Children(func() {
+			View(&st, ui.NewSignal(""), theme.Reader(), Options{
+				AutoFocus:       true,
+				OnComposeChange: func(text string) { events = append(events, text) },
+			})
+			ui.Button("其他控件")
+		})
+	}, 360, 140)
+	defer tt.Close()
+	tt.Compose("ni", 2)
+	tt.Frame()
+	if !st.Composing() || st.PreeditText() != "ni" {
+		t.Fatal("输入框未进入预编辑态")
+	}
+	if err := tt.Focus("其他控件"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if st.Composing() || st.PreeditText() != "" || len(events) != 2 || events[1] != "" {
+		t.Fatalf("失焦应只清空一次预编辑文本，收到 %q", events)
+	}
+	assertCleanReactive(t, tt)
+}
+
 func TestRichInputIMECollapseCloseReopenAndLateDetachSafety(t *testing.T) {
 	pal := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	palSig := ui.NewSignal(pal)

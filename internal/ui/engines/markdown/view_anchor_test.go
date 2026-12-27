@@ -1,11 +1,13 @@
 package markdown
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 )
@@ -205,4 +207,260 @@ func TestAnchorBlockFollowsLinks(t *testing.T) {
 		}
 		assertCleanTester(t, tt)
 	}
+}
+
+func TestInlineHTMLAnchorHiddenAndPreservesUnrecognizedTags(t *testing.T) {
+	const src = "# 1. 背景与目标<a id=\"goals\"></a>\n\n" +
+		"## 2. Scope <a name='scope'></a>\n\n" +
+		"Paragraph with <a id=\"inline\"></a>anchor, <a name=bare/>self-closing, " +
+		"<a ID=\"upper\" NAME=\"alt\">wrapped</a>, " +
+		"<a hidden id=\"bool-attr\"></a>bool, " +
+		"<a title=\"a>b\" id=\"gt-attr\"></a>gt, and " +
+		"<a id=\"a&amp;b\"></a>entity.\n\n" +
+		"Keep link: <a href=\"https://example.com\">docs</a> and " +
+		"<a id=\"with-href\" href=\"https://example.com\">both</a> and " +
+		"<a>plain</a> and <a data-id=\"not-anchor\">data</a> and stray </a>.\n\n" +
+		"| Col |\n| --- |\n| Cell <a id=\"cell\"></a>text |\n"
+
+	tt := ui.NewTester(func() { View(src, &Options{}) }, 1200, 800)
+	defer tt.Close()
+	tt.Frame()
+	got := tt.Texts()
+
+	for _, want := range []string{
+		"1. 背景与目标",
+		"2. Scope ",
+		"Paragraph with anchor, self-closing, wrapped, bool, gt, and entity.",
+		"Keep link: <a href=\"https://example.com\">docs</a> and <a id=\"with-href\" href=\"https://example.com\">both</a> and <a>plain</a> and <a data-id=\"not-anchor\">data</a> and stray </a>.",
+		"Cell text",
+	} {
+		if !slices.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+	for _, s := range got {
+		for _, forbidden := range []string{`id="goals"`, `name='scope'`, `id="inline"`, `name=bare`, `ID="upper"`, `id="bool-attr"`, `id="gt-attr"`, `id="a&amp;b"`, `id="cell"`} {
+			if strings.Contains(s, forbidden) {
+				t.Errorf("rendered text %q still contains raw anchor tag %q", s, forbidden)
+			}
+		}
+	}
+	assertCleanTester(t, tt)
+}
+
+func TestHTMLAnchorBlockHiddenByDefaultAndPassedToHTMLHook(t *testing.T) {
+	const src = "<a id=\"top\"></a>\n\n" +
+		"## Top\n\n" +
+		"<a name=\"mid\"/>\n\n" +
+		"<a id=\"split\">\n</a>\n\n" +
+		"<a id=\"multi-1\"></a>\n<a name=\"multi-2\"></a>\n\n" +
+		"After.\n\n" +
+		"<a id=\"inline-body\">inline kept</a>\n\n" +
+		"<a id=\"visible-block\">\nkept block\n</a>\n"
+
+	tt := ui.NewTester(func() { View(src, &Options{}) }, 800, 600)
+	defer tt.Close()
+	tt.Frame()
+	got := tt.Texts()
+	for _, want := range []string{"Top", "After.", "inline kept", "<a id=\"visible-block\">\nkept block\n</a>"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+	for _, s := range got {
+		for _, hidden := range []string{`id="top"`, `name="mid"`, `id="split"`, `id="multi-1"`, `name="multi-2"`, `id="inline-body"`} {
+			if strings.Contains(s, hidden) {
+				t.Errorf("anchor tag %q should be hidden, got %q", hidden, got)
+			}
+		}
+	}
+	assertCleanTester(t, tt)
+
+	var custom []string
+	tt2 := ui.NewTester(func() {
+		View(src, &Options{
+			HTML: func(raw string) {
+				custom = append(custom, raw)
+				ui.Text("custom:" + raw)
+			},
+		})
+	}, 800, 600)
+	defer tt2.Close()
+	tt2.Frame()
+	for _, want := range []string{`<a name="mid"/>`, "<a id=\"split\">\n</a>"} {
+		if !slices.Contains(custom, want) {
+			t.Errorf("Options.HTML did not receive %q; got %q", want, custom)
+		}
+	}
+	assertCleanTester(t, tt2)
+
+	const hookSrc = "<a id=\"top\"></a>\n\n<a name=\"block\"/>\n\n## Top\n"
+	tt3 := ui.NewTester(func() {
+		View(hookSrc, &Options{
+			Block: func(*parser.Document, int) bool { return false },
+		})
+	}, 800, 400)
+	defer tt3.Close()
+	tt3.Frame()
+	for _, s := range tt3.Texts() {
+		if strings.Contains(s, `id="top"`) || strings.Contains(s, `name="block"`) {
+			t.Fatalf("empty anchor block shown when Options.Block falls back: %q", tt3.Texts())
+		}
+	}
+	assertCleanTester(t, tt3)
+}
+
+func TestHeadingSlugStripsConsumedHTMLTags(t *testing.T) {
+	const src = "# 1. 背景与目标<a id=\"goals\"></a>\n\n" +
+		"## 2. Scope <a name=\"scope\"></a>\n\n" +
+		"## Use <code>go test</code> and <b>bold</b>\n\n" +
+		"## Slice<T>\n"
+	d := parser.Parse(src)
+	var got []string
+	for i := 1; i < d.Len(); i++ {
+		if d.Block(i).Kind == parser.Heading {
+			got = append(got, Slug(headingText(d.Inlines(i))))
+		}
+	}
+	want := []string{"1-背景与目标", "2-scope", "use-go-test-and-bold", "slicet"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("heading slugs = %q, want %q", got, want)
+	}
+}
+
+func TestHTMLAnchorNavigationPrecedenceStreamingAndCopy(t *testing.T) {
+	filler := strings.Repeat("Filler paragraph.\n\n", 20)
+	src := "Before.\n\n" +
+		"[To goals](#goals)\n\n" +
+		"<!-- <a id=\"commented\"></a> -->\n\n" +
+		filler +
+		"## 1. 背景与目标<a id=\"goals\" name=\"目标\"></a>\n\n" +
+		filler +
+		"## 2. Scope<a name=\"scope\"></a>\n\n" +
+		filler +
+		"Middle <a id=\"mid-para\"></a>paragraph target.\n\n" +
+		filler +
+		"<a id=\"above-section\"></a>\n\n" +
+		"## Above Section Target\n\n" +
+		filler +
+		"<a name=\"self-close\"/>\n\n" +
+		"## Self Close Target\n\n" +
+		filler +
+		"> <a id=\"in-quote\"></a>\n>\n> Quoted target.\n\n" +
+		filler +
+		"| Name | Note |\n| --- | --- |\n| Row1 | <a id=\"cell-id\"></a>Table target |\n\n" +
+		filler +
+		"Last visible paragraph.\n\n" +
+		"<a id=\"at-end\"></a>\n"
+
+	source := ui.NewSignal(src)
+	tt, v, shows, top := anchorView(t, source, &Options{})
+	defer tt.Close()
+
+	for _, tc := range []struct{ anchor, shows string }{
+		{"goals", "1. 背景与目标"},
+		{"#GOALS", "1. 背景与目标"},
+		{"目标", "1. 背景与目标"},
+		{"1-背景与目标", "1. 背景与目标"},
+		{"scope", "2. Scope"},
+		{"mid-para", "Middle paragraph target."},
+		{"above-section", "Above Section Target"},
+		{"self-close", "Self Close Target"},
+		{"in-quote", "Quoted target."},
+		{"cell-id", "Table target"},
+		{"at-end", "Last visible paragraph."},
+	} {
+		top()
+		if !v.ScrollToAnchor(tc.anchor) {
+			t.Errorf("ScrollToAnchor(%q) = false, want true", tc.anchor)
+			continue
+		}
+		tt.Advance(time.Second)
+		if !shows(tc.shows) {
+			t.Errorf("ScrollToAnchor(%q) did not reveal %q", tc.anchor, tc.shows)
+		}
+	}
+
+	top()
+	clickLink(t, tt, "To goals")
+	tt.Advance(time.Second)
+	if !shows("1. 背景与目标") {
+		t.Error("clicking [To goals](#goals) did not scroll to HTML anchor")
+	}
+	for _, unknown := range []string{"commented", "not-there"} {
+		if v.ScrollToAnchor(unknown) {
+			t.Errorf("ScrollToAnchor(%q) = true, want false", unknown)
+		}
+	}
+	assertCleanTester(t, tt)
+
+	// AnchorBlock 优先级高于 HTML 锚点。
+	overrideSrc := ui.NewSignal("Before.\n\nOverride target.\n\n" + filler + "## Heading<a id=\"custom\"></a>\n")
+	overrideOpts := &Options{
+		AnchorBlock: func(d *parser.Document, name string) int {
+			if name != "custom" {
+				return -1
+			}
+			for i := 1; i < d.Len(); i++ {
+				if d.Block(i).Kind == parser.Paragraph && strings.Contains(d.Lines(i), "Override target.") {
+					return i
+				}
+			}
+			return -1
+		},
+	}
+	ttOver, vOver, showsOver, _ := anchorView(t, overrideSrc, overrideOpts)
+	defer ttOver.Close()
+	if !vOver.ScrollToAnchor("custom") {
+		t.Fatal("ScrollToAnchor(custom) returned false")
+	}
+	ttOver.Advance(time.Second)
+	if !showsOver("Override target.") {
+		t.Fatal("AnchorBlock did not take precedence over HTML anchor")
+	}
+	assertCleanTester(t, ttOver)
+
+	// 流式场景：独立空锚点先抵达，待后续可见标题抵达后自动滚动到位。
+	streamText := ui.NewSignal("# Intro\n\n" + strings.Repeat("Before.\n\n", 30))
+	streamScroll := ui.NewScrollState()
+	var sv *ViewElement
+	ttStream := ui.NewTester(func() {
+		ui.ScrollView().TrackScroll(streamScroll).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			sv = Stream(streamText, false, &Options{Reveal: &Reveal{Unit: AtOnce, Fade: -1}})
+		})
+	}, 400, 160)
+	defer ttStream.Close()
+	ttStream.Advance(time.Second)
+	if sv.ScrollToAnchor("later") {
+		t.Fatal("ScrollToAnchor found anchor before it streamed in")
+	}
+	streamText.Set(streamText.Peek() + "<a id=\"later\"></a>\n\n")
+	ttStream.Advance(time.Second)
+	streamText.Set(streamText.Peek() + "## Arrived Heading\n\nBody.\n")
+	ttStream.Advance(time.Second)
+	if r, ok := ttStream.Find("Arrived Heading"); !ok || r.Y < -0.01 || r.Y+r.H > 160.01 {
+		t.Fatalf("streaming HTML anchor did not scroll to following heading: rect=%+v ok=%v", r, ok)
+	}
+	assertCleanTester(t, ttStream)
+
+	// 复制可见文本与 HTML 不泄露原始锚点标签。
+	const copySrc = "## 1. 背景与目标<a id=\"goals\"></a>\n\nBody <a id=\"mid\"></a>text.\n"
+	ttCopy := ui.NewTester(func() { View(copySrc, &Options{}) }, 800, 400)
+	defer ttCopy.Close()
+	ttCopy.Frame()
+	r, ok := ttCopy.Find("1. 背景与目标")
+	if !ok {
+		t.Fatalf("heading not found in %q", ttCopy.Texts())
+	}
+	ttCopy.ClickAt(ui.Point{X: r.X + 2, Y: r.Y + r.H/2})
+	ttCopy.Command("selectAll")
+	ttCopy.Command("copy")
+	if got := ttCopy.Clipboard(); got != "1. 背景与目标\n\nBody text." {
+		t.Errorf("copied text = %q, want %q", got, "1. 背景与目标\n\nBody text.")
+	}
+	d := ttCopy.ClipboardData()
+	if htmlBytes, err := d.Read(transfer.HTML); err != nil || !strings.Contains(string(htmlBytes), "1. 背景与目标") {
+		t.Errorf("copied HTML = %q (%v)", htmlBytes, err)
+	}
+	assertCleanTester(t, ttCopy)
 }

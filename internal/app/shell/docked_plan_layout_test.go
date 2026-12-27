@@ -552,9 +552,9 @@ func TestOverviewCardAndWideTaskPlanFullInteractionAnd2xVisuals(t *testing.T) {
 			}
 
 			// 2. 核验宽屏下 Task Plan 自动停靠在右上角概览卡正下方对齐，且不占底部输入框空间。
-			if !h.app.MainWindow().EnvCard.DockedActive || !h.app.MainWindow().EnvCard.RightPlanDocked {
+			if !h.app.MainWindow().EnvCard.PeekDockedActive() || !h.app.MainWindow().EnvCard.PeekRightPlanDocked() {
 				t.Fatalf("[%s] 宽屏下应同时激活环境卡并排与右上角计划卡停靠: docked=%v planDocked=%v",
-					tc.name, h.app.MainWindow().EnvCard.DockedActive, h.app.MainWindow().EnvCard.RightPlanDocked)
+					tc.name, h.app.MainWindow().EnvCard.PeekDockedActive(), h.app.MainWindow().EnvCard.PeekRightPlanDocked())
 			}
 			overviewRect, okOv := h.tester.Find("概览")
 			planRect, okPl := h.tester.Find("第 06 章 夜市")
@@ -587,7 +587,7 @@ func TestOverviewCardAndWideTaskPlanFullInteractionAnd2xVisuals(t *testing.T) {
 				if h.app.MainWindow().EnvRuntime.PluginsMenuOpen {
 					t.Fatal("按 Esc 应关闭插件子菜单")
 				}
-				if !h.app.MainWindow().EnvCard.DockedActive {
+				if !h.app.MainWindow().EnvCard.PeekDockedActive() {
 					t.Fatal("关闭插件子菜单不得误关宽屏概览卡")
 				}
 			}
@@ -617,7 +617,7 @@ func TestOverviewCardAndWideTaskPlanFullInteractionAnd2xVisuals(t *testing.T) {
 			if !h.app.panelCtrl.IsPanelOpen() {
 				t.Fatalf("[%s] 点击「详情」应打开右侧计划详情面板", tc.name)
 			}
-			if h.app.MainWindow().EnvCard.RightPlanDocked {
+			if h.app.MainWindow().EnvCard.PeekRightPlanDocked() {
 				t.Fatalf("[%s] 打开右侧面板后对话区变窄，Task Plan 应自动退回输入框上方停靠区而非停在右栏", tc.name)
 			}
 			for _, want := range []string{"已完成 6 / 8 步", "执行摘要", "执行记录", "06-夜市.md", "全部步骤", "世界观设定与 20 章总大纲"} {

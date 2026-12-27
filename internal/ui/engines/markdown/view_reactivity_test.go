@@ -333,3 +333,67 @@ func TestMarkdownDefaultThemeSwitchUpdatesFontSizeAlertsAndCodeTheme(t *testing.
 	}
 	assertCleanTester(t, tt)
 }
+
+func TestWrappedLinkParagraphRelayoutNeverBlocksOuterPointerMove(t *testing.T) {
+	outerMoves := 0
+	widthSig := ui.NewSignal[float32](220)
+	src := "Prefix text before [very-long-wrapped-guide-link-name](https://go.dev/doc) and trailing words."
+
+	tt := ui.NewTester(func() {
+		wrap := ui.Column().Style(
+			style.Dynamic(func() style.Attr { return style.Width(widthSig.Get()) }),
+			style.Height(style.Fill),
+			style.Padding(12),
+		)
+		wrap.OnPointerMove(func(_, _ float32) { outerMoves++ })
+		wrap.Children(func() {
+			View(src, nil)
+		})
+	}, 620, 240)
+	defer tt.Close()
+	tt.Frame()
+
+	sweepParagraph := func(stage string, expectWrapped bool) {
+		t.Helper()
+		link, ok := tt.AccessByRole(ui.RoleLink, "very-long-wrapped-guide-link-name")
+		if !ok {
+			t.Fatalf("%s: link not found; texts=%q", stage, tt.Texts())
+		}
+		if expectWrapped && link.Bounds.H < 30 {
+			t.Fatalf("%s: expected wrapped link height >= 30, got bounds=%+v", stage, link.Bounds)
+		}
+		if !expectWrapped && link.Bounds.H >= 30 {
+			t.Fatalf("%s: expected single-line link height < 30, got bounds=%+v", stage, link.Bounds)
+		}
+		outerMoves = 0
+		for i := range 3 {
+			x := link.Bounds.X + 8 + float32(i)*12
+			y := link.Bounds.Y + min(link.Bounds.H-4, float32(6))
+			tt.MoveTo(ui.Point{X: x, Y: y})
+			tt.Frame()
+		}
+		if outerMoves == 0 {
+			t.Fatalf("%s: wrapped/relayed link paragraph blocked outer OnPointerMove (outerMoves=0, bounds=%+v)", stage, link.Bounds)
+		}
+	}
+
+	// 1. 窄宽下链接折行，外层 OnPointerMove 仍须持续收到移动事件。
+	sweepParagraph("narrow-initial", true)
+
+	// 2. 拉宽恢复单行，旧的移动监听不得阻断外层容器。
+	widthSig.Set(580)
+	tt.Frame()
+	sweepParagraph("widened-single-line", false)
+
+	// 3. 多次缩窄与拉宽切换，外层 OnPointerMove 始终畅通且零异常。
+	for round := range 2 {
+		widthSig.Set(220)
+		tt.Frame()
+		sweepParagraph("re-narrow-"+strings.Repeat("x", round+1), true)
+
+		widthSig.Set(580)
+		tt.Frame()
+		sweepParagraph("re-widen-"+strings.Repeat("x", round+1), false)
+	}
+	assertCleanTester(t, tt)
+}

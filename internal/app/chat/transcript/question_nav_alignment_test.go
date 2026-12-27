@@ -247,7 +247,7 @@ func TestQuestionNavAutoHidesWhenRightDockShrinksGutter(t *testing.T) {
 	a.Prefs.SetEnvironmentCard(&envPrefs)
 	a.SyncStageNav()
 	advanceFrames(tt, 6, 16*time.Millisecond)
-	if !a.MainWindow().EnvCard.DockedActive {
+	if !a.MainWindow().EnvCard.PeekDockedActive() {
 		t.Fatalf("1000px 下打开环境卡应进入右侧停靠态")
 	}
 	if navInfo, ok := tt.AccessByRole(ui.RoleGroup, msgs.ChatQuestionNavLabel()); ok {

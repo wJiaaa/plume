@@ -50,7 +50,7 @@ type fontReaderProvider interface {
 
 // TryCurrentUI 仅限主线程调用，用于探测当前主线程处于活跃窗口上下文（窗口构建/事件回调）还是无头窗外环境（如无头纯逻辑单测）；
 // 窗外时返回 nil。因为 MyGo 的上下文栈是进程全局状态而非 goroutine-local，后台协程严禁调用本函数探测线程归属或访问 *ui.Context。
-// 因为 MyGo v1.0.0-beta.16（ui/engine.go:1504）未提供窗外只读探针、ui.Current() 在窗外直接 panic，
+// 因为 MyGo v1.0.0-beta.17（ui/engine.go:1516）未提供窗外只读探针、ui.Current() 在窗外直接 panic，
 // 此处仅保留给经实证必须在主线程兼顾「活跃窗口 + 无头窗外」双上下文的极少数基础设施入口使用
 // （state.App.{reduceMotion,WindowPopout,ResolveConfirmWindowID,CurrentWindow}、appearancehost.ResolvedDarkTarget、
 // markdownstyle.IsBound、pluginui.{ExternalUIAdapter.surfaceSnapshot,BuildPaletteCSS}、

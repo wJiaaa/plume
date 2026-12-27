@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import errno
+import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -477,6 +479,54 @@ class MyGoLocaleCachePublishTest(unittest.TestCase):
             self.assertEqual(source, expected_target / f"{module['Path']}@{module['Version']}")
             self.assertEqual((source / "hello.txt").read_text(encoding="utf-8"), "after\n")
             self.assertEqual((expected_target / ".ready").read_text(encoding="utf-8").strip(), expected_key)
+
+    def test_shader_masked_glyph_patch_rewrites_add_masked_effect_to_kind_2(self) -> None:
+        # 校验补丁已挂入生产构建清单，并在真实锁定 MyGo 源码上将 addMaskedEffect 的 kind=6 改写为 kind=2。
+        self.assertIn("mygo-shader-masked-glyph.patch", mygo_locale.PATCH_FILENAMES)
+        repo_root = SCRIPT_DIR.parent.parent
+        env = dict(os.environ, GOWORK="off")
+        raw_mod = subprocess.check_output(
+            ["go", "mod", "download", "-json", mygo_locale.MYGO_MODULE],
+            cwd=str(repo_root),
+            env=env,
+        )
+        module = json.loads(raw_mod)
+        self.assertEqual(module["Version"], mygo_locale.EXPECTED_VERSION)
+
+        def extract_add_masked_effect(go_src: str) -> str:
+            marker = "func (b *Builder) addMaskedEffect("
+            start = go_src.find(marker)
+            self.assertNotEqual(start, -1, "未在 internal/gpu/gpu.go 中找到 addMaskedEffect")
+            nxt = go_src.find("\nfunc ", start + len(marker))
+            return go_src[start:] if nxt == -1 else go_src[start:nxt]
+
+        gpu_rel = f"{module['Path']}@{module['Version']}/internal/gpu/gpu.go"
+        with zipfile.ZipFile(module["Zip"], "r") as zf:
+            unpatched_fn = extract_add_masked_effect(zf.read(gpu_rel).decode("utf-8"))
+        self.assertIn(
+            "Params: [4]float32{6, 1, 0, opacity(op.Opacity)},",
+            unpatched_fn,
+            "上游 MyGo addMaskedEffect 已不再是 kind=6，请复核并退役 mygo-shader-masked-glyph.patch",
+        )
+
+        patches = [SCRIPT_DIR / name for name in mygo_locale.PATCH_FILENAMES]
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_root = Path(tmp) / "cache"
+            cache_root.mkdir()
+            with mock.patch.object(mygo_locale, "_resolve_patch_cache_root", return_value=cache_root):
+                patched_src = mygo_locale._ensure_patched_source(module, patches)
+            patched_fn = extract_add_masked_effect((patched_src / "internal/gpu/gpu.go").read_text(encoding="utf-8"))
+
+        self.assertNotIn(
+            "Params: [4]float32{6, 1, 0, opacity(op.Opacity)},",
+            patched_fn,
+            "打补丁后 addMaskedEffect 仍残留外扩 1px 的 kind=6 参数",
+        )
+        self.assertIn(
+            "Params: [4]float32{2, 1, 0, opacity(op.Opacity)},",
+            patched_fn,
+            "打补丁后 addMaskedEffect 必须改写为无外扩的 kind=2 参数",
+        )
 
 
 if __name__ == "__main__":

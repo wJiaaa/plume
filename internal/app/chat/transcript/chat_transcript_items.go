@@ -26,7 +26,7 @@ func SessionTranscriptItemsCached(v *state.SessionView, running, showThinking bo
 	return sessionTranscriptItemsCachedWithBg(v, running, showThinking, transcriptAppFlags{})
 }
 
-// 只比较已剥离易变字段的列表结构，复用 state.TranscriptItem.Equal 避免无关信号重置 ui.List 的离屏行高估算。
+// 只比较已剥离易变字段的列表结构，避免无关信号触发列表同步。
 func transcriptItemsEqual(left, right []state.TranscriptItem) bool {
 	return slices.EqualFunc(left, right, state.TranscriptItem.Equal)
 }

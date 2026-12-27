@@ -520,6 +520,26 @@ func TestTranscriptItemEqual(t *testing.T) {
 	}
 }
 
+func TestTranscriptItemEqualCompactionSnapshots(t *testing.T) {
+	left := TranscriptItem{Kind: ItemCompaction, Key: "cmp-a"}
+	right := left
+	if !left.Equal(right) {
+		t.Fatal("两侧压缩快照都为空时应相等")
+	}
+	left.Compaction = &session.CompactionRun{ID: "a", Status: "running"}
+	if left.Equal(right) || right.Equal(left) {
+		t.Fatal("仅一侧有压缩快照时应不相等")
+	}
+	right.Compaction = &session.CompactionRun{ID: "a", Status: "running"}
+	if !left.Equal(right) {
+		t.Fatal("内容相同的独立压缩快照应相等")
+	}
+	right.Compaction.Status = "done"
+	if left.Equal(right) {
+		t.Fatal("压缩状态改变后应不相等")
+	}
+}
+
 func TestSessionSummaryCloneIsolatesTitleRefreshAndPeerGrants(t *testing.T) {
 	a := &App{}
 	inOffer := &session.TitleOffer{

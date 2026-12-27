@@ -127,7 +127,7 @@ func TestAttachTooltipNativePlacementAndHoverCoexistence(t *testing.T) {
 		).Children(func() {
 			add := func(name string, placement theme.TooltipPlacement) {
 				btn := ui.Box().Style(s.Width(80), s.Height(28)).Label(name)
-				theme.AttachTooltipWithHover(btn, "tip-"+name, placement, func(in bool) {
+				theme.AttachTooltip(btn, "tip-"+name, placement).OnHover(func(in bool) {
 					if in {
 						hoverCounts[name]++
 					}
@@ -156,6 +156,9 @@ func TestAttachTooltipNativePlacementAndHoverCoexistence(t *testing.T) {
 		btn, ok := tt.AccessNamed(tc.name)
 		if !ok {
 			t.Fatalf("missing button %q", tc.name)
+		}
+		if btn.Description != "tip-"+tc.name {
+			t.Fatalf("%q 的无障碍描述错误，得到 %q", tc.name, btn.Description)
 		}
 		tt.MoveTo(ui.Point{X: btn.Bounds.X + btn.Bounds.W/2, Y: btn.Bounds.Y + btn.Bounds.H/2})
 		for range 8 {

@@ -5,6 +5,7 @@ package overlay
 
 import (
 	"cmp"
+	"slices"
 	"strconv"
 
 	s "github.com/egoist/mygo/style"
@@ -197,6 +198,11 @@ func (a CommandMenuItem) Equal(b CommandMenuItem) bool {
 		return false
 	}
 	return true
+}
+
+// EqualCommandMenuItems 按展示顺序比较候选项，供补全和提及菜单共享。
+func EqualCommandMenuItems(a, b []CommandMenuItem) bool {
+	return slices.EqualFunc(a, b, CommandMenuItem.Equal)
 }
 
 func (a commandMenuRow) Equal(b commandMenuRow) bool {

@@ -274,8 +274,8 @@ func TestDualSplitChatPanesPersistComposersIndependently(t *testing.T) {
 	if !leftComp0.Valid() || !rightComp0.Valid() || leftComp0 == rightComp0 || leftIn0 == rightIn0 || leftDoc0 == rightDoc0 {
 		t.Fatal("双分屏两个窗格应持有彼此独立的有效 Composer/Input/Document 实例")
 	}
-	if left.FloatingApprovalHost || !right.FloatingApprovalHost {
-		t.Fatalf("初始审批宿主归属异常：left=%v right=%v", left.FloatingApprovalHost, right.FloatingApprovalHost)
+	if left.PeekApprovalHost().Floating || !right.PeekApprovalHost().Floating {
+		t.Fatalf("初始审批宿主归属异常：left=%+v right=%+v", left.PeekApprovalHost(), right.PeekApprovalHost())
 	}
 	if leftComp0.Bounds().Y >= rightComp0.Bounds().Y-80 {
 		t.Fatalf("初始左屏欢迎页应居中、右屏对话态应停底：left=%+v right=%+v", leftComp0.Bounds(), rightComp0.Bounds())
@@ -300,8 +300,8 @@ func TestDualSplitChatPanesPersistComposersIndependently(t *testing.T) {
 	if rightComp.Input != "右侧独立草稿" || leftComp.Input != "左侧独立草稿" {
 		t.Fatalf("双分屏草稿发生串扰：left=%q right=%q", leftComp.Input, rightComp.Input)
 	}
-	if !left.FloatingApprovalHost || !right.FloatingApprovalHost {
-		t.Fatalf("双屏均进入对话态后审批宿主应均为 true：left=%v right=%v", left.FloatingApprovalHost, right.FloatingApprovalHost)
+	if !left.PeekApprovalHost().Floating || !right.PeekApprovalHost().Floating {
+		t.Fatalf("双屏均进入对话态后审批宿主应均为 true：left=%+v right=%+v", left.PeekApprovalHost(), right.PeekApprovalHost())
 	}
 
 	// 仅右屏清空退回欢迎页：两侧仍保持各自原实例，左屏保持对话态且审批宿主仍为 true。
@@ -314,8 +314,8 @@ func TestDualSplitChatPanesPersistComposersIndependently(t *testing.T) {
 		rightComp.ComposerHandle != rightComp0 || rightComp.InputHandle != rightIn0 {
 		t.Fatal("右屏退回欢迎页时两侧常驻实例均不应重建")
 	}
-	if !left.FloatingApprovalHost || right.FloatingApprovalHost {
-		t.Fatalf("右屏退回欢迎页后审批宿主归属应独立切换：left=%v right=%v", left.FloatingApprovalHost, right.FloatingApprovalHost)
+	if !left.PeekApprovalHost().Floating || right.PeekApprovalHost().Floating {
+		t.Fatalf("右屏退回欢迎页后审批宿主归属应独立切换：left=%+v right=%+v", left.PeekApprovalHost(), right.PeekApprovalHost())
 	}
 	if rightComp0.Bounds().Y >= leftComp0.Bounds().Y-80 {
 		t.Fatalf("右屏退回欢迎页应恢复居中、左屏保持停底：left=%+v right=%+v", leftComp0.Bounds(), rightComp0.Bounds())
@@ -326,8 +326,8 @@ func TestDualSplitChatPanesPersistComposersIndependently(t *testing.T) {
 
 // TestApprovalHostOwnershipTransitionsAcrossModesAndEmbeddedChild 验证：
 //  1. 普通窗格在欢迎页(mode 1) <-> 对话态(mode 2) <-> 加载态(mode 0) 之间切换时，
-//     FloatingApprovalHost/InlineRequestHost 派生归属切换准确，审批卡不重复挂载且常驻输入框不重建；
-//  2. 嵌入式子会话(!FloatingApprovalHost)在审批卡与提问卡切换后连续多帧零高度震荡。
+//     ApprovalHostSig 派生归属切换准确，审批卡不重复挂载且常驻输入框不重建；
+//  2. 嵌入式子会话（非悬浮审批宿主）在审批卡与提问卡切换后连续多帧零高度震荡。
 func TestApprovalHostOwnershipTransitionsAcrossModesAndEmbeddedChild(t *testing.T) {
 	t.Run("main_pane_modes", func(t *testing.T) {
 		a := newPersistentComposerTestApp()
@@ -366,10 +366,9 @@ func TestApprovalHostOwnershipTransitionsAcrossModesAndEmbeddedChild(t *testing.
 		comp0, in0 := comp.ComposerHandle, comp.InputHandle
 		assertHost := func(stage string, want bool) {
 			t.Helper()
-			gotSig := cp.EnsureApprovalHost().Peek()
-			if cp.FloatingApprovalHost != want || cp.InlineRequestHost != want || gotSig.Floating != want || gotSig.Inline != want {
-				t.Fatalf("[%s] 审批宿主归属不符：want=%v fields=(%v,%v) sig=%+v",
-					stage, want, cp.FloatingApprovalHost, cp.InlineRequestHost, gotSig)
+			got := cp.PeekApprovalHost()
+			if got.Floating != want || got.Inline != want {
+				t.Fatalf("[%s] 审批宿主归属不符：want=%v got=%+v", stage, want, got)
 			}
 			if comp.ComposerHandle != comp0 || comp.InputHandle != in0 {
 				t.Fatalf("[%s] 审批宿主切换期间常驻输入框发生重建", stage)
@@ -462,8 +461,8 @@ func TestApprovalHostOwnershipTransitionsAcrossModesAndEmbeddedChild(t *testing.
 			t.Fatal("嵌入式子窗格未注册")
 		}
 		cp := entry.pane
-		if cp.FloatingApprovalHost || cp.InlineRequestHost {
-			t.Fatalf("嵌入式子窗格不得启用悬浮/内联宿主：floating=%v inline=%v", cp.FloatingApprovalHost, cp.InlineRequestHost)
+		if host := cp.PeekApprovalHost(); host.Floating || host.Inline {
+			t.Fatalf("嵌入式子窗格不得启用悬浮/内联宿主：host=%+v", host)
 		}
 		comp0 := cp.EnsureComposer().ComposerHandle
 
@@ -516,8 +515,8 @@ func TestApprovalHostOwnershipTransitionsAcrossModesAndEmbeddedChild(t *testing.
 			t.Fatalf("嵌入式子会话应切换到提问卡，texts=%q", tt.Texts())
 		}
 		assertSteadyBounds("child-question")
-		if cp.FloatingApprovalHost || cp.InlineRequestHost {
-			t.Fatalf("切换提问卡后嵌入式子窗格宿主态被意外篡改：floating=%v inline=%v", cp.FloatingApprovalHost, cp.InlineRequestHost)
+		if host := cp.PeekApprovalHost(); host.Floating || host.Inline {
+			t.Fatalf("切换提问卡后嵌入式子窗格宿主态被意外篡改：host=%+v", host)
 		}
 
 		assertCleanReactive(t, tt)
@@ -525,8 +524,8 @@ func TestApprovalHostOwnershipTransitionsAcrossModesAndEmbeddedChild(t *testing.
 }
 
 // TestWelcomeToChatDockSyncsEnvironmentCardOnFirstMount 验证宽屏下：
-// 1. 欢迎页预先开启环境卡后首次切入对话态，右侧停靠环境卡挂载瞬间即观察到 DockedActive=true 与正确会话 ID；
-// 2. 对话态内由关闭切换为开启环境卡时，右侧停靠环境卡挂载瞬间同样观察到 DockedActive=true（不落入浮层分支）。
+// 1. 欢迎页预先开启环境卡后首次切入对话态，右侧停靠环境卡挂载瞬间即观察到停靠态为 true 与正确会话 ID；
+// 2. 对话态内由关闭切换为开启环境卡时，右侧停靠环境卡挂载瞬间同样观察到停靠态为 true（不落入浮层分支）。
 func TestWelcomeToChatDockSyncsEnvironmentCardOnFirstMount(t *testing.T) {
 	a := newPersistentComposerTestApp()
 	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
@@ -542,7 +541,7 @@ func TestWelcomeToChatDockSyncsEnvironmentCardOnFirstMount(t *testing.T) {
 		Composer: &composer.Host{ChromeHost: composer.ChromeHost{Tools: &chattools.Host{}}},
 		BuildEnvironmentCard: func(sv *state.SessionView, _ float32) {
 			env := a.EnvCardStateFor(cp)
-			if env == nil || !ui.Untrack(env.IsDockedActive) || !env.DockedActive {
+			if env == nil || !ui.Untrack(env.IsDockedActive) || !env.PeekDockedActive() {
 				seenDocked = append(seenDocked, false)
 				return
 			}
@@ -586,12 +585,12 @@ func TestWelcomeToChatDockSyncsEnvironmentCardOnFirstMount(t *testing.T) {
 		t.Fatalf("停靠环境卡挂载首帧应已同步会话 ID=%q，seenSID=%v activeSID=%q", sid, seenSID, a.MainWindow().EnvCard.ActiveSessionID)
 	}
 
-	// 关闭环境卡后在对话态内再次打开，验证 ui.Show 先于外层 ui.Watch 时仍见 DockedActive=true。
+	// 关闭环境卡后在对话态内再次打开，验证 ui.Show 先于外层 ui.Watch 时仍见停靠态为 true。
 	a.SetEnvironmentCardPrefs(envview.Prefs{Open: false})
 	a.SyncStageNav()
 	advanceFrames(tt, 4, 16*time.Millisecond)
-	if a.MainWindow().EnvCard.DockedActive {
-		t.Fatal("关闭环境卡后 DockedActive 应回落为 false")
+	if a.MainWindow().EnvCard.PeekDockedActive() {
+		t.Fatal("关闭环境卡后 PeekDockedActive 应回落为 false")
 	}
 
 	seenDocked = nil

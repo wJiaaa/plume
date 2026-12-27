@@ -452,7 +452,7 @@ func (a *view) readEnvOverlayCardKey(
 		sid:          sid,
 		cwd:          cwd,
 		mode:         mode,
-		dockedActive: envState.DockedActive,
+		dockedActive: envState.IsDockedActive(),
 		open:         open,
 		quick:        a.readEnvQuickKey(cwd),
 		head:         a.readEnvHeadKey(sid, cwd, envRt),

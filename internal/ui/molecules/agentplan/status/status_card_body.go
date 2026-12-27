@@ -49,7 +49,7 @@ func orderedAgentItems(items []AgentItem) []AgentItem {
 }
 
 func agentItemsEqual(a, b []AgentItem) bool {
-	return slices.EqualFunc(a, b, agentItemEqual)
+	return slices.EqualFunc(a, b, AgentItem.Equal)
 }
 
 func buildMinimalPopoverBody(

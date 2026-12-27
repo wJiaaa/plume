@@ -237,15 +237,29 @@ func buildPatchDiffState(filePath, patch string) (*editor.DiffState, error) {
 func selectPatchFile(files []editor.FilePatch, filePath string) (editor.FilePatch, bool, error) {
 	want := filepath.ToSlash(strings.TrimSpace(filePath))
 	if want != "" {
-		for _, f := range files {
-			if filepath.ToSlash(f.NewName) != want && filepath.ToSlash(f.OldName) != want {
+		var match *editor.FilePatch
+		copyCount := 0
+		for i := range files {
+			f := &files[i]
+			newMatch := filepath.ToSlash(f.NewName) == want
+			if !newMatch && filepath.ToSlash(f.OldName) != want {
 				continue
 			}
-			// 命中目标文件但为二进制或纯重命名/权限元数据变更时直接返回空展示，绝不串染回退至其他文件。
-			if f.Binary || len(f.Hunks) == 0 {
+			match = f
+			if newMatch || !f.Copy {
+				break
+			}
+			// 复制保留源文件，只有源文件自身没有变更且复制目标唯一时才能按源名选中。
+			copyCount++
+			if copyCount > 1 {
+				match = nil
+			}
+		}
+		if match != nil {
+			if match.Binary || len(match.Hunks) == 0 {
 				return editor.FilePatch{}, false, nil
 			}
-			return f, true, nil
+			return *match, true, nil
 		}
 		// 仅允许无文件头（OldName/NewName 均为空）的单文件裸 hunk 补丁配合外部传入的 path 渲染。
 		if len(files) == 1 && files[0].OldName == "" && files[0].NewName == "" {

@@ -4,11 +4,13 @@ package markdown
 import (
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
+	"plume/internal/ui/engines/markdown/spans"
 	"plume/internal/ui/engines/markdown/syntax"
 	"plume/internal/ui/tokens/theme"
 )
@@ -65,16 +67,6 @@ type Options struct {
 	// 流式揭示节奏与跨视图选区共享。
 	Reveal         *Reveal
 	ShareSelection bool
-}
-
-func (o *Options) ensureImages() *ImageCache {
-	if o == nil {
-		return nil
-	}
-	if o.Images == nil {
-		o.Images = &ImageCache{}
-	}
-	return o.Images
 }
 
 // FileLink 描述单个文件或会话内联链接的可见标题、行号后缀、悬停提示、重名候选与悬停操作。
@@ -272,7 +264,7 @@ func (st *viewState) mountRoot(root ui.Element) {
 			optAttr(th.LetterSpacing != 0, style.LetterSpacing(th.Em(th.LetterSpacing))),
 		)
 	}))
-	ic := st.o.ensureImages()
+	ic := st.o.imageCache(true)
 	alive := true
 	unsubImg := ic.subscribeImageChange(st, func() {
 		c.Post(func() {
@@ -338,7 +330,7 @@ func buildWithShown(src func() string, streaming func() bool, initialShown int, 
 	if o == nil {
 		o = &defaultOptions
 	}
-	ic := o.ensureImages()
+	ic := o.imageCache(true)
 	ext := o.Extensions
 	if ext == 0 {
 		ext = parser.Default
@@ -394,4 +386,239 @@ func optAttr(ok bool, a style.Attr) style.Attr {
 		return a
 	}
 	return style.Attr{}
+}
+
+// headingText 提取标题可见纯文本，剥离被渲染器消费的格式化与 HTML 锚点标签，保留未识别标签原文。
+func headingText(in []parser.Inline) string {
+	var b strings.Builder
+	var anchors int
+	for k := range in {
+		switch n := &in[k]; n.Kind {
+		case parser.Text, parser.Code, parser.Math, parser.Mention, parser.Reference:
+			b.WriteString(n.Text)
+		case parser.SoftBreak, parser.LineBreak:
+			b.WriteByte(' ')
+		case parser.FootnoteRef:
+			b.WriteString("[^" + n.Text + "]")
+		case parser.HTML:
+			appendHeadingHTML(&b, n.Text, &anchors)
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func appendHeadingHTML(b *strings.Builder, tag string, anchors *int) {
+	t, closing, selfClosing := spans.HTMLTagName(tag)
+	switch t {
+	case "br":
+		b.WriteByte(' ')
+	case "img":
+		if !closing {
+			alt := spans.HTMLAttr(tag, "alt")
+			if alt == "" {
+				alt = "image"
+			}
+			b.WriteString("[" + alt + "]")
+		}
+	case "picture", "source":
+	case "a":
+		if closing {
+			if *anchors > 0 {
+				*anchors--
+				return
+			}
+			b.WriteString(tag)
+			return
+		}
+		if _, _, ok := spans.HTMLAnchorNames(tag); ok {
+			if !selfClosing {
+				*anchors++
+			}
+			return
+		}
+		b.WriteString(tag)
+	case "b", "strong", "i", "em", "u", "ins", "s", "del", "strike", "code", "kbd", "samp", "mark", "sub", "sup", "small":
+	default:
+		b.WriteString(tag)
+	}
+}
+
+func (st *viewState) htmlAnchorNamed(name string) int {
+	if name == "" {
+		return -1
+	}
+	d := st.doc
+	src := d.Source()
+	for i := 1; i < d.Len(); i++ {
+		b := d.Block(i)
+		switch b.Kind {
+		case parser.Heading, parser.Paragraph, parser.TableCell:
+			if strings.IndexByte(src[b.Start:b.End], '<') < 0 {
+				continue
+			}
+			if inlinesHaveHTMLAnchor(d.Inlines(i), name) {
+				return st.visibleAnchorTarget(i)
+			}
+		case parser.HTMLBlock:
+			if htmlBlockHasAnchor(d.Lines(i), name) {
+				return st.visibleAnchorTarget(i)
+			}
+		}
+	}
+	return -1
+}
+
+func inlinesHaveHTMLAnchor(in []parser.Inline, target string) bool {
+	for _, n := range in {
+		if n.Kind != parser.HTML {
+			continue
+		}
+		if id, aname, ok := spans.HTMLAnchorNames(n.Text); ok &&
+			(strings.EqualFold(id, target) || strings.EqualFold(aname, target)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (st *viewState) visibleAnchorTarget(i int) int {
+	if st.shows(i) {
+		return i
+	}
+	d := st.doc
+	parent := d.Block(i).Parent
+	for j := d.Block(i).Next; j < d.Block(parent).Next; j = d.Block(j).Next {
+		if st.shows(j) {
+			return j
+		}
+	}
+	if d.Streaming() {
+		return -1
+	}
+	prev := -1
+	for j := parent + 1; j < i; j = d.Block(j).Next {
+		if st.shows(j) {
+			prev = j
+		}
+	}
+	if prev >= 0 {
+		return prev
+	}
+	if parent > 0 && st.shows(parent) {
+		return parent
+	}
+	return -1
+}
+
+func scanHTMLTagEnd(s string, start int) int {
+	var quote byte
+	for i := start + 1; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			quote = c
+		} else if c == '>' {
+			return i + 1
+		}
+	}
+	return -1
+}
+
+func isEmptyHTMLAnchorBlock(s string) bool {
+	found := false
+	openAnchor := false
+	for i := 0; i < len(s); {
+		for i < len(s) && strings.ContainsRune(" \t\n\r", rune(s[i])) {
+			i++
+		}
+		if i >= len(s) {
+			break
+		}
+		if s[i] != '<' {
+			return false
+		}
+		end := scanHTMLTagEnd(s, i)
+		if end < 0 {
+			return false
+		}
+		tag := s[i:end]
+		i = end
+		if !stepEmptyHTMLAnchor(tag, &found, &openAnchor) {
+			return false
+		}
+	}
+	return found && !openAnchor
+}
+
+func isEmptyHTMLAnchorPara(in []parser.Inline) bool {
+	found := false
+	openAnchor := false
+	for k := range in {
+		switch n := &in[k]; n.Kind {
+		case parser.SoftBreak, parser.LineBreak:
+		case parser.Text:
+			if strings.TrimSpace(n.Text) != "" {
+				return false
+			}
+		case parser.HTML:
+			if !stepEmptyHTMLAnchor(n.Text, &found, &openAnchor) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return found && !openAnchor
+}
+
+func stepEmptyHTMLAnchor(tag string, found, openAnchor *bool) bool {
+	if *openAnchor {
+		t, closing, _ := spans.HTMLTagName(tag)
+		if t != "a" || !closing {
+			return false
+		}
+		*openAnchor = false
+		return true
+	}
+	if _, _, ok := spans.HTMLAnchorNames(tag); !ok {
+		return false
+	}
+	*found = true
+	if _, _, selfClosing := spans.HTMLTagName(tag); !selfClosing {
+		*openAnchor = true
+	}
+	return true
+}
+
+func htmlBlockHasAnchor(s, target string) bool {
+	for i := 0; i < len(s); {
+		k := strings.IndexByte(s[i:], '<')
+		if k < 0 {
+			return false
+		}
+		i += k
+		if strings.HasPrefix(s[i:], "<!--") {
+			end := strings.Index(s[i+4:], "-->")
+			if end < 0 {
+				return false
+			}
+			i += 4 + end + 3
+			continue
+		}
+		end := scanHTMLTagEnd(s, i)
+		if end < 0 {
+			return false
+		}
+		if id, aname, ok := spans.HTMLAnchorNames(s[i:end]); ok &&
+			(strings.EqualFold(id, target) || strings.EqualFold(aname, target)) {
+			return true
+		}
+		i = end
+	}
+	return false
 }

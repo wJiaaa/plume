@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""独立正反例夹具自测矩阵：验证 scripts/ci/check-mygo-pitfalls.sh（Go AST 门禁 P1–P27）。"""
+"""独立正反例夹具自测矩阵：验证 scripts/ci/check-mygo-pitfalls.sh（Go AST 门禁 P1–P28）。"""
 
 from __future__ import annotations
 
@@ -174,6 +174,7 @@ func BadCalls(a *ui.Animated, st *ui.ScrollState) {
         self.assertEqual(len(fails), 9, f"期望 6 处 P2 + 3 处 P18 共 9 处违规，实际: {fails}")
         self.assertIn("Smooth", joined)
         self.assertIn("P18", joined)
+        self.assertNotIn("animated.go:144", joined)
 
     def test_p1_p3_p5_p6_p8_p9_p10_p12_p13_p14_p15_p16_p17_core_rules(self):
         """验证核心 MyGo 运行时/布局契约规则（含 P14 精确豁免嵌套 Post 回调）。"""
@@ -713,6 +714,144 @@ func badOtherStorageLocale(WatchLocale func() string) {
         self.assertNotEqual(rc_bad, 0)
         p27_hits = [f for f in fails_bad if "P27" in f]
         self.assertEqual(len(p27_hits), 5, f"P27 应精确命中 chat ReparentTo + 4 处 settings Locale DynamicOn 共 5 处，实际: {p27_hits}")
+
+    def test_p28_element_nil_event_handlers_positive_and_negative(self):
+        """验证 P28：全仓 internal/{ui,app}/** 拦截 ui.Element 链上的 7 个 On*(nil)，不误伤非元素类型与合法非 nil 回调。"""
+        rc_ok, fails_ok, out_ok = _run_gate(
+            {
+                "internal/app/chat/ok_handlers.go": """package chat
+
+import (
+	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+type customService struct{}
+
+func (*customService) OnFocus(func(bool))                  {}
+func (*customService) OnHover(func(bool))                  {}
+func (*customService) OnPress(func(bool))                  {}
+func (*customService) OnPointerMove(func(float32, float32)) {}
+func (*customService) OnClick(func()) *customService       { return nil }
+func (*customService) Style(any) *customService            { return nil }
+func (*customService) OnKey(func(ui.KeyEvent) bool)        {}
+func (*customService) OnPointer(func(ui.PointerEvent))     {}
+
+type pointerGate struct{}
+
+func (*pointerGate) OnPointerMove(ui.Element, float32, float32) bool { return false }
+
+func OkHandlers(
+	el ui.Element,
+	win *mygo.Window,
+	tr *mygo.Tray,
+	notif *mygo.Notification,
+	menu *ui.Menu,
+	svc *customService,
+	gate *pointerGate,
+	onFocus func(bool),
+) {
+	// 合法非 nil 回调全部放行。
+	el.OnFocus(onFocus)
+	el.OnHover(func(bool) {})
+	el.OnPress(func(bool) {})
+	el.OnPointerMove(func(float32, float32) {})
+	el.OnClick(func() {})
+	el.OnKey(func(ui.KeyEvent) bool { return false })
+	el.OnPointer(func(ui.PointerEvent) {})
+	ui.Box().Style(s.Padding(4)).OnClick(func() {})
+
+	// 非 ui.Element 的 MyGo 类型与自定义业务类型同名方法放行。
+	win.OnFocus(nil)
+	tr.OnClick(nil)
+	notif.OnClick(nil)
+	menu.Item("Copy").ID("copy").OnClick(nil)
+	svc.OnFocus(nil)
+	svc.OnHover(nil)
+	svc.OnPress(nil)
+	svc.OnPointerMove(nil)
+	svc.OnClick(nil).Style(nil)
+	svc.OnKey(nil)
+	svc.OnPointer(nil)
+	_ = gate.OnPointerMove(el, 0, 0)
+
+	// 内层作用域非元素同名遮蔽不误报。
+	if svc != nil {
+		el := svc
+		el.OnClick(nil)
+	}
+}
+""",
+                "internal/core/demo/ok_outside_ui.go": """package demo
+
+type dummy interface{ OnClick(func()) }
+
+func OutsideScope(d dummy) {
+	d.OnClick(nil)
+}
+""",
+            }
+        )
+        self.assertEqual(rc_ok, 0, f"P28 正例（非 nil 回调、非 ui.Element 类型与非 UI 包）应通过，实际: {out_ok}")
+        self.assertEqual(fails_ok, [])
+
+        rc_bad, fails_bad, _ = _run_gate(
+            {
+                "internal/ui/atoms/demo/bad_nil_handlers.go": """package demo
+
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"plume/internal/ui/atoms/primitive"
+)
+
+type cardHolder struct {
+	root ui.Element
+}
+
+type embeddedElem struct {
+	ui.Element
+}
+
+func makeCard() ui.Element {
+	return ui.Box()
+}
+
+func BadUIHandlers(
+	el ui.Element,
+	ta *ui.TextAreaElement,
+	inp *ui.TextInputElement,
+	h *cardHolder,
+	emb *embeddedElem,
+	extCard func() any,
+) {
+	el.OnFocus(nil)
+	el.OnHover(nil)
+	el.OnPress(nil)
+	el.OnPointerMove(nil)
+	el.OnClick(nil)
+	el.OnKey(nil)
+	el.OnPointer(nil)
+	ui.Box().Style(s.Padding(4)).OnHover(nil)
+	ta.FocusBind(nil, "a").OnFocus(nil)
+	inp.OnKey((nil))
+	(el.OnPointer)(nil)
+	h.root.OnPointerMove(nil)
+	makeCard().OnClick(nil)
+	emb.OnFocus(nil)
+	primitive.ClickableBox(primitive.ClickableBoxSpec{}).OnPress(nil)
+	ui.Row().OnHover(nil).OnClick(nil)
+	extCard().(interface {
+		OnClick(func()) interface{ Style(...s.Attr) }
+	}).OnClick(nil).Style(s.Padding(2))
+}
+""",
+            }
+        )
+        self.assertNotEqual(rc_bad, 0)
+        p28_hits = [f for f in fails_bad if "P28" in f]
+        self.assertEqual(len(p28_hits), 18, f"P28 应精确命中全部 18 处 ui.Element On*(nil) 违规，实际: {p28_hits}")
 
 
 def main() -> int:

@@ -413,13 +413,24 @@ func (st *viewState) anchorNamed(name string) int {
 	d := st.doc
 	if find := st.o.AnchorBlock; find != nil {
 		if i := find(d, name); i > 0 && i < d.Len() {
-			for k := d.Block(i).Kind; k == parser.TableRow || k == parser.TableCell; k = d.Block(i).Kind {
-				i = d.Block(i).Parent
-			}
-			return i
+			return st.anchorBlockTarget(i)
 		}
 	}
-	return st.headingNamed(name)
+	if i := st.headingNamed(name); i >= 0 {
+		return i
+	}
+	if i := st.htmlAnchorNamed(name); i > 0 && i < d.Len() {
+		return st.anchorBlockTarget(i)
+	}
+	return -1
+}
+
+func (st *viewState) anchorBlockTarget(i int) int {
+	d := st.doc
+	for k := d.Block(i).Kind; k == parser.TableRow || k == parser.TableCell; k = d.Block(i).Kind {
+		i = d.Block(i).Parent
+	}
+	return i
 }
 
 func (st *viewState) headingNamed(name string) int {
@@ -430,7 +441,7 @@ func (st *viewState) headingNamed(name string) int {
 		if d.Block(i).Kind != parser.Heading {
 			continue
 		}
-		slug := Slug(parser.PlainText(d.Inlines(i)))
+		slug := Slug(headingText(d.Inlines(i)))
 		anchor := slug
 		for _, taken := seen[anchor]; taken; _, taken = seen[anchor] {
 			seen[slug]++

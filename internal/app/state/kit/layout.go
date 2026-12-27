@@ -54,8 +54,6 @@ func ShortcutKeycaps(show bool, kind string) []string {
 
 // 窗口壳层几何参数。
 const (
-	// RailWidth 保留历史布局常量并置 0（左侧 48px 竖直图标活动栏已移除）。
-	RailWidth           float32 = 0
 	SidebarDefaultWidth float32 = 248
 	SidebarMinWidth     float32 = 240
 	SidebarMaxWidth     float32 = 420

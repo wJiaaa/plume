@@ -56,7 +56,7 @@ func make018RichSessionView(id, userText, replyText string, refFiles []string, c
 }
 
 // TestSessionSwitch018EnvCardPersistentSpringAndSections 逐帧验证 A1–A4：
-// 1. 跨会话切换时 envState.DockedActive 不归零、env-card 外框句柄零销毁重建；
+// 1. 跨会话切换时 envState.PeekDockedActive() 不归零、env-card 外框句柄零销毁重建；
 // 2. 概览卡高度在 0..220ms 沿 180ms 临界阻尼弹簧单调平滑伸缩，无过冲、无卡死；
 // 3. 连续快速点击 5 次切会话实时转向并稳定收敛；
 // 4. 旧会话专属区块（引用/子代理/压缩）第 1 帧零残影，同项目公共区持续稳态；
@@ -91,8 +91,8 @@ func TestSessionSwitchEnvCardPersistentSpringAndSections(t *testing.T) {
 	h.settle()
 
 	envSt := h.app.EnvCardStateFor(h.app.PrimaryPane())
-	if !envSt.DockedActive {
-		t.Fatalf("宽屏下概览卡 DockedActive 应为 true")
+	if !envSt.PeekDockedActive() {
+		t.Fatalf("宽屏下概览卡 PeekDockedActive 应为 true")
 	}
 	if !envSt.CardHandle.Valid() {
 		t.Fatalf("宽屏常驻概览卡 CardHandle 未绑定")
@@ -106,11 +106,11 @@ func TestSessionSwitchEnvCardPersistentSpringAndSections(t *testing.T) {
 		t.Fatalf("会话 A 概览卡应渲染子代理 %q，画面=%q", subTitle, h.tester.Texts())
 	}
 
-	// 1. 切到精简会话 B：验证 t=0ms 外框未重建、DockedActive 不归零、专属区零残影、高度沿 180ms 临界阻尼弹簧单调收缩。
+	// 1. 切到精简会话 B：验证 t=0ms 外框未重建、停靠态不归零、专属区零残影、高度沿 180ms 临界阻尼弹簧单调收缩。
 	h.app.sessions.OpenSession(sidLean)
 	h.tester.Frame() // t=0ms
-	if !envSt.DockedActive {
-		t.Fatalf("切会话第 1 帧 envState.DockedActive 被意外清零")
+	if !envSt.PeekDockedActive() {
+		t.Fatalf("切会话第 1 帧 envState.PeekDockedActive 被意外清零")
 	}
 	if envSt.CardHandle != cardHandleBefore {
 		t.Fatalf("跨会话切换时 env-card 外框句柄被销毁重建，违反常驻契约")
@@ -238,8 +238,8 @@ func TestSessionSwitchRightPlanTranscriptTitleAndMicroTransitions(t *testing.T) 
 
 	cp := h.app.PrimaryPane()
 	envSt := h.app.EnvCardStateFor(cp)
-	if !envSt.RightPlanDocked || !cp.RightPlanHandle.Valid() {
-		t.Fatalf("宽屏会话 P1 右侧停靠计划卡应挂载且 RightPlanDocked=true")
+	if !envSt.PeekRightPlanDocked() || !cp.RightPlanHandle.Valid() {
+		t.Fatalf("宽屏会话 P1 右侧停靠计划卡应挂载且 PeekRightPlanDocked=true")
 	}
 	if !h.tester.HasText(plan1Title) || !h.tester.HasText(body1Text) || !h.tester.HasText(title1) {
 		t.Fatalf("会话 P1 稳态缺少预期文本，画面=%q", h.tester.Texts())
@@ -253,8 +253,8 @@ func TestSessionSwitchRightPlanTranscriptTitleAndMicroTransitions(t *testing.T) 
 	//    - 顶栏与幽灵词零旧文案残影。
 	h.app.sessions.OpenSession(sidP2)
 	h.tester.Frame() // t=0ms
-	if !envSt.RightPlanDocked {
-		t.Fatalf("P1->P2 第 1 帧 RightPlanDocked 不应归零")
+	if !envSt.PeekRightPlanDocked() {
+		t.Fatalf("P1->P2 第 1 帧 PeekRightPlanDocked 不应归零")
 	}
 	if cp.RightPlanHandle != planHandleP1 {
 		t.Fatalf("同有计划会话间切换时右侧停靠计划卡外框不应销毁重建")

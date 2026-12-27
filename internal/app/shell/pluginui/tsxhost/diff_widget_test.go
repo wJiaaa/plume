@@ -824,3 +824,291 @@ export default function PrimitivesSample() {
 		t.Fatalf("unexpected static effects: %v", se)
 	}
 }
+
+func TestDiffWidgetGitCopyPatchSelection(t *testing.T) {
+	multiCopyPatch := strings.Join([]string{
+		"diff --git a/other.go b/other.go",
+		"--- a/other.go",
+		"+++ b/other.go",
+		"@@ -1,2 +1,2 @@",
+		"-otherOld()",
+		"+otherNew()",
+		" otherKeep()",
+		"diff --git a/base.go b/copied_edit.go",
+		"similarity index 80%",
+		"copy from base.go",
+		"copy to copied_edit.go",
+		"index 1111111..2222222 100644",
+		"--- a/base.go",
+		"+++ b/copied_edit.go",
+		"@@ -3,2 +3,3 @@ func run()",
+		" keepCopyLine()",
+		"-oldCopyBranch()",
+		"+newCopyBranch()",
+		"+extraCopyLine()",
+		"diff --git a/template.go b/copied_pure.go",
+		"similarity index 100%",
+		"copy from template.go",
+		"copy to copied_pure.go",
+		"",
+	}, "\n")
+
+	pureCopyOnlyPatch := strings.Join([]string{
+		"diff --git a/template.go b/copied_pure.go",
+		"similarity index 100%",
+		"copy from template.go",
+		"copy to copied_pure.go",
+		"",
+	}, "\n")
+
+	parsed, err := editor.ParsePatch(multiCopyPatch)
+	if err != nil {
+		t.Fatalf("ParsePatch(multiCopyPatch) failed: %v", err)
+	}
+	if len(parsed) != 3 {
+		t.Fatalf("expected 3 file patches, got %d", len(parsed))
+	}
+	if !parsed[1].Copy || parsed[1].OldName != "base.go" || parsed[1].NewName != "copied_edit.go" || len(parsed[1].Hunks) != 1 {
+		t.Fatalf("unexpected copy-with-hunk FilePatch: %+v", parsed[1])
+	}
+	if !parsed[2].Copy || parsed[2].OldName != "template.go" || parsed[2].NewName != "copied_pure.go" || len(parsed[2].Hunks) != 0 {
+		t.Fatalf("unexpected pure-copy FilePatch: %+v", parsed[2])
+	}
+
+	src := fmt.Sprintf(`
+import { Column, Row, createSignal } from "mygo/ui"
+import { PlumeButton, PlumeDiff } from "mygo/go"
+
+const multiCopyPatch = %q
+const pureCopyOnlyPatch = %q
+
+export default function GitCopyDiffSample() {
+  const [caseName, setCaseName] = createSignal("copyHunkNew")
+  const curPatch = () => {
+    if (caseName() === "pureStandalonePath" || caseName() === "pureStandaloneEmpty") {
+      return pureCopyOnlyPatch
+    }
+    return multiCopyPatch
+  }
+  const curPath = () => {
+    switch (caseName()) {
+      case "copyHunkOld":
+        return "base.go"
+      case "pureInMulti":
+      case "pureStandalonePath":
+        return "copied_pure.go"
+      case "pureStandaloneEmpty":
+        return ""
+      default:
+        return "copied_edit.go"
+    }
+  }
+  return (
+    <Column style={{ width: "fill", height: "fill", gap: 6 }}>
+      <Row style={{ gap: 6, wrap: true }}>
+        <PlumeButton key="c-hunk-new" text="CopyHunkNew" onClick={() => setCaseName("copyHunkNew")} />
+        <PlumeButton key="c-hunk-old" text="CopyHunkOld" onClick={() => setCaseName("copyHunkOld")} />
+        <PlumeButton key="c-pure-multi" text="PureInMulti" onClick={() => setCaseName("pureInMulti")} />
+        <PlumeButton key="c-pure-path" text="PureStandalonePath" onClick={() => setCaseName("pureStandalonePath")} />
+        <PlumeButton key="c-pure-empty" text="PureStandaloneEmpty" onClick={() => setCaseName("pureStandaloneEmpty")} />
+      </Row>
+      <PlumeDiff key="copy-diff" path={curPath()} patch={curPatch()} />
+    </Column>
+  )
+}
+`, multiCopyPatch, pureCopyOnlyPatch)
+
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"GitCopyDiffSample.tsx": src})
+	ctrl := New(Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-1", assets, pluginID == "com.example.diff-copy"
+		},
+		Locale: func() string { return "en" },
+	})
+	defer ctrl.Close()
+
+	spec := MountSpec{
+		PluginID:   "com.example.diff-copy",
+		Origin:     "market",
+		Generation: "gen-1",
+		SurfaceID:  "ext:com.example.diff-copy:page",
+		SlotID:     "page",
+		SlotKind:   pluginapi.UISlotPage,
+		UISlot:     uischema.SlotPage,
+		Entry:      "ui/GitCopyDiffSample.tsx",
+		Title:      "DiffCopy",
+	}
+
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal, theme.AttachPointerCursor(ui.NewSignal(true)))
+		ctrl.Render(spec, true)
+	}, 960, 540)
+	defer tt.Close()
+	defer tt.SetLocale("")
+
+	containsText := func(substr string) bool {
+		for _, txt := range tt.Texts() {
+			if strings.Contains(txt, substr) {
+				return true
+			}
+		}
+		return false
+	}
+	assertNoError := func(label string) {
+		t.Helper()
+		if containsText("invalid unified patch") || tt.HasText(locales.In("en").ExtMarketStatusLoadFailed()) {
+			t.Fatalf("%s: 不应报补丁解析错误，texts=%q", label, tt.Texts())
+		}
+	}
+
+	// 1. 多文件补丁按新文件名命中带 hunk 的 Git copy 文件，仅渲染该文件 hunk 且不串染其他文件。
+	tt.SetLocale("en")
+	tt.Frame()
+	assertNoError("copyHunkNew")
+	if !tt.HasText("New text") || !tt.HasText("@@ -3,2 +3,3 @@ func run()") || tt.HasText("@@ -1,2 +1,2 @@") {
+		t.Fatalf("带 hunk 的 copy 文件按 NewName 匹配渲染异常，texts=%q", tt.Texts())
+	}
+
+	// 2. 按源文件名（OldName）匹配带 hunk 的 Git copy 文件同样正常渲染。
+	if err := tt.Click("CopyHunkOld"); err != nil {
+		t.Fatalf("click CopyHunkOld: %v", err)
+	}
+	tt.Frame()
+	assertNoError("copyHunkOld")
+	if !tt.HasText("New text") || !tt.HasText("@@ -3,2 +3,3 @@ func run()") || tt.HasText("@@ -1,2 +1,2 @@") {
+		t.Fatalf("带 hunk 的 copy 文件按 OldName 匹配渲染异常，texts=%q", tt.Texts())
+	}
+
+	// 3. 多文件补丁命中纯复制（无 hunk）文件走纯元数据空态，不串染其他文件也不报错。
+	if err := tt.Click("PureInMulti"); err != nil {
+		t.Fatalf("click PureInMulti: %v", err)
+	}
+	tt.Frame()
+	assertNoError("pureInMulti")
+	if tt.HasText("New text") || tt.HasText("@@ -1,2 +1,2 @@") || tt.HasText("@@ -3,2 +3,3 @@ func run()") {
+		t.Fatalf("多文件纯复制无 hunk 应走纯元数据空态，texts=%q", tt.Texts())
+	}
+
+	// 4. 独立纯复制补丁在指定 path 与空 path 下均走纯元数据空态且不报错。
+	if err := tt.Click("PureStandalonePath"); err != nil {
+		t.Fatalf("click PureStandalonePath: %v", err)
+	}
+	tt.Frame()
+	assertNoError("pureStandalonePath")
+	if tt.HasText("New text") {
+		t.Fatalf("独立纯复制补丁（带 path）应走纯元数据空态，texts=%q", tt.Texts())
+	}
+
+	if err := tt.Click("PureStandaloneEmpty"); err != nil {
+		t.Fatalf("click PureStandaloneEmpty: %v", err)
+	}
+	tt.Frame()
+	assertNoError("pureStandaloneEmpty")
+	if tt.HasText("New text") {
+		t.Fatalf("独立纯复制补丁（空 path）应走纯元数据空态，texts=%q", tt.Texts())
+	}
+
+	// 5. 切回带 hunk 的 copy 文件后正常恢复 DiffView 渲染且无响应式异常。
+	if err := tt.Click("CopyHunkNew"); err != nil {
+		t.Fatalf("click CopyHunkNew: %v", err)
+	}
+	tt.Frame()
+	assertNoError("recoverCopyHunkNew")
+	if !tt.HasText("New text") || !tt.HasText("@@ -3,2 +3,3 @@ func run()") {
+		t.Fatalf("从纯复制空态切回带 hunk copy 文件恢复渲染异常，texts=%q", tt.Texts())
+	}
+	assertCleanDiffReactive(t, tt)
+}
+
+func TestDiffWidgetGitCopySourceSelection(t *testing.T) {
+	src := `
+import { Column, Row, createSignal } from "mygo/ui"
+import { PlumeButton, PlumeDiff } from "mygo/go"
+
+const source = "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1,2 +1,2 @@ source\n-old\n+new\n keep\n"
+const edited = "diff --git a/a.go b/b.go\ncopy from a.go\ncopy to b.go\n--- a/a.go\n+++ b/b.go\n@@ -3,2 +3,2 @@ copy\n-old\n+copy\n keep\n"
+const pure = "diff --git a/a.go b/c.go\ncopy from a.go\ncopy to c.go\n"
+const renamed = "diff --git a/a.go b/d.go\nrename from a.go\nrename to d.go\n--- a/a.go\n+++ b/d.go\n@@ -1,2 +1,2 @@ source\n-old\n+new\n keep\n"
+const binary = "diff --git a/a.go b/a.go\nBinary files a/a.go and b/a.go differ\n"
+
+export default function CopySource() {
+  const [patch, setPatch] = createSignal(source)
+  const [path, setPath] = createSignal("a.go")
+  return (
+    <Column style={{ width: "fill", height: "fill" }}>
+      <Row style={{ wrap: true }}>
+        <PlumeButton text="CopyFirst" onClick={() => setPatch(edited + source)} />
+        <PlumeButton text="SourceFirst" onClick={() => setPatch(source + edited)} />
+        <PlumeButton text="PureFirst" onClick={() => setPatch(pure + source)} />
+        <PlumeButton text="BinarySource" onClick={() => setPatch(edited + binary)} />
+        <PlumeButton text="RenameSource" onClick={() => setPatch(edited + renamed)} />
+        <PlumeButton text="BothCopies" onClick={() => setPatch(edited + pure)} />
+        <PlumeButton text="WithSource" onClick={() => setPatch(edited + pure + source)} />
+        <PlumeButton text="PureTarget" onClick={() => setPath("c.go")} />
+        <PlumeButton text="EditedTarget" onClick={() => setPath("b.go")} />
+      </Row>
+      <PlumeDiff key="diff" path={path()} patch={patch()} />
+    </Column>
+  )
+}
+`
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"CopySource.tsx": src})
+	ctrl := New(Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-1", assets, pluginID == "com.example.diff-copy"
+		},
+		Locale: func() string { return "en" },
+	})
+	defer ctrl.Close()
+	tt := mountInteractionTestSurface(t, ctrl, MountSpec{
+		PluginID:   "com.example.diff-copy",
+		Origin:     "market",
+		Generation: "gen-1",
+		SurfaceID:  "ext:com.example.diff-copy:page",
+		SlotID:     "page",
+		SlotKind:   pluginapi.UISlotPage,
+		UISlot:     uischema.SlotPage,
+		Entry:      "ui/CopySource.tsx",
+	}, 960, 540)
+	defer tt.Close()
+	defer tt.SetLocale("")
+	tt.SetLocale("en")
+	tt.Frame()
+
+	const source = "@@ -1,2 +1,2 @@ source"
+	const copyHeader = "@@ -3,2 +3,2 @@ copy"
+	const missing = "not found in patch"
+	for _, step := range []struct{ button, want string }{
+		{"CopyFirst", source},
+		{"SourceFirst", source},
+		{"PureFirst", source},
+		{"BinarySource", ""},
+		{"RenameSource", source},
+		{"BothCopies", missing},
+		{"WithSource", source},
+		{"PureTarget", ""},
+		{"EditedTarget", copyHeader},
+	} {
+		if err := tt.Click(step.button); err != nil {
+			t.Fatalf("click %s: %v", step.button, err)
+		}
+		tt.Advance(0)
+		switch step.want {
+		case "":
+			if tt.HasText("New text") || tt.HasText("invalid unified patch") {
+				t.Errorf("%s 应为空展示，texts=%q", step.button, tt.Texts())
+			}
+		case missing:
+			if !tt.HasText(missing) || tt.HasText("New text") {
+				t.Errorf("多个复制目标不能按源名选中任意一个，texts=%q", tt.Texts())
+			}
+		default:
+			mixed := tt.HasText(source) && tt.HasText(copyHeader)
+			if !tt.HasText(step.want) || mixed || tt.HasText("invalid unified patch") {
+				t.Errorf("%s 应仅显示 %q，texts=%q", step.button, step.want, tt.Texts())
+			}
+		}
+		assertCleanDiffReactive(t, tt)
+	}
+}

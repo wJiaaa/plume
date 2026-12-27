@@ -36,7 +36,6 @@ type Host struct {
 	OnKeepPlanning func()                         // 草案态快捷触发 Keep planning AI Review
 	OnApprovePlan  func()                         // 草案态快捷触发 Approve plan 批准执行
 	OnOpenTask     func(sessionID, taskID string) // 点击执行记录子任务条目时直达只读/详情任务定位
-	OnOpenSubagent func(id string)                // 兼容保留字段（OnOpenTask 为空时作为子任务定位回落）
 
 	plans          *statewf.UnifiedPlanManager
 	tabs           map[int]*TabState
@@ -65,21 +64,15 @@ func newView(a *state.App, h *Host) *view {
 }
 
 func (a *view) hasOpenTaskHandler() bool {
-	return a != nil && a.host != nil && (a.host.OnOpenTask != nil || a.host.OnOpenSubagent != nil)
+	return a != nil && a.host != nil && a.host.OnOpenTask != nil
 }
 
 func (a *view) openPlanTask(sid, target string) {
 	cleanTarget := strings.TrimSpace(target)
-	if a == nil || a.host == nil || cleanTarget == "" {
+	if a == nil || a.host == nil || cleanTarget == "" || a.host.OnOpenTask == nil {
 		return
 	}
-	if a.host.OnOpenTask != nil {
-		a.host.OnOpenTask(strings.TrimSpace(sid), cleanTarget)
-		return
-	}
-	if a.host.OnOpenSubagent != nil {
-		a.host.OnOpenSubagent(cleanTarget)
-	}
+	a.host.OnOpenTask(strings.TrimSpace(sid), cleanTarget)
 }
 
 func (a *view) notifyPersistNeeded(tabID int) {

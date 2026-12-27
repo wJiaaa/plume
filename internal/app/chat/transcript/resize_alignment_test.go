@@ -130,7 +130,7 @@ func TestComposerMatchesTranscriptWithRightDockAndStaleStageW(t *testing.T) {
 	tt.SetLocale("zh-Hans")
 	advanceFrames(tt, 6, 16*time.Millisecond)
 
-	if !a.MainWindow().EnvCard.DockedActive {
+	if !a.MainWindow().EnvCard.PeekDockedActive() {
 		t.Fatalf("1120px 下打开环境卡应进入右侧并排停靠态")
 	}
 	compRect := cp.EnsureComposer().ComposerHandle.Bounds()

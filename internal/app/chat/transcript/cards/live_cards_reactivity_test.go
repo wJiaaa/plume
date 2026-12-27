@@ -30,10 +30,10 @@ func TestTodoCardCapturesRenderPaneSynchronously(t *testing.T) {
 	a.AgentRuntime.Workflow.TodoOpen["sess-pane-cap"] = true
 	a.SessionWindows = map[string]*state.SessionPopoutWindow{"sess-pane-cap": sw}
 	swScope := sw.EnsureScope(a)
-	swScope.EnvCard.DockedActive = false // 独立窗未停靠，应展示内联待办卡
+	swScope.EnvCard.SetDockedActive(false) // 独立窗未停靠，应展示内联待办卡
 	// 主窗口全局 EnvCard 处于停靠态：若异步 Memo 读空 RenderPane 回落到主窗口，卡片会被误隐藏！
 	mainWin := a.MainWindow()
-	mainWin.EnvCard.DockedActive = true
+	mainWin.EnvCard.SetDockedActive(true)
 	mainWin.RenderPane = popoutPane
 
 	colWSig := ui.NewSignal(float32(520))
@@ -63,11 +63,10 @@ func TestTodoCardCapturesRenderPaneSynchronously(t *testing.T) {
 	}
 
 	// 当独立窗自身切换为停靠态时，内联卡应精确收起。
-	swScope.EnvCard.DockedActive = true
-	swScope.EnvCard.Touch()
+	swScope.EnvCard.SetDockedActive(true)
 	tt.Frame()
 	if tt.HasText("核对多窗格停靠隔离") {
-		t.Fatalf("独立窗切换为 DockedActive=true 后内联待办卡应隐藏，画面=%q", tt.Texts())
+		t.Fatalf("独立窗切换为停靠态后内联待办卡应隐藏，画面=%q", tt.Texts())
 	}
 	assertCleanReactive(t, tt)
 }

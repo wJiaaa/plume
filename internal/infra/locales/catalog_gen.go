@@ -203,18 +203,6 @@ func (msgs Messages) TrayNewSessionFallback() string {
 	return Catalog.Format(msgs.locale, "trayNewSessionFallback", nil)
 }
 
-// TrayToggleWindow says "显示 / 隐藏 Plume"
-// in the language the app shows.
-func TrayToggleWindow() string {
-	return Catalog.Say("trayToggleWindow", nil)
-}
-
-// TrayToggleWindow says "显示 / 隐藏 Plume"
-// in the language of msgs.
-func (msgs Messages) TrayToggleWindow() string {
-	return Catalog.Format(msgs.locale, "trayToggleWindow", nil)
-}
-
 // TrayRecentSessions says "最近会话"
 // in the language the app shows.
 func TrayRecentSessions() string {

@@ -290,7 +290,7 @@ func (a *view) buildApprovalBannerFor(cp *state.ChatPane) {
 		}
 	})
 	onExiting := func(exiting bool) {
-		if cp == nil || !cp.InlineRequestHost {
+		if cp == nil || !cp.PeekApprovalHost().Inline {
 			cp.SetApprovalExiting(exiting)
 		}
 	}

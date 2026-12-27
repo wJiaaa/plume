@@ -77,7 +77,7 @@ func (t *timeline) build() {
 		return c.mergeQueuedNames(ws)
 	}
 	anc := c.ensureAnchor()
-	// 经结构等值 ui.NewMemoFunc 稳定化段 ID 切片，避免无关域刷新清空虚拟列表行高缓存。
+	// 按段 ID 序列判等，避免无关更新触发虚拟列表同步。
 	listIDs := ui.NewMemoFunc(func() []uint64 {
 		return t.timelineListIDs(anc, mergeQueued)
 	}, slices.Equal)

@@ -1,6 +1,6 @@
 # Plume 原生 UI/UX 设计系统、五层原子封装与全子系统架构规范
 
-本文档是 Plume 原生桌面端（基于 Go 与 MyGo `v1.0.0-beta.16` GPU 渲染引擎）**UI/UX 视觉令牌、动效物理参数、五层单向原子拓扑、组件组合范式与核心渲染子系统**的权威工程规格说明书。
+本文档是 Plume 原生桌面端（基于 Go 与 MyGo `v1.0.0-beta.17.0.20261227025211-c94ff993dfcc` GPU 渲染引擎）**UI/UX 视觉令牌、动效物理参数、五层单向原子拓扑、组件组合范式与核心渲染子系统**的权威工程规格说明书。
 
 相关单一事实源与执行清单：
 - [前后端架构演进 TODO 与分阶段回归记录](ui-architecture-todo.md)
@@ -70,7 +70,7 @@ flowchart TB
         TCode["codetheme & markdownstyle (2包)<br/>19 款浅/深语法高亮色板 · 阅读排版预设<br/>WCAG AA 行内与正文对比度保护"]
     end
 
-    subgraph L0["L0 MyGo v1.0.0-beta.16 原生 GPU 渲染与响应式运行时底座"]
+    subgraph L0["L0 MyGo beta.17（c94ff993dfcc）原生 GPU 渲染与响应式运行时底座"]
         MyGo["Retained 保留元素树 · Signals/Memo/Watch · 双遍布局引擎(Pass-1/Pass-2 Placer) · Metal Painter & Kage Shader · 原生无障碍与 IME"]
     end
 
@@ -522,7 +522,7 @@ flowchart LR
 | 手写生产文件 `≤ 650` 行（自动豁免 `Code generated`） | `scripts/ci/check-file-size.sh` → `lib/check_file_size.py` | 行数严格扫描 | 零豁免强制 |
 | 5 条 AST 反压行与可读性规则（R1–R5） | `scripts/ci/check-code-readability.sh` → `lib/code_readability_ast.go.tmpl` | Go AST 分析 + `test_code_readability.py` 自测 | 零豁免强制 |
 | 禁裸 `Transition` / 不安全 `ui.Animate` / 裸 `AnimateColorTo`/`NewAnimatedColor` / 裸 `el.Cache()` / `p.Dark` 硬切 | `scripts/ci/check-theme-transitions.sh` → `lib/theme_transitions_ast.go.tmpl` | Go AST 分析 + `test_theme_transitions.py` 自测 | 0 违规已强制 |
-| MyGo 1.0 信号、Draw 禁 `Get`、零重建语言、单写口、Win11/WebView 与防回流（25 条 `P1–P27`） | `scripts/ci/check-mygo-pitfalls.sh` → `lib/mygo_pitfalls_ast.go.tmpl` + `go tool mygo vet .` | Go AST 分析 + 官方 `uivet` 静态分析 | 0 违规已强制 |
+| MyGo 1.0 信号、Draw 禁 `Get`、零重建语言、单写口、Win11/WebView、链式事件回调与防回流（26 条 `P1–P28`） | `scripts/ci/check-mygo-pitfalls.sh` → `lib/mygo_pitfalls_ast.go.tmpl` + `go tool mygo vet .` | Go AST 分析 + 官方 `uivet` 静态分析 | 0 违规已强制 |
 | 主线程 `state.App` 零互斥锁 / 并发态收敛 `state.Runtime` | `scripts/ci/check-app-concurrency.sh` → `lib/app_concurrency_ast.go.tmpl` | Go AST 分析 + `test_app_concurrency.py` 自测 | 已强制 |
 | i18n 词条完整性与占位符一致 | `go tool mygo i18n check` | MyGo 官方 i18n 校验器 | 已强制 |
 | UI 组合铁律（裸 `ButtonBase`/裸 `style.Hex`/裸 `Scroll`/`ClipMask`/Emoji/裸 `Dynamic`） | `scripts/ci/check-ui-composition.sh` → `lib/ui_composition_ast.go.tmpl`（见 §12.3） | Go AST 分析 + `test_ui_composition.py` 自测 | U1–U7 全仓零豁免 |

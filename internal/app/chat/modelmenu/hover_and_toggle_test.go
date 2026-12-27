@@ -99,7 +99,7 @@ func TestModelMenuSearchableHoverFollowAndKeyboardLock(t *testing.T) {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(24), s.Justify(s.End)).Children(func() {
 			BuildModelTriggerFor(a, nil, false, a.Composer.Panes.Primary)
 		})
-		BuildModelMenu(a, nil)
+		BuildModelMenuFor(a, nil, a.MainWindow(), a.ActivePaneScope())
 	}, 640, 560)
 
 	tt.Frame()

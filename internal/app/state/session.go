@@ -492,6 +492,14 @@ type TranscriptItem struct {
 	ToModel           string
 }
 
+// 对话流重算会复制压缩快照，按地址判等会让内容未变的压缩行重新挂载。
+func compactionSnapshotsEqual(a, b *session.CompactionRun) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
 // Equal 按值比较两条对话流渲染项，供 MyGo beta.16+ 的 ui.List/ui.For 直接判等，避免退化为 reflect.DeepEqual。
 func (a TranscriptItem) Equal(b TranscriptItem) bool {
 	return a.Kind == b.Kind && a.Key == b.Key && a.TopGap == b.TopGap &&
@@ -502,7 +510,7 @@ func (a TranscriptItem) Equal(b TranscriptItem) bool {
 		a.IsTurnTail == b.IsTurnTail && a.IsLastRound == b.IsLastRound &&
 		a.TurnStats == b.TurnStats && a.ThinkingLive == b.ThinkingLive && a.HasTail == b.HasTail &&
 		a.LastReplyMsg == b.LastReplyMsg && a.SessionActive == b.SessionActive &&
-		a.Compaction == b.Compaction && a.FromModel == b.FromModel && a.ToModel == b.ToModel &&
+		compactionSnapshotsEqual(a.Compaction, b.Compaction) && a.FromModel == b.FromModel && a.ToModel == b.ToModel &&
 		slices.Equal(a.GroupMembers, b.GroupMembers) &&
 		slices.Equal(a.TurnMessages, b.TurnMessages)
 }

@@ -199,6 +199,7 @@ func Run() {
 			Hidden:   e2eHidden,
 			Content:  ui.View(a.view),
 		}
+		// Linux 沿用 TitleBarHidden；MyGo beta.17（#4684）起隐藏标题栏在 Linux 同样按 TitleBarHeight 居中并自动缩放窗口控制按钮图标。
 		if runtime.GOOS == "darwin" {
 			// MyGo beta.14 起隐藏标题栏会在 macOS 自动按 TitleBarHeight 垂直居中红绿灯并沿用原生水平缩进。
 			options.TitleBarStyle = mygo.TitleBarHiddenInset

@@ -58,7 +58,7 @@ func TestEnvironmentCardReviewDiffStatUpdatesOnLineCountChange(t *testing.T) {
 	}
 	app.Prefs.SetReduceMotion("on")
 	app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
-	app.MainWindow().EnvCard.DockedActive = true
+	app.MainWindow().EnvCard.SetDockedActive(true)
 
 	app.SetGitStatusSnapshot(cwd, gitutil.Status{
 		IsRepo:  true,
@@ -268,7 +268,7 @@ func TestDockedEnvBandsRefreshFineGrained(t *testing.T) {
 	app.Prefs.SetReduceMotion("on")
 	app.Prefs.SetPreferredEditor(kit.PreferredEditorReveal)
 	app.Prefs.SetEnvironmentCard(&envview.Prefs{Open: true})
-	app.MainWindow().EnvCard.DockedActive = true
+	app.MainWindow().EnvCard.SetDockedActive(true)
 
 	app.SetGitStatusSnapshot(cwd, gitutil.Status{
 		IsRepo:  true,

@@ -2,10 +2,17 @@ package markdown
 
 import (
 	"errors"
+	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
 	"os"
 	"path/filepath"
+	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -309,6 +316,10 @@ func TestImageInfoReportsLoadingThenFailure(t *testing.T) {
 }
 
 func TestOptionsValueCopyPreservesFieldsAndSharedImageCache(t *testing.T) {
+	synctest.Test(t, checkSharedImageCache)
+}
+
+func checkSharedImageCache(t *testing.T) {
 	sharedCache := &ImageCache{}
 	var localCalls, remoteCalls atomic.Int32
 	localLoaded := make(chan struct{}, 4)
@@ -366,6 +377,8 @@ func TestOptionsValueCopyPreservesFieldsAndSharedImageCache(t *testing.T) {
 		t.Helper()
 		select {
 		case <-ch:
+			// 加载器先发信号再解码，须等缓存版本和视图通知都已发布。
+			synctest.Wait()
 		case <-time.After(2 * time.Second):
 			t.Fatalf("等待 %s 超时", label)
 		}
@@ -405,6 +418,7 @@ func TestOptionsValueCopyPreservesFieldsAndSharedImageCache(t *testing.T) {
 	}
 	tt.Frame()
 	waitChan(localLoaded, "ClearImages 后行内图片视图重新加载共享本地图")
+	waitChan(remoteLoaded, "ClearImages 后块图视图重新加载远程图")
 	tt.Frame()
 	if got := localCalls.Load(); got != 2 {
 		t.Fatalf("ClearImages 后共享本地图应重载 1 次（总计 2 次），actual=%d", got)
@@ -415,4 +429,387 @@ func TestOptionsValueCopyPreservesFieldsAndSharedImageCache(t *testing.T) {
 			wantRev, viewA.st.imgTick.Peek(), viewB.st.imgTick.Peek())
 	}
 	assertCleanTester(t, tt)
+}
+
+func solidTestBitmap(fill color.RGBA) *ui.Bitmap {
+	img := image.NewRGBA(image.Rect(0, 0, 36, 24))
+	draw.Draw(img, img.Bounds(), image.NewUniform(fill), image.Point{}, draw.Src)
+	return ui.NewBitmap(img)
+}
+
+func imageCenterPixel(tt *ui.Tester, a ui.AccessInfo, width float32) color.RGBA {
+	b := a.Bounds
+	img := tt.Image()
+	scale := float32(img.Bounds().Dx()) / width
+	return img.RGBAAt(int((b.X+b.W/2)*scale), int((b.Y+b.H/2)*scale))
+}
+
+func waitImageColor(t *testing.T, tt *ui.Tester, alt string, want color.RGBA, width float32) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		if a, ok := tt.AccessByRole(ui.RoleImage, alt); ok && a.Bounds.W > 0 {
+			if imageCenterPixel(tt, a, width) == want {
+				return
+			}
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	a, ok := tt.AccessByRole(ui.RoleImage, alt)
+	if !ok {
+		t.Fatalf("未找到图片无障碍节点 %q", alt)
+	}
+	t.Fatalf("图片 %q 中心像素 = %v，期望 %v", alt, imageCenterPixel(tt, a, width), want)
+}
+
+func TestSetImageFirstFrameAndReplacesPendingLoad(t *testing.T) {
+	const url = "art/diagram.png"
+	const src = "![Diagram](" + url + ")"
+	red := color.RGBA{R: 240, G: 15, B: 30, A: 255}
+	green := color.RGBA{R: 20, G: 200, B: 40, A: 255}
+	blue := color.RGBA{R: 15, G: 30, B: 240, A: 255}
+
+	// 未配置 LoadImage 时，提前 SetImage 的图片在共享 Options 的所有视图首帧立即可见，且隔离到各自 Options。
+	oPre := &Options{ImageScope: "scope-a"}
+	oPre.SetImage(url, solidTestBitmap(red))
+	first := ui.NewTester(func() { View(src, oPre) }, 200, 120)
+	defer first.Close()
+	second := ui.NewTester(func() { View(src, oPre) }, 200, 120)
+	defer second.Close()
+	waitImageColor(t, first, "Diagram", red, 200)
+	waitImageColor(t, second, "Diagram", red, 200)
+	assertCleanTester(t, first)
+	assertCleanTester(t, second)
+
+	otherScope := ui.NewTester(func() { View(src, &Options{Images: oPre.Images, ImageScope: "scope-b"}) }, 200, 120)
+	defer otherScope.Close()
+	otherScope.Frame()
+	if a, ok := otherScope.AccessByRole(ui.RoleImage, "Diagram"); ok && imageCenterPixel(otherScope, a, 200) == red {
+		t.Fatal("不同 ImageScope 不应串用 SetImage 缓存")
+	}
+	assertCleanTester(t, otherScope)
+
+	// SetImage 替换运行中的 LoadImage，旧加载结束不得覆盖，后续 SetImage 原地替换，传 nil 遗忘后供新视图重载。
+	started := make(chan string, 2)
+	release := make(chan struct{})
+	loadDone := make(chan struct{}, 2)
+	loaded := solidTestBitmap(blue)
+	o := &Options{
+		LoadImage: func(u string) (ui.ImageSource, error) {
+			started <- u
+			<-release
+			loadDone <- struct{}{}
+			return loaded, nil
+		},
+	}
+	tt := ui.NewTester(func() { View(src, o) }, 200, 120)
+	defer tt.Close()
+	tt.Frame()
+	select {
+	case got := <-started:
+		if got != url {
+			t.Fatalf("LoadImage 收到 %q，期望 %q", got, url)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待 LoadImage 启动超时")
+	}
+
+	o.SetImage(url, solidTestBitmap(red))
+	waitImageColor(t, tt, "Diagram", red, 200)
+
+	close(release)
+	select {
+	case <-loadDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待旧 LoadImage 返回超时")
+	}
+	tt.Frame()
+	waitImageColor(t, tt, "Diagram", red, 200)
+
+	o.SetImage(url, solidTestBitmap(green))
+	waitImageColor(t, tt, "Diagram", green, 200)
+
+	o.SetImage(url, nil)
+	again := ui.NewTester(func() { View(src, o) }, 200, 120)
+	defer again.Close()
+	again.Frame()
+	select {
+	case got := <-started:
+		if got != url {
+			t.Fatalf("遗忘后重载收到 %q，期望 %q", got, url)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("SetImage(url, nil) 后新建视图未重新触发 LoadImage")
+	}
+	waitImageColor(t, again, "Diagram", blue, 200)
+	assertCleanTester(t, tt)
+	assertCleanTester(t, again)
+}
+
+func TestSetImageWithoutLoadImageHotRefreshAndCleanup(t *testing.T) {
+	const url = "art/diagram.png"
+	const src = "![Diagram](" + url + ")"
+	red := color.RGBA{R: 240, G: 15, B: 30, A: 255}
+	green := color.RGBA{R: 20, G: 200, B: 40, A: 255}
+
+	// 1. 未设置 LoadImage 时先挂载 View、Stream 与行内图片视图，再跨协程调用 SetImage 立即热刷新。
+	o := &Options{}
+	streamSrc := ui.NewSignal("![Diagram](art/dia")
+	view := ui.NewTester(func() { View(src, o) }, 200, 120)
+	defer view.Close()
+	stream := ui.NewTester(func() { Stream(streamSrc, true, o) }, 200, 120)
+	defer stream.Close()
+	inlineView := ui.NewTester(func() { View("inline ![Diagram]("+url+")", o) }, 240, 120)
+	defer inlineView.Close()
+
+	view.Frame()
+	stream.Frame()
+	streamSrc.Set(src)
+	stream.Frame()
+	inlineView.Frame()
+	if !inlineView.HasText("inline [Diagram]") {
+		t.Fatalf("SetImage 前行内图片应显示 alt 占位，实际=%q", inlineView.Texts())
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		o.SetImage(url, solidTestBitmap(red))
+	}()
+	<-done
+	waitImageColor(t, view, "Diagram", red, 200)
+	waitImageColor(t, stream, "Diagram", red, 200)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		inlineView.Frame()
+		if !inlineView.HasText("inline [Diagram]") {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if inlineView.HasText("inline [Diagram]") {
+		t.Fatalf("SetImage 后行内图片未热刷新：%q", inlineView.Texts())
+	}
+
+	o.SetImage(url, solidTestBitmap(green))
+	waitImageColor(t, view, "Diagram", green, 200)
+	waitImageColor(t, stream, "Diagram", green, 200)
+	assertCleanTester(t, view)
+	assertCleanTester(t, stream)
+	assertCleanTester(t, inlineView)
+
+	// 2. 卸载全部等待视图后空占位条目必须从 ImageCache 彻底回收，无条目泄漏。
+	oClean := &Options{}
+	cacheKey := oClean.imageCacheKey(url)
+	showA := ui.NewSignal(true)
+	showB := ui.NewSignal(true)
+	first := ui.NewTester(func() { ui.Show(showA.Get, func() { View(src, oClean) }) }, 200, 120)
+	defer first.Close()
+	second := ui.NewTester(func() { ui.Show(showB.Get, func() { View(src, oClean) }) }, 200, 120)
+	defer second.Close()
+	first.Frame()
+	second.Frame()
+
+	showA.Set(false)
+	first.Frame()
+	if _, ok := oClean.Images.images[cacheKey]; !ok {
+		t.Fatal("仍有其他等待视图挂载时不得提前回收占位条目")
+	}
+
+	showB.Set(false)
+	second.Frame()
+	if _, ok := oClean.Images.images[cacheKey]; ok {
+		t.Fatal("最后一个等待视图卸载后占位条目残留泄漏")
+	}
+	if got := len(oClean.Images.images); got != 0 {
+		t.Fatalf("占位条目回收后剩余 %d 项，期望 0", got)
+	}
+
+	oClean.SetImage(url, solidTestBitmap(red))
+	showA.Set(true)
+	waitImageColor(t, first, "Diagram", red, 200)
+
+	showA.Set(false)
+	first.Frame()
+	later := ui.NewTester(func() { View(src, oClean) }, 200, 120)
+	defer later.Close()
+	waitImageColor(t, later, "Diagram", red, 200)
+	assertCleanTester(t, first)
+	assertCleanTester(t, second)
+	assertCleanTester(t, later)
+}
+
+func TestSetImageConcurrentUnmountNeverDropsImage(t *testing.T) {
+	red := color.RGBA{R: 240, G: 15, B: 30, A: 255}
+	bmp := solidTestBitmap(red)
+	o := &Options{}
+	for i := range 50 {
+		url := fmt.Sprintf("art/concurrent-%d.png", i)
+		src := "![Diagram](" + url + ")"
+		shown := ui.NewSignal(true)
+		tt := ui.NewTester(func() {
+			ui.Show(shown.Get, func() { View(src, o) })
+		}, 200, 120)
+		tt.Frame()
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			<-start
+			o.SetImage(url, bmp)
+		})
+		close(start)
+		shown.Set(false)
+		tt.Frame()
+		wg.Wait()
+		assertCleanTester(t, tt)
+		tt.Close()
+
+		later := ui.NewTester(func() { View(src, o) }, 200, 120)
+		waitImageColor(t, later, "Diagram", red, 200)
+		assertCleanTester(t, later)
+		later.Close()
+	}
+}
+
+func TestImageLoadAfterInvalidation(t *testing.T) {
+	for _, mode := range []string{"clear", "clear and replace", "evict and replace", "forget and set", "set"} {
+		t.Run(mode, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				cache := &ImageCache{}
+				var calls, notifications int
+				fresh := refreshSolidBitmap(8, 8, color.NRGBA{G: 255, A: 255})
+				o := &Options{Images: cache, LoadImage: func(string) (ui.ImageSource, error) {
+					calls++
+					if calls == 1 {
+						<-release
+						return ui.ParseSVG([]byte(tinySVG))
+					}
+					return fresh, nil
+				}}
+				st := &viewState{o: o}
+				defer cache.subscribeImageChange(st, func() { notifications++ })()
+				lookup := func() ImageInfo { return st.imageInfo("hero.svg", "hero", "", false) }
+				lookup()
+				synctest.Wait()
+				wantCalls := 1
+				switch mode {
+				case "evict and replace":
+					cache.mu.Lock()
+					cache.evictOldestImagesLocked(1)
+					cache.mu.Unlock()
+					lookup()
+					wantCalls++
+				case "forget and set":
+					o.SetImage("hero.svg", nil)
+					o.SetImage("hero.svg", fresh)
+				case "set":
+					o.SetImage("hero.svg", fresh)
+				default:
+					o.ClearImages()
+					if mode == "clear and replace" {
+						lookup()
+						wantCalls++
+					}
+				}
+				synctest.Wait()
+				rev, sent := cache.Revision(), notifications
+				close(release)
+				synctest.Wait()
+				if cache.Revision() != rev || notifications != sent {
+					t.Errorf("旧结果发布了变更，版本 %d → %d，通知 %d → %d", rev, cache.Revision(), sent, notifications)
+				}
+				count, size := len(cache.images), cache.imageBytes
+				if mode == "clear" {
+					if count != 0 || size != 0 {
+						t.Fatalf("清空后仍有 %d 项、%d 字节", count, size)
+					}
+				} else if count != 1 || size != 8*8*4 || lookup().Source != fresh || calls != wantCalls {
+					t.Fatalf("同键新图片被污染，%d 项、%d 字节、加载 %d 次", count, size, calls)
+				}
+			})
+		})
+	}
+}
+
+func TestReadyBlockImageRefreshOnClear(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		first := refreshSolidBitmap(32, 32, color.NRGBA{R: 255, A: 255})
+		second := refreshSolidBitmap(32, 32, color.NRGBA{G: 255, A: 255})
+		var calls int
+		var opened ui.ImageSource
+		o := &Options{
+			LoadImage: func(url string) (ui.ImageSource, error) {
+				if url != "hero.svg" {
+					return first, nil
+				}
+				calls++
+				if calls == 1 {
+					return first, nil
+				}
+				return second, nil
+			},
+			OpenImage: func(info ImageInfo) { opened = info.Source },
+		}
+		var v *ViewElement
+		tt := ui.NewTester(func() { v = View("![hero](hero.svg)", o) }, 320, 240)
+		defer tt.Close()
+		check := func(want *ui.Bitmap, count int) {
+			t.Helper()
+			for range 3 {
+				tt.Frame()
+				synctest.Wait()
+			}
+			if calls != count {
+				t.Fatalf("块图加载 %d 次，期望 %d 次", calls, count)
+			}
+			img, ok := tt.AccessByRole(ui.RoleImage, "hero")
+			if !ok {
+				t.Fatal("未显示块图")
+			}
+			point := img.Bounds.Center()
+			pixel := tt.Image().RGBAAt(int(point.X), int(point.Y))
+			if (want == first && pixel.R <= pixel.G) || (want == second && pixel.G <= pixel.R) {
+				t.Fatalf("块图颜色未更新 %v", pixel)
+			}
+			opened = nil
+			tt.ClickAt(point)
+			if opened != want {
+				t.Fatal("灯箱打开的图片与显示图片不符")
+			}
+		}
+		check(first, 1)
+		for i := range maxCachedMarkdownImages {
+			v.st.imageInfo(strconv.Itoa(i)+".svg", "", "", false)
+		}
+		synctest.Wait()
+		if _, ok := o.Images.images[o.imageCacheKey("hero.svg")]; ok || len(o.Images.images) > maxCachedMarkdownImages {
+			t.Fatal("超过容量后未淘汰最旧的图片")
+		}
+		check(first, 1)
+		o.SetImage("hero.svg", second)
+		check(second, 1)
+		o.SetImage("hero.svg", nil)
+		check(second, 1)
+		o.SetImage("hero.svg", first)
+		check(first, 1)
+		o.ClearImages()
+		check(second, 2)
+		assertCleanTester(t, tt)
+	})
+}
+
+func TestSetImageConcurrentInitialization(t *testing.T) {
+	o := &Options{}
+	bmp := solidTestBitmap(color.RGBA{R: 240, A: 255})
+	var wg sync.WaitGroup
+	for i := range 12 {
+		wg.Go(func() { o.SetImage(strconv.Itoa(i), bmp) })
+	}
+	wg.Wait()
+	if count := len(o.Images.images); count != 12 {
+		t.Fatalf("并发注入后缓存有 %d 项，期望 12 项", count)
+	}
 }

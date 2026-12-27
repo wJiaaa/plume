@@ -1,7 +1,8 @@
-// upstream_sync_test.go 覆盖从 MyGo beta.13 回移的流式增量解析、任务项缓存、HardBreaks 复制与代码块 TabSize 回归测试。
+// upstream_sync_test.go 覆盖从 MyGo beta.13 与 beta.17 回移的流式增量解析、任务项缓存、HardBreaks 复制、代码块 TabSize、隐藏 HTML 锚点与 ScrollToAnchor 解析（#4594）及无 LoadImage 时 SetImage 热刷新回收（#4623）测试。
 package markdown
 
 import (
+	"image/color"
 	"strings"
 	"testing"
 	"time"
@@ -332,5 +333,63 @@ func TestBuiltinTableColumnMaterialAndAlignmentUpdate(t *testing.T) {
 	if !tt.HasText("Right") {
 		t.Fatalf("更新表格列对齐后应正常重绘：%q", tt.Texts())
 	}
+	assertCleanTester(t, tt)
+}
+
+func TestUpstreamSyncHTMLAnchorHiddenAndScrollToAnchor(t *testing.T) {
+	filler := strings.Repeat("Spacer paragraph.\n\n", 20)
+	src := ui.NewSignal("Before.\n\n" + filler +
+		"## 标题 <a id=\"Sec-One\"></a>\n\n" + filler +
+		"段落 <a name=\"mid-anchor\"></a>命中。\n\n" + filler +
+		"| 列 |\n| --- |\n| 单元格 <a id=\"tbl-cell\"></a>内容 |\n")
+	tt, v, shows, top := anchorView(t, src, &Options{})
+	defer tt.Close()
+
+	for _, s := range tt.Texts() {
+		if strings.Contains(s, "Sec-One") || strings.Contains(s, "mid-anchor") || strings.Contains(s, "tbl-cell") {
+			t.Fatalf("合法 HTML 锚点标签应隐藏，实际文本=%q", s)
+		}
+	}
+	for _, tc := range []struct{ anchor, text string }{
+		{"sec-one", "标题 "},
+		{"#MID-ANCHOR", "段落 命中。"},
+		{"TBL-CELL", "单元格 内容"},
+	} {
+		top()
+		if !v.ScrollToAnchor(tc.anchor) {
+			t.Fatalf("ScrollToAnchor(%q) = false，期望 true", tc.anchor)
+		}
+		tt.Advance(time.Second)
+		if !shows(tc.text) {
+			t.Fatalf("ScrollToAnchor(%q) 未滚动展示 %q", tc.anchor, tc.text)
+		}
+	}
+	assertCleanTester(t, tt)
+}
+
+func TestUpstreamSyncSetImageWithoutLoadImageHotRefreshAndCleanup(t *testing.T) {
+	const url = "sync/preview.png"
+	const src = "![Preview](" + url + ")"
+	blue := color.RGBA{R: 30, G: 90, B: 230, A: 255}
+	o := &Options{}
+	show := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		ui.Show(show.Get, func() { View(src, o) })
+	}, 200, 120)
+	defer tt.Close()
+	tt.Frame()
+
+	// 先验证无 LoadImage 挂载再卸载不会残留空占位条目。
+	show.Set(false)
+	tt.Frame()
+	if _, ok := o.Images.images[o.imageCacheKey(url)]; ok {
+		t.Fatal("卸载全部等待视图后空占位条目应已清理")
+	}
+
+	// 再重新挂载并在无 LoadImage 下通过 SetImage 立即热刷新呈现位图。
+	show.Set(true)
+	tt.Frame()
+	o.SetImage(url, solidTestBitmap(blue))
+	waitImageColor(t, tt, "Preview", blue, 200)
 	assertCleanTester(t, tt)
 }

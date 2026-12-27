@@ -29,6 +29,7 @@
 //	P25 核心架构防回流：严禁回流 UISignals / UIDomain 总线、activePopoverHost 全局浮层宿主与独立 liquidglass 包导入
 //	P26 Win11 / WebView 长期平台红线：主窗禁 Frameless: true、Windows 分支禁 VibrancyHUD、外观材质页禁硬编码 runtime.GOOS、全仓禁 SetVibrancyTint、后台 0.004 WebView 须配对 AccessHidden
 //	P27 交互子树稳定性：internal/app/chat/** 禁 ReparentTo；internal/app/settings/** 禁以 Locale 驱动 ui.DynamicOn 重建（精确排除两处只读发布说明 Markdown 渲染）
+//	P28 禁止向 ui.Element 链调用 .OnFocus(nil)/.OnHover(nil)/.OnPress(nil)/.OnPointerMove(nil)/.OnClick(nil)/.OnKey(nil)/.OnPointer(nil)（internal/{ui,app}/** 零豁免）
 package main
 
 import (
@@ -50,10 +51,11 @@ import (
 )
 
 const (
-	mygoImportPath       = "github.com/egoist/mygo"
-	mygoUIImportPath     = "github.com/egoist/mygo/ui"
-	mygoEditorImportPath = "github.com/egoist/mygo/ui/editor"
-	localesImportPath    = "plume/internal/infra/locales"
+	mygoImportPath         = "github.com/egoist/mygo"
+	mygoUIImportPath       = "github.com/egoist/mygo/ui"
+	mygoEditorImportPath   = "github.com/egoist/mygo/ui/editor"
+	mygoRichTextImportPath = "github.com/egoist/mygo/ui/richtext"
+	localesImportPath      = "plume/internal/infra/locales"
 )
 
 var mygoStyleImportPaths = map[string]bool{
@@ -126,6 +128,229 @@ var uiReactiveCtorNames = map[string]bool{
 	"NewAnimated":   true,
 }
 
+// uiElementNilHandlerMethods 列出 MyGo v1.0.0-beta.17 链式追加或置位交互标志的 7 个 ui.Element 单参事件注册方法。
+var uiElementNilHandlerMethods = map[string]bool{
+	"OnFocus":       true,
+	"OnHover":       true,
+	"OnPress":       true,
+	"OnPointerMove": true,
+	"OnClick":       true,
+	"OnKey":         true,
+	"OnPointer":     true,
+}
+
+// uiElementCtorNames 列出 github.com/egoist/mygo/ui 中返回 Element 或内嵌 Element 指针的构造器。
+var uiElementCtorNames = map[string]bool{
+	"Accordion":            true,
+	"AccordionItem":        true,
+	"Autocomplete":         true,
+	"Avatar":               true,
+	"BackButton":           true,
+	"Badge":                true,
+	"Box":                  true,
+	"Breadcrumbs":          true,
+	"Button":               true,
+	"ButtonBase":           true,
+	"Calendar":             true,
+	"Checkbox":             true,
+	"CheckboxBase":         true,
+	"CheckboxGroup":        true,
+	"CheckboxState":        true,
+	"CheckboxStateBase":    true,
+	"Collapsible":          true,
+	"ColorPicker":          true,
+	"ColorWell":            true,
+	"Column":               true,
+	"Combobox":             true,
+	"DateInput":            true,
+	"DateRangeInput":       true,
+	"DecimalInput":         true,
+	"Divider":              true,
+	"EditableText":         true,
+	"Field":                true,
+	"Fieldset":             true,
+	"Form":                 true,
+	"ForwardButton":        true,
+	"GridView":             true,
+	"Icon":                 true,
+	"Image":                true,
+	"InputBase":            true,
+	"Link":                 true,
+	"List":                 true,
+	"MenuButton":           true,
+	"Meter":                true,
+	"MultiSelect":          true,
+	"NativeView":           true,
+	"NumberInput":          true,
+	"OneTimeCodeInput":     true,
+	"OutlineTable":         true,
+	"PopoverMenuButton":    true,
+	"PrimaryButton":        true,
+	"ProgressBar":          true,
+	"Radio":                true,
+	"RadioBase":            true,
+	"RadioGroup":           true,
+	"RangeCalendar":        true,
+	"RangeSlider":          true,
+	"Rating":               true,
+	"RichText":             true,
+	"Row":                  true,
+	"Scroll":               true,
+	"ScrollView":           true,
+	"SearchField":          true,
+	"Segmented":            true,
+	"Select":               true,
+	"SelectNamed":          true,
+	"ShortcutRecorder":     true,
+	"Sidebar":              true,
+	"SidebarItem":          true,
+	"SidebarSection":       true,
+	"SidebarSectionWith":   true,
+	"Slider":               true,
+	"SliderBase":           true,
+	"Spacer":               true,
+	"Spans":                true,
+	"Spinner":              true,
+	"Split":                true,
+	"SplitPercent":         true,
+	"SplitVertical":        true,
+	"SplitVerticalPercent": true,
+	"StepSlider":           true,
+	"Stepper":              true,
+	"Switch":               true,
+	"SwitchBase":           true,
+	"TabPanels":            true,
+	"Table":                true,
+	"Tabs":                 true,
+	"Text":                 true,
+	"TextArea":             true,
+	"TextAreaBase":         true,
+	"TextAreaBuffer":       true,
+	"TextAreaBufferBase":   true,
+	"TextInput":            true,
+	"TextInputBase":        true,
+	"TextInputBuffer":      true,
+	"TextInputBufferBase":  true,
+	"Textf":                true,
+	"Themed":               true,
+	"TimeInput":            true,
+	"Toggle":               true,
+	"ToggleBase":           true,
+	"ToggleGroup":          true,
+	"TokenField":           true,
+	"Toolbar":              true,
+	"Tree":                 true,
+	"TreeBase":             true,
+	"Video":                true,
+	"WebView":              true,
+	"ZStack":               true,
+}
+
+// plumeUIElementCtorNames 列出仓内 L2/kit 常见直接返回 ui.Element 的跨包组件构造器。
+var plumeUIElementCtorNames = map[string]bool{
+	"ActionRow":          true,
+	"ApplyMotion":        true,
+	"AttachBackdropBlur": true,
+	"BackdropBlur":       true,
+	"Badge":              true,
+	"Banner":             true,
+	"BindMenuItem":       true,
+	"Button":             true,
+	"ButtonGroup":        true,
+	"Card":               true,
+	"CardSurface":        true,
+	"Chip":               true,
+	"ClickableBox":       true,
+	"CodeBox":            true,
+	"CopyButton":         true,
+	"CopyPillButton":     true,
+	"DiffView":           true,
+	"EdgeResizer":        true,
+	"EditorView":         true,
+	"EnvironmentRow":     true,
+	"ExecCard":           true,
+	"ExpandingSearch":    true,
+	"IconButton":         true,
+	"MenuItem":           true,
+	"MenuItemShell":      true,
+	"NativeScroll":       true,
+	"NoticeBar":          true,
+	"NumberField":        true,
+	"OutputCard":         true,
+	"RowSurface":         true,
+	"SearchBox":          true,
+	"SearchInputBox":     true,
+	"Segmented":          true,
+	"SegmentedWithSpec":  true,
+	"Select":             true,
+	"Slider":             true,
+	"StatusIsland":       true,
+	"Surface":            true,
+	"Switch":             true,
+	"TabStrip":           true,
+	"Table":              true,
+	"Text":               true,
+	"TextField":          true,
+	"ToastCard":          true,
+	"Trigger":            true,
+}
+
+// uiElementExclusiveChainMethods 列出仅属于 ui.Element（不存在于 *ui.MenuItem / *mygo.Window / *mygo.Tray / *mygo.Notification）的链式方法。
+var uiElementExclusiveChainMethods = map[string]bool{
+	"AccessHidden":    true,
+	"AccessSelected":  true,
+	"AlwaysBounce":    true,
+	"BaseStyle":       true,
+	"Baseline":        true,
+	"BindScroll":      true,
+	"Children":        true,
+	"ContextMenu":     true,
+	"Cursor":          true,
+	"DimDisabled":     true,
+	"DragAxis":        true,
+	"Draggable":       true,
+	"Draw":            true,
+	"DrawOver":        true,
+	"Effect":          true,
+	"FocusBind":       true,
+	"FocusRing":       true,
+	"FocusRingColor":  true,
+	"FocusRingOffset": true,
+	"Focusable":       true,
+	"Group":           true,
+	"IgnoreInput":     true,
+	"KeepFocus":       true,
+	"Key":             true,
+	"KeyboardDismiss": true,
+	"Modal":           true,
+	"OnLongPress":     true,
+	"OnPressOutside":  true,
+	"OnScroll":        true,
+	"OnShortcut":      true,
+	"OnTouch":         true,
+	"OverlayShortcut": true,
+	"PullToRefresh":   true,
+	"Ref":             true,
+	"Role":            true,
+	"Scrub":           true,
+	"Style":           true,
+	"TabIndex":        true,
+}
+
+// uiElementNonChainMethods 列出 ui.Element 上不返回元素本身的查询/读取方法。
+var uiElementNonChainMethods = map[string]bool{
+	"AttachedPlacement": true,
+	"Bounds":            true,
+	"FocusVisible":      true,
+	"Focused":           true,
+	"Hovered":           true,
+	"ID":                true,
+	"LayoutBounds":      true,
+	"Pressed":           true,
+	"Size":              true,
+	"Valid":             true,
+}
+
 var reGenerated = regexp.MustCompile(`^// Code generated .* DO NOT EDIT\.$`)
 
 type violation struct {
@@ -135,12 +360,18 @@ type violation struct {
 }
 
 type importCtx struct {
-	uiAliases     map[string]bool
-	dotUI         bool
-	styleAliases  map[string]bool
-	mygoAliases   map[string]bool
-	editorAliases map[string]bool
-	localeAliases map[string]bool
+	uiAliases       map[string]bool
+	dotUI           bool
+	styleAliases    map[string]bool
+	mygoAliases     map[string]bool
+	editorAliases   map[string]bool
+	richtextAliases map[string]bool
+	plumeUIAliases  map[string]bool
+	localeAliases   map[string]bool
+}
+
+func (imp importCtx) hasUI() bool {
+	return imp.dotUI || len(imp.uiAliases) > 0
 }
 
 type parsedFile struct {
@@ -151,18 +382,20 @@ type parsedFile struct {
 }
 
 type pkgTypeInfo struct {
-	structFields  map[string]map[string]string
-	pkgVars       map[string]string
-	funcReturns   map[string]string
-	methodReturns map[string]map[string]string
+	structFields   map[string]map[string]string
+	pkgVars        map[string]string
+	funcReturns    map[string]string
+	methodReturns  map[string]map[string]string
+	elementStructs map[string]bool
 }
 
 func newPkgTypeInfo() *pkgTypeInfo {
 	return &pkgTypeInfo{
-		structFields:  make(map[string]map[string]string),
-		pkgVars:       make(map[string]string),
-		funcReturns:   make(map[string]string),
-		methodReturns: make(map[string]map[string]string),
+		structFields:   make(map[string]map[string]string),
+		pkgVars:        make(map[string]string),
+		funcReturns:    make(map[string]string),
+		methodReturns:  make(map[string]map[string]string),
+		elementStructs: make(map[string]bool),
 	}
 }
 
@@ -190,11 +423,13 @@ func inThemePkg(rel string) bool {
 
 func collectImportCtx(f *ast.File) importCtx {
 	ctx := importCtx{
-		uiAliases:     make(map[string]bool),
-		styleAliases:  make(map[string]bool),
-		mygoAliases:   make(map[string]bool),
-		editorAliases: make(map[string]bool),
-		localeAliases: make(map[string]bool),
+		uiAliases:       make(map[string]bool),
+		styleAliases:    make(map[string]bool),
+		mygoAliases:     make(map[string]bool),
+		editorAliases:   make(map[string]bool),
+		richtextAliases: make(map[string]bool),
+		plumeUIAliases:  make(map[string]bool),
+		localeAliases:   make(map[string]bool),
 	}
 	for _, spec := range f.Imports {
 		pathVal, err := strconv.Unquote(spec.Path.Value)
@@ -234,6 +469,18 @@ func collectImportCtx(f *ast.File) importCtx {
 				ctx.editorAliases[alias] = true
 			} else {
 				ctx.editorAliases["editor"] = true
+			}
+		case pathVal == mygoRichTextImportPath:
+			if alias != "" && alias != "." {
+				ctx.richtextAliases[alias] = true
+			} else {
+				ctx.richtextAliases["richtext"] = true
+			}
+		case strings.HasPrefix(pathVal, "plume/internal/ui/") || pathVal == "plume/internal/app/state/kit":
+			if alias != "" && alias != "." {
+				ctx.plumeUIAliases[alias] = true
+			} else if slash := strings.LastIndex(pathVal, "/"); slash >= 0 && slash+1 < len(pathVal) {
+				ctx.plumeUIAliases[pathVal[slash+1:]] = true
 			}
 		case pathVal == localesImportPath:
 			if alias != "" && alias != "." {
@@ -308,6 +555,67 @@ func isUIReactiveCtor(expr ast.Expr, imp importCtx) bool {
 	return false
 }
 
+func isUIElementTypeName(name string) bool {
+	return name == "Element" || strings.HasSuffix(name, "Element")
+}
+
+func isUIElementType(expr ast.Expr, imp importCtx) bool {
+	expr = stripGenericIndex(expr)
+	if star, ok := expr.(*ast.StarExpr); ok {
+		expr = stripGenericIndex(star.X)
+	}
+	switch x := expr.(type) {
+	case *ast.SelectorExpr:
+		id, ok := ast.Unparen(x.X).(*ast.Ident)
+		return ok && imp.uiAliases[id.Name] && isUIElementTypeName(x.Sel.Name)
+	case *ast.Ident:
+		return imp.dotUI && isUIElementTypeName(x.Name)
+	}
+	return false
+}
+
+func isUIElementCtor(expr ast.Expr, imp importCtx) bool {
+	expr = stripGenericIndex(expr)
+	switch x := expr.(type) {
+	case *ast.SelectorExpr:
+		id, ok := ast.Unparen(x.X).(*ast.Ident)
+		if !ok {
+			return false
+		}
+		if imp.uiAliases[id.Name] && uiElementCtorNames[x.Sel.Name] {
+			return true
+		}
+		if imp.editorAliases[id.Name] && (x.Sel.Name == "View" || x.Sel.Name == "DiffView" || x.Sel.Name == "Minimap") {
+			return true
+		}
+		if imp.richtextAliases[id.Name] && (x.Sel.Name == "Editor" || x.Sel.Name == "EditorBase") {
+			return true
+		}
+		if imp.plumeUIAliases[id.Name] && plumeUIElementCtorNames[x.Sel.Name] {
+			return true
+		}
+	case *ast.Ident:
+		return imp.dotUI && uiElementCtorNames[x.Name]
+	}
+	return false
+}
+
+func isKnownNamedType(tag string) bool {
+	return tag != "" && tag != "other" && tag != "ui_context" && tag != "ui_reactive" && tag != "ui_element"
+}
+
+func isUIElementTag(tag string, info *pkgTypeInfo) bool {
+	if tag == "ui_element" {
+		return true
+	}
+	return info != nil && info.elementStructs[tag]
+}
+
+func isNilIdent(expr ast.Expr) bool {
+	id, ok := ast.Unparen(expr).(*ast.Ident)
+	return ok && id.Name == "nil"
+}
+
 func stripGenericIndex(expr ast.Expr) ast.Expr {
 	for {
 		switch x := expr.(type) {
@@ -326,6 +634,9 @@ func stripGenericIndex(expr ast.Expr) ast.Expr {
 func classifyTypeExpr(expr ast.Expr, imp importCtx) string {
 	if expr == nil {
 		return ""
+	}
+	if isUIElementType(expr, imp) {
+		return "ui_element"
 	}
 	switch t := expr.(type) {
 	case *ast.ParenExpr:
@@ -392,6 +703,9 @@ func buildPkgTypeInfo(files []*parsedFile) *pkgTypeInfo {
 						for _, f := range st.Fields.List {
 							tag := classifyTypeExpr(f.Type, pf.imp)
 							if len(f.Names) == 0 {
+								if tag == "ui_element" {
+									info.elementStructs[ts.Name.Name] = true
+								}
 								if emb := embeddedFieldName(f.Type); emb != "" {
 									fields[emb] = tag
 								}
@@ -504,7 +818,10 @@ func resolveExprType(expr ast.Expr, scopes []map[string]string, info *pkgTypeInf
 		return classifyTypeExpr(x.Type, imp)
 	case *ast.SelectorExpr:
 		recvTag := resolveExprType(x.X, scopes, info, imp)
-		if info != nil && recvTag != "" && recvTag != "other" {
+		if isUIElementTag(recvTag, info) && x.Sel.Name == "Element" {
+			return "ui_element"
+		}
+		if info != nil && isKnownNamedType(recvTag) {
 			if fields, ok := info.structFields[recvTag]; ok {
 				if tag, ok := fields[x.Sel.Name]; ok {
 					return tag
@@ -513,25 +830,38 @@ func resolveExprType(expr ast.Expr, scopes []map[string]string, info *pkgTypeInf
 		}
 		return "other"
 	case *ast.CallExpr:
-		if isUIIdent(x.Fun, "Current", imp) {
+		fun := ast.Unparen(x.Fun)
+		if isUIIdent(fun, "Current", imp) {
 			return "ui_context"
 		}
-		if isUIReactiveCtor(x.Fun, imp) {
+		if isUIReactiveCtor(fun, imp) {
 			return "ui_reactive"
 		}
-		if id, ok := x.Fun.(*ast.Ident); ok && info != nil {
+		if isUIElementCtor(fun, imp) {
+			return "ui_element"
+		}
+		if id, ok := stripGenericIndex(fun).(*ast.Ident); ok && info != nil {
 			if tag, ok := info.funcReturns[id.Name]; ok {
 				return tag
 			}
 		}
-		if sel, ok := x.Fun.(*ast.SelectorExpr); ok && info != nil {
+		if sel, ok := stripGenericIndex(fun).(*ast.SelectorExpr); ok {
 			recvTag := resolveExprType(sel.X, scopes, info, imp)
-			if recvTag != "" && recvTag != "other" {
+			if info != nil && isKnownNamedType(recvTag) {
 				if methods, ok := info.methodReturns[recvTag]; ok {
 					if tag, ok := methods[sel.Sel.Name]; ok {
 						return tag
 					}
 				}
+			}
+			if isUIElementTag(recvTag, info) {
+				if !uiElementNonChainMethods[sel.Sel.Name] {
+					return "ui_element"
+				}
+				return "other"
+			}
+			if !isKnownNamedType(recvTag) && imp.hasUI() && uiElementExclusiveChainMethods[sel.Sel.Name] {
+				return "ui_element"
 			}
 		}
 		return "other"
@@ -983,7 +1313,15 @@ func checkFile(pf *parsedFile, info *pkgTypeInfo) []violation {
 		return idx >= 0 && line-backdropLines[idx] <= 180
 	}
 
-	// 逐声明遍历（保留作用域栈以支撑 P11/P14/P15/P18）。
+	// 逐声明遍历（保留作用域栈以支撑 P11/P14/P15/P18/P28）。
+	reportedP28 := make(map[*ast.CallExpr]bool)
+	reportP28 := func(call *ast.CallExpr, sel *ast.SelectorExpr) {
+		if reportedP28[call] {
+			return
+		}
+		reportedP28[call] = true
+		add(sel.Sel.Pos(), fmt.Sprintf("P28 禁止向 ui.Element 链调用 .%s(nil)（MyGo v1.0.0-beta.17 链式追加语义下 nil 为静默空操作或误置交互标志），请改用回调内条件短路或控制元素状态", sel.Sel.Name))
+	}
 	var inspectNode func(node ast.Node, scopes []map[string]string, inEffect, inDraw, returnsAnim bool)
 	inspectNode = func(node ast.Node, scopes []map[string]string, inEffect, inDraw, returnsAnim bool) {
 		if node == nil {
@@ -1233,7 +1571,7 @@ func checkFile(pf *parsedFile, info *pkgTypeInfo) []violation {
 							add(x.Pos(), "P2 禁止向 ui.AnimateTo/ui.NewAnimated/.Animate/.ScrollTo 传零值 ui.Animation{}（MyGo 会退化为默认 Smooth 弹簧），瞬切请用 theme.AnimateToOrJump / Jump / ScrollState.Y，需要弹簧请显式传 ui.Smooth")
 						}
 						if negDur {
-							add(x.Pos(), "P18 禁止向 ui.NewAnimated/ui.AnimateTo/.Animate/.ScrollTo 传负 Duration 的 ui.Animation（MYGO/ui/animated.go:144 会直接 panic），瞬切请用 Jump 或引擎减动效")
+							add(x.Pos(), "P18 禁止向 ui.NewAnimated/ui.AnimateTo/.Animate/.ScrollTo 传负 Duration 的 ui.Animation（MyGo ui/animated.go checkAnimation 会直接 panic），瞬切请用 Jump 或引擎减动效")
 						}
 					}
 				}
@@ -1259,6 +1597,44 @@ func checkFile(pf *parsedFile, info *pkgTypeInfo) []violation {
 				if sel, ok := x.Fun.(*ast.SelectorExpr); ok && negInsetMethods[sel.Sel.Name] && isStyleSelector(x.Fun, sel.Sel.Name, imp) && len(x.Args) == 1 {
 					if inner, ok := x.Args[0].(*ast.CallExpr); ok && isStyleSelector(inner.Fun, "Px", imp) && len(inner.Args) == 1 && isNegativeExpr(inner.Args[0]) {
 						add(x.Pos(), "P9 禁止向 s.Left/Top/Right/Bottom/InsetStart/InsetEnd 传入负值 s.Px(-...)（style.Px 会将 <=0 静默钳制为 0），负向定位请改用 s.Offset(-...) 或裸负数值")
+					}
+				}
+				// P28: 全仓 internal/{ui,app}/** 零豁免拦截 ui.Element 链上的 .OnFocus/OnHover/OnPress/OnPointerMove/OnClick/OnKey/OnPointer(nil)。
+				if sel, ok := ast.Unparen(x.Fun).(*ast.SelectorExpr); ok {
+					if uiElementNilHandlerMethods[sel.Sel.Name] && len(x.Args) == 1 && isNilIdent(x.Args[0]) {
+						if isUIElementTag(resolveExprType(sel.X, scopes, info, imp), info) {
+							reportP28(x, sel)
+						}
+					} else if imp.hasUI() && uiElementExclusiveChainMethods[sel.Sel.Name] {
+						// 识别未知跨包构造器先调 .On*(nil) 再续接 ui.Element 专属链式方法（如 extCard().OnClick(nil).Style(...)）的场景。
+						var chainHits []*ast.CallExpr
+						var chainRoot ast.Expr
+						cur := ast.Unparen(sel.X)
+						for {
+							callExpr, ok := cur.(*ast.CallExpr)
+							if !ok {
+								chainRoot = cur
+								break
+							}
+							curSel, ok := ast.Unparen(callExpr.Fun).(*ast.SelectorExpr)
+							if !ok || !uiElementNilHandlerMethods[curSel.Sel.Name] {
+								chainRoot = cur
+								break
+							}
+							if len(callExpr.Args) == 1 && isNilIdent(callExpr.Args[0]) {
+								chainHits = append(chainHits, callExpr)
+							}
+							cur = ast.Unparen(curSel.X)
+						}
+						if len(chainHits) > 0 {
+							rootTag := resolveExprType(chainRoot, scopes, info, imp)
+							if !isKnownNamedType(rootTag) || isUIElementTag(rootTag, info) {
+								for _, hit := range chainHits {
+									hitSel := ast.Unparen(hit.Fun).(*ast.SelectorExpr)
+									reportP28(hit, hitSel)
+								}
+							}
+						}
 					}
 				}
 				// Selector calls on receivers

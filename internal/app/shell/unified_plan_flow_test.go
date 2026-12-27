@@ -249,7 +249,7 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 		t.Fatalf("进入 PhaseRunning 后应展示计划卡片，texts=%q", h.tester.Texts())
 	}
 	// 宽屏下（stageW >= 1000）执行态计划卡落位至右上角独立栏，窄屏则留在输入框正上方。
-	if h.app.MainWindow().EnvCard.RightPlanDocked {
+	if h.app.MainWindow().EnvCard.PeekRightPlanDocked() {
 		if headRunning.X <= headDraft.X+100 {
 			t.Fatalf("宽屏执行态计划卡应停靠在右上角独立栏：draft=%+v running=%+v", headDraft, headRunning)
 		}
@@ -262,7 +262,7 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 	if h.app.panelCtrl.IsPanelOpen() {
 		t.Fatal("批准进入 PhaseRunning 后绝不应自动弹出右侧计划侧边栏")
 	}
-	wideDockedBeforeDone := h.app.MainWindow().EnvCard.RightPlanDocked
+	wideDockedBeforeDone := h.app.MainWindow().EnvCard.PeekRightPlanDocked()
 	baseDockHBeforeDone := cp.EnsureComposerDockH().Peek()
 
 	// 4. 推进全部步骤完成进入 PhaseDone：计划卡片平滑退场消失、绝不渲染总报告/验证结论/查看完整报告，dockH 精准归回纯输入框高度！
@@ -295,8 +295,8 @@ func TestUnifiedPlanFullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T
 	if h.app.panelCtrl.IsPanelOpen() {
 		t.Fatal("PhaseDone 后绝不应自动打开右侧计划面板")
 	}
-	if h.app.MainWindow().EnvCard.RightPlanDocked {
-		t.Fatal("PhaseDone 退场后右侧独立栏 RightPlanDocked 应归为 false")
+	if h.app.MainWindow().EnvCard.PeekRightPlanDocked() {
+		t.Fatal("PhaseDone 退场后右侧独立栏 PeekRightPlanDocked 应归为 false")
 	}
 	if !wideDockedBeforeDone {
 		if doneDockH := cp.EnsureComposerDockH().Peek(); baseDockHBeforeDone > 0 && doneDockH >= baseDockHBeforeDone-20 {
@@ -435,7 +435,7 @@ func TestUnifiedPlanDualPaneHostWiring(t *testing.T) {
 	// 1. 核验 panel/plan.Host 全部 6 个联动回调已由 shell 壳层装配非空。
 	ph := h.app.panels.plan
 	if ph.OnOpenFile == nil || ph.OnRetryStep == nil || ph.OnSkipStep == nil ||
-		ph.OnKeepPlanning == nil || ph.OnApprovePlan == nil || ph.OnOpenSubagent == nil {
+		ph.OnKeepPlanning == nil || ph.OnApprovePlan == nil || ph.OnOpenTask == nil {
 		t.Fatalf("panel/plan.Host 6 项联动回调须全部非空: %+v", ph)
 	}
 
@@ -552,10 +552,7 @@ func TestUnifiedPlanDualPaneHostWiring(t *testing.T) {
 		t.Fatalf("OnOpenFile 应基于会话 CWD 打开预览标签页：tab=%+v (ok=%v)", prevTab, ok)
 	}
 
-	// 6. 验证 OnOpenTask / OnOpenSubagent 支持按 ToolCallID 反查并精准聚焦纯契约子 Agent 面板。
-	if ph.OnOpenTask == nil {
-		t.Fatal("panel/plan.Host.OnOpenTask 须非空")
-	}
+	// 6. 验证 OnOpenTask 支持按 ToolCallID 反查并精准聚焦纯契约子 Agent 面板。
 	_ = attachContractPluginsForCollabE2E(t, h)
 	if err := h.app.RT.Collab.Tasks().UpsertMemory(delivery.TaskRecord{
 		ID: "task-dual-9", ParentSessionID: sess.ID, ChildSessionID: "child-sess-9",
@@ -563,9 +560,9 @@ func TestUnifiedPlanDualPaneHostWiring(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("写入任务账本失败: %v", err)
 	}
-	ph.OnOpenSubagent("tc-sub-9")
+	ph.OnOpenTask(sess.ID, "tc-sub-9")
 	act, ok := h.activePanelTab()
 	if !h.app.panelCtrl.IsPanelOpen() || !ok || act.Kind != string(prefs.CanonicalPanelKindSubagents) {
-		t.Fatalf("OnOpenSubagent 应打开并聚焦纯契约 subagents 面板：open=%v active=%+v", h.app.panelCtrl.IsPanelOpen(), act)
+		t.Fatalf("OnOpenTask 应打开并聚焦纯契约 subagents 面板：open=%v active=%+v", h.app.panelCtrl.IsPanelOpen(), act)
 	}
 }

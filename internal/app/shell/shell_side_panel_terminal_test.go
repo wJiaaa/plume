@@ -388,7 +388,7 @@ func TestSidePanelResizeAndNarrowWindow(t *testing.T) {
 	waitSavedPanelWidth(kit.PanelDefaultWidth + 80)
 
 	// 拖过上限（1240 - 48 - 4 - 248 - 420 = 520）后回拉具备越界滞回。
-	maxW := float32(1240 - kit.RailWidth - kit.CardInset - kit.SidebarDefaultWidth - kit.ContentMinWidth)
+	maxW := float32(1240 - kit.CardInset - kit.SidebarDefaultWidth - kit.ContentMinWidth)
 	h.tester.Press(ui.Point{X: dividerX(500), Y: 300}, 0)
 	h.tester.MoveTo(ui.Point{X: dividerX(maxW + 40), Y: 300})
 	if h.app.Prefs.PanelWidth() != maxW {
@@ -543,15 +543,15 @@ func TestTerminalResizeFrozenDuringDrag(t *testing.T) {
 
 	// 侧栏拖拽挤压右侧面板时同样在拖拽期间冻结终端宽度，松手后一次性提交。
 	feedPrompt()
-	h.tester.Press(ui.Point{X: kit.RailWidth + kit.SidebarDefaultWidth, Y: 300}, 0)
-	h.tester.MoveTo(ui.Point{X: kit.RailWidth + 340, Y: 300})
+	h.tester.Press(ui.Point{X: kit.SidebarDefaultWidth, Y: 300}, 0)
+	h.tester.MoveTo(ui.Point{X: 340, Y: 300})
 	if cols, _ := term.Size(); cols != colsAfterPanelDrag {
 		t.Fatalf("拖拽侧栏挤压面板期间终端列数应保持 %d，实际变为 %d", colsAfterPanelDrag, cols)
 	}
 	if got := term.Text(); !strings.Contains(got, "plume$") {
 		t.Fatalf("拖拽侧栏挤压面板期间提示符不应被清空闪烁，实际是 %q", got)
 	}
-	h.tester.Release(ui.Point{X: kit.RailWidth + 340, Y: 300})
+	h.tester.Release(ui.Point{X: 340, Y: 300})
 	h.tester.Frame()
 	colsAfterSidebarDrag, _ := term.Size()
 	if colsAfterSidebarDrag >= colsAfterPanelDrag {

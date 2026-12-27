@@ -2,6 +2,7 @@ package diffstream
 
 import (
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -257,5 +258,81 @@ func TestDiffStreamSpecsReactiveLabels(t *testing.T) {
 			t.Fatalf("热更新后文案缺失 %q，实际=%v", want, tt.Texts())
 		}
 	}
+	assertNoReactiveIssues(t, tt)
+}
+
+func TestFileItemRightClickMutesTooltipAndFiresOnce(t *testing.T) {
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	rightClicks := 0
+	var lastPt ui.Point
+
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(20)).Children(func() {
+			FileItem(FileItemSpec{
+				Key:         "ds-rc",
+				Path:        "internal/app/review.go",
+				Icon:        icons.FileCode,
+				Added:       5,
+				Removed:     1,
+				StatusBadge: "M",
+				Open:        true,
+				ShowDir:     true,
+				OnRightClick: func(x, y float32) {
+					rightClicks++
+					lastPt = ui.Point{X: x, Y: y}
+				},
+			})
+		})
+	}, 480, 200)
+	defer tt.Close()
+	tt.Frame()
+
+	// 1. 悬停在文件头 toggle 区域，确认路径 Tooltip 正常显示。
+	rowRect, ok := tt.Find("internal/app/review.go")
+	if !ok {
+		t.Fatal("未找到文件行 toggle 区域")
+	}
+	togglePt := ui.Point{X: rowRect.X + 24, Y: rowRect.Y + rowRect.H/2}
+	tt.MoveTo(togglePt)
+	for range 8 {
+		tt.Advance(100 * time.Millisecond)
+	}
+	if _, shown := tt.AccessByRole(ui.RoleTooltip, ""); !shown {
+		t.Fatalf("右键前悬停文件头应显示路径 Tooltip，texts=%q", tt.Texts())
+	}
+
+	// 2. 右键点击 toggle 区域：沿父链落至 head 的 ContextMenu，仅触发 1 次回调并带回窗口坐标。
+	tt.RightClickAt(togglePt)
+	if rightClicks != 1 {
+		t.Fatalf("右键 toggle 区域应恰好触发 1 次 OnRightClick，got=%d", rightClicks)
+	}
+	if lastPt.X < togglePt.X-1 || lastPt.X > togglePt.X+1 || lastPt.Y < togglePt.Y-1 || lastPt.Y > togglePt.Y+1 {
+		t.Fatalf("右键回调坐标异常：got=%+v want=%+v", lastPt, togglePt)
+	}
+
+	// 3. 指针在原地微抖动（< pressSlop=4px）并等待超过 Tooltip 延迟，确认 #4554 静音持续生效。
+	tt.MoveTo(ui.Point{X: togglePt.X + 1, Y: togglePt.Y})
+	for range 10 {
+		tt.Advance(100 * time.Millisecond)
+	}
+	if tip, shown := tt.AccessByRole(ui.RoleTooltip, ""); shown {
+		t.Fatalf("右键打开菜单后悬停 Tooltip 应保持静音隐藏，got=%+v", tip)
+	}
+
+	// 4. 右键点击行头右侧元数据区（"M"）：同样恰好触发 1 次回调。
+	badgeRect, ok := tt.Find("M")
+	if !ok {
+		t.Fatal("未找到右侧状态徽标 M")
+	}
+	metaPt := ui.Point{X: badgeRect.X + badgeRect.W/2, Y: badgeRect.Y + badgeRect.H/2}
+	tt.RightClickAt(metaPt)
+	if rightClicks != 2 {
+		t.Fatalf("右键右侧元数据区应使总触发次数递增为 2，got=%d", rightClicks)
+	}
+	if lastPt.X < metaPt.X-1 || lastPt.X > metaPt.X+1 || lastPt.Y < metaPt.Y-1 || lastPt.Y > metaPt.Y+1 {
+		t.Fatalf("元数据区右键回调坐标异常：got=%+v want=%+v", lastPt, metaPt)
+	}
+
 	assertNoReactiveIssues(t, tt)
 }
