@@ -1057,6 +1057,8 @@
   "settingsStoragePurgeRangeDone": "Purged {count, plural, one {# session} other {# sessions}} in date range",
   "settingsStoragePurgeRangeNone": "No sessions found in the selected date range",
   "mdContextCopiedLinkToast": "Link copied",
+  "mdContextOpenSession": "Open session",
+  "mdContextOpenSessionSplit": "Open in split pane",
   "markdownDetailsDefaultSummary": "Details",
   "mediaSeekSliderLabel": "Playback progress",
   "settingsStorageDatePreset": "Last {days} days",

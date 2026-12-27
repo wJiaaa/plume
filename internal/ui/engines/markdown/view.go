@@ -77,9 +77,11 @@ func (o *Options) ensureImages() *ImageCache {
 	return o.Images
 }
 
-// FileLink 描述单个文件链接的可见标题、行号后缀、悬停提示、重名候选与悬停操作。
+// FileLink 描述单个文件或会话内联链接的可见标题、行号后缀、悬停提示、重名候选与悬停操作。
 type FileLink struct {
 	Label, Line, Tooltip string
+	SuppressTooltip      bool // 为真且 Tooltip 为空时不回退展示原始 URL 悬停提示
+	Inert                bool // 为真时退化为普通正文纯文本（无链接配色、下划线、点击与悬停态）
 	Choices              []FileLinkChoice
 	Actions              []FileLinkAction
 	OnClick              func()

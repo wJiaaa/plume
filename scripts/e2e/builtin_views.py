@@ -58,7 +58,6 @@ from bg_driver import (  # noqa: E402
 BUILTIN_VIEW_CATALOG: list[dict[str, Any]] = [
     {"id": "V01", "plugin_id": "plume.worktree", "slot": "composer_chip", "slot_id": "worktree_chip", "web_slot": False},
     {"id": "V02", "plugin_id": "plume.worktree", "slot": "native_settings", "slot_id": "settings", "web_slot": False},
-    {"id": "V05", "plugin_id": "plume.sessions", "slot": "tool_card", "slot_id": "send-message-card", "web_slot": False},
     {"id": "V06", "plugin_id": "plume.spawn-session", "slot": "request_card", "slot_id": "offer-request", "web_slot": False},
     {"id": "V07", "plugin_id": "plume.spawn-session", "slot": "tool_card", "slot_id": "spawn-tool-card", "web_slot": False},
     {"id": "V08", "plugin_id": "plume.spawn-session", "slot": "composer_above", "slot_id": "spawn-composer-above", "web_slot": False},
@@ -1164,7 +1163,7 @@ def seed_isolated_environment(
         insert_session(subagent_sid, "E2E 子智能体执行会话", str(repo_dir), parent_id=main_sid, proj_id=project_id, updated_offset=6000, msg_count=2)
         insert_session(empty_sid, "E2E 干净隔离空白会话", str(repo_dir), updated_offset=8000, msg_count=2)
 
-        # 为主会话构造完整工具调用流（覆盖 V05/V07/V10/V13/V13b/V18/V21 正反状态）。
+        # 为主会话构造完整工具调用流（覆盖 V07/V10/V13/V13b/V18/V21 正反状态）。
         main_records: list[dict[str, Any]] = [
             {
                 "role": "user",
@@ -1174,8 +1173,6 @@ def seed_isolated_environment(
             {
                 "role": "assistant",
                 "content": [
-                    {"type": "tool_use", "id": "tc-send-ok", "name": "send_message", "input": {"to": peer_sid, "message": "同步接口契约更新"}},
-                    {"type": "tool_use", "id": "tc-send-fail", "name": "send_message", "input": {"to": "missing-session-404", "message": "发送给不存在的会话"}},
                     {"type": "tool_use", "id": "tc-spawn-prop", "name": "spawn_session", "input": {"title": "E2E 待确认提案", "prompt": "独立分支实现验证"}},
                     {"type": "tool_use", "id": "tc-spawn-started", "name": "spawn_session", "input": {"title": "E2E 已启动派生会话", "prompt": "查看派生结果"}},
                     {"type": "tool_use", "id": "tc-dispatch-ok", "name": "dispatch_task", "input": {"title": "E2E 派单任务", "instruction": "整理测试覆盖矩阵"}},
@@ -1193,40 +1190,6 @@ def seed_isolated_environment(
             {
                 "role": "user",
                 "content": [
-                    {
-                        "type": "tool_result",
-                        "toolUseId": "tc-send-ok",
-                        "name": "send_message",
-                        "content": "Delivered",
-                        "summary": "已送达对端会话",
-                        "details": {
-                            "letterId": "ltr-e2e-001",
-                            "fromSession": main_sid,
-                            "toSession": peer_sid,
-                            "toLabel": "E2E 对端会话目标",
-                            "preview": "同步接口契约更新",
-                            "body": "同步接口契约更新：请复核 27 个入口状态。",
-                            "fate": "replied",
-                        },
-                    },
-                    {
-                        "type": "tool_result",
-                        "toolUseId": "tc-send-fail",
-                        "name": "send_message",
-                        "isError": True,
-                        "content": "target session not found",
-                        "summary": "未送达",
-                        "details": {
-                            "letterId": "ltr-e2e-404",
-                            "fromSession": main_sid,
-                            "toSession": "missing-session-404",
-                            "toLabel": "已失效目标",
-                            "body": "发送给不存在的会话",
-                            "fate": "undelivered",
-                            "reason": "target_not_found",
-                            "isError": True,
-                        },
-                    },
                     {
                         "type": "tool_result",
                         "toolUseId": "tc-spawn-prop",
@@ -2137,45 +2100,6 @@ def run_views_suite(
         }
 
     record_view("V02", "worktree settings list & config", v02_pos, "cancel destructive confirm & unmount", v02_neg)
-
-    # --- V05: collab/sessions tool_card ---
-    def v05_pos() -> dict[str, Any]:
-        ui_h.go_home_and_select_session("E2E 27视图总控主会话")
-        card = ui_h.find_in_chat(
-            "V05 send message receipt card",
-            contains=("E2E 对端会话目标", "同步接口契约更新"),
-        )
-
-        def _find_ok_jump() -> Optional[dict[str, Any]]:
-            candidates = [
-                n
-                for n in ui_h.nodes()
-                if "sent-row-" in str(n.get("key") or "") and str(n.get("key") or "").endswith("-jump")
-            ]
-            for c in candidates:
-                if "tc-send-ok" in str(c.get("key") or ""):
-                    return c
-            for c in candidates:
-                if "tc-send-fail" not in str(c.get("key") or ""):
-                    return c
-            return ui_h.find(labels=("前往目标会话", "Open target session"))
-
-        jump_btn = ui_h.wait_for("V05 receipt jump-to-peer button", 5.0, _find_ok_jump)
-        ui_h.click(jump_btn)
-        ui_h.tick_animation(0.30)
-        ui_h.wait_for("V05 jumped peer session content", 6.0, lambda: ui_h.find(contains=("对端会话已就绪",)))
-        ui_h.go_home_and_select_session("E2E 27视图总控主会话")
-        return {"receipt_visible": card is not None, "jumped_to_peer": True, "jump_key": jump_btn.get("key")}
-
-    def v05_neg() -> dict[str, Any]:
-        undeliv = ui_h.find_in_chat(
-            "V05 undelivered receipt card",
-            key_contains=("tc-send-fail",),
-            contains=("已失效目标", "未送达", "target_not_found", "Undelivered"),
-        )
-        return {"undelivered_card_rendered": undeliv is not None, "undelivered_key": undeliv.get("key")}
-
-    record_view("V05", "send-message receipt & peer session jump", v05_pos, "undelivered receipt failure display", v05_neg)
 
     # --- V06: collab/spawnsession request_card (通过隔离本地 Mock LLM 真实触发) ---
     def v06_pos() -> dict[str, Any]:

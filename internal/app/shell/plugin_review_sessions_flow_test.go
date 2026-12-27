@@ -1,6 +1,6 @@
 // plugin_review_sessions_flow_test.go 在无头壳层明暗双主题下验证跨会话消息与 StartPaneItem 路由：
 // (a) StartPaneItem 在开始页中的渲染与文件预览 / 目标会话 / 插件槽位路由；
-// (b) plume.sessions send_message 跨项目拦截、回执卡 ui.publish 实时刷新与跳转路由。
+// (b) plume.sessions send_message 跨项目拦截、零 IPC UISlotToolLine 折叠摘要与账本状态流转。
 package shell
 
 import (
@@ -11,10 +11,9 @@ import (
 	"testing"
 	"time"
 
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -22,10 +21,10 @@ import (
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/infra/locales"
 	collabsessions "plume/internal/plugin/builtin/collab/sessions"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/engines/pluginsurface"
-	"plume/internal/ui/tokens/theme"
 )
 
 func setupPlan07AcceptanceHarness(t *testing.T) (*harness, *pluginruntime.Runtime) {
@@ -100,37 +99,6 @@ func runAgentToolWithHarness(
 		}
 	})
 	return out
-}
-
-func pumpHarnessAndTesterUntil(t *testing.T, h *harness, tt *ui.Tester, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.After(10 * time.Second)
-	tick := time.NewTicker(10 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		for {
-			select {
-			case fn := <-h.updates:
-				fn()
-			default:
-				goto drained
-			}
-		}
-	drained:
-		tt.Advance(16 * time.Millisecond)
-		tt.Frame()
-		h.tester.Frame()
-		if cond() {
-			return
-		}
-		select {
-		case fn := <-h.updates:
-			fn()
-		case <-tick.C:
-		case <-deadline:
-			t.Fatalf("等待 %s 超时（card texts=%q）", what, tt.Texts())
-		}
-	}
 }
 
 func TestStartPaneItemFilePreviewSessionAndSlotRouting(t *testing.T) {
@@ -357,58 +325,40 @@ func TestSessionsSendMessageReceiptLiveUpdateJumpAndIsolation(t *testing.T) {
 		t.Fatalf("send_message 回执详情异常: err=%v det=%+v raw=%s", err, det, sendOut.Details)
 	}
 
-	// 3. 在明暗双主题下渲染 NativeViewSummaryCard 回执卡，经 ui.publish 实时刷新至「已回复」，再点击「跳转会话」触发 HostActionOpenSession。
-	palSig := ui.NewSignal(theme.Compute(false, s.Color{}, 0))
-	tt := ui.NewTester(func() {
-		theme.Bind(palSig)
-		ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
-			h.app.extUI.BuildToolCard(stateplugins.ToolCardReq{
-				SessionID: peerA.ID,
-				CallID:    "call-send-peer-1",
-				ToolName:  "plume.sessions/send_message",
-				Input:     sendInput,
-				Details:   sendOut.Details,
-				Summary:   sendOut.Summary,
-				Done:      true,
-				Width:     640,
-			})
-		})
-	}, 720, 420)
-	t.Cleanup(func() {
-		assertTesterDiagnosticsClean(t, tt)
-		tt.Close()
-	})
-	tt.Advance(200 * time.Millisecond)
-	tt.Frame()
-
-	if !tt.HasText("前往目标会话") {
-		t.Fatalf("回执卡片应渲染「前往目标会话」动作按钮，实际文本=%q", tt.Texts())
+	// 3. send_message 不再渲染独立回执卡片，而是走零 IPC UISlotToolLine 折叠进标准工具组，账本状态正常流转。
+	if h.app.extUI.MatchToolCard(stateplugins.ToolCardReq{
+		SessionID: peerA.ID,
+		CallID:    "call-send-peer-1",
+		ToolName:  "plume.sessions/send_message",
+		Input:     sendInput,
+		Details:   sendOut.Details,
+		Summary:   sendOut.Summary,
+		Done:      true,
+		Width:     640,
+	}) {
+		t.Fatal("send_message 不得再匹配已退役的独立回执卡片")
 	}
 
-	// 推进账本状态至 replied 并广播 turn.finished，验证 plume.sessions 经 ui.publish 实时推送回执更新。
+	tc := &state.ToolCallEntry{
+		Id:      "call-send-peer-1",
+		Name:    "plume.sessions/send_message",
+		Input:   sendInput,
+		Details: sendOut.Details,
+		Done:    true,
+	}
+	zhLbl := chattools.FormatToolCallLabelFor(locales.In("zh-Hans"), tc, false, projADir)
+	if zhLbl.Verb != "发送消息" || zhLbl.Subject != "接收方会话" || zhLbl.Note != "" {
+		t.Fatalf("中文 UISlotToolLine 摘要不符: %+v", zhLbl)
+	}
+	enLbl := chattools.FormatToolCallLabelFor(locales.In("en"), tc, false, projADir)
+	if enLbl.Verb != "Send message" || enLbl.Subject != "接收方会话" || enLbl.Note != "" {
+		t.Fatalf("英文 UISlotToolLine 摘要不符: %+v", enLbl)
+	}
+
 	h.app.RT.Collab.Ledger().Transition(det.LetterID, delivery.LetterRead, "")
 	h.app.RT.Collab.Ledger().MarkReplied(det.LetterID, "turn-peer-b-1")
-	h.app.publishTurnFinished(peerB.ID, "completed")
-
-	pumpHarnessAndTesterUntil(t, h, tt, "ui.publish 推送回执卡片更新为已回复", func() bool {
-		return tt.HasText("已回复")
-	})
-
-	// 切换暗色主题并推进虚拟时钟，核验明暗双主题无响应式违例。
-	palSig.Set(theme.Compute(true, s.Color{}, 0))
-	tt.SetDark(true)
-	tt.Advance(400 * time.Millisecond)
-	tt.Frame()
-	if !tt.HasText("已回复") || !tt.HasText("前往目标会话") {
-		t.Fatalf("暗色主题下回执卡渲染异常，实际文本=%q", tt.Texts())
+	if rec, ok := h.app.RT.Collab.Ledger().Get(det.LetterID); !ok || rec.Fate != delivery.LetterReplied {
+		t.Fatalf("账本状态流转至 replied 失败: ok=%v rec=%+v", ok, rec)
 	}
-
-	if err := tt.Click("前往目标会话"); err != nil {
-		t.Fatalf("点击回执卡「前往目标会话」按钮失败: %v", err)
-	}
-	pumpHarnessAndTesterUntil(t, h, tt, "HostActionOpenSession 跳转至目标会话 peerB", func() bool {
-		return h.app.CurrentID == peerB.ID
-	})
-	assertTesterDiagnosticsClean(t, tt)
 	assertTesterDiagnosticsClean(t, h.tester)
 }

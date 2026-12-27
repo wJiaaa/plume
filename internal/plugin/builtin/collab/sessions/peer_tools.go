@@ -139,8 +139,10 @@ func (s *sessionsService) handleSendMessage(ctx context.Context, run pluginsdk.T
 		To:      to,
 		Message: args.Message,
 	})
+	locale := s.currentLocale(nil)
 	if err != nil {
-		failedDet := buildSendDetails(sendCardInput{
+		failedDet := buildSendDetails(sendDetailsInput{
+			Locale:      locale,
 			FromSession: run.Call.SessionID,
 			InputTo:     to,
 			Body:        args.Message,
@@ -164,19 +166,8 @@ func (s *sessionsService) handleSendMessage(ctx context.Context, run pluginsdk.T
 	preview := firstNonEmpty(resp.Preview, truncateByRunes(firstLine(msgTrim), 120))
 	toAddr := firstNonEmpty(resp.ToAddress, formatAddress(toLabel, resp.ToSession))
 
-	s.recordSentLetter(sentLetterRecord{
-		LetterID:    resp.LetterID,
-		FromSession: fromSession,
-		ToSession:   resp.ToSession,
-		ToLabel:     toLabel,
-		ToName:      resp.ToName,
-		Preview:     preview,
-		Body:        args.Message,
-		Fate:        resp.Fate,
-		Reason:      resp.Reason,
-	})
-
-	det := buildSendDetails(sendCardInput{
+	det := buildSendDetails(sendDetailsInput{
+		Locale:      locale,
 		LetterID:    resp.LetterID,
 		FromSession: fromSession,
 		ToSession:   resp.ToSession,
@@ -207,6 +198,9 @@ func (s *sessionsService) handleSendMessage(ctx context.Context, run pluginsdk.T
 	}
 	if det.Reason != "" {
 		content += fmt.Sprintf(" (%s)", det.Reason)
+	}
+	if det.ToSession != "" {
+		content += fmt.Sprintf("\nlink: [%s](session://%s)", det.ToLabel, det.ToSession)
 	}
 	return pluginapi.ToolResult{
 		Content: content,

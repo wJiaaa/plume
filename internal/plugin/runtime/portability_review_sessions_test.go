@@ -610,8 +610,10 @@ func main() {
 		Version: "1.1.0",
 		API:     pluginapi.V2_13Range,
 	})
-	assertExternalEmptyMountableRejected(t, rawOfficialSessionsV11)
 	officialSessionsV11, officialSessionsUI := attachPortableStubHTMLSlots(rawOfficialSessionsV11)
+	if officialSessionsUI != nil {
+		t.Fatalf("plume.sessions must not declare HTML-mountable slots requiring stub UI assets")
+	}
 	installOfficialSignedPlumePlugin(t, pluginsDir, officialSessionsV11, sessionsBin, sessionsSHA, officialSessionsUI, portableCollabOfficialKeyID, officialPriv)
 
 	e2eMust(t, rt.RefreshAndSync(ctx), "RefreshAndSync for official 1.1.0 supersede")

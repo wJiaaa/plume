@@ -1,13 +1,10 @@
-// commands_sync.go 实现 plume.sessions 的 Cmd+K 状态检查命令、LetterLedger 实时回执变更推送、
-// 脱敏聚合统计查询与关联名册完整翻页汇聚。
+// commands_sync.go 实现 plume.sessions 的 Cmd+K 状态检查命令、脱敏聚合统计查询与关联名册完整翻页汇聚。
 package sessions
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -18,18 +15,6 @@ const (
 	linkedRosterPageLimit = 200
 	linkedRosterMaxPages  = 50
 )
-
-type receiptChangedArgs struct {
-	LetterID      string `json:"letterId,omitempty"`
-	FromSession   string `json:"fromSession,omitempty"`
-	ToSession     string `json:"toSession,omitempty"`
-	ToLabel       string `json:"toLabel,omitempty"`
-	ToName        string `json:"toName,omitempty"`
-	Preview       string `json:"preview,omitempty"`
-	Fate          string `json:"fate,omitempty"`
-	Reason        string `json:"reason,omitempty"`
-	UpdatedAtUnix int64  `json:"updatedAtUnix,omitempty"`
-}
 
 func (s *sessionsService) handleCommandList(ctx context.Context, host *pluginsdk.Host) ([]pluginapi.CommandDecl, error) {
 	if err := s.waitReady(ctx); err != nil {
@@ -92,93 +77,6 @@ func (s *sessionsService) handleInspectStatusCommand(
 		Output:  output,
 		Data:    raw,
 	}, nil
-}
-
-func (s *sessionsService) handleReceiptsChangedRPC(
-	ctx context.Context,
-	req pluginapi.UIRPCRequest,
-	host *pluginsdk.Host,
-) (pluginapi.UIRPCResponse, error) {
-	var args receiptChangedArgs
-	if raw := bytes.TrimSpace(req.Args); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
-		if err := json.Unmarshal(raw, &args); err != nil {
-			return pluginapi.UIRPCResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid receipts.changed args")
-		}
-	}
-
-	letterID := strings.TrimSpace(args.LetterID)
-	if letterID != "" {
-		s.recordSentLetter(sentLetterRecord{
-			LetterID:    letterID,
-			FromSession: strings.TrimSpace(args.FromSession),
-			ToSession:   strings.TrimSpace(args.ToSession),
-			ToLabel:     strings.TrimSpace(args.ToLabel),
-			ToName:      strings.TrimSpace(args.ToName),
-			Preview:     strings.TrimSpace(args.Preview),
-			Fate:        strings.TrimSpace(args.Fate),
-			Reason:      strings.TrimSpace(args.Reason),
-		})
-		s.refreshCardsForLetter(ctx, host, letterID, args)
-	} else {
-		s.refreshAllMountedCards(ctx, host)
-	}
-
-	s.mu.Lock()
-	active := s.settingsActive
-	s.mu.Unlock()
-	if active && host != nil {
-		// 账本实时推送后的统计文档更新属尽力而为，不阻断 RPC 确认。
-		_ = s.refreshAndPublishSettings(ctx, host)
-	}
-
-	encoded, err := json.Marshal(map[string]any{"ok": true, "letterId": letterID})
-	if err != nil {
-		return pluginapi.UIRPCResponse{}, pluginapi.NewError(pluginapi.CodeHandlerError, "encode receipts.changed response failed")
-	}
-	return pluginapi.UIRPCResponse{Result: encoded}, nil
-}
-
-func (s *sessionsService) refreshCardsForLetter(ctx context.Context, host *pluginsdk.Host, letterID string, delta receiptChangedArgs) {
-	if host == nil || letterID == "" {
-		return
-	}
-	s.mu.Lock()
-	targets := make([]mountedCardState, 0)
-	for _, card := range s.mountedCards {
-		if strings.TrimSpace(card.Ctx.LetterID) == letterID {
-			if delta.FromSession != "" {
-				card.Ctx.FromSession = firstNonEmpty(delta.FromSession, card.Ctx.FromSession)
-			}
-			if delta.ToSession != "" {
-				card.Ctx.ToSession = firstNonEmpty(delta.ToSession, card.Ctx.ToSession)
-			}
-			if delta.ToLabel != "" {
-				card.Ctx.ToLabel = firstNonEmpty(delta.ToLabel, card.Ctx.ToLabel)
-			}
-			if delta.ToName != "" {
-				card.Ctx.ToName = firstNonEmpty(delta.ToName, card.Ctx.ToName)
-			}
-			if delta.Preview != "" {
-				card.Ctx.Preview = firstNonEmpty(delta.Preview, card.Ctx.Preview)
-			}
-			if fate := strings.TrimSpace(delta.Fate); fate != "" {
-				card.Ctx.Fate = fate
-			}
-			if delta.Reason != "" {
-				card.Ctx.Reason = strings.TrimSpace(delta.Reason)
-			}
-			s.mountedCards[card.SurfaceID] = card
-			targets = append(targets, card)
-		}
-	}
-	s.mu.Unlock()
-
-	slices.SortFunc(targets, func(a, b mountedCardState) int {
-		return strings.Compare(a.SurfaceID, b.SurfaceID)
-	})
-	for _, card := range targets {
-		_ = s.refreshAndPublishCard(ctx, host, card)
-	}
 }
 
 func fetchPeerStats(ctx context.Context, host *pluginsdk.Host) ReceiptStats {

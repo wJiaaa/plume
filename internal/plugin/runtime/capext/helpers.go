@@ -168,48 +168,10 @@ func extTouchesDataDir(scopeDataDir, depsDataDir, abs string) bool {
 const (
 	// PeerActionStats 复用 pluginapi.PeerActionStats 权威动作常量。
 	PeerActionStats = pluginapi.PeerActionStats
-	// PeerLetterChangedRPCMethod 是宿主在 LetterLedger 状态变化时通知 plume.sessions 实时刷新回执卡的 UI RPC 方法名。
-	PeerLetterChangedRPCMethod = "receipts.changed"
 )
 
 // PeerStatsResponse 复用 pluginapi.PeerStatsResponse 权威脱敏聚合统计契约。
 type PeerStatsResponse = pluginapi.PeerStatsResponse
-
-// PeerLetterChangedPayload 描述 LetterLedger 单条回执状态变更后推送给 plume.sessions 的实时刷新载荷。
-type PeerLetterChangedPayload struct {
-	LetterID      string `json:"letterId"`
-	FromSession   string `json:"fromSession"`
-	ToSession     string `json:"toSession"`
-	ToLabel       string `json:"toLabel,omitempty"`
-	ToName        string `json:"toName,omitempty"`
-	Preview       string `json:"preview,omitempty"`
-	Fate          string `json:"fate"`
-	Reason        string `json:"reason,omitempty"`
-	UpdatedAtUnix int64  `json:"updatedAtUnix,omitempty"`
-}
-
-// BuildPeerLetterChangedPayload 将 LetterLedger 变更回调收到的单条回执转换为推送给 plume.sessions 的实时载荷。
-func BuildPeerLetterChangedPayload(ctx context.Context, store *session.Store, rec delivery.LetterReceipt) PeerLetterChangedPayload {
-	toID := strings.TrimSpace(rec.Letter.ToSessionID)
-	toLabel, toName := toID, ""
-	if store != nil && toID != "" {
-		if sum, err := store.Get(ctx, toID); err == nil && sum.ID != "" {
-			toLabel = peerSessionLabel(sum)
-			toName = peerSpawnName(sum)
-		}
-	}
-	return PeerLetterChangedPayload{
-		LetterID:      strings.TrimSpace(rec.Letter.ID),
-		FromSession:   strings.TrimSpace(rec.Letter.FromSessionID),
-		ToSession:     toID,
-		ToLabel:       toLabel,
-		ToName:        toName,
-		Preview:       truncatePeerRunes(firstPeerLine(rec.Letter.Text), peerPreviewMaxRunes),
-		Fate:          string(rec.Fate),
-		Reason:        strings.TrimSpace(rec.Reason),
-		UpdatedAtUnix: rec.UpdatedAt.Unix(),
-	}
-}
 
 func (h *peerSessionHandler) peerStats(_ context.Context, _ capgate.Request) (json.RawMessage, error) {
 	resp := PeerStatsResponse{

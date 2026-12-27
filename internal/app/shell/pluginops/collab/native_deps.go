@@ -1,4 +1,4 @@
-// native_deps.go 承载协作类内置原生视图（V05–V14 及 V13b）的薄 Deps 工厂、共享模型选择器与设置/实时态聚合。
+// native_deps.go 承载协作类内置原生视图（V06–V14 及 V13b）的薄 Deps 工厂、共享模型选择器与设置/实时态聚合。
 package collab
 
 import (
@@ -11,7 +11,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	viewssessions "plume/internal/app/pluginviews/collab/sessions"
 	viewssidechat "plume/internal/app/pluginviews/collab/sidechat"
 	viewsspawn "plume/internal/app/pluginviews/collab/spawnsession"
 	viewssubagents "plume/internal/app/pluginviews/collab/subagents"
@@ -490,11 +489,6 @@ func (h *Host) SubagentChildLiveMeta(childSessionID string) viewssubagents.Child
 		CurrentActivity: meta.CurrentActivity,
 		Writing:         meta.Writing,
 	}
-}
-
-// NewSessionsViewDeps 为 V05 plume.sessions 发信回执卡片构造宿主依赖。
-func (h *Host) NewSessionsViewDeps() viewssessions.Deps {
-	return viewssessions.Deps{OpenSession: h.OpenSession}
 }
 
 // NewSpawnSessionViewDeps 为 V06–V08 plume.spawn-session 原生视图构造宿主依赖。

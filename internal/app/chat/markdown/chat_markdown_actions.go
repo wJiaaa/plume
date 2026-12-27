@@ -139,6 +139,9 @@ func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, 
 		return a.app.CurrentWindow()
 	}
 	opts.OnLink = func(dest string) {
+		if a.handleSessionLinkClick(dest, ctx, fromPopout) {
+			return
+		}
 		if clean := strings.TrimSpace(dest); strings.HasPrefix(clean, "media://") {
 			if a.host.OpenMediaRef != nil {
 				a.host.OpenMediaRef(sessionID, targetPaneID, clean)
@@ -202,6 +205,9 @@ func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, 
 	}
 	opts.LinkMenu = func(m *ui.Menu, dest string) {
 		msgs := ui.Untrack(readMsgs)
+		if a.buildSessionLinkMenu(m, dest, msgs, fromPopout) {
+			return
+		}
 		if clean := strings.TrimSpace(dest); strings.HasPrefix(clean, "media://") {
 			if a.host.OpenMediaRef != nil {
 				m.Item(msgs.ImgGenMenuView()).OnClick(func() {

@@ -3325,6 +3325,8 @@
   },
   "settingsStoragePurgeRangeNone": "所选日期区间内没有可清理的会话",
   "mdContextCopiedLinkToast": "已复制链接",
+  "mdContextOpenSession": "打开会话",
+  "mdContextOpenSessionSplit": "在右侧分屏打开",
   "markdownDetailsDefaultSummary": "详情",
   "mediaSeekSliderLabel": "播放进度",
   "settingsStorageDatePreset": "近 {days} 天",

@@ -71,9 +71,7 @@ func TestPeerLetterRowExpandAndJumpLightDark(t *testing.T) {
 				Key:           "letter-1",
 				FromSessionID: "sess-backend",
 				FromLabel:     "后端联调会话",
-				Summary:       "接口字段已对齐",
 				Body:          "已完成 v2 响应字段对齐，请前端验证列表分页参数。",
-				Status:        "read",
 				Reduced:       true,
 				OnOpenSource:  func(sid string) { jumped = append(jumped, sid) },
 			})
@@ -81,10 +79,10 @@ func TestPeerLetterRowExpandAndJumpLightDark(t *testing.T) {
 	}, 480, 320)
 	tester.SetLocale("zh-Hans")
 
-	// 默认折叠：显示「来自 X」标题与单行摘要，不展开正文全文。
+	// 默认折叠：仅展示无框「来自 X」紧凑过程行，不平铺正文与多余摘要/状态角标。
 	tester.Frame()
-	if !tester.HasText("来自 后端联调会话") || !tester.HasText("接口字段已对齐") {
-		t.Fatalf("PeerLetterRow 折叠态应显示标题与摘要，实际=%q", tester.Texts())
+	if !tester.HasText("来自 后端联调会话") {
+		t.Fatalf("PeerLetterRow 折叠态应显示来源行标题，实际=%q", tester.Texts())
 	}
 	if tester.HasText("请前端验证列表分页参数") {
 		t.Fatalf("PeerLetterRow 默认折叠态不应直接展开正文，实际=%q", tester.Texts())

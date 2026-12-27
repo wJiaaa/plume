@@ -293,10 +293,6 @@ func TestPeerSessionsMarkRepliedStatsAndSideChatLabel(t *testing.T) {
 	if !ok || rec.Fate != delivery.LetterReplied {
 		t.Fatalf("expected letter fate=replied after actual reply send, got %+v ok=%v", rec, ok)
 	}
-	payload := BuildPeerLetterChangedPayload(ctx, store, rec)
-	if payload.LetterID != letterID || payload.Fate != string(delivery.LetterReplied) || payload.ToLabel != "Beta" {
-		t.Fatalf("unexpected BuildPeerLetterChangedPayload: %+v", payload)
-	}
 }
 
 func TestForkTruncatesByToolCallIDAndStripsUnmatchedToolUse(t *testing.T) {

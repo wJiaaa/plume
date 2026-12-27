@@ -140,9 +140,9 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		}
 		return filelink.MarkdownWorkspaceIndexes.PeekRevision()
 	}
-	opts.LinkIconRevision = readIndexRev
+	opts.LinkIconRevision = func() uint64 { return a.combineSessionRevision(readIndexRev()) }
 	opts.ResolveRevision = func() uint64 {
-		return filelink.CombineResolveRevision(a.app, sessionID, readIndexRev())
+		return a.combineSessionRevision(filelink.CombineResolveRevision(a.app, sessionID, readIndexRev()))
 	}
 	opts.ResolveScope = func() string {
 		if sessionID != "" {
@@ -194,6 +194,9 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		return "", false
 	}
 	opts.LinkIcon = func(dest string, size float32) (markdown.InlineObject, bool) {
+		if obj, ok, handled := a.sessionLinkIconFor(dest, pal, size); handled {
+			return obj, ok
+		}
 		var iconPath string
 		var isDir bool
 		if _, _, cands, ok := filelink.DecodeCandidatesLinkDest(dest); ok && len(cands) > 0 {
@@ -233,19 +236,20 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		}, true
 	}
 	opts.FileLink = func(dest, label string) (markdown.FileLink, bool) {
+		popoutPaneID := a.app.WindowPopoutPaneID()
+		if a.app.IsPopoutPaneID(paneID) {
+			popoutPaneID = paneID
+		}
+		fromPopout := popoutPaneID != ""
+		if fl, ok, handled := a.sessionFileLinkFor(dest, label, c, fromPopout); handled {
+			return fl, ok
+		}
 		ref := filelink.ResolveWorkspaceFileRefFor(a.app, cwd, sessionID, dest, c)
 		if !ref.Ok {
 			return markdown.FileLink{}, false
 		}
 		caption, line := filelink.MarkdownFileLinkCaption(ref, label)
 		file := markdown.FileLink{Label: caption, Line: line, Tooltip: filelink.MarkdownFileRefTooltip(ref)}
-		popoutPaneID := ""
-		if a.app.IsPopoutPaneID(paneID) {
-			popoutPaneID = paneID
-		} else {
-			popoutPaneID = a.app.WindowPopoutPaneID()
-		}
-		fromPopout := popoutPaneID != ""
 		if len(ref.Choices) > 1 {
 			file.Choices = make([]markdown.FileLinkChoice, 0, len(ref.Choices))
 			for _, choice := range ref.Choices {

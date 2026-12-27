@@ -1080,7 +1080,6 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/collab/subagents"),
             ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/pluginviews/ops/usage"),
-            ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/pluginviews/collab/sessions"),
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/pluginviews/collab/sidechat"),
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/pluginviews/collab/spawnsession"),
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/pluginviews/collab/subagents"),

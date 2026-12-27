@@ -1,12 +1,11 @@
 // server_test.go 通过 plugintest 真双工管道端到端验证 plume.sessions 纯契约插件的清单校验、
-// list_sessions/read_session/send_message 工具、InterceptModelContext 零动态态注入、
-// ui.mount 实时回执刷新、open_session 会话跳转、native_settings 统计面板与多语切换（纯事件驱动断言）。
+// list_sessions/read_session/send_message 工具、零 IPC UISlotToolLine 规则、InterceptModelContext 零动态态注入
+// 以及 native_settings 统计面板与多语切换（纯事件驱动断言）。
 package sessions
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -89,15 +88,17 @@ func TestManifestDefaultsCapabilitiesSlotsAndExternalPortability(t *testing.T) {
 		t.Fatal("IsSessionTool classification mismatch")
 	}
 
-	// 核验 5 项必需能力。
+	// 核验 4 项必需能力，且不再申请已退役的 CapUIHostAction。
 	wantCaps := map[pluginapi.Capability]bool{
-		pluginapi.CapSessionPeer:  false,
-		pluginapi.CapUIPublish:    false,
-		pluginapi.CapUIHostAction: false,
-		pluginapi.CapStoreRead:    false,
-		pluginapi.CapStoreWrite:   false,
+		pluginapi.CapSessionPeer: false,
+		pluginapi.CapUIPublish:   false,
+		pluginapi.CapStoreRead:   false,
+		pluginapi.CapStoreWrite:  false,
 	}
 	for _, cg := range m.Capabilities {
+		if cg.Name == pluginapi.CapUIHostAction {
+			t.Fatalf("manifest must not grant retired capability %q", pluginapi.CapUIHostAction)
+		}
 		if _, ok := wantCaps[cg.Name]; ok {
 			wantCaps[cg.Name] = true
 		}
@@ -147,28 +148,44 @@ func TestManifestDefaultsCapabilitiesSlotsAndExternalPortability(t *testing.T) {
 		}
 	}
 
-	// 核验 2 个 UI 槽位：内置纯声明的 send-message-card（无旧 Presentation/NativeView）与 native_settings。
-	var gotCard, gotSettings bool
+	// 核验 7 个 UI 槽位：6 个零 IPC UISlotToolLine + 1 个 native_settings，严禁再声明 tool_card。
+	toolLineTools := map[string]bool{}
+	var gotSettings bool
 	for _, sl := range m.UISlots {
 		switch sl.Kind {
 		case pluginapi.UISlotToolCard:
-			if sl.ID == SendMessageCardSlotID &&
-				slices.Equal(sl.Tools, []string{ToolSendMessage}) &&
-				sl.Presentation == "" &&
-				sl.Entry == "" {
-				gotCard = true
+			t.Fatalf("manifest must not declare retired tool_card slot: %+v", sl)
+		case pluginapi.UISlotToolLine:
+			var rule uischema.ToolLineRule
+			if err := json.Unmarshal(sl.ToolLine, &rule); err != nil {
+				t.Fatalf("unmarshal toolLine for slot %q failed: %v", sl.ID, err)
 			}
+			if err := rule.Validate(); err != nil {
+				t.Fatalf("validate toolLine for slot %q failed: %v", sl.ID, err)
+			}
+			if rule.ResolveVerb("zh-Hans") == "" || rule.ResolveVerb("en") == "" {
+				t.Fatalf("toolLine %q must provide bilingual verbs: %+v", sl.ID, rule)
+			}
+			toolLineTools[rule.Tool] = true
 		case pluginapi.UISlotNativeSettings:
 			if sl.ID == SettingsSlotID {
 				gotSettings = true
 			}
 		}
 	}
-	if !gotCard || !gotSettings {
-		t.Fatalf("manifest uiSlots mismatch: gotCard=%v gotSettings=%v slots=%+v", gotCard, gotSettings, m.UISlots)
+	for _, wantTool := range []string{
+		ToolListSessions, ToolReadSession, ToolSendMessage,
+		ToolSearchSessions, ToolStopSession, ToolDetachSession,
+	} {
+		if !toolLineTools[wantTool] {
+			t.Fatalf("manifest missing UISlotToolLine rule for %q", wantTool)
+		}
+	}
+	if !gotSettings {
+		t.Fatalf("manifest missing native_settings slot: %+v", m.UISlots)
 	}
 
-	// 外置市场清单若携带无入口的 tool_card 必须被 ParseManifest 拒绝，补齐隔离 HTML 入口与 uiAssets 后通过校验。
+	// 外置市场清单不含可挂载 HTML 槽位，补齐二进制制品后即可直接通过 ParseManifest 校验。
 	_, extM := NewServer(pluginapi.Identity{ID: "market.sessions", Version: "1.2.3"})
 	extM.Artifacts = map[string]pluginapi.Artifact{
 		"linux-amd64": {
@@ -177,33 +194,16 @@ func TestManifestDefaultsCapabilitiesSlotsAndExternalPortability(t *testing.T) {
 			Size:   1024,
 		},
 	}
-	rawRejected, err := json.Marshal(extM)
-	if err != nil {
-		t.Fatalf("marshal rejected external manifest: %v", err)
-	}
-	if _, err := pluginapi.ParseManifest(rawRejected); err == nil {
-		t.Fatal("external manifest with empty-entry tool_card must be rejected by ParseManifest")
-	}
-	for i := range extM.UISlots {
-		if extM.UISlots[i].Kind == pluginapi.UISlotToolCard {
-			extM.UISlots[i].Entry = "ui/send-message-card.html"
-			extM.UIAssets = append(extM.UIAssets, pluginapi.AssetDigest{
-				Path:   "ui/send-message-card.html",
-				SHA256: strings.Repeat("b", 64),
-				Size:   128,
-			})
-		}
-	}
 	rawExt, err := json.Marshal(extM)
 	if err != nil {
 		t.Fatalf("marshal external manifest: %v", err)
 	}
 	if _, err := pluginapi.ParseManifest(rawExt); err != nil {
-		t.Fatalf("external manifest with html entry validation failed: %v", err)
+		t.Fatalf("external manifest validation failed: %v", err)
 	}
 }
 
-func TestToolsListReadAndSendMessageWithSummaryCard(t *testing.T) {
+func TestToolsListReadAndSendMessageWithToolLineDetails(t *testing.T) {
 	var (
 		mu          sync.Mutex
 		gotListReq  pluginapi.PeerListRequest
@@ -429,13 +429,16 @@ func TestToolsListReadAndSendMessageWithSummaryCard(t *testing.T) {
 		t.Fatalf("unexpected send_message request: %+v", capturedSend)
 	}
 
+	if sendOut.Result.IsError || !strings.Contains(sendOut.Result.Content, "[worker-1](session://s-worker-1)") {
+		t.Fatalf("send_message content should include session link: out=%+v", sendOut)
+	}
 	var sendDet SendMessageDetails
 	if err := json.Unmarshal(sendOut.Result.Details, &sendDet); err != nil {
 		t.Fatalf("unmarshal send_message details failed: %v", err)
 	}
 	if sendDet.LetterID != "let-100" || sendDet.FromSession != "s-origin" || sendDet.ToSession != "s-worker-1" ||
 		sendDet.ToLabel != "worker-1" || sendDet.ToName != "worker-1" || sendDet.Preview != "请核对接口字段" ||
-		sendDet.Body != fullBody || sendDet.Fate != "queued" || sendDet.IsError {
+		sendDet.Body != fullBody || sendDet.Fate != "queued" || sendDet.StatusLabel != "" || sendDet.IsError {
 		t.Fatalf("unexpected SendMessageDetails fields: %+v", sendDet)
 	}
 	var rawSendMap map[string]any
@@ -455,7 +458,7 @@ func TestToolsListReadAndSendMessageWithSummaryCard(t *testing.T) {
 		t.Fatalf("unexpected awaiting send_message result: out=%+v err=%v", awaitOut, err)
 	}
 	var awaitDet SendMessageDetails
-	if err := json.Unmarshal(awaitOut.Result.Details, &awaitDet); err != nil || awaitDet.Fate != "awaiting" || awaitDet.Reason != "mode_parity" {
+	if err := json.Unmarshal(awaitOut.Result.Details, &awaitDet); err != nil || awaitDet.Fate != "awaiting" || awaitDet.Reason != "mode_parity" || awaitDet.StatusLabel != "等待批准" {
 		t.Fatalf("unexpected awaiting SendMessageDetails: %+v err=%v", awaitDet, err)
 	}
 
@@ -467,7 +470,7 @@ func TestToolsListReadAndSendMessageWithSummaryCard(t *testing.T) {
 		t.Fatalf("unexpected refused send_message result: out=%+v err=%v", refOut, err)
 	}
 	var refDet SendMessageDetails
-	if err := json.Unmarshal(refOut.Result.Details, &refDet); err != nil || refDet.Fate != "refused" || refDet.Reason != "inbox_full" {
+	if err := json.Unmarshal(refOut.Result.Details, &refDet); err != nil || refDet.Fate != "refused" || refDet.Reason != "inbox_full" || refDet.StatusLabel != "已拒收" {
 		t.Fatalf("unexpected refused SendMessageDetails: %+v err=%v", refDet, err)
 	}
 
@@ -483,7 +486,7 @@ func TestToolsListReadAndSendMessageWithSummaryCard(t *testing.T) {
 	if err := json.Unmarshal(failOut.Result.Details, &failDet); err != nil {
 		t.Fatalf("expected SendMessageDetails on failed send_message, got det=%+v err=%v", failDet, err)
 	}
-	if failDet.Fate != string(SentUndelivered) || !failDet.IsError || !strings.Contains(failDet.ErrorText, "duplicate") {
+	if failDet.Fate != string(SentUndelivered) || failDet.StatusLabel != "未送达" || !failDet.IsError || !strings.Contains(failDet.ErrorText, "duplicate") {
 		t.Fatalf("unexpected failed SendMessageDetails: %+v", failDet)
 	}
 }
@@ -561,7 +564,7 @@ func TestInterceptModelContextOriginAndCacheSafeRoster(t *testing.T) {
 		}),
 	)
 
-	// 1. 首次调用（phase=0）：同时注入 ORIGIN（含 reportBack 指引）与 ROSTER 命名空间贡献（lifetime=epoch）。
+	// 1. 首次调用（phase=0）：同时注入 COLLAB、ORIGIN（含 reportBack 指引）与 ROSTER 命名空间贡献（lifetime=epoch）。
 	resp0, err := h.Intercept(pluginapi.HookInterceptRequest{
 		Hook:      pluginapi.InterceptModelContext,
 		Phase:     pluginapi.PhaseBefore,
@@ -578,16 +581,22 @@ func TestInterceptModelContextOriginAndCacheSafeRoster(t *testing.T) {
 	if len(patch0.Remove) != 0 {
 		t.Fatalf("unexpected remove keys: %+v", patch0.Remove)
 	}
-	if len(patch0.Upsert) != 2 || patch0.Upsert[0].Key != OriginSectionID || patch0.Upsert[1].Key != RosterSectionID {
+	if len(patch0.Upsert) != 3 || patch0.Upsert[0].Key != CollabSectionID || patch0.Upsert[1].Key != OriginSectionID || patch0.Upsert[2].Key != RosterSectionID {
 		t.Fatalf("unexpected upsert contributions: %+v", patch0.Upsert)
 	}
-	originText := patch0.Upsert[0].Text
+	collabText := patch0.Upsert[0].Text
+	for _, want := range []string{"## Session collaboration", "list_sessions", "read_session", "send_message", "session://<session-id>"} {
+		if !strings.Contains(collabText, want) {
+			t.Fatalf("COLLAB contribution missing %q:\n%s", want, collabText)
+		}
+	}
+	originText := patch0.Upsert[1].Text
 	for _, want := range []string{"## Origin session", "主设计 [s-origin]", "read_session", "Automatic report-back is enabled", "send_message"} {
 		if !strings.Contains(originText, want) {
 			t.Fatalf("ORIGIN contribution missing %q:\n%s", want, originText)
 		}
 	}
-	rosterText0 := patch0.Upsert[1].Text
+	rosterText0 := patch0.Upsert[2].Text
 	for _, want := range []string{"## Linked sessions", "主设计 [s-origin]", "frontend — 前端联调 [s-worker-b]"} {
 		if !strings.Contains(rosterText0, want) {
 			t.Fatalf("ROSTER contribution missing %q:\n%s", want, rosterText0)
@@ -599,7 +608,7 @@ func TestInterceptModelContextOriginAndCacheSafeRoster(t *testing.T) {
 		}
 	}
 
-	// 2. 动态状态变化后再次拦截（phase=1）：响应 Patch 与 ROSTER 贡献必须字节级完全一致。
+	// 2. 动态状态变化后再次拦截（phase=1）：响应 Patch 与 COLLAB/ROSTER 贡献必须字节级完全一致。
 	phase.Store(1)
 	resp1, err := h.Intercept(pluginapi.HookInterceptRequest{
 		Hook:      pluginapi.InterceptModelContext,
@@ -614,18 +623,28 @@ func TestInterceptModelContextOriginAndCacheSafeRoster(t *testing.T) {
 		t.Fatalf("InterceptModelContext patch changed across dynamic state transitions (breaks KV cache):\nbefore: %s\nafter:  %s", string(resp0.Patch), string(resp1.Patch))
 	}
 
-	// 3. 独立无关联会话不注入任何段（空 Patch）。
+	// 3. 独立平级顶层会话（非派生链）仍注入纯静态 sessions.collab，并清理未持有的 origin/roster 键。
 	soloResp, err := h.Intercept(pluginapi.HookInterceptRequest{
 		Hook:      pluginapi.InterceptModelContext,
 		Phase:     pluginapi.PhaseBefore,
 		SessionID: "s-solo",
 		Payload:   json.RawMessage(`{"sessionId":"s-solo"}`),
 	})
-	if err != nil || len(soloResp.Patch) != 0 {
-		t.Fatalf("solo session should produce empty patch, got resp=%+v err=%v", soloResp, err)
+	if err != nil {
+		t.Fatalf("solo intercept failed: %v", err)
+	}
+	soloPatch, err := pluginapi.DecodeModelContextPatch(soloResp.Patch)
+	if err != nil {
+		t.Fatalf("decode soloPatch failed: %v", err)
+	}
+	if len(soloPatch.Upsert) != 1 || soloPatch.Upsert[0].Key != CollabSectionID || soloPatch.Upsert[0].Lifetime != pluginapi.ContextLifetimeEpoch {
+		t.Fatalf("solo top-level session must receive static sessions.collab, got %+v", soloPatch)
+	}
+	if !slices.Equal(soloPatch.Remove, []string{OriginSectionID, RosterSectionID}) {
+		t.Fatalf("solo top-level session must remove unused origin/roster keys, got %+v", soloPatch.Remove)
 	}
 
-	// 若自有命名空间中曾残留旧 sessions.origin，但当前已无来源/关联会话，应通过 remove 清理。
+	// 若自有命名空间中曾残留旧 sessions.origin，平级会话同样在保留 sessions.collab 的同时通过 remove 清理旧键。
 	cleanupResp, err := h.Intercept(pluginapi.HookInterceptRequest{
 		Hook:      pluginapi.InterceptModelContext,
 		Phase:     pluginapi.PhaseBefore,
@@ -639,8 +658,8 @@ func TestInterceptModelContextOriginAndCacheSafeRoster(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode cleanupPatch failed: %v", err)
 	}
-	if len(cleanupPatch.Upsert) != 0 || !slices.Equal(cleanupPatch.Remove, []string{OriginSectionID, RosterSectionID}) {
-		t.Fatalf("expected stale contribution removal patch, got %+v", cleanupPatch)
+	if len(cleanupPatch.Upsert) != 1 || cleanupPatch.Upsert[0].Key != CollabSectionID || !slices.Equal(cleanupPatch.Remove, []string{OriginSectionID, RosterSectionID}) {
+		t.Fatalf("expected static collab + stale contribution removal patch, got %+v", cleanupPatch)
 	}
 
 	// 4. 子会话被拒权时优雅降级返回空响应，绝不报错阻断模型回合。
@@ -700,22 +719,15 @@ func TestSessionsGovernanceToolsDetachSearchAndStop(t *testing.T) {
 	}
 }
 
-func TestUIMountReceiptRefreshOpenSessionRPCAndNativeSettings(t *testing.T) {
+func TestUIMountNativeSettingsAndLocaleSync(t *testing.T) {
 	type recordedStatsCall struct {
 		reqSessionID string
 		reqCallID    string
 	}
-	type recordedReceiptCall struct {
-		reqSessionID     string
-		reqCallID        string
-		payloadSessionID string
-		letterIDs        []string
-	}
 	var (
-		mu           sync.Mutex
-		statsCalls   []recordedStatsCall
-		receiptCalls []recordedReceiptCall
-		receipts     = []pluginapi.PeerReceipt{
+		mu         sync.Mutex
+		statsCalls []recordedStatsCall
+		receipts   = []pluginapi.PeerReceipt{
 			{LetterID: "let-1", FromSession: "s-origin", ToSession: "s-worker", ToLabel: "worker-1", Preview: "检查构建", Fate: "queued"},
 			{LetterID: "let-2", FromSession: "s-origin", ToSession: "s-qa", ToLabel: "qa", Preview: "暂停等待", Fate: "held", Reason: "restarted"},
 			{LetterID: "let-3", FromSession: "s-origin", ToSession: "s-doc", ToLabel: "docs", Preview: "同步文档", Fate: "read"},
@@ -761,22 +773,11 @@ func TestUIMountReceiptRefreshOpenSessionRPCAndNativeSettings(t *testing.T) {
 		plugintest.WithCapabilities(
 			pluginapi.CapSessionPeer,
 			pluginapi.CapUIPublish,
-			pluginapi.CapUIHostAction,
 			pluginapi.CapStoreRead,
 			pluginapi.CapStoreWrite,
 		),
 		plugintest.WithCapabilityHandler(pluginapi.CapSessionPeer, func(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
 			switch req.Action {
-			case "send":
-				return marshalCap(t, pluginapi.PeerSendResponse{
-					LetterID:    "let-1",
-					FromSession: req.SessionID,
-					ToSession:   "s-worker",
-					ToLabel:     "worker-1",
-					ToName:      "worker-1",
-					Preview:     "检查构建",
-					Fate:        "queued",
-				}), nil
 			case "stats":
 				mu.Lock()
 				statsCalls = append(statsCalls, recordedStatsCall{
@@ -786,44 +787,6 @@ func TestUIMountReceiptRefreshOpenSessionRPCAndNativeSettings(t *testing.T) {
 				snap := append([]pluginapi.PeerReceipt(nil), receipts...)
 				mu.Unlock()
 				return marshalCap(t, computeStats(snap)), nil
-			case "receipts":
-				var in pluginapi.PeerReceiptsRequest
-				_ = json.Unmarshal(req.Payload, &in)
-				mu.Lock()
-				receiptCalls = append(receiptCalls, recordedReceiptCall{
-					reqSessionID:     req.SessionID,
-					reqCallID:        req.CallID,
-					payloadSessionID: in.SessionID,
-					letterIDs:        append([]string(nil), in.LetterIDs...),
-				})
-				snapshot := append([]pluginapi.PeerReceipt(nil), receipts...)
-				mu.Unlock()
-
-				// 严格按 D20 宿主契约：仅允许绑定会话作用域且 caller == from || caller == to 的回执查询。
-				if req.SessionID == "" {
-					return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "global receipts access denied")
-				}
-				if in.SessionID != "" && in.SessionID != req.SessionID {
-					return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "cross-session receipt access denied")
-				}
-				var filtered []pluginapi.PeerReceipt
-				for _, r := range snapshot {
-					belongs := r.FromSession == req.SessionID || r.ToSession == req.SessionID
-					if len(in.LetterIDs) > 0 {
-						if !slices.Contains(in.LetterIDs, r.LetterID) {
-							continue
-						}
-						if !belongs {
-							return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "receipt not visible to caller session")
-						}
-						filtered = append(filtered, r)
-						continue
-					}
-					if belongs {
-						filtered = append(filtered, r)
-					}
-				}
-				return marshalCap(t, pluginapi.PeerReceiptsResponse{Receipts: filtered}), nil
 			default:
 				return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unexpected action")
 			}
@@ -873,56 +836,11 @@ func TestUIMountReceiptRefreshOpenSessionRPCAndNativeSettings(t *testing.T) {
 		}
 	}
 
-	// 2. 先经 send_message 写入完整原文缓存，再将账本推进为 replied，验证 ui.mount 挂载 send-message-card 实时刷新回执并保留原文。
-	fullMsg := "检查构建\n请一并核对 Linux 与 Windows 交叉编译"
-	if _, err := h.CallTool(ToolSendMessage, map[string]any{"to": "worker-1", "message": fullMsg}); err != nil {
-		t.Fatalf("send_message failed: %v", err)
-	}
-	mu.Lock()
-	receipts[0].Fate = "replied"
-	mu.Unlock()
-
-	cardSurfaceID := "ext:plume.sessions:send-message-card:call-1"
-	mountCtx, _ := json.Marshal(map[string]any{
-		"toolName": ToolSendMessage,
-		"callId":   "call-1",
-		"details": map[string]any{
-			"letterId":  "let-1",
-			"toSession": "s-worker",
-			"toLabel":   "worker-1",
-			"fate":      "queued",
-		},
-	})
-	if err := h.MountUI(pluginapi.UIMountRequest{
-		SurfaceID: cardSurfaceID,
-		SlotID:    SendMessageCardSlotID,
-		Kind:      pluginapi.UISlotToolCard,
-		SessionID: "s-origin",
-		Context:   mountCtx,
-	}); err != nil {
-		t.Fatalf("MountUI(send-message-card) failed: %v", err)
-	}
-	cardPub := waitForPublishedUI(t, h, "send-message-card replied refresh", func(pub pluginapi.UIPublishBody) bool {
-		return pub.SurfaceID == cardSurfaceID && pub.Event == cardUpdateEvt
-	})
-	var cardDet SendMessageDetails
-	if err := json.Unmarshal(cardPub.Payload, &cardDet); err != nil {
-		t.Fatalf("unmarshal card ui.publish payload failed: %v raw=%s", err, string(cardPub.Payload))
-	}
-	if cardDet.Fate != "replied" || cardDet.ToLabel != "worker-1" || cardDet.ToSession != "s-worker" {
-		t.Fatalf("expected live replied status after ui.mount, got %+v", cardDet)
-	}
-	if cardDet.Body != fullMsg {
-		t.Fatalf("expected full body preserved from cache, got %q want %q", cardDet.Body, fullMsg)
-	}
-
-	// 3. 收到其他会话的 turn.finished 生命周期事件后，已挂载卡片按所属 s-origin 刷新回执（含 held/restarted），
-	// 且设置页必须经 sessions.peer/stats 发出 req.SessionID=="" 的全局脱敏统计查询。
+	// 2. 收到 turn.finished 生命周期事件后，设置页经 sessions.peer/stats 发出无会话作用域的全局脱敏统计查询。
 	mu.Lock()
 	receipts[0].Fate = "held"
 	receipts[0].Reason = "restarted"
 	statsBeforeHook := len(statsCalls)
-	recsBeforeHook := len(receiptCalls)
 	mu.Unlock()
 	settingsRevBeforeHook := pubs[len(pubs)-1].Revision
 	if err := h.EmitHook(pluginapi.HookEvent{
@@ -934,13 +852,6 @@ func TestUIMountReceiptRefreshOpenSessionRPCAndNativeSettings(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("EmitHook(turn.finished) failed: %v", err)
 	}
-	heldPub := waitForPublishedUI(t, h, "card refreshed to held on turn.finished", func(pub pluginapi.UIPublishBody) bool {
-		if pub.SurfaceID != cardSurfaceID || pub.Revision <= cardPub.Revision {
-			return false
-		}
-		var d SendMessageDetails
-		return json.Unmarshal(pub.Payload, &d) == nil && d.Fate == "held"
-	})
 	hookSetPub := waitForPublishedUI(t, h, "settings refreshed globally on turn.finished", func(pub pluginapi.UIPublishBody) bool {
 		return pub.SurfaceID == SettingsSlotID && pub.Revision > settingsRevBeforeHook && len(pub.Document) > 0
 	})
@@ -956,23 +867,12 @@ func TestUIMountReceiptRefreshOpenSessionRPCAndNativeSettings(t *testing.T) {
 	}
 	mu.Lock()
 	hookStatsCalls := append([]recordedStatsCall(nil), statsCalls[statsBeforeHook:]...)
-	hookRecCalls := append([]recordedReceiptCall(nil), receiptCalls[recsBeforeHook:]...)
 	mu.Unlock()
 	if len(hookStatsCalls) == 0 || hookStatsCalls[0].reqSessionID != "" || hookStatsCalls[0].reqCallID != "" {
 		t.Fatalf("lifecycle hook settings stats query must not carry session/call scope, got %+v", hookStatsCalls)
 	}
-	if len(hookRecCalls) == 0 || hookRecCalls[0].reqSessionID != "s-origin" {
-		t.Fatalf("card refresh during unrelated hook must query under card session s-origin, got %+v", hookRecCalls)
-	}
-	var heldDet SendMessageDetails
-	if err := json.Unmarshal(heldPub.Payload, &heldDet); err != nil {
-		t.Fatalf("unmarshal held card payload failed: %v", err)
-	}
-	if heldPub.Event != cardUpdateEvt || heldDet.Fate != "held" || heldDet.Reason != "restarted" {
-		t.Fatalf("unexpected held SendMessageDetails: event=%q det=%+v", heldPub.Event, heldDet)
-	}
 
-	// 4. 切换语言为 en：native_settings 同步切换为英文文案，已挂载卡片重发 card.updated 保持结构化业务载荷。
+	// 3. 切换语言为 en：native_settings 同步切换为英文文案。
 	if err := h.EmitStateSync(pluginapi.StateSyncBody{
 		Scope: pluginapi.StateScopeLocale,
 		Data:  json.RawMessage(`{"locale":"en"}`),
@@ -993,80 +893,14 @@ func TestUIMountReceiptRefreshOpenSessionRPCAndNativeSettings(t *testing.T) {
 			t.Fatalf("english settings doc missing %q:\n%s", want, enTextsJoined)
 		}
 	}
-	enCardPub := waitForPublishedUI(t, h, "republished send-message-card", func(pub pluginapi.UIPublishBody) bool {
-		if pub.SurfaceID != cardSurfaceID || pub.Event != cardUpdateEvt || pub.Revision <= heldPub.Revision {
-			return false
-		}
-		var d SendMessageDetails
-		return json.Unmarshal(pub.Payload, &d) == nil && d.Fate == "held" && d.Reason == "restarted"
-	})
-	var enCardDet SendMessageDetails
-	_ = json.Unmarshal(enCardPub.Payload, &enCardDet)
-	if enCardDet.ToSession != "s-worker" || enCardDet.ToLabel != "worker-1" {
-		t.Fatalf("unexpected republished SendMessageDetails: %+v", enCardDet)
-	}
 
-	// 5. open_session RPC 经 HostAction(HostActionOpenSession) 导航至目标会话，并校验手势令牌与未知方法拒绝。
-	rpcArgs, _ := json.Marshal(map[string]any{
-		"sessionId":    "s-worker",
-		"gestureToken": "gt-click-1",
-	})
-	rpcResp, err := h.CallUIRPC(pluginapi.UIRPCRequest{
-		SurfaceID: cardSurfaceID,
-		Method:    rpcMethodOpenSession,
-		SessionID: "s-origin",
-		Args:      rpcArgs,
-	})
-	if err != nil {
-		t.Fatalf("CallUIRPC(open_session) failed: %v", err)
+	// 4. 卸载设置表面后，后续生命周期事件不再触发无效设置刷新。
+	if err := h.UnmountUI(pluginapi.UIUnmountBody{SurfaceID: "ext:plume.sessions:settings", Reason: "closed"}); err != nil {
+		t.Fatalf("UnmountUI(settings) failed: %v", err)
 	}
-	var openRes struct {
-		OK        bool   `json:"ok"`
-		SessionID string `json:"sessionId"`
-	}
-	if err := json.Unmarshal(rpcResp.Result, &openRes); err != nil || !openRes.OK || openRes.SessionID != "s-worker" {
-		t.Fatalf("unexpected open_session response: %s err=%v", string(rpcResp.Result), err)
-	}
-	actions := h.HostActions()
-	if len(actions) != 1 || actions[0].Kind != uischema.HostActionOpenSession || actions[0].Target != "s-worker" || actions[0].GestureToken != "gt-click-1" {
-		t.Fatalf("unexpected HostActions after open_session: %+v", actions)
-	}
-
-	// 省略 sessionId 时自动回落至已挂载卡片的 ToSession；缺少 gestureToken 时严格拒收。
-	fallbackArgs, _ := json.Marshal(map[string]any{"gestureToken": "gt-click-2"})
-	if _, err := h.CallUIRPC(pluginapi.UIRPCRequest{
-		SurfaceID: cardSurfaceID,
-		Method:    rpcMethodOpenSession,
-		Args:      fallbackArgs,
-	}); err != nil {
-		t.Fatalf("open_session fallback to mounted card target failed: %v", err)
-	}
-	if len(h.HostActions()) != 2 || h.HostActions()[1].Target != "s-worker" {
-		t.Fatalf("expected second HostActionOpenSession to s-worker, got %+v", h.HostActions())
-	}
-
-	noTokenArgs, _ := json.Marshal(map[string]any{"sessionId": "s-worker"})
-	if _, err := h.CallUIRPC(pluginapi.UIRPCRequest{
-		SurfaceID: cardSurfaceID,
-		Method:    rpcMethodOpenSession,
-		Args:      noTokenArgs,
-	}); err == nil {
-		t.Fatal("open_session without gestureToken must be rejected")
-	}
-
-	_, unknownErr := h.CallUIRPC(pluginapi.UIRPCRequest{
-		SurfaceID: cardSurfaceID,
-		Method:    "unknown_method",
-	})
-	var perr *pluginapi.Error
-	if !errors.As(unknownErr, &perr) || perr.Code != pluginapi.CodeNotFound {
-		t.Fatalf("expected CodeNotFound for unknown ui.rpc method, got %v", unknownErr)
-	}
-
-	// 6. 卸载卡片后，后续事件不再向已卸载表面推送。
-	if err := h.UnmountUI(pluginapi.UIUnmountBody{SurfaceID: cardSurfaceID, Reason: "closed"}); err != nil {
-		t.Fatalf("UnmountUI failed: %v", err)
-	}
+	mu.Lock()
+	statsBeforeDel := len(statsCalls)
+	mu.Unlock()
 	if err := h.EmitHook(pluginapi.HookEvent{
 		Name:      pluginapi.EventSessionDeleted,
 		EventID:   "ev:del-1",
@@ -1074,14 +908,15 @@ func TestUIMountReceiptRefreshOpenSessionRPCAndNativeSettings(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("EmitHook(session.deleted) failed: %v", err)
 	}
-	// 等待 session.deleted 触发的 settings 刷新完成作为屏障，确认期间无发往 cardSurfaceID 的新推送。
-	waitForPublishedUI(t, h, "settings refreshed after session.deleted", func(pub pluginapi.UIPublishBody) bool {
-		return pub.SurfaceID == SettingsSlotID && pub.Revision > enSetPub.Revision
-	})
-	for _, pub := range h.PublishedUIs() {
-		if pub.SurfaceID == cardSurfaceID && pub.Revision > enCardPub.Revision {
-			t.Fatalf("unmounted card surface received unexpected publish: %+v", pub)
-		}
+	// 执行一次只读命令作为事件队列同步屏障，确保删除事件已处理完毕且未触发设置统计拉取。
+	if _, err := h.ListCommands(); err != nil {
+		t.Fatalf("ListCommands barrier failed: %v", err)
+	}
+	mu.Lock()
+	statsAfterDel := len(statsCalls)
+	mu.Unlock()
+	if statsAfterDel != statsBeforeDel {
+		t.Fatalf("unmounted settings must not refresh stats on session.deleted: before=%d after=%d", statsBeforeDel, statsAfterDel)
 	}
 }
 

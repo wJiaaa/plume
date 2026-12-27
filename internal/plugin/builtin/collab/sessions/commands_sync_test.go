@@ -1,5 +1,5 @@
-// commands_sync_test.go 覆盖 plume.sessions 的实时回执推送、禁止回合结束伪造 mark_replied、
-// Cmd+K 脱敏聚合统计命令、awaiting/refused/restarted 状态映射与关联名册完整翻页。
+// commands_sync_test.go 覆盖 plume.sessions 的脱敏聚合统计查询、禁止回合结束伪造 mark_replied、
+// Cmd+K 状态检查命令、awaiting/refused 状态映射与关联名册完整翻页。
 package sessions
 
 import (
@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -16,11 +15,8 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 )
 
-func TestSessionsLiveReceiptsStatsInspectAndFullRosterPagination(t *testing.T) {
+func TestSessionsStatsInspectAndFullRosterPagination(t *testing.T) {
 	var (
-		mu               sync.Mutex
-		receiptFate      = "queued"
-		receiptReason    = ""
 		markRepliedCalls atomic.Int64
 		globalRecCalls   atomic.Int64
 	)
@@ -31,7 +27,7 @@ func TestSessionsLiveReceiptsStatsInspectAndFullRosterPagination(t *testing.T) {
 	}
 
 	h := plugintest.New(t, srv,
-		plugintest.WithCapabilities(pluginapi.CapSessionPeer, pluginapi.CapUIPublish, pluginapi.CapUIHostAction),
+		plugintest.WithCapabilities(pluginapi.CapSessionPeer, pluginapi.CapUIPublish),
 		plugintest.WithSessionID("s-origin"),
 		plugintest.WithCapabilityHandler(pluginapi.CapSessionPeer, func(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
 			switch strings.ToLower(strings.TrimSpace(req.Action)) {
@@ -56,16 +52,7 @@ func TestSessionsLiveReceiptsStatsInspectAndFullRosterPagination(t *testing.T) {
 					globalRecCalls.Add(1)
 					return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "global receipts forbidden")
 				}
-				mu.Lock()
-				fate := receiptFate
-				reason := receiptReason
-				mu.Unlock()
-				data, _ := json.Marshal(pluginapi.PeerReceiptsResponse{
-					Receipts: []pluginapi.PeerReceipt{
-						{LetterID: "let-live-1", FromSession: "s-origin", ToSession: "s-peer", ToLabel: "Peer", Fate: fate, Reason: reason},
-					},
-				})
-				return pluginapi.CapabilityResult{Data: data}, nil
+				return pluginapi.CapabilityResult{Data: json.RawMessage(`{"receipts":[]}`)}, nil
 			case "list":
 				var in pluginapi.PeerListRequest
 				_ = json.Unmarshal(req.Payload, &in)
@@ -153,56 +140,7 @@ func TestSessionsLiveReceiptsStatsInspectAndFullRosterPagination(t *testing.T) {
 		t.Fatalf("expected full paginated linked roster containing s-linked-55, got patch=%s err=%v", string(icResp.Patch), err)
 	}
 
-	// 4. 挂载回执卡后，receipts.changed RPC 应正确透传 awaiting、held(restarted) 与 refused 状态。
-	if err := h.MountUI(pluginapi.UIMountRequest{
-		SurfaceID: "card-let-1",
-		SlotID:    SendMessageCardSlotID,
-		Kind:      pluginapi.UISlotToolCard,
-		SessionID: "s-origin",
-		MountSeq:  2,
-		Context:   json.RawMessage(`{"details":{"letterId":"let-live-1","toSession":"s-peer","fate":"awaiting","reason":"mode_parity"}}`),
-	}); err != nil {
-		t.Fatalf("MountUI(card) failed: %v", err)
-	}
-	for _, tc := range []struct {
-		fate   string
-		reason string
-	}{
-		{fate: "held", reason: "restarted"},
-		{fate: "refused", reason: "refused_by_user"},
-	} {
-		mu.Lock()
-		receiptFate = tc.fate
-		receiptReason = tc.reason
-		mu.Unlock()
-		args, _ := json.Marshal(map[string]any{
-			"letterId":    "let-live-1",
-			"fromSession": "s-origin",
-			"toSession":   "s-peer",
-			"fate":        tc.fate,
-			"reason":      tc.reason,
-		})
-		if _, err := h.CallUIRPC(pluginapi.UIRPCRequest{
-			SurfaceID: SendMessageCardSlotID,
-			Method:    RPCReceiptsChanged,
-			Args:      args,
-		}); err != nil {
-			t.Fatalf("CallUIRPC(receipts.changed %s) failed: %v", tc.fate, err)
-		}
-		found := false
-		for _, pub := range h.PublishedUIs() {
-			if pub.SurfaceID == "card-let-1" && pub.Event == cardUpdateEvt &&
-				strings.Contains(string(pub.Payload), fmt.Sprintf(`"fate":%q`, tc.fate)) &&
-				strings.Contains(string(pub.Payload), fmt.Sprintf(`"reason":%q`, tc.reason)) {
-				found = true
-			}
-		}
-		if !found {
-			t.Fatalf("expected card.updated with fate=%q reason=%q after receipts.changed RPC", tc.fate, tc.reason)
-		}
-	}
-
-	// 5. EventTurnFinished 仅刷新卡片与设置页统计，绝不得调用已废除的 mark_replied 动作，也不得触发无作用域全局 receipts 查询。
+	// 4. EventTurnFinished 仅刷新设置页统计，绝不得调用已废除的 mark_replied 动作，也不得触发无作用域全局 receipts 查询。
 	pubsBefore := h.PublishedUIs()
 	var prevSettingsRev uint64
 	for _, pub := range pubsBefore {

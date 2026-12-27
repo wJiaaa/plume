@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Plume 内置插件原生视图机械门禁（T05）：
-1. 物理清旧校验（D01–D39 及后续外置剥离已删文件/目录与退役符号零残留）；
-2. internal/app/pluginviews/... 10 叶子包直接依赖隔离、零锁与包级 GoDoc；
-3. 11 份内置契约清单槽位排他性、shell/*.go 全量 21 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
+1. 物理清旧校验（D01–D39 及后续外置剥离与 V05 退役已删文件/目录与退役符号零残留）；
+2. internal/app/pluginviews/... 9 叶子包直接依赖隔离、零锁与包级 GoDoc；
+3. 11 份内置契约清单槽位排他性、shell/*.go 全量 20 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
 4. 支持 --self-test（临时隔离目录全覆盖正反例自测，零 git 历史依赖）与 --root <dir>。
 """
 
@@ -76,6 +76,8 @@ RETIRED_PATHS: tuple[str, ...] = (
     "internal/app/pluginviews/ops/image/gallery_panel.go",
     "internal/app/pluginviews/ops/image/gallery_state.go",
     "internal/app/pluginviews/ops/image/card_locate.go",
+    # V05 send-message-card 退役后的防回潮路径。
+    "internal/app/pluginviews/collab/sessions",
 )
 
 # 生产代码中严禁残留的全局退役标识符。
@@ -114,12 +116,13 @@ RETIRED_GLOBAL_SYMBOLS: tuple[str, ...] = (
     "ParseLegacyGallerySeed",
     "DispatchImageCardLocate",
     "WatchImageGalleryRunningSessions",
+    "SendMessageCardSlotID",
+    "NewSessionsViewDeps",
 )
 
-# 10 个内置原生视图叶子包（相对 internal/app/pluginviews；scheduled、ssh、review、pullrequests 已迁出）。
+# 9 个内置原生视图叶子包（相对 internal/app/pluginviews；sessions V05 已退役，scheduled、ssh、review、pullrequests 已迁出）。
 EXPECTED_VIEW_LEAVES: tuple[str, ...] = (
     "collab/bots",
-    "collab/sessions",
     "collab/sidechat",
     "collab/spawnsession",
     "collab/subagents",
@@ -145,11 +148,10 @@ BUILTIN_MANIFEST_PLUGINS: dict[str, str] = {
     "web/preview": "plume.preview",
 }
 
-# 全部 21 项内置原生视图静态绑定键（V01–V27 不含已迁出的 V03 scheduled、V04 review、V15–V16/V15b pull-requests、V17 gallery 与 V19–V20 ssh，另含 V13b subagent-delivery）。
+# 全部 20 项内置原生视图静态绑定键（V01–V27 不含已退役 V05 sessions 与已迁出的 V03 scheduled、V04 review、V15–V16/V15b pull-requests、V17 gallery 与 V19–V20 ssh，另含 V13b subagent-delivery）。
 EXPECTED_NATIVE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("plume.worktree", "composer_chip", "worktree_chip"),
     ("plume.worktree", "native_settings", "settings"),
-    ("plume.sessions", "tool_card", "send-message-card"),
     ("plume.spawn-session", "request_card", "offer-request"),
     ("plume.spawn-session", "tool_card", "spawn-tool-card"),
     ("plume.spawn-session", "composer_above", "spawn-composer-above"),
@@ -1270,6 +1272,7 @@ def _build_valid_synthetic_repo(root: Path) -> None:
     slots_by_pid: dict[str, list[tuple[str, str, str]]] = {pid: [] for pid in BUILTIN_MANIFEST_PLUGINS.values()}
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         slots_by_pid[pid].append((kind, sid, ""))
+    slots_by_pid["plume.sessions"].append(("native_settings", "settings", ""))
     slots_by_pid["plume.session-status-cards"].append(("session_mark", "session-cards-mark", ""))
     slots_by_pid["plume.session-status-cards"].append(("native_settings", "settings", ""))
 

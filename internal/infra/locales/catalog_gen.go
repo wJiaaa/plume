@@ -12797,6 +12797,30 @@ func (msgs Messages) MdContextCopiedLinkToast() string {
 	return Catalog.Format(msgs.locale, "mdContextCopiedLinkToast", nil)
 }
 
+// MdContextOpenSession says "打开会话"
+// in the language the app shows.
+func MdContextOpenSession() string {
+	return Catalog.Say("mdContextOpenSession", nil)
+}
+
+// MdContextOpenSession says "打开会话"
+// in the language of msgs.
+func (msgs Messages) MdContextOpenSession() string {
+	return Catalog.Format(msgs.locale, "mdContextOpenSession", nil)
+}
+
+// MdContextOpenSessionSplit says "在右侧分屏打开"
+// in the language the app shows.
+func MdContextOpenSessionSplit() string {
+	return Catalog.Say("mdContextOpenSessionSplit", nil)
+}
+
+// MdContextOpenSessionSplit says "在右侧分屏打开"
+// in the language of msgs.
+func (msgs Messages) MdContextOpenSessionSplit() string {
+	return Catalog.Format(msgs.locale, "mdContextOpenSessionSplit", nil)
+}
+
 // MarkdownDetailsDefaultSummary says "详情"
 // in the language the app shows.
 func MarkdownDetailsDefaultSummary() string {

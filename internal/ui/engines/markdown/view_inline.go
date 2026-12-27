@@ -248,6 +248,9 @@ func (st *viewState) pieceLinkMeta(inlines []parser.Inline, pc *piece) (uint8, p
 			file = &visual
 		}
 	}
+	if file != nil && file.Inert {
+		return 0, paraLink{}, spanList
+	}
 	if file != nil && file.Label != "" {
 		if pc.FileSpans == nil || pc.FileLabel != file.Label || pc.FileLine != file.Line {
 			pc.FileLabel, pc.FileLine = file.Label, file.Line
@@ -255,13 +258,7 @@ func (st *viewState) pieceLinkMeta(inlines []parser.Inline, pc *piece) (uint8, p
 		}
 		spanList = pc.FileSpans
 	}
-	tip := in.Title
-	if file != nil && file.Tooltip != "" {
-		tip = file.Tooltip
-	}
-	if tip == "" && !in.Auto && !in.Pending && in.Dest != "" && !strings.HasPrefix(in.Dest, "#") {
-		tip = in.Dest
-	}
+	tip := resolveLinkTooltip(in, file)
 	var linkCol Color
 	if !in.Pending && st.o.LinkColor != nil {
 		linkCol = st.o.linkColor(in.Dest)
@@ -289,6 +286,22 @@ func (st *viewState) pieceLinkMeta(inlines []parser.Inline, pc *piece) (uint8, p
 		kind |= pieceImage
 	}
 	return kind, link, spanList
+}
+
+func resolveLinkTooltip(in parser.Inline, file *FileLink) string {
+	tip := in.Title
+	if file != nil {
+		if file.Tooltip != "" {
+			return file.Tooltip
+		}
+		if file.SuppressTooltip {
+			return ""
+		}
+	}
+	if tip == "" && !in.Auto && !in.Pending && in.Dest != "" && !strings.HasPrefix(in.Dest, "#") {
+		return in.Dest
+	}
+	return tip
 }
 
 func appendSplitPieceSpecs(specs []pieceSpec, list []ui.Span, objects []mathObject, objIdx int, baseKind uint8, link paraLink) ([]pieceSpec, int) {
