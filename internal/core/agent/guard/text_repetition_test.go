@@ -1,0 +1,333 @@
+package guard
+
+import (
+	"fmt"
+	"math/rand"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+)
+
+func TestTextRepeatDetectorShuffledShortPhrases(t *testing.T) {
+	phrases := []string{
+		"好。",
+		"执行。",
+		"写。",
+		"调用。",
+		"现在。",
+		"并行。",
+		"三个。",
+		"开始写三个文件改动。",
+	}
+	rng := rand.New(rand.NewSource(42))
+	prefix := "这是一段完全正常的分析结论，说明了本次需要修改的三个核心模块与实现思路。\n"
+
+	d := NewTextRepeatDetector()
+	var buf strings.Builder
+	buf.WriteString(prefix)
+	if hit, ok := d.Feed(prefix); ok {
+		t.Fatalf("正常前缀不应触发检测: %+v", hit)
+	}
+
+	var gotHit TextRepeatHit
+	hitAtSeg := 0
+	for i := 1; i <= 500; i++ {
+		seg := phrases[rng.Intn(len(phrases))] + "\n"
+		buf.WriteString(seg)
+		if hit, ok := d.Feed(seg); ok {
+			gotHit = hit
+			hitAtSeg = i
+			break
+		}
+	}
+
+	if hitAtSeg == 0 {
+		t.Fatal("随机排列的 8 句短语循环应触发复读检测")
+	}
+	if hitAtSeg != TextRepeatSegmentWindow {
+		t.Fatalf("预期在第 %d 段命中，实际第 %d 段命中", TextRepeatSegmentWindow, hitAtSeg)
+	}
+	if gotHit.Rule != TextRepeatRuleSegments {
+		t.Fatalf("预期命中规则甲(%s)，实际 %s", TextRepeatRuleSegments, gotHit.Rule)
+	}
+	if gotHit.StartByte != len(prefix) {
+		t.Fatalf("复读起点应紧接在正常前缀之后(%d)，实际 %d", len(prefix), gotHit.StartByte)
+	}
+	truncated := d.Truncate(buf.String())
+	if !strings.HasPrefix(truncated, prefix) {
+		t.Fatalf("截断结果必须完整保留正常前缀，got=%q", truncated)
+	}
+	tail := strings.TrimSpace(strings.TrimPrefix(truncated, prefix))
+	keptLines := strings.Split(tail, "\n")
+	if len(keptLines) != TextRepeatRuleAKeepSegments {
+		t.Fatalf("规则甲截断后应保留复读前 %d 段，实际 %d 段: %q", TextRepeatRuleAKeepSegments, len(keptLines), tail)
+	}
+}
+
+func TestTextRepeatDetectorRotatingCodeBlocks(t *testing.T) {
+	blocks := []string{
+		"```\n**/*.java\n```\n",
+		"```\n3\n```\n",
+		"```\nCharPool\n```\n",
+		"```\nc-file-service\n```\n",
+	}
+	d := NewTextRepeatDetector()
+	hit := false
+	for i := 0; i < 300; i++ {
+		if _, ok := d.Feed(blocks[i%len(blocks)]); ok {
+			hit = true
+			break
+		}
+	}
+	if !hit {
+		t.Fatal("4 个无语言标记代码块轮流输出应命中复读检测")
+	}
+}
+
+func TestTextRepeatDetectorCyclePatterns(t *testing.T) {
+	var paraBuilder strings.Builder
+	for i := 1; i <= 6; i++ {
+		fmt.Fprintf(&paraBuilder, "第%d段用于验证整段循环检测的中文长段落样本内容不会在内部提前形成更短的重复周期确保整体长度为三百字符左右", i)
+	}
+	longPara := paraBuilder.String()
+	if n := utf8.RuneCountInString(longPara); n < 290 || n > 330 {
+		t.Fatalf("样本段落长度应接近 300 字符，实际 %d", n)
+	}
+
+	cases := []struct {
+		name      string
+		prefix    string
+		unit      string
+		repeats   int
+		wantUnit  int
+		wantStart int
+	}{
+		{
+			name:      "asterisks_stream",
+			prefix:    "准备开始输出：\n",
+			unit:      "* ",
+			repeats:   2500,
+			wantUnit:  2,
+			wantStart: len("准备开始输出：\n"),
+		},
+		{
+			name:      "newlines_only",
+			prefix:    "正文结束。",
+			unit:      "\n",
+			repeats:   4200,
+			wantUnit:  1,
+			wantStart: len("正文结束。"),
+		},
+		{
+			name:      "repeated_300_char_paragraph",
+			prefix:    "下面给出完整说明：\n",
+			unit:      longPara,
+			repeats:   20,
+			wantUnit:  utf8.RuneCountInString(longPara),
+			wantStart: len("下面给出完整说明：\n"),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := NewTextRepeatDetector()
+			var full strings.Builder
+			full.WriteString(tc.prefix)
+			if hit, ok := d.Feed(tc.prefix); ok {
+				t.Fatalf("前缀不应触发: %+v", hit)
+			}
+			var got TextRepeatHit
+			ok := false
+			for i := 0; i < tc.repeats; i++ {
+				full.WriteString(tc.unit)
+				if h, matched := d.Feed(tc.unit); matched {
+					got = h
+					ok = true
+					break
+				}
+			}
+			if !ok {
+				t.Fatalf("场景 %s 应命中复读检测", tc.name)
+			}
+			if got.Rule != TextRepeatRuleCycle {
+				t.Fatalf("场景 %s 预期命中规则乙，实际 %s", tc.name, got.Rule)
+			}
+			if got.StartByte != tc.wantStart {
+				t.Fatalf("场景 %s 复读起点 got=%d want=%d", tc.name, got.StartByte, tc.wantStart)
+			}
+			if got.UnitRunes != tc.wantUnit {
+				t.Fatalf("场景 %s 周期长度 got=%d want=%d", tc.name, got.UnitRunes, tc.wantUnit)
+			}
+			wantTruncated := tc.prefix + tc.unit
+			if gotTruncated := d.Truncate(full.String()); gotTruncated != wantTruncated {
+				t.Fatalf("场景 %s 规则乙应保留前缀与 1 个完整片段，len got=%d want=%d", tc.name, len(gotTruncated), len(wantTruncated))
+			}
+		})
+	}
+}
+
+func TestTextRepeatDetectorNormalOutputsDoNotTrigger(t *testing.T) {
+	// 1. 500 行数据各不相同的表格
+	var table strings.Builder
+	table.WriteString("| ID | 名称 | 指标 | 备注 |\n| --- | --- | --- | --- |\n")
+	for i := 1; i <= 500; i++ {
+		fmt.Fprintf(&table, "| %04d | 服务节点-%d | %d.%02dms | 区域-%d |\n", i, i, i%97, i%100, i%13)
+	}
+
+	// 2. 2000 行正常 Go 代码
+	var goCode strings.Builder
+	goCode.WriteString("package sample\n\nimport \"fmt\"\n\n")
+	for i := 0; i < 400; i++ {
+		fmt.Fprintf(&goCode, "func HandleItem%d(v int) string {\n", i)
+		fmt.Fprintf(&goCode, "\tif v < %d {\n", i)
+		fmt.Fprintf(&goCode, "\t\treturn fmt.Sprintf(\"low-%d:%%d\", v)\n", i)
+		goCode.WriteString("\t}\n")
+		fmt.Fprintf(&goCode, "\treturn fmt.Sprintf(\"ok-%d:%%d\", v+%d)\n}\n", i, i+1)
+	}
+
+	// 3. 九九乘法表
+	var mult strings.Builder
+	for i := 1; i <= 9; i++ {
+		for j := 1; j <= i; j++ {
+			fmt.Fprintf(&mult, "%dx%d=%d ", j, i, i*j)
+		}
+		mult.WriteByte('\n')
+	}
+
+	// 4. 300 项每项不同的清单
+	var list300 strings.Builder
+	for i := 1; i <= 300; i++ {
+		fmt.Fprintf(&list300, "- 待办事项 #%d\n", i)
+	}
+
+	// 5. 一行 500 个 ─ 的分隔线后接正文
+	divider := strings.Repeat("─", 500) + "\n以上是章节分隔线，下面继续给出完整的架构设计与排查说明。\n"
+
+	// 6. 200 行 } 和空行较多的代码
+	var braces strings.Builder
+	for i := 0; i < 100; i++ {
+		braces.WriteString("\t}\n\n")
+	}
+
+	// 7. 连续 100 句「好。」后恢复正常
+	var briefRepeat strings.Builder
+	briefRepeat.WriteString(strings.Repeat("好。\n", 100))
+	for i := 0; i < 60; i++ {
+		fmt.Fprintf(&briefRepeat, "恢复正常输出第 %d 句：这里解释第 %d 个模块的处理细节与边界条件。\n", i, i)
+	}
+
+	// 8. 片段长度 1025（超过规则乙上限 1024）即使重复 5 次也不应命中规则乙
+	var unit1025 strings.Builder
+	for i := 0; unit1025.Len() < 1025; i++ {
+		fmt.Fprintf(&unit1025, "x%03d", i)
+	}
+	overLimitCycle := strings.Repeat(unit1025.String()[:1025], 5)
+
+	cases := []struct {
+		name string
+		text string
+	}{
+		{"table_500_rows", table.String()},
+		{"go_code_2000_lines", goCode.String()},
+		{"multiplication_table", mult.String()},
+		{"checklist_300_items", list300.String()},
+		{"divider_500_dashes", divider},
+		{"braces_and_blanks_200_lines", braces.String()},
+		{"short_repeat_100_then_normal", briefRepeat.String()},
+		{"cycle_unit_over_1024", overLimitCycle},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := NewTextRepeatDetector()
+			if hit, ok := d.Feed(tc.text); ok {
+				t.Fatalf("正常文本 %s 不应命中复读检测: %+v", tc.name, hit)
+			}
+		})
+	}
+}
+
+func TestTextRepeatDetectorChunkInvarianceAndUTF8Splits(t *testing.T) {
+	phrases := []string{"好。", "执行。", "写。", "调用。", "现在。", "并行。", "三个。", "开始写三个文件改动。"}
+	var ruleAText strings.Builder
+	ruleAText.WriteString("前置说明段落，包含超过二十四个字符的完整句子描述。\n")
+	for i := 0; i < 450; i++ {
+		ruleAText.WriteString(phrases[(i*5+3)%len(phrases)])
+		ruleAText.WriteByte('\n')
+	}
+
+	var unitBuilder strings.Builder
+	for i := 1; i <= 12; i++ {
+		fmt.Fprintf(&unitBuilder, "第%02d段中文整段循环验证片段包含多字节字符与图标😀无标点", i)
+	}
+	ruleBText := "正常导语：\n" + strings.Repeat(unitBuilder.String(), 18) + "尾巴补充"
+
+	inputs := []struct {
+		name string
+		text string
+	}{
+		{"rule_a_utf8", ruleAText.String()},
+		{"rule_b_utf8", ruleBText},
+	}
+
+	for _, in := range inputs {
+		t.Run(in.name, func(t *testing.T) {
+			runWithChunkSize := func(size int) (TextRepeatHit, bool) {
+				d := NewTextRepeatDetector()
+				if size <= 0 {
+					return d.Feed(in.text)
+				}
+				for off := 0; off < len(in.text); off += size {
+					end := min(off+size, len(in.text))
+					if hit, ok := d.Feed(in.text[off:end]); ok {
+						return hit, true
+					}
+				}
+				return d.Hit()
+			}
+
+			wholeHit, wholeOK := runWithChunkSize(0)
+			if !wholeOK {
+				t.Fatalf("%s 整块喂入应命中", in.name)
+			}
+			for _, sz := range []int{1, 7} {
+				gotHit, gotOK := runWithChunkSize(sz)
+				if !gotOK {
+					t.Fatalf("%s 按 %d 字节喂入应命中", in.name, sz)
+				}
+				if gotHit != wholeHit {
+					t.Fatalf("%s 按 %d 字节喂入结果与整块不一致: got=%+v want=%+v", in.name, sz, gotHit, wholeHit)
+				}
+				if !utf8.ValidString(in.text[:gotHit.StartByte]) || !utf8.ValidString(in.text[:gotHit.KeepEndByte]) {
+					t.Fatalf("%s 截断字节边界切坏了多字节 UTF-8 字符: %+v", in.name, gotHit)
+				}
+			}
+		})
+	}
+}
+
+func TestTextRepeatDetectorThroughput20MB(t *testing.T) {
+	// 构造 20 MB 互不重复的正常文本，验证 6 字节增量喂入不误报且总耗时 <= 2s。
+	const targetBytes = 20 * 1024 * 1024
+	var b strings.Builder
+	b.Grow(targetBytes + 128)
+	for i := 0; b.Len() < targetBytes; i++ {
+		fmt.Fprintf(&b, "日志条目 #%08d：当前处理任务批次与唯一签名值 %08x-%08x 完成。\n", i, i*2654435761, i^0x5a5a5a5a)
+	}
+	payload := b.String()[:targetBytes]
+
+	d := NewTextRepeatDetector()
+	start := time.Now()
+	for off := 0; off < len(payload); off += 6 {
+		end := min(off+6, len(payload))
+		if hit, ok := d.Feed(payload[off:end]); ok {
+			t.Fatalf("20MB 正常日志文本不应误报复读: %+v (at byte %d)", hit, off)
+		}
+	}
+	elapsed := time.Since(start)
+	t.Logf("20MB (6B/chunk) 扫描耗时: %v", elapsed)
+	if elapsed > 2*time.Second {
+		t.Fatalf("20MB 正文扫描耗时 %v 超过 2s 上限", elapsed)
+	}
+}
