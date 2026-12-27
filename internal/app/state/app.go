@@ -18,6 +18,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
+	storageprefs "plume/internal/infra/storage/prefs"
 	pluginrules "plume/internal/plugin/runtime/rules"
 	"plume/internal/ui/engines/pluginsurface"
 )
@@ -243,6 +244,26 @@ func (a *App) SavePreferences() {
 	if a.RT != nil && a.RT.Data != nil && a.RT.Data.PrefsWriter != nil {
 		a.RT.Data.PrefsWriter.Write(body)
 	}
+}
+
+// SavePreferencesSync 在主线程上同步只读配置快照并将当前偏好原子直写磁盘。
+// 用于开场首播前落盘完成标记等容忍进程强退（SIGKILL）的强一致边界，避免后台写队列尚未刷盘导致重播。
+func (a *App) SavePreferencesSync() error {
+	a.SyncRuntimeConfig()
+	a.SyncSettingsSignals()
+	body, err := json.MarshalIndent(a.Prefs, "", "  ")
+	if err != nil {
+		a.ErrorText = err.Error()
+		return err
+	}
+	if strings.TrimSpace(a.DataDir) == "" {
+		return nil
+	}
+	if err := storageprefs.WriteRaw(a.DataDir, body); err != nil {
+		a.ErrorText = err.Error()
+		return err
+	}
+	return nil
 }
 
 // AppearanceColorsSnap、AppearanceModeSnap 与 CodeAppearanceSnap 供设置子域消费细粒度外观快照，避免直引 state/prefs。

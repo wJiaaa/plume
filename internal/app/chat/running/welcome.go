@@ -226,7 +226,8 @@ func (a *view) buildWelcomeFor(cp *state.ChatPane, buildComposer func()) {
 		BottomInset:     func() float32 { return 6 },
 		OnScrollElement: func(sc ui.Element) { scSize = sc.Size() },
 	}, func() {
-		ui.Column().Style(
+		var welcomeCol ui.Element
+		welcomeCol = ui.Column().Style(
 			s.Width(s.Fill),
 			s.MinHeight(func() s.Length {
 				h := viewportHMemo.Get()
@@ -237,7 +238,13 @@ func (a *view) buildWelcomeFor(cp *state.ChatPane, buildComposer func()) {
 			}),
 			s.Align(s.Center),
 			s.Padding(0, 24, 24, 24),
-		).Children(func() {
+		).OnPointerMove(func(x, y float32) {
+			if win := a.app.WindowForPane(target); win != nil && welcomeCol.Valid() {
+				b := welcomeCol.Bounds()
+				win.NotifyPointerMove(b.X+x, b.Y+y)
+			}
+		})
+		welcomeCol.Children(func() {
 			// 上 9 / 下 11 光学居中，让品牌标志、问候语与极简输入框整体稳落画布视觉中心。
 			ui.Box().Style(s.Width(s.Fill), s.MinHeight(24), s.Grow(9))
 
@@ -262,12 +269,12 @@ func (a *view) buildWelcomeFor(cp *state.ChatPane, buildComposer func()) {
 				}
 			}
 			hero.Children(func() {
-				buildWelcomeBrandMark(cp, func() s.Length { return s.Px(layoutMemo.Get().logoSize) })
+				a.buildWelcomeBrandMark(cp, func() s.Length { return s.Px(layoutMemo.Get().logoSize) })
 				ui.Column().Key(paneScopedKey(cp, "welcome-copy")).Style(
 					s.Width(s.Fill), s.Align(s.Center),
 					s.Gap(func() float32 { return layoutMemo.Get().textGroupGap }),
 				).Children(func() {
-					ui.Text(func() string { return greetingFor(locales.In(c.Locale()), mountedAt) }).Key(paneScopedKey(cp, "welcome-greeting")).Style(
+					greetEl := ui.Text(func() string { return greetingFor(locales.In(c.Locale()), mountedAt) }).Key(paneScopedKey(cp, "welcome-greeting")).Style(
 						s.FontSize(func() float32 { return layoutMemo.Get().heroSize }),
 						s.FontWeight(theme.WeightRegular),
 						s.LineHeight(func() float32 { return layoutMemo.Get().heroLH }),
@@ -275,6 +282,14 @@ func (a *view) buildWelcomeFor(cp *state.ChatPane, buildComposer func()) {
 						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
 						s.TextAlign(s.Center),
 					)
+					if ps := a.app.PaneScopeFor(target); ps != nil {
+						ps.WelcomeGreetingEl = greetEl
+						ui.OnCleanup(func() {
+							if ps.WelcomeGreetingEl == greetEl {
+								ps.WelcomeGreetingEl = ui.Element{}
+							}
+						})
+					}
 					a.buildWelcomeLine(pal, cp, lineMemo,
 						func() float32 { return layoutMemo.Get().subSize },
 						func() float32 { return layoutMemo.Get().subLH },

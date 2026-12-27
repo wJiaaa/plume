@@ -66,6 +66,11 @@ func (b *DeepLinkBuffer) Receive(raw string) {
 	b.pending = raw
 }
 
+// HasPending 报告窗口就绪前是否已缓存来自系统协议拉起的合法深链。
+func (b *DeepLinkBuffer) HasPending() bool {
+	return b != nil && b.pending != ""
+}
+
 // Bind 接入窗口导航并重放启动期缓存。
 func (b *DeepLinkBuffer) Bind(open func(string)) {
 	b.open = open
@@ -214,6 +219,10 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 	v := b.view
 
 	showMain := func() {
+		// 若 3D 开场透明层仍在播放，用户点击 Dock、托盘、通知或二次拉起时须立即结束开场并切回主窗口。
+		if host.AbortIntroOverlay != nil {
+			host.AbortIntroOverlay("user_activate")
+		}
 		window.Show()
 		window.Focus()
 	}
@@ -366,7 +375,7 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 		})
 		if runtime.GOOS == "darwin" {
 			mygo.App.OnActivate(func(hasVisibleWindows bool) {
-				if !hasVisibleWindows {
+				if !hasVisibleWindows || callBool(host.IsFoxIntroActive) {
 					showMain()
 				}
 			})

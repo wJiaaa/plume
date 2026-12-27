@@ -55,6 +55,7 @@ import (
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/infra/locales"
+	"plume/internal/infra/platform"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/engines/pluginsurface"
 )
@@ -117,6 +118,8 @@ type app struct {
 	sidebar            sidebarHosts
 	desktop            desktopHosts
 	onboarding         deskonboarding.State
+	foxIntro           *deskonboarding.FoxIntroController
+	replayFoxIntroHook func() bool
 	chat               chatHosts
 	turnHost           turnhost.Host
 	appearanceHost     appearancehost.Host
@@ -170,10 +173,15 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 		SidebarOpen: true,
 		SessionList: sidebarsess.NewSessionListState(),
 		Host: state.HostBridgeState{
-			ApplyThemeSource:    mygo.Theme.SetSource,
-			Updater:             deskupdater.NewDefaultUpdater(dataDir),
-			NewPopoutWindow:     deskwin.DefaultPopoutWindowFactory,
-			OpenFileDialog:      mygo.Dialog.Open,
+			ApplyThemeSource: mygo.Theme.SetSource,
+			Updater:          deskupdater.NewDefaultUpdater(dataDir),
+			NewPopoutWindow:  deskwin.DefaultPopoutWindowFactory,
+			OpenFileDialog: func(opts mygo.OpenDialogOptions) ([]string, error) {
+				if p := platform.E2EAttachFilePath(); p != "" {
+					return []string{p}, nil
+				}
+				return mygo.Dialog.Open(opts)
+			},
 			OpenDirDialog:       mygo.Dialog.Open,
 			SaveFileDialog:      mygo.Dialog.Save,
 			ReadClipboardImage:  mygo.Clipboard.ReadImage,
@@ -303,6 +311,9 @@ func (a *app) wireCollabHub() func() {
 func (a *app) close() {
 	if a == nil || a.RT == nil {
 		return
+	}
+	if a.foxIntro != nil {
+		a.foxIntro.Abort("app_quit")
 	}
 	a.RT.Close(2*time.Second, func() {
 		for _, view := range a.Views {

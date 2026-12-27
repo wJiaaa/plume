@@ -27,17 +27,35 @@ func TestShellOnboardingReplayAndModalGuard(t *testing.T) {
 		t.Fatal("测试夹具默认构造不应阻塞主窗口")
 	}
 
-	// 经「设置 › 通用」重开入口直接弹出极简液态玻璃开始页
+	// 经「设置 › 通用」重看引导入口改为重播 3D 新开场，关闭设置且不再弹旧玻璃开始页。
 	h.app.Settings.SettingsOpen = true
 	h.tester.Frame()
 	if h.app.settings.dialog.OpenOnboarding == nil {
 		t.Fatal("settings.dialog.Host.OpenOnboarding 未装配")
 	}
+	replayed := false
+	h.app.replayFoxIntroHook = func() bool {
+		replayed = true
+		return true
+	}
 	h.app.settings.dialog.OpenOnboarding()
+	h.tester.Frame()
+	if !replayed {
+		t.Fatal("设置页重看引导入口应触发新 3D 开场重播")
+	}
+	if h.app.Settings.SettingsOpen {
+		t.Fatal("重播新开场应先关闭设置弹窗")
+	}
+	if h.app.MainWindow().OnboardingOpen {
+		t.Fatal("设置页重看引导不应再弹出旧液态玻璃开始页")
+	}
+
+	// 兼容保留：直接调用旧液态玻璃开始页层仍能正确执行模态屏蔽与 Toast 暂缓。
+	deskonboarding.Open(&h.app.desktop.onboarding, &h.app.onboarding, h.now())
 	h.tester.Frame()
 
 	if !h.app.MainWindow().OnboardingOpen || h.app.Settings.SettingsOpen {
-		t.Fatalf("重开开始页应关闭设置并激活 Onboarding: onboarding=%v settings=%v", h.app.MainWindow().OnboardingOpen, h.app.Settings.SettingsOpen)
+		t.Fatalf("直接打开旧开始页应关闭设置并激活 Onboarding: onboarding=%v settings=%v", h.app.MainWindow().OnboardingOpen, h.app.Settings.SettingsOpen)
 	}
 	if h.app.onboarding.Phase != deskonboarding.PhaseLaunch {
 		t.Fatalf("打开后应直接进入 PhaseLaunch，实际 %v", h.app.onboarding.Phase)

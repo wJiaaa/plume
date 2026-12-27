@@ -203,6 +203,9 @@ func (t *transcriptContentBottomTracker) bind(
 		if el, ok := t.rows[items[lastRealIdx].Key]; ok && el.Valid() {
 			if r := el.Bounds(); r.W > 0 || r.H > 0 {
 				viewBottom := listRect.Y + listRect.H - ui.Untrack(readBottomPad)
+				if vp != nil {
+					vp.ContentBottomY = r.Y + r.H
+				}
 				below := r.Y + r.H - viewBottom
 				if below < 0.5 {
 					below = 0

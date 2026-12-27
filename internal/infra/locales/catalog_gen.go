@@ -38899,6 +38899,30 @@ func (msgs Messages) SettingsPointerCursorDetail() string {
 	return Catalog.Format(msgs.locale, "settingsPointerCursorDetail", nil)
 }
 
+// SettingsHomePixelFoxTitle says "首页小狐狸"
+// in the language the app shows.
+func SettingsHomePixelFoxTitle() string {
+	return Catalog.Say("settingsHomePixelFoxTitle", nil)
+}
+
+// SettingsHomePixelFoxTitle says "首页小狐狸"
+// in the language of msgs.
+func (msgs Messages) SettingsHomePixelFoxTitle() string {
+	return Catalog.Format(msgs.locale, "settingsHomePixelFoxTitle", nil)
+}
+
+// SettingsHomePixelFoxDetail says "在首页输入框右上角显示像素小狐狸。"
+// in the language the app shows.
+func SettingsHomePixelFoxDetail() string {
+	return Catalog.Say("settingsHomePixelFoxDetail", nil)
+}
+
+// SettingsHomePixelFoxDetail says "在首页输入框右上角显示像素小狐狸。"
+// in the language of msgs.
+func (msgs Messages) SettingsHomePixelFoxDetail() string {
+	return Catalog.Format(msgs.locale, "settingsHomePixelFoxDetail", nil)
+}
+
 // SettingsInlineCodeBorderTitle says "行内代码描边"
 // in the language the app shows.
 func SettingsInlineCodeBorderTitle() string {

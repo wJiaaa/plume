@@ -2,6 +2,7 @@
 package prefs
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 
@@ -119,5 +120,30 @@ func TestPreferencesColorNormalizationMatchesHistoricalInputs(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPreferencesHomePixelFoxDefaultAndLegacyJSON(t *testing.T) {
+	if !DefaultPreferences().HomePixelFoxEnabled() {
+		t.Fatal("默认偏好应开启首页小狐狸")
+	}
+	var legacy Preferences
+	if err := json.Unmarshal([]byte(`{"theme":"system","wideChat":false}`), &legacy); err != nil {
+		t.Fatalf("解析旧偏好 JSON 失败: %v", err)
+	}
+	if !legacy.HomePixelFoxEnabled() {
+		t.Fatal("旧偏好文件缺少 homePixelFox 字段时必须按开启处理")
+	}
+	off := Preferences{HomePixelFox: BoolPtr(false)}
+	raw, err := json.Marshal(off)
+	if err != nil {
+		t.Fatalf("序列化失败: %v", err)
+	}
+	var loaded Preferences
+	if err := json.Unmarshal(raw, &loaded); err != nil {
+		t.Fatalf("反序列化失败: %v", err)
+	}
+	if loaded.HomePixelFoxEnabled() {
+		t.Fatal("关闭首页小狐狸后读回必须仍为 false")
 	}
 }

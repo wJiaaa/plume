@@ -442,6 +442,7 @@ func (a *app) handleRootFileDrop(files []string) {
 func (a *app) buildDesktopBridgeHost() deskbridge.Host {
 	s := &a.App
 	return deskbridge.Host{
+		AbortIntroOverlay:        a.abortFoxIntro,
 		CloseAllSessionTerminals: func() { deskwin.CloseAllSessionTerminals(s, &a.desktop.windows) },
 		HasDiagnosticsModalOpen:  bind0R(s, panelframe.HasDiagnosticsModalOpen),
 		HasExtensionsModalOpen:   bind0R(s, turnhost.HasExtensionsModalOpen),
@@ -452,6 +453,7 @@ func (a *app) buildDesktopBridgeHost() deskbridge.Host {
 		HasPluginModalOpen:           func() bool { return a.extUI != nil && a.extUI.HasNativeModalOpen() },
 		HasSettingsChildOverlay:      func() bool { return setdialog.HasSettingsChildOverlay(s, &a.settings.dialog) },
 		HasSettingsCommandsOverlay:   bind0HR(s, &a.settings.dialog, setdialog.HasSettingsCommandsOverlay),
+		IsFoxIntroActive:             func() bool { return a.foxIntro != nil && a.foxIntro.IsActive() },
 		IsOpenAtLogin:                bind0R(s, deskupdater.IsOpenAtLogin),
 		NotifyPopoutWindows:          a.notifyPopoutWindows,
 		OnMainWindowFocused:          a.onMainWindowFocused,

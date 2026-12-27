@@ -502,6 +502,50 @@ func (w *WindowScope) RegisterSelectionQuoteObserver(q *SelectionQuoteState, scr
 	}
 }
 
+type pointerMoveObserver struct {
+	fn func(x, y float32)
+}
+
+// RegisterPointerMoveObserver 向当前窗口登记一个全局指针移动观测回调，返回幂等注销函数。
+func (w *WindowScope) RegisterPointerMoveObserver(fn func(x, y float32)) func() {
+	if w == nil || fn == nil {
+		return func() {}
+	}
+	obs := &pointerMoveObserver{fn: fn}
+	w.ptrMoveObservers = append(w.ptrMoveObservers, obs)
+	return func() {
+		for i, cur := range w.ptrMoveObservers {
+			if cur == obs {
+				w.ptrMoveObservers = append(w.ptrMoveObservers[:i], w.ptrMoveObservers[i+1:]...)
+				return
+			}
+		}
+	}
+}
+
+// NotifyPointerMove 将窗口坐标中的指针移动事件广播给本窗口内所有观测者（同帧重复坐标自动去重）。
+func (w *WindowScope) NotifyPointerMove(x, y float32) {
+	if w == nil {
+		return
+	}
+	if w.hasLastPtr && absFloat32(w.lastPtrX-x) < 0.25 && absFloat32(w.lastPtrY-y) < 0.25 {
+		return
+	}
+	w.lastPtrX, w.lastPtrY, w.hasLastPtr = x, y, true
+	for _, obs := range w.ptrMoveObservers {
+		if obs != nil && obs.fn != nil {
+			obs.fn(x, y)
+		}
+	}
+}
+
+func absFloat32(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
 // ObserveRootInput 处理本窗口根节点捕获的输入事件：同步 Shift 键态并将指针按下/松手分发到本窗口内已挂载的划词观测项。
 func (w *WindowScope) ObserveRootInput(ev ui.InputEvent, now time.Time) {
 	if w == nil {

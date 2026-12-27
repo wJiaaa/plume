@@ -270,6 +270,7 @@ ALLOWED_MATRIX = {
     "plume/internal/ui/atoms/mascot": {
         "plume/internal/ui/tokens/theme",
     },
+    "plume/internal/ui/atoms/mascot/pixelfox": set(),
     "plume/internal/ui/atoms/primitive": {
         "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
@@ -280,6 +281,10 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/engines/backdrop": set(),
+    "plume/internal/ui/engines/backdrop/foxintro": {
+        "plume/internal/ui/engines/backdrop/foxintro/shaders",
+    },
+    "plume/internal/ui/engines/backdrop/foxintro/shaders": set(),
     "plume/internal/ui/engines/backdrop/liquidglass": {
         "plume/internal/ui/tokens/theme",
     },

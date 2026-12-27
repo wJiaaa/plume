@@ -159,6 +159,10 @@ type Preferences struct {
 	WorktreeByProject map[string]bool `json:"worktreeByProject,omitempty"`
 	// OnboardingCompleted 记录首次使用三步欢迎引导是否已完成或跳过。
 	OnboardingCompleted bool `json:"onboardingCompleted,omitempty"`
+	// FoxIntroCompleted 记录 3D 像素狐狸首次启动开场动画是否已播放、跳过或因硬件/偏好降级完成。
+	FoxIntroCompleted bool `json:"foxIntroCompleted,omitempty"`
+	// HomePixelFox 控制首页输入框右上角是否显示像素小狐狸（缺省 nil 表示开启）。
+	HomePixelFox *bool `json:"homePixelFox,omitempty"`
 }
 
 // SavedPanelTab 是落盘到 preferences.json 的单个可恢复面板标签描述（零运行期活句柄，单轨 RestoreBlob 格式）。
@@ -208,6 +212,11 @@ func (p Preferences) ContrastValueFor(dark bool) float64 {
 // UsePointerCursorEnabled 返回是否启用手型指针光标偏好（缺省关闭）。
 func (p Preferences) UsePointerCursorEnabled() bool {
 	return p.UsePointerCursor != nil && *p.UsePointerCursor
+}
+
+// HomePixelFoxEnabled 返回是否在首页显示像素小狐狸（旧偏好缺字段或 nil 时默认开启）。
+func (p Preferences) HomePixelFoxEnabled() bool {
+	return p.HomePixelFox == nil || *p.HomePixelFox
 }
 
 func (p Preferences) RunningIndicatorStyle() string {

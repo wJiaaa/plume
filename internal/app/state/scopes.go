@@ -27,21 +27,6 @@ func PanelWindowID(id int) string {
 	return fmt.Sprintf("popout:panel:%d", id)
 }
 
-// PaneReactiveSignals 封装单个持久聊天窗格独占的细粒度响应式信号（模型菜单与上下文/思考/权限弹层），
-// 确保同一窗口左右双分屏及独立会话副窗各自独立响应、零跨屏串扰。
-type PaneReactiveSignals struct {
-	ModelMenuOpen       *ui.Signal[bool]
-	ModelMenuQuery      *ui.Signal[string]
-	ModelMenuPick       *ui.Signal[ModelRailPick]
-	ModelMenuActive     *ui.Signal[int]
-	ModelMenuKeyed      *ui.Signal[bool]
-	ModelMenuCatalogRev *ui.Signal[uint64]
-	ContextMenuOpen     *ui.Signal[bool]
-	PermOpen            *ui.Signal[bool]
-
-	modelCatalogHash uint64
-}
-
 // PaneScope 绑定单个持久聊天窗格（Primary / Secondary / Popout / Child）独占的窗格级瞬态交互状态，
 // 生命周期与所在 WindowScope 内的持久 ChatPane 一致，绝不在每帧渲染时重建临时副本。
 type PaneScope struct {
@@ -58,6 +43,16 @@ type PaneScope struct {
 	// 窗格级输入框焦点记忆
 	ComposerFocusedLast bool
 
+	// 窗格级首页像素狐狸持久实例、真实座位快照与问候语避让引用（按窗格生命周期留存，切会话再切回保持原态）
+	WelcomeFox          any
+	WelcomeFoxSeatX     float64
+	WelcomeFoxSeatY     float64
+	WelcomeFoxCellSize  float64
+	WelcomeFoxSeatValid bool
+	WelcomeLogoEl       ui.Element
+	WelcomeGreetingEl   ui.Element
+	WelcomeSublineEl    ui.Element
+
 	// 窗格专属细粒度响应式信号
 	Reactive *PaneReactiveSignals
 
@@ -73,18 +68,24 @@ type WindowScope struct {
 	UICtx    *ui.Context
 
 	// 窗口级模态与浮层（单一真实所有者，绝不与 PaneScope 重复）
-	CmdK                 CmdKUIState
-	Confirms             ConfirmDialogsUIState
-	Lightbox             LightboxUIState
-	EnvCard              EnvCardUIState
-	EnvRuntime           envview.RuntimeState
-	NotifyOpen           bool
-	NotifyClosedAt       time.Time
-	NotifyBtnHandle      ui.Element
-	FileCandidates       *FileCandidatesMenuState
-	ActivePluginRailPage string
-	OnRailPageChange     func(pageID string)
-	OnboardingOpen       bool
+	CmdK                       CmdKUIState
+	Confirms                   ConfirmDialogsUIState
+	Lightbox                   LightboxUIState
+	EnvCard                    EnvCardUIState
+	EnvRuntime                 envview.RuntimeState
+	NotifyOpen                 bool
+	NotifyClosedAt             time.Time
+	NotifyBtnHandle            ui.Element
+	FileCandidates             *FileCandidatesMenuState
+	ActivePluginRailPage       string
+	OnRailPageChange           func(pageID string)
+	OnboardingOpen             bool
+	IntroSuppressWelcomeFox    bool
+	IntroSuppressOuterVibrancy bool
+	IntroLogoPainted           bool // 开场里羽毛被狐狸染回颜色后，本次运行首页沿用彩色羽毛
+	IntroLandingGen            uint64
+	IntroFadeDoneGen           uint64
+	OnIntroHomeFoxPainted      func()
 
 	// 窗口级几何尺寸、修饰键与当前锚定/渲染窗格引用
 	AnchorPaneID  string
@@ -99,6 +100,12 @@ type WindowScope struct {
 
 	// 本窗口内已挂载消息流的划词浮条观测项（按组件生命周期自动登记与注销）
 	selQuoteObservers []*selectionQuoteObserver
+
+	// 本窗口内已挂载的全局指针移动观测项（如首页像素狐狸眼神跟随，按组件生命周期自动登记与注销）
+	ptrMoveObservers []*pointerMoveObserver
+	lastPtrX         float32
+	lastPtrY         float32
+	hasLastPtr       bool
 
 	// 每窗口独立的细粒度响应式信号集与域桥接上下文
 	Reactive          *OverlayReactiveSignals

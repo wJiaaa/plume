@@ -36,6 +36,7 @@ import (
 	"plume/internal/core/workspace/sandbox"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform"
+	"plume/internal/infra/platform/ota"
 	"plume/internal/infra/storage/applog"
 	pluginruntime "plume/internal/plugin/runtime"
 )
@@ -48,6 +49,11 @@ func Run() {
 			os.Exit(code)
 		}
 		return
+	}
+	// E2E 真实桌面验收静默模式：不进 Dock、不抢前台焦点，仅在显式配置 PLUME_FOX_INTRO_QUIET=1 时生效。
+	introQuiet := envTruthyShell(os.Getenv("PLUME_FOX_INTRO_QUIET"))
+	if introQuiet {
+		mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
 	}
 	deepLinks := deskbridge.NewDeepLinkBuffer()
 	defer deepLinks.Close()
@@ -89,6 +95,16 @@ func Run() {
 	// 必须在 mygo 初始化 CoreText 引擎之前写入应用域 AppleFontSmoothing，重启后的新偏好才能在首帧生效。
 	platform.ApplyMacFontSmoothing(prefs.FontSmoothingEnabled())
 	mygo.Theme.SetSource(mygo.ThemeSource(prefs.Theme))
+	forceIntro, skipIntro, hiddenIntro := deskonboarding.FoxIntroEnvFlags()
+	deskonboarding.PrewarmFoxIntro(deskonboarding.FoxIntroLaunchInput{
+		FoxIntroCompleted:   prefs.FoxIntroCompleted,
+		OnboardingCompleted: prefs.OnboardingCompleted,
+		ForceShowEnv:        forceIntro,
+		SkipEnv:             skipIntro,
+		E2EHiddenEnv:        hiddenIntro,
+		HasDeepLink:         deskonboarding.HasDeepLinkArg(os.Args[1:]),
+		GPUAccelerated:      true,
+	})
 
 	store, storeErr := openStore(dataDir)
 	if storeErr != nil {
@@ -106,10 +122,7 @@ func Run() {
 	// 最先注册 defer store.Close()，按 LIFO 最后关闭 SQLite，确保内置/外部插件与写盘队列全部排空后再关库。
 	defer store.Close()
 	a := newApp(dataDir, store, prefs, nil)
-	// 若本次启动需展示首次欢迎引导，先于内置插件初始化标记 OnboardingOpen，确保全局快捷键在欢迎页期间保持挂起。
-	if deskonboarding.ShouldAutoShow(prefs.OnboardingCompleted) {
-		deskonboarding.Open(&a.desktop.onboarding, &a.onboarding, time.Now())
-	}
+	// 新 3D 像素狐狸开场接替旧液态玻璃开始页，首次启动不再自动打开旧开始页。
 	// 生产启动先声明异步 UI 模式，防止内置插件在主窗绑定前把 UI 回调内联到后台协程执行。
 	a.RT.ExpectAsyncDispatch()
 	appearancehost.SyncNativeAppearance(&a.App)
@@ -185,18 +198,56 @@ func Run() {
 		// 因为 mygo.App.Run 内部会调用 logCrashes 覆盖 debug.SetCrashOutput 到系统默认 PathLogs/crash.log，
 		// 所以这里在 WhenReady 开头重新绑定回 <dataDir>/logs/crash.log 并释放早期句柄。
 		rebindCrashOutput()
+		forceShow, skipEnv, e2eHidden := deskonboarding.FoxIntroEnvFlags()
+		otaRelaunch := ota.ConsumeRelaunchMarker(filepath.Join(dataDir, "ota-cache"), time.Now())
+		hasDeepLink := deskonboarding.HasDeepLinkArg(os.Args[1:]) || deepLinks.HasPending()
+		introDecision := deskonboarding.DecideFoxIntroLaunch(deskonboarding.FoxIntroLaunchInput{
+			FoxIntroCompleted:   a.Prefs.FoxIntroCompleted,
+			OnboardingCompleted: a.Prefs.OnboardingCompleted,
+			ForceShowEnv:        forceShow,
+			SkipEnv:             skipEnv,
+			E2EHiddenEnv:        e2eHidden,
+			HasDeepLink:         hasDeepLink,
+			IsOTARelaunch:       otaRelaunch,
+			OpenedAtLogin:       mygo.App.WasOpenedAtLogin(),
+			ReduceMotion:        a.isReduceMotionActive(),
+			GPUAccelerated:      true,
+		})
+		if introDecision.ShouldMarkCompleted {
+			// 开播前或因减弱动效跳过时先同步原子落盘，保证中途强退下次直接进首页不再重播。
+			a.markFoxIntroCompletedSync()
+		}
+		if introDecision.ShouldPlay {
+			// 隐藏主窗口首帧先抑制首页像素狐狸与外圈毛玻璃，使截出的首页图与换窗时真窗口外圈同为不透明 WindowBg。
+			mw := a.MainWindow()
+			mw.IntroSuppressWelcomeFox = true
+			mw.IntroSuppressOuterVibrancy = true
+		}
+		defaultMainBounds := deskonboarding.ComputeDefaultMainWindowBounds(
+			deskonboarding.DefaultMainWindowWidth,
+			deskonboarding.DefaultMainWindowHeight,
+			deskonboarding.CollectDisplaySpecs(),
+		)
 		options := mygo.WindowOptions{
 			Title:          "Plume",
-			Width:          1240,
-			Height:         760,
+			Width:          deskonboarding.DefaultMainWindowWidth,
+			Height:         deskonboarding.DefaultMainWindowHeight,
 			MinWidth:       760,
 			MinHeight:      500,
 			TitleBarStyle:  mygo.TitleBarHidden,
 			TitleBarHeight: int(kit.MainToolbarHeight),
-			// 打开在上次关掉的位置。
+			// 打开在上次关掉的位置；无历史记录时使用上方算好的整屏居中位置。
 			StateKey: "main",
-			Hidden:   os.Getenv("PLUME_E2E_HIDDEN") == "1",
+			Hidden:   e2eHidden || introDecision.ShouldPlay,
 			Content:  ui.View(a.view),
+		}
+		if !defaultMainBounds.Empty() {
+			options.Width = defaultMainBounds.Dx()
+			options.Height = defaultMainBounds.Dy()
+			options.Position = &mygo.Point{
+				X: defaultMainBounds.Min.X,
+				Y: defaultMainBounds.Min.Y,
+			}
 		}
 		if runtime.GOOS == "darwin" {
 			// MyGo beta.14 起隐藏标题栏会在 macOS 自动按 TitleBarHeight 垂直居中红绿灯并沿用原生水平缩进。
@@ -208,8 +259,21 @@ func Run() {
 			// Windows 使用自绘三枚原生风控制钮，支持设置/弹窗遮罩打开时同步压暗按钮。
 			options.HideWindowButtons = true
 		}
+		mainOrigin, hasMainOrigin := savedWindowOrigin("main")
+		if !hasMainOrigin && !defaultMainBounds.Empty() {
+			mainOrigin, hasMainOrigin = mygo.Point{X: defaultMainBounds.Min.X, Y: defaultMainBounds.Min.Y}, true
+		}
 		deskweb.RegisterProtocols()
 		win := mygo.NewWindow(options)
+		if introDecision.ShouldPlay {
+			// 开场的小窗口从正中放大成主窗口，所以不沿用上次的位置，只保留上次的大小。
+			if at, ok := centerMainWindow(win); ok {
+				mainOrigin, hasMainOrigin = at, true
+			}
+		}
+		if hasMainOrigin {
+			pinMainWindowOrigin(win, mainOrigin)
+		}
 		a.mainWin.Store(win)
 		a.RT.BindDispatch(win.Update)
 		if builtinInitErr != nil {
@@ -231,6 +295,9 @@ func Run() {
 		}
 		a.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID})
 		_ = deskbridge.SetupDesktopBridge(win, &a.App, &a.desktop.bridge, pluginRT, deepLinks)
+		if introDecision.ShouldPlay {
+			a.startFoxIntro(win, false, introQuiet || e2eHidden)
+		}
 		deskmedia.GarbageCollectMediaAsync(&a.App)
 		deskmedia.PruneOrphanScratchAsync(&a.App)
 		if pluginRT != nil {

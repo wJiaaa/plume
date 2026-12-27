@@ -115,9 +115,11 @@ func (a *app) view() {
 	})
 	a.registerGlobalShortcuts()
 
-	vibrancy := c.Vibrancy()
-	rootEl := c.Root().Style(s.Background(func() s.Color { return palRes.Get().WindowOuterColor(vibrancy.Get()) })).ObserveInput(func(ev ui.InputEvent) {
+	vibrancy, outerColor := a.bindIntroOuterVibrancy(c, mainWin, palRes)
+	rootEl := c.Root().Style(s.Background(outerColor)).ObserveInput(func(ev ui.InputEvent) {
 		mainWin.ObserveRootInput(ev, c.Now())
+	}).OnPointerMove(func(x, y float32) {
+		mainWin.NotifyPointerMove(x, y)
 	}).OnFileDrop(a.handleRootFileDrop)
 	rootEl.Draw(func(painter *ui.Painter, r ui.Rect) {
 		if p := palRes.Peek(); p.BackdropAlpha > kit.ThemeTransitionSnapEpsilon {

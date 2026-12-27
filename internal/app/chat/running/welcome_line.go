@@ -97,6 +97,14 @@ func (a *view) buildWelcomeLine(
 				if target == nil {
 					target = a.app.ActivePane()
 				}
+				if ps := a.app.PaneScopeFor(target); ps != nil {
+					ps.WelcomeSublineEl = line
+					ui.OnCleanup(func() {
+						if ps.WelcomeSublineEl == line {
+							ps.WelcomeSublineEl = ui.Element{}
+						}
+					})
+				}
 				draft := &a.app.Composer.ComposerDraftState
 				if target != nil {
 					draft = &target.EnsureComposer().ComposerDraftState

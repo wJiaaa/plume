@@ -2,13 +2,10 @@
 package shell
 
 import (
-	"time"
-
 	chatcomposer "plume/internal/app/chat/composer"
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskmedia "plume/internal/app/desktop/media"
-	deskonboarding "plume/internal/app/desktop/onboarding"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskupdater "plume/internal/app/desktop/updater"
 	setappearance "plume/internal/app/settings/appearance"
@@ -92,13 +89,8 @@ func (a *app) wireSettingsHosts() {
 			turnhost.ResolveMemorySummarizeCapability(s, &a.turnHost, "")
 			return s.AgentRuntime.MemoryPreview.SummarizeDisabledReason()
 		},
-		NotifyPopoutWindows: a.notifyPopoutWindows,
-		OpenOnboarding: func() {
-			deskonboarding.Open(&a.desktop.onboarding, &a.onboarding, time.Now())
-			if a.screenHost != nil {
-				a.screenHost.SetShortcutsSuspended(true)
-			}
-		},
+		NotifyPopoutWindows:      a.notifyPopoutWindows,
+		OpenOnboarding:           a.replayFoxIntro,
 		OpenSession:              a.sessions.OpenSession,
 		OpenSessionDeleteConfirm: func(sum session.Summary) { sidebarsess.OpenSessionDeleteConfirm(s, &a.sidebar.sessions, sum) },
 		SetDefaultPermission:     a.setDefaultPermission,

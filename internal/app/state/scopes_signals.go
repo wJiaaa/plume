@@ -10,6 +10,21 @@ import (
 	"plume/internal/app/state/kit/pane"
 )
 
+// PaneReactiveSignals 封装单个持久聊天窗格独占的细粒度响应式信号（模型菜单与上下文/思考/权限弹层），
+// 确保同一窗口左右双分屏及独立会话副窗各自独立响应、零跨屏串扰。
+type PaneReactiveSignals struct {
+	ModelMenuOpen       *ui.Signal[bool]
+	ModelMenuQuery      *ui.Signal[string]
+	ModelMenuPick       *ui.Signal[ModelRailPick]
+	ModelMenuActive     *ui.Signal[int]
+	ModelMenuKeyed      *ui.Signal[bool]
+	ModelMenuCatalogRev *ui.Signal[uint64]
+	ContextMenuOpen     *ui.Signal[bool]
+	PermOpen            *ui.Signal[bool]
+
+	modelCatalogHash uint64
+}
+
 // CloseAllModelMenus 关闭本窗口全部窗格的模型选择菜单并差量同步对应窗格信号。
 func (w *WindowScope) CloseAllModelMenus() {
 	if w == nil {

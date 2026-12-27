@@ -40,6 +40,7 @@ type SettingsReactiveSignals struct {
 	MarkdownStyle      *ui.Signal[prefs.MarkdownStyleSnapshot]
 	MarkdownStyleDraft *ui.Signal[prefs.MarkdownStyleDraftSnap]
 	UsePointerCursor   *ui.Signal[bool]
+	HomePixelFox       *ui.Signal[bool]
 	CodeStyle          *ui.Signal[prefs.CodeAppearanceSnap]
 	StreamText         *ui.Signal[markdown.StreamTextConfig]
 
@@ -118,6 +119,7 @@ func (a *App) SettingsSignals() *SettingsReactiveSignals {
 		MarkdownStyle:            ui.NewSignal(p.MarkdownStyleSnapshot()),
 		MarkdownStyleDraft:       ui.NewSignal(prefs.MarkdownStyleDraftSnap{}),
 		UsePointerCursor:         ui.NewSignal(p.UsePointerCursorEnabled()),
+		HomePixelFox:             ui.NewSignal(p.HomePixelFoxEnabled()),
 		CodeStyle:                ui.NewSignal(p.CodeAppearanceSnap(fonts.CodeCustomOpen)),
 		StreamText:               ui.NewSignal(p.ResolvedStreamText()),
 		GeneralRev:               ui.NewSignal(uint64(0)),
@@ -187,6 +189,7 @@ func (a *App) syncAppearanceSignals(s *SettingsReactiveSignals) {
 	changed = syncSettingsSignal(s.InteractionMotion, p.MotionSnapshot()) || changed
 	changed = syncSettingsSignal(s.MarkdownStyle, p.MarkdownStyleSnapshot()) || changed
 	changed = syncSettingsSignal(s.UsePointerCursor, p.UsePointerCursorEnabled()) || changed
+	changed = syncSettingsSignal(s.HomePixelFox, p.HomePixelFoxEnabled()) || changed
 	changed = syncSettingsSignal(s.CodeStyle, p.CodeAppearanceSnap(fonts.CodeCustomOpen)) || changed
 	changed = syncSettingsSignal(s.StreamText, p.ResolvedStreamText()) || changed
 	syncSettingsSignal(fonts.ProbedSig, fonts.Probed)

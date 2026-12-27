@@ -24,6 +24,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/mascot/pixelfox"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -174,10 +175,23 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 			a.host.FocusPane(pc.cp)
 		}
 		if a.host.SubmitComposer != nil {
-			if pc.draft.ComposerLastCentered && (strings.TrimSpace(pc.draft.Input) != "" || len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0) {
+			wasCentered := pc.draft.ComposerLastCentered
+			trimmed := strings.TrimSpace(pc.draft.Input)
+			hasPayload := trimmed != "" || len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0
+			var sendIn pixelfox.SendInput
+			prevInput := pc.draft.Input
+			prevAttCount := len(pc.draft.Attachments)
+			if wasCentered && hasPayload {
 				pc.draft.ComposerFlightPending = true
+				sendIn = buildWelcomeFoxSendInput(pc)
+			} else if hasPayload {
+				dismissWelcomeFoxSendShow(a.app, pc.cp)
 			}
 			a.host.SubmitComposer(pc.draft.Input, later, func(s string) { pc.draft.ComposerField.SetMarkdown(s, &pc.draft.Input) })
+			if wasCentered && hasPayload && !isWelcomeFoxLocalSlashCommand(trimmed) &&
+				(pc.draft.ComposerFlightPending || pc.draft.Input != prevInput || len(pc.draft.Attachments) < prevAttCount) {
+				triggerWelcomeFoxSendReaction(a.app, pc.cp, sendIn)
+			}
 		}
 		return
 	}
@@ -369,7 +383,7 @@ func (a *view) buildComposerAuxSlot(
 	centered, isChild bool,
 	currentView func() *state.SessionView,
 	resolveOuterW func() float32,
-) {
+) ui.Reader[ui.Size] {
 	c := ui.Current()
 	readRed := a.reducedReader(pal)
 	auxSpring := ui.Animation{
@@ -565,6 +579,7 @@ func (a *view) buildComposerAuxSlot(
 
 	slot.Style(
 		s.Width(s.Fill),
+		s.ZIndex(3),
 		s.Dynamic(func() s.Attr {
 			if auxSpringActive.Get() && !readRed() {
 				h := max(float32(0), auxHeightAnim.Get())
@@ -605,4 +620,5 @@ func (a *view) buildComposerAuxSlot(
 			}
 		})
 	}
+	return slot.Size()
 }

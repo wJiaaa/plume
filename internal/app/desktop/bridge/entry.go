@@ -7,6 +7,7 @@ import (
 
 // Host 定义桌面原生桥接（菜单、托盘、窗口按钮与模态门控）所需的最小跨大域回调契约。
 type Host struct {
+	AbortIntroOverlay            func(reason string)
 	CloseAllSessionTerminals     func()
 	HasDiagnosticsModalOpen      func() bool
 	HasExtensionsModalOpen       func() bool
@@ -15,6 +16,7 @@ type Host struct {
 	HasPluginModalOpen           func() bool
 	HasSettingsChildOverlay      func() bool
 	HasSettingsCommandsOverlay   func() bool
+	IsFoxIntroActive             func() bool
 	IsOpenAtLogin                func() bool
 	NotifyPopoutWindows          func()
 	OnMainWindowFocused          func()

@@ -5,12 +5,14 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo"
 
@@ -187,6 +189,7 @@ func (a *OTAUpdaterAdapter) CheckForChannel(ctx context.Context, channel string)
 	return &otaReleaseHandle{
 		engine:     eng,
 		check:      res,
+		workDir:    a.cfg.WorkDir,
 		onQuit:     a.cfg.OnQuit,
 		onRelaunch: a.cfg.OnRelaunch,
 	}, nil
@@ -194,6 +197,11 @@ func (a *OTAUpdaterAdapter) CheckForChannel(ctx context.Context, channel string)
 
 // Relaunch 兼容基础 state.AppUpdater 接口：若回退更新器可用则委托其重启，否则调用宿主 Relaunch。
 func (a *OTAUpdaterAdapter) Relaunch() {
+	if a != nil && strings.TrimSpace(a.cfg.WorkDir) != "" {
+		if err := ota.WriteRelaunchMarker(a.cfg.WorkDir, time.Now()); err != nil {
+			log.Printf("write ota relaunch marker warning: %v", err)
+		}
+	}
 	if a != nil && a.cfg.Fallback != nil {
 		a.cfg.Fallback.Relaunch()
 		return
@@ -260,6 +268,7 @@ func ResolveCurrentAppPath() string {
 type otaReleaseHandle struct {
 	engine     *ota.Engine
 	check      *ota.CheckResult
+	workDir    string
 	onQuit     func()
 	onRelaunch func()
 	prepared   atomic.Pointer[ota.PreparedUpdate]
@@ -344,11 +353,21 @@ func (h *otaReleaseHandle) ApplyAndRelaunch(ctx context.Context) error {
 		if err := h.engine.Install(ctx, prepared, false); err != nil {
 			return err
 		}
+		if strings.TrimSpace(h.workDir) != "" {
+			if err := ota.WriteRelaunchMarker(h.workDir, time.Now()); err != nil {
+				log.Printf("write ota relaunch marker warning: %v", err)
+			}
+		}
 		h.onRelaunch()
 		return nil
 	}
 	if err := h.engine.Install(ctx, prepared, true); err != nil {
 		return err
+	}
+	if strings.TrimSpace(h.workDir) != "" {
+		if err := ota.WriteRelaunchMarker(h.workDir, time.Now()); err != nil {
+			log.Printf("write ota relaunch marker warning: %v", err)
+		}
 	}
 	if h.onQuit != nil {
 		h.onQuit()

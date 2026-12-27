@@ -3282,6 +3282,8 @@
   "browserSettingsDefaultZoomDesc": "Initial zoom level applied to newly opened built-in browser tabs",
   "settingsPointerCursorTitle": "Use pointer cursor",
   "settingsPointerCursorDetail": "Show a pointing hand cursor when hovering buttons and interactive controls.",
+  "settingsHomePixelFoxTitle": "Home pixel fox",
+  "settingsHomePixelFoxDetail": "Show the pixel fox on the home composer.",
   "settingsInlineCodeBorderTitle": "Inline code border",
   "settingsInlineCodeBorderDetail": "Draw a subtle border around inline code chips to separate them from body text.",
   "settingsCodeLetterSpacingTitle": "Code letter spacing",

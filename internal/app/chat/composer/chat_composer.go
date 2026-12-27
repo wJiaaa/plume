@@ -236,7 +236,7 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 		ui.Column().Key(pc.scoped("composer-stack")).Style(
 			s.Grow(1), s.MinWidth(0), s.MaxWidth(func() s.Length { return s.Px(readMaxW()) }),
 		).Children(func() {
-			aboveBox := ui.Column().Key(pc.scoped("composer-above-group")).Style(s.Width(s.Fill), s.Gap(8))
+			aboveBox := ui.Column().Key(pc.scoped("composer-above-group")).Style(s.Width(s.Fill), s.Gap(8), s.ZIndex(3))
 			aboveSize := aboveBox.Size()
 			aboveBox.Style(s.Dynamic(func() s.Attr {
 				if aboveSize.Get().Height > 0.5 {
@@ -288,83 +288,98 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 					chattools.BuildApprovalBannerFor(a.app, a.host.Tools, pc.cp)
 				}
 			})
-			a.buildComposerAuxSlot(pc, pal, centered, isChild, currentView, resolveOuterW)
-			card = ui.Column().Key(pc.scoped("composer-card")).Ref(pc.compEl)
-			cardSize = card.Size()
-			if !centered {
-				pc.cp.EnsureComposerCardH()
-				ui.Watch(cardSize.Get, func(sz, _ ui.Size) { pc.cp.SetComposerCardH(sz.Height) })
-			}
-			card.Style(
-				s.Width(s.Fill), s.Overflow(s.Clip), s.BorderWidth(1), theme.HoverOf(pal),
-				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			auxSize := a.buildComposerAuxSlot(pc, pal, centered, isChild, currentView, resolveOuterW)
+			buildCard := func() {
+				card = ui.Column().Key(pc.scoped("composer-card")).Ref(pc.compEl)
+				cardSize = card.Size()
+				if !centered {
+					pc.cp.EnsureComposerCardH()
+					ui.Watch(cardSize.Get, func(sz, _ ui.Size) { pc.cp.SetComposerCardH(sz.Height) })
+				}
+				card.Style(
+					s.Width(s.Fill), s.Overflow(s.Clip), s.BorderWidth(1), theme.HoverOf(pal),
+					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+						if pc.cp.Child.ComposerDisabled {
+							return uicomposer.CardDisabledSurface(cur)
+						}
+						focused := inputFocusedSig.Get() || (card.Valid() && card.FocusWithin())
+						return uicomposer.CardSurface(cur, focused, cardHoveredSig.Get())
+					}),
+				).OnHover(cardHoveredSig.Set)
+				card.Children(func() {
+					ui.Show(func() bool {
+						a.watchDomains(kit.DomainComposer)
+						return *pc.histCursor >= 0 && len(a.userInputHistoryFor(currentView())) > 0
+					}, func() {
+						ui.Row().Key(pc.scoped("history-banner")).Style(s.Width(s.Fill), s.Padding(10, 18, 0, 18), s.Gap(6), s.Align(s.Center)).Children(func() {
+							ui.Text(func() string {
+								a.watchDomains(kit.DomainComposer)
+								hist := a.userInputHistoryFor(currentView())
+								if len(hist) == 0 {
+									return ""
+								}
+								return locales.ChatHistoryPosition(min(max(*pc.histCursor, 0), len(hist)-1)+1, len(hist))
+							}).Style(s.FontSize(12), s.TextColor(palFaint(pal)), s.FontFeatures("tnum"))
+						})
+					})
+					type attStripKey struct {
+						show bool
+						sid  string
+					}
+					ui.DynamicOn(ui.NewMemo(func() attStripKey {
+						a.watchDomains(kit.DomainComposer, kit.DomainChat)
+						return attStripKey{show: hasImageAttachments(pc.draft.Attachments), sid: pc.sid()}
+					}).Get, func(k attStripKey) {
+						if k.show {
+							a.buildAttachmentStripFor(pc, peekCardW)
+						}
+					})
+					_, fontSize, lineH := a.composerChipMetrics(0)
 					if pc.cp.Child.ComposerDisabled {
-						return uicomposer.CardDisabledSurface(cur)
+						waitingApproval := ui.Untrack(func() bool {
+							return a.waitingApprovalForPane(pc)
+						})
+						ph := composerPlaceholderWithApprovalFor(initM, ui.Untrack(runningFn), waitingApproval, pc.cp, 0)
+						a.buildDisabledComposerInput(pc, ph, fontSize, lineH)
+					} else {
+						a.buildComposerRichInput(composerRichInputParams{
+							c:               c,
+							pal:             pal,
+							pc:              pc,
+							centered:        centered,
+							isChild:         isChild,
+							fontSize:        fontSize,
+							lineH:           lineH,
+							inputSig:        inputSig,
+							chipsRevSig:     chipsRevSig,
+							inputFocusedSig: inputFocusedSig,
+							currentView:     currentView,
+							runningFn:       runningFn,
+							resolveCardW:    resolveCardW,
+							peekCardW:       peekCardW,
+							syncInputSig:    syncInputSig,
+						})
+						a.buildExternalComposerHintFor(pc)
 					}
-					focused := inputFocusedSig.Get() || (card.Valid() && card.FocusWithin())
-					return uicomposer.CardSurface(cur, focused, cardHoveredSig.Get())
-				}),
-			).OnHover(cardHoveredSig.Set)
-			card.Children(func() {
-				ui.Show(func() bool {
-					a.watchDomains(kit.DomainComposer)
-					return *pc.histCursor >= 0 && len(a.userInputHistoryFor(currentView())) > 0
-				}, func() {
-					ui.Row().Key(pc.scoped("history-banner")).Style(s.Width(s.Fill), s.Padding(10, 18, 0, 18), s.Gap(6), s.Align(s.Center)).Children(func() {
-						ui.Text(func() string {
-							a.watchDomains(kit.DomainComposer)
-							hist := a.userInputHistoryFor(currentView())
-							if len(hist) == 0 {
-								return ""
-							}
-							return locales.ChatHistoryPosition(min(max(*pc.histCursor, 0), len(hist)-1)+1, len(hist))
-						}).Style(s.FontSize(12), s.TextColor(palFaint(pal)), s.FontFeatures("tnum"))
+					a.buildComposerToolbarFor(pc, resolveCardW, hasModelFn, runningFn, canSendFn, func() {
+						a.submitComposerForPane(pc, currentView(), false)
+						syncInputSig()
 					})
 				})
-				type attStripKey struct {
-					show bool
-					sid  string
-				}
-				ui.DynamicOn(ui.NewMemo(func() attStripKey {
-					a.watchDomains(kit.DomainComposer, kit.DomainChat)
-					return attStripKey{show: hasImageAttachments(pc.draft.Attachments), sid: pc.sid()}
-				}).Get, func(k attStripKey) {
-					if k.show {
-						a.buildAttachmentStripFor(pc, peekCardW)
-					}
+			}
+			if centered && !isChild && !isPopout {
+				ui.Box().Key(pc.scoped("composer-card-anchor")).Style(s.Width(s.Fill)).Children(func() {
+					buildCard()
+					a.buildWelcomePixelFox(pc, pal, &card, &aboveBox, aboveSize, auxSize, inputSig, inputFocusedSig)
 				})
-				_, fontSize, lineH := a.composerChipMetrics(0)
-				if pc.cp.Child.ComposerDisabled {
-					waitingApproval := ui.Untrack(func() bool {
-						return a.waitingApprovalForPane(pc)
-					})
-					ph := composerPlaceholderWithApprovalFor(initM, ui.Untrack(runningFn), waitingApproval, pc.cp, 0)
-					a.buildDisabledComposerInput(pc, ph, fontSize, lineH)
-				} else {
-					a.buildComposerRichInput(composerRichInputParams{
-						c:               c,
-						pal:             pal,
-						pc:              pc,
-						centered:        centered,
-						isChild:         isChild,
-						fontSize:        fontSize,
-						lineH:           lineH,
-						inputSig:        inputSig,
-						chipsRevSig:     chipsRevSig,
-						inputFocusedSig: inputFocusedSig,
-						currentView:     currentView,
-						runningFn:       runningFn,
-						resolveCardW:    resolveCardW,
-						peekCardW:       peekCardW,
-						syncInputSig:    syncInputSig,
-					})
-					a.buildExternalComposerHintFor(pc)
-				}
-				a.buildComposerToolbarFor(pc, resolveCardW, hasModelFn, runningFn, canSendFn, func() {
-					a.submitComposerForPane(pc, currentView(), false)
-					syncInputSig()
+			} else if !isChild && !isPopout {
+				ui.Box().Key(pc.scoped("composer-card-anchor")).Style(s.Width(s.Fill)).Children(func() {
+					buildCard()
+					a.buildSendFarewellPixelFox(pc, pal, &card, aboveSize, auxSize, inputSig)
 				})
-			})
+			} else {
+				buildCard()
+			}
 		})
 	})
 

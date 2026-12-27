@@ -263,6 +263,12 @@ func (a *view) buildMotionSection(m locales.Messages, runStyleLabels []string) {
 				})
 			})
 		})
+		kit.SettingsRowIcon(icons.Sparkles, m.SettingsHomePixelFoxTitle(), m.SettingsHomePixelFoxDetail(), func() {
+			kit.SettingsSwitch("set-home-pixel-fox", m.SettingsHomePixelFoxTitle(), ss.HomePixelFox, func(on bool) {
+				a.app.Prefs.HomePixelFox = state.BoolPtr(on)
+				a.saveAndNotify(kit.DomainSettings)
+			})
+		})
 		kit.SettingsRowIcon(icons.Hand, m.SettingsPointerCursorTitle(), m.SettingsPointerCursorDetail(), func() {
 			kit.SettingsSwitch("set-pointer-cursor", m.SettingsPointerCursorTitle(), ss.UsePointerCursor, func(on bool) {
 				a.app.Prefs.UsePointerCursor = state.BoolPtr(on)
@@ -293,6 +299,7 @@ func (a *view) resetAllAppearanceDefaults(m locales.Messages) {
 	a.app.Prefs.LightContrast = nil
 	a.app.Prefs.DarkContrast = nil
 	a.app.Prefs.UsePointerCursor = nil
+	a.app.Prefs.HomePixelFox = nil
 	a.app.Prefs.FontSize = 0
 	a.app.Prefs.WideChat = false
 	a.app.Prefs.TodoPosition = ""

@@ -376,7 +376,12 @@ func (a *view) buildSidebarLive(live SidebarLiveLayout) {
 			a.closeAnchoredSidebarMenus()
 		}
 	})
-	vibrancy := ui.Current().Vibrancy()
+	rawVibrancy := ui.Current().Vibrancy()
+	vibrancy := ui.NewMemo(func() bool {
+		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		mw := a.app.MainWindow()
+		return rawVibrancy.Get() && (mw == nil || !mw.IntroSuppressOuterVibrancy)
+	})
 	ui.Column().Key("sidebar-shell").Hidden(func() bool { return !visibleMemo.Get() }).Style(
 		s.Width(func() s.Length { return s.Px(metricsMemo.Get()[2]) }), s.NoShrink(true), s.Height(s.Fill), s.Align(s.End), s.Overflow(s.Clip),
 	).Children(func() {

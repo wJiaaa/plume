@@ -1,4 +1,4 @@
-// welcome_logo.go 从内嵌 Plume 双瓣羽毛品牌 Logo 生成明/暗双主题极简柔灰垂直渐变位图并按 DarkMix 平滑渲染。
+// welcome_logo.go 从内嵌 Plume 双瓣羽毛品牌 Logo 生成明/暗双主题位图：平时是柔灰渐变，首次启动被狐狸染色后是柔和的原色。
 package running
 
 import (
@@ -13,15 +13,66 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/assets"
-	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/tokens/theme"
 )
 
 var (
 	welcomeLogoOnce  sync.Once
 	welcomeLogoLight *ui.Bitmap
 	welcomeLogoDark  *ui.Bitmap
+
+	welcomeColorLogoOnce  sync.Once
+	welcomeColorLogoLight *ui.Bitmap
+	welcomeColorLogoDark  *ui.Bitmap
 )
+
+// WelcomeColorLogo 返回染回颜色后的首页羽毛位图，供开场动画与首页使用同一张图；首次调用才生成。
+func WelcomeColorLogo(dark bool) *ui.Bitmap {
+	welcomeColorLogoOnce.Do(func() {
+		src, err := png.Decode(bytes.NewReader(assets.BrandLogoPNG()))
+		if err != nil {
+			return
+		}
+		welcomeColorLogoLight = softenColorLogo(src, false)
+		welcomeColorLogoDark = softenColorLogo(src, true)
+	})
+	if dark {
+		return welcomeColorLogoDark
+	}
+	return welcomeColorLogoLight
+}
+
+// softenColorLogo 保留标志原来的蓝紫配色，但降低饱和度并向柔和的灰紫靠拢，让它不比问候语更抢眼。
+func softenColorLogo(src image.Image, dark bool) *ui.Bitmap {
+	const saturation, blend, opacity = 0.88, 0.35, 0.86
+	pivot := [3]float64{176, 170, 210}
+	if dark {
+		pivot = [3]float64{150, 144, 190}
+	}
+	b := src.Bounds()
+	dst := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			c := color.NRGBAModel.Convert(src.At(x, y)).(color.NRGBA)
+			if c.A == 0 {
+				continue
+			}
+			luma := 0.299*float64(c.R) + 0.587*float64(c.G) + 0.114*float64(c.B)
+			soften := func(v uint8, target float64) uint8 {
+				return clampByte((luma+(float64(v)-luma)*saturation)*(1-blend) + target*blend)
+			}
+			dst.SetNRGBA(x-b.Min.X, y-b.Min.Y, color.NRGBA{
+				R: soften(c.R, pivot[0]),
+				G: soften(c.G, pivot[1]),
+				B: soften(c.B, pivot[2]),
+				A: clampByte(float64(c.A) * opacity),
+			})
+		}
+	}
+	return encodeLogoBitmap(dst)
+}
 
 func welcomeLogoBitmaps() (light, dark *ui.Bitmap) {
 	welcomeLogoOnce.Do(func() {
@@ -94,8 +145,12 @@ func decodeTintedLogo(src image.Image, dark bool) *ui.Bitmap {
 		}
 	}
 
+	return encodeLogoBitmap(dst)
+}
+
+func encodeLogoBitmap(img image.Image) *ui.Bitmap {
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, dst); err != nil {
+	if err := png.Encode(&buf, img); err != nil {
 		return nil
 	}
 	bmp, err := ui.DecodeBitmap(buf.Bytes())
@@ -115,15 +170,49 @@ func clampByte(v float64) uint8 {
 	return uint8(math.Round(v))
 }
 
-func buildWelcomeBrandMark(cp *state.ChatPane, size func() s.Length) {
+func (a *view) buildWelcomeBrandMark(cp *state.ChatPane, size func() s.Length) {
 	lightBmp, darkBmp := welcomeLogoBitmaps()
-	ui.Box().Key(paneScopedKey(cp, "welcome-brand-logo")).Style(
-		s.Width(size), s.Height(size), s.NoShrink(true),
-	).Label("Plume Logo").Children(func() {
-		display.ThemedImage(display.ThemedImageSpec{
-			Key:   paneScopedKey(cp, "welcome-logo"),
-			Light: lightBmp,
-			Dark:  darkBmp,
-		})
+	target := cp
+	if target == nil {
+		target = a.app.ActivePane()
+	}
+	painted := ui.NewMemo(func() bool {
+		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		win := a.app.WindowForPane(target)
+		return win != nil && win.IntroLogoPainted
 	})
+	source := func(gray *ui.Bitmap, dark bool) func() ui.ImageSource {
+		return func() ui.ImageSource {
+			if painted.Get() {
+				if bmp := WelcomeColorLogo(dark); bmp != nil {
+					return bmp
+				}
+			}
+			return gray
+		}
+	}
+	pal := theme.Reader()
+	mark := ui.Box().Key(paneScopedKey(cp, "welcome-brand-logo")).Style(
+		s.Width(size), s.Height(size), s.NoShrink(true),
+	).Label("Plume Logo")
+	mark.Children(func() {
+		if lightBmp == nil || darkBmp == nil {
+			return
+		}
+		layer := func(name string, src func() ui.ImageSource, alpha func() float32) {
+			ui.Image(src).Key(paneScopedKey(cp, name)).Style(
+				s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), ui.LiveOpacity(alpha),
+			)
+		}
+		layer("welcome-logo-light", source(lightBmp, false), func() float32 { return 1 - pal.Get().DarkMix })
+		layer("welcome-logo-dark", source(darkBmp, true), func() float32 { return pal.Get().DarkMix })
+	})
+	if ps := a.app.PaneScopeFor(target); ps != nil {
+		ps.WelcomeLogoEl = mark
+		ui.OnCleanup(func() {
+			if ps.WelcomeLogoEl == mark {
+				ps.WelcomeLogoEl = ui.Element{}
+			}
+		})
+	}
 }
