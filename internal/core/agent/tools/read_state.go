@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,10 +23,11 @@ import (
 
 // readFileRecord 记录模型在当前会话最后一次读取某文件时的磁盘印记与是否仅局部/大纲读取。
 type readFileRecord struct {
-	MtimeNs int64 `json:"mtimeNs"`
-	Size    int64 `json:"size"`
-	Partial bool  `json:"partial,omitempty"`
-	IsText  bool  `json:"isText"`
+	MtimeNs     int64  `json:"mtimeNs"`
+	Size        int64  `json:"size"`
+	Partial     bool   `json:"partial,omitempty"`
+	IsText      bool   `json:"isText"`
+	ContentHash string `json:"contentHash,omitempty"` // 原始字节的 SHA-256，旧记录仍按时间与大小判断。
 }
 
 type sessionReadTracker struct {
@@ -74,37 +77,49 @@ func (t *sessionReadTracker) persistLocked(dataDir, sessionID string, m map[stri
 		return
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		log.Printf("plume: 创建已读快照目录失败: %v", err)
 		return
 	}
 	body, err := json.Marshal(m)
 	if err != nil {
+		log.Printf("plume: 编码已读快照失败: %v", err)
 		return
 	}
-	_ = writeFileAtomic(p, body)
+	if err := writeFileAtomic(p, body); err != nil {
+		log.Printf("plume: 保存已读快照失败: %v", err)
+	}
 }
 
 // MarkFileRead 记录一次成功读取或写入后的文件磁盘状态（含跨重启持久化）。
 func MarkFileRead(dataDir, sessionID, absPath string, partial, isText bool) {
+	markFileRead(dataDir, sessionID, absPath, readFileRecord{Partial: partial, IsText: isText}, nil)
+}
+
+func markFileRead(dataDir, sessionID, absPath string, rec readFileRecord, raw []byte) {
 	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(absPath) == "" {
 		return
 	}
 	canon := workspace.Canonical(absPath)
 	info, err := os.Stat(canon)
-	var rec readFileRecord
 	if err == nil {
-		rec = readFileRecord{
-			MtimeNs: info.ModTime().UnixNano(),
-			Size:    info.Size(),
-			Partial: partial,
-			IsText:  isText,
+		rec.MtimeNs = info.ModTime().UnixNano()
+		rec.Size = info.Size()
+		if rec.IsText && info.Mode().IsRegular() && info.Size() <= readStreamAboveBytes && !isCloudPlaceholderFile(info) {
+			if raw == nil {
+				raw, err = os.ReadFile(canon)
+				if err != nil {
+					log.Printf("plume: 读取已读文件摘要失败: %v", err)
+				}
+			}
+			if err == nil {
+				rec.ContentHash = fmt.Sprintf("%x", sha256.Sum256(raw))
+			}
 		}
-	} else {
-		rec = readFileRecord{Partial: partial, IsText: isText}
 	}
 	globalReadTracker.mu.Lock()
 	m := globalReadTracker.ensureLoadedLocked(dataDir, sessionID)
 	// 若此前已完整读取且同一文件印记未变，局部再读不降级回 partial。
-	if prev, ok := m[canon]; ok && !prev.Partial && partial && prev.MtimeNs == rec.MtimeNs && prev.Size == rec.Size {
+	if prev, ok := m[canon]; ok && !prev.Partial && rec.Partial && prev.MtimeNs == rec.MtimeNs && prev.Size == rec.Size && prev.ContentHash == rec.ContentHash {
 		rec.Partial = false
 	}
 	m[canon] = rec
@@ -145,41 +160,62 @@ func ResetReadStateForTest() {
 	globalReadTracker.mu.Unlock()
 }
 
-// checkReadBeforeModify 在覆盖已有文件（write）或编辑文件（edit）前校验 3 类状态：
-// 1. 未曾用 read 读过该文件（grep/bash/失败 edit 不算读）；
-// 2. 仅读了大纲或截断片段（partial=true）而非完整内容（write 整文件覆盖时强拦，edit 若文件未改允许）；
-// 3. 读后磁盘文件已被外部修改（mtime 或 size 不一致）。
-func checkReadBeforeModify(dataDir, sessionID, absPath, shown string, requireFull bool) string {
+// listSessionReadFiles 只复制快照，避免 bash 完成后的磁盘检查占用全局锁。
+func listSessionReadFiles(dataDir, sessionID string) map[string]readFileRecord {
+	globalReadTracker.mu.Lock()
+	defer globalReadTracker.mu.Unlock()
+	return maps.Clone(globalReadTracker.ensureLoadedLocked(dataDir, sessionID))
+}
+
+type readModifyVerdict struct {
+	errMsg    string
+	staleDisk bool
+}
+
+// checkReadBeforeModify 使用本次实际读到的原始字节摘要，防止两次读取间内容被替换。
+func checkReadBeforeModify(dataDir, sessionID, absPath, shown string, requireFull bool, currentHash [32]byte) readModifyVerdict {
 	if strings.TrimSpace(sessionID) == "" {
-		return ""
+		return readModifyVerdict{}
 	}
 	canon := workspace.Canonical(absPath)
 	info, err := os.Stat(canon)
 	if err != nil {
-		// 文件尚不存在（新建场景）：仅 write 放行，edit 会在后续报错不存在。
-		return ""
+		return readModifyVerdict{errMsg: err.Error()}
 	}
 	globalReadTracker.mu.Lock()
+	defer globalReadTracker.mu.Unlock()
 	m := globalReadTracker.ensureLoadedLocked(dataDir, sessionID)
 	rec, ok := m[canon]
-	globalReadTracker.mu.Unlock()
-
 	if !ok {
-		return fmt.Sprintf("修改或覆写 %s 之前必须先用 read 工具读取该文件（grep、bash 或失败的 edit 不算已读）。", shown)
+		return readModifyVerdict{errMsg: fmt.Sprintf("修改或覆写 %s 之前必须先用 read 工具读取该文件（grep、bash 或失败的 edit 不算已读）。", shown)}
 	}
 	if !rec.IsText {
-		return fmt.Sprintf("%s 上次是按非文本（图片或文档抽字）读取的，无法直接以文本编辑或覆写。", shown)
+		return readModifyVerdict{errMsg: fmt.Sprintf("%s 上次是按非文本（图片或文档抽字）读取的，无法直接以文本编辑或覆写。", shown)}
 	}
 	if requireFull && rec.Partial {
-		return fmt.Sprintf("%s 上次仅读取了局部片段或结构大纲（partial），整文件覆写前请先读取完整内容或改用 edit 局部修改。", shown)
+		return readModifyVerdict{errMsg: fmt.Sprintf("%s 上次仅读取了局部片段或结构大纲（partial），整文件覆写前请先读取完整内容或改用 edit 局部修改。", shown)}
 	}
-	if rec.MtimeNs != info.ModTime().UnixNano() || rec.Size != info.Size() {
-		return fmt.Sprintf("%s 自上次读取后已被外部修改（磁盘大小或修改时间已变），请先重新 read 获取最新内容后再改。", shown)
+	changed := rec.MtimeNs != info.ModTime().UnixNano() || rec.Size != info.Size()
+	if rec.ContentHash != "" && info.Size() <= editMaxFileBytes {
+		sameContent := rec.ContentHash == hex.EncodeToString(currentHash[:])
+		if changed && sameContent {
+			rec.MtimeNs = info.ModTime().UnixNano()
+			rec.Size = info.Size()
+			m[canon] = rec
+			globalReadTracker.persistLocked(dataDir, sessionID, m)
+		}
+		changed = !sameContent
 	}
-	return ""
+	if !changed {
+		return readModifyVerdict{}
+	}
+	if !requireFull {
+		return readModifyVerdict{staleDisk: true}
+	}
+	return readModifyVerdict{errMsg: fmt.Sprintf("%s 自上次读取后已被外部修改，请先重新 read 获取最新内容后再改。", shown)}
 }
 
-// buildCodeOutline 为 ≥300 行源码构建结构大纲：保留顶层与 2/4 空格浅缩进声明行，折叠 ≥4 行深缩进函数体，且仅当节省 ≥30% 行数时生效。
+// buildCodeOutline 为超长或超输出预算源码构建结构大纲：保留顶层与 2/4 空格浅缩进声明行，折叠 ≥4 行深缩进函数体，且仅当节省 ≥30% 行数时生效。
 func buildCodeOutline(lines []string, shown string) (string, bool) {
 	kept := make([]bool, len(lines))
 	keptCount := 0

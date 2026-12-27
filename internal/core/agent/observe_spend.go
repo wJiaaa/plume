@@ -71,7 +71,7 @@ func (k *Kernel) RejectTopLevelOnlyCall(tc *ToolContext, name string) (ToolOutpu
 
 // NewTurnToolContext 为默认推理循环构造带权限升级联动的工具执行上下文。
 func (k *Kernel) NewTurnToolContext(ctx context.Context, req *TurnRequest, perm *PermissionMode, effReadOnly, isTopLevel bool) *ToolContext {
-	tc := k.buildBaseToolContext(req, *perm, effReadOnly, isTopLevel)
+	tc := k.buildBaseToolContext(ctx, req, *perm, effReadOnly, isTopLevel)
 	tc.ScopeState = ExecutionScope{
 		CWD:                 req.Scope.CWD,
 		ChatWorkspace:       req.Scope.ChatWorkspace,
@@ -113,7 +113,7 @@ func (k *Kernel) NewExternalToolContext(ctx context.Context, req TurnRequest, ef
 	if k == nil {
 		return nil
 	}
-	tc := k.buildBaseToolContext(&req, approval.NormalizeMode(req.Permission), effReadOnly, isTopLevel)
+	tc := k.buildBaseToolContext(ctx, &req, approval.NormalizeMode(req.Permission), effReadOnly, isTopLevel)
 	onPlanApproved := req.OnPlanApproved
 	sessionID := req.SessionID
 	tc.OnPlanApproved = func(enableAuto bool) {
@@ -131,7 +131,7 @@ func (k *Kernel) NewExternalToolContext(ctx context.Context, req TurnRequest, ef
 	return tc
 }
 
-func (k *Kernel) buildBaseToolContext(req *TurnRequest, perm PermissionMode, effReadOnly, isTopLevel bool) *ToolContext {
+func (k *Kernel) buildBaseToolContext(ctx context.Context, req *TurnRequest, perm PermissionMode, effReadOnly, isTopLevel bool) *ToolContext {
 	k.alwaysMu.Lock()
 	alwaysStore := k.alwaysStore
 	onGrantCommitted := k.onGrantCommitted
@@ -144,6 +144,7 @@ func (k *Kernel) buildBaseToolContext(req *TurnRequest, perm PermissionMode, eff
 		onGrantSaveError = req.OnGrantSaveError
 	}
 	tc := &ToolContext{
+		IsSubagent:            k.IsSubagentSession(ctx, *req),
 		SessionID:             req.SessionID,
 		Scope:                 req.Scope,
 		Permission:            approval.NormalizeMode(perm),
@@ -243,6 +244,7 @@ func (k *Kernel) ObserveToolDone(tc *ToolContext, call, res llm.Content, start t
 		Summary:    res.Summary,
 		RawInput:   string(call.Input),
 		Output:     res.Result,
+		Detail:     string(res.Details),
 		StartedAt:  start.UnixMilli(),
 		DurationMs: res.DurationMs,
 	})
