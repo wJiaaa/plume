@@ -135,8 +135,8 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 					t.Fatalf("[%s] 拆出独立 ItemTail 后任何前置行不得残留 HasTail=true（idx=%d kind=%v）", tc.name, i, it.Kind)
 				}
 			}
-			if !snap.tail.running {
-				t.Fatalf("[%s] 拆出独立 ItemTail 后 snap.tail.running 必须保持 true", tc.name)
+			if !snap.tail.Running {
+				t.Fatalf("[%s] 拆出独立 ItemTail 后 snap.tail.Running 必须保持 true", tc.name)
 			}
 			if tc.wantTool {
 				gk := ""
@@ -145,7 +145,7 @@ func TestAgentStatusLogicalOrderAboveTailAndFooter(t *testing.T) {
 						gk = it.GroupKey
 					}
 				}
-				if gk == "" || !snap.groups[gk].tailLive {
+				if gk == "" || !snap.groups[gk].TailLive {
 					t.Fatalf("[%s] 拆出 ItemTail 后末行工具组 tailLive 必须保持 true，gk=%q groups=%+v", tc.name, gk, snap.groups)
 				}
 			}

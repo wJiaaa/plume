@@ -159,8 +159,8 @@ func BuildSessionTurnTools(a *state.App, h *Host, key, sessionID string, from, t
 		ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 			ui.For(keys, func(gk string) string { return gk }, func(gk string) {
 				chattools.BuildToolGroupForLive(a, toolsHost, view, nil, gk,
-					func() []state.ToolGroupMember { return snap.Get().groups[gk].members },
-					func() bool { return snap.Get().groups[gk].tailLive },
+					func() []state.ToolGroupMember { return snap.Get().groups[gk].Members },
+					func() bool { return snap.Get().groups[gk].TailLive },
 				)
 			})
 		})
@@ -223,7 +223,7 @@ func turnToolGroups(view *state.SessionView, running bool, from, to int64) turnT
 	for _, it := range BuildTranscriptItems(view.Messages[lo:hi], running, false) {
 		if it.Kind == state.ItemToolGroup {
 			out.keys = append(out.keys, it.GroupKey)
-			out.groups[it.GroupKey] = liveToolGroup{it.GroupMembers, it.SessionActive}
+			out.groups[it.GroupKey] = liveToolGroup{Members: it.GroupMembers, TailLive: it.SessionActive}
 		}
 	}
 	return out

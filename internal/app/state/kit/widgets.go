@@ -88,13 +88,13 @@ func StartIntervalTicker(c *ui.Context, interval time.Duration, keepGoing func()
 func AttachFollowListPhysics(
 	key string, wrap, listEl ui.Element, st *ui.ScrollState,
 	userDragging *ui.Signal[bool], topInset float32, bottomInset func() float32,
-	onScrollAny, onReleaseFollow func(),
+	onScrollEvent func(ui.ScrollEvent), onReleaseFollow func(),
 ) {
 	layout.AttachNativeListPhysics(key, wrap, listEl, st, layout.NativeScrollOptions{
 		TopInset: topInset, BottomInset: bottomInset,
 		OnScrollEvent: func(ev ui.ScrollEvent) {
-			if onScrollAny != nil {
-				onScrollAny()
+			if onScrollEvent != nil {
+				onScrollEvent(ev)
 			}
 			if ev.DY < 0 && onReleaseFollow != nil {
 				onReleaseFollow()

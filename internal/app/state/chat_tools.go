@@ -23,9 +23,13 @@ type ParsedToolArgs struct {
 	Name, Category, BashSummary string
 	InputPtr                    *byte
 	InputLen, PartialLen        int
+	DetailsPtr                  *byte
+	DetailsLen                  int
 	Effective                   json.RawMessage
 	Path, Command, Pattern      string
 	Description, URL, Query     string
+	JobID, JobDesc              string
+	BashKill                    bool
 	Offset, Limit               int
 	HasOffset, HasLimit         bool
 }
@@ -33,6 +37,15 @@ type ParsedToolArgs struct {
 type toolCallLightArgs struct {
 	Path, Command, Pattern, Description, URL, Query string
 	Offset, Limit                                   *float64
+}
+
+type toolCallJobMetaRaw struct {
+	JobIDSnake  any    `json:"job_id"`
+	JobIDCamel  any    `json:"jobId"`
+	ID          any    `json:"id"`
+	Description string `json:"description"`
+	Command     string `json:"command"`
+	Kill        bool   `json:"kill"`
 }
 
 type ToolCallEntry struct {
@@ -234,16 +247,21 @@ func (tc *ToolCallEntry) SetFinalInput(raw json.RawMessage) {
 
 func (tc *ToolCallEntry) EnsureParsedArgs() *ParsedToolArgs {
 	p := &tc.ParsedArgs
-	var ptr *byte
+	var ptr, detPtr *byte
 	if len(tc.Input) > 0 {
 		ptr = &tc.Input[0]
+	}
+	if len(tc.Details) > 0 {
+		detPtr = &tc.Details[0]
 	}
 	partialLen := len(tc.PartialInput)
 	if tc.partialBuf != nil {
 		partialLen = tc.partialBuf.Len()
 	}
 	// 流式 write 已拿到路径且尚未落定完整 Input 时，无需每多 1 字节就失效重建 ParsedArgs。
-	if p.Valid && p.Name == tc.Name && p.Pending == tc.Pending && p.Done == tc.Done && p.InputPtr == ptr && p.InputLen == len(tc.Input) {
+	if p.Valid && p.Name == tc.Name && p.Pending == tc.Pending && p.Done == tc.Done &&
+		p.InputPtr == ptr && p.InputLen == len(tc.Input) &&
+		p.DetailsPtr == detPtr && p.DetailsLen == len(tc.Details) {
 		if len(tc.Input) > 0 || (tc.Pending && !tc.Done && (tc.Name != "write" || p.Path != "" || tc.StreamedPath == p.Path)) || p.PartialLen == partialLen {
 			return p
 		}
@@ -262,7 +280,8 @@ func (tc *ToolCallEntry) EnsureParsedArgs() *ParsedToolArgs {
 	}
 	next := ParsedToolArgs{
 		Valid: true, Name: tc.Name, Pending: tc.Pending, Done: tc.Done,
-		InputPtr: ptr, InputLen: len(tc.Input), PartialLen: partialLen, Effective: eff,
+		InputPtr: ptr, InputLen: len(tc.Input), PartialLen: partialLen,
+		DetailsPtr: detPtr, DetailsLen: len(tc.Details), Effective: eff,
 	}
 	var effCmd string
 	if len(eff) > 0 {
@@ -287,31 +306,112 @@ func (tc *ToolCallEntry) EnsureParsedArgs() *ParsedToolArgs {
 			next.Path = kit.ExtractStreamedJSONString(tc.PartialInput, "path")
 		}
 	}
-	switch tc.Name {
-	case "read", "ls", "glob", "grep":
-		next.Category = "explore"
-	case "write", "edit":
-		next.Category = "files"
-	case "bash":
-		if agent.IsReadOnlyShellCommand(effCmd) {
-			next.Category = "explore"
-		} else {
-			next.Category = "terminal"
-		}
-		if cmd := strings.TrimSpace(next.Command); cmd != "" {
-			if idx := strings.IndexByte(cmd, '\n'); idx >= 0 {
-				cmd = cmd[:idx] + " …"
-			}
-			if r := []rune(cmd); len(r) > 60 {
-				cmd = string(r[:60]) + "…"
-			}
-			next.BashSummary = cmd
-		}
-	default:
-		next.Category = tc.Name
+	canon := canonicalBuiltinToolName(tc.Name)
+	next.Category = classifyToolCategory(tc.Name, canon, effCmd)
+	if canon == "bash" {
+		next.BashSummary = summarizeBashCommand(next.Command)
+	}
+	if canon == "bash" || canon == "monitor" || canon == "bash_output" {
+		populateToolJobMeta(&next, tc.Details, eff)
 	}
 	*p = next
 	return p
+}
+
+func canonicalBuiltinToolName(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if strings.HasPrefix(trimmed, "plume.") {
+		if _, local, ok := strings.Cut(trimmed, "/"); ok && local != "" {
+			return local
+		}
+	}
+	return trimmed
+}
+
+func classifyToolCategory(rawName, canon, cmd string) string {
+	switch canon {
+	case "read", "ls", "glob", "grep", "recall":
+		return "explore"
+	case "write", "edit":
+		return "files"
+	case "bash", "bash_output", "monitor", "bg_delivery":
+		if canon == "bash" && agent.IsReadOnlyShellCommand(cmd) {
+			return "explore"
+		}
+		return "terminal"
+	case "web_search", "web_fetch":
+		return "web"
+	case "browser_open", "browser_read", "browser_act", "browser_tabs", "browser_viewport", "browser_screenshot":
+		return "browser"
+	default:
+		if strings.HasPrefix(canon, "mcp__") {
+			return "mcp"
+		}
+		return rawName
+	}
+}
+
+func summarizeBashCommand(cmd string) string {
+	cmd = strings.TrimSpace(cmd)
+	if cmd == "" {
+		return ""
+	}
+	if idx := strings.IndexByte(cmd, '\n'); idx >= 0 {
+		cmd = cmd[:idx] + " …"
+	}
+	if r := []rune(cmd); len(r) > 60 {
+		cmd = string(r[:60]) + "…"
+	}
+	return cmd
+}
+
+func firstTrimmedString(vals ...any) string {
+	for _, v := range vals {
+		if s, ok := v.(string); ok {
+			if trimmed := strings.TrimSpace(s); trimmed != "" {
+				return trimmed
+			}
+		}
+	}
+	return ""
+}
+
+func firstLineRunes(raw string, maxRunes int) string {
+	s := strings.TrimSpace(raw)
+	if nl := strings.IndexAny(s, "\r\n"); nl >= 0 {
+		s = strings.TrimSpace(s[:nl])
+	}
+	r := []rune(s)
+	if len(r) > maxRunes {
+		return string(r[:maxRunes]) + "…"
+	}
+	return s
+}
+
+func populateToolJobMeta(dst *ParsedToolArgs, details, input json.RawMessage) {
+	var detMeta, inMeta toolCallJobMetaRaw
+	// Details/Input 可能含不完整流式片段或非标字段，解析失败时按零值安全降级即可。
+	if len(details) > 0 {
+		_ = json.Unmarshal(details, &detMeta)
+	}
+	if len(input) > 0 {
+		_ = json.Unmarshal(input, &inMeta)
+	}
+	dst.JobID = firstTrimmedString(
+		detMeta.JobIDSnake, detMeta.JobIDCamel, detMeta.ID,
+		inMeta.JobIDSnake, inMeta.JobIDCamel, inMeta.ID,
+	)
+	dst.BashKill = inMeta.Kill
+	switch {
+	case strings.TrimSpace(dst.Description) != "":
+		dst.JobDesc = strings.TrimSpace(dst.Description)
+	case strings.TrimSpace(dst.Command) != "":
+		dst.JobDesc = firstLineRunes(dst.Command, 48)
+	case strings.TrimSpace(detMeta.Description) != "":
+		dst.JobDesc = firstLineRunes(detMeta.Description, 48)
+	case strings.TrimSpace(detMeta.Command) != "":
+		dst.JobDesc = firstLineRunes(detMeta.Command, 48)
+	}
 }
 
 func (tc *ToolCallEntry) EffectiveInput() json.RawMessage {

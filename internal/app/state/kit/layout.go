@@ -71,13 +71,13 @@ const (
 )
 
 const (
-	// DefaultTranscriptWindowTurns 控制会话消息流默认渲染的最多回合数以及单次展开/后翻的最大步进轮数。
+	// DefaultTranscriptWindowTurns 控制会话消息流单页默认最多加载的回合数以及每次滚动自动续载的最大步进轮数。
 	DefaultTranscriptWindowTurns = 10
-	// DefaultTranscriptWindowMinTurns 保证即便单轮回复极长，窗口也至少展示最近 1 轮（不再强行叠加多轮长文）。
-	DefaultTranscriptWindowMinTurns = 1
-	// DefaultTranscriptWindowBudgetRunes 控制单窗默认加载与每次步进的有效字符预算；
-	// 短对话可装满 10 轮，多轮万字长文自动收紧到 2–5 轮避免一打开就滚几十屏。
-	DefaultTranscriptWindowBudgetRunes = 6000
+	// DefaultTranscriptWindowMinTurns 保证即便单轮回复极长，每页也至少加载最近 3 轮，避免短会话被过早截断。
+	DefaultTranscriptWindowMinTurns = 3
+	// DefaultTranscriptWindowBudgetRunes 控制单页默认加载与每次滚动续载的有效字符预算；
+	// 常规对话可装满 10 轮，多轮超长回复自动收紧到 3–5 轮，配合滚顶自动分页避免首次打开全量解析。
+	DefaultTranscriptWindowBudgetRunes = 24000
 )
 
 // DefaultWindowSizeForWeights 按末尾回合有效字符权重计算默认窗口轮数（区间 [min(1,total), min(10,total)]）。

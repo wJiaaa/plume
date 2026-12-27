@@ -51,45 +51,56 @@ func transcriptItemsSignature(v *state.SessionView, running, showThinking bool, 
 	}
 	h = kit.FnvMixUint64(h, uint64(len(messages)))
 	for _, m := range messages {
-		h = kit.FnvMixString(kit.FnvMixString(kit.FnvMixUint64(kit.FnvMixUint64(h, uint64(m.Id)), uint64(m.Seq)), m.ProviderID), m.ModelID)
-		for _, bv := range [11]bool{
-			m.Mine, m.Steered, m.Delivery != nil, m.Done, m.ReplyChunkReady(),
-			m.Stopped, m.Failed != "", m.PersistError != "", strings.TrimSpace(m.Text) != "", m.Thinking != "", hasVisibleRetryRows(m),
+		h = transcriptMessageSig(h, m)
+	}
+	return h
+}
+
+func transcriptMessageSig(h uint64, m *state.ChatMessage) uint64 {
+	if m == nil {
+		return kit.FnvMixUint64(h, 0)
+	}
+	h = kit.FnvMixString(kit.FnvMixString(kit.FnvMixUint64(kit.FnvMixUint64(h, uint64(m.Id)), uint64(m.Seq)), m.ProviderID), m.ModelID)
+	for _, bv := range [12]bool{
+		m.Mine, m.Steered, m.Delivery != nil, m.Peer != nil && len(m.Peer.Letters) > 0, m.Done, m.ReplyChunkReady(),
+		m.Stopped, m.Failed != "", m.PersistError != "", strings.TrimSpace(m.Text) != "", m.Thinking != "", hasVisibleRetryRows(m),
+	} {
+		h = kit.FnvMixBool(h, bv)
+	}
+	if m.Done || m.Mine {
+		h = fnvMixStreamText(h, m.Text)
+	}
+	for _, nv := range [9]int64{
+		int64(len(m.DisplayText)), int64(len(m.FileRefs)), int64(len(m.Images)), int64(len(m.ToolImages)),
+		m.CreatedAt.UnixNano(), m.StartedAt.UnixNano(), m.FirstWordAt.UnixNano(), m.FinishedAt.UnixNano(),
+		int64(m.OutputTokens),
+	} {
+		h = kit.FnvMixUint64(h, uint64(nv))
+	}
+	if m.Usage != nil {
+		for _, uv := range [5]int64{
+			int64(m.Usage.Input), int64(m.Usage.Output),
+			int64(m.Usage.CacheRead), int64(m.Usage.CacheWrite), int64(m.Usage.Total),
 		} {
-			h = kit.FnvMixBool(h, bv)
+			h = kit.FnvMixUint64(h, uint64(uv))
 		}
-		if m.Done || m.Mine {
-			h = kit.FnvMixUint64(h, uint64(len(m.Text)))
+	}
+	if m.FileChanges != nil {
+		h = kit.FnvMixString(kit.FnvMixUint64(h, uint64(len(m.FileChanges.IDs))), m.FileChanges.Warning)
+	}
+	h = kit.FnvMixUint64(h, uint64(len(m.ToolCalls)))
+	for _, tc := range m.ToolCalls {
+		if tc == nil {
+			continue
 		}
-		for _, nv := range [9]int64{
-			int64(len(m.DisplayText)), int64(len(m.FileRefs)), int64(len(m.Images)), int64(len(m.ToolImages)),
-			m.CreatedAt.UnixNano(), m.StartedAt.UnixNano(), m.FirstWordAt.UnixNano(), m.FinishedAt.UnixNano(),
-			int64(m.OutputTokens),
-		} {
-			h = kit.FnvMixUint64(h, uint64(nv))
-		}
-		if m.Usage != nil {
-			for _, uv := range [5]int64{
-				int64(m.Usage.Input), int64(m.Usage.Output),
-				int64(m.Usage.CacheRead), int64(m.Usage.CacheWrite), int64(m.Usage.Total),
-			} {
-				h = kit.FnvMixUint64(h, uint64(uv))
-			}
-		}
-		if m.FileChanges != nil {
-			h = kit.FnvMixString(kit.FnvMixUint64(h, uint64(len(m.FileChanges.IDs))), m.FileChanges.Warning)
-		}
-		h = kit.FnvMixUint64(h, uint64(len(m.ToolCalls)))
-		for _, tc := range m.ToolCalls {
-			h = kit.FnvMixString(h, tc.Id)
-			h = kit.FnvMixString(h, tc.Name)
-			h = kit.FnvMixString(h, chattools.ToolCategory(tc))
-			h = kit.FnvMixBool(h, tc.Pending)
-			h = kit.FnvMixBool(h, tc.Done)
-			h = kit.FnvMixBool(h, chattools.IsUnclassifiedPendingTool(tc))
-			if tc.Changes != nil {
-				h = kit.FnvMixString(kit.FnvMixUint64(h, uint64(len(tc.Changes.IDs))), tc.Changes.Warning)
-			}
+		h = kit.FnvMixString(h, tc.Id)
+		h = kit.FnvMixString(h, tc.Name)
+		h = kit.FnvMixString(h, chattools.ToolCategory(tc))
+		h = kit.FnvMixBool(h, tc.Pending)
+		h = kit.FnvMixBool(h, tc.Done)
+		h = kit.FnvMixBool(h, chattools.IsUnclassifiedPendingTool(tc))
+		if tc.Changes != nil {
+			h = kit.FnvMixString(kit.FnvMixUint64(h, uint64(len(tc.Changes.IDs))), tc.Changes.Warning)
 		}
 	}
 	return h
@@ -137,7 +148,8 @@ func (f transcriptAppFlags) buildOpts(running, showThinking bool, winStart, winE
 	return transcriptBuildOpts{
 		Running: running, ShowThinking: showThinking, BlockingBg: f.blockingBg,
 		HideIncompleteTodos: f.hideIncompleteTodos, StripFollowup: f.stripFollowup,
-		ReplyTransform: f.replyTransform, Providers: f.providers, PluginProviders: f.pluginProviders,
+		ReplyTransformVer: f.replyTransformVer, ReplyTransform: f.replyTransform,
+		Providers: f.providers, PluginProviders: f.pluginProviders,
 		WinStart: winStart, WinEnd: winEnd, RoundWeights: weights,
 	}
 }
@@ -170,6 +182,39 @@ func SessionTranscriptItemsCachedForApp(a *state.App, v *state.SessionView, runn
 	return sessionTranscriptItemsCachedWithBg(v, running, showThinking, transcriptAppBuildFlags(a, v, isChild))
 }
 
+func stripTranscriptItems(items []state.TranscriptItem, running bool) ([]state.TranscriptItem, map[string]state.TranscriptToolGroupMeta, state.TranscriptTailMeta) {
+	groupCount := 0
+	for i := range items {
+		if items[i].Kind == state.ItemToolGroup {
+			groupCount++
+		}
+	}
+	groups := make(map[string]state.TranscriptToolGroupMeta, groupCount)
+	stripped := make([]state.TranscriptItem, len(items))
+	tail := state.TranscriptTailMeta{Running: running}
+	for i, it := range items {
+		row := it
+		if it.Kind == state.ItemToolGroup {
+			groups[it.GroupKey] = state.TranscriptToolGroupMeta{Members: it.GroupMembers, TailLive: it.SessionActive}
+			row.GroupMembers = nil
+		}
+		if it.Kind == state.ItemTail || it.HasTail {
+			tail = state.TranscriptTailMeta{TurnMsgs: it.TurnMessages, LastReply: it.LastReplyMsg, Running: it.SessionActive}
+			row.TurnMessages = nil
+			row.LastReplyMsg = nil
+		}
+		row.HasTail = false
+		row.SessionActive = false
+		row.ThinkingLive = false
+		row.IsLastUser = false
+		row.IsTurnTail = false
+		row.IsLastRound = false
+		row.TurnStats = nil
+		stripped[i] = row
+	}
+	return stripped, groups, tail
+}
+
 // sessionTranscriptItemsWindowedForApp 按视口回合窗口（轮数 + 字符预算双上限）构建并缓存对话流条目，跳过窗外前置回合的 Markdown 拆块解析。
 func sessionTranscriptItemsWindowedForApp(
 	a *state.App,
@@ -197,7 +242,11 @@ func sessionTranscriptItemsWindowedForApp(
 		return vp.WindowCacheItems[:len(vp.WindowCacheItems):len(vp.WindowCacheItems)], startRound, endRound, totalRounds, roundWeights
 	}
 	items = buildTranscriptItemsForViewEx(v, f.buildOpts(running, showThinking, startRound, endRound, roundWeights))
+	stripped, groups, tail := stripTranscriptItems(items, running)
 	vp.WindowCacheItems = items
+	vp.WindowCacheStripped = stripped
+	vp.WindowCacheGroups = groups
+	vp.WindowCacheTail = tail
 	vp.WindowCacheSig = sig
 	vp.WindowCacheCount = len(v.Messages)
 	vp.WindowCacheStart = startRound
@@ -390,15 +439,8 @@ func isSilentCompletedTodoTick(m *state.ChatMessage) bool {
 }
 
 type (
-	liveToolGroup struct {
-		members  []state.ToolGroupMember
-		tailLive bool
-	}
-	liveTailState struct {
-		turnMsgs  []*state.ChatMessage
-		lastReply *state.ChatMessage
-		running   bool
-	}
+	liveToolGroup  = state.TranscriptToolGroupMeta
+	liveTailState  = state.TranscriptTailMeta
 	transcriptSnap struct {
 		items, listItems                  []state.TranscriptItem
 		groups                            map[string]liveToolGroup
@@ -481,6 +523,27 @@ func (a *view) computeTranscriptSnap(
 	return a.computeTranscriptSnapWithCache(view, cp, vp, scrollSt, sid, sessionKey, isChild, now, slackMeasured, nil, turnAnchorInputs{})
 }
 
+func resolveSnapStrippedAndGroups(
+	vp *state.TranscriptViewport,
+	items []state.TranscriptItem,
+	baseLen int,
+	baseUnmodified, running bool,
+) ([]state.TranscriptItem, map[string]liveToolGroup, liveTailState) {
+	if !baseUnmodified || vp == nil || len(vp.WindowCacheStripped) != baseLen {
+		return stripTranscriptItems(items, running)
+	}
+	baseStripped := vp.WindowCacheStripped[:baseLen:baseLen]
+	tail := vp.WindowCacheTail
+	tail.Running = running
+	if len(items) == baseLen {
+		return baseStripped, vp.WindowCacheGroups, tail
+	}
+	stripped := make([]state.TranscriptItem, len(items))
+	copy(stripped, baseStripped)
+	stripped[len(items)-1] = items[len(items)-1]
+	return stripped, vp.WindowCacheGroups, tail
+}
+
 func (a *view) computeTranscriptSnapWithCache(
 	view *state.SessionView,
 	cp *pane.ChatPane,
@@ -494,8 +557,11 @@ func (a *view) computeTranscriptSnapWithCache(
 	anchorIn turnAnchorInputs,
 ) transcriptSnap {
 	items, startRound, endRound, totalRounds, roundWeights := sessionTranscriptItemsWindowedForApp(a.app, view, vp, view.Cancel != nil, a.app.Prefs.ShowThinking(), isChild)
+	baseLen, baseUnmodified := len(items), vp != nil && vp.WindowCacheValid
 	if isChild && cp != nil && cp.Child.FilterReplyText != nil {
-		items = filterChildSuppressedTranscriptItems(view, cp, items)
+		filtered := filterChildSuppressedTranscriptItems(view, cp, items)
+		baseUnmodified = baseUnmodified && len(filtered) == len(items) && (len(filtered) == 0 || &filtered[0] == &items[0])
+		items = filtered
 	}
 	hasLater := endRound < totalRounds
 	var statusGroups map[string][]string
@@ -503,21 +569,25 @@ func (a *view) computeTranscriptSnapWithCache(
 	hasConvCards := !isChild && a.host.HasConversationCards != nil && a.host.HasConversationCards(sid)
 	if !hasLater && (hasConvCards || (isChild && cp.Child.RenderTurnFooter != nil)) {
 		items = spliceTranscriptBeforeTail(items, state.TranscriptItem{Kind: state.ItemConversationCard, Key: "plugin-conv-cards-" + sessionKey, RoundIdx: -1})
+		baseUnmodified = false
 	}
 	if !isChild && a.host.TaskProjection != nil {
 		if roundGrps, spliceGrps := taskGroupCache.Resolve(a.host.TaskProjection, sid, view.Messages); len(spliceGrps) > 0 {
 			items, statusGroups = cards.SpliceAgentStatusGroups(items, sessionKey, startRound, endRound, hasLater, spliceGrps)
 			items = ensureFooterAfterAgentStatus(items)
 			taskGroups = mapTaskGroupsByRowKey(sessionKey, roundGrps, statusGroups)
+			baseUnmodified = false
 		}
 	}
 	keepTodo := !hasLater && !isChild && (cards.ShouldEmbedPlanInTranscript(a.app, view, sid) ||
 		a.app.AgentRuntime.Workflow.IsTranscriptPlanAlive(sessionKey))
 	if keepTodo {
 		items = cards.SpliceUnifiedPlanInContext(items, state.TranscriptItem{Kind: state.ItemTodoCard, Key: "unified-plan-" + sessionKey, RoundIdx: -1})
+		baseUnmodified = false
 	}
 	if !hasLater && cp != nil && cp.WatchInlineRequestHost() && chattools.HasInlineRequestOrExitingFor(a.app, cp) {
 		items = append(items, state.TranscriptItem{Kind: state.ItemInlineRequest, Key: "inline-request-" + sessionKey, TopGap: 8, RoundIdx: -1})
+		baseUnmodified = false
 	}
 	holding := now.Before(vp.HoldUntil)
 	turnRes := reconcileTurnAnchorSnap(vp, scrollSt, items, hasLater, holding, anchorIn)
@@ -534,30 +604,9 @@ func (a *view) computeTranscriptSnapWithCache(
 	if vp.Slack > 0.5 {
 		items = append(items, state.TranscriptItem{Kind: state.ItemSlack, Key: "transcript-slack", RoundIdx: -1})
 	}
-	// 剥离全部非身份易变元数据改由 snapMemo 响应式读取，保证 ui.List/ui.For 在流式与跨步全周期 0 销毁 0 重建。
-	groups := make(map[string]liveToolGroup, 4)
-	stripped := make([]state.TranscriptItem, len(items))
-	tail := liveTailState{running: view.Cancel != nil}
-	for i, it := range items {
-		row := it
-		if it.Kind == state.ItemToolGroup {
-			groups[it.GroupKey] = liveToolGroup{it.GroupMembers, it.SessionActive}
-			row.GroupMembers = nil
-		}
-		if it.Kind == state.ItemTail || it.HasTail {
-			tail = liveTailState{it.TurnMessages, it.LastReplyMsg, it.SessionActive}
-			row.TurnMessages = nil
-			row.LastReplyMsg = nil
-		}
-		row.HasTail = false
-		row.SessionActive = false
-		row.ThinkingLive = false
-		row.IsLastUser = false
-		row.IsTurnTail = false
-		row.IsLastRound = false
-		row.TurnStats = nil
-		stripped[i] = row
-	}
+	// 剥离全部非身份易变元数据改由 snapMemo 响应式读取，保证 ui.List/ui.For 在流式与跨步全周期 0 销毁 0 重建；
+	// 常规未拼接帧直接复用 WindowCache 中的基础剥离切片与工具组映射，消除 Meta 刷新时的整表拷贝。
+	stripped, groups, tail := resolveSnapStrippedAndGroups(vp, items, baseLen, baseUnmodified, view.Cancel != nil)
 	listItems := stripped
 	var anchoredItems []state.TranscriptItem
 	turnAnchorMsgID := 0
