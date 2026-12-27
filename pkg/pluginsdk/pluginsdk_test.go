@@ -780,3 +780,96 @@ func waitChan[T any](t *testing.T, ch <-chan T, label string) T {
 		return zero
 	}
 }
+
+func TestLocaleCallbacksStayOrderedDuringCapability(t *testing.T) {
+	srv := New(pluginapi.Identity{ID: "fixture.locale", Version: "2.0.0"})
+	first, last := pluginapi.LocaleEn, pluginapi.LocaleZhHans
+	if srv.Locale() == first {
+		first, last = last, first
+	}
+	finished := make(chan string, 2*maxControlHandlers+2)
+	entered := make(chan struct{})
+	var once sync.Once
+	mustNoErr(t, srv.OnLocaleChanged(func(ctx context.Context, locale string, host *Host) error {
+		performRequest := false
+		once.Do(func() { performRequest = true })
+		if performRequest {
+			close(entered)
+			if _, err := host.Capability(ctx, pluginapi.CapWorkspaceRead, "read", "", "", json.RawMessage(`{"path":"sample"}`)); err != nil {
+				t.Error(err)
+			}
+		}
+		finished <- locale
+		return nil
+	}))
+	h := startServer(t, srv)
+	h.handshake("fixture.locale", "2.0.0", 2)
+	send := func(locale string) {
+		body, err := json.Marshal(map[string]any{"scope": pluginapi.StateScopeLocale, "data": map[string]string{"locale": locale}})
+		mustNoErr(t, err)
+		h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpStateSync, Body: body})
+	}
+	send(first)
+	waitChan(t, entered, "首个语言回调")
+	req := h.read()
+	if req.Op != pluginapi.OpCapabilityRequest {
+		t.Fatalf("未收到重入请求: %v", req.Op)
+	}
+	for i := 0; i < maxControlHandlers; i++ {
+		send(last)
+		send(first)
+	}
+	send(last)
+	// ping 回包确认读循环已接收末帧，语言回调此刻仍在等反向请求完成。
+	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindRequest, ID: "h:2", Op: pluginapi.OpPing, TimeoutMs: 1000, Body: json.RawMessage("{}")})
+	if pong := h.read(); pong.ID != "h:2" || srv.Locale() != last || srv.DroppedEvents() != 0 {
+		t.Fatalf("阻塞中快切未收敛: 回包=%q 语言=%q 丢弃=%d", pong.ID, srv.Locale(), srv.DroppedEvents())
+	}
+	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindResponse, ID: req.ID, OK: pluginapi.BoolPtr(true), Body: json.RawMessage(`{"data":{}}`)})
+	if got := waitChan(t, finished, "首个回调完成"); got != first {
+		t.Fatalf("首个回调阻塞期间，%q 越过了 %q", got, first)
+	}
+	if got := waitChan(t, finished, "最终回调"); got != last || srv.Locale() != last {
+		t.Fatalf("快切未收敛: 回调=%q SDK=%q 期望=%q", got, srv.Locale(), last)
+	}
+}
+
+func TestLocaleAfterControlChannelSaturation(t *testing.T) {
+	srv := New(pluginapi.Identity{ID: "fixture.locale", Version: "2.0.0"})
+	started := make(chan struct{}, maxControlHandlers)
+	release := make(chan struct{})
+	changed := make(chan string, 1)
+	mustNoErr(t, srv.OnStateSync(func(ctx context.Context, _ pluginapi.StateSyncBody) error {
+		started <- struct{}{}
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return nil
+	}))
+	mustNoErr(t, srv.OnLocaleChanged(func(_ context.Context, locale string, _ *Host) error {
+		changed <- locale
+		return nil
+	}))
+	h := startServer(t, srv)
+	h.handshake("fixture.locale", "2.0.0", 2)
+	for i := 0; i < maxControlHandlers; i++ {
+		h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpStateSync, Body: json.RawMessage(`{"scope":"store","data":{}}`)})
+		waitChan(t, started, "占满控制通道")
+	}
+	want := pluginapi.LocaleEn
+	if srv.Locale() == want {
+		want = pluginapi.LocaleZhHans
+	}
+	body, err := json.Marshal(map[string]any{"scope": pluginapi.StateScopeLocale, "data": map[string]string{"locale": want}})
+	mustNoErr(t, err)
+	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpStateSync, Body: body})
+	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindRequest, ID: "h:2", Op: pluginapi.OpPing, TimeoutMs: 1000, Body: json.RawMessage("{}")})
+	if pong := h.read(); pong.ID != "h:2" || srv.Locale() != want {
+		t.Fatalf("未提交已读语言 %q", want)
+	}
+	close(release)
+	if got := waitChan(t, changed, "控制通道空闲后补发当前语言"); got != want {
+		t.Fatalf("收到 %q，预期 %q", got, want)
+	}
+}

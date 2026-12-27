@@ -45,6 +45,8 @@ type peer struct {
 	pendingOutbound map[string]chan outboundResponse
 	uiMountState    map[string]uiSurfaceSeqState
 	uiSurfaceTail   map[string]chan struct{}
+	localeRunning   bool // 语言回调执行期间合并通知，读循环仍按线序更新 Server.Locale。
+	localePending   bool // 控制通道已满，归还槽位时优先派发。
 	tombstones      *tombstoneRing
 	termErr         error
 	shutdownDone    chan struct{}
@@ -563,16 +565,34 @@ func (p *peer) handleInboundNotify(env pluginapi.Envelope) error {
 		return nil
 	}
 
+	p.enqueueNotify(env, ch)
+	return nil
+}
+
+func (p *peer) enqueueNotify(env pluginapi.Envelope, ch channelKind) {
+	var state pluginapi.StateSyncBody
+	if env.Op == pluginapi.OpStateSync {
+		body, err := pluginapi.DecodeStateSyncBody(env.Body)
+		if err != nil {
+			return
+		}
+		if body.Scope == pluginapi.StateScopeLocale {
+			p.enqueueLocale(body.Data)
+			return
+		}
+		state = body
+	}
+
 	surfaceID := uiLifecycleSurfaceID(env.Op, env.Body)
 	p.mu.Lock()
 	if !p.closing && p.inFlight[ch] >= p.limits[ch] {
 		p.mu.Unlock()
 		p.server.droppedEvents.Add(1)
-		return nil
+		return
 	}
 	if !p.tryAddBusinessLocked() {
 		p.mu.Unlock()
-		return nil
+		return
 	}
 	p.inFlight[ch]++
 	var prevDone, myDone chan struct{}
@@ -593,7 +613,6 @@ func (p *peer) handleInboundNotify(env pluginapi.Envelope) error {
 				return
 			}
 		}
-		p.dispatchNotify(env, ch)
+		p.dispatchNotify(env, ch, state)
 	}()
-	return nil
 }

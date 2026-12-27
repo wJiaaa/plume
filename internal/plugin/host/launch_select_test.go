@@ -347,3 +347,56 @@ func TestSignedPluginKeyRevocationCancelsActiveAndInFlightStart(t *testing.T) {
 		}
 	})
 }
+
+func TestLocaleChangedDuringExternalLaunch(t *testing.T) {
+	const id = "vendor.locale"
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	writeMockNativePlugin(t, filepath.Join(dataDir, "local-plugins"), id, "1.0.0", "", []byte("fixture"), "", nil)
+	var host *Host
+	launcher := inProcFuncLauncher(func(_ context.Context, _ VerifiedImage, policy LaunchPolicy) (Child, error) {
+		if policy.Locale != pluginapi.LocaleEn {
+			t.Errorf("启动语言 %q", policy.Locale)
+		}
+		current := policy.Locale
+		return startInProcChild(host.lifeCtx, makeInProcRunStream(testInProcServerOpts{
+			beforeHello: func(context.Context) error {
+				host.SetLocale(ctx, "zh-CN")
+				return nil
+			},
+			onStateSync: func(body pluginapi.StateSyncBody) {
+				if body.Scope == pluginapi.StateScopeLocale {
+					var payload struct{ Locale string }
+					if err := json.Unmarshal(body.Data, &payload); err != nil {
+						t.Error(err)
+					}
+					current = payload.Locale
+				}
+			},
+			onToolCall: func(context.Context, pluginapi.ToolCall, func(pluginapi.Op, any) error) (pluginapi.ToolResult, error) {
+				raw, err := json.Marshal(current)
+				return pluginapi.ToolResult{Output: raw}, err
+			},
+		})), nil
+	})
+	host = New(Config{DataDir: dataDir, Launcher: launcher})
+	t.Cleanup(func() {
+		if err := host.Close(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := host.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	host.SetLocale(ctx, "en-GB")
+	if host.Stats().LaunchAttempts != 0 {
+		t.Fatal("切语启动了待命插件")
+	}
+	res, err := host.Call(ctx, id+"/ping", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(res.Output) != "\"zh-Hans\"" {
+		t.Fatalf("启动过程中切换的语言未在首条调用前到达: %s", res.Output)
+	}
+}

@@ -20,6 +20,7 @@ import (
 
 type testInProcServerOpts struct {
 	beforeHello func(ctx context.Context) error
+	onStateSync func(pluginapi.StateSyncBody)
 	onToolCall  func(ctx context.Context, call pluginapi.ToolCall, sendNotify func(op pluginapi.Op, body any) error) (pluginapi.ToolResult, error)
 	onExitWait  func()
 }
@@ -90,6 +91,14 @@ func makeInProcRunStream(opts testInProcServerOpts) func(ctx context.Context, in
 				})
 				if werr := sendOK(env.ID, body); werr != nil {
 					return werr
+				}
+			case pluginapi.OpStateSync:
+				body, err := pluginapi.DecodeStateSyncBody(env.Body)
+				if err != nil {
+					return err
+				}
+				if opts.onStateSync != nil {
+					opts.onStateSync(body)
 				}
 			case pluginapi.OpPing:
 				if werr := sendOK(env.ID, json.RawMessage(`{}`)); werr != nil {
@@ -937,5 +946,87 @@ func TestInProcessRegistrationBatchAtomic(t *testing.T) {
 	}
 	if err := host.RegisterInProcessPlugin(spec("plume.third"), first); err == nil || len(host.List().Plugins) != 2 || notifications.Load() != 1 {
 		t.Fatal("与已注册项冲突时应保留原目录")
+	}
+}
+
+func TestLocaleDeliveryFailureAndClose(t *testing.T) {
+	ctx := context.Background()
+	reported := make(chan error, 1)
+	release := make(chan struct{})
+	host := New(Config{DataDir: t.TempDir()})
+	var first sync.Once
+	host.SetDiagnosticCallback(func(op, id string, err error) {
+		if op == "state.sync:locale" && id == "plume.locale" {
+			first.Do(func() {
+				reported <- err
+				select {
+				case <-release:
+				case <-host.lifeCtx.Done():
+				}
+			})
+		}
+	})
+	t.Cleanup(func() {
+		if err := host.Close(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	manifest := makeBuiltinEchoManifest("plume.locale", "Locale", pluginapi.ActivationOnDemand)
+	watch := makeBuiltinEchoManifest("plume.listener", "Locale listener", pluginapi.ActivationOnDemand)
+	updates := make(chan string, 2)
+	failed := testInProcServerOpts{onExitWait: func() { <-host.lifeCtx.Done() }}
+	listener := testInProcServerOpts{onStateSync: func(body pluginapi.StateSyncBody) {
+		updates <- string(body.Data)
+	}}
+	if err := host.RegisterInProcessPlugin(
+		InProcessPluginSpec{Manifest: manifest, RunStream: makeInProcRunStream(failed)},
+		InProcessPluginSpec{Manifest: watch, RunStream: makeInProcRunStream(listener)},
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.EnsureReady(ctx, manifest.ID); err != nil {
+		t.Fatal(err)
+	}
+	// 固定在连接已经关闭、实例尚未摘表的窗口，验证入队失败不会静默丢失。
+	host.mu.RLock()
+	ep := host.externals[manifest.ID]
+	ep.mu.Lock()
+	conn := ep.activeInst.transport
+	ep.mu.Unlock()
+	host.mu.RUnlock()
+	conn.CloseClean()
+	host.SetLocale(ctx, "en")
+	select {
+	case err := <-reported:
+		var perr *pluginapi.Error
+		if !errors.As(err, &perr) || perr.Code != pluginapi.CodeProcessExited {
+			t.Fatalf("预期已断开，收到 %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("缺少语言投递失败诊断")
+	}
+	// 首轮英文广播被诊断回调阻塞，在切回英文前启动的新实例仍需从中文追到英文。
+	host.SetLocale(ctx, "zh-CN")
+	if _, err := host.EnsureReady(ctx, watch.ID); err != nil {
+		t.Fatal(err)
+	}
+	host.SetLocale(ctx, "en")
+	close(release)
+	for _, want := range []string{`{"locale":"zh-Hans"}`, `{"locale":"en"}`} {
+		select {
+		case got := <-updates:
+			if got != want {
+				t.Fatalf("收到 %s，预期 %s", got, want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("缺少语言更新 %s", want)
+		}
+	}
+	if err := host.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	host.SetLocale(ctx, "zh-CN")
+	if host.CurrentLocale() != pluginapi.LocaleEn {
+		t.Fatal("关闭后仍接受切语")
 	}
 }

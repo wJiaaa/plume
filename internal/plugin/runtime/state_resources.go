@@ -328,17 +328,12 @@ func (rt *Runtime) sendStateSyncToPlugin(ctx context.Context, pluginID string, b
 	return nil
 }
 
-// SetLocale 更新外部插件宿主当前解析后的界面语言，并在后台向已运行的外部插件广播语言切换通知。
+// SetLocale 同步更新插件启动语言，已运行实例由宿主在后台合并通知。
 func (rt *Runtime) SetLocale(locale string) {
-	if rt == nil || rt.host == nil {
+	if rt == nil || rt.host == nil || rt.closing.Load() {
 		return
 	}
-	parent := rt.workerBaseCtx()
-	go func() {
-		ctx, cancel := context.WithTimeout(parent, stateSyncSendTimeout)
-		defer cancel()
-		rt.host.SetLocale(ctx, locale)
-	}()
+	rt.host.SetLocale(rt.workerBaseCtx(), locale)
 }
 
 // SetShortcutGestureIssuer 绑定全局快捷键唤醒休眠插件后用于补签单源手势令牌的回调。
