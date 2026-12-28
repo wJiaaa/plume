@@ -181,17 +181,18 @@ onCleanup(() => {
 })
 ```
 
-### 铁律 5：优先组合 34 个 `Plume*` 原生组件与 11 个共享信号，遵守静态安全红线
+### 铁律 5：优先组合 37 个 `Plume*` 原生组件与 11 个共享信号，遵守静态安全红线
 
 宿主向所有 TSX 表面暴露了完整的原生组件库与实时环境信号，切换明暗主题或系统“减弱动态效果”时由底层零重建平滑插值：
 
 - **11 个共享信号（`useSignal<T>(name)`）**：`theme`（Satin 语义色板与圆角 token）、`darkMode`、`locale`（`"zh-Hans"` / `"en"`）、`reducedMotion`、`pointerCursor`、`sessionId`、`windowActive`、`windowHidden`、`surfaceVisible`、`surfaceWidth`、`surfaceHeight`。
-- **34 个 `Plume*` 原生组件（`import { ... } from "mygo/go"`）**：
+- **37 个 `Plume*` 原生组件（`import { ... } from "mygo/go"`）**：
   - **基础与展示（16）**：`PlumeButton`、`PlumeIconButton`、`PlumeButtonGroup`、`PlumeSegmented`、`PlumeSegmentedBar`、`PlumeSwitch`、`PlumeBadge`、`PlumeCard`、`PlumeCallout`、`PlumeIcon`（支持 `spin`、`rotate`、`brand:<id>`、`file:<path>`）、`PlumeEmptyState`、`PlumeScrollView`、`PlumeCollapse`、`PlumeSkeleton`、`PlumeMarkdown`、`PlumeGradient`（纯 GPU 线性渐变，零 CPU 遮罩）。
   - **表单输入（4）**：`PlumeTextField`（支持 `multiline`、`password`、`clearable`、`onEscape`/`onArrowUp`/`onArrowDown`）、`PlumeSelect`、`PlumeNumberField`、`PlumeSlider`。
   - **浮层、快捷键与分栏（6）**：`PlumeDialog`、`PlumeConfirmDialog`、`PlumePopover`、`PlumeContextMenu`、`PlumeKeyScope`（局部焦点快捷键作用域，自动避让输入框）、`PlumeResizer`（基于窗口绝对坐标的分栏拖拽条，支持贴边叠加与双击复位）。
   - **媒体与文件（5）**：`PlumeImageRef`（支持 `media://` CAS 缩略图与 `fallbackRef` 零白闪回退）、`PlumeImageFlight`（跨容器共享元素飞行过渡）、`PlumeLightbox`（全窗口缩放批注灯箱）、`PlumeFileDrop`、`PlumeFileDropZone`。
   - **重型内嵌引擎（3）**：`PlumeChatPane`（绑定插件专属子会话）、`PlumeDiff`（原生语法高亮 unified/split 差异视图）、`PlumeTerminal`（对接 `terminal.stream` 双向流控终端）。
+  - **会话协作控件（3，需声明 `V2_14Range`）**：`PlumeModelSelect`（应用自己的模型菜单，只回传模型 ID）、`PlumeSessionRequests`（就地处理插件名下会话等用户的审批、提问与计划确认；`sessions` 传 `[{id, label}]` 的 JSON，`prefer` 指定优先的会话，`others` 接住别处没人处理的请求）、`PlumePanelScope`（独立页借用右侧面板；`scope` 传 `{key, project, projects, sessions}` 的 JSON，`key` 为空即归还，本身不画界面）。三者都只认插件自己名下的会话。
 
 复用 `<PlumeDialog>`、`<PlumeConfirmDialog>`、`<PlumePopover>` 与 `<PlumeContextMenu>` 有一个关键隐性收益：它们打开时会自动向宿主登记子弹层守卫（`SetSurfaceOverlayOpen`），用户按 `Escape` 时只会关闭当前菜单或弹窗，不会误把外层侧边面板或设置页一并关掉。手写绝对定位浮层没有这层宿主联动。
 

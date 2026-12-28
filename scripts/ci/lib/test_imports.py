@@ -539,12 +539,10 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
         api = f"{ci.P}/pluginapi"
         ui_schema = f"{ci.P}/uischema"
         expected = frozenset({
-            "plume/internal/plugin/builtin/collab/bots",
             "plume/internal/plugin/builtin/collab/sessions",
             "plume/internal/plugin/builtin/collab/sidechat",
             "plume/internal/plugin/builtin/collab/spawnsession",
             "plume/internal/plugin/builtin/collab/subagents",
-            "plume/internal/plugin/builtin/ops/festival",
             "plume/internal/plugin/builtin/ops/image",
             "plume/internal/plugin/builtin/ops/sessioncards",
             "plume/internal/plugin/builtin/web/browser",
@@ -1051,7 +1049,7 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             ("plume/internal/app/pluginviews/ops/image", "github.com/egoist/mygo/ui"),
             ("plume/internal/app/pluginviews/ops/image", "plume/internal/ui/tokens/theme"),
             ("plume/internal/app/pluginviews/ops/image", f"{ci.P}/pluginapi"),
-            ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/bots"),
+            ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/subagents"),
             ("plume/internal/app/shell", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/shell", "plume/internal/app/pluginviews/web/browser"),
             ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/collab/sidechat"),
@@ -1080,8 +1078,8 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             ("plume/internal/app/state", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/state/kit", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/pluginviews/ops/image"),
-            ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/pluginviews/collab/bots"),
-            ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/pluginviews/collab/bots"),
+            ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/pluginviews/collab/spawnsession"),
+            ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/shell/pluginops/web", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/pluginviews/ops/image", "plume/internal/infra/storage/atomicfile"),
             ("plume/internal/app/pluginviews/ops/image", "plume/internal/infra/redact"),

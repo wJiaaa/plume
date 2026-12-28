@@ -59,8 +59,6 @@ type Deps struct {
 	OpenSplitSession   func(sessionID string) bool
 	OpenRailPage       func(pageID string)
 	ReloadSessions     func()
-	AttachmentStrip    func(key string, paths func() []string, onRemove func(path string)) // 画主对话同款附件条，转交插件原生视图
-	ListRow            ListRowFunc
 }
 
 // HubControllerBinder 由组合根提供，在单代 CollabHub 接线确立后绑定外部控制器回调，并返回同代仍持有所有权时执行的对称清理函数。
@@ -86,8 +84,6 @@ type Host struct {
 	sideChatModelLatest  atomic.Pointer[string]
 	sideChatModelSyncing atomic.Bool
 	peerCards            sync.Map
-	// avatars 缓存解码后的内置动物头像位图，只在 UI 主线程读写。
-	avatars map[string]*ui.Bitmap
 }
 
 // New 构造协作宿主，初始化唯一的 RolePolicyStore 与 TaskProjection。

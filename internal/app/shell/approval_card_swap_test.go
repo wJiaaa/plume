@@ -122,7 +122,7 @@ func TestApprovalCardSwapToQueuedQuestion(t *testing.T) {
 			if !okOldTitle {
 				t.Fatal("批准卡命令应可见")
 			}
-			dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS"))
+			dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_SHOTS"))
 			shot := func(i int) {
 				if dir != "" && (mode == "motion" || mode == "reduced") {
 					dumpMenuShot(t, dir, fmt.Sprintf("card-swap-%s-f%02d-%s", mode, i, dumpTheme()), h.tester)

@@ -43,6 +43,12 @@ type ChatPaneBridge struct {
 	SendPrompt     func(pluginID, surfaceID, scopeKey, text string) bool
 	DraftPrompt    func(pluginID, surfaceID, scopeKey, text string) bool
 	ReleaseSurface func(pluginID, surfaceID string)
+	// NewModelSelect 为 <PlumeModelSelect> 建一个模型菜单渲染器。
+	NewModelSelect func(pluginID, surfaceID string) func(ModelSelectOptions)
+	// BuildRequests 为 <PlumeSessionRequests> 渲染插件名下会话的请求卡。
+	BuildRequests func(pluginID, surfaceID string, opts SessionRequestsOptions)
+	// DeclarePanelScope 为 <PlumePanelScope> 记下独立页的右侧面板作用域。
+	DeclarePanelScope func(pluginID, surfaceID string, spec PanelScopeSpec)
 }
 
 // TerminalBridge 封装壳层向外部 TSX 视图注入的通用流式原生终端渲染、字号与配色热更新及脱敏截尾回调。
@@ -51,6 +57,25 @@ type TerminalBridge struct {
 	SetFont     func(pluginID, streamID string, fontSize float32)
 	SetTheme    func(pluginID, streamID, themeJSON string)
 	CaptureTail func(pluginID, streamID string, maxLines int) (string, error)
+}
+
+func (b ChatPaneBridge) newModelSelect(pluginID, surfaceID string) func(ModelSelectOptions) {
+	if b.NewModelSelect == nil {
+		return nil
+	}
+	return b.NewModelSelect(pluginID, surfaceID)
+}
+
+func (b ChatPaneBridge) buildRequests(pluginID, surfaceID string, opts SessionRequestsOptions) {
+	if b.BuildRequests != nil {
+		b.BuildRequests(pluginID, surfaceID, opts)
+	}
+}
+
+func (b ChatPaneBridge) declarePanelScope(pluginID, surfaceID string, spec PanelScopeSpec) {
+	if b.DeclarePanelScope != nil {
+		b.DeclarePanelScope(pluginID, surfaceID, spec)
+	}
 }
 
 // AdapterDeps 描述上层插件 UI 适配器创建 tsxhost.Controller 所需的窄回调集合。
@@ -266,6 +291,15 @@ func NewControllerFromAdapter(deps AdapterDeps) *Controller {
 			if cp := readChatPane(); cp.ReleaseSurface != nil {
 				cp.ReleaseSurface(pluginID, surfaceID)
 			}
+		},
+		NewModelSelect: func(pluginID, surfaceID string) func(ModelSelectOptions) {
+			return readChatPane().newModelSelect(pluginID, surfaceID)
+		},
+		BuildSessionRequests: func(pluginID, surfaceID string, opts SessionRequestsOptions) {
+			readChatPane().buildRequests(pluginID, surfaceID, opts)
+		},
+		DeclarePanelScope: func(pluginID, surfaceID string, spec PanelScopeSpec) {
+			readChatPane().declarePanelScope(pluginID, surfaceID, spec)
 		},
 		BuildTerminal: func(pluginID, surfaceID, streamID string, fontSize float32) {
 			if tb := readTerminal(); tb.Build != nil {

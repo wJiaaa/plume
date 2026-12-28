@@ -14,8 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/plugin/host/trust"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
 type labeledMockLauncher struct {
@@ -360,6 +361,7 @@ func TestLocaleChangedDuringExternalLaunch(t *testing.T) {
 		}
 		current := policy.Locale
 		return startInProcChild(host.lifeCtx, makeInProcRunStream(testInProcServerOpts{
+			minor: pluginapi.V2_13Range.MaxMinor,
 			beforeHello: func(context.Context) error {
 				host.SetLocale(ctx, "zh-CN")
 				return nil

@@ -1,14 +1,17 @@
-// plugin_tsx_media_wire.go 负责外部 TSX 视图的受控媒体缩略图解析与原地批注桥接装配（bindTSXMedia），
+// plugin_tsx_media_wire.go 负责外部 TSX 视图的受控媒体缩略图解析、原地批注桥接（bindTSXMedia）与内嵌终端（bindTSXTerminal）装配，
 // 统一执行 media.rw / screen.capture 插件能力门控与跨会话媒体授权核验，避免主壳跨层直引 tsxhost 子包。
 package shell
 
 import (
 	"cmp"
+	"errors"
 	"log"
 	"strings"
 	"sync"
 	"sync/atomic"
 
+	"github.com/egoist/mygo/plugins/terminal"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
@@ -18,6 +21,10 @@ import (
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
+	"plume/internal/infra/redact"
+	pluginruntime "plume/internal/plugin/runtime"
+	"plume/internal/ui/tokens/theme"
 )
 
 type pendingTSXAnnotate struct {
@@ -286,4 +293,174 @@ func (a *app) startTSXAnnotateMedia(
 		return
 	}
 	openOnUI()
+}
+
+func buildTSXTerminalTheme(r ui.Reader[theme.Palette], customJSON string) *terminal.Theme {
+	cur := theme.Compute(false, theme.AccentBlue, 0.5)
+	if r != nil {
+		cur = r.Peek()
+	} else if theme.TryCurrentUI() != nil {
+		cur = theme.Peek()
+	}
+	c := theme.ApplyTerminalThemeJSON(theme.ResolveTerminalColors(cur), customJSON)
+	return &terminal.Theme{
+		Background: c.Background,
+		Foreground: c.Foreground,
+		Cursor:     c.Cursor,
+		CursorText: c.CursorText,
+		Selection:  c.Selection,
+		Palette:    c.Palette,
+	}
+}
+
+func resolveTSXTerminalFont(a *app, fontSize float32) terminal.Font {
+	fam := strings.TrimSpace(ui.Untrack(a.ResolvedCodeFont))
+	if fam == "" {
+		fam = "monospace"
+	}
+	sz := fontSize
+	if sz <= 0 {
+		sz = ui.Untrack(a.Prefs.CodeFontSizeValue)
+	}
+	if sz <= 0 {
+		sz = 13
+	}
+	return terminal.Font{Family: fam, Size: sz, LineHeight: 1.2}
+}
+
+func (a *app) bindTSXTerminal(extUI *pluginui.ExternalUIAdapter, pluginRT *pluginruntime.Runtime, addCleanup func(func())) {
+	if a == nil || extUI == nil || pluginRT == nil {
+		return
+	}
+	var streamThemes sync.Map
+	themeKey := func(pluginID, streamID string) string { return pluginID + "\x00" + streamID }
+	loadThemeJSON := func(pluginID, streamID string) string {
+		if v, ok := streamThemes.Load(themeKey(pluginID, streamID)); ok {
+			return v.(string)
+		}
+		return ""
+	}
+	pluginRT.SetOnTerminalStreamClosedCallback(func(pluginID, streamID string) {
+		streamThemes.Delete(themeKey(pluginID, streamID))
+		if a.pluginUIMgr != nil {
+			a.pluginUIMgr.ReleaseTerminalRelay(pluginID, streamID)
+		}
+	})
+	extUI.BindTSXTerminal(pluginui.TSXTerminalHooks{
+		Build: func(pluginID, surfaceID, streamID string, fontSize float32) {
+			mgr := a.pluginUIMgr
+			tsMgr := pluginRT.TerminalStreams()
+			if mgr == nil || tsMgr == nil {
+				return
+			}
+			r := theme.Reader()
+			fontSpec := resolveTSXTerminalFont(a, fontSize)
+			th := buildTSXTerminalTheme(r, loadThemeJSON(pluginID, streamID))
+
+			curTerm := mgr.GetHostedTerminal(pluginID, streamID)
+			if curTerm == nil {
+				conn, ok := tsMgr.LookupStream(pluginID, streamID)
+				if !ok || conn == nil {
+					ui.Text(locales.TsxTerminalDisconnected).Key("tsx-term-disc-"+streamID).Style(
+						s.Padding(theme.Space12),
+						s.FontSize(theme.FontCaption),
+						s.TextColor(s.Palette.TextMuted),
+					)
+					return
+				}
+				relay := mgr.BorrowTerminalRelay(pluginID, streamID, conn)
+				nextTerm, err := terminal.New(terminal.Options{
+					Conn:          relay,
+					Font:          fontSpec,
+					Theme:         th,
+					DarkTheme:     th,
+					Padding:       terminal.Padding{X: 8, Y: 6},
+					PaddingColor:  terminal.PaddingExtend,
+					NoExitMessage: true,
+					OnExit: func(_ int) {
+						mgr.ReleaseTerminalRelay(pluginID, streamID)
+					},
+				})
+				if err != nil {
+					_ = relay.Close() // 构造终端失败时关闭借用读端防止读泵阻塞
+					ui.Text(err.Error()).Key("tsx-term-err-"+streamID).Style(
+						s.Padding(theme.Space12),
+						s.FontSize(theme.FontCaption),
+						s.TextColor(s.Palette.Danger),
+					)
+					return
+				}
+				if !mgr.BindHostedTerminal(pluginID, streamID, nextTerm, nil) {
+					_ = nextTerm.Close()
+					return
+				}
+				curTerm = nextTerm
+			} else {
+				curTerm.SetTheme(th, th)
+				curTerm.SetFont(fontSpec)
+			}
+
+			firstTheme := true
+			theme.WatchOn(r, func(_, _ theme.Palette) {
+				if firstTheme {
+					firstTheme = false
+					return
+				}
+				nextTh := buildTSXTerminalTheme(r, loadThemeJSON(pluginID, streamID))
+				curTerm.SetTheme(nextTh, nextTh)
+			})
+			termEl := terminal.View(curTerm).Key("tsx-term-native-"+pluginID+"-"+streamID).Style(
+				s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0),
+			)
+			mgr.TrackTerminalFocus(surfaceID, termEl)
+		},
+		SetFont: func(pluginID, streamID string, fontSize float32) {
+			if a.pluginUIMgr == nil {
+				return
+			}
+			if curTerm := a.pluginUIMgr.GetHostedTerminal(pluginID, streamID); curTerm != nil {
+				curTerm.SetFont(resolveTSXTerminalFont(a, fontSize))
+			}
+		},
+		SetTheme: func(pluginID, streamID, themeJSON string) {
+			trimmed := strings.TrimSpace(themeJSON)
+			if trimmed == "" {
+				streamThemes.Delete(themeKey(pluginID, streamID))
+			} else {
+				streamThemes.Store(themeKey(pluginID, streamID), trimmed)
+			}
+			if a.pluginUIMgr == nil {
+				return
+			}
+			if curTerm := a.pluginUIMgr.GetHostedTerminal(pluginID, streamID); curTerm != nil {
+				nextTh := buildTSXTerminalTheme(nil, trimmed)
+				curTerm.SetTheme(nextTh, nextTh)
+			}
+		},
+		CaptureTail: func(pluginID, streamID string, maxLines int) (string, error) {
+			tsMgr := pluginRT.TerminalStreams()
+			if tsMgr == nil {
+				return "", errors.New("terminal stream manager unavailable")
+			}
+			// 强制验证 streamID 归属当前 pluginID，严禁跨插件读取其它终端输出。
+			if _, ok := tsMgr.LookupStream(pluginID, streamID); !ok {
+				return "", errors.New("terminal stream not found or access denied")
+			}
+			mgr := a.pluginUIMgr
+			if mgr == nil {
+				return "", errors.New("terminal manager unavailable")
+			}
+			curTerm := mgr.GetHostedTerminal(pluginID, streamID)
+			if curTerm == nil {
+				return "", nil
+			}
+			return redact.Text(trimTerminalTailLines(curTerm.Text(), maxLines)), nil
+		},
+	})
+	if addCleanup != nil {
+		addCleanup(func() {
+			pluginRT.SetOnTerminalStreamClosedCallback(nil)
+			extUI.BindTSXTerminal(pluginui.TSXTerminalHooks{})
+		})
+	}
 }

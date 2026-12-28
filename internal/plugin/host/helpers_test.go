@@ -174,7 +174,7 @@ func (c *memKillErrChild) serve() {
 				PluginID:       req.PluginID,
 				PluginVersion:  req.PluginVersion,
 				ManifestSHA256: req.ManifestSHA256,
-				Selected:       pluginapi.Version{Major: 2, Minor: req.API.MaxMinor},
+				Selected:       pluginapi.Version{Major: 2, Minor: pluginapi.V2_13Range.MaxMinor},
 				Nonce:          req.Nonce,
 				Concurrency:    req.Concurrency,
 			})

@@ -29,7 +29,6 @@ import (
 
 var plan13BuiltinContractPluginIDs = []string{
 	"plume.session-status-cards",
-	"plume.festival",
 	"plume.usage",
 	"plume.sessions",
 	"plume.worktree",
@@ -39,7 +38,6 @@ var plan13BuiltinContractPluginIDs = []string{
 	"plume.image",
 	"plume.browser",
 	"plume.preview",
-	"plume.bots",
 }
 
 func assertPlan13DiagnosticsClean(t *testing.T, label string, tt *ui.Tester) {
@@ -116,7 +114,7 @@ func TestPluginsAll15HotToggleMatrix(t *testing.T) {
 			len(h.app.extUI.RailPages(m)), len(h.app.extUI.PanelSpecs(m)))
 	}
 
-	// 4. 逐个热启用全部 15 个插件，验证目录、预编译槽位快照与 Agent 工具恢复。
+	// 4. 逐个热启用全部 10 个插件，验证目录、预编译槽位快照与 Agent 工具恢复。
 	for _, id := range plan13BuiltinContractPluginIDs {
 		if err := h.app.settings.dialog.Plugins.SetEnabled(id, true); err != nil {
 			t.Fatalf("热启用插件 %s 失败: %v", id, err)
@@ -126,10 +124,8 @@ func TestPluginsAll15HotToggleMatrix(t *testing.T) {
 		})
 		h.tester.Frame()
 	}
-	const botsRailPageID = "ext:plume.bots:bots"
 	h.applyUntil("全量热启用后预编译槽位与目录恢复", func() bool {
-		return h.app.extUI.HasRailPage(botsRailPageID) &&
-			h.app.extUI.HasPanelKind(prefs.CanonicalPanelKindSideChat) &&
+		return h.app.extUI.HasPanelKind(prefs.CanonicalPanelKindSideChat) &&
 			len(h.app.settings.dialog.Plugins.Catalog(m)) == len(plan13BuiltinContractPluginIDs)
 	})
 	h.settle()
@@ -148,7 +144,7 @@ func TestPluginsCmdKAndStartPaneNavigation(t *testing.T) {
 	t.Cleanup(func() { h.tester.SetLocale("") })
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.Resize(1280, 820)
-	_ = attachContractPluginsForCollabE2E(t, h)
+	registerRooms(t, h, attachContractPluginsForCollabE2E(t, h))
 	h.settle()
 
 	now := time.Now().UnixMilli()
@@ -161,47 +157,45 @@ func TestPluginsCmdKAndStartPaneNavigation(t *testing.T) {
 
 	m := locales.In("zh-Hans")
 
-	const botsRailPageID = "ext:plume.bots:bots"
-
-	// 1. 验证 Cmd+K 收录纯契约插件独立页与异步缓存的插件命令条目，并在真实命令面板中导航打开拍档页后按 Esc 退出。
-	var botsEntry *deskoverlays.CmdKEntry
+	// 1. 验证 Cmd+K 收录纯契约插件独立页与异步缓存的插件命令条目，并在真实命令面板中导航打开插件页后按 Esc 退出。
+	var pageEntry *deskoverlays.CmdKEntry
 	var foundPluginCmd bool
 	h.applyUntil("Cmd+K 汇总纯契约插件独立页与命令条目", func() bool {
-		botsEntry, foundPluginCmd = nil, false
+		pageEntry, foundPluginCmd = nil, false
 		entries := deskoverlays.CmdKEntries(&h.app.App, &h.app.desktop.overlays, m, "")
 		for i := range entries {
 			e := entries[i]
-			if strings.Contains(e.ID, "plume.bots:bots") || e.Title == "拍档" {
+			if e.Title == roomsTitle {
 				cp := e
-				botsEntry = &cp
+				pageEntry = &cp
 			}
 			if strings.HasPrefix(e.ID, "plugin-ext-cmd:") {
 				foundPluginCmd = true
 			}
 		}
-		return botsEntry != nil && foundPluginCmd
+		return pageEntry != nil && foundPluginCmd
 	})
 	if err := h.tester.Click("搜索"); err != nil {
 		t.Fatalf("打开 Cmd+K 失败: %v", err)
 	}
 	h.settle()
-	h.tester.Type("拍档")
+	h.tester.Type(roomsTitle)
 	h.settle()
-	if !h.tester.HasText("拍档") {
-		t.Fatalf("Cmd+K 搜索应展示「拍档」，texts=%q", h.tester.Texts())
+	if !h.tester.HasText(roomsTitle) {
+		t.Fatalf("Cmd+K 搜索应展示「房间」，texts=%q", h.tester.Texts())
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
 	// 移开停留在顶栏「搜索」按钮上的指针，避免原生 Tooltip 在 settle 停留后弹出并以 layerEscape 拦截后续独立页退出键。
 	h.tester.MoveTo(ui.Point{X: 640, Y: 410})
 	h.settle()
-	if botsEntry.Run == nil {
-		t.Fatal("拍档 Cmd+K 条目缺少 Run 回调")
+	if pageEntry.Run == nil {
+		t.Fatal("插件页 Cmd+K 条目缺少 Run 回调")
 	}
-	botsEntry.Run()
+	pageEntry.Run()
 	h.settle()
-	if h.app.MainWindow().ActivePluginRailPage != botsRailPageID {
-		t.Fatalf("通过 Cmd+K 导航应打开拍档独立页 %q，实际=%q", botsRailPageID, h.app.MainWindow().ActivePluginRailPage)
+	if h.app.MainWindow().ActivePluginRailPage != roomsPageSurface {
+		t.Fatalf("通过 Cmd+K 导航应打开插件独立页 %q，实际=%q", roomsPageSurface, h.app.MainWindow().ActivePluginRailPage)
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
@@ -213,15 +207,15 @@ func TestPluginsCmdKAndStartPaneNavigation(t *testing.T) {
 	panelframe.OpenPanel(&h.app.panels.frame)
 	h.settle()
 	startSnap := h.app.actions.CollectStartPanePlugins(s1.ID, "", m)
-	foundBotsInStart := false
+	foundInStart := false
 	for _, rp := range startSnap.RailPages {
-		if rp.ID == botsRailPageID {
-			foundBotsInStart = true
+		if rp.ID == roomsPageSurface {
+			foundInStart = true
 			break
 		}
 	}
-	if !foundBotsInStart {
-		t.Fatalf("StartPanePluginSnapshot 应包含纯契约独立页 %q，实际=%+v", botsRailPageID, startSnap.RailPages)
+	if !foundInStart {
+		t.Fatalf("StartPanePluginSnapshot 应包含纯契约独立页 %q，实际=%+v", roomsPageSurface, startSnap.RailPages)
 	}
 
 	h.app.actions.OpenPluginSlot("plume.side-chat", "side-chat")
@@ -230,10 +224,10 @@ func TestPluginsCmdKAndStartPaneNavigation(t *testing.T) {
 		t.Fatalf("openPluginSlot(side-chat) 应打开右侧侧边聊天面板，实际=%+v (ok=%v)", tab, ok)
 	}
 
-	h.app.actions.OpenPluginSlot("plume.bots", "bots")
+	h.app.actions.OpenPluginSlot(roomsPluginID, roomsPageSlot)
 	h.settle()
-	if h.app.MainWindow().ActivePluginRailPage != botsRailPageID {
-		t.Fatalf("openPluginSlot(bots) 应打开独立页 %q，实际=%q", botsRailPageID, h.app.MainWindow().ActivePluginRailPage)
+	if h.app.MainWindow().ActivePluginRailPage != roomsPageSurface {
+		t.Fatalf("openPluginSlot(rooms) 应打开独立页 %q，实际=%q", roomsPageSurface, h.app.MainWindow().ActivePluginRailPage)
 	}
 	assertPlan13DiagnosticsClean(t, "场景3-CmdK与开始页导航", h.tester)
 }

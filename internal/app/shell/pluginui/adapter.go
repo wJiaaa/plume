@@ -206,6 +206,24 @@ func (a *ExternalUIAdapter) HasRailPage(pageID string) bool {
 	return ok
 }
 
+// PluginRailPage 返回插件 pluginID 声明的首个独立主舞台页 ID；插件未启用或没有独立页时返回空串。
+func (a *ExternalUIAdapter) PluginRailPage(pluginID string) string {
+	prefix := externalSlotKey(strings.TrimSpace(pluginID), "")
+	if a == nil || strings.TrimSpace(pluginID) == "" {
+		return ""
+	}
+	snap := a.catalogSnapshot()
+	if snap == nil {
+		return ""
+	}
+	for _, page := range snap.railPages {
+		if strings.HasPrefix(page.ID, prefix) {
+			return page.ID
+		}
+	}
+	return ""
+}
+
 // IsNativeRailPage 报告目标独立主舞台页是否由内置原生视图承载（非外置 WKWebView OpHole）。
 func (a *ExternalUIAdapter) IsNativeRailPage(pageID string) bool {
 	if a == nil || a.cfg.Manager == nil {
@@ -534,52 +552,6 @@ func (a *ExternalUIAdapter) surfaceSnapshot() *slotSurfaceCache {
 		a.surfaceCache.Store(next)
 	}
 	return next
-}
-
-func (a *ExternalUIAdapter) slotsByKind(kind pluginapi.UISlotKind, pluginID string) []ExternalSlotEntry {
-	snap := a.catalogSnapshot()
-	if snap == nil {
-		return nil
-	}
-	if pluginID == "" {
-		return snap.byKind[kind]
-	}
-	return snap.byKindPlugin[kind][pluginID]
-}
-
-func (a *ExternalUIAdapter) findSlot(kind pluginapi.UISlotKind, key string) (ExternalSlotEntry, bool) {
-	if snap := a.catalogSnapshot(); snap != nil {
-		if e, ok := snap.byKey[kind][key]; ok {
-			return e, true
-		}
-	}
-	return ExternalSlotEntry{}, false
-}
-
-func (a *ExternalUIAdapter) matchToolCard(toolName string) (ExternalSlotEntry, bool) {
-	if toolName = strings.TrimSpace(toolName); toolName != "" {
-		if snap := a.catalogSnapshot(); snap != nil {
-			if e, ok := snap.toolIndex[toolName]; ok {
-				return e, true
-			}
-			if lower := strings.ToLower(toolName); lower != toolName {
-				if e, ok := snap.toolIndex[lower]; ok {
-					return e, true
-				}
-			}
-			if pid, local, hasSlash := strings.Cut(toolName, "/"); hasSlash && pid != "" && local != "" {
-				if e, ok := snap.toolIndex[local]; ok && e.PluginID == pid {
-					return e, true
-				}
-				if lowerLocal := strings.ToLower(local); lowerLocal != local {
-					if e, ok := snap.toolIndex[lowerLocal]; ok && e.PluginID == pid {
-						return e, true
-					}
-				}
-			}
-		}
-	}
-	return ExternalSlotEntry{}, false
 }
 
 func (a *ExternalUIAdapter) nativeViewCtxFromEntry(

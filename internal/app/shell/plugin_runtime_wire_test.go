@@ -636,10 +636,8 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 		"plume.spawn-session",
 		"plume.subagents",
 		"plume.session-status-cards",
-		"plume.festival",
 		"plume.browser",
 		"plume.preview",
-		"plume.bots",
 	}
 	h.applyUntil("全部自启内置插件就绪", func() bool {
 		ready := make(map[string]bool, len(startupBuiltinIDs))

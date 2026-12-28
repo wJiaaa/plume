@@ -1,7 +1,7 @@
 // builtin_views_roundtrip_test.go 实现 T04 与 W01–W35 全链路验收测试：
 // 覆盖 SQLite v6 级联删除与账本保留、真实主壳目录缓存与受保护审批拦截、
-// 11 个内置契约插件经真实 Runtime + Store + pluginsdk.Server + pluginui.Manager 的写/读/错/重启重读闭环、
-// 声明式/命令与 session-status-cards 双槽回归、身份防错投，以及全部 19 项原生绑定冷启动 Mount/RPC/Unmount 与竞态边界。
+// 8 个内置契约插件经真实 Runtime + Store + pluginsdk.Server + pluginui.Manager 的写/读/错/重启重读闭环、
+// 声明式/命令与 session-status-cards 双槽回归、身份防错投，以及全部 15 项原生绑定冷启动 Mount/RPC/Unmount 与竞态边界。
 package shell
 
 import (
@@ -40,7 +40,6 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/storage/sqlitedb"
-	collabbots "plume/internal/plugin/builtin/collab/bots"
 	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
 	collabspawnsession "plume/internal/plugin/builtin/collab/spawnsession"
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
@@ -440,36 +439,38 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 
 	t.Run("W03_W04_CatalogCacheAndOriginIsolation", func(t *testing.T) {
 		env := newRoundTripEnv(t, nil)
-		// W03：真实目录含 11 份内置清单与 19 项静态原生键。
+		// W03：真实目录含 8 份内置清单与 15 项静态原生键。
 		cat := collectBuiltinSlotCatalog(env.pluginRT)
 		if err := env.h.app.pluginUIMgr.ValidateBuiltinViewBindings(cat); err != nil {
 			t.Fatalf("W03 ValidateBuiltinViewBindings 失败: %v", err)
 		}
 
-		// W04：停用内置插件 -> 目录版本递增且 RailPage 消失 -> 重启用后恢复。
+		registerRooms(t, env.h, env.pluginRT)
+
+		// W04：停用插件 -> 目录版本递增且 RailPage 消失 -> 重启用后恢复。
 		v1 := env.h.app.extUI.SlotSnapshotVersion()
-		if !env.h.app.extUI.HasRailPage("ext:plume.bots:bots") {
-			t.Fatal("启用态 plume.bots 独立页应可达")
+		if !env.h.app.extUI.HasRailPage(roomsPageSurface) {
+			t.Fatal("启用态 测试插件 独立页应可达")
 		}
-		if err := env.runPumped("停用 plume.bots", func(ctx context.Context) error {
-			return env.pluginRT.SetPluginEnabled(ctx, "plume.bots", false)
+		if err := env.runPumped("停用 测试插件", func(ctx context.Context) error {
+			return env.pluginRT.SetPluginEnabled(ctx, roomsPluginID, false)
 		}); err != nil {
-			t.Fatalf("停用 plume.bots 失败: %v", err)
+			t.Fatalf("停用 测试插件 失败: %v", err)
 		}
-		if env.h.app.extUI.HasRailPage("ext:plume.bots:bots") {
-			t.Fatal("停用 plume.bots 后 RailPage 必须立即可见失效")
+		if env.h.app.extUI.HasRailPage(roomsPageSurface) {
+			t.Fatal("停用 测试插件 后 RailPage 必须立即可见失效")
 		}
 		v2 := env.h.app.extUI.SlotSnapshotVersion()
 		if v2 == v1 {
 			t.Fatalf("停用后目录快照指纹应变化：v1=%d v2=%d", v1, v2)
 		}
-		if err := env.runPumped("重新启用 plume.bots", func(ctx context.Context) error {
-			return env.pluginRT.SetPluginEnabled(ctx, "plume.bots", true)
+		if err := env.runPumped("重新启用 测试插件", func(ctx context.Context) error {
+			return env.pluginRT.SetPluginEnabled(ctx, roomsPluginID, true)
 		}); err != nil {
-			t.Fatalf("重新启用 plume.bots 失败: %v", err)
+			t.Fatalf("重新启用 测试插件 失败: %v", err)
 		}
-		if !env.h.app.extUI.HasRailPage("ext:plume.bots:bots") {
-			t.Fatal("重新启用后 plume.bots 独立页必须恢复可达")
+		if !env.h.app.extUI.HasRailPage(roomsPageSurface) {
+			t.Fatal("重新启用后 测试插件 独立页必须恢复可达")
 		}
 
 		// W04：同 ID 异来源与 EnabledOrder 变化均触发缓存指纹失效且非 builtin 永不命中原生绑定。
@@ -479,8 +480,8 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			Manager: env.h.app.pluginUIMgr,
 			CatalogFn: func() []pluginui.ExternalSlotEntry {
 				return []pluginui.ExternalSlotEntry{{
-					PluginID: "plume.bots", Origin: origin, DisplayName: "Bots", Generation: "g1", EnabledOrder: order,
-					Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "bots", Title: "Bots"},
+					PluginID: roomsPluginID, Origin: origin, DisplayName: roomsTitle, Generation: "g1", EnabledOrder: order,
+					Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: roomsPageSlot, Title: roomsTitle},
 				}}
 			},
 		})
@@ -498,8 +499,8 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			t.Fatalf("顺序与来源变化必须刷新缓存指纹: fp1=%d fp2=%d fp3=%d", fp1, fp2, fp3)
 		}
 		if fn, ok := env.h.app.pluginUIMgr.LookupNativeView(pluginui.ExternalSlotEntry{
-			PluginID: "plume.bots", Origin: string(pluginhost.OriginMarket),
-			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "bots"},
+			PluginID: roomsPluginID, Origin: string(pluginhost.OriginMarket),
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: roomsPageSlot},
 		}); ok || fn != nil {
 			t.Fatal("同 ID 市场来源绝不可命中内置原生视图")
 		}
@@ -511,6 +512,8 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		env.h.app.sessions.OpenSession(s1.ID)
 		env.h.settle()
 
+		registerRooms(t, env.h, env.pluginRT)
+
 		// W05：经真实 ExternalUIAdapter 主壳入口渲染独立页、侧栏、设置、面板与对话流槽位。
 		pal := theme.Compute(false, s.Color{}, 0.5)
 		pal.Reduced = true
@@ -518,9 +521,9 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		tt := ui.NewTester(func() {
 			theme.Bind(ui.NewSignal(pal))
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				ext.BuildRailPage("ext:plume.bots:bots", 960, 600)
+				ext.BuildRailPage(roomsPageSurface, 960, 600)
 				ext.BuildRailPageSidebar(stateplugins.PageSidebarReq{
-					PageID: "ext:plume.bots:bots", Width: 240,
+					PageID: roomsPageSurface, Width: 240,
 				})
 				ext.BuildPluginSettingsBody("plume.subagents")
 				ext.BuildPanelBody(stateplugins.PanelBodyReq{
@@ -545,7 +548,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		env.h.drainUpdates()
 
 		// 断言各入口均在真实 Manager 中登记活跃原生表面（覆盖四大主入口 + 对话流四入口）。
-		for _, pid := range []string{"plume.image", "plume.bots", "plume.subagents", "plume.side-chat", "plume.spawn-session"} {
+		for _, pid := range []string{"plume.image", roomsPluginID, "plume.subagents", "plume.side-chat", "plume.spawn-session"} {
 			if len(env.h.app.pluginUIMgr.ActiveNativeSurfaces(pid)) == 0 {
 				t.Fatalf("W05 主壳真实入口未能激活插件 %s 的原生表面", pid)
 			}
@@ -976,7 +979,6 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		}{
 			{"plume.session-status-cards", pluginapi.UISlotSessionMark, "session-cards-mark"},
 			{"plume.session-status-cards", pluginapi.UISlotNativeSettings, "settings"},
-			{"plume.festival", pluginapi.UISlotHomeBackdrop, "festival"},
 			{"plume.sessions", pluginapi.UISlotNativeSettings, "settings"},
 			{"plume.spawn-session", pluginapi.UISlotNativeSettings, "settings"},
 			{"plume.spawn-session", pluginapi.UISlotGeneralSettings, "general-settings"},
@@ -1299,7 +1301,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		env := newRoundTripEnv(t, nil)
 		s1 := seedTestSession(t, env.h, "W35 全量29键冷启动会话", nil)
 
-		// 为全部 7 个含业务 UI RPC 的内置原生视图插件指定真实探测方法；
+		// 为全部 5 个含业务 UI RPC 的内置原生视图插件指定真实探测方法；
 		// plume.image V18 image-card 为零 UI RPC 纯工具插件，在 W35 中校验冷启动 MountUI -> UnmountUI 闭环与 CodeUnsupported 隔离。
 		rpcProbeFor := map[string]struct {
 			method string
@@ -1310,10 +1312,9 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			"plume.subagents":     {method: "subagents.list_roles", args: func(uint64) string { return `{}` }},
 			"plume.preview":       {method: pluginapi.WebSurfaceRPCState, args: func(seq uint64) string { return fmt.Sprintf(`{"mountSeq":%d}`, seq) }},
 			"plume.browser":       {method: "browser.settings", args: func(uint64) string { return `{"op":"get"}` }},
-			"plume.bots":          {method: "bots.list", args: func(uint64) string { return `{}` }},
 		}
 
-		// W35 Part 1：对全部 19 项静态原生键逐一走冷启动真实 pluginsdk.Server：OnUIMount -> (InvokeUIRPC) -> OnUIUnmount。
+		// W35 Part 1：对全部 15 项静态原生键逐一走冷启动真实 pluginsdk.Server：OnUIMount -> (InvokeUIRPC) -> OnUIUnmount。
 		w35MountKeys := expected19BuiltinNativeKeys
 		for idx, item := range w35MountKeys {
 			surfID := fmt.Sprintf("w35:%s:%s:%s:%d", item.code, item.key.PluginID, item.key.SlotID, idx+1)
@@ -1377,10 +1378,10 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			}
 		}
 
-		// W35 Part 1b：直连全部 7 个真实内置原生视图插件的 ContractSpec（真实 pluginsdk.Server），
-		// 以同步 KindRequest(OpUIUnmount) 证明全部 17 项原生键在插件侧注册并执行了 OnUIUnmount（零吞 CodeUnsupported、精确卸载计数），
+		// W35 Part 1b：直连全部 6 个真实内置原生视图插件的 ContractSpec（真实 pluginsdk.Server），
+		// 以同步 KindRequest(OpUIUnmount) 证明全部 15 项原生键在插件侧注册并执行了 OnUIUnmount（零吞 CodeUnsupported、精确卸载计数），
 		// 并对有状态事件广播插件实证卸载后不再向已卸载 surfaceId 发布新事件（同步 ContractSpec 通道 + 真实 Runtime 通知通道双层验证）。
-		t.Run("all_7_contract_specs_real_plugin_unmount_proof", func(t *testing.T) {
+		t.Run("all_6_contract_specs_real_plugin_unmount_proof", func(t *testing.T) {
 			contractRunners := map[string]func(context.Context, io.Reader, io.Writer) error{
 				"plume.spawn-session": builtinContractRun(collabspawnsession.ContractSpec(pluginapi.Identity{ID: "plume.spawn-session", Version: "1.0.0"})),
 				"plume.side-chat":     builtinContractRun(collabsidechat.ContractSpec(pluginapi.Identity{ID: "plume.side-chat", Version: "1.0.0"})),
@@ -1388,10 +1389,9 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				"plume.image":         builtinContractRun(opsimage.ContractSpec(pluginapi.Identity{ID: "plume.image", Version: "1.0.0"})),
 				"plume.preview":       builtinContractRun(webpreview.ContractSpec(pluginapi.Identity{ID: "plume.preview", Version: "1.0.0"})),
 				"plume.browser":       builtinContractRun(webbrowser.ContractSpec(pluginapi.Identity{ID: "plume.browser", Version: "1.0.0"})),
-				"plume.bots":          builtinContractRun(collabbots.ContractSpec(pluginapi.Identity{ID: "plume.bots", Version: "1.0.0"}, collabbots.Options{})),
 			}
-			if len(contractRunners) != 7 {
-				t.Fatalf("W35 期望覆盖 7 个内置原生视图插件，实际=%d", len(contractRunners))
+			if len(contractRunners) != 6 {
+				t.Fatalf("W35 期望覆盖 6 个内置原生视图插件，实际=%d", len(contractRunners))
 			}
 
 			keysByPlugin := make(map[string][]struct {
@@ -1484,7 +1484,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				}
 				peer.close()
 			}
-			if len(testedPlugins) != 7 || pluginSideUnmounts.Load() != 17 {
+			if len(testedPlugins) != 6 || pluginSideUnmounts.Load() != 15 {
 				t.Fatalf("W35-direct 插件侧真实卸载统计不完整: plugins=%d unmounts=%d", len(testedPlugins), pluginSideUnmounts.Load())
 			}
 
@@ -1595,11 +1595,11 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			mgr := pluginui.NewManager(pluginui.ManagerConfig{Runtime: rtStub})
 			defer mgr.Close()
 
-			const surfID = "ext:plume.bots:bots"
+			const surfID = roomsPageSurface
 			var evMu sync.Mutex
 			var got []string
 			if err := mgr.RegisterNativeView(pluginui.NativeViewKey{
-				PluginID: "plume.bots", Slot: pluginapi.UISlotPage, SlotID: "bots",
+				PluginID: roomsPluginID, Slot: pluginapi.UISlotPage, SlotID: roomsPageSlot,
 			}, func(v pluginsurface.View) {
 				unsub := v.Subscribe(func(topic string, payload json.RawMessage) {
 					evMu.Lock()
@@ -1615,8 +1615,8 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				Manager: mgr,
 				CatalogFn: func() []pluginui.ExternalSlotEntry {
 					return []pluginui.ExternalSlotEntry{{
-						PluginID: "plume.bots", Origin: "builtin", Generation: "g1",
-						Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "bots"},
+						PluginID: roomsPluginID, Origin: "builtin", Generation: "g1",
+						Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: roomsPageSlot},
 					}}
 				},
 			})
@@ -1637,16 +1637,16 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			}
 
 			// 挂载回执返回前抢发 3 条事件：仅第 1 条匹配 (gen-real-1, seq)，错代际与错序号必须被过滤。
-			if !mgr.DispatchNativeViewEvent("plume.bots", "gen-real-1", pluginapi.UIPublishBody{
-				SurfaceID: surfID, MountSeq: seq, Revision: 1, Event: "bots.changed", Payload: json.RawMessage(`{"from":"early-valid"}`),
+			if !mgr.DispatchNativeViewEvent(roomsPluginID, "gen-real-1", pluginapi.UIPublishBody{
+				SurfaceID: surfID, MountSeq: seq, Revision: 1, Event: "rooms.changed", Payload: json.RawMessage(`{"from":"early-valid"}`),
 			}) {
 				t.Fatal("挂载提交前的合法抢发事件应被暂存接收")
 			}
-			_ = mgr.DispatchNativeViewEvent("plume.bots", "gen-wrong-9", pluginapi.UIPublishBody{
-				SurfaceID: surfID, MountSeq: seq, Revision: 2, Event: "bots.changed", Payload: json.RawMessage(`{"from":"wrong-gen"}`),
+			_ = mgr.DispatchNativeViewEvent(roomsPluginID, "gen-wrong-9", pluginapi.UIPublishBody{
+				SurfaceID: surfID, MountSeq: seq, Revision: 2, Event: "rooms.changed", Payload: json.RawMessage(`{"from":"wrong-gen"}`),
 			})
-			_ = mgr.DispatchNativeViewEvent("plume.bots", "gen-real-1", pluginapi.UIPublishBody{
-				SurfaceID: surfID, MountSeq: seq + 99, Revision: 3, Event: "bots.changed", Payload: json.RawMessage(`{"from":"wrong-seq"}`),
+			_ = mgr.DispatchNativeViewEvent(roomsPluginID, "gen-real-1", pluginapi.UIPublishBody{
+				SurfaceID: surfID, MountSeq: seq + 99, Revision: 3, Event: "rooms.changed", Payload: json.RawMessage(`{"from":"wrong-seq"}`),
 			})
 			tt.Frame()
 			evMu.Lock()
@@ -1658,7 +1658,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 
 			// 放行挂载提交，验证暂存的合法事件精确交付，错代际与错序号零泄漏。
 			close(release)
-			if gen, gotSeq, _, err := mgr.WaitSurfaceIdentity(context.Background(), "plume.bots", surfID); err != nil || gen != "gen-real-1" || gotSeq != seq {
+			if gen, gotSeq, _, err := mgr.WaitSurfaceIdentity(context.Background(), roomsPluginID, surfID); err != nil || gen != "gen-real-1" || gotSeq != seq {
 				t.Fatalf("等待挂载提交失败: gen=%q seq=%d err=%v", gen, gotSeq, err)
 			}
 			// 因为 WaitSurfaceIdentity 可能在 commitPendingNativeMount 释放锁后、wakeNativeSubscribers Post 前返回，
@@ -1691,7 +1691,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			evMu.Lock()
 			gotCopy = slices.Clone(got)
 			evMu.Unlock()
-			if !slices.Equal(gotCopy, []string{`bots.changed:{"from":"early-valid"}`}) {
+			if !slices.Equal(gotCopy, []string{`rooms.changed:{"from":"early-valid"}`}) {
 				t.Fatalf("挂载提交后应仅交付匹配代际与序号的抢发事件，got=%v", gotCopy)
 			}
 		})
@@ -1754,22 +1754,22 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			mgr := pluginui.NewManager(pluginui.ManagerConfig{Runtime: rtStub})
 			defer mgr.Close()
 
-			const surfID = "ext:plume.bots:bots:remount-race"
+			const surfID = roomsPageSurface + ":remount-race"
 			nvCtx := pluginui.NativeViewContext{
-				PluginID: "plume.bots", Slot: pluginapi.UISlotPage, SlotID: "bots", SurfaceID: surfID, WindowID: "win-1", Shown: true,
+				PluginID: roomsPluginID, Slot: pluginapi.UISlotPage, SlotID: roomsPageSlot, SurfaceID: surfID, WindowID: "win-1", Shown: true,
 			}
 			seq1, ok := mgr.EnsureNativeViewMounted(nvCtx)
 			if !ok || seq1 == 0 {
 				t.Fatal("初始挂载失败")
 			}
-			if _, _, _, err := mgr.WaitSurfaceIdentity(context.Background(), "plume.bots", surfID); err != nil {
+			if _, _, _, err := mgr.WaitSurfaceIdentity(context.Background(), roomsPluginID, surfID); err != nil {
 				t.Fatalf("等待 seq1 提交失败: %v", err)
 			}
 			seq2 := mgr.SyncNativeViewMountSeq(surfID, "win-2", seq1+1)
 			if seq2 <= seq1 {
 				t.Fatalf("重挂序号应递增: seq1=%d seq2=%d", seq1, seq2)
 			}
-			if _, _, _, err := mgr.WaitSurfaceIdentity(context.Background(), "plume.bots", surfID); err != nil {
+			if _, _, _, err := mgr.WaitSurfaceIdentity(context.Background(), roomsPluginID, surfID); err != nil {
 				t.Fatalf("等待 seq2 提交失败: %v", err)
 			}
 

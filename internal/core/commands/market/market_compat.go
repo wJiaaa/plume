@@ -16,8 +16,11 @@ import (
 const (
 	// MaxReadmeImageBytes 是 README 相对路径本地图片允许的最大字节数（5 MiB）。
 	MaxReadmeImageBytes int64 = 5 * 1024 * 1024
-	// DefaultHostSDKVersion 是当前 Plume 宿主内建的插件 SDK v2 语义版本（与 HostAPIRange v2.13 对齐）。
-	DefaultHostSDKVersion = "2.13.0"
+	// DefaultHostSDKVersion 是当前 Plume 宿主内建的插件 SDK v2 语义版本（与 HostAPIRange 的上限 v2.14 对齐）。
+	DefaultHostSDKVersion = "2.14.0"
+
+	// minHostSDKVersion 与 HostAPIRange 的下限 v2.13 对齐。
+	minHostSDKVersion = "2.13.0"
 
 	maxManifestBytes int64 = 128 * 1024
 )
@@ -71,6 +74,9 @@ func CheckSDKCompat(pluginDir, hostSDK string) SDKCompatInfo {
 	info := SDKCompatInfo{PluginSDK: plugVer, HostSDK: hostSDK}
 	switch {
 	case cmp == 0:
+		info.Status = SDKCompatMatch
+	case cmp < 0 && compareSemverTriplet(plugVer, minHostSDKVersion) >= 0:
+		// 宿主区间内的次版本都完整支持，不算旧，也不提示。
 		info.Status = SDKCompatMatch
 	case cmp < 0:
 		info.Status = SDKCompatOlder

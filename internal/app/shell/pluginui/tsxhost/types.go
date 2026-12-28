@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -63,6 +62,15 @@ type PathPickResult = media.PathPickResult
 // ChatPaneOptions 描述外部 TSX 视图嵌入受控专属会话聊天窗格（PlumeChatPane）的配置参数。
 type ChatPaneOptions = embedded.ChatPaneOptions
 
+// ModelSelectOptions 描述外部 TSX 视图里一个模型菜单（PlumeModelSelect）的渲染参数。
+type ModelSelectOptions = embedded.ModelSelectOptions
+
+// SessionRequestsOptions 描述外部 TSX 视图里一组会话的请求卡（PlumeSessionRequests）。
+type SessionRequestsOptions = embedded.SessionRequestsOptions
+
+// PanelScopeSpec 描述外部 TSX 独立页声明的右侧面板作用域（PlumePanelScope）。
+type PanelScopeSpec = embedded.PanelScopeSpec
+
 // ResolveRequestFunc 封装 request_card 槽位提交用户裁决时回调宿主的签名。
 type ResolveRequestFunc func(
 	ctx context.Context,
@@ -108,6 +116,9 @@ type Host struct {
 	SendChatPanePrompt    func(pluginID, surfaceID, scopeKey, text string) bool
 	DraftChatPanePrompt   func(pluginID, surfaceID, scopeKey, text string) bool
 	ReleaseChatPane       func(pluginID, surfaceID string)
+	NewModelSelect        func(pluginID, surfaceID string) func(ModelSelectOptions)
+	BuildSessionRequests  func(pluginID, surfaceID string, opts SessionRequestsOptions)
+	DeclarePanelScope     func(pluginID, surfaceID string, spec PanelScopeSpec)
 	BuildTerminal         func(pluginID, surfaceID, streamID string, fontSize float32)
 	SetTerminalFont       func(pluginID, streamID string, fontSize float32)
 	SetTerminalTheme      func(pluginID, streamID, themeJSON string)
@@ -155,6 +166,8 @@ type SurfaceInfo struct {
 // stagedMemFS 实现只读内存 fs.FS，仅包含清单 uiAssets 白名单内经 SHA-256 校验暂存的文件。
 type stagedMemFS struct {
 	files map[string][]byte
+	// images 是插件自带的小图片（头像、图标），键为清单里的完整路径（ui/…）；只供 PlumeImageRef 显示，脚本导入不到。
+	images map[string][]byte
 }
 
 func (m *stagedMemFS) Open(name string) (fs.File, error) {
@@ -209,6 +222,7 @@ func buildStagedTSXFS(stagedUIDir string, assets []pluginapi.AssetDigest, entry 
 	}
 
 	files := make(map[string][]byte, len(assets))
+	images := stagedImages{files: map[string][]byte{}}
 	var total int64
 	for _, a := range assets {
 		p := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(strings.TrimSpace(a.Path), `\`, "/")), "/")
@@ -216,7 +230,11 @@ func buildStagedTSXFS(stagedUIDir string, assets []pluginapi.AssetDigest, entry 
 			continue
 		}
 		rel := strings.TrimPrefix(p, "ui/")
-		if rel == "" || !fs.ValidPath(rel) || !pluginruntime.IsTSXModuleAsset(rel) {
+		if rel == "" || !fs.ValidPath(rel) {
+			continue
+		}
+		isModule := pluginruntime.IsTSXModuleAsset(rel)
+		if !isModule && !images.accepts(rel, a.Size) {
 			continue
 		}
 		full := filepath.Clean(filepath.Join(cleanRoot, filepath.FromSlash(rel)))
@@ -239,16 +257,17 @@ func buildStagedTSXFS(stagedUIDir string, assets []pluginapi.AssetDigest, entry 
 		if prErr != nil || pRel == ".." || strings.HasPrefix(pRel, ".."+string(filepath.Separator)) {
 			return nil, "", fmt.Errorf("staged asset %q parent escapes staging root", a.Path)
 		}
+		if !isModule {
+			if ierr := images.load(p, full); ierr != nil {
+				return nil, "", fmt.Errorf("read staged image %q: %w", a.Path, ierr)
+			}
+			continue
+		}
 		remaining := MaxStagedTSXTotalBytes - total
 		if remaining <= 0 || info.Size() > remaining {
 			return nil, "", fmt.Errorf("staged tsx assets exceed %d bytes limit", MaxStagedTSXTotalBytes)
 		}
-		f, oerr := os.Open(full)
-		if oerr != nil {
-			return nil, "", fmt.Errorf("open staged asset %q: %w", a.Path, oerr)
-		}
-		raw, rerr := io.ReadAll(io.LimitReader(f, remaining+1))
-		_ = f.Close() // 只读快照文件关闭错误不影响已读内容
+		raw, rerr := readStagedFile(full, remaining)
 		if rerr != nil {
 			return nil, "", fmt.Errorf("read staged asset %q: %w", a.Path, rerr)
 		}
@@ -264,5 +283,5 @@ func buildStagedTSXFS(stagedUIDir string, assets []pluginapi.AssetDigest, entry 
 	if _, ok := files[relEntry]; !ok {
 		return nil, "", fmt.Errorf("tsx entry %q missing from staged uiAssets", entry)
 	}
-	return &stagedMemFS{files: files}, relEntry, nil
+	return &stagedMemFS{files: files, images: images.files}, relEntry, nil
 }

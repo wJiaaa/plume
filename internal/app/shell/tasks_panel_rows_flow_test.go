@@ -1,5 +1,5 @@
 // tasks_panel_rows_flow_test.go 在真实壳层中逐帧验证「后台任务」面板行样式与动效：计时、最新行输出翻滚、悬停态、无回弹展开收起弹簧、完成态图标切换与减少动效瞬切。
-// 设置 PLUME_DUMP_BOTS_GROUP_SHOTS=<目录> 时存整页图和逐帧（深色整轮按 PLUME_DUMP_BOTS_DARK=1 跑）。
+// 设置 PLUME_DUMP_SHOTS=<目录> 时存整页图和逐帧（深色整轮按 PLUME_DUMP_DARK=1 跑）。
 package shell
 
 import (
@@ -140,7 +140,7 @@ func startTasksRows(t *testing.T, h *harness, sid, dir, variant string) *tasksRo
 	r := &tasksRows{
 		t: t, h: h, sid: sid, dir: dir, variant: variant,
 		root:             h.app.RT.Data.ScratchMgr.Root(),
-		shotsDir:         strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS")),
+		shotsDir:         strings.TrimSpace(os.Getenv("PLUME_DUMP_SHOTS")),
 		framesToKeepLine: []int{0, 1, 2, 4, 6, 8, 12},
 	}
 	launch := func(cmd, desc string) bgjobs.JobSnapshot {

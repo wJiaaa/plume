@@ -4,7 +4,6 @@ package shell
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -58,15 +57,11 @@ func (a *app) wirePluginOpsHosts() {
 	})
 	a.collab = collab.New(collab.Deps{
 		App:        s,
-		ListRow:    sidebarrail.ListRow(s, &a.sidebar.sessions),
 		Runtime:    a.RT,
 		DataDir:    a.DataDir,
 		Sessions:   a.sessions,
 		Turns:      a.turns,
 		Transcript: &a.chat.transcript,
-		AttachmentStrip: func(key string, paths func() []string, onRemove func(path string)) {
-			chatcomposer.BuildPathAttachmentStrip(s, &a.chat.composer, key, paths, onRemove)
-		},
 		ChooseModelForPane: func(pane *state.ChatPane, modelIndex int) {
 			chatmodelmenu.ChooseModelForPane(s, &a.chat.modelmenu, pane, modelIndex)
 		},
@@ -97,7 +92,6 @@ func (a *app) wirePluginOpsHosts() {
 			AttachSubagentAutoReveal: func(isEnabled func() bool, openTask func(string, string)) func() {
 				return turnhost.AttachSubagentAutoRevealListener(s, a.RT, a.panelCtrl, a.panels.subagentTabs, isEnabled, openTask)
 			},
-			DeclarePageScope: a.declareRailPanelScope,
 		},
 		OpenSplitSession: func(sid string) bool { return a.stage != nil && a.stage.OpenSplit(sid) },
 		OpenRailPage:     func(pageID string) { a.actions.OpenRailPage(pageID) },
@@ -259,14 +253,9 @@ func (a *app) wireWebHost() {
 }
 
 func (a *app) openCollabPanelTab(req collab.PanelOpenRequest) (statewf.PanelTabRef, bool) {
-	ref, ok := a.panelCtrl.Open(panelframe.OpenRequest{
-		Kind: req.Kind, Scope: req.Scope, Key: req.Key, Multiple: req.Multiple, OpenPanel: req.OpenPanel, Title: req.Title,
+	return a.panelCtrl.Open(panelframe.OpenRequest{
+		Kind: req.Kind, Scope: req.Scope, Key: req.Key, Multiple: req.Multiple, OpenPanel: req.OpenPanel,
 	})
-	// 插件面板标签显示插件设的动态标题，没有时用槽位标题，所以打开后把标题记到这个标签上；键与 Manager.PanelMeta 的多实例标签键一致。
-	if ok && req.PluginID != "" && req.Title != "" && a.pluginUIMgr != nil {
-		a.pluginUIMgr.SetSlotTitle(req.PluginID, fmt.Sprintf("%s:%d", ref.Kind, ref.ID), req.Title)
-	}
-	return ref, ok
 }
 
 func (a *app) handlePluginStateChanged(pluginID string, enabled bool) {

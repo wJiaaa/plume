@@ -13,11 +13,13 @@ import (
 
 	chatmd "plume/internal/app/chat/markdown"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
+	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
-func TestSentAttachmentsVideoTileOpensVideoLightbox(t *testing.T) {
+func TestUserBubbleVideoTileOpensVideoLightbox(t *testing.T) {
 	dir := t.TempDir()
 	clip := filepath.Join(dir, "demo.mp4")
 	if err := os.WriteFile(clip, []byte("mp4-data"), 0o600); err != nil {
@@ -39,7 +41,9 @@ func TestSentAttachmentsVideoTileOpensVideoLightbox(t *testing.T) {
 	tt := ui.NewTester(func() {
 		theme.Bind(theme.StaticReader(pal))
 		ui.Column().Children(func() {
-			BuildSentAttachments(a, h, "att-vid", "sess-vid-tile", []string{clip})
+			refs := []llm.FileAttachment{{Name: "demo.mp4", Label: "demo.mp4", Path: clip, Kind: string(kit.AttachmentKindVideo)}}
+			sent := kit.ResolveSentAttachments(nil, refs, "", locales.In("zh-Hans"))
+			newView(a, h).buildUserBubbleImagesFor(nil, &state.ChatMessage{}, sent, nil, localeMsgsReader(), theme.Reader(), nil)
 		})
 	}, 480, 200)
 	defer tt.Close()

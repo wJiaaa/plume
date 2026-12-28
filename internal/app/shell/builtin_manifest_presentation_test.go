@@ -1,4 +1,4 @@
-// builtin_manifest_presentation_test.go 锁定 10 个纯契约内置插件清单分类/图标以及原生内置模块（plume.usage、plume.worktree）的目录展示。
+// builtin_manifest_presentation_test.go 锁定 8 个纯契约内置插件清单分类/图标以及原生内置模块（plume.usage、plume.worktree）的目录展示。
 package shell
 
 import (
@@ -20,7 +20,6 @@ func TestBuiltinManifestPresentationMatchesCatalogAndEntries(t *testing.T) {
 		icon     string
 	}{
 		"plume.session-status-cards": {pluginapi.CategoryAppearance, "sparkles"},
-		"plume.festival":             {pluginapi.CategoryAppearance, "calendar"},
 		"plume.sessions":             {pluginapi.CategoryCollaboration, "messages-square"},
 		"plume.spawn-session":        {pluginapi.CategoryCollaboration, "git-fork"},
 		"plume.side-chat":            {pluginapi.CategoryCollaboration, "messages-square"},
@@ -28,7 +27,6 @@ func TestBuiltinManifestPresentationMatchesCatalogAndEntries(t *testing.T) {
 		"plume.image":                {pluginapi.CategoryWorkspace, "images"},
 		"plume.preview":              {pluginapi.CategoryWorkspace, "layout-grid"},
 		"plume.browser":              {pluginapi.CategoryWorkspace, "globe"},
-		"plume.bots":                 {pluginapi.CategoryCollaboration, "orbit"},
 	}
 	seen := 0
 	for _, e := range pluginRT.CatalogSnapshot() {
@@ -84,12 +82,8 @@ func TestBuiltinManifestPresentationMatchesCatalogAndEntries(t *testing.T) {
 			t.Fatalf("%s 页面入口数 = %d，期望 %d：%+v", lang, len(got), len(want), got)
 		}
 	}
-	checkPages("zh-Hans", map[string]entryCopy{
-		"ext:plume.bots:bots": {"拍档", ""},
-	})
-	checkPages("en", map[string]entryCopy{
-		"ext:plume.bots:bots": {"Partners", ""},
-	})
+	checkPages("zh-Hans", nil) // 内置插件不占独立页入口
+	checkPages("en", nil)
 
 	checkPanels := func(lang string, want map[string]entryCopy) {
 		t.Helper()

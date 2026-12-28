@@ -16,8 +16,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/terminal"
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	chattranscript "plume/internal/app/chat/transcript"
@@ -25,9 +23,8 @@ import (
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
-	"plume/internal/infra/redact"
 	"plume/internal/infra/storage/atomicfile"
-	pluginruntime "plume/internal/plugin/runtime"
+	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -338,7 +335,13 @@ func (a *app) bindTSXChatPane(extUI *pluginui.ExternalUIAdapter, addCleanup func
 
 	hooks := pluginui.TSXChatPaneHooks{
 		Build: func(pluginID, surfaceID string, opts pluginui.TSXChatPaneOptions) {
-			sid := ensureSession(pluginID, opts.ScopeKey, opts.Title)
+			sid := strings.TrimSpace(opts.SessionID)
+			if sid == "" {
+				sid = ensureSession(pluginID, opts.ScopeKey, opts.Title)
+			} else if _, ok := a.OwnedSession(pluginID, sid); !ok {
+				// 插件只能显示自己名下的会话；别人的、已归档的和子会话一律不建窗格。
+				return
+			}
 			if sid == "" {
 				return
 			}
@@ -359,6 +362,11 @@ func (a *app) bindTSXChatPane(extUI *pluginui.ExternalUIAdapter, addCleanup func
 		DraftPrompt: func(pluginID, surfaceID, scopeKey, text string) bool {
 			return deliverChatPane(pluginID, surfaceID, scopeKey, text, false)
 		},
+		NewModelSelect: a.newTSXModelSelect,
+		BuildRequests:  a.buildTSXSessionRequests,
+		DeclarePanelScope: func(pluginID, surfaceID string, spec pluginui.TSXPanelScopeSpec) {
+			a.declareRailPanelScope(surfaceID, tsxPanelScope(pluginID, spec))
+		},
 		ReleaseSurface: func(pluginID, surfaceID string) {
 			key := paneKey(pluginID, surfaceID)
 			if val, ok := panes.LoadAndDelete(key); ok {
@@ -378,6 +386,37 @@ func (a *app) bindTSXChatPane(extUI *pluginui.ExternalUIAdapter, addCleanup func
 		})
 	}
 	return hooks
+}
+
+// newTSXModelSelect 把应用自己的模型菜单接给外部 TSX 视图：插件只收到选中的模型 ID，看不到供应商与密钥。
+func (a *app) newTSXModelSelect(pluginID, surfaceID string) func(pluginui.TSXModelSelectOptions) {
+	if a.collab == nil {
+		return nil
+	}
+	render := a.collab.ModelMenu(pluginsurface.View{PluginID: pluginID, SurfaceID: surfaceID})
+	return func(o pluginui.TSXModelSelectOptions) {
+		spec := pluginsurface.ModelMenuSpec{
+			Key: o.Key, Selected: o.Selected, Width: o.Width, NoEngines: o.NoEngines,
+			Disabled: o.Disabled, OnSelect: o.OnSelect, OnOpenChange: o.OnOpenChange,
+		}
+		if o.FollowLabel != "" {
+			spec.FollowDefault = func() string { return o.FollowLabel }
+		}
+		if o.Placeholder != "" {
+			spec.Placeholder = func() string { return o.Placeholder }
+		}
+		render(spec)
+	}
+}
+
+// buildTSXSessionRequests 在外部 TSX 视图里就地渲染插件名下会话的请求卡；别的插件的会话由 collab 叶子按归属略过。
+func (a *app) buildTSXSessionRequests(pluginID, surfaceID string, o pluginui.TSXSessionRequestsOptions) {
+	if a.collab == nil {
+		return
+	}
+	a.collab.Requests(pluginsurface.View{PluginID: pluginID, SurfaceID: surfaceID})(pluginsurface.RequestsSpec{
+		Key: o.Key, SessionIDs: o.SessionIDs, Source: o.Source, Prefer: o.Prefer, Others: o.Others,
+	})
 }
 
 func (a *app) hasPersistentSessionStore() bool {
@@ -424,176 +463,6 @@ func savePluginChatPaneMap(dataDir string, src *sync.Map) {
 	}
 	if err := atomicfile.WritePrivate(filepath.Join(dir, pluginChatPanesFileName), raw); err != nil {
 		log.Printf("plume: persist plugin chat pane map failed: %v", err)
-	}
-}
-
-func buildTSXTerminalTheme(r ui.Reader[theme.Palette], customJSON string) *terminal.Theme {
-	cur := theme.Compute(false, theme.AccentBlue, 0.5)
-	if r != nil {
-		cur = r.Peek()
-	} else if theme.TryCurrentUI() != nil {
-		cur = theme.Peek()
-	}
-	c := theme.ApplyTerminalThemeJSON(theme.ResolveTerminalColors(cur), customJSON)
-	return &terminal.Theme{
-		Background: c.Background,
-		Foreground: c.Foreground,
-		Cursor:     c.Cursor,
-		CursorText: c.CursorText,
-		Selection:  c.Selection,
-		Palette:    c.Palette,
-	}
-}
-
-func resolveTSXTerminalFont(a *app, fontSize float32) terminal.Font {
-	fam := strings.TrimSpace(ui.Untrack(a.ResolvedCodeFont))
-	if fam == "" {
-		fam = "monospace"
-	}
-	sz := fontSize
-	if sz <= 0 {
-		sz = ui.Untrack(a.Prefs.CodeFontSizeValue)
-	}
-	if sz <= 0 {
-		sz = 13
-	}
-	return terminal.Font{Family: fam, Size: sz, LineHeight: 1.2}
-}
-
-func (a *app) bindTSXTerminal(extUI *pluginui.ExternalUIAdapter, pluginRT *pluginruntime.Runtime, addCleanup func(func())) {
-	if a == nil || extUI == nil || pluginRT == nil {
-		return
-	}
-	var streamThemes sync.Map
-	themeKey := func(pluginID, streamID string) string { return pluginID + "\x00" + streamID }
-	loadThemeJSON := func(pluginID, streamID string) string {
-		if v, ok := streamThemes.Load(themeKey(pluginID, streamID)); ok {
-			return v.(string)
-		}
-		return ""
-	}
-	pluginRT.SetOnTerminalStreamClosedCallback(func(pluginID, streamID string) {
-		streamThemes.Delete(themeKey(pluginID, streamID))
-		if a.pluginUIMgr != nil {
-			a.pluginUIMgr.ReleaseTerminalRelay(pluginID, streamID)
-		}
-	})
-	extUI.BindTSXTerminal(pluginui.TSXTerminalHooks{
-		Build: func(pluginID, surfaceID, streamID string, fontSize float32) {
-			mgr := a.pluginUIMgr
-			tsMgr := pluginRT.TerminalStreams()
-			if mgr == nil || tsMgr == nil {
-				return
-			}
-			r := theme.Reader()
-			fontSpec := resolveTSXTerminalFont(a, fontSize)
-			th := buildTSXTerminalTheme(r, loadThemeJSON(pluginID, streamID))
-
-			curTerm := mgr.GetHostedTerminal(pluginID, streamID)
-			if curTerm == nil {
-				conn, ok := tsMgr.LookupStream(pluginID, streamID)
-				if !ok || conn == nil {
-					ui.Text(locales.TsxTerminalDisconnected).Key("tsx-term-disc-"+streamID).Style(
-						s.Padding(theme.Space12),
-						s.FontSize(theme.FontCaption),
-						s.TextColor(s.Palette.TextMuted),
-					)
-					return
-				}
-				relay := mgr.BorrowTerminalRelay(pluginID, streamID, conn)
-				nextTerm, err := terminal.New(terminal.Options{
-					Conn:          relay,
-					Font:          fontSpec,
-					Theme:         th,
-					DarkTheme:     th,
-					Padding:       terminal.Padding{X: 8, Y: 6},
-					PaddingColor:  terminal.PaddingExtend,
-					NoExitMessage: true,
-					OnExit: func(_ int) {
-						mgr.ReleaseTerminalRelay(pluginID, streamID)
-					},
-				})
-				if err != nil {
-					_ = relay.Close() // 构造终端失败时关闭借用读端防止读泵阻塞
-					ui.Text(err.Error()).Key("tsx-term-err-"+streamID).Style(
-						s.Padding(theme.Space12),
-						s.FontSize(theme.FontCaption),
-						s.TextColor(s.Palette.Danger),
-					)
-					return
-				}
-				if !mgr.BindHostedTerminal(pluginID, streamID, nextTerm, nil) {
-					_ = nextTerm.Close()
-					return
-				}
-				curTerm = nextTerm
-			} else {
-				curTerm.SetTheme(th, th)
-				curTerm.SetFont(fontSpec)
-			}
-
-			firstTheme := true
-			theme.WatchOn(r, func(_, _ theme.Palette) {
-				if firstTheme {
-					firstTheme = false
-					return
-				}
-				nextTh := buildTSXTerminalTheme(r, loadThemeJSON(pluginID, streamID))
-				curTerm.SetTheme(nextTh, nextTh)
-			})
-			termEl := terminal.View(curTerm).Key("tsx-term-native-"+pluginID+"-"+streamID).Style(
-				s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0),
-			)
-			mgr.TrackTerminalFocus(surfaceID, termEl)
-		},
-		SetFont: func(pluginID, streamID string, fontSize float32) {
-			if a.pluginUIMgr == nil {
-				return
-			}
-			if curTerm := a.pluginUIMgr.GetHostedTerminal(pluginID, streamID); curTerm != nil {
-				curTerm.SetFont(resolveTSXTerminalFont(a, fontSize))
-			}
-		},
-		SetTheme: func(pluginID, streamID, themeJSON string) {
-			trimmed := strings.TrimSpace(themeJSON)
-			if trimmed == "" {
-				streamThemes.Delete(themeKey(pluginID, streamID))
-			} else {
-				streamThemes.Store(themeKey(pluginID, streamID), trimmed)
-			}
-			if a.pluginUIMgr == nil {
-				return
-			}
-			if curTerm := a.pluginUIMgr.GetHostedTerminal(pluginID, streamID); curTerm != nil {
-				nextTh := buildTSXTerminalTheme(nil, trimmed)
-				curTerm.SetTheme(nextTh, nextTh)
-			}
-		},
-		CaptureTail: func(pluginID, streamID string, maxLines int) (string, error) {
-			tsMgr := pluginRT.TerminalStreams()
-			if tsMgr == nil {
-				return "", errors.New("terminal stream manager unavailable")
-			}
-			// 强制验证 streamID 归属当前 pluginID，严禁跨插件读取其它终端输出。
-			if _, ok := tsMgr.LookupStream(pluginID, streamID); !ok {
-				return "", errors.New("terminal stream not found or access denied")
-			}
-			mgr := a.pluginUIMgr
-			if mgr == nil {
-				return "", errors.New("terminal manager unavailable")
-			}
-			curTerm := mgr.GetHostedTerminal(pluginID, streamID)
-			if curTerm == nil {
-				return "", nil
-			}
-			return redact.Text(trimTerminalTailLines(curTerm.Text(), maxLines)), nil
-		},
-	})
-	if addCleanup != nil {
-		addCleanup(func() {
-			pluginRT.SetOnTerminalStreamClosedCallback(nil)
-			extUI.BindTSXTerminal(pluginui.TSXTerminalHooks{})
-		})
 	}
 }
 

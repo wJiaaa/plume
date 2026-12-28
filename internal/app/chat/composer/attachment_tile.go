@@ -2,16 +2,12 @@
 package composer
 
 import (
-	"path/filepath"
-
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -200,97 +196,4 @@ func buildAttachmentFileFace(name string, pal ui.Reader[theme.Palette]) {
 			theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.TextColor(cur.Ink) }),
 		)
 	})
-}
-
-// BuildPathAttachmentStrip 按首页附件条画一排用本机绝对路径表示的待发送附件，给不走会话草稿的输入框（拍档群输入框）用：
-// 图片出缩略图、点开看大图；其他文件点开照首页已发附件的规则打开；悬停露出移除钮，右键出同一套菜单。
-func BuildPathAttachmentStrip(a *state.App, h *Host, key string, paths func() []string, onRemove func(path string)) {
-	newView(a, h).buildPathAttachmentStrip(key, paths, onRemove)
-}
-
-func (a *view) buildPathAttachmentStrip(key string, paths func() []string, onRemove func(path string)) {
-	c := ui.Current()
-	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
-	menu := overlay.NewPointMenuController[string]()
-	preview := func(path string) func() {
-		return func() { a.previewPathImages(ui.Untrack(paths), path) }
-	}
-	batchTracker := newTileBatchTracker(ui.Untrack(paths))
-	firstWatch := true
-	ui.WatchFunc(paths, func(cur, _ []string) {
-		if firstWatch {
-			firstWatch = false
-			return
-		}
-		batchTracker.syncAlive(cur)
-	}, nil)
-	layout.NativeScrollHorizontal(key+"-scroll", ui.NewScrollState(), layout.NativeScrollHorizontalOptions{},
-		func(sc ui.Element) { sc.Style(s.Width(s.Fill)) },
-		func() {
-			// 移除钮探出格子右上角 6px，留出同样的边距免得被横向滚动裁掉。
-			ui.Row().Key(key).Style(s.Padding(6, 6, 0, 0), s.Gap(8), s.Align(s.Center)).Children(func() {
-				ui.For(paths, func(p string) string { return p }, func(path string) {
-					target := pathAsSentAttachment(path)
-					staggerIdx := batchTracker.takeStaggerIdx(path, ui.Untrack(paths))
-					a.buildAttachmentTile(attTileSpec{
-						key:        func(part string) string { return key + "-" + part + path },
-						snap:       func() attThumbSnap { return attThumbSnap{name: target.Name, mediaPath: target.MediaPath} },
-						isImage:    target.IsImage,
-						staggerIdx: staggerIdx,
-						label:      func() string { return pathTileLabel(readMsgs(), target) },
-						tooltip:    func() string { return pathTileTooltip(readMsgs(), target) },
-						onOpen:     func() { a.openSentAttachmentTargetFor("", target, preview(path)) },
-						onRemove:   func() { onRemove(path) },
-						onMenu:     func(pt ui.Point) { menu.Open(pt, target.Name, path) },
-					})
-				})
-			})
-		})
-	menu.Host(key+"-ctx", overlay.PopoverWidthCompact, func(path string, closeMenu func()) {
-		a.renderSentAttachmentMenu(pathAsSentAttachment(path), preview(path), func() { onRemove(path) }, closeMenu)
-	})
-}
-
-// pathAsSentAttachment 把本机文件路径包成首页已发附件的描述，从而复用首页的打开规则与右键菜单。
-func pathAsSentAttachment(path string) kit.SentAttachment {
-	name := filepath.Base(path)
-	t := kit.SentAttachment{Key: path, Name: name, Label: name, Path: path, Kind: kit.DetectAttachmentKind(name, "")}
-	if kit.IsPreviewImageExt(filepath.Ext(path)) {
-		t.IsImage, t.MediaPath, t.Kind = true, path, kit.AttachmentKindImage
-	}
-	return t
-}
-
-func pathTileLabel(m locales.Messages, t kit.SentAttachment) string {
-	if t.IsImage {
-		return m.ChatPreviewImageLabel(t.Name)
-	}
-	return t.Name
-}
-
-// pathTileTooltip 图片照首页显示文件名，其他文件显示完整路径，方便认出是哪个文件。
-func pathTileTooltip(m locales.Messages, t kit.SentAttachment) string {
-	head := t.Path
-	if t.IsImage {
-		head = t.Name
-	}
-	return head + "\n" + kit.AttachmentKindLabel(m, t.Kind)
-}
-
-// previewPathImages 把这一排里的图片依次放进大图预览，从点中的那张开始。
-func (a *view) previewPathImages(paths []string, clicked string) {
-	var lb []state.LightboxImage
-	idx := -1
-	for _, p := range paths {
-		if !kit.IsPreviewImageExt(filepath.Ext(p)) {
-			continue
-		}
-		if p == clicked {
-			idx = len(lb)
-		}
-		lb = append(lb, state.LightboxImage{Title: filepath.Base(p), Path: p, FromBubble: true})
-	}
-	if idx >= 0 {
-		a.app.OpenImageLightboxFor("", lb, idx)
-	}
 }

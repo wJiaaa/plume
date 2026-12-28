@@ -16,7 +16,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatcomposer "plume/internal/app/chat/composer"
-	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
@@ -178,16 +177,7 @@ func TestUserBubbleTokensSkillChipInlineEditAndMarkdownCoexistence(t *testing.T)
 		t.Fatalf("剪贴板 HTML 应把 @session:<id> 转为可读标题，got=%q", string(htmlBytes))
 	}
 
-	// 6. 拍档群聊气泡 Markdown（bubble=true）应识别 @成员 与行首 /命令而不崩溃。
-	groupTester := ui.NewTester(func() {
-		chattranscript.BuildSessionMarkdown(&h.app.App, &h.app.chat.transcript, "bots-bubble-test", v.Id, wsDir, "/review 请 @拍档A 和 @所有人 看下", nil, nil, nil, true)
-	}, 480, 120)
-	groupTester.Frame()
-	if !groupTester.HasText("@拍档A") || !groupTester.HasText("@所有人") {
-		t.Fatalf("群聊用户气泡应正常渲染 @成员 与 @所有人，画面=%q", groupTester.Texts())
-	}
-
-	// 7. 子窗格（侧边聊天 ModeChild）提交含 $demo-skill 的消息同样执行展开并注入 <referenced_skills>。
+	// 6. 子窗格（侧边聊天 ModeChild）提交含 $demo-skill 的消息同样执行展开并注入 <referenced_skills>。
 	var capturedChildText string
 	childPane := pane.NewChatPane("sidechat-test", pane.ModeChild)
 	childPane.SessionID = v.Id

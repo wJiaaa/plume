@@ -15,7 +15,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
 
 	"plume/internal/app/shell/pluginui"
-	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/engines/pluginsurface"
 )
@@ -48,10 +47,11 @@ func dumpRailSwitchShot(t *testing.T, h *harness, name string) {
 	}
 }
 
-func TestRailPageSwitchBotsAndGalleryNoSkeletonFlicker(t *testing.T) {
+func TestRailPageSwitchNoSkeletonFlicker(t *testing.T) {
 	t.Setenv(pluginapi.EnvPluginLocale, "zh-Hans")
 	h := newSplitE2EHarness(t)
-	pluginRT := attachContractPluginsForCollabE2E(t, h)
+	openRoomsShell(t, h)
+	pluginRT := h.app.pluginRT.Load()
 	const testGalleryPluginID = "com.plumeai.test-gallery"
 	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
 		Manifest: pluginapi.Manifest{
@@ -98,30 +98,28 @@ func TestRailPageSwitchBotsAndGalleryNoSkeletonFlicker(t *testing.T) {
 	h.app.Prefs.SetTheme("dark")
 	h.app.Prefs.SetReduceMotion("off")
 
-	botsPageID := "ext:plume.bots:bots"
 	galleryPageID := "ext:" + testGalleryPluginID + ":gallery"
-	h.app.Prefs.SetSidebarTopNav([]string{"home", botsPageID, galleryPageID})
+	h.app.Prefs.SetSidebarTopNav([]string{"home", roomsPageSurface, galleryPageID})
+	h.app.LeavePluginRailPage()
 	h.notifyAll()
 	h.tester.SetDark(true)
 	h.tester.Resize(1280, 760)
 	h.tester.SetLocale("zh-Hans")
 	h.settle()
 
-	m := locales.In("zh-Hans")
-
-	// 1. 首次切入「拍档」（无拍档空态），等待本地 RPC 落定。
-	if err := h.tester.Click("拍档"); err != nil {
-		t.Fatalf("点击顶部导航「拍档」失败: %v", err)
+	// 1. 首次切入「房间」，等待空态落定。
+	if err := h.tester.Click(roomsTitle); err != nil {
+		t.Fatalf("点击顶部导航「房间」失败: %v", err)
 	}
-	h.applyUntil("首次切入拍档并呈现空态", func() bool {
+	h.applyUntil("首次切入房间并呈现空态", func() bool {
 		h.tester.Frame()
-		return h.app.MainWindow().ActivePluginRailPage == botsPageID &&
-			h.tester.HasText(m.BotsEmptyTitle())
+		return h.app.MainWindow().ActivePluginRailPage == roomsPageSurface &&
+			h.tester.HasText(roomsEmptyText)
 	})
 	h.settle()
-	dumpRailSwitchShot(t, h, "01_bots_steady")
+	dumpRailSwitchShot(t, h, "01_rooms_steady")
 
-	// 2. 从「拍档」切到「画廊」：本地快加载不得在任何过渡帧出现骨架屏或重影。
+	// 2. 从「房间」切到「画廊」：本地快加载不得在任何过渡帧出现骨架屏或重影。
 	if err := h.tester.Click("画廊"); err != nil {
 		t.Fatalf("点击顶部导航「画廊」失败: %v", err)
 	}
@@ -143,37 +141,37 @@ func TestRailPageSwitchBotsAndGalleryNoSkeletonFlicker(t *testing.T) {
 		t.Fatal("画廊页落定后不得残留骨架屏")
 	}
 
-	// 3. 离开「拍档」后再切回：首帧即渲染拍档侧栏且绝不重播骨架屏，25 帧过渡全程零骨架并稳定收敛至空态。
-	if err := h.tester.Click("拍档"); err != nil {
-		t.Fatalf("切回顶部导航「拍档」失败: %v", err)
+	// 3. 离开「房间」后再切回：首帧即渲染房间侧栏且绝不重播骨架屏，25 帧过渡全程零骨架并稳定收敛至空态。
+	if err := h.tester.Click(roomsTitle); err != nil {
+		t.Fatalf("切回顶部导航「房间」失败: %v", err)
 	}
 	h.tester.Frame()
 	if hasShellStatusRole(h.tester) {
-		t.Fatal("切回已访问过的拍档页首帧绝不得重播骨架屏")
+		t.Fatal("切回已访问过的房间页首帧绝不得重播骨架屏")
 	}
-	if !h.tester.HasText(m.BotsNewAgent()) {
-		t.Fatalf("切回拍档页首帧应即刻展示拍档侧栏入口，texts=%v", h.tester.Texts())
+	if !h.tester.HasText(roomsNewLabel) {
+		t.Fatalf("切回房间页首帧应即刻展示房间侧栏入口，texts=%v", h.tester.Texts())
 	}
-	dumpRailSwitchShot(t, h, "03_back_to_bots_f00")
+	dumpRailSwitchShot(t, h, "03_back_to_rooms_f00")
 	for i := 1; i <= 25; i++ {
 		h.tester.Advance(16 * time.Millisecond)
 		if hasShellStatusRole(h.tester) {
-			t.Fatalf("切回拍档页第 %d 帧绝不得出现骨架屏重播", i)
+			t.Fatalf("切回房间页第 %d 帧绝不得出现骨架屏重播", i)
 		}
 		if i == 2 || i == 5 || i == 18 {
-			dumpRailSwitchShot(t, h, fmt.Sprintf("03_back_to_bots_f%02d", i))
+			dumpRailSwitchShot(t, h, fmt.Sprintf("03_back_to_rooms_f%02d", i))
 		}
 	}
-	h.applyUntil("切回拍档页收敛至空态", func() bool {
+	h.applyUntil("切回房间页收敛至空态", func() bool {
 		h.tester.Frame()
-		return h.app.MainWindow().ActivePluginRailPage == botsPageID &&
-			h.tester.HasText(m.BotsEmptyTitle())
+		return h.app.MainWindow().ActivePluginRailPage == roomsPageSurface &&
+			h.tester.HasText(roomsEmptyText)
 	})
 	h.settle()
 	if hasShellStatusRole(h.tester) {
-		t.Fatal("切回拍档页收敛后不得残留骨架屏")
+		t.Fatal("切回房间页收敛后不得残留骨架屏")
 	}
 	if h.tester.Animating() {
-		t.Fatal("切回拍档页收敛后应严格 0fps 停钟")
+		t.Fatal("切回房间页收敛后应严格 0fps 停钟")
 	}
 }

@@ -125,9 +125,8 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 			"RegisterBuiltinContractPlugins",
 		),
 		// 与 scripts/ci/lib/check_imports.py 中 TIER_B_EXACT_CROSS_DOMAIN_ALLOW 对齐：
-		// 主壳根包仅允许导入静态绑定所需的 6 个原生视图包（ops/usage 与 vcs/worktree 已收归本体，不含 web/preview、已退役 collab/sessions 及已迁出的 ops/ssh、collab/review、vcs/pullrequests）。
+		// 主壳根包仅允许导入静态绑定所需的 5 个原生视图包（ops/usage 与 vcs/worktree 已收归本体，不含 web/preview、已退役 collab/sessions 及已迁出的 collab/bots、ops/ssh、collab/review、vcs/pullrequests）。
 		AllowedRootPluginViews: stringSet(
-			"plume/internal/app/pluginviews/collab/bots",
 			"plume/internal/app/pluginviews/collab/sidechat",
 			"plume/internal/app/pluginviews/collab/spawnsession",
 			"plume/internal/app/pluginviews/collab/subagents",
