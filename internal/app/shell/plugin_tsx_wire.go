@@ -1,40 +1,28 @@
-// plugin_tsx_wire.go 集中装配外部 TSX 宿主所需的跨层窄回调（剪贴板、文件/目录选择器与拖放文件核验），
-// 并在后台执行系统对话框 I/O 与非软链常规路径安全校验，避免污染 plugin_runtime_wire.go 或破坏单包行数上限。
+// plugin_tsx_wire.go 集中装配外部 TSX 宿主所需的跨层窄回调（剪贴板、文件/目录选择器、拖放核验、
+// 受限专属会话聊天窗格与审批/工具/模型/附件/Markdown 通用宿主原语），避免污染 plugin_runtime_wire.go。
 package shell
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"log"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/terminal"
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	chatcomposer "plume/internal/app/chat/composer"
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/state"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
-	"plume/internal/infra/locales"
-	"plume/internal/infra/redact"
-	"plume/internal/infra/storage/atomicfile"
-	pluginruntime "plume/internal/plugin/runtime"
+	plumeMD "plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
 )
 
-const (
-	maxTSXPathsPerResult = 64
-	maxTSXPathBytes      = 4096
-)
+const tsxStoreLookupTimeout = 500 * time.Millisecond
 
 func (a *app) bindTSXInteraction(extUI *pluginui.ExternalUIAdapter, addCleanup func(func())) {
 	if a == nil || extUI == nil {
@@ -42,108 +30,16 @@ func (a *app) bindTSXInteraction(extUI *pluginui.ExternalUIAdapter, addCleanup f
 	}
 	extUI.BindTSXInteraction(pluginui.TSXInteractionHooks{
 		CopyText: func(ctx context.Context, _ string, text string) error {
-			if len(text) > pluginui.MaxTSXClipboardCopyBytes {
-				return errors.New("clipboard text exceeds size limit")
-			}
-			if a.screenHost != nil {
-				return a.screenHost.WriteClipboardText(ctx, text)
-			}
-			if a.RT != nil && a.RT.HasDispatch() {
-				done := make(chan struct{})
-				a.RT.Dispatch(func() {
-					defer close(done)
-					if a.Host.WriteClipboardText != nil {
-						a.Host.WriteClipboardText(text)
-						return
-					}
-					mygo.Clipboard.WriteText(text)
-				})
-				select {
-				case <-done:
-					return nil
-				case <-ctx.Done():
-					return ctx.Err()
-				}
-			}
-			if a.Host.WriteClipboardText != nil {
-				a.Host.WriteClipboardText(text)
-				return nil
-			}
-			mygo.Clipboard.WriteText(text)
-			return nil
+			return a.writeTSXClipboardText(ctx, text)
 		},
 		PickPaths: func(owner, generation, surfaceID string, opts pluginui.TSXPathPickOptions, deliver func(pluginui.TSXPathPickResult)) {
-			if deliver == nil {
-				return
-			}
-			// 因为系统对话框回调挂载在主线程 *state.App 上，所以先在调用线程取函数指针再把弹窗 I/O 放进后台协程。
-			var dlg func(mygo.OpenDialogOptions) ([]string, error)
-			if opts.Directory {
-				dlg = a.Host.OpenDirDialog
-			} else {
-				dlg = a.Host.OpenFileDialog
-			}
-			if dlg == nil {
-				deliver(pluginui.TSXPathPickResult{Status: "error", Error: "system file dialog unavailable"})
-				return
-			}
-			dlgOpts := mygo.OpenDialogOptions{
-				Title:     strings.TrimSpace(opts.Title),
-				Directory: opts.Directory,
-				Multiple:  !opts.Directory && opts.Multiple,
-			}
-			if !opts.Directory && len(opts.Extensions) > 0 {
-				name := strings.TrimSpace(opts.FilterName)
-				if name == "" {
-					name = "Files"
-				}
-				dlgOpts.Filters = []mygo.FileFilter{{Name: name, Extensions: opts.Extensions}}
-			}
-			runBG := func(fn func()) {
-				if a.RT != nil {
-					a.RT.Spawn(fn)
-					return
-				}
-				go fn()
-			}
-			runBG(func() {
-				paths, err := dlg(dlgOpts)
-				if !extUI.IsAnyPluginSurfaceAlive(owner, generation, surfaceID) {
-					return
-				}
-				if err != nil {
-					deliver(pluginui.TSXPathPickResult{Status: "error", Error: err.Error()})
-					return
-				}
-				if len(paths) == 0 {
-					deliver(pluginui.TSXPathPickResult{Status: "canceled"})
-					return
-				}
-				verified, vErr := validateTSXSelectedPaths(paths, opts.Directory)
-				if vErr != nil {
-					deliver(pluginui.TSXPathPickResult{Status: "error", Error: vErr.Error()})
-					return
-				}
-				// 因为 TSX 插件通过系统目录选择器显式取得用户授权，所以同步写入 files.export 白名单以对齐 HostActionPickDirectory。
-				if opts.Directory && a.screenHost != nil {
-					for _, dir := range verified {
-						if err := a.screenHost.AllowExportDir(owner, dir); err != nil {
-							deliver(pluginui.TSXPathPickResult{Status: "error", Error: err.Error()})
-							return
-						}
-					}
-				}
-				deliver(pluginui.TSXPathPickResult{Status: "ok", Paths: verified})
-			})
+			a.pickTSXPaths(extUI, owner, generation, surfaceID, opts, deliver)
 		},
 		AuthorizeDroppedFiles: func(owner, generation, surfaceID string, paths []string, deliver func(pluginui.TSXPathPickResult)) {
-			if deliver == nil {
+			if deliver == nil || !extUI.IsAnyPluginSurfaceAlive(owner, generation, surfaceID) {
 				return
 			}
-			if !extUI.IsAnyPluginSurfaceAlive(owner, generation, surfaceID) {
-				return
-			}
-			verified, err := validateTSXSelectedPaths(paths, false)
+			verified, err := pluginui.ValidateTSXSelectedPaths(paths, false)
 			if err != nil {
 				deliver(pluginui.TSXPathPickResult{Status: "error", Error: err.Error()})
 				return
@@ -151,218 +47,200 @@ func (a *app) bindTSXInteraction(extUI *pluginui.ExternalUIAdapter, addCleanup f
 			deliver(pluginui.TSXPathPickResult{Status: "ok", Paths: verified})
 		},
 		CloseSidebarDrawer: a.closeCompactSidebarDrawer,
+		SetPanelScope:      a.setTSXPanelScope,
 	})
 	if addCleanup != nil {
-		addCleanup(func() {
-			extUI.BindTSXInteraction(pluginui.TSXInteractionHooks{})
-		})
+		addCleanup(func() { extUI.BindTSXInteraction(pluginui.TSXInteractionHooks{}) })
 	}
 }
 
-const pluginChatPanesFileName = "plugin-chat-panes.json"
+func (a *app) writeTSXClipboardText(ctx context.Context, text string) error {
+	if len(text) > pluginui.MaxTSXClipboardCopyBytes {
+		return errors.New("clipboard text exceeds size limit")
+	}
+	if a.screenHost != nil {
+		return a.screenHost.WriteClipboardText(ctx, text)
+	}
+	write := func() {
+		if a.Host.WriteClipboardText != nil {
+			a.Host.WriteClipboardText(text)
+			return
+		}
+		mygo.Clipboard.WriteText(text)
+	}
+	if a.RT != nil && a.RT.HasDispatch() {
+		done := make(chan struct{})
+		a.RT.Dispatch(func() {
+			defer close(done)
+			write()
+		})
+		select {
+		case <-done:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	write()
+	return nil
+}
 
-var pluginChatPaneSeq atomic.Uint64
+func (a *app) pickTSXPaths(
+	extUI *pluginui.ExternalUIAdapter,
+	owner, generation, surfaceID string,
+	opts pluginui.TSXPathPickOptions,
+	deliver func(pluginui.TSXPathPickResult),
+) {
+	if deliver == nil {
+		return
+	}
+	// 因为系统对话框回调挂载在主线程 *state.App 上，所以先在调用线程取函数指针再把弹窗 I/O 放进后台协程。
+	dlg := a.Host.OpenFileDialog
+	if opts.Directory {
+		dlg = a.Host.OpenDirDialog
+	}
+	if dlg == nil {
+		deliver(pluginui.TSXPathPickResult{Status: "error", Error: "system file dialog unavailable"})
+		return
+	}
+	dlgOpts := mygo.OpenDialogOptions{
+		Title:     strings.TrimSpace(opts.Title),
+		Directory: opts.Directory,
+		Multiple:  !opts.Directory && opts.Multiple,
+	}
+	if !opts.Directory && len(opts.Extensions) > 0 {
+		name := strings.TrimSpace(opts.FilterName)
+		if name == "" {
+			name = "Files"
+		}
+		dlgOpts.Filters = []mygo.FileFilter{{Name: name, Extensions: opts.Extensions}}
+	}
+	spawn := func(fn func()) {
+		if a.RT != nil {
+			a.RT.Spawn(fn)
+			return
+		}
+		go fn()
+	}
+	spawn(func() {
+		paths, err := dlg(dlgOpts)
+		if !extUI.IsAnyPluginSurfaceAlive(owner, generation, surfaceID) {
+			return
+		}
+		if err != nil {
+			deliver(pluginui.TSXPathPickResult{Status: "error", Error: err.Error()})
+			return
+		}
+		if len(paths) == 0 {
+			deliver(pluginui.TSXPathPickResult{Status: "canceled"})
+			return
+		}
+		verified, vErr := pluginui.ValidateTSXSelectedPaths(paths, opts.Directory)
+		if vErr != nil {
+			deliver(pluginui.TSXPathPickResult{Status: "error", Error: vErr.Error()})
+			return
+		}
+		// 因为 TSX 插件通过系统目录选择器显式取得用户授权，所以同步写入 files.export 白名单以对齐 HostActionPickDirectory。
+		if opts.Directory && a.screenHost != nil {
+			for _, dir := range verified {
+				if err := a.screenHost.AllowExportDir(owner, dir); err != nil {
+					deliver(pluginui.TSXPathPickResult{Status: "error", Error: err.Error()})
+					return
+				}
+			}
+		}
+		deliver(pluginui.TSXPathPickResult{Status: "ok", Paths: verified})
+	})
+}
+
+type tsxChatSurfaceState struct {
+	child        *chattranscript.ChildPane
+	paneSessions map[string]string // 仅 UI 主线程读写：paneID -> sessionID
+}
+
+func tsxSurfaceKey(pluginID, surfaceID string) string {
+	return strings.TrimSpace(pluginID) + "\x00" + strings.TrimSpace(surfaceID)
+}
 
 func (a *app) bindTSXChatPane(extUI *pluginui.ExternalUIAdapter, addCleanup func(func())) pluginui.TSXChatPaneHooks {
 	if a == nil || extUI == nil {
 		return pluginui.TSXChatPaneHooks{}
 	}
-	var panes sync.Map // "pluginID\x00surfaceID" -> *chattranscript.ChildPane
-	var scopeMap sync.Map
-	// 仅在 UI 主线程或无头初始化期载入既有插件聊天窗格会话映射；所有命中项仍会二次核验 Owner == pluginID。
-	loadPluginChatPaneMap(a.DataDir, &scopeMap)
+	var panes sync.Map    // "pluginID\x00surfaceID" -> *tsxChatSurfaceState
+	var inFlight sync.Map // "pluginID\x00sessionID" -> struct{}，纯在途去重（完成后立即释放，避免负缓存卡死或泄漏）
 
-	paneKey := func(pluginID, surfaceID string) string {
-		return strings.TrimSpace(pluginID) + "\x00" + strings.TrimSpace(surfaceID)
-	}
-	scopeKeyFor := func(pluginID, scopeKey string) string {
-		return strings.TrimSpace(pluginID) + "\x00" + strings.TrimSpace(scopeKey)
-	}
-	paneIDFor := func(pluginID, scopeKey string) string {
-		return "plugin-chat-" + strings.TrimSpace(pluginID) + "-" + strings.TrimSpace(scopeKey)
-	}
-	getOrCreateChild := func(pluginID, surfaceID string) *chattranscript.ChildPane {
-		key := paneKey(pluginID, surfaceID)
+	getOrCreateSurface := func(pluginID, surfaceID string) *tsxChatSurfaceState {
+		key := tsxSurfaceKey(pluginID, surfaceID)
 		if existing, ok := panes.Load(key); ok {
-			return existing.(*chattranscript.ChildPane)
+			return existing.(*tsxChatSurfaceState)
 		}
-		cp := chattranscript.NewChildPane(&a.chat.transcript)
-		actual, _ := panes.LoadOrStore(key, cp)
-		return actual.(*chattranscript.ChildPane)
+		st := &tsxChatSurfaceState{
+			child:        chattranscript.NewChildPane(&a.chat.transcript),
+			paneSessions: map[string]string{},
+		}
+		actual, _ := panes.LoadOrStore(key, st)
+		return actual.(*tsxChatSurfaceState)
 	}
-	ensureSession := func(pluginID, scopeKey, title string) string {
-		pid := strings.TrimSpace(pluginID)
-		sk := strings.TrimSpace(scopeKey)
-		if pid == "" || sk == "" {
-			return ""
+	releasePaneScoped := func(pluginID, surfaceID, paneID, expectedSID string, matchSession bool) {
+		val, ok := panes.Load(tsxSurfaceKey(pluginID, surfaceID))
+		if !ok {
+			return
 		}
-		if mapped, ok := scopeMap.Load(scopeKeyFor(pid, sk)); ok {
-			if sid, valid := mapped.(string); valid && sid != "" {
-				if sum, found := a.FindSession(sid); found && !sum.Archived && !a.SessionList.PendingDeletes[sid] &&
-					strings.EqualFold(strings.TrimSpace(sum.Owner), pid) {
-					if v := a.Views[sid]; v != nil && v.Disposed {
-						// 已释放视图不复用。
-					} else if v != nil {
-						return sid
-					} else if a.sessions != nil && a.hasPersistentSessionStore() {
-						a.sessions.ShowSession(sid)
-						return sid
-					} else if nv, _ := a.EnsureSessionView(sid); nv != nil {
-						return sid
-					}
-				}
-			}
+		st := val.(*tsxChatSurfaceState)
+		if matchSession && st.paneSessions[paneID] != "" && st.paneSessions[paneID] != expectedSID {
+			return
 		}
-		if sk == "default" {
-			for _, sum := range a.Sessions {
-				if !strings.EqualFold(strings.TrimSpace(sum.Owner), pid) || sum.Archived || a.SessionList.PendingDeletes[sum.ID] {
-					continue
-				}
-				if v := a.Views[sum.ID]; v != nil && v.Disposed {
-					continue
-				}
-				scopeMap.Store(scopeKeyFor(pid, sk), sum.ID)
-				savePluginChatPaneMap(a.DataDir, &scopeMap)
-				if a.Views[sum.ID] == nil && a.sessions != nil && a.hasPersistentSessionStore() {
-					a.sessions.ShowSession(sum.ID)
-				} else if a.Views[sum.ID] == nil {
-					_, _ = a.EnsureSessionView(sum.ID)
-				}
-				return sum.ID
-			}
-		}
-		modelID := ""
-		if m, ok := a.ActiveModel(); ok {
-			modelID = m.Id
-		}
-		if title == "" {
-			title = pid
-		}
-		var created session.Summary
-		if a.hasPersistentSessionStore() {
-			sum, err := a.RT.Data.Store.CreateWithOptions(a.RT.LifeCtx, session.CreateOptions{
-				Owner: pid,
-				Model: modelID,
-				Title: title,
-			})
-			if err != nil {
-				log.Printf("plume: create plugin chat session (%s/%s) failed: %v", pid, sk, err)
-				a.PushToast(ui.Toast{Title: locales.AppHistoryUpdateFailedToast(err.Error()), Type: "error"})
-				return ""
-			}
-			created = sum
-		} else {
-			now := time.Now().UnixMilli()
-			created = session.Summary{
-				ID:        fmt.Sprintf("plugin-chat-%d-%d", now, pluginChatPaneSeq.Add(1)),
-				Owner:     pid,
-				Model:     modelID,
-				Title:     title,
-				CreatedAt: now,
-				UpdatedAt: now,
-			}
-		}
-		view, createdView := a.EnsureSessionView(created.ID)
-		if view == nil {
-			return ""
-		}
-		if !a.InsertSessionSummary(created, len(a.Sessions)) {
-			if _, exists := a.FindSession(created.ID); !exists {
-				if createdView {
-					a.DiscardNewSessionView(created.ID, view)
-				}
-				return ""
-			}
-		}
-		scopeMap.Store(scopeKeyFor(pid, sk), created.ID)
-		savePluginChatPaneMap(a.DataDir, &scopeMap)
-		return created.ID
+		delete(st.paneSessions, paneID)
+		st.child.Release(paneID)
 	}
-
-	deliverChatPane := func(pluginID, surfaceID, scopeKey, text string, autoSend bool) bool {
-		if strings.TrimSpace(text) == "" {
-			return false
-		}
-		runOnUI := func() bool {
-			sid := ensureSession(pluginID, scopeKey, "")
-			if sid == "" {
-				return false
-			}
-			sent := false
-			// 仅 autoSend 且会话非后台 Loading 期间直发，其余统一落入草稿框避免历史乱序或未确认误发。
-			if autoSend {
-				view := a.Views[sid]
-				if view == nil && !a.hasPersistentSessionStore() {
-					view, _ = a.EnsureSessionView(sid)
-				}
-				if view != nil && !view.Loading && !view.Disposed && a.turns != nil {
-					sent = a.turns.SendMessageToViewWithDelivery(view, false, text, nil, nil, commands.DeliveryDefault, false)
-				}
-			}
-			cp := getOrCreateChild(pluginID, surfaceID)
-			paneID := paneIDFor(pluginID, scopeKey)
-			drafted := false
-			if !sent {
-				if p := cp.Pane(paneID); p != nil && p.Composer != nil {
-					next := text
-					if existing := strings.TrimSpace(p.Composer.Input); existing != "" {
-						if existing == strings.TrimSpace(text) {
-							next = p.Composer.Input
-						} else {
-							next = strings.TrimRight(p.Composer.Input, "\n") + "\n\n" + text
-						}
-					}
-					p.Composer.Input, p.Composer.PendingDraft, p.Composer.PendingDraftSet = next, next, true
-					cs := p.Composer.ComposerSignals()
-					cs.PushDraftSync(next, false, false, false)
-					cs.BumpDraft()
-					drafted = true
-				}
-			}
-			if sent || drafted {
-				cp.FocusComposer(paneID)
-			}
-			return sent || drafted
-		}
-		if theme.TryCurrentUI() == nil && a.RT != nil && a.RT.HasDispatch() {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			ok := false
-			if !a.RT.CallUI(ctx, func() { ok = runOnUI() }) {
-				return false
-			}
-			return ok
-		}
-		return runOnUI()
+	releasePane := func(pluginID, surfaceID, paneID string) {
+		releasePaneScoped(pluginID, surfaceID, paneID, "", false)
+	}
+	releasePaneIfSession := func(pluginID, surfaceID, paneID, expectedSID string) {
+		releasePaneScoped(pluginID, surfaceID, paneID, expectedSID, true)
 	}
 
 	hooks := pluginui.TSXChatPaneHooks{
 		Build: func(pluginID, surfaceID string, opts pluginui.TSXChatPaneOptions) {
-			sid := ensureSession(pluginID, opts.ScopeKey, opts.Title)
-			if sid == "" {
-				return
-			}
-			cp := getOrCreateChild(pluginID, surfaceID)
-			cp.Build(&a.App, chattranscript.ChildPaneOptions{
-				PaneID:         paneIDFor(pluginID, opts.ScopeKey),
-				SessionID:      sid,
-				Placeholder:    opts.Placeholder,
-				ReadOnly:       opts.ReadOnly,
-				HidePermission: opts.HidePermission,
-				ClaimApprovals: opts.ClaimApprovals,
-				Visible:        opts.Visible,
-			})
+			a.buildTSXChatPane(getOrCreateSurface, releasePaneIfSession, &inFlight, pluginID, surfaceID, opts)
 		},
-		SendPrompt: func(pluginID, surfaceID, scopeKey, text string) bool {
-			return deliverChatPane(pluginID, surfaceID, scopeKey, text, true)
+		SendPrompt: func(pluginID, surfaceID, sessionID, text string) bool {
+			return a.deliverTSXChatPrompt(&panes, pluginID, surfaceID, sessionID, text, true)
 		},
-		DraftPrompt: func(pluginID, surfaceID, scopeKey, text string) bool {
-			return deliverChatPane(pluginID, surfaceID, scopeKey, text, false)
+		DraftPrompt: func(pluginID, surfaceID, sessionID, text string) bool {
+			return a.deliverTSXChatPrompt(&panes, pluginID, surfaceID, sessionID, text, false)
 		},
+		ReleasePane: releasePane,
 		ReleaseSurface: func(pluginID, surfaceID string) {
-			key := paneKey(pluginID, surfaceID)
-			if val, ok := panes.LoadAndDelete(key); ok {
-				val.(*chattranscript.ChildPane).ReleaseAll()
+			if val, ok := panes.LoadAndDelete(tsxSurfaceKey(pluginID, surfaceID)); ok {
+				st := val.(*tsxChatSurfaceState)
+				clear(st.paneSessions)
+				st.child.ReleaseAll()
+			}
+		},
+		BuildRequests: a.buildTSXRequests,
+		BuildTurnTools: func(pluginID, _ string, opts pluginui.TSXTurnToolsOptions) {
+			a.buildTSXTurnTools(&inFlight, pluginID, opts)
+		},
+		ModelCatalog: a.tsxModelCatalog,
+		BuildAttachmentStrip: func(_, _, key string, paths func() []string, onRemove func(string)) {
+			chatcomposer.BuildPathAttachmentStrip(&a.App, &a.chat.composer, key, paths, onRemove)
+		},
+		BuildSentAttachments: func(pluginID, _, key, sessionID string, paths []string) {
+			sid := ""
+			if a.tsxOwnsSession(pluginID, sessionID) {
+				sid = strings.TrimSpace(sessionID)
+			}
+			chattranscript.BuildSentAttachments(&a.App, &a.chat.transcript, key, sid, paths)
+		},
+		BuildBackToBottom: func(key string, scroll *ui.ScrollState, unread func() bool, onReturn func()) {
+			chattranscript.BuildBackToBottom(&a.App, key, scroll, unread, onReturn)
+		},
+		BuildMarkdown:   func(pluginID, _ string, opts pluginui.TSXMarkdownOptions) { a.buildTSXMarkdown(pluginID, opts) },
+		OpenSessionLink: a.openTSXSessionLink,
+		OpenMarkdownImage: func(imgURL, alt string) {
+			if a.chat.markdown.OpenDocumentMarkdownImageLightbox != nil {
+				a.chat.markdown.OpenDocumentMarkdownImageLightbox("", "", imgURL, alt)
 			}
 		},
 	}
@@ -370,8 +248,14 @@ func (a *app) bindTSXChatPane(extUI *pluginui.ExternalUIAdapter, addCleanup func
 	if addCleanup != nil {
 		addCleanup(func() {
 			extUI.BindTSXChatPane(pluginui.TSXChatPaneHooks{})
+			inFlight.Range(func(key, _ any) bool {
+				inFlight.Delete(key)
+				return true
+			})
 			panes.Range(func(key, val any) bool {
-				val.(*chattranscript.ChildPane).ReleaseAll()
+				st := val.(*tsxChatSurfaceState)
+				clear(st.paneSessions)
+				st.child.ReleaseAll()
 				panes.Delete(key)
 				return true
 			})
@@ -380,268 +264,376 @@ func (a *app) bindTSXChatPane(extUI *pluginui.ExternalUIAdapter, addCleanup func
 	return hooks
 }
 
-func (a *app) hasPersistentSessionStore() bool {
-	return a != nil && a.RT != nil && a.RT.Data != nil && a.RT.Data.Store != nil
+// tsxOwnsSession 纯只读核验目标会话是否归属 pluginID 且未归档、未待删、未释放（零状态写操作，避免 OwnedWrites）。
+func (a *app) tsxOwnsSession(pluginID, sessionID string) bool {
+	pid := strings.TrimSpace(pluginID)
+	sid := strings.TrimSpace(sessionID)
+	if a == nil || pid == "" || sid == "" || a.SessionList.PendingDeletes[sid] {
+		return false
+	}
+	if v := a.Views[sid]; v != nil && v.Disposed {
+		return false
+	}
+	sum, ok := a.FindSession(sid)
+	return ok && !sum.Archived && strings.EqualFold(strings.TrimSpace(sum.Owner), pid)
 }
 
-func loadPluginChatPaneMap(dataDir string, dst *sync.Map) {
-	dir := strings.TrimSpace(dataDir)
-	if dir == "" || dst == nil {
+func (a *app) applyHydratedTSXSession(sum session.Summary) {
+	if a.closing.Load() || a.SessionList.PendingDeletes[sum.ID] {
 		return
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, pluginChatPanesFileName))
-	if err != nil {
+	if _, exists := a.FindSession(sum.ID); !exists {
+		a.InsertSessionSummary(sum, len(a.Sessions))
+	}
+	if a.Views[sum.ID] != nil {
 		return
 	}
-	var m map[string]string
-	if json.Unmarshal(raw, &m) != nil {
+	if a.sessions != nil && a.hasPersistentSessionStore() {
+		a.sessions.ShowSession(sum.ID)
 		return
 	}
-	for k, v := range m {
-		if k != "" && strings.TrimSpace(v) != "" {
-			dst.Store(k, strings.TrimSpace(v))
+	_, _ = a.EnsureSessionView(sum.ID)
+}
+
+// scheduleTSXSessionHydrate 在构建体之外通过 ui.Current().Post 异步加载归属会话视图或从 SQLite 补载摘要，
+// 彻底避免构建期写 a.Sessions / a.Views 触发 OwnedWrites。
+func (a *app) scheduleTSXSessionHydrate(inFlight *sync.Map, pluginID, sessionID string) {
+	pid := strings.TrimSpace(pluginID)
+	sid := strings.TrimSpace(sessionID)
+	uiCtx := theme.TryCurrentUI()
+	if a == nil || uiCtx == nil || pid == "" || sid == "" || a.SessionList.PendingDeletes[sid] {
+		return
+	}
+	if a.tsxOwnsSession(pid, sid) {
+		if a.Views[sid] != nil {
+			return
+		}
+		uiCtx.Post(func() {
+			if a.closing.Load() || !a.tsxOwnsSession(pid, sid) || a.Views[sid] != nil {
+				return
+			}
+			if a.sessions != nil && a.hasPersistentSessionStore() {
+				a.sessions.ShowSession(sid)
+				return
+			}
+			_, _ = a.EnsureSessionView(sid)
+		})
+		return
+	}
+	a.lookupTSXSessionFromStore(inFlight, uiCtx, pid, sid)
+}
+
+func (a *app) lookupTSXSessionFromStore(inFlight *sync.Map, uiCtx *ui.Context, pid, sid string) {
+	if !a.hasPersistentSessionStore() || inFlight == nil {
+		return
+	}
+	key := pid + "\x00" + sid
+	if _, loaded := inFlight.LoadOrStore(key, struct{}{}); loaded {
+		return
+	}
+	store := a.RT.Data.Store
+	uiCtx.Post(func() {
+		if a.closing.Load() || a.tsxOwnsSession(pid, sid) {
+			inFlight.Delete(key)
+			return
+		}
+		runLookup := func() {
+			defer inFlight.Delete(key)
+			ctx, cancel := context.WithTimeout(a.lifecycleCtx(), tsxStoreLookupTimeout)
+			sum, err := store.Get(ctx, sid)
+			cancel()
+			if err != nil || sum.Archived || !strings.EqualFold(strings.TrimSpace(sum.Owner), pid) {
+				return
+			}
+			if a.RT != nil && a.RT.HasDispatch() {
+				a.RT.PostUI(func() { a.applyHydratedTSXSession(sum) })
+				return
+			}
+			uiCtx.Post(func() { a.applyHydratedTSXSession(sum) })
+		}
+		if a.RT != nil {
+			a.RT.Spawn(runLookup)
+			return
+		}
+		go runLookup()
+	})
+}
+
+func (a *app) pinTSXSessionModel(sessionID string, model func() string) {
+	c := theme.TryCurrentUI()
+	ui.Watch(func() string { return strings.TrimSpace(model()) }, func(want, _ string) {
+		if want == "" || a.sessions == nil {
+			return
+		}
+		apply := func() {
+			if a.closing.Load() {
+				return
+			}
+			if sum, ok := a.FindSession(sessionID); ok && strings.TrimSpace(sum.Model) != want && a.ModelIndexByID(want) >= 0 {
+				a.sessions.SaveSelection(sessionID, session.ModelChange{Model: want})
+			}
+		}
+		if c != nil {
+			c.Post(apply)
+			return
+		}
+		apply()
+	})
+}
+
+func (a *app) buildTSXChatPane(
+	getOrCreateSurface func(pluginID, surfaceID string) *tsxChatSurfaceState,
+	releasePaneIfSession func(pluginID, surfaceID, paneID, expectedSID string),
+	inFlight *sync.Map,
+	pluginID, surfaceID string,
+	opts pluginui.TSXChatPaneOptions,
+) {
+	sid := strings.TrimSpace(opts.SessionID)
+	ui.DynamicOn(func() bool {
+		_ = a.SidebarSignals().WatchSessions()
+		return a.tsxOwnsSession(pluginID, sid)
+	}, func(owned bool) {
+		if !owned {
+			a.scheduleTSXSessionHydrate(inFlight, pluginID, sid)
+			if uiCtx := theme.TryCurrentUI(); uiCtx != nil {
+				uiCtx.Post(func() {
+					if !a.tsxOwnsSession(pluginID, sid) {
+						releasePaneIfSession(pluginID, surfaceID, opts.PaneID, sid)
+					}
+				})
+			}
+			return
+		}
+		a.scheduleTSXSessionHydrate(inFlight, pluginID, sid)
+		st := getOrCreateSurface(pluginID, surfaceID)
+		st.paneSessions[opts.PaneID] = sid
+		if !opts.ReadOnly && opts.Model != nil {
+			a.pinTSXSessionModel(sid, opts.Model)
+		}
+		st.child.Build(&a.App, chattranscript.ChildPaneOptions{
+			PaneID:             opts.PaneID,
+			SessionID:          sid,
+			Placeholder:        opts.Placeholder,
+			ReadOnly:           opts.ReadOnly,
+			HidePermission:     opts.HidePermission,
+			ReadOnlyModelBadge: opts.ReadOnlyModelBadge || opts.Model != nil,
+			ModelBadgeTip:      opts.ModelTip,
+			ClaimApprovals:     opts.ClaimApprovals,
+			WaitingText:        opts.WaitingText,
+			EmptySlot:          opts.EmptySlot,
+			AboveComposerSlot:  opts.AboveComposerSlot,
+			Visible:            opts.Visible,
+		})
+	})
+}
+
+func lookupBoundTSXPane(panes *sync.Map, pluginID, surfaceID, sid string) (*chattranscript.ChildPane, string) {
+	val, ok := panes.Load(tsxSurfaceKey(pluginID, surfaceID))
+	if !ok {
+		return nil, ""
+	}
+	st := val.(*tsxChatSurfaceState)
+	for pid, boundSID := range st.paneSessions {
+		if boundSID == sid {
+			return st.child, pid
 		}
 	}
+	return nil, ""
 }
 
-func savePluginChatPaneMap(dataDir string, src *sync.Map) {
-	dir := strings.TrimSpace(dataDir)
-	if dir == "" || src == nil {
-		return
+func (a *app) applyTSXChatDraft(targetPane *chattranscript.ChildPane, targetPaneID, sid, text string) {
+	if targetPane != nil {
+		if p := targetPane.Lookup(targetPaneID); p != nil && p.Composer != nil {
+			next := mergeTSXDraftText(p.Composer.Input, text)
+			p.Composer.Input, p.Composer.PendingDraft, p.Composer.PendingDraftSet = next, next, true
+			cs := p.Composer.ComposerSignals()
+			cs.PushDraftSync(next, false, false, false)
+			cs.BumpDraft()
+			return
+		}
 	}
-	m := make(map[string]string)
-	src.Range(func(k, v any) bool {
-		ks, ok1 := k.(string)
-		vs, ok2 := v.(string)
-		if ok1 && ok2 && ks != "" && vs != "" {
-			m[ks] = vs
+	draft := a.SavedSessionDraft(sid)
+	draft.Text = mergeTSXDraftText(draft.Text, text)
+	a.SaveSessionDraft(sid, draft)
+}
+
+func (a *app) deliverTSXChatPrompt(panes *sync.Map, pluginID, surfaceID, sessionID, text string, autoSend bool) bool {
+	if strings.TrimSpace(text) == "" {
+		return false
+	}
+	sid := strings.TrimSpace(sessionID)
+	runOnUI := func() bool {
+		if !a.tsxOwnsSession(pluginID, sid) {
+			return false
+		}
+		sent := false
+		// 仅 autoSend 且会话非后台 Loading 期间直发，其余统一落入草稿框避免历史乱序或未确认误发。
+		if autoSend {
+			view := a.Views[sid]
+			if view == nil && !a.hasPersistentSessionStore() {
+				view, _ = a.EnsureSessionView(sid)
+			}
+			if view != nil && !view.Loading && !view.Disposed && a.turns != nil {
+				sent = a.turns.SendMessageToViewWithDelivery(view, false, text, nil, nil, commands.DeliveryDefault, false)
+			}
+		}
+		targetPane, targetPaneID := lookupBoundTSXPane(panes, pluginID, surfaceID, sid)
+		if !sent {
+			a.applyTSXChatDraft(targetPane, targetPaneID, sid, text)
+		}
+		if targetPane != nil && targetPaneID != "" {
+			targetPane.FocusComposer(targetPaneID)
 		}
 		return true
-	})
-	raw, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
+	}
+	if theme.TryCurrentUI() == nil && a.RT != nil && a.RT.HasDispatch() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		ok := false
+		if !a.RT.CallUI(ctx, func() { ok = runOnUI() }) {
+			return false
+		}
+		return ok
+	}
+	return runOnUI()
+}
+
+func mergeTSXDraftText(existing, incoming string) string {
+	trimmed := strings.TrimSpace(existing)
+	if trimmed == "" {
+		return incoming
+	}
+	if trimmed == strings.TrimSpace(incoming) {
+		return existing
+	}
+	return strings.TrimRight(existing, "\n") + "\n\n" + incoming
+}
+
+func (a *app) buildTSXRequests(pluginID, surfaceID string, opts pluginui.TSXRequestsOptions) {
+	pid := strings.TrimSpace(pluginID)
+	if pid == "" || opts.SessionIDs == nil {
 		return
 	}
-	if err := atomicfile.WritePrivate(filepath.Join(dir, pluginChatPanesFileName), raw); err != nil {
-		log.Printf("plume: persist plugin chat pane map failed: %v", err)
+	chattranscript.BuildSessionRequests(&a.App, &a.chat.transcript, chattranscript.SessionRequestsSpec{
+		Key: pid + "-tsx-req|" + strings.TrimSpace(surfaceID) + "|" + opts.Key,
+		SessionIDs: func() []string {
+			_ = a.SidebarSignals().WatchSessions()
+			if opts.Visible != nil && !opts.Visible() {
+				return nil
+			}
+			var out []string
+			for _, id := range opts.SessionIDs() {
+				if clean := strings.TrimSpace(id); a.tsxOwnsSession(pid, clean) {
+					out = append(out, clean)
+				}
+			}
+			return out
+		},
+		Source: opts.Source,
+		Prefer: opts.Prefer,
+		Focus:  opts.Focus,
+		Others: false,
+	})
+}
+
+func (a *app) buildTSXTurnTools(inFlight *sync.Map, pluginID string, opts pluginui.TSXTurnToolsOptions) {
+	sid := strings.TrimSpace(opts.SessionID)
+	ui.DynamicOn(func() bool {
+		_ = a.SidebarSignals().WatchSessions()
+		return a.tsxOwnsSession(pluginID, sid)
+	}, func(owned bool) {
+		if !owned {
+			a.scheduleTSXSessionHydrate(inFlight, pluginID, sid)
+			return
+		}
+		a.scheduleTSXSessionHydrate(inFlight, pluginID, sid)
+		chattranscript.BuildSessionTurnTools(&a.App, &a.chat.transcript, opts.Key, sid, opts.FromMs, opts.ToMs)
+	})
+}
+
+func (a *app) tsxModelCatalog() pluginui.TSXModelCatalogSnapshot {
+	if a == nil {
+		return pluginui.TSXModelCatalogSnapshot{}
+	}
+	_ = a.ModelCatalogRev()
+	_ = a.Prefs.Model()
+	_ = a.Prefs.ThinkingEffort()
+	defModel := ""
+	if m, ok := a.ActiveModel(); ok {
+		defModel = strings.TrimSpace(m.Id)
+	}
+	return pluginui.TSXModelCatalogSnapshot{
+		Models:        state.ComposerModelPickerOptions(a.Models),
+		DefaultModel:  defModel,
+		DefaultEffort: strings.TrimSpace(a.Prefs.ThinkingEffort()),
 	}
 }
 
-func buildTSXTerminalTheme(r ui.Reader[theme.Palette], customJSON string) *terminal.Theme {
-	cur := theme.Compute(false, theme.AccentBlue, 0.5)
-	if r != nil {
-		cur = r.Peek()
-	} else if theme.TryCurrentUI() != nil {
-		cur = theme.Peek()
-	}
-	c := theme.ApplyTerminalThemeJSON(theme.ResolveTerminalColors(cur), customJSON)
-	return &terminal.Theme{
-		Background: c.Background,
-		Foreground: c.Foreground,
-		Cursor:     c.Cursor,
-		CursorText: c.CursorText,
-		Selection:  c.Selection,
-		Palette:    c.Palette,
-	}
+func isTSXExternalOrForbiddenLinkScheme(dest string) bool {
+	low := strings.ToLower(strings.TrimSpace(dest))
+	return strings.HasPrefix(low, "http://") ||
+		strings.HasPrefix(low, "https://") ||
+		strings.HasPrefix(low, "mailto:") ||
+		strings.HasPrefix(low, "file://") ||
+		strings.HasPrefix(low, "javascript:")
 }
 
-func resolveTSXTerminalFont(a *app, fontSize float32) terminal.Font {
-	fam := strings.TrimSpace(ui.Untrack(a.ResolvedCodeFont))
-	if fam == "" {
-		fam = "monospace"
+func (a *app) buildTSXMarkdown(pluginID string, opts pluginui.TSXMarkdownOptions) {
+	sid, cwd := "", ""
+	if target := strings.TrimSpace(opts.SessionID); target != "" && a.tsxOwnsSession(pluginID, target) {
+		sid = target
+		cwd = ui.Untrack(func() string { return a.SessionCWD(sid) })
 	}
-	sz := fontSize
-	if sz <= 0 {
-		sz = ui.Untrack(a.Prefs.CodeFontSizeValue)
+	mdOpts := chattranscript.SessionMarkdownOptions(&a.App, &a.chat.transcript, sid, cwd, opts.Bubble, opts.Source)
+	prevOnLink := mdOpts.OnLink
+	mdOpts.OnLink = func(dest string) {
+		trimmed := strings.TrimSpace(dest)
+		if isTSXExternalOrForbiddenLinkScheme(trimmed) {
+			if opts.OnLink != nil {
+				opts.OnLink(dest)
+			}
+			return
+		}
+		if strings.HasPrefix(trimmed, "session://") || strings.HasPrefix(trimmed, "media://") {
+			if prevOnLink != nil {
+				prevOnLink(dest)
+			}
+			return
+		}
+		if sid != "" && mdOpts.FileLink != nil {
+			if fl, ok := mdOpts.FileLink(dest, ""); ok && !fl.Inert && prevOnLink != nil {
+				prevOnLink(dest)
+				return
+			}
+		}
+		if opts.OnLink != nil {
+			opts.OnLink(dest)
+		}
 	}
-	if sz <= 0 {
-		sz = 13
-	}
-	return terminal.Font{Family: fam, Size: sz, LineHeight: 1.2}
+	ui.Untrack(func() ui.Element {
+		return plumeMD.View(opts.Source, mdOpts).Key(opts.Key)
+	})
 }
 
-func (a *app) bindTSXTerminal(extUI *pluginui.ExternalUIAdapter, pluginRT *pluginruntime.Runtime, addCleanup func(func())) {
-	if a == nil || extUI == nil || pluginRT == nil {
+func (a *app) openTSXSessionLink(sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if a == nil || sid == "" || a.SessionList.PendingDeletes[sid] {
 		return
 	}
-	var streamThemes sync.Map
-	themeKey := func(pluginID, streamID string) string { return pluginID + "\x00" + streamID }
-	loadThemeJSON := func(pluginID, streamID string) string {
-		if v, ok := streamThemes.Load(themeKey(pluginID, streamID)); ok {
-			return v.(string)
-		}
-		return ""
+	sum, ok := a.FindSession(sid)
+	if !ok || sum.Archived || strings.TrimSpace(sum.ParentID()) != "" {
+		return
 	}
-	pluginRT.SetOnTerminalStreamClosedCallback(func(pluginID, streamID string) {
-		streamThemes.Delete(themeKey(pluginID, streamID))
-		if a.pluginUIMgr != nil {
-			a.pluginUIMgr.ReleaseTerminalRelay(pluginID, streamID)
+	switch sum.SessionKind() {
+	case session.SessionKindTop:
+		if a.sessions != nil {
+			a.sessions.OpenSession(sid)
 		}
-	})
-	extUI.BindTSXTerminal(pluginui.TSXTerminalHooks{
-		Build: func(pluginID, surfaceID, streamID string, fontSize float32) {
-			mgr := a.pluginUIMgr
-			tsMgr := pluginRT.TerminalStreams()
-			if mgr == nil || tsMgr == nil {
-				return
-			}
-			r := theme.Reader()
-			fontSpec := resolveTSXTerminalFont(a, fontSize)
-			th := buildTSXTerminalTheme(r, loadThemeJSON(pluginID, streamID))
-
-			curTerm := mgr.GetHostedTerminal(pluginID, streamID)
-			if curTerm == nil {
-				conn, ok := tsMgr.LookupStream(pluginID, streamID)
-				if !ok || conn == nil {
-					ui.Text(locales.TsxTerminalDisconnected).Key("tsx-term-disc-"+streamID).Style(
-						s.Padding(theme.Space12),
-						s.FontSize(theme.FontCaption),
-						s.TextColor(s.Palette.TextMuted),
-					)
-					return
-				}
-				relay := mgr.BorrowTerminalRelay(pluginID, streamID, conn)
-				nextTerm, err := terminal.New(terminal.Options{
-					Conn:          relay,
-					Font:          fontSpec,
-					Theme:         th,
-					DarkTheme:     th,
-					Padding:       terminal.Padding{X: 8, Y: 6},
-					PaddingColor:  terminal.PaddingExtend,
-					NoExitMessage: true,
-					OnExit: func(_ int) {
-						mgr.ReleaseTerminalRelay(pluginID, streamID)
-					},
-				})
-				if err != nil {
-					_ = relay.Close() // 构造终端失败时关闭借用读端防止读泵阻塞
-					ui.Text(err.Error()).Key("tsx-term-err-"+streamID).Style(
-						s.Padding(theme.Space12),
-						s.FontSize(theme.FontCaption),
-						s.TextColor(s.Palette.Danger),
-					)
-					return
-				}
-				if !mgr.BindHostedTerminal(pluginID, streamID, nextTerm, nil) {
-					_ = nextTerm.Close()
-					return
-				}
-				curTerm = nextTerm
-			} else {
-				curTerm.SetTheme(th, th)
-				curTerm.SetFont(fontSpec)
-			}
-
-			firstTheme := true
-			theme.WatchOn(r, func(_, _ theme.Palette) {
-				if firstTheme {
-					firstTheme = false
-					return
-				}
-				nextTh := buildTSXTerminalTheme(r, loadThemeJSON(pluginID, streamID))
-				curTerm.SetTheme(nextTh, nextTh)
-			})
-			termEl := terminal.View(curTerm).Key("tsx-term-native-"+pluginID+"-"+streamID).Style(
-				s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0),
-			)
-			mgr.TrackTerminalFocus(surfaceID, termEl)
-		},
-		SetFont: func(pluginID, streamID string, fontSize float32) {
-			if a.pluginUIMgr == nil {
-				return
-			}
-			if curTerm := a.pluginUIMgr.GetHostedTerminal(pluginID, streamID); curTerm != nil {
-				curTerm.SetFont(resolveTSXTerminalFont(a, fontSize))
-			}
-		},
-		SetTheme: func(pluginID, streamID, themeJSON string) {
-			trimmed := strings.TrimSpace(themeJSON)
-			if trimmed == "" {
-				streamThemes.Delete(themeKey(pluginID, streamID))
-			} else {
-				streamThemes.Store(themeKey(pluginID, streamID), trimmed)
-			}
-			if a.pluginUIMgr == nil {
-				return
-			}
-			if curTerm := a.pluginUIMgr.GetHostedTerminal(pluginID, streamID); curTerm != nil {
-				nextTh := buildTSXTerminalTheme(nil, trimmed)
-				curTerm.SetTheme(nextTh, nextTh)
-			}
-		},
-		CaptureTail: func(pluginID, streamID string, maxLines int) (string, error) {
-			tsMgr := pluginRT.TerminalStreams()
-			if tsMgr == nil {
-				return "", errors.New("terminal stream manager unavailable")
-			}
-			// 强制验证 streamID 归属当前 pluginID，严禁跨插件读取其它终端输出。
-			if _, ok := tsMgr.LookupStream(pluginID, streamID); !ok {
-				return "", errors.New("terminal stream not found or access denied")
-			}
-			mgr := a.pluginUIMgr
-			if mgr == nil {
-				return "", errors.New("terminal manager unavailable")
-			}
-			curTerm := mgr.GetHostedTerminal(pluginID, streamID)
-			if curTerm == nil {
-				return "", nil
-			}
-			return redact.Text(trimTerminalTailLines(curTerm.Text(), maxLines)), nil
-		},
-	})
-	if addCleanup != nil {
-		addCleanup(func() {
-			pluginRT.SetOnTerminalStreamClosedCallback(nil)
-			extUI.BindTSXTerminal(pluginui.TSXTerminalHooks{})
-		})
+	case session.SessionKindStandalone:
+		a.openHiddenStandaloneSession(sid)
 	}
 }
 
-// validateTSXSelectedPaths 校验由系统文件框或 OS 拖放传入的路径集合：
-// 拒绝相对路径、过长/超量路径与符号链接，文件模式仅放行常规文件，目录模式仅放行目录。
-func validateTSXSelectedPaths(rawPaths []string, expectDir bool) ([]string, error) {
-	if len(rawPaths) == 0 {
-		return nil, errors.New("no paths selected")
-	}
-	if len(rawPaths) > maxTSXPathsPerResult {
-		return nil, errors.New("too many paths selected")
-	}
-	out := make([]string, 0, len(rawPaths))
-	seen := make(map[string]struct{}, len(rawPaths))
-	for _, raw := range rawPaths {
-		p := strings.TrimSpace(raw)
-		if p == "" {
-			continue
-		}
-		if len(p) > maxTSXPathBytes {
-			return nil, errors.New("path exceeds maximum length")
-		}
-		if strings.ContainsRune(p, 0) || !filepath.IsAbs(p) {
-			return nil, errors.New("path must be a valid absolute path")
-		}
-		clean := filepath.Clean(p)
-		info, err := os.Lstat(clean)
-		if err != nil {
-			return nil, err
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return nil, errors.New("symlink paths are not allowed")
-		}
-		if expectDir {
-			if !info.IsDir() {
-				return nil, errors.New("selected path is not a directory")
-			}
-		} else if !info.Mode().IsRegular() {
-			return nil, errors.New("only regular files are allowed")
-		}
-		if _, dup := seen[clean]; dup {
-			continue
-		}
-		seen[clean] = struct{}{}
-		out = append(out, clean)
-	}
-	if len(out) == 0 {
-		return nil, errors.New("no valid paths selected")
-	}
-	return out, nil
+func (a *app) hasPersistentSessionStore() bool {
+	return a != nil && a.RT != nil && a.RT.Data != nil && a.RT.Data.Store != nil
 }

@@ -1094,5 +1094,77 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 			}
 			t.Logf("%s/tsx-rail: 逐帧验证完成，共 %d 个场景", prof.name, tr.scenes)
 		})
+
+		t.Run(prof.name+"/tsx-page-header", func(t *testing.T) {
+			hh, chatID, alphaKey, betaKey, _, _, _, _ := setupChromeTSXPageHeaderHarness(t, prof, "off")
+			hr := &frameRig{t: t, h: hh, prof: prof, m: m, winW: 1240}
+			hh.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
+			hh.app.BumpUpd()
+			hh.settle()
+
+			toPage := func(key string) func() {
+				return func() {
+					hh.app.LeavePluginRailPage()
+					hh.app.AgentRuntime.LeaveExtensions()
+					hh.app.actions.OpenRailPage(key)
+					hh.notifyAll()
+					hh.tester.Frame()
+				}
+			}
+			toChat := func() {
+				hh.app.sessions.OpenSession(chatID)
+				hh.notifyAll()
+				hh.tester.Frame()
+			}
+			maxi := func(v bool) func() {
+				return func() {
+					panelframe.SetPanelMaximized(&hh.app.panels.frame, v)
+					hh.syncLayoutSignals()
+					hh.tester.Frame()
+				}
+			}
+
+			toPage(alphaKey)()
+			waitChromeTSXText(t, hh, chromeTSXHeaderAlphaTitle)
+			hh.applyUntil("等待 TSX setPanelScope 生效", func() bool {
+				pumpHarnessUpdates(hh)
+				hh.tester.Frame()
+				return hh.app.PanelScope() != nil
+			})
+			openPreviewTabs(t, hh,
+				"alpha-very-long-preview-tab-one.go",
+				"beta-very-long-preview-tab-two.go",
+				"gamma-very-long-preview-tab-three.go",
+			)
+			hh.applyUntil("预览文件加载完成", func() bool {
+				pumpHarnessUpdates(hh)
+				hh.tester.Frame()
+				_, ok := hh.tester.AccessByRole(ui.RoleButton, m.PreviewWrapLabel())
+				return ok
+			})
+			hh.settle()
+
+			hr.run("side", "tsx-header 收起侧栏", 28, hr.click("侧栏开关"), nil)
+			hr.run("side", "tsx-header 展开侧栏", 28, hr.click("侧栏开关"), nil)
+			hr.run("panel", "tsx-header 收起面板", 28, hr.click("面板开关"), nil)
+			hr.run("panel", "tsx-header 打开面板", 28, hr.click("面板开关"), nil)
+			hr.run("panel", "tsx-header 面板最大化", 28, maxi(true), nil)
+			hr.run("panel", "tsx-header 面板还原", 28, maxi(false), nil)
+			hr.run("panel", "tsx-header 面板最大化中途还原", 32, maxi(true), maxi(false))
+			hr.run("page", "tsx-header Alpha→Beta", 24, toPage(betaKey), nil)
+			for i, f := range hr.cur.frames {
+				_, hasA := f.elems["top|1|"+chromeTSXHeaderAlphaBtn]
+				_, hasB := f.elems["top|1|"+chromeTSXHeaderBetaBtn]
+				if hasA && hasB {
+					t.Errorf("[%s] Alpha→Beta 第 %d 帧页头按钮双层重影", prof.name, i)
+				}
+			}
+			hr.run("page", "tsx-header Beta→对话", 24, toChat, nil)
+			if hh.app.PanelScope() != nil {
+				t.Errorf("[%s] 切离 TSX 页头后应恢复主对话面板作用域，实际=%+v", prof.name, hh.app.PanelScope())
+			}
+			hr.run("page", "对话→tsx-header Alpha", 24, toPage(alphaKey), nil)
+			t.Logf("%s/tsx-page-header: 逐帧验证完成，共 %d 个场景", prof.name, hr.scenes)
+		})
 	}
 }

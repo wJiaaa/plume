@@ -107,6 +107,9 @@
         "rail_meter", "start_pane_item", "sidebar_footer_item", "home_backdrop"
       ]
     },
+    "tsxOnlySlot": {
+      "enum": ["page_sidebar", "page_header", "modal"]
+    },
     "envPosition": {"enum": ["top", "before_tools", "after_tools", "footer", "inline"]},
     "tone": {"enum": ["neutral", "info", "success", "warning", "danger"]},
     "sessionMarkSpec": {

@@ -540,6 +540,7 @@ func (m Manifest) validateInner() error {
 	}
 	for _, s := range m.UISlots {
 		v.UISlotPageSidebar(string(s.Kind), s.ID, s.PageID, s.Entry, string(s.Presentation))
+		v.UISlotPageHeader(string(s.Kind), s.ID, s.PageID, s.Entry, string(s.Presentation))
 		v.UISlotSidebarFooter(string(s.Kind), s.ID, s.ModalSlotID, s.Entry)
 	}
 	v.Check(validateUISlotOwnedSessionLinks(m.UISlots))

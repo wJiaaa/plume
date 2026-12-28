@@ -31,7 +31,7 @@ func TestSlotKindClassification(t *testing.T) {
 		}
 	}
 
-	for _, tsxOnly := range []SlotKind{SlotPageSidebar, SlotModal} {
+	for _, tsxOnly := range []SlotKind{SlotPageSidebar, SlotPageHeader, SlotModal} {
 		if tsxOnly.IsHTMLSurface() || tsxOnly.IsNativeSlot() || !tsxOnly.Valid() {
 			t.Fatalf("tsx/native-only slot %q classification broken: html=%v native=%v valid=%v",
 				tsxOnly, tsxOnly.IsHTMLSurface(), tsxOnly.IsNativeSlot(), tsxOnly.Valid())
@@ -279,7 +279,7 @@ func TestRailMeterDocumentDecodeAndRefreshAction(t *testing.T) {
 }
 
 func TestPageSidebarAndModalRejectedAsDeclarativeDocuments(t *testing.T) {
-	for _, slot := range []SlotKind{SlotPageSidebar, SlotModal} {
+	for _, slot := range []SlotKind{SlotPageSidebar, SlotPageHeader, SlotModal} {
 		if slot.IsNativeSlot() || slot.IsHTMLSurface() || !slot.Valid() {
 			t.Fatalf("slot %q classification mismatch: native=%v html=%v valid=%v",
 				slot, slot.IsNativeSlot(), slot.IsHTMLSurface(), slot.Valid())

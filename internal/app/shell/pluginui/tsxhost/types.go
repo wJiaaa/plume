@@ -20,7 +20,9 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/shell/pluginui/tsxhost/basic"
 	"plume/internal/app/shell/pluginui/tsxhost/embedded"
+	"plume/internal/app/shell/pluginui/tsxhost/form"
 	"plume/internal/app/shell/pluginui/tsxhost/media"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/tokens/theme"
@@ -57,11 +59,35 @@ type MediaAnnotateResult struct {
 // PathPickOptions 描述外部 TSX 视图经宿主系统对话框请求选择本地常规文件或目录的参数。
 type PathPickOptions = media.PathPickOptions
 
+// NativeTerminalSpec 重导出嵌入式原生终端装配参数，供主壳窄接线复用。
+type NativeTerminalSpec = embedded.NativeTerminalSpec
+
+// BuildTerminalTheme 按当前主题色板与可选 JSON 覆写构造原生终端配色对象。
+var BuildTerminalTheme = embedded.BuildTerminalTheme
+
+// BuildNativeTerminalView 在 TSX 容器内挂载或复用常驻原生终端控件。
+var BuildNativeTerminalView = embedded.BuildNativeTerminalView
+
 // PathPickResult 表示宿主完成本地文件/目录选择或拖放核验后的结果集合。
 type PathPickResult = media.PathPickResult
 
 // ChatPaneOptions 描述外部 TSX 视图嵌入受控专属会话聊天窗格（PlumeChatPane）的配置参数。
 type ChatPaneOptions = embedded.ChatPaneOptions
+
+// RequestsOptions 描述外部 TSX 视图就地承接插件自有会话审批/提问/计划确认卡的配置参数。
+type RequestsOptions = embedded.RequestsOptions
+
+// TurnToolsOptions 描述外部 TSX 视图按时间窗口复用主对话回合工具卡片流的配置参数。
+type TurnToolsOptions = embedded.TurnToolsOptions
+
+// ModelCatalogSnapshot 描述宿主向 <PlumeModelSelect> 提供的响应式模型目录与默认配置快照。
+type ModelCatalogSnapshot = form.ModelCatalogSnapshot
+
+// MarkdownOptions 描述 <PlumeMarkdown> 委托宿主渲染安全文件链接、session:// 链接与图片预览的参数。
+type MarkdownOptions = basic.MarkdownOptions
+
+// VirtualRowInfo 描述 <PlumeVirtualList> 当前正在挂载的单行身份。
+type VirtualRowInfo = basic.VirtualRowInfo
 
 // ResolveRequestFunc 封装 request_card 槽位提交用户裁决时回调宿主的签名。
 type ResolveRequestFunc func(
@@ -105,15 +131,26 @@ type Host struct {
 	PickPaths             func(pluginID, generation, surfaceID string, opts PathPickOptions, deliver func(PathPickResult))
 	AuthorizeDroppedFiles func(pluginID, generation, surfaceID string, paths []string, deliver func(PathPickResult))
 	BuildChatPane         func(pluginID, surfaceID string, opts ChatPaneOptions)
-	SendChatPanePrompt    func(pluginID, surfaceID, scopeKey, text string) bool
-	DraftChatPanePrompt   func(pluginID, surfaceID, scopeKey, text string) bool
-	ReleaseChatPane       func(pluginID, surfaceID string)
+	SendChatPanePrompt    func(pluginID, surfaceID, sessionID, text string) bool
+	DraftChatPanePrompt   func(pluginID, surfaceID, sessionID, text string) bool
+	ReleaseChatPane       func(pluginID, surfaceID, paneID string)
+	ReleaseChatSurface    func(pluginID, surfaceID string)
+	BuildRequests         func(pluginID, surfaceID string, opts RequestsOptions)
+	BuildTurnTools        func(pluginID, surfaceID string, opts TurnToolsOptions)
+	ModelCatalog          func() ModelCatalogSnapshot
+	BuildAttachmentStrip  func(pluginID, surfaceID, key string, paths func() []string, onRemove func(string)) bool
+	BuildSentAttachments  func(pluginID, surfaceID, key, sessionID string, paths []string) bool
+	BuildBackToBottom     func(key string, scroll *ui.ScrollState, unread func() bool, onReturn func()) bool
+	BuildMarkdown         func(pluginID, surfaceID string, opts MarkdownOptions) bool
+	OpenSessionLink       func(sessionID string)
+	OpenMarkdownImage     func(url, alt string)
 	BuildTerminal         func(pluginID, surfaceID, streamID string, fontSize float32)
 	SetTerminalFont       func(pluginID, streamID string, fontSize float32)
 	SetTerminalTheme      func(pluginID, streamID, themeJSON string)
 	CaptureTerminalTail   func(pluginID, streamID string, maxLines int) (string, error)
 	EditorTheme           func(theme.Palette) *editor.Theme
 	CloseSidebarDrawer    func()
+	SetPanelScope         func(pluginID, pageID, surfaceID string, scope *PanelScopeSpec)
 	OnModalStyleChanged   func(surfaceID string)
 	Notify                func(pluginID, message, tone string)
 	Locale                func() string
@@ -129,6 +166,7 @@ type MountSpec struct {
 	Generation     string
 	SurfaceID      string
 	SlotID         string
+	PageID         string
 	SlotKind       pluginapi.UISlotKind
 	UISlot         uischema.SlotKind
 	Entry          string

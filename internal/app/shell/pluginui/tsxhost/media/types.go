@@ -37,9 +37,10 @@ type PathPickResult struct {
 	Error  string   `json:"error,omitempty"`
 }
 
-// Hooks 封装媒体预览、文件拖放、飞图与全屏灯箱组件回调宿主所需的最小窄钩子集合。
+// Hooks 封装媒体预览、受控附件条、文件拖放、飞图与全屏灯箱组件回调宿主所需的最小窄钩子集合。
 type Hooks struct {
 	PluginID              string
+	SurfaceID             string
 	IsClosed              func() bool
 	MarkTrustedInput      func()
 	EnterOverlay          func()
@@ -53,6 +54,9 @@ type Hooks struct {
 	ImportImage           func(paths []string, deliver func(FileImportResult))
 	PickPaths             func(opts PathPickOptions, deliver func(PathPickResult))
 	AuthorizeDroppedFiles func(paths []string, deliver func(PathPickResult))
+	FilterAuthorizedPaths func(paths []string) []string
+	BuildAttachmentStrip  func(pluginID, surfaceID, key string, paths func() []string, onRemove func(string)) bool
+	BuildSentAttachments  func(pluginID, surfaceID, key, sessionID string, paths []string) bool
 }
 
 func (h Hooks) isClosed() bool {
@@ -104,11 +108,14 @@ func nextKey(prefix string) string {
 	return fmt.Sprintf("%s-%d", prefix, keySeq.Add(1))
 }
 
-// Register 向指定 tsx.App 注册 PlumeImageRef、PlumeFileDrop、PlumeFileDropZone、PlumeImageFlight 与 PlumeLightbox。
+// Register 向指定 tsx.App 注册 PlumeImageRef、PlumeFileDrop、PlumeFileDropZone、PlumeImageFlight、PlumeLightbox、
+// PlumeAttachmentStrip 与 PlumeAttachments 组件。
 func Register(app *tsx.App, h Hooks) {
 	tsx.TypedComponent[plumeImageRefProps](app, "PlumeImageRef", func(p tsx.Props) { mountPlumeImageRef(p, h) })
 	tsx.TypedComponent[plumeFileDropProps](app, "PlumeFileDrop", func(p tsx.Props) { mountPlumeFileDrop(p, h) })
 	tsx.TypedComponent[plumeFileDropZoneProps](app, "PlumeFileDropZone", func(p tsx.Props) { mountPlumeFileDropZone(p, h) })
 	tsx.TypedComponent[plumeImageFlightProps](app, "PlumeImageFlight", func(p tsx.Props) { mountPlumeImageFlight(p, h) })
 	tsx.TypedComponent[plumeLightboxProps](app, "PlumeLightbox", func(p tsx.Props) { mountPlumeLightbox(p, h) })
+	tsx.TypedComponent[plumeAttachmentStripProps](app, "PlumeAttachmentStrip", func(p tsx.Props) { mountPlumeAttachmentStrip(p, h) })
+	tsx.TypedComponent[plumeAttachmentsProps](app, "PlumeAttachments", func(p tsx.Props) { mountPlumeAttachments(p, h) })
 }

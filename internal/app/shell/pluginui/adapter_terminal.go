@@ -288,14 +288,8 @@ func collectRailMeterNodes(
 // CollectVisibleCardSurfaceIDs 按与 BuildToolCard/BuildConversationCard/BuildCodeBlock 严格一致的规则
 // 生成当前帧可见的卡片视图 SurfaceID 集合，作为对话流视口离屏回收的单一事实源。
 func CollectVisibleCardSurfaceIDs(
-	pluginID string,
-	slots []pluginapi.UISlotDecl,
-	_ string,
-	callIDs map[string]struct{},
-	_ map[int]struct{},
-	conversationCardIDs map[string]struct{},
-	codeBlockIDs map[string]struct{},
-	dst map[string]struct{},
+	pluginID string, slots []pluginapi.UISlotDecl,
+	callIDs, conversationCardIDs, codeBlockIDs, dst map[string]struct{},
 ) {
 	for _, slot := range slots {
 		prefix := externalSlotKey(pluginID, slot.ID)
@@ -562,15 +556,8 @@ func indexCompiledSlotKind(cache *slotCatalogCache, kind pluginapi.UISlotKind, l
 				}
 			}
 		}
-	case pluginapi.UISlotPageSidebar:
-		for _, e := range list {
-			if e.Slot.PageID != "" {
-				pageKey := externalSlotKey(e.PluginID, e.Slot.PageID)
-				if _, exists := cache.pageSidebarByPageID[pageKey]; !exists {
-					cache.pageSidebarByPageID[pageKey] = e
-				}
-			}
-		}
+	case pluginapi.UISlotPageSidebar, pluginapi.UISlotPageHeader:
+		indexPageBoundSlots(cache, kind, list)
 	case pluginapi.UISlotPage:
 		cache.railPages, cache.railPagesEN, cache.railPageSet = compileRailPageSpecs(list)
 		for _, e := range list {

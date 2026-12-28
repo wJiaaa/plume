@@ -26,6 +26,7 @@ const (
 	MaxWaitTimeoutMs = int64(MaxWaitTimeout / time.Millisecond)
 
 	maxReportChangedFiles = 100
+	maxStopErrorBytes     = 600
 )
 
 // TurnRequest 描述子会话在 UI 主线程发轮所需的最小参数。
@@ -80,11 +81,12 @@ type WaitRequest struct {
 
 // WaitResult 描述等待协作任务或子会话的返回快照。
 type WaitResult struct {
-	SessionID string
-	TaskID    string
-	State     delivery.TaskState
-	TimedOut  bool
-	Task      *delivery.TaskRecord
+	SessionID     string
+	TaskID        string
+	State         delivery.TaskState
+	TimedOut      bool
+	Task          *delivery.TaskRecord
+	SessionReport *SessionReportSnapshot
 }
 
 // ReportRequest 描述查询子会话或任务最新汇报的请求参数。
@@ -95,13 +97,14 @@ type ReportRequest struct {
 
 // ReportResult 描述子会话或任务的最新汇报快照与变更文件列表。
 type ReportResult struct {
-	SessionID    string
-	TaskID       string
-	State        delivery.TaskState
-	Summary      string
-	ResultText   string
-	ChangedFiles []string
-	Task         *delivery.TaskRecord
+	SessionID     string
+	TaskID        string
+	State         delivery.TaskState
+	Summary       string
+	ResultText    string
+	ChangedFiles  []string
+	Task          *delivery.TaskRecord
+	SessionReport *SessionReportSnapshot
 }
 
 // Start 向已创建的子会话发送首轮、续跑或受控非人类实时插话（Steer=true），
@@ -278,9 +281,34 @@ func (s *Service) Wait(ctx context.Context, req WaitRequest) (WaitResult, error)
 		if rec, found := s.lookupTask(tid, sid); found {
 			return s.waitOnLedger(ctx, waitCtx, ledger, rec.ID)
 		}
-		return WaitResult{}, fmt.Errorf("%w: task not found", ErrNotFound)
+		if tid != "" {
+			return WaitResult{}, fmt.Errorf("%w: task not found", ErrNotFound)
+		}
 	}
-	return WaitResult{}, fmt.Errorf("%w: task ledger is not configured", ErrUnsupported)
+	if sid != "" && (s.store() != nil || (s.rt != nil && s.rt.Agent != nil)) {
+		return s.waitOnSessionIdle(ctx, waitCtx, sid)
+	}
+	return WaitResult{}, fmt.Errorf("%w: subsession wait handler is not configured", ErrUnsupported)
+}
+
+func (s *Service) waitOnSessionIdle(outerCtx, waitCtx context.Context, sid string) (WaitResult, error) {
+	if s.rt != nil && s.rt.Agent != nil {
+		done := make(chan struct{})
+		s.rt.Agent.DeliveryBus().OnIdle(sid, func() { close(done) })
+		select {
+		case <-done:
+		case <-waitCtx.Done():
+			if outerCtx.Err() != nil {
+				return WaitResult{}, outerCtx.Err()
+			}
+			return WaitResult{SessionID: sid, TimedOut: true}, nil
+		}
+	}
+	snap, _, err := s.readSessionReportSnapshot(outerCtx, sid)
+	if err != nil {
+		return WaitResult{}, err
+	}
+	return WaitResult{SessionID: sid, SessionReport: snap}, nil
 }
 
 func (s *Service) waitOnLedger(
@@ -354,7 +382,7 @@ func (s *Service) Report(ctx context.Context, req ReportRequest) (ReportResult, 
 		}
 		resp.Summary = delivery.FormatReport(title, resp.ResultText)
 	}
-	if resp.Task == nil && resp.ResultText == "" && s.store() == nil {
+	if resp.Task == nil && resp.SessionReport == nil && resp.ResultText == "" && s.store() == nil {
 		return ReportResult{}, fmt.Errorf("%w: subsession report handler is not configured", ErrUnsupported)
 	}
 	return resp, nil
@@ -364,14 +392,16 @@ func (s *Service) populateReportSessionData(ctx context.Context, sid string, res
 	if sid == "" {
 		return nil
 	}
-	if st := s.store(); st != nil {
-		if msgs, err := st.Messages(ctx, sid); err == nil {
-			if resp.ResultText == "" {
-				resp.ResultText = latestAssistantText(msgs)
-			}
-			resp.ChangedFiles = lastTurnChangedFiles(msgs)
+	snap, msgs, err := s.readSessionReportSnapshot(ctx, sid)
+	if err != nil {
+		if resp.Task == nil {
+			return err
 		}
+		return nil
 	}
+	resp.SessionReport = snap
+	resp.ResultText = cmp.Or(resp.ResultText, latestAssistantText(msgs))
+	resp.ChangedFiles = lastTurnChangedFiles(msgs)
 	return nil
 }
 

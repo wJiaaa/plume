@@ -29,8 +29,8 @@ import (
 
 func TestTSXSupportedSlotsContractMatrix(t *testing.T) {
 	supported := pluginapi.TSXSupportedSlots()
-	if len(supported) != 9 {
-		t.Fatalf("expected 9 supported tsx slots, got %d", len(supported))
+	if len(supported) != 10 {
+		t.Fatalf("expected 10 supported tsx slots, got %d", len(supported))
 	}
 
 	tsxSrc := []byte(`
@@ -92,7 +92,7 @@ export default function View() {
 			}
 
 			slots := []pluginapi.UISlotDecl{slotDecl}
-			if kind == pluginapi.UISlotPageSidebar {
+			if kind == pluginapi.UISlotPageSidebar || kind == pluginapi.UISlotPageHeader {
 				slots = append([]pluginapi.UISlotDecl{{
 					Kind:         pluginapi.UISlotPage,
 					ID:           "parent-page",
@@ -266,9 +266,8 @@ export default function View() {
 			case pluginapi.UISlotToolCard, pluginapi.UISlotCodeBlock, pluginapi.UISlotConversationCard:
 				collected := map[string]struct{}{}
 				CollectVisibleCardSurfaceIDs(
-					pluginID, []pluginapi.UISlotDecl{slotDecl}, "sess-1",
+					pluginID, []pluginapi.UISlotDecl{slotDecl},
 					map[string]struct{}{"call-1": {}},
-					map[int]struct{}{7: {}},
 					map[string]struct{}{"card-1": {}},
 					map[string]struct{}{"blk-1": {}},
 					collected,
@@ -409,7 +408,7 @@ func buildMatrixSlotDecl(kind pluginapi.UISlotKind, slotID string) pluginapi.UIS
 		Entry:        "ui/Slot.tsx",
 	}
 	switch kind {
-	case pluginapi.UISlotPageSidebar:
+	case pluginapi.UISlotPageSidebar, pluginapi.UISlotPageHeader:
 		decl.PageID = "parent-page"
 	case pluginapi.UISlotToolCard:
 		decl.Tools = []string{"matrix_tool"}
@@ -427,6 +426,8 @@ func expectedUISlot(kind pluginapi.UISlotKind) uischema.SlotKind {
 		return uischema.SlotPage
 	case pluginapi.UISlotPageSidebar:
 		return uischema.SlotPageSidebar
+	case pluginapi.UISlotPageHeader:
+		return uischema.SlotPageHeader
 	case pluginapi.UISlotPanel:
 		return uischema.SlotPanel
 	case pluginapi.UISlotSettings:
@@ -457,6 +458,8 @@ func renderMatrixTSXSlot(adapter *ExternalUIAdapter, kind pluginapi.UISlotKind, 
 			PageID: externalSlotKey(pluginID, "parent-page"),
 		})
 		return true
+	case pluginapi.UISlotPageHeader:
+		return adapter.BuildTSXRailPageHeader(externalSlotKey(pluginID, "parent-page"))
 	case pluginapi.UISlotPanel:
 		adapter.BuildPanelBody(stateplugins.PanelBodyReq{
 			Kind: slotKey, TabID: 1, SessionID: "sess-1", PanelW: 500, PanelH: 400, Shown: true,

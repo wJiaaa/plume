@@ -378,15 +378,17 @@ func (a *app) buildMainTopRow(palRes ui.Reader[theme.Palette], vs *shellViewStat
 		// 右侧面板自右向左展开，Justify(End) 确保全屏落位隐藏 stage-top-host 时顶栏右缘仍严格锚定右内缘。
 		s.Padding(0, kit.CardInset, 0, 0), s.Align(s.Stretch), s.Justify(s.End), s.Overflow(s.Clip),
 	).Children(func() {
+		a.buildTSXRailPageHeaderHost(palRes, vs, leftPillSpacer)
 		type topKey struct {
-			standalone, singleStacked, splitTop, railPanel bool
-			railID                                         string
+			standalone, singleStacked, splitTop, railPanel, tsxHeader bool
+			railID                                                    string
 		}
 		topMemo := ui.NewMemo(func() topKey {
 			_ = a.WatchStageNav()
+			_ = a.PluginsSignals().WatchCatalog()
 			ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
 			if ls.inStandalonePage {
-				return topKey{standalone: true, railID: ls.railPageID, railPanel: ls.railPanel}
+				return topKey{standalone: true, railID: ls.railPageID, railPanel: ls.railPanel, tsxHeader: !ls.inExtensions && a.hasTSXRailPageHeader(ls.railPageID)}
 			}
 			return topKey{singleStacked: g.slide.SingleStacked, splitTop: a.stage != nil && a.stage.IsSplitRendered(ls.winW, g.stageW)}
 		})
@@ -419,6 +421,12 @@ func (a *app) buildMainTopRow(palRes ui.Reader[theme.Palette], vs *shellViewStat
 				})
 			}
 			if tk.standalone {
+				if tk.tsxHeader {
+					if tk.railPanel {
+						a.buildPanelTopRow(vs, cornerPillSpacer, cornerPillWidth)
+					}
+					return
+				}
 				hasToggle := tk.railPanel
 				pageToolbarFn := a.resolvePageToolbarFn(palRes)
 				standaloneHeader := func(padRight func() float32) {

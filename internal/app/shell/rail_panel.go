@@ -5,6 +5,7 @@ package shell
 import (
 	"cmp"
 	"context"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -17,9 +18,12 @@ import (
 	panelbrowser "plume/internal/app/panel/browser"
 	panelframe "plume/internal/app/panel/frame"
 	panelwebpreview "plume/internal/app/panel/webpreview"
+	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost"
+	sidebarrail "plume/internal/app/sidebar/rail"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
@@ -29,9 +33,10 @@ import (
 
 // railPanelState 记录各插件独立页声明的面板作用域（页面 ID → 作用域，Key 已合成）、当前生效作用域键与主壳顶行页头表。
 type railPanelState struct {
-	scopes  map[string]state.PanelScope
-	applied string
-	headers map[string]func(pluginsurface.View)
+	scopes        map[string]state.PanelScope
+	scopeSurfaces map[string]string
+	applied       string
+	headers       map[string]func(pluginsurface.View)
 }
 
 func (a *app) registerRailPageHeader(pluginID, slotID string, render func(pluginsurface.View)) {
@@ -85,6 +90,7 @@ func (a *app) declareRailPanelScope(pageID string, scope state.PanelScope) {
 	}
 	if scope.Key == "" {
 		delete(a.railPanel.scopes, pageID)
+		delete(a.railPanel.scopeSurfaces, pageID)
 	} else {
 		if a.railPanel.scopes == nil {
 			a.railPanel.scopes = map[string]state.PanelScope{}
@@ -96,6 +102,8 @@ func (a *app) declareRailPanelScope(pageID string, scope state.PanelScope) {
 	}
 	if !a.AgentRuntime.SidebarNav.IsExtensions() && a.MainWindow().ActivePluginRailPage == pageID {
 		a.applyRailPanelScope(scope.Key)
+	} else if scope.Key == "" && prev.Key != "" && a.railPanel.applied == prev.Key {
+		a.applyRailPanelScope("")
 	}
 	a.SyncStageNav()
 	a.BumpPanelGeom()
@@ -249,6 +257,109 @@ func (a *app) buildTSXRailStageMemos(pageMemo *ui.Memo[mainPageKey]) (*ui.Memo[s
 		return pk
 	})
 	return activeTSX, stageMemo
+}
+
+func (a *app) hasTSXRailPageHeader(pageID string) bool {
+	return a.extUI != nil && a.extUI.HasTSXRailPageHeader(pageID)
+}
+
+// setTSXPanelScope 承接外部 TSX 独立页的 PlumeHost.setPanelScope 声明并复用 declareRailPanelScope；
+// 传入的 sessions 逐条核验 sum.Owner == pluginID、非归档、非子会话且未待删/未释放，并按 surfaceID 防止同页侧栏抽屉误清主页面作用域。
+func (a *app) setTSXPanelScope(pluginID, pageID, surfaceID string, spec *pluginui.TSXPanelScopeSpec) {
+	pid, pageID, sid := strings.TrimSpace(pluginID), strings.TrimSpace(pageID), strings.TrimSpace(surfaceID)
+	if a == nil || pid == "" || pageID == "" || !strings.HasPrefix(pageID, "ext:"+pid+":") {
+		return
+	}
+	if spec == nil || strings.TrimSpace(spec.Key) == "" {
+		if cur := a.railPanel.scopeSurfaces[pageID]; sid != "" && cur != "" && cur != sid {
+			return
+		}
+		delete(a.railPanel.scopeSurfaces, pageID)
+		a.declareRailPanelScope(pageID, state.PanelScope{})
+		return
+	}
+	if a.railPanel.scopeSurfaces == nil {
+		a.railPanel.scopeSurfaces = map[string]string{}
+	}
+	a.railPanel.scopeSurfaces[pageID] = sid
+	scope := state.PanelScope{Key: spec.Key, Owner: pid, Default: spec.DefaultProject}
+	for _, p := range spec.Projects {
+		if dir := strings.TrimSpace(p.Dir); dir != "" && filepath.IsAbs(dir) {
+			scope.Projects = append(scope.Projects, state.PanelScopeProject{ID: p.ID, Name: p.Name, Dir: dir})
+		}
+	}
+	for _, item := range spec.Sessions {
+		sessID := strings.TrimSpace(item.ID)
+		if sessID == "" || a.SessionList.PendingDeletes[sessID] || (a.Views[sessID] != nil && a.Views[sessID].Disposed) {
+			continue
+		}
+		if _, ok := a.OwnedSession(pid, sessID); ok {
+			scope.Sessions = append(scope.Sessions, state.PanelScopeSession{ID: sessID, Label: item.Label, Member: item.Member, Dir: item.Dir})
+		}
+	}
+	a.declareRailPanelScope(pageID, scope)
+}
+
+// buildTSXRailPageHeaderHost 在主窗口 40px 单条顶行外提常驻挂载 TSX page_header 槽位：
+// 共享侧栏开合 titlePadLeft 动画、kit.ResolveWindowChrome 三端避让与面板最大化冻结遮罩，
+// 切离独立页或面板全屏落位时自动隐藏/不可点/读屏不可见，切页按先退后显驱动零重影过渡。
+func (a *app) buildTSXRailPageHeaderHost(palRes ui.Reader[theme.Palette], vs *shellViewState, leftPillSpacer func(string)) {
+	if a.extUI == nil {
+		return
+	}
+	reducedFn := theme.ReducedOf(palRes)
+	activeTSXHeader := ui.NewMemo(func() string {
+		_ = a.PluginsSignals().WatchCatalog()
+		if ls := vs.layoutMemo.Get(); ls.inStandalonePage && !ls.inExtensions && a.hasTSXRailPageHeader(ls.railPageID) {
+			return ls.railPageID
+		}
+		return ""
+	})
+	isHostHidden := func() bool {
+		return activeTSXHeader.Get() == "" || (vs.layoutMemo.Get().railPanel && vs.maxProgress() >= 1)
+	}
+	baseTopW := func() float32 {
+		ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
+		basePanelW := float32(0)
+		if ls.railPanel && !g.slide.SingleStacked {
+			basePanelW = kit.SplitShellWidth(ls.panelW, g.slide.PanelProgress)
+		}
+		return max(float32(1), ls.winW-g.curSidebarW-kit.CardInset-basePanelW)
+	}
+	freeze, veil := a.railFrozenHooks(vs)
+	ui.Row().Key("tsx-rail-page-header-host").Style(
+		s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
+	).IgnoreInput(isHostHidden).AccessHidden(isHostHidden).Hidden(isHostHidden).Children(func() {
+		panelframe.BuildFrozenStageSlot("tsx-top-clip", "tsx-top-inner", baseTopW, freeze,
+			func() bool { return freeze() || veil() > 0 }, veil,
+			func() (s.Color, bool) { return palRes.Peek().WindowOuterColor(false), !vs.vibrancy.Peek() },
+			func() {
+				ui.Row().Key("tsx-ext-top-drag").Style(
+					s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Overflow(s.Clip),
+					s.Padding(func() s.Edges {
+						return s.Pad(0, topRowRightPad(vs, vs.layoutMemo.Get().railPanel), 0, vs.geomMemo.Get().titlePadLeft)
+					}),
+				).DragWindow().Children(func() {
+					pluginui.BuildTSXPageHeaderStack(pluginui.TSXPageHeaderStackSpec{
+						ActivePageID: activeTSXHeader.Get,
+						KeptPageIDs:  a.extUI.KeptTSXRailPageHeaders,
+						ReduceMotion: func() bool { return a.ReduceMotion() || ui.Untrack(reducedFn) },
+						RenderHeader: func(pid string) { a.extUI.BuildTSXRailPageHeader(pid) },
+					})
+					ui.DynamicOn(func() float32 {
+						switch w := vs.layoutMemo.Get().winW; {
+						case w > 0 && w < 420:
+							return 400
+						case w >= 760:
+							return 760
+						default:
+							return 600
+						}
+					}, func(bw float32) { sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, bw, false) })
+					leftPillSpacer("tsx-top-pill-spacer")
+				})
+			})
+	})
 }
 
 // buildTSXRailKeepAliveHost 以 MyGo Element.Hidden 有限保活外部 TSX 独立页：

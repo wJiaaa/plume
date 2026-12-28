@@ -15,32 +15,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-const (
-	sessionLinkScheme   = "session://"
-	sessionLinkMaxIDLen = 128
-	sessionRevMixMul    = 0x9e3779b97f4a7c15
-)
-
-// parseSessionLinkID 解析 session://<id> 目标，过滤路径穿越、空白与非安全标识符字符。
-func parseSessionLinkID(dest string) (string, bool) {
-	clean := strings.TrimSpace(dest)
-	if !strings.HasPrefix(clean, sessionLinkScheme) {
-		return "", false
-	}
-	id := strings.TrimPrefix(clean, sessionLinkScheme)
-	if id == "" || len(id) > sessionLinkMaxIDLen || strings.Contains(id, "..") {
-		return "", false
-	}
-	for i := 0; i < len(id); i++ {
-		c := id[i]
-		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-			c == '-' || c == '_' || c == '.' || c == ':'
-		if !ok {
-			return "", false
-		}
-	}
-	return id, true
-}
+const sessionRevMixMul = 0x9e3779b97f4a7c15
 
 // resolveSessionLink 校验目标会话是否存在、未归档且为允许正文跳转的顶层会话或已启用插件接管的独立会话，
 // 返回实时真实标题与是否支持在主舞台右侧分屏打开。
@@ -82,7 +57,7 @@ func (a *view) combineSessionRevision(baseRev uint64) uint64 {
 }
 
 func (a *view) sessionLinkIconFor(dest string, pal ui.Reader[theme.Palette], size float32) (markdown.InlineObject, bool, bool) {
-	sid, ok := parseSessionLinkID(dest)
+	sid, ok := session.ParseSessionLinkID(dest)
 	if !ok {
 		return markdown.InlineObject{}, false, false
 	}
@@ -93,7 +68,7 @@ func (a *view) sessionLinkIconFor(dest string, pal ui.Reader[theme.Palette], siz
 }
 
 func (a *view) sessionFileLinkFor(dest, label string, c *ui.Context, fromPopout bool) (markdown.FileLink, bool, bool) {
-	sid, ok := parseSessionLinkID(dest)
+	sid, ok := session.ParseSessionLinkID(dest)
 	if !ok {
 		return markdown.FileLink{}, false, false
 	}
@@ -112,7 +87,7 @@ func (a *view) sessionFileLinkFor(dest, label string, c *ui.Context, fromPopout 
 }
 
 func (a *view) handleSessionLinkClick(dest string, ctx *ui.Context, fromPopout bool) bool {
-	sid, ok := parseSessionLinkID(dest)
+	sid, ok := session.ParseSessionLinkID(dest)
 	if !ok {
 		return false
 	}
@@ -124,7 +99,7 @@ func (a *view) handleSessionLinkClick(dest string, ctx *ui.Context, fromPopout b
 }
 
 func (a *view) buildSessionLinkMenu(m *ui.Menu, dest string, msgs locales.Messages, fromPopout bool) bool {
-	sid, ok := parseSessionLinkID(dest)
+	sid, ok := session.ParseSessionLinkID(dest)
 	if !ok {
 		return false
 	}

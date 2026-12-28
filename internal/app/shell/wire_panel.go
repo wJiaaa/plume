@@ -3,7 +3,10 @@ package shell
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"strings"
+	"sync"
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
@@ -23,6 +26,7 @@ import (
 	panelterminal "plume/internal/app/panel/terminal"
 	panelwebpreview "plume/internal/app/panel/webpreview"
 	setproviders "plume/internal/app/settings/providers"
+	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
@@ -30,6 +34,8 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
+	"plume/internal/infra/redact"
+	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -511,5 +517,110 @@ func (a *app) buildWebPreviewPanelHost() panelwebpreview.Host {
 		NotifyToast: func(level, title, body string) {
 			a.PushToast(ui.Toast{Title: title, Description: body, Type: level})
 		},
+	}
+}
+
+func resolveTSXTerminalFont(a *app, fontSize float32) terminal.Font {
+	fam := strings.TrimSpace(ui.Untrack(a.ResolvedCodeFont))
+	if fam == "" {
+		fam = "monospace"
+	}
+	sz := fontSize
+	if sz <= 0 {
+		sz = ui.Untrack(a.Prefs.CodeFontSizeValue)
+	}
+	if sz <= 0 {
+		sz = 13
+	}
+	return terminal.Font{Family: fam, Size: sz, LineHeight: 1.2}
+}
+
+func (a *app) bindTSXTerminal(extUI *pluginui.ExternalUIAdapter, pluginRT *pluginruntime.Runtime, addCleanup func(func())) {
+	if a == nil || extUI == nil || pluginRT == nil {
+		return
+	}
+	var streamThemes sync.Map
+	themeKey := func(pluginID, streamID string) string { return pluginID + "\x00" + streamID }
+	loadThemeJSON := func(pluginID, streamID string) string {
+		if v, ok := streamThemes.Load(themeKey(pluginID, streamID)); ok {
+			return v.(string)
+		}
+		return ""
+	}
+	pluginRT.SetOnTerminalStreamClosedCallback(func(pluginID, streamID string) {
+		streamThemes.Delete(themeKey(pluginID, streamID))
+		if a.pluginUIMgr != nil {
+			a.pluginUIMgr.ReleaseTerminalRelay(pluginID, streamID)
+		}
+	})
+	extUI.BindTSXTerminal(pluginui.TSXTerminalHooks{
+		Build: func(pluginID, surfaceID, streamID string, fontSize float32) {
+			mgr, tsMgr := a.pluginUIMgr, pluginRT.TerminalStreams()
+			if mgr == nil || tsMgr == nil {
+				return
+			}
+			pluginui.BuildNativeTSXTerminalView(pluginui.NativeTSXTerminalSpec{
+				PluginID:  pluginID,
+				StreamID:  streamID,
+				Font:      resolveTSXTerminalFont(a, fontSize),
+				LoadTheme: func() string { return loadThemeJSON(pluginID, streamID) },
+				GetHosted: func() *terminal.Terminal { return mgr.GetHostedTerminal(pluginID, streamID) },
+				OpenRelay: func() (io.ReadWriteCloser, bool) {
+					conn, ok := tsMgr.LookupStream(pluginID, streamID)
+					if !ok || conn == nil {
+						return nil, false
+					}
+					return mgr.BorrowTerminalRelay(pluginID, streamID, conn), true
+				},
+				BindHosted:   func(t *terminal.Terminal) bool { return mgr.BindHostedTerminal(pluginID, streamID, t, nil) },
+				ReleaseRelay: func() { mgr.ReleaseTerminalRelay(pluginID, streamID) },
+				TrackFocus:   func(el ui.Element) { mgr.TrackTerminalFocus(surfaceID, el) },
+			})
+		},
+		SetFont: func(pluginID, streamID string, fontSize float32) {
+			if a.pluginUIMgr != nil {
+				if curTerm := a.pluginUIMgr.GetHostedTerminal(pluginID, streamID); curTerm != nil {
+					curTerm.SetFont(resolveTSXTerminalFont(a, fontSize))
+				}
+			}
+		},
+		SetTheme: func(pluginID, streamID, themeJSON string) {
+			trimmed := strings.TrimSpace(themeJSON)
+			if trimmed == "" {
+				streamThemes.Delete(themeKey(pluginID, streamID))
+			} else {
+				streamThemes.Store(themeKey(pluginID, streamID), trimmed)
+			}
+			if a.pluginUIMgr != nil {
+				if curTerm := a.pluginUIMgr.GetHostedTerminal(pluginID, streamID); curTerm != nil {
+					nextTh := pluginui.BuildTSXTerminalTheme(nil, trimmed)
+					curTerm.SetTheme(nextTh, nextTh)
+				}
+			}
+		},
+		CaptureTail: func(pluginID, streamID string, maxLines int) (string, error) {
+			tsMgr := pluginRT.TerminalStreams()
+			if tsMgr == nil {
+				return "", errors.New("terminal stream manager unavailable")
+			}
+			// 强制验证 streamID 归属当前 pluginID，严禁跨插件读取其它终端输出。
+			if _, ok := tsMgr.LookupStream(pluginID, streamID); !ok {
+				return "", errors.New("terminal stream not found or access denied")
+			}
+			if a.pluginUIMgr == nil {
+				return "", errors.New("terminal manager unavailable")
+			}
+			curTerm := a.pluginUIMgr.GetHostedTerminal(pluginID, streamID)
+			if curTerm == nil {
+				return "", nil
+			}
+			return redact.Text(trimTerminalTailLines(curTerm.Text(), maxLines)), nil
+		},
+	})
+	if addCleanup != nil {
+		addCleanup(func() {
+			pluginRT.SetOnTerminalStreamClosedCallback(nil)
+			extUI.BindTSXTerminal(pluginui.TSXTerminalHooks{})
+		})
 	}
 }

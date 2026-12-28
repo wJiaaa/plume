@@ -26,6 +26,7 @@ type Validator struct {
 	pages         map[string]struct{}
 	modals        map[string]struct{}
 	boundSidebars map[string]struct{}
+	boundHeaders  map[string]struct{}
 	shortcuts     map[string]struct{}
 }
 
@@ -47,6 +48,7 @@ func NewValidator() *Validator {
 		pages:         make(map[string]struct{}),
 		modals:        make(map[string]struct{}),
 		boundSidebars: make(map[string]struct{}),
+		boundHeaders:  make(map[string]struct{}),
 		shortcuts:     make(map[string]struct{}),
 	}
 }
@@ -223,6 +225,13 @@ func (v *Validator) UISlot(
 func (v *Validator) UISlotPageSidebar(kind, id, pageID, entry, presentation string) {
 	if v.err == nil {
 		v.check(CheckUISlotPageSidebar(kind, id, pageID, entry, presentation, v.pages, v.boundSidebars))
+	}
+}
+
+// UISlotPageHeader 校验单个 page_header 槽位仅允许 presentation="tsx" 并唯一绑定至已声明 page 槽位。
+func (v *Validator) UISlotPageHeader(kind, id, pageID, entry, presentation string) {
+	if v.err == nil {
+		v.check(CheckUISlotPageHeader(kind, id, pageID, entry, presentation, v.pages, v.boundHeaders))
 	}
 }
 

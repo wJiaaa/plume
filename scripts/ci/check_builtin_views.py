@@ -240,6 +240,7 @@ UISLOT_ENUM_MAP: dict[str, str] = {
     "UISlotNativeSettings": "native_settings",
     "UISlotRailMeter": "rail_meter",
     "UISlotPageSidebar": "page_sidebar",
+    "UISlotPageHeader": "page_header",
     "UISlotStartPaneItem": "start_pane_item",
     "UISlotSidebarFooter": "sidebar_footer_item",
     "UISlotHomeBackdrop": "home_backdrop",
@@ -1881,6 +1882,23 @@ def run_self_test() -> int:
             expect_ok=False,
             want_substr=sym,
         )
+
+    # 正例枚举映射自检：确认 UISlotPageHeader 已同步至 UISLOT_ENUM_MAP。
+    if resolve_go_expr("pluginapi.UISlotPageHeader", {}, {}, {}) != "page_header":
+        failures.append("self-test [page_header_enum] UISLOT_ENUM_MAP 缺少 UISlotPageHeader -> page_header 映射")
+    case_count += 1
+
+    # 反例 31：内置清单违规声明带 Presentation/Entry 的 page_header 槽位。
+    def _builtin_page_header_forbidden(r: Path) -> None:
+        p = r / "internal/plugin/builtin/collab/bots/manifest.go"
+        txt = p.read_text(encoding="utf-8")
+        txt = txt.replace(
+            '{Kind: pluginapi.UISlotPageSidebar, ID: "bots-sidebar"},',
+            '{Kind: pluginapi.UISlotPageSidebar, ID: "bots-sidebar"},\n\t\t\t{Kind: pluginapi.UISlotPageHeader, ID: "bots-header", Presentation: pluginapi.PresentationTSX, Entry: "ui/Header.tsx"},',
+        )
+        p.write_text(txt, encoding="utf-8")
+
+    run_case("builtin_page_header_forbidden", _builtin_page_header_forbidden, expect_ok=False, want_substr="严禁声明 Entry")
 
     if failures:
         for f in failures:

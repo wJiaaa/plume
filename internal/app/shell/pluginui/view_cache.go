@@ -537,6 +537,7 @@ func (a *ExternalUIAdapter) mountTSXSlot(
 		Generation:     e.Generation,
 		SurfaceID:      sid,
 		SlotID:         e.Slot.ID,
+		PageID:         pageIDForTSXSlot(e, sid),
 		SlotKind:       e.Slot.Kind,
 		UISlot:         uiSlot,
 		Entry:          e.Slot.Entry,

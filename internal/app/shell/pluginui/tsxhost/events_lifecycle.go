@@ -106,14 +106,17 @@ func (rec *surfaceRecord) importImage(host *Host, paths []string, deliver func(F
 	})
 }
 
-func (rec *surfaceRecord) deliverPathResult(res PathPickResult, deliver func(PathPickResult)) {
+func (rec *surfaceRecord) deliverPathResult(allowAttachmentWhitelist bool, res PathPickResult, deliver func(PathPickResult)) {
 	if rec != nil {
 		if rec.closed.Load() {
 			return
 		}
-		// 与选图一致：仅在用户明确选中或拖入合法非软链路径时刷新瞬态手势激活，避免浏览超时误拒后续 RPC。
+		// 与选图一致：仅在用户明确选中或拖入合法非软链路径时刷新瞬态手势激活，并登记常规文件至插件附件白名单。
 		if res.Status == "ok" && len(res.Paths) > 0 {
 			rec.markTrustedInput()
+			if allowAttachmentWhitelist && rec.bridge != nil && rec.bridge.ctrl != nil {
+				rec.bridge.ctrl.authorizePluginPaths(rec.spec.PluginID, res.Paths)
+			}
 		}
 	}
 	if deliver != nil {
@@ -141,7 +144,7 @@ func (rec *surfaceRecord) pickPaths(host *Host, opts PathPickOptions, deliver fu
 		surfID = rec.spec.SurfaceID
 	}
 	host.PickPaths(pluginID, gen, surfID, opts, func(res PathPickResult) {
-		rec.deliverPathResult(res, deliver)
+		rec.deliverPathResult(!opts.Directory, res, deliver)
 	})
 }
 
@@ -165,7 +168,7 @@ func (rec *surfaceRecord) authorizeDroppedFiles(host *Host, paths []string, deli
 		surfID = rec.spec.SurfaceID
 	}
 	host.AuthorizeDroppedFiles(pluginID, gen, surfID, paths, func(res PathPickResult) {
-		rec.deliverPathResult(res, deliver)
+		rec.deliverPathResult(true, res, deliver)
 	})
 }
 
@@ -289,6 +292,7 @@ func (b *pluginHostBridge) eagerMount() {
 		parent = context.Background()
 	}
 	if _, err := b.ensureMounted(parent); err != nil && !b.rec.closed.Load() && !errors.Is(err, context.Canceled) {
+		b.rec.setMountFailed(true)
 		b.reportError(err)
 	}
 }
@@ -347,6 +351,7 @@ func (b *pluginHostBridge) ensureMountedMode(ctx context.Context, syncSiblings b
 					b.ctrl.saveViewCache(b.rec.spec.PluginID, b.rec.spec.Generation, initStateCachePrefix+b.rec.spec.SurfaceID, initialState)
 				}
 				b.rec.identity.Store(id)
+				b.rec.setMountFailed(false)
 				emitState = initialState
 			}
 		}

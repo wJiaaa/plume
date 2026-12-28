@@ -329,6 +329,7 @@ type slotCatalogCache struct {
 	codeBlockByLang              map[string]ExternalSlotEntry
 	docViewerByExt               map[string]ExternalSlotEntry
 	pageSidebarByPageID          map[string]ExternalSlotEntry
+	pageHeaderByPageID           map[string]ExternalSlotEntry
 	ownedSessionLinkPageByPlugin map[string]ExternalSlotEntry
 	railPages                    []stateplugins.RailPageSpec
 	railPagesEN                  []stateplugins.RailPageSpec
@@ -418,6 +419,7 @@ func buildSlotCatalogCache(
 		codeBlockByLang:              make(map[string]ExternalSlotEntry),
 		docViewerByExt:               make(map[string]ExternalSlotEntry),
 		pageSidebarByPageID:          make(map[string]ExternalSlotEntry),
+		pageHeaderByPageID:           make(map[string]ExternalSlotEntry),
 		ownedSessionLinkPageByPlugin: make(map[string]ExternalSlotEntry),
 		hasSettingsPlugin:            make(map[string]bool),
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -154,30 +155,45 @@ func (a *app) wireNativeCollabModules() {
 		return
 	}
 	svc := a.collab.Service
+	a.SyncRuntimeConfig()
+	var offersPending, offersSeq atomic.Uint64
 	a.spawnOfferCoord = spawncards.NewOfferCoordinator()
 	a.collabSessions = collabsessions.New(svc, collabsessions.Options{
 		Enabled: func() bool { return a.isNativeCollabModuleEnabled(collabsessions.ModuleID) },
 		Locale:  locales.ActiveLocale,
 	})
 	a.collabSpawn = collabspawnsession.New(svc, collabspawnsession.Options{
-		Store:         func() *session.Store { return a.RT.Data.Store },
-		Enabled:       func() bool { return a.isNativeCollabModuleEnabled(collabspawnsession.ModuleID) },
-		OffersEnabled: func() bool { return ui.Untrack(a.Prefs.SpawnOffersEnabled) },
-		SetOffersEnabled: func(on bool) {
-			a.Prefs.SetSpawnOffersEnabled(on)
-			a.SavePreferences()
+		Store:   func() *session.Store { return a.RT.Data.Store },
+		Enabled: func() bool { return a.isNativeCollabModuleEnabled(collabspawnsession.ModuleID) },
+		OffersEnabled: func() bool {
+			if tok := offersPending.Load(); tok != 0 {
+				return tok&1 == 1
+			}
+			return a.RT.Config().IsSpawnOffersEnabled()
 		},
-		DismissedIDs: func() []string { return ui.Untrack(a.Prefs.SpawnDismissedProposalIDs) },
-		SaveDismissedIDs: func(ids []string) {
+		SetOffersEnabled: func(on bool) {
+			var bit uint64
+			if on {
+				bit = 1
+			}
+			tok := (offersSeq.Add(1) << 1) | bit
+			offersPending.Store(tok)
 			a.RT.PostUI(func() {
-				a.Prefs.SetSpawnDismissedProposalIDs(ids)
+				a.Prefs.SetSpawnOffersEnabled(on)
+				a.SavePreferences()
+				offersPending.CompareAndSwap(tok, 0)
+			})
+		},
+		DismissedIDs: func() []string { return a.RT.Config().SpawnDismissedProposalIDs() },
+		SaveDismissedIDs: func(ids []string) {
+			copied := slices.Clone(ids)
+			a.RT.PostUI(func() {
+				a.Prefs.SetSpawnDismissedProposalIDs(copied)
 				a.SavePreferences()
 			})
 		},
-		CanAutoSpawn: a.RT.Collab.Causes().CanAutoSpawn,
-		WorktreeAvailable: func() bool {
-			return ui.Untrack(func() bool { return a.Prefs.PluginEnabled(setworktree.PluginID, true) })
-		},
+		CanAutoSpawn:      a.RT.Collab.Causes().CanAutoSpawn,
+		WorktreeAvailable: func() bool { return a.RT.Config().IsPluginEnabled(setworktree.PluginID, true) },
 		OnSessionArchivedUI: func(sid string) {
 			a.RT.PostUI(func() { sidebarsess.SetSessionArchived(&a.App, &a.sidebar.sessions, sid, true) })
 		},
@@ -195,7 +211,7 @@ func (a *app) wireNativeCollabModules() {
 		App:          &a.App,
 		Runtime:      a.RT,
 		IsEnabled:    func() bool { return a.isNativeCollabModuleEnabled(collabsidechat.ModuleID) },
-		DefaultModel: func() string { return ui.Untrack(a.Prefs.SideChatDefaultModel) },
+		DefaultModel: func() string { return a.RT.Config().SideChatDefaultModel() },
 		IsSideVisible: func(_, sideID string) bool {
 			return a.isSideChatChildVisible(sideID)
 		},
@@ -218,15 +234,13 @@ func (a *app) wireNativeCollabModules() {
 			return a.RT.Data.Store.Messages(ctx, sessionID)
 		},
 	})
+	cfg := a.RT.Config()
 	for _, id := range []string{collabsessions.ModuleID, collabspawnsession.ModuleID, collabsidechat.ModuleID, subagent.ModuleID} {
-		if !ui.Untrack(func() bool { return a.Prefs.PluginEnabled(id, true) }) {
+		if !cfg.IsPluginEnabled(id, true) {
 			a.collab.MarkModuleDisabled(id)
 		}
 	}
-	a.Settings.SetSideChatSettings(
-		ui.Untrack(a.Prefs.SideChatDefaultModel),
-		ui.Untrack(func() bool { return a.Prefs.PluginEnabled(collabsidechat.ModuleID, true) }),
-	)
+	a.Settings.SetSideChatSettings(cfg.SideChatDefaultModel(), cfg.IsPluginEnabled(collabsidechat.ModuleID, true))
 	a.mentionAgg = mentions.NewAggregator(mentions.Config{
 		BaseCtx:  a.lifecycleCtx,
 		Spawn:    a.RT.Spawn,
@@ -279,7 +293,7 @@ func (a *app) isNativeCollabModuleEnabled(id string) bool {
 	if a.collab != nil && a.collab.IsModuleDisabled(id) {
 		return false
 	}
-	return ui.Untrack(func() bool { return a.Prefs.PluginEnabled(id, true) })
+	return a.RT.Config().IsPluginEnabled(id, true)
 }
 
 func (a *app) setNativeCollabModuleEnabled(id string, enabled bool) error {
@@ -318,7 +332,7 @@ func (a *app) setNativeCollabModuleEnabled(id string, enabled bool) error {
 		}
 	}
 	if id == collabsidechat.ModuleID {
-		a.Settings.SetSideChatSettings(ui.Untrack(a.Prefs.SideChatDefaultModel), enabled)
+		a.Settings.SetSideChatSettings(a.RT.Config().SideChatDefaultModel(), enabled)
 	}
 	if a.mentionAgg != nil {
 		a.mentionAgg.Invalidate()
@@ -561,13 +575,31 @@ func (a *app) readSubagentSettingsCatalog() subagentset.Catalog {
 	}
 }
 
-func (a *app) saveSubagentSettingsRole(_ context.Context, req subagentset.SaveRoleRequest) (subagentset.RolesSnapshot, error) {
+func (a *app) subagentAuthorizedRootsAsync(ctx context.Context) ([]string, error) {
+	var roots []string
+	if !a.RT.CallUI(ctx, func() { roots = a.subagentAuthorizedRoots() }) {
+		return nil, cmp.Or(ctx.Err(), errors.New("ui dispatch unavailable"))
+	}
+	return roots, nil
+}
+
+func (a *app) currentSessionCWDAsync(ctx context.Context) string {
+	var cwd string
+	a.RT.CallUI(ctx, func() { cwd = ui.Untrack(a.CurrentSessionCWD) })
+	return cwd
+}
+
+func (a *app) saveSubagentSettingsRole(ctx context.Context, req subagentset.SaveRoleRequest) (subagentset.RolesSnapshot, error) {
 	if a.collabSubagents == nil || a.collabSubagents.Roles() == nil {
 		return subagentset.RolesSnapshot{}, errors.New("subagents role store unavailable")
 	}
 	rs := a.collabSubagents.Roles()
 	if req.Scope == subagent.RoleWorkspace {
-		if _, err := rs.SaveWorkspaceRole(req.CWD, req.Draft, a.subagentAuthorizedRoots()); err != nil {
+		roots, err := a.subagentAuthorizedRootsAsync(ctx)
+		if err != nil {
+			return subagentset.RolesSnapshot{}, err
+		}
+		if _, err := rs.SaveWorkspaceRole(req.CWD, req.Draft, roots); err != nil {
 			return subagentset.RolesSnapshot{}, err
 		}
 	} else if _, err := rs.SaveUserRole(req.Draft); err != nil {
@@ -576,13 +608,17 @@ func (a *app) saveSubagentSettingsRole(_ context.Context, req subagentset.SaveRo
 	return a.subagentRolesSnapshot(req.CWD), nil
 }
 
-func (a *app) deleteSubagentSettingsRole(_ context.Context, req subagentset.DeleteRoleRequest) (subagentset.RolesSnapshot, error) {
+func (a *app) deleteSubagentSettingsRole(ctx context.Context, req subagentset.DeleteRoleRequest) (subagentset.RolesSnapshot, error) {
 	if a.collabSubagents == nil || a.collabSubagents.Roles() == nil {
 		return subagentset.RolesSnapshot{}, errors.New("subagents role store unavailable")
 	}
 	rs := a.collabSubagents.Roles()
 	if req.Scope == subagent.RoleWorkspace {
-		if err := rs.DeleteWorkspaceRole(req.CWD, req.Name, a.subagentAuthorizedRoots()); err != nil {
+		roots, err := a.subagentAuthorizedRootsAsync(ctx)
+		if err != nil {
+			return subagentset.RolesSnapshot{}, err
+		}
+		if err := rs.DeleteWorkspaceRole(req.CWD, req.Name, roots); err != nil {
 			return subagentset.RolesSnapshot{}, err
 		}
 	} else if err := rs.DeleteUserRole(req.Name); err != nil {
@@ -591,22 +627,22 @@ func (a *app) deleteSubagentSettingsRole(_ context.Context, req subagentset.Dele
 	return a.subagentRolesSnapshot(req.CWD), nil
 }
 
-func (a *app) setSubagentSettingsChoice(_ context.Context, agentName, model, thinking string) (subagentset.RolesSnapshot, error) {
+func (a *app) setSubagentSettingsChoice(ctx context.Context, agentName, model, thinking string) (subagentset.RolesSnapshot, error) {
 	if a.collabSubagents == nil || a.collabSubagents.Roles() == nil {
 		return subagentset.RolesSnapshot{}, errors.New("subagents role store unavailable")
 	}
 	if err := a.collabSubagents.Roles().SetChoice(agentName, model, thinking); err != nil {
 		return subagentset.RolesSnapshot{}, err
 	}
-	return a.subagentRolesSnapshot(ui.Untrack(a.CurrentSessionCWD)), nil
+	return a.subagentRolesSnapshot(a.currentSessionCWDAsync(ctx)), nil
 }
 
-func (a *app) setSubagentSettingsDisabled(_ context.Context, agentName string, disabled bool) (subagentset.RolesSnapshot, error) {
+func (a *app) setSubagentSettingsDisabled(ctx context.Context, agentName string, disabled bool) (subagentset.RolesSnapshot, error) {
 	if a.collabSubagents == nil || a.collabSubagents.Roles() == nil {
 		return subagentset.RolesSnapshot{}, errors.New("subagents role store unavailable")
 	}
 	if err := a.collabSubagents.Roles().SetDisabled(agentName, disabled); err != nil {
 		return subagentset.RolesSnapshot{}, err
 	}
-	return a.subagentRolesSnapshot(ui.Untrack(a.CurrentSessionCWD)), nil
+	return a.subagentRolesSnapshot(a.currentSessionCWDAsync(ctx)), nil
 }

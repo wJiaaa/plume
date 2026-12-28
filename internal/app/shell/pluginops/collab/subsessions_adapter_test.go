@@ -1,0 +1,106 @@
+// subsessions_adapter_test.go 验证 capextSubsessionAdapter.Report 与 Wait 将 SessionReportSnapshot
+// 序列化写入 pluginapi 协议字段 out.Report / out.Result，并保持缺会话错误码映射。
+package collab
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
+	"plume/internal/core/llm"
+	"plume/internal/core/session"
+	"plume/internal/plugin/runtime/capext"
+)
+
+func TestCapextSubsessionAdapterWaitAndReportMarshalSessionSnapshot(t *testing.T) {
+	ctx := context.Background()
+	store := newCollabTestStore(t)
+	a, rt, _ := newCollabTestState(t, store)
+	host := New(Deps{App: a, Runtime: rt})
+	t.Cleanup(host.Close)
+
+	deps := &capext.Deps{}
+	host.BindCapextDeps(deps, store)
+
+	sum, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		Owner: "plume.bots",
+		Title: "拍档会话",
+	})
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	if err := store.Append(ctx, sum.ID, llm.Message{
+		Role:       llm.RoleAssistant,
+		Content:    []llm.Content{{Type: "text", Text: "首轮结论"}},
+		StopReason: llm.StopDone,
+	}); err != nil {
+		t.Fatalf("append message: %v", err)
+	}
+	secret := "sk-proj-abc1234567890XYZ987654321"
+	if err := store.SaveContext(ctx, sum.ID, session.ContextRecord{
+		PlanMode: true,
+		Stop:     &session.TurnStop{Reason: session.StopReasonError, Error: "upstream key=" + secret},
+	}); err != nil {
+		t.Fatalf("save context: %v", err)
+	}
+
+	type wireSnapshot struct {
+		SessionID    string `json:"sessionId"`
+		Title        string `json:"title"`
+		Status       string `json:"status"`
+		PlanMode     bool   `json:"planMode"`
+		Running      bool   `json:"running"`
+		MessageCount int    `json:"messageCount"`
+		LastReply    string `json:"lastReply"`
+		StopReason   string `json:"stopReason"`
+		StopError    string `json:"stopError"`
+	}
+
+	endTurn := rt.Agent.DeliveryBus().BeginTurn(sum.ID)
+	repOut, err := deps.CollabSubsessionOps.Report(ctx, pluginapi.SubsessionReportRequest{SessionID: sum.ID})
+	if err != nil {
+		t.Fatalf("adapter Report failed: %v", err)
+	}
+	var gotRep wireSnapshot
+	if err := json.Unmarshal(repOut.Report, &gotRep); err != nil {
+		t.Fatalf("unmarshal out.Report (%s): %v", string(repOut.Report), err)
+	}
+	if gotRep.SessionID != sum.ID || gotRep.Title != "拍档会话" || gotRep.Status != "running" ||
+		!gotRep.Running || !gotRep.PlanMode || gotRep.MessageCount != 1 || gotRep.LastReply != "首轮结论" ||
+		gotRep.StopReason != "error" || strings.Contains(gotRep.StopError, secret) {
+		t.Fatalf("unexpected out.Report payload: %+v", gotRep)
+	}
+
+	go func() {
+		time.Sleep(25 * time.Millisecond)
+		endTurn()
+	}()
+	waitOut, err := deps.CollabSubsessionOps.Wait(ctx, pluginapi.SubsessionWaitRequest{
+		SessionID: sum.ID,
+		TimeoutMs: 2000,
+	})
+	if err != nil {
+		t.Fatalf("adapter Wait failed: %v", err)
+	}
+	if waitOut.TimedOut || len(waitOut.Result) == 0 {
+		t.Fatalf("expected populated out.Result after idle, got=%+v", waitOut)
+	}
+	var gotWait wireSnapshot
+	if err := json.Unmarshal(waitOut.Result, &gotWait); err != nil {
+		t.Fatalf("unmarshal out.Result (%s): %v", string(waitOut.Result), err)
+	}
+	if gotWait.SessionID != sum.ID || gotWait.Status != "idle" || gotWait.Running || gotWait.MessageCount != 1 {
+		t.Fatalf("unexpected out.Result payload: %+v", gotWait)
+	}
+
+	_, missingErr := deps.CollabSubsessionOps.Report(ctx, pluginapi.SubsessionReportRequest{SessionID: "no-such-session"})
+	var pe *pluginapi.Error
+	if !errors.As(missingErr, &pe) || pe.Code != pluginapi.CodeNotFound {
+		t.Fatalf("missing session Report must map to CodeNotFound, got=%v", missingErr)
+	}
+}

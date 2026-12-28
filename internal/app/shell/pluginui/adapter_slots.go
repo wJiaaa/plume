@@ -15,6 +15,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/shell/pluginui/tsxhost"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -613,3 +614,34 @@ func (a *ExternalUIAdapter) CurrentWelcomeLine(locale string) (string, bool) {
 func (a *ExternalUIAdapter) RefreshWelcomeLine(_ context.Context, _ string) {
 	a.ensureNativeSlotsMounted(a.slotsByKind(pluginapi.UISlotWelcomeLine, ""), pluginapi.UISlotWelcomeLine)
 }
+
+// TSXRequestsOptions 重导出外部 TSX 视图审批/提问/计划确认卡配置参数，供主壳窄桥接接线使用。
+type TSXRequestsOptions = tsxhost.RequestsOptions
+
+// TSXTurnToolsOptions 重导出外部 TSX 视图回合工具流配置参数。
+type TSXTurnToolsOptions = tsxhost.TurnToolsOptions
+
+// TSXModelCatalogSnapshot 重导出外部 TSX 视图模型与思考目录快照。
+type TSXModelCatalogSnapshot = tsxhost.ModelCatalogSnapshot
+
+// TSXMarkdownOptions 重导出外部 TSX 视图对齐主对话的 Markdown 渲染参数。
+type TSXMarkdownOptions = tsxhost.MarkdownOptions
+
+// NativeTSXTerminalSpec 重导出外部 TSX 原生终端视图窄回调参数。
+type NativeTSXTerminalSpec = tsxhost.NativeTerminalSpec
+
+// TSXPanelScopeSpec、TSXPanelScopeProjectInput 与 TSXPanelScopeSessionInput 重导出外部 TSX 独立页借用右侧面板作用域声明类型。
+type (
+	TSXPanelScopeSpec         = tsxhost.PanelScopeSpec
+	TSXPanelScopeProjectInput = tsxhost.PanelScopeProjectInput
+	TSXPanelScopeSessionInput = tsxhost.PanelScopeSessionInput
+	TSXPageHeaderStackSpec    = tsxhost.PageHeaderStackSpec
+)
+
+// BuildTSXTerminalTheme、BuildNativeTSXTerminalView、ValidateTSXSelectedPaths 与 BuildTSXPageHeaderStack 重导出给主壳复用。
+var (
+	BuildTSXTerminalTheme      = tsxhost.BuildTerminalTheme
+	BuildNativeTSXTerminalView = tsxhost.BuildNativeTerminalView
+	ValidateTSXSelectedPaths   = tsxhost.ValidateSelectedPaths
+	BuildTSXPageHeaderStack    = tsxhost.BuildPageHeaderStack
+)

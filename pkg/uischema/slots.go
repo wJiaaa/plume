@@ -59,6 +59,7 @@ const (
 // TSX / 内置原生专属槽位（保留槽位枚举供宿主 TSX 路由与内置原生视图使用，不接受声明式 Document 发布）。
 const (
 	SlotPageSidebar SlotKind = "page_sidebar"
+	SlotPageHeader  SlotKind = "page_header"
 	SlotModal       SlotKind = "modal"
 )
 
@@ -88,7 +89,7 @@ func (s SlotKind) IsNativeSlot() bool {
 
 // Valid 报告该槽位是否为受支持的大视图槽位、TSX/原生专属槽位或声明式原生轻槽位。
 func (s SlotKind) Valid() bool {
-	return s.IsHTMLSurface() || s.IsNativeSlot() || s == SlotPageSidebar || s == SlotModal
+	return s.IsHTMLSurface() || s.IsNativeSlot() || s == SlotPageSidebar || s == SlotPageHeader || s == SlotModal
 }
 
 // EnvPosition 表示 environment_section 原生轻槽位在会话环境卡片中的插入位置。

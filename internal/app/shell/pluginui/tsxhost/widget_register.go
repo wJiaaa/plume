@@ -23,78 +23,95 @@ func registerPlumeWidgets(app *tsx.App, host *Host, rec *surfaceRecord) {
 		rec.markTrustedInput()
 	}
 	pluginID, surfaceID := "", ""
+	var ctrl *Controller
 	if rec != nil {
 		pluginID = rec.spec.PluginID
 		surfaceID = rec.spec.SurfaceID
+		if rec.bridge != nil {
+			ctrl = rec.bridge.ctrl
+		}
+	}
+	surfaceVisible := func() bool {
+		if rec == nil || rec.surfaceVisible == nil {
+			return true
+		}
+		return rec.surfaceVisible.Get()
+	}
+	localeFn := func() string {
+		if rec != nil && rec.locale != nil {
+			return normalizeLocale(rec.locale.Get())
+		}
+		return locales.ActiveLocale()
+	}
+	reducedFn := func() bool {
+		return rec != nil && rec.reducedMotion != nil && rec.reducedMotion.Get()
 	}
 
-	basic.Register(app, basic.Hooks{
+	basicHooks := basic.Hooks{
 		MarkTrustedInput: markTrusted,
+		Locale:           localeFn,
 		OpenLink: func(dest string) {
 			openMarkdownLink(host, rec, dest)
 		},
-	})
-	form.Register(app, form.Hooks{
+		PushVirtualRow: func(info basic.VirtualRowInfo, mount func()) {
+			rec.pushVirtualRow(info, mount)
+		},
+	}
+	if host != nil {
+		if host.BuildMarkdown != nil {
+			basicHooks.BuildMarkdown = func(opts basic.MarkdownOptions) bool {
+				return host.BuildMarkdown(pluginID, surfaceID, opts)
+			}
+		}
+		if host.OpenMarkdownImage != nil {
+			basicHooks.OpenImage = func(url, alt string) {
+				_ = rec.consumeTrustedInput()
+				host.OpenMarkdownImage(url, alt)
+			}
+		}
+		basicHooks.BuildBackToBottom = host.BuildBackToBottom
+	}
+	basic.Register(app, basicHooks)
+
+	formHooks := form.Hooks{
 		MarkTrustedInput: markTrusted,
-		EnterOverlay: func() {
-			rec.enterOverlay(host)
-		},
-		LeaveOverlay: func() {
-			rec.leaveOverlay(host)
-		},
-	})
+		EnterOverlay:     func() { rec.enterOverlay(host) },
+		LeaveOverlay:     func() { rec.leaveOverlay(host) },
+		SurfaceVisible:   surfaceVisible,
+		Locale:           localeFn,
+		ReducedMotion:    reducedFn,
+	}
+	if host != nil {
+		formHooks.ModelCatalog = host.ModelCatalog
+	}
+	form.Register(app, formHooks)
+
 	interaction.Register(app, interaction.Hooks{
 		IsClosed: func() bool {
 			return rec != nil && rec.closed.Load()
 		},
+		SurfaceVisible:   surfaceVisible,
 		MarkTrustedInput: markTrusted,
-		EnterOverlay: func() {
-			rec.enterOverlay(host)
-		},
-		LeaveOverlay: func() {
-			rec.leaveOverlay(host)
-		},
-		EnterModal: func() {
-			rec.enterModal(host)
-		},
-		LeaveModal: func() {
-			rec.leaveModal(host)
-		},
-		Locale: func() string {
-			if rec != nil && rec.locale != nil {
-				return normalizeLocale(rec.locale.Get())
-			}
-			return locales.ActiveLocale()
-		},
+		EnterOverlay:     func() { rec.enterOverlay(host) },
+		LeaveOverlay:     func() { rec.leaveOverlay(host) },
+		EnterModal:       func() { rec.enterModal(host) },
+		LeaveModal:       func() { rec.leaveModal(host) },
+		Locale:           localeFn,
 	})
 
 	mediaHooks := media.Hooks{
-		PluginID: pluginID,
+		PluginID:  pluginID,
+		SurfaceID: surfaceID,
 		IsClosed: func() bool {
 			return rec != nil && rec.closed.Load()
 		},
 		MarkTrustedInput: markTrusted,
-		EnterOverlay: func() {
-			rec.enterOverlay(host)
-		},
-		LeaveOverlay: func() {
-			rec.leaveOverlay(host)
-		},
-		EnterModal: func() {
-			rec.enterModal(host)
-		},
-		LeaveModal: func() {
-			rec.leaveModal(host)
-		},
-		Locale: func() string {
-			if rec != nil && rec.locale != nil {
-				return normalizeLocale(rec.locale.Get())
-			}
-			return locales.ActiveLocale()
-		},
-		ReducedMotion: func() bool {
-			return rec != nil && rec.reducedMotion != nil && rec.reducedMotion.Get()
-		},
+		EnterOverlay:     func() { rec.enterOverlay(host) },
+		LeaveOverlay:     func() { rec.leaveOverlay(host) },
+		EnterModal:       func() { rec.enterModal(host) },
+		LeaveModal:       func() { rec.leaveModal(host) },
+		Locale:           localeFn,
+		ReducedMotion:    reducedFn,
 		ImportImage: func(paths []string, deliver func(FileImportResult)) {
 			rec.importImage(host, paths, deliver)
 		},
@@ -103,6 +120,12 @@ func registerPlumeWidgets(app *tsx.App, host *Host, rec *surfaceRecord) {
 		},
 		AuthorizeDroppedFiles: func(paths []string, deliver func(PathPickResult)) {
 			rec.authorizeDroppedFiles(host, paths, deliver)
+		},
+		FilterAuthorizedPaths: func(paths []string) []string {
+			if ctrl == nil {
+				return nil
+			}
+			return ctrl.filterAuthorizedPluginPaths(pluginID, paths)
 		},
 	}
 	if host != nil {
@@ -113,25 +136,22 @@ func registerPlumeWidgets(app *tsx.App, host *Host, rec *surfaceRecord) {
 			return host.ResolveImageRef(pid, ref, maxSide)
 		}
 		mediaHooks.ImageReadyRev = host.ImageReadyRev
+		mediaHooks.BuildAttachmentStrip = host.BuildAttachmentStrip
+		mediaHooks.BuildSentAttachments = host.BuildSentAttachments
 	}
 	media.Register(app, mediaHooks)
 
 	embHooks := embedded.Hooks{
-		PluginID:  pluginID,
-		SurfaceID: surfaceID,
-		IsClosed: func() bool {
-			return rec == nil || rec.closed.Load()
-		},
-		SurfaceVisible: func() bool {
-			if rec == nil || rec.surfaceVisible == nil {
-				return true
-			}
-			return rec.surfaceVisible.Get()
-		},
+		PluginID:       pluginID,
+		SurfaceID:      surfaceID,
+		IsClosed:       func() bool { return rec == nil || rec.closed.Load() },
+		SurfaceVisible: surfaceVisible,
 	}
 	if host != nil {
 		embHooks.BuildChatPane = host.BuildChatPane
 		embHooks.ReleaseChatPane = host.ReleaseChatPane
+		embHooks.BuildRequests = host.BuildRequests
+		embHooks.BuildTurnTools = host.BuildTurnTools
 		embHooks.BuildTerminal = host.BuildTerminal
 		embHooks.SetTerminalFont = host.SetTerminalFont
 		embHooks.SetTerminalTheme = host.SetTerminalTheme

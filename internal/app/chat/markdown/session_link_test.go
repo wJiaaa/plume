@@ -14,7 +14,7 @@ import (
 )
 
 func TestParseAndResolveSessionLinkGuards(t *testing.T) {
-	if id, ok := parseSessionLinkID("session://sess-abc_123:01"); !ok || id != "sess-abc_123:01" {
+	if id, ok := session.ParseSessionLinkID("session://sess-abc_123:01"); !ok || id != "sess-abc_123:01" {
 		t.Fatalf("合法 session:// 链接解析失败: id=%q ok=%v", id, ok)
 	}
 	for _, bad := range []string{
@@ -27,8 +27,8 @@ func TestParseAndResolveSessionLinkGuards(t *testing.T) {
 		"session://a#frag",
 		"session://has space",
 	} {
-		if id, ok := parseSessionLinkID(bad); ok {
-			t.Fatalf("非法目标 %q 不得通过 parseSessionLinkID，实际 id=%q", bad, id)
+		if id, ok := session.ParseSessionLinkID(bad); ok {
+			t.Fatalf("非法目标 %q 不得通过 session.ParseSessionLinkID，实际 id=%q", bad, id)
 		}
 	}
 

@@ -38,14 +38,14 @@ func IsMountableViewSlot(k UISlotKind) bool {
 
 // SupportsUISlotPresentation 报告槽位类型 kind 是否支持显式声明的呈现形态 pres。
 // 这是清单校验与宿主挂载分发的唯一权威能力矩阵：document_viewer 依赖只读文件流预览，仅支持 html，不支持 tsx；
-// modal 与 page_sidebar 仅支持 tsx（内置可信 page_sidebar 可省略 presentation 走宿主静态绑定）。
+// modal、page_sidebar 与 page_header 仅支持 tsx（内置可信 page_sidebar 可省略 presentation 走宿主静态绑定，page_header 一律要求显式 tsx）。
 func SupportsUISlotPresentation(kind UISlotKind, pres UISlotPresentation) bool {
 	switch pres {
 	case PresentationHTML:
 		return IsMountableViewSlot(kind)
 	case PresentationTSX:
 		switch kind {
-		case UISlotPage, UISlotPageSidebar, UISlotPanel, UISlotSettings, UISlotModal,
+		case UISlotPage, UISlotPageSidebar, UISlotPageHeader, UISlotPanel, UISlotSettings, UISlotModal,
 			UISlotToolCard, UISlotRequestCard, UISlotCodeBlock,
 			UISlotConversationCard:
 			return true
@@ -57,11 +57,12 @@ func SupportsUISlotPresentation(kind UISlotKind, pres UISlotPresentation) bool {
 	}
 }
 
-// TSXSupportedSlots 返回当前契约矩阵支持 presentation="tsx" 的全部槽位类型有序副本（共 9 类，含 page_sidebar，不含 document_viewer）。
+// TSXSupportedSlots 返回当前契约矩阵支持 presentation="tsx" 的全部槽位类型有序副本（共 10 类，含 page_sidebar 与 page_header，不含 document_viewer）。
 func TSXSupportedSlots() []UISlotKind {
 	return []UISlotKind{
 		UISlotPage,
 		UISlotPageSidebar,
+		UISlotPageHeader,
 		UISlotPanel,
 		UISlotSettings,
 		UISlotModal,
@@ -123,18 +124,22 @@ func validateUISlotPresentation(s UISlotDecl) error {
 		if s.Entry != "" && s.Presentation != PresentationTSX {
 			return fmt.Errorf("uiSlot %q (%s) must not declare non-tsx entry", s.ID, s.Kind)
 		}
+	case UISlotPageHeader:
+		if s.Presentation != PresentationTSX {
+			return fmt.Errorf("uiSlot %q (%s) requires tsx presentation", s.ID, s.Kind)
+		}
 	}
 	return nil
 }
 
 // validateExternalUISlots 校验外置插件的第一层可挂载视图槽位必须提供隔离 HTML 或受支持的 TSX 入口，
-// 且外置 modal 与 page_sidebar 槽位必须显式声明 tsx 呈现形态。
+// 且外置 modal、page_sidebar 与 page_header 槽位必须显式声明 tsx 呈现形态。
 func validateExternalUISlots(slots []UISlotDecl) error {
 	for _, s := range slots {
 		if IsMountableViewSlot(s.Kind) && s.Entry == "" {
 			return fmt.Errorf("external uiSlot %q (%s) requires html or tsx entry", s.ID, s.Kind)
 		}
-		if (s.Kind == UISlotModal || s.Kind == UISlotPageSidebar) && s.Presentation != PresentationTSX {
+		if (s.Kind == UISlotModal || s.Kind == UISlotPageSidebar || s.Kind == UISlotPageHeader) && s.Presentation != PresentationTSX {
 			return fmt.Errorf("external uiSlot %q (%s) requires tsx presentation", s.ID, s.Kind)
 		}
 	}

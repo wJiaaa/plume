@@ -620,6 +620,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 
 		// 原生偏好开关写盘并重读一致（零旧插件 KV）。
 		env.h.app.collabSpawn.SetOffersEnabled(false)
+		env.h.drainUpdates()
 		if err := env.h.app.SavePreferencesSync(); err != nil {
 			t.Fatalf("W14 SavePreferencesSync 失败: %v", err)
 		}
@@ -628,6 +629,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			t.Fatalf("W14 SpawnOffersEnabled 关闭后落盘重读异常: enabled=%v err=%v", reloaded.IsSpawnOffersEnabled(), err)
 		}
 		env.h.app.collabSpawn.SetOffersEnabled(true)
+		env.h.drainUpdates()
 		_ = env.h.app.SavePreferencesSync()
 	})
 

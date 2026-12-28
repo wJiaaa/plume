@@ -4,6 +4,7 @@ package state
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -234,6 +235,9 @@ func (a *App) CommitActiveSession(sessionID string) {
 // BuildRuntimeConfig 从主线程偏好构造只读运行时配置快照，深拷贝插件显式启停与外部 MCP 授权状态供后台无锁并发读取。
 func BuildRuntimeConfig(p Preferences) RuntimeConfig {
 	cfg := RuntimeConfig{RetryPolicy: p.ResolvedRetryPolicy(), nativeUIDisabled: !p.IsNativeUIEnabled()}
+	cfg.spawnOffersDisabled = !p.IsSpawnOffersEnabled()
+	cfg.spawnDismissedIDs = slices.Clone(p.SpawnDismissedProposalIDs)
+	cfg.sideChatDefaultModel = strings.TrimSpace(p.SideChatDefaultModel)
 	if len(p.Plugins) == 0 {
 		return cfg
 	}

@@ -579,10 +579,16 @@ func (a *ExternalUIAdapter) HasRailPageOverlay(pageID string) bool {
 				return true
 			}
 		}
+		if hdr, ok := snap.pageHeaderByPageID[pageID]; ok {
+			if a.cfg.Manager.HasSurfaceOverlay(externalSlotKey(hdr.PluginID, hdr.Slot.ID)) {
+				return true
+			}
+		}
 	}
 	if pid := pluginIDFromExternalSurface(pageID); pid != "" {
 		return a.cfg.Manager.HasSlotKindOverlay(pluginapi.UISlotPage, pid) ||
-			a.cfg.Manager.HasSlotKindOverlay(pluginapi.UISlotPageSidebar, pid)
+			a.cfg.Manager.HasSlotKindOverlay(pluginapi.UISlotPageSidebar, pid) ||
+			a.cfg.Manager.HasSlotKindOverlay(pluginapi.UISlotPageHeader, pid)
 	}
 	return false
 }

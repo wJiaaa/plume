@@ -25,6 +25,7 @@ import (
 	"plume/internal/core/workspace/gitutil"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	corescripts "plume/internal/core/workspace/project/scripts"
+	"plume/internal/infra/redact"
 )
 
 // 协作核心服务哨兵错误，供上层原生工具与外部插件协议适配层按错误语义分类映射。
@@ -593,4 +594,56 @@ type CommandResult struct {
 	Handled bool
 	Output  string
 	Data    []byte
+}
+
+// SessionReportSnapshot 描述目标会话的持久化摘要、DeliveryBus 运行态与最近一轮结束原因快照。
+type SessionReportSnapshot struct {
+	SessionID    string `json:"sessionId"`
+	Title        string `json:"title"`
+	Status       string `json:"status"`
+	PlanMode     bool   `json:"planMode"`
+	Running      bool   `json:"running"`
+	MessageCount int    `json:"messageCount"`
+	LastReply    string `json:"lastReply"`
+	StopReason   string `json:"stopReason,omitempty"`
+	StopError    string `json:"stopError,omitempty"`
+}
+
+func (s *Service) readSessionReportSnapshot(ctx context.Context, sid string) (*SessionReportSnapshot, []llm.Message, error) {
+	st := s.store()
+	if st == nil {
+		return nil, nil, nil
+	}
+	sum, err := st.Get(ctx, sid)
+	if errors.Is(err, session.ErrSessionNotFound) {
+		return nil, nil, fmt.Errorf("%w: %w", ErrNotFound, err)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	msgs, err := st.Messages(ctx, sid)
+	if err != nil {
+		return nil, nil, err
+	}
+	status := delivery.StateIdle
+	if s.rt != nil && s.rt.Agent != nil {
+		status = cmp.Or(s.rt.Agent.DeliveryBus().State(sid), delivery.StateIdle)
+	}
+	ctxRec, _ := st.Context(ctx, sid)
+	snap := &SessionReportSnapshot{
+		SessionID:    sum.ID,
+		Title:        sum.Title,
+		Status:       string(status),
+		PlanMode:     ctxRec.PlanMode,
+		Running:      status == delivery.StateRunning || status == delivery.StateBackground,
+		MessageCount: len(msgs),
+		LastReply:    latestAssistantText(msgs),
+	}
+	if stop := ctxRec.Stop; stop != nil {
+		snap.StopReason = string(stop.Reason)
+		if msg := strings.TrimSpace(stop.Error); msg != "" {
+			snap.StopError, _ = redact.ClipUTF8Bytes(redact.Text(msg), maxStopErrorBytes)
+		}
+	}
+	return snap, msgs, nil
 }

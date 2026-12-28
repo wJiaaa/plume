@@ -52,3 +52,29 @@ func (s *Store) SetModelThinkingAndHarness(ctx context.Context, sessionID, model
 func (s *Store) SetHarnessID(ctx context.Context, sessionID, harnessID string) (Summary, error) {
 	return s.updateSummary(ctx, sessionID, func(summary *Summary) { summary.HarnessID = strings.TrimSpace(harnessID) })
 }
+
+const (
+	sessionLinkScheme   = "session://"
+	sessionLinkMaxIDLen = 128
+)
+
+// ParseSessionLinkID 解析 session://<id> 深链目标，过滤路径穿越、空白与非安全标识符字符。
+func ParseSessionLinkID(rawURL string) (string, bool) {
+	clean := strings.TrimSpace(rawURL)
+	if !strings.HasPrefix(clean, sessionLinkScheme) {
+		return "", false
+	}
+	id := strings.TrimPrefix(clean, sessionLinkScheme)
+	if id == "" || len(id) > sessionLinkMaxIDLen || strings.Contains(id, "..") {
+		return "", false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			c == '-' || c == '_' || c == '.' || c == ':'
+		if !ok {
+			return "", false
+		}
+	}
+	return id, true
+}

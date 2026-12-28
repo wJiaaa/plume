@@ -4,6 +4,7 @@ package state
 import (
 	"context"
 	"log"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -47,6 +48,24 @@ type RuntimeConfig struct {
 	pluginEnabled            map[string]bool
 	pluginExternalMCPGranted map[string]bool
 	nativeUIDisabled         bool
+	spawnOffersDisabled      bool
+	spawnDismissedIDs        []string
+	sideChatDefaultModel     string
+}
+
+// IsSpawnOffersEnabled 查询配置快照中是否启用「另开会话前先问我」（零值缺省开启）。
+func (c RuntimeConfig) IsSpawnOffersEnabled() bool {
+	return !c.spawnOffersDisabled
+}
+
+// SpawnDismissedProposalIDs 返回配置快照中已忽略建议卡 ID 列表的独立拷贝，防止调用方篡改快照。
+func (c RuntimeConfig) SpawnDismissedProposalIDs() []string {
+	return slices.Clone(c.spawnDismissedIDs)
+}
+
+// SideChatDefaultModel 返回配置快照中的侧边聊天默认模型 ID（空串表示跟随当前主会话）。
+func (c RuntimeConfig) SideChatDefaultModel() string {
+	return c.sideChatDefaultModel
 }
 
 // RuntimeOptions 描述 NewRuntime 构造期所需的持久化存储与回调配置。

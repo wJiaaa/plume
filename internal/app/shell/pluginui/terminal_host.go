@@ -568,6 +568,9 @@ func (a *ExternalUIAdapter) SyncActiveTSXRailPage(pageID string) {
 	if sb, hasSB := a.findPageSidebarSlot(pid); hasSB && sb.Slot.Presentation == pluginapi.PresentationTSX {
 		surfs = append(surfs, externalSlotKey(sb.PluginID, sb.Slot.ID))
 	}
+	if hdr, hasHdr := a.findPageHeaderSlot(pid); hasHdr && hdr.Slot.Presentation == pluginapi.PresentationTSX {
+		surfs = append(surfs, externalSlotKey(hdr.PluginID, hdr.Slot.ID))
+	}
 	a.tsxKeepAlive.SyncActive(pid, entry.PluginID, surfs)
 }
 
@@ -589,6 +592,22 @@ func (a *ExternalUIAdapter) KeptTSXRailPageSidebars() []string {
 	out := make([]string, 0, len(kept))
 	for _, id := range kept {
 		if a.HasRailPageSidebar(id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// KeptTSXRailPageHeaders 返回当前保活池中声明了 TSX page_header 槽位的外部独立页 ID 列表，
+// 保证顶行页头与主舞台对同一页面的保活、隐藏与淘汰严格同步。
+func (a *ExternalUIAdapter) KeptTSXRailPageHeaders() []string {
+	kept := a.KeptTSXRailPages()
+	if len(kept) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(kept))
+	for _, id := range kept {
+		if a.HasTSXRailPageHeader(id) {
 			out = append(out, id)
 		}
 	}

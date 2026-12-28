@@ -143,7 +143,6 @@ func mountPlumePopover(p tsx.Props, h Hooks) {
 	}
 	if onClose != nil {
 		spec.OnClose = func() {
-			h.markTrustedInput()
 			onClose()
 		}
 	}

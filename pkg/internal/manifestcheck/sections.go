@@ -278,11 +278,11 @@ func checkUISlotNav(kind, id, navPlacement, defaultNavSlot, settingsNavGroup str
 	return nil
 }
 
-// CheckUISlotPageSidebar 校验单个 page_sidebar 槽位对 pageId 的绑定唯一性与非 page_sidebar 禁写约束。
+// CheckUISlotPageSidebar 校验单个 page_sidebar 槽位对 pageId 的绑定唯一性与非 page_sidebar/page_header 禁写约束。
 // 仅显式 presentation="tsx" 的 page_sidebar 允许携带 .tsx/.ts entry，其余形态严禁声明 entry。
 func CheckUISlotPageSidebar(kind, id, pageID, entry, presentation string, pages, bound map[string]struct{}) error {
 	if kind != "page_sidebar" {
-		if pageID != "" {
+		if pageID != "" && kind != "page_header" {
 			return fmt.Errorf("uiSlot %q (%s) must not declare pageId", id, kind)
 		}
 		return nil
@@ -298,6 +298,30 @@ func CheckUISlotPageSidebar(kind, id, pageID, entry, presentation string, pages,
 	}
 	if _, dup := bound[pageID]; dup {
 		return fmt.Errorf("duplicate page_sidebar bound to pageId %q", pageID)
+	}
+	bound[pageID] = struct{}{}
+	return nil
+}
+
+// CheckUISlotPageHeader 校验单个 page_header 槽位仅允许 presentation="tsx" 及对已声明 page 槽位的唯一绑定约束。
+func CheckUISlotPageHeader(kind, id, pageID, entry, presentation string, pages, bound map[string]struct{}) error {
+	if kind != "page_header" {
+		return nil
+	}
+	if presentation != "tsx" {
+		return fmt.Errorf("uiSlot %q (page_header) requires presentation=tsx", id)
+	}
+	if entry == "" || (!strings.HasSuffix(entry, ".tsx") && !strings.HasSuffix(entry, ".ts")) {
+		return fmt.Errorf("uiSlot %q (page_header) requires .tsx or .ts entry under ui/", id)
+	}
+	if !IsValidTagName(pageID) {
+		return fmt.Errorf("uiSlot %q (page_header) requires valid pageId", id)
+	}
+	if _, ok := pages[pageID]; !ok {
+		return fmt.Errorf("uiSlot %q (page_header) references unknown pageId %q", id, pageID)
+	}
+	if _, dup := bound[pageID]; dup {
+		return fmt.Errorf("duplicate page_header bound to pageId %q", pageID)
 	}
 	bound[pageID] = struct{}{}
 	return nil

@@ -512,3 +512,72 @@ func renderHTMLSurfaceFallback(
 		})
 	})
 }
+
+func indexPageBoundSlots(cache *slotCatalogCache, kind pluginapi.UISlotKind, list []ExternalSlotEntry) {
+	if kind == pluginapi.UISlotPageHeader {
+		for _, e := range list {
+			if e.Slot.PageID != "" && e.Slot.Presentation == pluginapi.PresentationTSX && strings.TrimSpace(e.Origin) != "builtin" {
+				pageKey := externalSlotKey(e.PluginID, e.Slot.PageID)
+				if _, exists := cache.pageHeaderByPageID[pageKey]; !exists {
+					cache.pageHeaderByPageID[pageKey] = e
+				}
+			}
+		}
+		return
+	}
+	for _, e := range list {
+		if e.Slot.PageID != "" {
+			pageKey := externalSlotKey(e.PluginID, e.Slot.PageID)
+			if _, exists := cache.pageSidebarByPageID[pageKey]; !exists {
+				cache.pageSidebarByPageID[pageKey] = e
+			}
+		}
+	}
+}
+
+func pageIDForTSXSlot(e ExternalSlotEntry, sid string) string {
+	switch e.Slot.Kind {
+	case pluginapi.UISlotPage:
+		return strings.TrimSpace(sid)
+	case pluginapi.UISlotPageHeader, pluginapi.UISlotPageSidebar:
+		if pid := strings.TrimSpace(e.Slot.PageID); pid != "" {
+			return externalSlotKey(e.PluginID, pid)
+		}
+	}
+	return ""
+}
+
+func (a *ExternalUIAdapter) findPageHeaderSlot(pageID string) (ExternalSlotEntry, bool) {
+	if a == nil || !strings.HasPrefix(pageID, externalSlotPrefix) {
+		return ExternalSlotEntry{}, false
+	}
+	snap := a.catalogSnapshot()
+	if snap == nil {
+		return ExternalSlotEntry{}, false
+	}
+	e, ok := snap.pageHeaderByPageID[pageID]
+	return e, ok
+}
+
+// HasTSXRailPageHeader 报告目标外部插件独立页是否声明了 TSX page_header 顶行页头槽位。
+func (a *ExternalUIAdapter) HasTSXRailPageHeader(pageID string) bool {
+	e, ok := a.findPageHeaderSlot(strings.TrimSpace(pageID))
+	return ok && e.Slot.Presentation == pluginapi.PresentationTSX && strings.TrimSpace(e.Origin) != "builtin"
+}
+
+// BuildTSXRailPageHeader 在主窗口 40px 顶行内挂载目标外部独立页的 TSX page_header 槽位。
+func (a *ExternalUIAdapter) BuildTSXRailPageHeader(pageID string) bool {
+	if a == nil {
+		return false
+	}
+	e, ok := a.findPageHeaderSlot(strings.TrimSpace(pageID))
+	if !ok || e.Slot.Presentation != pluginapi.PresentationTSX || strings.TrimSpace(e.Origin) == "builtin" {
+		return false
+	}
+	sid := externalSlotKey(e.PluginID, e.Slot.ID)
+	sessionID := ""
+	if a.cfg.Manager != nil {
+		sessionID = a.cfg.Manager.CurrentSessionID()
+	}
+	return a.mountTSXSlot(e, sid, uischema.SlotPageHeader, sessionID, a.resolveWindowID("", false), false, nil, true)
+}

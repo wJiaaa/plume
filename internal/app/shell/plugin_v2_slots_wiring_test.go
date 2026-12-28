@@ -323,7 +323,7 @@ func TestPluginV2AllEightUISlotsWiringAndSecurityGuards(t *testing.T) {
 	pluginui.CollectVisibleCardSurfaceIDs("com.acme.ui", []pluginapi.UISlotDecl{
 		{Kind: pluginapi.UISlotConversationCard, ID: "conv"},
 		{Kind: pluginapi.UISlotCodeBlock, ID: "mermaid"},
-	}, sid, nil, nil, map[string]struct{}{sid: {}}, map[string]struct{}{"1:0": {}}, gotVisible)
+	}, nil, map[string]struct{}{sid: {}}, map[string]struct{}{"1:0": {}}, gotVisible)
 	wantConv := "ext:com.acme.ui:conv:" + sid
 	wantCode := "ext:com.acme.ui:mermaid:1_0"
 	if _, ok := gotVisible[wantConv]; !ok {

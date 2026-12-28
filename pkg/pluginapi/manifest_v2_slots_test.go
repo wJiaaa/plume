@@ -275,3 +275,101 @@ func TestParseManifestPageSidebarSlot(t *testing.T) {
 		t.Fatalf("unexpected parsed tsx page_sidebar slot: %+v", parsedTSX.UISlots[1])
 	}
 }
+
+func TestParseManifestPageHeaderSlot(t *testing.T) {
+	// page_header 仅允许 presentation="tsx"，即便是 Manifest.Validate() 也拒绝省略 presentation。
+	missingPres := baseManifestForSlotTest([]UISlotDecl{
+		{Kind: UISlotPage, ID: "ops", Title: "Ops"},
+		{Kind: UISlotPageHeader, ID: "ops-header", PageID: "ops"},
+	})
+	if err := missingPres.Validate(); err == nil {
+		t.Fatal("Manifest.Validate must reject page_header without presentation=tsx")
+	}
+
+	badCases := []struct {
+		name  string
+		slots []UISlotDecl
+	}{
+		{
+			name:  "missing presentation",
+			slots: []UISlotDecl{{Kind: UISlotPage, ID: "ops", Entry: "ui/ops.html"}, {Kind: UISlotPageHeader, ID: "ops-hdr", PageID: "ops"}},
+		},
+		{
+			name:  "missing pageId",
+			slots: []UISlotDecl{{Kind: UISlotPage, ID: "ops", Entry: "ui/ops.html"}, {Kind: UISlotPageHeader, ID: "ops-hdr", Presentation: PresentationTSX, Entry: "ui/Header.tsx"}},
+		},
+		{
+			name:  "unknown pageId",
+			slots: []UISlotDecl{{Kind: UISlotPage, ID: "ops", Entry: "ui/ops.html"}, {Kind: UISlotPageHeader, ID: "ops-hdr", PageID: "missing", Presentation: PresentationTSX, Entry: "ui/Header.tsx"}},
+		},
+		{
+			name: "pageId references panel instead of page",
+			slots: []UISlotDecl{
+				{Kind: UISlotPanel, ID: "ops", Entry: "ui/ops.html"},
+				{Kind: UISlotPageHeader, ID: "ops-hdr", PageID: "ops", Presentation: PresentationTSX, Entry: "ui/Header.tsx"},
+			},
+		},
+		{
+			name:  "explicit html presentation forbidden",
+			slots: []UISlotDecl{{Kind: UISlotPage, ID: "ops", Entry: "ui/ops.html"}, {Kind: UISlotPageHeader, ID: "ops-hdr", PageID: "ops", Presentation: PresentationHTML, Entry: "ui/ops.html"}},
+		},
+		{
+			name:  "tsx presentation requires entry",
+			slots: []UISlotDecl{{Kind: UISlotPage, ID: "ops", Entry: "ui/ops.html"}, {Kind: UISlotPageHeader, ID: "ops-hdr", PageID: "ops", Presentation: PresentationTSX}},
+		},
+		{
+			name:  "tsx presentation rejects html entry",
+			slots: []UISlotDecl{{Kind: UISlotPage, ID: "ops", Entry: "ui/ops.html"}, {Kind: UISlotPageHeader, ID: "ops-hdr", PageID: "ops", Presentation: PresentationTSX, Entry: "ui/ops.html"}},
+		},
+		{
+			name:  "implicit presentation rejects tsx entry",
+			slots: []UISlotDecl{{Kind: UISlotPage, ID: "ops", Entry: "ui/ops.html"}, {Kind: UISlotPageHeader, ID: "ops-hdr", PageID: "ops", Entry: "ui/Header.tsx"}},
+		},
+		{
+			name: "duplicate page_header bound to same pageId",
+			slots: []UISlotDecl{
+				{Kind: UISlotPage, ID: "ops", Entry: "ui/ops.html"},
+				{Kind: UISlotPageHeader, ID: "hdr-1", PageID: "ops", Presentation: PresentationTSX, Entry: "ui/Header.tsx"},
+				{Kind: UISlotPageHeader, ID: "hdr-2", PageID: "ops", Presentation: PresentationTSX, Entry: "ui/Header.tsx"},
+			},
+		},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			bm := baseManifestForSlotTest(tc.slots)
+			bm.UIAssets = []AssetDigest{
+				{Path: "ui/ops.html", SHA256: strings.Repeat("b", 64)},
+				{Path: "ui/Header.tsx", SHA256: strings.Repeat("d", 64)},
+			}
+			braw, err := json.Marshal(bm)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			if _, err := ParseManifest(braw); err == nil {
+				t.Fatalf("expected ParseManifest error for %s", tc.name)
+			}
+		})
+	}
+
+	mTSX := baseManifestForSlotTest([]UISlotDecl{
+		{Kind: UISlotPage, ID: "ops", Title: "Ops", Presentation: PresentationTSX, Entry: "ui/Ops.tsx"},
+		{Kind: UISlotPageSidebar, ID: "ops-sidebar", Title: "Hosts", PageID: "ops", Presentation: PresentationTSX, Entry: "ui/Sidebar.tsx"},
+		{Kind: UISlotPageHeader, ID: "ops-header", Title: "Ops Header", PageID: "ops", Presentation: PresentationTSX, Entry: "ui/Header.tsx"},
+	})
+	mTSX.UIAssets = []AssetDigest{
+		{Path: "ui/Ops.tsx", SHA256: strings.Repeat("c", 64)},
+		{Path: "ui/Sidebar.tsx", SHA256: strings.Repeat("d", 64)},
+		{Path: "ui/Header.tsx", SHA256: strings.Repeat("e", 64)},
+	}
+	rawTSX, err := json.Marshal(mTSX)
+	if err != nil {
+		t.Fatalf("marshal tsx page_header manifest: %v", err)
+	}
+	parsedTSX, err := ParseManifest(rawTSX)
+	if err != nil {
+		t.Fatalf("ParseManifest valid tsx page_header failed: %v", err)
+	}
+	if got := parsedTSX.UISlots[2]; got.Kind != UISlotPageHeader || got.PageID != "ops" || got.Presentation != PresentationTSX || got.Entry != "ui/Header.tsx" {
+		t.Fatalf("unexpected parsed tsx page_header slot: %+v", got)
+	}
+}

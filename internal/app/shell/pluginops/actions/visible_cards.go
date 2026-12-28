@@ -209,8 +209,8 @@ func (h *Host) SyncVisiblePluginCards(paneID, sessionID string, visible VisibleC
 	cur := map[string]struct{}{}
 	for _, entry := range cardSlots {
 		pluginui.CollectVisibleCardSurfaceIDs(
-			entry.pluginID, entry.slots, sessionID,
-			visible.CallIDs, visible.DeliverySeqs, visible.ConversationCardIDs, codeBlocks,
+			entry.pluginID, entry.slots,
+			visible.CallIDs, visible.ConversationCardIDs, codeBlocks,
 			cur,
 		)
 	}

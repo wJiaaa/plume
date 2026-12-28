@@ -15,6 +15,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/pluginui/tsxhost/embedded"
+	"plume/internal/core/session"
 )
 
 const (
@@ -391,34 +392,34 @@ func (b *pluginHostBridge) pickPathsWithGesture(ctx context.Context, opts PathPi
 	}
 }
 
-// SendToChatPane 在受信任用户交互后向归属当前插件的专属会话窗格投递文本（Loading 期间回落写草稿）。
-func (b *pluginHostBridge) SendToChatPane(scopeKey, text string) (bool, error) {
-	var deliver func(pluginID, surfaceID, scopeKey, text string) bool
+// SendToChatPane 在受信任用户交互后向归属当前插件的指定自有会话投递文本（Loading 期间回落写草稿）。
+func (b *pluginHostBridge) SendToChatPane(sessionID, text string) (bool, error) {
+	var deliver func(pluginID, surfaceID, sessionID, text string) bool
 	if b != nil && b.host != nil {
 		deliver = b.host.SendChatPanePrompt
 	}
-	return b.deliverToChatPane(scopeKey, text, "sendToChatPane", deliver)
+	return b.deliverToChatPane(sessionID, text, "sendToChatPane", deliver)
 }
 
-// DraftToChatPane 在受信任用户交互后将文本预填至归属当前插件的专属会话输入框草稿并聚焦，绝不自动发送。
-func (b *pluginHostBridge) DraftToChatPane(scopeKey, text string) (bool, error) {
-	var deliver func(pluginID, surfaceID, scopeKey, text string) bool
+// DraftToChatPane 在受信任用户交互后将文本预填至归属当前插件的指定自有会话输入框草稿并聚焦，绝不自动发送。
+func (b *pluginHostBridge) DraftToChatPane(sessionID, text string) (bool, error) {
+	var deliver func(pluginID, surfaceID, sessionID, text string) bool
 	if b != nil && b.host != nil {
 		deliver = b.host.DraftChatPanePrompt
 	}
-	return b.deliverToChatPane(scopeKey, text, "draftToChatPane", deliver)
+	return b.deliverToChatPane(sessionID, text, "draftToChatPane", deliver)
 }
 
 func (b *pluginHostBridge) deliverToChatPane(
-	scopeKey, text, methodName string,
-	deliver func(pluginID, surfaceID, scopeKey, text string) bool,
+	sessionID, text, methodName string,
+	deliver func(pluginID, surfaceID, sessionID, text string) bool,
 ) (bool, error) {
 	if b == nil || b.rec == nil || b.rec.closed.Load() {
 		return false, errors.New("tsx surface closed")
 	}
-	normScope, err := embedded.NormalizeChatPaneScopeKey(scopeKey)
-	if err != nil {
-		return false, err
+	sid := strings.TrimSpace(sessionID)
+	if !embedded.IsValidSessionID(sid) {
+		return false, fmt.Errorf("invalid sessionId %q", sessionID)
 	}
 	if strings.TrimSpace(text) == "" {
 		return false, errors.New("prompt text must not be empty")
@@ -432,7 +433,7 @@ func (b *pluginHostBridge) deliverToChatPane(
 	if !b.rec.consumeTrustedInput() {
 		return false, fmt.Errorf("user gesture required: call %s inside a direct user interaction", methodName)
 	}
-	ok := deliver(b.rec.spec.PluginID, b.rec.spec.SurfaceID, normScope, text)
+	ok := deliver(b.rec.spec.PluginID, b.rec.spec.SurfaceID, sid, text)
 	if !ok {
 		// 投递未生效时归还本次瞬态点击手势，确保单次点击内可继续执行复制剪贴板或重试兜底。
 		b.rec.markTrustedInput()
@@ -470,10 +471,16 @@ func (b *pluginHostBridge) CloseSidebarDrawer() {
 	}
 }
 
-// openMarkdownLink 强制经 Plume 外链协议白名单与宿主受控通道打开 Markdown 链接（优先走内置浏览器 link_opener），
+// openMarkdownLink 强制经 Plume 外链与 session:// 白名单打开 Markdown 链接（优先走内置浏览器 link_opener 或通用会话路由），
 // 并立即消费本次点击产生的瞬态手势窗口，避免残留给后台 JS 窃用。
 func openMarkdownLink(host *Host, rec *surfaceRecord, dest string) {
 	_ = rec.consumeTrustedInput()
+	if sid, ok := session.ParseSessionLinkID(dest); ok {
+		if host != nil && host.OpenSessionLink != nil {
+			host.OpenSessionLink(sid)
+		}
+		return
+	}
 	cleanURL, err := validateSafeExternalURL(dest)
 	if err != nil {
 		return

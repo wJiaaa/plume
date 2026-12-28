@@ -158,7 +158,6 @@ func mountPlumeTextField(p tsx.Props, h Hooks) {
 		if onBlur != nil {
 			input.OnFocus(func(in bool) {
 				if !in {
-					h.markTrustedInput()
 					onBlur(val.Peek())
 				}
 			})
@@ -335,7 +334,6 @@ func mountPlumeInlineTextField(
 		if onBlur != nil {
 			input.OnFocus(func(in bool) {
 				if !in {
-					h.markTrustedInput()
 					onBlur(val.Peek())
 				}
 			})

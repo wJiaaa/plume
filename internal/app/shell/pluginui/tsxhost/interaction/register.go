@@ -15,6 +15,7 @@ var keySeq atomic.Uint64
 // Hooks 封装弹窗、锚点浮层、右键菜单、快捷键容器与分栏拖拽组件回调宿主所需的最小窄钩子集合。
 type Hooks struct {
 	IsClosed         func() bool
+	SurfaceVisible   func() bool
 	MarkTrustedInput func()
 	EnterOverlay     func()
 	LeaveOverlay     func()

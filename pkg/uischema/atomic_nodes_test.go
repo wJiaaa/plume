@@ -56,8 +56,8 @@ func TestLightSlotSizeBudgetAndRetiredSlotsRejected(t *testing.T) {
 		t.Fatal("64 KiB + 1 sidebar_footer_item must be rejected")
 	}
 
-	// 声明式文档禁止投递大表面槽位、modal 与 page_sidebar。
-	for _, disallowed := range []SlotKind{SlotPage, SlotPanel, SlotSettings, SlotToolCard, SlotModal, SlotPageSidebar} {
+	// 声明式文档禁止投递大表面槽位、modal、page_sidebar 与 page_header。
+	for _, disallowed := range []SlotKind{SlotPage, SlotPanel, SlotSettings, SlotToolCard, SlotModal, SlotPageSidebar, SlotPageHeader} {
 		raw, err := json.Marshal(Document{
 			SchemaVersion: SchemaVersion,
 			Slot:          disallowed,

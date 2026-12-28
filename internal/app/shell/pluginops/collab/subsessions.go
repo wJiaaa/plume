@@ -4,6 +4,7 @@ package collab
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -190,6 +191,13 @@ func (a *capextSubsessionAdapter) Wait(ctx context.Context, req pluginapi.Subses
 	out := pluginapi.SubsessionWaitResponse{
 		SessionID: res.SessionID, TaskID: res.TaskID, State: pluginapi.CollabTaskState(res.State), TimedOut: res.TimedOut,
 	}
+	if res.SessionReport != nil {
+		raw, mErr := json.Marshal(res.SessionReport)
+		if mErr != nil {
+			return pluginapi.SubsessionWaitResponse{}, mapCollabErr(ctx, mErr)
+		}
+		out.Result = raw
+	}
 	if res.Task != nil {
 		snap := taskRecordToAPI(*res.Task)
 		out.Task = &snap
@@ -205,6 +213,13 @@ func (a *capextSubsessionAdapter) Report(ctx context.Context, req pluginapi.Subs
 	out := pluginapi.SubsessionReportResponse{
 		SessionID: res.SessionID, TaskID: res.TaskID, State: pluginapi.CollabTaskState(res.State),
 		Summary: res.Summary, ResultText: res.ResultText, ChangedFiles: res.ChangedFiles,
+	}
+	if res.SessionReport != nil {
+		raw, mErr := json.Marshal(res.SessionReport)
+		if mErr != nil {
+			return pluginapi.SubsessionReportResponse{}, mapCollabErr(ctx, mErr)
+		}
+		out.Report = raw
 	}
 	if res.Task != nil {
 		snap := taskRecordToAPI(*res.Task)
