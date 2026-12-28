@@ -44,6 +44,7 @@ type homeFox struct {
 	enabled      *ui.Memo[bool]
 	reduced      *ui.Memo[bool]
 	hoverCard    *ui.Memo[bool]
+	inView       ui.Reader[bool] // 狐狸是否露在窗口里；面板全屏盖住对话时为假
 	narrow       *ui.Signal[bool]
 
 	alpha      float64
@@ -148,7 +149,9 @@ func (f *homeFox) needsFrames() bool {
 	return f.ctrl.NeedsContinuousFrame() || math.Abs(f.alpha-f.targetAlpha()) > 0.005 || f.duck != f.duckTarget()
 }
 
-func (f *homeFox) paused() bool { return f.reduced.Peek() || f.hoverCard.Peek() }
+func (f *homeFox) paused() bool {
+	return f.reduced.Peek() || f.hoverCard.Peek() || !f.inView.Peek()
+}
 
 func (f *homeFox) setAlpha(v float64) {
 	f.alpha, f.rt.alpha = v, v
@@ -419,7 +422,8 @@ func (f *homeFox) mountLayer() {
 		ui.LiveOpacity(f.alphaSig),
 	).HitTest(func(x, y float32, _ ui.Rect) bool {
 		return !f.suppressed() && f.alpha >= 0.25 && f.hit(float64(x), float64(y))
-	}).OnPointer(f.click).Draw(f.draw)
+	}).OnPointer(f.click).AccessHidden(true).Draw(f.draw)
+	f.inView = f.el.InView(ui.InViewOptions{})
 }
 
 func (f *homeFox) click(ev ui.PointerEvent) {

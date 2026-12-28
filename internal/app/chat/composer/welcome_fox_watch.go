@@ -46,7 +46,7 @@ func (f *homeFox) watchVisibility() {
 	})
 }
 
-// watchAppearance 监听明暗主题、屏幕缩放、减弱动态效果与侧栏悬停卡的热切换。
+// watchAppearance 监听明暗主题、屏幕缩放、减弱动态效果、侧栏悬停卡与是否露在窗口里的热切换。
 func (f *homeFox) watchAppearance() {
 	theme.RepaintOn(f.el, f.pal)
 	if f.scaleSrc != nil {
@@ -60,7 +60,7 @@ func (f *homeFox) watchAppearance() {
 			}
 		})
 	}
-	watchChange(func() [2]bool { return [2]bool{f.reduced.Get(), f.hoverCard.Get()} }, func(cur, _ [2]bool) {
+	watchChange(func() [2]bool { return [2]bool{f.reduced.Get(), f.hoverCard.Get() || !f.inView.Get()} }, func(cur, _ [2]bool) {
 		reduced, covered := cur[0], cur[1]
 		f.ctrl.SetReducedMotion(reduced)
 		if !reduced {
@@ -75,7 +75,8 @@ func (f *homeFox) watchAppearance() {
 			}
 			return
 		}
-		if !f.suppressed() && f.alpha > 0.001 {
+		// 被盖住期间显隐可能已经变过，露出来时要接着淡入或淡出，否则会一直停在旧样子。
+		if !f.suppressed() || f.alpha > 0.001 {
 			f.lastTick = f.c.Now()
 			f.resume()
 		}
