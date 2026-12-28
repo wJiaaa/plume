@@ -14,6 +14,47 @@ const (
 
 // embeddedReleaseNotes 按版本号（不含前导 v）保存应用内置双语更新说明，供关于页与更新弹窗常驻展示。
 var embeddedReleaseNotes = map[string]string{
+	"0.3.18": `<!-- lang:zh-Hans -->
+### 小狐狸住进 Plume
+- **首页有了吉祥物**：一只像素小狐狸坐在首页输入框的右上角，会跟着鼠标看、左右张望；发送消息时，会按内容做出不同的反应，不消耗 Token。
+- **首次启动动画**：在 Mac 上第一次打开 Plume，小狐狸会从桌面跳进窗口，变成像素的样子坐好。
+- **首页随节日换装**：冬日、新年和春节期间，首页会摆上应景的布置，小狐狸也会戴上节日小帽。不需要时，在「设置 › 插件」里关闭「节日氛围」。
+
+### 国内也能顺畅下载和更新
+- **更新自动选线路**：检查和下载更新时，中国大陆使用国内线路，其他地区使用 GitHub；一条不通会自动换另一条，已下载的部分不用重来。
+- **新的官网下载页**：打不开 GitHub 时，可以从 plume.07230805.xyz 下载安装包。
+
+### 对话与预览
+- **对话里直接看视频**：消息、工具输出和回答里的视频可以就地播放，也能放大观看，或带着进度转到右侧预览。
+- **往回翻更顺手**：滚到顶部会自动加载更早的对话，不用再点按钮。
+- **回答重复会自动停下**：模型开始反复说同样的话时，会自动停止并去掉重复的部分。
+- **工具卡片更统一**：六类工具卡片换成同一套更轻的样式；对话运行中调整推理强度，会提示下一轮生效。
+
+### 编程助手与稳定性
+- **读写文件更稳**：文件在外部改过后也能准确接着编辑，支持 UTF-16 和 GBK 编码；搜索可以只列文件名、统计数量或跨行匹配。
+- **长对话压缩后记得更牢**：压缩上下文时会保留你提过的要求，以及正在处理的文件和任务。
+- **问题修复**：修复工具调用期间正文闪白重播、计划卡片折叠塌陷、侧边聊天欢迎提示跳动、插件角标不实时更新，以及子智能体失败时不显示原因。
+
+<!-- lang:en -->
+### A Little Fox Moves into Plume
+- **A mascot on the home page**: A pixel fox sits at the top-right corner of the home composer, follows your pointer, and looks around. It reacts to what you send without using any tokens.
+- **First-launch animation**: The first time you open Plume on a Mac, the fox leaps from the desktop into the window and turns into pixels.
+- **Seasonal home pages**: The home page dresses up for winter, New Year, and Spring Festival, and the fox puts on a holiday hat. Turn off **Festival** under **Settings › Plugins** if you don't want it.
+
+### Downloads and Updates That Work Everywhere
+- **Updates pick the right route**: Update checks and downloads use a local mirror in mainland China and GitHub everywhere else. If one route fails, Plume switches to the other and keeps what was already downloaded.
+- **A new download page**: If GitHub is out of reach, get the installers from plume.07230805.xyz.
+
+### Chat & Preview
+- **Watch videos in the chat**: Videos in messages, tool output, and replies play in place. Enlarge them, or move them to the preview panel without losing your position.
+- **Easier scrollback**: Earlier messages load automatically when you reach the top.
+- **Repeating replies stop on their own**: When a model starts looping, Plume stops the reply and trims the repeated text.
+- **More consistent tool cards**: Six kinds of tool cards share one lighter style, and changing the reasoning effort mid-run tells you it applies from the next turn.
+
+### Coding Agent & Stability
+- **More reliable file edits**: Edits still land correctly after a file changes outside Plume, UTF-16 and GBK files are supported, and search can list files, count matches, or match across lines.
+- **Long chats remember more after compaction**: Compacting context keeps your stated requirements and the files and tasks in progress.
+- **Fixes**: Text no longer flashes and replays during tool calls, collapsed plan cards keep their height, the side chat greeting no longer jumps, plugin badges update live, and failed sub-agents show why they stopped.`,
 	"0.3.17": `<!-- lang:zh-Hans -->
 ### MyGo v1.0.0-beta.16 与细粒度响应重构
 - **全站界面更轻更稳**：升级底层运行环境至 MyGo v1.0.0-beta.16，完成侧栏、设置页、主输入框、共享编辑器缓冲区与右侧面板的细粒度响应式重构，减少切换会话、开关面板与分屏调整时的不必要重建与卡顿。
@@ -113,38 +154,9 @@ var embeddedReleaseNotes = map[string]string{
 ### Plugin Keep-Alive, Telemetry & Stability Fixes
 - **External TSX keep-alive & host telemetry store**: Added a bounded keep-alive pool with idle eviction and surface-visibility signals for external TSX pages (releasing global approval claims while hidden), added full-window lightbox and tinted icon primitives while streamlining declarative slots, and persisted lightweight telemetry in the host session database with ordered per-session event delivery.
 - **macOS relaunch & rendering fixes**: Fixed a duplicate Dock icon after macOS in-app updates by deferring atomic replacement and relaunch until the previous process exits; fixed 1px atlas bleed above masked shimmer text and unwanted stretching of non-full-width segmented controls inside columns.`,
-	"0.3.14": `<!-- lang:zh-Hans -->
-### MyGo v1.0.0-beta.15 与界面交互升级
-- **升级底层运行环境并恢复菜单中性浅灰高亮**：升级至 MyGo v1.0.0-beta.15（含菜单高亮定制分支），接入终端可见区复制、堆栈与续行路径链接识别、选区预填终端查找、前景 WebView 高刷支持、原生截屏与看图灯箱原生分享；输入框与可选文字的右键菜单恢复与全站自绘菜单一致的中性浅灰悬停。
-- **合并模型选择与推理强度入口**：模型选择菜单与推理强度调节合二为一，底栏推理档位改为统一的点阵滑杆；密码、API Key 与 Base URL 输入框默认关闭输入法，减少误输入。
-- **动态标题建议与正文渲染打磨**：对话主题漂移时在顶栏弹出动态标题刷新建议与确认浮层；流式回复播完收尾后再弹出提问与审批卡；修复多段链接悬停联动、macOS 中文标点错位加宽、主题切换期链接悬停拖尾、灯箱打开首帧定锚与标注按钮配色。
-
-### 拍档（Partners）群聊流畅度与动效
-- **平滑出字、交接防抖与扫光状态**：群聊流式回复接入平滑生长容器与底边自然渐隐，按实际播完进度严格串行接力，回复中状态新增扫光动效与无空帧交叉切换；同位拍档连续回复平滑续条，多位排队成员折叠为稳定单行并在轮到时原地过渡。
-- **发送与原地编辑平滑滚动到位**：发送新消息与原地编辑重发支持平滑滑到锚定位置，消除打开或取消原地编辑框时的首帧高度跳变，短群聊未填满视口时不再追加底部留白避免顶起首句，并释放已落定回复的帧订阅以降低开销。
-
-### 插件外置化、媒体底座与性能优化
-- **更多功能迁出至官方插件市场**：物理迁出内置钩子（Hooks）、LSP 语言服务、代码符号索引、调用轨迹（Trace）、拉取请求（PR）与代码审阅、AI 生图与画廊等模块，由官方市场插件按需承接；补齐外置后的市场直达打开、Cmd+K 检索、返航与浮层守卫。
-- **插件契约 v2.11 与中立媒体底座 v8**：统一受管媒体内容寻址（CAS）存储与作用域归属索引，新增渐变与等宽输入原生组件及权威审批护栏；支持已签名市场单平台解包目录通过校验。
-- **热路径性能与稳定性修复**：优化流式输出、输入排版、后台任务缓冲与存储查询热路径；修复重开历史会话重复显示未完成计划提示条、浮层外部点击误关父卡片与底槽图标错位，以及更新/环境/Git 菜单外部点击穿透，并将启动后首次自动检查更新延迟调整为 5 秒。
-
-<!-- lang:en -->
-### MyGo v1.0.0-beta.15 & Interface Upgrades
-- **Updated runtime & restored neutral menu hover**: Upgraded to MyGo v1.0.0-beta.15 (with the menu-highlight fork), adding visible-only terminal copy, traceback/wrapped-path terminal link detection, selection-prefilled terminal search, high-refresh foreground WebViews, native screen capture, and native lightbox sharing; context menus on text fields and selectable text again use the same soft neutral gray hover as all other menus.
-- **Unified model & reasoning picker**: Combined model selection and reasoning effort into one entry with a unified dot-matrix slider in the footer; disabled IME composition by default on password, API key, and Base URL fields.
-- **Dynamic title refresh & rendering polish**: Added a top-bar suggestion popover when a conversation's topic drifts; deferred question and approval cards until foreground streaming finishes; fixed multi-span link hover/click sync, macOS CoreText CJK punctuation width glitches, link hover trails during theme transitions, lightbox opening anchor frames, and annotation button colors.
-
-### Partners Group Chat Smoothness & Motion
-- **Smooth streaming, relay stability & shimmer states**: Group replies now use a smooth growing container with a soft bottom fade and strictly hand off after playback settles, with shimmering replying indicators and zero-blank crossfades; consecutive replies from the same Partner continue smoothly, and queued members collapse into a stable row that transitions in place.
-- **Smooth scroll-to-anchor & lighter settled rows**: Sending or editing and resending in group chats glides smoothly to the anchor without first-frame height jumps when opening or canceling inline edits; short groups that do not fill the viewport no longer append extra bottom padding that pushes the first message up, and settled replies detach per-frame subscriptions to reduce overhead.
-
-### Externalized Plugins, Media Foundation & Performance
-- **More built-ins moved to the official Marketplace**: Externalized built-in Hooks, LSP language services, symbol indexing, call trace, Pull Requests & code review, and AI image generation/gallery into official Marketplace plugins, alongside direct Marketplace links, Cmd+K discovery, back navigation, and popover guards.
-- **Plugin API v2.11 & neutral media store v8**: Unified managed media content-addressed storage (CAS) and scope indexes, added native gradient and monospace input primitives with authoritative approval guards, and allowed signed single-platform unpacked Marketplace bundles to pass CLI verification.
-- **Hot-path performance & stability fixes**: Sped up streaming output, composer layout, background buffers, and storage queries; fixed duplicate unfinished-plan banners on reopened sessions, outside-click dismissal of parent cards and bottom-slot icon drift, click-through on update/environment/Git popovers, and set the initial startup update check delay to 5 seconds.`,
 }
 
-const defaultEmbeddedVersion = "0.3.17"
+const defaultEmbeddedVersion = "0.3.18"
 
 var (
 	langCommentRe = regexp.MustCompile(`(?i)^\s*<!--\s*(?:lang\s*:\s*)?(zh(?:-hans|-cn|-sg)?|en(?:-[a-z]+)?)\s*-->\s*$`)

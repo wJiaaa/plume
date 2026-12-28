@@ -172,7 +172,12 @@ func loadCompatibleMeta(
 		return DownloadMeta{}, fmt.Errorf("ota: read download meta: %w", loadErr)
 	}
 	wantSHA := strings.ToLower(strings.TrimSpace(expectedSHA))
-	if meta.URL != rawURL || (wantSHA != "" && meta.ExpectedSHA256 != "" && meta.ExpectedSHA256 != wantSHA) {
+	sameContent := wantSHA != "" && meta.ExpectedSHA256 == wantSHA
+	if meta.URL != rawURL && sameContent {
+		// 因为各下载来源的 ETag 互不通用，所以换来源续传时只带 Range，内容是否一致由收尾的 SHA-256 校验保证。
+		meta.ETag = ""
+		meta.LastModified = ""
+	} else if meta.URL != rawURL || (wantSHA != "" && meta.ExpectedSHA256 != "" && !sameContent) {
 		_ = os.Remove(partPath)
 		return DownloadMeta{
 			URL:            rawURL,

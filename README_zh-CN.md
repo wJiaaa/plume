@@ -8,7 +8,7 @@
 
 [English](README.md) | 简体中文
 
-[下载安装](https://github.com/wJiaaa/plume/releases/latest) · [快速上手](#快速上手) · [插件文档](docs/plugins/v2.md) · [架构说明](ARCHITECTURE.md) · [参与贡献](CONTRIBUTING.md)
+[官网](https://plume.07230805.xyz) · [下载安装](https://plume.07230805.xyz/download/) · [快速上手](#快速上手) · [插件文档](docs/plugins/v2.md) · [架构说明](ARCHITECTURE.md) · [参与贡献](CONTRIBUTING.md)
 
 </div>
 
@@ -64,7 +64,7 @@ Plume 基于 Go 和 MyGo 直接走 GPU 绘制界面。明暗主题通过 Oklab �
 
 ## 下载与安装
 
-前往 [GitHub Releases](https://github.com/wJiaaa/plume/releases/latest) 下载对应系统的安装包：
+在[官网下载页](https://plume.07230805.xyz/download/)选择对应系统的安装包（中国大陆会自动使用国内线路），也可以前往 [GitHub Releases](https://github.com/wJiaaa/plume/releases/latest)：
 
 | 操作系统 | 架构 / 发行版 | 安装包格式 |
 | --- | --- | --- |

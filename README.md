@@ -8,7 +8,7 @@ A native GPU-rendered AI coding and chat desktop app built with Go and [MyGo](ht
 
 English | [简体中文](README_zh-CN.md)
 
-[Download](https://github.com/wJiaaa/plume/releases/latest) · [Quick Start](#quick-start) · [Plugin Docs](docs/plugins/v2.md) · [Architecture](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md)
+[Website](https://plume.07230805.xyz/en/) · [Download](https://plume.07230805.xyz/en/download/) · [Quick Start](#quick-start) · [Plugin Docs](docs/plugins/v2.md) · [Architecture](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
@@ -64,7 +64,7 @@ Official marketplace packages are verified with Ed25519 signatures and staged in
 
 ## Download and Install
 
-Prebuilt packages for macOS, Windows, and Linux are published on [GitHub Releases](https://github.com/wJiaaa/plume/releases/latest):
+Prebuilt packages for macOS, Windows, and Linux are available from the [download page](https://plume.07230805.xyz/en/download/) and [GitHub Releases](https://github.com/wJiaaa/plume/releases/latest):
 
 | OS | Architecture / Distribution | Format |
 | --- | --- | --- |
