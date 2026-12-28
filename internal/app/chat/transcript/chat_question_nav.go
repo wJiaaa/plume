@@ -255,13 +255,9 @@ func (a *view) buildQuestionNavFor(
 		nav.Children(func() {
 			var rail ui.Element
 			railVis := func() bool { return railHovered.Get() || (qnavKeyboard.Get() && rail.Valid() && rail.FocusWithin()) }
-			railAlpha := theme.AnimateToOrJump(func() float32 {
-				hov := railHovered.Get()
-				kb := qnavKeyboard.Get() && rail.Valid() && rail.FocusWithin()
-				return anim.FadeRevealOpacity(hov || kb)
-			}, theme.HoverFadeAnimation(), readRed)
+			// 宽度不足已由外层 showNavMemo 卸载隐藏，挂载态下刻痕默认常驻可见，仅翻页箭头与预览卡按悬停/聚焦展开。
 			rail = ui.Column().Key(paneScopedKey(cp, "qnav-rail")).Style(
-				s.Width(s.Fill), s.Align(s.Start), ui.LiveOpacity(railAlpha),
+				s.Width(s.Fill), s.Align(s.Start),
 			).OnHover(func(in bool) {
 				railHovered.Set(in)
 				if !in && !(qnavKeyboard.Peek() && rail.FocusWithin()) {

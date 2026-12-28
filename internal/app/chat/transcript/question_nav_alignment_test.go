@@ -60,8 +60,9 @@ func makeQuestionNavTestMessages(rounds int) []*state.ChatMessage {
 }
 
 // TestQuestionNavNarrowWindowHideAndWideLeftAlignment 验证：
-// 1. 窄窗/中窄窗（左留白 < 48px）下自动隐藏 QuestionNav，同时消息流与底部输入框严格左右对称齐平；
-// 2. 宽裕窗口（左留白 >= 48px）下 QuestionNav 显示于 Left=12px，远端 6dp 短刻痕与 24dp 悬停主刻痕均左对齐于 18px 且零压字。
+//  1. 窄窗/中窄窗（左留白 < 48px）下自动隐藏 QuestionNav，同时消息流与底部输入框严格左右对称齐平；
+//  2. 宽裕窗口（左留白 >= 48px）下 QuestionNav 显示于 Left=12px，未悬停时静息刻痕默认可见（当前轮 12dp、其余轮 6dp），
+//     悬停时远端 6dp 短刻痕与 24dp 悬停主刻痕均左对齐于 18px 且零压字。
 func TestQuestionNavNarrowWindowHideAndWideLeftAlignment(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -168,6 +169,36 @@ func TestQuestionNavNarrowWindowHideAndWideLeftAlignment(t *testing.T) {
 			if !ok {
 				t.Fatalf("未找到第 5 问刻痕")
 			}
+
+			// 未悬停（静息态）下宽窗刻痕必须默认可见，不能靠鼠标移入才淡出。
+			idleImg := tt.Image()
+			activeIdx := a.TranscriptViewportFor(cp, a.Views["sess-qnav-align"]).QnavCenter
+			if activeIdx < 0 || activeIdx >= 5 {
+				t.Fatalf("未悬停时当前活跃轮索引异常：got=%d", activeIdx)
+			}
+			activeMark, ok := tt.Find(msgs.ChatQuestionNavJump(activeIdx+1, fmt.Sprintf("第 %d 轮提问", activeIdx+1)))
+			if !ok {
+				t.Fatalf("未找到当前活跃第 %d 问刻痕", activeIdx+1)
+			}
+			idleActiveL, idleActiveR := scanNonBgSpanX(idleImg, p.Shell, int(navInfo.Bounds.X), int(navInfo.Bounds.X+navInfo.Bounds.W), int(activeMark.Y)+1, int(activeMark.Y+activeMark.H)-1, 4)
+			if idleActiveL < 0 || math.Abs(float64(idleActiveL-18)) > 1.5 {
+				t.Fatalf("未悬停时当前轮 12dp 刻痕应默认可见且左对齐于 X=18，实际像素范围 [%d, %d]", idleActiveL, idleActiveR)
+			}
+			if idleActiveW := idleActiveR - idleActiveL + 1; idleActiveW < 11 || idleActiveW > 13 {
+				t.Fatalf("未悬停时当前轮 12dp 刻痕宽度异常：got=%dpx（[%d,%d]）", idleActiveW, idleActiveL, idleActiveR)
+			}
+			inactiveMark := mark5
+			if activeIdx == 4 {
+				inactiveMark = mark1
+			}
+			idleShortL, idleShortR := scanNonBgSpanX(idleImg, p.Shell, int(navInfo.Bounds.X), int(navInfo.Bounds.X+navInfo.Bounds.W), int(inactiveMark.Y)+1, int(inactiveMark.Y+inactiveMark.H)-1, 4)
+			if idleShortL < 0 || math.Abs(float64(idleShortL-18)) > 1.5 {
+				t.Fatalf("未悬停时其余轮 6dp 短刻痕应默认可见且左对齐于 X=18，实际像素范围 [%d, %d]", idleShortL, idleShortR)
+			}
+			if idleShortW := idleShortR - idleShortL + 1; idleShortW < 5 || idleShortW > 8 {
+				t.Fatalf("未悬停时其余轮 6dp 短刻痕宽度异常：got=%dpx（[%d,%d]）", idleShortW, idleShortL, idleShortR)
+			}
+
 			tt.MoveTo(mark1.Center())
 			advanceFrames(tt, 4, 50*time.Millisecond)
 			hovImg := tt.Image()
