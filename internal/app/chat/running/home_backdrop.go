@@ -1,8 +1,10 @@
-// home_backdrop.go 把插件声明的 home_backdrop 首页背景画在标志、标题和狐狸后面：只占输入框上方一小块并向外渐隐，
+// home_backdrop.go 把插件声明的 home_backdrop 首页背景画在标志、标题和狐狸后面：顶边挂饰、输入框上沿的布景和中间飘动的小图。
 // 不占布局、不拦鼠标；窗口看不见、失去焦点一阵子或减弱动态效果时停住不重绘。
+// 分两层画：花环、房子这些不动的合成一张图，只在布局或配色变化时重做，每帧只重画会动的那层。
 package running
 
 import (
+	"image"
 	"math"
 	"time"
 
@@ -17,16 +19,20 @@ import (
 )
 
 const (
-	homeBackdropMaxHeight float32 = 260
-	homeBackdropOverhang  float32 = 80
-	homeBackdropFadeSec           = 0.6
-	homeBackdropLedge     float32 = 24
+	homeBackdropFadeSec = 0.6
+	// 输入框圆角这一截站不住东西。
+	homeBackdropLedge float32 = 12
 	// 粒子每秒只挪十几到几十个像素，30 帧已经连续，比跟满刷新率省一半绘制。
 	homeBackdropFrameGap = 1.0 / 32
 	homeBackdropIdleStop = 30 * time.Second
 	// 标题附近把粒子压淡，不影响读字。
-	homeBackdropQuietAlpha = 0.35
+	homeBackdropQuietAlpha = 0.14
 	homeBackdropQuietPad   = 10
+	// 布景离标题至少留这么宽，免得贴着字。
+	homeBackdropKeepPad = 8
+	// 柔光在深色主题下更明显，浅色主题下只留一点暖意。
+	homeBackdropGlowDark  = 0.21
+	homeBackdropGlowLight = 0.13
 	// 减弱动态效果时停在这一刻：雪已散开，第一朵烟花正好绽到一半。
 	homeBackdropStillSec = 2.1
 )
@@ -42,6 +48,7 @@ type homeBackdrop struct {
 	hidden  ui.Reader[bool]
 	focused ui.Reader[bool]
 	el      ui.Element
+	still   ui.Element
 
 	scene    *backdrop.Scene
 	sim      *backdrop.SceneSim
@@ -49,10 +56,32 @@ type homeBackdrop struct {
 	lastTick time.Time
 	pending  float64
 	resting  bool
+	// shown 是静止层上一次画的样子，和当前不同才重画。
+	shown homeBackdropLook
+	// sheet 是小图图集，picture 是合成好的静止层，各自连同它们是照什么画的一起记着。
+	sheet, picture     *ui.Bitmap
+	sheetOf, pictureOf homeBackdropSource
 
 	loop       *ui.FrameLoop
 	cancelWake func()
 	cancelIdle func()
+}
+
+// homeBackdropSource 说明一张贴图是照哪份内容、哪次摆放、多深的配色画出来的。
+type homeBackdropSource struct {
+	scene *backdrop.Scene
+	sim   *backdrop.SceneSim
+	rev   int
+	dark  float64
+}
+
+// homeBackdropLook 是决定静止层长什么样的全部输入。
+type homeBackdropLook struct {
+	sim         *backdrop.SceneSim
+	alpha       float64
+	card        ui.Rect
+	greet, sub  ui.Rect
+	area, brand ui.Rect
 }
 
 func (a *view) buildHomeBackdrop(pal ui.Reader[theme.Palette], cp *state.ChatPane, readRed func() bool) {
@@ -78,10 +107,16 @@ func (a *view) buildHomeBackdrop(pal ui.Reader[theme.Palette], cp *state.ChatPan
 		}
 		return a.host.HomeBackdrop()
 	})
-	b.el = ui.Box().Key(paneScopedKey(cp, "home-backdrop")).Style(
-		s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0), s.ZIndex(-1),
-	).IgnoreInput(true).Draw(b.draw)
-	theme.RepaintOn(b.el, pal)
+	layer := func(key string, draw func(*ui.Painter, ui.Rect)) ui.Element {
+		el := ui.Box().Key(paneScopedKey(cp, key)).Style(
+			s.Position(s.Absolute), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0), s.ZIndex(-1),
+		).IgnoreInput(true).Draw(draw)
+		theme.RepaintOn(el, pal)
+		return el
+	}
+	b.still = layer("home-backdrop-still", b.drawStill)
+	b.el = layer("home-backdrop", b.draw)
+	ui.AfterFrame(b.syncStill)
 	b.loop = ui.OnFrame(func(f ui.Frame) bool { return b.advance(f.Now) })
 	b.loop.Stop()
 	ui.Watch(func() [4]bool {
@@ -189,49 +224,148 @@ func (b *homeBackdrop) advance(now time.Time) bool {
 	return false
 }
 
-func (b *homeBackdrop) draw(p *ui.Painter, bounds ui.Rect) {
-	if b.sim == nil || b.alpha <= 0 || b.ps == nil || !b.comp.ComposerHandle.Valid() {
-		return
+// look 读取当前布局；首页还没排好版或太小时返回否。
+func (b *homeBackdrop) look() (homeBackdropLook, bool) {
+	if b.sim == nil || b.alpha <= 0 || b.ps == nil || !b.comp.ComposerHandle.Valid() || !b.el.Valid() {
+		return homeBackdropLook{}, false
 	}
-	card := b.comp.ComposerHandle.Bounds()
-	x0 := max(bounds.X, card.X-homeBackdropOverhang)
-	x1 := min(bounds.X+bounds.W, card.X+card.W+homeBackdropOverhang)
-	y0 := max(bounds.Y, card.Y-homeBackdropMaxHeight)
-	if x1-x0 < 200 || card.Y-y0 < 60 {
-		return
+	at := func(el ui.Element) ui.Rect {
+		if !el.Valid() {
+			return ui.Rect{}
+		}
+		return el.Bounds()
+	}
+	l := homeBackdropLook{
+		sim: b.sim, alpha: b.alpha, area: b.el.Bounds(), card: b.comp.ComposerHandle.Bounds(),
+		greet: at(b.ps.WelcomeGreetingEl), sub: at(b.ps.WelcomeSublineEl), brand: at(b.ps.WelcomeLogoEl),
+	}
+	return l, l.area.W >= 200 && l.card.W > 0 && l.card.Y-l.area.Y >= 60
+}
+
+// syncStill 在每帧排版后核对静止层是否还对得上：换了内容、正在淡入淡出、窗口或标题挪了位置才重画。
+func (b *homeBackdrop) syncStill() {
+	l, ok := b.look()
+	if !ok {
+		l = homeBackdropLook{}
+	}
+	if l != b.shown {
+		b.shown = l
+		b.still.Repaint()
+		b.el.Repaint()
+	}
+}
+
+// homeBackdropCanvas 把格子坐标换成屏幕坐标，并给出按主题取色的画笔。
+type homeBackdropCanvas struct {
+	b           *homeBackdrop
+	p           *ui.Painter
+	x0, y1      float64
+	cell, scale float64
+	dark        float64
+	quiet       []ui.Rect
+}
+
+// canvas 按当前布局定好模拟的区域。
+func (b *homeBackdrop) canvas(p *ui.Painter) (homeBackdropCanvas, bool) {
+	l, ok := b.look()
+	if !ok {
+		return homeBackdropCanvas{}, false
 	}
 	scale := float64(p.Scale())
-	cell := pixelfox.EffectiveCellSize(pixelfox.DefaultCellSize, scale)
+	k := homeBackdropCanvas{
+		b: b, p: p, x0: float64(l.area.X), y1: float64(l.card.Y), scale: scale,
+		cell: pixelfox.EffectiveCellSize(pixelfox.DefaultCellSize, scale), dark: float64(b.pal.Peek().DarkMix),
+	}
+	area := backdrop.SceneArea{
+		W: float64(l.area.W) / k.cell, H: float64(l.card.Y-l.area.Y) / k.cell,
+		Ledge0: float64(l.card.X+homeBackdropLedge-l.area.X) / k.cell,
+		Ledge1: float64(l.card.X+l.card.W-homeBackdropLedge-l.area.X) / k.cell,
+	}
+	for _, r := range [3]ui.Rect{l.greet, l.sub, l.brand} {
+		if r.W <= 0 || r.H <= 0 {
+			continue
+		}
+		k.quiet = append(k.quiet, r)
+		area.Keep = append(area.Keep, backdrop.SceneBox{
+			X0: float64(r.X-l.area.X-homeBackdropKeepPad) / k.cell, X1: float64(r.X+r.W-l.area.X+homeBackdropKeepPad) / k.cell,
+			Y0: float64(r.Y-l.area.Y) / k.cell, Y1: float64(r.Y+r.H-l.area.Y) / k.cell,
+		})
+	}
 	first := b.sim.Empty()
-	b.sim.Resize(
-		float64(x1-x0)/cell, float64(card.Y-y0)/cell,
-		float64(card.X+homeBackdropLedge-x0)/cell, float64(card.X+card.W-homeBackdropLedge-x0)/cell,
-	)
+	b.sim.Resize(area)
 	if first && b.reduced.Peek() {
 		b.sim.Step(homeBackdropStillSec)
 	}
-	quiet := b.quietRects()
-	dark := float64(b.pal.Peek().DarkMix)
-	snap := func(v float64) float32 { return float32(math.Round(v*scale) / scale) }
-	b.sim.Paint(func(x, y, w, h float64, ink int, alpha float64) {
-		px, py := float64(x0)+x*cell, float64(card.Y)-(b.sim.Height()-y)*cell
-		alpha *= b.alpha * quietAlpha(quiet, px, py)
-		col := b.scene.Inks[ink].At(dark)
-		p.Fill(ui.Rect{X: snap(px), Y: snap(py), W: float32(w * cell), H: float32(h * cell)},
-			s.RGBA(col.R, col.G, col.B, float32(alpha*float64(col.A)/255)), 0)
-	})
+	return k, true
 }
 
-func (b *homeBackdrop) quietRects() []ui.Rect {
-	var out []ui.Rect
-	for _, el := range []ui.Element{b.ps.WelcomeGreetingEl, b.ps.WelcomeSublineEl, b.ps.WelcomeLogoEl} {
-		if el.Valid() {
-			if r := el.Bounds(); r.W > 0 && r.H > 0 {
-				out = append(out, r)
-			}
-		}
+func (k homeBackdropCanvas) at(x, y float64) (px, py float64) {
+	_, h := k.b.sim.Size()
+	return k.x0 + x*k.cell, k.y1 - (h-y)*k.cell
+}
+
+// box 返回一块格子在屏幕上的范围，左上角对齐到物理像素。
+func (k homeBackdropCanvas) box(x, y, w, h float64) ui.Rect {
+	px, py := k.at(x, y)
+	snap := func(v float64) float32 { return float32(math.Round(v*k.scale) / k.scale) }
+	return ui.Rect{X: snap(px), Y: snap(py), W: float32(w * k.cell), H: float32(h * k.cell)}
+}
+
+func (k homeBackdropCanvas) color(ink int, alpha float64) s.Color {
+	col := k.b.scene.Inks[ink].At(k.dark)
+	return s.RGBA(col.R, col.G, col.B, float32(alpha*k.b.alpha*float64(col.A)/255))
+}
+
+// fill、stamp 与 glow 是画会动的部分用的笔，靠近标题时都压淡。
+func (k homeBackdropCanvas) fill(x, y, w, h float64, ink int, alpha float64) {
+	px, py := k.at(x, y)
+	k.p.Fill(k.box(x, y, w, h), k.color(ink, alpha*quietAlpha(k.quiet, px, py)), 0)
+}
+
+func (k homeBackdropCanvas) stamp(from image.Rectangle, x, y, alpha float64) {
+	w, h := float64(from.Dx()), float64(from.Dy())
+	px, py := k.at(x+w/2, y+h/2)
+	src := ui.Rect{X: float32(from.Min.X), Y: float32(from.Min.Y), W: float32(w), H: float32(h)}
+	k.p.ImageRegion(k.b.sheet, src, k.box(x, y, w, h), k.tint(alpha*quietAlpha(k.quiet, px, py)))
+}
+
+func (k homeBackdropCanvas) tint(alpha float64) ui.ImageOptions {
+	return ui.ImageOptions{Tint: s.RGBA(255, 255, 255, float32(alpha*k.b.alpha))}
+}
+
+func (k homeBackdropCanvas) glow(x, y, r float64, ink int, alpha float64) {
+	px, py := k.at(x, y)
+	r *= k.cell
+	alpha *= quietAlpha(k.quiet, px, py) * (homeBackdropGlowLight + (homeBackdropGlowDark-homeBackdropGlowLight)*k.dark)
+	k.p.FillRadialGradient(ui.Rect{X: float32(px - r), Y: float32(py - r), W: float32(2 * r), H: float32(2 * r)}, ui.RadialGradient{
+		Stops:  []ui.GradientStop{{Color: k.color(ink, alpha)}, {Color: k.color(ink, alpha*0.45), At: 0.45}, {Color: k.color(ink, 0), At: 1}},
+		Radius: float32(r),
+	}, 0)
+}
+
+func (b *homeBackdrop) drawStill(p *ui.Painter, area ui.Rect) {
+	k, ok := b.canvas(p)
+	if !ok {
+		return
 	}
-	return out
+	b.sim.PaintStillGlow(k.glow)
+	if of := (homeBackdropSource{sim: b.sim, rev: b.sim.StillRev(), dark: k.dark}); of != b.pictureOf {
+		b.picture, b.pictureOf = ui.NewBitmap(b.sim.StillPicture(k.dark)).Pixelated(), of
+	}
+	w, h := b.sim.Size()
+	// 图按整格取整，可能比区域多出不到一格。
+	p.Clip(area, 0, func() { p.ImageRegion(b.picture, ui.Rect{}, k.box(0, 0, w, h), k.tint(1)) })
+}
+
+func (b *homeBackdrop) draw(p *ui.Painter, _ ui.Rect) {
+	k, ok := b.canvas(p)
+	if !ok {
+		return
+	}
+	if of := (homeBackdropSource{scene: b.scene, dark: k.dark}); of != b.sheetOf {
+		b.sheet, b.sheetOf = ui.NewBitmap(b.scene.Sheet(k.dark)).Pixelated(), of
+	}
+	b.sim.Paint(backdrop.SceneBrush{Fill: k.fill, Stamp: k.stamp, Glow: k.glow})
 }
 
 func quietAlpha(rects []ui.Rect, x, y float64) float64 {

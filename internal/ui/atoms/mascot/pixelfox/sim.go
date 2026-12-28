@@ -126,6 +126,7 @@ type Controller struct {
 	reducedMotion   bool
 	reducedClickIdx int
 	sendVariant     map[SendCategory]int
+	hatFall         float64
 	show            sendStage
 	showNext        string
 }
@@ -355,6 +356,7 @@ func (c *Controller) Step(dt float64) {
 	c.typing = math.Max(0, c.typing-dt)
 	c.caretT += dt
 	c.stepParts(dt)
+	c.stepHat(dt)
 	if c.show == sendStageGone {
 		c.stepSendGone()
 		return

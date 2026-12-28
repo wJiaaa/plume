@@ -11,16 +11,16 @@ import (
 
 const (
 	// MaxBackdropInks 与 MaxBackdropSprites 是一份首页背景可声明的颜色数与像素小图数上限。
-	MaxBackdropInks    = 16
-	MaxBackdropSprites = 16
+	MaxBackdropInks    = 32
+	MaxBackdropSprites = 32
 	// MaxBackdropSpriteSide 是单张像素小图的最大边长（格）。
-	MaxBackdropSpriteSide = 24
+	MaxBackdropSpriteSide = 96
 	// MaxBackdropLayers 是一份首页背景的图层数上限。
-	MaxBackdropLayers = 6
-	// MaxBackdropParticles 是全部图层同屏粒子的合计上限；一次绽放按 BackdropBurstSparks 个计。
-	MaxBackdropParticles = 60
+	MaxBackdropLayers = 8
+	// MaxBackdropParticles 是全部图层同屏小图的合计上限；一次绽放按 BackdropBurstSparks 个计。
+	MaxBackdropParticles = 120
 	// BackdropBurstSparks 是宿主为一次绽放画出的火花数。
-	BackdropBurstSparks = 18
+	BackdropBurstSparks = 30
 	// MaxBackdropSpeed 是飘落与上升的最大速度（格/秒）。
 	MaxBackdropSpeed = 120
 	// MaxBackdropSway 是左右摇摆的最大幅度（格）。
@@ -28,6 +28,12 @@ const (
 	// MinBackdropGapMs 与 MaxBackdropGapMs 限定两次绽放的间隔（毫秒）。
 	MinBackdropGapMs = 1000
 	MaxBackdropGapMs = 600000
+	// MaxBackdropOffset 是静止小图离挂靠点的最大横向距离（格），MaxBackdropDrop 是最大下垂或抬高距离（格）。
+	MaxBackdropOffset = 600
+	MaxBackdropDrop   = 160
+	// MaxMascotHatWidth 与 MaxMascotHatHeight 是吉祥物小帽的最大宽高（格）；狐狸的头宽 26 格。
+	MaxMascotHatWidth  = 32
+	MaxMascotHatHeight = 16
 )
 
 // BackdropMotion 表示一层小图的运动方式。
@@ -41,27 +47,51 @@ const (
 	BackdropStill BackdropMotion = "still"
 )
 
-// BackdropInk 是小图里一个字符对应的颜色，深浅主题各一个。
+// BackdropPlace 是静止小图挂靠的地方。
+type BackdropPlace string
+
+// BackdropTop 让小图从首页顶边往下挂，BackdropLedge 让小图站在输入框上沿。
+const (
+	BackdropTop   BackdropPlace = "top"
+	BackdropLedge BackdropPlace = "ledge"
+)
+
+// BackdropSide 是横向位置从哪里量起：顶边按首页左右两端，上沿按输入框左右两端。
+type BackdropSide string
+
+// BackdropLeft 等常量是可选的起量位置。
+const (
+	BackdropLeft   BackdropSide = "left"
+	BackdropCenter BackdropSide = "center"
+	BackdropRight  BackdropSide = "right"
+)
+
+// BackdropInk 是小图里一个字符对应的颜色，深浅主题各一个；Twinkle 让这种颜色的格子像灯一样一明一暗。
 type BackdropInk struct {
-	Key   string `json:"key"`
-	Light string `json:"light"`
-	Dark  string `json:"dark"`
+	Key     string `json:"key"`
+	Light   string `json:"light"`
+	Dark    string `json:"dark"`
+	Twinkle bool   `json:"twinkle,omitempty"`
 }
 
-// BackdropSprite 是一张按字符行书写的像素小图，"." 表示透明。
+// BackdropSprite 是一张按字符行书写的像素小图，"." 表示透明；Glow 非空时在小图身后衬一圈这个颜色的柔光。
 type BackdropSprite struct {
 	ID   string   `json:"id"`
 	Rows []string `json:"rows"`
+	Glow string   `json:"glow,omitempty"`
 }
 
-// BackdropAnchor 是静止小图顶边中点的位置：X 为从中心向两侧的百分比 [-100..100]，Y 为从上往下的百分比 [0..100]。
+// BackdropAnchor 是一张静止小图的位置，单位为格。X 是小图中线离起量位置的距离，left 与 right 往里为正；
+// Y 在顶边是挂绳长度，在输入框上沿是离地高度。
 type BackdropAnchor struct {
-	X int `json:"x"`
-	Y int `json:"y"`
+	From BackdropSide `json:"from"`
+	X    int          `json:"x"`
+	Y    int          `json:"y,omitempty"`
 }
 
 // BackdropLayer 描述一层小图用哪些图、怎么动、有多少。
-// 飘落与上升用 Count、MinSpeed、MaxSpeed；绽放用 Count（同时最多几朵）与 MinGapMs、MaxGapMs；静止用 Anchors。
+// 飘落与上升用 Count、MinSpeed、MaxSpeed；绽放用 Count（同时最多几朵）与 MinGapMs、MaxGapMs；
+// 静止用 Place 加 Anchors，小图按 Anchors 的顺序轮流取。放不下或会压到标题的小图由宿主略去，靠前的优先。
 type BackdropLayer struct {
 	Motion   BackdropMotion   `json:"motion"`
 	Sprites  []string         `json:"sprites"`
@@ -71,7 +101,10 @@ type BackdropLayer struct {
 	Sway     int              `json:"sway,omitempty"`
 	MinGapMs int              `json:"minGapMs,omitempty"`
 	MaxGapMs int              `json:"maxGapMs,omitempty"`
+	Place    BackdropPlace    `json:"place,omitempty"`
 	Anchors  []BackdropAnchor `json:"anchors,omitempty"`
+	// Repeat 把唯一一张小图沿首页顶边首尾相接地铺满，用来画花环、彩旗。
+	Repeat bool `json:"repeat,omitempty"`
 	// SettleInk 非空时，飘落的小图会在输入框上沿薄薄积一层这个颜色。
 	SettleInk string `json:"settleInk,omitempty"`
 }
@@ -81,6 +114,8 @@ type HomeBackdropSpec struct {
 	Inks    []BackdropInk    `json:"inks"`
 	Sprites []BackdropSprite `json:"sprites"`
 	Layers  []BackdropLayer  `json:"layers"`
+	// MascotHat 是首页吉祥物要戴的小图，底边正中贴着头顶；空表示不戴。
+	MascotHat string `json:"mascotHat,omitempty"`
 }
 
 // Clone 返回 HomeBackdropSpec 的深拷贝。
@@ -92,6 +127,8 @@ func (h *HomeBackdropSpec) Clone() *HomeBackdropSpec {
 		Inks:    slices.Clone(h.Inks),
 		Sprites: slices.Clone(h.Sprites),
 		Layers:  slices.Clone(h.Layers),
+
+		MascotHat: h.MascotHat,
 	}
 	for i := range out.Sprites {
 		out.Sprites[i].Rows = slices.Clone(out.Sprites[i].Rows)
@@ -149,7 +186,13 @@ func (h HomeBackdropSpec) Validate() error {
 		if err := sp.validate(inks); err != nil {
 			return fmt.Errorf("homeBackdrop sprite %q: %w", sp.ID, err)
 		}
+		if sp.ID == h.MascotHat && (len(sp.Rows) > MaxMascotHatHeight || len(sp.Rows[0]) > MaxMascotHatWidth) {
+			return fmt.Errorf("homeBackdrop mascotHat %q must fit %dx%d cells", sp.ID, MaxMascotHatWidth, MaxMascotHatHeight)
+		}
 		sprites[sp.ID] = true
+	}
+	if h.MascotHat != "" && !sprites[h.MascotHat] {
+		return fmt.Errorf("homeBackdrop mascotHat uses undeclared sprite %q", h.MascotHat)
 	}
 	if n := len(h.Layers); n < 1 || n > MaxBackdropLayers {
 		return fmt.Errorf("homeBackdrop needs 1..%d layers, got %d", MaxBackdropLayers, n)
@@ -201,6 +244,9 @@ func (sp BackdropSprite) validate(inks map[byte]bool) error {
 	if !painted {
 		return fmt.Errorf("has no painted cell")
 	}
+	if sp.Glow != "" && (len(sp.Glow) != 1 || !inks[sp.Glow[0]]) {
+		return fmt.Errorf("glow %q must be a declared ink", sp.Glow)
+	}
 	return nil
 }
 
@@ -235,13 +281,40 @@ func (l BackdropLayer) checkMotionFields() error {
 	if l.Motion != BackdropBurst && (l.MinGapMs != 0 || l.MaxGapMs != 0) {
 		return fmt.Errorf("minGapMs and maxGapMs are only valid for burst")
 	}
-	if l.Motion != BackdropStill && len(l.Anchors) > 0 {
-		return fmt.Errorf("anchors are only valid for still")
+	if l.Motion != BackdropStill && (len(l.Anchors) > 0 || l.Place != "" || l.Repeat) {
+		return fmt.Errorf("place, anchors and repeat are only valid for still")
 	}
 	if l.Motion == BackdropStill && l.Count != 0 {
 		return fmt.Errorf("still uses anchors instead of count")
 	}
 	return nil
+}
+
+// stillCount 校验静止图层的挂靠位置，并返回它占用的同屏小图数。
+func (l BackdropLayer) stillCount() (int, error) {
+	if l.Place != BackdropTop && l.Place != BackdropLedge {
+		return 0, fmt.Errorf("still needs place %q or %q, got %q", BackdropTop, BackdropLedge, l.Place)
+	}
+	if l.Repeat {
+		if l.Place != BackdropTop || len(l.Sprites) != 1 || len(l.Anchors) > 0 || l.Sway != 0 {
+			return 0, fmt.Errorf("repeat needs place %q, exactly one sprite, no anchors and no sway", BackdropTop)
+		}
+		return 1, nil
+	}
+	for _, a := range l.Anchors {
+		low := 0
+		switch a.From {
+		case BackdropLeft, BackdropRight:
+		case BackdropCenter:
+			low = -MaxBackdropOffset
+		default:
+			return 0, fmt.Errorf("anchor from %q must be left, center or right", a.From)
+		}
+		if a.X < low || a.X > MaxBackdropOffset || a.Y < 0 || a.Y > MaxBackdropDrop {
+			return 0, fmt.Errorf("anchor (%s, %d, %d) out of range", a.From, a.X, a.Y)
+		}
+	}
+	return len(l.Anchors), checkBackdropCount(len(l.Anchors), MaxBackdropParticles)
 }
 
 // particles 校验运动参数的范围，并返回这一层同屏最多有多少粒子。
@@ -258,12 +331,7 @@ func (l BackdropLayer) particles() (int, error) {
 		}
 		return l.Count * BackdropBurstSparks, checkBackdropCount(l.Count, MaxBackdropParticles/BackdropBurstSparks)
 	case BackdropStill:
-		for _, a := range l.Anchors {
-			if a.X < -100 || a.X > 100 || a.Y < 0 || a.Y > 100 {
-				return 0, fmt.Errorf("anchor (%d, %d) out of range", a.X, a.Y)
-			}
-		}
-		return len(l.Anchors), checkBackdropCount(len(l.Anchors), MaxBackdropParticles)
+		return l.stillCount()
 	default:
 		return 0, fmt.Errorf("unsupported motion %q", l.Motion)
 	}
@@ -281,23 +349,23 @@ func decodeHomeBackdrop(node *strictjson.Node) (*HomeBackdropSpec, error) {
 	if node == nil {
 		return nil, nil
 	}
-	if err := checkBackdropFields(node, "inks", "sprites", "layers"); err != nil {
+	if err := checkBackdropFields(node, "inks", "sprites", "layers", "mascotHat"); err != nil {
 		return nil, err
 	}
 	for _, list := range []struct {
 		key    string
 		fields []string
 	}{
-		{"inks", []string{"key", "light", "dark"}},
-		{"sprites", []string{"id", "rows"}},
-		{"layers", []string{"motion", "sprites", "count", "minSpeed", "maxSpeed", "sway", "minGapMs", "maxGapMs", "anchors", "settleInk"}},
+		{"inks", []string{"key", "light", "dark", "twinkle"}},
+		{"sprites", []string{"id", "rows", "glow"}},
+		{"layers", []string{"motion", "sprites", "count", "minSpeed", "maxSpeed", "sway", "minGapMs", "maxGapMs", "place", "anchors", "repeat", "settleInk"}},
 	} {
 		for i, item := range backdropItems(node.Get(list.key)) {
 			if err := checkBackdropFields(item, list.fields...); err != nil {
 				return nil, fmt.Errorf("%s[%d]: %w", list.key, i, err)
 			}
 			for j, a := range backdropItems(item.Get("anchors")) {
-				if err := checkBackdropFields(a, "x", "y"); err != nil {
+				if err := checkBackdropFields(a, "from", "x", "y"); err != nil {
 					return nil, fmt.Errorf("%s[%d].anchors[%d]: %w", list.key, i, j, err)
 				}
 			}

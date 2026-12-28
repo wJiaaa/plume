@@ -89,6 +89,7 @@ func (a *view) buildWelcomePixelFox(pc paneComposer, pal ui.Reader[theme.Palette
 	f.watchVisibility()
 	f.watchIntroHandoff()
 	f.watchAppearance()
+	f.watchHat()
 	f.watchTyping()
 	stopPointer := f.watchPointer()
 	ui.AfterFrame(f.afterFrame)
@@ -545,6 +546,33 @@ func (f *homeFox) watchAppearance() {
 			return
 		}
 		if !f.suppressed() && f.alpha > 0.001 {
+			f.lastTick = f.c.Now()
+			f.resume()
+		}
+	})
+}
+
+// watchHat 给狐狸换上或摘下插件指定的小帽；首次启动开场期间不戴，等它在首页坐稳再从头顶落下来。
+func (f *homeFox) watchHat() {
+	if f.a.host.MascotHat == nil {
+		return
+	}
+	hat := ui.NewMemo(func() *pixelfox.Hat {
+		ps := f.a.app.PluginsSignals()
+		_, _ = ps.WatchLightSlots(), ps.WatchCatalog()
+		if f.a.app.PluginSurfaces != nil {
+			_ = f.a.app.PluginSurfaces.Rev()
+		}
+		if f.introHidden.Get() {
+			return nil
+		}
+		return f.a.host.MascotHat()
+	})
+	f.ctrl.WearHat(ui.Untrack(hat.Get))
+	watchChange(hat.Get, func(cur, _ *pixelfox.Hat) {
+		f.ctrl.WearHat(cur)
+		f.repaint()
+		if !f.suppressed() && !f.paused() {
 			f.lastTick = f.c.Now()
 			f.resume()
 		}

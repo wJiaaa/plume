@@ -51,6 +51,9 @@ func RestPose() Pose {
 // Grid 保存像素狐狸拼装后的 84×76 颜色字符网格（0 表示透明空格）。
 type Grid struct {
 	Cells [GridHeight * GridWidth]byte
+
+	hat     *Hat
+	hatLift int
 }
 
 // NewGrid 创建一个空的像素狐狸格子画布。
@@ -128,6 +131,7 @@ func (g *Grid) Compose(s Pose) {
 		g.composeSide(s, hx, hy)
 	case s.Body == "ball":
 		g.drawRows(ballRows, GridCenterX-11, GridGroundY-23)
+		g.hat.each(g.hatLift, func(x, y int, cell byte) { g.set(GridCenterX+x, GridGroundY-21+y, cell) })
 	case s.Body == "loaf":
 		lift := 0
 		if hy < 3 {

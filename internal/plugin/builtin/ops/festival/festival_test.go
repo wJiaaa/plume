@@ -2,6 +2,7 @@
 package festival
 
 import (
+	"encoding/json"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -58,13 +59,30 @@ func TestSpringFestivalTableIsOrderedAndPlausible(t *testing.T) {
 
 func TestEveryScenePassesTheContract(t *testing.T) {
 	for _, s := range []season{seasonNone, seasonWinter, seasonNewYear, seasonSpring} {
-		doc := documentFor(s)
-		if err := doc.Validate(); err != nil {
-			t.Errorf("season %d: %v", s, err)
+		doc := documentFor(s, time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC))
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := uischema.DecodeDocument(raw); err != nil {
+			t.Errorf("season %d (%d bytes): %v", s, len(raw), err)
 		}
 		if doc.Disabled != (s == seasonNone) {
 			t.Errorf("season %d: disabled = %v", s, doc.Disabled)
 		}
+	}
+}
+
+func TestNewYearSignShowsTheComingYear(t *testing.T) {
+	sign := func(year int, month time.Month, day int) string {
+		layers := backdropFor(seasonNewYear, time.Date(year, month, day, 12, 0, 0, 0, time.UTC)).Layers
+		return strings.ReplaceAll(strings.Join(layers[len(layers)-1].Sprites, ""), "digit-", "")
+	}
+	if a, b := sign(2026, time.December, 31), sign(2027, time.January, 1); a != "2027" || b != "2027" {
+		t.Fatalf("New Year's Eve shows %s, New Year's Day shows %s", a, b)
+	}
+	if got := sign(2039, time.December, 31); got != "2040" {
+		t.Fatalf("2039-12-31 shows %s", got)
 	}
 }
 
@@ -94,7 +112,7 @@ func TestServerPublishesTodayAndFollowsTheCalendar(t *testing.T) {
 
 	latest := func(want season) uischema.Document {
 		t.Helper()
-		wantDoc := documentFor(want)
+		wantDoc := documentFor(want, *now.Load())
 		var doc uischema.Document
 		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(2 * time.Millisecond) {
 			pubs := h.PublishedUIs()

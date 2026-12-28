@@ -266,6 +266,8 @@ func (c *Controller) ResetToRestSeat() {
 	c.foxH = 0
 	c.pose = RestPose()
 	c.hasGrid = false
+	c.hatFall = 0
+	c.poseHat()
 	c.syncGrid()
 }
 

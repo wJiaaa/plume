@@ -20,6 +20,7 @@ import (
 	"plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/mascot/pixelfox"
 	"plume/internal/ui/engines/backdrop"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/icons"
@@ -357,6 +358,14 @@ func (a *ExternalUIAdapter) CurrentHomeBackdrop() *backdrop.Scene {
 	}
 	a.ensureNativeSlotsMounted(a.slotsByKind(pluginapi.UISlotHomeBackdrop, ""), pluginapi.UISlotHomeBackdrop)
 	return a.homeBackdrop.Compile(a.cfg.Surfaces.HomeBackdrop())
+}
+
+// CurrentMascotHat 返回当前首页背景给吉祥物戴的小帽，没有时为空。
+func (a *ExternalUIAdapter) CurrentMascotHat() *pixelfox.Hat {
+	if a.CurrentHomeBackdrop() == nil {
+		return nil
+	}
+	return a.homeBackdrop.CompileHat(a.cfg.Surfaces.HomeBackdrop())
 }
 
 // BuildNativeSlot 按原生轻槽位类型零 WebView 渲染已投影全局快照；无活跃快照时零输出返回 false。

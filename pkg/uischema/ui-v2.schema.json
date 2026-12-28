@@ -132,9 +132,10 @@
       "additionalProperties": false,
       "required": ["inks", "sprites", "layers"],
       "properties": {
-        "inks": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"$ref": "#/$defs/backdropInk"}},
-        "sprites": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"$ref": "#/$defs/backdropSprite"}},
-        "layers": {"type": "array", "minItems": 1, "maxItems": 6, "items": {"$ref": "#/$defs/backdropLayer"}}
+        "inks": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"$ref": "#/$defs/backdropInk"}},
+        "sprites": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"$ref": "#/$defs/backdropSprite"}},
+        "layers": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"$ref": "#/$defs/backdropLayer"}},
+        "mascotHat": {"$ref": "#/$defs/id"}
       }
     },
     "backdropInk": {
@@ -144,7 +145,8 @@
       "properties": {
         "key": {"$ref": "#/$defs/backdropInkKey"},
         "light": {"$ref": "#/$defs/hexColor"},
-        "dark": {"$ref": "#/$defs/hexColor"}
+        "dark": {"$ref": "#/$defs/hexColor"},
+        "twinkle": {"type": "boolean"}
       }
     },
     "backdropSprite": {
@@ -154,9 +156,10 @@
       "properties": {
         "id": {"$ref": "#/$defs/id"},
         "rows": {
-          "type": "array", "minItems": 1, "maxItems": 24,
-          "items": {"type": "string", "pattern": "^[A-Za-z0-9.]{1,24}$"}
-        }
+          "type": "array", "minItems": 1, "maxItems": 96,
+          "items": {"type": "string", "pattern": "^[A-Za-z0-9.]{1,96}$"}
+        },
+        "glow": {"$ref": "#/$defs/backdropInkKey"}
       }
     },
     "backdropLayer": {
@@ -165,14 +168,16 @@
       "required": ["motion", "sprites"],
       "properties": {
         "motion": {"enum": ["fall", "rise", "burst", "still"]},
-        "sprites": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"$ref": "#/$defs/id"}},
-        "count": {"type": "integer", "minimum": 1, "maximum": 60},
+        "sprites": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"$ref": "#/$defs/id"}},
+        "count": {"type": "integer", "minimum": 1, "maximum": 120},
         "minSpeed": {"type": "integer", "minimum": 1, "maximum": 120},
         "maxSpeed": {"type": "integer", "minimum": 1, "maximum": 120},
         "sway": {"type": "integer", "minimum": 0, "maximum": 24},
         "minGapMs": {"type": "integer", "minimum": 1000, "maximum": 600000},
         "maxGapMs": {"type": "integer", "minimum": 1000, "maximum": 600000},
-        "anchors": {"type": "array", "minItems": 1, "maxItems": 60, "items": {"$ref": "#/$defs/backdropAnchor"}},
+        "place": {"enum": ["top", "ledge"]},
+        "anchors": {"type": "array", "minItems": 1, "maxItems": 120, "items": {"$ref": "#/$defs/backdropAnchor"}},
+        "repeat": {"type": "boolean"},
         "settleInk": {"$ref": "#/$defs/backdropInkKey"}
       },
       "allOf": [
@@ -188,19 +193,33 @@
         },
         {
           "if": {"properties": {"motion": {"const": "still"}}},
-          "then": {"required": ["anchors"], "not": {"required": ["count"]}},
-          "else": {"not": {"required": ["anchors"]}}
+          "then": {"required": ["place"], "not": {"required": ["count"]}},
+          "else": {"not": {"anyOf": [{"required": ["place"]}, {"required": ["anchors"]}, {"required": ["repeat"]}]}}
+        },
+        {
+          "if": {"required": ["repeat"], "properties": {"repeat": {"const": true}}},
+          "then": {
+            "properties": {"place": {"const": "top"}, "sprites": {"maxItems": 1}, "sway": {"const": 0}},
+            "not": {"required": ["anchors"]}
+          },
+          "else": {
+            "if": {"properties": {"motion": {"const": "still"}}},
+            "then": {"required": ["anchors"]}
+          }
         }
       ]
     },
     "backdropAnchor": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["x", "y"],
+      "required": ["from", "x"],
       "properties": {
-        "x": {"type": "integer", "minimum": -100, "maximum": 100},
-        "y": {"type": "integer", "minimum": 0, "maximum": 100}
-      }
+        "from": {"enum": ["left", "center", "right"]},
+        "x": {"type": "integer", "minimum": -600, "maximum": 600},
+        "y": {"type": "integer", "minimum": 0, "maximum": 160}
+      },
+      "if": {"properties": {"from": {"enum": ["left", "right"]}}},
+      "then": {"properties": {"x": {"minimum": 0}}}
     },
     "startPaneItem": {
       "type": "object",

@@ -330,7 +330,7 @@ func (c *Controller) NeedsContinuousFrame() bool {
 	if c.introHold || c.reducedMotion {
 		return false
 	}
-	if c.act != nil || c.returning || c.hBlendActive || c.pendingGreetDelay > 0 || len(c.parts) > 0 || c.pet > 0 || c.hdAt > 0 {
+	if c.act != nil || c.returning || c.hBlendActive || c.pendingGreetDelay > 0 || len(c.parts) > 0 || c.pet > 0 || c.hdAt > 0 || c.hatFall > 0 {
 		return true
 	}
 	if math.Abs(c.dip.x) > 0.05 || math.Abs(c.dip.v) > 0.5 {
@@ -438,6 +438,10 @@ func (c *Controller) VisualSignature() uint64 {
 	mix(uint64(p.Tail + 16))
 	mix(uint64(int64(math.Round(p.TX * 10))))
 	mix(uint64(p.Rot + 16))
+	if c.grid.hat != nil {
+		mix(uint64(c.grid.hatLift + 11))
+		mix(uint64(len(c.grid.hat.Cells)))
+	}
 	mix(uint64(int64(math.Round(c.foxX * 4))))
 	mix(uint64(int64(math.Round(c.foxY * 4))))
 	mix(uint64(int64(math.Round(c.foxH * 4))))

@@ -62,20 +62,21 @@ func (s *service) run(ctx context.Context, host *pluginsdk.Host) {
 func (s *service) publish(ctx context.Context, host *pluginsdk.Host) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	today := seasonOn(s.now())
+	now := s.now()
+	today := seasonOn(now)
 	if s.published && today == s.shown {
 		return nil
 	}
 	s.revision++
-	if err := host.PublishDocument(ctx, s.revision, documentFor(today)); err != nil {
+	if err := host.PublishDocument(ctx, s.revision, documentFor(today, now)); err != nil {
 		return err
 	}
 	s.published, s.shown = true, today
 	return nil
 }
 
-func documentFor(s season) uischema.Document {
-	spec := backdropFor(s)
+func documentFor(s season, now time.Time) uischema.Document {
+	spec := backdropFor(s, now)
 	return uischema.Document{
 		SchemaVersion: uischema.SchemaVersion,
 		Slot:          uischema.SlotHomeBackdrop,

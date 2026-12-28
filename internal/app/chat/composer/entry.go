@@ -24,6 +24,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/mascot/pixelfox"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -38,6 +39,8 @@ type ChromeHost struct {
 	EffectivePermissionLabelFor func(m locales.Messages, cwd string) string
 	OpenCommandsSettings        func()
 	SelectSettingsProvider      func(id string)
+	// MascotHat 响应式返回插件给首页狐狸戴的小帽，没有时为空。
+	MascotHat func() *pixelfox.Hat
 }
 
 // MediaHost 封装输入框附件、剪贴板图文复制与贴图、引文移除与补全数据源回调。

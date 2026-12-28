@@ -109,7 +109,7 @@ func RenderPoseRGBA(pose Pose, cellSize, scale float64, dark bool, bg color.RGBA
 	g.Compose(pose)
 	ox := float64(imgW) / (2.0 * scale)
 	oy := float64(imgH-z*4) / scale
-	drawGrid(rgbaRectFiller(img), g, ox, oy, 0, cellSize, scale)
+	drawGrid(rgbaRectFiller(img), g, ox, oy, 0, cellSize, scale, dark)
 	return img
 }
 
@@ -145,7 +145,7 @@ func renderScene(fill rectFiller, c *Controller, seatScreenX, seatScreenY, cell,
 	}
 
 	foxScreenX, foxScreenY := mapPoint(fx, fy)
-	drawGrid(fill, c.Grid(), foxScreenX, foxScreenY, fh*ratio, cell, scale)
+	drawGrid(fill, c.Grid(), foxScreenX, foxScreenY, fh*ratio, cell, scale, dark)
 
 	if bf := c.Butterfly(); bf.Active {
 		bx, by := mapPoint(bf.X, bf.Y)
@@ -153,7 +153,7 @@ func renderScene(fill rectFiller, c *Controller, seatScreenX, seatScreenY, cell,
 	}
 }
 
-func drawGrid(fill rectFiller, g *Grid, x, y, h, cell, scale float64) {
+func drawGrid(fill rectFiller, g *Grid, x, y, h, cell, scale float64, dark bool) {
 	z := cellPhysPx(cell, scale)
 	gx := jsRound(x * scale)
 	g0 := jsRound(y * scale)
@@ -174,6 +174,9 @@ func drawGrid(fill rectFiller, g *Grid, x, y, h, cell, scale float64) {
 				run++
 			}
 			c, ok := paletteRGBA[v]
+			if v >= hatInkBase {
+				c, ok = g.hat.color(v, dark)
+			}
 			if ok {
 				fill(gx+(col-GridCenterX)*z, py, run*z, z, c)
 			}

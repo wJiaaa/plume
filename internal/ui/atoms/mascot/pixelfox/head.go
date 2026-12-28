@@ -70,6 +70,7 @@ func (g *Grid) drawHead(s Pose, baseX, baseY int) {
 	face := headCanvas{buf: newOrderedCellMap(512), pose: s, shift: sh}
 	face.paintSkull()
 	face.paintEars()
+	face.paintHat(g.hat, g.hatLift)
 	if s.Face {
 		face.paintMuzzle()
 		if !s.NoBlush {
@@ -85,7 +86,7 @@ func (g *Grid) drawHead(s Pose, baseX, baseY int) {
 		}
 		ch := e.ch
 		// 歪头错切后重新描边：四周有空格的格子就是新轮廓。
-		if s.Tilt != 0 && ch != 'E' && dst.neighbors(e.x, e.y) < 4 {
+		if s.Tilt != 0 && ch != 'E' && ch < hatInkBase && dst.neighbors(e.x, e.y) < 4 {
 			ch = 'K'
 		}
 		g.set(baseX+e.x, baseY+e.y, ch)

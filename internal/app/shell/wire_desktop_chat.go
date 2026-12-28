@@ -38,6 +38,7 @@ import (
 	"plume/internal/core/workspace/approval"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/mascot/pixelfox"
 	"plume/internal/ui/engines/backdrop"
 )
 
@@ -233,6 +234,7 @@ func (a *app) buildComposerHost(
 			},
 			OpenCommandsSettings:   bind0H(s, &a.settings.dialog, setdialog.OpenCommandsSettings),
 			SelectSettingsProvider: bind1(s, setproviders.SelectSettingsProvider),
+			MascotHat:              func() *pixelfox.Hat { return a.extUI.CurrentMascotHat() },
 		},
 		MediaHost: chatcomposer.MediaHost{
 			AddAttachmentsFromDialog: a.sessions.AddAttachmentsFromDialogFor,
