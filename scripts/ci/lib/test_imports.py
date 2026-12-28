@@ -47,7 +47,7 @@ class TestTwoTierImportRules(unittest.TestCase):
             ("plume/internal/app/desktop/overlays", "plume/internal/app/desktop/stage"),
             ("plume/internal/app/shell/sessionctl", "plume/internal/app/shell/turnctl"),
             ("plume/internal/app/shell/pluginui", "plume/internal/app/shell/screenhost"),
-            ("plume/internal/plugin/builtin/ops/image", "plume/internal/plugin/builtin/vcs/worktree"),
+            ("plume/internal/plugin/builtin/ops/image", "plume/internal/plugin/builtin/web/browser"),
         ]
         for src, dst in cases:
             with self.subTest(edge=f"{src} -> {dst}"):
@@ -223,7 +223,6 @@ class TestTwoTierImportRules(unittest.TestCase):
     def test_capext_leaf_subpackages_boundary_and_zero_gui(self):
         webhost = "plume/internal/plugin/runtime/capext/webhost"
         media = "plume/internal/plugin/runtime/capext/media"
-        worktree = "plume/internal/plugin/runtime/capext/worktree"
         subsessions = "plume/internal/plugin/runtime/capext/subsessions"
         capext = "plume/internal/plugin/runtime/capext"
         capimpl = "plume/internal/plugin/runtime/capimpl"
@@ -231,7 +230,6 @@ class TestTwoTierImportRules(unittest.TestCase):
         for pkg, rel in (
             (webhost, "capext/webhost"),
             (media, "capext/media"),
-            (worktree, "capext/worktree"),
             (subsessions, "capext/subsessions"),
         ):
             self.assertTrue(ci.is_zero_gui_package(pkg))
@@ -240,15 +238,12 @@ class TestTwoTierImportRules(unittest.TestCase):
         positive = [
             (capext, webhost),
             (capext, media),
-            (capext, worktree),
             (capext, subsessions),
             ("plume/internal/app/shell/pluginops/web", webhost),
             ("plume/internal/app/shell/pluginops/actions", media),
             ("plume/internal/app/shell/pluginops/capabilities", media),
             ("plume/internal/app/shell/pluginops/web", media),
             ("plume/internal/app/shell/turnhost/sessionops", media),
-            ("plume/internal/app/shell/sessionctl", worktree),
-            ("plume/internal/app/shell/turnhost/sessionops", worktree),
             ("plume/internal/app/shell/pluginops/collab", subsessions),
             (webhost, capimpl),
             (webhost, f"{ci.P}/pluginapi"),
@@ -256,9 +251,6 @@ class TestTwoTierImportRules(unittest.TestCase):
             (media, capimpl),
             (media, f"{ci.P}/pluginapi"),
             (media, "plume/internal/core/llm/images"),
-            (worktree, f"{ci.P}/pluginapi"),
-            (worktree, "plume/internal/core/session"),
-            (worktree, "plume/internal/core/workspace/gitutil/worktree"),
             (subsessions, capimpl),
             (subsessions, f"{ci.P}/pluginapi"),
             (subsessions, "plume/internal/plugin/host/capgate"),
@@ -273,7 +265,6 @@ class TestTwoTierImportRules(unittest.TestCase):
             (webhost, capext),
             (webhost, "plume/internal/plugin/runtime"),
             (webhost, media),
-            (webhost, worktree),
             (webhost, subsessions),
             (webhost, "plume/internal/app/state"),
             (webhost, "plume/internal/app/shell"),
@@ -283,27 +274,15 @@ class TestTwoTierImportRules(unittest.TestCase):
             (media, capext),
             (media, "plume/internal/plugin/runtime"),
             (media, webhost),
-            (media, worktree),
             (media, subsessions),
             (media, "plume/internal/app/state"),
             (media, "github.com/egoist/mygo/ui"),
             ("plume/internal/plugin/runtime", media),
             ("plume/internal/plugin/builtin/ops/image", media),
-            (worktree, capimpl),
-            (worktree, capext),
-            (worktree, "plume/internal/plugin/runtime"),
-            (worktree, webhost),
-            (worktree, media),
-            (worktree, subsessions),
-            (worktree, "plume/internal/app/state"),
-            (worktree, "github.com/egoist/mygo/ui"),
-            ("plume/internal/plugin/runtime", worktree),
-            ("plume/internal/plugin/builtin/vcs/worktree", worktree),
             (subsessions, capext),
             (subsessions, "plume/internal/plugin/runtime"),
             (subsessions, webhost),
             (subsessions, media),
-            (subsessions, worktree),
             (subsessions, "plume/internal/app/state"),
             (subsessions, "github.com/egoist/mygo/ui"),
             ("plume/internal/plugin/runtime", subsessions),
@@ -568,7 +547,6 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             "plume/internal/plugin/builtin/ops/festival",
             "plume/internal/plugin/builtin/ops/image",
             "plume/internal/plugin/builtin/ops/sessioncards",
-            "plume/internal/plugin/builtin/vcs/worktree",
             "plume/internal/plugin/builtin/web/browser",
             "plume/internal/plugin/builtin/web/preview",
         })
@@ -614,7 +592,7 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
         self.assertIn(missing_pkg, errs_ghost[0])
 
         # 反向 2：包存在但未导入 pkg/pluginsdk（过期残留条目）-> FAIL。
-        stale_pkg = "plume/internal/plugin/builtin/vcs/worktree"
+        stale_pkg = "plume/internal/plugin/builtin/web/browser"
         stale_union = {k: set(v) for k, v in base_union.items()}
         stale_union[stale_pkg] = {api}
         errs_stale, failed_stale = ci.check_builtin_contract_plugin_pkgs(base_seen, stale_union)
@@ -1098,7 +1076,7 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/shell", "plume/internal/app/pluginviews/web/preview"),
             ("plume/internal/app/chat/composer", "plume/internal/app/pluginviews/ops/image"),
-            ("plume/internal/app/panel/git", "plume/internal/app/pluginviews/vcs/worktree"),
+            ("plume/internal/app/panel/git", "plume/internal/app/pluginviews/web/browser"),
             ("plume/internal/app/state", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/state/kit", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/pluginviews/ops/image"),
@@ -1112,7 +1090,7 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             ("plume/internal/app/pluginviews/ops/image", "plume/internal/app/state/kit"),
             ("plume/internal/app/pluginviews/ops/image", "plume/internal/app/chat/composer"),
             ("plume/internal/app/pluginviews/ops/image", "plume/internal/app/shell"),
-            ("plume/internal/app/pluginviews/ops/image", "plume/internal/app/pluginviews/vcs/worktree"),
+            ("plume/internal/app/pluginviews/ops/image", "plume/internal/app/pluginviews/web/browser"),
             ("plume/internal/app/pluginviews/ops/image", f"{ci.P}/uischema"),
             ("plume/internal/app/pluginviews/ops/image", f"{ci.P}/pluginsdk"),
             ("plume/internal/app/pluginviews/ops/image", "golang.org/x/text/language"),

@@ -17,6 +17,7 @@ import (
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/plugin/runtime/capext/subsessions"
 	"plume/internal/plugin/runtime/capimpl"
 )
@@ -28,36 +29,6 @@ type stubProjectsSessionOps struct {
 
 func (s *stubProjectsSessionOps) ListProjects(_ context.Context) (any, error) {
 	return s.projects, nil
-}
-
-type noopWorktreeOps struct{}
-
-func (noopWorktreeOps) Status(context.Context, pluginapi.WorktreeStatusRequest) (pluginapi.WorktreeStatusResponse, error) {
-	return pluginapi.WorktreeStatusResponse{}, nil
-}
-func (noopWorktreeOps) List(context.Context, pluginapi.WorktreeListRequest) (pluginapi.WorktreeListResponse, error) {
-	return pluginapi.WorktreeListResponse{}, nil
-}
-func (noopWorktreeOps) GetConfig(context.Context) (pluginapi.WorktreeConfigResponse, error) {
-	return pluginapi.WorktreeConfigResponse{}, nil
-}
-func (noopWorktreeOps) SaveConfig(context.Context, pluginapi.WorktreeSaveConfigRequest) (pluginapi.WorktreeConfigResponse, error) {
-	return pluginapi.WorktreeConfigResponse{}, nil
-}
-func (noopWorktreeOps) SetProjectPick(context.Context, pluginapi.WorktreeSetProjectPickRequest) (pluginapi.WorktreeSetProjectPickResponse, error) {
-	return pluginapi.WorktreeSetProjectPickResponse{}, nil
-}
-func (noopWorktreeOps) Sync(context.Context, pluginapi.WorktreeSyncRequest) (pluginapi.WorktreeSyncResponse, error) {
-	return pluginapi.WorktreeSyncResponse{}, nil
-}
-func (noopWorktreeOps) Merge(context.Context, pluginapi.WorktreeMergeRequest) (pluginapi.WorktreeMergeResponse, error) {
-	return pluginapi.WorktreeMergeResponse{}, nil
-}
-func (noopWorktreeOps) Remove(context.Context, pluginapi.WorktreeRemoveRequest) (pluginapi.WorktreeRemoveResponse, error) {
-	return pluginapi.WorktreeRemoveResponse{}, nil
-}
-func (noopWorktreeOps) Clean(context.Context, pluginapi.WorktreeCleanRequest) (pluginapi.WorktreeCleanResponse, error) {
-	return pluginapi.WorktreeCleanResponse{}, nil
 }
 
 type noopDeliveryTimer struct{}
@@ -122,9 +93,9 @@ func TestSessionReadGetPlanCauseAndProjectFields(t *testing.T) {
 		SessionOps: &stubProjectsSessionOps{
 			projects: []map[string]string{{"id": "proj-alpha", "name": "Plume Core"}},
 		},
-		PeerOps:      peerOps,
-		CauseTracker: causes,
-		WorktreeOps:  noopWorktreeOps{},
+		PeerOps:       peerOps,
+		CauseTracker:  causes,
+		WorktreeCoord: wt.NewCoordinator(t.TempDir()),
 		CommonDirFn: func(_ context.Context, cwd string) (string, error) {
 			if cwd == "/repo/alpha" {
 				return "/repo/alpha/.git", nil

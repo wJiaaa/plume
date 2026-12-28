@@ -21,7 +21,7 @@ func TestSlotKindClassification(t *testing.T) {
 	nativeSlots := []SlotKind{
 		SlotComposerItem, SlotComposerChip, SlotComposerAbove, SlotSessionToolbar,
 		SlotTurnFooter, SlotReplyAction, SlotEnvSection, SlotSessionMark,
-		SlotWelcomeLine, SlotComposerHint, SlotDeleteNote, SlotNativeSettings, SlotGeneralSettings,
+		SlotWelcomeLine, SlotComposerHint, SlotNativeSettings, SlotGeneralSettings,
 		SlotRailMeter, SlotStartPaneItem, SlotSidebarFooter,
 	}
 	for _, s := range nativeSlots {

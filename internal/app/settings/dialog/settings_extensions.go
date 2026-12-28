@@ -15,6 +15,7 @@ import (
 	pluginsview "plume/internal/app/settings/dialog/plugins"
 	searchset "plume/internal/app/settings/dialog/searchindex"
 	usageset "plume/internal/app/settings/dialog/usage"
+	worktreeset "plume/internal/app/settings/dialog/worktree"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
@@ -42,7 +43,7 @@ func (a *view) pluginCatalog(locale string) []stateplugins.PluginOverview {
 }
 
 func (a *view) hasPluginSettings(pluginID string) bool {
-	if pluginID == usageset.PluginID {
+	if pluginID == usageset.PluginID || pluginID == worktreeset.PluginID {
 		return true
 	}
 	if p := a.pluginSlots(); p != nil && p.HasSettings != nil && pluginID != "" {
@@ -56,12 +57,128 @@ func (a *view) buildPluginSettingsBody(pluginID string) bool {
 		usageset.BuildPage(a.usageSettingsState(), a.usageSettingsHost())
 		return true
 	}
+	if pluginID == worktreeset.PluginID {
+		worktreeset.BuildPage(a.worktreeSettingsState(), a.worktreeSettingsHost())
+		return true
+	}
 	p := a.pluginSlots()
 	if p == nil || p.BuildSettings == nil || !a.hasPluginSettings(pluginID) {
 		return false
 	}
 	p.BuildSettings(pluginID)
 	return true
+}
+
+func (a *view) worktreeSettingsState() *worktreeset.State {
+	return a.host.worktreeState()
+}
+
+func (a *view) worktreeSettingsHost() worktreeset.Host {
+	h := worktreeset.Host{
+		BaseCtx: func() context.Context {
+			if a.app.RT != nil && a.app.RT.LifeCtx != nil {
+				return a.app.RT.LifeCtx
+			}
+			return context.Background()
+		},
+		Shown: func() bool {
+			if !a.app.Settings.WatchOpen() {
+				return false
+			}
+			sec := a.app.Settings.WatchSection()
+			if sec == state.SecWorktree {
+				return true
+			}
+			if sec == state.SecPlugins {
+				_ = a.app.Settings.WatchPluginDetailRev()
+				return a.pluginsState().SelectedPluginID == worktreeset.PluginID
+			}
+			return false
+		},
+		WatchWorkspaceRev: a.app.Workspace.WatchWorkspaceRev,
+		ProjectNames: func() map[string]string {
+			out := make(map[string]string, len(a.app.Projects))
+			for _, pr := range a.app.Projects {
+				if pr.ID != "" {
+					out[pr.ID] = pr.Name
+				}
+			}
+			return out
+		},
+		PickRootDir: func(done func(string, error)) {
+			a.pickDirForSettings(cmp.Or(strings.TrimSpace(locales.WtSettingsRootChoose()), "Select Directory"), done)
+		},
+		NotifyToast: func(level, title, body string) {
+			a.app.PushToast(ui.Toast{Title: title, Description: body, Type: level})
+		},
+		RunAsync: func(work func() error, onDone func(error)) {
+			if work == nil {
+				return
+			}
+			// 无活跃 UI 调度器（如无头单测）时同步内联；生产环境经 RT.Spawn 后台执行并经 RT.Dispatch 回流主线程。
+			if a.app.RT == nil || a.app.RT.DispatchFn() == nil {
+				err := work()
+				if onDone != nil {
+					onDone(err)
+				}
+				return
+			}
+			rt := a.app.RT
+			rt.Spawn(func() {
+				err := work()
+				if onDone != nil {
+					rt.Dispatch(func() { onDone(err) })
+				}
+			})
+		},
+	}
+	if a.host != nil {
+		h.Worktree = a.host.Worktree
+		h.ActiveSessionIDs = a.host.ActiveWorktreeSessionIDs
+		h.IsSessionRunning = a.host.IsWorktreeSessionRunning
+		h.RevealRoot = a.host.RevealWorktreeRoot
+		h.OnMutated = a.host.OnWorktreeMutated
+	}
+	return h
+}
+
+func (a *view) pickDirForSettings(title string, done func(string, error)) {
+	if done == nil {
+		return
+	}
+	dlg := a.app.Host.OpenDirDialog
+	if dlg == nil {
+		err := errors.New("directory dialog unavailable")
+		a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+		done("", err)
+		return
+	}
+	open := func() (string, error) {
+		paths, err := dlg(mygo.OpenDialogOptions{Title: title, Directory: true})
+		if err != nil || len(paths) == 0 {
+			return "", err
+		}
+		return strings.TrimSpace(paths[0]), nil
+	}
+	if a.app.RT == nil || a.app.RT.DispatchFn() == nil {
+		picked, err := open()
+		if err != nil {
+			a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+		}
+		done(picked, err)
+		return
+	}
+	rt := a.app.RT
+	app := a.app
+	rt.Spawn(func() {
+		picked, err := open()
+		rt.Dispatch(func() {
+			if err != nil {
+				app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+			}
+			done(picked, err)
+		})
+	})
 }
 
 func (a *view) usageSettingsState() *usageset.State {
@@ -93,7 +210,9 @@ func (a *view) usageSettingsHost() usageset.Host {
 		NotifyToast: func(level, title, body string) {
 			a.app.PushToast(ui.Toast{Title: title, Description: body, Type: level})
 		},
-		PickExportDir: a.pickUsageExportDir,
+		PickExportDir: func(done func(string, error)) {
+			a.pickDirForSettings(cmp.Or(strings.TrimSpace(locales.UsageExportCSV()), "Select Directory"), done)
+		},
 		RunAsync: func(work func() error, onDone func(error)) {
 			if work == nil {
 				return
@@ -121,46 +240,6 @@ func (a *view) usageSettingsHost() usageset.Host {
 	return h
 }
 
-func (a *view) pickUsageExportDir(done func(string, error)) {
-	if done == nil {
-		return
-	}
-	dlg := a.app.Host.OpenDirDialog
-	if dlg == nil {
-		err := errors.New("directory dialog unavailable")
-		a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-		done("", err)
-		return
-	}
-	title := cmp.Or(strings.TrimSpace(locales.UsageExportCSV()), "Select Directory")
-	open := func() (string, error) {
-		paths, err := dlg(mygo.OpenDialogOptions{Title: title, Directory: true})
-		if err != nil || len(paths) == 0 {
-			return "", err
-		}
-		return strings.TrimSpace(paths[0]), nil
-	}
-	if a.app.RT == nil || a.app.RT.DispatchFn() == nil {
-		picked, err := open()
-		if err != nil {
-			a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-		}
-		done(picked, err)
-		return
-	}
-	rt := a.app.RT
-	app := a.app
-	rt.Spawn(func() {
-		picked, err := open()
-		rt.Dispatch(func() {
-			if err != nil {
-				app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-			}
-			done(picked, err)
-		})
-	})
-}
-
 func (a *view) webSearchState() *searchset.WebSearchState {
 	return a.host.webSearchState()
 }
@@ -182,6 +261,9 @@ func (a *view) deactivateExtSettings() {
 	if a.host.usage != nil {
 		a.host.usage.ResetOverlays()
 	}
+	if a.host.worktree != nil {
+		a.host.worktree.ResetOverlays()
+	}
 }
 
 func (a *view) hasExtSettingsChildOverlay() bool {
@@ -198,10 +280,16 @@ func (a *view) hasExtSettingsChildOverlayFor(sec state.SettingsSectionID, blocki
 		return a.memorySettingsState().HasChildOverlay()
 	case state.SecUsage:
 		return !blockingOnly && a.usageSettingsState().HasChildOverlay()
+	case state.SecWorktree:
+		return a.worktreeSettingsState().HasChildOverlay()
 	default:
-		if sec == state.SecPlugins && !blockingOnly {
+		if sec == state.SecPlugins {
 			_ = a.app.Settings.WatchPluginDetailRev()
-			if a.pluginsState().SelectedPluginID == usageset.PluginID && a.usageSettingsState().HasChildOverlay() {
+			sel := a.pluginsState().SelectedPluginID
+			if !blockingOnly && sel == usageset.PluginID && a.usageSettingsState().HasChildOverlay() {
+				return true
+			}
+			if sel == worktreeset.PluginID && a.worktreeSettingsState().HasChildOverlay() {
 				return true
 			}
 		}
@@ -224,8 +312,6 @@ func pluginIDForSettingsSection(sec state.SettingsSectionID) (string, bool) {
 	switch sec {
 	case state.SecAgents:
 		return "plume.subagents", true
-	case state.SecWorktree:
-		return "plume.worktree", true
 	case state.SecBrowser:
 		return "plume.browser", true
 	case state.SecPlugins:
@@ -313,7 +399,7 @@ func (a *view) buildExtOrPluginSettingsSection(sec state.SettingsSectionID) {
 	case state.SecAgents:
 		a.buildPluginDrivenSettingsPage("plume.subagents", locales.SettingsNavAgents, locales.SettingsAgentsIntro, locales.SettingsAgentsPluginDisabled, icons.Bot, true)
 	case state.SecWorktree:
-		a.buildPluginDrivenSettingsPage("plume.worktree", locales.SettingsNavWorktree, locales.SettingsWorktreeIntro, locales.SettingsPluginDisabledGeneric, icons.GitFork, true)
+		a.buildPluginDrivenSettingsPage(worktreeset.PluginID, locales.SettingsNavWorktree, locales.SettingsWorktreeIntro, locales.SettingsPluginDisabledGeneric, icons.GitFork, true)
 	case state.SecBrowser:
 		a.buildPluginDrivenSettingsPage("plume.browser", locales.SettingsNavBrowser, locales.SettingsBrowserIntro, locales.SettingsPluginDisabledGeneric, icons.Compass, true)
 	case state.SecUsage:

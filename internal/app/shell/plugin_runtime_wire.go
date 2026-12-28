@@ -1,4 +1,4 @@
-// plugin_runtime_wire.go 负责 11 个纯契约内置插件的静态登记、UI 管理器装配、
+// plugin_runtime_wire.go 负责 10 个纯契约内置插件的静态登记、UI 管理器装配、
 // 单次提交的能力宿主绑定（capabilities.Bind）以及幂等 LIFO 反注册。
 package shell
 
@@ -38,7 +38,6 @@ import (
 	opsfestival "plume/internal/plugin/builtin/ops/festival"
 	opsimage "plume/internal/plugin/builtin/ops/image"
 	opsessioncards "plume/internal/plugin/builtin/ops/sessioncards"
-	vcsworktree "plume/internal/plugin/builtin/vcs/worktree"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
 	webpreview "plume/internal/plugin/builtin/web/preview"
 	turnengine "plume/internal/plugin/engine"
@@ -47,7 +46,7 @@ import (
 	"plume/internal/ui/engines/pluginsurface"
 )
 
-// RegisterBuiltinContractPlugins 静态登记 11 个内置契约。桌面启动时先核对完整槽位集合，再一次发布。
+// RegisterBuiltinContractPlugins 静态登记 10 个内置契约。桌面启动时先核对完整槽位集合，再一次发布。
 // dataDir 为空时 Bots 不落智能体主目录，只能列出不能新建。
 func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui.Manager, dataDir string) error {
 	var specs []pluginruntime.BuiltinContractSpec
@@ -57,7 +56,6 @@ func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui
 	register(opsessioncards.ContractSpec(pluginapi.Identity{ID: opsessioncards.PluginID, Version: "1.0.0"}))
 	register(opsfestival.ContractSpec(pluginapi.Identity{ID: opsfestival.PluginID, Version: "1.0.0"}))
 	register(collabsessions.ContractSpec(pluginapi.Identity{ID: collabsessions.PluginID, Version: "1.0.0"}))
-	register(vcsworktree.ContractSpec(pluginapi.Identity{ID: vcsworktree.PluginID, Version: vcsworktree.DefaultVersion}))
 	register(collabspawnsession.ContractSpec(pluginapi.Identity{ID: collabspawnsession.PluginID, Version: collabspawnsession.DefaultVersion}))
 	register(collabsidechat.ContractSpec(pluginapi.Identity{ID: collabsidechat.PluginID, Version: collabsidechat.DefaultVersion}))
 	register(collabsubagents.ContractSpec(pluginapi.Identity{ID: collabsubagents.PluginID, Version: collabsubagents.DefaultVersion}))
@@ -72,7 +70,7 @@ func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui
 	return rt.RegisterBuiltinContractPlugin(specs...)
 }
 
-// initPluginUIManager 构造隔离 HTML/原生视图管理器、登记全部 19 项内置原生视图并绑定停用卸载回调。
+// initPluginUIManager 构造隔离 HTML/原生视图管理器、登记全部 17 项内置原生视图并绑定停用卸载回调。
 func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir string) error {
 	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir, Store: a.RT.Data.Store}
 	a.pluginUIMgr = pluginui.NewManager(pluginui.ManagerConfig{
@@ -324,7 +322,6 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 					rt.Dispatch(func() { controller.ApplyPluginSessionWrite(change) })
 				}
 			}
-			deps.WorktreeOps = a.sessions.WorktreeOps(store)
 			a.collab.BindCapextDeps(deps, store)
 			deps.WebHost = a.web
 			deps.Appearance = appearancehost.NewCapextDeps(&a.App, &a.appearanceHost)

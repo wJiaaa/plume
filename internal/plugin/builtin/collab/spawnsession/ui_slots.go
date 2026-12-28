@@ -98,25 +98,8 @@ func (s *spawnService) refreshSessionSurfaces(ctx context.Context, host *plugins
 	if sid == "" || host == nil {
 		return
 	}
-	s.probeSessionWorktree(ctx, host, sid)
 	_ = s.publishComposerAbove(ctx, host, sid)
 	_ = s.publishEnvironmentSection(ctx, host, sid)
-}
-
-func (s *spawnService) probeSessionWorktree(ctx context.Context, host *pluginsdk.Host, sid string) {
-	if host == nil || strings.TrimSpace(sid) == "" {
-		return
-	}
-	resp, err := scopedRun(host, sid).Worktree().Status(ctx, pluginapi.WorktreeStatusRequest{
-		SessionID: sid,
-		Refresh:   false,
-	})
-	if err != nil {
-		return
-	}
-	s.mu.Lock()
-	s.publishedWorktre[sid] = resp
-	s.mu.Unlock()
 }
 
 func (s *spawnService) publishSettings(ctx context.Context, host *pluginsdk.Host) error {
@@ -188,7 +171,6 @@ func (s *spawnService) publishComposerAbove(ctx context.Context, host *pluginsdk
 
 	s.mu.Lock()
 	selfLink, isSpawned := s.links[sid]
-	wtStatus, hasWTStatus := s.publishedWorktre[sid]
 	var children []SpawnLink
 	for _, item := range s.links {
 		if item.OriginSessionID == sid {
@@ -205,13 +187,9 @@ func (s *spawnService) publishComposerAbove(ctx context.Context, host *pluginsdk
 	if len(children) > 0 {
 		payload.Children = children
 	}
-	if hasWTStatus && wtStatus.HasActiveWorktree {
-		wc := wtStatus
-		payload.Worktree = &wc
-	}
 
 	raw := json.RawMessage("{}")
-	if payload.Offer != nil || payload.Link != nil || len(payload.Children) > 0 || payload.Worktree != nil {
+	if payload.Offer != nil || payload.Link != nil || len(payload.Children) > 0 {
 		payload.SessionID = sid
 		encoded, err := json.Marshal(payload)
 		if err != nil {

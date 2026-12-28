@@ -2,6 +2,7 @@
 package dialog
 
 import (
+	"context"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -18,6 +19,7 @@ import (
 	searchset "plume/internal/app/settings/dialog/searchindex"
 	streamview "plume/internal/app/settings/dialog/streaming"
 	usageset "plume/internal/app/settings/dialog/usage"
+	worktreeset "plume/internal/app/settings/dialog/worktree"
 	"plume/internal/app/settings/models"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/settings/storage"
@@ -28,6 +30,7 @@ import (
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
+	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/theme"
@@ -55,18 +58,23 @@ type Host struct {
 	Providers  *setproviders.Host
 	Storage    *storage.Host
 	Plugins    *PluginSlotsHost
+	Worktree   *wt.Coordinator
 
+	ActiveWorktreeSessionIDs      func(ctx context.Context) map[string]bool
 	ChangeLocale                  func(tag string)
 	CurrentChosenLocale           func() string
 	HasBlockingNavModal           func(allowSettings, allowCmdK bool) bool
 	HasPluginModalOpen            func() bool
 	InvalidateAutocompleteCaches  func()
 	IsOpenAtLogin                 func() bool
+	IsWorktreeSessionRunning      func(ctx context.Context, sessionID string) bool
 	MemorySummarizeDisabledReason func() string
 	NotifyPopoutWindows           func()
+	OnWorktreeMutated             func(sessionID string)
 	OpenOnboarding                func()
 	OpenSession                   func(sessionID string)
 	OpenSessionDeleteConfirm      func(s session.Summary)
+	RevealWorktreeRoot            func(sessionID string) error
 	SetDefaultPermission          func(mode agent.PermissionMode)
 	SetSessionArchived            func(id string, archived bool)
 	SetSideChatDefaultModel       func(modelID string) error
@@ -84,6 +92,7 @@ type Host struct {
 	webSearch               *searchset.WebSearchState
 	memory                  *memset.State
 	usage                   *usageset.State
+	worktree                *worktreeset.State
 	pluginsView             *pluginsview.State
 	streaming               *streamview.State
 	motion                  *motionview.State
@@ -156,6 +165,16 @@ func (h *Host) usageState() *usageset.State {
 		h.usage = usageset.NewState()
 	}
 	return h.usage
+}
+
+func (h *Host) worktreeState() *worktreeset.State {
+	if h == nil {
+		return worktreeset.NewState()
+	}
+	if h.worktree == nil {
+		h.worktree = worktreeset.NewState()
+	}
+	return h.worktree
 }
 
 func (h *Host) pluginsState() *pluginsview.State {

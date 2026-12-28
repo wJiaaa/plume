@@ -12,7 +12,6 @@ import (
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/core/workspace/scratch"
-	"plume/internal/plugin/runtime/capext/worktree"
 )
 
 // SessionLinksFromSummaries 将存活会话摘要切片转换为 scratch.LineageDirs 所需的血缘连接列表。
@@ -273,6 +272,48 @@ func hasExistingActiveWorktree(coord *wt.Coordinator, sessionID string) bool {
 	return coord.HasActiveWorktree(sessionID)
 }
 
+// CollectWorktreeSessionSets 从会话存储收集全部现存会话集合与未归档活跃会话集合。
+func CollectWorktreeSessionSets(ctx context.Context, store *session.Store) (existing, active map[string]bool, err error) {
+	existing, active = map[string]bool{}, map[string]bool{}
+	if store == nil {
+		return existing, active, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	list, err := store.List(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, s := range list {
+		if s.ID != "" {
+			existing[s.ID] = true
+			if !s.Archived {
+				active[s.ID] = true
+			}
+		}
+	}
+	return existing, active, nil
+}
+
+// StartupMaintainWorktrees 执行启动期工作树孤儿裁剪（仅现存会话集非空时执行）与自动清理，返回是否发生变更。
+func StartupMaintainWorktrees(ctx context.Context, coord *wt.Coordinator, store *session.Store) (bool, error) {
+	if coord == nil || store == nil {
+		return false, nil
+	}
+	existing, active, err := CollectWorktreeSessionSets(ctx, store)
+	if err != nil {
+		return false, err
+	}
+	pruned := 0
+	var pruneErr error
+	if len(existing) > 0 {
+		pruned, pruneErr = coord.PruneOrphans(ctx, existing)
+	}
+	cleanRes, cleanErr := coord.AutoClean(ctx, active, false)
+	return pruned > 0 || len(cleanRes.CleanedSessionIDs) > 0, errors.Join(pruneErr, cleanErr)
+}
+
 // AutoCleanArchivedWorktrees 基于会话库查询当前活跃会话集合后执行闲置干净工作树自动清理；
 // 会话库缺失或查询失败时立即中止并返回错误，严禁用空活跃集误清仍在使用的工作树。
 func AutoCleanArchivedWorktrees(ctx context.Context, coord *wt.Coordinator, store *session.Store) (wt.CleanResult, error) {
@@ -285,7 +326,7 @@ func AutoCleanArchivedWorktrees(ctx context.Context, coord *wt.Coordinator, stor
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	_, activeIDs, err := worktree.CollectWorktreeSessionSets(ctx, store)
+	_, activeIDs, err := CollectWorktreeSessionSets(ctx, store)
 	if err != nil {
 		return wt.CleanResult{}, err
 	}

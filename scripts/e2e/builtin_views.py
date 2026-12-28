@@ -1945,7 +1945,7 @@ def run_views_suite(
             }
         )
 
-    # --- V01: vcs/worktree composer_chip ---
+    # --- V01: native worktree chip (sidebar/projects) ---
     def v01_pos() -> dict[str, Any]:
         # 遵循 c9e681b7 极简主窗设计（worktree_topbar_visual_test.go:95-97 明确禁止主窗输入框挂载工作区顶条）：
         # 1) 在真实主窗通过 env-toggle 核验活跃工作树 env-git-branch（plume/session-e2e00001）与侧栏工作树会话行；
@@ -2044,7 +2044,7 @@ def run_views_suite(
 
     record_view("V01", "active worktree env-card & BuildChip visual parity", v01_pos, "peer session isolation & env card close", v01_neg)
 
-    # --- V02: vcs/worktree native_settings ---
+    # --- V02: native worktree settings (settings/dialog/worktree) ---
     def v02_pos() -> dict[str, Any]:
         ui_h.open_settings_section(("工作树", "Worktrees", "Worktree"), nav_key="snav-worktree")
         ctrl = ui_h.wait_for(

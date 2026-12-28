@@ -88,23 +88,6 @@ func TestComposerAboveEnvSectionSettingsAndLocaleSync(t *testing.T) {
 			})
 			return pluginapi.CapabilityResult{Data: raw}, nil
 		}),
-		plugintest.WithCapabilityHandler(pluginapi.CapWorktree, func(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
-			var in pluginapi.WorktreeStatusRequest
-			_ = json.Unmarshal(req.Payload, &in)
-			if in.SessionID == "sess-wt-child" {
-				raw, _ := json.Marshal(pluginapi.WorktreeStatusResponse{
-					SessionID:         "sess-wt-child",
-					HasActiveWorktree: true,
-					Branch:            "plume/ui-polish",
-					Exists:            true,
-					Dirty:             true,
-					Uncommitted:       []string{"ui.go"},
-				})
-				return pluginapi.CapabilityResult{Data: raw}, nil
-			}
-			raw, _ := json.Marshal(pluginapi.WorktreeStatusResponse{SessionID: in.SessionID})
-			return pluginapi.CapabilityResult{Data: raw}, nil
-		}),
 	)
 
 	// 1. 通过 user_asked 派生一个带独立工作树的关联会话。
@@ -119,7 +102,7 @@ func TestComposerAboveEnvSectionSettingsAndLocaleSync(t *testing.T) {
 		t.Fatalf("spawn failed: res=%+v err=%v", out.Result, err)
 	}
 
-	// 2. 在派生会话挂载 composer_above：发出 composer.updated 携带 link + worktree 与匹配 MountSeq，不再发旧文档。
+	// 2. 在派生会话挂载 composer_above：发出 composer.updated 携带 link 与匹配 MountSeq，不再发旧文档。
 	childCompSurf := "ext:plume.spawn-session:spawn-composer-above:pane-1:sess-wt-child"
 	if err := h.MountUI(pluginapi.UIMountRequest{
 		SurfaceID: childCompSurf,
@@ -130,13 +113,13 @@ func TestComposerAboveEnvSectionSettingsAndLocaleSync(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("MountUI child composer_above failed: %v", err)
 	}
-	pub, payload := waitForComposerEvent(t, h, childCompSurf, "child link+worktree state", func(_ pluginapi.UIPublishBody, p composerStatePayload) bool {
-		return p.Link != nil && p.Worktree != nil
+	pub, payload := waitForComposerEvent(t, h, childCompSurf, "child link state", func(_ pluginapi.UIPublishBody, p composerStatePayload) bool {
+		return p.Link != nil
 	})
 	if pub.MountSeq != 3 || len(pub.Document) != 0 {
 		t.Fatalf("composer_above must emit event with MountSeq=3 and no Document, got %+v", pub)
 	}
-	if payload.Link.OriginSessionID != "sess-src" || payload.Worktree.Branch != "plume/ui-polish" || !payload.Worktree.Dirty {
+	if payload.Link.OriginSessionID != "sess-src" {
 		t.Fatalf("unexpected child composer.updated payload: %+v", payload)
 	}
 
@@ -325,7 +308,7 @@ func TestComposerAboveEnvSectionSettingsAndLocaleSync(t *testing.T) {
 		t.Fatalf("EmitHook session.deleted failed: %v", err)
 	}
 	waitForComposerEvent(t, h, childCompSurf, "empty composer.updated on session delete", func(p pluginapi.UIPublishBody, st composerStatePayload) bool {
-		return bytes.Equal(bytes.TrimSpace(p.Payload), []byte("{}")) && st.Offer == nil && st.Link == nil && st.Worktree == nil
+		return bytes.Equal(bytes.TrimSpace(p.Payload), []byte("{}")) && st.Offer == nil && st.Link == nil
 	})
 }
 

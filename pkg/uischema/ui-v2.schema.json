@@ -103,7 +103,7 @@
       "enum": [
         "composer_item", "composer_chip", "composer_above", "session_toolbar",
         "turn_footer", "reply_action", "environment_section", "session_mark",
-        "welcome_line", "composer_hint", "delete_note", "native_settings", "general_settings",
+        "welcome_line", "composer_hint", "native_settings", "general_settings",
         "rail_meter", "start_pane_item", "sidebar_footer_item", "home_backdrop"
       ]
     },

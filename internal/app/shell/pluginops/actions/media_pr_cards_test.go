@@ -24,7 +24,6 @@ import (
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
-	vcsworktree "plume/internal/plugin/builtin/vcs/worktree"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/engines/pluginsurface"
 )
@@ -304,7 +303,8 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 	pluginRT := pluginruntime.NewWithOptions(dataDir, rt.Dispatch, func(string) bool { return true })
 	t.Cleanup(func() { _ = pluginRT.Close(context.Background()) })
 
-	for _, id := range []string{"plume.ops", "plume.subagents", vcsworktree.PluginID} {
+	const extraPluginID = "plume.extra-notif"
+	for _, id := range []string{"plume.ops", "plume.subagents", extraPluginID} {
 		m := pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              id,
@@ -345,14 +345,13 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 		StartedAt:       time.Now().Add(-3 * time.Second).UnixMilli(),
 	})
 
-	hasCoord := true
 	railPages := extUI.RailPages(locales.Messages{})
 	if len(railPages) != 1 || railPages[0].ID != "ext:plume.ops:ops" {
 		t.Fatalf("期望 extUI 注册真实独立页槽位，实际=%+v", railPages)
 	}
 	opsPageID := railPages[0].ID
 	verbatimTitle := "prod-box: " + strings.Repeat("a", 60)
-	if _, err := pluginRT.Notifications().UpsertNotification(vcsworktree.PluginID, pluginapi.NotificationSpec{
+	if _, err := pluginRT.Notifications().UpsertNotification(extraPluginID, pluginapi.NotificationSpec{
 		ID:       "sched-1",
 		Title:    "Nightly",
 		Tone:     pluginapi.NotificationToneDanger,
@@ -372,12 +371,11 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 		AutoReadOnPage: true,
 	}}, false)
 	h := New(Deps{
-		App:                    app,
-		RT:                     rt,
-		PluginRT:               func() *pluginruntime.Runtime { return pluginRT },
-		PluginUIMgr:            func() *pluginui.Manager { return mgr },
-		ExtUI:                  func() *pluginui.ExternalUIAdapter { return extUI },
-		HasWorktreeCoordinator: func() bool { return hasCoord },
+		App:         app,
+		RT:          rt,
+		PluginRT:    func() *pluginruntime.Runtime { return pluginRT },
+		PluginUIMgr: func() *pluginui.Manager { return mgr },
+		ExtUI:       func() *pluginui.ExternalUIAdapter { return extUI },
 	})
 	defer h.Close()
 
@@ -397,7 +395,7 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 
 	// 2. NotificationItems 聚合通用通知与审批通知：按优先级排序、普通对话页 Unread==true、点击跳转独立页，切到目标页后 Unread==false。
 	notifs := h.NotificationItems(locales.Messages{})
-	if len(notifs) != 2 || notifs[0].ID != "plume.ops:ops-apr-1" || notifs[1].ID != "plume.worktree:sched-1" {
+	if len(notifs) != 2 || notifs[0].ID != "plume.ops:ops-apr-1" || notifs[1].ID != extraPluginID+":sched-1" {
 		t.Fatalf("NotificationItems 结果异常: %+v", notifs)
 	}
 	if !notifs[0].Unread || notifs[0].Title != verbatimTitle || notifs[0].SessionID != "sess-1" || notifs[0].Priority != 1 {
@@ -455,11 +453,8 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 	if _, err := InspectLocalPluginDir(t.TempDir()); err == nil {
 		t.Fatal("空目录 InspectLocalPluginDir 应返回错误")
 	}
-	// 5. OnPluginUninstalled 与 PrepareDeleteWarning 空态安全返回。
+	// 5. OnPluginUninstalled 与启停收尾。
 	h.OnPluginUninstalled("plume.ops")
-	if _, hasImm, probeRPC := h.PrepareDeleteWarning("sess-1"); hasImm || (probeRPC != nil && func() bool { _, ok := probeRPC(); return ok }()) {
-		t.Fatal("无删除说明时 PrepareDeleteWarning 应返回 false")
-	}
 	if err := h.SetPluginEnabled("plume.ops", false); err != nil {
 		t.Fatalf("SetPluginEnabled(false) 失败: %v", err)
 	}
@@ -470,7 +465,7 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 	pluginRT.Notifications().ReplacePluginNotifications("plume.ops", []pluginapi.NotificationSpec{{
 		ID: "ops-after-disable", Title: "hidden", Unread: true, Priority: 1,
 	}}, false)
-	if afterDisable := h.NotificationItems(locales.Messages{}); len(afterDisable) != 1 || afterDisable[0].ID != "plume.worktree:sched-1" {
+	if afterDisable := h.NotificationItems(locales.Messages{}); len(afterDisable) != 1 || afterDisable[0].ID != extraPluginID+":sched-1" {
 		t.Fatalf("plume.ops 停用后应隐藏审批通知，实际=%+v", afterDisable)
 	}
 	if err := h.RefreshPlugins(context.Background()); err != nil {

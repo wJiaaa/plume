@@ -89,12 +89,11 @@ type spawnService struct {
 	forkCoarseStatus   map[string]string // 纯分叉子会话最近粗粒度实时态（waiting/running/idle）
 	envPublished       map[string]bool   // 已发布过环境区的会话，供新发现分叉子会话反向刷新
 
-	mountedCards     map[string]mountedCard
-	mountedComposer  map[string]mountedComposerSurface
-	mountedEnv       map[string]bool
-	slotBindings     map[string]map[string]string // surfaceID -> actionID -> targetSessionID
-	publishedWorktre map[string]pluginapi.WorktreeStatusResponse
-	revs             map[string]uint64
+	mountedCards    map[string]mountedCard
+	mountedComposer map[string]mountedComposerSurface
+	mountedEnv      map[string]bool
+	slotBindings    map[string]map[string]string // surfaceID -> actionID -> targetSessionID
+	revs            map[string]uint64
 }
 
 // NewServer 构造发行身份参数化的 plume.spawn-session 纯契约插件服务端与对应 v2 清单。
@@ -148,7 +147,6 @@ func newSpawnService(normID pluginapi.Identity, locale string) *spawnService {
 		mountedComposer:    make(map[string]mountedComposerSurface),
 		mountedEnv:         make(map[string]bool),
 		slotBindings:       make(map[string]map[string]string),
-		publishedWorktre:   make(map[string]pluginapi.WorktreeStatusResponse),
 		revs:               make(map[string]uint64),
 	}
 }

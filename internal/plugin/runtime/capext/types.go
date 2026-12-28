@@ -17,7 +17,6 @@ import (
 	"plume/internal/plugin/runtime/capext/media"
 	"plume/internal/plugin/runtime/capext/subsessions"
 	"plume/internal/plugin/runtime/capext/webhost"
-	"plume/internal/plugin/runtime/capext/worktree"
 	"plume/internal/plugin/runtime/capimpl"
 	"plume/internal/plugin/runtime/extproviders"
 )
@@ -202,7 +201,6 @@ type Deps struct {
 	TrashFn                 func(ctx context.Context, path string) error
 	RegisterInstanceCleanup func(pluginID string, instanceGen uint64, key string, cleanup func()) bool
 	DataDir                 string
-	WorktreeOps             worktree.WorktreeOps
 	WorktreeCoord           *wt.Coordinator
 	StopSessionSync         func(ctx context.Context, sessionID, expectedTurnID string) (stopped bool, err error)
 	AlarmOps                AlarmOps
@@ -227,7 +225,6 @@ func RegisterAll(r *capimpl.Router, deps Deps) {
 	registerModelMediaExtHandlers(r, deps)
 	registerProviderDefaultModelHandler(r, deps)
 	registerDesktopHandlers(r, deps)
-	registerWorktreeCollabHandlers(r, deps)
 	webhost.Register(r, webhost.Deps{
 		Host:                    deps.WebHost,
 		RegisterInstanceCleanup: deps.RegisterInstanceCleanup,

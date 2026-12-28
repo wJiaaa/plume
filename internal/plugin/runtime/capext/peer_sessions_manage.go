@@ -143,7 +143,7 @@ func (h *peerSessionHandler) hasIsolatedWorktreeFromOrigin(ctx context.Context, 
 	return true
 }
 
-func (h *peerSessionHandler) lookupManagedWorktree(ctx context.Context, sessionID string) (root, cwd string, active bool) {
+func (h *peerSessionHandler) lookupManagedWorktree(_ context.Context, sessionID string) (root, cwd string, active bool) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return "", "", false
@@ -154,14 +154,6 @@ func (h *peerSessionHandler) lookupManagedWorktree(ctx context.Context, sessionI
 			c := strings.TrimSpace(snap.Record.CWD)
 			if r != "" && !snap.Record.Detached && strings.TrimSpace(snap.Record.Error) == "" {
 				return r, c, true
-			}
-		}
-	}
-	if h.deps.WorktreeOps != nil {
-		if st, err := h.deps.WorktreeOps.Status(ctx, pluginapi.WorktreeStatusRequest{SessionID: sid}); err == nil && st.HasActiveWorktree {
-			r := strings.TrimSpace(st.Root)
-			if r != "" {
-				return r, strings.TrimSpace(st.CWD), true
 			}
 		}
 	}

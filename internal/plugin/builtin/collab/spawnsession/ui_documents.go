@@ -8,16 +8,14 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 )
 
 type composerStatePayload struct {
-	SessionID string                            `json:"sessionId,omitempty"`
-	Offer     *offerCardPayload                 `json:"offer,omitempty"`
-	Link      *SpawnLink                        `json:"link,omitempty"`
-	Children  []SpawnLink                       `json:"children,omitempty"`
-	Worktree  *pluginapi.WorktreeStatusResponse `json:"worktree,omitempty"`
+	SessionID string            `json:"sessionId,omitempty"`
+	Offer     *offerCardPayload `json:"offer,omitempty"`
+	Link      *SpawnLink        `json:"link,omitempty"`
+	Children  []SpawnLink       `json:"children,omitempty"`
 }
 
 func buildSettingsDocument(locale string, offersEnabled bool, dismissedCount, activeLinks int) uischema.Document {

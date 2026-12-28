@@ -101,7 +101,7 @@ func TestDecodeDocumentAllNativeSlotsAndNodes(t *testing.T) {
 	nativeSlots := []SlotKind{
 		SlotComposerItem, SlotComposerChip, SlotComposerAbove, SlotSessionToolbar,
 		SlotTurnFooter, SlotReplyAction, SlotEnvSection, SlotSessionMark,
-		SlotWelcomeLine, SlotComposerHint, SlotDeleteNote,
+		SlotWelcomeLine, SlotComposerHint,
 	}
 	for _, slot := range nativeSlots {
 		d := Document{

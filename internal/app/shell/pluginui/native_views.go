@@ -187,7 +187,7 @@ func (m *Manager) HasNativeViewKey(key NativeViewKey) bool {
 // ValidateBuiltinViewBindings 在完成全部内置清单注册后执行双向绑定一致性核验：
 //   - 正向：每条已登记 NativeViewKey 在 Origin == "builtin" 目录中均存在唯一匹配槽位且槽位类型一致；
 //   - 反向：目录中 Origin == "builtin" 且需原生视图承载的非声明式槽位均已登记，且不存在重复键、HTML 资产残留或多生产者冲突；
-//   - 保留的声明式轻槽位（native_settings/composer_above/environment_section/session_mark/delete_note 等）正常放行，不误报。
+//   - 保留的声明式轻槽位（native_settings/composer_above/environment_section/session_mark 等）正常放行，不误报。
 func (m *Manager) ValidateBuiltinViewBindings(catalog []ExternalSlotEntry) error {
 	if m == nil || m.st == nil {
 		return ErrManagerClosed

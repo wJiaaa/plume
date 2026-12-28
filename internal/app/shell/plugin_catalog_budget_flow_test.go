@@ -310,8 +310,8 @@ func TestPluginsAll15PlusExternal120FPSFrameBudget(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("注册第 16 个基准扩展插件失败: %v", err)
 	}
-	h.applyUntil("全部 15 内置 + 1 扩展插件就绪", func() bool {
-		return len(pluginRT.CatalogSnapshot()) == len(plan13BuiltinContractPluginIDs)+1 &&
+	h.applyUntil("全部内置模块/契约插件 + 1 扩展插件就绪", func() bool {
+		return len(h.app.actions.PluginCatalog(locales.In("zh-Hans"))) == len(plan13BuiltinContractPluginIDs)+1 &&
 			h.app.actions.IsPluginEnabled(extID) &&
 			h.app.extUI.HasRailPage("ext:"+extID+":board") &&
 			h.app.extUI.HasPanelKind("ext:"+extID+":inspector") &&

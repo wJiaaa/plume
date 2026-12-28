@@ -82,9 +82,6 @@ type Deps struct {
 	// 网页事件转发回调（由组合根绑定 pluginops/web）。
 	HandleWebPublishEvent func(pluginID string, instanceGen uint64, body pluginapi.UIPublishBody, nativeMatched bool)
 
-	// 工作树协调器状态查询（由组合根绑定 worktreeCoord）。
-	HasWorktreeCoordinator func() bool
-
 	// 直连本体的原生内置模块清单（接入「设置 › 插件 › 内置」统一展示与热启停，不经外部插件协议）。
 	NativeBuiltins []NativeBuiltinSpec
 }

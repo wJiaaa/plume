@@ -44,92 +44,161 @@ type workspaceBarSnap struct {
 	locale          string
 }
 
+type wtChipMountKey struct {
+	paneID     string
+	windowID   string
+	sid        string
+	wtPluginOn bool
+}
+
+func (a *view) resolveBarPane(cp *state.ChatPane) (*state.ChatPane, string, string, string) {
+	pane := cp
+	if pane == nil {
+		pane = a.app.ActivePane()
+	}
+	sid, paneID, winID := a.app.CurrentID, "", ""
+	if pane != nil {
+		sid, paneID = pane.SessionID, pane.ID
+	}
+	if win := a.app.WindowForPane(pane); win != nil {
+		winID = win.WindowID
+	}
+	return pane, sid, paneID, winID
+}
+
+func (a *view) readWorkspaceBarSnap(cp *state.ChatPane, locale string) workspaceBarSnap {
+	sb := a.app.SidebarSignals()
+	_ = sb.WatchProjects()
+	_ = sb.WatchSessions()
+	_ = a.app.Workspace.WatchWorkspaceRev()
+	_ = a.app.WatchStageNav()
+	_ = a.app.PluginsSignals().WatchCatalog()
+	_, sid, paneID, winID := a.resolveBarPane(cp)
+	curProj := a.app.ProjectForSession(sid)
+	cwd := a.app.SessionCWD(sid)
+	_ = a.app.GitStatusRevFor(cwd)
+	gitSt := a.gitStatusForCWD(cwd)
+	snap := workspaceBarSnap{
+		paneID:          paneID,
+		windowID:        winID,
+		sid:             sid,
+		cwd:             cwd,
+		branchSwitching: a.app.WatchBranchSwitching(),
+		wtPluginOn:      a.isWorktreePluginEnabled(),
+		fontSize:        a.app.Prefs.FontSizeValue(),
+		locale:          locale,
+	}
+	if curProj != nil {
+		snap.projID, snap.projName = curProj.ID, curProj.Name
+		if sid == "" {
+			snap.wtPickOn = a.worktreePickForProject(curProj.ID)
+		}
+	}
+	if gitSt != nil {
+		snap.hasGit, snap.isRepo = true, gitSt.IsRepo
+		snap.branch, snap.upstream = gitSt.Branch, gitSt.Upstream
+		snap.ahead, snap.behind, snap.errReason = gitSt.Ahead, gitSt.Behind, gitSt.ErrReason
+		snap.changeCount, snap.added, snap.removed = len(gitSt.Changes), gitSt.Added, gitSt.Removed
+		snap.wtHideBranch = a.shouldHideBranchChipForWorktree(sid, gitSt)
+	}
+	return snap
+}
+
+func (a *view) readWorktreeChipMountKey(cp *state.ChatPane) wtChipMountKey {
+	_ = a.app.SidebarSignals().WatchSessions()
+	_ = a.app.WatchStageNav()
+	_ = a.app.PluginsSignals().WatchCatalog()
+	_, sid, paneID, winID := a.resolveBarPane(cp)
+	return wtChipMountKey{
+		paneID:     paneID,
+		windowID:   winID,
+		sid:        sid,
+		wtPluginOn: a.isWorktreePluginEnabled(),
+	}
+}
+
+func (a *view) renderWorkspaceBarLeft(cp *state.ChatPane, snap workspaceBarSnap, r ui.Reader[theme.Palette]) {
+	pane := cp
+	if pane == nil {
+		pane = a.app.ActivePane()
+	}
+	m := locales.In(snap.locale)
+	var curProj *project.Project
+	if snap.projID != "" {
+		curProj, _ = a.app.FindProject(snap.projID)
+	}
+	a.ensureWorkspaceGitStatusFor(snap.cwd)
+	a.ensureWorkspaceConfigFor(snap.cwd)
+	gitSt := a.gitStatusForCWD(snap.cwd)
+	uiSize := max(float32(12), snap.fontSize-1)
+	win := a.app.WindowForPane(pane)
+	paneMatches := func() bool {
+		return win != nil && ((win.AnchorPaneID == "" && !win.Popout) || pane == nil || win.AnchorPaneID == pane.ID)
+	}
+	pickerOpenHere := func() bool {
+		_ = a.app.Workspace.WatchProjectPickerRev()
+		return a.app.Workspace.ProjectPickerOpen && paneMatches()
+	}
+	branchOpenHere := func() bool {
+		_ = a.app.Workspace.WatchBranchMenuRev()
+		return a.app.Workspace.BranchMenuOpen && paneMatches()
+	}
+
+	a.buildWorkspaceProjectChip(pane, snap.projName, snap.projID != "", pickerOpenHere, uiSize, r, m)
+	a.buildWorkspaceGitChip(pane, snap.sid, snap.cwd, gitSt, branchOpenHere, uiSize, r, m)
+	if snap.sid == "" {
+		a.buildWorkspaceWorktreeControl(pane, snap.paneID, snap.windowID, snap.sid, curProj, gitSt, snap.wtPluginOn, snap.wtPickOn, uiSize, m)
+	}
+}
+
 // buildComposerWorkspaceBarFor 画在指定窗格输入框外层托盘顶部的工作区状态条：
 // 仅订阅 Sidebar/Workspace/Git/Plugins/StageNav 与细粒度偏好信号并以精准快照 Memo 保活芯片与锚点，输入打字零重建。
 func (a *view) buildComposerWorkspaceBarFor(cp *state.ChatPane) {
 	c := ui.Current()
 	r := theme.Reader()
 	snapMemo := ui.NewMemo(func() workspaceBarSnap {
-		sb := a.app.SidebarSignals()
-		_ = sb.WatchProjects()
-		_ = sb.WatchSessions()
-		_ = a.app.Workspace.WatchWorkspaceRev()
-		_ = a.app.WatchStageNav()
-		_ = a.app.PluginsSignals().WatchCatalog()
-		pane := cp
-		if pane == nil {
-			pane = a.app.ActivePane()
-		}
-		sid, paneID, winID := a.app.CurrentID, "", ""
-		if pane != nil {
-			sid, paneID = pane.SessionID, pane.ID
-		}
-		if win := a.app.WindowForPane(pane); win != nil {
-			winID = win.WindowID
-		}
-		curProj := a.app.ProjectForSession(sid)
-		cwd := a.app.SessionCWD(sid)
-		_ = a.app.GitStatusRevFor(cwd)
-		gitSt := a.gitStatusForCWD(cwd)
-		snap := workspaceBarSnap{
-			paneID:          paneID,
-			windowID:        winID,
-			sid:             sid,
-			cwd:             cwd,
-			branchSwitching: a.app.WatchBranchSwitching(),
-			wtPluginOn:      a.isWorktreePluginEnabled(),
-			fontSize:        a.app.Prefs.FontSizeValue(),
-			locale:          c.Locale(),
-		}
-		if curProj != nil {
-			snap.projID, snap.projName = curProj.ID, curProj.Name
-			if sid == "" {
-				snap.wtPickOn = a.worktreePickForProject(curProj.ID)
-			}
-		}
-		if gitSt != nil {
-			snap.hasGit, snap.isRepo = true, gitSt.IsRepo
-			snap.branch, snap.upstream = gitSt.Branch, gitSt.Upstream
-			snap.ahead, snap.behind, snap.errReason = gitSt.Ahead, gitSt.Behind, gitSt.ErrReason
-			snap.changeCount, snap.added, snap.removed = len(gitSt.Changes), gitSt.Added, gitSt.Removed
-			snap.wtHideBranch = a.shouldHideBranchChipForWorktree(sid, gitSt)
-		}
-		return snap
+		return a.readWorkspaceBarSnap(cp, c.Locale())
+	})
+	wtChipMemo := ui.NewMemo(func() wtChipMountKey {
+		return a.readWorktreeChipMountKey(cp)
 	})
 
-	ui.DynamicOn(snapMemo.Get, func(snap workspaceBarSnap) {
-		pane := cp
-		if pane == nil {
-			pane = a.app.ActivePane()
-		}
-		m := locales.In(snap.locale)
-		var curProj *project.Project
-		if snap.projID != "" {
-			curProj, _ = a.app.FindProject(snap.projID)
-		}
-		a.ensureWorkspaceGitStatusFor(snap.cwd)
-		a.ensureWorkspaceConfigFor(snap.cwd)
-		gitSt := a.gitStatusForCWD(snap.cwd)
-		uiSize := max(float32(12), snap.fontSize-1)
-		win := a.app.WindowForPane(pane)
-		pickerOpenHere := func() bool {
-			_ = a.app.Workspace.WatchProjectPickerRev()
-			return a.app.Workspace.ProjectPickerOpen && win != nil &&
-				((win.AnchorPaneID == "" && !win.Popout) || pane == nil || win.AnchorPaneID == pane.ID)
-		}
-		branchOpenHere := func() bool {
-			_ = a.app.Workspace.WatchBranchMenuRev()
-			return a.app.Workspace.BranchMenuOpen && win != nil &&
-				((win.AnchorPaneID == "" && !win.Popout) || pane == nil || win.AnchorPaneID == pane.ID)
-		}
+	ui.Row().Key(paneScopedKey(cp, "composer-workspace-bar")).Style(
+		s.Width(s.Fill), s.Align(s.Center), s.Padding(4, 8, 3, 8), s.Gap(2),
+	).Children(func() {
+		// 左侧项目签、常规分支签与新对话工作树开关随工作区状态快照刷新。
+		ui.DynamicOn(snapMemo.Get, func(snap workspaceBarSnap) {
+			a.renderWorkspaceBarLeft(cp, snap, r)
+		})
 
-		ui.Row().Key(paneScopedKey(pane, "composer-workspace-bar")).Style(
-			s.Width(s.Fill), s.Align(s.Center), s.Padding(4, 8, 3, 8), s.Gap(2),
-		).Children(func() {
-			a.buildWorkspaceProjectChip(pane, snap.projName, snap.projID != "", pickerOpenHere, uiSize, r, m)
-			a.buildWorkspaceGitChip(pane, snap.sid, snap.cwd, gitSt, branchOpenHere, uiSize, r, m)
-			a.buildWorkspaceWorktreeControl(pane, snap.paneID, snap.windowID, snap.sid, curProj, gitSt, snap.wtPluginOn, snap.wtPickOn, uiSize, m)
-			ui.Box().Style(s.Grow(1), s.MinWidth(8))
+		// 已有会话的工作树芯片与外置 composer_chip 独立按 (paneID, windowID, sid, wtPluginOn) 保活，
+		// 避免合并/同步刷新 Git 状态时销毁芯片锚点与展开中的下拉菜单。
+		ui.DynamicOn(wtChipMemo.Get, func(k wtChipMountKey) {
+			if k.sid == "" {
+				return
+			}
+			pane := cp
+			if pane == nil {
+				pane = a.app.ActivePane()
+			}
+			if k.wtPluginOn && a.host.Worktree != nil {
+				a.buildNativeWorktreeChip(pane, k.paneID, k.sid)
+			}
+			if a.host.BuildWorktreeComposerBar != nil {
+				a.host.BuildWorktreeComposerBar(k.sid, k.paneID, k.windowID)
+			}
+		})
+
+		ui.Box().Style(s.Grow(1), s.MinWidth(8))
+
+		ui.DynamicOn(snapMemo.Get, func(snap workspaceBarSnap) {
+			pane := cp
+			if pane == nil {
+				pane = a.app.ActivePane()
+			}
+			m := locales.In(snap.locale)
+			gitSt := a.gitStatusForCWD(snap.cwd)
+			uiSize := max(float32(12), snap.fontSize-1)
 			a.buildWorkspaceChangesControls(pane, snap.cwd, gitSt, uiSize, r, m)
 		})
 	})

@@ -25,11 +25,10 @@ import (
 	webbrowser "plume/internal/plugin/builtin/web/browser"
 	webpreview "plume/internal/plugin/builtin/web/preview"
 	pluginruntime "plume/internal/plugin/runtime"
-	"plume/internal/plugin/runtime/capext"
 	"plume/internal/plugin/runtime/capext/webhost"
 )
 
-// #10: 验证 wire_collab_worktree.go 中 IsSessionRunning 在 sid=="" 返回 false、正常空闲返回 false、
+// #10: 验证 IsWorktreeSessionRunning 在 sid=="" 返回 false、正常空闲返回 false、
 // 运行中返回 true，而在 ctx 取消、ctx 超时或 a.RT==nil 时严格 fail-closed 返回 true。
 func TestIsSessionRunningAsync_FailClosedOnTimeoutOrCancel(t *testing.T) {
 	h := newHarness(t)
@@ -40,52 +39,45 @@ func TestIsSessionRunningAsync_FailClosedOnTimeoutOrCancel(t *testing.T) {
 	}
 	t.Cleanup(restoreDispatch)
 
-	var deps capext.Deps
-	deps.WorktreeOps = h.app.sessions.WorktreeOps(h.store)
-	if deps.WorktreeOps == nil {
-		t.Fatal("expected WorktreeOps wired by sessions.WorktreeOps")
-	}
-
 	// 1. 正常同步 UI 调度：空 sid -> false，空闲会话 -> false，运行中会话 -> true。
 	h.app.RT.BindDispatch(func(fn func()) { fn() })
 	attachTestSessionView(&h.app.App, "s-idle", &state.SessionView{Id: "s-idle"})
 	attachTestSessionView(&h.app.App, "s-run", &state.SessionView{Id: "s-run", Cancel: func() {}})
 
-	if resp, err := deps.WorktreeOps.Status(context.Background(), pluginapi.WorktreeStatusRequest{SessionID: ""}); err != nil || resp.Running {
-		t.Fatalf("空 sessionID 应返回 Running=false：resp=%+v err=%v", resp, err)
+	if h.app.sessions.IsWorktreeSessionRunning(context.Background(), "") {
+		t.Fatal("空 sessionID 应返回 false")
 	}
-	if resp, err := deps.WorktreeOps.Status(context.Background(), pluginapi.WorktreeStatusRequest{SessionID: "s-idle"}); err != nil || resp.Running {
-		t.Fatalf("正常非运行会话应返回 Running=false：resp=%+v err=%v", resp, err)
+	if h.app.sessions.IsWorktreeSessionRunning(context.Background(), "s-idle") {
+		t.Fatal("正常非运行会话应返回 false")
 	}
-	if resp, err := deps.WorktreeOps.Status(context.Background(), pluginapi.WorktreeStatusRequest{SessionID: "s-run"}); err != nil || !resp.Running {
-		t.Fatalf("正常运行中会话应返回 Running=true：resp=%+v err=%v", resp, err)
+	if !h.app.sessions.IsWorktreeSessionRunning(context.Background(), "s-run") {
+		t.Fatal("正常运行中会话应返回 true")
 	}
 
 	// 2. 模拟主线程阻塞不消费队列：已取消 ctx 必须 fail-closed 返回 true。
 	h.app.RT.BindDispatch(func(func()) {})
 	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if resp, err := deps.WorktreeOps.Status(canceledCtx, pluginapi.WorktreeStatusRequest{SessionID: "s-idle"}); err != nil || !resp.Running {
-		t.Fatalf("已取消 ctx 下 IsSessionRunning 必须 fail-closed 返回 true：resp=%+v err=%v", resp, err)
+	if !h.app.sessions.IsWorktreeSessionRunning(canceledCtx, "s-idle") {
+		t.Fatal("已取消 ctx 下 IsWorktreeSessionRunning 必须 fail-closed 返回 true")
 	}
 
 	// 3. 模拟主线程阻塞不消费队列：超时 ctx 必须 fail-closed 返回 true。
 	timeoutCtx, timeoutCancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
 	defer timeoutCancel()
-	if resp, err := deps.WorktreeOps.Status(timeoutCtx, pluginapi.WorktreeStatusRequest{SessionID: "s-idle"}); err != nil || !resp.Running {
-		t.Fatalf("超时 ctx 下 IsSessionRunning 必须 fail-closed 返回 true：resp=%+v err=%v", resp, err)
+	if !h.app.sessions.IsWorktreeSessionRunning(timeoutCtx, "s-idle") {
+		t.Fatal("超时 ctx 下 IsWorktreeSessionRunning 必须 fail-closed 返回 true")
 	}
 
 	// 4. a.RT == nil 时（sid != ""）必须 fail-closed 返回 true，同时 sid == "" 仍返回 false。
 	origRT := h.app.RT
 	h.app.RT = nil
 	defer func() { h.app.RT = origRT }()
-	nilRTOps := h.app.sessions.WorktreeOps(h.store)
-	if resp, err := nilRTOps.Status(context.Background(), pluginapi.WorktreeStatusRequest{SessionID: "s-idle"}); err != nil || !resp.Running {
-		t.Fatalf("a.RT == nil 时 IsSessionRunning 必须 fail-closed 返回 true：resp=%+v err=%v", resp, err)
+	if !h.app.sessions.IsWorktreeSessionRunning(context.Background(), "s-idle") {
+		t.Fatal("a.RT == nil 时 IsWorktreeSessionRunning 必须 fail-closed 返回 true")
 	}
-	if resp, err := nilRTOps.Status(context.Background(), pluginapi.WorktreeStatusRequest{SessionID: ""}); err != nil || resp.Running {
-		t.Fatalf("a.RT == nil 但 sid == \"\" 时应返回 false：resp=%+v err=%v", resp, err)
+	if h.app.sessions.IsWorktreeSessionRunning(context.Background(), "") {
+		t.Fatal("a.RT == nil 但 sid == \"\" 时应返回 false")
 	}
 }
 

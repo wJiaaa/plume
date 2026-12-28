@@ -1,5 +1,5 @@
 // adapter_extra_slots.go 补齐设置页、环境分区、侧栏扩展、四类额外 HTML 槽位（request_card/code_block/document_viewer/conversation_card）
-// 以及全部原生轻槽位（composer_item/composer_chip/composer_above/session_toolbar/turn_footer/reply_action/welcome_line/composer_hint/delete_note）。
+// 以及全部原生轻槽位（composer_item/composer_chip/composer_above/session_toolbar/turn_footer/reply_action/welcome_line/composer_hint）。
 package pluginui
 
 import (

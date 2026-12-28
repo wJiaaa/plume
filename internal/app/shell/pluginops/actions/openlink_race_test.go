@@ -11,11 +11,9 @@ import (
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
-	"github.com/wJiaaa/plume/pkg/uischema"
 
 	"plume/internal/app/shell/pluginui"
 	pluginruntime "plume/internal/plugin/runtime"
-	"plume/internal/ui/engines/pluginsurface"
 )
 
 func serveUIRPCPluginStream(
@@ -189,50 +187,4 @@ func TestOpenURLDoesNotDeadlockWhenLinkOpenerCallsMainThread(t *testing.T) {
 	if fallbackCalled.Load() {
 		t.Fatal("expected browser plugin to handle link without triggering external browser fallback")
 	}
-}
-
-func TestDeleteNoteProbeDoesNotRaceWithUIPluginSurfacePublish(t *testing.T) {
-	surfState := pluginsurface.NewState(nil)
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
-	t.Cleanup(mgr.Close)
-	adapter := pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{
-		Manager:  mgr,
-		Surfaces: surfState,
-	})
-	h := New(Deps{
-		ExtUI: func() *pluginui.ExternalUIAdapter { return adapter },
-	})
-	defer h.Close()
-
-	// 主线程截取不可变快照并把纯 RPC 探测交由后台协程，验证与主线程高频发布 SetSurfaces 并行时 0 竞态。
-	_, _, probeRPC := h.PrepareDeleteWarning("s1")
-	if probeRPC == nil {
-		t.Fatal("expected non-nil background RPC probe when no native delete_note surface exists")
-	}
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		for i := range 200 {
-			if i%2 == 0 {
-				surfState.SetSurfaces([]pluginsurface.Surface{{
-					Owner: "p1",
-					Document: uischema.Document{
-						ID:    "del-note",
-						Slot:  uischema.SlotDeleteNote,
-						Title: "Note",
-					},
-				}})
-			} else {
-				surfState.SetSurfaces(nil)
-			}
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		for range 200 {
-			_, _ = probeRPC()
-		}
-	}()
-	wg.Wait()
 }

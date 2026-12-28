@@ -25,7 +25,7 @@ func TestOpenSessionDeleteConfirmNonBlockingAndBackfillsRisk(t *testing.T) {
 	repo := initPlan09GitRepoWithConfig(t, "auto")
 	h, _ := setupPlan09Harness(t, nil)
 
-	// 1. 普通会话：点击删除必须首帧立即返回，不得被 plume.worktree 同步 RPC 互等死锁阻塞 300ms。
+	// 1. 普通会话：点击删除必须首帧立即返回，不得被工作树后台探测阻塞首帧打开。
 	plainSum := seedTestSession(t, h, "普通会话秒开验证", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hello"}}, Timestamp: time.Now().UnixMilli()},
 	})

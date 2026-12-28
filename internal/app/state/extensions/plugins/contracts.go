@@ -219,16 +219,6 @@ type NotificationItem struct {
 	OnClick   func()
 }
 
-// SessionDeleteNote 描述删除会话前由插件提供的结构化风险提示（如未提交 Worktree 改动或外部资源告警）。
-type SessionDeleteNote struct {
-	PluginID    string
-	Title       string
-	Detail      string
-	Branch      string
-	Uncommitted []string
-	Unmerged    int
-}
-
 // SettingsNavEntry 描述插件动态注册到「设置」左侧导航栏与 Cmd+K 设置直达列表的分组条目。
 type SettingsNavEntry struct {
 	SectionID string

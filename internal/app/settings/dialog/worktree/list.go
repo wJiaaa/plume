@@ -1,4 +1,4 @@
-// settings_list.go 渲染 V02 设置页的受管工作树列表与每行定位/删除两个标准操作钮（1:1 对齐 c9e681b7）。
+// list.go 渲染工作树设置页的受管工作树清单与每行目录定位/删除两个标准操作钮。
 package worktree
 
 import (
@@ -7,7 +7,6 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -21,9 +20,9 @@ func (st *settingsViewState) buildSettingsManagedList(r ui.Reader[theme.Palette]
 		return s.Of(s.Radius(cur.RCard), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder), theme.CardShadowAttr(cur.DarkMix))
 	})
 
-	snapMemo := ui.NewMemo(func() *[]pluginapi.WorktreeManagedItem {
+	snapMemo := ui.NewMemo(func() *[]ManagedItem {
 		_ = st.revSig.Get()
-		cp := append([]pluginapi.WorktreeManagedItem(nil), st.items...)
+		cp := append([]ManagedItem(nil), st.items...)
 		return &cp
 	})
 	idsMemo := ui.NewMemoFunc(func() []string {
@@ -34,24 +33,24 @@ func (st *settingsViewState) buildSettingsManagedList(r ui.Reader[theme.Palette]
 		}
 		return ids
 	}, slices.Equal)
-	lookupItem := func(id string) (pluginapi.WorktreeManagedItem, int, bool) {
+	lookupItem := func(id string) (ManagedItem, int, bool) {
 		items := *snapMemo.Get()
 		for i, it := range items {
 			if it.SessionID == id {
 				return it, i, true
 			}
 		}
-		return pluginapi.WorktreeManagedItem{}, -1, false
+		return ManagedItem{}, -1, false
 	}
 
 	ui.Column().Key("wt-settings-list-sec").Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-			ui.Text(wtLocFn(locales.Messages.WtSettingsListTitle)).Style(
+			ui.Text(locales.WtSettingsListTitle).Style(
 				s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0),
 			)
 			action.Button(action.ButtonSpec{
 				Key:      "wt-settings-refresh",
-				Label:    wtLocFn(locales.Messages.WtSettingsRefresh),
+				Label:    locales.WtSettingsRefresh,
 				Icon:     icons.RefreshCw,
 				Tone:     action.ToneGhost,
 				Size:     action.SizeXS,
@@ -67,7 +66,7 @@ func (st *settingsViewState) buildSettingsManagedList(r ui.Reader[theme.Palette]
 				s.Width(s.Fill), s.Padding(theme.Space20), s.BorderWidth(1), cardStyle,
 				s.Align(s.Center), s.Justify(s.Center),
 			).Children(func() {
-				ui.Text(wtLocFn(locales.Messages.WtSettingsListEmpty)).Style(
+				ui.Text(locales.WtSettingsListEmpty).Style(
 					s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted),
 				)
 			})
@@ -93,9 +92,9 @@ func (st *settingsViewState) buildSettingsManagedList(r ui.Reader[theme.Palette]
 func (st *settingsViewState) buildManagedWorktreeRow(
 	r ui.Reader[theme.Palette],
 	sessionID string,
-	lookup func(string) (pluginapi.WorktreeManagedItem, int, bool),
+	lookup func(string) (ManagedItem, int, bool),
 ) {
-	var initItem pluginapi.WorktreeManagedItem
+	var initItem ManagedItem
 	found := ui.Untrack(func() bool {
 		var ok bool
 		initItem, _, ok = lookup(sessionID)
@@ -104,7 +103,7 @@ func (st *settingsViewState) buildManagedWorktreeRow(
 	if !found {
 		return
 	}
-	readItem := func() pluginapi.WorktreeManagedItem {
+	readItem := func() ManagedItem {
 		if cur, _, ok := lookup(sessionID); ok {
 			return cur
 		}
@@ -124,13 +123,13 @@ func (st *settingsViewState) buildManagedWorktreeRow(
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 				ui.Text(func() string {
 					it := readItem()
-					return projectDisplayName(it.ProjectName, it.ProjectID, it.RepoRoot)
+					return projectDisplayName(it.ProjectName, it.Record.Project, it.Record.RepoRoot)
 				}).Style(
 					s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.SingleLine(true), s.NoShrink(true),
 				)
 				ui.Text(func() string {
 					it := readItem()
-					return firstNonEmpty(it.Branch, it.SessionID)
+					return firstNonEmpty(it.Record.Branch, it.SessionID)
 				}).Style(
 					s.Font("monospace"), s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 				)
@@ -138,22 +137,22 @@ func (st *settingsViewState) buildManagedWorktreeRow(
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.Text(func() string {
 					it := readItem()
-					if strings.TrimSpace(it.Error) != "" && !it.HasActiveWorktree {
-						return strings.TrimSpace(it.Error)
+					if strings.TrimSpace(it.Record.Error) != "" && !it.Record.HasActiveWorktree() {
+						return strings.TrimSpace(it.Record.Error)
 					}
-					return firstNonEmpty(it.Root, it.CWD)
+					return firstNonEmpty(it.Record.Root, it.Record.CWD)
 				}).Style(
 					s.Font("monospace"), s.FontSize(11), s.TextColor(inkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 				).Tooltip(func() string {
 					it := readItem()
-					return firstNonEmpty(it.Root, it.CWD, it.Error)
+					return firstNonEmpty(it.Record.Root, it.Record.CWD, it.Record.Error)
 				})
 				ui.Text(func() string {
-					return managedStatusText(readItem(), locales.In(locales.ActiveLocale()))
+					return managedStatusText(readItem())
 				}).Style(s.FontSize(11), s.TextColor(statusColFn), s.SingleLine(true), s.NoShrink(true))
-				ui.Show(func() bool { return readItem().UnmergedCount > 0 }, func() {
+				ui.Show(func() bool { return readItem().Probe.UnmergedCount > 0 }, func() {
 					ui.Text(func() string {
-						return locales.In(locales.ActiveLocale()).WtSettingsStatusUnmerged(readItem().UnmergedCount)
+						return locales.WtSettingsStatusUnmerged(readItem().Probe.UnmergedCount)
 					}).Style(s.FontSize(11), s.TextColor(s.Palette.Warning), s.SingleLine(true), s.NoShrink(true))
 				})
 			})
@@ -164,7 +163,7 @@ func (st *settingsViewState) buildManagedWorktreeRow(
 
 func (st *settingsViewState) buildManagedRowActions(
 	sessionID string,
-	readItem func() pluginapi.WorktreeManagedItem,
+	readItem func() ManagedItem,
 ) {
 	isRowBusy := func() bool {
 		return st.rowBusySig.Get() == sessionID
@@ -174,15 +173,14 @@ func (st *settingsViewState) buildManagedRowActions(
 		action.IconButton(action.IconSpec{
 			Key:        "wt-row-reveal-" + sessionID,
 			Icon:       icons.FolderOpen,
-			Label:      wtLocFn(revealMenuLabel),
-			Tooltip:    wtLocFn(revealMenuLabel),
+			Label:      revealMenuLabel,
+			Tooltip:    revealMenuLabel,
 			Size:       26,
 			IconSize:   13,
 			ShrinkZero: true,
 			Disabled: func() bool {
 				it := readItem()
-				hasReveal := st.deps.RevealRoot != nil || st.deps.Reveal != nil
-				return !hasReveal || !it.Exists || firstNonEmpty(it.Root, it.CWD) == ""
+				return st.host.RevealRoot == nil || !it.Probe.Exists || firstNonEmpty(it.Record.Root, it.Record.CWD) == ""
 			},
 			OnClick: func() {
 				st.runRowReveal(sessionID)
@@ -191,8 +189,8 @@ func (st *settingsViewState) buildManagedRowActions(
 		action.IconButton(action.IconSpec{
 			Key:        "wt-row-del-" + sessionID,
 			Icon:       icons.Trash2,
-			Label:      wtLocFn(locales.Messages.WtSettingsDeleteConfirmTitle),
-			Tooltip:    wtLocFn(locales.Messages.WtSettingsDeleteConfirmTitle),
+			Label:      locales.WtSettingsDeleteConfirmTitle,
+			Tooltip:    locales.WtSettingsDeleteConfirmTitle,
 			Size:       26,
 			IconSize:   13,
 			Tone:       action.IconToneDangerHover,
@@ -207,40 +205,4 @@ func (st *settingsViewState) buildManagedRowActions(
 			},
 		})
 	})
-}
-
-func isManagedItemDirty(item pluginapi.WorktreeManagedItem) bool {
-	if item.Detached || !item.Exists {
-		return false
-	}
-	return item.Dirty || item.Conflicted || len(item.Uncommitted) > 0
-}
-
-func managedStatusText(item pluginapi.WorktreeManagedItem, m locales.Messages) string {
-	switch {
-	case strings.TrimSpace(item.Error) != "" && !item.HasActiveWorktree:
-		return m.WtFailedTitle()
-	case item.Detached || !item.Exists:
-		return m.WtSettingsStatusDetached()
-	case item.Conflicted:
-		return m.WtSettingsStatusConflict()
-	case item.Dirty || len(item.Uncommitted) > 0:
-		return m.WtSettingsStatusDirty(max(len(item.Uncommitted), 1))
-	default:
-		return m.WtSettingsStatusClean()
-	}
-}
-
-func resolveManagedStatusColor(item pluginapi.WorktreeManagedItem, r ui.Reader[theme.Palette]) s.Color {
-	pal := r.Get()
-	switch {
-	case strings.TrimSpace(item.Error) != "" && !item.HasActiveWorktree:
-		return pal.Danger
-	case item.Detached || !item.Exists:
-		return pal.InkFaint
-	case item.Conflicted, item.Dirty, len(item.Uncommitted) > 0:
-		return pal.Warning
-	default:
-		return pal.Ok
-	}
 }

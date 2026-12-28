@@ -396,7 +396,7 @@
           "enum": [
             "tools.list", "tools.sync",
             "approval.request", "approval.ask_layer", "human.request",
-            "workspace.read", "workspace.write", "workspace.file_read_lock", "workspace.file_commit", "workspace.git", "workspace.worktree",
+            "workspace.read", "workspace.write", "workspace.file_read_lock", "workspace.file_commit", "workspace.git",
             "scratch.write", "artifact.spill", "changes.include", "changes.manage",
             "process.exec", "process.escalate", "process.stdio",
             "bgjobs.track", "wakeups.schedule", "delivery.send", "parent.enqueue",
@@ -444,7 +444,7 @@
             "code_block", "document_viewer", "agent_delivery", "conversation_card",
             "composer_item", "composer_chip", "composer_above", "session_toolbar",
             "turn_footer", "reply_action", "environment_section", "session_mark",
-            "welcome_line", "composer_hint", "delete_note", "session_menu_item",
+            "welcome_line", "composer_hint", "session_menu_item",
             "queue_action", "quote_action", "mentions", "tool_line", "skin",
             "reply_transform", "link_opener", "terminal_opener", "terminal_runner",
             "native_settings", "general_settings", "rail_meter", "page_sidebar", "start_pane_item",

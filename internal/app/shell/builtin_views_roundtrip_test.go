@@ -45,7 +45,6 @@ import (
 	collabspawnsession "plume/internal/plugin/builtin/collab/spawnsession"
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
 	opsimage "plume/internal/plugin/builtin/ops/image"
-	vcsworktree "plume/internal/plugin/builtin/vcs/worktree"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
 	webpreview "plume/internal/plugin/builtin/web/preview"
 	pluginhost "plume/internal/plugin/host"
@@ -523,7 +522,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				ext.BuildRailPageSidebar(stateplugins.PageSidebarReq{
 					PageID: "ext:plume.bots:bots", Width: 240,
 				})
-				ext.BuildPluginSettingsBody("plume.worktree")
+				ext.BuildPluginSettingsBody("plume.subagents")
 				ext.BuildPanelBody(stateplugins.PanelBodyReq{
 					TabID: 1, TabKey: "ext:plume.side-chat:side-chat:1", Kind: "ext:plume.side-chat:side-chat",
 					SessionID: s1.ID, PanelW: 420, PanelH: 520, Shown: true,
@@ -546,7 +545,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		env.h.drainUpdates()
 
 		// 断言各入口均在真实 Manager 中登记活跃原生表面（覆盖四大主入口 + 对话流四入口）。
-		for _, pid := range []string{"plume.image", "plume.bots", "plume.worktree", "plume.side-chat", "plume.spawn-session"} {
+		for _, pid := range []string{"plume.image", "plume.bots", "plume.subagents", "plume.side-chat", "plume.spawn-session"} {
 			if len(env.h.app.pluginUIMgr.ActiveNativeSurfaces(pid)) == 0 {
 				t.Fatalf("W05 主壳真实入口未能激活插件 %s 的原生表面", pid)
 			}
@@ -610,72 +609,6 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		ttOffer.Frame()
 		if pluginCardHits.Load() == 0 {
 			t.Fatal("W06 普通 RequestKindOffer 应进入插件 request_card 匹配流程")
-		}
-	})
-
-	t.Run("W07_W08_WorktreeRoundTrip", func(t *testing.T) {
-		env := newRoundTripEnv(t, nil)
-		s1 := seedTestSession(t, env.h, "Worktree 会话 A", nil)
-		s2 := seedTestSession(t, env.h, "Worktree 会话 B", nil)
-
-		// 挂载两个独立会话的 worktree_chip（V01）与管理设置页（V02）。
-		genA, seqA := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.worktree", Slot: pluginapi.UISlotComposerChip, SlotID: "worktree_chip",
-			SurfaceID: "ext:plume.worktree:worktree_chip:" + s1.ID, SessionID: s1.ID, Shown: true,
-		})
-		genB, seqB := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.worktree", Slot: pluginapi.UISlotComposerChip, SlotID: "worktree_chip",
-			SurfaceID: "ext:plume.worktree:worktree_chip:" + s2.ID, SessionID: s2.ID, Shown: true,
-		})
-		genSet, seqSet := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.worktree", Slot: pluginapi.UISlotNativeSettings, SlotID: "settings",
-			SurfaceID: "ext:plume.worktree:settings", Shown: true,
-		})
-
-		// V01 双会话状态隔离查询 + V02 配置读写与错误流。
-		if _, err := env.invokeMountedRPC("plume.worktree", genA, seqA, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.worktree:worktree_chip:" + s1.ID, Method: "worktree.status", SessionID: s1.ID, Args: json.RawMessage(`{}`),
-		}); err != nil {
-			t.Fatalf("W07 会话 A worktree.status 失败: %v", err)
-		}
-		if _, err := env.invokeMountedRPC("plume.worktree", genB, seqB, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.worktree:worktree_chip:" + s2.ID, Method: "worktree.status", SessionID: s2.ID, Args: json.RawMessage(`{}`),
-		}); err != nil {
-			t.Fatalf("W07 会话 B worktree.status 失败: %v", err)
-		}
-		if _, err := env.invokeMountedRPC("plume.worktree", genSet, seqSet, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.worktree:settings", Method: "worktree.save_config",
-			Args: json.RawMessage(`{"keepLimit":-5}`),
-		}); err == nil {
-			t.Fatal("W08 非法负数 keepLimit 必须返回明确错误")
-		}
-		if _, err := env.invokeMountedRPC("plume.worktree", genSet, seqSet, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.worktree:settings", Method: "worktree.save_config",
-			Args: json.RawMessage(`{"autoClean":true,"keepLimit":14}`),
-		}); err != nil {
-			t.Fatalf("W08 worktree.save_config 失败: %v", err)
-		}
-		if _, err := env.invokeMountedRPC("plume.worktree", genSet, seqSet, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.worktree:settings", Method: "worktree.list", Args: json.RawMessage(`{}`),
-		}); err != nil {
-			t.Fatalf("W08 worktree.list 失败: %v", err)
-		}
-
-		// 重启 Runtime 后重读配置确认磁盘持久化一致。
-		env.restartRuntime()
-		genSet2, seqSet2 := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.worktree", Slot: pluginapi.UISlotNativeSettings, SlotID: "settings",
-			SurfaceID: "ext:plume.worktree:settings", Shown: true,
-		})
-		rawCfg, err := env.invokeMountedRPC("plume.worktree", genSet2, seqSet2, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.worktree:settings", Method: "worktree.get_config", Args: json.RawMessage(`{}`),
-		})
-		if err != nil {
-			t.Fatalf("W08 重启后 worktree.get_config 失败: %v", err)
-		}
-		var cfgResp pluginapi.WorktreeConfigResponse
-		if err := json.Unmarshal(rawCfg, &cfgResp); err != nil || !cfgResp.Config.AutoClean || cfgResp.Config.KeepLimit != 14 {
-			t.Fatalf("W08 重启重读配置不一致: %s err=%v", rawCfg, err)
 		}
 	})
 
@@ -1053,7 +986,6 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			{"plume.side-chat", pluginapi.UISlotStartPaneItem, "side-chat-tabs"},
 			{"plume.subagents", pluginapi.UISlotMentions, "subagents-mentions"},
 			{"plume.subagents", pluginapi.UISlotStartPaneItem, "subagents-tasks"},
-			{"plume.worktree", pluginapi.UISlotDeleteNote, "delete_note"},
 			{"plume.browser", pluginapi.UISlotLinkOpener, "browser-link-opener"},
 			{"plume.browser", pluginapi.UISlotStartPaneItem, "browser-links"},
 			{"plume.preview", pluginapi.UISlotStartPaneItem, "preview-artifacts"},
@@ -1373,7 +1305,6 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			method string
 			args   func(mountSeq uint64) string
 		}{
-			"plume.worktree":      {method: "worktree.get_config", args: func(uint64) string { return `{}` }},
 			"plume.spawn-session": {method: "offer.dismiss", args: func(uint64) string { return `{"offerId":"probe"}` }},
 			"plume.side-chat":     {method: "sidechat.get_settings", args: func(uint64) string { return `{}` }},
 			"plume.subagents":     {method: "subagents.list_roles", args: func(uint64) string { return `{}` }},
@@ -1446,12 +1377,11 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			}
 		}
 
-		// W35 Part 1b：直连全部 8 个真实内置原生视图插件的 ContractSpec（真实 pluginsdk.Server），
-		// 以同步 KindRequest(OpUIUnmount) 证明全部 19 项原生键在插件侧注册并执行了 OnUIUnmount（零吞 CodeUnsupported、精确卸载计数），
+		// W35 Part 1b：直连全部 7 个真实内置原生视图插件的 ContractSpec（真实 pluginsdk.Server），
+		// 以同步 KindRequest(OpUIUnmount) 证明全部 17 项原生键在插件侧注册并执行了 OnUIUnmount（零吞 CodeUnsupported、精确卸载计数），
 		// 并对有状态事件广播插件实证卸载后不再向已卸载 surfaceId 发布新事件（同步 ContractSpec 通道 + 真实 Runtime 通知通道双层验证）。
-		t.Run("all_8_contract_specs_real_plugin_unmount_proof", func(t *testing.T) {
+		t.Run("all_7_contract_specs_real_plugin_unmount_proof", func(t *testing.T) {
 			contractRunners := map[string]func(context.Context, io.Reader, io.Writer) error{
-				"plume.worktree":      builtinContractRun(vcsworktree.ContractSpec(pluginapi.Identity{ID: "plume.worktree", Version: "1.0.0"})),
 				"plume.spawn-session": builtinContractRun(collabspawnsession.ContractSpec(pluginapi.Identity{ID: "plume.spawn-session", Version: "1.0.0"})),
 				"plume.side-chat":     builtinContractRun(collabsidechat.ContractSpec(pluginapi.Identity{ID: "plume.side-chat", Version: "1.0.0"})),
 				"plume.subagents":     builtinContractRun(collabsubagents.ContractSpec(pluginapi.Identity{ID: "plume.subagents", Version: "1.0.0"})),
@@ -1460,14 +1390,14 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				"plume.browser":       builtinContractRun(webbrowser.ContractSpec(pluginapi.Identity{ID: "plume.browser", Version: "1.0.0"})),
 				"plume.bots":          builtinContractRun(collabbots.ContractSpec(pluginapi.Identity{ID: "plume.bots", Version: "1.0.0"}, collabbots.Options{})),
 			}
-			if len(contractRunners) != 8 {
-				t.Fatalf("W35 期望覆盖 8 个内置原生视图插件，实际=%d", len(contractRunners))
+			if len(contractRunners) != 7 {
+				t.Fatalf("W35 期望覆盖 7 个内置原生视图插件，实际=%d", len(contractRunners))
 			}
 
 			keysByPlugin := make(map[string][]struct {
 				code string
 				key  pluginui.NativeViewKey
-			}, 8)
+			}, 7)
 			for _, item := range w35MountKeys {
 				keysByPlugin[item.key.PluginID] = append(keysByPlugin[item.key.PluginID], item)
 			}
@@ -1554,12 +1484,12 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				}
 				peer.close()
 			}
-			if len(testedPlugins) != 8 || pluginSideUnmounts.Load() != 19 {
+			if len(testedPlugins) != 7 || pluginSideUnmounts.Load() != 17 {
 				t.Fatalf("W35-direct 插件侧真实卸载统计不完整: plugins=%d unmounts=%d", len(testedPlugins), pluginSideUnmounts.Load())
 			}
 
 			// 再经真实 env.pluginRT（sendNotify 路径 + 真实 CapRouter/Store/webHost）挂接原始 ui.publish 窃听回调，
-			// 验证 UnmountUI 通知真实送达插件后，plume.side-chat 与 plume.worktree 均停止向已卸载 surfaceId 发送新事件。
+			// 验证 UnmountUI 通知真实送达插件后，plume.side-chat 停止向已卸载 surfaceId 发送新事件。
 			var tapMu sync.Mutex
 			tapCounts := map[string]int{}
 			env.pluginRT.SetUIHTMLPublishCallback(func(pluginID, instanceGen string, body pluginapi.UIPublishBody) {
@@ -1596,17 +1526,6 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 						_, err := env.invokeMountedRPC("plume.side-chat", gen, seq, pluginapi.UIRPCRequest{
 							SurfaceID: "ext:plume.side-chat:settings:rtB", Method: "sidechat.set_settings",
 							Args: json.RawMessage(fmt.Sprintf(`{"defaultModelId":"company/m-%d","confirmCloseTab":%v}`, round, round%2 == 0)),
-						})
-						return err
-					},
-				},
-				{
-					pid: "plume.worktree", slot: pluginapi.UISlotNativeSettings, slotID: "settings",
-					surfA: "ext:plume.worktree:settings:rtA", surfB: "ext:plume.worktree:settings:rtB",
-					mutate: func(gen string, seq uint64, round int) error {
-						_, err := env.invokeMountedRPC("plume.worktree", gen, seq, pluginapi.UIRPCRequest{
-							SurfaceID: "ext:plume.worktree:settings:rtB", Method: "worktree.save_config",
-							Args: json.RawMessage(fmt.Sprintf(`{"autoClean":true,"keepLimit":%d}`, 10+round)),
 						})
 						return err
 					},

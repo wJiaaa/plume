@@ -82,7 +82,6 @@ func testAllSlotsView(st *State, settingsOwner string, dark bool, rendered *map[
 			mark("composer_hint", st.BuildSlot(uischema.SlotComposerHint))
 			mark("turn_footer", st.BuildSlot(uischema.SlotTurnFooter))
 			mark("reply_action", st.BuildSlot(uischema.SlotReplyAction))
-			mark("delete_note", st.BuildSlot(uischema.SlotDeleteNote))
 			mark("env_top", st.BuildEnvSections(uischema.EnvPositionTop))
 			mark("env_after_tools", st.BuildEnvSections(uischema.EnvPositionAfterTools))
 			mark("native_settings", st.BuildNativeSettings(settingsOwner))
@@ -310,13 +309,6 @@ func TestNativeSlotsLightDarkDraftValidationAndActions(t *testing.T) {
 					},
 				},
 				{
-					Owner: "fixture.ui", OwnerName: "示例插件", Generation: "g1", Revision: 1,
-					Document: uischema.Document{
-						SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotDeleteNote, ID: "del_warn",
-						Title: "外部引用提醒", Subtitle: "删除会话将同时清理远端缓存",
-					},
-				},
-				{
 					Owner: "fixture.ui", OwnerName: "示例插件", Generation: "g1", Revision: 2,
 					Document: uischema.Document{
 						SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotEnvSection, ID: "env_1",
@@ -344,7 +336,7 @@ func TestNativeSlotsLightDarkDraftValidationAndActions(t *testing.T) {
 				"已同步", "欢迎提示", "连接就绪", "立即同步",
 				"Plugin · 示例插件", "卡片摘要", rawScript, "状态正常",
 				"过滤表单", "快捷模式 · Beta", "由插件校验通过",
-				"转存工单", "外部引用提醒", "诊断面板", "告警提示", "插件设置",
+				"转存工单", "诊断面板", "告警提示", "插件设置",
 			} {
 				if !tester.HasText(want) {
 					t.Fatalf("missing expected slot text %q in %q", want, tester.Texts())

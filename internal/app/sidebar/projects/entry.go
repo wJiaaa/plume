@@ -2,6 +2,7 @@
 package projects
 
 import (
+	"context"
 	"slices"
 
 	"github.com/egoist/mygo/ui"
@@ -22,6 +23,10 @@ type Host struct {
 	Worktree       *wt.Coordinator
 
 	BuildWorktreeComposerBar     func(sessionID, paneID, windowID string)
+	ApplyWorktreeDiffComments    func(sessionID, text string) error
+	IsWorktreeSessionRunning     func(ctx context.Context, sessionID string) bool
+	OnWorktreeMutated            func(sessionID string)
+	RevealWorktree               func(sessionID string) error
 	SessionHasWorktree           func(sessionID string) bool
 	WorktreePickForProject       func(projectID string) bool
 	SetWorktreePickForProject    func(projectID string, on bool)

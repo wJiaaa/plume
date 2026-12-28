@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/gitutil/worktree"
@@ -109,32 +108,9 @@ func (a *view) openSessionDeleteConfirmFor(sum session.Summary, popoutPaneID str
 	sid := sum.ID
 	cwd := sum.CWD
 	checkChatWS := sum.ProjectID == "" && a.app.IsChatWorkspacePath(cwd)
-	// 先在 UI 主线程截取原生 delete_note 轻槽位不可变快照，再将纯 RPC 探测交由后台执行，防止跨线程读写 pluginsurface.State。
-	var (
-		immediateNote stateplugins.SessionDeleteNote
-		hasImmediate  bool
-		probeRPC      func() (stateplugins.SessionDeleteNote, bool)
-	)
-	if a.host.PrepareDeleteWarning != nil {
-		immediateNote, hasImmediate, probeRPC = a.host.PrepareDeleteWarning(sid)
-		if hasImmediate {
-			var immRes sessionDeleteProbeResult
-			mergeDeleteNoteIntoResult(&immRes, immediateNote)
-			if immRes.hasWorktree {
-				delState.HasWorktree = true
-				if delState.WorktreeBranch == "" {
-					delState.WorktreeBranch = immRes.worktreeBranch
-				}
-				if immRes.worktreeUnmerged > delState.WorktreeUnmerged {
-					delState.WorktreeUnmerged = immRes.worktreeUnmerged
-				}
-				delState.WorktreeUncommitted = append(delState.WorktreeUncommitted, immRes.worktreeUncommitted...)
-			}
-		}
-	}
 	// 无头同步测试未绑定异步派发器时沿用内联探测，运行态则交由受控后台协程探测后切回 UI 线程原位回填。
 	if a.app.RT == nil || a.app.RT.DispatchFn() == nil {
-		applySessionDeleteProbeResult(delState, probeSessionDeleteRisk(baseCtx, coord, immediateNote, hasImmediate, probeRPC, sid, checkChatWS, cwd))
+		applySessionDeleteProbeResult(delState, probeSessionDeleteRisk(baseCtx, coord, sid, checkChatWS, cwd))
 		a.app.SessionList.ConfirmDelete = delState
 		a.app.SidebarSignals().BumpMenus()
 		return
@@ -144,7 +120,7 @@ func (a *view) openSessionDeleteConfirmFor(sum session.Summary, popoutPaneID str
 	a.app.SidebarSignals().BumpMenus()
 	rt := a.app.RT
 	rt.Spawn(func() {
-		res := probeSessionDeleteRisk(baseCtx, coord, immediateNote, hasImmediate, probeRPC, sid, checkChatWS, cwd)
+		res := probeSessionDeleteRisk(baseCtx, coord, sid, checkChatWS, cwd)
 		rt.PostUI(func() {
 			if a.app.SessionList.ConfirmDelete != delState {
 				return
@@ -158,52 +134,9 @@ func (a *view) openSessionDeleteConfirmFor(sum session.Summary, popoutPaneID str
 	})
 }
 
-func mergeDeleteNoteIntoResult(res *sessionDeleteProbeResult, note stateplugins.SessionDeleteNote) {
-	seen := make(map[string]bool, len(res.worktreeUncommitted))
-	for _, f := range res.worktreeUncommitted {
-		seen[f] = true
-	}
-	addFiles := func(files []string) {
-		for _, f := range files {
-			if f != "" && !seen[f] {
-				seen[f] = true
-				res.worktreeUncommitted = append(res.worktreeUncommitted, f)
-			}
-		}
-	}
-	if len(note.Uncommitted) > 0 || note.Unmerged > 0 || strings.TrimSpace(note.Branch) != "" {
-		res.hasWorktree = true
-		if res.worktreeBranch == "" && strings.TrimSpace(note.Branch) != "" {
-			res.worktreeBranch = strings.TrimSpace(note.Branch)
-		}
-		if note.Unmerged > res.worktreeUnmerged {
-			res.worktreeUnmerged = note.Unmerged
-		}
-		addFiles(note.Uncommitted)
-		return
-	}
-	label := strings.TrimSpace(note.Title)
-	if label == "" {
-		label = strings.TrimSpace(note.PluginID)
-	}
-	detail := strings.TrimSpace(note.Detail)
-	if label != "" || detail != "" {
-		res.hasWorktree = true
-		if res.worktreeBranch == "" {
-			res.worktreeBranch = label
-		}
-		if detail != "" {
-			addFiles([]string{detail})
-		}
-	}
-}
-
 func probeSessionDeleteRisk(
 	baseCtx context.Context,
 	coord *worktree.Coordinator,
-	immediateNote stateplugins.SessionDeleteNote,
-	hasImmediate bool,
-	probeRPC func() (stateplugins.SessionDeleteNote, bool),
 	sessionID string,
 	checkChatWS bool,
 	cwd string,
@@ -227,18 +160,11 @@ func probeSessionDeleteRisk(
 	}
 	if coord != nil {
 		probeCtx, cancel := context.WithTimeout(baseCtx, 5*time.Second)
-		// 即使 plume.worktree 插件已停用，仍经宿主协调器实时探测脏工作树风险，确保删会话警告不漏报。
+		// 即使 plume.worktree 模块已停用，仍经宿主协调器实时探测脏工作树风险，确保删会话警告不漏报。
 		snap, hasRisk := coord.InspectDeleteRisk(probeCtx, sessionID)
 		cancel()
 		if hasRisk {
 			merge(snap.Uncommitted, snap.UnmergedCount, snap.Branch)
-		}
-	}
-	if hasImmediate {
-		mergeDeleteNoteIntoResult(&res, immediateNote)
-	} else if probeRPC != nil {
-		if note, ok := probeRPC(); ok {
-			mergeDeleteNoteIntoResult(&res, note)
 		}
 	}
 	if checkChatWS {

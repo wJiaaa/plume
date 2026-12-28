@@ -292,10 +292,6 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 				Reason: "Atomically launch spawned or handed-off sessions with fork, optional worktree, and report-back wiring",
 			},
 			{
-				Name:   pluginapi.CapWorktree,
-				Reason: "Read worktree branch and dirty status for linked session composer strips and proposal cards",
-			},
-			{
 				Name:   pluginapi.CapStoreRead,
 				Reason: "Load persisted offers setting, dismissed proposal list, and spawned report-back bindings",
 			},

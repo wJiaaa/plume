@@ -5928,30 +5928,6 @@
       }
     }
   },
-  "wtChipTooltip": "工作树分支 {branch}（基分支 {base}）",
-  "@wtChipTooltip": {
-    "placeholders": {
-      "branch": {
-        "type": "String",
-        "example": "plume/session-12345678"
-      },
-      "base": {
-        "type": "String",
-        "example": "main"
-      }
-    }
-  },
-  "wtChipDetachedTip": "工作树目录已收回（分支 {branch} 已保留，发送消息时自动检出）",
-  "@wtChipDetachedTip": {
-    "placeholders": {
-      "branch": {
-        "type": "String",
-        "example": "plume/session-12345678"
-      }
-    }
-  },
-  "wtChipConflictTip": "工作树存在合并冲突，点击查看或处理",
-  "wtChipRunningDisabled": "对话运行中，暂不可执行工作树合并或同步",
   "wtMenuTitle": "工作树",
   "wtMenuMergeToBase": "合并到 {base}",
   "@wtMenuMergeToBase": {
@@ -5962,7 +5938,6 @@
       }
     }
   },
-  "wtMenuMergeAndArchive": "合并到基分支并归档",
   "wtMenuSyncFromBase": "从 {base} 同步",
   "@wtMenuSyncFromBase": {
     "placeholders": {
@@ -6084,22 +6059,7 @@
       }
     }
   },
-  "wtCreateFailedBanner": "工作树创建失败，已在原目录继续（点击查看详情）",
-  "wtCreateFailedDialogTitle": "工作树创建失败",
   "wtCreateFailedDismiss": "我知道了",
-  "wtConflictBanner": "从 {base} 同步时有 {count} 个文件冲突",
-  "@wtConflictBanner": {
-    "placeholders": {
-      "base": {
-        "type": "String",
-        "example": "main"
-      },
-      "count": {
-        "type": "int",
-        "example": "2"
-      }
-    }
-  },
   "wtConflictPrompt": "把 {base} 同步进这个工作树时，这些文件有冲突：{files}。请解决冲突，保留两边各自的意图，然后提交这次合并。",
   "@wtConflictPrompt": {
     "placeholders": {
@@ -6110,82 +6070,6 @@
       "files": {
         "type": "String",
         "example": "- a.go"
-      }
-    }
-  },
-  "wtMergeSuccessToast": "已将 {branch} 合并到 {base}",
-  "@wtMergeSuccessToast": {
-    "placeholders": {
-      "branch": {
-        "type": "String",
-        "example": "plume/session-12345678"
-      },
-      "base": {
-        "type": "String",
-        "example": "main"
-      }
-    }
-  },
-  "wtMergeUpToDateToast": "{branch} 已全部并入 {base}，无需合并",
-  "@wtMergeUpToDateToast": {
-    "placeholders": {
-      "branch": {
-        "type": "String",
-        "example": "plume/session-12345678"
-      },
-      "base": {
-        "type": "String",
-        "example": "main"
-      }
-    }
-  },
-  "wtMergeFailedToast": "合并到基分支失败：{err}",
-  "@wtMergeFailedToast": {
-    "placeholders": {
-      "err": {
-        "type": "String",
-        "example": "conflict"
-      }
-    }
-  },
-  "wtSyncSuccessToast": "已从 {base} 同步最新提交",
-  "@wtSyncSuccessToast": {
-    "placeholders": {
-      "base": {
-        "type": "String",
-        "example": "main"
-      }
-    }
-  },
-  "wtSyncUpToDateToast": "当前工作树已是 {base} 最新状态",
-  "@wtSyncUpToDateToast": {
-    "placeholders": {
-      "base": {
-        "type": "String",
-        "example": "main"
-      }
-    }
-  },
-  "wtSyncConflictToast": "从 {base} 同步发生冲突，共 {count} 个文件待解决",
-  "@wtSyncConflictToast": {
-    "placeholders": {
-      "base": {
-        "type": "String",
-        "example": "main"
-      },
-      "count": {
-        "type": "int",
-        "example": "2"
-      }
-    }
-  },
-  "wtSyncAbortToast": "已放弃同步并恢复工作树",
-  "wtSyncFailedToast": "从基分支同步失败：{err}",
-  "@wtSyncFailedToast": {
-    "placeholders": {
-      "err": {
-        "type": "String",
-        "example": "dirty"
       }
     }
   },

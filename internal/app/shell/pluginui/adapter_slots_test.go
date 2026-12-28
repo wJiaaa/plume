@@ -1,5 +1,5 @@
 // adapter_slots_test.go 验证静态槽位 slot.invoke RPC 与错误 Toast、ResolveRequestFn 缺省 unsupported、
-// 手势令牌限频与跨表面隔离、Contributor 接口（LinkOpener/DeleteNote/ComposerChip/PanelTabMeta/CloseGuard）、
+// 手势令牌限频与跨表面隔离、Contributor 接口（LinkOpener/ComposerChip/PanelTabMeta/CloseGuard）、
 // 缺失 HTML 与原生轻槽位入口、副窗 NewWebView 工厂、BuildToolCard 载荷透传与回退及按 SlotKind 缓存。
 package pluginui
 
@@ -258,10 +258,6 @@ func TestAdapterContributorsMetadataExtraSlotsAndCache(t *testing.T) {
 	surfState.SetSurfaces([]pluginsurface.Surface{
 		{
 			Owner: "com.demo.ext", OwnerName: "Ext", Generation: "g1", Revision: 1,
-			Document: uischema.Document{SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotDeleteNote, ID: "dn1", Title: "Active Worker", Subtitle: "Still syncing"},
-		},
-		{
-			Owner: "com.demo.ext", OwnerName: "Ext", Generation: "g1", Revision: 1,
 			Document: uischema.Document{SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotWelcomeLine, ID: "wl1", Title: "Stay curious"},
 		},
 	})
@@ -336,10 +332,7 @@ func TestAdapterContributorsMetadataExtraSlotsAndCache(t *testing.T) {
 		t.Fatalf("expected link_opener plugin to handle link: handled=%v err=%v", handled, err)
 	}
 
-	// 5. DeleteNoteContributor 与 WelcomeLineContributor。
-	if note, ok := adapter.NativeSessionDeleteNoteOnUI(); !ok || note.Title != "Active Worker" || note.Detail != "Still syncing" {
-		t.Fatalf("unexpected NativeSessionDeleteNoteOnUI: ok=%v note=%+v", ok, note)
-	}
+	// 5. WelcomeLineContributor。
 	if !adapter.HasWelcomeLine() {
 		t.Fatal("expected HasWelcomeLine true")
 	}

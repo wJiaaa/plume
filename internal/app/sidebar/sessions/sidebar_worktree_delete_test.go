@@ -16,7 +16,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	wt "plume/internal/core/workspace/gitutil/worktree"
@@ -25,13 +24,50 @@ import (
 )
 
 func TestSessionDeleteDialogShowsWorktreeWarningAndUnarchiveBroadcasts(t *testing.T) {
+	ctx := context.Background()
+	repo := t.TempDir()
+	runSidebarGit(t, repo, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("init\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runSidebarGit(t, repo, "add", "README.md")
+	runSidebarGit(t, repo, "commit", "-m", "initial")
+
 	var events []capturedSessionLifecycle
+	coord := wt.NewCoordinator(t.TempDir())
+	sel := true
+	ws, err := coord.PrepareTurnWorkspace(ctx, wt.TurnWorkspaceRequest{
+		SessionID: "s-wt", ProjectID: "p-1", ProjectRoot: repo,
+		FallbackCWD: repo, IsNewSession: true, WorktreeSelected: &sel,
+	})
+	if err != nil || !ws.Created {
+		t.Fatalf("PrepareTurnWorkspace failed: %+v err=%v", ws, err)
+	}
+	// 制造 2 个未合并提交与 2 个未提交改动（src/app.go、README.md）。
+	for i, name := range []string{"c1.txt", "c2.txt"} {
+		if err := os.WriteFile(filepath.Join(ws.CWD, name), []byte("commit\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runSidebarGit(t, ws.CWD, "add", name)
+		runSidebarGit(t, ws.CWD, "commit", "-m", "unmerged-"+string(rune('1'+i)))
+	}
+	if err := os.MkdirAll(filepath.Join(ws.CWD, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws.CWD, "src", "app.go"), []byte("package app\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws.CWD, "README.md"), []byte("modified\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	rt := state.NewRuntime(state.RuntimeOptions{})
 	a := &state.App{
 		RT:       rt,
-		Sessions: []session.Summary{{ID: "s-wt", Title: "Feature", Archived: true, MessageCount: 3}},
+		Sessions: []session.Summary{{ID: "s-wt", Title: "Feature", CWD: ws.CWD, Archived: true, MessageCount: 3}},
 	}
 	host := &Host{
+		Worktree:                   coord,
 		OnSessionArchivedOrDeleted: func(string, bool, bool) {},
 		PublishSessionLifecycle: func(kind, sessionID, parentID, projectID, cwd string, deleted, archived bool) {
 			events = append(events, capturedSessionLifecycle{
@@ -43,18 +79,6 @@ func TestSessionDeleteDialogShowsWorktreeWarningAndUnarchiveBroadcasts(t *testin
 				deleted:   deleted,
 				archived:  archived,
 			})
-		},
-		PrepareDeleteWarning: func(sid string) (stateplugins.SessionDeleteNote, bool, func() (stateplugins.SessionDeleteNote, bool)) {
-			return stateplugins.SessionDeleteNote{}, false, func() (stateplugins.SessionDeleteNote, bool) {
-				if sid == "s-wt" {
-					return stateplugins.SessionDeleteNote{
-						Uncommitted: []string{"src/app.go", "README.md"},
-						Unmerged:    2,
-						Branch:      "plume/session-aabbccdd",
-					}, true
-				}
-				return stateplugins.SessionDeleteNote{}, false
-			}
 		},
 	}
 
@@ -73,7 +97,7 @@ func TestSessionDeleteDialogShowsWorktreeWarningAndUnarchiveBroadcasts(t *testin
 	}, 600, 480)
 	tester.Frame()
 	joined := strings.Join(tester.Texts(), "\n")
-	for _, want := range []string{"plume/session-aabbccdd", "src/app.go", "README.md", "2"} {
+	for _, want := range []string{ws.Record.Branch, "src/app.go", "README.md", "2"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("删除确认弹窗应包含 %q，实际文本：\n%s", want, joined)
 		}
@@ -146,17 +170,6 @@ func TestSessionDeleteDialogCoordinatorDirtyWorktreeWhenPluginDisabled(t *testin
 	}
 	host := &Host{
 		Worktree: coord,
-		PrepareDeleteWarning: func(sid string) (stateplugins.SessionDeleteNote, bool, func() (stateplugins.SessionDeleteNote, bool)) {
-			return stateplugins.SessionDeleteNote{}, false, func() (stateplugins.SessionDeleteNote, bool) {
-				if sid == "s-dirty-wt" {
-					return stateplugins.SessionDeleteNote{
-						Uncommitted: []string{"dirty_change.go", "extra_note.md"},
-						Unmerged:    1,
-					}, true
-				}
-				return stateplugins.SessionDeleteNote{}, false
-			}
-		},
 	}
 
 	v := newView(a, host)
@@ -165,11 +178,8 @@ func TestSessionDeleteDialogCoordinatorDirtyWorktreeWhenPluginDisabled(t *testin
 	if del == nil || !del.HasWorktree || del.WorktreeBranch != ws.Record.Branch || del.WorktreeUnmerged < 1 {
 		t.Fatalf("停用插件时删除确认框仍应命中 Coordinator 脏树风险，got=%+v", del)
 	}
-	if !slices.Contains(del.WorktreeUncommitted, "dirty_change.go") || !slices.Contains(del.WorktreeUncommitted, "extra_note.md") {
-		t.Fatalf("应合并去重未提交文件清单，got=%v", del.WorktreeUncommitted)
-	}
-	if count := strings.Count(strings.Join(del.WorktreeUncommitted, "\n"), "dirty_change.go"); count != 1 {
-		t.Fatalf("合并后不应重复出现 dirty_change.go，got=%v", del.WorktreeUncommitted)
+	if !slices.Contains(del.WorktreeUncommitted, "dirty_change.go") {
+		t.Fatalf("应检出未提交文件清单，got=%v", del.WorktreeUncommitted)
 	}
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
@@ -180,7 +190,7 @@ func TestSessionDeleteDialogCoordinatorDirtyWorktreeWhenPluginDisabled(t *testin
 	}, 600, 480)
 	tester.Frame()
 	joined := strings.Join(tester.Texts(), "\n")
-	for _, want := range []string{ws.Record.Branch, "dirty_change.go", "extra_note.md"} {
+	for _, want := range []string{ws.Record.Branch, "dirty_change.go"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("删除确认弹窗应展示 %q，实际文本：\n%s", want, joined)
 		}

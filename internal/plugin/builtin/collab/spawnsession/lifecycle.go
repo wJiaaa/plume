@@ -152,7 +152,6 @@ func (s *spawnService) handleSessionRemoved(ctx context.Context, host *pluginsdk
 	}
 	delete(s.mountedEnv, sid)
 	delete(s.envPublished, sid)
-	delete(s.publishedWorktre, sid)
 	if link, ok := s.links[sid]; ok {
 		originID = link.OriginSessionID
 		delete(s.links, sid)

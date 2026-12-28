@@ -33,9 +33,7 @@ func buildFull19BuiltinCatalogAndKeys() ([]ExternalSlotEntry, []NativeViewKey) {
 		native          bool
 	}
 	defs := []slotDef{
-		// 19 项内置原生视图（对齐 wire_builtin_views.go，ops/usage 已收归本体 settings/dialog/usage，不含已退役 V05 sessions 与已外置至市场插件的 scheduled、ssh、review、pull-requests 与 gallery）
-		{pid: "plume.worktree", kind: pluginapi.UISlotComposerChip, id: "worktree_chip", native: true},
-		{pid: "plume.worktree", kind: pluginapi.UISlotNativeSettings, id: "settings", native: true},
+		// 17 项内置原生视图（对齐 wire_builtin_views.go，ops/usage 与 vcs/worktree 已收归本体原生模块，不含已退役 V05 sessions 与已外置至市场插件的 scheduled、ssh、review、pull-requests 与 gallery）
 		{pid: "plume.spawn-session", kind: pluginapi.UISlotRequestCard, id: "offer-request", tools: []string{"spawn_session"}, native: true},
 		{pid: "plume.spawn-session", kind: pluginapi.UISlotToolCard, id: "spawn-tool-card", tools: []string{"spawn_session", "hand_off_to_session"}, native: true},
 		{pid: "plume.spawn-session", kind: pluginapi.UISlotComposerAbove, id: "spawn-composer-above", native: true},
@@ -59,7 +57,6 @@ func buildFull19BuiltinCatalogAndKeys() ([]ExternalSlotEntry, []NativeViewKey) {
 		{pid: "plume.spawn-session", kind: pluginapi.UISlotNativeSettings, id: "settings"},
 		{pid: "plume.spawn-session", kind: pluginapi.UISlotGeneralSettings, id: "general-settings"},
 		{pid: "plume.spawn-session", kind: pluginapi.UISlotEnvironmentSection, id: "started-sessions"},
-		{pid: "plume.worktree", kind: pluginapi.UISlotDeleteNote, id: "delete_note"},
 		{pid: "plume.session-status-cards", kind: pluginapi.UISlotSessionMark, id: "session-cards-mark"},
 		{pid: "plume.session-status-cards", kind: pluginapi.UISlotNativeSettings, id: "settings"},
 	}
@@ -106,10 +103,10 @@ func TestRegisterLookupAndValidateBuiltinViewBindings(t *testing.T) {
 		t.Fatal("RegisterNativeView with nil renderer must fail")
 	}
 
-	// 2. 全量 19 项内置绑定 + 全部保留声明式槽位 + 同名外置条目共存，ValidateBuiltinViewBindings 必须通过。
+	// 2. 全量 17 项内置绑定 + 全部保留声明式槽位 + 同名外置条目共存，ValidateBuiltinViewBindings 必须通过。
 	catalog, keys := buildFull19BuiltinCatalogAndKeys()
-	if len(keys) != 19 {
-		t.Fatalf("expected 19 builtin native view keys, got %d", len(keys))
+	if len(keys) != 17 {
+		t.Fatalf("expected 17 builtin native view keys, got %d", len(keys))
 	}
 	for _, k := range keys {
 		if err := mgr.RegisterNativeView(k, noop); err != nil {

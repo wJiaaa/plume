@@ -71,7 +71,6 @@ func (s *spawnService) handleUIMount(ctx context.Context, req pluginapi.UIMountR
 			MountSeq:  req.MountSeq,
 		}
 		s.mu.Unlock()
-		s.probeSessionWorktree(ctx, targetHost, sid)
 		return s.publishComposerAbove(ctx, targetHost, sid)
 
 	case pluginapi.UISlotEnvironmentSection:

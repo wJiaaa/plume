@@ -1,4 +1,4 @@
-// wire_builtin_views.go 是全部 19 项内置原生视图（V01–V27 不含已退役 V05、已收归原生内置的 V25 与已迁出市场的原 V03–V04、V15–V16/V15b、V17、V19–V20，另含 V13b）在生产代码中的唯一静态注册位置。
+// wire_builtin_views.go 是全部 17 项内置原生视图（V06–V27 不含已退役 V05、已收归原生内置的 V01–V02/V25 与已迁出市场的原 V03–V04、V15–V16/V15b、V17、V19–V20，另含 V13b）在生产代码中的唯一静态注册位置。
 // 每个槽位只声明 (PluginID, Slot, SlotID) 键并绑定对应宿主包导出的受控依赖工厂与真实渲染函数，不承载任何业务逻辑。
 package shell
 
@@ -14,7 +14,6 @@ import (
 	viewsspawn "plume/internal/app/pluginviews/collab/spawnsession"
 	viewssubagents "plume/internal/app/pluginviews/collab/subagents"
 	viewsimage "plume/internal/app/pluginviews/ops/image"
-	viewworktree "plume/internal/app/pluginviews/vcs/worktree"
 	viewsbrowser "plume/internal/app/pluginviews/web/browser"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
@@ -24,13 +23,12 @@ import (
 	collabspawnsession "plume/internal/plugin/builtin/collab/spawnsession"
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
 	opsimage "plume/internal/plugin/builtin/ops/image"
-	vcsworktree "plume/internal/plugin/builtin/vcs/worktree"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
 	webpreview "plume/internal/plugin/builtin/web/preview"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
-// bindBuiltinNativeViews 在 pluginui.Manager 上一次性静态登记全部 19 项内置插件原生视图入口（V01–V27 不含已退役 V05、已收归原生内置的 V25 与已迁出市场的原 V03–V04、V15–V16/V15b、V17、V19–V20，另含 V13b）。
+// bindBuiltinNativeViews 在 pluginui.Manager 上一次性静态登记全部 17 项内置插件原生视图入口（V06–V27 不含已退役 V05、已收归原生内置的 V01–V02/V25 与已迁出市场的原 V03–V04、V15–V16/V15b、V17、V19–V20，另含 V13b）。
 func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 	if a == nil || mgr == nil {
 		return pluginui.ErrManagerClosed
@@ -39,28 +37,11 @@ func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 		return mgr.RegisterNativeView(pluginui.NativeViewKey{PluginID: pid, Slot: slot, SlotID: slotID}, fn)
 	}
 
-	wtDeps := viewworktree.Deps{
-		Reveal:            func(sid string) error { return a.sessions.RevealWorktreePath(sid, false) },
-		RevealRoot:        func(sid string) error { return a.sessions.RevealWorktreePath(sid, true) },
-		NotifyError:       a.actions.PushErrorToast,
-		UIFontSize:        a.Prefs.FontSizeValue,
-		ApplyDiffComments: a.turns.ApplyWorktreeDiffComments,
-		PickRootDir:       a.sessions.PickWorktreeRootDir,
-		ArchiveSession:    a.sessions.ArchiveWorktreeSession,
-	}
 	subOverlay := func(v pluginsurface.View) func(bool) {
 		return func(open bool) { mgr.SetSurfaceOverlayOpen(v.SurfaceID, open) }
 	}
 
 	return errors.Join(
-		// V01–V02：工作树
-		reg(vcsworktree.PluginID, pluginapi.UISlotComposerChip, vcsworktree.ComposerChipSlotID, func(v pluginsurface.View) {
-			viewworktree.BuildChip(v, wtDeps)
-		}),
-		reg(vcsworktree.PluginID, pluginapi.UISlotNativeSettings, vcsworktree.SettingsSlotID, func(v pluginsurface.View) {
-			viewworktree.BuildSettings(v, wtDeps)
-		}),
-
 		// V06–V14 及 V13b：协作派生、侧聊与子智能体
 		reg(collabspawnsession.PluginID, pluginapi.UISlotRequestCard, collabspawnsession.OfferRequestSlotID, func(v pluginsurface.View) {
 			viewsspawn.BuildOffer(v, a.collab.NewSpawnSessionViewDeps(v))

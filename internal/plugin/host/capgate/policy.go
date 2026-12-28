@@ -74,7 +74,7 @@ func CheckAccess(caller CallerIdentity, cap pluginapi.Capability, action string,
 		default:
 			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported ui.notifications action %q", action))
 		}
-	case pluginapi.CapSessionsRead, pluginapi.CapSessionsWrite, pluginapi.CapSessionsSubsession, pluginapi.CapWorktree:
+	case pluginapi.CapSessionsRead, pluginapi.CapSessionsWrite, pluginapi.CapSessionsSubsession:
 		return checkSessionScopedAccess(cap, grant.Scope, action)
 	}
 	return nil
@@ -118,14 +118,6 @@ func checkSessionScopedAccess(cap pluginapi.Capability, rawScope, rawAction stri
 		}
 		switch action {
 		case "launch", "start", "wait", "report", "list_tools":
-			return nil
-		}
-	case pluginapi.CapWorktree:
-		if scope != "owned" {
-			return pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("unsupported workspace.worktree scope %q", rawScope))
-		}
-		switch action {
-		case "status", "list", "remove":
 			return nil
 		}
 	}

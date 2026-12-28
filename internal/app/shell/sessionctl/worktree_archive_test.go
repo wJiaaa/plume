@@ -28,7 +28,6 @@ import (
 	"plume/internal/core/workspace/project"
 	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/plugin/runtime/capext"
-	"plume/internal/plugin/runtime/capext/worktree"
 )
 
 func runSessionCtlGit(t *testing.T, dir string, args ...string) string {
@@ -245,7 +244,7 @@ func TestHandleWorktreeArchiveRapidArchiveRestoreDeletePreventsStaleResurrection
 	close(releaseRestore2)
 
 	drainDispatchUntil(t, dispatchCh, func() bool {
-		_, hasRec := worktree.LookupWorktreeRecord(coord, sum.ID)
+		_, hasRec := coord.LookupRecord(sum.ID)
 		_, statErr := os.Stat(wtRoot)
 		return !hasRec && errors.Is(statErr, os.ErrNotExist)
 	}, "delete cleanup after in-flight restore")
@@ -603,7 +602,7 @@ func TestWorktreeOpsFailClosedAndWorkspaceHelpers(t *testing.T) {
 		t.Fatalf("PickWorktreeRootDir mismatch: picked=%q err=%v", picked, pickErr)
 	}
 
-	// 3. WorktreeOps 在 UI 调度不可用（取消 ctx）时，IsSessionRunning 必须 fail-closed 拦截合并。
+	// 3. IsWorktreeSessionRunning 在 UI 调度不可用（取消 ctx）时必须 fail-closed 拦截合并。
 	sel := true
 	wsRes, _, err := sessionops.PrepareTurnWorkspace(ctx, coord, nil, wt.TurnWorkspaceRequest{
 		SessionID: "s-wt", ProjectID: "p1", ProjectRoot: repo,
@@ -612,11 +611,13 @@ func TestWorktreeOpsFailClosedAndWorkspaceHelpers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ops := ctrl.WorktreeOps(nil)
 	canceledCtx, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := ops.Merge(canceledCtx, pluginapi.WorktreeMergeRequest{SessionID: "s-wt"}); err == nil {
-		t.Fatal("WorktreeOps.Merge must fail-closed when session running state cannot be verified")
+	if !ctrl.IsWorktreeSessionRunning(canceledCtx, "s-wt") {
+		t.Fatal("IsWorktreeSessionRunning must fail-closed when session running state cannot be verified")
+	}
+	if _, err := coord.MergeToBase(canceledCtx, "s-wt", ctrl.IsWorktreeSessionRunning(canceledCtx, "s-wt")); err == nil {
+		t.Fatal("MergeToBase must fail-closed when session running state cannot be verified")
 	}
 
 	// 4. RevealWorktreePath 走注入的 RevealPathFn，preferRoot 区分 CWD 与 Root。

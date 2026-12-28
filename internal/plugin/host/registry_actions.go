@@ -22,7 +22,7 @@ type mountUIResult struct {
 // isAllowedStaticUnmountedUIRPC 判定允许在未挂载态（instanceGeneration=="" && mountSeq==0）执行的静态命令白名单。
 func isAllowedStaticUnmountedUIRPC(method string) bool {
 	switch strings.TrimSpace(method) {
-	case "slot.invoke", "link.open", "session.deleteNote", "panel.beforeClose", "terminal.open", "terminal.run",
+	case "slot.invoke", "link.open", "panel.beforeClose", "terminal.open", "terminal.run",
 		"sidechat.set_default_model", "sidechat.open_session",
 		"subagents.select_task", "subagents.stop_task":
 		return true

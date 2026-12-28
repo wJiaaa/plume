@@ -16,7 +16,6 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/plugin/host/capgate"
 	"plume/internal/plugin/runtime/capext/subsessions"
-	"plume/internal/plugin/runtime/capext/worktree"
 	"plume/internal/plugin/runtime/capimpl"
 )
 
@@ -216,23 +215,6 @@ func TestScopedLaunchOwnerAndRestrictedPolicy(t *testing.T) {
 	}
 }
 
-type stubWorktreeOps struct {
-	worktree.WorktreeOps
-	items []pluginapi.WorktreeManagedItem
-}
-
-func (s stubWorktreeOps) Status(_ context.Context, req pluginapi.WorktreeStatusRequest) (pluginapi.WorktreeStatusResponse, error) {
-	return pluginapi.WorktreeStatusResponse{SessionID: req.SessionID}, nil
-}
-
-func (s stubWorktreeOps) List(_ context.Context, _ pluginapi.WorktreeListRequest) (pluginapi.WorktreeListResponse, error) {
-	return pluginapi.WorktreeListResponse{Items: s.items}, nil
-}
-
-func (s stubWorktreeOps) Remove(_ context.Context, req pluginapi.WorktreeRemoveRequest) (pluginapi.WorktreeRemoveResponse, error) {
-	return pluginapi.WorktreeRemoveResponse{OK: true, SessionID: req.SessionID}, nil
-}
-
 func TestCancelTaskReportsStopErrors(t *testing.T) {
 	ctx := context.Background()
 	ledger := delivery.NewTaskLedger()
@@ -260,52 +242,11 @@ func TestCancelTaskReportsStopErrors(t *testing.T) {
 
 func TestWorktreeOwnedScopeIsolation(t *testing.T) {
 	ctx := context.Background()
-	st, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = st.Close() }()
-	ownSum, _ := st.CreateWithOptions(ctx, session.CreateOptions{Owner: "dev.example.bots", Title: "own"})
-	otherSum, _ := st.CreateWithOptions(ctx, session.CreateOptions{Owner: "dev.example.other", Title: "other"})
-
 	caller := capgate.CallerIdentity{
 		PluginID: "dev.example.bots",
 		Capabilities: []pluginapi.CapabilityGrant{
-			{Name: pluginapi.CapWorktree, Scope: "owned"},
 			{Name: pluginapi.CapSessionsSubsession, Scope: "owned-worktree"},
 		},
-	}
-	deps := Deps{
-		Store: st,
-		WorktreeOps: stubWorktreeOps{items: []pluginapi.WorktreeManagedItem{
-			{SessionID: ownSum.ID}, {SessionID: otherSum.ID},
-		}},
-	}
-
-	// list 仅返回归属本插件的工作树。
-	raw, err := handleWorktreeAction(ctx, deps, capgate.Request{Caller: caller, Action: pluginapi.WorktreeActionList})
-	if err != nil {
-		t.Fatalf("list failed: %v", err)
-	}
-	var listResp pluginapi.WorktreeListResponse
-	if err := json.Unmarshal(raw, &listResp); err != nil || len(listResp.Items) != 1 || listResp.Items[0].SessionID != ownSum.ID {
-		t.Fatalf("expected only owned item, got %+v err=%v", listResp, err)
-	}
-	// status/remove 跨插件或 merge 均被拒绝。
-	if _, err := handleWorktreeAction(ctx, deps, capgate.Request{Caller: caller, Action: pluginapi.WorktreeActionStatus, SessionID: otherSum.ID}); err == nil {
-		t.Fatal("expected cross-plugin status denied")
-	}
-	if _, err := handleWorktreeAction(ctx, deps, capgate.Request{Caller: caller, Action: pluginapi.WorktreeActionRemove, SessionID: otherSum.ID}); err == nil {
-		t.Fatal("expected cross-plugin remove denied")
-	}
-	if _, err := handleWorktreeAction(ctx, deps, capgate.Request{Caller: caller, Action: pluginapi.WorktreeActionMerge, SessionID: ownSum.ID}); err == nil {
-		t.Fatal("expected merge denied under owned scope")
-	}
-	if err := capgate.CheckAccess(caller, pluginapi.CapWorktree, pluginapi.WorktreeActionMerge, nil); err == nil {
-		t.Fatal("expected capgate merge denied under owned scope")
-	}
-	if err := capgate.CheckAccess(caller, pluginapi.CapWorktree, pluginapi.WorktreeActionStatus, nil); err != nil {
-		t.Fatalf("expected capgate status allowed, got %v", err)
 	}
 	// owned-worktree 写会话必须 useWorktree=true。
 	if _, _, err := subsessions.PrepareScopedLaunch(ctx, caller, pluginapi.SubsessionLaunchRequest{ReadOnly: false, UseWorktree: false}); err == nil {

@@ -264,7 +264,7 @@ func (h *sessionHandler) readGet(ctx context.Context, req capgate.Request) (json
 	var resolvedStop session.TurnStopReason
 	detail.Status, detail.WaitingApproval, resolvedStop = deriveSessionStatus(sum, live, stopReason)
 	detail.StopReason = string(resolvedStop)
-	if h.deps.WorktreeOps != nil {
+	if h.deps.WorktreeCoord != nil {
 		isGit := false
 		if cwd := strings.TrimSpace(sum.CWD); cwd != "" {
 			commonDirFn := h.deps.CommonDirFn
@@ -623,18 +623,4 @@ func requireOwnedSessionByStore(ctx context.Context, store *session.Store, calle
 		return pluginapi.NewError(pluginapi.CodePermissionDenied, "session does not belong to calling plugin")
 	}
 	return nil
-}
-
-func filterOwnedWorktreeList(ctx context.Context, store *session.Store, caller capgate.CallerIdentity, res pluginapi.WorktreeListResponse) pluginapi.WorktreeListResponse {
-	callerID := strings.TrimSpace(caller.PluginID)
-	kept := make([]pluginapi.WorktreeManagedItem, 0, len(res.Items))
-	if callerID != "" && store != nil {
-		for _, item := range res.Items {
-			if sum, err := store.Get(ctx, strings.TrimSpace(item.SessionID)); err == nil && strings.EqualFold(strings.TrimSpace(sum.Owner), callerID) {
-				kept = append(kept, item)
-			}
-		}
-	}
-	res.Items = kept
-	return res
 }

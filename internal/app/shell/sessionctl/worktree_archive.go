@@ -1,5 +1,5 @@
-// worktree_archive.go 负责宿主受管工作树初始化、能力钩子、探测、异步归档/恢复世代控制与有效目标目录刷新（零互斥锁）。
-// 核心入口为 InitWorktree、WorktreeOps、HandleWorktreeArchive、OnWorktreeCWDChanged 与 OnWorktreeSessionDeleted。
+// worktree_archive.go 负责宿主受管工作树初始化、运行态安全核验、探测、异步归档/恢复世代控制与有效目标目录刷新（零互斥锁）。
+// 核心入口为 InitWorktree、ActiveWorktreeSessionIDs、IsWorktreeSessionRunning、OnWorktreeMutated、HandleWorktreeArchive、OnWorktreeCWDChanged 与 OnWorktreeSessionDeleted。
 package sessionctl
 
 import (
@@ -21,7 +21,6 @@ import (
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
-	"plume/internal/plugin/runtime/capext/worktree"
 )
 
 const worktreeProbeRefreshTTL = 10 * time.Second
@@ -67,7 +66,7 @@ func (s *Controller) InitWorktree(dataDir string) *wt.Coordinator {
 		app := s.App
 		store := app.RT.Data.Store
 		s.spawnWorktreeOp(20*time.Second, func(ctx context.Context, rt *state.Runtime) {
-			changed, err := worktree.StartupMaintainWorktrees(ctx, coord, store)
+			changed, err := sessionops.StartupMaintainWorktrees(ctx, coord, store)
 			reportWorktreeErr("worktree startup maintain", "", err)
 			if changed {
 				rt.Dispatch(func() {
@@ -85,7 +84,7 @@ func (s *Controller) RevealWorktreePath(sessionID string, preferRoot bool) error
 	if s == nil || s.App == nil {
 		return errors.New("worktree unavailable")
 	}
-	rec, ok := worktree.LookupWorktreeRecord(s.Worktree, strings.TrimSpace(sessionID))
+	rec, ok := s.Worktree.LookupRecord(strings.TrimSpace(sessionID))
 	if !ok {
 		return errors.New("managed worktree not found")
 	}
@@ -156,61 +155,44 @@ func (s *Controller) ArchiveWorktreeSession(sessionID string) error {
 	return nil
 }
 
-// WorktreeOps 基于单实例 *wt.Coordinator 构造 worktree.WorktreeOps 适配器，保留 fail-closed 运行态核验与变更回流。
-func (s *Controller) WorktreeOps(store *session.Store) worktree.WorktreeOps {
-	if s == nil || s.Worktree == nil {
-		return nil
+// ActiveWorktreeSessionIDs 查询全部未归档活跃会话集合供工作树列表与自动清理使用；
+// 数据库与 UI 回读均失败时 fail-closed 标记已知受管记录全部活跃以阻断误清理。
+func (s *Controller) ActiveWorktreeSessionIDs(ctx context.Context) map[string]bool {
+	if s == nil || s.App == nil {
+		return map[string]bool{}
+	}
+	var store *session.Store
+	if s.App.RT != nil && s.App.RT.Data != nil {
+		store = s.App.RT.Data.Store
+	}
+	return activeSessionIDsForWorktree(ctx, s.App, s.App.RT, s.Worktree, store)
+}
+
+// IsWorktreeSessionRunning 线程安全核验目标会话是否正在执行回合；
+// 无法证实空闲（含取消或 UI 不可用）时 fail-closed 返回 true 拦截高危工作树写操作。
+func (s *Controller) IsWorktreeSessionRunning(ctx context.Context, sid string) bool {
+	sid = strings.TrimSpace(sid)
+	if sid == "" {
+		return false
+	}
+	if s == nil || s.App == nil || s.App.RT == nil {
+		return true
 	}
 	app := s.App
-	var rt *state.Runtime
-	if app != nil {
-		rt = app.RT
+	rt := app.RT
+	var running bool
+	return !rt.CallUI(ctx, func() { running = app.IsRunning(sid) }) || running
+}
+
+// OnWorktreeMutated 在工作树配置、同步、合并、移除或清理完成后刷新目录 Git 状态与工作区界面信号（须在 UI 主线程调用）。
+func (s *Controller) OnWorktreeMutated(sessionID string) {
+	if s == nil || s.App == nil {
+		return
 	}
-	coord := s.Worktree
-	return worktree.NewCoordinatorWorktreeOps(coord, worktree.CoordinatorWorktreeHooks{
-		Store: store,
-		ActiveSessionIDs: func(ctx context.Context) map[string]bool {
-			return activeSessionIDsForWorktree(ctx, app, rt, coord, store)
-		},
-		IsSessionRunning: func(ctx context.Context, sid string) bool {
-			// 因为 UI 查询失败时无法证实空闲，所以 fail-closed 返回 true 拦截危险工作树操作。
-			var running bool
-			return sid != "" && (app == nil || rt == nil || !rt.CallUI(ctx, func() { running = app.IsRunning(sid) }) || running)
-		},
-		IsSessionArchived: func(ctx context.Context, sid string) bool {
-			var archived bool
-			return sid != "" && app != nil && rt != nil && rt.CallUI(ctx, func() {
-				if sum, ok := app.FindSession(sid); ok {
-					archived = sum.Archived
-				}
-			}) && archived
-		},
-		ProjectNames: func(ctx context.Context) map[string]string {
-			out := map[string]string{}
-			if app != nil && rt != nil {
-				// 仅在 UI 线程可用时采集项目展示名；失败或取消时保留空映射退回原始 ID。
-				_ = rt.CallUI(ctx, func() {
-					for _, p := range app.Projects {
-						if p.ID != "" {
-							out[p.ID] = p.Name
-						}
-					}
-				})
-			}
-			return out
-		},
-		OnChanged: func(_ context.Context, sessionID string) {
-			if app != nil && rt != nil {
-				rt.Dispatch(func() {
-					if sid := strings.TrimSpace(sessionID); sid != "" {
-						s.OnWorktreeCWDChanged(sid, "", app.SessionCWD(sid))
-					}
-					app.PluginsSignals().BumpLightSlots()
-					notifyWorktreeUI(app)
-				})
-			}
-		},
-	})
+	if sid := strings.TrimSpace(sessionID); sid != "" {
+		s.OnWorktreeCWDChanged(sid, "", s.App.SessionCWD(sid))
+	}
+	notifyWorktreeUI(s.App)
 }
 
 func activeSessionIDsForWorktree(
@@ -228,7 +210,7 @@ func activeSessionIDsForWorktree(
 	}
 	storeFailed := false
 	if store != nil {
-		if _, out, err := worktree.CollectWorktreeSessionSets(ctx, store); err == nil {
+		if _, out, err := sessionops.CollectWorktreeSessionSets(ctx, store); err == nil {
 			return out
 		} else {
 			storeFailed = true
@@ -329,7 +311,7 @@ func (s *Controller) OnWorktreeSessionDeleted(sid string) {
 		return
 	}
 	hasPending := s.worktreeSessionTail != nil && s.worktreeSessionTail[sid] != nil
-	_, hasRecord := worktree.LookupWorktreeRecord(coord, sid)
+	_, hasRecord := coord.LookupRecord(sid)
 	if !hasPending && !hasRecord {
 		return
 	}
@@ -351,7 +333,7 @@ func (s *Controller) OnWorktreeSessionDeleted(sid string) {
 				return
 			}
 		}
-		if _, ok := worktree.LookupWorktreeRecord(coord, sid); ok {
+		if _, ok := coord.LookupRecord(sid); ok {
 			reportWorktreeErr("worktree delete cleanup", sid, coord.RemoveOnDelete(ctx, sid))
 			rt.Dispatch(func() {
 				if s.worktreeSessionTail[sid] == done {
@@ -606,7 +588,7 @@ func (s *Controller) OnWorktreeCWDChanged(sessionID, _ string, newCWD string) {
 		if cwd != "" {
 			sidebarproj.RefreshGitStatusFor(s.App, cwd, true)
 		}
-		if rec, ok := worktree.LookupWorktreeRecord(s.Worktree, sid); ok {
+		if rec, ok := s.Worktree.LookupRecord(sid); ok {
 			if repoRoot := strings.TrimSpace(rec.RepoRoot); repoRoot != "" && repoRoot != cwd {
 				sidebarproj.RefreshGitStatusFor(s.App, repoRoot, true)
 			}

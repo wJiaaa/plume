@@ -15,6 +15,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -34,17 +35,18 @@ import (
 	chattranscript "plume/internal/app/chat/transcript"
 	viewssidechat "plume/internal/app/pluginviews/collab/sidechat"
 	viewsimage "plume/internal/app/pluginviews/ops/image"
-	viewworktree "plume/internal/app/pluginviews/vcs/worktree"
 	viewsbrowser "plume/internal/app/pluginviews/web/browser"
 	viewspreview "plume/internal/app/pluginviews/web/preview"
 	"plume/internal/app/shell/pluginui"
+	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/infra/locales"
 	collabbots "plume/internal/plugin/builtin/collab/bots"
+	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
 	opsimage "plume/internal/plugin/builtin/ops/image"
-	vcsworktree "plume/internal/plugin/builtin/vcs/worktree"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
 	webpreview "plume/internal/plugin/builtin/web/preview"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -758,7 +760,7 @@ func (p *perfPTYConn) Close() error {
 	return nil
 }
 
-// setupPerfFullShellEnv 装配完整 11 个内置契约插件与 19 个原生视图的真实测试壳环境。
+// setupPerfFullShellEnv 装配完整 10 个内置契约插件与 17 个原生视图的真实测试壳环境。
 func setupPerfFullShellEnv(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	t.Helper()
 	h := newHarness(t)
@@ -788,7 +790,7 @@ func setupPerfFullShellEnv(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	h.tester.SetLocale("zh-Hans")
 	h.tester.Resize(1440, 900)
 	h.applyUntil("内置契约插件目录初始化就绪", func() bool {
-		return len(pluginRT.CatalogSnapshot()) >= 11
+		return len(pluginRT.CatalogSnapshot()) >= 10
 	})
 	h.settle()
 	return h, pluginRT
@@ -1843,27 +1845,38 @@ func benchMenuPanelSessionHotDisable(t *testing.T, cfg perfBenchConfig) perfScen
 
 	// 同时挂载独立 Worktree Chip 菜单测试视口，覆盖菜单打开/关闭的真实 Popover 帧耗时。
 	wtRPC := &perfRPCCounter{}
-	wtStatusRaw, _ := json.Marshal(pluginapi.WorktreeStatusResponse{
-		HasActiveWorktree: true,
-		Exists:            true,
-		Branch:            "feat/perf-bench",
-		Base:              "main",
-		UnmergedCount:     3,
-	})
-	wtView := pluginsurface.View{
-		PluginID:  vcsworktree.PluginID,
-		SlotID:    vcsworktree.ComposerChipSlotID,
-		SurfaceID: "ext:plume.worktree:composer-chip",
-		SessionID: s1.ID,
-		Call: func(method string, args json.RawMessage, done func(json.RawMessage, error)) {
-			// 与宿主 pluginui.Manager 一致：点击菜单触发的状态刷新属于异步 RPC，不阻塞当前 UI 渲染帧。
-			wtRPC.recordCall(len(args), len(wtStatusRaw), false)
-			if done != nil {
-				done(wtStatusRaw, nil)
-			}
-		},
-		Subscribe: func(func(string, json.RawMessage)) func() { return func() {} },
+	wtCoord := h.app.worktreeCoord
+	perfRepo := t.TempDir()
+	runPerfGit := func(dir string, args ...string) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=PlumePerf",
+			"GIT_AUTHOR_EMAIL=perf@example.com",
+			"GIT_COMMITTER_NAME=PlumePerf",
+			"GIT_COMMITTER_EMAIL=perf@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("perf git %v failed: %v\n%s", args, err, string(out))
+		}
 	}
+	runPerfGit(perfRepo, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(perfRepo, "README.md"), []byte("perf\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runPerfGit(perfRepo, "add", "README.md")
+	runPerfGit(perfRepo, "commit", "-m", "init")
+	sel := true
+	perfWS, err := wtCoord.PrepareTurnWorkspace(t.Context(), wt.TurnWorkspaceRequest{
+		SessionID: s1.ID, ProjectID: "p-perf", ProjectRoot: perfRepo,
+		FallbackCWD: perfRepo, IsNewSession: true, WorktreeSelected: &sel,
+	})
+	if err != nil || !perfWS.Created {
+		t.Fatalf("prepare perf worktree failed: res=%+v err=%v", perfWS, err)
+	}
+	wtBranch := perfWS.Record.Branch
+	h.app.CommitActiveSession(s1.ID)
+	h.app.SyncStageNav()
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
 	palSig := ui.NewSignal(pal)
@@ -1871,7 +1884,7 @@ func benchMenuPanelSessionHotDisable(t *testing.T, cfg perfBenchConfig) perfScen
 		layout.BindWindowScrollClaim(ui.Current())
 		theme.Bind(palSig)
 		ui.Box().Style(s.Padding(24)).Children(func() {
-			viewworktree.BuildChip(wtView, viewworktree.Deps{})
+			sidebarproj.BuildComposerWorkspaceBar(&h.app.App, &h.app.sidebar.projects)
 		})
 	}, 640, 420)
 	t.Cleanup(func() {
@@ -2004,7 +2017,7 @@ func benchMenuPanelSessionHotDisable(t *testing.T, cfg perfBenchConfig) perfScen
 			case slot == 0 || slot == 8:
 				wtRPC.setLocalPhase(true)
 				if slot == 0 {
-					if err := wtTT.Click("feat/perf-bench"); err != nil {
+					if err := wtTT.Click(wtBranch); err != nil {
 						clickMisses++
 						if firstClickMissErr == "" {
 							firstClickMissErr = fmt.Sprintf("worktree_chip: %v", err)
@@ -2253,7 +2266,7 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 					return
 				}
 				ui.Column().Key(fmt.Sprintf("t11-stage-%d", r)).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-					viewworktree.BuildChip(makeTrackedView(vcsworktree.PluginID, vcsworktree.ComposerChipSlotID, fmt.Sprintf("t11-wt-%d", r), r), viewworktree.Deps{})
+					viewssidechat.BuildSettings(makeTrackedView(collabsidechat.PluginID, collabsidechat.SettingsSlotID, fmt.Sprintf("t11-sc-%d", r), r), viewssidechat.Deps{})
 					viewsimage.BuildCard(makeTrackedView(opsimage.PluginID, "image-card", fmt.Sprintf("t11-img-%d", r), r), viewsimage.Deps{})
 					viewspreview.BuildPanel(makeTrackedView(webpreview.PluginID, webpreview.PanelSlotID, fmt.Sprintf("t11-pv-%d", r), r), viewspreview.Deps{
 						BuildViewport:    func(string) {},

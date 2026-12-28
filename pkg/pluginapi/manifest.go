@@ -265,7 +265,6 @@ const (
 	UISlotSessionMark        UISlotKind = "session_mark"
 	UISlotWelcomeLine        UISlotKind = "welcome_line"
 	UISlotComposerHint       UISlotKind = "composer_hint"
-	UISlotDeleteNote         UISlotKind = "delete_note"
 	UISlotSessionMenuItem    UISlotKind = "session_menu_item"
 	UISlotQueueAction        UISlotKind = "queue_action"
 	UISlotQuoteAction        UISlotKind = "quote_action"
@@ -293,7 +292,7 @@ func ValidUISlotKind(k UISlotKind) bool {
 		UISlotCodeBlock, UISlotDocumentViewer, UISlotAgentDelivery, UISlotConversationCard,
 		UISlotComposerItem, UISlotComposerChip, UISlotComposerAbove, UISlotSessionToolbar,
 		UISlotTurnFooter, UISlotReplyAction, UISlotEnvironmentSection, UISlotSessionMark,
-		UISlotWelcomeLine, UISlotComposerHint, UISlotDeleteNote, UISlotSessionMenuItem,
+		UISlotWelcomeLine, UISlotComposerHint, UISlotSessionMenuItem,
 		UISlotQueueAction, UISlotQuoteAction, UISlotMentions, UISlotToolLine, UISlotSkin,
 		UISlotReplyTransform, UISlotLinkOpener, UISlotTerminalOpener, UISlotTerminalRunner,
 		UISlotNativeSettings, UISlotGeneralSettings, UISlotRailMeter, UISlotPageSidebar, UISlotStartPaneItem,

@@ -92,7 +92,6 @@ APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS: frozenset[str] = frozenset({
     "plume/internal/plugin/builtin/ops/festival",
     "plume/internal/plugin/builtin/ops/image",
     "plume/internal/plugin/builtin/ops/sessioncards",
-    "plume/internal/plugin/builtin/vcs/worktree",
     "plume/internal/plugin/builtin/web/browser",
     "plume/internal/plugin/builtin/web/preview",
 })
@@ -499,7 +498,6 @@ TIER_B_EXACT_CROSS_DOMAIN_ALLOW: frozenset[tuple[str, str]] = frozenset({
     ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/spawnsession"),
     ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/subagents"),
     ("plume/internal/app/shell", "plume/internal/app/pluginviews/ops/image"),
-    ("plume/internal/app/shell", "plume/internal/app/pluginviews/vcs/worktree"),
     ("plume/internal/app/shell", "plume/internal/app/pluginviews/web/browser"),
     ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/collab/sidechat"),
     ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/collab/subagents"),
@@ -556,7 +554,6 @@ PLUGINOPS_EXACT_CROSS_DOMAIN_ALLOW: dict[str, frozenset[str]] = {
         "plume/internal/app/desktop/bridge/web",
         "plume/internal/app/pluginviews/ops/image",
         "plume/internal/plugin/builtin/ops/image",
-        "plume/internal/plugin/builtin/vcs/worktree",
     }),
     "pluginops/collab": frozenset({
         "plume/internal/app/chat/transcript",
@@ -658,7 +655,6 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
             "capext/subsessions",
             "capext/webhost",
             "capext/media",
-            "capext/worktree",
             "capimpl",
             "extproviders",
         }),
@@ -666,7 +662,6 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
         "capext/subsessions": frozenset({"capimpl"}),
         "capext/webhost": frozenset({"capimpl"}),
         "capext/media": frozenset({"capimpl"}),
-        "capext/worktree": frozenset(),
         "mcpbridge": frozenset({"procstdio"}),
     },
     "app/state/*": {

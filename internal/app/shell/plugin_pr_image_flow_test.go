@@ -155,7 +155,6 @@ func buildPlan08CapextDeps(t *testing.T, h *harness, pluginRT *pluginruntime.Run
 		Steward: h.app.steward,
 		ExtraDeps: func(deps *capext.Deps) error {
 			deps.DesktopOps = h.app.screenHost
-			deps.WorktreeOps = h.app.sessions.WorktreeOps(h.store)
 			h.app.collab.BindCapextDeps(deps, h.store)
 			deps.WebHost = h.app.web
 			return nil

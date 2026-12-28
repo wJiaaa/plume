@@ -443,8 +443,11 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 
 	for _, tc := range cases {
 		wantBodyText := "contract-settings-body:" + tc.pluginID
-		if tc.pluginID == "plume.usage" {
+		switch tc.pluginID {
+		case "plume.usage":
 			wantBodyText = m.UsageRange7D()
+		case "plume.worktree":
+			wantBodyText = m.WtSettingsRootLabel()
 		}
 
 		t.Run(tc.name+"/host_enabled", func(t *testing.T) {
@@ -719,7 +722,6 @@ func TestPluginNativeSettingsChildOverlayGuardBlocksSettingsClose(t *testing.T) 
 		sec     state.SettingsSectionID
 		wantPID string
 	}{
-		{sec: state.SecWorktree, wantPID: "plume.worktree"},
 		{sec: state.SecAgents, wantPID: "plume.subagents"},
 		{sec: state.SecBrowser, wantPID: "plume.browser"},
 		{sec: state.SecPlugins, wantPID: ""},

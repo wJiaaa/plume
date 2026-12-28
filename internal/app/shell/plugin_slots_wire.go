@@ -22,6 +22,7 @@ import (
 	panelframe "plume/internal/app/panel/frame"
 	setdialog "plume/internal/app/settings/dialog"
 	setusage "plume/internal/app/settings/dialog/usage"
+	setworktree "plume/internal/app/settings/dialog/worktree"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/pluginops/actions"
 	"plume/internal/app/shell/pluginops/capabilities"
@@ -148,14 +149,33 @@ func (a *app) wirePluginOpsHosts() {
 		HandleWebPublishEvent: func(pid string, instGen uint64, body pluginapi.UIPublishBody, nativeMatched bool) {
 			a.web.HandlePublishedBrowserSurface(pid, instGen, body, nativeMatched)
 		},
-		HasWorktreeCoordinator: func() bool { return a.worktreeCoord != nil },
-		NativeBuiltins:         a.nativeBuiltinSpecs(),
+		NativeBuiltins: a.nativeBuiltinSpecs(),
 	})
 }
 
 // nativeBuiltinSpecs 登记直连本体、不走外部插件协议但接入「设置 › 插件 › 内置」统一展示与热启停的原生模块。
 func (a *app) nativeBuiltinSpecs() []actions.NativeBuiltinSpec {
 	return []actions.NativeBuiltinSpec{
+		{
+			ID:          setworktree.PluginID,
+			Name:        func(m locales.Messages) string { return m.WtPluginName() },
+			Description: func(m locales.Messages) string { return m.WtPluginDesc() },
+			Version:     setworktree.DefaultVersion,
+			Category:    stateplugins.CategoryWorkspace,
+			Icon:        icons.GitFork,
+			CanDisable:  true,
+			HasSettings: true,
+			IsEnabled: func() bool {
+				return ui.Untrack(func() bool { return a.Prefs.PluginEnabled(setworktree.PluginID, true) })
+			},
+			SetEnabled: func(enabled bool) error {
+				a.Prefs.SetPluginEnabled(setworktree.PluginID, enabled)
+				a.SavePreferences()
+				a.PluginsSignals().BumpCatalog()
+				a.Workspace.BumpWorkspace()
+				return nil
+			},
+		},
 		{
 			ID:          setusage.PluginID,
 			Name:        func(m locales.Messages) string { return m.UsagePluginName() },
@@ -166,7 +186,7 @@ func (a *app) nativeBuiltinSpecs() []actions.NativeBuiltinSpec {
 			CanDisable:  true,
 			HasSettings: true,
 			IsEnabled: func() bool {
-				return a.Prefs.PluginEnabled(setusage.PluginID, true)
+				return ui.Untrack(func() bool { return a.Prefs.PluginEnabled(setusage.PluginID, true) })
 			},
 			SetEnabled: func(enabled bool) error {
 				a.Prefs.SetPluginEnabled(setusage.PluginID, enabled)

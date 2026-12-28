@@ -99,7 +99,7 @@ func (st *State) BuildSlotForSessionFiltered(slot uischema.SlotKind, sessionID s
 		st.mountCollapsibleBannerList(scopeKey, fetch, func(ms *mountedSurface) {
 			st.buildComposerAboveBannerReactive(ms)
 		})
-	case slot == uischema.SlotWelcomeLine || slot == uischema.SlotComposerHint || slot == uischema.SlotDeleteNote:
+	case slot == uischema.SlotWelcomeLine || slot == uischema.SlotComposerHint:
 		st.mountScopedSurfaceList(scopeKey, fetch, func(children func()) {
 			ui.Column().Key("pslot-"+string(slot)).Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(children)
 		}, func(ms *mountedSurface) { st.buildBannerSurfaceReactive(ms) })
@@ -139,7 +139,7 @@ func isHiddenSlotSurface(slot uischema.SlotKind, surf Surface) bool {
 		return doc.Disabled && isIconOnlySurface(doc)
 	case uischema.SlotSessionMark:
 		return doc.Disabled || doc.SessionMark == nil
-	case uischema.SlotReplyAction, uischema.SlotComposerAbove, uischema.SlotWelcomeLine, uischema.SlotComposerHint, uischema.SlotDeleteNote, uischema.SlotGeneralSettings:
+	case uischema.SlotReplyAction, uischema.SlotComposerAbove, uischema.SlotWelcomeLine, uischema.SlotComposerHint, uischema.SlotGeneralSettings:
 		// 回复底栏动作、横幅、提醒与常规页嵌入行发布 Disabled 且空 Nodes 视作显式清空，不渲染空占位。
 		return doc.Disabled && len(doc.Nodes) == 0
 	default:
@@ -521,7 +521,6 @@ func (st *State) buildBannerSurfaceReactive(ms *mountedSurface) {
 	r := theme.Reader()
 	initSurf := ms.surfPeek()
 	keyPrefix := surfaceKeyPrefix(initSurf)
-	isDelete := initSurf.Document.Slot == uischema.SlotDeleteNote
 
 	banner := ui.Column().Key(keyPrefix).Style(
 		s.Width(s.Fill),
@@ -529,12 +528,7 @@ func (st *State) buildBannerSurfaceReactive(ms *mountedSurface) {
 		s.Gap(theme.Space4),
 		s.BorderWidth(1),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			bg, border := cur.SettingsCard, cur.SettingsCardBorder
-			if isDelete {
-				bg = cur.Danger.Alpha(theme.Lerp(0.06, 0.10, cur.DarkMix))
-				border = cur.Danger.Alpha(theme.Lerp(0.24, 0.34, cur.DarkMix))
-			}
-			attrs := []s.Attr{s.Radius(cur.RBtn), s.Background(bg), s.BorderColor(border)}
+			attrs := []s.Attr{s.Radius(cur.RBtn), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder)}
 			if ms.surf().Document.Disabled {
 				attrs = append(attrs, s.Opacity(0.55))
 			}
@@ -549,20 +543,13 @@ func (st *State) buildBannerSurfaceReactive(ms *mountedSurface) {
 		}, func() {
 			ui.Row().Key(keyPrefix+"-hd").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 				ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Title) != "" }, func() {
-					titleCol := s.Palette.Text
-					if isDelete {
-						titleCol = s.Palette.Danger
-					}
 					ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Title) }).Style(
 						s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
-						s.TextColor(titleCol), s.Grow(1), s.MinWidth(0),
+						s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0),
 					)
 				})
 				ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Badge) != "" }, func() {
 					tone := display.BadgeNeutral
-					if isDelete {
-						tone = display.BadgeDanger
-					}
 					display.Badge(display.BadgeSpec{
 						Key:      keyPrefix + "-badge",
 						Text:     func() string { return strings.TrimSpace(ms.surf().Document.Badge) },

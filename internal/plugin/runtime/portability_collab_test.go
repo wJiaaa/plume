@@ -33,7 +33,6 @@ import (
 	pluginhost "plume/internal/plugin/host"
 	"plume/internal/plugin/runtime/capext"
 	"plume/internal/plugin/runtime/capext/subsessions"
-	"plume/internal/plugin/runtime/capext/worktree"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
@@ -319,7 +318,7 @@ func newCollabTriadHarness(
 		PeerPacer:           guard.NewPeerPacer(),
 		TaskLedger:          deliveryCoord.Tasks(),
 		SpawnedReports:      deliveryCoord.SpawnedReports(),
-		WorktreeOps:         worktree.NewCoordinatorWorktreeOps(wtCoord, worktree.CoordinatorWorktreeHooks{Store: store}),
+		WorktreeCoord:       wtCoord,
 		CollabSubsessionOps: h.subCoord,
 		ParentQueueOps:      h.parentQueueOps,
 		DataDir:             dataDir,

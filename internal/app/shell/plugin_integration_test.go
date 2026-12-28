@@ -317,9 +317,30 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 			t.Fatalf("主设置插件页缺少 %q，实际文本：%q", want, h.tester.Texts())
 		}
 	}
-	if err := h.tester.Click(m.SettingsPluginsConfigure()); err != nil {
-		t.Fatalf("点击插件配置按钮失败: %v", err)
+	rowRect, ok := h.tester.Find("壳层演示插件")
+	if !ok {
+		t.Fatalf("未找到测试插件行「壳层演示插件」，texts=%q", h.tester.Texts())
 	}
+	var cfgBounds ui.Rect
+	foundCfg := false
+	for _, info := range h.tester.AccessAll() {
+		if info.Name != m.SettingsPluginsConfigure() {
+			continue
+		}
+		dy := info.Bounds.Center().Y - rowRect.Center().Y
+		if dy < 0 {
+			dy = -dy
+		}
+		if dy < 36 {
+			cfgBounds = info.Bounds
+			foundCfg = true
+			break
+		}
+	}
+	if !foundCfg {
+		t.Fatalf("未找到「壳层演示插件」行的配置按钮，texts=%q", h.tester.Texts())
+	}
+	h.tester.ClickAt(cfgBounds.Center())
 	h.settle()
 	if !h.tester.HasText("壳层插件专属配置内容") || !h.tester.HasText(m.CommonBack()) {
 		t.Fatalf("进入插件二级详情页后应呈现专属表单与返回按钮，实际文本：%q", h.tester.Texts())

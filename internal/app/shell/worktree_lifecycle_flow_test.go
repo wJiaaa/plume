@@ -23,6 +23,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chattools "plume/internal/app/chat/tools"
+	setworktree "plume/internal/app/settings/dialog/worktree"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
@@ -30,7 +31,6 @@ import (
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/core/workspace/project"
-	vcsworktree "plume/internal/plugin/builtin/vcs/worktree"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/theme"
@@ -258,7 +258,7 @@ func TestWorktreeLifecyclePermissionDiffCommentsAndPluginDisabled(t *testing.T) 
 	h.app.SidebarSignals().BumpMenus()
 
 	// 热停用 plume.worktree：验证删会话告警仍由宿主 Coordinator 兜底触发，且既有工作树会话可继续正常聊天。
-	if err := h.app.actions.SetPluginEnabled(vcsworktree.PluginID, false); err != nil {
+	if err := h.app.actions.SetPluginEnabled(setworktree.PluginID, false); err != nil {
 		t.Fatalf("停用 plume.worktree 失败: %v", err)
 	}
 	h.settle()

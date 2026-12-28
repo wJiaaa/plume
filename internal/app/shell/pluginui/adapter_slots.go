@@ -1,5 +1,5 @@
 // adapter_slots.go 实现 ExternalUIAdapter 面向各业务域窄 Host 槽位契约的预编译索引查询与渲染：
-// 覆盖面板元数据、关闭守卫、外链打开、删除风险说明、开始页目标导航、工具卡片、划选/排队与 Cmd+K 动作，
+// 覆盖面板元数据、关闭守卫、外链打开、开始页目标导航、工具卡片、划选/排队与 Cmd+K 动作，
 // 并将静态槽位点击统一路由至 ui.rpc "slot.invoke"。
 package pluginui
 
@@ -20,10 +20,7 @@ import (
 	"plume/internal/ui/tokens/icons"
 )
 
-const (
-	linkOpenerRPCTimeout = 500 * time.Millisecond
-	deleteNoteRPCTimeout = 300 * time.Millisecond
-)
+const linkOpenerRPCTimeout = 500 * time.Millisecond
 
 var panelCloseGuardTimeout = 1500 * time.Millisecond
 
@@ -138,77 +135,6 @@ func (a *ExternalUIAdapter) OpenLink(rawURL, sessionID string, forceExternal boo
 		}
 	}
 	return false, nil
-}
-
-func isExcludedPlugin(pluginID string, excludePluginIDs []string) bool {
-	for _, ex := range excludePluginIDs {
-		if ex != "" && pluginID == ex {
-			return true
-		}
-	}
-	return false
-}
-
-// NativeSessionDeleteNoteOnUI 仅在 UI 主线程读取原生 delete_note 轻槽位不可变快照，严禁在后台协程调用。
-func (a *ExternalUIAdapter) NativeSessionDeleteNoteOnUI(excludePluginIDs ...string) (stateplugins.SessionDeleteNote, bool) {
-	if a == nil {
-		return stateplugins.SessionDeleteNote{}, false
-	}
-	for _, surf := range a.nativeSurfacesBySlot(uischema.SlotDeleteNote, "") {
-		if isExcludedPlugin(surf.Owner, excludePluginIDs) {
-			continue
-		}
-		title, detail := firstNonEmptyStr(surf.Document.Title, surf.OwnerName, surf.Owner), firstNonEmptyStr(surf.Document.Subtitle, firstNodeSummaryText(surf.Document.Nodes))
-		if title != "" || detail != "" {
-			return stateplugins.SessionDeleteNote{PluginID: surf.Owner, Title: title, Detail: detail}, true
-		}
-	}
-	return stateplugins.SessionDeleteNote{}, false
-}
-
-// ProbeSessionDeleteNoteRPC 线程安全地向声明了 delete_note 槽位的外部插件发起 RPC 探测，不访问任何主线程 UI 状态。
-func (a *ExternalUIAdapter) ProbeSessionDeleteNoteRPC(sessionID string, excludePluginIDs ...string) (stateplugins.SessionDeleteNote, bool) {
-	if a == nil || a.cfg.Manager == nil || !a.cfg.Manager.HasRuntime() {
-		return stateplugins.SessionDeleteNote{}, false
-	}
-	entries := a.slotsByKind(pluginapi.UISlotDeleteNote, "")
-	if len(entries) == 0 {
-		return stateplugins.SessionDeleteNote{}, false
-	}
-	var args json.RawMessage
-	for _, e := range entries {
-		if isExcludedPlugin(e.PluginID, excludePluginIDs) {
-			continue
-		}
-		if args == nil {
-			var err error
-			args, err = marshalRaw(map[string]any{"sessionId": sessionID})
-			if err != nil {
-				return stateplugins.SessionDeleteNote{}, false
-			}
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), deleteNoteRPCTimeout)
-		resp, rpcErr := a.cfg.Manager.InvokeUIRPCSync(ctx, e.PluginID, "", 0, pluginapi.UIRPCRequest{
-			SurfaceID: e.Slot.ID, Method: "session.deleteNote", SessionID: sessionID, Args: args,
-		})
-		cancel()
-		var res struct {
-			Show        bool     `json:"show"`
-			Title       string   `json:"title"`
-			Detail      string   `json:"detail"`
-			Branch      string   `json:"branch"`
-			Uncommitted []string `json:"uncommitted"`
-			Unmerged    int      `json:"unmerged"`
-		}
-		if rpcErr == nil && len(bytes.TrimSpace(resp.Result)) > 0 && json.Unmarshal(resp.Result, &res) == nil &&
-			(res.Show || res.Title != "" || res.Detail != "" || len(res.Uncommitted) > 0 || res.Unmerged > 0) {
-			return stateplugins.SessionDeleteNote{
-				PluginID: e.PluginID, Title: firstNonEmptyStr(res.Title, e.Slot.Title, e.DisplayName, e.PluginID),
-				Detail: res.Detail, Branch: res.Branch, Uncommitted: res.Uncommitted, Unmerged: res.Unmerged,
-			}, true
-		}
-	}
-	return stateplugins.SessionDeleteNote{}, false
 }
 
 // StartPaneTarget 描述开始页或快捷入口待解析与跳转的纯值目标。

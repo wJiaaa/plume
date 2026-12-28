@@ -1,5 +1,5 @@
 // catalog_meta.go 承载插件目录与引擎投影、本地插件检查、启停/刷新/卸载收尾、
-// 通知与 Cmd+K 聚合、起始页插件快照与工作树删除告警汇聚。
+// 通知与 Cmd+K 聚合以及起始页插件快照。
 package actions
 
 import (
@@ -17,7 +17,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/infra/locales"
-	vcsworktree "plume/internal/plugin/builtin/vcs/worktree"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/extproviders"
 	"plume/internal/ui/tokens/icons"
@@ -518,23 +517,4 @@ func (h *Host) CollectStartPanePlugins(sessionID, _ string, m locales.Messages) 
 
 func isSubagentStartPaneRecord(rec delivery.TaskRecord) bool {
 	return rec.Origin == "" || rec.Origin == delivery.TaskOriginLocal || rec.Origin == delivery.TaskOriginProviderNative
-}
-
-// PrepareDeleteWarning 在 UI 主线程截取原生 delete_note 轻槽位不可变快照；
-// 未命中时返回线程安全的后台 RPC 探测函数，彻底隔离主线程 pluginsurface.State 与后台协程。
-func (h *Host) PrepareDeleteWarning(sessionID string) (stateplugins.SessionDeleteNote, bool, func() (stateplugins.SessionDeleteNote, bool)) {
-	extUI := h.extUI()
-	if extUI == nil {
-		return stateplugins.SessionDeleteNote{}, false, nil
-	}
-	var excluded []string
-	if h.deps.HasWorktreeCoordinator != nil && h.deps.HasWorktreeCoordinator() {
-		excluded = []string{vcsworktree.PluginID}
-	}
-	if note, ok := extUI.NativeSessionDeleteNoteOnUI(excluded...); ok {
-		return note, true, nil
-	}
-	return stateplugins.SessionDeleteNote{}, false, func() (stateplugins.SessionDeleteNote, bool) {
-		return extUI.ProbeSessionDeleteNoteRPC(sessionID, excluded...)
-	}
 }

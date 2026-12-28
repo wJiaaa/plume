@@ -76,69 +76,64 @@ func (a *view) buildWorkspaceWorktreeControl(
 	}
 
 	// 新对话首条前：仅在 Git 项目下展示无边框 24px 开关（关闭态纯 14px 图标，开启态展开「工作树」与强调色淡底）。
-	if sid == "" {
-		if a.host.Worktree == nil && a.host.BuildWorktreeComposerBar == nil {
-			return
-		}
-		if curProj == nil || gitSt == nil || !gitSt.IsRepo {
-			return
-		}
-		r := theme.Reader()
-		tip := m.WtToggleTipOff()
-		if enabled {
-			tip = m.WtToggleTipOn()
-		}
-
-		projID := curProj.ID
-		primitive.ClickableBox(primitive.ClickableBoxSpec{
-			Key:        paneScopedKey(cp, "workspace-wt-toggle"),
-			Label:      func() string { return tip },
-			Tooltip:    func() string { return tip },
-			Tone:       primitive.ToneBare,
-			Radius:     primitive.RadiusBtn,
-			Height:     24,
-			MinWidth:   24,
-			Padding:    s.Padding(0, 5),
-			Align:      s.Center,
-			ShrinkZero: true,
-			ExtraStyle: []s.Attr{
-				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-					bg, fgCol := s.Transparent, cur.InkFaint
-					hoverBg, hoverFg := cur.CardHover, cur.Ink
-					pressBg, pressFg := cur.Elevated, cur.Ink
-					if enabled {
-						bg, fgCol = cur.AccentDim, cur.Accent
-						hoverBg, hoverFg = cur.Accent.Alpha(theme.Lerp(0.15, 0.22, cur.DarkMix)), cur.Accent
-						pressBg, pressFg = hoverBg, cur.Accent
-					}
-					return s.Of(
-						s.Background(bg), s.TextColor(fgCol),
-						s.Hover(s.Background(hoverBg), s.TextColor(hoverFg)),
-						s.Pressed(s.Background(pressBg), s.TextColor(pressFg)),
-						theme.HoverAttr(cur.Animating),
-					)
-				}),
-			},
-			OnClick: func() {
-				a.setWorktreePickForProject(projID, !enabled)
-				a.app.Workspace.BumpWorkspace()
-			},
-			Children: func(_ primitive.InteractiveState) {
-				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-					ui.Icon(icons.GitFork).Style(s.Width(14), s.Height(14), s.NoShrink(true))
-					if enabled {
-						ui.Text(m.WtToggleLabel()).Style(
-							s.FontSize(uiSize), s.FontWeight(theme.WeightRegular), s.SingleLine(true), s.Padding(0, 2, 0, 0),
-						)
-					}
-				})
-			},
-		})
+	if sid != "" {
 		return
 	}
-
-	// 已有会话：委托工作树签渲染回调（纯契约插件化后由 SlotComposerChip 承接）。
-	if a.host.BuildWorktreeComposerBar != nil {
-		a.host.BuildWorktreeComposerBar(sid, paneID, windowID)
+	if a.host.Worktree == nil && a.host.BuildWorktreeComposerBar == nil {
+		return
 	}
+	if curProj == nil || gitSt == nil || !gitSt.IsRepo {
+		return
+	}
+	r := theme.Reader()
+	tip := m.WtToggleTipOff()
+	if enabled {
+		tip = m.WtToggleTipOn()
+	}
+
+	projID := curProj.ID
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:        paneScopedKey(cp, "workspace-wt-toggle"),
+		Label:      func() string { return tip },
+		Tooltip:    func() string { return tip },
+		Tone:       primitive.ToneBare,
+		Radius:     primitive.RadiusBtn,
+		Height:     24,
+		MinWidth:   24,
+		Padding:    s.Padding(0, 5),
+		Align:      s.Center,
+		ShrinkZero: true,
+		ExtraStyle: []s.Attr{
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				bg, fgCol := s.Transparent, cur.InkFaint
+				hoverBg, hoverFg := cur.CardHover, cur.Ink
+				pressBg, pressFg := cur.Elevated, cur.Ink
+				if enabled {
+					bg, fgCol = cur.AccentDim, cur.Accent
+					hoverBg, hoverFg = cur.Accent.Alpha(theme.Lerp(0.15, 0.22, cur.DarkMix)), cur.Accent
+					pressBg, pressFg = hoverBg, cur.Accent
+				}
+				return s.Of(
+					s.Background(bg), s.TextColor(fgCol),
+					s.Hover(s.Background(hoverBg), s.TextColor(hoverFg)),
+					s.Pressed(s.Background(pressBg), s.TextColor(pressFg)),
+					theme.HoverAttr(cur.Animating),
+				)
+			}),
+		},
+		OnClick: func() {
+			a.setWorktreePickForProject(projID, !enabled)
+			a.app.Workspace.BumpWorkspace()
+		},
+		Children: func(_ primitive.InteractiveState) {
+			ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
+				ui.Icon(icons.GitFork).Style(s.Width(14), s.Height(14), s.NoShrink(true))
+				if enabled {
+					ui.Text(m.WtToggleLabel()).Style(
+						s.FontSize(uiSize), s.FontWeight(theme.WeightRegular), s.SingleLine(true), s.Padding(0, 2, 0, 0),
+					)
+				}
+			})
+		},
+	})
 }

@@ -1,4 +1,4 @@
-// builtin_manifest_presentation_test.go 锁定 11 个纯契约内置插件清单分类/图标以及原生内置模块（plume.usage）的目录展示。
+// builtin_manifest_presentation_test.go 锁定 10 个纯契约内置插件清单分类/图标以及原生内置模块（plume.usage、plume.worktree）的目录展示。
 package shell
 
 import (
@@ -22,7 +22,6 @@ func TestBuiltinManifestPresentationMatchesCatalogAndEntries(t *testing.T) {
 		"plume.session-status-cards": {pluginapi.CategoryAppearance, "sparkles"},
 		"plume.festival":             {pluginapi.CategoryAppearance, "calendar"},
 		"plume.sessions":             {pluginapi.CategoryCollaboration, "messages-square"},
-		"plume.worktree":             {pluginapi.CategoryWorkspace, "git-fork"},
 		"plume.spawn-session":        {pluginapi.CategoryCollaboration, "git-fork"},
 		"plume.side-chat":            {pluginapi.CategoryCollaboration, "messages-square"},
 		"plume.subagents":            {pluginapi.CategoryCollaboration, "bot"},
@@ -51,17 +50,19 @@ func TestBuiltinManifestPresentationMatchesCatalogAndEntries(t *testing.T) {
 	if seen != len(wantMeta) {
 		t.Fatalf("内置纯契约插件数 = %d，期望 %d", seen, len(wantMeta))
 	}
-	foundNativeUsage := false
+	foundNative := map[string]bool{}
 	for _, ov := range h.app.actions.PluginCatalog(locales.In("zh-Hans")) {
-		if ov.ID == "plume.usage" {
-			foundNativeUsage = true
+		if ov.ID == "plume.usage" || ov.ID == "plume.worktree" {
+			foundNative[ov.ID] = true
 			if ov.Source != stateplugins.SourceBuiltin || ov.Category != stateplugins.CategoryWorkspace || ov.Icon == nil {
-				t.Fatalf("原生内置模块 plume.usage 目录元数据异常: %+v", ov)
+				t.Fatalf("原生内置模块 %s 目录元数据异常: %+v", ov.ID, ov)
 			}
 		}
 	}
-	if !foundNativeUsage {
-		t.Fatal("PluginCatalog 缺少原生内置模块 plume.usage")
+	for _, id := range []string{"plume.usage", "plume.worktree"} {
+		if !foundNative[id] {
+			t.Fatalf("PluginCatalog 缺少原生内置模块 %s", id)
+		}
 	}
 
 	type entryCopy struct{ title, desc string }

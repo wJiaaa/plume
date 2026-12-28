@@ -50,7 +50,6 @@ func (a *app) wireSidebarHosts() {
 		SetAllProjectsCollapsed:  bind1(s, sidebarproj.SetAllProjectsCollapsed),
 		SetGlobalProjectSortMode: bind1(s, sidebarproj.SetGlobalProjectSortMode),
 		Worktree:                 a.worktreeCoord,
-		PrepareDeleteWarning:     a.actions.PrepareDeleteWarning,
 	}
 	a.sidebar.projects = sidebarproj.Host{
 		Sessions:       &a.sidebar.sessions,
@@ -61,6 +60,10 @@ func (a *app) wireSidebarHosts() {
 				a.extUI.BuildComposerChips(sid, paneID, windowID)
 			}
 		},
+		ApplyWorktreeDiffComments:    a.turns.ApplyWorktreeDiffComments,
+		IsWorktreeSessionRunning:     a.sessions.IsWorktreeSessionRunning,
+		OnWorktreeMutated:            a.sessions.OnWorktreeMutated,
+		RevealWorktree:               func(sid string) error { return a.sessions.RevealWorktreePath(sid, false) },
 		SessionHasWorktree:           a.worktreeCoord.HasActiveWorktree,
 		WorktreePickForProject:       a.worktreeCoord.PickForProject,
 		SetWorktreePickForProject:    a.worktreeCoord.SetPickForProject,

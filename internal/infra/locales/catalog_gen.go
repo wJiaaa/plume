@@ -26295,54 +26295,6 @@ func (msgs Messages) WtStatusUncommitted(count int) string {
 	return Catalog.Format(msgs.locale, "wtStatusUncommitted", map[string]any{"count": count})
 }
 
-// WtChipTooltip says "工作树分支 {branch}（基分支 {base}）"
-// in the language the app shows.
-func WtChipTooltip(branch string, base string) string {
-	return Catalog.Say("wtChipTooltip", map[string]any{"branch": branch, "base": base})
-}
-
-// WtChipTooltip says "工作树分支 {branch}（基分支 {base}）"
-// in the language of msgs.
-func (msgs Messages) WtChipTooltip(branch string, base string) string {
-	return Catalog.Format(msgs.locale, "wtChipTooltip", map[string]any{"branch": branch, "base": base})
-}
-
-// WtChipDetachedTip says "工作树目录已收回（分支 {branch} 已保留，发送消息时自动检出）"
-// in the language the app shows.
-func WtChipDetachedTip(branch string) string {
-	return Catalog.Say("wtChipDetachedTip", map[string]any{"branch": branch})
-}
-
-// WtChipDetachedTip says "工作树目录已收回（分支 {branch} 已保留，发送消息时自动检出）"
-// in the language of msgs.
-func (msgs Messages) WtChipDetachedTip(branch string) string {
-	return Catalog.Format(msgs.locale, "wtChipDetachedTip", map[string]any{"branch": branch})
-}
-
-// WtChipConflictTip says "工作树存在合并冲突，点击查看或处理"
-// in the language the app shows.
-func WtChipConflictTip() string {
-	return Catalog.Say("wtChipConflictTip", nil)
-}
-
-// WtChipConflictTip says "工作树存在合并冲突，点击查看或处理"
-// in the language of msgs.
-func (msgs Messages) WtChipConflictTip() string {
-	return Catalog.Format(msgs.locale, "wtChipConflictTip", nil)
-}
-
-// WtChipRunningDisabled says "对话运行中，暂不可执行工作树合并或同步"
-// in the language the app shows.
-func WtChipRunningDisabled() string {
-	return Catalog.Say("wtChipRunningDisabled", nil)
-}
-
-// WtChipRunningDisabled says "对话运行中，暂不可执行工作树合并或同步"
-// in the language of msgs.
-func (msgs Messages) WtChipRunningDisabled() string {
-	return Catalog.Format(msgs.locale, "wtChipRunningDisabled", nil)
-}
-
 // WtMenuTitle says "工作树"
 // in the language the app shows.
 func WtMenuTitle() string {
@@ -26365,18 +26317,6 @@ func WtMenuMergeToBase(base string) string {
 // in the language of msgs.
 func (msgs Messages) WtMenuMergeToBase(base string) string {
 	return Catalog.Format(msgs.locale, "wtMenuMergeToBase", map[string]any{"base": base})
-}
-
-// WtMenuMergeAndArchive says "合并到基分支并归档"
-// in the language the app shows.
-func WtMenuMergeAndArchive() string {
-	return Catalog.Say("wtMenuMergeAndArchive", nil)
-}
-
-// WtMenuMergeAndArchive says "合并到基分支并归档"
-// in the language of msgs.
-func (msgs Messages) WtMenuMergeAndArchive() string {
-	return Catalog.Format(msgs.locale, "wtMenuMergeAndArchive", nil)
 }
 
 // WtMenuSyncFromBase says "从 {base} 同步"
@@ -26679,30 +26619,6 @@ func (msgs Messages) WtRevealFailed(err string) string {
 	return Catalog.Format(msgs.locale, "wtRevealFailed", map[string]any{"err": err})
 }
 
-// WtCreateFailedBanner says "工作树创建失败，已在原目录继续（点击查看详情）"
-// in the language the app shows.
-func WtCreateFailedBanner() string {
-	return Catalog.Say("wtCreateFailedBanner", nil)
-}
-
-// WtCreateFailedBanner says "工作树创建失败，已在原目录继续（点击查看详情）"
-// in the language of msgs.
-func (msgs Messages) WtCreateFailedBanner() string {
-	return Catalog.Format(msgs.locale, "wtCreateFailedBanner", nil)
-}
-
-// WtCreateFailedDialogTitle says "工作树创建失败"
-// in the language the app shows.
-func WtCreateFailedDialogTitle() string {
-	return Catalog.Say("wtCreateFailedDialogTitle", nil)
-}
-
-// WtCreateFailedDialogTitle says "工作树创建失败"
-// in the language of msgs.
-func (msgs Messages) WtCreateFailedDialogTitle() string {
-	return Catalog.Format(msgs.locale, "wtCreateFailedDialogTitle", nil)
-}
-
 // WtCreateFailedDismiss says "我知道了"
 // in the language the app shows.
 func WtCreateFailedDismiss() string {
@@ -26715,18 +26631,6 @@ func (msgs Messages) WtCreateFailedDismiss() string {
 	return Catalog.Format(msgs.locale, "wtCreateFailedDismiss", nil)
 }
 
-// WtConflictBanner says "从 {base} 同步时有 {count} 个文件冲突"
-// in the language the app shows.
-func WtConflictBanner(base string, count int) string {
-	return Catalog.Say("wtConflictBanner", map[string]any{"base": base, "count": count})
-}
-
-// WtConflictBanner says "从 {base} 同步时有 {count} 个文件冲突"
-// in the language of msgs.
-func (msgs Messages) WtConflictBanner(base string, count int) string {
-	return Catalog.Format(msgs.locale, "wtConflictBanner", map[string]any{"base": base, "count": count})
-}
-
 // WtConflictPrompt says "把 {base} 同步进这个工作树时，这些文件有冲突：{files}…"
 // in the language the app shows.
 func WtConflictPrompt(base string, files string) string {
@@ -26737,102 +26641,6 @@ func WtConflictPrompt(base string, files string) string {
 // in the language of msgs.
 func (msgs Messages) WtConflictPrompt(base string, files string) string {
 	return Catalog.Format(msgs.locale, "wtConflictPrompt", map[string]any{"base": base, "files": files})
-}
-
-// WtMergeSuccessToast says "已将 {branch} 合并到 {base}"
-// in the language the app shows.
-func WtMergeSuccessToast(branch string, base string) string {
-	return Catalog.Say("wtMergeSuccessToast", map[string]any{"branch": branch, "base": base})
-}
-
-// WtMergeSuccessToast says "已将 {branch} 合并到 {base}"
-// in the language of msgs.
-func (msgs Messages) WtMergeSuccessToast(branch string, base string) string {
-	return Catalog.Format(msgs.locale, "wtMergeSuccessToast", map[string]any{"branch": branch, "base": base})
-}
-
-// WtMergeUpToDateToast says "{branch} 已全部并入 {base}，无需合并"
-// in the language the app shows.
-func WtMergeUpToDateToast(branch string, base string) string {
-	return Catalog.Say("wtMergeUpToDateToast", map[string]any{"branch": branch, "base": base})
-}
-
-// WtMergeUpToDateToast says "{branch} 已全部并入 {base}，无需合并"
-// in the language of msgs.
-func (msgs Messages) WtMergeUpToDateToast(branch string, base string) string {
-	return Catalog.Format(msgs.locale, "wtMergeUpToDateToast", map[string]any{"branch": branch, "base": base})
-}
-
-// WtMergeFailedToast says "合并到基分支失败：{err}"
-// in the language the app shows.
-func WtMergeFailedToast(err string) string {
-	return Catalog.Say("wtMergeFailedToast", map[string]any{"err": err})
-}
-
-// WtMergeFailedToast says "合并到基分支失败：{err}"
-// in the language of msgs.
-func (msgs Messages) WtMergeFailedToast(err string) string {
-	return Catalog.Format(msgs.locale, "wtMergeFailedToast", map[string]any{"err": err})
-}
-
-// WtSyncSuccessToast says "已从 {base} 同步最新提交"
-// in the language the app shows.
-func WtSyncSuccessToast(base string) string {
-	return Catalog.Say("wtSyncSuccessToast", map[string]any{"base": base})
-}
-
-// WtSyncSuccessToast says "已从 {base} 同步最新提交"
-// in the language of msgs.
-func (msgs Messages) WtSyncSuccessToast(base string) string {
-	return Catalog.Format(msgs.locale, "wtSyncSuccessToast", map[string]any{"base": base})
-}
-
-// WtSyncUpToDateToast says "当前工作树已是 {base} 最新状态"
-// in the language the app shows.
-func WtSyncUpToDateToast(base string) string {
-	return Catalog.Say("wtSyncUpToDateToast", map[string]any{"base": base})
-}
-
-// WtSyncUpToDateToast says "当前工作树已是 {base} 最新状态"
-// in the language of msgs.
-func (msgs Messages) WtSyncUpToDateToast(base string) string {
-	return Catalog.Format(msgs.locale, "wtSyncUpToDateToast", map[string]any{"base": base})
-}
-
-// WtSyncConflictToast says "从 {base} 同步发生冲突，共 {count} 个文件待解决"
-// in the language the app shows.
-func WtSyncConflictToast(base string, count int) string {
-	return Catalog.Say("wtSyncConflictToast", map[string]any{"base": base, "count": count})
-}
-
-// WtSyncConflictToast says "从 {base} 同步发生冲突，共 {count} 个文件待解决"
-// in the language of msgs.
-func (msgs Messages) WtSyncConflictToast(base string, count int) string {
-	return Catalog.Format(msgs.locale, "wtSyncConflictToast", map[string]any{"base": base, "count": count})
-}
-
-// WtSyncAbortToast says "已放弃同步并恢复工作树"
-// in the language the app shows.
-func WtSyncAbortToast() string {
-	return Catalog.Say("wtSyncAbortToast", nil)
-}
-
-// WtSyncAbortToast says "已放弃同步并恢复工作树"
-// in the language of msgs.
-func (msgs Messages) WtSyncAbortToast() string {
-	return Catalog.Format(msgs.locale, "wtSyncAbortToast", nil)
-}
-
-// WtSyncFailedToast says "从基分支同步失败：{err}"
-// in the language the app shows.
-func WtSyncFailedToast(err string) string {
-	return Catalog.Say("wtSyncFailedToast", map[string]any{"err": err})
-}
-
-// WtSyncFailedToast says "从基分支同步失败：{err}"
-// in the language of msgs.
-func (msgs Messages) WtSyncFailedToast(err string) string {
-	return Catalog.Format(msgs.locale, "wtSyncFailedToast", map[string]any{"err": err})
 }
 
 // WtSidebarTip says "工作树：{branch}"

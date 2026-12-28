@@ -39,7 +39,6 @@ type Host struct {
 	SetAllProjectsCollapsed      func(collapsed bool)
 	SetGlobalProjectSortMode     func(mode string)
 	SidebarMenuItems             func(req stateplugins.SidebarSessionReq, m locales.Messages) []stateplugins.SidebarMenuItem
-	PrepareDeleteWarning         func(sessionID string) (immediate stateplugins.SessionDeleteNote, hasImmediate bool, probeRPC func() (stateplugins.SessionDeleteNote, bool))
 
 	pinnedGen        map[string]uint64
 	unreadGen        map[string]uint64

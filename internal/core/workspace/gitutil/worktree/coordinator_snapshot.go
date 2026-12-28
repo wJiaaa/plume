@@ -63,6 +63,22 @@ func (c *Coordinator) SnapshotOf(sessionID string) (WorktreeRiskSnapshot, bool) 
 	return cloneRiskSnapshot(snap), true
 }
 
+// LookupRecord 优先从内存快照、其次从持久化工作树索引查询指定会话的工作树记录。
+func (c *Coordinator) LookupRecord(sessionID string) (SessionRecord, bool) {
+	sid := strings.TrimSpace(sessionID)
+	if c == nil || sid == "" {
+		return SessionRecord{}, false
+	}
+	if snap, ok := c.loadSnapshotRaw(sid); ok {
+		return snap.Record, true
+	}
+	if eng := c.engine; eng != nil {
+		rec, ok, err := eng.Store().GetSession(sid)
+		return rec, err == nil && ok
+	}
+	return SessionRecord{}, false
+}
+
 // NeedsProbeRefresh 使用注入时钟纯内存判断指定会话的探测快照是否已过 TTL 需要刷新。
 func (c *Coordinator) NeedsProbeRefresh(sessionID string, ttl time.Duration) bool {
 	snap, exists := c.loadSnapshotRaw(sessionID)
