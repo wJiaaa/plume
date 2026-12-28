@@ -14,6 +14,31 @@ const (
 
 // embeddedReleaseNotes 按版本号（不含前导 v）保存应用内置双语更新说明，供关于页与更新弹窗常驻展示。
 var embeddedReleaseNotes = map[string]string{
+	"0.3.20": `<!-- lang:zh-Hans -->
+### 小狐狸一直陪着你
+- **对话里也在**：进入对话后，小狐狸会继续坐在输入框上，不再消失；需要你确认操作时，它会自己让开。
+- **看不见时就休息**：被全屏面板盖住时，小狐狸会停下来，减少耗电。
+- **重播首次启动动画更顺**：在 Mac 上从设置里重播时，会先关掉设置窗口。
+
+### 拍档和节日氛围改为插件
+- **需要的再装**：拍档和节日氛围不再内置，会陆续在插件市场上架。
+- **之前的内容都保留**：你建过的拍档和聊天记录仍在本机，装上拍档插件就能接着用。
+
+### 插件能做更多
+- **更多原生控件**：插件界面可以直接使用 Plume 的模型选择、会话确认卡片和侧边面板。
+
+<!-- lang:en -->
+### The Fox Stays with You
+- **In your chats too**: The fox now stays on the composer after you enter a chat, and steps aside when Plume needs your approval.
+- **Rests when out of sight**: The fox stops moving while a full-screen panel covers it, which saves power.
+- **Smoother replay of the first-launch animation**: On a Mac, replaying it from Settings now closes the Settings window first.
+
+### Partners and Festival Become Plugins
+- **Install only what you need**: Partners and Festival are no longer built in. They will arrive in the plugin market over time.
+- **Your content is kept**: The partners you created and their chats stay on your computer. Install the Partners plugin to pick up where you left off.
+
+### Plugins Can Do More
+- **More native controls**: Plugin pages can use Plume's own model picker, session approval cards, and side panels.`,
 	"0.3.19": `<!-- lang:zh-Hans -->
 ### 对话查找与浏览体验
 - **会话内查找内容**：按 Cmd+F（Windows / Linux 为 Ctrl+F）可在当前对话中搜索关键词，在正文与代码块内高亮匹配项，并支持跨窗口与长会话自动滚动定位。
@@ -107,50 +132,9 @@ var embeddedReleaseNotes = map[string]string{
 ### External Engine Prompt Cache & Platform Hardening
 - **Preserved external engine Prompt Cache & accurate context estimates**: Split external engine prompts into a stable static prefix and dynamic per-turn ` + "`TurnContext`" + ` so cache hits stay high across turns; fixed forked-compaction cache reuse, read-only memory previews, and post-compaction token estimate drift.
 - **Windows console flash fix & sandbox hardening**: Eliminated flashing console windows when spawning Windows subprocesses and hardened Windows sandbox boundaries and panic diagnostics.`,
-	"0.3.16": `<!-- lang:zh-Hans -->
-### 智能界面
-- **回答里直接出现能操作的界面**：问趋势、对比、清单、步骤、行程、测验或换算时，回答里会直接出现图表、清单和计算器。边写边显示，没写完就能用。
-- **拖一拖、点一点就有结果**：改滑杆、打勾、选选项，相关的数字、表格和曲线马上跟着变；图表可以点选查看每个点的数值。改过的内容会保存，下次打开还在，复制时也按改过的内容复制。
-- **随时可以关**：不需要时，在「设置 › 常规」里关闭「智能界面」。新开的对话效果最好。
-
-### 对话交互、流式动效与模型适配
-- **审批与提问搬进消息流底部**：工具审批、多题提问、计划确认和连接器表单不再弹窗打断，直接在对话底部操作；审批卡支持分体下拉选项、长代码改动就地展收和填写备注，提问卡支持多题向导、字母快捷键和自由输入，滚离时底部胶囊可一键回跳。
-- **流式跟底更顺滑，首条消息秒出标题**：重做主对话流式跟底、首帧入场与步骤落定等微动效，边生成边滚动不再发飘或滞后；发出第一条消息即刻生成初始标题并平滑显影（自动过滤图片和附件占位标记）；回复操作栏右侧直接显示耗时、Token、缓存命中率与估算费用，悬停可看明细。
-- **拍档群聊与关联会话状态更准**：修复群聊回复极快结束卡住、晚到整段蹦出及误播上轮内容的问题；环境区的关联会话与分叉会话统一显示准确的实时与结束状态。
-- **多厂商模型自愈与插件工具优化**：增强多厂商模型协议适配、缓存路由和参数报错自动降级重试；工具改为统一按需搜索与调用，插件工具卡片自动识别展示。
-
-### 三端界面统一，动画更稳
-- **顶部合成一条**：Mac、Windows、Linux 的主窗口、拍档群聊和独立窗口，顶部都合成同一条窄栏。标题、更新按钮、面板标签和面板开关排在一行，不再占两层高度，也不再互相遮挡。
-- **不再碰到系统按钮**：Windows 和 Linux 上收起侧栏、拖窄面板时，标签和按钮会给最小化、最大化、关闭让出位置；Windows 窗口最大化后，按钮图标会换成「还原」。
-- **窄面板里看得清当前标签**：右侧面板变窄时，先收起项目切换器的文字，再缩短标签，当前标签的名字尽量显示完整。
-- **动画逐帧打磨**：收放侧栏、打开和最大化面板、切换页面、进出全屏、展开项目和分组都平滑过渡，不再抖动、重影或闪一下；下载更新时，更新按钮的宽度保持不变。
-- **群聊记录不再丢前文**：切到别的页面再回到群聊，较早的消息不会再消失。
-- **预览和导出更方便**：右侧文件预览可以直接看本地 HTML 的网页效果，也能切回源码；导出会话会带上全部子会话，还能导出去掉隐私信息的诊断包。
-- **对话细节修复**：切换会话时图片不再停在占位图，拖动面板时不再闪白；划选文字到边缘会自动滚动；环境区的关联会话不再串到别的会话。
-
-<!-- lang:en -->
-### Intelligent UI
-- **Replies you can use, not just read**: Ask about trends, comparisons, checklists, steps, trips, quizzes, or conversions and the reply shows live charts, checklists, and calculators. They appear as the reply is written and work before it is finished.
-- **Adjust and see the result**: Move a slider, tick a box, or pick an option and the related numbers, tables, and curves update at once; select any point on a chart to read its value. Your changes are saved, are still there next time, and are what you get when you copy.
-- **Easy to turn off**: Switch off **Intelligent UI** under **Settings › General** if you don't want it. It works best in a new chat.
-
-### Inline Approvals, Smoother Streaming & Model Fixes
-- **Approvals and questions right in the chat stream**: Tool approvals, multi-question prompts, plan confirmations, and connector forms now appear inline at the bottom of the chat instead of interrupting in popups. Approval cards offer a split dropdown, inline expand/collapse for long diffs, and custom notes; question cards support multi-step wizards, letter shortcuts, and free text, with a jump-back pill when scrolled away.
-- **Smoother streaming, instant titles & inline turn stats**: Reworked live scroll-following, first-frame entrance, and step transitions so streaming stays steady without lag. The first message immediately sets an initial title with a smooth reveal (stripping image and attachment placeholders), and turn duration, tokens, cache hit rate, and estimated cost now sit inline beside message actions with full breakdowns on hover.
-- **More reliable Partners group chats & linked sessions**: Fixed group-chat replies getting stuck after ultra-fast turns, popping in all at once on late arrival, or replaying the previous reply; linked and forked sessions in the environment card now always show accurate live and final statuses.
-- **Broader provider recovery & unified on-demand tools**: Improved multi-provider protocol handling, cache routing, and automatic parameter fallback on runtime errors; unified on-demand tool discovery and calls so plugin tool cards render consistently.
-
-### One Consistent Top Bar, Smoother Motion
-- **A single top bar everywhere**: The main window, Partners group chats, and separate windows now share one slim top bar on Mac, Windows, and Linux. Titles, the update button, panel tabs, and the panel toggle sit on one row instead of two, and no longer cover each other.
-- **Clear of the window buttons**: On Windows and Linux, tabs and buttons now leave room for minimize, maximize, and close when you collapse the sidebar or narrow the panel; on Windows, the maximize button switches to a restore icon when the window is maximized.
-- **Current tab stays readable in a narrow panel**: As the right panel gets narrower, the project switcher drops its text before tabs shrink, so the current tab keeps its full name whenever there is room.
-- **Motion polished frame by frame**: Collapsing the sidebar, opening and maximizing the panel, switching pages, entering full screen, and expanding projects and groups all move smoothly, without jitter, ghosting, or flashes; the update button keeps its width while downloading.
-- **Group chats keep earlier messages**: Leaving a group chat for another page and coming back no longer drops its earlier messages.
-- **Easier preview and export**: The file preview panel can show local HTML files as web pages or as source; exporting a session now includes all of its child sessions, and you can export a diagnostics bundle with private details removed.
-- **Chat fixes**: Images no longer stay on a placeholder when you switch sessions, or flash white while you drag the panel; selecting text to the edge scrolls automatically; linked sessions in the environment card no longer mix between sessions.`,
 }
 
-const defaultEmbeddedVersion = "0.3.19"
+const defaultEmbeddedVersion = "0.3.20"
 
 var (
 	langCommentRe = regexp.MustCompile(`(?i)^\s*<!--\s*(?:lang\s*:\s*)?(zh(?:-hans|-cn|-sg)?|en(?:-[a-z]+)?)\s*-->\s*$`)

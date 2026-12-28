@@ -92,6 +92,11 @@ func TestSelectReleaseNotesForLocaleAndCurrentVersion(t *testing.T) {
 	if !strings.Contains(zh0310, "液态分段切换") || !strings.Contains(zh0310, "定高预览舞台") || !strings.Contains(en0310, "Liquid segmented controls") || !strings.Contains(en0310, "Fixed-height preview stages") || zh0310 == en0310 {
 		t.Fatalf("v0.3.10 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0310, en0310)
 	}
+	zh0320 := CurrentVersionReleaseNotes("0.3.20", "zh-Hans")
+	en0320 := CurrentVersionReleaseNotes("0.3.20", "en")
+	if !strings.Contains(zh0320, "拍档和节日氛围改为插件") || !strings.Contains(en0320, "Partners and Festival Become Plugins") || zh0320 == en0320 {
+		t.Fatalf("v0.3.20 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0320, en0320)
+	}
 	zh0319 := CurrentVersionReleaseNotes("0.3.19", "zh-Hans")
 	en0319 := CurrentVersionReleaseNotes("0.3.19", "en")
 	if !strings.Contains(zh0319, "会话内查找内容") || !strings.Contains(zh0319, "优先使用 Git Bash") ||
