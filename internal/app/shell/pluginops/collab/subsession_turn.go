@@ -87,7 +87,7 @@ func (h *Host) StartSubsessionTurn(ctx context.Context, req subsessions.Subsessi
 			h.app.PatchSessionSummary(sid, func(s *session.Summary) { s.PermissionMode = perm })
 		}
 		isContinue := req.IsContinue && strings.TrimSpace(req.Prompt) == ""
-		if !h.deps.StartTurn(view, req.Prompt, nil, isContinue, mdl, launchCause) {
+		if !h.deps.StartTurn(view, req.Prompt, req.DisplayText, nil, isContinue, mdl, launchCause) {
 			if created {
 				h.app.DiscardNewSessionView(sid, view)
 			}
