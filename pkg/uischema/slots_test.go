@@ -9,7 +9,7 @@ import (
 func TestSlotKindClassification(t *testing.T) {
 	htmlSlots := []SlotKind{
 		SlotPage, SlotPanel, SlotSettings, SlotToolCard, SlotRequestCard,
-		SlotCodeBlock, SlotDocumentViewer, SlotAgentDelivery, SlotConversationCard,
+		SlotCodeBlock, SlotDocumentViewer, SlotConversationCard,
 	}
 	for _, s := range htmlSlots {
 		if !s.IsHTMLSurface() || s.IsNativeSlot() || !s.Valid() {
@@ -21,7 +21,7 @@ func TestSlotKindClassification(t *testing.T) {
 	nativeSlots := []SlotKind{
 		SlotComposerItem, SlotComposerChip, SlotComposerAbove, SlotSessionToolbar,
 		SlotTurnFooter, SlotReplyAction, SlotEnvSection, SlotSessionMark,
-		SlotWelcomeLine, SlotComposerHint, SlotNativeSettings, SlotGeneralSettings,
+		SlotWelcomeLine, SlotComposerHint, SlotNativeSettings,
 		SlotRailMeter, SlotStartPaneItem, SlotSidebarFooter,
 	}
 	for _, s := range nativeSlots {
@@ -38,46 +38,10 @@ func TestSlotKindClassification(t *testing.T) {
 		}
 	}
 
-	for _, bad := range []SlotKind{"", "card", "form", "unknown"} {
+	for _, bad := range []SlotKind{"", "card", "form", "unknown", "general_settings", "agent_delivery", "queue_action"} {
 		if bad.Valid() || bad.IsHTMLSurface() || bad.IsNativeSlot() {
-			t.Fatalf("invalid slot %q should not be valid", bad)
+			t.Fatalf("invalid or retired slot %q should not be valid", bad)
 		}
-	}
-}
-
-func TestGeneralSettingsDocumentValidation(t *testing.T) {
-	validDoc := Document{
-		SchemaVersion: SchemaVersion,
-		Slot:          SlotGeneralSettings,
-		ID:            "general-settings",
-		Icon:          "git-fork",
-		Nodes: []Node{
-			{Kind: NodeToggle, ID: "offers_enabled", Label: "另开会话前先问我", Value: true, Tooltip: "说明文字", SubmitOnChange: true},
-		},
-	}
-	if err := validDoc.Validate(); err != nil {
-		t.Fatalf("valid general_settings doc rejected: %v", err)
-	}
-
-	hiddenDoc := Document{
-		SchemaVersion: SchemaVersion,
-		Slot:          SlotGeneralSettings,
-		ID:            "general-settings",
-		Icon:          "git-fork",
-		Disabled:      true,
-	}
-	if err := hiddenDoc.Validate(); err != nil {
-		t.Fatalf("disabled empty general_settings doc should be allowed for dynamic hide: %v", err)
-	}
-
-	emptyEnabled := Document{
-		SchemaVersion: SchemaVersion,
-		Slot:          SlotGeneralSettings,
-		ID:            "general-settings",
-		Icon:          "git-fork",
-	}
-	if err := emptyEnabled.Validate(); err == nil {
-		t.Fatal("enabled general_settings doc with empty nodes must be rejected")
 	}
 }
 

@@ -3,6 +3,7 @@
 package bots
 
 import (
+	"encoding/json"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -56,14 +57,30 @@ func BuildPage(v pluginsurface.View, deps Deps) {
 	kit := hostKit{deps}
 	ws, release := acquireWorkspace(v, kit)
 	p := &pageCtrl{ws: ws, deps: kit, view: v}
+	unsubFocus := func() {}
+	if v.Subscribe != nil {
+		unsubFocus = v.Subscribe(func(topic string, payload json.RawMessage) {
+			if p.disposed || topic != "host.focus_session" {
+				return
+			}
+			if sid := parseFocusSessionID(payload); sid != "" {
+				FocusSession(v.WindowID, sid)
+			}
+		})
+	}
 	ui.OnCleanup(func() {
 		p.disposed = true
+		unsubFocus()
 		release()
 	})
+	initFocusSID := parseFocusSessionID(v.InitialContext)
 	// 首屏拉取放到 Post 里，避免构建体同步回调写信号；页面每次挂载都刷新一次列表。
 	if c != nil {
 		c.Post(func() {
 			if !p.disposed {
+				if initFocusSID != "" {
+					FocusSession(v.WindowID, initFocusSID)
+				}
 				ws.requestLoad()
 				ws.requestGroups()
 			}
@@ -93,6 +110,19 @@ func BuildPage(v pluginsurface.View, deps Deps) {
 	p.buildDeleteDialog()
 	p.buildGroupDeleteDialog()
 	p.buildNewGroupDialog()
+}
+
+func parseFocusSessionID(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var payload struct {
+		FocusSessionID string `json:"focusSessionId"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(payload.FocusSessionID)
 }
 
 // watchReveals 让主区切换时淡入，和 Plume 切换会话一致：换拍档或群组时整页淡入，

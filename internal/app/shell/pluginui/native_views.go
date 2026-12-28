@@ -77,8 +77,7 @@ func isNativeViewMountableSlot(kind pluginapi.UISlotKind) bool {
 		pluginapi.UISlotComposerAbove,
 		pluginapi.UISlotCodeBlock,
 		pluginapi.UISlotDocumentViewer,
-		pluginapi.UISlotConversationCard,
-		pluginapi.UISlotAgentDelivery:
+		pluginapi.UISlotConversationCard:
 		return true
 	default:
 		return false
@@ -98,8 +97,7 @@ func isMandatoryBuiltinNativeSlot(kind pluginapi.UISlotKind) bool {
 		pluginapi.UISlotRequestCard,
 		pluginapi.UISlotCodeBlock,
 		pluginapi.UISlotDocumentViewer,
-		pluginapi.UISlotConversationCard,
-		pluginapi.UISlotAgentDelivery:
+		pluginapi.UISlotConversationCard:
 		return true
 	default:
 		return false

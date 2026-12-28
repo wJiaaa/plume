@@ -311,37 +311,36 @@ func hardenWebViewPage(wv *mygo.WebView, pluginID string, onError func(string, e
 }
 
 type slotCatalogCache struct {
-	hasVersion                 bool
-	version                    uint64
-	metaVersion                uint64
-	invalidationSeq            uint64
-	rawLen                     int
-	fingerprint                uint64
-	byKind                     map[pluginapi.UISlotKind][]ExternalSlotEntry
-	byKindPlugin               map[pluginapi.UISlotKind]map[string][]ExternalSlotEntry
-	byKey                      map[pluginapi.UISlotKind]map[string]ExternalSlotEntry
-	toolIndex                  map[string]ExternalSlotEntry
-	requestCardByTool          map[string]ExternalSlotEntry
-	requestCardRank            map[string]int
-	requestCardByQualifiedTool map[string]ExternalSlotEntry
-	requestCardQualifiedRank   map[string]int
-	wildcardRequestCard        *ExternalSlotEntry
-	codeBlockByLang            map[string]ExternalSlotEntry
-	docViewerByExt             map[string]ExternalSlotEntry
-	pageSidebarByPageID        map[string]ExternalSlotEntry
-	railPages                  []stateplugins.RailPageSpec
-	railPagesEN                []stateplugins.RailPageSpec
-	railPageSet                map[string]struct{}
-	panelSpecs                 []stateplugins.PluginPanelSpec
-	panelSpecsEN               []stateplugins.PluginPanelSpec
-	panelKindSet               map[string]struct{}
-	hasSettingsPlugin          map[string]bool
-	selectionSlotCount         int
-	queueSlotCount             int
-	hasDeliveryRow             bool
-	hasConversationCards       bool
-	hasWelcomeSlot             bool
-	hasRailMeterSlot           bool
+	hasVersion                   bool
+	version                      uint64
+	metaVersion                  uint64
+	invalidationSeq              uint64
+	rawLen                       int
+	fingerprint                  uint64
+	byKind                       map[pluginapi.UISlotKind][]ExternalSlotEntry
+	byKindPlugin                 map[pluginapi.UISlotKind]map[string][]ExternalSlotEntry
+	byKey                        map[pluginapi.UISlotKind]map[string]ExternalSlotEntry
+	toolIndex                    map[string]ExternalSlotEntry
+	requestCardByTool            map[string]ExternalSlotEntry
+	requestCardRank              map[string]int
+	requestCardByQualifiedTool   map[string]ExternalSlotEntry
+	requestCardQualifiedRank     map[string]int
+	wildcardRequestCard          *ExternalSlotEntry
+	codeBlockByLang              map[string]ExternalSlotEntry
+	docViewerByExt               map[string]ExternalSlotEntry
+	pageSidebarByPageID          map[string]ExternalSlotEntry
+	ownedSessionLinkPageByPlugin map[string]ExternalSlotEntry
+	railPages                    []stateplugins.RailPageSpec
+	railPagesEN                  []stateplugins.RailPageSpec
+	railPageSet                  map[string]struct{}
+	panelSpecs                   []stateplugins.PluginPanelSpec
+	panelSpecsEN                 []stateplugins.PluginPanelSpec
+	panelKindSet                 map[string]struct{}
+	hasSettingsPlugin            map[string]bool
+	selectionSlotCount           int
+	hasConversationCards         bool
+	hasWelcomeSlot               bool
+	hasRailMeterSlot             bool
 }
 
 type slotSurfaceCache struct {
@@ -402,24 +401,25 @@ func buildSlotCatalogCache(
 	ver, metaVer, invSeq, fp uint64,
 ) *slotCatalogCache {
 	cache := &slotCatalogCache{
-		hasVersion:                 hasVer,
-		version:                    ver,
-		metaVersion:                metaVer,
-		invalidationSeq:            invSeq,
-		rawLen:                     len(raw),
-		fingerprint:                fp,
-		byKind:                     make(map[pluginapi.UISlotKind][]ExternalSlotEntry),
-		byKindPlugin:               make(map[pluginapi.UISlotKind]map[string][]ExternalSlotEntry),
-		byKey:                      make(map[pluginapi.UISlotKind]map[string]ExternalSlotEntry),
-		toolIndex:                  make(map[string]ExternalSlotEntry),
-		requestCardByTool:          make(map[string]ExternalSlotEntry),
-		requestCardRank:            make(map[string]int),
-		requestCardByQualifiedTool: make(map[string]ExternalSlotEntry),
-		requestCardQualifiedRank:   make(map[string]int),
-		codeBlockByLang:            make(map[string]ExternalSlotEntry),
-		docViewerByExt:             make(map[string]ExternalSlotEntry),
-		pageSidebarByPageID:        make(map[string]ExternalSlotEntry),
-		hasSettingsPlugin:          make(map[string]bool),
+		hasVersion:                   hasVer,
+		version:                      ver,
+		metaVersion:                  metaVer,
+		invalidationSeq:              invSeq,
+		rawLen:                       len(raw),
+		fingerprint:                  fp,
+		byKind:                       make(map[pluginapi.UISlotKind][]ExternalSlotEntry),
+		byKindPlugin:                 make(map[pluginapi.UISlotKind]map[string][]ExternalSlotEntry),
+		byKey:                        make(map[pluginapi.UISlotKind]map[string]ExternalSlotEntry),
+		toolIndex:                    make(map[string]ExternalSlotEntry),
+		requestCardByTool:            make(map[string]ExternalSlotEntry),
+		requestCardRank:              make(map[string]int),
+		requestCardByQualifiedTool:   make(map[string]ExternalSlotEntry),
+		requestCardQualifiedRank:     make(map[string]int),
+		codeBlockByLang:              make(map[string]ExternalSlotEntry),
+		docViewerByExt:               make(map[string]ExternalSlotEntry),
+		pageSidebarByPageID:          make(map[string]ExternalSlotEntry),
+		ownedSessionLinkPageByPlugin: make(map[string]ExternalSlotEntry),
+		hasSettingsPlugin:            make(map[string]bool),
 	}
 	type indexedEntry struct {
 		entry ExternalSlotEntry
@@ -514,6 +514,9 @@ func catalogFingerprint(raw []ExternalSlotEntry) uint64 {
 		if e.Slot.MultiInstance {
 			putU64(1)
 		}
+		if e.Slot.HandlesOwnedSessionLinks {
+			putU64(2)
+		}
 		putSlice(e.Slot.Tools)
 		putSlice(e.Slot.Languages)
 		putSlice(e.Slot.Extensions)
@@ -540,7 +543,7 @@ func normalizeDescriptor(desc SurfaceDescriptor) (SurfaceDescriptor, error) {
 func isCardSlot(slot uischema.SlotKind) bool {
 	switch slot {
 	case uischema.SlotToolCard, uischema.SlotRequestCard, uischema.SlotCodeBlock,
-		uischema.SlotAgentDelivery, uischema.SlotConversationCard:
+		uischema.SlotConversationCard:
 		return true
 	default:
 		return false

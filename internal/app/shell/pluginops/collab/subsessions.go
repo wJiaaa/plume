@@ -1,9 +1,8 @@
-// subsessions.go 将 capext 外部插件协议（CollabSubsessionOps / OfferOps / ParentQueueOps）
+// subsessions.go 将 capext 外部插件协议（CollabSubsessionOps）
 // 以极薄 DTO 转换直连至唯一的 L3 原生协作服务 turnctl/collab.Service，彻底消除双轨实现。
 package collab
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -85,7 +84,6 @@ func (h *Host) BindCapextDeps(deps *capext.Deps, store *session.Store) {
 	h.Service.BindRuntimeCallbacks(listToolsFn, liveStatusesFn, onLetterSentFn)
 
 	deps.CollabSubsessionOps = &capextSubsessionAdapter{svc: h.Service}
-	deps.ParentQueueOps = &capextParentQueueAdapter{svc: h.Service}
 	deps.PeerSessionOps = &capextPeerAdapter{svc: h.Service}
 }
 
@@ -93,10 +91,7 @@ type capextSubsessionAdapter struct {
 	svc *turncollab.Service
 }
 
-var (
-	_ subsessions.CollabSubsessionOps = (*capextSubsessionAdapter)(nil)
-	_ subsessions.OfferOps            = (*capextSubsessionAdapter)(nil)
-)
+var _ subsessions.CollabSubsessionOps = (*capextSubsessionAdapter)(nil)
 
 func (a *capextSubsessionAdapter) Launch(ctx context.Context, req pluginapi.SubsessionLaunchRequest) (pluginapi.SubsessionLaunchResponse, error) {
 	scope := subsessions.ScopeFlagsFromContext(ctx)
@@ -310,109 +305,14 @@ func (a *capextSubsessionAdapter) ListTools(ctx context.Context, req pluginapi.S
 	return pluginapi.SubsessionListToolsResponse{Tools: out}, nil
 }
 
-func (a *capextSubsessionAdapter) OfferPending(ctx context.Context, req subsessions.SubsessionOfferPendingRequest) (subsessions.SubsessionOfferPendingResponse, error) {
-	owner := cmp.Or(strings.TrimSpace(req.Owner), subsessions.CollabCallerPluginFromContext(ctx))
-	if err := a.svc.OfferPending(ctx, turncollab.OfferPendingRequest{
-		OfferID: req.OfferID, ToolCallID: req.ToolCallID, SessionID: req.SessionID,
-		Owner: owner, Title: req.Title, WaitingText: req.WaitingText, ExpiresAtUnixMs: req.ExpiresAtUnixMs,
-	}); err != nil {
-		return subsessions.SubsessionOfferPendingResponse{}, mapCollabErr(ctx, err)
-	}
-	return subsessions.SubsessionOfferPendingResponse{OK: true, OfferID: strings.TrimSpace(req.OfferID)}, nil
-}
-
-func (a *capextSubsessionAdapter) OfferResolved(ctx context.Context, req subsessions.SubsessionOfferResolvedRequest) (subsessions.SubsessionOfferResolvedResponse, error) {
-	if err := a.svc.OfferResolved(ctx, turncollab.OfferResolvedRequest{
-		OfferID: req.OfferID, SessionID: req.SessionID, Reason: req.Reason,
-	}); err != nil {
-		return subsessions.SubsessionOfferResolvedResponse{}, mapCollabErr(ctx, err)
-	}
-	return subsessions.SubsessionOfferResolvedResponse{OK: true, OfferID: strings.TrimSpace(req.OfferID)}, nil
-}
-
-type capextParentQueueAdapter struct {
-	svc *turncollab.Service
-}
-
-var _ capext.ParentQueueOps = (*capextParentQueueAdapter)(nil)
-
-func (p *capextParentQueueAdapter) Enqueue(ctx context.Context, fromPlugin string, req pluginapi.ParentEnqueueRequest) (pluginapi.ParentEnqueueResponse, error) {
-	res, err := p.svc.EnqueueParent(ctx, fromPlugin, apiToParentEnqueueReq(req))
-	if err != nil {
-		return pluginapi.ParentEnqueueResponse{}, mapCollabErr(ctx, err)
-	}
-	return parentEnqueueResToAPI(res), nil
-}
-
-func (p *capextParentQueueAdapter) Send(ctx context.Context, fromPlugin string, req pluginapi.ParentEnqueueRequest) (pluginapi.ParentEnqueueResponse, error) {
-	res, err := p.svc.SendParent(ctx, fromPlugin, apiToParentEnqueueReq(req))
-	if err != nil {
-		return pluginapi.ParentEnqueueResponse{}, mapCollabErr(ctx, err)
-	}
-	return parentEnqueueResToAPI(res), nil
-}
-
-func (p *capextParentQueueAdapter) Steer(ctx context.Context, fromPlugin string, req pluginapi.ParentEnqueueRequest) (pluginapi.ParentEnqueueResponse, error) {
-	res, err := p.svc.SteerParent(ctx, fromPlugin, apiToParentEnqueueReq(req))
-	if err != nil {
-		return pluginapi.ParentEnqueueResponse{}, mapCollabErr(ctx, err)
-	}
-	return parentEnqueueResToAPI(res), nil
-}
-
-func (p *capextParentQueueAdapter) Clear(ctx context.Context, req pluginapi.ParentEnqueueClearRequest) (pluginapi.ParentEnqueueClearResponse, error) {
-	res, err := p.svc.ClearParentQueue(ctx, turncollab.ParentClearRequest{
-		ParentSessionID: cmp.Or(strings.TrimSpace(req.ParentSessionID), strings.TrimSpace(req.SessionID)),
-		QueueItemID:     req.QueueItemID, ChildID: req.ChildID, TaskID: req.TaskID, Origin: req.Origin,
-	})
-	if err != nil {
-		return pluginapi.ParentEnqueueClearResponse{}, mapCollabErr(ctx, err)
-	}
-	return pluginapi.ParentEnqueueClearResponse{
-		OK: true, ParentSessionID: res.ParentSessionID, SessionID: res.ParentSessionID,
-		Cleared: res.Cleared, RemovedIDs: res.RemovedIDs, QueueLen: res.QueueLen,
-	}, nil
-}
-
-func (p *capextParentQueueAdapter) List(ctx context.Context, req pluginapi.ParentEnqueueListRequest) (pluginapi.ParentEnqueueListResponse, error) {
-	res, err := p.svc.ListParentQueue(ctx, turncollab.ParentListRequest{
-		ParentSessionID: cmp.Or(strings.TrimSpace(req.ParentSessionID), strings.TrimSpace(req.SessionID)),
-		ChildID:         req.ChildID, Origin: req.Origin,
-	})
-	if err != nil {
-		return pluginapi.ParentEnqueueListResponse{}, mapCollabErr(ctx, err)
-	}
-	items := make([]pluginapi.ParentEnqueueItem, len(res.Items))
-	for i, it := range res.Items {
-		tid := ""
-		if it.Delivery != nil {
-			tid = strings.TrimSpace(it.Delivery.ToolCallID)
-		}
-		items[i] = pluginapi.ParentEnqueueItem{
-			QueueItemID: it.ID, Text: it.Text, Title: it.Preview, DisplayText: it.DisplayText,
-			Origin: it.Origin, ChildID: it.ChildID, TaskID: tid,
-			FromPlugin: it.FromPlugin, Steered: it.Steered, CreatedAt: it.CreatedAt,
-		}
-	}
-	return pluginapi.ParentEnqueueListResponse{
-		ParentSessionID: res.ParentSessionID, SessionID: res.ParentSessionID, Items: items, QueueLen: res.QueueLen,
-	}, nil
-}
-
-func apiToParentEnqueueReq(req pluginapi.ParentEnqueueRequest) turncollab.ParentEnqueueRequest {
-	return turncollab.ParentEnqueueRequest{
-		ParentSessionID: cmp.Or(strings.TrimSpace(req.ParentSessionID), strings.TrimSpace(req.SessionID)),
-		Text:            req.Text, Title: req.Title, DisplayText: req.DisplayText,
-		Origin: req.Origin, ChildID: req.ChildID, TaskID: req.TaskID,
-		DeliverMode: string(req.DeliverMode), Steer: req.Steer, PumpIfIdle: req.PumpIfIdle,
-	}
-}
-
-func parentEnqueueResToAPI(res turncollab.ParentEnqueueResult) pluginapi.ParentEnqueueResponse {
-	return pluginapi.ParentEnqueueResponse{
-		OK: true, ParentSessionID: res.ParentSessionID, SessionID: res.ParentSessionID,
-		QueueItemID: res.QueueItemID, TurnID: res.TurnID, Queued: res.Queued,
-		Pumped: res.Pumped, QueueLen: res.QueueLen,
+func taskOriginToAPI(origin delivery.TaskOrigin) pluginapi.CollabTaskOrigin {
+	switch origin {
+	case "", delivery.TaskOriginLocal:
+		return pluginapi.CollabTaskOriginLocal
+	case delivery.TaskOriginProviderNative:
+		return pluginapi.CollabTaskOriginProviderNative
+	default:
+		return pluginapi.CollabTaskOriginPlugin
 	}
 }
 
@@ -420,7 +320,7 @@ func taskRecordToAPI(r delivery.TaskRecord) pluginapi.CollabTaskSnapshot {
 	cp := r.Clone()
 	return pluginapi.CollabTaskSnapshot{
 		ID: cp.ID, ParentSessionID: cp.ParentSessionID, ChildSessionID: cp.ChildSessionID,
-		ToolCallID: cp.ToolCallID, Owner: cp.Owner, Origin: pluginapi.CollabTaskOrigin(cp.Origin),
+		ToolCallID: cp.ToolCallID, Owner: cp.Owner, Origin: taskOriginToAPI(cp.Origin),
 		Agent: cp.Agent, Description: cp.Description, Prompt: cp.Prompt, CWD: cp.CWD,
 		Model: cp.Model, Thinking: cp.Thinking, PinModel: cp.PinModel, State: pluginapi.CollabTaskState(cp.State),
 		StopReason: cp.StopReason, Error: cp.Error, ResultText: cp.ResultText, Yielded: cp.Yielded,

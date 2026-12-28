@@ -96,14 +96,14 @@
     "htmlSlot": {
       "enum": [
         "page", "panel", "settings", "tool_card", "request_card",
-        "code_block", "document_viewer", "agent_delivery", "conversation_card"
+        "code_block", "document_viewer", "conversation_card"
       ]
     },
     "nativeSlot": {
       "enum": [
         "composer_item", "composer_chip", "composer_above", "session_toolbar",
         "turn_footer", "reply_action", "environment_section", "session_mark",
-        "welcome_line", "composer_hint", "native_settings", "general_settings",
+        "welcome_line", "composer_hint", "native_settings",
         "rail_meter", "start_pane_item", "sidebar_footer_item", "home_backdrop"
       ]
     },

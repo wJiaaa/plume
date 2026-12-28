@@ -172,12 +172,18 @@ func (p *externalPlugin) runSingleflightStart(
 	publishedStarting = true
 	p.host.refreshCatalogAfterStateChange()
 	var (
-		img          VerifiedImage
-		child        Child
-		childTmp     string
-		launchLocale string
+		img           VerifiedImage
+		child         Child
+		childTmp      string
+		pluginDataDir string
+		launchLocale  string
 	)
 	if isBuiltin {
+		var derr *pluginapi.Error
+		pluginDataDir, derr = p.preparePluginDataDir(startDone, isProbe)
+		if derr != nil {
+			return nil, derr
+		}
 		var berr *pluginapi.Error
 		img, child, berr = p.launchInProcessBuiltin(callerCtx, callCtx, startCtx, snap, startDone, isProbe)
 		if berr != nil {
@@ -191,10 +197,7 @@ func (p *externalPlugin) runSingleflightStart(
 		}
 
 		// 3. 准备临时/数据目录并派生外部子进程。
-		var (
-			pluginDataDir string
-			derr          *pluginapi.Error
-		)
+		var derr *pluginapi.Error
 		childTmp, pluginDataDir, derr = p.prepareLaunchDirs(callerCtx, callCtx, startCtx, startDone, isProbe)
 		if derr != nil {
 			return nil, derr
@@ -213,7 +216,7 @@ func (p *externalPlugin) runSingleflightStart(
 	handedOffToInstance = true
 
 	// 4. 完成 v2 hello 握手与并发度协商，并按 L1→L2 锁序原子发布就绪实例。
-	helloResp, herr := p.negotiateAndHandshake(callerCtx, callCtx, startCtx, snap, inst, wantConc, startDone, isProbe)
+	helloResp, herr := p.negotiateAndHandshake(callerCtx, callCtx, startCtx, snap, inst, wantConc, pluginDataDir, startDone, isProbe)
 	if herr != nil {
 		return nil, herr
 	}
@@ -425,6 +428,7 @@ func (p *externalPlugin) negotiateAndHandshake(
 	snap trust.DiscoveredPlugin,
 	inst *runningInstance,
 	wantConc int,
+	pluginDataDir string,
 	startDone chan struct{},
 	isProbe bool,
 ) (pluginapi.HelloResponse, *pluginapi.Error) {
@@ -442,6 +446,7 @@ func (p *externalPlugin) negotiateAndHandshake(
 		ManifestSHA256: snap.ManifestSHA256,
 		API:            h.cfg.HostAPI,
 		Concurrency:    wantConc,
+		DataDir:        pluginDataDir,
 	})
 	if herr == nil && helloResp.Selected != wantVer {
 		herr = pluginapi.NewError(pluginapi.CodeProtocolError, "handshake selected version mismatch")

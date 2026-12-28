@@ -4,12 +4,14 @@ package capext
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/workspace"
+	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/plugin/host/capgate"
 	"plume/internal/plugin/runtime/capimpl"
 )
@@ -156,4 +158,31 @@ func extTouchesDataDir(scopeDataDir, depsDataDir, abs string) bool {
 		}
 	}
 	return false
+}
+
+func invokeWorktreeOp[Req any, Resp any](ctx context.Context, raw json.RawMessage, fn func(context.Context, Req) (Resp, error)) (json.RawMessage, error) {
+	var in Req
+	if err := capimpl.DecodePayload(raw, &in); err != nil {
+		return nil, err
+	}
+	res, err := fn(ctx, in)
+	if err != nil {
+		return nil, mapWorktreeCollabErr(ctx, err)
+	}
+	return capimpl.MarshalJSON(res)
+}
+
+func mapWorktreeCollabErr(ctx context.Context, err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, wt.ErrWorktreeMissing), errors.Is(err, wt.ErrBaseMissing):
+		return pluginapi.NewError(pluginapi.CodeNotFound, err.Error())
+	case errors.Is(err, wt.ErrSessionRunning), errors.Is(err, wt.ErrMainRepoBusy):
+		return pluginapi.NewError(pluginapi.CodeBusy, err.Error())
+	case errors.Is(err, wt.ErrGitTooOldForMergeTree):
+		return pluginapi.NewError(pluginapi.CodeUnsupported, err.Error())
+	default:
+		return capimpl.MapErr(ctx, err)
+	}
 }

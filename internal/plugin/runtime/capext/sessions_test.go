@@ -62,7 +62,6 @@ func testSessCaller(pluginID string) capgate.CallerIdentity {
 			{Name: pluginapi.CapBgJobsTrack},
 			{Name: pluginapi.CapWakeupsSchedule},
 			{Name: pluginapi.CapDeliverySend},
-			{Name: pluginapi.CapParentEnqueue},
 		},
 	}
 }
@@ -300,7 +299,7 @@ func TestSessionOpsDynamicSubsessionAndPassthrough(t *testing.T) {
 	if ops.lastCompact != "keep key facts" || ops.lastSteerTxt != "focus tests" || ops.lastSendTxt != "delivered" {
 		t.Fatalf("unexpected ops captures: compact=%q steer=%q send=%q", ops.lastCompact, ops.lastSteerTxt, ops.lastSendTxt)
 	}
-	_, err := invokeSess(t, router, caller, pluginapi.CapParentEnqueue, "enqueue", "", map[string]any{"parentSessionId": "p1", "text": "ping"})
+	_, err := invokeSess(t, router, caller, pluginapi.Capability("parent.enqueue"), "enqueue", "", map[string]any{"parentSessionId": "p1", "text": "ping"})
 	assertSessErrCode(t, err, pluginapi.CodeUnsupported)
 
 	// sessions.write(send): 区分正常发送 (draft=false -> turnId, drafted=false) 与写草稿 (draft=true -> DraftSession, drafted=true)。

@@ -1,4 +1,4 @@
-// sessions_ops.go 实现后台任务跟踪（bgjobs.track）、唤醒调度（wakeups.schedule）、父队列协议转发、
+// sessions_ops.go 实现后台任务跟踪（bgjobs.track）、唤醒调度（wakeups.schedule）、
 // 会话权威状态推导与列表页装配。
 package capext
 
@@ -225,56 +225,6 @@ func (h *sessionHandler) handleDeliverySend(ctx context.Context, req capgate.Req
 		return capimpl.MarshalJSON(map[string]any{"sessionId": sid, "report": rep})
 	default:
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown delivery.send action %q", req.Action))
-	}
-}
-
-func (h *sessionHandler) handleParentEnqueue(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-	if err := capgate.ContextError(ctx); err != nil {
-		return nil, err
-	}
-	pq := h.deps.ParentQueueOps
-	if pq == nil {
-		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "parent queue operations are not configured")
-	}
-	action := strings.ToLower(strings.TrimSpace(req.Action))
-	switch action {
-	case "", pluginapi.ParentEnqueueActionEnqueue:
-		return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.ParentEnqueueRequest) (pluginapi.ParentEnqueueResponse, error) {
-			if strings.TrimSpace(in.ParentSessionID) == "" && strings.TrimSpace(in.SessionID) == "" {
-				in.ParentSessionID = strings.TrimSpace(req.SessionID)
-			}
-			return pq.Enqueue(c, req.Caller.PluginID, in)
-		})
-	case pluginapi.ParentEnqueueActionSend:
-		return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.ParentEnqueueRequest) (pluginapi.ParentEnqueueResponse, error) {
-			if strings.TrimSpace(in.ParentSessionID) == "" && strings.TrimSpace(in.SessionID) == "" {
-				in.ParentSessionID = strings.TrimSpace(req.SessionID)
-			}
-			return pq.Send(c, req.Caller.PluginID, in)
-		})
-	case pluginapi.ParentEnqueueActionSteer:
-		return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.ParentEnqueueRequest) (pluginapi.ParentEnqueueResponse, error) {
-			if strings.TrimSpace(in.ParentSessionID) == "" && strings.TrimSpace(in.SessionID) == "" {
-				in.ParentSessionID = strings.TrimSpace(req.SessionID)
-			}
-			return pq.Steer(c, req.Caller.PluginID, in)
-		})
-	case pluginapi.ParentEnqueueActionClear:
-		return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.ParentEnqueueClearRequest) (pluginapi.ParentEnqueueClearResponse, error) {
-			if strings.TrimSpace(in.ParentSessionID) == "" && strings.TrimSpace(in.SessionID) == "" {
-				in.ParentSessionID = strings.TrimSpace(req.SessionID)
-			}
-			return pq.Clear(c, in)
-		})
-	case pluginapi.ParentEnqueueActionList:
-		return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.ParentEnqueueListRequest) (pluginapi.ParentEnqueueListResponse, error) {
-			if strings.TrimSpace(in.ParentSessionID) == "" && strings.TrimSpace(in.SessionID) == "" {
-				in.ParentSessionID = strings.TrimSpace(req.SessionID)
-			}
-			return pq.List(c, in)
-		})
-	default:
-		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown parent.enqueue action %q", req.Action))
 	}
 }
 

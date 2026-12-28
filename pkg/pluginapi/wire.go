@@ -123,6 +123,7 @@ type HelloRequest struct {
 	Nonce          string       `json:"nonce"`
 	Concurrency    int          `json:"concurrency,omitempty"`
 	Features       []string     `json:"features,omitempty"`
+	DataDir        string       `json:"dataDir,omitempty"`
 }
 
 // HelloResponse 是插件对 hello 请求的握手应答载荷。

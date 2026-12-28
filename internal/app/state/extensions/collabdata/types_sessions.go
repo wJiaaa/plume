@@ -1,5 +1,5 @@
 // types_sessions.go 定义原生子会话纯值摘要 ChildSessionSummary 与侧边聊天面板/派单数据快照，
-// 彻底取代 pkg/pluginapi.ChildSessionViewState 及其附属横幅/标签 DTO。
+// types_sessions.go 定义原生子会话纯值摘要快照与通用协作元信息。
 package collabdata
 
 import (
@@ -18,7 +18,7 @@ const (
 	SessionModeReadOnlyDetail SessionMode = "readonly_detail"
 )
 
-// ChildSessionSummary 是取代 pkg/pluginapi.ChildSessionViewState 的原生子会话纯值摘要快照，
+// ChildSessionSummary 是原生子会话纯值摘要快照，
 // 直接匿名内嵌 TaskSnapshot（复用 ID/ChildSessionID/ParentSessionID/Error/ResultText 等任务字段），
 // 仅补充面板展示与交互所需的视图派生字段。
 type ChildSessionSummary struct {

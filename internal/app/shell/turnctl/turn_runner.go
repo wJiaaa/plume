@@ -5,13 +5,16 @@ import (
 	"context"
 	"errors"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 	deskwin "plume/internal/app/desktop/windows"
 	setproviders "plume/internal/app/settings/providers"
+
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarsess "plume/internal/app/sidebar/sessions"
@@ -310,9 +313,10 @@ func (t *Controller) runTurnInBackground(ctx context.Context, snap turnLaunchSna
 	)
 	promptCfg.ReadOnly = snap.planModeSnap
 	promptCfg.Control = snap.controlSnap
-	// 拍档自己的文件夹不算 Plume 数据目录：并入临时目录，任何档位下写它都不拦不问。
-	botsHome := state.BotsHomeRoot(snap.scopeSnap.DataDir)
-	sessionops.PopulateLineageScratchDirs(snap.rt.Data.ScratchMgr, store, snap.sessionsSnap, &snap.scopeSnap, sessionID, promptCfg.ScratchDir, botsHome)
+	// 严禁把全局 BotsHomeRoot 注入所有会话：仅当目标会话显式归属某插件时，才将该插件受控工作子目录纳入该会话免审批目录。
+	sessionOwner := resolveTurnSessionOwner(ctx, store, sessionID, snap.ownerSnap)
+	extraScratch := append([]string{promptCfg.ScratchDir}, resolveOwnedPluginScratchDirs(snap.scopeSnap.DataDir, sessionOwner)...)
+	sessionops.PopulateLineageScratchDirs(snap.rt.Data.ScratchMgr, store, snap.sessionsSnap, &snap.scopeSnap, sessionID, extraScratch...)
 	snap.streamOpts.RetrySource = retrySrc
 	snap.UpdateAndNotify(func() {
 		t.trackLivePermission(sessionID, snap.livePerm)
@@ -407,4 +411,37 @@ func (t *Controller) NotifyQueueChanged() {
 	if t.App.RT != nil && t.App.RT.HasDispatch() {
 		t.App.RT.Dispatch(func() {})
 	}
+}
+
+func resolveTurnSessionOwner(ctx context.Context, store *session.Store, sessionID, ownerSnap string) string {
+	if owner := strings.TrimSpace(ownerSnap); owner != "" {
+		return owner
+	}
+	if store == nil || strings.TrimSpace(sessionID) == "" {
+		return ""
+	}
+	if sum, err := store.Get(ctx, strings.TrimSpace(sessionID)); err == nil {
+		return strings.TrimSpace(sum.Owner)
+	}
+	return ""
+}
+
+// resolveOwnedPluginScratchDirs 仅在目标会话显式归属某合法插件时返回其受控工作子目录，
+// 绝不把全局 BotsHomeRoot 或其他插件数据目录放行给非归属会话。
+func resolveOwnedPluginScratchDirs(dataDir, owner string) []string {
+	cleanDataDir := strings.TrimSpace(dataDir)
+	cleanOwner := strings.TrimSpace(owner)
+	if cleanDataDir == "" || cleanOwner == "" {
+		return nil
+	}
+	var dirs []string
+	if cleanOwner == "plume.bots" {
+		if botsHome := state.BotsHomeRoot(cleanDataDir); botsHome != "" {
+			dirs = append(dirs, botsHome)
+		}
+	}
+	if workDir, err := pluginapi.PluginWorkDir(cleanDataDir, cleanOwner); err == nil && workDir != "" {
+		dirs = append(dirs, workDir)
+	}
+	return dirs
 }

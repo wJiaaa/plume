@@ -251,7 +251,6 @@ const (
 	UISlotRequestCard      UISlotKind = "request_card"
 	UISlotCodeBlock        UISlotKind = "code_block"
 	UISlotDocumentViewer   UISlotKind = "document_viewer"
-	UISlotAgentDelivery    UISlotKind = "agent_delivery"
 	UISlotConversationCard UISlotKind = "conversation_card"
 
 	// 第二层：原生轻槽位、菜单与接管者
@@ -266,7 +265,6 @@ const (
 	UISlotWelcomeLine        UISlotKind = "welcome_line"
 	UISlotComposerHint       UISlotKind = "composer_hint"
 	UISlotSessionMenuItem    UISlotKind = "session_menu_item"
-	UISlotQueueAction        UISlotKind = "queue_action"
 	UISlotQuoteAction        UISlotKind = "quote_action"
 	UISlotMentions           UISlotKind = "mentions"
 	UISlotToolLine           UISlotKind = "tool_line"
@@ -276,7 +274,6 @@ const (
 	UISlotTerminalOpener     UISlotKind = "terminal_opener"
 	UISlotTerminalRunner     UISlotKind = "terminal_runner"
 	UISlotNativeSettings     UISlotKind = "native_settings"
-	UISlotGeneralSettings    UISlotKind = "general_settings"
 	UISlotRailMeter          UISlotKind = "rail_meter"
 	UISlotPageSidebar        UISlotKind = "page_sidebar"
 	UISlotStartPaneItem      UISlotKind = "start_pane_item"
@@ -289,13 +286,13 @@ const (
 func ValidUISlotKind(k UISlotKind) bool {
 	switch k {
 	case UISlotPage, UISlotPanel, UISlotSettings, UISlotToolCard, UISlotRequestCard,
-		UISlotCodeBlock, UISlotDocumentViewer, UISlotAgentDelivery, UISlotConversationCard,
+		UISlotCodeBlock, UISlotDocumentViewer, UISlotConversationCard,
 		UISlotComposerItem, UISlotComposerChip, UISlotComposerAbove, UISlotSessionToolbar,
 		UISlotTurnFooter, UISlotReplyAction, UISlotEnvironmentSection, UISlotSessionMark,
 		UISlotWelcomeLine, UISlotComposerHint, UISlotSessionMenuItem,
-		UISlotQueueAction, UISlotQuoteAction, UISlotMentions, UISlotToolLine, UISlotSkin,
+		UISlotQuoteAction, UISlotMentions, UISlotToolLine, UISlotSkin,
 		UISlotReplyTransform, UISlotLinkOpener, UISlotTerminalOpener, UISlotTerminalRunner,
-		UISlotNativeSettings, UISlotGeneralSettings, UISlotRailMeter, UISlotPageSidebar, UISlotStartPaneItem,
+		UISlotNativeSettings, UISlotRailMeter, UISlotPageSidebar, UISlotStartPaneItem,
 		UISlotSidebarFooter, UISlotHomeBackdrop, UISlotModal:
 		return true
 	default:
@@ -305,28 +302,29 @@ func ValidUISlotKind(k UISlotKind) bool {
 
 // UISlotDecl 描述清单中声明的单个 UI 槽位扩展点。
 type UISlotDecl struct {
-	Kind             UISlotKind         `json:"kind"`
-	ID               string             `json:"id"`
-	Title            string             `json:"title,omitempty"`
-	Description      string             `json:"description,omitempty"`
-	Entry            string             `json:"entry,omitempty"`
-	Presentation     UISlotPresentation `json:"presentation,omitempty"`
-	Icon             string             `json:"icon,omitempty"`
-	Shortcut         string             `json:"shortcut,omitempty"`
-	PageID           string             `json:"pageId,omitempty"`
-	ModalSlotID      string             `json:"modalSlotId,omitempty"`
-	Extensions       []string           `json:"extensions,omitempty"`
-	Languages        []string           `json:"languages,omitempty"`
-	Tools            []string           `json:"tools,omitempty"`
-	Order            int                `json:"order,omitempty"`
-	MultiInstance    bool               `json:"multiInstance,omitempty"`
-	Toolbar          bool               `json:"toolbar,omitempty"`
-	NavPlacement     NavPlacement       `json:"navPlacement,omitempty"`
-	DefaultNavSlot   NavSlot            `json:"defaultNavSlot,omitempty"`
-	SettingsNavGroup SettingsNavGroup   `json:"settingsNavGroup,omitempty"`
-	ToolLine         json.RawMessage    `json:"toolLine,omitempty"`
-	Skin             json.RawMessage    `json:"skin,omitempty"`
-	ReplyTransform   json.RawMessage    `json:"replyTransform,omitempty"`
+	Kind                     UISlotKind         `json:"kind"`
+	ID                       string             `json:"id"`
+	Title                    string             `json:"title,omitempty"`
+	Description              string             `json:"description,omitempty"`
+	Entry                    string             `json:"entry,omitempty"`
+	Presentation             UISlotPresentation `json:"presentation,omitempty"`
+	Icon                     string             `json:"icon,omitempty"`
+	Shortcut                 string             `json:"shortcut,omitempty"`
+	PageID                   string             `json:"pageId,omitempty"`
+	ModalSlotID              string             `json:"modalSlotId,omitempty"`
+	Extensions               []string           `json:"extensions,omitempty"`
+	Languages                []string           `json:"languages,omitempty"`
+	Tools                    []string           `json:"tools,omitempty"`
+	Order                    int                `json:"order,omitempty"`
+	MultiInstance            bool               `json:"multiInstance,omitempty"`
+	Toolbar                  bool               `json:"toolbar,omitempty"`
+	HandlesOwnedSessionLinks bool               `json:"handlesOwnedSessionLinks,omitempty"`
+	NavPlacement             NavPlacement       `json:"navPlacement,omitempty"`
+	DefaultNavSlot           NavSlot            `json:"defaultNavSlot,omitempty"`
+	SettingsNavGroup         SettingsNavGroup   `json:"settingsNavGroup,omitempty"`
+	ToolLine                 json.RawMessage    `json:"toolLine,omitempty"`
+	Skin                     json.RawMessage    `json:"skin,omitempty"`
+	ReplyTransform           json.RawMessage    `json:"replyTransform,omitempty"`
 	// Locales 按界面语言覆盖 Title 与 Description，键只收 zh-Hans 与 en；缺的语言或字段沿用默认值。
 	Locales map[string]UISlotText `json:"locales,omitempty"`
 }

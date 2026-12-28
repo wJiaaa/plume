@@ -34,28 +34,26 @@ const (
 	SlotRequestCard      SlotKind = "request_card"
 	SlotCodeBlock        SlotKind = "code_block"
 	SlotDocumentViewer   SlotKind = "document_viewer"
-	SlotAgentDelivery    SlotKind = "agent_delivery"
 	SlotConversationCard SlotKind = "conversation_card"
 )
 
 // 原生轻槽位（由 MyGo 主渲染树零 WebView 声明式绘制）。
 const (
-	SlotComposerItem    SlotKind = "composer_item"
-	SlotComposerChip    SlotKind = "composer_chip"
-	SlotComposerAbove   SlotKind = "composer_above"
-	SlotSessionToolbar  SlotKind = "session_toolbar"
-	SlotTurnFooter      SlotKind = "turn_footer"
-	SlotReplyAction     SlotKind = "reply_action"
-	SlotEnvSection      SlotKind = "environment_section"
-	SlotSessionMark     SlotKind = "session_mark"
-	SlotWelcomeLine     SlotKind = "welcome_line"
-	SlotComposerHint    SlotKind = "composer_hint"
-	SlotNativeSettings  SlotKind = "native_settings"
-	SlotGeneralSettings SlotKind = "general_settings"
-	SlotRailMeter       SlotKind = "rail_meter"
-	SlotStartPaneItem   SlotKind = "start_pane_item"
-	SlotSidebarFooter   SlotKind = "sidebar_footer_item"
-	SlotHomeBackdrop    SlotKind = "home_backdrop"
+	SlotComposerItem   SlotKind = "composer_item"
+	SlotComposerChip   SlotKind = "composer_chip"
+	SlotComposerAbove  SlotKind = "composer_above"
+	SlotSessionToolbar SlotKind = "session_toolbar"
+	SlotTurnFooter     SlotKind = "turn_footer"
+	SlotReplyAction    SlotKind = "reply_action"
+	SlotEnvSection     SlotKind = "environment_section"
+	SlotSessionMark    SlotKind = "session_mark"
+	SlotWelcomeLine    SlotKind = "welcome_line"
+	SlotComposerHint   SlotKind = "composer_hint"
+	SlotNativeSettings SlotKind = "native_settings"
+	SlotRailMeter      SlotKind = "rail_meter"
+	SlotStartPaneItem  SlotKind = "start_pane_item"
+	SlotSidebarFooter  SlotKind = "sidebar_footer_item"
+	SlotHomeBackdrop   SlotKind = "home_backdrop"
 )
 
 // TSX / 内置原生专属槽位（保留槽位枚举供宿主 TSX 路由与内置原生视图使用，不接受声明式 Document 发布）。
@@ -68,7 +66,7 @@ const (
 func (s SlotKind) IsHTMLSurface() bool {
 	switch s {
 	case SlotPage, SlotPanel, SlotSettings, SlotToolCard, SlotRequestCard,
-		SlotCodeBlock, SlotDocumentViewer, SlotAgentDelivery, SlotConversationCard:
+		SlotCodeBlock, SlotDocumentViewer, SlotConversationCard:
 		return true
 	default:
 		return false
@@ -80,7 +78,7 @@ func (s SlotKind) IsNativeSlot() bool {
 	switch s {
 	case SlotComposerItem, SlotComposerChip, SlotComposerAbove, SlotSessionToolbar,
 		SlotTurnFooter, SlotReplyAction, SlotEnvSection, SlotSessionMark,
-		SlotWelcomeLine, SlotComposerHint, SlotNativeSettings, SlotGeneralSettings,
+		SlotWelcomeLine, SlotComposerHint, SlotNativeSettings,
 		SlotRailMeter, SlotStartPaneItem, SlotSidebarFooter, SlotHomeBackdrop:
 		return true
 	default:

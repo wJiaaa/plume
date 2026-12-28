@@ -112,7 +112,7 @@ type BindOptions struct {
 	// Steward 可选：传入时绑定为 capext.StewardOps 并挂载当前运行时的认领/停止与横幅状态回调。
 	Steward *Steward
 	// ExtraDeps 可选：在提交 BindExtendedCapabilities 前补齐同运行时的其余宿主能力字段
-	//（如 DesktopOps/CollabSubsessionOps/ParentQueueOps/WebHost/Appearance/TrashFn）。
+	//（如 DesktopOps/CollabSubsessionOps/PeerSessionOps/WebHost/Appearance/TrashFn）。
 	ExtraDeps func(*capext.Deps) error
 	// OnExternalEnginesBound 可选：接收本次构造好的外部引擎模型桥接以装配到供应商配置。
 	OnExternalEnginesBound func(ExternalEngineBridge) error
@@ -133,6 +133,7 @@ func BuildCapextDeps(opts BindOptions) (capext.Deps, error) {
 		deps.ModelOps = opts.Desktop
 		deps.DefaultModelOps = opts.Desktop
 		deps.ChangesOps = opts.Desktop
+		deps.GlobalPermission = opts.Desktop.GlobalPermission
 		if deps.WebHost == nil {
 			deps.WebHost = opts.Desktop.WebHost()
 		}

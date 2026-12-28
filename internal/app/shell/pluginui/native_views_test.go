@@ -42,7 +42,6 @@ func buildFull19BuiltinCatalogAndKeys() ([]ExternalSlotEntry, []NativeViewKey) {
 		{pid: "plume.side-chat", kind: pluginapi.UISlotNativeSettings, id: "settings", native: true},
 		{pid: "plume.subagents", kind: pluginapi.UISlotPanel, id: "subagents", native: true},
 		{pid: "plume.subagents", kind: pluginapi.UISlotToolCard, id: "subagent-task-card", tools: []string{"spawn_agent"}, native: true},
-		{pid: "plume.subagents", kind: pluginapi.UISlotAgentDelivery, id: "subagent-delivery", native: true},
 		{pid: "plume.subagents", kind: pluginapi.UISlotNativeSettings, id: "settings", native: true},
 		{pid: "plume.image", kind: pluginapi.UISlotToolCard, id: "image-card", tools: []string{"image_generate"}, native: true},
 		{pid: "plume.preview", kind: pluginapi.UISlotToolCard, id: "preview-card", tools: []string{"preview_web"}, native: true},
@@ -55,7 +54,6 @@ func buildFull19BuiltinCatalogAndKeys() ([]ExternalSlotEntry, []NativeViewKey) {
 		// 保留的声明式轻槽位与命令入口
 		{pid: "plume.sessions", kind: pluginapi.UISlotNativeSettings, id: "settings"},
 		{pid: "plume.spawn-session", kind: pluginapi.UISlotNativeSettings, id: "settings"},
-		{pid: "plume.spawn-session", kind: pluginapi.UISlotGeneralSettings, id: "general-settings"},
 		{pid: "plume.spawn-session", kind: pluginapi.UISlotEnvironmentSection, id: "started-sessions"},
 		{pid: "plume.session-status-cards", kind: pluginapi.UISlotSessionMark, id: "session-cards-mark"},
 		{pid: "plume.session-status-cards", kind: pluginapi.UISlotNativeSettings, id: "settings"},
@@ -103,10 +101,10 @@ func TestRegisterLookupAndValidateBuiltinViewBindings(t *testing.T) {
 		t.Fatal("RegisterNativeView with nil renderer must fail")
 	}
 
-	// 2. 全量 17 项内置绑定 + 全部保留声明式槽位 + 同名外置条目共存，ValidateBuiltinViewBindings 必须通过。
+	// 2. 全量 16 项内置绑定 + 全部保留声明式槽位 + 同名外置条目共存，ValidateBuiltinViewBindings 必须通过。
 	catalog, keys := buildFull19BuiltinCatalogAndKeys()
-	if len(keys) != 17 {
-		t.Fatalf("expected 17 builtin native view keys, got %d", len(keys))
+	if len(keys) != 16 {
+		t.Fatalf("expected 16 builtin native view keys, got %d", len(keys))
 	}
 	for _, k := range keys {
 		if err := mgr.RegisterNativeView(k, noop); err != nil {

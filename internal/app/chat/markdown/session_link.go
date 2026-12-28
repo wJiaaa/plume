@@ -16,10 +16,9 @@ import (
 )
 
 const (
-	sessionLinkScheme    = "session://"
-	sessionLinkMaxIDLen  = 128
-	botsStandalonePlugin = "plume.bots"
-	sessionRevMixMul     = 0x9e3779b97f4a7c15
+	sessionLinkScheme   = "session://"
+	sessionLinkMaxIDLen = 128
+	sessionRevMixMul    = 0x9e3779b97f4a7c15
 )
 
 // parseSessionLinkID 解析 session://<id> 目标，过滤路径穿越、空白与非安全标识符字符。
@@ -43,9 +42,9 @@ func parseSessionLinkID(dest string) (string, bool) {
 	return id, true
 }
 
-// resolveSessionLink 校验目标会话是否存在、未归档且为允许正文跳转的顶层会话或拍档独立会话，
+// resolveSessionLink 校验目标会话是否存在、未归档且为允许正文跳转的顶层会话或已启用插件接管的独立会话，
 // 返回实时真实标题与是否支持在主舞台右侧分屏打开。
-func resolveSessionLink(a *state.App, sid, fallbackTitle string) (title string, canSplit bool, ok bool) {
+func resolveSessionLink(a *state.App, sid, fallbackTitle string, handlesOwned func(string) bool) (title string, canSplit bool, ok bool) {
 	if a == nil || sid == "" || a.SessionList.PendingDeletes[sid] {
 		return "", false, false
 	}
@@ -57,7 +56,8 @@ func resolveSessionLink(a *state.App, sid, fallbackTitle string) (title string, 
 	case session.SessionKindTop:
 		canSplit = true
 	case session.SessionKindStandalone:
-		if strings.TrimSpace(sum.Owner) != botsStandalonePlugin {
+		owner := strings.TrimSpace(sum.Owner)
+		if owner == "" || handlesOwned == nil || !handlesOwned(owner) {
 			return "", false, false
 		}
 	default:
@@ -77,7 +77,8 @@ func (a *view) combineSessionRevision(baseRev uint64) uint64 {
 	if a.app == nil {
 		return baseRev
 	}
-	return baseRev ^ (a.app.SidebarSignals().WatchSessions() * sessionRevMixMul)
+	rev := baseRev ^ (a.app.SidebarSignals().WatchSessions() * sessionRevMixMul)
+	return rev ^ (a.app.PluginsSignals().WatchCatalog() * (sessionRevMixMul ^ 0x517cc1b727220a95))
 }
 
 func (a *view) sessionLinkIconFor(dest string, pal ui.Reader[theme.Palette], size float32) (markdown.InlineObject, bool, bool) {
@@ -85,7 +86,7 @@ func (a *view) sessionLinkIconFor(dest string, pal ui.Reader[theme.Palette], siz
 	if !ok {
 		return markdown.InlineObject{}, false, false
 	}
-	if _, _, valid := resolveSessionLink(a.app, sid, ""); !valid {
+	if _, _, valid := resolveSessionLink(a.app, sid, "", a.host.HandlesOwnedSessionLinks); !valid {
 		return markdown.InlineObject{}, false, true
 	}
 	return a.buildSessionLinkIcon(pal, size), true, true
@@ -96,7 +97,7 @@ func (a *view) sessionFileLinkFor(dest, label string, c *ui.Context, fromPopout 
 	if !ok {
 		return markdown.FileLink{}, false, false
 	}
-	liveTitle, canSplit, valid := resolveSessionLink(a.app, sid, label)
+	liveTitle, canSplit, valid := resolveSessionLink(a.app, sid, label, a.host.HandlesOwnedSessionLinks)
 	if !valid {
 		return markdown.FileLink{Inert: true, SuppressTooltip: true}, true, true
 	}
@@ -115,7 +116,7 @@ func (a *view) handleSessionLinkClick(dest string, ctx *ui.Context, fromPopout b
 	if !ok {
 		return false
 	}
-	if _, canSplit, valid := resolveSessionLink(a.app, sid, ""); valid {
+	if _, canSplit, valid := resolveSessionLink(a.app, sid, "", a.host.HandlesOwnedSessionLinks); valid {
 		split := canSplit && ctx != nil && ctx.Modifiers()&(ui.Cmd|ui.Ctrl) != 0
 		a.openSessionLink(sid, split, fromPopout)
 	}
@@ -127,7 +128,7 @@ func (a *view) buildSessionLinkMenu(m *ui.Menu, dest string, msgs locales.Messag
 	if !ok {
 		return false
 	}
-	if _, canSplit, valid := resolveSessionLink(a.app, sid, ""); valid {
+	if _, canSplit, valid := resolveSessionLink(a.app, sid, "", a.host.HandlesOwnedSessionLinks); valid {
 		if a.host.OpenSession != nil {
 			m.Item(msgs.MdContextOpenSession()).OnClick(func() {
 				a.openSessionLink(sid, false, fromPopout)
@@ -166,7 +167,7 @@ func (a *view) buildSessionLinkIcon(pal ui.Reader[theme.Palette], size float32) 
 }
 
 func (a *view) openSessionLink(sid string, split, fromPopout bool) {
-	_, canSplit, ok := resolveSessionLink(a.app, sid, "")
+	_, canSplit, ok := resolveSessionLink(a.app, sid, "", a.host.HandlesOwnedSessionLinks)
 	if !ok {
 		return
 	}

@@ -92,6 +92,8 @@ RETIRED_PATHS: tuple[str, ...] = (
     "internal/app/pluginviews/ops/image/card_locate.go",
     # V05 send-message-card 退役后的防回潮路径。
     "internal/app/pluginviews/collab/sessions",
+    # V2.14 内部公开契约清零后的防回潮路径。
+    "internal/plugin/runtime/capext/worktree_collab_parent_queue.go",
 )
 
 # 生产代码中严禁残留的全局退役标识符。
@@ -151,6 +153,39 @@ RETIRED_GLOBAL_SYMBOLS: tuple[str, ...] = (
     "CollabSubagentChildBuilder",
     "CanonicalPanelKindSideChat",
     "CanonicalPanelKindSubagents",
+    # V2.14 残余内部公开契约、Offer 后门与退役槽位防回潮符号。
+    "CapParentEnqueue",
+    "ParentQueueClient",
+    "ParentQueueOps",
+    "ParentEnqueueActionEnqueue",
+    "ValidParentDeliverMode",
+    "ParentEnqueueResponse",
+    "ParentEnqueueClearRequest",
+    "ParentEnqueueClearResponse",
+    "ParentEnqueueItem",
+    "ParentEnqueueListRequest",
+    "ParentEnqueueListResponse",
+    "ChildSessionViewState",
+    "ChildSessionBadge",
+    "ChildSessionAction",
+    "ChildSessionBanner",
+    "ChildSessionTabItem",
+    "ChildSessionModeSingle",
+    "ChildSessionModeTabs",
+    "ChildSessionModeReadOnlyDetail",
+    "SubsessionActionOfferPending",
+    "SubsessionActionOfferResolved",
+    "OfferOps",
+    "CollabTaskOriginSideChat",
+    "CollabTaskOriginSpawn",
+    "SpawnSubsessionRequest",
+    "SpawnSubsession",
+    "UISlotGeneralSettings",
+    "UISlotQueueAction",
+    "UISlotAgentDelivery",
+    "SlotGeneralSettings",
+    "SlotAgentDelivery",
+    "botsStandalonePlugin",
 )
 
 # 2 个内置原生视图叶子包（相对 internal/app/pluginviews；仅余 collab/bots 与 ops/image）。
@@ -182,7 +217,6 @@ UISLOT_ENUM_MAP: dict[str, str] = {
     "UISlotRequestCard": "request_card",
     "UISlotCodeBlock": "code_block",
     "UISlotDocumentViewer": "document_viewer",
-    "UISlotAgentDelivery": "agent_delivery",
     "UISlotConversationCard": "conversation_card",
     "UISlotComposerItem": "composer_item",
     "UISlotComposerChip": "composer_chip",
@@ -195,7 +229,6 @@ UISLOT_ENUM_MAP: dict[str, str] = {
     "UISlotWelcomeLine": "welcome_line",
     "UISlotComposerHint": "composer_hint",
     "UISlotSessionMenuItem": "session_menu_item",
-    "UISlotQueueAction": "queue_action",
     "UISlotQuoteAction": "quote_action",
     "UISlotMentions": "mentions",
     "UISlotToolLine": "tool_line",
@@ -205,7 +238,6 @@ UISLOT_ENUM_MAP: dict[str, str] = {
     "UISlotTerminalOpener": "terminal_opener",
     "UISlotTerminalRunner": "terminal_runner",
     "UISlotNativeSettings": "native_settings",
-    "UISlotGeneralSettings": "general_settings",
     "UISlotRailMeter": "rail_meter",
     "UISlotPageSidebar": "page_sidebar",
     "UISlotStartPaneItem": "start_pane_item",

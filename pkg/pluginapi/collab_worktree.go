@@ -1,9 +1,11 @@
-// collab_worktree.go 定义通用闹钟能力（alarms.manage）的动作常量、强类型 DTO 及参数校验。
+// collab_worktree.go 定义通用闹钟（alarms.manage）、同伴会话扩展 DTO、插件隔离数据目录净化路径
+// 及只读上下文查询（projects.list / models.list / permissions.read）强类型契约。
 package pluginapi
 
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -261,4 +263,83 @@ type PeerStopResponse struct {
 	AlreadyIdle bool   `json:"alreadyIdle,omitempty"`
 	TurnID      string `json:"turnId,omitempty"`
 	Reason      string `json:"reason,omitempty"`
+}
+
+const (
+	// EnvPluginDataDir 是宿主向外部插件子进程传递隔离数据目录（<DataDir>/plugin-data/<pluginID>）的环境变量名。
+	EnvPluginDataDir = "PLUME_PLUGIN_DATA_DIR"
+	// PluginDataRootDirName 是宿主数据目录下存放各插件隔离数据目录的子目录名。
+	PluginDataRootDirName = "plugin-data"
+	// PluginWorkSubdirName 是插件隔离数据目录下允许该插件归属会话免审批读写的受控工作子目录名。
+	PluginWorkSubdirName = "work"
+)
+
+// PluginDataDir 校验合法插件 ID 并返回宿主隔离数据目录 <hostDataDir>/plugin-data/<pluginID>，
+// 严防空路径、路径穿越或越界逃逸出 <hostDataDir>/plugin-data。
+func PluginDataDir(hostDataDir, pluginID string) (string, error) {
+	base := strings.TrimSpace(hostDataDir)
+	pid := strings.TrimSpace(pluginID)
+	if base == "" {
+		return "", NewError(CodeInvalidArgument, "host dataDir must not be empty")
+	}
+	if !manifestcheck.IsValidPluginID(pid) {
+		return "", NewError(CodeInvalidArgument, fmt.Sprintf("invalid plugin id %q", pluginID))
+	}
+	root := filepath.Clean(filepath.Join(base, PluginDataRootDirName))
+	target := filepath.Clean(filepath.Join(root, pid))
+	rel, err := filepath.Rel(root, target)
+	if err != nil || rel != pid || strings.ContainsAny(rel, `/\`) {
+		return "", NewError(CodeInvalidArgument, "plugin data dir escapes isolated root")
+	}
+	return target, nil
+}
+
+// PluginWorkDir 返回指定插件的受控工作子目录 <hostDataDir>/plugin-data/<pluginID>/work。
+func PluginWorkDir(hostDataDir, pluginID string) (string, error) {
+	dir, err := PluginDataDir(hostDataDir, pluginID)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, PluginWorkSubdirName), nil
+}
+
+// ProjectInfo 描述 projects.list 返回的单条只读脱敏工作区项目摘要（不含任何凭据或私有配置）。
+type ProjectInfo struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Path      string `json:"path,omitempty"`
+	IsDefault bool   `json:"isDefault,omitempty"`
+}
+
+// ProjectsListResponse 描述 projects.list 能力返回的只读项目目录快照。
+type ProjectsListResponse struct {
+	Projects []ProjectInfo `json:"projects"`
+	Total    int           `json:"total"`
+}
+
+// ModelInfo 描述 models.list 返回的单条只读脱敏模型摘要（严禁暴露 API Key、Token、Header 或 BaseURL）。
+type ModelInfo struct {
+	ID               string `json:"id"`
+	ProviderID       string `json:"providerId,omitempty"`
+	ModelID          string `json:"modelId,omitempty"`
+	Name             string `json:"name"`
+	Provider         string `json:"provider,omitempty"`
+	ContextTokens    int    `json:"contextTokens,omitempty"`
+	SupportsThinking bool   `json:"supportsThinking,omitempty"`
+	SupportsImages   bool   `json:"supportsImages,omitempty"`
+	SupportsTools    bool   `json:"supportsTools,omitempty"`
+	ExternalEngine   bool   `json:"externalEngine,omitempty"`
+	HarnessID        string `json:"harnessId,omitempty"`
+}
+
+// ModelsListResponse 描述 models.list 能力返回的只读模型目录与默认模型摘要。
+type ModelsListResponse struct {
+	Models       []ModelInfo `json:"models"`
+	DefaultModel string      `json:"defaultModel,omitempty"`
+	Total        int         `json:"total"`
+}
+
+// PermissionProfile 描述 permissions.read 返回的全局只读权限档位快照（"ask" / "auto" / "bypass"）。
+type PermissionProfile struct {
+	Mode string `json:"mode"`
 }

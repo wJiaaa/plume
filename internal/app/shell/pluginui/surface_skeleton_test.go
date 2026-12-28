@@ -35,7 +35,6 @@ func TestSlotScrollToContainerAndSettingsCanvasBackground(t *testing.T) {
 		{"surf-req-card", uischema.SlotRequestCard, true, strings.ToLower(theme.ColorToHex(lightPal.Shell))},
 		{"surf-code-card", uischema.SlotCodeBlock, true, strings.ToLower(theme.ColorToHex(lightPal.Shell))},
 		{"surf-conv-card", uischema.SlotConversationCard, true, strings.ToLower(theme.ColorToHex(lightPal.Shell))},
-		{"surf-delivery", uischema.SlotAgentDelivery, true, strings.ToLower(theme.ColorToHex(lightPal.Shell))},
 		{"surf-page", uischema.SlotPage, false, strings.ToLower(theme.ColorToHex(lightPal.Shell))},
 		{"surf-panel", uischema.SlotPanel, false, strings.ToLower(theme.ColorToHex(lightPal.Shell))},
 		{"surf-doc", uischema.SlotDocumentViewer, false, strings.ToLower(theme.ColorToHex(lightPal.Shell))},

@@ -77,18 +77,6 @@ func TestDynamicIconSwitchesAvoidNodeRemake(t *testing.T) {
 					Footer:        &uischema.FooterSpec{Label: "Footer", Icon: iconB},
 				},
 			},
-			{
-				Owner: "com.acme.icons", OwnerName: "Icons", Generation: "g1", SurfaceID: "gen-1", Revision: rev,
-				Document: uischema.Document{
-					SchemaVersion: uischema.SchemaVersion,
-					Slot:          uischema.SlotGeneralSettings,
-					ID:            "gen_doc",
-					Icon:          iconA,
-					Nodes: []uischema.Node{
-						{Kind: uischema.NodeToggle, ID: "flag", Label: "Feature Flag", Value: true, Icon: iconB},
-					},
-				},
-			},
 		}
 	}
 
@@ -106,7 +94,6 @@ func TestDynamicIconSwitchesAvoidNodeRemake(t *testing.T) {
 			st.BuildSlot(uischema.SlotReplyAction)
 			st.BuildEnvSectionBody(envSurf)
 			st.BuildFooterPopoverBody(footerSurf, nil)
-			st.BuildSlot(uischema.SlotGeneralSettings)
 		})
 	}, 800, 900)
 	defer tt.Close()

@@ -29,7 +29,7 @@ func ValidUISlotPresentation(p UISlotPresentation) bool {
 func IsMountableViewSlot(k UISlotKind) bool {
 	switch k {
 	case UISlotPage, UISlotPanel, UISlotSettings, UISlotToolCard, UISlotRequestCard,
-		UISlotCodeBlock, UISlotDocumentViewer, UISlotAgentDelivery, UISlotConversationCard:
+		UISlotCodeBlock, UISlotDocumentViewer, UISlotConversationCard:
 		return true
 	default:
 		return false
@@ -47,7 +47,7 @@ func SupportsUISlotPresentation(kind UISlotKind, pres UISlotPresentation) bool {
 		switch kind {
 		case UISlotPage, UISlotPageSidebar, UISlotPanel, UISlotSettings, UISlotModal,
 			UISlotToolCard, UISlotRequestCard, UISlotCodeBlock,
-			UISlotAgentDelivery, UISlotConversationCard:
+			UISlotConversationCard:
 			return true
 		default:
 			return false
@@ -57,7 +57,7 @@ func SupportsUISlotPresentation(kind UISlotKind, pres UISlotPresentation) bool {
 	}
 }
 
-// TSXSupportedSlots 返回当前契约矩阵支持 presentation="tsx" 的全部槽位类型有序副本（共 10 类，含 page_sidebar，不含 document_viewer）。
+// TSXSupportedSlots 返回当前契约矩阵支持 presentation="tsx" 的全部槽位类型有序副本（共 9 类，含 page_sidebar，不含 document_viewer）。
 func TSXSupportedSlots() []UISlotKind {
 	return []UISlotKind{
 		UISlotPage,
@@ -68,9 +68,26 @@ func TSXSupportedSlots() []UISlotKind {
 		UISlotToolCard,
 		UISlotRequestCard,
 		UISlotCodeBlock,
-		UISlotAgentDelivery,
 		UISlotConversationCard,
 	}
+}
+
+// validateUISlotOwnedSessionLinks 校验 handlesOwnedSessionLinks 仅可用于单个 page 槽位，避免独立会话深链路由歧义。
+func validateUISlotOwnedSessionLinks(slots []UISlotDecl) error {
+	handled := false
+	for _, s := range slots {
+		if !s.HandlesOwnedSessionLinks {
+			continue
+		}
+		if s.Kind != UISlotPage {
+			return fmt.Errorf("uiSlot %q (%s) must not declare handlesOwnedSessionLinks", s.ID, s.Kind)
+		}
+		if handled {
+			return fmt.Errorf("uiSlot %q duplicates handlesOwnedSessionLinks page declaration", s.ID)
+		}
+		handled = true
+	}
+	return nil
 }
 
 // validateUISlotPresentation 校验单个 UISlotDecl 的 presentation 与 entry/kind 组合约束。

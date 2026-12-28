@@ -130,11 +130,10 @@ type ModelOps interface {
 
 // ModelCompleteRequest 描述插件通过宿主模型管线发起的一次文本补全请求。
 type ModelCompleteRequest struct {
-	Model       string        `json:"model,omitempty"`
-	System      string        `json:"system,omitempty"`
-	Messages    []llm.Message `json:"messages"`
-	MaxTokens   int           `json:"maxTokens,omitempty"`
-	Temperature *float64      `json:"temperature,omitempty"`
+	Model     string        `json:"model,omitempty"`
+	System    string        `json:"system,omitempty"`
+	Messages  []llm.Message `json:"messages"`
+	MaxTokens int           `json:"maxTokens,omitempty"`
 }
 
 // ModelCompleteResponse 返回脱敏后的模型补全文本与用量计数。
@@ -208,8 +207,8 @@ type Deps struct {
 	TaskLedger              *delivery.TaskLedger
 	SpawnedReports          *delivery.SpawnedReportTracker
 	CollabSubsessionOps     subsessions.CollabSubsessionOps
-	ParentQueueOps          ParentQueueOps
 	PeerSessionOps          PeerSessionOps
+	GlobalPermission        func(ctx context.Context) (string, error)
 	Appearance              *appearancehost.Deps
 }
 
@@ -223,6 +222,7 @@ func RegisterAll(r *capimpl.Router, deps Deps) {
 	registerPeerSessionHandlers(r, deps)
 	registerStewardHandlers(r, deps)
 	registerEngineListHandler(r, deps)
+	registerContextQueryHandlers(r, deps)
 	registerModelMediaExtHandlers(r, deps)
 	registerProviderDefaultModelHandler(r, deps)
 	registerDesktopHandlers(r, deps)

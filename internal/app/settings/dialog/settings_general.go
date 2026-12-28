@@ -93,7 +93,6 @@ func (a *view) buildGeneralPage() {
 		a.buildPreferredEditorRow()
 		a.buildChatWorkspaceRootRow()
 		a.buildSpawnGeneralSettingsRow()
-		a.buildGeneralPluginSettingsRows()
 	})
 
 	table.SectionBlock(locales.SettingsGeneralPermissionsGroup, nil, func() {
@@ -142,28 +141,6 @@ func (a *view) buildGeneralPage() {
 			ui.Text(runtime.GOOS).Style(s.Font("monospace"), s.FontSize(12.5), s.TextColor(inkFaint))
 		})
 	})
-}
-
-func (a *view) buildGeneralPluginSettingsRows() {
-	p := a.pluginSlots()
-	if p == nil || p.BuildGeneralSettings == nil {
-		return
-	}
-	if p.RefreshGeneralSettings != nil {
-		// 仅在设置弹窗真实打开（排除空闲预热帧）及插件目录热更新时按需挂载常规页嵌入槽位，避免无谓唤醒 onDemand 插件。
-		ui.Watch(func() [2]uint64 {
-			openFlag := uint64(0)
-			if a.app.Settings.WatchOpen() {
-				openFlag = 1
-			}
-			return [2]uint64{openFlag, a.app.PluginsSignals().WatchCatalog()}
-		}, func(next, _ [2]uint64) {
-			if next[0] == 1 {
-				p.RefreshGeneralSettings()
-			}
-		})
-	}
-	p.BuildGeneralSettings()
 }
 
 func (a *view) buildBoolSettingRowIcon(icon *ui.SVG, key string, title, detail func() string, read func() bool, onChange func(bool)) {

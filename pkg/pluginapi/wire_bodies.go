@@ -3,6 +3,8 @@ package pluginapi
 
 import (
 	"encoding/json"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
 	"github.com/wJiaaa/plume/pkg/internal/strictjson"
@@ -66,13 +68,17 @@ func decodeHelloCommon(root *strictjson.Node) (helloCommon, error) {
 // DecodeHelloRequest 严格解码并校验 v2 hello 请求载荷。
 func DecodeHelloRequest(raw json.RawMessage) (HelloRequest, error) {
 	req := []string{"pluginId", "pluginVersion", "manifestSha256", "api", "nonce"}
-	root, err := parseWireObject(raw, CodeProtocolError, "hello request", req, []string{"concurrency", "features"})
+	root, err := parseWireObject(raw, CodeProtocolError, "hello request", req, []string{"concurrency", "features", "dataDir"})
 	if err != nil {
 		return HelloRequest{}, err
 	}
 	h, err := decodeHelloCommon(root)
 	if err != nil {
 		return HelloRequest{}, err
+	}
+	dataDir, err := root.OptString("dataDir")
+	if err != nil || len(dataDir) > 4096 || !utf8.ValidString(dataDir) || strings.ContainsRune(dataDir, 0) {
+		return HelloRequest{}, NewError(CodeProtocolError, "invalid hello dataDir")
 	}
 	apiRange, err := decodeVersionRangeNode(root.Get("api"))
 	if err != nil || apiRange.Validate() != nil {
@@ -81,6 +87,7 @@ func DecodeHelloRequest(raw json.RawMessage) (HelloRequest, error) {
 	return HelloRequest{
 		PluginID: h.pid, PluginVersion: h.pver, ManifestSHA256: h.sha,
 		API: apiRange, Nonce: h.nonce, Concurrency: h.concurrency, Features: h.features,
+		DataDir: dataDir,
 	}, nil
 }
 

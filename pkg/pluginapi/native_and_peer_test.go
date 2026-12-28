@@ -218,12 +218,12 @@ func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
 			slot: UISlotDecl{Kind: UISlotDocumentViewer, ID: "dv1", Extensions: []string{".md"}},
 		},
 		{
-			name: "external agent_delivery without entry",
-			slot: UISlotDecl{Kind: UISlotAgentDelivery, ID: "ad1"},
-		},
-		{
 			name: "external conversation_card without entry",
 			slot: UISlotDecl{Kind: UISlotConversationCard, ID: "cc1"},
+		},
+		{
+			name: "non-page slot declaring handlesOwnedSessionLinks",
+			slot: UISlotDecl{Kind: UISlotPanel, ID: "p2", Entry: "ui/panel.html", HandlesOwnedSessionLinks: true},
 		},
 	}
 	for _, tc := range badSlotCases {
@@ -475,8 +475,8 @@ func TestCapSessionPeerTypesAndManifestSchema(t *testing.T) {
 
 func TestSupportsUISlotPresentationAndTSXMatrix(t *testing.T) {
 	tsxSlots := TSXSupportedSlots()
-	if len(tsxSlots) != 10 {
-		t.Fatalf("expected 10 tsx supported slots, got %d (%v)", len(tsxSlots), tsxSlots)
+	if len(tsxSlots) != 9 {
+		t.Fatalf("expected 9 tsx supported slots, got %d (%v)", len(tsxSlots), tsxSlots)
 	}
 	// 返回切片必须是独立副本，修改不会污染全局契约。
 	tsxSlots[0] = UISlotStartPaneItem

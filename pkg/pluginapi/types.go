@@ -383,7 +383,9 @@ const (
 	CapBgJobsTrack          Capability = "bgjobs.track"
 	CapWakeupsSchedule      Capability = "wakeups.schedule"
 	CapDeliverySend         Capability = "delivery.send"
-	CapParentEnqueue        Capability = "parent.enqueue"
+	CapProjectsList         Capability = "projects.list"
+	CapModelsList           Capability = "models.list"
+	CapPermissionsRead      Capability = "permissions.read"
 	CapSettingsRead         Capability = "settings.read"
 	CapSettingsWrite        Capability = "settings.write"
 	CapStoreRead            Capability = "store.read"
@@ -422,7 +424,8 @@ func ValidCapability(c Capability) bool {
 		CapWorkspaceRead, CapWorkspaceWrite, CapWorkspaceFileLock, CapWorkspaceFileWrite, CapWorkspaceGit,
 		CapScratchWrite, CapArtifactSpill, CapChangesInclude, CapChangesManage,
 		CapProcessExec, CapProcessEscalate, CapProcessStdio,
-		CapBgJobsTrack, CapWakeupsSchedule, CapDeliverySend, CapParentEnqueue,
+		CapBgJobsTrack, CapWakeupsSchedule, CapDeliverySend,
+		CapProjectsList, CapModelsList, CapPermissionsRead,
 		CapSettingsRead, CapSettingsWrite, CapStoreRead, CapStoreWrite, CapSessionStoreRead, CapSessionStoreWrite,
 		CapSecretsSeal, CapSecretsUnseal,
 		CapSessionsRead, CapSessionsWrite, CapSessionsSubsession, CapSessionPeer, CapSessionObserveAll, CapSessionManage,

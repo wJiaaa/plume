@@ -313,7 +313,7 @@ func decodeUISlotNode(n *strictjson.Node) (UISlotDecl, error) {
 	opt := []string{
 		"title", "description", "locales", "entry", "presentation", "icon", "shortcut", "pageId", "modalSlotId",
 		"extensions", "languages", "tools",
-		"order", "multiInstance", "toolbar",
+		"order", "multiInstance", "toolbar", "handlesOwnedSessionLinks",
 		"navPlacement", "defaultNavSlot", "settingsNavGroup",
 		"toolLine", "skin", "replyTransform",
 	}
@@ -322,27 +322,28 @@ func decodeUISlotNode(n *strictjson.Node) (UISlotDecl, error) {
 	}
 	r := strictjson.FieldReader{Node: n}
 	s := UISlotDecl{
-		Kind:             UISlotKind(r.ReqStr("kind")),
-		ID:               r.ReqStr("id"),
-		Title:            r.OptStr("title"),
-		Description:      r.OptStr("description"),
-		Entry:            r.OptStr("entry"),
-		Presentation:     UISlotPresentation(r.OptStr("presentation")),
-		Icon:             r.OptStr("icon"),
-		Shortcut:         r.OptStr("shortcut"),
-		PageID:           r.OptStr("pageId"),
-		ModalSlotID:      r.OptStr("modalSlotId"),
-		Extensions:       r.OptStrs("extensions"),
-		Languages:        r.OptStrs("languages"),
-		Tools:            r.OptStrs("tools"),
-		MultiInstance:    r.OptBool("multiInstance"),
-		Toolbar:          r.OptBool("toolbar"),
-		NavPlacement:     NavPlacement(r.OptStr("navPlacement")),
-		DefaultNavSlot:   NavSlot(r.OptStr("defaultNavSlot")),
-		SettingsNavGroup: SettingsNavGroup(r.OptStr("settingsNavGroup")),
-		ToolLine:         r.RawMax("toolLine", false, true, MaxPayloadBytes),
-		Skin:             r.RawMax("skin", false, true, MaxPayloadBytes),
-		ReplyTransform:   r.RawMax("replyTransform", false, true, MaxPayloadBytes),
+		Kind:                     UISlotKind(r.ReqStr("kind")),
+		ID:                       r.ReqStr("id"),
+		Title:                    r.OptStr("title"),
+		Description:              r.OptStr("description"),
+		Entry:                    r.OptStr("entry"),
+		Presentation:             UISlotPresentation(r.OptStr("presentation")),
+		Icon:                     r.OptStr("icon"),
+		Shortcut:                 r.OptStr("shortcut"),
+		PageID:                   r.OptStr("pageId"),
+		ModalSlotID:              r.OptStr("modalSlotId"),
+		Extensions:               r.OptStrs("extensions"),
+		Languages:                r.OptStrs("languages"),
+		Tools:                    r.OptStrs("tools"),
+		MultiInstance:            r.OptBool("multiInstance"),
+		Toolbar:                  r.OptBool("toolbar"),
+		HandlesOwnedSessionLinks: r.OptBool("handlesOwnedSessionLinks"),
+		NavPlacement:             NavPlacement(r.OptStr("navPlacement")),
+		DefaultNavSlot:           NavSlot(r.OptStr("defaultNavSlot")),
+		SettingsNavGroup:         SettingsNavGroup(r.OptStr("settingsNavGroup")),
+		ToolLine:                 r.RawMax("toolLine", false, true, MaxPayloadBytes),
+		Skin:                     r.RawMax("skin", false, true, MaxPayloadBytes),
+		ReplyTransform:           r.RawMax("replyTransform", false, true, MaxPayloadBytes),
 	}
 	if r.Err != nil {
 		return UISlotDecl{}, r.Err
@@ -541,6 +542,7 @@ func (m Manifest) validateInner() error {
 		v.UISlotPageSidebar(string(s.Kind), s.ID, s.PageID, s.Entry, string(s.Presentation))
 		v.UISlotSidebarFooter(string(s.Kind), s.ID, s.ModalSlotID, s.Entry)
 	}
+	v.Check(validateUISlotOwnedSessionLinks(m.UISlots))
 	if m.AssistantPolicy != nil {
 		v.Check(validateAssistantPolicy(m.AssistantPolicy))
 	}

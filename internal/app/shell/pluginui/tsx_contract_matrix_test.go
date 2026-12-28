@@ -29,8 +29,8 @@ import (
 
 func TestTSXSupportedSlotsContractMatrix(t *testing.T) {
 	supported := pluginapi.TSXSupportedSlots()
-	if len(supported) != 10 {
-		t.Fatalf("expected 10 supported tsx slots, got %d", len(supported))
+	if len(supported) != 9 {
+		t.Fatalf("expected 9 supported tsx slots, got %d", len(supported))
 	}
 
 	tsxSrc := []byte(`
@@ -259,11 +259,11 @@ export default function View() {
 				t.Fatalf("current generation publish must be delivered for %s", kind)
 			}
 
-			// 4. 清理路径验证：对话流 4 类卡片验证 CollectVisibleCardSurfaceIDs 对齐与 MarkCardVisible(false) 离屏卸载；
+			// 4. 清理路径验证：对话流 3 类卡片验证 CollectVisibleCardSurfaceIDs 对齐与 MarkCardVisible(false) 离屏卸载；
 			// request_card 验证 CleanupRequestCard；其余槽位验证 CleanupPlugin。
 			wantReason := ""
 			switch kind {
-			case pluginapi.UISlotToolCard, pluginapi.UISlotCodeBlock, pluginapi.UISlotAgentDelivery, pluginapi.UISlotConversationCard:
+			case pluginapi.UISlotToolCard, pluginapi.UISlotCodeBlock, pluginapi.UISlotConversationCard:
 				collected := map[string]struct{}{}
 				CollectVisibleCardSurfaceIDs(
 					pluginID, []pluginapi.UISlotDecl{slotDecl}, "sess-1",
@@ -439,8 +439,6 @@ func expectedUISlot(kind pluginapi.UISlotKind) uischema.SlotKind {
 		return uischema.SlotRequestCard
 	case pluginapi.UISlotCodeBlock:
 		return uischema.SlotCodeBlock
-	case pluginapi.UISlotAgentDelivery:
-		return uischema.SlotAgentDelivery
 	case pluginapi.UISlotConversationCard:
 		return uischema.SlotConversationCard
 	default:
@@ -483,11 +481,6 @@ func renderMatrixTSXSlot(adapter *ExternalUIAdapter, kind pluginapi.UISlotKind, 
 		return adapter.BuildCodeBlock(stateplugins.CodeBlockReq{
 			SessionID: "sess-1", BlockID: "blk-1", Language: "matrixlang", Code: "graph TD; A-->B", Width: 500, BuildFallback: fallback,
 		})
-	case pluginapi.UISlotAgentDelivery:
-		adapter.BuildDeliveryRow(stateplugins.DeliveryRowReq{
-			SessionID: "sess-1", MessageSeq: 7, Width: 500,
-		})
-		return true
 	case pluginapi.UISlotConversationCard:
 		return adapter.BuildConversationCard(stateplugins.ConversationCardReq{
 			SessionID: "sess-1", PluginID: pluginID, SlotID: slotID, CardID: "card-1", Width: 500, BuildFallback: fallback,

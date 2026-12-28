@@ -45,37 +45,42 @@ func CheckAccess(caller CallerIdentity, cap pluginapi.Capability, action string,
 		if caller.Observe != pluginapi.StewardObserveAll {
 			return pluginapi.NewError(pluginapi.CodePermissionDenied, "session.observe.all requires observe=all scope")
 		}
-	case pluginapi.CapEngineList:
-		if a := strings.ToLower(strings.TrimSpace(action)); a != "" && a != "list" {
-			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported engine.list action %q", action))
-		}
-	case pluginapi.CapTelemetryObserve:
-		if a := strings.ToLower(strings.TrimSpace(action)); a != "" && a != pluginapi.TelemetryObserveActionList {
-			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported telemetry.observe action %q", action))
-		}
-	case pluginapi.CapProviderDefaultModel:
-		a := strings.ToLower(strings.TrimSpace(action))
-		if a != pluginapi.ProviderDefaultModelActionGet && a != pluginapi.ProviderDefaultModelActionSet {
-			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported provider.default_model action %q", action))
-		}
 	case pluginapi.CapMCPExternalManage:
 		if !caller.ExternalMCPGranted {
 			return pluginapi.NewError(pluginapi.CodePermissionDenied, "mcp.external_manage requires explicit user authorization")
 		}
-	case pluginapi.CapAlarmsManage:
-		switch strings.ToLower(strings.TrimSpace(action)) {
-		case pluginapi.AlarmActionSet, pluginapi.AlarmActionGet, pluginapi.AlarmActionList, pluginapi.AlarmActionClear:
-		default:
-			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported alarms.manage action %q", action))
-		}
-	case pluginapi.CapUINotifications:
-		switch strings.ToLower(strings.TrimSpace(action)) {
-		case pluginapi.NotificationActionUpsert, pluginapi.NotificationActionRemove, pluginapi.NotificationActionList, pluginapi.NotificationActionClear:
-		default:
-			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported ui.notifications action %q", action))
-		}
 	case pluginapi.CapSessionsRead, pluginapi.CapSessionsWrite, pluginapi.CapSessionsSubsession:
 		return checkSessionScopedAccess(cap, grant.Scope, action)
+	default:
+		return checkCapabilityAction(cap, action)
+	}
+	return nil
+}
+
+var allowedCapabilityActions = map[pluginapi.Capability]map[string]struct{}{
+	pluginapi.CapEngineList:           {"": {}, "list": {}},
+	pluginapi.CapProjectsList:         {"": {}, "list": {}},
+	pluginapi.CapModelsList:           {"": {}, "list": {}},
+	pluginapi.CapPermissionsRead:      {"": {}, "get": {}, "global": {}},
+	pluginapi.CapTelemetryObserve:     {"": {}, pluginapi.TelemetryObserveActionList: {}},
+	pluginapi.CapProviderDefaultModel: {pluginapi.ProviderDefaultModelActionGet: {}, pluginapi.ProviderDefaultModelActionSet: {}},
+	pluginapi.CapAlarmsManage: {
+		pluginapi.AlarmActionSet: {}, pluginapi.AlarmActionGet: {},
+		pluginapi.AlarmActionList: {}, pluginapi.AlarmActionClear: {},
+	},
+	pluginapi.CapUINotifications: {
+		pluginapi.NotificationActionUpsert: {}, pluginapi.NotificationActionRemove: {},
+		pluginapi.NotificationActionList: {}, pluginapi.NotificationActionClear: {},
+	},
+}
+
+func checkCapabilityAction(cap pluginapi.Capability, rawAction string) error {
+	allowed, constrained := allowedCapabilityActions[cap]
+	if !constrained {
+		return nil
+	}
+	if _, ok := allowed[strings.ToLower(strings.TrimSpace(rawAction))]; !ok {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported %s action %q", cap, rawAction))
 	}
 	return nil
 }

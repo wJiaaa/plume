@@ -285,14 +285,14 @@ func collectRailMeterNodes(
 	}
 }
 
-// CollectVisibleCardSurfaceIDs 按与 BuildToolCard/BuildDeliveryRow/BuildConversationCard/BuildCodeBlock 严格一致的规则
+// CollectVisibleCardSurfaceIDs 按与 BuildToolCard/BuildConversationCard/BuildCodeBlock 严格一致的规则
 // 生成当前帧可见的卡片视图 SurfaceID 集合，作为对话流视口离屏回收的单一事实源。
 func CollectVisibleCardSurfaceIDs(
 	pluginID string,
 	slots []pluginapi.UISlotDecl,
-	sessionID string,
+	_ string,
 	callIDs map[string]struct{},
-	deliverySeqs map[int]struct{},
+	_ map[int]struct{},
 	conversationCardIDs map[string]struct{},
 	codeBlockIDs map[string]struct{},
 	dst map[string]struct{},
@@ -303,12 +303,6 @@ func CollectVisibleCardSurfaceIDs(
 		case uischema.SlotToolCard:
 			for cid := range callIDs {
 				dst[fmt.Sprintf("%s:%s", prefix, cid)] = struct{}{}
-			}
-		case uischema.SlotAgentDelivery:
-			if sessionID != "" {
-				for seq := range deliverySeqs {
-					dst[fmt.Sprintf("%s:%s:%d", prefix, sessionID, seq)] = struct{}{}
-				}
 			}
 		case uischema.SlotConversationCard:
 			for cardID := range conversationCardIDs {
@@ -579,6 +573,13 @@ func indexCompiledSlotKind(cache *slotCatalogCache, kind pluginapi.UISlotKind, l
 		}
 	case pluginapi.UISlotPage:
 		cache.railPages, cache.railPagesEN, cache.railPageSet = compileRailPageSpecs(list)
+		for _, e := range list {
+			if e.Slot.HandlesOwnedSessionLinks {
+				if _, exists := cache.ownedSessionLinkPageByPlugin[e.PluginID]; !exists {
+					cache.ownedSessionLinkPageByPlugin[e.PluginID] = e
+				}
+			}
+		}
 	case pluginapi.UISlotPanel:
 		cache.panelSpecs, cache.panelSpecsEN, cache.panelKindSet = compilePanelSpecs(list)
 	case pluginapi.UISlotSettings, pluginapi.UISlotNativeSettings:
@@ -587,10 +588,6 @@ func indexCompiledSlotKind(cache *slotCatalogCache, kind pluginapi.UISlotKind, l
 		}
 	case pluginapi.UISlotQuoteAction:
 		cache.selectionSlotCount = len(list)
-	case pluginapi.UISlotQueueAction:
-		cache.queueSlotCount = len(list)
-	case pluginapi.UISlotAgentDelivery:
-		cache.hasDeliveryRow = len(list) > 0
 	case pluginapi.UISlotConversationCard:
 		cache.hasConversationCards = len(list) > 0
 	case pluginapi.UISlotWelcomeLine:

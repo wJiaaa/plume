@@ -658,63 +658,6 @@ func TestPluginSlotsNavEntriesToggleAndSideChatFallback(t *testing.T) {
 	}
 }
 
-func TestGeneralSettingsPluginRowsEmbeddedAndDeferredPrewarm(t *testing.T) {
-	app := newNarrowSettingsApp(t)
-	app.Settings.SetOpen(false)
-	app.Settings.SetSection(state.SecGeneral)
-
-	refreshCalls := 0
-	host := newNarrowSettingsHost()
-	host.Plugins = &PluginSlotsHost{
-		RefreshGeneralSettings: func() {
-			refreshCalls++
-		},
-		BuildGeneralSettings: func() {
-			r := theme.Reader()
-			ui.Text("embedded-general-plugin-row").Style(
-				s.FontSize(theme.FontBody),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-			)
-		},
-	}
-
-	tester := ui.NewTester(func() {
-		p := theme.Compute(true, theme.AccentBlue, 0.5)
-		p.Reduced = true
-		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildSettingsOverlay(app, host)
-	}, 1080, 760)
-	defer tester.Close()
-	tester.SetDark(true)
-	tester.SetLocale("zh-Hans")
-	tester.Frame()
-
-	// 设置弹窗未打开（含预热）时不得提前唤醒 general_settings 插件。
-	if refreshCalls != 0 {
-		t.Fatalf("设置弹窗未打开时不应调用 RefreshGeneralSettings，got=%d", refreshCalls)
-	}
-
-	// 打开常规设置页后，应按需触发一次刷新并在行为分组内渲染插件行。
-	app.Settings.SetOpen(true)
-	tester.Frame()
-	tester.Frame()
-
-	if refreshCalls != 1 {
-		t.Fatalf("打开常规设置页后应触发 1 次 RefreshGeneralSettings，got=%d", refreshCalls)
-	}
-	if !tester.HasText("embedded-general-plugin-row") {
-		t.Fatalf("常规设置页未渲染嵌入的插件设置行，texts=%q", tester.Texts())
-	}
-
-	// 插件目录热更新时应再次触发增量刷新以唤醒新启用插件。
-	app.PluginsSignals().BumpCatalog()
-	tester.Frame()
-	if refreshCalls != 2 {
-		t.Fatalf("插件目录 CatalogRev 更新后应再次触发 RefreshGeneralSettings，got=%d", refreshCalls)
-	}
-	assertCleanDialogInternalSignals(t, tester)
-}
-
 func TestPluginNativeSettingsChildOverlayGuardBlocksSettingsClose(t *testing.T) {
 	cases := []struct {
 		sec     state.SettingsSectionID

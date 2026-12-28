@@ -51,7 +51,7 @@ var (
 
 func isVisibleCardSlotKind(kind pluginapi.UISlotKind) bool {
 	switch uischema.SlotKind(kind) {
-	case uischema.SlotToolCard, uischema.SlotAgentDelivery, uischema.SlotConversationCard, uischema.SlotCodeBlock:
+	case uischema.SlotToolCard, uischema.SlotConversationCard, uischema.SlotCodeBlock:
 		return true
 	default:
 		return false

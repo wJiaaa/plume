@@ -323,9 +323,6 @@ func (d Document) Validate() error {
 			return fmt.Errorf("native_settings document requires at least one node")
 		}
 	}
-	if d.Slot == SlotGeneralSettings && !d.Disabled && len(d.Nodes) == 0 {
-		return fmt.Errorf("general_settings document requires at least one node when enabled")
-	}
 	if d.Title == "" && d.Badge == "" && d.Icon == "" && len(d.Nodes) == 0 &&
 		d.SessionMark == nil && d.StartPaneItem == nil && d.Footer == nil && d.HomeBackdrop == nil {
 		return fmt.Errorf("document must provide at least title, badge, icon, nodes, sessionMark, startPaneItem, footer, or homeBackdrop")

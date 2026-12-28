@@ -386,14 +386,7 @@ func (a *app) chatComposerPluginSlots() chatcomposer.PluginSlotsHost {
 		ExecuteSlashCommand:  a.executeMergedSlashCommand,
 		DollarCommands:       cmds.DollarCommands,
 		ExecuteDollarCommand: cmds.ExecuteDollarCommand,
-		QueueActions: func(req stateplugins.QueueActionReq) []stateplugins.QueueActionItem {
-			native := a.nativeCollabQueueActions(req)
-			ext := a.extUI.QueueActions(req)
-			if len(native) == 0 {
-				return ext
-			}
-			return append(native, ext...)
-		},
+		QueueActions:         a.nativeCollabQueueActions,
 	}
 }
 
@@ -513,13 +506,11 @@ func (a *app) settingsDialogPluginSlots() *setdialog.PluginSlotsHost {
 		HasSettings: func(pluginID string) bool {
 			return a.actions.HasNativeBuiltinSettings(pluginID) || (a.extUI != nil && a.extUI.HasPluginSettings(pluginID))
 		},
-		IsHTMLSettings:         func(pluginID string) bool { return a.extUI != nil && a.extUI.HasHTMLSettingsSlot(pluginID) },
-		HasChildOverlay:        func(pluginID string) bool { return a.extUI.HasSettingsChildOverlay(pluginID) },
-		HasModalOverlay:        func(pluginID string) bool { return a.extUI.HasSettingsModalOpen(pluginID) },
-		BuildSettings:          func(pluginID string) { a.extUI.BuildPluginSettingsBody(pluginID) },
-		BuildGeneralSettings:   func() { a.extUI.BuildGeneralSettingsRows() },
-		RefreshGeneralSettings: func() { a.extUI.RefreshGeneralSettings() },
-		SettingsNavEntries:     func(m locales.Messages) []stateplugins.SettingsNavEntry { return a.extUI.SettingsNavEntries(m) },
+		IsHTMLSettings:     func(pluginID string) bool { return a.extUI != nil && a.extUI.HasHTMLSettingsSlot(pluginID) },
+		HasChildOverlay:    func(pluginID string) bool { return a.extUI.HasSettingsChildOverlay(pluginID) },
+		HasModalOverlay:    func(pluginID string) bool { return a.extUI.HasSettingsModalOpen(pluginID) },
+		BuildSettings:      func(pluginID string) { a.extUI.BuildPluginSettingsBody(pluginID) },
+		SettingsNavEntries: func(m locales.Messages) []stateplugins.SettingsNavEntry { return a.extUI.SettingsNavEntries(m) },
 	}
 }
 

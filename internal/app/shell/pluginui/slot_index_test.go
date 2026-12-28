@@ -44,10 +44,6 @@ func buildRichTestCatalog() []ExternalSlotEntry {
 		},
 		{
 			PluginID: "com.acme.alpha", DisplayName: "Alpha", Generation: "g1",
-			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotAgentDelivery, ID: "deliv-a", Title: "Delivery"},
-		},
-		{
-			PluginID: "com.acme.alpha", DisplayName: "Alpha", Generation: "g1",
 			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotCodeBlock, ID: "mermaid", Languages: []string{"Mermaid", "plantuml"}},
 		},
 		{
@@ -91,10 +87,6 @@ func buildRichTestCatalog() []ExternalSlotEntry {
 		{
 			PluginID: "com.acme.alpha", DisplayName: "Alpha", Generation: "g1",
 			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotQuoteAction, ID: "quote", Title: "Quote"},
-		},
-		{
-			PluginID: "com.acme.alpha", DisplayName: "Alpha", Generation: "g1",
-			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotQueueAction, ID: "queue", Title: "Queue"},
 		},
 	}
 }
@@ -189,8 +181,8 @@ func TestPrecompiledSlotSnapshotSingleScanAndZeroRealloc(t *testing.T) {
 	if !adapter.HasToolCard("search_docs") || !adapter.HasToolCard("com.acme.alpha/search_docs") || adapter.HasToolCard("other") {
 		t.Fatal("unexpected HasToolCard result")
 	}
-	if !adapter.MatchToolCard(stateplugins.ToolCardReq{ToolName: "search_docs"}) || !adapter.HasDeliveryRow() {
-		t.Fatal("expected MatchToolCard and HasDeliveryRow true")
+	if !adapter.MatchToolCard(stateplugins.ToolCardReq{ToolName: "search_docs"}) {
+		t.Fatal("expected MatchToolCard true")
 	}
 	if !adapter.HasCodeBlock("MERMAID") || !adapter.MatchCodeBlock(stateplugins.CodeBlockReq{Language: "plantuml"}) || adapter.HasCodeBlock("rust") {
 		t.Fatal("unexpected HasCodeBlock/MatchCodeBlock result")
@@ -640,7 +632,6 @@ func TestHighFrequencySlotSnapshotReadsP95Budget(t *testing.T) {
 		_ = adapter.SessionBadges(stateplugins.SidebarSessionReq{}, m)
 		_ = adapter.RailMeters()
 		_ = adapter.HasToolCard("tool_15")
-		_ = adapter.HasDeliveryRow()
 		_ = adapter.HasCodeBlock("lang3")
 		_ = adapter.HasDocumentViewer("/work/demo.ext2")
 		_ = adapter.HasRequestCard(stateplugins.RequestCardReq{ToolName: "bash"})

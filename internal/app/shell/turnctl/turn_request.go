@@ -68,6 +68,7 @@ type turnLaunchSnapshot struct {
 	livePerm            *livePermission
 	globalProjectSnap   project.GlobalSnapshot
 	parentIDSnap        string
+	ownerSnap           string
 	isChildSnap         bool
 	controlSnap         agent.ControlKind
 	planModeSnap        bool
@@ -133,14 +134,21 @@ func (t *Controller) captureTurnLaunchSnapshot(
 	chatWSSnap := captureTurnChatWorkspaceSnap(a, sessionID, newProjectID, scopeSnap)
 	collectTurnAllowedPaths(&scopeSnap, view, fileRefs)
 
-	parentIDSnap, isChildSnap, hasOwner, controlSnap := "", false, false, agent.ControlHuman
+	var (
+		parentIDSnap string
+		ownerSnap    string
+		isChildSnap  bool
+		hasOwner     bool
+		controlSnap  = agent.ControlHuman
+	)
 	if a.AgentRuntime.Steward.Active {
 		controlSnap = agent.ControlSteward
 	}
 	if sessionID != "" {
 		if s, ok := a.FindSession(sessionID); ok {
 			parentIDSnap, isChildSnap = s.ParentID(), s.IsChild()
-			hasOwner = strings.TrimSpace(s.Owner) != ""
+			ownerSnap = strings.TrimSpace(s.Owner)
+			hasOwner = ownerSnap != ""
 			switch {
 			case s.IsolatedContext && s.SessionKind() != session.SessionKindTop:
 				controlSnap = agent.ControlSidechat
@@ -208,6 +216,7 @@ func (t *Controller) captureTurnLaunchSnapshot(
 		livePerm:            newLivePermission(permInputsSnap),
 		globalProjectSnap:   globalProjectSnap,
 		parentIDSnap:        parentIDSnap,
+		ownerSnap:           ownerSnap,
 		isChildSnap:         isChildSnap,
 		controlSnap:         controlSnap,
 		planModeSnap:        planModeSnap,

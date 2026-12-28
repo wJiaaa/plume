@@ -153,7 +153,6 @@ func TestSelectionQueueChildGuardAndToolCardStartedAtAndSettingsSession(t *testi
 		CatalogFn: func() []ExternalSlotEntry {
 			return []ExternalSlotEntry{
 				{PluginID: "plume.side-chat", Origin: "builtin", DisplayName: "Side Chat", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotQuoteAction, ID: "quote", Title: "追问"}},
-				{PluginID: "plume.side-chat", Origin: "builtin", DisplayName: "Side Chat", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotQueueAction, ID: "queue", Title: "转侧聊"}},
 				{PluginID: "plume.subagents", Origin: "builtin", DisplayName: "Subagents", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotNativeSettings, ID: "subagents-settings", Title: "子智能体"}},
 			}
 		},
@@ -164,9 +163,6 @@ func TestSelectionQueueChildGuardAndToolCardStartedAtAndSettingsSession(t *testi
 	}
 	if got := adapter.SelectionActions(stateplugins.SelectionActionReq{SessionID: activeSID, IsChild: false, SelectedText: "hi", FromLabel: "assistant"}); len(got) != 1 {
 		t.Fatalf("main pane should expose SelectionActions, got %d", len(got))
-	}
-	if got := adapter.QueueActions(stateplugins.QueueActionReq{SessionID: "child-1", IsChild: true, ItemID: "q1", ItemText: "hi"}); len(got) != 0 {
-		t.Fatalf("child pane must block QueueActions, got %d", len(got))
 	}
 
 	started := time.UnixMilli(1730000123456)

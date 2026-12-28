@@ -83,6 +83,7 @@ func (a *app) wireChatHosts() {
 	}
 	a.chat.markdown = chatmd.Host{
 		FileLink: &a.chat.filelink, IsPluginEnabled: a.actions.IsPluginEnabled,
+		HandlesOwnedSessionLinks:  func(owner string) bool { return a.extUI != nil && a.extUI.HandlesOwnedSessionLinks(owner) },
 		MatchCodeBlock:            func(req stateplugins.CodeBlockReq) bool { return a.extUI != nil && a.extUI.MatchCodeBlock(req) },
 		BuildCodeBlock:            func(req stateplugins.CodeBlockReq) bool { return a.extUI != nil && a.extUI.BuildCodeBlock(req) },
 		DismissChoiceCard:         bind2(s, turnhost.DismissChoiceCard),
@@ -461,11 +462,8 @@ func toSubagentDeliverySpec(req stateplugins.DeliveryRowReq) subagentcards.Deliv
 }
 
 func (a *app) matchChatDeliveryRow(req stateplugins.DeliveryRowReq) bool {
-	if a.isNativeCollabModuleEnabled(subagent.ModuleID) &&
-		subagentcards.ParseDeliveryRowSnapshot(toSubagentDeliverySpec(req)).IsSubagentDelivery() {
-		return true
-	}
-	return a.extUI != nil && a.extUI.MatchDeliveryRow(req)
+	return a.isNativeCollabModuleEnabled(subagent.ModuleID) &&
+		subagentcards.ParseDeliveryRowSnapshot(toSubagentDeliverySpec(req)).IsSubagentDelivery()
 }
 
 func (a *app) buildChatDeliveryRow(req stateplugins.DeliveryRowReq) {
@@ -473,10 +471,6 @@ func (a *app) buildChatDeliveryRow(req stateplugins.DeliveryRowReq) {
 	if a.isNativeCollabModuleEnabled(subagent.ModuleID) &&
 		subagentcards.ParseDeliveryRowSnapshot(spec).IsSubagentDelivery() {
 		subagentcards.BuildDeliveryRow(spec, a.buildSubagentCardHost())
-		return
-	}
-	if a.extUI != nil {
-		a.extUI.BuildDeliveryRow(req)
 	}
 }
 

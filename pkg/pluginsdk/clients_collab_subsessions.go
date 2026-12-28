@@ -1,5 +1,5 @@
-// clients_collab_subsessions.go 定义父子会话任务调度（sessions.subsession）与父会话安全派单队列（parent.enqueue）
-// 的 Go SDK 类型化客户端（SubsessionsClient / ParentQueueClient）及 Host/ToolRun 快捷入口。
+// clients_collab_subsessions.go 定义父子会话任务调度（sessions.subsession）的 Go SDK 类型化客户端
+// （SubsessionsClient）及 Host/ToolRun 快捷入口。
 package pluginsdk
 
 import (
@@ -12,17 +12,9 @@ import (
 // Subsessions 返回绑定到当前 Host 的父子会话与协作任务调度客户端（sessions.subsession）。
 func (h *Host) Subsessions() *SubsessionsClient { return &SubsessionsClient{host: h} }
 
-// ParentQueue 返回绑定到当前 Host 的父会话安全派单与排队管理客户端（parent.enqueue）。
-func (h *Host) ParentQueue() *ParentQueueClient { return &ParentQueueClient{host: h} }
-
 // Subsessions 返回绑定当次工具调用上下文的父子会话与协作任务调度客户端（sessions.subsession）。
 func (r ToolRun) Subsessions() *SubsessionsClient {
 	return &SubsessionsClient{host: r.Host, callID: r.Call.CallID, sessionID: r.Call.SessionID}
-}
-
-// ParentQueue 返回绑定当次工具调用上下文的父会话安全派单与排队管理客户端（parent.enqueue）。
-func (r ToolRun) ParentQueue() *ParentQueueClient {
-	return &ParentQueueClient{host: r.Host, callID: r.Call.CallID, sessionID: r.Call.SessionID}
 }
 
 // SubsessionsClient 封装原子会话派生、子会话启动/等待/汇报、任务账本读写取消与角色工具列表能力（sessions.subsession）。
@@ -203,93 +195,4 @@ func (c *SubsessionsClient) CancelTask(ctx context.Context, req pluginapi.Subses
 func (c *SubsessionsClient) ListTools(ctx context.Context, req pluginapi.SubsessionListToolsRequest) (pluginapi.SubsessionListToolsResponse, error) {
 	var out pluginapi.SubsessionListToolsResponse
 	return out, c.call(ctx, pluginapi.SubsessionActionListTools, req, &out)
-}
-
-// ParentQueueClient 封装父会话排队投递、立即发送、插话、清理与查询队列能力（parent.enqueue）。
-type ParentQueueClient struct {
-	host      *Host
-	callID    string
-	sessionID string
-}
-
-func (c *ParentQueueClient) call(ctx context.Context, action string, req, dst any) error {
-	if c == nil || c.host == nil {
-		return pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")
-	}
-	return c.host.callCapabilityJSON(ctx, pluginapi.CapParentEnqueue, action, c.callID, c.sessionID, req, dst)
-}
-
-func validateParentTarget(parentSessionID, sessionID, action string) error {
-	if strings.TrimSpace(parentSessionID) == "" && strings.TrimSpace(sessionID) == "" {
-		return pluginapi.NewError(
-			pluginapi.CodeInvalidArgument,
-			"parent.enqueue "+action+" requires non-empty parentSessionId or sessionId",
-		)
-	}
-	return nil
-}
-
-func validateParentEnqueueBody(req pluginapi.ParentEnqueueRequest, action string) error {
-	if err := validateParentTarget(req.ParentSessionID, req.SessionID, action); err != nil {
-		return err
-	}
-	if strings.TrimSpace(req.Text) == "" {
-		return pluginapi.NewError(
-			pluginapi.CodeInvalidArgument,
-			"parent.enqueue "+action+" requires non-empty text",
-		)
-	}
-	if req.DeliverMode != "" && !pluginapi.ValidParentDeliverMode(req.DeliverMode) {
-		return pluginapi.NewError(
-			pluginapi.CodeInvalidArgument,
-			"parent.enqueue "+action+" has invalid deliverMode",
-		)
-	}
-	return nil
-}
-
-// Enqueue 将可追踪指令写入父会话待执行队列，并在父会话空闲且开启 PumpIfIdle 时立即推泵（parent.enqueue/enqueue）。
-func (c *ParentQueueClient) Enqueue(ctx context.Context, req pluginapi.ParentEnqueueRequest) (pluginapi.ParentEnqueueResponse, error) {
-	if err := validateParentEnqueueBody(req, pluginapi.ParentEnqueueActionEnqueue); err != nil {
-		return pluginapi.ParentEnqueueResponse{}, err
-	}
-	var out pluginapi.ParentEnqueueResponse
-	return out, c.call(ctx, pluginapi.ParentEnqueueActionEnqueue, req, &out)
-}
-
-// Send 向父会话立即发送一条新消息或触发回合（parent.enqueue/send）。
-func (c *ParentQueueClient) Send(ctx context.Context, req pluginapi.ParentEnqueueRequest) (pluginapi.ParentEnqueueResponse, error) {
-	if err := validateParentEnqueueBody(req, pluginapi.ParentEnqueueActionSend); err != nil {
-		return pluginapi.ParentEnqueueResponse{}, err
-	}
-	var out pluginapi.ParentEnqueueResponse
-	return out, c.call(ctx, pluginapi.ParentEnqueueActionSend, req, &out)
-}
-
-// Steer 向运行中的父会话插话纠偏（parent.enqueue/steer，自动标记 steer=true）。
-func (c *ParentQueueClient) Steer(ctx context.Context, req pluginapi.ParentEnqueueRequest) (pluginapi.ParentEnqueueResponse, error) {
-	if err := validateParentEnqueueBody(req, pluginapi.ParentEnqueueActionSteer); err != nil {
-		return pluginapi.ParentEnqueueResponse{}, err
-	}
-	req.Steer = true
-	var out pluginapi.ParentEnqueueResponse
-	return out, c.call(ctx, pluginapi.ParentEnqueueActionSteer, req, &out)
-}
-
-// Clear 清理父会话中指定来源、子会话、任务或单条 ID 对应的排队项（parent.enqueue/clear）。
-func (c *ParentQueueClient) Clear(ctx context.Context, req pluginapi.ParentEnqueueClearRequest) (pluginapi.ParentEnqueueClearResponse, error) {
-	if err := validateParentTarget(req.ParentSessionID, req.SessionID, pluginapi.ParentEnqueueActionClear); err != nil {
-		return pluginapi.ParentEnqueueClearResponse{}, err
-	}
-	var out pluginapi.ParentEnqueueClearResponse
-	return out, c.call(ctx, pluginapi.ParentEnqueueActionClear, req, &out)
-}
-
-// List 列举父会话当前待执行排队条目与队列长度（parent.enqueue/list）。
-func (c *ParentQueueClient) List(ctx context.Context, req pluginapi.ParentEnqueueListRequest) (pluginapi.ParentEnqueueListResponse, error) {
-	if err := validateParentTarget(req.ParentSessionID, req.SessionID, pluginapi.ParentEnqueueActionList); err != nil {
-		return pluginapi.ParentEnqueueListResponse{}, err
-	}
-	var out pluginapi.ParentEnqueueListResponse
-	return out, c.call(ctx, pluginapi.ParentEnqueueActionList, req, &out)
 }

@@ -25,6 +25,14 @@ func (h *Host) Locale() string {
 	return h.peer.server.Locale()
 }
 
+// DataDir 返回宿主为当前插件分配的只读隔离数据目录（<DataDir>/plugin-data/<pluginID>）；未配置时返回空串。
+func (h *Host) DataDir() string {
+	if h == nil || h.peer == nil || h.peer.server == nil {
+		return ""
+	}
+	return h.peer.server.DataDir()
+}
+
 // Capability 经 capability.request 向宿主 CapabilityRouter 发起受控能力请求。
 func (h *Host) Capability(ctx context.Context, capability pluginapi.Capability, action, callID, sessionID string, payload json.RawMessage) (pluginapi.CapabilityResult, error) {
 	if h == nil || h.peer == nil {
@@ -467,6 +475,12 @@ func (h *Host) PeerSessions() *PeerSessionsClient { return &PeerSessionsClient{h
 
 // Model 返回绑定到当前 Host 的宿主模型与花销管线客户端。
 func (h *Host) Model() *ModelClient { return &ModelClient{host: h} }
+
+// Projects 返回绑定到当前 Host 的工作区项目只读查询客户端（projects.list）。
+func (h *Host) Projects() *ProjectsClient { return &ProjectsClient{host: h} }
+
+// Permissions 返回绑定到当前 Host 的全局权限档位只读查询客户端（permissions.read）。
+func (h *Host) Permissions() *PermissionsClient { return &PermissionsClient{host: h} }
 
 // Media 返回绑定到当前 Host 的会话媒体读写客户端。
 func (h *Host) Media() *MediaClient { return &MediaClient{host: h} }

@@ -1,6 +1,5 @@
-// sessions_sub.go 实现子会话生命周期能力网关（sessions.subsession：launch/start/wait/report/task/tools/offer）
-// 与会话压缩、插话、发信/写草稿及停止能力；子会话动作全部走 CollabSubsessionOps 单一权威协作轨道，
-// 不再保留旧 SessionOps 回退四分支与零值 Offer 兜底。
+// sessions_sub.go 实现子会话生命周期能力网关（sessions.subsession：launch/start/wait/report/task/tools）
+// 与会话压缩、插话、发信/写草稿及停止能力；子会话动作全部走 CollabSubsessionOps 单一权威协作轨道。
 package capext
 
 import (
@@ -108,10 +107,6 @@ func (h *sessionHandler) handleSubsession(ctx context.Context, req capgate.Reque
 			return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "collab subsession operations are not configured")
 		}
 		return h.handleCollabSubsessionTaskOrTool(ctx, h.deps.CollabSubsessionOps, action, req)
-	case subsessions.SubsessionActionOfferPending:
-		return h.handleCollabSubsessionOfferPending(ctx, req)
-	case subsessions.SubsessionActionOfferResolved:
-		return h.handleCollabSubsessionOfferResolved(ctx, req)
 	default:
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown sessions.subsession action %q", req.Action))
 	}
@@ -199,31 +194,6 @@ func (h *sessionHandler) handleCollabSubsessionTaskOrTool(
 	default:
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown sessions.subsession action %q", action))
 	}
-}
-
-func (h *sessionHandler) handleCollabSubsessionOfferPending(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-	offerOps, ok := h.deps.CollabSubsessionOps.(subsessions.OfferOps)
-	if !ok || offerOps == nil {
-		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "collab subsession offer operations are not configured")
-	}
-	return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in subsessions.SubsessionOfferPendingRequest) (subsessions.SubsessionOfferPendingResponse, error) {
-		in.SessionID = pickFirst(in.SessionID, req.SessionID)
-		if strings.TrimSpace(in.Owner) == "" {
-			in.Owner = strings.TrimSpace(req.Caller.PluginID)
-		}
-		return offerOps.OfferPending(subsessions.WithCollabCallerPlugin(c, req.Caller.PluginID), in)
-	})
-}
-
-func (h *sessionHandler) handleCollabSubsessionOfferResolved(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-	offerOps, ok := h.deps.CollabSubsessionOps.(subsessions.OfferOps)
-	if !ok || offerOps == nil {
-		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "collab subsession offer operations are not configured")
-	}
-	return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in subsessions.SubsessionOfferResolvedRequest) (subsessions.SubsessionOfferResolvedResponse, error) {
-		in.SessionID = pickFirst(in.SessionID, req.SessionID)
-		return offerOps.OfferResolved(subsessions.WithCollabCallerPlugin(c, req.Caller.PluginID), in)
-	})
 }
 
 func (h *sessionHandler) writeCompact(ctx context.Context, req capgate.Request) (json.RawMessage, error) {

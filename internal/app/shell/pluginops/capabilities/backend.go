@@ -87,15 +87,16 @@ func (b *Backend) BuildCapextDeps() capext.Deps {
 		return capext.Deps{}
 	}
 	deps := capext.Deps{
-		Store:      b.store,
-		DataDir:    b.dataDir,
-		SessionOps: b,
-		PeerOps:    b,
-		ListTools:  b.listTools,
-		ModelOps:   b,
-		MediaOps:   sessionops.PluginMediaStore{DataDir: b.dataDir, Store: b.store},
-		GitOps:     GitOps{},
-		ChangesOps: b,
+		Store:            b.store,
+		DataDir:          b.dataDir,
+		SessionOps:       b,
+		PeerOps:          b,
+		ListTools:        b.listTools,
+		ModelOps:         b,
+		MediaOps:         sessionops.PluginMediaStore{DataDir: b.dataDir, Store: b.store},
+		GitOps:           GitOps{},
+		ChangesOps:       b,
+		GlobalPermission: b.GlobalPermission,
 		AuditLog: func(entry capimpl.AuditEntry) {
 			log.Printf("plume: capext %s", capimpl.FormatAuditEntry(entry))
 		},
@@ -112,6 +113,11 @@ func (b *Backend) BuildCapextDeps() capext.Deps {
 		deps.Resources = b.rt.Agent.ResourceRouter()
 	}
 	return deps
+}
+
+// GlobalPermission 返回纯后端模式下的保守默认全局权限档位（桌面模式由 Desktop 覆盖以读取用户偏好）。
+func (*Backend) GlobalPermission(_ context.Context) (string, error) {
+	return string(agent.PermissionAsk), nil
 }
 
 // HostServices 返回纯后端模式的宿主服务集合（仅提供基于持久化消息记录的计划查询，请求打开面板时明确报错）。

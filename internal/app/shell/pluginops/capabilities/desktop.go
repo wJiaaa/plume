@@ -303,6 +303,14 @@ func (d *Desktop) CompactSession(ctx context.Context, sid, inst string) (any, er
 	return map[string]any{"scheduled": err == nil, "sessionId": sid}, err
 }
 
+// GlobalPermission 在主线程读取当前用户配置的规范化全局权限档位（"ask" / "auto" / "bypass"）。
+func (d *Desktop) GlobalPermission(ctx context.Context) (mode string, err error) {
+	err = d.runUI(ctx, func() {
+		mode = string(d.app.Prefs.ResolvedPermissionMode())
+	})
+	return mode, err
+}
+
 // ListProjects 在主线程复制并返回当前已登记的工作区项目列表快照。
 func (d *Desktop) ListProjects(ctx context.Context) (out any, err error) {
 	err = d.runUI(ctx, func() { out = slices.Clone(d.app.Projects) })

@@ -1,5 +1,5 @@
 // adapter_slots.go 实现 ExternalUIAdapter 面向各业务域窄 Host 槽位契约的预编译索引查询与渲染：
-// 覆盖面板元数据、关闭守卫、外链打开、开始页目标导航、工具卡片、划选/排队与 Cmd+K 动作，
+// 覆盖面板元数据、关闭守卫、外链打开、通用 session:// 归属深链聚焦、开始页目标导航、工具卡片、划选与 Cmd+K 动作，
 // 并将静态槽位点击统一路由至 ui.rpc "slot.invoke"。
 package pluginui
 
@@ -295,34 +295,129 @@ func (a *ExternalUIAdapter) BuildToolCard(req stateplugins.ToolCardReq) {
 	})
 }
 
-// HasDeliveryRow 以 O(1) 预编译快照标志报告是否有外部插件声明接管后台投递行。
-func (a *ExternalUIAdapter) HasDeliveryRow() bool {
+// OwnedSessionLinkPage 返回声明了 handlesOwnedSessionLinks 的插件独立页键（ext:<pluginID>:<slotID>）。
+func (a *ExternalUIAdapter) OwnedSessionLinkPage(ownerPluginID string) (string, bool) {
+	owner := strings.TrimSpace(ownerPluginID)
+	if a == nil || owner == "" {
+		return "", false
+	}
 	snap := a.catalogSnapshot()
-	return snap != nil && snap.hasDeliveryRow
+	if snap == nil {
+		return "", false
+	}
+	e, ok := snap.ownedSessionLinkPageByPlugin[owner]
+	if !ok {
+		return "", false
+	}
+	return externalSlotKey(e.PluginID, e.Slot.ID), true
 }
 
-// MatchDeliveryRow 报告是否有外部插件声明接管后台投递行。
-func (a *ExternalUIAdapter) MatchDeliveryRow(_ stateplugins.DeliveryRowReq) bool {
-	return a.HasDeliveryRow()
+// HandlesOwnedSessionLinks 报告指定归属插件当前是否已启用且声明接管其归属独立会话的 session:// 深链。
+func (a *ExternalUIAdapter) HandlesOwnedSessionLinks(ownerPluginID string) bool {
+	_, ok := a.OwnedSessionLinkPage(ownerPluginID)
+	return ok
 }
 
-// BuildDeliveryRow 渲染插件自定义后台投递卡片：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 declarative/tsx/html 视图。
-func (a *ExternalUIAdapter) BuildDeliveryRow(req stateplugins.DeliveryRowReq) {
-	if entries := a.slotsByKind(pluginapi.UISlotAgentDelivery, ""); len(entries) > 0 {
-		e := entries[0]
-		sid := fmt.Sprintf("%s:%s:%d", externalSlotKey(e.PluginID, e.Slot.ID), req.SessionID, req.MessageSeq)
-		initCtx := buildDeliveryRowContext(req)
+// FocusRailPageSession 将目标独立会话 ID 以通用契约（host.focus_session 实时事件或初始上下文 focusSessionId）
+// 投递给声明了 handlesOwnedSessionLinks 的插件独立页，覆盖内置原生、TSX 与 HTML 三类渲染形态。
+func (a *ExternalUIAdapter) FocusRailPageSession(pageID, sessionID string) bool {
+	pageID = strings.TrimSpace(pageID)
+	sid := strings.TrimSpace(sessionID)
+	if a == nil || pageID == "" || sid == "" {
+		return false
+	}
+	e, ok := a.findSlot(pluginapi.UISlotPage, pageID)
+	if !ok {
+		return false
+	}
+	dispatched := false
+	if a.cfg.Manager != nil {
+		if raw, err := marshalRaw(map[string]any{"focusSessionId": sid}); err == nil {
+			if a.cfg.Manager.DispatchHostNativeViewEvent(pageID, e.Slot.ID, "host.focus_session", raw) {
+				dispatched = true
+			} else if instPluginID, instGen, mountSeq, _, active := a.cfg.Manager.ActiveSurfaceIdentity(pageID); active && instPluginID == e.PluginID && mountSeq > 0 {
+				evBody := pluginapi.UIPublishBody{
+					SurfaceID: pageID, MountSeq: mountSeq, Event: "host.focus_session", Payload: raw,
+				}
+				if a.cfg.Manager.DispatchTSXPublishEvent(e.PluginID, instGen, evBody) ||
+					a.cfg.Manager.DispatchHTMLPublishEvent(e.PluginID, instGen, evBody) {
+					dispatched = true
+				}
+			}
+		}
+	}
+	if dispatched {
+		delete(a.pendingPageFocus, pageID)
+		return true
+	}
+	if a.pendingPageFocus == nil {
+		a.pendingPageFocus = make(map[string]string)
+	}
+	a.pendingPageFocus[pageID] = sid
+	return true
+}
+
+func (a *ExternalUIAdapter) consumePendingPageFocus(pageID string) string {
+	if a == nil || len(a.pendingPageFocus) == 0 {
+		return ""
+	}
+	sid := strings.TrimSpace(a.pendingPageFocus[pageID])
+	delete(a.pendingPageFocus, pageID)
+	return sid
+}
+
+func (a *ExternalUIAdapter) buildRailPageInitialContext(focusSessionID string, includeShown bool) json.RawMessage {
+	sid := strings.TrimSpace(focusSessionID)
+	if sid == "" {
+		if includeShown {
+			return json.RawMessage(`{"shown":true}`)
+		}
+		return nil
+	}
+	obj := map[string]any{"focusSessionId": sid}
+	if includeShown {
+		obj["shown"] = true
+	}
+	raw, _ := json.Marshal(obj)
+	return raw
+}
+
+func (a *ExternalUIAdapter) clearPendingPageFocusForPlugin(pluginID string) {
+	if a == nil || len(a.pendingPageFocus) == 0 {
+		return
+	}
+	prefix := externalSlotPrefix + strings.TrimSpace(pluginID) + ":"
+	for k := range a.pendingPageFocus {
+		if strings.HasPrefix(k, prefix) {
+			delete(a.pendingPageFocus, k)
+		}
+	}
+}
+
+// BuildRailPage 渲染目标插件独立主舞台页面：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 tsx/html 视图，
+// 并自动将待聚焦的独立会话 ID（focusSessionId）注入初始上下文。
+func (a *ExternalUIAdapter) BuildRailPage(pageID string, width, height float32) {
+	if e, ok := a.findSlot(pluginapi.UISlotPage, pageID); ok {
 		winID := a.resolveWindowID("", false)
-		nvCtx := a.nativeViewCtxFromEntry(e, sid, req.SessionID, req.PaneID, initCtx, req.Width, 0)
-		nvCtx.Shown = true
+		focusSID := a.consumePendingPageFocus(pageID)
+		initCtx := a.buildRailPageInitialContext(focusSID, false)
+		nvCtx := a.nativeViewCtxFromEntry(e, pageID, "", "", initCtx, width, height)
 		nvCtx.WindowID = winID
+		nvCtx.Shown = true
 		if a.mountNativeView(e, nvCtx) {
 			return
 		}
-		a.mountExternalCardSlot(externalSlotMountReq{
-			entry: e, surfaceID: sid, uiSlot: uischema.SlotAgentDelivery, sessionID: req.SessionID,
-			windowID: winID, initCtx: initCtx, width: req.Width, fallbackH: defaultCardHeight,
-		})
+		tsxCtx := a.buildRailPageInitialContext(focusSID, true)
+		if a.mountTSXSlot(e, pageID, uischema.SlotPage, a.cfg.Manager.CurrentSessionID(), winID, false, tsxCtx, true) {
+			return
+		}
+		if strings.TrimSpace(e.Origin) == "builtin" {
+			return
+		}
+		desc := descriptorFromEntry(e, pageID, uischema.SlotPage, "")
+		desc.WindowID = winID
+		desc.InitialContext = initCtx
+		a.mountPane("ext-rail-page-"+pageID, desc, width, height)
 	}
 }
 
@@ -345,27 +440,6 @@ func (a *ExternalUIAdapter) SelectionActions(req stateplugins.SelectionActionReq
 			Key: externalSlotKey(entry.PluginID, entry.Slot.ID), Label: t, Tooltip: t, Icon: icons.ByName(entry.Slot.Icon),
 			OnClick: func() {
 				a.fireAction(entry, "quote", req.SessionID, payload)
-			},
-		})
-	}
-	return out
-}
-
-// QueueActions 返回外部插件声明的排队条扩展动作，点击经 ui.rpc "slot.invoke" 路由；子窗格阻断透传防止泄露。
-func (a *ExternalUIAdapter) QueueActions(req stateplugins.QueueActionReq) (out []stateplugins.QueueActionItem) {
-	if req.IsChild {
-		return nil
-	}
-	snap := a.catalogSnapshot()
-	if snap == nil || snap.queueSlotCount == 0 {
-		return nil
-	}
-	for _, e := range snap.byKind[pluginapi.UISlotQueueAction] {
-		entry := e
-		out = append(out, stateplugins.QueueActionItem{
-			Key: externalSlotKey(entry.PluginID, entry.Slot.ID), Label: firstNonEmptyStr(entry.Slot.Title, entry.Slot.ID), Icon: icons.ByName(entry.Slot.Icon),
-			OnClick: func() {
-				a.fireAction(entry, "queue", req.SessionID, map[string]any{"itemId": req.ItemID, "text": req.ItemText})
 			},
 		})
 	}
@@ -423,8 +497,6 @@ func isAllowedStaticSlotAction(kind pluginapi.UISlotKind, actionID string) bool 
 	switch kind {
 	case pluginapi.UISlotQuoteAction:
 		return aid == "quote"
-	case pluginapi.UISlotQueueAction:
-		return aid == "queue"
 	case pluginapi.UISlotSessionMenuItem:
 		return aid == "click" || aid == "cmdk"
 	case pluginapi.UISlotComposerItem, pluginapi.UISlotSessionToolbar:
@@ -445,19 +517,6 @@ func buildToolCardContext(req stateplugins.ToolCardReq) json.RawMessage {
 	}
 	if in := bytes.TrimSpace(req.Input); len(in) > 0 && json.Valid(in) {
 		obj["input"] = json.RawMessage(in)
-	}
-	if det := bytes.TrimSpace(req.Details); len(det) > 0 && json.Valid(det) {
-		obj["details"] = json.RawMessage(det)
-	}
-	raw, _ := json.Marshal(obj)
-	return raw
-}
-
-func buildDeliveryRowContext(req stateplugins.DeliveryRowReq) json.RawMessage {
-	obj := map[string]any{
-		"paneId": req.PaneID, "sessionId": req.SessionID, "messageSeq": req.MessageSeq, "deliveryKind": req.DeliveryKind,
-		"sourceSession": req.SourceSession, "targetSession": req.TargetSession, "toolCallId": req.ToolCallID,
-		"status": req.Status, "summary": req.Summary, "body": req.Body,
 	}
 	if det := bytes.TrimSpace(req.Details); len(det) > 0 && json.Valid(det) {
 		obj["details"] = json.RawMessage(det)
@@ -553,17 +612,4 @@ func (a *ExternalUIAdapter) CurrentWelcomeLine(locale string) (string, bool) {
 // RefreshWelcomeLine 按 (surfaceID, generation) 去重异步触发声明了 welcome_line 槽位的插件挂载。
 func (a *ExternalUIAdapter) RefreshWelcomeLine(_ context.Context, _ string) {
 	a.ensureNativeSlotsMounted(a.slotsByKind(pluginapi.UISlotWelcomeLine, ""), pluginapi.UISlotWelcomeLine)
-}
-
-// RefreshGeneralSettings 按 (surfaceID, generation) 去重异步触发声明了 general_settings 槽位的插件挂载。
-func (a *ExternalUIAdapter) RefreshGeneralSettings() {
-	if a == nil {
-		return
-	}
-	a.ensureNativeSlotsMounted(a.slotsByKind(pluginapi.UISlotGeneralSettings, ""), pluginapi.UISlotGeneralSettings)
-}
-
-// BuildGeneralSettingsRows 渲染所有已启用插件嵌入「设置 › 常规」行为分组的 general_settings 原生行。
-func (a *ExternalUIAdapter) BuildGeneralSettingsRows() bool {
-	return a != nil && a.cfg.Surfaces != nil && a.cfg.Surfaces.BuildSlot(uischema.SlotGeneralSettings)
 }

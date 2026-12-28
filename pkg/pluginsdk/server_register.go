@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -432,6 +433,26 @@ func (s *Server) Locale() string {
 		return v
 	}
 	return pluginapi.LocaleZhHans
+}
+
+// DataDir 返回宿主为当前插件分配的只读隔离数据目录（<DataDir>/plugin-data/<pluginID>）；未提供时返回空串。
+func (s *Server) DataDir() string {
+	if s == nil {
+		return ""
+	}
+	if v, ok := s.dataDir.Load().(string); ok {
+		return v
+	}
+	return ""
+}
+
+func (s *Server) setDataDir(raw string) {
+	if s == nil {
+		return
+	}
+	if clean := strings.TrimSpace(raw); clean != "" {
+		s.dataDir.Store(clean)
+	}
 }
 
 func (s *Server) setLocale(raw string) bool {

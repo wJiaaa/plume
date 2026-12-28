@@ -403,12 +403,23 @@ func TestCheckWriteSelfConfigBeforeScratchAndProjectMCPConfig(t *testing.T) {
 	if err := os.Symlink(plumeHook, linkToPlumeHook); err != nil {
 		t.Fatal(err)
 	}
+	// 归属插件工作目录或工作区下的 .plume/skills/* 与 .plume/config.json 一律硬保护（BypassNonExempt=true），绝不免审批写穿。
+	for _, protectedPath := range []string{
+		filepath.Join(ws, ".plume", "skills", "demo", "SKILL.md"),
+		filepath.Join(botsDir, ".plume", "skills", "partner-skill", "SKILL.md"),
+		filepath.Join(botsDir, ".plume", "skills"),
+	} {
+		dec := CheckWrite(scope, protectedPath)
+		if dec.Verdict != VerdictAsk || !dec.MustAskHuman || !dec.BypassNonExempt || dec.AllowAlways {
+			t.Fatalf("写入受保护技能路径 %q 必须置 BypassNonExempt 且禁止永久授权，got=%+v", protectedPath, dec)
+		}
+	}
+
 	for _, sensitiveCfg := range []string{
 		filepath.Join(ws, ".mcp.json"),
 		filepath.Join(ws, ".plume", "mcp.json"),
 		plumeHook,
 		filepath.Join(ws, ".plume", "rules", "style.md"),
-		filepath.Join(ws, ".plume", "skills", "demo", "SKILL.md"),
 		claudeSettings,
 		filepath.Join(ws, ".claude", "settings.local.json"),
 		filepath.Join(ws, ".claude", "hooks", "guard.sh"),

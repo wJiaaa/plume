@@ -12,6 +12,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -139,6 +140,7 @@ type Server struct {
 	onShutdown          ShutdownHandler
 
 	locale        atomic.Value
+	dataDir       atomic.Value
 	droppedEvents atomic.Uint64
 }
 
@@ -165,6 +167,7 @@ func New(identity pluginapi.Identity) *Server {
 		engines:             make(map[string]EngineHandler),
 	}
 	srv.locale.Store(pluginapi.NormalizeLocale(os.Getenv(pluginapi.EnvPluginLocale)))
+	srv.dataDir.Store(strings.TrimSpace(os.Getenv(pluginapi.EnvPluginDataDir)))
 	return srv
 }
 

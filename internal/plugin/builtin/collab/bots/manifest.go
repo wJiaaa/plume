@@ -196,10 +196,11 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		},
 		UISlots: []pluginapi.UISlotDecl{
 			{
-				Kind:  pluginapi.UISlotPage,
-				ID:    RailPageID,
-				Title: botsTitle,
-				Icon:  botsIconName,
+				Kind:                     pluginapi.UISlotPage,
+				ID:                       RailPageID,
+				Title:                    botsTitle,
+				Icon:                     botsIconName,
+				HandlesOwnedSessionLinks: true,
 				Locales: map[string]pluginapi.UISlotText{
 					pluginapi.LocaleEn: {Title: "Partners"},
 				},

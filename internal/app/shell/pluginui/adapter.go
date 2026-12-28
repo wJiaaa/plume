@@ -63,6 +63,7 @@ type ExternalUIAdapter struct {
 	// 仅在 UI 主线程（含 PostUI 回调）读写，用于去重同标签在途关页探测并丢弃已关页或换窗的过期结果。
 	closeCheckSeq     uint64
 	pendingCloseCheck map[closeCheckKey]pendingCloseCheckEntry
+	pendingPageFocus  map[string]string
 	nativeSlots       *nativeslots.Controller
 	homeBackdrop      nativeslots.HomeBackdropCompiler
 	tsxHost           *tsxhost.Controller
@@ -222,28 +223,6 @@ func (a *ExternalUIAdapter) IsNativeRailPage(pageID string) bool {
 	return hasNative
 }
 
-// BuildRailPage 渲染目标插件独立主舞台页面：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 tsx/html 视图。
-func (a *ExternalUIAdapter) BuildRailPage(pageID string, width, height float32) {
-	if e, ok := a.findSlot(pluginapi.UISlotPage, pageID); ok {
-		winID := a.resolveWindowID("", false)
-		nvCtx := a.nativeViewCtxFromEntry(e, pageID, "", "", nil, width, height)
-		nvCtx.WindowID = winID
-		nvCtx.Shown = true
-		if a.mountNativeView(e, nvCtx) {
-			return
-		}
-		if a.mountTSXSlot(e, pageID, uischema.SlotPage, a.cfg.Manager.CurrentSessionID(), winID, false, json.RawMessage(`{"shown":true}`), true) {
-			return
-		}
-		if strings.TrimSpace(e.Origin) == "builtin" {
-			return
-		}
-		desc := descriptorFromEntry(e, pageID, uischema.SlotPage, "")
-		desc.WindowID = winID
-		a.mountPane("ext-rail-page-"+pageID, desc, width, height)
-	}
-}
-
 // PanelSpecs 直接返回预编译只读的外部插件 panel 槽位清单（按 m 匹配内置面板双语标题），无声明时返回 nil；调用方不得修改返回切片。
 func (a *ExternalUIAdapter) PanelSpecs(m locales.Messages) []stateplugins.PluginPanelSpec {
 	return a.catalogSnapshot().panelSpecsFor(m)
@@ -321,6 +300,7 @@ func (a *ExternalUIAdapter) CleanupPlugin(pluginID string, maxMountSeq uint64) b
 	}
 	if clearedAll {
 		a.onNativePluginDisabled(pluginID)
+		a.clearPendingPageFocusForPlugin(pluginID)
 	}
 	a.bumpModalRev()
 	a.InvalidateCatalogCache()

@@ -495,7 +495,6 @@ func TestHostActionSendGestureGuardAndInstanceGeneration(t *testing.T) {
 				{Kind: pluginapi.UISlotToolCard, ID: "card-tool", Tools: []string{"t1"}},
 				{Kind: pluginapi.UISlotRequestCard, ID: "card-req", Tools: []string{"t1"}},
 				{Kind: pluginapi.UISlotConversationCard, ID: "card-conv"},
-				{Kind: pluginapi.UISlotAgentDelivery, ID: "card-deliv"},
 			},
 		},
 		RunStream: makeInProcHostActionStream(sendReqs, results),

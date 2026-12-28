@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"mime"
 	"strings"
 	"time"
@@ -62,14 +63,29 @@ func (g *extGateway) handleModelComplete(ctx context.Context, req capgate.Reques
 }
 
 func extDecodeModelComplete(raw json.RawMessage) (ModelCompleteRequest, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		trimmed = []byte("{}")
+	}
+	if len(trimmed) > pluginapi.MaxPayloadBytes {
+		return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "capability payload exceeds maximum size")
+	}
+	if trimmed[0] != '{' {
+		return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "capability payload must be a JSON object")
+	}
 	var wire struct {
 		Model, System string
 		Messages      []json.RawMessage
 		MaxTokens     int
-		Temperature   *float64
 	}
-	if err := capimpl.DecodePayload(raw, &wire); err != nil {
-		return ModelCompleteRequest{}, err
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&wire); err != nil {
+		return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid model.complete payload: "+err.Error())
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid model.complete payload: unexpected trailing data")
 	}
 	if len(wire.System) > extMaxPromptBytes {
 		return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "model.complete system exceeds 64 KiB")
@@ -94,10 +110,6 @@ func extDecodeModelComplete(raw json.RawMessage) (ModelCompleteRequest, error) {
 	}
 	if wire.MaxTokens < 0 {
 		return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "maxTokens must be non-negative")
-	}
-	if wire.Temperature != nil {
-		// 底层 llm.StreamOptions 不提供跨协议统一的采样温度字段，显式拒绝避免静默丢弃或破坏协议契约。
-		return ModelCompleteRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "model.complete does not support temperature")
 	}
 	return ModelCompleteRequest{
 		Model: strings.TrimSpace(wire.Model), System: wire.System, Messages: msgs,

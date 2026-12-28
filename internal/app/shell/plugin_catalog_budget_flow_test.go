@@ -389,7 +389,6 @@ func TestPluginsAll15PlusExternal120FPSFrameBudget(t *testing.T) {
 		_ = h.app.extUI.PanelSpecs(m)
 		_ = h.app.extUI.RailPages(m)
 		_ = h.app.extUI.MatchToolCard(stateplugins.ToolCardReq{ToolName: "plan13_probe"})
-		_ = h.app.extUI.MatchDeliveryRow(stateplugins.DeliveryRowReq{})
 		_ = h.app.extUI.MatchRequestCard(stateplugins.RequestCardReq{ToolName: "bash"})
 		_ = h.app.extUI.SessionBadges(stateplugins.SidebarSessionReq{SessionID: mainSess.ID}, m)
 		h.tester.Frame()

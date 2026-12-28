@@ -1,5 +1,5 @@
-// worktree_collab_subsessions_test.go 验证 sessions.subsession 纯协议网关的全部 10 个子会话动作 + 2 个 Offer 动作转发、
-// 调用方插件身份注入、跨归属任务注册拒绝、旧别名移除以及未配置时统一返回 CodeUnsupported。
+// worktree_collab_subsessions_test.go 验证 sessions.subsession 纯协议网关的全部 10 个子会话动作转发、
+// 调用方插件身份注入、跨归属任务注册拒绝、旧别名与 Offer 动作移除以及未配置时统一返回 CodeUnsupported。
 package capext
 
 import (
@@ -28,16 +28,11 @@ type stubCollabSubsessionOps struct {
 	lastListTasksReq pluginapi.SubsessionListTasksRequest
 	lastCancelReq    pluginapi.SubsessionCancelTaskRequest
 	lastListToolsReq pluginapi.SubsessionListToolsRequest
-	lastOfferPending subsessions.SubsessionOfferPendingRequest
-	lastOfferResolve subsessions.SubsessionOfferResolvedRequest
 	launchResp       pluginapi.SubsessionLaunchResponse
 	err              error
 }
 
-var (
-	_ subsessions.CollabSubsessionOps = (*stubCollabSubsessionOps)(nil)
-	_ subsessions.OfferOps            = (*stubCollabSubsessionOps)(nil)
-)
+var _ subsessions.CollabSubsessionOps = (*stubCollabSubsessionOps)(nil)
 
 func (s *stubCollabSubsessionOps) recordCtx(ctx context.Context, action string) {
 	s.lastAction = action
@@ -109,22 +104,6 @@ func (s *stubCollabSubsessionOps) ListTools(ctx context.Context, req pluginapi.S
 	return pluginapi.SubsessionListToolsResponse{}, s.err
 }
 
-func (s *stubCollabSubsessionOps) OfferPending(ctx context.Context, req subsessions.SubsessionOfferPendingRequest) (subsessions.SubsessionOfferPendingResponse, error) {
-	s.recordCtx(ctx, "offer_pending")
-	s.lastOfferPending = req
-	return subsessions.SubsessionOfferPendingResponse{OK: true, OfferID: req.OfferID}, s.err
-}
-
-func (s *stubCollabSubsessionOps) OfferResolved(ctx context.Context, req subsessions.SubsessionOfferResolvedRequest) (subsessions.SubsessionOfferResolvedResponse, error) {
-	s.recordCtx(ctx, "offer_resolved")
-	s.lastOfferResolve = req
-	return subsessions.SubsessionOfferResolvedResponse{OK: true, OfferID: req.OfferID}, s.err
-}
-
-type subsessionOpsWithoutOffer struct {
-	subsessions.CollabSubsessionOps
-}
-
 func TestSubsessionGatewayCallerInjectionAndOwnerEnforcement(t *testing.T) {
 	stub := &stubCollabSubsessionOps{}
 	router := capimpl.New(capimpl.Config{})
@@ -171,7 +150,7 @@ func TestSubsessionGatewayCallerInjectionAndOwnerEnforcement(t *testing.T) {
 		t.Fatalf("RegisterTask must bind caller owner: resp=%+v caller=%q", regResp, stub.lastCaller)
 	}
 
-	// 4. Start/Wait/Report/UpdateTask/GetTask/ListTasks/CancelTask/ListTools/OfferPending/OfferResolved 全部直通转发。
+	// 4. Start/Wait/Report/UpdateTask/GetTask/ListTasks/CancelTask/ListTools 全部直通转发。
 	for _, tc := range []struct {
 		action  string
 		payload map[string]any
@@ -185,8 +164,6 @@ func TestSubsessionGatewayCallerInjectionAndOwnerEnforcement(t *testing.T) {
 		{pluginapi.SubsessionActionListTasks, map[string]any{}, "list_tasks"},
 		{pluginapi.SubsessionActionCancelTask, map[string]any{"cancelAll": true}, "cancel_task"},
 		{pluginapi.SubsessionActionListTools, map[string]any{}, "list_tools"},
-		{subsessions.SubsessionActionOfferPending, map[string]any{"offerId": "off-1"}, "offer_pending"},
-		{subsessions.SubsessionActionOfferResolved, map[string]any{"offerId": "off-1"}, "offer_resolved"},
 	} {
 		if _, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, tc.action, "sess-fb", tc.payload); err != nil {
 			t.Fatalf("action %s failed: %v", tc.action, err)
@@ -195,13 +172,12 @@ func TestSubsessionGatewayCallerInjectionAndOwnerEnforcement(t *testing.T) {
 			t.Fatalf("action %s dispatched to %q, want %q", tc.action, stub.lastAction, tc.want)
 		}
 	}
-	if stub.lastOfferPending.Owner != "plume.spawn-session" || stub.lastOfferPending.SessionID != "sess-fb" {
-		t.Fatalf("offer_pending must default owner & sessionId: %+v", stub.lastOfferPending)
-	}
 
-	// 5. 旧断链 "spawn" 别名已彻底移除，返回 CodeInvalidArgument。
-	_, err = invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, "spawn", "sess-fb", map[string]any{})
-	assertSessErrCode(t, err, pluginapi.CodeInvalidArgument)
+	// 5. 旧断链 "spawn" 与已移除的 offer_pending/offer_resolved 均返回 CodeInvalidArgument。
+	for _, retired := range []string{"spawn", "offer_pending", "offer_resolved"} {
+		_, err = invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, retired, "sess-fb", map[string]any{})
+		assertSessErrCode(t, err, pluginapi.CodeInvalidArgument)
+	}
 }
 
 func TestSubsessionGatewayUnconfiguredReturnsUnsupported(t *testing.T) {
@@ -222,18 +198,8 @@ func TestSubsessionGatewayUnconfiguredReturnsUnsupported(t *testing.T) {
 		pluginapi.SubsessionActionListTasks,
 		pluginapi.SubsessionActionCancelTask,
 		pluginapi.SubsessionActionListTools,
-		subsessions.SubsessionActionOfferPending,
-		subsessions.SubsessionActionOfferResolved,
 	} {
 		_, err := invokeSess(t, nilRouter, caller, pluginapi.CapSessionsSubsession, action, "s1", map[string]any{})
-		assertSessErrCode(t, err, pluginapi.CodeUnsupported)
-	}
-
-	// 仅实现 CollabSubsessionOps 未实现 OfferOps 时，Offer 动作返回 CodeUnsupported（零空实现兜底）。
-	noOfferRouter := capimpl.New(capimpl.Config{})
-	RegisterAll(noOfferRouter, Deps{CollabSubsessionOps: subsessionOpsWithoutOffer{CollabSubsessionOps: &stubCollabSubsessionOps{}}})
-	for _, action := range []string{subsessions.SubsessionActionOfferPending, subsessions.SubsessionActionOfferResolved} {
-		_, err := invokeSess(t, noOfferRouter, caller, pluginapi.CapSessionsSubsession, action, "s1", map[string]any{"offerId": "off-1"})
 		assertSessErrCode(t, err, pluginapi.CodeUnsupported)
 	}
 }

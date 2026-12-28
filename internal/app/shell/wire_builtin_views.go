@@ -19,7 +19,6 @@ import (
 	viewsimage "plume/internal/app/pluginviews/ops/image"
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/shell/pluginui"
-	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/core/session"
 	collabbots "plume/internal/plugin/builtin/collab/bots"
@@ -584,21 +583,21 @@ func (b *deskWebExternalBackend) IsLeaseRevoked(lease webhost.WebLease) bool {
 }
 
 // openHiddenStandaloneSession 在不破坏 IsHiddenSubsession 主舞台隔离的前提下，
-// 将指向 plume.bots 独立会话的跨会话来信跳转路由至拍档独立页并聚焦对应拍档。
+// 依据已启用插件在 page 槽位声明的 handlesOwnedSessionLinks 通用路由独立会话深链并透传 focusSessionId。
 func (a *app) openHiddenStandaloneSession(sessionID string) bool {
-	if a == nil {
+	if a == nil || a.extUI == nil {
 		return false
 	}
 	sid := strings.TrimSpace(sessionID)
 	sum, ok := a.FindSession(sid)
-	if !ok || sum.SessionKind() != session.SessionKindStandalone || strings.TrimSpace(sum.Owner) != collabbots.PluginID {
+	if !ok || sum.SessionKind() != session.SessionKindStandalone {
 		return false
 	}
-	pageID := "ext:" + collabbots.PluginID + ":" + collabbots.RailPageID
-	if a.extUI == nil || !a.extUI.HasRailPage(pageID) {
+	pageID, ok := a.extUI.OwnedSessionLinkPage(sum.Owner)
+	if !ok {
 		return false
 	}
-	viewsbots.FocusSession(state.MainWindowID, sid)
+	a.extUI.FocusRailPageSession(pageID, sid)
 	a.actions.OpenRailPage(pageID)
 	return true
 }

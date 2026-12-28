@@ -101,7 +101,6 @@ func TestStaticManifestSlotsInvokeUIRPCAndErrorToast(t *testing.T) {
 	slots := []ExternalSlotEntry{
 		{PluginID: "com.demo.act", Origin: "marketplace", DisplayName: "ActPlugin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotSessionMenuItem, ID: "export", Title: "Export"}},
 		{PluginID: "com.demo.act", Origin: "marketplace", DisplayName: "ActPlugin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotQuoteAction, ID: "ask", Title: "Ask"}},
-		{PluginID: "com.demo.act", Origin: "marketplace", DisplayName: "ActPlugin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotQueueAction, ID: "prio", Title: "Prioritize"}},
 		{PluginID: "com.demo.act", Origin: "marketplace", DisplayName: "ActPlugin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotComposerItem, ID: "quick", Title: "Quick"}},
 	}
 	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
@@ -114,18 +113,16 @@ func TestStaticManifestSlotsInvokeUIRPCAndErrorToast(t *testing.T) {
 
 	menuItems := adapter.SessionMenuItems(stateplugins.SidebarSessionReq{SessionID: "s1"}, m)
 	quoteItems := adapter.SelectionActions(stateplugins.SelectionActionReq{SessionID: "s1", SelectedText: "hello"})
-	queueItems := adapter.QueueActions(stateplugins.QueueActionReq{SessionID: "s1", ItemID: "q1", ItemText: "task"})
 	cmdkItems := adapter.CmdKEntries("s1")
-	if len(menuItems) != 1 || len(quoteItems) != 1 || len(queueItems) != 1 || len(cmdkItems) < 2 {
-		t.Fatalf("unexpected static slot items: menu=%d quote=%d queue=%d cmdk=%d", len(menuItems), len(quoteItems), len(queueItems), len(cmdkItems))
+	if len(menuItems) != 1 || len(quoteItems) != 1 || len(cmdkItems) < 2 {
+		t.Fatalf("unexpected static slot items: menu=%d quote=%d cmdk=%d", len(menuItems), len(quoteItems), len(cmdkItems))
 	}
 
 	menuItems[0].OnClick()
 	quoteItems[0].OnClick()
-	queueItems[0].OnClick()
 	cmdkItems[0].Run()
 
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 3; i++ {
 		select {
 		case req := <-rpcCh:
 			if req.Method != "slot.invoke" || req.SurfaceID == "" {
@@ -212,7 +209,7 @@ func TestStaticManifestSlotsInvokeUIRPCAndErrorToast(t *testing.T) {
 	rt.mu.Lock()
 	rt.activeGenFn = nil
 	rt.mu.Unlock()
-	if _, err := mgr.InvokeStaticSlotSync(context.Background(), "com.demo.act", "ActPlugin", "prio", pluginapi.UISlotQueueAction, "queue", "s1", map[string]any{
+	if _, err := mgr.InvokeStaticSlotSync(context.Background(), "com.demo.act", "ActPlugin", "ask", pluginapi.UISlotQuoteAction, "quote", "s1", map[string]any{
 		"itemId":       "q1",
 		"gestureToken": "   ",
 	}); err != nil {
@@ -603,69 +600,6 @@ func TestWelcomeLineSlotOnDemandMountAndDisabled(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for welcome_line re-mount after ClearNativeMounts")
 	}
-}
-
-func TestGeneralSettingsSlotOnDemandMountAndRender(t *testing.T) {
-	mgr, rt, _ := newTestHarness(t)
-	surfaces := pluginsurface.NewState(nil)
-	slots := []ExternalSlotEntry{
-		{
-			PluginID: "com.demo.general", DisplayName: "Demo", Generation: "g1",
-			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotGeneralSettings, ID: "general-settings", Title: "Demo General", Icon: "git-fork"},
-		},
-	}
-	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
-		Manager:   mgr,
-		Surfaces:  surfaces,
-		CatalogFn: func() []ExternalSlotEntry { return slots },
-	})
-
-	// 1. 连续调用 RefreshGeneralSettings 应按 (surfaceID, generation) 去重仅发送一次 MountUI。
-	adapter.RefreshGeneralSettings()
-	adapter.RefreshGeneralSettings()
-	select {
-	case req := <-rt.mountCh:
-		if req.Kind != pluginapi.UISlotGeneralSettings || req.SlotID != "general-settings" || req.SurfaceID != "ext:com.demo.general:general-settings" {
-			t.Fatalf("unexpected general_settings MountUI request: %+v", req)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for general_settings MountUI")
-	}
-	select {
-	case extra := <-rt.mountCh:
-		t.Fatalf("expected deduplicated general_settings MountUI, got extra %+v", extra)
-	case <-time.After(60 * time.Millisecond):
-	}
-
-	// 2. 文档发布后 BuildGeneralSettingsRows 实时渲染嵌入式行，不产生左侧动态导航项。
-	if nav := adapter.SettingsNavEntries(locales.In("zh-Hans")); len(nav) != 0 {
-		t.Fatalf("general_settings 不应注册独立左侧导航项，got=%+v", nav)
-	}
-	surfaces.SetSurfaces([]pluginsurface.Surface{{
-		Owner: "com.demo.general", OwnerName: "Demo", Generation: "g1", SurfaceID: "general-settings", SlotID: "general-settings", Revision: 1,
-		Document: uischema.Document{
-			SchemaVersion: uischema.SchemaVersion,
-			Slot:          uischema.SlotGeneralSettings,
-			ID:            "general-settings",
-			Icon:          "git-fork",
-			Nodes: []uischema.Node{
-				{Kind: uischema.NodeToggle, ID: "demo_flag", Label: "常规页插件开关", Tooltip: "嵌入常规页的插件行", Value: true, SubmitOnChange: true},
-			},
-		},
-	}})
-
-	tt := ui.NewTester(func() {
-		p := theme.Compute(true, theme.AccentBlue, 0.5)
-		p.Reduced = true
-		theme.Bind(ui.NewSignal(p))
-		adapter.BuildGeneralSettingsRows()
-	}, 640, 220)
-	defer tt.Close()
-	tt.Frame()
-	if !tt.HasText("常规页插件开关") || !tt.HasText("嵌入常规页的插件行") {
-		t.Fatalf("BuildGeneralSettingsRows 未渲染目标行，texts=%q", tt.Texts())
-	}
-	assertNoReactiveIssues(t, tt)
 }
 
 func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {

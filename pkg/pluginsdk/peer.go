@@ -439,6 +439,9 @@ func (p *peer) handleHello(env pluginapi.Envelope) error {
 	if err != nil {
 		return err
 	}
+	if req.DataDir != "" {
+		p.server.setDataDir(req.DataDir)
+	}
 	p.mu.Lock()
 	p.limits[channelTool] = negotiated
 	p.handshaked = true
