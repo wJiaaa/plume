@@ -712,6 +712,8 @@
   "mdContextOpenBrowser": "Open in browser",
   "mdContextCopyLink": "Copy link",
   "mdTableScrollX": "Horizontal scroll",
+  "mdTableCopyMarkdown": "Copy Markdown",
+  "mdTableCopyTSV": "Copy as table",
   "mdRunInTerminal": "Run in terminal",
   "mdCopyCode": "Copy code",
   "permAskDetail": "Always ask before editing files or running mutating commands",

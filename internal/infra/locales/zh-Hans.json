@@ -2021,6 +2021,8 @@
   "mdContextOpenBrowser": "在浏览器中打开",
   "mdContextCopyLink": "复制链接",
   "mdTableScrollX": "横向滚动",
+  "mdTableCopyMarkdown": "复制 Markdown",
+  "mdTableCopyTSV": "复制表格",
   "mdRunInTerminal": "在终端运行",
   "mdCopyCode": "复制代码",
   "permAskDetail": "编辑文件和运行会改动东西的命令时始终询问",

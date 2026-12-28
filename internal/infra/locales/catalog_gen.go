@@ -8657,6 +8657,30 @@ func (msgs Messages) MdTableScrollX() string {
 	return Catalog.Format(msgs.locale, "mdTableScrollX", nil)
 }
 
+// MdTableCopyMarkdown says "复制 Markdown"
+// in the language the app shows.
+func MdTableCopyMarkdown() string {
+	return Catalog.Say("mdTableCopyMarkdown", nil)
+}
+
+// MdTableCopyMarkdown says "复制 Markdown"
+// in the language of msgs.
+func (msgs Messages) MdTableCopyMarkdown() string {
+	return Catalog.Format(msgs.locale, "mdTableCopyMarkdown", nil)
+}
+
+// MdTableCopyTSV says "复制表格"
+// in the language the app shows.
+func MdTableCopyTSV() string {
+	return Catalog.Say("mdTableCopyTSV", nil)
+}
+
+// MdTableCopyTSV says "复制表格"
+// in the language of msgs.
+func (msgs Messages) MdTableCopyTSV() string {
+	return Catalog.Format(msgs.locale, "mdTableCopyTSV", nil)
+}
+
 // MdRunInTerminal says "在终端运行"
 // in the language the app shows.
 func MdRunInTerminal() string {

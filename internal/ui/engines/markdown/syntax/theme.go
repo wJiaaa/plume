@@ -111,6 +111,8 @@ type Theme struct {
 	// and 0.4 down. TableMaxColumn is how wide a column grows before its
 	// cells wrap, in ems: 24.
 	TableBorder, TableHeader, TableStripe Color
+	TableRowDivider                       Color
+	TableRadius                           float32
 	TableCellPadding                      [2]float32
 	TableMaxColumn                        float32
 

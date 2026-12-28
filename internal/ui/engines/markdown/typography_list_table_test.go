@@ -272,9 +272,10 @@ func TestTableMeasureAndRenderCellStreaming(t *testing.T) {
 					ui.Row().Children(func() {
 						k := 0
 						for cell := r + 1; cell < rb.Next && k < len(lastWidths); cell = d.Block(cell).Next {
-							w := MeasureCell(cell, rb.Header)
+							spec := TableCellSpec{Cell: cell, Header: rb.Header, Align: style.Start}
+							w := MeasureCell(spec)
 							lastWidths[k] = max(lastWidths[k], w)
-							RenderCell(cell, rb.Header, style.Start, false)
+							RenderCell(spec)
 							k++
 						}
 					})
@@ -362,8 +363,9 @@ func TestStreamingTableHookAvoidsRebuildDuringTrailingStream(t *testing.T) {
 					rb := d.Block(r)
 					ui.Row().Children(func() {
 						for cell := r + 1; cell < rb.Next; cell = d.Block(cell).Next {
-							_ = MeasureCell(cell, rb.Header)
-							RenderCell(cell, rb.Header, style.Start, true)
+							spec := TableCellSpec{Cell: cell, Header: rb.Header, Align: style.Start, Wrap: true}
+							_ = MeasureCell(spec)
+							RenderCell(spec)
 						}
 					})
 				}

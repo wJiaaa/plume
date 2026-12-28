@@ -34,6 +34,16 @@ type CodeSurface struct {
 	HeaderDivider s.Color
 }
 
+// TableSurface 描述卡片风格 Markdown 表格的容器描边、圆角、表头与行分割线参数。
+type TableSurface struct {
+	Border        s.Color
+	HeaderBg      s.Color
+	HeaderDivider s.Color
+	RowDivider    s.Color
+	Zebra         s.Color
+	Radius        float32
+}
+
 // Resolve 将参数集归一化并派生为可直接供渲染层缓存消费的运行时 Profile。
 func Resolve(params Parameters) Profile {
 	n := params.Normalized()
@@ -252,6 +262,29 @@ func HeadingSizesPx(scale HeadingScale) [6]float32 {
 		return [6]float32{22, 19, 16.5, 15, 14.25, 14}
 	default:
 		return [6]float32{20, 17.5, 15.5, 14.5, 14, 14}
+	}
+}
+
+// ResolveTableSurface 结合色板与阅读排版方案解析卡片风格表格的容器描边、圆角、表头与行分割线色阶，
+// 保持原有表头底色、行背景与分割线层次，并按 DarkMix 连续插值使外框圆角与同页代码块对齐。
+func ResolveTableSurface(p theme.Palette, prof Profile) TableSurface {
+	d := p.DarkMix
+
+	border := p.Ink.Alpha(theme.Lerp(0.09, 0.10, d))
+	headerBg := p.Card.Mix(p.Ink, 0.02)
+
+	var zebra s.Color
+	if prof.Params.TableZebra {
+		zebra = p.Ink.Alpha(theme.Lerp(0.036, 0.048, d))
+	}
+
+	return TableSurface{
+		Border:        border,
+		HeaderBg:      headerBg,
+		HeaderDivider: p.Line,
+		RowDivider:    p.LineSoft,
+		Zebra:         zebra,
+		Radius:        prof.CodeRadius,
 	}
 }
 

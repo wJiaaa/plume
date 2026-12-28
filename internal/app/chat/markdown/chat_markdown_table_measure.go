@@ -142,7 +142,12 @@ func (a *view) measureMarkdownTableFor(
 		}
 		k := 0
 		for cell := r + 1; cell < rb.Next && k < cols; cell = d.Block(cell).Next {
-			w := ui.Untrack(func() float32 { return markdown.MeasureCell(cell, rb.Header) })
+			w := ui.Untrack(func() float32 {
+				return markdown.MeasureCell(markdown.TableCellSpec{
+					Cell:   cell,
+					Header: rb.Header,
+				})
+			})
 			mc.cellsFlat[base+k] = cell
 			mc.ColWidths[k] = max(mc.ColWidths[k], w+2*padX+2)
 			k++

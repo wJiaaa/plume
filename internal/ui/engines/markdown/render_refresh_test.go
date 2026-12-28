@@ -374,7 +374,7 @@ func TestMarkdownBlockHookStreamingFallbackTableLinkLocaleAndImageIsolation(t *t
 						rb := d.Block(r)
 						ui.Row().Children(func() {
 							for cell := r + 1; cell < rb.Next; cell = d.Block(cell).Next {
-								RenderCell(cell, rb.Header, style.Start, false)
+								RenderCell(TableCellSpec{Cell: cell, Header: rb.Header, Align: style.Start})
 							}
 						})
 					}

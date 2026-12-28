@@ -205,3 +205,46 @@ func TestLinkColorAndInlineSurfaceSmoothAcrossLightDarkTransition(t *testing.T) 
 		}
 	}
 }
+
+func TestResolveTableSurfaceSmoothAcrossLightDarkTransition(t *testing.T) {
+	light := theme.Compute(false, theme.AccentBlue, 0.5)
+	dark := theme.Compute(true, theme.AccentBlue, 0.5)
+
+	airy := Resolve(Preset(PresetAiry))
+	compact := Resolve(Preset(PresetCompact))
+
+	lightSurf := ResolveTableSurface(light, airy)
+	darkSurf := ResolveTableSurface(dark, airy)
+	if lightSurf.Radius != airy.CodeRadius || darkSurf.Radius != airy.CodeRadius {
+		t.Fatalf("表格圆角应与代码块对齐：light=%v dark=%v want=%v", lightSurf.Radius, darkSurf.Radius, airy.CodeRadius)
+	}
+	if lightSurf.Zebra.IsSet() || darkSurf.Zebra.IsSet() {
+		t.Fatal("未开启斑马纹时 Zebra 应为零值")
+	}
+	if want := light.Card.Mix(light.Ink, 0.02); lightSurf.HeaderBg != want {
+		t.Fatalf("浅色表头底色应保持原样式：got=%+v want=%+v", lightSurf.HeaderBg, want)
+	}
+	if want := dark.Card.Mix(dark.Ink, 0.02); darkSurf.HeaderBg != want {
+		t.Fatalf("深色表头底色应保持原样式：got=%+v want=%+v", darkSurf.HeaderBg, want)
+	}
+
+	compactDark := ResolveTableSurface(dark, compact)
+	if !compactDark.Zebra.IsSet() {
+		t.Fatal("开启斑马纹时 Zebra 应生效")
+	}
+
+	var prevHead s.Color
+	const steps = 20
+	for i := 0; i <= steps; i++ {
+		tm := float32(i) / float32(steps)
+		cur := theme.Mix(light, dark, tm)
+		cur.Animating = i > 0 && i < steps
+		surf := ResolveTableSurface(cur, airy)
+		if i > 0 {
+			if d := maxChannelDelta(prevHead, surf.HeaderBg); d > 20 {
+				t.Fatalf("表头背景色在 t=%.2f 发生非连续跳变：delta=%d", tm, d)
+			}
+		}
+		prevHead = surf.HeaderBg
+	}
+}
