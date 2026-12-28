@@ -1,4 +1,4 @@
-// shell.go 实现跨平台 Shell 选择（PLUME_SHELL 覆盖、zsh +o nomatch、Windows 按沙箱档位切 PowerShell/Git Bash 及 UTF-8 BOM .ps1 包装执行）。
+// shell.go 实现跨平台 Shell 选择（PLUME_SHELL 覆盖、zsh +o nomatch、Windows 优先 Git Bash 回落 PowerShell 及 UTF-8 BOM .ps1 包装执行）。
 package sandbox
 
 import (
@@ -27,33 +27,54 @@ type ShellSpec struct {
 	Name string // 规范化小写文件名（如 zsh / bash / pwsh / powershell）
 }
 
-// ResolveShell 按平台、沙箱档位与 PLUME_SHELL 环境变量解析最优 Shell。
-// Windows 受限沙箱（read-only / workspace-write）强制切换至 PowerShell，规避 Git Bash/MSYS2 在 WRITE_RESTRICTED 令牌下信号管道崩溃。
+// ResolveShell 按平台与 PLUME_SHELL 环境变量解析最优 Shell。
+// Windows 按 announced → PLUME_SHELL → Git Bash → PowerShell 7 → Windows PowerShell 5.1 顺序解析。
 func ResolveShell(mode Mode, announced string) ShellSpec {
 	return resolveShellFor(runtime.GOOS, mode, strings.TrimSpace(os.Getenv("PLUME_SHELL")), strings.TrimSpace(os.Getenv("SHELL")), announced)
 }
 
-func resolveShellFor(goos string, mode Mode, plumeShell, envShell, announced string) ShellSpec {
+// DescribeShell 将解析出的 ShellSpec 映射为系统提示词使用的稳定方言类型与人类可读标签。
+func DescribeShell(spec ShellSpec) (kind, label string) {
+	return describeShellFor(runtime.GOOS, spec)
+}
+
+func describeShellFor(goos string, spec ShellSpec) (kind, label string) {
+	switch spec.Kind {
+	case ShellPowerShell:
+		if spec.Name == "pwsh" {
+			return "powershell", "PowerShell 7"
+		}
+		return "powershell", "Windows PowerShell 5.1"
+	case ShellCmd:
+		return "cmd", "cmd.exe"
+	default:
+		if goos == "windows" && spec.Name == "bash" {
+			return "bash", "Git Bash"
+		}
+		name := strings.TrimSpace(spec.Name)
+		if name == "" {
+			name = "sh"
+		}
+		return name, name
+	}
+}
+
+func resolveShellFor(goos string, _ Mode, plumeShell, envShell, announced string) ShellSpec {
 	if goos == "windows" {
-		restricted := mode != ModeFullAccess
-		if !restricted && announced != "" {
+		if announced != "" {
 			if spec, ok := shellSpecFromPath(announced); ok {
 				return spec
 			}
 		}
 		if plumeShell != "" {
 			if spec, ok := shellSpecFromPath(plumeShell); ok {
-				if !restricted || spec.Kind == ShellPowerShell {
-					return spec
-				}
+				return spec
 			}
 		}
-		if !restricted {
-			if gb := findGitBash(); gb != "" {
-				return ShellSpec{Path: gb, Kind: ShellPOSIX, Name: "bash"}
-			}
+		if gb := findGitBash(); gb != "" {
+			return ShellSpec{Path: gb, Kind: ShellPOSIX, Name: "bash"}
 		}
-		if pwsh, err := exec.LookPath("pwsh.exe"); err == nil {
+		if pwsh := findPowerShell7(); pwsh != "" {
 			return ShellSpec{Path: pwsh, Kind: ShellPowerShell, Name: "pwsh"}
 		}
 		if ps, err := exec.LookPath("powershell.exe"); err == nil {
@@ -120,8 +141,12 @@ func findGitBash() string {
 		low := strings.ToLower(filepath.ToSlash(p))
 		return strings.Contains(low, "/system32/bash.exe") || strings.Contains(low, "/windowsapps/")
 	}
-	if gitPath, err := exec.LookPath("git.exe"); err == nil {
-		// git.exe 位于 <Git>\cmd\git.exe 或 <Git>\mingw64\bin\git.exe，向上推导 bin\bash.exe。
+	for _, gitBin := range []string{"git.exe", "git.cmd"} {
+		gitPath, err := exec.LookPath(gitBin)
+		if err != nil {
+			continue
+		}
+		// git.exe / git.cmd 位于 <Git>\cmd\ 或 <Git>\mingw64\bin\，向上推导 bin\bash.exe。
 		dir := filepath.Dir(gitPath)
 		for i := 0; i < 3; i++ {
 			cand := filepath.Join(dir, "bin", "bash.exe")
@@ -146,11 +171,32 @@ func findGitBash() string {
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		cands = append(cands, filepath.Join(home, "scoop", "apps", "git", "current", "bin", "bash.exe"))
 	}
+	cands = append(cands,
+		`C:\Program Files\Git\bin\bash.exe`,
+		`C:\Program Files (x86)\Git\bin\bash.exe`,
+	)
 	for _, c := range cands {
 		if !isWSLOrStore(c) {
 			if _, err := os.Stat(c); err == nil {
 				return c
 			}
+		}
+	}
+	return ""
+}
+
+func findPowerShell7() string {
+	if pwsh, err := exec.LookPath("pwsh.exe"); err == nil {
+		return pwsh
+	}
+	var cands []string
+	if pf := os.Getenv("ProgramFiles"); pf != "" {
+		cands = append(cands, filepath.Join(pf, "PowerShell", "7", "pwsh.exe"))
+	}
+	cands = append(cands, `C:\Program Files\PowerShell\7\pwsh.exe`)
+	for _, c := range cands {
+		if _, err := os.Stat(c); err == nil {
+			return c
 		}
 	}
 	return ""

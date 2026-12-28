@@ -4,11 +4,17 @@ package approval
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
 )
+
+// osWriteSandboxEnforced 判断当前平台是否由操作系统内核强制拦截工作区外写入（仅 macOS Seatbelt；测试可替换）。
+var osWriteSandboxEnforced = func() bool {
+	return runtime.GOOS == "darwin"
+}
 
 const (
 	// PluginCore 为空字符串，表示 Plume 核心命名空间（如只读路径按 .git 根授权）。
@@ -307,6 +313,11 @@ func EvaluateBash(scope workspace.Scope, command string, perm PermissionMode, re
 			assignBashGrant(&out, scope, command, risk)
 		case readDecision.NeedAsk || readDecision.Denied:
 			applyReadDecisionToBash(&out, readDecision)
+		case !osWriteSandboxEnforced() && CommandWritesOutsideWorkspace(command, scope):
+			// Windows 等无内核写沙箱平台在 auto 档须由应用层拦截明确指向工作区外的写目标。
+			out.NeedAsk = true
+			out.Reason = locales.WorkspaceWriteOutside()
+			assignBashGrant(&out, scope, command, risk)
 		}
 	}
 	return out
@@ -387,6 +398,8 @@ func evaluateEscalatedBash(
 			}
 		case readDecision.NeedAsk || readDecision.Denied:
 			out.Reason = mergeEscalateReason(readDecision.Reason, escalateReason)
+		case !osWriteSandboxEnforced() && CommandWritesOutsideWorkspace(command, scope):
+			out.Reason = mergeEscalateReason(locales.WorkspaceWriteOutside(), escalateReason)
 		default:
 			return out
 		}

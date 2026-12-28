@@ -357,3 +357,22 @@ func TestRunBashForegroundCanceledReturnsExplicitStoppedMessage(t *testing.T) {
 		t.Fatalf("取消输出应保留已有片段并附加明确取消说明：%q", out.Content)
 	}
 }
+
+func TestWaitAfterKillReturnsWithinBound(t *testing.T) {
+	// 1. 进程按时退出时立即返回。
+	done := make(chan error, 1)
+	done <- nil
+	started := time.Now()
+	waitAfterKill(done, 2*time.Second)
+	if elapsed := time.Since(started); elapsed > 200*time.Millisecond {
+		t.Fatalf("已退出进程等待耗时异常：%s", elapsed)
+	}
+
+	// 2. 进程句柄卡死不返回时，在宽限超时到达后立即解阻塞。
+	stuck := make(chan error)
+	started = time.Now()
+	waitAfterKill(stuck, 40*time.Millisecond)
+	if elapsed := time.Since(started); elapsed < 30*time.Millisecond || elapsed > 500*time.Millisecond {
+		t.Fatalf("卡死进程兜底超时行为异常：%s", elapsed)
+	}
+}

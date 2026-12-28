@@ -1,7 +1,7 @@
-// Package sandbox 为 agent 执行 shell 命令提供跨平台文件系统沙箱与环境消毒约束：
+// Package sandbox 为 agent 执行 shell 命令提供跨平台受控执行与环境消毒约束：
 // - macOS：Seatbelt（SBPL）profile + `sandbox-exec`（fail-closed）与独立进程组强杀；
-// - Windows：纯 Go 零 cgo 受限令牌（WRITE_RESTRICTED + SE_GROUP_LOGON_ID + 能力 SID + 私有临时目录）与 Job Object 进程树回收；
-// - 全平台：登录 Shell 环境采集消毒、安静环境变量注入、PLUME_SHELL 覆盖与按档位切 PowerShell / Git Bash。
+// - Windows：当前用户普通令牌启动、隐藏控制台窗口、Job Object 进程树回收、taskkill /T /F 强杀与 OEM/ACP 管道代码页转 UTF-8（无 OS 写沙箱，由上层 approval 审批护栏约束边界）；
+// - 全平台：登录 Shell 环境采集消毒、安静环境变量注入、PLUME_SHELL 覆盖与跨平台 Shell 解析。
 package sandbox
 
 import (
@@ -40,7 +40,7 @@ type Policy struct {
 	ChatWorkspaceRoot string   // 已校验的聊天工作区根目录
 }
 
-// PreparedCmd 封装已就绪的沙箱命令及其清理回调（释放临时 .ps1 脚本与 Windows 令牌句柄）。
+// PreparedCmd 封装已就绪的受控命令及其清理回调（释放临时 .ps1 脚本等资源）。
 type PreparedCmd struct {
 	Cmd     *exec.Cmd
 	Shell   ShellSpec
@@ -337,6 +337,11 @@ func PrepareCommand(ctx context.Context, policy Policy, command, cwd string) (*P
 			}
 		},
 	}, nil
+}
+
+// EnforcesOSSandbox 返回当前平台是否启用内核级文件系统写沙箱（仅 macOS 启用 Seatbelt；Windows 走应用层审批护栏）。
+func EnforcesOSSandbox() bool {
+	return runtime.GOOS == "darwin"
 }
 
 // LooksDenied 精准判断命令报错输出是否像是被沙箱拦截（排除 SSH 公钥认证失败等误报）。

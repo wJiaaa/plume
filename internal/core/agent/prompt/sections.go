@@ -4,6 +4,8 @@ package prompt
 import (
 	"runtime"
 	"strings"
+
+	"plume/internal/core/workspace/sandbox"
 )
 
 // Tone 表示助手的回复语气风格偏好（默认 friendly，professional 为无修饰基线不占段）。
@@ -79,15 +81,11 @@ type ShellInfo struct {
 	Label string // 例："zsh" / "bash" / "Git Bash" / "Windows PowerShell 5.1" / "PowerShell 7"
 }
 
-// DefaultShellInfo 依据当前操作系统推导默认命令执行 Shell 描述。
+// DefaultShellInfo 依据当前宿主机真实解析结果推导默认命令执行 Shell 描述，确保提示词与执行器一致。
 func DefaultShellInfo() ShellInfo {
-	if runtime.GOOS == "windows" {
-		return ShellInfo{Kind: "powershell", Label: "Windows PowerShell 5.1"}
-	}
-	if runtime.GOOS == "darwin" {
-		return ShellInfo{Kind: "zsh", Label: "zsh"}
-	}
-	return ShellInfo{Kind: "bash", Label: "bash"}
+	spec := sandbox.ResolveShell(sandbox.ModeWorkspaceWrite, "")
+	kind, label := sandbox.DescribeShell(spec)
+	return ShellInfo{Kind: kind, Label: label}
 }
 
 // SectionFile 记录项目指令或记忆段内单份文件的路径与字符数，供上下文用量弹层展示。

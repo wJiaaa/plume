@@ -34,7 +34,7 @@ var (
 		"TERM_", "ITERM_", "TMUX", "KITTY_", "WEZTERM_", "ALACRITTY_", "VTE_", "GHOSTTY_",
 	}
 
-	// quietEnv 固定覆写 9 项安静变量，确保子进程禁用分页器、ANSI 彩色与交互提示。
+	// quietEnv 固定覆写 10 项安静变量，确保子进程禁用分页器、ANSI 彩色与交互提示并默认 UTF-8 编码。
 	quietEnv = map[string]string{
 		"TERM":                "dumb",
 		"NO_COLOR":            "1",
@@ -45,6 +45,7 @@ var (
 		"AWS_PAGER":           "",
 		"DEBIAN_FRONTEND":     "noninteractive",
 		"PYTHONIOENCODING":    "utf-8",
+		"PYTHONUTF8":          "1",
 	}
 
 	loginEnvMu     sync.Mutex
@@ -96,9 +97,9 @@ func PrimeLoginEnv(always bool) {
 	}
 }
 
-// CommandEnv 生成供命令沙箱使用的干净环境变量切片：
-// 合并当前环境与登录 Shell 环境，剔除终端瞬态键，补齐常用工具 PATH 与 PLUME_RIPGREP，并注入 9 项安静变量。
-// Windows 下按键名大小写不敏感去重合并，避免 Temp/TEMP 或 Path/PATH 重复键导致私有临时目录失效。
+// CommandEnv 生成供命令执行使用的干净环境变量切片：
+// 合并当前环境与登录 Shell 环境，剔除终端瞬态键，补齐常用工具 PATH 与 PLUME_RIPGREP，并注入 10 项安静变量。
+// Windows 下按键名大小写不敏感去重合并，避免 Temp/TEMP 或 Path/PATH 重复键互相覆盖。
 func CommandEnv(extra map[string]string) []string {
 	return CommandEnvContext(nil, extra)
 }

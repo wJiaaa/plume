@@ -198,7 +198,7 @@ func (m *Manager) Launch(req LaunchRequest) (JobSnapshot, error) {
 	if req.Kind == "" {
 		req.Kind = KindCommand
 	}
-	// 提前物化当前会话 scratch 目录并创建日志，避免 Windows 沙箱准备阶段对尚不存在的 ScratchDir 授权失败。
+	// 提前物化当前会话 scratch 目录并创建工具输出日志。
 	var logPath, logAddr string
 	var logFile *os.File
 	if m.scratch != nil && req.SessionID != "" {
@@ -351,14 +351,19 @@ func (m *Manager) streamAndWait(entry *jobEntry, pr *io.PipeReader, pw *io.PipeW
 	readDone := make(chan struct{})
 	go func() {
 		defer close(readDone)
+		dec := sandbox.NewOutputDecoder(bgChunkWriterFunc(func(decoded []byte) {
+			chunk := append([]byte(nil), decoded...)
+			m.onOutputChunk(entry, chunk)
+		}))
 		buf := make([]byte, 8192)
 		for {
 			n, err := pr.Read(buf)
 			if n > 0 {
-				chunk := append([]byte(nil), buf[:n]...)
-				m.onOutputChunk(entry, chunk)
+				// 内存回调 writer 不返回错误，仅触发解码与缓冲追加。
+				_, _ = dec.Write(buf[:n])
 			}
 			if err != nil {
+				_ = dec.Flush()
 				return
 			}
 		}
@@ -448,4 +453,13 @@ func (m *Manager) streamAndWait(entry *jobEntry, pr *io.PipeReader, pw *io.PipeW
 			snap.ID, redact.Text(snap.Command), string(snap.Status), body)
 		m.deliver(entry.sessionID, snap.ID, payload)
 	}
+}
+
+type bgChunkWriterFunc func([]byte)
+
+func (fn bgChunkWriterFunc) Write(p []byte) (int, error) {
+	if len(p) > 0 {
+		fn(p)
+	}
+	return len(p), nil
 }

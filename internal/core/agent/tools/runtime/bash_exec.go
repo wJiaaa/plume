@@ -2,6 +2,7 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,6 +30,9 @@ const (
 	// MaxBashHardTimeout 是显式传 timeout 时的硬杀上限（600s）。
 	MaxBashHardTimeout = 600 * time.Second
 )
+
+// bashKillWaitTimeout 是强杀子进程后等待其退出回收的最大宽限时长（防 Windows 内核态句柄未释放永久卡死；单测可调短）。
+var bashKillWaitTimeout = 5 * time.Second
 
 // BashExecSpec 封装一次 bash 命令执行所需的参数、沙箱策略与可选随包 rg 目录。
 type BashExecSpec struct {
@@ -119,7 +123,7 @@ func RunBashForeground(ctx context.Context, tc *agent.ToolContext, spec BashExec
 	// 统一使用单一 timer 驱动硬杀或自动转后台，避免与 CommandContext 双定时器竞态导致误报 signal: killed。
 	runCtx, cancel := context.WithCancel(context.Background())
 
-	// 在 PrepareCommand 前提前物化当前会话 scratch 目录并创建工具日志，确保 Windows 受限令牌写 ACL 时目录已存在。
+	// 提前物化当前会话 scratch 目录并创建工具输出日志。
 	var logPath string
 	var logFile *os.File
 	if tc != nil && tc.Scratch != nil && tc.SessionID != "" {
@@ -157,7 +161,7 @@ func RunBashForeground(ctx context.Context, tc *agent.ToolContext, spec BashExec
 	}
 
 	outBuf := bgjobs.NewOutputBuffer(1)
-	sw := &bashStreamWriter{logFile: logFile, outBuf: outBuf, live: spec.LiveWriter}
+	sw := newBashStreamWriter(logFile, outBuf, spec.LiveWriter)
 	prep.Cmd.Stdout = sw
 	prep.Cmd.Stderr = sw
 
@@ -192,16 +196,16 @@ func RunBashForeground(ctx context.Context, tc *agent.ToolContext, spec BashExec
 	select {
 	case runErr := <-waitCh:
 		cancel()
-		flushLive()
 		sw.closeLog()
+		flushLive()
 		return FormatBashResult(spec.Command, strings.TrimSpace(spec.Description), label, spec.Policy, outBuf, logPath, runErr, ctx.Err(), finishChanges())
 
 	case <-ctx.Done():
 		cancel()
 		_ = proc.Kill(true)
-		<-waitCh
-		flushLive()
+		waitAfterKill(waitCh, bashKillWaitTimeout)
 		sw.closeLog()
+		flushLive()
 		return agent.ToolOutput{
 			Content: formatCanceledBashOutput(outBuf, logPath), IsError: true, Status: "stopped",
 			Summary: locales.ToolSummaryStoppedCmd(label), Changes: finishChanges(),
@@ -247,7 +251,7 @@ func RunBashForeground(ctx context.Context, tc *agent.ToolContext, spec BashExec
 		}
 		cancel()
 		_ = proc.Kill(true)
-		<-waitCh
+		waitAfterKill(waitCh, bashKillWaitTimeout)
 		sw.closeLog()
 		text := formatBufferWithHint(outBuf, logPath, "（没有输出）")
 		det, _ := json.Marshal(map[string]any{"kind": "bash", "command": spec.Command, "timedOut": true})
@@ -303,7 +307,7 @@ func FormatBashResult(
 			det, _ := json.Marshal(detMap)
 			return agent.ToolOutput{Content: fmt.Sprintf("%s\n\n[%s]", output, interp.Meaning), Summary: summary, Details: det, Changes: changeRef}
 		}
-		if policy.Mode != sandbox.ModeFullAccess && sandbox.LooksDenied(output) {
+		if sandbox.EnforcesOSSandbox() && policy.Mode != sandbox.ModeFullAccess && sandbox.LooksDenied(output) {
 			output += "\n\n[提示] 命令可能被沙箱拦截；如确需访问工作区外或受限系统服务，可向用户说明原因后带 escalate=true 重新申请。"
 		}
 		reason := runErr.Error()
@@ -314,7 +318,7 @@ func FormatBashResult(
 		return agent.ToolOutput{Content: fmt.Sprintf("命令退出失败（%s）：\n%s", reason, output), IsError: true, Summary: locales.ToolSummaryFailedCmd(label), Details: det, Changes: changeRef}
 	}
 
-	if policy.Mode != sandbox.ModeFullAccess && sandbox.LooksDenied(output) {
+	if sandbox.EnforcesOSSandbox() && policy.Mode != sandbox.ModeFullAccess && sandbox.LooksDenied(output) {
 		output += "\n\n[提示] 命令可能被沙箱拦截；如确需访问工作区外或受限系统服务，可向用户说明原因后带 escalate=true 重新申请。"
 	}
 	det, _ := json.Marshal(detMap)
@@ -333,40 +337,78 @@ func formatBufferWithHint(outBuf *bgjobs.OutputBuffer, logPath, emptyFallback st
 	return out
 }
 
+func waitAfterKill(waitCh <-chan error, limit time.Duration) {
+	if limit <= 0 {
+		<-waitCh
+		return
+	}
+	t := time.NewTimer(limit)
+	defer t.Stop()
+	select {
+	case <-waitCh:
+	case <-t.C:
+	}
+}
+
 type bashStreamWriter struct {
 	mu        sync.Mutex
 	logFile   *os.File
 	outBuf    *bgjobs.OutputBuffer
 	live      io.Writer
+	dec       *sandbox.OutputDecoder
+	stage     bytes.Buffer
 	adoptPW   *io.PipeWriter
 	handedOff bool
 }
 
-// Write 实现 io.Writer，线程安全地将命令输出同步写入内存截断缓冲与可选实时流回调。
+func newBashStreamWriter(logFile *os.File, outBuf *bgjobs.OutputBuffer, live io.Writer) *bashStreamWriter {
+	w := &bashStreamWriter{
+		logFile: logFile,
+		outBuf:  outBuf,
+		live:    live,
+	}
+	w.dec = sandbox.NewOutputDecoder(&w.stage)
+	return w
+}
+
+// Write 实现 io.Writer，线程安全地将命令输出按平台转码为 UTF-8 后写入日志、内存缓冲与可选实时流回调。
 func (w *bashStreamWriter) Write(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
 	w.mu.Lock()
+	w.stage.Reset()
+	// stage 是内存 bytes.Buffer，不会返回写入错误。
+	_, _ = w.dec.Write(p)
+	decoded := append([]byte(nil), w.stage.Bytes()...)
 	if w.handedOff {
 		pw := w.adoptPW
 		w.mu.Unlock()
-		if pw != nil {
+		if pw != nil && len(decoded) > 0 {
 			// 后台任务强杀时管道已关闭，忽略 ErrClosedPipe 不干扰进程回收。
-			_, _ = pw.Write(p)
+			_, _ = pw.Write(decoded)
 		}
 		return len(p), nil
 	}
-	if w.logFile != nil {
-		_, _ = w.logFile.Write(p)
-	}
-	_, _ = w.outBuf.Write(p)
-	live := w.live
+	live := w.commitDecodedLocked(decoded)
 	w.mu.Unlock()
-	if live != nil {
-		_, _ = live.Write(p)
+	if live != nil && len(decoded) > 0 {
+		// 实时流回调异常不应中断子进程输出采集。
+		_, _ = live.Write(decoded)
 	}
 	return len(p), nil
+}
+
+func (w *bashStreamWriter) commitDecodedLocked(decoded []byte) io.Writer {
+	if len(decoded) == 0 {
+		return nil
+	}
+	if w.logFile != nil {
+		// 诊断日志文件写失败不阻断命令输出回传。
+		_, _ = w.logFile.Write(decoded)
+	}
+	_, _ = w.outBuf.Write(decoded)
+	return w.live
 }
 
 func (w *bashStreamWriter) handover(pw *io.PipeWriter) *os.File {
@@ -381,9 +423,22 @@ func (w *bashStreamWriter) handover(pw *io.PipeWriter) *os.File {
 
 func (w *bashStreamWriter) closeLog() {
 	w.mu.Lock()
+	var tail []byte
+	var live io.Writer
+	if !w.handedOff && w.dec != nil {
+		w.stage.Reset()
+		_ = w.dec.Flush()
+		if w.stage.Len() > 0 {
+			tail = append([]byte(nil), w.stage.Bytes()...)
+			live = w.commitDecodedLocked(tail)
+		}
+	}
 	lf := w.logFile
 	w.logFile = nil
 	w.mu.Unlock()
+	if live != nil && len(tail) > 0 {
+		_, _ = live.Write(tail)
+	}
 	if lf != nil {
 		_ = lf.Close()
 	}

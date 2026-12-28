@@ -17,7 +17,10 @@ func modeFixture(t *testing.T) (home, ws, dataDir string, scope workspace.Scope)
 	t.Helper()
 	home = t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "isolated-tmp"))
+	isolatedTmp := filepath.Join(t.TempDir(), "isolated-tmp")
+	t.Setenv("TMPDIR", isolatedTmp)
+	t.Setenv("TEMP", isolatedTmp)
+	t.Setenv("TMP", isolatedTmp)
 	ws = filepath.Join(home, "proj")
 	dataDir = filepath.Join(home, ".plume-mygo")
 	for _, d := range []string{ws, dataDir, filepath.Join(home, ".ssh"), filepath.Join(home, "Library", "LaunchAgents")} {
@@ -140,4 +143,30 @@ func TestPartnerFolderNeverAsksExceptSelfConfig(t *testing.T) {
 	}
 	// 同一数据目录里拍档文件夹以外的地方仍按数据目录自保护红线处理。
 	requireFileSelfConfigRedline(t, EvaluateWrite(scope, filepath.Join(dataDir, "projects.json"), PermissionAuto, false), "帮我批准写拍档文件夹以外的数据目录")
+}
+
+func TestAutoPromptsOutsideWorkspaceWriteWithoutOSSandbox(t *testing.T) {
+	home, ws, _, scope := modeFixture(t)
+	orig := osWriteSandboxEnforced
+	osWriteSandboxEnforced = func() bool { return false }
+	t.Cleanup(func() { osWriteSandboxEnforced = orig })
+
+	outsideFile := filepath.Join(home, "outside", "note.txt")
+
+	// 无内核写沙箱平台（Windows）下，auto 档明确写入工作区外普通路径必须要求审批（含带 escalate=true）。
+	dec := EvaluateBash(scope, "echo hi > "+outsideFile, PermissionAuto, false, false, "")
+	requireBashNeedAsk(t, dec, false, "无内核沙箱 auto 档写工作区外路径")
+	if dec.Reason == "" {
+		t.Fatalf("工作区外写入审批应携带原因：%#v", dec)
+	}
+	escDec := EvaluateBash(scope, "echo hi > "+outsideFile, PermissionAuto, false, true, "导出文件")
+	requireBashNeedAsk(t, escDec, true, "无内核沙箱 auto 档提权写工作区外路径")
+
+	// 工作区内写入、NUL / $null 空设备与 bypass 档仍正常放行。
+	insideDec := EvaluateBash(scope, "echo hi > "+filepath.Join(ws, "inside.txt"), PermissionAuto, false, false, "")
+	requireBashAllowed(t, insideDec, "无内核沙箱 auto 档写工作区内文件")
+	nulDec := EvaluateBash(scope, "curl.exe --output NUL https://example.com/", PermissionAuto, false, false, "")
+	requireBashAllowed(t, nulDec, "Windows NUL 空设备重定向不应误报工作区外写")
+	bypassDec := EvaluateBash(scope, "echo hi > "+outsideFile, PermissionBypass, false, false, "")
+	requireBashAllowed(t, bypassDec, "bypass 档写工作区外普通路径直通")
 }

@@ -41,7 +41,7 @@ func TestSeatbeltProfileGeneration(t *testing.T) {
 	})
 	idxAllow := strings.Index(wwProtected, "(allow file-write* (subpath ")
 	idxDenyData := strings.Index(wwProtected, "(deny file-write* (subpath ")
-	idxAllowScratch := strings.LastIndex(wwProtected, workspace.Canonical(scratch))
+	idxAllowScratch := strings.LastIndex(wwProtected, sbplString(workspace.Canonical(scratch)))
 	if idxAllow < 0 || idxDenyData < idxAllow || idxAllowScratch < idxDenyData {
 		t.Fatalf("SBPL 规则顺序应为 allow roots -> deny DataDir/.ssh -> allow scratch：%s", wwProtected)
 	}
@@ -63,7 +63,7 @@ func TestSeatbeltProfileGeneration(t *testing.T) {
 			filepath.Join(workspace.Canonical(ws), ".git", "config"),
 			filepath.Join(workspace.Canonical(ws), ".git", "hooks"),
 		} {
-			if !strings.Contains(wwProtected, mustDeny) {
+			if !strings.Contains(wwProtected, sbplString(mustDeny)) {
 				t.Errorf("SeatbeltProfile 缺少对敏感路径 %q 的写入拦截：%s", mustDeny, wwProtected)
 			}
 		}

@@ -175,7 +175,7 @@ func commandWriteTargetsChecked(command, cwd string) ([]string, bool) {
 					}
 					addTarget := func(raw string) {
 						tok := cleanWord(raw)
-						if tok == "" || tok == "/dev/null" || len(tok) > 400 {
+						if tok == "" || tok == "/dev/null" || strings.EqualFold(tok, "nul") || strings.EqualFold(tok, "$null") || len(tok) > 400 {
 							return
 						}
 						expanded := expandShellHomePrefix(tok, homeDir)
@@ -347,6 +347,41 @@ func collectStageWriteTargets(stage string, dialect Dialect, addTarget func(stri
 			}
 		}
 	}
+}
+
+// CommandWritesOutsideWorkspace 判断命令行是否明确向工作区、附加目录、临时目录及 ScratchDirs 之外的路径执行写操作。
+func CommandWritesOutsideWorkspace(command string, scope workspace.Scope) bool {
+	if strings.TrimSpace(scope.CWD) == "" {
+		return false
+	}
+	for _, abs := range CommandWriteTargets(command, scope.CWD) {
+		if !isWithinAllowedWriteScope(scope, abs) {
+			return true
+		}
+	}
+	return false
+}
+
+func isWithinAllowedWriteScope(scope workspace.Scope, abs string) bool {
+	if workspace.WithinOrIs(scope.CWD, abs) {
+		return true
+	}
+	if workspace.IsScratchPath(scope.ScratchDirs, abs) {
+		return true
+	}
+	for _, extra := range scope.ExtraRoots {
+		if strings.TrimSpace(extra) != "" && workspace.WithinOrIs(extra, abs) {
+			return true
+		}
+	}
+	if tmp := strings.TrimSpace(os.TempDir()); tmp != "" && workspace.WithinOrIs(tmp, abs) {
+		return true
+	}
+	// Git Bash / POSIX 脚本常向 /tmp 写临时文件，跨平台允许该系统临时目录。
+	if workspace.WithinOrIs("/tmp", abs) {
+		return true
+	}
+	return false
 }
 
 // CommandWritesDataDir 判断命令行是否明确向 Plume 数据目录执行写/改/删操作（豁免同脉 ScratchDirs）。

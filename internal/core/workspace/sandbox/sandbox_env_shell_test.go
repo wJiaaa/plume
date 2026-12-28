@@ -33,22 +33,26 @@ func TestSanitizeAndQuietEnvInjection(t *testing.T) {
 	}
 
 	t.Setenv("PLUME_RIPGREP", filepath.Join(t.TempDir(), "rg"))
-	envMap := envSliceToMap(CommandEnv(map[string]string{"EXTRA_TEST": "ok"}))
+	ci := runtime.GOOS == "windows"
+	envMap := envSliceToMapCaseAware(CommandEnv(map[string]string{"EXTRA_TEST": "ok"}), ci)
 	for k, want := range map[string]string{
 		"TERM":                "dumb",
 		"NO_COLOR":            "1",
 		"GIT_PAGER":           "cat",
 		"PAGER":               "cat",
+		"GIT_EDITOR":          "true",
 		"GIT_TERMINAL_PROMPT": "0",
 		"PYTHONIOENCODING":    "utf-8",
+		"PYTHONUTF8":          "1",
 		"EXTRA_TEST":          "ok",
 	} {
 		if envMap[k] != want {
 			t.Errorf("CommandEnv[%s] = %q, want %q", k, envMap[k], want)
 		}
 	}
-	if !strings.Contains(envMap["PATH"], filepath.Dir(os.Getenv("PLUME_RIPGREP"))) {
-		t.Errorf("PATH 应追加 PLUME_RIPGREP 所在目录，got=%q", envMap["PATH"])
+	pathKey := findEnvKeyCaseAware(envMap, "PATH", ci)
+	if !strings.Contains(envMap[pathKey], filepath.Dir(os.Getenv("PLUME_RIPGREP"))) {
+		t.Errorf("PATH 应追加 PLUME_RIPGREP 所在目录，got=%q", envMap[pathKey])
 	}
 }
 
@@ -72,10 +76,25 @@ func TestShellSelectionAndPowerShellScriptFormat(t *testing.T) {
 		t.Fatalf("不应直接将 fish 作为受控命令 Shell：%v", gotUnix)
 	}
 
-	// Windows 受限沙箱（read-only / workspace-write）强制走 PowerShell，即使用户设了 git bash。
-	gotWinRO := resolveShellFor("windows", ModeReadOnly, "", "", "")
-	if gotWinRO.Kind != ShellPowerShell {
-		t.Fatalf("Windows 受限沙箱必须强制使用 PowerShell，got=%+v", gotWinRO)
+	// Windows 所有档位统一尊重 PLUME_SHELL（不再因 read-only/workspace-write 强切 PowerShell）。
+	fakeBash := filepath.Join(t.TempDir(), "bash.exe")
+	if err := os.WriteFile(fakeBash, []byte{}, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []Mode{ModeReadOnly, ModeWorkspaceWrite, ModeFullAccess} {
+		gotWin := resolveShellFor("windows", mode, fakeBash, "", "")
+		if gotWin.Kind != ShellPOSIX || gotWin.Name != "bash" || gotWin.Path != fakeBash {
+			t.Fatalf("Windows %s 模式应尊重 PLUME_SHELL 指定的 Git Bash，got=%+v", mode, gotWin)
+		}
+	}
+	if kind, label := describeShellFor("windows", ShellSpec{Path: fakeBash, Kind: ShellPOSIX, Name: "bash"}); kind != "bash" || label != "Git Bash" {
+		t.Fatalf("Windows bash 提示词描述异常：kind=%q label=%q", kind, label)
+	}
+	if kind, label := describeShellFor("windows", ShellSpec{Path: "pwsh.exe", Kind: ShellPowerShell, Name: "pwsh"}); kind != "powershell" || label != "PowerShell 7" {
+		t.Fatalf("Windows pwsh 提示词描述异常：kind=%q label=%q", kind, label)
+	}
+	if kind, label := describeShellFor("windows", ShellSpec{Path: "powershell.exe", Kind: ShellPowerShell, Name: "powershell"}); kind != "powershell" || label != "Windows PowerShell 5.1" {
+		t.Fatalf("Windows powershell 提示词描述异常：kind=%q label=%q", kind, label)
 	}
 
 	// PowerShell 脚本包装应含 UTF-8 BOM、UTF-8 编码声明与错误码透传。
@@ -89,16 +108,7 @@ func TestShellSelectionAndPowerShellScriptFormat(t *testing.T) {
 	}
 }
 
-func TestWindowsCapabilitySIDAndLooksDenied(t *testing.T) {
-	wsSID1 := WindowsCapabilitySID(`C:\Users\Alice\Proj`, "")
-	wsSID2 := WindowsCapabilitySID(`c:/users/alice/proj`, "")
-	tmpSID := WindowsCapabilitySID(`C:\Users\Alice\Proj`, "temp")
-	if wsSID1 != wsSID2 {
-		t.Fatalf("同工作区大小写/斜杠变体应得到相同能力 SID：%s vs %s", wsSID1, wsSID2)
-	}
-	if !strings.HasPrefix(wsSID1, "S-1-4-") || !strings.HasSuffix(tmpSID, "-1") || wsSID1 == tmpSID {
-		t.Fatalf("工作区与私有临时目录能力 SID 格式或域隔离异常：ws=%s temp=%s", wsSID1, tmpSID)
-	}
+func TestLooksDeniedOutputClassification(t *testing.T) {
 	if !LooksDenied("Access is denied") || !LooksDenied("Operation not permitted") || !LooksDenied("Win32 error 5") {
 		t.Fatal("LooksDenied 漏判真实沙箱拒绝输出")
 	}
