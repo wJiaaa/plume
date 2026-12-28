@@ -1,0 +1,365 @@
+// controller.go 承载「设置 › 使用统计」原生模块的异步账本查询、querySeq 防乱序、
+// 600ms 慢查骨架守卫、保活可见态静默刷新、防抖搜索与原生 CSV 原子导出流程控制。
+package usage
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/core/session"
+)
+
+func (st *usageViewState) cancelSearchDebounce() {
+	if st.searchTimerCancel != nil {
+		st.searchTimerCancel()
+		st.searchTimerCancel = nil
+	}
+}
+
+func (st *usageViewState) stopAutoRefresh() {
+	if st.refreshTimerCancel != nil {
+		st.refreshTimerCancel()
+		st.refreshTimerCancel = nil
+	}
+}
+
+func (st *usageViewState) cancelRefreshDelay() {
+	if st.refreshDelayCancel != nil {
+		st.refreshDelayCancel()
+		st.refreshDelayCancel = nil
+	}
+}
+
+func (st *usageViewState) clearExportSuccess() {
+	if st.exportBannerCancel != nil {
+		st.exportBannerCancel()
+		st.exportBannerCancel = nil
+	}
+	if st.exportSuccessSig.Peek() != "" {
+		st.exportSuccessSig.Set("")
+	}
+}
+
+func (st *usageViewState) scheduleAutoRefresh() {
+	st.stopAutoRefresh()
+	if st.disposed || st.ctx == nil || !st.isShown() {
+		return
+	}
+	sec := st.currentRefreshSec()
+	if sec <= 0 {
+		return
+	}
+	st.refreshTimerCancel = st.ctx.After(time.Duration(sec)*time.Second, func() {
+		st.refreshTimerCancel = nil
+		if st.disposed || !st.isShown() || st.currentRefreshSec() != sec {
+			return
+		}
+		if !st.inFlight && !st.loadingSig.Peek() {
+			// 自动定时刷新走后台静默模式，绝不禁用操作钮、不切回骨架屏、不打断用户悬停看图。
+			st.loadReportWithOpts(true)
+		}
+		st.scheduleAutoRefresh()
+	})
+}
+
+func (st *usageViewState) scheduleSearchQuery(query string) {
+	st.cancelSearchDebounce()
+	if strings.TrimSpace(query) == "" || st.ctx == nil {
+		st.loadReport()
+		return
+	}
+	st.searchTimerCancel = st.ctx.After(searchDebounceDelay, func() {
+		st.searchTimerCancel = nil
+		if st.disposed {
+			return
+		}
+		st.loadReport()
+	})
+}
+
+func (st *usageViewState) loadReport() {
+	st.loadReportWithOpts(false)
+}
+
+func (st *usageViewState) runQuery(filter Filter, done func(Report, error)) {
+	if st.host.QueryReport != nil {
+		st.host.QueryReport(filter, done)
+		return
+	}
+	loadFn := st.host.LoadData
+	store := st.host.Store
+	if loadFn == nil && store == nil {
+		done(Report{}, errors.New("usage data source unavailable"))
+		return
+	}
+	baseCtx := context.Background()
+	if st.host.BaseCtx != nil {
+		if c := st.host.BaseCtx(); c != nil {
+			baseCtx = c
+		}
+	}
+	var out Report
+	work := func() error {
+		ctx, cancel := context.WithTimeout(baseCtx, 15*time.Second)
+		defer cancel()
+		var (
+			recs     []session.SpendRecord
+			sessions []session.Summary
+			err      error
+		)
+		if loadFn != nil {
+			recs, sessions, err = loadFn(ctx)
+		} else {
+			recs, err = store.QuerySpend(ctx, 0, 0)
+			if err == nil {
+				sessions, err = store.List(ctx)
+			}
+		}
+		if err != nil {
+			return err
+		}
+		out = Aggregate(recs, sessions, filter)
+		return nil
+	}
+	if st.host.RunAsync != nil {
+		st.host.RunAsync(work, func(err error) { done(out, err) })
+		return
+	}
+	err := work()
+	done(out, err)
+}
+
+func (st *usageViewState) loadReportWithOpts(silent bool) {
+	if st.disposed || !st.host.canQuery() {
+		return
+	}
+	st.querySeq++
+	seq := st.querySeq
+	st.inFlight = true
+	st.cancelRefreshDelay()
+
+	isFirstLoad := !st.hasLoadedSig.Peek()
+	if !silent {
+		st.loadingSig.Set(true)
+		st.errorFromExport = false
+		st.errorSig.Set("")
+		st.clearExportSuccess()
+		if !isFirstLoad && st.ctx != nil {
+			// 已有数据时原地保持 5 张 KPI 与图表稳定展示，仅极端慢查询超 600ms 才温和退回等高骨架屏。
+			st.refreshDelayCancel = st.ctx.After(refreshSlowSkeletonDelay, func() {
+				st.refreshDelayCancel = nil
+				if !st.disposed && st.loadingSig.Peek() && seq == st.querySeq {
+					st.slowSkeletonSig.Set(true)
+				}
+			})
+		}
+	}
+
+	filter := st.currentFilter()
+	st.runQuery(filter, func(rep Report, callErr error) {
+		st.finishQuery(seq, silent, rep, callErr)
+	})
+}
+
+func (st *usageViewState) finishQuery(seq uint64, silent bool, rep Report, callErr error) {
+	if st.disposed || seq != st.querySeq {
+		return
+	}
+	st.inFlight = false
+	st.cancelRefreshDelay()
+	st.slowSkeletonSig.Set(false)
+	if !silent {
+		st.loadingSig.Set(false)
+	}
+	if callErr != nil {
+		if !silent {
+			st.errorFromExport = false
+			st.errorSig.Set(callErr.Error())
+		}
+		return
+	}
+	wasFirst := !st.hasLoadedSig.Peek()
+	// 首次揭幕与静默自动刷新直接完整到位；用户主动切换筛选条件时播放 220ms 紧凑入场生长动效。
+	st.lastRevealInstant = wasFirst || silent
+	st.lastHeatmapAnimate = !wasFirst && !silent
+	st.applyReport(rep)
+}
+
+func (st *usageViewState) applyReport(rep Report) {
+	st.providers = slices.Clone(rep.Providers)
+	st.report = rep
+	st.filteredCountSig.Set(rep.FilteredCount)
+	st.rangeValidSig.Set(rep.RangeValid)
+	st.hasLoadedSig.Set(true)
+
+	if hb := st.hoveredBucketSig.Peek(); hb >= len(st.report.Stacked.Buckets) {
+		st.hoveredBucketSig.Set(-1)
+	}
+	if hh := st.hoveredHeatSig.Peek(); hh >= len(st.report.Heatmap.Cells) {
+		st.hoveredHeatSig.Set(-1)
+	}
+	st.hoveredStackedSeriesSig.Set("")
+	st.hoveredTokenKeySig.Set("")
+	st.hoveredTimingKeySig.Set("")
+
+	st.reportRevSig.Update(func(v uint64) uint64 { return v + 1 })
+	st.stackedLegendRevSig.Update(func(v uint64) uint64 { return v + 1 })
+	st.tokenLegendRevSig.Update(func(v uint64) uint64 { return v + 1 })
+	st.timingLegendRevSig.Update(func(v uint64) uint64 { return v + 1 })
+	st.heatmapLegendRevSig.Update(func(v uint64) uint64 { return v + 1 })
+}
+
+func (st *usageViewState) runExport(dir string, filter Filter, rows []session.SpendRecord, done func(string, error)) {
+	if st.host.ExportCSV != nil {
+		st.host.ExportCSV(dir, filter, rows, done)
+		return
+	}
+	loc := st.host.location()
+	now := st.host.nowTime(st.ctx).In(loc)
+	rowsCopy := slices.Clone(rows)
+	var savedPath string
+	work := func() error {
+		csvBytes, err := ExportCSV(rowsCopy, loc)
+		if err != nil {
+			return err
+		}
+		filename := resolveExportFilename("", now)
+		savedPath, err = WriteExportCSVFile(dir, filename, csvBytes)
+		return err
+	}
+	if st.host.RunAsync != nil {
+		st.host.RunAsync(work, func(err error) { done(savedPath, err) })
+		return
+	}
+	err := work()
+	done(savedPath, err)
+}
+
+func (st *usageViewState) triggerExportCSV() {
+	if st.disposed || st.exportBusySig.Peek() || st.loadingSig.Peek() || st.filteredCountSig.Peek() <= 0 {
+		return
+	}
+	if st.host.PickExportDir == nil {
+		return
+	}
+	filter := st.currentFilter()
+	rows := slices.Clone(st.report.FilteredRows)
+	st.exportBusySig.Set(true)
+	st.errorFromExport = false
+	st.errorSig.Set("")
+	st.clearExportSuccess()
+
+	dispatchUI := func(fn func()) {
+		if st.ctx != nil {
+			st.ctx.Post(fn)
+			return
+		}
+		fn()
+	}
+
+	st.host.PickExportDir(func(dir string, pickErr error) {
+		dispatchUI(func() {
+			st.handlePickedExportDir(dir, pickErr, filter, rows)
+		})
+	})
+}
+
+func (st *usageViewState) handlePickedExportDir(dir string, pickErr error, filter Filter, rows []session.SpendRecord) {
+	if st.disposed {
+		return
+	}
+	if pickErr != nil {
+		st.exportBusySig.Set(false)
+		st.errorFromExport = true
+		st.errorSig.Set(pickErr.Error())
+		return
+	}
+	cleanDir := strings.TrimSpace(dir)
+	if cleanDir == "" {
+		// 用户取消目录选择：仅解除忙碌态，不写盘，不报错误。
+		st.exportBusySig.Set(false)
+		return
+	}
+	st.runExport(cleanDir, filter, rows, func(savedPath string, err error) {
+		st.finishExport(savedPath, err)
+	})
+}
+
+func (st *usageViewState) finishExport(savedPath string, err error) {
+	if st.disposed {
+		return
+	}
+	st.exportBusySig.Set(false)
+	if err != nil {
+		st.errorFromExport = true
+		st.errorSig.Set(err.Error())
+		return
+	}
+	title := peekMsgs(st.ctx).UsageExportSuccess()
+	msg := title
+	if clean := strings.TrimSpace(savedPath); clean != "" {
+		msg = fmt.Sprintf("%s %s", title, clean)
+	}
+	st.exportSuccessSig.Set(msg)
+	if st.host.NotifyToast != nil {
+		st.host.NotifyToast("success", title, strings.TrimSpace(savedPath))
+	}
+	if st.ctx != nil {
+		st.exportBannerCancel = st.ctx.After(exportSuccessBannerTTL, func() {
+			st.exportBannerCancel = nil
+			if !st.disposed {
+				st.exportSuccessSig.Set("")
+			}
+		})
+	}
+}
+
+func (st *usageViewState) cleanup() {
+	st.disposed = true
+	st.inFlight = false
+	st.querySeq++
+	st.cancelSearchDebounce()
+	st.cancelCustomDateDebounce()
+	st.stopAutoRefresh()
+	st.cancelRefreshDelay()
+	if st.exportBannerCancel != nil {
+		st.exportBannerCancel()
+		st.exportBannerCancel = nil
+	}
+}
+
+func (st *usageViewState) watchVisibility() {
+	if st.host.Shown == nil {
+		return
+	}
+	// 因为 ui.Watch 挂载期会同步触发首帧，所以用 first 守卫跳过首帧，避免在构建体内写信号。
+	firstShown := true
+	ui.Watch(st.host.Shown, func(shown, _ bool) {
+		if firstShown {
+			firstShown = false
+			return
+		}
+		if st.disposed {
+			return
+		}
+		if !shown {
+			st.stopAutoRefresh()
+			st.providerMenuOpenSig.Set(false)
+			st.datePickerOpenSig.Set(false)
+			return
+		}
+		if !st.hasLoadedSig.Peek() && !st.loadingSig.Peek() {
+			st.loadReport()
+		} else if st.hasLoadedSig.Peek() && !st.inFlight && !st.loadingSig.Peek() {
+			// 保活隐藏态重新切回时在后台静默重拉最新账本，避免停留在旧快照。
+			st.loadReportWithOpts(true)
+		}
+		st.scheduleAutoRefresh()
+	})
+}

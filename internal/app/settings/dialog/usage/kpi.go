@@ -18,22 +18,17 @@ const (
 	missBarStaggerStep  = 24 * time.Millisecond
 )
 
-// buildKPIGridSection 仅单次挂载 5 张等宽 KPI 卡片，后续数据刷新全部原地更新文案，
-// 彻底杜绝销毁重建与延迟渐显造成的白洞闪烁。
-func buildKPIGridSection(st *usageViewState) {
-	c := ui.Current()
-	r := theme.Reader()
-	inkOf := func(cur theme.Palette) s.Color { return cur.Ink }
-	okOf := func(cur theme.Palette) s.Color { return usageToneSuccess(cur) }
-	accOf := func(cur theme.Palette) s.Color { return usageToneAccent(cur) }
+type kpiCardSpec struct {
+	key     string
+	titleFn func() string
+	valueFn func() string
+	subFn   func() string
+	accent  func(theme.Palette) s.Color
+}
 
-	cards := []struct {
-		key     string
-		titleFn func() string
-		valueFn func() string
-		subFn   func() string
-		accent  func(theme.Palette) s.Color
-	}{
+func makeKPICardSpecs(st *usageViewState, c *ui.Context) []kpiCardSpec {
+	inkOf := func(cur theme.Palette) s.Color { return cur.Ink }
+	return []kpiCardSpec{
 		{
 			key:     "tokens",
 			titleFn: func() string { return liveMsgs(c).UsageKpiTokens() },
@@ -90,7 +85,7 @@ func buildKPIGridSection(st *usageViewState) {
 				_ = st.reportRevSig.Get()
 				return fmt.Sprintf("read %s", formatCompactInt(st.report.KPI.CacheReadTokens))
 			},
-			accent: okOf,
+			accent: usageToneSuccess,
 		},
 		{
 			key:     "speed",
@@ -111,9 +106,17 @@ func buildKPIGridSection(st *usageViewState) {
 				}
 				return fmt.Sprintf("TTFT %s", formatDurationMS(int64(math.Round(k.AvgFirstTokenMS))))
 			},
-			accent: accOf,
+			accent: usageToneAccent,
 		},
 	}
+}
+
+// buildKPIGridSection 仅单次挂载 5 张等宽 KPI 卡片，后续数据刷新全部原地更新文案，
+// 彻底杜绝销毁重建与延迟渐显造成的白洞闪烁。
+func buildKPIGridSection(st *usageViewState) {
+	c := ui.Current()
+	r := theme.Reader()
+	cards := makeKPICardSpecs(st, c)
 
 	ui.Row().Key("usage-kpi-grid").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space8)).Children(func() {
 		for _, item := range cards {
@@ -212,7 +215,7 @@ func buildCacheMissCard(st *usageViewState) {
 func buildCacheMissRow(
 	r ui.Reader[theme.Palette],
 	origIdx, rowIdx int,
-	rowStat cacheMissCauseStat,
+	rowStat CacheMissCauseStat,
 	instant bool,
 ) {
 	c := ui.Current()

@@ -1,11 +1,11 @@
-// heatmap.go 构建不受时间区间限制（仅受供应商与搜索筛选）的 53 周按天活动热力图与热度分档。
+// heatmap_calc.go 构建不受时间区间限制（仅受供应商与搜索筛选）的 53 周按天活动热力图与热度分档。
 package usage
 
 import (
 	"slices"
 	"time"
 
-	"github.com/wJiaaa/plume/pkg/pluginsdk"
+	"plume/internal/core/session"
 )
 
 type dayAggregate struct {
@@ -14,7 +14,7 @@ type dayAggregate struct {
 	requests int
 }
 
-func buildHeatmap(rows []pluginsdk.UsageSpendRecord, now time.Time, loc *time.Location) Heatmap {
+func buildHeatmap(rows []session.SpendRecord, now time.Time, loc *time.Location) Heatmap {
 	if loc == nil {
 		loc = time.Local
 	}
@@ -27,14 +27,14 @@ func buildHeatmap(rows []pluginsdk.UsageSpendRecord, now time.Time, loc *time.Lo
 
 	byDay := map[string]*dayAggregate{}
 	for _, r := range rows {
-		d := time.UnixMilli(r.CreatedAtMS).In(loc).Format("2006-01-02")
+		d := time.UnixMilli(r.Timestamp).In(loc).Format("2006-01-02")
 		agg := byDay[d]
 		if agg == nil {
 			agg = &dayAggregate{}
 			byDay[d] = agg
 		}
-		agg.tokens += EffectiveTokens(r)
-		agg.cost += safeCost(r.CostUSD)
+		agg.tokens += effectiveTokens(r)
+		agg.cost += safeCost(r.Cost)
 		agg.requests++
 	}
 
@@ -52,32 +52,40 @@ func buildHeatmap(rows []pluginsdk.UsageSpendRecord, now time.Time, loc *time.Lo
 			lastMonth = m
 		}
 		for wd := 0; wd < 7; wd++ {
-			day := weekStart.AddDate(0, 0, wd)
-			dateStr := day.Format("2006-01-02")
-			cell := HeatmapCell{
-				Date:     dateStr,
-				Week:     w,
-				Weekday:  wd,
-				InFuture: day.After(today),
-			}
-			if !cell.InFuture {
-				if agg := byDay[dateStr]; agg != nil {
-					cell.Tokens = agg.tokens
-					cell.Cost = agg.cost
-					cell.Requests = agg.requests
-					if agg.tokens > 0 {
-						hm.ActiveDays++
-						nonZero = append(nonZero, agg.tokens)
-						if agg.tokens > hm.MaxTokens {
-							hm.MaxTokens = agg.tokens
-						}
-					}
-				}
+			cell := buildHeatmapCell(weekStart.AddDate(0, 0, wd), today, w, wd, byDay)
+			if !cell.InFuture && cell.Tokens > 0 {
+				hm.ActiveDays++
+				nonZero = append(nonZero, cell.Tokens)
+				hm.MaxTokens = max(hm.MaxTokens, cell.Tokens)
 			}
 			hm.Cells = append(hm.Cells, cell)
 		}
 	}
 
+	applyHeatmapLevels(&hm, nonZero)
+	return hm
+}
+
+func buildHeatmapCell(day, today time.Time, week, weekday int, byDay map[string]*dayAggregate) HeatmapCell {
+	dateStr := day.Format("2006-01-02")
+	cell := HeatmapCell{
+		Date:     dateStr,
+		Week:     week,
+		Weekday:  weekday,
+		InFuture: day.After(today),
+	}
+	if cell.InFuture {
+		return cell
+	}
+	if agg := byDay[dateStr]; agg != nil {
+		cell.Tokens = agg.tokens
+		cell.Cost = agg.cost
+		cell.Requests = agg.requests
+	}
+	return cell
+}
+
+func applyHeatmapLevels(hm *Heatmap, nonZero []int64) {
 	q1, q2, q3 := heatmapThresholds(nonZero)
 	for i := range hm.Cells {
 		c := &hm.Cells[i]
@@ -96,7 +104,6 @@ func buildHeatmap(rows []pluginsdk.UsageSpendRecord, now time.Time, loc *time.Lo
 			c.Level = 4
 		}
 	}
-	return hm
 }
 
 func heatmapThresholds(values []int64) (q1, q2, q3 int64) {

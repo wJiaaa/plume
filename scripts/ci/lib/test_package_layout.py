@@ -34,7 +34,7 @@ def _build_minimal_valid_repo(root: str) -> None:
         if app_dom == "shell":
             _write_file(root, "internal/app/shell/app.go", "package shell\n")
         elif app_dom == "pluginviews":
-            _write_file(root, "internal/app/pluginviews/ops/usage/view.go", "package usage\n")
+            _write_file(root, "internal/app/pluginviews/ops/image/view.go", "package image\n")
         else:
             os.makedirs(os.path.join(root, "internal", "app", app_dom), exist_ok=True)
 

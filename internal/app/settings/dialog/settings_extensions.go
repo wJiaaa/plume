@@ -2,6 +2,8 @@
 package dialog
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"strings"
 
@@ -12,6 +14,7 @@ import (
 	memset "plume/internal/app/settings/dialog/memory"
 	pluginsview "plume/internal/app/settings/dialog/plugins"
 	searchset "plume/internal/app/settings/dialog/searchindex"
+	usageset "plume/internal/app/settings/dialog/usage"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
@@ -39,6 +42,9 @@ func (a *view) pluginCatalog(locale string) []stateplugins.PluginOverview {
 }
 
 func (a *view) hasPluginSettings(pluginID string) bool {
+	if pluginID == usageset.PluginID {
+		return true
+	}
 	if p := a.pluginSlots(); p != nil && p.HasSettings != nil && pluginID != "" {
 		return p.HasSettings(pluginID)
 	}
@@ -46,12 +52,113 @@ func (a *view) hasPluginSettings(pluginID string) bool {
 }
 
 func (a *view) buildPluginSettingsBody(pluginID string) bool {
+	if pluginID == usageset.PluginID {
+		usageset.BuildPage(a.usageSettingsState(), a.usageSettingsHost())
+		return true
+	}
 	p := a.pluginSlots()
 	if p == nil || p.BuildSettings == nil || !a.hasPluginSettings(pluginID) {
 		return false
 	}
 	p.BuildSettings(pluginID)
 	return true
+}
+
+func (a *view) usageSettingsState() *usageset.State {
+	return a.host.usageState()
+}
+
+func (a *view) usageSettingsHost() usageset.Host {
+	h := usageset.Host{
+		BaseCtx: func() context.Context {
+			if a.app.RT != nil && a.app.RT.LifeCtx != nil {
+				return a.app.RT.LifeCtx
+			}
+			return context.Background()
+		},
+		Shown: func() bool {
+			if !a.app.Settings.WatchOpen() {
+				return false
+			}
+			sec := a.app.Settings.WatchSection()
+			if sec == state.SecUsage {
+				return true
+			}
+			if sec == state.SecPlugins {
+				_ = a.app.Settings.WatchPluginDetailRev()
+				return a.pluginsState().SelectedPluginID == usageset.PluginID
+			}
+			return false
+		},
+		NotifyToast: func(level, title, body string) {
+			a.app.PushToast(ui.Toast{Title: title, Description: body, Type: level})
+		},
+		PickExportDir: a.pickUsageExportDir,
+		RunAsync: func(work func() error, onDone func(error)) {
+			if work == nil {
+				return
+			}
+			// 无活跃 UI 调度器（如无头单测）时同步内联；生产环境经 RT.Spawn 后台执行并经 RT.Dispatch 回流主线程。
+			if a.app.RT == nil || a.app.RT.DispatchFn() == nil {
+				err := work()
+				if onDone != nil {
+					onDone(err)
+				}
+				return
+			}
+			rt := a.app.RT
+			rt.Spawn(func() {
+				err := work()
+				if onDone != nil {
+					rt.Dispatch(func() { onDone(err) })
+				}
+			})
+		},
+	}
+	if a.app.RT != nil && a.app.RT.Data != nil {
+		h.Store = a.app.RT.Data.Store
+	}
+	return h
+}
+
+func (a *view) pickUsageExportDir(done func(string, error)) {
+	if done == nil {
+		return
+	}
+	dlg := a.app.Host.OpenDirDialog
+	if dlg == nil {
+		err := errors.New("directory dialog unavailable")
+		a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+		done("", err)
+		return
+	}
+	title := cmp.Or(strings.TrimSpace(locales.UsageExportCSV()), "Select Directory")
+	open := func() (string, error) {
+		paths, err := dlg(mygo.OpenDialogOptions{Title: title, Directory: true})
+		if err != nil || len(paths) == 0 {
+			return "", err
+		}
+		return strings.TrimSpace(paths[0]), nil
+	}
+	if a.app.RT == nil || a.app.RT.DispatchFn() == nil {
+		picked, err := open()
+		if err != nil {
+			a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+		}
+		done(picked, err)
+		return
+	}
+	rt := a.app.RT
+	app := a.app
+	rt.Spawn(func() {
+		picked, err := open()
+		rt.Dispatch(func() {
+			if err != nil {
+				app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+			}
+			done(picked, err)
+		})
+	})
 }
 
 func (a *view) webSearchState() *searchset.WebSearchState {
@@ -72,6 +179,9 @@ func (a *view) deactivateExtSettings() {
 	if a.host.memory != nil {
 		a.host.memory.ResetOverlays()
 	}
+	if a.host.usage != nil {
+		a.host.usage.ResetOverlays()
+	}
 }
 
 func (a *view) hasExtSettingsChildOverlay() bool {
@@ -86,7 +196,15 @@ func (a *view) hasExtSettingsChildOverlayFor(sec state.SettingsSectionID, blocki
 		return a.webSearchState().HasChildOverlay()
 	case state.SecMemory:
 		return a.memorySettingsState().HasChildOverlay()
+	case state.SecUsage:
+		return !blockingOnly && a.usageSettingsState().HasChildOverlay()
 	default:
+		if sec == state.SecPlugins && !blockingOnly {
+			_ = a.app.Settings.WatchPluginDetailRev()
+			if a.pluginsState().SelectedPluginID == usageset.PluginID && a.usageSettingsState().HasChildOverlay() {
+				return true
+			}
+		}
 		if pid, ok := pluginIDForSettingsSection(sec); ok {
 			if p := a.pluginSlots(); p != nil {
 				_ = a.app.PluginsSignals().WatchUIMount()
@@ -110,8 +228,6 @@ func pluginIDForSettingsSection(sec state.SettingsSectionID) (string, bool) {
 		return "plume.worktree", true
 	case state.SecBrowser:
 		return "plume.browser", true
-	case state.SecUsage:
-		return "plume.usage", true
 	case state.SecPlugins:
 		return "", true
 	default:
@@ -201,7 +317,7 @@ func (a *view) buildExtOrPluginSettingsSection(sec state.SettingsSectionID) {
 	case state.SecBrowser:
 		a.buildPluginDrivenSettingsPage("plume.browser", locales.SettingsNavBrowser, locales.SettingsBrowserIntro, locales.SettingsPluginDisabledGeneric, icons.Compass, true)
 	case state.SecUsage:
-		a.buildPluginDrivenSettingsPage("plume.usage", locales.SettingsNavUsage, locales.SettingsUsageIntro, locales.SettingsPluginDisabledGeneric, icons.BarChart3, true)
+		a.buildPluginDrivenSettingsPage(usageset.PluginID, locales.SettingsNavUsage, locales.SettingsUsageIntro, locales.SettingsPluginDisabledGeneric, icons.BarChart3, true)
 	default:
 		if pluginID, ok := strings.CutPrefix(string(sec), externalSettingsSectionPrefix); ok && pluginID != "" {
 			icon := icons.Puzzle

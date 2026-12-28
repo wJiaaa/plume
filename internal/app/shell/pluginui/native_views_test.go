@@ -1,5 +1,5 @@
 // native_views_test.go 全面验证 I02–I05 与 I32 最终态契约：
-// RegisterNativeView / LookupNativeView（严禁外置同名命中）/ ValidateBuiltinViewBindings（20 项全集 + 保留声明式 + 双生产者/缺绑/错类拒载）、
+// RegisterNativeView / LookupNativeView（严禁外置同名命中）/ ValidateBuiltinViewBindings（19 项全集 + 保留声明式 + 双生产者/缺绑/错类拒载）、
 // pluginsurface.View 装配（Call/Subscribe/Gesture/卸载取消与迟到丢弃）、DispatchHostNativeViewEvent 与 ActiveNativeSurfaces，
 // 以及 ExternalUIAdapter 全槽位单生产者排他路由。
 package pluginui
@@ -25,7 +25,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildFull20BuiltinCatalogAndKeys() ([]ExternalSlotEntry, []NativeViewKey) {
+func buildFull19BuiltinCatalogAndKeys() ([]ExternalSlotEntry, []NativeViewKey) {
 	type slotDef struct {
 		pid, id, pageID string
 		kind            pluginapi.UISlotKind
@@ -33,7 +33,7 @@ func buildFull20BuiltinCatalogAndKeys() ([]ExternalSlotEntry, []NativeViewKey) {
 		native          bool
 	}
 	defs := []slotDef{
-		// 20 项内置原生视图（对齐 wire_builtin_views.go，不含已退役 V05 sessions 与已外置至市场插件的 scheduled、ssh、review、pull-requests 与 gallery）
+		// 19 项内置原生视图（对齐 wire_builtin_views.go，ops/usage 已收归本体 settings/dialog/usage，不含已退役 V05 sessions 与已外置至市场插件的 scheduled、ssh、review、pull-requests 与 gallery）
 		{pid: "plume.worktree", kind: pluginapi.UISlotComposerChip, id: "worktree_chip", native: true},
 		{pid: "plume.worktree", kind: pluginapi.UISlotNativeSettings, id: "settings", native: true},
 		{pid: "plume.spawn-session", kind: pluginapi.UISlotRequestCard, id: "offer-request", tools: []string{"spawn_session"}, native: true},
@@ -51,7 +51,6 @@ func buildFull20BuiltinCatalogAndKeys() ([]ExternalSlotEntry, []NativeViewKey) {
 		{pid: "plume.preview", kind: pluginapi.UISlotPanel, id: "preview-panel", native: true},
 		{pid: "plume.browser", kind: pluginapi.UISlotPanel, id: "browser-panel", native: true},
 		{pid: "plume.browser", kind: pluginapi.UISlotNativeSettings, id: "browser-settings", native: true},
-		{pid: "plume.usage", kind: pluginapi.UISlotSettings, id: "usage", native: true},
 		{pid: "plume.bots", kind: pluginapi.UISlotPage, id: "bots", native: true},
 		{pid: "plume.bots", kind: pluginapi.UISlotPageSidebar, id: "bots-sidebar", pageID: "bots", native: true},
 
@@ -107,10 +106,10 @@ func TestRegisterLookupAndValidateBuiltinViewBindings(t *testing.T) {
 		t.Fatal("RegisterNativeView with nil renderer must fail")
 	}
 
-	// 2. 全量 20 项内置绑定 + 全部保留声明式槽位 + 同名外置条目共存，ValidateBuiltinViewBindings 必须通过。
-	catalog, keys := buildFull20BuiltinCatalogAndKeys()
-	if len(keys) != 20 {
-		t.Fatalf("expected 20 builtin native view keys, got %d", len(keys))
+	// 2. 全量 19 项内置绑定 + 全部保留声明式槽位 + 同名外置条目共存，ValidateBuiltinViewBindings 必须通过。
+	catalog, keys := buildFull19BuiltinCatalogAndKeys()
+	if len(keys) != 19 {
+		t.Fatalf("expected 19 builtin native view keys, got %d", len(keys))
 	}
 	for _, k := range keys {
 		if err := mgr.RegisterNativeView(k, noop); err != nil {
@@ -367,7 +366,7 @@ func TestAdapterRoutesBuiltinNativeSlotsExclusivelyWithoutDualProducer(t *testin
 	mgr, _, _ := newTestHarness(t)
 	surfState := pluginsurface.NewState(nil)
 
-	// 注册内置原生视图：page_sidebar、native_settings、settings(V25)、request_card、composer_chip、composer_above。
+	// 注册内置原生视图：page_sidebar、native_settings、settings、request_card、composer_chip、composer_above。
 	var mu sync.Mutex
 	seen := map[string]pluginsurface.View{}
 	record := func(tag string) NativeViewRenderer {
@@ -384,7 +383,7 @@ func TestAdapterRoutesBuiltinNativeSlotsExclusivelyWithoutDualProducer(t *testin
 	}{
 		{NativeViewKey{PluginID: "plume.bots", Slot: pluginapi.UISlotPageSidebar, SlotID: "bots-sidebar"}, "bots-sidebar"},
 		{NativeViewKey{PluginID: "plume.worktree", Slot: pluginapi.UISlotNativeSettings, SlotID: "settings"}, "wt-settings"},
-		{NativeViewKey{PluginID: "plume.usage", Slot: pluginapi.UISlotSettings, SlotID: "usage"}, "usage-settings"},
+		{NativeViewKey{PluginID: "plume.demo-settings", Slot: pluginapi.UISlotSettings, SlotID: "prefs"}, "demo-settings"},
 		{NativeViewKey{PluginID: "plume.spawn-session", Slot: pluginapi.UISlotRequestCard, SlotID: "offer-request"}, "offer-req"},
 		{NativeViewKey{PluginID: "plume.worktree", Slot: pluginapi.UISlotComposerChip, SlotID: "worktree_chip"}, "wt-chip"},
 		{NativeViewKey{PluginID: "plume.spawn-session", Slot: pluginapi.UISlotComposerAbove, SlotID: "spawn-composer-above"}, "spawn-above"},
@@ -422,7 +421,7 @@ func TestAdapterRoutesBuiltinNativeSlotsExclusivelyWithoutDualProducer(t *testin
 				{PluginID: "plume.bots", Origin: "builtin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPageSidebar, ID: "bots-sidebar", PageID: "bots"}},
 				{PluginID: "plume.worktree", Origin: "builtin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotNativeSettings, ID: "settings"}},
 				{PluginID: "plume.sessions", Origin: "builtin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotNativeSettings, ID: "settings"}},
-				{PluginID: "plume.usage", Origin: "builtin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotSettings, ID: "usage"}},
+				{PluginID: "plume.demo-settings", Origin: "builtin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotSettings, ID: "prefs"}},
 				{PluginID: "plume.spawn-session", Origin: "builtin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotRequestCard, ID: "offer-request", Tools: []string{"spawn_session"}}},
 				{PluginID: "plume.worktree", Origin: "builtin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotComposerChip, ID: "worktree_chip"}},
 				{PluginID: "plume.spawn-session", Origin: "builtin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotComposerAbove, ID: "spawn-composer-above"}},
@@ -456,7 +455,7 @@ func TestAdapterRoutesBuiltinNativeSlotsExclusivelyWithoutDualProducer(t *testin
 	tt.Frame()
 
 	for _, wantText := range []string{
-		"NATIVE:bots-sidebar", "NATIVE:wt-settings", "NATIVE:usage-settings",
+		"NATIVE:bots-sidebar", "NATIVE:wt-settings", "NATIVE:demo-settings",
 		"NATIVE:offer-req", "NATIVE:wt-chip", "NATIVE:spawn-above",
 		"KEEP-SESSIONS-DECL", "KEEP-SCHED-ALERT",
 	} {

@@ -17,7 +17,7 @@ import (
 	deskweb "plume/internal/app/desktop/bridge/web"
 	webops "plume/internal/app/shell/pluginops/web"
 	"plume/internal/app/state"
-	opsusage "plume/internal/plugin/builtin/ops/usage"
+	opsimage "plume/internal/plugin/builtin/ops/image"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
 	"plume/internal/plugin/runtime/capext/webhost"
 )
@@ -206,10 +206,10 @@ func TestPluginLifecycleBoundaryReloadDisableReEnableAndExit(t *testing.T) {
 	if h.app.Settings.SettingsOpen && h.app.Settings.SettingsSection == state.SecBrowser {
 		t.Fatal("stopped gen unmounted control event must be rejected after instance rotation")
 	}
-	if gotZeroGen := pluginRT.InstanceGen(opsusage.PluginID); gotZeroGen != 0 {
-		t.Fatalf("expected cold enabled plugin %s instanceGen == 0, got %d", opsusage.PluginID, gotZeroGen)
+	if gotZeroGen := pluginRT.InstanceGen(opsimage.PluginID); gotZeroGen != 0 {
+		t.Fatalf("expected cold enabled plugin %s instanceGen == 0, got %d", opsimage.PluginID, gotZeroGen)
 	}
-	h.app.web.StartInspectPoller(opsusage.PluginID, 0, "ext:"+opsusage.PluginID+":usage", 0, "sess-zero-gen", "tab-zero")
+	h.app.web.StartInspectPoller(opsimage.PluginID, 0, "ext:"+opsimage.PluginID+":image-card", 0, "sess-zero-gen", "tab-zero")
 	if _, _, leaked := h.app.web.InspectPollerSnapshot("sess-zero-gen"); leaked {
 		t.Fatal("rejected zero-gen inspect poller must not remain in web inspectCancels")
 	}

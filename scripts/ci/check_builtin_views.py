@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Plume 内置插件原生视图机械门禁（T05）：
-1. 物理清旧校验（D01–D39 及后续外置剥离与 V05 退役已删文件/目录与退役符号零残留）；
-2. internal/app/pluginviews/... 9 叶子包直接依赖隔离、零锁与包级 GoDoc；
-3. 12 份内置契约清单槽位排他性、shell/*.go 全量 20 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
+1. 物理清旧校验（D01–D39 及后续外置剥离、ops/usage 收归本体与 V05 退役已删文件/目录与退役符号零残留）；
+2. internal/app/pluginviews/... 8 叶子包直接依赖隔离、零锁与包级 GoDoc；
+3. 11 份内置契约清单槽位排他性、shell/*.go 全量 19 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
 4. 支持 --self-test（临时隔离目录全覆盖正反例自测，零 git 历史依赖）与 --root <dir>。
 """
 
@@ -31,7 +31,8 @@ RETIRED_PATHS: tuple[str, ...] = (
     "internal/ui/engines/pluginsurface/rich_diff_view.go",
     "internal/ui/engines/pluginsurface/rich_gallery_view.go",
     "internal/plugin/builtin/scheduled",
-    "internal/plugin/builtin/ops/usage/ui",
+    "internal/plugin/builtin/ops/usage",
+    "internal/app/pluginviews/ops/usage",
     "internal/plugin/builtin/vcs/worktree/ui_docs.go",
     "internal/plugin/builtin/collab/sidechat/ui_settings.go",
     "internal/plugin/builtin/collab/subagents/ui_settings.go",
@@ -120,7 +121,7 @@ RETIRED_GLOBAL_SYMBOLS: tuple[str, ...] = (
     "NewSessionsViewDeps",
 )
 
-# 9 个内置原生视图叶子包（相对 internal/app/pluginviews；sessions V05 已退役，scheduled、ssh、review、pullrequests 已迁出）。
+# 8 个内置原生视图叶子包（相对 internal/app/pluginviews；ops/usage 已收归本体 settings/dialog/usage，sessions V05 已退役，scheduled、ssh、review、pullrequests 已迁出）。
 EXPECTED_VIEW_LEAVES: tuple[str, ...] = (
     "collab/bots",
     "collab/sidechat",
@@ -128,12 +129,11 @@ EXPECTED_VIEW_LEAVES: tuple[str, ...] = (
     "collab/subagents",
     "vcs/worktree",
     "ops/image",
-    "ops/usage",
     "web/browser",
     "web/preview",
 )
 
-# 12 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID。
+# 11 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID（ops/usage 已收归本体）。
 BUILTIN_MANIFEST_PLUGINS: dict[str, str] = {
     "collab/bots": "plume.bots",
     "collab/sessions": "plume.sessions",
@@ -143,13 +143,12 @@ BUILTIN_MANIFEST_PLUGINS: dict[str, str] = {
     "ops/festival": "plume.festival",
     "ops/image": "plume.image",
     "ops/sessioncards": "plume.session-status-cards",
-    "ops/usage": "plume.usage",
     "vcs/worktree": "plume.worktree",
     "web/browser": "plume.browser",
     "web/preview": "plume.preview",
 }
 
-# 全部 20 项内置原生视图静态绑定键（V01–V27 不含已退役 V05 sessions 与已迁出的 V03 scheduled、V04 review、V15–V16/V15b pull-requests、V17 gallery 与 V19–V20 ssh，另含 V13b subagent-delivery）。
+# 全部 19 项内置原生视图静态绑定键（V01–V27 不含已收归本体的 V25 usage、已退役 V05 sessions 与已迁出的 V03 scheduled、V04 review、V15–V16/V15b pull-requests、V17 gallery 与 V19–V20 ssh，另含 V13b subagent-delivery）。
 EXPECTED_NATIVE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("plume.worktree", "composer_chip", "worktree_chip"),
     ("plume.worktree", "native_settings", "settings"),
@@ -168,7 +167,6 @@ EXPECTED_NATIVE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("plume.preview", "panel", "preview-panel"),
     ("plume.browser", "panel", "browser-panel"),
     ("plume.browser", "native_settings", "browser-settings"),
-    ("plume.usage", "settings", "usage"),
     ("plume.bots", "page", "bots"),
     ("plume.bots", "page_sidebar", "bots-sidebar"),
 )
@@ -1416,15 +1414,15 @@ def run_self_test() -> int:
     # 反例 2：缺少视图叶子目录。
     run_case(
         "missing_view_leaf_dir",
-        lambda r: shutil.rmtree(r / "internal/app/pluginviews/ops/usage"),
+        lambda r: shutil.rmtree(r / "internal/app/pluginviews/vcs/worktree"),
         expect_ok=False,
-        want_substr="pluginviews/ops/usage",
+        want_substr="pluginviews/vcs/worktree",
     )
 
     # 反例 3：视图叶子目录无生产文件（仅留空目录）。
     run_case(
         "empty_view_leaf_dir",
-        lambda r: (r / "internal/app/pluginviews/ops/usage/view.go").unlink(),
+        lambda r: (r / "internal/app/pluginviews/vcs/worktree/view.go").unlink(),
         expect_ok=False,
         want_substr="缺少生产 .go 文件",
     )
@@ -1457,7 +1455,7 @@ def run_self_test() -> int:
     def _dup_binding(r: Path) -> None:
         p = r / "internal/app/shell/wire_builtin_views.go"
         txt = p.read_text(encoding="utf-8")
-        dup_line = '\t_ = mgr.RegisterNativeView(pluginui.NativeViewKey{PluginID: "plume.usage", Slot: pluginapi.UISlotSettings, SlotID: "usage"}, noop)\n'
+        dup_line = '\t_ = mgr.RegisterNativeView(pluginui.NativeViewKey{PluginID: "plume.worktree", Slot: pluginapi.UISlotComposerChip, SlotID: "worktree_chip"}, noop)\n'
         p.write_text(txt.replace("}\n", dup_line + "}\n"), encoding="utf-8")
 
     run_case("duplicate_binding_key", _dup_binding, expect_ok=False, want_substr="重复静态原生绑定键")
@@ -1472,11 +1470,11 @@ def run_self_test() -> int:
 
     # 反例 9：同一内置清单内重复槽位。
     def _dup_manifest_slot(r: Path) -> None:
-        p = r / "internal/plugin/builtin/ops/usage/manifest.go"
+        p = r / "internal/plugin/builtin/vcs/worktree/manifest.go"
         txt = p.read_text(encoding="utf-8")
         txt = txt.replace(
-            '{Kind: pluginapi.UISlotSettings, ID: "usage"},',
-            '{Kind: pluginapi.UISlotSettings, ID: "usage"},\n\t\t\t{Kind: pluginapi.UISlotSettings, ID: "usage"},',
+            '{Kind: pluginapi.UISlotComposerChip, ID: "worktree_chip"},',
+            '{Kind: pluginapi.UISlotComposerChip, ID: "worktree_chip"},\n\t\t\t{Kind: pluginapi.UISlotComposerChip, ID: "worktree_chip"},',
         )
         p.write_text(txt, encoding="utf-8")
 
@@ -1484,17 +1482,17 @@ def run_self_test() -> int:
 
     # 反例 10：内置清单残留 Entry 或 Presentation。
     def _manifest_entry(r: Path) -> None:
-        p = r / "internal/plugin/builtin/ops/usage/manifest.go"
+        p = r / "internal/plugin/builtin/vcs/worktree/manifest.go"
         txt = p.read_text(encoding="utf-8")
-        txt = txt.replace('ID: "usage"', 'ID: "usage", Entry: "ui/index.html"')
+        txt = txt.replace('ID: "worktree_chip"', 'ID: "worktree_chip", Entry: "ui/index.html"')
         p.write_text(txt, encoding="utf-8")
 
     run_case("manifest_forbidden_entry", _manifest_entry, expect_ok=False, want_substr="严禁声明 Entry")
 
     def _manifest_html_presentation(r: Path) -> None:
-        p = r / "internal/plugin/builtin/ops/usage/manifest.go"
+        p = r / "internal/plugin/builtin/vcs/worktree/manifest.go"
         txt = p.read_text(encoding="utf-8")
-        txt = txt.replace('ID: "usage"', 'ID: "usage", Presentation: pluginapi.PresentationHTML')
+        txt = txt.replace('ID: "worktree_chip"', 'ID: "worktree_chip", Presentation: pluginapi.PresentationHTML')
         p.write_text(txt, encoding="utf-8")
 
     run_case("manifest_forbidden_html_presentation", _manifest_html_presentation, expect_ok=False, want_substr="严禁声明 Presentation")
@@ -1503,8 +1501,8 @@ def run_self_test() -> int:
     run_case(
         "illegal_import_core",
         lambda r: _write_text(
-            r / "internal/app/pluginviews/ops/usage/bad.go",
-            'package usage\nimport _ "plume/internal/core/session"\n',
+            r / "internal/app/pluginviews/vcs/worktree/bad.go",
+            'package worktree\nimport _ "plume/internal/core/session"\n',
         ),
         expect_ok=False,
         want_substr="internal/core",
@@ -1514,8 +1512,8 @@ def run_self_test() -> int:
     run_case(
         "illegal_import_uischema",
         lambda r: _write_text(
-            r / "internal/app/pluginviews/ops/usage/bad.go",
-            f'package usage\nimport _ "{PKG_MODULE}/uischema"\n',
+            r / "internal/app/pluginviews/vcs/worktree/bad.go",
+            f'package worktree\nimport _ "{PKG_MODULE}/uischema"\n',
         ),
         expect_ok=False,
         want_substr="pkg/uischema",
@@ -1525,8 +1523,8 @@ def run_self_test() -> int:
     run_case(
         "illegal_import_os",
         lambda r: _write_text(
-            r / "internal/app/pluginviews/ops/usage/bad.go",
-            'package usage\nimport _ "os"\n',
+            r / "internal/app/pluginviews/vcs/worktree/bad.go",
+            'package worktree\nimport _ "os"\n',
         ),
         expect_ok=False,
         want_substr="IO/系统标准库",
@@ -1536,8 +1534,8 @@ def run_self_test() -> int:
     run_case(
         "illegal_import_cross_view",
         lambda r: _write_text(
-            r / "internal/app/pluginviews/ops/usage/bad.go",
-            'package usage\nimport _ "plume/internal/app/pluginviews/ops/image"\n',
+            r / "internal/app/pluginviews/vcs/worktree/bad.go",
+            'package worktree\nimport _ "plume/internal/app/pluginviews/ops/image"\n',
         ),
         expect_ok=False,
         want_substr="app/pluginviews",
@@ -1547,8 +1545,8 @@ def run_self_test() -> int:
     run_case(
         "views_sync_mutex",
         lambda r: _write_text(
-            r / "internal/app/pluginviews/ops/usage/lock.go",
-            'package usage\nimport s "sync"\ntype bad struct { mu s.RWMutex }\n',
+            r / "internal/app/pluginviews/vcs/worktree/lock.go",
+            'package worktree\nimport s "sync"\ntype bad struct { mu s.RWMutex }\n',
         ),
         expect_ok=False,
         want_substr="sync.Mutex/RWMutex",
@@ -1558,8 +1556,8 @@ def run_self_test() -> int:
     run_case(
         "missing_package_doc",
         lambda r: _write_text(
-            r / "internal/app/pluginviews/ops/usage/view.go",
-            "package usage\nfunc Build() {}\n",
+            r / "internal/app/pluginviews/vcs/worktree/view.go",
+            "package worktree\nfunc Build() {}\n",
         ),
         expect_ok=False,
         want_substr="包级 GoDoc",
@@ -1656,8 +1654,8 @@ def run_self_test() -> int:
     run_case(
         "illegal_import_io_ioutil",
         lambda r: _write_text(
-            r / "internal/app/pluginviews/ops/usage/bad_ioutil.go",
-            'package usage\nimport _ "io/ioutil"\n',
+            r / "internal/app/pluginviews/vcs/worktree/bad_ioutil.go",
+            'package worktree\nimport _ "io/ioutil"\n',
         ),
         expect_ok=False,
         want_substr="io/ioutil",
@@ -1723,7 +1721,7 @@ def run_self_test() -> int:
                 "package shell\n"
                 f'import (\n\t"{PKG_MODULE}/pluginapi"\n\t"plume/internal/app/shell/pluginui"\n)\n'
                 "func sneaky(mgr *pluginui.Manager, noop pluginui.NativeViewRenderer) {\n"
-                '\t_ = mgr.RegisterNativeView(pluginui.NativeViewKey{PluginID: "plume.usage", Slot: pluginapi.UISlotSettings, SlotID: "usage"}, noop)\n'
+                '\t_ = mgr.RegisterNativeView(pluginui.NativeViewKey{PluginID: "plume.worktree", Slot: pluginapi.UISlotComposerChip, SlotID: "worktree_chip"}, noop)\n'
                 "}\n"
             ),
         ),
@@ -1771,6 +1769,26 @@ def run_self_test() -> int:
         ),
         expect_ok=False,
         want_substr="SidebarShortcutGallery",
+    )
+
+    # 反例 28：已收归本体的 ops/usage 旧内置插件与 pluginviews 路径回流残留。
+    run_case(
+        "retired_ops_usage_builtin_residual",
+        lambda r: _write_text(
+            r / "internal/plugin/builtin/ops/usage/manifest.go",
+            "// Package usage residual\npackage usage\n",
+        ),
+        expect_ok=False,
+        want_substr="builtin/ops/usage",
+    )
+    run_case(
+        "retired_ops_usage_view_residual",
+        lambda r: _write_text(
+            r / "internal/app/pluginviews/ops/usage/settings.go",
+            "// Package usage residual\npackage usage\n",
+        ),
+        expect_ok=False,
+        want_substr="pluginviews/ops/usage",
     )
 
     if failures:

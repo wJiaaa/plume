@@ -2630,7 +2630,7 @@ def run_views_suite(
 
     record_view("V24", "browser settings bookmark & toggle", v24_pos, "browser invalid bookmark scheme & close", v24_neg)
 
-    # --- V25: ops/usage settings ---
+    # --- V25: native usage settings (settings/dialog/usage) ---
     def v25_pos() -> dict[str, Any]:
         ui_h.open_settings_section(("使用统计", "用量", "Usage"), nav_key="snav-usage")
         ui_h.wait_for(

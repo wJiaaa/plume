@@ -3,7 +3,6 @@
 package usage
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -12,45 +11,34 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/engines/pluginsurface"
 )
 
 func TestUsageKPICardsStackedDonutsCacheMissHeatmapAndEmptyStates(t *testing.T) {
-	var currentResp usageReport
-	var rpcCount int
+	var currentResp Report
+	var queryCount int
 	var pickCalls int
-	var lastFilter filterPayload
+	var lastFilter Filter
 
-	view := pluginsurface.View{
-		PluginID:  "plume.usage",
-		SlotID:    "usage",
-		SurfaceID: "ext:plume.usage:usage",
-		MountSeq:  2,
-		Call: func(method string, args json.RawMessage, done func(json.RawMessage, error)) {
-			if method != rpcMethodQuery {
-				return
-			}
-			rpcCount++
-			var req queryRPCRequest
-			_ = json.Unmarshal(args, &req)
-			lastFilter = req.Filter
+	currentResp = makeRichReport(Filter{Range: Range7D, Metric: MetricTokens, GroupBy: GroupModel})
+	host := Host{
+		QueryReport: func(filter Filter, done func(Report, error)) {
+			queryCount++
+			lastFilter = filter
 			rep := currentResp
 			if rep.RangeValid && len(rep.Stacked.Buckets) > 0 {
-				rep = makeRichReport(req.Filter)
+				rep = makeRichReport(filter)
 			}
-			done(encodeQueryResponse(t, rep), nil)
+			done(rep, nil)
 		},
-	}
-
-	currentResp = makeRichReport(filterPayload{Range: range7D, Metric: metricTokens, GroupBy: groupModel})
-	deps := Deps{
 		PickExportDir: func(done func(string, error)) {
 			pickCalls++
 			done("/tmp/should-not-run", nil)
 		},
 	}
-	tester, _, _ := mountUsageTester(t, view, deps, 960, 1600)
+
+	tester, _, _ := mountUsageTester(t, NewState(), host, 960, 1600)
 	defer tester.Close()
 	m := locales.In("zh-Hans")
 	tester.Frame()
@@ -83,8 +71,8 @@ func TestUsageKPICardsStackedDonutsCacheMissHeatmapAndEmptyStates(t *testing.T) 
 		t.Fatal("count=0 的缓存未命中归因 rewrite 不应渲染")
 	}
 
-	// 2. 点击堆叠图例、Token 环图图例、耗时环图图例、热力图 L1 均本地生效且零 RPC。
-	beforeLocalToggles := rpcCount
+	// 2. 点击堆叠图例、Token 环图图例、耗时环图图例、热力图 L1 均本地生效且零重复查询。
+	beforeLocalToggles := queryCount
 	if err := tester.Click("claude-4"); err != nil {
 		t.Fatalf("点击堆叠图例 claude-4 失败: %v", err)
 	}
@@ -107,8 +95,8 @@ func TestUsageKPICardsStackedDonutsCacheMissHeatmapAndEmptyStates(t *testing.T) 
 		t.Fatalf("点击热力图层级 L1 失败: %v", err)
 	}
 	tester.Frame()
-	if rpcCount != beforeLocalToggles {
-		t.Fatalf("本地图例显隐切换不得触发后端 RPC，期望 %d，got=%d", beforeLocalToggles, rpcCount)
+	if queryCount != beforeLocalToggles {
+		t.Fatalf("本地图例显隐切换不得触发重查，期望 %d，got=%d", beforeLocalToggles, queryCount)
 	}
 
 	// 3. 切换指标到「速度」，校验图例仅展示 t/s 不含百分比。
@@ -116,7 +104,7 @@ func TestUsageKPICardsStackedDonutsCacheMissHeatmapAndEmptyStates(t *testing.T) 
 		t.Fatalf("切换速度指标失败: %v", err)
 	}
 	tester.Frame()
-	if lastFilter.Metric != metricSpeed {
+	if lastFilter.Metric != MetricSpeed {
 		t.Fatalf("期望发送 metric=speed，got=%q", lastFilter.Metric)
 	}
 	foundSpeed := false
@@ -137,17 +125,17 @@ func TestUsageKPICardsStackedDonutsCacheMissHeatmapAndEmptyStates(t *testing.T) 
 		t.Fatalf("切换按供应商分组失败: %v", err)
 	}
 	tester.Frame()
-	if lastFilter.GroupBy != groupProvider || !tester.HasText("anthropic") {
+	if lastFilter.GroupBy != GroupProvider || !tester.HasText("anthropic") {
 		t.Fatalf("按供应商分组响应异常: groupBy=%q texts=%v", lastFilter.GroupBy, tester.Texts())
 	}
 
 	// 5. 边界特例：区间无请求但 53 周热力图有活跃日 → 保留面板、显示局部空提示且禁用导出 CSV。
-	rangeEmptyRep := makeRichReport(filterPayload{Range: rangeToday})
+	rangeEmptyRep := makeRichReport(Filter{Range: RangeToday})
 	rangeEmptyRep.FilteredCount = 0
-	rangeEmptyRep.KPI = kpiStats{}
+	rangeEmptyRep.KPI = KPIStats{}
 	rangeEmptyRep.Stacked.Series = nil
 	rangeEmptyRep.Stacked.Buckets = nil
-	rangeEmptyRep.CacheMiss = cacheMissSummary{Threshold: 1024}
+	rangeEmptyRep.CacheMiss = CacheMissSummary{Threshold: 1024}
 	currentResp = rangeEmptyRep
 	if err := tester.Click(m.UsageRefreshNow()); err != nil {
 		t.Fatalf("刷新触发局部空态失败: %v", err)
@@ -163,7 +151,7 @@ func TestUsageKPICardsStackedDonutsCacheMissHeatmapAndEmptyStates(t *testing.T) 
 	}
 
 	// 6. 全局空态（RequestCount=0 且 ActiveDays=0）：仅显示空态卡片，隐藏图表。
-	currentResp = usageReport{RangeValid: true}
+	currentResp = Report{RangeValid: true}
 	if err := tester.Click(m.UsageRefreshNow()); err != nil {
 		t.Fatalf("刷新触发全局空态失败: %v", err)
 	}
@@ -179,20 +167,14 @@ func TestUsageKPICardsStackedDonutsCacheMissHeatmapAndEmptyStates(t *testing.T) 
 }
 
 func TestUsageHeatmapHoverFutureSkipAndStackedHiddenSeriesHoverRecalc(t *testing.T) {
-	rep := makeRichReport(filterPayload{Range: range7D, Metric: metricTokens, GroupBy: groupModel})
-	view := pluginsurface.View{
-		PluginID:  "plume.usage",
-		SlotID:    "usage",
-		SurfaceID: "ext:plume.usage:usage",
-		MountSeq:  3,
-		Call: func(method string, _ json.RawMessage, done func(json.RawMessage, error)) {
-			if method == rpcMethodQuery {
-				done(encodeQueryResponse(t, rep), nil)
-			}
+	rep := makeRichReport(Filter{Range: Range7D, Metric: MetricTokens, GroupBy: GroupModel})
+	host := Host{
+		QueryReport: func(_ Filter, done func(Report, error)) {
+			done(rep, nil)
 		},
 	}
 
-	tester, _, _ := mountUsageTester(t, view, Deps{}, 960, 1600)
+	tester, _, _ := mountUsageTester(t, NewState(), host, 960, 1600)
 	defer tester.Close()
 	tester.Frame()
 	tester.Frame()
@@ -209,7 +191,7 @@ func TestUsageHeatmapHoverFutureSkipAndStackedHiddenSeriesHoverRecalc(t *testing
 		W: 960 - 32,
 		H: 112,
 	}
-	g, okGeom := computeHeatmapGeom(canvasRect, defaultHeatmapWeeks)
+	g, okGeom := computeHeatmapGeom(canvasRect, HeatmapWeeks)
 	if !okGeom {
 		t.Fatal("computeHeatmapGeom 返回无效几何")
 	}
@@ -249,8 +231,7 @@ func TestUsageHeatmapHoverFutureSkipAndStackedHiddenSeriesHoverRecalc(t *testing
 	tester.MoveTo(ui.Point{X: 1, Y: 1})
 	tester.Frame()
 
-	// 4. 悬停堆叠柱状图第 0 桶（12-04：claude-4=1000 + gpt-5=500 + other=100 = 1.6K），
-	// 验证毛玻璃跟随浮窗展示日期、合计、降序系列明细与请求数（取代旧版顶栏单行 stacked-tip）。
+	// 4. 悬停堆叠柱状图第 0 桶（12-04：claude-4=1000 + gpt-5=500 + other=100 = 1.6K）。
 	legRect, okLeg := tester.Find("claude-4")
 	if !okLeg {
 		t.Fatal("未定位到堆叠图例 claude-4")
@@ -264,7 +245,7 @@ func TestUsageHeatmapHoverFutureSkipAndStackedHiddenSeriesHoverRecalc(t *testing
 		}
 	}
 
-	// 5. 本地隐藏 claude-4（1000）后再次悬停 12-04 桶，浮窗合计必须即时降为 600（零 RPC）。
+	// 5. 本地隐藏 claude-4（1000）后再次悬停 12-04 桶，浮窗合计必须即时降为 600。
 	if err := tester.Click("claude-4"); err != nil {
 		t.Fatalf("点击隐藏 claude-4 失败: %v", err)
 	}
@@ -279,7 +260,10 @@ func TestUsageHeatmapHoverFutureSkipAndStackedHiddenSeriesHoverRecalc(t *testing
 }
 
 func TestUsageAllEightCacheMissCausesBilingualMapping(t *testing.T) {
-	causes := []string{"tools", "prompt", "rewrite", "provider", "compaction", "rewind", "model", "unknown"}
+	causes := []session.CacheMissCause{
+		session.MissCauseTools, session.MissCausePrompt, session.MissCauseRewrite, session.MissCauseProvider,
+		session.MissCauseCompaction, session.MissCauseRewind, session.MissCauseModel, session.MissCauseUnknown,
+	}
 	for _, loc := range []string{"zh-Hans", "en"} {
 		lm := locales.In(loc)
 		seen := map[string]bool{}
@@ -297,11 +281,11 @@ func TestUsageAllEightCacheMissCausesBilingualMapping(t *testing.T) {
 }
 
 func TestUsageSmallCostMaxYSingleReadoutCustomDateDebounceAndExportRetry(t *testing.T) {
-	smallCostRep := makeRichReport(filterPayload{Range: range7D, Metric: metricCost, GroupBy: groupModel})
+	smallCostRep := makeRichReport(Filter{Range: Range7D, Metric: MetricCost, GroupBy: GroupModel})
 	smallCostRep.Stacked.Series = []string{"claude-4", "gpt-5"}
 	smallCostRep.Stacked.Totals = map[string]float64{"claude-4": 0.03, "gpt-5": 0.02}
 	smallCostRep.Stacked.Shares = map[string]float64{"claude-4": 0.6, "gpt-5": 0.4}
-	smallCostRep.Stacked.Buckets = []stackedBucket{
+	smallCostRep.Stacked.Buckets = []StackedBucket{
 		{Key: "2026-12-04", Label: "12-04", Values: map[string]float64{"claude-4": 0.03, "gpt-5": 0.02}, Total: 0.05, Requests: 2},
 		{Key: "2026-12-05", Label: "12-05", Values: map[string]float64{"claude-4": 0.01}, Total: 0.01, Requests: 1},
 	}
@@ -312,31 +296,18 @@ func TestUsageSmallCostMaxYSingleReadoutCustomDateDebounceAndExportRetry(t *test
 		pickErr     error
 		exportCalls int
 	)
-	view := pluginsurface.View{
-		PluginID:  "plume.usage",
-		SlotID:    "usage",
-		SurfaceID: "ext:plume.usage:usage",
-		MountSeq:  11,
-		Call: func(method string, args json.RawMessage, done func(json.RawMessage, error)) {
-			switch method {
-			case rpcMethodQuery:
-				queryCalls++
-				var req queryRPCRequest
-				_ = json.Unmarshal(args, &req)
-				rep := smallCostRep
-				rep.Filter = req.Filter
-				rep.Stacked.Metric = req.Filter.Metric
-				done(encodeQueryResponse(t, rep), nil)
-			case rpcMethodExportCSV:
-				exportCalls++
-				raw, _ := json.Marshal(exportCSVRPCResponse{
-					Path: "/authorized/out.csv", Filename: "out.csv", Rows: 2, Size: 64,
-				})
-				done(raw, nil)
-			}
+	host := Host{
+		QueryReport: func(filter Filter, done func(Report, error)) {
+			queryCalls++
+			rep := smallCostRep
+			rep.Filter = filter
+			rep.Stacked.Metric = filter.Metric
+			done(rep, nil)
 		},
-	}
-	deps := Deps{
+		ExportCSV: func(dir string, _ Filter, _ []session.SpendRecord, done func(string, error)) {
+			exportCalls++
+			done(dir+"/out.csv", nil)
+		},
 		PickExportDir: func(done func(string, error)) {
 			pickCalls++
 			if pickErr != nil {
@@ -347,14 +318,13 @@ func TestUsageSmallCostMaxYSingleReadoutCustomDateDebounceAndExportRetry(t *test
 		},
 	}
 
-	tester, _, _ := mountUsageTester(t, view, deps, 960, 1600)
+	tester, _, _ := mountUsageTester(t, NewState(), host, 960, 1600)
 	defer tester.Close()
 	m := locales.In("zh-Hans")
 	tester.Frame()
 	tester.Frame()
 
-	// 1. 切换费用指标（小额 $0.05）：niceMax 规整为干净 $0.06 / $0.04 / $0.02 / $0（绝不被 1.0 压扁），
-	// 悬停时仅通过单一毛玻璃浮窗展示合计与明细（无顶栏重复 stacked-tip）。
+	// 1. 切换费用指标（小额 $0.05）：niceMax 规整为干净 $0.06 / $0.04 / $0.02 / $0（绝不被 1.0 压扁）。
 	if err := tester.Click(m.UsageMetricCost()); err != nil {
 		t.Fatalf("切换费用指标失败: %v", err)
 	}
@@ -392,7 +362,7 @@ func TestUsageSmallCostMaxYSingleReadoutCustomDateDebounceAndExportRetry(t *test
 		t.Fatalf("按 Esc 应关闭供应商下拉菜单，texts=%v", tester.Texts())
 	}
 
-	// 3. 导出失败后点击重试按钮重新触发导出流程（PickExportDir），不误走 usage.query。
+	// 3. 导出失败后点击重试按钮重新触发导出流程（PickExportDir），不误走查询。
 	pickErr = errors.New("picker failed")
 	if err := tester.Click(m.UsageExportCSV()); err != nil {
 		t.Fatalf("点击导出 CSV 失败: %v", err)
@@ -412,7 +382,7 @@ func TestUsageSmallCostMaxYSingleReadoutCustomDateDebounceAndExportRetry(t *test
 			pickCalls, exportCalls, queryCalls, queriesBeforeRetry)
 	}
 
-	// 4. 手输不完整自定义日期不逐键触发 usage.query，防抖后仅本地标非法；补齐合法日期后立即触发重查。
+	// 4. 手输不完整自定义日期不逐键触发重查，防抖后仅本地标非法；补齐合法日期后立即触发重查。
 	if err := tester.Click(m.UsageRangeCustom()); err != nil {
 		t.Fatalf("切到自定义日期失败: %v", err)
 	}
@@ -429,12 +399,12 @@ func TestUsageSmallCostMaxYSingleReadoutCustomDateDebounceAndExportRetry(t *test
 	tester.Type("1960-01-0")
 	tester.Frame()
 	if queryCalls != queriesBeforeType {
-		t.Fatalf("输入不完整日期 1960-01-0 时不得立即触发 usage.query，got=%d want=%d", queryCalls, queriesBeforeType)
+		t.Fatalf("输入不完整日期 1960-01-0 时不得立即触发重查，got=%d want=%d", queryCalls, queriesBeforeType)
 	}
 	tester.Advance(350 * time.Millisecond)
 	tester.Frame()
 	if queryCalls != queriesBeforeType {
-		t.Fatalf("不完整日期防抖到期后也不得扫账本发无效 usage.query，got=%d want=%d", queryCalls, queriesBeforeType)
+		t.Fatalf("不完整日期防抖到期后也不得扫账本发无效重查，got=%d want=%d", queryCalls, queriesBeforeType)
 	}
 	foundRangeErr := false
 	for _, txt := range tester.Texts() {
@@ -449,7 +419,7 @@ func TestUsageSmallCostMaxYSingleReadoutCustomDateDebounceAndExportRetry(t *test
 	tester.Type("1")
 	tester.Frame()
 	if queryCalls != queriesBeforeType+1 {
-		t.Fatalf("补齐完整合法日期 1960-01-01 后应立即触发 1 次 usage.query，got=%d want=%d", queryCalls, queriesBeforeType+1)
+		t.Fatalf("补齐完整合法日期 1960-01-01 后应立即触发 1 次重查，got=%d want=%d", queryCalls, queriesBeforeType+1)
 	}
 	assertCleanReactive(t, tester)
 }

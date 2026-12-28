@@ -233,75 +233,7 @@ type ImageGenResult struct {
 	Protocol string           `json:"protocol,omitempty"`
 }
 
-// UsageScanRequest 描述用量统计扫描的时间窗口、会话过滤与游标分页条件（usage.scan）。
-type UsageScanRequest struct {
-	SinceUnix int64  `json:"sinceUnix,omitempty"`
-	UntilUnix int64  `json:"untilUnix,omitempty"`
-	Since     string `json:"since,omitempty"`
-	Until     string `json:"until,omitempty"`
-	SessionID string `json:"sessionId,omitempty"`
-	Limit     int    `json:"limit,omitempty"`
-	Cursor    string `json:"cursor,omitempty"`
-}
-
-// UsageSpendParts 保存单次模型请求提示词与输出各来源的 token 分摊估算（10 个可空列）。
-type UsageSpendParts struct {
-	System         *float64 `json:"system,omitempty"`
-	Instructions   *float64 `json:"instructions,omitempty"`
-	Skills         *float64 `json:"skills,omitempty"`
-	ToolDefs       *float64 `json:"toolDefs,omitempty"`
-	User           *float64 `json:"user,omitempty"`
-	Injected       *float64 `json:"injected,omitempty"`
-	Assistant      *float64 `json:"assistant,omitempty"`
-	ToolResults    *float64 `json:"toolResults,omitempty"`
-	OutputThinking *float64 `json:"outputThinking,omitempty"`
-	OutputReply    *float64 `json:"outputReply,omitempty"`
-}
-
-// UsageSpendRecord 无损承载 spend 账本表的全部 34 列明细字段（含毫秒时间戳、计价状态与可空指标）。
-type UsageSpendRecord struct {
-	ID               int64            `json:"id"`
-	SessionID        string           `json:"sessionId,omitempty"`
-	CreatedAtMS      int64            `json:"createdAtMs"`
-	Provider         string           `json:"provider,omitempty"`
-	Model            string           `json:"model,omitempty"`
-	InputTokens      int              `json:"inputTokens"`
-	OutputTokens     int              `json:"outputTokens"`
-	CacheReadTokens  int              `json:"cacheReadTokens,omitempty"`
-	CacheWriteTokens int              `json:"cacheWriteTokens,omitempty"`
-	CostUSD          float64          `json:"costUsd,omitempty"`
-	Priced           bool             `json:"priced"`
-	AttemptOutput    int              `json:"attemptOutput,omitempty"`
-	StreamMS         *int64           `json:"streamMs,omitempty"`
-	FirstTokenMS     *int64           `json:"firstTokenMs,omitempty"`
-	DurationMS       *int64           `json:"durationMs,omitempty"`
-	ThinkingMS       *int64           `json:"thinkingMs,omitempty"`
-	Prompt           *int             `json:"prompt,omitempty"`
-	Parts            *UsageSpendParts `json:"parts,omitempty"`
-	Turns            *int             `json:"turns,omitempty"`
-	Tools            *int             `json:"tools,omitempty"`
-	ToolErrors       *int             `json:"toolErrors,omitempty"`
-	ToolMS           *int64           `json:"toolMs,omitempty"`
-	MissTokens       *int             `json:"missTokens,omitempty"`
-	MissCost         *float64         `json:"missCost,omitempty"`
-	MissCause        *string          `json:"missCause,omitempty"`
-}
-
-// UsageScanResult 是宿主返回的花销汇总与游标分页账本明细（usage.scan）。
-type UsageScanResult struct {
-	InputTokens      int64              `json:"inputTokens"`
-	OutputTokens     int64              `json:"outputTokens"`
-	CacheReadTokens  int64              `json:"cacheReadTokens,omitempty"`
-	CacheWriteTokens int64              `json:"cacheWriteTokens,omitempty"`
-	Requests         int64              `json:"requests"`
-	Entries          int64              `json:"entries,omitempty"`
-	TotalCost        float64            `json:"totalCost,omitempty"`
-	Records          []UsageSpendRecord `json:"records,omitempty"`
-	NextCursor       string             `json:"nextCursor,omitempty"`
-	Breakdown        json.RawMessage    `json:"breakdown,omitempty"`
-}
-
-// ModelClient 封装宿主模型补全、生图与花销查询能力（插件不接触明文 API Key）。
+// ModelClient 封装宿主模型补全与生图能力（插件不接触明文 API Key）。
 type ModelClient struct {
 	host      *Host
 	callID    string
@@ -319,13 +251,6 @@ func (c *ModelClient) Complete(ctx context.Context, req ModelCompleteRequest) (M
 func (c *ModelClient) GenerateImage(ctx context.Context, req ImageGenRequest) (ImageGenResult, error) {
 	var out ImageGenResult
 	err := c.host.callCapabilityJSON(ctx, pluginapi.CapModelImage, "generate", c.callID, c.sessionID, req, &out)
-	return out, err
-}
-
-// ScanUsage 查询宿主记录的模型调用花销与 token 统计（usage.scan）。
-func (c *ModelClient) ScanUsage(ctx context.Context, req UsageScanRequest) (UsageScanResult, error) {
-	var out UsageScanResult
-	err := c.host.callCapabilityJSON(ctx, pluginapi.CapUsageScan, "scan", c.callID, c.sessionID, req, &out)
 	return out, err
 }
 

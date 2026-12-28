@@ -1,4 +1,4 @@
-// native_deps.go 构造并导出对话流生图工具卡（V18）与用量设置（V25）原生视图所需的受控 Deps 工厂。
+// native_deps.go 构造并导出对话流生图工具卡（V18）原生视图所需的受控 Deps 工厂。
 package actions
 
 import (
@@ -9,7 +9,6 @@ import (
 
 	deskmedia "plume/internal/app/desktop/media"
 	viewsimage "plume/internal/app/pluginviews/ops/image"
-	viewsusage "plume/internal/app/pluginviews/ops/usage"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
@@ -71,12 +70,5 @@ func (h *Host) ImageCardDeps(v pluginsurface.View) viewsimage.Deps {
 		Annotate: func(mediaRef string, saved func(string)) {
 			h.AnnotateAuthorizedCardMediaImage(v, mediaRef, saved)
 		},
-	}
-}
-
-// UsageDeps 构造 plume.usage 使用统计设置页（V25）所需的导出目录选择回调集合。
-func (h *Host) UsageDeps() viewsusage.Deps {
-	return viewsusage.Deps{
-		PickExportDir: h.PickUsageExportDir,
 	}
 }

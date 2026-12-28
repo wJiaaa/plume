@@ -57,13 +57,6 @@ func (m *plan08MockImageModelOps) Complete(ctx context.Context, req capext.Model
 	return capext.ModelCompleteResponse{}, nil
 }
 
-func (m *plan08MockImageModelOps) ScanUsage(ctx context.Context, req capext.UsageScanRequest) (json.RawMessage, error) {
-	if m.base != nil {
-		return m.base.ScanUsage(ctx, req)
-	}
-	return json.RawMessage(`{}`), nil
-}
-
 func (m *plan08MockImageModelOps) GenerateImage(ctx context.Context, req media.ModelImageRequest) (media.ModelImageResponse, error) {
 	idx := int(m.seq.Add(1))
 	pngBytes := makePlan08SolidPNG(12, 12, color.RGBA{R: uint8(40 * idx), G: 120, B: 210, A: 255})

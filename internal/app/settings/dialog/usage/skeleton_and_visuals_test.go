@@ -3,7 +3,6 @@
 package usage
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -15,7 +14,6 @@ import (
 	"github.com/egoist/mygo/ui/chart"
 
 	"plume/internal/infra/locales"
-	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -75,13 +73,13 @@ func TestUsageSatinPaletteNiceMaxAnd30DayXAxisNoOverlap(t *testing.T) {
 	if got := niceMax(10_910_000, 3); got != 12_000_000 {
 		t.Fatalf("niceMax(10.91M, 3) 期望 12M，got=%v", got)
 	}
-	if got := formatAxisMetricValue(metricTokens, 12_000_000); got != "12M" {
+	if got := formatAxisMetricValue(MetricTokens, 12_000_000); got != "12M" {
 		t.Fatalf("12M 轴刻度不应含冗余尾零，got=%q", got)
 	}
 	if got := niceMax(0.05, 3); got < 0.0599 || got > 0.0601 {
 		t.Fatalf("niceMax(0.05, 3) 期望 0.06，got=%v", got)
 	}
-	if got := formatAxisMetricValue(metricCost, 0.06); got != "$0.06" {
+	if got := formatAxisMetricValue(MetricCost, 0.06); got != "$0.06" {
 		t.Fatalf("小额费用轴刻度期望 $0.06，got=%q", got)
 	}
 
@@ -116,24 +114,15 @@ func TestUsageSatinPaletteNiceMaxAnd30DayXAxisNoOverlap(t *testing.T) {
 
 func TestUsageSkeletonCrossFadeSlowRefreshAndSilentAutoRefresh(t *testing.T) {
 	type pendingCall struct {
-		req  queryRPCRequest
-		done func(json.RawMessage, error)
+		filter Filter
+		done   func(Report, error)
 	}
 	var calls []pendingCall
 	shownSig := ui.NewSignal(true)
-	view := pluginsurface.View{
-		PluginID:  "plume.usage",
-		SlotID:    "usage",
-		SurfaceID: "ext:plume.usage:usage",
-		MountSeq:  21,
-		Shown:     shownSig,
-		Call: func(method string, args json.RawMessage, done func(json.RawMessage, error)) {
-			if method != rpcMethodQuery {
-				return
-			}
-			var req queryRPCRequest
-			_ = json.Unmarshal(args, &req)
-			calls = append(calls, pendingCall{req: req, done: done})
+	host := Host{
+		Shown: shownSig.Get,
+		QueryReport: func(filter Filter, done func(Report, error)) {
+			calls = append(calls, pendingCall{filter: filter, done: done})
 		},
 	}
 
@@ -151,7 +140,7 @@ func TestUsageSkeletonCrossFadeSlowRefreshAndSilentAutoRefresh(t *testing.T) {
 		})
 		theme.Bind(res)
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildSettings(view, Deps{})
+			BuildPage(NewState(), host)
 		})
 	}, 960, 1600)
 	defer tester.Close()
@@ -165,7 +154,7 @@ func TestUsageSkeletonCrossFadeSlowRefreshAndSilentAutoRefresh(t *testing.T) {
 	}
 
 	// 2. 首查返回后进入 180ms 淡出，推进 500ms（含 420ms 环图顺时针展开）后完全撤罩且稳态严格 0fps。
-	calls[0].done(encodeQueryResponse(t, makeRichReport(calls[0].req.Filter)), nil)
+	calls[0].done(makeRichReport(calls[0].filter), nil)
 	tester.Advance(16 * time.Millisecond)
 	if !hasUsageStatusNode(tester) {
 		t.Fatal("常规动效下首帧揭幕应先经过 180ms 骨架交叉淡出，不得瞬切消失")
@@ -193,7 +182,7 @@ func TestUsageSkeletonCrossFadeSlowRefreshAndSilentAutoRefresh(t *testing.T) {
 	if !hasUsageStatusNode(tester) {
 		t.Fatal("超过 600ms 仍未返回的慢查询应温和显示等高骨架屏")
 	}
-	calls[1].done(encodeQueryResponse(t, makeRichReport(calls[1].req.Filter)), nil)
+	calls[1].done(makeRichReport(calls[1].filter), nil)
 	for range 32 {
 		tester.Advance(16 * time.Millisecond)
 	}
@@ -214,7 +203,7 @@ func TestUsageSkeletonCrossFadeSlowRefreshAndSilentAutoRefresh(t *testing.T) {
 	if hasUsageStatusNode(tester) || !tester.HasText(m.UsageStackedTitle()) {
 		t.Fatal("后台静默自动刷新绝不得切回骨架屏打断用户看图")
 	}
-	calls[len(calls)-1].done(nil, errors.New("transient background error"))
+	calls[len(calls)-1].done(Report{}, errors.New("transient background error"))
 	tester.Frame()
 	if tester.HasText("transient background error") {
 		t.Fatal("后台静默自动刷新失败不应弹出打断性错误横幅")
@@ -224,20 +213,14 @@ func TestUsageSkeletonCrossFadeSlowRefreshAndSilentAutoRefresh(t *testing.T) {
 }
 
 func TestUsageInteractiveDonutBidirectionalHoverAndHeatmapPopover(t *testing.T) {
-	rep := makeRichReport(filterPayload{Range: range7D, Metric: metricTokens, GroupBy: groupModel})
-	view := pluginsurface.View{
-		PluginID:  "plume.usage",
-		SlotID:    "usage",
-		SurfaceID: "ext:plume.usage:usage",
-		MountSeq:  22,
-		Call: func(method string, _ json.RawMessage, done func(json.RawMessage, error)) {
-			if method == rpcMethodQuery {
-				done(encodeQueryResponse(t, rep), nil)
-			}
+	rep := makeRichReport(Filter{Range: Range7D, Metric: MetricTokens, GroupBy: GroupModel})
+	host := Host{
+		QueryReport: func(_ Filter, done func(Report, error)) {
+			done(rep, nil)
 		},
 	}
 
-	tester, _, _ := mountUsageTester(t, view, Deps{}, 960, 1600)
+	tester, _, _ := mountUsageTester(t, NewState(), host, 960, 1600)
 	defer tester.Close()
 	m := locales.In("zh-Hans")
 	tester.Frame()
@@ -278,7 +261,7 @@ func TestUsageInteractiveDonutBidirectionalHoverAndHeatmapPopover(t *testing.T) 
 	if !okNote || !okLvl {
 		t.Fatalf("未定位热力图参照节点: note=%v lvl0=%v", okNote, okLvl)
 	}
-	g, okGeom := computeHeatmapGeom(ui.Rect{X: noteRect.X, Y: lvl0Rect.Y - 10 - 112, W: 960 - 32, H: 112}, defaultHeatmapWeeks)
+	g, okGeom := computeHeatmapGeom(ui.Rect{X: noteRect.X, Y: lvl0Rect.Y - 10 - 112, W: 960 - 32, H: 112}, HeatmapWeeks)
 	if !okGeom {
 		t.Fatal("computeHeatmapGeom 失败")
 	}
@@ -305,36 +288,27 @@ func TestUsageInteractiveDonutBidirectionalHoverAndHeatmapPopover(t *testing.T) 
 
 func TestUsageReopenAfterHideSilentlyRefreshesReport(t *testing.T) {
 	type pendingCall struct {
-		req  queryRPCRequest
-		done func(json.RawMessage, error)
+		filter Filter
+		done   func(Report, error)
 	}
 	var calls []pendingCall
 	shownSig := ui.NewSignal(true)
-	view := pluginsurface.View{
-		PluginID:  "plume.usage",
-		SlotID:    "usage",
-		SurfaceID: "ext:plume.usage:usage",
-		MountSeq:  23,
-		Shown:     shownSig,
-		Call: func(method string, args json.RawMessage, done func(json.RawMessage, error)) {
-			if method != rpcMethodQuery {
-				return
-			}
-			var req queryRPCRequest
-			_ = json.Unmarshal(args, &req)
-			calls = append(calls, pendingCall{req: req, done: done})
+	host := Host{
+		Shown: shownSig.Get,
+		QueryReport: func(filter Filter, done func(Report, error)) {
+			calls = append(calls, pendingCall{filter: filter, done: done})
 		},
 	}
 
-	tester, _, _ := mountUsageTester(t, view, Deps{}, 960, 1600)
+	tester, _, _ := mountUsageTester(t, NewState(), host, 960, 1600)
 	defer tester.Close()
 	tester.Frame()
 	if len(calls) != 1 {
 		t.Fatalf("首屏期望触发 1 次查询，got=%d", len(calls))
 	}
-	firstRep := makeRichReport(calls[0].req.Filter)
+	firstRep := makeRichReport(calls[0].filter)
 	firstRep.KPI.TotalTokens = 2800
-	calls[0].done(encodeQueryResponse(t, firstRep), nil)
+	calls[0].done(firstRep, nil)
 	tester.Frame()
 	if !tester.HasText("2.8K") {
 		t.Fatalf("首屏应展示 2.8K，texts=%v", tester.Texts())
@@ -352,9 +326,9 @@ func TestUsageReopenAfterHideSilentlyRefreshesReport(t *testing.T) {
 		t.Fatal("重新切回使用统计页的静默刷新不得闪回骨架屏")
 	}
 
-	updatedRep := makeRichReport(calls[1].req.Filter)
+	updatedRep := makeRichReport(calls[1].filter)
 	updatedRep.KPI.TotalTokens = 9400
-	calls[1].done(encodeQueryResponse(t, updatedRep), nil)
+	calls[1].done(updatedRep, nil)
 	tester.Frame()
 	if !tester.HasText("9.4K") {
 		t.Fatalf("重开静默刷新返回后 KPI 应更新为 9.4K，texts=%v", tester.Texts())

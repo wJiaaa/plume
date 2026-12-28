@@ -17,6 +17,7 @@ import (
 	readingview "plume/internal/app/settings/dialog/reading"
 	searchset "plume/internal/app/settings/dialog/searchindex"
 	streamview "plume/internal/app/settings/dialog/streaming"
+	usageset "plume/internal/app/settings/dialog/usage"
 	"plume/internal/app/settings/models"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/settings/storage"
@@ -82,6 +83,7 @@ type Host struct {
 	commands                *commandsview.State
 	webSearch               *searchset.WebSearchState
 	memory                  *memset.State
+	usage                   *usageset.State
 	pluginsView             *pluginsview.State
 	streaming               *streamview.State
 	motion                  *motionview.State
@@ -144,6 +146,16 @@ func (h *Host) memoryState() *memset.State {
 		h.memory = memset.NewState()
 	}
 	return h.memory
+}
+
+func (h *Host) usageState() *usageset.State {
+	if h == nil {
+		return usageset.NewState()
+	}
+	if h.usage == nil {
+		h.usage = usageset.NewState()
+	}
+	return h.usage
 }
 
 func (h *Host) pluginsState() *pluginsview.State {

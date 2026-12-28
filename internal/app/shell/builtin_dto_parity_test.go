@@ -11,13 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"sort"
 	"strings"
 	"testing"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
-
-	builtinusage "plume/internal/plugin/builtin/ops/usage"
 )
 
 type dtoMirrorPair struct {
@@ -158,42 +155,10 @@ func TestBuiltinDTOParityAST(t *testing.T) {
 
 	// 将镜像对的同义结构体名归并至统一规范名，使嵌套字段（如 Report <-> usageReport）按语义等价比对。
 	structCanon := map[string]string{
-		"Filter":               "UsageFilter",
-		"filterPayload":        "UsageFilter",
-		"KPIStats":             "UsageKPIStats",
-		"kpiStats":             "UsageKPIStats",
-		"StackedBucket":        "UsageStackedBucket",
-		"stackedBucket":        "UsageStackedBucket",
-		"StackedChart":         "UsageStackedChart",
-		"stackedChart":         "UsageStackedChart",
-		"PartSlice":            "UsagePartSlice",
-		"partSlice":            "UsagePartSlice",
-		"TokenBreakdown":       "UsageTokenBreakdown",
-		"tokenBreakdown":       "UsageTokenBreakdown",
-		"TimingBreakdown":      "UsageTimingBreakdown",
-		"timingBreakdown":      "UsageTimingBreakdown",
-		"CacheMissCauseStat":   "UsageCacheMissCauseStat",
-		"cacheMissCauseStat":   "UsageCacheMissCauseStat",
-		"CacheMissSummary":     "UsageCacheMissSummary",
-		"cacheMissSummary":     "UsageCacheMissSummary",
-		"HeatmapCell":          "UsageHeatmapCell",
-		"heatmapCell":          "UsageHeatmapCell",
-		"HeatmapMonthLabel":    "UsageHeatmapMonthLabel",
-		"heatmapMonthLabel":    "UsageHeatmapMonthLabel",
-		"Heatmap":              "UsageHeatmap",
-		"heatmapData":          "UsageHeatmap",
-		"Report":               "UsageReport",
-		"usageReport":          "UsageReport",
-		"browserBookmark":      "BrowserBookmark",
-		"queryRPCRequest":      "UsageQueryRPCRequest",
-		"queryRPCResponse":     "UsageQueryRPCResponse",
-		"exportCSVRPCRequest":  "UsageExportCSVRPCRequest",
-		"exportCSVRPCResponse": "UsageExportCSVRPCResponse",
+		"browserBookmark": "BrowserBookmark",
 	}
 
 	const (
-		usageBuiltin   = "internal/plugin/builtin/ops/usage"
-		usageView      = "internal/app/pluginviews/ops/usage"
 		browserBuiltin = "internal/plugin/builtin/web/browser"
 		browserView    = "internal/app/pluginviews/web/browser"
 	)
@@ -205,25 +170,6 @@ func TestBuiltinDTOParityAST(t *testing.T) {
 	}
 
 	pairs := []dtoMirrorPair{
-		// plume.usage 全量查询与导出镜像 DTO
-		exactPair("usage/Filter", usageBuiltin, "Filter", usageView, "filterPayload"),
-		exactPair("usage/KPIStats", usageBuiltin, "KPIStats", usageView, "kpiStats"),
-		exactPair("usage/StackedBucket", usageBuiltin, "StackedBucket", usageView, "stackedBucket"),
-		exactPair("usage/StackedChart", usageBuiltin, "StackedChart", usageView, "stackedChart"),
-		exactPair("usage/PartSlice", usageBuiltin, "PartSlice", usageView, "partSlice"),
-		exactPair("usage/TokenBreakdown", usageBuiltin, "TokenBreakdown", usageView, "tokenBreakdown"),
-		exactPair("usage/TimingBreakdown", usageBuiltin, "TimingBreakdown", usageView, "timingBreakdown"),
-		exactPair("usage/CacheMissCauseStat", usageBuiltin, "CacheMissCauseStat", usageView, "cacheMissCauseStat"),
-		exactPair("usage/CacheMissSummary", usageBuiltin, "CacheMissSummary", usageView, "cacheMissSummary"),
-		exactPair("usage/HeatmapCell", usageBuiltin, "HeatmapCell", usageView, "heatmapCell"),
-		exactPair("usage/HeatmapMonthLabel", usageBuiltin, "HeatmapMonthLabel", usageView, "heatmapMonthLabel"),
-		exactPair("usage/Heatmap", usageBuiltin, "Heatmap", usageView, "heatmapData"),
-		exactPair("usage/Report", usageBuiltin, "Report", usageView, "usageReport"),
-		subsetPair("usage/queryRPCRequest", usageBuiltin, "queryRPCRequest", usageView, "queryRPCRequest"),
-		exactPair("usage/queryRPCResponse", usageBuiltin, "queryRPCResponse", usageView, "queryRPCResponse"),
-		subsetPair("usage/exportCSVRPCRequest", usageBuiltin, "exportCSVRPCRequest", usageView, "exportCSVRPCRequest"),
-		exactPair("usage/exportCSVRPCResponse", usageBuiltin, "exportCSVRPCResponse", usageView, "exportCSVRPCResponse"),
-
 		// plume.browser 私有书签与链接打开响应镜像 DTO
 		exactPair("browser/bookmark", browserBuiltin, "browserBookmark", browserView, "browserBookmark"),
 		subsetPair("browser/linkOpenResult", browserBuiltin, "linkOpenRPCResult", browserView, "settingsLinkOpenResult"),
@@ -281,73 +227,7 @@ func TestBuiltinDTOParityAST(t *testing.T) {
 }
 
 func TestBuiltinDTOParityJSONRoundTrip(t *testing.T) {
-	root := repoRootForDTOParity(t)
-
-	// 1. 验证 builtin/ops/usage.Report 真实 JSON 序列化键集合与 pluginviews/ops/usage.usageReport AST 定义完全对齐。
-	sampleReport := builtinusage.Report{
-		Filter: builtinusage.Filter{
-			Range:       builtinusage.Range7D,
-			CustomStart: "2026-12-01",
-			CustomEnd:   "2026-12-07",
-			Provider:    "openai",
-			Query:       "gpt",
-			Metric:      builtinusage.MetricTokens,
-			GroupBy:     builtinusage.GroupModel,
-		},
-		RangeStartMs:  1700000000000,
-		RangeEndMs:    1700604800000,
-		RangeValid:    true,
-		Providers:     []string{"openai"},
-		FilteredCount: 3,
-		KPI: builtinusage.KPIStats{
-			TotalTokens: 1200, InputTokens: 800, OutputTokens: 300, CacheWriteTokens: 100, CacheReadTokens: 400,
-			RequestCount: 3, AvgTokensPerReq: 400, AvgCostPerReq: 0.02, TotalCost: 0.06,
-			HasUnpriced: false, UnpricedCount: 0, CacheHitRate: 0.3, CacheHitValid: true,
-			OutputSpeedTPS: 45.5, AvgFirstTokenMS: 320, SpeedSamples: 3, FirstTokenCount: 3,
-		},
-		Stacked: builtinusage.StackedChart{
-			Hourly: false, Metric: builtinusage.MetricTokens, GroupBy: builtinusage.GroupModel,
-			Series: []string{"gpt-5"}, Totals: map[string]float64{"gpt-5": 1200}, Shares: map[string]float64{"gpt-5": 1},
-			Buckets: []builtinusage.StackedBucket{{
-				Key: "2026-12-01", Label: "12-01", StartMs: 1700000000000, EndMs: 1700086400000,
-				Values: map[string]float64{"gpt-5": 1200}, Total: 1200, Requests: 3, Tokens: 1200, Cost: 0.06, SpeedTPS: 45.5,
-			}},
-		},
-		TokenParts: builtinusage.TokenBreakdown{
-			Slices: []builtinusage.PartSlice{{Key: "user", Value: 800, Share: 0.8}},
-		},
-		Timing: builtinusage.TimingBreakdown{
-			Slices: []builtinusage.PartSlice{{Key: "reply", Value: 1000, Share: 1}},
-		},
-		CacheMiss: builtinusage.CacheMissSummary{
-			Threshold: 1024,
-			ByCause:   []builtinusage.CacheMissCauseStat{{Cause: builtinusage.MissCausePrompt, Count: 1, MissTokens: 2048}},
-		},
-		Heatmap: builtinusage.Heatmap{
-			Weeks:       53,
-			Cells:       []builtinusage.HeatmapCell{{Date: "2026-12-01", Week: 0, Weekday: 1, Tokens: 1200, Level: 2}},
-			MonthLabels: []builtinusage.HeatmapMonthLabel{{Week: 0, Month: 12}},
-			MaxTokens:   1200,
-			ActiveDays:  1,
-		},
-	}
-
-	raw, err := json.Marshal(sampleReport)
-	if err != nil {
-		t.Fatalf("marshal builtin usage.Report: %v", err)
-	}
-	var topObj map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &topObj); err != nil {
-		t.Fatalf("unmarshal usage.Report top keys: %v", err)
-	}
-	viewPkg := parsePackageDTOs(t, filepath.Join(root, "internal/app/pluginviews/ops/usage"), nil)
-	wantReportKeys := sortedKeys(viewPkg.structs["usageReport"])
-	gotReportKeys := sortedRawKeys(topObj)
-	if !reflect.DeepEqual(wantReportKeys, gotReportKeys) {
-		t.Fatalf("usage.Report marshaled JSON keys drift:\nwant(view): %v\ngot(builtin): %v", wantReportKeys, gotReportKeys)
-	}
-
-	// 2. 验证共享 pkg/pluginapi Browser / SSH 核心视图快照的严格 JSON 往返与 Validate 护栏。
+	// 验证共享 pkg/pluginapi Browser 核心视图快照的严格 JSON 往返与 Validate 护栏。
 	browserResp := pluginapi.WebSurfaceStateResponse{
 		Mode: "browser",
 		Tabs: []pluginapi.BrowserTabView{{
@@ -379,22 +259,4 @@ func assertStrictPluginAPIRoundTrip[T interface{ Validate() error }](t *testing.
 	if !reflect.DeepEqual(in, out) {
 		t.Fatalf("%s round-trip mismatch:\nin=%+v\nout=%+v", label, in, out)
 	}
-}
-
-func sortedKeys(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func sortedRawKeys(m map[string]json.RawMessage) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }

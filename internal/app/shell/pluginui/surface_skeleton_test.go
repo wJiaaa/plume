@@ -44,7 +44,7 @@ func TestSlotScrollToContainerAndSettingsCanvasBackground(t *testing.T) {
 	for _, tc := range cases {
 		before := len(*created)
 		_, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
-			PluginID: "plume.usage", SurfaceID: tc.sid, Slot: tc.slot, Entry: "ui/index.html",
+			PluginID: "com.demo.settings", SurfaceID: tc.sid, Slot: tc.slot, Entry: "ui/index.html",
 		})
 		if err != nil {
 			t.Fatalf("mount %s (%s) failed: %v", tc.sid, tc.slot, err)
@@ -65,24 +65,24 @@ func TestSlotScrollToContainerAndSettingsCanvasBackground(t *testing.T) {
 func TestSurfaceReadyBridgeLifecycleAndGenerationFence(t *testing.T) {
 	mgr, _, _ := newTestHarness(t)
 	inst, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
-		PluginID: "plume.usage", SurfaceID: "ext:plume.usage:usage",
+		PluginID: "com.demo.settings", SurfaceID: "ext:com.demo.settings:prefs",
 		Slot: uischema.SlotSettings, Entry: "ui/index.html",
 	})
 	if err != nil {
-		t.Fatalf("mount usage surface: %v", err)
+		t.Fatalf("mount settings surface: %v", err)
 	}
-	if mgr.IsSurfaceReady("ext:plume.usage:usage") {
+	if mgr.IsSurfaceReady("ext:com.demo.settings:prefs") {
 		t.Fatal("新挂载表面未上报 surface.ready 前必须保持未就绪，以便显示原生统一骨架屏")
 	}
 
 	// 错误的 mountSeq 围栏不得误标新实例为就绪。
-	mgr.markSurfaceReadyForSeq("ext:plume.usage:usage", inst.mountSeq+99)
-	if mgr.IsSurfaceReady("ext:plume.usage:usage") {
+	mgr.markSurfaceReadyForSeq("ext:com.demo.settings:prefs", inst.mountSeq+99)
+	if mgr.IsSurfaceReady("ext:com.demo.settings:prefs") {
 		t.Fatal("不匹配的 mountSeq 不应将当前实例标记为就绪")
 	}
 
 	verBefore := mgr.UIVersion()
-	res, err := mgr.HandleBridgeCall(context.Background(), "plume.usage", "ext:plume.usage:usage", inst.Page(), BridgeRequest{
+	res, err := mgr.HandleBridgeCall(context.Background(), "com.demo.settings", "ext:com.demo.settings:prefs", inst.Page(), BridgeRequest{
 		Kind: "surface.ready",
 	})
 	if err != nil {
@@ -91,7 +91,7 @@ func TestSurfaceReadyBridgeLifecycleAndGenerationFence(t *testing.T) {
 	if !strings.Contains(string(res), `"ok":true`) {
 		t.Fatalf("unexpected surface.ready response: %s", string(res))
 	}
-	if !mgr.IsSurfaceReady("ext:plume.usage:usage") {
+	if !mgr.IsSurfaceReady("ext:com.demo.settings:prefs") {
 		t.Fatal("上报 surface.ready 后 IsSurfaceReady 必须立即为 true")
 	}
 	if mgr.UIVersion() <= verBefore {
@@ -100,23 +100,23 @@ func TestSurfaceReadyBridgeLifecycleAndGenerationFence(t *testing.T) {
 
 	// 幂等重复上报不得产生无谓 UIVersion 抖动。
 	verAfter := mgr.UIVersion()
-	mgr.MarkSurfaceReady("ext:plume.usage:usage")
+	mgr.MarkSurfaceReady("ext:com.demo.settings:prefs")
 	if mgr.UIVersion() != verAfter {
 		t.Fatal("重复 MarkSurfaceReady 应幂等不抖动 UIVersion")
 	}
 
 	// 卸载并重建同名表面后，新实例应回到未就绪状态。
-	mgr.UnmountSurface("ext:plume.usage:usage", "reopen")
-	if mgr.IsSurfaceReady("ext:plume.usage:usage") {
+	mgr.UnmountSurface("ext:com.demo.settings:prefs", "reopen")
+	if mgr.IsSurfaceReady("ext:com.demo.settings:prefs") {
 		t.Fatal("卸载后 IsSurfaceReady 应为 false")
 	}
 	if _, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
-		PluginID: "plume.usage", SurfaceID: "ext:plume.usage:usage",
+		PluginID: "com.demo.settings", SurfaceID: "ext:com.demo.settings:prefs",
 		Slot: uischema.SlotSettings, Entry: "ui/index.html",
 	}); err != nil {
-		t.Fatalf("remount usage surface: %v", err)
+		t.Fatalf("remount settings surface: %v", err)
 	}
-	if mgr.IsSurfaceReady("ext:plume.usage:usage") {
+	if mgr.IsSurfaceReady("ext:com.demo.settings:prefs") {
 		t.Fatal("重建后的新实例应重新等待首帧 surface.ready")
 	}
 }
@@ -128,8 +128,8 @@ func TestRenderSurfaceLoadingSkeletonHeadlessPurity(t *testing.T) {
 		pluginID string
 		slot     uischema.SlotKind
 	}{
-		{"usage-light", false, "plume.usage", uischema.SlotSettings},
-		{"usage-dark", true, "plume.usage", uischema.SlotSettings},
+		{"settings-light", false, "com.demo.settings", uischema.SlotSettings},
+		{"settings-dark", true, "com.demo.settings", uischema.SlotSettings},
 		{"generic-light", false, "com.demo.ext", uischema.SlotPanel},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -174,11 +174,11 @@ func TestRenderSurfaceLoadingOverlayCrossFadeAndReducedInstantDismiss(t *testing
 		t.Run(name, func(t *testing.T) {
 			mgr, _, _ := newTestHarness(t)
 			desc := SurfaceDescriptor{
-				PluginID: "plume.usage", SurfaceID: "ext:plume.usage:usage",
+				PluginID: "com.demo.settings", SurfaceID: "ext:com.demo.settings:prefs",
 				Slot: uischema.SlotSettings, Entry: "ui/index.html",
 			}
 			if _, err := mgr.EnsureMounted(nil, desc); err != nil {
-				t.Fatalf("mount usage surface: %v", err)
+				t.Fatalf("mount settings surface: %v", err)
 			}
 			pal := theme.Compute(false, s.Color{}, 0.5)
 			pal.Reduced = reduced

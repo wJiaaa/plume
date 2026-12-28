@@ -21,6 +21,7 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	panelframe "plume/internal/app/panel/frame"
 	setdialog "plume/internal/app/settings/dialog"
+	setusage "plume/internal/app/settings/dialog/usage"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/pluginops/actions"
 	"plume/internal/app/shell/pluginops/capabilities"
@@ -148,7 +149,33 @@ func (a *app) wirePluginOpsHosts() {
 			a.web.HandlePublishedBrowserSurface(pid, instGen, body, nativeMatched)
 		},
 		HasWorktreeCoordinator: func() bool { return a.worktreeCoord != nil },
+		NativeBuiltins:         a.nativeBuiltinSpecs(),
 	})
+}
+
+// nativeBuiltinSpecs 登记直连本体、不走外部插件协议但接入「设置 › 插件 › 内置」统一展示与热启停的原生模块。
+func (a *app) nativeBuiltinSpecs() []actions.NativeBuiltinSpec {
+	return []actions.NativeBuiltinSpec{
+		{
+			ID:          setusage.PluginID,
+			Name:        func(m locales.Messages) string { return m.UsagePluginName() },
+			Description: func(m locales.Messages) string { return m.UsagePluginDesc() },
+			Version:     setusage.DefaultVersion,
+			Category:    stateplugins.CategoryWorkspace,
+			Icon:        icons.BarChart3,
+			CanDisable:  true,
+			HasSettings: true,
+			IsEnabled: func() bool {
+				return a.Prefs.PluginEnabled(setusage.PluginID, true)
+			},
+			SetEnabled: func(enabled bool) error {
+				a.Prefs.SetPluginEnabled(setusage.PluginID, enabled)
+				a.SavePreferences()
+				a.PluginsSignals().BumpCatalog()
+				return nil
+			},
+		},
+	}
 }
 
 func (a *app) wireWebHost() {
@@ -370,10 +397,12 @@ func (a *app) panelFramePluginSlots() panelframe.PluginSlotsHost {
 
 func (a *app) settingsDialogPluginSlots() *setdialog.PluginSlotsHost {
 	return &setdialog.PluginSlotsHost{
-		Catalog:                a.actions.PluginCatalog,
-		SetEnabled:             a.actions.SetPluginEnabled,
-		IsEnabled:              a.actions.IsPluginEnabled,
-		HasSettings:            func(pluginID string) bool { return a.extUI != nil && a.extUI.HasPluginSettings(pluginID) },
+		Catalog:    a.actions.PluginCatalog,
+		SetEnabled: a.actions.SetPluginEnabled,
+		IsEnabled:  a.actions.IsPluginEnabled,
+		HasSettings: func(pluginID string) bool {
+			return a.actions.HasNativeBuiltinSettings(pluginID) || (a.extUI != nil && a.extUI.HasPluginSettings(pluginID))
+		},
 		IsHTMLSettings:         func(pluginID string) bool { return a.extUI != nil && a.extUI.HasHTMLSettingsSlot(pluginID) },
 		HasChildOverlay:        func(pluginID string) bool { return a.extUI.HasSettingsChildOverlay(pluginID) },
 		HasModalOverlay:        func(pluginID string) bool { return a.extUI.HasSettingsModalOpen(pluginID) },

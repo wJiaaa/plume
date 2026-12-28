@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wJiaaa/plume/pkg/pluginsdk"
+	"plume/internal/core/session"
 )
 
 func safeCost(v float64) float64 {
@@ -17,8 +17,8 @@ func safeCost(v float64) float64 {
 	return v
 }
 
-// ResolveRange 根据 Filter 解析闭区间 [fromMs, toMs]（0 表示不限）与是否按小时分桶。
-func ResolveRange(f Filter) (fromMs, toMs int64, hourly bool, ok bool) {
+// resolveRange 根据 Filter 解析闭区间 [fromMs, toMs]（0 表示不限）与是否按小时分桶。
+func resolveRange(f Filter) (fromMs, toMs int64, hourly bool, ok bool) {
 	loc := f.Location
 	if loc == nil {
 		loc = time.Local
@@ -54,7 +54,7 @@ func ResolveRange(f Filter) (fromMs, toMs int64, hourly bool, ok bool) {
 }
 
 // Aggregate 消费全量 spend 账本与会话摘要，输出受筛选后的全部统计面板与 53 周热力图。
-func Aggregate(records []pluginsdk.UsageSpendRecord, sessions []pluginsdk.SessionSummary, f Filter) Report {
+func Aggregate(records []session.SpendRecord, sessions []session.Summary, f Filter) Report {
 	loc := f.Location
 	if loc == nil {
 		loc = time.Local
@@ -76,7 +76,7 @@ func Aggregate(records []pluginsdk.UsageSpendRecord, sessions []pluginsdk.Sessio
 	}
 
 	providers := collectProviders(records)
-	fromMs, toMs, hourly, valid := ResolveRange(f)
+	fromMs, toMs, hourly, valid := resolveRange(f)
 	rep := Report{
 		Filter:       f,
 		RangeStartMs: fromMs,
@@ -86,8 +86,8 @@ func Aggregate(records []pluginsdk.UsageSpendRecord, sessions []pluginsdk.Sessio
 	}
 
 	// 热力图不受时间区间限制，但受供应商与搜索条件筛选。
-	heatRows := make([]pluginsdk.UsageSpendRecord, 0, len(records))
-	filtered := make([]pluginsdk.UsageSpendRecord, 0, len(records))
+	heatRows := make([]session.SpendRecord, 0, len(records))
+	filtered := make([]session.SpendRecord, 0, len(records))
 	for _, r := range records {
 		if !matchProviderAndQuery(r, f.Provider, f.Query) {
 			continue
@@ -96,10 +96,10 @@ func Aggregate(records []pluginsdk.UsageSpendRecord, sessions []pluginsdk.Sessio
 		if !valid {
 			continue
 		}
-		if fromMs > 0 && r.CreatedAtMS < fromMs {
+		if fromMs > 0 && r.Timestamp < fromMs {
 			continue
 		}
-		if toMs > 0 && r.CreatedAtMS > toMs {
+		if toMs > 0 && r.Timestamp > toMs {
 			continue
 		}
 		filtered = append(filtered, r)
@@ -116,12 +116,12 @@ func Aggregate(records []pluginsdk.UsageSpendRecord, sessions []pluginsdk.Sessio
 	return rep
 }
 
-// EffectiveTokens 返回单条账本记录的有效计费 Token（input + output + cacheWrite，不含 cacheRead）。
-func EffectiveTokens(r pluginsdk.UsageSpendRecord) int64 {
-	return int64(max(0, r.InputTokens) + max(0, r.OutputTokens) + max(0, r.CacheWriteTokens))
+// effectiveTokens 返回单条账本记录的有效计费 Token（input + output + cacheWrite，不含 cacheRead）。
+func effectiveTokens(r session.SpendRecord) int64 {
+	return int64(max(0, r.Input) + max(0, r.Output) + max(0, r.CacheWrite))
 }
 
-func collectProviders(records []pluginsdk.UsageSpendRecord) []string {
+func collectProviders(records []session.SpendRecord) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, r := range records {
@@ -135,7 +135,7 @@ func collectProviders(records []pluginsdk.UsageSpendRecord) []string {
 	return out
 }
 
-func matchProviderAndQuery(r pluginsdk.UsageSpendRecord, provider, query string) bool {
+func matchProviderAndQuery(r session.SpendRecord, provider, query string) bool {
 	if p := strings.TrimSpace(provider); p != "" && !strings.EqualFold(strings.TrimSpace(r.Provider), p) {
 		return false
 	}
@@ -147,22 +147,22 @@ func matchProviderAndQuery(r pluginsdk.UsageSpendRecord, provider, query string)
 		strings.Contains(strings.ToLower(r.Provider), q)
 }
 
-func computeKPI(rows []pluginsdk.UsageSpendRecord) KPIStats {
+func computeKPI(rows []session.SpendRecord) KPIStats {
 	var k KPIStats
 	var speedOut, speedMS, ttftSum int64
 
 	for _, r := range rows {
-		inT := int64(max(0, r.InputTokens))
-		outT := int64(max(0, r.OutputTokens))
-		cwT := int64(max(0, r.CacheWriteTokens))
-		crT := int64(max(0, r.CacheReadTokens))
+		inT := int64(max(0, r.Input))
+		outT := int64(max(0, r.Output))
+		cwT := int64(max(0, r.CacheWrite))
+		crT := int64(max(0, r.CacheRead))
 		k.InputTokens += inT
 		k.OutputTokens += outT
 		k.CacheWriteTokens += cwT
 		k.CacheReadTokens += crT
 		k.TotalTokens += inT + outT + cwT
 		k.RequestCount++
-		k.TotalCost += safeCost(r.CostUSD)
+		k.TotalCost += safeCost(r.Cost)
 		if !r.Priced {
 			k.HasUnpriced = true
 			k.UnpricedCount++

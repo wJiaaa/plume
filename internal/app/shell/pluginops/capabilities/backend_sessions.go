@@ -1,4 +1,4 @@
-// backend_sessions.go 实现 Backend 的会话查询/等待/报告、用量账本扫描、文件变更追踪、
+// backend_sessions.go 实现 Backend 的会话查询/等待/报告、文件变更追踪、
 // 同伴运行态查询，以及纯后端模式下对需桌面 UI 操作的显式不可用返回。
 package capabilities
 
@@ -199,27 +199,6 @@ func (*Backend) Complete(context.Context, capext.ModelCompleteRequest) (capext.M
 // GenerateImage 在独立纯后端模式下不持有桌面生图模型端点，返回 ErrNoImageModelConfigured。
 func (*Backend) GenerateImage(context.Context, media.ModelImageRequest) (media.ModelImageResponse, error) {
 	return media.ModelImageResponse{}, ErrNoImageModelConfigured
-}
-
-func parseUsageMs(raw string, unixSec int64) int64 {
-	if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
-		return t.UnixMilli()
-	}
-	return max(int64(0), unixSec) * 1000
-}
-
-// ScanUsage 从会话库 spend 账本按时间窗与分页游标扫描用量明细并返回脱敏统计响应。
-func (b *Backend) ScanUsage(ctx context.Context, req capext.UsageScanRequest) (json.RawMessage, error) {
-	if b == nil || b.store == nil {
-		return nil, errors.New("session store unavailable")
-	}
-	sinceMs := parseUsageMs(req.SinceRFC, req.SinceUnix)
-	untilMs := parseUsageMs(req.UntilRFC, req.UntilUnix)
-	recs, err := b.store.QuerySpend(ctx, sinceMs, untilMs)
-	if err != nil {
-		return nil, err
-	}
-	return capext.BuildUsageScanResponse(recs, req)
 }
 
 func (b *Backend) collectChanges(ctx context.Context, sid string) (session.Summary, filechanges.Summary, error) {

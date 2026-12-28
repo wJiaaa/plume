@@ -113,7 +113,6 @@ func buildHeatmapCard(st *usageViewState) {
 			buildHeatmapBody(st, st.report.Heatmap, &canvasEl)
 		})
 
-		// 紧贴毛玻璃单日提示浮窗：以热力图网格上沿为安全天花板，前几行悬停时自动向下弹出绝不遮挡标题与月份轴。
 		ui.DynamicOn(st.hoveredHeatSig.Get, func(idx int) {
 			hm := st.report.Heatmap
 			if idx < 0 || idx >= len(hm.Cells) || hm.Cells[idx].InFuture {
@@ -126,7 +125,7 @@ func buildHeatmapCard(st *usageViewState) {
 
 func buildHeatmapPopover(
 	r ui.Reader[theme.Palette],
-	hm heatmapData,
+	hm Heatmap,
 	idx int,
 	cardEl, canvasEl ui.Element,
 ) {
@@ -134,7 +133,7 @@ func buildHeatmapPopover(
 	cell := hm.Cells[idx]
 	weeks := hm.Weeks
 	if weeks <= 0 {
-		weeks = defaultHeatmapWeeks
+		weeks = HeatmapWeeks
 	}
 	cw, ch := float32(928), float32(210)
 	canvasOffX, canvasOffY := float32(16), float32(58)
@@ -162,12 +161,9 @@ func buildHeatmapPopover(
 	anchorY := g.originY + float32(cell.Weekday)*g.step
 	gridTopY := g.originY
 
-	left := anchorX - popEstW*0.5
-	left = max(pad, min(left, max(pad, cw-popEstW-pad)))
-
+	left := max(pad, min(anchorX-popEstW*0.5, max(pad, cw-popEstW-pad)))
 	aboveTop := anchorY - popEstH - 10
-	belowTop := anchorY + g.cellSize + 10
-	top := belowTop
+	top := anchorY + g.cellSize + 10
 	if aboveTop >= gridTopY {
 		top = aboveTop
 	}
@@ -199,51 +195,23 @@ func buildHeatmapPopover(
 	})
 }
 
-func buildHeatmapBody(st *usageViewState, hm heatmapData, canvasRef *ui.Element) {
+func buildHeatmapBody(st *usageViewState, hm Heatmap, canvasRef *ui.Element) {
 	c := ui.Current()
 	r := theme.Reader()
-	controlCursor := theme.ControlCursor()
 	weeks := hm.Weeks
 	if weeks <= 0 {
-		weeks = defaultHeatmapWeeks
+		weeks = HeatmapWeeks
 	}
 
 	canvas := ui.Box().Key("usage-heatmap-canvas").Style(
-		s.Width(s.Fill), s.Height(112), s.Cursor(controlCursor),
+		s.Width(s.Fill), s.Height(112), s.Cursor(theme.ControlCursor()),
 	)
 	if canvasRef != nil {
 		*canvasRef = canvas
 	}
-	canvas.OnPointerMove(func(px, py float32) {
-		b := canvas.Bounds()
-		if b.W <= 0 || b.H <= 0 {
-			return
-		}
-		idx := hitTestHeatmapCell(px, py, b, weeks, len(hm.Cells))
-		if idx >= 0 && hm.Cells[idx].InFuture {
-			idx = -1
-		}
-		if idx != st.hoveredHeatSig.Peek() {
-			st.hoveredHeatSig.Set(idx)
-		}
-	})
-	canvas.OnHover(func(in bool) {
-		if !in && st.hoveredHeatSig.Peek() != -1 {
-			st.hoveredHeatSig.Set(-1)
-		}
-	})
-
-	firstHoverWatch := true
-	ui.Watch(st.hoveredHeatSig.Get, func(_, _ int) {
-		if firstHoverWatch {
-			firstHoverWatch = false
-			return
-		}
-		canvas.Repaint()
-	})
+	bindHeatmapCanvasEvents(st, canvas, hm, weeks)
 	theme.RepaintOn(canvas, r)
 
-	// 按当前语言惰性塑形月份刻度（"1月"…"12月" / "Jan"…"Dec"），语言热切时原位重绘零重建。
 	var cachedLocale string
 	var monthLayouts []shapedMonthLabel
 	if c != nil {
@@ -276,96 +244,161 @@ func buildHeatmapBody(st *usageViewState, hm heatmapData, canvasRef *ui.Element)
 			return
 		}
 		cur := r.Peek()
-		lvlCols := heatmapLevelColors(cur)
-		monthInk := cur.InkFaint
-		hoverRing := cur.Ink
-
-		if c != nil {
-			curLoc := ui.Untrack(c.Locale)
-			if curLoc != cachedLocale || (len(hm.MonthLabels) > 0 && len(monthLayouts) == 0) {
-				cachedLocale = curLoc
-				lm := peekMsgs(c)
-				labelStyle := s.FontSize(theme.FontMicro)
-				monthLayouts = make([]shapedMonthLabel, 0, len(hm.MonthLabels))
-				for _, ml := range hm.MonthLabels {
-					layout := pt.ShapeText(formatMonthLabel(lm, ml.Month), labelStyle, 0)
-					monthLayouts = append(monthLayouts, shapedMonthLabel{
-						week: ml.Week,
-						draw: func(p *ui.Painter, x, y float32, col s.Color) {
-							p.Text(layout, x, y, col)
-						},
-					})
-				}
-			}
-		}
-		for _, ml := range monthLayouts {
-			mx := g.originX + float32(ml.week)*g.step
-			ml.draw(pt, mx, rect.Y+1, monthInk)
-		}
-
-		u := readProg()
-		hoveredIdx := st.hoveredHeatSig.Peek()
-		var hoveredCell *heatmapCell
-		var hoveredCol s.Color
-		var hoveredFiltered bool
-
-		for idx := range hm.Cells {
-			cell := hm.Cells[idx]
-			if cell.InFuture {
-				continue
-			}
-			rawLvl := max(0, min(4, cell.Level))
-			filteredOut := hiddenLevels[rawLvl]
-			effLvl := rawLvl
-			if filteredOut {
-				effLvl = 0
-			}
-			col := lvlCols[effLvl]
-			if filteredOut {
-				col = col.Alpha(float32(col.A) / 255.0 * 0.25)
-			}
-			if u < 1 && totalDur > 0 {
-				delay := min(heatmapMaxWeekStagger, time.Duration(float64(cell.Week)/float64(max(1, weeks))*float64(heatmapMaxWeekStagger)))
-				elapsed := time.Duration(float64(u) * float64(totalDur))
-				localU := float32(0)
-				if elapsed > delay {
-					localU = min(float32(1), float32((elapsed-delay).Seconds()/heatmapCellFadeDuration.Seconds()))
-				}
-				fade := usageEaseOut(localU)
-				if fade <= 0.01 {
-					continue
-				}
-				col = col.Alpha(float32(col.A) / 255.0 * fade)
-			}
-			if idx == hoveredIdx {
-				cCopy := cell
-				hoveredCell = &cCopy
-				hoveredCol = col
-				hoveredFiltered = filteredOut
-				continue
-			}
-			cx := g.originX + float32(cell.Week)*g.step
-			cy := g.originY + float32(cell.Weekday)*g.step
-			pt.Fill(ui.Rect{X: cx, Y: cy, W: g.cellSize, H: g.cellSize}, col, heatmapCellRadius)
-		}
-
-		// 悬停格最后绘制并按中心 1.24 倍微缩放（减弱动效下不缩放）+ 1.25px 细描边，确保永远压在邻格上方。
-		if hoveredCell != nil {
-			_ = hoveredFiltered
-			cx := g.originX + float32(hoveredCell.Week)*g.step
-			cy := g.originY + float32(hoveredCell.Weekday)*g.step
-			sz := g.cellSize
-			if !cur.Reduced {
-				sz = g.cellSize * heatmapHoverScale
-			}
-			off := (sz - g.cellSize) * 0.5
-			cr := ui.Rect{X: cx - off, Y: cy - off, W: sz, H: sz}
-			pt.Fill(cr, hoveredCol, heatmapCellRadius)
-			pt.Border(cr, hoverRing, 1.25, heatmapCellRadius)
-		}
+		drawHeatmapMonthLabels(pt, rect, g, c, hm.MonthLabels, cur.InkFaint, &cachedLocale, &monthLayouts)
+		drawHeatmapCells(pt, g, cur, hm.Cells, weeks, hiddenLevels, st.hoveredHeatSig.Peek(), readProg(), totalDur)
 	})
 
-	// 热度层级图例（L0–L4，点击本地显隐高亮，零后端 RPC）
+	buildHeatmapLegend(st, r)
+}
+
+func bindHeatmapCanvasEvents(st *usageViewState, canvas ui.Element, hm Heatmap, weeks int) {
+	canvas.OnPointerMove(func(px, py float32) {
+		b := canvas.Bounds()
+		if b.W <= 0 || b.H <= 0 {
+			return
+		}
+		idx := hitTestHeatmapCell(px, py, b, weeks, len(hm.Cells))
+		if idx >= 0 && hm.Cells[idx].InFuture {
+			idx = -1
+		}
+		if idx != st.hoveredHeatSig.Peek() {
+			st.hoveredHeatSig.Set(idx)
+		}
+	})
+	canvas.OnHover(func(in bool) {
+		if !in && st.hoveredHeatSig.Peek() != -1 {
+			st.hoveredHeatSig.Set(-1)
+		}
+	})
+	firstHoverWatch := true
+	ui.Watch(st.hoveredHeatSig.Get, func(_, _ int) {
+		if firstHoverWatch {
+			firstHoverWatch = false
+			return
+		}
+		canvas.Repaint()
+	})
+}
+
+func drawHeatmapMonthLabels(
+	pt *ui.Painter,
+	rect ui.Rect,
+	g heatmapGeom,
+	c *ui.Context,
+	labels []HeatmapMonthLabel,
+	ink s.Color,
+	cachedLocale *string,
+	monthLayouts *[]shapedMonthLabel,
+) {
+	if c != nil {
+		curLoc := ui.Untrack(c.Locale)
+		if curLoc != *cachedLocale || (len(labels) > 0 && len(*monthLayouts) == 0) {
+			*cachedLocale = curLoc
+			lm := peekMsgs(c)
+			labelStyle := s.FontSize(theme.FontMicro)
+			next := make([]shapedMonthLabel, 0, len(labels))
+			for _, ml := range labels {
+				layout := pt.ShapeText(formatMonthLabel(lm, ml.Month), labelStyle, 0)
+				next = append(next, shapedMonthLabel{
+					week: ml.Week,
+					draw: func(p *ui.Painter, x, y float32, col s.Color) {
+						p.Text(layout, x, y, col)
+					},
+				})
+			}
+			*monthLayouts = next
+		}
+	}
+	for _, ml := range *monthLayouts {
+		ml.draw(pt, g.originX+float32(ml.week)*g.step, rect.Y+1, ink)
+	}
+}
+
+func drawHeatmapCells(
+	pt *ui.Painter,
+	g heatmapGeom,
+	cur theme.Palette,
+	cells []HeatmapCell,
+	weeks int,
+	hiddenLevels map[int]bool,
+	hoveredIdx int,
+	u float32,
+	totalDur time.Duration,
+) {
+	lvlCols := heatmapLevelColors(cur)
+	var hoveredCell *HeatmapCell
+	var hoveredCol s.Color
+
+	for idx := range cells {
+		cell := cells[idx]
+		if cell.InFuture {
+			continue
+		}
+		col, visible := resolveHeatmapCellColor(lvlCols, cell, weeks, hiddenLevels, u, totalDur)
+		if !visible {
+			continue
+		}
+		if idx == hoveredIdx {
+			cCopy := cell
+			hoveredCell = &cCopy
+			hoveredCol = col
+			continue
+		}
+		cx := g.originX + float32(cell.Week)*g.step
+		cy := g.originY + float32(cell.Weekday)*g.step
+		pt.Fill(ui.Rect{X: cx, Y: cy, W: g.cellSize, H: g.cellSize}, col, heatmapCellRadius)
+	}
+
+	// 悬停格最后绘制并按中心 1.24 倍微缩放（减弱动效下不缩放）+ 1.25px 细描边，确保永远压在邻格上方。
+	if hoveredCell != nil {
+		cx := g.originX + float32(hoveredCell.Week)*g.step
+		cy := g.originY + float32(hoveredCell.Weekday)*g.step
+		sz := g.cellSize
+		if !cur.Reduced {
+			sz = g.cellSize * heatmapHoverScale
+		}
+		off := (sz - g.cellSize) * 0.5
+		cr := ui.Rect{X: cx - off, Y: cy - off, W: sz, H: sz}
+		pt.Fill(cr, hoveredCol, heatmapCellRadius)
+		pt.Border(cr, cur.Ink, 1.25, heatmapCellRadius)
+	}
+}
+
+func resolveHeatmapCellColor(
+	lvlCols [5]s.Color,
+	cell HeatmapCell,
+	weeks int,
+	hiddenLevels map[int]bool,
+	u float32,
+	totalDur time.Duration,
+) (s.Color, bool) {
+	rawLvl := max(0, min(4, cell.Level))
+	filteredOut := hiddenLevels[rawLvl]
+	effLvl := rawLvl
+	if filteredOut {
+		effLvl = 0
+	}
+	col := lvlCols[effLvl]
+	if filteredOut {
+		col = col.Alpha(float32(col.A) / 255.0 * 0.25)
+	}
+	if u < 1 && totalDur > 0 {
+		delay := min(heatmapMaxWeekStagger, time.Duration(float64(cell.Week)/float64(max(1, weeks))*float64(heatmapMaxWeekStagger)))
+		elapsed := time.Duration(float64(u) * float64(totalDur))
+		localU := float32(0)
+		if elapsed > delay {
+			localU = min(float32(1), float32((elapsed-delay).Seconds()/heatmapCellFadeDuration.Seconds()))
+		}
+		fade := usageEaseOut(localU)
+		if fade <= 0.01 {
+			return s.Color{}, false
+		}
+		col = col.Alpha(float32(col.A) / 255.0 * fade)
+	}
+	return col, true
+}
+
+func buildHeatmapLegend(st *usageViewState, r ui.Reader[theme.Palette]) {
 	ui.Row().Key("usage-heatmap-legend").Style(
 		s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true),
 	).Children(func() {

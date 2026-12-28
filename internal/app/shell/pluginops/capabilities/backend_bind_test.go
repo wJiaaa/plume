@@ -97,7 +97,7 @@ func TestNewBackendWithoutWindowAndDesktopOpErrors(t *testing.T) {
 		t.Fatalf("AuditLog 输出缺少脱敏格式: %q", logBuf.String())
 	}
 
-	// 验证纯后端能力：会话创建、报告、等待、用量扫描、模型列表、ScratchDir 与媒体存储。
+	// 验证纯后端能力：会话创建、报告、等待、模型列表、ScratchDir 与媒体存储。
 	sumRaw, err := backend.LaunchSession(ctx, json.RawMessage(`{"Title":"backend-only"}`))
 	if err != nil {
 		t.Fatalf("LaunchSession without prompt failed: %v", err)
@@ -105,22 +105,6 @@ func TestNewBackendWithoutWindowAndDesktopOpErrors(t *testing.T) {
 	sum := sumRaw.(session.Summary)
 	if sum.ID == "" || sum.Title != "backend-only" {
 		t.Fatalf("unexpected launched summary: %+v", sum)
-	}
-	if _, err := store.RecordSpend(ctx, session.SpendRecord{
-		SessionID: sum.ID,
-		Timestamp: time.Now().UnixMilli(),
-		Provider:  "openai",
-		Model:     "gpt-5",
-		Input:     100,
-		Output:    50,
-		Cost:      0.25,
-		Priced:    true,
-	}); err != nil {
-		t.Fatalf("record spend: %v", err)
-	}
-	scanRaw, err := backend.ScanUsage(ctx, capext.UsageScanRequest{SessionID: sum.ID})
-	if err != nil || !strings.Contains(string(scanRaw), `"inputTokens":100`) {
-		t.Fatalf("ScanUsage failed: raw=%s err=%v", scanRaw, err)
 	}
 	modelsAny, err := backend.ListModels(ctx)
 	if err != nil {

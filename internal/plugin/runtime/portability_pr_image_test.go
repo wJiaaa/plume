@@ -184,10 +184,6 @@ func (m *portabilityImageModelOps) Complete(context.Context, capext.ModelComplet
 	return capext.ModelCompleteResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "complete unused")
 }
 
-func (m *portabilityImageModelOps) ScanUsage(context.Context, capext.UsageScanRequest) (json.RawMessage, error) {
-	return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "usage scan unused")
-}
-
 func (m *portabilityImageModelOps) GenerateImage(ctx context.Context, req media.ModelImageRequest) (media.ModelImageResponse, error) {
 	m.mu.Lock()
 	idx := len(m.calls)

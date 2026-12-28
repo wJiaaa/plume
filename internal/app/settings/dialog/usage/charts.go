@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wJiaaa/plume/pkg/pluginsdk"
+	"plume/internal/core/session"
 )
 
 type seriesAcc struct {
@@ -34,19 +34,7 @@ func (a seriesAcc) metricValue(m ChartMetric) float64 {
 	}
 }
 
-func buildStackedChart(rows []pluginsdk.UsageSpendRecord, f Filter, fromMs, toMs int64, hourly bool) StackedChart {
-	loc := f.Location
-	if loc == nil {
-		loc = time.Local
-	}
-	chart := StackedChart{
-		Hourly:  hourly,
-		Metric:  f.Metric,
-		GroupBy: f.GroupBy,
-		Totals:  map[string]float64{},
-	}
-
-	// 1. 统计各原始系列总权重，确定 Top 8 与「其他」映射。
+func rankStackedSeries(rows []session.SpendRecord, f Filter) ([]string, map[string]bool) {
 	rawTotals := map[string]*seriesAcc{}
 	for _, r := range rows {
 		key := seriesKey(r, f.GroupBy)
@@ -76,21 +64,41 @@ func buildStackedChart(rows []pluginsdk.UsageSpendRecord, f Filter, fromMs, toMs
 	})
 
 	topSet := map[string]bool{}
+	var series []string
 	hasOther := false
 	for i, item := range ranked {
 		if i < MaxStackedSeries {
 			topSet[item.key] = true
-			chart.Series = append(chart.Series, item.key)
+			series = append(series, item.key)
 		} else {
 			hasOther = true
 		}
 	}
 	if hasOther {
-		chart.Series = append(chart.Series, OtherSeriesKey)
+		series = append(series, OtherSeriesKey)
 	}
+	return series, topSet
+}
 
-	// 2. 构造完整连续时间桶骨架。
+func buildStackedChart(rows []session.SpendRecord, f Filter, fromMs, toMs int64, hourly bool) StackedChart {
+	loc := f.Location
+	if loc == nil {
+		loc = time.Local
+	}
+	series, topSet := rankStackedSeries(rows, f)
 	buckets := initTimeBuckets(rows, f, fromMs, toMs, hourly, loc)
+	bucketAcc, bucketSpeedOut, bucketSpeedMS := populateStackedBuckets(rows, f, topSet, buckets, hourly, loc)
+	return finalizeStackedChart(f, hourly, series, buckets, bucketAcc, bucketSpeedOut, bucketSpeedMS)
+}
+
+func populateStackedBuckets(
+	rows []session.SpendRecord,
+	f Filter,
+	topSet map[string]bool,
+	buckets []StackedBucket,
+	hourly bool,
+	loc *time.Location,
+) ([]map[string]*seriesAcc, []int64, []int64) {
 	idxByKey := make(map[string]int, len(buckets))
 	for i, b := range buckets {
 		idxByKey[b.Key] = i
@@ -102,11 +110,9 @@ func buildStackedChart(rows []pluginsdk.UsageSpendRecord, f Filter, fromMs, toMs
 		bucketAcc[i] = map[string]*seriesAcc{}
 	}
 
-	// 3. 将过滤后的每条账本装入对应时间桶和系列（超过 Top 8 折叠入 OtherSeriesKey）。
 	for _, r := range rows {
-		ts := time.UnixMilli(r.CreatedAtMS).In(loc)
-		bKey := bucketKeyForTime(ts, hourly)
-		bi, ok := idxByKey[bKey]
+		ts := time.UnixMilli(r.Timestamp).In(loc)
+		bi, ok := idxByKey[bucketKeyForTime(ts, hourly)]
 		if !ok {
 			continue
 		}
@@ -123,19 +129,36 @@ func buildStackedChart(rows []pluginsdk.UsageSpendRecord, f Filter, fromMs, toMs
 
 		b := &buckets[bi]
 		b.Requests++
-		b.Tokens += EffectiveTokens(r)
-		b.Cost += safeCost(r.CostUSD)
+		b.Tokens += effectiveTokens(r)
+		b.Cost += safeCost(r.Cost)
 		if !r.Priced {
 			b.HasUnprice = true
 		}
-		if r.StreamMS != nil && *r.StreamMS >= MinStreamMS && r.OutputTokens > 0 {
-			bucketSpeedOut[bi] += int64(r.OutputTokens)
+		if r.StreamMS != nil && *r.StreamMS >= MinStreamMS && r.Output > 0 {
+			bucketSpeedOut[bi] += int64(r.Output)
 			bucketSpeedMS[bi] += *r.StreamMS
 		}
 	}
+	return bucketAcc, bucketSpeedOut, bucketSpeedMS
+}
 
-	// 4. 结算每桶各系列度量值与图例总计。
-	finalSeriesAcc := make(map[string]*seriesAcc, len(chart.Series))
+func finalizeStackedChart(
+	f Filter,
+	hourly bool,
+	series []string,
+	buckets []StackedBucket,
+	bucketAcc []map[string]*seriesAcc,
+	bucketSpeedOut, bucketSpeedMS []int64,
+) StackedChart {
+	chart := StackedChart{
+		Hourly:  hourly,
+		Metric:  f.Metric,
+		GroupBy: f.GroupBy,
+		Series:  series,
+		Totals:  map[string]float64{},
+		Buckets: buckets,
+	}
+	finalSeriesAcc := make(map[string]*seriesAcc, len(series))
 	for i := range buckets {
 		b := &buckets[i]
 		b.Values = make(map[string]float64, len(bucketAcc[i]))
@@ -160,38 +183,37 @@ func buildStackedChart(rows []pluginsdk.UsageSpendRecord, f Filter, fromMs, toMs
 			b.SpeedTPS = float64(bucketSpeedOut[i]) / (float64(bucketSpeedMS[i]) / 1000.0)
 		}
 	}
-	for _, sKey := range chart.Series {
+	for _, sKey := range series {
 		if acc := finalSeriesAcc[sKey]; acc != nil {
 			chart.Totals[sKey] = acc.metricValue(f.Metric)
 		}
 	}
 	if f.Metric != MetricSpeed {
 		var grandTotal float64
-		for _, sKey := range chart.Series {
+		for _, sKey := range series {
 			grandTotal += chart.Totals[sKey]
 		}
-		chart.Shares = make(map[string]float64, len(chart.Series))
-		for _, sKey := range chart.Series {
+		chart.Shares = make(map[string]float64, len(series))
+		for _, sKey := range series {
 			if grandTotal > 0 {
 				chart.Shares[sKey] = chart.Totals[sKey] / grandTotal
 			}
 		}
 	}
-	chart.Buckets = buckets
 	return chart
 }
 
-func addRecordToAcc(acc *seriesAcc, r pluginsdk.UsageSpendRecord) {
-	acc.tokens += EffectiveTokens(r)
-	acc.cost += safeCost(r.CostUSD)
+func addRecordToAcc(acc *seriesAcc, r session.SpendRecord) {
+	acc.tokens += effectiveTokens(r)
+	acc.cost += safeCost(r.Cost)
 	acc.requests++
-	if r.StreamMS != nil && *r.StreamMS >= MinStreamMS && r.OutputTokens > 0 {
-		acc.speedOut += int64(r.OutputTokens)
+	if r.StreamMS != nil && *r.StreamMS >= MinStreamMS && r.Output > 0 {
+		acc.speedOut += int64(r.Output)
 		acc.speedMS += *r.StreamMS
 	}
 }
 
-func seriesKey(r pluginsdk.UsageSpendRecord, g GroupBy) string {
+func seriesKey(r session.SpendRecord, g GroupBy) string {
 	prov := strings.TrimSpace(r.Provider)
 	model := strings.TrimSpace(r.Model)
 	if prov == "" {
@@ -217,20 +239,20 @@ func bucketKeyForTime(t time.Time, hourly bool) string {
 	return t.Format("2006-01-02")
 }
 
-func initTimeBuckets(rows []pluginsdk.UsageSpendRecord, f Filter, fromMs, toMs int64, hourly bool, loc *time.Location) []StackedBucket {
+func initTimeBuckets(rows []session.SpendRecord, f Filter, fromMs, toMs int64, hourly bool, loc *time.Location) []StackedBucket {
 	now := f.Now.In(loc)
 	var startT, endT time.Time
 	if fromMs > 0 && toMs > 0 {
 		startT = time.UnixMilli(fromMs).In(loc)
 		endT = time.UnixMilli(toMs).In(loc)
 	} else if len(rows) > 0 {
-		minTs, maxTs := rows[0].CreatedAtMS, rows[0].CreatedAtMS
+		minTs, maxTs := rows[0].Timestamp, rows[0].Timestamp
 		for _, r := range rows[1:] {
-			if r.CreatedAtMS < minTs {
-				minTs = r.CreatedAtMS
+			if r.Timestamp < minTs {
+				minTs = r.Timestamp
 			}
-			if r.CreatedAtMS > maxTs {
-				maxTs = r.CreatedAtMS
+			if r.Timestamp > maxTs {
+				maxTs = r.Timestamp
 			}
 		}
 		startT = time.UnixMilli(minTs).In(loc)

@@ -1,11 +1,12 @@
-// usage_export_and_reactive_test.go 验证 CSV 授权目录导出正反/取消路径、已删会话账本零重算保留，
+// usage_export_and_reactive_test.go 验证 CSV 原子目录导出正反/取消路径、已删会话账本零重算保留，
 // 以及明暗主题 Oklab 渐变、减弱动效与 zh-Hans/en 语言热切的零重建与零信号违例。
 package usage
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,56 +15,39 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
 
 func TestUsageExportCSVConfirmCancelErrorAndFilterPropagation(t *testing.T) {
+	type exportCall struct {
+		dir    string
+		filter Filter
+		rows   []session.SpendRecord
+	}
 	var (
-		exportCalls  []exportCSVRPCRequest
+		exportCalls  []exportCall
 		exportErr    error
 		pickDirCalls int
 		pickDirVal   string
 		pickDirErr   error
 		pickAsync    bool
+		toastTitles  []string
 	)
 
-	rep := makeRichReport(filterPayload{Range: range7D, Metric: metricTokens, GroupBy: groupModel})
-	view := pluginsurface.View{
-		PluginID:  "plume.usage",
-		SlotID:    "usage",
-		SurfaceID: "ext:plume.usage:usage",
-		MountSeq:  4,
-		Call: func(method string, args json.RawMessage, done func(json.RawMessage, error)) {
-			switch method {
-			case rpcMethodQuery:
-				var req queryRPCRequest
-				_ = json.Unmarshal(args, &req)
-				r := makeRichReport(req.Filter)
-				done(encodeQueryResponse(t, r), nil)
-			case rpcMethodExportCSV:
-				var req exportCSVRPCRequest
-				if err := json.Unmarshal(args, &req); err != nil {
-					t.Fatalf("解码 usage.exportCsv 参数失败: %v", err)
-				}
-				exportCalls = append(exportCalls, req)
-				if exportErr != nil {
-					done(nil, exportErr)
-					return
-				}
-				raw, _ := json.Marshal(exportCSVRPCResponse{
-					Path:     req.Dir + "/plume-usage-20261205-120000.csv",
-					Filename: "plume-usage-20261205-120000.csv",
-					Rows:     3,
-					Size:     512,
-				})
-				done(raw, nil)
-			}
+	host := Host{
+		QueryReport: func(filter Filter, done func(Report, error)) {
+			done(makeRichReport(filter), nil)
 		},
-	}
-
-	deps := Deps{
+		ExportCSV: func(dir string, filter Filter, rows []session.SpendRecord, done func(string, error)) {
+			exportCalls = append(exportCalls, exportCall{dir: dir, filter: filter, rows: rows})
+			if exportErr != nil {
+				done("", exportErr)
+				return
+			}
+			done(dir+"/plume-usage-20261205-120000.csv", nil)
+		},
 		PickExportDir: func(done func(string, error)) {
 			pickDirCalls++
 			dir, err := pickDirVal, pickDirErr
@@ -73,15 +57,18 @@ func TestUsageExportCSVConfirmCancelErrorAndFilterPropagation(t *testing.T) {
 			}
 			done(dir, err)
 		},
+		NotifyToast: func(_, title, _ string) {
+			toastTitles = append(toastTitles, title)
+		},
 	}
 
-	tester, _, _ := mountUsageTester(t, view, deps, 960, 1400)
+	tester, _, _ := mountUsageTester(t, NewState(), host, 960, 1400)
 	defer tester.Close()
 	m := locales.In("zh-Hans")
 	tester.Frame()
 	tester.Frame()
 
-	// 先切筛选条件（30d + provider=openai + metric=cost + groupBy=provider），核验导出复用完整 7 字段筛选。
+	// 先切筛选条件（30d + provider=openai + metric=cost + groupBy=provider），核验导出复用完整筛选态。
 	if err := tester.Click(m.UsageRange30D()); err != nil {
 		t.Fatalf("切换 30 天失败: %v", err)
 	}
@@ -103,20 +90,20 @@ func TestUsageExportCSVConfirmCancelErrorAndFilterPropagation(t *testing.T) {
 	}
 	tester.Frame()
 
-	// 1. 用户取消目录选择（返回空路径且 err=nil）：严禁发 usage.exportCsv，不弹错误横幅。
+	// 1. 用户取消目录选择（返回空路径且 err=nil）：严禁触发导出，不弹错误横幅。
 	pickDirVal, pickDirErr = "", nil
 	if err := tester.Click(m.UsageExportCSV()); err != nil {
 		t.Fatalf("点击导出 CSV（取消场景）失败: %v", err)
 	}
 	tester.Frame()
 	if pickDirCalls != 1 || len(exportCalls) != 0 {
-		t.Fatalf("取消目录选择不得调用 usage.exportCsv: pick=%d export=%d", pickDirCalls, len(exportCalls))
+		t.Fatalf("取消目录选择不得触发导出: pick=%d export=%d", pickDirCalls, len(exportCalls))
 	}
 	if tester.HasText(m.CommonRetry()) {
 		t.Fatal("取消目录选择不应展示错误横幅")
 	}
 
-	// 2. 目录选择器自身失败：不调用 usage.exportCsv，展示错误横幅并解除 busy。
+	// 2. 目录选择器自身失败：不调用导出，展示错误横幅并解除 busy。
 	pickDirVal, pickDirErr = "", errors.New("picker permission denied")
 	if err := tester.Click(m.UsageExportCSV()); err != nil {
 		t.Fatalf("点击导出 CSV（选择器失败场景）失败: %v", err)
@@ -126,36 +113,37 @@ func TestUsageExportCSVConfirmCancelErrorAndFilterPropagation(t *testing.T) {
 		t.Fatalf("目录选择异常应拦截导出并展示错误: exportCalls=%d texts=%v", len(exportCalls), tester.Texts())
 	}
 
-	// 3. 授权目录成功导出：携带当前完整筛选参数调用 usage.exportCsv，展示成功反馈横幅。
+	// 3. 选定目录成功导出：携带当前完整筛选参数与明细行，展示成功反馈横幅并推送 Toast。
 	pickDirVal, pickDirErr, exportErr = "/authorized/exports", nil, nil
 	if err := tester.Click(m.UsageExportCSV()); err != nil {
 		t.Fatalf("点击导出 CSV（成功场景）失败: %v", err)
 	}
 	tester.Frame()
 	if len(exportCalls) != 1 {
-		t.Fatalf("期望调用 usage.exportCsv 1 次，got=%d", len(exportCalls))
+		t.Fatalf("期望调用导出 1 次，got=%d", len(exportCalls))
 	}
 	got := exportCalls[0]
-	if got.Dir != "/authorized/exports" ||
-		got.Filter.Range != range30D ||
-		got.Filter.Provider != "openai" ||
-		got.Filter.Metric != metricCost ||
-		got.Filter.GroupBy != groupProvider {
-		t.Fatalf("usage.exportCsv 筛选参数未完整复用当前过滤态: %+v", got)
+	if got.dir != "/authorized/exports" ||
+		got.filter.Range != Range30D ||
+		got.filter.Provider != "openai" ||
+		got.filter.Metric != MetricCost ||
+		got.filter.GroupBy != GroupProvider ||
+		len(got.rows) != 2 {
+		t.Fatalf("导出参数未完整复用当前过滤态或明细行: %+v", got)
 	}
 	wantSuccess := fmt.Sprintf("%s /authorized/exports/plume-usage-20261205-120000.csv", m.UsageExportSuccess())
-	if !tester.HasText(wantSuccess) {
-		t.Fatalf("导出成功后应展示反馈横幅 %q，texts=%v", wantSuccess, tester.Texts())
+	if !tester.HasText(wantSuccess) || len(toastTitles) != 1 {
+		t.Fatalf("导出成功后应展示反馈横幅 %q 并推送 Toast，toasts=%v texts=%v", wantSuccess, toastTitles, tester.Texts())
 	}
 
-	// 4. 后端导出失败（如自定义日期非法或写盘失败）：解除忙碌态并在顶部展示错误原文。
+	// 4. 写盘导出失败：解除忙碌态并在顶部展示错误原文。
 	exportErr = errors.New("invalid custom date range")
 	if err := tester.Click(m.UsageExportCSV()); err != nil {
-		t.Fatalf("点击导出 CSV（后端失败场景）失败: %v", err)
+		t.Fatalf("点击导出 CSV（写盘失败场景）失败: %v", err)
 	}
 	tester.Frame()
 	if len(exportCalls) != 2 || !tester.HasText("invalid custom date range") {
-		t.Fatalf("后端导出失败应展示错误原文: calls=%d texts=%v", len(exportCalls), tester.Texts())
+		t.Fatalf("导出失败应展示错误原文: calls=%d texts=%v", len(exportCalls), tester.Texts())
 	}
 
 	// 5. 异步 goroutine 回调 PickExportDir 也经 c.Post 安全回主线程执行，零竞态。
@@ -171,16 +159,47 @@ func TestUsageExportCSVConfirmCancelErrorAndFilterPropagation(t *testing.T) {
 	if len(exportCalls) != 3 {
 		t.Fatalf("异步目录选择回调未在主线程触发导出: calls=%d", len(exportCalls))
 	}
-	_ = rep
+	assertCleanReactive(t, tester)
+}
+
+func TestUsageDefaultAtomicCSVExportWritesFileToDisk(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 5, 12, 34, 56, 0, time.UTC)
+	host := Host{
+		Now:      func() time.Time { return now },
+		Location: time.UTC,
+		QueryReport: func(filter Filter, done func(Report, error)) {
+			done(makeRichReport(filter), nil)
+		},
+		PickExportDir: func(done func(string, error)) {
+			done(dir, nil)
+		},
+	}
+
+	tester, _, _ := mountUsageTester(t, NewState(), host, 960, 1400)
+	defer tester.Close()
+	m := locales.In("zh-Hans")
+	tester.Frame()
+	tester.Frame()
+
+	if err := tester.Click(m.UsageExportCSV()); err != nil {
+		t.Fatalf("点击导出 CSV 失败: %v", err)
+	}
+	tester.Frame()
+
+	wantPath := filepath.Join(dir, "plume-usage-20261205-123456.csv")
+	data, err := os.ReadFile(wantPath)
+	if err != nil {
+		t.Fatalf("默认原子 CSV 导出未写入目标文件 %q: %v", wantPath, err)
+	}
+	if !strings.Contains(string(data), "claude-4") || !strings.Contains(string(data), "gpt-5") {
+		t.Fatalf("落盘 CSV 缺少预期明细内容: %s", string(data))
+	}
 	assertCleanReactive(t, tester)
 }
 
 func TestUsageDeletedSessionAndUnknownSeriesDisplayWithoutRecalculation(t *testing.T) {
-	// 模拟后端返回包含已删除会话账本的聚合结果：
-	// - Timing.SessionCount=4（含 1 活跃 + 1 归档 + 2 已删会话）
-	// - KPI 费用无未定价且为极小值 $0.0045（核对 4 位小数格式）
-	// - 堆叠系列含空键 ""（防御性渲染为 "unknown"）
-	rep := makeRichReport(filterPayload{Range: rangeAll, Metric: metricTokens, GroupBy: groupModel})
+	rep := makeRichReport(Filter{Range: RangeAll, Metric: MetricTokens, GroupBy: GroupModel})
 	rep.KPI.HasUnpriced = false
 	rep.KPI.TotalCost = 0.0045
 	rep.KPI.AvgCostPerReq = 0.0015
@@ -193,19 +212,13 @@ func TestUsageDeletedSessionAndUnknownSeriesDisplayWithoutRecalculation(t *testi
 	rep.Stacked.Totals = map[string]float64{"claude-4": 2000, "": 800}
 	rep.Stacked.Shares = map[string]float64{"claude-4": 2000.0 / 2800.0, "": 800.0 / 2800.0}
 
-	view := pluginsurface.View{
-		PluginID:  "plume.usage",
-		SlotID:    "usage",
-		SurfaceID: "ext:plume.usage:usage",
-		MountSeq:  5,
-		Call: func(method string, _ json.RawMessage, done func(json.RawMessage, error)) {
-			if method == rpcMethodQuery {
-				done(encodeQueryResponse(t, rep), nil)
-			}
+	host := Host{
+		QueryReport: func(_ Filter, done func(Report, error)) {
+			done(rep, nil)
 		},
 	}
 
-	tester, _, _ := mountUsageTester(t, view, Deps{}, 960, 1400)
+	tester, _, _ := mountUsageTester(t, NewState(), host, 960, 1400)
 	defer tester.Close()
 	m := locales.In("zh-Hans")
 	tester.Frame()
@@ -230,17 +243,11 @@ func TestUsageZeroRebuildOnThemeReducedAndLocaleSwitch(t *testing.T) {
 	darkSig := ui.NewSignal(false)
 	reducedSig := ui.NewSignal(false)
 	mounts := 0
-	rep := makeRichReport(filterPayload{Range: range7D, Metric: metricTokens, GroupBy: groupModel})
+	rep := makeRichReport(Filter{Range: Range7D, Metric: MetricTokens, GroupBy: GroupModel})
 
-	view := pluginsurface.View{
-		PluginID:  "plume.usage",
-		SlotID:    "usage",
-		SurfaceID: "ext:plume.usage:usage",
-		MountSeq:  6,
-		Call: func(method string, _ json.RawMessage, done func(json.RawMessage, error)) {
-			if method == rpcMethodQuery {
-				done(encodeQueryResponse(t, rep), nil)
-			}
+	host := Host{
+		QueryReport: func(_ Filter, done func(Report, error)) {
+			done(rep, nil)
 		},
 	}
 
@@ -256,7 +263,7 @@ func TestUsageZeroRebuildOnThemeReducedAndLocaleSwitch(t *testing.T) {
 		theme.Bind(res)
 		mounts++
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildSettings(view, Deps{})
+			BuildPage(NewState(), host)
 		})
 	}, 960, 1600)
 	defer tester.Close()

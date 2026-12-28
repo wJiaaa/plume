@@ -296,8 +296,6 @@ func TestMediaCopySaveRevealAndImageCardDeps(t *testing.T) {
 	if len(lin.Items) != 2 {
 		t.Fatalf("私有父图经 #22 自动提升后全局血缘应含父子 2 个节点，实际=%+v", lin.Items)
 	}
-
-	_ = h.UsageDeps()
 }
 
 func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {

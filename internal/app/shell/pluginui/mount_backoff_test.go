@@ -171,7 +171,7 @@ func TestEnsureNativeViewMountedBackoffOnMountFailure(t *testing.T) {
 	mgr2.nowFn = func() time.Time { return now }
 
 	transientCtx := NativeViewContext{
-		PluginID: "plume.usage", Generation: "gen1", Slot: pluginapi.UISlotSettings, SlotID: "usage", SurfaceID: "ext:plume.usage:usage:transient",
+		PluginID: "plume.worktree", Generation: "gen1", Slot: pluginapi.UISlotNativeSettings, SlotID: "settings", SurfaceID: "ext:plume.worktree:settings:transient",
 	}
 	if _, ok := mgr2.EnsureNativeViewMounted(transientCtx); !ok {
 		t.Fatal("expected 1st transient attempt to start")

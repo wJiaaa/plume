@@ -1,4 +1,4 @@
-// builtin_views_perf_bench_test.go 提供 T10（9 个原生内置视图连续交互主线程帧工作耗时与零同步 IPC 校验）
+// builtin_views_perf_bench_test.go 提供 T10（8 个原生内置视图连续交互主线程帧工作耗时与零同步 IPC 校验）
 // 与 T11（3 组 × 20 轮挂载/交互/卸载/热停用/重启内存与资源回收）自动化基准套件。
 // 默认日常 `go test` 未设置 PLUME_PERF_BENCH=1 时自动运行极轻量 1 轮快速 sanity 校验（不调用 t.Skip）；
 // 设置 PLUME_PERF_BENCH=1 时按方案 §7.3 足时跑满全部轮次并将原始 JSON 指标落盘到仓外 PLUME_PERF_OUT。
@@ -758,7 +758,7 @@ func (p *perfPTYConn) Close() error {
 	return nil
 }
 
-// setupPerfFullShellEnv 装配完整 12 个内置契约插件与 20 个原生视图的真实测试壳环境。
+// setupPerfFullShellEnv 装配完整 11 个内置契约插件与 19 个原生视图的真实测试壳环境。
 func setupPerfFullShellEnv(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	t.Helper()
 	h := newHarness(t)
@@ -807,7 +807,7 @@ func drainHarnessUpdates(h *harness) {
 	}
 }
 
-// TestBuiltinViewsPerfT10 执行 T10 全部 9 个原生视图与桌面主链路的帧工作耗时与零同步 IPC 基准测试。
+// TestBuiltinViewsPerfT10 执行 T10 全部 8 个原生视图与桌面主链路的帧工作耗时与零同步 IPC 基准测试。
 // 未设 PLUME_PERF_BENCH=1 时自动执行轻量 1 轮快速 sanity 校验（不调用 t.Skip）；设 PLUME_PERF_BENCH=1 时按 §7.3 足时跑满并写盘。
 func TestBuiltinViewsPerfT10(t *testing.T) {
 	skipPerfTestUnderRace(t, "T10 九大原生视图千级负载帧耗时基准")

@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
@@ -351,9 +350,9 @@ func TestHostHandleOpenClosePanelCrossPluginHijackAndFilePreview(t *testing.T) {
 	}
 }
 
-func TestHostPickDirectoryAndUsageExportAuthFailure(t *testing.T) {
+func TestHostPickDirectoryAuthFailure(t *testing.T) {
 	exportDir := t.TempDir()
-	app, rt, uiLoop := newTestAppWithSerialUI(t, "")
+	app, rt, _ := newTestAppWithSerialUI(t, "")
 	app.Host.OpenDirDialog = func(mygo.OpenDialogOptions) ([]string, error) {
 		return []string{exportDir}, nil
 	}
@@ -368,50 +367,20 @@ func TestHostPickDirectoryAndUsageExportAuthFailure(t *testing.T) {
 	})
 	defer h.Close()
 
-	// 1. HostActionPickDirectory 授权失败不得返回路径。
-	raw, err := h.Handle(context.Background(), "plume.usage", uischema.HostAction{
+	// 1. HostActionPickDirectory 授权失败不得返回路径且目录下零文件。
+	raw, err := h.Handle(context.Background(), "ext.export", uischema.HostAction{
 		Kind:         uischema.HostActionPickDirectory,
 		GestureToken: "g-dir",
 	})
 	if !errors.Is(err, authErr) || len(raw) != 0 {
 		t.Fatalf("PickDirectory 授权失败必须返回错误且无载荷: raw=%s err=%v", string(raw), err)
 	}
-
-	// 2. A015: PickUsageExportDir 授权失败时无成功提示、不返回未授权路径且不产生任何未授权文件。
-	doneCh := make(chan struct {
-		path string
-		err  error
-	}, 1)
-	h.PickUsageExportDir(func(picked string, pickErr error) {
-		doneCh <- struct {
-			path string
-			err  error
-		}{path: picked, err: pickErr}
-	})
-	select {
-	case res := <-doneCh:
-		if res.path != "" || !errors.Is(res.err, authErr) {
-			t.Fatalf("A015: 导出授权失败必须返回空路径与错误，实际 path=%q err=%v", res.path, res.err)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("等待 PickUsageExportDir 回调超时")
-	}
 	entries, readErr := os.ReadDir(exportDir)
 	if readErr != nil || len(entries) != 0 {
 		t.Fatalf("A015: 导出授权失败目录下不得产生任何未授权文件: entries=%v err=%v", entries, readErr)
 	}
-	var toasts []ui.Toast
-	uiLoop.Run(func() { toasts = append([]ui.Toast(nil), app.PendingToasts...) })
-	if len(toasts) == 0 {
-		t.Fatal("A015: 导出授权失败应记录错误提示")
-	}
-	for _, toast := range toasts {
-		if toast.Type == "success" {
-			t.Fatalf("A015: 导出授权失败绝不能出现成功提示: %+v", toast)
-		}
-	}
 
-	// 3. 授权成功时正常返回路径。
+	// 2. HostActionPickDirectory 授权成功时正常返回授权目录路径。
 	var authorizedPlugin, authorizedDir string
 	hOK := New(Deps{
 		App: app,
@@ -424,20 +393,12 @@ func TestHostPickDirectoryAndUsageExportAuthFailure(t *testing.T) {
 	})
 	defer hOK.Close()
 
-	doneOK := make(chan string, 1)
-	hOK.PickUsageExportDir(func(picked string, pickErr error) {
-		if pickErr != nil {
-			t.Errorf("授权成功不应报错: %v", pickErr)
-		}
-		doneOK <- picked
+	rawOK, errOK := hOK.Handle(context.Background(), "ext.export", uischema.HostAction{
+		Kind:         uischema.HostActionPickDirectory,
+		GestureToken: "g-dir-ok",
 	})
-	select {
-	case got := <-doneOK:
-		if got != exportDir || authorizedPlugin != "plume.usage" || authorizedDir != exportDir {
-			t.Fatalf("授权成功结果异常: got=%q plugin=%q dir=%q", got, authorizedPlugin, authorizedDir)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("等待 PickUsageExportDir 成功回调超时")
+	if errOK != nil || !strings.Contains(string(rawOK), exportDir) || authorizedPlugin != "ext.export" || authorizedDir != exportDir {
+		t.Fatalf("PickDirectory 授权成功结果异常: raw=%s err=%v plugin=%q dir=%q", string(rawOK), errOK, authorizedPlugin, authorizedDir)
 	}
 }
 

@@ -403,7 +403,7 @@
             "settings.read", "settings.write", "store.read", "store.write", "session_store.read", "session_store.write",
             "secrets.seal", "secrets.unseal",
             "sessions.read", "sessions.write", "sessions.subsession", "sessions.peer", "session.observe.all", "session.manage",
-            "model.complete", "model.image", "usage.scan",
+            "model.complete", "model.image",
             "media.rw", "resources.register", "net.fetch", "system.trash",
             "ui.publish", "ui.host_action", "ui.notifications", "engine.list",
             "appearance.read", "appearance.write",

@@ -47,7 +47,7 @@ class TestTwoTierImportRules(unittest.TestCase):
             ("plume/internal/app/desktop/overlays", "plume/internal/app/desktop/stage"),
             ("plume/internal/app/shell/sessionctl", "plume/internal/app/shell/turnctl"),
             ("plume/internal/app/shell/pluginui", "plume/internal/app/shell/screenhost"),
-            ("plume/internal/plugin/builtin/ops/image", "plume/internal/plugin/builtin/ops/usage"),
+            ("plume/internal/plugin/builtin/ops/image", "plume/internal/plugin/builtin/vcs/worktree"),
         ]
         for src, dst in cases:
             with self.subTest(edge=f"{src} -> {dst}"):
@@ -568,7 +568,6 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             "plume/internal/plugin/builtin/ops/festival",
             "plume/internal/plugin/builtin/ops/image",
             "plume/internal/plugin/builtin/ops/sessioncards",
-            "plume/internal/plugin/builtin/ops/usage",
             "plume/internal/plugin/builtin/vcs/worktree",
             "plume/internal/plugin/builtin/web/browser",
             "plume/internal/plugin/builtin/web/preview",
@@ -608,7 +607,7 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
         self.assertEqual(failed_ok, set())
 
         # 反向 1：缺少实际包（幽灵条目）-> FAIL。
-        missing_pkg = "plume/internal/plugin/builtin/ops/usage"
+        missing_pkg = "plume/internal/plugin/builtin/ops/image"
         errs_ghost, _ = ci.check_builtin_contract_plugin_pkgs(base_seen - {missing_pkg}, base_union)
         self.assertTrue(errs_ghost)
         self.assertIn("幽灵包", errs_ghost[0])
@@ -818,7 +817,7 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
 
             # 恢复 e2e_deps，若三端均缺失任一 APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS，main() 必须双向紧致拦截。
             write_lines("root-e2e-deps-windows.txt", ["fmt", ci.AUTOMATION_PKG])
-            missing_contract = "plume/internal/plugin/builtin/ops/usage"
+            missing_contract = "plume/internal/plugin/builtin/ops/image"
             trimmed_root = [o for o in root_objs if o["ImportPath"] != missing_contract]
             for plat in ("darwin", "linux", "windows"):
                 write_json_stream(f"root-pkgs-{plat}.json", trimmed_root)
@@ -1070,8 +1069,8 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
 
         # 2. 正例：app/pluginviews -> ui / pkg:pluginapi / 单包 infra/locales，以及 shell/turnhost/pluginops 精确边放行。
         positive = [
-            ("plume/internal/app/pluginviews/ops/usage", "plume/internal/infra/locales"),
-            ("plume/internal/app/pluginviews/ops/usage", "github.com/egoist/mygo/ui"),
+            ("plume/internal/app/pluginviews/ops/image", "plume/internal/infra/locales"),
+            ("plume/internal/app/pluginviews/ops/image", "github.com/egoist/mygo/ui"),
             ("plume/internal/app/pluginviews/ops/image", "plume/internal/ui/tokens/theme"),
             ("plume/internal/app/pluginviews/ops/image", f"{ci.P}/pluginapi"),
             ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/bots"),
@@ -1080,7 +1079,6 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/collab/sidechat"),
             ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/collab/subagents"),
             ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/pluginviews/ops/image"),
-            ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/pluginviews/ops/usage"),
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/pluginviews/collab/sidechat"),
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/pluginviews/collab/spawnsession"),
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/pluginviews/collab/subagents"),
@@ -1096,10 +1094,10 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
         negative = [
             ("plume/internal/app/shell/sessionctl", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/shell/turnctl", "plume/internal/app/pluginviews/collab/sidechat"),
-            ("plume/internal/app/shell/pluginui", "plume/internal/app/pluginviews/ops/usage"),
+            ("plume/internal/app/shell/pluginui", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/shell", "plume/internal/app/pluginviews/web/preview"),
-            ("plume/internal/app/chat/composer", "plume/internal/app/pluginviews/ops/usage"),
+            ("plume/internal/app/chat/composer", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/panel/git", "plume/internal/app/pluginviews/vcs/worktree"),
             ("plume/internal/app/state", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/state/kit", "plume/internal/app/pluginviews/ops/image"),
@@ -1107,17 +1105,17 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/pluginviews/collab/bots"),
             ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/pluginviews/collab/bots"),
             ("plume/internal/app/shell/pluginops/web", "plume/internal/app/pluginviews/ops/image"),
-            ("plume/internal/app/pluginviews/ops/usage", "plume/internal/infra/storage/atomicfile"),
-            ("plume/internal/app/pluginviews/ops/usage", "plume/internal/infra/redact"),
-            ("plume/internal/app/pluginviews/ops/usage", "plume/internal/core/session"),
-            ("plume/internal/app/pluginviews/ops/usage", "plume/internal/app/state"),
-            ("plume/internal/app/pluginviews/ops/usage", "plume/internal/app/state/kit"),
-            ("plume/internal/app/pluginviews/ops/usage", "plume/internal/app/chat/composer"),
-            ("plume/internal/app/pluginviews/ops/usage", "plume/internal/app/shell"),
-            ("plume/internal/app/pluginviews/ops/usage", "plume/internal/app/pluginviews/ops/image"),
-            ("plume/internal/app/pluginviews/ops/usage", f"{ci.P}/uischema"),
-            ("plume/internal/app/pluginviews/ops/usage", f"{ci.P}/pluginsdk"),
-            ("plume/internal/app/pluginviews/ops/usage", "golang.org/x/text/language"),
+            ("plume/internal/app/pluginviews/ops/image", "plume/internal/infra/storage/atomicfile"),
+            ("plume/internal/app/pluginviews/ops/image", "plume/internal/infra/redact"),
+            ("plume/internal/app/pluginviews/ops/image", "plume/internal/core/session"),
+            ("plume/internal/app/pluginviews/ops/image", "plume/internal/app/state"),
+            ("plume/internal/app/pluginviews/ops/image", "plume/internal/app/state/kit"),
+            ("plume/internal/app/pluginviews/ops/image", "plume/internal/app/chat/composer"),
+            ("plume/internal/app/pluginviews/ops/image", "plume/internal/app/shell"),
+            ("plume/internal/app/pluginviews/ops/image", "plume/internal/app/pluginviews/vcs/worktree"),
+            ("plume/internal/app/pluginviews/ops/image", f"{ci.P}/uischema"),
+            ("plume/internal/app/pluginviews/ops/image", f"{ci.P}/pluginsdk"),
+            ("plume/internal/app/pluginviews/ops/image", "golang.org/x/text/language"),
             ("plume/internal/app/pluginviews", "plume/internal/infra/locales"),
         ]
         for src, dst in negative:

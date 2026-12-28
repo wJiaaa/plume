@@ -121,7 +121,7 @@ func TestBuildPaletteCSSAndUIPrimitivesSkeletonTokens(t *testing.T) {
 		t.Fatal("浅色与深色 BuildPaletteCSS 骨架屏语义色应随 DarkMix 独立计算")
 	}
 
-	injected := InjectBridgeAndThemeHTML("<html><head><title>x</title></head><body></body></html>", "plume.usage", "usage", darkCSS)
+	injected := InjectBridgeAndThemeHTML("<html><head><title>x</title></head><body></body></html>", "com.demo.settings", "prefs", darkCSS)
 	for _, needle := range []string{
 		`<style id="plume-ui-primitives">`,
 		".plume-skeleton",

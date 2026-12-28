@@ -1,8 +1,7 @@
-// host.go 定义 actions.Host、Deps 依赖契约、生命周期取消控制（New/Close）与用量导出目录受控选择。
+// host.go 定义 actions.Host、Deps 依赖契约与生命周期取消控制（New/Close）。
 package actions
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -17,8 +16,6 @@ import (
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
-	"plume/internal/infra/locales"
-	opsusage "plume/internal/plugin/builtin/ops/usage"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
@@ -87,6 +84,9 @@ type Deps struct {
 
 	// 工作树协调器状态查询（由组合根绑定 worktreeCoord）。
 	HasWorktreeCoordinator func() bool
+
+	// 直连本体的原生内置模块清单（接入「设置 › 插件 › 内置」统一展示与热启停，不经外部插件协议）。
+	NativeBuiltins []NativeBuiltinSpec
 }
 
 // Host 是插件动作、命令/提及、发布分发、页面路由、可见卡片与原生视图动作的独立宿主。
@@ -199,65 +199,6 @@ func (h *Host) PushErrorToast(msg string) {
 		}
 		app.PushToast(ui.Toast{Title: msg, Type: "error"})
 	})
-}
-
-// PickUsageExportDir 为 plume.usage 弹出原生目录选择器并执行导出目录授权（须在 UI 主线程调用）。
-// 仅当用户确认目录且授权成功时回调非空路径；用户取消返回空路径与 nil；授权失败或宿主关闭时绝不返回路径且仅报告错误。
-func (h *Host) PickUsageExportDir(done func(string, error)) {
-	if done == nil {
-		return
-	}
-	if h == nil || h.closed.Load() {
-		done("", context.Canceled)
-		return
-	}
-	var dlg func(mygo.OpenDialogOptions) ([]string, error)
-	if h.deps.App != nil {
-		dlg = h.deps.App.Host.OpenDirDialog
-	}
-	if dlg == nil {
-		err := errors.New("directory dialog unavailable")
-		h.PushErrorToast(err.Error())
-		done("", err)
-		return
-	}
-	allowExport := h.deps.AllowExportDir
-	rt := h.rt
-	workCtx := h.workCtx()
-	title := cmp.Or(strings.TrimSpace(locales.UsageExportCSV()), "Select Directory")
-	run := func() {
-		if h.closed.Load() || workCtx.Err() != nil {
-			done("", cmp.Or(workCtx.Err(), context.Canceled))
-			return
-		}
-		paths, err := dlg(mygo.OpenDialogOptions{Title: title, Directory: true})
-		if h.closed.Load() || workCtx.Err() != nil {
-			done("", cmp.Or(workCtx.Err(), context.Canceled))
-			return
-		}
-		picked := ""
-		if err == nil && len(paths) > 0 {
-			picked = strings.TrimSpace(paths[0])
-		}
-		if err == nil && picked != "" {
-			if allowExport == nil {
-				err = errors.New("export directory authorization unavailable")
-			} else {
-				err = allowExport(opsusage.PluginID, picked)
-			}
-		}
-		if err != nil {
-			// 因为授权或选择失败绝不能暴露未授权路径，所以清空 picked 并仅展示错误提示。
-			picked = ""
-			h.PushErrorToast(err.Error())
-		}
-		done(picked, err)
-	}
-	if rt != nil {
-		rt.Spawn(run)
-		return
-	}
-	go run()
 }
 
 func (h *Host) pluginRT() *pluginruntime.Runtime {

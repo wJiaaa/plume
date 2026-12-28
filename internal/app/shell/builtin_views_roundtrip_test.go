@@ -1,7 +1,7 @@
 // builtin_views_roundtrip_test.go 实现 T04 与 W01–W35 全链路验收测试：
 // 覆盖 SQLite v6 级联删除与账本保留、真实主壳目录缓存与受保护审批拦截、
-// 12 个内置契约插件经真实 Runtime + Store + pluginsdk.Server + pluginui.Manager 的写/读/错/重启重读闭环、
-// 声明式/命令与 session-status-cards 双槽回归、身份防错投，以及全部 25 项原生绑定冷启动 Mount/RPC/Unmount 与竞态边界。
+// 11 个内置契约插件经真实 Runtime + Store + pluginsdk.Server + pluginui.Manager 的写/读/错/重启重读闭环、
+// 声明式/命令与 session-status-cards 双槽回归、身份防错投，以及全部 19 项原生绑定冷启动 Mount/RPC/Unmount 与竞态边界。
 package shell
 
 import (
@@ -29,6 +29,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/settings/dialog/usage"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
@@ -44,7 +45,6 @@ import (
 	collabspawnsession "plume/internal/plugin/builtin/collab/spawnsession"
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
 	opsimage "plume/internal/plugin/builtin/ops/image"
-	opsusage "plume/internal/plugin/builtin/ops/usage"
 	vcsworktree "plume/internal/plugin/builtin/vcs/worktree"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
 	webpreview "plume/internal/plugin/builtin/web/preview"
@@ -407,7 +407,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			t.Fatalf("spend 独立账本表不得设置 sessions.id 外键，实际=%v", spendFK.Values)
 		}
 
-		// 3. 永久删除会话后验证 spend 保留且经真实 plume.usage 可统计并导出。
+		// 3. 永久删除会话后验证 spend 保留且原生使用统计模块可直接聚合。
 		if err := env.h.store.Delete(ctx, sum.ID); err != nil {
 			t.Fatalf("永久删除会话失败: %v", err)
 		}
@@ -415,29 +415,14 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		if err != nil || len(spends) != 1 || spends[0].Input != 300 || spends[0].Output != 120 {
 			t.Fatalf("删除会话后 spend 账本必须保留原记录，got=%+v err=%v", spends, err)
 		}
-		gen, seq := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.usage", Slot: pluginapi.UISlotSettings, SlotID: "usage",
-			SurfaceID: "ext:plume.usage:usage:w02", Shown: true,
-		})
-		rawQuery, err := env.invokeMountedRPC("plume.usage", gen, seq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.usage:usage:w02", Method: "usage.query", Args: json.RawMessage(`{"range":"all"}`),
-		})
+		allSpends, err := env.h.store.QuerySpend(ctx, 0, 0)
 		if err != nil {
-			t.Fatalf("删除会话后 usage.query 统计失败: %v", err)
+			t.Fatalf("删除会话后查询全局 spend 失败: %v", err)
 		}
-		var qResp struct {
-			Report struct {
-				KPI struct {
-					InputTokens  int     `json:"inputTokens"`
-					OutputTokens int     `json:"outputTokens"`
-					TotalCost    float64 `json:"totalCost"`
-				} `json:"kpi"`
-			} `json:"report"`
+		rep := usage.Aggregate(allSpends, nil, usage.Filter{Range: usage.RangeAll})
+		if rep.KPI.InputTokens != 300 || rep.KPI.OutputTokens != 120 {
+			t.Fatalf("原生使用统计未包含已删除会话的保留账本记录: %+v", rep.KPI)
 		}
-		if err := json.Unmarshal(rawQuery, &qResp); err != nil || qResp.Report.KPI.InputTokens != 300 || qResp.Report.KPI.OutputTokens != 120 {
-			t.Fatalf("usage.query 未包含已删除会话的保留账本记录: %s err=%v", rawQuery, err)
-		}
-		env.unmountNativeViaManager("ext:plume.usage:usage:w02", seq)
 
 		// 4. 对独立临时会话库重复关闭重开，确认 PRAGMA user_version 恒为 CurrentSchemaVersion 且无重复迁移。
 		reopenPath := filepath.Join(t.TempDir(), "reopen-session.db")
@@ -456,7 +441,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 
 	t.Run("W03_W04_CatalogCacheAndOriginIsolation", func(t *testing.T) {
 		env := newRoundTripEnv(t, nil)
-		// W03：真实目录含 12 份内置清单与 20 项静态原生键。
+		// W03：真实目录含 11 份内置清单与 19 项静态原生键。
 		cat := collectBuiltinSlotCatalog(env.pluginRT)
 		if err := env.h.app.pluginUIMgr.ValidateBuiltinViewBindings(cat); err != nil {
 			t.Fatalf("W03 ValidateBuiltinViewBindings 失败: %v", err)
@@ -997,70 +982,31 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			}
 		}
 
-		gen, seq := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.usage", Slot: pluginapi.UISlotSettings, SlotID: "usage",
-			SurfaceID: "ext:plume.usage:usage", Shown: true,
-		})
-		qRaw, err := env.invokeMountedRPC("plume.usage", gen, seq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.usage:usage", Method: "usage.query", Args: json.RawMessage(`{"range":"all"}`),
-		})
+		allSpends, err := env.h.store.QuerySpend(ctx, 0, 0)
 		if err != nil {
-			t.Fatalf("W31 usage.query 失败: %v", err)
+			t.Fatalf("W31 QuerySpend 失败: %v", err)
 		}
-		var qResp struct {
-			Report struct {
-				KPI struct {
-					InputTokens  int     `json:"inputTokens"`
-					OutputTokens int     `json:"outputTokens"`
-					TotalCost    float64 `json:"totalCost"`
-				} `json:"kpi"`
-			} `json:"report"`
+		allSessions, err := env.h.store.List(ctx)
+		if err != nil {
+			t.Fatalf("W31 List sessions 失败: %v", err)
 		}
-		if err := json.Unmarshal(qRaw, &qResp); err != nil {
-			t.Fatalf("解析 usage.query 失败: %v (%s)", err, qRaw)
-		}
-		if qResp.Report.KPI.InputTokens != 300 || qResp.Report.KPI.OutputTokens != 130 ||
-			qResp.Report.KPI.TotalCost < 0.749 || qResp.Report.KPI.TotalCost > 0.751 {
-			t.Fatalf("W31 usage.query 汇总与独立计算不符: got=%+v", qResp.Report.KPI)
+		rep := usage.Aggregate(allSpends, allSessions, usage.Filter{Range: usage.RangeAll})
+		if rep.KPI.InputTokens != 300 || rep.KPI.OutputTokens != 130 ||
+			rep.KPI.TotalCost < 0.749 || rep.KPI.TotalCost > 0.751 {
+			t.Fatalf("W31 原生使用统计汇总与独立计算不符: got=%+v", rep.KPI)
 		}
 
-		// 取消导出与未授权目录必须返回明确错误且不写文件。
+		// 原生 CSV 编码与原子落盘，核验真实文件内容与行数（1 行表头 + 2 条记录）。
 		exportDir := t.TempDir()
-		if _, err := env.invokeMountedRPC("plume.usage", gen, seq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.usage:usage", Method: "usage.exportCsv",
-			Args: json.RawMessage(`{"cancelled":true}`),
-		}); err == nil {
-			t.Fatal("W31 取消 CSV 导出必须返回错误")
-		}
-		if _, err := env.invokeMountedRPC("plume.usage", gen, seq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.usage:usage", Method: "usage.exportCsv",
-			Args: json.RawMessage(fmt.Sprintf(`{"dir":%q,"filename":"unauth.csv"}`, exportDir)),
-		}); err == nil {
-			t.Fatal("W31 未经用户授权的目录导出 CSV 必须被拒绝")
-		}
-		if _, statErr := os.Stat(filepath.Join(exportDir, "unauth.csv")); !errors.Is(statErr, os.ErrNotExist) {
-			t.Fatal("W31 拒绝导出时不得在磁盘创建文件")
-		}
-
-		// 经宿主授权目录后导出 CSV，核验真实文件内容与行数（1 行表头 + 2 条记录）。
-		if err := env.h.app.screenHost.AllowExportDir("plume.usage", exportDir); err != nil {
-			t.Fatalf("授权导出目录失败: %v", err)
-		}
-		expRaw, err := env.invokeMountedRPC("plume.usage", gen, seq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.usage:usage", Method: "usage.exportCsv",
-			Args: json.RawMessage(fmt.Sprintf(`{"dir":%q,"filename":"usage-w31.csv","range":"all"}`, exportDir)),
-		})
+		csvBytes, err := usage.ExportCSV(rep.FilteredRows, time.UTC)
 		if err != nil {
-			t.Fatalf("W31 授权后 usage.exportCsv 失败: %v", err)
+			t.Fatalf("W31 ExportCSV 失败: %v", err)
 		}
-		var expResp struct {
-			Path string `json:"path"`
-			Rows int    `json:"rows"`
+		savedPath, err := usage.WriteExportCSVFile(exportDir, "usage-w31.csv", csvBytes)
+		if err != nil {
+			t.Fatalf("W31 WriteExportCSVFile 失败: %v", err)
 		}
-		if err := json.Unmarshal(expRaw, &expResp); err != nil || expResp.Rows != 2 || expResp.Path == "" {
-			t.Fatalf("W31 CSV 导出响应异常: %s err=%v", expRaw, err)
-		}
-		f, err := os.Open(expResp.Path)
+		f, err := os.Open(savedPath)
 		if err != nil {
 			t.Fatalf("读取导出的 CSV 失败: %v", err)
 		}
@@ -1068,6 +1014,20 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		csvRows, err := csv.NewReader(f).ReadAll()
 		if err != nil || len(csvRows) != 3 {
 			t.Fatalf("W31 导出的 CSV 期望 1 表头 + 2 数据行，实际=%d err=%v", len(csvRows), err)
+		}
+
+		// 同时验证 plume.usage 经原生内置模块入口支持热启停且持久化到偏好。
+		if !env.h.app.actions.IsPluginEnabled(usage.PluginID) {
+			t.Fatal("W31 初始 plume.usage 应处于启用态")
+		}
+		if err := env.h.app.actions.SetPluginEnabled(usage.PluginID, false); err != nil {
+			t.Fatalf("W31 停用 plume.usage 失败: %v", err)
+		}
+		if env.h.app.actions.IsPluginEnabled(usage.PluginID) || env.h.app.Prefs.PluginEnabled(usage.PluginID, true) {
+			t.Fatal("W31 停用 plume.usage 后启用态与偏好未同步")
+		}
+		if err := env.h.app.actions.SetPluginEnabled(usage.PluginID, true); err != nil {
+			t.Fatalf("W31 重启用 plume.usage 失败: %v", err)
 		}
 	})
 
@@ -1407,7 +1367,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		env := newRoundTripEnv(t, nil)
 		s1 := seedTestSession(t, env.h, "W35 全量29键冷启动会话", nil)
 
-		// 为全部 8 个含业务 UI RPC 的内置原生视图插件指定真实探测方法；
+		// 为全部 7 个含业务 UI RPC 的内置原生视图插件指定真实探测方法；
 		// plume.image V18 image-card 为零 UI RPC 纯工具插件，在 W35 中校验冷启动 MountUI -> UnmountUI 闭环与 CodeUnsupported 隔离。
 		rpcProbeFor := map[string]struct {
 			method string
@@ -1419,12 +1379,11 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			"plume.subagents":     {method: "subagents.list_roles", args: func(uint64) string { return `{}` }},
 			"plume.preview":       {method: pluginapi.WebSurfaceRPCState, args: func(seq uint64) string { return fmt.Sprintf(`{"mountSeq":%d}`, seq) }},
 			"plume.browser":       {method: "browser.settings", args: func(uint64) string { return `{"op":"get"}` }},
-			"plume.usage":         {method: "usage.query", args: func(uint64) string { return `{"range":"all"}` }},
 			"plume.bots":          {method: "bots.list", args: func(uint64) string { return `{}` }},
 		}
 
-		// W35 Part 1：对全部 20 项静态原生键逐一走冷启动真实 pluginsdk.Server：OnUIMount -> (InvokeUIRPC) -> OnUIUnmount。
-		w35MountKeys := expected20BuiltinNativeKeys
+		// W35 Part 1：对全部 19 项静态原生键逐一走冷启动真实 pluginsdk.Server：OnUIMount -> (InvokeUIRPC) -> OnUIUnmount。
+		w35MountKeys := expected19BuiltinNativeKeys
 		for idx, item := range w35MountKeys {
 			surfID := fmt.Sprintf("w35:%s:%s:%s:%d", item.code, item.key.PluginID, item.key.SlotID, idx+1)
 			mountSeq := uint64(idx + 1)
@@ -1487,10 +1446,10 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			}
 		}
 
-		// W35 Part 1b：直连全部 9 个真实内置原生视图插件的 ContractSpec（真实 pluginsdk.Server），
-		// 以同步 KindRequest(OpUIUnmount) 证明全部 20 项原生键在插件侧注册并执行了 OnUIUnmount（零吞 CodeUnsupported、精确卸载计数），
+		// W35 Part 1b：直连全部 8 个真实内置原生视图插件的 ContractSpec（真实 pluginsdk.Server），
+		// 以同步 KindRequest(OpUIUnmount) 证明全部 19 项原生键在插件侧注册并执行了 OnUIUnmount（零吞 CodeUnsupported、精确卸载计数），
 		// 并对有状态事件广播插件实证卸载后不再向已卸载 surfaceId 发布新事件（同步 ContractSpec 通道 + 真实 Runtime 通知通道双层验证）。
-		t.Run("all_9_contract_specs_real_plugin_unmount_proof", func(t *testing.T) {
+		t.Run("all_8_contract_specs_real_plugin_unmount_proof", func(t *testing.T) {
 			contractRunners := map[string]func(context.Context, io.Reader, io.Writer) error{
 				"plume.worktree":      builtinContractRun(vcsworktree.ContractSpec(pluginapi.Identity{ID: "plume.worktree", Version: "1.0.0"})),
 				"plume.spawn-session": builtinContractRun(collabspawnsession.ContractSpec(pluginapi.Identity{ID: "plume.spawn-session", Version: "1.0.0"})),
@@ -1499,23 +1458,22 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				"plume.image":         builtinContractRun(opsimage.ContractSpec(pluginapi.Identity{ID: "plume.image", Version: "1.0.0"})),
 				"plume.preview":       builtinContractRun(webpreview.ContractSpec(pluginapi.Identity{ID: "plume.preview", Version: "1.0.0"})),
 				"plume.browser":       builtinContractRun(webbrowser.ContractSpec(pluginapi.Identity{ID: "plume.browser", Version: "1.0.0"})),
-				"plume.usage":         builtinContractRun(opsusage.ContractSpec(pluginapi.Identity{ID: "plume.usage", Version: "1.0.0"})),
 				"plume.bots":          builtinContractRun(collabbots.ContractSpec(pluginapi.Identity{ID: "plume.bots", Version: "1.0.0"}, collabbots.Options{})),
 			}
-			if len(contractRunners) != 9 {
-				t.Fatalf("W35 期望覆盖 9 个内置原生视图插件，实际=%d", len(contractRunners))
+			if len(contractRunners) != 8 {
+				t.Fatalf("W35 期望覆盖 8 个内置原生视图插件，实际=%d", len(contractRunners))
 			}
 
 			keysByPlugin := make(map[string][]struct {
 				code string
 				key  pluginui.NativeViewKey
-			}, 9)
+			}, 8)
 			for _, item := range w35MountKeys {
 				keysByPlugin[item.key.PluginID] = append(keysByPlugin[item.key.PluginID], item)
 			}
 
 			var pluginSideUnmounts atomic.Int32
-			testedPlugins := make(map[string]bool, 9)
+			testedPlugins := make(map[string]bool, 8)
 
 			for pid, runStream := range contractRunners {
 				items := keysByPlugin[pid]
@@ -1596,7 +1554,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				}
 				peer.close()
 			}
-			if len(testedPlugins) != 9 || pluginSideUnmounts.Load() != 20 {
+			if len(testedPlugins) != 8 || pluginSideUnmounts.Load() != 19 {
 				t.Fatalf("W35-direct 插件侧真实卸载统计不完整: plugins=%d unmounts=%d", len(testedPlugins), pluginSideUnmounts.Load())
 			}
 
@@ -1835,15 +1793,15 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			mgr := pluginui.NewManager(pluginui.ManagerConfig{Runtime: rtStub})
 			defer mgr.Close()
 
-			const surfID = "ext:plume.usage:usage:retry"
+			const surfID = "ext:plume.worktree:settings:retry"
 			nvCtx := pluginui.NativeViewContext{
-				PluginID: "plume.usage", Slot: pluginapi.UISlotSettings, SlotID: "usage", SurfaceID: surfID, Shown: true,
+				PluginID: "plume.worktree", Slot: pluginapi.UISlotNativeSettings, SlotID: "settings", SurfaceID: surfID, Shown: true,
 			}
 			seq1, ok := mgr.EnsureNativeViewMounted(nvCtx)
 			if !ok || seq1 == 0 {
 				t.Fatal("首次 EnsureNativeViewMounted 失败")
 			}
-			if _, _, _, err := mgr.WaitSurfaceIdentity(context.Background(), "plume.usage", surfID); err == nil {
+			if _, _, _, err := mgr.WaitSurfaceIdentity(context.Background(), "plume.worktree", surfID); err == nil {
 				t.Fatal("首次挂载被拒时 WaitSurfaceIdentity 必须返回错误")
 			}
 			// 挂载失败后自动清理活跃实例，不遗留僵尸表面。
@@ -1856,14 +1814,14 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			if !ok || seq2 <= seq1 {
 				t.Fatalf("重试挂载应分配递增序号：seq1=%d seq2=%d ok=%v", seq1, seq2, ok)
 			}
-			gen2, gotSeq2, _, err := mgr.WaitSurfaceIdentity(context.Background(), "plume.usage", surfID)
+			gen2, gotSeq2, _, err := mgr.WaitSurfaceIdentity(context.Background(), "plume.worktree", surfID)
 			if err != nil || gen2 != "gen-retry-2" || gotSeq2 != seq2 {
 				t.Fatalf("重试挂载提交身份不符: gen=%q seq=%d want=%d err=%v", gen2, gotSeq2, seq2, err)
 			}
-			resp, err := mgr.InvokeUIRPCSync(context.Background(), "plume.usage", gen2, seq2, pluginapi.UIRPCRequest{
-				SurfaceID: surfID, Method: "usage.query", Args: json.RawMessage(`{}`),
+			resp, err := mgr.InvokeUIRPCSync(context.Background(), "plume.worktree", gen2, seq2, pluginapi.UIRPCRequest{
+				SurfaceID: surfID, Method: "worktree.get_config", Args: json.RawMessage(`{}`),
 			})
-			if err != nil || string(resp.Result) != `{"retried":"usage.query"}` {
+			if err != nil || string(resp.Result) != `{"retried":"worktree.get_config"}` {
 				t.Fatalf("重试挂载后 InvokeUIRPCSync 失败: resp=%s err=%v", resp.Result, err)
 			}
 		})

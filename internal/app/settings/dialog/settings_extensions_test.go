@@ -442,6 +442,11 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 	}
 
 	for _, tc := range cases {
+		wantBodyText := "contract-settings-body:" + tc.pluginID
+		if tc.pluginID == "plume.usage" {
+			wantBodyText = m.UsageRange7D()
+		}
+
 		t.Run(tc.name+"/host_enabled", func(t *testing.T) {
 			slots := &PluginSlotsHost{
 				IsEnabled:   func(id string) bool { return id == tc.pluginID },
@@ -454,8 +459,8 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 			if !v.isPluginEnabledForSettings(tc.pluginID) {
 				t.Fatalf("已启用插件 %q 应识别为启用态", tc.pluginID)
 			}
-			if !tt.HasText("contract-settings-body:" + tc.pluginID) {
-				t.Fatalf("启用态应渲染设置主体，实际 texts=%q", tt.Texts())
+			if !tt.HasText(wantBodyText) {
+				t.Fatalf("启用态应渲染设置主体 %q，实际 texts=%q", wantBodyText, tt.Texts())
 			}
 			if tt.HasText(m.SettingsPluginDisabledGeneric()) {
 				t.Fatalf("启用态不应渲染停用提示，实际 texts=%q", tt.Texts())
@@ -475,7 +480,7 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 			if v.isPluginEnabledForSettings(tc.pluginID) {
 				t.Fatalf("停用插件 %q 不应识别为启用态", tc.pluginID)
 			}
-			if tt.HasText("contract-settings-body:" + tc.pluginID) {
+			if tt.HasText(wantBodyText) {
 				t.Fatalf("停用态不得渲染设置主体，实际 texts=%q", tt.Texts())
 			}
 			if !tt.HasText(m.SettingsPluginDisabledGeneric()) || !tt.HasText(m.SettingsAgentsOpenPlugins()) {
@@ -507,8 +512,8 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 			if !v.isPluginEnabledForSettings(tc.pluginID) {
 				t.Fatalf("目录回退已启用插件 %q 应识别为启用态", tc.pluginID)
 			}
-			if !tt.HasText("contract-settings-body:" + tc.pluginID) {
-				t.Fatalf("目录回退启用态应渲染设置主体，实际 texts=%q", tt.Texts())
+			if !tt.HasText(wantBodyText) {
+				t.Fatalf("目录回退启用态应渲染设置主体 %q，实际 texts=%q", wantBodyText, tt.Texts())
 			}
 		})
 
@@ -715,7 +720,6 @@ func TestPluginNativeSettingsChildOverlayGuardBlocksSettingsClose(t *testing.T) 
 		wantPID string
 	}{
 		{sec: state.SecWorktree, wantPID: "plume.worktree"},
-		{sec: state.SecUsage, wantPID: "plume.usage"},
 		{sec: state.SecAgents, wantPID: "plume.subagents"},
 		{sec: state.SecBrowser, wantPID: "plume.browser"},
 		{sec: state.SecPlugins, wantPID: ""},

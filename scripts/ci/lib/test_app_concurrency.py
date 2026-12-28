@@ -891,13 +891,13 @@ func goodReadsAndValueMethods(a *state.App, id string, target *state.SessionView
             "POS-R5-independent-same-name-struct-and-external-fields",
             "internal/app/state/app.go",
             {
-                "internal/app/pluginviews/ops/usage/good_independent.go": """package usage
+                "internal/app/pluginviews/ops/image/good_independent.go": """package image
 import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/app/state"
 	"plume/internal/core/session"
 )
-type usagePublishEvent struct {
+type imagePublishEvent struct {
 	Sessions *[]pluginapi.BrowserTabView
 }
 type independentBox struct {
@@ -906,7 +906,7 @@ type independentBox struct {
 	Views     map[string]*state.SessionView
 }
 func (b *independentBox) ReplaceSessionList(list []session.Summary) { b.Sessions = list }
-func goodIndependent(ev usagePublishEvent, resp pluginapi.WebSurfaceStateResponse) {
+func goodIndependent(ev imagePublishEvent, resp pluginapi.WebSurfaceStateResponse) {
 	if ev.Sessions != nil {
 		_ = *ev.Sessions
 	}

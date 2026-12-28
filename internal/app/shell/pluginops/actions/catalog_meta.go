@@ -78,22 +78,36 @@ func mapPluginOverview(
 	}
 }
 
-// PluginCatalog 聚合当前运行时插件目录快照、外部引擎状态与内联设置页可用性（须在 UI 主线程调用）。
-func (h *Host) PluginCatalog(_ locales.Messages) []stateplugins.PluginOverview {
+// PluginCatalog 聚合原生内置模块、运行时插件目录快照、外部引擎状态与内联设置页可用性（须在 UI 主线程调用）。
+func (h *Host) PluginCatalog(m locales.Messages) []stateplugins.PluginOverview {
+	if h == nil {
+		return nil
+	}
+	out := make([]stateplugins.PluginOverview, 0, len(h.deps.NativeBuiltins))
+	seen := make(map[string]struct{}, len(h.deps.NativeBuiltins))
+	for _, spec := range h.deps.NativeBuiltins {
+		if strings.TrimSpace(spec.ID) == "" {
+			continue
+		}
+		seen[spec.ID] = struct{}{}
+		out = append(out, spec.overview(m))
+	}
 	rt := h.pluginRT()
 	if rt == nil {
-		return nil
+		return out
 	}
 	entries := rt.CatalogSnapshot()
 	if len(entries) == 0 {
-		return nil
+		return out
 	}
 	reg := rt.AgentRegistry()
 	byPlugin := reg.AgentsByPlugin()
 	cwd := h.currentSessionCWDOnUI()
 	extUI := h.extUI()
-	out := make([]stateplugins.PluginOverview, 0, len(entries))
 	for _, entry := range entries {
+		if _, dup := seen[entry.ID]; dup {
+			continue
+		}
 		hasInline := extUI != nil && extUI.HasPluginSettings(entry.ID)
 		out = append(out, mapPluginOverview(entry, h.PluginEnginesFrom(reg, byPlugin[entry.ID], cwd), hasInline))
 	}
@@ -135,10 +149,13 @@ func (h *Host) PluginEnginesFrom(
 	return out
 }
 
-// IsPluginEnabled 报告目标插件当前在运行时中是否处于启用态。
+// IsPluginEnabled 报告目标插件或原生内置模块当前是否处于启用态。
 func (h *Host) IsPluginEnabled(pluginID string) bool {
 	if h == nil || strings.TrimSpace(pluginID) == "" {
 		return false
+	}
+	if spec, ok := h.findNativeBuiltin(pluginID); ok {
+		return spec.enabled()
 	}
 	if rt := h.pluginRT(); rt != nil {
 		return rt.IsPluginEnabled(pluginID)
@@ -146,9 +163,12 @@ func (h *Host) IsPluginEnabled(pluginID string) bool {
 	return false
 }
 
-// SetPluginEnabled 切换目标插件的启停态；运行时不可用时返回错误。
+// SetPluginEnabled 切换目标插件或原生内置模块的启停态；运行时不可用时返回错误。
 func (h *Host) SetPluginEnabled(pluginID string, enabled bool) error {
 	if h != nil {
+		if spec, ok := h.findNativeBuiltin(pluginID); ok {
+			return h.setNativeBuiltinEnabled(spec, enabled)
+		}
 		if rt := h.pluginRT(); rt != nil {
 			return rt.SetPluginEnabled(h.workCtx(), pluginID, enabled)
 		}

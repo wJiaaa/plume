@@ -59,7 +59,6 @@ type fakeBackend struct {
 	execFn              func(context.Context, pluginsdk.ExecRequest) (pluginsdk.ExecResult, error)
 	gitFn               func(context.Context, pluginsdk.GitRequest) (pluginsdk.GitResult, error)
 	modelCompleteFn     func(context.Context, pluginsdk.ModelCompleteRequest) (pluginsdk.ModelCompleteResult, error)
-	usageScanFn         func(context.Context, pluginsdk.UsageScanRequest) (pluginsdk.UsageScanResult, error)
 	filesExportRevealFn func(context.Context, string, string) error
 	processStdioFn      func(context.Context, string, json.RawMessage) (json.RawMessage, error)
 	hostActionFn        func(context.Context, uischema.HostAction) (json.RawMessage, error)
@@ -134,7 +133,7 @@ func (b *fakeBackend) handleCapability(ctx context.Context, req pluginapi.Capabi
 		return b.handleFetch(ctx, req.Payload)
 	case pluginapi.CapSessionsRead, pluginapi.CapSessionsWrite, pluginapi.CapSessionsSubsession:
 		return b.handleSessions(req)
-	case pluginapi.CapModelComplete, pluginapi.CapModelImage, pluginapi.CapUsageScan:
+	case pluginapi.CapModelComplete, pluginapi.CapModelImage:
 		return b.handleModel(ctx, req)
 	case pluginapi.CapMediaRW:
 		return b.handleMedia(req)
