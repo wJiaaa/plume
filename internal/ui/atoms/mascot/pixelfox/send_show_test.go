@@ -1,4 +1,4 @@
-// send_show_test.go 验证发送演出从下落、反应到钻走的完整顺序、换阶段不跳动，以及提前收尾。
+// send_show_test.go 验证发送演出从下落、反应到坐回座位的完整顺序、换阶段不跳动，以及提前收尾。
 
 package pixelfox
 
@@ -8,7 +8,10 @@ import (
 	"testing"
 )
 
-const showStep = 1.0 / 60
+const (
+	showStep   = 1.0 / 60
+	showMaxSec = 7.0
+)
 
 type showRun struct {
 	acts []string
@@ -16,16 +19,16 @@ type showRun struct {
 	secs float64
 }
 
-// runSendShow 推进到狐狸藏好为止，并核对阶段切换那一帧没有位置跳动。
+// runSendShow 推进到狐狸坐回座位为止，并核对阶段切换那一帧没有位置跳动。
 func runSendShow(t *testing.T, c *Controller, onStep func(sec float64)) showRun {
 	t.Helper()
 	r := showRun{dur: map[string]float64{}}
 	prevAct, _ := c.Action()
 	prevX, _, prevH := c.Pos()
 	r.acts = append(r.acts, prevAct)
-	for !c.SendShowDone() {
-		if r.secs > SendShowMaxSec {
-			t.Fatalf("演出超过上限 %.1fs 还没结束，停在 %v", SendShowMaxSec, r.acts)
+	for c.SendShowActive() {
+		if r.secs > showMaxSec {
+			t.Fatalf("演出超过上限 %.1fs 还没结束，停在 %v", showMaxSec, r.acts)
 		}
 		if onStep != nil {
 			onStep(r.secs)
@@ -68,60 +71,37 @@ func TestSendShowPlaysEveryReactionInFull(t *testing.T) {
 				t.Fatalf("分类 %q，应为 %q", got, kind)
 			}
 			r := runSendShow(t, c, nil)
-			if len(r.acts) != 3 || r.acts[0] != sendRideActionName || r.acts[1] != act || r.acts[2] != sendLeaveActionName {
-				t.Fatalf("%s: 演出顺序 %v，应为下落、%s、钻走", kind, r.acts, act)
+			if len(r.acts) != 2 || r.acts[0] != sendRideActionName || r.acts[1] != act {
+				t.Fatalf("%s: 演出顺序 %v，应为下落、%s", kind, r.acts, act)
 			}
 			if want := actionTable[act].dur; r.dur[act] < want-2*showStep {
 				t.Fatalf("%s: %s 只演了 %.2fs，应演满 %.2fs", kind, act, r.dur[act], want)
 			}
-			if _, _, h := c.Pos(); h > -sendHiddenCells*DefaultCellSize+0.01 {
-				t.Fatalf("%s: 结束时还露在外面 h=%.1f", kind, h)
-			}
-			c.ResetToRestSeat()
-			if c.SendShowActive() || c.Pose() != RestPose() {
-				t.Fatalf("%s: 复位后应回到静坐", kind)
+			if x, _, h := c.Pos(); math.Abs(x-c.layout.SeatX()) > 0.5 || h != 0 {
+				t.Fatalf("%s: 演完应坐回座位，实际 x=%.1f h=%.1f", kind, x, h)
 			}
 		}
 	}
 }
 
-func TestSendShowLeavesEarlyOnceWithoutJump(t *testing.T) {
+func TestSendShowEndsEarlyWithoutJump(t *testing.T) {
 	for _, at := range []float64{0.1, 0.8, 1.5, 2.4} {
 		for _, text := range []string{"谢谢", "报错了", "?", "帮我写个脚本"} {
 			c := NewController()
 			c.BeginSendShow(SendInput{Text: text}, true)
-			leftAt := -1.0
+			endedAt := -1.0
 			r := runSendShow(t, c, func(sec float64) {
-				if sec >= at {
-					// 逐帧重复请求也只收尾一次。
-					c.LeaveSendShow()
-					if leftAt < 0 {
-						leftAt = sec
-					}
+				if sec >= at && endedAt < 0 {
+					endedAt = sec
+					c.EndSendShow()
 				}
 			})
-			if last := r.acts[len(r.acts)-1]; last != sendDuckActionName {
-				t.Fatalf("%s@%.1fs: 提前收尾应直接钻走，实际 %v", text, at, r.acts)
+			if endedAt >= 0 && r.secs-endedAt > 1.2 {
+				t.Fatalf("%s@%.1fs: 走回座位拖了 %.2fs", text, at, r.secs-endedAt)
 			}
-			if r.secs-leftAt > 1.8 {
-				t.Fatalf("%s@%.1fs: 收尾拖了 %.2fs", text, at, r.secs-leftAt)
+			if x, _, _ := c.Pos(); math.Abs(x-c.layout.SeatX()) > 0.5 {
+				t.Fatalf("%s@%.1fs: 没有回到座位 x=%.1f", text, at, x)
 			}
-		}
-	}
-}
-
-func TestSendLeaveCrossesInputEdgeAtContinuousSpeed(t *testing.T) {
-	for _, name := range []string{sendLeaveActionName, sendDuckActionName} {
-		c := NewController()
-		c.Play(name)
-		_, _, prev := c.Pos()
-		for s := 0.0; s < actionTable[name].dur; s += showStep {
-			c.Step(showStep)
-			_, _, h := c.Pos()
-			if math.Abs(h-prev) > 9*DefaultCellSize {
-				t.Fatalf("%s 在 %.2fs 一帧移动 %.1f 格", name, s, math.Abs(h-prev)/DefaultCellSize)
-			}
-			prev = h
 		}
 	}
 }

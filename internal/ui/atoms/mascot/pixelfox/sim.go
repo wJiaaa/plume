@@ -237,13 +237,7 @@ func (c *Controller) SetTyping(active bool, caretWidth float64) {
 	}
 	if active {
 		if c.act != nil {
-			c.beginInterrupt()
-			c.act = nil
-			c.nextAct = 1.8 + c.nextRand()*3
-			c.hasGlance = false
-			if math.Abs(c.foxX-c.layout.SeatX()) > 0.5 {
-				c.startReturnToSeat()
-			}
+			c.dropAction()
 		}
 		c.typing = 1.4
 		c.caretT = 0
@@ -295,6 +289,7 @@ func (c *Controller) Play(name string) bool {
 		return false
 	}
 	c.beginInterrupt()
+	c.show = sendStageNone
 	c.act = &activeAction{name: name}
 	c.lastAct = name
 	clear(c.auxOnce)
@@ -357,10 +352,6 @@ func (c *Controller) Step(dt float64) {
 	c.caretT += dt
 	c.stepParts(dt)
 	c.stepHat(dt)
-	if c.show == sendStageGone {
-		c.stepSendGone()
-		return
-	}
 
 	st := RestPose()
 	if int(math.Floor(c.clock/0.62))%3 == 2 {
@@ -510,15 +501,12 @@ func (c *Controller) stepAction(dt float64, st *Pose, mouseNear bool) (res actio
 		c.introHold = true
 		c.parts = c.parts[:0]
 		*st = RestPose()
-	case c.show != sendStageNone:
-		endX := c.layout.SeatX()
-		if res.hasX {
-			endX = res.x
-		} else if c.hasAnchor {
-			endX = c.anchorX
-		}
-		c.advanceSendShow(endX)
+	case c.show == sendStageRide:
+		// 当帧接上反应，不留静坐空帧。
+		c.show = sendStageReact
+		c.startShowAction(c.showNext)
 	default:
+		c.show = sendStageNone
 		c.act = nil
 		c.nextAct = 1.8 + c.nextRand()*3
 		c.hasGlance = false

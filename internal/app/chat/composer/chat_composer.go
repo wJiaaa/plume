@@ -379,14 +379,9 @@ func (a *view) buildComposerFor(opts PersistentOptions, cp *pane.ChatPane) {
 				if isChild || isPopout {
 					return
 				}
-				ui.Show(centeredFn, func() {
-					a.buildWelcomePixelFox(pc, pal, welcomeFoxAnchors{
-						card: &card, above: &aboveBox, aboveSize: aboveSize, auxSize: auxSize,
-						input: inputSig, focused: inputFocusedSig,
-					})
-				})
-				ui.Show(func() bool { return !centeredFn() }, func() {
-					a.buildSendFarewellPixelFox(pc, pal, &card, aboveSize, auxSize, inputSig)
+				a.buildWelcomePixelFox(pc, pal, welcomeFoxAnchors{
+					card: &card, above: &aboveBox, aboveSize: aboveSize, auxSize: auxSize,
+					input: inputSig, focused: inputFocusedSig, centered: centeredFn,
 				})
 			})
 		})

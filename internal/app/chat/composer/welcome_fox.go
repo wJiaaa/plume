@@ -1,4 +1,4 @@
-// welcome_fox.go 负责将像素狐狸无布局侵入地挂载到首页输入框上沿右端，处理响应式避让、裁剪防穿透、灵性交互与静止零重绘调度。
+// welcome_fox.go 负责将像素狐狸无布局侵入地挂载到首页与对话页的输入框上沿右端，处理响应式避让、裁剪防穿透、灵性交互与静止零重绘调度。
 package composer
 
 import (
@@ -21,9 +21,10 @@ type welcomeFoxAnchors struct {
 	auxSize   ui.Reader[ui.Size]
 	input     *ui.Signal[string]
 	focused   *ui.Signal[bool]
+	centered  func() bool // 输入框是否居中，即是否在首页
 }
 
-// homeFox 是首页一个窗格里的狐狸：控制器决定它做什么，这里负责何时推进、画在哪、什么时候让位。
+// homeFox 是一个窗格里坐在输入框上的狐狸，从首页一直陪到对话页：控制器决定它做什么，这里负责何时推进、画在哪、什么时候让位。
 type homeFox struct {
 	a       *view
 	c       *ui.Context
@@ -47,11 +48,13 @@ type homeFox struct {
 
 	alpha      float64
 	alphaSig   *ui.Signal[float32]
+	duck       float64 // 往输入框后面缩了多少，0 是坐好，1 是只露耳朵和眼睛
 	card       ui.Rect
 	scale      float64
 	scaleSrc   ui.Reader[float32]
 	paintedSig uint64
 	paintedA   float32
+	paintedD   float64
 	lastTick   time.Time
 	mounted    bool
 
@@ -81,8 +84,9 @@ func (a *view) buildWelcomePixelFox(pc paneComposer, pal ui.Reader[theme.Palette
 		f.alpha = 0
 	}
 	rt.alpha = f.alpha
+	f.duck = f.duckTarget()
 	f.alphaSig = ui.NewSignal(float32(f.alpha))
-	rt.wakeLoop = f.startLoop
+	rt.onSent = f.onSent
 	f.frameLoop = ui.OnFrame(func(fr ui.Frame) bool { return f.advance(fr.Now) })
 	f.frameLoop.Stop()
 	f.mountLayer()
@@ -123,6 +127,11 @@ func (f *homeFox) bindVisibility() {
 	f.hoverCard = ui.NewMemo(func() bool { return a.app.SidebarSignals().WatchHoverKind() != state.HoverCardNone })
 }
 
+func (f *homeFox) atHome() bool { return ui.Untrack(f.anchors.centered) }
+
+// flying 为真时输入框正从首页落向对话页底部。
+func (f *homeFox) flying() bool { return f.pc.draft.ComposerFlightActive }
+
 func (f *homeFox) suppressed() bool {
 	return !f.active.Peek() || f.aboveBlocked.Peek() || f.narrow.Peek() || f.introHidden.Peek() || !f.enabled.Peek()
 }
@@ -134,9 +143,9 @@ func (f *homeFox) targetAlpha() float64 {
 	return 1
 }
 
-// needsFrames 判断是否还要逐帧推进：动作没演完，或显隐还在过渡。
+// needsFrames 判断是否还要逐帧推进：动作没演完，显隐还在过渡，或正往下缩、往上探。
 func (f *homeFox) needsFrames() bool {
-	return f.ctrl.NeedsContinuousFrame() || math.Abs(f.alpha-f.targetAlpha()) > 0.005
+	return f.ctrl.NeedsContinuousFrame() || math.Abs(f.alpha-f.targetAlpha()) > 0.005 || f.duck != f.duckTarget()
 }
 
 func (f *homeFox) paused() bool { return f.reduced.Peek() || f.hoverCard.Peek() }
@@ -156,7 +165,8 @@ func (f *homeFox) readScale() float64 {
 }
 
 func (f *homeFox) resolveCard(bounds ui.Rect) ui.Rect {
-	if f.anchors.card.Valid() {
+	// 输入框飞行时整棵子树一起平移，card.Bounds() 已含这段位移；这时只能用图层自己的坐标，否则位移会算两遍。
+	if !f.flying() && f.anchors.card.Valid() {
 		if r := f.anchors.card.Bounds(); r.W > 0 {
 			return r
 		}
@@ -181,13 +191,17 @@ func (f *homeFox) syncLayout(bounds ui.Rect, scale float64, inDraw bool) (layout
 		f.scale = scale
 	}
 	var greet, sub ui.Rect
-	if f.ps != nil && f.ps.WelcomeGreetingEl.Valid() {
+	home := f.atHome()
+	if home && f.ps != nil && f.ps.WelcomeGreetingEl.Valid() {
 		greet = f.ps.WelcomeGreetingEl.Bounds()
 	}
-	if f.ps != nil && f.ps.WelcomeSublineEl.Valid() {
+	if home && f.ps != nil && f.ps.WelcomeSublineEl.Valid() {
 		sub = f.ps.WelcomeSublineEl.Bounds()
 	}
 	layout, blocked = computeWelcomeFoxLayout(card, greet, sub, f.scale)
+	if !home {
+		f.limitToTranscript(&layout)
+	}
 	if card.W > 0 {
 		f.ctrl.SetLayout(layout)
 		if f.ps != nil {
@@ -205,6 +219,16 @@ func (f *homeFox) syncLayout(bounds ui.Rect, scale float64, inDraw bool) (layout
 		}
 	}
 	return layout, blocked
+}
+
+// limitToTranscript 让狐狸在对话页里安分些：平时只做原地小动作；发送反应可以放开演，正文挨近了就提前坐回去。
+func (f *homeFox) limitToTranscript(layout *pixelfox.Layout) {
+	if !f.flying() && transcriptNearsFox(f.a.app, f.pc.cp, layout.CompY) {
+		f.ctrl.EndSendShow()
+	}
+	if !f.ctrl.SendShowActive() {
+		layout.LeftClearance = pixelfox.SeatClearance(layout.EffectiveCellSize())
+	}
 }
 
 // ---- 推进与唤醒 ----
@@ -238,8 +262,8 @@ func (f *homeFox) repaintIfChanged() {
 		return
 	}
 	sig, alpha := f.ctrl.VisualSignature(), float32(f.alpha)
-	if sig != f.paintedSig || math.Abs(float64(alpha-f.paintedA)) > 0.002 {
-		f.paintedSig, f.paintedA = sig, alpha
+	if sig != f.paintedSig || math.Abs(float64(alpha-f.paintedA)) > 0.002 || f.duck != f.paintedD {
+		f.paintedSig, f.paintedA, f.paintedD = sig, alpha, f.duck
 		f.el.Repaint()
 	}
 }
@@ -250,13 +274,14 @@ func (f *homeFox) showNow() {
 	recordWelcomeFoxTrace(f.ctrl, f.alpha)
 }
 
-// endFarewell 在首页真正出现在屏幕上时才收掉没演完的发送反应。
-// 草稿转正式会话的瞬间首页会被重建又立刻拆掉，构建时就清会误伤演出。
-func (f *homeFox) endFarewell() {
-	if f.rt.farewellArmed || !f.rt.farewellUntil.IsZero() {
-		clearWelcomeFoxFarewellInBuild(f.c, f.rt)
-		f.ctrl.ResetToRestSeat()
+// onSent 在发送反应选好后立即开演；减弱动态效果时换成静态表情，停一会儿再坐好。
+func (f *homeFox) onSent() {
+	f.showNow()
+	if f.reduced.Peek() {
+		f.restoreReducedLater(welcomeFoxSendReducedDur)
+		return
 	}
+	f.startLoop()
 }
 
 // stepFox 按不超过 50ms 的小步推进，抓帧或后台耗时较长时也不丢真实流逝的时间。
@@ -270,14 +295,14 @@ func stepFox(ctrl *pixelfox.Controller, dt float64) {
 
 // advance 推进一帧并返回是否还要继续逐帧。
 func (f *homeFox) advance(now time.Time) bool {
-	f.endFarewell()
 	dt := math.Min(math.Max(0, now.Sub(f.lastTick).Seconds()), welcomeFoxMaxCatchupSec)
 	f.lastTick = now
-	if f.anchors.card.Valid() {
+	if f.anchors.card.Valid() && !f.flying() {
 		f.syncLayout(f.el.Bounds(), 0, false)
 	}
 	target := f.targetAlpha()
 	f.fadeToward(target, dt)
+	f.duckToward(f.duckTarget(), dt)
 	// 完全隐藏且保持抑制态时彻底停钟，零后台步进。
 	if f.alpha <= 0.001 && target == 0 {
 		cancelFoxTimer(&f.cancelBackup)
@@ -393,7 +418,7 @@ func (f *homeFox) mountLayer() {
 		s.ZIndex(2),
 		ui.LiveOpacity(f.alphaSig),
 	).HitTest(func(x, y float32, _ ui.Rect) bool {
-		return !f.suppressed() && f.alpha >= 0.25 && f.ctrl.HitTest(float64(x), float64(y))
+		return !f.suppressed() && f.alpha >= 0.25 && f.hit(float64(x), float64(y))
 	}).OnPointer(f.click).Draw(f.draw)
 }
 
@@ -401,7 +426,7 @@ func (f *homeFox) click(ev ui.PointerEvent) {
 	if ev.Kind != ui.PointerPress || ev.Button != 0 || f.suppressed() || f.alpha < 0.25 {
 		return
 	}
-	if !f.ctrl.ClickAt(float64(ev.Window.X), float64(ev.Window.Y)) {
+	if !f.ctrl.ClickAt(float64(ev.Window.X), float64(ev.Window.Y)-f.duckOffset()) {
 		return
 	}
 	f.showNow()
@@ -413,7 +438,6 @@ func (f *homeFox) click(ev ui.PointerEvent) {
 }
 
 func (f *homeFox) draw(p *ui.Painter, bounds ui.Rect) {
-	f.endFarewell()
 	if !f.active.Peek() || !f.enabled.Peek() || f.alpha <= 0.001 {
 		return
 	}
@@ -422,8 +446,15 @@ func (f *homeFox) draw(p *ui.Painter, bounds ui.Rect) {
 		return
 	}
 	paint := func() {
-		dark := f.pal.Peek().DarkMix > 0.5
-		pixelfox.Draw(p, f.ctrl, float32(layout.SeatX()), float32(layout.CompY), float32(layout.CellSize), p.Scale(), dark)
+		dark, off := f.pal.Peek().DarkMix > 0.5, float32(f.duckOffset())
+		fox := func() {
+			pixelfox.Draw(p, f.ctrl, float32(layout.SeatX()), float32(layout.CompY)+off, float32(layout.CellSize), p.Scale(), dark)
+		}
+		if off == 0 {
+			fox()
+			return
+		}
+		p.Clip(ui.Rect{X: bounds.X, Y: bounds.Y, W: bounds.W, H: float32(layout.CompY) - bounds.Y}, 0, fox)
 	}
 	acOpen := f.pc.ac != nil && f.pc.ac.Open
 	if clipTop := resolveWelcomeFoxOverlayClipTop(f.anchors.above, acOpen, f.card); clipTop > bounds.Y {
@@ -451,7 +482,7 @@ func (f *homeFox) notifyPainted() {
 // afterFrame 每帧排版完成后同步真实卡片与问候语位置（窗口缩放、侧栏开合、分屏或语言切换自动更新窄屏阻挡）；
 // 仅首次挂载初始化透明度与唤醒调度，静置时无帧渲染零开销。
 func (f *homeFox) afterFrame() {
-	if !f.el.Valid() {
+	if !f.el.Valid() || f.flying() && f.mounted {
 		return
 	}
 	prevCard := f.card
@@ -460,6 +491,7 @@ func (f *homeFox) afterFrame() {
 		if !blocked && f.card != prevCard && f.alpha > 0.001 {
 			f.el.Repaint()
 		}
+		f.followScroll()
 		return
 	}
 	f.mounted = true
@@ -470,164 +502,9 @@ func (f *homeFox) afterFrame() {
 		return
 	}
 	recordWelcomeFoxTrace(f.ctrl, f.alpha)
+	if f.reduced.Peek() {
+		// 反应表情还没换回来时输入框可能随会话重建，由新图层接着归位。
+		f.restoreReducedLater(welcomeFoxSendReducedDur)
+	}
 	f.resume()
-}
-
-// ---- 监听 ----
-
-// watchChange 监听 read 的变化，忽略建立监听时的第一次回调。
-func watchChange[T comparable](read func() T, on func(cur, prev T)) {
-	first := true
-	ui.Watch(read, func(cur, prev T) {
-		if first {
-			first = false
-			return
-		}
-		on(cur, prev)
-	})
-}
-
-// watchVisibility 监听活动窗格、上方内容让位、窄屏宽距阻挡、3D 开场抑制与设置开关变化，任意解除都能从停钟态自动唤醒。
-func (f *homeFox) watchVisibility() {
-	watchChange(func() [5]bool {
-		return [5]bool{f.active.Get(), f.aboveBlocked.Get(), f.narrow.Get(), f.introHidden.Get(), f.enabled.Get()}
-	}, func(cur, prev [5]bool) {
-		introToggled, prefToggled := cur[3] != prev[3], cur[4] != prev[4]
-		if prefToggled {
-			clearWelcomeFoxFarewell(f.rt)
-			if cur[4] {
-				// 设置重新开启时直接稳坐原位，不重放 3D 开场。
-				f.ctrl.ResetToRestSeat()
-			}
-		}
-		if !ui.Untrack(f.readRed) && !introToggled && !prefToggled {
-			f.startLoop()
-			return
-		}
-		f.setAlpha(f.targetAlpha())
-		f.repaint()
-		recordWelcomeFoxTrace(f.ctrl, f.alpha)
-		if f.alpha == 0 {
-			f.stopAll()
-		} else if !f.paused() {
-			f.lastTick = f.c.Now()
-			f.resume()
-		}
-	})
-}
-
-// watchAppearance 监听明暗主题、屏幕缩放、减弱动态效果与侧栏悬停卡的热切换。
-func (f *homeFox) watchAppearance() {
-	theme.RepaintOn(f.el, f.pal)
-	if f.scaleSrc != nil {
-		watchChange(f.scaleSrc.Get, func(cur, _ float32) {
-			if cur > 0 {
-				f.scale = float64(cur)
-			}
-			if f.el.Valid() {
-				f.syncLayout(f.el.Bounds(), float64(cur), false)
-				f.el.Repaint()
-			}
-		})
-	}
-	watchChange(func() [2]bool { return [2]bool{f.reduced.Get(), f.hoverCard.Get()} }, func(cur, _ [2]bool) {
-		reduced, covered := cur[0], cur[1]
-		f.ctrl.SetReducedMotion(reduced)
-		if !reduced {
-			cancelFoxTimer(&f.cancelRestore)
-		}
-		if reduced || covered {
-			f.stopLoop()
-			if reduced {
-				f.setAlpha(f.targetAlpha())
-				f.repaint()
-				recordWelcomeFoxTrace(f.ctrl, f.alpha)
-			}
-			return
-		}
-		if !f.suppressed() && f.alpha > 0.001 {
-			f.lastTick = f.c.Now()
-			f.resume()
-		}
-	})
-}
-
-// watchHat 给狐狸换上或摘下插件指定的小帽；首次启动开场期间不戴，等它在首页坐稳再从头顶落下来。
-func (f *homeFox) watchHat() {
-	if f.a.host.MascotHat == nil {
-		return
-	}
-	hat := ui.NewMemo(func() *pixelfox.Hat {
-		ps := f.a.app.PluginsSignals()
-		_, _ = ps.WatchLightSlots(), ps.WatchCatalog()
-		if f.a.app.PluginSurfaces != nil {
-			_ = f.a.app.PluginSurfaces.Rev()
-		}
-		if f.introHidden.Get() {
-			return nil
-		}
-		return f.a.host.MascotHat()
-	})
-	f.ctrl.WearHat(ui.Untrack(hat.Get))
-	watchChange(hat.Get, func(cur, _ *pixelfox.Hat) {
-		f.ctrl.WearHat(cur)
-		f.repaint()
-		if !f.suppressed() && !f.paused() {
-			f.lastTick = f.c.Now()
-			f.resume()
-		}
-	})
-}
-
-// watchPointer 监听本窗口指针移动以驱动眼睛先动、头慢半拍跟随（减弱动态效果下仅静态换姿，零连续帧），返回注销函数。
-func (f *homeFox) watchPointer() func() {
-	if f.win == nil {
-		return func() {}
-	}
-	return f.win.RegisterPointerMoveObserver(func(x, y float32) {
-		if f.suppressed() {
-			return
-		}
-		f.ctrl.SetMouse(float64(x), float64(y))
-		if f.reduced.Peek() {
-			f.showNow()
-			return
-		}
-		recordWelcomeFoxTrace(f.ctrl, f.alpha)
-		f.startLoop()
-	})
-}
-
-// watchTyping 监听首页输入框打字与输入法预编辑变化，低头看向光标附近（减弱动态效果下静态换姿并在停打后归位）。
-func (f *homeFox) watchTyping() {
-	pc, anchors := f.pc, f.anchors
-	if pc.cp.Child.ComposerDisabled {
-		return
-	}
-	watchChange(func() [2]string {
-		return [2]string{anchors.input.Get(), pc.draft.ComposerField.WatchPreedit()}
-	}, func(cur, prev [2]string) {
-		if cur == prev || f.suppressed() {
-			return
-		}
-		if cur[0] == "" && cur[1] == "" {
-			f.ctrl.SetTyping(false, 0)
-			if f.reduced.Peek() {
-				cancelFoxTimer(&f.cancelRestore)
-				f.showNow()
-			}
-			return
-		}
-		if !anchors.focused.Peek() && (pc.inputEl == nil || !pc.inputEl.Valid() || !pc.inputEl.Focused()) {
-			return
-		}
-		f.ctrl.SetTyping(true, resolveTypingCaretWidth(pc, f.card))
-		if f.reduced.Peek() {
-			f.showNow()
-			f.restoreReducedLater(welcomeFoxReducedTypingIdleDur)
-			return
-		}
-		recordWelcomeFoxTrace(f.ctrl, f.alpha)
-		f.startLoop()
-	})
 }

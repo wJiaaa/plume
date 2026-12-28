@@ -576,15 +576,15 @@ func TestWelcomeFoxSessionSwitchPreservesState(t *testing.T) {
 	}
 	xBefore, yBefore, _ := ctrlBefore.Pos()
 
-	// 切到有消息会话（mode=2），欢迎页卸载。
+	// 切到有消息会话（mode=2），欢迎页卸载，狐狸跟着输入框留下。
 	h.modeSig.Set(2)
 	for range 4 {
 		h.tt.Frame()
 	}
 	cardInChat := h.cardRect()
 	imgInChat := h.tt.Image()
-	if _, cnt := findFoxOrangeBounds(imgInChat, ui.Rect{X: cardInChat.X, Y: max(float32(0), cardInChat.Y-140), W: cardInChat.W + 20, H: 148}, 1); cnt > 0 {
-		t.Fatalf("进入有消息对话后不应显示像素狐狸: orange=%d", cnt)
+	if _, cnt := findFoxOrangeBounds(imgInChat, ui.Rect{X: cardInChat.X, Y: max(float32(0), cardInChat.Y-140), W: cardInChat.W + 20, H: 148}, 1); cnt < 60 {
+		t.Fatalf("进入有消息的对话后狐狸应接着坐在输入框上: orange=%d", cnt)
 	}
 
 	// 切回空会话首页（mode=1），狐狸应复用原控制器且仍在原位坐着。

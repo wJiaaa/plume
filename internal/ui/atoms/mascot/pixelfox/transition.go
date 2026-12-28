@@ -194,6 +194,16 @@ func (c *Controller) beginInterrupt() {
 	c.returning = false
 }
 
+// dropAction 打断正在演的动作，停在座位以外时顺势跑回去。
+func (c *Controller) dropAction() {
+	c.beginInterrupt()
+	c.show = sendStageNone
+	c.act = nil
+	c.nextAct = 1.8 + c.nextRand()*3
+	c.hasGlance = false
+	c.startReturnToSeat()
+}
+
 // startReturnToSeat 启动从当前水平坐标跑回默认座位的过渡状态。
 func (c *Controller) startReturnToSeat() {
 	seat := c.layout.SeatX()
@@ -207,7 +217,7 @@ func (c *Controller) startReturnToSeat() {
 	c.returning = true
 	c.retFrontOnly = !c.ActionFitsClearance("patrol")
 	if c.retFrontOnly && c.layout.LeftClearance > 0 {
-		minSafeX := seat - math.Max(0, c.layout.LeftClearance-14*c.layout.EffectiveCellSize())
+		minSafeX := seat - math.Max(0, c.layout.LeftClearance-seatActionCells*c.layout.EffectiveCellSize())
 		if c.foxX < minSafeX {
 			c.foxX = minSafeX
 		}
@@ -229,17 +239,11 @@ func (c *Controller) enforceClearance() {
 	seat := c.layout.SeatX()
 	minAllowedX := seat - c.layout.LeftClearance
 	if c.act != nil && !c.ActionFitsClearance(c.act.name) {
-		c.beginInterrupt()
-		c.act = nil
-		c.nextAct = 1.8 + c.nextRand()*3
-		c.hasGlance = false
-		if math.Abs(c.foxX-seat) > 0.5 {
-			c.startReturnToSeat()
-		}
+		c.dropAction()
 	}
 	if c.returning && !c.ActionFitsClearance("patrol") {
 		c.retFrontOnly = true
-		minSafeX := seat - math.Max(0, c.layout.LeftClearance-14*c.layout.EffectiveCellSize())
+		minSafeX := seat - math.Max(0, c.layout.LeftClearance-seatActionCells*c.layout.EffectiveCellSize())
 		if c.foxX < minSafeX {
 			c.foxX = minSafeX
 		}
