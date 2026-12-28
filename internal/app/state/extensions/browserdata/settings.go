@@ -109,12 +109,13 @@ func (s BrowserSettings) SearchEngineName(id string) string {
 
 // IsBookmarked 判断指定网址是否已存在于 browser.json 单轨收藏/起始页快捷入口中。
 func (s BrowserSettings) IsBookmarked(rawURL string) bool {
-	return s.StartPage.HasBookmarkURL(rawURL)
+	_, ok := FindStartPageAppByURL(s.StartPage.Apps, rawURL)
+	return ok
 }
 
 // FindBookmark 按规范化网址在 browser.json 单轨收藏/起始页快捷入口中查找条目。
 func (s BrowserSettings) FindBookmark(rawURL string) (StartPageApp, bool) {
-	return s.StartPage.FindBookmarkByURL(rawURL)
+	return FindStartPageAppByURL(s.StartPage.Apps, rawURL)
 }
 
 // SaveStartPageApp 新增或更新单轨起始页收藏/快捷入口条目。

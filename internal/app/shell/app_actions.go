@@ -349,15 +349,13 @@ func (a *app) wireWebRuntime() {
 	a.webSettingsRev = ui.NewSignal(uint64(0))
 	a.webExternal = &deskWebExternalBackend{app: a}
 	a.webPanelCtrl = panelctrl.New(panelctrl.Deps{
-		PanelCtrl:        a.panelCtrl,
-		SessionStore:     a.RT.Data.Store,
-		BrowserPanelKind: state.PanelBrowser,
-		PreviewPanelKind: state.PanelWebPreview,
-		LifeCtx:          a.lifecycleCtx,
-		Spawn:            a.RT.Spawn,
-		PostUI:           a.RT.PostUI,
-		CallUI:           a.RT.CallUI,
-		ActiveSessionID:  a.ActiveSessionID,
+		PanelCtrl:       a.panelCtrl,
+		SessionStore:    a.RT.Data.Store,
+		LifeCtx:         a.lifecycleCtx,
+		Spawn:           a.RT.Spawn,
+		PostUI:          a.RT.PostUI,
+		CallUI:          a.RT.CallUI,
+		ActiveSessionID: a.ActiveSessionID,
 		ResolveSessionCWD: func(sid string) string {
 			return a.resolveSessionCWDSafe(a.lifecycleCtx(), sid)
 		},
@@ -418,7 +416,6 @@ func (a *app) wireWebRuntime() {
 		OnStopInspectForAgent: a.webPanelCtrl.StopInspectForAgent,
 		OnRevealBrowserPanel:  func(sid string) { a.RT.PostUI(func() { a.webPanelCtrl.RevealBrowserPanelPolite(sid) }) },
 		OnOpenBrowserSettings: func() { a.RT.PostUI(func() { a.OpenSettings(state.SecBrowser) }) },
-		OnOpenPreviewPanel:    func(sid, snapID string) { a.RT.PostUI(func() { a.openNativeWebPreviewPanel(sid, snapID) }) },
 		OnBrowserMutated:      func(sid, tabID string) { a.webPanelCtrl.NotifyBrowserPageMeta(sid, tabID) },
 		OnPreviewMutated:      func(_, _ string) { a.webPanelCtrl.NotifyPreview() },
 		OnPendingChanged:      func(_ string) { a.webPanelCtrl.NotifyLocal() },
@@ -480,9 +477,9 @@ func (a *app) ensureWebServiceWithDriver(drv deskweb.PageDriver) *deskweb.Servic
 				a.webPanelCtrl.NotifyLocal()
 			}
 		},
-		OnBrowserRevealPanel: func(sid string) {
-			if a.RT != nil && a.webPanelCtrl != nil {
-				a.RT.PostUI(func() { a.webPanelCtrl.RevealBrowserPanelPolite(sid) })
+		OnOpenVerificationTab: func(sid string, target deskweb.ResolvedTarget) {
+			if a.webPanelCtrl != nil {
+				a.webPanelCtrl.OpenVerificationTab(sid, target)
 			}
 		},
 		OnChromeSyncStatus: func(_ chromesync.ChromeSyncStatus) { a.bumpWebSettingsRev() },

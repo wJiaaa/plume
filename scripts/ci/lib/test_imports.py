@@ -929,8 +929,8 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             self.assertIn("esbuild", buf_err.getvalue())
 
     def test_pluginops_dag_and_cross_domain_boundaries(self):
-        # G002: 11 条正向同域边逐条通过（已清退 pluginops/ssh 与 pluginops/web）。
-        self.assertEqual(len(ci.PLUGINOPS_REQUIRED_EDGES), 11)
+        # G002: 12 条正向同域边逐条通过（含 pluginops/collab -> turnctl/collab）。
+        self.assertEqual(len(ci.PLUGINOPS_REQUIRED_EDGES), 12)
         for src, dst in ci.PLUGINOPS_REQUIRED_EDGES:
             with self.subTest(positive_edge=f"{src} -> {dst}"):
                 self.assertEqual(ci.check_dependency_edge(src, dst), [])
@@ -1004,7 +1004,55 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             with self.subTest(cross_positive=f"{src} -> {dst}"):
                 self.assertEqual(ci.check_dependency_edge(src, dst), [])
 
-        # 三平台并集不变量：全部 3 叶子 + 11 条边齐全通过；缺边、容器含 Go 文件、多余叶子均失败。
+    def test_turnctl_collab_and_delivery_leaf_boundaries(self):
+        tc_collab = "plume/internal/app/shell/turnctl/collab"
+        peer_pkg = "plume/internal/core/agent/delivery/peer"
+        role_pkg = "plume/internal/core/agent/delivery/rolepolicy"
+
+        positive = [
+            ("plume/internal/app/shell", tc_collab),
+            ("plume/internal/app/shell/pluginops/collab", tc_collab),
+            (tc_collab, "plume/internal/app/shell/turnctl"),
+            (tc_collab, "plume/internal/app/shell/sessionctl"),
+            (tc_collab, "plume/internal/app/shell/turnhost"),
+            (tc_collab, "plume/internal/app/shell/turnhost/sessionops"),
+            (tc_collab, "plume/internal/core/agent/delivery"),
+            (tc_collab, peer_pkg),
+            (tc_collab, role_pkg),
+            (tc_collab, "plume/internal/app/state/extensions/collabdata"),
+            ("plume/internal/plugin/runtime/capext", peer_pkg),
+            ("plume/internal/plugin/runtime/capext/subsessions", role_pkg),
+            (peer_pkg, "plume/internal/infra/redact"),
+            (role_pkg, "plume/internal/infra/storage/atomicfile"),
+        ]
+        for src, dst in positive:
+            with self.subTest(collab_positive=f"{src} -> {dst}"):
+                self.assertEqual(ci.check_dependency_edge(src, dst), [])
+
+        negative = [
+            # turnctl 绝不可反向导入 turnctl/collab
+            ("plume/internal/app/shell/turnctl", tc_collab),
+            # turnctl/collab 绝不可反向依赖 pluginops/*、shell 根包或 pluginviews
+            (tc_collab, "plume/internal/app/shell/pluginops/collab"),
+            (tc_collab, "plume/internal/app/shell"),
+            (tc_collab, "plume/internal/app/pluginviews/collab/sidechat"),
+            # L1 delivery/{peer,rolepolicy} 保持零互引、零反向依赖与零 GUI/State/PluginAPI 依赖
+            (peer_pkg, role_pkg),
+            (role_pkg, peer_pkg),
+            (peer_pkg, "plume/internal/core/agent"),
+            (role_pkg, "plume/internal/core/agent"),
+            (peer_pkg, "plume/internal/app/state"),
+            (role_pkg, "plume/internal/ui/tokens/theme"),
+            (peer_pkg, f"{ci.P}/pluginapi"),
+            (role_pkg, f"{ci.P}/pluginapi"),
+        ]
+        for src, dst in negative:
+            with self.subTest(collab_negative=f"{src} -> {dst}"):
+                errs = ci.check_dependency_edge(src, dst)
+                self.assertTrue(errs, f"期望拒绝越界边 {src} -> {dst}，但被放行")
+
+    def test_pluginops_union_invariants_after_turnctl_collab(self):
+        # 三平台并集不变量：全部 3 叶子 + 12 条边齐全通过；缺边、容器含 Go 文件、多余叶子均失败。
         full_seen = {"plume/internal/app/shell", *ci.PLUGINOPS_LEAF_PKGS}
         full_union: dict[str, set[str]] = {}
         for src, dst in ci.PLUGINOPS_REQUIRED_EDGES:

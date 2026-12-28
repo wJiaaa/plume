@@ -81,22 +81,6 @@ func FindStartPageAppByURL(apps []StartPageApp, rawURL string) (StartPageApp, bo
 	return StartPageApp{}, false
 }
 
-// HasStartPageAppURL 判断指定网址是否已存在于统一收藏/快捷入口列表中。
-func HasStartPageAppURL(apps []StartPageApp, rawURL string) bool {
-	_, ok := FindStartPageAppByURL(apps, rawURL)
-	return ok
-}
-
-// HasBookmarkURL 判断起始页统一收藏列表中是否已包含指定网址。
-func (c StartPageConfig) HasBookmarkURL(rawURL string) bool {
-	return HasStartPageAppURL(c.Apps, rawURL)
-}
-
-// FindBookmarkByURL 按规范化网址从起始页统一收藏列表中查找匹配条目。
-func (c StartPageConfig) FindBookmarkByURL(rawURL string) (StartPageApp, bool) {
-	return FindStartPageAppByURL(c.Apps, rawURL)
-}
-
 // MatchStartPageApps 按名称或网址不区分大小写检索匹配的收藏条目，供地址栏建议列表使用。
 func MatchStartPageApps(apps []StartPageApp, query string, limit int) []StartPageApp {
 	if len(apps) == 0 {

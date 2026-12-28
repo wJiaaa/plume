@@ -1,12 +1,9 @@
-// sessions_ops.go 实现后台任务跟踪（bgjobs.track）、唤醒调度（wakeups.schedule）、父队列透传、
-// 会话权威状态推导与列表页装配，以及协作队列/任务 DTO 辅助转换。
+// sessions_ops.go 实现后台任务跟踪（bgjobs.track）、唤醒调度（wakeups.schedule）、父队列协议转发、
+// 会话权威状态推导与列表页装配。
 package capext
 
 import (
-	"cmp"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -217,206 +214,68 @@ func (h *sessionHandler) handleDeliverySend(ctx context.Context, req capgate.Req
 	case "", "send":
 		return h.writeSend(ctx, req, false)
 	case "report":
-		return h.subReport(ctx, req)
+		sid, err := resolvePayloadSessionID(req.Payload, req.SessionID)
+		if err != nil {
+			return nil, err
+		}
+		rep, err := h.deps.SessionOps.ReportSession(ctx, sid)
+		if err != nil {
+			return nil, capimpl.MapErr(ctx, err)
+		}
+		return capimpl.MarshalJSON(map[string]any{"sessionId": sid, "report": rep})
 	default:
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown delivery.send action %q", req.Action))
 	}
-}
-
-func (h *sessionHandler) resolveParentQueueOps() ParentQueueOps {
-	if h.deps.ParentQueueOps != nil {
-		return h.deps.ParentQueueOps
-	}
-	if h.deps.Store == nil {
-		return nil
-	}
-	return NewDefaultParentQueueOps(ParentQueueConfig{
-		Store:      h.deps.Store,
-		TaskLedger: h.deps.TaskLedger,
-		SessionOps: h.deps.SessionOps,
-	})
 }
 
 func (h *sessionHandler) handleParentEnqueue(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
 	if err := capgate.ContextError(ctx); err != nil {
 		return nil, err
 	}
+	pq := h.deps.ParentQueueOps
+	if pq == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "parent queue operations are not configured")
+	}
 	action := strings.ToLower(strings.TrimSpace(req.Action))
-	if pq := h.resolveParentQueueOps(); pq != nil {
-		switch action {
-		case "", pluginapi.ParentEnqueueActionEnqueue:
-			return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.ParentEnqueueRequest) (pluginapi.ParentEnqueueResponse, error) {
-				if strings.TrimSpace(in.ParentSessionID) == "" && strings.TrimSpace(in.SessionID) == "" {
-					in.ParentSessionID = strings.TrimSpace(req.SessionID)
-				}
-				return pq.Enqueue(c, req.Caller.PluginID, in)
-			})
-		case pluginapi.ParentEnqueueActionSend:
-			return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.ParentEnqueueRequest) (pluginapi.ParentEnqueueResponse, error) {
-				if strings.TrimSpace(in.ParentSessionID) == "" && strings.TrimSpace(in.SessionID) == "" {
-					in.ParentSessionID = strings.TrimSpace(req.SessionID)
-				}
-				return pq.Send(c, req.Caller.PluginID, in)
-			})
-		case pluginapi.ParentEnqueueActionSteer:
-			return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.ParentEnqueueRequest) (pluginapi.ParentEnqueueResponse, error) {
-				if strings.TrimSpace(in.ParentSessionID) == "" && strings.TrimSpace(in.SessionID) == "" {
-					in.ParentSessionID = strings.TrimSpace(req.SessionID)
-				}
-				return pq.Steer(c, req.Caller.PluginID, in)
-			})
-		case pluginapi.ParentEnqueueActionClear:
-			return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.ParentEnqueueClearRequest) (pluginapi.ParentEnqueueClearResponse, error) {
-				if strings.TrimSpace(in.ParentSessionID) == "" && strings.TrimSpace(in.SessionID) == "" {
-					in.ParentSessionID = strings.TrimSpace(req.SessionID)
-				}
-				return pq.Clear(c, in)
-			})
-		case pluginapi.ParentEnqueueActionList:
-			return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.ParentEnqueueListRequest) (pluginapi.ParentEnqueueListResponse, error) {
-				if strings.TrimSpace(in.ParentSessionID) == "" && strings.TrimSpace(in.SessionID) == "" {
-					in.ParentSessionID = strings.TrimSpace(req.SessionID)
-				}
-				return pq.List(c, in)
-			})
-		default:
-			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown parent.enqueue action %q", req.Action))
-		}
-	}
-	if action == pluginapi.ParentEnqueueActionClear || action == pluginapi.ParentEnqueueActionList {
-		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "parent queue store is not configured")
-	}
-	ops, err := h.requireOps()
-	if err != nil {
-		return nil, err
-	}
-	var in struct {
-		SessionID       *string `json:"sessionId,omitempty"`
-		ParentSessionID *string `json:"parentSessionId,omitempty"`
-		Text            string  `json:"text"`
-	}
-	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
-		return nil, err
-	}
-	target := in.SessionID
-	if target == nil {
-		target = in.ParentSessionID
-	}
-	sid, err := resolveSessionID(target, req.SessionID)
-	if err != nil {
-		return nil, err
-	}
-	text, err := validateText(in.Text, "parent.enqueue")
-	if err != nil {
-		return nil, err
-	}
-	var turnID string
 	switch action {
-	case "", "enqueue", "steer":
-		err = ops.SteerSession(ctx, sid, text)
-	case "send":
-		turnID, err = ops.SendSession(ctx, sid, text)
+	case "", pluginapi.ParentEnqueueActionEnqueue:
+		return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.ParentEnqueueRequest) (pluginapi.ParentEnqueueResponse, error) {
+			if strings.TrimSpace(in.ParentSessionID) == "" && strings.TrimSpace(in.SessionID) == "" {
+				in.ParentSessionID = strings.TrimSpace(req.SessionID)
+			}
+			return pq.Enqueue(c, req.Caller.PluginID, in)
+		})
+	case pluginapi.ParentEnqueueActionSend:
+		return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.ParentEnqueueRequest) (pluginapi.ParentEnqueueResponse, error) {
+			if strings.TrimSpace(in.ParentSessionID) == "" && strings.TrimSpace(in.SessionID) == "" {
+				in.ParentSessionID = strings.TrimSpace(req.SessionID)
+			}
+			return pq.Send(c, req.Caller.PluginID, in)
+		})
+	case pluginapi.ParentEnqueueActionSteer:
+		return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.ParentEnqueueRequest) (pluginapi.ParentEnqueueResponse, error) {
+			if strings.TrimSpace(in.ParentSessionID) == "" && strings.TrimSpace(in.SessionID) == "" {
+				in.ParentSessionID = strings.TrimSpace(req.SessionID)
+			}
+			return pq.Steer(c, req.Caller.PluginID, in)
+		})
+	case pluginapi.ParentEnqueueActionClear:
+		return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.ParentEnqueueClearRequest) (pluginapi.ParentEnqueueClearResponse, error) {
+			if strings.TrimSpace(in.ParentSessionID) == "" && strings.TrimSpace(in.SessionID) == "" {
+				in.ParentSessionID = strings.TrimSpace(req.SessionID)
+			}
+			return pq.Clear(c, in)
+		})
+	case pluginapi.ParentEnqueueActionList:
+		return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.ParentEnqueueListRequest) (pluginapi.ParentEnqueueListResponse, error) {
+			if strings.TrimSpace(in.ParentSessionID) == "" && strings.TrimSpace(in.SessionID) == "" {
+				in.ParentSessionID = strings.TrimSpace(req.SessionID)
+			}
+			return pq.List(c, in)
+		})
 	default:
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown parent.enqueue action %q", req.Action))
 	}
-	if err != nil {
-		return nil, capimpl.MapErr(ctx, err)
-	}
-	res := map[string]any{"ok": true, "sessionId": sid}
-	if turnID != "" {
-		res["turnId"] = turnID
-	}
-	return capimpl.MarshalJSON(res)
-}
-
-func validateParentEnqueueRequest(req pluginapi.ParentEnqueueRequest, action string) (string, string, error) {
-	parentID := pickFirst(req.ParentSessionID, req.SessionID)
-	if !capimpl.IsSafeID(parentID) {
-		return "", "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "parent.enqueue "+action+" requires valid parentSessionId")
-	}
-	text, err := validateText(req.Text, "parent.enqueue")
-	if err != nil {
-		return "", "", err
-	}
-	if req.DeliverMode != "" && !pluginapi.ValidParentDeliverMode(req.DeliverMode) {
-		return "", "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "parent.enqueue "+action+" has invalid deliverMode")
-	}
-	return parentID, text, nil
-}
-
-func buildParentQueueItem(parentID, fromPlugin, text string, req pluginapi.ParentEnqueueRequest, createdAtMs int64) session.QueueItem {
-	item := session.QueueItem{
-		ID: newCollabQueueID(), Text: text, Preview: strings.TrimSpace(req.Title),
-		DisplayText: cmp.Or(strings.TrimSpace(req.DisplayText), text),
-		Origin:      cmp.Or(strings.TrimSpace(req.Origin), "child"),
-		ChildID:     strings.TrimSpace(req.ChildID), FromPlugin: strings.TrimSpace(fromPlugin),
-		Steered: req.Steer, CreatedAt: createdAtMs,
-	}
-	if tid := strings.TrimSpace(req.TaskID); tid != "" || item.ChildID != "" || item.FromPlugin != "" {
-		kind := ""
-		if strings.EqualFold(item.Origin, "subagent") || item.FromPlugin == "plume.subagents" {
-			kind = "subagent"
-		}
-		item.Delivery = &session.RecordDeliveryMeta{
-			Kind:          kind,
-			FromPlugin:    item.FromPlugin,
-			SourceSession: item.ChildID,
-			TargetSession: parentID,
-			ToolCallID:    tid,
-			Summary:       item.Preview,
-		}
-	}
-	return item
-}
-
-func queueItemTaskID(it session.QueueItem) string {
-	if it.Delivery == nil {
-		return ""
-	}
-	return strings.TrimSpace(it.Delivery.ToolCallID)
-}
-
-func queueItemToAPI(it session.QueueItem) pluginapi.ParentEnqueueItem {
-	return pluginapi.ParentEnqueueItem{
-		QueueItemID: it.ID, Text: it.Text, Title: it.Preview, DisplayText: it.DisplayText,
-		Origin: it.Origin, ChildID: it.ChildID, TaskID: queueItemTaskID(it),
-		FromPlugin: it.FromPlugin, Steered: it.Steered, CreatedAt: it.CreatedAt,
-	}
-}
-
-func matchQueueClearFilter(it session.QueueItem, req pluginapi.ParentEnqueueClearRequest) bool {
-	qid, cid := strings.TrimSpace(req.QueueItemID), strings.TrimSpace(req.ChildID)
-	tid, origin := strings.TrimSpace(req.TaskID), strings.TrimSpace(req.Origin)
-	if qid == "" && cid == "" && tid == "" && origin == "" {
-		return true
-	}
-	if qid != "" && it.ID != qid {
-		return false
-	}
-	if cid != "" && it.ChildID != cid {
-		return false
-	}
-	if tid != "" && queueItemTaskID(it) != tid {
-		return false
-	}
-	if origin != "" && it.Origin != origin {
-		return false
-	}
-	return true
-}
-
-func isCollabQueueItem(it session.QueueItem) bool {
-	if strings.TrimSpace(it.ChildID) != "" || strings.TrimSpace(it.FromPlugin) != "" {
-		return true
-	}
-	orig := strings.ToLower(strings.TrimSpace(it.Origin))
-	return orig != "" && orig != "user"
-}
-
-func newCollabQueueID() string {
-	var b [6]byte
-	_, _ = rand.Read(b[:]) // crypto/rand 失败仅在 OS 熵源异常时发生，全零回退仍由 Store 保证行唯一
-	return "pq-" + hex.EncodeToString(b[:])
 }
 
 func (h *sessionHandler) enforceOwnedRead(ctx context.Context, req capgate.Request, action string) error {

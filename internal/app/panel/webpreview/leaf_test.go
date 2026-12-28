@@ -79,9 +79,6 @@ func TestWebPreviewLeafLifecycleAndHelpers(t *testing.T) {
 	if TabIcon() != icons.LayoutGrid {
 		t.Fatal("TabIcon 应为 icons.LayoutGrid")
 	}
-	if got := TabTooltip(h, ref, mZH); got != "交互图表" {
-		t.Fatalf("TabTooltip=%q, want 交互图表", got)
-	}
 	prevSeq := st.MountSeq
 	ResetPopoutState(h, 7, "popout:panel:7")
 	if st.Owner.WindowID != "popout:panel:7" || st.MountSeq <= prevSeq {

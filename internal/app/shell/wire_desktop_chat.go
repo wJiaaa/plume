@@ -36,6 +36,7 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit/tweakbar"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
@@ -223,7 +224,7 @@ func (a *app) wireChatHosts() {
 			})
 		},
 		TaskProjection:  a.collab.TaskProjection(),
-		SelectedTaskID:  a.collab.SelectedSubagentTaskID,
+		SelectedTaskID:  a.collab.TaskProjection().SelectedTaskID,
 		OnOpenTask:      a.collab.OpenSubagentTask,
 		OnStopTask:      a.collab.StopSubagentTask,
 		PluginSlotsHost: a.chatTranscriptPluginSlots(),
@@ -323,26 +324,49 @@ func (a *app) onActiveSessionChanged(sessionID string) {
 	}
 }
 
-func toWebCardTweakSchema(src *deskweb.TweakSchema) *webcards.TweakSchema {
+func convertDeskTweakSchema(src *deskweb.TweakSchema) *tweakbar.Schema {
 	if src == nil {
 		return nil
 	}
-	groups := make([]webcards.TweakGroup, 0, len(src.Groups))
+	groups := make([]tweakbar.Group, 0, len(src.Groups))
 	for _, g := range src.Groups {
-		ctrls := make([]webcards.TweakControl, 0, len(g.Controls))
+		ctrls := make([]tweakbar.Control, 0, len(g.Controls))
 		for _, c := range g.Controls {
-			opts := make([]webcards.TweakOption, 0, len(c.Options))
+			opts := make([]tweakbar.Option, 0, len(c.Options))
 			for _, o := range c.Options {
-				opts = append(opts, webcards.TweakOption{Label: o.Label, Value: o.Value})
+				opts = append(opts, tweakbar.Option{Label: o.Label, Value: o.Value})
 			}
-			ctrls = append(ctrls, webcards.TweakControl{
-				Key: c.Key, Label: c.Label, Type: webcards.TweakControlType(c.Type),
+			ctrls = append(ctrls, tweakbar.Control{
+				Key: c.Key, Label: c.Label, Type: tweakbar.ControlKind(c.Type),
 				Value: c.Value, Min: c.Min, Max: c.Max, Step: c.Step, Options: opts,
 			})
 		}
-		groups = append(groups, webcards.TweakGroup{ID: g.ID, Title: g.Title, Controls: ctrls})
+		groups = append(groups, tweakbar.Group{ID: g.ID, Title: g.Title, Controls: ctrls})
 	}
-	return &webcards.TweakSchema{Groups: groups}
+	return &tweakbar.Schema{Groups: groups}
+}
+
+func (a *app) convertDeskPreviewSnapshot(snap deskweb.PreviewSnapshot, fallbackSID string) tweakbar.PreviewSnapshot {
+	inPanel, dirty := false, false
+	if a.webPanelCtrl != nil {
+		if svc := a.webPanelCtrl.Service(); svc != nil {
+			inPanel = svc.PreviewHost().IsMovedToPanel(snap.ID)
+			dirty = svc.PreviewHost().TweakDirty(snap.ID)
+		}
+	}
+	var tweakVals map[string]any
+	if len(snap.State) > 0 {
+		// 非对象或损坏状态 JSON 按空调参映射降级，不影响预览快照渲染。
+		_ = json.Unmarshal(snap.State, &tweakVals)
+	}
+	sid := cmp.Or(snap.SessionID, fallbackSID)
+	return tweakbar.PreviewSnapshot{
+		ID: snap.ID, SessionID: sid, Title: snap.Title,
+		SourceKind: string(snap.SourceKind), Height: snap.Height,
+		Checked: snap.Checked, CheckedOK: snap.CheckedOK, Published: snap.Published,
+		InPanel: inPanel, ReadOnly: a.isSessionReadOnly(sid),
+		Tweak: convertDeskTweakSchema(snap.Tweak), TweakValues: tweakVals, TweakDirty: dirty,
+	}
 }
 
 func (a *app) matchChatToolCard(req stateplugins.ToolCardReq) bool {
@@ -380,21 +404,7 @@ func (a *app) buildWebPreviewCardHost(req stateplugins.ToolCardReq) webcards.Hos
 			if !ok {
 				return webcards.Snapshot{}, false
 			}
-			inPanel := false
-			tweakDirty := false
-			var tweakVals map[string]any
-			if svc := ctrl.Service(); svc != nil {
-				inPanel = svc.PreviewHost().IsMovedToPanel(snap.ID)
-				tweakDirty = svc.PreviewHost().TweakDirty(snap.ID)
-			}
-			_ = json.Unmarshal(snap.State, &tweakVals)
-			return webcards.Snapshot{
-				ID: snap.ID, SessionID: cmp.Or(snap.SessionID, sessionID),
-				Title: snap.Title, SourceKind: string(snap.SourceKind), Height: snap.Height,
-				Checked: snap.Checked, CheckedOK: snap.CheckedOK, Published: snap.Published,
-				InPanel: inPanel, ReadOnly: a.isSessionReadOnly(cmp.Or(snap.SessionID, sessionID)),
-				Tweak: toWebCardTweakSchema(snap.Tweak), TweakValues: tweakVals, TweakDirty: tweakDirty,
-			}, true
+			return a.convertDeskPreviewSnapshot(snap, sessionID), true
 		},
 		WatchLocal: func(c *ui.Context, fn func()) func() {
 			if ctrl == nil {

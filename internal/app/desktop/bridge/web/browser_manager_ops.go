@@ -499,30 +499,6 @@ func (m *BrowserManager) UserNavigate(ctx context.Context, sessionID, tabID, act
 	return info, handle, nil
 }
 
-// ApproveByKind 仅记录会话内已获批的本地文件和导航来源。
-func (m *BrowserManager) ApproveByKind(sid, origin, kind string, polOpts PolicyOptions) {
-	if m == nil || strings.TrimSpace(origin) == "" {
-		return
-	}
-	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case "eval":
-		// eval 由工具执行侧按次门控，宿主不缓存跨回合授权。
-		return
-	case "local_file":
-		if tgt, err := ResolveTarget(origin, polOpts); err == nil && tgt.LocalPath != "" {
-			m.ApproveFile(sid, tgt.LocalPath)
-			return
-		}
-		m.ApproveFile(sid, origin)
-	default:
-		if tgt, err := ResolveTarget(origin, polOpts); err == nil && tgt.Kind == TargetLocalHTML && tgt.LocalPath != "" {
-			m.ApproveFile(sid, tgt.LocalPath)
-			return
-		}
-		m.ApproveOrigin(sid, origin)
-	}
-}
-
 // SnapshotSessionTabs 返回指定会话池下全部内置浏览器网页标签的只读快照，供 <workspace_panel_state> 动态采样。
 func (m *BrowserManager) SnapshotSessionTabs(sessionID string) []BrowserPanelTabSnap {
 	if m == nil {

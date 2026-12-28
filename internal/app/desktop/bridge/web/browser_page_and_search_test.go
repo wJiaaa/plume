@@ -286,7 +286,7 @@ func TestMyGoPageScreenshotTimeoutPolicyAndCancellation(t *testing.T) {
 
 func TestSearchRunnerPoliciesAndURLBuilding(t *testing.T) {
 	// 1. 默认 Bing 常规搜索与新闻搜索 URL。
-	def := DefaultBrowserSettings()
+	def := browserdata.DefaultBrowserSettings()
 	if u := buildAgentSearchURL(def, "北京今天天气", websearch.TopicGeneral); !strings.HasPrefix(u, "https://www.bing.com/search?q=") {
 		t.Fatalf("unexpected bing general search URL: %q", u)
 	}

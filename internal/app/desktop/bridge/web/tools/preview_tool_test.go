@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"plume/internal/core/agent"
@@ -79,11 +78,8 @@ func TestPreviewCheckGateRejectsErrorsAndPublishesCleanSnapshot(t *testing.T) {
 	}
 }
 
-func TestPreviewContextDrainOncePerTurnAndPanelActions(t *testing.T) {
-	var openedPanel atomic.Int32
-	h := newTestHarness(t, func(opts *Options) {
-		opts.OnOpenPreviewPanel = func(_, _ string) { openedPanel.Add(1) }
-	})
+func TestPreviewContextDrainOncePerTurnAndHotToggle(t *testing.T) {
+	h := newTestHarness(t)
 	tc := h.toolCtx("s-prev-ctx", agent.PermissionAuto, false, nil)
 	prevTool := h.tool(t, ToolPreview)
 
@@ -119,18 +115,6 @@ func TestPreviewContextDrainOncePerTurnAndPanelActions(t *testing.T) {
 	nextBlock := h.tk.DrainPreviewContextForTurn("s-prev-ctx", "turn-2")
 	if !strings.Contains(nextBlock, `"rate":5.0`) {
 		t.Fatalf("next turn should drain updated state, got %q", nextBlock)
-	}
-
-	// 移入面板与抓取整页 PNG。
-	if err := h.tk.MovePreviewToPanel(context.Background(), "s-prev-ctx", "web-preview:1", details.SnapshotID); err != nil {
-		t.Fatalf("MovePreviewToPanel failed: %v", err)
-	}
-	if openedPanel.Load() != 1 || !h.svc.PreviewHost().IsMovedToPanel(details.SnapshotID) {
-		t.Fatalf("MovePreviewToPanel did not mark moved or notify panel")
-	}
-	pngBytes, err := h.tk.CapturePreviewPNG(context.Background(), details.SnapshotID)
-	if err != nil || len(pngBytes) == 0 {
-		t.Fatalf("CapturePreviewPNG failed: err=%v len=%d", err, len(pngBytes))
 	}
 
 	// 热关闭预览模块后工具与上下文消费均停用。

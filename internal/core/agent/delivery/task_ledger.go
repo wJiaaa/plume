@@ -114,6 +114,12 @@ func (t TaskRecord) Clone() TaskRecord {
 	return cp
 }
 
+// OwnedBy 报告任务归属标识是否匹配指定调用方（大小写不敏感）。
+func (t TaskRecord) OwnedBy(owner string) bool {
+	want, actual := strings.TrimSpace(owner), strings.TrimSpace(t.Owner)
+	return want != "" && strings.EqualFold(want, actual)
+}
+
 // IsProviderNative 报告该任务是否由外部执行引擎原生运行（非 Plume 自托管子会话）。
 func (t TaskRecord) IsProviderNative() bool {
 	return t.Origin == TaskOriginProviderNative

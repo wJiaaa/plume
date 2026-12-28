@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit"
+	"plume/internal/core/llm"
 	"plume/internal/ui/molecules/overlay"
 )
 
@@ -31,11 +32,14 @@ const (
 
 // Option 描述模型选择器中的单个候选模型。
 type Option struct {
-	ID       string // 规范模型 ID（如 "<providerID>/<modelID>"）
-	ModelID  string // 原始模型 ID（用于品牌识别与搜索匹配）
-	Name     string // 展示名称
-	Provider string // 供应商名称（用于分组与搜索匹配）
-	Window   string // 可选上下文窗口标签（如 "400K"）
+	ID               string               // 规范模型 ID（如 "<providerID>/<modelID>"）
+	ModelID          string               // 原始模型 ID（用于品牌识别与搜索匹配）
+	Name             string               // 展示名称
+	Provider         string               // 供应商名称（用于分组与搜索匹配）
+	Window           string               // 可选上下文窗口标签（如 "400K"）
+	SupportsThinking bool                 // 是否支持推理思考（供 ResolveModelThinking 使用）
+	ThinkingOptions  []llm.ThinkingOption // 模型自定义思考档位表（空时按标准档位回退）
+	IsExternalEngine bool                 // 是否为外部执行引擎模型（NoEngines 模式下过滤）
 }
 
 // State 维护单个模型选择弹层的展开态、检索词、厂商筛选、折叠分组与滚动位置。

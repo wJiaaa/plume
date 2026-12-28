@@ -209,6 +209,7 @@ type Deps struct {
 	SpawnedReports          *delivery.SpawnedReportTracker
 	CollabSubsessionOps     subsessions.CollabSubsessionOps
 	ParentQueueOps          ParentQueueOps
+	PeerSessionOps          PeerSessionOps
 	Appearance              *appearancehost.Deps
 }
 

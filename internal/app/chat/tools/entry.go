@@ -435,32 +435,9 @@ func MatchPreviewToolCard(req stateplugins.ToolCardReq, enabled bool) bool {
 	return enabled && strings.EqualFold(strings.TrimSpace(req.ToolName), "preview")
 }
 
-// BuildPreviewToolCard 在对话流内渲染原生交互网页预览工具卡片，复用 chat/tools/webcards 纯值契约。
+// BuildPreviewToolCard 在对话流内渲染原生交互网页预览工具卡片，直接复用 ToolCardReq 契约零字段手抄。
 func BuildPreviewToolCard(req stateplugins.ToolCardReq, host webcards.Host) {
-	width := req.Width
-	if width <= 0 {
-		width = 640
-	}
-	spec := webcards.CardSpec{
-		PaneID:     req.PaneID,
-		SessionID:  req.SessionID,
-		CallID:     req.CallID,
-		WindowID:   req.WindowID,
-		Popout:     req.Popout,
-		Width:      ui.NewSignal(width),
-		Shown:      ui.NewSignal(true),
-		ToolName:   req.ToolName,
-		Summary:    req.Summary,
-		Result:     req.Result,
-		Partial:    req.Partial,
-		Pending:    req.Pending,
-		Done:       req.Done,
-		IsError:    req.IsError,
-		Input:      req.Input,
-		DetailsRaw: req.Details,
-		Details:    webcards.ParseCardDetails(req.Details),
-	}
-	webcards.BuildCard(spec, host)
+	webcards.BuildCard(webcards.CardSpec{ToolCardReq: req}, host)
 }
 
 type askStepDraft struct {

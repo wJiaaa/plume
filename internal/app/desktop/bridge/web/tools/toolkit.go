@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 )
@@ -79,7 +80,6 @@ type Options struct {
 	OnStartNewBlankTab    func(poolSID string)
 	OnToggleDevTools      func(poolSID string)
 	OnOpenBrowserSettings func()
-	OnOpenPreviewPanel    func(sessionID, snapshotID string)
 	OnBrowserMutated      func(poolSID, tabID string)
 	OnPreviewMutated      func(sessionID, snapshotID string)
 	OnPendingChanged      func(poolSID string)
@@ -241,8 +241,8 @@ func (t *Toolkit) IsToolEnabled(name string) bool {
 	}
 }
 
-// BrowserTools 返回内置浏览器的 6 个原生 agent.Tool。
-func (t *Toolkit) BrowserTools() []agent.Tool {
+// AllTools 返回内置浏览器与交互网页预览的全部 7 个原生 agent.Tool。
+func (t *Toolkit) AllTools() []agent.Tool {
 	return []agent.Tool{
 		&browserOpenTool{tk: t},
 		&browserReadTool{tk: t},
@@ -250,22 +250,8 @@ func (t *Toolkit) BrowserTools() []agent.Tool {
 		&browserTabsTool{tk: t},
 		&browserViewportTool{tk: t},
 		&browserScreenshotTool{tk: t},
-	}
-}
-
-// PreviewTools 返回交互网页预览的原生 agent.Tool。
-func (t *Toolkit) PreviewTools() []agent.Tool {
-	return []agent.Tool{
 		&previewTool{tk: t},
 	}
-}
-
-// AllTools 返回内置浏览器与交互网页预览的全部 7 个原生 agent.Tool。
-func (t *Toolkit) AllTools() []agent.Tool {
-	out := make([]agent.Tool, 0, 7)
-	out = append(out, t.BrowserTools()...)
-	out = append(out, t.PreviewTools()...)
-	return out
 }
 
 // OnTurnStarted 在会话新回合开始时清除上轮残留短路状态。
@@ -333,11 +319,10 @@ func (t *Toolkit) DrainPreviewContextForTurn(sessionID, turnID string) string {
 	if len(changes) == 0 {
 		return ""
 	}
-	return FormatPreviewStateChanges(changes)
+	return formatPreviewStateChanges(changes)
 }
 
-// FormatPreviewStateChanges 将预览脏状态变更格式化为受控体积上限内的 <preview-state-changes> 上下文块。
-func FormatPreviewStateChanges(changes []deskweb.PreviewStateChangeSummary) string {
+func formatPreviewStateChanges(changes []deskweb.PreviewStateChangeSummary) string {
 	if len(changes) == 0 {
 		return ""
 	}
@@ -463,7 +448,7 @@ func (t *Toolkit) buildImageContent(tc *agent.ToolContext, name string, pngBytes
 	if len(pngBytes) == 0 {
 		return llm.Content{}, ""
 	}
-	cleanName := cmp.Or(sanitizeSingleLine(name, 80), "screenshot.png")
+	cleanName := cmp.Or(browserdata.SanitizeSingleLine(name, 80), "screenshot.png")
 	if !strings.HasSuffix(strings.ToLower(cleanName), ".png") {
 		cleanName += ".png"
 	}
@@ -481,27 +466,6 @@ func (t *Toolkit) buildImageContent(tc *agent.ToolContext, name string, pngBytes
 
 func normalizeSessionKey(sessionID string) string {
 	return cmp.Or(strings.TrimSpace(sessionID), "_default")
-}
-
-func sanitizeSingleLine(s string, maxRunes int) string {
-	var b strings.Builder
-	prevSpace := true
-	for _, r := range s {
-		if r < 0x20 || r == 0x7f || r == ' ' || r == '\t' {
-			if !prevSpace {
-				b.WriteByte(' ')
-				prevSpace = true
-			}
-			continue
-		}
-		b.WriteRune(r)
-		prevSpace = false
-	}
-	out := strings.TrimSpace(b.String())
-	if maxRunes <= 0 || utf8.RuneCountInString(out) <= maxRunes {
-		return out
-	}
-	return string([]rune(out)[:maxRunes])
 }
 
 func clipUTF8Bytes(s string, maxBytes int) string {

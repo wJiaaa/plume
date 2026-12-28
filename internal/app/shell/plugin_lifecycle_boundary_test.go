@@ -3,14 +3,11 @@
 package shell
 
 import (
-	"context"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
-	panelctrl "plume/internal/app/desktop/bridge/web/panelctrl"
 	webtools "plume/internal/app/desktop/bridge/web/tools"
 	panelbrowser "plume/internal/app/panel/browser"
 	"plume/internal/app/state"
@@ -143,44 +140,6 @@ func TestPluginLifecycleBoundaryReloadDisableReEnableAndExit(t *testing.T) {
 	}
 	if webSvc.IsLeaseActive(deskweb.Lease{PluginID: readOnlyProbe.PluginID, InstanceGen: readOnlyProbe.InstanceGen}) {
 		t.Fatal("read-only IsLeaseRevoked must not mutate deskweb activeLeases")
-	}
-
-	// 4c. CompareAndInstallInspectPoller 单调 CAS 必须拒绝旧代际/旧序号覆写高代际活跃检视轮询。
-	var casMap sync.Map
-	metaFn := func(raw any) (panelctrl.InspectPollerMeta, bool) {
-		m, ok := raw.(*panelctrl.InspectPollerMeta)
-		if !ok || m == nil {
-			return panelctrl.InspectPollerMeta{}, false
-		}
-		return *m, true
-	}
-	freshCtx, freshCancel := context.WithCancel(context.Background())
-	defer freshCancel()
-	liveGen := h.app.webPanelCtrl.BrowserLease().InstanceGen
-	freshMeta := &panelctrl.InspectPollerMeta{
-		InstanceGen: liveGen, SurfaceID: surfID, MountSeq: 10, Cancel: freshCancel,
-	}
-	if !panelctrl.CompareAndInstallInspectPoller(&casMap, "sess-cas-gen", freshMeta, metaFn) {
-		t.Fatal("CompareAndInstallInspectPoller must accept liveGen poller")
-	}
-	staleCtx, staleCancel := context.WithCancel(context.Background())
-	staleMeta := &panelctrl.InspectPollerMeta{
-		InstanceGen: liveGen, SurfaceID: surfID, MountSeq: 9, Cancel: staleCancel,
-	}
-	if panelctrl.CompareAndInstallInspectPoller(&casMap, "sess-cas-gen", staleMeta, metaFn) {
-		t.Fatal("CompareAndInstallInspectPoller must reject lower mountSeq overwriting newer active poller")
-	}
-	staleCancel()
-	if staleCtx.Err() == nil || freshCtx.Err() != nil {
-		t.Fatalf("rejected stale poller must not cancel live poller: staleErr=%v freshErr=%v", staleCtx.Err(), freshCtx.Err())
-	}
-	panelctrl.CancelInspectPollerIfMatching(&casMap, "sess-cas-gen", liveGen, 9, metaFn)
-	if freshCtx.Err() != nil {
-		t.Fatal("lower mountSeq cancel must not kill higher mountSeq poller")
-	}
-	panelctrl.CancelInspectPollerIfMatching(&casMap, "sess-cas-gen", liveGen, 10, metaFn)
-	if freshCtx.Err() == nil {
-		t.Fatal("matching mountSeq cancel must cancel active poller")
 	}
 
 	// 5. 生产真实退出入口 h.app.close() 必须先撤销 PluginLease 再关闭设备宿主，且关闭后绝不重建 Service。

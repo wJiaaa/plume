@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	"plume/internal/app/state"
 )
 
 // PreviewList 返回指定会话的全部交互网页预览快照副本。
@@ -93,7 +94,7 @@ func (c *Controller) PreviewMoveToPanel(ctx context.Context, sessionID, surfaceI
 		return deskweb.ErrDriverUnavailable
 	}
 	sid := cmp.Or(strings.TrimSpace(sessionID), c.activeSessionID())
-	surf := cmp.Or(strings.TrimSpace(surfaceID), string(c.PreviewPanelKind()))
+	surf := cmp.Or(strings.TrimSpace(surfaceID), string(state.PanelWebPreview))
 	if _, err := svc.PreviewHost().MoveToPanel(ctx, c.PreviewLease(), sid, surf, snapshotID); err != nil {
 		return err
 	}

@@ -50,7 +50,7 @@ func scanBrowserActRisk(steps []deskweb.ActRequest) browserActScan {
 			scan.highestAction = action
 		}
 		if action == "eval" {
-			preview := sanitizeSingleLine(st.Script, 160)
+			preview := browserdata.SanitizeSingleLine(st.Script, 160)
 			if isBatch {
 				preview = fmt.Sprintf("[#%d] %s", i+1, preview)
 			}
@@ -58,7 +58,7 @@ func scanBrowserActRisk(steps []deskweb.ActRequest) browserActScan {
 		}
 		if risk == actRiskSensitive {
 			scan.hasSensitive = true
-			target := sanitizeSingleLine(cmp.Or(st.Label, st.Selector, st.Ref, action), 80)
+			target := browserdata.SanitizeSingleLine(cmp.Or(st.Label, st.Selector, st.Ref, action), 80)
 			if isBatch {
 				scan.sensitiveDesc = append(scan.sensitiveDesc, fmt.Sprintf("[#%d] %s(%s)", i+1, action, target))
 			} else {
@@ -131,7 +131,7 @@ func (t *Toolkit) requestActEvalApproval(
 	isMetadata bool,
 	scan browserActScan,
 ) (bool, agent.ToolOutput) {
-	preview := sanitizeSingleLine(strings.Join(scan.evalPreviews, "; "), 320)
+	preview := browserdata.SanitizeSingleLine(strings.Join(scan.evalPreviews, "; "), 320)
 	reason := ""
 	if isMetadata {
 		reason = "Target matches cloud metadata / SSRF blocklist; page script execution requires fresh human confirmation."
@@ -185,6 +185,7 @@ func (t *Toolkit) runActApproval(
 	}
 	approvalID := t.recordPendingApproval(poolSID, kind, title, summary, siteLabel, subject, false)
 	dec, err := tc.Approve(ctx, agent.ApprovalRequest{
+		ID:              approvalID,
 		ToolName:        toolName,
 		Title:           title,
 		Summary:         summary,

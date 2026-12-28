@@ -10,13 +10,13 @@ import (
 	"slices"
 	"testing"
 
+	"plume/internal/core/agent/delivery/rolepolicy"
 	toolsext "plume/internal/core/agent/tools/ext"
 	"plume/internal/core/commands/memory"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/resources"
 	"plume/internal/core/workspace/scratch"
-	"plume/internal/plugin/runtime/capext/subsessions"
 )
 
 func TestProductionMemoryRevocationHooksMaskReadsAndPreserveCompactions(t *testing.T) {
@@ -151,7 +151,6 @@ func TestProductionMemoryRevocationHooksMaskReadsAndPreserveCompactions(t *testi
 }
 
 func TestAttachRuntimeWiresKernelRoleResolverAndRestoresOnDetach(t *testing.T) {
-	ctx := context.Background()
 	store := newCollabTestStore(t)
 	a, rt, _ := newCollabTestState(t, store)
 
@@ -162,8 +161,8 @@ func TestAttachRuntimeWiresKernelRoleResolverAndRestoresOnDetach(t *testing.T) {
 	if rt.Agent.RoleResolver() == nil {
 		t.Fatal("AttachRuntime must install RolePolicyStore.RoleBindingForSession on agent.Kernel")
 	}
-	_ = h.RolePolicies().Apply(ctx, subsessions.RoleToolPolicy{
-		SessionID: "sess-role-1", Role: "reviewer", ReadOnly: true, SystemPromptAppend: "Review carefully",
+	_ = h.RolePolicies().Apply("sess-role-1", rolepolicy.RoleSpec{
+		ID: "reviewer", ReadOnly: true, Duty: "Review carefully",
 	})
 	got := rt.Agent.RoleResolver()("sess-role-1")
 	if got == nil || got.ID != "reviewer" || !got.ReadOnly || got.Duty != "Review carefully" {

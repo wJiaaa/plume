@@ -67,7 +67,7 @@ func TestRedirectLoopStateProjectionInSnapshotAndTabErrorState(t *testing.T) {
 		t.Fatalf("ActiveTab 必须投影重定向循环熔断态：got=%+v", snap.ActiveTab)
 	}
 
-	loadErr, loadURL, loopBlocked, loopURL := ctrl.TabErrorState(sid, tab.ID)
+	loadErr, loadURL, loopBlocked, loopURL := ctrl.tabErrorState(sid, tab.ID)
 	if !loopBlocked || loopURL != "https://loop.example.com/bounce" || loadErr != "ERR_TOO_MANY_REDIRECTS" || loadURL != "https://loop.example.com/bounce" {
 		t.Fatalf("TabErrorState 投影结果异常：err=%q url=%q blocked=%v loopURL=%q", loadErr, loadURL, loopBlocked, loopURL)
 	}
@@ -105,7 +105,7 @@ func TestBuildBrowserPersistentWebViewStackAccessHiddenAndBackdropShield(t *test
 		t.Fatal(err)
 	}
 	page1, page2 := drv.page(tab1.ID), drv.page(tab2.ID)
-	pctrl.addTab(statewf.PanelTabRef{ID: 1, Kind: string(DefaultBrowserPanelKind), Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid}}, false)
+	pctrl.addTab(statewf.PanelTabRef{ID: 1, Kind: string(state.PanelBrowser), Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid}}, false)
 
 	pal := theme.Compute(false, s.Hex("#3B82F6"), 0.5)
 	pal.Reduced = true
@@ -194,21 +194,21 @@ func TestSelectPersistentBrowserTabIDsKeepsSiblingDockedAndIsolatesPopout(t *tes
 	}
 
 	pctrl := newFakePanelController()
-	kind := string(DefaultBrowserPanelKind)
+	kind := string(state.PanelBrowser)
 	pctrl.addTab(statewf.PanelTabRef{ID: 1, Kind: kind, Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid}}, false)
 	pctrl.addTab(statewf.PanelTabRef{ID: 2, Kind: kind, Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid}}, false)
 	pctrl.addTab(statewf.PanelTabRef{ID: 3, Kind: kind, Owner: statewf.PanelOwnerKey{WindowID: "panel-pop-3", SessionID: sid}}, true)
 
 	allReady := func(string) bool { return true }
-	docked2 := SelectPersistentBrowserTabIDs(mgr, pctrl, sid, kind, surfDoc2, false, tab2.ID, allReady)
+	docked2 := selectPersistentBrowserTabIDs(mgr, pctrl, sid, kind, surfDoc2, false, tab2.ID, allReady)
 	if !slices.Equal(docked2, []string{tab2.ID, tab1.ID}) {
 		t.Fatalf("主窗停靠面板 2 应保活 [tab2, tab1] 并排除弹出窗 tab3，实际=%v", docked2)
 	}
-	emptyDocked := SelectPersistentBrowserTabIDs(mgr, pctrl, sid, kind, "browser:4", false, "", allReady)
+	emptyDocked := selectPersistentBrowserTabIDs(mgr, pctrl, sid, kind, "browser:4", false, "", allReady)
 	if !slices.Equal(emptyDocked, []string{tab1.ID, tab2.ID}) {
 		t.Fatalf("主窗 0 标签停靠面板应继续保活兄弟停靠标签，实际=%v", emptyDocked)
 	}
-	popout3 := SelectPersistentBrowserTabIDs(mgr, pctrl, sid, kind, surfPop3, true, tab3.ID, allReady)
+	popout3 := selectPersistentBrowserTabIDs(mgr, pctrl, sid, kind, surfPop3, true, tab3.ID, allReady)
 	if !slices.Equal(popout3, []string{tab3.ID}) {
 		t.Fatalf("独立弹出窗必须严格仅挂载自身 tab3，实际=%v", popout3)
 	}
@@ -252,8 +252,8 @@ func TestMainModalBackdropGatesBrowserAndPreviewWithoutDestroying(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	pctrl.addTab(statewf.PanelTabRef{ID: 1, Kind: string(DefaultBrowserPanelKind), Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid}}, false)
-	pctrl.addTab(statewf.PanelTabRef{ID: 2, Kind: string(DefaultBrowserPanelKind), Owner: statewf.PanelOwnerKey{WindowID: "pop-2", SessionID: sid}}, true)
+	pctrl.addTab(statewf.PanelTabRef{ID: 1, Kind: string(state.PanelBrowser), Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid}}, false)
+	pctrl.addTab(statewf.PanelTabRef{ID: 2, Kind: string(state.PanelBrowser), Owner: statewf.PanelOwnerKey{WindowID: "pop-2", SessionID: sid}}, true)
 
 	const snapID = "snap-modal"
 	if _, _, err := svc.PreviewHost().CreateOrUpdate(ctx, bctrl.PreviewLease(), deskweb.PreviewCreateRequest{

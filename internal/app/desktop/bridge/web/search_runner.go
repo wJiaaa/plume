@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/url"
 	"strings"
 	"sync"
@@ -491,7 +490,7 @@ func (r *SearchRunner) evictIdleSlots(now time.Time) {
 
 func (r *SearchRunner) handoffVerificationToPanel(rawURL string) {
 	svc := r.svc
-	if svc == nil || svc.opts.PostUI == nil || svc.opts.OnBrowserRevealPanel == nil || svc.opts.ActiveSessionID == nil {
+	if svc == nil || svc.opts.PostUI == nil || svc.opts.OnOpenVerificationTab == nil || svc.opts.ActiveSessionID == nil {
 		return
 	}
 	target, err := ResolveTarget(rawURL, PolicyOptions{})
@@ -502,52 +501,10 @@ func (r *SearchRunner) handoffVerificationToPanel(rawURL string) {
 		if r.closed.Load() || svc.closed.Load() || !r.enabled.Load() {
 			return
 		}
-		// ActiveSessionID 须在主线程读 state.App；揭示面板登记实例后，在后台协程建页避免阻塞主线程。
+		// ActiveSessionID 须在主线程读 state.App；交由权威面板控制器确定租约与目标表面并在后台建页。
 		sid := strings.TrimSpace(svc.opts.ActiveSessionID())
-		svc.opts.OnBrowserRevealPanel(sid)
-		go r.openVerificationTab(sid, target)
+		svc.opts.OnOpenVerificationTab(sid, target)
 	})
-}
-
-func (r *SearchRunner) openVerificationTab(sid string, target ResolvedTarget) {
-	ctx, cancel := context.WithTimeout(r.svc.lifeCtx, searchExtractMaxWait)
-	defer cancel()
-	ticker := time.NewTicker(searchPollInterval)
-	defer ticker.Stop()
-	mgr := r.svc.browserMgr
-	for !r.closed.Load() && r.enabled.Load() && ctx.Err() == nil {
-		var lease Lease
-		for active := range r.svc.loadState().activeLeases {
-			if active.PluginID == BrowserPluginID && active.InstanceGen > lease.InstanceGen {
-				lease = active
-			}
-		}
-		if !lease.Valid() {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				continue
-			}
-		}
-		surf := browserPanelSlotSurface
-		if pool := mgr.loadState().sessions[mgr.resolvePoolSID(sid)]; pool != nil {
-			if tab := findTab(pool, pool.userActiveID); tab != nil && tab.surfaceID != "" {
-				surf = tab.surfaceID
-			} else {
-				for mounted := range pool.surfaceWindowKeys {
-					if pool.visibleSurfaces[mounted] || len(pool.surfaceWindowKeys) == 1 {
-						surf = mounted
-						break
-					}
-				}
-			}
-		}
-		if _, _, err := mgr.OpenTabWithLease(ctx, lease, sid, surf, target, true, false); err != nil {
-			log.Printf("browser: verification tab failed: %T", err)
-		}
-		return
-	}
 }
 
 func buildAgentSearchURL(st BrowserSettings, query, topic string) string {

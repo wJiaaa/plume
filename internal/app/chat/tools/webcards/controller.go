@@ -51,7 +51,7 @@ type cardController struct {
 
 func newCardController(spec CardSpec, host Host, cardKey string, seed Snapshot) *cardController {
 	c := ui.Current()
-	initW := readWidthUntracked(spec.Width, c)
+	initW := readWidthUntracked(spec, c)
 	cc := &cardController{
 		spec:       spec,
 		host:       host,
@@ -109,16 +109,18 @@ func (cc *cardController) bindLifecycle() {
 		}
 	})
 
-	firstWidth := true
-	ui.Watch(cc.readWidth, func(nextW, _ float32) {
-		if firstWidth {
-			firstWidth = false
-			return
-		}
-		if !cc.disposed {
-			cc.onWidthChanged(nextW)
-		}
-	})
+	if cc.spec.WidthReader != nil || (cc.spec.Width <= 0 && cc.ctx != nil) {
+		firstWidth := true
+		ui.Watch(cc.readWidth, func(nextW, _ float32) {
+			if firstWidth {
+				firstWidth = false
+				return
+			}
+			if !cc.disposed {
+				cc.onWidthChanged(nextW)
+			}
+		})
+	}
 
 	firstVis := true
 	ui.Watch(func() [2]bool {
@@ -153,32 +155,38 @@ func (cc *cardController) bump() {
 }
 
 func (cc *cardController) readWidth() float32 {
-	if cc.spec.Width != nil {
-		return cc.spec.Width.Get()
+	if cc.spec.WidthReader != nil {
+		return cc.spec.WidthReader.Get()
+	}
+	if cc.spec.Width > 0 {
+		return cc.spec.Width
 	}
 	if cc.ctx != nil {
 		return cc.ctx.Size().Get().Width
 	}
-	return 0
+	return 640
 }
 
-func readWidthUntracked(r ui.Reader[float32], c *ui.Context) float32 {
-	if r != nil {
-		return ui.Untrack(r.Get)
+func readWidthUntracked(spec CardSpec, c *ui.Context) float32 {
+	if spec.WidthReader != nil {
+		return ui.Untrack(spec.WidthReader.Get)
+	}
+	if spec.Width > 0 {
+		return spec.Width
 	}
 	if c != nil {
 		return ui.Untrack(func() float32 { return c.Size().Get().Width })
 	}
-	return 0
+	return 640
 }
 
 func (cc *cardController) peekWidth() float32 {
-	return readWidthUntracked(cc.spec.Width, cc.ctx)
+	return readWidthUntracked(cc.spec, cc.ctx)
 }
 
 func (cc *cardController) peekHeight() float32 {
-	if cc.spec.Height != nil {
-		return ui.Untrack(cc.spec.Height.Get)
+	if cc.spec.HeightReader != nil {
+		return ui.Untrack(cc.spec.HeightReader.Get)
 	}
 	if cc.ctx != nil {
 		return ui.Untrack(func() float32 { return cc.ctx.Size().Get().Height })
@@ -244,12 +252,7 @@ func (cc *cardController) refreshFromHost(emit bool) {
 		cc.pausedByBlur = false
 		cc.commitWidthImmediate(cc.peekWidth())
 	}
-	cc.tweaks.Sync(tweakbar.Snapshot{
-		ID:     cc.snap.ID,
-		Schema: cc.snap.Tweak,
-		Values: cc.snap.TweakValues,
-		Dirty:  cc.snap.TweakDirty,
-	})
+	cc.tweaks.Sync(cc.snap.TweakSnapshot())
 	if emit {
 		cc.bump()
 	}
@@ -505,19 +508,8 @@ func (cc *cardController) notifyToast(level, title, body string) {
 func (cc *cardController) observeLiveGesture() func(ui.InputEvent) {
 	snapID := cc.snapID
 	return func(ev ui.InputEvent) {
-		if cc.host.MarkGesture != nil && isRealGestureEvent(ev) {
+		if cc.host.MarkGesture != nil && tweakbar.IsRealGestureEvent(ev) {
 			cc.host.MarkGesture(snapID)
 		}
-	}
-}
-
-func isRealGestureEvent(ev ui.InputEvent) bool {
-	switch ev.Kind {
-	case ui.InputPointerDown, ui.InputKeyDown:
-		return true
-	case ui.InputPointerUp:
-		return !ev.Canceled
-	default:
-		return false
 	}
 }

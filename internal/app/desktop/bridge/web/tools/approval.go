@@ -200,6 +200,7 @@ func (t *Toolkit) requestTargetApproval(
 	title := fmt.Sprintf("Open %s in built-in browser", target.label)
 	approvalID := t.recordPendingApproval(poolSID, kind, title, cmp.Or(reason, target.resolved.URL), target.origin, target.subject, allowAlways)
 	dec, err := tc.Approve(ctx, agent.ApprovalRequest{
+		ID:              approvalID,
 		ToolName:        ToolBrowserOpen,
 		Title:           title,
 		Summary:         target.label,
@@ -234,6 +235,76 @@ func (t *Toolkit) PendingApprovals(sessionID string) []PendingApproval {
 	return append([]PendingApproval(nil), st.pendingApprovals...)
 }
 
+// ResolvePanelApproval 结算浏览器面板横幅上的人工审批操作并移除对应待审条目。
+// 安全不变量：仅当 approved && always && ap.AllowAlways 且非 eval 且非云元数据主机时才写入会话白名单；
+// 点「允许一次」（always==false）或任何云元数据目标恒不入白名单，避免击穿单次审批与 SSRF 防护。
+func (t *Toolkit) ResolvePanelApproval(sessionID, approvalID string, approved, always bool) {
+	if t == nil || strings.TrimSpace(approvalID) == "" {
+		return
+	}
+	poolSID := t.resolvePoolSID(sessionID)
+	ap, found := t.popPendingApproval(poolSID, approvalID)
+	if !found || !approved || !always || !ap.AllowAlways || strings.EqualFold(ap.Kind, "eval") {
+		return
+	}
+	rawOrigin := strings.TrimSpace(ap.Origin)
+	if rawOrigin == "" {
+		return
+	}
+	if ap.Kind == "local_file" {
+		if target, err := classifyTarget(rawOrigin, deskweb.PolicyOptions{
+			CWD:     t.resolveCWD(nil, poolSID),
+			DataDir: t.opts.DataDir,
+		}); err == nil && target.resolved.Kind == deskweb.TargetLocalHTML {
+			t.markTargetApproved(poolSID, target, true)
+			t.clearShortCircuit(poolSID)
+		}
+		return
+	}
+	_, canonical, host, ok := deskweb.NormalizeOrigin(rawOrigin)
+	if !ok || browserdata.IsCloudMetadataHost(host) {
+		return
+	}
+	t.markTargetApproved(poolSID, classifiedTarget{
+		resolved: deskweb.ResolvedTarget{Kind: deskweb.TargetHTTP, URL: canonical},
+		origin:   canonical,
+		host:     host,
+	}, true)
+	t.clearShortCircuit(poolSID)
+}
+
+func (t *Toolkit) popPendingApproval(poolSID, approvalID string) (PendingApproval, bool) {
+	key := normalizeSessionKey(poolSID)
+	var matched PendingApproval
+	removed := false
+	t.mutate(func(next *toolkitState) bool {
+		matched = PendingApproval{}
+		removed = false
+		st := next.sessions[key]
+		if st == nil || len(st.pendingApprovals) == 0 {
+			return false
+		}
+		kept := make([]PendingApproval, 0, len(st.pendingApprovals))
+		for _, item := range st.pendingApprovals {
+			if item.ApprovalID == approvalID {
+				matched = item
+				removed = true
+				continue
+			}
+			kept = append(kept, item)
+		}
+		if !removed {
+			return false
+		}
+		st.pendingApprovals = kept
+		return true
+	})
+	if removed && t.opts.OnPendingChanged != nil {
+		t.opts.OnPendingChanged(poolSID)
+	}
+	return matched, removed
+}
+
 func (t *Toolkit) recordPendingApproval(poolSID, kind, title, summary, origin, subject string, allowAlways bool) string {
 	normKind := cmp.Or(strings.ToLower(strings.TrimSpace(kind)), "navigation")
 	normOrigin := strings.TrimSpace(origin)
@@ -257,8 +328,8 @@ func (t *Toolkit) recordPendingApproval(poolSID, kind, title, summary, origin, s
 				st.pendingApprovals[i] = PendingApproval{
 					ApprovalID:  item.ApprovalID,
 					Kind:        normKind,
-					Title:       sanitizeSingleLine(title, 256),
-					Summary:     sanitizeSingleLine(summary, 512),
+					Title:       browserdata.SanitizeSingleLine(title, 256),
+					Summary:     browserdata.SanitizeSingleLine(summary, 512),
 					Origin:      normOrigin,
 					Subject:     strings.TrimSpace(subject),
 					AllowAlways: item.AllowAlways && allowAlways,
@@ -272,8 +343,8 @@ func (t *Toolkit) recordPendingApproval(poolSID, kind, title, summary, origin, s
 		st.pendingApprovals = append(st.pendingApprovals, PendingApproval{
 			ApprovalID:  id,
 			Kind:        normKind,
-			Title:       sanitizeSingleLine(title, 256),
-			Summary:     sanitizeSingleLine(summary, 512),
+			Title:       browserdata.SanitizeSingleLine(title, 256),
+			Summary:     browserdata.SanitizeSingleLine(summary, 512),
 			Origin:      normOrigin,
 			Subject:     strings.TrimSpace(subject),
 			AllowAlways: allowAlways,

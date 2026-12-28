@@ -477,12 +477,9 @@ func (a *app) snapshotBrowserPanelContext(sessionID string) []turnhost.BrowserPa
 		return nil
 	}
 	raw := a.webPanelCtrl.SnapshotBrowserPanelContext(sessionID)
-	out := make([]turnhost.BrowserPanelTabSnapshot, 0, len(raw))
-	for _, t := range raw {
-		out = append(out, turnhost.BrowserPanelTabSnapshot{
-			TabID: t.TabID, Title: t.Title, URL: t.URL, LocalPath: t.LocalPath,
-			Active: t.Active, Loading: t.Loading, ViewportLabel: t.ViewportLabel, AgentCount: t.AgentCount,
-		})
+	out := make([]turnhost.BrowserPanelTabSnapshot, len(raw))
+	for i, t := range raw {
+		out[i] = turnhost.BrowserPanelTabSnapshot(t)
 	}
 	return out
 }

@@ -315,3 +315,52 @@ func TestSlashOpenNeverWhitelistsCloudMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestResolvePanelApprovalNeverWhitelistsMetadataOrAllowOnce(t *testing.T) {
+	h := newTestHarness(t)
+	const sid = "s-panel-banner"
+
+	// 1. 云元数据横幅：即使传入 approved=true, always=true 也绝不可写入任何白名单。
+	metaID := h.tk.recordPendingApproval(sid, "navigation", "Approval required", "metadata", "http://169.254.169.254", "browser:site:http://169.254.169.254", false)
+	h.tk.ResolvePanelApproval(sid, metaID, true, false)
+	if h.svc.BrowserManager().IsOriginApproved(sid, "http://169.254.169.254") || h.tk.isOriginApprovedForNav(sid, "http://169.254.169.254") {
+		t.Fatal("allow-once on cloud metadata leaked into whitelist")
+	}
+	metaID2 := h.tk.recordPendingApproval(sid, "navigation", "Approval required", "metadata", "http://metadata.google.internal", "browser:site:http://metadata.google.internal", true)
+	h.tk.ResolvePanelApproval(sid, metaID2, true, true)
+	if h.svc.BrowserManager().IsOriginApproved(sid, "http://metadata.google.internal") || h.tk.isOriginApprovedForNav(sid, "http://metadata.google.internal") {
+		t.Fatal("forced always=true on cloud metadata leaked into whitelist")
+	}
+
+	// 2. 普通站点横幅点「允许一次」(always=false)：绝不写入白名单。
+	onceID := h.tk.recordPendingApproval(sid, "navigation", "Approval required", "cross-origin", "https://once.example.com", "browser:site:https://once.example.com", true)
+	h.tk.ResolvePanelApproval(sid, onceID, true, false)
+	if h.svc.BrowserManager().IsOriginApproved(sid, "https://once.example.com") || h.tk.isOriginApprovedForNav(sid, "https://once.example.com") {
+		t.Fatal("allow-once on normal site must not whitelist origin")
+	}
+	if len(h.tk.PendingApprovals(sid)) != 0 {
+		t.Fatalf("resolved pending banner should be cleared, got %+v", h.tk.PendingApprovals(sid))
+	}
+
+	// 3. eval 横幅即使 always=true 也绝不写入白名单。
+	evalID := h.tk.recordPendingApproval(sid, "eval", "Eval", "script", "https://eval.example.com", "browser:eval:https://eval.example.com", true)
+	h.tk.ResolvePanelApproval(sid, evalID, true, true)
+	if h.svc.BrowserManager().IsOriginApproved(sid, "https://eval.example.com") || h.tk.isOriginApprovedForNav(sid, "https://eval.example.com") {
+		t.Fatal("eval banner approval must never whitelist origin")
+	}
+
+	// 4. 阻塞中的 tc.Approve 请求必须携带与 PendingApprovals 一致的 ID，便于面板横幅直唤 ResolveApprovalWithHost。
+	var seenReqID, seenPendingID string
+	appr := newRecordingApprover(func(_ int, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
+		seenReqID = req.ID
+		if pending := h.tk.PendingApprovals(sid); len(pending) > 0 {
+			seenPendingID = pending[0].ApprovalID
+		}
+		return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}, nil
+	})
+	tc := h.toolCtx(sid, agent.PermissionAuto, false, appr)
+	_ = h.tool(t, ToolBrowserOpen).Execute(context.Background(), tc, mustJSON(t, map[string]any{"url": "http://169.254.169.254/latest/meta-data/"}))
+	if seenReqID == "" || seenReqID != seenPendingID {
+		t.Fatalf("blocking approval request ID (%q) must match pending banner ID (%q)", seenReqID, seenPendingID)
+	}
+}

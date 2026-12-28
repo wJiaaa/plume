@@ -30,7 +30,7 @@ type StewardDeps struct {
 	TurnHost                     *turnhost.Host
 	DataDir                      string
 	StopSession                  func(sessionID string)
-	DeliverBackgroundBatchToView func(view *state.SessionView, text string, meta *session.RecordDeliveryMeta) bool
+	DeliverBackgroundBatchToView func(view *state.SessionView, text string, meta *session.RecordDeliveryMeta) statewf.BackgroundDeliveryResult
 	ResolveApproval              func(approvalID string, decision agent.ApprovalDecision)
 	ScopeForSession              func(sessionID string) workspace.Scope
 }
@@ -282,25 +282,18 @@ func (s *Steward) PostMessage(ctx context.Context, pid, sid, text, notice string
 }
 
 func (s *Steward) deliverPost(v *state.SessionView, body, pid string, result map[string]any) bool {
-	// 空闲时投递可能同时消费旧队首，故比较队尾标识，避免把旧消息启动的回合算给本次投递。
-	wasBusy := v.Cancel != nil || len(v.Queue) > 0
-	previousTail := ""
-	if n := len(v.Queue); n > 0 {
-		previousTail = v.Queue[n-1].ID
-	}
-	if !s.deps.DeliverBackgroundBatchToView(v, body, &session.RecordDeliveryMeta{Kind: "steward", FromPlugin: pid}) {
+	res := s.deps.DeliverBackgroundBatchToView(v, body, &session.RecordDeliveryMeta{Kind: "steward", FromPlugin: pid})
+	if !res.Accepted {
 		return false
 	}
 	result["posted"] = true
-	if n := len(v.Queue); wasBusy || n > 0 {
+	if res.Queued {
 		result["queued"] = true
-		if n > 0 && v.Queue[n-1].ID != "" && v.Queue[n-1].ID != previousTail {
-			result["queueItemId"] = v.Queue[n-1].ID
+		if res.QueueItemID != "" {
+			result["queueItemId"] = res.QueueItemID
 		}
-	} else if v.Cancel != nil && s.app.RT.Collab != nil {
-		if snap, ok := s.app.RT.Collab.Causes().CurrentSnapshot(v.Id); ok && snap.TurnID != "" {
-			result["turnId"] = snap.TurnID
-		}
+	} else if res.TurnID != "" {
+		result["turnId"] = res.TurnID
 	}
 	return true
 }

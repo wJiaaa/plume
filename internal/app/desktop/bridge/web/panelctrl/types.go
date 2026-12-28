@@ -13,13 +13,6 @@ import (
 	"plume/internal/core/session"
 )
 
-const (
-	// DefaultBrowserPanelKind 是原生内置浏览器右侧面板的默认类型标识。
-	DefaultBrowserPanelKind state.PanelTabKind = deskweb.BrowserPanelKind
-	// DefaultPreviewPanelKind 是原生交互网页预览右侧面板的默认类型标识。
-	DefaultPreviewPanelKind state.PanelTabKind = deskweb.PreviewPanelKind
-)
-
 // PanelController 是 panelctrl 消费右侧面板框架的最小窄接口，
 // 方法签名与 *panelframe.Controller 直接兼容，避免跨越业务域反向导入 internal/app/panel/*。
 type PanelController interface {
@@ -39,11 +32,9 @@ type PanelController interface {
 
 // Deps 汇总构造 panelctrl.Controller 所需的原生宿主服务与最小壳层回调（零互斥锁、零双轨字段）。
 type Deps struct {
-	Service          *deskweb.Service
-	PanelCtrl        PanelController
-	SessionStore     *session.Store
-	BrowserPanelKind state.PanelTabKind
-	PreviewPanelKind state.PanelTabKind
+	Service      *deskweb.Service
+	PanelCtrl    PanelController
+	SessionStore *session.Store
 
 	LifeCtx            func() context.Context
 	Spawn              func(fn func())
@@ -68,34 +59,14 @@ type Deps struct {
 	OnNewBlankTab     func(poolSID, surfaceID string)
 }
 
-// BrowserTabSnapshot 描述单个浏览器标签的只读原生状态快照（整合元数据、实时句柄、休眠态、加载错误与安全提示）。
+// BrowserTabSnapshot 描述单个浏览器标签的只读原生状态快照（匿名嵌入 deskweb.TabInfo，消除 18 字段手抄）。
 type BrowserTabSnapshot struct {
-	ID                  string
-	SessionID           string
-	SurfaceID           string
-	WindowKey           string
-	URL                 string
-	Title               string
-	LocalPath           string
-	ActiveForUser       bool
-	ActiveForAgent      bool
-	ActiveAgents        []deskweb.AgentLease
-	Loaded              bool
-	Sleeping            bool
-	Loading             bool
-	CanGoBack           bool
-	CanGoForward        bool
-	Audible             bool
-	AudioMuted          bool
-	Creating            bool
-	Crashed             bool
+	deskweb.TabInfo
 	LoadErr             string
 	LoadErrURL          string
 	RedirectLoopBlocked bool
 	RedirectLoopURL     string
 	HasLiveWebView      bool
-	Viewport            deskweb.ViewportSpec
-	LastPopupLogin      *deskweb.PopupLoginResult
 	Favicon             *ui.Bitmap
 	Lock                deskweb.AgentLockState
 	CertErr             *deskweb.CertErrorPrompt
@@ -124,16 +95,4 @@ type BrowserPanelSnapshot struct {
 	CertErr             *deskweb.CertErrorPrompt
 	AuthPrompt          *deskweb.AuthPrompt
 	PermPrompt          *deskweb.PermissionPrompt
-}
-
-// BrowserTabContextSnap 描述供发轮 <workspace_panel_state> 注入的浏览器标签只读摘要。
-type BrowserTabContextSnap struct {
-	TabID         string
-	Title         string
-	URL           string
-	LocalPath     string
-	Active        bool
-	Loading       bool
-	ViewportLabel string
-	AgentCount    int
 }

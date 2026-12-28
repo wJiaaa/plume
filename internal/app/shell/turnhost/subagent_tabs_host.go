@@ -15,6 +15,7 @@ import (
 	panelpreview "plume/internal/app/panel/preview"
 	panelterminal "plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
+	"plume/internal/app/state/extensions/browserdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
@@ -23,17 +24,8 @@ import (
 	"plume/internal/ui/tokens/icons"
 )
 
-// BrowserPanelTabSnapshot 是暴露给发轮上下文的内置浏览器网页标签只读值快照。
-type BrowserPanelTabSnapshot struct {
-	TabID         string
-	Title         string
-	URL           string
-	LocalPath     string
-	Active        bool
-	Loading       bool
-	ViewportLabel string
-	AgentCount    int
-}
+// BrowserPanelTabSnapshot 是暴露给发轮上下文的内置浏览器网页标签只读值快照（复用 browserdata.BrowserPanelTabSnap 正式定义类型）。
+type BrowserPanelTabSnapshot browserdata.BrowserPanelTabSnap
 
 // WorkspacePanelTabSnapshot 描述单个工作区面板标签页在发轮前采样的只读摘要。
 type WorkspacePanelTabSnapshot struct {

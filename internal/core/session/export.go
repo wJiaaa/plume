@@ -192,9 +192,58 @@ func (s *Store) DeleteOrphan(ctx context.Context, sessionID string) error {
 	return s.Delete(cleanup, sessionID)
 }
 
+// DeletedSessionInfo 记录会话删除提交前捕获的最小血缘与归属快照。
+type DeletedSessionInfo struct {
+	SessionID       string
+	ParentSessionID string
+	Owner           string
+	CWD             string
+}
+
+type deletedInfoHook struct {
+	fn func(DeletedSessionInfo)
+}
+
+// readDeletedInfoOn 在 SQL DELETE 前捕获会话血缘与归属，避免删后级联清理查库失配。
+func readDeletedInfoOn(ctx context.Context, rw *sqlitedb.DB, sessionID string) DeletedSessionInfo {
+	info := DeletedSessionInfo{SessionID: strings.TrimSpace(sessionID)}
+	if info.SessionID == "" {
+		return info
+	}
+	rows, err := rw.Query(ctx, "SELECT parent_id, owner, COALESCE(json_extract(summary, '$.cwd'), '') FROM sessions WHERE id = ?", info.SessionID)
+	if err != nil || len(rows.Values) == 0 {
+		return info
+	}
+	row := sqlitedb.RowOf(rows.Values[0])
+	info.ParentSessionID = strings.TrimSpace(row.String(0))
+	info.Owner = strings.TrimSpace(row.String(1))
+	info.CWD = strings.TrimSpace(row.String(2))
+	return info
+}
+
+func readDeletedInfosOn(ctx context.Context, rw *sqlitedb.DB, ids []string) []DeletedSessionInfo {
+	infos := make([]DeletedSessionInfo, 0, len(ids))
+	for _, id := range ids {
+		infos = append(infos, readDeletedInfoOn(ctx, rw, id))
+	}
+	return infos
+}
+
+func (s *Store) fireDeletedInfos(infos []DeletedSessionInfo) []string {
+	ids := make([]string, 0, len(infos))
+	for _, info := range infos {
+		s.fireDeletedInfo(info)
+		ids = append(ids, info.SessionID)
+	}
+	return ids
+}
+
 // Delete 永久删除单个会话及其全部消息、草稿、队列与该会话作用域媒体归属（保留 spend 账本与非会话持久化媒体作用域）。
 func (s *Store) Delete(ctx context.Context, sessionID string) error {
+	var info DeletedSessionInfo
 	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		// 因为删除提交后 OnDeletedWithInfo 回调无法再从库中查回被删会话的父 ID，所以必须在 DELETE 前捕获快照。
+		info = readDeletedInfoOn(ctx, rw, sessionID)
 		stmts := []sqlitedb.Statement{
 			{SQL: "DELETE FROM media_refs WHERE scope = ?", Args: []any{sessionID}},
 			{SQL: "DELETE FROM sessions WHERE id = ?", Args: []any{sessionID}},
@@ -209,7 +258,7 @@ func (s *Store) Delete(ctx context.Context, sessionID string) error {
 	if err != nil {
 		return err
 	}
-	s.fireDeleted(sessionID)
+	s.fireDeletedInfo(info)
 	return nil
 }
 
@@ -238,7 +287,10 @@ func (s *Store) DeleteTree(ctx context.Context, rootID string) ([]string, error)
 	if rid == "" {
 		return nil, nil
 	}
-	var ids []string
+	var (
+		ids   []string
+		infos []DeletedSessionInfo
+	)
 	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
 		rows, err := rw.Query(ctx, `
 			SELECT id FROM sessions
@@ -252,6 +304,7 @@ func (s *Store) DeleteTree(ctx context.Context, rootID string) ([]string, error)
 		if len(ids) == 0 {
 			return nil
 		}
+		infos = readDeletedInfosOn(ctx, rw, ids)
 		stmts := make([]sqlitedb.Statement, 0, len(ids)*2)
 		for i := len(ids) - 1; i >= 0; i-- {
 			stmts = append(stmts,
@@ -269,10 +322,7 @@ func (s *Store) DeleteTree(ctx context.Context, rootID string) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
-	for _, id := range ids {
-		s.fireDeleted(id)
-	}
-	return ids, nil
+	return s.fireDeletedInfos(infos), nil
 }
 
 // ComputeStats 从消息切片计算消息数、轮次、步数、主回复用量及按模型聚合的 token 用量。
@@ -363,8 +413,8 @@ func (s *Store) PurgeBefore(ctx context.Context, cutoffMs int64) (int, error) {
 	return len(ids), err
 }
 
-// deleteSessionsWithChildrenOn 在持写锁状态下收集 roots 及其直接子会话并单事务级联删除，返回全部被删 ID。
-func (s *Store) deleteSessionsWithChildrenOn(ctx context.Context, rw *sqlitedb.DB, roots []string) ([]string, error) {
+// deleteSessionsWithChildrenOn 在持写锁状态下收集 roots 及其直接子会话并单事务级联删除，返回删前捕获的全部快照。
+func (s *Store) deleteSessionsWithChildrenOn(ctx context.Context, rw *sqlitedb.DB, roots []string) ([]DeletedSessionInfo, error) {
 	if len(roots) == 0 {
 		return nil, nil
 	}
@@ -391,6 +441,7 @@ func (s *Store) deleteSessionsWithChildrenOn(ctx context.Context, rw *sqlitedb.D
 		}
 	}
 	ordered := append(children, all...)
+	infos := readDeletedInfosOn(ctx, rw, ordered)
 	stmts := make([]sqlitedb.Statement, 0, len(ordered)*2)
 	for _, id := range ordered {
 		stmts = append(stmts,
@@ -403,7 +454,7 @@ func (s *Store) deleteSessionsWithChildrenOn(ctx context.Context, rw *sqlitedb.D
 	}
 	s.recordDeletion(ordered)
 	sqlitedb.ReclaimAfterDelete(ctx, rw, s.path)
-	return ordered, nil
+	return infos, nil
 }
 
 // DeleteRevision 供异步列表在发布前判断快照是否跨过了删除提交（包括后台创建补偿）。
@@ -492,7 +543,7 @@ func (s *Store) DeleteSessionsByIDs(ctx context.Context, rootIDs []string) ([]st
 	if len(rootIDs) == 0 {
 		return nil, nil
 	}
-	var ids []string
+	var infos []DeletedSessionInfo
 	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
 		existing := make([]string, 0, len(rootIDs))
 		for _, raw := range rootIDs {
@@ -512,40 +563,44 @@ func (s *Store) DeleteSessionsByIDs(ctx context.Context, rootIDs []string) ([]st
 		if derr != nil {
 			return locales.Wrap(locales.SessionErrPurgeExpired(derr.Error()), derr)
 		}
-		ids = deleted
+		infos = deleted
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	for _, id := range ids {
-		s.fireDeleted(id)
+	return s.fireDeletedInfos(infos), nil
+}
+
+func (s *Store) purgeByRootQuery(ctx context.Context, querySQL string, wrapQueryErr, wrapDeleteErr func(string) string, args ...any) ([]string, error) {
+	var infos []DeletedSessionInfo
+	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		rows, err := rw.Query(ctx, querySQL, args...)
+		if err != nil {
+			return locales.Wrap(wrapQueryErr(err.Error()), err)
+		}
+		deleted, derr := s.deleteSessionsWithChildrenOn(ctx, rw, scanSessionIDs(rows.Values))
+		if derr != nil {
+			return locales.Wrap(wrapDeleteErr(derr.Error()), derr)
+		}
+		infos = deleted
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	return ids, nil
+	return s.fireDeletedInfos(infos), nil
 }
 
 // PurgeBeforeIDs 删除 updated_at 早于 cutoffMs 的顶层会话及其子会话，返回被删会话 ID 列表并触发 OnDeleted。
 func (s *Store) PurgeBeforeIDs(ctx context.Context, cutoffMs int64) ([]string, error) {
-	var ids []string
-	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
-		rows, err := rw.Query(ctx, "SELECT id FROM sessions WHERE parent_id = '' AND updated_at < ?", cutoffMs)
-		if err != nil {
-			return locales.Wrap(locales.SessionErrFilterExpired(err.Error()), err)
-		}
-		deleted, derr := s.deleteSessionsWithChildrenOn(ctx, rw, scanSessionIDs(rows.Values))
-		if derr != nil {
-			return locales.Wrap(locales.SessionErrPurgeExpired(derr.Error()), derr)
-		}
-		ids = deleted
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	for _, id := range ids {
-		s.fireDeleted(id)
-	}
-	return ids, nil
+	return s.purgeByRootQuery(
+		ctx,
+		"SELECT id FROM sessions WHERE parent_id = '' AND updated_at < ?",
+		locales.SessionErrFilterExpired,
+		locales.SessionErrPurgeExpired,
+		cutoffMs,
+	)
 }
 
 func scanSessionIDs(rows [][]any) []string {
@@ -560,50 +615,24 @@ func scanSessionIDs(rows [][]any) []string {
 
 // PurgeBetweenIDs 删除 updated_at 落在闭区间 [startMs, endMs] 内的顶层会话及其子会话，返回被删 ID 列表并触发 OnDeleted。
 func (s *Store) PurgeBetweenIDs(ctx context.Context, startMs, endMs int64) ([]string, error) {
-	var ids []string
-	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
-		rows, err := rw.Query(ctx, "SELECT id FROM sessions WHERE parent_id = '' AND updated_at >= ? AND updated_at <= ?", startMs, endMs)
-		if err != nil {
-			return locales.Wrap(locales.SessionErrPurgeExpired(err.Error()), err)
-		}
-		deleted, derr := s.deleteSessionsWithChildrenOn(ctx, rw, scanSessionIDs(rows.Values))
-		if derr != nil {
-			return locales.Wrap(locales.SessionErrPurgeExpired(derr.Error()), derr)
-		}
-		ids = deleted
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	for _, id := range ids {
-		s.fireDeleted(id)
-	}
-	return ids, nil
+	return s.purgeByRootQuery(
+		ctx,
+		"SELECT id FROM sessions WHERE parent_id = '' AND updated_at >= ? AND updated_at <= ?",
+		locales.SessionErrPurgeExpired,
+		locales.SessionErrPurgeExpired,
+		startMs,
+		endMs,
+	)
 }
 
 // DeleteAllArchived 利用 Schema v6 archived 投影列索引删除全部已归档会话及其子会话，返回被删会话 ID 列表并触发 OnDeleted。
 func (s *Store) DeleteAllArchived(ctx context.Context) ([]string, error) {
-	var ids []string
-	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
-		rows, err := rw.Query(ctx, "SELECT id FROM sessions WHERE archived = 1")
-		if err != nil {
-			return locales.Wrap(locales.SessionErrList(err.Error()), err)
-		}
-		deleted, derr := s.deleteSessionsWithChildrenOn(ctx, rw, scanSessionIDs(rows.Values))
-		if derr != nil {
-			return locales.Wrap(locales.SessionErrClearArchived(derr.Error()), derr)
-		}
-		ids = deleted
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	for _, id := range ids {
-		s.fireDeleted(id)
-	}
-	return ids, nil
+	return s.purgeByRootQuery(
+		ctx,
+		"SELECT id FROM sessions WHERE archived = 1",
+		locales.SessionErrList,
+		locales.SessionErrClearArchived,
+	)
 }
 
 // StopSteward 只清除目标会话的插件代管归属，其他会话及全局代管状态由各自入口管理。

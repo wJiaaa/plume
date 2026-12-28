@@ -346,60 +346,6 @@ func (st *browserPanelState) refreshFromHost() {
 	st.ensureDormantActiveTabWakeup()
 }
 
-func (st *browserPanelState) resolveTabLock(active *WebTab, agg browserdata.AgentLockState) browserdata.AgentLockState {
-	if active == nil {
-		if agg.Locked && strings.TrimSpace(agg.TabID) == "" {
-			return agg
-		}
-		return browserdata.AgentLockState{}
-	}
-	if len(active.ActiveAgents) > 0 {
-		lead := active.ActiveAgents[0]
-		queued := 0
-		for _, ag := range active.ActiveAgents {
-			if ag.Phase == browserdata.LockPhaseQueued {
-				queued++
-			}
-		}
-		return browserdata.AgentLockState{
-			Locked:      true,
-			Phase:       lead.Phase,
-			TabID:       active.ID,
-			AgentID:     lead.AgentID,
-			AgentLabel:  lead.AgentLabel,
-			ColorIndex:  lead.ColorIndex,
-			ActionLabel: lead.ActionLabel,
-			StepIndex:   lead.StepIndex,
-			StepTotal:   lead.StepTotal,
-			ActiveCount: len(active.ActiveAgents),
-			QueuedCount: queued,
-		}
-	}
-	if agg.Locked && (strings.TrimSpace(agg.TabID) == "" || agg.TabID == active.ID) {
-		return agg
-	}
-	return browserdata.AgentLockState{}
-}
-
-func countActiveAgents(tabs []WebTab, agg browserdata.AgentLockState) int {
-	seen := map[string]struct{}{}
-	for _, t := range tabs {
-		for _, ag := range t.ActiveAgents {
-			if id := strings.TrimSpace(ag.AgentID); id != "" {
-				seen[id] = struct{}{}
-			}
-		}
-	}
-	n := max(len(seen), agg.ActiveCount)
-	if n > 0 {
-		return n
-	}
-	if agg.Locked {
-		return 1
-	}
-	return 0
-}
-
 func (st *browserPanelState) resolveActiveTabFrom(
 	tabs []WebTab,
 	preferredID string,
@@ -441,11 +387,7 @@ func (st *browserPanelState) resolveActiveTabFrom(
 
 func (st *browserPanelState) resolveActiveTab() *WebTab {
 	ls := st.localSnap
-	agCount := ls.ActiveAgentCount
-	if agCount == 0 {
-		agCount = countActiveAgents(ls.Tabs, ls.AgentLock)
-	}
-	return st.resolveActiveTabFrom(ls.Tabs, ls.ActiveTabID, ls.AgentLock, agCount)
+	return st.resolveActiveTabFrom(ls.Tabs, ls.ActiveTabID, ls.AgentLock, ls.ActiveAgentCount)
 }
 
 func (st *browserPanelState) activeWebTabID() string {
@@ -457,21 +399,17 @@ func (st *browserPanelState) activeWebTabID() string {
 
 func (st *browserPanelState) samplePanelSnap() *browserPanelSnap {
 	ls := st.localSnap
-	agCount := ls.ActiveAgentCount
-	if agCount == 0 {
-		agCount = countActiveAgents(ls.Tabs, ls.AgentLock)
-	}
-	active := st.resolveActiveTabFrom(ls.Tabs, ls.ActiveTabID, ls.AgentLock, agCount)
+	active := st.resolveActiveTabFrom(ls.Tabs, ls.ActiveTabID, ls.AgentLock, ls.ActiveAgentCount)
 	activeLock := ls.ActiveTabLock
-	if active != nil && activeLock.TabID != active.ID {
-		activeLock = st.resolveTabLock(active, ls.AgentLock)
+	if active == nil && !activeLock.Locked && ls.AgentLock.Locked && strings.TrimSpace(ls.AgentLock.TabID) == "" {
+		activeLock = ls.AgentLock
 	}
 	snap := &browserPanelSnap{
 		tabs:                append([]WebTab(nil), ls.Tabs...),
 		activeTab:           active,
 		agentLock:           ls.AgentLock,
 		activeTabLock:       activeLock,
-		activeAgentCount:    agCount,
+		activeAgentCount:    ls.ActiveAgentCount,
 		approvals:           append([]Approval(nil), ls.Approvals...),
 		wall:                ls.Wall,
 		inspectActive:       ls.InspectActive,

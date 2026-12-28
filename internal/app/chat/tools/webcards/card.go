@@ -38,7 +38,7 @@ type errorBarKey struct {
 // BuildCard 渲染对话流内原生交互网页预览工具卡片（须在 UI 主线程调用，零嵌套滚动条）。
 // 流式草稿阶段严禁挂载任何网页视口或调用宿主动作；已发布态默认展示静帧海报，点击激活不提前授手势。
 func BuildCard(spec CardSpec, host Host) {
-	det := resolveCardDetails(spec)
+	det := resolveCardDetails(spec.Details)
 	paneSeg := tweakbar.SanitizeKey(cmp.Or(strings.TrimSpace(spec.PaneID), "main"))
 	idSeg := tweakbar.SanitizeKey(cmp.Or(strings.TrimSpace(spec.CallID), strings.TrimSpace(det.SnapshotID)))
 	cardKey := "webpreview-card-" + paneSeg + "-" + idSeg

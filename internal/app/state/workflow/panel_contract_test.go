@@ -283,3 +283,47 @@ func TestLeafPanelContractAndSnapshotJSONRoundTrip(t *testing.T) {
 		t.Fatalf("Dispose 应记录已释放 tabID，got=%v", leaf.disposed)
 	}
 }
+
+func TestLeafRestoreSnapshotAndWindowHelpers(t *testing.T) {
+	owner := PanelOwnerKey{WindowID: "popout:panel:3", SessionID: "  "}
+	if got := owner.ResolveSessionID(" fallback-s "); got != "fallback-s" {
+		t.Fatalf("ResolveSessionID=%q, want fallback-s", got)
+	}
+	if got := owner.WithSession("sess-a").ResolveSessionID("fallback-s"); got != "sess-a" {
+		t.Fatalf("ResolveSessionID(explicit)=%q, want sess-a", got)
+	}
+	if IsPopoutWindow("") || IsPopoutWindow("main") || IsPopoutWindow(" main ") {
+		t.Fatal("空值或 main 不得判定为独立副窗")
+	}
+	if !IsPopoutWindow("popout:panel:3") {
+		t.Fatal("popout 窗口 ID 应判定为独立副窗")
+	}
+
+	ref := PanelTabRef{ID: 5, Kind: "web-preview"}
+	type samplePayload struct {
+		ID string `json:"id"`
+	}
+	var p samplePayload
+	if err := ValidateRestoreV1(PanelTabRef{ID: 0, Kind: "web-preview"}, "web-preview", 1, nil, &p); err == nil {
+		t.Fatal("非法 ref 必须报错")
+	}
+	if err := ValidateRestoreV1(ref, "browser", 1, nil, &p); err == nil {
+		t.Fatal("不匹配的 kind 必须报错")
+	}
+	if err := ValidateRestoreV1(ref, "web-preview", 2, nil, &p); err == nil {
+		t.Fatal("不支持的版本必须报错")
+	}
+	if err := ValidateRestoreV1(ref, "web-preview", 1, json.RawMessage(`{invalid`), &p); err == nil {
+		t.Fatal("非法 JSON 必须报错")
+	}
+	if err := ValidateRestoreV1(ref, "web-preview", 1, json.RawMessage(` null `), &p); err != nil {
+		t.Fatalf("null 载荷应允许跳过：%v", err)
+	}
+	snap, ok := MarshalLeafSnapshotV1(" 面板标题 ", samplePayload{ID: "snap-9"})
+	if !ok || snap.Title != "面板标题" || snap.RestoreVersion != PanelRestoreVersionV1 {
+		t.Fatalf("MarshalLeafSnapshotV1 异常：ok=%v snap=%+v", ok, snap)
+	}
+	if err := ValidateRestoreV1(ref, "web-preview", snap.RestoreVersion, snap.RestoreBlob, &p); err != nil || p.ID != "snap-9" {
+		t.Fatalf("ValidateRestoreV1 往返异常：p=%+v err=%v", p, err)
+	}
+}

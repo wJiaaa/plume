@@ -11,7 +11,6 @@ import (
 
 	"github.com/egoist/mygo"
 
-	deskweb "plume/internal/app/desktop/bridge/web"
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/core/session"
@@ -29,16 +28,20 @@ func (c *Controller) AdoptDraft(newSID string) {
 	if v, ok := c.primarySurfaces.LoadAndDelete(""); ok && strings.TrimSpace(newSID) != "" {
 		c.primarySurfaces.Store(strings.TrimSpace(newSID), v)
 	}
-	MigrateDraftBrowserSession(c.deps.NotifyPanelMeta, c, c.Service(), "", newSID)
+	c.migrateDraftBrowserSession("", newSID)
 }
 
 // SnapshotBrowserPanelContext 直接返回指定会话池的只读浏览器标签快照，供发轮上下文注入；
 // 浏览器模块停用或服务未就绪时返回 nil。
-func (c *Controller) SnapshotBrowserPanelContext(sessionID string) []BrowserTabContextSnap {
+func (c *Controller) SnapshotBrowserPanelContext(sessionID string) []browserdata.BrowserPanelTabSnap {
 	if c == nil || !c.BrowserEnabled() {
 		return nil
 	}
-	return SnapshotBrowserTabsForContext(c.Service(), sessionID)
+	svc := c.Service()
+	if svc == nil || svc.BrowserManager() == nil {
+		return nil
+	}
+	return svc.BrowserManager().SnapshotSessionTabs(sessionID)
 }
 
 // SyncSurfaceMount 同步原生浏览器或交互网页预览面板表面的 MountSeq 与弹出窗 WebView 工厂（须在 UI 主线程调用）。
@@ -91,7 +94,7 @@ func (c *Controller) bindPanelSurfaceWindowKey(sessionID, surfaceID string, tabI
 	if c == nil || svc == nil || svc.BrowserManager() == nil {
 		return
 	}
-	baseKind := string(c.BrowserPanelKind())
+	baseKind := string(state.PanelBrowser)
 	surf := strings.TrimSpace(surfaceID)
 	if !isConcreteSurface(baseKind, surf) {
 		return
@@ -119,7 +122,7 @@ func (c *Controller) OnTurnStarted(sessionID string) {
 	}
 	poolSID, actor := svc.BrowserManager().ResolveActor(sessionID, "", "")
 	svc.BrowserManager().ReleaseAgentLockForActor(sessionID, actor.ID, "turn_started")
-	c.runUI(func() { c.ClearUserDismissed(poolSID) })
+	c.runUI(func() { c.clearUserDismissed(poolSID) })
 }
 
 // OnTurnFinished 在会话轮次结束时通知内置浏览器管理器收敛本轮代理状态。
@@ -136,7 +139,7 @@ func (c *Controller) OnSessionDeleted(sessionID string) {
 	}
 	rawSID := strings.TrimSpace(sessionID)
 	poolSID := c.resolvePoolSID(rawSID)
-	c.CancelInspectPoller(rawSID)
+	c.cancelInspectPoller(rawSID)
 	c.inspectCaptures.Delete(poolSID)
 	if rawSID != poolSID {
 		c.inspectCaptures.Delete(rawSID)
@@ -180,9 +183,9 @@ func (c *Controller) Close() {
 	if c == nil || !c.closing.CompareAndSwap(false, true) {
 		return
 	}
-	c.CancelAllInspectPollers()
-	c.notifier.Clear()
-	c.previewNotifier.Clear()
+	c.cancelAllInspectPollers()
+	c.notifier.clear()
+	c.previewNotifier.clear()
 }
 
 // ResolveBrowserWorkspacePool 将子智能体会话自动归入顶层父会话的共享浏览器工作区池，
@@ -220,14 +223,8 @@ func ResolveBrowserWorkspacePool(store *session.Store, sessionID string) (string
 	return sid, browserdata.AgentActor{ID: sid, ColorIndex: browserdata.AgentColorIndex(sid)}
 }
 
-// MigrateDraftBrowserSession 在欢迎页草稿会话转正为正式会话时，零销毁过继全部浏览器标签、
-// 原生 WebView 句柄、窗口工厂、本地 HTML 令牌、检视状态与面板映射（须在 UI 主线程调用）。
-func MigrateDraftBrowserSession(
-	notifyPanel func(),
-	bctrl *Controller,
-	svc *deskweb.Service,
-	fromSID, toSID string,
-) {
+func (c *Controller) migrateDraftBrowserSession(fromSID, toSID string) {
+	svc := c.Service()
 	if svc == nil || svc.BrowserManager() == nil {
 		return
 	}
@@ -253,28 +250,26 @@ func MigrateDraftBrowserSession(
 	if fromPool != fromTrim {
 		svc.MigrateLocalHTMLTokens(fromPool, toPool)
 	}
-	if bctrl != nil {
-		migrateStringBoolMap(bctrl.userPinnedTab, fromTrim, fromPool, toPool)
-		migrateStringBoolMap(bctrl.userDismissedPanel, fromTrim, fromPool, toPool)
-		migrateStringStringMap(bctrl.lastPanelTabTitle, fromTrim, fromPool, toPool)
-		for _, k := range []string{fromPool, fromTrim} {
-			if k == toPool {
-				continue
-			}
-			if capVal, ok := bctrl.inspectCaptures.LoadAndDelete(k); ok {
-				bctrl.inspectCaptures.LoadOrStore(toPool, capVal)
-			}
+	migrateStringBoolMap(c.userPinnedTab, fromTrim, fromPool, toPool)
+	migrateStringBoolMap(c.userDismissedPanel, fromTrim, fromPool, toPool)
+	migrateStringStringMap(c.lastPanelTabTitle, fromTrim, fromPool, toPool)
+	for _, k := range []string{fromPool, fromTrim} {
+		if k == toPool {
+			continue
 		}
-		for tabID, owner := range bctrl.panelTabSessions {
-			trimmed := strings.TrimSpace(owner)
-			if trimmed == fromPool || trimmed == fromTrim || (fromTrim == "" && trimmed == "") {
-				bctrl.panelTabSessions[tabID] = toPool
-			}
+		if capVal, ok := c.inspectCaptures.LoadAndDelete(k); ok {
+			c.inspectCaptures.LoadOrStore(toPool, capVal)
 		}
-		bctrl.NotifyLocal()
 	}
-	if notifyPanel != nil {
-		notifyPanel()
+	for tabID, owner := range c.panelTabSessions {
+		trimmed := strings.TrimSpace(owner)
+		if trimmed == fromPool || trimmed == fromTrim || (fromTrim == "" && trimmed == "") {
+			c.panelTabSessions[tabID] = toPool
+		}
+	}
+	c.NotifyLocal()
+	if c.deps.NotifyPanelMeta != nil {
+		c.deps.NotifyPanelMeta()
 	}
 }
 
@@ -304,31 +299,6 @@ func migrateStringStringMap(m map[string]string, fromTrim, fromPool, toPool stri
 			delete(m, k)
 		}
 	}
-}
-
-// SnapshotBrowserTabsForContext 返回指定会话池下全部内置浏览器标签的只读摘要，供发轮上下文注入。
-func SnapshotBrowserTabsForContext(svc *deskweb.Service, sessionID string) []BrowserTabContextSnap {
-	if svc == nil || svc.BrowserManager() == nil {
-		return nil
-	}
-	raw := svc.BrowserManager().SnapshotSessionTabs(sessionID)
-	if len(raw) == 0 {
-		return nil
-	}
-	out := make([]BrowserTabContextSnap, 0, len(raw))
-	for _, t := range raw {
-		out = append(out, BrowserTabContextSnap{
-			TabID:         t.TabID,
-			Title:         t.Title,
-			URL:           t.URL,
-			LocalPath:     t.LocalPath,
-			Active:        t.Active,
-			Loading:       t.Loading,
-			ViewportLabel: t.ViewportLabel,
-			AgentCount:    t.AgentCount,
-		})
-	}
-	return out
 }
 
 func parsePanelTabIDFromSurface(surfaceID string) int {

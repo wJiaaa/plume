@@ -2,7 +2,6 @@
 package shell
 
 import (
-	"cmp"
 	"encoding/json"
 	"strings"
 
@@ -12,7 +11,6 @@ import (
 	chatmd "plume/internal/app/chat/markdown"
 	chattools "plume/internal/app/chat/tools"
 	deskbridge "plume/internal/app/desktop/bridge"
-	deskweb "plume/internal/app/desktop/bridge/web"
 	panelctrl "plume/internal/app/desktop/bridge/web/panelctrl"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskwin "plume/internal/app/desktop/windows"
@@ -389,16 +387,9 @@ func (a *app) sampleBrowserPanelViewSnapshot(tabID int, sessionID string) panelb
 		return panelbrowser.PanelSnapshot{SessionID: sessionID}
 	}
 	snap := a.webPanelCtrl.SampleBrowserSnapshot(sessionID, a.webPanelCtrl.BrowserSurfaceID(tabID))
-	tabs := make([]panelbrowser.WebTab, 0, len(snap.Tabs))
-	for _, t := range snap.Tabs {
-		tabs = append(tabs, panelbrowser.WebTab{
-			ID: t.ID, URL: t.URL, Title: t.Title, LocalPath: t.LocalPath,
-			ActiveForUser: t.ActiveForUser, ActiveForBot: t.ActiveForAgent,
-			ActiveAgents: t.ActiveAgents, Loaded: t.Loaded, Sleeping: t.Sleeping,
-			Loading: t.Loading, Creating: t.Creating, IsCrashed: t.Crashed,
-			CanGoBack: t.CanGoBack, CanGoForward: t.CanGoForward,
-			Audible: t.Audible, AudioMuted: t.AudioMuted, Viewport: t.Viewport,
-		})
+	tabs := make([]panelbrowser.WebTab, len(snap.Tabs))
+	for i, t := range snap.Tabs {
+		tabs[i] = t.TabInfo
 	}
 	var approvals []panelbrowser.Approval
 	if a.webTools != nil {
@@ -414,25 +405,14 @@ func (a *app) sampleBrowserPanelViewSnapshot(tabID int, sessionID string) panelb
 		Tabs: tabs, ActiveTabID: snap.ActiveTabID,
 		AgentLock: snap.AgentLock, ActiveTabLock: snap.ActiveTabLock,
 		ActiveAgentCount: snap.ActiveAgentCount, Approvals: approvals,
-		InspectActive: snap.InspectActive, Crashed: snap.Crashed,
-		LoadErr: snap.LoadErr, LoadErrURL: snap.LoadErrURL,
+		InspectActive: snap.InspectActive, Inspect: snap.InspectCapture,
+		Crashed: snap.Crashed, LoadErr: snap.LoadErr, LoadErrURL: snap.LoadErrURL,
 		RedirectLoopBlocked: snap.RedirectLoopBlocked, HasLiveWebView: snap.HasLiveWebView,
+		CertErr: snap.CertErr, AuthPrompt: snap.AuthPrompt, PermPrompt: snap.PermPrompt,
 		Blurred: !a.hasAnyWindowFocused(),
 	}
-	if c := snap.InspectCapture; c != nil {
-		out.Inspect = &panelbrowser.InspectCard{
-			TabID: snap.ActiveTabID, URL: c.URL, Title: c.Title, Selector: c.Selector,
-			Tag: c.Tag, Text: c.Text, OuterHTML: c.OuterHTML, Styles: c.Styles,
-		}
-	}
-	if ce := snap.CertErr; ce != nil {
-		out.CertErr = &panelbrowser.CertError{URL: ce.URL, Host: ce.Host, Error: ce.Error, Fingerprint: ce.Fingerprint}
-	}
-	if ap := snap.AuthPrompt; ap != nil {
-		out.AuthPrompt = &panelbrowser.AuthPrompt{Host: ap.Host, Port: ap.Port, Realm: ap.Realm, Scheme: ap.Scheme, IsProxy: ap.IsProxy, FailedOnce: ap.FailedOnce}
-	}
-	if pp := snap.PermPrompt; pp != nil {
-		out.PermPrompt = &panelbrowser.PermissionPrompt{Origin: pp.Origin, Permissions: append([]string(nil), pp.Permissions...)}
+	if out.Inspect != nil && out.Inspect.TabID == "" {
+		out.Inspect.TabID = snap.ActiveTabID
 	}
 	return out
 }
@@ -449,17 +429,8 @@ func (a *app) resolveBrowserPanelApproval(sessionID, approvalID string, approved
 		Verdict: verdict,
 		Source:  agent.SourceHuman,
 	})
-	if approved && a.webTools != nil {
-		if svc := a.ensureWebService(); svc != nil {
-			poolSID, _ := panelctrl.ResolveBrowserWorkspacePool(a.RT.Data.Store, sessionID)
-			for _, ap := range a.webTools.PendingApprovals(poolSID) {
-				if ap.ApprovalID == approvalID && ap.Origin != "" {
-					svc.BrowserManager().ApproveByKind(poolSID, ap.Origin, ap.Kind, deskweb.PolicyOptions{
-						DataDir: a.DataDir, CWD: a.SessionCWD(poolSID),
-					})
-				}
-			}
-		}
+	if a.webTools != nil {
+		a.webTools.ResolvePanelApproval(sessionID, approvalID, approved, always)
 	}
 	if a.webPanelCtrl != nil {
 		a.webPanelCtrl.NotifyLocal()
@@ -468,47 +439,12 @@ func (a *app) resolveBrowserPanelApproval(sessionID, approvalID string, approved
 
 func (a *app) buildWebPreviewPanelHost() panelwebpreview.Host {
 	ctrl := a.webPanelCtrl
-	toPanelSnap := func(snap deskweb.PreviewSnapshot, fallbackSID string) panelwebpreview.Snapshot {
-		inPanel, dirty := false, false
-		if svc := ctrl.Service(); svc != nil {
-			inPanel = svc.PreviewHost().IsMovedToPanel(snap.ID)
-			dirty = svc.PreviewHost().TweakDirty(snap.ID)
-		}
-		var vals map[string]any
-		_ = json.Unmarshal(snap.State, &vals)
-		var tweak *panelwebpreview.TweakSchema
-		if snap.Tweak != nil {
-			groups := make([]panelwebpreview.TweakGroup, 0, len(snap.Tweak.Groups))
-			for _, g := range snap.Tweak.Groups {
-				ctrls := make([]panelwebpreview.TweakControl, 0, len(g.Controls))
-				for _, c := range g.Controls {
-					opts := make([]panelwebpreview.TweakOption, 0, len(c.Options))
-					for _, o := range c.Options {
-						opts = append(opts, panelwebpreview.TweakOption{Label: o.Label, Value: o.Value})
-					}
-					ctrls = append(ctrls, panelwebpreview.TweakControl{
-						Key: c.Key, Label: c.Label, Type: panelwebpreview.TweakControlType(c.Type),
-						Value: c.Value, Min: c.Min, Max: c.Max, Step: c.Step, Options: opts,
-					})
-				}
-				groups = append(groups, panelwebpreview.TweakGroup{ID: g.ID, Title: g.Title, Controls: ctrls})
-			}
-			tweak = &panelwebpreview.TweakSchema{Groups: groups}
-		}
-		return panelwebpreview.Snapshot{
-			ID: snap.ID, SessionID: cmp.Or(snap.SessionID, fallbackSID), Title: snap.Title,
-			SourceKind: string(snap.SourceKind), Height: snap.Height, Checked: snap.Checked,
-			CheckedOK: snap.CheckedOK, Published: snap.Published, InPanel: inPanel,
-			ReadOnly: a.isSessionReadOnly(cmp.Or(snap.SessionID, fallbackSID)),
-			Tweak:    tweak, TweakValues: vals, TweakDirty: dirty,
-		}
-	}
 	return panelwebpreview.Host{
 		ListSnapshots: func(sessionID string) []panelwebpreview.Snapshot {
 			raw := ctrl.PreviewList(sessionID)
 			out := make([]panelwebpreview.Snapshot, 0, len(raw))
 			for _, s := range raw {
-				out = append(out, toPanelSnap(s, sessionID))
+				out = append(out, a.convertDeskPreviewSnapshot(s, sessionID))
 			}
 			return out
 		},

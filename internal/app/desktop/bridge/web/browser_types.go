@@ -326,6 +326,8 @@ type (
 	ActRequest          = browserdata.ActRequest
 	ActOutcome          = browserdata.ActOutcome
 	ScreenshotResult    = browserdata.ScreenshotResult
+	TabInfo             = browserdata.TabInfo
+	BrowserPanelTabSnap = browserdata.BrowserPanelTabSnap
 )
 
 const (
@@ -354,28 +356,6 @@ const (
 	MaxCustomViewportHeight = browserdata.MaxCustomViewportHeight
 )
 
-// TabInfo 是对外暴露的只读标签页元信息快照。
-type TabInfo struct {
-	ID             string            `json:"id"`
-	SessionID      string            `json:"sessionId"`
-	SurfaceID      string            `json:"surfaceId,omitempty"`
-	WindowKey      string            `json:"windowKey,omitempty"`
-	URL            string            `json:"url"`
-	Title          string            `json:"title"`
-	LocalPath      string            `json:"localPath,omitempty"`
-	ActiveForUser  bool              `json:"activeForUser"`
-	ActiveForBot   bool              `json:"activeForAgent"`
-	ActiveAgents   []AgentLease      `json:"activeAgents,omitempty"`
-	Loaded         bool              `json:"loaded"`
-	Sleeping       bool              `json:"sleeping,omitempty"`
-	Loading        bool              `json:"loading"`
-	Audible        bool              `json:"audible,omitempty"`
-	AudioMuted     bool              `json:"audioMuted,omitempty"`
-	Creating       bool              `json:"creating,omitempty"`
-	Viewport       ViewportSpec      `json:"viewport"`
-	LastPopupLogin *PopupLoginResult `json:"lastPopupLogin,omitempty"`
-}
-
 // PreparedOpenTab 保存 PrepareOpenTab 同步预留的标签页槽位状态，供后台协程完成建页。
 type PreparedOpenTab struct {
 	Info            TabInfo
@@ -389,18 +369,6 @@ type PreparedOpenTab struct {
 	prevAgentActive string
 	toEvict         []evictedTabHandle
 	nextSleepDue    time.Time
-}
-
-// BrowserPanelTabSnap 描述内置浏览器单个网页标签的只读快照，供每轮 <workspace_panel_state> 动态上下文采样。
-type BrowserPanelTabSnap struct {
-	TabID         string
-	Title         string
-	URL           string
-	LocalPath     string
-	Active        bool
-	Loading       bool
-	ViewportLabel string
-	AgentCount    int
 }
 
 func waitStableWithQuickProbe(ctx context.Context, h BrowserPageHandle, qp QuickProbePage, maxWait time.Duration) (PageSnapshot, error) {

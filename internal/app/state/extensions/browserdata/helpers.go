@@ -221,6 +221,7 @@ func IsSafeChromeProfileDir(name string) bool {
 
 // InspectCapture 表示元素检视模式捕获到的页面元素结构化信息。
 type InspectCapture struct {
+	TabID     string            `json:"tabId,omitempty"`
 	URL       string            `json:"url"`
 	Title     string            `json:"title"`
 	Selector  string            `json:"selector"`

@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/ui/tokens/theme"
 )
@@ -55,9 +56,9 @@ func (c *Controller) BuildBrowserViewportStack(
 			})
 		}
 	}
-	BuildBrowserPersistentWebViewStack(
+	buildBrowserPersistentWebViewStack(
 		r, c.Service(), c.deps.PanelCtrl, c,
-		resolvePoolSID, string(c.BrowserPanelKind()), surfaceID, popout,
+		resolvePoolSID, string(state.PanelBrowser), surfaceID, popout,
 		stageSize, activeTabID, effSuppressed,
 	)
 }
@@ -106,10 +107,7 @@ func (c *Controller) BuildPreviewViewport(surfaceID, snapshotID string, mountSeq
 	})
 }
 
-// BuildBrowserPersistentWebViewStack 在单一持久 ui.For 栈中同时挂载已加载标签（上限 8 个）：
-// 独立弹出窗严格仅挂载自身 surfaceID；主窗停靠面板额外将同主窗兄弟停靠浏览器标签保活在 ZIndex(0)/Opacity(0.004) 槽位，
-// ZIndex(1) 实底挡板拦截底层视觉透影与指针事件，ZIndex(2) 激活槽位瞬时翻至顶层，彻底消除同主窗停靠浏览器切页/关页黑屏。
-func BuildBrowserPersistentWebViewStack(
+func buildBrowserPersistentWebViewStack(
 	r ui.Reader[theme.Palette],
 	svc *deskweb.Service,
 	ctrl PanelController,
@@ -127,7 +125,7 @@ func BuildBrowserPersistentWebViewStack(
 	mgr := svc.BrowserManager()
 	revSig := ui.NewSignal[uint64](0)
 	if bctrl != nil {
-		ui.OnCleanup(bctrl.notifier.Watch(ui.Current(), func() {
+		ui.OnCleanup(bctrl.notifier.watch(ui.Current(), func() {
 			revSig.Set(revSig.Peek() + 1)
 		}))
 	}
@@ -256,7 +254,7 @@ func selectPersistentBrowserWebViews(
 	activeID string,
 ) []persistentBrowserWebViewEntry {
 	byID := make(map[string]persistentBrowserWebViewEntry)
-	ids := SelectPersistentBrowserTabIDs(mgr, ctrl, poolSID, baseKind, surfaceID, popout, activeID, func(tabID string) bool {
+	ids := selectPersistentBrowserTabIDs(mgr, ctrl, poolSID, baseKind, surfaceID, popout, activeID, func(tabID string) bool {
 		_, handle, _, ok := mgr.TryResolveHandle(poolSID, tabID)
 		if !ok || handle == nil {
 			return false
@@ -289,9 +287,7 @@ func selectPersistentBrowserWebViews(
 	return out
 }
 
-// SelectPersistentBrowserTabIDs 选择需要在当前窗口持久保活栈中挂载的标签 ID 列表（最多 8 个）。
-// 主窗停靠栈保活同主窗兄弟停靠标签并严格排除独立弹出窗；独立弹出窗仅挂载自身表面标签。
-func SelectPersistentBrowserTabIDs(
+func selectPersistentBrowserTabIDs(
 	mgr *deskweb.BrowserManager,
 	ctrl PanelController,
 	poolSID, baseKind, surfaceID string,

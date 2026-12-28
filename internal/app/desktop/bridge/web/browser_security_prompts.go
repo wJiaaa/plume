@@ -9,31 +9,16 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
+
+	"plume/internal/app/state/extensions/browserdata"
 )
 
-// CertErrorPrompt 描述待用户确认的服务器 TLS 证书校验失败信息。
-type CertErrorPrompt struct {
-	URL         string
-	Host        string
-	Error       string
-	Fingerprint string
-}
-
-// AuthPrompt 描述待用户填写凭据的 HTTP Basic/Digest 认证质询信息。
-type AuthPrompt struct {
-	Host       string
-	Port       int
-	Realm      string
-	Scheme     string
-	IsProxy    bool
-	FailedOnce bool
-}
-
-// PermissionPrompt 描述待用户授权的网页设备或系统能力请求（摄像头、麦克风、定位、通知）。
-type PermissionPrompt struct {
-	Origin      string
-	Permissions []string
-}
+// CertErrorPrompt、AuthPrompt 与 PermissionPrompt 复用 browserdata 权威纯值提示模型。
+type (
+	CertErrorPrompt  = browserdata.CertErrorPrompt
+	AuthPrompt       = browserdata.AuthPrompt
+	PermissionPrompt = browserdata.PermissionPrompt
+)
 
 // SecurityPromptPage 抽象内置浏览器页面的证书信任、HTTP 认证与设备权限交互入口。
 // 宿主视图层经此窄接口采样并派发用户决策，避免侵入基础 BrowserPageHandle 接口。

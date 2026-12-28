@@ -17,7 +17,6 @@ import (
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
-	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -66,12 +65,12 @@ func TestStewardBoundariesClaimStopAndRequestResolution(t *testing.T) {
 		DataDir:         dataDir,
 		StopSession:     func(sid string) { stoppedSID = sid },
 		ResolveApproval: resolveApproval,
-		DeliverBackgroundBatchToView: func(v *state.SessionView, text string, meta *session.RecordDeliveryMeta) bool {
+		DeliverBackgroundBatchToView: func(v *state.SessionView, text string, meta *session.RecordDeliveryMeta) statewf.BackgroundDeliveryResult {
 			deliveredMsg = v.Id + ":" + text
 			if meta != nil {
 				deliveredBy = meta.FromPlugin
 			}
-			return true
+			return statewf.BackgroundDeliveryResult{Accepted: true, TurnID: "turn-s1"}
 		},
 	})
 
@@ -323,10 +322,10 @@ func TestStewardPostMessageValidationRejectionAndViewLifecycle(t *testing.T) {
 	steward := NewSteward(StewardDeps{
 		App:     app,
 		DataDir: dataDir,
-		DeliverBackgroundBatchToView: func(v *state.SessionView, _ string, meta *session.RecordDeliveryMeta) bool {
+		DeliverBackgroundBatchToView: func(v *state.SessionView, _ string, meta *session.RecordDeliveryMeta) statewf.BackgroundDeliveryResult {
 			gotView = v
 			gotMeta = meta
-			return acceptDelivery
+			return statewf.BackgroundDeliveryResult{Accepted: acceptDelivery}
 		},
 	})
 
@@ -413,8 +412,10 @@ func TestStewardPostMessageValidationRejectionAndViewLifecycle(t *testing.T) {
 	t.Cleanup(func() { asyncRT.Close(time.Second, nil, nil) })
 	asyncRT.ExpectAsyncDispatch()
 	noDispatch := NewSteward(StewardDeps{
-		App:                          &state.App{RT: asyncRT, DataDir: dataDir},
-		DeliverBackgroundBatchToView: func(*state.SessionView, string, *session.RecordDeliveryMeta) bool { return true },
+		App: &state.App{RT: asyncRT, DataDir: dataDir},
+		DeliverBackgroundBatchToView: func(*state.SessionView, string, *session.RecordDeliveryMeta) statewf.BackgroundDeliveryResult {
+			return statewf.BackgroundDeliveryResult{Accepted: true}
+		},
 	})
 	shortCtx, cancel := context.WithTimeout(ctx, 40*time.Millisecond)
 	defer cancel()
@@ -555,17 +556,13 @@ func TestStewardPostDeliveryReceipt(t *testing.T) {
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	rt.BindDispatch(func(fn func()) { fn() })
 	app := &state.App{RT: rt}
-	s := NewSteward(StewardDeps{App: app, DeliverBackgroundBatchToView: func(v *state.SessionView, _ string, meta *session.RecordDeliveryMeta) bool {
-		if v.Cancel != nil || len(v.Queue) > 0 {
-			v.Queue = append(v.Queue, session.QueueItem{ID: "new", Delivery: meta})
-			if v.Cancel == nil {
-				v.Queue = v.Queue[1:]
-			}
-		}
-		v.Cancel = func() {}
-		rt.Collab.BeginTurn(v.Id, "actual", delivery.TurnCause{By: delivery.CauseReport})
-		return true
-	}})
+	var nextRes statewf.BackgroundDeliveryResult
+	s := NewSteward(StewardDeps{
+		App: app,
+		DeliverBackgroundBatchToView: func(*state.SessionView, string, *session.RecordDeliveryMeta) statewf.BackgroundDeliveryResult {
+			return nextRes
+		},
+	})
 	post := func(sid string) map[string]any {
 		t.Helper()
 		res, err := s.PostMessage(context.Background(), "com.example.st", sid, "hello", "")
@@ -575,16 +572,17 @@ func TestStewardPostDeliveryReceipt(t *testing.T) {
 		}
 		return m
 	}
-	if got := post("s"); got["turnId"] != "actual" || got["queued"] == true {
+
+	// 1. 直接消费显式立即启动回执，即使视图未设 Cancel 也不反猜。
+	nextRes = statewf.BackgroundDeliveryResult{Accepted: true, TurnID: "actual"}
+	if got := post("s"); got["turnId"] != "actual" || got["queued"] == true || got["queueItemId"] != nil {
 		t.Errorf("启动回执错误：%v", got)
 	}
-	v, _ := app.EnsureSessionView("idle")
-	v.Queue = []session.QueueItem{{ID: "old"}}
-	for _, sid := range []string{"s", "idle"} {
-		got := post(sid)
-		if got["queued"] != true || got["queueItemId"] != "new" || got["turnId"] != nil {
-			t.Errorf("入队回执错误：%v", got)
-		}
+
+	// 2. 直接消费显式入队回执，即使视图队列为空也不漏报，且严禁把旧回合号混入入队回执。
+	nextRes = statewf.BackgroundDeliveryResult{Accepted: true, Queued: true, QueueItemID: "new", TurnID: "ignored"}
+	if got := post("idle"); got["queued"] != true || got["queueItemId"] != "new" || got["turnId"] != nil {
+		t.Errorf("入队回执错误：%v", got)
 	}
 }
 

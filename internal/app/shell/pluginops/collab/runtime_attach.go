@@ -1,120 +1,50 @@
-// runtime_attach.go 负责协作运行时 Hook 与存储级联订阅挂载，以及侧边聊天插件 KV 设置读写。
+// runtime_attach.go 负责将插件目录角色策略、过渡期插件截断通知与原生子智能体面板刷新叠加到 L3 Service.AttachRuntime 上，
+// 以及侧边聊天插件过渡期 KV 设置读写。
 package collab
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
 	"plume/internal/app/state"
+	"plume/internal/core/agent"
 	"plume/internal/core/session"
 	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
 	pluginruntime "plume/internal/plugin/runtime"
-	"plume/internal/plugin/runtime/capext"
 )
 
-// AttachRuntime 恢复已落盘的角色策略，挂载角色策略过滤与 Hook、截断/删除级联订阅、活跃子智能体自动展板与定时调度器状态同步。
-// 重复调用前会先执行上一次返回的反注册闭包，解除订阅时清空内存中的策略（落盘记录保留）、恢复先前工具过滤器并卸载 Hook。
+// AttachRuntime 同步插件目录策略并委托 L3 Service.AttachRuntime 挂载全部核心 Hook/级联清理，
+// 同时叠加侧聊插件截断 RPC、活跃子智能体自动展板与外部原生子任务面板刷新。
 func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Store) func() {
-	if h == nil || h.rt == nil {
+	if h == nil || h.Service == nil || h.rt == nil {
 		return func() {}
 	}
-	// 先解绑旧运行时挂载，避免重复装配导致多层工具过滤包装或重复存储订阅。
-	if prev := h.detachRuntime.Swap(nil); prev != nil && *prev != nil {
+	if prev := h.detachPluginRuntime.Swap(nil); prev != nil && *prev != nil {
 		(*prev)()
 	}
-
-	rt := h.rt
-	if store == nil && rt.Data != nil {
-		store = rt.Data.Store
-	}
-	h.roles.Restore(store)
 	h.SyncAssistantPolicies(pluginRT)
 
-	var detachAgent func()
-	if rt.Agent != nil {
-		detachAgent = h.roles.AttachAgent(rt.Agent, pluginRT, store)
+	var baseFilter agent.SessionToolFilter
+	if pluginRT != nil {
+		baseFilter = pluginRT.ToolFilter()
 	}
-
-	parentQ := h.NewParentQueueOps(store, nil)
-	runCascade := func(op, sid string, isDelete bool, fn func(context.Context) error) {
-		// 因为 store 回调可能在主线程或后台触发，所以将含 CallUI 的级联停跑与清队交由受管后台任务执行，避免主线程自锁。
-		h.spawnOp(10*time.Second, func(ctx context.Context, r *state.Runtime) {
-			logCollabErr(op, sid, fn(ctx))
-			r.Dispatch(func() {
-				if h.app != nil {
-					h.app.PanelSignals().BumpFrame()
-					if isDelete {
-						h.app.SidebarSignals().BumpSessions()
-						h.app.ForgetSessionSignal(sid)
-						h.app.BumpViewsRev()
-					} else if sig := h.app.SessionSignal(sid); sig != nil {
-						sig.BumpMessages()
-						sig.BumpRunning()
-						sig.BumpQueue()
-					}
-					h.app.SyncAnyRunning()
-					for _, cp := range h.app.DraftPanes() {
-						if cp != nil {
-							cp.EnsureComposer().ComposerSignals().BumpDraft()
-						}
-					}
-				}
-			})
+	detachCore := h.Service.AttachRuntime(store, baseFilter, func(ctx context.Context, sid, parentID, childID string, isSideChat bool, removedToolCallIDs []string) {
+		h.InvokeRunningPluginUIRPC(ctx, collabsidechat.PluginID, collabsidechat.PanelSlotID, parentID, collabsidechat.RPCSessionTruncated, map[string]any{
+			"sessionId":          sid,
+			"parentSessionId":    parentID,
+			"childSessionId":     childID,
+			"isSideChat":         isSideChat,
+			"removedToolCallIds": removedToolCallIDs,
 		})
-	}
-
-	unsubTrunc, unsubDel := func() {}, func() {}
-	if store != nil {
-		unsubTrunc = store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
-			sid := strings.TrimSpace(sessionID)
-			if sid == "" {
-				return
-			}
-			copiedIDs := slices.Clone(removedToolCallIDs)
-			runCascade("collab truncate cascade", sid, false, func(ctx context.Context) error {
-				sum, sErr := store.Get(ctx, sid)
-				isSide := sErr == nil && sum.IsChild() && strings.EqualFold(strings.TrimSpace(sum.Owner), collabsidechat.PluginID)
-				var err error
-				parentID, childID := sid, ""
-				if isSide {
-					parentID, childID = strings.TrimSpace(sum.ParentSessionID), sid
-					_, err = parentQ.CascadeSideChatTruncated(ctx, parentID, childID, copiedIDs)
-				} else {
-					var truncRes capext.ParentCascadeResult
-					truncRes, err = parentQ.CascadeParentTruncated(ctx, sid, copiedIDs)
-					h.patchArchivedSessionsAsync(truncRes.ArchivedSessionIDs)
-				}
-				h.InvokeRunningPluginUIRPC(ctx, collabsidechat.PluginID, collabsidechat.PanelSlotID, parentID, collabsidechat.RPCSessionTruncated, map[string]any{
-					"sessionId":          sid,
-					"parentSessionId":    parentID,
-					"childSessionId":     childID,
-					"isSideChat":         isSide,
-					"removedToolCallIds": copiedIDs,
-				})
-				return err
-			})
-		})
-		unsubDel = store.OnDeleted(func(sessionID string) {
-			sid := strings.TrimSpace(sessionID)
-			if sid == "" {
-				return
-			}
-			_ = h.roles.Clear(context.Background(), sid) // 内存 map 删除无外部错误
-			if rt.Collab != nil && rt.Collab.SpawnedReports() != nil {
-				rt.Collab.SpawnedReports().ForgetSession(sid)
-			}
-			runCascade("collab delete cascade", sid, true, func(ctx context.Context) error {
-				_, err := parentQ.CascadeParentDeleted(ctx, sid)
-				return err
-			})
-		})
-	}
+	})
 
 	unsubTasks := func() {}
 	if h.deps.Panels.AttachSubagentAutoReveal != nil {
@@ -123,7 +53,7 @@ func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Sto
 			h.OpenSubagentTask,
 		)
 	}
-	unsubNativeRefresh := h.attachNativeSubagentRefresh(rt)
+	unsubNativeRefresh := h.attachNativeSubagentRefresh(h.rt)
 
 	var cleaned atomic.Bool
 	var detachFn func()
@@ -131,33 +61,106 @@ func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Sto
 		if !cleaned.CompareAndSwap(false, true) {
 			return
 		}
-		h.detachRuntime.CompareAndSwap(&detachFn, nil)
+		h.detachPluginRuntime.CompareAndSwap(&detachFn, nil)
 		unsubNativeRefresh()
 		unsubTasks()
-		unsubTrunc()
-		unsubDel()
-		h.roles.ClearAll()
-		if detachAgent != nil {
-			detachAgent()
-		}
+		detachCore()
 	}
-	h.detachRuntime.Store(&detachFn)
+	h.detachPluginRuntime.Store(&detachFn)
 	return detachFn
+}
+
+// attachNativeSubagentRefresh 订阅 TaskLedger，在存在外部引擎原生子任务（provider_native）更新时
+// 以无锁合并方式通知运行中的 plume.subagents 刷新已挂载的右侧面板，避免高频 delta 产生 RPC 风暴。
+func (h *Host) attachNativeSubagentRefresh(rt *state.Runtime) func() {
+	if h == nil || rt == nil || rt.Collab == nil || rt.Collab.Tasks() == nil {
+		return func() {}
+	}
+	ledger := rt.Collab.Tasks()
+	var (
+		dirtyParents sync.Map // parentSessionID(string) -> struct{}
+		pumping      atomic.Bool
+		stopped      atomic.Bool
+	)
+	var schedulePump func()
+	schedulePump = func() {
+		if stopped.Load() || !pumping.CompareAndSwap(false, true) {
+			return
+		}
+		h.spawnOp(5*time.Second, func(ctx context.Context, _ *state.Runtime) {
+			for !stopped.Load() {
+				var batch []string
+				dirtyParents.Range(func(k, _ any) bool {
+					if pid, ok := k.(string); ok {
+						dirtyParents.Delete(k)
+						batch = append(batch, pid)
+					}
+					return true
+				})
+				for _, pid := range batch {
+					if stopped.Load() || ctx.Err() != nil {
+						break
+					}
+					h.InvokeRunningPluginUIRPC(ctx, collabsubagents.PluginID, collabsubagents.PanelSlotID, pid, "slot.invoke", map[string]any{
+						"slotId":    collabsubagents.PanelSlotID,
+						"slotKind":  string(pluginapi.UISlotPanel),
+						"actionId":  "refresh_session",
+						"sessionId": pid,
+						"payload":   map[string]any{"parentSessionId": pid},
+					})
+				}
+				pumping.Store(false)
+				hasMore := false
+				dirtyParents.Range(func(_, _ any) bool {
+					hasMore = true
+					return false
+				})
+				if !hasMore || stopped.Load() || ctx.Err() != nil {
+					return
+				}
+				if !pumping.CompareAndSwap(false, true) {
+					return
+				}
+			}
+			pumping.Store(false)
+		})
+	}
+	unsub := ledger.Subscribe(func(parentID string) {
+		pid := strings.TrimSpace(parentID)
+		if pid == "" || stopped.Load() || !h.isPluginEnabled(collabsubagents.PluginID) {
+			return
+		}
+		hasNative := false
+		for _, rec := range ledger.ListForParent(pid) {
+			if rec.IsProviderNative() {
+				hasNative = true
+				break
+			}
+		}
+		if !hasNative {
+			return
+		}
+		dirtyParents.Store(pid, struct{}{})
+		schedulePump()
+	})
+	return func() {
+		stopped.Store(true)
+		unsub()
+	}
 }
 
 func readSideChatSettingsFromStore(rt *pluginruntime.Runtime) (collabsidechat.Settings, bool) {
 	var cfg collabsidechat.Settings
 	if rt != nil {
 		if raw, ok, err := rt.ReadPluginStoreKey(collabsidechat.PluginID, "settings"); err == nil && ok {
-			_ = json.Unmarshal(raw, &cfg) // 空或损坏 JSON 保持零值，仍视为 KV 已有 settings 键
+			_ = json.Unmarshal(raw, &cfg)
 			return cfg, true
 		}
 	}
 	return cfg, false
 }
 
-// SideChatDefaultModel 返回侧边聊天插件默认模型与启用状态。
-// 运行期仅直读插件当前 KV Store，绝不回读历史 Prefs（K016 / G017）。
+// SideChatDefaultModel 返回侧边聊天插件默认模型与启用状态（运行期仅直读插件当前 KV Store）。
 func (h *Host) SideChatDefaultModel() (string, bool) {
 	if h == nil {
 		return "", false

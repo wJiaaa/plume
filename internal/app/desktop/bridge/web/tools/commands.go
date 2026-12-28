@@ -110,7 +110,10 @@ func (t *Toolkit) execOpenCommand(
 	if svc == nil || svc.BrowserManager() == nil {
 		return CommandResult{}, wrapCommandOpenError(m, deskweb.ErrDriverUnavailable)
 	}
-	resolvedURL, err := ResolveOmniboxURL(svc.BrowserSettings().Get(), trimmed)
+	resolvedURL, err := browserdata.ResolveOmniboxInput(svc.BrowserSettings().Get(), trimmed, func(u string) error {
+		_, _, sErr := deskweb.ValidateOpenURLScheme(u)
+		return sErr
+	})
 	if err != nil {
 		return CommandResult{Handled: true, Output: formatCommandTargetError(m, err)}, nil
 	}

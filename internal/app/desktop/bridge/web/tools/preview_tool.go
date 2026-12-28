@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	"plume/internal/app/state/kit/tweakbar"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
@@ -18,19 +19,8 @@ import (
 
 const defaultPreviewHeight = 320
 
-// CardDetails 描述写入 ToolOutput.Details 的交互网页预览结构化元数据，供对话卡片渲染直接消费。
-type CardDetails struct {
-	SnapshotID    string   `json:"snapshotId"`
-	Title         string   `json:"title"`
-	SourceKind    string   `json:"sourceKind,omitempty"`
-	Height        int      `json:"height"`
-	Check         bool     `json:"check,omitempty"`
-	CheckedOK     bool     `json:"checkedOk"`
-	Published     bool     `json:"published"`
-	Exceptions    []string `json:"exceptions,omitempty"`
-	ConsoleErrors []string `json:"consoleErrors,omitempty"`
-	ScreenshotRef string   `json:"screenshotRef,omitempty"`
-}
+// CardDetails 直接复用 tweakbar.CardDetails 权威定义，供对话卡片渲染消费。
+type CardDetails = tweakbar.CardDetails
 
 type previewToolInput struct {
 	ID     string            `json:"id,omitempty"`
@@ -240,36 +230,4 @@ func (t *Toolkit) buildPreviewPublishOutput(snap deskweb.PreviewSnapshot) agent.
 		Details: rawDetails,
 		Summary: "published preview: " + title,
 	}
-}
-
-// MovePreviewToPanel 将指定交互预览快照移入右侧预览面板并触发面板展开回调。
-func (t *Toolkit) MovePreviewToPanel(ctx context.Context, sessionID, surfaceID, snapshotID string) error {
-	svc := t.Service()
-	if svc == nil || svc.PreviewHost() == nil {
-		return deskweb.ErrDriverUnavailable
-	}
-	lease := t.previewLease()
-	svc.RegisterLease(lease)
-	surf := cmp.Or(strings.TrimSpace(surfaceID), deskweb.PreviewPanelKind)
-	if _, err := svc.PreviewHost().MoveToPanel(ctx, lease, strings.TrimSpace(sessionID), surf, strings.TrimSpace(snapshotID)); err != nil {
-		return err
-	}
-	if t.opts.OnOpenPreviewPanel != nil {
-		t.opts.OnOpenPreviewPanel(strings.TrimSpace(sessionID), strings.TrimSpace(snapshotID))
-	}
-	if t.opts.OnPreviewMutated != nil {
-		t.opts.OnPreviewMutated(strings.TrimSpace(sessionID), strings.TrimSpace(snapshotID))
-	}
-	return nil
-}
-
-// CapturePreviewPNG 抓取交互网页预览的整页 PNG 字节。
-func (t *Toolkit) CapturePreviewPNG(ctx context.Context, snapshotID string) ([]byte, error) {
-	svc := t.Service()
-	if svc == nil || svc.PreviewHost() == nil {
-		return nil, deskweb.ErrDriverUnavailable
-	}
-	lease := t.previewLease()
-	svc.RegisterLease(lease)
-	return svc.PreviewHost().CaptureFullPagePNG(ctx, lease, strings.TrimSpace(snapshotID))
 }

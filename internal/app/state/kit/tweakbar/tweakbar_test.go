@@ -3,6 +3,7 @@
 package tweakbar
 
 import (
+	"encoding/json"
 	"errors"
 	"maps"
 	"strings"
@@ -227,4 +228,39 @@ func TestTweakBarInitialSyncAndSnapshotSwitchZeroOwnedWrites(t *testing.T) {
 	tt.SetLocale("en")
 	tt.Frame()
 	assertReactiveClean(t, tt)
+}
+
+func TestPreviewSharedModelsAndGestureFilter(t *testing.T) {
+	schema := sampleSchema()
+	ps := PreviewSnapshot{
+		ID:          "snap-shared",
+		SessionID:   "sess-1",
+		Title:       "Shared",
+		Tweak:       schema,
+		TweakValues: map[string]any{"grid": true},
+		TweakDirty:  true,
+	}
+	ts := ps.TweakSnapshot()
+	if ts.ID != "snap-shared" || ts.Schema != schema || ts.Values["grid"] != true || !ts.Dirty {
+		t.Fatalf("TweakSnapshot 投影不符：%+v", ts)
+	}
+
+	det := ParseCardDetails(json.RawMessage(`{"snapshotId":"prv-1","title":"Demo","height":420,"check":true,"checkedOk":true,"published":false,"exceptions":["e1"]}`))
+	if det.SnapshotID != "prv-1" || det.Title != "Demo" || det.Height != 420 || !det.Check || !det.CheckedOK || len(det.Exceptions) != 1 {
+		t.Fatalf("ParseCardDetails 解析失败：%+v", det)
+	}
+	if empty := ParseCardDetails(json.RawMessage(`not-json`)); empty.SnapshotID != "" || empty.Published {
+		t.Fatalf("非法 JSON 应返回空 CardDetails：%+v", empty)
+	}
+
+	if !IsRealGestureEvent(ui.InputEvent{Kind: ui.InputPointerDown}) ||
+		!IsRealGestureEvent(ui.InputEvent{Kind: ui.InputKeyDown}) ||
+		!IsRealGestureEvent(ui.InputEvent{Kind: ui.InputPointerUp}) {
+		t.Fatal("按下与未取消抬起应识别为真实手势")
+	}
+	if IsRealGestureEvent(ui.InputEvent{Kind: ui.InputPointerUp, Canceled: true}) ||
+		IsRealGestureEvent(ui.InputEvent{Kind: ui.InputKeyUp}) ||
+		IsRealGestureEvent(ui.InputEvent{Kind: ui.InputText}) {
+		t.Fatal("已取消抬起、按键抬起与纯文本事件不得识别为真实手势")
+	}
 }

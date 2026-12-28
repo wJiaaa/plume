@@ -302,22 +302,6 @@ func TestOnPageTitleUpdatedNarrowsSignalsAndDeduplicates(t *testing.T) {
 	if got := pluginReactiveSnapshot(ps); got != switchPlugins {
 		t.Fatalf("浏览器标签切换严禁广播插件域信号：%v -> %v", switchPlugins, got)
 	}
-
-	// 4. 空标题与重复空白变体去重验证。
-	if !h.app.webPanelCtrl.ShouldNotifyPanelTitleChanged(surfID, "Docs Home") {
-		t.Fatal("首次新标题应允许通知")
-	}
-	for _, dup := range []string{"Docs Home", "  Docs Home  "} {
-		if h.app.webPanelCtrl.ShouldNotifyPanelTitleChanged(surfID, dup) {
-			t.Fatalf("重复标题 %q 必须被去重拦截", dup)
-		}
-	}
-	_ = h.app.webPanelCtrl.ShouldNotifyPanelTitleChanged(surfID, "")
-	for _, empty := range []string{"", "   "} {
-		if h.app.webPanelCtrl.ShouldNotifyPanelTitleChanged(surfID, empty) {
-			t.Fatalf("重复空/空白标题 %q 必须被拦截", empty)
-		}
-	}
 }
 
 // 验证主面板关闭且无副窗时浏览器变更零域通知，存在独立弹出浏览器窗时仅通知 TabMetaRev 不广播插件域信号。

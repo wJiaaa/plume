@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -309,8 +310,41 @@ type Store struct {
 	deleteRevision atomic.Uint64
 	hookMu         sync.RWMutex
 	onDeleted      []*deletedHook
+	onDeletedInfo  []*deletedInfoHook
 	onTruncated    []*truncatedHook
 	onInitialTitle []*initialTitleHook
+}
+
+// OnDeletedWithInfo 注册带删前血缘快照的会话删除回调，返回幂等取消函数。
+func (s *Store) OnDeletedWithInfo(fn func(DeletedSessionInfo)) func() {
+	if s == nil || fn == nil {
+		return func() {}
+	}
+	hook := &deletedInfoHook{fn: fn}
+	s.hookMu.Lock()
+	s.onDeletedInfo = append(s.onDeletedInfo, hook)
+	s.hookMu.Unlock()
+	return func() {
+		s.hookMu.Lock()
+		hook.fn = nil
+		s.onDeletedInfo = slices.DeleteFunc(s.onDeletedInfo, func(item *deletedInfoHook) bool { return item == hook })
+		s.hookMu.Unlock()
+	}
+}
+
+func (s *Store) fireDeletedInfo(info DeletedSessionInfo) {
+	s.fireDeleted(info.SessionID)
+	s.hookMu.RLock()
+	hooks := slices.Clone(s.onDeletedInfo)
+	s.hookMu.RUnlock()
+	for _, hook := range hooks {
+		s.hookMu.RLock()
+		fn := hook.fn
+		s.hookMu.RUnlock()
+		if fn != nil {
+			fn(info)
+		}
+	}
 }
 
 // Path 返回当前会话库的文件路径。

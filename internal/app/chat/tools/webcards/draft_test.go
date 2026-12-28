@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -81,13 +82,15 @@ func TestBuildCardStreamingDraftZeroViewportAndZeroHostCalls(t *testing.T) {
 	hostCalls := 0
 
 	spec := CardSpec{
-		PaneID:    "main",
-		SessionID: "sess-stream",
-		CallID:    "call-stream",
-		ToolName:  "preview",
-		Partial:   `{"title":"Live Plot","html":"<script>evil()</script><style>.x{color:red}</style><h2>Draft Chart</h2><script>unclosed()`,
-		Pending:   true,
-		Done:      false,
+		ToolCardReq: stateplugins.ToolCardReq{
+			PaneID:    "main",
+			SessionID: "sess-stream",
+			CallID:    "call-stream",
+			ToolName:  "preview",
+			Partial:   `{"title":"Live Plot","html":"<script>evil()</script><style>.x{color:red}</style><h2>Draft Chart</h2><script>unclosed()`,
+			Pending:   true,
+			Done:      false,
+		},
 	}
 	host := Host{
 		BuildViewport: func(string) { viewportCalls++ },
@@ -140,24 +143,30 @@ func TestBuildCardCheckDiagnosticAndFallbackSummary(t *testing.T) {
 	}
 
 	checkPass := CardSpec{
-		PaneID: "main", SessionID: "sess-chk", CallID: "call-chk-ok", Done: true,
-		Details: CardDetails{SnapshotID: "snap-chk-1", Title: "Check Passed Widget", Check: true, CheckedOK: true},
+		ToolCardReq: stateplugins.ToolCardReq{
+			PaneID: "main", SessionID: "sess-chk", CallID: "call-chk-ok", Done: true,
+			Details: marshalCardDetails(t, CardDetails{SnapshotID: "snap-chk-1", Title: "Check Passed Widget", Check: true, CheckedOK: true}),
+		},
 	}
 	checkFail := CardSpec{
-		PaneID: "main", SessionID: "sess-chk", CallID: "call-chk-fail", Done: true, IsError: true,
-		Details: CardDetails{
-			SnapshotID:    "snap-chk-2",
-			Title:         "Broken Widget",
-			Check:         true,
-			CheckedOK:     false,
-			Exceptions:    []string{"ReferenceError: x is not defined", "TypeError: null"},
-			ConsoleErrors: []string{"err-3", "err-4", "err-5-should-truncate"},
+		ToolCardReq: stateplugins.ToolCardReq{
+			PaneID: "main", SessionID: "sess-chk", CallID: "call-chk-fail", Done: true, IsError: true,
+			Details: marshalCardDetails(t, CardDetails{
+				SnapshotID:    "snap-chk-2",
+				Title:         "Broken Widget",
+				Check:         true,
+				CheckedOK:     false,
+				Exceptions:    []string{"ReferenceError: x is not defined", "TypeError: null"},
+				ConsoleErrors: []string{"err-3", "err-4", "err-5-should-truncate"},
+			}),
 		},
 	}
 	fallback := CardSpec{
-		PaneID: "main", SessionID: "sess-chk", CallID: "call-fb", Done: true, IsError: true,
-		Summary: "Blocked publish: unchecked snapshot",
-		Details: CardDetails{Title: "Blocked Preview"},
+		ToolCardReq: stateplugins.ToolCardReq{
+			PaneID: "main", SessionID: "sess-chk", CallID: "call-fb", Done: true, IsError: true,
+			Summary: "Blocked publish: unchecked snapshot",
+			Details: marshalCardDetails(t, CardDetails{Title: "Blocked Preview"}),
+		},
 	}
 
 	palSig := ui.NewSignal(newCardTestPalette(false))

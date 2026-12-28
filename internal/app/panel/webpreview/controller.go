@@ -170,16 +170,11 @@ func (pc *panelController) bindLifecycle(shownReader ui.Reader[bool], widthReade
 }
 
 func (pc *panelController) sessionID() string {
-	if sid := strings.TrimSpace(pc.tab.Owner.SessionID); sid != "" {
-		return sid
+	fallback := strings.TrimSpace(pc.ref.Owner.SessionID)
+	if fallback == "" && pc.app != nil {
+		fallback = pc.app.PanelSessionID()
 	}
-	if sid := strings.TrimSpace(pc.ref.Owner.SessionID); sid != "" {
-		return sid
-	}
-	if pc.app != nil {
-		return strings.TrimSpace(pc.app.PanelSessionID())
-	}
-	return ""
+	return pc.tab.Owner.ResolveSessionID(fallback)
 }
 
 func (pc *panelController) bump() {
@@ -245,12 +240,7 @@ func (pc *panelController) refreshFromHost(emit bool) {
 			pc.tab.ReturnedToChat = false
 			pc.tab.ReturnedSnapshotID = ""
 		}
-		pc.tweaks.Sync(tweakbar.Snapshot{
-			ID:     active.ID,
-			Schema: active.Tweak,
-			Values: active.TweakValues,
-			Dirty:  active.TweakDirty,
-		})
+		pc.tweaks.Sync(active.TweakSnapshot())
 	}
 	if emit {
 		pc.bump()
@@ -302,7 +292,7 @@ func (pc *panelController) syncMount(vis, foc bool, width float32) {
 		SessionID:  pc.sessionID(),
 		SnapshotID: pc.currentSnapID(),
 		WindowID:   pc.tab.Owner.WindowID,
-		Popout:     isPopoutWindow(pc.tab.Owner.WindowID),
+		Popout:     statewf.IsPopoutWindow(pc.tab.Owner.WindowID),
 		Visible:    vis,
 		Focused:    foc,
 		Width:      max(0, int(width)),
@@ -565,20 +555,9 @@ func (pc *panelController) setError(msg string) {
 
 func (pc *panelController) observeLiveGesture(snapID string) func(ui.InputEvent) {
 	return func(ev ui.InputEvent) {
-		if pc.host.MarkGesture != nil && isRealGestureEvent(ev) {
+		if pc.host.MarkGesture != nil && tweakbar.IsRealGestureEvent(ev) {
 			pc.host.MarkGesture(snapID)
 		}
-	}
-}
-
-func isRealGestureEvent(ev ui.InputEvent) bool {
-	switch ev.Kind {
-	case ui.InputPointerDown, ui.InputKeyDown:
-		return true
-	case ui.InputPointerUp:
-		return !ev.Canceled
-	default:
-		return false
 	}
 }
 

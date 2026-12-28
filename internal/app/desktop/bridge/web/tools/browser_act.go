@@ -22,53 +22,15 @@ var allowedBrowserActions = []string{
 	"press", "eval", "wait", "wait_for", "back", "forward", "reload",
 }
 
-type actStepInput struct {
-	Action     string `json:"action"`
-	Ref        string `json:"ref,omitempty"`
-	Selector   string `json:"selector,omitempty"`
-	Text       string `json:"text,omitempty"`
-	X          int    `json:"x,omitempty"`
-	Y          int    `json:"y,omitempty"`
-	ToX        int    `json:"toX,omitempty"`
-	ToY        int    `json:"toY,omitempty"`
-	ToRef      string `json:"toRef,omitempty"`
-	ToSelector string `json:"toSelector,omitempty"`
-	DX         int    `json:"dx,omitempty"`
-	DY         int    `json:"dy,omitempty"`
-	Key        string `json:"key,omitempty"`
-	Script     string `json:"script,omitempty"`
-	WaitMs     int    `json:"waitMs,omitempty"`
-	TimeoutMs  int    `json:"timeoutMs,omitempty"`
-	State      string `json:"state,omitempty"`
-	Label      string `json:"label,omitempty"`
-}
-
 type actToolInput struct {
-	TabID      string         `json:"tabId,omitempty"`
-	AgentID    string         `json:"agentId,omitempty"`
-	AgentLabel string         `json:"agentLabel,omitempty"`
-	Action     string         `json:"action,omitempty"`
-	Ref        string         `json:"ref,omitempty"`
-	Selector   string         `json:"selector,omitempty"`
-	Text       string         `json:"text,omitempty"`
-	X          int            `json:"x,omitempty"`
-	Y          int            `json:"y,omitempty"`
-	ToX        int            `json:"toX,omitempty"`
-	ToY        int            `json:"toY,omitempty"`
-	ToRef      string         `json:"toRef,omitempty"`
-	ToSelector string         `json:"toSelector,omitempty"`
-	DX         int            `json:"dx,omitempty"`
-	DY         int            `json:"dy,omitempty"`
-	Key        string         `json:"key,omitempty"`
-	Script     string         `json:"script,omitempty"`
-	WaitMs     int            `json:"waitMs,omitempty"`
-	TimeoutMs  int            `json:"timeoutMs,omitempty"`
-	State      string         `json:"state,omitempty"`
-	Label      string         `json:"label,omitempty"`
-	Steps      []actStepInput `json:"steps,omitempty"`
-	Read       bool           `json:"read,omitempty"`
-	Offset     int            `json:"offset,omitempty"`
-	MaxChars   int            `json:"maxChars,omitempty"`
+	TabID      string `json:"tabId,omitempty"`
+	AgentID    string `json:"agentId,omitempty"`
+	AgentLabel string `json:"agentLabel,omitempty"`
+	deskweb.ActRequest
+	Steps    []deskweb.ActRequest `json:"steps,omitempty"`
+	Read     bool                 `json:"read,omitempty"`
+	Offset   int                  `json:"offset,omitempty"`
+	MaxChars int                  `json:"maxChars,omitempty"`
 }
 
 type browserActTool struct{ tk *Toolkit }
@@ -470,50 +432,32 @@ func buildActSteps(in actToolInput) ([]deskweb.ActRequest, error) {
 		}
 		return steps, nil
 	}
-	single, err := normalizeActStep(actStepInput{
-		Action: in.Action, Ref: in.Ref, Selector: in.Selector, Text: in.Text,
-		X: in.X, Y: in.Y, ToX: in.ToX, ToY: in.ToY, ToRef: in.ToRef, ToSelector: in.ToSelector,
-		DX: in.DX, DY: in.DY, Key: in.Key, Script: in.Script,
-		WaitMs: in.WaitMs, TimeoutMs: in.TimeoutMs, State: in.State, Label: in.Label,
-	})
+	single, err := normalizeActStep(in.ActRequest)
 	if err != nil {
 		return nil, err
 	}
 	return []deskweb.ActRequest{single}, nil
 }
 
-func normalizeActStep(s actStepInput) (deskweb.ActRequest, error) {
-	action := strings.ToLower(strings.TrimSpace(s.Action))
-	if action == "" {
+func normalizeActStep(s deskweb.ActRequest) (deskweb.ActRequest, error) {
+	s.Action = strings.ToLower(strings.TrimSpace(s.Action))
+	if s.Action == "" {
 		return deskweb.ActRequest{}, fmt.Errorf("browser_act requires action or non-empty steps")
 	}
-	if !slices.Contains(allowedBrowserActions, action) {
-		return deskweb.ActRequest{}, fmt.Errorf("unsupported browser_act action %q", action)
+	if !slices.Contains(allowedBrowserActions, s.Action) {
+		return deskweb.ActRequest{}, fmt.Errorf("unsupported browser_act action %q", s.Action)
 	}
-	waitMs := min(max(s.WaitMs, 0), deskweb.MaxWaitForTimeoutMs)
-	timeoutMs := s.TimeoutMs
-	if timeoutMs <= 0 && action == "wait_for" {
-		timeoutMs = deskweb.DefaultWaitForTimeoutMs
+	s.WaitMs = min(max(s.WaitMs, 0), deskweb.MaxWaitForTimeoutMs)
+	if s.TimeoutMs <= 0 && s.Action == "wait_for" {
+		s.TimeoutMs = deskweb.DefaultWaitForTimeoutMs
 	}
-	timeoutMs = min(max(timeoutMs, 0), deskweb.MaxWaitForTimeoutMs)
-	return deskweb.ActRequest{
-		Action:     action,
-		Ref:        strings.TrimSpace(s.Ref),
-		Selector:   strings.TrimSpace(s.Selector),
-		Text:       s.Text,
-		X:          s.X,
-		Y:          s.Y,
-		ToX:        s.ToX,
-		ToY:        s.ToY,
-		ToRef:      strings.TrimSpace(s.ToRef),
-		ToSelector: strings.TrimSpace(s.ToSelector),
-		DX:         s.DX,
-		DY:         s.DY,
-		Key:        strings.TrimSpace(s.Key),
-		Script:     s.Script,
-		WaitMs:     waitMs,
-		TimeoutMs:  timeoutMs,
-		State:      strings.ToLower(strings.TrimSpace(s.State)),
-		Label:      strings.TrimSpace(s.Label),
-	}, nil
+	s.TimeoutMs = min(max(s.TimeoutMs, 0), deskweb.MaxWaitForTimeoutMs)
+	s.Ref = strings.TrimSpace(s.Ref)
+	s.Selector = strings.TrimSpace(s.Selector)
+	s.ToRef = strings.TrimSpace(s.ToRef)
+	s.ToSelector = strings.TrimSpace(s.ToSelector)
+	s.Key = strings.TrimSpace(s.Key)
+	s.State = strings.ToLower(strings.TrimSpace(s.State))
+	s.Label = strings.TrimSpace(s.Label)
+	return s, nil
 }

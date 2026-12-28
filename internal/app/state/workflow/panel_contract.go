@@ -2,6 +2,8 @@
 package workflow
 
 import (
+	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -48,6 +50,11 @@ func (k PanelOwnerKey) WithWindow(windowID string) PanelOwnerKey {
 func (k PanelOwnerKey) WithPane(paneID string) PanelOwnerKey {
 	k.PaneID = paneID
 	return k
+}
+
+// ResolveSessionID 返回归属键内的有效会话 ID，为空时回退至 fallback。
+func (k PanelOwnerKey) ResolveSessionID(fallback string) string {
+	return cmp.Or(strings.TrimSpace(k.SessionID), strings.TrimSpace(fallback))
 }
 
 // String 返回归属键的确定性可读字符串表示（WindowID|PaneID|SessionID）。
@@ -102,4 +109,47 @@ type LeafPanel interface {
 	Snapshot(tabID int) (PanelLeafSnapshot, bool)
 	SetVisible(tabID int, visible bool)
 	Dispose(tabID int)
+}
+
+// IsPopoutWindow 报告指定窗口标识是否属于独立副窗（非空且非主窗 "main"）。
+func IsPopoutWindow(windowID string) bool {
+	win := strings.TrimSpace(windowID)
+	return win != "" && win != "main"
+}
+
+// ValidateRestoreV1 统一校验叶子面板恢复引用、面板种类与 v1 版本号，并将非空非 null 的 RestoreBlob 解码到 dst。
+func ValidateRestoreV1(ref PanelTabRef, expectedKind string, version int, blob json.RawMessage, dst any) error {
+	if !ref.Valid() {
+		return fmt.Errorf("%s: invalid panel tab ref (id=%d kind=%q)", expectedKind, ref.ID, ref.Kind)
+	}
+	if ref.Kind != expectedKind {
+		return fmt.Errorf("%s: unsupported panel kind %q", expectedKind, ref.Kind)
+	}
+	if version != 0 && version != PanelRestoreVersionV1 {
+		return fmt.Errorf("%s: unsupported restore version %d", expectedKind, version)
+	}
+	if dst == nil {
+		return nil
+	}
+	cleaned := bytes.TrimSpace(blob)
+	if len(cleaned) == 0 || bytes.Equal(cleaned, []byte("null")) {
+		return nil
+	}
+	if err := json.Unmarshal(cleaned, dst); err != nil {
+		return fmt.Errorf("%s: decode restore blob: %w", expectedKind, err)
+	}
+	return nil
+}
+
+// MarshalLeafSnapshotV1 将叶子面板持久化载荷编码为 v1 纯值快照。
+func MarshalLeafSnapshotV1(title string, payload any) (PanelLeafSnapshot, bool) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return PanelLeafSnapshot{}, false
+	}
+	return PanelLeafSnapshot{
+		Title:          strings.TrimSpace(title),
+		RestoreVersion: PanelRestoreVersionV1,
+		RestoreBlob:    raw,
+	}, true
 }

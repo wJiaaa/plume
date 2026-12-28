@@ -114,6 +114,17 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 			if a.screenHost != nil {
 				a.screenHost.ClosePlugin(ev.PluginID)
 			}
+			if a.collab != nil {
+				// 先同步置停用位立即阻断迟到自动唤醒，再在后台受管协程完成子会话取消、Offer 撤回、任务收敛与父队列清理。
+				a.collab.MarkModuleDisabled(ev.PluginID)
+				a.RT.Spawn(func() {
+					if pluginRT.PluginStateEpoch(ev.PluginID) == ev.StateEpoch && !pluginRT.IsPluginEnabled(ev.PluginID) {
+						ctx, cancel := context.WithTimeout(a.lifecycleCtx(), 10*time.Second)
+						defer cancel()
+						a.collab.HotDisableModule(ctx, ev.PluginID)
+					}
+				})
+			}
 		}
 		if svc := a.webSvc.Load(); svc != nil {
 			svc.RevokePluginBefore(ev.PluginID, ev.CutoffInstanceGen)

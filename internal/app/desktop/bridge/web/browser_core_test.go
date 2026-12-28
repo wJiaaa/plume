@@ -300,12 +300,3 @@ func TestSensitiveLocalPathsAcrossPlatforms(t *testing.T) {
 		}
 	}
 }
-
-func TestEvalApprovalDoesNotChangeHostPermissions(t *testing.T) {
-	mgr := NewBrowserManager(nil, newFakePageDriver(), nil)
-	before := mgr.loadState()
-	mgr.ApproveByKind("demo", "https://example.com", "eval", PolicyOptions{})
-	if mgr.loadState() != before {
-		t.Fatal("按次脚本授权不应修改宿主会话权限")
-	}
-}

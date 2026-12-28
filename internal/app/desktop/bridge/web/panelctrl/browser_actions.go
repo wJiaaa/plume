@@ -5,11 +5,15 @@ package panelctrl
 import (
 	"context"
 	"errors"
+	"log"
 	"strings"
+	"time"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
 	"plume/internal/app/state/extensions/browserdata"
 )
+
+const verificationTabOpenTimeout = 12 * time.Second
 
 // OpenURL 按 2bA 单轨设置解析地址栏输入并直接经 BrowserManager 打开或切换页面（用户发起）。
 func (c *Controller) OpenURL(ctx context.Context, sessionID, surfaceID, rawInput, cwd string, newTab bool) (deskweb.TabInfo, error) {
@@ -20,7 +24,10 @@ func (c *Controller) OpenURL(ctx context.Context, sessionID, surfaceID, rawInput
 	if !c.BrowserEnabled() {
 		return deskweb.TabInfo{}, errors.New("browser: native browser module disabled")
 	}
-	resolvedURL, err := ResolveOmniboxInput(svc.BrowserSettings().Get(), rawInput)
+	resolvedURL, err := browserdata.ResolveOmniboxInput(svc.BrowserSettings().Get(), rawInput, func(u string) error {
+		_, _, sErr := deskweb.ValidateOpenURLScheme(u)
+		return sErr
+	})
 	if err != nil {
 		return deskweb.TabInfo{}, err
 	}
@@ -102,8 +109,7 @@ func dispatchNonBlockingNav(handle deskweb.BrowserPageHandle, act string) bool {
 	return false
 }
 
-// ToggleMute 切换指定标签页的用户静音状态并刷新局部视图。
-func (c *Controller) ToggleMute(sessionID, tabID string) bool {
+func (c *Controller) toggleMute(sessionID, tabID string) bool {
 	svc := c.Service()
 	if svc == nil || svc.BrowserManager() == nil {
 		return false
@@ -192,12 +198,53 @@ func (c *Controller) SetSurfaceVisible(sessionID, surfaceID string, panelTabID i
 		return
 	}
 	if c.deps.PanelCtrl != nil && !c.deps.PanelCtrl.IsPanelOpen() && len(mgr.ActiveAgentSessions(poolSID)) > 0 {
-		c.MarkUserDismissed(poolSID)
+		c.markUserDismissed(poolSID)
 	}
 	if surfID != "" {
 		mgr.SilenceSurfaceMedia(poolSID, surfID)
 	}
-	if !HasOtherVisibleBrowserSurface(c.activeSessionID(), c.deps.PanelCtrl, c, c.BrowserPanelKind(), poolSID, panelTabID) {
+	if !hasOtherVisibleBrowserSurface(c.activeSessionID(), c.deps.PanelCtrl, c, poolSID, panelTabID) {
 		mgr.SilenceSessionMedia(poolSID)
 	}
+}
+
+// OpenVerificationTab 在主线程揭示目标浏览器面板并确定权威租约与表面后，于后台协程打开人机验证页。
+func (c *Controller) OpenVerificationTab(sessionID string, target deskweb.ResolvedTarget) {
+	if c == nil || c.closing.Load() || !c.BrowserEnabled() || target.Kind != deskweb.TargetHTTP {
+		return
+	}
+	svc := c.Service()
+	if svc == nil || svc.BrowserManager() == nil {
+		return
+	}
+	poolSID := c.resolvePoolSID(sessionID)
+	c.RevealBrowserPanelPolite(poolSID)
+	surf := ""
+	if tabID := c.findLiveBrowserTabIDForSession(poolSID); tabID > 0 {
+		surf = c.BrowserSurfaceID(tabID)
+	}
+	surf = c.resolveSurfaceID(poolSID, surf)
+	lease := c.BrowserLease()
+	svc.RegisterLease(lease)
+	mgr := svc.BrowserManager()
+	baseCtx := context.Background()
+	if c.deps.LifeCtx != nil {
+		if lc := c.deps.LifeCtx(); lc != nil {
+			baseCtx = lc
+		}
+	}
+	run := func() {
+		ctx, cancel := context.WithTimeout(baseCtx, verificationTabOpenTimeout)
+		defer cancel()
+		if _, _, err := mgr.OpenTabWithLease(ctx, lease, poolSID, surf, target, true, false); err != nil {
+			log.Printf("browser: verification tab failed: %T", err)
+			return
+		}
+		c.NotifyLocal()
+	}
+	if c.deps.Spawn != nil {
+		c.deps.Spawn(run)
+		return
+	}
+	go run()
 }

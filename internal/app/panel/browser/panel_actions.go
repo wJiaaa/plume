@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"plume/internal/app/state/extensions/browserdata"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 )
 
@@ -18,7 +19,7 @@ func (st *browserPanelState) syncMount(visible, focused bool) {
 		SessionID: st.sessionID(),
 		WebTabID:  st.activeWebTabID(),
 		WindowID:  st.tab.Owner.WindowID,
-		Popout:    isPopoutWindow(st.tab.Owner.WindowID),
+		Popout:    statewf.IsPopoutWindow(st.tab.Owner.WindowID),
 		Visible:   visible,
 		Focused:   focused,
 		Width:     st.peekWidth(),

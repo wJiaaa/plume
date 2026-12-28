@@ -11,9 +11,9 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	"plume/internal/app/state/extensions/browserdata"
 )
 
 const inspectPopTimeout = 2 * time.Second
@@ -63,8 +63,7 @@ func abortInspectEntry(entry *inspectPollerEntry) bool {
 	return false
 }
 
-// IsInspectActive 报告指定会话池当前是否处于元素检视模式。
-func (c *Controller) IsInspectActive(sessionID string) bool {
+func (c *Controller) isInspectActive(sessionID string) bool {
 	if c == nil {
 		return false
 	}
@@ -156,7 +155,7 @@ func (c *Controller) StartInspect(sessionID, surfaceID, tabID string, mountSeq u
 		cancel:      cancel,
 		done:        make(chan struct{}),
 	}
-	if !CompareAndInstallInspectPoller(&c.inspectCancels, poolSID, entry, inspectEntryMeta) {
+	if !compareAndInstallInspectPoller(&c.inspectCancels, poolSID, entry, inspectEntryMeta) {
 		return abortInspectEntry(entry)
 	}
 	c.inspectActive.Store(poolSID, true)
@@ -251,6 +250,7 @@ func (c *Controller) commitInspectCapture(
 	capData *deskweb.InspectCapture,
 ) {
 	cp := cloneInspectCapture(capData)
+	cp.TabID = strings.TrimSpace(tabID)
 	c.inspectCaptures.Store(poolSID, cp)
 	c.inspectActive.Delete(poolSID)
 	if im, ok := ctrlHandle.(interface{ SetInspectMode(bool) }); ok && im != nil {
@@ -268,7 +268,7 @@ func (c *Controller) StopInspect(sessionID, tabID string) {
 		return
 	}
 	poolSID := c.resolvePoolSID(sessionID)
-	c.CancelInspectPoller(poolSID)
+	c.cancelInspectPoller(poolSID)
 	if svc := c.Service(); svc != nil && svc.BrowserManager() != nil {
 		if ctrlHandle, _ := svc.BrowserManager().ResolveControlHandle(poolSID, tabID); ctrlHandle != nil {
 			if im, ok := ctrlHandle.(interface{ SetInspectMode(bool) }); ok && im != nil {
@@ -284,8 +284,7 @@ func (c *Controller) StopInspectForAgent(sessionID string) {
 	c.StopInspect(sessionID, "")
 }
 
-// CancelInspectPoller 按规范 poolSID 摘除并取消活跃元素检视轮询。
-func (c *Controller) CancelInspectPoller(sessionID string) {
+func (c *Controller) cancelInspectPoller(sessionID string) {
 	if c == nil {
 		return
 	}
@@ -311,14 +310,13 @@ func (c *Controller) CancelInspectPollerIfMatching(sessionID string, instanceGen
 		return
 	}
 	poolSID := c.resolvePoolSID(sessionID)
-	if CancelInspectPollerIfMatching(&c.inspectCancels, poolSID, instanceGen, mountSeq, inspectEntryMeta) {
+	if cancelInspectPollerIfMatching(&c.inspectCancels, poolSID, instanceGen, mountSeq, inspectEntryMeta) {
 		c.inspectActive.Delete(poolSID)
 		c.NotifyLocal()
 	}
 }
 
-// CancelInspectPollersBySurface 取消指定表面标识列表上的全部检视轮询。
-func (c *Controller) CancelInspectPollersBySurface(surfaceIDs ...string) {
+func (c *Controller) cancelInspectPollersBySurface(surfaceIDs ...string) {
 	if c == nil || len(surfaceIDs) == 0 {
 		return
 	}
@@ -335,8 +333,7 @@ func (c *Controller) CancelInspectPollersBySurface(surfaceIDs ...string) {
 	})
 }
 
-// CancelAllInspectPollers 取消当前控制器内所有活跃元素检视轮询。
-func (c *Controller) CancelAllInspectPollers() {
+func (c *Controller) cancelAllInspectPollers() {
 	if c == nil {
 		return
 	}
@@ -351,8 +348,7 @@ func (c *Controller) CancelAllInspectPollers() {
 	})
 }
 
-// CompareAndInstallInspectPoller 以单调 CAS 安装新检视轮询，拒绝低代际或低 MountSeq 覆盖已安装的更新任务。
-func CompareAndInstallInspectPoller(
+func compareAndInstallInspectPoller(
 	m *sync.Map,
 	key string,
 	entry any,
@@ -381,8 +377,7 @@ func CompareAndInstallInspectPoller(
 	}
 }
 
-// CancelInspectPollerIfMatching 仅当槽位轮询不晚于来源代际与 MountSeq 时才取消，防止旧事件误杀新轮询。
-func CancelInspectPollerIfMatching(
+func cancelInspectPollerIfMatching(
 	m *sync.Map,
 	key string,
 	instanceGen, mountSeq uint64,
@@ -434,7 +429,7 @@ func FormatInspectPrompt(capData *deskweb.InspectCapture) string {
 		fmt.Fprintf(&b, "- Tag: `<%s>`\n", tag)
 	}
 	if txt := strings.TrimSpace(capData.Text); txt != "" {
-		fmt.Fprintf(&b, "- Text: %s\n", singleLineClamp(txt, 240))
+		fmt.Fprintf(&b, "- Text: %s\n", browserdata.SanitizeSingleLine(txt, 240))
 	}
 	if len(capData.Styles) > 0 {
 		keys := make([]string, 0, len(capData.Styles))
@@ -470,25 +465,4 @@ func cloneInspectCapture(src *deskweb.InspectCapture) *deskweb.InspectCapture {
 		}
 	}
 	return &cp
-}
-
-func singleLineClamp(s string, maxRunes int) string {
-	var b strings.Builder
-	prevSpace := true
-	for _, r := range s {
-		if r < 0x20 || r == 0x7f || r == ' ' || r == '\t' {
-			if !prevSpace {
-				b.WriteByte(' ')
-				prevSpace = true
-			}
-			continue
-		}
-		b.WriteRune(r)
-		prevSpace = false
-	}
-	out := strings.TrimSpace(b.String())
-	if maxRunes <= 0 || utf8.RuneCountInString(out) <= maxRunes {
-		return out
-	}
-	return string([]rune(out)[:maxRunes])
 }

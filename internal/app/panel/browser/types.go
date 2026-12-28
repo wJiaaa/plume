@@ -21,26 +21,14 @@ const (
 	panelMaxHistory = 50
 )
 
-// WebTab 描述内置浏览器面板中单张网页标签的只读快照（与 deskweb.TabInfo 同构，含休眠态）。
-type WebTab struct {
-	ID            string
-	URL           string
-	Title         string
-	LocalPath     string
-	ActiveForUser bool
-	ActiveForBot  bool
-	ActiveAgents  []browserdata.AgentLease
-	Loaded        bool
-	Sleeping      bool
-	Loading       bool
-	Creating      bool
-	IsCrashed     bool
-	CanGoBack     bool
-	CanGoForward  bool
-	Audible       bool
-	AudioMuted    bool
-	Viewport      browserdata.ViewportSpec
-}
+// WebTab、CertError、AuthPrompt、PermissionPrompt 与 InspectCard 直接复用 browserdata 权威纯值模型，消除跨层手抄。
+type (
+	WebTab           = browserdata.TabInfo
+	CertError        = browserdata.CertErrorPrompt
+	AuthPrompt       = browserdata.AuthPrompt
+	PermissionPrompt = browserdata.PermissionPrompt
+	InspectCard      = browserdata.InspectCapture
+)
 
 // Approval 描述挂起的浏览器跨源/敏感导航审批请求。
 type Approval struct {
@@ -50,42 +38,6 @@ type Approval struct {
 	Summary     string
 	Origin      string
 	AllowAlways bool
-}
-
-// CertError 描述当前标签页挂起的服务器 TLS 证书校验失败提示。
-type CertError struct {
-	URL         string
-	Host        string
-	Error       string
-	Fingerprint string
-}
-
-// AuthPrompt 描述当前标签页挂起的 HTTP Basic/Digest 认证质询提示。
-type AuthPrompt struct {
-	Host       string
-	Port       int
-	Realm      string
-	Scheme     string
-	IsProxy    bool
-	FailedOnce bool
-}
-
-// PermissionPrompt 描述当前标签页挂起的网页设备/通知权限请求提示。
-type PermissionPrompt struct {
-	Origin      string
-	Permissions []string
-}
-
-// InspectCard 描述元素检视模式在指定网页标签上捕获到的单条元素信息。
-type InspectCard struct {
-	TabID     string
-	URL       string
-	Title     string
-	Selector  string
-	Tag       string
-	Text      string
-	OuterHTML string
-	Styles    map[string]string
 }
 
 // PanelSnapshot 汇总宿主主线程实时采样的浏览器标签、精确锁态、休眠/错误/安全提示与检视状态快照。
@@ -260,11 +212,6 @@ func (h *Host) notifyPersist(tabID int) {
 	if h != nil && h.OnPersistNeeded != nil && tabID > 0 {
 		h.OnPersistNeeded(tabID)
 	}
-}
-
-func isPopoutWindow(windowID string) bool {
-	win := strings.TrimSpace(windowID)
-	return win != "" && win != "main"
 }
 
 func panelLocNow() locales.Messages {

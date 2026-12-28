@@ -25,7 +25,7 @@ PLUGINOPS_LEAVES = frozenset({
     "pluginops/collab",
 })
 PLUGINOPS_LEAF_PKGS = frozenset(f"plume/internal/app/shell/{rel}" for rel in PLUGINOPS_LEAVES)
-# 实施方案规定的 11 条 Shell 同域有向边（相对 plume/internal/app/shell，已清退 pluginops/ssh 与 pluginops/web）。
+# 实施方案规定的 12 条 Shell 同域有向边（相对 plume/internal/app/shell，含 pluginops/collab -> turnctl/collab）。
 PLUGINOPS_REQUIRED_EDGES: tuple[tuple[str, str], ...] = (
     ("plume/internal/app/shell", "plume/internal/app/shell/pluginops/capabilities"),
     ("plume/internal/app/shell", "plume/internal/app/shell/pluginops/actions"),
@@ -37,6 +37,7 @@ PLUGINOPS_REQUIRED_EDGES: tuple[tuple[str, str], ...] = (
     ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/shell/turnhost/sessionops"),
     ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/shell/sessionctl"),
     ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/shell/turnctl"),
+    ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/shell/turnctl/collab"),
     ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/shell/turnhost"),
 )
 
@@ -678,12 +679,13 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
             "screenhost",
             "sessionctl",
             "turnctl",
+            "turnctl/collab",
             "turnhost",
             "turnhost/sessionops",
         }),
         "pluginops/capabilities": frozenset({"turnhost", "turnhost/sessionops"}),
         "pluginops/actions": frozenset({"pluginui", "turnhost", "turnhost/sessionops"}),
-        "pluginops/collab": frozenset({"sessionctl", "turnctl", "turnhost"}),
+        "pluginops/collab": frozenset({"sessionctl", "turnctl", "turnctl/collab", "turnhost"}),
         "pluginui": frozenset({"pluginui/nativeslots", "pluginui/tsxhost"}),
         "pluginui/tsxhost": frozenset({
             "pluginui/tsxhost/basic",
@@ -694,6 +696,12 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
         }),
         "turnctl": frozenset({
             "sessionctl",
+            "turnhost",
+            "turnhost/sessionops",
+        }),
+        "turnctl/collab": frozenset({
+            "sessionctl",
+            "turnctl",
             "turnhost",
             "turnhost/sessionops",
         }),

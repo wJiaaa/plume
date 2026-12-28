@@ -25,8 +25,8 @@ type Controller struct {
 	previewEnabled  atomic.Bool
 	browserGen      atomic.Uint64
 	previewGen      atomic.Uint64
-	notifier        UINotifier
-	previewNotifier UINotifier
+	notifier        uiNotifier
+	previewNotifier uiNotifier
 
 	// 跨线程并发状态（均以规范 poolSID / string 为键，严禁使用 UI 指针作为键）。
 	inspectCancels  sync.Map // poolSID -> *inspectPollerEntry
@@ -43,12 +43,6 @@ type Controller struct {
 
 // New 构造原生浏览器与交互预览面板控制器，并自动向 *deskweb.Service 登记原生租约。
 func New(deps Deps) *Controller {
-	if deps.BrowserPanelKind == "" {
-		deps.BrowserPanelKind = DefaultBrowserPanelKind
-	}
-	if deps.PreviewPanelKind == "" {
-		deps.PreviewPanelKind = DefaultPreviewPanelKind
-	}
 	c := &Controller{
 		deps:               deps,
 		panelTabSessions:   map[int]string{},
@@ -122,7 +116,7 @@ func (c *Controller) SetBrowserEnabled(enabled bool) {
 	}
 	svc := c.Service()
 	if !enabled {
-		c.CancelAllInspectPollers()
+		c.cancelAllInspectPollers()
 		if svc != nil {
 			svc.RevokeLease(c.BrowserLease())
 		}
@@ -156,25 +150,9 @@ func (c *Controller) SetPreviewEnabled(enabled bool) {
 	c.NotifyPreview()
 }
 
-// BrowserPanelKind 返回当前生效的浏览器面板类型标识。
-func (c *Controller) BrowserPanelKind() state.PanelTabKind {
-	if c == nil || c.deps.BrowserPanelKind == "" {
-		return DefaultBrowserPanelKind
-	}
-	return c.deps.BrowserPanelKind
-}
-
-// PreviewPanelKind 返回当前生效的交互网页预览面板类型标识。
-func (c *Controller) PreviewPanelKind() state.PanelTabKind {
-	if c == nil || c.deps.PreviewPanelKind == "" {
-		return DefaultPreviewPanelKind
-	}
-	return c.deps.PreviewPanelKind
-}
-
-// BrowserSurfaceID 返回指定面板标签 ID 对应的多实例浏览器表面标识（<kind>:<tabID>）。
+// BrowserSurfaceID 返回指定面板标签 ID 对应的多实例浏览器表面标识（browser:<tabID>）。
 func (c *Controller) BrowserSurfaceID(tabID int) string {
-	base := string(c.BrowserPanelKind())
+	base := string(state.PanelBrowser)
 	if tabID > 0 {
 		return fmt.Sprintf("%s:%d", base, tabID)
 	}
@@ -186,13 +164,13 @@ func (c *Controller) WatchLocal(ctx *ui.Context, fn func()) func() {
 	if c == nil {
 		return func() {}
 	}
-	return c.notifier.Watch(ctx, fn)
+	return c.notifier.watch(ctx, fn)
 }
 
 // NotifyLocal 触发浏览器局部视图与顶栏内联标签同帧合并刷新。
 func (c *Controller) NotifyLocal() {
 	if c != nil {
-		c.notifier.Notify()
+		c.notifier.notify()
 	}
 }
 
@@ -201,13 +179,13 @@ func (c *Controller) WatchPreview(ctx *ui.Context, fn func()) func() {
 	if c == nil {
 		return func() {}
 	}
-	return c.previewNotifier.Watch(ctx, fn)
+	return c.previewNotifier.watch(ctx, fn)
 }
 
 // NotifyPreview 触发交互网页预览面板与卡片局部刷新。
 func (c *Controller) NotifyPreview() {
 	if c != nil {
-		c.previewNotifier.Notify()
+		c.previewNotifier.notify()
 	}
 }
 
@@ -237,22 +215,19 @@ func (c *Controller) SetUserPinnedTab(key string, pinned bool) {
 	delete(c.userPinnedTab, k)
 }
 
-// ClearUserDismissed 清除指定会话池本轮用户主动关闭面板的抑制标记（须在 UI 主线程调用）。
-func (c *Controller) ClearUserDismissed(poolSID string) {
+func (c *Controller) clearUserDismissed(poolSID string) {
 	if c != nil {
 		delete(c.userDismissedPanel, strings.TrimSpace(poolSID))
 	}
 }
 
-// MarkUserDismissed 记录指定会话池本轮用户主动收起或关闭面板的抑制态（须在 UI 主线程调用）。
-func (c *Controller) MarkUserDismissed(poolSID string) {
+func (c *Controller) markUserDismissed(poolSID string) {
 	if c != nil {
 		c.userDismissedPanel[strings.TrimSpace(poolSID)] = true
 	}
 }
 
-// ShouldNotifyPanelTitleChanged 判断活跃标签标题是否发生真实变化，防高频重定向刷爆 TabMetaRev（须在 UI 主线程调用）。
-func (c *Controller) ShouldNotifyPanelTitleChanged(scopeKey, title string) bool {
+func (c *Controller) shouldNotifyPanelTitleChanged(scopeKey, title string) bool {
 	if c == nil {
 		return true
 	}

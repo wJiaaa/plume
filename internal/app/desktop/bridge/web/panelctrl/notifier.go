@@ -1,4 +1,4 @@
-// notifier.go 实现零互斥锁、同帧自动合并的跨线程 UI 局部刷新通知器 UINotifier，
+// notifier.go 实现零互斥锁、同帧自动合并的跨线程 UI 局部刷新通知器 uiNotifier，
 // 防止多 Agent 高频步进或页面元数据更新向主线程堆积重复回调或触发外层框架重排。
 package panelctrl
 
@@ -15,23 +15,14 @@ type uiWatcher struct {
 	pending *atomic.Bool
 }
 
-// UINotifier 提供零互斥锁、同帧 CAS 合并的跨线程 UI 局部刷新通知。
-type UINotifier struct {
+// uiNotifier 提供零互斥锁、同帧 CAS 合并的跨线程 UI 局部刷新通知。
+type uiNotifier struct {
 	rev      atomic.Uint64
 	seq      atomic.Uint64
 	watchers atomic.Pointer[[]uiWatcher]
 }
 
-// Version 返回当前单调递增的局部通知版本号。
-func (n *UINotifier) Version() uint64 {
-	if n == nil {
-		return 0
-	}
-	return n.rev.Load()
-}
-
-// Watch 在指定 UI 上下文注册刷新回调，同帧多次 Notify 自动合并为单次主线程投递，返回幂等反注册函数。
-func (n *UINotifier) Watch(c *ui.Context, fn func()) func() {
+func (n *uiNotifier) watch(c *ui.Context, fn func()) func() {
 	if n == nil || c == nil || fn == nil {
 		return func() {}
 	}
@@ -73,8 +64,7 @@ func (n *UINotifier) Watch(c *ui.Context, fn func()) func() {
 	}
 }
 
-// Notify 递增局部版本号并向全部已注册监听者合并投递刷新回调（并发安全、零互斥锁）。
-func (n *UINotifier) Notify() {
+func (n *uiNotifier) notify() {
 	if n == nil {
 		return
 	}
@@ -96,7 +86,7 @@ func (n *UINotifier) Notify() {
 	}
 }
 
-func (n *UINotifier) drainWatcher(w uiWatcher) {
+func (n *uiNotifier) drainWatcher(w uiWatcher) {
 	seen := n.rev.Load()
 	w.pending.Store(false)
 	w.fn()
@@ -105,8 +95,7 @@ func (n *UINotifier) drainWatcher(w uiWatcher) {
 	}
 }
 
-// Clear 清空全部已注册的局部监听者（在停用或关闭时调用）。
-func (n *UINotifier) Clear() {
+func (n *uiNotifier) clear() {
 	if n != nil {
 		n.watchers.Store(nil)
 	}

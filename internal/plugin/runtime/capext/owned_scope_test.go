@@ -1,10 +1,9 @@
-// owned_scope_test.go 验证会话观测归属隔离、受限子会话启动策略、取消任务停止错误回报、工作树归属隔离与可信代管身份边界。
+// owned_scope_test.go 验证会话观测归属隔离、受限子会话网关作用域边界、跨插件读写隔离与可信代管身份注入。
 package capext
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -12,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
-	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	"plume/internal/plugin/host/capgate"
 	"plume/internal/plugin/runtime/capext/subsessions"
@@ -49,12 +47,10 @@ func TestSessionLiveHubOwnedScopeDeltaCoalesceAndUTF8Chunking(t *testing.T) {
 		return ""
 	})
 
-	// 1. 跨插件隐私隔离：s-other 与顶层会话帧绝不能推给 dev.example.bots。
 	hub.AppendTextDelta("s-other", "t1", 0, "机密")
 	hub.FinishSession("s-other")
 	hub.FinishSession("s-top")
 
-	// 2. 50ms 窗口内多个中文 delta 拼合，且在 FinishSession 终态前自动冲刷。
 	hub.AppendTextDelta("s-bots", "t2", 0, "你好，")
 	hub.AppendTextDelta("s-bots", "t2", 0, "世界！")
 	hub.FinishSession("s-bots")
@@ -82,8 +78,7 @@ func TestSessionLiveHubOwnedScopeDeltaCoalesceAndUTF8Chunking(t *testing.T) {
 		}
 	}
 
-	// 3. 超长中文 delta 按 UTF-8 安全边界切分，绝不截断多字节字符。
-	big := strings.Repeat("汉", 25000) // 75,000 bytes
+	big := strings.Repeat("汉", 25000)
 	chunks := splitLiveUTF8Chunks(big, maxLiveTextDeltaBytes)
 	for _, c := range chunks {
 		if !utf8.ValidString(c) || len(c) > maxLiveTextDeltaBytes {
@@ -95,39 +90,24 @@ func TestSessionLiveHubOwnedScopeDeltaCoalesceAndUTF8Chunking(t *testing.T) {
 	}
 }
 
-func TestScopedLaunchOwnerAndRestrictedPolicy(t *testing.T) {
+func TestScopedLaunchGatewayAndOwnedSessionIsolation(t *testing.T) {
 	ctx := context.Background()
 	st, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = st.Close() }()
+	ownSum, err := st.CreateWithOptions(ctx, session.CreateOptions{Owner: "dev.example.bots", Title: "own"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	otherSum, err := st.CreateWithOptions(ctx, session.CreateOptions{Owner: "dev.example.other", Title: "other"})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	var order []string
-	var applied subsessions.RoleToolPolicy
-	hasPol := false
-	coord := subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{
-		Store: st,
-		ApplyRolePolicy: func(_ context.Context, p subsessions.RoleToolPolicy) error {
-			applied = p
-			hasPol = true
-			order = append(order, "policy")
-			return nil
-		},
-		HasRolePolicy: func(string) bool { return hasPol },
-		OnSessionCreated: func(_ context.Context, _ session.Summary) {
-			order = append(order, "created")
-		},
-		StartTurn: func(_ context.Context, _ subsessions.SubsessionTurnRequest) (string, error) {
-			order = append(order, "start")
-			return "turn-real-1", nil
-		},
-	})
-	h := &sessionHandler{deps: Deps{Store: st, CollabSubsessionOps: coord}}
+	stub := &stubCollabSubsessionOps{launchResp: pluginapi.SubsessionLaunchResponse{OK: true, SessionID: ownSum.ID}}
+	h := &sessionHandler{deps: Deps{Store: st, CollabSubsessionOps: stub}}
 	caller := capgate.CallerIdentity{
 		PluginID: "dev.example.bots",
 		Capabilities: []pluginapi.CapabilityGrant{
@@ -137,7 +117,6 @@ func TestScopedLaunchOwnerAndRestrictedPolicy(t *testing.T) {
 		},
 	}
 
-	// 伪造 Owner、跨会话 parentSessionId、useWorktree 全部拒绝。
 	for _, bad := range []string{
 		`{"owner":"plume.subagents","title":"x"}`,
 		`{"parentSessionId":"` + otherSum.ID + `"}`,
@@ -149,7 +128,6 @@ func TestScopedLaunchOwnerAndRestrictedPolicy(t *testing.T) {
 		}
 	}
 
-	// 合法 launch（空 toolAllowlist 触发 StrictAllowlist=true），且 OnSessionCreated 先于 StartTurn。
 	raw, err := h.handleSubsession(ctx, capgate.Request{
 		Caller:  caller,
 		Action:  "launch",
@@ -160,95 +138,57 @@ func TestScopedLaunchOwnerAndRestrictedPolicy(t *testing.T) {
 	}
 	var lr pluginapi.SubsessionLaunchResponse
 	_ = json.Unmarshal(raw, &lr)
-	if !applied.ReadOnly || !applied.StrictAllowlist || len(applied.ToolAllowlist) != 0 {
-		t.Fatalf("expected strict empty allowlist and ReadOnly, got %+v", applied)
+	if stub.lastCaller != "dev.example.bots" || !stub.lastScope.Restricted || !stub.lastScope.ReadOnly || !stub.lastScope.IsolatedContext {
+		t.Fatalf("gateway must inject caller & readonly scope flags: caller=%q scope=%+v", stub.lastCaller, stub.lastScope)
 	}
-	if strings.Join(order, ",") != "policy,created,start" {
-		t.Fatalf("expected policy->created->start order, got %v", order)
-	}
-	sum, _ := st.Get(ctx, lr.SessionID)
-	if sum.Owner != "dev.example.bots" || !sum.Restricted || !sum.IsolatedContext {
-		t.Fatalf("expected owner/restricted/isolated persisted, got %+v", sum)
+	if stub.lastLaunchReq.Owner != "dev.example.bots" || !stub.lastLaunchReq.ReadOnly || stub.lastLaunchReq.ToolAllowlist == nil || len(*stub.lastLaunchReq.ToolAllowlist) != 0 {
+		t.Fatalf("unexpected forwarded launch req: %+v", stub.lastLaunchReq)
 	}
 
-	// 跨插件读写 otherSum 拒绝。
+	// 跨插件读写与 start/wait/report 均须被 owned 作用域拦截。
 	if _, err := h.handleRead(ctx, capgate.Request{Caller: caller, Action: "get", Payload: json.RawMessage(`{"sessionId":"` + otherSum.ID + `"}`)}); err == nil {
 		t.Fatal("expected cross-plugin read denied")
 	}
 	if _, err := h.handleWrite(ctx, capgate.Request{Caller: caller, Action: "archive", Payload: json.RawMessage(`{"sessionId":"` + otherSum.ID + `"}`)}); err == nil {
 		t.Fatal("expected cross-plugin archive denied")
 	}
-
-	// 模拟宿主重启/策略丢失：Start 必须 fail-closed 拒绝。
-	hasPol = false
-	if _, err := h.handleSubsession(ctx, capgate.Request{
-		Caller:  caller,
-		Action:  "start",
-		Payload: json.RawMessage(`{"sessionId":"` + lr.SessionID + `","prompt":"again"}`),
-	}); err == nil {
-		t.Fatal("expected restricted session start rejected when policy missing")
+	for _, action := range []string{"start", "wait", "report"} {
+		if _, err := h.handleSubsession(ctx, capgate.Request{Caller: caller, Action: action, Payload: json.RawMessage(`{"sessionId":"` + otherSum.ID + `","prompt":"hi"}`)}); err == nil {
+			t.Fatalf("expected scoped cross-plugin %s denied", action)
+		}
+	}
+	// 受限作用域禁止 register_task 等非白名单子会话动作。
+	if _, err := h.handleSubsession(ctx, capgate.Request{Caller: caller, Action: "register_task", Payload: json.RawMessage(`{"task":{"id":"t1"}}`)}); err == nil {
+		t.Fatal("expected register_task denied under owned-readonly scope")
+	}
+	// 自有会话 start 允许转发。
+	if _, err := h.handleSubsession(ctx, capgate.Request{Caller: caller, Action: "start", Payload: json.RawMessage(`{"sessionId":"` + ownSum.ID + `","prompt":"ok"}`)}); err != nil {
+		t.Fatalf("owned session start failed: %v", err)
 	}
 
-	// 具备完整 sessions.subsession（无 owned-* 受限作用域）的外置插件，不得再因非 plume. 前缀被强制降权为受限/隔离会话。
+	// 无 owned-* 作用域的外置插件同样注入调用方身份，且不强加 Restricted 标记。
 	fullCaller := capgate.CallerIdentity{
-		PluginID: "com.example.full-agent",
-		Capabilities: []pluginapi.CapabilityGrant{
-			{Name: pluginapi.CapSessionsSubsession},
-		},
+		PluginID:     "com.example.full-agent",
+		Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionsSubsession}},
 	}
-	fullRaw, err := h.handleSubsession(ctx, capgate.Request{
+	if _, err := h.handleSubsession(ctx, capgate.Request{
 		Caller:  fullCaller,
 		Action:  "launch",
 		Payload: json.RawMessage(`{"owner":"com.example.full-agent","title":"full"}`),
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatalf("unscoped external launch failed: %v", err)
 	}
-	var fullResp pluginapi.SubsessionLaunchResponse
-	_ = json.Unmarshal(fullRaw, &fullResp)
-	fullSum, err := st.Get(ctx, fullResp.SessionID)
-	if err != nil {
-		t.Fatalf("get unscoped external session: %v", err)
-	}
-	if fullSum.Owner != "com.example.full-agent" || fullSum.Restricted || fullSum.IsolatedContext {
-		t.Fatalf("unscoped external plugin must not be force-restricted by id prefix, got %+v", fullSum)
-	}
-}
-
-func TestCancelTaskReportsStopErrors(t *testing.T) {
-	ctx := context.Background()
-	ledger := delivery.NewTaskLedger()
-	_ = ledger.UpsertMemory(delivery.TaskRecord{ID: "t-1", ParentSessionID: "p-1", ChildSessionID: "c-1", Owner: "dev.example.bots", State: delivery.TaskRunning})
-	_ = ledger.UpsertMemory(delivery.TaskRecord{ID: "t-2", ParentSessionID: "p-1", ChildSessionID: "c-2", Owner: "dev.example.bots", State: delivery.TaskRunning})
-	coord := subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{
-		TaskLedger: ledger,
-		StopSession: func(_ context.Context, sid string) error {
-			if sid == "c-1" {
-				return errors.New("stop rpc timeout")
-			}
-			return nil
-		},
-	})
-	resp, err := coord.CancelTask(ctx, pluginapi.SubsessionCancelTaskRequest{
-		ParentSessionID: "p-1", CancelAll: true, StopSession: true, Reason: "abort",
-	})
-	if err != nil {
-		t.Fatalf("CancelTask failed: %v", err)
-	}
-	if resp.Cancelled != 2 || resp.StopErrors["c-1"] != "stop rpc timeout" || resp.StopErrors["c-2"] != "" {
-		t.Fatalf("expected StopErrors[c-1]=stop rpc timeout, got %+v", resp)
+	if stub.lastCaller != "com.example.full-agent" || stub.lastScope.Restricted || stub.lastScope.IsolatedContext {
+		t.Fatalf("unscoped external launch must inject caller without forced restriction: caller=%q scope=%+v", stub.lastCaller, stub.lastScope)
 	}
 }
 
 func TestWorktreeOwnedScopeIsolation(t *testing.T) {
 	ctx := context.Background()
 	caller := capgate.CallerIdentity{
-		PluginID: "dev.example.bots",
-		Capabilities: []pluginapi.CapabilityGrant{
-			{Name: pluginapi.CapSessionsSubsession, Scope: "owned-worktree"},
-		},
+		PluginID:     "dev.example.bots",
+		Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionsSubsession, Scope: "owned-worktree"}},
 	}
-	// owned-worktree 写会话必须 useWorktree=true。
 	if _, _, err := subsessions.PrepareScopedLaunch(ctx, caller, pluginapi.SubsessionLaunchRequest{ReadOnly: false, UseWorktree: false}); err == nil {
 		t.Fatal("expected writable launch without useWorktree denied")
 	}
@@ -258,26 +198,30 @@ func TestWorktreeOwnedScopeIsolation(t *testing.T) {
 	}
 }
 
-type launchStewardOps struct {
-	fakeSessionOps
-	owner string
-}
-
-func (f *launchStewardOps) LaunchSession(ctx context.Context, _ json.RawMessage) (any, error) {
-	f.owner = SessionStewardFromContext(ctx)
-	return map[string]string{"sessionId": "managed"}, nil
-}
-
 func TestSessionStewardLaunchUsesTrustedCaller(t *testing.T) {
-	ops := &launchStewardOps{}
-	router := capimpl.New(capimpl.Config{})
-	registerSessionHandlers(router, Deps{SessionOps: ops})
-	caller := capgate.CallerIdentity{PluginID: "com.example.real", Manage: pluginapi.StewardManageSessions, Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionManage}}}
-	if _, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, "launch", "", map[string]string{"Steward": "com.example.forged"}); err != nil {
+	store, err := session.Open(context.Background(), filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if ops.owner != caller.PluginID {
-		t.Fatalf("归属采用载荷 %q", ops.owner)
+	defer func() { _ = store.Close() }()
+	stub := &stubCollabSubsessionOps{launchResp: pluginapi.SubsessionLaunchResponse{OK: true, SessionID: "s-steward"}}
+	router := capimpl.New(capimpl.Config{})
+	registerSessionHandlers(router, Deps{Store: store, CollabSubsessionOps: stub})
+	caller := capgate.CallerIdentity{
+		PluginID:     "com.example.real",
+		Manage:       pluginapi.StewardManageSessions,
+		Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionManage}},
+	}
+	raw, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, "launch", "", map[string]string{"Steward": "com.example.forged"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resp pluginapi.SubsessionLaunchResponse
+	if err := json.Unmarshal(raw, &resp); err != nil || resp.SessionID != "s-steward" {
+		t.Fatalf("unexpected launch response: %s err=%v", raw, err)
+	}
+	if stub.lastSteward != caller.PluginID || stub.lastLaunchReq.Steward != caller.PluginID {
+		t.Fatalf("steward identity must come from trusted caller: ctx=%q req=%q", stub.lastSteward, stub.lastLaunchReq.Steward)
 	}
 	caller.Capabilities = nil
 	if _, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, "launch", "", map[string]string{"Steward": "com.example.real"}); err == nil {

@@ -1,5 +1,5 @@
 // reveal.go 负责浏览器面板的礼貌非侵入式揭示、新开/移窗/关闭清理与静音、
-// 标题防抖通知、表面归属解析以及 2bA 单轨 Omnibox 输入解析。
+// 标题防抖通知以及表面归属解析。
 package panelctrl
 
 import (
@@ -8,81 +8,24 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
-
 	deskweb "plume/internal/app/desktop/bridge/web"
 	"plume/internal/app/state"
-	"plume/internal/app/state/extensions/browserdata"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 )
 
-// ResolveOmniboxInput 按 2bA 单轨配置将地址栏输入解析为合法本地 .html、完整 http/https 网址或搜索 URL。
-func ResolveOmniboxInput(settings browserdata.BrowserSettings, raw string) (string, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return "", deskweb.ErrEmptyTarget
-	}
-	if looksLikeLocalPathOrFileURL(trimmed) {
-		return trimmed, nil
-	}
-	if strings.Contains(trimmed, "://") || hasExplicitURLScheme(trimmed) {
-		if _, _, err := deskweb.ValidateOpenURLScheme(trimmed); err != nil {
-			return "", err
-		}
-		return trimmed, nil
-	}
-	if !strings.ContainsAny(trimmed, " \t\r\n") {
-		if res, ok := browserdata.ParseBareURLHost(trimmed); ok {
-			return res.DefaultScheme + trimmed, nil
-		}
-	}
-	return settings.SearchURL(trimmed), nil
-}
-
-func looksLikeLocalPathOrFileURL(s string) bool {
-	low := strings.ToLower(s)
-	if strings.HasPrefix(low, "file://") ||
-		strings.HasPrefix(s, "~/") || strings.HasPrefix(s, "./") ||
-		strings.HasPrefix(s, "../") || strings.HasPrefix(s, "/") {
-		return true
-	}
-	if len(s) >= 3 && ((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z')) &&
-		s[1] == ':' && (s[2] == '\\' || s[2] == '/') {
-		return true
-	}
-	return !strings.Contains(s, "://") && (strings.HasSuffix(low, ".html") || strings.HasSuffix(low, ".htm"))
-}
-
-func hasExplicitURLScheme(s string) bool {
-	idx := strings.IndexByte(s, ':')
-	if idx <= 0 {
-		return false
-	}
-	for i := 0; i < idx; i++ {
-		ch := s[i]
-		isLetter := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
-		isRest := isLetter || (ch >= '0' && ch <= '9') || ch == '+' || ch == '-' || ch == '.'
-		if (i == 0 && !isLetter) || (i > 0 && !isRest) {
-			return false
-		}
-	}
-	rest := s[idx+1:]
-	return !(len(rest) > 0 && rest[0] >= '0' && rest[0] <= '9')
-}
-
 // CleanupPanelTab 在关闭浏览器面板标签或独立弹出窗时取消对应检视轮询并按剩余窗口数静音或卸载标签（须在 UI 主线程调用）。
 func (c *Controller) CleanupPanelTab(tabID int, kind state.PanelTabKind) {
-	if c == nil || kind != c.BrowserPanelKind() {
+	if c == nil || kind != state.PanelBrowser {
 		return
 	}
-	baseKind := string(c.BrowserPanelKind())
+	baseKind := string(state.PanelBrowser)
 	surfID := c.BrowserSurfaceID(tabID)
-	c.CancelInspectPollersBySurface(baseKind, surfID)
+	c.cancelInspectPollersBySurface(baseKind, surfID)
 	poolSID := c.resolvePoolSID(c.resolveSessionForPanelTab(tabID))
 	c.forgetPrimarySurface(poolSID, surfID)
-	CleanupBrowserPanelTab(c.activeSessionID(), c.deps.PanelCtrl, c, c.Service(), c.BrowserPanelKind(), tabID)
+	c.cleanupBrowserPanelTab(tabID)
 }
 
 // NotifyBrowserPageMeta 刷新浏览器局部视图，并仅在标题真实变化且命中可见主面板/同会话副窗时通知 TabMetaRev。
@@ -95,7 +38,7 @@ func (c *Controller) NotifyBrowserPageMeta(sessionID, tabID string) {
 		if !c.BrowserEnabled() {
 			return
 		}
-		if ShouldNotifyBrowserPanelMeta(c.activeSessionID(), c.deps.PanelCtrl, c, c.Service(), c.BrowserPanelKind(), sessionID, tabID) {
+		if c.shouldNotifyBrowserPanelMeta(sessionID, tabID) {
 			if c.deps.NotifyPanelMeta != nil {
 				c.deps.NotifyPanelMeta()
 			}
@@ -114,7 +57,7 @@ func (c *Controller) OpenBrowserPanelForSurface(sessionID, surfaceID string) {
 		return
 	}
 	poolSID := c.resolvePoolSID(sessionID)
-	c.ClearUserDismissed(poolSID)
+	c.clearUserDismissed(poolSID)
 	if tabID := parsePanelTabIDFromSurface(surfaceID); tabID > 0 && c.deps.FocusBrowserTab != nil {
 		if c.deps.FocusBrowserTab(tabID) {
 			c.rememberPrimarySurface(poolSID, c.BrowserSurfaceID(tabID))
@@ -127,16 +70,15 @@ func (c *Controller) OpenBrowserPanelForSurface(sessionID, surfaceID string) {
 			return
 		}
 	}
-	_, _ = c.OpenNewBrowserPanel(poolSID)
+	_, _ = c.openNewBrowserPanel(poolSID)
 }
 
-// OpenNewBrowserPanel 在当前会话主窗口右侧面板新建一个独立浏览器面板实例（须在 UI 主线程调用）。
-func (c *Controller) OpenNewBrowserPanel(sessionID string) (statewf.PanelTabRef, bool) {
+func (c *Controller) openNewBrowserPanel(sessionID string) (statewf.PanelTabRef, bool) {
 	if c == nil || !c.BrowserEnabled() || c.deps.OpenBrowserTab == nil {
 		return statewf.PanelTabRef{}, false
 	}
 	poolSID := c.resolvePoolSID(sessionID)
-	c.ClearUserDismissed(poolSID)
+	c.clearUserDismissed(poolSID)
 	scope := statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: poolSID}
 	ref, ok := c.deps.OpenBrowserTab(scope, false)
 	if ok && ref.Valid() {
@@ -152,7 +94,7 @@ func (c *Controller) OpenNewBrowserPopoutWindow(sessionID string) {
 		return
 	}
 	poolSID := c.resolvePoolSID(sessionID)
-	c.ClearUserDismissed(poolSID)
+	c.clearUserDismissed(poolSID)
 	scope := statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: poolSID}
 	ref, ok := c.deps.OpenBrowserTab(scope, true)
 	if !ok || !ref.Valid() {
@@ -162,15 +104,14 @@ func (c *Controller) OpenNewBrowserPopoutWindow(sessionID string) {
 	c.rememberPrimarySurface(poolSID, c.BrowserSurfaceID(ref.ID))
 }
 
-// MoveBrowserTabToNewWindow 将指定浏览器网页标签拆出并弹出为新的独立浏览器 OS 窗口（须在 UI 主线程调用）。
-func (c *Controller) MoveBrowserTabToNewWindow(sourcePanelTabID int, poolSID, tabID string) {
+func (c *Controller) moveBrowserTabToNewWindow(sourcePanelTabID int, poolSID, tabID string) {
 	if c == nil || !c.BrowserEnabled() || c.deps.PopoutPanelTab == nil {
 		return
 	}
 	svc := c.Service()
 	ctrl := c.deps.PanelCtrl
 	sid := c.resolvePoolSID(poolSID)
-	baseKind := string(c.BrowserPanelKind())
+	baseKind := string(state.PanelBrowser)
 	if ctrl != nil && sourcePanelTabID > 0 && !ctrl.HasPopoutTab(sourcePanelTabID) && svc != nil && svc.BrowserManager() != nil {
 		srcSurf := c.BrowserSurfaceID(sourcePanelTabID)
 		if len(c.listTabsForPanelTab(svc.BrowserManager(), sid, sourcePanelTabID, baseKind, srcSurf)) <= 1 {
@@ -206,17 +147,48 @@ func (c *Controller) RevealBrowserPanelPolite(sessionID string) {
 	if c == nil || !c.BrowserEnabled() {
 		return
 	}
-	RevealBrowserPanelForAgent(
-		c.activeSessionID(),
-		c.deps.NotifyPanelMeta,
-		c.deps.PanelCtrl,
-		c,
-		c.Service(),
-		c.BrowserPanelKind(),
-		sessionID,
-		c.deps.OpenBackgroundTab,
-		c.OpenBrowserPanel,
-	)
+	ctrl := c.deps.PanelCtrl
+	svc := c.Service()
+	if ctrl == nil || svc == nil || svc.BrowserManager() == nil {
+		return
+	}
+	poolSID, _ := svc.BrowserManager().ResolveActor(strings.TrimSpace(sessionID), "", "")
+	curActive := c.activeSessionID()
+	if poolSID != "" && curActive != "" && poolSID != curActive {
+		return
+	}
+	for _, id := range ctrl.VisibleTabIDsByKind(state.PanelBrowser) {
+		if !ctrl.HasPopoutTab(id) {
+			continue
+		}
+		if ref, ok := ctrl.TabByID(id); ok {
+			owner := strings.TrimSpace(ref.Owner.SessionID)
+			if owner == "" || poolSID == "" || owner == poolSID {
+				if c.deps.NotifyPanelMeta != nil {
+					c.deps.NotifyPanelMeta()
+				}
+				return
+			}
+		}
+	}
+	if c.userDismissedPanel[poolSID] {
+		return
+	}
+	if ctrl.IsPanelOpen() {
+		if cur, ok := ctrl.ActiveTab(); ok {
+			if cur.Kind == string(state.PanelBrowser) {
+				return
+			}
+			if cur.Kind != string(state.PanelStart) {
+				if len(ctrl.MainTabIDsByKind(state.PanelBrowser)) == 0 && c.deps.OpenBackgroundTab != nil {
+					scope := statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: poolSID}
+					c.deps.OpenBackgroundTab(state.PanelBrowser, locales.In("").BrowserPanelTitle(), icons.Compass, scope)
+				}
+				return
+			}
+		}
+	}
+	c.OpenBrowserPanel(poolSID)
 }
 
 func (c *Controller) rememberPrimarySurface(poolSID, surfaceID string) {
@@ -238,7 +210,7 @@ func (c *Controller) forgetPrimarySurface(poolSID, surfaceID string) {
 }
 
 func (c *Controller) resolveSurfaceID(poolSID, explicit string) string {
-	base := string(c.BrowserPanelKind())
+	base := string(state.PanelBrowser)
 	want := strings.TrimSpace(explicit)
 	if isConcreteSurface(base, want) {
 		return want
@@ -301,11 +273,10 @@ func (c *Controller) findLiveBrowserTabIDForSession(poolSID string) int {
 	if c == nil || ctrl == nil {
 		return 0
 	}
-	kind := c.BrowserPanelKind()
 	curActive := c.activeSessionID()
-	mainIDs := ctrl.MainTabIDsByKind(kind)
+	mainIDs := ctrl.MainTabIDsByKind(state.PanelBrowser)
 	if ctrl.IsPanelOpen() {
-		if act, ok := ctrl.ActiveTab(); ok && act.Kind == string(kind) &&
+		if act, ok := ctrl.ActiveTab(); ok && act.Kind == string(state.PanelBrowser) &&
 			browserPanelTabMatchesPool(ctrl, c, curActive, poolSID, act.ID) {
 			return act.ID
 		}
@@ -324,7 +295,7 @@ func (c *Controller) findLiveBrowserTabIDForSession(poolSID string) int {
 			return mainIDs[i]
 		}
 	}
-	for _, id := range ctrl.VisibleTabIDsByKind(kind) {
+	for _, id := range ctrl.VisibleTabIDsByKind(state.PanelBrowser) {
 		if ctrl.HasPopoutTab(id) && browserPanelTabMatchesPool(ctrl, c, curActive, poolSID, id) {
 			return id
 		}
@@ -347,41 +318,33 @@ func isPrimaryBrowserPanelTab(ctrl PanelController, panelTabID int, baseKind str
 	return len(visIDs) == 0 || visIDs[0] == panelTabID
 }
 
-// CleanupBrowserPanelTab 在关闭浏览器面板标签或弹出窗时静音并按剩余窗口数清理或卸载标签，同时记录用户主动关闭抑制态。
-func CleanupBrowserPanelTab(
-	activeSID string,
-	ctrl PanelController,
-	bctrl *Controller,
-	svc *deskweb.Service,
-	panelKind state.PanelTabKind,
-	tabID int,
-) {
-	if bctrl == nil {
-		return
-	}
-	sid := strings.TrimSpace(bctrl.panelTabSessions[tabID])
-	delete(bctrl.panelTabSessions, tabID)
+func (c *Controller) cleanupBrowserPanelTab(tabID int) {
+	ctrl := c.deps.PanelCtrl
+	svc := c.Service()
+	activeSID := c.activeSessionID()
+	sid := strings.TrimSpace(c.panelTabSessions[tabID])
+	delete(c.panelTabSessions, tabID)
 	if sid == "" && ctrl != nil && tabID > 0 {
 		if ref, ok := ctrl.TabByID(tabID); ok {
 			sid = strings.TrimSpace(ref.Owner.SessionID)
 		}
 	}
 	if sid == "" {
-		sid = strings.TrimSpace(activeSID)
+		sid = activeSID
 	}
 	if svc != nil && svc.BrowserManager() != nil && sid != "" {
 		mgr := svc.BrowserManager()
 		poolSID, _ := mgr.ResolveActor(sid, "", "")
 		surfID := ""
-		if tabID > 0 && panelKind != "" {
-			surfID = fmt.Sprintf("%s:%d", panelKind, tabID)
+		if tabID > 0 {
+			surfID = fmt.Sprintf("%s:%d", state.PanelBrowser, tabID)
 		}
-		otherLive := hasOtherLiveBrowserPanel(activeSID, ctrl, bctrl, panelKind, poolSID, tabID)
+		otherLive := hasOtherLiveBrowserPanel(activeSID, ctrl, c, poolSID, tabID)
 		if surfID != "" {
 			mgr.SetSurfaceVisible(poolSID, surfID, false)
 		}
 		if !otherLive {
-			bctrl.MarkUserDismissed(poolSID)
+			c.markUserDismissed(poolSID)
 		}
 		if otherLive && surfID != "" {
 			mgr.CloseSurfaceTabs(poolSID, surfID)
@@ -391,15 +354,13 @@ func CleanupBrowserPanelTab(
 			mgr.ReleaseSurfaceOwnership(poolSID, surfID)
 		}
 	}
-	bctrl.NotifyLocal()
+	c.NotifyLocal()
 }
 
-// HasOtherVisibleBrowserSurface 检查同会话池除 excludeTabID 外是否仍存在可见的浏览器面板或独立弹出窗。
-func HasOtherVisibleBrowserSurface(
+func hasOtherVisibleBrowserSurface(
 	activeSID string,
 	ctrl PanelController,
 	bctrl *Controller,
-	panelKind state.PanelTabKind,
 	poolSID string,
 	excludeTabID int,
 ) bool {
@@ -407,7 +368,7 @@ func HasOtherVisibleBrowserSurface(
 		return false
 	}
 	curActive := strings.TrimSpace(activeSID)
-	for _, id := range ctrl.VisibleTabIDsByKind(panelKind) {
+	for _, id := range ctrl.VisibleTabIDsByKind(state.PanelBrowser) {
 		if id != excludeTabID && browserPanelTabMatchesPool(ctrl, bctrl, curActive, poolSID, id) {
 			return true
 		}
@@ -419,7 +380,6 @@ func hasOtherLiveBrowserPanel(
 	activeSID string,
 	ctrl PanelController,
 	bctrl *Controller,
-	panelKind state.PanelTabKind,
 	poolSID string,
 	excludeTabID int,
 ) bool {
@@ -427,12 +387,12 @@ func hasOtherLiveBrowserPanel(
 		return false
 	}
 	curActive := strings.TrimSpace(activeSID)
-	for _, id := range ctrl.MainTabIDsByKind(panelKind) {
+	for _, id := range ctrl.MainTabIDsByKind(state.PanelBrowser) {
 		if id != excludeTabID && browserPanelTabMatchesPool(ctrl, bctrl, curActive, poolSID, id) {
 			return true
 		}
 	}
-	for _, id := range ctrl.VisibleTabIDsByKind(panelKind) {
+	for _, id := range ctrl.VisibleTabIDsByKind(state.PanelBrowser) {
 		if id != excludeTabID && ctrl.HasPopoutTab(id) && browserPanelTabMatchesPool(ctrl, bctrl, curActive, poolSID, id) {
 			return true
 		}
@@ -461,82 +421,19 @@ func browserPanelTabMatchesPool(
 	return owner == "" || owner == poolSID
 }
 
-// RevealBrowserPanelForAgent 执行 Agent 非侵入式礼貌揭示（须在 UI 主线程调用）。
-func RevealBrowserPanelForAgent(
-	activeSID string,
-	notifyPanel func(),
-	ctrl PanelController,
-	bctrl *Controller,
-	svc *deskweb.Service,
-	panelKind state.PanelTabKind,
-	sessionID string,
-	openBackground func(kind state.PanelTabKind, title string, icon *ui.SVG, scope statewf.PanelOwnerKey),
-	openForeground func(poolSID string),
-) {
-	if ctrl == nil || svc == nil || svc.BrowserManager() == nil {
-		return
-	}
-	poolSID, _ := svc.BrowserManager().ResolveActor(strings.TrimSpace(sessionID), "", "")
-	curActive := strings.TrimSpace(activeSID)
-	if poolSID != "" && curActive != "" && poolSID != curActive {
-		return
-	}
-	for _, id := range ctrl.VisibleTabIDsByKind(panelKind) {
-		if !ctrl.HasPopoutTab(id) {
-			continue
-		}
-		if ref, ok := ctrl.TabByID(id); ok {
-			owner := strings.TrimSpace(ref.Owner.SessionID)
-			if owner == "" || poolSID == "" || owner == poolSID {
-				if notifyPanel != nil {
-					notifyPanel()
-				}
-				return
-			}
-		}
-	}
-	if bctrl != nil && bctrl.userDismissedPanel[poolSID] {
-		return
-	}
-	if ctrl.IsPanelOpen() {
-		if cur, ok := ctrl.ActiveTab(); ok {
-			if cur.Kind == string(panelKind) {
-				return
-			}
-			if cur.Kind != string(state.PanelStart) {
-				if len(ctrl.MainTabIDsByKind(panelKind)) == 0 && openBackground != nil {
-					scope := statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: poolSID}
-					openBackground(panelKind, locales.In("").BrowserPanelTitle(), icons.Compass, scope)
-				}
-				return
-			}
-		}
-	}
-	if openForeground != nil {
-		openForeground(poolSID)
-	}
-}
-
-// ShouldNotifyBrowserPanelMeta 在 UI 主线程判定网页元数据变更是否影响可见外层面板或独立弹出窗标题，并按标题去重防抖。
-func ShouldNotifyBrowserPanelMeta(
-	activeSID string,
-	ctrl PanelController,
-	bctrl *Controller,
-	svc *deskweb.Service,
-	panelKind state.PanelTabKind,
-	sessionID, tabID string,
-) bool {
+func (c *Controller) shouldNotifyBrowserPanelMeta(sessionID, tabID string) bool {
+	ctrl := c.deps.PanelCtrl
 	if ctrl == nil {
 		return false
 	}
-	poolSID, titleScopeKey, activeTitle, ok := resolveActiveTabTitleForMeta(svc, sessionID, tabID)
+	poolSID, titleScopeKey, activeTitle, ok := resolveActiveTabTitleForMeta(c.Service(), sessionID, tabID)
 	if !ok {
 		return false
 	}
-	if !isBrowserPanelVisibleForMeta(ctrl, panelKind, activeSID, strings.TrimSpace(sessionID), poolSID) {
+	if !isBrowserPanelVisibleForMeta(ctrl, c.activeSessionID(), strings.TrimSpace(sessionID), poolSID) {
 		return false
 	}
-	if strings.TrimSpace(tabID) != "" && bctrl != nil && !bctrl.ShouldNotifyPanelTitleChanged(cmp.Or(titleScopeKey, poolSID), activeTitle) {
+	if strings.TrimSpace(tabID) != "" && !c.shouldNotifyPanelTitleChanged(cmp.Or(titleScopeKey, poolSID), activeTitle) {
 		return false
 	}
 	return true
@@ -579,10 +476,9 @@ func resolveActiveTabTitleForMeta(svc *deskweb.Service, sessionID, tabID string)
 
 func isBrowserPanelVisibleForMeta(
 	ctrl PanelController,
-	panelKind state.PanelTabKind,
 	activeSID, rawSID, poolSID string,
 ) bool {
-	for _, id := range ctrl.VisibleTabIDsByKind(panelKind) {
+	for _, id := range ctrl.VisibleTabIDsByKind(state.PanelBrowser) {
 		if ref, ok := ctrl.TabByID(id); ok && ctrl.HasPopoutTab(id) {
 			ownerSID := strings.TrimSpace(ref.Owner.SessionID)
 			if ownerSID == "" || rawSID == "" || ownerSID == rawSID || ownerSID == poolSID {
@@ -597,5 +493,5 @@ func isBrowserPanelVisibleForMeta(
 		return false
 	}
 	act, ok := ctrl.ActiveTab()
-	return !ok || act.Kind == string(state.PanelStart) || len(ctrl.MainTabIDsByKind(panelKind)) > 0
+	return !ok || act.Kind == string(state.PanelStart) || len(ctrl.MainTabIDsByKind(state.PanelBrowser)) > 0
 }

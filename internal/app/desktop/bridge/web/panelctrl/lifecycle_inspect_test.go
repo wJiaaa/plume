@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,7 +30,7 @@ func TestAdoptDraftMigratesBrowserPoolWithoutStealingFocus(t *testing.T) {
 	pctrl := newFakePanelController()
 	pctrl.addTab(statewf.PanelTabRef{
 		ID:    11,
-		Kind:  string(DefaultBrowserPanelKind),
+		Kind:  string(state.PanelBrowser),
 		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: ""},
 	}, false)
 
@@ -48,7 +49,7 @@ func TestAdoptDraftMigratesBrowserPoolWithoutStealingFocus(t *testing.T) {
 	}
 	bctrl.BindPanelTabSession(11, "")
 	bctrl.SetUserPinnedTab("", true)
-	bctrl.MarkUserDismissed("")
+	bctrl.markUserDismissed("")
 
 	bctrl.AdoptDraft("sess-promoted")
 
@@ -132,7 +133,7 @@ func TestInspectPollerCanonicalPoolKeyAndLateExitIsolation(t *testing.T) {
 	}
 	// 用父会话池 ID 与子会话 ID 均应命中同一活跃检视任务。
 	oldMeta, oldDone, ok := bctrl.InspectPollerSnapshot("parent-pool")
-	if !ok || oldMeta.MountSeq != seq1 || !bctrl.IsInspectActive("parent-pool") || !bctrl.IsInspectActive("child-1") {
+	if !ok || oldMeta.MountSeq != seq1 || !bctrl.isInspectActive("parent-pool") || !bctrl.isInspectActive("child-1") {
 		t.Fatalf("poolSID 与子会话 ID 应共享同一检视槽位：ok=%v meta=%+v", ok, oldMeta)
 	}
 
@@ -162,8 +163,8 @@ func TestInspectPollerCanonicalPoolKeyAndLateExitIsolation(t *testing.T) {
 	}
 
 	curMeta, newDone, present := bctrl.InspectPollerSnapshot("child-1")
-	if !present || curMeta.MountSeq != seq2 || !bctrl.IsInspectActive("parent-pool") {
-		t.Fatalf("旧任务迟到退出破坏了新任务：present=%v meta=%+v active=%v", present, curMeta, bctrl.IsInspectActive("parent-pool"))
+	if !present || curMeta.MountSeq != seq2 || !bctrl.isInspectActive("parent-pool") {
+		t.Fatalf("旧任务迟到退出破坏了新任务：present=%v meta=%+v active=%v", present, curMeta, bctrl.isInspectActive("parent-pool"))
 	}
 
 	// 旧 MountSeq 取消事件不得误杀新任务。
@@ -179,8 +180,116 @@ func TestInspectPollerCanonicalPoolKeyAndLateExitIsolation(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("StopInspectForAgent(child-1) 必须通过规范 poolSID 取消父池轮询")
 	}
-	if bctrl.IsInspectActive("parent-pool") {
+	if bctrl.isInspectActive("parent-pool") {
 		t.Fatal("停止后父池检视活跃态应清空")
+	}
+}
+
+func TestInspectPollerMonotonicCASAndTitleDedup(t *testing.T) {
+	// 1. compareAndInstallInspectPoller 与 cancelInspectPollerIfMatching 单调代际/序号守卫。
+	var casMap sync.Map
+	metaFn := func(raw any) (InspectPollerMeta, bool) {
+		m, ok := raw.(*InspectPollerMeta)
+		if !ok || m == nil {
+			return InspectPollerMeta{}, false
+		}
+		return *m, true
+	}
+	freshCtx, freshCancel := context.WithCancel(context.Background())
+	defer freshCancel()
+	const liveGen uint64 = 3
+	freshMeta := &InspectPollerMeta{InstanceGen: liveGen, SurfaceID: "browser:1", MountSeq: 10, Cancel: freshCancel}
+	if !compareAndInstallInspectPoller(&casMap, "sess-cas-gen", freshMeta, metaFn) {
+		t.Fatal("compareAndInstallInspectPoller must accept liveGen poller")
+	}
+	staleCtx, staleCancel := context.WithCancel(context.Background())
+	staleMeta := &InspectPollerMeta{InstanceGen: liveGen, SurfaceID: "browser:1", MountSeq: 9, Cancel: staleCancel}
+	if compareAndInstallInspectPoller(&casMap, "sess-cas-gen", staleMeta, metaFn) {
+		t.Fatal("compareAndInstallInspectPoller must reject lower mountSeq overwriting newer active poller")
+	}
+	staleCancel()
+	if staleCtx.Err() == nil || freshCtx.Err() != nil {
+		t.Fatalf("rejected stale poller must not cancel live poller: staleErr=%v freshErr=%v", staleCtx.Err(), freshCtx.Err())
+	}
+	cancelInspectPollerIfMatching(&casMap, "sess-cas-gen", liveGen, 9, metaFn)
+	if freshCtx.Err() != nil {
+		t.Fatal("lower mountSeq cancel must not kill higher mountSeq poller")
+	}
+	cancelInspectPollerIfMatching(&casMap, "sess-cas-gen", liveGen, 10, metaFn)
+	if freshCtx.Err() == nil {
+		t.Fatal("matching mountSeq cancel must cancel active poller")
+	}
+
+	// 2. shouldNotifyPanelTitleChanged 重复标题与空白标题去重。
+	bctrl := New(Deps{})
+	defer bctrl.Close()
+	if !bctrl.shouldNotifyPanelTitleChanged("browser:1", "Docs Home") {
+		t.Fatal("首次新标题应允许通知")
+	}
+	for _, dup := range []string{"Docs Home", "  Docs Home  "} {
+		if bctrl.shouldNotifyPanelTitleChanged("browser:1", dup) {
+			t.Fatalf("重复标题 %q 必须被去重拦截", dup)
+		}
+	}
+	_ = bctrl.shouldNotifyPanelTitleChanged("browser:1", "")
+	for _, empty := range []string{"", "   "} {
+		if bctrl.shouldNotifyPanelTitleChanged("browser:1", empty) {
+			t.Fatalf("重复空/空白标题 %q 必须被拦截", empty)
+		}
+	}
+}
+
+func TestOpenVerificationTabUsesAuthoritativeLeaseAndSurface(t *testing.T) {
+	drv := &fakeWebDriver{}
+	svc := deskweb.NewService(deskweb.ServiceOptions{DataDir: t.TempDir(), PageDriver: drv})
+	defer svc.Close()
+
+	pctrl := newFakePanelController()
+	pctrl.open = true
+	pctrl.addTab(statewf.PanelTabRef{
+		ID:    9,
+		Kind:  string(state.PanelBrowser),
+		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "demo"},
+	}, false)
+	pctrl.activeTab = pctrl.tabs[9]
+	pctrl.hasActive = true
+
+	done := make(chan struct{}, 1)
+	bctrl := New(Deps{
+		Service:         svc,
+		PanelCtrl:       pctrl,
+		ActiveSessionID: func() string { return "demo" },
+		Spawn: func(fn func()) {
+			go func() {
+				fn()
+				done <- struct{}{}
+			}()
+		},
+	})
+	defer bctrl.Close()
+
+	tgt, err := deskweb.ResolveTarget("https://www.google.com/sorry/", deskweb.PolicyOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bctrl.OpenVerificationTab("demo", tgt)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待 OpenVerificationTab 后台建页超时")
+	}
+
+	tabs := svc.BrowserManager().ListTabs("demo")
+	if len(tabs) != 1 || tabs[0].SurfaceID != "browser:9" || tabs[0].URL != tgt.URL {
+		t.Fatalf("验证页应直达权威表面 browser:9：%+v", tabs)
+	}
+	page := drv.page(tabs[0].ID)
+	if page == nil {
+		t.Fatal("预期已创建验证页句柄")
+	}
+	bctrl.SetBrowserEnabled(false)
+	if len(svc.BrowserManager().ListTabs("demo")) != 0 || !page.IsClosed() {
+		t.Fatal("撤销浏览器租约后验证页必须同步清理")
 	}
 }
 
@@ -195,7 +304,7 @@ func TestDevToolsCrashRecoveryMetaDedupAndSettingsStoreOrphanCleanup(t *testing.
 	pctrl.open = true
 	pctrl.addTab(statewf.PanelTabRef{
 		ID:    7,
-		Kind:  string(DefaultBrowserPanelKind),
+		Kind:  string(state.PanelBrowser),
 		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-1"},
 	}, false)
 	pctrl.activeTab = pctrl.tabs[7]
@@ -296,7 +405,7 @@ func TestDevToolsCrashRecoveryMetaDedupAndSettingsStoreOrphanCleanup(t *testing.
 	if _, _, err := store.UpdateCustomSearchEngine(eng.ID, "Kagi Search", "https://kagi.com/search?q={query}"); err != nil {
 		t.Fatal(err)
 	}
-	resolved, err := ResolveOmniboxInput(store.Get(), "plume browser")
+	resolved, err := browserdata.ResolveOmniboxInput(store.Get(), "plume browser", nil)
 	if err != nil || resolved != "https://kagi.com/search?q=plume+browser" {
 		t.Fatalf("ResolveOmniboxInput 应使用最新 2bA 单轨搜索引擎，got=%q err=%v", resolved, err)
 	}

@@ -26,10 +26,10 @@ import (
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/state"
 	"plume/internal/core/agent/delivery"
+	"plume/internal/core/agent/delivery/rolepolicy"
 	"plume/internal/core/session"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
-	"plume/internal/plugin/runtime/capext/subsessions"
 	"plume/internal/plugin/runtime/extproviders"
 )
 
@@ -154,7 +154,7 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 		PluginOpsSameDomain: map[string]map[string]bool{
 			"pluginops/capabilities": stringSet("turnhost", "turnhost/sessionops"),
 			"pluginops/actions":      stringSet("pluginui", "turnhost", "turnhost/sessionops"),
-			"pluginops/collab":       stringSet("sessionctl", "turnctl", "turnhost"),
+			"pluginops/collab":       stringSet("sessionctl", "turnctl", "turnctl/collab", "turnhost"),
 		},
 		// 与 scripts/ci/lib/check_imports.py 中 PLUGINOPS_ALLOWED_TARGET_DOMAINS 对齐。
 		PluginOpsAllowedDomains: map[string]map[string]bool{
@@ -754,8 +754,11 @@ func checkShellCompositionBoundary(shellDir string, spec shellBoundarySpec) []st
 	// 4. 校验 capabilities.NewBackend 与 BackendDeps 签名绝不依赖 *state.App 或任何窗口类型。
 	violations = append(violations, checkCapabilitiesBackendSignature(filepath.Join(shellDir, "pluginops", "capabilities"))...)
 
-	// 5. 校验 pluginops/collab 生产代码严禁直接赋值兄弟控制器回调 WakeCollabSession / OnSessionLoaded。
+	// 5. 校验 pluginops/collab 与 turnctl/collab 生产代码严禁直接赋值兄弟控制器回调 WakeCollabSession / OnSessionLoaded。
 	violations = append(violations, checkCollabNoControllerCallbackWrites(filepath.Join(shellDir, "pluginops", "collab"))...)
+	if info, statErr := os.Stat(filepath.Join(shellDir, "turnctl", "collab")); statErr == nil && info.IsDir() {
+		violations = append(violations, checkCollabNoControllerCallbackWrites(filepath.Join(shellDir, "turnctl", "collab"))...)
+	}
 
 	return violations
 }
@@ -1270,8 +1273,8 @@ func TestCompositionRootDoubleWireAndCloseIdempotent(t *testing.T) {
 	// 必须从已经装配完成的内核取过滤器，单测策略表无法发现后续接线将其覆盖。
 	const sid = "role-policy-after-wire"
 	tool := &m2ScopeProbeTool{}
-	policy := subsessions.RoleToolPolicy{SessionID: sid, Role: "reviewer", ToolDenylist: []string{tool.Definition().Name}}
-	if err := a.collab.RolePolicies().Apply(ctx, policy); err != nil {
+	policy := rolepolicy.RoleSpec{ID: "reviewer", DenyTools: []string{tool.Definition().Name}}
+	if err := a.collab.RolePolicies().Apply(sid, policy); err != nil {
 		t.Fatal(err)
 	}
 	if a.RT.Agent.SessionToolFilter()(sid, tool) {

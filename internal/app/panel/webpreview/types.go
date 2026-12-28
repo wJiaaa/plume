@@ -25,31 +25,15 @@ const (
 	TweakText   = tweakbar.ControlText
 )
 
-// TweakControlType、TweakOption、TweakControl、TweakGroup 与 TweakSchema 复用 tweakbar 共享契约。
+// Snapshot 与 Tweak* 类型别名复用 tweakbar 共享契约（单一事实源）。
 type (
+	Snapshot         = tweakbar.PreviewSnapshot
 	TweakControlType = tweakbar.ControlKind
 	TweakOption      = tweakbar.Option
 	TweakControl     = tweakbar.Control
 	TweakGroup       = tweakbar.Group
 	TweakSchema      = tweakbar.Schema
 )
-
-// Snapshot 描述单个交互网页预览快照的只读视图数据（纯值模型，零外部插件协议依赖）。
-type Snapshot struct {
-	ID          string
-	SessionID   string
-	Title       string
-	SourceKind  string
-	Height      int
-	Checked     bool
-	CheckedOK   bool
-	Published   bool
-	InPanel     bool
-	ReadOnly    bool
-	Tweak       *TweakSchema
-	TweakValues map[string]any
-	TweakDirty  bool
-}
 
 // MountInfo 描述交互网页预览面板当前的窗口挂载、显隐、焦点与尺寸信息。
 type MountInfo struct {
@@ -105,8 +89,7 @@ type Host struct {
 	OnPersistNeeded func(tabID int)
 	NotifyToast     func(level, title, body string)
 
-	tabs           map[int]*TabState
-	nextLocalTabID int
+	tabs map[int]*TabState
 }
 
 func (h *Host) orEmpty() *Host {
@@ -132,16 +115,10 @@ func (h *Host) tab(tabID int) *TabState {
 func (h *Host) ensureTab(ref statewf.PanelTabRef) *TabState {
 	h.ensureTabs()
 	if st := h.tabs[ref.ID]; st != nil {
-		if ref.ID > h.nextLocalTabID {
-			h.nextLocalTabID = ref.ID
-		}
 		if owner := ref.Owner.Normalized(); owner != (statewf.PanelOwnerKey{}) {
 			st.Owner = owner
 		}
 		return st
-	}
-	if ref.ID > h.nextLocalTabID {
-		h.nextLocalTabID = ref.ID
 	}
 	st := &TabState{
 		ID:       ref.ID,
@@ -163,9 +140,4 @@ func (h *Host) notifyToast(level, title, body string) {
 	if h != nil && h.NotifyToast != nil && strings.TrimSpace(title) != "" {
 		h.NotifyToast(level, title, body)
 	}
-}
-
-func isPopoutWindow(windowID string) bool {
-	win := strings.TrimSpace(windowID)
-	return win != "" && win != "main"
 }

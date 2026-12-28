@@ -106,46 +106,43 @@ func TestGoogleSearchNavigationDomainBoundary(t *testing.T) {
 	}
 }
 
-func TestSearchVerificationWaitsForPanelLeaseOffUI(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		drv := newFakePageDriver()
-		var revealed string
-		opened := make(chan struct{}, 1)
-		svc := NewService(ServiceOptions{
-			PageDriver: drv,
-			OnBrowserChange: func() {
-				select {
-				case opened <- struct{}{}:
-				default:
-				}
-			},
-			ActiveSessionID:      func() string { return "demo" },
-			PostUI:               func(fn func()) { fn() },
-			OnBrowserRevealPanel: func(sid string) { revealed = sid },
-		})
-		defer svc.Close()
-		lease := Lease{PluginID: BrowserPluginID, InstanceGen: 7}
-		surf := browserPanelSlotSurface + ":1"
-		svc.RegisterLease(Lease{PluginID: PreviewPluginID, InstanceGen: 9})
-		svc.SearchRunner().handoffVerificationToPanel("https://www.google.com/sorry/")
-		synctest.Wait()
-		if revealed != "demo" || len(drv.browserReqs) != 0 {
-			t.Fatalf("面板登记前不得开页，session=%q requests=%d", revealed, len(drv.browserReqs))
-		}
-		svc.EnsureSurfaceMountSeq(lease, surf, true)
-		svc.browserMgr.BindSurfaceWindowKey("demo", surf, "main", true, false)
-		<-opened
-		synctest.Wait()
-		if len(drv.browserReqs) != 1 {
-			t.Fatalf("验证页建页次数 = %d", len(drv.browserReqs))
-		}
-		binding := drv.browserReqs[0].Binding
-		if binding.Lease != lease || binding.SurfaceID != surf || binding.SessionID != "demo" {
-			t.Fatalf("验证页归属错误 %+v", binding)
-		}
-		svc.RevokeLease(lease)
-		if len(svc.browserMgr.ListTabs("demo")) != 0 || !drv.browserHandles[0].closed.Load() {
-			t.Fatal("验证页未随租约撤销")
-		}
+func TestSearchVerificationDelegatesToAuthoritativeCallback(t *testing.T) {
+	var (
+		gotSID    string
+		gotTarget ResolvedTarget
+		calls     int
+		onUI      bool
+	)
+	svc := NewService(ServiceOptions{
+		PageDriver:      newFakePageDriver(),
+		ActiveSessionID: func() string { return "demo" },
+		PostUI: func(fn func()) {
+			onUI = true
+			fn()
+			onUI = false
+		},
+		OnOpenVerificationTab: func(sid string, target ResolvedTarget) {
+			if !onUI {
+				t.Error("OnOpenVerificationTab 必须在 PostUI 主线程上下文调用")
+			}
+			calls++
+			gotSID = sid
+			gotTarget = target
+		},
 	})
+	defer svc.Close()
+
+	svc.SearchRunner().handoffVerificationToPanel("javascript:alert(1)")
+	if calls != 0 {
+		t.Fatalf("非 http/https 地址不得触发验证页回调，calls=%d", calls)
+	}
+	svc.SearchRunner().handoffVerificationToPanel("https://www.google.com/sorry/")
+	if calls != 1 || gotSID != "demo" || gotTarget.Kind != TargetHTTP || gotTarget.URL != "https://www.google.com/sorry/" {
+		t.Fatalf("权威验证页回调参数不符：calls=%d sid=%q target=%+v", calls, gotSID, gotTarget)
+	}
+	svc.SearchRunner().SetEnabled(false)
+	svc.SearchRunner().handoffVerificationToPanel("https://www.google.com/sorry/")
+	if calls != 1 {
+		t.Fatalf("搜索器停用后不得再触发验证页回调，calls=%d", calls)
+	}
 }

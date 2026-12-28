@@ -294,6 +294,9 @@ func (a *app) handlePluginStateChanged(pluginID string, enabled bool) {
 	if a == nil || a.RT == nil {
 		return
 	}
+	if enabled && a.collab != nil {
+		a.collab.EnableModule(pluginID)
+	}
 	a.RT.PostUI(func() {
 		if pluginID == "plume.side-chat" {
 			modelID, _ := a.collab.SideChatDefaultModel()

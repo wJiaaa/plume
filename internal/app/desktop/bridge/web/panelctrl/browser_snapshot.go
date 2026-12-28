@@ -5,19 +5,17 @@ package panelctrl
 import (
 	"cmp"
 	"fmt"
-	"net"
 	"net/url"
 	"path"
 	"strings"
-	"unicode"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/browserdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 )
@@ -45,27 +43,16 @@ func browserTabFavicon(mgr *deskweb.BrowserManager, poolSID, tabID string) *ui.B
 	return mgr.CachedTabFavicon(poolSID, tabID)
 }
 
-// TabErrorState 返回指定标签页的加载错误详情与自动重定向死循环熔断态。
-// 必须使用真实签名 RedirectLoopState() (bool, string)，避免接口断言失败导致熔断横幅永不显示。
-func (c *Controller) TabErrorState(poolSID, tabID string) (loadErr, loadErrURL string, loopBlocked bool, loopURL string) {
+func (c *Controller) tabErrorState(poolSID, tabID string) (loadErr, loadErrURL string, loopBlocked bool, loopURL string) {
 	svc := c.Service()
-	if svc == nil || svc.BrowserManager() == nil || strings.TrimSpace(tabID) == "" {
+	tid := strings.TrimSpace(tabID)
+	if svc == nil || svc.BrowserManager() == nil || tid == "" {
 		return "", "", false, ""
 	}
-	return browserTabErrorState(svc.BrowserManager(), c.resolvePoolSID(poolSID), strings.TrimSpace(tabID))
-}
-
-func browserTabErrorState(mgr *deskweb.BrowserManager, poolSID, tabID string) (string, string, bool, string) {
-	if mgr == nil || tabID == "" {
-		return "", "", false, ""
-	}
-	_, handle, _, ok := mgr.TryResolveHandle(poolSID, tabID)
+	_, handle, _, ok := svc.BrowserManager().TryResolveHandle(c.resolvePoolSID(poolSID), tid)
 	if !ok || handle == nil {
 		return "", "", false, ""
 	}
-	var loadErr, loadErrURL string
-	var loopBlocked bool
-	var loopURL string
 	if lp, ok := handle.(interface{ LoadErrorState() (string, string) }); ok && lp != nil {
 		loadErr, loadErrURL = lp.LoadErrorState()
 	}
@@ -84,7 +71,7 @@ func (c *Controller) SampleBrowserSnapshot(sessionID, surfaceID string) BrowserP
 	mgr := svc.BrowserManager()
 	poolSID := c.resolvePoolSID(sessionID)
 	surf := strings.TrimSpace(surfaceID)
-	baseKind := string(c.BrowserPanelKind())
+	baseKind := string(state.PanelBrowser)
 
 	var rawTabs []deskweb.TabInfo
 	if isConcreteSurface(baseKind, surf) {
@@ -120,12 +107,12 @@ func (c *Controller) SampleBrowserSnapshot(sessionID, surfaceID string) BrowserP
 		ActiveTab:        activeTab,
 		AgentLock:        aggLock,
 		ActiveAgentCount: len(activeAgents),
-		InspectActive:    c.IsInspectActive(poolSID),
+		InspectActive:    c.isInspectActive(poolSID),
 		InspectCapture:   c.InspectCapture(poolSID),
 	}
 	if activeTab != nil {
 		snap.ActiveTabLock = activeTab.Lock
-		snap.Crashed = activeTab.Crashed
+		snap.Crashed = activeTab.IsCrashed
 		snap.LoadErr = activeTab.LoadErr
 		snap.LoadErrURL = activeTab.LoadErrURL
 		snap.RedirectLoopBlocked = activeTab.RedirectLoopBlocked
@@ -161,26 +148,9 @@ func pickActiveBrowserTabID(rawTabs []deskweb.TabInfo, aggLock deskweb.AgentLock
 
 func buildBrowserTabSnapshot(mgr *deskweb.BrowserManager, poolSID string, info deskweb.TabInfo) BrowserTabSnapshot {
 	tv := BrowserTabSnapshot{
-		ID:             info.ID,
-		SessionID:      info.SessionID,
-		SurfaceID:      info.SurfaceID,
-		WindowKey:      info.WindowKey,
-		URL:            info.URL,
-		Title:          info.Title,
-		LocalPath:      info.LocalPath,
-		ActiveForUser:  info.ActiveForUser,
-		ActiveForAgent: info.ActiveForBot,
-		ActiveAgents:   info.ActiveAgents,
-		Loaded:         info.Loaded,
-		Sleeping:       info.Sleeping,
-		Loading:        info.Loading,
-		Audible:        info.Audible,
-		AudioMuted:     info.AudioMuted,
-		Creating:       info.Creating,
-		Viewport:       info.Viewport,
-		LastPopupLogin: info.LastPopupLogin,
-		Favicon:        browserTabFavicon(mgr, poolSID, info.ID),
-		Lock:           mgr.TabLockState(poolSID, info.ID),
+		TabInfo: info,
+		Favicon: browserTabFavicon(mgr, poolSID, info.ID),
+		Lock:    mgr.TabLockState(poolSID, info.ID),
 	}
 	_, handle, _, ok := mgr.TryResolveHandle(poolSID, info.ID)
 	if !ok || handle == nil {
@@ -201,7 +171,7 @@ func buildBrowserTabSnapshot(mgr *deskweb.BrowserManager, poolSID string, info d
 
 func populateHandleRuntimeState(tv *BrowserTabSnapshot, handle deskweb.BrowserPageHandle) {
 	if cp, ok := handle.(interface{ IsCrashed() bool }); ok && cp != nil {
-		tv.Crashed = cp.IsCrashed()
+		tv.IsCrashed = cp.IsCrashed()
 	}
 	if lp, ok := handle.(interface{ LoadErrorState() (string, string) }); ok && lp != nil {
 		tv.LoadErr, tv.LoadErrURL = lp.LoadErrorState()
@@ -228,7 +198,7 @@ func (c *Controller) BrowserPanelTabMeta(panelTabID int, m locales.Messages) sta
 	}
 	rawSID := c.resolveSessionForPanelTab(panelTabID)
 	poolSID := c.resolvePoolSID(rawSID)
-	baseKind := string(c.BrowserPanelKind())
+	baseKind := string(state.PanelBrowser)
 	surfID := ""
 	if panelTabID > 0 {
 		surfID = fmt.Sprintf("%s:%d", baseKind, panelTabID)
@@ -236,7 +206,7 @@ func (c *Controller) BrowserPanelTabMeta(panelTabID int, m locales.Messages) sta
 	pinKey := cmp.Or(surfID, poolSID)
 	meta := stateplugins.PanelTabMeta{
 		Title: m.BrowserPanelTitle(),
-		Watch: c.notifier.Watch,
+		Watch: c.notifier.watch,
 		OnNewInlineTab: func() {
 			if c.deps.OnNewBlankTab != nil {
 				c.deps.OnNewBlankTab(poolSID, surfID)
@@ -297,7 +267,7 @@ func (c *Controller) buildInlineBrowserTab(
 	tid := t.ID
 	var moveOutFn func()
 	if canMoveOut {
-		moveOutFn = func() { c.MoveBrowserTabToNewWindow(panelTabID, poolSID, tid) }
+		moveOutFn = func() { c.moveBrowserTabToNewWindow(panelTabID, poolSID, tid) }
 	}
 	return stateplugins.PanelInlineTab{
 		ID:                tid,
@@ -315,7 +285,7 @@ func (c *Controller) buildInlineBrowserTab(
 		AgentCount:        len(t.ActiveAgents),
 		OnSelect:          func() { c.selectInlineTab(mgr, poolSID, pinKey, tid) },
 		OnClose:           func() { c.closeInlineTab(mgr, panelTabID, poolSID, baseKind, surfID, tid) },
-		OnToggleMute:      func() { c.ToggleMute(poolSID, tid) },
+		OnToggleMute:      func() { c.toggleMute(poolSID, tid) },
 		OnMoveToNewWindow: moveOutFn,
 	}
 }
@@ -333,7 +303,7 @@ func (c *Controller) closeInlineTab(mgr *deskweb.BrowserManager, panelTabID int,
 			return
 		}
 	}
-	c.CancelInspectPoller(poolSID)
+	c.cancelInspectPoller(poolSID)
 	// 忽略已关闭标签的幂等错误，后续按面板剩余标签数决定是否关闭外层标签页。
 	_ = mgr.CloseTab(poolSID, tabID)
 	remaining := c.listTabsForPanelTab(mgr, poolSID, panelTabID, baseKind, surfID)
@@ -394,43 +364,6 @@ func formatBrowserTabDisplayTitle(t deskweb.TabInfo) string {
 
 func formatInlineTabLabel(t deskweb.TabInfo, fallback string) string {
 	return cmp.Or(formatBrowserTabDisplayTitle(t), fallback)
-}
-
-// FormatBrowserTabBadge 从网址推导单字符站点徽章与确定性色槽索引（0..5）。
-func FormatBrowserTabBadge(rawURL string) (string, int) {
-	hostPort := cleanBrowserHost(rawURL)
-	if hostPort == "" {
-		return "", 0
-	}
-	host := hostPort
-	if h, _, err := net.SplitHostPort(hostPort); err == nil && h != "" {
-		host = h
-	}
-	lowHost := strings.ToLower(strings.Trim(host, "[]"))
-	colorIdx := int(kit.FnvMixString(14695981039346656037, strings.ToLower(hostPort)) % 6)
-	if lowHost == "localhost" || lowHost == "127.0.0.1" || lowHost == "::1" || lowHost == "0.0.0.0" {
-		return "L", colorIdx
-	}
-	if net.ParseIP(lowHost) != nil {
-		return "H", colorIdx
-	}
-	parts := strings.Split(lowHost, ".")
-	brand := parts[0]
-	if len(parts) >= 2 {
-		cand := parts[len(parts)-2]
-		if len(parts) >= 3 && (cand == "co" || cand == "com" || cand == "org" || cand == "net" || cand == "gov" || cand == "edu") {
-			cand = parts[len(parts)-3]
-		}
-		if cand != "" {
-			brand = cand
-		}
-	}
-	for _, r := range brand {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			return string(unicode.ToUpper(r)), colorIdx
-		}
-	}
-	return "", 0
 }
 
 func formatBrowserTabTooltip(t deskweb.TabInfo) string {

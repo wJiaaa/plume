@@ -229,10 +229,10 @@ func TestQueueViewSwapPersistFailTransferAndTargetReject(t *testing.T) {
 		a.InsertSessionSummary(sum, 0)
 		v, _ := a.EnsureSessionView(sum.ID)
 
-		// 1. 已释放视图必须被 DeliverBackgroundBatchToView 直接拒绝并返回 false。
+		// 1. 已释放视图必须被 DeliverBackgroundBatchToView 直接拒绝并返回 Accepted=false。
 		v.Disposed = true
-		if ok := tc.DeliverBackgroundBatchToView(v, "bg-payload", nil); ok {
-			t.Fatal("已释放视图必须拒绝 DeliverBackgroundBatchToView 并返回 false")
+		if res := tc.DeliverBackgroundBatchToView(v, "bg-payload", nil); res.Accepted {
+			t.Fatal("已释放视图必须拒绝 DeliverBackgroundBatchToView 并返回 Accepted=false")
 		}
 		v.Disposed = false
 
@@ -414,7 +414,7 @@ func TestBusyQueueRejectsWhenWriterClosed(t *testing.T) {
 	}
 	refused := tc.DeliverBackgroundBatchToView(v, "blocked", nil)
 	release()
-	if cause, ok := causes.Current(sum.ID); refused || !ok || !cause.IsHuman() {
+	if cause, ok := causes.Current(sum.ID); refused.Accepted || !ok || !cause.IsHuman() {
 		t.Fatal("文件撤销期间的拒启改变了当前轮次来源")
 	}
 	v.Cancel = func() {}
@@ -434,8 +434,8 @@ func TestBusyQueueRejectsWhenWriterClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if accepted || len(v.Queue) != 0 || len(rows) != 0 || v.QueueOpGen != before {
-		t.Fatalf("拒收后队列状态异常：accepted=%v ui=%d db=%d gen=%d->%d", accepted, len(v.Queue), len(rows), before, v.QueueOpGen)
+	if accepted.Accepted || len(v.Queue) != 0 || len(rows) != 0 || v.QueueOpGen != before {
+		t.Fatalf("拒收后队列状态异常：accepted=%+v ui=%d db=%d gen=%d->%d", accepted, len(v.Queue), len(rows), before, v.QueueOpGen)
 	}
 }
 
@@ -549,4 +549,71 @@ func TestFirstTurnDraftQueueRejectionAfterListReload(t *testing.T) {
 	if _, err := store.Get(context.Background(), rows[0].ID); !errors.Is(err, session.ErrSessionNotFound) {
 		t.Fatalf("数据库残留孤儿会话：%v", err)
 	}
+}
+
+func TestDeliverBackgroundBatchReturnsExplicitReceipt(t *testing.T) {
+	ctx := context.Background()
+	gate := make(chan struct{})
+	runner := newMockEngineRunner()
+	runner.onRun = func(runCtx context.Context, _ string, _ pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+		select {
+		case <-gate:
+		case <-runCtx.Done():
+			return pluginapi.EngineTurnResult{StopReason: "aborted"}, runCtx.Err()
+		}
+		return pluginapi.EngineTurnResult{StopReason: "done"}, nil
+	}
+	tc, _, a, store, updates, model := newEngineTestHarness(t, runner)
+	defer close(gate)
+
+	sum1, err := store.CreateWithOptions(ctx, session.CreateOptions{Model: model.Id, HarnessID: model.EngineMeta().HarnessID()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.InsertSessionSummary(sum1, 0)
+	v1, _ := a.EnsureSessionView(sum1.ID)
+
+	// 1. 空闲空队列：立即启动并返回真实 TurnID（Queued=false）。
+	immediate := tc.DeliverBackgroundBatchToView(v1, "immediate", &session.RecordDeliveryMeta{Kind: "steward", FromPlugin: "com.example.st"})
+	if !immediate.Accepted || immediate.Queued || immediate.QueueItemID != "" || immediate.TurnID == "" {
+		t.Fatalf("空闲投递回执异常：%+v", immediate)
+	}
+	if got := tc.ActiveTurnID(sum1.ID); got != immediate.TurnID {
+		t.Fatalf("回执 TurnID 与活跃轮次不一致：got=%q want=%q", immediate.TurnID, got)
+	}
+
+	// 2. 运行忙时：入队并返回 Queued=true 与真实 QueueItemID（不填 TurnID）。
+	busy := tc.DeliverBackgroundBatchToView(v1, "while-busy", &session.RecordDeliveryMeta{Kind: "steward", FromPlugin: "com.example.st"})
+	if !busy.Accepted || !busy.Queued || busy.QueueItemID == "" || busy.TurnID != "" {
+		t.Fatalf("忙时入队回执异常：%+v", busy)
+	}
+	if len(v1.Queue) != 1 || v1.Queue[0].ID != busy.QueueItemID {
+		t.Fatalf("忙时入队 ID 与视图队列不符：res=%+v queue=%+v", busy, v1.Queue)
+	}
+	if v1.Cancel != nil {
+		v1.Cancel()
+	}
+
+	// 3. 空闲但已有旧排队项：即使本次投递顺带拉起旧队首，回执仍精确标为新项入队，不误归旧回合号。
+	sum2, err := store.CreateWithOptions(ctx, session.CreateOptions{Model: model.Id, HarnessID: model.EngineMeta().HarnessID()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.InsertSessionSummary(sum2, 1)
+	v2, _ := a.EnsureSessionView(sum2.ID)
+	oldItem, err := store.Enqueue(ctx, sum2.ID, session.QueueItem{ID: "q-old-head", Text: "old head"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2.Queue = []session.QueueItem{oldItem}
+
+	behind := tc.DeliverBackgroundBatchToView(v2, "behind-old", &session.RecordDeliveryMeta{Kind: "steward", FromPlugin: "com.example.st"})
+	if !behind.Accepted || !behind.Queued || behind.QueueItemID == "" || behind.QueueItemID == oldItem.ID || behind.TurnID != "" {
+		t.Fatalf("空闲有旧队列时的入队回执异常：%+v", behind)
+	}
+	if v2.Cancel != nil {
+		v2.Cancel()
+	}
+	waitTurnsExited(t, a.RT)
+	drainUpdates(updates)
 }

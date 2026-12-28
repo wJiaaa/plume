@@ -68,16 +68,31 @@ func (t *Controller) startTurnCore(
 	launchMeta turnLaunchMeta,
 	fileRefs ...llm.FileAttachment,
 ) bool {
+	_, ok := t.startTurnWithID(view, text, images, isContinue, model, cause, deliveryMeta, launchMeta, fileRefs...)
+	return ok
+}
+
+func (t *Controller) startTurnWithID(
+	view *state.SessionView,
+	text string,
+	images []llm.Content,
+	isContinue bool,
+	model state.ComposerModel,
+	cause delivery.TurnCause,
+	deliveryMeta *session.RecordDeliveryMeta,
+	launchMeta turnLaunchMeta,
+	fileRefs ...llm.FileAttachment,
+) (string, bool) {
 	a := t.App
 	if view == nil || view.Disposed || a.SessionList.PendingDeletes[view.Id] {
-		return false
+		return "", false
 	}
 	if t.rejectIfUndoing() {
-		return false
+		return "", false
 	}
 	// 只有通过启动守卫且写队列受理了出队操作，才能开始消费该消息。
 	if launchMeta.queueItemID != "" && !t.RemoveQueueItemDB(view.Id, launchMeta.queueItemID) {
-		return false
+		return "", false
 	}
 	if view.Id != "" && a.RT != nil && a.RT.Agent != nil {
 		// 主线程入口即刻抢占取消在途空闲压缩，封死创建后台协程前的竞态窗口。
@@ -110,7 +125,7 @@ func (t *Controller) startTurnCore(
 	snap.rt.Spawn(func() {
 		t.runTurnInBackground(ctx, snap)
 	})
-	return true
+	return snap.turnID, true
 }
 
 func (t *Controller) appendTurnMessagesOnUI(

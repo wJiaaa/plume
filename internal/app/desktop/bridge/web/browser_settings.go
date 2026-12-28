@@ -23,9 +23,6 @@ const (
 // BrowserSettings 复用 browserdata 权威持久化配置结构定义。
 type BrowserSettings = browserdata.BrowserSettings
 
-// DefaultBrowserSettings 返回初始默认浏览器设置。
-func DefaultBrowserSettings() BrowserSettings { return browserdata.DefaultBrowserSettings() }
-
 // BrowserSettingsStore 提供无互斥锁、线程安全的 browser.json 读写与变更通知。
 type BrowserSettingsStore struct {
 	path            string
@@ -48,13 +45,13 @@ func BrowserSettingsFilePath(dataDir string) string {
 
 // NewBrowserSettingsStore 创建配置存储并尝试从磁盘加载既有配置。
 func NewBrowserSettingsStore(dataDir string) *BrowserSettingsStore {
-	def := DefaultBrowserSettings()
+	def := browserdata.DefaultBrowserSettings()
 	path := BrowserSettingsFilePath(dataDir)
 	var store *jsonstore.Store[BrowserSettings]
 	if path != "" {
 		store = jsonstore.New(jsonstore.Options[BrowserSettings]{
 			Path:          path,
-			Default:       DefaultBrowserSettings,
+			Default:       browserdata.DefaultBrowserSettings,
 			Normalize:     func(cfg *BrowserSettings) { *cfg = cfg.Normalize() },
 			BackupCorrupt: true,
 			Indent:        true,
@@ -119,11 +116,11 @@ func (s *BrowserSettingsStore) Path() string {
 // Get 返回当前设置的深拷贝快照。
 func (s *BrowserSettingsStore) Get() BrowserSettings {
 	if s == nil {
-		return DefaultBrowserSettings()
+		return browserdata.DefaultBrowserSettings()
 	}
 	ptr := s.cur.Load()
 	if ptr == nil {
-		return DefaultBrowserSettings()
+		return browserdata.DefaultBrowserSettings()
 	}
 	return ptr.Clone()
 }
@@ -160,7 +157,7 @@ func (s *BrowserSettingsStore) Update(fn func(*BrowserSettings)) (BrowserSetting
 // UpdateChecked 在校验回调返回 nil 时原子落盘新配置并同步清理孤儿起始页资产；校验失败时中止写盘。
 func (s *BrowserSettingsStore) UpdateChecked(fn func(*BrowserSettings) error) (BrowserSettings, error) {
 	if s == nil {
-		st := DefaultBrowserSettings()
+		st := browserdata.DefaultBrowserSettings()
 		if fn != nil {
 			if err := fn(&st); err != nil {
 				return st.Normalize(), err

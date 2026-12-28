@@ -4,6 +4,7 @@
 package webcards
 
 import (
+	"encoding/json"
 	"errors"
 	"image"
 	"image/color"
@@ -15,9 +16,20 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit/tweakbar"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
+
+func marshalCardDetails(t *testing.T, det CardDetails) json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(det)
+	if err != nil {
+		t.Fatalf("marshal CardDetails failed: %v", err)
+	}
+	return raw
+}
 
 func makePosterBitmap(t *testing.T, w, h int, c color.RGBA) *ui.Bitmap {
 	t.Helper()
@@ -46,9 +58,12 @@ func TestWebCardPosterCenterAndWidthTrackingOnPanelReturn(t *testing.T) {
 	)
 
 	spec := CardSpec{
-		PaneID: "main", SessionID: "sess-p1", CallID: "call-close",
-		MountSeq: 1, Width: colWSig, Done: true,
-		Details: CardDetails{SnapshotID: snapID, Title: snap.Title, Published: true, Height: 520},
+		ToolCardReq: stateplugins.ToolCardReq{
+			PaneID: "main", SessionID: "sess-p1", CallID: "call-close",
+			Done:    true,
+			Details: marshalCardDetails(t, CardDetails{SnapshotID: snapID, Title: snap.Title, Published: true, Height: 520}),
+		},
+		WidthReader: colWSig,
 	}
 	host := Host{
 		GetSnapshot: func(string, string) (Snapshot, bool) { return snap, true },
@@ -168,9 +183,12 @@ func TestWebCardActivationGestureIsolationMoveAndBlurDebounce(t *testing.T) {
 	)
 
 	spec := CardSpec{
-		PaneID: "main", SessionID: "sess-i", CallID: "call-i",
-		MountSeq: 2, Width: widthSig, Done: true,
-		Details: CardDetails{SnapshotID: snapID, Title: snap.Title, Published: true, Height: 340},
+		ToolCardReq: stateplugins.ToolCardReq{
+			PaneID: "main", SessionID: "sess-i", CallID: "call-i",
+			Done:    true,
+			Details: marshalCardDetails(t, CardDetails{SnapshotID: snapID, Title: snap.Title, Published: true, Height: 340}),
+		},
+		WidthReader: widthSig,
 	}
 	host := Host{
 		GetSnapshot: func(string, string) (Snapshot, bool) { return snap, true },
@@ -245,7 +263,7 @@ func TestWebCardActivationGestureIsolationMoveAndBlurDebounce(t *testing.T) {
 	if len(gestures) == 0 || gestures[0] != snapID {
 		t.Fatalf("活视口内真点击应触发 MarkGesture(%q)，实际=%v", snapID, gestures)
 	}
-	if isRealGestureEvent(ui.InputEvent{Kind: ui.InputPointerUp, Canceled: true}) {
+	if tweakbar.IsRealGestureEvent(ui.InputEvent{Kind: ui.InputPointerUp, Canceled: true}) {
 		t.Fatal("已取消的 PointerUp 不得视作有效手势")
 	}
 
@@ -327,6 +345,34 @@ func TestWebCardActivationGestureIsolationMoveAndBlurDebounce(t *testing.T) {
 	tt.Frame()
 	if !strings.Contains(strings.Join(tt.Texts(), " "), "Interactive Card") {
 		t.Fatalf("切英文后标题应保留：%v", tt.Texts())
+	}
+	assertCardCleanReactive(t, tt)
+}
+
+func TestWebCardStaticToolCardReqWidthZeroStaticEffects(t *testing.T) {
+	snapID := "snap-static-w"
+	snap := Snapshot{ID: snapID, SessionID: "sess-static", Title: "Static Width Card", Height: 320, Published: true}
+	spec := CardSpec{
+		ToolCardReq: stateplugins.ToolCardReq{
+			PaneID: "main", SessionID: "sess-static", CallID: "call-static",
+			Width: 520, Done: true,
+			Details: marshalCardDetails(t, CardDetails{SnapshotID: snapID, Title: snap.Title, Published: true, Height: 320}),
+		},
+	}
+	host := Host{
+		GetSnapshot: func(string, string) (Snapshot, bool) { return snap, true },
+	}
+	palSig := ui.NewSignal(newCardTestPalette(false))
+	tt := ui.NewTester(func() {
+		theme.Bind(palSig)
+		BuildCard(spec, host)
+	}, 600, 480)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("Static Width Card") {
+		t.Fatalf("静态宽度卡片应正常渲染标题：%v", tt.Texts())
 	}
 	assertCardCleanReactive(t, tt)
 }

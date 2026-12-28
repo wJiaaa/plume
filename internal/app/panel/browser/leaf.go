@@ -3,13 +3,11 @@ package browser
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -38,18 +36,9 @@ func NewLeaf(a *state.App, h *Host) *Leaf {
 
 // Restore 校验身份引用与恢复版本，解码 v1 RestoreBlob 并建立或刷新标签私有运行态。
 func (l *Leaf) Restore(ref statewf.PanelTabRef, version int, blob json.RawMessage) error {
-	if !ref.Valid() {
-		return fmt.Errorf("browser: invalid panel tab ref (id=%d kind=%q)", ref.ID, ref.Kind)
-	}
-	if ref.Kind != PanelKind {
-		return fmt.Errorf("browser: unsupported panel kind %q", ref.Kind)
-	}
-	if version != 0 && version != statewf.PanelRestoreVersionV1 {
-		return fmt.Errorf("browser: unsupported restore version %d", version)
-	}
 	var payload restoreBlobV1
-	if err := stateprefs.DecodePanelRestoreBlob(blob, &payload); err != nil {
-		return fmt.Errorf("browser: decode restore blob: %w", err)
+	if err := statewf.ValidateRestoreV1(ref, PanelKind, version, blob, &payload); err != nil {
+		return err
 	}
 	st := l.host.ensureTab(ref)
 	st.Owner = ref.Owner.Normalized()
@@ -67,18 +56,10 @@ func (l *Leaf) Snapshot(tabID int) (statewf.PanelLeafSnapshot, bool) {
 		return statewf.PanelLeafSnapshot{}, false
 	}
 	title := strings.TrimSpace(st.Title)
-	raw, err := json.Marshal(restoreBlobV1{
+	return statewf.MarshalLeafSnapshotV1(title, restoreBlobV1{
 		ActiveWebID: strings.TrimSpace(st.ActiveWebID),
 		Title:       title,
 	})
-	if err != nil {
-		return statewf.PanelLeafSnapshot{}, false
-	}
-	return statewf.PanelLeafSnapshot{
-		Title:          title,
-		RestoreVersion: statewf.PanelRestoreVersionV1,
-		RestoreBlob:    raw,
-	}, true
 }
 
 // SetVisible 同步标签显隐态并通知宿主执行媒体静音与挂起/唤醒。
@@ -93,22 +74,11 @@ func (l *Leaf) SetVisible(tabID int, visible bool) {
 		if l.host.OnVisibilityChange != nil {
 			l.host.OnVisibilityChange(tabID, visible)
 		}
-		if l.host.SyncMount != nil {
-			foc := visible
-			if l.host.Focused != nil {
-				foc = visible && l.host.Focused(tabID)
-			}
-			_, _ = l.host.SyncMount(MountInfo{
-				TabID:     st.ID,
-				SessionID: l.resolveSessionID(st),
-				WebTabID:  st.ActiveWebID,
-				WindowID:  st.Owner.WindowID,
-				Popout:    isPopoutWindow(st.Owner.WindowID),
-				Visible:   visible,
-				Focused:   foc,
-				MountSeq:  st.MountSeq,
-			})
+		foc := visible
+		if l.host.Focused != nil {
+			foc = visible && l.host.Focused(tabID)
 		}
+		l.syncMount(st, visible, foc)
 	}
 }
 
@@ -126,32 +96,38 @@ func (l *Leaf) Dispose(tabID int) {
 	if l.host.OnVisibilityChange != nil {
 		l.host.OnVisibilityChange(tabID, false)
 	}
-	if l.host.SyncMount != nil {
-		_, _ = l.host.SyncMount(MountInfo{
-			TabID:     st.ID,
-			SessionID: l.resolveSessionID(st),
-			WebTabID:  st.ActiveWebID,
-			WindowID:  st.Owner.WindowID,
-			Popout:    isPopoutWindow(st.Owner.WindowID),
-			Visible:   false,
-			Focused:   false,
-			MountSeq:  st.MountSeq,
-		})
-	}
+	l.syncMount(st, false, false)
 	delete(l.host.tabs, tabID)
 	if l.app != nil {
 		l.app.PanelSignals().BumpTabMeta()
 	}
 }
 
+func (l *Leaf) syncMount(st *TabState, visible, focused bool) {
+	if l.host.SyncMount == nil {
+		return
+	}
+	_, _ = l.host.SyncMount(MountInfo{
+		TabID:     st.ID,
+		SessionID: l.resolveSessionID(st),
+		WebTabID:  st.ActiveWebID,
+		WindowID:  st.Owner.WindowID,
+		Popout:    statewf.IsPopoutWindow(st.Owner.WindowID),
+		Visible:   visible,
+		Focused:   focused,
+		MountSeq:  st.MountSeq,
+	})
+}
+
 func (l *Leaf) resolveSessionID(st *TabState) string {
-	if st != nil && strings.TrimSpace(st.Owner.SessionID) != "" {
-		return strings.TrimSpace(st.Owner.SessionID)
-	}
+	fallback := ""
 	if l.app != nil {
-		return strings.TrimSpace(l.app.PanelSessionID())
+		fallback = l.app.PanelSessionID()
 	}
-	return ""
+	if st != nil {
+		return st.Owner.ResolveSessionID(fallback)
+	}
+	return strings.TrimSpace(fallback)
 }
 
 // OpenNewBlankTab 聚焦指定浏览器面板标签的地址栏进入新建空白页草稿态。
