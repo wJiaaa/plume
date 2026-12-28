@@ -324,7 +324,7 @@ func (e *Engine) tryPrepareDelta(
 		SavedBytes:   check.SavedBytes,
 		SavedPercent: check.SavedPercent,
 	})
-	dlRes, err := DownloadWithResume(ctx, patch.PatchURL, patchPath, DownloadOptions{
+	dlRes, err := downloadFromSources(ctx, patch.PatchURL, patchPath, DownloadOptions{
 		HTTPClient:     e.client,
 		ExpectedSize:   patch.PatchSize,
 		ExpectedSHA256: patch.PatchSHA256,
@@ -448,7 +448,7 @@ func (e *Engine) prepareFull(
 		Total:          full.Size,
 		FallbackReason: fallbackReason,
 	})
-	dlRes, err := DownloadWithResume(ctx, full.URL, fullPath, DownloadOptions{
+	dlRes, err := downloadFromSources(ctx, full.URL, fullPath, DownloadOptions{
 		HTTPClient:     e.client,
 		ExpectedSize:   full.Size,
 		ExpectedSHA256: full.SHA256,
@@ -501,6 +501,21 @@ func (e *Engine) prepareFull(
 }
 
 func (e *Engine) fetchVerifiedManifest(ctx context.Context) (*UpdateManifest, error) {
+	var lastErr error
+	for _, source := range downloadSources(e.cfg.ManifestURL) {
+		manifest, err := e.fetchManifestFrom(ctx, source)
+		if err == nil {
+			return manifest, nil
+		}
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		lastErr = err
+	}
+	return nil, lastErr
+}
+
+func (e *Engine) fetchManifestFrom(ctx context.Context, manifestURL string) (*UpdateManifest, error) {
 	activeClient := e.client
 	var lastErr error
 	for attempt := 0; attempt < 2; attempt++ {
@@ -509,7 +524,7 @@ func (e *Engine) fetchVerifiedManifest(ctx context.Context) (*UpdateManifest, er
 				return nil, err
 			}
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, e.cfg.ManifestURL, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, manifestURL, nil)
 		if err != nil {
 			return nil, fmt.Errorf("ota: create manifest request: %w", err)
 		}

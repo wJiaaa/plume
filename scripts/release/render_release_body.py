@@ -91,6 +91,8 @@ def build_zh_download_section(files: dict[str, Path], base_url: str) -> str:
     lines = [
         "## 📥 如何下载（按电脑系统选择）",
         "",
+        "> 打不开下面的 GitHub 链接时，请从[官网下载页](https://plume.07230805.xyz/download/)下载，中国大陆会自动使用国内线路。",
+        "",
         "| 系统 | 适用机型 / 发行版 | 下载链接 | 大小 | 如何确认自己的版本 |",
         "| :--- | :--- | :--- | ---: | :--- |",
         *rows,

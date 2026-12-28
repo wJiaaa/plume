@@ -29,6 +29,7 @@
 - **零信任验签与公钥隔离**：清单文件与合成后的最终可执行包体均须通过内置 Ed25519 公钥验签，拒绝任何未签名、降级（除非用户显式切渠道确认）或哈希不匹配产物；仓库与 `mygo.json` 只允许保存 Ed25519 公钥，私钥严格仅存于受保护 CI Secrets 或离线签名机。
 - **原子替换与无缝降级**：
   - 下载支持 HTTP `Range` + `ETag`/`If-Range` 断点续传与 `atomicfile` 原子落盘；暂停/取消使用递增 `OpGen` 世代号隔离旧协程竞态且保留断点不误报错误。
+  - 下载来源统一由 `ota/mirror.go` 的 `downloadSources` 决定：官方发布文件先走镜像站（按地区跳转到对象存储桶或 GitHub），失败再直连 GitHub；清单里仍签 GitHub 原地址，换来源不放宽任何验签与摘要校验。
   - 本地基线指纹不匹配或 `.patch` 下载/合成校验失败时，必须自动零感回退至全量包流式续传。
   - 安装替换期须备份同卷 `.prev` / `.old` 原子切换，严禁原位半写覆盖；任一步骤失败保持原运行目录完整可启动。
 - **发版定型顺序红线**：`.github/workflows/release.yml` 采用轻量 `plan`（`ubuntu-latest`）与 `verify` / 6 端打包并行、`publish` 汇总门禁结构；macOS 双架构均在 `macos-latest`（Apple Silicon）构建且仅分发 `.dmg`（不再产出冗余 `darwin-*.zip`）。必须严格按「编译主程序 + `plume-plugin` → 组装完整 Bundle → 执行 `slim_macos_app.sh` 瘦身 → 最终代码签名 → 冻结最终分发包」定型后，**最后一步**才生成 OTA 清单与多版本滚动差分补丁（DMG 打包与 OTA 生成可基于只读定型包并行执行），严禁在生成清单后二次修改包体破坏哈希与签名。
