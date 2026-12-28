@@ -37,8 +37,14 @@ RETIRED_PATHS: tuple[str, ...] = (
     "internal/plugin/builtin/vcs/worktree",
     "internal/app/pluginviews/vcs/worktree",
     "internal/plugin/runtime/capext/worktree",
-    "internal/plugin/builtin/collab/sidechat/ui_settings.go",
-    "internal/plugin/builtin/collab/subagents/ui_settings.go",
+    # 协作 4 模块（sessions/spawnsession/sidechat/subagents）收归原生模块后的防回潮路径。
+    "internal/plugin/builtin/collab/sessions",
+    "internal/plugin/builtin/collab/spawnsession",
+    "internal/plugin/builtin/collab/sidechat",
+    "internal/plugin/builtin/collab/subagents",
+    "internal/app/pluginviews/collab/spawnsession",
+    "internal/app/pluginviews/collab/sidechat",
+    "internal/app/pluginviews/collab/subagents",
     # web/browser 与 web/preview 收归原生模块后的防回潮路径。
     "internal/plugin/builtin/web/browser",
     "internal/plugin/builtin/web/preview",
@@ -132,40 +138,36 @@ RETIRED_GLOBAL_SYMBOLS: tuple[str, ...] = (
     "HTMLSurfaceSpec",
     "StewardTurnNotice",
     "RefreshAfterMs",
+    # 协作 4 模块收归原生模块后严禁回潮的退役全局符号。
+    "SpawnModelPicker",
+    "SideChatModelPicker",
+    "SubagentsModelPicker",
+    "ResolveSpawnThinking",
+    "ResolveSideChatThinking",
+    "NewSpawnSessionViewDeps",
+    "NewSideChatViewDeps",
+    "NewSubagentsViewDeps",
+    "CollabSideChatChildPair",
+    "CollabSubagentChildBuilder",
+    "CanonicalPanelKindSideChat",
+    "CanonicalPanelKindSubagents",
 )
 
-# 5 个内置原生视图叶子包（相对 internal/app/pluginviews；web/{browser,preview}、ops/usage 与 vcs/worktree 已收归本体，sessions V05 已退役，scheduled、ssh、review、pullrequests 已迁出）。
+# 2 个内置原生视图叶子包（相对 internal/app/pluginviews；仅余 collab/bots 与 ops/image）。
 EXPECTED_VIEW_LEAVES: tuple[str, ...] = (
     "collab/bots",
-    "collab/sidechat",
-    "collab/spawnsession",
-    "collab/subagents",
     "ops/image",
 )
 
-# 7 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID（web/{browser,preview}、ops/usage、vcs/worktree 与 ops/sessioncards 已收归本体）。
+# 3 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID。
 BUILTIN_MANIFEST_PLUGINS: dict[str, str] = {
     "collab/bots": "plume.bots",
-    "collab/sessions": "plume.sessions",
-    "collab/sidechat": "plume.side-chat",
-    "collab/spawnsession": "plume.spawn-session",
-    "collab/subagents": "plume.subagents",
     "ops/festival": "plume.festival",
     "ops/image": "plume.image",
 }
 
-# 全部 13 项内置原生视图静态绑定键（V06–V14/V13b、V18、V26–V27；V21–V24 web 视图已随浏览器/交互预览收归本体）。
+# 全部 3 项内置原生视图静态绑定键（V18、V26–V27）。
 EXPECTED_NATIVE_BINDINGS: tuple[tuple[str, str, str], ...] = (
-    ("plume.spawn-session", "request_card", "offer-request"),
-    ("plume.spawn-session", "tool_card", "spawn-tool-card"),
-    ("plume.spawn-session", "composer_above", "spawn-composer-above"),
-    ("plume.side-chat", "panel", "side-chat"),
-    ("plume.side-chat", "tool_card", "dispatch-task-card"),
-    ("plume.side-chat", "native_settings", "settings"),
-    ("plume.subagents", "panel", "subagents"),
-    ("plume.subagents", "tool_card", "subagent-task-card"),
-    ("plume.subagents", "agent_delivery", "subagent-delivery"),
-    ("plume.subagents", "native_settings", "settings"),
     ("plume.image", "tool_card", "image-card"),
     ("plume.bots", "page", "bots"),
     ("plume.bots", "page_sidebar", "bots-sidebar"),
@@ -1267,11 +1269,10 @@ def _build_valid_synthetic_repo(root: Path) -> None:
             ),
         )
 
-    # 2. 9 份内置契约插件清单（含全部原生绑定对应槽位 + sessions + festival）。
+    # 2. 3 份内置契约插件清单（含全部原生绑定对应槽位 + festival）。
     slots_by_pid: dict[str, list[tuple[str, str, str]]] = {pid: [] for pid in BUILTIN_MANIFEST_PLUGINS.values()}
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         slots_by_pid[pid].append((kind, sid, ""))
-    slots_by_pid["plume.sessions"].append(("native_settings", "settings", ""))
     slots_by_pid["plume.festival"].append(("home_backdrop", "festival", ""))
 
     rev_enum = {v: k for k, v in UISLOT_ENUM_MAP.items()}
@@ -1457,13 +1458,13 @@ def run_self_test() -> int:
 
     run_case("duplicate_binding_key", _dup_binding, expect_ok=False, want_substr="重复静态原生绑定键")
 
-    # 反例 8：遗漏消费者 / 绑定缺失（删除 subagent-delivery 绑定）。
+    # 反例 8：遗漏消费者 / 绑定缺失（删除 bots-sidebar 绑定）。
     def _missing_binding(r: Path) -> None:
         p = r / "internal/app/shell/wire_builtin_views.go"
-        lines = [ln for ln in p.read_text(encoding="utf-8").splitlines() if "subagent-delivery" not in ln]
+        lines = [ln for ln in p.read_text(encoding="utf-8").splitlines() if "bots-sidebar" not in ln]
         p.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-    run_case("missing_binding_consumer", _missing_binding, expect_ok=False, want_substr="subagent-delivery")
+    run_case("missing_binding_consumer", _missing_binding, expect_ok=False, want_substr="bots-sidebar")
 
     # 反例 9：同一内置清单内重复槽位。
     def _dup_manifest_slot(r: Path) -> None:
@@ -1820,6 +1821,34 @@ def run_self_test() -> int:
         expect_ok=False,
         want_substr="capext/worktree",
     )
+
+    # 反例 30：已收归本体的协作 4 模块旧目录与退役全局符号回流残留。
+    for case_name, rel_file, want in (
+        ("retired_builtin_collab_sessions", "internal/plugin/builtin/collab/sessions/manifest.go", "builtin/collab/sessions"),
+        ("retired_builtin_collab_spawnsession", "internal/plugin/builtin/collab/spawnsession/manifest.go", "builtin/collab/spawnsession"),
+        ("retired_builtin_collab_sidechat", "internal/plugin/builtin/collab/sidechat/manifest.go", "builtin/collab/sidechat"),
+        ("retired_builtin_collab_subagents", "internal/plugin/builtin/collab/subagents/manifest.go", "builtin/collab/subagents"),
+        ("retired_views_collab_spawnsession", "internal/app/pluginviews/collab/spawnsession/view.go", "pluginviews/collab/spawnsession"),
+        ("retired_views_collab_sidechat", "internal/app/pluginviews/collab/sidechat/view.go", "pluginviews/collab/sidechat"),
+        ("retired_views_collab_subagents", "internal/app/pluginviews/collab/subagents/view.go", "pluginviews/collab/subagents"),
+    ):
+        run_case(
+            case_name,
+            lambda r, rf=rel_file: _write_text(r / rf, "package retired\n"),
+            expect_ok=False,
+            want_substr=want,
+        )
+    for case_name, sym, code_snippet in (
+        ("retired_symbol_spawn_model_picker", "SpawnModelPicker", "package shell\nfunc SpawnModelPicker() {}\n"),
+        ("retired_symbol_canonical_sidechat", "CanonicalPanelKindSideChat", "package shell\nconst x = CanonicalPanelKindSideChat\n"),
+        ("retired_symbol_collab_sidechat_pair", "CollabSideChatChildPair", "package shell\nfunc CollabSideChatChildPair() {}\n"),
+    ):
+        run_case(
+            case_name,
+            lambda r, s=code_snippet: _write_text(r / "internal/app/shell/retired_collab_sym.go", s),
+            expect_ok=False,
+            want_substr=sym,
+        )
 
     if failures:
         for f in failures:

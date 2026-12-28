@@ -1,5 +1,5 @@
 // host.go 定义协作外部插件协议门面 Host，匿名内嵌 L3 唯一原生协作服务 *turnctl/collab.Service，
-// 零 1:1 透传外壳，仅补充插件目录角色同步、运行中插件 UI RPC 辅助与侧聊设置同步。
+// 零 1:1 透传外壳，仅补充插件目录角色同步、原生协作面板调度与外部插件 UI RPC 辅助。
 package collab
 
 import (
@@ -22,11 +22,15 @@ import (
 	turncollab "plume/internal/app/shell/turnctl/collab"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/delivery/rolepolicy"
 	wt "plume/internal/core/workspace/gitutil/worktree"
-	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
-	collabspawnsession "plume/internal/plugin/builtin/collab/spawnsession"
 	pluginruntime "plume/internal/plugin/runtime"
+)
+
+const (
+	sideChatModuleID  = "plume.side-chat"
+	subagentsModuleID = "plume.subagents"
 )
 
 // StartTurnFunc 复用 L3 唯一原生发轮签名类型。
@@ -37,39 +41,42 @@ type HubControllerBinder = turncollab.HubControllerBinder
 
 // Deps 汇集构造协作插件门面及其底层 L3 原生协作服务所需的依赖。
 type Deps struct {
-	App                *state.App
-	Runtime            *state.Runtime
-	DataDir            string
-	Sessions           *sessionctl.Controller
-	Turns              *turnctl.Controller
-	Transcript         *chattranscript.Host
-	ChooseModelForPane func(pane *state.ChatPane, modelIndex int)
-	SubagentTabs       *turnhost.SubagentTabBinder
-	WorktreeCoord      *wt.Coordinator
-	PluginRuntime      func() *pluginruntime.Runtime
-	StartTurn          StartTurnFunc
-	Panels             PanelBridge
-	OpenSplitSession   func(sessionID string) bool
-	OpenRailPage       func(pageID string)
-	ReloadSessions     func()
-	AttachmentStrip    func(key string, paths func() []string, onRemove func(path string))
-	ListRow            ListRowFunc
+	App                  *state.App
+	Runtime              *state.Runtime
+	DataDir              string
+	Sessions             *sessionctl.Controller
+	Turns                *turnctl.Controller
+	Transcript           *chattranscript.Host
+	ChooseModelForPane   func(pane *state.ChatPane, modelIndex int)
+	SubagentTabs         *turnhost.SubagentTabBinder
+	WorktreeCoord        *wt.Coordinator
+	PluginRuntime        func() *pluginruntime.Runtime
+	StartTurn            StartTurnFunc
+	Panels               PanelBridge
+	OpenSplitSession     func(sessionID string) bool
+	OpenRailPage         func(pageID string)
+	ReloadSessions       func()
+	AttachmentStrip      func(key string, paths func() []string, onRemove func(path string))
+	ListRow              ListRowFunc
+	IsModuleEnabled      func(moduleID string) bool
+	OnOfferDismiss       func(owner, sessionID, offerID string)
+	OnSessionTruncated   turncollab.TruncateCallback
+	OnSelectSubagentTask func(ref statewf.PanelTabRef, parentID, taskID string)
+	OnStopSubagentTask   func(parentID, taskID string)
+	OnBindSideChatTab    func(tabID int, childSessionID string)
 }
 
-// Host 匿名内嵌 *turncollab.Service 作为唯一协作内核，并承载过渡期插件面板/视图装配与插件 UI RPC。
+// Host 匿名内嵌 *turncollab.Service 作为唯一协作内核，并承载原生协作面板路由与外部插件协议适配。
 type Host struct {
 	*turncollab.Service
-	deps                 Deps
-	app                  *state.App
-	rt                   *state.Runtime
-	sessions             *sessionctl.Controller
-	turns                *turnctl.Controller
-	transcript           *chattranscript.Host
-	subagentTabs         *turnhost.SubagentTabBinder
-	detachPluginRuntime  atomic.Pointer[func()]
-	sideChatModelGen     atomic.Uint64
-	sideChatModelLatest  atomic.Pointer[string]
-	sideChatModelSyncing atomic.Bool
+	deps                Deps
+	app                 *state.App
+	rt                  *state.Runtime
+	sessions            *sessionctl.Controller
+	turns               *turnctl.Controller
+	transcript          *chattranscript.Host
+	subagentTabs        *turnhost.SubagentTabBinder
+	detachPluginRuntime atomic.Pointer[func()]
 	// avatars 缓存解码后的内置动物头像位图，只在 UI 主线程读写。
 	avatars map[string]*ui.Bitmap
 }
@@ -100,17 +107,12 @@ func New(deps Deps) *Host {
 		StartTurn:      deps.StartTurn,
 		ReloadSessions: deps.ReloadSessions,
 		OnOfferDismiss: func(owner, sessionID, offerID string) {
-			pid := cmp.Or(strings.TrimSpace(owner), collabspawnsession.PluginID)
-			h.InvokeUIRPCAsync(
-				pid,
-				collabspawnsession.OfferRequestSlotID,
-				sessionID,
-				"offer.dismiss",
-				map[string]any{"offerId": offerID},
-			)
+			if h.deps.OnOfferDismiss != nil {
+				h.deps.OnOfferDismiss(owner, sessionID, offerID)
+			}
 		},
 		IsSideChatOwner: func(owner string) bool {
-			return strings.EqualFold(strings.TrimSpace(owner), collabsidechat.PluginID)
+			return strings.EqualFold(strings.TrimSpace(owner), sideChatModuleID)
 		},
 	})
 	return h
@@ -213,39 +215,6 @@ func (h *Host) InvokeUIRPCAsync(pluginID, surfaceID, sessionID, method string, a
 	})
 }
 
-// scheduleSideChatDefaultModelSync 以单协程串行合并方式通知运行中的侧边聊天插件，避免并发 RPC 乱序回写旧值。
-func (h *Host) scheduleSideChatDefaultModelSync(modelID string) {
-	val := modelID
-	h.sideChatModelLatest.Store(&val)
-	h.sideChatModelGen.Add(1)
-	if !h.sideChatModelSyncing.CompareAndSwap(false, true) {
-		return
-	}
-	h.spawnOp(5*time.Second, func(ctx context.Context, _ *state.Runtime) {
-		for {
-			gen := h.sideChatModelGen.Load()
-			latest := h.sideChatModelLatest.Load()
-			if latest != nil {
-				h.InvokeRunningPluginUIRPC(
-					ctx,
-					collabsidechat.PluginID,
-					collabsidechat.SettingsSlotID,
-					"",
-					"sidechat.set_default_model",
-					map[string]any{"defaultModelId": *latest},
-				)
-			}
-			if h.sideChatModelGen.Load() != gen {
-				continue
-			}
-			h.sideChatModelSyncing.Store(false)
-			if h.sideChatModelGen.Load() == gen || !h.sideChatModelSyncing.CompareAndSwap(false, true) {
-				return
-			}
-		}
-	})
-}
-
 // Close 幂等撤销插件侧附加订阅并关闭底层唯一的 L3 原生协作服务。
 func (h *Host) Close() {
 	if h == nil {
@@ -269,6 +238,9 @@ func (h *Host) pluginRuntime() *pluginruntime.Runtime {
 func (h *Host) isPluginEnabled(pluginID string) bool {
 	if h == nil || strings.TrimSpace(pluginID) == "" {
 		return false
+	}
+	if h.deps.IsModuleEnabled != nil {
+		return h.deps.IsModuleEnabled(pluginID)
 	}
 	if rt := h.pluginRuntime(); rt != nil {
 		return rt.IsPluginEnabled(pluginID)

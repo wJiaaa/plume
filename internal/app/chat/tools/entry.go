@@ -242,7 +242,8 @@ func decodeToolJSONMap(raw json.RawMessage) map[string]any {
 }
 
 func toolLangFromMessages(m locales.Messages) string {
-	if strings.Contains(m.MenuAboutApp(), "关于") {
+	loc := strings.ToLower(strings.TrimSpace(m.Locale()))
+	if loc == "" || strings.HasPrefix(loc, "zh") {
 		return "zh-Hans"
 	}
 	return "en"

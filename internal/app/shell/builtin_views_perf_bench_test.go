@@ -34,19 +34,20 @@ import (
 
 	chattranscript "plume/internal/app/chat/transcript"
 	panelbrowser "plume/internal/app/panel/browser"
+	panelsidechat "plume/internal/app/panel/sidechat"
 	panelwebpreview "plume/internal/app/panel/webpreview"
-	viewssidechat "plume/internal/app/pluginviews/collab/sidechat"
 	viewsimage "plume/internal/app/pluginviews/ops/image"
+	sidechatset "plume/internal/app/settings/dialog/sidechat"
 	"plume/internal/app/shell/pluginui"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
+	"plume/internal/app/state/extensions/collabdata"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/infra/locales"
 	collabbots "plume/internal/plugin/builtin/collab/bots"
-	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
 	opsimage "plume/internal/plugin/builtin/ops/image"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/atoms/layout"
@@ -789,7 +790,7 @@ func setupPerfFullShellEnv(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	h.tester.SetLocale("zh-Hans")
 	h.tester.Resize(1440, 900)
 	h.applyUntil("内置契约插件目录初始化就绪", func() bool {
-		return len(pluginRT.CatalogSnapshot()) >= 7
+		return len(pluginRT.CatalogSnapshot()) >= 3
 	})
 	h.settle()
 	return h, pluginRT
@@ -1423,15 +1424,12 @@ func benchSubsessionStreamingUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 	})
 
 	rpc := &perfRPCCounter{}
-	var subFn func(string, json.RawMessage)
-	initState := pluginapi.ChildSessionViewState{
+	var notifyFn func()
+	snap := collabdata.SideChatPanelSnapshot{
 		ParentSessionID: parentID,
-		ActiveTabID:     "tab-1",
-		Tabs: []pluginapi.ChildSessionTabItem{{
-			ID: "tab-1", SessionID: childID, Title: "侧聊子会话", State: pluginapi.CollabTaskStateRunning,
-		}},
+		ChildSessionID:  childID,
+		Title:           "侧聊子会话",
 	}
-	initRaw, _ := json.Marshal(initState)
 
 	childPane := chattranscript.NewChildPane(&h.app.chat.transcript)
 	t.Cleanup(childPane.ReleaseAll)
@@ -1440,27 +1438,15 @@ func benchSubsessionStreamingUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 	pal.Reduced = true
 	palSig := ui.NewSignal(pal)
 
-	v := pluginsurface.View{
-		PluginID:       "plume.side-chat",
-		SlotID:         "side-chat-panel",
-		SurfaceID:      "ext:plume.side-chat:side-chat-panel",
-		SessionID:      parentID,
-		OwnerSessionID: parentID,
-		TabID:          1,
-		InitialContext: initRaw,
-		Call: func(method string, args json.RawMessage, done func(json.RawMessage, error)) {
-			rpc.recordCall(len(args), len(initRaw), true)
-			if done != nil {
-				done(initRaw, nil)
-			}
+	sideHost := &panelsidechat.Host{
+		WatchLocal: func(_ *ui.Context, fn func()) func() {
+			notifyFn = fn
+			return func() { notifyFn = nil }
 		},
-		Subscribe: func(receive func(string, json.RawMessage)) func() {
-			subFn = receive
-			return func() { subFn = nil }
+		Snapshot: func(int, string, string, string) collabdata.SideChatPanelSnapshot {
+			return snap
 		},
-	}
-	deps := viewssidechat.Deps{
-		BuildChild: func(sid string, aboveComposer func()) {
+		BuildChild: func(_ statewf.PanelTabRef, sid string, aboveComposer func()) {
 			childPane.Build(&h.app.App, chattranscript.ChildPaneOptions{
 				PaneID:            "perf-sidechat-pane",
 				SessionID:         sid,
@@ -1468,11 +1454,18 @@ func benchSubsessionStreamingUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 			})
 		},
 	}
+	sideRef := statewf.PanelTabRef{
+		ID:    1,
+		Kind:  panelsidechat.PanelKind,
+		Key:   panelsidechat.PanelKind + ":" + childID,
+		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: parentID},
+	}
+	panelsidechat.BindChildSession(sideHost, sideRef.ID, childID, "侧聊子会话")
 
 	tt := ui.NewTester(func() {
 		layout.BindWindowScrollClaim(ui.Current())
 		theme.Bind(palSig)
-		viewssidechat.BuildPanel(v, deps)
+		panelsidechat.BuildSideChatPane(&h.app.App, sideHost, sideRef)
 	}, 640, 760)
 	t.Cleanup(func() {
 		assertTesterDiagnosticsClean(t, tt)
@@ -1491,7 +1484,7 @@ func benchSubsessionStreamingUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 		category:        "regular_5_10s",
 		heavy:           false,
 		sanityMinFrames: 22,
-		baselineNote:    "V09 SideChat 子对话流式 token 追加 + child_session.updated 状态刷新",
+		baselineNote:    "原生 SideChat 子对话流式 token 追加 + WatchLocal 状态刷新",
 		rpc:             rpc,
 		frameCount:      func() int { return tt.Stats().Frames },
 		warmup: func(n int) {
@@ -1515,12 +1508,10 @@ func benchSubsessionStreamingUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 			sb.WriteString(fmt.Sprintf("- 检查点 %04d：状态流式输出正常\n", frameIdx))
 			streamMsg.Text = sb.String()
 			streamMsg.Stream.Sync(streamMsg.Text, "", false, true)
-			if frameIdx%20 == 0 && subFn != nil {
-				initState.Tabs[0].Subtitle = fmt.Sprintf("streaming-%d", frameIdx)
-				if raw, err := json.Marshal(initState); err == nil {
-					subFn("child_session.updated", raw)
-					subEvents++
-				}
+			if frameIdx%20 == 0 && notifyFn != nil {
+				snap.Title = fmt.Sprintf("侧聊子会话 · streaming-%d", frameIdx)
+				notifyFn()
+				subEvents++
 			}
 			tt.Frame()
 			chunks++
@@ -2244,7 +2235,12 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 					return
 				}
 				ui.Column().Key(fmt.Sprintf("t11-stage-%d", r)).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-					viewssidechat.BuildSettings(makeTrackedView(collabsidechat.PluginID, collabsidechat.SettingsSlotID, fmt.Sprintf("t11-sc-%d", r), r), viewssidechat.Deps{})
+					sidechatset.BuildPage(sidechatset.Host{
+						KeyPrefix:       fmt.Sprintf("t11-sc-%d", r),
+						DefaultModel:    func() string { return "" },
+						ConfirmCloseTab: func() bool { return true },
+						ModuleEnabled:   func() bool { return true },
+					})
 					viewsimage.BuildCard(makeTrackedView(opsimage.PluginID, "image-card", fmt.Sprintf("t11-img-%d", r), r), viewsimage.Deps{})
 					panelwebpreview.BuildWebPreviewPane(&h.app.App, &panelwebpreview.Host{
 						BuildViewport:    func(string) {},

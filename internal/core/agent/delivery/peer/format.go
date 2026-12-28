@@ -60,11 +60,11 @@ type RecordSnapshot struct {
 
 // MessageItem 表示分页读取返回的单条可读消息条目。
 type MessageItem struct {
-	Seq           int
-	Role          string
-	Text          string
-	CreatedAtUnix int64
-	Truncated     bool
+	Seq           int    `json:"seq"`
+	Role          string `json:"role"`
+	Text          string `json:"text,omitempty"`
+	CreatedAtUnix int64  `json:"createdAtUnix,omitempty"`
+	Truncated     bool   `json:"truncated,omitempty"`
 }
 
 // ReadOptions 控制同伴消息只读分页的起点、偏移、条数、字符预算、关键词过滤与前置脱敏器。
@@ -79,21 +79,21 @@ type ReadOptions struct {
 
 // ReadPage 描述分页读取的结果元数据、消息切片与统一可读文本渲染结果。
 type ReadPage struct {
-	SessionID     string
-	Address       string
-	Label         string
-	Title         string
-	Start         string
-	Offset        int
-	Returned      int
-	TotalMatched  int
-	TotalMessages int
-	HasMore       bool
-	NextOffset    int
-	CharsUsed     int
-	MaxChars      int
-	Messages      []MessageItem
-	Formatted     string
+	SessionID     string        `json:"sessionId,omitempty"`
+	Address       string        `json:"address,omitempty"`
+	Label         string        `json:"label,omitempty"`
+	Title         string        `json:"title,omitempty"`
+	Start         string        `json:"start,omitempty"`
+	Offset        int           `json:"offset"`
+	Returned      int           `json:"returned"`
+	TotalMatched  int           `json:"totalMatched"`
+	TotalMessages int           `json:"totalMessages"`
+	HasMore       bool          `json:"hasMore"`
+	NextOffset    int           `json:"nextOffset"`
+	CharsUsed     int           `json:"charsUsed"`
+	MaxChars      int           `json:"maxChars"`
+	Messages      []MessageItem `json:"messages,omitempty"`
+	Formatted     string        `json:"formatted,omitempty"`
 }
 
 // SanitizeTitle 清洗同伴会话标题；跨工作区时额外执行家目录与凭据脱敏。

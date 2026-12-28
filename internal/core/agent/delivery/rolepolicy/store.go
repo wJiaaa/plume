@@ -56,13 +56,15 @@ type decodedStoreFile struct {
 // 未重新 Apply 的受限/归属/未知归属会话一律 fail-closed，普通顶层用户会话正常放行，且后续新写入可正常恢复落盘；
 // 当路径不可读或是目录等 I/O 错误时停用写盘（diskDisabled=true），退化为纯内存且绝不覆写原路径。
 type Store struct {
-	path          string
-	mu            sync.RWMutex
-	corrupt       bool
-	diskDisabled  bool
-	policies      map[string]RoleSpec
-	declaredRoles map[string]map[string]RoleSpec
-	denyBuiltins  map[string][]string
+	path                string
+	mu                  sync.RWMutex
+	corrupt             bool
+	diskDisabled        bool
+	policies            map[string]RoleSpec
+	nativeDeclaredRoles map[string]map[string]RoleSpec
+	declaredRoles       map[string]map[string]RoleSpec
+	nativeDenyBuiltins  map[string][]string
+	denyBuiltins        map[string][]string
 }
 
 // NewMemoryStore 构造纯内存线程安全角色策略存储（不绑定磁盘路径）。
@@ -224,30 +226,59 @@ func backupCorruptRegularFile(path string) error {
 	return atomicfile.RenameWithRetry(path, dst)
 }
 
-// SetDeclaredRoles 原子替换按归属模块/插件与角色 ID 索引的声明式角色目录。
+func normalizeOwnerRoleMap(owner string, list []RoleSpec) (string, map[string]RoleSpec) {
+	oKey := strings.ToLower(strings.TrimSpace(owner))
+	if oKey == "" || len(list) == 0 {
+		return oKey, nil
+	}
+	byRole := make(map[string]RoleSpec, len(list))
+	for _, spec := range list {
+		norm := spec.Normalized()
+		rKey := strings.ToLower(norm.ID)
+		if rKey == "" {
+			continue
+		}
+		if norm.Owner == "" {
+			norm.Owner = strings.TrimSpace(owner)
+		}
+		byRole[rKey] = norm
+	}
+	if len(byRole) == 0 {
+		return oKey, nil
+	}
+	return oKey, byRole
+}
+
+// SetNativeDeclaredRoles 原子更新单个原生协作模块的声明式角色目录；与外部插件目录隔离，
+// 避免外部插件目录刷新（SetDeclaredRoles）误清空原生模块的单向收紧角色契约。
+func (s *Store) SetNativeDeclaredRoles(owner string, specs []RoleSpec) {
+	if s == nil {
+		return
+	}
+	oKey, byRole := normalizeOwnerRoleMap(owner, specs)
+	if oKey == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.nativeDeclaredRoles == nil {
+		s.nativeDeclaredRoles = make(map[string]map[string]RoleSpec)
+	}
+	if len(byRole) == 0 {
+		delete(s.nativeDeclaredRoles, oKey)
+		return
+	}
+	s.nativeDeclaredRoles[oKey] = byRole
+}
+
+// SetDeclaredRoles 原子替换外部插件目录按归属插件与角色 ID 索引的声明式角色目录（不影响原生模块目录）。
 func (s *Store) SetDeclaredRoles(rolesByOwner map[string][]RoleSpec) {
 	if s == nil {
 		return
 	}
 	next := make(map[string]map[string]RoleSpec, len(rolesByOwner))
 	for owner, list := range rolesByOwner {
-		oKey := strings.ToLower(strings.TrimSpace(owner))
-		if oKey == "" || len(list) == 0 {
-			continue
-		}
-		byRole := make(map[string]RoleSpec, len(list))
-		for _, spec := range list {
-			norm := spec.Normalized()
-			rKey := strings.ToLower(norm.ID)
-			if rKey == "" {
-				continue
-			}
-			if norm.Owner == "" {
-				norm.Owner = strings.TrimSpace(owner)
-			}
-			byRole[rKey] = norm
-		}
-		if len(byRole) > 0 {
+		if oKey, byRole := normalizeOwnerRoleMap(owner, list); oKey != "" && len(byRole) > 0 {
 			next[oKey] = byRole
 		}
 	}
@@ -256,27 +287,39 @@ func (s *Store) SetDeclaredRoles(rolesByOwner map[string][]RoleSpec) {
 	s.mu.Unlock()
 }
 
-// LookupDeclaredRole 查询指定归属模块/插件声明的角色契约副本。
+// LookupDeclaredRole 查询指定归属模块/插件声明的角色契约副本（原生模块目录优先于外部插件目录）。
 func (s *Store) LookupDeclaredRole(owner, roleID string) (RoleSpec, bool) {
 	if s == nil {
 		return RoleSpec{}, false
 	}
-	oKey := strings.ToLower(strings.TrimSpace(owner))
-	rKey := strings.ToLower(strings.TrimSpace(roleID))
-	if oKey == "" || rKey == "" {
-		return RoleSpec{}, false
-	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	byRole := s.declaredRoles[oKey]
-	spec, ok := byRole[rKey]
-	if !ok {
-		return RoleSpec{}, false
-	}
-	return spec.Clone(), true
+	return s.lookupDeclaredLocked(owner, roleID)
 }
 
-// SetOwnerDenyBuiltins 原子替换按归属模块/插件索引的专属会话禁用内置工具表。
+// SetNativeOwnerDenyBuiltins 原子更新单个原生协作模块的禁用内置工具表（与外部插件目录隔离）。
+func (s *Store) SetNativeOwnerDenyBuiltins(owner string, list []string) {
+	if s == nil {
+		return
+	}
+	oKey := strings.ToLower(strings.TrimSpace(owner))
+	if oKey == "" {
+		return
+	}
+	norm := dedupeStrings(list)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.nativeDenyBuiltins == nil {
+		s.nativeDenyBuiltins = make(map[string][]string)
+	}
+	if len(norm) == 0 {
+		delete(s.nativeDenyBuiltins, oKey)
+		return
+	}
+	s.nativeDenyBuiltins[oKey] = norm
+}
+
+// SetOwnerDenyBuiltins 原子替换外部插件按归属插件索引的专属会话禁用内置工具表（不影响原生模块表）。
 func (s *Store) SetOwnerDenyBuiltins(denyByOwner map[string][]string) {
 	if s == nil {
 		return
@@ -297,7 +340,7 @@ func (s *Store) SetOwnerDenyBuiltins(denyByOwner map[string][]string) {
 	s.mu.Unlock()
 }
 
-// OwnerDenyBuiltins 返回指定归属模块/插件声明禁用的内置工具列表副本。
+// OwnerDenyBuiltins 返回指定归属模块/插件声明禁用的内置工具列表副本（原生与外部目录单调并集）。
 func (s *Store) OwnerDenyBuiltins(owner string) []string {
 	if s == nil {
 		return nil
@@ -308,7 +351,22 @@ func (s *Store) OwnerDenyBuiltins(owner string) []string {
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return slices.Clone(s.denyBuiltins[oKey])
+	return s.ownerDenyBuiltinsLocked(oKey)
+}
+
+func (s *Store) ownerDenyBuiltinsLocked(oKey string) []string {
+	native := s.nativeDenyBuiltins[oKey]
+	ext := s.denyBuiltins[oKey]
+	if len(native) == 0 {
+		return slices.Clone(ext)
+	}
+	if len(ext) == 0 {
+		return slices.Clone(native)
+	}
+	combined := make([]string, 0, len(native)+len(ext))
+	combined = append(combined, native...)
+	combined = append(combined, ext...)
+	return dedupeStrings(combined)
 }
 
 // Apply 规整并持久化指定会话的角色策略；写盘失败时保持原内存状态不变。
@@ -368,6 +426,9 @@ func (s *Store) lookupDeclaredLocked(owner, roleID string) (RoleSpec, bool) {
 	rKey := strings.ToLower(strings.TrimSpace(roleID))
 	if oKey == "" || rKey == "" {
 		return RoleSpec{}, false
+	}
+	if spec, ok := s.nativeDeclaredRoles[oKey][rKey]; ok {
+		return spec.Clone(), true
 	}
 	spec, ok := s.declaredRoles[oKey][rKey]
 	if !ok {
@@ -503,7 +564,7 @@ func (s *Store) AllowsTool(sessionID string, tool ToolDescriptor, sess SessionCo
 	}
 	if len(sess.DenyBuiltinTools) == 0 && sess.OwnerKnown {
 		if ownerKey := strings.ToLower(strings.TrimSpace(sess.Owner)); ownerKey != "" {
-			sess.DenyBuiltinTools = slices.Clone(s.denyBuiltins[ownerKey])
+			sess.DenyBuiltinTools = s.ownerDenyBuiltinsLocked(ownerKey)
 		}
 	}
 	s.mu.RUnlock()

@@ -9,7 +9,6 @@ import (
 
 	turncollab "plume/internal/app/shell/turnctl/collab"
 	"plume/internal/infra/locales"
-	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
 	"plume/internal/plugin/runtime/capext"
 )
 
@@ -67,7 +66,7 @@ func (a *capextPeerAdapter) Read(ctx context.Context, callerSessionID string, re
 
 func (a *capextPeerAdapter) Send(ctx context.Context, callerSessionID, callerPluginID string, req pluginapi.PeerSendRequest) (pluginapi.PeerSendResponse, error) {
 	var suffix string
-	if strings.EqualFold(strings.TrimSpace(callerPluginID), collabsidechat.PluginID) {
+	if strings.EqualFold(strings.TrimSpace(callerPluginID), sideChatModuleID) {
 		suffix = locales.ChatFromSideChat()
 	}
 	res, err := a.svc.PeerSend(ctx, callerSessionID, callerPluginID, turncollab.PeerSendRequest{

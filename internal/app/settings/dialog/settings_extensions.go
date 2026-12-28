@@ -115,8 +115,6 @@ func (a *view) hasExtSettingsChildOverlayFor(sec state.SettingsSectionID, blocki
 
 func pluginIDForSettingsSection(sec state.SettingsSectionID) (string, bool) {
 	switch sec {
-	case state.SecAgents:
-		return "plume.subagents", true
 	case state.SecPlugins:
 		return "", true
 	default:
@@ -201,8 +199,6 @@ func (a *view) buildExtOrPluginSettingsSection(sec state.SettingsSectionID) {
 		memset.BuildMemoryPage(a.memorySettingsState(), a.memorySettingsHost())
 	case state.SecPlugins:
 		a.buildPluginsSettingsPage()
-	case state.SecAgents:
-		a.buildPluginDrivenSettingsPage("plume.subagents", locales.SettingsNavAgents, locales.SettingsAgentsIntro, locales.SettingsAgentsPluginDisabled, icons.Bot, true)
 	default:
 		if a.buildNativeSettingsSection(sec) {
 			return

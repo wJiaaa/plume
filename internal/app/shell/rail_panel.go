@@ -394,6 +394,7 @@ func (a *app) mergedSlashCommands(sessionID string, m locales.Messages) []comman
 			})
 		}
 	}
+	out = append(out, a.nativeCollabSlashCommands(sessionID, m)...)
 	if a.actions != nil && a.actions.Commands() != nil {
 		out = append(out, a.actions.Commands().SlashCommands(sessionID, m)...)
 	}
@@ -408,6 +409,9 @@ func (a *app) hasMergedSlashCommand(name string) bool {
 				return true
 			}
 		}
+	}
+	if a.hasNativeCollabSlashCommand(name) {
+		return true
 	}
 	return a.actions != nil && a.actions.Commands() != nil && a.actions.Commands().HasSlashCommand(name)
 }
@@ -432,6 +436,9 @@ func (a *app) executeMergedSlashCommand(sessionID, name, args string) stateplugi
 				return stateplugins.CommandExecDispatched
 			}
 		}
+	}
+	if out := a.executeNativeCollabSlashCommand(sessionID, name, args); out != stateplugins.CommandExecNotFound {
+		return out
 	}
 	if a.actions != nil && a.actions.Commands() != nil {
 		return a.actions.Commands().ExecuteSlashCommand(sessionID, name, args)

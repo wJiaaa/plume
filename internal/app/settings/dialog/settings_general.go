@@ -92,6 +92,7 @@ func (a *view) buildGeneralPage() {
 		)
 		a.buildPreferredEditorRow()
 		a.buildChatWorkspaceRootRow()
+		a.buildSpawnGeneralSettingsRow()
 		a.buildGeneralPluginSettingsRows()
 	})
 

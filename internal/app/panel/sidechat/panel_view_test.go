@@ -1,0 +1,276 @@
+package sidechat
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state/extensions/collabdata"
+	statewf "plume/internal/app/state/workflow"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
+)
+
+func newPaneTestPalette(dark bool) theme.Palette {
+	p := theme.Compute(dark, theme.AccentBlue, 0.5)
+	p.Reduced = true
+	return p
+}
+
+func assertPaneClean(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Errorf("unexpected untracked reads: %v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Errorf("unexpected owned writes: %v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Errorf("unexpected static effects: %v", got)
+	}
+}
+
+func TestSideChatPaneUnboundPendingComposerAndBindChild(t *testing.T) {
+	pendingMounted := false
+	childMounts := 0
+	var deliveredQuotes []string
+	var refilledDrafts []string
+	var lastAction collabdata.SideChatDispatchActionRequest
+	var watchRefresh func()
+
+	liveSnap := collabdata.SideChatPanelSnapshot{
+		ParentSessionID: "parent-1",
+		Dispatches: []collabdata.SideChatDispatchItem{
+			{
+				TaskID:          "t-q1",
+				ParentSessionID: "parent-1",
+				ChildSessionID:  "child-1",
+				Title:           "Refactor login",
+				Instruction:     "Clean up auth middleware",
+				Status:          collabdata.DispatchQueued,
+			},
+		},
+	}
+
+	host := &Host{
+		WatchLocal: func(_ *ui.Context, fn func()) func() {
+			watchRefresh = fn
+			return func() { watchRefresh = nil }
+		},
+		Snapshot: func(_ int, _, childID, _ string) collabdata.SideChatPanelSnapshot {
+			cp := liveSnap
+			cp.ChildSessionID = childID
+			return cp
+		},
+		BuildPendingComposer: func() {
+			pendingMounted = true
+			ui.OnCleanup(func() { pendingMounted = false })
+			ui.Text("PENDING_COMPOSER_ZERO_FOCUS")
+		},
+		BuildChild: func(_ statewf.PanelTabRef, childID string, aboveComposer func()) {
+			childMounts++
+			ui.Column().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+				ui.Text("CHILD_PANE:" + childID)
+				if aboveComposer != nil {
+					aboveComposer()
+				}
+			})
+		},
+		AddChildQuote: func(_ int, childID, quote, role string) bool {
+			deliveredQuotes = append(deliveredQuotes, childID+"|"+role+"|"+quote)
+			return true
+		},
+		RefillChildDraft: func(_ int, childID, draft string) bool {
+			refilledDrafts = append(refilledDrafts, childID+"|"+draft)
+			return true
+		},
+		DispatchAction: func(req collabdata.SideChatDispatchActionRequest, done func(collabdata.SideChatDispatchActionResult, error)) {
+			lastAction = req
+			liveSnap.Dispatches = nil
+			done(collabdata.SideChatDispatchActionResult{Draft: req.Instruction}, nil)
+		},
+	}
+
+	ref := makeSideChatRef(10, "parent-1")
+	palSig := ui.NewSignal(newPaneTestPalette(false))
+	shownSig := ui.NewSignal(true)
+
+	tt := ui.NewTester(func() {
+		theme.Bind(palSig)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildSideChatPane(nil, host, ref, PaneOptions{Shown: shownSig})
+		})
+	}, 520, 620)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	// Unbound state mounts centered empty state + zero-focus BuildPendingComposer.
+	if !pendingMounted || !slices.Contains(tt.Texts(), "PENDING_COMPOSER_ZERO_FOCUS") {
+		t.Fatalf("expected BuildPendingComposer mounted while unbound, mounted=%v texts=%q", pendingMounted, tt.Texts())
+	}
+	if childMounts != 0 {
+		t.Fatalf("BuildChild must not mount before child session is bound")
+	}
+
+	// Bind child session -> unmounts pending composer, mounts BuildChild once, shows TaskStrip.
+	BindChildSession(host, 10, "child-1", "Side Tab")
+	tt.Frame()
+	if pendingMounted || childMounts != 1 {
+		t.Fatalf("expected BuildChild mounted once after bind: pending=%v childMounts=%d", pendingMounted, childMounts)
+	}
+	if !slices.Contains(tt.Texts(), "CHILD_PANE:child-1") || !slices.Contains(tt.Texts(), "Refactor login") {
+		t.Fatalf("expected child pane and TaskStrip item visible, texts=%q", tt.Texts())
+	}
+
+	// Deliver structured quote -> asynchronously handed to AddChildQuote via Post with zero OwnedWrites.
+	DeliverQuote(host, 10, collabdata.SideChatQuote{
+		QuoteID:  "q-1",
+		Text:     "selected line from main chat",
+		FromRole: "assistant",
+	})
+	tt.Frame()
+	tt.Frame()
+	if len(deliveredQuotes) != 1 || deliveredQuotes[0] != "child-1|assistant|selected line from main chat" {
+		t.Fatalf("expected structured quote delivered to host AddChildQuote, got %v", deliveredQuotes)
+	}
+
+	// Updating TaskStrip dispatches must NOT rebuild BuildChild.
+	liveSnap.Dispatches = append(liveSnap.Dispatches, collabdata.SideChatDispatchItem{
+		TaskID: "t-done", ChildSessionID: "child-1", Title: "Finished task", Status: collabdata.DispatchDone,
+	})
+	if watchRefresh != nil {
+		watchRefresh()
+	}
+	tt.Frame()
+	if childMounts != 1 {
+		t.Fatalf("TaskStrip update must not rebuild BuildChild, mounts=%d", childMounts)
+	}
+
+	// Clicking withdraw on queued TaskStrip row dispatches action and refills child draft.
+	zh := locales.In("zh-Hans")
+	if err := tt.Click(zh.SideChatTaskWithdrawTip()); err != nil {
+		t.Fatalf("click withdraw action: %v", err)
+	}
+	tt.Frame()
+	if lastAction.Action != "withdraw" || lastAction.TaskID != "t-q1" {
+		t.Fatalf("unexpected withdraw action: %+v", lastAction)
+	}
+	if len(refilledDrafts) != 1 || refilledDrafts[0] != "child-1|Clean up auth middleware" {
+		t.Fatalf("expected child draft refilled on withdraw, got %v", refilledDrafts)
+	}
+
+	// Locale + theme hot-switch without reactive errors.
+	tt.SetLocale("en")
+	palSig.Set(newPaneTestPalette(true))
+	tt.Frame()
+	assertPaneClean(t, tt)
+}
+
+func TestSideChatPaneCloseConfirmModalInteraction(t *testing.T) {
+	confirmPref := true
+	deleted := ""
+	closedTab := 0
+
+	host := &Host{
+		ConfirmCloseEnabled:    func() bool { return confirmPref },
+		SetConfirmCloseEnabled: func(on bool) error { confirmPref = on; return nil },
+		SideSessionHasMessages: func(string) bool { return true },
+		DeleteSideChat: func(cid string, done func(error)) {
+			deleted = cid
+			done(nil)
+		},
+		ForceClosePanelTab: func(tid int) { closedTab = tid },
+	}
+	ref := makeSideChatRef(42, "parent-42")
+	palSig := ui.NewSignal(newPaneTestPalette(false))
+
+	tt := ui.NewTester(func() {
+		theme.Bind(palSig)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildSideChatPane(nil, host, ref)
+		})
+	}, 560, 620)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	BindChildSession(host, 42, "child-42", "Busy Side Chat")
+	tt.Frame()
+
+	if RequestCloseTab(host, 42) {
+		t.Fatal("expected RequestCloseTab to open close confirm dialog")
+	}
+	tt.Frame()
+
+	zh := locales.In("zh-Hans")
+	joined := strings.Join(tt.Texts(), " | ")
+	if !strings.Contains(joined, zh.SideChatCloseConfirmTitle()) {
+		t.Fatalf("expected close confirm modal rendered, texts=%s", joined)
+	}
+
+	// Check "不再提醒" and confirm close.
+	if err := tt.Click(zh.SideChatCloseConfirmDontAsk()); err != nil {
+		t.Fatalf("toggle dont-ask-again: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click(zh.SideChatCloseConfirmButton()); err != nil {
+		t.Fatalf("click confirm close: %v", err)
+	}
+	tt.Frame()
+
+	if confirmPref || deleted != "child-42" || closedTab != 42 {
+		t.Fatalf("close confirm did not persist pref / delete child / force close: pref=%v del=%q tab=%d", confirmPref, deleted, closedTab)
+	}
+	assertPaneClean(t, tt)
+}
+
+func TestSideChatPaneDeleteFailurePreservesTabAndShowsError(t *testing.T) {
+	closedTab := 0
+	host := &Host{
+		ConfirmCloseEnabled:    func() bool { return true },
+		SideSessionHasMessages: func(string) bool { return true },
+		DeleteSideChat: func(_ string, done func(error)) {
+			done(errors.New("sqlite database locked"))
+		},
+		ForceClosePanelTab: func(tid int) { closedTab = tid },
+	}
+	ref := makeSideChatRef(43, "parent-43")
+	palSig := ui.NewSignal(newPaneTestPalette(false))
+
+	tt := ui.NewTester(func() {
+		theme.Bind(palSig)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildSideChatPane(nil, host, ref)
+		})
+	}, 560, 620)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	BindChildSession(host, 43, "child-43", "Locked Side Chat")
+	tt.Frame()
+
+	if RequestCloseTab(host, 43) {
+		t.Fatal("expected RequestCloseTab to open close confirm dialog")
+	}
+	tt.Frame()
+
+	zh := locales.In("zh-Hans")
+	if err := tt.Click(zh.SideChatCloseConfirmButton()); err != nil {
+		t.Fatalf("click confirm close: %v", err)
+	}
+	tt.Frame()
+
+	if closedTab != 0 {
+		t.Fatalf("ForceClosePanelTab must not be called when DeleteSideChat fails, got closedTab=%d", closedTab)
+	}
+	if !strings.Contains(strings.Join(tt.Texts(), " | "), "sqlite database locked") {
+		t.Fatalf("expected delete error banner visible in pane, texts=%q", tt.Texts())
+	}
+	assertPaneClean(t, tt)
+}

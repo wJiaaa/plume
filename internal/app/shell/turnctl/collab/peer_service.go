@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/extensions/collabdata"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/delivery/peer"
 	"plume/internal/core/agent/guard"
@@ -30,32 +31,34 @@ type PeerListRequest struct {
 	Linked bool
 	Offset int
 	Limit  int
+	// SkipLiveStatus 跳过 UI 线程同步探活与 Todo 扫描，供静态上下文钩子保住 KV 前缀缓存且避免阻塞在 UI 泵上。
+	SkipLiveStatus bool
 }
 
 // PeerSessionItem 描述单个可见同伴会话的脱敏展示快照。
 type PeerSessionItem struct {
-	ID            string
-	Address       string
-	Name          string
-	Title         string
-	Linked        bool
-	Status        string
-	StatusLabel   string
-	WaitingReason string
-	CurrentTodo   string
-	ProjectID     string
-	CWD           string
-	UpdatedAtUnix int64
+	ID            string `json:"id"`
+	Address       string `json:"address,omitempty"`
+	Name          string `json:"name,omitempty"`
+	Title         string `json:"title,omitempty"`
+	Linked        bool   `json:"linked,omitempty"`
+	Status        string `json:"status,omitempty"`
+	StatusLabel   string `json:"statusLabel,omitempty"`
+	WaitingReason string `json:"waitingReason,omitempty"`
+	CurrentTodo   string `json:"currentTodo,omitempty"`
+	ProjectID     string `json:"projectId,omitempty"`
+	CWD           string `json:"cwd,omitempty"`
+	UpdatedAtUnix int64  `json:"updatedAtUnix,omitempty"`
 }
 
 // PeerListResult 描述同伴会话分页发现结果。
 type PeerListResult struct {
-	Self    peer.SelfContext
-	Items   []PeerSessionItem
-	Total   int
-	Offset  int
-	Limit   int
-	HasMore bool
+	Self    peer.SelfContext  `json:"self"`
+	Items   []PeerSessionItem `json:"items"`
+	Total   int               `json:"total"`
+	Offset  int               `json:"offset"`
+	Limit   int               `json:"limit"`
+	HasMore bool              `json:"hasMore"`
 }
 
 // PeerReadRequest 描述读取目标同伴会话消息的分页条件。
@@ -77,16 +80,16 @@ type PeerSendRequest struct {
 
 // PeerSendResult 描述跨会话来信投递后的回执摘要。
 type PeerSendResult struct {
-	LetterID    string
-	FromSession string
-	ToSession   string
-	ToAddress   string
-	ToLabel     string
-	ToName      string
-	Preview     string
-	Fate        delivery.LetterFate
-	Reason      string
-	SentAtUnix  int64
+	LetterID    string              `json:"letterId,omitempty"`
+	FromSession string              `json:"fromSession,omitempty"`
+	ToSession   string              `json:"toSession,omitempty"`
+	ToAddress   string              `json:"toAddress,omitempty"`
+	ToLabel     string              `json:"toLabel,omitempty"`
+	ToName      string              `json:"toName,omitempty"`
+	Preview     string              `json:"preview,omitempty"`
+	Fate        delivery.LetterFate `json:"fate,omitempty"`
+	Reason      string              `json:"reason,omitempty"`
+	SentAtUnix  int64               `json:"sentAtUnix,omitempty"`
 }
 
 // PeerReceiptsRequest 描述查询当前调用会话关联回执的条件。
@@ -98,30 +101,19 @@ type PeerReceiptsRequest struct {
 
 // PeerReceiptItem 描述单条跨会话来信回执摘要。
 type PeerReceiptItem struct {
-	LetterID      string
-	FromSession   string
-	ToSession     string
-	ToLabel       string
-	ToName        string
-	Preview       string
-	Fate          delivery.LetterFate
-	Reason        string
-	UpdatedAtUnix int64
+	LetterID      string              `json:"letterId,omitempty"`
+	FromSession   string              `json:"fromSession,omitempty"`
+	ToSession     string              `json:"toSession,omitempty"`
+	ToLabel       string              `json:"toLabel,omitempty"`
+	ToName        string              `json:"toName,omitempty"`
+	Preview       string              `json:"preview,omitempty"`
+	Fate          delivery.LetterFate `json:"fate,omitempty"`
+	Reason        string              `json:"reason,omitempty"`
+	UpdatedAtUnix int64               `json:"updatedAtUnix,omitempty"`
 }
 
-// PeerStatsResult 描述全局脱敏聚合统计计数。
-type PeerStatsResult struct {
-	Total       int
-	Queued      int
-	Awaiting    int
-	Held        int
-	Delivered   int
-	Replied     int
-	Refused     int
-	Undelivered int
-	ActivePairs int
-	MaxPairs    int
-}
+// PeerStatsResult 复用 collabdata.PeerStatsSnapshot 作为跨会话脱敏统计单一真源。
+type PeerStatsResult = collabdata.PeerStatsSnapshot
 
 // PeerList 列出调用会话在同项目、同 Git 仓库、同派生谱系或单跳 PeerGrants 内可见的同伴会话。
 func (s *Service) PeerList(ctx context.Context, callerSessionID string, req PeerListRequest) (PeerListResult, error) {
@@ -137,7 +129,7 @@ func (s *Service) PeerList(ctx context.Context, callerSessionID string, req Peer
 	if err != nil {
 		return PeerListResult{}, err
 	}
-	selfSnap := summaryToPeerSnapshot(self)
+	selfSnap := SummaryToPeerSnapshot(self)
 	allSnaps, byID := summariesToPeerSnapshots(all)
 	linkedGroup := peer.LinkedGroup(selfSnap, allSnaps)
 	linkedSet := peer.LinkedSet(selfSnap, allSnaps)
@@ -165,12 +157,8 @@ func (s *Service) PeerList(ctx context.Context, callerSessionID string, req Peer
 
 	total := len(peers)
 	page := slicePeerPage(peers, offset, limit)
-	ids := make([]string, 0, len(page)+1)
-	ids = append(ids, self.ID)
-	for _, p := range page {
-		ids = append(ids, p.ID)
-	}
-	liveMap := s.peerLiveStatuses(ctx, ids)
+	liveMap := s.loadPeerListLiveStatuses(ctx, self.ID, page, req.SkipLiveStatus)
+	selfBranch := s.resolveSelfWorktreeBranch(self.ID, liveMap)
 
 	homeDir, _ := os.UserHomeDir()
 	san := peerTextSanitizer()
@@ -178,7 +166,7 @@ func (s *Service) PeerList(ctx context.Context, callerSessionID string, req Peer
 	for _, p := range page {
 		live := liveMap[p.ID]
 		todo := strings.TrimSpace(live.CurrentTodo)
-		if todo == "" && byID[p.ID].MessageCount > 0 {
+		if !req.SkipLiveStatus && todo == "" && byID[p.ID].MessageCount > 0 {
 			if recs, rErr := store.Records(ctx, p.ID); rErr == nil && len(recs) > 0 {
 				todo = currentTodoFromRecords(recs)
 			}
@@ -202,7 +190,7 @@ func (s *Service) PeerList(ctx context.Context, callerSessionID string, req Peer
 		})
 	}
 	return PeerListResult{
-		Self:    peer.BuildSelfContext(selfSnap, allSnaps, liveMap[self.ID].WorktreeBranch),
+		Self:    peer.BuildSelfContext(selfSnap, allSnaps, selfBranch),
 		Items:   items,
 		Total:   total,
 		Offset:  offset,
@@ -235,15 +223,15 @@ func (s *Service) PeerRead(ctx context.Context, callerSessionID string, req Peer
 	if err != nil {
 		return peer.ReadPage{}, err
 	}
-	selfSnap := summaryToPeerSnapshot(self)
-	targetSnap := summaryToPeerSnapshot(target)
+	selfSnap := SummaryToPeerSnapshot(self)
+	targetSnap := SummaryToPeerSnapshot(target)
 	sameWS := peer.SameWorkspace(ctx, selfSnap, targetSnap, s.commonDirFn())
 	homeDir, _ := os.UserHomeDir()
 	san := peerTextSanitizer()
 	targetSnap.Title = peer.SanitizeTitle(targetSnap.Title, sameWS, homeDir, san)
 	recSnaps := make([]peer.RecordSnapshot, 0, len(recs))
 	for _, rec := range recs {
-		recSnaps = append(recSnaps, recordToPeerSnapshot(rec))
+		recSnaps = append(recSnaps, RecordToPeerSnapshot(rec))
 	}
 	return peer.PaginateRecords(targetSnap, recSnaps, peer.ReadOptions{
 		Start:        req.Start,
@@ -273,7 +261,7 @@ func (s *Service) PeerSend(ctx context.Context, callerSessionID, callerOwner str
 	if err != nil {
 		return PeerSendResult{}, err
 	}
-	selfSnap, targetSnap := summaryToPeerSnapshot(self), summaryToPeerSnapshot(target)
+	selfSnap, targetSnap := SummaryToPeerSnapshot(self), SummaryToPeerSnapshot(target)
 
 	var (
 		chain          string
@@ -407,7 +395,7 @@ func (s *Service) PeerReceipts(ctx context.Context, callerSessionID string, req 
 		tid := strings.TrimSpace(rec.Letter.ToSessionID)
 		toLabel, toName := tid, ""
 		if sum, ok := labelCache[tid]; ok && sum.ID != "" {
-			snap := summaryToPeerSnapshot(sum)
+			snap := SummaryToPeerSnapshot(sum)
 			toLabel, toName = snap.Label(), snap.SpawnName()
 		}
 		out = append(out, PeerReceiptItem{
@@ -504,7 +492,7 @@ func (s *Service) resolvePeerCaller(ctx context.Context, store *session.Store, r
 	}
 	for _, item := range all {
 		if item.ID == sid {
-			if !peer.IsDiscoverable(summaryToPeerSnapshot(item)) {
+			if !peer.IsDiscoverable(SummaryToPeerSnapshot(item)) {
 				return session.Summary{}, nil, fmt.Errorf("%w: peer action restricted to active unarchived top-level or opted-in peer sessions", ErrPermissionDenied)
 			}
 			return item, all, nil
@@ -514,7 +502,7 @@ func (s *Service) resolvePeerCaller(ctx context.Context, store *session.Store, r
 }
 
 func (s *Service) resolveVisiblePeerTarget(ctx context.Context, self session.Summary, all []session.Summary, to string) (session.Summary, error) {
-	selfSnap := summaryToPeerSnapshot(self)
+	selfSnap := SummaryToPeerSnapshot(self)
 	allSnaps, byID := summariesToPeerSnapshots(all)
 	linkedSet := peer.LinkedSet(selfSnap, allSnaps)
 	visible := peer.VisiblePeers(ctx, selfSnap, allSnaps, linkedSet, s.commonDirFn())

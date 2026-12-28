@@ -24,12 +24,15 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chattranscript "plume/internal/app/chat/transcript"
+	collabsidechat "plume/internal/app/shell/turnctl/collab/sidechat"
+	collabspawnsession "plume/internal/app/shell/turnctl/collab/spawnsession"
 	"plume/internal/app/state"
+	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
+	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
@@ -37,9 +40,6 @@ import (
 	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/core/workspace/resources"
 	"plume/internal/infra/locales"
-	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
-	collabspawnsession "plume/internal/plugin/builtin/collab/spawnsession"
-	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/plugin/engine"
 )
 
@@ -211,8 +211,8 @@ func TestCollabSpawnSessionApproveWorktreeAndReportBack(t *testing.T) {
 	waitSessionLoaded(t, h, originSum.ID)
 	h.settle()
 
-	// 1. 通过 agent.Registry 调用纯契约 plume.spawn-session/spawn_session 生成提案。
-	spawnToolName := collabspawnsession.PluginID + "/" + collabspawnsession.ToolSpawnSession
+	// 1. 通过 agent.Registry 调用原生 spawn_session 生成提案。
+	spawnToolName := collabspawnsession.ToolSpawnSession
 	spawnTool, ok := h.app.RT.Agent.Registry().LookupFor(originSum.ID, spawnToolName, h.app.RT.Agent.SessionToolFilter())
 	if !ok {
 		t.Fatalf("顶层会话应可发现纯契约工具 %s", spawnToolName)
@@ -251,14 +251,14 @@ func TestCollabSpawnSessionApproveWorktreeAndReportBack(t *testing.T) {
 	if spawnOut.IsError {
 		t.Fatalf("spawn_session 提案失败: %+v", spawnOut)
 	}
-	var propDet collabspawnsession.SpawnToolDetails
+	var propDet collabdata.SpawnProposalView
 	if err := json.Unmarshal(spawnOut.Details, &propDet); err != nil || propDet.ProposalID == "" || !propDet.UseWorktree {
 		t.Fatalf("解析提案详情失败: det=%+v err=%v", propDet, err)
 	}
 
-	// 2. 将提案工具调用渲染进真实对话流（BuildToolCard -> NativeViewSummaryCard），验证卡片呈现并直接点击真实 UI 按钮审批。
-	if !h.app.extUI.MatchToolCard(stateplugins.ToolCardReq{ToolName: spawnToolName}) {
-		t.Fatalf("ExternalUIAdapter.MatchToolCard 应匹配 %s", spawnToolName)
+	// 2. 将提案工具调用渲染进真实对话流（原生 spawncards.BuildToolCard），验证卡片呈现并直接点击真实 UI 按钮审批。
+	if !h.app.matchChatToolCard(stateplugins.ToolCardReq{ToolName: spawnToolName}) {
+		t.Fatalf("matchChatToolCard 应匹配 %s", spawnToolName)
 	}
 	originView := h.app.Views[originSum.ID]
 	// 与真实 Agent.SendTurn 保持一致，将 spawn_session 的 tool_use 与 tool_result 持久化至 SQLite，
@@ -467,8 +467,8 @@ func TestCollabSpawnSessionApproveWorktreeAndReportBack(t *testing.T) {
 	})
 	h.app.RT.Collab.BeginTurn(originSum.ID, "turn-human-offer", delivery.TurnCause{By: delivery.CauseHuman})
 	h.settle()
-	if !h.app.extUI.MatchRequestCard(stateplugins.RequestCardReq{ToolName: spawnToolName, Kind: string(statewf.RequestKindOffer)}) {
-		t.Fatalf("ExternalUIAdapter.MatchRequestCard 应匹配 %s", spawnToolName)
+	if !h.app.chat.tools.MatchRequestCard(stateplugins.RequestCardReq{ToolName: spawnToolName, Kind: string(statewf.RequestKindOffer)}) {
+		t.Fatalf("chat.tools.MatchRequestCard 应匹配 %s", spawnToolName)
 	}
 	offerArgs, _ := json.Marshal(map[string]any{
 		"initiation":   "offer",
@@ -485,7 +485,6 @@ func TestCollabSpawnSessionApproveWorktreeAndReportBack(t *testing.T) {
 		}, offerArgs)
 		offerOutCh <- out
 	}()
-	offerSurfID := "ext:" + collabspawnsession.PluginID + ":" + collabspawnsession.OfferRequestSlotID + ":call-p10-offer-1"
 	var reqBtnBounds []ui.Rect
 	pumpPlan10Until(t, h, "offer_pending 入队并通过真实 BuildRequestCard 渲染另开会话请求卡与开新会话按钮", func() bool {
 		select {
@@ -493,7 +492,7 @@ func TestCollabSpawnSessionApproveWorktreeAndReportBack(t *testing.T) {
 			t.Fatalf("spawn_session(offer) 在 offer_pending 挂载前提前返回: %+v", earlyOut)
 		default:
 		}
-		if _, _, _, isNative, active := h.app.pluginUIMgr.ActiveSurfaceIdentity(offerSurfID); !active || !isNative {
+		if len(h.app.AgentRuntime.Approvals) == 0 {
 			return false
 		}
 		reqBtnBounds = reqBtnBounds[:0]
@@ -550,30 +549,18 @@ func TestCollabSideChatQuotePanelAndDispatchToParentQueue(t *testing.T) {
 	h.notifyAll()
 	h.settle()
 
-	// 1. 经真实 ExternalUIAdapter.SelectionActions(...).OnClick() 触发划选提问（零手填 gestureToken，完全依赖宿主自动签发）。
+	// 1. 经真实原生 chat.transcript.AskInSideChat 触发划选提问。
 	quoteText := "主线程单写与后台异步任务分离策略"
-	selActions := h.app.extUI.SelectionActions(stateplugins.SelectionActionReq{
-		SessionID:    parentSum.ID,
-		SelectedText: quoteText,
-		FromLabel:    "assistant",
-	})
-	var sideQuoteClick func()
-	for _, it := range selActions {
-		if strings.Contains(it.Key, collabsidechat.PluginID) {
-			sideQuoteClick = it.OnClick
-			break
-		}
+	if !h.app.chat.transcript.CanAskInSideChat(parentSum.ID) {
+		t.Fatal("主会话应允许原生划选提问到侧边聊天")
 	}
-	if sideQuoteClick == nil {
-		t.Fatalf("SelectionActions 未返回 %s 的划选动作项: %+v", collabsidechat.PluginID, selActions)
-	}
-	sideQuoteClick()
+	h.app.chat.transcript.AskInSideChat(parentSum.ID, quoteText, "assistant")
 
 	var sideSum session.Summary
-	pumpPlan10Until(t, h, "划选动作自动签发手势令牌并打开 child_session 侧聊面板", func() bool {
+	pumpPlan10Until(t, h, "划选动作打开原生侧聊面板", func() bool {
 		tab, ok := h.activePanelTab()
 		if !h.app.panelCtrl.IsPanelOpen() || !ok ||
-			tab.Kind != string(prefs.CanonicalPanelKindSideChat) {
+			tab.Kind != string(state.PanelSideChat) {
 			return false
 		}
 		if len(h.app.Composer.VisibleChildPanes) != 1 || h.app.Composer.VisibleChildPanes[0].PaneRect.W <= 0 {
@@ -584,7 +571,7 @@ func TestCollabSideChatQuotePanelAndDispatchToParentQueue(t *testing.T) {
 			return false
 		}
 		for _, ch := range children {
-			if ch.Owner == collabsidechat.PluginID {
+			if ch.Owner == collabsidechat.ModuleID {
 				sideSum = ch
 				return true
 			}
@@ -603,8 +590,8 @@ func TestCollabSideChatQuotePanelAndDispatchToParentQueue(t *testing.T) {
 		t.Fatalf("结构化引文应作为内联芯片落位侧聊输入框，token=%q draftText=%q", tok, sideDraft.Text)
 	}
 
-	// 2. 在侧聊子会话中执行 plume.side-chat/dispatch_task(direct=true)，将任务写入父会话 SQLite 队列并同步至 UI 队列条。
-	dispatchName := collabsidechat.PluginID + "/" + collabsidechat.ToolDispatchTask
+	// 2. 在侧聊子会话中执行原生 dispatch_task(direct=true)，将任务写入父会话 SQLite 队列并同步至 UI 队列条。
+	dispatchName := collabsidechat.ToolDispatchTask
 	dispatchTool, ok := h.app.RT.Agent.Registry().LookupFor(sideSum.ID, dispatchName, h.app.RT.Agent.SessionToolFilter())
 	if !ok {
 		t.Fatalf("侧聊子会话应可发现工具 %s", dispatchName)
@@ -647,12 +634,12 @@ func TestCollabSideChatQuotePanelAndDispatchToParentQueue(t *testing.T) {
 			h.tester.HasText("核查并发锁序") && h.tester.HasText("立即执行")
 	})
 	qItems, err := h.store.ListQueue(ctx, parentSum.ID)
-	if err != nil || len(qItems) != 1 || qItems[0].FromPlugin != collabsidechat.PluginID || !strings.Contains(qItems[0].Text, taskInstruction) {
+	if err != nil || len(qItems) != 1 || qItems[0].FromPlugin != collabsidechat.ModuleID || !strings.Contains(qItems[0].Text, taskInstruction) {
 		t.Fatalf("SQLite 父队列条目与预期不符: items=%+v err=%v", qItems, err)
 	}
 
-	// 4. 关闭右侧面板后通过真实 ExternalUIAdapter.QueueActions(...).OnClick() 触发「转侧聊」，
-	//    验证宿主自动签发手势令牌重新唤起 child_session 面板、消费父队列条目并转发至侧聊会话。
+	// 4. 关闭右侧面板后通过真实主队列动作触发「转侧聊」，
+	//    验证重开原生侧聊面板、消费父队列条目并转发至侧聊会话。
 	h.setPanelOpen(false)
 	if sv := h.app.Views[sideSum.ID]; sv != nil {
 		// 标记侧聊处于运行态，确保转发消息入侧聊队列而不触发外部网关网络请求。
@@ -663,27 +650,27 @@ func TestCollabSideChatQuotePanelAndDispatchToParentQueue(t *testing.T) {
 	h.app.SyncAnyRunning()
 	h.settle()
 
-	queueActions := h.app.extUI.QueueActions(stateplugins.QueueActionReq{
+	queueActions := h.app.chat.composer.PluginSlotsHost.QueueActions(stateplugins.QueueActionReq{
 		SessionID: parentSum.ID,
 		ItemID:    qItems[0].ID,
 		ItemText:  qItems[0].Text,
 	})
 	var sideQueueClick func()
 	for _, it := range queueActions {
-		if strings.Contains(it.Key, collabsidechat.PluginID) {
+		if it.Key == "native-sidechat-transfer" {
 			sideQueueClick = it.OnClick
 			break
 		}
 	}
 	if sideQueueClick == nil {
-		t.Fatalf("QueueActions 未返回 %s 的队列转侧聊动作项: %+v", collabsidechat.PluginID, queueActions)
+		t.Fatalf("QueueActions 未返回原生侧聊转交动作项: %+v", queueActions)
 	}
 	sideQueueClick()
 
-	pumpPlan10Until(t, h, "QueueActions 自动签发手势令牌重开侧聊面板并消费父队列项", func() bool {
+	pumpPlan10Until(t, h, "QueueActions 重开原生侧聊面板并消费父队列项", func() bool {
 		tab, ok := h.activePanelTab()
 		if !h.app.panelCtrl.IsPanelOpen() || !ok ||
-			tab.Kind != string(prefs.CanonicalPanelKindSideChat) {
+			tab.Kind != string(state.PanelSideChat) {
 			return false
 		}
 		remain, err := h.store.ListQueue(ctx, parentSum.ID)
@@ -714,7 +701,7 @@ func TestCollabSubagentsLocalAndProviderNativeCapsuleAndDetailJump(t *testing.T)
 	}
 	localChild, err := h.store.CreateWithOptions(ctx, session.CreateOptions{
 		ParentID: parentSum.ID,
-		Owner:    collabsubagents.PluginID,
+		Owner:    subagent.ModuleID,
 		Title:    "@explore · 本地安全扫描",
 	})
 	if err != nil {
@@ -760,7 +747,7 @@ func TestCollabSubagentsLocalAndProviderNativeCapsuleAndDetailJump(t *testing.T)
 		ParentSessionID: parentSum.ID,
 		ChildSessionID:  localChild.ID,
 		ToolCallID:      "call-p10-local-1",
-		Owner:           collabsubagents.PluginID,
+		Owner:           subagent.ModuleID,
 		Origin:          delivery.TaskOriginLocal,
 		Agent:           "explore",
 		Description:     "本地安全扫描",
@@ -831,7 +818,7 @@ func TestCollabSubagentsLocalAndProviderNativeCapsuleAndDetailJump(t *testing.T)
 		tab, ok := h.activePanelTab()
 		return h.app.panelCtrl.IsPanelOpen() &&
 			ok &&
-			tab.Kind == string(prefs.CanonicalPanelKindSubagents) &&
+			tab.Kind == string(state.PanelSubagents) &&
 			h.tester.HasText(nativeResult)
 	})
 	if len(h.app.Composer.VisibleChildPanes) != 0 {
@@ -850,7 +837,7 @@ func TestCollabSubagentsLocalAndProviderNativeCapsuleAndDetailJump(t *testing.T)
 		t.Fatal("Agent.ResourceRouter 不应为 nil")
 	}
 	rolesDoc, err := resRouter.Resolve(ctx, "agent://roles", resources.Scope{SessionID: parentSum.ID})
-	if err != nil || rolesDoc.Origin != resources.OriginPlugin(collabsubagents.PluginID) || !strings.Contains(rolesDoc.Content, "explore") {
+	if err != nil || rolesDoc.Origin != "" || !strings.Contains(rolesDoc.Content, "explore") {
 		t.Fatalf("ResourceRouter 读取 agent://roles 失败: doc=%+v err=%v", rolesDoc, err)
 	}
 	localTaskDoc, err := resRouter.Resolve(ctx, "agent://p10-local-task", resources.Scope{SessionID: parentSum.ID})
@@ -943,7 +930,7 @@ func TestCollabSubagentsLocalAndProviderNativeCapsuleAndDetailJump(t *testing.T)
 		tab, ok := h.activePanelTab()
 		return h.app.panelCtrl.IsPanelOpen() &&
 			ok &&
-			tab.Kind == string(prefs.CanonicalPanelKindSubagents) &&
+			tab.Kind == string(state.PanelSubagents) &&
 			h.tester.HasText(sessionBResult)
 	})
 	assertPlan10DiagnosticsEmpty(t, h.tester)
@@ -963,11 +950,11 @@ func TestCollabParentTruncateCascadeClearsSubtasksAndQueue(t *testing.T) {
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "第 1 轮需求"}}, Timestamp: time.Now().UnixMilli() - 2000},
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "第 1 轮回复"}}, StopReason: llm.StopDone, Timestamp: time.Now().UnixMilli() - 1000},
 	})
-	childA, err := h.store.CreateWithOptions(ctx, session.CreateOptions{ParentID: parentSum.ID, Owner: collabsubagents.PluginID, Title: "子任务 A"})
+	childA, err := h.store.CreateWithOptions(ctx, session.CreateOptions{ParentID: parentSum.ID, Owner: subagent.ModuleID, Title: "子任务 A"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	childB, err := h.store.CreateWithOptions(ctx, session.CreateOptions{ParentID: parentSum.ID, Owner: collabsubagents.PluginID, Title: "子任务 B"})
+	childB, err := h.store.CreateWithOptions(ctx, session.CreateOptions{ParentID: parentSum.ID, Owner: subagent.ModuleID, Title: "子任务 B"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -985,7 +972,7 @@ func TestCollabParentTruncateCascadeClearsSubtasksAndQueue(t *testing.T) {
 			ID:              fmt.Sprintf("p10-trunc-task-%d", idx+1),
 			ParentSessionID: parentSum.ID,
 			ChildSessionID:  ch.ID,
-			Owner:           collabsubagents.PluginID,
+			Owner:           subagent.ModuleID,
 			Origin:          delivery.TaskOriginLocal,
 			Agent:           "explore",
 			Description:     ch.Title,
@@ -999,7 +986,7 @@ func TestCollabParentTruncateCascadeClearsSubtasksAndQueue(t *testing.T) {
 
 	// 向父会话写入 2 条协作队列项与 1 条普通用户队列项，并同步至 UI SessionView.Queue。
 	qCollab1, err := h.store.Enqueue(ctx, parentSum.ID, session.QueueItem{
-		ID: "pq-collab-1", Text: "侧聊派单任务 1", FromPlugin: collabsidechat.PluginID, Origin: "side-chat",
+		ID: "pq-collab-1", Text: "侧聊派单任务 1", FromPlugin: collabsidechat.ModuleID, Origin: "side-chat",
 	})
 	if err != nil {
 		t.Fatal(err)

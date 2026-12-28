@@ -89,12 +89,13 @@ func (p *testAvailabilitySlots) pluginSlotsHost() PluginSlotsHost {
 }
 
 func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T) {
+	const extPanelKind = "ext:com.demo.notes:notes"
 	plug := &testAvailabilitySlots{
 		specs: []stateplugins.PluginPanelSpec{
 			{
-				Kind:        "side-chat",
-				Title:       "侧边聊天",
-				Description: "围绕当前对话聊一聊，不进这个对话",
+				Kind:        extPanelKind,
+				Title:       "外部笔记",
+				Description: "外部插件多标签笔记",
 				Icon:        icons.MessagesSquare,
 				Multiple:    true,
 				Order:       30,
@@ -190,7 +191,7 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 			t.Fatalf("项目内新对话开始页应显示 %q，texts=%q", shown, tester.Texts())
 		}
 	}
-	for _, hidden := range []string{"项目文件", "后台任务", "换肤工坊", "侧边聊天", "子 Agent"} {
+	for _, hidden := range []string{"项目文件", "后台任务", "换肤工坊", "侧边聊天", "子智能体"} {
 		if tester.HasText(hidden) {
 			t.Fatalf("项目内新对话开始页不应显示 %q，texts=%q", hidden, tester.Texts())
 		}
@@ -208,7 +209,7 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	a.PanelSignals().BumpFrame()
 	a.PanelSignals().BumpTabMeta()
 	tester.Frame()
-	for _, shown := range []string{"终端", "后台任务", "侧边聊天", "子 Agent"} {
+	for _, shown := range []string{"终端", "后台任务", "侧边聊天", "子智能体"} {
 		if !tester.HasText(shown) {
 			t.Fatalf("无项目已有会话开始页应显示 %q，texts=%q", shown, tester.Texts())
 		}
@@ -227,7 +228,7 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	a.PanelSignals().BumpFrame()
 	a.PanelSignals().BumpTabMeta()
 	tester.Frame()
-	for _, shown := range []string{"Git", "项目文件", "终端", "后台任务", "侧边聊天", "子 Agent"} {
+	for _, shown := range []string{"Git", "项目文件", "终端", "后台任务", "侧边聊天", "子智能体"} {
 		if !tester.HasText(shown) {
 			t.Fatalf("项目内已有会话开始页应显示全部面板，缺少 %q，texts=%q", shown, tester.Texts())
 		}
@@ -236,12 +237,12 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 		t.Fatalf("换肤工坊已移出侧边面板，开始页不应显示「换肤工坊」，texts=%q", tester.Texts())
 	}
 
-	LaunchPanelKind(h, state.PanelTabKind("side-chat"))
-	sideTab, ok := ctrl.ActiveTab()
-	if !ok || sideTab.Kind != "side-chat" {
-		t.Fatalf("期望打开 side-chat 顶层标签，实际=%+v ok=%v", sideTab, ok)
+	LaunchPanelKind(h, state.PanelTabKind(extPanelKind))
+	extTab, ok := ctrl.ActiveTab()
+	if !ok || extTab.Kind != extPanelKind {
+		t.Fatalf("期望打开 %s 顶层标签，实际=%+v ok=%v", extPanelKind, extTab, ok)
 	}
-	plug.metaByTab[sideTab.ID] = stateplugins.PanelTabMeta{Title: "排查接口耗时", Unread: true}
+	plug.metaByTab[extTab.ID] = stateplugins.PanelTabMeta{Title: "排查接口耗时", Unread: true}
 	a.PanelSignals().BumpFrame()
 	a.PanelSignals().BumpTabMeta()
 	tester.Frame()
@@ -253,8 +254,8 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	}
 
 	plug.interceptClose = true
-	ClosePanelTab(h, sideTab.ID)
-	if snap := ctrl.LayoutSnapshot("s-proj"); len(snap.Tabs) != 1 || plug.interceptedTabID != sideTab.ID {
+	ClosePanelTab(h, extTab.ID)
+	if snap := ctrl.LayoutSnapshot("s-proj"); len(snap.Tabs) != 1 || plug.interceptedTabID != extTab.ID {
 		t.Fatalf("PanelTabCloseGuard 返回 true 时应保留标签待确认，tabs=%d intercepted=%d", len(snap.Tabs), plug.interceptedTabID)
 	}
 	tester.Frame()

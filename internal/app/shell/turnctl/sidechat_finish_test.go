@@ -10,8 +10,9 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
-	sidechatdomain "plume/internal/plugin/builtin/collab/sidechat"
 )
+
+const testSideChatModuleID = "plume.side-chat"
 
 func TestSideChatFinishDoesNotToastOrHijackMainStage(t *testing.T) {
 	a, store, sc, tc, _ := newTurnCtlHarness(t)
@@ -35,7 +36,7 @@ func TestSideChatFinishDoesNotToastOrHijackMainStage(t *testing.T) {
 	}
 	side, err := store.CreateWithOptions(ctx, session.CreateOptions{
 		ParentID:    parent.ID,
-		Owner:       sidechatdomain.PluginID,
+		Owner:       testSideChatModuleID,
 		Title:       "侧边小问",
 		TitleEdited: true,
 	})
@@ -43,7 +44,7 @@ func TestSideChatFinishDoesNotToastOrHijackMainStage(t *testing.T) {
 		t.Fatalf("创建 sidechat 子会话失败: %v", err)
 	}
 	orphanSide, err := store.CreateWithOptions(ctx, session.CreateOptions{
-		Owner:       sidechatdomain.PluginID,
+		Owner:       testSideChatModuleID,
 		Title:       "无父侧边聊",
 		TitleEdited: true,
 	})

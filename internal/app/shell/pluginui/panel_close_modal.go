@@ -18,7 +18,6 @@ import (
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
-	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
@@ -347,18 +346,8 @@ func applyBuiltinPanelSpecMetadata(e ExternalSlotEntry, spec *stateplugins.Plugi
 	if spec == nil {
 		return
 	}
-	needSession := func(ctx stateplugins.PanelAvailabilityContext) bool { return ctx.Session }
-	switch spec.Kind {
-	case stateprefs.CanonicalPanelKindSideChat:
-		applyPanelShortcut(spec, "Mod+Alt+S", runtime.GOOS)
-		spec.Available = needSession
-	case stateprefs.CanonicalPanelKindSubagents:
-		applyPanelShortcut(spec, "Mod+Alt+U", runtime.GOOS)
-		spec.Available = needSession
-	default:
-		if raw := strings.TrimSpace(e.Slot.Shortcut); raw != "" {
-			applyPanelShortcut(spec, raw, runtime.GOOS)
-		}
+	if raw := strings.TrimSpace(e.Slot.Shortcut); raw != "" {
+		applyPanelShortcut(spec, raw, runtime.GOOS)
 	}
 }
 
@@ -416,7 +405,7 @@ func resolvePanelShortcut(raw, goos string) (ui.Modifiers, ui.Key, string, bool)
 }
 
 func isEnglishMessages(m locales.Messages) bool {
-	return strings.HasPrefix(m.MenuAboutApp(), "About")
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.Locale())), "en")
 }
 
 func (c *slotCatalogCache) railPagesFor(m locales.Messages) []stateplugins.RailPageSpec {

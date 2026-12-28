@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -390,4 +391,29 @@ func (s *Service) buildHubCallbacks(isActive func() bool) delivery.CollabHubCall
 			})
 		},
 	}
+}
+
+// HasAnySectionKey 检查上下文段列表中是否已存在指定键（兼容原插件命名空间前缀），供原生协作子包去重注入。
+func HasAnySectionKey(own []prompt.Section, ns string, keys ...string) bool {
+	for _, sec := range own {
+		for _, k := range keys {
+			if sec.ID == k || sec.ID == "plugin/"+ns+"/"+k {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ClipContextUTF8 按 UTF-8 字符边界截断上下文片段并清理首尾空白，避免在多字节字符中间截断。
+func ClipContextUTF8(s string, maxBytes int) string {
+	trimmed := strings.TrimSpace(s)
+	if maxBytes <= 0 || len(trimmed) <= maxBytes {
+		return trimmed
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(trimmed[cut]) {
+		cut--
+	}
+	return strings.TrimSpace(trimmed[:cut])
 }

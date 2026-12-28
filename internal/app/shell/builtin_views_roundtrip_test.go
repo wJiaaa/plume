@@ -26,6 +26,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	chattools "plume/internal/app/chat/tools"
@@ -35,21 +36,20 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/sidebar/rail/sessioncards"
 	"plume/internal/app/state"
+	"plume/internal/app/state/extensions/collabdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/storage/sqlitedb"
 	collabbots "plume/internal/plugin/builtin/collab/bots"
-	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
-	collabspawnsession "plume/internal/plugin/builtin/collab/spawnsession"
-	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
 	opsimage "plume/internal/plugin/builtin/ops/image"
 	pluginhost "plume/internal/plugin/host"
 	pluginruntime "plume/internal/plugin/runtime"
-	"plume/internal/plugin/runtime/extproviders"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
@@ -517,11 +517,6 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				ext.BuildRailPageSidebar(stateplugins.PageSidebarReq{
 					PageID: "ext:plume.bots:bots", Width: 240,
 				})
-				ext.BuildPluginSettingsBody("plume.subagents")
-				ext.BuildPanelBody(stateplugins.PanelBodyReq{
-					TabID: 1, TabKey: "ext:plume.side-chat:side-chat:1", Kind: "ext:plume.side-chat:side-chat",
-					SessionID: s1.ID, PanelW: 420, PanelH: 520, Shown: true,
-				})
 				ext.BuildComposerChips(s1.ID, "pane-main", state.MainWindowID)
 				ext.BuildComposerAbove(locales.Messages{}, stateplugins.ComposerAboveReq{
 					PaneID: "pane-main", WindowID: state.MainWindowID, SessionID: s1.ID, Width: 560,
@@ -529,18 +524,14 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				ext.BuildToolCard(stateplugins.ToolCardReq{
 					SessionID: s1.ID, PaneID: "pane-main", CallID: "call-w05-image", ToolName: "image_generate", Width: 520,
 				})
-				ext.BuildRequestCard(stateplugins.RequestCardReq{
-					SessionID: s1.ID, PaneID: "pane-main", WindowID: state.MainWindowID,
-					RequestID: "req-w05-offer", ToolName: "spawn_session", Kind: "offer", Width: 480,
-				})
 			})
 		}, 1200, 800)
 		tt.Frame()
 		tt.Frame()
 		env.h.drainUpdates()
 
-		// 断言各入口均在真实 Manager 中登记活跃原生表面（覆盖四大主入口 + 对话流四入口）。
-		for _, pid := range []string{"plume.image", "plume.bots", "plume.subagents", "plume.side-chat", "plume.spawn-session"} {
+		// 断言剩余纯契约原生视图内置插件均在真实 Manager 中登记活跃原生表面。
+		for _, pid := range []string{"plume.image", "plume.bots"} {
 			if len(env.h.app.pluginUIMgr.ActiveNativeSurfaces(pid)) == 0 {
 				t.Fatalf("W05 主壳真实入口未能激活插件 %s 的原生表面", pid)
 			}
@@ -608,171 +599,108 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 	})
 
 	t.Run("W12_W14_SpawnSessionRoundTrip", func(t *testing.T) {
+		ctx := context.Background()
 		env := newRoundTripEnv(t, nil)
 		s1 := seedTestSession(t, env.h, "W12-W14 派生会话", nil)
 
-		offerGen, offerSeq := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.spawn-session", Slot: pluginapi.UISlotRequestCard, SlotID: "offer-request",
-			SurfaceID: "ext:plume.spawn-session:offer-request:req1", SessionID: s1.ID, Shown: true,
-		})
-		_, _ = env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.spawn-session", Slot: pluginapi.UISlotToolCard, SlotID: "spawn-tool-card",
-			SurfaceID: "ext:plume.spawn-session:spawn-tool-card:call1", SessionID: s1.ID, Shown: true,
-		})
-		_, _ = env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.spawn-session", Slot: pluginapi.UISlotComposerAbove, SlotID: "spawn-composer-above",
-			SurfaceID: "ext:plume.spawn-session:spawn-composer-above:" + s1.ID, SessionID: s1.ID, Shown: true,
-		})
+		if env.h.app.collabSpawn == nil {
+			t.Fatal("W12-W14 期望原生 collabSpawn 模块就绪")
+		}
+		if _, ok := env.h.app.collabSpawn.ResolveOffer("missing-offer", collabdata.SpawnOfferDecision{
+			Action: collabdata.SpawnOfferAccept,
+		}); ok {
+			t.Fatal("W12-W13 ResolveOffer 面对不存在 offerId 不得返回命中")
+		}
+		if _, _, err := env.h.app.collabSpawn.ApproveProposal(ctx, s1.ID, "missing-prop", collabdata.SpawnProposalUpdate{}); err == nil {
+			t.Fatal("W12-W13 ApproveProposal 面对不存在 proposalId 必须返回错误")
+		}
+		if err := env.h.app.collabSpawn.DismissProposal(ctx, s1.ID, "missing-prop"); err == nil {
+			t.Fatal("W12-W13 DismissProposal 面对不存在 proposalId 必须返回错误")
+		}
 
-		// W12–W13：不存在的 offerId / proposalId 返回错误，确保无重复启动副作用。
-		for _, tc := range []struct {
-			method, args string
-		}{
-			{"offer.accept", `{"offerId":"missing-offer"}`},
-			{"offer.decline", `{"offerId":"missing-offer"}`},
-			{"proposal.approve", `{"proposalId":"missing-prop"}`},
-			{"proposal.dismiss", `{"proposalId":"missing-prop"}`},
-		} {
-			if _, err := env.invokeMountedRPC("plume.spawn-session", offerGen, offerSeq, pluginapi.UIRPCRequest{
-				SurfaceID: "ext:plume.spawn-session:offer-request:req1", Method: tc.method, SessionID: s1.ID,
-				Args: json.RawMessage(tc.args),
-			}); err == nil {
-				t.Fatalf("W12-W13 %s 面对不存在 ID 必须返回错误", tc.method)
-			}
+		// 原生偏好开关写盘并重读一致（零旧插件 KV）。
+		env.h.app.collabSpawn.SetOffersEnabled(false)
+		if err := env.h.app.SavePreferencesSync(); err != nil {
+			t.Fatalf("W14 SavePreferencesSync 失败: %v", err)
 		}
-		// 验证 offer.never_ask 空 ID 拒绝与未知方法拒绝。
-		if _, err := env.invokeMountedRPC("plume.spawn-session", offerGen, offerSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.spawn-session:offer-request:req1", Method: "proposal.start", SessionID: s1.ID,
-			Args: json.RawMessage(`{}`),
-		}); err == nil {
-			t.Fatal("W13 已退役别名 proposal.start 必须被拒绝")
+		reloaded, err := stateprefs.LoadPreferences(env.h.app.DataDir)
+		if err != nil || reloaded.IsSpawnOffersEnabled() {
+			t.Fatalf("W14 SpawnOffersEnabled 关闭后落盘重读异常: enabled=%v err=%v", reloaded.IsSpawnOffersEnabled(), err)
 		}
+		env.h.app.collabSpawn.SetOffersEnabled(true)
+		_ = env.h.app.SavePreferencesSync()
 	})
 
 	t.Run("W15_W17_SideChatRoundTrip", func(t *testing.T) {
+		ctx := context.Background()
 		env := newRoundTripEnv(t, nil)
 		s1 := seedTestSession(t, env.h, "W15-W17 侧聊主会话", nil)
 
-		panelGen, panelSeq := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.side-chat", Slot: pluginapi.UISlotPanel, SlotID: "side-chat",
-			SurfaceID: "ext:plume.side-chat:side-chat:1", SessionID: s1.ID, Shown: true,
-		})
-		setGen, setSeq := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.side-chat", Slot: pluginapi.UISlotNativeSettings, SlotID: "settings",
-			SurfaceID: "ext:plume.side-chat:settings", Shown: true,
-		})
-
-		// W15：child_session.state + panel.beforeClose + slot.invoke（空文本拒错）。
-		if _, err := env.invokeMountedRPC("plume.side-chat", panelGen, panelSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.side-chat:side-chat:1", Method: "child_session.state", SessionID: s1.ID, Args: json.RawMessage(`{}`),
-		}); err != nil {
-			t.Fatalf("W15 child_session.state 失败: %v", err)
+		if env.h.app.collabSideChat == nil {
+			t.Fatal("W15-W17 期望原生 collabSideChat 模块就绪")
 		}
-		if _, err := env.invokeMountedRPC("plume.side-chat", panelGen, panelSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.side-chat:side-chat:1", Method: "panel.beforeClose", SessionID: s1.ID, Args: json.RawMessage(`{}`),
-		}); err != nil {
-			t.Fatalf("W15 panel.beforeClose 失败: %v", err)
+		snap := env.h.app.collabSideChat.PanelSnapshot(ctx, s1.ID, "", "side-chat:1", false)
+		if snap.ParentSessionID != s1.ID {
+			t.Fatalf("W15 PanelSnapshot 父会话不符: got=%+v", snap)
 		}
-		// W16：非法派单 taskId 报错拒绝。
-		if _, err := env.invokeMountedRPC("plume.side-chat", panelGen, panelSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.side-chat:side-chat:1", Method: "sidechat.dispatch_action", SessionID: s1.ID,
-			Args: json.RawMessage(`{"taskId":"missing-task","action":"open"}`),
+		if _, err := env.h.app.collabSideChat.ExecuteDispatchAction(ctx, collabdata.SideChatDispatchActionRequest{
+			TaskID: "missing-task", Action: "run_now",
 		}); err == nil {
-			t.Fatal("W16 非法 taskId 的 sidechat.dispatch_action 必须返回错误")
+			t.Fatal("W16 非法 taskId 的 ExecuteDispatchAction 必须返回错误")
 		}
-		// W17：设置写入（默认模型 + 关闭确认偏好）并重启重读一致。
-		if _, err := env.invokeMountedRPC("plume.side-chat", setGen, setSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.side-chat:settings", Method: "sidechat.set_settings",
-			Args: json.RawMessage(`{"defaultModelId":"company/a","confirmCloseTab":false}`),
-		}); err != nil {
-			t.Fatalf("W17 sidechat.set_settings 失败: %v", err)
+
+		// W17：原生 Prefs 默认模型与关闭确认偏好写盘并跨重启重读一致（零旧插件 KV）。
+		env.h.app.Prefs.SetSideChatDefaultModel("company/a")
+		env.h.app.Prefs.SetSideChatConfirmCloseTab(false)
+		if err := env.h.app.SavePreferencesSync(); err != nil {
+			t.Fatalf("W17 SavePreferencesSync 失败: %v", err)
 		}
-		env.restartRuntime()
-		setGen2, setSeq2 := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.side-chat", Slot: pluginapi.UISlotNativeSettings, SlotID: "settings",
-			SurfaceID: "ext:plume.side-chat:settings", Shown: true,
-		})
-		rawSet, err := env.invokeMountedRPC("plume.side-chat", setGen2, setSeq2, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.side-chat:settings", Method: "sidechat.get_settings", Args: json.RawMessage(`{}`),
-		})
-		if err != nil {
-			t.Fatalf("W17 重启后 sidechat.get_settings 失败: %v", err)
-		}
-		var scSet struct {
-			DefaultModelID  string `json:"defaultModelId"`
-			ConfirmCloseTab *bool  `json:"confirmCloseTab"`
-		}
-		if err := json.Unmarshal(rawSet, &scSet); err != nil || scSet.DefaultModelID != "company/a" || scSet.ConfirmCloseTab == nil || *scSet.ConfirmCloseTab {
-			t.Fatalf("W17 重启重读侧聊设置不一致: %s err=%v", rawSet, err)
+		reloaded, err := stateprefs.LoadPreferences(env.h.app.DataDir)
+		if err != nil || reloaded.SideChatDefaultModel != "company/a" || reloaded.IsSideChatConfirmCloseTab() {
+			t.Fatalf("W17 重读原生侧聊偏好不一致: model=%q confirm=%v err=%v",
+				reloaded.SideChatDefaultModel, reloaded.IsSideChatConfirmCloseTab(), err)
 		}
 	})
 
 	t.Run("W18_W20_SubagentsRoundTrip", func(t *testing.T) {
+		ctx := context.Background()
 		env := newRoundTripEnv(t, nil)
 		s1 := seedTestSession(t, env.h, "W18-W20 子智能体会话", nil)
 
-		panelGen, panelSeq := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.subagents", Slot: pluginapi.UISlotPanel, SlotID: "subagents",
-			SurfaceID: "ext:plume.subagents:subagents", SessionID: s1.ID, Shown: true,
-		})
-		setGen, setSeq := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.subagents", Slot: pluginapi.UISlotNativeSettings, SlotID: "settings",
-			SurfaceID: "ext:plume.subagents:settings", Shown: true,
-		})
-		// W18：面板状态读取 + 停止不存在任务报错。
-		if _, err := env.invokeMountedRPC("plume.subagents", panelGen, panelSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.subagents:subagents", Method: "child_session.state", SessionID: s1.ID, Args: json.RawMessage(`{}`),
-		}); err != nil {
-			t.Fatalf("W18 subagents child_session.state 失败: %v", err)
+		if env.h.app.collabSubagents == nil {
+			t.Fatal("W18-W20 期望原生 collabSubagents 模块就绪")
 		}
-		if _, err := env.invokeMountedRPC("plume.subagents", panelGen, panelSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.subagents:subagents", Method: "subagents.stop_task", SessionID: s1.ID,
-			Args: json.RawMessage(`{"taskId":"nonexistent-task"}`),
-		}); err == nil {
-			t.Fatal("W18 不存在 taskId 的 stop_task 必须报错")
-		}
-		// W20：角色 CRUD（空名拒错 -> 保存自定义角色 -> 设置模型覆写与禁用 -> 重启重读 -> 删除）。
-		if _, err := env.invokeMountedRPC("plume.subagents", setGen, setSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.subagents:settings", Method: "subagents.save_role",
-			Args: json.RawMessage(`{"name":"","description":"bad"}`),
-		}); err == nil {
-			t.Fatal("W20 空角色名 save_role 必须返回错误")
-		}
-		if _, err := env.invokeMountedRPC("plume.subagents", setGen, setSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.subagents:settings", Method: "subagents.save_role",
-			Args: json.RawMessage(`{"name":"qa-checker","description":"自动化核验角色","prompt":"Verify outputs","scope":"user"}`),
-		}); err != nil {
-			t.Fatalf("W20 save_role 失败: %v", err)
-		}
-		if _, err := env.invokeMountedRPC("plume.subagents", setGen, setSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.subagents:settings", Method: "subagents.set_choice",
-			Args: json.RawMessage(`{"agent":"qa-checker","model":"company/a","thinking":"high"}`),
-		}); err != nil {
-			t.Fatalf("W20 set_choice 失败: %v", err)
-		}
-		if _, err := env.invokeMountedRPC("plume.subagents", setGen, setSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.subagents:settings", Method: "subagents.set_disabled",
-			Args: json.RawMessage(`{"agent":"qa-checker","disabled":true}`),
-		}); err != nil {
-			t.Fatalf("W20 set_disabled 失败: %v", err)
+		if rec, err := env.h.app.collabSubagents.StopTask(ctx, s1.ID, "nonexistent-task", "user_cancelled"); err != nil || rec.ID != "" {
+			t.Fatalf("W18 不存在 taskId 的 StopTask 应幂等返回空记录: rec=%+v err=%v", rec, err)
 		}
 
-		env.restartRuntime()
-		setGen2, setSeq2 := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.subagents", Slot: pluginapi.UISlotNativeSettings, SlotID: "settings",
-			SurfaceID: "ext:plume.subagents:settings", Shown: true,
-		})
-		rawRoles, err := env.invokeMountedRPC("plume.subagents", setGen2, setSeq2, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.subagents:settings", Method: "subagents.list_roles", Args: json.RawMessage(`{}`),
-		})
-		if err != nil || !strings.Contains(string(rawRoles), "qa-checker") || !strings.Contains(string(rawRoles), "company/a") {
-			t.Fatalf("W20 重启后 list_roles 未保留自定义角色与模型覆写: %s err=%v", rawRoles, err)
+		// W20：原生 RoleStore 角色 CRUD（空名拒错 -> 保存自定义角色 -> 模型覆写与禁用 -> 重启重读 -> 删除）。
+		roles := env.h.app.collabSubagents.Roles()
+		if _, err := roles.SaveUserRole(subagent.RoleDraft{Name: "", Description: "bad"}); err == nil {
+			t.Fatal("W20 空角色名 SaveUserRole 必须返回错误")
 		}
-		if _, err := env.invokeMountedRPC("plume.subagents", setGen2, setSeq2, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.subagents:settings", Method: "subagents.delete_role",
-			Args: json.RawMessage(`{"name":"qa-checker","scope":"user"}`),
+		if _, err := roles.SaveUserRole(subagent.RoleDraft{
+			Name: "qa-checker", Description: "自动化核验角色", Prompt: "Verify outputs",
 		}); err != nil {
-			t.Fatalf("W20 delete_role 失败: %v", err)
+			t.Fatalf("W20 SaveUserRole 失败: %v", err)
+		}
+		if err := roles.SetChoice("qa-checker", "company/a", "high"); err != nil {
+			t.Fatalf("W20 SetChoice 失败: %v", err)
+		}
+		if err := roles.SetDisabled("qa-checker", true); err != nil {
+			t.Fatalf("W20 SetDisabled 失败: %v", err)
+		}
+
+		reloaded := subagent.NewRoleStore(env.h.app.DataDir, nil)
+		defer reloaded.Close()
+		if _, ok := reloaded.ResolveRole("", "qa-checker"); !ok ||
+			reloaded.Choices()["qa-checker"].Model != "company/a" ||
+			!reloaded.IsDisabled("qa-checker") {
+			t.Fatalf("W20 重启重读 RoleStore 未保留自定义角色与模型覆写: choices=%+v disabled=%v",
+				reloaded.Choices(), reloaded.Disabled())
+		}
+		if err := roles.DeleteUserRole("qa-checker"); err != nil {
+			t.Fatalf("W20 DeleteUserRole 失败: %v", err)
 		}
 	})
 
@@ -942,15 +870,6 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			id   string
 		}{
 			{"plume.festival", pluginapi.UISlotHomeBackdrop, "festival"},
-			{"plume.sessions", pluginapi.UISlotNativeSettings, "settings"},
-			{"plume.spawn-session", pluginapi.UISlotNativeSettings, "settings"},
-			{"plume.spawn-session", pluginapi.UISlotGeneralSettings, "general-settings"},
-			{"plume.spawn-session", pluginapi.UISlotEnvironmentSection, "started-sessions"},
-			{"plume.side-chat", pluginapi.UISlotQuoteAction, "ask-side-chat"},
-			{"plume.side-chat", pluginapi.UISlotQueueAction, "open-in-side-chat"},
-			{"plume.side-chat", pluginapi.UISlotStartPaneItem, "side-chat-tabs"},
-			{"plume.subagents", pluginapi.UISlotMentions, "subagents-mentions"},
-			{"plume.subagents", pluginapi.UISlotStartPaneItem, "subagents-tasks"},
 		}
 		for _, want := range wantSlots {
 			hits := 0
@@ -1016,129 +935,46 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		env.h.app.AgentRuntime.Approvals = nil
 		env.h.notifyAll()
 
-		// 3. 真实经 CommandHub 执行代表性内置斜杠命令（/btw、/side）。
-		env.h.applyUntil("等待 /btw 与 /side 插件斜杠命令加载完成", func() bool {
-			return env.h.app.actions.Commands().HasSlashCommand("btw") && env.h.app.actions.Commands().HasSlashCommand("side")
+		// 3. 经原生斜杠命令入口执行 /btw 与 /side，验证原生侧聊创建与打开闭环。
+		if out := env.h.app.executeMergedSlashCommand(sCard.ID, "side", ""); out != stateplugins.CommandExecDispatched {
+			t.Fatalf("W32 原生 /side 命令应成功接管执行: %+v", out)
+		}
+		env.h.applyUntil("等待原生 /side 打开侧聊面板并绑定子会话", func() bool {
+			tab, ok := env.h.activePanelTab()
+			return env.h.app.panelCtrl.IsPanelOpen() && ok && tab.Kind == string(state.PanelSideChat)
 		})
-		var btwResp pluginapi.CommandExecResponse
-		var btwFound bool
-		if err := env.runPumped("W32 执行 /btw 命令", func(ctx context.Context) error {
-			var cErr error
-			btwResp, btwFound, cErr = env.pluginRT.CommandHub().Execute(ctx, "/btw", "核验侧聊快捷提问", sCard.ID, env.h.app.SessionCWD(sCard.ID))
-			return cErr
-		}); err != nil || !btwFound || !btwResp.Handled {
-			t.Fatalf("W32 CommandHub.Execute(/btw) 未返回有效执行结果: found=%v resp=%+v err=%v", btwFound, btwResp, err)
-		}
-		var sideResp pluginapi.CommandExecResponse
-		var sideFound bool
-		if err := env.runPumped("W32 执行 /side 命令", func(ctx context.Context) error {
-			var cErr error
-			sideResp, sideFound, cErr = env.pluginRT.CommandHub().Execute(ctx, "/side", "", sCard.ID, env.h.app.SessionCWD(sCard.ID))
-			return cErr
-		}); err != nil || !sideFound || !sideResp.Handled {
-			t.Fatalf("W32 CommandHub.Execute(/side) 失败: found=%v resp=%+v err=%v", sideFound, sideResp, err)
-		}
-		var sideCmdData struct {
-			TabID         string `json:"tabId"`
-			SideSessionID string `json:"sideSessionId"`
-		}
-		if err := json.Unmarshal(sideResp.Data, &sideCmdData); err != nil || sideCmdData.TabID == "" || sideCmdData.SideSessionID == "" {
-			t.Fatalf("W32 /side 命令未返回真实侧聊标签与子会话 ID: data=%s err=%v", sideResp.Data, err)
+		if out := env.h.app.executeMergedSlashCommand(sCard.ID, "btw", "核验侧聊快捷提问"); out != stateplugins.CommandExecDispatched {
+			t.Fatalf("W32 原生 /btw 命令应成功接管执行: %+v", out)
 		}
 
-		// 4. 真实经 MentionHub 查询 @subagent 提及候选。
-		var mentionRes []extproviders.MentionResult
-		if err := env.runPumped("W32 查询 @ 提及候选", func(ctx context.Context) error {
-			mentionRes = env.pluginRT.MentionHub().Query(ctx, "exp", sCard.ID, env.h.app.SessionCWD(sCard.ID), 10)
-			return nil
-		}); err != nil {
-			t.Fatalf("W32 MentionHub.Query 失败: %v", err)
-		}
+		// 4. 验证原生子智能体角色目录返回 @explore 候选。
 		matchedMention := false
-		for _, mr := range mentionRes {
-			if mr.PluginID == "plume.subagents" && strings.HasPrefix(mr.InsertText, "@") {
+		for _, r := range env.h.app.collabSubagents.Roles().EnabledRoles(env.h.app.SessionCWD(sCard.ID)) {
+			if r.Name == "explore" {
 				matchedMention = true
 				break
 			}
 		}
 		if !matchedMention {
-			t.Fatalf("W32 MentionHub.Query(exp) 未命中 plume.subagents 真实候选: got=%+v", mentionRes)
+			t.Fatal("W32 原生子智能体角色列表未命中 explore")
 		}
 
-		// 5. 真实开始页入口（start_pane_item）文档发布与 InvokeStaticSlotSync 触发，以及定时提醒静态槽位触发。
-		env.h.applyUntil("等待 plume.side-chat 开始页槽位文档发布", func() bool {
-			for _, surf := range env.h.app.PluginSurfaces.Surfaces() {
-				if surf.Owner == "plume.side-chat" && surf.Document.Slot == uischema.SlotStartPaneItem &&
-					!surf.Document.Disabled && surf.Document.StartPaneItem != nil {
-					return true
-				}
-			}
-			return false
-		})
-		var startPaneRaw json.RawMessage
-		if err := env.runPumped("W32 触发开始页 side-chat-tabs 入口", func(ctx context.Context) error {
-			var sErr error
-			startPaneRaw, sErr = env.h.app.pluginUIMgr.InvokeStaticSlotSync(
-				ctx, "plume.side-chat", "Side Chat", "side-chat-tabs", pluginapi.UISlotStartPaneItem,
-				"open_side_session", sCard.ID,
-				map[string]any{"tabId": sideCmdData.TabID, "sideSessionId": sideCmdData.SideSessionID},
-			)
-			return sErr
-		}); err != nil || !strings.Contains(string(startPaneRaw), sideCmdData.SideSessionID) {
-			t.Fatalf("W32 开始页入口 InvokeStaticSlotSync 失败: raw=%s err=%v", startPaneRaw, err)
-		}
-
-		// 6. 真实触发选择区 quote 与队列 queue 静态槽位动作并验证端到端结果与队列清理。
-		var quoteRaw json.RawMessage
-		if err := env.runPumped("W32 触发 quote 选择区槽位动作", func(ctx context.Context) error {
-			var qErr error
-			quoteRaw, qErr = env.h.app.pluginUIMgr.InvokeStaticSlotSync(
-				ctx, "plume.side-chat", "Side Chat", "ask-side-chat", pluginapi.UISlotQuoteAction,
-				"quote", sCard.ID,
-				map[string]any{"text": "核验选择区引用到侧聊", "fromLabel": "assistant"},
-			)
-			return qErr
-		}); err != nil {
-			t.Fatalf("W32 quote 槽位动作执行失败: %v", err)
-		}
-		var quoteResp struct {
-			OK        bool   `json:"ok"`
-			QuoteID   string `json:"quoteId"`
-			Quote     string `json:"quote"`
-			SessionID string `json:"sessionId"`
-		}
-		if err := json.Unmarshal(quoteRaw, &quoteResp); err != nil || !quoteResp.OK || quoteResp.QuoteID == "" ||
-			quoteResp.Quote != "核验选择区引用到侧聊" || quoteResp.SessionID == "" {
-			t.Fatalf("W32 quote 槽位返回异常: raw=%s err=%v", quoteRaw, err)
-		}
-
+		// 5. 验证原生划选引文与主队列转侧聊端到端清理。
+		env.h.app.askInSideChatFromSelection(sCard.ID, "核验选择区引用到侧聊", "assistant")
+		env.h.settle()
 		if _, err := env.h.store.Enqueue(context.Background(), sCard.ID, session.QueueItem{
 			ID:   "q-w32-side",
 			Text: "核验队列转入侧聊动作",
 		}); err != nil {
 			t.Fatalf("W32 预置会话队列项失败: %v", err)
 		}
-		var queueRaw json.RawMessage
-		if err := env.runPumped("W32 触发 queue 排队槽位动作", func(ctx context.Context) error {
-			var qErr error
-			queueRaw, qErr = env.h.app.pluginUIMgr.InvokeStaticSlotSync(
-				ctx, "plume.side-chat", "Side Chat", "open-in-side-chat", pluginapi.UISlotQueueAction,
-				"queue", sCard.ID,
-				map[string]any{"itemId": "q-w32-side", "text": "核验队列转入侧聊动作"},
-			)
-			return qErr
-		}); err != nil {
-			t.Fatalf("W32 queue 槽位动作执行失败: %v", err)
-		}
-		var queueResp struct {
-			OK            bool   `json:"ok"`
-			SessionID     string `json:"sessionId"`
-			RemovedItemID string `json:"removedItemId"`
-			Cleared       int    `json:"cleared"`
-		}
-		if err := json.Unmarshal(queueRaw, &queueResp); err != nil || !queueResp.OK ||
-			queueResp.SessionID == "" || queueResp.RemovedItemID != "q-w32-side" || queueResp.Cleared != 1 {
-			t.Fatalf("W32 queue 槽位返回异常: raw=%s err=%v", queueRaw, err)
+		var transferredChild string
+		if err := env.runPumped("W32 执行原生队列转侧聊动作", func(ctx context.Context) error {
+			var tErr error
+			transferredChild, tErr = env.h.app.collabSideChat.TransferParentQueueItemToSideChat(ctx, sCard.ID, "", "q-w32-side")
+			return tErr
+		}); err != nil || transferredChild == "" {
+			t.Fatalf("W32 原生 TransferParentQueueItemToSideChat 失败: child=%q err=%v", transferredChild, err)
 		}
 		remainQ, err := env.h.store.ListQueue(context.Background(), sCard.ID)
 		if err != nil {
@@ -1146,7 +982,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		}
 		for _, qi := range remainQ {
 			if qi.ID == "q-w32-side" {
-				t.Fatalf("W32 queue 动作成功后源队列项 q-w32-side 必须被清理，remain=%+v", remainQ)
+				t.Fatalf("W32 队列转侧聊成功后源队列项 q-w32-side 必须被清理，remain=%+v", remainQ)
 			}
 		}
 	})
@@ -1209,19 +1045,16 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		env := newRoundTripEnv(t, nil)
 		s1 := seedTestSession(t, env.h, "W35 全量29键冷启动会话", nil)
 
-		// 为全部 5 个含业务 UI RPC 的内置原生视图插件指定真实探测方法；
+		// 为剩余含业务 UI RPC 的内置原生视图插件指定真实探测方法；
 		// plume.image V18 image-card 为零 UI RPC 纯工具插件，在 W35 中校验冷启动 MountUI -> UnmountUI 闭环与 CodeUnsupported 隔离。
 		rpcProbeFor := map[string]struct {
 			method string
 			args   func(mountSeq uint64) string
 		}{
-			"plume.spawn-session": {method: "offer.dismiss", args: func(uint64) string { return `{"offerId":"probe"}` }},
-			"plume.side-chat":     {method: "sidechat.get_settings", args: func(uint64) string { return `{}` }},
-			"plume.subagents":     {method: "subagents.list_roles", args: func(uint64) string { return `{}` }},
-			"plume.bots":          {method: "bots.list", args: func(uint64) string { return `{}` }},
+			"plume.bots": {method: "bots.list", args: func(uint64) string { return `{}` }},
 		}
 
-		// W35 Part 1：对全部 19 项静态原生键逐一走冷启动真实 pluginsdk.Server：OnUIMount -> (InvokeUIRPC) -> OnUIUnmount。
+		// W35 Part 1：对全部保留静态原生键逐一走冷启动真实 pluginsdk.Server：OnUIMount -> (InvokeUIRPC) -> OnUIUnmount。
 		w35MountKeys := expected19BuiltinNativeKeys
 		for idx, item := range w35MountKeys {
 			surfID := fmt.Sprintf("w35:%s:%s:%s:%d", item.code, item.key.PluginID, item.key.SlotID, idx+1)
@@ -1259,10 +1092,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 					if errors.As(rpcErr, &apiErr) && apiErr.Code == pluginapi.CodeUnsupported {
 						t.Fatalf("W35 [%s] %s InvokeUIRPC(%s) 返回 CodeUnsupported: %v", item.code, item.key.PluginID, probe.method, rpcErr)
 					}
-					// spawnsession 的探测带空参数预期业务参数校验错，其余必须成功。
-					if item.key.PluginID != "plume.spawn-session" {
-						t.Fatalf("W35 [%s] %s InvokeUIRPC(%s) 失败: %v", item.code, item.key.PluginID, probe.method, rpcErr)
-					}
+					t.Fatalf("W35 [%s] %s InvokeUIRPC(%s) 失败: %v", item.code, item.key.PluginID, probe.method, rpcErr)
 				}
 			}
 
@@ -1285,36 +1115,33 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			}
 		}
 
-		// W35 Part 1b：直连全部 5 个真实内置原生视图插件的 ContractSpec（真实 pluginsdk.Server），
-		// 以同步 KindRequest(OpUIUnmount) 证明全部 13 项原生键在插件侧注册并执行了 OnUIUnmount（零吞 CodeUnsupported、精确卸载计数），
-		// 并对有状态事件广播插件实证卸载后不再向已卸载 surfaceId 发布新事件（同步 ContractSpec 通道 + 真实 Runtime 通知通道双层验证）。
-		t.Run("all_5_contract_specs_real_plugin_unmount_proof", func(t *testing.T) {
+		// W35 Part 1b：直连全部 2 个剩余内置原生视图插件的 ContractSpec（真实 pluginsdk.Server），
+		// 以同步 KindRequest(OpUIUnmount) 证明全部 3 项原生键在插件侧注册并执行了 OnUIUnmount，
+		// 并通过探针契约插件经真实 Runtime sendNotify 通道实证卸载后不再向已卸载 surfaceId 发布新事件。
+		t.Run("all_2_contract_specs_real_plugin_unmount_proof", func(t *testing.T) {
 			contractRunners := map[string]func(context.Context, io.Reader, io.Writer) error{
-				"plume.spawn-session": builtinContractRun(collabspawnsession.ContractSpec(pluginapi.Identity{ID: "plume.spawn-session", Version: "1.0.0"})),
-				"plume.side-chat":     builtinContractRun(collabsidechat.ContractSpec(pluginapi.Identity{ID: "plume.side-chat", Version: "1.0.0"})),
-				"plume.subagents":     builtinContractRun(collabsubagents.ContractSpec(pluginapi.Identity{ID: "plume.subagents", Version: "1.0.0"})),
-				"plume.image":         builtinContractRun(opsimage.ContractSpec(pluginapi.Identity{ID: "plume.image", Version: "1.0.0"})),
-				"plume.bots":          builtinContractRun(collabbots.ContractSpec(pluginapi.Identity{ID: "plume.bots", Version: "1.0.0"}, collabbots.Options{})),
+				"plume.image": builtinContractRun(opsimage.ContractSpec(pluginapi.Identity{ID: "plume.image", Version: "1.0.0"})),
+				"plume.bots":  builtinContractRun(collabbots.ContractSpec(pluginapi.Identity{ID: "plume.bots", Version: "1.0.0"}, collabbots.Options{})),
 			}
-			if len(contractRunners) != 5 {
-				t.Fatalf("W35 期望覆盖 5 个内置原生视图插件，实际=%d", len(contractRunners))
+			if len(contractRunners) != 2 {
+				t.Fatalf("W35 期望覆盖 2 个内置原生视图插件，实际=%d", len(contractRunners))
 			}
 
 			keysByPlugin := make(map[string][]struct {
 				code string
 				key  pluginui.NativeViewKey
-			}, 5)
+			}, 2)
 			for _, item := range w35MountKeys {
 				keysByPlugin[item.key.PluginID] = append(keysByPlugin[item.key.PluginID], item)
 			}
 
 			var pluginSideUnmounts atomic.Int32
-			testedPlugins := make(map[string]bool, 8)
+			testedPlugins := make(map[string]bool, 4)
 
 			for pid, runStream := range contractRunners {
 				items := keysByPlugin[pid]
 				if len(items) == 0 {
-					t.Fatalf("W35 插件 %s 在 26 键清单中无条目", pid)
+					t.Fatalf("W35 插件 %s 在原生键清单中无条目", pid)
 				}
 				testedPlugins[pid] = true
 
@@ -1332,8 +1159,6 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 					}); err != nil {
 						t.Fatalf("W35-direct [%s] %s OnUIMount 失败: %v", item.code, pid, err)
 					}
-					// 以 KindRequest 发送 OpUIUnmount：若插件未注册 OnUIUnmount，pluginsdk.Server 必然返回 CodeUnsupported；
-					// 注册后同步执行真实 handleUIUnmount 并返回 ok=true，确保插件侧卸载真实落盘/注销。
 					if err := peer.unmountUI(pluginapi.UIUnmountBody{
 						SurfaceID: surfID,
 						MountSeq:  seq,
@@ -1343,59 +1168,71 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 					}
 					pluginSideUnmounts.Add(1)
 				}
-
-				// 针对代表性插件进一步实证：插件侧注销挂载状态后不再向已卸载 surfaceId 发布新事件，或触发预期资源释放。
-				switch pid {
-				case "plume.side-chat":
-					const setA, setB = "w35-direct:sidechat:setA", "w35-direct:sidechat:setB"
-					if err := peer.mountUI(pluginapi.UIMountRequest{
-						SurfaceID: setA, SlotID: "settings", Kind: pluginapi.UISlotNativeSettings, MountSeq: 201,
-					}); err != nil {
-						t.Fatalf("W35-direct sidechat mount setA 失败: %v", err)
-					}
-					if err := peer.mountUI(pluginapi.UIMountRequest{
-						SurfaceID: setB, SlotID: "settings", Kind: pluginapi.UISlotNativeSettings, MountSeq: 202,
-					}); err != nil {
-						t.Fatalf("W35-direct sidechat mount setB 失败: %v", err)
-					}
-					if _, err := peer.callUIRPC(pluginapi.UIRPCRequest{
-						SurfaceID: setB, Method: "sidechat.set_settings",
-						Args: json.RawMessage(`{"defaultModelId":"company/a","confirmCloseTab":true}`),
-					}); err != nil {
-						t.Fatalf("W35-direct sidechat.set_settings #1 失败: %v", err)
-					}
-					if !peer.waitPublishedCountAtLeast(setA, 1) || !peer.waitPublishedCountAtLeast(setB, 1) {
-						t.Fatalf("W35-direct sidechat 卸载前双设置视图均应收到变更广播: setA=%d setB=%d",
-							peer.publishedCount(setA), peer.publishedCount(setB))
-					}
-					if err := peer.unmountUI(pluginapi.UIUnmountBody{
-						SurfaceID: setA, MountSeq: 201, Reason: "w35_silence_check",
-					}); err != nil {
-						t.Fatalf("W35-direct sidechat unmount setA 失败: %v", err)
-					}
-					beforeA := peer.publishedCount(setA)
-					beforeB := peer.publishedCount(setB)
-					if _, err := peer.callUIRPC(pluginapi.UIRPCRequest{
-						SurfaceID: setB, Method: "sidechat.set_settings",
-						Args: json.RawMessage(`{"defaultModelId":"company/b","confirmCloseTab":false}`),
-					}); err != nil {
-						t.Fatalf("W35-direct sidechat.set_settings #2 失败: %v", err)
-					}
-					if !peer.waitPublishedCountAtLeast(setB, beforeB+1) {
-						t.Fatalf("W35-direct sidechat 卸载 setA 后存活 setB 仍应收到广播: beforeB=%d afterB=%d", beforeB, peer.publishedCount(setB))
-					}
-					if afterA := peer.publishedCount(setA); afterA != beforeA {
-						t.Fatalf("W35-direct sidechat 卸载后插件侧绝不可再向已卸载 setA 发布事件: before=%d after=%d", beforeA, afterA)
-					}
-				}
 				peer.close()
 			}
-			if len(testedPlugins) != 5 || pluginSideUnmounts.Load() != 13 {
+			if len(testedPlugins) != 2 || pluginSideUnmounts.Load() != 3 {
 				t.Fatalf("W35-direct 插件侧真实卸载统计不完整: plugins=%d unmounts=%d", len(testedPlugins), pluginSideUnmounts.Load())
 			}
 
-			// 再经真实 env.pluginRT（sendNotify 路径 + 真实 CapRouter/Store/webHost）挂接原始 ui.publish 窃听回调，
-			// 验证 UnmountUI 通知真实送达插件后，plume.side-chat 停止向已卸载 surfaceId 发送新事件。
+			// 注册有状态广播探针契约插件，经真实 env.pluginRT（sendNotify 路径）验证 UnmountUI 送达后不再向已卸载 surfaceId 发布事件。
+			const probePID = "plume.unmount-silence-probe"
+			if err := env.pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+				Manifest: pluginapi.Manifest{
+					ManifestVersion: pluginapi.ManifestVersion,
+					ID:              probePID,
+					Version:         "1.0.0",
+					DisplayName:     "Unmount Silence Probe",
+					API:             pluginapi.V2_14Range,
+					Runtime:         pluginapi.RuntimeNativeBin,
+					Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+					UISlots: []pluginapi.UISlotDecl{{
+						Kind:  pluginapi.UISlotNativeSettings,
+						ID:    "settings",
+						Title: "Probe Settings",
+					}},
+				},
+				RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
+					srv := pluginsdk.New(pluginapi.Identity{ID: probePID, Version: "1.0.0"})
+					var mu sync.Mutex
+					mounted := map[string]uint64{}
+					var rev uint64
+					_ = srv.OnUIMount(func(_ context.Context, req pluginapi.UIMountRequest, _ *pluginsdk.Host) error {
+						mu.Lock()
+						mounted[req.SurfaceID] = req.MountSeq
+						mu.Unlock()
+						return nil
+					})
+					_ = srv.OnUIUnmount(func(_ context.Context, body pluginapi.UIUnmountBody, _ *pluginsdk.Host) error {
+						mu.Lock()
+						if seq, ok := mounted[body.SurfaceID]; ok && (body.MountSeq == 0 || body.MountSeq == seq) {
+							delete(mounted, body.SurfaceID)
+						}
+						mu.Unlock()
+						return nil
+					})
+					_ = srv.OnUIRPC(func(ctx context.Context, _ pluginapi.UIRPCRequest, host *pluginsdk.Host) (pluginapi.UIRPCResponse, error) {
+						mu.Lock()
+						snapshot := make(map[string]uint64, len(mounted))
+						for k, v := range mounted {
+							snapshot[k] = v
+						}
+						rev++
+						curRev := rev
+						mu.Unlock()
+						for sid, seq := range snapshot {
+							_ = host.PublishUI(ctx, pluginapi.UIPublishBody{
+								SurfaceID: sid, SlotID: "settings", MountSeq: seq, Revision: curRev,
+								Event: "probe.updated", Payload: json.RawMessage(`{}`),
+							})
+						}
+						return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"ok":true}`)}, nil
+					})
+					return srv.RunStream(ctx, r, w)
+				},
+			}); err != nil {
+				t.Fatalf("W35-rt 注册卸载静默探针插件失败: %v", err)
+			}
+
 			var tapMu sync.Mutex
 			tapCounts := map[string]int{}
 			env.pluginRT.SetUIHTMLPublishCallback(func(pluginID, instanceGen string, body pluginapi.UIPublishBody) {
@@ -1417,72 +1254,57 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				tapMu.Unlock()
 			}
 
-			for _, tc := range []struct {
-				pid    string
-				slot   pluginapi.UISlotKind
-				slotID string
-				surfA  string
-				surfB  string
-				mutate func(gen string, seq uint64, round int) error
-			}{
-				{
-					pid: "plume.side-chat", slot: pluginapi.UISlotNativeSettings, slotID: "settings",
-					surfA: "ext:plume.side-chat:settings:rtA", surfB: "ext:plume.side-chat:settings:rtB",
-					mutate: func(gen string, seq uint64, round int) error {
-						_, err := env.invokeMountedRPC("plume.side-chat", gen, seq, pluginapi.UIRPCRequest{
-							SurfaceID: "ext:plume.side-chat:settings:rtB", Method: "sidechat.set_settings",
-							Args: json.RawMessage(fmt.Sprintf(`{"defaultModelId":"company/m-%d","confirmCloseTab":%v}`, round, round%2 == 0)),
-						})
-						return err
-					},
-				},
-			} {
-				_, seqA := env.mountNativeViaManager(pluginui.NativeViewContext{
-					PluginID: tc.pid, Slot: tc.slot, SlotID: tc.slotID, SurfaceID: tc.surfA, Shown: true,
+			const surfA, surfB = "ext:plume.unmount-silence-probe:settings:rtA", "ext:plume.unmount-silence-probe:settings:rtB"
+			_, seqA := env.mountNativeViaManager(pluginui.NativeViewContext{
+				PluginID: probePID, Slot: pluginapi.UISlotNativeSettings, SlotID: "settings", SurfaceID: surfA, Shown: true,
+			})
+			genB, seqB := env.mountNativeViaManager(pluginui.NativeViewContext{
+				PluginID: probePID, Slot: pluginapi.UISlotNativeSettings, SlotID: "settings", SurfaceID: surfB, Shown: true,
+			})
+			mutateProbe := func(round int) error {
+				_, err := env.invokeMountedRPC(probePID, genB, seqB, pluginapi.UIRPCRequest{
+					SurfaceID: surfB, Method: "probe.broadcast",
+					Args: json.RawMessage(fmt.Sprintf(`{"round":%d}`, round)),
 				})
-				genB, seqB := env.mountNativeViaManager(pluginui.NativeViewContext{
-					PluginID: tc.pid, Slot: tc.slot, SlotID: tc.slotID, SurfaceID: tc.surfB, Shown: true,
-				})
-				resetTap(tc.pid, tc.surfA, tc.surfB)
-				if err := tc.mutate(genB, seqB, 1); err != nil {
-					t.Fatalf("W35-rt %s 卸载前变更失败: %v", tc.pid, err)
-				}
-				env.h.applyUntil("等待 "+tc.pid+" 卸载前双表面均收到原始 ui.publish", func() bool {
-					return tapCount(tc.pid, tc.surfA) > 0 && tapCount(tc.pid, tc.surfB) > 0
-				})
-
-				// 经真实 Manager/Runtime sendNotify 卸载 surfA，再有界轮询确认插件侧注销生效且后续连续变更均不再向 surfA 发布事件。
-				env.unmountNativeViaManager(tc.surfA, seqA)
-				unmountedObserved := false
-				for round := 2; round <= 12; round++ {
-					resetTap(tc.pid, tc.surfA, tc.surfB)
-					if err := tc.mutate(genB, seqB, round); err != nil {
-						t.Fatalf("W35-rt %s 卸载后第 %d 轮变更失败: %v", tc.pid, round, err)
-					}
-					env.h.applyUntil("等待 "+tc.pid+" 存活表面收到新广播", func() bool {
-						return tapCount(tc.pid, tc.surfB) > 0
-					})
-					if tapCount(tc.pid, tc.surfA) == 0 {
-						unmountedObserved = true
-						break
-					}
-				}
-				if !unmountedObserved {
-					t.Fatalf("W35-rt %s 真实 UnmountUI(sendNotify) 后插件侧未注销 surfA，仍持续收到 ui.publish", tc.pid)
-				}
-				// 额外复核一轮变更确认已卸载表面持续严格静默。
-				resetTap(tc.pid, tc.surfA, tc.surfB)
-				if err := tc.mutate(genB, seqB, 20); err != nil {
-					t.Fatalf("W35-rt %s 静默复核变更失败: %v", tc.pid, err)
-				}
-				env.h.applyUntil("等待 "+tc.pid+" 复核轮存活表面收到广播", func() bool {
-					return tapCount(tc.pid, tc.surfB) > 0
-				})
-				if gotA := tapCount(tc.pid, tc.surfA); gotA != 0 {
-					t.Fatalf("W35-rt %s 卸载后复核轮仍向已卸载 surfA 泄漏 %d 条 ui.publish", tc.pid, gotA)
-				}
-				env.unmountNativeViaManager(tc.surfB, seqB)
+				return err
 			}
+			resetTap(probePID, surfA, surfB)
+			if err := mutateProbe(1); err != nil {
+				t.Fatalf("W35-rt probe 卸载前广播失败: %v", err)
+			}
+			env.h.applyUntil("等待 probe 卸载前双表面均收到原始 ui.publish", func() bool {
+				return tapCount(probePID, surfA) > 0 && tapCount(probePID, surfB) > 0
+			})
+
+			env.unmountNativeViaManager(surfA, seqA)
+			unmountedObserved := false
+			for round := 2; round <= 12; round++ {
+				resetTap(probePID, surfA, surfB)
+				if err := mutateProbe(round); err != nil {
+					t.Fatalf("W35-rt probe 卸载后第 %d 轮广播失败: %v", round, err)
+				}
+				env.h.applyUntil("等待 probe 存活表面收到新广播", func() bool {
+					return tapCount(probePID, surfB) > 0
+				})
+				if tapCount(probePID, surfA) == 0 {
+					unmountedObserved = true
+					break
+				}
+			}
+			if !unmountedObserved {
+				t.Fatal("W35-rt probe 真实 UnmountUI(sendNotify) 后插件侧未注销 surfA，仍持续收到 ui.publish")
+			}
+			resetTap(probePID, surfA, surfB)
+			if err := mutateProbe(20); err != nil {
+				t.Fatalf("W35-rt probe 静默复核广播失败: %v", err)
+			}
+			env.h.applyUntil("等待 probe 复核轮存活表面收到广播", func() bool {
+				return tapCount(probePID, surfB) > 0
+			})
+			if gotA := tapCount(probePID, surfA); gotA != 0 {
+				t.Fatalf("W35-rt probe 卸载后复核轮仍向已卸载 surfA 泄漏 %d 条 ui.publish", gotA)
+			}
+			env.unmountNativeViaManager(surfB, seqB)
 		})
 
 		// W34–W35 Part 2：四项竞态与恢复边界验证（受控 RuntimeFacade 驱动真实 pluginui.Manager 状态机）。

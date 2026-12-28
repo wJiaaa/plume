@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/settings/dialog/defaultmodels"
+	sidechatset "plume/internal/app/settings/dialog/sidechat"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -46,41 +47,21 @@ func (a *view) loadDefaultModelsMemorySync(st *defaultmodels.State) {
 	}
 }
 
-func composerModelPickerOptions(models []state.ComposerModel) []modelpicker.Option {
-	opts := make([]modelpicker.Option, 0, len(models))
-	for _, mdl := range models {
-		id := strings.TrimSpace(mdl.Id)
-		if id == "" {
-			continue
-		}
-		opts = append(opts, modelpicker.Option{
-			ID:       id,
-			ModelID:  strings.TrimSpace(mdl.ModelID),
-			Name:     strings.TrimSpace(mdl.Name),
-			Provider: strings.TrimSpace(mdl.Provider),
-			Window:   strings.TrimSpace(mdl.Window),
-		})
-	}
-	return opts
-}
-
 func (a *view) sideChatDefaultModelValue() (string, bool) {
-	if a.host.SideChatDefaultModel == nil {
+	if a == nil || a.app == nil {
 		return "", false
 	}
-	id, enabled := a.host.SideChatDefaultModel()
-	return strings.TrimSpace(id), enabled
+	return strings.TrimSpace(a.app.Prefs.SideChatDefaultModel()), a.app.Prefs.PluginEnabled(sidechatset.PluginID, true)
 }
 
 func (a *view) saveSideChatDefaultModel(modelID string) error {
-	trimmed := strings.TrimSpace(modelID)
-	if a.host.SetSideChatDefaultModel == nil {
+	if a == nil || a.app == nil {
 		return nil
 	}
-	if err := a.host.SetSideChatDefaultModel(trimmed); err != nil {
-		return err
-	}
-	_, enabled := a.sideChatDefaultModelValue()
+	trimmed := strings.TrimSpace(modelID)
+	a.app.Prefs.SetSideChatDefaultModel(trimmed)
+	a.app.SavePreferences()
+	enabled := a.app.Prefs.PluginEnabled(sidechatset.PluginID, true)
 	a.app.Settings.SetSideChatSettings(trimmed, enabled)
 	return nil
 }
@@ -156,11 +137,11 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 		},
 		ChatModels: func() []modelpicker.Option {
 			_ = a.app.ModelCatalogRev()
-			return composerModelPickerOptions(a.app.Models)
+			return state.ComposerModelPickerOptions(a.app.Models)
 		},
 		ImageModels: func() []modelpicker.Option {
 			_ = a.app.ModelCatalogRev()
-			return composerModelPickerOptions(setproviders.ImageModels(a.app))
+			return state.ComposerModelPickerOptions(setproviders.ImageModels(a.app))
 		},
 		EffectiveImageHint: func() string {
 			_ = a.app.ModelCatalogRev()

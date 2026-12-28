@@ -261,7 +261,7 @@ func (a *view) populateEnvironmentOverviewCtx(ctx *envreg.ProviderContext, loc s
 	}
 	if a.host.LaunchPanelKind != nil {
 		ctx.OnOpenAllSubagents = func() {
-			a.host.LaunchPanelKind(state.PanelTabKind("subagents"))
+			a.host.LaunchPanelKind(state.PanelSubagents)
 			a.focusMainWindowIf(fromPopout)
 		}
 	}
@@ -321,6 +321,12 @@ func (a *view) buildOverviewPluginEntries(loc string, m locales.Messages, plugSn
 				})
 			}
 		}
+		if ui.Untrack(func() bool { return a.app.Prefs.PluginEnabled("plume.side-chat", true) }) {
+			addBuiltIn(state.PanelSideChat, m.SideChatPanelTitle(), m.SideChatPanelTitle(), icons.MessagesSquare)
+		}
+		if ui.Untrack(func() bool { return a.app.Prefs.PluginEnabled("plume.subagents", true) }) {
+			addBuiltIn(state.PanelSubagents, m.SubagentsPanelTitle(), m.SubagentsPanelTitle(), icons.Bot)
+		}
 		addBuiltIn(state.PanelTasks, "后台任务", "Background Tasks", icons.Activity)
 	}
 	if a.host.OpenRailPage != nil {
@@ -370,7 +376,7 @@ func (a *view) collectOverviewSubagents(sid string, plugSnap state.StartPanePlug
 				title = s.ID
 			}
 			sv := a.app.Views[s.ID]
-			running := sv != nil && sv.Loading
+			running := sv != nil && sv.Cancel != nil
 			out = append(out, envreg.SubagentItem{
 				SessionID: s.ID,
 				Title:     title,
@@ -395,7 +401,7 @@ func (a *view) collectOverviewSideQuestions(sid string) []envreg.SideQuestionIte
 			title = s.ID
 		}
 		sv := a.app.Views[s.ID]
-		running := sv != nil && sv.Loading
+		running := sv != nil && sv.Cancel != nil
 		out = append(out, envreg.SideQuestionItem{
 			SessionID: s.ID,
 			Title:     title,

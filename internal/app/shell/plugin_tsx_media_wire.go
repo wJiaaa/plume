@@ -4,20 +4,38 @@ package shell
 
 import (
 	"cmp"
+	"context"
+	"fmt"
 	"log"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	chatcomposer "plume/internal/app/chat/composer"
+	chattranscript "plume/internal/app/chat/transcript"
+	chatcards "plume/internal/app/chat/transcript/cards"
 	deskannotate "plume/internal/app/desktop/annotate"
 	deskmedia "plume/internal/app/desktop/media"
+	panelsidechat "plume/internal/app/panel/sidechat"
+	panelsubagents "plume/internal/app/panel/subagents"
 	"plume/internal/app/shell/appearancehost"
+	"plume/internal/app/shell/pluginops/collab"
 	"plume/internal/app/shell/pluginui"
+	collabsidechat "plume/internal/app/shell/turnctl/collab/sidechat"
+	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
+	"plume/internal/app/state"
+	"plume/internal/app/state/extensions/collabdata"
+	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/agent/delivery"
+	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/display"
 )
 
 type pendingTSXAnnotate struct {
@@ -286,4 +304,333 @@ func (a *app) startTSXAnnotateMedia(
 		return
 	}
 	openOnUI()
+}
+
+func (a *app) hasPluginOrCollabModalOpen() bool {
+	if a == nil {
+		return false
+	}
+	if a.extUI != nil && a.extUI.HasNativeModalOpen() {
+		return true
+	}
+	if a.panelCtrl != nil {
+		for _, id := range a.panelCtrl.MainTabIDsByKind(state.PanelSideChat) {
+			if panelsidechat.HasOpenCloseConfirm(&a.panels.sidechat, id) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (a *app) wireNativeCollabPanelHosts() {
+	a.wireNativeSideChatPanelHost()
+	a.wireNativeSubagentsPanelHost()
+}
+
+func (a *app) wireNativeSideChatPanelHost() {
+	sh := &a.panels.sidechat
+	sh.WatchLocal = func(c *ui.Context, fn func()) func() {
+		if a.collabSideChat == nil || fn == nil {
+			return func() {}
+		}
+		return a.collabSideChat.Subscribe(func(_ string) {
+			if c != nil {
+				c.Post(fn)
+			}
+		})
+	}
+	sh.Snapshot = func(tabID int, parentID, childID, tabKey string) collabdata.SideChatPanelSnapshot {
+		cid := strings.TrimSpace(childID)
+		if cid == "" {
+			if suffix, ok := strings.CutPrefix(strings.TrimSpace(tabKey), string(state.PanelSideChat)+":"); ok {
+				cid = strings.TrimSpace(suffix)
+			}
+		}
+		if a.collabSideChat == nil {
+			return collabdata.SideChatPanelSnapshot{ParentSessionID: parentID, ChildSessionID: cid, TabKey: tabKey}
+		}
+		return a.collabSideChat.PanelSnapshot(a.lifecycleCtx(), parentID, cid, tabKey, panelsidechat.HasOpenCloseConfirm(&a.panels.sidechat, tabID))
+	}
+	sh.BuildChild = func(ref statewf.PanelTabRef, childSessionID string, aboveComposer func()) {
+		if !turnhost.VerifyChildSessionOwnership(&a.App, collabsidechat.ModuleID, ref.Owner.SessionID, ref.Owner.SessionID, childSessionID, false) {
+			return
+		}
+		if a.sideChatChildPanes == nil {
+			a.sideChatChildPanes = map[int]*chattranscript.ChildPane{}
+		}
+		cp := a.sideChatChildPanes[ref.ID]
+		if cp == nil {
+			cp = chattranscript.NewChildPane(&a.chat.transcript)
+			a.sideChatChildPanes[ref.ID] = cp
+		}
+		paneID := fmt.Sprintf("sidechat-%d-%s", ref.ID, childSessionID)
+		ui.OnCleanup(func() { cp.Release(paneID) })
+		cp.Build(&a.App, chattranscript.ChildPaneOptions{
+			PaneID:            paneID,
+			SessionID:         childSessionID,
+			Popout:            panelsidechat.IsPopoutTab(&a.panels.sidechat, ref.ID),
+			Placeholder:       ui.Untrack(locales.SideChatComposerPlaceholder),
+			EmptySlot:         func() { panelsidechat.BuildEmptyState("sidechat-empty-" + paneID) },
+			AboveComposerSlot: aboveComposer,
+			ClaimApprovals:    true,
+		})
+	}
+	sh.BuildPendingComposer = func() { chatcomposer.BuildPendingChildComposer(&a.App) }
+	sh.AddChildQuote = a.addSideChatChildQuote
+	sh.RefillChildDraft = a.refillSideChatChildDraft
+	sh.CreateSideChat = func(parentID, initialPrompt string, done func(string, error)) {
+		if a.collabSideChat == nil {
+			if done != nil {
+				done("", fmt.Errorf("sidechat module unavailable"))
+			}
+			return
+		}
+		a.RT.Spawn(func() {
+			ctx, cancel := context.WithTimeout(a.lifecycleCtx(), 10*time.Second)
+			defer cancel()
+			sum, err := a.collabSideChat.CreateSideChatSession(ctx, parentID, initialPrompt)
+			if done != nil {
+				a.RT.PostUI(func() { done(sum.ID, err) })
+			}
+		})
+	}
+	sh.DeleteSideChat = func(childSessionID string, done func(error)) {
+		if a.collabSideChat == nil {
+			if done != nil {
+				done(nil)
+			}
+			return
+		}
+		a.RT.Spawn(func() {
+			ctx, cancel := context.WithTimeout(a.lifecycleCtx(), 10*time.Second)
+			defer cancel()
+			err := a.collabSideChat.DeleteSideChatSession(ctx, childSessionID)
+			if done != nil {
+				a.RT.PostUI(func() { done(err) })
+			}
+		})
+	}
+	sh.SideSessionHasMessages = func(childSessionID string) bool {
+		return a.collabSideChat != nil && a.collabSideChat.SideSessionHasMessages(a.lifecycleCtx(), childSessionID)
+	}
+	sh.ConfirmCloseEnabled = func() bool { return ui.Untrack(a.Prefs.SideChatConfirmCloseTab) }
+	sh.SetConfirmCloseEnabled = func(enabled bool) error {
+		a.Prefs.SetSideChatConfirmCloseTab(enabled)
+		a.SavePreferences()
+		return nil
+	}
+	sh.DispatchAction = func(req collabdata.SideChatDispatchActionRequest, done func(collabdata.SideChatDispatchActionResult, error)) {
+		if a.collabSideChat == nil {
+			if done != nil {
+				done(collabdata.SideChatDispatchActionResult{}, fmt.Errorf("sidechat module unavailable"))
+			}
+			return
+		}
+		a.RT.Spawn(func() {
+			ctx, cancel := context.WithTimeout(a.lifecycleCtx(), 10*time.Second)
+			defer cancel()
+			res, err := a.collabSideChat.ExecuteDispatchAction(ctx, req)
+			if done != nil {
+				a.RT.PostUI(func() { done(res, err) })
+			}
+		})
+	}
+	sh.OpenNewTab = func(parentID string) {
+		_, _ = a.collab.OpenSideChatTab(collab.SideChatOpenTabRequest{ParentSessionID: parentID, NewTab: true})
+	}
+	sh.OnVisibilityChange = func(tabID int, childSessionID string, visible bool) {
+		a.setVisibleSideChatTab(tabID, childSessionID, visible)
+		if visible && strings.TrimSpace(childSessionID) != "" && a.collabSideChat != nil {
+			a.collabSideChat.MarkSideRead(childSessionID)
+			a.RT.PostUI(func() { a.PanelSignals().BumpTabMeta() })
+		}
+	}
+	sh.NotifyOverlayOpen = func(_ int, _ bool) { a.PanelSignals().BumpFrame() }
+}
+
+func (a *app) addSideChatChildQuote(tabID int, childSessionID, quoteText, fromRole string) bool {
+	if fromRole != "user" {
+		fromRole = "assistant"
+	}
+	if cp := a.sideChatChildPanes[tabID]; cp != nil {
+		paneID := fmt.Sprintf("sidechat-%d-%s", tabID, childSessionID)
+		if p := cp.Lookup(paneID); p != nil {
+			comp := p.EnsureComposer()
+			comp.NextQuoteID++
+			comp.Quotes = append(comp.Quotes, state.DraftQuote{
+				Id:            fmt.Sprintf("sq-%d", comp.NextQuoteID),
+				Text:          quoteText,
+				From:          fromRole,
+				PendingInsert: true,
+			})
+			a.SavePaneDraft(p)
+			comp.ComposerSignals().BumpDraft()
+			cp.FocusComposer(paneID)
+			return true
+		}
+	}
+	draft := a.SavedSessionDraft(childSessionID)
+	draft.Quotes = append(draft.Quotes, state.DraftQuote{
+		Id:            fmt.Sprintf("sq-%d", len(draft.Quotes)+1),
+		Text:          quoteText,
+		From:          fromRole,
+		PendingInsert: true,
+	})
+	a.SaveSessionDraft(childSessionID, draft)
+	return true
+}
+
+func (a *app) refillSideChatChildDraft(tabID int, childSessionID, draftText string) bool {
+	cp := a.sideChatChildPanes[tabID]
+	if cp == nil {
+		return false
+	}
+	paneID := fmt.Sprintf("sidechat-%d-%s", tabID, childSessionID)
+	p := cp.Lookup(paneID)
+	if p == nil {
+		return false
+	}
+	comp := p.EnsureComposer()
+	comp.Input = draftText
+	comp.PendingDraft = draftText
+	comp.PendingFocusEnd = true
+	comp.ComposerSignals().PushDraftSync(draftText, false, false, true)
+	comp.ComposerSignals().BumpDraft()
+	cp.FocusComposer(paneID)
+	return true
+}
+
+func (a *app) wireNativeSubagentsPanelHost() {
+	uh := &a.panels.subagents
+	uh.LoadSnapshot = a.loadSubagentPanelSnapshot
+	uh.WatchTasks = func(c *ui.Context, fn func()) func() {
+		if a.RT == nil || a.RT.Collab == nil || a.RT.Collab.Tasks() == nil || fn == nil {
+			return func() {}
+		}
+		return a.RT.Collab.Tasks().Subscribe(func(_ string) {
+			if c != nil {
+				c.Post(fn)
+			}
+		})
+	}
+	uh.StopTask = func(parentSessionID, taskID string) error {
+		if a.collabSubagents == nil {
+			return nil
+		}
+		a.RT.Spawn(func() {
+			ctx, cancel := context.WithTimeout(a.lifecycleCtx(), 5*time.Second)
+			defer cancel()
+			_, _ = a.collabSubagents.StopTask(ctx, parentSessionID, taskID, "user_cancelled")
+		})
+		return nil
+	}
+	uh.BuildChild = func(childSessionID string, cfg panelsubagents.ChildPaneConfig) {
+		if !turnhost.VerifyChildSessionOwnership(&a.App, subagent.ModuleID, "", "", childSessionID, true) {
+			return
+		}
+		cp := chattranscript.NewChildPane(&a.chat.transcript)
+		paneID := "subagent-" + childSessionID
+		ui.OnCleanup(func() { cp.ReleaseAll() })
+		cp.Build(&a.App, chattranscript.ChildPaneOptions{
+			PaneID:             paneID,
+			SessionID:          childSessionID,
+			SteerMode:          true,
+			ComposerDisabled:   cfg.ComposerDisabled,
+			ReadOnlyModelBadge: cfg.ReadOnlyModelBadge,
+			ModelBadgeTip:      cfg.ModelBadgeTip,
+			Placeholder:        cfg.Placeholder,
+			EmptySlot:          cfg.EmptySlot,
+			RenderFirstUserMsg: cfg.RenderFirstUserMsg,
+			RenderTurnFooter:   cfg.RenderTurnFooter,
+			FilterReplyText:    cfg.FilterReplyText,
+			ClaimApprovals:     false,
+		})
+	}
+	uh.ChildLiveMeta = a.subagentChildLiveMeta
+	uh.EngineMeta = a.collab.EngineMeta
+	uh.RoleAvatars = a.subagentRoleAvatars
+	uh.DraftInParent = func(parentSessionID, text, toast string) {
+		a.sessions.ApplyComposerDraft(parentSessionID, text, false, nil)
+		if msg := strings.TrimSpace(toast); msg != "" {
+			a.PushToast(ui.Toast{Title: msg, Type: "info"})
+		}
+	}
+	uh.OnSelectedTask = a.collab.SetSelectedSubagentTaskID
+}
+
+func (a *app) subagentRoleAvatars() map[string]display.Avatar {
+	if a == nil || a.collabSubagents == nil || a.collabSubagents.Roles() == nil {
+		return nil
+	}
+	roles := a.collabSubagents.Roles().AllRoles(a.CurrentSessionCWD())
+	seeds := make([]display.AvatarSeed, len(roles))
+	for i, r := range roles {
+		seeds[i] = display.AvatarSeed{Name: r.Name, Avatar: r.Avatar}
+	}
+	return display.AssignAvatars(seeds, nil)
+}
+
+func (a *app) subagentChildLiveMeta(childSessionID string) collabdata.ChildLiveMeta {
+	sid := strings.TrimSpace(childSessionID)
+	if a == nil || sid == "" {
+		return collabdata.ChildLiveMeta{}
+	}
+	var msgs []*state.ChatMessage
+	if v := a.Views[sid]; v != nil {
+		msgs = v.Messages
+	}
+	m := state.DeriveChildSessionLiveMeta(sid, a.AgentRuntime.Approvals, msgs)
+	return collabdata.ChildLiveMeta{
+		WaitingApproval: m.WaitingApproval,
+		Reconnecting:    m.Reconnecting,
+		Writing:         m.Writing,
+		CurrentActivity: cmp.Or(chattranscript.SessionToolActivity(&a.App, sid), m.CurrentActivity),
+	}
+}
+
+func (a *app) loadSubagentPanelSnapshot(parentSessionID, boundTaskID string) collabdata.SubagentPanelSnapshot {
+	if a == nil {
+		return collabdata.SubagentPanelSnapshot{ParentSessionID: strings.TrimSpace(parentSessionID), SelectedTaskID: strings.TrimSpace(boundTaskID)}
+	}
+	pid := cmp.Or(strings.TrimSpace(parentSessionID), strings.TrimSpace(a.PanelSessionID()), strings.TrimSpace(a.ActiveSessionID()))
+	if pid == "" || a.RT == nil || a.RT.Collab == nil || a.RT.Collab.Tasks() == nil {
+		return collabdata.SubagentPanelSnapshot{ParentSessionID: pid, SelectedTaskID: strings.TrimSpace(boundTaskID)}
+	}
+	all := a.RT.Collab.Tasks().ListForParent(pid)
+	var recs []delivery.TaskRecord
+	for _, r := range all {
+		if r.Origin == "" || r.Origin == delivery.TaskOriginLocal || r.Origin == delivery.TaskOriginProviderNative {
+			recs = append(recs, r)
+		}
+	}
+	tasks := collabdata.TaskSnapshotsFromRecords(recs)
+	for i := range tasks {
+		if cid := strings.TrimSpace(tasks[i].ChildSessionID); cid != "" {
+			lm := a.subagentChildLiveMeta(cid)
+			tasks[i].WaitingApproval = lm.WaitingApproval
+			tasks[i].Reconnecting = lm.Reconnecting
+			tasks[i].Writing = lm.Writing
+			tasks[i].CurrentActivity = cmp.Or(lm.CurrentActivity, tasks[i].CurrentActivity)
+		}
+	}
+	var rounds []collabdata.RoundWindow
+	if v := a.Views[pid]; v != nil && len(v.Messages) > 0 {
+		refs := chatcards.CollectTranscriptRoundRefs(v.Messages)
+		rounds = make([]collabdata.RoundWindow, len(refs))
+		for i, r := range refs {
+			rounds[i] = collabdata.RoundWindow{
+				RoundIdx:    r.RoundIdx,
+				ToolCallIDs: r.ToolCallIDs,
+				StartMs:     r.StartMs,
+				EndMs:       r.EndMs,
+			}
+		}
+	}
+	return collabdata.SubagentPanelSnapshot{
+		ParentSessionID: pid,
+		SelectedTaskID:  strings.TrimSpace(boundTaskID),
+		Tasks:           tasks,
+		Rounds:          rounds,
+	}
 }

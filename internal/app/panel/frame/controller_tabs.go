@@ -303,6 +303,9 @@ func (c *Controller) Close(tabID int, force bool) bool {
 			c.app.PanelSignals().BumpPanelModal()
 			return false
 		}
+		if c.interceptSideChatPanelClose(ref, layout, isDetached) {
+			return false
+		}
 		if c.interceptPluginPanelClose(ref) {
 			c.app.PanelSignals().BumpPanelModal()
 			return false
@@ -606,7 +609,7 @@ func (c *Controller) updateTabShellMeta(tabID int, title string, icon *ui.SVG) {
 
 func (c *Controller) resolveKindMultiplicity(kind state.PanelTabKind, reqMultiple bool) (bool, statepluginsSpec, bool) {
 	switch kind {
-	case state.PanelTerminal, state.PanelPreview, state.PanelBrowser:
+	case state.PanelTerminal, state.PanelPreview, state.PanelBrowser, state.PanelSideChat, state.PanelSubagents:
 		return true, statepluginsSpec{}, false
 	case state.PanelStart, state.PanelFiles, state.PanelGit, state.PanelPlan, state.PanelReview,
 		state.PanelTasks, state.PanelWebPreview:

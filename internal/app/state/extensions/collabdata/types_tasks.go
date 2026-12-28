@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"plume/internal/core/agent/delivery"
+	"plume/internal/infra/locales"
 )
 
 // TaskState 复用宿主任务账本的五态生命周期枚举，消除插件协议层重复枚举转换。
@@ -380,4 +381,48 @@ func roundWindowEqual(a, b RoundWindow) bool {
 		a.StartMs == b.StartMs &&
 		a.EndMs == b.EndMs &&
 		slices.Equal(a.ToolCallIDs, b.ToolCallIDs)
+}
+
+// TaskStateLabel 将任务生命周期枚举映射为当前语言的统一展示文案（供子智能体面板与交付行复用）。
+func TaskStateLabel(st TaskState) string {
+	switch st {
+	case TaskQueued:
+		return locales.SubagentsStateQueued()
+	case TaskRunning:
+		return locales.NotifyStatusRunning()
+	case TaskDone:
+		return locales.CommonDone()
+	case TaskFailed:
+		return locales.NotifyStatusFailed()
+	case TaskStopped:
+		return strings.Trim(locales.SessionExportStopped(), "()（）")
+	default:
+		return string(st)
+	}
+}
+
+// CleanNativeAgentDisplay 将可能含内部引擎注册前缀（eng-*）的角色名净化为可读短 slug。
+func CleanNativeAgentDisplay(agent, provider string, engineMeta func(string) (string, string, bool)) string {
+	norm := NormalizeAgentName(agent)
+	if !strings.HasPrefix(norm, "eng-") {
+		return norm
+	}
+	if prov := strings.ToLower(strings.TrimSpace(provider)); prov != "" && !strings.HasPrefix(prov, "eng-") {
+		return prov
+	}
+	if engineMeta != nil && strings.TrimSpace(provider) != "" {
+		if name, _, ok := engineMeta(strings.TrimSpace(provider)); ok && strings.TrimSpace(name) != "" {
+			if idx := strings.Index(name, " ("); idx > 0 {
+				name = name[:idx]
+			}
+			slug := NormalizeAgentName(strings.ReplaceAll(strings.TrimSpace(name), " ", "-"))
+			if slug != "" && !strings.HasPrefix(slug, "eng-") {
+				return slug
+			}
+		}
+	}
+	if idx := strings.LastIndex(norm, "-"); idx > 0 && idx+1 < len(norm) {
+		return norm[idx+1:]
+	}
+	return "subagent"
 }

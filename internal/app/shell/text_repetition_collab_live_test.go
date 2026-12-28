@@ -55,7 +55,7 @@ func (m *collabLoopScriptModel) StreamWithOptions(
 	// 按是否携带 task 工具与历史中的子任务提示区分主对话与子会话。
 	taskToolName := ""
 	for _, td := range opts.Tools {
-		if td.Name == "plume.subagents/task" || (strings.Contains(td.Name, "subagents") && strings.HasSuffix(td.Name, "task")) {
+		if td.Name == "task" || td.Name == "plume.subagents/task" || (strings.Contains(td.Name, "subagents") && strings.HasSuffix(td.Name, "task")) {
 			taskToolName = td.Name
 			break
 		}

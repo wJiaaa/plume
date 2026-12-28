@@ -83,8 +83,12 @@ func TestLoadPreferencesNormalizesPanelSessionsSingleTrack(t *testing.T) {
           "owner": "custom-owner"
         },
         {
-          "kind": "ext:plume.side-chat:side-chat",
+          "kind": "side-chat",
           "title": "侧边聊天"
+        },
+        {
+          "kind": "subagents",
+          "title": "子智能体"
         },
         {
           "kind": "ext:demo:board",
@@ -133,7 +137,8 @@ func TestLoadPreferencesNormalizesPanelSessionsSingleTrack(t *testing.T) {
 		{Key: "preview:/repo/README.md", Kind: "preview", Owner: BuiltinPanelOwner, RestoreVersion: PanelRestoreBlobVersionV1, RestoreBlob: json.RawMessage(`{"filePath":"/repo/README.md","wrap":false}`)},
 		{Key: "preview:/repo/README.md#2", Kind: "preview", Owner: BuiltinPanelOwner, RestoreVersion: PanelRestoreBlobVersionV1, RestoreBlob: json.RawMessage(`{"filePath":"/repo/README.md"}`)},
 		{Key: "files", Kind: "files", Owner: "custom-owner"},
-		{Key: CanonicalPanelKindSideChat, Kind: CanonicalPanelKindSideChat, Owner: "plume.side-chat", Title: "侧边聊天"},
+		{Key: "side-chat", Kind: "side-chat", Owner: BuiltinPanelOwner, Title: "侧边聊天"},
+		{Key: "subagents", Kind: "subagents", Owner: BuiltinPanelOwner, Title: "子智能体"},
 		{Key: "ext:demo:board", Kind: "ext:demo:board", Owner: "demo", Title: "主看板"},
 		{Key: "ext:demo:board:2", Kind: "ext:demo:board", Owner: "demo", Title: "副看板"},
 	}

@@ -479,8 +479,6 @@ func TestCommandsApplyDataOpenPageAndMapEngine(t *testing.T) {
 	})
 
 	var launched []state.PanelTabKind
-	var mutatePanelPayload bool
-	var panelHandlerCalls int
 	h := New(Deps{
 		App:         app,
 		RT:          rt,
@@ -488,15 +486,6 @@ func TestCommandsApplyDataOpenPageAndMapEngine(t *testing.T) {
 		ExtUI:       func() *pluginui.ExternalUIAdapter { return extUI },
 		LaunchPanelKind: func(kind state.PanelTabKind) {
 			launched = append(launched, kind)
-		},
-		HandleSubagentPanelToggle: func(_ string, _ string, payload map[string]any) bool {
-			if !mutatePanelPayload {
-				return false
-			}
-			panelHandlerCalls++
-			payload["action"] = "noop"
-			payload["pageId"] = ""
-			return true
 		},
 	})
 	defer h.Close()
@@ -553,17 +542,13 @@ func TestCommandsApplyDataOpenPageAndMapEngine(t *testing.T) {
 		t.Fatalf("正式入口中跨插件 open_page 必须被拒绝，实际=%q", got)
 	}
 
-	// 4. 面板与页面共用单次解码时，即使面板处理器修改了 payload，仍按修改前保存的 action/pageId 打开自有独立页。
-	mutatePanelPayload = true
+	// 4. 面板与页面共用单次解码时，同时携带 panelSlotId 与本插件 open_page 可安全打开自有独立页并关闭 CmdK。
 	app.MainWindow().CmdK.SetOpen(true)
 	cmds.applyCommandExecResultOnUI("/combo", app.DraftTarget(""), "plume.image", pluginapi.CommandExecResponse{
 		Data: json.RawMessage(`{"panelSlotId":"sub","action":"open_page","pageId":"gallery"}`),
 	}, nil)
-	if panelHandlerCalls != 1 {
-		t.Fatalf("期望面板处理器执行 1 次，实际=%d", panelHandlerCalls)
-	}
 	if got := app.MainWindow().ActivePluginRailPage; got != "ext:plume.image:gallery" {
-		t.Fatalf("面板处理器改写 payload 后仍应按原 action/pageId 打开独立页，实际=%q", got)
+		t.Fatalf("合法 open_page 应打开自有独立页，实际=%q", got)
 	}
 	if app.MainWindow().CmdK.IsOpen() {
 		t.Fatal("正式入口成功打开独立页后应关闭 CmdK 浮层")

@@ -11,6 +11,8 @@ import (
 
 	panelbrowser "plume/internal/app/panel/browser"
 	"plume/internal/app/panel/preview"
+	panelsidechat "plume/internal/app/panel/sidechat"
+	panelsubagents "plume/internal/app/panel/subagents"
 	panelwebpreview "plume/internal/app/panel/webpreview"
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
@@ -520,6 +522,14 @@ func (c *Controller) resetPopoutLeafState(kindStr string, tabID int, windowID st
 		if c.host.Browser != nil {
 			panelbrowser.ResetPopoutState(c.host.Browser, tabID, windowID)
 		}
+	case state.PanelSideChat:
+		if c.host.SideChat != nil {
+			panelsidechat.ResetPopoutState(c.host.SideChat, tabID, windowID)
+		}
+	case state.PanelSubagents:
+		if c.host.Subagents != nil {
+			panelsubagents.ResetPopoutState(c.host.Subagents, tabID, windowID)
+		}
 	case state.PanelWebPreview:
 		if c.host.WebPreview != nil {
 			panelwebpreview.ResetPopoutState(c.host.WebPreview, tabID, windowID)
@@ -538,6 +548,10 @@ func (c *Controller) isNativeToggleableKindDisabled(kind state.PanelTabKind) boo
 	switch kind {
 	case state.PanelBrowser:
 		return !ui.Untrack(func() bool { return c.app.Prefs.PluginEnabled(panelbrowser.PluginID, true) })
+	case state.PanelSideChat:
+		return !ui.Untrack(func() bool { return c.app.Prefs.PluginEnabled(panelsidechat.PluginID, true) })
+	case state.PanelSubagents:
+		return !ui.Untrack(func() bool { return c.app.Prefs.PluginEnabled(panelsubagents.PluginID, true) })
 	case state.PanelWebPreview:
 		return !ui.Untrack(func() bool { return c.app.Prefs.PluginEnabled(panelwebpreview.PluginID, true) })
 	default:

@@ -23,14 +23,14 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
-	collabsessions "plume/internal/plugin/builtin/collab/sessions"
+	opsfestival "plume/internal/plugin/builtin/ops/festival"
 	pluginhost "plume/internal/plugin/host"
 	pluginlauncher "plume/internal/plugin/launcher"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
 const (
-	portableSessionsID         = "official.sessions"
+	portableFestivalID         = "official.festival"
 	portableLegacyNoEntryID    = "official.legacy-noentry"
 	portableLegacyHostNativeID = "official.legacy-hostnative"
 	portableLegacyNativeViewID = "official.legacy-nativeview"
@@ -274,13 +274,11 @@ func assertForgedBuiltinNamespaceRejected(t *testing.T, rt *Runtime, spoofID str
 	}
 }
 
-type sessionsPortabilityResult struct {
-	initialSettings uischema.Document
-	englishSettings uischema.Document
-	inspectOutput   string
+type festivalPortabilityResult struct {
+	initialDoc uischema.Document
 }
 
-func runSessionsPortabilityFlow(
+func runFestivalPortabilityFlow(
 	t *testing.T,
 	ctx context.Context,
 	rt *Runtime,
@@ -288,7 +286,7 @@ func runSessionsPortabilityFlow(
 	wantOrigin pluginhost.PluginOrigin,
 	surfaceMu *sync.Mutex,
 	surfaceState *pluginsurface.State,
-) sessionsPortabilityResult {
+) festivalPortabilityResult {
 	t.Helper()
 
 	assertCatalogPhaseReady(t, rt, pluginID, wantOrigin)
@@ -306,91 +304,66 @@ func runSessionsPortabilityFlow(
 		}
 	}
 
-	readSettings := func() (pluginsurface.Surface, bool) {
+	readBackdrop := func() (pluginsurface.Surface, bool) {
 		surfaceMu.Lock()
 		defer surfaceMu.Unlock()
-		list := surfaceState.NativeSettingsFor(pluginID)
-		if len(list) == 0 {
-			return pluginsurface.Surface{}, false
+		for _, surf := range surfaceState.SurfacesForSlot(uischema.SlotHomeBackdrop) {
+			if surf.Owner == pluginID {
+				return surf, true
+			}
 		}
-		return list[0], true
+		return pluginsurface.Surface{}, false
 	}
 
-	// 1. 等待插件完成 OnStarted 并发布初始 native_settings 文档。
 	var initialSurf pluginsurface.Surface
-	e2eWaitUntil(t, 5*time.Second, pluginID+" initial native_settings published", func() bool {
-		surf, ok := readSettings()
-		if !ok || surf.Document.ID != collabsessions.SettingsSlotID || len(surf.Document.Nodes) == 0 {
+	e2eWaitUntil(t, 5*time.Second, pluginID+" initial home_backdrop published", func() bool {
+		surf, ok := readBackdrop()
+		if !ok || surf.Document.ID != "festival" {
 			return false
 		}
 		initialSurf = surf
 		return true
 	})
 
-	// 2. 挂载 native_settings 并校验重发文档有效。
 	_, mountGen, err := rt.MountUI(ctx, pluginID, pluginapi.UIMountRequest{
-		Kind:      pluginapi.UISlotNativeSettings,
-		SurfaceID: collabsessions.SettingsSlotID,
-		SlotID:    collabsessions.SettingsSlotID,
+		Kind:      pluginapi.UISlotHomeBackdrop,
+		SurfaceID: "festival",
+		SlotID:    "festival",
 		MountSeq:  1,
 	})
-	e2eMust(t, err, pluginID+" mount native_settings")
-
-	// 3. 切换语言至 en，验证 native_settings 本地化重发布在双传输下完全一致。
-	prevRev := initialSurf.Revision
-	rt.SetLocale("en")
-	var englishSurf pluginsurface.Surface
-	e2eWaitUntil(t, 5*time.Second, pluginID+" localized en native_settings published", func() bool {
-		surf, ok := readSettings()
-		if !ok || surf.Revision <= prevRev || surf.Document.Title == initialSurf.Document.Title {
-			return false
-		}
-		englishSurf = surf
-		return true
-	})
-
-	// 4. 通过 CommandHub 执行清单命令，核验双传输返回完全一致的摘要文本。
-	resp, found, err := rt.CommandHub().Execute(ctx, collabsessions.InspectStatusCommandName, "", "", "")
-	e2eMust(t, err, pluginID+" execute "+collabsessions.InspectStatusCommandName)
-	if !found || !resp.Handled || !strings.Contains(resp.Output, "Session Messaging:") {
-		t.Fatalf("%s unexpected command result: found=%v resp=%+v", pluginID, found, resp)
-	}
+	e2eMust(t, err, pluginID+" mount home_backdrop")
 
 	e2eMust(t, rt.UnmountUI(ctx, pluginID, mountGen, pluginapi.UIUnmountBody{
-		SurfaceID: collabsessions.SettingsSlotID,
+		SurfaceID: "festival",
 		MountSeq:  1,
-	}), pluginID+" unmount native_settings")
+	}), pluginID+" unmount home_backdrop")
 
-	return sessionsPortabilityResult{
-		initialSettings: initialSurf.Document,
-		englishSettings: englishSurf.Document,
-		inspectOutput:   resp.Output,
-	}
+	return festivalPortabilityResult{initialDoc: initialSurf.Document}
 }
 
-func TestContractPortabilitySessions(t *testing.T) {
+func TestContractPortabilityFestival(t *testing.T) {
 	t.Setenv(pluginapi.EnvPluginLocale, "")
 	ctx := context.Background()
 	repoRoot := portabilityRepoRoot(t)
 
-	// 1. 在仓库外独立 Go 模块零改写编译 collab/sessions 为外部二进制（仅依赖 github.com/wJiaaa/plume/pkg）。
-	sessionsMainSrc := `package main
+	// 1. 在仓库外独立 Go 模块零改写编译 ops/festival 为外部二进制（仅依赖 github.com/wJiaaa/plume/pkg）。
+	festivalMainSrc := `package main
 
 import (
 	"context"
 	"os"
 
-	"example.com/portable-sessions/sessions"
+	"example.com/portable-festival/festival"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
 func main() {
-	srv, _ := sessions.NewServer(pluginapi.Identity{
-		ID:      "official.sessions",
+	_, runStream := festival.ContractSpec(pluginapi.Identity{
+		ID:      "official.festival",
 		Version: "1.0.0",
 		API:     pluginapi.V2_14Range,
 	})
-	if err := srv.Run(context.Background()); err != nil {
+	if err := runStream(context.Background(), os.Stdin, os.Stdout); err != nil {
 		os.Exit(1)
 	}
 }
@@ -398,10 +371,10 @@ func main() {
 	binBytes, binSHA := buildOutOfRepoPortablePlugin(
 		t,
 		repoRoot,
-		"example.com/portable-sessions",
-		"sessions",
-		"internal/plugin/builtin/collab/sessions",
-		sessionsMainSrc,
+		"example.com/portable-festival",
+		"festival",
+		"internal/plugin/builtin/ops/festival",
+		festivalMainSrc,
 	)
 
 	// 2. 运行内置 InMemoryTransport 路径（注入 DenyProcessLauncher 证明零外部子进程）。
@@ -418,19 +391,19 @@ func main() {
 	t.Cleanup(func() { _ = builtinRT.Close(context.Background()) })
 	builtinRT.Attach(builtinSurf.SetSurfaces)
 
-	builtinManifest, builtinRunStream := collabsessions.ContractSpec(pluginapi.Identity{
-		ID:      collabsessions.PluginID,
+	builtinManifest, builtinRunStream := opsfestival.ContractSpec(pluginapi.Identity{
+		ID:      opsfestival.PluginID,
 		Version: "1.0.0",
 		API:     pluginapi.V2_14Range,
 	})
 	e2eMust(t, builtinRT.RegisterBuiltinContractPlugin(BuiltinContractSpec{
 		Manifest:  builtinManifest,
 		RunStream: builtinRunStream,
-	}), "register builtin sessions")
-	e2eMust(t, builtinRT.RefreshAndSync(ctx), "builtin sessions RefreshAndSync")
+	}), "register builtin festival")
+	e2eMust(t, builtinRT.RefreshAndSync(ctx), "builtin festival RefreshAndSync")
 
-	builtinRes := runSessionsPortabilityFlow(
-		t, ctx, builtinRT, collabsessions.PluginID, pluginhost.OriginBuiltin, &builtinSurfMu, builtinSurf,
+	builtinRes := runFestivalPortabilityFlow(
+		t, ctx, builtinRT, opsfestival.PluginID, pluginhost.OriginBuiltin, &builtinSurfMu, builtinSurf,
 	)
 
 	// 3. 运行外部发现 + 真实 OS SandboxLauncher 路径，同时验证伪造 plume.* 命名空间仍被拦截。
@@ -441,16 +414,16 @@ func main() {
 	extPluginsDir := filepath.Join(extDataDir, "plugins")
 	extStagingDir := filepath.Join(extDataDir, ".plugin-staging")
 
-	_, extManifest := collabsessions.NewServer(pluginapi.Identity{
-		ID:      portableSessionsID,
+	extManifest, _ := opsfestival.ContractSpec(pluginapi.Identity{
+		ID:      portableFestivalID,
 		Version: "1.0.0",
 		API:     pluginapi.V2_14Range,
 	})
 	installSignedExternalPlugin(t, extPluginsDir, extManifest, binBytes, binSHA, nil, priv)
 
-	// 故意以合法 Ed25519 签名安装伪造 plume.sessions，验证外部发现保留命名空间红线不退让。
-	_, spoofManifest := collabsessions.NewServer(pluginapi.Identity{
-		ID:      collabsessions.PluginID,
+	// 故意以合法 Ed25519 签名安装伪造 plume.festival，验证外部发现保留命名空间红线不退让。
+	spoofManifest, _ := opsfestival.ContractSpec(pluginapi.Identity{
+		ID:      opsfestival.PluginID,
 		Version: "1.0.0",
 		API:     pluginapi.V2_14Range,
 	})
@@ -483,26 +456,18 @@ func main() {
 		sandboxLauncher.assertZeroResidual(t)
 	})
 	extRT.Attach(extSurf.SetSurfaces)
-	e2eMust(t, extRT.RefreshAndSync(ctx), "external sessions RefreshAndSync")
-	assertForgedBuiltinNamespaceRejected(t, extRT, collabsessions.PluginID)
+	e2eMust(t, extRT.RefreshAndSync(ctx), "external festival RefreshAndSync")
+	assertForgedBuiltinNamespaceRejected(t, extRT, opsfestival.PluginID)
 
-	extRes := runSessionsPortabilityFlow(
-		t, ctx, extRT, portableSessionsID, pluginhost.OriginMarket, &extSurfMu, extSurf,
+	extRes := runFestivalPortabilityFlow(
+		t, ctx, extRT, portableFestivalID, pluginhost.OriginMarket, &extSurfMu, extSurf,
 	)
 
-	// 4. 逐字段比对内置与外部双传输产出的声明式设置文档与命令回执。
-	bInit, _ := json.Marshal(builtinRes.initialSettings)
-	eInit, _ := json.Marshal(extRes.initialSettings)
+	// 4. 逐字段比对内置与外部双传输产出的 home_backdrop 声明式文档。
+	bInit, _ := json.Marshal(builtinRes.initialDoc)
+	eInit, _ := json.Marshal(extRes.initialDoc)
 	if string(bInit) != string(eInit) {
-		t.Fatalf("initial native_settings document mismatch across transports:\nbuiltin = %s\nexternal= %s", bInit, eInit)
-	}
-	bEn, _ := json.Marshal(builtinRes.englishSettings)
-	eEn, _ := json.Marshal(extRes.englishSettings)
-	if string(bEn) != string(eEn) {
-		t.Fatalf("english native_settings document mismatch across transports:\nbuiltin = %s\nexternal= %s", bEn, eEn)
-	}
-	if builtinRes.inspectOutput != extRes.inspectOutput {
-		t.Fatalf("command output mismatch across transports:\nbuiltin = %q\nexternal= %q", builtinRes.inspectOutput, extRes.inspectOutput)
+		t.Fatalf("home_backdrop document mismatch across transports:\nbuiltin = %s\nexternal= %s", bInit, eInit)
 	}
 }
 

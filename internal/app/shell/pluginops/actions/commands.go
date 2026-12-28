@@ -468,15 +468,6 @@ func (c *Commands) applyExternalCommandPanel(pluginID string, payload map[string
 	if slotID == "" {
 		return
 	}
-	if c.host.deps.HandleSubagentPanelToggle != nil && c.host.deps.HandleSubagentPanelToggle(pid, slotID, payload) {
-		return
-	}
-	if c.host.deps.HandleSideChatOpenPanel != nil && c.host.deps.HandleSideChatOpenPanel(pid, slotID, payload, map[string]any{}) {
-		return
-	}
-	if c.host.deps.HandleCollabSubsessionOpenPanel != nil && c.host.deps.HandleCollabSubsessionOpenPanel(pid, slotID, payload, map[string]any{}) {
-		return
-	}
 	if strings.ContainsAny(slotID, ": \t\r\n") {
 		return
 	}

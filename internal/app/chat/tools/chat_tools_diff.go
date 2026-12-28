@@ -267,6 +267,8 @@ func formatSpecializedToolLabel(m locales.Messages, tc *state.ToolCallEntry, run
 	switch canon {
 	case "stop_subagent", "yield", "spawn_session", "hand_off_to_session", "dismiss_task", "archive_session":
 		return formatSubagentToolLabel(m, tc, running)
+	case "list_sessions", "read_session", "send_message", "search_sessions", "stop_session", "detach_session":
+		return formatSessionsToolLabel(m, tc, running, canon), true
 	case "browser_open", "browser_read", "browser_act", "browser_tabs", "browser_viewport", "browser_screenshot":
 		return formatBrowserToolLabel(m, tc, running), true
 	case "bg_delivery":
@@ -395,6 +397,40 @@ func formatSpecializedToolLabel(m locales.Messages, tc *state.ToolCallEntry, run
 			return ToolCallLabel{Verb: m.ToolVerbMCPCall(), Subject: subj}, true
 		}
 		return ToolCallLabel{}, false
+	}
+}
+
+func formatSessionsToolLabel(m locales.Messages, tc *state.ToolCallEntry, running bool, canon string) ToolCallLabel {
+	raw := tc.EffectiveInput()
+	var verb, subj, note string
+	switch canon {
+	case "list_sessions":
+		verb = m.ToolVerbListSessions()
+		subj = strings.TrimSpace(ExtractToolJSONString(raw, "query"))
+	case "read_session":
+		verb = m.ToolVerbReadSession()
+		subj = cmp.Or(strings.TrimSpace(ExtractToolJSONString(tc.Details, "label")), strings.TrimSpace(ExtractToolJSONString(raw, "to")))
+	case "send_message":
+		verb = m.ToolVerbSendMessage()
+		subj = cmp.Or(strings.TrimSpace(ExtractToolJSONString(tc.Details, "toLabel")), strings.TrimSpace(ExtractToolJSONString(raw, "to")))
+		note = strings.TrimSpace(ExtractToolJSONString(tc.Details, "statusLabel"))
+	case "search_sessions":
+		verb = m.ToolVerbSearchSessions()
+		subj = strings.TrimSpace(ExtractToolJSONString(raw, "query"))
+	case "stop_session":
+		verb = m.ToolVerbStopSession()
+		subj = cmp.Or(strings.TrimSpace(ExtractToolJSONString(tc.Details, "address")), strings.TrimSpace(ExtractToolJSONString(raw, "to")))
+	case "detach_session":
+		verb = m.ToolVerbDetachSession()
+		subj = cmp.Or(strings.TrimSpace(ExtractToolJSONString(tc.Details, "address")), strings.TrimSpace(ExtractToolJSONString(raw, "to")))
+	}
+	if running && verb != "" {
+		verb = formatRunningGenericVerb(m, toolLangFromMessages(m), verb)
+	}
+	return ToolCallLabel{
+		Verb:    verb,
+		Subject: sanitizeToolLineInline(subj, 60),
+		Note:    sanitizeToolLineInline(note, 60),
 	}
 }
 

@@ -24,7 +24,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
@@ -989,8 +988,8 @@ func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.
 	slots := []ExternalSlotEntry{
 		{PluginID: "com.plumeai.gallery", Origin: "market", DisplayName: "画廊", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "gallery", Presentation: pluginapi.PresentationTSX, Entry: "ui/GalleryPage.tsx", Title: "画廊", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Gallery"}}, Order: 20}},
 		{PluginID: "plume.bots", Origin: "builtin", DisplayName: "拍档", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "bots", Title: "拍档", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Partners"}}, Order: 45}},
-		{PluginID: "plume.side-chat", Origin: "builtin", DisplayName: "侧边聊天", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "side-chat", Title: "侧边聊天", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Side Chat", Description: "Side Chat"}}, MultiInstance: true, Order: 10}},
-		{PluginID: "plume.subagents", Origin: "builtin", DisplayName: "子智能体", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "subagents", Title: "子智能体", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Subagents", Description: "Subagents"}}, Order: 20}},
+		{PluginID: "com.acme.notes", Origin: "market", DisplayName: "笔记", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "notes", Title: "笔记面板", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Notes Panel", Description: "Notes Panel"}}, MultiInstance: true, Entry: "ui/index.html", Order: 10}},
+		{PluginID: "com.acme.tasks", Origin: "market", DisplayName: "任务", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "tasks", Title: "任务面板", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Tasks Panel", Description: "Tasks Panel"}}, Entry: "ui/index.html", Order: 20}},
 		{PluginID: "com.acme.custom", Origin: "market", DisplayName: "自定义外置插件", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "custom", Title: "自定义面板", Entry: "ui/index.html", Order: 50}},
 	}
 	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
@@ -1044,9 +1043,9 @@ func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.
 		t.Fatalf("English PanelSpecs must reuse clipped backing array: len=%d cap=%d", len(enPanels1), cap(enPanels1))
 	}
 	wantZHPanel := map[string]string{
-		stateprefs.CanonicalPanelKindSideChat:  "侧边聊天",
-		stateprefs.CanonicalPanelKindSubagents: "子智能体",
-		"ext:com.acme.custom:custom":           "自定义面板",
+		"ext:com.acme.notes:notes":   "笔记面板",
+		"ext:com.acme.tasks:tasks":   "任务面板",
+		"ext:com.acme.custom:custom": "自定义面板",
 	}
 	for _, sp := range zhPanels {
 		if want := wantZHPanel[sp.Kind]; sp.Title != want {
@@ -1054,9 +1053,9 @@ func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.
 		}
 	}
 	wantENPanel := map[string]string{
-		stateprefs.CanonicalPanelKindSideChat:  "Side Chat",
-		stateprefs.CanonicalPanelKindSubagents: "Subagents",
-		"ext:com.acme.custom:custom":           "自定义面板",
+		"ext:com.acme.notes:notes":   "Notes Panel",
+		"ext:com.acme.tasks:tasks":   "Tasks Panel",
+		"ext:com.acme.custom:custom": "自定义面板",
 	}
 	for _, sp := range enPanels1 {
 		if want := wantENPanel[sp.Kind]; sp.Title != want {

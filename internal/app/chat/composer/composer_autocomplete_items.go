@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/composer/mentions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/workflow"
@@ -136,7 +137,7 @@ func (a *view) syncComposerAutocompleteFor(pc paneComposer) bool {
 		SkillsLen:     len(ac.Skills),
 	}
 	var items []state.AcItem
-	hasMentions := a.host.HasMentionProviders != nil && a.host.HasMentionProviders()
+	hasMentions := a.host.MentionAggregator != nil || (a.host.HasMentionProviders != nil && a.host.HasMentionProviders())
 	if !hasMentions && a.host.HasMentionProviders == nil && a.host.MentionItems != nil {
 		hasMentions = true
 	}
@@ -355,8 +356,7 @@ func (a *view) buildAutocompleteItemsWithSigFor(
 
 	case state.TriggerAt:
 		fileItems := a.atFileAcItemsFor(pc, m, q, qm, touchedSig, hasTouchedSig)
-		out := a.appendPluginMentionItems(pc, m, q, make([]state.AcItem, 0, len(fileItems)+10))
-		out = append(out, fileItems...)
+		out := a.mergeAtMentionItems(pc, m, q, fileItems)
 		sessCount := 0
 		sid := pc.sid()
 		for _, s := range a.app.Sessions {
@@ -536,6 +536,33 @@ func rankScoredAcItems(scored []scoredAcItem, hasQuery bool) []state.AcItem {
 	out := make([]state.AcItem, len(scored))
 	for i, sc := range scored {
 		out[i] = sc.item
+	}
+	return out
+}
+
+func (a *view) mergeAtMentionItems(pc paneComposer, m locales.Messages, q string, fileItems []state.AcItem) []state.AcItem {
+	if a.host.MentionAggregator == nil {
+		out := a.appendPluginMentionItems(pc, m, q, make([]state.AcItem, 0, len(fileItems)+10))
+		return append(out, fileItems...)
+	}
+	res := a.host.MentionAggregator.Query(mentions.Query{
+		PaneID:    pc.cp.ID,
+		SessionID: pc.sid(),
+		CWD:       pc.cwd(),
+		Query:     q,
+		Locale:    locales.ActiveLocale(),
+	}, m)
+	out := make([]state.AcItem, 0, len(fileItems)+len(res.Items)+10)
+	for _, sec := range res.Sections {
+		if sec.Kind == mentions.SectionSubagents {
+			out = append(out, sec.Items...)
+		}
+	}
+	out = append(out, fileItems...)
+	for _, sec := range res.Sections {
+		if sec.Kind != mentions.SectionSubagents && sec.Kind != mentions.SectionFiles {
+			out = append(out, sec.Items...)
+		}
 	}
 	return out
 }

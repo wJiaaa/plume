@@ -22,9 +22,8 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
-	"plume/internal/app/state/prefs"
+	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/infra/locales"
-	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -618,7 +617,7 @@ func (a *app) panelTabMeta(tabID int, kind string, m locales.Messages) (stateplu
 	if a == nil {
 		return stateplugins.PanelTabMeta{}, false
 	}
-	if kind == prefs.CanonicalPanelKindSubagents && a.actions.IsPluginEnabled(collabsubagents.PluginID) {
+	if kind == string(state.PanelSubagents) && a.actions.IsPluginEnabled(subagent.ModuleID) {
 		return turnhost.SubagentPanelTabMeta(&a.App, a.panelCtrl, a.panels.subagentTabs, tabID, m), true
 	}
 	if a.webPanelCtrl != nil && kind == string(state.PanelBrowser) && a.webPanelCtrl.BrowserEnabled() {

@@ -1,4 +1,4 @@
-// settings_native_builtins.go 统一分发用量、工作树、内置浏览器与会话状态卡片的原生设置页，供独立入口和插件详情共用。
+// settings_native_builtins.go 统一分发用量、工作树、内置浏览器、会话状态卡片及 4 套协作原生模块的设置页，供独立入口和插件详情共用。
 package dialog
 
 import (
@@ -12,9 +12,14 @@ import (
 
 	browserset "plume/internal/app/settings/dialog/browser"
 	sessioncardsset "plume/internal/app/settings/dialog/sessioncards"
+	sessionsset "plume/internal/app/settings/dialog/sessions"
+	sidechatset "plume/internal/app/settings/dialog/sidechat"
+	spawnset "plume/internal/app/settings/dialog/spawnsession"
+	subagentset "plume/internal/app/settings/dialog/subagents"
 	usageset "plume/internal/app/settings/dialog/usage"
 	worktreeset "plume/internal/app/settings/dialog/worktree"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 )
@@ -34,6 +39,14 @@ func (a *view) nativeSettingsBuilder(pluginID string) func() {
 		return func() { worktreeset.BuildPage(a.worktreeSettingsState(), a.worktreeSettingsHost()) }
 	case browserset.PluginID:
 		return func() { browserset.BuildPage(a.browserSettingsState(), a.browserSettingsHost()) }
+	case sessionsset.PluginID:
+		return func() { sessionsset.BuildPage(a.sessionsSettingsHost()) }
+	case spawnset.PluginID:
+		return func() { spawnset.BuildPage(a.spawnSettingsHost()) }
+	case sidechatset.PluginID:
+		return func() { sidechatset.BuildPage(a.sideChatSettingsHost()) }
+	case subagentset.PluginID:
+		return func() { subagentset.BuildPage(a.subagentsSettingsState(), a.subagentsSettingsHost()) }
 	}
 	return nil
 }
@@ -46,10 +59,21 @@ func (a *view) buildNativeSettingsSection(sec state.SettingsSectionID) bool {
 		a.buildPluginDrivenSettingsPage(usageset.PluginID, locales.SettingsNavUsage, locales.SettingsUsageIntro, locales.SettingsPluginDisabledGeneric, icons.BarChart3, true)
 	case state.SecBrowser:
 		a.buildPluginDrivenSettingsPage(browserset.PluginID, locales.SettingsNavBrowser, locales.SettingsBrowserIntro, locales.SettingsPluginDisabledGeneric, icons.Compass, true)
+	case state.SecAgents:
+		a.buildPluginDrivenSettingsPage(subagentset.PluginID, locales.SettingsNavAgents, locales.SettingsAgentsIntro, locales.SettingsAgentsPluginDisabled, icons.Bot, true)
 	default:
 		return false
 	}
 	return true
+}
+
+func (a *view) buildSpawnGeneralSettingsRow() {
+	ui.Show(func() bool {
+		_ = a.app.PluginsSignals().WatchCatalog()
+		return a.app.Prefs.PluginEnabled(spawnset.PluginID, true)
+	}, func() {
+		spawnset.BuildGeneralRow(a.spawnSettingsHost())
+	})
 }
 
 func (a *view) resetNativeSettingsOverlays() {
@@ -62,6 +86,9 @@ func (a *view) resetNativeSettingsOverlays() {
 	if a.host.browser != nil {
 		a.host.browser.ResetOverlays()
 	}
+	if a.host.subagents != nil {
+		a.host.subagents.ResetOverlays()
+	}
 }
 
 func (a *view) hasNativeSettingsOverlay(sec state.SettingsSectionID, blockingOnly bool) bool {
@@ -72,6 +99,8 @@ func (a *view) hasNativeSettingsOverlay(sec state.SettingsSectionID, blockingOnl
 		return a.worktreeSettingsState().HasChildOverlay()
 	case state.SecBrowser:
 		return a.browserSettingsState().HasChildOverlay()
+	case state.SecAgents:
+		return a.subagentsSettingsState().HasChildOverlay()
 	case state.SecPlugins:
 		_ = a.app.Settings.WatchPluginDetailRev()
 		switch a.pluginsState().SelectedPluginID {
@@ -81,6 +110,8 @@ func (a *view) hasNativeSettingsOverlay(sec state.SettingsSectionID, blockingOnl
 			return a.worktreeSettingsState().HasChildOverlay()
 		case browserset.PluginID:
 			return a.browserSettingsState().HasChildOverlay()
+		case subagentset.PluginID:
+			return a.subagentsSettingsState().HasChildOverlay()
 		}
 	}
 	return false
@@ -98,6 +129,89 @@ func (a *view) nativeSettingsShown(sec state.SettingsSectionID, pluginID string)
 		return a.pluginsState().SelectedPluginID == pluginID
 	}
 	return false
+}
+
+func (a *view) sessionsSettingsHost() sessionsset.Host {
+	var h sessionsset.Host
+	if a.host != nil {
+		h = a.host.SessionsSettings
+	}
+	if h.WatchRev == nil {
+		h.WatchRev = func() uint64 { return a.app.PluginsSignals().WatchCatalog() }
+	}
+	return h
+}
+
+func (a *view) spawnSettingsHost() spawnset.Host {
+	var h spawnset.Host
+	if a.host != nil {
+		h = a.host.SpawnSettings
+	}
+	if h.OffersEnabled == nil {
+		h.OffersEnabled = a.app.Prefs.SpawnOffersEnabled
+	}
+	if h.SetOffersEnabled == nil {
+		h.SetOffersEnabled = func(on bool) {
+			a.app.Prefs.SetSpawnOffersEnabled(on)
+			a.app.SavePreferences()
+		}
+	}
+	if h.NotifyToast == nil {
+		h.NotifyToast = func(level, title, body string) {
+			a.app.PushToast(ui.Toast{Title: title, Description: body, Type: level})
+		}
+	}
+	return h
+}
+
+func (a *view) sideChatSettingsHost() sidechatset.Host {
+	return sidechatset.Host{
+		Models: func() []modelpicker.Option {
+			_ = a.app.ModelCatalogRev()
+			return state.ComposerModelPickerOptions(a.app.Models)
+		},
+		DefaultModel: a.app.Prefs.SideChatDefaultModel,
+		SetDefaultModel: func(modelID string) error {
+			return a.saveSideChatDefaultModel(modelID)
+		},
+		ConfirmCloseTab: a.app.Prefs.SideChatConfirmCloseTab,
+		SetConfirmCloseTab: func(confirm bool) error {
+			a.app.Prefs.SetSideChatConfirmCloseTab(confirm)
+			a.app.SavePreferences()
+			return nil
+		},
+		ModuleEnabled: func() bool {
+			return a.app.Prefs.PluginEnabled(sidechatset.PluginID, true)
+		},
+		FollowMainHint: func() string {
+			_ = a.app.ModelCatalogRev()
+			if m, ok := a.app.ActiveModel(); ok {
+				return cmp.Or(strings.TrimSpace(m.Name), strings.TrimSpace(m.ModelID), strings.TrimSpace(m.Id))
+			}
+			return ""
+		},
+	}
+}
+
+func (a *view) subagentsSettingsState() *subagentset.State {
+	return a.host.subagentsState()
+}
+
+func (a *view) subagentsSettingsHost() subagentset.Host {
+	var h subagentset.Host
+	if a.host != nil {
+		h = a.host.SubagentsSettings
+	}
+	if h.BaseCtx == nil {
+		h.BaseCtx = a.nativeSettingsContext
+	}
+	if h.Shown == nil {
+		h.Shown = func() bool { return a.nativeSettingsShown(state.SecAgents, subagentset.PluginID) }
+	}
+	if h.RunAsync == nil {
+		h.RunAsync = a.runSettingsAsync
+	}
+	return h
 }
 
 func (a *view) worktreeSettingsState() *worktreeset.State {

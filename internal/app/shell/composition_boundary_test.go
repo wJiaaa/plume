@@ -125,20 +125,14 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 			"RegisterBuiltinContractPlugins",
 		),
 		// 与 scripts/ci/lib/check_imports.py 中 TIER_B_EXACT_CROSS_DOMAIN_ALLOW 对齐：
-		// 主壳根包仅允许导入静态绑定所需的 5 个原生视图包（ops/usage、vcs/worktree、web/browser 与 web/preview 已收归本体，不含已退役 collab/sessions 及已迁出的 ops/ssh、collab/review、vcs/pullrequests）。
+		// 主壳根包仅允许导入静态绑定所需的 2 个原生视图包（collab/bots 与 ops/image）。
 		AllowedRootPluginViews: stringSet(
 			"plume/internal/app/pluginviews/collab/bots",
-			"plume/internal/app/pluginviews/collab/sidechat",
-			"plume/internal/app/pluginviews/collab/spawnsession",
-			"plume/internal/app/pluginviews/collab/subagents",
 			"plume/internal/app/pluginviews/ops/image",
 		),
 		// 与 scripts/ci/lib/check_imports.py 中 TIER_B_EXACT_CROSS_DOMAIN_ALLOW 对齐：
-		// turnhost 仅允许导入子窗格协作所需的 2 个原生视图包。
-		AllowedTurnhostPluginViews: stringSet(
-			"plume/internal/app/pluginviews/collab/sidechat",
-			"plume/internal/app/pluginviews/collab/subagents",
-		),
+		// turnhost -> pluginviews 已彻底归零。
+		AllowedTurnhostPluginViews: stringSet(),
 		// turnhost 严禁残留已退役浏览器控制器或宿主导出类型/别名。
 		RetiredTurnhostExports: []string{
 			"BrowserPanelController",
@@ -179,13 +173,7 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 			),
 			"pluginops/collab": stringSet(
 				"plume/internal/app/chat/transcript",
-				"plume/internal/app/pluginviews/collab/sidechat",
-				"plume/internal/app/pluginviews/collab/spawnsession",
-				"plume/internal/app/pluginviews/collab/subagents",
 				"plume/internal/plugin/engine",
-				"plume/internal/plugin/builtin/collab/sidechat",
-				"plume/internal/plugin/builtin/collab/spawnsession",
-				"plume/internal/plugin/builtin/collab/subagents",
 			),
 		},
 	}

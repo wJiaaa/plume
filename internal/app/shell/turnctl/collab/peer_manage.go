@@ -102,7 +102,7 @@ func (s *Service) PeerSearch(ctx context.Context, callerSessionID string, req Pe
 	if err != nil {
 		return PeerSearchResult{}, err
 	}
-	selfSnap := summaryToPeerSnapshot(self)
+	selfSnap := SummaryToPeerSnapshot(self)
 	allSnaps, _ := summariesToPeerSnapshots(all)
 	linkedGroup := peer.LinkedGroup(selfSnap, allSnaps)
 	linkedSet := peer.LinkedSet(selfSnap, allSnaps)
@@ -149,7 +149,7 @@ func (s *Service) PeerSearch(ctx context.Context, callerSessionID string, req Pe
 			if err := ctx.Err(); err != nil {
 				return PeerSearchResult{}, err
 			}
-			ent, ok := peer.FormatRecord(recordToPeerSnapshot(recs[i]))
+			ent, ok := peer.FormatRecord(RecordToPeerSnapshot(recs[i]))
 			if !ok {
 				continue
 			}
@@ -194,8 +194,8 @@ func (s *Service) PeerStop(ctx context.Context, callerSessionID string, req Peer
 	if err != nil {
 		return PeerStopResult{}, err
 	}
-	targetSnap := summaryToPeerSnapshot(target)
-	if err := peer.CanStop(summaryToPeerSnapshot(self), targetSnap, peerTriggered); err != nil {
+	targetSnap := SummaryToPeerSnapshot(target)
+	if err := peer.CanStop(SummaryToPeerSnapshot(self), targetSnap, peerTriggered); err != nil {
 		return PeerStopResult{}, mapPeerGovernanceErr(err)
 	}
 	liveMap := s.peerLiveStatuses(ctx, []string{target.ID})
@@ -256,7 +256,7 @@ func (s *Service) PeerDetach(ctx context.Context, callerSessionID string, req Pe
 			return PeerDetachResult{}, err
 		}
 	}
-	targetSnap := summaryToPeerSnapshot(target)
+	targetSnap := SummaryToPeerSnapshot(target)
 	originID := targetSnap.SpawnOriginID()
 	var originSum session.Summary
 	if originID != "" {
@@ -273,7 +273,7 @@ func (s *Service) PeerDetach(ctx context.Context, callerSessionID string, req Pe
 		}
 	}
 	checkout := s.buildPeerCheckoutInfo(originSum, target)
-	if err := peer.CanDetach(summaryToPeerSnapshot(self), targetSnap, peerTriggered, checkout); err != nil {
+	if err := peer.CanDetach(SummaryToPeerSnapshot(self), targetSnap, peerTriggered, checkout); err != nil {
 		return PeerDetachResult{}, mapPeerGovernanceErr(err)
 	}
 	updated, err := store.ClearSpawnedFrom(ctx, target.ID)
@@ -285,7 +285,7 @@ func (s *Service) PeerDetach(ctx context.Context, callerSessionID string, req Pe
 	}
 	return PeerDetachResult{
 		SessionID:           updated.ID,
-		Address:             summaryToPeerSnapshot(updated).Address(),
+		Address:             SummaryToPeerSnapshot(updated).Address(),
 		DetachedFrom:        originID,
 		ForkedFromPreserved: strings.TrimSpace(updated.ForkedFrom) != "",
 	}, nil
@@ -330,7 +330,8 @@ func (s *Service) lookupManagedWorktree(sessionID string) (string, string) {
 	return "", ""
 }
 
-func summaryToPeerSnapshot(s session.Summary) peer.SessionSnapshot {
+// SummaryToPeerSnapshot 将会话摘要投影为 L1 peer.SessionSnapshot（供共享核心与原生协作子包复用）。
+func SummaryToPeerSnapshot(s session.Summary) peer.SessionSnapshot {
 	snap := peer.SessionSnapshot{
 		ID: s.ID, Title: s.Title, ProjectID: s.ProjectID, CWD: s.CWD,
 		ParentSessionID: s.ParentSessionID, Owner: s.Owner, ForkedFrom: s.ForkedFrom,
@@ -351,13 +352,14 @@ func summariesToPeerSnapshots(all []session.Summary) ([]peer.SessionSnapshot, ma
 	snaps := make([]peer.SessionSnapshot, 0, len(all))
 	byID := make(map[string]session.Summary, len(all))
 	for _, s := range all {
-		snaps = append(snaps, summaryToPeerSnapshot(s))
+		snaps = append(snaps, SummaryToPeerSnapshot(s))
 		byID[s.ID] = s
 	}
 	return snaps, byID
 }
 
-func recordToPeerSnapshot(rec session.Record) peer.RecordSnapshot {
+// RecordToPeerSnapshot 将会话记录投影为 L1 peer.RecordSnapshot（供共享核心与原生协作子包复用）。
+func RecordToPeerSnapshot(rec session.Record) peer.RecordSnapshot {
 	snap := peer.RecordSnapshot{
 		Seq: rec.Seq, Role: rec.Message.Role, Synthetic: rec.Message.Synthetic,
 		DisplayText: rec.Message.DisplayText, Timestamp: rec.Message.Timestamp,
@@ -446,4 +448,28 @@ func mapPeerGovernanceErr(err error) error {
 		return fmt.Errorf("%w: %v", ErrInvalidArgument, err)
 	}
 	return fmt.Errorf("%w: %v", ErrPermissionDenied, err)
+}
+
+func (s *Service) loadPeerListLiveStatuses(ctx context.Context, selfID string, page []peer.SessionSnapshot, skip bool) map[string]PeerLiveInfo {
+	if skip || (len(page) == 0 && s.peerLiveCallback() == nil) {
+		return nil
+	}
+	ids := make([]string, 0, len(page)+1)
+	ids = append(ids, selfID)
+	for _, p := range page {
+		ids = append(ids, p.ID)
+	}
+	return s.peerLiveStatuses(ctx, ids)
+}
+
+func (s *Service) resolveSelfWorktreeBranch(selfID string, liveMap map[string]PeerLiveInfo) string {
+	if branch := strings.TrimSpace(liveMap[selfID].WorktreeBranch); branch != "" {
+		return branch
+	}
+	if s.deps.WorktreeCoord != nil {
+		if snap, ok := s.deps.WorktreeCoord.SnapshotOf(selfID); ok {
+			return strings.TrimSpace(snap.Record.Branch)
+		}
+	}
+	return ""
 }

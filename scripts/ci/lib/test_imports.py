@@ -285,7 +285,7 @@ class TestTwoTierImportRules(unittest.TestCase):
             (subsessions, "plume/internal/app/state"),
             (subsessions, "github.com/egoist/mygo/ui"),
             ("plume/internal/plugin/runtime", subsessions),
-            ("plume/internal/plugin/builtin/collab/subagents", subsessions),
+            ("plume/internal/plugin/builtin/collab/bots", subsessions),
         ]
         for src, dst in negative:
             with self.subTest(negative=f"{src} -> {dst}"):
@@ -547,10 +547,6 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
         ui_schema = f"{ci.P}/uischema"
         expected = frozenset({
             "plume/internal/plugin/builtin/collab/bots",
-            "plume/internal/plugin/builtin/collab/sessions",
-            "plume/internal/plugin/builtin/collab/sidechat",
-            "plume/internal/plugin/builtin/collab/spawnsession",
-            "plume/internal/plugin/builtin/collab/subagents",
             "plume/internal/plugin/builtin/ops/festival",
             "plume/internal/plugin/builtin/ops/image",
         })
@@ -1088,7 +1084,7 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
         for leaf, allowed_doms in ci.PLUGINOPS_ALLOWED_TARGET_DOMAINS.items():
             self.assertNotIn("app/pluginviews", allowed_doms, f"{leaf} 不得宽泛放开 app/pluginviews 域")
 
-        # 2. 正例：app/pluginviews -> ui / pkg:pluginapi / 单包 infra/locales，以及 shell/turnhost/pluginops 精确边放行。
+        # 2. 正例：app/pluginviews -> ui / pkg:pluginapi / 单包 infra/locales，以及 shell/pluginops 精确边放行。
         positive = [
             ("plume/internal/app/pluginviews/ops/image", "plume/internal/infra/locales"),
             ("plume/internal/app/pluginviews/ops/image", "github.com/egoist/mygo/ui"),
@@ -1096,24 +1092,27 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             ("plume/internal/app/pluginviews/ops/image", f"{ci.P}/pluginapi"),
             ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/bots"),
             ("plume/internal/app/shell", "plume/internal/app/pluginviews/ops/image"),
-            ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/collab/sidechat"),
-            ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/collab/subagents"),
             ("plume/internal/app/shell/pluginops/actions", "plume/internal/app/pluginviews/ops/image"),
-            ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/pluginviews/collab/sidechat"),
-            ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/pluginviews/collab/spawnsession"),
-            ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/pluginviews/collab/subagents"),
         ]
         for src, dst in positive:
             with self.subTest(pluginviews_positive=f"{src} -> {dst}"):
                 errs = ci.check_dependency_edge(src, dst)
                 self.assertEqual(errs, [], f"期望放行精确边 {src} -> {dst}，却报错: {errs}")
 
-        # 3. 反例：非授权消费方、越权 infra/core/state/同域横引及平铺根包全部拒绝。
+        # 3. 反例：非授权消费方、已清零的 turnhost/pluginops -> pluginviews 边、越权 infra/core/state/同域横引及平铺根包全部拒绝。
         negative = [
             ("plume/internal/app/shell/sessionctl", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/shell/turnctl", "plume/internal/app/pluginviews/collab/sidechat"),
             ("plume/internal/app/shell/pluginui", "plume/internal/app/pluginviews/ops/image"),
             ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/ops/image"),
+            ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/collab/sidechat"),
+            ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/collab/subagents"),
+            ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/pluginviews/collab/sidechat"),
+            ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/pluginviews/collab/spawnsession"),
+            ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/pluginviews/collab/subagents"),
+            ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/sidechat"),
+            ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/spawnsession"),
+            ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/subagents"),
             ("plume/internal/app/shell", "plume/internal/app/pluginviews/web/browser"),
             ("plume/internal/app/shell", "plume/internal/app/pluginviews/web/preview"),
             ("plume/internal/app/chat/composer", "plume/internal/app/pluginviews/ops/image"),

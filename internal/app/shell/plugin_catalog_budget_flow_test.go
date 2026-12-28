@@ -21,7 +21,6 @@ import (
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -129,7 +128,7 @@ func TestPluginsAll15HotToggleMatrix(t *testing.T) {
 	const botsRailPageID = "ext:plume.bots:bots"
 	h.applyUntil("全量热启用后预编译槽位与目录恢复", func() bool {
 		return h.app.extUI.HasRailPage(botsRailPageID) &&
-			h.app.extUI.HasPanelKind(prefs.CanonicalPanelKindSideChat) &&
+			h.app.actions.IsPluginEnabled("plume.side-chat") &&
 			len(h.app.settings.dialog.Plugins.Catalog(m)) == len(plan13BuiltinContractPluginIDs)
 	})
 	h.settle()
@@ -175,7 +174,7 @@ func TestPluginsCmdKAndStartPaneNavigation(t *testing.T) {
 				cp := e
 				botsEntry = &cp
 			}
-			if strings.HasPrefix(e.ID, "plugin-ext-cmd:") {
+			if strings.HasPrefix(e.ID, "plugin-ext-cmd:") || e.ID == "plugin-sidechat-toggle" || e.ID == "plugin-subagents-panel" {
 				foundPluginCmd = true
 			}
 		}
@@ -224,10 +223,10 @@ func TestPluginsCmdKAndStartPaneNavigation(t *testing.T) {
 		t.Fatalf("StartPanePluginSnapshot 应包含纯契约独立页 %q，实际=%+v", botsRailPageID, startSnap.RailPages)
 	}
 
-	h.app.actions.OpenPluginSlot("plume.side-chat", "side-chat")
+	panelframe.LaunchPanelKind(&h.app.panels.frame, state.PanelSideChat)
 	h.settle()
-	if tab, ok := h.activePanelTab(); !ok || tab.Kind != string(prefs.CanonicalPanelKindSideChat) {
-		t.Fatalf("openPluginSlot(side-chat) 应打开右侧侧边聊天面板，实际=%+v (ok=%v)", tab, ok)
+	if tab, ok := h.activePanelTab(); !ok || tab.Kind != string(state.PanelSideChat) {
+		t.Fatalf("LaunchPanelKind(PanelSideChat) 应打开右侧侧边聊天面板，实际=%+v (ok=%v)", tab, ok)
 	}
 
 	h.app.actions.OpenPluginSlot("plume.bots", "bots")

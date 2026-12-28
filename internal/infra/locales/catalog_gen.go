@@ -49246,3 +49246,3939 @@ func BrowserCmdOpenFailed(reason string) string {
 func (msgs Messages) BrowserCmdOpenFailed(reason string) string {
 	return Catalog.Format(msgs.locale, "browserCmdOpenFailed", map[string]any{"reason": reason})
 }
+
+// SessionsPluginName says "会话互通"
+// in the language the app shows.
+func SessionsPluginName() string {
+	return Catalog.Say("sessionsPluginName", nil)
+}
+
+// SessionsPluginName says "会话互通"
+// in the language of msgs.
+func (msgs Messages) SessionsPluginName() string {
+	return Catalog.Format(msgs.locale, "sessionsPluginName", nil)
+}
+
+// SessionsPluginDesc says "允许同项目、同 Git …"
+// in the language the app shows.
+func SessionsPluginDesc() string {
+	return Catalog.Say("sessionsPluginDesc", nil)
+}
+
+// SessionsPluginDesc says "允许同项目、同 Git …"
+// in the language of msgs.
+func (msgs Messages) SessionsPluginDesc() string {
+	return Catalog.Format(msgs.locale, "sessionsPluginDesc", nil)
+}
+
+// SessionsSettingsStatsTitle says "活跃回执统计"
+// in the language the app shows.
+func SessionsSettingsStatsTitle() string {
+	return Catalog.Say("sessionsSettingsStatsTitle", nil)
+}
+
+// SessionsSettingsStatsTitle says "活跃回执统计"
+// in the language of msgs.
+func (msgs Messages) SessionsSettingsStatsTitle() string {
+	return Catalog.Format(msgs.locale, "sessionsSettingsStatsTitle", nil)
+}
+
+// SessionsSettingsTotalBadge says "回执 {total} / {max}"
+// in the language the app shows.
+func SessionsSettingsTotalBadge(total int, max int) string {
+	return Catalog.Say("sessionsSettingsTotalBadge", map[string]any{"total": total, "max": max})
+}
+
+// SessionsSettingsTotalBadge says "回执 {total} / {max}"
+// in the language of msgs.
+func (msgs Messages) SessionsSettingsTotalBadge(total int, max int) string {
+	return Catalog.Format(msgs.locale, "sessionsSettingsTotalBadge", map[string]any{"total": total, "max": max})
+}
+
+// SessionsSettingsPairsBadge says "限流对 {active} / {max}"
+// in the language the app shows.
+func SessionsSettingsPairsBadge(active int, max int) string {
+	return Catalog.Say("sessionsSettingsPairsBadge", map[string]any{"active": active, "max": max})
+}
+
+// SessionsSettingsPairsBadge says "限流对 {active} / {max}"
+// in the language of msgs.
+func (msgs Messages) SessionsSettingsPairsBadge(active int, max int) string {
+	return Catalog.Format(msgs.locale, "sessionsSettingsPairsBadge", map[string]any{"active": active, "max": max})
+}
+
+// SessionsStateQueued says "排队中"
+// in the language the app shows.
+func SessionsStateQueued() string {
+	return Catalog.Say("sessionsStateQueued", nil)
+}
+
+// SessionsStateQueued says "排队中"
+// in the language of msgs.
+func (msgs Messages) SessionsStateQueued() string {
+	return Catalog.Format(msgs.locale, "sessionsStateQueued", nil)
+}
+
+// SessionsStateAwaiting says "等待批准"
+// in the language the app shows.
+func SessionsStateAwaiting() string {
+	return Catalog.Say("sessionsStateAwaiting", nil)
+}
+
+// SessionsStateAwaiting says "等待批准"
+// in the language of msgs.
+func (msgs Messages) SessionsStateAwaiting() string {
+	return Catalog.Format(msgs.locale, "sessionsStateAwaiting", nil)
+}
+
+// SessionsStateHeld says "等对方开口"
+// in the language the app shows.
+func SessionsStateHeld() string {
+	return Catalog.Say("sessionsStateHeld", nil)
+}
+
+// SessionsStateHeld says "等对方开口"
+// in the language of msgs.
+func (msgs Messages) SessionsStateHeld() string {
+	return Catalog.Format(msgs.locale, "sessionsStateHeld", nil)
+}
+
+// SessionsStateDelivered says "已送达"
+// in the language the app shows.
+func SessionsStateDelivered() string {
+	return Catalog.Say("sessionsStateDelivered", nil)
+}
+
+// SessionsStateDelivered says "已送达"
+// in the language of msgs.
+func (msgs Messages) SessionsStateDelivered() string {
+	return Catalog.Format(msgs.locale, "sessionsStateDelivered", nil)
+}
+
+// SessionsStateReplied says "已回复"
+// in the language the app shows.
+func SessionsStateReplied() string {
+	return Catalog.Say("sessionsStateReplied", nil)
+}
+
+// SessionsStateReplied says "已回复"
+// in the language of msgs.
+func (msgs Messages) SessionsStateReplied() string {
+	return Catalog.Format(msgs.locale, "sessionsStateReplied", nil)
+}
+
+// SessionsStateRefused says "已拒收"
+// in the language the app shows.
+func SessionsStateRefused() string {
+	return Catalog.Say("sessionsStateRefused", nil)
+}
+
+// SessionsStateRefused says "已拒收"
+// in the language of msgs.
+func (msgs Messages) SessionsStateRefused() string {
+	return Catalog.Format(msgs.locale, "sessionsStateRefused", nil)
+}
+
+// SessionsStateUndelivered says "未送达"
+// in the language the app shows.
+func SessionsStateUndelivered() string {
+	return Catalog.Say("sessionsStateUndelivered", nil)
+}
+
+// SessionsStateUndelivered says "未送达"
+// in the language of msgs.
+func (msgs Messages) SessionsStateUndelivered() string {
+	return Catalog.Format(msgs.locale, "sessionsStateUndelivered", nil)
+}
+
+// SessionsSettingsVisibilityTitle says "可见性隔离规则"
+// in the language the app shows.
+func SessionsSettingsVisibilityTitle() string {
+	return Catalog.Say("sessionsSettingsVisibilityTitle", nil)
+}
+
+// SessionsSettingsVisibilityTitle says "可见性隔离规则"
+// in the language of msgs.
+func (msgs Messages) SessionsSettingsVisibilityTitle() string {
+	return Catalog.Format(msgs.locale, "sessionsSettingsVisibilityTitle", nil)
+}
+
+// SessionsSettingsVisibilityRule1 says "仅允许未归档的顶层会话互通（自动排除子智能体、侧边聊天与已归档会话）。"
+// in the language the app shows.
+func SessionsSettingsVisibilityRule1() string {
+	return Catalog.Say("sessionsSettingsVisibilityRule1", nil)
+}
+
+// SessionsSettingsVisibilityRule1 says "仅允许未归档的顶层会话互通（自动排除子智能体、侧边聊天与已归档会话）。"
+// in the language of msgs.
+func (msgs Messages) SessionsSettingsVisibilityRule1() string {
+	return Catalog.Format(msgs.locale, "sessionsSettingsVisibilityRule1", nil)
+}
+
+// SessionsSettingsVisibilityRule2 says "满足以下任一条件互相可见：同一非空项目、同一 Git 仓库（含主仓/worktree/…"
+// in the language the app shows.
+func SessionsSettingsVisibilityRule2() string {
+	return Catalog.Say("sessionsSettingsVisibilityRule2", nil)
+}
+
+// SessionsSettingsVisibilityRule2 says "满足以下任一条件互相可见：同一非空项目、同一 Git 仓库（含主仓/worktree/…"
+// in the language of msgs.
+func (msgs Messages) SessionsSettingsVisibilityRule2() string {
+	return Catalog.Format(msgs.locale, "sessionsSettingsVisibilityRule2", nil)
+}
+
+// SessionsSettingsVisibilityRule3 says "散聊与无项目主目录会话互相严格不可见，防止跨上下文串话。"
+// in the language the app shows.
+func SessionsSettingsVisibilityRule3() string {
+	return Catalog.Say("sessionsSettingsVisibilityRule3", nil)
+}
+
+// SessionsSettingsVisibilityRule3 says "散聊与无项目主目录会话互相严格不可见，防止跨上下文串话。"
+// in the language of msgs.
+func (msgs Messages) SessionsSettingsVisibilityRule3() string {
+	return Catalog.Format(msgs.locale, "sessionsSettingsVisibilityRule3", nil)
+}
+
+// SessionsSettingsLimitsTitle says "限流与防循环护栏"
+// in the language the app shows.
+func SessionsSettingsLimitsTitle() string {
+	return Catalog.Say("sessionsSettingsLimitsTitle", nil)
+}
+
+// SessionsSettingsLimitsTitle says "限流与防循环护栏"
+// in the language of msgs.
+func (msgs Messages) SessionsSettingsLimitsTitle() string {
+	return Catalog.Format(msgs.locale, "sessionsSettingsLimitsTitle", nil)
+}
+
+// SessionsSettingsLimitMaxChars says "单封上限 20,000 字"
+// in the language the app shows.
+func SessionsSettingsLimitMaxChars() string {
+	return Catalog.Say("sessionsSettingsLimitMaxChars", nil)
+}
+
+// SessionsSettingsLimitMaxChars says "单封上限 20,000 字"
+// in the language of msgs.
+func (msgs Messages) SessionsSettingsLimitMaxChars() string {
+	return Catalog.Format(msgs.locale, "sessionsSettingsLimitMaxChars", nil)
+}
+
+// SessionsSettingsLimitDedup says "30s 原文去重"
+// in the language the app shows.
+func SessionsSettingsLimitDedup() string {
+	return Catalog.Say("sessionsSettingsLimitDedup", nil)
+}
+
+// SessionsSettingsLimitDedup says "30s 原文去重"
+// in the language of msgs.
+func (msgs Messages) SessionsSettingsLimitDedup() string {
+	return Catalog.Format(msgs.locale, "sessionsSettingsLimitDedup", nil)
+}
+
+// SessionsSettingsLimitBucket says "令牌桶 30 / 回充 0.5/s（LRU 256 对）"
+// in the language the app shows.
+func SessionsSettingsLimitBucket() string {
+	return Catalog.Say("sessionsSettingsLimitBucket", nil)
+}
+
+// SessionsSettingsLimitBucket says "令牌桶 30 / 回充 0.5/s（LRU 256 对）"
+// in the language of msgs.
+func (msgs Messages) SessionsSettingsLimitBucket() string {
+	return Catalog.Format(msgs.locale, "sessionsSettingsLimitBucket", nil)
+}
+
+// SessionsSettingsLimitAutoWake says "连续自动唤醒上限 10 轮"
+// in the language the app shows.
+func SessionsSettingsLimitAutoWake() string {
+	return Catalog.Say("sessionsSettingsLimitAutoWake", nil)
+}
+
+// SessionsSettingsLimitAutoWake says "连续自动唤醒上限 10 轮"
+// in the language of msgs.
+func (msgs Messages) SessionsSettingsLimitAutoWake() string {
+	return Catalog.Format(msgs.locale, "sessionsSettingsLimitAutoWake", nil)
+}
+
+// SessionsSettingsLimitReadPage says "只读分页 12,000 字/页"
+// in the language the app shows.
+func SessionsSettingsLimitReadPage() string {
+	return Catalog.Say("sessionsSettingsLimitReadPage", nil)
+}
+
+// SessionsSettingsLimitReadPage says "只读分页 12,000 字/页"
+// in the language of msgs.
+func (msgs Messages) SessionsSettingsLimitReadPage() string {
+	return Catalog.Format(msgs.locale, "sessionsSettingsLimitReadPage", nil)
+}
+
+// SessionsCmdInspectTitle says "查看会话互通状态"
+// in the language the app shows.
+func SessionsCmdInspectTitle() string {
+	return Catalog.Say("sessionsCmdInspectTitle", nil)
+}
+
+// SessionsCmdInspectTitle says "查看会话互通状态"
+// in the language of msgs.
+func (msgs Messages) SessionsCmdInspectTitle() string {
+	return Catalog.Format(msgs.locale, "sessionsCmdInspectTitle", nil)
+}
+
+// SessionsCmdInspectDesc says "查看可见同级会话、关联组、回执统计与限流配额对"
+// in the language the app shows.
+func SessionsCmdInspectDesc() string {
+	return Catalog.Say("sessionsCmdInspectDesc", nil)
+}
+
+// SessionsCmdInspectDesc says "查看可见同级会话、关联组、回执统计与限流配额对"
+// in the language of msgs.
+func (msgs Messages) SessionsCmdInspectDesc() string {
+	return Catalog.Format(msgs.locale, "sessionsCmdInspectDesc", nil)
+}
+
+// SpawnPluginName says "开新会话与移交"
+// in the language the app shows.
+func SpawnPluginName() string {
+	return Catalog.Say("spawnPluginName", nil)
+}
+
+// SpawnPluginName says "开新会话与移交"
+// in the language of msgs.
+func (msgs Messages) SpawnPluginName() string {
+	return Catalog.Format(msgs.locale, "spawnPluginName", nil)
+}
+
+// SpawnPluginDesc says "…"
+// in the language the app shows.
+func SpawnPluginDesc() string {
+	return Catalog.Say("spawnPluginDesc", nil)
+}
+
+// SpawnPluginDesc says "…"
+// in the language of msgs.
+func (msgs Messages) SpawnPluginDesc() string {
+	return Catalog.Format(msgs.locale, "spawnPluginDesc", nil)
+}
+
+// SpawnOfferHeadline says "要另开一个会话吗？"
+// in the language the app shows.
+func SpawnOfferHeadline() string {
+	return Catalog.Say("spawnOfferHeadline", nil)
+}
+
+// SpawnOfferHeadline says "要另开一个会话吗？"
+// in the language of msgs.
+func (msgs Messages) SpawnOfferHeadline() string {
+	return Catalog.Format(msgs.locale, "spawnOfferHeadline", nil)
+}
+
+// SpawnOfferNeverAsk says "以后不再问"
+// in the language the app shows.
+func SpawnOfferNeverAsk() string {
+	return Catalog.Say("spawnOfferNeverAsk", nil)
+}
+
+// SpawnOfferNeverAsk says "以后不再问"
+// in the language of msgs.
+func (msgs Messages) SpawnOfferNeverAsk() string {
+	return Catalog.Format(msgs.locale, "spawnOfferNeverAsk", nil)
+}
+
+// SpawnOfferNeverTip says "以后都在当前对话里做，不再弹这张卡"
+// in the language the app shows.
+func SpawnOfferNeverTip() string {
+	return Catalog.Say("spawnOfferNeverTip", nil)
+}
+
+// SpawnOfferNeverTip says "以后都在当前对话里做，不再弹这张卡"
+// in the language of msgs.
+func (msgs Messages) SpawnOfferNeverTip() string {
+	return Catalog.Format(msgs.locale, "spawnOfferNeverTip", nil)
+}
+
+// SpawnOfferStayHere says "就在这里做"
+// in the language the app shows.
+func SpawnOfferStayHere() string {
+	return Catalog.Say("spawnOfferStayHere", nil)
+}
+
+// SpawnOfferStayHere says "就在这里做"
+// in the language of msgs.
+func (msgs Messages) SpawnOfferStayHere() string {
+	return Catalog.Format(msgs.locale, "spawnOfferStayHere", nil)
+}
+
+// SpawnOfferOpenNew says "开新会话"
+// in the language the app shows.
+func SpawnOfferOpenNew() string {
+	return Catalog.Say("spawnOfferOpenNew", nil)
+}
+
+// SpawnOfferOpenNew says "开新会话"
+// in the language of msgs.
+func (msgs Messages) SpawnOfferOpenNew() string {
+	return Catalog.Format(msgs.locale, "spawnOfferOpenNew", nil)
+}
+
+// SpawnOfferNewTip says "另开一个会话去做这件事，这个对话接着做手上的事"
+// in the language the app shows.
+func SpawnOfferNewTip() string {
+	return Catalog.Say("spawnOfferNewTip", nil)
+}
+
+// SpawnOfferNewTip says "另开一个会话去做这件事，这个对话接着做手上的事"
+// in the language of msgs.
+func (msgs Messages) SpawnOfferNewTip() string {
+	return Catalog.Format(msgs.locale, "spawnOfferNewTip", nil)
+}
+
+// SpawnOfferMoreOptions says "更多选项"
+// in the language the app shows.
+func SpawnOfferMoreOptions() string {
+	return Catalog.Say("spawnOfferMoreOptions", nil)
+}
+
+// SpawnOfferMoreOptions says "更多选项"
+// in the language of msgs.
+func (msgs Messages) SpawnOfferMoreOptions() string {
+	return Catalog.Format(msgs.locale, "spawnOfferMoreOptions", nil)
+}
+
+// SpawnOfferWaitingText says "等你选要不要另开会话"
+// in the language the app shows.
+func SpawnOfferWaitingText() string {
+	return Catalog.Say("spawnOfferWaitingText", nil)
+}
+
+// SpawnOfferWaitingText says "等你选要不要另开会话"
+// in the language of msgs.
+func (msgs Messages) SpawnOfferWaitingText() string {
+	return Catalog.Format(msgs.locale, "spawnOfferWaitingText", nil)
+}
+
+// SpawnOfferOffered says "问过要不要另开会话"
+// in the language the app shows.
+func SpawnOfferOffered() string {
+	return Catalog.Say("spawnOfferOffered", nil)
+}
+
+// SpawnOfferOffered says "问过要不要另开会话"
+// in the language of msgs.
+func (msgs Messages) SpawnOfferOffered() string {
+	return Catalog.Format(msgs.locale, "spawnOfferOffered", nil)
+}
+
+// SpawnOfferChoiceNew says "另开会话"
+// in the language the app shows.
+func SpawnOfferChoiceNew() string {
+	return Catalog.Say("spawnOfferChoiceNew", nil)
+}
+
+// SpawnOfferChoiceNew says "另开会话"
+// in the language of msgs.
+func (msgs Messages) SpawnOfferChoiceNew() string {
+	return Catalog.Format(msgs.locale, "spawnOfferChoiceNew", nil)
+}
+
+// SpawnOfferChoiceHere says "就在这里做"
+// in the language the app shows.
+func SpawnOfferChoiceHere() string {
+	return Catalog.Say("spawnOfferChoiceHere", nil)
+}
+
+// SpawnOfferChoiceHere says "就在这里做"
+// in the language of msgs.
+func (msgs Messages) SpawnOfferChoiceHere() string {
+	return Catalog.Format(msgs.locale, "spawnOfferChoiceHere", nil)
+}
+
+// SpawnOfferStep2Incomplete says "新会话未自动开启，可点重试手动启动。"
+// in the language the app shows.
+func SpawnOfferStep2Incomplete() string {
+	return Catalog.Say("spawnOfferStep2Incomplete", nil)
+}
+
+// SpawnOfferStep2Incomplete says "新会话未自动开启，可点重试手动启动。"
+// in the language of msgs.
+func (msgs Messages) SpawnOfferStep2Incomplete() string {
+	return Catalog.Format(msgs.locale, "spawnOfferStep2Incomplete", nil)
+}
+
+// SpawnCardNoted says "建议了新会话"
+// in the language the app shows.
+func SpawnCardNoted() string {
+	return Catalog.Say("spawnCardNoted", nil)
+}
+
+// SpawnCardNoted says "建议了新会话"
+// in the language of msgs.
+func (msgs Messages) SpawnCardNoted() string {
+	return Catalog.Format(msgs.locale, "spawnCardNoted", nil)
+}
+
+// SpawnCardModelDefault says "默认模型"
+// in the language the app shows.
+func SpawnCardModelDefault() string {
+	return Catalog.Say("spawnCardModelDefault", nil)
+}
+
+// SpawnCardModelDefault says "默认模型"
+// in the language of msgs.
+func (msgs Messages) SpawnCardModelDefault() string {
+	return Catalog.Format(msgs.locale, "spawnCardModelDefault", nil)
+}
+
+// SpawnCardStart says "开始"
+// in the language the app shows.
+func SpawnCardStart() string {
+	return Catalog.Say("spawnCardStart", nil)
+}
+
+// SpawnCardStart says "开始"
+// in the language of msgs.
+func (msgs Messages) SpawnCardStart() string {
+	return Catalog.Format(msgs.locale, "spawnCardStart", nil)
+}
+
+// SpawnCardStarting says "正在开启…"
+// in the language the app shows.
+func SpawnCardStarting() string {
+	return Catalog.Say("spawnCardStarting", nil)
+}
+
+// SpawnCardStarting says "正在开启…"
+// in the language of msgs.
+func (msgs Messages) SpawnCardStarting() string {
+	return Catalog.Format(msgs.locale, "spawnCardStarting", nil)
+}
+
+// SpawnCardStartTip says "在这个项目里另开一个会话去做，当前对话不动"
+// in the language the app shows.
+func SpawnCardStartTip() string {
+	return Catalog.Say("spawnCardStartTip", nil)
+}
+
+// SpawnCardStartTip says "在这个项目里另开一个会话去做，当前对话不动"
+// in the language of msgs.
+func (msgs Messages) SpawnCardStartTip() string {
+	return Catalog.Format(msgs.locale, "spawnCardStartTip", nil)
+}
+
+// SpawnCardDismissTip says "收起这条建议"
+// in the language the app shows.
+func SpawnCardDismissTip() string {
+	return Catalog.Say("spawnCardDismissTip", nil)
+}
+
+// SpawnCardDismissTip says "收起这条建议"
+// in the language of msgs.
+func (msgs Messages) SpawnCardDismissTip() string {
+	return Catalog.Format(msgs.locale, "spawnCardDismissTip", nil)
+}
+
+// SpawnCardInherited says "在原对话里提的"
+// in the language the app shows.
+func SpawnCardInherited() string {
+	return Catalog.Say("spawnCardInherited", nil)
+}
+
+// SpawnCardInherited says "在原对话里提的"
+// in the language of msgs.
+func (msgs Messages) SpawnCardInherited() string {
+	return Catalog.Format(msgs.locale, "spawnCardInherited", nil)
+}
+
+// SpawnCardDismissed says "已收起"
+// in the language the app shows.
+func SpawnCardDismissed() string {
+	return Catalog.Say("spawnCardDismissed", nil)
+}
+
+// SpawnCardDismissed says "已收起"
+// in the language of msgs.
+func (msgs Messages) SpawnCardDismissed() string {
+	return Catalog.Format(msgs.locale, "spawnCardDismissed", nil)
+}
+
+// SpawnCardWithdrawn says "已撤回"
+// in the language the app shows.
+func SpawnCardWithdrawn() string {
+	return Catalog.Say("spawnCardWithdrawn", nil)
+}
+
+// SpawnCardWithdrawn says "已撤回"
+// in the language of msgs.
+func (msgs Messages) SpawnCardWithdrawn() string {
+	return Catalog.Format(msgs.locale, "spawnCardWithdrawn", nil)
+}
+
+// SpawnCardExpired says "已过期"
+// in the language the app shows.
+func SpawnCardExpired() string {
+	return Catalog.Say("spawnCardExpired", nil)
+}
+
+// SpawnCardExpired says "已过期"
+// in the language of msgs.
+func (msgs Messages) SpawnCardExpired() string {
+	return Catalog.Format(msgs.locale, "spawnCardExpired", nil)
+}
+
+// SpawnCardFailed says "没跑完"
+// in the language the app shows.
+func SpawnCardFailed() string {
+	return Catalog.Say("spawnCardFailed", nil)
+}
+
+// SpawnCardFailed says "没跑完"
+// in the language of msgs.
+func (msgs Messages) SpawnCardFailed() string {
+	return Catalog.Format(msgs.locale, "spawnCardFailed", nil)
+}
+
+// SpawnSettingsOffersLabel says "另开会话前先问我"
+// in the language the app shows.
+func SpawnSettingsOffersLabel() string {
+	return Catalog.Say("spawnSettingsOffersLabel", nil)
+}
+
+// SpawnSettingsOffersLabel says "另开会话前先问我"
+// in the language of msgs.
+func (msgs Messages) SpawnSettingsOffersLabel() string {
+	return Catalog.Format(msgs.locale, "spawnSettingsOffersLabel", nil)
+}
+
+// SpawnSettingsOffersDesc says "…"
+// in the language the app shows.
+func SpawnSettingsOffersDesc() string {
+	return Catalog.Say("spawnSettingsOffersDesc", nil)
+}
+
+// SpawnSettingsOffersDesc says "…"
+// in the language of msgs.
+func (msgs Messages) SpawnSettingsOffersDesc() string {
+	return Catalog.Format(msgs.locale, "spawnSettingsOffersDesc", nil)
+}
+
+// SpawnSettingsDismissedCount says "已忽略建议 {count} / {max}"
+// in the language the app shows.
+func SpawnSettingsDismissedCount(count int, max int) string {
+	return Catalog.Say("spawnSettingsDismissedCount", map[string]any{"count": count, "max": max})
+}
+
+// SpawnSettingsDismissedCount says "已忽略建议 {count} / {max}"
+// in the language of msgs.
+func (msgs Messages) SpawnSettingsDismissedCount(count int, max int) string {
+	return Catalog.Format(msgs.locale, "spawnSettingsDismissedCount", map[string]any{"count": count, "max": max})
+}
+
+// SpawnSettingsClearDismissed says "清空已忽略记录"
+// in the language the app shows.
+func SpawnSettingsClearDismissed() string {
+	return Catalog.Say("spawnSettingsClearDismissed", nil)
+}
+
+// SpawnSettingsClearDismissed says "清空已忽略记录"
+// in the language of msgs.
+func (msgs Messages) SpawnSettingsClearDismissed() string {
+	return Catalog.Format(msgs.locale, "spawnSettingsClearDismissed", nil)
+}
+
+// SpawnSettingsClearedToast says "已清空忽略的会话建议记录。"
+// in the language the app shows.
+func SpawnSettingsClearedToast() string {
+	return Catalog.Say("spawnSettingsClearedToast", nil)
+}
+
+// SpawnSettingsClearedToast says "已清空忽略的会话建议记录。"
+// in the language of msgs.
+func (msgs Messages) SpawnSettingsClearedToast() string {
+	return Catalog.Format(msgs.locale, "spawnSettingsClearedToast", nil)
+}
+
+// SpawnSettingsActiveLinks says "已绑定回传会话 {count}"
+// in the language the app shows.
+func SpawnSettingsActiveLinks(count int) string {
+	return Catalog.Say("spawnSettingsActiveLinks", map[string]any{"count": count})
+}
+
+// SpawnSettingsActiveLinks says "已绑定回传会话 {count}"
+// in the language of msgs.
+func (msgs Messages) SpawnSettingsActiveLinks(count int) string {
+	return Catalog.Format(msgs.locale, "spawnSettingsActiveLinks", map[string]any{"count": count})
+}
+
+// SpawnCmdViewLinkedTitle says "跳转到关联会话"
+// in the language the app shows.
+func SpawnCmdViewLinkedTitle() string {
+	return Catalog.Say("spawnCmdViewLinkedTitle", nil)
+}
+
+// SpawnCmdViewLinkedTitle says "跳转到关联会话"
+// in the language of msgs.
+func (msgs Messages) SpawnCmdViewLinkedTitle() string {
+	return Catalog.Format(msgs.locale, "spawnCmdViewLinkedTitle", nil)
+}
+
+// SpawnCmdViewLinkedDesc says "打开当前对话派生出的最高优先级关联会话（等待审批优先于运行中）"
+// in the language the app shows.
+func SpawnCmdViewLinkedDesc() string {
+	return Catalog.Say("spawnCmdViewLinkedDesc", nil)
+}
+
+// SpawnCmdViewLinkedDesc says "打开当前对话派生出的最高优先级关联会话（等待审批优先于运行中）"
+// in the language of msgs.
+func (msgs Messages) SpawnCmdViewLinkedDesc() string {
+	return Catalog.Format(msgs.locale, "spawnCmdViewLinkedDesc", nil)
+}
+
+// SpawnCmdOpenLinkedTitle says "打开关联会话"
+// in the language the app shows.
+func SpawnCmdOpenLinkedTitle() string {
+	return Catalog.Say("spawnCmdOpenLinkedTitle", nil)
+}
+
+// SpawnCmdOpenLinkedTitle says "打开关联会话"
+// in the language of msgs.
+func (msgs Messages) SpawnCmdOpenLinkedTitle() string {
+	return Catalog.Format(msgs.locale, "spawnCmdOpenLinkedTitle", nil)
+}
+
+// SpawnCmdNoLinked says "当前会话暂无关联会话。"
+// in the language the app shows.
+func SpawnCmdNoLinked() string {
+	return Catalog.Say("spawnCmdNoLinked", nil)
+}
+
+// SpawnCmdNoLinked says "当前会话暂无关联会话。"
+// in the language of msgs.
+func (msgs Messages) SpawnCmdNoLinked() string {
+	return Catalog.Format(msgs.locale, "spawnCmdNoLinked", nil)
+}
+
+// SideChatPanelTitle says "侧边聊天"
+// in the language the app shows.
+func SideChatPanelTitle() string {
+	return Catalog.Say("sideChatPanelTitle", nil)
+}
+
+// SideChatPanelTitle says "侧边聊天"
+// in the language of msgs.
+func (msgs Messages) SideChatPanelTitle() string {
+	return Catalog.Format(msgs.locale, "sideChatPanelTitle", nil)
+}
+
+// SideChatEmptySubtitle says "围绕当前对话聊一聊"
+// in the language the app shows.
+func SideChatEmptySubtitle() string {
+	return Catalog.Say("sideChatEmptySubtitle", nil)
+}
+
+// SideChatEmptySubtitle says "围绕当前对话聊一聊"
+// in the language of msgs.
+func (msgs Messages) SideChatEmptySubtitle() string {
+	return Catalog.Format(msgs.locale, "sideChatEmptySubtitle", nil)
+}
+
+// SideChatComposerPlaceholder says "问点关于这个会话的事"
+// in the language the app shows.
+func SideChatComposerPlaceholder() string {
+	return Catalog.Say("sideChatComposerPlaceholder", nil)
+}
+
+// SideChatComposerPlaceholder says "问点关于这个会话的事"
+// in the language of msgs.
+func (msgs Messages) SideChatComposerPlaceholder() string {
+	return Catalog.Format(msgs.locale, "sideChatComposerPlaceholder", nil)
+}
+
+// SideChatStartButton says "开始侧边聊天"
+// in the language the app shows.
+func SideChatStartButton() string {
+	return Catalog.Say("sideChatStartButton", nil)
+}
+
+// SideChatStartButton says "开始侧边聊天"
+// in the language of msgs.
+func (msgs Messages) SideChatStartButton() string {
+	return Catalog.Format(msgs.locale, "sideChatStartButton", nil)
+}
+
+// SideChatDefaultTabTitle says "侧聊 {index}"
+// in the language the app shows.
+func SideChatDefaultTabTitle(index int) string {
+	return Catalog.Say("sideChatDefaultTabTitle", map[string]any{"index": index})
+}
+
+// SideChatDefaultTabTitle says "侧聊 {index}"
+// in the language of msgs.
+func (msgs Messages) SideChatDefaultTabTitle(index int) string {
+	return Catalog.Format(msgs.locale, "sideChatDefaultTabTitle", map[string]any{"index": index})
+}
+
+// SideChatQuoteAction says "在侧边聊天中提问"
+// in the language the app shows.
+func SideChatQuoteAction() string {
+	return Catalog.Say("sideChatQuoteAction", nil)
+}
+
+// SideChatQuoteAction says "在侧边聊天中提问"
+// in the language of msgs.
+func (msgs Messages) SideChatQuoteAction() string {
+	return Catalog.Format(msgs.locale, "sideChatQuoteAction", nil)
+}
+
+// SideChatQueueAction says "在侧边聊天中打开"
+// in the language the app shows.
+func SideChatQueueAction() string {
+	return Catalog.Say("sideChatQueueAction", nil)
+}
+
+// SideChatQueueAction says "在侧边聊天中打开"
+// in the language of msgs.
+func (msgs Messages) SideChatQueueAction() string {
+	return Catalog.Format(msgs.locale, "sideChatQueueAction", nil)
+}
+
+// SideChatCloseConfirmTitle says "关闭侧边聊天？"
+// in the language the app shows.
+func SideChatCloseConfirmTitle() string {
+	return Catalog.Say("sideChatCloseConfirmTitle", nil)
+}
+
+// SideChatCloseConfirmTitle says "关闭侧边聊天？"
+// in the language of msgs.
+func (msgs Messages) SideChatCloseConfirmTitle() string {
+	return Catalog.Format(msgs.locale, "sideChatCloseConfirmTitle", nil)
+}
+
+// SideChatCloseConfirmDetail says "这个侧边聊天将被删除，且无法恢复。"
+// in the language the app shows.
+func SideChatCloseConfirmDetail() string {
+	return Catalog.Say("sideChatCloseConfirmDetail", nil)
+}
+
+// SideChatCloseConfirmDetail says "这个侧边聊天将被删除，且无法恢复。"
+// in the language of msgs.
+func (msgs Messages) SideChatCloseConfirmDetail() string {
+	return Catalog.Format(msgs.locale, "sideChatCloseConfirmDetail", nil)
+}
+
+// SideChatCloseConfirmDontAsk says "不再询问"
+// in the language the app shows.
+func SideChatCloseConfirmDontAsk() string {
+	return Catalog.Say("sideChatCloseConfirmDontAsk", nil)
+}
+
+// SideChatCloseConfirmDontAsk says "不再询问"
+// in the language of msgs.
+func (msgs Messages) SideChatCloseConfirmDontAsk() string {
+	return Catalog.Format(msgs.locale, "sideChatCloseConfirmDontAsk", nil)
+}
+
+// SideChatCloseConfirmButton says "关闭侧边聊天"
+// in the language the app shows.
+func SideChatCloseConfirmButton() string {
+	return Catalog.Say("sideChatCloseConfirmButton", nil)
+}
+
+// SideChatCloseConfirmButton says "关闭侧边聊天"
+// in the language of msgs.
+func (msgs Messages) SideChatCloseConfirmButton() string {
+	return Catalog.Format(msgs.locale, "sideChatCloseConfirmButton", nil)
+}
+
+// SideChatTaskRunNowTip says "立即执行"
+// in the language the app shows.
+func SideChatTaskRunNowTip() string {
+	return Catalog.Say("sideChatTaskRunNowTip", nil)
+}
+
+// SideChatTaskRunNowTip says "立即执行"
+// in the language of msgs.
+func (msgs Messages) SideChatTaskRunNowTip() string {
+	return Catalog.Format(msgs.locale, "sideChatTaskRunNowTip", nil)
+}
+
+// SideChatTaskWithdrawTip says "撤回这个任务"
+// in the language the app shows.
+func SideChatTaskWithdrawTip() string {
+	return Catalog.Say("sideChatTaskWithdrawTip", nil)
+}
+
+// SideChatTaskWithdrawTip says "撤回这个任务"
+// in the language of msgs.
+func (msgs Messages) SideChatTaskWithdrawTip() string {
+	return Catalog.Format(msgs.locale, "sideChatTaskWithdrawTip", nil)
+}
+
+// SideChatTaskRetryTip says "重试或继续"
+// in the language the app shows.
+func SideChatTaskRetryTip() string {
+	return Catalog.Say("sideChatTaskRetryTip", nil)
+}
+
+// SideChatTaskRetryTip says "重试或继续"
+// in the language of msgs.
+func (msgs Messages) SideChatTaskRetryTip() string {
+	return Catalog.Format(msgs.locale, "sideChatTaskRetryTip", nil)
+}
+
+// SideChatTaskRemoveTip says "从列表移除"
+// in the language the app shows.
+func SideChatTaskRemoveTip() string {
+	return Catalog.Say("sideChatTaskRemoveTip", nil)
+}
+
+// SideChatTaskRemoveTip says "从列表移除"
+// in the language of msgs.
+func (msgs Messages) SideChatTaskRemoveTip() string {
+	return Catalog.Format(msgs.locale, "sideChatTaskRemoveTip", nil)
+}
+
+// SideChatDispatchBadge says "任务交办"
+// in the language the app shows.
+func SideChatDispatchBadge() string {
+	return Catalog.Say("sideChatDispatchBadge", nil)
+}
+
+// SideChatDispatchBadge says "任务交办"
+// in the language of msgs.
+func (msgs Messages) SideChatDispatchBadge() string {
+	return Catalog.Format(msgs.locale, "sideChatDispatchBadge", nil)
+}
+
+// SideChatDispatchPreparing says "准备任务交办…"
+// in the language the app shows.
+func SideChatDispatchPreparing() string {
+	return Catalog.Say("sideChatDispatchPreparing", nil)
+}
+
+// SideChatDispatchPreparing says "准备任务交办…"
+// in the language of msgs.
+func (msgs Messages) SideChatDispatchPreparing() string {
+	return Catalog.Format(msgs.locale, "sideChatDispatchPreparing", nil)
+}
+
+// SideChatDispatchToMain says "交给主会话"
+// in the language the app shows.
+func SideChatDispatchToMain() string {
+	return Catalog.Say("sideChatDispatchToMain", nil)
+}
+
+// SideChatDispatchToMain says "交给主会话"
+// in the language of msgs.
+func (msgs Messages) SideChatDispatchToMain() string {
+	return Catalog.Format(msgs.locale, "sideChatDispatchToMain", nil)
+}
+
+// SideChatDispatchToMainTip says "排进主会话的队列，它做完手上的活再做"
+// in the language the app shows.
+func SideChatDispatchToMainTip() string {
+	return Catalog.Say("sideChatDispatchToMainTip", nil)
+}
+
+// SideChatDispatchToMainTip says "排进主会话的队列，它做完手上的活再做"
+// in the language of msgs.
+func (msgs Messages) SideChatDispatchToMainTip() string {
+	return Catalog.Format(msgs.locale, "sideChatDispatchToMainTip", nil)
+}
+
+// SideChatDispatchContinue says "交给「{title}」接着做"
+// in the language the app shows.
+func SideChatDispatchContinue(title string) string {
+	return Catalog.Say("sideChatDispatchContinue", map[string]any{"title": title})
+}
+
+// SideChatDispatchContinue says "交给「{title}」接着做"
+// in the language of msgs.
+func (msgs Messages) SideChatDispatchContinue(title string) string {
+	return Catalog.Format(msgs.locale, "sideChatDispatchContinue", map[string]any{"title": title})
+}
+
+// SideChatDispatchContinueTip says "把要改的发给这个会话，在它已有的改动上接着做"
+// in the language the app shows.
+func SideChatDispatchContinueTip() string {
+	return Catalog.Say("sideChatDispatchContinueTip", nil)
+}
+
+// SideChatDispatchContinueTip says "把要改的发给这个会话，在它已有的改动上接着做"
+// in the language of msgs.
+func (msgs Messages) SideChatDispatchContinueTip() string {
+	return Catalog.Format(msgs.locale, "sideChatDispatchContinueTip", nil)
+}
+
+// SideChatDispatchToNew says "开新会话"
+// in the language the app shows.
+func SideChatDispatchToNew() string {
+	return Catalog.Say("sideChatDispatchToNew", nil)
+}
+
+// SideChatDispatchToNew says "开新会话"
+// in the language of msgs.
+func (msgs Messages) SideChatDispatchToNew() string {
+	return Catalog.Format(msgs.locale, "sideChatDispatchToNew", nil)
+}
+
+// SideChatDispatchToNewTip says "在这个项目里另开一个会话去做，主会话不动"
+// in the language the app shows.
+func SideChatDispatchToNewTip() string {
+	return Catalog.Say("sideChatDispatchToNewTip", nil)
+}
+
+// SideChatDispatchToNewTip says "在这个项目里另开一个会话去做，主会话不动"
+// in the language of msgs.
+func (msgs Messages) SideChatDispatchToNewTip() string {
+	return Catalog.Format(msgs.locale, "sideChatDispatchToNewTip", nil)
+}
+
+// SideChatDispatchDoHere says "在这里做"
+// in the language the app shows.
+func SideChatDispatchDoHere() string {
+	return Catalog.Say("sideChatDispatchDoHere", nil)
+}
+
+// SideChatDispatchDoHere says "在这里做"
+// in the language of msgs.
+func (msgs Messages) SideChatDispatchDoHere() string {
+	return Catalog.Format(msgs.locale, "sideChatDispatchDoHere", nil)
+}
+
+// SideChatDispatchDoHereTip says "就在这个侧边聊天里做"
+// in the language the app shows.
+func SideChatDispatchDoHereTip() string {
+	return Catalog.Say("sideChatDispatchDoHereTip", nil)
+}
+
+// SideChatDispatchDoHereTip says "就在这个侧边聊天里做"
+// in the language of msgs.
+func (msgs Messages) SideChatDispatchDoHereTip() string {
+	return Catalog.Format(msgs.locale, "sideChatDispatchDoHereTip", nil)
+}
+
+// SideChatDispatchReportBack says "做完送回"
+// in the language the app shows.
+func SideChatDispatchReportBack() string {
+	return Catalog.Say("sideChatDispatchReportBack", nil)
+}
+
+// SideChatDispatchReportBack says "做完送回"
+// in the language of msgs.
+func (msgs Messages) SideChatDispatchReportBack() string {
+	return Catalog.Format(msgs.locale, "sideChatDispatchReportBack", nil)
+}
+
+// SideChatDispatchReportBackOnTip says "做完送回：它每做完一轮，结果交回这个侧边聊天（点了关掉）"
+// in the language the app shows.
+func SideChatDispatchReportBackOnTip() string {
+	return Catalog.Say("sideChatDispatchReportBackOnTip", nil)
+}
+
+// SideChatDispatchReportBackOnTip says "做完送回：它每做完一轮，结果交回这个侧边聊天（点了关掉）"
+// in the language of msgs.
+func (msgs Messages) SideChatDispatchReportBackOnTip() string {
+	return Catalog.Format(msgs.locale, "sideChatDispatchReportBackOnTip", nil)
+}
+
+// SideChatDispatchReportBackOffTip says "做完不送回：结果只留在那个会话里（点了打开）"
+// in the language the app shows.
+func SideChatDispatchReportBackOffTip() string {
+	return Catalog.Say("sideChatDispatchReportBackOffTip", nil)
+}
+
+// SideChatDispatchReportBackOffTip says "做完不送回：结果只留在那个会话里（点了打开）"
+// in the language of msgs.
+func (msgs Messages) SideChatDispatchReportBackOffTip() string {
+	return Catalog.Format(msgs.locale, "sideChatDispatchReportBackOffTip", nil)
+}
+
+// SideChatDispatchModelLabel says "模型"
+// in the language the app shows.
+func SideChatDispatchModelLabel() string {
+	return Catalog.Say("sideChatDispatchModelLabel", nil)
+}
+
+// SideChatDispatchModelLabel says "模型"
+// in the language of msgs.
+func (msgs Messages) SideChatDispatchModelLabel() string {
+	return Catalog.Format(msgs.locale, "sideChatDispatchModelLabel", nil)
+}
+
+// SideChatDispatchDoneMain says "已交给主会话"
+// in the language the app shows.
+func SideChatDispatchDoneMain() string {
+	return Catalog.Say("sideChatDispatchDoneMain", nil)
+}
+
+// SideChatDispatchDoneMain says "已交给主会话"
+// in the language of msgs.
+func (msgs Messages) SideChatDispatchDoneMain() string {
+	return Catalog.Format(msgs.locale, "sideChatDispatchDoneMain", nil)
+}
+
+// SideChatDispatchDoneExisting says "已交给「{title}」"
+// in the language the app shows.
+func SideChatDispatchDoneExisting(title string) string {
+	return Catalog.Say("sideChatDispatchDoneExisting", map[string]any{"title": title})
+}
+
+// SideChatDispatchDoneExisting says "已交给「{title}」"
+// in the language of msgs.
+func (msgs Messages) SideChatDispatchDoneExisting(title string) string {
+	return Catalog.Format(msgs.locale, "sideChatDispatchDoneExisting", map[string]any{"title": title})
+}
+
+// SideChatDispatchDoneNew says "新会话"
+// in the language the app shows.
+func SideChatDispatchDoneNew() string {
+	return Catalog.Say("sideChatDispatchDoneNew", nil)
+}
+
+// SideChatDispatchDoneNew says "新会话"
+// in the language of msgs.
+func (msgs Messages) SideChatDispatchDoneNew() string {
+	return Catalog.Format(msgs.locale, "sideChatDispatchDoneNew", nil)
+}
+
+// SideChatDispatchDoneHere says "在这里做"
+// in the language the app shows.
+func SideChatDispatchDoneHere() string {
+	return Catalog.Say("sideChatDispatchDoneHere", nil)
+}
+
+// SideChatDispatchDoneHere says "在这里做"
+// in the language of msgs.
+func (msgs Messages) SideChatDispatchDoneHere() string {
+	return Catalog.Format(msgs.locale, "sideChatDispatchDoneHere", nil)
+}
+
+// SideChatDispatchDoneDismissed says "已忽略"
+// in the language the app shows.
+func SideChatDispatchDoneDismissed() string {
+	return Catalog.Say("sideChatDispatchDoneDismissed", nil)
+}
+
+// SideChatDispatchDoneDismissed says "已忽略"
+// in the language of msgs.
+func (msgs Messages) SideChatDispatchDoneDismissed() string {
+	return Catalog.Format(msgs.locale, "sideChatDispatchDoneDismissed", nil)
+}
+
+// SideChatDispatchDoneStopped says "已中断"
+// in the language the app shows.
+func SideChatDispatchDoneStopped() string {
+	return Catalog.Say("sideChatDispatchDoneStopped", nil)
+}
+
+// SideChatDispatchDoneStopped says "已中断"
+// in the language of msgs.
+func (msgs Messages) SideChatDispatchDoneStopped() string {
+	return Catalog.Format(msgs.locale, "sideChatDispatchDoneStopped", nil)
+}
+
+// SideChatDispatchStatusFailed says "没跑完"
+// in the language the app shows.
+func SideChatDispatchStatusFailed() string {
+	return Catalog.Say("sideChatDispatchStatusFailed", nil)
+}
+
+// SideChatDispatchStatusFailed says "没跑完"
+// in the language of msgs.
+func (msgs Messages) SideChatDispatchStatusFailed() string {
+	return Catalog.Format(msgs.locale, "sideChatDispatchStatusFailed", nil)
+}
+
+// SideChatDispatchOpenSession says "打开目标会话"
+// in the language the app shows.
+func SideChatDispatchOpenSession() string {
+	return Catalog.Say("sideChatDispatchOpenSession", nil)
+}
+
+// SideChatDispatchOpenSession says "打开目标会话"
+// in the language of msgs.
+func (msgs Messages) SideChatDispatchOpenSession() string {
+	return Catalog.Format(msgs.locale, "sideChatDispatchOpenSession", nil)
+}
+
+// SideChatSettingsFollowMainHint says "开启后新建侧边聊天自动沿用当前主会话模型，关闭后使用下方指定的默认模型。"
+// in the language the app shows.
+func SideChatSettingsFollowMainHint() string {
+	return Catalog.Say("sideChatSettingsFollowMainHint", nil)
+}
+
+// SideChatSettingsFollowMainHint says "开启后新建侧边聊天自动沿用当前主会话模型，关闭后使用下方指定的默认模型。"
+// in the language of msgs.
+func (msgs Messages) SideChatSettingsFollowMainHint() string {
+	return Catalog.Format(msgs.locale, "sideChatSettingsFollowMainHint", nil)
+}
+
+// SideChatSettingsConfirmCloseLabel says "关闭标签前确认"
+// in the language the app shows.
+func SideChatSettingsConfirmCloseLabel() string {
+	return Catalog.Say("sideChatSettingsConfirmCloseLabel", nil)
+}
+
+// SideChatSettingsConfirmCloseLabel says "关闭标签前确认"
+// in the language of msgs.
+func (msgs Messages) SideChatSettingsConfirmCloseLabel() string {
+	return Catalog.Format(msgs.locale, "sideChatSettingsConfirmCloseLabel", nil)
+}
+
+// SideChatSettingsConfirmCloseHint says "关闭已有消息的侧边聊天会删除该子会话，开启后关闭前弹出确认框。"
+// in the language the app shows.
+func SideChatSettingsConfirmCloseHint() string {
+	return Catalog.Say("sideChatSettingsConfirmCloseHint", nil)
+}
+
+// SideChatSettingsConfirmCloseHint says "关闭已有消息的侧边聊天会删除该子会话，开启后关闭前弹出确认框。"
+// in the language of msgs.
+func (msgs Messages) SideChatSettingsConfirmCloseHint() string {
+	return Catalog.Format(msgs.locale, "sideChatSettingsConfirmCloseHint", nil)
+}
+
+// SideChatSettingsSavedNotice says "侧边聊天设置已保存"
+// in the language the app shows.
+func SideChatSettingsSavedNotice() string {
+	return Catalog.Say("sideChatSettingsSavedNotice", nil)
+}
+
+// SideChatSettingsSavedNotice says "侧边聊天设置已保存"
+// in the language of msgs.
+func (msgs Messages) SideChatSettingsSavedNotice() string {
+	return Catalog.Format(msgs.locale, "sideChatSettingsSavedNotice", nil)
+}
+
+// SideChatSettingsShortcutsLabel says "快捷入口"
+// in the language the app shows.
+func SideChatSettingsShortcutsLabel() string {
+	return Catalog.Say("sideChatSettingsShortcutsLabel", nil)
+}
+
+// SideChatSettingsShortcutsLabel says "快捷入口"
+// in the language of msgs.
+func (msgs Messages) SideChatSettingsShortcutsLabel() string {
+	return Catalog.Format(msgs.locale, "sideChatSettingsShortcutsLabel", nil)
+}
+
+// SideChatSettingsShortcutPanel says "开关面板"
+// in the language the app shows.
+func SideChatSettingsShortcutPanel() string {
+	return Catalog.Say("sideChatSettingsShortcutPanel", nil)
+}
+
+// SideChatSettingsShortcutPanel says "开关面板"
+// in the language of msgs.
+func (msgs Messages) SideChatSettingsShortcutPanel() string {
+	return Catalog.Format(msgs.locale, "sideChatSettingsShortcutPanel", nil)
+}
+
+// SideChatSettingsShortcutBtw says "主框提问"
+// in the language the app shows.
+func SideChatSettingsShortcutBtw() string {
+	return Catalog.Say("sideChatSettingsShortcutBtw", nil)
+}
+
+// SideChatSettingsShortcutBtw says "主框提问"
+// in the language of msgs.
+func (msgs Messages) SideChatSettingsShortcutBtw() string {
+	return Catalog.Format(msgs.locale, "sideChatSettingsShortcutBtw", nil)
+}
+
+// SubagentsPanelTitle says "子智能体"
+// in the language the app shows.
+func SubagentsPanelTitle() string {
+	return Catalog.Say("subagentsPanelTitle", nil)
+}
+
+// SubagentsPanelTitle says "子智能体"
+// in the language of msgs.
+func (msgs Messages) SubagentsPanelTitle() string {
+	return Catalog.Format(msgs.locale, "subagentsPanelTitle", nil)
+}
+
+// SubagentsSubtaskFallback says "子任务"
+// in the language the app shows.
+func SubagentsSubtaskFallback() string {
+	return Catalog.Say("subagentsSubtaskFallback", nil)
+}
+
+// SubagentsSubtaskFallback says "子任务"
+// in the language of msgs.
+func (msgs Messages) SubagentsSubtaskFallback() string {
+	return Catalog.Format(msgs.locale, "subagentsSubtaskFallback", nil)
+}
+
+// SubagentsStateQueued says "排队中"
+// in the language the app shows.
+func SubagentsStateQueued() string {
+	return Catalog.Say("subagentsStateQueued", nil)
+}
+
+// SubagentsStateQueued says "排队中"
+// in the language of msgs.
+func (msgs Messages) SubagentsStateQueued() string {
+	return Catalog.Format(msgs.locale, "subagentsStateQueued", nil)
+}
+
+// SubagentsStateReconnecting says "重连中"
+// in the language the app shows.
+func SubagentsStateReconnecting() string {
+	return Catalog.Say("subagentsStateReconnecting", nil)
+}
+
+// SubagentsStateReconnecting says "重连中"
+// in the language of msgs.
+func (msgs Messages) SubagentsStateReconnecting() string {
+	return Catalog.Format(msgs.locale, "subagentsStateReconnecting", nil)
+}
+
+// SubagentsStopTooltip says "停止这个子智能体（不会影响主对话）"
+// in the language the app shows.
+func SubagentsStopTooltip() string {
+	return Catalog.Say("subagentsStopTooltip", nil)
+}
+
+// SubagentsStopTooltip says "停止这个子智能体（不会影响主对话）"
+// in the language of msgs.
+func (msgs Messages) SubagentsStopTooltip() string {
+	return Catalog.Format(msgs.locale, "subagentsStopTooltip", nil)
+}
+
+// SubagentsElapsedRunning says "已运行 {duration}"
+// in the language the app shows.
+func SubagentsElapsedRunning(duration string) string {
+	return Catalog.Say("subagentsElapsedRunning", map[string]any{"duration": duration})
+}
+
+// SubagentsElapsedRunning says "已运行 {duration}"
+// in the language of msgs.
+func (msgs Messages) SubagentsElapsedRunning(duration string) string {
+	return Catalog.Format(msgs.locale, "subagentsElapsedRunning", map[string]any{"duration": duration})
+}
+
+// SubagentsElapsedDone says "运行了 {duration}"
+// in the language the app shows.
+func SubagentsElapsedDone(duration string) string {
+	return Catalog.Say("subagentsElapsedDone", map[string]any{"duration": duration})
+}
+
+// SubagentsElapsedDone says "运行了 {duration}"
+// in the language of msgs.
+func (msgs Messages) SubagentsElapsedDone(duration string) string {
+	return Catalog.Format(msgs.locale, "subagentsElapsedDone", map[string]any{"duration": duration})
+}
+
+// SubagentsCallCount says "{count} 次调用"
+// in the language the app shows.
+func SubagentsCallCount(count int) string {
+	return Catalog.Say("subagentsCallCount", map[string]any{"count": count})
+}
+
+// SubagentsCallCount says "{count} 次调用"
+// in the language of msgs.
+func (msgs Messages) SubagentsCallCount(count int) string {
+	return Catalog.Format(msgs.locale, "subagentsCallCount", map[string]any{"count": count})
+}
+
+// SubagentsBriefTitle says "主智能体交代的任务"
+// in the language the app shows.
+func SubagentsBriefTitle() string {
+	return Catalog.Say("subagentsBriefTitle", nil)
+}
+
+// SubagentsBriefTitle says "主智能体交代的任务"
+// in the language of msgs.
+func (msgs Messages) SubagentsBriefTitle() string {
+	return Catalog.Format(msgs.locale, "subagentsBriefTitle", nil)
+}
+
+// SubagentsShowAll says "展开全部"
+// in the language the app shows.
+func SubagentsShowAll() string {
+	return Catalog.Say("subagentsShowAll", nil)
+}
+
+// SubagentsShowAll says "展开全部"
+// in the language of msgs.
+func (msgs Messages) SubagentsShowAll() string {
+	return Catalog.Format(msgs.locale, "subagentsShowAll", nil)
+}
+
+// SubagentsNoFinalOutput says "没有最终回报"
+// in the language the app shows.
+func SubagentsNoFinalOutput() string {
+	return Catalog.Say("subagentsNoFinalOutput", nil)
+}
+
+// SubagentsNoFinalOutput says "没有最终回报"
+// in the language of msgs.
+func (msgs Messages) SubagentsNoFinalOutput() string {
+	return Catalog.Format(msgs.locale, "subagentsNoFinalOutput", nil)
+}
+
+// SubagentsReportHeading says "回报给主智能体"
+// in the language the app shows.
+func SubagentsReportHeading() string {
+	return Catalog.Say("subagentsReportHeading", nil)
+}
+
+// SubagentsReportHeading says "回报给主智能体"
+// in the language of msgs.
+func (msgs Messages) SubagentsReportHeading() string {
+	return Catalog.Format(msgs.locale, "subagentsReportHeading", nil)
+}
+
+// SubagentsReportIncomplete says "未完成的回报"
+// in the language the app shows.
+func SubagentsReportIncomplete() string {
+	return Catalog.Say("subagentsReportIncomplete", nil)
+}
+
+// SubagentsReportIncomplete says "未完成的回报"
+// in the language of msgs.
+func (msgs Messages) SubagentsReportIncomplete() string {
+	return Catalog.Format(msgs.locale, "subagentsReportIncomplete", nil)
+}
+
+// SubagentsReportUnsent says "已保存，未送达主智能体"
+// in the language the app shows.
+func SubagentsReportUnsent() string {
+	return Catalog.Say("subagentsReportUnsent", nil)
+}
+
+// SubagentsReportUnsent says "已保存，未送达主智能体"
+// in the language of msgs.
+func (msgs Messages) SubagentsReportUnsent() string {
+	return Catalog.Format(msgs.locale, "subagentsReportUnsent", nil)
+}
+
+// SubagentsCopyReport says "复制报告"
+// in the language the app shows.
+func SubagentsCopyReport() string {
+	return Catalog.Say("subagentsCopyReport", nil)
+}
+
+// SubagentsCopyReport says "复制报告"
+// in the language of msgs.
+func (msgs Messages) SubagentsCopyReport() string {
+	return Catalog.Format(msgs.locale, "subagentsCopyReport", nil)
+}
+
+// SubagentsYieldWarningsCount says "这份结果有 {count} 处不符合约定的格式"
+// in the language the app shows.
+func SubagentsYieldWarningsCount(count int) string {
+	return Catalog.Say("subagentsYieldWarningsCount", map[string]any{"count": count})
+}
+
+// SubagentsYieldWarningsCount says "这份结果有 {count} 处不符合约定的格式"
+// in the language of msgs.
+func (msgs Messages) SubagentsYieldWarningsCount(count int) string {
+	return Catalog.Format(msgs.locale, "subagentsYieldWarningsCount", map[string]any{"count": count})
+}
+
+// SubagentsFlagPassed says "通过"
+// in the language the app shows.
+func SubagentsFlagPassed() string {
+	return Catalog.Say("subagentsFlagPassed", nil)
+}
+
+// SubagentsFlagPassed says "通过"
+// in the language of msgs.
+func (msgs Messages) SubagentsFlagPassed() string {
+	return Catalog.Format(msgs.locale, "subagentsFlagPassed", nil)
+}
+
+// SubagentsFlagFailed says "没通过"
+// in the language the app shows.
+func SubagentsFlagFailed() string {
+	return Catalog.Say("subagentsFlagFailed", nil)
+}
+
+// SubagentsFlagFailed says "没通过"
+// in the language of msgs.
+func (msgs Messages) SubagentsFlagFailed() string {
+	return Catalog.Format(msgs.locale, "subagentsFlagFailed", nil)
+}
+
+// SubagentsFlagYes says "是"
+// in the language the app shows.
+func SubagentsFlagYes() string {
+	return Catalog.Say("subagentsFlagYes", nil)
+}
+
+// SubagentsFlagYes says "是"
+// in the language of msgs.
+func (msgs Messages) SubagentsFlagYes() string {
+	return Catalog.Format(msgs.locale, "subagentsFlagYes", nil)
+}
+
+// SubagentsFlagNo says "否"
+// in the language the app shows.
+func SubagentsFlagNo() string {
+	return Catalog.Say("subagentsFlagNo", nil)
+}
+
+// SubagentsFlagNo says "否"
+// in the language of msgs.
+func (msgs Messages) SubagentsFlagNo() string {
+	return Catalog.Format(msgs.locale, "subagentsFlagNo", nil)
+}
+
+// SubagentsEmptyValue says "无"
+// in the language the app shows.
+func SubagentsEmptyValue() string {
+	return Catalog.Say("subagentsEmptyValue", nil)
+}
+
+// SubagentsEmptyValue says "无"
+// in the language of msgs.
+func (msgs Messages) SubagentsEmptyValue() string {
+	return Catalog.Format(msgs.locale, "subagentsEmptyValue", nil)
+}
+
+// SubagentsActivityHeading says "执行过程"
+// in the language the app shows.
+func SubagentsActivityHeading() string {
+	return Catalog.Say("subagentsActivityHeading", nil)
+}
+
+// SubagentsActivityHeading says "执行过程"
+// in the language of msgs.
+func (msgs Messages) SubagentsActivityHeading() string {
+	return Catalog.Format(msgs.locale, "subagentsActivityHeading", nil)
+}
+
+// SubagentsActivityStepCount says "{count} 条记录"
+// in the language the app shows.
+func SubagentsActivityStepCount(count int) string {
+	return Catalog.Say("subagentsActivityStepCount", map[string]any{"count": count})
+}
+
+// SubagentsActivityStepCount says "{count} 条记录"
+// in the language of msgs.
+func (msgs Messages) SubagentsActivityStepCount(count int) string {
+	return Catalog.Format(msgs.locale, "subagentsActivityStepCount", map[string]any{"count": count})
+}
+
+// SubagentsActivityRunningExternal says "正在外部引擎中运行…"
+// in the language the app shows.
+func SubagentsActivityRunningExternal() string {
+	return Catalog.Say("subagentsActivityRunningExternal", nil)
+}
+
+// SubagentsActivityRunningExternal says "正在外部引擎中运行…"
+// in the language of msgs.
+func (msgs Messages) SubagentsActivityRunningExternal() string {
+	return Catalog.Format(msgs.locale, "subagentsActivityRunningExternal", nil)
+}
+
+// SubagentsNativeManagedBy says "由 {engine} 自主运行，请在主对话中沟通"
+// in the language the app shows.
+func SubagentsNativeManagedBy(engine string) string {
+	return Catalog.Say("subagentsNativeManagedBy", map[string]any{"engine": engine})
+}
+
+// SubagentsNativeManagedBy says "由 {engine} 自主运行，请在主对话中沟通"
+// in the language of msgs.
+func (msgs Messages) SubagentsNativeManagedBy(engine string) string {
+	return Catalog.Format(msgs.locale, "subagentsNativeManagedBy", map[string]any{"engine": engine})
+}
+
+// SubagentsNativeManagedGeneric says "由外部引擎自主运行，请在主对话中沟通"
+// in the language the app shows.
+func SubagentsNativeManagedGeneric() string {
+	return Catalog.Say("subagentsNativeManagedGeneric", nil)
+}
+
+// SubagentsNativeManagedGeneric says "由外部引擎自主运行，请在主对话中沟通"
+// in the language of msgs.
+func (msgs Messages) SubagentsNativeManagedGeneric() string {
+	return Catalog.Format(msgs.locale, "subagentsNativeManagedGeneric", nil)
+}
+
+// SubagentsModelBadgeTip says "子智能体使用各自角色配置的模型"
+// in the language the app shows.
+func SubagentsModelBadgeTip() string {
+	return Catalog.Say("subagentsModelBadgeTip", nil)
+}
+
+// SubagentsModelBadgeTip says "子智能体使用各自角色配置的模型"
+// in the language of msgs.
+func (msgs Messages) SubagentsModelBadgeTip() string {
+	return Catalog.Format(msgs.locale, "subagentsModelBadgeTip", nil)
+}
+
+// SubagentsComposerSteerPH says "向运行中的子智能体插话调整方向…"
+// in the language the app shows.
+func SubagentsComposerSteerPH() string {
+	return Catalog.Say("subagentsComposerSteerPH", nil)
+}
+
+// SubagentsComposerSteerPH says "向运行中的子智能体插话调整方向…"
+// in the language of msgs.
+func (msgs Messages) SubagentsComposerSteerPH() string {
+	return Catalog.Format(msgs.locale, "subagentsComposerSteerPH", nil)
+}
+
+// SubagentsComposerQueuedPH says "子智能体排队中，开始运行后可插话调整"
+// in the language the app shows.
+func SubagentsComposerQueuedPH() string {
+	return Catalog.Say("subagentsComposerQueuedPH", nil)
+}
+
+// SubagentsComposerQueuedPH says "子智能体排队中，开始运行后可插话调整"
+// in the language of msgs.
+func (msgs Messages) SubagentsComposerQueuedPH() string {
+	return Catalog.Format(msgs.locale, "subagentsComposerQueuedPH", nil)
+}
+
+// SubagentsComposerFinishedPH says "该子任务已结束"
+// in the language the app shows.
+func SubagentsComposerFinishedPH() string {
+	return Catalog.Say("subagentsComposerFinishedPH", nil)
+}
+
+// SubagentsComposerFinishedPH says "该子任务已结束"
+// in the language of msgs.
+func (msgs Messages) SubagentsComposerFinishedPH() string {
+	return Catalog.Format(msgs.locale, "subagentsComposerFinishedPH", nil)
+}
+
+// SubagentsComposerNativePH says "外部引擎子智能体为只读视图"
+// in the language the app shows.
+func SubagentsComposerNativePH() string {
+	return Catalog.Say("subagentsComposerNativePH", nil)
+}
+
+// SubagentsComposerNativePH says "外部引擎子智能体为只读视图"
+// in the language of msgs.
+func (msgs Messages) SubagentsComposerNativePH() string {
+	return Catalog.Format(msgs.locale, "subagentsComposerNativePH", nil)
+}
+
+// SubagentsEmptyNoSession says "先打开一个对话"
+// in the language the app shows.
+func SubagentsEmptyNoSession() string {
+	return Catalog.Say("subagentsEmptyNoSession", nil)
+}
+
+// SubagentsEmptyNoSession says "先打开一个对话"
+// in the language of msgs.
+func (msgs Messages) SubagentsEmptyNoSession() string {
+	return Catalog.Format(msgs.locale, "subagentsEmptyNoSession", nil)
+}
+
+// SubagentsEmptyTitle says "还没有派出子智能体"
+// in the language the app shows.
+func SubagentsEmptyTitle() string {
+	return Catalog.Say("subagentsEmptyTitle", nil)
+}
+
+// SubagentsEmptyTitle says "还没有派出子智能体"
+// in the language of msgs.
+func (msgs Messages) SubagentsEmptyTitle() string {
+	return Catalog.Format(msgs.locale, "subagentsEmptyTitle", nil)
+}
+
+// SubagentsEmptySubtitle says "可在输入框输入 @explore / @review 提及角色，或让助手并行派发后台子任务。"
+// in the language the app shows.
+func SubagentsEmptySubtitle() string {
+	return Catalog.Say("subagentsEmptySubtitle", nil)
+}
+
+// SubagentsEmptySubtitle says "可在输入框输入 @explore / @review 提及角色，或让助手并行派发后台子任务。"
+// in the language of msgs.
+func (msgs Messages) SubagentsEmptySubtitle() string {
+	return Catalog.Format(msgs.locale, "subagentsEmptySubtitle", nil)
+}
+
+// SubagentsEmptyComposerPH says "派出子智能体后可在此查看并与运行中的任务插话"
+// in the language the app shows.
+func SubagentsEmptyComposerPH() string {
+	return Catalog.Say("subagentsEmptyComposerPH", nil)
+}
+
+// SubagentsEmptyComposerPH says "派出子智能体后可在此查看并与运行中的任务插话"
+// in the language of msgs.
+func (msgs Messages) SubagentsEmptyComposerPH() string {
+	return Catalog.Format(msgs.locale, "subagentsEmptyComposerPH", nil)
+}
+
+// SubagentsWayBackContinue says "接着跑"
+// in the language the app shows.
+func SubagentsWayBackContinue() string {
+	return Catalog.Say("subagentsWayBackContinue", nil)
+}
+
+// SubagentsWayBackContinue says "接着跑"
+// in the language of msgs.
+func (msgs Messages) SubagentsWayBackContinue() string {
+	return Catalog.Format(msgs.locale, "subagentsWayBackContinue", nil)
+}
+
+// SubagentsWayBackRedispatch says "重新派发"
+// in the language the app shows.
+func SubagentsWayBackRedispatch() string {
+	return Catalog.Say("subagentsWayBackRedispatch", nil)
+}
+
+// SubagentsWayBackRedispatch says "重新派发"
+// in the language of msgs.
+func (msgs Messages) SubagentsWayBackRedispatch() string {
+	return Catalog.Format(msgs.locale, "subagentsWayBackRedispatch", nil)
+}
+
+// SubagentsWayBackPlaced says "已放入输入框"
+// in the language the app shows.
+func SubagentsWayBackPlaced() string {
+	return Catalog.Say("subagentsWayBackPlaced", nil)
+}
+
+// SubagentsWayBackPlaced says "已放入输入框"
+// in the language of msgs.
+func (msgs Messages) SubagentsWayBackPlaced() string {
+	return Catalog.Format(msgs.locale, "subagentsWayBackPlaced", nil)
+}
+
+// SubagentsWayBackTooltip says "填入主对话输入框，你可以修改后再发"
+// in the language the app shows.
+func SubagentsWayBackTooltip() string {
+	return Catalog.Say("subagentsWayBackTooltip", nil)
+}
+
+// SubagentsWayBackTooltip says "填入主对话输入框，你可以修改后再发"
+// in the language of msgs.
+func (msgs Messages) SubagentsWayBackTooltip() string {
+	return Catalog.Format(msgs.locale, "subagentsWayBackTooltip", nil)
+}
+
+// SubagentsWayBackToast says "已放入父会话输入框，确认后手动发送"
+// in the language the app shows.
+func SubagentsWayBackToast() string {
+	return Catalog.Say("subagentsWayBackToast", nil)
+}
+
+// SubagentsWayBackToast says "已放入父会话输入框，确认后手动发送"
+// in the language of msgs.
+func (msgs Messages) SubagentsWayBackToast() string {
+	return Catalog.Format(msgs.locale, "subagentsWayBackToast", nil)
+}
+
+// SubagentsWayBackDraftResume says "请用 task 的 resume 继续子智能体 @{agent}「{desc}」（ID：{id}…"
+// in the language the app shows.
+func SubagentsWayBackDraftResume(agent string, id string, desc string) string {
+	return Catalog.Say("subagentsWayBackDraftResume", map[string]any{"agent": agent, "id": id, "desc": desc})
+}
+
+// SubagentsWayBackDraftResume says "请用 task 的 resume 继续子智能体 @{agent}「{desc}」（ID：{id}…"
+// in the language of msgs.
+func (msgs Messages) SubagentsWayBackDraftResume(agent string, id string, desc string) string {
+	return Catalog.Format(msgs.locale, "subagentsWayBackDraftResume", map[string]any{"agent": agent, "id": id, "desc": desc})
+}
+
+// SubagentsWayBackDraftFresh says "请重新派发 @{agent} 子任务：{desc}"
+// in the language the app shows.
+func SubagentsWayBackDraftFresh(agent string, desc string) string {
+	return Catalog.Say("subagentsWayBackDraftFresh", map[string]any{"agent": agent, "desc": desc})
+}
+
+// SubagentsWayBackDraftFresh says "请重新派发 @{agent} 子任务：{desc}"
+// in the language of msgs.
+func (msgs Messages) SubagentsWayBackDraftFresh(agent string, desc string) string {
+	return Catalog.Format(msgs.locale, "subagentsWayBackDraftFresh", map[string]any{"agent": agent, "desc": desc})
+}
+
+// SubagentsCardViewInPanel says "在右侧面板查看"
+// in the language the app shows.
+func SubagentsCardViewInPanel() string {
+	return Catalog.Say("subagentsCardViewInPanel", nil)
+}
+
+// SubagentsCardViewInPanel says "在右侧面板查看"
+// in the language of msgs.
+func (msgs Messages) SubagentsCardViewInPanel() string {
+	return Catalog.Format(msgs.locale, "subagentsCardViewInPanel", nil)
+}
+
+// SubagentsCardDispatchFailed says "子任务派发失败"
+// in the language the app shows.
+func SubagentsCardDispatchFailed() string {
+	return Catalog.Say("subagentsCardDispatchFailed", nil)
+}
+
+// SubagentsCardDispatchFailed says "子任务派发失败"
+// in the language of msgs.
+func (msgs Messages) SubagentsCardDispatchFailed() string {
+	return Catalog.Format(msgs.locale, "subagentsCardDispatchFailed", nil)
+}
+
+// SubagentsDeliveryFromOne says "消息来自 @{agent}"
+// in the language the app shows.
+func SubagentsDeliveryFromOne(agent string) string {
+	return Catalog.Say("subagentsDeliveryFromOne", map[string]any{"agent": agent})
+}
+
+// SubagentsDeliveryFromOne says "消息来自 @{agent}"
+// in the language of msgs.
+func (msgs Messages) SubagentsDeliveryFromOne(agent string) string {
+	return Catalog.Format(msgs.locale, "subagentsDeliveryFromOne", map[string]any{"agent": agent})
+}
+
+// SubagentsDeliveryFromMany says "消息来自 {count} 个子智能体"
+// in the language the app shows.
+func SubagentsDeliveryFromMany(count int) string {
+	return Catalog.Say("subagentsDeliveryFromMany", map[string]any{"count": count})
+}
+
+// SubagentsDeliveryFromMany says "消息来自 {count} 个子智能体"
+// in the language of msgs.
+func (msgs Messages) SubagentsDeliveryFromMany(count int) string {
+	return Catalog.Format(msgs.locale, "subagentsDeliveryFromMany", map[string]any{"count": count})
+}
+
+// SubagentsDeliveryFromGeneric says "消息来自子智能体"
+// in the language the app shows.
+func SubagentsDeliveryFromGeneric() string {
+	return Catalog.Say("subagentsDeliveryFromGeneric", nil)
+}
+
+// SubagentsDeliveryFromGeneric says "消息来自子智能体"
+// in the language of msgs.
+func (msgs Messages) SubagentsDeliveryFromGeneric() string {
+	return Catalog.Format(msgs.locale, "subagentsDeliveryFromGeneric", nil)
+}
+
+// SubagentsDeliveryBackgroundGeneric says "后台任务已回报"
+// in the language the app shows.
+func SubagentsDeliveryBackgroundGeneric() string {
+	return Catalog.Say("subagentsDeliveryBackgroundGeneric", nil)
+}
+
+// SubagentsDeliveryBackgroundGeneric says "后台任务已回报"
+// in the language of msgs.
+func (msgs Messages) SubagentsDeliveryBackgroundGeneric() string {
+	return Catalog.Format(msgs.locale, "subagentsDeliveryBackgroundGeneric", nil)
+}
+
+// SubagentsDeliveryOutcomeFailed says "出错"
+// in the language the app shows.
+func SubagentsDeliveryOutcomeFailed() string {
+	return Catalog.Say("subagentsDeliveryOutcomeFailed", nil)
+}
+
+// SubagentsDeliveryOutcomeFailed says "出错"
+// in the language of msgs.
+func (msgs Messages) SubagentsDeliveryOutcomeFailed() string {
+	return Catalog.Format(msgs.locale, "subagentsDeliveryOutcomeFailed", nil)
+}
+
+// SubagentsDeliveryOutcomeIncomplete says "没做完"
+// in the language the app shows.
+func SubagentsDeliveryOutcomeIncomplete() string {
+	return Catalog.Say("subagentsDeliveryOutcomeIncomplete", nil)
+}
+
+// SubagentsDeliveryOutcomeIncomplete says "没做完"
+// in the language of msgs.
+func (msgs Messages) SubagentsDeliveryOutcomeIncomplete() string {
+	return Catalog.Format(msgs.locale, "subagentsDeliveryOutcomeIncomplete", nil)
+}
+
+// SubagentsDeliveryFailedCount says "{count} 个出错"
+// in the language the app shows.
+func SubagentsDeliveryFailedCount(count int) string {
+	return Catalog.Say("subagentsDeliveryFailedCount", map[string]any{"count": count})
+}
+
+// SubagentsDeliveryFailedCount says "{count} 个出错"
+// in the language of msgs.
+func (msgs Messages) SubagentsDeliveryFailedCount(count int) string {
+	return Catalog.Format(msgs.locale, "subagentsDeliveryFailedCount", map[string]any{"count": count})
+}
+
+// SubagentsDeliveryTooltipOne says "{label}（@{agent}）"
+// in the language the app shows.
+func SubagentsDeliveryTooltipOne(label string, agent string) string {
+	return Catalog.Say("subagentsDeliveryTooltipOne", map[string]any{"label": label, "agent": agent})
+}
+
+// SubagentsDeliveryTooltipOne says "{label}（@{agent}）"
+// in the language of msgs.
+func (msgs Messages) SubagentsDeliveryTooltipOne(label string, agent string) string {
+	return Catalog.Format(msgs.locale, "subagentsDeliveryTooltipOne", map[string]any{"label": label, "agent": agent})
+}
+
+// SubagentsSettingsSearchPH says "搜索智能体..."
+// in the language the app shows.
+func SubagentsSettingsSearchPH() string {
+	return Catalog.Say("subagentsSettingsSearchPH", nil)
+}
+
+// SubagentsSettingsSearchPH says "搜索智能体..."
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsSearchPH() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsSearchPH", nil)
+}
+
+// SubagentsSettingsGroupInstalled says "已安装"
+// in the language the app shows.
+func SubagentsSettingsGroupInstalled() string {
+	return Catalog.Say("subagentsSettingsGroupInstalled", nil)
+}
+
+// SubagentsSettingsGroupInstalled says "已安装"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsGroupInstalled() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsGroupInstalled", nil)
+}
+
+// SubagentsSettingsGroupBuiltin says "内置智能体"
+// in the language the app shows.
+func SubagentsSettingsGroupBuiltin() string {
+	return Catalog.Say("subagentsSettingsGroupBuiltin", nil)
+}
+
+// SubagentsSettingsGroupBuiltin says "内置智能体"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsGroupBuiltin() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsGroupBuiltin", nil)
+}
+
+// SubagentsSettingsEmpty says "没有找到智能体"
+// in the language the app shows.
+func SubagentsSettingsEmpty() string {
+	return Catalog.Say("subagentsSettingsEmpty", nil)
+}
+
+// SubagentsSettingsEmpty says "没有找到智能体"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsEmpty() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsEmpty", nil)
+}
+
+// SubagentsSettingsEmptyDetail says "填写调用名、用途和指令，保存后返回列表。"
+// in the language the app shows.
+func SubagentsSettingsEmptyDetail() string {
+	return Catalog.Say("subagentsSettingsEmptyDetail", nil)
+}
+
+// SubagentsSettingsEmptyDetail says "填写调用名、用途和指令，保存后返回列表。"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsEmptyDetail() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsEmptyDetail", nil)
+}
+
+// SubagentsSettingsNoDesc says "暂无描述"
+// in the language the app shows.
+func SubagentsSettingsNoDesc() string {
+	return Catalog.Say("subagentsSettingsNoDesc", nil)
+}
+
+// SubagentsSettingsNoDesc says "暂无描述"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsNoDesc() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsNoDesc", nil)
+}
+
+// SubagentsSettingsAllTools says "全部工具"
+// in the language the app shows.
+func SubagentsSettingsAllTools() string {
+	return Catalog.Say("subagentsSettingsAllTools", nil)
+}
+
+// SubagentsSettingsAllTools says "全部工具"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsAllTools() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsAllTools", nil)
+}
+
+// SubagentsSettingsToolCount says "{count} 个工具"
+// in the language the app shows.
+func SubagentsSettingsToolCount(count int) string {
+	return Catalog.Say("subagentsSettingsToolCount", map[string]any{"count": count})
+}
+
+// SubagentsSettingsToolCount says "{count} 个工具"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsToolCount(count int) string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsToolCount", map[string]any{"count": count})
+}
+
+// SubagentsSettingsBuiltinCustomized says "内置 · 已自定义"
+// in the language the app shows.
+func SubagentsSettingsBuiltinCustomized() string {
+	return Catalog.Say("subagentsSettingsBuiltinCustomized", nil)
+}
+
+// SubagentsSettingsBuiltinCustomized says "内置 · 已自定义"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsBuiltinCustomized() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsBuiltinCustomized", nil)
+}
+
+// SubagentsSettingsProjectTag says "项目"
+// in the language the app shows.
+func SubagentsSettingsProjectTag() string {
+	return Catalog.Say("subagentsSettingsProjectTag", nil)
+}
+
+// SubagentsSettingsProjectTag says "项目"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsProjectTag() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsProjectTag", nil)
+}
+
+// SubagentsSettingsWorkspaceTag says "工作区"
+// in the language the app shows.
+func SubagentsSettingsWorkspaceTag() string {
+	return Catalog.Say("subagentsSettingsWorkspaceTag", nil)
+}
+
+// SubagentsSettingsWorkspaceTag says "工作区"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsWorkspaceTag() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsWorkspaceTag", nil)
+}
+
+// SubagentsSettingsDuplicateFor says "将 {name} 复制为新智能体"
+// in the language the app shows.
+func SubagentsSettingsDuplicateFor(name string) string {
+	return Catalog.Say("subagentsSettingsDuplicateFor", map[string]any{"name": name})
+}
+
+// SubagentsSettingsDuplicateFor says "将 {name} 复制为新智能体"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsDuplicateFor(name string) string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsDuplicateFor", map[string]any{"name": name})
+}
+
+// SubagentsSettingsDeleteFor says "删除 {name}"
+// in the language the app shows.
+func SubagentsSettingsDeleteFor(name string) string {
+	return Catalog.Say("subagentsSettingsDeleteFor", map[string]any{"name": name})
+}
+
+// SubagentsSettingsDeleteFor says "删除 {name}"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsDeleteFor(name string) string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsDeleteFor", map[string]any{"name": name})
+}
+
+// SubagentsSettingsRestoreFor says "恢复 {name} 的内置指令"
+// in the language the app shows.
+func SubagentsSettingsRestoreFor(name string) string {
+	return Catalog.Say("subagentsSettingsRestoreFor", map[string]any{"name": name})
+}
+
+// SubagentsSettingsRestoreFor says "恢复 {name} 的内置指令"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsRestoreFor(name string) string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsRestoreFor", map[string]any{"name": name})
+}
+
+// SubagentsSettingsRemoveOverrideFor says "移除 {name} 的项目覆盖"
+// in the language the app shows.
+func SubagentsSettingsRemoveOverrideFor(name string) string {
+	return Catalog.Say("subagentsSettingsRemoveOverrideFor", map[string]any{"name": name})
+}
+
+// SubagentsSettingsRemoveOverrideFor says "移除 {name} 的项目覆盖"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsRemoveOverrideFor(name string) string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsRemoveOverrideFor", map[string]any{"name": name})
+}
+
+// SubagentsSettingsEditNamed says "编辑 {name}"
+// in the language the app shows.
+func SubagentsSettingsEditNamed(name string) string {
+	return Catalog.Say("subagentsSettingsEditNamed", map[string]any{"name": name})
+}
+
+// SubagentsSettingsEditNamed says "编辑 {name}"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsEditNamed(name string) string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsEditNamed", map[string]any{"name": name})
+}
+
+// SubagentsSettingsEnableNamed says "启用 {name}"
+// in the language the app shows.
+func SubagentsSettingsEnableNamed(name string) string {
+	return Catalog.Say("subagentsSettingsEnableNamed", map[string]any{"name": name})
+}
+
+// SubagentsSettingsEnableNamed says "启用 {name}"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsEnableNamed(name string) string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsEnableNamed", map[string]any{"name": name})
+}
+
+// SubagentsSettingsSavedNext says "已保存，下次派发时生效"
+// in the language the app shows.
+func SubagentsSettingsSavedNext() string {
+	return Catalog.Say("subagentsSettingsSavedNext", nil)
+}
+
+// SubagentsSettingsSavedNext says "已保存，下次派发时生效"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsSavedNext() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsSavedNext", nil)
+}
+
+// SubagentsSettingsLoading says "正在加载子智能体..."
+// in the language the app shows.
+func SubagentsSettingsLoading() string {
+	return Catalog.Say("subagentsSettingsLoading", nil)
+}
+
+// SubagentsSettingsLoading says "正在加载子智能体..."
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsLoading() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsLoading", nil)
+}
+
+// SubagentsSettingsFollowDef says "按定义默认"
+// in the language the app shows.
+func SubagentsSettingsFollowDef() string {
+	return Catalog.Say("subagentsSettingsFollowDef", nil)
+}
+
+// SubagentsSettingsFollowDef says "按定义默认"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsFollowDef() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsFollowDef", nil)
+}
+
+// SubagentsSettingsConfigInvalidTip says "请重新选择模型或思考等级，避免派发失败。"
+// in the language the app shows.
+func SubagentsSettingsConfigInvalidTip() string {
+	return Catalog.Say("subagentsSettingsConfigInvalidTip", nil)
+}
+
+// SubagentsSettingsConfigInvalidTip says "请重新选择模型或思考等级，避免派发失败。"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsConfigInvalidTip() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsConfigInvalidTip", nil)
+}
+
+// SubagentsSettingsScopeUser says "用户"
+// in the language the app shows.
+func SubagentsSettingsScopeUser() string {
+	return Catalog.Say("subagentsSettingsScopeUser", nil)
+}
+
+// SubagentsSettingsScopeUser says "用户"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsScopeUser() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsScopeUser", nil)
+}
+
+// SubagentsSettingsScopeBuiltin says "内置"
+// in the language the app shows.
+func SubagentsSettingsScopeBuiltin() string {
+	return Catalog.Say("subagentsSettingsScopeBuiltin", nil)
+}
+
+// SubagentsSettingsScopeBuiltin says "内置"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsScopeBuiltin() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsScopeBuiltin", nil)
+}
+
+// SubagentsSettingsScopeWorkspace says "工作区"
+// in the language the app shows.
+func SubagentsSettingsScopeWorkspace() string {
+	return Catalog.Say("subagentsSettingsScopeWorkspace", nil)
+}
+
+// SubagentsSettingsScopeWorkspace says "工作区"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsScopeWorkspace() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsScopeWorkspace", nil)
+}
+
+// SubagentsSettingsScopeCurrentWS says "当前工作区"
+// in the language the app shows.
+func SubagentsSettingsScopeCurrentWS() string {
+	return Catalog.Say("subagentsSettingsScopeCurrentWS", nil)
+}
+
+// SubagentsSettingsScopeCurrentWS says "当前工作区"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsScopeCurrentWS() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsScopeCurrentWS", nil)
+}
+
+// SubagentsSettingsScopeLabel says "查看的项目"
+// in the language the app shows.
+func SubagentsSettingsScopeLabel() string {
+	return Catalog.Say("subagentsSettingsScopeLabel", nil)
+}
+
+// SubagentsSettingsScopeLabel says "查看的项目"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsScopeLabel() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsScopeLabel", nil)
+}
+
+// SubagentsSettingsRemoveConfirm says "删除子智能体「{name}」？"
+// in the language the app shows.
+func SubagentsSettingsRemoveConfirm(name string) string {
+	return Catalog.Say("subagentsSettingsRemoveConfirm", map[string]any{"name": name})
+}
+
+// SubagentsSettingsRemoveConfirm says "删除子智能体「{name}」？"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsRemoveConfirm(name string) string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsRemoveConfirm", map[string]any{"name": name})
+}
+
+// SubagentsSettingsRemoveDetail says "该自定义角色定义将被永久删除，操作不可撤销。"
+// in the language the app shows.
+func SubagentsSettingsRemoveDetail() string {
+	return Catalog.Say("subagentsSettingsRemoveDetail", nil)
+}
+
+// SubagentsSettingsRemoveDetail says "该自定义角色定义将被永久删除，操作不可撤销。"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsRemoveDetail() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsRemoveDetail", nil)
+}
+
+// SubagentsSettingsConfirmDelete says "确认删除"
+// in the language the app shows.
+func SubagentsSettingsConfirmDelete() string {
+	return Catalog.Say("subagentsSettingsConfirmDelete", nil)
+}
+
+// SubagentsSettingsConfirmDelete says "确认删除"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsConfirmDelete() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsConfirmDelete", nil)
+}
+
+// SubagentsSettingsSaving says "正在保存..."
+// in the language the app shows.
+func SubagentsSettingsSaving() string {
+	return Catalog.Say("subagentsSettingsSaving", nil)
+}
+
+// SubagentsSettingsSaving says "正在保存..."
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsSaving() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsSaving", nil)
+}
+
+// SubagentsSettingsAddTitle says "新建子智能体"
+// in the language the app shows.
+func SubagentsSettingsAddTitle() string {
+	return Catalog.Say("subagentsSettingsAddTitle", nil)
+}
+
+// SubagentsSettingsAddTitle says "新建子智能体"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsAddTitle() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsAddTitle", nil)
+}
+
+// SubagentsSettingsEditTitle says "编辑 @{name}"
+// in the language the app shows.
+func SubagentsSettingsEditTitle(name string) string {
+	return Catalog.Say("subagentsSettingsEditTitle", map[string]any{"name": name})
+}
+
+// SubagentsSettingsEditTitle says "编辑 @{name}"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsEditTitle(name string) string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsEditTitle", map[string]any{"name": name})
+}
+
+// SubagentsSettingsSaveAsCustom says "保存为你的自定义版本，内置原版仍可恢复。"
+// in the language the app shows.
+func SubagentsSettingsSaveAsCustom() string {
+	return Catalog.Say("subagentsSettingsSaveAsCustom", nil)
+}
+
+// SubagentsSettingsSaveAsCustom says "保存为你的自定义版本，内置原版仍可恢复。"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsSaveAsCustom() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsSaveAsCustom", nil)
+}
+
+// SubagentsSettingsEditorIntro says "指令和工具决定智能体如何完成任务，保存后用于下一次执行。"
+// in the language the app shows.
+func SubagentsSettingsEditorIntro() string {
+	return Catalog.Say("subagentsSettingsEditorIntro", nil)
+}
+
+// SubagentsSettingsEditorIntro says "指令和工具决定智能体如何完成任务，保存后用于下一次执行。"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsEditorIntro() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsEditorIntro", nil)
+}
+
+// SubagentsSettingsNameLabel says "调用名"
+// in the language the app shows.
+func SubagentsSettingsNameLabel() string {
+	return Catalog.Say("subagentsSettingsNameLabel", nil)
+}
+
+// SubagentsSettingsNameLabel says "调用名"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsNameLabel() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsNameLabel", nil)
+}
+
+// SubagentsSettingsPurposeLabel says "用途"
+// in the language the app shows.
+func SubagentsSettingsPurposeLabel() string {
+	return Catalog.Say("subagentsSettingsPurposeLabel", nil)
+}
+
+// SubagentsSettingsPurposeLabel says "用途"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsPurposeLabel() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsPurposeLabel", nil)
+}
+
+// SubagentsSettingsScopeFieldLabel says "生效范围"
+// in the language the app shows.
+func SubagentsSettingsScopeFieldLabel() string {
+	return Catalog.Say("subagentsSettingsScopeFieldLabel", nil)
+}
+
+// SubagentsSettingsScopeFieldLabel says "生效范围"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsScopeFieldLabel() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsScopeFieldLabel", nil)
+}
+
+// SubagentsSettingsScopeFixed says "复制后可更换作用域"
+// in the language the app shows.
+func SubagentsSettingsScopeFixed() string {
+	return Catalog.Say("subagentsSettingsScopeFixed", nil)
+}
+
+// SubagentsSettingsScopeFixed says "复制后可更换作用域"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsScopeFixed() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsScopeFixed", nil)
+}
+
+// SubagentsSettingsInstructionsLabel says "指令"
+// in the language the app shows.
+func SubagentsSettingsInstructionsLabel() string {
+	return Catalog.Say("subagentsSettingsInstructionsLabel", nil)
+}
+
+// SubagentsSettingsInstructionsLabel says "指令"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsInstructionsLabel() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsInstructionsLabel", nil)
+}
+
+// SubagentsSettingsAllowedTools says "允许的工具"
+// in the language the app shows.
+func SubagentsSettingsAllowedTools() string {
+	return Catalog.Say("subagentsSettingsAllowedTools", nil)
+}
+
+// SubagentsSettingsAllowedTools says "允许的工具"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsAllowedTools() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsAllowedTools", nil)
+}
+
+// SubagentsSettingsAllToolsOpt says "全部工具"
+// in the language the app shows.
+func SubagentsSettingsAllToolsOpt() string {
+	return Catalog.Say("subagentsSettingsAllToolsOpt", nil)
+}
+
+// SubagentsSettingsAllToolsOpt says "全部工具"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsAllToolsOpt() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsAllToolsOpt", nil)
+}
+
+// SubagentsSettingsCustomToolsOpt says "自定义工具"
+// in the language the app shows.
+func SubagentsSettingsCustomToolsOpt() string {
+	return Catalog.Say("subagentsSettingsCustomToolsOpt", nil)
+}
+
+// SubagentsSettingsCustomToolsOpt says "自定义工具"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsCustomToolsOpt() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsCustomToolsOpt", nil)
+}
+
+// SubagentsSettingsToolsNote says "控制该智能体可以调用的工具范围。"
+// in the language the app shows.
+func SubagentsSettingsToolsNote() string {
+	return Catalog.Say("subagentsSettingsToolsNote", nil)
+}
+
+// SubagentsSettingsToolsNote says "控制该智能体可以调用的工具范围。"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsToolsNote() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsToolsNote", nil)
+}
+
+// SubagentsSettingsPurposePH says "展示给模型的简短说明"
+// in the language the app shows.
+func SubagentsSettingsPurposePH() string {
+	return Catalog.Say("subagentsSettingsPurposePH", nil)
+}
+
+// SubagentsSettingsPurposePH says "展示给模型的简短说明"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsPurposePH() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsPurposePH", nil)
+}
+
+// SubagentsSettingsInstructionsPH says "描述这个智能体的角色、边界和规则..."
+// in the language the app shows.
+func SubagentsSettingsInstructionsPH() string {
+	return Catalog.Say("subagentsSettingsInstructionsPH", nil)
+}
+
+// SubagentsSettingsInstructionsPH says "描述这个智能体的角色、边界和规则..."
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsInstructionsPH() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsInstructionsPH", nil)
+}
+
+// SubagentsSettingsDraftNote says "…"
+// in the language the app shows.
+func SubagentsSettingsDraftNote() string {
+	return Catalog.Say("subagentsSettingsDraftNote", nil)
+}
+
+// SubagentsSettingsDraftNote says "…"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsDraftNote() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsDraftNote", nil)
+}
+
+// SubagentsSettingsAdvancedTitle says "高级定义 · 保留现有配置"
+// in the language the app shows.
+func SubagentsSettingsAdvancedTitle() string {
+	return Catalog.Say("subagentsSettingsAdvancedTitle", nil)
+}
+
+// SubagentsSettingsAdvancedTitle says "高级定义 · 保留现有配置"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsAdvancedTitle() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsAdvancedTitle", nil)
+}
+
+// SubagentsSettingsAdvancedNote says "定义里写的默认模型和输出结构随指令保留。本机单独指定的模型优先。"
+// in the language the app shows.
+func SubagentsSettingsAdvancedNote() string {
+	return Catalog.Say("subagentsSettingsAdvancedNote", nil)
+}
+
+// SubagentsSettingsAdvancedNote says "定义里写的默认模型和输出结构随指令保留。本机单独指定的模型优先。"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsAdvancedNote() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsAdvancedNote", nil)
+}
+
+// SubagentsSettingsUnsaved says "还有未保存的改动"
+// in the language the app shows.
+func SubagentsSettingsUnsaved() string {
+	return Catalog.Say("subagentsSettingsUnsaved", nil)
+}
+
+// SubagentsSettingsUnsaved says "还有未保存的改动"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsUnsaved() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsUnsaved", nil)
+}
+
+// SubagentsSettingsKeepEditing says "继续编辑"
+// in the language the app shows.
+func SubagentsSettingsKeepEditing() string {
+	return Catalog.Say("subagentsSettingsKeepEditing", nil)
+}
+
+// SubagentsSettingsKeepEditing says "继续编辑"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsKeepEditing() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsKeepEditing", nil)
+}
+
+// SubagentsSettingsDiscard says "放弃改动"
+// in the language the app shows.
+func SubagentsSettingsDiscard() string {
+	return Catalog.Say("subagentsSettingsDiscard", nil)
+}
+
+// SubagentsSettingsDiscard says "放弃改动"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsDiscard() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsDiscard", nil)
+}
+
+// SubagentsSettingsAllProjects says "全部项目"
+// in the language the app shows.
+func SubagentsSettingsAllProjects() string {
+	return Catalog.Say("subagentsSettingsAllProjects", nil)
+}
+
+// SubagentsSettingsAllProjects says "全部项目"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsAllProjects() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsAllProjects", nil)
+}
+
+// SubagentsSettingsCurrentProject says "当前项目"
+// in the language the app shows.
+func SubagentsSettingsCurrentProject() string {
+	return Catalog.Say("subagentsSettingsCurrentProject", nil)
+}
+
+// SubagentsSettingsCurrentProject says "当前项目"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsCurrentProject() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsCurrentProject", nil)
+}
+
+// SubagentsSettingsPickAvatar says "换个形象"
+// in the language the app shows.
+func SubagentsSettingsPickAvatar() string {
+	return Catalog.Say("subagentsSettingsPickAvatar", nil)
+}
+
+// SubagentsSettingsPickAvatar says "换个形象"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsPickAvatar() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsPickAvatar", nil)
+}
+
+// SubagentsSettingsShuffleAvatar says "随机换一个"
+// in the language the app shows.
+func SubagentsSettingsShuffleAvatar() string {
+	return Catalog.Say("subagentsSettingsShuffleAvatar", nil)
+}
+
+// SubagentsSettingsShuffleAvatar says "随机换一个"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsShuffleAvatar() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsShuffleAvatar", nil)
+}
+
+// SubagentsSettingsAvatarShapes says "形状"
+// in the language the app shows.
+func SubagentsSettingsAvatarShapes() string {
+	return Catalog.Say("subagentsSettingsAvatarShapes", nil)
+}
+
+// SubagentsSettingsAvatarShapes says "形状"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsAvatarShapes() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsAvatarShapes", nil)
+}
+
+// SubagentsSettingsAvatarColors says "颜色"
+// in the language the app shows.
+func SubagentsSettingsAvatarColors() string {
+	return Catalog.Say("subagentsSettingsAvatarColors", nil)
+}
+
+// SubagentsSettingsAvatarColors says "颜色"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsAvatarColors() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsAvatarColors", nil)
+}
+
+// SubagentsSettingsAvatarTaken says "@{name} 正在使用"
+// in the language the app shows.
+func SubagentsSettingsAvatarTaken(name string) string {
+	return Catalog.Say("subagentsSettingsAvatarTaken", map[string]any{"name": name})
+}
+
+// SubagentsSettingsAvatarTaken says "@{name} 正在使用"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsAvatarTaken(name string) string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsAvatarTaken", map[string]any{"name": name})
+}
+
+// SubagentsSettingsErrNameReq says "请填写调用名"
+// in the language the app shows.
+func SubagentsSettingsErrNameReq() string {
+	return Catalog.Say("subagentsSettingsErrNameReq", nil)
+}
+
+// SubagentsSettingsErrNameReq says "请填写调用名"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsErrNameReq() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsErrNameReq", nil)
+}
+
+// SubagentsSettingsErrBadName says "调用名不可用：使用小写字母、数字、连字符或下划线"
+// in the language the app shows.
+func SubagentsSettingsErrBadName() string {
+	return Catalog.Say("subagentsSettingsErrBadName", nil)
+}
+
+// SubagentsSettingsErrBadName says "调用名不可用：使用小写字母、数字、连字符或下划线"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsErrBadName() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsErrBadName", nil)
+}
+
+// SubagentsSettingsErrPromptReq says "请填写指令内容"
+// in the language the app shows.
+func SubagentsSettingsErrPromptReq() string {
+	return Catalog.Say("subagentsSettingsErrPromptReq", nil)
+}
+
+// SubagentsSettingsErrPromptReq says "请填写指令内容"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsErrPromptReq() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsErrPromptReq", nil)
+}
+
+// SubagentsSettingsErrSaveFailed says "保存子智能体失败"
+// in the language the app shows.
+func SubagentsSettingsErrSaveFailed() string {
+	return Catalog.Say("subagentsSettingsErrSaveFailed", nil)
+}
+
+// SubagentsSettingsErrSaveFailed says "保存子智能体失败"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsErrSaveFailed() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsErrSaveFailed", nil)
+}
+
+// SubagentsSettingsErrDeleteFailed says "删除子智能体失败"
+// in the language the app shows.
+func SubagentsSettingsErrDeleteFailed() string {
+	return Catalog.Say("subagentsSettingsErrDeleteFailed", nil)
+}
+
+// SubagentsSettingsErrDeleteFailed says "删除子智能体失败"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsErrDeleteFailed() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsErrDeleteFailed", nil)
+}
+
+// SubagentsSettingsErrLoadFailed says "加载子智能体列表失败"
+// in the language the app shows.
+func SubagentsSettingsErrLoadFailed() string {
+	return Catalog.Say("subagentsSettingsErrLoadFailed", nil)
+}
+
+// SubagentsSettingsErrLoadFailed says "加载子智能体列表失败"
+// in the language of msgs.
+func (msgs Messages) SubagentsSettingsErrLoadFailed() string {
+	return Catalog.Format(msgs.locale, "subagentsSettingsErrLoadFailed", nil)
+}
+
+// SessionsInspectSummary says "会话互通：可见同伴 {peers} 个（同组关联 {linked} 个）· 回执 {total}/{max}（排队 {queued} / …"
+// in the language the app shows.
+func SessionsInspectSummary(peers int, linked int, total int, max int, queued int, awaiting int, held int, delivered int, replied int, refused int, undelivered int, pairs int, maxPairs int) string {
+	return Catalog.Say("sessionsInspectSummary", map[string]any{"peers": peers, "linked": linked, "total": total, "max": max, "queued": queued, "awaiting": awaiting, "held": held, "delivered": delivered, "replied": replied, "refused": refused, "undelivered": undelivered, "pairs": pairs, "maxPairs": maxPairs})
+}
+
+// SessionsInspectSummary says "会话互通：可见同伴 {peers} 个（同组关联 {linked} 个）· 回执 {total}/{max}（排队 {queued} / …"
+// in the language of msgs.
+func (msgs Messages) SessionsInspectSummary(peers int, linked int, total int, max int, queued int, awaiting int, held int, delivered int, replied int, refused int, undelivered int, pairs int, maxPairs int) string {
+	return Catalog.Format(msgs.locale, "sessionsInspectSummary", map[string]any{"peers": peers, "linked": linked, "total": total, "max": max, "queued": queued, "awaiting": awaiting, "held": held, "delivered": delivered, "replied": replied, "refused": refused, "undelivered": undelivered, "pairs": pairs, "maxPairs": maxPairs})
+}
+
+// SpawnSummarySuggested says "建议新会话：{title}"
+// in the language the app shows.
+func SpawnSummarySuggested(title string) string {
+	return Catalog.Say("spawnSummarySuggested", map[string]any{"title": title})
+}
+
+// SpawnSummarySuggested says "建议新会话：{title}"
+// in the language of msgs.
+func (msgs Messages) SpawnSummarySuggested(title string) string {
+	return Catalog.Format(msgs.locale, "spawnSummarySuggested", map[string]any{"title": title})
+}
+
+// SpawnSummaryOffersDisabled says "已关闭另开会话询问"
+// in the language the app shows.
+func SpawnSummaryOffersDisabled() string {
+	return Catalog.Say("spawnSummaryOffersDisabled", nil)
+}
+
+// SpawnSummaryOffersDisabled says "已关闭另开会话询问"
+// in the language of msgs.
+func (msgs Messages) SpawnSummaryOffersDisabled() string {
+	return Catalog.Format(msgs.locale, "spawnSummaryOffersDisabled", nil)
+}
+
+// SpawnSummaryOfferCancelled says "已取消询问"
+// in the language the app shows.
+func SpawnSummaryOfferCancelled() string {
+	return Catalog.Say("spawnSummaryOfferCancelled", nil)
+}
+
+// SpawnSummaryOfferCancelled says "已取消询问"
+// in the language of msgs.
+func (msgs Messages) SpawnSummaryOfferCancelled() string {
+	return Catalog.Format(msgs.locale, "spawnSummaryOfferCancelled", nil)
+}
+
+// SpawnSummaryOfferTimedOut says "询问已超时"
+// in the language the app shows.
+func SpawnSummaryOfferTimedOut() string {
+	return Catalog.Say("spawnSummaryOfferTimedOut", nil)
+}
+
+// SpawnSummaryOfferTimedOut says "询问已超时"
+// in the language of msgs.
+func (msgs Messages) SpawnSummaryOfferTimedOut() string {
+	return Catalog.Format(msgs.locale, "spawnSummaryOfferTimedOut", nil)
+}
+
+// SpawnSummaryStayHereNeverAsk says "在此会话继续（不再询问）"
+// in the language the app shows.
+func SpawnSummaryStayHereNeverAsk() string {
+	return Catalog.Say("spawnSummaryStayHereNeverAsk", nil)
+}
+
+// SpawnSummaryStayHereNeverAsk says "在此会话继续（不再询问）"
+// in the language of msgs.
+func (msgs Messages) SpawnSummaryStayHereNeverAsk() string {
+	return Catalog.Format(msgs.locale, "spawnSummaryStayHereNeverAsk", nil)
+}
+
+// SpawnSummaryUserChoseNew says "用户同意开新会话"
+// in the language the app shows.
+func SpawnSummaryUserChoseNew() string {
+	return Catalog.Say("spawnSummaryUserChoseNew", nil)
+}
+
+// SpawnSummaryUserChoseNew says "用户同意开新会话"
+// in the language of msgs.
+func (msgs Messages) SpawnSummaryUserChoseNew() string {
+	return Catalog.Format(msgs.locale, "spawnSummaryUserChoseNew", nil)
+}
+
+// SpawnSummaryStayHere says "在当前会话继续"
+// in the language the app shows.
+func SpawnSummaryStayHere() string {
+	return Catalog.Say("spawnSummaryStayHere", nil)
+}
+
+// SpawnSummaryStayHere says "在当前会话继续"
+// in the language of msgs.
+func (msgs Messages) SpawnSummaryStayHere() string {
+	return Catalog.Format(msgs.locale, "spawnSummaryStayHere", nil)
+}
+
+// SpawnSummaryHandedOff says "已移交至新会话：{title}"
+// in the language the app shows.
+func SpawnSummaryHandedOff(title string) string {
+	return Catalog.Say("spawnSummaryHandedOff", map[string]any{"title": title})
+}
+
+// SpawnSummaryHandedOff says "已移交至新会话：{title}"
+// in the language of msgs.
+func (msgs Messages) SpawnSummaryHandedOff(title string) string {
+	return Catalog.Format(msgs.locale, "spawnSummaryHandedOff", map[string]any{"title": title})
+}
+
+// SpawnSummaryProposalWithdrawn says "已撤回建议卡"
+// in the language the app shows.
+func SpawnSummaryProposalWithdrawn() string {
+	return Catalog.Say("spawnSummaryProposalWithdrawn", nil)
+}
+
+// SpawnSummaryProposalWithdrawn says "已撤回建议卡"
+// in the language of msgs.
+func (msgs Messages) SpawnSummaryProposalWithdrawn() string {
+	return Catalog.Format(msgs.locale, "spawnSummaryProposalWithdrawn", nil)
+}
+
+// SpawnSummaryAutoArchive says "本轮结束后自动归档"
+// in the language the app shows.
+func SpawnSummaryAutoArchive() string {
+	return Catalog.Say("spawnSummaryAutoArchive", nil)
+}
+
+// SpawnSummaryAutoArchive says "本轮结束后自动归档"
+// in the language of msgs.
+func (msgs Messages) SpawnSummaryAutoArchive() string {
+	return Catalog.Format(msgs.locale, "spawnSummaryAutoArchive", nil)
+}
+
+// SpawnSummaryStarted says "已开启新会话：{title}"
+// in the language the app shows.
+func SpawnSummaryStarted(title string) string {
+	return Catalog.Say("spawnSummaryStarted", map[string]any{"title": title})
+}
+
+// SpawnSummaryStarted says "已开启新会话：{title}"
+// in the language of msgs.
+func (msgs Messages) SpawnSummaryStarted(title string) string {
+	return Catalog.Format(msgs.locale, "spawnSummaryStarted", map[string]any{"title": title})
+}
+
+// SubagentsRoleGeneralLabel says "通用"
+// in the language the app shows.
+func SubagentsRoleGeneralLabel() string {
+	return Catalog.Say("subagentsRoleGeneralLabel", nil)
+}
+
+// SubagentsRoleGeneralLabel says "通用"
+// in the language of msgs.
+func (msgs Messages) SubagentsRoleGeneralLabel() string {
+	return Catalog.Format(msgs.locale, "subagentsRoleGeneralLabel", nil)
+}
+
+// SubagentsRoleGeneralDesc says "通用研究与代码修改"
+// in the language the app shows.
+func SubagentsRoleGeneralDesc() string {
+	return Catalog.Say("subagentsRoleGeneralDesc", nil)
+}
+
+// SubagentsRoleGeneralDesc says "通用研究与代码修改"
+// in the language of msgs.
+func (msgs Messages) SubagentsRoleGeneralDesc() string {
+	return Catalog.Format(msgs.locale, "subagentsRoleGeneralDesc", nil)
+}
+
+// SubagentsRoleExploreLabel says "探索"
+// in the language the app shows.
+func SubagentsRoleExploreLabel() string {
+	return Catalog.Say("subagentsRoleExploreLabel", nil)
+}
+
+// SubagentsRoleExploreLabel says "探索"
+// in the language of msgs.
+func (msgs Messages) SubagentsRoleExploreLabel() string {
+	return Catalog.Format(msgs.locale, "subagentsRoleExploreLabel", nil)
+}
+
+// SubagentsRoleExploreDesc says "只读搜索与代码定位"
+// in the language the app shows.
+func SubagentsRoleExploreDesc() string {
+	return Catalog.Say("subagentsRoleExploreDesc", nil)
+}
+
+// SubagentsRoleExploreDesc says "只读搜索与代码定位"
+// in the language of msgs.
+func (msgs Messages) SubagentsRoleExploreDesc() string {
+	return Catalog.Format(msgs.locale, "subagentsRoleExploreDesc", nil)
+}
+
+// SubagentsRoleReviewLabel says "审阅"
+// in the language the app shows.
+func SubagentsRoleReviewLabel() string {
+	return Catalog.Say("subagentsRoleReviewLabel", nil)
+}
+
+// SubagentsRoleReviewLabel says "审阅"
+// in the language of msgs.
+func (msgs Messages) SubagentsRoleReviewLabel() string {
+	return Catalog.Format(msgs.locale, "subagentsRoleReviewLabel", nil)
+}
+
+// SubagentsRoleReviewDesc says "检查代码缺陷与风险"
+// in the language the app shows.
+func SubagentsRoleReviewDesc() string {
+	return Catalog.Say("subagentsRoleReviewDesc", nil)
+}
+
+// SubagentsRoleReviewDesc says "检查代码缺陷与风险"
+// in the language of msgs.
+func (msgs Messages) SubagentsRoleReviewDesc() string {
+	return Catalog.Format(msgs.locale, "subagentsRoleReviewDesc", nil)
+}
+
+// SubagentsRoleVerifyLabel says "验证"
+// in the language the app shows.
+func SubagentsRoleVerifyLabel() string {
+	return Catalog.Say("subagentsRoleVerifyLabel", nil)
+}
+
+// SubagentsRoleVerifyLabel says "验证"
+// in the language of msgs.
+func (msgs Messages) SubagentsRoleVerifyLabel() string {
+	return Catalog.Format(msgs.locale, "subagentsRoleVerifyLabel", nil)
+}
+
+// SubagentsRoleVerifyDesc says "执行检查并报告结果"
+// in the language the app shows.
+func SubagentsRoleVerifyDesc() string {
+	return Catalog.Say("subagentsRoleVerifyDesc", nil)
+}
+
+// SubagentsRoleVerifyDesc says "执行检查并报告结果"
+// in the language of msgs.
+func (msgs Messages) SubagentsRoleVerifyDesc() string {
+	return Catalog.Format(msgs.locale, "subagentsRoleVerifyDesc", nil)
+}
+
+// SubagentsRolePlanLabel says "规划"
+// in the language the app shows.
+func SubagentsRolePlanLabel() string {
+	return Catalog.Say("subagentsRolePlanLabel", nil)
+}
+
+// SubagentsRolePlanLabel says "规划"
+// in the language of msgs.
+func (msgs Messages) SubagentsRolePlanLabel() string {
+	return Catalog.Format(msgs.locale, "subagentsRolePlanLabel", nil)
+}
+
+// SubagentsRolePlanDesc says "只读分析与实施规划"
+// in the language the app shows.
+func SubagentsRolePlanDesc() string {
+	return Catalog.Say("subagentsRolePlanDesc", nil)
+}
+
+// SubagentsRolePlanDesc says "只读分析与实施规划"
+// in the language of msgs.
+func (msgs Messages) SubagentsRolePlanDesc() string {
+	return Catalog.Format(msgs.locale, "subagentsRolePlanDesc", nil)
+}
+
+// SubagentsRolePlanReviewLabel says "审方案"
+// in the language the app shows.
+func SubagentsRolePlanReviewLabel() string {
+	return Catalog.Say("subagentsRolePlanReviewLabel", nil)
+}
+
+// SubagentsRolePlanReviewLabel says "审方案"
+// in the language of msgs.
+func (msgs Messages) SubagentsRolePlanReviewLabel() string {
+	return Catalog.Format(msgs.locale, "subagentsRolePlanReviewLabel", nil)
+}
+
+// SubagentsRolePlanReviewDesc says "只读核实一份实施计划能否照做"
+// in the language the app shows.
+func SubagentsRolePlanReviewDesc() string {
+	return Catalog.Say("subagentsRolePlanReviewDesc", nil)
+}
+
+// SubagentsRolePlanReviewDesc says "只读核实一份实施计划能否照做"
+// in the language of msgs.
+func (msgs Messages) SubagentsRolePlanReviewDesc() string {
+	return Catalog.Format(msgs.locale, "subagentsRolePlanReviewDesc", nil)
+}
+
+// SubagentsRoleSimpleLabel says "轻量"
+// in the language the app shows.
+func SubagentsRoleSimpleLabel() string {
+	return Catalog.Say("subagentsRoleSimpleLabel", nil)
+}
+
+// SubagentsRoleSimpleLabel says "轻量"
+// in the language of msgs.
+func (msgs Messages) SubagentsRoleSimpleLabel() string {
+	return Catalog.Format(msgs.locale, "subagentsRoleSimpleLabel", nil)
+}
+
+// SubagentsRoleSimpleDesc says "量大但机械、边界清楚的改动，批量做完"
+// in the language the app shows.
+func SubagentsRoleSimpleDesc() string {
+	return Catalog.Say("subagentsRoleSimpleDesc", nil)
+}
+
+// SubagentsRoleSimpleDesc says "量大但机械、边界清楚的改动，批量做完"
+// in the language of msgs.
+func (msgs Messages) SubagentsRoleSimpleDesc() string {
+	return Catalog.Format(msgs.locale, "subagentsRoleSimpleDesc", nil)
+}
+
+// SubagentsRoleReasonLabel says "深思"
+// in the language the app shows.
+func SubagentsRoleReasonLabel() string {
+	return Catalog.Say("subagentsRoleReasonLabel", nil)
+}
+
+// SubagentsRoleReasonLabel says "深思"
+// in the language of msgs.
+func (msgs Messages) SubagentsRoleReasonLabel() string {
+	return Catalog.Format(msgs.locale, "subagentsRoleReasonLabel", nil)
+}
+
+// SubagentsRoleReasonDesc says "先想清楚再动手的难题"
+// in the language the app shows.
+func SubagentsRoleReasonDesc() string {
+	return Catalog.Say("subagentsRoleReasonDesc", nil)
+}
+
+// SubagentsRoleReasonDesc says "先想清楚再动手的难题"
+// in the language of msgs.
+func (msgs Messages) SubagentsRoleReasonDesc() string {
+	return Catalog.Format(msgs.locale, "subagentsRoleReasonDesc", nil)
+}
+
+// SubagentsKeySummary says "结论"
+// in the language the app shows.
+func SubagentsKeySummary() string {
+	return Catalog.Say("subagentsKeySummary", nil)
+}
+
+// SubagentsKeySummary says "结论"
+// in the language of msgs.
+func (msgs Messages) SubagentsKeySummary() string {
+	return Catalog.Format(msgs.locale, "subagentsKeySummary", nil)
+}
+
+// SubagentsKeyConclusion says "结论"
+// in the language the app shows.
+func SubagentsKeyConclusion() string {
+	return Catalog.Say("subagentsKeyConclusion", nil)
+}
+
+// SubagentsKeyConclusion says "结论"
+// in the language of msgs.
+func (msgs Messages) SubagentsKeyConclusion() string {
+	return Catalog.Format(msgs.locale, "subagentsKeyConclusion", nil)
+}
+
+// SubagentsKeyFindings says "发现的问题"
+// in the language the app shows.
+func SubagentsKeyFindings() string {
+	return Catalog.Say("subagentsKeyFindings", nil)
+}
+
+// SubagentsKeyFindings says "发现的问题"
+// in the language of msgs.
+func (msgs Messages) SubagentsKeyFindings() string {
+	return Catalog.Format(msgs.locale, "subagentsKeyFindings", nil)
+}
+
+// SubagentsKeyFiles says "相关文件"
+// in the language the app shows.
+func SubagentsKeyFiles() string {
+	return Catalog.Say("subagentsKeyFiles", nil)
+}
+
+// SubagentsKeyFiles says "相关文件"
+// in the language of msgs.
+func (msgs Messages) SubagentsKeyFiles() string {
+	return Catalog.Format(msgs.locale, "subagentsKeyFiles", nil)
+}
+
+// SubagentsKeyArchitecture says "结构关系"
+// in the language the app shows.
+func SubagentsKeyArchitecture() string {
+	return Catalog.Say("subagentsKeyArchitecture", nil)
+}
+
+// SubagentsKeyArchitecture says "结构关系"
+// in the language of msgs.
+func (msgs Messages) SubagentsKeyArchitecture() string {
+	return Catalog.Format(msgs.locale, "subagentsKeyArchitecture", nil)
+}
+
+// SubagentsKeyReport says "报告"
+// in the language the app shows.
+func SubagentsKeyReport() string {
+	return Catalog.Say("subagentsKeyReport", nil)
+}
+
+// SubagentsKeyReport says "报告"
+// in the language of msgs.
+func (msgs Messages) SubagentsKeyReport() string {
+	return Catalog.Format(msgs.locale, "subagentsKeyReport", nil)
+}
+
+// SubagentsKeyFailures says "失败项"
+// in the language the app shows.
+func SubagentsKeyFailures() string {
+	return Catalog.Say("subagentsKeyFailures", nil)
+}
+
+// SubagentsKeyFailures says "失败项"
+// in the language of msgs.
+func (msgs Messages) SubagentsKeyFailures() string {
+	return Catalog.Format(msgs.locale, "subagentsKeyFailures", nil)
+}
+
+// SubagentsKeyCommand says "命令"
+// in the language the app shows.
+func SubagentsKeyCommand() string {
+	return Catalog.Say("subagentsKeyCommand", nil)
+}
+
+// SubagentsKeyCommand says "命令"
+// in the language of msgs.
+func (msgs Messages) SubagentsKeyCommand() string {
+	return Catalog.Format(msgs.locale, "subagentsKeyCommand", nil)
+}
+
+// SubagentsKeySteps says "步骤"
+// in the language the app shows.
+func SubagentsKeySteps() string {
+	return Catalog.Say("subagentsKeySteps", nil)
+}
+
+// SubagentsKeySteps says "步骤"
+// in the language of msgs.
+func (msgs Messages) SubagentsKeySteps() string {
+	return Catalog.Format(msgs.locale, "subagentsKeySteps", nil)
+}
+
+// SubagentsKeyStages says "阶段"
+// in the language the app shows.
+func SubagentsKeyStages() string {
+	return Catalog.Say("subagentsKeyStages", nil)
+}
+
+// SubagentsKeyStages says "阶段"
+// in the language of msgs.
+func (msgs Messages) SubagentsKeyStages() string {
+	return Catalog.Format(msgs.locale, "subagentsKeyStages", nil)
+}
+
+// SubagentsKeyPlan says "计划"
+// in the language the app shows.
+func SubagentsKeyPlan() string {
+	return Catalog.Say("subagentsKeyPlan", nil)
+}
+
+// SubagentsKeyPlan says "计划"
+// in the language of msgs.
+func (msgs Messages) SubagentsKeyPlan() string {
+	return Catalog.Format(msgs.locale, "subagentsKeyPlan", nil)
+}
+
+// SubagentsKeyRisks says "风险"
+// in the language the app shows.
+func SubagentsKeyRisks() string {
+	return Catalog.Say("subagentsKeyRisks", nil)
+}
+
+// SubagentsKeyRisks says "风险"
+// in the language of msgs.
+func (msgs Messages) SubagentsKeyRisks() string {
+	return Catalog.Format(msgs.locale, "subagentsKeyRisks", nil)
+}
+
+// SubagentsKeyUnknowns says "待确认"
+// in the language the app shows.
+func SubagentsKeyUnknowns() string {
+	return Catalog.Say("subagentsKeyUnknowns", nil)
+}
+
+// SubagentsKeyUnknowns says "待确认"
+// in the language of msgs.
+func (msgs Messages) SubagentsKeyUnknowns() string {
+	return Catalog.Format(msgs.locale, "subagentsKeyUnknowns", nil)
+}
+
+// SubagentsKeyProblem says "问题"
+// in the language the app shows.
+func SubagentsKeyProblem() string {
+	return Catalog.Say("subagentsKeyProblem", nil)
+}
+
+// SubagentsKeyProblem says "问题"
+// in the language of msgs.
+func (msgs Messages) SubagentsKeyProblem() string {
+	return Catalog.Format(msgs.locale, "subagentsKeyProblem", nil)
+}
+
+// SubagentsKeyFailure says "失败"
+// in the language the app shows.
+func SubagentsKeyFailure() string {
+	return Catalog.Say("subagentsKeyFailure", nil)
+}
+
+// SubagentsKeyFailure says "失败"
+// in the language of msgs.
+func (msgs Messages) SubagentsKeyFailure() string {
+	return Catalog.Format(msgs.locale, "subagentsKeyFailure", nil)
+}
+
+// SubagentsKeyWhy says "原因"
+// in the language the app shows.
+func SubagentsKeyWhy() string {
+	return Catalog.Say("subagentsKeyWhy", nil)
+}
+
+// SubagentsKeyWhy says "原因"
+// in the language of msgs.
+func (msgs Messages) SubagentsKeyWhy() string {
+	return Catalog.Format(msgs.locale, "subagentsKeyWhy", nil)
+}
+
+// SubagentsKeyMessage says "信息"
+// in the language the app shows.
+func SubagentsKeyMessage() string {
+	return Catalog.Say("subagentsKeyMessage", nil)
+}
+
+// SubagentsKeyMessage says "信息"
+// in the language of msgs.
+func (msgs Messages) SubagentsKeyMessage() string {
+	return Catalog.Format(msgs.locale, "subagentsKeyMessage", nil)
+}
+
+// SubagentsKeyLocation says "位置"
+// in the language the app shows.
+func SubagentsKeyLocation() string {
+	return Catalog.Say("subagentsKeyLocation", nil)
+}
+
+// SubagentsKeyLocation says "位置"
+// in the language of msgs.
+func (msgs Messages) SubagentsKeyLocation() string {
+	return Catalog.Format(msgs.locale, "subagentsKeyLocation", nil)
+}
+
+// SubagentsKeyName says "名称"
+// in the language the app shows.
+func SubagentsKeyName() string {
+	return Catalog.Say("subagentsKeyName", nil)
+}
+
+// SubagentsKeyName says "名称"
+// in the language of msgs.
+func (msgs Messages) SubagentsKeyName() string {
+	return Catalog.Format(msgs.locale, "subagentsKeyName", nil)
+}
+
+// SubagentsKeyWhat says "内容"
+// in the language the app shows.
+func SubagentsKeyWhat() string {
+	return Catalog.Say("subagentsKeyWhat", nil)
+}
+
+// SubagentsKeyWhat says "内容"
+// in the language of msgs.
+func (msgs Messages) SubagentsKeyWhat() string {
+	return Catalog.Format(msgs.locale, "subagentsKeyWhat", nil)
+}
+
+// SubagentsKeyPassed says "结果"
+// in the language the app shows.
+func SubagentsKeyPassed() string {
+	return Catalog.Say("subagentsKeyPassed", nil)
+}
+
+// SubagentsKeyPassed says "结果"
+// in the language of msgs.
+func (msgs Messages) SubagentsKeyPassed() string {
+	return Catalog.Format(msgs.locale, "subagentsKeyPassed", nil)
+}
+
+// SubagentsKeyVerdict says "结论"
+// in the language the app shows.
+func SubagentsKeyVerdict() string {
+	return Catalog.Say("subagentsKeyVerdict", nil)
+}
+
+// SubagentsKeyVerdict says "结论"
+// in the language of msgs.
+func (msgs Messages) SubagentsKeyVerdict() string {
+	return Catalog.Format(msgs.locale, "subagentsKeyVerdict", nil)
+}
+
+// SubagentsSeverityCritical says "严重"
+// in the language the app shows.
+func SubagentsSeverityCritical() string {
+	return Catalog.Say("subagentsSeverityCritical", nil)
+}
+
+// SubagentsSeverityCritical says "严重"
+// in the language of msgs.
+func (msgs Messages) SubagentsSeverityCritical() string {
+	return Catalog.Format(msgs.locale, "subagentsSeverityCritical", nil)
+}
+
+// SubagentsSeverityHigh says "高"
+// in the language the app shows.
+func SubagentsSeverityHigh() string {
+	return Catalog.Say("subagentsSeverityHigh", nil)
+}
+
+// SubagentsSeverityHigh says "高"
+// in the language of msgs.
+func (msgs Messages) SubagentsSeverityHigh() string {
+	return Catalog.Format(msgs.locale, "subagentsSeverityHigh", nil)
+}
+
+// SubagentsSeverityError says "错误"
+// in the language the app shows.
+func SubagentsSeverityError() string {
+	return Catalog.Say("subagentsSeverityError", nil)
+}
+
+// SubagentsSeverityError says "错误"
+// in the language of msgs.
+func (msgs Messages) SubagentsSeverityError() string {
+	return Catalog.Format(msgs.locale, "subagentsSeverityError", nil)
+}
+
+// SubagentsSeverityMedium says "中"
+// in the language the app shows.
+func SubagentsSeverityMedium() string {
+	return Catalog.Say("subagentsSeverityMedium", nil)
+}
+
+// SubagentsSeverityMedium says "中"
+// in the language of msgs.
+func (msgs Messages) SubagentsSeverityMedium() string {
+	return Catalog.Format(msgs.locale, "subagentsSeverityMedium", nil)
+}
+
+// SubagentsSeverityWarning says "警告"
+// in the language the app shows.
+func SubagentsSeverityWarning() string {
+	return Catalog.Say("subagentsSeverityWarning", nil)
+}
+
+// SubagentsSeverityWarning says "警告"
+// in the language of msgs.
+func (msgs Messages) SubagentsSeverityWarning() string {
+	return Catalog.Format(msgs.locale, "subagentsSeverityWarning", nil)
+}
+
+// SubagentsSeverityLow says "低"
+// in the language the app shows.
+func SubagentsSeverityLow() string {
+	return Catalog.Say("subagentsSeverityLow", nil)
+}
+
+// SubagentsSeverityLow says "低"
+// in the language of msgs.
+func (msgs Messages) SubagentsSeverityLow() string {
+	return Catalog.Format(msgs.locale, "subagentsSeverityLow", nil)
+}
+
+// SubagentsSeverityInfo says "提示"
+// in the language the app shows.
+func SubagentsSeverityInfo() string {
+	return Catalog.Say("subagentsSeverityInfo", nil)
+}
+
+// SubagentsSeverityInfo says "提示"
+// in the language of msgs.
+func (msgs Messages) SubagentsSeverityInfo() string {
+	return Catalog.Format(msgs.locale, "subagentsSeverityInfo", nil)
+}
+
+// SubagentsSeverityNote says "备注"
+// in the language the app shows.
+func SubagentsSeverityNote() string {
+	return Catalog.Say("subagentsSeverityNote", nil)
+}
+
+// SubagentsSeverityNote says "备注"
+// in the language of msgs.
+func (msgs Messages) SubagentsSeverityNote() string {
+	return Catalog.Format(msgs.locale, "subagentsSeverityNote", nil)
+}
+
+// SubagentsColorBlue says "蓝"
+// in the language the app shows.
+func SubagentsColorBlue() string {
+	return Catalog.Say("subagentsColorBlue", nil)
+}
+
+// SubagentsColorBlue says "蓝"
+// in the language of msgs.
+func (msgs Messages) SubagentsColorBlue() string {
+	return Catalog.Format(msgs.locale, "subagentsColorBlue", nil)
+}
+
+// SubagentsColorGreen says "绿"
+// in the language the app shows.
+func SubagentsColorGreen() string {
+	return Catalog.Say("subagentsColorGreen", nil)
+}
+
+// SubagentsColorGreen says "绿"
+// in the language of msgs.
+func (msgs Messages) SubagentsColorGreen() string {
+	return Catalog.Format(msgs.locale, "subagentsColorGreen", nil)
+}
+
+// SubagentsColorPink says "粉"
+// in the language the app shows.
+func SubagentsColorPink() string {
+	return Catalog.Say("subagentsColorPink", nil)
+}
+
+// SubagentsColorPink says "粉"
+// in the language of msgs.
+func (msgs Messages) SubagentsColorPink() string {
+	return Catalog.Format(msgs.locale, "subagentsColorPink", nil)
+}
+
+// SubagentsColorTeal says "青"
+// in the language the app shows.
+func SubagentsColorTeal() string {
+	return Catalog.Say("subagentsColorTeal", nil)
+}
+
+// SubagentsColorTeal says "青"
+// in the language of msgs.
+func (msgs Messages) SubagentsColorTeal() string {
+	return Catalog.Format(msgs.locale, "subagentsColorTeal", nil)
+}
+
+// SubagentsColorViolet says "紫"
+// in the language the app shows.
+func SubagentsColorViolet() string {
+	return Catalog.Say("subagentsColorViolet", nil)
+}
+
+// SubagentsColorViolet says "紫"
+// in the language of msgs.
+func (msgs Messages) SubagentsColorViolet() string {
+	return Catalog.Format(msgs.locale, "subagentsColorViolet", nil)
+}
+
+// SubagentsColorBrown says "棕"
+// in the language the app shows.
+func SubagentsColorBrown() string {
+	return Catalog.Say("subagentsColorBrown", nil)
+}
+
+// SubagentsColorBrown says "棕"
+// in the language of msgs.
+func (msgs Messages) SubagentsColorBrown() string {
+	return Catalog.Format(msgs.locale, "subagentsColorBrown", nil)
+}
+
+// SubagentsColorOrange says "橙"
+// in the language the app shows.
+func SubagentsColorOrange() string {
+	return Catalog.Say("subagentsColorOrange", nil)
+}
+
+// SubagentsColorOrange says "橙"
+// in the language of msgs.
+func (msgs Messages) SubagentsColorOrange() string {
+	return Catalog.Format(msgs.locale, "subagentsColorOrange", nil)
+}
+
+// SubagentsColorRed says "红"
+// in the language the app shows.
+func SubagentsColorRed() string {
+	return Catalog.Say("subagentsColorRed", nil)
+}
+
+// SubagentsColorRed says "红"
+// in the language of msgs.
+func (msgs Messages) SubagentsColorRed() string {
+	return Catalog.Format(msgs.locale, "subagentsColorRed", nil)
+}
+
+// SubagentsColorYellow says "黄"
+// in the language the app shows.
+func SubagentsColorYellow() string {
+	return Catalog.Say("subagentsColorYellow", nil)
+}
+
+// SubagentsColorYellow says "黄"
+// in the language of msgs.
+func (msgs Messages) SubagentsColorYellow() string {
+	return Catalog.Format(msgs.locale, "subagentsColorYellow", nil)
+}
+
+// SubagentsColorIndigo says "靛蓝"
+// in the language the app shows.
+func SubagentsColorIndigo() string {
+	return Catalog.Say("subagentsColorIndigo", nil)
+}
+
+// SubagentsColorIndigo says "靛蓝"
+// in the language of msgs.
+func (msgs Messages) SubagentsColorIndigo() string {
+	return Catalog.Format(msgs.locale, "subagentsColorIndigo", nil)
+}
+
+// SubagentsColorLime says "青柠"
+// in the language the app shows.
+func SubagentsColorLime() string {
+	return Catalog.Say("subagentsColorLime", nil)
+}
+
+// SubagentsColorLime says "青柠"
+// in the language of msgs.
+func (msgs Messages) SubagentsColorLime() string {
+	return Catalog.Format(msgs.locale, "subagentsColorLime", nil)
+}
+
+// SubagentsColorSky says "天蓝"
+// in the language the app shows.
+func SubagentsColorSky() string {
+	return Catalog.Say("subagentsColorSky", nil)
+}
+
+// SubagentsColorSky says "天蓝"
+// in the language of msgs.
+func (msgs Messages) SubagentsColorSky() string {
+	return Catalog.Format(msgs.locale, "subagentsColorSky", nil)
+}
+
+// SubagentsColorRose says "玫红"
+// in the language the app shows.
+func SubagentsColorRose() string {
+	return Catalog.Say("subagentsColorRose", nil)
+}
+
+// SubagentsColorRose says "玫红"
+// in the language of msgs.
+func (msgs Messages) SubagentsColorRose() string {
+	return Catalog.Format(msgs.locale, "subagentsColorRose", nil)
+}
+
+// SubagentsColorMint says "薄荷"
+// in the language the app shows.
+func SubagentsColorMint() string {
+	return Catalog.Say("subagentsColorMint", nil)
+}
+
+// SubagentsColorMint says "薄荷"
+// in the language of msgs.
+func (msgs Messages) SubagentsColorMint() string {
+	return Catalog.Format(msgs.locale, "subagentsColorMint", nil)
+}
+
+// SubagentsColorCoral says "珊瑚"
+// in the language the app shows.
+func SubagentsColorCoral() string {
+	return Catalog.Say("subagentsColorCoral", nil)
+}
+
+// SubagentsColorCoral says "珊瑚"
+// in the language of msgs.
+func (msgs Messages) SubagentsColorCoral() string {
+	return Catalog.Format(msgs.locale, "subagentsColorCoral", nil)
+}
+
+// SubagentsColorPlum says "梅紫"
+// in the language the app shows.
+func SubagentsColorPlum() string {
+	return Catalog.Say("subagentsColorPlum", nil)
+}
+
+// SubagentsColorPlum says "梅紫"
+// in the language of msgs.
+func (msgs Messages) SubagentsColorPlum() string {
+	return Catalog.Format(msgs.locale, "subagentsColorPlum", nil)
+}
+
+// SideChatPluginDesc says "…"
+// in the language the app shows.
+func SideChatPluginDesc() string {
+	return Catalog.Say("sideChatPluginDesc", nil)
+}
+
+// SideChatPluginDesc says "…"
+// in the language of msgs.
+func (msgs Messages) SideChatPluginDesc() string {
+	return Catalog.Format(msgs.locale, "sideChatPluginDesc", nil)
+}
+
+// SubagentsPluginDesc says "…"
+// in the language the app shows.
+func SubagentsPluginDesc() string {
+	return Catalog.Say("subagentsPluginDesc", nil)
+}
+
+// SubagentsPluginDesc says "…"
+// in the language of msgs.
+func (msgs Messages) SubagentsPluginDesc() string {
+	return Catalog.Format(msgs.locale, "subagentsPluginDesc", nil)
+}
+
+// SideChatSlashDesc says "在右侧打开侧边聊天并提问（不污染主会话）"
+// in the language the app shows.
+func SideChatSlashDesc() string {
+	return Catalog.Say("sideChatSlashDesc", nil)
+}
+
+// SideChatSlashDesc says "在右侧打开侧边聊天并提问（不污染主会话）"
+// in the language of msgs.
+func (msgs Messages) SideChatSlashDesc() string {
+	return Catalog.Format(msgs.locale, "sideChatSlashDesc", nil)
+}
+
+// SideChatCmdToggleTitle says "打开 / 收起侧边聊天"
+// in the language the app shows.
+func SideChatCmdToggleTitle() string {
+	return Catalog.Say("sideChatCmdToggleTitle", nil)
+}
+
+// SideChatCmdToggleTitle says "打开 / 收起侧边聊天"
+// in the language of msgs.
+func (msgs Messages) SideChatCmdToggleTitle() string {
+	return Catalog.Format(msgs.locale, "sideChatCmdToggleTitle", nil)
+}
+
+// SideChatCmdToggleDesc says "打开或收起右侧侧边聊天面板"
+// in the language the app shows.
+func SideChatCmdToggleDesc() string {
+	return Catalog.Say("sideChatCmdToggleDesc", nil)
+}
+
+// SideChatCmdToggleDesc says "打开或收起右侧侧边聊天面板"
+// in the language of msgs.
+func (msgs Messages) SideChatCmdToggleDesc() string {
+	return Catalog.Format(msgs.locale, "sideChatCmdToggleDesc", nil)
+}
+
+// SideChatCmdNewTabTitle says "新建侧边聊天标签"
+// in the language the app shows.
+func SideChatCmdNewTabTitle() string {
+	return Catalog.Say("sideChatCmdNewTabTitle", nil)
+}
+
+// SideChatCmdNewTabTitle says "新建侧边聊天标签"
+// in the language of msgs.
+func (msgs Messages) SideChatCmdNewTabTitle() string {
+	return Catalog.Format(msgs.locale, "sideChatCmdNewTabTitle", nil)
+}
+
+// SideChatCmdNewTabDesc says "为当前对话新建一个独立侧边聊天顶层标签"
+// in the language the app shows.
+func SideChatCmdNewTabDesc() string {
+	return Catalog.Say("sideChatCmdNewTabDesc", nil)
+}
+
+// SideChatCmdNewTabDesc says "为当前对话新建一个独立侧边聊天顶层标签"
+// in the language of msgs.
+func (msgs Messages) SideChatCmdNewTabDesc() string {
+	return Catalog.Format(msgs.locale, "sideChatCmdNewTabDesc", nil)
+}
+
+// SubagentsCmdToggleTitle says "打开 / 收起子智能体面板"
+// in the language the app shows.
+func SubagentsCmdToggleTitle() string {
+	return Catalog.Say("subagentsCmdToggleTitle", nil)
+}
+
+// SubagentsCmdToggleTitle says "打开 / 收起子智能体面板"
+// in the language of msgs.
+func (msgs Messages) SubagentsCmdToggleTitle() string {
+	return Catalog.Format(msgs.locale, "subagentsCmdToggleTitle", nil)
+}
+
+// SubagentsCmdToggleDesc says "切换右侧子智能体详情面板"
+// in the language the app shows.
+func SubagentsCmdToggleDesc() string {
+	return Catalog.Say("subagentsCmdToggleDesc", nil)
+}
+
+// SubagentsCmdToggleDesc says "切换右侧子智能体详情面板"
+// in the language of msgs.
+func (msgs Messages) SubagentsCmdToggleDesc() string {
+	return Catalog.Format(msgs.locale, "subagentsCmdToggleDesc", nil)
+}
+
+// SubagentsCmdStopAllTitle says "停止当前会话全部运行中子智能体"
+// in the language the app shows.
+func SubagentsCmdStopAllTitle() string {
+	return Catalog.Say("subagentsCmdStopAllTitle", nil)
+}
+
+// SubagentsCmdStopAllTitle says "停止当前会话全部运行中子智能体"
+// in the language of msgs.
+func (msgs Messages) SubagentsCmdStopAllTitle() string {
+	return Catalog.Format(msgs.locale, "subagentsCmdStopAllTitle", nil)
+}
+
+// SubagentsCmdStopAllDesc says "停止当前主会话下全部排队或运行中的子智能体任务"
+// in the language the app shows.
+func SubagentsCmdStopAllDesc() string {
+	return Catalog.Say("subagentsCmdStopAllDesc", nil)
+}
+
+// SubagentsCmdStopAllDesc says "停止当前主会话下全部排队或运行中的子智能体任务"
+// in the language of msgs.
+func (msgs Messages) SubagentsCmdStopAllDesc() string {
+	return Catalog.Format(msgs.locale, "subagentsCmdStopAllDesc", nil)
+}
+
+// SubagentsCmdStoppedAll says "已停止 {count} 个子智能体任务"
+// in the language the app shows.
+func SubagentsCmdStoppedAll(count int) string {
+	return Catalog.Say("subagentsCmdStoppedAll", map[string]any{"count": count})
+}
+
+// SubagentsCmdStoppedAll says "已停止 {count} 个子智能体任务"
+// in the language of msgs.
+func (msgs Messages) SubagentsCmdStoppedAll(count int) string {
+	return Catalog.Format(msgs.locale, "subagentsCmdStoppedAll", map[string]any{"count": count})
+}
+
+// SubagentsCmdNoActiveToStop says "当前会话没有运行中的子智能体任务"
+// in the language the app shows.
+func SubagentsCmdNoActiveToStop() string {
+	return Catalog.Say("subagentsCmdNoActiveToStop", nil)
+}
+
+// SubagentsCmdNoActiveToStop says "当前会话没有运行中的子智能体任务"
+// in the language of msgs.
+func (msgs Messages) SubagentsCmdNoActiveToStop() string {
+	return Catalog.Format(msgs.locale, "subagentsCmdNoActiveToStop", nil)
+}
+
+// ToolVerbListSessions says "列出同级会话"
+// in the language the app shows.
+func ToolVerbListSessions() string {
+	return Catalog.Say("toolVerbListSessions", nil)
+}
+
+// ToolVerbListSessions says "列出同级会话"
+// in the language of msgs.
+func (msgs Messages) ToolVerbListSessions() string {
+	return Catalog.Format(msgs.locale, "toolVerbListSessions", nil)
+}
+
+// ToolVerbReadSession says "读取会话"
+// in the language the app shows.
+func ToolVerbReadSession() string {
+	return Catalog.Say("toolVerbReadSession", nil)
+}
+
+// ToolVerbReadSession says "读取会话"
+// in the language of msgs.
+func (msgs Messages) ToolVerbReadSession() string {
+	return Catalog.Format(msgs.locale, "toolVerbReadSession", nil)
+}
+
+// ToolVerbSendMessage says "发送消息"
+// in the language the app shows.
+func ToolVerbSendMessage() string {
+	return Catalog.Say("toolVerbSendMessage", nil)
+}
+
+// ToolVerbSendMessage says "发送消息"
+// in the language of msgs.
+func (msgs Messages) ToolVerbSendMessage() string {
+	return Catalog.Format(msgs.locale, "toolVerbSendMessage", nil)
+}
+
+// ToolVerbSearchSessions says "搜索会话"
+// in the language the app shows.
+func ToolVerbSearchSessions() string {
+	return Catalog.Say("toolVerbSearchSessions", nil)
+}
+
+// ToolVerbSearchSessions says "搜索会话"
+// in the language of msgs.
+func (msgs Messages) ToolVerbSearchSessions() string {
+	return Catalog.Format(msgs.locale, "toolVerbSearchSessions", nil)
+}
+
+// ToolVerbStopSession says "停止派生会话"
+// in the language the app shows.
+func ToolVerbStopSession() string {
+	return Catalog.Say("toolVerbStopSession", nil)
+}
+
+// ToolVerbStopSession says "停止派生会话"
+// in the language of msgs.
+func (msgs Messages) ToolVerbStopSession() string {
+	return Catalog.Format(msgs.locale, "toolVerbStopSession", nil)
+}
+
+// ToolVerbDetachSession says "解绑派生会话"
+// in the language the app shows.
+func ToolVerbDetachSession() string {
+	return Catalog.Say("toolVerbDetachSession", nil)
+}
+
+// ToolVerbDetachSession says "解绑派生会话"
+// in the language of msgs.
+func (msgs Messages) ToolVerbDetachSession() string {
+	return Catalog.Format(msgs.locale, "toolVerbDetachSession", nil)
+}
+
+// FileUndoInProgressReason says "正在退回文件变更，请稍候完成后再试"
+// in the language the app shows.
+func FileUndoInProgressReason() string {
+	return Catalog.Say("fileUndoInProgressReason", nil)
+}
+
+// FileUndoInProgressReason says "正在退回文件变更，请稍候完成后再试"
+// in the language of msgs.
+func (msgs Messages) FileUndoInProgressReason() string {
+	return Catalog.Format(msgs.locale, "fileUndoInProgressReason", nil)
+}
+
+// SettingsPluginsReasonDependencyMissing says "缺少必需的依赖服务或关联插件，请先安装并启用对应依赖。"
+// in the language the app shows.
+func SettingsPluginsReasonDependencyMissing() string {
+	return Catalog.Say("settingsPluginsReasonDependencyMissing", nil)
+}
+
+// SettingsPluginsReasonDependencyMissing says "缺少必需的依赖服务或关联插件，请先安装并启用对应依赖。"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsReasonDependencyMissing() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsReasonDependencyMissing", nil)
+}
+
+// SettingsPluginsReasonDependencyMissingDetail says "缺少必需的依赖服务或关联插件，请先安装并启用对应依赖。（{detail}）"
+// in the language the app shows.
+func SettingsPluginsReasonDependencyMissingDetail(detail string) string {
+	return Catalog.Say("settingsPluginsReasonDependencyMissingDetail", map[string]any{"detail": detail})
+}
+
+// SettingsPluginsReasonDependencyMissingDetail says "缺少必需的依赖服务或关联插件，请先安装并启用对应依赖。（{detail}）"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsReasonDependencyMissingDetail(detail string) string {
+	return Catalog.Format(msgs.locale, "settingsPluginsReasonDependencyMissingDetail", map[string]any{"detail": detail})
+}
+
+// SettingsPluginsReasonQuotaExceeded says "插件超出运行配额或常驻实例上限，请稍后重试或停用空闲插件。"
+// in the language the app shows.
+func SettingsPluginsReasonQuotaExceeded() string {
+	return Catalog.Say("settingsPluginsReasonQuotaExceeded", nil)
+}
+
+// SettingsPluginsReasonQuotaExceeded says "插件超出运行配额或常驻实例上限，请稍后重试或停用空闲插件。"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsReasonQuotaExceeded() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsReasonQuotaExceeded", nil)
+}
+
+// SettingsPluginsReasonQuotaExceededDetail says "插件超出运行配额或常驻实例上限，请稍后重试或停用空闲插件。（{detail}）"
+// in the language the app shows.
+func SettingsPluginsReasonQuotaExceededDetail(detail string) string {
+	return Catalog.Say("settingsPluginsReasonQuotaExceededDetail", map[string]any{"detail": detail})
+}
+
+// SettingsPluginsReasonQuotaExceededDetail says "插件超出运行配额或常驻实例上限，请稍后重试或停用空闲插件。（{detail}）"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsReasonQuotaExceededDetail(detail string) string {
+	return Catalog.Format(msgs.locale, "settingsPluginsReasonQuotaExceededDetail", map[string]any{"detail": detail})
+}
+
+// SessionDeleteChatWsTitle says "临时工作区包含 {count} 个文件"
+// in the language the app shows.
+func SessionDeleteChatWsTitle(count int) string {
+	return Catalog.Say("sessionDeleteChatWsTitle", map[string]any{"count": count})
+}
+
+// SessionDeleteChatWsTitle says "临时工作区包含 {count} 个文件"
+// in the language of msgs.
+func (msgs Messages) SessionDeleteChatWsTitle(count int) string {
+	return Catalog.Format(msgs.locale, "sessionDeleteChatWsTitle", map[string]any{"count": count})
+}
+
+// SessionDeleteChatWsToggleText says "同时删除临时工作区文件（默认保留）"
+// in the language the app shows.
+func SessionDeleteChatWsToggleText() string {
+	return Catalog.Say("sessionDeleteChatWsToggleText", nil)
+}
+
+// SessionDeleteChatWsToggleText says "同时删除临时工作区文件（默认保留）"
+// in the language of msgs.
+func (msgs Messages) SessionDeleteChatWsToggleText() string {
+	return Catalog.Format(msgs.locale, "sessionDeleteChatWsToggleText", nil)
+}
+
+// SessionDeleteChatWsToggleLabel says "同时删除临时工作区文件"
+// in the language the app shows.
+func SessionDeleteChatWsToggleLabel() string {
+	return Catalog.Say("sessionDeleteChatWsToggleLabel", nil)
+}
+
+// SessionDeleteChatWsToggleLabel says "同时删除临时工作区文件"
+// in the language of msgs.
+func (msgs Messages) SessionDeleteChatWsToggleLabel() string {
+	return Catalog.Format(msgs.locale, "sessionDeleteChatWsToggleLabel", nil)
+}
+
+// SettingsChatWsTitle says "聊天临时工作区"
+// in the language the app shows.
+func SettingsChatWsTitle() string {
+	return Catalog.Say("settingsChatWsTitle", nil)
+}
+
+// SettingsChatWsTitle says "聊天临时工作区"
+// in the language of msgs.
+func (msgs Messages) SettingsChatWsTitle() string {
+	return Catalog.Format(msgs.locale, "settingsChatWsTitle", nil)
+}
+
+// SettingsChatWsDescPrefix says "无项目聊天写脚本或运行命令时使用的默认沙箱目录："
+// in the language the app shows.
+func SettingsChatWsDescPrefix() string {
+	return Catalog.Say("settingsChatWsDescPrefix", nil)
+}
+
+// SettingsChatWsDescPrefix says "无项目聊天写脚本或运行命令时使用的默认沙箱目录："
+// in the language of msgs.
+func (msgs Messages) SettingsChatWsDescPrefix() string {
+	return Catalog.Format(msgs.locale, "settingsChatWsDescPrefix", nil)
+}
+
+// SettingsChatWsResetDefault says "恢复默认"
+// in the language the app shows.
+func SettingsChatWsResetDefault() string {
+	return Catalog.Say("settingsChatWsResetDefault", nil)
+}
+
+// SettingsChatWsResetDefault says "恢复默认"
+// in the language of msgs.
+func (msgs Messages) SettingsChatWsResetDefault() string {
+	return Catalog.Format(msgs.locale, "settingsChatWsResetDefault", nil)
+}
+
+// SettingsChatWsResetToast says "已恢复默认聊天临时工作区目录"
+// in the language the app shows.
+func SettingsChatWsResetToast() string {
+	return Catalog.Say("settingsChatWsResetToast", nil)
+}
+
+// SettingsChatWsResetToast says "已恢复默认聊天临时工作区目录"
+// in the language of msgs.
+func (msgs Messages) SettingsChatWsResetToast() string {
+	return Catalog.Format(msgs.locale, "settingsChatWsResetToast", nil)
+}
+
+// SettingsChatWsChooseFolder says "更改目录"
+// in the language the app shows.
+func SettingsChatWsChooseFolder() string {
+	return Catalog.Say("settingsChatWsChooseFolder", nil)
+}
+
+// SettingsChatWsChooseFolder says "更改目录"
+// in the language of msgs.
+func (msgs Messages) SettingsChatWsChooseFolder() string {
+	return Catalog.Format(msgs.locale, "settingsChatWsChooseFolder", nil)
+}
+
+// SettingsChatWsDialogTitle says "选择聊天临时工作区根目录"
+// in the language the app shows.
+func SettingsChatWsDialogTitle() string {
+	return Catalog.Say("settingsChatWsDialogTitle", nil)
+}
+
+// SettingsChatWsDialogTitle says "选择聊天临时工作区根目录"
+// in the language of msgs.
+func (msgs Messages) SettingsChatWsDialogTitle() string {
+	return Catalog.Format(msgs.locale, "settingsChatWsDialogTitle", nil)
+}
+
+// SettingsChatWsInvalidToast says "该目录不可作为聊天临时工作区（请勿选择系统目录、主目录本身或 Plume 数据目录）"
+// in the language the app shows.
+func SettingsChatWsInvalidToast() string {
+	return Catalog.Say("settingsChatWsInvalidToast", nil)
+}
+
+// SettingsChatWsInvalidToast says "该目录不可作为聊天临时工作区（请勿选择系统目录、主目录本身或 Plume 数据目录）"
+// in the language of msgs.
+func (msgs Messages) SettingsChatWsInvalidToast() string {
+	return Catalog.Format(msgs.locale, "settingsChatWsInvalidToast", nil)
+}
+
+// SettingsChatWsUpdatedToast says "已更新聊天临时工作区目录"
+// in the language the app shows.
+func SettingsChatWsUpdatedToast() string {
+	return Catalog.Say("settingsChatWsUpdatedToast", nil)
+}
+
+// SettingsChatWsUpdatedToast says "已更新聊天临时工作区目录"
+// in the language of msgs.
+func (msgs Messages) SettingsChatWsUpdatedToast() string {
+	return Catalog.Format(msgs.locale, "settingsChatWsUpdatedToast", nil)
+}

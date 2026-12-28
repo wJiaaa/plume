@@ -13,6 +13,8 @@ import (
 	"plume/internal/app/panel/git"
 	"plume/internal/app/panel/plan"
 	"plume/internal/app/panel/preview"
+	panelsidechat "plume/internal/app/panel/sidechat"
+	panelsubagents "plume/internal/app/panel/subagents"
 	"plume/internal/app/panel/terminal"
 	panelwebpreview "plume/internal/app/panel/webpreview"
 	"plume/internal/app/state"
@@ -46,7 +48,7 @@ func (c *Controller) disposeTab(ref statewf.PanelTabRef) {
 	kind := state.PanelTabKind(ref.Kind)
 	if leaf := c.leafForKind(kind); leaf != nil {
 		leaf.Dispose(ref.ID)
-		if (kind == state.PanelBrowser || kind == state.PanelWebPreview) && c.host != nil && c.host.CleanupPanelTab != nil {
+		if (kind == state.PanelBrowser || kind == state.PanelWebPreview || kind == state.PanelSubagents) && c.host != nil && c.host.CleanupPanelTab != nil {
 			c.host.CleanupPanelTab(ref.ID, ref.Kind)
 		}
 		return
@@ -85,6 +87,10 @@ func (c *Controller) updateLeafTabOwner(ref statewf.PanelTabRef) {
 		git.UpdateTabOwner(c.host.Git, ref.ID, ref.Owner)
 	case state.PanelPreview, state.PanelReview:
 		preview.UpdateTabOwner(c.host.Preview, ref.ID, ref.Owner)
+	case state.PanelSideChat:
+		panelsidechat.UpdateTabOwner(c.host.SideChat, ref.ID, ref.Owner)
+	case state.PanelSubagents:
+		panelsubagents.UpdateTabOwner(c.host.Subagents, ref.ID, ref.Owner)
 	case state.PanelTerminal:
 		terminal.UpdateTabOwner(c.host.Terminal, ref.ID, ref.Owner)
 	case state.PanelPlan:
@@ -149,6 +155,7 @@ func (c *Controller) wireLeafHosts(a *state.App) {
 	}
 	h := c.host
 	c.wireNativeWebLeafHosts(h)
+	c.wireNativeCollabLeafHosts(h)
 
 	if fh := h.Files; fh != nil {
 		if fh.EnsureFilesTab == nil {

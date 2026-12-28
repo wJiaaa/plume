@@ -23,32 +23,18 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// expectedBuiltinPluginIDs 列出全部 7 个内置纯契约插件标识（ops/usage、vcs/worktree、ops/sessioncards、web/browser 与 web/preview 已收归本体原生模块）。
+// expectedBuiltinPluginIDs 列出全部 3 个内置纯契约插件标识（仅余 bots/festival/image）。
 var expectedBuiltinPluginIDs = []string{
 	"plume.bots",
 	"plume.festival",
 	"plume.image",
-	"plume.sessions",
-	"plume.side-chat",
-	"plume.spawn-session",
-	"plume.subagents",
 }
 
-// expected19BuiltinNativeKeys 列出全部 13 项内置原生视图静态键（ops/usage、vcs/worktree、web/browser 与 web/preview 已收归本体）。
+// expected19BuiltinNativeKeys 列出全部 3 项内置原生视图静态键（V18、V26–V27）。
 var expected19BuiltinNativeKeys = []struct {
 	code string
 	key  pluginui.NativeViewKey
 }{
-	{"V06", pluginui.NativeViewKey{PluginID: "plume.spawn-session", Slot: pluginapi.UISlotRequestCard, SlotID: "offer-request"}},
-	{"V07", pluginui.NativeViewKey{PluginID: "plume.spawn-session", Slot: pluginapi.UISlotToolCard, SlotID: "spawn-tool-card"}},
-	{"V08", pluginui.NativeViewKey{PluginID: "plume.spawn-session", Slot: pluginapi.UISlotComposerAbove, SlotID: "spawn-composer-above"}},
-	{"V09", pluginui.NativeViewKey{PluginID: "plume.side-chat", Slot: pluginapi.UISlotPanel, SlotID: "side-chat"}},
-	{"V10", pluginui.NativeViewKey{PluginID: "plume.side-chat", Slot: pluginapi.UISlotToolCard, SlotID: "dispatch-task-card"}},
-	{"V11", pluginui.NativeViewKey{PluginID: "plume.side-chat", Slot: pluginapi.UISlotNativeSettings, SlotID: "settings"}},
-	{"V12", pluginui.NativeViewKey{PluginID: "plume.subagents", Slot: pluginapi.UISlotPanel, SlotID: "subagents"}},
-	{"V13", pluginui.NativeViewKey{PluginID: "plume.subagents", Slot: pluginapi.UISlotToolCard, SlotID: "subagent-task-card"}},
-	{"V13b", pluginui.NativeViewKey{PluginID: "plume.subagents", Slot: pluginapi.UISlotAgentDelivery, SlotID: "subagent-delivery"}},
-	{"V14", pluginui.NativeViewKey{PluginID: "plume.subagents", Slot: pluginapi.UISlotNativeSettings, SlotID: "settings"}},
 	{"V18", pluginui.NativeViewKey{PluginID: "plume.image", Slot: pluginapi.UISlotToolCard, SlotID: "image-card"}},
 	{"V26", pluginui.NativeViewKey{PluginID: "plume.bots", Slot: pluginapi.UISlotPage, SlotID: "bots"}},
 	{"V27", pluginui.NativeViewKey{PluginID: "plume.bots", Slot: pluginapi.UISlotPageSidebar, SlotID: "bots-sidebar"}},
@@ -151,8 +137,8 @@ func TestBuiltinViewBindings(t *testing.T) {
 			t.Fatalf("保留声明式/命令槽位 %s/%s/%s 不应注册为原生视图键", key.PluginID, key.Slot, key.SlotID)
 		}
 	}
-	if len(catalogNativeCount) != 13 {
-		t.Fatalf("期望在真实内置清单中命中 13 项静态原生键，实际=%d", len(catalogNativeCount))
+	if len(catalogNativeCount) != 3 {
+		t.Fatalf("期望在真实内置清单中命中 3 项静态原生键，实际=%d", len(catalogNativeCount))
 	}
 	for _, item := range expected19BuiltinNativeKeys {
 		if cnt := catalogNativeCount[item.key]; cnt != 1 {
@@ -160,10 +146,10 @@ func TestBuiltinViewBindings(t *testing.T) {
 		}
 	}
 
-	// 3. 负例一：缺失强制原生槽位绑定（如 V13b subagent-delivery、V27 bots-sidebar、V18 image-card）→ ValidateBuiltinViewBindings 报错。
+	// 3. 负例一：缺失强制原生槽位绑定（V26 bots、V27 bots-sidebar、V18 image-card）→ ValidateBuiltinViewBindings 报错。
 	t.Run("missing_mandatory_binding_rejected", func(t *testing.T) {
 		for _, omit := range []pluginui.NativeViewKey{
-			{PluginID: "plume.subagents", Slot: pluginapi.UISlotAgentDelivery, SlotID: "subagent-delivery"},
+			{PluginID: "plume.bots", Slot: pluginapi.UISlotPage, SlotID: "bots"},
 			{PluginID: "plume.bots", Slot: pluginapi.UISlotPageSidebar, SlotID: "bots-sidebar"},
 			{PluginID: "plume.image", Slot: pluginapi.UISlotToolCard, SlotID: "image-card"},
 		} {
@@ -289,12 +275,34 @@ func TestBuiltinViewBindings(t *testing.T) {
 			t.Fatalf("双插件重复占用 tool_card 必须报错，实际 err=%v", err)
 		}
 
-		catDupReq := append(slices.Clone(catalog), pluginui.ExternalSlotEntry{
-			PluginID: "plume.dup-spawner",
-			Origin:   string(pluginhost.OriginBuiltin),
-			Slot:     pluginapi.UISlotDecl{Kind: pluginapi.UISlotRequestCard, ID: "dup-offer", Tools: []string{"spawn_session"}},
-		})
-		if err := h.app.pluginUIMgr.ValidateBuiltinViewBindings(catDupReq); err == nil || !strings.Contains(err.Error(), "dual builtin request_card producer") {
+		dupReqMgr := pluginui.NewManager(pluginui.ManagerConfig{})
+		defer dupReqMgr.Close()
+		for _, item := range expected19BuiltinNativeKeys {
+			if err := dupReqMgr.RegisterNativeView(item.key, func(pluginsurface.View) {}); err != nil {
+				t.Fatalf("预注册 %+v 失败: %v", item.key, err)
+			}
+		}
+		for _, k := range []pluginui.NativeViewKey{
+			{PluginID: "plume.dup-req-a", Slot: pluginapi.UISlotRequestCard, SlotID: "offer-a"},
+			{PluginID: "plume.dup-req-b", Slot: pluginapi.UISlotRequestCard, SlotID: "offer-b"},
+		} {
+			if err := dupReqMgr.RegisterNativeView(k, func(pluginsurface.View) {}); err != nil {
+				t.Fatalf("预注册重复 request_card %+v 失败: %v", k, err)
+			}
+		}
+		catDupReq := append(slices.Clone(catalog),
+			pluginui.ExternalSlotEntry{
+				PluginID: "plume.dup-req-a",
+				Origin:   string(pluginhost.OriginBuiltin),
+				Slot:     pluginapi.UISlotDecl{Kind: pluginapi.UISlotRequestCard, ID: "offer-a", Tools: []string{"dup_offer_tool"}},
+			},
+			pluginui.ExternalSlotEntry{
+				PluginID: "plume.dup-req-b",
+				Origin:   string(pluginhost.OriginBuiltin),
+				Slot:     pluginapi.UISlotDecl{Kind: pluginapi.UISlotRequestCard, ID: "offer-b", Tools: []string{"dup_offer_tool"}},
+			},
+		)
+		if err := dupReqMgr.ValidateBuiltinViewBindings(catDupReq); err == nil || !strings.Contains(err.Error(), "dual builtin request_card producer") {
 			t.Fatalf("双插件重复占用 request_card 必须报错，实际 err=%v", err)
 		}
 
@@ -309,7 +317,7 @@ func TestBuiltinViewBindings(t *testing.T) {
 
 		catHTML := slices.Clone(catalog)
 		for i := range catHTML {
-			if catHTML[i].PluginID == "plume.subagents" && catHTML[i].Slot.ID == "settings" {
+			if catHTML[i].PluginID == "plume.bots" && catHTML[i].Slot.ID == "bots" {
 				catHTML[i].Slot.Entry = "ui/index.html"
 				catHTML[i].Slot.Presentation = pluginapi.PresentationHTML
 				break

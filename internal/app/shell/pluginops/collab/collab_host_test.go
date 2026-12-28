@@ -2,7 +2,6 @@ package collab
 
 import (
 	"context"
-	"encoding/json"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -17,15 +16,11 @@ import (
 	turncollab "plume/internal/app/shell/turnctl/collab"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
-	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
-	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
-	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
-	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
 )
 
@@ -59,79 +54,6 @@ func newCollabTestState(t *testing.T, store *session.Store) (*state.App, *state.
 		ModelIdx: 0,
 	}
 	return a, rt, reg
-}
-
-func TestSideChatDefaultModelReadsAndWritesCurrentKV(t *testing.T) {
-	store := newCollabTestStore(t)
-	a, rt, _ := newCollabTestState(t, store)
-
-	pluginRT := pluginruntime.NewWithOptions(a.DataDir, rt.Dispatch, func(string) bool { return true })
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_ = pluginRT.Close(ctx)
-	})
-	sideM, sideRun := collabsidechat.ContractSpec(pluginapi.Identity{
-		ID:      collabsidechat.PluginID,
-		Version: collabsidechat.DefaultVersion,
-	})
-	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
-		Manifest:  sideM,
-		RunStream: sideRun,
-	}); err != nil {
-		t.Fatalf("register sidechat plugin: %v", err)
-	}
-
-	host := New(Deps{
-		App:           a,
-		Runtime:       rt,
-		PluginRuntime: func() *pluginruntime.Runtime { return pluginRT },
-	})
-	t.Cleanup(host.Close)
-
-	// K016 / G017 断言 1：当前 KV 尚无 settings 键时，严禁回读旧 Prefs 的 legacy/old-model。
-	if gotModel, enabled := host.SideChatDefaultModel(); gotModel != "" || !enabled {
-		t.Fatalf("KV 尚无 settings 时不得回读旧偏好: gotModel=%q enabled=%v", gotModel, enabled)
-	}
-
-	waitSideChatSync := func() {
-		t.Helper()
-		deadline := time.Now().Add(2 * time.Second)
-		for host.sideChatModelSyncing.Load() && time.Now().Before(deadline) {
-			time.Sleep(5 * time.Millisecond)
-		}
-		if host.sideChatModelSyncing.Load() {
-			t.Fatal("等待侧边聊天默认模型异步同步收敛超时")
-		}
-	}
-
-	// K016 / G017 断言 2：写入当前 KV 后读取最新 KV 值，与旧偏好完全隔离。
-	if err := host.SetSideChatDefaultModel("openai/gpt-5"); err != nil {
-		t.Fatalf("SetSideChatDefaultModel: %v", err)
-	}
-	waitSideChatSync()
-	if gotModel, enabled := host.SideChatDefaultModel(); gotModel != "openai/gpt-5" || !enabled {
-		t.Fatalf("更新 KV 后应返回新值: gotModel=%q enabled=%v", gotModel, enabled)
-	}
-
-	// K016 / G017 断言 3：用户将当前 KV 重置为空字符串后，依然返回空，绝不回落至旧偏好。
-	if err := host.SetSideChatDefaultModel(""); err != nil {
-		t.Fatalf("SetSideChatDefaultModel empty: %v", err)
-	}
-	waitSideChatSync()
-	if gotModel, _ := host.SideChatDefaultModel(); gotModel != "" {
-		t.Fatalf("清空当前 KV 后绝不可回读旧偏好: gotModel=%q", gotModel)
-	}
-
-	// 核对底层 KV 确实已写入空 defaultModelId。
-	rawKV, ok, err := pluginRT.ReadPluginStoreKey(collabsidechat.PluginID, "settings")
-	if err != nil || !ok {
-		t.Fatalf("ReadPluginStoreKey: ok=%v err=%v", ok, err)
-	}
-	var persisted collabsidechat.Settings
-	if err := json.Unmarshal(rawKV, &persisted); err != nil || persisted.DefaultModelID != "" {
-		t.Fatalf("持久化 KV 内容不符: raw=%s err=%v", string(rawKV), err)
-	}
 }
 
 func TestTaskProjectionAndSelectedSubagentTaskID(t *testing.T) {
@@ -215,18 +137,12 @@ func TestTaskProjectionAndSelectedSubagentTaskID(t *testing.T) {
 }
 
 func TestSideChatPanelOpenReuseRebindAndCloseSubsessionPanels(t *testing.T) {
-	kindStr := prefs.CanonicalPanelKindSideChat
+	kindStr := string(state.PanelSideChat)
 	if !IsBareSideChatTabKey(kindStr, "") || !IsBareSideChatTabKey(kindStr, kindStr) || !IsBareSideChatTabKey(kindStr, kindStr+":42") {
 		t.Fatal("空键、裸 kind 及纯数字后缀应判定为 bare 侧聊标签键")
 	}
 	if IsBareSideChatTabKey(kindStr, kindStr+":sess-abc") {
 		t.Fatal("绑定真实会话 ID 的侧聊标签键不应判定为 bare")
-	}
-	if got := ParseSideChatPanelTabID(kindStr, kindStr+":17", nil); got != 17 {
-		t.Fatalf("ParseSideChatPanelTabID surfaceId 解析错误: got=%d", got)
-	}
-	if got := ParseSideChatPanelTabID(kindStr, "", map[string]any{"panelTabId": 29}); got != 29 {
-		t.Fatalf("ParseSideChatPanelTabID payload 解析错误: got=%d", got)
 	}
 
 	store := newCollabTestStore(t)
@@ -264,7 +180,7 @@ func TestSideChatPanelOpenReuseRebindAndCloseSubsessionPanels(t *testing.T) {
 				return statewf.PanelTabRef{ID: 7, Kind: string(req.Kind), Key: req.Key}, true
 			},
 			MainTabIDsByKind: func(kind state.PanelTabKind) []int {
-				if kind == state.PanelTabKind(kindStr) {
+				if kind == state.PanelSideChat {
 					return []int{7, 8}
 				}
 				return nil
@@ -273,7 +189,7 @@ func TestSideChatPanelOpenReuseRebindAndCloseSubsessionPanels(t *testing.T) {
 			PopoutTabRefs: func() []statewf.PanelTabRef {
 				return []statewf.PanelTabRef{
 					{ID: 99, Kind: kindStr},
-					{ID: 100, Kind: prefs.CanonicalPanelKindSubagents},
+					{ID: 100, Kind: string(state.PanelSubagents)},
 				}
 			},
 			CloseTab: func(tabID int, force bool) {
@@ -285,22 +201,19 @@ func TestSideChatPanelOpenReuseRebindAndCloseSubsessionPanels(t *testing.T) {
 	})
 	t.Cleanup(host.Close)
 
-	res := map[string]any{}
-	if !host.HandleSideChatOpenPanelAction(collabsidechat.PluginID, collabsidechat.PanelSlotID, map[string]any{
-		"parentSessionId": "parent-1",
-		"sideSessionId":   "side-42",
-	}, res) {
-		t.Fatal("HandleSideChatOpenPanelAction 应成功处理侧聊打开请求")
+	tabID, ok := host.OpenSideChatTab(SideChatOpenTabRequest{
+		ParentSessionID: "parent-1",
+		SideSessionID:   "side-42",
+	})
+	if !ok || tabID != 7 {
+		t.Fatalf("OpenSideChatTab 应成功复用并打开侧聊标签: ok=%v tabID=%d", ok, tabID)
 	}
 	wantKey := kindStr + ":side-42"
 	if reboundID != 7 || reboundKey != wantKey || openedReq.Key != wantKey {
 		t.Fatalf("空侧聊标签应原地复用并重绑稳定键: rebound=(%d,%q) opened=%+v", reboundID, reboundKey, openedReq)
 	}
-	if res["surfaceId"] != kindStr+":7" || res["sessionId"] != "side-42" {
-		t.Fatalf("返回载荷不符: %+v", res)
-	}
 
-	host.CloseSubsessionPanelsOnUI(collabsidechat.PluginID)
+	host.CloseSubsessionPanelsOnUI(sideChatModuleID)
 	if len(closedMain) != 2 || len(closedPopup) != 1 || closedPopup[0] != 99 {
 		t.Fatalf("CloseSubsessionPanelsOnUI 应精准关闭主窗与弹出窗同类标签: main=%v popout=%v", closedMain, closedPopup)
 	}
@@ -310,7 +223,7 @@ func TestSideChatPanelOpenReuseRebindAndCloseSubsessionPanels(t *testing.T) {
 		t.Fatalf("未知插件不应触发面板关闭: %v", closedPopup)
 	}
 	// 确认 subagents 也可精准清理。
-	host.CloseSubsessionPanelsOnUI(collabsubagents.PluginID)
+	host.CloseSubsessionPanelsOnUI(subagentsModuleID)
 	if len(closedPopup) != 2 || closedPopup[1] != 100 {
 		t.Fatalf("subagents 停用应关闭其弹出窗标签: %v", closedPopup)
 	}
@@ -391,7 +304,7 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 		host.BindCapextDeps(&capDeps, store)
 		_, launchErr := capDeps.CollabSubsessionOps.Launch(ctx, pluginapi.SubsessionLaunchRequest{
 			ParentSessionID: parent.ID,
-			Owner:           collabsubagents.PluginID,
+			Owner:           subagentsModuleID,
 			Kind:            "subagent",
 			StartTurn:       true,
 			Prompt:          "fail rollback delete",
@@ -412,11 +325,11 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		childExisting, err := store.CreateWithOptions(ctx, session.CreateOptions{ParentID: parent.ID, Owner: collabsubagents.PluginID})
+		childExisting, err := store.CreateWithOptions(ctx, session.CreateOptions{ParentID: parent.ID, Owner: subagentsModuleID})
 		if err != nil {
 			t.Fatal(err)
 		}
-		childTransient, err := store.CreateWithOptions(ctx, session.CreateOptions{ParentID: parent.ID, Owner: collabsubagents.PluginID})
+		childTransient, err := store.CreateWithOptions(ctx, session.CreateOptions{ParentID: parent.ID, Owner: subagentsModuleID})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -583,7 +496,7 @@ func TestStartSubsessionTurnHydratesPersistedHistoryBeforeStart(t *testing.T) {
 	}
 	childSum, err := store.CreateWithOptions(ctx, session.CreateOptions{
 		ParentID: parentSum.ID,
-		Owner:    collabsubagents.PluginID,
+		Owner:    subagentsModuleID,
 		Title:    "Worker",
 	})
 	if err != nil {

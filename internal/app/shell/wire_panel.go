@@ -113,7 +113,8 @@ func (a *app) wirePanelHosts() {
 	}
 	a.panels.frame = panelframe.Host{
 		Browser: &a.panels.browser, Files: &a.panels.files, Git: &a.panels.git, Plan: &a.panels.plan,
-		Preview: &a.panels.preview, Terminal: &a.panels.terminal, WebPreview: &a.panels.webpreview,
+		Preview: &a.panels.preview, SideChat: &a.panels.sidechat, Subagents: &a.panels.subagents,
+		Terminal: &a.panels.terminal, WebPreview: &a.panels.webpreview,
 		PluginSlotsHost: a.panelFramePluginSlots(),
 		ClosePopoutWindowByTabID: func(tabID int, disposeTab bool) {
 			deskwin.ClosePanelWindowByTabID(s, &a.desktop.windows, tabID, disposeTab)
@@ -141,6 +142,7 @@ func (a *app) wirePanelHosts() {
 		AttachFilePaths:         a.sessions.AttachFilePathsFor,
 	}
 	a.panelCtrl = panelframe.NewController(s, &a.panels.frame)
+	a.wireNativeCollabPanelHosts()
 }
 
 func (a *app) wirePlanPanelCallbacks(h *panelplan.Host, openPreview func(string)) {

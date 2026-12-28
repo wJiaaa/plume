@@ -573,3 +573,24 @@ func isSafeCollabID(id string) bool {
 	}
 	return true
 }
+
+// CommandDecl 描述原生协作模块向命令面板（Cmd+K）暴露的快捷命令元数据（跨协作子包单一真源）。
+type CommandDecl struct {
+	Name        string
+	Title       string
+	Description string
+}
+
+// CommandRequest 描述原生协作快捷命令的执行入参。
+type CommandRequest struct {
+	Command   string
+	Args      string
+	SessionID string
+}
+
+// CommandResult 描述原生协作快捷命令的执行输出与可选结构化动作载荷。
+type CommandResult struct {
+	Handled bool
+	Output  string
+	Data    []byte
+}

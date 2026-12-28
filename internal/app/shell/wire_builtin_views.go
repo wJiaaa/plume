@@ -1,4 +1,4 @@
-// wire_builtin_views.go 是全部 13 项内置原生视图（V06–V14/V13b、V18、V26–V27）在生产代码中的唯一静态注册位置，
+// wire_builtin_views.go 是全部 3 项内置原生视图（V18、V26–V27）在生产代码中的唯一静态注册位置，
 // 并提供面向外部插件受控 Web 能力的薄后端适配器 deskWebExternalBackend（实现 capabilities.ExternalWebOps）。
 package shell
 
@@ -12,14 +12,10 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
-	"plume/internal/app/chat/composer"
 	deskweb "plume/internal/app/desktop/bridge/web"
 	panelctrl "plume/internal/app/desktop/bridge/web/panelctrl"
 	webtools "plume/internal/app/desktop/bridge/web/tools"
 	viewsbots "plume/internal/app/pluginviews/collab/bots"
-	viewssidechat "plume/internal/app/pluginviews/collab/sidechat"
-	viewsspawn "plume/internal/app/pluginviews/collab/spawnsession"
-	viewssubagents "plume/internal/app/pluginviews/collab/subagents"
 	viewsimage "plume/internal/app/pluginviews/ops/image"
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/shell/pluginui"
@@ -27,15 +23,12 @@ import (
 	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/core/session"
 	collabbots "plume/internal/plugin/builtin/collab/bots"
-	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
-	collabspawnsession "plume/internal/plugin/builtin/collab/spawnsession"
-	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
 	opsimage "plume/internal/plugin/builtin/ops/image"
 	"plume/internal/plugin/runtime/capext/webhost"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
-// bindBuiltinNativeViews 在 pluginui.Manager 上一次性静态登记全部 13 项内置插件原生视图入口（V06–V14/V13b、V18、V26–V27）。
+// bindBuiltinNativeViews 在 pluginui.Manager 上一次性静态登记全部 3 项内置插件原生视图入口（V18、V26–V27）。
 func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 	if a == nil || mgr == nil {
 		return pluginui.ErrManagerClosed
@@ -44,45 +37,7 @@ func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 		return mgr.RegisterNativeView(pluginui.NativeViewKey{PluginID: pid, Slot: slot, SlotID: slotID}, fn)
 	}
 
-	subOverlay := func(v pluginsurface.View) func(bool) {
-		return func(open bool) { mgr.SetSurfaceOverlayOpen(v.SurfaceID, open) }
-	}
-
 	return errors.Join(
-		// V06–V14 及 V13b：协作派生、侧聊与子智能体
-		reg(collabspawnsession.PluginID, pluginapi.UISlotRequestCard, collabspawnsession.OfferRequestSlotID, func(v pluginsurface.View) {
-			viewsspawn.BuildOffer(v, a.collab.NewSpawnSessionViewDeps(v))
-		}),
-		reg(collabspawnsession.PluginID, pluginapi.UISlotToolCard, collabspawnsession.SpawnToolCardSlotID, func(v pluginsurface.View) {
-			viewsspawn.BuildToolCard(v, a.collab.NewSpawnSessionViewDeps(v))
-		}),
-		reg(collabspawnsession.PluginID, pluginapi.UISlotComposerAbove, collabspawnsession.ComposerAboveSlotID, func(v pluginsurface.View) {
-			viewsspawn.BuildComposer(v, a.collab.NewSpawnSessionViewDeps(v))
-		}),
-		reg(collabsidechat.PluginID, pluginapi.UISlotPanel, collabsidechat.PanelSlotID, func(v pluginsurface.View) {
-			deps := a.collab.NewSideChatViewDeps(v)
-			deps.BuildPendingComposer = func() { composer.BuildPendingChildComposer(&a.App) }
-			viewssidechat.BuildPanel(v, deps)
-		}),
-		reg(collabsidechat.PluginID, pluginapi.UISlotToolCard, collabsidechat.DispatchCardSlotID, func(v pluginsurface.View) {
-			viewssidechat.BuildDispatch(v, a.collab.NewSideChatViewDeps(v))
-		}),
-		reg(collabsidechat.PluginID, pluginapi.UISlotNativeSettings, collabsidechat.SettingsSlotID, func(v pluginsurface.View) {
-			viewssidechat.BuildSettings(v, a.collab.NewSideChatViewDeps(v))
-		}),
-		reg(collabsubagents.PluginID, pluginapi.UISlotPanel, collabsubagents.PanelSlotID, func(v pluginsurface.View) {
-			viewssubagents.BuildPanel(v, a.collab.NewSubagentsViewDeps(v, subOverlay(v)))
-		}),
-		reg(collabsubagents.PluginID, pluginapi.UISlotToolCard, collabsubagents.ToolCardSlotID, func(v pluginsurface.View) {
-			viewssubagents.BuildTask(v, a.collab.NewSubagentsViewDeps(v, subOverlay(v)))
-		}),
-		reg(collabsubagents.PluginID, pluginapi.UISlotAgentDelivery, collabsubagents.DeliverySlotID, func(v pluginsurface.View) {
-			viewssubagents.BuildDelivery(v, a.collab.NewSubagentsViewDeps(v, subOverlay(v)))
-		}),
-		reg(collabsubagents.PluginID, pluginapi.UISlotNativeSettings, collabsubagents.SettingsSlotID, func(v pluginsurface.View) {
-			viewssubagents.BuildSettings(v, a.collab.NewSubagentsViewDeps(v, subOverlay(v)))
-		}),
-
 		// V18：对话流生图工具卡
 		reg(opsimage.PluginID, pluginapi.UISlotToolCard, "image-card", func(v pluginsurface.View) {
 			viewsimage.BuildCard(v, a.actions.ImageCardDeps(v))

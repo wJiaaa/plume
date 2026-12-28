@@ -258,6 +258,12 @@ type Store struct {
 
 	sessionCardsShowTimer       cell[bool]
 	sessionCardsClearDoneOnView cell[bool]
+
+	// 原生协作模块（开新会话 / 侧边聊天）偏好信号。
+	spawnOffersEnabled        optCell[bool]
+	spawnDismissedProposalIDs stringSliceCell
+	sideChatDefaultModel      cell[string]
+	sideChatConfirmCloseTab   optCell[bool]
 }
 
 // NewStore 用给定的持久化偏好 DTO 初始化并返回新的响应式 Store 值。

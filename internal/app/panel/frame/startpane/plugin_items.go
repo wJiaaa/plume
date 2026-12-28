@@ -107,9 +107,12 @@ func isDuplicateMergedStartPaneEntry(
 			subSeen[tok] = struct{}{}
 		}
 	case SectionSideQuestions:
-		// 宿主已从会话索引展开全部 side-chat 子会话时，跳过内置插件的汇总占位卡防止重复。
-		if hasHostSideItems && entry.Owner == "plume.side-chat" && strings.TrimSpace(entry.ID) == "side-chat-start" {
-			return true
+		// 宿主已从会话索引展开具体侧聊子会话时，跳过仅指向父会话的汇总占位卡防止重复。
+		if hasHostSideItems {
+			tsid := strings.TrimSpace(entry.TargetSessionID)
+			if tsid == "" || tsid == strings.TrimSpace(currentSID) {
+				return true
+			}
 		}
 		cands := sideChatEntryDedupTokens(entry, currentSID)
 		for _, tok := range cands {

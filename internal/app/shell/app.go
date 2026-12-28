@@ -3,6 +3,7 @@ package shell
 
 import (
 	"errors"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -10,11 +11,13 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatcomposer "plume/internal/app/chat/composer"
+	"plume/internal/app/chat/composer/mentions"
 	chatfilelink "plume/internal/app/chat/filelink"
 	chatmd "plume/internal/app/chat/markdown"
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	chatrun "plume/internal/app/chat/running"
 	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/chat/tools/spawncards"
 	chattranscript "plume/internal/app/chat/transcript"
 	deskannotate "plume/internal/app/desktop/annotate"
 	deskbridge "plume/internal/app/desktop/bridge"
@@ -32,6 +35,8 @@ import (
 	panelgit "plume/internal/app/panel/git"
 	panelplan "plume/internal/app/panel/plan"
 	panelpreview "plume/internal/app/panel/preview"
+	panelsidechat "plume/internal/app/panel/sidechat"
+	panelsubagents "plume/internal/app/panel/subagents"
 	panelterminal "plume/internal/app/panel/terminal"
 	panelwebpreview "plume/internal/app/panel/webpreview"
 	setappearance "plume/internal/app/settings/appearance"
@@ -47,6 +52,10 @@ import (
 	"plume/internal/app/shell/screenhost"
 	"plume/internal/app/shell/sessionctl"
 	"plume/internal/app/shell/turnctl"
+	collabsessions "plume/internal/app/shell/turnctl/collab/sessions"
+	collabsidechat "plume/internal/app/shell/turnctl/collab/sidechat"
+	collabspawnsession "plume/internal/app/shell/turnctl/collab/spawnsession"
+	collabsubagents "plume/internal/app/shell/turnctl/collab/subagents"
 	"plume/internal/app/shell/turnhost"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarrail "plume/internal/app/sidebar/rail"
@@ -55,6 +64,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
+	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/agent/tools"
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
@@ -71,6 +81,8 @@ type panelHosts struct {
 	webpreview   panelwebpreview.Host
 	git          panelgit.Host
 	plan         panelplan.Host
+	sidechat     panelsidechat.Host
+	subagents    panelsubagents.Host
 	terminal     panelterminal.Host
 	frame        panelframe.Host
 	subagentTabs *turnhost.SubagentTabBinder
@@ -114,45 +126,54 @@ type chatHosts struct {
 // app 值嵌入共享状态内核 state.App，并作为唯一组合根持有各业务控制器与三个插件宿主句柄。
 type app struct {
 	state.App
-	sessions           *sessionctl.Controller
-	turns              *turnctl.Controller
-	stage              *deskstage.Controller
-	panelCtrl          *panelframe.Controller
-	overlayBuilders    deskoverlays.OverlayBuilders
-	settings           settingsHosts
-	panels             panelHosts
-	sidebar            sidebarHosts
-	desktop            desktopHosts
-	onboarding         deskonboarding.State
-	foxIntro           *deskonboarding.FoxIntroController
-	replayFoxIntroHook func() bool
-	chat               chatHosts
-	turnHost           turnhost.Host
-	appearanceHost     appearancehost.Host
-	pluginUIMgr        *pluginui.Manager
-	extUI              *pluginui.ExternalUIAdapter
-	actions            *actions.Host
-	collab             *collab.Host
-	webSvc             atomic.Pointer[deskweb.Service]
-	webPanelCtrl       *panelctrl.Controller
-	webTools           *webtools.Toolkit
-	webExternal        *deskWebExternalBackend
-	webSettingsRev     *ui.Signal[uint64]
-	detachWebStore     atomic.Pointer[func()]
-	steward            *capabilities.Steward
-	pluginPersistReady atomic.Bool
-	closing            atomic.Bool
-	screenHost         *screenhost.Service
-	pluginRT           atomic.Pointer[pluginruntime.Runtime]
-	unregPluginV2      atomic.Pointer[func()]
-	mainWin            atomic.Pointer[mygo.Window]
-	mainFrameHandle    ui.Element
-	lastChromeRight    float32
-	platformOS         string
-	worktreeCoord      *wt.Coordinator
-	railPanel          railPanelState
-	sessionCards       *sessioncards.Tracker
-	sessionCardWaiting map[string]struct{}
+	sessions            *sessionctl.Controller
+	turns               *turnctl.Controller
+	stage               *deskstage.Controller
+	panelCtrl           *panelframe.Controller
+	overlayBuilders     deskoverlays.OverlayBuilders
+	settings            settingsHosts
+	panels              panelHosts
+	sidebar             sidebarHosts
+	desktop             desktopHosts
+	onboarding          deskonboarding.State
+	foxIntro            *deskonboarding.FoxIntroController
+	replayFoxIntroHook  func() bool
+	chat                chatHosts
+	turnHost            turnhost.Host
+	appearanceHost      appearancehost.Host
+	pluginUIMgr         *pluginui.Manager
+	extUI               *pluginui.ExternalUIAdapter
+	actions             *actions.Host
+	collab              *collab.Host
+	collabSessions      *collabsessions.Module
+	collabSpawn         *collabspawnsession.Module
+	collabSideChat      *collabsidechat.Module
+	collabSubagents     *collabsubagents.Module
+	spawnOfferCoord     *spawncards.OfferCoordinator
+	mentionAgg          *mentions.Aggregator
+	sideChatChildPanes  map[int]*chattranscript.ChildPane
+	visibleSideChatTabs sync.Map
+	spawnLiveSeq        atomic.Uint64
+	webSvc              atomic.Pointer[deskweb.Service]
+	webPanelCtrl        *panelctrl.Controller
+	webTools            *webtools.Toolkit
+	webExternal         *deskWebExternalBackend
+	webSettingsRev      *ui.Signal[uint64]
+	detachWebStore      atomic.Pointer[func()]
+	steward             *capabilities.Steward
+	pluginPersistReady  atomic.Bool
+	closing             atomic.Bool
+	screenHost          *screenhost.Service
+	pluginRT            atomic.Pointer[pluginruntime.Runtime]
+	unregPluginV2       atomic.Pointer[func()]
+	mainWin             atomic.Pointer[mygo.Window]
+	mainFrameHandle     ui.Element
+	lastChromeRight     float32
+	platformOS          string
+	worktreeCoord       *wt.Coordinator
+	railPanel           railPanelState
+	sessionCards        *sessioncards.Tracker
+	sessionCardWaiting  map[string]struct{}
 }
 
 // newApp 构造停在新对话上的主应用，并一次性建齐并发安全 Runtime、各业务控制器与插件宿主句柄。
@@ -249,17 +270,9 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 			return rt.Config().NativeUIEnabled()
 		}))
 		reg.RegisterHook(a.newNativeWebPromptHook())
+		a.registerNativeCollabModules(reg)
 		rt.Agent = agent.NewKernel(store, reg)
-		baseToolFilter := agent.NativeUISessionToolFilter(
-			func() bool { return rt.Config().NativeUIEnabled() },
-			a.IsTopLevelSession,
-		)
-		rt.Agent.SetSessionToolFilter(func(sessionID string, tool agent.Tool) bool {
-			if !baseToolFilter(sessionID, tool) {
-				return false
-			}
-			return a.webTools == nil || tool == nil || a.webTools.IsToolEnabled(tool.Definition().Name)
-		})
+		a.configureAgentSessionToolFilter(store)
 		rt.Agent.SetAlwaysAllowStore(rt.Data.AlwaysAllow)
 		rt.Agent.SetPresetStore(rt.Data.PromptPresets)
 		rt.Agent.SetScratchManager(rt.Data.ScratchMgr)
@@ -283,9 +296,41 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 			})
 		}
 		turnhost.InitExtensionsRuntime(&a.App, &a.turnHost, reg)
+		if router := rt.Agent.ResourceRouter(); router != nil && a.collabSubagents != nil {
+			_ = router.Register(a.collabSubagents.ResourceHandler())
+		}
 		turnhost.PruneStartupOrphansAsync(rt)
 	}
 	return a
+}
+
+func (a *app) configureAgentSessionToolFilter(store *session.Store) {
+	rt := a.RT
+	baseToolFilter := agent.NativeUISessionToolFilter(
+		func() bool { return rt.Config().NativeUIEnabled() },
+		a.IsTopLevelSession,
+	)
+	sessionsFilter := a.collabSessions.ToolFilter()
+	spawnFilter := a.collabSpawn.ToolFilter()
+	sideChatFilter := collabsidechat.ToolFilter(store)
+	rt.Agent.SetSessionToolFilter(func(sessionID string, tool agent.Tool) bool {
+		if !baseToolFilter(sessionID, tool) {
+			return false
+		}
+		if a.webTools != nil && tool != nil && !a.webTools.IsToolEnabled(tool.Definition().Name) {
+			return false
+		}
+		if !sessionsFilter(sessionID, tool) || !spawnFilter(sessionID, tool) || !sideChatFilter(sessionID, tool) {
+			return false
+		}
+		if tool != nil && collabsidechat.IsTool(tool.Definition().Name) && !a.isNativeCollabModuleEnabled(collabsidechat.ModuleID) {
+			return false
+		}
+		if tool != nil && isNativeSubagentKernelTool(tool.Definition().Name) && !a.isNativeCollabModuleEnabled(subagent.ModuleID) {
+			return false
+		}
+		return true
+	})
 }
 
 // wireCollabHub 由组合根独占绑定 turns/sessions 的协作唤醒回调，并纳入 collab.Host 的单调世代对称清理闭环。
@@ -364,6 +409,12 @@ func (a *app) closeDeviceServices() {
 	a.closing.Store(true)
 	if a.screenHost != nil {
 		a.screenHost.CloseAll()
+	}
+	if a.mentionAgg != nil {
+		a.mentionAgg.Close()
+	}
+	if a.collabSubagents != nil {
+		a.collabSubagents.Close()
 	}
 	if a.collab != nil {
 		a.collab.Close()

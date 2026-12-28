@@ -28,6 +28,9 @@ import (
 	setappearance "plume/internal/app/settings/appearance"
 	setdialog "plume/internal/app/settings/dialog"
 	browserset "plume/internal/app/settings/dialog/browser"
+	sessionsset "plume/internal/app/settings/dialog/sessions"
+	spawnset "plume/internal/app/settings/dialog/spawnsession"
+	subagentset "plume/internal/app/settings/dialog/subagents"
 	setmodels "plume/internal/app/settings/models"
 	setproviders "plume/internal/app/settings/providers"
 	setstorage "plume/internal/app/settings/storage"
@@ -99,18 +102,38 @@ func (a *app) wireSettingsHosts() {
 		UpdateProgressRatio:       bind0R(s, deskupdater.UpdateProgressRatio),
 	}
 	a.settings.dialog = setdialog.Host{
-		Appearance:                   &a.settings.appearance,
-		Models:                       &a.settings.models,
-		Providers:                    &a.settings.providers,
-		Storage:                      &a.settings.storage,
-		Plugins:                      a.settingsDialogPluginSlots(),
-		Worktree:                     a.worktreeCoord,
-		BrowserSettings:              a.buildBrowserSettingsHost(),
+		Appearance:      &a.settings.appearance,
+		Models:          &a.settings.models,
+		Providers:       &a.settings.providers,
+		Storage:         &a.settings.storage,
+		Plugins:         a.settingsDialogPluginSlots(),
+		Worktree:        a.worktreeCoord,
+		BrowserSettings: a.buildBrowserSettingsHost(),
+		SessionsSettings: sessionsset.Host{
+			Stats: a.collab.PeerStats,
+		},
+		SpawnSettings: spawnset.Host{
+			OffersEnabled: a.Prefs.SpawnOffersEnabled,
+			SetOffersEnabled: func(on bool) {
+				a.collabSpawn.SetOffersEnabled(on)
+				a.PluginsSignals().BumpLightSlots()
+			},
+			Stats: a.collabSpawn.Stats,
+			ClearDismissed: func() bool {
+				ok := a.collabSpawn.ClearDismissed()
+				if ok {
+					a.PluginsSignals().BumpLightSlots()
+				}
+				return ok
+			},
+			WatchRev: func() uint64 { return a.PluginsSignals().WatchLightSlots() },
+		},
+		SubagentsSettings:            a.buildSubagentSettingsHost(),
 		ActiveWorktreeSessionIDs:     a.sessions.ActiveWorktreeSessionIDs,
 		ChangeLocale:                 bind1(s, deskbridge.ChangeLocale),
 		CurrentChosenLocale:          bind0R(s, deskbridge.CurrentChosenLocale),
 		HasBlockingNavModal:          bind2HR(s, &a.desktop.bridge, deskbridge.HasBlockingNavModal),
-		HasPluginModalOpen:           func() bool { return a.extUI != nil && a.extUI.HasNativeModalOpen() },
+		HasPluginModalOpen:           a.hasPluginOrCollabModalOpen,
 		InvalidateAutocompleteCaches: bind0(s, chatcomposer.InvalidateAutocompleteCaches),
 		IsOpenAtLogin:                bind0R(s, deskupdater.IsOpenAtLogin),
 		IsWorktreeSessionRunning:     a.sessions.IsWorktreeSessionRunning,
@@ -126,15 +149,13 @@ func (a *app) wireSettingsHosts() {
 		RevealWorktreeRoot:       func(sid string) error { return a.sessions.RevealWorktreePath(sid, true) },
 		SetDefaultPermission:     a.setDefaultPermission,
 		SetSessionArchived:       func(id string, archived bool) { sidebarsess.SetSessionArchived(s, &a.sidebar.sessions, id, archived) },
-		SetSideChatDefaultModel:  a.collab.SetSideChatDefaultModel,
 		SetSplitViewEnabled: func(on bool) {
 			if a.stage != nil {
 				a.stage.SetEnabled(on)
 			}
 		},
-		SideChatDefaultModel: a.collab.SideChatDefaultModel,
-		ToggleCmdK:           bind0(s, deskoverlays.ToggleCmdK),
-		ToggleOpenAtLogin:    bind1(s, deskupdater.ToggleOpenAtLogin),
+		ToggleCmdK:        bind0(s, deskoverlays.ToggleCmdK),
+		ToggleOpenAtLogin: bind1(s, deskupdater.ToggleOpenAtLogin),
 	}
 }
 
@@ -505,4 +526,33 @@ func (a *app) loadBrowserStartPageIconBitmap(fileName string) *ui.Bitmap {
 		return nil
 	}
 	return ui.NewBitmap(img)
+}
+
+func (a *app) buildSubagentSettingsHost() subagentset.Host {
+	return subagentset.Host{
+		BaseCtx: a.lifecycleCtx,
+		RunAsync: func(work func() error, onDone func(error)) {
+			a.RT.Spawn(func() {
+				err := work()
+				if onDone != nil {
+					a.RT.PostUI(func() { onDone(err) })
+				}
+			})
+		},
+		ReadCatalog: a.readSubagentSettingsCatalog,
+		LoadRoles: func(_ context.Context, cwd string) (subagentset.RolesSnapshot, error) {
+			return a.subagentRolesSnapshot(cwd), nil
+		},
+		SaveRole:    a.saveSubagentSettingsRole,
+		DeleteRole:  a.deleteSubagentSettingsRole,
+		SetChoice:   a.setSubagentSettingsChoice,
+		SetDisabled: a.setSubagentSettingsDisabled,
+		EngineMeta:  a.collab.EngineMeta,
+		OnMutated: func() {
+			if a.mentionAgg != nil {
+				a.mentionAgg.Invalidate()
+			}
+			a.PluginsSignals().BumpCatalog()
+		},
+	}
 }

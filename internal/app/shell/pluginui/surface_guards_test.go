@@ -5,7 +5,6 @@ package pluginui
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,7 +14,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
@@ -23,32 +21,32 @@ import (
 
 func TestReleaseNativeViewPreservesSlotMetaUntilClose(t *testing.T) {
 	mgr, _, _ := newTestHarness(t)
-	panelKind := stateprefs.CanonicalPanelKindSideChat
+	panelKind := "ext:com.demo.notes:notes"
 	tabSID := panelSurfaceID(panelKind, 7, true)
 	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
 		Manager: mgr,
 		CatalogFn: func() []ExternalSlotEntry {
 			return []ExternalSlotEntry{{
-				PluginID: "plume.side-chat", Origin: "builtin", DisplayName: "Side Chat", Generation: "g1",
-				Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "side-chat", Title: "侧边聊天", MultiInstance: true},
+				PluginID: "com.demo.notes", Origin: "market", DisplayName: "Notes", Generation: "g1",
+				Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "notes", Title: "笔记面板", MultiInstance: true},
 			}}
 		},
 	})
 
 	seq, ok := mgr.EnsureNativeViewMounted(NativeViewContext{
-		PluginID: "plume.side-chat", Generation: "g1", SlotID: "side-chat", SurfaceID: tabSID, Slot: pluginapi.UISlotPanel,
+		PluginID: "com.demo.notes", Generation: "g1", SlotID: "notes", SurfaceID: tabSID, Slot: pluginapi.UISlotPanel,
 	})
 	if !ok || seq == 0 {
 		t.Fatalf("mount native view failed: seq=%d ok=%v", seq, ok)
 	}
-	mgr.SetSlotTitle("plume.side-chat", tabSID, "后台侧聊标题")
-	mgr.SetSlotUnread("plume.side-chat", tabSID, true)
+	mgr.SetSlotTitle("com.demo.notes", tabSID, "后台笔记标题")
+	mgr.SetSlotUnread("com.demo.notes", tabSID, true)
 
 	// 普通切标签释放视图挂载时必须保留动态标题与未读点。
 	if !mgr.ReleaseNativeViewMount(tabSID, seq, "view_unmounted") {
 		t.Fatal("ReleaseNativeViewMount must succeed")
 	}
-	if meta, has := adapter.PanelTabMeta(7, panelKind); !has || meta.Title != "后台侧聊标题" || !meta.Unread {
+	if meta, has := adapter.PanelTabMeta(7, panelKind); !has || meta.Title != "后台笔记标题" || !meta.Unread {
 		t.Fatalf("tab switch must preserve PanelTabMeta, got has=%v meta=%+v", has, meta)
 	}
 
@@ -77,21 +75,21 @@ func TestPanelCloseOverlayDontAskAgainAndConfirmRPC(t *testing.T) {
 		return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"ok":true}`)}, nil
 	}
 
-	panelKind := stateprefs.CanonicalPanelKindSideChat
+	panelKind := "ext:com.demo.notes:notes"
 	tabSID := panelSurfaceID(panelKind, 3, true)
 	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
 		Manager: mgr,
 		CatalogFn: func() []ExternalSlotEntry {
 			return []ExternalSlotEntry{{
-				PluginID: "plume.side-chat", Origin: "builtin", DisplayName: "Side Chat", Generation: "g1",
-				Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "side-chat", Title: "侧边聊天", MultiInstance: true},
+				PluginID: "com.demo.notes", Origin: "market", DisplayName: "Notes", Generation: "g1",
+				Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "notes", Title: "笔记面板", MultiInstance: true},
 			}}
 		},
 	})
 	if _, ok := mgr.EnsureNativeViewMounted(NativeViewContext{
-		PluginID: "plume.side-chat", Generation: "g1", SlotID: "side-chat", SurfaceID: tabSID, Slot: pluginapi.UISlotPanel,
+		PluginID: "com.demo.notes", Generation: "g1", SlotID: "notes", SurfaceID: tabSID, Slot: pluginapi.UISlotPanel,
 	}); !ok {
-		t.Fatal("mount native side-chat failed")
+		t.Fatal("mount native notes panel failed")
 	}
 
 	tt := ui.NewTester(func() {
@@ -257,21 +255,7 @@ func TestNativeOverlayGuardsAndBuiltinPanelSpecMetadata(t *testing.T) {
 	if adapter.HasRailPageOverlay("ext:plume.bots:bots") {
 		t.Fatal("expected HasRailPageOverlay false after close")
 	}
-
-	// 面板内置快捷键与无会话禁用元数据校验。
-	specs := adapter.PanelSpecs(locales.In("zh-Hans"))
-	byKind := map[string]stateplugins.PluginPanelSpec{}
-	for _, sp := range specs {
-		byKind[sp.Kind] = sp
-	}
-	sideSpec := byKind[stateprefs.CanonicalPanelKindSideChat]
-	if !strings.Contains(sideSpec.ShortcutHint, "S") || sideSpec.TailKey != ui.KeyS || sideSpec.IsAvailable(stateplugins.PanelAvailabilityContext{Session: false}) || !sideSpec.IsAvailable(stateplugins.PanelAvailabilityContext{Session: true}) {
-		t.Fatalf("unexpected side-chat PanelSpec: %+v", sideSpec)
-	}
-	subSpec := byKind[stateprefs.CanonicalPanelKindSubagents]
-	if !strings.Contains(subSpec.ShortcutHint, "U") || subSpec.TailKey != ui.KeyU || subSpec.IsAvailable(stateplugins.PanelAvailabilityContext{Session: false}) {
-		t.Fatalf("unexpected subagents PanelSpec: %+v", subSpec)
-	}
+	_ = locales.In("zh-Hans")
 }
 
 func TestMatchToolCardLowercaseFallbackForExternalAgentAlias(t *testing.T) {
@@ -538,7 +522,7 @@ func TestPanelClosePromptWindowOwnershipAndReactiveModalState(t *testing.T) {
 		return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"ok":true}`)}, nil
 	}
 
-	panelKind := stateprefs.CanonicalPanelKindSideChat
+	panelKind := "ext:com.demo.notes:notes"
 	mainTabSID := panelSurfaceID(panelKind, 11, true)
 	popTabSID := panelSurfaceID(panelKind, 22, true)
 	const popWinID = "popout:panel:22"
@@ -547,19 +531,19 @@ func TestPanelClosePromptWindowOwnershipAndReactiveModalState(t *testing.T) {
 		Manager: mgr,
 		CatalogFn: func() []ExternalSlotEntry {
 			return []ExternalSlotEntry{{
-				PluginID: "plume.side-chat", Origin: "builtin", DisplayName: "Side Chat", Generation: "g1",
-				Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "side-chat", Title: "侧边聊天", MultiInstance: true},
+				PluginID: "com.demo.notes", Origin: "market", DisplayName: "Notes", Generation: "g1",
+				Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "notes", Title: "笔记面板", MultiInstance: true},
 			}}
 		},
 	})
 
 	if _, ok := mgr.EnsureNativeViewMounted(NativeViewContext{
-		PluginID: "plume.side-chat", Generation: "g1", SlotID: "side-chat", SurfaceID: mainTabSID, Slot: pluginapi.UISlotPanel, WindowID: "main",
+		PluginID: "com.demo.notes", Generation: "g1", SlotID: "notes", SurfaceID: mainTabSID, Slot: pluginapi.UISlotPanel, WindowID: "main",
 	}); !ok {
 		t.Fatal("mount main-window native panel failed")
 	}
 	if _, ok := mgr.EnsureNativeViewMounted(NativeViewContext{
-		PluginID: "plume.side-chat", Generation: "g1", SlotID: "side-chat", SurfaceID: popTabSID, Slot: pluginapi.UISlotPanel, WindowID: popWinID,
+		PluginID: "com.demo.notes", Generation: "g1", SlotID: "notes", SurfaceID: popTabSID, Slot: pluginapi.UISlotPanel, WindowID: popWinID,
 	}); !ok {
 		t.Fatal("mount popout-window native panel failed")
 	}

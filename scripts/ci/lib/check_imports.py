@@ -81,10 +81,6 @@ ALLOWED_E2E_DIRECT = frozenset({
 # 放行白名单包直引 pkg/{pluginsdk,pluginapi,uischema}，并在非空时放行桌面普通/E2E 传递依赖中的 pkg/pluginsdk。
 APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS: frozenset[str] = frozenset({
     "plume/internal/plugin/builtin/collab/bots",
-    "plume/internal/plugin/builtin/collab/sessions",
-    "plume/internal/plugin/builtin/collab/sidechat",
-    "plume/internal/plugin/builtin/collab/spawnsession",
-    "plume/internal/plugin/builtin/collab/subagents",
     "plume/internal/plugin/builtin/ops/festival",
     "plume/internal/plugin/builtin/ops/image",
 })
@@ -487,12 +483,7 @@ TIER_B_EXACT_CROSS_DOMAIN_ALLOW: frozenset[tuple[str, str]] = frozenset({
     ("plume/internal/plugin/cli", "plume/internal/plugin/host/trust"),
     ("plume/internal/plugin/runtime", "plume/internal/ui/engines/pluginsurface"),
     ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/bots"),
-    ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/sidechat"),
-    ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/spawnsession"),
-    ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/subagents"),
     ("plume/internal/app/shell", "plume/internal/app/pluginviews/ops/image"),
-    ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/collab/sidechat"),
-    ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/collab/subagents"),
     ("plume/internal/app/desktop/bridge", "plume/internal/plugin/runtime"),
     ("plume/internal/app/panel/preview", "plume/internal/plugin/builtin/documents"),
 })
@@ -538,13 +529,7 @@ PLUGINOPS_EXACT_CROSS_DOMAIN_ALLOW: dict[str, frozenset[str]] = {
     }),
     "pluginops/collab": frozenset({
         "plume/internal/app/chat/transcript",
-        "plume/internal/app/pluginviews/collab/sidechat",
-        "plume/internal/app/pluginviews/collab/spawnsession",
-        "plume/internal/app/pluginviews/collab/subagents",
         "plume/internal/plugin/engine",
-        "plume/internal/plugin/builtin/collab/sidechat",
-        "plume/internal/plugin/builtin/collab/spawnsession",
-        "plume/internal/plugin/builtin/collab/subagents",
     }),
 }
 
@@ -596,6 +581,7 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
             "runtime/wakeups",
         }),
         "compaction": frozenset({"workflow"}),
+        "delivery/subagent": frozenset({"delivery", "delivery/rolepolicy"}),
         "runtime/mcp": frozenset({
             "runtime/mcp/content",
             "runtime/mcp/oauth",
@@ -641,9 +627,12 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
     "app/pluginviews": {},
     "app/chat": {
         "transcript": frozenset({"composer", "running", "tools", "markdown", "transcript/cards"}),
-        "composer": frozenset({"running", "tools", "modelmenu", "transcript/cards"}),
+        "composer": frozenset({"composer/mentions", "composer/spawnbar", "running", "tools", "modelmenu", "transcript/cards"}),
         "running": frozenset({"tools", "modelmenu"}),
-        "tools": frozenset({"markdown", "tools/webcards"}),
+        "tools": frozenset({"markdown", "tools/sidechatcards", "tools/spawncards", "tools/subagentcards", "tools/webcards"}),
+        "tools/sidechatcards": frozenset({"markdown"}),
+        "tools/spawncards": frozenset({"markdown"}),
+        "tools/subagentcards": frozenset({"markdown"}),
         "markdown": frozenset({"filelink"}),
     },
     "app/desktop": {
@@ -657,7 +646,7 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
         "bridge/web/tools": frozenset({"bridge/web"}),
     },
     "app/panel": {
-        "frame": frozenset({"browser", "files", "git", "plan", "preview", "terminal", "webpreview", "frame/*"}),
+        "frame": frozenset({"browser", "files", "git", "plan", "preview", "sidechat", "subagents", "terminal", "webpreview", "frame/*"}),
     },
     "app/settings": {
         "dialog": frozenset({"dialog/*", "models", "providers", "appearance", "storage", "commands"}),
@@ -680,6 +669,10 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
             "sessionctl",
             "turnctl",
             "turnctl/collab",
+            "turnctl/collab/sessions",
+            "turnctl/collab/sidechat",
+            "turnctl/collab/spawnsession",
+            "turnctl/collab/subagents",
             "turnhost",
             "turnhost/sessionops",
         }),
@@ -702,6 +695,34 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
         "turnctl/collab": frozenset({
             "sessionctl",
             "turnctl",
+            "turnhost",
+            "turnhost/sessionops",
+        }),
+        "turnctl/collab/sessions": frozenset({
+            "sessionctl",
+            "turnctl",
+            "turnctl/collab",
+            "turnhost",
+            "turnhost/sessionops",
+        }),
+        "turnctl/collab/sidechat": frozenset({
+            "sessionctl",
+            "turnctl",
+            "turnctl/collab",
+            "turnhost",
+            "turnhost/sessionops",
+        }),
+        "turnctl/collab/spawnsession": frozenset({
+            "sessionctl",
+            "turnctl",
+            "turnctl/collab",
+            "turnhost",
+            "turnhost/sessionops",
+        }),
+        "turnctl/collab/subagents": frozenset({
+            "sessionctl",
+            "turnctl",
+            "turnctl/collab",
             "turnhost",
             "turnhost/sessionops",
         }),

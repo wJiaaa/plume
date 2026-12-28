@@ -207,8 +207,8 @@ func TestCoreFlatPanelKindRecognizesCanonicalBuiltinPanels(t *testing.T) {
 	for _, kind := range []state.PanelTabKind{
 		state.PanelBrowser,
 		state.PanelWebPreview,
-		"ext:plume.side-chat:side-chat",
-		"ext:plume.subagents:subagents",
+		state.PanelSideChat,
+		state.PanelSubagents,
 	} {
 		if !isCoreFlatPanelKind(kind) {
 			t.Fatalf("核心内置面板 %q 必须在 StartPane 顶层平铺展示", kind)
@@ -217,6 +217,8 @@ func TestCoreFlatPanelKindRecognizesCanonicalBuiltinPanels(t *testing.T) {
 	for _, retired := range []state.PanelTabKind{
 		"ext:plume.browser:browser-panel",
 		"ext:plume.preview:preview-panel",
+		"ext:plume.side-chat:side-chat",
+		"ext:plume.subagents:subagents",
 		"ext:com.thirdparty:board",
 	} {
 		if isCoreFlatPanelKind(retired) {

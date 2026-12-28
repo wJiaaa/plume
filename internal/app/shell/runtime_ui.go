@@ -334,6 +334,7 @@ func (a *app) mountMainViewWatchers() {
 		}
 		a.syncSessionCardApprovals()
 	})
+	a.mountNativeCollabWatchers()
 }
 
 func (a *app) sessionCardsEnabled() bool {
@@ -489,6 +490,7 @@ func (a *app) publishLifecycle(ev pluginapi.HookEvent) {
 	case pluginapi.EventSessionArchived:
 		if p, err := pluginapi.DecodeSessionArchivedPayload(ev); err == nil {
 			a.recordSessionCardArchived(ev.SessionID, p.Archived)
+			a.syncNativeCollabSessionArchived(ev.SessionID, p.Archived)
 		}
 	}
 	if rt := a.pluginRT.Load(); rt != nil {
@@ -501,6 +503,7 @@ func (a *app) publishSessionDeleted(sessionID, owner, cwd string) {
 		return
 	}
 	a.recordSessionCardRemoved(sessionID)
+	a.syncNativeCollabSessionDeleted(sessionID)
 	if rt := a.pluginRT.Load(); rt != nil {
 		rt.PublishSessionDeleted(a.lifecycleCtx(), pluginruntime.DeletedSessionSnapshot{
 			SessionID: strings.TrimSpace(sessionID),
@@ -537,6 +540,7 @@ func (a *app) publishTurnStarted(sessionID, parentID, _ string) {
 	a.recordSessionCardTurnStarted(sid, now)
 	a.onWebTurnStarted(sid)
 	tid := strings.TrimSpace(a.activeTurnID(sid))
+	a.syncNativeCollabTurnStarted(sid, tid)
 	if hub := a.liveHub(); hub != nil {
 		hub.RecordStepStart(sid, tid, 0)
 	}
@@ -572,22 +576,24 @@ func (a *app) publishTurnFinished(sessionID, outcome string) {
 	if normOutcome == pluginapi.OutcomeFailed {
 		errMsg = a.lastSessionFailureMessage(sid)
 	}
+	tid := a.activeTurnID(sid)
+	stopReason := canonicalTurnStopReason(outcome)
 	var payload json.RawMessage
-	if stopReason := canonicalTurnStopReason(outcome); stopReason != "" {
+	if stopReason != "" {
 		if raw, err := json.Marshal(pluginapi.TurnFinishedPayload{StopReason: stopReason}); err == nil {
 			payload = raw
 		}
 	}
+	a.syncNativeCollabTurnFinished(sid, tid, normOutcome, stopReason, errMsg)
 	a.publishLifecycle(pluginapi.HookEvent{
 		Name:      pluginapi.EventTurnFinished,
 		SessionID: sid,
-		TurnID:    a.activeTurnID(sid),
+		TurnID:    tid,
 		Outcome:   normOutcome,
 		Error:     errMsg,
 		Payload:   payload,
 	})
 	a.sessions.OnWorktreeTurnFinished(sid)
-	a.onWebTurnFinished(sid)
 	a.PluginsSignals().BumpLightSlots()
 	a.SidebarSignals().BumpSessions()
 }

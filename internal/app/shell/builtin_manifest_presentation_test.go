@@ -1,4 +1,4 @@
-// builtin_manifest_presentation_test.go 锁定 7 个纯契约内置插件清单分类/图标以及原生内置模块（plume.usage、plume.worktree、plume.session-status-cards、plume.browser、plume.preview）的目录展示。
+// builtin_manifest_presentation_test.go 锁定 3 个纯契约内置插件清单分类/图标以及全部原生内置模块的目录展示。
 package shell
 
 import (
@@ -19,13 +19,9 @@ func TestBuiltinManifestPresentationMatchesCatalogAndEntries(t *testing.T) {
 		category pluginapi.PluginCategory
 		icon     string
 	}{
-		"plume.festival":      {pluginapi.CategoryAppearance, "calendar"},
-		"plume.sessions":      {pluginapi.CategoryCollaboration, "messages-square"},
-		"plume.spawn-session": {pluginapi.CategoryCollaboration, "git-fork"},
-		"plume.side-chat":     {pluginapi.CategoryCollaboration, "messages-square"},
-		"plume.subagents":     {pluginapi.CategoryCollaboration, "bot"},
-		"plume.image":         {pluginapi.CategoryWorkspace, "images"},
-		"plume.bots":          {pluginapi.CategoryCollaboration, "orbit"},
+		"plume.festival": {pluginapi.CategoryAppearance, "calendar"},
+		"plume.image":    {pluginapi.CategoryWorkspace, "images"},
+		"plume.bots":     {pluginapi.CategoryCollaboration, "orbit"},
 	}
 	seen := 0
 	for _, e := range pluginRT.CatalogSnapshot() {
@@ -56,6 +52,10 @@ func TestBuiltinManifestPresentationMatchesCatalogAndEntries(t *testing.T) {
 		"plume.session-status-cards": {stateplugins.CategoryAppearance, true},
 		"plume.browser":              {stateplugins.CategoryWorkspace, true},
 		"plume.preview":              {stateplugins.CategoryWorkspace, false},
+		"plume.sessions":             {stateplugins.CategoryCollaboration, true},
+		"plume.spawn-session":        {stateplugins.CategoryCollaboration, true},
+		"plume.side-chat":            {stateplugins.CategoryCollaboration, true},
+		"plume.subagents":            {stateplugins.CategoryCollaboration, true},
 	}
 	foundNative := map[string]bool{}
 	for _, ov := range h.app.actions.PluginCatalog(locales.In("zh-Hans")) {
@@ -113,12 +113,6 @@ func TestBuiltinManifestPresentationMatchesCatalogAndEntries(t *testing.T) {
 			t.Fatalf("%s 面板数 = %d，期望 %d：%+v", lang, len(got), len(want), got)
 		}
 	}
-	checkPanels("zh-Hans", map[string]entryCopy{
-		"ext:plume.side-chat:side-chat": {"侧边聊天", "侧边聊天"},
-		"ext:plume.subagents:subagents": {"子智能体", "子智能体"},
-	})
-	checkPanels("en", map[string]entryCopy{
-		"ext:plume.side-chat:side-chat": {"Side Chat", "Side Chat"},
-		"ext:plume.subagents:subagents": {"Subagents", "Subagents"},
-	})
+	checkPanels("zh-Hans", map[string]entryCopy{})
+	checkPanels("en", map[string]entryCopy{})
 }

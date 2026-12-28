@@ -25,7 +25,6 @@ import (
 	"plume/internal/app/shell/appearancehost"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/workflow"
@@ -298,7 +297,7 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 	notifyTestChatSignals(&h.app.App)
 	h.notifyAll()
 	h.applyUntil("活跃子智能体由 0 → 1 时自动展开右侧子 Agent 面板", func() bool {
-		_, ok := h.findPanelTab(state.PanelTabKind(prefs.CanonicalPanelKindSubagents))
+		_, ok := h.findPanelTab(state.PanelSubagents)
 		return h.app.panelCtrl.IsPanelOpen() && ok
 	})
 	h.tester.Advance(160 * time.Millisecond)
@@ -378,7 +377,7 @@ func TestLayoutOrderSubagentRowsDockedPlanAndCrossTurnReset(t *testing.T) {
 		t.Fatalf("点击子智能体原生摘要单行失败：%v（texts=%q）", err, h.tester.Texts())
 	}
 	h.applyUntil("点击摘要卡「查看子智能体」直达纯契约子智能体右侧面板", func() bool {
-		_, ok := h.findPanelTab(state.PanelTabKind(prefs.CanonicalPanelKindSubagents))
+		_, ok := h.findPanelTab(state.PanelSubagents)
 		return h.app.panelCtrl.IsPanelOpen() && ok
 	})
 	_ = fmt.Sprint(sess.ID)

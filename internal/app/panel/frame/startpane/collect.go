@@ -60,11 +60,11 @@ func CollectAllSections(
 			scheduled = a.RT.Ext.Wakeups.List(sid)
 		}
 	}
-	loading := func(id string) bool { return a.Views[id] != nil && a.Views[id].Loading }
+	running := func(id string) bool { return a.Views[id] != nil && a.Views[id].Cancel != nil }
 	sections := []SectionSnapshot{
 		{ID: SectionPullRequests},
-		collectSubagentsSection(a.Sessions, loading, sid, plug.Subagents, cb),
-		collectSideQuestionsSection(a.Sessions, loading, sid, cb),
+		collectSubagentsSection(a.Sessions, running, sid, plug.Subagents, cb),
+		collectSideQuestionsSection(a.Sessions, running, sid, cb),
 		collectBgTasksSection(jobs, a.AgentRuntime.JobsPanel.Endpoints, cb),
 		collectGoalsSection(scheduled, sid, h.plans, cb),
 		collectDocumentsSection(h.docPaths, cwd, scratchRoot, cb),
@@ -117,7 +117,7 @@ func collectSubagentsSection(sessions []session.Summary, loading func(string) bo
 					return
 				}
 				if cb.LaunchKind != nil {
-					cb.LaunchKind(state.PanelTabKind("subagents"))
+					cb.LaunchKind(state.PanelSubagents)
 				}
 			},
 		})
@@ -147,7 +147,7 @@ func collectSubagentsSection(sessions []session.Summary, loading func(string) bo
 				Running:    isRun,
 				OnClick: func() {
 					if cb.LaunchKind != nil {
-						cb.LaunchKind(state.PanelTabKind("subagents"))
+						cb.LaunchKind(state.PanelSubagents)
 					}
 				},
 			})
@@ -160,7 +160,7 @@ func collectSubagentsSection(sessions []session.Summary, loading func(string) bo
 		Running:    running,
 		OnViewAll: func() {
 			if cb.LaunchKind != nil {
-				cb.LaunchKind(state.PanelTabKind("subagents"))
+				cb.LaunchKind(state.PanelSubagents)
 			}
 		},
 	}
@@ -198,7 +198,7 @@ func collectSideQuestionsSection(sessions []session.Summary, loading func(string
 					return
 				}
 				if cb.LaunchKind != nil {
-					cb.LaunchKind(state.PanelTabKind("side-chat"))
+					cb.LaunchKind(state.PanelSideChat)
 				}
 			},
 		})
@@ -210,7 +210,7 @@ func collectSideQuestionsSection(sessions []session.Summary, loading func(string
 		Running:    running,
 		OnViewAll: func() {
 			if cb.LaunchKind != nil {
-				cb.LaunchKind(state.PanelTabKind("side-chat"))
+				cb.LaunchKind(state.PanelSideChat)
 			}
 		},
 	}

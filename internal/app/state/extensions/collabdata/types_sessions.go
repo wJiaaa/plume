@@ -108,11 +108,11 @@ func NormalizeDispatchStatus(raw string) SideChatDispatchStatus {
 
 // SideChatPeerOption 描述侧聊派单卡可选的已有目标会话条目。
 type SideChatPeerOption struct {
-	SessionID string
-	Title     string
-	Archived  bool
-	IsChild   bool
-	CallIn    string
+	SessionID string `json:"sessionId,omitempty"`
+	Title     string `json:"title,omitempty"`
+	Archived  bool   `json:"archived,omitempty"`
+	IsChild   bool   `json:"isChild,omitempty"`
+	CallIn    string `json:"callIn,omitempty"`
 }
 
 // EligiblePeers 过滤出可作为侧聊派单目标的有效顶层活跃会话（自动去重并排除归档与子会话）。
@@ -143,19 +143,19 @@ func EligiblePeers(childSessionID string, groups ...[]SideChatPeerOption) []Side
 
 // SideChatDispatchItem 描述侧边聊天 TaskStrip 与派单卡消费的单条派单纯值快照。
 type SideChatDispatchItem struct {
-	TaskID          string
-	CallID          string
-	QueueItemID     string
-	ParentSessionID string
-	ChildSessionID  string
-	Title           string
-	Instruction     string
-	Status          SideChatDispatchStatus
-	Destination     string
-	TargetSessionID string
-	TargetTitle     string
-	ErrorText       string
-	UpdatedAt       int64
+	TaskID          string                 `json:"taskId,omitempty"`
+	CallID          string                 `json:"callId,omitempty"`
+	QueueItemID     string                 `json:"queueItemId,omitempty"`
+	ParentSessionID string                 `json:"parentSessionId,omitempty"`
+	ChildSessionID  string                 `json:"childSessionId,omitempty"`
+	Title           string                 `json:"title,omitempty"`
+	Instruction     string                 `json:"instruction,omitempty"`
+	Status          SideChatDispatchStatus `json:"status,omitempty"`
+	Destination     string                 `json:"destination,omitempty"`
+	TargetSessionID string                 `json:"targetSessionId,omitempty"`
+	TargetTitle     string                 `json:"targetTitle,omitempty"`
+	ErrorText       string                 `json:"errorText,omitempty"`
+	UpdatedAt       int64                  `json:"updatedAt,omitempty"`
 }
 
 // Equal 按值精确比较两条侧聊派单条目。
@@ -165,23 +165,23 @@ func (d SideChatDispatchItem) Equal(o SideChatDispatchItem) bool {
 
 // SideChatQuote 描述待注入或展示在侧聊子会话输入框中的结构化引用芯片。
 type SideChatQuote struct {
-	QuoteID   string
-	SessionID string
-	Text      string
-	FromRole  string
+	QuoteID   string `json:"quoteId,omitempty"`
+	SessionID string `json:"sessionId,omitempty"`
+	Text      string `json:"text,omitempty"`
+	FromRole  string `json:"fromRole,omitempty"`
 }
 
 // SideChatPanelSnapshot 描述原生侧边聊天顶层单标签面板的完整纯值状态快照。
 type SideChatPanelSnapshot struct {
-	ParentSessionID     string
-	ChildSessionID      string
-	TabKey              string
-	Title               string
-	Unread              bool
-	ConfirmClosePending bool
-	Dispatches          []SideChatDispatchItem
-	PendingQuotes       []SideChatQuote
-	UpdatedAt           int64
+	ParentSessionID     string                 `json:"parentSessionId,omitempty"`
+	ChildSessionID      string                 `json:"childSessionId,omitempty"`
+	TabKey              string                 `json:"tabKey,omitempty"`
+	Title               string                 `json:"title,omitempty"`
+	Unread              bool                   `json:"unread,omitempty"`
+	ConfirmClosePending bool                   `json:"confirmClosePending,omitempty"`
+	Dispatches          []SideChatDispatchItem `json:"dispatches,omitempty"`
+	PendingQuotes       []SideChatQuote        `json:"pendingQuotes,omitempty"`
+	UpdatedAt           int64                  `json:"updatedAt,omitempty"`
 }
 
 // Equal 按值精确比较两个侧聊面板快照。
@@ -195,4 +195,58 @@ func (s SideChatPanelSnapshot) Equal(o SideChatPanelSnapshot) bool {
 		s.UpdatedAt == o.UpdatedAt &&
 		slices.Equal(s.Dispatches, o.Dispatches) &&
 		slices.Equal(s.PendingQuotes, o.PendingQuotes)
+}
+
+// SideChatDispatchActionRequest 描述侧聊派单卡、任务条与后端共享的强类型派单动作请求（跨包单一真源）。
+type SideChatDispatchActionRequest struct {
+	Action          string
+	CallID          string
+	TaskID          string
+	ParentSessionID string
+	ChildSessionID  string
+	Title           string
+	Instruction     string
+	Target          string
+	Model           string
+	ThinkingEffort  string
+	ReportBack      bool
+}
+
+// SideChatDispatchActionResult 描述侧聊派单动作执行后的最新派单条目与可选撤回草稿。
+type SideChatDispatchActionResult struct {
+	Item  SideChatDispatchItem
+	Draft string
+}
+
+// PeerStatsSnapshot 描述跨会话互通的全局脱敏回执统计与限流配额对计数（后端与设置页单一真源）。
+type PeerStatsSnapshot struct {
+	Total       int `json:"total"`
+	MaxFates    int `json:"maxFates,omitempty"`
+	Queued      int `json:"queued"`
+	Awaiting    int `json:"awaiting"`
+	Held        int `json:"held"`
+	Delivered   int `json:"delivered"`
+	Replied     int `json:"replied"`
+	Refused     int `json:"refused"`
+	Undelivered int `json:"undelivered"`
+	ActivePairs int `json:"activePairs"`
+	MaxPairs    int `json:"maxPairs"`
+}
+
+// SanitizeKey 将任意字符串规范化为安全的 UI 节点/标签键（仅保留 ASCII 字母、数字、`-` 与 `_`）。
+func SanitizeKey(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "default"
+	}
+	var b strings.Builder
+	b.Grow(len(trimmed))
+	for _, r := range trimmed {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return b.String()
 }

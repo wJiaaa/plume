@@ -59,16 +59,16 @@ type SessionSnapshot struct {
 
 // SelfContext 描述调用方会话自身及直属顶层来源会话的只读摘要。
 type SelfContext struct {
-	SessionID      string
-	Address        string
-	Name           string
-	Title          string
-	WorktreeBranch string
-	ReportBack     bool
-	CallIn         string
-	OriginID       string
-	OriginAddress  string
-	OriginTitle    string
+	SessionID      string `json:"sessionId,omitempty"`
+	Address        string `json:"address,omitempty"`
+	Name           string `json:"name,omitempty"`
+	Title          string `json:"title,omitempty"`
+	WorktreeBranch string `json:"worktreeBranch,omitempty"`
+	ReportBack     bool   `json:"reportBack,omitempty"`
+	CallIn         string `json:"callIn,omitempty"`
+	OriginID       string `json:"originId,omitempty"`
+	OriginAddress  string `json:"originAddress,omitempty"`
+	OriginTitle    string `json:"originTitle,omitempty"`
 }
 
 // IsChild 报告会话是否为带归属标识的真子会话（ParentSessionID 与 Owner 均非空）。

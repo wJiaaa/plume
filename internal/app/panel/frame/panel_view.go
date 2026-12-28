@@ -14,11 +14,12 @@ import (
 	"plume/internal/app/panel/git"
 	"plume/internal/app/panel/plan"
 	"plume/internal/app/panel/preview"
+	panelsidechat "plume/internal/app/panel/sidechat"
+	panelsubagents "plume/internal/app/panel/subagents"
 	"plume/internal/app/panel/terminal"
 	panelwebpreview "plume/internal/app/panel/webpreview"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/motion"
@@ -494,6 +495,24 @@ func (c *Controller) buildSinglePanelTabContent(ref statewf.PanelTabRef, bodyW, 
 		preview.BuildReviewPane(c.app, c.host.Preview, ref)
 	case state.PanelPlan:
 		plan.BuildPlanPane(c.app, c.host.Plan, ref)
+	case state.PanelSideChat:
+		c.buildEmbeddedWebPane(ref, "panel-sidechat-host", bodyW, func(shown ui.Reader[bool], width, height ui.Reader[float32]) {
+			panelsidechat.BuildSideChatPane(c.app, c.host.SideChat, ref, panelsidechat.PaneOptions{
+				Shown:  shown,
+				Width:  width,
+				Height: height,
+			})
+		})
+	case state.PanelSubagents:
+		c.buildEmbeddedWebPane(ref, "panel-subagents-host", bodyW, func(shown ui.Reader[bool], width, height ui.Reader[float32]) {
+			panelsubagents.BuildSubagentsPane(panelsubagents.PaneOptions{
+				TabRef: ref,
+				PaneID: fmt.Sprintf("subagents-%d", ref.ID),
+				Shown:  shown,
+				Width:  width,
+				Height: height,
+			}, c.host.Subagents)
+		})
 	case state.PanelTasks:
 		c.buildTasksPane()
 	case state.PanelTerminal, "":
@@ -580,8 +599,7 @@ func (c *Controller) handlePanelChromeDrop(files []string) {
 	case state.PanelFiles:
 		panelfiles.HandleDropCopyForTab(c.app, c.host.Files, act.ID, files)
 		return
-	case state.PanelTabKind("side-chat"), state.PanelTabKind("subagents"),
-		state.PanelTabKind(stateprefs.CanonicalPanelKindSideChat), state.PanelTabKind(stateprefs.CanonicalPanelKindSubagents):
+	case state.PanelSideChat, state.PanelSubagents:
 		if c.panelHandle.Valid() {
 			if child := c.app.ChildPaneWithinRect(c.panelHandle.Bounds()); child != nil && c.host.AttachFilePaths != nil {
 				c.host.AttachFilePaths(child, files)

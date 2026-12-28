@@ -1,7 +1,36 @@
 // model_menu_state.go 维护全局模型目录修订号信号与窗格模型选择弹层（ModelMenuUIState）的单源响应式读写方法。
 package state
 
-import "github.com/egoist/mygo/ui"
+import (
+	"slices"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state/kit"
+)
+
+// ComposerModelPickerOptions 将会话模型目录统一投影为 modelpicker.Option（全仓唯一真源，完整保留思考能力与外部引擎标记）。
+func ComposerModelPickerOptions(models []ComposerModel) []kit.ModelPickerOption {
+	opts := make([]kit.ModelPickerOption, 0, len(models))
+	for _, m := range models {
+		id := strings.TrimSpace(m.Id)
+		if id == "" {
+			continue
+		}
+		opts = append(opts, kit.ModelPickerOption{
+			ID:               id,
+			ModelID:          strings.TrimSpace(m.ModelID),
+			Name:             strings.TrimSpace(m.Name),
+			Provider:         strings.TrimSpace(m.Provider),
+			Window:           strings.TrimSpace(m.Window),
+			SupportsThinking: m.SupportsThinking,
+			ThinkingOptions:  slices.Clone(m.ThinkingOptions),
+			IsExternalEngine: m.EngineMeta().IsExternalEngine(),
+		})
+	}
+	return opts
+}
 
 // ModelCatalogRev 返回全局模型目录与收藏集合的单调修订号并建立响应式订阅（合一原 ModelCatalogGen）。
 func (a *App) ModelCatalogRev() uint64 {

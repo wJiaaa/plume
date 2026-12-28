@@ -423,3 +423,61 @@ func TestStoreConcurrentAccessSafety(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeDeclaredRolesIsolatedFromExternalPluginRefresh(t *testing.T) {
+	store := NewMemoryStore()
+	allow := []string{"read", "yield"}
+	store.SetNativeDeclaredRoles("plume.subagents", []RoleSpec{{
+		ID:            "explore",
+		ReadOnly:      true,
+		AllowTools:    &allow,
+		DeliveryTools: []string{"yield"},
+	}})
+	store.SetNativeDeclaredRoles("plume.side-chat", []RoleSpec{{
+		ID:       "side_chat",
+		ReadOnly: true,
+	}})
+	store.SetNativeOwnerDenyBuiltins("plume.subagents", []string{"bash"})
+
+	// 外部插件目录刷新或清空绝不能冲掉原生模块的声明式角色与禁用工具表。
+	store.SetDeclaredRoles(map[string][]RoleSpec{
+		"com.acme.bots": {{ID: "dm", ReadOnly: false}},
+	})
+	store.SetOwnerDenyBuiltins(nil)
+
+	if got, ok := store.LookupDeclaredRole("plume.subagents", "explore"); !ok || !got.ReadOnly {
+		t.Fatalf("native subagents role lost after plugin refresh: ok=%v spec=%+v", ok, got)
+	}
+	if got, ok := store.LookupDeclaredRole("plume.side-chat", "side_chat"); !ok || !got.ReadOnly {
+		t.Fatalf("native sidechat role lost after plugin refresh: ok=%v spec=%+v", ok, got)
+	}
+	if _, ok := store.LookupDeclaredRole("com.acme.bots", "dm"); !ok {
+		t.Fatal("external plugin role should remain visible")
+	}
+
+	// 同归属外部插件不能覆写放宽原生声明角色。
+	store.SetDeclaredRoles(map[string][]RoleSpec{
+		"plume.subagents": {{ID: "explore", ReadOnly: false}},
+	})
+	if got, ok := store.LookupDeclaredRole("plume.subagents", "explore"); !ok || !got.ReadOnly {
+		t.Fatalf("external role must not override native role: ok=%v spec=%+v", ok, got)
+	}
+
+	// 清空外部插件目录后原生声明与禁用工具表仍完整有效。
+	store.SetDeclaredRoles(nil)
+	if denied := store.OwnerDenyBuiltins("plume.subagents"); len(denied) != 1 || denied[0] != "bash" {
+		t.Fatalf("OwnerDenyBuiltins(plume.subagents) = %v, want [bash]", denied)
+	}
+	if eff, err := store.ApplyTightened("sess-sub", "plume.subagents", RoleSpec{ID: "explore", ReadOnly: false}); err != nil || !eff.ReadOnly {
+		t.Fatalf("ApplyTightened must still tighten against native role: eff=%+v err=%v", eff, err)
+	}
+
+	// 仅清理单个原生模块不影响另一原生模块。
+	store.SetNativeDeclaredRoles("plume.subagents", nil)
+	if _, ok := store.LookupDeclaredRole("plume.subagents", "explore"); ok {
+		t.Fatal("cleared native subagents role should be removed")
+	}
+	if _, ok := store.LookupDeclaredRole("plume.side-chat", "side_chat"); !ok {
+		t.Fatal("unrelated native sidechat role must remain intact")
+	}
+}

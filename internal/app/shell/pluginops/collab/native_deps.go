@@ -1,46 +1,21 @@
-// native_deps.go 承载协作类内置原生视图（V06–V14 及 V13b）的薄 Deps 工厂、共享模型选择器与设置/实时态聚合。
+// native_deps.go 提供内置原生视图共享的模型选择器选项与弹窗渲染辅助（供 NativeHost 消费），以及跨会话跳转与外部引擎元信息查询。
 package collab
 
 import (
 	"cmp"
 	"errors"
 	"fmt"
-	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
-	viewssidechat "plume/internal/app/pluginviews/collab/sidechat"
-	viewsspawn "plume/internal/app/pluginviews/collab/spawnsession"
-	viewssubagents "plume/internal/app/pluginviews/collab/subagents"
-	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
-	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	turnengine "plume/internal/plugin/engine"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/molecules/overlay"
 )
-
-// ModelPickerOptions 将当前可用模型列表投影为共享模型选择器选项切片。
-func ModelPickerOptions(models []state.ComposerModel) []modelpicker.Option {
-	opts := make([]modelpicker.Option, 0, len(models))
-	for _, m := range models {
-		if id := strings.TrimSpace(m.Id); id != "" {
-			opts = append(opts, modelpicker.Option{
-				ID:       id,
-				ModelID:  strings.TrimSpace(m.ModelID),
-				Name:     strings.TrimSpace(m.Name),
-				Provider: strings.TrimSpace(m.Provider),
-				Window:   strings.TrimSpace(m.Window),
-			})
-		}
-	}
-	return opts
-}
 
 type pickerReq struct {
 	key, selected                         string
@@ -70,7 +45,7 @@ func (h *Host) newPickerRenderer(v pluginsurface.View) func(pickerReq) {
 			return nil
 		}
 		_ = h.app.ModelCatalogRev()
-		return ModelPickerOptions(h.app.Models)
+		return state.ComposerModelPickerOptions(h.app.Models)
 	}
 	readTextOpts := func() []modelpicker.Option {
 		if h == nil || h.app == nil {
@@ -83,7 +58,7 @@ func (h *Host) newPickerRenderer(v pluginsurface.View) func(pickerReq) {
 				models = append(models, m)
 			}
 		}
-		return ModelPickerOptions(models)
+		return state.ComposerModelPickerOptions(models)
 	}
 	return func(req pickerReq) {
 		scopeKey := fmt.Sprintf("%s|%s|%s|%s", v.WindowID, v.PaneID, v.SurfaceID, req.key)
@@ -184,177 +159,6 @@ func (h *Host) newPickerRenderer(v pluginsurface.View) func(pickerReq) {
 	}
 }
 
-func makePickerEffortSpec(
-	optionsFn func() []modelpicker.EffortOption,
-	selectedFn func() string,
-	onSelect func(string),
-) *modelpicker.EffortSpec {
-	if optionsFn == nil {
-		return nil
-	}
-	return &modelpicker.EffortSpec{
-		Options:    optionsFn,
-		SelectedID: selectedFn,
-		OnSelect:   onSelect,
-	}
-}
-
-// SpawnModelPicker 构造供 V06–V08 spawnsession 原生视图使用的共享模型选择器回调。
-func (h *Host) SpawnModelPicker(v pluginsurface.View) func(viewsspawn.ModelPickerOptions) {
-	render := h.newPickerRenderer(v)
-	return func(o viewsspawn.ModelPickerOptions) {
-		var eff *modelpicker.EffortSpec
-		if o.ThinkingOptions != nil {
-			eff = makePickerEffortSpec(func() []modelpicker.EffortOption {
-				src := o.ThinkingOptions()
-				if len(src) == 0 {
-					return nil
-				}
-				out := make([]modelpicker.EffortOption, len(src))
-				for i, item := range src {
-					id, lbl := strings.TrimSpace(item.ID), strings.TrimSpace(item.Label)
-					out[i] = modelpicker.EffortOption{
-						ID:    id,
-						Label: func() string { return cmp.Or(lbl, id) },
-						IsOff: strings.EqualFold(id, "off"),
-					}
-				}
-				return out
-			}, o.SelectedThinking, o.OnSelectThinking)
-		}
-		render(pickerReq{
-			key:                o.Key,
-			selected:           o.Selected,
-			compact:            o.Compact,
-			width:              o.Width,
-			preferTop:          o.PreferTop,
-			followDefaultLabel: o.FollowDefaultLabel,
-			followDefaultHint:  o.FollowDefaultHint,
-			effort:             eff,
-			disabled:           o.Disabled,
-			onBeforeOpen:       o.OnBeforeOpen,
-			onOpenChange:       o.OnOpenChange,
-			onSelect:           o.OnSelect,
-		})
-	}
-}
-
-// SideChatModelPicker 构造供 V09–V11 sidechat 原生视图使用的共享模型选择器回调。
-func (h *Host) SideChatModelPicker(v pluginsurface.View) func(viewssidechat.ModelPickerOptions) {
-	render := h.newPickerRenderer(v)
-	return func(o viewssidechat.ModelPickerOptions) {
-		var eff *modelpicker.EffortSpec
-		if o.ThinkingOptions != nil {
-			eff = makePickerEffortSpec(func() []modelpicker.EffortOption {
-				src := o.ThinkingOptions()
-				if len(src) == 0 {
-					return nil
-				}
-				out := make([]modelpicker.EffortOption, len(src))
-				for i, item := range src {
-					id, lbl := strings.TrimSpace(item.ID), strings.TrimSpace(item.Label)
-					out[i] = modelpicker.EffortOption{
-						ID:    id,
-						Label: func() string { return cmp.Or(lbl, id) },
-						IsOff: strings.EqualFold(id, "off"),
-					}
-				}
-				return out
-			}, o.SelectedThinking, o.OnSelectThinking)
-		}
-		render(pickerReq{
-			key:                o.Key,
-			selected:           o.Selected,
-			compact:            o.Compact,
-			width:              o.Width,
-			preferTop:          o.PreferTop,
-			followDefaultLabel: o.FollowDefaultLabel,
-			followDefaultHint:  o.FollowDefaultHint,
-			effort:             eff,
-			disabled:           o.Disabled,
-			onBeforeOpen:       o.OnBeforeOpen,
-			onOpenChange:       o.OnOpenChange,
-			openNow:            o.OpenNow,
-			onSelect:           o.OnSelect,
-		})
-	}
-}
-
-// SubagentsModelPicker 构造供 V12–V14 subagents 原生视图使用的共享模型选择器回调。
-func (h *Host) SubagentsModelPicker(v pluginsurface.View) func(viewssubagents.ModelPickerOptions) {
-	render := h.newPickerRenderer(v)
-	return func(o viewssubagents.ModelPickerOptions) {
-		var eff *modelpicker.EffortSpec
-		if o.ThinkingOptions != nil {
-			eff = makePickerEffortSpec(func() []modelpicker.EffortOption {
-				src := o.ThinkingOptions()
-				if len(src) == 0 {
-					return nil
-				}
-				out := make([]modelpicker.EffortOption, len(src))
-				for i, item := range src {
-					id, lbl := strings.TrimSpace(item.ID), strings.TrimSpace(item.Label)
-					out[i] = modelpicker.EffortOption{
-						ID:    id,
-						Label: func() string { return cmp.Or(lbl, id) },
-						IsOff: item.IsOff || strings.EqualFold(id, "off"),
-					}
-				}
-				return out
-			}, o.SelectedThinking, o.OnSelectThinking)
-		}
-		render(pickerReq{
-			key:                o.Key,
-			selected:           o.Selected,
-			compact:            o.Compact,
-			width:              o.Width,
-			preferTop:          o.PreferTop,
-			followDefaultLabel: o.FollowDefaultLabel,
-			followDefaultHint:  o.FollowDefaultHint,
-			effort:             eff,
-			disabled:           o.Disabled,
-			onBeforeOpen:       o.OnBeforeOpen,
-			onOpenChange:       o.OnOpenChange,
-			onSelect:           o.OnSelect,
-		})
-	}
-}
-
-// ResolveSpawnThinking 须在 UI 主线程调用：为 spawnsession 视图解析指定模型或顶层默认模型的思考能力与档位。
-func (h *Host) ResolveSpawnThinking(sessionID, modelID string) viewsspawn.ModelThinkingInfo {
-	if h == nil || h.app == nil {
-		return viewsspawn.ModelThinkingInfo{SupportsThinking: true}
-	}
-	m, ok := h.ResolveTopLevelSpawnModel(sessionID, modelID)
-	defEff := string(ui.Untrack(h.app.Prefs.ResolvedThinkingEffort))
-	if cwd := strings.TrimSpace(ui.Untrack(func() string { return h.app.SessionCWD(sessionID) })); cwd != "" && h.app.ProjectModelOverrideFor != nil {
-		defEff = cmp.Or(strings.TrimSpace(h.app.ProjectModelOverrideFor(cwd).Thinking), defEff)
-	}
-	if !ok {
-		return viewsspawn.ModelThinkingInfo{SupportsThinking: true, DefaultEffort: defEff}
-	}
-	info := viewsspawn.ModelThinkingInfo{
-		SupportsThinking: m.SupportsThinking,
-		DefaultEffort:    defEff,
-		DefaultModelName: cmp.Or(strings.TrimSpace(m.Name), strings.TrimSpace(m.ModelID), strings.TrimSpace(m.Id)),
-	}
-	if m.SupportsThinking {
-		msg := locales.In(ui.Untrack(ui.Current().Locale))
-		for _, opt := range kit.ThinkingOptionsForModel(true, m.ThinkingOptions) {
-			isDef := slices.ContainsFunc(m.ThinkingOptions, func(x llm.ThinkingOption) bool {
-				return x.ID == opt.Value && x.IsDefault
-			})
-			info.Options = append(info.Options, viewsspawn.ThinkingOption{
-				ID:        string(opt.Value),
-				Label:     opt.Label(msg),
-				Detail:    opt.Detail(msg),
-				IsDefault: isDef,
-			})
-		}
-	}
-	return info
-}
-
 // OpenSession 须在 UI 主线程调用：校验目标会话存在后原地切焦或在分屏窗格打开。
 func (h *Host) OpenSession(targetSessionID string, split bool) error {
 	sid := strings.TrimSpace(targetSessionID)
@@ -387,161 +191,4 @@ func (h *Host) EngineMeta(provider string) (string, string, bool) {
 		return meta.DisplayName, meta.Icon, ok
 	}
 	return "", "", false
-}
-
-// DraftInParentFunc 构造将续跑或重派文本写入父会话草稿框并弹出提示的受控回调。
-func (h *Host) DraftInParentFunc(v pluginsurface.View) func(parentSessionID, text, toast string) {
-	return func(parentSessionID, text, toast string) {
-		if h == nil || h.app == nil || h.sessions == nil {
-			return
-		}
-		pid := cmp.Or(
-			strings.TrimSpace(parentSessionID),
-			strings.TrimSpace(v.OwnerSessionID),
-			strings.TrimSpace(v.SessionID),
-			strings.TrimSpace(h.app.ActiveSessionID()),
-		)
-		if pid == "" || strings.TrimSpace(text) == "" {
-			return
-		}
-		h.sessions.ApplyComposerDraft(pid, text, false, nil)
-		if msg := strings.TrimSpace(toast); msg != "" {
-			h.app.PushToast(ui.Toast{Title: msg, Type: "info"})
-		}
-	}
-}
-
-// SubagentSettingsCatalog 须在 UI 主线程调用：聚合项目列表、模型与思考档位目录、默认偏好及注册工具清单供 V14 设置页消费。
-func (h *Host) SubagentSettingsCatalog() viewssubagents.SettingsCatalog {
-	if h == nil || h.app == nil {
-		return viewssubagents.SettingsCatalog{}
-	}
-	activeSID := strings.TrimSpace(h.app.ActiveSessionID())
-	cat := viewssubagents.SettingsCatalog{
-		ActiveSessionID: activeSID,
-		ActiveCWD:       strings.TrimSpace(ui.Untrack(func() string { return h.app.SessionCWD(activeSID) })),
-		DefaultModel:    strings.TrimSpace(ui.Untrack(h.app.Prefs.Model)),
-		DefaultThinking: string(ui.Untrack(h.app.Prefs.ResolvedThinkingEffort)),
-	}
-	if m, ok := h.app.ActiveModel(); cat.DefaultModel == "" && ok {
-		cat.DefaultModel = strings.TrimSpace(m.Id)
-	}
-	for _, pr := range h.app.Projects {
-		if p := strings.TrimSpace(pr.Path); p != "" {
-			cat.Projects = append(cat.Projects, viewssubagents.SettingsProjectOption{
-				ID:   pr.ID,
-				Name: cmp.Or(strings.TrimSpace(pr.Name), filepath.Base(p)),
-				Path: p,
-			})
-		}
-	}
-	for _, m := range h.app.Models {
-		opt := viewssubagents.SettingsModelOption{
-			ID:               strings.TrimSpace(m.Id),
-			ModelID:          strings.TrimSpace(m.ModelID),
-			Name:             strings.TrimSpace(m.Name),
-			Provider:         strings.TrimSpace(m.Provider),
-			ProviderID:       strings.TrimSpace(m.ProviderID),
-			SupportsThinking: m.SupportsThinking,
-		}
-		for _, lv := range m.ThinkingOptions {
-			opt.ThinkingOptions = append(opt.ThinkingOptions, viewssubagents.SettingsThinkingOption{
-				ID:        string(lv.ID),
-				Label:     lv.Label,
-				IsDefault: lv.IsDefault,
-			})
-		}
-		cat.Models = append(cat.Models, opt)
-	}
-	if h.rt != nil && h.rt.Agent != nil && h.rt.Agent.Registry() != nil {
-		reg := h.rt.Agent.Registry()
-		for _, meta := range reg.ToolMetas() {
-			opt := viewssubagents.SettingsToolOption{Name: meta.Name, Kind: string(meta.Kind)}
-			if t, ok := reg.Lookup(meta.Name); ok && t != nil {
-				opt.Description = t.Definition().Description
-				opt.ReadOnly = t.ReadOnly()
-			}
-			cat.Tools = append(cat.Tools, opt)
-		}
-	}
-	return cat
-}
-
-// SubagentChildLiveMeta 须在 UI 渲染期调用：实时订阅并投影子智能体本地子会话的审批、重连、写入与活跃工具状态。
-func (h *Host) SubagentChildLiveMeta(childSessionID string) viewssubagents.ChildLiveMeta {
-	cid := strings.TrimSpace(childSessionID)
-	if h == nil || h.app == nil || cid == "" {
-		return viewssubagents.ChildLiveMeta{}
-	}
-	_ = h.app.WatchViewsRev()
-	_ = h.app.WatchApprovalsRev()
-	if sig := h.app.SessionSignal(cid); sig != nil {
-		_, _ = sig.WatchMessages(), sig.WatchRunning()
-	}
-	var msgs []*state.ChatMessage
-	if v := h.app.Views[cid]; v != nil {
-		msgs = v.Messages
-	}
-	meta := state.DeriveChildSessionLiveMeta(cid, h.app.AgentRuntime.Approvals, msgs)
-	return viewssubagents.ChildLiveMeta{
-		WaitingApproval: meta.WaitingApproval,
-		Reconnecting:    meta.Reconnecting,
-		CurrentActivity: meta.CurrentActivity,
-		Writing:         meta.Writing,
-	}
-}
-
-// NewSpawnSessionViewDeps 为 V06–V08 plume.spawn-session 原生视图构造宿主依赖。
-func (h *Host) NewSpawnSessionViewDeps(v pluginsurface.View) viewsspawn.Deps {
-	return viewsspawn.Deps{
-		ModelPicker:     h.SpawnModelPicker(v),
-		ResolveThinking: h.ResolveSpawnThinking,
-	}
-}
-
-// ResolveSideChatThinking 须在 UI 主线程调用：为 sidechat 派单卡解析指定模型或默认继承模型的思考能力与档位。
-func (h *Host) ResolveSideChatThinking(sessionID, modelID string) viewssidechat.ModelThinkingInfo {
-	spawnInfo := h.ResolveSpawnThinking(sessionID, modelID)
-	out := viewssidechat.ModelThinkingInfo{
-		SupportsThinking: spawnInfo.SupportsThinking,
-		DefaultEffort:    spawnInfo.DefaultEffort,
-		DefaultModelName: spawnInfo.DefaultModelName,
-	}
-	if len(spawnInfo.Options) > 0 {
-		out.Options = make([]viewssidechat.ThinkingOption, len(spawnInfo.Options))
-		for i, opt := range spawnInfo.Options {
-			out.Options[i] = viewssidechat.ThinkingOption{
-				ID:        opt.ID,
-				Label:     opt.Label,
-				IsDefault: opt.IsDefault,
-			}
-		}
-	}
-	return out
-}
-
-// NewSideChatViewDeps 为 V09–V11 plume.side-chat 原生视图构造宿主依赖。
-func (h *Host) NewSideChatViewDeps(v pluginsurface.View) viewssidechat.Deps {
-	buildChild, addQuote := turnhost.CollabSideChatChildPair(h.app, h.transcript, v)
-	return viewssidechat.Deps{
-		ModelPicker:     h.SideChatModelPicker(v),
-		ResolveThinking: h.ResolveSideChatThinking,
-		BuildChild:      buildChild,
-		AddChildQuote:   addQuote,
-	}
-}
-
-// NewSubagentsViewDeps 为 V12–V14 及 V13b plume.subagents 原生视图构造宿主依赖。
-func (h *Host) NewSubagentsViewDeps(v pluginsurface.View, onChildOverlayChange func(bool)) viewssubagents.Deps {
-	return viewssubagents.Deps{
-		ModelPicker:          h.SubagentsModelPicker(v),
-		BuildChild:           turnhost.CollabSubagentChildBuilder(h.app, h.transcript, v),
-		EngineMeta:           h.EngineMeta,
-		DraftInParent:        h.DraftInParentFunc(v),
-		BoundTaskID:          func(tabID int) string { return h.subagentTabs.BoundTaskID(tabID) },
-		OnSelectedTask:       h.SetSelectedSubagentTaskID,
-		SettingsCatalog:      h.SubagentSettingsCatalog,
-		ChildLiveMeta:        h.SubagentChildLiveMeta,
-		OnChildOverlayChange: onChildOverlayChange,
-	}
 }

@@ -78,6 +78,8 @@ type Host struct {
 	PluginSlotsHost
 
 	AddQuote                                             func(rawText, from string)
+	AskInSideChat                                        func(sessionID, rawText, from string)
+	CanAskInSideChat                                     func(sessionID string) bool
 	ExportSessionDiagnostic                              func(sessionID string)
 	OpenMemoryPreview                                    func(path, title string)
 	SyncSessionWindowDraft, OpenSession, ContinueSession func(string)

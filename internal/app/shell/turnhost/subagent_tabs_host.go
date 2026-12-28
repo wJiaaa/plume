@@ -17,7 +17,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/extensions/browserdata"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/infra/locales"
@@ -86,7 +85,7 @@ func resolveSubagentTabParentSession(a *state.App, ctrl *panelframe.Controller, 
 			tabKey = strings.TrimSpace(ref.Key)
 			parentSID = strings.TrimSpace(ref.Owner.SessionID)
 			if binder != nil && binder.BoundTaskID(tabID) == "" {
-				if tid, ok := strings.CutPrefix(tabKey, prefs.CanonicalPanelKindSubagents+":"); ok && strings.TrimSpace(tid) != "" {
+				if tid, ok := strings.CutPrefix(tabKey, string(state.PanelSubagents)+":"); ok && strings.TrimSpace(tid) != "" {
 					binder.BindTab(tabID, parentSID, strings.TrimSpace(tid))
 				}
 			}
@@ -127,7 +126,7 @@ func collectSubagentSiblingTabIDs(ctrl *panelframe.Controller, parentID string) 
 	if ctrl == nil {
 		return 0, nil
 	}
-	kindStr := prefs.CanonicalPanelKindSubagents
+	kindStr := string(state.PanelSubagents)
 	snap := ctrl.LayoutSnapshot(parentID)
 	if snap.Open {
 		for _, ref := range snap.Tabs {
@@ -196,7 +195,7 @@ func CleanupSubagentPanelTab(a *state.App, ctrl *panelframe.Controller, binder *
 	parentID, _ := resolveSubagentTabParentSession(a, ctrl, binder, tabID)
 	hasOther := false
 	if ctrl != nil && parentID != "" {
-		kindStr := prefs.CanonicalPanelKindSubagents
+		kindStr := string(state.PanelSubagents)
 		snap := ctrl.LayoutSnapshot(parentID)
 		for _, ref := range snap.Tabs {
 			if ref.ID != tabID && ref.Kind == kindStr {
@@ -232,8 +231,8 @@ func OpenSubagentTask(
 	}
 	sid := cmp.Or(strings.TrimSpace(sessionID), strings.TrimSpace(a.ActiveSessionID()))
 	tid := strings.TrimSpace(taskID)
-	kindStr := prefs.CanonicalPanelKindSubagents
-	kind := state.PanelTabKind(kindStr)
+	kindStr := string(state.PanelSubagents)
+	kind := state.PanelSubagents
 	tasks := listSubagentTasksForSession(a, sid)
 
 	if tid != "" && binder != nil {
@@ -328,7 +327,7 @@ func OpenSubagentTask(
 }
 
 func findPreferredSubagentTab(snap panelframe.LayoutSnapshot, binder *SubagentTabBinder, sessionID string) (statewf.PanelTabRef, bool) {
-	kindStr := prefs.CanonicalPanelKindSubagents
+	kindStr := string(state.PanelSubagents)
 	var first statewf.PanelTabRef
 	var matchedSel statewf.PanelTabRef
 	selID := ""
@@ -366,8 +365,8 @@ func ToggleSubagentPanel(
 	if a == nil || ctrl == nil {
 		return
 	}
-	kindStr := prefs.CanonicalPanelKindSubagents
-	kind := state.PanelTabKind(kindStr)
+	kindStr := string(state.PanelSubagents)
+	kind := state.PanelSubagents
 	sid := strings.TrimSpace(a.ActiveSessionID())
 	if ctrl.IsPanelOpen() {
 		if cur, ok := ctrl.ActiveTab(); ok && cur.Kind == kindStr {
@@ -518,7 +517,7 @@ func AttachSubagentAutoRevealListener(
 		if prevCount, _ := prevVal.(int); prevCount == 0 && active > 0 {
 			targetTaskID := newestActive.ID
 			rt.Dispatch(func() {
-				kind := state.PanelTabKind(prefs.CanonicalPanelKindSubagents)
+				kind := state.PanelSubagents
 				alreadyOpen := ctrl != nil && ctrl.IsPanelOpen() && len(ctrl.MainTabIDsByKind(kind)) > 0
 				manualClosed := binder != nil && binder.IsManualClosed(pid)
 				if a.ActiveSessionID() == pid && isEnabled != nil && isEnabled() && !manualClosed && !alreadyOpen {

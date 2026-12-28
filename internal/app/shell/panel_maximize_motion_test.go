@@ -11,7 +11,6 @@ import (
 	panelpreview "plume/internal/app/panel/preview"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 
@@ -424,7 +423,7 @@ func TestSideChatMaximizeAndRestoreNoLagClipAndCenteredWide(t *testing.T) {
 	// 打开侧边聊天面板（⌥⌘S），并激活新建侧聊子会话以验证 ModeChild 子窗格展开/收起逐帧几何不变量。
 	h.tester.Key(ui.Cmd|ui.Alt, ui.KeyS)
 	h.settle()
-	if tab, ok := h.activePanelTab(); !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(prefs.CanonicalPanelKindSideChat) {
+	if tab, ok := h.activePanelTab(); !h.app.panelCtrl.IsPanelOpen() || !ok || tab.Kind != string(state.PanelSideChat) {
 		t.Fatalf("应打开纯契约 side-chat 面板，open=%v tab=%+v", h.app.panelCtrl.IsPanelOpen(), tab)
 	}
 	h.app.collab.OpenSideChatSession(mainSess.ID, "")

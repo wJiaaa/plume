@@ -4,7 +4,6 @@ package shell
 
 import (
 	"context"
-	"fmt"
 	"testing"
 	"time"
 
@@ -14,9 +13,10 @@ import (
 
 	deskwin "plume/internal/app/desktop/windows"
 	panelframe "plume/internal/app/panel/frame"
+	"plume/internal/app/shell/pluginops/collab"
 	"plume/internal/app/state"
-	"plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -58,36 +58,37 @@ func TestPopoutSideChatNativeCloseCancelAndConfirmDeletesChildSessionOnce(t *tes
 	h.app.sessions.OpenSession(parent.ID)
 	waitSessionLoaded(t, h, parent.ID)
 
-	// 1. 打开纯契约 side-chat 面板并等待插件创建侧聊子会话，随后向子会话写入真实消息以确保触发关闭确认。
-	ref, ok := h.app.panelCtrl.Open(panelframe.OpenRequest{
-		Kind:      state.PanelTabKind(prefs.CanonicalPanelKindSideChat),
-		OpenPanel: true,
+	// 1. 在后台协程创建原生侧聊子会话（避免 callUISync 自锁）、绑定打开原生 side-chat 面板，并写入真实消息以确保触发关闭确认。
+	type createRes struct {
+		sum session.Summary
+		err error
+	}
+	createCh := make(chan createRes, 1)
+	go func() {
+		sum, err := h.app.collabSideChat.CreateSideChatSession(context.Background(), parent.ID, "")
+		createCh <- createRes{sum: sum, err: err}
+	}()
+	var created createRes
+	h.applyUntil("创建原生侧聊子会话", func() bool {
+		select {
+		case created = <-createCh:
+			return true
+		default:
+			return false
+		}
 	})
-	if !ok || !ref.Valid() {
-		t.Fatal("打开纯契约 side-chat 面板失败")
+	if created.err != nil {
+		t.Fatalf("创建侧聊子会话失败: %v", created.err)
+	}
+	sideID := created.sum.ID
+	tabID, ok := h.app.collab.OpenSideChatTab(collab.SideChatOpenTabRequest{
+		ParentSessionID: parent.ID,
+		SideSessionID:   sideID,
+	})
+	if !ok || tabID <= 0 {
+		t.Fatal("打开原生 side-chat 面板失败")
 	}
 	h.settle()
-	var sideID string
-	tabID := ref.ID
-	surfID := fmt.Sprintf("%s:%d", prefs.CanonicalPanelKindSideChat, tabID)
-	h.applyUntil("side-chat 面板挂载提交并绑定侧聊子会话", func() bool {
-		h.tester.Frame()
-		_, instGen, _, _, active := h.app.pluginUIMgr.ActiveSurfaceIdentity(surfID)
-		if !active || instGen == "" {
-			return false
-		}
-		children, err := h.store.ListChildren(context.Background(), parent.ID)
-		if err != nil {
-			return false
-		}
-		for _, ch := range children {
-			if ch.Owner == "plume.side-chat" {
-				sideID = ch.ID
-				return true
-			}
-		}
-		return false
-	})
 	if err := h.store.Append(context.Background(), sideID, llm.Message{
 		Role:      llm.RoleUser,
 		Content:   []llm.Content{{Type: "text", Text: "保留这条侧聊消息，未确认前绝不能删除"}},
@@ -96,7 +97,7 @@ func TestPopoutSideChatNativeCloseCancelAndConfirmDeletesChildSessionOnce(t *tes
 		t.Fatalf("向侧聊子会话写入消息失败: %v", err)
 	}
 
-	// 2. 将侧聊标签弹出为独立原生面板窗口，并挂载归属该副窗的关闭确认浮层。
+	// 2. 将侧聊标签弹出为独立原生面板窗口，并挂载归属该副窗的原生侧聊面板（内含关闭确认浮层）。
 	deskwin.PopoutPanelTab(&h.app.App, &h.app.desktop.windows, tabID)
 	h.settle()
 	pw := deskwin.FindPanelWindowByTabID(&h.app.desktop.windows, tabID)
@@ -110,7 +111,9 @@ func TestPopoutSideChatNativeCloseCancelAndConfirmDeletesChildSessionOnce(t *tes
 			return theme.Target{Dark: popDarkSig.Get(), Accent: s.Hex("#339cff"), Contrast: 0.5, Reduced: true}
 		})
 		theme.Bind(res)
-		h.app.extUI.BuildPanelTabOverlayForWindow(pw.WindowID)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			panelframe.BuildSinglePanelTabContent(&h.app.panels.frame, pw.TabRef, 0)
+		})
 	}, 720, 560)
 	defer popTT.Close()
 	popTT.SetLocale("zh-Hans")
@@ -160,9 +163,9 @@ func TestPopoutSideChatNativeCloseCancelAndConfirmDeletesChildSessionOnce(t *tes
 		popTT.Frame()
 		return popTT.HasText(cancelLabel)
 	})
-	confirmLabel := "关闭并删除"
+	confirmLabel := locales.In("zh-Hans").SideChatCloseConfirmButton()
 	if !popTT.HasText(confirmLabel) {
-		confirmLabel = "Close and delete"
+		confirmLabel = locales.In("en").SideChatCloseConfirmButton()
 	}
 	if err := popTT.Click(confirmLabel); err != nil {
 		t.Fatalf("点击确认关闭按钮 %q 失败，当前文案=%q: %v", confirmLabel, popTT.Texts(), err)

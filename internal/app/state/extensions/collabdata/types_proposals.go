@@ -50,18 +50,18 @@ func NormalizeProposalStatus(raw string) ProposalStatus {
 
 // OfferView 描述另开会话询问卡的纯值视图快照。
 type OfferView struct {
-	OfferID           string
-	ProposalID        string
-	SessionID         string
-	Title             string
-	UseWorktree       bool
-	WorktreeSupported *bool
-	Model             string
-	ThinkingEffort    string
-	ExpiresAt         int64
-	Pending           *bool
-	Status            ProposalStatus
-	ErrorText         string
+	OfferID           string         `json:"offerId,omitempty"`
+	ProposalID        string         `json:"proposalId,omitempty"`
+	SessionID         string         `json:"sessionId,omitempty"`
+	Title             string         `json:"title,omitempty"`
+	UseWorktree       bool           `json:"useWorktree,omitempty"`
+	WorktreeSupported *bool          `json:"worktreeSupported,omitempty"`
+	Model             string         `json:"model,omitempty"`
+	ThinkingEffort    string         `json:"thinkingEffort,omitempty"`
+	ExpiresAt         int64          `json:"expiresAt,omitempty"`
+	Pending           *bool          `json:"pending,omitempty"`
+	Status            ProposalStatus `json:"status,omitempty"`
+	ErrorText         string         `json:"errorText,omitempty"`
 }
 
 // ID 返回规范询问标识（优先 OfferID，回退 ProposalID）。
@@ -108,28 +108,28 @@ func (o OfferView) Equal(other OfferView) bool {
 
 // SpawnProposalView 描述 spawn_session 与 hand_off_to_session 工具卡片的统一纯值视图快照。
 type SpawnProposalView struct {
-	ProposalID        string
-	CallID            string
-	Initiation        string
-	Title             string
-	Prompt            string
-	Background        string
-	Summary           string
-	Context           string
-	Name              string
-	UseWorktree       bool
-	WorktreeSupported *bool
-	Model             string
-	ThinkingEffort    string
-	OriginSessionID   string
-	StartedSessionID  string
-	WorktreePath      string
-	WorktreeBranch    string
-	CreatedAt         int64
-	Status            ProposalStatus
-	StartedStatus     string
-	ErrorText         string
-	IsHandOff         bool
+	ProposalID        string         `json:"proposalId,omitempty"`
+	CallID            string         `json:"callId,omitempty"`
+	Initiation        string         `json:"initiation,omitempty"`
+	Title             string         `json:"title,omitempty"`
+	Prompt            string         `json:"prompt,omitempty"`
+	Background        string         `json:"background,omitempty"`
+	Summary           string         `json:"summary,omitempty"`
+	Context           string         `json:"context,omitempty"`
+	Name              string         `json:"name,omitempty"`
+	UseWorktree       bool           `json:"useWorktree,omitempty"`
+	WorktreeSupported *bool          `json:"worktreeSupported,omitempty"`
+	Model             string         `json:"model,omitempty"`
+	ThinkingEffort    string         `json:"thinkingEffort,omitempty"`
+	OriginSessionID   string         `json:"originSessionId,omitempty"`
+	StartedSessionID  string         `json:"startedSessionId,omitempty"`
+	WorktreePath      string         `json:"worktreePath,omitempty"`
+	WorktreeBranch    string         `json:"worktreeBranch,omitempty"`
+	CreatedAt         int64          `json:"createdAt,omitempty"`
+	Status            ProposalStatus `json:"status,omitempty"`
+	StartedStatus     string         `json:"startedStatus,omitempty"`
+	ErrorText         string         `json:"errorText,omitempty"`
+	IsHandOff         bool           `json:"isHandOff,omitempty"`
 }
 
 // WorktreeAllowed 报告当前提案是否允许启用独立 Git Worktree。
@@ -191,4 +191,50 @@ func (p SpawnProposalView) equalLaunchOutcome(o SpawnProposalView) bool {
 		p.StartedStatus == o.StartedStatus &&
 		p.ErrorText == o.ErrorText &&
 		p.IsHandOff == o.IsHandOff
+}
+
+// SpawnOfferAction 标识用户在另开会话询问卡上做出的决策（跨包单一真源）。
+type SpawnOfferAction string
+
+const (
+	SpawnOfferAccept   SpawnOfferAction = "accept"
+	SpawnOfferDecline  SpawnOfferAction = "decline"
+	SpawnOfferNeverAsk SpawnOfferAction = "never_ask"
+	SpawnOfferDismiss  SpawnOfferAction = "dismiss"
+)
+
+// SpawnOfferDecision 携带用户在询问卡上的决策与可选工作树/模型/思考档位覆盖。
+type SpawnOfferDecision struct {
+	Action         SpawnOfferAction
+	Model          string
+	HasModelSet    bool
+	ThinkingEffort string
+	HasEffortSet   bool
+	UseWorktree    *bool
+}
+
+// SpawnProposalUpdate 描述待开启提案卡上的参数更新或批准覆写。
+type SpawnProposalUpdate struct {
+	UseWorktree    *bool
+	Model          *string
+	ThinkingEffort *string
+}
+
+// SpawnModuleStats 汇总设置页与后端共享的另开会话开关、已忽略建议数与活跃关联会话数。
+type SpawnModuleStats struct {
+	OffersEnabled  bool
+	DismissedCount int
+	MaxDismissed   int
+	ActiveLinks    int
+}
+
+// IsTimestampExpired 判定截止时间 ts 相对 now 是否已过期；若 now 与 ts 处于不同纪元（单测模拟时钟 vs 墙钟）则回退真实当前时间。
+func IsTimestampExpired(now, ts time.Time) bool {
+	if ts.IsZero() {
+		return false
+	}
+	if !now.IsZero() && (now.Year() < 2020) == (ts.Year() < 2020) {
+		return !now.Before(ts)
+	}
+	return !time.Now().Before(ts)
 }

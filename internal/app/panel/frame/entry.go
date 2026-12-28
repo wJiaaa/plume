@@ -14,6 +14,8 @@ import (
 	"plume/internal/app/panel/git"
 	"plume/internal/app/panel/plan"
 	"plume/internal/app/panel/preview"
+	panelsidechat "plume/internal/app/panel/sidechat"
+	panelsubagents "plume/internal/app/panel/subagents"
 	"plume/internal/app/panel/terminal"
 	panelwebpreview "plume/internal/app/panel/webpreview"
 	"plume/internal/app/state"
@@ -49,6 +51,8 @@ type Host struct {
 	Git        *git.Host
 	Plan       *plan.Host
 	Preview    *preview.Host
+	SideChat   *panelsidechat.Host
+	Subagents  *panelsubagents.Host
 	Terminal   *terminal.Host
 	WebPreview *panelwebpreview.Host
 

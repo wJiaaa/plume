@@ -22,10 +22,10 @@ import (
 
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/shell/pluginops/capabilities"
+	"plume/internal/app/shell/pluginops/collab"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
@@ -907,106 +907,69 @@ func TestBootstrapBuiltinPluginsAndValidateBindings(t *testing.T) {
 
 func TestSideChatHostActionOpenPanelFocusOrNewTab(t *testing.T) {
 	h := newHarness(t)
-	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
-	t.Cleanup(mgr.Close)
-	h.app.pluginUIMgr = mgr
-	h.app.extUI = pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{
-		Manager: mgr,
-		CatalogFn: func() []pluginui.ExternalSlotEntry {
-			return []pluginui.ExternalSlotEntry{{
-				PluginID:    "plume.side-chat",
-				Origin:      "builtin",
-				DisplayName: "Side Chat",
-				Generation:  "g1",
-				Slot: pluginapi.UISlotDecl{
-					Kind:          pluginapi.UISlotPanel,
-					ID:            "side-chat",
-					Title:         "Side Chat",
-					MultiInstance: true,
-				},
-			}}
-		},
-	})
 	s1 := seedTestSession(t, h, "侧聊多实例主会话", nil)
 	h.app.sessions.OpenSession(s1.ID)
 	h.settle()
 
-	res1 := map[string]any{}
-	if !h.app.collab.HandleSideChatOpenPanelAction("plume.side-chat", "side-chat", map[string]any{
-		"parentSessionId": s1.ID,
-		"sessionId":       "side-child-1",
-		"tabId":           "sc-tab-1",
-	}, res1) {
-		t.Fatal("首次打开 plume.side-chat 应成功创建顶层多实例标签")
+	tab1, ok := h.app.collab.OpenSideChatTab(collab.SideChatOpenTabRequest{
+		ParentSessionID: s1.ID,
+		SideSessionID:   "side-child-1",
+		LogicalTabKey:   "sc-tab-1",
+	})
+	if !ok || tab1 <= 0 {
+		t.Fatalf("首次打开原生侧聊应成功创建顶层多实例标签: tab1=%d ok=%v", tab1, ok)
 	}
-	tab1, _ := res1["tabId"].(int)
-	surf1, _ := res1["surfaceId"].(string)
-	if tab1 <= 0 || !strings.HasPrefix(surf1, stateprefs.CanonicalPanelKindSideChat+":") {
-		t.Fatalf("首次返回 tabId/surfaceId 异常: %+v", res1)
+	ref1, found := h.app.panelCtrl.TabByID(tab1)
+	if !found || ref1.Kind != string(state.PanelSideChat) || ref1.Key != string(state.PanelSideChat)+":side-child-1" {
+		t.Fatalf("首次打开侧聊标签元信息异常: found=%v ref=%+v", found, ref1)
 	}
 
-	// 相同 sessionId 再次触发 HostActionOpenPanel：聚焦已有顶层标签，不重复新建。
-	res1Again := map[string]any{}
-	if !h.app.collab.HandleSideChatOpenPanelAction("plume.side-chat", "side-chat", map[string]any{
-		"parentSessionId": s1.ID,
-		"sessionId":       "side-child-1",
-	}, res1Again) {
-		t.Fatal("重复打开同一侧聊 sessionId 应成功聚焦已有标签")
+	// 相同 sideSessionId 再次打开：聚焦已有顶层标签，不重复新建。
+	tab1Again, ok := h.app.collab.OpenSideChatTab(collab.SideChatOpenTabRequest{
+		ParentSessionID: s1.ID,
+		SideSessionID:   "side-child-1",
+	})
+	if !ok || tab1Again != tab1 {
+		t.Fatalf("同一 sideSessionId 必须聚焦已有标签 %d，实际=%d (ok=%v)", tab1, tab1Again, ok)
 	}
-	if gotTab, _ := res1Again["tabId"].(int); gotTab != tab1 {
-		t.Fatalf("同一 sessionId 必须聚焦已有标签 %d，实际=%d", tab1, gotTab)
-	}
-	if tabs := h.app.panelCtrl.MainTabIDsByKind(state.PanelTabKind(stateprefs.CanonicalPanelKindSideChat)); len(tabs) != 1 {
+	if tabs := h.app.panelCtrl.MainTabIDsByKind(state.PanelSideChat); len(tabs) != 1 {
 		t.Fatalf("重复聚焦不得新增标签，实际标签数=%d (%v)", len(tabs), tabs)
 	}
 
-	// 新 sessionId 触发 HostActionOpenPanel：新开第二个顶层多实例标签。
-	res2 := map[string]any{}
-	if !h.app.collab.HandleSideChatOpenPanelAction("plume.side-chat", "side-chat", map[string]any{
-		"parentSessionId": s1.ID,
-		"sessionId":       "side-child-2",
-	}, res2) {
-		t.Fatal("新侧聊 sessionId 应新开顶层多实例标签")
+	// 新 sideSessionId：新开第二个顶层多实例标签。
+	tab2, ok := h.app.collab.OpenSideChatTab(collab.SideChatOpenTabRequest{
+		ParentSessionID: s1.ID,
+		SideSessionID:   "side-child-2",
+	})
+	if !ok || tab2 <= 0 || tab2 == tab1 {
+		t.Fatalf("新侧聊 sideSessionId 应获得独立 tabId，tab1=%d tab2=%d ok=%v", tab1, tab2, ok)
 	}
-	tab2, _ := res2["tabId"].(int)
-	if tab2 <= 0 || tab2 == tab1 {
-		t.Fatalf("新侧聊 sessionId 应获得独立 tabId，tab1=%d tab2=%d", tab1, tab2)
-	}
-	if tabs := h.app.panelCtrl.MainTabIDsByKind(state.PanelTabKind(stateprefs.CanonicalPanelKindSideChat)); len(tabs) != 2 {
+	if tabs := h.app.panelCtrl.MainTabIDsByKind(state.PanelSideChat); len(tabs) != 2 {
 		t.Fatalf("预期存在 2 个顶层侧聊多实例标签，实际=%v", tabs)
 	}
 
-	// 通过 surfaceId 再次切回第一个顶层标签。
-	resFocus1 := map[string]any{}
-	if !h.app.collab.HandleSideChatOpenPanelAction("plume.side-chat", "side-chat", map[string]any{
-		"parentSessionId": s1.ID,
-		"surfaceId":       surf1,
-	}, resFocus1) {
-		t.Fatal("按 surfaceId 切回已有侧聊标签失败")
+	// 按 TabID 切回第一个顶层标签。
+	if tabFocus, ok := h.app.collab.OpenSideChatTab(collab.SideChatOpenTabRequest{
+		ParentSessionID: s1.ID,
+		TabID:           tab1,
+	}); !ok || tabFocus != tab1 {
+		t.Fatalf("按 TabID 切回已有侧聊标签失败: got=%d ok=%v", tabFocus, ok)
 	}
 	if act, ok := h.app.panelCtrl.ActiveTab(); !ok || act.ID != tab1 {
-		t.Fatalf("按 surfaceId 聚焦后激活标签应为 %d，实际=%+v (ok=%v)", tab1, act, ok)
+		t.Fatalf("按 TabID 聚焦后激活标签应为 %d，实际=%+v (ok=%v)", tab1, act, ok)
 	}
 
-	// 跨插件伪造 plume.side-chat 目标必须被拒绝。
-	if h.app.collab.HandleSideChatOpenPanelAction("ext.evil", stateprefs.CanonicalPanelKindSideChat, map[string]any{
-		"parentSessionId": s1.ID,
-		"sessionId":       "side-child-1",
-	}, map[string]any{}) {
-		t.Fatal("非 plume.side-chat 插件不得经 handleSideChatOpenPanelAction 劫持侧聊面板")
+	// 携带逻辑键但不绑定子会话时，应新开标签并保留逻辑键而不误将父会话 ID 当作子会话键。
+	tabGuard, ok := h.app.collab.OpenSideChatTab(collab.SideChatOpenTabRequest{
+		ParentSessionID: s1.ID,
+		LogicalTabKey:   "sc-tab-parent-guard",
+		NewTab:          true,
+	})
+	if !ok || tabGuard <= 0 {
+		t.Fatalf("携带 parentSessionId 与逻辑键打开侧聊应成功: tab=%d ok=%v", tabGuard, ok)
 	}
-
-	// 当 sessionId 与 parentSessionId 相同时，不得误将父会话 ID 当作 sideSessionId 写入键与返回值。
-	resParentOnly := map[string]any{}
-	if !h.app.collab.HandleSideChatOpenPanelAction("plume.side-chat", "side-chat", map[string]any{
-		"parentSessionId": s1.ID,
-		"sessionId":       s1.ID,
-		"tabId":           "sc-tab-parent-guard",
-	}, resParentOnly) {
-		t.Fatal("携带 parentSessionId 与逻辑 tabId 打开侧聊应成功")
-	}
-	if gotSide, exists := resParentOnly["sessionId"]; exists {
-		t.Fatalf("sessionId 与 parentSessionId 相同时不得误回传为 sideSessionId，got=%v", gotSide)
+	if refGuard, ok := h.app.panelCtrl.TabByID(tabGuard); !ok || strings.Contains(refGuard.Key, s1.ID) {
+		t.Fatalf("未提供 sideSessionId 时不得误将父会话 ID 写入标签键: ok=%v ref=%+v", ok, refGuard)
 	}
 }
 
@@ -1094,9 +1057,9 @@ func TestCrossPluginPageAndPanelHijackRejected(t *testing.T) {
 	}
 	h.app.LeavePluginRailPage()
 
-	// 3. ResolvePanelKind：拒绝跨插件 ext:<other>:<slot>、核心面板名（含 browser/web-preview）与未注册字符串，仅放行本插件注册槽位。
+	// 3. ResolvePanelKind：拒绝跨插件 ext:<other>:<slot>、核心/原生面板名（含 side-chat/subagents/browser/web-preview）与未注册字符串，仅放行本插件注册槽位。
 	for _, bad := range []string{
-		stateprefs.CanonicalPanelKindSideChat,
+		string(state.PanelSideChat), string(state.PanelSubagents),
 		"browser", "web-preview", "terminal", "files", "git", "tasks", "trace", "unregistered",
 	} {
 		if got := h.app.actions.ResolvePanelKind("ext.evil", bad); got != "" {
@@ -1114,7 +1077,7 @@ func TestCrossPluginPageAndPanelHijackRejected(t *testing.T) {
 	sHijack := seedTestSession(t, h, "跨插件面板隔离会话", nil)
 	h.app.sessions.OpenSession(sHijack.ID)
 	waitSessionLoaded(t, h, sHijack.ID)
-	sideChatKind := state.PanelTabKind(stateprefs.CanonicalPanelKindSideChat)
+	sideChatKind := state.PanelSideChat
 	panelframe.LaunchPanelKind(&h.app.panels.frame, sideChatKind)
 	if len(h.app.panelCtrl.MainTabIDsByKind(sideChatKind)) != 1 {
 		t.Fatal("应先打开侧聊面板用于关闭隔离测试")

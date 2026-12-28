@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	panelsidechat "plume/internal/app/panel/sidechat"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
@@ -67,7 +68,8 @@ func isBuiltinPanelKind(kind state.PanelTabKind) bool {
 	switch kind {
 	case "", state.PanelStart, state.PanelTerminal, state.PanelFiles, state.PanelPreview,
 		state.PanelGit, state.PanelReview, state.PanelPlan,
-		state.PanelTasks, state.PanelBrowser, state.PanelWebPreview:
+		state.PanelTasks, state.PanelBrowser, state.PanelWebPreview,
+		state.PanelSideChat, state.PanelSubagents:
 		return true
 	default:
 		return false
@@ -79,7 +81,7 @@ func isNonWebViewBuiltinKind(kind state.PanelTabKind) bool {
 }
 
 func supportsPanelTabMeta(kind state.PanelTabKind) bool {
-	return kind == state.PanelBrowser || !isBuiltinPanelKind(kind)
+	return kind == state.PanelBrowser || kind == state.PanelSideChat || kind == state.PanelSubagents || !isBuiltinPanelKind(kind)
 }
 
 // formatPanelShortcutHint 规整面板快捷键提示，统一 macOS 符号快捷键为紧凑无空格样式（如 ⌘⇧B、⌥⌘S、⌃`）。
@@ -308,6 +310,11 @@ func (c *Controller) panelTabMeta(ref statewf.PanelTabRef, m locales.Messages) (
 }
 
 func (c *Controller) panelTabUnread(ref statewf.PanelTabRef, m locales.Messages) bool {
+	if state.PanelTabKind(ref.Kind) == state.PanelSideChat && c != nil && c.host != nil {
+		if panelsidechat.TabUnread(c.host.SideChat, ref) {
+			return true
+		}
+	}
 	if meta, ok := c.panelTabMeta(ref, m); ok {
 		return meta.Unread
 	}
@@ -373,6 +380,25 @@ func (c *Controller) buildPanelTabIconWithBadge(ref statewf.PanelTabRef, fg s.Co
 			})
 		}
 	})
+}
+
+func (c *Controller) interceptSideChatPanelClose(ref statewf.PanelTabRef, layout *scopeLayout, isDetached bool) bool {
+	if !ref.Valid() || state.PanelTabKind(ref.Kind) != state.PanelSideChat || c == nil || c.host == nil || c.host.SideChat == nil {
+		return false
+	}
+	if panelsidechat.NeedsCloseConfirm(c.host.SideChat, ref.ID) {
+		if !isDetached && layout != nil && layout.ActiveTabID != ref.ID {
+			c.openAndSelectTab(ref.ID, false)
+		}
+		_ = panelsidechat.RequestCloseTab(c.host.SideChat, ref.ID)
+		c.app.PanelSignals().BumpPanelModal()
+		return true
+	}
+	if c.host.SideChat.DeleteSideChat != nil && panelsidechat.BoundChildSessionID(c.host.SideChat, ref.ID) != "" {
+		_ = panelsidechat.RequestCloseTab(c.host.SideChat, ref.ID)
+		return true
+	}
+	return false
 }
 
 func (c *Controller) interceptPluginPanelClose(ref statewf.PanelTabRef) bool {

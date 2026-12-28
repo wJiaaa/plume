@@ -15,7 +15,6 @@ import (
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
-	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
 	"plume/internal/plugin/runtime/capext"
 	"plume/internal/plugin/runtime/capext/subsessions"
 	"plume/internal/plugin/runtime/capimpl"
@@ -102,7 +101,7 @@ var (
 func (a *capextSubsessionAdapter) Launch(ctx context.Context, req pluginapi.SubsessionLaunchRequest) (pluginapi.SubsessionLaunchResponse, error) {
 	scope := subsessions.ScopeFlagsFromContext(ctx)
 	var taskOrigin delivery.TaskOrigin
-	if strings.EqualFold(strings.TrimSpace(req.Owner), collabsidechat.PluginID) {
+	if strings.EqualFold(strings.TrimSpace(req.Owner), sideChatModuleID) {
 		taskOrigin = delivery.TaskOriginSidechat
 	}
 	res, err := a.svc.Launch(ctx, turncollab.LaunchRequest{

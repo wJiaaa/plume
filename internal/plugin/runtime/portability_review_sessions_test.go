@@ -5,11 +5,11 @@ package pluginruntime
 import (
 	"testing"
 
-	"plume/internal/plugin/builtin/collab/sessions"
 	pluginhost "plume/internal/plugin/host"
 )
 
 func TestIsUntrustedBuiltinNamespaceSpoof(t *testing.T) {
+	const reservedID = "plume.bots"
 	cases := []struct {
 		name  string
 		entry pluginhost.PluginEntry
@@ -17,27 +17,27 @@ func TestIsUntrustedBuiltinNamespaceSpoof(t *testing.T) {
 	}{
 		{
 			name:  "builtin plume plugin allowed",
-			entry: pluginhost.PluginEntry{ID: sessions.PluginID, Origin: pluginhost.OriginBuiltin},
+			entry: pluginhost.PluginEntry{ID: reservedID, Origin: pluginhost.OriginBuiltin},
 			want:  false,
 		},
 		{
 			name:  "official authorized market plume plugin allowed",
-			entry: pluginhost.PluginEntry{ID: sessions.PluginID, Origin: pluginhost.OriginMarket, ReservedPlumeAuthorized: true},
+			entry: pluginhost.PluginEntry{ID: reservedID, Origin: pluginhost.OriginMarket, ReservedPlumeAuthorized: true},
 			want:  false,
 		},
 		{
 			name:  "unauthorized market plume plugin blocked",
-			entry: pluginhost.PluginEntry{ID: sessions.PluginID, Origin: pluginhost.OriginMarket, ReservedPlumeAuthorized: false},
+			entry: pluginhost.PluginEntry{ID: reservedID, Origin: pluginhost.OriginMarket, ReservedPlumeAuthorized: false},
 			want:  true,
 		},
 		{
 			name:  "local plume plugin blocked even if flag set",
-			entry: pluginhost.PluginEntry{ID: sessions.PluginID, Origin: pluginhost.OriginLocal, ReservedPlumeAuthorized: true},
+			entry: pluginhost.PluginEntry{ID: reservedID, Origin: pluginhost.OriginLocal, ReservedPlumeAuthorized: true},
 			want:  true,
 		},
 		{
 			name:  "env plume plugin blocked even if flag set",
-			entry: pluginhost.PluginEntry{ID: sessions.PluginID, Origin: pluginhost.OriginEnvPath, ReservedPlumeAuthorized: true},
+			entry: pluginhost.PluginEntry{ID: reservedID, Origin: pluginhost.OriginEnvPath, ReservedPlumeAuthorized: true},
 			want:  true,
 		},
 		{

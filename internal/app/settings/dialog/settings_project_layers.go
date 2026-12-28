@@ -225,10 +225,6 @@ func (a *view) buildProjectLayerCardsSection() {
 	})
 }
 
-func isEnglishLocale(loc string) bool {
-	return strings.EqualFold(strings.TrimSpace(locales.In(loc).SettingsTitle()), "Settings")
-}
-
 // buildChatWorkspaceRootRow 渲染通用设置页的「聊天临时工作区目录」行，支持原生目录选择、安全校验内联提示与一键恢复默认。
 func (a *view) buildChatWorkspaceRootRow() {
 	c := ui.Current()
@@ -244,17 +240,10 @@ func (a *view) buildChatWorkspaceRootRow() {
 			})
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
 				ui.Text(func() string {
-					if isEnglishLocale(c.Locale()) {
-						return "Scratch Workspace"
-					}
-					return "聊天临时工作区"
+					return locales.In(c.Locale()).SettingsChatWsTitle()
 				}).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 				ui.Text(func() string {
-					prefix := "无项目聊天写脚本或运行命令时使用的默认沙箱目录："
-					if isEnglishLocale(c.Locale()) {
-						prefix = "Default sandbox folder for standalone chats without a project: "
-					}
-					return prefix + a.app.ChatWorkspaceRoot()
+					return locales.In(c.Locale()).SettingsChatWsDescPrefix() + a.app.ChatWorkspaceRoot()
 				}).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(s.Palette.TextMuted)).Selectable()
 			})
 		})
@@ -265,46 +254,33 @@ func (a *view) buildChatWorkspaceRootRow() {
 				})
 				ui.Show(func() bool { return strings.TrimSpace(a.app.Prefs.ChatWorkspaceRoot()) != "" }, func() {
 					action.Button(action.ButtonSpec{
-						Key: "set-chat-ws-reset",
-						Label: func() string {
-							if isEnglishLocale(c.Locale()) {
-								return "Reset default"
-							}
-							return "恢复默认"
-						},
-						Tone: action.ToneOutline,
-						Size: action.SizeMD,
+						Key:   "set-chat-ws-reset",
+						Label: func() string { return locales.In(c.Locale()).SettingsChatWsResetDefault() },
+						Tone:  action.ToneOutline,
+						Size:  action.SizeMD,
 						OnClick: func() {
 							a.app.Prefs.SetChatWorkspaceRoot("")
 							errSig.Set("")
 							a.app.SavePreferences()
-							toastTitle := "已恢复默认聊天临时工作区目录"
-							if isEnglishLocale(ui.Untrack(c.Locale)) {
-								toastTitle = "Reset to default scratch workspace"
-							}
-							a.app.PushToast(ui.Toast{Title: toastTitle, Type: "success"})
+							a.app.PushToast(ui.Toast{Title: locales.In(ui.Untrack(c.Locale)).SettingsChatWsResetToast(), Type: "success"})
 						},
 					})
 				})
 				action.Button(action.ButtonSpec{
-					Key: "set-chat-ws-pick",
-					Label: func() string {
-						if isEnglishLocale(c.Locale()) {
-							return "Choose folder"
-						}
-						return "更改目录"
-					},
-					Tone: action.ToneOutline,
-					Size: action.SizeMD,
+					Key:   "set-chat-ws-pick",
+					Label: func() string { return locales.In(c.Locale()).SettingsChatWsChooseFolder() },
+					Tone:  action.ToneOutline,
+					Size:  action.SizeMD,
 					OnClick: func() {
 						dlg := a.app.Host.OpenDirDialog
 						if dlg == nil || a.app.RT == nil || !a.app.RT.HasDispatch() {
 							return
 						}
 						update := a.app.RT.Dispatch
+						loc := ui.Untrack(c.Locale)
 						go func() {
 							paths, err := dlg(mygo.OpenDialogOptions{
-								Title:     "选择聊天临时工作区根目录",
+								Title:     locales.In(loc).SettingsChatWsDialogTitle(),
 								Directory: true,
 							})
 							if err != nil || len(paths) == 0 {
@@ -314,7 +290,7 @@ func (a *view) buildChatWorkspaceRootRow() {
 							update(func() {
 								valid, vErr := a.app.ValidateChatWorkspaceRoot(picked)
 								if vErr != nil {
-									msg := "该目录不可作为聊天临时工作区（请勿选择系统目录、主目录本身或 Plume 数据目录）"
+									msg := locales.In(loc).SettingsChatWsInvalidToast()
 									errSig.Set(msg)
 									a.app.PushToast(ui.Toast{Title: msg, Type: "error"})
 									return
@@ -322,7 +298,7 @@ func (a *view) buildChatWorkspaceRootRow() {
 								errSig.Set("")
 								a.app.Prefs.SetChatWorkspaceRoot(valid)
 								a.app.SavePreferences()
-								a.app.PushToast(ui.Toast{Title: "已更新聊天临时工作区目录", Type: "success"})
+								a.app.PushToast(ui.Toast{Title: locales.In(loc).SettingsChatWsUpdatedToast(), Type: "success"})
 							})
 						}()
 					},

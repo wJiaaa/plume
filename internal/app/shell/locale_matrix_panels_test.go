@@ -23,7 +23,6 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
-	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/store"
 	corewf "plume/internal/core/agent/workflow"
@@ -446,7 +445,7 @@ func TestLocaleMatrixBuiltinPagesConnectorEditorAndPopoutWindows(t *testing.T) {
 		sb.BumpShortcuts()
 		sb.BumpSessions()
 		h.settle()
-		panelframe.LaunchPanelKind(&h.app.panels.frame, state.PanelTabKind(prefs.CanonicalPanelKindSubagents))
+		panelframe.LaunchPanelKind(&h.app.panels.frame, state.PanelSubagents)
 		h.applyUntil("子智能体面板中文文案渲染就绪", func() bool {
 			h.tester.Advance(16 * time.Millisecond)
 			return h.tester.HasText("暂无子智能体任务")

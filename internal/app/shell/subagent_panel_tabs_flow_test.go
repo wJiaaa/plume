@@ -12,9 +12,9 @@ import (
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/delivery"
+	"plume/internal/core/agent/delivery/subagent"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
-	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
 )
 
 func TestWelcomeCleanAndSubagentMultiTabHeaderE2E(t *testing.T) {
@@ -65,8 +65,8 @@ func TestWelcomeCleanAndSubagentMultiTabHeaderE2E(t *testing.T) {
 		},
 	})
 
-	if !h.app.actions.IsPluginEnabled(collabsubagents.PluginID) {
-		t.Fatalf("未找到已激活的 plume.subagents 纯契约内置插件")
+	if !h.app.actions.IsPluginEnabled(subagent.ModuleID) {
+		t.Fatalf("未找到已激活的 plume.subagents 原生模块")
 	}
 	ledger := h.app.RT.Collab.Tasks()
 	if ledger == nil {
@@ -83,7 +83,7 @@ func TestWelcomeCleanAndSubagentMultiTabHeaderE2E(t *testing.T) {
 	for _, tk := range seeded {
 		ledger.Upsert(tk)
 		h.app.ReplaceSessionList(append(h.app.Sessions, session.Summary{
-			ID: tk.ChildSessionID, ParentSessionID: curSess.ID, Owner: collabsubagents.PluginID,
+			ID: tk.ChildSessionID, ParentSessionID: curSess.ID, Owner: subagent.ModuleID,
 		}))
 		attachTestSessionView(&h.app.App, tk.ChildSessionID, &state.SessionView{
 			Id: tk.ChildSessionID,
@@ -171,12 +171,9 @@ func TestWelcomeCleanAndSubagentMultiTabHeaderE2E(t *testing.T) {
 		t.Fatalf("关闭单个标签后其余两个子智能体标签应完好保留；texts=%q", h.tester.Texts())
 	}
 
-	h.applyUntil("加载子智能体切换命令", func() bool {
-		return h.app.actions.Commands().HasCommand("/", collabsubagents.CommandTogglePanel)
-	})
 	var toggle func()
-	for _, item := range h.app.actions.MergedCmdKEntries(curSess.ID) {
-		if strings.HasSuffix(item.ID, collabsubagents.CommandTogglePanel) {
+	for _, item := range h.app.desktop.overlays.CmdKEntries(curSess.ID) {
+		if item.ID == "subagents-panel" || strings.HasSuffix(item.ID, "subagents-panel") {
 			toggle = item.Run
 			break
 		}

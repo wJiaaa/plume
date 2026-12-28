@@ -69,11 +69,6 @@ type Deps struct {
 	ApplyComposerDraft func(target state.DraftTarget, text string, appendMode bool, attachPaths []string)
 	OpenSession        func(sessionID string)
 
-	// 协作子面板路由回调（由组合根绑定 pluginops/collab）。
-	HandleCollabSubsessionOpenPanel func(pluginID, panelTarget string, payload, res map[string]any) bool
-	HandleSideChatOpenPanel         func(pluginID, panelTarget string, payload, res map[string]any) bool
-	HandleSubagentPanelToggle       func(pluginID, slotID string, payload map[string]any) bool
-
 	// 原生内置浏览器链接分流与开始页实时链接回调（由组合根绑定 desktop/bridge/web/panelctrl）。
 	NativeOpenLink            func(rawURL, sessionID string, forceExternal bool) (handled bool, err error)
 	ListBrowserStartPaneLinks func(sessionID string) []statewf.StartPaneLinkItem

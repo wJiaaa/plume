@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"log"
-	"strings"
 	"sync"
 	"time"
 
@@ -47,11 +46,7 @@ func (t *Controller) StartTurn(view *state.SessionView, text string, images []ll
 func (t *Controller) rejectIfUndoing() bool {
 	a := t.App
 	if fc := a.AgentRuntime.Workflow.FileChanges; fc != nil && fc.Lock.IsUndoing() {
-		reason := "正在退回文件变更，请稍候完成后再试"
-		if strings.HasPrefix(strings.ToLower(locales.AppToastJump()), "jump") {
-			reason = "Reverting file changes, please wait and try again"
-		}
-		a.PushToast(ui.Toast{Title: locales.FileUndoFailedToast(reason), Type: "error"})
+		a.PushToast(ui.Toast{Title: locales.FileUndoFailedToast(locales.FileUndoInProgressReason()), Type: "error"})
 		return true
 	}
 	return false

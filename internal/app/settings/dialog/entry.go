@@ -18,7 +18,10 @@ import (
 	pluginsview "plume/internal/app/settings/dialog/plugins"
 	readingview "plume/internal/app/settings/dialog/reading"
 	searchset "plume/internal/app/settings/dialog/searchindex"
+	sessionsset "plume/internal/app/settings/dialog/sessions"
+	spawnset "plume/internal/app/settings/dialog/spawnsession"
 	streamview "plume/internal/app/settings/dialog/streaming"
+	subagentset "plume/internal/app/settings/dialog/subagents"
 	usageset "plume/internal/app/settings/dialog/usage"
 	worktreeset "plume/internal/app/settings/dialog/worktree"
 	"plume/internal/app/settings/models"
@@ -54,13 +57,16 @@ type PluginSlotsHost struct {
 
 // Host 定义设置弹窗主容器与常规/归档/扩展子页所需的跨大域回调契约。
 type Host struct {
-	Appearance      *appearance.Host
-	Models          *models.Host
-	Providers       *setproviders.Host
-	Storage         *storage.Host
-	Plugins         *PluginSlotsHost
-	Worktree        *wt.Coordinator
-	BrowserSettings browserset.Host
+	Appearance        *appearance.Host
+	Models            *models.Host
+	Providers         *setproviders.Host
+	Storage           *storage.Host
+	Plugins           *PluginSlotsHost
+	Worktree          *wt.Coordinator
+	BrowserSettings   browserset.Host
+	SessionsSettings  sessionsset.Host
+	SpawnSettings     spawnset.Host
+	SubagentsSettings subagentset.Host
 
 	ActiveWorktreeSessionIDs      func(ctx context.Context) map[string]bool
 	ChangeLocale                  func(tag string)
@@ -79,9 +85,7 @@ type Host struct {
 	RevealWorktreeRoot            func(sessionID string) error
 	SetDefaultPermission          func(mode agent.PermissionMode)
 	SetSessionArchived            func(id string, archived bool)
-	SetSideChatDefaultModel       func(modelID string) error
 	SetSplitViewEnabled           func(enabled bool)
-	SideChatDefaultModel          func() (modelID string, enabled bool)
 	ToggleCmdK                    func()
 	ToggleOpenAtLogin             func(enabled bool)
 
@@ -96,6 +100,7 @@ type Host struct {
 	usage                   *usageset.State
 	worktree                *worktreeset.State
 	browser                 *browserset.State
+	subagents               *subagentset.State
 	pluginsView             *pluginsview.State
 	streaming               *streamview.State
 	motion                  *motionview.State
@@ -188,6 +193,16 @@ func (h *Host) browserState() *browserset.State {
 		h.browser = browserset.NewState()
 	}
 	return h.browser
+}
+
+func (h *Host) subagentsState() *subagentset.State {
+	if h == nil {
+		return subagentset.NewState()
+	}
+	if h.subagents == nil {
+		h.subagents = subagentset.NewState()
+	}
+	return h.subagents
 }
 
 func (h *Host) pluginsState() *pluginsview.State {

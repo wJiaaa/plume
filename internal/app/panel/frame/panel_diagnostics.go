@@ -12,7 +12,6 @@ import (
 	diagpanel "plume/internal/app/panel/frame/diagnostics"
 	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
-	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/runtime/bgjobs"
@@ -249,7 +248,7 @@ func (c *Controller) openSubagentFromTasks(sessionID, taskID string) {
 		c.host.OpenSubagentTask(sessionID, taskID)
 		return
 	}
-	c.launchPluginPanelKind(state.PanelTabKind(stateprefs.CanonicalPanelKindSubagents))
+	c.launchPanelKind(state.PanelSubagents)
 }
 
 func (c *Controller) stopSubagentFromTasks(taskID string) error {
