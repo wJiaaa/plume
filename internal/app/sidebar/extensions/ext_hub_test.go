@@ -427,7 +427,7 @@ func TestConnectorsTabPinnedPerSessionToolsOAuthAndAddDialog(t *testing.T) {
 		},
 	}
 
-	var pinnedCalled, perSessionCalled, trustCalled, oauthCalled bool
+	var pinnedCalled, perSessionCalled, oauthCalled bool
 	var allowedToolSubject string
 	var savedDraft *mcp.ServerDraft
 
@@ -443,11 +443,6 @@ func TestConnectorsTabPinnedPerSessionToolsOAuthAndAddDialog(t *testing.T) {
 			OnTogglePerSession: func(id string, perSession bool) error {
 				perSessionCalled = perSession
 				connectors[0].Config.PerSession = perSession
-				return nil
-			},
-			OnToggleTrustReadOnly: func(id string, trust bool) error {
-				trustCalled = trust
-				connectors[0].Config.TrustReadOnly = trust
 				return nil
 			},
 			OnToggleToolAlwaysAllow: func(id, subject string, allow bool) error {
@@ -500,20 +495,24 @@ func TestConnectorsTabPinnedPerSessionToolsOAuthAndAddDialog(t *testing.T) {
 		t.Fatalf("点击 OAuth 应触发登录回调并置为 OAuthInFlight：called=%v inflight=%v", oauthCalled, hub.IsOAuthInFlight("srv-remote"))
 	}
 
-	// 4. 展开单工具审批列表并切换「信任只读注解」与单工具「始终允许」。
-	if err := tester.Click("工具与审批 (1)"); err != nil {
-		t.Fatalf("展开工具与审批列表失败：%v", err)
+	// 4. 打开「工具与审批」聚焦弹窗并切换单工具允许，关闭后卡片摘要应更新为「审批 1/1」。
+	if err := tester.Click("工具 1"); err != nil {
+		t.Fatalf("打开工具与审批弹窗失败：%v", err)
 	}
 	tester.Frame()
-	if err := tester.Click("信任只读注解 Linear Cloud"); err != nil {
-		t.Fatalf("切换信任只读注解失败：%v", err)
-	}
-	if err := tester.Click("始终允许 list_issues"); err != nil {
-		t.Fatalf("切换单工具始终允许失败：%v", err)
+	if err := tester.Click("免确认 list_issues"); err != nil {
+		t.Fatalf("切换单工具允许失败：%v", err)
 	}
 	tester.Frame()
-	if !trustCalled || allowedToolSubject != "mcp__linear__list_issues" {
-		t.Fatalf("信任只读与单工具审批回调失败：trust=%v subject=%q", trustCalled, allowedToolSubject)
+	if allowedToolSubject != "mcp__linear__list_issues" {
+		t.Fatalf("单工具审批回调失败：subject=%q", allowedToolSubject)
+	}
+	if err := tester.Click("关闭"); err != nil {
+		t.Fatalf("关闭工具与审批弹窗失败：%v", err)
+	}
+	tester.Frame()
+	if !tester.HasText("审批 1/1") {
+		t.Fatalf("关闭弹窗后卡片应显示审批摘要「审批 1/1」，texts=%v", tester.Texts())
 	}
 
 	// 5. 打开添加连接器弹窗：按 Esc 先经 FocusBind 退焦到 "dialog" 而不关闭弹窗，再填写保存。

@@ -126,7 +126,7 @@ type HubState struct {
 	PluginsFocusField      string
 
 	ExpandedCollections map[string]bool
-	ExpandedServerTools map[string]bool
+	ToolsModalServerID  string
 	OAuthInFlight       map[string]bool
 	OAuthCancels        map[string]context.CancelFunc
 	OAuthGen            map[string]uint64
@@ -163,9 +163,6 @@ func (s *HubState) EnsureInit() {
 	if s.ExpandedCollections == nil {
 		s.ExpandedCollections = map[string]bool{}
 	}
-	if s.ExpandedServerTools == nil {
-		s.ExpandedServerTools = map[string]bool{}
-	}
 	if s.OAuthInFlight == nil {
 		s.OAuthInFlight = map[string]bool{}
 	}
@@ -198,6 +195,7 @@ func (s *HubState) SetTab(tab HubTab) {
 	s.Market.FocusedEntryID = ""
 	s.CloseStewardConfirm()
 	s.CloseExternalMCPConfirm()
+	s.CloseToolsModal()
 	if s.ActiveTab == next {
 		return
 	}

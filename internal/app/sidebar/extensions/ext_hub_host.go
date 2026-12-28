@@ -165,13 +165,12 @@ type SkillsOpsHost struct {
 	OnTrashSkill            func(skillPath string) error
 }
 
-// MCPConnectorsHost 描述 MCP 连接器列表、配置开关、工具授权、重连与 OAuth 生命周期操作（12 字段）。
+// MCPConnectorsHost 描述 MCP 连接器列表、配置开关、工具授权、重连与 OAuth 生命周期操作（11 字段）。
 type MCPConnectorsHost struct {
 	Connectors              func() []stateext.ConnectorItem
 	OnToggleServer          func(serverID string, enabled bool) error
 	OnTogglePinned          func(serverID string, pinned bool) error
 	OnTogglePerSession      func(serverID string, perSession bool) error
-	OnToggleTrustReadOnly   func(serverID string, trust bool) error
 	OnToggleToolAlwaysAllow func(serverID, subject string, allow bool) error
 	OnReconnectServer       func(serverID string) error
 	OnSaveServer            func(scope store.ConfigScope, editingID string, draft mcp.ServerDraft) error

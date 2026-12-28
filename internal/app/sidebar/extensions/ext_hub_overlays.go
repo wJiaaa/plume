@@ -41,6 +41,7 @@ func BuildHubOverlays(st *stateext.HubState, host HubHost) {
 	buildSkillEditorDialog(r, st, sig, host, ic)
 	buildDeleteServerConfirm(st, sig, host, ic)
 	buildServerEditorDialog(r, st, sig, host, ic)
+	buildConnectorToolsModal(st, sig, host, ic)
 	extmarket.BuildLocalUploadReviewDialog(st, confirmLocalUploadCallback(host))
 	extmarket.BuildStewardConfirmDialog(st, host.OnClaimSteward, host.OnNotice)
 	extmarket.BuildExternalMCPConfirmDialog(st, host.OnSetExternalMCPGranted, host.OnNotice)
@@ -624,16 +625,5 @@ func connectorSubPanelStyle(lc extmarket.LiveColors) []style.Attr {
 		style.Gap(theme.Space8),
 		style.BorderWidth(1, 0, 0, 0),
 		lc.InputPanel(),
-	}
-}
-
-func connectorToolRowStyle(boxAttr style.Attr) []style.Attr {
-	return []style.Attr{
-		style.Width(style.Fill),
-		style.Padding(theme.Space6, theme.Space8),
-		style.BorderWidth(1),
-		boxAttr,
-		style.Align(style.Center),
-		style.Gap(theme.Space8),
 	}
 }

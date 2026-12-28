@@ -29,6 +29,24 @@ func (c ConnectorItem) ToolCount() int {
 	return len(c.Status.Tools)
 }
 
+// AllowedToolCount 返回该连接器当前暴露工具中已配置为「始终允许」的数量。
+func (c ConnectorItem) AllowedToolCount() int {
+	if len(c.Tools) == 0 || len(c.AlwaysAllowed) == 0 {
+		return 0
+	}
+	count := 0
+	for _, t := range c.Tools {
+		subj := strings.TrimSpace(t.Approval.Subject)
+		if subj == "" {
+			subj = t.Name
+		}
+		if c.AlwaysAllowed[subj] {
+			count++
+		}
+	}
+	return count
+}
+
 // IsPluginManaged 报告该连接器是否由插件 .mcp.json 声明托管。
 func (c ConnectorItem) IsPluginManaged() bool {
 	return c.Config.ManagedBy == mcp.ManagedByPlugin

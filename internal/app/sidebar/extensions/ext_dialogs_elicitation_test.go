@@ -88,7 +88,7 @@ func TestReadOnlyManagedConnectorHidesConfigTogglesAndKeepsToolAllow(t *testing.
 	p := testPalette()
 	hub := &stateext.HubState{ActiveTab: stateext.TabConnectors}
 	hub.EnsureInit()
-	hub.ExpandedServerTools["srv-ext"] = true
+	hub.OpenToolsModal("srv-ext")
 
 	var toggleErrCalls int
 	var allowCalled, reconnectCalled, oauthCalled bool
@@ -123,10 +123,9 @@ func TestReadOnlyManagedConnectorHidesConfigTogglesAndKeepsToolAllow(t *testing.
 					},
 				}
 			},
-			OnToggleServer:        func(string, bool) error { toggleErrCalls++; return fmt.Errorf("read-only") },
-			OnTogglePinned:        func(string, bool) error { toggleErrCalls++; return fmt.Errorf("read-only") },
-			OnTogglePerSession:    func(string, bool) error { toggleErrCalls++; return fmt.Errorf("read-only") },
-			OnToggleTrustReadOnly: func(string, bool) error { toggleErrCalls++; return fmt.Errorf("read-only") },
+			OnToggleServer:     func(string, bool) error { toggleErrCalls++; return fmt.Errorf("read-only") },
+			OnTogglePinned:     func(string, bool) error { toggleErrCalls++; return fmt.Errorf("read-only") },
+			OnTogglePerSession: func(string, bool) error { toggleErrCalls++; return fmt.Errorf("read-only") },
 			OnToggleToolAlwaysAllow: func(_, _ string, allow bool) error {
 				allowCalled = allow
 				return nil
@@ -139,13 +138,13 @@ func TestReadOnlyManagedConnectorHidesConfigTogglesAndKeepsToolAllow(t *testing.
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		BuildHubPage(hub, host)
+		BuildHubOverlays(hub, host)
 	}, 960, 820)
 	tester.Frame()
 
-	// 4 个会改写配置的开关必须隐藏，绝不暴露点击即报错的入口。
+	// 配置开关必须隐藏，绝不暴露点击即报错的入口。
 	for _, forbidden := range []string{
 		"启用连接器 Magpie GitHub",
-		"信任只读注解 Magpie GitHub",
 		"常驻",
 		"每会话独立",
 	} {
@@ -157,10 +156,14 @@ func TestReadOnlyManagedConnectorHidesConfigTogglesAndKeepsToolAllow(t *testing.
 		t.Fatalf("只读托管连接器应显示只读托管徽标，texts=%v", tester.Texts())
 	}
 
-	// 单工具 AlwaysAllow、重连与 OAuth 必须保留可用。
-	if err := tester.Click("始终允许 search"); err != nil {
-		t.Fatalf("只读托管连接器应保留单工具始终允许开关：%v", err)
+	// 单工具 AlwaysAllow 在聚焦弹窗中可用，关闭弹窗后卡片上的重连与 OAuth 均可用。
+	if err := tester.Click("免确认 search"); err != nil {
+		t.Fatalf("只读托管连接器应在工具弹窗中保留单工具允许入口：%v", err)
 	}
+	if err := tester.Click("关闭"); err != nil {
+		t.Fatalf("关闭工具弹窗失败：%v", err)
+	}
+	tester.Frame()
 	if err := tester.Click("重连 Magpie GitHub"); err != nil {
 		t.Fatalf("只读托管连接器应保留重连按钮：%v", err)
 	}

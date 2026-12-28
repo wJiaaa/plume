@@ -1,5 +1,5 @@
 // ext_hub_server_dialog.go 渲染添加/编辑 MCP 服务器模态弹窗：
-// 全输入框使用 FocusBind 实现 Esc 先退焦再关窗，支持 stdio/http/sse 切换、机密变量掩码保护与常驻/每会话独立/只读信任开关。
+// 全输入框使用 FocusBind 实现 Esc 先退焦再关窗，支持 stdio/http/sse 切换、机密变量掩码保护与常驻/每会话独立开关。
 package extensions
 
 import (
@@ -97,14 +97,12 @@ func buildServerEditorFields(lc extmarket.LiveColors, ed *stateext.ServerEditorS
 	varsRev := ui.NewSignal[uint64](0)
 	pinnedSig := ui.NewSignal(ed.Pinned)
 	perSessSig := ui.NewSignal(ed.PerSession)
-	trustSig := ui.NewSignal(ed.TrustReadOnly)
 	lastEditingID := ed.EditingID
 	extmarket.WatchAfterInit(sig.Rev.Get, func(uint64) {
 		transportSig.Set(ed.Transport)
 		trIdxSig.Set(transportIndex(ed.Transport))
 		pinnedSig.Set(ed.Pinned)
 		perSessSig.Set(ed.PerSession)
-		trustSig.Set(ed.TrustReadOnly)
 		// 仅在切换编辑对象时重建变量行；外部无关浮层或 Rev 刷新绝不递增 varsRev 踢掉 API Key 焦点。
 		if ed.EditingID != lastEditingID {
 			lastEditingID = ed.EditingID
@@ -278,10 +276,8 @@ func buildServerEditorFields(lc extmarket.LiveColors, ed *stateext.ServerEditorS
 		).Children(func() {
 			pinnedTitle := locales.ExtConnectorPinnedFull
 			perSessTitle := locales.ExtConnectorPerSessionFull
-			trustTitle := locales.ExtConnectorTrustRO
 			buildExtSwitchRow("ext-srv-sw-pinned", pinnedTitle, locales.ExtSwitchPinnedDetail, pinnedSig, false, func(on bool) { ed.Pinned = on })
 			buildExtSwitchRow("ext-srv-sw-persess", perSessTitle, locales.ExtSwitchPerSessionDetail, perSessSig, true, func(on bool) { ed.PerSession = on })
-			buildExtSwitchRow("ext-srv-sw-ro", trustTitle, locales.ExtSwitchTrustRODetail, trustSig, true, func(on bool) { ed.TrustReadOnly = on })
 		})
 	})
 }

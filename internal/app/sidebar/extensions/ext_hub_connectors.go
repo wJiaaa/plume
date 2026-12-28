@@ -1,6 +1,6 @@
-// ext_hub_connectors.go 按 Electron 原版（mcp/src/ui.tsx + mcp.css）渲染「插件市场 › 连接器 › 已安装」：
-// 1/2/3 列响应式卡片网格，展开工具面板或出现缺失变量/连接错误时自动通栏占满整行，
-// 完整保留常驻（Pinned）、每会话独立（PerSession）、OAuth 登录/退出与单工具「始终允许」审批。
+// ext_hub_connectors.go 渲染「插件市场 › 连接器 › 已安装」：
+// 1/2/3 列响应式卡片网格，点击「工具与审批」打开独立聚焦弹窗且网格零重排，
+// 完整保留常驻（Pinned）、每会话独立（PerSession）、OAuth 登录/退出与单工具审批摘要入口。
 package extensions
 
 import (
@@ -155,8 +155,7 @@ func buildConnectorsTab(st *stateext.HubState, sig *extmarket.HubSignals, host H
 }
 
 func connectorNeedsWideCard(st *stateext.HubState, item stateext.ConnectorItem) bool {
-	return st.ExpandedServerTools[item.Config.ID] ||
-		st.InlineEditFor(item.Config.ID) != nil ||
+	return st.InlineEditFor(item.Config.ID) != nil ||
 		st.PluginVarsFor(item.Config.ID) != nil ||
 		len(item.Status.Missing) > 0 ||
 		strings.TrimSpace(item.Status.Error) != "" ||
@@ -172,7 +171,9 @@ func buildConnectorCard(lc extmarket.LiveColors, st *stateext.HubState, sig *ext
 	attrs := []s.Attr{
 		s.Width(s.Fill), s.Overflow(s.Clip),
 		s.Radius(func() float32 { return lc.R.Get().RCard }),
-		extmarket.ArcGalleryCardStyle(func() bool { return sig.SelectedServerID.Get() == serverID }),
+		extmarket.ArcGalleryCardStyle(func() bool {
+			return sig.SelectedServerID.Get() == serverID || sig.ToolsModalServerID.Get() == serverID
+		}),
 	}
 	if !wide {
 		attrs = append(attrs, s.Height(s.Fill), s.MinHeight(extmarket.ArcGalleryCardH))
@@ -205,7 +206,7 @@ func buildConnectorCard(lc extmarket.LiveColors, st *stateext.HubState, sig *ext
 				buildConnectorDiagnostics(lc, sig, serverID, readItem, ic)
 			})
 			ui.Spacer().Style(s.MinHeight(12))
-			buildConnectorControls(st, sig, host, serverID, initItem, readItem, ic)
+			buildConnectorControls(lc, st, sig, host, serverID, initItem, readItem, ic)
 		})
 		ui.Show(func() bool {
 			_ = sig.Rev.Get()
@@ -228,9 +229,6 @@ func buildConnectorCard(lc extmarket.LiveColors, st *stateext.HubState, sig *ext
 					buildPluginVarsPanel(st, sig, host, cur, pv, ic)
 				}
 			}
-		})
-		ui.Show(extmarket.OnRev(sig.Rev, func() bool { return st.ExpandedServerTools[serverID] }), func() {
-			buildConnectorToolsPanel(lc, st, sig, host, serverID, readItem, ic)
 		})
 	})
 }
@@ -316,6 +314,7 @@ func buildConnectorCardTitle(lc extmarket.LiveColors, st *stateext.HubState, sig
 }
 
 func buildConnectorControls(
+	lc extmarket.LiveColors,
 	st *stateext.HubState,
 	sig *extmarket.HubSignals,
 	host HubHost,
@@ -403,19 +402,7 @@ func buildConnectorControls(
 					},
 				})
 			}
-			action.Button(action.ButtonSpec{
-				Key:  "ext-conn-tools-btn-" + serverID,
-				Tone: action.ToneOutline,
-				Size: action.SizeSM,
-				Label: func() string {
-					_ = sig.Rev.Get()
-					return fmt.Sprintf("%s (%d)", locales.ExtConnectorToolsToggle(), curItem().ToolCount())
-				},
-				OnClick: func() {
-					st.ToggleServerToolsExpanded(serverID)
-					sig.SyncFromState()
-				},
-			})
+			buildConnectorToolsTrigger(lc, st, sig, serverID, curItem, ic)
 		})
 	})
 }
