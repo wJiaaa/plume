@@ -578,8 +578,15 @@ func (a *view) buildUserBubbleVideoTile(
 				origin = tileEl.Bounds()
 				valid = origin.W > 4 && origin.H > 4
 			}
+			meta := ui.Untrack(metaMemo.Get)
 			a.app.OpenVideoLightboxFor(pid, state.VideoLightboxState{
-				Path: file.Path, Title: title, OriginRect: origin, OriginValid: valid,
+				Path:          file.Path,
+				Title:         title,
+				OriginRect:    origin,
+				OriginValid:   valid,
+				Poster:        meta.Bitmap,
+				NaturalWidth:  meta.Width,
+				NaturalHeight: meta.Height,
 			})
 		},
 	})

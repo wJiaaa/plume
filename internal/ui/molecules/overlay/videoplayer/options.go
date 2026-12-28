@@ -90,6 +90,9 @@ type Options struct {
 	Reduced         func() bool
 	Text            TextFunc
 	ErrorDetail     func() string
+	Poster          *ui.Bitmap
+	NaturalWidth    int
+	NaturalHeight   int
 	OnRetry         func()
 	OnOpenExternal  func()
 	OnOpenPreview   func(pos time.Duration)
@@ -106,6 +109,9 @@ type FullscreenOptions struct {
 	Title          string
 	OriginRect     ui.Rect
 	OriginValid    bool
+	Poster         *ui.Bitmap
+	NaturalWidth   int
+	NaturalHeight  int
 	Reduced        func() bool
 	Text           TextFunc
 	ErrorDetail    func() string

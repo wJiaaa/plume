@@ -42,6 +42,9 @@ func FullscreenView(opts FullscreenOptions) {
 		Reduced:        readReduced,
 		Text:           opts.Text,
 		ErrorDetail:    opts.ErrorDetail,
+		Poster:         opts.Poster,
+		NaturalWidth:   opts.NaturalWidth,
+		NaturalHeight:  opts.NaturalHeight,
 		OnRetry:        opts.OnRetry,
 		OnOpenExternal: opts.OnOpenExternal,
 		OnOpenPreview:  opts.OnOpenPreview,
@@ -55,13 +58,29 @@ func FullscreenView(opts FullscreenOptions) {
 	})
 	ctrl.Bind(c)
 
+	startOpenFlight := func() {
+		if !ctrl.alive || ctrl.openFlightStarted || !ctrl.fullscreenSig.Peek() {
+			return
+		}
+		ctrl.openFlightStarted = true
+		if ctrl.isReduced() {
+			ctrl.fsFlightAnim.Jump(1)
+			ctrl.fsBackdropAnim.Jump(1)
+			return
+		}
+		ctrl.fsFlightAnim.Animate(1, motion.FlightOpenAnim())
+		ctrl.fsBackdropAnim.Animate(1, motion.FlightBackdropAnim(true))
+	}
 	if !ui.Untrack(readReduced) {
-		c.Post(func() {
-			if ctrl.alive && ctrl.fullscreenSig.Peek() {
-				ctrl.fsFlightAnim.Animate(1, motion.FlightOpenAnim())
-				ctrl.fsBackdropAnim.Animate(1, motion.FlightBackdropAnim(true))
+		// 因为系统视频解码器首帧异步就绪，所以无封面时延迟到首帧到达、超时缓冲或报错再启动飞入，避免纯黑盒起飞。
+		watchAfterFirst(ctrl.openFlightReady, func(ready bool) {
+			if ready {
+				startOpenFlight()
 			}
 		})
+		if ui.Untrack(ctrl.openFlightReady) {
+			c.Post(startOpenFlight)
+		}
 	}
 
 	ui.OnCleanup(func() {
@@ -93,10 +112,7 @@ func buildFullscreenOverlay(key string, ctrl *Controller, pal ui.Reader[theme.Pa
 		}
 		targetMemo := ui.NewMemo(func() ui.Rect {
 			sz := winSize.Get()
-			var natW, natH int
-			if ctrl.vp != nil {
-				natW, natH = ctrl.vp.Size()
-			}
+			natW, natH := ctrl.resolvedNaturalSize()
 			if isLightbox() {
 				return ComputeLightboxRect(sz.Width, sz.Height, natW, natH)
 			}
@@ -146,9 +162,6 @@ func buildFullscreenBackdropAndMedia(
 		}
 		return 0
 	}
-	mediaReady := func() bool {
-		return ctrl.vp != nil && !ctrl.hasErrMemo.Get()
-	}
 
 	ui.Box().Key(key+"-backdrop").Style(
 		fullAbs,
@@ -172,7 +185,7 @@ func buildFullscreenBackdropAndMedia(
 			s.Shadow(s.BoxShadow{Y: 16, Blur: 48, Color: s.RGBA(0, 0, 0, 0.56)}),
 			ui.LivePose(readPose),
 			ui.LiveOpacity(func() float32 {
-				if !mediaReady() {
+				if !ctrl.visualReady() {
 					return 0
 				}
 				if isLightbox() {
@@ -184,17 +197,23 @@ func buildFullscreenBackdropAndMedia(
 	})
 
 	// 因为 LivePose(Scale) 节点叠挂 Overflow(Clip)+Radius 会触发 CPU ClipMask，
-	// 所以此处仅对背景盒与 GPU 原生圆角着色器 ui.Video 设置 Radius，严禁挂 Overflow(Clip)。
+	// 所以此处仅对背景盒与 GPU 原生圆角着色器 ui.Video/ui.Image 设置 Radius，严禁挂 Overflow(Clip)。
+	// 同时保持 ui.Video 始终挂载以触发 MyGo attach 并唤醒解码器；首帧到达前由封面图占位，无封面时整体透明不露出黑底。
 	ui.Box().Key(key+"-media-wrap").Style(fullAbs, s.Align(s.Center), s.Justify(s.Center)).
 		IgnoreInput(true).AccessHidden(true).Children(func() {
 		ui.Box().Key(key+"-media").Style(
 			s.Width(func() s.Length { return s.Px(target().W) }),
 			s.Height(func() s.Length { return s.Px(target().H) }),
 			s.Radius(cardRadius),
-			s.Background(s.RGB(0, 0, 0)),
+			s.Background(func() s.Color {
+				if !ctrl.videoReadyMemo.Get() {
+					return s.RGBA(0, 0, 0, 0)
+				}
+				return s.RGB(0, 0, 0)
+			}),
 			ui.LivePose(readPose),
 			ui.LiveOpacity(func() float32 {
-				if !mediaReady() {
+				if !ctrl.visualReady() {
 					return 0
 				}
 				_, op := ComputeFlightPose(ctrl.fsOriginSig.Get(), target(), ctrl.fsFlightAnim.Get())
@@ -205,6 +224,13 @@ func buildFullscreenBackdropAndMedia(
 				ui.Video(ctrl.vp).Fit(ui.Contain).Label(videoLabel).Style(
 					s.Width(s.Fill), s.Height(s.Fill), s.Radius(cardRadius),
 				)
+			}
+			if ctrl.poster != nil {
+				ui.Show(func() bool { return !ctrl.videoReadyMemo.Get() }, func() {
+					ui.Image(ctrl.poster).Fit(ui.Cover).Style(
+						fullAbs, s.Width(s.Fill), s.Height(s.Fill), s.Radius(cardRadius),
+					).IgnoreInput(true).AccessHidden(true)
+				})
 			}
 		})
 	})

@@ -61,6 +61,9 @@ func TestToolMediaStripVideoThumbOpensVideoLightbox(t *testing.T) {
 	if vlb == nil || vlb.Path != "/work/rec.mp4" {
 		t.Fatalf("点击工具视频缩略图应打开全屏视频灯箱：got=%+v", vlb)
 	}
+	if vlb.Poster != bmp || vlb.NaturalWidth != 1920 || vlb.NaturalHeight != 1080 {
+		t.Fatalf("点击工具视频缩略图应透传封面与自然宽高：got poster=%v size=%dx%d", vlb.Poster, vlb.NaturalWidth, vlb.NaturalHeight)
+	}
 	if releasedPane != "" {
 		t.Fatalf("主窗格 paneID 应透传给 BeforeOpenVideoLightbox，got=%q", releasedPane)
 	}

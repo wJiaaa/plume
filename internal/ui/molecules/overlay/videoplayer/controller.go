@@ -14,23 +14,27 @@ import (
 // Controller 独占单个视频视图的主线程响应式状态机（零互斥锁），
 // 弥合 MyGo VideoPlayer 非响应式 getter（Muted/Volume/Rate/Loop）与 250ms 位置发布节拍。
 type Controller struct {
-	vp            *ui.VideoPlayer
-	ctx           *ui.Context
-	title         string
-	mode          Mode
-	standaloneFS  bool
-	lightboxMode  bool
-	readReduced   func() bool
-	textFn        TextFunc
-	errDetailFn   func() string
-	onRetry       func()
-	onOpenExt     func()
-	onOpenPreview func(pos time.Duration)
-	onPosition    func(pos time.Duration)
-	onCloseFS     func(pos time.Duration)
-	pendingSeek   time.Duration
-	pendingPlay   bool
-	alive         bool
+	vp                *ui.VideoPlayer
+	ctx               *ui.Context
+	title             string
+	mode              Mode
+	standaloneFS      bool
+	lightboxMode      bool
+	poster            *ui.Bitmap
+	naturalW          int
+	naturalH          int
+	openFlightStarted bool
+	readReduced       func() bool
+	textFn            TextFunc
+	errDetailFn       func() string
+	onRetry           func()
+	onOpenExt         func()
+	onOpenPreview     func(pos time.Duration)
+	onPosition        func(pos time.Duration)
+	onCloseFS         func(pos time.Duration)
+	pendingSeek       time.Duration
+	pendingPlay       bool
+	alive             bool
 
 	mutedSig          *ui.Signal[bool]
 	volumeSig         *ui.Signal[float64]
@@ -59,11 +63,12 @@ type Controller struct {
 	durSig            *ui.Signal[time.Duration]
 	playingSig        *ui.Signal[bool]
 
-	isPlayingMemo *ui.Memo[bool]
-	loadingMemo   *ui.Memo[bool]
-	hasErrMemo    *ui.Memo[bool]
-	errTextMemo   *ui.Memo[string]
-	timeTextMemo  *ui.Memo[string]
+	isPlayingMemo  *ui.Memo[bool]
+	videoReadyMemo *ui.Memo[bool]
+	loadingMemo    *ui.Memo[bool]
+	hasErrMemo     *ui.Memo[bool]
+	errTextMemo    *ui.Memo[string]
+	timeTextMemo   *ui.Memo[string]
 
 	anchorPos      time.Duration
 	anchorAt       time.Time
@@ -119,12 +124,25 @@ func newController(opts Options, fsInit controllerFSInit) *Controller {
 	if lastNZ <= 0.001 {
 		lastNZ = DefaultVolume
 	}
+	var poster *ui.Bitmap
+	natW, natH := opts.NaturalWidth, opts.NaturalHeight
+	if opts.Poster != nil {
+		if pw, ph := opts.Poster.Size(); pw > 0 && ph > 0 {
+			poster = opts.Poster
+			if natW <= 0 || natH <= 0 {
+				natW, natH = pw, ph
+			}
+		}
+	}
 	ctrl := &Controller{
 		vp:                vp,
 		title:             opts.Title,
 		mode:              opts.Mode,
 		standaloneFS:      fsInit.standaloneFS,
 		lightboxMode:      fsInit.lightboxMode,
+		poster:            poster,
+		naturalW:          natW,
+		naturalH:          natH,
 		readReduced:       opts.Reduced,
 		textFn:            opts.Text,
 		errDetailFn:       opts.ErrorDetail,
@@ -169,6 +187,9 @@ func newController(opts Options, fsInit controllerFSInit) *Controller {
 func (ctrl *Controller) initMemos() {
 	ctrl.isPlayingMemo = ui.NewMemo(func() bool {
 		return ctrl.vp != nil && ctrl.vp.IsPlaying()
+	})
+	ctrl.videoReadyMemo = ui.NewMemo(func() bool {
+		return ctrl.vp != nil && ctrl.vp.Ready()
 	})
 	ctrl.loadingMemo = ui.NewMemo(func() bool {
 		return ctrl.vp != nil && ((!ctrl.vp.Ready() && ctrl.vp.Err() == nil) || ctrl.vp.Buffering())

@@ -109,15 +109,49 @@ func FlightShadowAlpha(originValid bool, t float32) float32 {
 	return float32(math.Sin(float64(u) * math.Pi))
 }
 
-func (ctrl *Controller) naturalVideoSize() (int, int) {
-	if ctrl.vp == nil {
+func (ctrl *Controller) fallbackNaturalSize() (int, int) {
+	if ctrl == nil || ctrl.naturalW <= 0 || ctrl.naturalH <= 0 {
 		return 0, 0
 	}
+	return ctrl.naturalW, ctrl.naturalH
+}
+
+func (ctrl *Controller) resolvedNaturalSize() (int, int) {
+	var natW, natH int
+	if ctrl.vp != nil {
+		natW, natH = ctrl.vp.Size()
+	}
+	if natW <= 0 || natH <= 0 {
+		natW, natH = ctrl.fallbackNaturalSize()
+	}
+	return natW, natH
+}
+
+func (ctrl *Controller) visualReady() bool {
+	if ctrl.vp == nil || ctrl.hasErrMemo.Get() {
+		return false
+	}
+	return ctrl.videoReadyMemo.Get() || ctrl.poster != nil
+}
+
+func (ctrl *Controller) openFlightReady() bool {
+	if ctrl.vp == nil || ctrl.hasErrMemo.Get() || ctrl.poster != nil {
+		return true
+	}
+	return ctrl.videoReadyMemo.Get() || ctrl.bufferingShownSig.Get()
+}
+
+func (ctrl *Controller) naturalVideoSize() (int, int) {
 	var w, h int
-	ui.Untrack(func() int {
-		w, h = ctrl.vp.Size()
-		return 0
-	})
+	if ctrl.vp != nil {
+		ui.Untrack(func() int {
+			w, h = ctrl.vp.Size()
+			return 0
+		})
+	}
+	if w <= 0 || h <= 0 {
+		return ctrl.fallbackNaturalSize()
+	}
 	return w, h
 }
 
@@ -214,6 +248,11 @@ func (ctrl *Controller) ExitFullscreen() {
 		if ctrl.fsBackdropAnim != nil {
 			ctrl.fsBackdropAnim.Jump(0)
 		}
+		ctrl.finishExitFullscreen()
+		return
+	}
+	// 因为无封面等待首帧期间动画尚未起步（均为 0），退场监听不会再次触发，所以此处直接收口避免白等兜底定时器。
+	if ctrl.fsFlightAnim.Peek() <= flightEpsilon && ctrl.fsBackdropAnim.Peek() <= flightEpsilon {
 		ctrl.finishExitFullscreen()
 		return
 	}

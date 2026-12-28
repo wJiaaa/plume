@@ -58,6 +58,9 @@ func TestSentAttachmentsVideoTileOpensVideoLightbox(t *testing.T) {
 	if vlb == nil || vlb.Path != clip {
 		t.Fatalf("点击视频缩略图应打开全屏视频灯箱：got=%+v want=%q", vlb, clip)
 	}
+	if vlb.Poster != bmp || vlb.NaturalWidth != 1280 || vlb.NaturalHeight != 720 {
+		t.Fatalf("点击视频缩略图应透传封面与自然宽高：got poster=%v size=%dx%d", vlb.Poster, vlb.NaturalWidth, vlb.NaturalHeight)
+	}
 	if u := tt.Untracked(); len(u) > 0 {
 		t.Fatalf("80×80 视频缩略图存在 Untracked：%v", u)
 	}

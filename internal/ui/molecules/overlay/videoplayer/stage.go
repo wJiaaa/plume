@@ -245,6 +245,15 @@ func buildInlineStage(key string, ctrl *Controller, pal ui.Reader[theme.Palette]
 			}
 		}).Children(func() {
 			ui.Video(ctrl.vp).Fit(ui.Contain).Label(videoLabel).Style(s.Width(s.Fill), s.Height(s.Fill))
+			// 因为切换至内联播放时系统解码器首帧异步就绪，所以先叠盖既有封面图防止海报切播放瞬间闪黑。
+			if ctrl.poster != nil {
+				ui.Show(func() bool { return !ctrl.videoReadyMemo.Get() }, func() {
+					ui.Image(ctrl.poster).Fit(ui.Cover).Style(
+						s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
+						s.Width(s.Fill), s.Height(s.Fill),
+					).IgnoreInput(true).AccessHidden(true)
+				})
+			}
 		})
 
 		ui.Show(inlineChromeShown, func() {

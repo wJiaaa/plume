@@ -6,11 +6,13 @@ import (
 	"image/color"
 	"io"
 	"math"
+	"sync"
 	"testing"
 	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/video"
 
 	"plume/internal/ui/tokens/theme"
 )
@@ -362,5 +364,315 @@ func TestInlineModeAndFullscreenViewHandoff(t *testing.T) {
 	ttFS.Frame()
 	if closedCalls != 1 {
 		t.Fatalf("灯箱态点击暗幕空白应触发 OnClose，got=%d", closedCalls)
+	}
+}
+
+type asyncStubEngine struct {
+	mu      sync.Mutex
+	wake    func()
+	ready   bool
+	changed bool
+	w, h    int
+	pic     ui.VideoPicture
+	err     error
+	closed  bool
+}
+
+func newAsyncStubEngine(w, h int, c color.RGBA) *asyncStubEngine {
+	stride := w * 4
+	pix := make([]byte, stride*h)
+	for i := 0; i < len(pix); i += 4 {
+		// BGRA 布局
+		pix[i+0] = c.B
+		pix[i+1] = c.G
+		pix[i+2] = c.R
+		pix[i+3] = c.A
+	}
+	return &asyncStubEngine{
+		w:   w,
+		h:   h,
+		pic: video.PictureBGRA(pix, stride, w, h),
+	}
+}
+
+func (e *asyncStubEngine) deliverFirstFrame() {
+	e.mu.Lock()
+	e.ready = true
+	e.changed = true
+	wake := e.wake
+	e.mu.Unlock()
+	if wake != nil {
+		wake()
+	}
+}
+
+func (e *asyncStubEngine) SetWake(wake func()) {
+	e.mu.Lock()
+	e.wake = wake
+	e.mu.Unlock()
+}
+
+func (e *asyncStubEngine) Frame(time.Time) (ui.VideoPicture, bool, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.ready {
+		return ui.VideoPicture{}, false, false
+	}
+	ch := e.changed
+	e.changed = false
+	return e.pic, ch, true
+}
+
+func (e *asyncStubEngine) Interval() time.Duration { return 33 * time.Millisecond }
+func (e *asyncStubEngine) State() (ui.VideoState, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.err != nil {
+		return ui.VideoFailed, e.err
+	}
+	if !e.ready {
+		return ui.VideoLoading, nil
+	}
+	return ui.VideoReady, nil
+}
+func (e *asyncStubEngine) Size() (int, int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.ready {
+		return 0, 0
+	}
+	return e.w, e.h
+}
+func (e *asyncStubEngine) Duration() time.Duration { return 6 * time.Second }
+func (e *asyncStubEngine) Position() time.Duration { return 0 }
+func (e *asyncStubEngine) Play()                   {}
+func (e *asyncStubEngine) Pause()                  {}
+func (e *asyncStubEngine) Seek(time.Duration)      {}
+func (e *asyncStubEngine) SetLoop(bool)            {}
+func (e *asyncStubEngine) SetRate(float64)         {}
+func (e *asyncStubEngine) SetVolume(float64)       {}
+func (e *asyncStubEngine) SetMuted(bool)           {}
+func (e *asyncStubEngine) Close() error {
+	e.mu.Lock()
+	e.closed = true
+	e.mu.Unlock()
+	return nil
+}
+
+func countNearBlackPixels(img *image.RGBA, rect image.Rectangle) int {
+	b := img.Bounds().Intersect(rect)
+	n := 0
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			c := img.RGBAAt(x, y)
+			if c.R < 10 && c.G < 10 && c.B < 10 {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func makeSolidBitmap(w, h int, c color.RGBA) *ui.Bitmap {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			img.SetRGBA(x, y, c)
+		}
+	}
+	return ui.NewBitmap(img)
+}
+
+func countMatchingPixels(img *image.RGBA, rect image.Rectangle, match func(color.RGBA) bool) int {
+	b := img.Bounds().Intersect(rect)
+	n := 0
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if match(img.RGBAAt(x, y)) {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func TestFullscreenUnreadyVideoWithoutPosterDoesNotFlashBlack(t *testing.T) {
+	eng := newAsyncStubEngine(64, 48, color.RGBA{R: 40, G: 120, B: 220, A: 255})
+	vp := ui.NewEngineVideoPlayer(eng)
+	t.Cleanup(vp.Close)
+
+	pal := theme.Compute(false, theme.AccentBlue, 0.5)
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(245, 245, 245)))
+		FullscreenView(FullscreenOptions{
+			Key:         "unready-no-poster",
+			Player:      vp,
+			Title:       "clip.mp4",
+			OriginRect:  ui.Rect{X: 700, Y: 100, W: 80, H: 80},
+			OriginValid: true,
+			Reduced:     func() bool { return false },
+		})
+	}, 900, 600)
+	defer tt.Close()
+	tt.Frame()
+	tt.Advance(24 * time.Millisecond)
+
+	// 首帧解码完成前，缩略图与飞行路径上绝不能出现纯黑矩形闪现。
+	if black := countNearBlackPixels(tt.Image(), image.Rect(0, 0, 900, 600)); black > 0 {
+		t.Fatalf("播放器未 Ready 且无封面时不应绘制纯黑卡片，got near-black pixels=%d", black)
+	}
+
+	// 首帧异步到达后，ui.Video 必须已在挂载态被正常唤醒，随后完成飞入并绘制真实视频帧。
+	eng.deliverFirstFrame()
+	tt.Frame()
+	tt.Advance(400 * time.Millisecond)
+	if !ui.Untrack(vp.Ready) {
+		t.Fatalf("交付首帧后 VideoPlayer 应切换为 Ready")
+	}
+	center := tt.Image().RGBAAt(450, 300)
+	if center.B < 180 || center.R > 80 {
+		t.Fatalf("首帧就绪并飞入落定后舞台中心应呈现蓝色视频帧，got=%+v", center)
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("无封面异步灯箱存在 Untracked：%v", u)
+	}
+	if o := tt.OwnedWrites(); len(o) > 0 {
+		t.Fatalf("无封面异步灯箱存在 OwnedWrites：%v", o)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("无封面异步灯箱存在 StaticEffects：%v", se)
+	}
+
+	// 未就绪等待期间直接按 Esc 应立即收口，无需苦等兜底退场定时器。
+	eng2 := newAsyncStubEngine(64, 48, color.RGBA{R: 40, G: 120, B: 220, A: 255})
+	vp2 := ui.NewEngineVideoPlayer(eng2)
+	t.Cleanup(vp2.Close)
+	closed := 0
+	ttClose := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		FullscreenView(FullscreenOptions{
+			Key:         "unready-esc-close",
+			Player:      vp2,
+			Title:       "clip.mp4",
+			OriginRect:  ui.Rect{X: 700, Y: 100, W: 80, H: 80},
+			OriginValid: true,
+			Reduced:     func() bool { return false },
+			OnClose:     func(time.Duration) { closed++ },
+		})
+	}, 900, 600)
+	defer ttClose.Close()
+	ttClose.Frame()
+	ttClose.Key(0, ui.KeyEscape)
+	ttClose.Frame()
+	if closed != 1 {
+		t.Fatalf("未就绪等待期间按 Esc 应立即回调 OnClose，got=%d", closed)
+	}
+}
+
+func TestFullscreenUnreadyVideoWithPosterFliesWithoutBlackFlash(t *testing.T) {
+	eng := newAsyncStubEngine(80, 60, color.RGBA{R: 40, G: 120, B: 220, A: 255})
+	vp := ui.NewEngineVideoPlayer(eng)
+	t.Cleanup(vp.Close)
+
+	poster := makeSolidBitmap(80, 60, color.RGBA{R: 250, G: 205, B: 110, A: 255})
+	isPosterColor := func(c color.RGBA) bool {
+		return c.R > 220 && c.G > 175 && c.B > 80 && c.B < 145
+	}
+
+	pal := theme.Compute(false, theme.AccentBlue, 0.5)
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(245, 245, 245)))
+		FullscreenView(FullscreenOptions{
+			Key:           "unready-with-poster",
+			Player:        vp,
+			Title:         "clip.mp4",
+			OriginRect:    ui.Rect{X: 700, Y: 100, W: 80, H: 80},
+			OriginValid:   true,
+			Poster:        poster,
+			NaturalWidth:  800,
+			NaturalHeight: 600,
+			Reduced:       func() bool { return false },
+		})
+	}, 900, 600)
+	defer tt.Close()
+	tt.Frame()
+
+	// 首帧与飞行途中（解码器仍未 Ready）：必须展示封面图且零纯黑块闪现。
+	for _, step := range []time.Duration{0, 24 * time.Millisecond, 120 * time.Millisecond} {
+		if step > 0 {
+			tt.Advance(step)
+		}
+		img := tt.Image()
+		if black := countNearBlackPixels(img, image.Rect(0, 0, 900, 600)); black > 0 {
+			t.Fatalf("有封面飞行期间（+%v）不应出现纯黑像素，got=%d", step, black)
+		}
+		if posterPx := countMatchingPixels(img, image.Rect(0, 0, 900, 600), isPosterColor); posterPx < 1000 {
+			t.Fatalf("有封面飞行期间（+%v）应立即绘制封面位图承接动画，got poster pixels=%d", step, posterPx)
+		}
+	}
+
+	// 首帧到达并飞入落定后无缝切换为真实视频帧，不再残留封面图。
+	eng.deliverFirstFrame()
+	tt.Frame()
+	tt.Advance(300 * time.Millisecond)
+	img := tt.Image()
+	center := img.RGBAAt(450, 300)
+	if center.B < 180 || center.R > 80 {
+		t.Fatalf("首帧到达后应切换为真实蓝色视频画面，got=%+v", center)
+	}
+	if posterPx := countMatchingPixels(img, image.Rect(200, 120, 700, 480), isPosterColor); posterPx > 0 {
+		t.Fatalf("首帧到达后封面层应立即卸载，不应残留，got=%d", posterPx)
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("有封面异步灯箱存在 Untracked：%v", u)
+	}
+	if o := tt.OwnedWrites(); len(o) > 0 {
+		t.Fatalf("有封面异步灯箱存在 OwnedWrites：%v", o)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("有封面异步灯箱存在 StaticEffects：%v", se)
+	}
+}
+
+func TestInlineUnreadyVideoWithPosterDoesNotFlashBlack(t *testing.T) {
+	eng := newAsyncStubEngine(64, 48, color.RGBA{R: 40, G: 120, B: 220, A: 255})
+	vp := ui.NewEngineVideoPlayer(eng)
+	t.Cleanup(vp.Close)
+	poster := makeSolidBitmap(64, 48, color.RGBA{R: 250, G: 205, B: 110, A: 255})
+
+	pal := theme.Compute(false, theme.AccentBlue, 0.5)
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		ui.Box().Style(s.Width(400), s.Height(300)).Children(func() {
+			View(Options{
+				Key:           "inline-poster-handoff",
+				Player:        vp,
+				Title:         "clip.mp4",
+				Mode:          ModeInline,
+				Poster:        poster,
+				NaturalWidth:  640,
+				NaturalHeight: 480,
+				Reduced:       func() bool { return true },
+			})
+		})
+	}, 400, 300)
+	defer tt.Close()
+	tt.Frame()
+
+	before := tt.Image().RGBAAt(200, 150)
+	if before.R < 220 || before.G < 175 || before.B > 145 {
+		t.Fatalf("内联视频首帧未就绪时应显示封面占位而非黑底，got=%+v", before)
+	}
+
+	eng.deliverFirstFrame()
+	tt.Frame()
+	after := tt.Image().RGBAAt(200, 150)
+	if after.B < 180 || after.R > 80 {
+		t.Fatalf("内联视频首帧到达后应切换为真实蓝色画面，got=%+v", after)
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("内联视频封面占位存在 Untracked：%v", u)
 	}
 }

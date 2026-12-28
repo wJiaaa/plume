@@ -216,19 +216,24 @@ func (a *view) buildInlineVideoCanvas(
 			origin = boxEl.Bounds()
 			valid = origin.W > 4 && origin.H > 4
 		}
+		meta := ui.Untrack(thumbMemo.Get)
 		a.app.OpenVideoLightboxFor(paneID, state.VideoLightboxState{
-			Path:        resolved,
-			Title:       title,
-			StartPos:    mgr.ResumePosition(videoKey),
-			OriginRect:  origin,
-			OriginValid: valid,
-			OnClosePos:  func(pos time.Duration) { mgr.RecordPosition(videoKey, pos) },
+			Path:          resolved,
+			Title:         title,
+			StartPos:      mgr.ResumePosition(videoKey),
+			OriginRect:    origin,
+			OriginValid:   valid,
+			Poster:        meta.Bitmap,
+			NaturalWidth:  meta.Width,
+			NaturalHeight: meta.Height,
+			OnClosePos:    func(pos time.Duration) { mgr.RecordPosition(videoKey, pos) },
 		})
 	}
 
 	boxEl.Children(func() {
 		ui.DynamicOn(activePlayerMemo.Get, func(vp *ui.VideoPlayer) {
 			if vp != nil {
+				meta := ui.Untrack(thumbMemo.Get)
 				videoplayer.View(videoplayer.Options{
 					Key:             videoKey + "-vp",
 					Player:          vp,
@@ -236,6 +241,9 @@ func (a *view) buildInlineVideoCanvas(
 					Mode:            videoplayer.ModeInline,
 					Reduced:         readReduced,
 					Text:            kit.VideoPlayerText,
+					Poster:          meta.Bitmap,
+					NaturalWidth:    meta.Width,
+					NaturalHeight:   meta.Height,
 					OnOpenPreview:   openInPreview,
 					OnPosition:      func(pos time.Duration) { mgr.RecordPosition(videoKey, pos) },
 					OnOpenExternal:  func() { a.app.OpenLocalPath(resolved) },

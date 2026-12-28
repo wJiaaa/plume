@@ -365,8 +365,15 @@ func buildToolVideoThumbTile(a *state.App, h *Host, paneID, keyPrefix string, id
 				origin = tileEl.Bounds()
 				valid = origin.W > 4 && origin.H > 4
 			}
+			meta := ui.Untrack(metaMemo.Get)
 			a.OpenVideoLightboxFor(paneID, state.VideoLightboxState{
-				Path: vid.Path, Title: vid.Title, OriginRect: origin, OriginValid: valid,
+				Path:          vid.Path,
+				Title:         vid.Title,
+				OriginRect:    origin,
+				OriginValid:   valid,
+				Poster:        meta.Bitmap,
+				NaturalWidth:  meta.Width,
+				NaturalHeight: meta.Height,
 			})
 		},
 	})
