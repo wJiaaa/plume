@@ -37,6 +37,26 @@ func TestFormatWelcomeUserName(t *testing.T) {
 	}
 }
 
+func TestSetWelcomeUserNameForTestOverrideAndRestore(t *testing.T) {
+	base := resolveWelcomeUserName()
+	restoreOuter := SetWelcomeUserNameForTest("Kittors")
+	if got := resolveWelcomeUserName(); got != "Kittors" {
+		t.Fatalf("outer override got %q, want %q", got, "Kittors")
+	}
+	restoreEmpty := SetWelcomeUserNameForTest("")
+	if got := resolveWelcomeUserName(); got != "" {
+		t.Fatalf("empty override got %q, want empty", got)
+	}
+	restoreEmpty()
+	if got := resolveWelcomeUserName(); got != "Kittors" {
+		t.Fatalf("after inner restore got %q, want %q", got, "Kittors")
+	}
+	restoreOuter()
+	if got := resolveWelcomeUserName(); got != base {
+		t.Fatalf("after outer restore got %q, want %q", got, base)
+	}
+}
+
 func TestGreetingForLocalizedTimeOfDay(t *testing.T) {
 	zh := locales.In("zh-Hans")
 	en := locales.In("en")

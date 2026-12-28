@@ -61,6 +61,8 @@ func newWelcomeFoxHarness(t *testing.T, width, height float32, dark bool) *welco
 
 func newWelcomeFoxHarnessWithOpts(t *testing.T, opts welcomeFoxHarnessOpts) *welcomeFoxHarness {
 	t.Helper()
+	// 固定 7 字母测试称呼与晚间时段，避免不同开发机/CI 用户名长度和运行时刻改变问候语宽度。
+	t.Cleanup(chatrun.SetWelcomeUserNameForTest("Kittors"))
 	width, height := opts.width, opts.height
 	prefs := state.DefaultPreferences()
 	if opts.reduced {
@@ -100,7 +102,7 @@ func newWelcomeFoxHarnessWithOpts(t *testing.T, opts welcomeFoxHarnessOpts) *wel
 		}
 	}
 
-	h.tt = ui.NewTester(func() {
+	h.tt = ui.NewTesterWith(func() {
 		c := ui.Current()
 		mainWin := app.MainWindow()
 		palMemo := ui.NewMemo(func() theme.Palette {
@@ -152,14 +154,18 @@ func newWelcomeFoxHarnessWithOpts(t *testing.T, opts welcomeFoxHarnessOpts) *wel
 			})
 		})
 		BuildComposerAutocompletePopoverFor(app, h.host, mainWin, app.PaneScopeFor(cp))
-	}, width, height)
+	}, width, height, ui.TesterOptions{
+		Now: time.Date(2026, 12, 7, 21, 0, 0, 0, time.Local),
+	})
 
 	if opts.scale > 0 {
 		h.tt.SetScale(opts.scale)
 	}
-	if opts.locale != "" {
-		h.tt.SetLocale(opts.locale)
+	locale := opts.locale
+	if locale == "" {
+		locale = "zh-Hans"
 	}
+	h.tt.SetLocale(locale)
 	t.Cleanup(func() { h.tt.Close() })
 	for range 6 {
 		h.tt.Advance(16 * time.Millisecond)

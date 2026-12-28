@@ -6,6 +6,7 @@ import (
 	"os/user"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -25,11 +26,24 @@ import (
 )
 
 var (
-	welcomeUserNameOnce sync.Once
-	welcomeUserNameVal  string
+	welcomeUserNameOnce     sync.Once
+	welcomeUserNameVal      string
+	welcomeUserNameOverride atomic.Pointer[string]
 )
 
+// SetWelcomeUserNameForTest 供单元测试注入固定欢迎页称呼并返回恢复函数，消除跨机器用户名宽度漂移。
+func SetWelcomeUserNameForTest(name string) func() {
+	val := name
+	prev := welcomeUserNameOverride.Swap(&val)
+	return func() {
+		welcomeUserNameOverride.Store(prev)
+	}
+}
+
 func resolveWelcomeUserName() string {
+	if p := welcomeUserNameOverride.Load(); p != nil {
+		return *p
+	}
 	welcomeUserNameOnce.Do(func() {
 		var displayName, username string
 		if u, err := user.Current(); err == nil && u != nil {
