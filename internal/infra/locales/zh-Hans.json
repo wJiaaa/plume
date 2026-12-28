@@ -5650,6 +5650,7 @@
   "browserPluginName": "内置浏览器",
   "browserPluginDesc": "在右侧面板内直接浏览网页、调试元素，并为 Agent 提供受控网页交互工具。",
   "browserPanelTitle": "浏览器",
+  "browserTabSleeping": "已休眠",
   "browserNewTab": "新建标签页",
   "browserCloseTab": "关闭标签页",
   "browserNewWindow": "新建浏览器窗口",

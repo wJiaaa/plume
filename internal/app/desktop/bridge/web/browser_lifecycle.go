@@ -93,12 +93,14 @@ func (m *BrowserManager) OnTurnFinished(sessionID string) {
 	var (
 		wasLocked bool
 		syncs     []tabLockSyncItem
-		toClose   []BrowserPageHandle
+		toClose   []evictedTabHandle
+		nextDue   time.Time
 	)
+	now := m.now()
 	m.mutate(func(next *browserManagerState) bool {
 		wasLocked = false
 		syncs = syncs[:0]
-		toClose = toClose[:0]
+		toClose, nextDue = nil, time.Time{}
 		if pool := next.sessions[poolSID]; pool != nil {
 			for _, t := range pool.tabs {
 				if t.leases == nil {
@@ -106,6 +108,7 @@ func (m *BrowserManager) OnTurnFinished(sessionID string) {
 				}
 				if _, ok := t.leases[actor.ID]; ok {
 					delete(t.leases, actor.ID)
+					t.seenAt, t.lastTouched = now, m.touchSeq.Add(1)
 					wasLocked = true
 					if _, item := collectTabLockSync(t, "turn_finished"); item != nil {
 						syncs = append(syncs, *item)
@@ -121,16 +124,18 @@ func (m *BrowserManager) OnTurnFinished(sessionID string) {
 		}
 		refreshSessionLockSummary(next, poolSID)
 		if !hasAnyPoolLease(next.sessions[poolSID]) {
+			if next.turnActive[poolSID] {
+				touchPoolLoadedTabsLocked(next.sessions[poolSID], now)
+			}
 			delete(next.turnActive, poolSID)
 		}
-		toClose = evictExcessSessions(next)
+		toClose, nextDue = m.evictExcessTabsLocked(next, now, "", "")
 		return true
 	})
 	pushTabLockSyncs(syncs)
-	closeBrowserHandles(toClose)
-	if len(toClose) > 0 {
-		m.notifyChange()
-	} else if wasLocked {
+	m.finalizeEvictedTabs(toClose)
+	m.scheduleSleepTimer(nextDue)
+	if len(toClose) == 0 && wasLocked {
 		m.notifyActivity()
 	}
 }
@@ -178,12 +183,15 @@ func (m *BrowserManager) OnSessionDeleted(sessionID string) {
 		m.svc.RevokeLocalHTMLBySession(sid)
 	}
 	closeBrowserHandles(toClose)
+	m.rescheduleSleepTimerFromState()
 	m.persistTabsAsync()
 	m.notifyChange()
 }
 
 // CloseAll 关闭全部会话的 WebView 句柄并清空状态。
 func (m *BrowserManager) CloseAll() {
+	m.closed.Store(true)
+	m.cancelSleepTimer()
 	var toClose []BrowserPageHandle
 	m.mutate(func(next *browserManagerState) bool {
 		toClose = toClose[:0]
@@ -303,7 +311,8 @@ func (m *BrowserManager) upsertTabLease(
 			StepIndex: stepIndex, StepTotal: stepTotal, UpdatedAt: now,
 		}
 		next.turnActive[poolSID] = true
-		pool.lastTouched = m.touchSeq.Add(1)
+		touch := m.touchSeq.Add(1)
+		pool.lastTouched, t.lastTouched, t.seenAt = touch, touch, now
 		st, item := collectTabLockSync(t, "")
 		res = st
 		if item != nil {
@@ -426,6 +435,7 @@ func (m *BrowserManager) ReleaseTabAgentLock(sessionID, tabID, agentID, reason s
 			return false
 		}
 		delete(t.leases, targetAgent)
+		t.seenAt, t.lastTouched = m.now(), m.touchSeq.Add(1)
 		if _, item := collectTabLockSync(t, reason); item != nil {
 			syncs = append(syncs, *item)
 		}
@@ -462,6 +472,7 @@ func (m *BrowserManager) ReleaseAgentLockForActor(sessionID, agentID, reason str
 					changed = true
 				} else if _, ok := t.leases[targetAgent]; ok {
 					delete(t.leases, targetAgent)
+					t.seenAt, t.lastTouched = m.now(), m.touchSeq.Add(1)
 					changed = true
 				} else {
 					continue

@@ -24447,6 +24447,18 @@ func (msgs Messages) BrowserPanelTitle() string {
 	return Catalog.Format(msgs.locale, "browserPanelTitle", nil)
 }
 
+// BrowserTabSleeping says "已休眠"
+// in the language the app shows.
+func BrowserTabSleeping() string {
+	return Catalog.Say("browserTabSleeping", nil)
+}
+
+// BrowserTabSleeping says "已休眠"
+// in the language of msgs.
+func (msgs Messages) BrowserTabSleeping() string {
+	return Catalog.Format(msgs.locale, "browserTabSleeping", nil)
+}
+
 // BrowserNewTab says "新建标签页"
 // in the language the app shows.
 func BrowserNewTab() string {

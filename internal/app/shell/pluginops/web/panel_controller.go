@@ -315,69 +315,81 @@ func BrowserPanelTabMeta(
 	canMoveOut := onMoveTabToNewWindow != nil && (!isPopout || len(tabs) > 1)
 	inline := make([]stateplugins.PanelInlineTab, 0, len(tabs))
 	for _, tab := range tabs {
-		t := tab
-		title := formatInlineTabLabel(t, m.BrowserPanelTitle())
-		if t.ID == activeID {
+		title := formatInlineTabLabel(tab, m.BrowserPanelTitle())
+		if tab.ID == activeID {
 			meta.Title = title
 		}
-		icon := icons.Globe
-		if t.LocalPath != "" {
-			icon = icons.FileCode
-		}
-		fav := browserTabFavicon(mgr, poolSID, t.ID)
-		// 因为无 favicon 时统一展示 Lucide 矢量图标（icons.Globe / icons.FileCode），所以此处留空 BadgeText 避免回退为单字母方块。
-		badgeText := ""
-		badgeColorIdx := 0
-		var agColors []int
-		var agQueued []bool
-		for _, ag := range t.ActiveAgents {
-			agColors = append(agColors, ag.ColorIndex)
-			agQueued = append(agQueued, ag.Phase == browserdata.LockPhaseQueued)
-		}
-		tid := t.ID
-		var moveOutFn func()
-		if canMoveOut {
-			moveOutFn = func() { onMoveTabToNewWindow(panelTabID, poolSID, tid) }
-		}
-		inline = append(inline, stateplugins.PanelInlineTab{
-			ID:            tid,
-			Title:         title,
-			Tooltip:       formatBrowserTabTooltip(t),
-			Icon:          icon,
-			Favicon:       fav,
-			BadgeText:     badgeText,
-			BadgeColorIdx: badgeColorIdx,
-			Active:        tid == activeID,
-			Closable:      len(t.ActiveAgents) == 0,
-			Audible:       t.Audible,
-			AudioMuted:    t.AudioMuted,
-			AgentColors:   agColors,
-			AgentQueued:   agQueued,
-			AgentCount:    len(t.ActiveAgents),
-			OnSelect: func() {
-				if bctrl != nil {
-					bctrl.SetUserPinnedTab(pinKey, true)
-				}
-				// UI 交互切页忽略竞态下标签已关闭的瞬时错误，随即刷新局部视图。
-				_, _ = mgr.SwitchTab(poolSID, tid, false)
-				if bctrl != nil {
-					bctrl.NotifyLocal()
-				}
-			},
-			OnClose: func() {
-				closeInlineBrowserTab(ctrl, bctrl, svc, panelTabID, poolSID, baseKind, surfID, tid)
-			},
-			OnToggleMute: func() {
-				mgr.ToggleTabAudioMute(poolSID, tid)
-				if bctrl != nil {
-					bctrl.NotifyLocal()
-				}
-			},
-			OnMoveToNewWindow: moveOutFn,
-		})
+		inline = append(inline, buildInlineBrowserTab(
+			ctrl, bctrl, svc, mgr, panelTabID, poolSID, baseKind, surfID, pinKey,
+			tab, title, activeID, canMoveOut, onMoveTabToNewWindow,
+		))
 	}
 	meta.InlineTabs = inline
 	return meta
+}
+
+func buildInlineBrowserTab(
+	ctrl PanelController,
+	bctrl *BrowserPanelController,
+	svc *deskweb.Service,
+	mgr *deskweb.BrowserManager,
+	panelTabID int,
+	poolSID, baseKind, surfID, pinKey string,
+	t deskweb.TabInfo,
+	title, activeID string,
+	canMoveOut bool,
+	onMoveTabToNewWindow func(panelTabID int, poolSID, tabID string),
+) stateplugins.PanelInlineTab {
+	icon := icons.Globe
+	if t.LocalPath != "" {
+		icon = icons.FileCode
+	}
+	var agColors []int
+	var agQueued []bool
+	for _, ag := range t.ActiveAgents {
+		agColors = append(agColors, ag.ColorIndex)
+		agQueued = append(agQueued, ag.Phase == browserdata.LockPhaseQueued)
+	}
+	tid := t.ID
+	var moveOutFn func()
+	if canMoveOut {
+		moveOutFn = func() { onMoveTabToNewWindow(panelTabID, poolSID, tid) }
+	}
+	return stateplugins.PanelInlineTab{
+		ID:          tid,
+		Title:       title,
+		Tooltip:     formatBrowserTabTooltip(t),
+		Icon:        icon,
+		Favicon:     browserTabFavicon(mgr, poolSID, tid),
+		Active:      tid == activeID,
+		Sleeping:    t.Sleeping && tid != activeID,
+		Closable:    len(t.ActiveAgents) == 0,
+		Audible:     t.Audible,
+		AudioMuted:  t.AudioMuted,
+		AgentColors: agColors,
+		AgentQueued: agQueued,
+		AgentCount:  len(t.ActiveAgents),
+		OnSelect: func() {
+			if bctrl != nil {
+				bctrl.SetUserPinnedTab(pinKey, true)
+			}
+			// UI 交互切页忽略竞态下标签已关闭的瞬时错误，随即刷新局部视图。
+			_, _ = mgr.SwitchTab(poolSID, tid, false)
+			if bctrl != nil {
+				bctrl.NotifyLocal()
+			}
+		},
+		OnClose: func() {
+			closeInlineBrowserTab(ctrl, bctrl, svc, panelTabID, poolSID, baseKind, surfID, tid)
+		},
+		OnToggleMute: func() {
+			mgr.ToggleTabAudioMute(poolSID, tid)
+			if bctrl != nil {
+				bctrl.NotifyLocal()
+			}
+		},
+		OnMoveToNewWindow: moveOutFn,
+	}
 }
 
 func listBrowserTabsForPanelTab(
@@ -454,14 +466,14 @@ func browserTabFavicon(mgr *deskweb.BrowserManager, poolSID, tabID string) *ui.B
 	if mgr == nil || tabID == "" {
 		return nil
 	}
-	_, handle, _, ok := mgr.TryResolveHandle(poolSID, tabID)
-	if !ok || handle == nil {
-		return nil
+	if _, handle, _, ok := mgr.TryResolveHandle(poolSID, tabID); ok && handle != nil {
+		if fp, ok := handle.(interface{ Favicon() *ui.Bitmap }); ok && fp != nil {
+			if bmp := fp.Favicon(); bmp != nil {
+				return bmp
+			}
+		}
 	}
-	if fp, ok := handle.(interface{ Favicon() *ui.Bitmap }); ok && fp != nil {
-		return fp.Favicon()
-	}
-	return nil
+	return mgr.CachedTabFavicon(poolSID, tabID)
 }
 
 func closeInlineBrowserTab(
@@ -590,7 +602,13 @@ func formatBrowserTabTooltip(t deskweb.TabInfo) string {
 	host := cleanBrowserHost(t.URL)
 	var parts []string
 	if title != "" {
-		parts = append(parts, title)
+		if t.Sleeping && !t.ActiveForUser {
+			parts = append(parts, locales.BrowserTabSleeping()+" · "+title)
+		} else {
+			parts = append(parts, title)
+		}
+	} else if t.Sleeping && !t.ActiveForUser {
+		parts = append(parts, locales.BrowserTabSleeping())
 	}
 	if host != "" && host != title {
 		parts = append(parts, host)

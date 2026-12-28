@@ -226,7 +226,8 @@ func TestMultiAgentSameTabSerialGateCancelAndIncrementalQuickProbe(t *testing.T)
 		}
 		tabIDs = append(tabIDs, info.ID)
 	}
-	targetID := tabIDs[3]
+	// 12 页场景下保留最近 5 个后台活页，选取仍处保活窗口内的非激活标签校验增量锁定去重。
+	targetID := tabIDs[len(tabIDs)-2]
 	for range 5 {
 		mgr.SetTabAgentLock("sess-perf", targetID, AgentActor{ID: "fast"}, "检查卡片", 1, 3)
 	}

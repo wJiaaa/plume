@@ -43,10 +43,11 @@ type inlineTabLeadingKey struct {
 	badgeText string
 	badgeIdx  int
 	iconPtr   *ui.SVG
+	sleeping  bool
 }
 
 // buildInlineTabLeading 渲染内联顶栏标签左侧的页面标识：
-// 永远优先展示真实站点 Favicon，其次柔和首字母站点徽章，最后回落到常规图标，
+// 永远优先展示真实站点 Favicon，其次柔和首字母站点徽章，最后回落到常规图标（休眠且无图标时用柔淡月亮图标），
 // 绝不用状态小圆点覆盖网站 Logo。
 func buildInlineTabLeading(
 	pal ui.Reader[theme.Palette],
@@ -58,35 +59,46 @@ func buildInlineTabLeading(
 		if !ok {
 			return inlineTabLeadingKey{iconPtr: icons.Globe}
 		}
+		sleeping := it.Sleeping && !it.Active
 		if it.Favicon != nil {
-			return inlineTabLeadingKey{favPtr: it.Favicon}
+			return inlineTabLeadingKey{favPtr: it.Favicon, sleeping: sleeping}
 		}
 		if it.BadgeText != "" {
-			return inlineTabLeadingKey{badgeText: it.BadgeText, badgeIdx: it.BadgeColorIdx}
+			return inlineTabLeadingKey{badgeText: it.BadgeText, badgeIdx: it.BadgeColorIdx, sleeping: sleeping}
 		}
 		ic := it.Icon
-		if ic == nil {
+		if sleeping {
+			ic = icons.Moon
+		} else if ic == nil {
 			ic = icons.Globe
 		}
-		return inlineTabLeadingKey{iconPtr: ic}
+		return inlineTabLeadingKey{iconPtr: ic, sleeping: sleeping}
 	})
 	ui.DynamicOn(leadingMemo.Get, func(lk inlineTabLeadingKey) {
 		if lk.favPtr != nil {
-			ui.Box().Key("panel-inline-fav-"+keySuffix).Style(
+			box := ui.Box().Key("panel-inline-fav-"+keySuffix).Style(
 				s.Width(14), s.Height(14), s.Radius(3), s.Overflow(s.Clip), s.NoShrink(true),
-			).Children(func() {
+			)
+			if lk.sleeping {
+				box.Style(s.Opacity(0.48))
+			}
+			box.Children(func() {
 				ui.Image(lk.favPtr).Fit(ui.Contain).Style(s.Width(14), s.Height(14), s.NoShrink(true))
 			})
 			return
 		}
 		if lk.badgeText != "" {
 			badgeIdx := lk.badgeIdx
-			ui.Box().Key("panel-inline-badge-"+keySuffix).Style(
+			box := ui.Box().Key("panel-inline-badge-"+keySuffix).Style(
 				s.Width(14), s.Height(14), s.Radius(4), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 					return s.Background(inlineHeaderSemanticColor(cur, badgeIdx).Alpha(0.16))
 				}),
-			).Children(func() {
+			)
+			if lk.sleeping {
+				box.Style(s.Opacity(0.48))
+			}
+			box.Children(func() {
 				ui.Text(lk.badgeText).Style(
 					s.FontSize(9.5), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
 					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
@@ -100,7 +112,10 @@ func buildInlineTabLeading(
 		if ic == nil {
 			ic = icons.Globe
 		}
-		ui.Icon(ic).Key("panel-inline-ico-"+keySuffix).Style(s.Width(13), s.Height(13), s.NoShrink(true))
+		ico := ui.Icon(ic).Key("panel-inline-ico-"+keySuffix).Style(s.Width(13), s.Height(13), s.NoShrink(true))
+		if lk.sleeping {
+			ico.Style(s.Opacity(0.62))
+		}
 	})
 }
 
@@ -282,9 +297,12 @@ func (c *Controller) buildPanelInlineTabChip(
 			ExtraStyle: []s.Attr{
 				s.Height(s.Fill), s.Padding(0, 4, 0, 8), s.Align(s.Center), s.Cursor(controlCursor),
 				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					it, ok := readInline()
 					fg := cur.Icon
 					if isCurrent() {
 						fg = cur.Ink
+					} else if ok && it.Sleeping {
+						fg = cur.InkFaint
 					}
 					return s.Of(s.TextColor(fg), s.GroupHover(s.TextColor(cur.Ink)), theme.HoverAttr(cur.Animating))
 				}),

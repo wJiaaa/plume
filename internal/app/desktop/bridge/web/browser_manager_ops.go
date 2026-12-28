@@ -145,19 +145,23 @@ func (m *BrowserManager) SwitchTab(sessionID, tabID string, forAgent bool) (TabI
 func (m *BrowserManager) SwitchTabForActor(sessionID string, actor AgentActor, tabID string, forAgent bool) (TabInfo, error) {
 	sid, normActor := m.ResolveActor(sessionID, actor.ID, actor.Label)
 	var (
-		info  TabInfo
-		h     BrowserPageHandle
-		found bool
+		info    TabInfo
+		h       BrowserPageHandle
+		found   bool
+		toEvict []evictedTabHandle
+		nextDue time.Time
 	)
+	now := m.now()
 	m.mutate(func(next *browserManagerState) bool {
-		info, h, found = TabInfo{}, nil, false
+		info, h, found, toEvict, nextDue = TabInfo{}, nil, false, nil, time.Time{}
 		pool := next.sessions[sid]
 		t := findTab(pool, tabID)
 		if t == nil {
 			return false
 		}
 		found = true
-		pool.lastTouched = m.touchSeq.Add(1)
+		touch := m.touchSeq.Add(1)
+		pool.lastTouched = touch
 		if forAgent {
 			if pool.agentTabs == nil {
 				pool.agentTabs = map[string]string{}
@@ -165,17 +169,27 @@ func (m *BrowserManager) SwitchTabForActor(sessionID string, actor AgentActor, t
 			pool.agentTabs[normActor.ID] = t.id
 			pool.agentActiveID = t.id
 		} else {
+			prevID := pool.activeIDForSurface(t.surfaceID)
+			if prevID != "" && prevID != t.id {
+				if prevTab := findTab(pool, prevID); prevTab != nil {
+					prevTab.seenAt = now
+				}
+			}
 			pool.userActiveID = t.id
 			if t.surfaceID != "" {
 				pool.setSurfaceActive(t.surfaceID, t.id)
 			}
 		}
+		t.lastTouched, t.seenAt = touch, now
 		info, h = tabToInfoForSurface(pool, t, t.surfaceID)
+		toEvict, nextDue = m.evictExcessTabsLocked(next, now, sid, t.id)
 		return true
 	})
 	if !found {
 		return TabInfo{}, ErrTabNotFound
 	}
+	m.finalizeEvictedTabs(toEvict)
+	m.scheduleSleepTimer(nextDue)
 	hydrateTabInfoFromHandle(&info, h)
 	if !forAgent {
 		m.persistTabsAsync()
@@ -260,6 +274,7 @@ func (m *BrowserManager) CloseTab(sessionID, tabID string) error {
 	if handle != nil {
 		handle.Close()
 	}
+	m.rescheduleSleepTimerFromState()
 	m.persistTabsAsync()
 	m.notifyChange()
 	return nil
@@ -337,7 +352,11 @@ func (m *BrowserManager) syncTabMeta(sid, tabID string, h BrowserPageHandle) {
 			return false
 		}
 		if u != "" && !strings.HasPrefix(u, LocalScheme+"://") && !isBlankOrUncommittedURL(u) && t.url != u {
+			if pageOriginKey(t.url) != pageOriginKey(u) {
+				t.cachedFavicon = nil
+			}
 			t.url = u
+			t.sessionState = nil
 			// 页内跳转更新 http/https 目标，确保 LRU 休眠或重启后回到最新浏览页而非初始入口页。
 			if t.target.Kind == TargetHTTP && resolvedHTTP != nil {
 				t.target = *resolvedHTTP
@@ -361,6 +380,17 @@ func (m *BrowserManager) defaultViewport() ViewportSpec {
 		zoom = m.settings.Get().DefaultZoom
 	}
 	return browserdata.NormalizeViewport(ViewportSpec{Zoom: zoom})
+}
+
+func touchPoolLoadedTabsLocked(pool *sessionPool, now time.Time) {
+	if pool == nil {
+		return
+	}
+	for _, t := range pool.tabs {
+		if t != nil && t.loaded && t.handle != nil {
+			t.seenAt = now
+		}
+	}
 }
 
 func loadedHandlesInState(st *browserManagerState, sid string) []BrowserPageHandle {

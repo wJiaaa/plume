@@ -173,7 +173,8 @@ func (h *Host) browserPanelDeps(v pluginsurface.View) viewsbrowser.Deps {
 			}
 			poolSID := resolvePoolSID()
 			mgr := svc.BrowserManager()
-			if v.Popout && surfID != "" {
+			// 主窗停靠面板与独立弹出窗均须向 BrowserManager 上报可见态，用于区分屏幕活跃页与 5 槽后台休眠池。
+			if surfID != "" {
 				mgr.SetSurfaceVisible(poolSID, surfID, shown)
 			}
 			if shown {

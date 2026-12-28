@@ -77,6 +77,14 @@ type browserSecurityStore struct {
 	sitePerms    sync.Map // string(origin|perm) -> bool
 }
 
+func hasPendingSecurityPrompt(h BrowserPageHandle) bool {
+	sp, ok := h.(SecurityPromptPage)
+	if !ok || sp == nil {
+		return false
+	}
+	return sp.PendingCertError() != nil || sp.PendingAuthPrompt() != nil || sp.PendingPermissionPrompt() != nil
+}
+
 func (s *browserSecurityStore) clear() {
 	if s == nil {
 		return

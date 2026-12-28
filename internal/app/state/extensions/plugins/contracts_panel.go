@@ -69,6 +69,7 @@ type PanelInlineTab struct {
 	BadgeText         string
 	BadgeColorIdx     int
 	Active            bool
+	Sleeping          bool
 	Closable          bool
 	Audible           bool
 	AudioMuted        bool

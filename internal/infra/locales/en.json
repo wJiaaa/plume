@@ -2015,6 +2015,7 @@
   "browserPluginName": "Built-in Browser",
   "browserPluginDesc": "Browse web pages beside your workspace, inspect elements, and provide controlled browser tools to the Agent.",
   "browserPanelTitle": "Browser",
+  "browserTabSleeping": "Sleeping",
   "browserNewTab": "New tab",
   "browserCloseTab": "Close tab",
   "browserNewWindow": "New browser window",

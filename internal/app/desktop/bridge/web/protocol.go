@@ -178,13 +178,14 @@ type PageCreateRequest struct {
 	OnBeforeLoad     func(pg *mygo.Page) error
 }
 
-// BrowserPageCreateRequest 描述内置浏览器标签页的创建参数（携带五元组绑定与策略上下文）。
+// BrowserPageCreateRequest 描述内置浏览器标签页的创建参数（携带五元组绑定、策略上下文与可选休眠会话快照）。
 type BrowserPageCreateRequest struct {
-	Binding    PageBinding
-	Target     ResolvedTarget
-	PolicyOpts PolicyOptions
-	Factory    WebViewFactory
-	FromAgent  bool
+	Binding      PageBinding
+	Target       ResolvedTarget
+	PolicyOpts   PolicyOptions
+	Factory      WebViewFactory
+	FromAgent    bool
+	SessionState []byte
 }
 
 // PageDriver 抽象底层 WebView 页面与浏览器会话创建驱动，允许生产 MyGo 驱动与无头测试夹具互换。
