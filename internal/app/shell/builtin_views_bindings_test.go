@@ -1,6 +1,6 @@
 // builtin_views_bindings_test.go 验证 T03 内置插件原生视图静态绑定全集与负例拒载：
-// 经真实主壳装配（initPluginUIManager + RegisterBuiltinContractPlugins + CatalogSnapshot）核验全部 10 份内置清单
-// 与 17 项静态原生键一一对应，并逐项拒绝缺失、重复、错来源、未知槽位、孤儿键与双生产者。
+// 经真实主壳装配（initPluginUIManager + RegisterBuiltinContractPlugins + CatalogSnapshot）核验全部 8 份内置清单
+// 与 15 项静态原生键一一对应，并逐项拒绝缺失、重复、错来源、未知槽位、孤儿键与双生产者。
 package shell
 
 import (
@@ -23,11 +23,9 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// expectedBuiltinPluginIDs 列出全部 10 个内置纯契约插件标识（ops/usage 与 vcs/worktree 已收归本体原生模块）。
+// expectedBuiltinPluginIDs 列出全部 8 个内置纯契约插件标识（ops/usage 与 vcs/worktree 已收归本体原生模块）。
 var expectedBuiltinPluginIDs = []string{
-	"plume.bots",
 	"plume.browser",
-	"plume.festival",
 	"plume.image",
 	"plume.preview",
 	"plume.session-status-cards",
@@ -37,7 +35,7 @@ var expectedBuiltinPluginIDs = []string{
 	"plume.subagents",
 }
 
-// expected19BuiltinNativeKeys 列出全部 17 项内置原生视图静态键（ops/usage 与 vcs/worktree 已收归本体，不含已退役的 V05 sessions 与已迁出的 V03 scheduled、V04 review、V15–V16/V15b pull-requests、V17 gallery 与 V19–V20 ssh）。
+// expected19BuiltinNativeKeys 列出全部 15 项内置原生视图静态键（ops/usage 与 vcs/worktree 已收归本体，不含已退役的 V05 sessions 与已迁出的 V03 scheduled、V04 review、V15–V16/V15b pull-requests、V17 gallery、V19–V20 ssh 与 V26–V27 bots）。
 var expected19BuiltinNativeKeys = []struct {
 	code string
 	key  pluginui.NativeViewKey
@@ -57,8 +55,6 @@ var expected19BuiltinNativeKeys = []struct {
 	{"V22", pluginui.NativeViewKey{PluginID: "plume.preview", Slot: pluginapi.UISlotPanel, SlotID: "preview-panel"}},
 	{"V23", pluginui.NativeViewKey{PluginID: "plume.browser", Slot: pluginapi.UISlotPanel, SlotID: "browser-panel"}},
 	{"V24", pluginui.NativeViewKey{PluginID: "plume.browser", Slot: pluginapi.UISlotNativeSettings, SlotID: "browser-settings"}},
-	{"V26", pluginui.NativeViewKey{PluginID: "plume.bots", Slot: pluginapi.UISlotPage, SlotID: "bots"}},
-	{"V27", pluginui.NativeViewKey{PluginID: "plume.bots", Slot: pluginapi.UISlotPageSidebar, SlotID: "bots-sidebar"}},
 }
 
 func collectBuiltinSlotCatalog(pluginRT *pluginruntime.Runtime) []pluginui.ExternalSlotEntry {
@@ -81,7 +77,7 @@ func collectBuiltinSlotCatalog(pluginRT *pluginruntime.Runtime) []pluginui.Exter
 	return catalog
 }
 
-// newBuiltinPluginsHarness 按桌面启动流程装配真实的 15 个内置契约插件并接好插件界面，返回测试主壳与插件运行时。
+// newBuiltinPluginsHarness 按桌面启动流程装配真实的内置契约插件并接好插件界面，返回测试主壳与插件运行时。
 func newBuiltinPluginsHarness(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	t.Helper()
 	h := newHarness(t)
@@ -108,11 +104,11 @@ func newBuiltinPluginsHarness(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	return h, pluginRT
 }
 
-// TestBuiltinViewBindings 按 T03 验收规程对 10 个内置契约清单与 17 项静态原生视图绑定执行真实主壳装配及全套负例校验。
+// TestBuiltinViewBindings 按 T03 验收规程对 8 个内置契约清单与 15 项静态原生视图绑定执行真实主壳装配及全套负例校验。
 func TestBuiltinViewBindings(t *testing.T) {
 	h, pluginRT := newBuiltinPluginsHarness(t)
 
-	// 1. 核验真实 CatalogSnapshot 恰好发现 10 个 OriginBuiltin 契约插件且全部处于启用可发现状态。
+	// 1. 核验真实 CatalogSnapshot 恰好发现 8 个 OriginBuiltin 契约插件且全部处于启用可发现状态。
 	snap := pluginRT.CatalogSnapshot()
 	var builtinIDs []string
 	for _, entry := range snap {
@@ -129,10 +125,10 @@ func TestBuiltinViewBindings(t *testing.T) {
 		t.Fatalf("内置契约插件全集不符：\ngot (%d): %v\nwant(%d): %v", len(builtinIDs), builtinIDs, len(expectedBuiltinPluginIDs), expectedBuiltinPluginIDs)
 	}
 
-	// 2. 核验真实目录与 17 项静态原生键精确一一对应，ValidateBuiltinViewBindings 返回 nil。
+	// 2. 核验真实目录与 15 项静态原生键精确一一对应，ValidateBuiltinViewBindings 返回 nil。
 	catalog := collectBuiltinSlotCatalog(pluginRT)
 	if err := h.app.pluginUIMgr.ValidateBuiltinViewBindings(catalog); err != nil {
-		t.Fatalf("ValidateBuiltinViewBindings 应通过真实 10 清单 + 17 键装配，实际错误: %v", err)
+		t.Fatalf("ValidateBuiltinViewBindings 应通过真实 9 清单 + 15 键装配，实际错误: %v", err)
 	}
 
 	expectedSet := make(map[pluginui.NativeViewKey]string, len(expected19BuiltinNativeKeys))
@@ -158,8 +154,8 @@ func TestBuiltinViewBindings(t *testing.T) {
 			t.Fatalf("保留声明式/命令槽位 %s/%s/%s 不应注册为原生视图键", key.PluginID, key.Slot, key.SlotID)
 		}
 	}
-	if len(catalogNativeCount) != 17 {
-		t.Fatalf("期望在真实内置清单中命中 17 项静态原生键，实际=%d", len(catalogNativeCount))
+	if len(catalogNativeCount) != 15 {
+		t.Fatalf("期望在真实内置清单中命中 15 项静态原生键，实际=%d", len(catalogNativeCount))
 	}
 	for _, item := range expected19BuiltinNativeKeys {
 		if cnt := catalogNativeCount[item.key]; cnt != 1 {
@@ -167,11 +163,10 @@ func TestBuiltinViewBindings(t *testing.T) {
 		}
 	}
 
-	// 3. 负例一：缺失强制原生槽位绑定（如 V13b subagent-delivery、V27 bots-sidebar、V18 image-card）→ ValidateBuiltinViewBindings 报错。
+	// 3. 负例一：缺失强制原生槽位绑定（如 V13b subagent-delivery、V18 image-card）→ ValidateBuiltinViewBindings 报错。
 	t.Run("missing_mandatory_binding_rejected", func(t *testing.T) {
 		for _, omit := range []pluginui.NativeViewKey{
 			{PluginID: "plume.subagents", Slot: pluginapi.UISlotAgentDelivery, SlotID: "subagent-delivery"},
-			{PluginID: "plume.bots", Slot: pluginapi.UISlotPageSidebar, SlotID: "bots-sidebar"},
 			{PluginID: "plume.image", Slot: pluginapi.UISlotToolCard, SlotID: "image-card"},
 		} {
 			mgr := pluginui.NewManager(pluginui.ManagerConfig{})
@@ -253,8 +248,8 @@ func TestBuiltinViewBindings(t *testing.T) {
 			{PluginID: "plume.side-chat", Slot: pluginapi.UISlotQuoteAction, SlotID: "ask-side-chat"},
 			{PluginID: "plume.spawn-session", Slot: pluginapi.UISlotEnvironmentSection, SlotID: "started-sessions"},
 			{PluginID: "plume.session-status-cards", Slot: pluginapi.UISlotSessionMark, SlotID: "session-cards-mark"},
-			{PluginID: "", Slot: pluginapi.UISlotPage, SlotID: "bots"},
-			{PluginID: "plume.bots", Slot: pluginapi.UISlotPage, SlotID: ""},
+			{PluginID: "", Slot: pluginapi.UISlotPage, SlotID: roomsPageSlot},
+			{PluginID: roomsPluginID, Slot: pluginapi.UISlotPage, SlotID: ""},
 		}
 		for _, k := range badSlotKeys {
 			if err := mgr.RegisterNativeView(k, func(pluginsurface.View) {}); err == nil {
@@ -262,7 +257,7 @@ func TestBuiltinViewBindings(t *testing.T) {
 			}
 		}
 
-		// 注册全部 17 项后追加一个清单未声明的孤儿键与一个同 ID 错槽位键。
+		// 注册全部 15 项后追加一个清单未声明的孤儿键与一个同 ID 错槽位键。
 		for _, item := range expected19BuiltinNativeKeys {
 			if err := mgr.RegisterNativeView(item.key, func(pluginsurface.View) {}); err != nil {
 				t.Fatalf("预注册 %+v 失败: %v", item.key, err)
@@ -305,11 +300,14 @@ func TestBuiltinViewBindings(t *testing.T) {
 			t.Fatalf("双插件重复占用 request_card 必须报错，实际 err=%v", err)
 		}
 
-		catDupSidebar := append(slices.Clone(catalog), pluginui.ExternalSlotEntry{
-			PluginID: "plume.bots",
-			Origin:   string(pluginhost.OriginBuiltin),
-			Slot:     pluginapi.UISlotDecl{Kind: pluginapi.UISlotPageSidebar, ID: "bots-sidebar-dup", PageID: "bots"},
-		})
+		catDupSidebar := slices.Clone(catalog)
+		for _, id := range []string{"rooms-sidebar", "rooms-sidebar-dup"} {
+			catDupSidebar = append(catDupSidebar, pluginui.ExternalSlotEntry{
+				PluginID: roomsPluginID,
+				Origin:   string(pluginhost.OriginBuiltin),
+				Slot:     pluginapi.UISlotDecl{Kind: pluginapi.UISlotPageSidebar, ID: id, PageID: roomsPageSlot},
+			})
+		}
 		if err := h.app.pluginUIMgr.ValidateBuiltinViewBindings(catDupSidebar); err == nil || !strings.Contains(err.Error(), "duplicate builtin page_sidebar") {
 			t.Fatalf("同页双 page_sidebar 必须报错，实际 err=%v", err)
 		}

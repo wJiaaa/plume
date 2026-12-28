@@ -506,6 +506,15 @@ func TestPanelMaximizeTopRowPillAndEnvSmooth(t *testing.T) {
 	}
 }
 
+func findTopRowText(h *harness, text string) (ui.Rect, bool) {
+	for _, info := range h.tester.AccessAll() {
+		if info.Name == text && info.Bounds.W > 0.5 && info.Bounds.H > 0.5 && info.Bounds.Y < kit.MainToolbarHeight-0.5 {
+			return info.Bounds, true
+		}
+	}
+	return ui.Rect{}, false
+}
+
 func findUnclippedTextInArea(tt *ui.Tester, text string, minY, maxY float32) (ui.Rect, bool) {
 	for _, in := range tt.AccessAll() {
 		if in.Name == text && in.UnclippedBounds.W > 0.5 && in.UnclippedBounds.H > 0.5 &&
@@ -524,7 +533,7 @@ func cropTopRegion(img image.Image, h int) image.Image {
 	return out
 }
 
-func TestGroupPagePanelMaximizeFrozenBodyAndHeader(t *testing.T) {
+func TestPluginPagePanelMaximizeFrozenBody(t *testing.T) {
 	m := locales.In("zh-Hans")
 	h := newHarness(t)
 	h.app.platformOS = "darwin"
@@ -536,8 +545,8 @@ func TestGroupPagePanelMaximizeFrozenBodyAndHeader(t *testing.T) {
 	h.app.BumpUpd()
 	h.settle()
 
-	_, _, groupAName, _, _, _ := seedBotsTwoGroups(t, h)
-	h.app.actions.OpenRailPage(botsPageSurface)
+	const groupAName = "顶行验收群甲"
+	openRoomsShell(t, h).add(testRoom{Name: groupAName, Dir: t.TempDir()})
 	h.app.SetSidebarOpen(true)
 	h.syncLayoutSignals()
 	h.app.SidebarSignals().BumpShortcuts()
@@ -550,25 +559,21 @@ func TestGroupPagePanelMaximizeFrozenBodyAndHeader(t *testing.T) {
 	}
 	h.applyUntil("群 A 就绪", func() bool {
 		h.tester.Frame()
-		_, okGear := h.tester.AccessByRole(ui.RoleButton, m.BotsTabConfig())
+		_, okGear := h.tester.AccessByRole(ui.RoleButton, roomsConfigLabel)
 		_, okToggle := h.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen())
-		return okGear && okToggle && h.tester.HasText(m.BotsGroupPlaceholder(groupAName))
+		return okGear && okToggle
 	})
 	h.setPanelOpen(true)
 	h.notifyWithLayout()
 	h.settle()
 
-	baseTopTitle, ok := findUnclippedTextInArea(h.tester, groupAName, 0, kit.MainToolbarHeight)
-	if !ok {
-		t.Fatal("基准帧找不到群聊顶行群名")
-	}
 	baseBodyTitle, ok := findUnclippedTextInArea(h.tester, groupAName, kit.MainToolbarHeight, 760)
 	if !ok {
 		t.Fatal("基准帧找不到群聊正文群名")
 	}
-	baseGearInfo, ok := h.tester.AccessByRole(ui.RoleButton, m.BotsTabConfig())
+	baseGearInfo, ok := h.tester.AccessByRole(ui.RoleButton, roomsConfigLabel)
 	if !ok {
-		t.Fatal("基准帧找不到群聊顶行齿轮")
+		t.Fatal("基准帧找不到页内配置按钮")
 	}
 	baseGear := baseGearInfo.UnclippedBounds
 
@@ -588,14 +593,11 @@ func TestGroupPagePanelMaximizeFrozenBodyAndHeader(t *testing.T) {
 			if r, ok := findPanelMaxBtnBounds(h.tester, m); ok {
 				fsXs = append(fsXs, r.X)
 			}
-			if r, ok := findUnclippedTextInArea(h.tester, groupAName, 0, kit.MainToolbarHeight); ok {
-				assertFrozenRect(phase, i, "顶行群名", r, baseTopTitle)
-			}
 			if r, ok := findUnclippedTextInArea(h.tester, groupAName, kit.MainToolbarHeight, 760); ok {
 				assertFrozenRect(phase, i, "正文群名", r, baseBodyTitle)
 			}
-			if info, ok := h.tester.AccessByRole(ui.RoleButton, m.BotsTabConfig()); ok {
-				assertFrozenRect(phase, i, "顶行齿轮", info.UnclippedBounds, baseGear)
+			if info, ok := h.tester.AccessByRole(ui.RoleButton, roomsConfigLabel); ok {
+				assertFrozenRect(phase, i, "页内配置按钮", info.UnclippedBounds, baseGear)
 			}
 			if i == 0 || i == 2 || i == 5 || i == 8 || i == 14 || i == 22 {
 				shots = append(shots, cropTopRegion(h.tester.Image(), 280))

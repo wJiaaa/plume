@@ -2,6 +2,8 @@
 package form
 
 import (
+	"unicode/utf8"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -35,6 +37,7 @@ type TextFieldSpec struct {
 	Monospace     bool // true 时使用等宽字体（适用于命令、路径、JSON 等代码型输入）
 	NoInputMethod bool // 为 true 时禁用系统输入法组合（适用于密码、API Key、URL 与快捷键等非自然语言输入）
 	AutoFocus     bool
+	CaretEnd      bool // 为 true 时内容被程序改写后光标移到末尾（默认停在原位，接着打的字会插进中间）
 	Disabled      bool
 	Ref           *ui.Element // 可选输入框元素引用捕获（替代 0.x 的 Handle *ui.Handle）
 	OnChange      func(string)
@@ -138,8 +141,12 @@ func TextField(spec TextFieldSpec) (box, input ui.Element) {
 		if spec.OnSubmit != nil {
 			ti.OnSubmit(spec.OnSubmit)
 		}
-		if spec.OnChange != nil {
-			ti.OnChange(func() { spec.OnChange(val.Peek()) })
+		onChange := spec.OnChange
+		if spec.CaretEnd {
+			onChange = caretEndOnRewrite(val, func(end int) { ti.SetTextSelection(end, end) }, onChange)
+		}
+		if onChange != nil {
+			ti.OnChange(func() { onChange(val.Peek()) })
 		}
 		input = ti.Key(spec.InputKey)
 		if labelFn != nil {
@@ -195,6 +202,7 @@ type TextAreaSpec struct {
 	Monospace   bool // true 时使用等宽字体（适用于脚本、命令或结构化配置输入）
 	Invalid     bool
 	AutoFocus   bool
+	CaretEnd    bool // 同 TextFieldSpec.CaretEnd
 	Disabled    bool
 	Ref         *ui.Element
 	OnChange    func(string)
@@ -279,8 +287,12 @@ func TextArea(spec TextAreaSpec) (box, input ui.Element) {
 		if spec.OnTextKey != nil {
 			ta.OnTextKey(spec.OnTextKey)
 		}
-		if spec.OnChange != nil {
-			ta.OnChange(func() { spec.OnChange(val.Peek()) })
+		onChange := spec.OnChange
+		if spec.CaretEnd {
+			onChange = caretEndOnRewrite(val, func(end int) { ta.SetTextSelection(end, end) }, onChange)
+		}
+		if onChange != nil {
+			ta.OnChange(func() { onChange(val.Peek()) })
 		}
 		input = ta.Key(spec.InputKey)
 		if labelFn != nil {
@@ -414,4 +426,21 @@ func renderInputClearButton(key string, labelFn func() string, val *ui.Signal[st
 			},
 		})
 	})
+}
+
+// caretEndOnRewrite 在 val 被程序改写（而不是用户键入）时调用 moveTo 把光标移到末尾，返回的函数须作为键入回调。
+func caretEndOnRewrite(val *ui.Signal[string], moveTo func(end int), onChange func(string)) func(string) {
+	typed := val.Peek()
+	ui.Watch(val.Get, func(next, _ string) {
+		if next != typed {
+			typed = next
+			moveTo(utf8.RuneCountInString(next))
+		}
+	})
+	return func(next string) {
+		typed = next
+		if onChange != nil {
+			onChange(next)
+		}
+	}
 }

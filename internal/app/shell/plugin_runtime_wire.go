@@ -1,4 +1,4 @@
-// plugin_runtime_wire.go 负责 10 个纯契约内置插件的静态登记、UI 管理器装配、
+// plugin_runtime_wire.go 负责 8 个纯契约内置插件的静态登记、UI 管理器装配、
 // 单次提交的能力宿主绑定（capabilities.Bind）以及幂等 LIFO 反注册。
 package shell
 
@@ -30,12 +30,10 @@ import (
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
 	"plume/internal/infra/redact"
-	collabbots "plume/internal/plugin/builtin/collab/bots"
 	collabsessions "plume/internal/plugin/builtin/collab/sessions"
 	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
 	collabspawnsession "plume/internal/plugin/builtin/collab/spawnsession"
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
-	opsfestival "plume/internal/plugin/builtin/ops/festival"
 	opsimage "plume/internal/plugin/builtin/ops/image"
 	opsessioncards "plume/internal/plugin/builtin/ops/sessioncards"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
@@ -46,15 +44,13 @@ import (
 	"plume/internal/ui/engines/pluginsurface"
 )
 
-// RegisterBuiltinContractPlugins 静态登记 10 个内置契约。桌面启动时先核对完整槽位集合，再一次发布。
-// dataDir 为空时 Bots 不落智能体主目录，只能列出不能新建。
-func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui.Manager, dataDir string) error {
+// RegisterBuiltinContractPlugins 静态登记 8 个内置契约。桌面启动时先核对完整槽位集合，再一次发布。
+func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui.Manager) error {
 	var specs []pluginruntime.BuiltinContractSpec
 	register := func(manifest pluginapi.Manifest, run func(context.Context, io.Reader, io.Writer) error) {
 		specs = append(specs, pluginruntime.BuiltinContractSpec{Manifest: manifest, RunStream: run})
 	}
 	register(opsessioncards.ContractSpec(pluginapi.Identity{ID: opsessioncards.PluginID, Version: "1.0.0"}))
-	register(opsfestival.ContractSpec(pluginapi.Identity{ID: opsfestival.PluginID, Version: "1.0.0"}))
 	register(collabsessions.ContractSpec(pluginapi.Identity{ID: collabsessions.PluginID, Version: "1.0.0"}))
 	register(collabspawnsession.ContractSpec(pluginapi.Identity{ID: collabspawnsession.PluginID, Version: collabspawnsession.DefaultVersion}))
 	register(collabsidechat.ContractSpec(pluginapi.Identity{ID: collabsidechat.PluginID, Version: collabsidechat.DefaultVersion}))
@@ -62,7 +58,6 @@ func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui
 	register(opsimage.ContractSpec(pluginapi.Identity{ID: opsimage.PluginID, Version: "1.0.0"}))
 	register(webpreview.ContractSpec(pluginapi.Identity{ID: webpreview.PluginID, Version: "1.0.0"}))
 	register(webbrowser.ContractSpec(pluginapi.Identity{ID: webbrowser.PluginID, Version: "1.0.0"}))
-	register(collabbots.ContractSpec(pluginapi.Identity{ID: collabbots.PluginID, Version: collabbots.DefaultVersion}, collabbots.Options{HomeRoot: state.BotsHomeRoot(dataDir)}))
 
 	if err := validateBuiltinViewBindings(manager, rt, specs); err != nil {
 		return err
@@ -70,7 +65,7 @@ func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui
 	return rt.RegisterBuiltinContractPlugin(specs...)
 }
 
-// initPluginUIManager 构造隔离 HTML/原生视图管理器、登记全部 17 项内置原生视图并绑定停用卸载回调。
+// initPluginUIManager 构造隔离 HTML/原生视图管理器、登记全部 15 项内置原生视图并绑定停用卸载回调。
 func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir string) error {
 	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir, Store: a.RT.Data.Store}
 	a.pluginUIMgr = pluginui.NewManager(pluginui.ManagerConfig{

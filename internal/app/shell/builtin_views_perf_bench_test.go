@@ -44,7 +44,6 @@ import (
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/infra/locales"
-	collabbots "plume/internal/plugin/builtin/collab/bots"
 	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
 	opsimage "plume/internal/plugin/builtin/ops/image"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
@@ -760,7 +759,7 @@ func (p *perfPTYConn) Close() error {
 	return nil
 }
 
-// setupPerfFullShellEnv 装配完整 10 个内置契约插件与 17 个原生视图的真实测试壳环境。
+// setupPerfFullShellEnv 装配完整 8 个内置契约插件与 15 个原生视图的真实测试壳环境。
 func setupPerfFullShellEnv(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	t.Helper()
 	h := newHarness(t)
@@ -790,7 +789,7 @@ func setupPerfFullShellEnv(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	h.tester.SetLocale("zh-Hans")
 	h.tester.Resize(1440, 900)
 	h.applyUntil("内置契约插件目录初始化就绪", func() bool {
-		return len(pluginRT.CatalogSnapshot()) >= 10
+		return len(pluginRT.CatalogSnapshot()) >= 8
 	})
 	h.settle()
 	return h, pluginRT
@@ -2164,6 +2163,7 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 	}
 
 	h, pluginRT := setupPerfFullShellEnv(t)
+	registerRooms(t, h, pluginRT)
 	sess := seedTestSession(t, h, "T11 资源回收基准会话", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "回收基准"}}, Timestamp: time.Now().UnixMilli()},
 	})
@@ -2348,8 +2348,8 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 		mgr := h.app.pluginUIMgr
 		surfID := fmt.Sprintf("t11-native-surf-%d", round)
 		seq, ok := mgr.EnsureNativeViewMounted(pluginui.NativeViewContext{
-			PluginID:   collabbots.PluginID,
-			SlotID:     collabbots.RailPageID,
+			PluginID:   roomsPluginID,
+			SlotID:     roomsPageSlot,
 			SurfaceID:  surfID,
 			Slot:       pluginapi.UISlotPage,
 			SessionID:  sess.ID,
@@ -2366,7 +2366,7 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 		mountWaitCtx, mountWaitCancel := context.WithTimeout(context.Background(), 3*time.Second)
 		mountErrCh := make(chan error, 1)
 		go func(ctx context.Context, m *pluginui.Manager, id string) {
-			_, _, err := m.WaitSurfaceMounted(ctx, collabbots.PluginID, id)
+			_, _, err := m.WaitSurfaceMounted(ctx, roomsPluginID, id)
 			mountErrCh <- err
 		}(mountWaitCtx, mgr, surfID)
 		mountTick := time.NewTicker(2 * time.Millisecond)
@@ -2393,15 +2393,15 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 			t.Fatalf("round %d WaitSurfaceMounted(%s) 失败: %v", round, surfID, mountErr)
 		}
 
-		instGen := pluginRT.InstanceGen(collabbots.PluginID)
+		instGen := pluginRT.InstanceGen(roomsPluginID)
 		if instGen == 0 {
-			t.Fatalf("round %d 插件 %s 挂载后实例代际仍为 0", round, collabbots.PluginID)
+			t.Fatalf("round %d 插件 %s 挂载后实例代际仍为 0", round, roomsPluginID)
 		}
 		revokedFlag := &atomic.Bool{}
-		if !pluginRT.RegisterInstanceCleanup(collabbots.PluginID, instGen, fmt.Sprintf("t11-lease-%d", round), func() {
+		if !pluginRT.RegisterInstanceCleanup(roomsPluginID, instGen, fmt.Sprintf("t11-lease-%d", round), func() {
 			revokedFlag.Store(true)
 		}) {
-			t.Fatalf("round %d RegisterInstanceCleanup(%s, gen=%d) 失败", round, collabbots.PluginID, instGen)
+			t.Fatalf("round %d RegisterInstanceCleanup(%s, gen=%d) 失败", round, roomsPluginID, instGen)
 		}
 		registeredLeaseDone = append(registeredLeaseDone, revokedFlag)
 		leasesRegistered++
@@ -2463,7 +2463,7 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 			t.Fatalf("round %d UnmountNativeView(%s, seq=%d) 返回 false", round, surfID, seq)
 		}
 		// 校验已卸载原生表面绝不再接收宿主事件投递。
-		if mgr.DispatchHostNativeViewEvent(surfID, collabbots.RailPageID, "t11.post_unmount_probe", json.RawMessage(`{}`)) {
+		if mgr.DispatchHostNativeViewEvent(surfID, roomsPageSlot, "t11.post_unmount_probe", json.RawMessage(`{}`)) {
 			staleEventAccepts++
 		}
 		mgr.ReleaseTerminalRelay("com.plumeai.bench-pty", connID)
@@ -2480,13 +2480,13 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 
 		// 3. 插件热停用与重新启用（严禁忽略 error；停用必须自动撤销真实 Runtime 实例租约）。
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		if err := pluginRT.SetPluginEnabled(ctx, collabbots.PluginID, false); err != nil {
+		if err := pluginRT.SetPluginEnabled(ctx, roomsPluginID, false); err != nil {
 			cancel()
-			t.Fatalf("round %d SetPluginEnabled(%s, false) 失败: %v", round, collabbots.PluginID, err)
+			t.Fatalf("round %d SetPluginEnabled(%s, false) 失败: %v", round, roomsPluginID, err)
 		}
-		if err := pluginRT.SetPluginEnabled(ctx, collabbots.PluginID, true); err != nil {
+		if err := pluginRT.SetPluginEnabled(ctx, roomsPluginID, true); err != nil {
 			cancel()
-			t.Fatalf("round %d SetPluginEnabled(%s, true) 失败: %v", round, collabbots.PluginID, err)
+			t.Fatalf("round %d SetPluginEnabled(%s, true) 失败: %v", round, roomsPluginID, err)
 		}
 		cancel()
 		drainHarnessUpdates(h)

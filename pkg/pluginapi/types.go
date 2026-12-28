@@ -95,8 +95,12 @@ const (
 // V2_13Range 是 Plume v2.13 协议版本区间 [2.13, 2.13]（零兼容壳清旧：引入声明式 RoleDecl 与最小读取/命名空间写入 model.context 契约，不再兼容 v2.0–v2.12）。
 var V2_13Range = VersionRange{Major: 2, MinMinor: 13, MaxMinor: 13}
 
-// HostAPIRange 是当前宿主支持的 v2 API 版本区间。
-var HostAPIRange = V2_13Range
+// V2_14Range 是 Plume v2.14 协议版本区间 [2.14, 2.14]：线协议与 v2.13 相同，新增 TSX 控件
+// PlumeModelSelect、PlumeSessionRequests、PlumePanelScope 与 SubsessionStartRequest.DisplayText。用到它们的插件声明这个区间，旧宿主会判为不兼容而不是装上后打不开。
+var V2_14Range = VersionRange{Major: 2, MinMinor: 14, MaxMinor: 14}
+
+// HostAPIRange 是当前宿主支持的 v2 API 版本区间 [2.13, 2.14]。
+var HostAPIRange = VersionRange{Major: 2, MinMinor: V2_13Range.MinMinor, MaxMinor: V2_14Range.MaxMinor}
 
 // ContextLifetimeEpoch 等常量定义插件上下文贡献允许声明的生命周期枚举（epoch 进 S3 基线，turn/step 进 H2 事件流）。
 const (

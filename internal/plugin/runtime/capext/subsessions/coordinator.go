@@ -83,6 +83,7 @@ type SubsessionTurnRequest struct {
 	SessionID       string
 	ParentSessionID string
 	Prompt          string
+	DisplayText     string // 界面上代替 Prompt 显示的文字，空值照 Prompt 显示
 	Model           string
 	ThinkingEffort  string
 	IsContinue      bool
@@ -394,6 +395,7 @@ func (c *DefaultCollabSubsessionCoordinator) Start(
 	turnID, rawRes, err := c.startTurnWithRaw(ctx, SubsessionTurnRequest{
 		SessionID:      sid,
 		Prompt:         prompt,
+		DisplayText:    strings.TrimSpace(req.DisplayText),
 		Model:          strings.TrimSpace(req.Model),
 		PermissionMode: pol.PermissionMode,
 		ThinkingEffort: strings.TrimSpace(req.ThinkingEffort),

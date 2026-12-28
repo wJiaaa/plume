@@ -1755,35 +1755,6 @@ class UIHelper:
         self.click(row)
         self.tick_animation(0.25)
 
-    def open_rail_page(self, labels: tuple[str, ...], *, slot_key_contains: Optional[str] = None) -> None:
-        self.close_settings()
-
-        def _find_rail() -> Optional[dict[str, Any]]:
-            for n in self.nodes():
-                if str(n.get("role") or "") != "button":
-                    continue
-                k = str(n.get("key") or "")
-                # 仅匹配真实侧栏双入口（顶部胶囊 topnav-* 与快捷列表 shortcut-*），防止误点对话区横幅绕过侧栏注册校验。
-                if not (k.startswith("topnav-") or k.startswith("shortcut-")):
-                    continue
-                if slot_key_contains and slot_key_contains in k:
-                    return n
-                lbl = str(n.get("label") or "").strip()
-                if lbl in labels or any(sub in lbl for sub in labels):
-                    return n
-            return None
-
-        btn = _find_rail()
-        if btn is None:
-            # 若当前处于带专属 page_sidebar 的独立页（如 PR / 拍档），先回到主页恢复快捷列表再查找入口。
-            home_btn = self.find(keys=("topnav-home-btn",)) or self.find(labels=("主页", "Home"))
-            if home_btn is not None:
-                self.click(home_btn)
-                self.tick_animation(0.25)
-        btn = self.wait_for(f"rail page button {slot_key_contains or labels}", 6.0, _find_rail)
-        self.click(btn)
-        self.tick_animation(0.35)
-
     def ensure_right_panel_open(self) -> None:
         self.close_settings()
         if self.find(keys=("panel-tabs-scroll",)) is None:
@@ -2818,16 +2789,16 @@ def run_matrix_suite(ui_h: UIHelper, home_dir: Path) -> dict[str, Any]:
             raise AssertionError(f"Usage refresh button did not switch to English: {en_refresh}")
         f_en = ui_h.snap("matrix_locale_en")
 
-        # 必须先关闭设置弹窗暴露主窗侧栏，再强制断言英文态下默认侧栏入口（拍档独立页与插件市场）存在、非空且零中文残留！
+        # 必须先关闭设置弹窗暴露主窗侧栏，再强制断言英文态下默认侧栏入口（插件市场）存在、非空且零中文残留！
         ui_h.close_settings()
-        en_bots = ui_h.wait_for(
-            "T07 English bots rail button",
+        en_market = ui_h.wait_for(
+            "T07 English marketplace button",
             5.0,
-            lambda: ui_h.find(keys=("shortcut-ext:plume.bots:bots-btn",)),
+            lambda: ui_h.find(keys=("shortcut-extensions-btn",)),
         )
-        en_bots_label = str(en_bots.get("label") or "").strip()
-        if not en_bots_label or any("\u4e00" <= ch <= "\u9fff" for ch in en_bots_label):
-            raise AssertionError(f"bots rail button empty or kept Chinese in English locale: {en_bots!r}")
+        en_market_label = str(en_market.get("label") or "").strip()
+        if not en_market_label or any("\u4e00" <= ch <= "\u9fff" for ch in en_market_label):
+            raise AssertionError(f"marketplace button empty or kept Chinese in English locale: {en_market!r}")
 
         # 切回中文
         ui_h.open_settings_section(("General",), nav_key="snav-general")
@@ -2838,7 +2809,7 @@ def run_matrix_suite(ui_h: UIHelper, home_dir: Path) -> dict[str, Any]:
             raise AssertionError("locale switch frame hash unchanged")
         return {
             "en_usage_refreshed": en_usage_ok,
-            "en_bots_label": en_bots_label,
+            "en_market_label": en_market_label,
             "en_rail_labels_zero_cjk": True,
             "zh_sha": f_zh["sha256"],
             "en_sha": f_en["sha256"],
@@ -3739,12 +3710,8 @@ def run_preview_suite(
             ui_h.click(toggle)
             ui_h.tick_animation(0.35)
 
-        ui_h.open_rail_page(("拍档", "Partners"), slot_key_contains="plume.bots")
-        ui_h.wait_for(
-            "bots-page zero webview check",
-            5.0,
-            lambda: ui_h.find(labels=("新建拍档", "New Partner")) or ui_h.find(key_contains=("bots-",)),
-        )
+        ui_h.click(ui_h.wait_for("marketplace button", 5.0, lambda: ui_h.find(keys=("shortcut-extensions-btn",))))
+        ui_h.tick_animation(0.35)
         ui_h.wait_for("T09 native business page webview count == 0", 5.0, lambda: ui_h.webview_count() == 0)
         wv_on_native = ui_h.webview_count()
         if wv_on_native != 0:

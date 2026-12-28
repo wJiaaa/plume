@@ -211,48 +211,14 @@ func assertPanelHeaderRequiredControls(t *testing.T, h *harness, ctx string, che
 	}
 }
 
-func seedChromeGroup(t *testing.T, h *harness, groupName, projectDir string) (groupID, resolvedDir string) {
+// seedChromeGroup 打开测试插件「房间」的独立页并加一个以 projectDir 为项目的房间，返回它的面板作用域键与项目目录。
+func seedChromeGroup(t *testing.T, h *harness, groupName, projectDir string) (scopeKey, resolvedDir string) {
 	t.Helper()
-	call, modelID := openBotsShell(t, h)
-	newBot := func(name, avatar string) string {
-		var botRes struct {
-			Bot struct {
-				ID string `json:"id"`
-			} `json:"bot"`
-		}
-		call("bots.create", map[string]any{"name": name, "avatar": avatar, "model": modelID, "memoryOff": true}, &botRes)
-		if botRes.Bot.ID == "" {
-			t.Fatalf("建拍档 %s 失败", name)
-		}
-		return botRes.Bot.ID
-	}
-	fox, cat := newBot("小狐", "fox"), newBot("小猫", "cat")
 	if err := os.MkdirAll(projectDir, 0o755); err != nil {
 		t.Fatalf("创建测试项目目录失败: %v", err)
 	}
-	var created struct {
-		Group struct {
-			ID       string `json:"id"`
-			Name     string `json:"name"`
-			Projects []struct {
-				Dir string `json:"dir"`
-			} `json:"projects"`
-		} `json:"group"`
-	}
-	call("bots.groups.create", map[string]any{
-		"name":     groupName,
-		"members":  []string{fox, cat},
-		"owner":    fox,
-		"projects": []map[string]any{{"dir": projectDir}},
-	}, &created)
-	if created.Group.ID == "" {
-		t.Fatal("建群失败")
-	}
-	resolvedDir = projectDir
-	if len(created.Group.Projects) > 0 && created.Group.Projects[0].Dir != "" {
-		resolvedDir = created.Group.Projects[0].Dir
-	}
-	return created.Group.ID, resolvedDir
+	openRoomsShell(t, h).add(testRoom{Name: "小狐"}, testRoom{Name: "小猫"}, testRoom{Name: groupName, Dir: projectDir})
+	return roomScopeKey(groupName), projectDir
 }
 
 func setupChromeHarness(t *testing.T, prof chromeTestProfile) (h *harness, chat1, chat2 string, groupName string) {
@@ -353,7 +319,7 @@ func TestMainWindowChromeLayoutMatrix(t *testing.T) {
 					h.app.sessions.OpenSession("")
 				case "group":
 					h.app.AgentRuntime.LeaveExtensions()
-					h.app.actions.OpenRailPage(botsPageSurface)
+					h.app.actions.OpenRailPage(roomsPageSurface)
 					h.app.SetSidebarOpen(true)
 					h.tester.Resize(1240, 760)
 					h.notifySidebarWithLayout()
@@ -499,8 +465,7 @@ func TestPanelMinWidthHeaderControlsVisibleAndClickable(t *testing.T) {
 				} else {
 					tabName = "group-narrow.go"
 					const groupName = "最窄面板群"
-					groupID, resolvedDir := seedChromeGroup(t, h, groupName, filepath.Join(t.TempDir(), "narrow-project-dir"))
-					scopeKey := state.PanelScopeKey(botsPageSurface, groupID)
+					scopeKey, resolvedDir := seedChromeGroup(t, h, groupName, filepath.Join(t.TempDir(), "narrow-project-dir"))
 					h.app.Prefs.SetPanelSession(scopeKey, state.SavedPanelState{Width: 10})
 					h.app.SetGitStatusSnapshot(resolvedDir, gitutil.Status{IsRepo: true, Branch: "main"})
 					h.applyUntil("群出现在侧栏", func() bool {
@@ -637,8 +602,7 @@ func TestScopeSwitcherKeepsNaturalWidthWhenTabsOverflow(t *testing.T) {
 		groupName = "切换器不缩群"
 		branch    = "feature/chrome-toprow-shrink"
 	)
-	groupID, resolvedDir := seedChromeGroup(t, h, groupName, filepath.Join(t.TempDir(), "long-project-workspace"))
-	scopeKey := state.PanelScopeKey(botsPageSurface, groupID)
+	scopeKey, resolvedDir := seedChromeGroup(t, h, groupName, filepath.Join(t.TempDir(), "long-project-workspace"))
 	h.app.SetGitStatusSnapshot(resolvedDir, gitutil.Status{IsRepo: true, Branch: branch})
 	h.applyUntil("群出现在侧栏", func() bool {
 		h.tester.Frame()
@@ -812,7 +776,7 @@ func TestDumpWindowChromeScreenshots(t *testing.T) {
 				h.app.LeavePluginRailPage()
 				h.app.sessions.OpenSession(s1)
 			} else {
-				h.app.actions.OpenRailPage(botsPageSurface)
+				h.app.actions.OpenRailPage(roomsPageSurface)
 				h.app.SetSidebarOpen(true)
 				h.notifySidebarWithLayout()
 				h.applyUntil("群出现在侧栏", func() bool {
@@ -1578,7 +1542,7 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 	for _, prof := range profiles {
 		t.Run(prof.name+"/tab-switch-stable", func(t *testing.T) {
 			// A. 只有一个短名标签、空间放得下时，切换器保持自然宽。
-			// 放进独立子测试，避免 hs 与下文 h 并存并共用包级 botsWorkspaces["win:main"]。
+			// 放进独立子测试，避免 hs 与下文 h 两个壳并存。
 			var swShortFit, swShortNat ui.AccessInfo
 			if !t.Run("short-fit", func(t *testing.T) {
 				hs := newHarness(t)
@@ -1934,7 +1898,7 @@ func TestWindowResizeDividerMonotonicAllPlatforms(t *testing.T) {
 	for _, prof := range mainChromeProfiles {
 		t.Run(prof.name, func(t *testing.T) {
 			h, _, _, groupName := setupChromeHarness(t, prof)
-			h.app.actions.OpenRailPage(botsPageSurface)
+			h.app.actions.OpenRailPage(roomsPageSurface)
 			h.app.SetSidebarOpen(true)
 			h.tester.Resize(1240, 760)
 			h.notifySidebarWithLayout()
@@ -2011,11 +1975,11 @@ func TestPanelTabClickMinimalScrollAllPlatforms(t *testing.T) {
 			h.settle()
 
 			const groupName = "最小滚动群"
-			groupID, resolvedDir := seedChromeGroup(t, h, groupName, filepath.Join(t.TempDir(), "plume-short"))
+			scopeKey, resolvedDir := seedChromeGroup(t, h, groupName, filepath.Join(t.TempDir(), "plume-short"))
 			if h.app.Prefs.PanelSessions() == nil {
 				h.app.Prefs.SetPanelSessions(map[string]state.SavedPanelState{})
 			}
-			h.app.Prefs.SetPanelSession(state.PanelScopeKey(botsPageSurface, groupID), state.SavedPanelState{Width: 700})
+			h.app.Prefs.SetPanelSession(scopeKey, state.SavedPanelState{Width: 700})
 			h.app.SetGitStatusSnapshot(resolvedDir, gitutil.Status{IsRepo: true, Branch: "main"})
 			h.applyUntil("群出现在侧栏", func() bool {
 				h.tester.Frame()

@@ -53,8 +53,7 @@ func attachContractPluginsForCollabE2E(t *testing.T, h *harness) *pluginruntime.
 		}
 		return ready["plume.sessions"] &&
 			ready["plume.subagents"] && ready["plume.side-chat"] && ready["plume.spawn-session"] &&
-			ready["plume.browser"] && ready["plume.preview"] && ready["plume.session-status-cards"] &&
-			ready["plume.bots"]
+			ready["plume.browser"] && ready["plume.preview"] && ready["plume.session-status-cards"]
 	})
 	drainHarnessUpdates(h)
 	return pluginRT
@@ -64,10 +63,9 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	m := locales.In("zh-Hans")
 
-	// 1. 校验全部 10 个纯契约内置插件与 2 个原生内置模块（plume.usage、plume.worktree）统一在唯一目录与设置页呈现（零旧式内置插件注册表）。
+	// 1. 校验全部 8 个纯契约内置插件与 2 个原生内置模块（plume.usage、plume.worktree）统一在唯一目录与设置页呈现（零旧式内置插件注册表）。
 	wantAllPlugins := []string{
 		"plume.session-status-cards",
-		"plume.festival",
 		"plume.usage",
 		"plume.sessions",
 		"plume.worktree",
@@ -77,7 +75,6 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 		"plume.image",
 		"plume.browser",
 		"plume.preview",
-		"plume.bots",
 	}
 
 	_ = attachContractPluginsForCollabE2E(t, h)
@@ -100,7 +97,7 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 		}
 	}
 
-	// 2. 打开「设置 › 插件」，确认全部 15 个内置插件（含纯契约插件）均渲染呈现且无崩溃。
+	// 2. 打开「设置 › 插件」，确认全部 10 个内置插件（含纯契约插件）均渲染呈现且无崩溃。
 	h.app.OpenSettings(state.SecPlugins)
 	h.notifyAll()
 	h.settle()

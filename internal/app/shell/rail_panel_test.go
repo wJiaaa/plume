@@ -4,8 +4,10 @@
 package shell
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -13,25 +15,11 @@ import (
 
 	panelfiles "plume/internal/app/panel/files"
 	panelframe "plume/internal/app/panel/frame"
+	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
-
-// openBotsPageForPanelTest 挂上内置协作插件并打开拍档页，返回等插件就绪后的测试壳。
-func openBotsPageForPanelTest(t *testing.T) *harness {
-	t.Helper()
-	h := newHarness(t)
-	pluginRT := attachContractPluginsForCollabE2E(t, h)
-	h.applyUntil("拍档插件就绪", func() bool {
-		for _, e := range pluginRT.CatalogSnapshot() {
-			if e.ID == botsPluginID {
-				return e.Phase == "ready"
-			}
-		}
-		return false
-	})
-	return h
-}
 
 // scopeDirs 建 n 个各放一份 readme 的项目目录，readme 名带序号，供面板作用域切换项目时辨认。
 func scopeDirs(t *testing.T, names ...string) []string {
@@ -60,20 +48,21 @@ func assertFilesRoot(t *testing.T, h *harness, tabID int, dir, readme, what stri
 
 func TestRailPageBorrowsMainPanelForDeclaredScope(t *testing.T) {
 	m := locales.In("zh-Hans")
-	h := openBotsPageForPanelTest(t)
+	h := newHarness(t)
+	openRoomsShell(t, h)
 	dirs := scopeDirs(t, "alpha", "beta", "gamma")
 	projects := []state.PanelScopeProject{{Name: "甲", Dir: dirs[0]}, {Name: "乙", Dir: dirs[1]}}
 	mainSID := h.app.CurrentID
-	key := state.PanelScopeKey(botsPageSurface, "g1")
+	key := state.PanelScopeKey(roomsPageSurface, "g1")
 
-	h.app.actions.OpenRailPage(botsPageSurface)
+	h.app.actions.OpenRailPage(roomsPageSurface)
 	h.notifyAll()
 	h.settle()
 	if _, ok := h.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen()); ok {
 		t.Fatal("没声明面板作用域的插件页不应出现右侧面板开关")
 	}
 
-	h.app.declareRailPanelScope(botsPageSurface, state.PanelScope{Key: "g1", Projects: projects, Default: dirs[0]})
+	h.app.declareRailPanelScope(roomsPageSurface, state.PanelScope{Key: "g1", Projects: projects, Default: dirs[0]})
 	h.settle()
 	if got := h.app.PanelSessionID(); got != key || h.app.panelCtrl.CurrentScope().SessionID != key {
 		t.Fatalf("声明后面板应切到作用域：panel=%q scope=%q want %q", got, h.app.panelCtrl.CurrentScope().SessionID, key)
@@ -124,7 +113,7 @@ func TestRailPageBorrowsMainPanelForDeclaredScope(t *testing.T) {
 	assertFilesRoot(t, h, ref.ID, dirs[1], "beta-readme.md", "切换项目后文件页签换到乙")
 
 	projects = append(projects, state.PanelScopeProject{Name: "丙", Dir: dirs[2]})
-	h.app.declareRailPanelScope(botsPageSurface, state.PanelScope{Key: "g1", Projects: projects, Default: dirs[2]})
+	h.app.declareRailPanelScope(roomsPageSurface, state.PanelScope{Key: "g1", Projects: projects, Default: dirs[2]})
 	h.settle()
 	if got := h.app.PanelSessionCWD(); got != dirs[1] {
 		t.Fatalf("手动切过项目后，页面换了默认项目面板也不应跟过去：got %q", got)
@@ -143,10 +132,10 @@ func TestRailPageBorrowsMainPanelForDeclaredScope(t *testing.T) {
 	}
 
 	// 页面卸载时会取消声明，回来挂载后再声明一次：面板按作用域保存过的布局恢复，项目回到页面给的默认项目。
-	h.app.actions.OpenRailPage(botsPageSurface)
+	h.app.actions.OpenRailPage(roomsPageSurface)
 	h.notifyAll()
 	h.settle()
-	h.app.declareRailPanelScope(botsPageSurface, state.PanelScope{Key: "g1", Projects: projects, Default: dirs[2]})
+	h.app.declareRailPanelScope(roomsPageSurface, state.PanelScope{Key: "g1", Projects: projects, Default: dirs[2]})
 	h.settle()
 	if h.app.PanelSessionID() != key || !h.app.panelCtrl.IsPanelOpen() {
 		t.Fatalf("回到插件页应恢复借用的面板：panel=%q open=%v", h.app.PanelSessionID(), h.app.panelCtrl.IsPanelOpen())
@@ -158,7 +147,7 @@ func TestRailPageBorrowsMainPanelForDeclaredScope(t *testing.T) {
 	assertFilesRoot(t, h, restored.ID, dirs[2], "gamma-readme.md", "回来后回到默认项目丙")
 
 	// 没手动切过时跟着页面的默认项目走。
-	h.app.declareRailPanelScope(botsPageSurface, state.PanelScope{Key: "g1", Projects: projects, Default: dirs[0]})
+	h.app.declareRailPanelScope(roomsPageSurface, state.PanelScope{Key: "g1", Projects: projects, Default: dirs[0]})
 	h.settle()
 	assertFilesRoot(t, h, restored.ID, dirs[0], "alpha-readme.md", "默认项目换成甲后面板跟过去")
 
@@ -173,7 +162,7 @@ func TestRailPageBorrowsMainPanelForDeclaredScope(t *testing.T) {
 	}
 	assertFilesRoot(t, h, restored.ID, dirs[1], "beta-readme.md", "文件链接切项目后文件页签换到乙")
 
-	h.app.declareRailPanelScope(botsPageSurface, state.PanelScope{})
+	h.app.declareRailPanelScope(roomsPageSurface, state.PanelScope{})
 	h.settle()
 	if h.app.PanelSessionID() != mainSID || h.app.PanelScope() != nil {
 		t.Fatalf("取消声明后面板应跟随当前对话：got %q", h.app.PanelSessionID())
@@ -185,11 +174,12 @@ func TestRailPageBorrowsMainPanelForDeclaredScope(t *testing.T) {
 
 func TestRailPageScopeWithoutProjectsKeepsSessionOnlyPanelsOut(t *testing.T) {
 	m := locales.In("zh-Hans")
-	h := openBotsPageForPanelTest(t)
-	h.app.actions.OpenRailPage(botsPageSurface)
+	h := newHarness(t)
+	openRoomsShell(t, h)
+	h.app.actions.OpenRailPage(roomsPageSurface)
 	h.notifyAll()
 	h.settle()
-	h.app.declareRailPanelScope(botsPageSurface, state.PanelScope{Key: "empty"})
+	h.app.declareRailPanelScope(roomsPageSurface, state.PanelScope{Key: "empty"})
 	h.settle()
 	if cwd := h.app.PanelSessionCWD(); cwd != "" {
 		t.Fatalf("没有项目的作用域不应有目录（也不能退回侧栏选中的项目）：got %q", cwd)
@@ -232,5 +222,57 @@ func assertMonotonicGrowth(t *testing.T, widths []float32) {
 	}
 	if mid == 0 {
 		t.Fatalf("面板应逐帧滑开而不是一步到位：%v", widths)
+	}
+}
+
+// samePath 比较两个目录是否同一处（macOS 的临时目录经过 /private 软链接）。
+func samePath(a, b string) bool {
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	if errA != nil || errB != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
+	}
+	return ra == rb
+}
+
+// TestTSXPanelScopeKeepsOnlyAbsoluteDirsAndOwnedSessions 确认插件声明的作用域记下归属并丢掉相对路径；
+// 会话照单全收，用的时候才按会话列表只认插件自己的：刚开的会话进了列表就出现，不用等页面重新声明。
+func TestTSXPanelScopeKeepsOnlyAbsoluteDirsAndOwnedSessions(t *testing.T) {
+	h := newHarness(t)
+	dir := t.TempDir()
+	raw, err := json.Marshal(map[string]any{
+		"key": "g1", "project": "relative/a",
+		"projects": []map[string]string{{"name": " 甲 ", "path": dir + "/x/.."}, {"name": "乙", "path": "../b"}},
+		"sessions": []map[string]string{{"id": "mine", "label": "小狐", "member": "小狐"}, {"id": "new", "label": "小猫", "dir": dir}, {"id": "user-chat"}, {"id": " "}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec pluginui.TSXPanelScopeSpec
+	if err := json.Unmarshal(raw, &spec); err != nil {
+		t.Fatal(err)
+	}
+	sc := tsxPanelScope("com.example.team", spec)
+	if sc.Owner != "com.example.team" || sc.Default != "" || !slices.Equal(sc.Projects, []state.PanelScopeProject{{Name: "甲", Dir: dir}}) {
+		t.Fatalf("应记下归属、只留绝对路径的项目：%+v", sc)
+	}
+	if len(sc.Sessions) != 3 || sc.Sessions[1] != (state.PanelScopeSession{ID: "new", Label: "小猫", Dir: dir}) {
+		t.Fatalf("应保留全部有 ID 的会话：%+v", sc.Sessions)
+	}
+
+	h.app.ReplaceSessionList([]session.Summary{{ID: "mine", Owner: "com.example.team"}, {ID: "user-chat"}})
+	h.app.SetPanelScope(&sc)
+	owned := func() (ids []string) {
+		for _, s := range h.app.PanelScopeSessions() {
+			ids = append(ids, s.ID)
+		}
+		return ids
+	}
+	if got := owned(); !slices.Equal(got, []string{"mine"}) {
+		t.Fatalf("只认插件自己、已进会话列表的会话：got %v", got)
+	}
+	h.app.InsertSessionSummary(session.Summary{ID: "new", Owner: "com.example.team"}, 0)
+	if got := owned(); !slices.Equal(got, []string{"mine", "new"}) {
+		t.Fatalf("会话进了列表后不用重新声明就应算进来：got %v", got)
 	}
 }

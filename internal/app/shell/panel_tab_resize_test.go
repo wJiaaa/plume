@@ -862,7 +862,7 @@ func TestTabWidthStableAcrossPanelSlide(t *testing.T) {
 				h.settle()
 
 				if page == "group" {
-					h.app.actions.OpenRailPage(botsPageSurface)
+					h.app.actions.OpenRailPage(roomsPageSurface)
 					h.syncLayoutSignals()
 					h.app.SidebarSignals().BumpShortcuts()
 					h.applyUntil("群出现在侧栏", func() bool {
@@ -1022,7 +1022,7 @@ func checkDragFramesNoLateFrame(t *testing.T, profiles ...chromeTestProfile) {
 
 					switch page {
 					case "group":
-						h.app.actions.OpenRailPage(botsPageSurface)
+						h.app.actions.OpenRailPage(roomsPageSurface)
 						h.syncLayoutSignals()
 						h.app.SidebarSignals().BumpShortcuts()
 						h.applyUntil("群出现在侧栏", func() bool {

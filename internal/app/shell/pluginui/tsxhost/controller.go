@@ -33,6 +33,7 @@ type mountedIdentity struct {
 }
 
 type surfaceRecord struct {
+	images               packagedImages
 	key                  surfaceCacheKey
 	spec                 MountSpec
 	app                  *tsx.App
@@ -510,6 +511,7 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 		},
 	})
 	rec := &surfaceRecord{
+		images:         packagedImages{raw: memFS.images},
 		key:            key,
 		spec:           spec,
 		app:            app,

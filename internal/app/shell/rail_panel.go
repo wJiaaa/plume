@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -10,52 +11,16 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	panelframe "plume/internal/app/panel/frame"
+	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
-	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
 
-// railPanelState 记录各插件独立页声明的面板作用域（页面 ID → 作用域，Key 已合成）、当前生效作用域键与主壳顶行页头表。
+// railPanelState 记录各插件独立页声明的面板作用域（页面 ID → 作用域，Key 已合成）与当前生效作用域键。
 type railPanelState struct {
 	scopes  map[string]state.PanelScope
 	applied string
-	headers map[string]func(pluginsurface.View)
-}
-
-func (a *app) registerRailPageHeader(pluginID, slotID string, render func(pluginsurface.View)) {
-	key := strings.TrimSpace(pluginID) + "/" + strings.TrimSpace(slotID)
-	if key == "/" || render == nil {
-		return
-	}
-	if a.railPanel.headers == nil {
-		a.railPanel.headers = map[string]func(pluginsurface.View){}
-	}
-	a.railPanel.headers[key] = render
-}
-
-func (a *app) hasRailPageHeader(pageID string) bool {
-	if a.extUI == nil || len(a.railPanel.headers) == 0 {
-		return false
-	}
-	v, ok := a.extUI.BuiltinPageHeaderView(pageID)
-	return ok && a.railPanel.headers[v.PluginID+"/"+v.SlotID] != nil
-}
-
-func (a *app) buildRailPageHeader(pageID string) bool {
-	if a.extUI == nil || len(a.railPanel.headers) == 0 {
-		return false
-	}
-	v, ok := a.extUI.BuiltinPageHeaderView(pageID)
-	if !ok {
-		return false
-	}
-	render := a.railPanel.headers[v.PluginID+"/"+v.SlotID]
-	if render == nil {
-		return false
-	}
-	render(v)
-	return true
 }
 
 // declareRailPanelScope 记录插件独立页 pageID 显示时右侧面板的作用域；scope.Key 为空表示取消借用。
@@ -89,6 +54,34 @@ func (a *app) declareRailPanelScope(pageID string, scope state.PanelScope) {
 	a.SyncStageNav()
 	a.BumpPanelGeom()
 	a.PanelSignals().BumpFrame()
+}
+
+// tsxPanelScope 把外部插件声明的面板作用域换成宿主状态：目录规整成干净的绝对路径，丢掉相对路径。
+// 会话照声明记下并标上归属插件，用的时候再按此刻的会话列表只认它自己的（state.App.PanelScopeSessions），
+// 插件拿不到别人会话的后台任务，刚开的会话进了列表也不用等页面重新声明。
+func tsxPanelScope(pluginID string, spec pluginui.TSXPanelScopeSpec) state.PanelScope {
+	out := state.PanelScope{Key: spec.Key, Owner: pluginID, Default: absDir(spec.Project), AddProject: spec.AddProject}
+	for _, p := range spec.Projects {
+		if dir := absDir(p.Path); dir != "" {
+			out.Projects = append(out.Projects, state.PanelScopeProject{ID: strings.TrimSpace(p.ID), Name: strings.TrimSpace(p.Name), Dir: dir})
+		}
+	}
+	for _, s := range spec.Sessions {
+		if id := strings.TrimSpace(s.ID); id != "" {
+			out.Sessions = append(out.Sessions, state.PanelScopeSession{
+				ID: id, Label: strings.TrimSpace(s.Label), Member: strings.TrimSpace(s.Member), Dir: absDir(s.Dir),
+			})
+		}
+	}
+	return out
+}
+
+// absDir 返回规整后的绝对路径；空串或相对路径返回空串。
+func absDir(dir string) string {
+	if dir = strings.TrimSpace(dir); dir == "" || !filepath.IsAbs(dir) {
+		return ""
+	}
+	return filepath.Clean(dir)
 }
 
 // sameDeclaredScope 比较两次声明是否相同；选中目录与手动标记是面板自己的状态，不在声明里。

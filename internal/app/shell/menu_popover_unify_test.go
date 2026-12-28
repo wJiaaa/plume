@@ -18,6 +18,14 @@ import (
 	"plume/internal/core/workspace/project"
 )
 
+// dumpTheme 按环境变量决定截图用深色还是浅色，返回值也用作文件名后缀。
+func dumpTheme() string {
+	if os.Getenv("PLUME_DUMP_DARK") == "1" {
+		return "dark"
+	}
+	return "light"
+}
+
 func dumpMenuShot(t *testing.T, dir, name string, tt *ui.Tester) {
 	t.Helper()
 	if dir == "" {

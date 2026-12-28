@@ -17,7 +17,9 @@ const (
 
 // ChatPaneOptions 描述外部 TSX 视图嵌入受控专属会话聊天窗格（PlumeChatPane）的配置参数。
 type ChatPaneOptions struct {
-	ScopeKey       string
+	ScopeKey string
+	// SessionID 非空时窗格显示这个会话而不是 ScopeKey 对应的专属会话；宿主只接受归本插件所有的会话。
+	SessionID      string
 	Title          string
 	Placeholder    string
 	ReadOnly       bool
@@ -29,6 +31,7 @@ type ChatPaneOptions struct {
 type plumeChatPaneProps struct {
 	Key            string `json:"key,omitempty"`
 	ScopeKey       string `json:"scopeKey,omitempty"`
+	SessionID      string `json:"sessionId,omitempty"`
 	Title          string `json:"title,omitempty"`
 	Placeholder    string `json:"placeholder,omitempty"`
 	ReadOnly       bool   `json:"readOnly,omitempty"`
@@ -52,6 +55,8 @@ func mountPlumeChatPane(p tsx.Props, h Hooks) {
 	if p.Has("claimApprovals") {
 		claimApprovals = p.Bool("claimApprovals", true)
 	}
+	hasSession := p.Has("sessionId")
+	sessionFn := p.StringFunc("sessionId")
 	titleFn := p.StringFunc("title")
 	placeholderFn := p.StringFunc("placeholder")
 	readOnly := p.Bool("readOnly", false)
@@ -68,12 +73,17 @@ func mountPlumeChatPane(p tsx.Props, h Hooks) {
 	box := ui.Column().Key(baseKey).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip))
 	p.ApplyStyle(box)
 	box.Children(func() {
-		ui.DynamicOn(func() [2]string {
-			return [2]string{strings.TrimSpace(titleFn()), strings.TrimSpace(placeholderFn())}
-		}, func(tp [2]string) {
+		ui.DynamicOn(func() [3]string {
+			return [3]string{strings.TrimSpace(titleFn()), strings.TrimSpace(placeholderFn()), strings.TrimSpace(sessionFn())}
+		}, func(tp [3]string) {
+			// 声明了 sessionId 但还没有值时留空：回退到专属会话会凭空多建一个对话。
+			if hasSession && tp[2] == "" {
+				return
+			}
 			if h.BuildChatPane != nil {
 				h.BuildChatPane(pluginID, surfaceID, ChatPaneOptions{
 					ScopeKey:       scopeKey,
+					SessionID:      tp[2],
 					Title:          tp[0],
 					Placeholder:    tp[1],
 					ReadOnly:       readOnly,

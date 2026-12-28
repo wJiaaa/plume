@@ -732,3 +732,52 @@ export default function HooksModeDemo() {
 		t.Fatalf("点击 Shell 后 mode 应切为 0，texts=%q", tt.Texts())
 	}
 }
+
+// TestMultilineTextFieldChatInput 验证聊天式多行输入：回车提交、Shift+Enter 换行，插件补全内容后光标在末尾。
+func TestMultilineTextFieldChatInput(t *testing.T) {
+	src := `
+import { Column, Text, createSignal } from "mygo/ui"
+import { PlumeTextField } from "mygo/go"
+
+export default function View() {
+  const [text, setText] = createSignal("")
+  const [sent, setSent] = createSignal("")
+  return (
+    <Column style={{ width: "fill", height: "fill" }}>
+      <PlumeTextField key="chat" label="Message" multiline submitOnEnter value={() => text()} onChange={(v: string) => setText(v)}
+        onArrowDown={() => setText("@Fox ")} onSubmit={() => setSent(JSON.stringify(text()))} />
+      <Text>{() => "sent:" + sent()}</Text>
+    </Column>
+  )
+}
+`
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"View.tsx": src})
+	ctrl := New(Host{
+		StagedUIAssets: func(string) (string, string, []pluginapi.AssetDigest, bool) { return uiDir, "gen-1", assets, true },
+		Locale:         func() string { return "en" },
+	})
+	defer ctrl.Close()
+	tt := ui.NewTester(func() {
+		theme.Bind(ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) }), theme.AttachPointerCursor(ui.NewSignal(true)))
+		ctrl.Render(MountSpec{
+			PluginID: "com.example.chat", Origin: "market", Generation: "gen-1", SurfaceID: "ext:chat:page", SlotID: "page",
+			SlotKind: pluginapi.UISlotPage, UISlot: uischema.SlotPage, Entry: "ui/View.tsx", InitialContext: json.RawMessage(`{}`),
+		}, true)
+	}, 640, 360)
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.Click("Message"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type("@")
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	tt.Type("hi")
+	tt.Key(ui.Shift, ui.KeyEnter)
+	tt.Type("there")
+	tt.Key(0, ui.KeyEnter)
+	tt.Advance(50 * time.Millisecond)
+	if !tt.HasText(`sent:"@Fox hi\nthere"`) {
+		t.Fatalf("补全后应接着在末尾输入，回车提交；texts=%q", tt.Texts())
+	}
+}

@@ -190,8 +190,6 @@ const (
 	HoverCardNone SidebarHoverCardKind = iota
 	HoverCardSession
 	HoverCardProject
-	// HoverCardRow 是插件侧栏行（如拍档、群组）的悬停卡片，ID 是行的 Key。
-	HoverCardRow
 )
 
 // SidebarReactiveSignals 封装侧栏会话列表、项目、分组、菜单、快捷导航、拖拽、配额环与悬停卡片的细粒度主线程响应式信号。

@@ -567,3 +567,49 @@ func (a *ExternalUIAdapter) RefreshGeneralSettings() {
 func (a *ExternalUIAdapter) BuildGeneralSettingsRows() bool {
 	return a != nil && a.cfg.Surfaces != nil && a.cfg.Surfaces.BuildSlot(uischema.SlotGeneralSettings)
 }
+
+func (a *ExternalUIAdapter) slotsByKind(kind pluginapi.UISlotKind, pluginID string) []ExternalSlotEntry {
+	snap := a.catalogSnapshot()
+	if snap == nil {
+		return nil
+	}
+	if pluginID == "" {
+		return snap.byKind[kind]
+	}
+	return snap.byKindPlugin[kind][pluginID]
+}
+
+func (a *ExternalUIAdapter) findSlot(kind pluginapi.UISlotKind, key string) (ExternalSlotEntry, bool) {
+	if snap := a.catalogSnapshot(); snap != nil {
+		if e, ok := snap.byKey[kind][key]; ok {
+			return e, true
+		}
+	}
+	return ExternalSlotEntry{}, false
+}
+
+func (a *ExternalUIAdapter) matchToolCard(toolName string) (ExternalSlotEntry, bool) {
+	if toolName = strings.TrimSpace(toolName); toolName != "" {
+		if snap := a.catalogSnapshot(); snap != nil {
+			if e, ok := snap.toolIndex[toolName]; ok {
+				return e, true
+			}
+			if lower := strings.ToLower(toolName); lower != toolName {
+				if e, ok := snap.toolIndex[lower]; ok {
+					return e, true
+				}
+			}
+			if pid, local, hasSlash := strings.Cut(toolName, "/"); hasSlash && pid != "" && local != "" {
+				if e, ok := snap.toolIndex[local]; ok && e.PluginID == pid {
+					return e, true
+				}
+				if lowerLocal := strings.ToLower(local); lowerLocal != local {
+					if e, ok := snap.toolIndex[lowerLocal]; ok && e.PluginID == pid {
+						return e, true
+					}
+				}
+			}
+		}
+	}
+	return ExternalSlotEntry{}, false
+}

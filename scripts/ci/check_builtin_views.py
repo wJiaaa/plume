@@ -2,7 +2,7 @@
 """Plume 内置插件原生视图机械门禁（T05）：
 1. 物理清旧校验（D01–D39 及后续外置剥离、ops/usage 与 vcs/worktree 收归本体与 V05 退役已删文件/目录与退役符号零残留）；
 2. internal/app/pluginviews/... 7 叶子包直接依赖隔离、零锁与包级 GoDoc；
-3. 10 份内置契约清单槽位排他性、shell/*.go 全量 17 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
+3. 8 份内置契约清单槽位排他性、shell/*.go 全量 15 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
 4. 支持 --self-test（临时隔离目录全覆盖正反例自测，零 git 历史依赖）与 --root <dir>。
 """
 
@@ -123,9 +123,8 @@ RETIRED_GLOBAL_SYMBOLS: tuple[str, ...] = (
     "NewSessionsViewDeps",
 )
 
-# 7 个内置原生视图叶子包（相对 internal/app/pluginviews；ops/usage 与 vcs/worktree 已收归本体，sessions V05 已退役，scheduled、ssh、review、pullrequests 已迁出）。
+# 6 个内置原生视图叶子包（相对 internal/app/pluginviews；ops/usage 与 vcs/worktree 已收归本体，sessions V05 已退役，scheduled、ssh、review、pullrequests、bots 已迁出）。
 EXPECTED_VIEW_LEAVES: tuple[str, ...] = (
-    "collab/bots",
     "collab/sidechat",
     "collab/spawnsession",
     "collab/subagents",
@@ -134,21 +133,19 @@ EXPECTED_VIEW_LEAVES: tuple[str, ...] = (
     "web/preview",
 )
 
-# 10 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID（ops/usage 与 vcs/worktree 已收归本体）。
+# 8 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID（ops/usage 与 vcs/worktree 已收归本体）。
 BUILTIN_MANIFEST_PLUGINS: dict[str, str] = {
-    "collab/bots": "plume.bots",
     "collab/sessions": "plume.sessions",
     "collab/sidechat": "plume.side-chat",
     "collab/spawnsession": "plume.spawn-session",
     "collab/subagents": "plume.subagents",
-    "ops/festival": "plume.festival",
     "ops/image": "plume.image",
     "ops/sessioncards": "plume.session-status-cards",
     "web/browser": "plume.browser",
     "web/preview": "plume.preview",
 }
 
-# 全部 17 项内置原生视图静态绑定键（V01–V27 不含已收归本体的 V01–V02 worktree、V25 usage、已退役 V05 sessions 与已迁出的 V03 scheduled、V04 review、V15–V16/V15b pull-requests、V17 gallery 与 V19–V20 ssh，另含 V13b subagent-delivery）。
+# 全部 15 项内置原生视图静态绑定键（V01–V27 不含已收归本体的 V01–V02 worktree、V25 usage、已退役 V05 sessions 与已迁出的 V03 scheduled、V04 review、V15–V16/V15b pull-requests、V17 gallery、V19–V20 ssh 与 V26–V27 bots，另含 V13b subagent-delivery）。
 EXPECTED_NATIVE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("plume.spawn-session", "request_card", "offer-request"),
     ("plume.spawn-session", "tool_card", "spawn-tool-card"),
@@ -165,8 +162,6 @@ EXPECTED_NATIVE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("plume.preview", "panel", "preview-panel"),
     ("plume.browser", "panel", "browser-panel"),
     ("plume.browser", "native_settings", "browser-settings"),
-    ("plume.bots", "page", "bots"),
-    ("plume.bots", "page_sidebar", "bots-sidebar"),
 )
 
 # pkg/pluginapi UISlotKind 常量名到线协议字符串的映射。
@@ -928,7 +923,7 @@ def check_views_isolation(root: Path, errors: list[str]) -> int:
 
 
 def load_builtin_pkg_consts(root: Path) -> dict[str, dict[str, str]]:
-    """收集 13 个内置契约插件包的全部简单字符串常量（按完整 import 路径索引）。"""
+    """收集内置契约插件包的全部简单字符串常量（按完整 import 路径索引）。"""
     out: dict[str, dict[str, str]] = {}
     for rel_pkg in BUILTIN_MANIFEST_PLUGINS:
         pkg_dir = root / "internal/plugin/builtin" / rel_pkg
@@ -946,7 +941,7 @@ def load_builtin_pkg_consts(root: Path) -> dict[str, dict[str, str]]:
 
 
 def check_manifests_and_bindings(root: Path, errors: list[str]) -> tuple[int, int]:
-    """③ 13 份内置清单槽位排他性 + shell wire_*.go 26 项静态原生绑定 + 关键测试存在性核查。"""
+    """③ 内置清单槽位排他性 + shell wire_*.go 静态原生绑定 + 关键测试存在性核查。"""
     pkg_consts_by_import = load_builtin_pkg_consts(root)
     manifest_slots_by_plugin: dict[str, set[tuple[str, str]]] = {}
     manifest_count = 0
@@ -1265,14 +1260,13 @@ def _build_valid_synthetic_repo(root: Path) -> None:
             ),
         )
 
-    # 2. 10 份内置契约插件清单（含全部原生绑定对应槽位 + session-status-cards + festival）。
+    # 2. 8 份内置契约插件清单（含全部原生绑定对应槽位 + session-status-cards）。
     slots_by_pid: dict[str, list[tuple[str, str, str]]] = {pid: [] for pid in BUILTIN_MANIFEST_PLUGINS.values()}
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         slots_by_pid[pid].append((kind, sid, ""))
     slots_by_pid["plume.sessions"].append(("native_settings", "settings", ""))
     slots_by_pid["plume.session-status-cards"].append(("session_mark", "session-cards-mark", ""))
     slots_by_pid["plume.session-status-cards"].append(("native_settings", "settings", ""))
-    slots_by_pid["plume.festival"].append(("home_backdrop", "festival", ""))
 
     rev_enum = {v: k for k, v in UISLOT_ENUM_MAP.items()}
     for rel_pkg, pid in BUILTIN_MANIFEST_PLUGINS.items():
@@ -1305,7 +1299,7 @@ def _build_valid_synthetic_repo(root: Path) -> None:
             ),
         )
 
-    # 3. shell wire_views.go 注册全部 17 项原生绑定键。
+    # 3. shell wire_views.go 注册全部 15 项原生绑定键。
     reg_lines = []
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         reg_lines.append(

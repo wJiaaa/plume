@@ -218,14 +218,6 @@ func (r *ContentReveal) Attr() s.Attr {
 	)
 }
 
-// OpacityAttr 仅返回纯 GPU LiveOpacity 显影属性（严格零位偏移与零缩放），供欢迎页、输入框或内嵌原生容器使用。
-func (r *ContentReveal) OpacityAttr() s.Attr {
-	if r == nil {
-		return s.Attr{}
-	}
-	return ui.LiveOpacity(r.alpha)
-}
-
 // Alpha 无订阅地读取当前显影透明度 [0, 1]。
 func (r *ContentReveal) Alpha() float32 {
 	if r == nil {

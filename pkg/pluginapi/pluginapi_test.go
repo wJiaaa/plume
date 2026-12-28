@@ -154,8 +154,9 @@ func TestV2ConstantsAndSignatureDomain(t *testing.T) {
 		t.Fatalf("expected v2 versions, got manifest=%d protocol=%d", ManifestVersion, ProtocolVersion)
 	}
 	if V2_13Range != (VersionRange{Major: 2, MinMinor: 13, MaxMinor: 13}) ||
-		HostAPIRange != V2_13Range {
-		t.Fatalf("unexpected v2.13 range: V2_13Range=%+v HostAPIRange=%+v", V2_13Range, HostAPIRange)
+		V2_14Range != (VersionRange{Major: 2, MinMinor: 14, MaxMinor: 14}) ||
+		HostAPIRange != (VersionRange{Major: 2, MinMinor: 13, MaxMinor: 14}) {
+		t.Fatalf("unexpected ranges: V2_13Range=%+v V2_14Range=%+v HostAPIRange=%+v", V2_13Range, V2_14Range, HostAPIRange)
 	}
 	if MaxCallbacksPerManifest != 16 {
 		t.Fatalf("unexpected MaxCallbacksPerManifest: %d", MaxCallbacksPerManifest)
@@ -341,6 +342,9 @@ func TestNegotiateV2(t *testing.T) {
 	if v, err := Negotiate(HostAPIRange, V2_13Range); err != nil || v.String() != "2.13" {
 		t.Fatalf("expected 2.13, got %v err=%v", v, err)
 	}
+	if v, err := Negotiate(HostAPIRange, V2_14Range); err != nil || v.String() != "2.14" {
+		t.Fatalf("expected 2.14, got %v err=%v", v, err)
+	}
 	for _, tc := range []struct {
 		name       string
 		host, peer VersionRange
@@ -350,7 +354,7 @@ func TestNegotiateV2(t *testing.T) {
 		{"major_3_rejected", V2_13Range, VersionRange{3, 0, 0}},
 		{"legacy_v2_0_to_2_12_rejected", HostAPIRange, VersionRange{2, 0, 12}},
 		{"legacy_v2_12_only_rejected", HostAPIRange, VersionRange{2, 12, 12}},
-		{"future_v2_14_only_rejected", HostAPIRange, VersionRange{2, 14, 14}},
+		{"future_v2_15_only_rejected", HostAPIRange, VersionRange{2, 15, 15}},
 		{"disjoint_minor", VersionRange{2, 0, 1}, VersionRange{2, 2, 3}},
 		{"invalid_host_range", VersionRange{2, 3, 2}, VersionRange{2, 0, 5}},
 		{"zero_major", VersionRange{0, 0, 0}, VersionRange{0, 0, 0}},

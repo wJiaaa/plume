@@ -729,19 +729,10 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 			h.settle()
 
 			r := &frameRig{t: t, h: h, prof: prof, m: m, winW: 1240}
-			call, modelID := openBotsShell(t, h)
-			mk := func(name, avatar string) string {
-				var res struct {
-					Bot struct {
-						ID string `json:"id"`
-					} `json:"bot"`
-				}
-				call("bots.create", map[string]any{"name": name, "avatar": avatar, "model": modelID, "memoryOff": true}, &res)
-				return res.Bot.ID
-			}
-			x, y := mk("拍档甲", "fox"), mk("拍档乙", "cat")
-			call("bots.groups.create", map[string]any{"name": "另一群", "members": []string{y, x}, "owner": y}, nil)
-			call("bots.groups.create", map[string]any{"name": "测试群", "members": []string{x, y}, "owner": x}, nil)
+			openRoomsShell(t, h).add(
+				testRoom{Name: "成员甲"}, testRoom{Name: "成员乙"},
+				testRoom{Name: "另一群", Dir: t.TempDir()}, testRoom{Name: "测试群", Dir: t.TempDir()},
+			)
 			h.applyUntil("群出现在侧栏", func() bool { h.tester.Frame(); return h.tester.HasText("测试群") })
 			if err := h.tester.Click("测试群"); err != nil {
 				t.Fatal(err)
@@ -820,7 +811,7 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 				}
 			}
 
-			toBots := r.click("拍档")
+			toRooms := r.click(roomsTitle)
 			market := r.click("插件市场")
 
 			runUpdatePillLifecycle := func(page string) {
@@ -860,21 +851,21 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 
 			r.run("page", "对话→另一对话", 24, open(s1.ID), nil)
 			r.run("page", "另一对话→对话", 24, open(s2.ID), nil)
-			r.run("page", "对话→群聊", 24, toBots, nil)
+			r.run("page", "对话→群聊", 24, toRooms, nil)
 			runPage("群聊页", true)
 			runUpdatePillLifecycle("群聊页")
 			r.run("page", "群→另一群", 24, r.click("另一群"), nil)
 			r.run("page", "另一群→群", 24, r.click("测试群"), nil)
-			r.run("page", "群聊→拍档私聊", 24, r.click("拍档甲"), nil)
-			runPage("拍档页", false)
-			r.run("page", "拍档私聊→群聊", 24, r.click("测试群"), nil)
+			r.run("page", "群聊→成员页", 24, r.click("成员甲"), nil)
+			runPage("成员页", false)
+			r.run("page", "成员页→群聊", 24, r.click("测试群"), nil)
 			r.run("page", "群聊→对话", 24, open(s2.ID), nil)
 			r.run("page", "对话→市场", 24, market, nil)
 			runPage("市场页", false)
 			r.run("page", "市场→对话", 24, open(s2.ID), nil)
 			r.run("page", "对话→新对话", 24, r.click("新对话"), nil)
 			runPage("新对话页", true)
-			r.run("page", "新对话→群聊", 24, toBots, nil)
+			r.run("page", "新对话→群聊", 24, toRooms, nil)
 			r.run("page", "群聊→对话", 24, open(s1.ID), nil)
 
 			if prof.goos == "darwin" {
@@ -888,12 +879,12 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 				if strings.HasPrefix(name, "整理季度报告的数据口径") || strings.HasPrefix(name, "修复登录页的按钮对齐") || name == "分组里的会话" {
 					return true
 				}
-				// 2. 拍档行、群行与可拖拽排序的分组标题（sidebar_groups_flow_test.go:201-215）
+				// 2. 可拖拽排序的分组标题（sidebar_groups_flow_test.go:201-215）
 				switch name {
-				case "拍档甲", "拍档乙", "测试群", "另一群", "分组 冲刺组", "分组 调研组":
+				case "分组 冲刺组", "分组 调研组":
 					return true
-				// 3. isShortcutDraggable（sidebar_shortcuts.go:139）为真的固定快捷入口（「拍档」「插件市场」）
-				case "拍档", "插件市场":
+				// 3. isShortcutDraggable（sidebar_shortcuts.go:139）为真的固定快捷入口（测试插件与「插件市场」）
+				case roomsTitle, "插件市场":
 					return true
 				}
 				// 「主页」在 sidebar_topnav.go:293 为 Locked: true（不可拖动），正常参与按下校验。
@@ -982,18 +973,18 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 			openPreviewTabs(t, h, "hover.go")
 			runHover("对话页(面板打开)", []string{"侧栏开关", "面板开关", m.EnvToggleLabel(), "更新按钮", "面板全屏", m.PanelAddLabel(), m.PanelPopoutLabel(), "hover.go"})
 
-			toBots()
+			toRooms()
 			h.settle()
 			if !r.h.app.panelCtrl.IsPanelOpen() {
 				r.click("面板开关")()
 				h.settle()
 			}
 			openPreviewTabs(t, h, "group-hover.go")
-			runHover("群聊页(面板打开)", []string{"侧栏开关", "面板开关", "配置", "更新按钮", "面板全屏", m.PanelAddLabel(), m.PanelPopoutLabel(), "group-hover.go", "新建拍档"})
+			runHover("群聊页(面板打开)", []string{"侧栏开关", "面板开关", "更新按钮", "面板全屏", m.PanelAddLabel(), m.PanelPopoutLabel(), "group-hover.go", roomsNewLabel})
 
-			r.click("拍档甲")()
+			r.click("成员甲")()
 			h.settle()
-			runHover("拍档页", []string{"侧栏开关", "配置", "更新按钮#角", "拍档甲 配置", "新建拍档"})
+			runHover("成员页", []string{"侧栏开关", "更新按钮#角", "成员甲", roomsNewLabel})
 
 			// 窄窗打开和收起侧栏抽屉。
 			open(s2.ID)()

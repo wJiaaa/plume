@@ -592,6 +592,15 @@ type TSXChatPaneHooks = tsxhost.ChatPaneBridge
 // TSXChatPaneOptions 重导出 TSX 宿主嵌入式聊天窗格配置参数。
 type TSXChatPaneOptions = tsxhost.ChatPaneOptions
 
+// TSXModelSelectOptions 重导出 TSX 宿主模型菜单渲染参数。
+type TSXModelSelectOptions = tsxhost.ModelSelectOptions
+
+// TSXSessionRequestsOptions 重导出 TSX 宿主会话请求卡参数。
+type TSXSessionRequestsOptions = tsxhost.SessionRequestsOptions
+
+// TSXPanelScopeSpec 重导出 TSX 独立页的右侧面板作用域。
+type TSXPanelScopeSpec = tsxhost.PanelScopeSpec
+
 // BindTSXChatPane 注入或清理外部 TSX 视图使用的受限专属会话聊天窗格回调。
 func (a *ExternalUIAdapter) BindTSXChatPane(hooks TSXChatPaneHooks) {
 	if a == nil {

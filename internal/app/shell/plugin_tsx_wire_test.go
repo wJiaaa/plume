@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
+	"plume/internal/core/session"
 	"plume/internal/ui/tokens/markdownstyle"
 	"plume/internal/ui/tokens/theme"
 )
@@ -128,5 +129,42 @@ func TestBindTSXChatPaneDraftPromptDoesNotAutoSend(t *testing.T) {
 	}
 	if len(view.Messages) != 0 || len(view.Queue) != 0 || view.Cancel != nil {
 		t.Fatalf("DraftPrompt must never send messages, got messages=%d queue=%d running=%v", len(view.Messages), len(view.Queue), view.Cancel != nil)
+	}
+}
+
+func TestBindTSXChatPaneShowsOnlyOwnedSessions(t *testing.T) {
+	const pluginID = "com.example.team"
+	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), func(fn func()) { fn() })
+	t.Cleanup(a.close)
+	a.Sessions = append(a.Sessions,
+		session.Summary{ID: "mine", Owner: pluginID},
+		session.Summary{ID: "gone", Owner: pluginID, Archived: true},
+		session.Summary{ID: "child", Owner: pluginID, ParentSessionID: "mine"},
+		session.Summary{ID: "users"},
+	)
+	before := len(a.Sessions)
+	hooks := a.bindTSXChatPane(pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{}), func(fn func()) { t.Cleanup(fn) })
+
+	for sid, want := range map[string]int{"mine": 1, "gone": 0, "child": 0, "users": 0, "missing": 0} {
+		tt := ui.NewTester(func() {
+			pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+			theme.Bind(pal, theme.AttachPointerCursor(ui.NewSignal(true)), markdownstyle.Attach(markdownstyle.StaticReader(markdownstyle.DefaultProfile())))
+			hooks.Build(pluginID, "page-"+sid, pluginui.TSXChatPaneOptions{ScopeKey: "dm", SessionID: sid})
+		}, 640, 480)
+		tt.Frame()
+		got := 0
+		for _, p := range a.Composer.VisibleChildPanes {
+			if p.SessionID == sid {
+				got++
+			}
+		}
+		tt.Close()
+		hooks.ReleaseSurface(pluginID, "page-"+sid)
+		if got != want {
+			t.Errorf("会话 %q 建了 %d 个窗格，应为 %d", sid, got, want)
+		}
+	}
+	if len(a.Sessions) != before {
+		t.Fatalf("按会话显示不该新建会话：%d → %d", before, len(a.Sessions))
 	}
 }

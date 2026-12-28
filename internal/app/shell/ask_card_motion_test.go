@@ -148,7 +148,7 @@ func TestAskCardCheckZoomFadeAndFixedSlot(t *testing.T) {
 				bgSamplePt = image.Pt(checkRect.Min.X, checkRect.Max.Y-1)
 			}
 
-			dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS"))
+			dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_SHOTS"))
 			shot := func(tag string) {
 				if dir != "" && (mode == "single_key" || mode == "multi_key" || mode == "reduced_single" || mode == "reduced_multi") {
 					prefix := "b2-single"

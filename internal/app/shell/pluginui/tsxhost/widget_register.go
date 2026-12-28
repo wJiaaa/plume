@@ -2,6 +2,8 @@
 package tsxhost
 
 import (
+	"strings"
+
 	tsx "github.com/egoist/mygo-tsx"
 	"github.com/egoist/mygo/ui"
 
@@ -107,6 +109,9 @@ func registerPlumeWidgets(app *tsx.App, host *Host, rec *surfaceRecord) {
 	}
 	if host != nil {
 		mediaHooks.ResolveImageRef = func(pid, ref string, maxSide int) (*ui.Bitmap, bool) {
+			if rec != nil && strings.HasPrefix(ref, "ui/") {
+				return rec.images.bitmap(ref)
+			}
 			if host.ResolveImageRef == nil {
 				return nil, false
 			}
@@ -132,6 +137,11 @@ func registerPlumeWidgets(app *tsx.App, host *Host, rec *surfaceRecord) {
 	if host != nil {
 		embHooks.BuildChatPane = host.BuildChatPane
 		embHooks.ReleaseChatPane = host.ReleaseChatPane
+		embHooks.NewModelSelect = host.NewModelSelect
+		embHooks.BuildSessionRequests = host.BuildSessionRequests
+		embHooks.DeclarePanelScope = host.DeclarePanelScope
+		embHooks.EnterOverlay = func() { rec.enterOverlay(host) }
+		embHooks.LeaveOverlay = func() { rec.leaveOverlay(host) }
 		embHooks.BuildTerminal = host.BuildTerminal
 		embHooks.SetTerminalFont = host.SetTerminalFont
 		embHooks.SetTerminalTheme = host.SetTerminalTheme

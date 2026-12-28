@@ -1,4 +1,4 @@
-// turn_anchor.go 定义主对话与群聊共用的发送回合锚定几何常量、滑行节奏与目标净高计算函数。
+// turn_anchor.go 定义主对话发送回合锚定几何常量、滑行节奏与目标净高计算函数。
 package layout
 
 import "time"

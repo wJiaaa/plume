@@ -11,7 +11,7 @@
 
 ## 1. 设计目标与总览架构
 
-Plume `v2.13`（`HostAPIRange = V2_13Range = [2.13, 2.13]`，零历史兼容壳，握手阶段直接以 `incompatible` 拒载 `maxMinor < 13` 旧插件）沿用 v2.12 确立的 **4 条单一职责、互不重叠的正交契约**，并在 v2.13 新增声明式 `roles` 角色契约及将 `model.context` 升级为最小必要只读视图（`ModelContextView`）与命名空间隔离补丁（`ModelContextPatch`），辅以 **2 条按需历史数据面拉取能力**（`sessions.read/messages` 与 `telemetry.observe/list`）：
+Plume `v2.13`（宿主 `HostAPIRange = [2.13, 2.14]`，v2.14 只新增 TSX 控件与 `subsession/start` 的 `displayText`；握手阶段直接以 `incompatible` 拒载 `maxMinor < 13` 旧插件）沿用 v2.12 确立的 **4 条单一职责、互不重叠的正交契约**，并在 v2.13 新增声明式 `roles` 角色契约及将 `model.context` 升级为最小必要只读视图（`ModelContextView`）与命名空间隔离补丁（`ModelContextPatch`），辅以 **2 条按需历史数据面拉取能力**（`sessions.read/messages` 与 `telemetry.observe/list`）：
 
 ```mermaid
 flowchart LR

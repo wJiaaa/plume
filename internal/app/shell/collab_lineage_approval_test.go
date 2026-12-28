@@ -1088,34 +1088,37 @@ func TestComposerMentionSkipsCodeBlocksAndGrantsOneHopOnly(t *testing.T) {
 	}
 }
 
-func TestOpenBotStandaloneSessionRoutesToRailWithoutBreakingHiddenSubsession(t *testing.T) {
+func TestOpenPluginStandaloneSessionRoutesToItsRailPage(t *testing.T) {
 	ctx := context.Background()
-	h := openBotsPageForPanelTest(t)
+	h := newHarness(t)
+	openRoomsShell(t, h)
+	h.app.LeavePluginRailPage()
+	h.settle()
 	mainID := h.app.CurrentID
 
-	botSum, err := h.store.CreateWithOptions(ctx, session.CreateOptions{
-		Owner: botsPluginID,
-		Title: "联调拍档",
+	ownedSum, err := h.store.CreateWithOptions(ctx, session.CreateOptions{
+		Owner: roomsPluginID,
+		Title: "插件自己的会话",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.app.ReplaceSessionList(append(h.app.Sessions, botSum))
+	h.app.ReplaceSessionList(append(h.app.Sessions, ownedSum))
 
-	if !sessionops.IsHiddenSubsession(botSum) {
-		t.Fatalf("plume.bots 独立会话必须继续满足 IsHiddenSubsession == true: %+v", botSum)
+	if !sessionops.IsHiddenSubsession(ownedSum) {
+		t.Fatalf("插件名下的独立会话必须继续满足 IsHiddenSubsession == true: %+v", ownedSum)
 	}
-	if resolved, ok := sessionops.ResolveMainStageSessionID(&h.app.App, botSum.ID); ok || resolved != "" {
-		t.Fatalf("ResolveMainStageSessionID 必须继续拒绝将拍档独立会话塞入主对话舞台: resolved=%q ok=%v", resolved, ok)
+	if resolved, ok := sessionops.ResolveMainStageSessionID(&h.app.App, ownedSum.ID); ok || resolved != "" {
+		t.Fatalf("ResolveMainStageSessionID 必须继续拒绝将插件独立会话塞入主对话舞台: resolved=%q ok=%v", resolved, ok)
 	}
 
-	h.app.sessions.OpenSession(botSum.ID)
+	h.app.sessions.OpenSession(ownedSum.ID)
 	h.notifyAll()
 	h.settle()
-	if got := h.app.MainWindow().ActivePluginRailPage; got != botsPageSurface {
-		t.Fatalf("点击拍档来信跳转应切换到拍档独立页 %q，实际=%q", botsPageSurface, got)
+	if got := h.app.MainWindow().ActivePluginRailPage; got != roomsPageSurface {
+		t.Fatalf("打开插件名下的独立会话应切到该插件的独立页 %q，实际=%q", roomsPageSurface, got)
 	}
 	if h.app.CurrentID != mainID {
-		t.Fatalf("跳转到拍档独立页不得篡改主对话 CurrentID: got=%q want=%q", h.app.CurrentID, mainID)
+		t.Fatalf("跳到插件独立页不得篡改主对话 CurrentID: got=%q want=%q", h.app.CurrentID, mainID)
 	}
 }
