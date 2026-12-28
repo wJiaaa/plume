@@ -12,6 +12,8 @@ import (
 func TestBuildEditorOpenCommandSetsNoConsoleWithoutHideWindowOnWindows(t *testing.T) {
 	for _, ed := range []DetectedEditor{
 		{ID: "vscode", Cmd: `C:\Tools\VSCode\bin\code.cmd`},
+		{ID: "winc", Cmd: `C:\Program Files\Winc\winc.exe`},
+		{ID: "idea", Cmd: `C:\Tools\IDEA\bin\idea64.exe`},
 		{ID: "notepad", Cmd: `C:\Windows\System32\notepad.exe`},
 	} {
 		cmd := buildEditorOpenCommand(ed, `C:\repo\main.go`, 12)

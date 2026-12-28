@@ -48,6 +48,85 @@ func TestScanInstalledEditorsCapturesAppPath(t *testing.T) {
 	}
 }
 
+func TestScanInstalledEditorsDetectsIntelliJIDEA(t *testing.T) {
+	if got := kit.KnownEditorDisplayName("idea"); got != "IntelliJ IDEA" {
+		t.Fatalf("KnownEditorDisplayName(idea) = %q, want %q", got, "IntelliJ IDEA")
+	}
+
+	cases := []struct {
+		name      string
+		installed map[string]string
+		wantPath  string
+	}{
+		{
+			name: "exact-name",
+			installed: map[string]string{
+				"intellij idea": "/Applications/IntelliJ IDEA.app",
+			},
+			wantPath: "/Applications/IntelliJ IDEA.app",
+		},
+		{
+			name: "community-edition",
+			installed: map[string]string{
+				"intellij idea community edition": `shell:AppsFolder\JetBrains.IntelliJIDEA.CE`,
+			},
+			wantPath: `shell:AppsFolder\JetBrains.IntelliJIDEA.CE`,
+		},
+		{
+			name: "versioned-prefers-latest",
+			installed: map[string]string{
+				"intellij idea 2024.3": `shell:AppsFolder\JetBrains.IntelliJIDEA.2024.3`,
+				"intellij idea 2025.1": `shell:AppsFolder\JetBrains.IntelliJIDEA.2025.1`,
+			},
+			wantPath: `shell:AppsFolder\JetBrains.IntelliJIDEA.2025.1`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			found := kit.ScanInstalledEditors(tc.installed)
+			for _, ed := range found {
+				if ed.ID == "idea" {
+					if ed.Name != "IntelliJ IDEA" || ed.AppPath != tc.wantPath {
+						t.Fatalf("idea 扫描结果不符：got=%+v, want AppPath=%q", ed, tc.wantPath)
+					}
+					return
+				}
+			}
+			t.Fatalf("应识别 IntelliJ IDEA，实际仅发现：%v", found)
+		})
+	}
+}
+
+func TestScanInstalledEditorsIgnoresUnrelatedIntelliJPrefix(t *testing.T) {
+	found := kit.ScanInstalledEditors(map[string]string{
+		"intellij idea plugin helper": `shell:AppsFolder\Helper`,
+	})
+	for _, ed := range found {
+		if ed.ID == "idea" && ed.AppPath == `shell:AppsFolder\Helper` {
+			t.Fatalf("不应将非 IDEA 发行版/版本后缀条目误匹配为 IntelliJ IDEA：%+v", ed)
+		}
+	}
+}
+
+func TestScanInstalledEditorsDetectsWinc(t *testing.T) {
+	if got := kit.KnownEditorDisplayName("winc"); got != "Winc" {
+		t.Fatalf("KnownEditorDisplayName(winc) = %q, want %q", got, "Winc")
+	}
+	found := kit.ScanInstalledEditors(map[string]string{
+		"winc": "/Applications/winc.app",
+	})
+	for _, ed := range found {
+		if ed.ID == "winc" {
+			if ed.Name != "Winc" || ed.AppPath != "/Applications/winc.app" {
+				t.Fatalf("winc 扫描结果不符：got=%+v", ed)
+			}
+			return
+		}
+	}
+	t.Fatalf("应识别 Winc，实际仅发现：%v", found)
+}
+
 func TestScanInstalledEditorsIncludesTerminalAndTextEditorTargets(t *testing.T) {
 	installed := map[string]string{
 		"ghostty":  "/Applications/Ghostty.app",

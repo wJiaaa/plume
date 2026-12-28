@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -56,15 +57,17 @@ type DetectedEditor struct {
 }
 
 type editorCandidateDef struct {
-	id             string
-	name           string
-	appName        string
-	cmds           []string
-	macApps        []string
-	winExes        []string
-	isTerminal     bool
-	skipAutoSelect bool
-	onlyOS         string
+	id               string
+	name             string
+	appName          string
+	appAliases       []string
+	appVersionPrefix string
+	cmds             []string
+	macApps          []string
+	winExes          []string
+	isTerminal       bool
+	skipAutoSelect   bool
+	onlyOS           string
 }
 
 var knownEditorDefs = []editorCandidateDef{
@@ -78,6 +81,38 @@ var knownEditorDefs = []editorCandidateDef{
 		cmds:    []string{"subl"},
 		macApps: []string{"/Applications/Sublime Text.app"},
 		winExes: []string{`Sublime Text\subl.exe`},
+	},
+	{
+		id:      "winc",
+		name:    "Winc",
+		appName: "Winc",
+		cmds:    []string{"winc", "winc.exe"},
+		macApps: []string{"/Applications/Winc.app", "/Applications/winc.app"},
+		winExes: []string{`Programs\Winc\winc.exe`, `Winc\winc.exe`},
+	},
+	{
+		id:               "idea",
+		name:             "IntelliJ IDEA",
+		appName:          "IntelliJ IDEA",
+		appAliases:       []string{"IntelliJ IDEA Ultimate", "IntelliJ IDEA Community Edition", "IntelliJ IDEA CE"},
+		appVersionPrefix: "IntelliJ IDEA",
+		cmds:             []string{"idea", "idea64.exe", "idea64"},
+		macApps: []string{
+			"/Applications/IntelliJ IDEA.app",
+			"/Applications/IntelliJ IDEA Ultimate.app",
+			"/Applications/IntelliJ IDEA CE.app",
+			"/Applications/IntelliJ IDEA Community Edition.app",
+		},
+		winExes: []string{
+			`Programs\IntelliJ IDEA\bin\idea64.exe`,
+			`Programs\IntelliJ IDEA Ultimate\bin\idea64.exe`,
+			`Programs\IntelliJ IDEA Community Edition\bin\idea64.exe`,
+			`Programs\IntelliJ IDEA*\bin\idea64.exe`,
+			`JetBrains\IntelliJ IDEA*\bin\idea64.exe`,
+			`JetBrains\Toolbox\apps\IDEA-U\ch-*\*\bin\idea64.exe`,
+			`JetBrains\Toolbox\apps\IDEA-C\ch-*\*\bin\idea64.exe`,
+			`JetBrains\Toolbox\scripts\idea.cmd`,
+		},
 	},
 	{id: "goland", name: "GoLand", appName: "GoLand", cmds: []string{"goland"}, macApps: []string{"/Applications/GoLand.app"}},
 	{id: "webstorm", name: "WebStorm", appName: "WebStorm", cmds: []string{"webstorm"}, macApps: []string{"/Applications/WebStorm.app"}},
@@ -232,11 +267,14 @@ func HydrateEditorIcons(editors []DetectedEditor, fileIcon func(path string, siz
 	}
 }
 
-func lookupInstalledAppPath(installedPaths map[string]string, names ...string) (path string, found bool) {
+func lookupInstalledAppPath(installedPaths map[string]string, def editorCandidateDef) (path string, found bool) {
 	if len(installedPaths) == 0 {
 		return "", false
 	}
-	for _, name := range names {
+	exactNames := make([]string, 0, 2+len(def.appAliases))
+	exactNames = append(exactNames, def.appName, def.name)
+	exactNames = append(exactNames, def.appAliases...)
+	for _, name := range exactNames {
 		key := strings.ToLower(strings.TrimSpace(name))
 		if key == "" {
 			continue
@@ -248,7 +286,93 @@ func lookupInstalledAppPath(installedPaths map[string]string, names ...string) (
 			}
 		}
 	}
+	if def.appVersionPrefix != "" {
+		if p, ok := matchVersionedAppPath(installedPaths, def.appVersionPrefix); ok {
+			return p, true
+		}
+	}
 	return "", found
+}
+
+// matchVersionedAppPath 匹配带年份版本号或发行版后缀的应用显示名（如 Windows 开始菜单的 IntelliJ IDEA 2025.1），
+// 多版本并存时按名称降序挑选最新版本以保持扫描结果确定。
+func matchVersionedAppPath(installedPaths map[string]string, prefix string) (string, bool) {
+	base := strings.ToLower(strings.TrimSpace(prefix))
+	if base == "" {
+		return "", false
+	}
+	lead := base + " "
+	var matchedNames []string
+	for name := range installedPaths {
+		suffix, ok := strings.CutPrefix(name, lead)
+		if ok && isEditorEditionOrVersionSuffix(suffix) {
+			matchedNames = append(matchedNames, name)
+		}
+	}
+	if len(matchedNames) == 0 {
+		return "", false
+	}
+	slices.Sort(matchedNames)
+	for i := len(matchedNames) - 1; i >= 0; i-- {
+		if p := installedPaths[matchedNames[i]]; p != "" {
+			return p, true
+		}
+	}
+	return "", true
+}
+
+func isEditorEditionOrVersionSuffix(suffix string) bool {
+	trimmed := strings.TrimSpace(suffix)
+	if trimmed == "" {
+		return false
+	}
+	if trimmed[0] >= '0' && trimmed[0] <= '9' {
+		return true
+	}
+	for _, tag := range []string{"ultimate", "community", "ce", "eap"} {
+		if trimmed == tag || strings.HasPrefix(trimmed, tag+" ") {
+			return true
+		}
+	}
+	return false
+}
+
+// findWindowsEditorExe 在常见 Windows 安装根目录下按顺序查找编辑器可执行文件，
+// 支持带版本号目录的通配符模式，多版本并存时逆序优先最新路径。
+func findWindowsEditorExe(bases []string, patterns []string) string {
+	for _, base := range bases {
+		if base == "" {
+			continue
+		}
+		for _, rel := range patterns {
+			if hit := resolveWindowsExePattern(base, rel); hit != "" {
+				return hit
+			}
+		}
+	}
+	return ""
+}
+
+func resolveWindowsExePattern(base string, rel string) string {
+	normalized := strings.ReplaceAll(rel, `\`, string(filepath.Separator))
+	cand := filepath.Join(base, normalized)
+	if !strings.ContainsAny(normalized, "*?[") {
+		if info, err := os.Stat(cand); err == nil && !info.IsDir() {
+			return cand
+		}
+		return ""
+	}
+	matches, err := filepath.Glob(cand)
+	if err != nil || len(matches) == 0 {
+		return ""
+	}
+	slices.Sort(matches)
+	for i := len(matches) - 1; i >= 0; i-- {
+		if info, err := os.Stat(matches[i]); err == nil && !info.IsDir() {
+			return matches[i]
+		}
+	}
+	return ""
 }
 
 // EnclosingMacAppBundle 沿符号链接解析后的可执行文件路径向上查找所属的 .app 应用包根目录。
@@ -289,7 +413,7 @@ func ScanInstalledEditors(installedPaths map[string]string) []DetectedEditor {
 				break
 			}
 		}
-		appPath, hasApp := lookupInstalledAppPath(installedPaths, def.appName, def.name)
+		appPath, hasApp := lookupInstalledAppPath(installedPaths, def)
 		if appPath == "" && runtime.GOOS == "darwin" {
 			for _, candidate := range def.macApps {
 				if _, err := os.Stat(candidate); err == nil {
@@ -314,22 +438,7 @@ func ScanInstalledEditors(installedPaths map[string]string) []DetectedEditor {
 			}
 		}
 		if cmdPath == "" && runtime.GOOS == "windows" {
-			bases := []string{os.Getenv("LOCALAPPDATA"), os.Getenv("ProgramFiles")}
-			for _, base := range bases {
-				if base == "" {
-					continue
-				}
-				for _, rel := range def.winExes {
-					cand := filepath.Join(base, rel)
-					if _, err := os.Stat(cand); err == nil {
-						cmdPath = cand
-						break
-					}
-				}
-				if cmdPath != "" {
-					break
-				}
-			}
+			cmdPath = findWindowsEditorExe([]string{os.Getenv("LOCALAPPDATA"), os.Getenv("ProgramFiles")}, def.winExes)
 		}
 		if appPath == "" && cmdPath != "" {
 			appPath = cmdPath
@@ -393,26 +502,41 @@ func startDetachedCommand(cmd *exec.Cmd) error {
 
 func buildEditorOpenCommand(ed DetectedEditor, absPath string, line int) *exec.Cmd {
 	if ed.Cmd != "" {
-		arg := absPath
-		var cmd *exec.Cmd
-		if line > 0 && (ed.ID == "zed" || ed.ID == "cursor" || ed.ID == "vscode" || ed.ID == "sublime") {
-			arg = fmt.Sprintf("%s:%d", absPath, line)
-			if ed.ID == "cursor" || ed.ID == "vscode" {
-				cmd = exec.Command(ed.Cmd, "-g", arg)
-			}
-		}
-		if cmd == nil {
-			cmd = exec.Command(ed.Cmd, arg)
-		}
-		// 因为 Windows 下 code/cursor/subl 等 CLI 入口可能是 .cmd 或控制台包装器，
+		cmd := buildEditorCLICommand(ed, absPath, line)
+		// 因为 Windows 下 code/cursor/subl/idea 等 CLI 入口可能是 .cmd 或控制台包装器，
 		// 所以仅附加 CREATE_NO_WINDOW 抑制闪框，不设 HideWindow 以免误隐藏 GUI 编辑器窗口。
 		platform.ConfigureDetachedNoConsole(cmd)
 		return cmd
 	}
-	if runtime.GOOS == "darwin" && ed.AppName != "" {
-		return exec.Command("open", "-a", ed.AppName, absPath)
+	if runtime.GOOS == "darwin" {
+		if target := macAppOpenTarget(ed); target != "" {
+			return exec.Command("open", "-a", target, absPath)
+		}
 	}
 	return nil
+}
+
+func buildEditorCLICommand(ed DetectedEditor, absPath string, line int) *exec.Cmd {
+	if line <= 0 {
+		return exec.Command(ed.Cmd, absPath)
+	}
+	switch ed.ID {
+	case "cursor", "vscode":
+		return exec.Command(ed.Cmd, "-g", fmt.Sprintf("%s:%d", absPath, line))
+	case "zed", "sublime", "winc":
+		return exec.Command(ed.Cmd, fmt.Sprintf("%s:%d", absPath, line))
+	case "idea":
+		return exec.Command(ed.Cmd, "--line", strconv.Itoa(line), absPath)
+	default:
+		return exec.Command(ed.Cmd, absPath)
+	}
+}
+
+func macAppOpenTarget(ed DetectedEditor) string {
+	if strings.HasSuffix(strings.ToLower(ed.AppPath), ".app") {
+		return ed.AppPath
+	}
+	return ed.AppName
 }
 
 // OpenPathInEditor 使用指定外部目标（代码编辑器、终端应用或记事本）打开绝对路径，支持主流编辑器行号跳转。
