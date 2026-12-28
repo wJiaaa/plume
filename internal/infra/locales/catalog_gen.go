@@ -28931,37 +28931,37 @@ func (msgs Messages) ShotActionPinTip() string {
 	return Catalog.Format(msgs.locale, "shotActionPinTip", nil)
 }
 
-// SettingsOnboardingTitle says "开始页"
+// SettingsOnboardingTitle says "开场动画"
 // in the language the app shows.
 func SettingsOnboardingTitle() string {
 	return Catalog.Say("settingsOnboardingTitle", nil)
 }
 
-// SettingsOnboardingTitle says "开始页"
+// SettingsOnboardingTitle says "开场动画"
 // in the language of msgs.
 func (msgs Messages) SettingsOnboardingTitle() string {
 	return Catalog.Format(msgs.locale, "settingsOnboardingTitle", nil)
 }
 
-// SettingsOnboardingDetail says "重新播放首次启动的液态玻璃开始页。"
+// SettingsOnboardingDetail says "再看一次首次启动时的开场。"
 // in the language the app shows.
 func SettingsOnboardingDetail() string {
 	return Catalog.Say("settingsOnboardingDetail", nil)
 }
 
-// SettingsOnboardingDetail says "重新播放首次启动的液态玻璃开始页。"
+// SettingsOnboardingDetail says "再看一次首次启动时的开场。"
 // in the language of msgs.
 func (msgs Messages) SettingsOnboardingDetail() string {
 	return Catalog.Format(msgs.locale, "settingsOnboardingDetail", nil)
 }
 
-// SettingsOnboardingReplay says "重新打开"
+// SettingsOnboardingReplay says "播放"
 // in the language the app shows.
 func SettingsOnboardingReplay() string {
 	return Catalog.Say("settingsOnboardingReplay", nil)
 }
 
-// SettingsOnboardingReplay says "重新打开"
+// SettingsOnboardingReplay says "播放"
 // in the language of msgs.
 func (msgs Messages) SettingsOnboardingReplay() string {
 	return Catalog.Format(msgs.locale, "settingsOnboardingReplay", nil)
