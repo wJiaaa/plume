@@ -111,6 +111,12 @@ func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 	if !strings.Contains(zh0310, "液态分段切换") || strings.Contains(zh0310, "Liquid segmented controls") || !strings.Contains(en0310, "Liquid segmented controls") || strings.Contains(en0310, "定高预览舞台") {
 		t.Fatalf("v0.3.10 关于页双语更新日志切分异常：zh=%q en=%q", zh0310, en0310)
 	}
+	zh0319 := CurrentVersionAboutNotes("0.3.19", "zh-Hans")
+	en0319 := CurrentVersionAboutNotes("0.3.19", "en")
+	if !strings.Contains(zh0319, "会话内查找内容") || strings.Contains(zh0319, "Find in conversation") ||
+		!strings.Contains(en0319, "Find in conversation") || strings.Contains(en0319, "会话内查找内容") {
+		t.Fatalf("v0.3.19 关于页双语更新日志切分异常：zh=%q en=%q", zh0319, en0319)
+	}
 	zh0318 := CurrentVersionAboutNotes("0.3.18", "zh-Hans")
 	en0318 := CurrentVersionAboutNotes("0.3.18", "en")
 	if !strings.Contains(zh0318, "更新自动选线路") || strings.Contains(zh0318, "Updates pick the right route") ||
